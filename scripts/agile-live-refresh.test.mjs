@@ -361,6 +361,62 @@ const SCENARIOS = {
     const bodies = fx.srv[fx.today].map((l) => l.body);
     ok(bodies.includes('셋째 고침') && !bodies.includes('둘째 고침'), 'newest edit lost after a retry: ' + JSON.stringify(bodies));
   },
+  // A: an edit held back during a same-key retry is not left behind when that retry is rejected — it must not come back over a newer edit.
+  async 'A held edit after a rejected retry'(ok) {
+    const c = pane('c1'); await open(AgileA, c, 'scrum', 'd=' + fx.today);
+    if (!(await until(() => texts(c).length >= 2, 3000))) throw new Error('scrum editor did not mount');
+    let n = 0;
+    fx.hook = (call) => {
+      if (call.method !== 'POST') return undefined;
+      n++;
+      if (n === 1) return Promise.reject(new Error('offline'));   // unsure: retried with the same key
+      if (n === 2) { const e = new Error('거절'); e.status = 400; e.body = { code: 'invalid' }; return Promise.reject(e); }   // the retry is rejected (nothing written)
+      return undefined;
+    };
+    type(c, 0, '첫째 고침'); await sleep(1000);
+    type(c, 0, '둘째 고침');   // held back while the same-key retry goes out
+    await until(() => posts().length >= 2, 10000); await sleep(300);
+    type(c, 0, '셋째 고침'); await sleep(20000);
+    const bodies = fx.srv[fx.today].map((l) => l.body);
+    ok(bodies.includes('셋째 고침') && !bodies.includes('둘째 고침') && !bodies.includes('첫째 고침'), 'older held edit overwrote the newest one: ' + JSON.stringify(bodies));
+    document.activeElement.blur(); await sleep(25000);
+    ok(texts(c)[0] === '셋째 고침', 'editor does not show the newest edit: ' + JSON.stringify(texts(c)));
+  },
+  // A: the same, when the retry hits a conflict and the day cannot be read again to merge.
+  async 'A held edit after a failed merge read'(ok) {
+    const c = pane('c1'); await open(AgileA, c, 'scrum', 'd=' + fx.today);
+    if (!(await until(() => texts(c).length >= 2, 3000))) throw new Error('scrum editor did not mount');
+    let n = 0, failRead = 0;
+    fx.hook = (call) => {
+      if (call.method === 'GET' && call.url.includes('/record/scrum') && failRead) { failRead = 0; return Promise.reject(new Error('network down')); }
+      if (call.method !== 'POST') return undefined;
+      n++;
+      if (n === 1) return Promise.reject(new Error('offline'));
+      if (n === 2) { failRead = 1; const e = new Error('stale'); e.status = 409; e.body = { code: 'stale', updated_at: null }; return Promise.reject(e); }
+      return undefined;
+    };
+    type(c, 0, '첫째 고침'); await sleep(1000);
+    type(c, 0, '둘째 고침');
+    await until(() => posts().length >= 2 && !failRead, 10000); await sleep(300);
+    type(c, 0, '셋째 고침'); await sleep(20000);
+    const bodies = fx.srv[fx.today].map((l) => l.body);
+    ok(bodies.includes('셋째 고침') && !bodies.includes('둘째 고침') && !bodies.includes('첫째 고침'), 'older held edit overwrote the newest one: ' + JSON.stringify(bodies));
+    document.activeElement.blur(); await sleep(25000);
+    ok(texts(c)[0] === '셋째 고침', 'editor does not show the newest edit: ' + JSON.stringify(texts(c)));
+  },
+  // A on an old server: the plain resend after unknown_input carries the held edit too, not the older text first.
+  async 'A held edit on an old server'(ok) {
+    fx.oldServer = true;
+    const c = pane('c1'); await open(AgileA, c, 'scrum', 'd=' + fx.today);
+    if (!(await until(() => texts(c).length >= 2, 3000))) throw new Error('scrum editor did not mount');
+    let n = 0;
+    fx.hook = (call) => (call.method === 'POST' && ++n === 1 ? Promise.reject(new Error('offline')) : undefined);
+    type(c, 0, '첫째 고침'); await sleep(1000);
+    type(c, 0, '둘째 고침'); await sleep(10000);
+    const p = posts(), plain = p.filter((x) => x.body.base_updated_at === undefined);
+    ok(plain.length >= 1 && JSON.stringify(plain[0].body).includes('둘째 고침'), 'resend after unknown_input left the held edit behind: ' + JSON.stringify(plain.map((x) => x.body.plan)));
+    ok(fx.srv[fx.today].some((l) => l.body === '둘째 고침') && !fx.srv[fx.today].some((l) => l.body === '첫째 고침'), 'newest edit not saved: ' + JSON.stringify(fx.srv[fx.today]));
+  },
   // F against a server that does not know base_updated_at yet: saves still go through (as before).
   async 'F old server'(ok) {
     fx.oldServer = true;

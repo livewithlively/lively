@@ -228,7 +228,8 @@ function doFlush(key?: any, keepalive?: boolean) {
     if (err && err.status === 400 && err.body && err.body.code === 'unknown_input' && p.ver !== undefined) {
       //  보던 판을 모르는 옛 서버 — 확인 없이(종전처럼) 곧바로 다시 보낸다. 입력 검사에서 막혀 아무것도 쓰이지 않았다.
       noBaseCheck = true; failN = Math.max(0, failN - 1);
-      pend[key] = { table: p.table, match: p.match, fields: Object.assign({}, p.fields, now && now.fields) };
+      var held = later[key]; delete later[key];   // 같은 열쇠 다시 보내기 동안 뒤로 미룬 글도 함께 — 남기면 다음 성공 뒤에 새 글을 덮는다
+      pend[key] = { table: p.table, match: p.match, fields: Object.assign({}, p.fields, held && held.fields, now && now.fields) };
       flush(key);
       return;
     }
@@ -238,7 +239,9 @@ function doFlush(key?: any, keepalive?: boolean) {
       pend[key] = { table: p.table, match: p.match, fields: p.fields, op: p.op, ver: p.ver, merged: p.merged, mine: p.mine, syncVer: p.syncVer, exact: true };
     } else {
       //  서버가 거절했다(쓰지 않았다) — 그 사이 고친 것과 합쳐 새 열쇠로 다시. 합쳐 보낸 것이면 합치기 전의 내 글로(다음 저장이 다시 합친다 — 합친 글에 든 남의 줄을 내 줄로 여기지 않게).
-      pend[key] = { table: p.table, match: p.match, fields: Object.assign({}, p.mine || p.fields, now && now.fields) };
+      //  뒤로 미룬 글(later)도 여기서 합친다 — 남겨 두면 그 뒤 새 글의 저장이 성공할 때 더 옛 글로 다시 보내져 새 글을 덮는다.
+      var held2 = later[key]; delete later[key];
+      pend[key] = { table: p.table, match: p.match, fields: Object.assign({}, p.mine || p.fields, held2 && held2.fields, now && now.fields) };
     }
     keepDrafts();
     setSaveState(err);
@@ -366,8 +369,8 @@ function mergeStale(key: string, p: any): Promise<void> {
     else { clearTimeout(flushT[key]); flushT[key] = setTimeout(function () { flush(key); }, Math.min(30000, 2000 * Math.pow(2, Math.min(staleN[key] - 3, 4)))); setSaveState({}); }
   }, function (err: any) {
     delete flying[key]; flyingN--; failN++;
-    var now = pend[key];
-    pend[key] = { table: p.table, match: p.match, fields: Object.assign({}, p.mine || p.fields, now && now.fields) };   // 다시 읽지 못했다 — 내 글로 두고 다시(위와 같은 까닭)
+    var now = pend[key], held = later[key]; delete later[key];   // 뒤로 미룬 글도 함께(doFlush 의 거절 가지와 같은 까닭)
+    pend[key] = { table: p.table, match: p.match, fields: Object.assign({}, p.mine || p.fields, held && held.fields, now && now.fields) };   // 다시 읽지 못했다 — 내 글로 두고 다시(위와 같은 까닭)
     setSaveState(err);
     clearTimeout(flushT[key]);
     flushT[key] = setTimeout(function () { flush(key); }, Math.min(30000, 2000 * Math.pow(2, Math.min(failN, 4))));
