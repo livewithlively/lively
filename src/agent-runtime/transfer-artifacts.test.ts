@@ -55,14 +55,24 @@ test("코덱스의 대화 번호와 함수·사용자 도구 쌍을 확인한다
   const meta={type:"session_meta",payload:{id}};
   const item=(payload:unknown)=>({type:"response_item",payload});
   const start=item({type:"message",role:"user",content:[{type:"input_text",text:"요청"}]});
-  const end=item({type:"message",role:"assistant",content:[{type:"output_text",text:"답"}]});
+  const event=(type:string,turn_id="01a01491")=>({type:"event_msg",payload:{type,turn_id}});
+  const begin=event("task_started"),complete=event("task_complete");
+  const message=(phase:string)=>item({type:"message",role:"assistant",phase,content:[{type:"output_text",text:"답"}]});
+  const end=message("final_answer"),progress=message("commentary");
+  const prefix=[meta,begin,start];
+  for(const tail of [[progress],[progress,complete],[end],[end,event("turn_aborted")],
+    [end,event("turn_aborted"),complete],[end,complete,event("turn_aborted")],
+    [end,event("task_complete","different")],[end,complete,event("task_started","next"),progress]]) {
+    assert.throws(()=>inspectTranscript("codex",id,lines([...prefix,...tail])));
+  }
+  assert.doesNotThrow(()=>inspectTranscript("codex",id,lines([...prefix,progress,end,complete])));
   for (const type of ["function_call","custom_tool_call"]) {
     const request=item({type,name:"read",call_id:"c"});
     const output=item({type:type+"_output",call_id:"c",output:"읽음"});
-    const full=lines([meta,start,request,output,end]);
+    const full=lines([...prefix,request,output,end,complete]);
     assert.equal(inspectTranscript("codex",id,full).calls.get("c"),"read");
     assert.throws(()=>inspectTranscript("codex",randomUUID(),full));
-    assert.throws(()=>inspectTranscript("codex",id,lines([meta,start,request,end])));
+    assert.throws(()=>inspectTranscript("codex",id,lines([...prefix,request,end,complete])));
   }
 });
 test("등록 실행 묶음에서 다른 대화·하네스 설정·비정상 경로·불완전한 바이트를 거부한다",async()=>{

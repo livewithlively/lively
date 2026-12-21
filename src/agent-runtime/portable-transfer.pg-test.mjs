@@ -6,6 +6,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gzipSync, gunzipSync, zstdCompressSync } from "node:zlib";
 import { itemsPool, one } from "../../dist/db/client.js";
+import { resolveAsk } from "../../dist/asks/store.js";
+import { approvalAnswerText } from "../../dist/agent-runtime/plan.js";
+import * as st from "../../dist/agent-runtime/store.js";
 import { currentWorkspaceId } from "../../dist/agent-runtime/ports.js";
 import { bindPortableTransferBackend, measureTurnReceipt, portableTransferBackend } from "../../dist/agent-runtime/portable-transfer.js";
 import { projectRevision, versionOf } from "../../dist/agent-runtime/transfer-artifacts.js";
@@ -118,14 +121,21 @@ try {
   assert.doesNotMatch(JSON.stringify(blocked),/비공개 선택지|마지막 답|도구 결과|경합 중 수정|artifact[.]txt|session[.]jsonl/);
   await writeFile(join(target,"artifact.txt"),"ready");
   const racing=driver();
+  let sawAnswer=false;
   racing.allowed=async()=>{
-    await sql("UPDATE org_session_ask SET status='done' WHERE id=$1",[ask]);
+    assert.equal(await resolveAsk("other",ask,"done",{selected:"bad"}),null);
+    assert.ok(await resolveAsk(from.identity,ask,"done",{selected:"yes"}));
     return true;
   };
-  assert.equal(await portableTransferBackend(racing).start(blocked,blocked.checkpoint),"refused","권한 조회 도중 달라진 승인");
+  racing.resume=async(_move,turn)=>{
+    assert.deepEqual(turn.openWaitIds,[]);
+    sawAnswer=true;
+    return "refused"; // 기기 장애 후에도 중앙의 답은 그대로 남는다.
+  };
+  assert.equal(await portableTransferBackend(racing).start(blocked,blocked.checkpoint),"refused");
+  assert.ok(sawAnswer,"권한 조회 중 정식 답변이 들어와도 재개 단계에 도달한다");
   const restart=async()=>{bindPortableTransferBackend(()=>null); bind(); await recoverTransfers();};
-  await restart(); assert.equal(starts,0,"바뀐 승인 상태");
-  await sql("UPDATE org_session_ask SET status='open' WHERE id=$1",[ask]);
+  assert.equal(await resolveAsk(from.identity,ask,"dismissed",null),null,"결정을 덮을 수 없다");
   await sql("UPDATE session_log_chunk SET data=$2 WHERE session_id=$1 AND at_offset=0",[conversation,Buffer.alloc(cut,32)]);
   await restart(); assert.equal(starts,0,"같은 길이의 변조");
   await sql("UPDATE session_log_chunk SET data=$2 WHERE session_id=$1 AND at_offset=0",[conversation,log.subarray(0,cut)]);
@@ -135,7 +145,9 @@ try {
   assert.equal(starts,1); assert.equal(stops,1);
   assert.deepEqual(histories[0].pendingInputIds,[input]);
   assert.equal(histories[0].inputSeq,input);
-  assert.deepEqual(histories[0].openWaitIds,[ask]);
+  assert.deepEqual(histories[0].openWaitIds,[]);
+  assert.deepEqual(await one(itemsPool,"SELECT status,result FROM org_session_ask WHERE id=$1 AND member_id=$2",[ask,from.identity]),
+    {status:"done",result:{selected:"yes"}});
   await restart(); assert.equal(starts,1);
   assert.equal(await backend.start(blocked,blocked.checkpoint),"refused","늦은 시작 요청");
   console.log("ok 대화형 • 부분 저장·신원·판 경합·중단·재기동·이후 입력·이중 시작");
@@ -172,10 +184,20 @@ try {
   await sql("UPDATE org_agent_run_segment SET policy_version='changed' WHERE id=$1",[sid]);
   assert.equal(await save(),null,"구간과 다른 정책 판");
   await sql("UPDATE org_agent_run_segment SET policy_version='v1' WHERE id=$1",[sid]);
-  await sql("UPDATE org_agent_wait SET state='deciding' WHERE id=$1",[wait]);
-  assert.equal(await save(),null,"승인 처리 중");
-  await sql("UPDATE org_agent_wait SET state='open' WHERE id=$1",[wait]);
+  stopChangesFiles=true;
   assert.equal(await transferAtBoundary({job:jid}),true);
+  assert.equal((await book.load(planned.plan)).stage,"starting");
+  await writeFile(join(target,"artifact.txt"),"ready");
+  assert.equal(await st.setWait(itemsPool,wait,["open"],"deciding"),true);
+  await restart();
+  assert.equal(starts,1,"승인 판정 중이면 보류한다");
+  await st.withTx(async c=>{
+    await st.lockConversation(c,cid);
+    assert.equal(await st.setWait(c,wait,["deciding"],"answered",{by:"lively",value:{choice:"once"}}),true);
+    await st.countApproval(c,rid);
+    await st.addInput(c,rid,"approval",approvalAnswerText("","once"));
+  });
+  await restart();
   assert.equal((await book.load(planned.plan)).stage,"running");
   const packaged=histories[1].runnerTranscript;
   assert.equal(packaged.conv,conversation);
@@ -185,7 +207,14 @@ try {
   assert.notEqual(rebuilt.cfg,"/unused");
   assert.deepEqual(Buffer.from(rebuilt.files[0].d,"base64"),log);
   assert.deepEqual(histories[1].pendingInputIds,[extra]);
-  assert.deepEqual(histories[1].openWaitIds,[String(wait)]);
+  assert.deepEqual(histories[1].openWaitIds,[]);
+  assert.deepEqual((await one(itemsPool,"SELECT answer FROM org_agent_wait WHERE id=$1 AND run_id=$2",[wait,rid])).answer,{choice:"once"});
+  assert.equal(Number((await one(itemsPool,"SELECT approvals FROM org_agent_run WHERE id=$1",[rid])).approvals),1);
+  const answers=await sql("SELECT id,text,read_at FROM org_agent_run_input WHERE run_id=$1 AND kind='approval'",[rid]);
+  assert.equal(answers.rows.length,1);
+  assert.ok(Number(answers.rows[0].id)>histories[1].inputSeq);
+  assert.equal(answers.rows[0].read_at,null);
+  assert.equal(answers.rows[0].text,approvalAnswerText("","once"));
   assert.equal((await one(itemsPool,"SELECT proxy_token_hash FROM org_agent_run_segment WHERE id=$1",[sid])).proxy_token_hash,null);
   assert.equal(starts,2); assert.equal(stops,2);
   console.log("ok 등록 실행 • 실제 gzip 대화·계정·도구·승인·추가 입력·이전 프록시 무효화");

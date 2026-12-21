@@ -8,7 +8,7 @@ import { TRANSCRIPT_RAW_MAX } from "../agent-jobs/plan.js";
 import { currentWorkspaceId } from "./ports.js";
 import { accountOfJob } from "./job-executor.js";
 import { lockConversation, type Tx } from "./store.js";
-import { inId } from "./plan.js";
+import { approvalAnswerText, choiceAnswerError, choiceAnswerText, inId } from "./plan.js";
 import type { Checkpoint, Transfer } from "./turn-transfer.js";
 import { inspectTranscript, isDigest, readJobArchive, runnerTranscript, sha256, versionOf, type FileDigest } from "./transfer-artifacts.js";
 
@@ -95,6 +95,55 @@ async function jobLog(db:Db,m:Transfer,receipt:TurnReceipt,run:number) {
   return {scope,...archive,steps};
 }
 
+// 확정 당시 열려 있던 행의 위치만 장부에 둔다. 질문·기한·요청 번호와 이미 결정된 답은
+// 계속 같은 값이어야 한다. 새 답은 중앙 저장소에서만 읽으며 여기서 승인·입력을 생성하지 않는다.
+function approvalVersion(waits:Record<string,any>[],job:boolean,prior:number[]|undefined,tail:Record<string,any>[]) {
+  const waiting=prior ?? waits.flatMap((w,i)=>w.state==="open"?[i]:[]);
+  const open=new Set(waiting);
+  let granted=0;
+  const pinned=waits.map((w,i)=>{
+    check(w.state!=="deciding" && !w.expired);
+    if (!open.has(i)) {
+      check(w.state!=="open");
+      return w;
+    }
+    if (!job) {
+      const {state,result,resolved_at,...question}=w;
+      if (state==="open") check(result==null && resolved_at==null);
+      else check(["done","dismissed","canceled"].includes(state) && resolved_at && resolved_at>=w.created_at);
+      return question;
+    }
+    const {state,answer,answered_by,...question}=w;
+    if (state==="open") {
+      check(answer==null && answered_by==null);
+      return question;
+    }
+    // 정비기가 기한을 넘긴 질문을 닫으면 별도 답이 없다.
+    if (state==="expired" && !answer && !answered_by) {
+      check(w.answer_by<=new Date());
+      return question;
+    }
+    check(answer && answered_by);
+    let text:string;
+    if (w.kind==="approval") {
+      const choice=answer.choice;
+      check(w.approval_id && (state==="expired" ? choice==="expired" :
+        state==="answered" && ["once","conversation","always","deny","already"].includes(choice)));
+      if (["once","conversation","always"].includes(choice)) granted++;
+      text=approvalAnswerText(String(w.ask.title??""),choice==="expired"?"deny":choice);
+    } else {
+      check(state==="answered" && w.kind==="choice" && !choiceAnswerError(w.ask,answer));
+      text=choiceAnswerText(w.ask,answer);
+    }
+    // #6667의 답 처리 트랜잭션은 같은 실행의 입력함에 답도 넣는다. 한 입력을 두 답에 쓰지 않는다.
+    const index=tail.findIndex(x=>x.kind===w.kind && x.text===text && !x.read_at && !x.sent_at);
+    check(index>=0);
+    tail.splice(index,1);
+    return question;
+  });
+  return {waiting,granted,approvals:versionOf(pinned)};
+}
+
 async function snapshot(db:Db,m:Transfer,receipt:TurnReceipt,through?:number) {
   const a=m.from, run=inId("r",a.run);
   check(a.workspace===currentWorkspaceId() && isDeepStrictEqual({...a,attempt:m.to.attempt,place:m.to.place},m.to));
@@ -115,18 +164,23 @@ async function snapshot(db:Db,m:Transfer,receipt:TurnReceipt,through?:number) {
     await q(db,`SELECT id,seq,kind,text,status,trust_ok FROM org_session_outbox WHERE session_id=$1 ORDER BY id FOR SHARE`,[a.run]);
   check(inputs.every(x=>Number.isSafeInteger(Number(x.id)) && (run ? x.read_at || !x.sent_at :
     ["delivered","queued","failed"].includes(x.status))));
-  const waits=run ? await q(db,`SELECT id,kind,state,ask,approval_id,answer,answered_by,answer_by,
+  const waits=run ? await q(db,`SELECT id,kind,state,ask,approval_id,answer,answered_by,answer_by,created_at,
       (state='open' AND answer_by<=clock_timestamp()) AS expired
     FROM org_agent_wait WHERE run_id=$1 ORDER BY id FOR SHARE`,[run]) :
-    await q(db,`SELECT id,kind,status AS state,slot,payload,result FROM org_session_ask
+    await q(db,`SELECT id,kind,status AS state,slot,payload,created_at,resolved_at,
+       CASE WHEN status='done' THEN COALESCE(result,'{}'::jsonb)-'told' ELSE result END AS result
+      FROM org_session_ask
       WHERE session_id=$1 AND member_id=$2 ORDER BY id FOR SHARE`,[a.run,a.identity]);
-  check(!waits.some(w=>w.state==="deciding" || w.expired));
+  const prior=through===undefined ? undefined : m.checkpoint?.seal?.waiting;
+  const {waiting,granted,approvals}=approvalVersion(waits,!!run,prior,inputs.filter(x=>Number(x.id)>(through??Infinity)));
+  // 실행의 승인 횟수는 승인된 새 답 수만큼만 늘 수 있다. 비교용 지문만 계산한다.
+  const originalScope=run ? {...scope,approvals:scope.approvals-granted} : scope;
   const cut=through===undefined ? inputs : inputs.filter(x=>Number(x.id)<=through);
   const inputSeq=Number(cut.at(-1)?.id ?? 0);
   const seal={v:1 as const,session:receipt.session,bytes:transcript.length,project:receipt.files.project,
-    scope:versionOf([scope,layout]),inputs:versionOf(cut)};
+    scope:versionOf([originalScope,layout]),inputs:versionOf(cut),waiting};
   const fields={seal,attempt:a.attempt,transcript:receipt.transcript.sha256,files:receipt.files.digest,
-    approvals:versionOf(waits),tools:versionOf([tools,steps,effects,[...toolFiles].map(([name,b])=>[name,sha256(b)])]),
+    approvals,tools:versionOf([tools,steps,effects,[...toolFiles].map(([name,b])=>[name,sha256(b)])]),
     inputSeq,unknownWrites:0,runningJobs:0,conflicted:false};
   const checkpoint:Checkpoint={...fields,id:versionOf([m.id,m.from,m.to,fields])};
   const verified:VerifiedTurn={conversation:scope.conversation,transcript,toolFiles,inputSeq,

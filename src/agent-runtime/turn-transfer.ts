@@ -19,7 +19,7 @@ export interface Checkpoint {
   id:string; attempt:string; transcript:string; files:string; approvals:string; tools:string;
   inputSeq:number; unknownWrites:number; runningJobs:number; conflicted:boolean;
   // 중앙 장부는 실제 자료를 검증한 판만 받는다. 대화·답변·도구 인수·파일 경로는 저장하지 않는다.
-  seal?:{v:1; session:string; bytes:number; project:number|null; scope:string; inputs:string};
+  seal?:{v:1; session:string; bytes:number; project:number|null; scope:string; inputs:string; waiting:number[]};
 }
 export interface Seat { id:string; attempt:string; expiresAt:number; place:Location }
 export interface Transfer {

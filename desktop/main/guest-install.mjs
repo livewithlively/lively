@@ -45,12 +45,41 @@ export async function verifyArtifact(path,expected,signal) {
   } finally { await file.close(); }
 }
 
-function protect(machine,checkCache) {
-  if (!checkCache) return machine;
+function protect(machine,checkCache,checkClaim) {
   return Object.fromEntries(Object.entries(machine).map(([name,action])=>[name,async (...args)=>{
-    await checkCache(name==="start");
+    await checkCache?.(name==="start");
+    await checkClaim();
     return action(...args);
   }]));
+}
+
+// 같은 VM이라도 기동 시도마다 별도 기록이다. 사전 기록에는 종료 권한이 없으며
+// 기동 성공을 확인한 프로세스만 자신이 만든 파일에 확인 표시를 더한다.
+function bootRecord(file,claim,active=false) {
+  let raw=JSON.stringify(claim);
+  const check=async()=>{
+    if (await realpath(file)!==file || await readFile(file,"utf8")!==raw) throw Error("changed-claim");
+  };
+  return {
+    async checkClaim() { if (active) await check(); },
+    async claim() {
+      await writeFile(file,raw,{flag:"wx",mode:0o600,flush:true});
+      active=true;
+    },
+    async confirm() {
+      await check();
+      const handle=await open(file,constants.O_RDWR|(constants.O_NOFOLLOW??0));
+      try {
+        if ((await handle.stat()).nlink!==1 || await handle.readFile("utf8")!==raw) throw Error("changed-claim");
+        const marked=Buffer.from(JSON.stringify({...claim,confirmed:true}));
+        if ((await handle.write(marked,0,marked.length,0)).bytesWritten!==marked.length) throw Error("incomplete-claim");
+        await handle.sync();
+        raw=marked.toString("utf8");
+      } finally { await handle.close(); }
+      await check();
+    },
+    async clear() { await check();await unlink(file); },
+  };
 }
 
 // 이 디렉터리는 앱 전용이다. 사용자 동의는 프로세스 수명까지만 유효하며 파일에는 VM 신원만 남긴다.
@@ -90,13 +119,11 @@ export async function installGuest({pkg,root,folders=[],signal,verify=verifyArti
     macGuest({...pkg,name:profile.name,home:join(root,"vz"),mounts:folders}):
     windowsGuest({id:profile.id,home:join(root,profile.name),binary:pkg.binary,newlyProvisioned});
   // 부팅 전에 기록한다. 완료 여부를 모르는 동안 다음 설치가 이 기록을 덮지 못한다.
-  const claim={name:profile.name,cacheId:pkg.download?.id,imageSha256:profile.imageSha256,folders:folders.length,
+  const claim={bootId:randomBytes(16).toString("hex"),name:profile.name,cacheId:pkg.download?.id,imageSha256:profile.imageSha256,folders:folders.length,
     writable:folders.some(m=>m.write),mountHash:mountFingerprint(folders)};
   const file=join(root,"reclaim.json");
-  return {...protect(machine,pkg.checkCache),
-    claim:()=>writeFile(file,JSON.stringify(claim),{flag:"wx",mode:0o600,flush:true}),
-    clear:()=>unlink(file),
-  };
+  const {checkClaim,...recordActions}=bootRecord(file,claim);
+  return {...protect(machine,pkg.checkCache,checkClaim),...recordActions};
 }
 
 // 재기동 시 실행을 재개하거나 이전 동의를 복원하지 않는다. 설치한 도구·VM의 신원과
@@ -120,6 +147,9 @@ export async function recoverGuest({root,bundle=guestPackage,verify=verifyArtifa
   const machine=pkg.platform==="darwin"?
     mac({...pkg,name:profile.name,home:join(root,"vz"),recoveryHash:claim.mountHash}):
     win({id:profile.id,home:join(root,profile.name),binary:pkg.binary});
-  const {status,snapshot,stop,detach}=protect(machine,pkg.checkCache);
-  return {machine:{status,snapshot,stop,detach,clear:()=>unlink(file)},folders:claim.folders,writable:claim.writable};
+  const {clear,checkClaim}=bootRecord(file,claim,true);
+  const {status,snapshot,stop,detach}=protect(machine,pkg.checkCache,checkClaim);
+  const confirmed=claim.confirmed===true && typeof claim.bootId==="string" && /^[a-f0-9]{32}$/.test(claim.bootId);
+  return {machine:confirmed?{status,snapshot,stop,detach,clear}:{status,clear},
+    confirmed,folders:claim.folders,writable:claim.writable};
 }

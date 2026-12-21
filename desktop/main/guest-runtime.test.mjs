@@ -21,7 +21,7 @@ function rig() {
   const status={clock:0,signals:{},proof:{...idle},starts:0,stops:0};
   const machine={
     status:async()=>status.running?"running":"stopped",
-    start:async()=>{status.starts++;status.running=true;},
+    start:async()=>{status.starts++;status.running=true;return "started";},
     stop:async()=>{status.stops++;status.running=false;},
     snapshot:async()=>status.proof,
     probe:async()=>({version:1,isolated:true,harness:"codex",initialized:true,reclaimed:true}),
@@ -81,7 +81,7 @@ test("기동 중 중복·취소는 기동 완료 뒤 회수하고 다시 준비�
   const {runtime,status,machine}=rig();
   let ready,finish;
   const pending=new Promise(resolve=>{ready=resolve;});
-  machine.start=()=>new Promise(resolve=>{status.running=true;ready();finish=resolve;});
+  machine.start=()=>new Promise(resolve=>{status.running=true;ready();finish=()=>resolve("started");});
   const work=runtime.prepare({});
   await pending;
   assert.equal(await runtime.prepare({}),"busy");
@@ -137,7 +137,7 @@ test("앱 종료 시 이미 시작된 기동의 응답 뒤 회수를 확인한�
   const {machine,runtime,status}=rig();
   let begin,finish;
   const started=new Promise(r=>{begin=r;});
-  machine.start=()=>new Promise(r=>{status.running=true;begin();finish=r;});
+  machine.start=()=>new Promise(r=>{status.running=true;begin();finish=()=>r("started");});
   const preparing=runtime.prepare({});
   await started;
   const quit=runtime.shutdown();
@@ -170,7 +170,7 @@ test("맥의 기존 게스트가 완전히 정지했을 때만 승인한 폴더�
   assert.deepEqual(calls,["list"]);
   state="Stopped";await vm.start();
   assert.deepEqual(await vm.snapshot(),idle);
-  assert.deepEqual(calls,["list","list","edit","list","start","list","list","shell"]);
+  assert.deepEqual(calls,["list","list","edit","list","list","start","list","list","shell"]);
 });
 
 import { guestIdentity,guestQuitAllowed } from "./guest-control.mjs";
@@ -215,7 +215,7 @@ test("앱을 다시 띄우면 승인·작업이 끝날 때까지 기다리고 VM
     snapshot:async()=>proof,stop:async()=>{calls.push("stop");},
     detach:async()=>{calls.push("detach");},clear:async()=>{calls.push("clear");},
   };
-  const runtime=guestRuntime({reopen:async()=>({machine,folders:1,writable:false})});
+  const runtime=guestRuntime({reopen:async()=>({machine,confirmed:true,folders:1,writable:false})});
   assert.equal(await runtime.recover(),"draining");
   assert.deepEqual(runtime.remaining(),{phase:"draining",folders:1,writable:false});
   assert.equal(await runtime.prepare({}),"busy");
@@ -240,6 +240,7 @@ test("게스트 기동 기록이 디스크에 남고 기존 인스턴스만 회�
   const options={pkg,root,verify};
   const machine=await installGuest(options);
   await machine.claim();
+  await machine.confirm();
   const log=await readFile(join(root,"reclaim.json"),"utf8");
   assert.equal(log.includes(root),false);
   const other=await installGuest(options);
@@ -274,7 +275,7 @@ test("재시작 후에는 이전 VM의 종료를 확인하고 폴더 연결을 �
     }});
   await assert.rejects(machine.start(),/recovery-only/);
   machine.clear=async()=>{assert.equal(mounts.length,0);calls.push("clear");};
-  const runtime=guestRuntime({reopen:async()=>({machine,folders:1,writable:true})});
+  const runtime=guestRuntime({reopen:async()=>({machine,confirmed:true,folders:1,writable:true})});
   await runtime.recover();
   assert.equal(runtime.phase(),"off");
   assert.deepEqual(calls,["shell","stop","edit","clear"]);
@@ -283,10 +284,56 @@ test("연결 해제가 실패한 경우 기록을 보존하고 해제만 다시 
   let disconnected=false,stop=0,clear=0;
   const machine={status:async()=>"stopped",stop:async()=>{stop++;},clear:async()=>{clear++;},
     detach:async()=>{if (!disconnected) throw Error("unconfirmed");}};
-  const runtime=guestRuntime({reopen:async()=>({machine,folders:1,writable:false})});
+  const runtime=guestRuntime({reopen:async()=>({machine,confirmed:true,folders:1,writable:false})});
   assert.equal(await runtime.recover(),"unconfirmed");
   assert.equal(clear,0);
   disconnected=true;
   await runtime.tick();
   assert.equal(clear,1);assert.equal(stop,0);assert.equal(runtime.phase(),"off");
+});
+test("부팅 성공을 기록하지 않은 채 앱이 종료되면 다음 실행에서도 기동 소유권을 추정하지 않는다",{skip:process.platform==="win32"},async t=>{
+  const root=await folder(t);
+  const pkg={platform:"darwin",image:join(root,"linux.img"),binary:join(root,"helper"),imageSha256:"2".repeat(64)};
+  const verify=async()=>{};
+  const machine=await installGuest({pkg,root,verify});
+  await machine.claim();
+  const calls=[];
+  let state="running";
+  const reopen=()=>recoverGuest({root,verify,bundle:async()=>pkg,mac:()=>({
+    status:async()=>state,snapshot:async()=>{calls.push("snapshot");return idle;},
+    stop:async()=>calls.push("stop"),detach:async()=>calls.push("detach"),
+  })});
+  const old=await reopen();
+  assert.equal(old.confirmed,false);
+  assert.equal(old.machine.stop,undefined);
+  const runtime=guestRuntime({root,reopen});
+  assert.equal(await runtime.recover(),"unconfirmed");
+  await runtime.tick();
+  await runtime.shutdown();
+  assert.deepEqual(calls,[]);
+  assert.ok(await reopen());
+  state="stopped";
+  await runtime.tick();
+  assert.equal(await reopen(),null);
+  assert.deepEqual(calls,[]);
+});
+test("기동마다 다른 기록을 사용하며 예전 프로세스가 다음 시도의 기기를 종료하거나 기록을 삭제하지 않는다",{skip:process.platform==="win32"},async t=>{
+  const root=await folder(t);
+  const pkg={platform:"darwin",image:join(root,"linux.img"),binary:join(root,"helper"),imageSha256:"2".repeat(64)};
+  const verify=async()=>{};
+  const first=await installGuest({pkg,root,verify});
+  await first.claim();
+  await first.confirm();
+  const calls=[];
+  const previous=await recoverGuest({root,verify,bundle:async()=>pkg,mac:()=>({stop:async()=>calls.push("stop")})});
+  assert.equal(previous.confirmed,true);
+  await first.clear();
+  const next=await installGuest({pkg,root,verify});
+  await next.claim();
+  await next.confirm();
+  await assert.rejects(previous.machine.stop(),/changed-claim/);
+  await assert.rejects(previous.machine.clear(),/changed-claim/);
+  await assert.rejects(first.confirm(),/changed-claim/);
+  assert.deepEqual(calls,[]);
+  await next.clear();
 });

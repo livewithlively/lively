@@ -18,7 +18,7 @@ function rig(options={}) {
   const state={power:{},phase:"stopped",snapshot:idle,proof};
   const machine={
     status:async()=>state.phase,
-    start:async()=>{log.push("start");state.phase="running";},
+    start:async()=>{log.push("start");state.phase="running";return "started";},
     stop:async()=>{log.push("stop");state.phase="stopped";},
     claim:async()=>{log.push("claim");},
     detach:async()=>{log.push("detach");},
@@ -149,7 +149,7 @@ test("재기동 회수 시 기동과 시험 및 신규 VM 회수 예외를 다�
   state.phase="running";
   state.snapshot={...idle,executorReady:false};
   machine.stopIfUninitialized=async()=>{log.push("unsafe");return true;};
-  const runtime=guestRuntime({reopen:async()=>({machine,folders:0,writable:false})});
+  const runtime=guestRuntime({reopen:async()=>({machine,confirmed:true,folders:0,writable:false})});
   assert.equal(await runtime.recover(),"draining");
   await runtime.tick();
   assert.deepEqual(log,["status","status"]);
@@ -310,4 +310,44 @@ test("잘못된 상태 응답은 일시적인 접속 지연으로 간주하지 �
   assert.equal(await runtime.prepare({}),"failed");
   assert.ok(!log.includes("probe"));
   assert.equal(runtime.phase(),"off");
+});
+test("기동 결과가 불명확하면 나중에 유휴로 보여도 다른 프로세스의 VM을 정리하지 않는다",async()=>{
+  for (const failure of ["list-failed","unknown","confirm-failed"]) {
+    const {runtime,machine,state,log}=rig();
+    machine.start=async()=>{
+      state.phase="running";
+      if (failure==="list-failed") throw Error("status-unavailable");
+      return failure==="unknown"?undefined:"started";
+    };
+    machine.confirm=async()=>{throw Error("write-failed");};
+    machine.stopIfUninitialized=async()=>{log.push("unsafe");return true;};
+    assert.equal(await runtime.prepare({}),"failed");
+    assert.equal(runtime.phase(),"unconfirmed");
+    await runtime.tick();
+    await runtime.shutdown();
+    assert.deepEqual(log,["claim"]);
+    assert.equal(state.phase,"running");
+    state.phase="stopped";
+    await runtime.tick();
+    assert.deepEqual(log,["claim","clear"]);
+    assert.equal(runtime.phase(),"off");
+  }
+});
+macTest("맥 기동 직전 다른 프로세스가 켜거나 상태 확인이 실패하면 기동·종료를 시도하지 않는다",async t=>{
+  for (const race of ["started-by-other","list-failed"]) {
+    const {options,mounts}=await macRig(t,{initial:"Stopped"});
+    let reads=0;
+    const actions=[];
+    const machine=macGuest({...options,run:async(_,args)=>{
+      if (args[0]!=="list") { actions.push(args[0]);throw Error("unexpected"); }
+      reads++;
+      if (reads===3 && race==="list-failed") throw Error("list-failed");
+      return JSON.stringify({vmType:"vz",name:options.name,dir:join(options.home,options.name),
+        status:reads<3?"Stopped":"Running",config:{mounts:[{location:mounts[0].path,writable:false}]}});
+    }});
+    const runtime=guestRuntime({install:async()=>machine,wait:noWait});
+    assert.equal(await runtime.prepare({},mounts),"failed");
+    await runtime.tick();
+    assert.deepEqual(actions,[]);
+  }
 });

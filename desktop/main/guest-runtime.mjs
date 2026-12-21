@@ -62,14 +62,20 @@ export function guestRuntime({root,install=installGuest,reopen=recoverGuest,noti
       if (!validSnapshot(s)) throw Error("unconfirmed");
       return s;
     };
-    const obj={machine,snapshot,folders,count,writable,closing:null,probing:false,preparing:false,ownsMachine:true};
+    const obj={machine,snapshot,folders,count,writable,closing:null,probing:false,preparing:false,ownsMachine:false,bootUncertain:false};
     const start=async()=>{
-      // 사전 확인 뒤 다른 프로세스가 먼저 부팅한 경우도 소유권을 갖지 않는다.
-      obj.ownsMachine=true;
-      if (await machine.start()==="already-running") {
-        obj.ownsMachine=false;
+      // start 요청만으로는 소유권을 얻지 않는다. 상태 조회가 실패한 뒤 다른
+      // 프로세스가 기동했을 수 있어, 나중에 running을 보더라도 추정하지 않는다.
+      obj.bootUncertain=true;
+      const outcome=await machine.start();
+      if (outcome==="already-running") {
+        obj.bootUncertain=false;
         throw Error("already-running");
       }
+      if (outcome!=="started") throw Error("unconfirmed-start");
+      await machine.confirm?.();
+      obj.ownsMachine=true;
+      obj.bootUncertain=false;
     };
     obj.host=guestHost({machine:{...machine,start},snapshot,folders,clock,idleMs});
     return obj;
@@ -83,6 +89,12 @@ export function guestRuntime({root,install=installGuest,reopen=recoverGuest,noti
     obj.closing=(async()=>{
       try {
         if (obj.probing) return phase;
+        if (obj.bootUncertain) {
+          // 확인되지 않은 기기는 실행기 호출·종료·마운트 편집 없이 관찰만 한다.
+          // 폴더가 남지 않은 정지 상태까지 확인된 뒤에만 기록을 없앤다.
+          const state=await obj.machine.status(false,true);
+          if (!["absent","stopped"].includes(state)) throw Error("unconfirmed-start");
+        }
         if (obj.ownsMachine) {
           await releasePreparation(obj);
           const state=stopped?"stopped":await obj.machine.status();
@@ -112,6 +124,8 @@ export function guestRuntime({root,install=installGuest,reopen=recoverGuest,noti
         const old=await reopen({root});
         if (!old) { update("off");return phase; }
         instance=track(old.machine,[],old.folders,old.writable);
+        instance.ownsMachine=old.confirmed===true;
+        instance.bootUncertain=!instance.ownsMachine;
         return await finish(instance);
       } catch { update("unconfirmed");return phase; }
     })();
@@ -141,8 +155,6 @@ export function guestRuntime({root,install=installGuest,reopen=recoverGuest,noti
       if (!["absent","stopped","rebind"].includes(await machine.status(true))) throw Error("already-running");
       signal.throwIfAborted();
       await machine.claim?.();
-      // 기록 직후 승인이 철회되면 우리가 만든 기록만 해제한다.
-      obj.ownsMachine=false;
       instance=obj;
       signal.throwIfAborted();
       if (await host.acquire("prepare",signals())!=="acquired") throw Error("not-running");

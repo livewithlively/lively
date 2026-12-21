@@ -143,11 +143,13 @@ export function macGuest({binary, home, name, mounts=[], image, imageSha256, rec
         state=await status();
       }
       await verifyFolders(mounts);
+      if (state==="stopped") state=await status();
       if (state==="running") return "already-running";
       if (state!=="stopped") throw Error("unknown-vm");
       await lima(["start","--tty=false","--timeout=6m",name]);
       if (await status() !== "running") throw Error("not-running");
       boot.begin(created);
+      return "started";
     },
     async probe(signal) {
       if (recoveryHash) throw Error("recovery-only");
@@ -221,9 +223,10 @@ export function windowsGuest({id,home,binary,run=execute,newlyProvisioned=false}
       const state=await status();
       if (state==="running") return "already-running";
       if (state!=="stopped") throw Error("unknown-vm");
-      await action("Start-VM -VM $vm | Out-Null");
+      await action("if ($vm.State -ne 'Off') {throw 'already-running'}; Start-VM -VM $vm -WarningAction Stop | Out-Null");
       if (await status()!=="running") throw Error("not-running");
       boot.begin(created);
+      return "started";
     },
     async stopIfUninitialized() {
       if (!await boot.confirm(snapshot)) return false;

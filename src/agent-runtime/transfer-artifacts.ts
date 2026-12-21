@@ -143,6 +143,7 @@ export function inspectTranscript(harness:string,id:string,raw:Buffer,toolFiles:
   const references=new Set<string>();
   const tools=createHash("sha256");
   let user=false,final=false,identified=false;
+  let codexTurn:string|null=null,completed=false;
   function tool(key:unknown,name:unknown,data:{type:string},output=false) {
     valid(typeof key==="string" && key.length>0);
     if (output) {
@@ -194,16 +195,42 @@ export function inspectTranscript(harness:string,id:string,raw:Buffer,toolFiles:
     } else if (harness==="codex") {
       const item=row.payload;
       if (row.type==="session_meta") { valid(!identified && item?.id===id); identified=true; }
+      // Codex 원본은 진행 설명도 assistant로 적는다. 마지막 턴의 시작, 최종 답,
+      // 같은 턴의 완료 사건이 순서대로 있어야 한다. 중단 뒤의 늦은 완료 사건은 무효다.
+      if (row.type==="event_msg") {
+        if (item?.type==="task_started") {
+          valid(typeof item.turn_id==="string" && item.turn_id.length);
+          codexTurn=item.turn_id;
+          user=final=completed=false;
+        } else if (item?.type==="task_complete") {
+          completed=codexTurn!==null && item.turn_id===codexTurn && user && final && pending.size===0;
+          codexTurn=null;
+        } else if (["turn_aborted","task_aborted","turn_cancelled","error"].includes(item?.type)) {
+          codexTurn=null;
+          user=final=completed=false;
+        } else if (item?.type==="user_message") {
+          user=true;
+          final=completed=false;
+        } else if (item?.type==="agent_message" && item.phase==="commentary") {
+          final=completed=false;
+        }
+        continue;
+      }
       if (row.type!=="response_item") continue;
       valid(typeof item?.type==="string");
       if (item.type==="message") {
-        if (item.role==="user") { user=true; final=false; }
-        if (item.role==="assistant" && item.content?.some((x:{text?:string})=>x.text?.trim())) final=true;
+        if (item.role==="user") { user=true; final=completed=false; }
+        if (item.role==="assistant") {
+          completed=false;
+          final=codexTurn!==null && item.phase==="final_answer" && Array.isArray(item.content) &&
+            item.content.some((x:{type?:string;text?:string})=>x.type==="output_text" && x.text?.trim());
+        }
       } else if (["function_call","custom_tool_call"].includes(item.type)) tool(item.call_id,item.name,item);
       else if (["function_call_output","custom_tool_call_output"].includes(item.type)) tool(item.call_id,null,item,true);
       else valid(!item.type.includes("_call"));
     } else valid(false);
   }
+  if (harness==="codex") valid(completed);
   valid(identified && user && final && !pending.size && toolFiles.size===references.size);
   return {calls,tools:tools.digest("hex")};
 }
