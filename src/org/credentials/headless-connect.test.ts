@@ -169,7 +169,7 @@ await t("★ N1 알림 한 건 — 창 주소 · 하네스×사유 중복키 · 
   assert.equal(sent.length, 1);
   assert.equal(sent[0].memberId, "kim");
   assert.equal(sent[0].appId, HEADLESS_NOTICE_APP);
-  assert.equal(sent[0].href, "#/me/ai");
+  assert.equal(sent[0].href, "#/me/ai?for=work");
   assert.equal(sent[0].href, HEADLESS_NOTICE_HREF);
   assert.equal(sent[0].dedupe_key, "headless-cred:claude:no_credential");
   assert.equal(sent[0].cooldownMs, 12 * 60 * 60_000);

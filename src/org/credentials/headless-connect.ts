@@ -676,8 +676,8 @@ async function lanesNaming(memberId: string): Promise<number> {
 export const HEADLESS_NOTICE_COOLDOWN_MS = 12 * 60 * 60_000;
 /** 알림을 싣는 빌트인 앱 — 알림 권한을 선언한 빌트인이다(apps/builtin/ai-session). */
 export const HEADLESS_NOTICE_APP = "ai-session";
-/** 누르면 갈 곳 — [내 AI 계정] 창(v2 main 이 이 주소를 받아 그 창을 연다). */
-export const HEADLESS_NOTICE_HREF = "#/me/ai";
+/** 누르면 갈 곳 — [환경설정 ▸ AI 계정] 의 자동 실행 쪽(v2 main 이 이 주소를 받아 그 창을 연다 · for=work #6657). */
+export const HEADLESS_NOTICE_HREF = "#/me/ai?for=work";
 
 /** (순수) 알림 한 건의 모양. */
 export function headlessNotice(o: { harness: string; reason: "no_credential" | "auth_failure"; label?: string | null }): {
@@ -687,8 +687,8 @@ export function headlessNotice(o: { harness: string; reason: "no_credential" | "
   return {
     title: "사람 없이 도는 작업이 멈췄어요",
     body: o.reason === "no_credential"
-      ? `증류·점검 같은 자동 작업을 내 ${name} 계정으로 돌려야 하는데, 쓸 수 있는 로그인이 없어 실행하지 못했어요. 내 AI 계정에서 ${name} 에 로그인하면 다시 돕니다.`
-      : `증류·점검 같은 자동 작업이 내 ${name} 계정 인증에 실패해 멈췄어요${o.label ? `(${o.label})` : ""}. 내 AI 계정에서 다시 연결해 주세요.`,
+      ? `증류·점검 같은 자동 작업을 내 ${name} 계정으로 돌려야 하는데, 쓸 수 있는 로그인이 없어 실행하지 못했어요. AI 계정에서 ${name} 계정을 연결하면 다시 돕니다.`
+      : `증류·점검 같은 자동 작업이 내 ${name} 계정 인증에 실패해 멈췄어요${o.label ? `(${o.label})` : ""}. AI 계정에서 다시 연결해 주세요.`,
     href: HEADLESS_NOTICE_HREF,
     dedupe_key: `headless-cred:${o.harness}:${o.reason}`,
   };

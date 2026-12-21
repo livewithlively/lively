@@ -11,7 +11,7 @@
 `org_connect_status` 의 그 앱 줄에서 **`provider` 칸이 없는** `ai` 길의 `state` 를 본다(`ai_app` 이 이 길로 모으는 앱 — 구글은 `gmail`). `provider:"chatgpt"` 인 `ai` 길은 이 스킬의 것이 아니다(`liv-connect-chatgpt`):
 - `connected` → 연결 전용이면 1에서 확인하고 끝낸다. 수집하는 앱만 3(목록 훑기)부터.
 - `reconnect` → 그 앱에 다시 로그인해야 한다 — 2의 «다시 로그인»으로 간다(브라우저가 있으면 당신이 한다). 이 길에도 `needs:"claude_login"` 이 있으면 아래 `connect` 줄처럼 Claude 로그인이 먼저다.
-- `connect` → 2(Claude 웹에서 커넥터 붙이기)의 «빠졌을 때»부터. 그 길에 `needs:"claude_login"` 이 있으면 먼저 Claude 로그인이다 — «라이블리 [내 설정 ▸ AI 계정 연결]에서 Claude 로그인을 먼저 해 주세요. 라이블리가 그 로그인으로 Claude 에 연결된 앱을 읽어요.» 로그인한 뒤 1로 확인한다.
+- `connect` → 2(Claude 웹에서 커넥터 붙이기)의 «빠졌을 때»부터. 그 길에 `needs:"claude_login"` 이 있으면 먼저 Claude 로그인이다 — «라이블리 [내 설정 ▸ AI 계정]에서 Claude 로그인을 먼저 해 주세요. 라이블리가 그 로그인으로 Claude 에 연결된 앱을 읽어요.» 로그인한 뒤 1로 확인한다.
 - `off` → `off_reason` 이 `blocked` 면 이 워크스페이스는 관리자 설정으로 이 길을 쓰지 않는다 — 그 사실을 한 줄로 말하고 앱 스킬의 다른 길로 돌아간다. `unknown` 이면 설정을 지금 못 읽은 것이다 — «지금은 이 길을 확인하지 못했어요. 잠시 뒤 다시 해 볼게요» 라고 말하고 다른 길로 간다(관리자가 껐다고 말하지 않는다). `member` 면 이 사람이 가져오기에서 **직접 꺼 둔 길**이다 — 대신 켜지 않는다. «이 길은 꺼 두셨어요» 라고 그 사실을 한 줄로 말하고 다른 길로 간다(관리자가 껐다고 말하지 않는다). 사람이 다시 켜 달라고 하면 그때 `me_connect_route_set { app, enabled:true }` 로 켠다. 켜면 도구가 `warning` 을 돌려준다 — 그 말대로 «꺼 두셨던 길을 다시 켰어요» 라고 사람에게 반드시 알린다.
 
 ## 원칙
@@ -26,7 +26,7 @@
 - `member_ai_connectors_refresh` 를 부른다(수 초~수십 초). 결과의 `record.scan.ok` 와 `record.connectors`(앱 · 상태)를 본다.
   - 15초 안에 다시 부르면 방금 값이 온다(`skipped:"recent"`) — 잠깐 뒤에 다시 부른다.
   - `skipped:"policy-off"`·`"policy-unknown"` → 이 워크스페이스는 관리자 설정으로 Claude 에 연결한 앱을 쓰지 않는다. 그 사실을 한 줄로 말하고 라이블리 연결(`liv-connect`)로 돌아간다.
-  - `scan.ok=false` 면 사유대로 말한다: `not-logged-in`·`not-claude-ai-login` = 서버에서 이 사람의 Claude 로그인이 확인되지 않는다([내 설정 ▸ AI 계정 연결]에서 Claude 로그인이 필요하다) · `timeout`·`no-capacity` = 지금 확인이 안 됐다(조금 뒤 다시) · `unconfirmed-empty` = 있던 앱이 한꺼번에 안 보였다 → 한 번 더 부른다.
+  - `scan.ok=false` 면 사유대로 말한다: `not-logged-in`·`not-claude-ai-login` = 서버에서 이 사람의 Claude 로그인이 확인되지 않는다([내 설정 ▸ AI 계정]에서 Claude 로그인이 필요하다) · `timeout`·`no-capacity` = 지금 확인이 안 됐다(조금 뒤 다시) · `unconfirmed-empty` = 있던 앱이 한꺼번에 안 보였다 → 한 번 더 부른다.
 - 상태는 `connected`(연결됨) · `needs-auth`(그 앱에 다시 로그인 필요) · `failed`(연결 실패)를 사람 말로 옮긴다. 모으려는 앱이 목록에 없거나 `needs-auth` · `failed` 면 2로 가서 붙인다.
 - 지금 수집 실행으로 모을 수 있는 앱은 슬랙·지메일·노션이다. 그 밖의 앱은 «연결돼 있지만 그 앱에서 자료를 모으는 길은 아직 없어요»라고 사실대로 말한다.
 

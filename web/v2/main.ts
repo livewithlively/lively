@@ -92,6 +92,7 @@ import { forkOthers, openForkPopover } from './session-fork.js';
 import { refreshNodes, runNodes, runPrefs } from './run-picker.js';
 import { computerLabel } from '../lib/node-platform.js';   // 곁칸 머리의 «도는 컴퓨터» 도 id 가 아니라 컴퓨터 이름으로
 import { openMeModal, type MeModalOpts } from './me-modal.js';   // #1898 — 클래식에서 올라온 부팅이 [화면] 자리를 되연다
+import type { AiAccountTab } from './ai-account-pane.js';
 import { bindOmniKey, omniOpen, setOmniHooks } from './omni.js';
 import { omniKeyHint } from '../lib/omni-chord.js';   // #5807 맨 윗줄 맨 왼쪽 단추가 검색일 때의 단축키 이름 — 검색칸 · 레일 [검색] 칸과 같은 이름
 import { isMacPlatform } from '../lib/finder-keys.js';
@@ -894,6 +895,7 @@ export async function bootV2(): Promise<void> {
   if (boot && routeKey(boot) === 'raw:welcome' && !boot.includes('resume=1')) boot = null;
   // #4051 — «내 AI 계정» 창 주소로 켰으면 탭은 평소대로 되살리고 창만 연다(ME_AI_ROUTE 머리말).
   const openAiAcct = !!boot && ME_AI_ROUTE.test(boot);
+  const bootHash = boot || '';
   if (openAiAcct) boot = null;
   // #5598 — «누가 무엇을 보나요» 다시 보기 주소(CLI 설치 끝 상자의 링크)로 켰으면 탭은 평소대로 되살리고 창만 연다.
   const openShare = !!boot && SHARE_GUIDE_ROUTE.test(boot);
@@ -1001,7 +1003,7 @@ export async function bootV2(): Promise<void> {
     //  주소는 지금 탭의 자리로 — 창을 닫고 새로고침해도 다시 안 열린다. replaceState 는 hashchange 를 안 낸다.
     const back = tabsApi.active().route || '#/';
     history.replaceState(null, '', location.pathname + location.search + (back.startsWith('#') ? back : '#' + back));
-    openMeModal({ tab: 'aiacct' });
+    openMeModal({ tab: 'aiacct', aiTab: meAiTab(bootHash) });
   }
   if (openShare) {
     const back = tabsApi.active().route || '#/';
@@ -1789,6 +1791,8 @@ function applyTabChrome(tab: ShellTab): void {
  *  않고 창만 연다. 한 곳에서 판정해야 두 자리가 어긋나지 않는다(어긋나면 부팅에서만 «모르는 화면» 탭이 선다).
  */
 const ME_AI_ROUTE = /^#\/me\/ai(?:[/?]|$)/;
+/** 그 창을 어느 쪽으로 펼지 — 자동 실행이 멈췄다는 알림은 for=work 를 싣는다(#6657 · 서버 HEADLESS_NOTICE_HREF). */
+const meAiTab = (h: string): AiAccountTab => (/[?&]for=work(?:&|$)/.test(h) ? 'work' : 'sessions');
 
 async function onHash(): Promise<void> {
   if (!tabsApi) return;
@@ -1814,7 +1818,7 @@ async function onHash(): Promise<void> {
   // #4051 — «내 AI 계정» 창으로 가는 주소(알림 «사람 없이 도는 작업이 멈췄어요» 가 가리킨다). 화면(탭)이 아니라 **창**이라
   //  탭을 만들지 않는다 — 창을 열고 주소만 지금 탭의 자리로 되돌린다(안 되돌리면 창을 닫은 뒤 새로고침에서 다시 열린다).
   if (ME_AI_ROUTE.test(hash)) {
-    openMeModal({ tab: 'aiacct' });
+    openMeModal({ tab: 'aiacct', aiTab: meAiTab(hash) });
     const back = tabsApi.active().route || '#/';
     suppressHash++;
     location.replace(location.pathname + location.search + (back.startsWith('#') ? back : '#' + back));

@@ -9,7 +9,7 @@ type Operation = 'install' | 'login' | 'logout';
 const delay = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
 
 // One immutable target per attempt. Switching cards never reuses a login URL or job ID.
-async function perform(device: ImportDevice, ai: string, operation: Operation, alive: () => boolean,
+export async function runOnDevice(device: ImportDevice, ai: string, operation: Operation, alive: () => boolean,
   challenge?: (r: Reply, submit: (code: string) => void) => void): Promise<void> {
   const id = crypto.randomUUID().replaceAll('-', '');
   const send = (action: string, code?: string): Promise<Reply> => api('/api/ui/me/ai-accounts/device',
@@ -35,7 +35,7 @@ async function perform(device: ImportDevice, ai: string, operation: Operation, a
 }
 
 export async function logoutOnDevice(device: ImportDevice, key: string): Promise<void> {
-  await perform(device, key, 'logout', () => true);
+  await runOnDevice(device, key, 'logout', () => true);
 }
 
 /**
@@ -149,7 +149,7 @@ export function devicePanel(d: ImportDevice, ai: string, install: boolean, close
     challenge = ''; fail(''); note('');
     if (install) paintInstall(); else paintLogin();
     try {
-      await perform(d, ai, install ? 'install' : 'login', () => active() && mine === attempt, authorize);
+      await runOnDevice(d, ai, install ? 'install' : 'login', () => active() && mine === attempt, authorize);
       if (!disposed && mine === attempt) { close(); await reload(); }
     } catch (error) {
       if (!active() || mine !== attempt) return;
