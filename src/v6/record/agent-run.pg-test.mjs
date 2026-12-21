@@ -137,7 +137,14 @@ try {
     return { status: res.status, json, text: text.slice(0, 300) };
   };
   const wake = (agent, tok, body = {}, o) => call("POST", `/api/ui/record/agents/${agent}/run`, tok, body, o);
-  const runRows = async () => (await itemsPool.query(`SELECT id, status, app_id, record_agent, requester, job_name, error FROM org_app_ai_run ORDER BY id`)).rows;
+  //  깨우기 · 정기 업무는 실행 코어로 간다(#6667 agent-runtime). 컨테이너 자리만 가짜다 — 접수 · 신원 · 계정 · 작업 행은 진짜로 돈다.
+  const launched = []; (await import(`${D}/agent-jobs/surface.js`)).setJobSurfaceForTest({ kind: "docker", subscriptionTranscripts: true, available: async () => true, unavailableMessage: () => "", launch: async (j) => { launched.push(j.id); return { container: "x" }; }, kill: async () => {}, paneView: async (j) => ({ cwd: j.cwd, gateway: "http://127.0.0.1", workspace: null }) });
+  await (await import(`${D}/agent-runtime/connect.js`)).connectAgentRuntime();
+  const runRows = async () => (await itemsPool.query(`SELECT r.id, r.state, r.mode, r.asked_agent, r.work, r.requester, j.requester AS job_by, j.record_agent, j.account_kind, j.label FROM org_agent_run r LEFT JOIN org_agent_run_segment s ON s.run_id=r.id LEFT JOIN org_agent_job j ON j.run_segment=s.id ORDER BY r.id`)).rows;
+  const oldRows = async () => Number((await itemsPool.query(`SELECT count(*)::int AS n FROM org_app_ai_run WHERE source IN ('schedule','web') OR record_agent IS NOT NULL`)).rows[0].n);
+  const settled = async (f) => { for (let k = 0; k < 100; k++) { const v = await f(); if (v) return v; await new Promise((r) => setTimeout(r, 50)); } return null; };
+  /** 그 실행이 끝난 것처럼 — 판이 하는 일(결과 보고)만 대신한다. */
+  const finish = async (runId) => { const jobs = await import(`${D}/agent-jobs/store.js`), rt = await (await import(`${D}/agent-runtime/live.js`)).agentRuntime(); const id = (await settled(async () => (await itemsPool.query(`SELECT j.id FROM org_agent_job j JOIN org_agent_run_segment s ON s.id=j.run_segment WHERE s.run_id=$1`, [runId])).rows[0]))?.id; await jobs.finishAgentJob(Number(id), { status: "done", error: null, from: ["queued", "starting", "running"] }); await rt.segmentEnded(String(id)); await settled(async () => (await itemsPool.query(`SELECT 1 FROM org_agent_run WHERE id=$1 AND ended_at IS NOT NULL`, [runId])).rowCount); };
 
   // ── N1 누가 깨우나 ──
   const n1 = {
@@ -155,35 +162,36 @@ try {
   chk("N2 · N3 책임자의 앱 동의 없이도 깨운다(동의 표지가 아니다) — 워크스페이스 API 키가 없으면 409 · 실행 행 없음",
     n3.status === 409 && n3.json?.code !== "consent_required" && /API 키/.test(n3.json?.error ?? n3.text) && (await runRows()).length === 0, [n3.status, n3.text]);
 
-  // ── N2 접수 → 작업 자리 없음(501) ──
+  // ── N2 접수 → 실행 코어의 실행 하나와 작업 하나 ──
   await setMemberSecret(GATEWAY_OWNER, "anthropic_api_key", "", { secret: "sk-ant-pgt-not-real" }, "pgt");
   const n2b = await wake("ar-solo", loginS, { routine: "daily" });
-  const rows2 = await runRows();
-  const fb2 = (await itemsPool.query(`SELECT id, delivered_run FROM agent_feedback WHERE id = ANY($1::bigint[]) ORDER BY id`, [[f1.feedback_id, f2.feedback_id]])).rows;
-  chk("N2 접수된다 — 실행 행(에이전트 · 리듬 · 기본 앱 · 누른 사람) · 작업 자리가 없어 501 · 실행 행은 실패로 닫힌다",
-    n2b.status === 501 && rows2.length === 1 && rows2[0].record_agent === "ar-solo" && rows2[0].job_name === "daily" && rows2[0].app_id === "agent-record"
-      && rows2[0].requester === SPONSOR && rows2[0].status === "failed", { n2b: [n2b.status, n2b.text], rows2 });
-  chk("N2 띄우지 못한 실행은 피드백을 «전달됨» 으로 지우지 않는다", fb2.every((f) => f.delivered_run == null), fb2);
+  const rows2 = await settled(async () => { const r = await runRows(); return r.length === 1 && r[0].record_agent ? r : null; }) ?? await runRows();
+  chk("N2 접수된다 — 실행 하나(에이전트 · 리듬 · 누른 사람)와 작업 하나 · 옛 길의 실행 행은 생기지 않는다",
+    n2b.status === 200 && n2b.json.run.ref === `conversation:r${rows2[0].id}` && rows2.length === 1 && rows2[0].asked_agent === "ar-solo" && rows2[0].work.routine === "daily" && rows2[0].work.title === "아침 확인" && rows2[0].mode === "autonomous"
+      && rows2[0].requester.trigger === "manual" && rows2[0].requester.actor.memberId === SPONSOR && rows2[0].requester.actor.assurance === "proven" && rows2[0].record_agent === "ar-solo" && rows2[0].label === "혼자 · 아침 확인" && (await oldRows()) === 0, { n2b: [n2b.status, n2b.text], rows2 });
+  const fb2 = await settled(async () => { const r = (await itemsPool.query(`SELECT id, delivered_run FROM agent_feedback WHERE id = ANY($1::bigint[]) ORDER BY id`, [[f1.feedback_id, f2.feedback_id]])).rows; return r.every((f) => f.delivered_run != null) ? r : null; });
+  chk("N2 뜬 실행에 실은 피드백은 그 실행 번호로 «전했다» 가 된다 · 할 일에 피드백이 의견으로 실린다", fb2?.every((f) => Number(f.delivered_run) === Number(rows2[0].id)) && rows2[0].work.text.includes("어제 전환을 잰다") && rows2[0].work.text.includes("숫자에 단위를") && !rows2[0].work.text.includes("이미 전한 말"), { fb2, text: rows2[0].work.text });
+  const again = await wake("ar-solo", loginS, { routine: "daily" });
+  chk("N2 같은 리듬이 아직 돌면 새로 돌리지 않고 도는 실행을 가리킨다", again.status === 409 && again.json?.code === "busy" && again.json?.run?.ref === n2b.json.run.ref && (await runRows()).length === 1, [again.status, again.text]);
+  await finish(rows2[0].id);
 
-  // ── N4 관리자는 남의 에이전트를 깨운다 — 요청 관계 안이면 그 관리자가 요청자 · 밖이면 에이전트 구성원이 요청자 ──
-  const n4b = await wake("ar-solo", loginO);
-  const lastRun = (await itemsPool.query(`SELECT requester, label FROM org_app_ai_run ORDER BY id DESC LIMIT 1`)).rows[0];
-  chk("N4 관리자가 깨운다(요청 관계 «모두» 안) — 앱 동의 없이 · requester = 그 관리자 · 이름표에 깨운 사람",
-    n4b.status === 501 && lastRun.requester === OWNER && /관리자 깨움/.test(lastRun.label), { n4b: [n4b.status, n4b.text], lastRun });
+  // ── N4 관리자는 남의 에이전트를 깨운다 — 요청 관계 안이면 그 관리자가 맡긴 쪽 · 밖이면 그 에이전트 자신의 일 ──
+  const n4b = await wake("ar-solo", loginO), lastRun = (await runRows()).at(-1);
+  chk("N4 관리자가 깨운다(요청 관계 «모두» 안) — 맡긴 쪽은 그 관리자다", n4b.status === 200 && lastRun.requester.actor.memberId === OWNER && lastRun.requester.trigger === "manual" && lastRun.work.routine === null && /지금 깨우기/.test(lastRun.work.text), { n4b: [n4b.status, n4b.text], lastRun });
+  await finish(lastRun.id);
   await record.call("agent_define", web, { key: "ar-narrow", name: "좁은", sponsor_member: SPONSOR, charter_md: "시험", reason: "시험", apply: true,
     requesters: [{ kind: "member", id: SPONSOR }] });
-  const n4c = await wake("ar-narrow", loginO);
-  const narrowRun = (await itemsPool.query(`SELECT requester, label FROM org_app_ai_run ORDER BY id DESC LIMIT 1`)).rows[0];
-  const narrowMember = (await itemsPool.query(`SELECT member_id FROM agent WHERE key = 'ar-narrow'`)).rows[0]?.member_id;
-  chk("N4' 요청 관계 밖 관리자가 깨우면 requester = 에이전트 구성원(관리자는 결과를 받지 않는다 — 격리 리뷰 R2 S3) · 이름표에 깨운 사람",
-    n4c.status === 501 && !!narrowMember && narrowRun.requester === narrowMember && /관리자 깨움/.test(narrowRun.label), { n4c: [n4c.status, n4c.text], narrowRun, narrowMember });
+  const n4c = await wake("ar-narrow", loginO), narrowRun = (await runRows()).at(-1); const runSeenBy = async (m) => (await (await import(`${D}/agent-runtime/store.js`)).seenRuns(m, { admin: m === OWNER, open: false, limit: 50 })).find((r) => String(r.id) === String(narrowRun.id));
+  chk("N4' 요청 관계 밖 관리자가 깨우면 그 에이전트 자신의 일로 돈다 — 관리자는 내용을 받지 않고 책임자가 본다 · 깨운 사람이 적힌다",
+    n4c.status === 200 && narrowRun.requester.actor.externalId === "agent:ar-narrow" && narrowRun.requester.actor.memberId === null && /관리자 .* 깨웠다/.test((await itemsPool.query(`SELECT prompt FROM org_agent_run WHERE id=$1`, [narrowRun.id])).rows[0].prompt) && (await runSeenBy(OWNER))?.mine === false && (await runSeenBy(SPONSOR))?.mine === true, { n4c: [n4c.status, n4c.text], narrowRun });
+  await finish(narrowRun.id);
 
   // ── N6 앱 토큰 — 실행 접수 도구(app_ai_run)를 동의받지 않은 앱(빌트인 「에이전트」 앱 포함)의 토큰은 에이전트 실행을 보내지 못한다 ──
   const builtinTok = await mint(SPONSOR, "app:agent-record", scopes, { appId: "agent-record" });
-  const before6 = (await runRows()).length;
+  const before6 = (await runRows()).length + (await oldRows());
   const n6 = await call("POST", "/api/ui/ai-runs", builtinTok, { agent_key: "ar-solo", prompt: "돌아라" }, { webUi: false });
   chk("N6 빌트인 「에이전트」 앱의 토큰으로 에이전트 실행을 보내면 403(앱이 동의받은 도구에 app_ai_run 이 없다) · 실행 행 없음",
-    n6.status === 403 && (await runRows()).length === before6, [n6.status, n6.text]);
+    n6.status === 403 && (await runRows()).length + (await oldRows()) === before6, [n6.status, n6.text]);
 
   // ── C2 리듬 ──
   const job = (id) => ({ id, action: "agent_routine", interval_sec: 600 });
@@ -192,24 +200,21 @@ try {
     unknown: await runAgentRoutine({ agent_key: "ar-nope", routine: "daily" }, job("agent:ar-nope:daily")),
     paused: await runAgentRoutine({ agent_key: "ar-paused", routine: "daily" }, job("agent:ar-paused:daily")),
   };
-  // C2' — 기본 앱을 함께 쓰는 다른 에이전트(ar-twin)의 같은 리듬 key(daily)가 돌고 있어도 ar-solo 의 daily 는 건너뛰지 않는다
+  // C2' — 다른 에이전트(ar-twin)의 같은 리듬 key(daily)가 돌고 있어도 ar-solo 의 daily 는 건너뛰지 않는다
   await record.call("agent_define", web, { key: "ar-twin", name: "쌍둥이", sponsor_member: SPONSOR, charter_md: "시험", reason: "시험", apply: true,
     routines: [{ key: "daily", title: "아침", cron: "0 9 * * 1-5", task_md: "잰다" }] });
-  const twinRun = (await itemsPool.query(`INSERT INTO org_app_ai_run(status, app_id, requester, requester_kind, kind, account_kind, executor, prompt, label, record_agent, job_name, source)
-    VALUES ('running', 'agent-record', $1, 'member', 'agent', 'api_key', 'job', 'p', '쌍둥이 · 아침', 'ar-twin', 'daily', 'schedule') RETURNING id`, [SPONSOR])).rows[0];
-  const twinSkip = await runAgentRoutine({ agent_key: "ar-twin", routine: "daily" }, job("agent:ar-twin:daily"));
+  const twin1 = await runAgentRoutine({ agent_key: "ar-twin", routine: "daily" }, { ...job("agent:ar-twin:daily"), last_run_at: "2026-12-20T00:00:00Z" });
+  const twinSkip = await runAgentRoutine({ agent_key: "ar-twin", routine: "daily" }, { ...job("agent:ar-twin:daily"), last_run_at: "2026-12-21T00:00:00Z" });
+  const twinDup = await runAgentRoutine({ agent_key: "ar-twin", routine: "daily" }, { ...job("agent:ar-twin:daily"), last_run_at: "2026-12-20T00:00:00Z" });
   const before = (await runRows()).length;
   const ok2 = await runAgentRoutine({ agent_key: "ar-solo", routine: "daily" }, job("agent:ar-solo:daily"));
-  await itemsPool.query(`UPDATE org_app_ai_run SET status='done' WHERE id=$1`, [twinRun.id]);
-  chk("C2' 같은 에이전트의 앞 실행은 건너뛴다 · 다른 에이전트의 같은 리듬 key 는 막지 않는다",
-    twinSkip.status === "skipped" && /앞 실행/.test(JSON.stringify(twinSkip.summary)) && !/앞 실행/.test(JSON.stringify(ok2.summary)), { twinSkip, ok2 });
-  const after = await runRows();
-  //  C2'' (#5827 2단계) — 다리(신호) · 지금 깨우기로 돈 같은 리듬이 아직이어도 정기 실행은 건너뛴다(출처를 가리지 않는다)
-  const bridgeRun = (await itemsPool.query(`INSERT INTO org_app_ai_run(status, app_id, requester, requester_kind, kind, account_kind, executor, prompt, label, record_agent, job_name, source)
-    VALUES ('running', 'agent-record', $1, 'member', 'agent', 'api_key', 'job', 'p', '쌍둥이 · 신호', 'ar-twin', 'daily', 'slack-bridge') RETURNING id`, [SPONSOR])).rows[0];
-  const bridgeSkip = await runAgentRoutine({ agent_key: "ar-twin", routine: "daily" }, job("agent:ar-twin:daily"));
-  await itemsPool.query(`UPDATE org_app_ai_run SET status='done' WHERE id=$1`, [bridgeRun.id]);
-  chk("C2'' 다리(신호)로 돈 같은 리듬이 아직이어도 정기 실행은 건너뛴다(출처를 가리지 않는다)", bridgeSkip.status === "skipped" && /앞 실행/.test(JSON.stringify(bridgeSkip.summary)), bridgeSkip);
+  chk("C2' 같은 에이전트의 앞 실행은 건너뛴다 · 같은 차례를 두 번 불러도 한 번 · 다른 에이전트의 같은 리듬 key 는 막지 않는다",
+    twin1.status === "ok" && twinSkip.status === "skipped" && /앞 실행/.test(JSON.stringify(twinSkip.summary)) && twinDup.status === "ok" && twinDup.summary.run === twin1.summary.run && ok2.status === "ok", { twin1, twinSkip, twinDup, ok2 });
+  const after = await runRows(); await finish(after.at(-1).id); await finish(Number(twin1.summary.run.split(":r")[1]));
+  //  C2'' (#5827 2단계) — 신호 · 지금 깨우기로 돈 같은 리듬이 아직이어도 정기 실행은 건너뛴다(출처를 가리지 않는다)
+  const byHand = await wake("ar-twin", loginS, { routine: "daily" }), bridgeSkip = await runAgentRoutine({ agent_key: "ar-twin", routine: "daily" }, { ...job("agent:ar-twin:daily"), last_run_at: "2026-12-22T00:00:00Z" });
+  chk("C2'' 사람이 깨운 같은 리듬이 아직이어도 정기 실행은 건너뛴다(출처를 가리지 않는다)", byHand.status === 200 && bridgeSkip.status === "skipped" && /앞 실행/.test(JSON.stringify(bridgeSkip.summary)), { byHand: byHand.status, bridgeSkip });
+  await finish((await runRows()).at(-1).id);
   await setAgentRecordEnabled(false, "pgt", "pgt");
   const off = await runAgentRoutine({ agent_key: "ar-solo", routine: "daily" }, job("agent:ar-solo:daily"));
   const offPlan = await attempt(() => planAgentRun("ar-solo", { trigger: "now" }));
@@ -218,8 +223,8 @@ try {
   await setAgentRecordEnabled(true, "pgt", "pgt");
   chk("C2 잡 id 가 리듬 앵커가 아니면 error · 없는 에이전트 · 멈춤 · 스위치 꺼짐은 skipped",
     c2.forged.status === "error" && c2.unknown.status === "skipped" && c2.paused.status === "skipped" && off.status === "skipped", { c2, off });
-  chk("C2 정상 리듬은 에이전트 구성원의 이름으로 접수까지 간다(실행 행 · 리듬 key · 출처 schedule) — 작업 자리가 없어 skipped(501)",
-    ok2.status === "skipped" && /501/.test(JSON.stringify(ok2.summary)) && after.length === before + 1 && after.at(-1).requester === "agent-ar-solo" && after.at(-1).job_name === "daily", { ok2, last: after.at(-1) });
+  chk("C2 정상 리듬은 그 에이전트 자신의 일로 돈다(실행 행 · 리듬 key · 출처 schedule) — 정기 작업에는 실행 번호가 남는다",
+    ok2.status === "ok" && ok2.summary.run === `conversation:r${after.at(-1).id}` && after.length === before + 1 && after.at(-1).requester.actor.externalId === "agent:ar-solo" && after.at(-1).requester.trigger === "schedule" && after.at(-1).work.routine === "daily", { ok2, last: after.at(-1) });
   chk("P1 · N1 스위치가 꺼진 워크스페이스는 실행 짓기 404 not_enabled · 지금 깨우기 404 · 금지 도구 빈 목록",
     offPlan.status === 404 && offPlan.code === "not_enabled" && offWake.status === 404 && offWake.json?.code === "not_enabled" && offDenied.length === 0, { offPlan, offWake: offWake.status, offDenied });
 
@@ -251,10 +256,10 @@ try {
   const runsOf = async (key) => (await record.call("agent_overview", { surface: "web", member: SPONSOR }, { agent: key })).runs.map((r) => r.label);
   const h1 = { m1: await runsOf("ar-m1"), lone: await runsOf("ar-lone"), solo: await runsOf("ar-solo") };
   chk("H1 실행 기록 — 박힌 에이전트의 실행만 · 옛 실행은 그 앱의 에이전트가 하나뿐일 때만",
-    JSON.stringify(h1.m1) === '["m1 의 실행"]' && JSON.stringify(h1.lone) === '["옛 실행(하나인 앱)"]' && h1.solo.length === 3 && h1.solo.every((l) => /^혼자 · /.test(l)), h1);
+    JSON.stringify(h1.m1) === '["m1 의 실행"]' && JSON.stringify(h1.lone) === '["옛 실행(하나인 앱)"]' && JSON.stringify(h1.solo) === '["아침 확인","지금 깨움","아침 확인"]', h1);
   const list = await record.call("agent_list", { surface: "web", member: SPONSOR }, {});
   const soloRow = list.agents.find((a) => a.key === "ar-solo");
-  chk("H1 목록에 마지막 실행 · 리듬 수", soloRow?.last_run?.label?.startsWith("혼자 · ") && soloRow.routines === 1, soloRow);
+  chk("H1 목록에 마지막 실행 · 리듬 수", soloRow?.last_run?.label === "아침 확인" && soloRow.last_run.status === "done" && soloRow.routines === 1, soloRow);
 
   // ── H2 회사 목표 — 잠긴 목적은 연결로도 드러나지 않는다 ──
   const g = (o) => record.call("goal_propose", { surface: "web", member: SPONSOR }, { reason: "시험", apply: true, criteria_md: "잰다", ...o });
