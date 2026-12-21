@@ -64,7 +64,8 @@ async function run(o: { mode: string; answer: (n: number, body: Body) => Body; t
   assert.equal(results.length, 1, "결과 보고는 한 번");
   return { ticks, result: results[0]!, code, heard: JSON.parse(fs.readFileSync(record, "utf8")) };
 }
-const readOf = (r: Run): number[] => [...r.ticks.flatMap((x) => x.read as number[]), ...(r.result.read as number[])];
+/** 읽었다고 알린 번호 — 답을 못 받은 박동과 마지막 보고가 같은 번호를 함께 실을 수 있다. 받는 쪽은 번호마다 한 번만 적는다(agent-runtime/store.markRead). */
+const readOf = (r: Run): number[] => [...new Set([...r.ticks.flatMap((x) => x.read as number[]), ...(r.result.read as number[])])];
 const once = (at: number, inputs: unknown[]) => (n: number): Body => (n === at ? { inputs } : {});
 
 await t("L1 말이 더 없으면 첫 말만 읽고, 턴이 끝나자마자 한 번 더 물은 뒤 입력을 닫아 끝난다", async () => {
