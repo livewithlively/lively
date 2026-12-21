@@ -6,6 +6,7 @@
 //  tenant_id 는 다른 표처럼 ensureTenantColumn 이 붙인다 — 자연키 UNIQUE 는 tenant_id 를 앞에 넣어 다시 만들고, 저장소(store.ts)의 upsert 는 그 꼴을 중재자로 쓴다.
 //   ⚠ 이 파일(스키마 초기화)에는 tenant_id 중재자를 쓰지 않는다 — 신규 설치에선 이 DDL 이 그 칸보다 먼저 돈다(db/tenant-column.test 가 지킨다).
 import type pg from "pg";
+import { initMessenger } from "./messenger.js";
 
 export async function initBridge(pool: pg.Pool): Promise<void> {
   //  org_slack_bridge — 다리 한 줄: 슬랙 앱 하나(앱 수준 토큰) ↔ 라이블리 앱 하나의 라우트.
@@ -130,4 +131,6 @@ export async function initBridge(pool: pg.Pool): Promise<void> {
   await pool.query(`CREATE INDEX IF NOT EXISTS org_bridge_agent_run_open_idx ON org_bridge_agent_run(bridge_id) WHERE replied_at IS NULL;`);
   await pool.query(`CREATE INDEX IF NOT EXISTS org_bridge_agent_run_thread_idx ON org_bridge_agent_run(bridge_id, channel, thread_ts);`);
   await pool.query(`CREATE INDEX IF NOT EXISTS org_bridge_agent_run_sender_idx ON org_bridge_agent_run(bridge_id, sender, created_at);`);
+  //  #6668 — 메신저 대화(다리로 받은 글을 대화 · 실행으로 잇고 진행 · 선택 · 중단 · 답을 보인다).
+  await initMessenger(pool);
 }

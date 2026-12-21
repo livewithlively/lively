@@ -1,0 +1,259 @@
+// 메신저 어댑터 — 슬랙(#6668). 슬랙의 메서드 · 칸 · 오류 이름은 이 파일과 blocks.ts · text.ts 안에만 있다. 봇 토큰은 이 객체 안에서만 살고 오류 글 · 기록에 싣지 않는다.
+//
+// ── 쓰는 것과 대체 ───────────────────────────────────────────────────────────────────────────
+//  처리 중 표시 · 중단 단추   agents.sessions.setStatus(+ agent_session_stopped 구독)   → 없으면 진행 글과 우리 [중단] 단추
+//  이어 쓰는 답               chat.startStream · appendStream · stopStream               → 없으면 글 하나를 chat.update 로 고쳐 쓴다
+//  물음 · 승인                단추 · 체크박스                                               → 늘 번호 답도 함께 받는다
+//  기능이 없다는 답(feature_disabled · missing_scope …)을 받으면 그 설치에서 한 시간 끄고 대체로 돈다. 한 자리에서만 안 되는 것이면 그 실행만 대체로 돈다.
+import { slackCall, slackError, slackOk, type SlackApiDeps, type SlackResult } from "../../org/bridge/slack/api.js";
+import type { BotIdentity } from "../../org/bridge/slack/plan.js";
+import { MessengerError, type MessengerAdapter, type OutMessage, type OutPlace, type PastLine, type PersonFacts } from "../adapter.js";
+import type { Caps, SessionStatus } from "../view.js";
+import { messageArgs } from "./blocks.js";
+import { fromSlackText, mentionedIds, quiet } from "./text.js";
+
+/** 한 글에 담는 글자 — 슬랙 상한 12,000 에서 코드 묶음을 닫고 여는 몫을 뺐다. */
+export const SLACK_PART_MAX = 11_000;
+const CAP_OFF_MS = 60 * 60_000;
+const FACTS_MS = 10 * 60_000;
+const META_TYPE = "lively_message";
+/** 우리 시계와 슬랙 시계가 어긋날 수 있는 폭 — 좁게 잡으면 방금 올린 글을 못 찾아 같은 답이 둘이 된다. */
+const CLOCK_SLACK_MS = 2 * 60_000;
+
+/** 다시 보내도 되는 막힘 — 슬랙이 받지 않았다고 분명히 말한 것. */
+const RETRY: ReadonlySet<string> = new Set(["ratelimited", "rate_limited", "service_unavailable", "request_timeout", "team_added_to_org", "messaging_processing_failed"]);
+/** 일부가 됐을 수도 있다고 슬랙이 말하는 고장. */
+const UNKNOWN: ReadonlySet<string> = new Set(["internal_error", "fatal_error"]);
+/** 그 기능이 이 설치에 없다. */
+const NO_FEATURE: ReadonlySet<string> = new Set(["feature_disabled", "missing_scope", "unknown_method", "not_allowed_token_type", "method_deprecated", "deprecated_endpoint", "enterprise_is_restricted"]);
+/** 토큰이 지금 듣지 않는다 — 어떤 대체로도 되지 않는다. 관리자가 토큰을 갈거나 다시 설치하면 풀리므로 잠깐 막힌 것으로 보고 간격을 두고 다시 한다. */
+const DEAD: ReadonlySet<string> = new Set(["invalid_auth", "not_authed", "account_inactive", "token_revoked", "token_expired", "access_denied"]);
+const CLOSED: ReadonlySet<string> = new Set(["message_not_in_streaming_state", "stopped_by_user"]);
+
+/** 설치마다 꺼 둔 기능 — 한 시간 뒤 다시 해 본다(관리자가 권한을 더했을 수 있다). */
+export class CapMemory {
+  private readonly m = new Map<string, { until: number; why: string }>();
+  off(install: string, f: keyof Caps, why: string, now: number): void { this.m.set(`${install}|${f}`, { until: now + CAP_OFF_MS, why }); }
+  usable(install: string, f: keyof Caps, now: number): boolean { return (this.m.get(`${install}|${f}`)?.until ?? 0) <= now; }
+  why(install: string, now: number): Partial<Record<keyof Caps, string>> {
+    const out: Partial<Record<keyof Caps, string>> = {};
+    for (const f of ["session", "stop", "stream"] as const) { const x = this.m.get(`${install}|${f}`); if (x && x.until > now) out[f] = x.why; }
+    return out;
+  }
+  clear(): void { this.m.clear(); }
+}
+/** 시간이 지나면 다시 묻는 기억(사람 · 채널 종류). */
+export class FactMemory<T> {
+  private readonly m = new Map<string, { at: number; v: T }>();
+  constructor(private readonly max = 5000) {}
+  get(k: string, now: number): T | undefined { const x = this.m.get(k); return x && now - x.at < FACTS_MS ? x.v : undefined; }
+  set(k: string, v: T, now: number): void { if (this.m.size >= this.max) this.m.clear(); this.m.set(k, { at: now, v }); }
+  clear(): void { this.m.clear(); }
+}
+export const slackCaps = new CapMemory();
+const people = new FactMemory<PersonFacts>();
+const places = new FactMemory<{ scope: "person" | "group" | "channel"; external: boolean }>();
+export function clearSlackMessengerCaches(): void { slackCaps.clear(); people.clear(); places.clear(); }
+
+const objOf = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : {});
+const sOf = (v: unknown): string | null => (typeof v === "string" && v ? v : null);
+/** 마크다운 표시 · 빈칸을 뺀 글 — 슬랙이 바꿔 저장한 글과 우리가 보낸 글의 앞머리를 견준다. */
+const bare = (s: string): string => String(s ?? "").replace(/[^\p{L}\p{N}]+/gu, "").slice(0, 60);
+/** ms → 슬랙 시각 글(찾기 범위). */
+const tsOf = (ms: number): string => `${Math.max(0, Math.floor(ms / 1000))}.000000`;
+
+export interface SlackAdapterInit {
+  /** 기능 · 사람 기억을 가르는 열쇠(워크스페이스 · 설치) */
+  install: string;
+  token: string;
+  bot: BotIdentity;
+  api: SlackApiDeps;
+  now(): number;
+  /** 새로 꺼진 기능을 알린다(다리 상태) */
+  onDisabled?(f: keyof Caps, why: string): void;
+}
+
+export class SlackMessenger implements MessengerAdapter {
+  readonly system = "slack";
+  readonly partMax = SLACK_PART_MAX;
+  /** 표식(metadata)을 받지 않는 설치면 끈다 */
+  private marks = true;
+  constructor(private readonly o: SlackAdapterInit) {}
+
+  caps(): Caps {
+    const now = this.o.now(), on = (f: keyof Caps): boolean => slackCaps.usable(this.o.install, f, now);
+    return { session: on("session"), stop: on("session") && on("stop"), stream: on("stream") };
+  }
+  disable(f: keyof Caps, why: string): void {
+    slackCaps.off(this.o.install, f, why, this.o.now());
+    this.o.onDisabled?.(f, why);
+  }
+
+  /** 부르고 결과를 가른다. feature 가 있으면 «대체가 있는 호출» 이다 — 분명한 거절은 모두 unsupported 로 돌려 대체로 돌게 한다. */
+  private async call(method: string, args: Record<string, unknown>, o: { json?: boolean; feature?: keyof Caps } = {}): Promise<Record<string, unknown>> {
+    let r: SlackResult;
+    try { r = await slackCall(this.o.token, method, args, { json: o.json ?? true }, this.o.api); }
+    catch (e) { throw new MessengerError("unknown", String((e as Error)?.message ?? e).slice(0, 200)); }
+    if (slackOk(r)) return r.body ?? {};
+    const code = slackError(r), text = `${method}: ${code}`;
+    if (r.status === 429 || RETRY.has(code) || DEAD.has(code)) throw new MessengerError("retry", text, { code, afterMs: r.retryAfterS ? Math.min(r.retryAfterS, 300) * 1000 : undefined });
+    if (r.truncated || r.status >= 500 || UNKNOWN.has(code)) throw new MessengerError("unknown", text, { code });
+    if (CLOSED.has(code)) throw new MessengerError("closed", text, { code });
+    if (code === "streaming_state_conflict") throw new MessengerError("streaming", text, { code });
+    if (code === "message_not_found") throw new MessengerError("gone", text, { code });
+    if (o.feature) throw new MessengerError("unsupported", text, { code, feature: o.feature, ...(NO_FEATURE.has(code) ? {} : { here: true }) });
+    throw new MessengerError("refused", text, { code });
+  }
+
+  async session(at: OutPlace, status: SessionStatus, o: { title?: string; initiator?: string | null }): Promise<void> {
+    const b = await this.call("agents.sessions.setStatus", {
+      channel_id: at.channel, thread_ts: at.thread, status,
+      ...(o.title ? { title: o.title.slice(0, 200) } : {}), ...(o.initiator ? { initiator_user_id: o.initiator } : {}),
+    }, { feature: "session" });
+    const warned = [sOf(b.warning), ...(Array.isArray(objOf(b.response_metadata).warnings) ? objOf(b.response_metadata).warnings as unknown[] : [])].join(" ");
+    if (warned.includes("missing_agent_session_stopped_event_subscription")) this.disable("stop", "슬랙 앱이 agent_session_stopped 이벤트를 구독하지 않아 슬랙의 중단 단추가 보이지 않습니다");
+  }
+
+  private async send(at: OutPlace, m: OutMessage): Promise<{ channel: string; ref: string }> {
+    const args = { channel: at.channel, ...(at.thread ? { thread_ts: at.thread } : {}), ...messageArgs(m, m.rich === true), unfurl_links: false, unfurl_media: false };
+    const mark = m.mark && this.marks ? { metadata: { event_type: META_TYPE, event_payload: { id: m.mark } } } : {};
+    let b: Record<string, unknown>;
+    try { b = await this.call("chat.postMessage", { ...args, ...mark }); }
+    catch (e) {
+      if (!(e instanceof MessengerError) || !/metadata/.test(e.o.code ?? "") || !("metadata" in mark)) throw e;
+      this.marks = false;
+      b = await this.call("chat.postMessage", args);
+    }
+    const ref = sOf(b.ts);
+    if (!ref) throw new MessengerError("unknown", "chat.postMessage: 올린 글의 자리를 받지 못했습니다");
+    return { channel: sOf(b.channel) ?? at.channel, ref };
+  }
+  async post(at: OutPlace, m: OutMessage): Promise<string> { return (await this.send(at, m)).ref; }
+  /** 사람 id 를 channel 로 보내면 그 사람과의 1:1 자리에 올라간다(chat.postMessage «Post to a direct message channel»). 자리를 여는 권한이 따로 필요 없다. */
+  async direct(externalId: string, m: OutMessage): Promise<{ channel: string; ref: string }> { return this.send({ channel: externalId, thread: null }, m); }
+  async directPlace(externalId: string): Promise<string | null> {
+    let cursor = "";
+    for (let page = 0; page < 10; page++) {
+      let b: Record<string, unknown>;
+      try { b = await this.call("conversations.list", { types: "im", limit: 1000, ...(cursor ? { cursor } : {}) }, { json: false }); }
+      catch (e) { if (e instanceof MessengerError && e.kind === "refused") return null; throw e; }
+      const hit = (Array.isArray(b.channels) ? b.channels : []).map(objOf).find((c) => c.user === externalId);
+      if (hit) return sOf(hit.id);
+      cursor = sOf(objOf(b.response_metadata).next_cursor) ?? "";
+      if (!cursor) return null;
+    }
+    return null;
+  }
+  async edit(at: OutPlace, ref: string, m: OutMessage): Promise<void> { await this.call("chat.update", { channel: at.channel, ts: ref, ...messageArgs(m, m.rich === true) }); }
+  async remove(at: OutPlace, ref: string): Promise<void> { await this.call("chat.delete", { channel: at.channel, ts: ref }); }
+
+  async streamStart(at: OutPlace, text: string, recipient: string | null): Promise<string> {
+    const b = await this.call("chat.startStream", {
+      channel: at.channel, thread_ts: at.thread, markdown_text: quiet(text),
+      ...(recipient ? { recipient_user_id: recipient, ...(this.o.bot.team_id ? { recipient_team_id: this.o.bot.team_id } : {}) } : {}),
+    }, { feature: "stream" });
+    const ref = sOf(b.ts);
+    if (!ref) throw new MessengerError("unknown", "chat.startStream: 올린 글의 자리를 받지 못했습니다");
+    return ref;
+  }
+  async streamAppend(at: OutPlace, ref: string, text: string): Promise<void> { await this.call("chat.appendStream", { channel: at.channel, ts: ref, markdown_text: quiet(text) }); }
+  async streamStop(at: OutPlace, ref: string, text: string, status: SessionStatus): Promise<void> {
+    await this.call("chat.stopStream", { channel: at.channel, ts: ref, ...(text ? { markdown_text: quiet(text) } : {}), session_status: status });
+  }
+
+  async whisper(at: OutPlace, externalId: string, text: string): Promise<void> {
+    //  1:1 자리는 본래 그 사람만 본다. 채널이면 그 사람에게만 보이는 글로 — 답글이 하나도 없는 글 아래에는 보이지 않으므로 그때 at.thread 는 비워 온다.
+    if (at.channel.startsWith("D")) { await this.send(at, { text }); return; }
+    await this.call("chat.postEphemeral", { channel: at.channel, user: externalId, ...(at.thread ? { thread_ts: at.thread } : {}), markdown_text: quiet(text) });
+  }
+  async ack(at: OutPlace, ref: string): Promise<void> {
+    await this.call("reactions.add", { channel: at.channel, timestamp: ref, name: "eyes" }).catch(() => undefined);
+  }
+
+  async find(at: OutPlace, q: { mark: string; head: string; since: number; known: string[] }): Promise<string | null> {
+    const from = q.since - CLOCK_SLACK_MS;
+    const range = { channel: at.channel, oldest: tsOf(from), inclusive: true, limit: 100, include_all_metadata: true };
+    let b: Record<string, unknown>;
+    try { b = await this.call(at.thread ? "conversations.replies" : "conversations.history", at.thread ? { ...range, ts: at.thread } : range, { json: false }); }
+    catch (e) {
+      //  읽을 권한이 없으면 찾을 수 없다 — 없는 것으로 보고 다시 올린다(답이 사라지는 것보다 겹치는 편이 낫다).
+      if (e instanceof MessengerError && e.kind === "refused") return null;
+      throw e;
+    }
+    const mine = (Array.isArray(b.messages) ? b.messages : []).map(objOf)
+      .filter((m) => !q.known.includes(String(m.ts)) && ((this.o.bot.bot_id && m.bot_id === this.o.bot.bot_id) || (this.o.bot.user_id && m.user === this.o.bot.user_id)));
+    const marked = mine.find((m) => objOf(objOf(m.metadata).event_payload).id === q.mark);
+    if (marked) return sOf(marked.ts);
+    const head = bare(q.head);
+    const same = head.length >= 4 ? mine.find((m) => !objOf(m.metadata).event_type && Number(m.ts) * 1000 >= from && bare(sOf(m.text) ?? "").startsWith(head.slice(0, 40))) : undefined;
+    return same ? sOf(same.ts) : null;
+  }
+
+  /** 글이 부른 사람들의 이름 — 못 읽은 사람은 뺀다(글에는 «슬랙 사용자» 로 적힌다). */
+  private async namesIn(texts: string[]): Promise<Map<string, string>> {
+    const ids = [...new Set(texts.flatMap(mentionedIds))].filter((id) => id !== this.o.bot.user_id).slice(0, 15);
+    const got = await Promise.all(ids.map(async (id) => [id, (await this.person(id).catch(() => null))?.name ?? null] as const));
+    return new Map(got.filter((x): x is readonly [string, string] => x[1] !== null));
+  }
+  async readable(text: string): Promise<string> { return fromSlackText(text, { botUserId: this.o.bot.user_id, names: await this.namesIn([text]) }); }
+
+  async past(at: OutPlace, before: string, limit: number): Promise<PastLine[]> {
+    if (!at.thread) return [];
+    const got: Array<Record<string, unknown>> = [];
+    let cursor = "";
+    for (let page = 0; page < 5; page++) {
+      let b: Record<string, unknown>;
+      try { b = await this.call("conversations.replies", { channel: at.channel, ts: at.thread, latest: before, inclusive: false, limit: 200, ...(cursor ? { cursor } : {}) }, { json: false }); }
+      catch (e) { if (got.length) break; throw e; }   // 앞쪽이라도 읽었으면 그것으로 한다
+      got.push(...(Array.isArray(b.messages) ? b.messages : []).map(objOf));
+      cursor = sOf(objOf(b.response_metadata).next_cursor) ?? "";
+      if (!cursor || b.has_more === false) break;
+    }
+    const seen = new Set<string>();
+    const rows = got.filter((m) => { const ts = sOf(m.ts); return ts !== null && Number(ts) < Number(before) && !seen.has(ts) && (seen.add(ts), true); }).sort((a, b) => Number(a.ts) - Number(b.ts));
+    const kept = rows.length > limit ? [rows[0]!, ...rows.slice(-(limit - 1))] : rows;
+    const names = await this.namesIn(kept.map((m) => sOf(m.text) ?? ""));
+    return kept.map((m) => ({
+      externalId: sOf(m.bot_id) ? null : sOf(m.user), botId: sOf(m.bot_id),
+      mine: !!(this.o.bot.bot_id && m.bot_id === this.o.bot.bot_id) || !!(this.o.bot.user_id && m.user === this.o.bot.user_id),
+      text: fromSlackText(sOf(m.text) ?? "", { botUserId: null, names }), at: new Date(Number(m.ts) * 1000).toISOString(),
+    }));
+  }
+
+  async person(externalId: string): Promise<PersonFacts> {
+    const k = `${this.o.install}|${externalId}`, hit = people.get(k, this.o.now());
+    if (hit) return hit;
+    const u = objOf((await this.call("users.info", { user: externalId }, { json: false })).user);
+    const p = objOf(u.profile);
+    const email = sOf(p.email);
+    const teams = objOf(u.enterprise_user).teams, home = sOf(u.team_id), us = this.o.bot.team_id;
+    const facts: PersonFacts = {
+      name: sOf(p.display_name) ?? sOf(p.real_name) ?? sOf(u.real_name) ?? sOf(u.name),
+      email: email?.includes("@") ? email.trim().toLowerCase() : null, emailConfirmed: u.is_email_confirmed !== false,
+      active: u.deleted !== true, bot: u.is_bot === true || u.is_app_user === true,
+      //  손님 계정 · 다른 회사 사람. 큰 조직(Enterprise)은 집 팀이 달라도 우리 팀에 든 사람일 수 있어 든 팀 목록까지 본다.
+      outside: u.is_restricted === true || u.is_ultra_restricted === true || u.is_stranger === true || (!!us && !!home && home !== us && !(Array.isArray(teams) && teams.includes(us))),
+    };
+    people.set(k, facts, this.o.now());
+    return facts;
+  }
+  async byEmail(email: string): Promise<string | null> {
+    try { const u = objOf((await this.call("users.lookupByEmail", { email }, { json: false })).user); return u.deleted === true || u.is_bot === true ? null : sOf(u.id); }
+    catch (e) { if (e instanceof MessengerError && e.kind === "refused") return null; throw e; }
+  }
+  addressKind(address: string): "person" | "place" | null { return /^[UW][A-Z0-9]{2,30}$/.test(address) ? "person" : /^[CG][A-Z0-9]{2,30}$/.test(address) ? "place" : null; }
+
+  async placeOf(channel: string): Promise<{ scope: "person" | "group" | "channel"; external: boolean }> {
+    const k = `${this.o.install}|${channel}`, hit = places.get(k, this.o.now());
+    if (hit) return hit;
+    let c: Record<string, unknown>;
+    try { c = objOf((await this.call("conversations.info", { channel }, { json: false })).channel); }
+    catch { return { scope: channel.startsWith("D") ? "person" : "group", external: !channel.startsWith("D") }; }   // 모르면 닫힌 쪽 — 기억하지 않는다
+    const out = {
+      scope: c.is_im === true ? "person" as const : c.is_mpim === true || c.is_private === true || c.is_group === true ? "group" as const : "channel" as const,
+      external: c.is_ext_shared === true || c.is_pending_ext_shared === true || (c.is_shared === true && c.is_org_shared !== true),
+    };
+    places.set(k, out, this.o.now());
+    return out;
+  }
+}
