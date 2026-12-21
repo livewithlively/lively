@@ -17,7 +17,7 @@
 //           'system' 정기 작업 · 서버 안에서 부른 것
 //  member   구성원 id          admin  관리자인가          agent  이 호출의 에이전트(표의 행) — 없으면 null
 //  session_id · agent_job_id · session_reads(그 세션의 지식 찾기 기록 — 결정을 정할 때 «본 것» 으로 옮긴다)
-import { runChoiceOf } from "./run-setup.js";
+import { runChoiceOf, withChoice } from "./run-setup.js";
 import { createHash } from "node:crypto";
 import pg from "pg";
 import { itemsPool, withTx } from "../../db/client.js";
@@ -263,7 +263,7 @@ export async function judgeOf(q: Q, cr: Row): Promise<string> {
     //   책임자 혼자 정하면 자기가 없는 비공개 채널에 회사 봇 이름으로 쓰게 할 수 있다(격리 리뷰 2단계 R1 F9).
     if (cr.kind === "agent_change" && cr.payload?.patch && Object.prototype.hasOwnProperty.call(cr.payload.patch, "writes")) return "role:admin";
     //  #6666 — 도는 컴퓨터를 바꾸면 그 컴퓨터의 셸을 쓰게 된다. 책임자 혼자 정하지 않는다. 모델 · 생각 깊이만 바꾸는 것은 종전대로 책임자가 정한다.
-    if (cr.kind === "agent_change" && cr.payload?.patch && "run_setup" in cr.payload.patch && runChoiceOf(cr.payload.patch.run_setup).node !== runChoiceOf(agent.run_setup).node) return "role:admin";
+    if (cr.kind === "agent_change" && cr.payload?.patch && "run_setup" in cr.payload.patch && withChoice(agent.run_setup, cr.payload.patch.run_setup).node !== runChoiceOf(agent.run_setup).node) return "role:admin";
     //  #6666 — 기본 에이전트의 이름 · 맡은 역할은 구성원 모두의 세션 첫머리에도 실린다(org/delivery/publish). 공통 문구를 고치는 것과 같은 일이라, 그것과 같이 관리자가 판정한다.
     if (cr.kind === "agent_change" && cr.payload?.patch && ["name", "charter_md"].some((k) => k in cr.payload.patch) && (await (await import("./default-agent.js")).isDefaultAgent(q, agent.id))) return "role:admin";
     const r = area ? await rightFor(q, agent.id, area) : null;
@@ -609,7 +609,7 @@ export async function applyChange(q: Q, c: RecordCtx, cr: Row, by: string, edits
         const likeMember = typeof p.patch?.like_member === "boolean" ? { like_member: p.patch.like_member } : null;
         await setBefore({ ...pick(before, Object.keys(p.patch)), ...(likeMember ? pick(await q.one(`SELECT like_member FROM agent_default WHERE id = 1 AND agent_id = $1`, [before.id]), ["like_member"]) : {}) });
         if (likeMember) await q.all(`UPDATE agent_default SET like_member = $1 WHERE id = 1 AND agent_id = $2`, [likeMember.like_member, before.id]);
-        a = await q.upd("agent", { id: before.id }, { ...pick(p.patch, COLS), updated_at: now });
+        a = await q.upd("agent", { id: before.id }, { ...pick(p.patch, COLS), ...("run_setup" in p.patch ? { run_setup: withChoice(before.run_setup, p.patch.run_setup) } : {}), updated_at: now });
         const what = Object.keys(p.patch);
         msg = p.patch.stage ? `단계: ${STAGE_KO[before.stage]} → ${STAGE_KO[p.patch.stage]}`
           : what.some((k) => SETTING_KO[k])

@@ -627,7 +627,7 @@ async function tabSettings(o: J, redraw: () => void): Promise<HTMLElement> {
     save.disabled = true;
     try {
       const r = await api('/api/ui/record/agents/define', { method: 'POST', body: JSON.stringify({ key: a.key, ...patch, reason: reason.value.trim() || '「에이전트」 화면에서 설정을 바꿈', apply: true }) });
-      toast(r?.status === 'applied' ? '저장했어요 — 다음 실행부터 적용돼요' : `${who(r?.judge)} 님의 판정을 기다려요`);
+      toast(r?.status === 'applied' ? '저장했어요 — 다음 실행부터 적용돼요' : r?.judge === 'role:admin' ? '관리자가 확정하면 바뀌어요' : `${who(r?.judge)} 님이 확정하면 바뀌어요`);
       redraw();
     } catch (e) { save.disabled = false; toast(errText(e), true); }
   });

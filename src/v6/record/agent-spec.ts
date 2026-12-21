@@ -3,7 +3,7 @@
 //   설정이 기록에 있으면 바꾸는 즉시 다음 실행부터 먹고, 바뀐 이력은 변경안으로 남고, 권한(도구)을 넓히는 것은 사람이 판정한다.
 //  DB 를 읽는 쪽(어느 에이전트 · 어느 리듬 · 아직 전하지 않은 피드백)은 agent-run.ts, 받는 자리는 tools-write.ts agent_define.
 
-import { choiceText } from "./run-setup.js";
+import { choiceChange } from "./run-setup.js";
 
 /** 리듬 한 줄 — 정기 실행 하나. cron 은 조직 시간대(기본 Asia/Seoul)의 벽시계 5칸(분 시 일 월 요일). */
 /** cron 이 빈 글이면 정해 둔 때가 없는 리듬이다 — 바깥 앱 신호(다리의 에이전트 경로) · 지금 깨우기로만 돈다(#5827 2단계 — 슬랙 리마인더가 깨우는 스크럼). */
@@ -255,7 +255,7 @@ export function feedbackSection(feedback: ComposeInput["feedback"], room: number
 export const STAGE_SHORT: Readonly<Record<string, string>> = { learning: "파악하는 중", probation: "수습", working: "일하는 중", paused: "멈춤", retired: "물러남" };
 
 /** 사람 · 앱을 부를 이름 — 부르는 쪽이 DB 에서 읽어 준다(모르면 id 그대로). */
-export interface AgentChangeNames { member: (id: string) => string; app: (id: string) => string; team?: (id: string) => string }
+export interface AgentChangeNames { member: (id: string) => string; app: (id: string) => string; team?: (id: string) => string; node?: (id: string) => string }
 
 /** 이름은 6개까지 적고 나머지는 «외 n개». */
 const NAMES_SHOWN = 6;
@@ -339,7 +339,7 @@ function writesChange(before: unknown, after: unknown, known: boolean): string |
 export function agentChangeEffect(p: { create?: Record<string, unknown> | null; patch?: Record<string, unknown> | null },
   before: Record<string, unknown> | null, names: AgentChangeNames): string {
   const appWord = (v: unknown): string => (v == null || v === "" ? "기본 앱" : names.app(String(v)));
-  const stageWord = (v: unknown): string => STAGE_SHORT[String(v)] ?? String(v);
+  const stageWord = (v: unknown): string => STAGE_SHORT[String(v)] ?? String(v), nodeWord = names.node ?? ((id: string): string => id);
   if (p.create) {
     const c = p.create, tools = strs(c.tools), routines = routineList(c.routines);
     const parts = [
@@ -350,6 +350,7 @@ export function agentChangeEffect(p: { create?: Record<string, unknown> | null; 
       routines.length ? `리듬 ${someOf(routines.map(routineName), ", ")}` : null,
       Array.isArray(c.requesters) ? requestersChange(null, c.requesters, false, names) : null,
       Array.isArray(c.writes) && c.writes.length ? writesChange(null, c.writes, false) : null,
+      c.run_setup ? choiceChange(null, c.run_setup, false, nodeWord) : null,
     ].filter(Boolean);
     return `새 에이전트를 만든다: «${String(c.name || c.key)}» — ${parts.join(" · ")}`;
   }
@@ -368,7 +369,7 @@ export function agentChangeEffect(p: { create?: Record<string, unknown> | null; 
       case "instructions_md": parts.push(String(patch[k] ?? "").trim() ? "일하는 방식" : "일하는 방식 비움"); break;
       case "tools": { const x = toolsChange(b.tools, patch.tools, known); if (x) parts.push(x); break; }
       case "like_member": parts.push(patch.like_member ? "구성원과 같은 기본 도구를 함께 쓴다" : "구성원과 같은 기본 도구를 쓰지 않는다(손발에서 고른 것만)"); break;
-      case "run_setup": parts.push(arrow(k, choiceText)); break;
+      case "run_setup": { const x = choiceChange(b.run_setup, patch.run_setup, known, nodeWord); if (x) parts.push(x); break; }
       case "routines": { const x = routinesChange(b.routines, patch.routines, known); if (x) parts.push(x); break; }
       case "requesters": { const x = requestersChange(b.requesters, patch.requesters, known, names); if (x) parts.push(x); break; }
       case "writes": { const x = writesChange(b.writes, patch.writes, known); if (x) parts.push(x); break; }

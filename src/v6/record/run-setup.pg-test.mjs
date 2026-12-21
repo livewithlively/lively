@@ -9,7 +9,8 @@
 //   T5  정해 둔 업무(그 에이전트 자신) → 켬 · 제 홈 / 다른 에이전트의 이름을 댄 업무 → 끔
 //   T6  칸이 아직 없는 DB(롤 창) → 기본값으로 돈다
 //   C1  설정 화면 — 모델 · 생각 깊이 · 컴퓨터와 고를 수 있는 컴퓨터를 준다(남의 컴퓨터는 이름도 없다)
-//   C2  책임자가 모델만 바꾼다 → 바로 된다 · 컴퓨터를 바꾼다 → 관리자의 판정을 기다린다 · 관리자가 바꾼다 → 다음 실행부터 그 컴퓨터다
+//   C2  책임자가 모델만 바꾼다 → 바로 된다 · 컴퓨터를 바꾼다 → 관리자의 판정을 기다린다 · 확정하면 다음 실행부터 그 컴퓨터다 · 기다리는 사이 바꾼 모델은 되돌아가지 않는다
+//   C4  판정함의 글 — 바뀌는 칸만 · 컴퓨터는 이름과 주인으로
 //   C3  고를 수 없는 컴퓨터 · 모르는 깊이 → 거절되고 그대로다 · 책임자를 바꾸면 그 사람의 컴퓨터를 다시 고르라고 한다
 //   R1  최근 실행 — 실행 코어의 것과 옛 길의 것이 때 차례로 섞인다 · 다른 에이전트의 것은 없다
 //   R2  대화는 어디서 돌아 어떻게 끝났는지만 — 물은 말 · 답 · 실패한 까닭이 책임자에게도 실리지 않는다 / 맡긴 일의 결과와 실패한 까닭은 책임자와 관리자만 본다
@@ -50,8 +51,12 @@ await policyWorld("run_setup", async ({ D1, P, U1, U3_COLLEAGUE, W1, ask, chk, d
   const saved = async () => (await sql(W1, `SELECT run_setup FROM agent WHERE key = 'closed'`))[0].run_setup, see = (who, admin = false) => inW(W1, () => record.call("agent_overview", { surface: "web", member: who, admin }, { agent: "closed" }));
   const o1 = await see("sp");
   chk("★ C1 설정 화면은 고를 수 있는 컴퓨터만 준다 — 함께 쓰는 것과 책임자의 것", eq([o1.spec.run.model, o1.spec.run.effort, o1.spec.run.node], [null, null, null]) && o1.spec.run.nodes.map((n) => n.id).sort().join() === "mac-sp,team-mac" && !JSON.stringify(o1.spec.run).includes("두리의 맥"), o1.spec.run);
-  const m1 = await sponsor({ model: "claude-opus-5-5", effort: "high" }), after1 = await saved(), m2 = await sponsor({ node: "mac-sp" }), after2 = await saved(), m3 = await boss({ node: "mac-sp" }), t5n = await open({ conv: "c2", agent: "closed" });
-  chk("★ C2 모델은 책임자가 바로 바꾸고, 컴퓨터는 관리자가 확정한다 · 다음 실행부터 실린다", m1.status === "applied" && eq(after1, { node: null, model: "claude-opus-5-5", effort: "high" }) | (after1.model === "claude-opus-5-5" && after1.effort === "high" && after1.node === null) && m2.status === "proposed" && m2.judge === "role:admin" && after2.node === null && m3.status === "applied" && eq([t5n.r.policy.setup.model, t5n.r.policy.setup.effort, t5n.r.policy.setup.node], ["claude-opus-5-5", "high", "mac-sp"]), [m1, after1, m2, m3, t5n.r.policy?.setup]);
+  const judge = (tool, o) => inW(W1, () => record.call(tool, { surface: "web", member: "boss", admin: true }, o));
+  const m1 = await sponsor({ model: "claude-opus-5-5", effort: "high" }), after1 = await saved(), m2 = await sponsor({ node: "mac-sp" }), after2 = await saved(), m2b = await sponsor({ model: "claude-haiku-5-5" }), card = await judge("change_get", { id: m2.change_request_id });
+  const m3 = await judge("change_review", { id: m2.change_request_id, action: "approve" }), t5n = await open({ conv: "c2", agent: "closed" });
+  chk("★ C2 모델은 책임자가 바로 바꾸고, 컴퓨터는 관리자가 확정한다 · 기다리는 사이 바꾼 모델은 되돌아가지 않는다 · 다음 실행부터 실린다", m1.status === "applied" && after1.model === "claude-opus-5-5" && after1.effort === "high" && after1.node === null && m2.status === "proposed" && m2.judge === "role:admin" && after2.node === null && m2b.status === "applied"
+    && m3.status === "applied" && eq([t5n.r.policy.setup.model, t5n.r.policy.setup.effort, t5n.r.policy.setup.node], ["claude-haiku-5-5", "high", "mac-sp"]), [m1, after1, m2, after2, m2b, m3, t5n.r.policy?.setup]);
+  chk("★ C4 판정하는 사람은 바뀌는 것만, 누구의 컴퓨터인지까지 읽는다", card.effect === "에이전트를 고친다 — 도는 컴퓨터 워크스페이스의 실행 자리 → «책임자의 맥»(책임자의 컴퓨터)", card.effect);
   const bad = [await boss({ node: "mac-u2" }), await boss({ node: "mac-off" }), await boss({ effort: "아주 깊게" }), await boss({ sponsor_member: "sp2" })], kept = await saved(), moved = await boss({ sponsor_member: "sp2", node: "" });
   chk("★ C3 고를 수 없는 것은 거절되고 그대로다 · 책임자를 바꾸면 그 사람의 컴퓨터를 다시 고르게 한다", bad.every((x) => x.threw) && /책임자의 컴퓨터/.test(bad[0].msg) && /node 를 다시 정한다/.test(bad[3].msg) && kept.node === "mac-sp" && moved.status === "applied" && (await saved()).node === null, [bad.map((x) => x.msg), kept, moved]);
   await boss({ sponsor_member: "sp", model: "", effort: "" });

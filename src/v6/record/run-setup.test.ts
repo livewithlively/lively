@@ -13,13 +13,15 @@
 //   C1  설정 고치기 — 준 칸만 바뀐다 · 빈 글 · null 은 기본값으로 · 틀린 값은 까닭과 함께 거절되고 저장되지 않는다
 //   C2  고를 수 있는 컴퓨터 — 함께 쓰는 것 · 책임자의 것만. 남의 것 · 꺼 둔 것 · 세션 호스트 · 없는 것은 안 된다
 //   C3  책임자를 바꾸면 전에 고른 그 사람의 컴퓨터는 더 쓸 수 없다고 말한다 · 함께 바꾸면 된다
+//   C4  변경안에는 바뀐 칸만 담긴다 → 확정을 기다리는 사이 다른 칸이 바뀌어도 되돌리지 않는다 · 비우는 것(null)도 바뀐 칸이다
+//   C5  판정하는 사람이 읽는 말 — 바뀌는 칸만, 컴퓨터는 이름으로 · 앞의 값을 모르면 바뀐 뒤 값만 · 바뀌는 것이 없으면 없다
 //   S9  지시가 이 판정과 같은 말을 한다 — 켜졌으면 못 한다고 하지 않고, 꺼졌으면 있다고 하지 않는다 · 홈이 남는지도 맞게 말한다
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { ActorRef, Audience, Requester } from "../../agent-runtime/contract.js";
 import { composeInstructions, type RunInstructionsInput } from "./run-instructions.js";
 import { EFFORT_LEVELS } from "../../agent-jobs/runner.js";
-import { choiceText, EFFORTS, isOwnWork, nextChoice, nodeUsable, runChoiceOf, setupOf, type NodeLite, type SetupInput } from "./run-setup.js";
+import { choiceChange, choiceDiff, EFFORTS, isOwnWork, nextChoice, nodeUsable, runChoiceOf, setupOf, withChoice, type NodeLite, type SetupInput } from "./run-setup.js";
 
 const person = (o: Partial<ActorRef> = {}): ActorRef => ({ system: "slack", externalId: "U1", kind: "person", memberId: "u1", standing: "member", assurance: "proven", displayName: "유하나", ...o });
 const bot = (externalId: string): ActorRef => ({ system: "lively", externalId, kind: "automation", memberId: null, standing: "unknown", assurance: "none" });
@@ -72,7 +74,6 @@ test("★ C1 설정 고치기 — 준 칸만 바뀌고, 빈 글은 기본값이�
   assert.deepEqual(fix({ model: "claude-opus-5-5" as never, effort: "max" as never }, { model: "", effort: null }).choice, NONE);
   for (const bad of [{ model: "a b" }, { model: 3 }, { effort: "아주 깊게" }, { effort: "HIGH" }, { node: ["mine"] }]) { const r = fix({}, bad); assert.equal(r.errors.length, 1, JSON.stringify(bad)); assert.deepEqual(r.choice, NONE); }
   assert.deepEqual([...EFFORTS], [...EFFORT_LEVELS], "하네스가 받는 깊이와 다르다");
-  assert.equal(choiceText({ model: "claude-opus-5-5", node: "mine" }), "모델 claude-opus-5-5 · 생각 깊이 기본 · 컴퓨터 mine"); assert.equal(choiceText(null), "모델 기본 · 생각 깊이 기본 · 워크스페이스의 실행 자리");
 });
 test("★ C2 고를 수 있는 컴퓨터 — 함께 쓰는 것과 책임자의 것만", () => {
   assert.deepEqual(NODES.filter((n) => nodeUsable(n, "sp")).map((n) => n.id), ["mine", "team-mac"]);
@@ -82,4 +83,17 @@ test("★ C2 고를 수 있는 컴퓨터 — 함께 쓰는 것과 책임자의 �
 test("★ C3 책임자가 바뀌면 그 사람의 컴퓨터는 더 쓸 수 없다", () => {
   assert.equal(fix({ node: "mine" as never }, {}, "u2").errors.length, 1); assert.deepEqual(fix({ node: "mine" as never }, { node: "others" }, "u2"), { choice: { ...NONE, node: "others" }, errors: [] });
   assert.deepEqual(fix({ node: "mine" as never }, { node: "" }, "u2").errors, []); assert.deepEqual(fix({ node: "team-mac" as never }, {}, "u2").errors, []);
+});
+test("★ C4 변경안에는 바뀐 칸만 담기고, 늦게 확정돼도 다른 칸을 되돌리지 않는다", () => {
+  const now = runChoiceOf({ model: "claude-opus-5-5", effort: "high" }), change = choiceDiff(now, { ...now, node: "mine" });
+  assert.deepEqual(change, { node: "mine" });
+  assert.deepEqual(withChoice({ model: "claude-haiku-5-5", effort: null, node: null }, change), { model: "claude-haiku-5-5", effort: null, node: "mine" }, "기다리는 사이 모델을 바꿨다");
+  assert.deepEqual(choiceDiff({ ...now, node: "mine" }, { ...now, effort: null, node: null }), { effort: null, node: null }); assert.deepEqual(withChoice({ ...now, node: "mine" }, { node: null }), now);
+  assert.deepEqual(choiceDiff(now, now), {}); for (const none of [undefined, null, {}, "x", []]) assert.deepEqual(withChoice(now, none), now, JSON.stringify(none));
+});
+test("★ C5 판정하는 사람은 바뀌는 것만, 누구의 컴퓨터인지까지 읽는다", () => {
+  const name = (id: string): string => `«맥»(${id})`, now = { model: "claude-opus-5-5", effort: "high" };
+  assert.equal(choiceChange(now, { node: "mine" }, true, name), "도는 컴퓨터 워크스페이스의 실행 자리 → «맥»(mine)");
+  assert.equal(choiceChange(now, { model: null, effort: "max" }, true, name), "모델 claude-opus-5-5 → 계정의 기본 모델 · 생각 깊이 깊게 → 가장 깊게");
+  assert.equal(choiceChange(null, { node: "mine", effort: "low" }, false, name), "생각 깊이 얕게 · 도는 컴퓨터 «맥»(mine)"); assert.equal(choiceChange(now, { effort: "high" }, true, name), null);
 });
