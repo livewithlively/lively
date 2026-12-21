@@ -42,7 +42,7 @@ import { icon } from './icons.js';
 import { requestOpenRoute } from './ctx-registry.js';   // #6237 — 중앙 로그인을 마치고 하던 화면(탭)으로 돌아간다
 import { watchShown, type ShownWatch } from '../lib/shown.js';   // #6324 — 다 마쳤다는 창은 가져오기가 보일 때만
 import { aiObj, backPlace, LOGIN_AUTO, loginDoneCopy, showLoginDone, takeLoginPress, type CentralLogin, type ImportLoginTarget } from './central-login.js';   // #6237 — AI 이름 + 을/를(이름을 낱말로 읽는다 — Grok 을)
-import { AI_LOGIN_PHASE, type AiLoginNext, type AiLoginPhaseDetail } from '../ai-login-panel.js';
+import { AI_LOGIN_PHASE, aiLoginShape, type AiLoginNext, type AiLoginPhaseDetail } from '../ai-login-panel.js';
 import { clearWelcomeDeferred, markWelcomeSeen, OB_DONE_KEY, onboardingDone } from './welcome-state.js';
 import { startSetupWatch } from './setup-watch.js';
 import { hubUploadAdd, hubUploadLine, hubUploadLoad, hubUploadNow, hubUploadOnChange } from './hub-upload.js';
@@ -414,6 +414,18 @@ export const HUB_COPY = {
   teamChips: ['슬랙 앱 만들기', '슬랙에 들어가기', '첫 인사'],
   teamFinS: '고른 슬랙 채널에 리브가 첫 인사를 올렸어요.',
   teamLoginS: '로그인하면 리브가 슬랙 연결부터 첫 인사까지 이어서 해요.',
+  //  (#6584 5판) AI 계정 고르기 · 평소 브라우저 로그인 — 팀 랜딩 차례의 첫 칸.
+  teamPickT: '리브가 쓸 AI 계정을 골라 주세요', teamPickS: '리브가 생각하고 답할 때 쓰는 계정이에요. 지금 쓰는 구독 계정이면 됩니다.',
+  teamPickH: '어느 AI 계정으로 일할까요?', teamPickP: '고르면 평소 쓰는 브라우저에 로그인 창이 열려요. 이미 로그인돼 있으면 허용만 누르면 돼요.',
+  teamPickBtn: '연결', teamPickPlan: { claude: 'Pro, Max, Team 구독', codex: 'Plus, Pro, Team 구독' } as Record<string, string>,
+  teamPickBack: '다른 AI 계정 고르기', teamRowAiPick: '쓸 계정 고르기',
+  teamBrowserTag: '평소 쓰는 브라우저에서', teamBrowserHost: { claude: 'claude.ai', codex: 'auth.openai.com' } as Record<string, string>,
+  teamBrowserT: (l: string, code: boolean): string => code ? `${l} 계정으로 로그인하고 코드를 입력해요` : `${l} 계정으로 로그인하고 허용을 눌러요`,
+  teamBrowserNo: '취소', teamBrowserOk: '허용',
+  teamBrowserS: { paste: (l: string): string => `허용하면 ${l}가 코드를 보여 줘요. 그 코드를 복사해 아래에 붙여 넣으면 끝나요.`,
+    code: (): string => '아래 코드를 브라우저에 입력하고 허용하면 여기서 저절로 이어져요.',
+    browser: (): string => '브라우저에서 허용하면 여기서 저절로 이어져요.' } as Record<string, (l: string) => string>,
+  teamBrowserSafe: (l: string): string => `비밀번호는 ${l}에만 가요. 라이블리도 리브도 볼 수 없어요.`,
   loginNext: '로그인하면 바로 이어서 연결해요.', loginDone: (l: string): string => `${l}에 로그인했어요`,
   loginLater: '로그인하면 이어서 할 수 있어요', loginSkipped: (l: string): string => `${l}에 로그인하면 이어서 할 수 있어요`,
   //  가져오는 중(덮는 창)
@@ -954,6 +966,18 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   loginBox.append(seatBox);
   let seatP: { key: string; stop(): void } | null = null;
   webFrame.after(loginBox);
+  /** (#6584 5판) 팀 랜딩 차례의 로그인 머리 — «평소 쓰는 브라우저에서» 창 그림. 로그인 칸(aiHost) 위에 선다. 그림일 뿐이다(누를 것은 [다른 AI 계정 고르기] 하나). */
+  const teamLoginHead = el('div', { class: 'cnh-tlh', hidden: true }) as HTMLElement;
+  loginBox.prepend(teamLoginHead);
+  /** (#6584 5판) 팀 랜딩 차례의 AI 계정 고르기 — 로그인 칸이 서기 전의 자리(Claude · ChatGPT 중 하나). */
+  const teamPickBox = el('div', { class: 'cnh-tpick', hidden: true }) as HTMLElement;
+  loginBox.after(teamPickBox);
+  /** 사람이 이 창에서 AI 계정을 골랐다 — 고르기 전에는 로그인 칸을 열지 않는다. [다른 AI 계정 고르기] 가 되돌린다. */
+  let teamPicked = false;
+  /** 고르느라 건너뛴 로그인 칸 — 사람이 [건너뛰기] 로 미룬 것과 다르다: «○○ 로그인 건너뜀» 을 알리지 않고, 다시 고르면 되살린다. */
+  const teamPickSkipped = new Set<string>();
+  const teamBackBtn = el('button', { class: 'cnh-tlh-back', type: 'button', hidden: true, text: HUB_COPY.teamPickBack, onclick: () => teamRepick() }) as HTMLElement;
+  loginBox.append(teamBackBtn);
   const aiHome = aiHost.parentElement as HTMLElement;
   const sheetScrim = el('div', { class: 'cnh-scrim cnh-sheet-scrim' }) as HTMLElement;
   sheetEl.hidden = true; sheetScrim.hidden = true;
@@ -2295,6 +2319,73 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   /* ── (#6584 5판) 팀 랜딩 차례의 창 — 원준 2026-12-21 «오늘 할 일이라는 표현이 웃기고 · 할 일이 너무 많아 보인다 · AI가 해 주는 티를 내고 앞의 동그라미를 빼서 퍼널이 길지 않은 것처럼».
    *  사람이 할 일(AI 계정 연결 · 슬랙 로그인)만 동그라미 줄로 센다. 슬랙 AI 팀원 칸은 «나머지는 AI가 해요» 칸의 칩으로만 선다. 머리는 세 칸 막대다. */
   const teamRun = (): boolean => RUN.plan.some((x) => x.kind === 'agent' && x.key === TEAM_AGENT_ITEM_KEY);
+  /** 아직 열려 있는(끝나지도 건너뛰지도 않은) 로그인 칸. */
+  const teamOpenLogins = (): PlanItem[] => RUN.plan.filter((x) => x.kind === 'login' && !RUN.done.has(x.key) && !RUN.skipped.has(x.key));
+  /**
+   * (#6584 5판) 팀 랜딩 차례에서 AI 계정을 고를 때인가 — 지금 칸이 로그인이고, 고를 것이 둘 이상 남았고, 아직 고르지 않았다.
+   *  하나만 남았으면(다른 하나를 건너뛰었다 · 목록에 하나뿐이다) 묻지 않고 그 로그인으로 간다.
+   */
+  const teamPickNow = (): boolean => {
+    if (teamPicked || !teamRun() || RUN.approvalCheck) return false;
+    const c = curItem();
+    return !!c && c.kind === 'login' && teamOpenLogins().length > 1;
+  };
+  /** 그 AI 계정을 골랐다 — 차례에서 그 앞에 선 로그인 칸은 건너뛴다(하나면 된다). 뒤에 선 칸은 그대로 둔다(이 로그인을 건너뛰면 그 칸이 선다). */
+  function teamPick(key: string): void {
+    if (gone || !teamPickNow()) return;
+    const open = teamOpenLogins();
+    const at = open.findIndex((l) => l.key === key);
+    if (at < 0) return;
+    teamPicked = true;
+    for (const l of open.slice(0, at)) { RUN.skipped.add(l.key); RUN.told.add(l.key); teamPickSkipped.add(l.key); }
+    paint();
+  }
+  /** [다른 AI 계정 고르기] — 고르기로 돌아간다. 고르느라 건너뛴 로그인 칸을 되살린다(사람이 [건너뛰기] 로 미룬 칸은 그대로 둔다). */
+  function teamRepick(): void {
+    if (gone || !teamRun()) return;
+    teamPicked = false;
+    for (const k of teamPickSkipped) { RUN.skipped.delete(k); RUN.told.delete(k); }
+    teamPickSkipped.clear();
+    paint();
+  }
+  /** 고르기 칸 — 로그인 칸마다 카드 하나. */
+  function paintTeamPick(on: boolean): void {
+    teamPickBox.hidden = !on;
+    if (!on) { teamPickBox.replaceChildren(); return; }
+    const cards = teamOpenLogins().map((l, i) => el('button', { class: 'cnh-tpick-c', type: 'button', 'data-ai': l.icon, 'data-lead': i === 0 ? 'true' : null, onclick: () => teamPick(l.key) },
+      el('span', { class: 'cnh-tpick-top' }, aiTile(l.icon), el('span', { class: 'cnh-tpick-go', text: HUB_COPY.teamPickBtn })),
+      el('b', { class: 'cnh-tpick-nm', text: l.label }),
+      el('span', { class: 'cnh-tpick-pl', text: HUB_COPY.teamPickPlan[l.icon] ?? '' })) as HTMLElement);
+    teamPickBox.replaceChildren(
+      el('h3', { class: 'cnh-tpick-h', text: HUB_COPY.teamPickH }),
+      el('p', { class: 'cnh-tpick-p', text: HUB_COPY.teamPickP }),
+      el('div', { class: 'cnh-tpick-cs' }, ...cards));
+  }
+  /** 로그인 칸의 머리 — 평소 쓰는 브라우저의 창 그림(그 AI 의 이름 · 주소 · 허용 단추 모양)과 한 줄 안내. */
+  let teamHeadFor = '';
+  function paintTeamLoginHead(it: PlanItem | null): void {
+    teamLoginHead.hidden = !it;
+    //  되돌아갈 고르기가 있을 때만 — 로그인 칸이 하나뿐이면 고를 것이 없다.
+    teamBackBtn.hidden = !it || RUN.plan.filter((x) => x.kind === 'login' && !RUN.done.has(x.key)).length < 2;
+    if (!it) { teamLoginHead.replaceChildren(); teamHeadFor = ''; return; }
+    if (teamHeadFor === it.key) return;   // 그릴 때마다 갈아 끼우지 않는다(그림이 깜빡인다)
+    teamHeadFor = it.key;
+    const shape = aiLoginShape(it.icon);
+    const codeRow = shape === 'code' ? el('span', { class: 'cnh-tbw-code' }, ...[0, 1, 2, 3, 4, 5, 6, 7, 8].map((i) => el(i === 4 ? 'b' : 'i'))) : null;
+    const lock = svgNode('cnh-tbw-lock', '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="7" width="9" height="6.5" rx="1.6"/><path d="M5.5 7V5.2a2.5 2.5 0 0 1 5 0V7"/></svg>');
+    const win = el('div', { class: 'cnh-tbw', 'aria-hidden': 'true' },
+      el('div', { class: 'cnh-tbw-bar' }, el('i'), el('i'), el('i'), el('span', { class: 'cnh-tbw-tab' }, aiTile(it.icon), el('span', { text: it.label }))),
+      el('div', { class: 'cnh-tbw-addr' }, lock, el('b', { text: HUB_COPY.teamBrowserHost[it.icon] ?? it.label })),
+      el('div', { class: 'cnh-tbw-body' }, aiTile(it.icon),
+        el('b', { class: 'cnh-tbw-t', text: HUB_COPY.teamBrowserT(it.label, shape === 'code') }),
+        codeRow,
+        el('span', { class: 'cnh-tbw-btns' }, el('i', { text: HUB_COPY.teamBrowserNo }), el('i', { class: 'cnh-tbw-ok', text: HUB_COPY.teamBrowserOk })))) as HTMLElement;
+    teamLoginHead.replaceChildren(
+      el('span', { class: 'cnh-tlh-tag' }, el('i', { 'aria-hidden': 'true' }), HUB_COPY.teamBrowserTag),
+      win,
+      el('p', { class: 'cnh-tlh-s', text: (HUB_COPY.teamBrowserS[shape] ?? HUB_COPY.teamBrowserS.browser)(it.label) }),
+      el('p', { class: 'cnh-tlh-safe' }, lock.cloneNode(true), HUB_COPY.teamBrowserSafe(it.label)));
+  }
   const TEAM_KINDS: ReadonlyArray<(k: PlanItem['kind']) => boolean> = [(k) => k === 'login' || k === 'seat', (k) => k === 'app', (k) => k === 'agent'];
   const overState = (s: StepState): boolean => s === 'done' || s === 'skip';
   /** 세 칸 막대 — AI 계정 · 슬랙 · AI 팀원. 칸에 든 차례가 없으면(이미 로그인 · 이미 연결) 끝난 칸이다. 지금 칸은 그 칸의 걸음 중 지난 만큼 채운다. */
@@ -2316,6 +2407,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   }
   /** 팀 랜딩 차례의 왼쪽 목록. 차례 칸(.cnh-plan-i)은 하나도 빠뜨리지 않는다 — 한 줄로 묶이는 둘째 로그인 칸은 같은 상태로 숨겨 둔다. */
   function paintTeamPlan(b: ReturnType<typeof board>, end: HTMLElement | null): void {
+    const picking = teamPickNow();
     const mark = (s: StepState): HTMLElement => {
       const m = el('span', { class: 'cnh-tp-mk', 'aria-hidden': 'true' }) as HTMLElement;
       if (s === 'done') m.innerHTML = CHECK_SVG;
@@ -2332,7 +2424,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
         mark(s.state),
         el('span', { class: 'cnh-plan-txt' }, el('span', { class: 'cnh-plan-nm', text: name }), el('span', { class: 'cnh-plan-sub', text: sub })),
         el('span', { class: 'cnh-plan-st', text: STEP_WORD[s.state] }),
-        now ? skipBtn(s.item) : null,
+        now && !(picking && s.item.kind === 'login') ? skipBtn(s.item) : null,
         steps.length ? el('ol', { class: 'cnh-tp-steps' }, ...steps) : null) as HTMLElement;
     };
     //  이미 한 일(로그인돼 있다 · 슬랙이 이어져 있다) — 차례 칸이 없다. 끝난 줄로만 보인다.
@@ -2343,7 +2435,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     const apps = b.steps.filter((s) => TEAM_KINDS[1](s.item.kind));
     const agent = b.steps.find((s) => TEAM_KINDS[2](s.item.kind)) ?? null;
     const lead = logins.find((s) => s.state === 'doing' || s.state === 'turn') ?? logins.find((s) => s.state === 'done') ?? logins.find((s) => s.state === 'wait') ?? logins[0] ?? null;
-    const subOf = (it: PlanItem): string => it.kind === 'seat' ? `${it.label} ${HUB_COPY.seatChip}` : `${it.label} ${LOGIN_SUB}`;
+    const subOf = (it: PlanItem): string => picking && it.kind === 'login' ? HUB_COPY.teamRowAiPick : it.kind === 'seat' ? `${it.label} ${HUB_COPY.seatChip}` : `${it.label} ${LOGIN_SUB}`;
     const mine = [
       ...(logins.length ? logins.map((s) => row(s, HUB_COPY.teamRowAi, subOf(s.item), s !== lead)) : [pre(HUB_COPY.teamRowAi)]),
       ...(apps.length ? apps.map((s) => row(s, HUB_COPY.teamRowSlack, HUB_COPY.teamRowSlackS, false)) : [pre(HUB_COPY.teamRowSlack)]),
@@ -2373,7 +2465,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     planHost.replaceChildren(...[
       end,
       el('div', { class: 'cnh-plan-h cnh-tp-h' }, el('p', { class: 'cnh-plan-t', text: HUB_COPY.teamMine }), el('span', { class: 'cnh-tp-n', text: `${doneN} / 2` })),
-      RUN.note && !b.finished ? el('p', { class: 'cnh-plan-note', role: 'status', text: RUN.note }) : null,
+      RUN.note && !b.finished && !(RUN.noteOf && teamPickSkipped.has(RUN.noteOf.key)) ? el('p', { class: 'cnh-plan-note', role: 'status', text: RUN.note }) : null,
       el('ol', { class: 'cnh-plan-list cnh-tp-list' }, ...mine),
       box,
     ].filter((x): x is HTMLElement => !!x));
@@ -2389,7 +2481,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   function placeLogin(): void {
     const s = curHand();
     const seat = s && s.kind === 'seat' ? s : null;
-    const c = curLogin();
+    const c = teamPickNow() ? null : curLogin();
     const here = c && sheet === 'open' ? c : null;
     //  자료 정리 승인 칸 — 창이 펴져 있을 때 한 번 세운다. 접어도 그대로 둔다(하던 승인이 끊기지 않게). 칸이 넘어가면 걷는다.
     if (!seat || (seatP && seatP.key !== seat.key)) { if (seatP) { seatP.stop(); seatP = null; seatBox.replaceChildren(); } }
@@ -2470,6 +2562,10 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     const team = teamRun() && !flowDone;
     sheetEl.dataset.team = team ? 'true' : 'false';
     sheetEl.classList.toggle('ds3', team);
+    const pick = team && teamPickNow();
+    sheetEl.dataset.pick = pick ? 'true' : 'false';
+    paintTeamPick(pick);
+    paintTeamLoginHead(team && !pick && lg && it?.kind === 'login' ? it : null);
     if (team) {
       const mk = el('span', { class: 'svc-tile cnh-tmark', 'aria-hidden': 'true' }) as HTMLElement;
       mk.innerHTML = TEAM_MARK;
@@ -2516,6 +2612,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
               : [talkWhat, HUB_COPY.talkAiS])
       : askNow ? (() => { const w = askViaWords(it.label, askOn(it)); return [w.t, w.s]; })()
       : lg && it.kind === 'seat' ? [HUB_COPY.seatT(it.label), seatReason(it.label)]
+      : lg && it.kind === 'login' && teamRun() && teamPickNow() ? [HUB_COPY.teamPickT, HUB_COPY.teamPickS]
       : lg && it.kind === 'login' && teamRun() ? [it.label + HUB_COPY.nowMe, HUB_COPY.teamLoginS]
       : lg ? [it.label + HUB_COPY.nowMe, RUN.flow ? loginReason(it.label, { why: RUN.flow.why ?? null, ends: RUN.flow.ends ?? null, pc: it.pc === true, ai: it.icon, connectionOnly: it.connectionOnly })
         : `${loginReason(it.label, { why: 'app', pc: it.pc === true, ai: it.icon, connectionOnly: it.connectionOnly })} ${HUB_COPY.loginNext}`]

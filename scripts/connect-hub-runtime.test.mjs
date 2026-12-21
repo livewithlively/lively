@@ -3727,6 +3727,10 @@ async function PAGE_MAIN() {
       n: q(".cnh-tp-n")?.textContent ?? null, ai: q(".cnh-tai")?.dataset.state ?? null, aiT: q(".cnh-tai-h b")?.textContent ?? null,
       chips: qa(".cnh-tai-c").map((x) => x.dataset.state), end: q(".cnh-plan-end-t")?.textContent ?? null };
   };
+  //  (#6584 5판) AI 계정 고르기 · 평소 브라우저 로그인의 얼굴 — 고르기 카드 · 로그인 칸이 섰나 · 창 그림의 탭 이름 · 코드 칸 그림 · 되돌리기 · 그 줄의 [건너뛰기] 와 아래 글.
+  const pickFace = () => ({ on: vis(".cnh-tpick"), cards: qa(".cnh-tpick-c").map((x) => x.dataset.ai), login: vis(".cnh-login"), tab: vis(".cnh-tbw") ? q(".cnh-tbw-tab")?.textContent ?? null : null,
+    code: vis(".cnh-tbw-code"), back: vis(".cnh-tlh-back"), skip: vis(".cnh-tp:not([hidden]) .cnh-plan-skip"), sub: q(".cnh-tp-list > li:not([hidden]) .cnh-plan-sub")?.textContent ?? null,
+    sheetPick: q(".cnh-sheet")?.dataset.pick ?? null });
   //  tl0 — 표시 없음(대상 아님 · 옛 서버 · 관리자 아님 · 끝남): 처음 설정 화면이 p2 와 같고 차례가 서지 않는다.
   await step("tl0", async () => {
     const out = {};
@@ -3755,9 +3759,27 @@ async function PAGE_MAIN() {
   await step("tl1", async () => {
     const D = mkDrive(); srv = base(); srv.claude = false; srv.codex = false; srv.team = TEAM_ON;
     await mount("onboarding", { drive: D, admin: true }); await sleep(300);
-    const r = { plan: planNow(), sheet: !!snap().sheet, starts: D.start.length, nowT: snap().sheet ? snap().sheet.nowT : null, face: teamFace() };
+    const r = { plan: planNow(), sheet: !!snap().sheet, starts: D.start.length, nowT: snap().sheet ? snap().sheet.nowT : null, face: teamFace(), pick: pickFace() };
     srv = base();
     return r;
+  });
+  //  tl5 — (#6584 5판) AI 계정 고르기: ChatGPT 를 고른다 → [다른 AI 계정 고르기] → Claude 를 고른다 → 그 로그인을 [건너뛰기].
+  await step("tl5", async () => {
+    const D = mkDrive(); srv = base(); srv.claude = false; srv.codex = false; srv.team = TEAM_ON;
+    await mount("onboarding", { drive: D, admin: true }); await sleep(300);
+    const starts = () => posts("/api/ui/me/ai-login/start").map((b) => b.harness);
+    const s0 = starts().length;
+    const at = () => ({ plan: planNow().slice(0, 2), pick: pickFace(), starts: starts().slice(s0), nowT: snap().sheet ? snap().sheet.nowT : null, note: q(".cnh-plan-note")?.textContent ?? null });
+    await press(q('.cnh-tpick-c[data-ai="codex"]'), 600);
+    const codex = at();
+    await press(q(".cnh-tlh-back"), 300);
+    const back = at();
+    await press(q('.cnh-tpick-c[data-ai="claude"]'), 600);
+    const claude = at();
+    await sleep(900); await press(q('.cnh-tp[data-key="login:claude"] .cnh-plan-skip'), 600);
+    const skipped = at();
+    srv = base();
+    return { codex, back, claude, skipped };
   });
   //  tl2 — 표시 켬 · AI 로그인됨 · 슬랙 연결 전: 슬랙 → 슬랙 AI 팀원(로그인 칸 없음). 첫 말은 슬랙 연결이다.
   await step("tl2", async () => {
@@ -3803,7 +3825,7 @@ async function PAGE_MAIN() {
     await press(tile("app:slack")); await press(tile("app:notion"));
     await press(q(".cnh-sel-go"), 120);
     await press(modal().go, 260);
-    const r = { face: teamFace(), steps: qa(".cnh-steps > .cnh-step").length, head: q(".cnh-plan-t")?.textContent ?? null };
+    const r = { face: teamFace(), steps: qa(".cnh-steps > .cnh-step").length, head: q(".cnh-plan-t")?.textContent ?? null, pick: pickFace() };
     srv = base();
     return r;
   });
@@ -3877,7 +3899,9 @@ t("TL1 ★ 표시 켬 · AI 로그인 없음 — AI 로그인 → 슬랙 → 슬
   assert.equal(r.plan[0], "login:claude:turn", "로그인 칸은 사람 차례다"); assert.deepEqual(r.plan.slice(1).map((x) => x.split(":")[2]), ["wait", "wait", "wait"]);
   assert.equal(r.sheet, true, "창이 열리지 않았다");
   assert.equal(r.starts, 0, "★ AI 로그인 전에 도우미에게 일을 맡겼다");
-  assert.match(r.nowT, /로그인해 주세요/);
+  //  (#6584 5판 · 원준 2026-12-21 «클로드 코덱스 고르는 창도 없고») 로그인 칸보다 먼저 AI 계정을 고른다 — 고르기 전에는 로그인 칸이 서지 않는다.
+  assert.match(r.nowT, /AI 계정을 골라 주세요/, "★ 첫 칸이 AI 계정 고르기가 아니다");
+  assert.deepEqual(r.pick, { on: true, cards: ["claude", "codex"], login: false, tab: null, code: false, back: false, skip: false, sub: "쓸 계정 고르기", sheetPick: "true" });
   //  (#6584 5판 · 원준 2026-12-21 «할 일이 너무 많아 보인다») 사람 몫은 두 줄(AI 계정 연결 · 슬랙 로그인) — 로그인 칸 둘은 한 줄로 서고, AI 팀원은 AI 칸의 칩이다.
   assert.deepEqual(r.face, { team: "true", ds3: true, name: "슬랙에 리브 초대하기", bar: ["now", "todo", "todo"], mine: ["AI 계정 연결", "슬랙 로그인"], n: "0 / 2",
     ai: "wait", aiT: "나머지는 리브가 해요", chips: ["wait", "wait", "wait"], end: null });
@@ -3902,8 +3926,41 @@ t("TL3 ★ 슬랙이 이미 이어져 있으면 AI 팀원 칸만 — 그 절차�
   assert.deepEqual([r.first.face.bar, r.first.face.n, r.first.face.ai, r.first.face.aiT, r.first.face.chips], [["done", "done", "now"], "2 / 2", "doing", "리브가 슬랙에 들어오는 중", ["now", "wait", "wait"]]);
   assert.deepEqual([r.done.face.bar, r.done.face.ai, r.done.face.chips, r.done.face.end], [["done", "done", "done"], "done", ["done", "done", "done"], "슬랙에 리브가 들어왔어요"]);
 });
+//  ── (#6584 5판) AI 계정 고르기 · 평소 브라우저 로그인 — 엣지 표 ──
+//   TL5a  ChatGPT 를 고른다 → 그 앞의 Claude 로그인 칸은 건너뛰고(알림 줄 «○○ 로그인 건너뜀» 없음) ChatGPT 로그인이 한 번 시작된다 · 창 그림(탭 ChatGPT · 코드 칸 그림) · 되돌리기 · [건너뛰기]
+//   TL5b  [다른 AI 계정 고르기] → 고르기로 돌아간다(카드 둘 · Claude 칸이 되살아난다 · 로그인 칸은 걷힌다)
+//   TL5c  Claude 를 고른다 → 건너뛴 칸 없이 Claude 로그인이 시작된다 · 창 그림(탭 Claude · 코드 칸 그림 없음)
+//   TL5d  고른 로그인을 [건너뛰기] → 다시 묻지 않고 남은 ChatGPT 로그인이 선다(종전 차례 그대로)
+t("TL5a ★ ChatGPT 를 고르면 그 로그인이 선다 — Claude 칸은 조용히 건너뛰고 · 창 그림이 ChatGPT 의 것이다", () => {
+  const r = got("tl5").codex;
+  assert.deepEqual(r.plan, ["login:claude:skip", "login:codex:turn"], "★ 고른 AI 의 로그인 칸이 지금 칸이 아니다");
+  assert.deepEqual(r.starts, ["codex"], "★ 고른 AI 의 로그인만 한 번 시작해야 한다");
+  assert.equal(r.note, null, "고르느라 건너뛴 칸을 «건너뜀» 으로 알렸다");
+  assert.match(r.nowT, /ChatGPT에 로그인해 주세요/);
+  assert.deepEqual(r.pick, { on: false, cards: [], login: true, tab: "ChatGPT", code: true, back: true, skip: true, sub: "ChatGPT 로그인", sheetPick: "false" });
+});
+t("TL5b ★ [다른 AI 계정 고르기] — 고르기로 돌아가고 건너뛴 칸이 되살아난다", () => {
+  const r = got("tl5").back;
+  assert.deepEqual(r.plan, ["login:claude:turn", "login:codex:wait"]);
+  assert.deepEqual({ on: r.pick.on, cards: r.pick.cards, login: r.pick.login, skip: r.pick.skip }, { on: true, cards: ["claude", "codex"], login: false, skip: false });
+  assert.match(r.nowT, /AI 계정을 골라 주세요/);
+});
+t("TL5c ★ Claude 를 고르면 건너뛴 칸 없이 Claude 로그인이 선다 — 창 그림에 코드 칸이 없다(코드는 이 창에 붙여 넣는다)", () => {
+  const r = got("tl5").claude;
+  assert.deepEqual(r.plan, ["login:claude:turn", "login:codex:wait"]);
+  assert.equal(r.starts.at(-1), "claude", "★ Claude 로그인이 시작되지 않았다");
+  assert.match(r.nowT, /Claude에 로그인해 주세요/);
+  assert.deepEqual(r.pick, { on: false, cards: [], login: true, tab: "Claude", code: false, back: true, skip: true, sub: "Claude 로그인", sheetPick: "false" });
+});
+t("TL5d 고른 로그인을 [건너뛰기] — 다시 묻지 않고 남은 로그인이 선다", () => {
+  const r = got("tl5").skipped;
+  assert.deepEqual(r.plan, ["login:claude:skip", "login:codex:turn"]);
+  assert.equal(r.pick.on, false, "건너뛴 뒤 또 골라 달라고 했다");
+  assert.equal(r.pick.tab, "ChatGPT");
+});
 t("TL4 ★ 평소 가져오기의 차례는 종전 모양 — 팀 표시 · 3판 토큰 · 세 칸 막대 · AI 칸 없음", () => {
   const r = got("tl4");
+  assert.deepEqual({ on: r.pick.on, tab: r.pick.tab, back: r.pick.back, sheetPick: r.pick.sheetPick }, { on: false, tab: null, back: false, sheetPick: "false" }, "평소 가져오기에 AI 계정 고르기 · 창 그림이 섰다");
   assert.deepEqual({ team: r.face.team, ds3: r.face.ds3, bar: r.face.bar, ai: r.face.ai, n: r.face.n }, { team: "false", ds3: false, bar: [], ai: null, n: null });
   assert.notEqual(r.face.name, "슬랙에 리브 초대하기");
   assert.ok(r.steps > 0, "종전 걸음(열기 · 로그인 …)이 머리에 없다");
