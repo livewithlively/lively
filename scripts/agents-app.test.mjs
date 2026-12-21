@@ -216,6 +216,10 @@ if (M) {
   eq([M.fmtVal(0), M.fmtVal(0, "%")], ["0", "0%"], "F1 0 은 «0» 이다");
   eq([M.fmtVal(null), M.fmtVal(undefined, "%"), M.fmtVal("abc"), M.fmtVal(NaN)], ["–", "–", "–", "–"], "F1 없는 값 · 수가 아닌 값은 «–»(단위도 붙이지 않는다)");
   eq([M.dayLabel("2027-02-01"), M.dayLabel("2027-02-01T09:00:00Z"), M.dayLabel(null), M.dayLabel(undefined)], ["02.01", "02.01", "", ""], "Y1 날짜는 MM.DD · 없으면 빈 글");
+  //  때까지 온 날짜는 보는 사람의 시간대로 — 2026-12-22 QA 에서 한국의 새벽 4시에 생긴 것이 하루 앞(12.21)으로 보였다.
+  const tz = process.env.TZ; process.env.TZ = "Asia/Seoul";
+  eq(["2026-12-21T19:50:35.922Z", "2026-12-21T14:59:59Z", "2026-12-31T15:00:00Z", "2026-12-21", "2026-12-21T이상한 값"].map(M.dayLabel), ["12.22", "12.21", "01.01", "12.21", "12.21"], "★ Y1 때까지 온 날짜는 보는 사람의 시간대로, 날짜만 온 것은 그대로");
+  if (tz === undefined) delete process.env.TZ; else process.env.TZ = tz;
 
   // Q — 대표 지표 · 선 고르기
   {

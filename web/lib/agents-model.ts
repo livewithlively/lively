@@ -138,7 +138,12 @@ export function changeDays(changes: ReadonlyArray<{ at?: string | null }>, today
 }
 
 /** 'YYYY-MM-DD…' → 'MM.DD'. 없으면 빈 글. */
-export const dayLabel = (s: string | null | undefined): string => (s ? String(s).slice(5, 10).replace('-', '.') : '');
+//  날짜만 온 것은 그대로, 때까지 온 것(…T…Z)은 보는 사람의 시간대로 읽는다 — 글자를 그대로 자르면 한국의 새벽 0~9시에 생긴 것이 하루 앞으로 보인다.
+export const dayLabel = (s: string | null | undefined): string => {
+  if (!s) return '';
+  const t = String(s), d = /T\d/.test(t) ? new Date(t) : null;
+  return d && !Number.isNaN(d.getTime()) ? whenLabel(t).slice(0, 5) : t.slice(5, 10).replace('-', '.');
+};
 
 interface Goalish { measures?: Measure[] | null }
 /** 목적들에서 대표 지표 하나(없으면 null) — 목록의 판과 «지금» 띠가 보이는 수. */
