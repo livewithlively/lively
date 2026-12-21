@@ -146,24 +146,23 @@ export const REASON_WITHHELD = "그 사람만 보는 내용이 섞일 수 있어
 
 // ── 빌려준 자료 하나 ────────────────────────────────────────────────────────────────────────
 //  빌려준 것은 그 자료 하나다. 응답에 딸려 오는 이웃(연결된 글 · 출처 · 하위 글 · 필요 지식 · 세션 …)은 빌려준 사람의 권한으로 걸러진 것이라, 그대로 주면 에이전트가 못 보는
-//   다른 자료의 이름까지 나간다. 그래서 «남길 칸» 만 적는다 — 새 칸이 생기면 빠지는 쪽이다. true 는 통째로, 목록이면 그 안의 그 칸만.
+//   다른 자료의 이름까지 나간다. 그래서 «남길 칸» 만 적는다 — 새 칸이 생기면 빠지는 쪽이다. true 는 통째로, 목록이면 그 안의 그 칸만([칸, 목록] 은 한 겹 더 안쪽).
+type Keep = true | ReadonlyArray<string | readonly [string, Keep]>;
 const WORK = ["id", "level", "name", "description", "status", "status_category", "priority", "assignee", "start_date", "due_date", "created_at", "updated_at", "completed_at", "field_values"];
-const LENT_VIEW: Readonly<Record<string, Readonly<Record<string, true | readonly string[]>>>> = {
-  knowledge_get: { knowledge: ["name", "title", "body_md", "type", "summary", "lifecycle", "as_of", "occurred_at", "external_system", "external_url", "created_at", "updated_at", "version", "visibility", "fields"], body_range: true },
-  source_get: { source: ["id", "name", "title", "kind", "body_md", "body", "summary", "author", "external_system", "external_url", "occurred_at", "created_at", "updated_at", "lifecycle"], body_range: true },
-  project_get_v6: { project: [...WORK, "tasks", "tags", "fields", "time"] },
-  task_detail_v6: { task: WORK, tags: true, time: true, checklists: true, feed: true, fields: true, field_values: true },
+const LENT_VIEW: Readonly<Record<string, Keep>> = {
+  knowledge_get: [["knowledge", ["name", "title", "body_md", "type", "summary", "lifecycle", "as_of", "occurred_at", "external_system", "external_url", "created_at", "updated_at", "version", "visibility", "fields"]], "body_range"],
+  source_get: [["source", ["id", "name", "title", "kind", "body_md", "body", "summary", "author", "external_system", "external_url", "occurred_at", "created_at", "updated_at", "lifecycle"]], "body_range"],
+  //  태스크마다 그 일을 하는 세션의 이름 · 주인이 붙어 온다 — 태스크 자체의 칸만 남긴다.
+  project_get_v6: [["project", [...WORK, ["tasks", WORK], "tags", "fields", "time"]]],
+  task_detail_v6: [["task", WORK], "tags", "time", "checklists", "feed", "fields", "field_values"],
 };
+function kept(v: unknown, keep: Keep): unknown {
+  if (keep === true || !v || typeof v !== "object") return v;
+  if (Array.isArray(v)) return v.map((x) => kept(x, keep));
+  const o = v as Record<string, unknown>, out: Record<string, unknown> = {};
+  for (const k of keep) { const [name, inner] = typeof k === "string" ? [k, true as const] : k; if (name in o) out[name] = kept(o[name], inner); }
+  return out;
+}
 /** 본인이 빌려준 자료를 연 호출인가 — 부른 주체와 쓴 주체가 다르거나, 허용 하나로만 사는 좁은 토큰이다. */
 export const lentCall = (caller: { run?: { run: string; grant?: string } } | null | undefined, used: unknown): boolean => !!caller?.run && (used !== caller || !!caller.run.grant);
-export function lentView(tool: string, out: unknown): unknown {
-  const keep = LENT_VIEW[tool];
-  if (!keep || !out || typeof out !== "object") return out;
-  const o = out as Record<string, unknown>, shown: Record<string, unknown> = {};
-  for (const [k, spec] of Object.entries(keep)) {
-    if (!(k in o)) continue;
-    const v = o[k];
-    shown[k] = spec === true || !v || typeof v !== "object" ? v : Object.fromEntries(spec.filter((f) => f in (v as object)).map((f) => [f, (v as Record<string, unknown>)[f]]));
-  }
-  return shown;
-}
+export const lentView = (tool: string, out: unknown): unknown => kept(out, LENT_VIEW[tool] ?? true);
