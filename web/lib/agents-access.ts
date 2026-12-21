@@ -38,7 +38,7 @@ export const accountKey = (a: J): string => (a?.kind === 'workspace_key' ? `work
 export function accountLabel(a: J, nameOf: (id: string) => string): string {
   if (a?.kind === 'member') return `${nameOf(String(a.memberId))} 님의 개인 계정`;
   if (a?.kind === 'service_seat') return '공용 구독';
-  return a?.provider === 'openai' ? '워크스페이스 공용 API 키(OpenAI)' : '워크스페이스 공용 API 키';
+  return a?.provider === 'openai' ? '워크스페이스 API 키(OpenAI)' : '워크스페이스 API 키';
 }
 /** 지금 쓸 수 있나 — 색과 글. 확인하지 못한 것을 «쓸 수 없음» 이라 말하지 않는다. */
 export function availabilityLine(av: J): { tone: 'live' | 'watch' | 'bad'; head: string; lines: string[] } {

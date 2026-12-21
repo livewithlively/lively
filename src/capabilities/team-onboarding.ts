@@ -165,7 +165,9 @@ const LIVE: TeamOnboardingDeps = {
     const { executionAvailability } = await import("../v6/record/agent-account.js");
     const a = await executionAvailability(agentKey);
     if (a.available) return null;
-    return `${a.message}. 슬랙에서 불러도 답하지 못하므로 인사를 올리지 않았습니다. ${a.fix ? `${a.fix.text}. 그 뒤` : "잠시 뒤"} 다시 부르면 인사부터 이어 갑니다`;
+    //  이 글은 세션의 AI 가 읽고 사람을 거든다 — 화면에 나가는 문장(fix)과 달리 도구 이름까지 알려 준다.
+    const tool = a.code === "no_account" ? '(org_credential_set { kind: "anthropic_api_key" })' : "";
+    return `${a.message}. 슬랙에서 불러도 답하지 못하므로 인사를 올리지 않았습니다. ${a.fix ? `${a.fix.text}${tool}. 그 뒤` : "잠시 뒤"} 다시 부르면 인사부터 이어 갑니다`;
   },
   audit: async (before, after, actor, source, meta) => {
     const { audit } = await import("../org/store/audit.js");

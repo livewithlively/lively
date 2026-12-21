@@ -96,7 +96,7 @@ export function accountTile(o: J, people: J[]): HTMLElement {
     const lines = consent && !consent.ok ? [] : av.lines;
     const status = el('div', { class: 'ag-li ag-acct-s' }, dot(av.tone), el('span', {}, el('strong', {}, av.head), lines.map((l) => el('small', {}, l))));
     if (!d.view) {
-      replaceKids(slot, status, el('p', { class: 'ag-mute' }, d.connected === false ? '지금은 워크스페이스 공용 API 키로만 돌아요.' : '어떤 계정으로 도는지는 책임자와 관리자가 봐요.'));
+      replaceKids(slot, status, el('p', { class: 'ag-mute' }, d.connected === false ? '지금은 워크스페이스 API 키로만 돌아요.' : '어떤 계정으로 도는지는 책임자와 관리자가 봐요.'));
       return;
     }
     const view = d.view;
@@ -136,7 +136,7 @@ export function accountTile(o: J, people: J[]): HTMLElement {
       usesBox.hidden = !(mine && accountKey(a) !== cur);
       save.disabled = !a || accountKey(a) === cur;
       note.textContent = pick.value === OTHER || a?.kind === 'member'
-        ? `개인 계정은 계정 주인이 직접 부탁한 일과 직접 만든 정기 업무에만 쓸 수 있어요.${mine ? '' : ' 주인이 허락하기 전에는 돌지 않아요.'} 여럿이 함께 쓰는 에이전트라면 공용 API 키나 공용 구독을 고르세요.`
+        ? `개인 계정은 계정 주인이 직접 부탁한 일과 직접 만든 정기 업무에만 쓸 수 있어요.${mine ? '' : ' 주인이 허락하기 전에는 돌지 않아요.'} 여럿이 함께 쓰는 에이전트라면 워크스페이스 API 키나 공용 구독을 고르세요.`
         : '고른 계정을 쓸 수 없게 되면 멈추고 알려요. 다른 계정으로 저절로 넘어가지 않아요.';
     };
     pick.addEventListener('change', paint); person.addEventListener('change', paint);

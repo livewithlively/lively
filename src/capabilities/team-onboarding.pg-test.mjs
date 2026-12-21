@@ -199,7 +199,7 @@ try {
   // ── T4 API 키 없음 ──
   const t4 = await run.handler(INPUT, admin, ctx);
   chk("T4 API 키 없음 — 끝난 걸음은 건너뛰고 · 다리 done · 인사 failed", st(t4) === "agent_record:skipped agent:skipped bridge:done greeting:failed" && t4.done === false, t4);
-  chk("T4 인사 실패 까닭 = 답할 실행 계정이 없다 · 슬랙에 글 0", /워크스페이스 API 키/.test(t4.steps[3].reason ?? "") && posts().length === 0, t4.steps[3]);
+  chk("T4 인사 실패 까닭 = 답할 실행 계정이 없다 · 슬랙에 글 0", /워크스페이스 API 키/.test(t4.steps[3].reason ?? "") && /org_credential_set/.test(t4.steps[3].reason ?? "") && posts().length === 0, t4.steps[3]);
   const br = await bridgeStore.getBridge("team");
   const routes = await agentRoutesOf("team");
   chk("T4 다리 — 소켓 모드 · 에이전트만 · 넘길 앱 없음(빈 글) · 켜짐", !!br && br.transport === "slack_socket" && br.agent_only === true && br.app_id === "" && br.route === "" && br.enabled === true && br.run_as === null, br);

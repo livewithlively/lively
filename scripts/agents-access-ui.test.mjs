@@ -44,7 +44,7 @@ const unknown = M.availabilityLine({ available: false, code: "unknown", message:
 ok(unknown.tone === "watch" && /확인하지 못했어요/.test(unknown.head), "A1 확인하지 못한 것을 «쓸 수 없음» 이라 말하지 않는다", unknown);
 ok(M.availabilityLine(undefined).tone === "watch" && M.availabilityLine(null).lines.length === 0, "A1 응답이 없어도 던지지 않는다");
 const KEY = { kind: "workspace_key", provider: "anthropic" }, SEAT = { kind: "service_seat", provider: "anthropic", memberId: "svc" }, ANA = { kind: "member", provider: "anthropic", memberId: "u1" };
-eq([M.accountLabel(KEY, nameOf), M.accountLabel(SEAT, nameOf), M.accountLabel(ANA, nameOf), M.accountLabel({ ...KEY, provider: "openai" }, nameOf)], ["워크스페이스 공용 API 키", "공용 구독", "유하나 님의 개인 계정", "워크스페이스 공용 API 키(OpenAI)"], "A2 계정의 이름");
+eq([M.accountLabel(KEY, nameOf), M.accountLabel(SEAT, nameOf), M.accountLabel(ANA, nameOf), M.accountLabel({ ...KEY, provider: "openai" }, nameOf)], ["워크스페이스 API 키", "공용 구독", "유하나 님의 개인 계정", "워크스페이스 API 키(OpenAI)"], "A2 계정의 이름");
 eq(M.consentLine({ account: KEY, consent: { required: false } }, "u1", nameOf), null, "A3 공용 키는 허락이 없다");
 const wait = { account: ANA, consent: { required: true, granted: false, uses: [] } }, given = { account: ANA, consent: { required: true, granted: true, uses: ["own_requests", "own_schedules"] } };
 const mineWait = M.consentLine(wait, "u1", nameOf), otherWait = M.consentLine(wait, "u2", nameOf), mineOk = M.consentLine(given, "u1", nameOf), otherOk = M.consentLine(given, "u2", nameOf);
