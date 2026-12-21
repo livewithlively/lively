@@ -19,7 +19,7 @@ export const conversationAskCapabilities: Capability[] = [{
     + "한 번에 하나만 묻는다. 묻고 나면 그 턴을 마친다 — 답은 같은 일의 다음 말로 온다(하루 안에 답이 없으면 그 일은 멈춘다).",
   scope: "memory", mutates: true,
   input,
-  expose: { mcp: true, rest: false },
+  expose: { mcp: true, rest: [{ method: "POST", paths: ["/api/ui/agent-runs/ask"], parse: (req) => ({ ...((req.body ?? {}) as Record<string, unknown>) }) }] },
   handler: async (i: Record<string, unknown>, user: LivelyUser) => {
     const run = (user as { run?: { run: string; grant?: string } }).run;
     if (!run || run.grant) throw new HttpError(403, "도는 에이전트의 실행에서만 부릅니다. 사람의 세션에서는 session_ask_choice 를 씁니다", { body: { code: "run_only" } });
