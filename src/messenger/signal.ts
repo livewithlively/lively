@@ -2,8 +2,8 @@
 //  여기 담는 식별자는 전부 받는 코드가 서명 · 설치를 확인한 이벤트에서 꺼낸 것이다. 글 본문이 주장하는 것은 text 에만 있다.
 import type { AttachmentRef } from "../agent-runtime/contract.js";
 
-/** 보낸 사람(메신저 안의 식별자). */
-export interface Sender { externalId: string }
+/** 보낸 사람(메신저 안의 식별자). bot = 봇 · 워크플로가 쓴 글이다 — 안내를 보낼 사람이 없고, 요청자로 적지 않는다. */
+export interface Sender { externalId: string; bot?: true }
 
 export interface SignalPlace {
   channel: string;

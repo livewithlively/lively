@@ -19,7 +19,13 @@ export const newToken = (): string => crypto.randomBytes(24).toString("base64url
 // ── 받은 일 ─────────────────────────────────────────────────────────────────────────────────
 export interface Conv { install: string; key: string }
 /** 받은 일과 받을 때 이미 정한 것. agentKey = 다리 경로가 고른 에이전트 · outside = 라이블리 구성원이 아닌 사람의 요청도 받는 경로인가. */
-export interface Inbound { signal: Signal; agentKey: string | null; outside: boolean }
+/** byRoute = 부르지 않은 글을 경로가 골랐다 — 받지 못해도 쓴 사람에게 안내하지 않는다(채널의 보통 글이다). */
+export interface Inbound { signal: Signal; agentKey: string | null; outside: boolean; task?: Task; byRoute?: true }
+/**
+ * 대화가 아니라 그 에이전트의 업무를 깨우는 글 — routine 은 에이전트 설정의 업무 key(없으면 이 글을 할 일로 준다). 봇 글(sender.bot)이면 신호, 사람의 글이면 그 사람이 깨운 것이다.
+ *  own = 관리자가 경로에 «이 봇» 이라고 못 박은 봇의 글 — 그 에이전트 자신의 일로 친다. 자신의 일에는 셸까지 켜지므로, 정하지 않은 봇의 글에는 붙이지 않는다.
+ */
+export interface Task { routine: string | null; own?: true }
 export interface InboxRow extends Conv { id: number; eventKey: string; inbound: Inbound; attempts: number; nextAt: number }
 
 /**
@@ -41,7 +47,7 @@ export async function claimAndPut(c: Conv, key: string, altKey: string | null, k
     await db.query(
       `INSERT INTO ${T_IN}(installation_id, event_key, conversation_key, channel, ts, root, scope, sender, signal) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb)
        ON CONFLICT (tenant_id, installation_id, event_key) DO NOTHING`,
-      [c.install, key, c.key, p.channel, p.ts, p.root, p.scope, inbound.signal.sender.externalId, JSON.stringify(inbound)]);
+      [c.install, key, c.key, p.channel, p.ts, p.root, p.scope, inbound.signal.sender.externalId, JSON.stringify(inbound)]);   // 봇 글이면 보낸 쪽은 그 봇의 id 다
     return "stored";
   });
 }
@@ -85,7 +91,7 @@ export async function openInboxes(limit: number): Promise<Conv[]> {
   return (await rows(`SELECT DISTINCT installation_id, conversation_key FROM ${T_IN} WHERE done_at IS NULL AND next_at <= now() LIMIT $1`, [limit]))
     .map((x) => ({ install: String(x.installation_id), key: String(x.conversation_key) }));
 }
-/** 그 이벤트가 온 자리 — 실행 코어가 «이 이벤트에서 난 실행» 이라고 알려 줄 때 답할 자리를 찾는다. */
+/** 그 이벤트가 온 자리 — 실행 코어가 «이 이벤트에서 난 실행» 이라고 알려 줄 때 답할 자리를 찾는다. sender 는 봇 글일 수도 있다. */
 export async function placeOfEvent(c: Conv, eventKey: string): Promise<(Pick<SignalPlace, "channel" | "ts" | "root" | "scope"> & { sender: string }) | null> {
   const x = (await rows(`SELECT channel, ts, root, scope, sender FROM ${T_IN} WHERE installation_id = $1 AND conversation_key = $2 AND event_key = $3`, [c.install, c.key, eventKey]))[0];
   return x ? { channel: String(x.channel), ts: str(x.ts), root: str(x.root), scope: (str(x.scope) as SignalPlace["scope"]) ?? null, sender: String(x.sender) } : null;
@@ -117,8 +123,8 @@ export async function aheadLines(c: Conv): Promise<{ lines: ContextLine[]; start
   return { lines: (x?.ahead_lines as ContextLine[] | undefined) ?? [], started: !!x?.runtime_id };
 }
 /** 실행 코어가 요청을 받았다 — 대화 번호 · 맡긴 사람을 적고, 함께 넘긴 앞 글을 비운다. */
-export async function conversationTook(c: Conv, runtimeId: string, requester: string): Promise<void> {
-  await itemsPool.query(`UPDATE ${T_CONV} SET runtime_id = $3, last_requester = $4, ahead_lines = '[]'::jsonb, updated_at = now() WHERE installation_id = $1 AND conversation_key = $2`, [c.install, c.key, runtimeId, requester]);
+export async function conversationTook(c: Conv, runtimeId: string, requester: string | null): Promise<void> {
+  await itemsPool.query(`UPDATE ${T_CONV} SET runtime_id = $3, last_requester = COALESCE($4, last_requester), ahead_lines = '[]'::jsonb, updated_at = now() WHERE installation_id = $1 AND conversation_key = $2`, [c.install, c.key, runtimeId, requester]);
 }
 /** 시작하지 못한 대화의 앞 글을 지운다. */
 export async function forgetUnstarted(c: Conv): Promise<void> {

@@ -13,6 +13,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { ARGV_PROMPT_MAX, tomlBasicString } from "../../node/tasks.js";
 import { RUN_INSTRUCTIONS_MAX } from "./agent-spec.js";
+import { RECORD_MCP_TOOL_NAMES } from "../../capabilities/record-spec.js";
 import { composeInstructions, INSTRUCTIONS_MAX_BYTES, openingsSection, OPENINGS_MAX_BYTES, type RunInstructionsInput } from "./run-instructions.js";
 
 const KIB32 = 32 * 1024;
@@ -20,6 +21,13 @@ const input = (o: Partial<RunInstructionsInput> = {}): RunInstructionsInput => (
   agent: { key: "liv", name: "리브", stage: "working", charter_md: "역할 글", instructions_md: "방식 글" }, sponsorName: "책임자", mode: "shared", identity: "agent",
   requester: { actor: { system: "slack", externalId: "U1", kind: "person", memberId: "u1", standing: "member", assurance: "proven", displayName: "유하나" }, trigger: "message", createdBy: null, appId: null },
   requesterName: "유하나", audience: { scope: "channel", placeKey: "slack:C1", memberId: null, hasExternal: false }, openings: [], ...o,
+});
+
+test("★ O0 맡은 업무로 도는 실행은 제 기록을 읽고 시작한다 — 사람과의 대화에는 그 말이 없고, 적힌 도구는 모두 진짜다", () => {
+  const work = composeInstructions(input({ mode: "autonomous", requester: { actor: { system: "lively", externalId: "agent:liv", kind: "automation", memberId: null, standing: "unknown", assurance: "none" }, trigger: "schedule", createdBy: "u1", appId: null } }));
+  const rec = work.slice(work.indexOf("## 기록하는 법")); assert.match(rec, /시작할 때 agent_brief 로/); assert.match(rec, /금지된 유형의 일은 하지 않고, 사전 승인 유형은 승인을 기다린다/); assert.match(rec, /steered_by 가 있는 것은/);
+  const named = [...new Set(rec.match(/\b(agent_brief|decision_record|metric_point_record|outcome_record|question_raise|principle_propose|agent_define)\b/g))]; assert.equal(named.length, 7); for (const n of named) assert.ok(RECORD_MCP_TOOL_NAMES.includes(n), n);
+  for (const o of [{}, { mode: "personal", identity: "member" }] as Array<Partial<RunInstructionsInput>>) assert.doesNotMatch(composeInstructions(input(o)), /agent_brief/, JSON.stringify(o));
 });
 
 test("★ O1 문구 하나의 상한에 꽉 찬 글이 통째로 실린다 — 한글이든 영문이든", () => {

@@ -71,7 +71,8 @@ async function placeOfRun(inst: Installation, t: DeliveryTarget, e: OutboundEven
   const known = conv.scope === "dm" ? { scope: "person" as const, external: false } : await inst.adapter.placeOf(conv.channel);
   return {
     ...c, runId: e.runId, channel: conv.channel, thread: conv.root ?? src?.root ?? src?.ts ?? null, sourceTs: src?.ts ?? null, scope: known.scope, outside: known.external,
-    requester: src?.sender ?? (accepted && accepted.requester.system === inst.adapter.system ? accepted.requester.externalId : null), title: null,
+    //  에이전트 자신의 일(봇 글 신호 · 정기 업무)에는 맡긴 사람이 없다 — 그 글을 쓴 봇을 사람으로 적지 않는다.
+    requester: accepted && accepted.requester.kind !== "person" ? null : src?.sender ?? (accepted && accepted.requester.system === inst.adapter.system ? accepted.requester.externalId : null), title: null,
   };
 }
 
