@@ -11,10 +11,11 @@ import { currentWorkspaceId } from "../agent-runtime/ports.js";
 import type { OutPlace } from "./adapter.js";
 import { answerOf, decidePost, NOTHING_RUNNING, runToStop, type Decision } from "./decide.js";
 import type { Installation } from "./installation.js";
+import { confirmText } from "./link.js";
 import { placeKeyOf } from "./keys.js";
 import type { Signal, SignalPlace } from "./signal.js";
 import * as store from "./store.js";
-import { ALREADY_ANSWERED, notLinked, NOT_YOURS, PAST_ITEM, PICK_FIRST, READ_THREAD, refusalText, RUN_ENDED, SAY_SOMETHING, SORRY } from "./texts.js";
+import { ALREADY_ANSWERED, NOT_LINKED, NOT_YOURS, PAST_ITEM, PICK_FIRST, READ_THREAD, refusalText, RUN_ENDED, SAY_SOMETHING, SORRY } from "./texts.js";
 
 type Post = Extract<Signal, { kind: "post" }>;
 /** 조금 뒤 다시 할 일 — 아직 준비되지 않았다(물음을 올리는 중). */
@@ -90,7 +91,7 @@ function admits(a: ActorRef, inst: Installation, outside: boolean): boolean {
 async function ask(row: store.InboxRow, s: Post, followRun: string | null, inst: Installation, rt: RuntimePort, say: Say): Promise<Handled> {
   const actor = await inst.actor(s.sender.externalId);
   if (!admits(actor, inst, row.inbound.outside)) {
-    if (actor.kind === "person") await say(notLinked(await inst.linkHint(s.sender.externalId).catch(() => "")));
+    if (actor.kind === "person") await say(NOT_LINKED);
     await store.forgetUnstarted(row);
     return done(`filtered:받지 않는 사람(${actor.standing})`);
   }
@@ -105,7 +106,15 @@ async function ask(row: store.InboxRow, s: Post, followRun: string | null, inst:
   const { lines, started } = await store.aheadLines(row);
   const context = [...(!started && s.place.root !== null && s.place.ts ? await pastLines(inst, s.place) : []), ...lines].slice(-CONTEXT_LINES_MAX);
   const payload = { ...base, ...(row.inbound.agentKey ? { agentKey: row.inbound.agentKey } : {}), ...(context.length ? { context } : {}) };
-  return took(row, s, await rt.receive(request(row, actor, where.audience, "message", payload, followRun ? { suffix: ":new" } : {})), actor, where, inst, say);
+  const out = await took(row, s, await rt.receive(request(row, actor, where.audience, "message", payload, followRun ? { suffix: ":new" } : {})), actor, where, inst, say);
+  //  1:1 대화의 첫 요청 — 이메일만 맞은 사람이면 본인 확인을 권한다(확인 전에는 개인 설정 · 권한을 쓰지 않는다).
+  if (!started && where.scope === "person" && actor.assurance === "matched" && out.runs.length) await offerConfirm(actor, inst, say);
+  return out;
+}
+/** 본인 확인 링크를 본인에게만 보낸다. */
+async function offerConfirm(actor: ActorRef, inst: Installation, say: Say): Promise<void> {
+  const url = await inst.confirmUrl(actor.externalId, actor.displayName ?? null).catch(() => null);
+  if (url) await say(confirmText(url));
 }
 
 /** 불리기 전부터 있던 스레드의 앞 글 — 누가 쓴 글인지 붙여 자료로 넘긴다. 못 읽으면 그 사실 한 줄. */
@@ -199,6 +208,7 @@ async function answer(row: store.InboxRow, p: store.PromptRow, a: Extract<Decisi
       //  이 사람이 답할 수 없었을 뿐이다 — 물음은 열어 둔다.
       await store.reopenPrompt(p.id);
       await say(refusalText(res.code, res.message));
+      if (a.do === "approval" && actor.assurance === "matched") await offerConfirm(actor, inst, say);   // 승인은 본인 확인이 된 사람만 할 수 있다
       return done(`refused:${res.code}`);
     }
     if (res.status === "stale") { await store.closePrompt(p, null); await say(PAST_ITEM); return done("stale", p.runId); }

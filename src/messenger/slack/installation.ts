@@ -92,7 +92,7 @@ function build(row: BridgeRow, token: string, bot: BotIdentity, key: string): In
           WHERE pi.system = 'slack' AND pi.state = 'confirmed' AND pi.person_id = $1 AND om.state = 'active' LIMIT 2`, [memberId]);
       return r.rows.length === 1 ? String((r.rows[0] as { external_id: string }).external_id) : null;
     },
-    linkHint: async (ext) => (await import("../link.js")).linkHint(row.id, ext, await adapter.person(ext).then((p) => p.name).catch(() => null)),
+    confirmUrl: async (ext, name) => (await import("../link.js")).confirmLinkFor(row.id, ext, name),
     problem: (why) => noteProblem(row.id, why),
   };
 }

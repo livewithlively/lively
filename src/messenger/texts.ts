@@ -14,7 +14,11 @@ export const EMPTY_ANSWER = "작업을 마쳤지만 남긴 답이 없어요.";
 export const SENT_PRIVATELY = "이 답은 요청하신 분만 볼 수 있어 본인에게 따로 보냈어요.";
 export const PRIVATE_UNSENT = "이 답은 이 대화에 보일 수 없는 내용이라 올리지 않았어요. 라이블리에서 확인해 주세요.";
 export const READ_THREAD = "(이 스레드에서 불렀다. 덧붙인 말은 없다.)";
-export const notLinked = (how: string): string => `라이블리 계정을 확인하지 못해 요청을 시작하지 않았어요. ${how}`;
+export const HOW_TO_LINK = "라이블리 구성원 이메일이 슬랙 이메일과 같거나, 라이블리 [가져오기 ▸ Slack] 에서 이 슬랙 계정을 연결하면 쓸 수 있어요.";
+export const NOT_LINKED = `라이블리 계정을 확인하지 못해 요청을 시작하지 않았어요. ${HOW_TO_LINK}`;
+/** 첫 인사 — 설치한 사람의 1:1 대화에 한 번. 실행할 계정이 없으면 할 수 있는 척하지 않는다. */
+export const HELLO = "안녕하세요, 리브예요. 이 대화에 할 일을 적어 주세요. 채널에서는 저를 초대한 뒤 이름을 불러 주시면 그 글 아래에서 답할게요. 멈추고 싶을 때는 «중단» 이라고 써 주세요.";
+export const HELLO_NOT_READY = (why: string): string => `리브를 설치했어요. 다만 아직 일을 시작할 수 없어요. ${why}`;
 
 const ACCOUNT_DOWN = "지금 AI 실행 계정을 쓸 수 없어 작업을 하지 못했어요. 관리자에게 알려 주세요.";
 const ACCOUNT_LIMIT = "AI 실행 계정의 사용 한도가 찼어요. 잠시 뒤 다시 요청하거나 관리자에게 알려 주세요.";

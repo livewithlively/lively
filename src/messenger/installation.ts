@@ -12,8 +12,8 @@ export interface Installation {
   actor(externalId: string): Promise<ActorRef>;
   /** 구성원의 이 메신저 식별자 — 확인된 신원 표만 본다. 모르면 null */
   externalOf(memberId: string): Promise<string | null>;
-  /** 계정을 잇는 방법 한 문장(본인에게만 보인다) */
-  linkHint(externalId: string): Promise<string>;
+  /** 이메일만 맞은 사람이 본인임을 확인하는 한 번짜리 주소(본인에게만 보인다). 만들 수 없으면 null */
+  confirmUrl(externalId: string, name: string | null): Promise<string | null>;
   /** 관리자가 보는 다리 상태에 남긴다 */
   problem(why: string): void;
 }

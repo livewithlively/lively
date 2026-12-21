@@ -68,6 +68,10 @@ export interface MessengerAdapter {
   /** 스레드의 앞 글(오래된 것부터) — before 앞까지. */
   past(at: OutPlace, before: string, limit: number): Promise<PastLine[]>;
   person(externalId: string): Promise<PersonFacts>;
+  /** 이메일로 사람 찾기 — 보낼 자리를 찾을 때만 쓴다(신원 판정에 쓰지 않는다). 없으면 null */
+  byEmail(email: string): Promise<string | null>;
+  /** 채널 · 사람 주소의 꼴인가(주소록 검사) */
+  addressKind(address: string): "person" | "place" | null;
   /** 그 자리의 종류 — 이벤트가 말하지 않은 것만 묻는다. 모르면 닫힌 쪽(group · external true). */
   placeOf(channel: string): Promise<{ scope: "person" | "group" | "channel"; external: boolean }>;
 }

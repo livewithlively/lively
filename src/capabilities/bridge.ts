@@ -28,7 +28,7 @@ import { normalizeBridgeInput } from "../org/bridge/input.js";
 import { BRIDGE_CALL_BLOCKED, BRIDGE_EVENT_EXAMPLES, bridgeCallPlan, formBodyOf, isAppLevelToken, isBotToken } from "../org/bridge/slack/plan.js";
 import { WEBHOOK_VERIFY_KINDS, webhookUrlOf, webhookUrlTemplate } from "../org/bridge/webhook/plan.js";
 import * as store from "../org/bridge/store.js";
-import { liveBridgeStatus, readSecretOf, reconcileBridges } from "../org/bridge/manager.js";
+import { liveBridgeDeps, liveBridgeStatus, readSecretOf, reconcileBridges } from "../org/bridge/manager.js";
 import { callWithCredential } from "../apps/app-credential/call.js";
 import type { AppCredentialRow, CallPlan as CredCallPlan } from "../apps/app-credential/plan.js";
 import { gatewayUrl } from "../gateway-url.js";
@@ -196,9 +196,9 @@ async function fillSlackApp(b: BridgeInput, warnings: string[]): Promise<void> {
   if (app.mode === "direct" && !(await readSecretOf(app.signing_secret_ref!).catch(() => null))) {
     throw new HttpError(400, `signing_secret_ref — 금고 칸(${refLabel(app.signing_secret_ref!)})에 값이 없습니다. 슬랙 앱 ▸ Basic Information ▸ Signing Secret 을 org_credential_set 으로 먼저 넣으세요`);
   }
-  const { botAuthTest, liveSlackApi } = await import("../org/bridge/slack/api.js");
+  const { botAuthTest } = await import("../org/bridge/slack/api.js");
   let a;
-  try { a = await botAuthTest((await readSecretOf(b.bot_token_ref!))!, liveSlackApi()); }
+  try { a = await botAuthTest((await readSecretOf(b.bot_token_ref!))!, liveBridgeDeps().api); }
   catch (e) { throw new HttpError(400, `봇 토큰을 슬랙에서 확인하지 못했습니다: ${shortError(e)}`); }
   if (app.team_id && a.team_id && app.team_id !== a.team_id) {
     if (app.mode === "relay") throw new HttpError(409, "다른 슬랙 팀의 봇 토큰입니다 — 라이블리의 슬랙 앱으로 설치한 다리는 설치를 다시 해야 팀을 바꿉니다");

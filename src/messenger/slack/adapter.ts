@@ -224,6 +224,12 @@ export class SlackMessenger implements MessengerAdapter {
     people.set(k, facts, this.o.now());
     return facts;
   }
+  async byEmail(email: string): Promise<string | null> {
+    try { const u = objOf((await this.call("users.lookupByEmail", { email }, { json: false })).user); return u.deleted === true || u.is_bot === true ? null : sOf(u.id); }
+    catch (e) { if (e instanceof MessengerError && e.kind === "refused") return null; throw e; }
+  }
+  addressKind(address: string): "person" | "place" | null { return /^[UW][A-Z0-9]{2,30}$/.test(address) ? "person" : /^[CG][A-Z0-9]{2,30}$/.test(address) ? "place" : null; }
+
   async placeOf(channel: string): Promise<{ scope: "person" | "group" | "channel"; external: boolean }> {
     const k = `${this.o.install}|${channel}`, hit = places.get(k, this.o.now());
     if (hit) return hit;

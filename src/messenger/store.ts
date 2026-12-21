@@ -318,5 +318,49 @@ export async function pruneMessenger(): Promise<void> {
 }
 /** 다리를 지웠다 — 그 설치의 대화 기록을 모두 지운다. */
 export async function forgetInstallation(install: string): Promise<void> {
-  for (const t of [T_IN, T_ASK, T_RUN, T_CONV, "org_messenger_send", "org_messenger_link"]) await itemsPool.query(`DELETE FROM ${t} WHERE installation_id = $1`, [install]);
+  for (const t of [T_IN, T_ASK, T_RUN, T_CONV, "org_messenger_send", "org_messenger_contact", "org_messenger_link"]) await itemsPool.query(`DELETE FROM ${t} WHERE installation_id = $1`, [install]);
+}
+
+// ── 발송 · 주소록(다른 앱이 부르는 보내기) ───────────────────────────────────────────────────────
+export interface SendRow { state: "sending" | "sent" | "failed" | "unknown"; output: Record<string, unknown> | null; error: string | null }
+/** 이 부름을 처음 적은 쪽만 null 을 받는다 — 이미 있으면 그 결과. */
+export async function claimSend(s: { callId: string; app: string; requester: string; install: string; recipient: string }): Promise<SendRow | null> {
+  const mine = await rows(`INSERT INTO org_messenger_send(call_id, caller_app, requester, installation_id, recipient) VALUES ($1,$2,$3,$4,$5) ON CONFLICT (tenant_id, call_id) DO NOTHING RETURNING id`, [s.callId, s.app, s.requester, s.install, s.recipient]);
+  if (mine.length) return null;
+  const x = (await rows(`SELECT state, output, error FROM org_messenger_send WHERE call_id = $1`, [s.callId]))[0]!;
+  return { state: String(x.state) as SendRow["state"], output: (x.output as Record<string, unknown> | null) ?? null, error: str(x.error) };
+}
+export async function finishSend(callId: string, r: SendRow): Promise<void> {
+  await itemsPool.query(`UPDATE org_messenger_send SET state = $2, output = $3::jsonb, error = $4, updated_at = now() WHERE call_id = $1`, [callId, r.state, r.output ? JSON.stringify(r.output) : null, r.error?.slice(0, 300) ?? null]);
+}
+export interface Contact { key: string; kind: "person" | "place"; address: string; name: string | null }
+export async function listContacts(install: string): Promise<Contact[]> {
+  return (await rows(`SELECT key, kind, address, name FROM org_messenger_contact WHERE installation_id = $1 ORDER BY kind, key`, [install])).map((x) => ({ key: String(x.key), kind: x.kind === "place" ? "place" : "person", address: String(x.address), name: str(x.name) }));
+}
+export async function setContact(install: string, c: Contact, by: string): Promise<void> {
+  await itemsPool.query(
+    `INSERT INTO org_messenger_contact(installation_id, key, kind, address, name, updated_by) VALUES ($1,$2,$3,$4,$5,$6)
+     ON CONFLICT (tenant_id, installation_id, key) DO UPDATE SET kind = EXCLUDED.kind, address = EXCLUDED.address, name = EXCLUDED.name, updated_by = EXCLUDED.updated_by, updated_at = now()`, [install, c.key, c.kind, c.address, c.name, by]);
+}
+export async function removeContact(install: string, key: string): Promise<boolean> {
+  return ((await itemsPool.query(`DELETE FROM org_messenger_contact WHERE installation_id = $1 AND key = $2`, [install, key])).rowCount ?? 0) > 0;
+}
+
+// ── 본인 확인 링크 ─────────────────────────────────────────────────────────────────────────────
+const hashOf = (token: string): string => crypto.createHash("sha256").update(token).digest("hex");
+/** 새 링크를 만든다 — 같은 사람의 앞 링크는 곧바로 못 쓰게 한다. 돌려주는 글은 한 번만 볼 수 있다(표에는 해시만). */
+export async function newLink(install: string, externalId: string, name: string | null, minutes: number): Promise<string> {
+  const token = newToken();
+  await itemsPool.query(`UPDATE org_messenger_link SET expires_at = now() WHERE installation_id = $1 AND external_id = $2 AND used_at IS NULL AND expires_at > now()`, [install, externalId]);
+  await itemsPool.query(`INSERT INTO org_messenger_link(token_hash, installation_id, external_id, display_name, expires_at) VALUES ($1,$2,$3,$4, now() + make_interval(mins => $5::int))`, [hashOf(token), install, externalId, name, minutes]);
+  return token;
+}
+export interface LinkRow { install: string; externalId: string; name: string | null }
+export async function openLink(token: string): Promise<LinkRow | null> {
+  const x = (await rows(`SELECT installation_id, external_id, display_name FROM org_messenger_link WHERE token_hash = $1 AND used_at IS NULL AND expires_at > now()`, [hashOf(token)]))[0];
+  return x ? { install: String(x.installation_id), externalId: String(x.external_id), name: str(x.display_name) } : null;
+}
+/** 링크를 쓴다 — 먼저 쓴 하나만 true. */
+export async function useLink(token: string, member: string): Promise<boolean> {
+  return ((await itemsPool.query(`UPDATE org_messenger_link SET used_at = now(), member_id = $2 WHERE token_hash = $1 AND used_at IS NULL AND expires_at > now()`, [hashOf(token), member])).rowCount ?? 0) > 0;
 }

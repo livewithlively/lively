@@ -39,6 +39,8 @@ export async function flowTest(name, body) {
     const { ensureTenantPolicies } = await import(${J(`${D}/org/tenancy/activate.js`)}); await ensureTenantPolicies(); process.exit(0);`], { env, stdio: ["ignore", "ignore", "inherit"], timeout: 300_000 });
   await dbc.query(`GRANT USAGE ON SCHEMA public TO ${ROLE}; GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO ${ROLE}; GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA public TO ${ROLE}`);
   const owner = async (sql, p = []) => (await dbc.query(sql, p)).rows;
+  //  매니지드는 구성원 행이 워크스페이스마다 따로다 — 새로 쓰는 행도 지금 워크스페이스의 것이 되게 기본값을 그 배포와 같게 둔다.
+  await owner(`ALTER TABLE org_member ALTER COLUMN tenant_id SET DEFAULT COALESCE(NULLIF(current_setting('app.tenant_id', true), ''), '00000000-0000-0000-0000-000000000000')::uuid`);
 
   process.env.ITEMS_DATABASE_URL = dsnFor(DB, ROLE); process.env.CONNECTOR_SECRET_KEY = "6668".repeat(16); process.env.LIVELY_TENANT_HEADER_SECRET = "relay-shared-secret";
   const client = await import(`${D}/db/client.js`); itemsPool = client.itemsPool;
@@ -71,6 +73,8 @@ export async function flowTest(name, body) {
     U0000004: { is_restricted: true, profile: { display_name: "바깥 손님" } }, U0000005: { profile: { display_name: "이메일만", email: "five@corp.example" }, is_email_confirmed: true },
   };
   await slack.start();
+  //  시험은 진짜 슬랙에 닿지 않는다 — 다리의 바깥과 슬랙 호출의 기본값을 모두 가짜로 바꾼다.
+  (await import(`${D}/org/bridge/slack/api.js`)).setSlackApiForTest({ base: slack.base, fetch: (u, i) => fetch(u, i), timeoutMs: 700 });
   const jobs = [];
   mgr.setBridgeDepsForTest({
     api: { base: slack.base, fetch: (u, i) => fetch(u, i), timeoutMs: 700 }, allowSocketUrl: () => true, readSecret: mgr.readSecretOf, now: () => Date.now(), holder: "pgt",

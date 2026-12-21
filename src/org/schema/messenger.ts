@@ -118,7 +118,8 @@ export async function initMessenger(pool: pg.Pool): Promise<void> {
   `);
   await pool.query(`CREATE INDEX IF NOT EXISTS org_messenger_prompt_token_idx ON org_messenger_prompt(token);`);
   await pool.query(`CREATE INDEX IF NOT EXISTS org_messenger_prompt_conv_idx ON org_messenger_prompt(installation_id, conversation_key) WHERE closed_at IS NULL;`);
-  //  다른 앱이 맡긴 발송 하나(메신저의 공개 기능 send) — 같은 부름(call_id)은 한 번만 보낸다. 보낸 글은 적지 않는다.
+  //  다른 앱이 맡긴 발송 하나(messenger/send.ts) — 같은 부름(call_id)은 한 번만 보낸다. 보낸 글은 적지 않는다.
+  //   state: sending(보내는 중 — 여기서 죽었으면 보냈는지 모른다) → sent · failed(보내지 않았다) · unknown(답을 받지 못했다). 모르는 것은 다시 보내지 않는다.
   await pool.query(`
     CREATE TABLE IF NOT EXISTS org_messenger_send(
       id BIGSERIAL PRIMARY KEY,
@@ -128,9 +129,7 @@ export async function initMessenger(pool: pg.Pool): Promise<void> {
       installation_id TEXT NOT NULL,
       recipient TEXT NOT NULL,
       state TEXT NOT NULL DEFAULT 'sending',
-      channel TEXT,
-      ref TEXT,
-      parts INT NOT NULL DEFAULT 0,
+      output JSONB,
       error TEXT,
       created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
       updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -138,17 +137,19 @@ export async function initMessenger(pool: pg.Pool): Promise<void> {
     );
   `);
   await pool.query(`CREATE INDEX IF NOT EXISTS org_messenger_send_at_idx ON org_messenger_send(created_at);`);
-  //  사람의 메신저 주소 — 신원 표(person_identity)에 없는 사람에게 보낼 때 쓰는 연락처. 발송 자리로만 쓰고 신원 판정에는 쓰지 않는다.
+  //  받는 곳 주소록 — 채널(place)은 여기 적힌 곳으로만 보낸다. 사람(person)은 보통 신원 표 · 이메일로 찾고, 못 찾는 사람만 적는다.
+  //   발송 자리로만 쓴다 — 누가 말했는지 가리는 데(신원)는 쓰지 않는다.
   await pool.query(`
     CREATE TABLE IF NOT EXISTS org_messenger_contact(
       id BIGSERIAL PRIMARY KEY,
-      system TEXT NOT NULL,
-      member_id TEXT NOT NULL,
-      external_id TEXT NOT NULL,
-      source TEXT NOT NULL,
+      installation_id TEXT NOT NULL,
+      key TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      address TEXT NOT NULL,
+      name TEXT,
       updated_by TEXT,
       updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-      UNIQUE(system, member_id)
+      UNIQUE(installation_id, key)
     );
   `);
   //  슬랙 사람 ↔ 구성원을 본인이 잇는 한 번짜리 확인. 링크의 글(token)은 해시로만 적는다.
