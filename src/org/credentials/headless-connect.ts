@@ -263,8 +263,10 @@ export async function replaceRunnerFromScreen(
   if (o.basis !== "token") return { ok: false, status: 403, error: "관리자만 팀 작업의 계정을 바꿀 수 있어요." };
   const has = inject.hasCredential ?? (await defaultClaimDeps()).hasCredential;
   if (!(await has(o.memberId))) return { ok: false, status: 409, error: "먼저 Claude 나 ChatGPT 를 연결해 주세요." };
+  //  비우기가 먼저다 — 도중에 실패하면 팀 계정이 옛 사람 그대로라 화면에 [바꾸기] 가 남고, 다시 누르면 마저 된다.
+  const jobs = await (inject.clearJobs ?? clearContextJobRequesters)(o.actor);
   await (inject.setRunner ?? defaultSetRunner)(o.memberId, o.actor);
-  return { ok: true, runner: "replaced", jobs: await (inject.clearJobs ?? clearContextJobRequesters)(o.actor) };
+  return { ok: true, runner: "replaced", jobs };
 }
 
 async function defaultSetRunner(memberId: string, actor: string): Promise<void> {
@@ -569,16 +571,18 @@ async function memberAiView(memberId: string, sessionAllowed: boolean): Promise<
   })) as Record<HeadlessLoginHarness, AiUse>;
   const usable = HEADLESS_LOGIN_HARNESSES.filter((h) => ai[h].state !== "none");
   const pick = (held: readonly string[]) => pickHeadlessHarness({ loggedIn: usable, preferred: pref.default, held }) as HeadlessLoginHarness;
-  const now = usable.length ? pick(pref.fallback ? usable.filter((h) => ai[h].state === "limit") : []) : null;
+  const now = usable.length ? pick(pref.fallback ? usable.filter((h) => ai[h].state === "limit" && limits?.[h].hold) : []) : null;
   return { ai, default: usable.length ? pick([]) : pref.default ?? "claude", fallback: pref.fallback, using: now };
 }
 
 export interface TeamAccount extends AiUse { member: string; name: string; is_me: boolean; key: HeadlessLoginHarness | null; partial: boolean }
+/** 관리자가 아닌 사람이 받는 팀 계정 — 이름과 AI 만. 상태(한도 · 만료 · 풀리는 때)는 그 사람의 일이라 서버가 싣지 않는다. */
+export type TeamAccountName = Pick<TeamAccount, "name" | "is_me" | "key" | "partial">;
 
 export interface HeadlessAccountView extends HeadlessStatus {
   mine: MemberAiView;
   /** 팀 작업이 쓰는 계정 — 워크스페이스가 정한 하나가 먼저. partial 은 일부 작업에만 따로 정해진 계정(관리자에게만 싣는다). */
-  team: TeamAccount[];
+  team: TeamAccount[] | TeamAccountName[];
   is_admin: boolean;
   /** 이미 정해진 팀 계정을 바꿀 수 있나 — replaceRunnerFromScreen 의 권한과 같은 판정. */
   can_change_runner: boolean;
@@ -599,7 +603,9 @@ export async function headlessAccountViewFor(user: { memberId: string; isAdmin: 
     const use: AiUse = v.using ? v.ai[v.using] : { state: "none", until: null, via_login: false };
     return { member: id, name: id === runner && st.runner.name ? st.runner.name : (m?.use_nickname && m.nickname ? m.nickname : m?.display_name) || id, is_me: id === user.memberId, key: v.using, partial: id !== runner, ...use };
   }));
-  return { ...st, mine: views.get(user.memberId)!, team, is_admin: user.isAdmin, can_change_runner: user.basis === "token" };
+  //  구성원에게 주는 key 는 «지금 쓰는 AI» 가 아니라 기본 AI 다 — 지금 쓰는 쪽을 주면 한도에 걸려 넘어간 사실이 드러난다.
+  const names = (): TeamAccountName[] => team.map(({ member, name, is_me, partial }) => ({ name, is_me, partial, key: views.get(member)!.default }));
+  return { ...st, mine: views.get(user.memberId)!, team: user.isAdmin ? team : names(), is_admin: user.isAdmin, can_change_runner: user.basis === "token" };
 }
 
 /** 켜진 증류기 · 분류기 · 관리기와 정리 작업(예약)에 따로 적힌 계정들. */

@@ -312,7 +312,7 @@ export function mountAiAccountPane(host: HTMLElement, o: { tab?: AiAccountTab } 
         () => api('/api/ui/me/headless/runner' + (claim ? '' : '/replace'), { method: 'POST', body: '{}' }), false);
     };
     const line = (t: TeamAccount, act: HTMLElement | null, id: string): HTMLElement => {
-      const st = off ? null : t.state === 'limit' ? status('bad', limitText(t.until)) : t.state === 'expired' ? status('bad', '로그인 만료') : t.state === 'none' ? status('bad', '연결 안 됨')
+      const st = off ? null : t.state === 'limit' ? status('bad', limitText(t.until ?? null)) : t.state === 'expired' ? status('bad', '로그인 만료') : t.state === 'none' ? status('bad', '연결 안 됨')
         : status('on', t.partial ? '일부 작업에 사용 중' : '사용 중');
       return row(t.key ?? 'claude', t.key ? `${t.name}님의 ${AI_BRAND[t.key]}` : `${t.name}님`, null, st, [act], id);
     };

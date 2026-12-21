@@ -7,7 +7,8 @@ export const PANE_AIS: readonly PaneAi[] = ['claude', 'codex'];
 export const otherAi = (k: PaneAi): PaneAi => (k === 'claude' ? 'codex' : 'claude');
 
 export interface AiUse { state: 'ok' | 'limit' | 'expired' | 'none'; until: string | null; via_login: boolean }
-export interface TeamAccount extends AiUse { member: string; name: string; is_me: boolean; key: PaneAi | null; partial: boolean }
+/** 관리자가 아니면 이름과 AI 만 온다(상태 칸이 없다). */
+export interface TeamAccount extends Partial<AiUse> { member?: string; name: string; is_me: boolean; key: PaneAi | null; partial: boolean }
 export interface WorkAccounts {
   harnesses: Array<{ key: PaneAi; label: string; kind: string }>;
   mine: { ai: Record<PaneAi, AiUse>; default: PaneAi; fallback: boolean; using: PaneAi | null };

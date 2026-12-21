@@ -57,6 +57,14 @@ try {
     await choice.saveHeadlessPref("ann", { default: "claude", fallback: true });
   });
 
+  await t("D1' 이 칸은 화면 설정 저장(전체 · 일부)으로 쓰이지 않는다", async () => {
+    const shell = await import(`${D}/v6/shell-pref-store.js`);
+    const cell = async () => (await one(`SELECT prefs->'~headless' AS c FROM member_shell_pref WHERE member_id='ann'`)).c;
+    const before = await cell(); assert.ok(before);
+    const bad = { "~headless": { default: "codex", fallback: false, login_claude: "2099-01-01T00:00:00Z" } };
+    for (const save of [shell.patchShellPrefs, shell.setShellPrefs]) { await save("ann", bad).catch(() => {}); assert.deepEqual(await cell(), before, save.name); }
+  });
+
   await setMemberSecret("member:ann", "claude_setup_token", "", { secret: CLAUDE, label: null, meta: {} }, "test");
   await setMemberSecret("member:ann", "codex_auth_json", "", { secret: "{}", label: null, meta: {} }, "test");
   await itemsPool.query(`UPDATE member_secret SET updated_at = now() - interval '2 days'`);
@@ -99,7 +107,8 @@ try {
     assert.deepEqual(a.team.map((x) => [x.member, x.key, x.state, x.partial]), [["ann", "codex", "ok", false], ["bob", null, "none", true]]);
     assert.equal(a.can_change_runner, true);
     const b = await connect.headlessAccountViewFor({ memberId: "bob", isAdmin: false, basis: "member" });
-    assert.deepEqual(b.team.map((x) => [x.member, x.name, x.is_me]), [["ann", "ANN", false]]);
+    //  ann 은 지금 한도에 걸려 codex 로 돈다 — 구성원에게는 그 사실이 어느 칸으로도 새지 않는다(기본 AI 만).
+    assert.deepEqual(b.team, [{ name: "ANN", is_me: false, partial: false, key: "claude" }]);
     assert.equal(b.can_change_runner, false); assert.equal(b.mine.using, null);
   });
 

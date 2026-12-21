@@ -360,7 +360,7 @@
 /* 관리 메뉴 */
 .v2ac-mn { position: relative; }
 .v2ac-mb { display: inline-flex; align-items: center; gap: 3px; padding-right: 8px; }
-.v2ac-mb svg { flex: none; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.v2ac-mb svg { flex: none; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: var(--ic-stroke); stroke-linecap: round; stroke-linejoin: round; }
 .v2ac-mp { position: absolute; z-index: 5; right: 0; top: calc(100% + 5px); min-width: 160px; padding: 5px; border: 1px solid var(--line); border-radius: 11px;
   background: var(--surface); box-shadow: 0 8px 24px rgba(var(--shadow-ink), .16); }
 .v2ac-mp button { display: block; width: 100%; padding: 9px 11px; border: 0; border-radius: 7px; background: none; color: var(--ink); font: inherit; font-size: 14px; text-align: left; white-space: nowrap; cursor: pointer; }

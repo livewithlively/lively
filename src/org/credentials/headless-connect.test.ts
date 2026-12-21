@@ -472,7 +472,7 @@ await t("★ T1 팀 계정 바꾸기 — 관리 권한이 든 로그인만 · �
   assert.equal(((await replaceRunnerFromScreen({ memberId: "kim", actor: "kim", basis: "token" }, deps(false))) as { status: number }).status, 409);
   assert.deepEqual(calls, []);
   assert.deepEqual(await replaceRunnerFromScreen({ memberId: "kim", actor: "kim", basis: "token" }, deps(true)), { ok: true, runner: "replaced", jobs: 2 });
-  assert.deepEqual(calls, ["set:kim", "clear"]);
+  assert.deepEqual(calls, ["clear", "set:kim"], "비우기가 먼저 — 도중에 실패해도 다시 누를 수 있게");
 });
 await t("T2 비우는 예약은 실제로 있는 액션이고, 일반 에이전트 예약은 아니다", async () => {
   const { CRON_ACTION_ALLOWLIST } = await import("../schema/sessions-infra.js");
