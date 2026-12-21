@@ -78,8 +78,8 @@ eq([
   "모두가 받는 것이라 기본 에이전트도 받아요", "몇 사람만 받는 것이라 싣지 않아요", "배정하지 않아 받지 않아요"], "R1 까닭 — 직접 적은 규칙과 넓게 적은 규칙을 가른다");
 eq(M.assetGroups([{ kind: "skill", label: "나", on: false }, { kind: "skill", label: "가", on: false }, { kind: "skill", label: "하", on: true }, { kind: "hook", label: "훅", on: true }, { kind: "이상함", label: "x", on: true }]).map((g) => [g.kind, g.on, g.rows.map((r) => r.label)]),
   [["skill", 1, ["하", "가", "나"]], ["hook", 1, ["훅"]]], "R2 받는 것 먼저 · 이름 차례 · 빈 종류와 모르는 종류는 없다");
-eq(["session_hook", "paired_hook", "person_only", "other_harness", "empty", "모르는 까닭"].map((not_carried) => M.assetWhy({ rule: "require", own_rule: "require", on: true, not_carried })),
-  ["사람의 작업 세션에 붙는 훅이라 싣지 않아요. 이 에이전트에게 따로 배정하면 돌아요", "함께 돌아야 하는 훅이 실행에서 돌지 않아 싣지 않아요", "사람만 부르는 것이라 싣지 않아요", "다른 AI 도구 전용이라 싣지 않아요", "본문이 비어 있어 싣지 않아요", "실행에 싣지 않아요"], "R4 배정했지만 실리지 않는 까닭 — «배정했어요» 로만 끝내지 않는다");
+eq(["session_hook", "paired_hook", "person_only", "other_harness", "empty", "unread_tools", "모르는 까닭"].map((not_carried) => M.assetWhy({ rule: "require", own_rule: "require", on: true, not_carried })),
+  ["사람의 작업 세션에 붙는 훅이라 싣지 않아요. 이 에이전트에게 따로 배정하면 돌아요", "함께 돌아야 하는 훅이 실행에서 돌지 않아 싣지 않아요", "사람만 부르는 것이라 싣지 않아요", "다른 AI 도구 전용이라 싣지 않아요", "본문이 비어 있어 싣지 않아요", "적어 둔 도구를 읽지 못해 싣지 않아요. 도구 이름만 적으면 실려요", "실행에 싣지 않아요"], "R4 배정했지만 실리지 않는 까닭 — «배정했어요» 로만 끝내지 않는다");
 ok(M.assetWhy({ rule: "forbid", own_rule: "forbid", on: false, not_carried: "session_hook" }) === "이 에이전트에게 금지했어요", "R4 받지 않는 것은 배정의 까닭을 말한다");
 eq(M.assetGroups([{ kind: "hook", label: "가 통제", on: true, not_carried: "session_hook" }, { kind: "hook", label: "나", on: false, not_carried: "session_hook" }, { kind: "skill", label: "다", on: true, not_carried: "paired_hook" }, { kind: "skill", label: "라", on: true, not_carried: null }]).map((g) => [g.kind, g.on, g.idle, g.rows.map((r) => r.label)]),
   [["skill", 1, 1, ["라", "다"]], ["hook", 0, 1, ["가 통제", "나"]]], "R4 «받음» 은 실행에 정말 실리는 것만 센다");

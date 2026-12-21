@@ -288,7 +288,7 @@ async function oldRunsOf(q: Q, agent: Row, limit: number): Promise<Row[]> {
 const RUN_STATE: Readonly<Record<string, string>> = { queued: "queued", starting: "running", running: "running", resuming: "running", waiting: "waiting", done: "done", failed: "failed", cancelled: "canceled" };
 /**
  * 실행 코어로 돈 기록 — 대화와 맡긴 일(정기 업무 · 깨우기 · 신호)이 한 표(org_agent_run)에 있다. 표나 칸이 아직 없는 DB(롤 창)면 빈 목록이다.
- *  ★ 대화는 그 사람의 것이다 — 무엇을 물었고 뭐라고 답했는지, 왜 실패했는지는 싣지 않는다(어디서 돈 대화였고 어떻게 끝났는지까지만). 맡긴 일의 결과는 그 에이전트를 책임지는 사람과 관리자가 본다.
+ *  ★ 대화는 그 사람의 것이다 — 무엇을 물었고 뭐라고 답했는지, 왜 실패했는지는 싣지 않는다(어디서 돈 대화였고 어떻게 끝났는지까지만). 맡긴 일의 결과와 실패한 까닭은 그 에이전트를 책임지는 사람과 관리자가 본다.
  */
 async function coreRunsOf(q: Q, agent: Row, limit: number, viewer: { member?: string | null; admin?: boolean }): Promise<Row[]> {
   try {
@@ -299,7 +299,7 @@ async function coreRunsOf(q: Q, agent: Row, limit: number, viewer: { member?: st
     await q.all(`RELEASE SAVEPOINT core_runs_of_agent`);
     const responsible = viewer.admin === true || (!!viewer.member && viewer.member === String(agent.sponsor_member));
     return rows.map((r) => ({ id: Number(r.id), ref: `conversation:r${r.id}`, label: r.work ? String(r.work.title ?? "맡긴 일") : r.scope === "person" ? "1:1 대화" : "채널 대화", status: RUN_STATE[String(r.state)] ?? "running", source: r.work ? "work" : "conversation", routine: r.work?.routine ?? null, at: r.created_at, ended_at: r.ended_at,
-      error: r.work && r.error_message ? String(r.error_message).slice(0, 300) : null, tokens: null, cost_usd: null, ...(r.work && responsible && r.result_text ? { result: String(r.result_text) } : {}) }));
+      error: r.work && responsible && r.error_message ? String(r.error_message).slice(0, 300) : null, tokens: null, cost_usd: null, ...(r.work && responsible && r.result_text ? { result: String(r.result_text) } : {}) }));
   } catch (e) {
     if (!["42703", "42P01"].includes((e as { code?: string })?.code ?? "")) throw e;
     await q.all(`ROLLBACK TO SAVEPOINT core_runs_of_agent`);

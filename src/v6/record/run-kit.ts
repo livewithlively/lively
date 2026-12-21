@@ -8,11 +8,17 @@ import type { RunAsset } from "./run-assets.js";
 const FILE_ID = /^[a-z0-9][a-z0-9._-]{0,127}$/i;
 const head = (fields: Record<string, string>): string => `---\n${Object.entries(fields).map(([k, v]) => `${k}: ${JSON.stringify(v)}`).join("\n")}\n---\n\n`;
 const oneLine = (s: string, max: number): string => { const t = s.replace(/\s+/g, " ").trim(); return t.length > max ? `${t.slice(0, max - 1)}…` : t; };
-/** 서브에이전트에게 준 도구 — 본 실행이 가진 것보다 넓어지지 않는다(하네스가 겹치는 것만 준다). 적히지 않았으면 비워 둔다(본 실행과 같다). */
-function toolsOf(v: unknown): string {
-  const xs = Array.isArray(v) ? v.map(String) : typeof v === "string" ? v.split(",") : [];
-  return xs.map((x) => x.trim()).filter((x) => /^[A-Za-z][A-Za-z0-9_*-]{0,127}$/.test(x)).join(", ");
+/**
+ * 서브에이전트에게 준 도구 — 본 실행이 가진 것보다 넓어지지 않는다(하네스가 겹치는 것만 준다). 빈 글 = 적히지 않았거나 모두(*) — 본 실행과 같다.
+ *  null = 적혀 있는데 읽을 이름이 하나도 없다(빈 목록 · 괄호가 든 이름뿐). 그대로 두면 «적히지 않음» 이 되어 도구가 오히려 넓어지므로, 부르는 쪽이 싣지 않는다.
+ */
+export function subagentTools(v: unknown): string | null {
+  if (v === undefined) return "";
+  const xs = (Array.isArray(v) ? v.map(String) : typeof v === "string" ? v.split(",") : []).map((x) => x.trim());
+  return xs.includes("*") ? "" : xs.filter((x) => /^[A-Za-z][A-Za-z0-9_*-]{0,127}$/.test(x)).join(", ") || null;
 }
+/** 훅의 시간(초) — 사람의 러너(kit/hooks/run-custom.mjs)와 같은 자다. 짧게 자르면 막으려던 훅이 답하기 전에 끊긴다. */
+const hookSeconds = (v: number): number => Math.min(Math.max(Math.round(v) || 10, 1), 120);
 /** 도구 이름을 가르는 글 — 사람의 러너는 «이름 어디에든 들어 있으면» 이고 하네스는 «이름 전체» 다. 같은 도구에 붙게 앞뒤를 연다. 깨진 글이면 null(넓히지 않고 싣지 않는다). */
 function matcherOf(m: string | null): string | null {
   if (!m || m === "*" || m === ".*") return "";
@@ -25,14 +31,14 @@ export function kitOf(assets: readonly RunAsset[]): RunKit {
   for (const a of assets) {
     if (a.notCarried || !a.source || !FILE_ID.test(a.id)) continue;
     if ("asset" in a.source) {
-      const x = a.source.asset, description = oneLine(x.description || x.label || x.id, 1000), hint = x.frontmatter?.["argument-hint"], tools = toolsOf(x.frontmatter?.tools);
-      if (a.kind === "subagent") files.push({ path: `agents/${a.id}.md`, text: `${head({ name: a.id, description, ...(tools ? { tools } : {}) })}${x.body.trim()}\n` });
+      const x = a.source.asset, description = oneLine(x.description || x.label || x.id, 1000), hint = x.frontmatter?.["argument-hint"], tools = subagentTools(x.frontmatter?.tools);
+      if (a.kind === "subagent" && tools !== null) files.push({ path: `agents/${a.id}.md`, text: `${head({ name: a.id, description, ...(tools ? { tools } : {}) })}${x.body.trim()}\n` });
       if (a.kind === "command") files.push({ path: `commands/${a.id}.md`, text: `${head({ description, ...(typeof hint === "string" && hint.trim() ? { "argument-hint": oneLine(hint, 200) } : {}) })}${x.body.trim()}\n` });
     } else {
       const h = a.source.hook, matcher = matcherOf(h.matcher);
       if (matcher === null) continue;
       files.push({ path: `hooks/${a.id}.mjs`, text: h.source_code });
-      (hooks[h.event] ??= []).push({ ...(matcher ? { matcher } : {}), hooks: [{ type: "command", command: `node "$CLAUDE_CONFIG_DIR/hooks/${a.id}.mjs"`, timeout: Math.min(Math.max(Math.round(h.timeout_sec) || 10, 1), 60) }] });
+      (hooks[h.event] ??= []).push({ ...(matcher ? { matcher } : {}), hooks: [{ type: "command", command: `node "$CLAUDE_CONFIG_DIR/hooks/${a.id}.mjs"`, timeout: hookSeconds(h.timeout_sec) }] });
     }
   }
   return { files, hooks: Object.keys(hooks).length ? hooks : null };

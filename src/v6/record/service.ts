@@ -278,6 +278,7 @@ export async function judgeOf(q: Q, cr: Row): Promise<string> {
                             WHERE gm.metric_id=$1 AND gm.status='active' AND g.status IN ('agreed','active') AND g.sponsor_member IS NOT NULL`, [cr.target_id]);
     if (s.length === 1) return s[0].sponsor_member;
   }
+  //  여기까지 온 것은 관리자가 판정한다 — 새 에이전트를 만드는 것도 그렇다(책임자가 아직 없다. 만들면서 고른 컴퓨터도 이 판정을 거친다).
   return "role:admin";
 }
 

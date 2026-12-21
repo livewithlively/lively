@@ -124,7 +124,7 @@ export function ruleHint(kind: string, rule: string, subject = ''): string {
 }
 const NOT_CARRIED: Readonly<Record<string, string>> = {
   paired_hook: '함께 돌아야 하는 훅이 실행에서 돌지 않아 싣지 않아요', person_only: '사람만 부르는 것이라 싣지 않아요', session_hook: '사람의 작업 세션에 붙는 훅이라 싣지 않아요. 이 에이전트에게 따로 배정하면 돌아요',
-  other_harness: '다른 AI 도구 전용이라 싣지 않아요', empty: '본문이 비어 있어 싣지 않아요',
+  other_harness: '다른 AI 도구 전용이라 싣지 않아요', empty: '본문이 비어 있어 싣지 않아요', unread_tools: '적어 둔 도구를 읽지 못해 싣지 않아요. 도구 이름만 적으면 실려요',
 };
 /** 실행에 정말 실리나 — 배정(on)만으로는 모른다. */
 export const carried = (r: J): boolean => r?.on === true && !r.not_carried;
