@@ -1,12 +1,14 @@
 # liv-connect-chatgpt — ChatGPT 에 앱 연결하기
 
-이 사람의 **ChatGPT 계정에 앱(지메일, 아웃룩 메일, 회사·학교 원드라이브)을 연결해 둔다.** `ai` 길 가운데 `provider:"chatgpt"` 인 길이다 — 라이블리가 그 앱에 직접 연결하지 않고, 이 사람이 ChatGPT 에 붙여 둔 앱을 쓴다. 앱 스킬(`liv-connect-<앱>`)의 «길 고르기»가 이 길로 넘겼거나, 사람이 «ChatGPT 로 연결» 을 말했을 때 쓴다.
+이 사람의 **ChatGPT 계정에 앱(지메일, 아웃룩 메일, 회사·학교 원드라이브, 드롭박스)을 연결해 둔다.** `ai` 길 가운데 `provider:"chatgpt"` 인 길이다 — 라이블리가 그 앱에 직접 연결하지 않고, 이 사람이 ChatGPT 에 붙여 둔 앱을 쓴다. 앱 스킬(`liv-connect-<앱>`)의 «길 고르기»가 이 길로 넘겼거나, 사람이 «ChatGPT 로 연결» 을 말했을 때 쓴다.
 
 지메일의 수집 가능 여부는 연결 상태의 `ai_collect:true`로 확인한다. 이 값이 없으면 연결 상태만 확인한다.
 
 ## 0. 길 상태
 
 아웃룩은 Microsoft Outlook Email(`outlookmail`), 원드라이브는 Microsoft SharePoint(`sharepoint`)로 확인한다. 일정이나 다른 앱의 연결을 성공으로 세지 않는다. 회사·학교 원드라이브만 지원한다. 마이크로소프트 계정 선택과 권한 허용은 `browser_handoff` 로 사람에게 맡기고, 관리자 승인이 필요하면 알리고 멈춘다. 아래 구글 계정 안내는 지메일에만 적용한다.
+
+드롭박스는 Dropbox(`dropbox`)로 확인한다. 이 길에는 `ai_connect_url` 이 없어 2의 «주소가 없을 때»대로 ChatGPT의 앱 메뉴에서 Dropbox를 찾는다. 드롭박스 계정 선택과 권한 허용은 `browser_handoff` 로 사람에게 맡기고, 드롭박스 팀 관리자가 이 앱을 막았으면 알리고 멈춘다.
 
 `org_connect_status` 의 그 앱 줄 `routes` 에서 `kind:"ai"` 이고 `provider:"chatgpt"` 인 길을 찾는다(`ai_app` 이 연결할 앱 — 구글은 `gmail`). `provider` 가 없는 `ai` 길은 Claude 커넥터 길이라 이 스킬의 것이 아니다.
 - 그런 길이 없다 → 이 워크스페이스는 아직 ChatGPT 길을 쓰지 않거나, 이 앱은 ChatGPT 길이 없다. 그 사실을 한 줄로 말하고 앱 스킬의 다른 길로 돌아간다.

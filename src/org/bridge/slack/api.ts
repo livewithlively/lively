@@ -23,6 +23,8 @@ export interface SlackResult {
   body: Record<string, unknown> | null;
   /** 응답이 상한을 넘어 잘렸나(그러면 body 는 null) */
   truncated: boolean;
+  /** 429 의 Retry-After(초) — 이만큼 기다린 뒤 다시 부른다. 없으면 null(#6668) */
+  retryAfterS?: number | null;
 }
 
 /** 이 호출이 성공인가 — HTTP 2xx 이고 { ok: true }. */
@@ -71,7 +73,8 @@ export async function slackCall(token: string, method: string, args: Record<stri
     if (!truncated) {
       try { const j = JSON.parse(text) as unknown; body = j && typeof j === "object" && !Array.isArray(j) ? j as Record<string, unknown> : null; } catch { body = null; }
     }
-    return { status: res.status, body, truncated };
+    const after = Number(res.headers?.get?.("retry-after"));
+    return { status: res.status, body, truncated, retryAfterS: Number.isFinite(after) && after > 0 ? after : null };
   } catch (e) {
     const name = (e as { name?: string })?.name;
     throw new Error(name === "AbortError" ? `슬랙 ${method} 응답이 늦습니다(시간 초과)` : `슬랙 ${method} 에 닿지 못했습니다: ${String((e as Error)?.message ?? e).slice(0, 200)}`);

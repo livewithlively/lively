@@ -43,6 +43,9 @@ export const HUB_RUN_NOT_KEPT: Readonly<Record<string, string>> = {
   //   (안 남기면 다시 뜬 앱에서 건너뛴 줄의 까닭이 빠지고, 기다리던 [못 해요] 는 사람이 [건너뛰기] 를 누른다).
   declined: '(#6509) [못 해요] 를 받고 그 앱이 끝나기를 기다리는 표시 — 들어온 뒤 다시 정한다',
   why: '(#6509) 건너뛴 칸의 까닭 — 들어온 뒤 다시 정한다',
+  //  (#6531) 고른 계정의 칸은 차례(plan)에 그대로 적힌다. 이 표시는 고른 직후 도우미가 뜨는 몇 초만 창을 지킨다 — 되살리면 세션 없는 지금 칸은
+  //   첫 말로 다시 맡겨지고(아래 unpackHubRun 이 sent 를 되돌린다) 첫 말이 창을 스스로 세운다.
+  asked: '(#6531) 계정을 고른 직후 도우미가 뜨는 동안 창을 지키는 표시 — 되살리면 지금 칸이 첫 말로 다시 맡겨져 창이 스스로 선다',
 };
 /** 화면이 든 차례 — connect-hub 의 RUN 가운데 적어 두는 칸만(구조가 같으면 RUN 을 그대로 넘긴다). */
 export interface HubRunLive {
@@ -98,7 +101,7 @@ export function packHubRun(r: HubRunLive, o: { who: string; view: HubRunView; no
 }
 
 /* ── 되살릴 때의 검사 — 이 기기의 저장소라도 옛 판 · 다른 판의 화면 · 손댄 값일 수 있다. 꼴이 하나라도 틀리면 통째로 버린다(반쪽 차례를 세우지 않는다). ── */
-const STEP_KINDS: ReadonlySet<string> = new Set(['login', 'seat', 'app', 'db', 'git']);
+const STEP_KINDS: ReadonlySet<string> = new Set(['login', 'seat', 'app', 'db', 'git', 'agent']);   // agent — (#6584) 팀 랜딩 온보딩의 «슬랙 AI 팀원» 칸
 const PROVIDERS: ReadonlySet<string> = new Set<AppAiProvider>(['claude', 'chatgpt']);
 const PLAN_MAX = 64;
 const KEY_MAX = 200;
@@ -117,7 +120,7 @@ const keyList = (x: unknown): string[] | null => (Array.isArray(x) && x.length <
 function planItemOf(x: unknown): PlanItem | null {
   if (!isObj(x) || !isKey(x.key) || !isStr(x.kind) || !STEP_KINDS.has(x.kind) || !isStr(x.label, TEXT_MAX) || !isStr(x.icon)) return null;
   if ((x.from !== undefined && !isStr(x.from)) || (x.way !== undefined && x.way !== 'direct') || (x.ai !== undefined && !isStr(x.ai))) return null;
-  if (!optBool(x.pc) || !optBool(x.again) || !optBool(x.checkOnly) || !optBool(x.connectionOnly)) return null;
+  if (!optBool(x.pc) || !optBool(x.again) || !optBool(x.checkOnly) || !optBool(x.connectionOnly) || !optBool(x.askVia)) return null;
   if (x.via !== undefined && !(isObj(x.via) && isStr(x.via.provider) && PROVIDERS.has(x.via.provider) && isKey(x.via.tileKey))) return null;
   return x as unknown as PlanItem;
 }

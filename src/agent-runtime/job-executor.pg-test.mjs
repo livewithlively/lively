@@ -1,0 +1,187 @@
+// 대화 실행 ↔ 작업 컨테이너 관통 PG 통합 시험(#6667) — **실제 Postgres 필요**(node scripts/run-tests.mjs --pg).
+//    npm run build && ITEMS_DATABASE_URL=… node src/agent-runtime/job-executor.pg-test.mjs
+//
+// 진짜인 것: 대화 코어 · 작업 표와 그 흐름(접수 → 자리 → 첫 말 → 박동 → 결과 → 감시) · 계정 판정과 저장 · 연결부(job-bridge). 가짜인 것: 컨테이너를 띄우는 자리와 그 안의 판 — 시험이 콜백을 대신 부른다.
+//  J 띄우기와 자격 · L 도는 중 · R 결과와 이어 가기 · A 계정 · X 멈춤 · V 남이 못 본다.
+import zlib from "node:zlib";
+const DIST = new URL("../../dist", import.meta.url).href.replace(/\/$/, "");
+if (!process.env.ITEMS_DATABASE_URL) { console.error("ITEMS_DATABASE_URL 이 필요하다(실 Postgres)"); process.exit(2); }
+const { itemsPool } = await import(`${DIST}/db/client.js`);
+const { SINGLE_TENANT_ID } = await import(`${DIST}/db/tenant-column.js`);
+const { createRuntime } = await import(`${DIST}/agent-runtime/runtime.js`);
+const { createAccounts } = await import(`${DIST}/agent-runtime/account.js`);
+const { jobExecutor, outcomeOfJob, failureText } = await import(`${DIST}/agent-runtime/job-executor.js`);
+const { troubleOf } = await import(`${DIST}/agent-runtime/account-plan.js`);
+const bridge = await import(`${DIST}/agent-runtime/job-bridge.js`);
+const rtStore = await import(`${DIST}/agent-runtime/store.js`);
+const ports = await import(`${DIST}/agent-runtime/ports.js`);
+const store = await import(`${DIST}/agent-jobs/store.js`);
+const svc = await import(`${DIST}/agent-jobs/service.js`);
+const { hashProxyToken } = await import(`${DIST}/ai-runs/live.js`);
+const { DEFAULT_AGENT_JOB_POLICY } = await import(`${DIST}/org/policies/agent-job-policy.js`);
+const X = await import(`${DIST}/agent-runtime/examples.js`);
+const { U1, U2, D1, KEY_D1 } = X;
+const J = JSON.stringify;
+let pass = 0, fail = 0;
+const chk = (n, c, why = "") => { if (c) { pass++; console.log(`ok  ${n}`); } else { fail++; console.error(`FAIL ${n} — ${typeof why === "string" ? why : J(why)}`); } };
+const errOf = async (p) => { try { await p; return null; } catch (e) { return e; } };
+const rows = async (sql, p = []) => (await itemsPool.query(sql, p)).rows;
+const clean = async () => {
+  const c = `SELECT id FROM org_agent_conversation WHERE installation_id LIKE 'pgj-%'`, r = `SELECT id FROM org_agent_run WHERE conversation_id IN (${c})`;
+  await itemsPool.query(`DELETE FROM org_agent_job WHERE run_segment IS NOT NULL`);
+  await itemsPool.query(`DELETE FROM org_agent_event WHERE conversation_id IN (${c})`);
+  for (const t of ["org_agent_wait", "org_agent_run_input", "org_agent_run_segment"]) await itemsPool.query(`DELETE FROM ${t} WHERE run_id IN (${r})`);
+  await itemsPool.query(`DELETE FROM org_agent_run WHERE conversation_id IN (${c})`);
+  await itemsPool.query(`DELETE FROM org_agent_conversation WHERE installation_id LIKE 'pgj-%'`); await itemsPool.query(`DELETE FROM org_agent_inbound WHERE installation_id LIKE 'pgj-%'`);
+  await itemsPool.query(`DELETE FROM org_agent_account WHERE agent_key='liv'`); await itemsPool.query(`DELETE FROM org_model_account_state`);
+};
+const LEASE = "sk-ant-oat01-" + "secretlease".repeat(3), SID = "0a1b2c3d-0000-4000-8000-00000000000";
+const ASK = { question: "어느 쪽?", options: [{ id: "a", label: "가안" }, { id: "b", label: "나안" }], multiple: false, allowText: false };
+let n = 0, ev = 0;
+function world(o = {}) {
+  const w = { inst: `pgj-${++n}`, policy: new X.FixedPolicy(), messenger: new X.MemoryMessenger(), launched: [], quick: [], delayed: [], revoked: [], login: new Set(["u1", "u2"]), key: true, available: true, limits: { max_running: 5, max_running_per_member: 2 }, ...o };
+  const later = (fn, ms) => { (ms <= 100 ? w.quick : w.delayed).push(fn); };
+  w.accounts = createAccounts({ surface: async () => true, workspaceKey: async () => ({ has: w.key, since: null }), dailyLimitUntil: async () => null, activeHuman: async () => true, seatOn: async () => false, seats: async () => [], loggedIn: async (m) => w.login.has(m),
+    manages: async () => true, defaultAgent: async () => "liv", nameOf: async (m) => m, audit: async () => {}, recheck: () => later(() => svc.sweepAgentJobs(w.jobs), 0), now: () => w.now ?? Date.now() });
+  w.jobs = {
+    store, policy: async () => ({ ...DEFAULT_AGENT_JOB_POLICY, ...w.limits }), available: async () => w.available, launch: async (job, boot) => { w.launched.push({ id: job.id, boot }); return { container: "fake" }; }, kill: async () => {},
+    assertJobAllowed: async (job) => { const k = await store.agentJobRecordAgent(job.id); if (k) await bridge.assertAccountStillAllowed(job, k, w.accounts); },
+    listeningSince: () => 0, jobScopeCeiling: async () => null, callerCeiling: async () => null, jobDeniedTools: async () => [], jobEffort: (j) => store.agentJobEffort(j.id), jobMcpOnly: (j) => store.agentJobMcpOnly(j.id),
+    jobToolAllowlist: (j) => store.agentJobToolAllowlist(j.id), jobSystem: (j) => store.agentJobAppInstructions(j.id), jobRecordAgent: (j) => store.agentJobRecordAgent(j.id),
+    mintMcpToken: async (job) => { const c = await bridge.segmentOfJob(job.id); return c ? bridge.mintConversationToken(c.runId, 60) : null; },
+    jobEnv: async (job, at) => (job.homeless && job.account_kind === "subscription" ? bridge.leasedEnv(job.account_member, async (m) => (w.login.has(m) ? LEASE : null)) : bridge.conversationProxyEnv((await bridge.segmentOfJob(job.id)).segmentId, at)),
+    onJobEnded: async (job) => w.rt.segmentEnded(String(job.id)), onJobResult: async (job) => bridge.jobReported(job, w.rt, w.accounts),
+    conversation: { is: async (id) => (await store.agentJobRunSegment(id)) !== null, skills: bridge.conversationSkills, tick: (id, t) => bridge.tickConversation(id, t, w.rt) },
+    revokeToken: async (h) => { w.revoked.push(h); }, assertProjectCwd: async () => {}, assertAppUsable: async () => {}, later, workspaceSlug: () => null, hex8: () => "0a1b2c3d", now: () => w.now ?? Date.now(),
+  };
+  w.exec = jobExecutor({ jobs: async () => w.jobs, jobOfSegment: store.agentJobOfSegment, appId: "agent-record", leaseState: async (m) => w.lease ?? (w.login.has(m) ? "ready" : "none") });
+  w.rt = createRuntime({ policy: ports.policyPort, messenger: () => w.messenger, executor: w.exec, account: (q) => w.accounts.judge(q), isManager: async () => false, later, now: () => w.now ?? Date.now() });
+  ports.registerPolicy(w.policy);
+  w.drain = async () => { while (w.quick.length) await w.quick.shift()(); };
+  w.send = async (kind, payload, s = {}) => { const r = await w.rt.receive(X.inbound(kind, payload, { workspaceId: SINGLE_TENANT_ID, installationId: w.inst, eventId: `j${++ev}`, ...s })); await w.drain(); return r; };
+  w.say = (text, s = {}) => w.send("message", { text }, s);
+  w.last = (id) => w.messenger.sent.filter((s) => s.event.runId === id).at(-1)?.event;
+  w.jobsOf = async (runId) => rows(`SELECT j.* FROM org_agent_job j JOIN org_agent_run_segment s ON s.id=j.run_segment WHERE s.run_id=$1 ORDER BY j.id`, [Number(runId.slice(1))]);
+  /** 판이 섰다 — 첫 말을 하고 받은 것을 돌려준다. */
+  w.boot = async (runId) => { const job = (await w.jobsOf(runId)).at(-1); const l = w.launched.find((x) => x.id === Number(job.id)); return { id: Number(job.id), ...(await svc.onBoot(Number(job.id), l.boot.secret ?? l.boot, w.jobs)) }; };
+  w.tick = async (p, body = {}) => { const r = await svc.onTick(p.id, p.secret, { live: true, read: [], ...body }, w.jobs); await w.drain(); return r; };
+  w.result = async (p, text, o = {}) => { const r = await svc.onResult(p.id, p.secret, { exit_code: 0, stopped: o.stopped ?? null, conversation_id: o.conv ?? `${SID}1`, result: text === null ? null : { text, is_error: o.error === true, subtype: o.error ? "error" : "success" }, stderr_tail: "", tail: "", read: o.read ?? [] }, w.jobs); await w.drain(); return r; };
+  w.upload = (p, conv = `${SID}1`) => svc.onTranscript(p.id, p.secret, zlib.gzipSync(Buffer.from("{}")), conv, w.jobs);
+  w.member = async (m = "u1", uses = ["own_requests"]) => { await w.accounts.port.choose("liv", { kind: "member", provider: "anthropic", memberId: m }, m, { expectedVersion: (await w.accounts.port.view("liv")).version, uses }); };
+  return w;
+}
+
+const T = {
+  async "J1 맡긴 일이 작업 하나가 된다 — 홈 없이 · 라이블리 도구만 · 「에이전트」 앱 폴더 · 정책의 지시와 도구 상한 그대로"() {
+    const w = world(); const r = await w.say("합계 내 줘"); const [j, more] = await w.jobsOf(r.runId);
+    return [!more && j.homeless && j.mcp_only && !j.bare && j.cwd === "/work/apps/agent-record" && j.account_kind === "api_key" && j.account_member === null && j.requester === "slack:U0000001" && j.record_agent === "liv" && j.app_instructions === "맡은 일을 한다."
+      && J(j.tool_allowlist) === J(["knowledge_search", "knowledge_get"]) && j.prompt.includes("합계 내 줘") && j.project_id === null && w.launched.length === 1, j];
+  },
+  async "J2 공용 키면 프록시를 지난다 — 그 실행의 토큰은 도는 동안만 통하고, 키는 판에 없다"() {
+    const w = world(); const r = await w.say("해 줘"); const p = await w.boot(r.runId); const who = await rtStore.runByProxyToken(hashProxyToken(p.env.ANTHROPIC_AUTH_TOKEN)); await w.result(p, "답"); const after = await rtStore.runByProxyToken(hashProxyToken(p.env.ANTHROPIC_AUTH_TOKEN));
+    return [p.env.ANTHROPIC_BASE_URL.includes("/api/llm/anthropic") && p.env.ANTHROPIC_API_KEY === "" && !p.env.CLAUDE_CODE_OAUTH_TOKEN && who?.runId === Number(r.runId.slice(1)) && after === null, { env: Object.keys(p.env), who, after }];
+  },
+  async "J3 도구 토큰은 신원 모듈이 그 실행에 굽고, 판은 도는 중에 말을 더 받게 뜬다"() {
+    const w = world(); const r = await w.say("해 줘"); const p = await w.boot(r.runId); const auth = p.mcp.mcpServers.lively.headers.Authorization;
+    return [w.policy.minted.length === 1 && w.policy.minted[0].runId === r.runId && auth === `Bearer ${w.policy.minted[0].token}` && p.live === true && p.argv.includes("--replay-user-messages") && p.argv.includes("--append-system-prompt-file") && p.system === "맡은 일을 한다.", { minted: w.policy.minted, argv: p.argv }];
+  },
+  async "J3b 그 실행의 신원에 배정된 스킬이 판에 실린다 — 이름과 설명만 머리글로 · 스킬 도구만 켠다 · 없으면 내장 도구는 모두 꺼진 그대로"() {
+    const w = world(); w.policy.skills = [{ id: "refund", description: "환불 요청을\n  확인하는 \"절차\"", body: "기준 번호는 5588 이다." }]; const p = await w.boot((await w.say("해 줘")).runId); const md = p.skills?.[0]?.md ?? "", tools = p.argv[p.argv.indexOf("--tools") + 1];
+    const v = world(); const none = await v.boot((await v.say("해 줘")).runId);
+    //  설명은 모든 요청에 실린다 — 많으면 고르게 줄이고, 몇 개 없으면 길어도 600자까지 둔다. 본문은 자르지 않는다.
+    const many = bridge.skillFiles(Array.from({ length: 48 }, (_, i) => ({ id: `s${i}`, description: `${i}번 `.padEnd(1500, "가"), body: "본".repeat(9000) }))), desc = (m) => JSON.parse(/^description: (.*)$/m.exec(m.md)[1]), one = bridge.skillFiles([{ id: "x", description: "나".repeat(1500), body: "b" }]);
+    const cut = many.map(desc), trimmed = cut.reduce((n, d) => n + d.length, 0) <= bridge.SKILL_LISTING_CHARS && cut.every((d, i) => d.startsWith(`${i}번 `) && d.endsWith("…") && d.length > 100) && many.every((m) => m.md.includes("본".repeat(9000))) && desc(one[0]).length === 600 && bridge.skillFiles([]).length === 0;
+    return [p.skills.length === 1 && p.skills[0].id === "refund" && md.startsWith('---\nname: "refund"\ndescription: "환불 요청을 확인하는 \\"절차\\""\n---\n') && md.includes("기준 번호는 5588") && /셸 · 파일 · 웹 도구가 없다/.test(md) && tools === "Skill" && none.skills === undefined && none.argv[none.argv.indexOf("--tools") + 1] === "" && trimmed, { md, tools, none: none.argv, cut: cut.slice(0, 2), sum: cut.reduce((n, d) => n + d.length, 0) }];
+  },
+  async "J4 같은 구간을 겹쳐 띄워도 작업은 하나"() {
+    const w = world(); const r = await w.say("해 줘"); const seg = (await rows(`SELECT id FROM org_agent_run_segment WHERE run_id=$1`, [Number(r.runId.slice(1))]))[0].id; await itemsPool.query(`DELETE FROM org_agent_job WHERE run_segment=$1`, [seg]);
+    const s = { key: `s${seg}`, runId: r.runId, prompt: "x", policy: (await w.policy.resolvePolicy({ mode: "shared", requester: { actor: U1 }, audience: X.T1 })).policy, account: { kind: "workspace_key", provider: "anthropic" }, requester: { actor: U1 }, mode: "shared", audience: X.T1, resumeRef: null };
+    //  셋 다 «아직 없다» 를 본 뒤에야 넣는다 — 넣기가 정말 겹치게 한다(유니크가 하나만 남기고, 진 쪽은 이긴 작업의 번호를 쓴다).
+    let looked = 0, open; const gate = new Promise((r) => { open = r; });
+    const exec = jobExecutor({ jobs: async () => w.jobs, appId: "agent-record", leaseState: async () => "ready", jobOfSegment: async (id) => { const v = await store.agentJobOfSegment(id); if (looked < 3) { if (++looked === 3) open(); await gate; } return v; } });
+    const refs = await Promise.all([1, 2, 3].map(() => exec.start(s))); return [new Set(refs.map((x) => x.ref)).size === 1 && (await w.jobsOf(r.runId)).length === 1, refs];
+  },
+  async "J5 띄울 자리가 없는 배포면 까닭을 말하고 끝낸다"() { const w = world({ available: false }); const r = await w.say("해 줘"); const e = w.last(r.runId); return [e.kind === "failed" && e.payload.code === "executor_off" && (await w.jobsOf(r.runId)).length === 0, e]; },
+  async "J6 대기열이 차면 다시 해 본다"() {
+    const w = world({ limits: { max_running: 1, max_running_per_member: 1, max_queued: 0 } }); await w.say("하나"); const b = await w.say("둘", { conversationKey: "다른 대화", actorRef: U2 }); const st = (await rows(`SELECT state FROM org_agent_run WHERE id=$1`, [b.runId.slice(1)]))[0].state;
+    w.limits.max_running = 5; await itemsPool.query(`UPDATE org_agent_run_segment SET lease_until = now() - interval '1 second' WHERE run_id=$1`, [b.runId.slice(1)]); await w.rt.sweep(); await w.drain(); return [st === "starting" && (await w.jobsOf(b.runId)).length === 1, st];
+  },
+
+  async "L1 도는 중에 보탠 말은 박동의 답으로 가고, 읽은 뒤 답에 이어진다 — 답은 걷기를 기다리지 않는다"() {
+    const w = world(); const r = await w.say("해 줘"); const p = await w.boot(r.runId); const f = await w.send("followup", { text: "표로 부탁해" }); const t1 = await w.tick(p, { steps: [{ id: "a", name: "mcp__lively__knowledge_search", input: "{}", started_at: new Date().toISOString(), ended_at: null, is_error: false }] }); const t2 = await w.tick(p, { read: t1.inputs.map((x) => x.id) });
+    const prog = w.messenger.sent.map((s) => s.event.payload.text); await w.result(p, "표로 만든 답"); const e = w.last(r.runId);
+    return [f.how === "live" && t1.inputs.length === 1 && t1.inputs[0].text.includes("표로 부탁해") && !t2.inputs && prog.includes("지식을 찾아보고 있어요") && !J(w.messenger.sent).includes("knowledge_search") && e.kind === "completed" && e.payload.text === "표로 만든 답" && (await w.jobsOf(r.runId)).length === 1 && w.delayed.length > 0, { t1, t2, prog, e }];
+  },
+  async "L2 마지막 보고에 실린 «읽었다» 도 적는다 — 같은 말을 다시 하지 않는다"() { const w = world(); const r = await w.say("해 줘"); const p = await w.boot(r.runId); await w.send("followup", { text: "표로" }); const t = await w.tick(p); await w.result(p, "답", { read: t.inputs.map((x) => x.id) }); return [w.last(r.runId).kind === "completed" && (await w.jobsOf(r.runId)).length === 1, w.last(r.runId)]; },
+  async "L3 말을 더 받지 않는 판(옛 판)의 박동에는 싣지 않는다"() { const w = world(); const r = await w.say("해 줘"); const p = await w.boot(r.runId); await w.send("followup", { text: "표로" }); const t = await svc.onTick(p.id, p.secret, { tail: "" }, w.jobs); return [t.inputs === undefined && t.cancel === false, t]; },
+
+  async "R1 답을 고르면 앞 작업의 기록을 받아 새 작업이 잇는다"() {
+    const w = world(); const r = await w.say("해 줘"); const p = await w.boot(r.runId); const { waitId } = await w.rt.askChoice(r.runId, ASK); await w.upload(p); await w.result(p, "물었습니다"); await w.send("choice", { waitId, optionIds: ["a"] }); const js = await w.jobsOf(r.runId); const q = await w.boot(r.runId); await w.result(q, "가안으로 했습니다", { conv: `${SID}2` });
+    return [js.length === 2 && js[1].resume_conversation === `${SID}1` && Number(js[1].resume_job_id) === p.id && q.transcript?.conv === `${SID}1` && q.argv.includes("--resume") && q.prompt.includes("가안") && !q.prompt.includes("해 줘") && w.last(r.runId).payload.text === "가안으로 했습니다", { js: js.map((x) => [x.resume_conversation, x.resume_job_id]), q: q.prompt }];
+  },
+  async "R2 앞 기록이 비워졌으면 새로 띄우고 대화에 보인 말을 싣는다"() {
+    const w = world(); const r = await w.say("해 줘"); const p = await w.boot(r.runId); const { waitId } = await w.rt.askChoice(r.runId, ASK); await w.result(p, "물었습니다"); await w.send("choice", { waitId, optionIds: ["a"] }); const js = await w.jobsOf(r.runId);
+    return [js.length === 2 && js[1].resume_job_id === null && js[1].prompt.includes("해 줘") && js[1].prompt.includes("가안"), js[1]?.prompt];
+  },
+  async "R3 하네스의 말 · 오류 글은 사람에게 보이지 않는다"() { const w = world(); const r = await w.say("해 줘"); const p = await w.boot(r.runId); await w.result(p, "ENOENT /work/apps/secret-path", { error: true }); const e = w.last(r.runId); return [e.kind === "failed" && e.payload.code === "job_failed" && !J(w.messenger.sent).includes("ENOENT"), e]; },
+  async "R4 실행하던 곳이 사라지면(무응답) 다시 띄우지 않고 알린다"() {
+    const w = world(); const r = await w.say("해 줘"); await w.boot(r.runId); await itemsPool.query(`UPDATE org_agent_job SET last_tick_at = now() - interval '10 minutes', started_at = now() - interval '10 minutes' WHERE run_segment IS NOT NULL`); await svc.sweepAgentJobs(w.jobs); await w.drain(); const e = w.last(r.runId);
+    return [e.kind === "failed" && e.payload.code === "executor_lost" && (await w.jobsOf(r.runId)).length === 1, e];
+  },
+
+  async "A1 개인 계정이면 그 사람의 접근 토큰만 판의 env 로 간다 — 작업 행 어디에도 남지 않고, 도구 신원은 그대로다"() {
+    const w = world(); await w.member(); const r = await w.say("해 줘"); const p = await w.boot(r.runId); const [j] = await w.jobsOf(r.runId); const raw = (await rows(`SELECT to_jsonb(j)::text AS t FROM org_agent_job j WHERE id=$1`, [p.id]))[0].t; const id = (await rows(`SELECT identity, account FROM org_agent_run WHERE id=$1`, [r.runId.slice(1)]))[0];
+    return [j.account_kind === "subscription" && j.account_member === "u1" && j.homeless && p.env.CLAUDE_CODE_OAUTH_TOKEN === LEASE && p.env.ANTHROPIC_AUTH_TOKEN === "" && p.env.ANTHROPIC_BASE_URL === "" && p.env.CLAUDE_CONFIG_DIR && !raw.includes(LEASE) && !J(p.argv).includes(LEASE) && !p.prompt.includes(LEASE) && id.identity.kind === "agent" && id.account.memberId === "u1", { j: [j.account_kind, j.account_member], env: Object.keys(p.env), id }];
+  },
+  async "A2 발화자가 바뀌어도 지정한 계정은 그대로다 — 남의 요청이면 멈추고 알린다(공용 키로 넘어가지 않는다)"() {
+    const w = world(); await w.member(); const r = await w.say("해 줘", { actorRef: U2 }); const e = w.last(r.runId); return [e.kind === "failed" && e.payload.code === "use_not_allowed" && (await w.jobsOf(r.runId)).length === 0 && w.launched.length === 0 && !e.payload.message.includes("u1"), e];
+  },
+  async "A3 도는 중 허락을 거두면 멈추고 까닭을 알린다"() {
+    const w = world(); await w.member(); const r = await w.say("해 줘"); const p = await w.boot(r.runId); await w.accounts.port.revoke("liv", "u1"); await w.drain(); const t = await w.tick(p); await w.result(p, null, { stopped: "canceled" }); const e = w.last(r.runId);
+    return [t.cancel === true && e.kind === "cancelled" && e.payload.by === "system" && e.payload.message === "계정 주인이 사용 허락을 거둬 멈췄어요.", { t, e }];
+  },
+  async "A4 한도로 실패하면 그 계정에 적고, 다음 일은 띄우지 않는다 — 공용 키가 있어도 넘어가지 않는다"() {
+    const w = world(); await w.member(); const r = await w.say("해 줘"); const p = await w.boot(r.runId); await w.result(p, "You've hit your weekly limit", { error: true }); const e = w.last(r.runId); const b = await w.say("다시"); const f = w.last(b.runId);
+    return [e.payload.code === "limit_reached" && !e.payload.message.includes("weekly") && f.kind === "failed" && f.payload.code === "limit_reached" && w.launched.length === 1, { e, f }];
+  },
+  async "A5 이어 갈 때 허락이 없으면 띄우지 않는다"() {
+    const w = world(); await w.member(); const r = await w.say("해 줘"); const p = await w.boot(r.runId); const { waitId } = await w.rt.askChoice(r.runId, ASK); await w.upload(p); await w.result(p, "물었습니다"); await w.accounts.port.revoke("liv", "u1"); await w.send("choice", { waitId, optionIds: ["a"] }); const e = w.last(r.runId);
+    return [e.kind === "failed" && e.payload.code === "consent_required" && w.launched.length === 1, e];
+  },
+  async "A6 로그인이 없으면 띄우지 않고, 뜬 뒤 못 빌리면 그 작업은 돌지 않는다"() {
+    const w = world(); await w.member(); w.login.delete("u1"); const r = await w.say("해 줘"); const e = w.last(r.runId); w.login.add("u1"); const b = await w.say("다시"); w.login.delete("u1"); const x = await errOf(w.boot(b.runId)); await w.drain(); const f = w.last(b.runId);
+    return [e.payload.code === "login_required" && x?.status === 410 && f.kind === "failed" && f.payload.code === "login_required", { e, x: x?.message, f }];
+  },
+  async "A10 모델이 쓴 답의 글로는 계정을 막지 않는다 — 하네스가 오류로 끝냈을 때의 글만 본다"() {
+    const why = (result, error) => troubleOf(failureText({ error, result }), Date.now())?.kind ?? null; const said = "문서의 «Invalid API key» 와 credit balance is too low 를 고쳤습니다", stop = "실행 시간 상한을 넘겨 멈췄습니다";
+    const r = [why({ text: said, is_error: false }, stop), why({ text: said }, stop), why(null, stop), why({ text: "Credit balance is too low", is_error: true }, "AI 연결 필요 — 실행 계정의 Claude 로그인이 없거나 만료됐습니다"), why({ text: "Not logged in · Please run /login", is_error: true }, null)];
+    return [J(r) === J([null, null, null, "limit", "login"]), r];
+  },
+  async "A9 로그인 때문에 못 돌았다 — 공용 키면 키를, 구독이면 로그인을 말한다"() {
+    const of = (account_kind) => outcomeOfJob({ status: "failed", error: "AI 연결 필요 — 실행 계정의 Claude 로그인이 없거나 만료됐습니다", result: { text: "Not logged in · Please run /login", is_error: true }, ended_at: new Date().toISOString(), account_kind }); const k = of("api_key"), m = of("subscription");
+    return [k.code === "login_required" && m.code === "login_required" && /API 키/.test(k.message) && !/로그인/.test(k.message) && /로그인/.test(m.message) && !/login|Claude/.test(k.message + m.message), { k, m }];
+  },
+  async "A8 있다던 로그인을 막상 못 빌리면 띄우지 않고, 갱신하는 중이면 잠시 뒤 다시 한다"() {
+    const w = world(); await w.member(); w.lease = "none"; const r = await w.say("해 줘"); const e = w.last(r.runId); w.lease = "pending"; const b = await w.say("다시"); const n0 = (await w.jobsOf(b.runId)).length; const st = (await rows(`SELECT state FROM org_agent_run WHERE id=$1`, [b.runId.slice(1)]))[0].state;
+    w.lease = "ready"; await itemsPool.query(`UPDATE org_agent_run_segment SET lease_until = now() - interval '1 second' WHERE run_id=$1`, [b.runId.slice(1)]); await w.rt.sweep(); await w.drain();
+    return [e.payload.code === "login_required" && (await w.jobsOf(r.runId)).length === 0 && n0 === 0 && st === "starting" && (await w.jobsOf(b.runId)).length === 1, { e, n0, st }];
+  },
+  async "A7 본인 DM 은 본인 신원으로 돌지만, 비용은 지정한 계정이 낸다"() { const w = world(); const r = await w.say("내 일정", { conversationKey: KEY_D1, audience: D1 }); const x = (await rows(`SELECT identity, account, mode FROM org_agent_run WHERE id=$1`, [r.runId.slice(1)]))[0]; return [x.mode === "personal" && x.identity.kind === "member" && x.identity.memberId === "u1" && x.account.kind === "workspace_key", x]; },
+
+  async "X1 중단하면 토큰을 먼저 끊고, 판이 멎었다고 할 때 멈춘 것이다"() {
+    const w = world(); const r = await w.say("해 줘"); const p = await w.boot(r.runId); await w.send("cancel", {}); const mid = w.last(r.runId); const cut = w.policy.closed.includes(r.runId); const t = await w.tick(p); await w.result(p, "늦은 답", {}); const e = w.last(r.runId);
+    return [mid.payload.stage === "cancelling" && cut && t.cancel === true && e.kind === "cancelled" && e.payload.by === "requester" && !J(w.messenger.sent).includes("늦은 답"), { mid, cut, t, e }];
+  },
+  async "X2 아직 판이 서지 않은 일은 곧바로 멈춘다"() { const w = world(); const r = await w.say("해 줘"); await w.send("cancel", {}); const e = w.last(r.runId); return [e.kind === "cancelled" && (await w.jobsOf(r.runId))[0].status === "canceled", e]; },
+
+  async "V1 작업 목록 · 보기로 남의 대화가 열리지 않는다 — 관리자도 상태까지만"() {
+    const w = world(); const r = await w.say("비밀 지시 999"); const p = await w.boot(r.runId); await w.result(p, "비밀 답 888"); const id = p.id;
+    const mine = await errOf(svc.getAgentJobFor(id, { userId: "u1", scopes: ["items"] }, w.jobs)); const admin = await svc.getAgentJobFor(id, { userId: "boss", scopes: ["admin"] }, w.jobs); const list = await svc.listAgentJobsFor({}, { userId: "boss", scopes: ["admin"] }, w.jobs);
+    return [mine?.status === 404 && admin.status === "done" && !J(admin).includes("999") && !J(admin).includes("888") && !J(list).includes("888"), { mine: mine?.status, admin }];
+  },
+};
+const only = process.argv[2];
+try { await clean(); for (const [name, fn] of Object.entries(T)) { if (only && !name.startsWith(only)) continue; try { const [ok, why] = await fn(); chk(name, ok, why); } catch (e) { chk(name, false, `던졌다: ${e?.stack ?? e}`); } await clean(); } }
+finally { ports.resetPortsForTest(); await clean().catch(() => {}); await itemsPool.end(); }
+console.log(`\n${pass} 통과 · ${fail} 실패`);
+process.exit(fail || !pass ? 1 : 0);

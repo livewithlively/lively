@@ -450,7 +450,7 @@ dc() {
 
 # ── .env 생성 (비파괴: 이미 있으면 보존) ──
 #  caller 가 export 로 넘길 수 있는 값: PUBLIC_URL, TMUX_BIN, TERMINAL_ROOT_SHARED, TERMINAL_ROOT_PERSONAL, TERMINAL_ROOT_APPS,
-#    ORG_DOMAIN(에이전트 토큰 이메일 도메인), PORT, ITEMS_DB_PORT, WITH_EMBEDDINGS
+#    ORG_DOMAIN(에이전트 토큰 이메일 도메인), PORT, ITEMS_DB_PORT, ITEMS_DATABASE_URL(원격 DB), WITH_EMBEDDINGS
 ensure_env() {
   local envf="$APP_DIR/.env"
   if [ -f "$envf" ]; then
@@ -497,7 +497,7 @@ PGUSER=lively
 PGPASSWORD=$pgpw
 PGDATABASE=items
 ITEMS_DB_PORT=$idbport
-ITEMS_DATABASE_URL=postgres://lively:$pgpw@localhost:$idbport/items
+ITEMS_DATABASE_URL=${ITEMS_DATABASE_URL:-postgres://lively:$pgpw@localhost:$idbport/items}
 # db_query 용 고객 제품 DB 는 웹UI(org_db_source)로 등록(읽기전용 리플리카). DATABASE_URL env 자동등록은 폐기됨.
 
 # ── 에이전트/MCP bearer 토큰(정적) ──
@@ -538,6 +538,9 @@ EOF
   umask 022
   chmod 600 "$envf"
   ok ".env 생성(시크릿 자동) → $envf"
+  if [ -n "${ITEMS_DATABASE_URL:-}" ]; then
+    warn "ITEMS_DATABASE_URL 을 실행 환경에서 받아 .env 에 썼습니다(호스트: $(items_db_host "$ITEMS_DATABASE_URL")) — 의도한 DB 인지 확인하세요."
+  fi
   AGENT_TOKEN="$token"   # summary 출력용
   export AGENT_TOKEN
 }
@@ -562,13 +565,61 @@ ensure_env_secret() {
   ok ".env 에 $name 자동 생성(백필·소유/모드 보존)"
 }
 
-# store(pgvector) 기동 + healthy 대기.
-store_up() {
+env_file_value() {
+  local f="$1" k="$2" line v
+  [ -f "$f" ] || return 0
+  line="$(grep -E "^${k}=" "$f" | tail -n 1)" || true
+  v="${line#*=}"
+  case "$v" in
+    \"*\") v="${v#\"}"; v="${v%\"}" ;;
+    \'*\') v="${v#\'}"; v="${v%\'}" ;;
+  esac
+  printf '%s' "$v"
+}
+
+items_db_url() {
+  local u
+  u="$(env_file_value "$APP_DIR/.env" ITEMS_DATABASE_URL)"
+  printf '%s' "${u:-${ITEMS_DATABASE_URL:-}}"
+}
+
+# 스킴 없는 키워드형 DSN·다중 호스트처럼 못 읽는 형식은 빈 값을 낸다 — 판정이 로컬로 떨어지고 로그에 원문(비번 포함)이 안 실린다.
+items_db_host() {
+  case "$1" in *://*) ;; *) return 0 ;; esac
+  local rest="${1#*://}" host
+  rest="${rest%%/*}"; rest="${rest%%\?*}"
+  host="${rest##*@}"
+  case "$host" in *[=,[:space:]]*) return 0 ;; esac
+  case "$host" in
+    \[*) host="${host#\[}"; host="${host%%]*}" ;;
+    *) host="${host%%:*}" ;;
+  esac
+  printf '%s' "${host%.}" | tr '[:upper:]' '[:lower:]'
+}
+
+items_db_is_remote() {
+  case "$(items_db_host "$1")" in
+    ""|localhost|127.*|0.0.0.0|::1|items-db) return 1 ;;
+  esac
+  return 0
+}
+
+items_db_up() {
   cd "$APP_DIR"
+  local url
+  url="$(items_db_url)"
+  if items_db_is_remote "$url"; then
+    ok "items DB 가 원격($(items_db_host "$url")) — 로컬 items-db 기동 생략"
+    return 0
+  fi
   dc compose up -d --wait items-db || die "items-db 기동 실패 (docker compose 로그 확인)"
   ok "store(pgvector) healthy"
+}
+
+store_up() {
+  items_db_up
   if [ "${WITH_EMBEDDINGS:-0}" = "1" ]; then
-    dc compose --profile embeddings up -d && ok "임베딩 사이드카 기동(모델 pull 백그라운드)"
+    dc compose --profile embeddings up -d embeddings embeddings-init && ok "임베딩 사이드카 기동(모델 pull 백그라운드)"
   fi
 }
 

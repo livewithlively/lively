@@ -242,9 +242,14 @@ async function buildTeamBlock(memberId: string): Promise<string> {
 // 항상-주입 섹션(injection='always' 행)을 sort 순으로 전부 조립한다(#335 — 섹션이 곧 항상-주입의 전부, 죽은 ${rules}/지식-always 경로 폐기).
 //  각 본문에 ${team}/${categories}/${wiki} 치환. 본문 비면 코드 기본값(가이드) 폴백. 어떤 섹션도 ${team} 를 안 쓰면 팀블록을 말미에 폴백 부착.
 //  managed-policy(데이터 없음·구 'AI 필수 규칙')는 listSections 에 안 나오므로 자연히 빠진다 — 별도 특수처리 불요.
-async function buildSectionBlocks(opts: { team: string; categoryMap: any[]; wikiUnits: any[]; wikiCats: Map<string, string> }): Promise<string> {
+async function buildSectionBlocks(opts: { team: string; categoryMap: any[]; wikiUnits: any[]; wikiCats: Map<string, string>; memberId: string | null }): Promise<string> {
   const { substituteBlocks, effectiveSectionTemplate, GUIDE_SECTION_DEFAULTS } = await import("./knowledge-index.js");
-  const sections = await listSections(); // ORDER BY sort, name
+  //  #6666 신원별 배정 — 이 사람에게 끄거나 금지한 시작 문구는 싣지 않는다. 규칙이 없으면 종전대로 모두 싣는다. 문구는 안내일 뿐이고 권한은 다른 자리(도구 검사)가 지킨다.
+  const { rulesFor, ruleKey } = await import("../store/harness-rules.js");
+  const rules = await rulesFor({ member: opts.memberId }, ["opening"]);
+  const off = (name: string): boolean => { const r = rules.get(ruleKey("opening", name)); return r === "forbid" || r === "off"; };
+  const all = await listSections(); // ORDER BY sort, name
+  const sections = all.filter((s) => !off(s.section));
   // (#1245) 잠금(제품 소유) 섹션 = GUIDE_SECTION_DEFAULTS 키: DB 행 본문을 무시하고 항상 코드 기본값을 렌더한다
   //  (릴리스 = 갱신 — #537/#1242 행 동결 드리프트 차단). org 는 주입 여부(inject_ontology_guide)만 정한다.
   //  조회 실패는 켜짐(fail-open — 가이드는 시스템 사용법의 골격이라 빠지는 쪽이 더 큰 사고).
@@ -271,7 +276,7 @@ async function buildSectionBlocks(opts: { team: string; categoryMap: any[]; wiki
   // context-ontology-guide(시스템 사용법 골격)는 행이 없어도 렌더(토글 on 일 때) — 신규 조직의 ${categories}/${wiki}/가이드 보존.
   //  org_overview 도 같은 DEFAULT 로 에디터에 패딩하므로 화면=주입 일치. 행 삭제는 이제 무영향(본문은 어차피 코드 소유).
   const GUIDE_KEY = "context-ontology-guide";
-  if (guideOn && !sections.some((s) => s.section === GUIDE_KEY)) {
+  if (guideOn && !off(GUIDE_KEY) && !sections.some((s) => s.section === GUIDE_KEY)) {
     const def = GUIDE_SECTION_DEFAULTS[GUIDE_KEY];
     if (def) {
       const filled = substituteBlocks(strip(def), { team: opts.team, categoryMap: opts.categoryMap, wikiUnits: opts.wikiUnits, wikiCats: opts.wikiCats, consumedTeam, memberAiConnectorsAllowed: connectorsAllowed });
@@ -280,7 +285,7 @@ async function buildSectionBlocks(opts: { team: string; categoryMap: any[]; wiki
   }
   // Every workspace gets the shared desktop browser as the default for web tasks.
   // An organization can provide its own section under this key instead.
-  if (!sections.some((s) => s.section === "desktop-browser-default")) {
+  if (!off("desktop-browser-default") && !sections.some((s) => s.section === "desktop-browser-default")) {
     out.push([
       "## 웹브라우저 작업",
       "웹사이트 열기·검색·읽기·화면 확인·양식 입력 등 브라우저 작업을 받으면 먼저 라이블리 MCP의 `browser_status`로 이 세션의 데스크톱 앱 브라우저 연결을 확인한다. 연결돼 있으면 곁칸 [웹]에 나타나는 `browser_*` 도구로 작업한다. 사용자가 다른 브라우저를 명시하거나 곁칸 브라우저로 할 수 없는 경우에만 다른 경로를 쓴다. 연결되지 않았으면 그 상태를 사실대로 알린다.",
@@ -382,7 +387,7 @@ export async function previewMemberContext(orgName: string, memberId?: string): 
   // 카테고리 지도는 라이브 조회(domainmap+items 조인, non-stale).
   const categoryMap = await categoryMapForIndex(viewer);
   // 항상-주입 섹션 전부를 sort 순으로 조립(injection='always' 행 = 섹션). 각 본문에 ${team}/${categories}/${wiki} 치환.
-  const sectionsText = await buildSectionBlocks({ team, categoryMap, wikiUnits: wikiPins, wikiCats: await wikiCategoryMap() });
+  const sectionsText = await buildSectionBlocks({ team, categoryMap, wikiUnits: wikiPins, wikiCats: await wikiCategoryMap(), memberId: memberId ?? null });
   // (2026-08-12) 온보딩 baseline 블록(#269) **폐지** — 셋업 체크리스트를 매 세션 컨텍스트 맨 앞에 붙이던
   //  자리다. 없앤 이유는 이 파일이 아니라 onboarding.ts 헤더에 적어 뒀다(요약: 체크리스트를 세션에 밀어
   //  넣으면 '영원히 미완 → 매 세션 잔소리'가 되고, 파이프라인처럼 정상 운영 중에도 미완일 수 있는 항목이

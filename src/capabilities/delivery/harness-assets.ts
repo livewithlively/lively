@@ -22,7 +22,8 @@ import { deliveriesOf } from "../../org/asset-delivery.js";
 import { permits } from "../../auth/permissions.js";
 import { isAdmin } from "../principal.js";
 import { managedMode } from "../../org/tenancy/state.js";
-import { effectiveVisible, targetsMember } from "../../org/asset-visibility.js"; // #699 per-member 유효 가시성 규칙(SoT)
+import { effectiveVisible, resolveRule } from "../../org/asset-visibility.js"; // #699 per-member 유효 가시성 규칙(SoT)
+import { listHarnessRules, teamsByMember, type RuleAssetKind } from "../../org/store/harness-rules.js"; // #6666 신원별 배정
 import { effectiveAssets, isLockedSkill, lockedSkillIds, lockedSkillMessage, withLockedAssets } from "../../org/delivery/connect-skills.js"; // #4970 잠긴 연결 스킬
 import { audit } from "../../org/store/audit.js";
 import { HARNESS_ASSET_KINDS, HOOK_HARNESSES, HOOK_HARNESSES_MSG, assertPrefKind, parseAssetFrontmatter, parseTargetMembers, restRead, restRuntime, slug, str, wctx } from "./shared.js";
@@ -345,24 +346,28 @@ export const harnessAssetsCapabilities: Capability[] = [
         ? await Promise.all([listAssetObservations(refId, asset.kind), listAssetVersionMarks(refId)])
         : [new Map(), []];
       const latest = asset ? { version: asset.version, content_hash: asset.content_hash } : null;
+      const assetRules = await listHarnessRules({ kind: (asset ? asset.kind : "hook") as RuleAssetKind, id: refId });
+      const teams = assetRules.some((r) => r.subject_kind === "team") ? await teamsByMember() : new Map<string, string[]>();
       const members = (await listMembers()).map((m) => {
+        const rule = assetRules.length ? resolveRule(assetRules, { member: m.id, teams: teams.get(m.id) ?? [] }) : null;
         const override = prefBy.has(m.id) ? prefBy.get(m.id)! : null;
         // 가시성 정책(SoT)과 **비활성 구성원**은 직교한다 — asset-visibility 는 정책 레이어만 모델링하고 멤버 상태는 모른다.
         //  비활성 멤버는 인증 자체가 막혀(store.verifyDbToken: 멤버 비활성 → 토큰 무효, auth/sessions: 세션 무효)
         //  정책상 대상이어도 **아무것도 못 받는다**. effective 는 '실제로 받는가'라는 질문이므로 둘을 AND 해야
         //  화면이 거짓말하지 않는다(정책만 보면 퇴사자가 '적용 중'으로 뜬다). SoT 규칙 재구현이 아니라 직교한 전제의 AND.
-        const visible = effectiveVisible({ enabled: item.enabled, targetMembers, memberId: m.id, override });
+        const visible = effectiveVisible({ enabled: item.enabled, targetMembers, memberId: m.id, override, rule });
         return {
           id: m.id, kind: m.kind, display_name: m.display_name, state: m.state,
           is_person: persons.has(m.id),
-          byDefault: targetsMember(targetMembers, m.id),
+          byDefault: effectiveVisible({ enabled: true, targetMembers, memberId: m.id, override: null, rule }),
+          ...(rule ? { rule } : {}),
           override,
           effective: m.state === "active" && visible,
           ...(asset && latest && showDelivery ? { delivered: deliveriesOf(asset, observations.get(m.id) ?? {}, latest, marks) } : {}),
         };
       });
       return {
-        policy: { enabled: item.enabled, target_members: targetMembers, harness: item.harness,
+        policy: { enabled: item.enabled, target_members: targetMembers, harness: item.harness, rules: assetRules.map(({ subject_kind, subject_id, rule, note }) => ({ subject_kind, subject_id, rule, note })),
           ...(latest ? { version: latest.version, content_hash: latest.content_hash } : {}) },
         members,
       };

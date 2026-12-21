@@ -25,7 +25,7 @@ import { aiLoginStep, isAiLoginHarness, parseAiLogin, type AiLoginHarness } from
 import { cancelAiLogin, dropLoginSession, pasteAiLogin, readAiLogin, startAiLogin, touchHarnessSeat } from "./ai-login-run.js";
 import { isHeadlessLoginHarness, type HeadlessLoginHarness } from "./headless-login-flow.js";   // #4051 사람 없이 도는 작업의 자격을 화면에서
 import {   // #5965 — 헤드리스 발급 · 판 위임 · 로그인 자리 한 벌(AI 도구 me_headless_login 과 같이 쓴다)
-  headlessLoginCancel, headlessLoginPaste, headlessLoginStart, headlessLoginState, headlessMemberOf, headlessStatusOf,
+  headlessLoginCancel, headlessLoginPaste, headlessLoginStart, headlessLoginState, headlessAccountOf, headlessMemberOf, headlessStatusOf,
   loginJobCancelFor, loginJobPasteFor, loginJobStartFor, loginSeatOf, seatDepsOf, type LoginPurpose,
 } from "./headless-login-service.js";
 import { logger } from "../log.js";
@@ -87,6 +87,9 @@ import { cleanEditLabel, sessionEditPath, storedLabelRefusal } from "./session-e
 import type { NodeOp } from "../node/protocol.js";
 import { normalizeTheme, harnessResumeCommand } from "./catalog.js"; // #1683 테마 값 정규화 · #4135 셸에서 대화를 이어 여는 한 줄(순수 — catalog 가 소유)
 import { pcOperation } from "./pc-login.js";
+import { centralAccountIdentity } from "./profiles.js";
+import { accountIdentity } from "../node/ai-account-identity.js";
+import { getMember } from "../org/store/members.js";
 import { deviceAuthUrl, validPcAction } from "../node/pc-ai.js";
 import { getNode, listNodes } from "../node/store.js";
 import { bindNodeSessionProjectOrKill } from "../node/provision-remote.js";   // #4135 — 복원된 노드 세션도 소속을 DB 에 확정한다(생성 ⑦ 과 같다)
@@ -564,6 +567,12 @@ function registerTicketProfileRoutes(app: express.Express, auth: express.Request
   }));
   app.post("/api/ui/me/ai-login/start", auth, wrap(async (req, res) => {
     const h = loginHarnessOf(req);
+    //  #6657 — 중앙 컴퓨터 로그인을 빌려 도는 작업이 지난 계정의 «한도 초과» 에 묶여 있지 않게.
+    const loginMember = userOf(req).userId;
+    if (loginMember) {
+      try { await (await import("../org/credentials/headless-choice.js")).noteCentralLogin(loginMember, h); }
+      catch (e) { logger.warn({ err: (e as Error)?.message }, "로그인 시각 기록 실패"); }   // 로그인을 막지 않는다
+    }
     if (await loginJobStart(req, "login", h)) {
       res.setHeader("Cache-Control", "no-store");
       res.json({ ok: true });
@@ -675,10 +684,20 @@ function registerTicketProfileRoutes(app: express.Express, auth: express.Request
   //  [내 AI 계정] «사람 없이 도는 작업» 행 — 연결 여부 · 연결 뒤에 난 실패 · 워크스페이스 실행 멤버.
   //  «정할 수 있나» 도 저장과 같은 판정이다 — 데스크톱의 관리자에게도 버튼·안내가 맞게 나온다.
   //  needed(#5167) — 이 서버의 자동 정리가 따로 받은 자격으로만 도나. 처음 설정 AI 연결 화면이 이 값이 참일 때만 그 자격을 함께 받는다.
+  //  detail=1(#6657) — [환경설정 ▸ AI 계정] 만 쓰는 더 자세한 한 벌(한도 · 지금 쓰는 AI · 팀 계정). 자주 묻는 다른 화면은 종전 것을 받는다.
   app.get("/api/ui/me/headless", auth, wrap(async (req, res) => {
-    const st = await headlessStatusOf(userOf(req));
+    const user = userOf(req);
     res.setHeader("Cache-Control", "no-store");
-    res.json(st);
+    res.json(req.query.detail === "1" ? await headlessAccountOf(user) : await headlessStatusOf(user));
+  }));
+  //  자동 실행 업무의 기본 AI · 한도 초과 시 다른 AI 쓰기(#6657) — 언제나 본인 것만 바꾼다.
+  app.post("/api/ui/me/headless/prefs", auth, wrap(async (req, res) => {
+    const me = headlessMemberOf(userOf(req));
+    const { headlessPrefPatch, saveHeadlessPref } = await import("../org/credentials/headless-choice.js");
+    const patch = headlessPrefPatch(req.body);
+    if (!patch) throw new HttpError(400, "바꿀 설정이 올바르지 않습니다.");
+    res.setHeader("Cache-Control", "no-store");
+    res.json({ ok: true, ...await saveHeadlessPref(me, patch) });
   }));
   //  [이 워크스페이스의 실행 멤버로 정하기] — 연결은 됐는데 실행 멤버가 비어 있을 때 사람이 스스로 마무리한다.
   //   대상은 언제나 요청한 본인이다(몸통의 멤버 id 를 읽지 않는다 — claimRunnerFromScreen 머리말).
@@ -690,6 +709,42 @@ function registerTicketProfileRoutes(app: express.Express, auth: express.Request
     if (!out.ok) throw new HttpError(out.status, out.error);
     res.setHeader("Cache-Control", "no-store");
     res.json({ ok: true, runner: out.runner });   // 화면은 이 뒤에 칸을 다시 그린다(상태를 여기서 또 만들지 않는다)
+  }));
+  //  이미 정해진 팀 계정을 내 것으로 바꾼다(#6657) — 위와 같이 대상은 본인뿐이고, 권한은 더 좁다(replaceRunnerFromScreen 머리말).
+  app.post("/api/ui/me/headless/runner/replace", auth, wrap(async (req, res) => {
+    const me = headlessMemberOf(userOf(req));
+    const { headlessAdminBasis, replaceRunnerFromScreen } = await import("../org/credentials/headless-connect.js");
+    const out = await replaceRunnerFromScreen({ memberId: me, actor: me, basis: headlessAdminBasis(userOf(req)) });
+    logger.info({ member: me, ok: out.ok, jobs: out.ok ? out.jobs : null }, "headless: 팀 계정 바꾸기");
+    if (!out.ok) throw new HttpError(out.status, out.error);
+    res.setHeader("Cache-Control", "no-store");
+    res.json({ ok: true, runner: out.runner });
+  }));
+
+  app.get("/api/ui/me/ai-accounts/identity", auth, wrap(async (req, res) => {
+    res.setHeader("Cache-Control", "private, no-store");
+    const user = userOf(req), me = idOf(user);
+    // The desktop uses a member bearer instead of a web cookie. Both must resolve to a member.
+    if (!me || user.appId || user.oauthClientId || !["session", "db"].includes(user.tokenSource ?? "") || (await getMember(me))?.state !== "active")
+      throw new HttpError(403, "라이블리에 로그인한 뒤 확인해 주세요.");
+    const { ai, node, memberProfile } = req.query;
+    if (ai !== "claude" && ai !== "codex") throw new HttpError(400, "AI를 다시 선택해 주세요.");
+    if (node === undefined) {
+      res.json({ identity: await centralAccountIdentity(user, ai) });
+      return;
+    }
+    if (typeof node !== "string" || !/^[a-z0-9][a-z0-9-]{1,63}$/.test(node)) throw new HttpError(400, "기기를 다시 선택해 주세요.");
+    const row = await getNode(node);
+    const peer = liveNodes().find(d => d.id === node && d.online);
+    const op = pcOperation(me, row, peer, isSelfNode(node) || isSessionHostNode(node));
+    if (!op || (memberProfile === "true") !== (op === "pcAiMember") || !nodeSupports(node, op)) {
+      res.json({ identity: null });
+      return;
+    }
+    const args = { action: "identity", ai };
+    const result = await nodeRpc<{ identity?: unknown }>(node, op, op === "pcAiMember" ? { ...args, member: me } : args, 6500)
+      .catch(() => null);
+    res.json({ identity: accountIdentity(result?.identity, result?.identity) });
   }));
 
   // 로그아웃 = 내 자격증명 파일 삭제(재로그인으로 복구 가능). 공유 계정(비격리 codex 등)은 서비스가 409 로 막는다.
@@ -2297,6 +2352,9 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
         writeVis: st.write_vis ?? undefined, restrictRead: !!st.restrict_read,
         appId: st.app_id || undefined,
         ...nodePlan,   // #3870 — resume | resumePick | 새 대화(빈 객체). 판정은 resume-plan.ts(엣지 표 시험).
+        // #6053 — codex 대화를 이어 열 때, 그 기록이 그 컴퓨터의 기본 codex 홈에만 있으면 구성원 홈으로 가져오게 한다
+        //  (CreateInput.resumeRollout 머리말). 경로를 모르면 빈 글자 — 노드가 대화 id 로 찾는다. 이 필드를 모르는 옛 노드 번들은 무시한다(종전 동작).
+        ...(nodePlan.resume && (st.harness || "claude") === "codex" ? { resumeRollout: st.transcript_path || "" } : {}),
       };
       const owner = st.owner;
       // #1541 hostProfile — 원 소유자 기준(생성 때와 같은 판정). 조회 실패 = false(주입 유지).

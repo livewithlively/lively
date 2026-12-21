@@ -33,6 +33,8 @@
 //  L. 내 컴퓨터 목록 — 모양 아님 → 빈 목록 · id 없는 줄 버림 · 이름 없으면 id · enabled 빠짐 = 끊지 않음(거짓 «끊음» 금지)
 //     줄 표시 — 끊음 > 온라인 > 오프라인 · 이 PC 는 앱이 아는 연결도 본다 · 오프라인인 줄만 «마지막 연결» · 모르는 운영체제는 적지 않음
 //     순서 — 이 PC > 연결됨 > 최근 / 지난 시각 — 1분 안 «방금» · 60분 = 1시간 · 24시간 = 1일 · 못 읽음 null
+//  P. 잠자기 설정(#6555) — 하드웨어는 참·거짓만(그 밖 · 빠짐 = 모름) / 배터리 없음 확인 = 선택지 둘(방지 · 허용) · 노트북 · 모름 = 셋 /
+//     데스크톱에 남은 «항상» 은 «방지» 로 보인다 / 덮개 없음 확인 = 덮개 안내 없음 · 모름 = 있음 / 허용이면 주의 문단 없음
 //  U. 사용량 — available 아님 → null · ok 면 알림 없음 · 임박은 % 를 · 넘음은 남은 유예 또는 «자동화가 멈췄습니다» · 사유는 막는 칸만
 //     막대 — 넘음 가득 · 비율 모름 0 · 0~100 / 유예 글 — 59분 · 1시간 · 1시간 30분
 //  A. 동작 결과 — ok · 실패(error/text) · 그만둠(cancelled — 실패가 아니다) · 모양 아님
@@ -58,6 +60,8 @@
 //   W3  이름 바꾸기 → POST …/name {name} 1회 · 줄 이름이 바뀐다
 //   W4  ⋯ → 연결 끊기 → 확인 → POST …/enable {enabled:false} · 줄이 «연결 끊음» / 다시 연결 허용 → {enabled:true}(확인 없이)
 //   W5  이 PC 를 끊었으면 머리말이 그 사실과 [다시 연결 허용] 을 준다
+//   W6  잠자기 선택지(#6555) — 배터리 없음 확인 = 방지 · 허용 둘(예전 «항상» 은 «방지») · 노트북 · 옛 연결 프로그램 = 셋 · 데스크톱만 모니터 그림 /
+//       데스크톱에서 «허용» → POST …/keep-awake {mode:"off"} 1회 · 확인 창 없음 · 답에 하드웨어가 없어도 선택지가 출렁이지 않는다
 //  크롬이 없는 면에서는 런타임 행(D)을 건너뛴다 — 순수 행은 늘 돈다.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -254,6 +258,66 @@ t("L3 순서 — 이 PC > 연결됨 > 최근에 본 것 > 끊은 것", () => {
   assert.deepEqual(MY.sortMyComputers(l, "me").map((x) => x.id), ["me", "on", "new", "old", "cut"]);
   assert.deepEqual(MY.sortMyComputers(l, null).map((x) => x.id), ["on", "new", "old", "me", "cut"]);
 });
+t("P1 ★ 잠자기 설정 읽기(#6555) — 하드웨어는 참·거짓만 믿고, 빠졌거나 모양이 아니면 모름(null)", () => {
+  assert.equal(MY.awakeSetting(null), null);
+  assert.equal(MY.awakeSetting({ mode: "sometimes", active: true }), null);
+  assert.deepEqual(MY.awakeSetting({ mode: "ac", active: true }), { mode: "ac", failed: false, battery: null, lid: null, standby: null }, "옛 연결 프로그램(칸 없음)은 모름");
+  assert.deepEqual(MY.awakeSetting({ mode: "ac", active: true, hardware: { battery: false, lid: false } }), { mode: "ac", failed: false, battery: false, lid: false, standby: null }, "최신 대기 칸이 없는 보고는 그것만 모름");
+  assert.deepEqual(MY.awakeSetting({ mode: "ac", active: true, hardware: { battery: false, lid: false, standby: true } }).standby, true);
+  assert.deepEqual(MY.awakeSetting({ mode: "ac", active: true, hardware: { battery: false, lid: false, standby: false } }).standby, false);
+  assert.deepEqual(MY.awakeSetting({ mode: "off", active: false, hardware: { battery: "false", lid: 0, standby: 1 } }), { mode: "off", failed: false, battery: null, lid: null, standby: null }, "참·거짓이 아닌 값을 믿는다");
+  assert.equal(MY.awakeSetting({ mode: "always", active: false, hardware: "x" }).failed, true);
+});
+t("P2 ★ 선택지(#6555) — 배터리 없음 확인 = 잠자기 방지 · 허용 둘 / 노트북 · 모름 = 셋 · 데스크톱의 «항상» 은 «방지» 로 보인다", () => {
+  const vals = (a) => MY.awakeOptions(a).options.map((o) => o.value);
+  assert.deepEqual(vals({ mode: "ac", battery: false }), ["ac", "off"]);
+  assert.deepEqual(vals({ mode: "ac", battery: true }), ["ac", "always", "off"]);
+  assert.deepEqual(vals({ mode: "ac", battery: null }), ["ac", "always", "off"], "모르는데 데스크톱 선택지로 줄인다 — 노트북에서 «항상» 을 고를 길이 사라진다");
+  assert.equal(MY.awakeOptions({ mode: "always", battery: false }).selected, "ac", "선택지에 없는 값을 고른 채로 둔다");
+  assert.equal(MY.awakeOptions({ mode: "off", battery: false }).selected, "off");
+  for (const m of ["ac", "always", "off"]) assert.equal(MY.awakeOptions({ mode: m, battery: true }).selected, m);
+  for (const b of [true, false, null]) {
+    const { options, selected } = MY.awakeOptions({ mode: "ac", battery: b });
+    assert.ok(options.some((o) => o.value === selected), "고른 값이 선택지에 있어야 한다");
+    assert.equal(new Set(options.map((o) => o.text)).size, options.length, "선택지 글이 겹친다");
+  }
+});
+t("P3 ★ 도움말 주의(#6555) — 덮개가 없다고 확인된 기기엔 덮개 얘기를 안 한다 · 모르면 한다 · 허용(끔)이어도 주의는 남는다", () => {
+  const lidSaid = (a, p) => MY.awakeHelp(a, p).notes.some((s) => /덮개/.test(s));
+  assert.equal(lidSaid({ mode: "ac", battery: false, lid: false }, "darwin"), false, "맥미니에 덮개를 말한다");
+  assert.equal(lidSaid({ mode: "ac", battery: false, lid: false }, "win32"), false, "윈도우 데스크톱에 덮개를 말한다");
+  assert.equal(lidSaid({ mode: "ac", battery: true, lid: true }, "darwin"), true);
+  assert.equal(lidSaid({ mode: "off", battery: true, lid: true }, "darwin"), true, "선택지를 다 설명하는데 허용일 때만 주의를 뺀다");
+  assert.equal(lidSaid({ mode: "ac", battery: null, lid: null }, "darwin"), true, "모르는데 덮개 안내를 뺀다");
+  assert.equal(lidSaid({ mode: "ac", battery: null, lid: null }, "win32"), true);
+  assert.deepEqual(MY.awakeHelp({ mode: "ac", battery: false, lid: false }, "darwin").notes, [], "맥미니엔 주의가 없다");
+  assert.deepEqual(MY.awakeHelp({ mode: "always", battery: false, lid: false }, "darwin"), MY.awakeHelp({ mode: "ac", battery: false, lid: false }, "darwin"), "데스크톱의 «항상» 은 «방지» 와 같은 설명이어야 한다");
+  assert.equal(MY.awakeHelp({ mode: "ac", battery: true, lid: true }, "darwin").intro, "다른 기기에서 접속하려면 컴퓨터가 잠들지 않게 설정하세요.", "섹션 설명에서 옮겨 온 문장이 맨 위에 와야 한다");
+});
+t("P4 ★ 도움말 선택지(#6555) — 그 기기의 선택지 전부를 같은 이름으로 · 지금 설정은 정확히 하나", () => {
+  const cases = [
+    [{ mode: "ac", battery: false, lid: false }, "ac"], [{ mode: "always", battery: false, lid: false }, "ac"], [{ mode: "off", battery: false, lid: false }, "off"],
+    [{ mode: "ac", battery: true, lid: true }, "ac"], [{ mode: "always", battery: true, lid: true }, "always"], [{ mode: "off", battery: null, lid: null }, "off"],
+  ];
+  for (const [a, now] of cases) {
+    const { items } = MY.awakeHelp(a, "darwin");
+    assert.deepEqual(items.map((i) => [i.value, i.title]), MY.awakeOptions(a).options.map((o) => [o.value, o.text]), `선택지와 설명이 어긋난다 ${JSON.stringify(a)}`);
+    assert.deepEqual(items.filter((i) => i.current).map((i) => i.value), [now], `지금 설정 표시 ${JSON.stringify(a)}`);
+    assert.ok(items.every((i) => i.text), "설명이 빈 선택지");
+    assert.equal(new Set(items.map((i) => i.text)).size, items.length, "선택지 설명이 겹친다");
+  }
+});
+t("P5 ★ 윈도우 최신 대기(#6555, 원준 «오류가 날 수 있다는 걸 알면 조치를 적어 줘야지») — 쓰는 PC 는 «이 PC», 모르면 «일부», 안 쓰면 · 맥이면 없다 · 있으면 반드시 조치와 함께", () => {
+  const standbyNote = (standby, p = "win32") => MY.awakeHelp({ mode: "ac", battery: false, lid: false, standby }, p).notes.filter((s) => /절전 방식/.test(s));
+  const yes = standbyNote(true), unk = standbyNote(null), no = standbyNote(false), mac = standbyNote(true, "darwin");
+  assert.equal(yes.length, 1); assert.match(yes[0], /^이 PC는/);
+  assert.equal(unk.length, 1); assert.match(unk[0], /^일부 Windows PC는/);
+  assert.equal(standbyNote(undefined).length, 1, "칸이 없으면 모름으로 본다");
+  for (const s of [yes[0], unk[0]]) assert.ok(s.endsWith(MY.STANDBY_FIX), "문제만 말하고 할 일을 안 적는다");
+  assert.ok(/«안 함»/.test(MY.STANDBY_FIX));
+  assert.deepEqual(no, [], "안 쓴다고 잰 PC 에 겁을 준다");
+  assert.deepEqual(mac, [], "맥에 윈도우 얘기를 한다");
+});
 t("L4 지난 시각 — 경계", () => {
   assert.equal(MY.agoText("2026-12-09T11:59:01Z", NOW), "방금");
   assert.equal(MY.agoText("2026-12-09T11:59:00Z", NOW), "1분 전");
@@ -384,10 +448,13 @@ async function PAGE_MAIN() {
     if (u.pathname === "/api/ui/nodes") return json({ nodes: NODES.map((n) => ({ ...n })) });
     const m = u.pathname.match(/^\/api\/ui\/nodes\/([^/]+)\/(name|enable)$/);
     if (m) { const n = NODES.find((x) => x.id === decodeURIComponent(m[1])); if (m[2] === "name") { n.name = body.name; return json({ ok: true, id: n.id, name: body.name }); } n.enabled = body.enabled; return json({ ok: true }); }
+    //  #6555 — 잠자기 설정. 답에 하드웨어를 싣지 않는다(연결 프로그램이 아직 재는 중인 경우) — 화면이 앞서 알던 값을 지키는지 본다.
+    const k = u.pathname.match(/^\/api\/ui\/nodes\/([^/]+)\/keep-awake$/);
+    if (k) return json({ keep_awake: { mode: body.mode, active: body.mode !== "off", method: null, gaps: [] } });
     return json({ error: "없음" }, 404);
   };
   const posts = (kind) => api.filter((a) => a[0] === "POST" && a[1].endsWith("/" + kind)).map((a) => [a[1].split("/")[4], a[2]]);
-  const pane = (title, hint, ...kids) => { const d = document.createElement("div"); d.className = "v2me-pane"; for (const k of kids) if (k) d.appendChild(k); return d; };
+  const pane = (title, hint, ...kids) => { const d = document.createElement("div"); d.className = "v2me-pane"; d.dataset.hint = hint; for (const k of kids) if (k) d.appendChild(k); return d; };
   //  오류 알림만 센다(web/lib/overlay.ts toast — 오류는 .coral). 알림은 쌓이므로 행마다 앞뒤의 차이를 본다.
   const toasts = () => document.querySelectorAll("#toasts > .toast.coral").length;
 
@@ -614,6 +681,49 @@ async function PAGE_MAIN() {
   const s1 = count("state"); await mount(); await sleep(20);
   R.w1 = { rows: host.querySelectorAll(".v2mc-pc").length, note: !!host.querySelector(".v2mc-webnote"), tools: host.querySelectorAll(".v2mc-tool").length,
     switches: host.querySelectorAll("input[data-sw]").length, tag: host.querySelectorAll(".v2mc-tag").length, stateCalls: count("state") - s1, menus: host.querySelectorAll("[data-menu]").length };
+
+  // W6 — 잠자기 선택지(#6555): 배터리 없음 확인 = 둘 · 노트북 · 모름(옛 연결 프로그램) = 셋 · 데스크톱 그림 · 고르면 그 모드를 보낸다
+  const seen = new Date().toISOString();
+  NODES = [
+    //  이름은 일부러 잰 값과 어긋나게 둔다 — 그림은 이름이 아니라 잰 배터리를 따라야 한다(못 쟀을 때만 이름).
+    { id: "pc-desk", name: "회의실 노트북", platform: "win32", enabled: true, online: true, last_seen: seen,
+      keep_awake: { mode: "always", active: true, method: "win-execution-state", gaps: ["modern-standby"], hardware: { battery: false, lid: false, standby: true } } },
+    { id: "pc-lap", name: "DESKTOP-7Q2", platform: "darwin", enabled: true, online: true, last_seen: seen,
+      keep_awake: { mode: "ac", active: true, method: "caffeinate", gaps: ["clamshell", "battery"], hardware: { battery: true, lid: true } } },
+    { id: "pc-old", name: "옛 연결", platform: "darwin", enabled: true, online: true, last_seen: seen,
+      keep_awake: { mode: "ac", active: true, method: "caffeinate", gaps: ["clamshell", "battery"] } },
+    { id: "pc-desk-fail", name: "맥미니", platform: "darwin", enabled: true, online: true, last_seen: seen,
+      keep_awake: { mode: "always", active: false, method: null, gaps: [], reason: "spawn-failed", hardware: { battery: false, lid: false } } },
+    { id: "pc-old-mac", name: "옛 MacBook Air", platform: "darwin", enabled: true, online: false, last_seen: seen,
+      keep_awake: { mode: "ac", active: true, method: "caffeinate", gaps: ["clamshell", "battery"] } },
+  ];
+  await mount(); await sleep(20);
+  const selOf = (id) => host.querySelector(`[data-awake="${id}"]`);
+  const optsOf = (id) => (selOf(id) ? Array.from(selOf(id).options).map((o) => o.value) : null);
+  const deskIcon = (id) => !!host.querySelector(`[data-pc="${id}"] .v2mc-pc-ic rect`);
+  R.w6 = { desk: optsOf("pc-desk"), deskVal: selOf("pc-desk")?.value, lap: optsOf("pc-lap"), old: optsOf("pc-old"),
+    icons: { desk: deskIcon("pc-desk"), lap: deskIcon("pc-lap"), old: deskIcon("pc-old"), oldMac: deskIcon("pc-old-mac") } };
+  //  W7 — 섹션 설명 · 물음표(원준 2026-12-18): 누르기 전엔 닫혀 있고, 열면 왜 · 선택지 전부(지금 설정 하나) · 그 기기의 주의
+  const helpOf = (id) => {
+    const q = host.querySelector(`[data-pc="${id}"] .v2-def-q`); const tip = host.querySelector(`#v2mc-help-${id}`);
+    const before = tip ? tip.hidden : null; if (q) q.click();
+    return { before, open: tip ? !tip.hidden : null, intro: tip?.querySelector(".v2mc-help-intro")?.textContent ?? null,
+      opts: tip ? Array.from(tip.querySelectorAll(".v2mc-help-opts li")).map((li) => li.dataset.opt) : null,
+      now: tip ? Array.from(tip.querySelectorAll(".v2mc-help-opts li[aria-current]")).map((li) => li.dataset.opt) : null,
+      nowTag: tip ? tip.querySelectorAll(".v2mc-help-now").length : null,
+      notes: tip ? Array.from(tip.querySelectorAll(".v2mc-help-notes p")).map((p) => p.textContent) : null };
+  };
+  R.w7 = { hint: host.querySelector(".v2me-pane")?.dataset.hint ?? null, desk: helpOf("pc-desk"), lap: helpOf("pc-lap") };
+  const k0 = posts("keep-awake").length;
+  const sd = selOf("pc-desk");   //  없으면(선택지를 못 그렸으면) 페이지를 죽이지 않고 행이 말하게 둔다
+  if (sd) { sd.value = "off"; sd.dispatchEvent(new Event("change")); await sleep(60); }
+  R.w6.post = posts("keep-awake").slice(k0);
+  R.w6.after = { desk: optsOf("pc-desk"), deskVal: selOf("pc-desk")?.value, dialogs: document.querySelectorAll(".ov-confirm").length };
+  //  시작에 실패한 데스크톱(예전에 고른 «항상») — [다시 시도] 는 보이는 값(방지 = ac)으로 보내고 배터리 확인 창을 띄우지 않는다
+  const k1 = posts("keep-awake").length;
+  const retry = Array.from(host.querySelectorAll('[data-pc="pc-desk-fail"] .v2mc-power button')).find((b) => !b.classList.contains("v2-def-q"));
+  if (retry) { retry.click(); await sleep(60); }
+  R.w6.retry = { found: !!retry, post: posts("keep-awake").slice(k1), dialogs: document.querySelectorAll(".ov-confirm").length };
   window.livelyDesktop = keepBridge;
 
   // D10 — 앱 메뉴
@@ -710,6 +820,38 @@ t("D11 [기록 보기] → 한 번 부르고 다리가 준 글을 그대로 보�
 t("W1 ★ 웹(다리 없음) — 목록과 안내만 · 도구 · 토글 · 이 PC 표시 없음 · 다리를 부르지 않는다", () => {
   assert.equal(R.w1.rows, 3); assert.equal(R.w1.note, true); assert.equal(R.w1.menus, 3, "웹에서 연결 끊기를 못 한다");
   assert.equal(R.w1.tools, 0); assert.equal(R.w1.switches, 0); assert.equal(R.w1.tag, 0); assert.equal(R.w1.stateCalls, 0);
+});
+t("W6 ★ 잠자기 선택지(#6555) — 데스크톱은 방지 · 허용 둘(예전의 «항상» 은 «방지» 로) · 노트북 · 옛 연결 프로그램은 셋 · 데스크톱만 모니터 그림", () => {
+  assert.deepEqual(R.w6.desk, ["ac", "off"]);
+  assert.equal(R.w6.deskVal, "ac", "데스크톱에 남은 «항상» 이 빈 선택으로 보인다");
+  assert.deepEqual(R.w6.lap, ["ac", "always", "off"]);
+  assert.deepEqual(R.w6.old, ["ac", "always", "off"], "모르는 컴퓨터에서 «항상» 을 고를 길이 사라졌다");
+  //  잰 값이 이름을 이긴다(«회의실 노트북» 이어도 배터리가 없으면 모니터 · «DESKTOP-…» 이어도 배터리가 있으면 노트북).
+  //  못 잰 컴퓨터만 이름을 본다 — 가져오기와 같은 판정(lib/computer-kind.ts).
+  assert.deepEqual(R.w6.icons, { desk: true, lap: false, old: true, oldMac: false });
+});
+t("W6b 데스크톱에서 «허용» 을 고르면 off 를 한 번 보낸다(확인 창 없이) · 답에 하드웨어가 없어도 선택지가 셋으로 되돌아가지 않는다", () => {
+  assert.deepEqual(R.w6.post, [["pc-desk", { mode: "off" }]]);
+  assert.equal(R.w6.after.dialogs, 0, "좁히는 쪽(허용)에 확인 창을 띄운다");
+  assert.deepEqual(R.w6.after.desk, ["ac", "off"], "답에 하드웨어가 빠지자 노트북 선택지로 출렁인다");
+  assert.equal(R.w6.after.deskVal, "off");
+});
+t("W6c 시작에 실패한 데스크톱의 [다시 시도] — 예전의 «항상» 이 아니라 보이는 «방지»(ac)를 보낸다 · 배터리 확인 창이 없다", () => {
+  assert.equal(R.w6.retry.found, true, "실패했는데 다시 시도 단추가 없다");
+  assert.deepEqual(R.w6.retry.post, [["pc-desk-fail", { mode: "ac" }]]);
+  assert.equal(R.w6.retry.dialogs, 0, "배터리 없는 컴퓨터에 «배터리 사용 중에도» 확인 창을 띄운다");
+});
+t("W7 ★ 섹션 설명과 물음표(원준 2026-12-18) — 섹션 설명은 하는 일 · 잠자기 문장은 물음표 맨 위 · 선택지 전부와 지금 설정 하나 · 그 기기의 주의와 할 일", () => {
+  const INTRO = "다른 기기에서 접속하려면 컴퓨터가 잠들지 않게 설정하세요.";
+  assert.equal(R.w7.hint, "라이블리에 연결한 컴퓨터를 관리합니다.");
+  const { desk, lap } = R.w7;
+  for (const h of [desk, lap]) { assert.equal(h.before, true, "누르기 전부터 열려 있다"); assert.equal(h.open, true, "눌러도 안 열린다"); assert.equal(h.intro, INTRO); assert.equal(h.nowTag, 1); }
+  //  윈도우 데스크톱(최신 대기를 쓰는 PC · 예전에 고른 «항상»): 둘 · 지금 «방지» · 덮개 없음 · «이 PC는» + 할 일
+  assert.deepEqual(desk.opts, ["ac", "off"]); assert.deepEqual(desk.now, ["ac"]);
+  assert.equal(desk.notes.length, 1); assert.match(desk.notes[0], /^이 PC는.*«안 함»으로 바꿔 주세요\.$/);
+  //  맥북: 셋 · 지금 «충전 중일 때만» · 덮개 주의만(윈도우 얘기 없음)
+  assert.deepEqual(lap.opts, ["ac", "always", "off"]); assert.deepEqual(lap.now, ["ac"]);
+  assert.deepEqual(lap.notes, ["맥북은 덮개를 닫으면 잠들 수 있으니 열어 두세요."]);
 });
 t("W2 ★ 목록 — 내 것만 묻는다 · 이 PC 가 맨 위에 하나만 표시 · 끊은 줄은 끊음 · 줄마다 ⋯", () => {
   assert.ok(R.w2.listCalls.length >= 1 && R.w2.listCalls.every((u) => /[?&]mine=1\b/.test(u)), `목록을 묻는 길: ${R.w2.listCalls}`);

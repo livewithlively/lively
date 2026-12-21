@@ -8,7 +8,8 @@ import { resolveUser } from "../context.js";
 import { capMutates, capNeed, capAllowed, capDenialText } from "./cap-permission.js";
 import { viewerOf } from "./principal.js";
 import { assertRequestEnumParity } from "../http/rest-util.js";
-import { requireAppTool, requireAppToolMcp, appMcpHidden } from "../apps/principal.js";
+import { requireMcpTool, appMcpHidden } from "../apps/principal.js";
+import { lentCall, lentView } from "../v6/record/access-spec.js";
 import { assertAppContextSafeTool } from "../apps/app-context.js";   // #5100 앱 맥락 범위 — 범위를 못 지키는 도구
 import { agentFromExtra, sessionFromExtra, readOnlyFromExtra, nestedFromExtra } from "../org/auth/agent-identity.js";
 import { requireSessionWriter } from "../sessions/session-identity-guard.js";   // #4135 — 남의 세션에서 다른 사람 로그인으로 쓰는 것을 멈춘다
@@ -82,6 +83,7 @@ import { nasFileCapabilities } from "./nas-files.js";
 import { oauthConnectCapabilities } from "./oauth-connect.js";
 import { slackConnectCapabilities } from "./slack-connect.js";
 import { bridgeCapabilities } from "./bridge.js";
+import { messengerCapabilities } from "./messenger.js";
 import { appCredentialCapabilities } from "./app-credential.js";
 import { notionConnectCapabilities } from "./notion-connect.js";
 import { githubConnectCapabilities } from "./github-connect.js";
@@ -104,9 +106,14 @@ import { headlessLoginCapabilities } from "./headless-login.js";     // #5965 �
 import { transferCapabilities } from "./transfer.js";
 import { recordCapabilities } from "./record.js";   // #5827 에이전트 기록 — 목적 · 지표 · 결정 · 믿음 · 원칙 · 검토
 import { recordSwitchCapabilities } from "./record-switch.js";   // #5827 에이전트 기록의 워크스페이스 스위치(관리자 · REST 만)
+import { teamOnboardingCapabilities } from "./team-onboarding.js";   // #6584 팀 랜딩 온보딩 도구(계정 서버의 표시가 켜진 워크스페이스의 관리자 · 한 번)
 import { agileSlackCapabilities } from "./agile-slack.js";   // #5918 「애자일」 스크럼 — 슬랙에서 가져오기(읽기만 · REST)
 import { recordRunCapabilities } from "./record-run.js";
+import { runsCapabilities } from "./runs.js";   // #6667 어느 길로 맡겼든 실행을 같은 말로 보고 멈춘다(run_list · run_get · run_start · run_say · run_cancel)
+import { appCallCapabilities } from "./app-call.js";   // #6667 앱이 다른 앱의 공개 기능을 부른다(app_call · app_call_get) · 무엇이 열려 있나(app_functions)
+import { conversationAskCapabilities } from "./conversation-ask.js";   // #6667 도는 에이전트가 대화의 사람에게 고르기를 묻는다(실행 토큰만)
 import { sessionAgentCapabilities } from "./session-agent.js";   // #5827 4단계 대화 세션 = 에이전트(붙이기 · 떼기 · 읽기)   // #5827 에이전트 지금 깨우기(사람의 화면 · 책임자 · 관리자)
+import { agentAccessCapabilities } from "./agent-access.js";   // #6666 에이전트의 권한 요청 · 판정 · 거두기 · 실행 계정
 import type { Capability, RestMount } from "./types.js";
 import { DB_TOOLS } from "../tools/db.js";
 import { builtinAutoApproveDefault, type ToolCandidate } from "../mcp/mcp-surface.js";
@@ -218,10 +225,16 @@ const all: Capability[] = [
   ...headlessLoginCapabilities,  // #5965 me_headless_login — 자료 정리 승인(사람 없이 도는 AI 작업의 자격). 화면 REST 와 같은 서비스(terminal/headless-login-service.ts).
   ...vaultCapabilities,   // #5918 암호 관리 — vault_list(이름 · 사이트 · 규칙만) · browser_fill_secret(값은 기기 안에서만 — 데스크톱 앱이 잠긴 값을 열어 친다)
   ...recordSwitchCapabilities, // #5827 에이전트 기록 켜기/끄기 — 워크스페이스 스위치(기본 꺼짐). scope=admin · REST 만(/api/ui/org/agent-record). 꺼진 워크스페이스에서는 아래 기록 능력이 404 다.
+  ...teamOnboardingCapabilities, // #6584 org_team_onboarding_run — 팀 랜딩(lvly.io/team)으로 가입한 워크스페이스에서만: 에이전트 스위치 · 기본 팀 에이전트 · 슬랙 다리 · 첫 인사를 차례로. scope=admin · 표시가 없으면 거절(도구 목록에도 없다).
+  ...runsCapabilities, // #6667 run_list · run_get · run_start · run_say · run_cancel — 길마다 있던 기능을 그 사람의 자격으로 부른다
+  ...appCallCapabilities, // #6667 app_call · app_call_get(앱의 자격만) · app_functions
+  ...conversationAskCapabilities, // #6667 conversation_ask — 실행 토큰만 · 사람의 세션 목록에는 싣지 않는다(boot/mcp-transport)
   ...sessionAgentCapabilities, // #5827 4단계 — 세션에 에이전트를 붙이면 그 세션의 기록은 그 에이전트로 · 맥락 글을 돌려준다(도구 권한은 사람의 것)
   ...recordRunCapabilities, // #5827 에이전트 지금 깨우기 — 사람이 화면에서(REST 만 · /api/ui/record/agents/:agent/run). 실행은 ai-runs 의 에이전트 갈래.
   ...recordCapabilities, // #5827 에이전트 기록 — 목적 · 지표 · 결정 · 믿음 · 원칙 · 검토를 읽고 쓰는 도구(scope=memory). 세션용은 MCP+REST(/api/ui/record/*), 사람의 판정 · 확정 · 화면용 읽기는 REST 만. 정의 record-spec.ts · 구현 v6/record · 신원 record-identity.ts.
   ...agileSlackCapabilities, // #5918 「애자일」 스크럼의 «슬랙에서 가져오기» — 부른 사람의 슬랙 자격으로 채널 글을 읽기만 한다(REST GET /api/ui/record/scrum/slack). 적는 것은 plan_import.
+  ...messengerCapabilities, // #6668 메신저 대화: 라이블리 슬랙 앱 설치 · 주소록(admin) · 내 메신저 계정 잇기. 대화 방식 켜기는 org_bridge_set.
+  ...agentAccessCapabilities, // #6666 access_request(도는 에이전트만 · MCP) · 판정함의 권한 요청 · 허용 거두기 · 내 권한 쓰게 하기 · 실행 계정(사람의 화면 · REST)
 ];
 // MCP 표면 = expose.mcp:true 인 capability 전부(registerMcpCapabilities 자동등록) + db 직접등록 3툴(db_query·db_schema·db_sources, tools/db.ts).
 //  (하드코딩 카운트 금지 — 컷오버마다 썩는다. 실제 집합은 buildToolCandidates/isToolExposed 가 expose.mcp 로 결정.)
@@ -309,7 +322,7 @@ export function registerMcpCapabilities(
     //  하네스가 그 툴의 존재조차 모른다(호출 시도·혼란 0). 무상태 /mcp 라 요청마다 헤더로 재계산 = per-session.
     if (readOnly && isReadOnlyBlocked(cap)) continue;
     // 앱 토큰(#1780): EXEMPT 배관 도구는 REST 전용 — LLM 도구 표면에서 소거(appMcpHidden 주석). 등록 필터는 UX,
-    //  경계는 아래 핸들러의 requireAppToolMcp(sessioned 서버 재사용·헤더 드리프트에도 안전).
+    //  경계는 아래 핸들러의 requireMcpTool(sessioned 서버 재사용·헤더 드리프트에도 안전).
     if (appMcpHidden(appId, cap.name)) continue;
     const meta = resolveToolMeta(cap, alwaysLoadOverrides, harness);
     server.registerTool(
@@ -317,11 +330,12 @@ export function registerMcpCapabilities(
       //  strictInput(types.ts) — 켠 도구만 모르는 입력 이름을 거절하는 스키마로 싣는다. 나머지는 종전 그대로 raw shape 다.
       { title: cap.title, description: cap.description + restEquivHint(cap), inputSchema: cap.strictInput ? z.object(cap.input).strict() : cap.input, ...(meta ? { _meta: meta } : {}) },
       async (args: Record<string, unknown>, extra: unknown) => {
-        const u = resolveUser(extra);
+        const caller = resolveUser(extra);
+        //  #1780: 앱 세션이면 그 앱 grant 의 도구 allowlist 로 축소(일반 세션은 통과) · 앱 토큰이 EXEMPT 배관 도구를 MCP 로 부르면 403 · #6666: 실행 토큰이면 실행 · 허용을
+        //   지금 다시 본다. 돌려받은 u 가 이 호출의 주체다 — 본인이 빌려준 자료를 여는 호출만 caller 와 다르다. 아래 권한 판정도 u 로 한다.
+        const u = await requireMcpTool(caller, cap.name, { args, writes: isReadOnlyBlocked(cap) });
         // 권한 판정(#5799 capAllowed — 새 권한이 실린 주체는 영역 × 수준, 옛 scope 만 가진 주체는 종전 그대로). 거절 문구는 종전 꼴.
         if (!capAllowed(u, cap)) throw new Error(capDenialText(u, cap, "mcp"));
-        requireAppToolMcp(u, cap.name);    // #1780 v2.1: 앱 토큰이 EXEMPT 배관 도구를 MCP 로 부르면 403(REST 배관은 별도 어댑터)
-        await requireAppTool(u, cap.name); // #1780: 앱 세션이면 그 앱 grant 의 도구 allowlist 로 축소(일반 세션은 통과)
         await assertAppContextSafeTool(u, cap.name, "mcp");   // #5100: 맥락 범위를 선언한 앱이면 범위를 못 지키는 도구는 403(기록은 instrument)
         // 작업자(AI) — 게이트웨이가 접속 신원(x-lively-harness 헤더 우선, 없으면 User-Agent)으로 식별(프로젝트 #182). 자기보고 대신 권위 신원.
         const agent = agentFromExtra(extra) ?? undefined;
@@ -333,10 +347,12 @@ export function registerMcpCapabilities(
         if (session && isReadOnlyBlocked(cap)) await requireSessionWriter(u.userId, session);
         //  #6123 — 그 세션 안에서 띄운 안쪽 실행의 호출인가(x-lively-nested). 세션 도구가 바깥 세션에 적용하지 않는다(nested-caller.ts).
         const nested = nestedFromExtra(extra) || undefined;
-        const out = await cap.handler(args, u, { source: "mcp", actor: u.userId, agent, session, ...(nested ? { nested } : {}), readOnly: readOnlyFromExtra(extra), viewer: viewerOf(u) });
+        const out = await cap.handler(args, u, { source: "mcp", actor: caller.userId, agent, session, ...(nested ? { nested } : {}), readOnly: readOnlyFromExtra(extra), viewer: viewerOf(u) });
+        //  #6666 본인이 빌려준 자료를 연 호출이면 그 자료만 남긴다 — 딸려 오는 이웃의 이름은 빌려준 것이 아니다.
+        const shown = lentCall(caller, u) ? lentView(cap.name, out) : out;
         // #4993 — 그림(스크린샷)이 든 결과는 조각으로 낸다. 훅이 없거나 null 이면 종전대로 JSON 글 한 덩어리.
-        const parts = cap.mcpContent ? cap.mcpContent(out) : null;
-        return parts && parts.length ? { content: parts } : json(out);
+        const parts = cap.mcpContent ? cap.mcpContent(shown) : null;
+        return parts && parts.length ? { content: parts } : json(shown);
       },
     );
   }
@@ -380,12 +396,12 @@ export function buildToolCandidates(): ToolCandidate[] {
       defaultExposed: cap.expose.mcp, kind: "capability", inputSchema: toInputSchema(cap.input),
       alwaysLoadDefault: cap.meta?.["anthropic/alwaysLoad"] === true,
       autoApproveDefault: builtinAutoApproveDefault(cap.name),
-      scope: cap.scope ?? null,
+      scope: cap.scope ?? null, mutates: isReadOnlyBlocked(cap),
     });
   }
   for (const d of DB_TOOLS) out.push({
     name: d.name, title: d.title, description: d.description,
-    defaultExposed: true, kind: "db", inputSchema: d.inputSchema, alwaysLoadDefault: false, autoApproveDefault: builtinAutoApproveDefault(d.name),
+    defaultExposed: true, kind: "db", inputSchema: d.inputSchema, alwaysLoadDefault: false, mutates: false,   // DB 조회 3종 — 읽기 전용 트랜잭션이다 autoApproveDefault: builtinAutoApproveDefault(d.name),
   });
   return out;
 }

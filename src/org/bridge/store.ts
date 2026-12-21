@@ -7,7 +7,8 @@
 //   서빙한다 — 표 이름을 바꾸면 어느 한쪽이 그 사이 표를 못 찾아 슬랙 연결을 놓는다. 칸을 더해 넓혔다: transport · config(웹훅 검증 · 모양).
 //   물리 칸 channels = places · bot_messages = bot_events(API 이름).
 import { itemsPool } from "../../db/client.js";
-import type { BridgeInput, BridgeRow, BridgeStatus, BridgeTransport, TokenRef, WebhookConfig, WebhookShape, WebhookVerify } from "./plan.js";
+import { isBridgeTransport, isSlackTransport, type BridgeInput, type BridgeRow, type BridgeStatus, type BridgeTransport, type SlackAppConfig, type TokenRef, type WebhookConfig, type WebhookShape, type WebhookVerify } from "./plan.js";
+import { DEFAULT_SETTINGS, type ConversationSettings } from "../../messenger/decide.js";
 import { HttpError } from "../../http-error.js";
 
 const T_BRIDGE = "org_slack_bridge";
@@ -95,13 +96,25 @@ function webhookConfigOf(raw: unknown): WebhookConfig | null {
   return { verify, shape };
 }
 
+/** config → 대화 방식. 켠 값만 켠 것으로 읽는다 — 옛 게이트웨이가 config 를 비워 저장했으면 꺼진 것이다(종전 경로). */
+function conversationOf(raw: unknown): ConversationSettings {
+  const c = objOf(objOf(raw).conversation);
+  return { enabled: c.enabled === true, colleagues: c.colleagues === true, thread_replies: c.thread_replies === "mention" ? "mention" : DEFAULT_SETTINGS.thread_replies };
+}
+function slackAppOf(raw: unknown): SlackAppConfig {
+  const c = objOf(objOf(raw).slack);
+  return { mode: c.mode === "relay" ? "relay" : "direct", app_id: strOrNull(c.app_id), team_id: strOrNull(c.team_id), bot_user_id: strOrNull(c.bot_user_id), bot_id: strOrNull(c.bot_id), signing_secret_ref: refOf(c.signing_secret_ref) };
+}
+
 function norm(r: Record<string, unknown>): BridgeRow {
-  const transport: BridgeTransport = r.transport === "webhook" ? "webhook" : "slack_socket";
+  const transport: BridgeTransport = isBridgeTransport(r.transport) ? r.transport : "slack_socket";
   return {
     id: String(r.id), transport, app_id: String(r.app_id), route: String(r.route), enabled: r.enabled === true,
     app_token_ref: transport === "slack_socket" ? refOf(r.app_token_ref) : null,
-    bot_token_ref: transport === "slack_socket" ? refOf(r.bot_token_ref) : null,
+    bot_token_ref: isSlackTransport(transport) ? refOf(r.bot_token_ref) : null,
     webhook: transport === "webhook" ? webhookConfigOf(r.config) : null,
+    slack_app: transport === "slack_http" ? slackAppOf(r.config) : null,
+    conversation: isSlackTransport(transport) ? conversationOf(r.config) : { ...DEFAULT_SETTINGS },
     events: strs(r.events), places: strs(r.channels), bot_events: r.bot_messages === true, bot_ids: strs(r.bot_ids),
     run_as: strOrNull(r.run_as), run_as_human: r.run_as_human === true, agent_only: r.agent_only === true, react: strOrNull(r.react),
     note: strOrNull(r.note), status: (r.status && typeof r.status === "object" ? r.status : {}) as BridgeStatus,
@@ -125,7 +138,9 @@ export async function getBridge(id: string): Promise<BridgeRow | null> {
  *  나머지는 503 으로 까닭을 말한다(칸 없이 적으면 조용히 다른 다리가 된다).
  */
 export async function upsertBridge(b: BridgeInput, actor: string): Promise<BridgeRow> {
-  const config = b.transport === "webhook" && b.webhook ? { verify: b.webhook.verify, shape: b.webhook.shape } : {};
+  const talk = conversationOf({ conversation: b.conversation });   // 안 준 칸은 꺼진 것이다
+  const config = b.transport === "webhook" && b.webhook ? { verify: b.webhook.verify, shape: b.webhook.shape }
+    : { ...(b.slack_app ? { slack: b.slack_app } : {}), ...(talk.enabled || talk.colleagues || talk.thread_replies !== DEFAULT_SETTINGS.thread_replies ? { conversation: talk } : {}) };
   const write = async (present: ReadonlySet<OptionalCol>): Promise<BridgeRow> => {
     const cols = ["id", "app_id", "route", "enabled", "app_token_ref", "bot_token_ref", "events", "channels", "bot_messages", "bot_ids", "run_as", "react", "note", "updated_by"];
     const casts = ["", "", "", "", "::jsonb", "::jsonb", "::text[]", "::text[]", "", "::text[]", "", "", "", ""];
@@ -151,8 +166,9 @@ export async function upsertBridge(b: BridgeInput, actor: string): Promise<Bridg
   return withPresentCols(async (present) => {
     //  롤 창 — 있는 칸만으로 뜻이 같게 적을 수 없으면 적지 않고 까닭을 말한다(마이그레이션이 끝나면 된다).
     if (b.transport !== "slack_socket" && (!present.has("transport") || !present.has("config"))) {
-      throw new HttpError(503, "지금은 웹훅 다리를 저장할 수 없습니다(배포 중 — 새 칸이 아직 없습니다). 몇 분 뒤 다시 저장하세요");
+      throw new HttpError(503, `지금은 ${b.transport === "webhook" ? "웹훅" : "슬랙 HTTP"} 다리를 저장할 수 없습니다(배포 중 — 새 칸이 아직 없습니다). 몇 분 뒤 다시 저장하세요`);
     }
+    if (talk.enabled && !present.has("config")) throw new HttpError(503, "지금은 대화 방식을 켤 수 없습니다(배포 중 — 새 칸이 아직 없습니다). 몇 분 뒤 다시 저장하세요");
     if (b.run_as_human && !present.has("run_as_human")) throw new HttpError(503, "지금은 run_as_human 을 저장할 수 없습니다(배포 중 — 새 칸이 아직 없습니다). 몇 분 뒤 다시 저장하세요");
     if (b.agent_only && !present.has("agent_only")) throw new HttpError(503, "지금은 agent_only 를 저장할 수 없습니다(배포 중 — 새 칸이 아직 없습니다). 몇 분 뒤 다시 저장하세요");
     return write(present);
@@ -164,6 +180,11 @@ export async function removeBridge(id: string): Promise<boolean> {
   const r = await itemsPool.query(`DELETE FROM ${T_BRIDGE} WHERE id=$1`, [id]);
   await itemsPool.query(`DELETE FROM ${T_EVENT} WHERE bridge_id=$1`, [id]);
   return (r.rowCount ?? 0) > 0;
+}
+
+/** 다리를 켜거나 끈다 — 바깥에서 설치가 끝났을 때(슬랙에서 앱을 지움). 다른 칸은 그대로 둔다. */
+export async function setBridgeEnabled(id: string, enabled: boolean, by: string): Promise<void> {
+  await itemsPool.query(`UPDATE ${T_BRIDGE} SET enabled = $2, updated_at = now(), updated_by = $3 WHERE id = $1`, [id, enabled, by.slice(0, 100)]);
 }
 
 /** 상태 — 받는 게이트웨이가 적는다(그 다리가 그새 지워졌으면 아무것도 안 한다). */

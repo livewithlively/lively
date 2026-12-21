@@ -23,12 +23,13 @@ import { normWebUrl, webTabIcon, webTabName } from './web-url.js';
 import { type BTab, type DockOptions, answerDialog, answerHandoff, dismissDialogs, dockTab, ensureTab, getTab, onTabEvent, rememberUrl, setPaused, storedUrls } from './browser-tabs.js';
 import { PANE_WEB_URL_KEY, paneSyncTouch, safeWebUrl } from './pane-sync.js';   // #6256 곁칸 상태의 정본은 서버 — 웹 주소 · 뷰어 파일을 고치면 알린다
 import { dialogHeadText, dialogKeyAction } from './browser-host-kit.js';   // #4993 AI 와 같이 쓰는 탭(데스크톱)
+import { HANDOFF_NOTE_MAX, HANDOFF_REASONS, HANDOFF_WHY_ASK, type HandoffReason } from './browser-host-kit.js';   // #6509 [못 해요] 의 까닭(따로 둔 줄)
 import { filesPart } from './panes-files.js';
 import { sessFilesPart } from './panes-sessfiles.js';   // #4088 후속 — 세션 작업 폴더 칸(프로젝트 없는 세션의 «자료»)
 import { tasksPart } from './panes-tasks.js';
 import { knDocPart, knowledgePart } from './panes-knowledge.js';   // #4443 지식은 그 칸 안에서 읽는다(오른쪽 시트 없음)
-import { ED_PATH_KEY, NOISE_RE, TRASH_DIR, VIEWER_TO_EVT, WEB_OPEN_EVT, authHeaders, kindOf, pnIcon, seedSessName, sessNameCache } from './panes-kit.js';
-import { canStream, codeBlock, htmlFrame, markdownBody, mdImgFetch } from '../lib/file-preview.js';        // #4075 — 시안(HTML)은 공용 렌더러의 격리 프레임으로(자르지 않고 스크립트 허용)
+import { ED_PATH_KEY, MACHINE_FILES, NOISE_RE, TRASH_DIR, VIEWER_MOVED_EVT, VIEWER_TO_EVT, WEB_OPEN_EVT, authHeaders, fileSortPref, kindOf, pnIcon, seedSessName, sessNameCache, sortFileItems, type FileItem } from './panes-kit.js';
+import { canStream, codeBlock, htmlFrame, markdownBody, mdImgFetch, tablePreview } from '../lib/file-preview.js';        // #4075 — 시안(HTML)은 공용 렌더러의 격리 프레임으로(자르지 않고 스크립트 허용)
 import { inlineHtmlAssets } from '../lib/html-assets.js';   // #5869
 import { sessFallbackPath, viewerFailText } from '../lib/sess-file-fallback.js';   // #5869
 import { attachFrameBridge, withScrollKeeper } from '../lib/frame-bridge.js'; // #4075 — 격리 프레임 안 문서의 저장·복사·내려받기를 셸이 대신한다 · #4523 보던 자리
@@ -443,6 +444,7 @@ function sessionsPart(ctx: PartCtx): Part {
     destroy: () => {
       if (retryTimer) { window.clearTimeout(retryTimer); retryTimer = 0; }
       if (mounted) { mounted.h?.destroy(); mounted = null; }
+      runPicker?.destroy();
     },
     selectSession: (sid) => select(sid),
     currentSession: () => (composing ? null : sel),
@@ -642,14 +644,38 @@ type ZoomOpts = {
   /** 맞춤의 **하한**. 웹 칸은 0.25 아래로 내려가면 글자를 못 읽어 거기서 멈추지만(대신 가로로 구른다),
    *  그림·PDF 는 '칸에 담기는 것'이 목적이라 하한이 곧 넘침이 된다 — 뷰어는 훨씬 낮게 준다. */
   minFit?: number;
+  /** 안 쓸 때 걷기(fadeWhenIdle)를 알약 스스로 한다 — 뷰어는 넘기기 알약과 한 줄째 걷으므로 false. */
+  fade?: boolean;
 };
 type Zoom = { el: HTMLElement; apply: () => void; isFit: () => boolean; destroy: () => void };
+//  #6629 떠 있는 알약(배율 · 파일 넘기기)은 **안 쓸 때 걷힌다** — «맞춤 27%» 알약이 글·그림의 중요한 데를 가린다(원준 2026-12-20).
+//   그 칸 안에서 마우스를 움직이거나 굴리거나 키를 누르면 다시 서고, 가만히 두면 IDLE_MS 뒤 사라진다.
+//   알약 위에 손을 얹었거나 단추에 초점이 있으면 걷지 않는다. 사라진 자리에 손을 가져가도 다시 선다(CSS :hover).
+//   ⚠ 액자(웹 · PDF · html) 안의 움직임은 바깥 문서로 오지 않는다 — 그래서 들어가기 전 마지막 움직임에서 시계가 돌아 걷힌다.
+const IDLE_MS = 1800;
+export function fadeWhenIdle(target: HTMLElement): { wake: () => void; destroy: () => void } {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const area = (): Element | null => target.closest('.pn-part') || target.parentElement;
+  const busy = (): boolean => target.matches(':hover') || target.matches(':focus-within');
+  const sleep = (): void => { timer = null; if (busy()) { arm(); return; } target.classList.add('pn-idle'); };
+  const arm = (): void => { if (timer) clearTimeout(timer); timer = setTimeout(sleep, IDLE_MS); };
+  const wake = (): void => { target.classList.remove('pn-idle'); arm(); };
+  const onAct = (e: Event): void => { const a = area(); if (a && e.target instanceof Node && a.contains(e.target)) wake(); };
+  const evs = ['pointermove', 'pointerdown', 'wheel', 'keydown', 'focusin'] as const;
+  for (const ev of evs) document.addEventListener(ev, onAct, { capture: true, passive: true });
+  arm();
+  return {
+    wake,
+    destroy: () => { if (timer) clearTimeout(timer); for (const ev of evs) document.removeEventListener(ev, onAct, { capture: true }); },
+  };
+}
 function makeZoom(o: ZoomOpts): Zoom {
   const zooms = new Map<string, number | null>();      // null = 맞춤(칸 폭에 맞춰 자동)
   const less = el('button', { class: 'pn-zoom-b', type: 'button', 'aria-label': '축소', title: '축소합니다 (⌘−)', text: '−' }) as HTMLButtonElement;
   const more = el('button', { class: 'pn-zoom-b', type: 'button', 'aria-label': '확대', title: '확대합니다 (⌘+)', text: '+' }) as HTMLButtonElement;
   const lbl = el('button', { class: 'pn-zoom-lbl', type: 'button' }) as HTMLButtonElement;
   const box = el('div', { class: 'pn-zoom', role: 'group', 'aria-label': '배율' }, less, lbl, more);
+  const idle = o.fade === false ? null : fadeWhenIdle(box);
   /** 맞춤 배율 — 칸 폭 ÷ 제 크기. 1 을 넘겨 키우지는 않는다(원래보다 크게 만들면 되레 답답하다). */
   const fitZ = (): number => {
     const b = o.baseW();
@@ -716,6 +742,7 @@ function makeZoom(o: ZoomOpts): Zoom {
     isFit,
     destroy: () => {
       ro?.disconnect();
+      idle?.destroy();
       document.removeEventListener('pointerdown', mark, true);
       document.removeEventListener('focusin', mark, true);
       window.removeEventListener('keydown', onKey, true);
@@ -1007,11 +1034,19 @@ function webPart(ctx: PartCtx, frameOnly = false): Part {
 //  (칸 안의 webview 는 셸이 탭을 숨기는 순간 스크린샷이 영영 멈춘다 — browser-tabs 머리말의 실측).
 //  탭의 열쇠 = 이 칸의 저장 열쇠(slotKey) — 그래서 이 세션 AI 의 browser_* 툴이 여는 탭이 곧 이 칸이다.
 //  배율은 setZoomFactor 가 아니라 «배치 크기 ÷ 배율 + transform» 이다(층이 매 틀 scale() 을 읽는다).
-type LiveWebCtx = Pick<PartCtx, 'slotKey' | 'paneRoot' | 'onSession' | 'onContent' | 'setTabTitle' | 'setTabFavicon'>;
+type LiveWebCtx = Pick<PartCtx, 'slotKey' | 'paneRoot' | 'onSession' | 'onContent' | 'setTabTitle' | 'setTabFavicon'> & {
+  /**
+   * 부탁 막대([완료] · [못 해요])가 보일 탭 — 기본은 이 칸의 탭. 가져오기 브라우저의 새 탭(메일 · 인증 링크)은 연결 화면 탭의 부탁을 보인다:
+   *  메일에서 인증 번호를 찾는 동안에도 부탁 글과 단추가 남아 있어야 한다(2026-12-17 상민 «탭 바꿔도 보이게 하는 게 맞지 않냐»).
+   */
+  handoffKey?: () => string;
+};
 export function liveWebPart(ctx: LiveWebCtx, options?: DockOptions): Part {
   const root = el('div', { class: 'pn-part pn-web pn-web-live' });
   const FIT_BASE = 1280;
   let key = ctx.slotKey();
+  /** 부탁 막대가 보이는 탭의 열쇠(handoffKey 머리말) — 없으면 이 칸의 탭. */
+  const hoKey = (): string => ctx.handoffKey?.() || key;
   let release: (() => void) | null = null;
   /** 이 칸이 자리에 붙여 둔 탭 — 대장의 그 열쇠 탭이 이것과 다르면(없어졌다가 다시 생겼다) 다시 붙인다. */
   let docked: BTab | null = null;
@@ -1055,12 +1090,40 @@ export function liveWebPart(ctx: LiveWebCtx, options?: DockOptions): Part {
   const aiChip = el('button', { class: 'pn-web-ai', type: 'button', hidden: true }) as HTMLButtonElement;
   aiChip.onclick = () => { const t = tab(); setPaused(t, !t.paused); sync(); toast(t.paused ? '이 탭의 AI 조작을 멈췄어요. 다시 누르면 풀립니다.' : 'AI 가 이 탭을 다시 쓸 수 있어요.'); };
   // 사람에게 넘기기 — AI 가 부탁한 일(로그인·인증 등)을 사람이 끝내고 [완료]를 누른다.
+  //  (#6509 · 상민 2026-12-17 «못해요 누르니까 유저가 무슨 문제 겪는지 확인도 안 하고 그냥 끝내버리는 게 맞냐») [못 해요] 는 곧바로 «못 한다» 로
+  //   끝내지 않는다 — 무엇이 막혔는지 하나를 고르게 하고(계정 없음 · 비밀번호 모름 · 화면 이상 · 다음에 · 직접 적기) 그 까닭을 AI 에게 함께 보낸다.
+  //   AI 는 그 까닭에 맞는 다른 길(비밀번호 재설정 · 다른 로그인 단추 · 다시 열기)을 먼저 찾고, 길이 없거나 «다음에 할게요» 면 그 일만 건너뛴다.
   const hoText = el('span', { class: 'pn-web-ho-t' });
+  /** 까닭을 고르는 중인 부탁 — 그 탭의 부탁이 바뀌면(새 부탁 · 걷힘) 고르기를 접는다. */
+  let whyFor: object | null = null;
+  const reply = (done: boolean, why?: { reason: HandoffReason; note?: string }): void => {
+    const t = getTab(hoKey());   // (#6529) 막대가 보이는 부탁의 탭
+    whyFor = null;
+    if (t) answerHandoff(t, done, why ?? null);
+    sync();
+  };
+  const noBtn = el('button', { class: 'pn-web-btn', type: 'button', text: '못 해요', title: '무엇이 막혔는지 고르면 AI 가 다른 방법을 찾아요.',
+    onclick: () => { const t = getTab(hoKey()); if (!t?.handoff) return; whyFor = t.handoff; whyNote.value = ''; whyForm.hidden = true; sync(); whyFirst.focus(); } }) as HTMLButtonElement;
+  const hoActs = el('span', { class: 'pn-web-ho-acts' },
+    el('button', { class: 'pn-web-btn pri', type: 'button', text: '완료', title: '부탁한 일을 끝냈어요 — AI 가 이어서 합니다.', onclick: () => reply(true) }), noBtn);
+  const whyNote = el('input', { class: 'pn-web-why-in', type: 'text', maxlength: String(HANDOFF_NOTE_MAX), placeholder: '무엇이 막혔는지 적어 주세요', 'aria-label': '무엇이 막혔는지 적기' }) as HTMLInputElement;
+  const whySend = el('button', { class: 'pn-web-btn pri', type: 'button', text: '보내기',
+    onclick: () => { const n = whyNote.value.trim(); if (!n) { whyNote.focus(); return; } reply(false, { reason: 'other', note: n }); } }) as HTMLButtonElement;
+  const whyBack = (): void => { whyFor = null; sync(); noBtn.focus(); };
+  whyNote.onkeydown = (e: KeyboardEvent) => {
+    if (e.isComposing) return;
+    if (e.key === 'Enter') { e.preventDefault(); whySend.click(); } else if (e.key === 'Escape') { e.preventDefault(); whyBack(); }
+  };
+  const whyForm = el('span', { class: 'pn-web-why-form', hidden: true }, whyNote, whySend);
+  const whyChips = HANDOFF_REASONS.map((r) => el('button', { class: 'pn-web-btn', type: 'button', 'data-why': r.id, text: r.label, onclick: () => reply(false, { reason: r.id }) }) as HTMLButtonElement);
+  const whyFirst = whyChips[0]!;
+  const whyActs = el('span', { class: 'pn-web-ho-acts pn-web-why', role: 'group', 'aria-label': '무엇이 막혔나요?', hidden: true,
+    onkeydown: (e: KeyboardEvent) => { if (e.key === 'Escape' && !e.isComposing) { e.preventDefault(); whyBack(); } } },
+    ...whyChips,
+    el('button', { class: 'pn-web-btn', type: 'button', 'data-why': 'other', text: '직접 적기', onclick: () => { whyForm.hidden = false; whyNote.focus(); } }),
+    el('button', { class: 'pn-web-btn ghost', type: 'button', text: '돌아가기', title: '[완료] · [못 해요] 로 돌아갑니다.', onclick: () => whyBack() }));
   const handoffBar = el('div', { class: 'pn-web-handoff', role: 'status', hidden: true },
-    el('span', { class: 'pn-web-ho-h', text: '내 차례' }), hoText,
-    el('span', { class: 'pn-web-ho-acts' },
-      el('button', { class: 'pn-web-btn pri', type: 'button', text: '완료', title: '부탁한 일을 끝냈어요 — AI 가 이어서 합니다.', onclick: () => { const t = getTab(key); if (t) answerHandoff(t, true); sync(); } }),
-      el('button', { class: 'pn-web-btn', type: 'button', text: '못 해요', title: 'AI 에게 못 한다고 알립니다.', onclick: () => { const t = getTab(key); if (t) answerHandoff(t, false); sync(); } })));
+    el('span', { class: 'pn-web-ho-h', text: '내 차례' }), hoText, hoActs, whyActs, whyForm);
   // 페이지 대화상자(#5883) — 페이지가 띄운 alert·confirm·prompt 를 앱 창 전체를 막는 시스템 창 대신 **이 탭 위에만** 그린다(데스크톱이 넘겨준다).
   //  떠 있는 동안 페이지는 멈춰 있다 — 판이 탭 전체를 덮어 페이지를 누르지 못하게 한다(시스템 창과 같은 뜻). AI 도 browser_dialog 로 같은 창에 답한다.
   const dlgHead = el('p', { class: 'pn-web-dlg-h' });
@@ -1133,8 +1196,16 @@ export function liveWebPart(ctx: LiveWebCtx, options?: DockOptions): Part {
     aiChip.classList.toggle('paused', t.paused);
     aiChip.textContent = t.paused ? 'AI 멈춤' : (t.aiBusy > 0 ? 'AI 조작 중' : 'AI');
     aiChip.title = t.paused ? 'AI 조작을 멈춰 두었어요 — 누르면 다시 쓸 수 있게 합니다.' : 'AI 가 이 탭을 쓰고 있어요 — 누르면 AI 조작을 멈춥니다(사람은 계속 쓸 수 있어요).';
-    handoffBar.hidden = !t.handoff;
-    hoText.textContent = t.handoff ? t.handoff.message : '';
+    //  (#6529) 새 탭 칸은 부탁이 걸린 탭(handoffKey)의 부탁을 보인다 — 그 칸에서 누른 답이 그 부탁의 답이다.
+    const ho = (hoKey() === key ? t : getTab(hoKey()))?.handoff ?? null;
+    handoffBar.hidden = !ho;
+    //  (#6509) 까닭 고르기는 그 부탁에만 선다 — 부탁이 바뀌거나 걷히면 접는다(새 부탁에 옛 고르기가 남지 않게).
+    if (whyFor && whyFor !== ho) whyFor = null;
+    const askingWhy = !!ho && whyFor === ho;
+    hoActs.hidden = askingWhy;
+    whyActs.hidden = !askingWhy;
+    if (!askingWhy) whyForm.hidden = true;
+    hoText.textContent = !ho ? '' : askingWhy ? HANDOFF_WHY_ASK : ho.message;
     empty.hidden = !!t.url;
     const d = t.dialogs[0];
     dlg.hidden = !d;
@@ -1191,7 +1262,10 @@ export function liveWebPart(ctx: LiveWebCtx, options?: DockOptions): Part {
   }) ?? null;
   //  탭 목록이 바뀌면(만들기·없애기) 내 탭이 아직 그 탭인지 본다 — 없어졌거나 갈렸으면 다시 붙인다(빈 자리로 남지 않게).
   const offTabs = onTabEvent((ev) => {
-    if (ev.type === 'tabs') { if (!adopting && getTab(key) !== docked) adopt(); return; }
+    //  남의 탭 부탁을 보이는 칸(handoffKey)은 부탁이 뜨고 걷힐 때마다 · 탭이 생기고 없어질 때마다 다시 맞춘다 — 부탁이 그 세션의 다른 탭으로
+    //   옮겨 가거나(둘째 탭의 로그인) 탭째 없어지며 끝날 수 있다(destroyTab 은 'handoff' 없이 'tabs' 만 알린다).
+    if (ev.type === 'tabs') { if (!adopting && getTab(key) !== docked) adopt(); else if (ctx.handoffKey) sync(); return; }
+    if (ctx.handoffKey && ev.type === 'handoff') { sync(); return; }
     if ('key' in ev && ev.key === key && ev.type !== 'reveal') sync();
   });
   const aiTimer = window.setInterval(() => { const t = getTab(key); if (t && t.aiAt) sync(); }, 5_000);   // AI 표시가 1분 뒤 저절로 꺼지게
@@ -1263,6 +1337,7 @@ function viewerPart(ctx: PartCtx): Part {
   let shown: Shown | null = null;
   const zoom = makeZoom({
     stage,
+    fade: false,
     keyOf: () => ctx.slotKey(),
     baseW: () => (shown ? shown.baseW() : 0),
     minFit: 0.05,   // 아주 큰 그림도 일단 칸에 담기게 — 자세히 볼 사람은 [+] 로 키운다
@@ -1286,13 +1361,24 @@ function viewerPart(ctx: PartCtx): Part {
       s2.node.style.transform = z === 1 ? '' : 'scale(' + z + ')';
     },
   });
-  body.append(zoom.el);
+  //  #6629 같은 폴더의 앞·뒤 파일로 넘기기(아래 «파일 넘기기»). 배율 알약과 한 줄에 선다 — 좁으면 두 줄로 꺾인다.
+  const prevBtn = el('button', { class: 'pn-zoom-b', type: 'button', 'aria-label': '이전 파일', onclick: () => step(-1) }, pnIcon('chevL', 'pn-i sm')) as HTMLButtonElement;
+  const nextBtn = el('button', { class: 'pn-zoom-b', type: 'button', 'aria-label': '다음 파일', onclick: () => step(1) }, pnIcon('chevR', 'pn-i sm')) as HTMLButtonElement;
+  const flipLbl = el('span', { class: 'pn-flip-lbl' });
+  const flip = el('div', { class: 'pn-zoom pn-flip', role: 'group', 'aria-label': '같은 폴더의 파일 넘기기', hidden: true }, prevBtn, flipLbl, nextBtn);
+  const foot = el('div', { class: 'pn-ed-foot' }, flip, zoom.el);
+  body.append(foot);
+  const footIdle = fadeWhenIdle(foot);
+  //  다른 파일이 서면 맨 위부터 — 넘기는 동안 앞 그림을 잠깐 남겨 두므로(open) 굴린 자리도 따라 남는다.
+  let drawnAt = '';
+  const fromTop = (): void => { const at = srcKey() + '|' + path; if (at !== drawnAt) { drawnAt = at; stage.scrollTo(0, 0); } };
   /** 무대에 **배율이 걸리는 것**을 세운다 — 무엇을 세웠는지(제 크기·재는 법)를 배율이 알아야 한다. */
   const show = (node: HTMLElement, mode: 'px' | 'scale', baseW: () => number): void => {
     shown = { node, mode, baseW };
     stage.classList.toggle('frame', node instanceof HTMLIFrameElement);
     stage.classList.remove('list', 'edit');
     stage.replaceChildren(node);
+    fromTop();
     zoom.el.hidden = false;
     zoom.apply();
   };
@@ -1302,6 +1388,7 @@ function viewerPart(ctx: PartCtx): Part {
     stage.classList.toggle('list', isList);
     stage.classList.remove('frame', 'edit');
     stage.replaceChildren(node);
+    fromTop();
     zoom.el.hidden = true;
   };
   /** 글칸을 세운다 — 무대를 통째로 쓰고 제가 구른다(배율은 뜻이 없다: 글은 칸 폭에 맞춰 흐른다). */
@@ -1423,7 +1510,128 @@ function viewerPart(ctx: PartCtx): Part {
     paintBar();
   }
 
+  // ── 파일 넘기기 (#6629, 원준 2026-12-20: "한 폴더 안에 여러 파일이 있으면 … 다음 파일로 넘어가면서") ─────────
+  //  스크린샷 여덟 장을 보려면 하나 열고 닫기를 여덟 번 해야 했다. 이 탭 **안에서** 옆 파일로 갈아 편다(탭이 늘지 않는다).
+  //  «자료 칸에서 다른 파일을 누르면 새 탭»(#4135)은 그대로다 — 여기서 갈아입는 것은 사람이 넘기기를 눌렀을 때뿐이다.
+  //  순서: 프로젝트 자료 = 자료 칸의 정렬 그대로 · 세션 폴더와 프로젝트 밖의 파일 = 서버가 준 이름순(그 목록 화면들과 같다).
+  const dirOf = (p2: string): string => (p2.includes('/') ? p2.slice(0, p2.lastIndexOf('/')) : '');
+  const inDir = (dir: string, name: string): string => (dir ? dir + '/' + name : name);
+  let sibs: string[] = [];      // 지금 파일이 든 폴더의 파일들(보이는 순서)
+  let sibsAt = '';              // 그 목록이 어느 폴더 것인가
+  let sibSeq = 0;
+  //  ── 미리 받기 (#6629, 원준 2026-12-21 «넘겨보는데 로딩이 너무 미친듯이 길어») ───────────────────────
+  //   파일 하나는 서버에서 0.4~0.5초가 고정으로 들고(멤버 저장소 왕복 — 12바이트도 같다) 여럿이 겹치면 1초를 넘는다. 누른 뒤에 받으면
+  //   아무리 작은 그림도 그만큼 기다린다. 그래서 보고 있는 동안 옆 파일을 받아 두고, 넘기면 그것을 그 자리에서 편다.
+  //   · 열쇠 = 출처 · 경로 · 목록이 준 판(수정 시각 · 크기). 파일이 바뀌면 목록의 판이 바뀌어 열쇠가 달라지고, 그 틈의 옛 것은 HEAD 감시가 다시 편다.
+  //   · 지금 파일 둘레만 쥔다(AHEAD_KEEP) — 폴더가 커도 메모리가 쌓이지 않는다. 영상 · 너무 큰 파일은 미리 받지 않는다.
+  const AHEAD_MAX = 12_000_000, AHEAD_KEEP = 4;
+  let sibVer = new Map<string, { mtime: number; size: number }>();
+  const ahead = new Map<string, Promise<Response | null>>();
+  let aheadBusy = 0;
+  let flipDir: 1 | -1 = 1;
+  let landed = '';             // 다 편 파일 — 지금 파일을 받는 동안엔 옆 파일이 끼어들지 않는다
+  const aheadKey = (p2: string): string => { const v = sibVer.get(p2); return v && v.mtime > 0 ? srcKey() + '|' + p2 + '|' + v.mtime + '.' + v.size : ''; };
+  const canAhead = (p2: string): boolean => {
+    const k = kindOf(p2).kind;
+    return !!aheadKey(p2) && (sibVer.get(p2)?.size || 0) <= AHEAD_MAX && (k === 'img' || k === 'pdf' || k === 'text' || k === 'page');
+  };
+  /** 그 파일을 통째로 받아 둔다. 실패는 남기지 않는다 — 넘길 때 다시 받는다. */
+  const fetchAhead = (p2: string): Promise<Response | null> => {
+    const key = aheadKey(p2);
+    const had = ahead.get(key);
+    if (had) return had;
+    const p = (async () => {
+      //  프로젝트 자료는 판을 주소에 싣는다 — 판이 맞으면 브라우저가 보관한다(project-routes fileCacheHeaders). 다음에 이 폴더를 다시 볼 때도 바로 선다.
+      const v = src ? '' : '&v=' + encodeURIComponent(key.slice(key.lastIndexOf('|') + 1));
+      const r = await fetch(fileUrl(p2) + v, { headers: authHeaders() });
+      if (!r.ok) return null;
+      return new Response(await r.blob(), { status: r.status, headers: r.headers });
+    })().catch(() => null).then((r) => { if (!r) ahead.delete(key); return r; });
+    ahead.set(key, p);
+    return p;
+  };
+  /** 넘겨 온 파일 — 받아 둔(또는 받는 중인) 것이 있으면 그것을, 없으면 지금 받는다. */
+  const takeAhead = async (p2: string, opts: RequestInit): Promise<Response | null> => {
+    const r = canAhead(p2) ? await fetchAhead(p2) : null;
+    return r ? r.clone() : fetch(fileUrl(p2), opts).catch(() => null);
+  };
+  /** 지금 파일 둘레를 채운다 — 가던 쪽 셋, 되돌아갈 쪽 하나. 한 번에 둘까지(서버가 겹친 요청에 느려진다). 지금 파일을 다 편 뒤에 부른다. */
+  function fillAhead(): void {
+    const i = sibs.indexOf(path);
+    if (i < 0 || ed || landed !== path || !visible()) return;   // 안 보이는 탭은 받지 않는다
+    const keep = new Set(sibs.slice(Math.max(0, i - AHEAD_KEEP), i + AHEAD_KEEP + 1).map(aheadKey));
+    for (const k of [...ahead.keys()]) if (!keep.has(k)) ahead.delete(k);
+    for (const d of [1, -1, 2, 3]) {
+      if (aheadBusy >= 2) return;
+      const p2 = sibs[i + d * flipDir];
+      if (!p2 || !canAhead(p2) || ahead.has(aheadKey(p2))) continue;
+      aheadBusy++;
+      void fetchAhead(p2).then((r) => { aheadBusy--; if (r && !ctx.dead()) fillAhead(); });
+    }
+  }
+  function paintFlip(): void {
+    const i = sibs.indexOf(path);
+    flip.hidden = !!ed || i < 0 || sibs.length < 2;
+    if (flip.hidden) return;
+    flipLbl.textContent = `${i + 1} / ${sibs.length}`;
+    prevBtn.disabled = i === 0;
+    nextBtn.disabled = i === sibs.length - 1;
+    prevBtn.title = i > 0 ? `이전 파일로 넘깁니다 (←) — ${base(sibs[i - 1])}` : '이 폴더의 첫 파일이에요';
+    nextBtn.title = i < sibs.length - 1 ? `다음 파일로 넘깁니다 (→) — ${base(sibs[i + 1])}` : '이 폴더의 마지막 파일이에요';
+  }
+  async function loadSibs(): Promise<void> {
+    const dir = dirOf(path);
+    const at = srcKey() + '|' + dir;
+    const seq = ++sibSeq;
+    if (!path || at !== sibsAt) { sibs = []; sibVer = new Map(); sibsAt = path ? at : ''; }
+    paintFlip();
+    if (!path || (!src && !(ctx.id > 0))) return;
+    const q = 'path=' + encodeURIComponent(dir);
+    const d: any = await api(src && src.root ? '/api/ui/terminal/browse?root=' + encodeURIComponent(src.root) + '&' + q
+      : src ? '/api/ui/terminal/sessions/' + encodeURIComponent(src.sid) + '/ls?' + q + (src.node ? '&node=' + encodeURIComponent(src.node) : '')
+      : '/api/ui/v6/projects/' + ctx.id + '/files?' + q).catch(() => null);
+    if (ctx.dead() || seq !== sibSeq || !d || !Array.isArray(d.items)) return;   // 못 받았으면 앞의 목록을 둔다
+    const files: FileItem[] = (d.items as any[])
+      .filter((it) => it.type !== 'dir' && !it.repo && !MACHINE_FILES.has(String(it.name)))
+      .map((it) => ({ name: String(it.name), path: inDir(dir, String(it.name)), type: 'file', size: Number(it.size || 0), mtime: Number(it.mtime || 0) }));
+    const pref = fileSortPref();
+    sibs = (src ? files : sortFileItems(files, pref.key, pref.asc)).map((f) => f.path);
+    sibVer = new Map(files.map((f) => [f.path, { mtime: Math.floor(f.mtime || 0), size: f.size || 0 }]));
+    paintFlip();
+    fillAhead();
+  }
+  function step(d: 1 | -1): void {
+    const i = sibs.indexOf(path);
+    const to = i < 0 ? undefined : sibs[i + d];
+    if (!to || ed) return;
+    flipDir = d;
+    footIdle.wake();      // 키로 넘겨도 지금 몇 번째인지 잠깐 보인다
+    if (src) src = { ...src, alt: src.alt ? inDir(dirOf(src.alt), base(to)) : null };
+    void open(to, false, false, true);
+    ctx.paneRoot().dispatchEvent(new CustomEvent(VIEWER_MOVED_EVT, { detail: { id: ctx.id, slot: ctx.slot, path: to,
+      sid: src?.sid || null, node: src?.node || null, alt: src?.alt || null, root: src?.root || null } }));
+  }
+  //  ←·→ — 이 뷰어를 마지막으로 만졌을 때만(막 열었거나 · 안을 눌렀거나). 글칸·재생 막대·탭 줄의 화살표는 그쪽 몫이고,
+  //   그림을 키워 옆으로 구를 수 있으면 화살표는 굴리기다. 시안·PDF 안을 누른 뒤의 키는 그 액자가 가져가므로 그때는 단추로 넘긴다.
+  let touched = false;
+  const onTouch = (e: Event): void => { touched = e.target instanceof Node && root.contains(e.target); };
+  const onFlipKey = (e: KeyboardEvent): void => {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || e.isComposing || flip.hidden) return;
+    const t = e.target as HTMLElement | null;
+    const inside = !!t && root.contains(t);
+    if (!inside && !(touched && (t === document.body || t === document.documentElement))) return;
+    if (inside && t!.closest('input, textarea, select, video, audio, [contenteditable]')) return;
+    if (!root.getClientRects().length || stage.scrollWidth > stage.clientWidth + 1) return;
+    e.preventDefault();
+    step(e.key === 'ArrowRight' ? 1 : -1);
+  };
+  document.addEventListener('pointerdown', onTouch, true);
+  root.addEventListener('pointerenter', () => fillAhead());   // 숨어 있던 탭에 돌아왔다 — 8초 틱을 기다리지 않는다
+  document.addEventListener('keydown', onFlipKey);
+
   function paintBar(): void {
+    paintFlip();
     //  탭 이름은 **펴 둔 파일**이다(#762) — 뷰어가 둘 이상 뜨면 「뷰어」 「뷰어」 로는 어느 것이 무엇인지 모른다.
     //   펴 둔 것이 없으면 부품 기본 이름으로 돌아간다.
     ctx.setTabTitle?.(path ? base(path) : null);
@@ -1584,7 +1792,13 @@ function viewerPart(ctx: PartCtx): Part {
   }
   /** 파일을 편다. `fresh` 면 브라우저 캐시를 건너뛰고 **다시 받는다** — 안 그러면 방금 바뀐 파일도 옛 것이 뜬다.
    *  `quiet` 면 «여는 중…» 을 안 띄운다 — 살아 있는 미리보기가 다시 펼 때 화면이 깜빡이지 않게(옛 그림이 새 그림이 올 때까지 남는다). */
-  async function open(p2: string, fresh = false, quiet = false): Promise<void> {
+  //  `flipping` 이면 앞 파일을 잠깐 남겨 둔다(#6629) — 넘길 때마다 «여는 중…» 이 번쩍이지 않게. 늦으면 그때 띄운다.
+  async function open(p2: string, fresh = false, quiet = false, flipping = false): Promise<void> {
+    landed = '';
+    await openNow(p2, fresh, quiet, flipping);
+    if (p2 && path === p2 && !ctx.dead()) { landed = p2; fillAhead(); }
+  }
+  async function openNow(p2: string, fresh: boolean, quiet: boolean, flipping: boolean): Promise<void> {
     //  ⚠ **같은 파일을 다시 그리지 않는다** — 그리면 프레임이 새로 서서 PDF·시안이 맨 위로 튄다.
     //   이 길로 오는 부름이 여럿이다(세션 알림·탭 전환·기억·셸의 배달 신호). 진짜 다시 그릴 때(fresh)만 통과시킨다.
     //   «받는 중»(opening)도 같은 파일이다 — 다 받기 전에 온 두 번째 부름이 fetch 를 한 번 더 띄우지 않게.
@@ -1593,6 +1807,8 @@ function viewerPart(ctx: PartCtx): Part {
     shownSrc = srcKey();
     if (!src) remember(p2);
     paintBar();
+    //  넘기는 중이면 같은 폴더다 — 목록을 다시 묻지 않는다(그 요청이 파일 받기와 겹쳐 서로 늦췄다). 새로 생긴 파일은 8초 틱이 싣는다.
+    if (!flipping || !sibs.length) void loadSibs();
     if (!p2) { shownStamp = ''; paintEmpty(); return; }
     //  다시 펼 때 보던 자리를 지킨다 — 무대(그림·글)는 우리가 굴리므로 되돌릴 수 있다.
     //   프레임 안의 자리는 우리 것이 아니다 — 시안(HTML)은 문서가 제 자리를 다리로 알려 스스로 되돌린다(#4523, withScrollKeeper).
@@ -1618,9 +1834,15 @@ function viewerPart(ctx: PartCtx): Part {
       const f = list.find((x) => x.path === p2);
       return f ? f.mtime + ':' + f.size : '';
     };
-    if (!quiet) showPlain(el('p', { class: 'pn-fine', style: 'padding:14px', text: '여는 중…' }));
+    const get = (): Promise<Response | null> => (flipping ? takeAhead(p2, fetchOpts) : fetch(fileUrl(p2), fetchOpts).catch(() => null));
+    const waiting = (): void => showPlain(el('p', { class: 'pn-fine', style: 'padding:14px', text: '여는 중…' }));
+    if (flipping) {
+      shownStamp = '';   // 앞 파일의 도장으로 새 파일이 «바뀌었나» 를 재지 않게
+      const was = stage.firstElementChild;
+      window.setTimeout(() => { if (path === p2 && stage.firstElementChild === was && !ctx.dead()) waiting(); }, 200);
+    } else if (!quiet) waiting();
     if (k.kind === 'text' || k.kind === 'page') {
-      const r = await fetch(fileUrl(p2), fetchOpts).catch(() => null);
+      const r = await get();
       if (!r || !r.ok) { if (!viaAlt(r)) showFail(r, p2); return; }
       const txt = await r.text();
       if (path !== p2) return;                       // 그 사이 다른 걸 골랐다
@@ -1654,6 +1876,15 @@ function viewerPart(ctx: PartCtx): Part {
           //  #4582 — md 의 상대경로 그림(`![](img/a.png)`)은 이 파일 폴더 기준으로 같은 파일 API 로 받는다.
           imgFetch: mdImgFetch(p2, (p) => fetch(fileUrl(p), fetchOpts)),
         }, 'pn-md-body')), 'scale', () => 0);
+      } else if (/\.(csv|tsv)$/i.test(p2)) {
+        //  #6629 C2 — 표는 표로(원준 2026-12-20 «미리보기 이런 거 하나도 안 된다»). 종전엔 «월,매출,비용» 글자 그대로였다.
+        //   공용 렌더러(lib/file-preview tablePreview — 팀 공유 폴더 미리보기와 같은 것)가 머리줄 고정 · 긴 표는 «더 보기» 로 잇는다. 고치기는 원문 그대로(✎).
+        show(tablePreview(txt, /\.tsv$/i.test(p2) ? '\t' : ',', 'pn-ed-table'), 'scale', () => 0);
+      } else if (/\.json$/i.test(p2) && txt.length <= 2_000_000) {
+        //  #6629 C2 — 한 줄로 뭉친 JSON 은 들여 써서 보인다(보기만 — 고치기는 원문). 깨진 JSON 은 원문 그대로.
+        let pretty = txt;
+        try { pretty = JSON.stringify(JSON.parse(txt), null, 2); } catch (_) { pretty = txt; }
+        show(el('pre', { class: 'pn-ed-pre', text: pretty }), 'scale', () => 0);
       } else {
         //  #5480 — 40만 자에서 말없이 자르던 것을 걷었다. 100만 자까지는 종전 모양 그대로 통째로, 그보다 길면(수백 MB 로그)
         //   공용 글 상자가 100만 자씩 그리고 나머지를 «더 보기» 로 잇는다.
@@ -1677,12 +1908,13 @@ function viewerPart(ctx: PartCtx): Part {
       return;
     }
     if (k.kind === 'img' || k.kind === 'pdf' || k.kind === 'video') {
-      const r = await fetch(fileUrl(p2), fetchOpts).catch(() => null);
+      const r = await get();
       if (!r || !r.ok) { if (!viaAlt(r)) showFail(r, p2); return; }
       const bl = await r.blob();
       if (path !== p2) return;
       shownStamp = stampFrom(r);
       const u = URL.createObjectURL(k.kind === 'pdf' ? new Blob([bl], { type: 'application/pdf' }) : bl);
+      for (const old of urls.splice(0)) URL.revokeObjectURL(old);   // 앞 파일의 것 — 곧바로 갈아 세운다(넘길수록 그림이 메모리에 쌓이지 않게)
       urls.push(u);
       if (k.kind === 'img') {
         const im = el('img', { class: 'pn-ed-img', src: u, alt: base(p2) }) as HTMLImageElement;
@@ -1694,7 +1926,7 @@ function viewerPart(ctx: PartCtx): Part {
         show(vd, 'px', () => vd.videoWidth || 0);
         vd.addEventListener('loadedmetadata', () => { if (shown && shown.node === vd) zoom.apply(); });
       } else {
-        show(el('iframe', { class: 'pn-ed-pv full', src: u + '#toolbar=1&view=FitH' }), 'scale', () => PDF_BASE);
+        show(el('iframe', { class: 'pn-ed-pv full', src: u + '#toolbar=0&view=FitH' }), 'scale', () => PDF_BASE);
       }
       return;
     }
@@ -1739,6 +1971,7 @@ function viewerPart(ctx: PartCtx): Part {
     //  ⚠ 뷰어가 여럿 뜰 수 있다(#762) — **내 앞으로 온 것만** 받는다. 셸이 어느 탭에 펼지 정해 slot 을 적어 보낸다.
     //   slot 이 없는 옛 신호는 첫 뷰어가 받는다(그 판엔 뷰어가 하나뿐이었다).
     if (d.slot ? d.slot !== ctx.slot : ctx.slot !== 'editor') return;
+    touched = true;   // 막 연 파일 — 누르지 않아도 ←·→ 로 넘긴다
     if (d.root) { void go(d.path, { sid: '', node: null, root: String(d.root) }); return; }   // 이 곁칸 프로젝트 밖의 파일 — 그 자리에서 직접
     if (d.sid) { void go(d.path, { sid: String(d.sid), node: d.node ? String(d.node) : null, alt: d.alt ? String(d.alt) : null }); return; }   // 세션 폴더의 파일
     void go(d.path);
@@ -1806,10 +2039,11 @@ function viewerPart(ctx: PartCtx): Part {
 
   return {
     root,
-    //  8초 틱에 할 일이 없다(#4135) — 목록을 안 그리고, 살아 있는 미리보기는 위 HEAD 감시(1.5초)가 맡는다. 종전엔 여기서
+    //  8초 틱엔 **옆 파일 목록**(그 폴더 하나)만 다시 묻는다(#6629) — 보는 동안 AI 가 더 만든 파일도 넘겨 볼 수 있게. 안 보이면 안 묻는다.
+    //  파일 자체는 여기서 안 본다(#4135) — 전체 목록을 안 그리고, 살아 있는 미리보기는 위 HEAD 감시(1.5초)가 맡는다. 종전엔 여기서
     //  매니페스트를 받아 목록을 통째로 다시 그렸고(미리보기 전부 다시 받음), 그 요청이 서버의 AGENTS.md 재작성을 또 불렀다.
-    tick: () => { /* noop */ },
-    destroy: () => { offSess(); offContent?.(); zoom.destroy(); window.clearInterval(watch); ctx.paneRoot().removeEventListener(VIEWER_TO_EVT, onSend); urls.forEach((u) => URL.revokeObjectURL(u)); },
+    tick: () => { if (path && !ed && visible()) void loadSibs(); },
+    destroy: () => { offSess(); offContent?.(); document.removeEventListener('pointerdown', onTouch, true); document.removeEventListener('keydown', onFlipKey); zoom.destroy(); footIdle.destroy(); window.clearInterval(watch); ctx.paneRoot().removeEventListener(VIEWER_TO_EVT, onSend); urls.forEach((u) => URL.revokeObjectURL(u)); },
   };
 }
 

@@ -418,14 +418,13 @@ async function startedJob(w: World, who = "alice", app = "memo"): Promise<{ id: 
   return { id, boot: l.boot, sid: w.rows.get(id)!.session_id! };
 }
 
-await t("X0 배차 — 워크스페이스 상한만큼 띄우고(세션 id job-…) 나머지는 기다린다", async () => {
-  const w = world();
-  w.usable.add("alice:memo"); w.usable.add("bob:memo"); w.usable.add("carol:memo");
-  for (const who of ["alice", "bob", "carol"]) await submitAgentJob({ prompt: "일" }, appUser(who, "memo"), w.deps, UI);
+await t("X0 배차 — 기본 상한(동시 5 · 한 사람당 2)만큼 띄우고(세션 id job-…) 나머지는 기다린다", async () => {
+  const w = world(), order = ["alice", "alice", "alice", "bob", "carol", "dave", "erin"];
+  for (const who of order) { w.usable.add(`${who}:memo`); await submitAgentJob({ prompt: "일" }, appUser(who, "memo"), w.deps, UI); }
   await w.drain(0);
-  assert.deepEqual(w.launched.map((x) => x.id), [1, 2]);
+  assert.deepEqual(w.launched.map((x) => x.id), [1, 2, 4, 5, 6], "alice 의 셋째는 한 사람당 2 에, erin 은 동시 5 에 걸린다");
   assert.match(w.rows.get(1)!.session_id!, /^job-1-[0-9a-f]{8}$/);
-  assert.equal(w.rows.get(3)!.status, "queued");
+  assert.deepEqual([w.rows.get(3)!.status, w.rows.get(7)!.status], ["queued", "queued"]);
 });
 
 await t("B1 부트 — 비밀 틀림 401 · 두 번째 부트 401(부트 비밀은 쓰면 지운다) · 끝난 작업의 부트 401 · 없는 작업 401", async () => {
@@ -674,6 +673,28 @@ await t("X2 결과 — 판이 끊은 보고는 그 사유로(timeout · canceled
     assert.equal(out.status, want);
     assert.match(w.rows.get(id)!.error ?? "", re);
   }
+});
+
+await t("X2b(#6667) 자격 실패의 말은 그 작업의 실행 계정을 따른다 — API 키 작업이면 키, 구독 작업이면 로그인", async () => {
+  for (const [account, re] of [["api_key", /워크스페이스 API 키가 맞지 않/], ["subscription", /Claude 로그인/]] as const) {
+    const w = world(), { id, boot } = await keyJob(w, { account }), job = await onBoot(id, boot, w.deps);
+    await onResult(id, job.secret, { exit_code: 1, stderr_tail: "Invalid API key · Please run /login" }, w.deps);
+    assert.match(w.rows.get(id)!.error ?? "", re, account);
+  }
+});
+
+await t("B0(#6667) 띄우는 중인 작업의 첫 말을 거절하면 까닭을 남긴다 — 없는 작업 · 도는 작업의 틀린 비밀은 남기지 않는다", async () => {
+  const w = world(), { id, boot } = await startedJob(w), warned: unknown[][] = [], orig = logger.warn;
+  const heard = async (fn: () => Promise<unknown>): Promise<unknown[]> => { warned.length = 0; await assert.rejects(fn(), httpErr(401)); return warned.filter((a) => /첫 말을 거절/.test(String(a[1]))).map((a) => a[0]); };
+  (logger as unknown as { warn: (...a: unknown[]) => void }).warn = (...a: unknown[]) => { warned.push(a); };
+  try {
+    assert.deepEqual(await heard(() => onBoot(id, "wrong", w.deps)), [{ job: id, said: "boot", secret: "mismatch" }]);
+    assert.deepEqual(await heard(() => onBootFailed(id, "wrong", {}, w.deps)), [{ job: id, said: "fail", secret: "mismatch" }]);
+    assert.deepEqual(await heard(() => onBoot(999, boot, w.deps)), [], "없는 작업");
+    await onBoot(id, boot, w.deps);
+    assert.deepEqual(await heard(() => onBoot(id, boot, w.deps)), [], "이미 도는 작업");
+    assert.deepEqual(await heard(() => onTick(id, "wrong", {}, w.deps)), [], "박동의 틀린 비밀");
+  } finally { (logger as unknown as { warn: typeof orig }).warn = orig; }
 });
 
 await t("X1 띄우기 실패(그 작업 탓) — 그 작업은 failed, 걷기(kill), 다음 작업을 띄운다", async () => {

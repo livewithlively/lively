@@ -8,6 +8,7 @@ import { field } from './ui-primitives.js';
 import { loadAdmin, rerenderPanel } from './admin-rerender.js';
 import { allowlistCard } from './admin-widgets.js';
 import { CRED_KINDS } from './admin-credentials.js';
+import { harnessRulesField } from './admin-harness-rules.js';
 
 // ── AI 도구(MCP 툴) — runtime 권한 ──
 function toolsEditor(detail, data) {
@@ -134,6 +135,7 @@ function toolForm(root, t, data, detail, isNew) {
     field('입력 스키마 (JSON Schema, 선택)', schemaTa),
     el('label', { class: 'admin-check' }, enChk, ' 활성'),
     el('label', { class: 'admin-check' }, aaChk, ' 자동 승인 (구성원 확인 없이 실행 — 주의)'),
+    field('팀 · 에이전트별 배정', harnessRulesField('tool', t.name, isNew)),
     actions);
 }
 

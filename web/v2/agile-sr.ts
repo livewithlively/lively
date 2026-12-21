@@ -5,13 +5,14 @@
 //  스크럼은 사람 × 날, 회고는 사람 × 주기(plan_cycle). 줄은 기록의 줄(번호 · 끝냄 · 처음 계획한 날 · 계획 항목)이다.
 //
 //  화면(주소가 정본 — 들머리는 agile.ts)
-//   · 페이지 셋: 계획 · 스크럼 · 회고(크게, 맨 위). 계획은 agile.ts 가 이 틀 안의 #aj-planView 에 그린다.
+//   · 페이지 넷: 계획 · 스크럼 · 회고 · 백로그(크게, 맨 위). 계획 · 백로그는 agile.ts 가 이 틀 안의 #aj-planView · #aj-backlogView 에 그린다.
 //   · 스크럼: 팀 보기(요일별 · 일 이어 보기) / 내 스크럼 쓰기(직전 영업일 → 오늘 두 칸, 슬랙 형식 복사, 내 한 주, 지난주와 견주기).
 //   · 회고: 팀 회고(Keep · Problem · Try 세 칸) / 내 회고 쓰기(지난 회고의 Try · 이 주기에 끝낸 일). 주기를 옮겨 본다.
 //  같은 일 알아보기 · 붙여 넣은 글 읽기 · 슬랙 글 만들기는 lib/agile-model.ts(규칙 — AI 를 쓰지 않는다).
 //  CSS 는 41-agile.css — 모든 이름에 aj- 가 붙는다(h() 가 붙인다). 색은 3판 토큰만.
 /* eslint-disable @typescript-eslint/no-explicit-any, no-var */
-import { api, loadPeopleAvatars, personDisplayName, personFace, state, toast as shellToast } from '../core.js';
+import { api as netApi, loadPeopleAvatars, personDisplayName, personFace, state, toast as shellToast } from '../core.js';
+import { deviceStore } from './shell-prefs.js';
 import { scrumSlackControls } from './agile-slack-publish.js';
 import { onPeopleChanged } from '../lib/avatar.js';
 import {
@@ -137,8 +138,36 @@ function copyText(text?: any, html?: any) {
 var KPT = KPT_SECS;
 // 회고는 팀 템플릿 꼴 그대로 — «• Keep — 계속 유지할 것» 아래에 한 단 들여서 적은 것
 
+// ───────── 요청 시간 제한(#6578) — 답이 오지 않는 요청 하나가 화면을 멈추지 않게, 이 화면의 읽기와 스크럼 · 회고 저장에만 건다.
+//  잠자기 · 네트워크 전환 뒤 fetch 가 끝나지 않으면 저장 줄(chains)이 영원히 기다리고 refresh() 는 «쓰는 중» 이라 받은 값을 계속 버렸다.
+//  정해진 시간이 지나면 요청을 끊고(abort) 실패로 처리한다. 끊는 것을 fetch 가 듣지 않아도 시간이 되면 실패가 된다(race).
+//  ⚠ 이 화면의 다른 쓰기(주기 만들기 등)에는 걸지 않는다 — 다시 보내면 두 번 쓰일 수 있다. 저장은 op_key 로 다시 보내므로 안전하다(아래).
+var READ_MS = 15000, WRITE_MS = 20000;
+function timed(path: string, opts: any, ms: number): Promise<any> {
+  var ctl = typeof AbortController === 'function' ? new AbortController() : null, t: any = 0;
+  var call = netApi(path, Object.assign({}, opts, ctl && !opts.signal ? { signal: ctl.signal } : {}));
+  call.catch(function () { /* 시간이 지난 뒤의 실패는 아래 race 가 이미 냈다 */ });
+  var limit = new Promise(function (_, reject) {
+    t = setTimeout(function () { if (ctl) ctl.abort(); var e: any = new Error('응답이 오지 않습니다.'); e.timeout = true; reject(e); }, ms);
+  });
+  return Promise.race([call, limit]).finally(function () { clearTimeout(t); });
+}
+/** 이 화면의 읽기 — 시간 제한이 붙는다. 쓰기(POST 등)는 그대로 보낸다(위 ⚠). */
+function api(path: string, opts?: any): Promise<any> {
+  var o = opts || {};
+  return String(o.method || 'GET').toUpperCase() === 'GET' ? timed(path, o, READ_MS) : netApi(path, o);
+}
+function newOpKey(): string { return 'agile-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10); }
+/** 서버에 닿았는지 모르는 실패 — 시간 초과 · 네트워크 · 5xx · 같은 열쇠가 처리 중(409 retry). 이때는 같은 몸통을 같은 열쇠로 다시 보낸다. */
+function unsure(err: any): boolean {
+  return !!(err && (err.timeout || !err.status || err.status >= 500 || (err.status === 409 && err.body && err.body.retry)));
+}
+
 // ───────── 저장(묶어서 · 줄 세워서 · 실패하면 다시)
-var pend: any = {}, flying: any = {}, chains: any = {}, flushT: any = {}, writeEpoch: any = 0, flyingN: any = 0, failN: any = 0;
+//  #6578 — 보낸 저장이 서버에 닿았는지 모르게 끝나면(unsure) 그 저장을 **몸통 · 열쇠(op_key) 그대로** 먼저 다시 보낸다(pend[key].exact).
+//   서버는 같은 열쇠의 두 번째 호출에 처음의 응답(줄 번호)을 돌려주고 다시 쓰지 않으므로 줄이 두 번 들어가지 않고,
+//   늦게 도착한 처음 요청도 열쇠가 이미 쓰였으니 새 저장을 덮지 못한다. 그 사이 고친 것은 later[key] 에 모았다가 그 뒤에 새 열쇠로 보낸다.
+var pend: any = {}, later: any = {}, flying: any = {}, chains: any = {}, flushT: any = {}, writeEpoch: any = 0, flyingN: any = 0, failN: any = 0;
 function keyFor(table?: any, match?: any) { return table + '|' + JSON.stringify(match); }
 function findRow(table?: any, match?: any) {
   var rows = localRows(table);
@@ -154,36 +183,228 @@ function applyLocal(table?: any, match?: any, fields?: any) {
 function queueSave(table?: any, match?: any, fields?: any, delay?: any) {
   var key = keyFor(table, match);
   var cur = pend[key];
-  pend[key] = { table: table, match: match, fields: Object.assign({}, cur && cur.fields, fields) };
+  noteBase(key, table, match, fields);
+  if (cur && cur.exact) later[key] = { table: table, match: match, fields: Object.assign({}, later[key] && later[key].fields, fields) };
+  else pend[key] = { table: table, match: match, fields: Object.assign({}, cur && cur.fields, fields) };
   applyLocal(table, match, fields);
+  keepDrafts();
   clearTimeout(flushT[key]);
   flushT[key] = setTimeout(function () { flush(key); }, delay == null ? 550 : delay);
   setSaveState();
 }
-function hasPending(table?: any, match?: any) { var k = keyFor(table, match); return !!(pend[k] || flying[k]); }
-function flush(key?: any) {
+function hasPending(table?: any, match?: any) { var k = keyFor(table, match); return !!(pend[k] || later[k] || flying[k]); }
+function flush(key?: any, keepalive?: boolean) {
   clearTimeout(flushT[key]); delete flushT[key];
   var prev = chains[key] || Promise.resolve();
-  var next = prev.then(function () { return doFlush(key); });
+  var next = prev.then(function () { return doFlush(key, keepalive); });
   chains[key] = next.catch(function () {});
   return next;
 }
-function flushAll() { Object.keys(pend).forEach(flush); }
-function doFlush(key?: any) {
+function flushAll(keepalive?: boolean) { Object.keys(pend).forEach(function (k) { flush(k, keepalive === true); }); }
+function doFlush(key?: any, keepalive?: boolean) {
   var p = pend[key]; if (!p) return Promise.resolve();
+  if (!p.op) p.op = newOpKey();
+  if (p.ver === undefined) p.ver = verFor(key, p);
   delete pend[key]; flying[key] = p; flyingN++;
   setSaveState();
-  return upsert(p.table, p.match, p.fields).then(function () {
+  return upsert(p.table, p.match, p.fields, p.op, keepalive, p.ver).then(function (res: any) {
     delete flying[key]; flyingN--; writeEpoch++; failN = 0;
+    //  보던 판을 옮긴다 — 보낸 글은 칸에서 온 것이라 칸은 이제 이 판 위에 있다. 합쳐 보낸 것(merged)은 칸이 그 글을 아직 모르므로 판은 옮기지 않는다(다음 저장도 다시 합친다).
+    //  다만 보던 글은 합칠 때의 내 글(mine)로 옮긴다 — 그 글은 이미 서버에 있으니, 같은 칸에서 계속 쓰면 그것을 고친 것이지 남이 더한 줄이 아니다.
+    //  보던 글을 그대로 두면 쓰다 만 글이 «보던 글에 없던 줄» 로 남아 고칠 때마다 한 줄씩 쌓였다.
+    if (!p.merged && res && res.updated_at) { syncPt[key] = { ver: String(res.updated_at), fields: Object.assign({}, syncPt[key] && syncPt[key].fields, p.fields) }; delete mergeSaid[key]; }
+    //  합쳐 보낸 것 — 칸은 여전히 옛 판 위에 있지만 칸의 글은 보낸 그대로(mine)다. 다음 저장의 보던 글을 그것으로 옮겨야 칸에서 고친 줄이 옛 줄과 둘로 남지 않는다.
+    if (p.merged) syncPt[key] = { ver: p.syncVer, fields: Object.assign({}, syncPt[key] && syncPt[key].fields, p.mine) };
+    if (!pend[key] && !later[key]) { restoredDrafts[key] = 1; delete staleN[key]; }   // 확인된 글 — 기기에 남은 옛 것을 되살리지 않는다
+    var nx = later[key]; delete later[key];
+    if (nx) { pend[key] = { table: nx.table, match: nx.match, fields: Object.assign({}, nx.fields, pend[key] && pend[key].fields) }; flush(key); }   // pend 가 later 보다 새것이다
+    savedBase(key, p.fields);
+    keepDrafts();
     setSaveState();
   }, function (err) {
+    if (err && err.status === 409 && err.body && err.body.code === 'stale') return mergeStale(key, p);   // 다시 읽어 합칠 때까지 flying 에 둔다(그 사이 refresh 가 칸 · 보던 판을 옮기지 않게)
     delete flying[key]; flyingN--; failN++;
     var now = pend[key];
-    pend[key] = { table: p.table, match: p.match, fields: Object.assign({}, p.fields, now && now.fields) };
+    if (err && err.status === 400 && err.body && err.body.code === 'unknown_input' && p.ver !== undefined) {
+      //  보던 판을 모르는 옛 서버 — 확인 없이(종전처럼) 곧바로 다시 보낸다. 입력 검사에서 막혀 아무것도 쓰이지 않았다.
+      noBaseCheck = true; failN = Math.max(0, failN - 1);
+      var held = later[key]; delete later[key];   // 같은 열쇠 다시 보내기 동안 뒤로 미룬 글도 함께 — 남기면 다음 성공 뒤에 새 글을 덮는다
+      pend[key] = { table: p.table, match: p.match, fields: Object.assign({}, p.fields, held && held.fields, now && now.fields) };
+      flush(key);
+      return;
+    }
+    if (unsure(err)) {
+      //  닿았는지 모른다 — 같은 몸통 · 같은 열쇠로 먼저 다시. 그 사이 고친 것은 뒤로(later).
+      if (now) later[key] = { table: now.table, match: now.match, fields: Object.assign({}, later[key] && later[key].fields, now.fields) };
+      pend[key] = { table: p.table, match: p.match, fields: p.fields, op: p.op, ver: p.ver, merged: p.merged, mine: p.mine, syncVer: p.syncVer, exact: true };
+    } else {
+      //  서버가 거절했다(쓰지 않았다) — 그 사이 고친 것과 합쳐 새 열쇠로 다시. 합쳐 보낸 것이면 합치기 전의 내 글로(다음 저장이 다시 합친다 — 합친 글에 든 남의 줄을 내 줄로 여기지 않게).
+      //  뒤로 미룬 글(later)도 여기서 합친다 — 남겨 두면 그 뒤 새 글의 저장이 성공할 때 더 옛 글로 다시 보내져 새 글을 덮는다.
+      var held2 = later[key]; delete later[key];
+      pend[key] = { table: p.table, match: p.match, fields: Object.assign({}, p.mine || p.fields, held2 && held2.fields, now && now.fields) };
+    }
+    keepDrafts();
     setSaveState(err);
     clearTimeout(flushT[key]);
     flushT[key] = setTimeout(function () { flush(key); }, Math.min(30000, 2000 * Math.pow(2, Math.min(failN, 4))));
   });
+}
+
+// ───────── 저장하지 못한 글을 기기에 둔다(#6578) — 서버가 저장을 확인할 때까지. 앱을 껐다 켜면 되살려 저장한다.
+//  열쇠는 워크스페이스별(deviceStore), 안은 사람별({ [member]: { [저장 열쇠]: {table, match, fields, base} } }).
+//  base = 고치기 시작할 때 서버에 있던 그 칸의 글. 되살릴 때 서버 글이 base 그대로면 내 글을 보내고, 이미 내 글이면 지우고,
+//  둘 다 아니면(그 사이 다른 곳에서 고쳤다) 줄을 합쳐(서버 줄 + 서버에 없는 내 줄) 보낸다 — 어느 쪽도 조용히 잃지 않는다.
+var DRAFT_STORE = deviceStore('lively_agile_drafts');
+var bases: any = {}, restoredDrafts: any = {};
+function draftTable(table: string): boolean { return table === 'scrums' || table === 'retros'; }
+function noteBase(key: string, table: string, match: any, fields: any): void {
+  if (!draftTable(table)) return;
+  var b = bases[key] || (bases[key] = {}), r = findRow(table, match) || {};
+  Object.keys(fields || {}).forEach(function (f) { if (!(f in b)) b[f] = r[f] == null ? '' : r[f]; });
+}
+function savedBase(key: string, fields: any): void {
+  if (!pend[key] && !later[key] && !flying[key]) { delete bases[key]; return; }
+  var b = bases[key] || (bases[key] = {});
+  Object.keys(fields || {}).forEach(function (f) { b[f] = fields[f]; });
+}
+function readDrafts(): any { try { var v = JSON.parse(localStorage.getItem(DRAFT_STORE) || '{}'); return v && typeof v === 'object' && !Array.isArray(v) ? v : {}; } catch (e) { return {}; } }
+function keepDrafts(): void {
+  if (!S.me || !S.me.id) return;
+  var all = readDrafts(), mine: any = {};
+  [flying, pend, later].forEach(function (src) {
+    Object.keys(src).forEach(function (k) {
+      var p = src[k]; if (!draftTable(p.table)) return;
+      var d = mine[k] || (mine[k] = { table: p.table, match: p.match, fields: {}, base: bases[k] || {} });
+      Object.assign(d.fields, p.fields);
+    });
+  });
+  // 아직 되살리지 않은 글(읽은 범위 밖의 날 등)은 그대로 둔다
+  var old = all[S.me.id] || {};
+  Object.keys(old).forEach(function (k) { if (!restoredDrafts[k] && !mine[k]) mine[k] = old[k]; });
+  if (Object.keys(mine).length) all[S.me.id] = mine; else delete all[S.me.id];
+  try { if (Object.keys(all).length) localStorage.setItem(DRAFT_STORE, JSON.stringify(all)); else localStorage.removeItem(DRAFT_STORE); } catch (e) { /* 저장 칸이 없으면 이번 화면에서만 다시 시도한다 */ }
+}
+function sameText(f: string, a: any, b: any): boolean {
+  if (f === 'note') return String(a || '').trim() === String(b || '').trim();
+  return cdump(parseItems(a)) === cdump(parseItems(b));
+}
+/** 서버 글과 내 글을 합친다 — 서버 줄을 그대로 두고, 서버에 없는 내 줄을 뒤에 붙인다(그 줄의 옛 번호는 뗀다). */
+function mergeText(f: string, server: any, mine: any): any {
+  if (f === 'note') { var a = String(server || '').trim(), b = String(mine || '').trim(); return !a ? b : !b || a.indexOf(b) >= 0 ? a : a + '\n' + b; }
+  var srv = parseItems(server), have: any = {};
+  srv.forEach(function (x) { have[x.t.trim()] = 1; });
+  parseItems(mine).forEach(function (x) { if (!have[x.t.trim()]) { have[x.t.trim()] = 1; srv.push({ t: x.t, l: x.l, d: x.d, c: x.c, pi: x.pi, cf: null, id: null, k: uid() }); } });
+  return dumpItems(srv);
+}
+// ───────── 보던 판(#6578 F) — 스크럼 저장에 «이 칸이 보고 있던 그날의 판(updated_at)» 을 싣는다(base_updated_at).
+//  plan · extra 는 통째로 맞추기라, 옛 화면에서 한 글자만 고쳐도 그 사이 다른 곳(세션 · 다른 창)에서 더한 줄이 지워졌다.
+//  판이 다르면 서버는 쓰지 않고 stale 로 답하고, 화면은 그날을 다시 읽어 세 갈래로 합친 뒤(보던 글 · 내 글 · 서버 글) 다시 보낸다.
+//  syncPt[key] = 칸의 글이 서 있는 판과 그때의 글. 다시 읽기는 그 칸을 쓰고 있지 않고 보낼 것도 없을 때만 옮긴다(쓰는 칸은 다시 읽은 글로 바뀌지 않는다).
+var syncPt: any = {}, lastWs: Array<[string, string]> = [], noBaseCheck = false, mergeSaid: any = {}, staleN: any = {};
+function editingDay(day: string): boolean {
+  var a = doc.activeElement;
+  return !!(compose && compose.el && a && compose.el.contains(a) && (compose.day === day || compose.pd === day));
+}
+function verFor(key: string, p: any): string | undefined {
+  if (p.table !== 'scrums' || noBaseCheck) return undefined;
+  if (syncPt[key]) return syncPt[key].ver;
+  var d = p.match.day;   // 읽은 범위 안인데 줄이 없던 날 = 아직 없던 날('')
+  return lastWs.some(function (w) { return d >= w[0] && d <= w[1]; }) ? 'none' : undefined;   // 'none' = 아직 없던 날(REST 는 빈 글자를 버린다)
+}
+function noteSyncPts(): void {
+  if (!S.me) return;
+  S.scrums.forEach(function (r: any) {
+    if (String(r.member) !== String(S.me.id)) return;
+    var key = keyFor('scrums', { member: r.member, day: r.day });
+    if (pend[key] || later[key] || flying[key] || editingDay(r.day)) return;
+    syncPt[key] = { ver: r.ver || 'none', fields: { plan: r.plan, extra: r.extra, note: r.note } };
+    delete mergeSaid[key];
+  });
+}
+/** 세 갈래 합치기 — 서버 글을 바탕으로, 보던 글에 있었는데 내가 지운 줄은 빼고, 내가 더한 줄은 붙인다(base 가 없으면 서버 줄 + 서버에 없는 내 줄). */
+function merge3(f: string, base: any, mine: any, server: any): any {
+  if (f === 'note') { var b0 = String(base || '').trim(), m0 = String(mine || '').trim(), s0 = String(server || '').trim(); return m0 === b0 ? s0 : s0 === b0 ? m0 : mergeText(f, s0, m0); }
+  var inBase: any = {}, inMine: any = {}, inSrv: any = {};
+  var attrs = function (x: any) { return JSON.stringify([x.l ? 1 : 0, !!x.d, x.c || null, x.pi || null]); };
+  parseItems(base).forEach(function (x) { inBase[x.t.trim()] = x; });
+  var my = parseItems(mine); my.forEach(function (x) { inMine[x.t.trim()] = x; });
+  var gone: any = {};   // 내가 지우거나 고친 서버 줄의 번호 — 고친 줄은 그 번호를 이어받아 제자리에서 고친다
+  var out = parseItems(server).filter(function (x) {
+    var t = x.t.trim(), b = inBase[t], m = inMine[t];
+    inSrv[t] = 1;
+    if (b && !m) { if (x.id) gone[x.id] = 1; return false; }
+    //  같은 줄의 끝냄 · 들여쓰기 · 이어진 항목 — 서버가 보던 그대로면 내가 바꾼 것을 따른다
+    if (b && m && attrs(x) === attrs(b)) { x.l = m.l; x.d = m.d; x.c = m.c; x.pi = m.pi; }
+    return true;
+  });
+  my.forEach(function (x, i) {
+    var t = x.t.trim(); if (inSrv[t] || inBase[t]) return;
+    inSrv[t] = 1;
+    var at = 0;   // 내 글에서 바로 앞에 있던 줄 뒤에 둔다(고친 줄이 맨 끝으로 가지 않게)
+    for (var j = i - 1; j >= 0; j--) { var pt = my[j].t.trim(), ix = out.findIndex(function (o) { return o.t.trim() === pt; }); if (ix >= 0) { at = ix + 1; break; } }
+    var reuse = x.id && gone[x.id] ? x.id : null; if (reuse) delete gone[reuse];
+    out.splice(at, 0, { t: x.t, l: x.l, d: x.d, c: x.c, pi: x.pi, cf: x.cf, id: reuse, k: reuse ? x.k : uid() });
+  });
+  return dumpItems(out);
+}
+/** stale — 그날을 다시 읽어 합치고 곧바로 다시 보낸다. 칸이 아직 그 글을 모르므로 보던 판은 그대로 둔다(다음 저장도 다시 합친다). */
+function mergeStale(key: string, p: any): Promise<void> {
+  var d = p.match.day;
+  var base = (syncPt[key] && syncPt[key].fields) || {}, syncVer = p.merged ? p.syncVer : p.ver;   // 보낼 때의 보던 판 — 읽는 사이 refresh 가 옮겨도 이것으로 합친다
+  return api(`/api/ui/record/scrum?from=${d}&to=${d}&owner=me`).then(function (res: any) {
+    delete flying[key]; flyingN--;
+    var e = ((res && res.entries) || []).filter(function (x: any) { return x && x.day === d; })[0] || null;
+    var srv: any = { plan: e ? itemsJson(e.plan) : '[]', extra: e ? itemsJson(e.extra) : '[]', note: (e && e.note_md) || '' };
+    var nx = later[key]; delete later[key];
+    //  내 글 = 칸의 글(합쳐 보낸 것이 다시 stale 이면 합치기 전의 내 글 — 합친 글에 든 남의 줄을 내 줄로 여기지 않게)
+    var mine = Object.assign({}, p.merged ? p.mine : p.fields, nx && nx.fields, pend[key] && pend[key].fields), out: any = {};
+    Object.keys(mine).forEach(function (f) { out[f] = merge3(f, base[f], mine[f], srv[f]); });
+    pend[key] = { table: p.table, match: p.match, fields: out, ver: (e && e.updated_at) ? String(e.updated_at) : 'none', merged: true, mine: mine, syncVer: syncVer };
+    applyLocal(p.table, p.match, out);
+    keepDrafts();
+    if (!mergeSaid[key]) { mergeSaid[key] = 1; toast('다른 곳에서 바뀐 글과 합쳐 저장합니다.'); }
+    //  거듭 stale 이면(서로 어긋난 채 도는 것) 늦춰 가며 다시 — 요청이 쏟아지지 않게
+    staleN[key] = (staleN[key] || 0) + 1;
+    if (staleN[key] <= 3) flush(key);
+    else { clearTimeout(flushT[key]); flushT[key] = setTimeout(function () { flush(key); }, Math.min(30000, 2000 * Math.pow(2, Math.min(staleN[key] - 3, 4)))); setSaveState({}); }
+  }, function (err: any) {
+    delete flying[key]; flyingN--; failN++;
+    var now = pend[key], held = later[key]; delete later[key];   // 뒤로 미룬 글도 함께(doFlush 의 거절 가지와 같은 까닭)
+    pend[key] = { table: p.table, match: p.match, fields: Object.assign({}, p.mine || p.fields, held && held.fields, now && now.fields) };   // 다시 읽지 못했다 — 내 글로 두고 다시(위와 같은 까닭)
+    setSaveState(err);
+    clearTimeout(flushT[key]);
+    flushT[key] = setTimeout(function () { flush(key); }, Math.min(30000, 2000 * Math.pow(2, Math.min(failN, 4))));
+  });
+}
+/** 읽은 범위 안의 저장하지 못한 글을 되살린다 — refresh 가 서버 글을 받은 뒤 부른다. */
+function restoreDrafts(ws: Array<[string, string]>): void {
+  if (!S.me || !S.me.id) return;
+  var mine = readDrafts()[S.me.id]; if (!mine) return;
+  var merged = 0;
+  Object.keys(mine).forEach(function (key) {
+    var d = mine[key];
+    if (restoredDrafts[key] || !d || !draftTable(d.table) || !d.match || String(d.match.member) !== String(S.me.id)) return;
+    var inView = d.table === 'scrums' ? ws.some(function (w) { return d.match.day >= w[0] && d.match.day <= w[1]; }) : !!(S.cycle && d.match.week === 'c' + S.cycle.id);
+    if (!inView) return;
+    restoredDrafts[key] = 1;
+    if (pend[key] || later[key] || flying[key]) return;   // 이 화면이 이미 그 글을 다루고 있다
+    var r = findRow(d.table, d.match) || {}, out: any = {}, n = 0, conflict = false;
+    Object.keys(d.fields || {}).forEach(function (f) {
+      if (sameText(f, r[f], d.fields[f])) return;
+      var base = d.base && f in d.base ? d.base[f] : undefined;
+      if (base !== undefined && sameText(f, r[f], base)) out[f] = d.fields[f];
+      else { out[f] = merge3(f, base, d.fields[f], r[f]); conflict = true; }
+      n++;
+    });
+    if (!n) return;
+    bases[key] = {}; Object.keys(out).forEach(function (f) { bases[key][f] = r[f] == null ? '' : r[f]; });
+    pend[key] = { table: d.table, match: d.match, fields: out };
+    applyLocal(d.table, d.match, out);
+    if (conflict) merged++;
+    flush(key);
+  });
+  keepDrafts();
+  if (merged) toast('저장하지 못했던 글을 되살려 서버 글과 합쳤습니다.');
 }
 var savedT: any = 0;
 function setSaveState(err?: any) {
@@ -199,7 +420,7 @@ function setSaveState(err?: any) {
   } else return;
   el.className = 'aj-savestate aj-' + cls; t.textContent = msg; el.title = msg;
 }
-window.addEventListener('pagehide', flushAll);
+window.addEventListener('pagehide', function () { flushAll(true); });   // keepalive — 창이 닫혀도 보낸 저장이 끊기지 않게(#6578)
 doc.addEventListener('visibilitychange', function () { if (doc.hidden) flushAll(); else if (live()) refresh(); });
 
 // ───────── 읽기
@@ -210,6 +431,11 @@ function showBanner(msg?: any, act?: any, fn?: any) {
   b.hidden = false;
 }
 function hideBanner() { $('#aj-banner').hidden = true; }
+/** 다시 읽기가 거듭 실패했다(#6578) — 보이는 글이 최신이 아닐 수 있다고 작게 알리고 다시 불러오는 단추를 둔다. 계획 · 백로그(agile.ts)도 쓴다. */
+export function staleNotice(retry: () => void): void { if (P.page) showBanner('최신 내용을 불러오지 못했습니다.', '다시 불러오기', retry); }
+export function clearStaleNotice(): void { if (P.page) hideBanner(); }
+/** 보이는 스크럼 · 회고를 지금 다시 읽는다 — 셸이 이 창을 다시 켰을 때(agile.ts). */
+export function refreshAgile(): void { if (live() && (S.tab === 'scrum' || S.tab === 'retro')) void refresh(); }
 
 // ───────── 글 줄 편집기 — 줄마다 칸 하나, Enter 다음 줄, Tab 들여쓰기, ⌘Z 되돌리기(줄을 넘나들어도)
 var EDITORS = new WeakMap();
@@ -761,6 +987,14 @@ function carryToToday(list?: any, fromDay?: any) {
   renderSoon();
   toast(topsN(add2) + '개를 ' + word + ' 할 일로 이어서 썼습니다.');
 }
+/** 스크럼 · 회고의 한 줄을 백로그에 올린다(#6639) — 그 줄의 글로 주기 없는 계획 항목을 적는다. 맡은 쪽은 비워 두고(쌓은 사람 = 누른 사람 · 서버가 적는다), 어디서 올렸는지는 자세한 내용에 남긴다. 원래 줄은 그대로 둔다. */
+function raiseToBacklog(text: string, from: string): void {
+  var statement = String(text || '').replace(/\s+/g, ' ').trim();
+  if (!statement) return;
+  post('/api/ui/record/plan/items', { statement: statement, owner: { none: true }, detail_md: from }).then(function () {
+    toast('백로그에 올렸어요', '백로그에서 보기', function () { navTab('backlog'); });
+  }, function (e: any) { toast('백로그에 올리지 못했어요. ' + ((e && e.message) || '')); });
+}
 function itemMenu(m?: any, day?: any, sec?: any, n?: any) {
   var r = scrumOf(m, day), it = parseItems(r && r[sec])[n]; if (!it) return null;
   var own = isMe(m), write = own && S.mode === 'mine', out: any = [];
@@ -768,6 +1002,7 @@ function itemMenu(m?: any, day?: any, sec?: any, n?: any) {
   if (write && sec === 'plan' && !it.d && day < todayKey()) out.push({ label: '오늘 할 일로 넘기기', run: function () { carryToToday([it], day); } });
   if (!own) out.push({ label: '내 오늘 할 일에 넣기', run: function () { carryToToday([{ t: it.t, l: 0, c: null }], null); } });
   out.push({ label: '글 복사', run: function () { copyText(it.t); } });
+  out.push({ label: '백로그에 올리기', run: function () { raiseToBacklog(it.t, '스크럼 ' + mdw(day) + ' ' + shortName(m) + '의 줄에서 올림'); } });
   out.push('-');
   if (own) out.push({ label: write ? '이 날 스크럼 고치기' : '내 스크럼에서 고치기', run: function () { editDay(day); } });
   if (write) { out.push('-'); out.push({ label: '이 줄 지우기', danger: true, run: function () { removeScrumItem(m, day, sec, n); } }); }
@@ -1602,7 +1837,10 @@ function members(): string[] {
 function noteOwner(o: any): void { if (o && o.id) S.owners[String(o.id)] = o; }
 
 // ───────── 쓰기 — 묶어 둔 고침을 코어 기록에 보낸다(scrum_write · retro_write)
-const post = (path: string, body: Record<string, unknown>): Promise<any> => api(path, { method: 'POST', body: JSON.stringify(body) });
+/** 쓰기. save = 스크럼 · 회고 저장(#6578) — 열쇠(op_key)를 싣고 보내므로 시간 제한을 걸고, 창이 닫힐 때는 keepalive 로 보낸다(위 «요청 시간 제한»). */
+const post = (path: string, body: Record<string, unknown>, save?: { keepalive?: boolean }): Promise<any> => save
+  ? timed(path, { method: 'POST', body: JSON.stringify(body), keepalive: save.keepalive || undefined }, WRITE_MS)
+  : api(path, { method: 'POST', body: JSON.stringify(body) });
 function localRows(table: string): any[] { return table === 'scrums' ? S.scrums : S.retros; }
 function adopt(json: any, ids: any): void {
   if (json == null || !Array.isArray(ids)) return;
@@ -1613,25 +1851,30 @@ function relabel(table: string, match: any, keys: string[]): void {
   var r = findRow(table, match); if (!r) return;
   keys.forEach(function (k) { if (r[k] != null) r[k] = dumpItems(parseItems(r[k])); });
 }
-function upsert(table: string, match: any, fields: any): Promise<void> {
+function upsert(table: string, match: any, fields: any, op?: string, keepalive?: boolean, ver?: string): Promise<any> {
   if (table === 'scrums') {
     var body: any = { day: match.day };
     if (fields.plan !== undefined) body.plan = linesOfItems(parseItems(fields.plan));
     if (fields.extra !== undefined) body.extra = linesOfItems(parseItems(fields.extra));
     if (fields.note !== undefined) { var v = String(fields.note || '').trim(); if (v) body.note_md = v; else body.clear = ['note_md']; }
     if (body.plan === undefined && body.extra === undefined && body.note_md === undefined && !body.clear) return Promise.resolve();
-    return post('/api/ui/record/scrum', body).then(function (res) {
+    if (op) body.op_key = op;
+    if (ver !== undefined) body.base_updated_at = ver;   // 보던 판(#6578 F)
+    return post('/api/ui/record/scrum', body, { keepalive: keepalive }).then(function (res) {
       var ids = (res && res.line_ids) || {};
       adopt(fields.plan, ids.plan); adopt(fields.extra, ids.extra);
       relabel(table, match, ['plan', 'extra']);
       var r = findRow(table, match); if (r && !r.written_at && body.plan && body.plan.length) r.written_at = new Date().toISOString();
+      if (r && res && res.updated_at) r.ver = String(res.updated_at);
+      return res;
     });
   }
   var cid = Number(String(match.week).slice(1));
   var rb: any = { cycle_id: cid };
   KPT.forEach(function (k) { if (fields[k[0]] !== undefined) rb[k[0]] = linesOfItems(parseItems(fields[k[0]])); });
   if (Object.keys(rb).length < 2) return Promise.resolve();
-  return post('/api/ui/record/retro', rb).then(function (res) {
+  if (op) rb.op_key = op;
+  return post('/api/ui/record/retro', rb, { keepalive: keepalive }).then(function (res) {
     var ids = (res && res.line_ids) || {};
     KPT.forEach(function (k) { adopt(fields[k[0]], ids[k[0]]); });
     relabel(table, match, ['keep', 'problem', 'tries']);
@@ -1643,7 +1886,7 @@ function saveScrum(day: string, fields: any, _markWritten?: boolean): void {
 }
 
 // ───────── 읽기 — 보는 주 · 쓰는 날의 주(각각 앞 주까지, 지난주와 견주려고) · 보는 회고의 주기
-var loadSeq = 0, refreshT: any = 0, lastSig = '';
+var loadSeq = 0, refreshT: any = 0, lastSig = '', readFailN = 0;
 function refreshSoon(ms?: number): void { clearTimeout(refreshT); refreshT = setTimeout(refresh, ms == null ? 150 : ms); }
 function windows(): Array<[string, string]> {
   var need = [S.week, mondayOf(todayKey())];
@@ -1674,7 +1917,7 @@ function takeScrums(res: any[]): any[] {
       noteOwner(e.owner);
       var key = e.owner.id + '|' + e.day; if (seen[key]) return; seen[key] = 1;
       [].concat(e.plan || [], e.extra || []).forEach(function (l: any) { if (l && l.plan_item_id && l.plan_item_statement) S.itemNames[l.plan_item_id] = l.plan_item_statement; });
-      rows.push({ id: e.id, member: String(e.owner.id), day: e.day, plan: itemsJson(e.plan), extra: itemsJson(e.extra), note: e.note_md || '', written_at: e.written_at || null, imported_from: e.imported_from || null });
+      rows.push({ id: e.id, member: String(e.owner.id), day: e.day, plan: itemsJson(e.plan), extra: itemsJson(e.extra), note: e.note_md || '', written_at: e.written_at || null, imported_from: e.imported_from || null, ver: e.updated_at ? String(e.updated_at) : '' });
     });
   });
   return rows;
@@ -1721,6 +1964,11 @@ function refresh(): Promise<void> {
     // 아직 못 보낸 내 글을 덮어 둔다
     Object.keys(pend).forEach(function (k) { var p = pend[k]; applyLocal(p.table, p.match, p.fields); });
     Object.keys(flying).forEach(function (k) { var p = flying[k]; applyLocal(p.table, p.match, p.fields); });
+    Object.keys(later).forEach(function (k) { var p = later[k]; applyLocal(p.table, p.match, p.fields); });
+    lastWs = ws; noteSyncPts();
+    // 지난번에 저장하지 못하고 기기에 남은 글(#6578)
+    restoreDrafts(ws);
+    readFailN = 0;
     // 처음 연 회고 주기(주소의 ?c=)는 읽기 전엔 기간을 몰라 그 기간의 스크럼을 못 읽었다 — 알게 됐으니 곧 한 번 더 읽는다
     if (retro && S.cycle && !covered(ws, S.cycle)) refreshSoon(0);
     var sig = signature(), dayChanged = S.today !== todayKey();
@@ -1732,7 +1980,7 @@ function refresh(): Promise<void> {
     if (!S.loaded) {
       showBanner('스크럼을 불러오지 못했습니다. (' + ((err && err.message) || '알 수 없는 문제') + ')', '다시 불러오기', function () { refresh(); });
       var ld = $('#aj-loading'); if (ld) ld.textContent = '불러오지 못했습니다.';
-    }
+    } else if (++readFailN >= 2) staleNotice(function () { refresh(); });   // #6578 — 한 번 실패로는 띄우지 않는다
   });
 }
 
@@ -1893,6 +2141,10 @@ function retroItemMenu(m: string, key: string, sec: string, n: number): any {
     out.push({ label: '이번 회고 Problem에 옮겨 적기', run: function () { retroEd.eds.problem.append([{ t: it.t, l: 0 }]); toast('이번 회고 Problem에 넣었습니다.', '되돌리기', retroEd.eds.problem.undo); } });
   }
   out.push({ label: '글 복사', run: function () { copyText(it.t); } });
+  if (sec === 'problem' || sec === 'tries') out.push({ label: '백로그에 올리기', run: function () {
+    var cy = S.cycles.find(function (c: any) { return 'c' + c.id === key; }) || (S.prev && S.prev.cycle && 'c' + S.prev.cycle.id === key ? S.prev.cycle : S.cycle);
+    raiseToBacklog(it.t, cycleName(cy) + ' 회고 ' + (sec === 'problem' ? 'Problem' : 'Try') + ', ' + shortName(m) + '의 줄에서 올림');
+  } });
   return { title: it.t, items: out };
 }
 function retroCardMenu(m: string, key: string): any {
@@ -2019,8 +2271,8 @@ function doneCard(m: string): any {
   return card;
 }
 
-// ───────── 페이지 — 계획 · 스크럼 · 회고(크게, 맨 위)
-var TABS: Array<{ key: string; id: string; label: string }> = [{ key: 'plan', id: 'Plan', label: '계획' }, { key: 'scrum', id: 'Scrum', label: '스크럼' }, { key: 'retro', id: 'Retro', label: '회고' }];
+// ───────── 페이지 — 계획 · 스크럼 · 회고 · 백로그(크게, 맨 위). 백로그는 맨 뒤다(#6639 · 원준 2026-12-21 «회고보다도 오른쪽»)
+var TABS: Array<{ key: string; id: string; label: string }> = [{ key: 'plan', id: 'Plan', label: '계획' }, { key: 'scrum', id: 'Scrum', label: '스크럼' }, { key: 'retro', id: 'Retro', label: '회고' }, { key: 'backlog', id: 'Backlog', label: '백로그' }];
 function navTab(t: string): void { location.hash = '#/agile' + (t === 'plan' ? '' : '/' + t); }
 function buildPage(): any {
   var page = h('div', { class: 'page ds3' });
@@ -2136,6 +2388,7 @@ function renderAll(): void {
   if (!$('#aj-scrumView')) {
     view.textContent = '';
     view.appendChild(h('div', { class: 'bar', id: 'bar' }));
+    view.appendChild(h('div', { id: 'backlogView' }));
     view.appendChild(h('div', { id: 'planView' }));
     view.appendChild(h('div', { id: 'scrumView' },
       h('div', { id: 'slackSlot', hidden: true }),
@@ -2147,11 +2400,13 @@ function renderAll(): void {
       h('div', { id: 'retroTeam' })));
     view.appendChild(h('div', { class: 'loading', id: 'loading' }, '불러오고 있습니다.'));
   }
-  var tab = S.tab, plan = tab === 'plan', scrum = tab === 'scrum';
-  $('#aj-planView').hidden = !plan; $('#aj-bar').hidden = plan || !S.loaded;
-  $('#aj-scrumView').hidden = !scrum || !S.loaded; $('#aj-retroView').hidden = scrum || plan || !S.loaded;
-  var ld = $('#aj-loading'); if (ld) ld.hidden = plan || S.loaded;
-  if (plan || !S.loaded) { view.classList.remove('aj-doc'); updateNudges(); return; }
+  //  백로그 · 계획은 agile.ts 가 그린다(own) — 그 두 탭에서는 이 틀의 막대 · 스크럼 · 회고 칸을 숨긴다.
+  var tab = S.tab, plan = tab === 'plan', backlog = tab === 'backlog', own = plan || backlog, scrum = tab === 'scrum';
+  $('#aj-backlogView').hidden = !backlog;
+  $('#aj-planView').hidden = !plan; $('#aj-bar').hidden = own || !S.loaded;
+  $('#aj-scrumView').hidden = !scrum || !S.loaded; $('#aj-retroView').hidden = scrum || own || !S.loaded;
+  var ld = $('#aj-loading'); if (ld) ld.hidden = own || S.loaded;
+  if (own || !S.loaded) { view.classList.remove('aj-doc'); updateNudges(); return; }
   if (!S.mode) { var r0 = scrumOf(S.me.id, t0); S.mode = dow(t0) < 5 && !(r0 && parseItems(r0.plan).length) ? 'mine' : 'team'; }
   // 회고도 스크럼처럼 두 보기 — 팀 보기(모두의 Keep · Problem · Try) / 내 회고 쓰기(쓰는 칸 + 곁). 원준 2026-12-11
   if (!S.rmode) S.rmode = rkey() && !hasRetro(retroOf(S.me.id, rkey() as string)) && isCurCycle(S.cycle) ? 'mine' : 'team';
@@ -2263,14 +2518,14 @@ function loadPrefs(): void {
 }
 
 // ───────── 들머리 — agile.ts 가 주소마다 부른다
-export interface AgileHooks { renderPlan: (host: HTMLElement, params: URLSearchParams) => Promise<void> }
+export interface AgileHooks { renderPlan: (host: HTMLElement, params: URLSearchParams) => Promise<void>; renderBacklog: (host: HTMLElement, params: URLSearchParams) => Promise<void> }
 var started = false;
 function startOnce(): void {
   if (started) return;
   started = true;
   loadPrefs();
   onPeopleChanged(function () { if (live() && S.loaded) renderLive(); });
-  setInterval(function () { if (!doc.hidden && live() && S.tab !== 'plan' && !Menu.isOpen()) refresh(); }, 20000);
+  setInterval(function () { if (!doc.hidden && live() && (S.tab === 'scrum' || S.tab === 'retro') && !Menu.isOpen()) refresh(); }, 20000);
 }
 /** 주소의 물음표 뒤 — 스크럼 `?on=<날>`(그 날이 든 주) · `?d=<날>`(그 날 스크럼 쓰기), 회고 `?c=<주기>`. 바뀌었을 때만 따른다(안에서 옮긴 것을 덮지 않게). */
 function applyParams(tab: string, params: URLSearchParams): void {
@@ -2288,7 +2543,7 @@ function applyParams(tab: string, params: URLSearchParams): void {
   }
 }
 /** 애자일 앱의 한 화면을 그린다 — 틀(페이지 탭)은 한 번 짓고 그대로 두며, 쓰던 칸(편집기)은 다시 그려도 살아 있다. */
-export async function showAgile(center: HTMLElement, tab: 'plan' | 'scrum' | 'retro', params: URLSearchParams, hooks: AgileHooks): Promise<void> {
+export async function showAgile(center: HTMLElement, tab: 'backlog' | 'plan' | 'scrum' | 'retro', params: URLSearchParams, hooks: AgileHooks): Promise<void> {
   P.hooks = hooks; P.params = params;
   var page = center.querySelector(':scope > .aj-page');
   if (!page) { page = buildPage(); center.replaceChildren(page as HTMLElement); }
@@ -2304,6 +2559,8 @@ export async function showAgile(center: HTMLElement, tab: 'plan' | 'scrum' | 're
   S.tab = tab;
   if (tab === 'retro' && S.rc !== rcWas) { retroEd = null; lastSig = ''; }
   renderAll();
+  if (tab === 'backlog') { await hooks.renderBacklog($('#aj-backlogView'), params); if (!S.loaded) void refresh(); return; }
   if (tab === 'plan') { await hooks.renderPlan($('#aj-planView'), params); if (!S.loaded) void refresh(); return; }
   if (!S.loaded || was !== tab || S.rc !== rcWas) await refresh();
+  else void refresh();   // #6578 — 같은 탭을 다시 열어도 곧바로 한 번 읽는다(그리는 것은 글이 바뀌었을 때만)
 }

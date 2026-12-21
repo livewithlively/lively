@@ -24,6 +24,7 @@ import { NOTION_PICK_TIP, notionCollectedLine, notionCollectedPages } from './no
 import { outlookAdminConsentBox } from './outlook-admin.js';   // #4211 — 회사 계정 «관리자 허용» 안내(세 화면이 한 벌)
 import { loadConnectStatus, routesAppFor, routeParts, setAiRoutes, type RoutesCtx } from './connect-routes.js';
 import { aiOffConfirm, disconnectPlan, isChatgptRoute, memberOffRoute, routeCollects, routeLinked, rowView } from '../lib/connect-routes-view.js';
+import { codePaneTitle } from '../lib/connect-hub-view.js';
 import { openConnectSession, ownAiStepsHtml, wireOwnAiSteps } from './connect-own-ai.js';   // #4970 — [연결 도와줘](처음 설정의 [연결할게요]와 한 벌)
 //  #2556 — 관리탭 [데이터 연결] 묶음을 여기로 걷어 왔다. 화면만 옮겼고 **패널은 그것 그대로 부른다**(사본 0):
 //   레포·DB 는 아래 [코드와 데이터] 두 화면이, 아웃바운드 둘은 노션·클릭업 **앱 상세의 [내보내기] 칸**이 편다.
@@ -201,11 +202,39 @@ function dataSect(title: string, note: string, body: Node): HTMLElement {
     el('div', { class: 'cn-gh' }, el('b', { text: title }), el('span', { class: 'h', text: note })), body);
 }
 
+/**
+ * (#6539 · 원준 2026-12-17 «우리 저장소도 다른 Git 저장소가 아니라 깃허브 아래로») 코드 저장소 두 칸 — 등록된 저장소 · git 인증.
+ *  목록은 저장소가 있는 곳(codeHost)의 것만이다(reposAt — 첫 화면 줄별 숫자와 같은 잣대). 깃허브 · 깃랩 앱 상세와 «다른 Git 저장소» 상세가 이 한 벌을 쓴다.
+ *  목록과 열쇠는 한 일의 두 반쪽이다 — 저장소를 등록해도 열쇠가 없으면 못 받아오고, 열쇠만 있으면 받아올 것이 없다.
+ */
+function codeRepoSects(codeHost: string): { nodes: HTMLElement[]; load: () => Promise<void> } {
+  const panel = el('div', {});
+  const nodes = [
+    dataSect('등록된 저장소', '여기 등록한 저장소로 도메인맵을 만들고, 프로젝트에서 코드 작업을 할 때 내려받습니다', panel),
+    dataSect('git 인증', '저장소에서 코드를 받아오고 올릴 때 쓰는 열쇠입니다',
+      el('div', {},
+        keyRow('내 인증', 'GitHub·GitLab 저장소를 내 이름으로 받아오고 올릴 때 씁니다', 'me'),
+        //  게이트웨이 열쇠 — 서버가 공유 클론을 받아올 때 쓰는 것이라 사람의 열쇠와 다른 물건이다. 관리자만.
+        ...(hasScope('admin') ? [keyRow('게이트웨이 인증', '라이블리 서버가 공유 클론을 받아오고 최신화할 때 씁니다', 'gateway')] : []))),
+  ];
+  const load = async (): Promise<void> => {
+    panel.replaceChildren(skeleton('저장소를 불러오는 중'));
+    let data: any;
+    try { data = await adminData(); }
+    catch (e) { panel.replaceChildren(errorNote(e, '저장소를 불러오지 못했습니다')); return; }
+    markEmbedded(panel);
+    await reposPanel(panel, data, { host: codeHost });
+  };
+  return { nodes, load };
+}
+
 /** (#5999) 상세의 연결을 AI 세션에 맡기는 길 — 연결 화면이 건넨다(데스크톱 앱 · 연결된 AI 가 있을 때만). label 은 맡길 줄의 이름. */
 export interface ConnectAiHook { connect(): void; label: string }
 
-export async function renderConnectData(host: HTMLElement, page: string, opts: { ai?: ConnectAiHook | null } = {}): Promise<void> {
+/** codeHost — 코드 저장소 상세(_git)를 연 줄의 곳(codePaneHost). 없으면 «다른 Git 저장소». */
+export async function renderConnectData(host: HTMLElement, page: string, opts: { ai?: ConnectAiHook | null; codeHost?: string | null } = {}): Promise<void> {
   const git = page === '_git';
+  const codeHost = opts.codeHost || 'other';
   const body = el('div', {});
   //  (#5999) 맡길 길이 있으면 머리 아래에 한 줄 — 아래의 직접 등록 칸은 그대로 둔다(세션이 막혔을 때 · 손으로 고칠 때).
   const aiBar = opts.ai ? el('div', { class: 'cn-aibar' },
@@ -220,40 +249,35 @@ export async function renderConnectData(host: HTMLElement, page: string, opts: {
     el('div', { class: 'cn-head' },
       assetTile(git ? 'repo' : 'db'),
       el('div', { class: 'cn-head-tt' },
-        el('h1', { class: 'v2-title', text: git ? '코드 저장소' : '데이터베이스' }),
+        el('h1', { class: 'v2-title', text: git ? codePaneTitle(codeHost) : '데이터베이스' }),
         el('p', { class: 'v2-desc', style: 'margin-top:4px', text: git
-          ? '우리 코드 저장소를 등록하고, 코드를 받아오고 올릴 때 쓰는 열쇠를 여기 둡니다.'
+          ? (codeHost === 'other'
+            ? 'GitHub · GitLab 밖의 서버에 있는 저장소를 주소로 등록합니다. 코드를 받아오고 올릴 때 쓰는 열쇠도 여기 둡니다.'
+            : '등록된 저장소와 코드를 받아오고 올릴 때 쓰는 열쇠를 여기 둡니다.')
           : 'AI가 조회할 수 있는 데이터베이스를 등록하고, 어느 테이블까지 어떻게 보여줄지 정합니다.' }))),
     aiBar,
     body));
 
-  const panel = el('div', {});
   if (git) {
-    //  목록과 열쇠는 한 일의 두 반쪽이다 — 저장소를 등록해도 열쇠가 없으면 못 받아오고, 열쇠만 있으면 받아올
-    //   것이 없다. 종전엔 목록은 관리탭, 열쇠는 이 앱 목록 발치에 있어 그 둘을 잇는 사람이 아무도 없었다.
-    body.replaceChildren(
-      dataSect('등록된 저장소', '여기 등록한 저장소로 도메인맵을 만들고, 프로젝트에서 코드 작업을 할 때 내려받습니다', panel),
-      dataSect('git 인증', '저장소에서 코드를 받아오고 올릴 때 쓰는 열쇠입니다',
-        el('div', {},
-          keyRow('내 인증', 'GitHub·GitLab 저장소를 내 이름으로 받아오고 올릴 때 씁니다', 'me'),
-          //  게이트웨이 열쇠 — 서버가 공유 클론을 받아올 때 쓰는 것이라 사람의 열쇠와 다른 물건이다. 종전엔
-          //   레포 목록 위 버튼이었는데(관리탭), 열쇠는 열쇠끼리 두는 편이 찾기 쉽다. 관리자만.
-          ...(hasScope('admin') ? [keyRow('게이트웨이 인증', '라이블리 서버가 공유 클론을 받아오고 최신화할 때 씁니다', 'gateway')] : []))));
-  } else {
-    //  DB 쪽은 칸 제목을 덧대지 않는다 — 패널이 이미 «등록된 DB 소스»·«DB 접속 안전범위» 두 카드로 나뉘어 있어,
-    //   그 위에 또 소제목을 얹으면 같은 말이 두 줄 겹친다(실측 2026-09-03).
-    body.replaceChildren(panel);
-    if (!hasScope('admin')) {
-      panel.replaceChildren(el('p', { class: 'v2-empty', text: '워크스페이스 관리자만 데이터베이스를 등록하고 고칠 수 있어요.' }));
-      return;
-    }
+    const sects = codeRepoSects(codeHost);
+    body.replaceChildren(...sects.nodes);
+    await sects.load();
+    return;
   }
-  panel.replaceChildren(skeleton(git ? '저장소를 불러오는 중' : '데이터베이스를 불러오는 중'));
+  //  DB 쪽은 칸 제목을 덧대지 않는다 — 패널이 이미 «등록된 DB 소스»·«DB 접속 안전범위» 두 카드로 나뉘어 있어,
+  //   그 위에 또 소제목을 얹으면 같은 말이 두 줄 겹친다(실측 2026-09-03).
+  const panel = el('div', {});
+  body.replaceChildren(panel);
+  if (!hasScope('admin')) {
+    panel.replaceChildren(el('p', { class: 'v2-empty', text: '워크스페이스 관리자만 데이터베이스를 등록하고 고칠 수 있어요.' }));
+    return;
+  }
+  panel.replaceChildren(skeleton('데이터베이스를 불러오는 중'));
   let data: any;
   try { data = await adminData(); }
-  catch (e) { panel.replaceChildren(errorNote(e, git ? '저장소를 불러오지 못했습니다' : '데이터베이스 목록을 불러오지 못했습니다')); return; }
+  catch (e) { panel.replaceChildren(errorNote(e, '데이터베이스 목록을 불러오지 못했습니다')); return; }
   markEmbedded(panel);
-  if (git) void reposPanel(panel, data); else dbSourceEditor(panel, data);
+  dbSourceEditor(panel, data);
 }
 
 
@@ -432,16 +456,26 @@ function quietCollectFace(stateText: string, note: string, onState: CollectState
   };
 }
 
+/**
+ * AI 계정 연결만 있는 앱(라이블리 앱 길 · 수집기가 없다 — 서버 표 CONNECT_APPS 에서 라이블리 앱 길 없이 connectionOnly 인 앱) → 이름.
+ *  상세는 연결할 AI 계정 카드만 그린다. 이 앱들은 내 설정의 로그인 표(LOGIN_SERVICES)에 없어 아래 일반 상세로 가면 «그런 앱이 없어요» 로 떨어진다.
+ *  (#6546) 드롭박스는 원드라이브와 같은 갈래다.
+ */
+const AI_ONLY_APPS: Readonly<Record<string, string>> = { onedrive: '원드라이브', dropbox: '드롭박스' };
+const isAiOnlyApp = (key: string): boolean => Object.prototype.hasOwnProperty.call(AI_ONLY_APPS, key);
+
 //  이 앱에 대한 모든 것이 여기 있다 — 두 얼굴의 상태 · 범위 · 방식 · 해제.
 export async function renderConnectApp(host: HTMLElement, key: string, opts: { ai?: ConnectAiHook | null; aiVia?: RoutesCtx['aiVia']; onChange?: () => void; loginFirst?: RoutesCtx['loginFirst']; focusCollection?: boolean } = {}): Promise<void> {
   //  먼저 읽고 나서 앱을 찾는다 — 이 키가 표에 없는 커넥터일 수 있고, 그건 서버 응답에만 있다.
   host.replaceChildren(el('div', { class: 'v2-center' }, backLink(), skeleton('연결 상태를 불러오는 중')));
   const reload = () => { opts.onChange?.(); void renderConnectApp(host, key, opts); };
-  const microsoft = key === 'onedrive' || key === 'outlook';
-  const msStatus = microsoft ? await loadConnectStatus().catch(() => null) : null;
-  const ms = microsoft ? routesAppFor(msStatus, key, key === 'onedrive' ? '원드라이브' : '아웃룩') : null;
-  // AI 연결만 있는 앱에는 자체 앱의 금고, 수집, 증류 스위치가 없다.
-  if (ms && (key === 'onedrive' || ms.routes?.some(r => r.kind === 'app' && r.state === 'preparing'))) {
+  //  연결 전용 앱 — AI 계정 연결만 있는 앱(원드라이브 · 드롭박스)과, 라이블리 앱 길도 있는 아웃룩.
+  const aiOnly = isAiOnlyApp(key);
+  const connectionOnly = aiOnly || key === 'outlook';
+  const msStatus = connectionOnly ? await loadConnectStatus().catch(() => null) : null;
+  const ms = connectionOnly ? routesAppFor(msStatus, key, aiOnly ? AI_ONLY_APPS[key]! : '아웃룩') : null;
+  // AI 연결만 있는 앱에는 자체 앱의 금고, 수집, 증류 스위치가 없다. 아웃룩은 라이블리 앱 길이 준비 중일 때만 이 갈래다.
+  if (ms && (aiOnly || ms.routes?.some(r => r.kind === 'app' && r.state === 'preparing'))) {
     const parts = routeParts(ms, { reload, aiVia: opts.aiVia, loginFirst: opts.loginFirst, canManage: false,
       startAppConnect: null, openToken: null, toCollect: () => {} });
     const cards = [parts.claude?.node, parts.chatgpt?.node].filter((n): n is HTMLElement => !!n);
@@ -460,7 +494,7 @@ export async function renderConnectApp(host: HTMLElement, key: string, opts: { a
 
   const st = stateOf(v, svc);
   //  (#4970) 연결 길은 서버가 정한다(못 읽어도 아래 칸은 그린다).
-  const connStatus = microsoft ? msStatus : await loadConnectStatus().catch(() => null);
+  const connStatus = connectionOnly ? msStatus : await loadConnectStatus().catch(() => null);
   //  길 목록에 원래 없는 앱(관리자가 등록한 앱 · 내려 둔 앱)은 길 칸을 세우지 않는다 — «못 읽음» 과 다르다(routesAppFor).
   const connApp = routesAppFor(connStatus, svc.key, svc.label);
   const oc = svc.oauth ? v.oauthMap.get(svc.oauth) : null;
@@ -745,7 +779,7 @@ export async function renderConnectApp(host: HTMLElement, key: string, opts: { a
     : () => { const c = collectSwitch(); if (c && !c.checked) c.click(); else toCollect(); };
   const parts = connApp ? routeParts(connApp, {
     startAppConnect, toCollect, openToken: svc.token ? registerToken : null, reload, canManage: isAdmin,
-    aiConnect: !microsoft && opts.ai ? () => opts.ai!.connect() : null,
+    aiConnect: !connectionOnly && opts.ai ? () => opts.ai!.connect() : null,
     aiVia: opts.aiVia ?? null,   // (#5999) ChatGPT 길의 [ChatGPT 로 연결] — 이미 이어진 앱의 상세에도 온다(opts.ai 와 따로)
     loginFirst: opts.loginFirst ?? null,
   }) : null;
@@ -762,9 +796,9 @@ export async function renderConnectApp(host: HTMLElement, key: string, opts: { a
       el('button', { class: 'btn btn-primary btn-sm', type: 'button', text: '저장소 선택', onclick: pickRepos }))] : []),
     el('div', { class: 'cn-actlist' }, collect.row, scopeBox, distillHost, readRow)) as HTMLElement;
   const moreKids: HTMLElement[] = [];
-  if (!microsoft && parts?.claude) moreKids.push(el('div', { class: 'cn-more-part' }, el('b', { class: 'cn-more-h', text: '내 Claude 계정으로 모으기' }), parts.claude.node));
+  if (!connectionOnly && parts?.claude) moreKids.push(el('div', { class: 'cn-more-part' }, el('b', { class: 'cn-more-h', text: '내 Claude 계정으로 모으기' }), parts.claude.node));
   //  (#5999) ChatGPT 길 — 모으는 길이 열린 앱(지메일)만 «모으기» 라 하고, 나머지는 «연결하기» 다(칸 안의 «준비 중» 한 줄이 말한다).
-  if (!microsoft && parts?.chatgpt) {
+  if (!connectionOnly && parts?.chatgpt) {
     const available = connApp?.routes?.some((r) => isChatgptRoute(r) && routeCollects(r));
     moreKids.push(el('div', { class: 'cn-more-part', id: 'cn-chatgpt' },
       el('b', { class: 'cn-more-h', text: available ? '내 ChatGPT 계정으로 지메일 모으기' : '내 ChatGPT 계정에 연결하기' }), parts.chatgpt.node));
@@ -786,6 +820,8 @@ export async function renderConnectApp(host: HTMLElement, key: string, opts: { a
   //  (#5999) 내가 꺼 둔 길이 있으면 «더 보기» 를 펴 둔다 — 그 사실과 [다시 켜기] 가 접힌 칸 안에 숨으면, 끈 사람이 왜 안 모이는지 찾지 못한다.
   if (connApp && Array.isArray(connApp.routes) && connApp.routes.some((r) => memberOffRoute(r))) more.open = true;
 
+  //  (#6539) 깃허브 · 깃랩 상세에는 그 곳에 등록된 저장소와 git 인증을 둔다 — 종전엔 모든 저장소가 «다른 Git 저장소» 상세에 있었다.
+  const repoSects = codeApp ? codeRepoSects(codeApp) : null;
   if (codeApp === 'github' && viaToken && host.isConnected) {
     const here = new URL(location.href);
     if (here.searchParams.get('github') === 'ok') {
@@ -804,12 +840,14 @@ export async function renderConnectApp(host: HTMLElement, key: string, opts: { a
     //  ══ (#5999 결정 4) 화면은 둘이다 — ① 연결(한 번) ② 켜고 끄기. 나머지는 «더 보기» 에 접는다 ══
     //   종전엔 «연결하는 길» · «연결 두 가지» · «가져올 자료 정하기» · «보는 사람» 넷이 늘 펼쳐져, 처음 온 사람이 무엇부터 할지 찾아야 했다.
     ...(parts?.connect ? [el('section', { class: 'cn-sect cn-rt', id: 'cn-routes' }, sectHead('1', '연결', '한 번만 하면 돼요'), parts.connect)] : []),
-    ...(microsoft && parts?.claude ? [el('section', { class: 'cn-sect cn-rt' },
+    ...(connectionOnly && parts?.claude ? [el('section', { class: 'cn-sect cn-rt' },
       el('h2', { class: 'cn-more-h', text: 'AI 계정으로 연결' }),
       el('p', { class: 'cn-help', text: 'AI 계정에 연결해도 자동 수집은 시작되지 않아요.' }),
       parts.claude.node, parts.chatgpt?.node ?? null)] : []),
     collectSection,
+    ...(repoSects ? repoSects.nodes : []),
     more));
+  if (repoSects) void repoSects.load();
   if (opts.focusCollection && !collect.quiet && host.isConnected) toCollect();
 }
 

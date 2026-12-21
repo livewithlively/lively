@@ -159,6 +159,34 @@ test("O2 한도 초과 문구 → quota(*)", () => {
   const v = classifyCollectRun({ exit: { error: "claude exit 1" }, summary: { stderrTail: "Claude AI usage limit reached|1792130000" }, requested: ["Slack"] });
   assert.deepEqual(v.changes, [{ connector: ANY_CONNECTOR, state: "quota", reason: "한도 초과" }]);
 });
+test("O2b Claude 2.1 한도 문구 «You've hit your <종류> limit · resets …» → quota(*) — 결과 문장 · stderr 둘 다(#6514)", () => {
+  const quota = [{ connector: ANY_CONNECTOR, state: "quota", reason: "한도 초과" }];
+  //  운영 실측 모양(2026-12-17) — stderr 는 비고, 결과 줄이 «성공 · 오류» 로 문구를 싣는다.
+  const real = classifyCollectRun({ exit: { error: "claude exit 1", code: 1 }, summary: { stderrTail: "", result: { subtype: "success", error: true, text: "You've hit your weekly limit · resets Dec 19, 6am (Asia/Seoul)" } }, requested: ["Notion"] });
+  assert.deepEqual(real.changes, quota);
+  assert.ok(real.evidence && /weekly limit/.test(real.evidence));
+  for (const stderrTail of ["You've hit your session limit · resets 3pm", "You've hit your limit · resets 5pm", "You’ve hit your Opus weekly limit", "You've hit your\nweekly limit"]) {
+    assert.deepEqual(classifyCollectRun({ exit: { error: "claude exit 1" }, summary: { stderrTail }, requested: ["Slack"] }).changes, quota, stderrTail);
+  }
+});
+test("O2c 결과 문장 600자 경계 — 600자 안의 한도 문구는 quota, 601자면 작업 내용(성공 판정 그대로)", () => {
+  const phrase = "You've hit your weekly limit";
+  const at600 = "가".repeat(600 - phrase.length) + phrase;
+  const at601 = "가".repeat(601 - phrase.length) + phrase;
+  assert.equal(at600.length, 600);
+  assert.equal(classifyCollectRun({ exit: { error: "claude exit 1" }, summary: { result: { subtype: "success", error: true, text: at600 } }, requested: [] }).changes[0]?.state, "quota");
+  assert.equal(classifyCollectRun({ exit: ok, summary: { result: { subtype: "success", text: at601 }, allowed: ["Slack"] }, requested: ["Slack"] }).changes[0]?.state, "ok");
+});
+test("O2d 한도와 무관한 «hit your …» · «limit …» 은 한도가 아니다 · 로그인 끊김이 함께면 로그인 끊김이 먼저", () => {
+  for (const text of ["You hit your target for this week", "limit the scope to your team", "Check your API limit settings"]) {
+    assert.equal(classifyCollectRun({ exit: ok, summary: { result: { subtype: "success", text }, allowed: ["Slack"] }, requested: ["Slack"] }).changes[0]?.state, "ok", text);
+  }
+  const both = classifyCollectRun({ exit: { error: "claude exit 1" }, summary: { stderrTail: "Invalid API key · Please run /login", result: { subtype: "success", error: true, text: "You've hit your weekly limit · resets Dec 19" } }, requested: [] });
+  assert.equal(both.changes[0]?.state, "login_broken");
+});
+test("O2e 문구가 하나도 없는 claude exit 1(빈 stderr · 빈 결과 문장)은 그대로 모른다", () => {
+  assert.deepEqual(classifyCollectRun({ exit: { error: "claude exit 1", code: 1 }, summary: { stderrTail: "", result: { subtype: "success", error: true, text: "" } }, requested: ["Notion"] }).changes, []);
+});
 test("O3 정상 끝 → 로그인 정상 · 허락된 앱 정상 · 빠진 앱은 커넥터 끊김", () => {
   const v = classifyCollectRun({ exit: ok, summary: { result: { subtype: "success", text: "done" }, allowed: ["Slack"], missing: ["Notion"] }, requested: ["Slack", "Notion"] });
   assert.deepEqual(v.changes, [

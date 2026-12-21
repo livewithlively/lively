@@ -320,6 +320,8 @@ export function mountMobileChrome(root: HTMLElement, side: HTMLElement, aside: H
         group('워크스페이스', wsRow,
           row(icon('gear', 'v2-mtab-ic'), '워크스페이스 설정', { onclick: () => { closeAll(); openWorkspaceSettingsNow(); } }, 'button', '이름 · 구성원 · 기능')),
         group(null,
+          //  #6578 — 「확인할 것」은 앱이 아니라 종이 여는 페이지다. 문을 종 하나로 두려 했으나 폰 세션 화면은 맨 윗줄(종)을 걷는다
+          //   (50-mobile.css .sc-wrap) — 그 화면에서도 닿는 이 줄(곁칸 독 → 앱 찾기 → [나])은 남긴다. 세션 화면에 종이 서면 뺀다.
           row(icon('bell', 'v2-mtab-ic'), '확인할 것', { href: '#/inbox' }, 'a', undefined,
             n > 0 ? el('span', { class: 'v2-msheet-bd', text: n > 99 ? '99+' : String(n) }) : null),
           LIV_ENTRY_VISIBLE ? row(icon('liv', 'v2-mtab-ic'), '리브', { href: '#/liv' }, 'a') : null,   // #4970 — 리브 진입점 숨김(lib/liv-entry.ts)

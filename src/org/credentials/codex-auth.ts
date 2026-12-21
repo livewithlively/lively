@@ -89,6 +89,15 @@ export function parseCodexAuth(text: unknown): CodexAuthInfo | null {
   return null;
 }
 
+/** Run the same parser inside the member file boundary without transferring auth.json. */
+export function codexAuthParserSource(): string {
+  return [
+    `const AUTH_CLAIM = ${JSON.stringify(AUTH_CLAIM)}, PROFILE_CLAIM = ${JSON.stringify(PROFILE_CLAIM)};`,
+    `const isObj = ${isObj}, str = ${str};`,
+    jwtPayload.toString(), accountClaim.toString(), emailClaim.toString(), parseCodexAuth.toString(),
+  ].join("\n");
+}
+
 export type CodexReturnVerdict = { accept: true } | { accept: false; why: string };
 
 /**

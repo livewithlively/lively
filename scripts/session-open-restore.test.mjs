@@ -93,7 +93,7 @@ const ok = (cond, name) => { assert.ok(cond, name); pass++; console.log(`ok  ${n
   //  ⚠ 순서가 계약이다 — 되살리기 → **말 전달** → 라우팅. 옮겨 간 뒤에 보내면 이 컴포넌트는 destroy 된
   //   뒤라 실패해도 아무도 모른다. beforeRoute 훅이 그 순서를 강제한다.
   //  #4996 — 같은 id 로 되살린 화면(stayIfSame)은 옮겨 가지 않는다 — 그때도 말 전달이 먼저고(beforeRoute(nextId, true)) 그 뒤엔 라우팅이 없다.
-  ok(/if \(beforeRoute\) await beforeRoute\(nextId, false\);[\s\S]{0,200}?opts\.onResumed\(nextId\)/.test(chat)
+  ok(/if \(beforeRoute\) await beforeRoute\(nextId, false\);[\s\S]{0,400}?opts\.onResumed\(nextId\)/.test(chat)
     && /if \(hint\?\.stayIfSame && nextId === target\.id && !moved\) \{\s*\n\s*if \(beforeRoute\) await beforeRoute\(nextId, true\);\s*\n\s*return true;/.test(chat),
     "③-j 되살린 세션에 말을 넣는 일이 화면 이동보다 먼저다");
   ok(/rememberFirstPrompt\(newId, text\)/.test(chat) && /export function rememberFirstPrompt/.test(read("web/v2/quick-session.ts")),
@@ -147,6 +147,14 @@ const ok = (cond, name) => { assert.ok(cond, name); pass++; console.log(`ok  ${n
     "③-p 사람이 터미널을 고르면 그 자리에서 걸쇠가 풀린다(수기 전환의 문은 늘 열려 있다)");
   ok(/termGoneN < 2 && mode === 'chat'/.test(chat),
     "③-q 자동 되돌리기는 한 번만 다시 시도한다 — blip 출구는 남기고 터미널↔대화 왕복은 막는다");
+  //  #6458 — 목록 갱신의 대화→터미널 자동 전환은 대화 입력칸에 쓰는 중(초점 + 공백 아닌 글)이면 하지 않는다. 넘기면 대화창이 숨으며
+  //   입력칸이 초점을 잃어 아이폰 자판이 내려간다. «쓰는 중» 의 잣대는 말을 보낸 뒤 넘기는 갈래와 같다(초점만 있고 비었으면 종전대로 넘긴다).
+  {
+    const auto = chat.split("\n").find((l) => /termGoneN < 2 && mode === 'chat'/.test(l) && /setMode\('term'\)/.test(l)) || "";
+    ok(/^\s*if \(!composingNow && /.test(auto), "③-q2 자동 전환 조건의 맨 앞에 «쓰는 중이 아님» 이 선다", auto);
+    ok(/const composingNow = document\.activeElement === view\.input && !!view\.input\.value\.trim\(\);/.test(chat),
+      "③-q3 «쓰는 중» = 대화 입력칸에 초점이 있고 공백 아닌 글이 있다(공백만이면 쓰는 중이 아니다)");
+  }
   //  #3891 이 같은 줄에 «전달 못 한 글을 들고 왔으면 대화로» 를 한 항 더 붙였다 — 재는 것은 observed:false 항이 살아 있나다.
   //  #4794 가 그 조건을 chatFirstView 로 꺼내고 «말을 보낸 직후(warmFirst — 대화창에 머물며 터미널을 숨겨 붙인다)» 를 더했다.
   //   observed:false 는 여전히 «대화가 첫 화면» 조건 안에 있어야 한다.
@@ -328,7 +336,8 @@ const ok = (cond, name) => { assert.ok(cond, name); pass++; console.log(`ok  ${n
     "⑩-C2a resumeSession 이 옮겨 갔나(true/false)를 돌려준다 — 종전엔 실패를 삼켜 부른 쪽이 몰랐다");
   const revive = chat.slice(chat.indexOf("async function reviveWithPrompt("), chat.indexOf("async function resumeSession("));
   ok(/routed = await resumeSession\(/.test(revive) && /if \(routed \|\| destroyed\) return;/.test(revive)
-    && /view\.input\.value = text;/.test(revive.slice(revive.indexOf("if (routed || destroyed) return;"))),
+    && /\n    giveBack\(\[text, leftover\]/.test(revive.slice(revive.indexOf("if (routed || destroyed) return;")))
+    && /function giveBack\(text: string\): void \{\s*\n\s*view\.input\.value = /.test(chat),
     "⑩-C2b ★ 끝내 못 열면 말풍선을 마감하고 친 글을 입력칸에 돌려준다(«이어서 여는 중…» 에 멈추지 않는다)");
   // C3 — 복원은 됐는데 말 전달만 실패해도 옮겨 간다. 그 글은 옮겨 간 화면의 입력칸으로.
   //  훅 본문은 **resumeSession 호출이 끝나는 자리**(finally)까지로 자른다 — 첫 `});` 로 자르면 api 호출 줄에서 끊겨
@@ -344,8 +353,8 @@ const ok = (cond, name) => { assert.ok(cond, name); pass++; console.log(`ok  ${n
     "⑩-C3c ★ 그 글이 **보이는** 대화로 연다 — 터미널이 첫 화면이면 입력칸이 숨어 «입력칸에 넣어 두었어요» 가 거짓말이 된다");
   // C4 — 되살리는 중 또 보내면 복원을 하나 더 띄우지 않는다.
   const guardAt = revive.indexOf("if (reviving) {");
-  ok(guardAt > 0 && guardAt < revive.indexOf("addPending(text)") && /reviving = true;/.test(revive) && /finally \{ reviving = false; \}/.test(revive),
-    "⑩-C4 되살리는 중의 재전송은 두 번째 복원을 띄우지 않는다(친 글은 입력칸으로)");
+  ok(guardAt > 0 && guardAt < revive.indexOf("reviving = true;") && /reviveLater\.push\([^\n]*\n[^\n]*\n\s*return;/.test(revive.slice(guardAt)) && /reviving = true;/.test(revive) && /finally \{ reviving = false; \}/.test(revive),
+    "⑩-C4 되살리는 중의 재전송은 두 번째 복원을 띄우지 않는다(그 말은 줄을 서서 앞의 말 뒤에 간다 — #6591)");
 }
 {
   const src = read("src/terminal/routes.ts");

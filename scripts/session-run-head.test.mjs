@@ -46,13 +46,16 @@ ok(blk.includes("said("), "② 중복 억제 판정(said — 윗줄 칩·선택�
   ok(harnessLine.includes("said("), "③ 하네스 칸은 윗줄이 말하면 비운다");
 }
 
-// ⑤ 대신 설정 창(openMore)의 «돌아가는 컴퓨터» 줄은 **모든 세션에** 선다 — 멤버 PC 면 그 이름, 아니면 «중앙 컴퓨터».
+// ⑤ 대신 설정 창(openMore)의 «사용하는 컴퓨터» 줄(2026-12-18 전 이름 «돌아가는 컴퓨터»)은 **모든 세션에** 선다 — 멤버 PC 면 그 이름, 아니면 «중앙 컴퓨터».
 //   종전엔 `remoteNode() ? 줄 : null` 이라 중앙 컴퓨터 세션엔 줄이 없었다(«줄이 없으면 중앙» 이라고 사람이 추론해야 했다).
 {
-  const j = src.indexOf("text: '돌아가는 컴퓨터'");
-  assert.ok(j > 0, "설정 창의 «돌아가는 컴퓨터» 줄을 찾지 못했습니다");
+  const j = src.indexOf("info('사용하는 컴퓨터'");
+  assert.ok(j > 0, "설정 창의 «사용하는 컴퓨터» 줄을 찾지 못했습니다");
   const around = src.slice(Math.max(0, j - 400), j + 300).split("\n").filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l)).join("\n");
-  ok(/remoteNode\(\)\s*\?\?\s*'중앙 컴퓨터'/.test(around), "⑤ 설정 창 «돌아가는 컴퓨터» 의 값은 remoteNode() ?? '중앙 컴퓨터' 다");
+  //  값은 컴퓨터 id 가 아니라 컴퓨터 이름이다(2026-12-17) — computerLabel 이 «이름 → 없으면 id · 좌표 없음/세션 호스트는 중앙 컴퓨터» 를 한 곳에서 정한다.
+  ok(/computerLabel\(\s*target\.node\b/.test(around), "⑤ 설정 창 «돌아가는 컴퓨터» 의 값은 computerLabel(target.node, …) 이다 — id 를 그대로 적지 않는다");
+  const lib = readFileSync(join(root, "web/lib/node-platform.ts"), "utf8");
+  ok(/export function computerLabel[\s\S]*?return '중앙 컴퓨터'/.test(lib), "⑤ 좌표가 없거나 세션 호스트면 computerLabel 이 «중앙 컴퓨터» 를 돌려준다");
   ok(!/remoteNode\(\)\s*\?\s*el\(/.test(around), "⑤ 그 줄을 remoteNode() 가 있을 때만 세우지 않는다(중앙 컴퓨터 세션에도 선다)");
 }
 

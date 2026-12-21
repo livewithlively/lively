@@ -24,6 +24,7 @@ import { initV6CollectUnit } from "./schema/collect-unit.js";
 import { initV6FileMove } from "./schema/file-move.js";
 import { initV6CollectTrigger } from "./schema/collect-trigger.js";
 import { initV6Record } from "./schema/record.js";
+import { initV6AgentPolicy } from "./schema/agent-policy.js";
 
 export async function initV6Schema(): Promise<string> {
   const pool = itemsPool;
@@ -38,6 +39,7 @@ export async function initV6Schema(): Promise<string> {
   await initV6CollectUnit(pool);  // ⑰(#4742) 수집 단위 표 — 단위·볼 수 있는 구성원(담당 후보)·단위 자료·담당 건강
   await initV6FileMove(pool);     // ⑱(#4688) 옛 경로 → 새 경로 기록 — 웹·API 이름 바꾸기·옮기기 뒤 옛 링크를 새 자리로
   await initV6CollectTrigger(pool); // ⑲(#4744) 지속 수집 트리거 — 수집 단위의 다음 확인 시각·주기 자동 여부·판정 재료
-  await initV6Record(pool);         // ⑳(#5827) 에이전트 기록 — 목적 · 지표 · 결정권 · 결정 · 믿음 · 원칙 · 검토 · 변경안 — 맨 끝(신규 조각 규약)
+  await initV6Record(pool);         // ⑳(#5827) 에이전트 기록 — 목적 · 지표 · 결정권 · 결정 · 믿음 · 원칙 · 검토 · 변경안
+  await initV6AgentPolicy(pool);    // ㉑(#6666) 기본 에이전트 · 실행 정책 · 권한 요청과 허용 · 신원별 배정 — 맨 끝(신규 조각 규약)
   return "initialized v6 schema";
 }

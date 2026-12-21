@@ -15,10 +15,15 @@
 //   몇 초 돈다. 표 이름을 바꾸면 그 사이 슬랙 연결이 끊긴다. 칸(transport · config)을 더해 넓혔다(store.ts).
 import { HttpError } from "../../http-error.js";
 import { jobRouteError } from "../../apps/app-jobs-plan.js";
+import type { ConversationSettings } from "../../messenger/decide.js";
 
-/** 받는 방식 — slack_socket(슬랙 소켓 모드) · webhook(HTTP POST 를 받는 공개 입구 /hooks/bridge/<id>). */
-export const BRIDGE_TRANSPORTS = ["slack_socket", "webhook"] as const;
+/**
+ * 받는 방식 — slack_socket(슬랙 소켓 모드 — 우리가 슬랙에 붙는다) · slack_http(슬랙이 HTTP 로 보낸다 — 여러 회사가 설치하는 앱은 이 길이다 #6668) ·
+ *  webhook(그 밖의 서비스가 HTTP 로 보낸다). HTTP 두 가지는 공개 입구 /hooks/bridge/<id> 를 함께 쓴다. 슬랙 둘은 받는 길만 다르고 그 뒤는 같다.
+ */
+export const BRIDGE_TRANSPORTS = ["slack_socket", "slack_http", "webhook"] as const;
 export type BridgeTransport = (typeof BRIDGE_TRANSPORTS)[number];
+export const isSlackTransport = (t: BridgeTransport): boolean => t === "slack_socket" || t === "slack_http";
 export const isBridgeTransport = (v: unknown): v is BridgeTransport => typeof v === "string" && (BRIDGE_TRANSPORTS as readonly string[]).includes(v);
 
 /** 작업 행의 source — 앱은 x-lively-job-source 로 «어디서 온 작업» 을 가른다(apps/app-jobs.ts 가 다시 내보낸다). 슬랙 다리의 값은 예전 그대로다. */
@@ -68,6 +73,12 @@ export interface WebhookShape {
 }
 export interface WebhookConfig { verify: WebhookVerify; shape: WebhookShape }
 
+/**
+ * slack_http — 설치된 슬랙 앱. mode: direct(슬랙이 이 게이트웨이로 곧장 보낸다 — 서명 비밀 칸으로 확인) · relay(라이블리의 슬랙 앱 — 계정 서버가 슬랙 서명을
+ *  확인하고 넘긴다 · slack/http-plan.ts). 봇 id 는 저장할 때 슬랙에 물어 적는다(받자마자 봇 자신의 글을 거르려고).
+ */
+export interface SlackAppConfig { mode: "direct" | "relay"; app_id: string | null; team_id: string | null; bot_user_id: string | null; bot_id: string | null; signing_secret_ref: TokenRef | null }
+
 /** 다리 한 줄 — status 는 받는 프로세스가 적는 마지막 상태. */
 export interface BridgeRow {
   id: string;
@@ -75,11 +86,16 @@ export interface BridgeRow {
   app_id: string;
   route: string;
   enabled: boolean;
-  /** slack_socket — 앱 수준 토큰(xapp-) · 봇 토큰(xoxb-) 칸. webhook 은 null */
+  /** slack_socket — 앱 수준 토큰(xapp-) 칸. 나머지는 null */
   app_token_ref: TokenRef | null;
+  /** 슬랙 — 봇 토큰(xoxb-) 칸. webhook 은 null */
   bot_token_ref: TokenRef | null;
-  /** webhook — 검증 · 모양. slack_socket 은 null */
+  /** webhook — 검증 · 모양. 슬랙은 null */
   webhook: WebhookConfig | null;
+  /** slack_http — 설치된 슬랙 앱. 나머지는 null */
+  slack_app: SlackAppConfig | null;
+  /** 슬랙 — 대화 방식(#6668 messenger/): 봇을 부른 글 · DM 을 에이전트와의 대화로 잇는다. 꺼져 있으면(기본) 종전대로 경로 · 앱으로 넘긴다 */
+  conversation: ConversationSettings;
   /** 넘길 종류(받는 방식마다 꼴이 다르다 — slack/plan · webhook/plan) */
   events: string[];
   /** 넘길 자리(슬랙 채널 id · 웹훅 shape.place 값). 비면 모두 */
@@ -126,7 +142,7 @@ export interface BridgeStatus {
 /** 관리자 입력의 저장 모양(검사를 통과한 것). 생략한 칸은 기존 값 · 기본값으로 채운 뒤다. */
 export interface BridgeInput {
   id: string; transport: BridgeTransport; app_id: string; route: string; enabled: boolean;
-  app_token_ref: TokenRef | null; bot_token_ref: TokenRef | null; webhook: WebhookConfig | null;
+  app_token_ref: TokenRef | null; bot_token_ref: TokenRef | null; webhook: WebhookConfig | null; slack_app: SlackAppConfig | null; conversation: ConversationSettings;
   events: string[]; places: string[]; bot_events: boolean; bot_ids: string[];
   run_as: string | null; run_as_human: boolean; agent_only: boolean; react: string | null; note: string | null;
 }
@@ -254,11 +270,19 @@ export function normalizeCommon(input: Record<string, unknown>, prev: BridgeRow 
     }
     transport = input.transport;
   }
-  const appId = input.app_id === undefined ? prev?.app_id ?? "" : strOf(input.app_id);
-  if (!appId) throw bad("app_id(이 다리가 넘길 앱)가 필요합니다");
-  if (!APP_ID_RE.test(appId)) throw bad("app_id 형식이 아닙니다(앱 id — 소문자 · 숫자 · -)");
-  const route = input.route === undefined ? (prev?.route ?? "") : normalizeRoute(input.route);
-  if (!route) throw bad("route(받은 이벤트를 넘길 앱 서버 라우트 — 예 /api/slack/event)가 필요합니다");
+  //  #6584 — 에이전트만 받는 슬랙 다리(agent_only)는 넘길 앱이 없다: 에이전트 경로에 맞지 않는 글은 거르므로(core.forwardClaimed) app_id · route 를 쓰는 길에 닿지 않는다.
+  //   그래서 그 다리만 둘을 비워도 받는다(DB 칸에는 빈 글). agent_only 를 끄는 저장은 여기서 다시 둘을 요구한다 — 앱 없이 앱으로 넘기는 다리가 생기지 않게.
+  const agentOnly = isSlackTransport(transport) && boolOf(input.agent_only, prev?.agent_only ?? false);
+  const appId = input.app_id === undefined || input.app_id === null ? prev?.app_id ?? "" : strOf(input.app_id);
+  if (!appId && !agentOnly) {
+    throw bad(prev?.agent_only
+      ? "app_id(이 다리가 넘길 앱)가 필요합니다 — 에이전트만 받기(agent_only)를 끄려면 넘길 앱과 route 를 함께 적으세요"
+      : "app_id(이 다리가 넘길 앱)가 필요합니다");
+  }
+  if (appId && !APP_ID_RE.test(appId)) throw bad("app_id 형식이 아닙니다(앱 id — 소문자 · 숫자 · -)");
+  const rawRoute = input.route === undefined || input.route === null ? undefined : strOf(input.route);
+  const route = rawRoute === undefined ? (prev?.route ?? "") : rawRoute === "" && agentOnly ? "" : normalizeRoute(rawRoute);
+  if (!route && !agentOnly) throw bad("route(받은 이벤트를 넘길 앱 서버 라우트 — 예 /api/slack/event)가 필요합니다");
   let runAs: string | null = prev?.run_as ?? null;
   if (input.run_as !== undefined) {
     const r = input.run_as === null ? "" : strOf(input.run_as).toLowerCase();

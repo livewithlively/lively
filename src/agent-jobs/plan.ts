@@ -19,6 +19,8 @@ export const RESULT_TEXT_MAX = 200_000;
 export const STDERR_TAIL_MAX = 8_000;
 /** 판의 박동 간격 — silent_sec(기본 90초)의 1/18. 진행 꼬리도 이 간격으로 올라온다. */
 export const TICK_MS = 5_000;
+/** #6667 도는 중에 말을 더 받는 작업(대화 실행)의 박동 간격 — 사람이 보낸 말이 이 안에 전해진다. */
+export const LIVE_TICK_MS = 3_000;
 /** 라벨 상한(문자). */
 export const LABEL_MAX = 120;
 /**
@@ -108,10 +110,11 @@ export function jobAppTokenOpts(job: { homeless: boolean }, ttlSec: number, appS
 /**
  * (순수) 홈 없는 작업이 될 수 있나(#4891) — API 키 실행 · 앱 작업 · 프로젝트 없음 · 작업 폴더가 그 앱 폴더. 어기면 사유, 맞으면 null.
  *  구독은 그 사람의 로그인(홈)으로만 돌고, 프로젝트 폴더는 사람 경계(공개범위)라 홈 없는 자리에 붙이지 않는다. 홈 없는 작업이 아니면 null.
+ *  예외 하나(#6667): 에이전트의 작업(agent)은 그 에이전트에 지정한 구독으로도 홈 없이 돈다 — 그 사람의 홈은 붙이지 않고 접근 토큰만 판의 env 로 빌린다(agent-runtime/job-bridge.leasedEnv).
  */
-export function homelessJobRefusal(job: { homeless?: boolean; account_kind: string; app_id: string | null; project_id: number | null; cwd: string }): string | null {
+export function homelessJobRefusal(job: { homeless?: boolean; account_kind: string; account_member?: string | null; app_id: string | null; project_id: number | null; cwd: string }, agent = false): string | null {
   if (job.homeless !== true) return null;
-  if (job.account_kind !== "api_key") return "홈 없는 작업은 API 키 실행만 됩니다";
+  if (job.account_kind !== "api_key" && !(agent && job.account_kind === "subscription" && job.account_member)) return "홈 없는 작업은 API 키 실행만 됩니다";
   if (!job.app_id || !APP_ID_RE.test(job.app_id)) return "홈 없는 작업은 앱 작업만 됩니다";
   if (job.project_id != null) return "홈 없는 작업은 프로젝트 폴더에서 돌 수 없습니다(앱 폴더에서만)";
   if (job.cwd !== appFolderCwd(job.app_id)) return "홈 없는 작업의 작업 폴더는 그 앱 폴더여야 합니다";
@@ -343,14 +346,17 @@ export const AUTH_FAIL_RE = /(not logged in|please run \/login|invalid api key|a
  * (순수) 판의 마지막 보고 → 작업 상태·오류 문장.
  *  · 판이 끊었으면 그 사유(시간 초과 · 취소).
  *  · 하네스가 result 이벤트를 냈고 오류가 아니면 done — 종료코드가 0 이 아니어도 답이 있으면 답을 믿는다(하네스는 답을 내고 1 로 끝날 때가 있다).
- *  · 그 밖은 failed — 자격 문제로 보이면 «AI 연결 필요», 아니면 종료코드와 stderr 꼬리.
+ *  · 그 밖은 failed — 자격 문제로 보이면 «AI 연결 필요»(무엇을 고쳐야 하는지는 실행 계정의 종류로 가른다 — #6667), 아니면 종료코드와 stderr 꼬리.
  */
-export function finalOutcome(r: RunnerReport): { status: "done" | "failed" | "timeout" | "canceled"; error: string | null } {
+export function finalOutcome(r: RunnerReport, accountKind: "subscription" | "api_key"): { status: "done" | "failed" | "timeout" | "canceled"; error: string | null } {
   if (r.stopped === "canceled") return { status: "canceled", error: "취소했습니다" };
   if (r.stopped === "timeout") return { status: "timeout", error: "실행 시간 상한을 넘겨 멈췄습니다" };
   if (r.result && !r.result.is_error && typeof r.result.text === "string") return { status: "done", error: null };
   const blob = `${r.result?.text ?? ""}\n${r.stderr_tail ?? ""}`;
-  if (AUTH_FAIL_RE.test(blob)) return { status: "failed", error: "AI 연결 필요 — 실행 계정의 Claude 로그인이 없거나 만료됐습니다" };
+  if (AUTH_FAIL_RE.test(blob)) {
+    if (accountKind !== "api_key") return { status: "failed", error: "AI 연결 필요 — 실행 계정의 Claude 로그인이 없거나 만료됐습니다" };
+    return { status: "failed", error: /credit balance is too low/i.test(blob) ? "AI 연결 필요 — 워크스페이스 API 키의 크레딧이 모자랍니다" : "AI 연결 필요 — 워크스페이스 API 키가 맞지 않습니다. 관리자가 새 키를 등록해야 합니다" };
+  }
   if (r.result?.is_error) return { status: "failed", error: `하네스가 오류로 끝났습니다(${r.result.subtype ?? "error"}): ${(r.result.text ?? "").slice(0, 300)}` };
   const tail = (r.stderr_tail ?? "").trim().split("\n").slice(-3).join(" / ").slice(0, 400);
   return { status: "failed", error: `하네스가 답 없이 끝났습니다(종료코드 ${r.exit_code ?? "?"}${r.signal ? ` · ${r.signal}` : ""})${tail ? `: ${tail}` : ""}` };

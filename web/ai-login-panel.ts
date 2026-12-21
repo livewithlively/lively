@@ -85,7 +85,33 @@ export interface AiLoginPanel {
   /** 로그인을 띄운다. 사람이 [로그인]을 눌렀으면 restart — 지난 시도의 코드는 이미 죽었다(#2232). */
   run(restart?: boolean): void;
   dispose?(): void;
+  /** (#6324) 로그인을 받는 중이거나, 끝났지만 같은 칸에서 둘째 걸음을 받는 중 — 부른 쪽은 그동안 칸을 걷지 않는다(줄이 «연결됨» 이 돼도). */
+  holding?(): boolean;
+  /** (#6324) 부른 쪽이 그 로그인이 된 것을 칸보다 먼저 봤다(목록을 다시 읽었다) — 칸이 끝을 기다리지 않고 지금 마친다(둘째 걸음을 묻는다). */
+  settle?(): void;
 }
+
+/** (#6324) 로그인 뒤 같은 칸에서 이어 받을 둘째 걸음의 칸 — [AI 계정 연결] 의 자료 정리 승인 칸(me-ai headlessLoginPanel)과 같은 꼴. */
+export interface AiLoginSeatPart { panel: HTMLElement; run(restart?: boolean): void; stop(): void }
+/**
+ * (#6324) 로그인을 마친 뒤 같은 칸에서 이어 받을 것 — 부른 쪽이 서버에 물어 정한다(lib/connect-hub-view loginNext).
+ *  central — 이 PC 로그인 뒤 라이블리 서버(중앙 컴퓨터) 로그인(more — 그 뒤에 자료 정리 승인이 하나 더 남는다: 세션 로그인을 빌려 쓰지 않는 워크스페이스)
+ *  seat — 자료 정리 승인 칸(make 가 만든다 · done 은 승인이 끝났을 때 부른다).
+ */
+export type AiLoginNext = { kind: 'central'; more?: boolean } | { kind: 'seat'; make(done: () => void): AiLoginSeatPart } | null;
+/** (#6324) 둘째 걸음의 말 — 첫 로그인을 시작할 때(미리) · 마친 뒤(머리 줄). */
+export const LOGIN_NEXT_COPY = {
+  aheadCentral: '로그인은 두 번이에요. 이 컴퓨터 로그인을 마치면 라이블리 서버 로그인을 이 칸에서 이어서 열어 드려요.',
+  aheadSeat: '로그인은 두 번이에요. 로그인을 마치면 자료 정리용 허용을 이 칸에서 이어서 열어 드려요.',
+  aheadThree: '로그인은 세 번이에요. 이 컴퓨터 로그인을 마치면 라이블리 서버 로그인과 자료 정리용 허용을 이 칸에서 이어서 열어 드려요.',
+  doneCentral: '✓ 이 컴퓨터에 로그인했어요',
+  nextCentral: '라이블리 서버에도 한 번 로그인하면 끝나요. (2/2)',
+  nextCentralMore: '라이블리 서버에도 한 번 로그인해 주세요. (2/3)',
+  doneSeat: '✓ 로그인했어요',
+  nextSeat: '자료 정리용으로 한 번만 더 허용하면 끝나요. (2/2)',
+  doneServer: '✓ 라이블리 서버에 로그인했어요',
+  nextSeatLast: '자료 정리용으로 한 번만 더 허용하면 끝나요. (3/3)',
+} as const;
 
 /**
  * (#5965) 로그인의 모양 — 사람이 브라우저에서 무엇을 하나. 서버 ai-login-flow.ts 의 SHOWS_CODE 와 같은 갈래다.
@@ -200,10 +226,27 @@ export const AI_LOGIN_PHASE = 'ai-login-phase';
  *  opts.central(#6237) — **중앙 컴퓨터(서버의 내 홈)** 에 로그인한다. 이 PC 에 AI 도구를 까는 걸음(#6220 runTool)을 건너뛴다 —
  *   중앙 로그인에는 이 PC 의 도구가 필요 없다. 중앙에서는 앱 로그인을 건너뛰고 제공자의 코드 로그인 경로를 쓴다.
  *  opts.onDone(#5999) — **이번 시도로** 로그인이 새로 됐다. 이미 로그인돼 있던 사람의 [다시 로그인] 은 서버의 «로그인됨» 만으로는 끝을 알 수 없다.
+ *  opts.then(#6324 원준 2026-12-20 «왜 일을 여러번하게하는거야») — 로그인을 마치면 묻는다: 서버가 더 필요하다고 하면 **이 칸에서** 둘째 걸음을 잇는다
+ *   (이 PC 로그인 뒤 서버 로그인 · 로그인 뒤 자료 정리 승인). 나중에 다른 창이 «한 번 더 로그인» 을 묻지 않게. peek — 시작할 때 미리 물어 «두 번» 을 알린다.
  */
-export function aiLoginPanel(a: AiLoginAccount, reload: () => void | Promise<void>, opts: { guide?: boolean; headless?: boolean; central?: boolean; onCentral?: () => void; onDone?: () => void } = {}): AiLoginPanel {
+export function aiLoginPanel(a: AiLoginAccount, reload: () => void | Promise<void>, opts: { guide?: boolean; headless?: boolean; central?: boolean; onCentral?: () => void; onDone?: () => void; then?: (o: { pc: boolean; peek?: boolean }) => Promise<AiLoginNext> } = {}): AiLoginPanel {
   const panel = el('div', { class: 'aiacct-login' + (opts.guide ? ' ob-guide' : ''), hidden: true });
   let handle: InlineLoginHandle | null = null;
+  //  (#6324) 둘째 걸음 — 어느 것을 잇는 중인가(null = 아직 첫 로그인) · 그동안 칸을 붙들어 둔다 · 서버 로그인으로 잇는 중이면 이 PC · 앱 길을 타지 않는다.
+  let chained: 'central' | 'seat' | null = null;
+  let holding = false;
+  //  잇는 칸(opts.then)은 로그인을 **시작할 때부터** 붙든다 — 칸이 끝을 알아채기(2초마다 잰다) 전에 목록이 먼저 다시 읽어(8초마다)
+  //   줄이 «연결됨» 이 되면 칸이 걷혀 둘째 걸음을 잃는다(격리 리뷰 2026-12-20). 끝(end)에서 놓는다.
+  let armed = false;
+  let more = false;   // 서버 로그인 뒤에 승인이 하나 더 남는다(세 걸음)
+  let routePc = false;   // 지금 받는 로그인이 이 PC 의 것인가 — 부른 쪽이 먼저 끝을 봤을 때(settle) 쓴다
+  const arm = (): void => { if (opts.then && !chained) armed = true; };
+  //  취소 · 실패 · 중앙 로그인으로 옮김 — 이 칸은 더 받지 않는다(둘째 걸음을 받는 중이면 그대로 둔다).
+  const disarm = (): void => { if (!chained && !holding) armed = false; };
+  let serverNext = false;
+  let nextHead: HTMLElement | null = null;
+  let lastPc = false;   // 방금 마친 로그인이 이 PC 의 것인가(runApp pc)
+  let seated = false;   // 이 칸이 자료 정리용(서버로 올리는 로그인)까지 이미 했다(runApp withHeadless) — 서버가 늦게 알아도 승인을 또 잇지 않는다
   //  (#6015) 앱 로그인 — 사람이 [코드로 로그인] 을 골랐거나 이 서버가 넘겨받지 않으면 종전 길로 옮기고 돌아오지 않는다.
   let viaCode = false;
   //  (#6220) 사람이 [설치 없이 로그인] 을 골랐다 — 이 칸에서는 다시 도구를 청하지 않고 종전 로그인으로 간다(viaCode 와 같은 뜻).
@@ -284,7 +327,43 @@ export function aiLoginPanel(a: AiLoginAccount, reload: () => void | Promise<voi
   };
 
   /** 끝났다 — 칸을 한 줄로 접고 잠시 뒤 부른 쪽이 상태를 다시 읽게 한다(두 카드 공통). */
-  const finish = (text: string) => { try { opts.onDone?.(); } catch (_) { /* 비치명 */ } note(''); panel.replaceChildren(el('div', { class: 'aiacct-ok', text })); setTimeout(() => void reload(), 800); };
+  const end = (text: string) => { holding = false; armed = false; delete panel.dataset.chain; note(''); panel.replaceChildren(el('div', { class: 'aiacct-ok', text })); setTimeout(() => void reload(), 800); };
+  //  (#6324) 첫 로그인을 마쳤다 — opts.then 이 있으면 둘째 걸음을 물어 이 칸에서 잇는다. 묻는 동안 칸을 붙들고(줄이 «연결됨» 이 돼도 걷지 않게) 마친 줄을 보인다.
+  //   목록은 첫 로그인이 끝난 그때 새로 읽는다(카드가 «연결됨» 이 된다) — 둘째 걸음을 잇는 동안 칸은 holding 이 붙든다.
+  const finish = (text: string) => {
+    try { opts.onDone?.(); } catch (_) { /* 비치명 */ }
+    if (!opts.then || chained === 'seat') { end(text); return; }
+    setTimeout(() => void reload(), 800);
+    //  prev — null: 첫 로그인을 마쳤다 · 'central': 둘째 걸음(서버 로그인)까지 마쳤다(세 걸음이면 승인이 남는다).
+    const prev = chained;
+    holding = true; panel.dataset.chain = 'ask';
+    note(''); panel.replaceChildren(el('div', { class: 'aiacct-ok', text }));
+    void opts.then({ pc: prev ? false : lastPc }).catch(() => null).then((n) => {
+      if (!holding || chained !== prev) return;
+      //  이 칸이 자료 정리용을 이미 올렸다(seated) · 서버 로그인 뒤에는 승인만 잇는다.
+      if (!n || !document.body.contains(panel) || (n.kind === 'seat' && seated) || (prev && n.kind !== 'seat')) { end(text); return; }
+      if (!prev && n.kind === 'central') more = n.more === true;
+      chained = n.kind; panel.dataset.chain = n.kind;
+      const done = prev ? LOGIN_NEXT_COPY.doneServer : n.kind === 'central' ? LOGIN_NEXT_COPY.doneCentral : LOGIN_NEXT_COPY.doneSeat;
+      const next = n.kind === 'central' ? (more ? LOGIN_NEXT_COPY.nextCentralMore : LOGIN_NEXT_COPY.nextCentral) : prev ? LOGIN_NEXT_COPY.nextSeatLast : LOGIN_NEXT_COPY.nextSeat;
+      nextHead = el('div', { class: 'aiacct-next', role: 'status' }, el('b', { text: done }), el('span', { text: next })) as HTMLElement;
+      if (n.kind === 'central') { serverNext = true; appSeq++; handle?.stop(); handle = null; panel.classList.toggle('ob-guide', !!opts.guide); run(true); return; }
+      handle?.stop(); handle = null;
+      const part = n.make(() => { if (holding) end(opts.guide ? '✓ 연결됐어요' : '✓ 로그인이 끝났어요'); });
+      part.panel.hidden = false; part.panel.classList.add('aiacct-inner');
+      panel.replaceChildren(nextHead, part.panel);
+      part.run(true);
+    });
+  };
+  /** (#6324) 시작할 때 둘째 걸음이 있을지 미리 묻고, 있으면 «로그인은 두 번이에요» 를 칸 맨 위에 둔다(첫 로그인이 끝나면 이어 열린다는 것). */
+  const ahead = (put: (line: HTMLElement) => void, alive: () => boolean, pc: boolean): void => {
+    if (!opts.then || chained) return;
+    void opts.then({ pc, peek: true }).catch(() => null).then((n) => {
+      //  늦게 온 답이 이미 마친 칸(✓ 줄)에 붙지 않게 — 마친 뒤(holding)에는 붙이지 않는다.
+      if (!n || !alive() || chained || holding) return;
+      put(noteLine('again', 'ob-gs-twice aiacct-ahead', n.kind === 'central' ? (n.more ? LOGIN_NEXT_COPY.aheadThree : LOGIN_NEXT_COPY.aheadCentral) : LOGIN_NEXT_COPY.aheadSeat));
+    });
+  };
   //  ⚠ **시작 자체가 실패하면 터미널로 떨어진다**(막다른 카드 금지의 실물). 두 카드(종전 카드 · 번호 안내)가 같이 쓴다.
   //   매니지드에서 이 카드는 멤버 중계 = **tmux 컨테이너**에서 로그인 명령을 돌리는데, #2454(이미지
   //   역할 분할)가 거기서 하네스 4종을 걷어냈다 — 그래서 «grok 없음» 이 난다(실측 2026-09-01).
@@ -383,6 +462,10 @@ export function aiLoginPanel(a: AiLoginAccount, reload: () => void | Promise<voi
    */
   const runApp = (bridge: AppLoginBridge, pc = false) => {
     const seq = ++appSeq;
+    routePc = pc;
+    //  (#6237) 이 PC 로그인 길에서 자료 정리용(서버로 올리는 로그인)은 ChatGPT 이고 이 서버가 앱의 로그인을 넘겨받을 때만 잇는다 —
+    //   못 받는 서버에서 «unsupported» 가 나면 이 PC 로그인까지 중앙 로그인으로 밀려난다.
+    const withHeadless = opts.headless === true && (!pc || (a.key === 'codex' && a.appLogin === true));
     const live = () => seq === appSeq && document.body.contains(panel);
     panel.classList.add('ob-guide');
     const list = el('ol', { class: 'ob-guide-steps' });
@@ -441,7 +524,7 @@ export function aiLoginPanel(a: AiLoginAccount, reload: () => void | Promise<voi
     let ended = false;
     let off: (() => void) | undefined;
     const stop = () => { ended = true; creepStop(); try { off?.(); } catch (_) { /* 이미 끊겼다 */ } off = undefined; };
-    const toCode = () => { phase('code'); stop(); if (pc && opts.onCentral) { phase('cancelled'); appSeq++; void bridge.aiLoginCancel?.().catch(() => {}); panel.replaceChildren(el('p', { text: '중앙 컴퓨터 로그인으로 이동했어요.' }), el('button', { type: 'button', class: 'ob-linkbtn', text: '이 컴퓨터에 다시 연결', onclick: () => run(true) })); opts.onCentral(); return; } viaCode = true; appSeq++; void bridge.aiLoginCancel?.().catch(() => { /* 멈출 것이 없다 */ }); panel.classList.toggle('ob-guide', !!opts.guide); run(true); };
+    const toCode = () => { phase('code'); stop(); if (pc && opts.onCentral) { phase('cancelled'); appSeq++; disarm(); void bridge.aiLoginCancel?.().catch(() => {}); panel.replaceChildren(el('p', { text: '중앙 컴퓨터 로그인으로 이동했어요.' }), el('button', { type: 'button', class: 'ob-linkbtn', text: '이 컴퓨터에 다시 연결', onclick: () => run(true) })); opts.onCentral(); return; } viaCode = true; appSeq++; void bridge.aiLoginCancel?.().catch(() => { /* 멈출 것이 없다 */ }); panel.classList.toggle('ob-guide', !!opts.guide); run(true); };
     phase('prep');
     panel.replaceChildren(list, failEl,
       el('div', { class: 'aiacct-foot' },
@@ -450,6 +533,8 @@ export function aiLoginPanel(a: AiLoginAccount, reload: () => void | Promise<voi
         el('button', { type: 'button', class: 'ob-linkbtn', text: '다시 시도', onclick: () => { stop(); void bridge.aiLoginCancel?.().catch(() => { /* 멈출 것이 없다 */ }); run(true); } }),
         noteEl,
         el('button', { type: 'button', class: 'ob-linkbtn aiacct-code-login', text: pc ? '중앙 컴퓨터에 로그인' : '코드로 로그인', onclick: toCode })));
+    //  (#6324) 이 길이 스스로 두 번 받지 않으면(ChatGPT 의 1/2 · 2/2 가 아니면) 둘째 걸음이 있을지 미리 알린다 — 칸 맨 위 한 줄.
+    if (!withHeadless) ahead((line) => panel.prepend(line), live, pc);
     //  앱이 알리는 진행 — 도구를 깔 때는 그 걸음을, 브라우저 로그인을 띄웠으면 그 말을 1번 걸음에 적는다.
     //   브라우저는 앱이 연다. 띄우고 잠깐 뒤에도 사람이 여기 있으면 다시 열 길을 준다.
     let reopenTimer: ReturnType<typeof setTimeout> | undefined;
@@ -475,9 +560,7 @@ export function aiLoginPanel(a: AiLoginAccount, reload: () => void | Promise<voi
       });
     } catch (_) { off = undefined; }
     void runAppAiLogin({
-      //  (#6237) 이 PC 로그인 길에서 자료 정리용(서버로 올리는 로그인)은 ChatGPT 이고 이 서버가 앱의 로그인을 넘겨받을 때만 잇는다 —
-      //   못 받는 서버에서 «unsupported» 가 나면 이 PC 로그인까지 중앙 로그인으로 밀려난다.
-      key: a.key, bridge, withHeadless: opts.headless === true && (!pc || (a.key === 'codex' && a.appLogin === true)),
+      key: a.key, bridge, withHeadless,
       readHeadless: () => api('/api/ui/me/headless'),
       alive: live,
       onStage: (st) => {
@@ -500,15 +583,19 @@ export function aiLoginPanel(a: AiLoginAccount, reload: () => void | Promise<voi
       if (!mine) return;
       phase(out.state === 'done' ? 'done' : out.state === 'failed' ? 'failed' : out.state === 'cancelled' ? 'cancelled' : 'code');
       if (out.state === 'done') {
+        seated = withHeadless && out.headless === 'done';   // 올리기를 **해냈을 때만** — 실패 · 건너뜀이면 승인을 이 칸에서 잇는다
         if (pc) {
+          lastPc = true;
           finish('✓ 이 컴퓨터에 연결됐어요');
           //  노드가 다시 재서 알리는 데 몇 초 걸린다(앱이 알림 파일을 바꾼다 → 노드가 2초 안에 본다) — 줄이 «연결됨» 으로 바뀔 때까지 몇 번 더 읽는다.
           for (const ms of [2500, 6000, 12000]) setTimeout(() => { if (document.body.contains(panel)) void reload(); }, ms);
           return;
         }
+        lastPc = false;
         finish(opts.guide ? '✓ 연결됐어요' : '✓ 로그인이 끝났어요'); return;
       }
       if (out.state === 'unsupported') { toCode(); return; }
+      disarm();   // 취소 · 실패 — 이 칸은 더 받지 않는다([다시 시도] 가 다시 붙든다). 나중에 줄이 «연결됨» 이 돼도 이 칸을 되살리지 않는다.
       wait.hidden = true; prep.hidden = true; reopen.hidden = true; twice.hidden = true; inst.hidden = true;
       //  취소는 오류가 아니다 — 다만 빈 칸으로 두면 기다리는 중인지 멈춘 것인지 알 수 없다. 한 줄만 적는다.
       if (out.state === 'failed') { failEl.textContent = out.error; failEl.hidden = false; note(''); }
@@ -544,6 +631,10 @@ export function aiLoginPanel(a: AiLoginAccount, reload: () => void | Promise<voi
   const startServer = (restart?: boolean) => {
     if (!isInlineCardHarness(a.key)) { void paintTerminal(); return; }
     const view = opts.guide ? paintGuide() : paintCard();
+    lastPc = false; routePc = false;
+    //  (#6324) 둘째 걸음으로 온 서버 로그인 — 첫 로그인을 마쳤다는 줄과 이 걸음이 마지막이라는 줄을 맨 위에(다시 시도로 다시 그려도).
+    if (serverNext && nextHead) panel.prepend(nextHead);
+    else ahead((line) => panel.prepend(line), () => document.body.contains(panel) && !serverNext, false);
     handle = startInlineAiLogin(a.key, view, { restart, alive: () => document.body.contains(panel) });
   };
 
@@ -584,7 +675,7 @@ export function aiLoginPanel(a: AiLoginAccount, reload: () => void | Promise<voi
     let off: (() => void) | undefined;
     const stop = (): void => { ended = true; bar.stop(); try { off?.(); } catch (_) { /* 이미 끊겼다 */ } off = undefined; };
     /** 서버 로그인으로 — 앱 길에서 붙인 번호 안내 모양을 걷고(처음 설정이면 종전 안내가 다시 붙인다) 종전 칸을 그린다. */
-    const toServer = (): void => { stop(); phase('code'); appSeq++; panel.classList.toggle('ob-guide', !!opts.guide); note(''); startServer(restart); };
+    const toServer = (): void => { stop(); phase('code'); appSeq++; arm(); panel.classList.toggle('ob-guide', !!opts.guide); note(''); startServer(restart); };
     skip.onclick = () => { toolSkipped = true; toServer(); };
     retry.onclick = () => { stop(); run(true); };
     panel.replaceChildren(el('ol', { class: 'ob-guide-steps' }, sInst), failEl,
@@ -603,7 +694,7 @@ export function aiLoginPanel(a: AiLoginAccount, reload: () => void | Promise<voi
       const mine = live();
       if (!mine) { if (seq === appSeq) stop(); return; }
       if (out.state === 'ready') { toServer(); return; }
-      stop();
+      stop(); disarm();
       bar.node.hidden = true; prep.hidden = true; skip.hidden = false; retry.hidden = false;
       phase(out.state === 'failed' ? 'failed' : 'cancelled');
       //  취소는 오류가 아니다 — 다만 빈 칸으로 두면 기다리는 중인지 멈춘 것인지 알 수 없다. 한 줄만 적는다.
@@ -614,16 +705,28 @@ export function aiLoginPanel(a: AiLoginAccount, reload: () => void | Promise<voi
 
   const run = (restart?: boolean) => {
     panel.hidden = false;
+    //  (#6324) 잇는 칸은 시작부터 붙든다(armed 머리말). 목록이 먼저 끝을 보면 settle 로 마친다.
+    arm();
     //  (#6237) 앱 안의 Claude · ChatGPT — [연결] 은 이 PC 에 로그인한다(서버로 올리지 않는다). 중앙 로그인 자리(opts.central) ·
     //   사람이 [중앙 컴퓨터에 로그인] 을 고른 뒤(viaCode)는 아래 종전 길이다.
     const pcb = appPcBridge();
-    if (pcb && appPcRoute({ key: a.key, bridge: pcb, central: opts.central, forced: viaCode }) === 'pc') { handle?.stop(); handle = null; runApp(pcb, true); return; }
+    if (!serverNext && pcb && appPcRoute({ key: a.key, bridge: pcb, central: opts.central, forced: viaCode }) === 'pc') { handle?.stop(); handle = null; runApp(pcb, true); return; }
     const bridge = appBridge();
-    if (!opts.central && bridge && appLoginRoute({ appLogin: a.appLogin, bridge, forced: viaCode }) === 'app') { handle?.stop(); handle = null; runApp(bridge); return; }
+    if (!serverNext && !opts.central && bridge && appLoginRoute({ appLogin: a.appLogin, bridge, forced: viaCode }) === 'app') { handle?.stop(); handle = null; runApp(bridge); return; }
     //  (#6220) 앱 안의 Claude — 이 PC 에 Claude Code 가 있게 한 뒤 종전 로그인으로 잇는다(runTool 머리말). 구 앱 · 브라우저는 곧바로 종전 로그인.
-    const tool = opts.central ? null : appToolBridge();
+    const tool = opts.central || serverNext ? null : appToolBridge();
     if (tool && appToolRoute({ key: a.key, bridge: tool, skipped: toolSkipped }) === 'ensure') { handle?.stop(); handle = null; runTool(tool, restart); return; }
     startServer(restart);
   };
-  return { panel, run };
+  //  ⚠ dispose 를 두지 않는다 — 목록은 dispose 가 있는 칸을 «닫으면 걷는다»(onboarding-ai showPanel). 이 칸은 닫아도 숨긴 채 이어 간다.
+  //   이어 받던 승인 칸은 이 칸 안에 붙어 있어 이 칸이 떨어지면 같이 떨어지고, 제 폴링도 스스로 멈춘다(alive).
+  const settle = (): void => {
+    if (!armed || holding || chained) return;
+    appSeq++; handle?.settle?.(); handle?.stop(); handle = null;
+    lastPc = routePc;
+    delete panel.dataset.wait; panel.dataset.phase = 'done';
+    try { panel.dispatchEvent(new CustomEvent(AI_LOGIN_PHASE, { bubbles: true, detail: { key: a.key, brand: AI_BRAND[a.key] || a.label, phase: 'done', pct: null, index: 1, total: 1 } as AiLoginPhaseDetail })); } catch (_) { /* 비치명 */ }
+    finish(routePc ? '✓ 이 컴퓨터에 연결됐어요' : opts.guide ? '✓ 연결됐어요' : '✓ 로그인이 끝났어요');
+  };
+  return { panel, run, holding: () => holding || armed, settle };
 }

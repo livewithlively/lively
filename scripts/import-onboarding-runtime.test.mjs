@@ -23,10 +23,17 @@ async function run() {
   const keys = ['claude', 'codex', 'antigravity', 'cursor', 'grok'];
   let accounts = keys.map((key) => ({ key, label: key, installed: true, loggedIn: false, scope: 'member' })), devices = [];
   const centralLogouts = [], pcActions = [], changesCentral = [];
+  let pendingPcIdentity, delayPcIdentity = false;
   const drawer = () => document.querySelector('.cnh-account-drawer');
   const press = async (box, label) => { [...box.querySelectorAll('button')].find(b => b.textContent === label).click(); await sleep(); };
   window.fetch = async (url, init) => {
-    const p = new URL(String(url), location.href).pathname;
+    const target = new URL(String(url), location.href), p = target.pathname;
+    if (p.endsWith('/ai-accounts/identity')) {
+      const ai = target.searchParams.get('ai'), node = target.searchParams.get('node');
+      if (delayPcIdentity && node) return new Promise(resolve => { pendingPcIdentity = resolve; });
+      return response({ identity: ai === 'claude' && !node ? 'central@example.test'
+        : ai === 'codex' && node === 'my-macbook' ? 'laptop@example.test' : null });
+    }
     if (p.endsWith('/ai-accounts/logout')) {
       const { harness } = JSON.parse(init.body); centralLogouts.push(harness);
       accounts.find(a => a.key === harness).loggedIn = false;
@@ -63,6 +70,7 @@ async function run() {
   check('confirmed login changes card to connected', !!item(0).querySelector('.ob-ai-ok'));
   await press(item(0), '계정 관리');
   check('no logout is offered without explicit central capability', drawer().textContent.includes('중앙 컴퓨터') && !drawer().querySelector('.cnh-account-out'));
+  check('central account drawer shows the provider email', drawer().textContent.includes('로그인 계정') && drawer().textContent.includes('central@example.test'));
   await press(drawer(), '×');
   accounts[0].canLogout = true; await mounted.reload();
   await press(item(0), '계정 관리');
@@ -88,17 +96,26 @@ async function run() {
   check('failed account query keeps central device and a retry action', selector.textContent.includes('중앙 컴퓨터') && [...host.querySelectorAll('button')].some((b) => b.textContent === '다시 시도'));
   mounted.destroy(); apiMode = 'normal';
   let tools = [{ id: 'claude', detected: false }, { id: 'codex', detected: false }], changes = new Set();
-  devices = [{ id: 'my-macbook', name: 'My MacBook', online: true, harnesses: ['claude', 'codex'], logins: { claude: false, codex: false } }, { id: 'desktop-pc', name: 'Office Desktop', online: true, harnesses: [], logins: {} }];
+  //  #6555 — 이름은 일부러 잰 배터리와 어긋나게 둔다(그림은 이름이 아니라 연결 프로그램이 잰 값을 따른다).
+  devices = [{ id: 'my-macbook', name: 'My MacBook', online: true, harnesses: ['claude', 'codex'], logins: { claude: false, codex: false }, hardware: { battery: false, lid: false } }, { id: 'desktop-pc', name: 'Office Desktop', online: true, harnesses: [], logins: {}, hardware: { battery: true, lid: true } }];
   window.livelyDesktop = { computer: { state: async () => ({ tools, node: { id: 'my-macbook', running: true, connected: true }, gatewayUrl: location.origin }), onChange: (f) => { changes.add(f); return () => changes.delete(f); }, aiPcLogin: () => { localCalls++; return new Promise(() => {}); } } };
   accounts = keys.map((key) => ({ key, label: key, installed: true, loggedIn: false, scope: 'member' }));
   mount(); await mounted.reload(); await sleep();
   check('current PC with no detected tools offers install despite central installation', go(0)?.textContent === '설치' && go(1)?.textContent === '설치');
   check('installation warning and one-is-enough copy are absent', !host.textContent.includes('설치가 필요') && !host.closest('.cnh').textContent.includes('하나만'));
   check('server laptop and desktop have distinct device icons', new Set([...selector.querySelectorAll('.cnh-device-icon svg')].map((n) => n.dataset.kind)).size === 3);
+  const kindOf = (id) => selector.querySelector(`.cnh-device[data-device-id="${id}"] .cnh-device-icon svg`)?.dataset.kind;
+  check('measured battery beats the name: "My MacBook" without battery is a desktop, "Office Desktop" with battery is a laptop',
+    kindOf('@this') === 'desktop' && kindOf('desktop-pc') === 'laptop' && kindOf('@central') === 'server');
   const rect = (n) => n.getBoundingClientRect();
   const local = selector.querySelector('.cnh-device');
   const left = (node) => { const range = document.createRange(); range.selectNodeContents(node); return rect(range).left; };
-  check('dot precedes the icon and the icon precedes the label', rect(local.querySelector('.cnh-device-dot')).right < rect(local.querySelector('.cnh-device-icon')).left && rect(local.querySelector('.cnh-device-icon')).right < rect(local.querySelector('b')).left);
+  //  (#6553) 두 줄 격자 — 1행: 아이콘 · 이름 / 2행: 켜짐 점(아이콘 바로 아래 가운데) · 연결 정보. 이름과 연결 정보는 같은 왼쪽 선.
+  const mid = (r) => ({ x: (r.left + r.right) / 2, y: (r.top + r.bottom) / 2 });
+  const [dotR, iconR, nameR, statusR] = ['.cnh-device-dot', '.cnh-device-icon', 'b', '.cnh-device-status'].map((s) => rect(local.querySelector(s)));
+  check('icon sits beside the name on the first line', iconR.right < nameR.left && Math.abs(mid(iconR).y - mid(nameR).y) < 2);
+  check('dot sits under the icon on the second line, level with the status', dotR.top >= iconR.bottom && Math.abs(mid(dotR).x - mid(iconR).x) < 1 && Math.abs(mid(dotR).y - mid(statusR).y) < 2);
+  check('name and status start on the same left edge', Math.abs(nameR.left - statusR.left) < 1);
   check('no empty logo gap before the status', Math.abs(left(local.querySelector('b')) - left(local.querySelector('.cnh-device-status').lastChild)) < 1);
   const tab = rect(selector.querySelector('.cnh-device')), more = rect(selector.querySelector('.cnh-device-more'));
   check('plus control matches the device card vertical position and height', Math.abs(tab.y - more.y) < 1 && Math.abs(tab.height - more.height) < 1);
@@ -110,6 +127,7 @@ async function run() {
   tools = []; await mounted.reload(); check('an omitted app tool probe preserves verified node login facts', !!item(1).querySelector('.ob-ai-ok'));
   await press(item(1), '계정 관리');
   check('old desktop cannot log out central by mistake', drawer().textContent.includes('업데이트') && !drawer().querySelector('.cnh-account-out'));
+  check('current PC asks for the registered PC and provider', drawer().textContent.includes('laptop@example.test') && !drawer().textContent.includes('central@example.test'));
   await press(drawer(), '×');
   const pc = window.livelyDesktop.computer;
   pc.aiPcLogout = async ({harness}) => { pcActions.push('out ' + harness); return {ok:true}; };
@@ -119,6 +137,13 @@ async function run() {
   pc.aiPcLogout = async () => ({ok:false,cancelled:true});
   await press(item(1), '계정 관리'); await press(drawer(), '계정 변경');
   check('native cancellation never starts re-login', !!drawer() && pcActions.length === 2 && centralLogouts.length === 1);
+  await press(drawer(), '×');
+  delayPcIdentity = true;
+  await press(item(1), '계정 관리');
+  check('account lookup stays pending in its own device drawer', drawer().textContent.includes('확인 중'));
+  devices.shift(); await mounted.reload();
+  pendingPcIdentity(response({ identity: 'previous@example.test' })); await sleep();
+  check('device removal closes the drawer and drops its late identity', !drawer() && active().dataset.device === '@central' && !host.textContent.includes('previous@example.test'));
   mounted.destroy(); host.closest('.cnh').remove(); delete window.livelyDesktop;
   const hubRoot = document.getElementById('hub');
   APP.state.me = { userId: 'fixture', first_run: true, scopes: ['memory', 'terminal', 'context'] };

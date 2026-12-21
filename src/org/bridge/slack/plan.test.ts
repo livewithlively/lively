@@ -587,3 +587,41 @@ test("N11 이어 쓴 다른 사람의 개인 칸 — 다리의 app_id 는 못 �
   const re = normalizeBridgeInput({ id: "ops", app_id: "bossapp", app_token: "slack_bridge_app:ops", bot_token: "slack_bridge_bot:ops" }, prev, "boss");
   assert.equal(re.app_id, "bossapp", "조직 금고로 다시 적으면 된다");
 });
+
+// ── #6584 에이전트만 받는 다리 — 넘길 앱(app_id · route) 없이 선다 ──
+//  엣지 표(행마다 시험 하나)
+//   A1 agent_only 면 app_id · route 없이 저장된다(둘 다 빈 글) · 적어 주면 종전처럼 꼴을 본다
+//   A2 agent_only 가 아니면 종전 그대로 400(app_id · route 각각) · 웹훅 다리는 agent_only 를 줘도 면제가 없다
+//   A3 agent_only 를 끄는데 app_id 가 비면 400 · 앱과 라우트를 함께 적으면 끌 수 있다 · 생략한 고치기는 면제를 이어 쓴다
+const noApp = { id: "team", transport: "slack_socket", app_token: "slack_bridge_app:team", bot_token: "slack_bridge_bot:team" };
+
+test("A1 에이전트만 받는 슬랙 다리 — app_id · route 없이 저장된다", () => {
+  const b = normalizeBridgeInput({ ...noApp, agent_only: true }, null, "boss");
+  assert.equal(b.agent_only, true); assert.equal(b.app_id, "", "DB 칸에는 빈 글"); assert.equal(b.route, "", "DB 칸에는 빈 글");
+  assert.equal(normalizeBridgeInput({ ...noApp, agent_only: true, app_id: "", route: "" }, null, "boss").app_id, "", "빈 글로 적어도 같다");
+  //  적어 주면 종전 검사 그대로 — 면제는 «비워도 된다» 이지 «아무 글이나 된다» 가 아니다
+  throws400(() => normalizeBridgeInput({ ...noApp, agent_only: true, app_id: "Bad App!" }, null, "boss"), /app_id 형식/);
+  throws400(() => normalizeBridgeInput({ ...noApp, agent_only: true, app_id: "policy", route: "GET /api/x" }, null, "boss"), /POST/);
+  const both = normalizeBridgeInput({ ...noApp, agent_only: true, app_id: "policy", route: "/api/slack/event" }, null, "boss");
+  assert.equal(both.app_id, "policy"); assert.equal(both.route, "/api/slack/event");
+});
+
+test("A2 agent_only 가 아니면 종전 그대로 400 — 웹훅 다리에는 면제가 없다", () => {
+  throws400(() => normalizeBridgeInput(noApp, null, "boss"), /app_id/);
+  throws400(() => normalizeBridgeInput({ ...noApp, agent_only: false }, null, "boss"), /app_id/);
+  throws400(() => normalizeBridgeInput({ ...noApp, app_id: "policy" }, null, "boss"), /route/);
+  throws400(() => normalizeBridgeInput({ ...noApp, app_id: "policy", route: "" }, null, "boss"));
+  throws400(() => normalizeBridgeInput({ id: "hook", transport: "webhook", agent_only: true, verify: { kind: "token_query", secret_ref: "bridge_webhook:hook" } }, null, "boss"), /app_id/);
+});
+
+test("A3 agent_only 를 끄는데 app_id 가 비면 400 — 앱과 라우트를 함께 적어야 끈다", () => {
+  const made = normalizeBridgeInput({ ...noApp, agent_only: true }, null, "boss");
+  const prev = { ...made, status: {}, created_at: null, updated_at: null, updated_by: "boss" } as BridgeRow;
+  throws400(() => normalizeBridgeInput({ id: "team", agent_only: false }, prev, "boss"), /app_id.*agent_only/);
+  throws400(() => normalizeBridgeInput({ id: "team", agent_only: false, app_id: "policy" }, prev, "boss"), /route/);
+  const off = normalizeBridgeInput({ id: "team", agent_only: false, app_id: "policy", route: "/api/slack/event" }, prev, "boss");
+  assert.equal(off.agent_only, false); assert.equal(off.app_id, "policy");
+  //  생략한 고치기(끄기 · 채널)는 면제를 이어 쓴다 — 빈 app_id 때문에 다리를 끌 수도 없게 되지 않는다
+  const paused = normalizeBridgeInput({ id: "team", enabled: false }, prev, "boss");
+  assert.equal(paused.enabled, false); assert.equal(paused.agent_only, true); assert.equal(paused.app_id, "");
+});

@@ -6,6 +6,7 @@ import { itemsPool } from "../../db/client.js";
 import { isScope, DANGEROUS_SCOPES, SAFE_SCOPES } from "../../auth/scopes.js";
 import { memberGrants, principalGrants, type Grants, effectiveScopes, DANGEROUS_PERMISSIONS } from "../../auth/permissions.js";
 import { teamAccessSql } from "./team-access-sql.js";
+import type { RunRef } from "../../context.js";
 import { audit, sha256 } from "./audit.js";
 
 // ── auth_token (DB 기반 bearer) ──
@@ -51,13 +52,20 @@ export async function mintToken(input: {
    *   깨지지 않게. 상한을 실은 발급은 그때 실패한다(작업이 돌지 않는다 — 닫힌 쪽).
    */
   toolCeiling?: readonly string[] | null;
+  /**
+   * 실행 토큰(#6666) — 이 토큰이 어느 워크스페이스의 어느 실행인가. toolCeiling · expiresInSec 와 함께만 — 상한도 만료도 없는 실행 토큰은 만들지 않는다.
+   *  이 토큰은 사람 구성원의 신원으로도 구울 수 있다(본인 확인과 동의가 끝난 1:1 대화). 그래도 위험 권한은 실리지 않고, 부를 때마다 실행이 열려 있는지를 다시 본다.
+   */
+  runRef?: RunRef | null;
 }, actor?: string, source?: string, client?: pg.PoolClient): Promise<{ token: string; tokenHash: string; expiresAt: Date | null; followSafeScopes: boolean }> {
   if (input.appServerPrincipal === true && !input.appId) throw new Error("앱 서버 급 토큰은 앱 토큰(appId)이어야 한다");
   if (input.followSafeScopes === true && !input.memberId) throw new Error("비위험 권한 추종은 구성원 토큰(memberId)에만 건다");
   const exec = client ?? itemsPool;
   //  도구 상한은 앱 토큰에만 걸었다. #5827 1단계 — 에이전트 구성원(kind 'agent')의 작업 토큰도 건다(에이전트는 앱 동의가 아니라 자기 손발로 좁혀진다).
   //   사람 구성원 토큰에 상한을 거는 것은 지금처럼 거절한다(검증도 같은 판정 — verifyDbToken).
-  if (input.toolCeiling != null && !input.appId) {
+  const runRef = input.runRef ?? null;
+  if (runRef && (input.toolCeiling == null || input.appId || !input.memberId || !(Number(input.expiresInSec) > 0))) throw new Error("실행 토큰은 구성원 · 도구 상한 · 만료와 함께만 굽는다(앱 토큰은 아니다)");
+  if (input.toolCeiling != null && !input.appId && !runRef) {
     const kind = input.memberId ? ((await exec.query(`SELECT kind FROM org_member WHERE id=$1`, [input.memberId])).rows[0] as { kind?: string } | undefined)?.kind : undefined;
     if (kind !== "agent") throw new Error("도구 상한은 앱 토큰(appId) · 에이전트 구성원의 작업 토큰에만 건다");
   }
@@ -77,14 +85,14 @@ export async function mintToken(input: {
   //  follow_safe_scopes 칸도 tool_ceiling 처럼 **켤 때만** 적는다(롤 창에 다른 토큰의 발급이 «없는 칸» 으로 깨지지 않게).
   const insert = (withFollowSafe: boolean) => exec.query(
     `INSERT INTO auth_token(token_hash, user_id, scopes, projects, label, member_id, created_by,
-                            client_id, resource, app_id, expires_at, follow_member_scopes, app_server_principal${ceiling != null ? ", tool_ceiling" : ""}${withFollowSafe ? ", follow_safe_scopes" : ""})
+                            client_id, resource, app_id, expires_at, follow_member_scopes, app_server_principal${ceiling != null ? ", tool_ceiling" : ""}${withFollowSafe ? ", follow_safe_scopes" : ""}${runRef ? ", run_ref" : ""})
        VALUES($1,$2,$3::jsonb,$4::jsonb,$5,$6,$7,$8,$9,$11,
-              now() + ($10::int * interval '1 second'), $12, $13${ceiling != null ? ", $14::jsonb" : ""}${withFollowSafe ? ", true" : ""})
+              now() + ($10::int * interval '1 second'), $12, $13${ceiling != null ? ", $14::jsonb" : ""}${withFollowSafe ? ", true" : ""}${runRef ? ", $15::jsonb" : ""})
      RETURNING expires_at`,
     [tokenHash, input.userId, JSON.stringify(input.scopes),
      JSON.stringify(input.projects ?? ["*"]), input.label ?? null, input.memberId ?? null, actor ?? null,
      input.clientId ?? null, input.resource ?? null, ttl == null ? null : String(ttl), input.appId ?? null,
-     input.followMemberScopes === true, input.appServerPrincipal === true, ...(ceiling != null ? [ceiling] : [])],
+     input.followMemberScopes === true, input.appServerPrincipal === true, ...(ceiling != null ? [ceiling] : []), ...(runRef ? [JSON.stringify(runRef)] : [])],
   );
   let followSafe = input.followSafeScopes === true;
   let r: pg.QueryResult;
@@ -112,7 +120,7 @@ export async function mintToken(input: {
             clientId: input.clientId ?? null, resource: input.resource ?? null,
             followMemberScopes: input.followMemberScopes === true,
             ...(input.followSafeScopes === true ? { followSafeScopes: followSafe } : {}),
-            ...(input.toolCeiling != null ? { toolCeiling: [...input.toolCeiling] } : {}) }, actor, source, client);
+            ...(input.toolCeiling != null ? { toolCeiling: [...input.toolCeiling] } : {}), ...(runRef ? { run: runRef.run, ...(runRef.grant ? { grant: runRef.grant } : {}) } : {}) }, actor, source, client);
   const expiresAt = (r.rows[0] as { expires_at: string | null } | undefined)?.expires_at ?? null;
   return { token, tokenHash, expiresAt: expiresAt ? new Date(expiresAt) : null, followSafeScopes: followSafe };
 }
@@ -152,6 +160,19 @@ export async function listTokens(): Promise<TokenMeta[]> {
 //   not-found        → **아직 안 끝났다.** 올바른 핸들을 다시 찾아 다시 회수해야 한다.
 //  뒤의 둘을 한 값으로 뭉개면 마지막 줄이 사라진다 — 그게 정확히 아래 사고의 모양이었다.
 export type RevokeOutcome = "revoked" | "already-revoked" | "not-found";
+
+/**
+ * 그 실행의 토큰을 모두 거둔다(#6666) — 실행이 끝났거나(grant 없이) 허용 하나를 거뒀을 때(그 허용의 좁은 토큰만). 거둔 개수.
+ *  신원 전역 표라 워크스페이스를 함께 견준다 — 실행 번호는 워크스페이스마다 따로 센다. 칸이 아직 없는 롤 창이면 0(그런 토큰도 없다).
+ */
+export async function revokeRunTokens(ref: { ws: string; run?: string; grant?: string }): Promise<number> {
+  if (!ref.run && !ref.grant) return 0;
+  try {
+    return (await itemsPool.query(
+      `UPDATE auth_token SET revoked_at = now() WHERE run_ref IS NOT NULL AND revoked_at IS NULL AND run_ref->>'ws' = $1
+          AND ($2::text IS NULL OR run_ref->>'run' = $2) AND ($3::text IS NULL OR run_ref->>'grant' = $3)`, [ref.ws, ref.run ?? null, ref.grant ?? null])).rowCount ?? 0;
+  } catch (e) { if ((e as { code?: string })?.code === "42703") return 0; throw e; }
+}
 
 // client 를 넘기면 그 트랜잭션에서 UPDATE+audit 을 실행한다 — mintToken 과 대칭(#880 의 이유가 그대로 적용된다).
 //  회수와 교체가 갈리면 '구 토큰은 죽었는데 새 토큰은 안 붙은' 상태가 남는다(#2161 rotateNodeToken).
@@ -358,6 +379,17 @@ export interface DbTokenIdentity {
   followsMemberSafe?: true;
   /** 소스 한정 DB scope(db:<source>)가 실린 토큰의 소스 목록 — LivelyUser.dbSourceCeiling 으로 간다(dbSourceCeilingOf). */
   dbSourceCeiling?: string[];
+  /** 실행 토큰(#6666)이면 그 실행 — LivelyUser.run 으로 그대로 간다(bearer.ts 가 워크스페이스를 견준다). */
+  run?: RunRef;
+}
+
+/** (순수) auth_token.run_ref 의 값 → 실행. 꼴이 어긋나면 null — 그런 토큰은 받지 않는다(어느 실행인지 모르면 닫을 수도 거둘 수도 없다). */
+export function runRefOf(raw: unknown): RunRef | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const o = raw as Record<string, unknown>;
+  if (typeof o.ws !== "string" || !o.ws || typeof o.run !== "string" || !o.run) return null;
+  if (o.grant !== undefined && (typeof o.grant !== "string" || !o.grant)) return null;
+  return { ws: o.ws, run: o.run, ...(typeof o.grant === "string" ? { grant: o.grant } : {}) };
 }
 
 // 인증 경로(bearer.ts) — 평문 토큰 → 해시 조회. revoked 아니면 LivelyUser shape 반환, 아니면 null.
@@ -382,6 +414,8 @@ export async function verifyDbToken(token: string): Promise<DbTokenIdentity | nu
               to_jsonb(t) -> 'tool_ceiling' AS tool_ceiling,
               -- 비위험 권한 추종(#5712)도 같은 까닭으로 행에서 꺼낸다(칸이 없으면 NULL = 따르지 않음 — 종전 판정 그대로).
               to_jsonb(t) -> 'follow_safe_scopes' AS follow_safe_scopes,
+              -- 실행 토큰(#6666)도 같은 까닭으로 행에서 꺼낸다(칸이 없으면 NULL = 실행 토큰 아님).
+              to_jsonb(t) -> 'run_ref' AS run_ref,
               -- 구성원의 역할 · 개별 권한(#5799)도 같은 까닭으로 행에서 꺼낸다(칸이 없거나 구성원이 없으면 NULL = 옛 구성원).
               to_jsonb(m) -> 'role' AS member_role, to_jsonb(m) -> 'grants' AS member_grants,
               ${teamAccessSql("m.id")} AS member_team_access,
@@ -396,7 +430,7 @@ export async function verifyDbToken(token: string): Promise<DbTokenIdentity | nu
       member_state: string | null; member_kind: string | null; token_scopes: unknown; member_scopes: unknown; projects: unknown;
       follow_member_scopes: boolean | null; follow_safe_scopes: unknown; member_role: unknown; member_grants: unknown; member_team_access: unknown;
       client_id: string | null; resource: string | null; app_id: string | null; expires_epoch: string | null;
-      app_live: boolean | null; app_server_principal: boolean | null; tool_ceiling: unknown;
+      app_live: boolean | null; app_server_principal: boolean | null; tool_ceiling: unknown; run_ref: unknown;
     } | undefined;
     if (!row) return null;
     // JSONB scopes/projects 는 런타임에 무엇이든 될 수 있다(마이그레이션 버그·손상) → 보안 경계에서
@@ -425,13 +459,18 @@ export async function verifyDbToken(token: string): Promise<DbTokenIdentity | nu
     //   이 토큰은 위험 scope(admin · runtime)와 위험 권한(admin · secrets · harness)을 모두 뺀다 — 에이전트 구성원의 역할 · 팀(access_role ·
     //   access_grants)으로 관리 계열 권한이 들어와도 에이전트는 쓰지 못한다(관리자는 긴급 열람으로 모든 자료를 연다 · 격리 리뷰 R2 S11).
     const agentJobToken = row.tool_ceiling != null && !row.app_id && row.member_kind === "agent";
-    const liveScopes = agentJobToken ? scopes.filter((x) => !DANGEROUS_SCOPES.has(x as never)) : scopes;
+    //  #6666 실행 토큰 — 어느 실행인지 읽지 못하거나 · 상한이 없거나 · 앱 토큰에 붙어 있으면 받지 않는다. 사람의 신원이어도 위험 권한은 같이 뺀다
+    //   (관리자와의 1:1 대화라고 그 대화의 AI 가 관리자 권한을 갖지 않는다).
+    const run = row.run_ref == null ? null : runRefOf(row.run_ref);
+    if (row.run_ref != null && (!run || row.tool_ceiling == null || row.app_id || !row.member_id)) return null;
+    const confined = agentJobToken || run != null;
+    const liveScopes = confined ? scopes.filter((x) => !DANGEROUS_SCOPES.has(x as never)) : scopes;
     //  역할을 받은 구성원의 토큰이면 새 권한을 싣는다(#5799) = 구성원의 지금 권한 ∩ 이 토큰에 발급된 상한(같은 추종 규칙 — principalGrants).
     //   옛 구성원 · 구성원 없는 토큰은 싣지 않는다 — 위 scopes 가 종전 그대로 판정한다.
     const mg = row.member_id ? memberGrants(memberAccessRow) : undefined;
     const pg0 = mg === undefined ? undefined : principalGrants(mg,
       row.follow_member_scopes === true ? { follow: "all" } : { follow: followSafeScopes ? "safe" : "none", scopes: tokenScopes });
-    const grants = pg0 && agentJobToken ? Object.fromEntries(Object.entries(pg0).filter(([k]) => !DANGEROUS_PERMISSIONS.has(k as never))) as Grants : pg0;
+    const grants = pg0 && confined ? Object.fromEntries(Object.entries(pg0).filter(([k]) => !DANGEROUS_PERMISSIONS.has(k as never))) as Grants : pg0;
     //  #4891 — 앱 서버 급 표시는 앱 토큰에만 뜻이 있다. 앱 없이 켜져 있으면(있어선 안 되는 행) 받지 않는다 — 앱 도구 게이트가 안 걸린다.
     const appServer = row.app_server_principal === true;
     if (appServer && !row.app_id) return null;
@@ -440,12 +479,12 @@ export async function verifyDbToken(token: string): Promise<DbTokenIdentity | nu
     const ceilingRaw = row.tool_ceiling;
     const toolCeiling = ceilingRaw == null ? null
       : Array.isArray(ceilingRaw) && ceilingRaw.every((x) => typeof x === "string") ? (ceilingRaw as string[]) : [];
-    if (toolCeiling != null && !row.app_id && !agentJobToken) return null;
+    if (toolCeiling != null && !row.app_id && !confined) return null;
     //  구성원의 비위험 권한을 따르는 토큰인가(DbTokenIdentity.followsMemberSafe 머리말) — 구성원 토큰이고 OAuth · 앱 토큰이 아닐 때만.
     const held = new Set(tokenScopes);
     //  추종 토큰은 비위험 scope 를 구성원에게서 가져오고 박제를 보지 않으므로(computeEffectiveScopes) 소스 상한도 걸지 않는다 — 옛 주체와 역할 주체의 판정을 맞춘다.
     const dbSourceCeiling = row.follow_member_scopes === true || followSafeScopes ? null : dbSourceCeilingOf(tokenScopes);
-    const followsMemberSafe = !!row.member_id && !row.client_id && !row.app_id
+    const followsMemberSafe = !!row.member_id && !row.client_id && !row.app_id && !run
       && (row.follow_member_scopes === true || followSafeScopes || SAFE_SCOPES.every((s) => held.has(s)));
     // last_used 갱신은 베스트에포트(인증 핫패스 — 실패 무시).
     itemsPool.query(`UPDATE auth_token SET last_used_at=now() WHERE token_hash=$1`, [sha256(token)]).catch(() => {});
@@ -459,6 +498,7 @@ export async function verifyDbToken(token: string): Promise<DbTokenIdentity | nu
       ...(appServer ? { appServer: true as const } : {}),
       ...(toolCeiling != null ? { toolCeiling } : {}),
       ...(followsMemberSafe ? { followsMemberSafe: true as const } : {}),
+      ...(run ? { run } : {}),
       // numeric → JS number. NaN/음수는 만료없음으로 오독되면 안 되므로 유한수만 통과시킨다.
       expiresAt: row.expires_epoch == null ? null : (Number.isFinite(Number(row.expires_epoch)) ? Math.floor(Number(row.expires_epoch)) : null),
     };

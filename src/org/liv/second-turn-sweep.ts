@@ -221,6 +221,11 @@ async function runSweep(): Promise<{ fired: number; waited: number; gaveUp: numb
       await withTenant(tenant, () => raiseLivForDistill(sid, c.id))
         .catch((err) => logger.warn({ err, member: c.id, session: sid }, "리브 2턴 — 증류 등급으로 올리기 실패(그대로 넣는다)"));
       await withTenant(tenant, () => deliverPrompt(sid, prompt, { owner: c.id }));
+      //  (상민 2026-12-17) 가져오기 칸은 끝났다 — 그 세션에 남은 «지금 칸» 을 걷는다(턴 끝 훅이 정리 지시의 턴을 지난 칸으로 붙들지 않게 — sessions/connect-step.ts).
+      try {
+        const { dropStep, stepKey } = await import("../../sessions/connect-step.js");
+        withTenant(tenant, () => dropStep(stepKey(String(currentTenant()?.id ?? ""), c.id, sid)));
+      } catch (err) { logger.warn({ err, member: c.id, session: sid }, "리브 2턴 — 가져오기 칸을 걷지 못함(비치명)"); }
       // ⚠ 표식은 **그 워크스페이스 컨텍스트 안에서** 찍는다(#2265) — welcome 은 워크스페이스 칸에 살아서,
       //  컨텍스트 밖에서 쓰면 옛 최상위 자리에 남아 후보에서 안 빠진다(= 2턴이 매 tick 반복 발사된다).
       await withTenant(tenant, async () => {

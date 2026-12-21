@@ -4,6 +4,7 @@ import { aiLoginPanel, type AiLoginPanel } from '../ai-login-panel.js';
 import { AI_BRAND, AI_LOGO, AI_ORDER } from '../lib/ai-logos.js';
 import { boundElsewhere, readComputerState, type ComputerState } from '../lib/computer-rules.js';
 import { CENTRAL_DEVICE, deviceLogin, readImportDevices, visibleImportDevices, type ImportDevice } from '../lib/import-devices.js';
+import { computerKind } from '../lib/computer-kind.js';
 import { computerBridge } from './me-computer.js';
 import { openMeModal } from './me-modal.js';
 import { deviceTabSlider } from './import-device-slider.js';
@@ -95,6 +96,7 @@ export function mountDeviceAiList(host: HTMLElement, selector: HTMLElement, hook
     const changed = selected !== id;
     const d = current(id);
     if (!d) return;
+    if (changed) drawer?.close();
     selected = id;
     for (const [key, entry] of lists) { entry.host.hidden = key !== id; if (key !== id) entry.list.close?.(); }
     let entry = lists.get(id);
@@ -102,13 +104,30 @@ export function mountDeviceAiList(host: HTMLElement, selector: HTMLElement, hook
       const listHost = el('div', { class: 'ob-opt-cards ob-ai cnh-device-cards', id: tabId(id) + '-cards', role: 'tabpanel', 'aria-labelledby': tabId(id), 'data-device': id }) as HTMLElement;
       host.append(listHost);
       let firstPaint = true;
+      //  팝업의 ✕. (#6324) 가져오기의 큰 창 안(.cnh-login)에서는 칸이 창의 한 칸이라 ✕ 를 보이지 않는다(57-connect-hub.css) — 목록이 창과 페이지를
+      //   오가므로 단추는 그대로 두고 보이기만 가른다(창에서 돌아온 팝업에 ✕ 가 없지 않게).
+      const addClose = (): void => {
+        const panel = listHost.querySelector<HTMLElement>('.ob-ai-open > .aiacct-login');
+        if (panel && !panel.querySelector('.cnh-ai-close')) panel.prepend(el('button', { type: 'button', class: 'cnh-ai-close', 'aria-label': '연결 창 닫기', text: '✕', onclick: () => list.close?.() }));
+      };
       const list = mountAiList(listHost, { ...hooks, fixedCards: true, probe: d.central, alive,
         onOpen: (key) => {
           const device = current(id), account = list.row(key);
           if (!device || !account?.loggedIn || selected !== id || !alive()) return;
+          const node = device.local ? localNodeId : device.id;
           drawer?.close();
           drawer = accountDrawer({
             host: host.closest<HTMLElement>('.cnh') || host, device, account,
+            identity: async () => {
+              if (!device.online || (!device.central && !node)) return null;
+              const params = new URLSearchParams({ ai: key });
+              if (node && !device.central) {
+                params.set('node', node);
+                if (device.memberProfile) params.set('memberProfile', 'true');
+              }
+              const data = await api('/api/ui/me/ai-accounts/identity?' + params);
+              return typeof data?.identity === 'string' ? data.identity : null;
+            },
             usage: () => hooks.usage?.(key) ?? { apps: null, distill: '확인 중' },
             current: async () => {
               await loadFacts();
@@ -133,10 +152,12 @@ export function mountDeviceAiList(host: HTMLElement, selector: HTMLElement, hook
         createPanel: (a, reload) => {
           const target = current(id);
           if (!target?.online || a.disabled) return guidance(target || { ...d, online: false }, a);
-          if (target.central) return aiLoginPanel(a, reload, { guide: true, central: true });
+          //  (#6324) 로그인을 마치면 같은 칸에서 서버가 더 필요하다는 것(이 PC 로그인 뒤 서버 로그인 · 자료 정리 승인)을 잇는다 — 나중에 다른 창에서 다시 묻지 않게.
+          const then = hooks.afterLogin ? (x: { pc: boolean; peek?: boolean }) => hooks.afterLogin!(a.key, x) : undefined;
+          if (target.central) return aiLoginPanel(a, reload, { guide: true, central: true, then });
           const bridge = (window as unknown as { livelyDesktop?: { computer?: { aiPcLogin?: unknown } } }).livelyDesktop?.computer;
           if (target.local && ['claude', 'codex'].includes(a.key) && typeof bridge?.aiPcLogin === 'function') return aiLoginPanel(a, reload, {
-            guide: true, headless: true, onCentral: () => { if (!hooks.onLogin?.(a.key, true)) openCentral(a.key); },
+            guide: true, headless: true, then, onCentral: () => { if (!hooks.onLogin?.(a.key, true)) openCentral(a.key); },
           });
           if (!target.local && target.remoteAi && (a.key === 'claude' || a.key === 'codex')) {
             return devicePanel(target, a.key, a.installed === false, () => list.close?.(), reload,
@@ -147,8 +168,7 @@ export function mountDeviceAiList(host: HTMLElement, selector: HTMLElement, hook
         onPanel: (key) => {
           const index = AI_ORDER.indexOf(key);
           listHost.style.setProperty('--ai-tail', `${(Math.max(0, index) + .5) * 20}%`);
-          const panel = listHost.querySelector<HTMLElement>('.ob-ai-open > .aiacct-login');
-          if (panel && !panel.querySelector('.cnh-ai-close')) panel.prepend(el('button', { type: 'button', class: 'cnh-ai-close', 'aria-label': '연결 창 닫기', text: '✕', onclick: () => list.close?.() }));
+          addClose();
         },
         onRows: (ready) => {
           paintSelector(); hooks.onRows(ready);
@@ -158,10 +178,7 @@ export function mountDeviceAiList(host: HTMLElement, selector: HTMLElement, hook
           list.openCentral(key, options);
         },
       });
-      const observer = new MutationObserver(() => {
-        const panel = listHost.querySelector<HTMLElement>('.ob-ai-open > .aiacct-login');
-        if (panel && !panel.querySelector('.cnh-ai-close')) panel.prepend(el('button', { type: 'button', class: 'cnh-ai-close', 'aria-label': '연결 창 닫기', text: '✕', onclick: () => list.close?.() }));
-      });
+      const observer = new MutationObserver(addClose);
       observer.observe(listHost, { childList: true, subtree: true });
       entry = { host: listHost, list, observer }; lists.set(id, entry);
     } else {
@@ -180,7 +197,10 @@ export function mountDeviceAiList(host: HTMLElement, selector: HTMLElement, hook
     const logos = el('span', { class: 'cnh-device-logos', 'aria-hidden': 'true' }) as HTMLElement;
     for (const key of keys) { const logo = el('i') as HTMLElement; logo.innerHTML = AI_LOGO[key] || ''; logos.append(logo); }
     const icon = el('span', { class: 'cnh-device-icon', 'aria-hidden': 'true' }) as HTMLElement;
-    const kind = inMenu && /mac[ -]?mini|맥미니/i.test(d.name) ? 'mini' : d.central ? 'server' : /macbook|laptop|notebook|노트북/i.test(d.name + ' ' + d.id) ? 'laptop' : 'desktop';
+    //  #6555 — 노트북 · 데스크톱은 연결 프로그램이 잰 배터리로 가른다(내 컴퓨터와 같은 판정 lib/computer-kind.ts · 못 쟀을 때만 이름).
+    //   맥미니 그림은 더보기에서 데스크톱을 이름으로 한 번 더 나눌 때만 쓴다(배터리로는 맥미니 · 아이맥을 가를 수 없다).
+    const form = d.central ? null : computerKind(d.battery, d.name + ' ' + d.id);
+    const kind = !form ? 'server' : form === 'desktop' && inMenu && /mac[ -]?mini|맥미니/i.test(d.name) ? 'mini' : form;
     const shapes = { mini: '<rect x="2" y="6" width="20" height="12" rx="3"/><path d="M6 14h.1M14 14h4"/>', server: '<rect x="4" y="3" width="16" height="7" rx="2"/><rect x="4" y="14" width="16" height="7" rx="2"/><path d="M8 6.5h.01M8 17.5h.01M12 6.5h5M12 17.5h5"/>', laptop: '<rect x="5" y="4" width="14" height="12" rx="1.5"/><path d="M5 16 2 20h20l-3-4M10 20h4"/>', desktop: '<rect x="3" y="3" width="18" height="13" rx="2"/><path d="M12 16v5M8 21h8"/>' };
     icon.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" data-kind="${kind}">${shapes[kind]}</svg>`;
     const button = el('button', { type: 'button', class: inMenu ? 'cnh-choice' : 'cnh-device', 'data-device-id': d.id, role: inMenu ? null : 'tab',
@@ -300,6 +320,7 @@ export function mountDeviceAiList(host: HTMLElement, selector: HTMLElement, hook
       let pc: ComputerState | null = null;
       try { pc = readComputerState(await computerBridge()?.state()); } catch { /* Browser or old app. */ }
       if (!alive()) return;
+      const previousDevice = current(selected), previousLocalNodeId = localNodeId;
       accounts = data.accounts || [];
       devices = readImportDevices(data.devices);
       localNodeId = undefined;
@@ -317,6 +338,9 @@ export function mountDeviceAiList(host: HTMLElement, selector: HTMLElement, hook
         local.id = '@this'; local.local = true;
       }
       devices.push(central);
+      const selectedDevice = current(selected);
+      if (!selectedDevice || selectedDevice.memberProfile !== previousDevice?.memberProfile ||
+          (previousDevice?.online && !selectedDevice.online) || (selectedDevice.local && localNodeId !== previousLocalNodeId)) drawer?.close();
       if (firstFacts || !current(selected)) selected = devices.find((d) => d.local)?.id || CENTRAL_DEVICE;
       firstFacts = false;
     })().finally(() => { facts = null; });
@@ -358,6 +382,16 @@ export function mountDeviceAiList(host: HTMLElement, selector: HTMLElement, hook
   void reload();
   return { reload, row: (key) => accounts.find((a) => a.key === key) || null,
     close: () => lists.get(selected)?.list.close?.(),
+    //  (#6324) 남은 걸음을 받는 칸이 있는 기기 칸으로 옮겨 그 칸을 편다(다른 기기를 보고 있을 수 있다).
+    show: (key: string) => {
+      const all = [...lists];
+      const hit = all.find(([, e]) => !!e.host.querySelector(`.ob-ai-item[data-ai="${key}"] > .aiacct-login[data-chain]`))
+        ?? all.find(([, e]) => e.list.busy?.() === key);
+      if (!hit) { lists.get(selected)?.list.show?.(key); return; }
+      if (hit[0] !== selected) show(hit[0]);
+      hit[1].list.show?.(key);
+    },
+    busy: () => { for (const e of lists.values()) { const k = e.list.busy?.(); if (k) return k; } return null; },
     openCentral,
     pcStatus(node, ai) {
       if (firstFacts) return undefined;

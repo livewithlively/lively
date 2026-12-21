@@ -24,7 +24,7 @@ import { tenantContextMiddleware } from "./org/tenant-middleware.js";
 import { outboxRequestSweepMiddleware } from "./sessions/outbox-request-sweep.js";
 import { lookupWorkspace, workspaceForSession } from "./org/tenancy/registry.js";
 import { setToolCandidates } from "./mcp/mcp-surface.js";
-import { finishConsent, abandonConsent, describeMicrosoftConsentError, MICROSOFT_ADMIN_STATE } from "./org/credentials/oauth-broker.js";
+import { finishConsent, abandonConsent, describeMicrosoftConsentError, withConsentWorkspace, MICROSOFT_ADMIN_STATE } from "./org/credentials/oauth-broker.js";
 import { parseInstallCallback } from "./org/credentials/github-app.js";
 import { buildInstallBundle } from "./org/delivery/publish.js";
 import { domainmapWebhookRouter } from "./domainmap/webhook.js";
@@ -349,16 +349,18 @@ app.get("/oauth/callback", async (req, res) => {
   }
   if (q.error) {
     //  Microsoft 연결이면 «관리자 허용이 먼저»인지 가려 **다음 한 걸음**(관리자에게 보낼 링크)을 함께 준다.
-    const ms = q.state ? await describeMicrosoftConsentError(String(q.state), q.error, q.error_description).catch(() => null) : null;
-    if (q.state) await abandonConsent(String(q.state)).catch(() => { /* best-effort 정리 */ }); // 거부 시 임시 PKCE verifier 정리(리뷰 #1)
+    const st = String(q.state ?? "");
+    const ms = q.state ? await withConsentWorkspace(st, () => describeMicrosoftConsentError(st, q.error, q.error_description)).catch(() => null) : null;
+    if (q.state) await withConsentWorkspace(st, () => abandonConsent(st)).catch(() => { /* best-effort 정리 */ }); // 거부 시 임시 PKCE verifier 정리(리뷰 #1)
     if (ms) return res.status(400).send(oauthPage(ms.text, false, ms.adminLink ? { label: "회사 관리자에게 보낼 «조직 전체 허용» 링크", href: ms.adminLink } : null));
     return res.status(400).send(oauthPage(`인증이 거부되었습니다: ${q.error}`));
   }
   if (!q.code || !q.state) return res.status(400).send(oauthPage("code 또는 state 가 없습니다."));
   try {
     //  GitHub App 은 설치 직후 installation_id 를 함께 보낸다(#1881 G5) — 숫자만 통과시킨다(그 값이 API 경로에 들어간다).
-    const r = await finishConsent(String(q.state), String(q.code), undefined,
-      { installationId: parseInstallCallback(q).installationId });
+    //  콜백 요청엔 워크스페이스 신호가 없다 — 서버·프로필이 있는 워크스페이스 문맥은 state 로 연다(withConsentWorkspace).
+    const r = await withConsentWorkspace(String(q.state), () => finishConsent(String(q.state), String(q.code), undefined,
+      { installationId: parseInstallCallback(q).installationId }));
     res.send(oauthPage(`연결이 완료되었습니다 — ${r.serverName}. 이 창을 닫아도 됩니다.`, true));
   } catch (err) {
     logger.warn({ err: (err as Error).message }, "oauth 콜백 실패");
@@ -435,6 +437,9 @@ registerPreviewRoutes(app, verifier);
 //  띄운 뒤에야 공용 DB 에 새 칸을 만들고, 자체 호스팅도 스키마 체인이 listen 뒤에 돈다 — 재지 않고 받으면 그 사이 첫 프로젝트 조회가
 //  «없는 칸» 으로 실패한다. 없으면 초대제 없이 돌다가 칸이 생기는 대로 스스로 켜진다. DB 가 느려도 부팅을 붙잡지 않는다(3초 상한).
 await Promise.race([ensureInviteOnlyColumn(), new Promise((r) => setTimeout(r, 3_000).unref?.())]).catch(() => undefined);
+
+// #6667 메신저 대화 · 실행 — 신원 · 메신저 · 실행 코어를 잇는다. 요청을 받기 전에 한다(agent-runtime/connect.ts 머리말). 잇지 못해도 부팅은 간다 — 대화 방식만 닫혀 있고 종전 경로는 그대로다.
+await import("./agent-runtime/connect.js").then((m) => m.connectAgentRuntime()).catch((err) => logger.error({ err }, "[agent-runtime] 대화 · 실행을 잇지 못했다 — 대화 방식은 닫혀 있다"));
 
 const server = app.listen(PORT, BIND_HOST, () => {
   logger.info(`Lively gateway listening on ${BIND_HOST}:${PORT}/mcp`);

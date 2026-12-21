@@ -49,6 +49,9 @@ export const APP_INSTANCE_MULTIPLICITIES = ["single", "multiple"] as const;
 
 // OS가 직접 그리는 builtin 전용 renderer. 매니페스트에는 기록되지만, 소비자는 source.kind='builtin' 일 때만 신뢰한다.
 //  외부 앱이 같은 문자열을 선언해도 generic opaque iframe 경로를 벗어나지 못한다.
+//  inbox — 「확인할 것」은 #6578 에 앱에서 뺐지만(패키지 없음 · 시더가 회수) 이름은 남긴다. 저장된 매니페스트를 다시 읽는 자리
+//   (capabilities/app-instances.ts 인스턴스 목록 · worker-service 등)가 이 enum 으로 검증하는데, 아직 회수되지 않은 행(다음 시딩 전 ·
+//   배포가 겹치는 동안 옛 판이 다시 심은 행)을 읽다가 400 으로 던지면 그 목록이 통째로 실패한다. 빌트인만 신뢰하는 이름이라 남겨도 열리는 길은 없다.
 export const APP_SYSTEM_RENDERERS = ["session", "browser", "classic", "inbox", "sources", "taxonomy", "learn", "builder", "connect", "archive", "trash", "agents", "passwords", "agile"] as const;   // builder = 앱빌더(#4632) · connect · archive · trash = 외부 앱 연결 · 지난 세션 · 휴지통(#5568) · passwords = 암호 관리(#5918) · agile = 애자일(#5975)
 /** #1891 — 알림 권한이 함의하는 능력 이름. 이 이름이 바뀌면 파생도 같이 바뀌어야 한다. */
 export const NOTIFY_TOOL = "app_notify";
@@ -71,6 +74,14 @@ export const AI_RUN_TOOL = AI_RUN_TOOLS[0];
  *  lively.jobs.* 가 이 도구를 grant 에서 찾는다. 작업은 그 앱의 서버 코드를 그 사람 이름으로 뒤에서(15분까지) 돌리는 것이라 동의 창에 «백그라운드 작업» 줄로 보인다.
  */
 export const APP_JOB_TOOLS = ["app_job_start", "app_job_get", "app_jobs", "app_job_cancel"] as const;
+/**
+ * #6667 — 다른 앱의 공개 기능 부르기(permissions.app_calls)가 함의하는 도구. 부를 기능마다 동의에 이름이 하나씩 담긴다(appCallGrant) — 동의한 뒤에 앱이 기능을 더하면
+ *  그 기능만 다시 동의를 받는다. 이름은 라이블리 도구가 아니라 동의의 칸이다(부르기는 capabilities/app-call).
+ */
+export const APP_CALL_TOOLS = ["app_call", "app_call_get"] as const;
+export const APP_CALL_GRANT_PREFIX = "app_call__";
+/** "messenger.send" → 동의에 담기는 이름. 앱 id 에는 _ 가 없어 - 를 _ 로 바꿔도 두 이름이 겹치지 않는다. */
+export const appCallGrant = (name: string): string => APP_CALL_GRANT_PREFIX + name.replace(/-/g, "_").replace(".", "__");
 
 // ── zod 스키마 ────────────────────────────────────────────────────────────────
 
@@ -124,6 +135,9 @@ const permissionsSchema = z.object({
   // #4488 — 이 앱이 **AI 를 실행**할 수 있나(/_lively/ai/runs · lively.ai.run). 기본 false(fail-closed). 워크스페이스 API 키의 돈을 쓰거나 그 사람 구독으로 작업을
   //  돌리는 능력이라 동의 항목이다 — 선언만으로 부족하고 그 멤버의 활성 grant 에 app_ai_run 이 있어야 한다(ai-runs/service · 동의 창 web/v2/app-session.ts).
   ai_runs: z.boolean().default(false),
+  // #6667 — 이 앱이 부를 다른 앱의 공개 기능("앱 id.기능" — 예 "messenger.send" · 목록은 app_functions). 다른 앱에서 그 사람 이름으로 하는 일이라 기능마다 동의를 받는다.
+  app_calls: z.array(z.string().regex(/^[a-z0-9][a-z0-9-]{1,31}\.[a-z][a-z0-9_]{0,63}$/, "app_calls 는 \"앱 id.기능\" 꼴이어야 합니다(예 \"messenger.send\")")).max(20).default([])
+    .describe("이 앱이 부를 다른 앱의 공개 기능 — \"앱 id.기능\"(예 \"messenger.send\"). 무엇이 있는지는 app_functions. 부르기는 app_call(앱 서버는 POST /api/ui/app-calls)"),
 }).strict();
 
 // #4488 — AI 를 쓰는 작업 선언(ai.jobs). 이름으로 선언해 두면 워크스페이스 관리 도구(app_ai_account_set)에서 작업별 실행 계정을 따로 걸 수 있다(설계 §12 ④ 조건 ④).
@@ -483,6 +497,9 @@ export function parseAppManifest(raw: unknown): LivelyAppManifest {
   }
   if (m.permissions.app_folder && !m.permissions.tools.includes(FILE_URL_TOOL)) {
     m.permissions.tools = [...m.permissions.tools, FILE_URL_TOOL];
+  }
+  if (m.permissions.app_calls.length) {
+    m.permissions.tools = [...new Set([...m.permissions.tools, ...APP_CALL_TOOLS, ...m.permissions.app_calls.map(appCallGrant)])];
   }
   // #4486 — 서버를 선언한 앱(web.server 가 객체이거나 true — apps/app-server-config.ts serverDeclOf 와 같은 판정)은 백그라운드 작업 도구 넷을 함의한다
   //  (사람에게 보이는 권한은 「백그라운드 작업」 — 그 앱의 서버 코드를 내 이름으로 뒤에서 돌리기). web 은 passthrough 라 원문을 본다.

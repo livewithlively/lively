@@ -542,7 +542,7 @@ t("F9 레버>0 이면 인박스·잔량 양쪽에 똑같이 걸린다(한쪽만�
 //  그 목록과 조인한다. source 를 한 번만 읽는지는 pg-test(prefilter-thread-index P3)가 앱 역할로 EXPLAIN ANALYZE 해 본다.
 t("F11 사전필터는 스레드 목록과 source 의 조인을 스레드 키로 묶은 HAVING 이다 — 스레드마다 도는 상관 서브쿼리가 아니다", () => {
   const sql = prefilterSql(mk({ prefilter_level: 50 }), new Params(), "th") || "";
-  assert.match(sql, /^SELECT t\._ch, t\._tid FROM th t\s+JOIN source x ON /, `스레드 목록(th)과 source 의 조인이어야 한다:\n${sql.slice(0, 200)}`);
+  assert.match(sql, /^SELECT t\._ch, t\._tid FROM \(SELECT DISTINCT _ch, _tid FROM th\) t\s+JOIN source x ON /, `스레드 목록(th)과 source 의 조인이어야 한다:\n${sql.slice(0, 200)}`);
   assert.match(sql, /x\.lifecycle='active'/, "활성 자료만 집계한다");
   assert.ok(sql.includes(threadChannelSql("x") + " = t._ch"), "사전필터가 인박스와 같은 채널로 묶는다");
   assert.ok(sql.includes(threadIdSql("x") + " = t._tid"), "사전필터가 인박스와 같은 대화로 묶는다");
@@ -556,7 +556,7 @@ t("F11 사전필터는 스레드 목록과 source 의 조인을 스레드 키로
 t("F13 인박스·잔량은 스레드로 묶은 MATERIALIZED CTE 를 사전필터 서브쿼리와 조인한다(스레드당 한 번)", () => {
   const d = mk({ prefilter_level: 50 });
   for (const [name, qy] of [["인박스", buildInboxQuery(d, [d])], ["잔량", buildBacklogQuery(d, [d])]] as const) {
-    const m = /JOIN \(SELECT t\._ch, t\._tid FROM (\w+) t\b[\s\S]*?\) ok ON ok\._ch = g\._ch AND ok\._tid = g\._tid/.exec(qy.sql);
+    const m = /JOIN \(SELECT t\._ch, t\._tid FROM \(SELECT DISTINCT _ch, _tid FROM (\w+)\) t\b[\s\S]*?\) ok ON ok\._ch = g\._ch AND ok\._tid = g\._tid/.exec(qy.sql);
     assert.ok(m, `${name}: 묶은 줄(g)이 사전필터 서브쿼리와 두 키로 조인돼야 한다`);
     const cte = new RegExp(`\\b${m![1]} AS MATERIALIZED \\([\\s\\S]*?GROUP BY`).exec(qy.sql);
     assert.ok(cte && cte.index < m!.index, `${name}: 사전필터가 읽는 스레드 목록(${m![1]})은 앞서 스레드로 묶은 MATERIALIZED CTE 여야 한다`);

@@ -19,6 +19,9 @@ import { presetOAuthScope } from "../delivery/mcp-server-presets.js";
 import { makeSsrfFetch } from "../../net/mcp-ssrf-fetch.js";
 import { withTx, type Db } from "../../db/client.js";
 import { logger } from "../../log.js";
+import { currentTenant, withTenant, type TenantContext } from "../tenant-context.js";
+import { registryModeActive, managedMode } from "../tenancy/state.js";
+import { lookupWorkspace } from "../tenancy/registry.js";
 import { isSlackOAuthKind, buildSlackAuthorizeUrl, exchangeSlackCode, slackInstallToSlots, parseSlackAccessResponse, relayStartUrl, SLACK_BOT_KIND, type SlackInstall } from "./slack-oauth.js";
 import { isNotionPublicServer, buildNotionAuthorizeUrl, exchangeNotionCode, parseNotionTokenResponse, refreshNotionToken, notionInstallToSlot, NOTION_PUBLIC_KIND, NOTION_PUBLIC_SERVER, type NotionInstall } from "./notion-oauth.js";
 import {
@@ -59,9 +62,10 @@ export function generatePkce(): Pkce {
 
 // ── 서명된 state — CSRF·위변조 방지 + 콜백 라우팅용 문맥 운반(멤버·서버·토큰scope·nonce·만료). HMAC-SHA256. ──
 //  포맷: base64url(payloadJSON) "." base64url(hmac). nonce 는 pkce vault 슬롯 키에도 쓰인다(콜백이 verifier 를 찾음).
-export interface StatePayload { chooseRepos?: true; m: string; s: string; k: string; n: string; e: number } // member, serverName(콜백 조회키), tokenScopeKey, nonce, expiryEpochSec
-export function signState(p: Omit<StatePayload, "e">, ttlSec = 600): string {
-  const payload: StatePayload = { ...p, e: Math.floor(Date.now() / 1000) + ttlSec };
+export interface StatePayload { chooseRepos?: true; m: string; s: string; k: string; n: string; e: number; w?: string } // member, serverName(콜백 조회키), tokenScopeKey, nonce, expiryEpochSec, workspace
+export function signState(p: Omit<StatePayload, "e" | "w">, ttlSec = 600): string {
+  const w = currentTenant()?.slug;
+  const payload: StatePayload = { ...p, e: Math.floor(Date.now() / 1000) + ttlSec, ...(w ? { w } : {}) };
   const body = Buffer.from(JSON.stringify(payload), "utf8").toString(B64);
   const mac = crypto.createHmac("sha256", stateKey()).update(body).digest().toString(B64);
   return `${body}.${mac}`;
@@ -75,11 +79,22 @@ export function verifyState(token: string): StatePayload {
   let payload: StatePayload;
   try { payload = JSON.parse(Buffer.from(parts[0], B64).toString("utf8")); }
   catch { throw new Error("state 페이로드 파싱 실패"); }
-  if (!payload || typeof payload.m !== "string" || typeof payload.s !== "string" || typeof payload.k !== "string" || typeof payload.n !== "string" || typeof payload.e !== "number") {
+  if (!payload || typeof payload.m !== "string" || typeof payload.s !== "string" || typeof payload.k !== "string" || typeof payload.n !== "string" || typeof payload.e !== "number"
+      || (payload.w !== undefined && typeof payload.w !== "string")) {
     throw new Error("state 페이로드 필드 누락");
   }
   if (Math.floor(Date.now() / 1000) > payload.e) throw new Error("state 만료");
   return payload;
+}
+
+/**
+ * 계정 서버가 중계해 준 완료의 state — 연결을 시작한 워크스페이스에서만 마칠 수 있다. 콜백을 직접 받는 길의 withConsentWorkspace 와 같은 판정이다.
+ *  중계로 마치는 함수(complete…Install)는 모두 verifyState 가 아니라 이것으로 읽는다(시험: oauth-consent-workspace.test).
+ */
+export function verifyRelayState(stateToken: string): StatePayload {
+  const p = verifyState(stateToken);
+  if ((p.w ?? null) !== (currentTenant()?.slug ?? null)) throw new Error("연결을 시작한 워크스페이스와 지금 요청의 워크스페이스가 다릅니다 — 연결을 처음부터 다시 시작하세요.");
+  return p;
 }
 
 // ── 토큰 코덱 — OAuthTokens 는 통째로 암호화 secret 슬롯에 저장(meta 는 평문이라 토큰 금지). 비밀 아닌 만료/scope 만 meta 로. ──
@@ -202,11 +217,12 @@ export class VaultOAuthProvider implements OAuthClientProvider {
 // ── 오케스트레이션(SDK auth() 래퍼) — 콜백 라우트/커넥트 capability 가 호출. OAuth 디스커버리·토큰교환도 SSRF-가드 fetch 로. ──
 //  ⚠ 네트워크 경로 — 단위테스트 불가(빌드 타입검증만). 실 OAuth 서버 대상 통합검증은 콜백 라우트 배선 시.
 //  TODO(T1 리뷰 후 DRY): connectUpstream(mcp-proxy.ts)와 동일한 ssrf-fetch 구성 — 공용 헬퍼로 추출.
+export const GATEWAY_FETCH_TIMEOUT_MS = 15_000;
 export async function gatewaySsrfFetch(): Promise<ReturnType<typeof makeSsrfFetch>> {
   const cfg = await getRuntimeConfig().catch(() => null);
   const selfHosts: string[] = [];
   try { const p = await getOrgProfile(); if (p.gateway_url) selfHosts.push(new URL(p.gateway_url).hostname.toLowerCase()); } catch { /* 프로필 없음 */ }
-  return makeSsrfFetch({ allowedInternalHosts: cfg?.allowed_internal_hosts ?? [], selfHosts, timeoutMs: 15000 });
+  return makeSsrfFetch({ allowedInternalHosts: cfg?.allowed_internal_hosts ?? [], selfHosts, timeoutMs: GATEWAY_FETCH_TIMEOUT_MS });
 }
 // 콜백 URL(고정) — org_profile.gateway_url + /oauth/callback. start/finish 가 동일 값을 써야 OAuth redirect_uri 검증 통과.
 async function callbackUrl(): Promise<string> {
@@ -498,7 +514,7 @@ async function finishNotionPublicConsent(p: StatePayload, code: string, actor?: 
  *  서명한 것이라 위조·만료·멤버 귀속을 여기서 검증한다(CP 는 통과만 시킨다). 노션 공개 통합 state 가 아니면 거부.
  */
 export async function completeNotionInstall(stateToken: string, tokenResponse: unknown, actor?: string): Promise<{ ok: true; memberId: string; workspace_id: string; workspace_name: string | null }> {
-  const p = verifyState(stateToken);
+  const p = verifyRelayState(stateToken);
   if (!isNotionPublicServer(p.s)) throw new Error("이 state 는 노션 팀 자료 연결이 아닙니다");
   const install = parseNotionTokenResponse(tokenResponse);
   await saveNotionInstall(p, install, actor);
@@ -603,7 +619,7 @@ async function finishGoogleConsent(p: StatePayload, code: string, actor?: string
  *  위조·만료·멤버 귀속을 여기서 검증한다(CP 는 통과만 시킨다). 구글 직결 state 가 아니면 거부.
  */
 export async function completeGoogleInstall(stateToken: string, tokenResponse: unknown, actor?: string): Promise<{ ok: true; memberId: string; email: string | null }> {
-  const p = verifyState(stateToken);
+  const p = verifyRelayState(stateToken);
   if (!isGoogleServer(p.s)) throw new Error("이 state 는 구글 연결이 아닙니다");
   const merged = mergeGoogleTokens(await loadGoogleInstall(p.m), parseGoogleTokenResponse(tokenResponse));
   await saveGoogleInstall(p.m, merged, actor);
@@ -767,7 +783,7 @@ async function finishMicrosoftConsent(p: StatePayload, code: string, actor?: str
 }
 /** 릴레이 완료(#4211) — CP 가 Microsoft 와 교환한 토큰 응답 원문. state 검증·귀속·병합은 여기서(CP 는 통과만). */
 export async function completeMicrosoftInstall(stateToken: string, tokenResponse: unknown, actor?: string): Promise<{ ok: true; memberId: string; email: string | null; account_type: string | null }> {
-  const p = verifyState(stateToken);
+  const p = verifyRelayState(stateToken);
   if (!isMicrosoftServer(p.s)) throw new Error("이 state 는 Outlook 연결이 아닙니다");
   const saved = await saveMicrosoftInstall(p.m, parseMicrosoftTokenResponse(tokenResponse), actor ?? "cp-relay");
   return { ok: true, memberId: p.m, email: saved.email, account_type: (microsoftInstallToSlot(saved).meta.account_type as string | null) ?? null };
@@ -785,7 +801,7 @@ export async function completeMicrosoftInstall(stateToken: string, tokenResponse
 export async function completeGithubAppInstall(
   stateToken: string, tokenResponse: unknown, installationId: string | null, actor?: string,
 ): Promise<{ ok: true; memberId: string; saved: { token: boolean; installation: boolean } }> {
-  const p = verifyState(stateToken);
+  const p = verifyRelayState(stateToken);
   if (!isGithubAppServer(p.s)) throw new Error("이 state 는 GitHub 연결이 아닙니다");
   // 설치만 하고 돌아온 콜백으로는 계정 연결도 수집도 시작할 수 없다.
   if (!tokenResponse) throw new Error("깃허브 계정 사용 승인이 필요합니다.");
@@ -805,7 +821,7 @@ export async function completeGithubAppInstall(
 
 /** 릴레이 완료(#2247) — CP 가 Linear 와 교환한 토큰 응답 원문. state 검증·귀속은 여기서. */
 export async function completeLinearAppInstall(stateToken: string, tokenResponse: unknown, actor?: string): Promise<{ ok: true; memberId: string }> {
-  const p = verifyState(stateToken);
+  const p = verifyRelayState(stateToken);
   if (!isLinearAppServer(p.s)) throw new Error("이 state 는 Linear 연결이 아닙니다");
   await saveLinearAppInstall(p.m, parseLinearTokenResponse(tokenResponse), actor);
   return { ok: true, memberId: p.m };
@@ -816,7 +832,7 @@ export async function completeLinearAppInstall(stateToken: string, tokenResponse
  *  위조·만료·멤버 귀속을 여기서 검증한다(CP 는 통과만 시킨다). 슬랙 직결 서버가 아니면 거부.
  */
 export async function completeSlackInstall(stateToken: string, access: unknown, actor?: string): Promise<{ ok: true; memberId: string; serverName: string; team_id: string | null }> {
-  const p = verifyState(stateToken);
+  const p = verifyRelayState(stateToken);
   const srv = await loadProxyServer(p.s);
   if (!isSlackOAuthKind(srv.authKind)) throw new Error(`'${p.s}' 는 슬랙 연결 창구가 아닙니다`);
   const install = parseSlackAccessResponse(access);
@@ -886,6 +902,31 @@ export async function finishConsent(
     // 성공/실패 무관 1회용 PKCE verifier 정리(리뷰 #1 — 실패·예외 경로에서도 고아 방지).
     await provider.invalidateCredentials("verifier").catch(() => { /* best-effort */ });
   }
+}
+
+/**
+ * 콜백 처리(fn)를 연결을 시작한 워크스페이스(state 의 w) 문맥에서 돈다. 콜백은 브라우저가 고정 주소로 돌아오는 요청이라
+ *  워크스페이스 신호가 없고, 그대로 두면 primary 에서 돌아 둘째 워크스페이스에만 있는 서버·프로필을 못 찾는다.
+ *  등록부 모드가 아니면 등록부를 찾지 않는다 — 매니지드 배포에는 등록부 표가 없다.
+ */
+export async function withConsentWorkspace<T>(
+  stateToken: string, fn: () => Promise<T>,
+  deps: { lookup?: (slug: string) => Promise<{ id: string; slug: string } | null>; env?: NodeJS.ProcessEnv } = {},
+): Promise<T> {
+  let w: string | undefined;
+  try { w = verifyState(stateToken).w; } catch { return fn(); }
+  if (!w) return fn();
+  const cur = currentTenant();
+  if (cur) {
+    if (cur.slug !== w) throw new Error("연결을 시작한 워크스페이스와 지금 요청의 워크스페이스가 다릅니다 — 연결을 처음부터 다시 시작하세요.");
+    return fn();
+  }
+  const env = deps.env ?? process.env;
+  if (!registryModeActive(env) || managedMode(env)) return fn();
+  const ws = await (deps.lookup ?? lookupWorkspace)(w);
+  if (!ws) throw new Error(`연결을 시작한 워크스페이스 '${w}' 를 찾지 못했습니다 — 연결을 처음부터 다시 시작하세요.`);
+  const t: TenantContext = { id: ws.id, slug: ws.slug };
+  return withTenant(t, fn);
 }
 
 // 동의 취소/거부/실패(콜백 error 경로 등) 시 임시 PKCE verifier 정리 — state 만으로. 위조/만료 state 는 조용히 무시(무해).

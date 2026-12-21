@@ -16,7 +16,7 @@ import { SHELL_CMDS } from "./phase.js";
 import { harnessIo } from "./harness-io/adapter.js";
 import { tmux } from "./tmux-exec.js";
 import { sendKeysToSession, sendKeyToSession, sendDownToSession, pastesFor, oneLineOf, startsWithKey, type SendKeysOpts } from "./send-keys.js";
-import { submitGuard, SUBMIT_POLL_MS } from "./submit-check.js";   // #4818 — 넣은 뒤 입력칸에 우리 글이 남았나
+import { inputHolds, submitGuard, SUBMIT_POLL_MS } from "./submit-check.js";   // #4818 — 넣은 뒤 입력칸에 우리 글이 남았나
 
 export type FirstPromptStep = "wait" | "accept-trust" | "dismiss-update" | "send" | "give-up";
 
@@ -335,6 +335,68 @@ export async function injectFirstPromptWithRuntime(
 
 /** 첫 지시를 넣은 뒤 입력칸을 지켜보는 시간(#4818) — 아웃박스의 에코 창 하나와 같다. 응답을 막지 않는다(createSession 이 `void` 로 띄운다). */
 export const FIRST_SUBMIT_WATCH_MS = 15_000;
+
+/** 지금 이 화면에 치면 입력칸으로 들어가나(순수) — 꼬리 안내가 보이거나, 가로줄 사이 입력칸이 보인다(기본 권한 모드는 글이 있으면 안내를 감춘다). */
+export function claudeInputReady(pane: string): boolean {
+  if (firstPromptStep({ pane, harness: "claude", paneCmd: "", elapsedMs: 0, maxMs: 1, trustOk: false }) === "send") return true;
+  const hold = inputHolds(pane, "");
+  return hold === "empty" || hold === "other";
+}
+
+/** 입력창을 기다리며 들고 있는 지시 — 세션마다 한 줄(먼저 온 말이 먼저 들어간다). */
+const holding = new Map<string, Promise<void>>();
+
+/**
+ * 첫 지시가 아닌 지시를 넣는다(노드 sendKeys · 게이트웨이 로컬 주입) — **입력창이 보일 때만 친다**(#6591).
+ *  종전엔 화면을 안 보고 쳤다. 막 되살린 세션은 아직 뜨는 중이거나 확인 창(폴더 신뢰 · 이어 열기 방식 고르기 …)이 떠 있을 수 있는데,
+ *  그 창은 글자를 버리고 뒤따른 Enter 로 **기본 선택지를 누른다**: 말은 흔적 없이 사라지고 사람이 안 고른 일이 벌어진다
+ *  (실측 2026-12-20, Claude Code 2.1.353: 폴더 신뢰 창에서 글은 사라지고 Enter 가 «No, exit» 을 눌러 세션이 꺼졌다).
+ *  · 보이면 종전대로 곧바로 치고 `sent`. 아니면 뒤에서 들고 있다가 보이면 넣고 `held`(부른 쪽을 막지 않는다 — RPC 상한이 짧다).
+ *  · 창에는 대신 답하지 않는다 — 사람이 터미널에서 고르면 그 뒤에 들어간다.
+ *  · Claude Code 세션(`paste`)만이다 — 다른 하네스는 입력칸 문법을 모른다. 키로 시작하는 글(설정 명령)도 종전대로(확인창은 #4772 가 본다).
+ *  · 화면을 못 읽으면 종전대로 친다 — 세션이 없으면 그 실패가 부른 쪽에 그대로 간다.
+ *  ⚠ 설정 명령은 줄을 서지 않는다 — 들고 있는 말보다 먼저 들어갈 수 있다(종전과 같다).
+ *  ⚠ 들고 있는 말은 이 프로세스의 메모리에만 있다 — 그사이 노드 에이전트가 다시 뜨면 잃는다.
+ */
+export async function sendWhenInputReady(
+  id: string, text: string, paste: boolean,
+  runtime: FirstPromptRuntime = { peek, sleep, now: Date.now, send: sendKeysToSession, trustKeys: TMUX_TRUST_KEYS },
+): Promise<"sent" | "held"> {
+  const type = async (): Promise<void> => {
+    await runtime.send(id, text, { paste });
+    void guardAfterSend(id, text, paste, runtime);   // #4852 — 넣은 뒤 입력칸을 지킨다(뒤에서)
+  };
+  if (!paste || startsWithKey(text)) { await type(); return "sent"; }
+  const ahead = holding.get(id);
+  if (!ahead) {
+    const seen = await runtime.peek(id).catch(() => null);
+    //  보는 사이에 다른 말이 줄을 섰으면 그 뒤에 선다.
+    if (!holding.has(id) && (!seen || claudeInputReady(seen.pane))) { await type(); return "sent"; }
+  }
+  const mine = (holding.get(id) ?? Promise.resolve()).then(async () => {
+    if (await waitInputReady(id, runtime)) await type();
+  }).catch((e) => { console.warn(`[terminal] 들고 있던 지시를 넣지 못했다(${id}): ${(e as Error)?.message ?? e}`); });
+  holding.set(id, mine);
+  void mine.then(() => { if (holding.get(id) === mine) holding.delete(id); });
+  return "held";
+}
+
+/** 입력창이 **두 번 이어서** 보일 때까지 기다린다(한 번은 창이 뜨기 직전의 화면일 수 있다). 시한이 지나거나 세션이 사라지면 false. */
+async function waitInputReady(id: string, runtime: FirstPromptRuntime): Promise<boolean> {
+  const t0 = runtime.now();
+  let ready = 0;
+  let missingSince: number | null = null;
+  for (;;) {
+    const now = runtime.now();
+    const seen = await runtime.peek(id).catch(() => null);
+    if (seen) missingSince = null; else missingSince ??= now;
+    if (missingSince !== null && now - missingSince > FIRST_PROMPT_PEEK_GRACE_MS) { console.warn(`[terminal] 들고 있던 지시를 버린다(${id}) — 세션 화면을 읽을 수 없다.`); return false; }
+    ready = seen && claudeInputReady(seen.pane) ? ready + 1 : 0;
+    if (ready >= 2) return true;
+    if (now - t0 > FIRST_PROMPT_HOLD_MS) { console.warn(`[terminal] 들고 있던 지시를 버린다(${id}) — ${Math.round(FIRST_PROMPT_HOLD_MS / 60_000)}분 동안 입력창이 안 떴다.`); return false; }
+    await runtime.sleep(ready || now - t0 < FIRST_PROMPT_BOOT_MS ? 400 : HOLD_POLL_MS);
+  }
+}
 
 /**
  * 첫 지시가 아닌 지시도 넣은 뒤 지킨다(#4852) — 노드의 sendKeys(멤버 PC 세션에 대화창이 보낸 말 · 크론 주입)와 게이트웨이 로컬 주입은

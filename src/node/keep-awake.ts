@@ -27,7 +27,7 @@
 //  · macOS 뚜껑 닫기(clamshell): power assertion 으로 막히지 않는다 → `sudo pmset -a disablesleep 1` 필요.
 //  · 배터리 사용 중에는 기본 설정에서 막지 않는다.
 //  · Windows modern standby(S0): ES_SYSTEM_REQUIRED 가 무시될 수 있다 → 전원 옵션 변경 필요.
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn, execFile, type ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
 import path from "node:path";
 
@@ -42,6 +42,19 @@ export function isAwakeMode(mode: unknown): mode is AwakeMode {
   return mode === "off" || mode === "ac" || mode === "always";
 }
 
+/**
+ * 이 컴퓨터에 내장 배터리 · 덮개가 있나(#6555). 화면은 이걸로 노트북과 데스크톱의 선택지를 가르고,
+ *  못 막는 구멍(gaps)은 실제 기기에 맞춘다 — 맥미니에 «뚜껑을 닫으면» 을 말하지 않는다.
+ *  «노트북인가» 를 직접 묻지 않는 이유: 설정의 «충전 중일 때만» 과 «배터리 사용 중에도» 가 갈리는 건
+ *  내장 배터리가 있을 때뿐이고, 배터리 유무는 운영체제가 확답한다(기기 형태 값은 조립 PC · 가상머신에서 비거나 틀린다).
+ *  UPS 는 배터리로 치지 않는다 — 정전 대비 장치이지 배터리로 들고 다니는 기기가 아니다.
+ *  battery=false 의 뜻은 «내장 배터리를 찾지 못했다» 다 — 배터리를 뺀(죽은) 노트북 · 가상머신도 여기 든다.
+ *  이 설정에는 그게 맞다(늘 전원으로 도니 «충전 중일 때만» 과 «항상» 이 같다).
+ *  standby — 윈도우만: 최신 대기(S0 저전원 유휴 · AoAc)를 쓰나. 이 방식의 PC 는 우리 억제가 통하지 않을 수 있어
+ *  그 PC 에만 조치(전원 연결 시 절전 «안 함»)를 안내한다. 맥 · 구 노드는 칸이 없다(모름).
+ */
+export interface PowerHardware { battery: boolean; lid: boolean; standby?: boolean }
+
 export interface KeepAwakeStatus {
   mode?: AwakeMode; // 구 노드는 선택 기능이 없다
   /** 억제를 실제로 걸었나. false 면 method=null 이고 reason 에 이유가 있다. */
@@ -51,6 +64,97 @@ export interface KeepAwakeStatus {
   gaps: KeepAwakeGap[];
   /** active=false 인 이유(미지원 OS·수단 부재). 사람이 읽는 짧은 키. */
   reason?: "unsupported-platform" | "tool-missing" | "spawn-failed" | "disabled";
+  /** #6555 — 배터리 · 덮개. 없으면 모른다(구 노드 · 아직 재는 중 · 감지 실패) — 화면은 노트북처럼 다 보여 준다. */
+  hardware?: PowerHardware;
+}
+
+/**
+ * 자동으로 못 막는 구멍(순수). 하드웨어를 모르면 노트북으로 본다 — 안내를 빼먹는 쪽이 덧붙이는 쪽보다 나쁘다.
+ *  · 덮개가 없으면 clamshell 이 없다(맥미니 · 맥 스튜디오 · 아이맥).
+ *  · 배터리가 없으면 battery 가 없다 — 늘 전원에 꽂혀 있으니 «충전 중일 때만» 이 곧 «항상» 이다.
+ */
+export function keepAwakeGaps(platform: NodeJS.Platform, includeBattery: boolean, hw?: PowerHardware | null): KeepAwakeGap[] {
+  const lid = hw ? hw.lid : true;
+  const battery = hw ? hw.battery : true;
+  const onBattery: KeepAwakeGap[] = battery && !includeBattery ? ["battery"] : [];
+  if (platform === "darwin") return [...(lid ? ["clamshell" as const] : []), ...onBattery];
+  //  최신 대기를 안 쓴다고 잰 PC 만 그 구멍을 뺀다(모르면 말한다 — 위 원칙과 같다).
+  if (platform === "win32") return [...(hw?.standby === false ? [] : ["modern-standby" as const]), ...onBattery];
+  return [];
+}
+
+/**
+ * 다 잰 하드웨어를 이미 도는 억제 상태에 싣는다(제자리 — 핸들이 같은 객체를 들고 있다). 억제를 걸었거나 걸려다 실패한
+ *  상태만 구멍을 다시 계산한다 — 끔 · 미지원 · 도구 없음은 처음부터 구멍을 말하지 않는다.
+ */
+export function withPowerHardware(status: KeepAwakeStatus, platform: NodeJS.Platform, hw: PowerHardware): KeepAwakeStatus {
+  status.hardware = hw;
+  if (status.mode !== "off" && (status.active || status.reason === "spawn-failed")) {
+    status.gaps = keepAwakeGaps(platform, status.mode === "always", hw);
+  }
+  return status;
+}
+
+/** 맥 — `pmset -g batt` 에 내장 배터리 줄(InternalBattery)이 있나. 맥은 노트북에만 배터리가 있고, 노트북엔 덮개가 있다.
+ *  UPS 는 다른 이름(제품명)으로 나온다. 모양이 다르면 모른다(null). */
+export function parsePmsetBatt(out: string): PowerHardware | null {
+  if (/InternalBattery/.test(out)) return { battery: true, lid: true };
+  if (/drawing from/i.test(out)) return { battery: false, lid: false };
+  return null;
+}
+
+/**
+ * Windows — 운영체제 전원 기능(GetPwrCapabilities → SYSTEM_POWER_CAPABILITIES, winnt.h)에서 네 칸을 읽는다.
+ *  구조체 앞부분은 1바이트 BOOLEAN 이 이어진다: LidPresent = 2, AoAc = 20, SystemBatteriesPresent = 30, BatteriesAreShortTerm = 31
+ *  (BatteriesAreShortTerm = UPS 같은 단기 배터리 · AoAc = 최신 대기 S0 — `powercfg /a` 의 «대기 모드 (S0 저 전원 유휴)» 와 같다).
+ *  권한 상승이 필요 없다. 본문은 ASCII 만(억제 스크립트와 같은 규율).
+ */
+export function winPowerCapsScript(): string {
+  const sig = '[DllImport("powrprof.dll")] public static extern bool GetPwrCapabilities([Out] byte[] caps);';
+  return [
+    "$ErrorActionPreference='Stop'",
+    `$api=Add-Type -MemberDefinition '${sig}' -Name PowerCaps -Namespace Lively -PassThru`,
+    "$c=New-Object byte[] 128",
+    "if(-not $api::GetPwrCapabilities($c)){throw 'GetPwrCapabilities failed'}",
+    "[Console]::WriteLine('lid=' + $c[2] + ' batteries=' + $c[30] + ' shortterm=' + $c[31] + ' aoac=' + $c[20])",
+  ].join("; ");
+}
+export function parseWinPowerCaps(out: string): PowerHardware | null {
+  const m = /lid=(\d+) batteries=(\d+) shortterm=(\d+)(?: aoac=(\d+))?/.exec(out);
+  if (!m) return null;
+  //  aoac 가 없는 출력(예전 스크립트)은 최신 대기를 모른다 — 칸을 싣지 않는다.
+  return { lid: m[1] !== "0", battery: m[2] !== "0" && m[3] === "0", ...(m[4] !== undefined ? { standby: m[4] !== "0" } : {}) };
+}
+
+/** 명령 하나를 돌려 표준출력을 받는다(제한 시간 · 창 숨김). 실패는 던진다 — detectPowerHardware 가 «모름» 으로 바꾼다. */
+function runCapture(cmd: string, args: string[], timeoutMs: number): Promise<string> {
+  return new Promise((resolve, reject) => {
+    execFile(cmd, args, { timeout: timeoutMs, windowsHide: true, maxBuffer: 64 * 1024 }, (err, stdout) => {
+      if (err) reject(err); else resolve(String(stdout));
+    });
+  });
+}
+
+/**
+ * 배터리 · 덮개를 잰다(#6555). 연결 프로그램이 뜰 때 한 번 — 켜져 있는 동안 바뀌지 않는다. **던지지 않는다**: 못 재면 null
+ *  (화면은 지금처럼 노트북 선택지를 다 보여 준다). 리눅스는 억제 자체를 안 하므로 재지 않는다.
+ */
+export async function detectPowerHardware(opts: {
+  platform?: NodeJS.Platform;
+  run?: (cmd: string, args: string[], timeoutMs: number) => Promise<string>;
+  env?: NodeJS.ProcessEnv;
+} = {}): Promise<PowerHardware | null> {
+  const platform = opts.platform ?? process.platform;
+  const run = opts.run ?? runCapture;
+  try {
+    if (platform === "darwin") return parsePmsetBatt(await run("/usr/bin/pmset", ["-g", "batt"], 5_000));
+    if (platform === "win32") {
+      const b64 = Buffer.from(winPowerCapsScript(), "utf16le").toString("base64");
+      const args = ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-EncodedCommand", b64];
+      return parseWinPowerCaps(await run(winPowerShellBin(opts.env), args, 30_000));
+    }
+  } catch { /* 모름 — 억제는 하드웨어 없이도 돈다 */ }
+  return null;
 }
 
 export interface KeepAwakeSpec {
@@ -125,17 +229,18 @@ export function winPowerShellBin(env: NodeJS.ProcessEnv = process.env): string {
 export function keepAwakeSpec(
   platform: NodeJS.Platform,
   ppid: number,
-  deps: { includeBattery?: boolean; exists?: (p: string) => boolean; env?: NodeJS.ProcessEnv } = {},
+  deps: { includeBattery?: boolean; exists?: (p: string) => boolean; env?: NodeJS.ProcessEnv; hardware?: PowerHardware | null } = {},
 ): KeepAwakeSpec | null {
   const exists = deps.exists ?? existsSync;
+  const gaps = keepAwakeGaps(platform, !!deps.includeBattery, deps.hardware);
   if (platform === "darwin") {
     // `-s` = 시스템 잠자기 방지(AC 전원에서만 유효 — 계약 ③ 이 명령 자체에 들어 있다).
     // 배터리까지 선택했을 때만 유휴 잠자기를 전원과 무관하게 막는 -i 를 더한다.
     // `-w` = 그 pid 가 끝날 때까지만. 디스플레이 잠자기(`-d`)는 **일부러 안 건다**(계약 ④).
     const bin = "/usr/bin/caffeinate";
     if (!exists(bin)) return null;   // macOS 기본 동봉이라 사실상 없지만, 없으면 exec 실패로 에이전트를 죽일 수 없다
-    if (deps.includeBattery) return { cmd: bin, args: ["-i", "-s", "-w", String(ppid)], method: "caffeinate", gaps: ["clamshell"] };
-    return { cmd: bin, args: ["-s", "-w", String(ppid)], method: "caffeinate", gaps: ["clamshell", "battery"] };
+    if (deps.includeBattery) return { cmd: bin, args: ["-i", "-s", "-w", String(ppid)], method: "caffeinate", gaps };
+    return { cmd: bin, args: ["-s", "-w", String(ppid)], method: "caffeinate", gaps };
   }
   if (platform === "win32") {
     // -EncodedCommand(UTF-16LE base64) — 인용 지옥을 통째로 피한다. 스크립트에 큰따옴표·괄호가 있어
@@ -145,7 +250,7 @@ export function keepAwakeSpec(
       cmd: winPowerShellBin(deps.env),
       args: ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-EncodedCommand", b64],
       method: "win-execution-state",
-      gaps: deps.includeBattery ? ["modern-standby"] : ["modern-standby", "battery"],
+      gaps,
     };
   }
   // linux — 서버는 애초에 잠들지 않고, 데스크톱 리눅스 노드는 아직 실사용이 없다. 억제를 흉내내느니
@@ -174,6 +279,8 @@ export function startKeepAwake(
     spawnFn?: typeof spawn;
     exists?: (p: string) => boolean;
     env?: NodeJS.ProcessEnv;
+    /** #6555 — 이미 잰 배터리 · 덮개(없으면 모름). 꺼 둔 상태에도 싣는다 — 화면이 끈 데스크톱에도 데스크톱 선택지를 보여야 한다. */
+    hardware?: PowerHardware | null;
     onLog?: (level: "info" | "warn", msg: string, extra?: Record<string, unknown>) => void;
   } = {},
 ): KeepAwakeHandle {
@@ -181,19 +288,20 @@ export function startKeepAwake(
   const ppid = opts.ppid ?? process.pid;
   const spawnFn = opts.spawnFn ?? spawn;
   const log = opts.onLog ?? (() => { /* noop */ });
+  const hw = opts.hardware ? { hardware: opts.hardware } : {};
 
   const mode = opts.mode ?? "ac";
   if (mode === "off") {
-    return { status: { mode, active: false, method: null, gaps: [], reason: "disabled" }, stop() {} };
+    return { status: { mode, active: false, method: null, gaps: [], reason: "disabled", ...hw }, stop() {} };
   }
-  const spec = keepAwakeSpec(platform, ppid, { includeBattery: mode === "always", exists: opts.exists, env: opts.env });
+  const spec = keepAwakeSpec(platform, ppid, { includeBattery: mode === "always", exists: opts.exists, env: opts.env, hardware: opts.hardware });
   if (!spec) {
     const reason: KeepAwakeStatus["reason"] = platform === "darwin" ? "tool-missing" : "unsupported-platform";
     log("info", "잠자기 억제 미적용", { platform, reason });
-    return { status: { active: false, method: null, gaps: [], reason, mode }, stop: () => { /* noop */ } };
+    return { status: { active: false, method: null, gaps: [], reason, mode, ...hw }, stop: () => { /* noop */ } };
   }
 
-  const status: KeepAwakeStatus = { mode, active: true, method: spec.method, gaps: spec.gaps };
+  const status: KeepAwakeStatus = { mode, active: true, method: spec.method, gaps: spec.gaps, ...hw };
   let stopped = false;
   // 설정 요청은 Mac의 프로세스 시작, Windows의 첫 전원 상태 처리까지 기다린다.
   let finish!: () => void;
@@ -222,7 +330,7 @@ export function startKeepAwake(
     child.on("error", (err: Error) => log("warn", "잠자기 억제 프로세스 오류(비치명)", { err: err?.message }));
   } catch (err) {
     log("warn", "잠자기 억제 기동 실패(비치명)", { err: (err as Error)?.message, cmd: spec.cmd });
-    return { status: { mode, active: false, method: null, gaps: spec.gaps, reason: "spawn-failed" }, stop: () => { /* noop */ } };
+    return { status: { mode, active: false, method: null, gaps: spec.gaps, reason: "spawn-failed", ...hw }, stop: () => { /* noop */ } };
   }
 
   log("info", "잠자기 방지 시작", { mode, method: spec.method, gaps: spec.gaps });

@@ -39,6 +39,7 @@ export const SHELL_SURFACES: Record<string, ShellSurface> = {
   full: { kind: "os", why: "「크게 보기」 가 새 탭에 띄우는 그 앱의 화면 가득 액자(#/full/<앱>?s=<세션>) — i 와 같이 앱을 싣는 OS 라우트일 뿐 자체 화면이 없다(원준 2026-10-12 «크게보기를 누르면 바로 거기로 · 모달 띄우지 말고»)." },
   "app-open": { kind: "os", why: "#4480 앱 주소(<앱>-<워크스페이스>.lvly.app)로 직접 들어온 사람을 로그인시킨 뒤 일회용 코드를 받아 앱 주소로 돌려보내는 인증 경유지 — 화면이 없다(«여는 중» 한 줄뿐)." },
   "app-grant": { kind: "os", why: "#4482 앱 주소를 새 탭 · 폰으로 연 사람이 그 앱 사용 동의를 받으러 왔다가 앱 주소로 돌아가는 동의 경유지 — 화면이 없다(동의 창 · 결과 한 줄뿐). 동의 창은 셸의 것이라 앱이 소유할 수 없다." },
+  "messenger-link": { kind: "os", why: "#6668 메신저(슬랙)에서 리브가 준 한 번짜리 주소로 와서 그 메신저 계정을 내 라이블리 계정에 잇는 본인 확인 자리 — 신원을 잇는 일은 계정의 문이라 앱이 소유할 수 없다(앱 principal 에는 me_messenger_link 가 닫혀 있다)." },
   ask: { kind: "os", why: "#5713 세션 요청의 주소(#/ask/<요청 id>) — 로컬 터미널의 AI 가 사람에게 주는 링크가 오는 자리. 그 요청을 건 세션 화면으로 넘기고(그 세션 사이드바의 «요청» 탭이 그 카드를 짚는다), 세션을 못 찾을 때만 요청 카드를 직접 보인다. 자격 입력칸은 그 사람의 금고에 쓰는 셸의 문이라 앱이 소유할 수 없다(앱 principal 에는 session_ask_* 가 닫혀 있다 — apps/app-context)." },
   "open": { kind: "os", why: "#4769 설치한 앱의 문(#/open/<앱 id>?…) — 레일 · 홈 최근 줄 · 앱 알림의 href 가 오는 자리. 인스턴스를 확보해 #/i/<인스턴스> 로 넘기고 물음표 뒤 값을 인스턴스 state 로 싣는 라우팅 경유지 — 화면이 없다(«여는 중» 한 줄). 인스턴스 id 는 사람마다 달라 주소가 될 수 없어 앱 id 로 여는 문이 셸에 있어야 한다." },
 
@@ -54,7 +55,7 @@ export const SHELL_SURFACES: Record<string, ShellSurface> = {
   f: { kind: "app", appId: "sources", note: "자료 보기(#4672) — 파일 링크(#/f?root=&path=) 하나를 자료 앱의 한 화면으로 연다: 미리보기 · 정보(종류 · 크기 · 위치 · 주소 · 볼 수 있는 사람 · 올린 사람 · 여기서 나온 지식) · 속한 프로젝트 · 앱으로 가는 문 · 내려받기. 화면 코드는 web/filepage.ts 한 벌(클래식 셸도 같은 코드). 링크 주소는 #1436 그대로 정본이다(서버 자료 링크 · file_address 가 이 꼴을 준다)." },
   learn: { kind: "app", appId: "learn", note: "사용 가이드(#4179). 클래식 액자에서 셸이 직접 그리는 화면으로 옮겼다. 첫 화면 #/learn · 문서 #/learn/docs/<문서> · 절 ?h=<절>. project=global·single 빌트인. 원고는 web/docs-content.ts, 화면은 web/guide/." },
   builder: { kind: "app", appId: "builder", note: "앱빌더(#4632). 내가 만든 앱 · 만들던 앱 · 새 앱 — 앱 만들기 여섯 단계(app-studio)가 이 안에 선다. project=global·single 빌트인. 딥링크 #/builder · #/builder/new · #/builder/s/<세션> · #/builder/app/<앱> 이 정본. 앱빌더 프로젝트(#/p/<id>)로 가는 길도 여기로 온다." },
-  inbox: { kind: "app", appId: "inbox", note: "받은 알림 이력(#1891 → #4180: 세션 대기·완료는 빠지고 댓글·언급·리브의 답·앱 알림만). 입구는 홈 머리줄의 종(notify-bell.ts). project=global·single-instance 빌트인. 딥링크 #/inbox 를 정본으로 유지한다(세션의 #/s/ 와 같은 규칙)." },
+  inbox: { kind: "os", why: "받은 알림 이력(#1891 → #4180 → #6578) — 홈 머리줄의 종(notify-bell.ts)이 여는 페이지이고 종의 [전체 보기] 다. 앱이 아니다: 종 · 안 읽은 수 · 배너와 한 벌인 셸의 알림 자리라, 끄거나 지우거나 프로젝트에 붙이거나 레일 · 런치패드에 세울 일이 없다(그래서 #6578 에 기본 앱 패키지를 빼고 시더가 회수한다). 재료는 앱이 아니라 알림 표(me_notifications) — 주소 #/inbox 는 그대로다." },
   liv: { kind: "todo", plan: "리브 — 대화하는 화면이라 가장 앱다운 축에 든다. session subject 를 갖는 builtin 후보." },
   //  #5568(상민님 2026-11-16 «사이드바 하단 지난세션, 휴지통, 외부 앱 연결은 모두 앱 안에 넣고 사이드바에선 지워») — 셋을 앱으로 옮겼다. 종전엔 앱화 대상(todo)이었고 문은 사이드바 발치 도크였다.
   //   셋을 한 앱(보관함)으로 묶지 않았다 — 사람이 찾는 이름이 셋이고(지난 세션 · 휴지통 · 외부 앱 연결) 주소도 이미 셋이다. 화면은 종전 그대로 셸이 직접 그린다(bins.ts · connect.ts).

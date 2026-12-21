@@ -1634,7 +1634,27 @@
   "rest": [
    "POST /api/ui/me/connect/open"
   ],
-  "input_hash": "f46738b51c02cc84"
+  "input_hash": "1d1028694781b58c"
+ },
+ {
+  "name": "session_connect_step",
+  "scope": null,
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/me/connect/step"
+  ],
+  "input_hash": "59c9a9bbdcd0254a"
+ },
+ {
+  "name": "me_connect_turn",
+  "scope": null,
+  "mcp": false,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/me/connect/turn"
+  ],
+  "input_hash": "5682f08259306b72"
  },
  {
   "name": "me_connect_close",
@@ -1996,6 +2016,26 @@
    "POST /api/ui/org/asset-prefs/clear"
   ],
   "input_hash": "acff347746cf97ed"
+ },
+ {
+  "name": "org_harness_rules",
+  "scope": "runtime",
+  "mcp": true,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/org/harness-rules"
+  ],
+  "input_hash": "4241650d45ae8d7f"
+ },
+ {
+  "name": "org_harness_rule_set",
+  "scope": "runtime",
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/org/harness-rules"
+  ],
+  "input_hash": "a339cf262a5da1f5"
  },
  {
   "name": "org_db_sources",
@@ -4923,7 +4963,7 @@
   "rest": [
    "POST /api/ui/org/bridge"
   ],
-  "input_hash": "634291bef96370e1"
+  "input_hash": "f454a233584edfbf"
  },
  {
   "name": "org_bridge_remove",
@@ -4953,7 +4993,7 @@
   "rest": [
    "POST /api/ui/org/slack/bridge"
   ],
-  "input_hash": "4772f73a03535f5f"
+  "input_hash": "44ecc4237c598083"
  },
  {
   "name": "org_slack_bridge_remove",
@@ -6666,7 +6706,7 @@
   "rest": [
    "POST /api/ui/browser/capture-secret"
   ],
-  "input_hash": "c2c1db2aaa654b94"
+  "input_hash": "91a45ab2f63dc305"
  },
  {
   "name": "me_headless_login",
@@ -6737,6 +6777,126 @@
    "POST /api/ui/org/record-session-apply"
   ],
   "input_hash": "eb80596e8a1f6dcf"
+ },
+ {
+  "name": "org_team_onboarding_run",
+  "scope": "admin",
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/org/team-onboarding/run"
+  ],
+  "input_hash": "801a8b8a6e21864e"
+ },
+ {
+  "name": "me_team_onboarding",
+  "scope": null,
+  "mcp": false,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/me/team-onboarding"
+  ],
+  "input_hash": "6c9f16e97bc4049d"
+ },
+ {
+  "name": "me_team_onboarding_survey",
+  "scope": null,
+  "mcp": false,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/me/team-onboarding/survey"
+  ],
+  "input_hash": "71e7ede6ba6d5af4"
+ },
+ {
+  "name": "run_list",
+  "scope": null,
+  "mcp": true,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/runs"
+  ],
+  "input_hash": "0608c12fc3a17a53"
+ },
+ {
+  "name": "run_get",
+  "scope": null,
+  "mcp": true,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/runs/:ref"
+  ],
+  "input_hash": "9cd92df56d2c033a"
+ },
+ {
+  "name": "run_start",
+  "scope": null,
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/runs"
+  ],
+  "input_hash": "5fc9058adacdf44f"
+ },
+ {
+  "name": "run_say",
+  "scope": null,
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/runs/:ref/say"
+  ],
+  "input_hash": "328144ce834a85b7"
+ },
+ {
+  "name": "run_cancel",
+  "scope": null,
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/runs/:ref/cancel"
+  ],
+  "input_hash": "9cd92df56d2c033a"
+ },
+ {
+  "name": "app_call",
+  "scope": null,
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/app-calls"
+  ],
+  "input_hash": "f7cf59eeb058cc2d"
+ },
+ {
+  "name": "app_call_get",
+  "scope": null,
+  "mcp": true,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/app-calls/:id"
+  ],
+  "input_hash": "93fed1ec68548c7f"
+ },
+ {
+  "name": "app_functions",
+  "scope": null,
+  "mcp": true,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/app-functions"
+  ],
+  "input_hash": "6c9f16e97bc4049d"
+ },
+ {
+  "name": "conversation_ask",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/agent-runs/ask"
+  ],
+  "input_hash": "afec623137d6eaee"
  },
  {
   "name": "session_agent_attach",
@@ -7256,7 +7416,7 @@
   "rest": [
    "POST /api/ui/record/scrum"
   ],
-  "input_hash": "371c30ffee0ecb97"
+  "input_hash": "d270d9139a752cad"
  },
  {
   "name": "retro_write",
@@ -7347,5 +7507,165 @@
    "POST /api/ui/record/scrum/slack/publish/resolve"
   ],
   "input_hash": "6e7bd7bbd1219668"
+ },
+ {
+  "name": "org_messenger_install",
+  "scope": "admin",
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/org/messenger/install"
+  ],
+  "input_hash": "6c9f16e97bc4049d"
+ },
+ {
+  "name": "org_messenger_install_complete",
+  "scope": "admin",
+  "mcp": false,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/org/messenger/install-complete"
+  ],
+  "input_hash": "64cd3ec5b4f53846"
+ },
+ {
+  "name": "org_messenger_contacts",
+  "scope": "admin",
+  "mcp": true,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/org/messenger/contacts"
+  ],
+  "input_hash": "016af9841b6cfe22"
+ },
+ {
+  "name": "org_messenger_contact_set",
+  "scope": "admin",
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/org/messenger/contact"
+  ],
+  "input_hash": "defc5b235392be79"
+ },
+ {
+  "name": "me_messenger_link",
+  "scope": null,
+  "mcp": false,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/me/messenger-link"
+  ],
+  "input_hash": "ef07103ab10bd8f2"
+ },
+ {
+  "name": "access_request",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/record/access/request"
+  ],
+  "input_hash": "706fe0fbc5f28d2d"
+ },
+ {
+  "name": "agent_access",
+  "scope": "memory",
+  "mcp": false,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/record/access"
+  ],
+  "input_hash": "3572489fdc698e1a"
+ },
+ {
+  "name": "agent_access_decide",
+  "scope": "memory",
+  "mcp": false,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/record/access/decide"
+  ],
+  "input_hash": "3379fb2947e95aca"
+ },
+ {
+  "name": "agent_access_revoke",
+  "scope": "memory",
+  "mcp": false,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/record/access/revoke"
+  ],
+  "input_hash": "18412b1624ebf8e2"
+ },
+ {
+  "name": "agent_personal_use",
+  "scope": "memory",
+  "mcp": false,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/record/agents/:agent/personal-use"
+  ],
+  "input_hash": "3572489fdc698e1a"
+ },
+ {
+  "name": "agent_personal_use_set",
+  "scope": "memory",
+  "mcp": false,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/record/agents/:agent/personal-use"
+  ],
+  "input_hash": "ff8589fe640e29b8"
+ },
+ {
+  "name": "agent_assets",
+  "scope": "memory",
+  "mcp": false,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/record/agents/:agent/assets"
+  ],
+  "input_hash": "3572489fdc698e1a"
+ },
+ {
+  "name": "agent_account",
+  "scope": "memory",
+  "mcp": false,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/record/agents/:agent/account"
+  ],
+  "input_hash": "3572489fdc698e1a"
+ },
+ {
+  "name": "agent_account_set",
+  "scope": "memory",
+  "mcp": false,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/record/agents/:agent/account"
+  ],
+  "input_hash": "38509ca001dd2192"
+ },
+ {
+  "name": "agent_account_consent",
+  "scope": "memory",
+  "mcp": false,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/record/agents/:agent/account/consent"
+  ],
+  "input_hash": "9c54351ec2cea291"
+ },
+ {
+  "name": "agent_account_revoke",
+  "scope": "memory",
+  "mcp": false,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/record/agents/:agent/account/revoke"
+  ],
+  "input_hash": "3572489fdc698e1a"
  }
 ]

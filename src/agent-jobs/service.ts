@@ -36,7 +36,7 @@ import type { LivelyUser } from "../context.js";
 import { resolveAgentJobPolicy, type AgentJobPolicy } from "../org/policies/agent-job-policy.js";
 import { isAppScreenSource } from "../apps/app-screen-sources.js";
 import {
-  LABEL_MAX, PROMPT_MAX, RESULT_TEXT_MAX, STDERR_TAIL_MAX, STEP_INPUT_MAX, STEPS_MAX, TAIL_MAX, TICK_MS, appFolderCwd, bootFailureError, convIdOf, finalOutcome, isEnded,
+  LABEL_MAX, PROMPT_MAX, RESULT_TEXT_MAX, STDERR_TAIL_MAX, STEP_INPUT_MAX, STEPS_MAX, TAIL_MAX, TICK_MS, LIVE_TICK_MS, appFolderCwd, bootFailureError, convIdOf, finalOutcome, isEnded,
   jobSessionId, noNul, parseBootFailure, parseRunnerReport, parseSteps, projectFolderCwd, sharedSeatJobRefusal, sweepDecision, timeoutSecOf, APP_ID_RE, JOB_SESSION_ID_RE,
   PRUNE_BATCH, PRUNE_ROUNDS_MAX, TRANSCRIPT_GZ_MAX, TRANSCRIPT_RAW_MAX, type AgentJobStep,
 } from "./plan.js";
@@ -112,6 +112,18 @@ export interface AgentJobDeps {
    *  없거나 false 면 종전대로(구독 작업의 대화는 홈에 남는다).
    */
   subscriptionTranscripts?: boolean;
+  /** #6667 이 배포가 사람 홈 없는 작업을 띄울 수 있나 — 박스 위 실행면(host)은 못 한다(launch-host). 에이전트의 실행은 늘 홈 없이 돌아 실행 가능 판정이 이것을 본다. 생략 = 된다. */
+  homeless?: boolean;
+  /** #6667 판의 마지막 보고를 받았다 — 걷기(REAP_DELAY)를 기다리지 않고 곧바로 알린다. 실행 계정의 막힘을 적고, 대화 실행이면 답을 내보낸다. */
+  onJobResult?(job: AgentJobRow): Promise<void>;
+  /** #6667 대화 실행이 돌리는 작업 — 도는 중에 말을 더 받는다. 없으면 모든 작업이 종전대로다. */
+  conversation?: {
+    is(jobId: number): Promise<boolean>;
+    /** 그 실행의 신원에 배정된 스킬 — 판이 빈 설정 폴더에 깐다. */
+    skills(jobId: number): Promise<NonNullable<RunnerJob["skills"]>>;
+    /** 읽은 말의 번호 · 지금 부르는 도구 → 더 넣을 말(take 가 false 면 읽은 것만 적는다). */
+    tick(jobId: number, t: { read: number[]; tool: string | null; take: boolean }): Promise<Array<{ id: number; text: string }>>;
+  };
   revokeToken(tokenHash: string): Promise<void>;
   /** 그 프로젝트 폴더에서 이 사람이 셸을 띄울 수 있나(사람 세션과 같은 판정 — 안 되면 던진다). */
   assertProjectCwd(user: LivelyUser, projectId: number): Promise<void>;
@@ -399,7 +411,11 @@ export async function dispatchAgentJobs(d: AgentJobDeps): Promise<number> {
 async function authed(id: number, presented: string, which: "boot" | "fail" | "secret", d: Pick<AgentJobDeps, "store">): Promise<AgentJobAuthRow> {
   const row = await d.store.getAgentJobAuth(id);
   const hash = row ? (which === "boot" ? row.boot_hash : which === "fail" ? row.fail_hash : row.secret_hash) : null;
-  if (!row || !d.store.secretMatches(hash, presented)) throw new HttpError(401, "작업 비밀이 맞지 않습니다");
+  if (!row || !d.store.secretMatches(hash, presented)) {
+    //  띄우는 중인 작업의 첫 말을 거절했으면 남긴다(#6667) — 4xx 는 공통 래퍼가 남기지 않아, 시작하지 못한 작업의 까닭이 어디에도 없었다.
+    if (row?.status === "starting" && which !== "secret") logger.warn({ job: id, said: which, secret: hash ? "mismatch" : "gone" }, "[agent-job] 띄우는 중인 작업의 첫 말을 거절했다");
+    throw new HttpError(401, "작업 비밀이 맞지 않습니다");
+  }
   if (isEnded(row.status)) throw new HttpError(410, "끝난 작업입니다");
   return row;
 }
@@ -451,10 +467,13 @@ export async function onBoot(id: number, presented: string, d: AgentJobDeps): Pr
   let system: string | null = null;
   let mcpOnly = false;
   let effort: Effort | null = null;
+  let live = false, skills: NonNullable<RunnerJob["skills"]> = [];
   try {
+    if (d.conversation) live = await d.conversation.is(booted.id);
+    if (live) skills = await d.conversation!.skills(booted.id);
     if (d.paneView) view = await d.paneView(booted);
     env = d.jobEnv ? await d.jobEnv(booted, { gateway: view.gateway, workspace: view.workspace }) : {};
-    if (bundledTranscript(booted.account_kind, d) && booted.resume_job_id != null && booted.resume_conversation) {
+    if (bundledTranscript(booted.account_kind, d, booted.homeless) && booted.resume_job_id != null && booted.resume_conversation) {
       const kept = await d.store.agentJobTranscript(booted.resume_job_id);
       if (!kept || convIdOf(kept.conv) !== convIdOf(booted.resume_conversation)) {
         throw new Error("이어받을 대화 기록이 없습니다 — 작업의 대화 기록은 보관 기간(agent_job_limits 의 transcript_keep_days) 동안만 남습니다");
@@ -479,16 +498,16 @@ export async function onBoot(id: number, presented: string, d: AgentJobDeps): Pr
   //  단발(bare)은 MCP 도 싣지 않는다 — 도구 없이 글만.
   const mcp: Record<string, unknown> | null = booted.bare ? null : { mcpServers: { lively: { type: "http", url: `${view.gateway}/mcp`,
     headers: { Authorization: `Bearer ${t.token}`, ...(slug ? { "x-lively-workspace": slug } : {}) } } } };
-  logger.info({ job: booted.id, session: booted.session_id, bare: booted.bare, account: booted.account_kind, appInstructions: system ? system.length : 0, mcpOnly, toolCeiling: toolCeiling == null ? null : toolCeiling.length, effort }, "[agent-job] 판이 섰다");
+  logger.info({ job: booted.id, session: booted.session_id, bare: booted.bare, account: booted.account_kind, appInstructions: system ? system.length : 0, skills: skills.length, mcpOnly, toolCeiling: toolCeiling == null ? null : toolCeiling.length, effort }, "[agent-job] 판이 섰다");
   return {
     id: booted.id, secret: callback.secret, code: RUNNER_SOURCE,
-    argv: claudeJobArgv({ model: booted.model, effort, resume: booted.resume_conversation, mcp: !booted.bare, bare: booted.bare, system: !!system, mcpOnly }),
-    prompt: booted.prompt, mcp, env, cwd: view.cwd, ...(system ? { system } : {}),
-    timeoutMs: booted.timeout_sec * 1000, tickMs: TICK_MS, tailMax: TAIL_MAX, resultMax: RESULT_TEXT_MAX, stderrMax: STDERR_TAIL_MAX, stepsMax: STEPS_MAX, stepInputMax: STEP_INPUT_MAX,
+    argv: claudeJobArgv({ model: booted.model, effort, resume: booted.resume_conversation, mcp: !booted.bare, bare: booted.bare, system: !!system, mcpOnly, live, skills: skills.length > 0 }),
+    prompt: booted.prompt, ...(live ? { live: true } : {}), mcp, env, cwd: view.cwd, ...(system ? { system } : {}), ...(skills.length ? { skills } : {}),
+    timeoutMs: booted.timeout_sec * 1000, tickMs: live ? LIVE_TICK_MS : TICK_MS, tailMax: TAIL_MAX, resultMax: RESULT_TEXT_MAX, stderrMax: STDERR_TAIL_MAX, stepsMax: STEPS_MAX, stepInputMax: STEP_INPUT_MAX,
     //  #5101 API 키 작업(#5082 도커 실행면이면 구독 작업도)만 — 끝에 대화 기록 묶음을 올린다(빈 설정 폴더 · 덮은 projects/ 가 끝나면 사라진다 ·
     //   관리자가 보관을 껐으면 안 올린다) · 이어받는 작업이면 앞 기록을 되돌려 놓는다(풀기 상한은 둘 다).
-    ...(bundledTranscript(booted.account_kind, d) && (await transcriptKept(d)) ? { transcriptMax: TRANSCRIPT_GZ_MAX } : {}),
-    ...(bundledTranscript(booted.account_kind, d) ? { transcriptRawMax: TRANSCRIPT_RAW_MAX } : {}),
+    ...(bundledTranscript(booted.account_kind, d, booted.homeless) && (await transcriptKept(d)) ? { transcriptMax: TRANSCRIPT_GZ_MAX } : {}),
+    ...(bundledTranscript(booted.account_kind, d, booted.homeless) ? { transcriptRawMax: TRANSCRIPT_RAW_MAX } : {}),
     ...(transcript ? { transcript } : {}),
   };
 }
@@ -498,9 +517,12 @@ async function transcriptKept(d: Pick<AgentJobDeps, "policy">): Promise<boolean>
   return (await d.policy()).transcript_keep_days > 0;
 }
 
-/** 이 작업의 대화가 묶음(게이트웨이 보관)으로 이어지나 — API 키 작업은 늘, 구독 작업은 실행면이 projects/ 를 작업마다 덮을 때(#5082 도커). */
-export function bundledTranscript(kind: AgentJobRow["account_kind"], d: Pick<AgentJobDeps, "subscriptionTranscripts">): boolean {
-  return kind === "api_key" || (kind === "subscription" && d.subscriptionTranscripts === true);
+/**
+ * 이 작업의 대화가 묶음(게이트웨이 보관)으로 이어지나 — API 키 작업은 늘, 구독 작업은 실행면이 projects/ 를 작업마다 덮거나(#5082 도커)
+ *  홈 없이 돌 때(#6667 — 빈 설정 폴더라 대화가 어디에도 남지 않는다).
+ */
+export function bundledTranscript(kind: AgentJobRow["account_kind"], d: Pick<AgentJobDeps, "subscriptionTranscripts">, homeless = false): boolean {
+  return kind === "api_key" || (kind === "subscription" && (d.subscriptionTranscripts === true || homeless));
 }
 
 /**
@@ -510,7 +532,7 @@ export function bundledTranscript(kind: AgentJobRow["account_kind"], d: Pick<Age
  */
 export async function transcriptGate(id: number, presented: string, d: Pick<AgentJobDeps, "store" | "policy" | "subscriptionTranscripts">): Promise<{ take: boolean }> {
   const auth = await authed(id, presented, "secret", d);
-  if (!bundledTranscript(auth.account_kind, d) || !(await transcriptKept(d))) return { take: false };
+  if (!bundledTranscript(auth.account_kind, d, auth.homeless) || !(await transcriptKept(d))) return { take: false };
   return { take: (await d.store.agentJobTranscriptConv(auth.id)) === null };
 }
 
@@ -563,15 +585,23 @@ export async function onBootFailed(id: number, presented: string, body: unknown,
   return { ok: true };
 }
 
-/** 판의 박동 — 진행 꼬리를 싣고 취소 요청을 돌려준다. */
-export async function onTick(id: number, presented: string, body: unknown, d: AgentJobDeps): Promise<{ cancel: boolean }> {
+/** (순수) 판이 읽었다고 알린 말의 번호 — 숫자만, 200개까지. */
+const readIdsOf = (v: unknown): number[] => (Array.isArray(v) ? v.filter((x): x is number => Number.isSafeInteger(x) && (x as number) > 0).slice(0, 200) : []);
+
+/** 판의 박동 — 진행 꼬리를 싣고 취소 요청을 돌려준다. 대화 실행의 작업이면(#6667) 더 넣을 말도 돌려준다. */
+export async function onTick(id: number, presented: string, body: unknown, d: AgentJobDeps): Promise<{ cancel: boolean; inputs?: Array<{ id: number; text: string }> }> {
   await authed(id, presented, "secret", d);
   const b = (body && typeof body === "object" ? body : {}) as Record<string, unknown>;
   const tail = typeof b.tail === "string" ? noNul(b.tail).slice(-TAIL_MAX) : "";
   const r = await d.store.tickAgentJob(id, { tail, conversationId: convIdOf(b.conversation_id) });
   if (!r) throw new HttpError(410, "끝난 작업입니다");
-  await saveSteps(id, parseSteps(b.steps), d);
-  return r;
+  const steps = parseSteps(b.steps);
+  await saveSteps(id, steps, d);
+  if (b.live !== true || !d.conversation) return r;
+  //  말을 못 전해도 박동은 받는다 — 전하지 못한 말은 남아 있다가 다음 박동이나 다음 구간이 싣는다.
+  const inputs = await d.conversation.tick(id, { read: readIdsOf(b.read), tool: (steps ?? []).filter((x) => !x.ended_at).at(-1)?.name ?? null, take: !r.cancel })
+    .catch((e) => { logger.warn({ job: id, err: (e as Error)?.message }, "[agent-job] 대화 실행의 말을 전하지 못했다 — 다음 박동에 다시 본다"); return []; });
+  return inputs.length ? { ...r, inputs } : r;
 }
 
 /** 판이 보낸 도구 호출 단계를 적는다 — 곁기록이라 못 적어도 박동 · 결과 보고를 막지 않는다(결과 보고가 실패하면 답이 사라진다). 안 보냈거나(옛 판) 비었으면 그대로 둔다. */
@@ -582,15 +612,18 @@ async function saveSteps(id: number, steps: AgentJobStep[] | null | undefined, d
 
 /** 판의 마지막 보고 — 상태·답을 적고, 조금 뒤 걷고, 다음 대기 작업을 띄운다. */
 export async function onResult(id: number, presented: string, body: unknown, d: AgentJobDeps): Promise<{ ok: true; status: string }> {
-  await authed(id, presented, "secret", d);
+  const auth = await authed(id, presented, "secret", d);
   const rep = parseRunnerReport(body);
-  const out = finalOutcome(rep);
+  const out = finalOutcome(rep, auth.account_kind);
   const result = rep.result ? {
     text: rep.result.text, is_error: rep.result.is_error, subtype: rep.result.subtype, num_turns: rep.result.num_turns,
     duration_ms: rep.result.duration_ms, cost_usd: rep.result.cost_usd, usage: rep.result.usage, model: rep.model,
     truncated: (rep.result.text?.length ?? 0) >= RESULT_TEXT_MAX,
   } : null;
   await saveSteps(id, rep.steps, d);   // 끝내기 전에 — 끝난 작업으로 보인 뒤에는 단계가 바뀌지 않는다(적기는 도는 작업에만)
+  //  #6667 마지막 박동 뒤에 읽은 말 — 끝내기 전에 적는다. 안 적힌 말은 «못 읽은 것» 으로 다음 구간이 다시 싣는다.
+  const read = d.conversation ? readIdsOf((body as { read?: unknown } | null)?.read) : [];
+  if (read.length) await d.conversation!.tick(id, { read, tool: null, take: false }).catch((e) => logger.warn({ job: id, err: (e as Error)?.message }, "[agent-job] 읽은 말을 적지 못했다 — 다음 구간이 한 번 더 싣는다"));
   const ended = await d.store.finishAgentJob(id, {
     status: out.status, error: out.error, result, exitCode: rep.exit_code, conversationId: rep.conversation_id, tail: rep.tail, from: ["running"],
   });
@@ -598,6 +631,7 @@ export async function onResult(id: number, presented: string, body: unknown, d: 
   logger.info({ job: id, status: out.status }, "[agent-job] 결과");
   //  #5101 판이 대화 기록을 되돌리거나 올리지 못했으면 그 까닭(크기 · 파일 수 · 형식 · 4xx) — 나중에 이어받기가 «기록이 없습니다» 로 거절될 때 작업 번호로 찾는다.
   if (rep.transcript_note) logger.warn({ job: id, note: rep.transcript_note }, "[agent-job] 대화 기록을 되돌리거나 올리지 못했다");
+  if (d.onJobResult) { const hook = d.onJobResult; d.later(() => hook(ended), 0); }
   d.later(() => reapJob(ended, d), REAP_DELAY_MS);
   d.later(() => dispatchAgentJobs(d), 0);
   return { ok: true, status: out.status };
@@ -779,11 +813,15 @@ export async function cancelAgentJobFor(id: number, user: LivelyUser, d: AgentJo
   if (!row || !canSeeJob(row, user, await sharedSeatJobFor(row, user, d))) throw new HttpError(404, "없는 작업입니다");
   const own = row.requester === memberOf(user);
   if (isEnded(row.status)) return publicJob(row, { own });
-  const asked = await d.store.requestCancelAgentJob(id);
-  if (!asked) return publicJob((await d.store.getAgentJob(id)) ?? row, { own });
-  if (asked.status === "queued" || asked.status === "starting") {
+  return publicJob((await stopAgentJob(id, null, d)) ?? row, { own });
+}
+
+/** 멈추라고 한다 — 대기 · 띄우는 중이면 바로 끝내고 걷고, 도는 중이면 판의 다음 박동이 받는다. 돌려주는 것 = 지금 행. reason 이 있으면 그것이 끝난 까닭이 된다. */
+export async function stopAgentJob(id: number, reason: string | null, d: AgentJobDeps): Promise<AgentJobRow | null> {
+  const asked = await d.store.requestCancelAgentJob(id, reason);
+  if (asked?.status === "queued" || asked?.status === "starting") {
     const ended = await d.store.finishAgentJob(id, { status: "canceled", error: "취소했습니다", from: [asked.status] });
-    if (ended) { await reapJob(ended, d); d.later(() => dispatchAgentJobs(d), 0); return publicJob(ended, { own }); }
+    if (ended) { await reapJob(ended, d); d.later(() => dispatchAgentJobs(d), 0); return ended; }
   }
-  return publicJob((await d.store.getAgentJob(id)) ?? asked, { own });
+  return (await d.store.getAgentJob(id)) ?? asked;
 }

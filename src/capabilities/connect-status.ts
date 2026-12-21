@@ -64,7 +64,7 @@ interface AppSpec {
    *  app = 라이블리 앱(OAuth 앱 · 공식 API) · aiApp = 구성원 Claude 커넥터로 모으는 앱 키(수집은 슬랙·지메일·노션만 — web/lib/claude-connectors CLAUDE_COLLECT_APP_KEYS)
    *  · token = 개인 토큰·API 키.
    *  · chatgptApp = (#5999) 구성원 ChatGPT 계정에 연결해 둔 앱으로 잇는 길의 앱 키 — **ChatGPT 길을 여는 앱 표가 이 칸이다.**
-   *    구글(gmail), 아웃룩, 원드라이브에 제공한다: 슬랙 · 노션은 라이블리 앱 길이 기본이라 ChatGPT 길을 더해도 얻는 것이 없고(상민 2026-12-14),
+   *    구글(gmail), 아웃룩, 원드라이브, 드롭박스에 제공한다: 슬랙 · 노션은 라이블리 앱 길이 기본이라 ChatGPT 길을 더해도 얻는 것이 없고(상민 2026-12-14),
    *    구글은 라이블리 앱이 준비 중인 워크스페이스에서 AI 계정 길이 유일한 길이다. 출시 스위치가 켜진 워크스페이스에서만 길이 나간다.
    *  ★ aiApp · chatgptApp 은 여기 손으로 적지 않는다 — org/connect-ai-off.ts 의 AI_ROUTE_APPS 에서 온다(aiRoutes). 구성원이 끈 길을
    *    수집 단위에 맞추는 쪽(담당 판정 · 수집 실행)이 같은 표를 읽는다: 두 벌이면 화면은 «꺼 둠» 인데 그 사람 메일함은 계속 모인다.
@@ -189,6 +189,12 @@ export const CONNECT_APPS: readonly AppSpec[] = [
     app: "onedrive", label: "원드라이브", needsApp: false, registerBy: "admin",
     routes: { ...aiRoutes("onedrive"), connectionOnly: true },
     // 연결은 AI 계정에서 확인한다. 독립적인 라이블리 앱 자격과 수집기가 없다.
+    probe: async () => ({ app_ready: false, me_connected: false, collecting: false }),
+  },
+  {
+    app: "dropbox", label: "드롭박스", needsApp: false, registerBy: "admin",
+    routes: { ...aiRoutes("dropbox"), connectionOnly: true },
+    // (#6546) 원드라이브와 같은 연결 전용 앱이다 — Claude 의 Dropbox 커넥터 · ChatGPT 의 Dropbox 앱에 연결만 확인한다. 라이블리 앱 자격 · 수집기가 없다.
     probe: async () => ({ app_ready: false, me_connected: false, collecting: false }),
   },
   { app: "clickup", label: "클릭업", needsApp: false, registerBy: "manage", routes: { token: true }, probe: memberCollectProbe(clickupCollectCapabilities, "clickup") },
@@ -471,7 +477,14 @@ const orgConnectStatus: Capability = {
         };
       }
     }));
-    return { variant, prereq: { vault_ready: secretsEnabled(), callback_url: callbackUrl }, can_collect: canCollect, gateway_url: base, apps };
+    //  (#6584) 팀 랜딩 온보딩 — 계정 서버의 표시가 켜진 워크스페이스에서만 이 칸이 실린다. 슬랙 연결 스킬의 «슬랙에서 답하는 AI 팀원» 절은
+    //   이 칸이 있을 때만 꺼낸다(칸이 없으면 그 절은 없는 것이다). 표시가 없으면 응답은 이 칸이 들어오기 전과 글자 하나 다르지 않다.
+    const { teamOnboardingView } = await import("./team-onboarding.js");
+    const teamOnboarding = await teamOnboardingView(user).catch(() => ({ on: false as const }));
+    return {
+      variant, prereq: { vault_ready: secretsEnabled(), callback_url: callbackUrl }, can_collect: canCollect, gateway_url: base, apps,
+      ...(teamOnboarding.on ? { team_onboarding: teamOnboarding } : {}),
+    };
   },
 };
 

@@ -170,9 +170,27 @@ function offStateText(r: RouteIn, label: string): string {
   return r.off_reason === 'unknown' ? '이 길의 설정을 지금 확인하지 못했어요. 잠시 뒤 다시 열어 주세요.' : '이 워크스페이스는 관리자 설정으로 이 길을 쓰지 않아요.';
 }
 
+/**
+ * 연결 전용 앱 가운데 Microsoft 가 아닌 것 — 길의 ai_app 키 → 두 AI 가 쓰는 이름과 길 설명(길 설명은 연결할 때 읽는 글이다).
+ *  (#6546) 드롭박스는 Claude 의 Dropbox 커넥터 · ChatGPT 의 Dropbox 앱으로 잇는다. 여기 없는 연결 전용 길은 Microsoft(아웃룩 · 원드라이브)의 말을 쓴다.
+ */
+const CONNECTION_ONLY_COPY: Readonly<Record<string, { name: string; claude: string; chatgpt: string }>> = {
+  dropbox: {
+    name: 'Dropbox',
+    claude: 'Claude 에 드롭박스를 연결해 두면 Claude 가 내 드롭박스 파일을 찾아 읽을 수 있어요.',
+    chatgpt: 'ChatGPT 의 Dropbox 앱으로 내 드롭박스 파일을 찾아 읽을 수 있어요.',
+  },
+};
+function connectionOnlyCopy(r: Pick<RouteIn, 'ai_app'>): { name: string; claude: string; chatgpt: string } | null {
+  const k = r.ai_app;
+  return k && Object.prototype.hasOwnProperty.call(CONNECTION_ONLY_COPY, k) ? CONNECTION_ONLY_COPY[k]! : null;
+}
+
 /** Claude 길이 모으는 커넥터의 이름 — 구글의 Claude 길은 «Gmail» 이다(드라이브가 아니다). */
 function aiName(r: RouteIn, label: string): string {
   if (r.connection_only) {
+    const own = connectionOnlyCopy(r);
+    if (own) return own.name;
     if (!isChatgptRoute(r)) return 'Microsoft 365';
     return r.ai_app === 'sharepoint' ? 'Microsoft SharePoint' : 'Microsoft Outlook Email';
   }
@@ -240,7 +258,8 @@ function rowOfRoute(a: ConnectAppIn, routes: RouteIn[], r: RouteIn | null): RowV
       if (r.stalled) return { blockedNote, word: '자동 수집이 멈췄어요 — 원인을 보고 다시 켜 주세요', button: '원인 보기', bucket: 'half' };
       return { blockedNote, word: `${name}${r.kind === 'ai' ? '로' : '으로'} 모으는 중`, button: null, bucket: 'on' };
     case 'connected':
-      return { blockedNote, word: `${name}로 연결됨`, button: null, bucket: 'on' };
+      //  (#6539) 라이블리 앱 길도 «연결됨» 일 수 있다(모으지 않는 구글 캘린더 줄) — 받침에 맞춰 «앱으로» 라 쓴다.
+      return { blockedNote, word: `${name}${r.kind === 'ai' ? '로' : '으로'} 연결됨`, button: null, bucket: 'on' };
     case 'set_scope':
       return { blockedNote, word: '연결됨 · 수집 꺼짐', button: '수집 설정', bucket: 'half', collectionOff: true };
     case 'reconnect':
@@ -293,6 +312,8 @@ export function routeBlurb(r: RouteIn, label: string, app?: string): string {
       : `${label}의 공식 연결이에요. 내 계정으로 한 번 허용하면 내가 볼 수 있는 것을 모아요. 다른 구성원도 각자 연결하면 그 사람이 보는 것까지 모여요.`;
   }
   if (r.connection_only) {
+    const own = connectionOnlyCopy(r);
+    if (own) return isChatgptRoute(r) ? own.chatgpt : own.claude;
     if (!isChatgptRoute(r)) return '마이크로소프트 365에 한 번 연결하면 아웃룩과 원드라이브를 함께 쓸 수 있어요.';
     return r.ai_app === 'sharepoint'
       ? '셰어포인트 앱으로 회사·학교 계정의 원드라이브 파일을 찾아요. 개인 계정은 지원하지 않아요.'
@@ -408,7 +429,7 @@ export function routeOrder(a: Pick<ConnectAppIn, 'routes' | 'recommended'>): { f
  *  서버가 허용 화면 주소를 주는 문이 있고(connect-hub-view DIRECT_START), 허용이 저장되면 수집도 저절로 켜진다
  *  (src/capabilities/connect-autostart.ts) — 사람은 로그인하고 [허용]만 누르면 끝난다. 깃허브는 가져오기 화면에서 «코드 저장소» 줄이라 여기 없다.
  */
-export const DIRECT_APPS: ReadonlySet<string> = new Set(['slack', 'notion', 'linear', 'google', 'outlook', 'github']);
+export const DIRECT_APPS: ReadonlySet<string> = new Set(['slack', 'notion', 'linear', 'google', 'google-drive', 'google-calendar', 'outlook', 'github']);
 
 /**
  * (#5999 · 2026-12-15 상민 «AI 커넥터로 연결하는 앱은 그 AI 로그인이 안 돼 있으면 로그인부터») 이 앱이 **AI 계정 길로 잇게 될 앱**이면 그 길이 쓰는 AI 의

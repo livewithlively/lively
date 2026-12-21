@@ -15,6 +15,7 @@
 //   P6 스위치 false(명시)                                   → 길 없음
 //   P7 남의 chatgpt 기록은 내 길의 상태가 되지 않는다
 //   P8 ChatGPT 에만 연결된 사람(Claude 는 연결 전)                → 권하는 길은 스위치가 꺼졌을 때와 같다(ChatGPT 길을 권하지 않는다)
+//   P9 (#6546) 드롭박스 — Claude 기록 «claude.ai Dropbox» · chatgpt 기록 «Dropbox» connected → 두 길 모두 connected · 연결 전용 · 수집 중이 아니다
 for (const k of ["LIVELY_TENANT_HEADER_SECRET", "GOOGLE_OAUTH_RELAY_URL", "GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET", "SLACK_OAUTH_RELAY_URL", "NOTION_OAUTH_RELAY_URL"]) delete process.env[k];
 
 const DIST = new URL("../../dist", import.meta.url).href.replace(/\/$/, "");
@@ -74,13 +75,18 @@ try {
   const fresh = await read();
   chk("P2 ★ 구글에 ChatGPT 길 «connect» — 맨 뒤 · 지메일 수집 가능 · 화면 주소", JSON.stringify(fresh.gpt) === JSON.stringify({ kind: "ai", provider: "chatgpt", state: "connect", ai_app: "gmail", ai_collect: true, ai_connect_url: URL_GMAIL })
     && fresh.google.routes[fresh.google.routes.length - 1] === fresh.gpt, JSON.stringify(fresh.google.routes));
-  const withoutGpt = (a) => !["google", "outlook", "onedrive"].includes(a.app);
+  const withoutGpt = (a) => !["google", "outlook", "onedrive", "dropbox"].includes(a.app);
   chk("P2 지원하지 않는 앱에는 ChatGPT 길이 없다", fresh.r.apps.filter(withoutGpt).every((a) => !JSON.stringify(a.routes).includes("chatgpt")));
-  for (const name of ["outlook", "onedrive"]) {
+  for (const name of ["outlook", "onedrive", "dropbox"]) {
     const app = fresh.r.apps.find((a) => a.app === name);
     const ai = app?.routes?.filter(r => r.kind === "ai");
     chk("P2 " + name + " 두 제공자 연결 전용", ai?.length === 2 && !ai[0].provider && ai[1].provider === "chatgpt"
       && ai.every(r => r.connection_only && r.state === "connect"), JSON.stringify(ai));
+  }
+  //  (#6546) 드롭박스의 ChatGPT 설치 주소는 잰 적이 없다 — 길에 주소를 싣지 않는다(스킬이 ChatGPT 의 앱 메뉴에서 이름으로 찾는다).
+  {
+    const gptDb = fresh.r.apps.find((a) => a.app === "dropbox")?.routes?.find((r) => r.provider === "chatgpt");
+    chk("P2 드롭박스 ChatGPT 길 — ai_app dropbox · 설치 주소 없음", gptDb?.ai_app === "dropbox" && (gptDb.ai_connect_url ?? null) === null, JSON.stringify(gptDb));
   }
 
   // ── P5 앞 길 · 권하는 길 · 다른 앱은 스위치와 무관하게 같다 ──
@@ -98,6 +104,17 @@ try {
   chk("P3 ★ chatgpt 기록의 Gmail connected → «connected»(collecting 이 아니다)", linked.gpt?.state === "connected" && linked.gpt.needs === undefined, JSON.stringify(linked.gpt));
   chk("P3 ChatGPT 에 연결돼도 권하는 길은 그대로(Claude 길)", linked.google.recommended === claudeOnly.google.recommended && linked.google.routes[linked.google.recommended].provider === undefined,
     JSON.stringify({ rec: linked.google.recommended, routes: linked.google.routes }));
+
+  // ── P9 (#6546) 드롭박스 — 실제 기록 표를 지나 두 길에 닿는다(앞의 지메일 기록은 그대로 둔다) ──
+  await st.recordMemberAiConnectors({ memberId: ME, provider: "claude", origin: "probe", servers: [S("claude.ai Gmail", "connected"), S("claude.ai Dropbox", "connected")] });
+  await st.recordMemberAiConnectors({ memberId: ME, provider: "chatgpt", origin: "probe", servers: [S("Gmail", "connected"), S("Dropbox", "connected")] });
+  {
+    const db = (await read()).by.dropbox;
+    const ai = (db?.routes ?? []).filter((r) => r.kind === "ai");
+    chk("P9 ★ 드롭박스 — Claude · ChatGPT 기록의 Dropbox 가 두 길의 connected 로 닿는다",
+      JSON.stringify(ai.map((r) => `${r.provider ?? "claude"}:${r.state}`)) === JSON.stringify(["claude:connected", "chatgpt:connected"]), JSON.stringify(db?.routes));
+    chk("P9 드롭박스 — 두 길 모두 연결 전용 · 수집 중이 아니다 · 수집기 없음", ai.length === 2 && ai.every((r) => r.connection_only === true && r.state !== "collecting") && db.collecting === false, JSON.stringify(db));
+  }
 
   // ── P8 ChatGPT 에만 연결된 사람 — 권하는 길은 그대로 ──
   await st.recordMemberAiConnectors({ memberId: GPT_ONLY, provider: "chatgpt", origin: "probe", servers: [S("Gmail", "connected")] });

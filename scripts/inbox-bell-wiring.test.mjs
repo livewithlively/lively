@@ -4,10 +4,12 @@
 //  ② 입구는 레일 구역이 아니라 **홈의 종** — 레일 SECTIONS 에 inbox 가 없고, 홈 머리줄이 notifyBell() 을 세우고, 셸이 그 시계를 켠다.
 //  ③ 폰 아래 탭에도 없다 — 대신 [더보기] 판에 한 줄.
 //  ④ 알림에 내용이 실린다 — 행의 앞자리(누가·무엇이) · 댓글 스토어가 알림을 부른다 · 리브의 답이 전이 자리에서 남는다.
+//  ⑥ #6578 「확인할 것」은 **앱이 아니다** — 종이 여는 페이지(OS 표면)일 뿐이다. 패키지 · 인스턴스 확보 · 정본 주소 앱 표에서 빠지고,
+//     화면(#/inbox)과 종 · 팝오버 · 안 읽은 수 · 배너는 그대로다(위 ①②⑤). 이미 깔린 워크스페이스의 회수는 src/apps/seed-retire*.test.ts.
 //
 // ⚠ 왜 소스 텍스트를 보나: 이건 값이 아니라 배선의 성질이다(scripts/notification-banner-scope.test.mjs 와 같은 규율).
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
@@ -50,7 +52,9 @@ ok(/anchoredPopover\(/.test(BELL) && !/overlayBox|confirmDialog/.test(BELL), "�
 
 // ③ 폰 아래 탭
 ok(!/inboxCount/.test(MOBILE) && !/k === 'inbox'/.test(MOBILE), "③a 폰 탭 바에 확인할 것 배지·특례가 없다");
-ok(/href: '#\/inbox'/.test(MOBILE), "③b [더보기] 판에 「확인할 것」 한 줄이 있다");
+//  #6578 — 페이지로 가는 문은 종 하나로 두려 했으나 폰 세션 화면은 맨 윗줄(종)을 걷는다(50-mobile.css .sc-wrap). 그 화면에서도
+//   닿는 문(곁칸 독 → 앱 찾기 → [나] 판)이라 이 줄은 남긴다. 세션 화면에 종이 서게 되면 그때 뺀다(아래 ⑥g 가 그 전제를 잰다).
+ok(/href: '#\/inbox'/.test(MOBILE), "③b [나] 판에 「확인할 것」 한 줄이 있다(폰 세션 화면엔 종이 없다)");
 
 // ④ 알림에 내용이 실린다
 ok(/function leadOf\(/.test(NOTI) && /personFace\(/.test(NOTI) && /class: 'v2-noti-mark liv'/.test(NOTI), "④a 행의 앞자리 — 사람 얼굴·리브 L");
@@ -58,6 +62,26 @@ ok(/notifyTaskComment\(/.test(TASKS), "④b 태스크 댓글 스토어가 알림
 ok(/notifyKnowledgeComment\(/.test(KNOW), "④c 지식 댓글 스토어가 알림을 부른다");
 ok(/maybeNotifyLivAnswer\(/.test(ROUTES.slice(ROUTES.indexOf("const notifyPhaseChange"))), "④d 세션 전이 자리(notifyPhaseChange)에서 리브의 답을 남긴다");
 ok(/dir: st\.dir/.test(ROUTES), "④e 중앙 보고 경로는 작업 폴더를 넘긴다(리브 판정의 정본)");
+
+// ⑥ #6578 「확인할 것」은 앱이 아니다
+const SURF = read("web/v2/shell-surfaces.ts");
+const SEED = read("src/apps/seed.ts");
+const DOCS = read("web/docs-content.ts");
+const MOBILE_CSS = read("public/styles/50-mobile.css");
+ok(/^\s*inbox:\s*\{\s*kind:\s*"os",\s*why:\s*"[^"]+"/m.test(SURF), "⑥a 화면 대장에서 inbox 는 OS 표면이고 앱이 아닌 이유를 적었다");
+ok(!existsSync(join(root, "apps/builtin/inbox")), "⑥b 기본 앱 패키지(apps/builtin/inbox)가 없다 — 시더가 다시 심지 않는다");
+ok(/RETIRED_BUILTIN_APPS: readonly string\[\] = \[[^\]]*"inbox"/.test(SEED), "⑥c 은퇴 목록에 inbox 가 있다 — 이미 깔린 워크스페이스에서 회수된다");
+const inboxBranch = MAIN.slice(MAIN.indexOf("} else if (page === 'inbox') {"), MAIN.indexOf("} else if (page === 'sources') {"));
+ok(inboxBranch.length > 0 && /renderInbox\(tab\.center, data\)/.test(inboxBranch), "⑥d #/inbox 는 그대로 「확인할 것」 화면을 그린다");
+ok(!/ensureSingletonAppInstance\('inbox'/.test(MAIN), "⑥e 셸이 inbox 앱 인스턴스를 확보하지 않는다(앱이 없으니 만들 인스턴스도 없다)");
+const canon = MAIN.slice(MAIN.indexOf("const CANON_ROUTE_APP"), MAIN.indexOf("};", MAIN.indexOf("const CANON_ROUTE_APP")));
+ok(canon.length > 0 && !/\binbox:/.test(canon), "⑥f 정본 주소를 가진 앱 표(CANON_ROUTE_APP)에 inbox 가 없다");
+ok(/:has\(\.v2-main > \.v2-tabpane:not\(\[hidden\]\) \.sc-wrap\) > \.v2-topbar \{ display: none; \}/.test(MOBILE_CSS),
+  "⑥g 전제 — 폰 세션 화면은 맨 윗줄(종)을 걷는다. 이 줄이 빨개지면(세션 화면에도 종이 선다) ③b 의 [나] 판 줄을 빼도 된다");
+const builtinTable = DOCS.slice(DOCS.indexOf("## 기본으로 들어 있는 앱 {#builtin}"), DOCS.indexOf("## 워크스페이스 앱 {#workspace}"));
+ok(builtinTable.length > 0 && !/\| 확인할 것 \|/.test(builtinTable), "⑥h 사용 가이드의 「기본으로 들어 있는 앱」 표에 「확인할 것」이 없다");
+const instBranch = MAIN.slice(MAIN.indexOf("} else if (page === 'i' && segs[1]) {"), MAIN.indexOf("} else if (page === 'full' && segs[1]) {"));
+ok(/e\.status !== 404\) throw e;/.test(instBranch) && /const to = '#\/';/.test(instBranch), "⑥i 없는 인스턴스(#/i/<회수된 인스턴스>)는 오류 화면 대신 홈으로 조용히 넘긴다");
 
 console.log(`\ninbox-bell-wiring: ${pass} passed`);
 

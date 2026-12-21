@@ -316,6 +316,13 @@ export async function initRuntimeConfigPolicyColumns(pool: Pool): Promise<void> 
     ALTER TABLE org_runtime_config ADD COLUMN IF NOT EXISTS collect_chatgpt_enabled BOOLEAN;
     ALTER TABLE org_runtime_config ADD COLUMN IF NOT EXISTS collect_claude_direct BOOLEAN;
   `);
+  // ── org_runtime_config 확장(#6584): 팀 랜딩 온보딩의 **진행 기록** — 어느 걸음까지 했나 · 첫 인사를 올렸나 · 끝났나(org/team-onboarding/state.ts).
+  //  ⚠ 이 칸은 «이 워크스페이스가 그 온보딩 대상인가» 가 아니다 — 그 표시는 계정 서버가 쥐고 코어에는 저장하지 않는다(org/team-onboarding/flag.ts).
+  //   이 칸을 누가 고쳐도 열리는 문은 없다(문은 늘 계정 서버의 표시를 다시 묻는다). 세터 도구 · REST 는 없고 온보딩 도구만 쓴다.
+  //  NULL = 시작한 적 없음.
+  await pool.query(`
+    ALTER TABLE org_runtime_config ADD COLUMN IF NOT EXISTS team_onboarding JSONB;
+  `);
 }
 
 /** 이전 기본값으로 꺼진 암호 관리를 켜고, 같은 워크스페이스의 감사 이력에 남은 명시적 끄기는 보존한다(#6283). */

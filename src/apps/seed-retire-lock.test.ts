@@ -18,10 +18,11 @@ const row = (over: Partial<OrgApp> = {}): OrgApp => ({
 
 /** 가짜 세계 — getApp 은 부를 때마다 `answers` 를 차례로 답한다(Error 면 던진다). 락·회수 호출을 적는다. */
 function fake(answers: Array<OrgApp | null | Error>) {
-  const calls = { locks: [] as string[], removes: [] as string[], entries: [] as string[], gets: 0 };
+  const calls = { locks: [] as string[], removes: [] as string[], entries: [] as string[], gets: 0, asked: [] as string[] };
   const deps: SeedDeps = {
     getApp: async (id) => {
       calls.gets++;
+      calls.asked.push(id);
       const a = answers.length ? answers.shift()! : null;
       if (a instanceof Error) throw a;
       return a && a.id === id ? a : null;
@@ -39,8 +40,8 @@ function fake(answers: Array<OrgApp | null | Error>) {
 /** 빈 패키지 폴더 — 은퇴 루프만 돈다(present 가 비어 hello 는 «폴더에 없음»). */
 function emptyRoot(): string { return mkdtempSync(path.join(tmpdir(), "seed-retire-lock-")); }
 
-test("[전제] 은퇴 목록은 hello 하나다 — 아래 표의 호출 수가 이 길이에 기댄다", () => {
-  assert.deepEqual([...RETIRED_BUILTIN_APPS], ["hello"]);
+test("[전제] 은퇴 목록은 hello · inbox(#6578) 다 — 아래 표의 가짜 세계는 hello 를 먼저 묻고(답 차례), inbox 는 답이 떨어져 «없음» 으로 본다", () => {
+  assert.deepEqual([...RETIRED_BUILTIN_APPS], ["hello", "inbox"]);
 });
 
 test("[B1] 은퇴 앱이 설치돼 있지 않으면 락을 잡지 않는다", async () => {
@@ -74,7 +75,8 @@ test("[B3] 락 밖에선 있었는데 락 안에서 다시 보니 없으면 — 
     const f = fake([row(), null]);
     const r = await seedBuiltinApps(root, f.deps);
     assert.deepEqual(f.calls.locks, ["hello"], "락은 잡았다(회수 후보였다)");
-    assert.equal(f.calls.gets, 2, "락 안에서 다시 물었다");
+    //  hello 를 두 번(락 밖 · 락 안) 물었다 — 은퇴 목록의 다른 앱(inbox, #6578)은 답이 떨어져 «없음» 이라 한 번만 묻는다.
+    assert.deepEqual(f.calls.asked.filter((id) => id === "hello"), ["hello", "hello"], "락 안에서 다시 물었다");
     assert.deepEqual(f.calls.removes, []);
     assert.deepEqual(r.retired, []);
   } finally { rmSync(root, { recursive: true, force: true }); }
@@ -99,5 +101,22 @@ test("[B5] 은퇴 확인 조회가 던져도 시딩은 결과를 돌려준다(�
     const r = await seedBuiltinApps(root, f.deps);
     assert.deepEqual(r.retired, []);
     assert.deepEqual(f.calls.removes, []);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("[B6] #6578 워크스페이스가 꺼 둔(enabled false) 「확인할 것」(inbox)도 회수한다 — hello 가 없어도 inbox 는 본다", async () => {
+  const root = emptyRoot();
+  try {
+    const inbox = row({ id: "inbox", title: "확인할 것", enabled: false });
+    const calls = { removes: [] as string[], entries: [] as string[] };
+    const f = fake([]);
+    //  이 칸은 id 로 답한다(차례가 아니라) — hello 는 없고 inbox 는 꺼진 채 깔려 있다.
+    f.deps.getApp = async (id) => (id === "inbox" ? inbox : null);
+    f.deps.removeInstalledApp = async (existing, _ctx, entry) => { calls.removes.push(existing.id); calls.entries.push(entry); return { components: 0, snapshot: null, app_folder: { archived: null } }; };
+    const r = await seedBuiltinApps(root, f.deps);
+    assert.deepEqual(f.calls.locks, ["inbox"], "회수할 것(inbox)에만 락을 잡는다");
+    assert.deepEqual(calls.removes, ["inbox"]);
+    assert.deepEqual(calls.entries, ["retire"]);
+    assert.deepEqual(r.retired, ["inbox"]);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });

@@ -53,6 +53,8 @@ export interface InlineLoginHandle {
   paste(code: string): Promise<void>;
   /** 폴링을 멈춘다(화면이 사라질 때). 서버 절차는 건드리지 않는다. */
   stop(): void;
+  /** (#6324) 칸 밖(목록)이 먼저 그 로그인이 된 것을 봤다 — 폴링을 멈추고, 스스로 끝을 봤을 때처럼 그 자리를 치운다(만료될 코드를 남기지 않는다). */
+  settle?(): void;
 }
 
 /**
@@ -174,6 +176,11 @@ export function startInlineAiLogin(
       await api(`${base}/paste`, { method: 'POST', body: JSON.stringify({ harness, code }) });
     },
     stop(): void { stopped = true; },
+    settle(): void {
+      if (saidDone) return;
+      saidDone = true; stopped = true;
+      void api(`${base}/cancel`, { method: 'POST', body: JSON.stringify({ harness }) }).catch(() => { /* 정리 실패는 사람에게 알릴 일이 아니다 */ });
+    },
   };
 }
 

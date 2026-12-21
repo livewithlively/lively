@@ -7,10 +7,80 @@
 //   · 사용량(app.lvly.io/usage)을 설정 창으로 옮긴다. 판정은 계정 서버의 것 그대로(control/src/tenant-usage.ts).
 
 export type AwakeMode = 'ac' | 'always' | 'off';
-export function awakeSetting(raw: unknown): { mode: AwakeMode; failed: boolean } | null {
-  const s = raw as { mode?: unknown; active?: unknown } | null;
+export interface AwakeSetting {
+  mode: AwakeMode; failed: boolean;
+  /** #6555 — 내장 배터리 · 덮개가 있나. null = 모름(옛 연결 프로그램 · 아직 재는 중) — 노트북처럼 다 보여 준다. */
+  battery: boolean | null; lid: boolean | null;
+  /** 윈도우의 최신 대기(S0)를 쓰나 — 쓰면 우리 억제가 통하지 않을 수 있다. null = 모름(맥 · 옛 연결 프로그램). */
+  standby: boolean | null;
+}
+export function awakeSetting(raw: unknown): AwakeSetting | null {
+  const s = raw as { mode?: unknown; active?: unknown; hardware?: unknown } | null;
   if (!s || (s.mode !== 'ac' && s.mode !== 'always' && s.mode !== 'off')) return null;
-  return { mode: s.mode, failed: s.mode !== 'off' && s.active !== true };
+  const hw = s.hardware && typeof s.hardware === 'object' ? s.hardware as { battery?: unknown; lid?: unknown; standby?: unknown } : null;
+  const bool = (v: unknown): boolean | null => (typeof v === 'boolean' ? v : null);
+  return { mode: s.mode, failed: s.mode !== 'off' && s.active !== true, battery: bool(hw?.battery), lid: bool(hw?.lid), standby: bool(hw?.standby) };
+}
+
+/** 선택지 하나 — value 는 연결 프로그램에 보내는 모드. */
+export interface AwakeOption { value: AwakeMode; text: string }
+/**
+ * 잠자기 설정의 선택지(#6555, 원준 2026-12-18). 이름표 없이 선택지가 상태를 말한다 — «잠자기 방지: 잠자기 방지» 가 되지 않게.
+ *  · 배터리가 없다고 확인된 컴퓨터(데스크톱): 잠자기 방지 / 잠자기 허용. 늘 전원에 꽂혀 있어 «충전 중일 때만» 과 «항상» 이 같다.
+ *  · 그 밖(노트북 · 모름): 충전 중일 때만 / 항상 / 허용.
+ *  selected = 지금 모드를 보일 값. 데스크톱의 «항상»(예전에 고른 값)은 «잠자기 방지» 로 보인다 — 하는 일이 같다.
+ */
+export function awakeOptions(a: Pick<AwakeSetting, 'mode' | 'battery'>): { options: AwakeOption[]; selected: AwakeMode } {
+  if (a.battery === false) {
+    return {
+      options: [{ value: 'ac', text: '잠자기 방지' }, { value: 'off', text: '잠자기 허용' }],
+      selected: a.mode === 'off' ? 'off' : 'ac',
+    };
+  }
+  return {
+    options: [
+      { value: 'ac', text: '충전 중일 때만 잠자기 방지' },
+      { value: 'always', text: '항상 잠자기 방지' },
+      { value: 'off', text: '잠자기 허용' },
+    ],
+    selected: a.mode,
+  };
+}
+
+/** 물음표 설명의 선택지 한 줄 — 화면의 선택지와 같은 이름 · 하는 일 · 지금 설정인가. */
+export interface AwakeHelpItem { value: AwakeMode; title: string; text: string; current: boolean }
+/** 물음표를 눌렀을 때의 설명 — 왜(intro) · 선택지마다 한 줄(items) · 그 기기만의 주의(notes). */
+export interface AwakeHelp { intro: string; items: AwakeHelpItem[]; notes: string[] }
+/**
+ * 물음표 설명(#6555, 원준 2026-12-18 «지금 상태만이 아니라 다른 선택지도 설명해야 처음 보는 사람이 고를 수 있다»).
+ *  · 맨 위는 이 설정이 왜 있나(종전엔 섹션 설명 줄에 있던 문장).
+ *  · 가운데는 이 기기에서 고를 수 있는 선택지 전부(데스크톱 둘 · 노트북 · 모름 셋) — 지금 설정에 표시.
+ *  · 끝은 그 기기에만 해당하는 주의와 **할 일**. 덮개가 없다고 확인된 기기엔 덮개 얘기를 하지 않는다.
+ *    윈도우 최신 대기(S0)는 우리 억제가 통하지 않을 수 있어, 그 PC(모르면 «일부 PC»)에만 Windows 전원 설정을 안내한다
+ *    (원준 2026-12-18 «오류가 날 수 있다는 걸 알면 조치를 적어 줘야지»).
+ */
+export const STANDBY_FIX = '연결이 자주 끊기면 Windows 설정의 전원 항목에서 전원에 연결됐을 때 절전 모드로 전환하는 시간을 «안 함»으로 바꿔 주세요.';
+export function awakeHelp(a: Pick<AwakeSetting, 'mode' | 'battery' | 'lid'> & { standby?: boolean | null }, platform: string | null): AwakeHelp {
+  const { options, selected } = awakeOptions(a);
+  const text: Record<AwakeMode, string> = {
+    ac: a.battery === false ? '화면이 꺼져도 잠들지 않습니다.' : '전원에 연결돼 있으면 화면이 꺼져도 잠들지 않습니다.',
+    always: '배터리를 쓸 때도 잠들지 않습니다. 배터리가 더 빨리 닳습니다.',
+    off: '컴퓨터의 절전 설정을 따릅니다. 잠들면 라이블리에서 깨울 수 없습니다.',
+  };
+  const notes: string[] = [];
+  const lid = a.lid !== false;
+  if (platform === 'darwin') {
+    if (lid) notes.push('맥북은 덮개를 닫으면 잠들 수 있으니 열어 두세요.');
+  } else if (platform === 'win32') {
+    if (lid) notes.push('노트북은 덮개를 열어 두세요.');
+    if (a.standby === true) notes.push('이 PC는 Windows 절전 방식 때문에 라이블리가 잠자기를 막지 못할 수 있습니다. ' + STANDBY_FIX);
+    else if (a.standby !== false) notes.push('일부 Windows PC는 절전 방식 때문에 라이블리가 잠자기를 막지 못할 수 있습니다. ' + STANDBY_FIX);
+  }
+  return {
+    intro: '다른 기기에서 접속하려면 컴퓨터가 잠들지 않게 설정하세요.',
+    items: options.map((o) => ({ value: o.value, title: o.text, text: text[o.value], current: o.value === selected })),
+    notes,
+  };
 }
 
 export interface MyComputer {

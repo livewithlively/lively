@@ -22,6 +22,8 @@
 //   S11  차례 칸 수(경계) — 64 칸은 되살리고 65 칸은 버린다
 //   S12  ★ RUN 의 칸은 모두 «적어 둔다(HUB_RUN_KEPT)» 나 «적지 않는다(HUB_RUN_NOT_KEPT · 까닭)» 로 갈려 있다 — 새 칸을 더하고 정하지 않으면 빨갛다 ·
 //        적어 둔다는 칸은 RUN 에 정말 있고 packHubRun 이 정말 쓴다(목록이 거짓말하지 않는다)
+//   S13  ★ (#6531) 계정을 차례에서 고르는 칸(askVia)과 고른 계정의 칸(via · 줄의 열쇠)이 왕복한다 · 묻던 중 내려갔으면(세션 없음) 다시 묻는다(sent 되돌림) ·
+//        askVia 가 참/거짓이 아니면 통째로 버린다
 //  빨강 증명: 고치기 전 나무(SRC_ROOT)에는 이 모듈이 없어 전 행이 빨갛다 · 가드마다 한 줄씩 깬 변이로 행을 짚는다(머지 기록 #6518).
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
@@ -253,6 +255,32 @@ t("S12 ★ RUN 의 칸은 모두 적어 둔다/적지 않는다로 갈려 있다
   //  목록이 거짓말하지 않는다 — packHubRun 이 실제로 쓰는 칸과 같다(승인 확인은 check 로 적는다).
   const wrote = Object.keys(M.packHubRun(live(), { who: WHO, view: "open", now: NOW }).run).map((k) => (k === "check" ? "approvalCheck" : k)).sort();
   assert.deepEqual(wrote, [...kept].sort(), "HUB_RUN_KEPT 와 packHubRun 이 쓰는 칸이 다르다");
+});
+
+//  (#6531) 아웃룩 · 원드라이브(연결 전용 앱) — 계정을 그 앱의 차례에서 묻는 칸과, 고른 뒤의 칸(열쇠는 줄의 열쇠 · via 로 계정)
+const OUTLOOK_ASK = { key: "app:outlook", kind: "app", label: "아웃룩", icon: "outlook", connectionOnly: true, askVia: true };
+const ONEDRIVE_VIA = { key: "app:onedrive", kind: "app", label: "원드라이브", icon: "onedrive", connectionOnly: true, ai: "codex", via: { provider: "chatgpt", tileKey: "app:onedrive" } };
+t("S13 ★ (#6531) 계정 고르기 칸 · 고른 계정의 칸이 왕복한다 · 묻던 중 내려갔으면 다시 묻는다 · 꼴이 틀리면 버린다", () => {
+  const r = live({ plan: [{ ...SLACK }, { ...OUTLOOK_ASK }, { ...ONEDRIVE_VIA }], done: new Set(["app:slack"]), sent: "app:outlook" });
+  const got = back(text(r)).run;
+  assert.deepEqual(got.plan, r.plan, "★ 계정 고르기 표시나 고른 계정이 되살린 차례에서 빠졌다");
+  assert.equal(got.sent, "app:outlook", "세션이 있으면 묻던 칸은 그대로 묻는 중이다");
+  //  세션이 서기 전에(아웃룩만 골라 묻던 중) 페이지가 내려갔다 — 그 칸은 «아직 안 물음» 으로 돌아가 다시 물음이 선다(막다른 차례가 아니다)
+  const solo = back(text(live({ sessionId: null, plan: [{ ...OUTLOOK_ASK }], sent: "app:outlook" }))).run;
+  assert.equal(solo.sent, null, "★ 묻던 칸이 «이미 넣은 칸» 으로 남아 물음이 다시 서지 않는다");
+  assert.equal(solo.plan[0].askVia, true);
+  //  askVia 가 참/거짓이 아니다 — 손댄 값이다
+  const raw = JSON.parse(text(r)); raw.run.plan[1].askVia = "yes";
+  assert.equal(back(JSON.stringify(raw)), null, "꼴이 틀린 계정 고르기 표시를 되살렸다");
+});
+t("S14 ★ (#6584) 팀 랜딩 온보딩의 «슬랙 AI 팀원» 칸이 왕복한다 — 페이지를 다시 실어도 차례에서 빠지지 않는다 · 모르는 칸 종류는 여전히 버린다", () => {
+  const AGENT = { key: "agent:slack", kind: "agent", label: "슬랙 AI 팀원", icon: "slack" };
+  const r = live({ plan: [{ ...LOGIN, pc: false }, { ...SLACK }, { ...AGENT }], done: new Set(["login:claude", "app:slack"]), sent: "agent:slack" });
+  const got = back(text(r));
+  assert.ok(got, "★ AI 팀원 칸이 든 차례를 통째로 버렸다(칸 종류를 모른다)");
+  assert.deepEqual(got.run.plan, r.plan); assert.equal(got.run.sent, "agent:slack");
+  const raw = JSON.parse(text(r)); raw.run.plan[2].kind = "agents";
+  assert.equal(back(JSON.stringify(raw)), null, "모르는 칸 종류를 되살렸다");
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);

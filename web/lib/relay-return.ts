@@ -5,7 +5,7 @@
 //  라이블리 세션이 없는 탭이면 게이트가 CP 로그인(`…/login?to=…`)으로 튕겨, 연결은 끝났는데 사람 눈엔
 //  «로그인하라» 가 남았다. 그 탭에만 로그인 없이 결과 한 장을 보인다.
 //
-//  ★ 좁은 예외다 — 아래 여섯 앱의 결과 표지(`<앱>=ok` · `<앱>_error=`)가 주소에 있을 때만. 이 화면은 아무것도
+//  ★ 좁은 예외다 — 아래 앱들의 결과 표지(`<앱>=ok` · `<앱>_error=`)가 주소에 있을 때만. 이 화면은 아무것도
 //   불러오지 않고(API 없음) 주소의 표지만 글자로 옮긴다. 실패 사유는 textContent 로만 넣고 120자에서 자른다.
 //  ⚠ import 없는 순수 모듈 — 노드 테스트가 이 파일을 그대로 실어 잰다(src/auth/web-relay-landing.test.ts).
 
@@ -15,6 +15,7 @@ export interface RelayReturn { app: string; label: string; ok: boolean; err: str
 export const RELAY_RETURN_APPS: ReadonlyArray<readonly [string, string]> = [
   ['slack', '슬랙'], ['notion', '노션'], ['outlook', '아웃룩'],
   ['google', '구글'], ['github', '깃허브'], ['linear', '리니어'],
+  ['slack_agent', '슬랙 리브'],   // #6668 리브 슬랙 앱 설치(자료 연결 앱 'slack' 과 다른 앱)
 ];
 
 const ERR_MAX = 120;

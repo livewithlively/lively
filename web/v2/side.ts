@@ -56,7 +56,7 @@ import { editHold } from '../lib/edit-hold.js';   // #3870 — 이름 칸이 열
 import { dotCls, findSessIn, isArchivedProj, isLiveSess, isLooseTrashedSess, isMineSess, isPastSess, isTrashedProj, isTrashedSess, sessWork, type Proj, type Sess, type V2Data } from './views.js';
 import { isPastDay, orderCards, PRIORITY_GROUP, pruneHolds, QUIET_RANK, stepCardHold, type CardHold } from './hold-rules.js';   // #3856 — 카드 자리 자물쇠(순수)
 import { HOSTING_GROUP, INVITED_GROUP, splitInvited } from '../lib/invited-up.js';   // #3870 — 「초대받은 세션」·「초대한 세션」 층
-import { NOW_CARD, pinnedFirst, planNowCards, planSessAxis, splitHomePins } from '../lib/home-pins.js';   // #4233 — 「고정」 나누기(고정한 단위가 그대로 움직인다 · 순수) · #4551 — 「지금 볼 것」 조각 카드
+import { NOW_CARD, PIN_CARD, pinnedFirst, planNowCards, planPinCards, planSessAxis, splitHomePins, type ProjCardPlan } from '../lib/home-pins.js';   // #4233 — 「고정」 나누기(고정한 단위가 그대로 움직인다 · 순수) · #4551 — 「지금 볼 것」 조각 카드 · #6650 — 「고정」 조각 카드
 import { migratePinKeys } from './pin-migrate.js';   // #2402 — 복원으로 id 가 바뀔 때 핀을 옮기는 규칙(순수·값검증)
 import { makeSplitter, readSplit, writeSplit } from './split.js';   // 경계 끌어 조정(#1719) — 나눔선 원형을 재사용한다
 import { completeSessionTask, confirmProjectArchive, confirmProjectTrash, confirmSessionTrash, confirmSessionTrashLive, sessionNames, sessionTrashOp, eulReul } from '../session-actions.js';   // #1851 휴지통·아카이브
@@ -338,7 +338,7 @@ export interface SideInstance {
   id: string;
   title: string;
   active: boolean;
-  icon: 'home' | 'chat' | 'inbox' | 'link' | 'archive' | 'trash' | 'liv' | 'proj' | 'wiki' | 'ctx' | 'sys' | 'learn' | 'web' | 'sess' | 'term' | 'src' | 'tags' | 'app' | 'builder' | 'buildsess' | 'agent' | 'lock' | 'agile';
+  icon: 'home' | 'chat' | 'inbox' | 'link' | 'import' | 'archive' | 'trash' | 'liv' | 'proj' | 'wiki' | 'ctx' | 'sys' | 'learn' | 'web' | 'sess' | 'term' | 'src' | 'tags' | 'app' | 'builder' | 'buildsess' | 'agent' | 'lock' | 'agile';
   state?: string;
   meta?: string;
   /** 소속 프로젝트 — 이름 하나만. 스페이스 › 리스트 계층은 좁은 줄에서 읽히지 않아 걷었다(#1954). self=이 화면이 그 프로젝트다. */
@@ -505,7 +505,7 @@ let outsideBound = false;
 const PIN_NEEDLE = 'M9 15l-4.5 4.5 M14.5 4l5.5 5.5';
 const PIN_BODY = 'M15 4.5l-4 4l-4 1.5l-1.5 1.5l7 7l1.5-1.5l1.5-4l4-4';
 
-type GlyphKind = 'liv' | 'folder' | 'folder-open' | 'chat' | 'ask' | 'home' | 'inbox' | 'link' | 'archive' | 'trash' | 'sess'
+type GlyphKind = 'liv' | 'folder' | 'folder-open' | 'chat' | 'ask' | 'home' | 'inbox' | 'link' | 'import' | 'archive' | 'trash' | 'sess'
   | 'proj' | 'projMini' | 'projNone' | 'projNew' | 'sessNew';
 function glyph(kind: GlyphKind, cls: string): SVGElement {
   //  #4233: 그림은 lib/icon-paths.ts 한 벌에서만 온다. 여기 있던 예비 표는 걷었다(표에 없으면 다른 모양이 나오던 길).
@@ -524,7 +524,7 @@ function instanceIcon(inst: SideInstance): SVGElement {
   if (inst.icon === 'home') return glyph('home', cls);
   if (inst.icon === 'chat') return glyph('chat', cls);
   if (inst.icon === 'inbox') return glyph('inbox', cls);
-  if (inst.icon === 'link') return glyph('link', cls);
+  if (inst.icon === 'link' || inst.icon === 'import') return glyph(inst.icon, cls);   // #6559 가져오기 = import
   if (inst.icon === 'archive' || inst.icon === 'trash') return glyph(inst.icon, cls);
   //  'app' = 무엇인지 모르는 앱 화면(라이블리 앱). 종전엔 프로젝트 그림(폴더)으로 접었는데, 프로젝트 그림이 과녁이 된 뒤로
   //   (#4233 원준 2026-10-04) 프로젝트가 아닌 줄이 프로젝트처럼 보였다. 「앱」 그림(사각 넷)으로 그린다.
@@ -692,6 +692,8 @@ function appRowEl(inst: SideInstance, o: RowOpts = {}): HTMLElement {
 interface ProjGrp { key: string;
   /** 프로젝트 키('p:<id>') · 「지금 볼 것」 조각인가 · 「지난 세션」 접힘을 이 카드가 드나(#4551, lib/home-pins planNowCards). */
   pkey: string; now: boolean; fold: boolean;
+  /** 「고정」 조각인가(#6650) — 고정한 세션만 든 카드(lib/home-pins planPinCards). 카드 키는 'pin:p:<id>'. */
+  pin: boolean;
   /** 「리브가 한 일」 묶음인가(#4551) — 프로젝트가 아니라 id 는 0 이다(압정 · ＋ · [→] 가 없다). */
   liv: boolean;
   /** 프로젝트 없는 세션 카드는 실행 모드별로 갈라 표시한다. */
@@ -726,6 +728,40 @@ const OPENS: Record<string, true> = { waiting: true, done: true };
 //  「고정」 머리글의 글자 — 행이 하나도 없이 **카드만** 고정됐을 때 쓰는 이름(#3778).
 //   행이 있으면 그 행이 들고 온 묶음 이름을 그대로 쓴다(main.ts 의 PINNED_GROUP 이 곧 이 글자다).
 const PINNED_BUCKET = '고정';
+
+/** 카드 설계 한 장(lib/home-pins) → 그릴 묶음. 펼침(open)은 부르는 쪽이 정한다 — 여기서는 닫힌 채로 낸다. */
+function grpOf(c: ProjCardPlan<SideInstance> & { looseMode?: SessionLivelyMode }): ProjGrp {
+  //  묶음 이름 = **첫 행의 묶음**. 목록이 이미 정렬돼 있으므로 첫 행이 곧 그 카드의 가장 급한 행이다.
+  const first = c.rows[0];
+  const g: ProjGrp = { key: c.key, pkey: c.pkey, now: c.now, pin: c.pin, fold: c.fold, liv: c.liv, id: c.id, looseMode: c.looseMode,
+    name: c.id ? (first.project as { name: string }).name : c.liv ? LIV_BUCKET_NAME
+      : c.looseMode && c.looseMode !== 'normal' ? unassignedSessionCopy(c.looseMode).title : NO_PROJECT_NAME,
+    //  압정은 트리와 **같은 통**(PIN_KEY · 'p:<id>')을 본다 — 한 프로젝트에 압정 하나(#3778).
+    bucket: first.group || '', rows: c.rows, open: false, active: false, pinned: !!c.id && isPinned(c.pkey), counts: {}, live: 0, past: 0,
+    rank: first.rank ?? QUIET_RANK, at: first.at || 0 };
+  for (const r of c.rows) {
+    if (r.active) g.active = true;
+    if (r.past) g.past++; else g.live++;
+    if (r.status) g.counts[r.status.key] = (g.counts[r.status.key] || 0) + 1;
+  }
+  return g;
+}
+
+/**
+ * 「고정」 조각 카드(#6650, 원준 2026-12-21 «고정 란에 있는 애들 한해서 프로젝트 단위로 묶어서») — 고정한 세션을 프로젝트마다 한 장으로.
+ *  나누기는 잎 모듈(lib/home-pins planPinCards)이 하고, 여기서는 그릴 묶음으로 옮기기만 한다.
+ *  ★ 기본이 **펴짐**이다 — 사람이 꽂아 둔 줄이 곧 그 카드의 내용이라, 접혀 있으면 꽂은 것을 도로 가린다. 그래서 자동 판정
+ *   (cardOpenVerdict — «끝난 세션만 든 카드는 접힌 채 이름만» 포함)을 타지 않는다. 사람이 접은 것만 접히고, 그 결정은 남는다
+ *   (grpClosed — 이 카드는 「지금 볼 것」 조각과 달리 고정을 풀 때까지 그 자리에 서 있는 카드다).
+ *  ⚠ 자리 자물쇠(cardHolds) · 줄 세우기(orderCards)도 타지 않는다 — 「고정」 층 안의 순서는 시간축이 준 그대로다(처음 나온 순서).
+ */
+function pinSliceGroups(cards: ProjCardPlan<SideInstance>[]): ProjGrp[] {
+  return cards.map((c) => {
+    const g = grpOf(c);
+    g.open = !grpClosed.has(g.key);
+    return g;
+  });
+}
 
 /**
  * 행 목록을 프로젝트 묶음으로 접는다(#2033).
@@ -765,20 +801,8 @@ function projGroups(rest: SideInstance[], searching: boolean, hold = true): Proj
     if (c.now) c.fold = !keys.has(c.pkey);
   }
   for (const c of plans) {
-    //  묶음 이름 = **첫 행의 묶음**. 목록이 이미 정렬돼 있으므로 첫 행이 곧 그 카드의 가장 급한 행이다.
-    const first = c.rows[0];
-    const g: ProjGrp = { key: c.key, pkey: c.pkey, now: c.now, fold: c.fold, liv: c.liv, id: c.id, looseMode: c.looseMode,
-      name: c.id ? (first.project as { name: string }).name : c.liv ? LIV_BUCKET_NAME
-        : c.looseMode && c.looseMode !== 'normal' ? unassignedSessionCopy(c.looseMode).title : NO_PROJECT_NAME,
-      //  압정은 트리와 **같은 통**(PIN_KEY · 'p:<id>')을 본다 — 한 프로젝트에 압정 하나(#3778).
-      bucket: first.group || '', rows: c.rows, open: false, active: false, pinned: !!c.id && isPinned(c.pkey), counts: {}, live: 0, past: 0,
-      rank: first.rank ?? QUIET_RANK, at: first.at || 0 };
+    const g = grpOf(c);
     byKey.set(g.key, g); groups.push(g);
-    for (const r of c.rows) {
-      if (r.active) g.active = true;
-      if (r.past) g.past++; else g.live++;
-      if (r.status) g.counts[r.status.key] = (g.counts[r.status.key] || 0) + 1;
-    }
   }
 
   //  ★ 카드 자리(#3856) — 위 머리말. **홈 구역에서만, 찾는 중이 아닐 때만** 기억을 건드린다:
@@ -936,6 +960,14 @@ function beginRenameProjGrp(g: ProjGrp): void {
 
 /** 사람이 묶음을 접거나 폈다. 사람의 결정은 브라우저에 남고, 그 뒤로 자동 판정이 이 묶음을 안 뒤집는다. */
 function toggleGrp(key: string, wasOpen: boolean, allPast = false): void {
+  //  「고정」 조각 카드(#6650)는 접은 것만 적는다(기본이 펴짐 — pinSliceGroups 머리말). 끝난 세션만 든 카드여도 같은 길이다:
+  //   그 카드는 «끝난 카드는 접힌 채» 규칙을 타지 않으므로 엿보기(pastPeek)가 볼 것이 없다.
+  if (key.startsWith(PIN_CARD)) {
+    if (wasOpen) grpClosed.add(key); else grpClosed.delete(key);
+    saveSet(GRPCLOSED_STORE, grpClosed);
+    repaintList();
+    return;
+  }
   //  「지금 볼 것」 조각 카드(#4551)도 이 페이지 동안만 — 볼 일이 생길 때마다 새로 서는 카드다(nowClosed 머리말).
   if (key.startsWith(NOW_CARD)) { if (wasOpen) nowClosed.add(key); else nowClosed.delete(key); repaintList(); return; }
   //  끝난 세션만 든 카드는 이 페이지 동안만 편다·접는다 — 기억(grpClosed·grpOpened)을 안 건드린다(pastPeek 머리말).
@@ -965,6 +997,11 @@ function projListKids(shown: SideInstance[], o: RowOpts = {}): HTMLElement[] {
   //   또 고정한 세션은 그 프로젝트 카드 안 맨 위로(한 세션은 한 자리에만 선다).
   const pins = splitHomePins(shown, projPinnedId);
   const pinnedRows = pins.pinnedRows;
+  //  #6650(원준 2026-12-21 «고정 란에 있는 애들 한해서 프로젝트 단위로 묶어서») — 이 축에서는 고정한 세션도 프로젝트마다 묶는다.
+  //   조각 카드에는 고정한 줄만 들고, 그 프로젝트의 나머지는 아래 제 카드에 남는다(lib/home-pins planPinCards 머리말).
+  //   프로젝트가 없는 줄 · 자기 화면 줄은 묶을 머리가 없어 종전처럼 머리 없는 세션 카드에 선다 — 꽂은 줄은 하나도 걷지 않는다.
+  const pinPlan = planPinCards(pinnedRows, (r) => projCardRows([r]).length === 0);
+  const pinSlices = pinSliceGroups(pinPlan.cards);
   //  ★ 프로젝트 **자신의 화면**은 카드 안 줄로 세우지 않는다(#3870, 원준 2026-09-13 "프로젝트 폴더 안에는 세션만 있어야지").
   //   카드 머리줄의 [→] 가 이미 그 화면으로 가는 문이다 — 잣대와 사유는 lib/sess-fold projCardRows 머리말.
   //   ⚠ 「고정」 층은 거르지 않는다(사람이 꽂은 자리다). 날짜 축(appListKids)도 거르지 않는다(카드도 [→] 도 없다).
@@ -992,7 +1029,9 @@ function projListKids(shown: SideInstance[], o: RowOpts = {}): HTMLElement[] {
     lastBucket = label;
     //  세션 카드가 먼저, 프로젝트 카드가 다음 — 낱개로 꽂은 것이 통째로 꽂은 것보다 좁고 급한 지목이다.
     //  #4233 — 고정한 세션도 **카드 안**에 선다(원준 «V1 의 1안»: 사이드바의 모든 세션 줄이 카드 안에 선다).
-    if (pinnedRows.length) kids.push(pinCard(pinnedRows, o));
+    //  #6650 — 그 세션들이 프로젝트마다 조각 카드로 선다. 머리 없는 카드에는 묶을 프로젝트가 없는 줄만 남는다.
+    if (pinPlan.loose.length) kids.push(pinCard(pinPlan.loose, o));
+    for (const g of pinSlices) kids.push(projGrpCard(g, o, false, standingSess));
     for (const g of pinnedGrps) kids.push(projGrpCard(g, o, false, standingSess));
   }
   if (inv.invited.length || inv.hosting.length) { kids.push(...invitedLayer(inv, o)); lastBucket = inv.hosting.length ? HOSTING_GROUP : INVITED_GROUP; }
@@ -2920,7 +2959,7 @@ function renderLegacy(): void {
     // 외부 앱 연결(#1719 원준) — "AI가 내 노션·슬랙을 쓸 수 있나"는 설정이 아니라 **능력**이다. 시키기 전에
     //  알아야 하고 안 되면 그 자리에서 켜야 해서, 관리탭 안쪽이 아니라 여기 상시 자리로 올렸다.
     el('a', { class: 'v2-nav' + (last.activeKey() === 'connect' ? ' on' : ''), href: '#/connect', 'data-nav': 'connect',
-      title: '가져오기 — 쓰던 AI 계정 · 내 파일 · 쓰던 앱을 라이블리로' }, glyph('link', 'v2-nav-ic'), el('span', { class: 'n', text: '가져오기' })),
+      title: '가져오기 — 쓰던 AI 계정 · 내 파일 · 쓰던 앱을 라이블리로' }, glyph('import', 'v2-nav-ic'), el('span', { class: 'n', text: '가져오기' })),
     ...(livOn ? [el('a', { class: 'v2-nav' + (last.activeKey() === 'liv' ? ' on' : ''), href: '#/liv', 'data-nav': 'liv',
       title: '리브 — 이 워크스페이스를 맡아 보는 담당자' }, el('span', { class: 'v2-nav-lm', text: 'L' }), el('span', { class: 'n', text: '리브' }))] : [])) as HTMLElement;
 
@@ -3646,6 +3685,12 @@ export function sidePeople(): Record<string, any> { return people; }
 function toggleAppPin(key: string, ev?: Event): void {
   if (appPinned.has(key)) appPinned.delete(key); else appPinned.add(key);
   saveSet(APP_PIN_STORE, appPinned);
+  //  #6650 — 방금 꽂은 줄은 보여야 한다. 프로젝트별 축에서 그 줄이 설 「고정」 조각 카드를 사람이 예전에 접어 두었으면,
+  //   꽂는 순간 줄이 접힌 카드 안으로 사라진다(격리 리뷰 2026-12-21). 꽂을 때 그 카드의 접힘을 푼다 — 푸는 쪽은 건드리지 않는다.
+  if (appPinned.has(key)) {
+    const pid = Number((hooks.instances?.() || []).find((r) => r.id === key)?.project?.id) || 0;
+    if (pid && grpClosed.delete(PIN_CARD + 'p:' + pid)) saveSet(GRPCLOSED_STORE, grpClosed);
+  }
   hooks.onPinChanged?.();
   //  자리 이동은 **포인터로 압정을 눌렀을 때만** 보여 준다(Emil 안 04). 키보드(Enter · Space 의 click 은 detail 0) ·
   //   사건 없이 부른 자리 · 움직임 줄이기는 지금처럼 바로 다시 그린다.

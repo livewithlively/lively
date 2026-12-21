@@ -171,6 +171,8 @@ function homeRunControl(run: HTMLElement): { el: HTMLElement; disable(on: boolea
   return { el: wrap, disable(on) { button.disabled = on; if (on) expand(false); } };
 }
 
+/** (#6324) 탭(홈을 그린 자리)마다 지금 칸 — 다시 그릴 때 앞 칸을 destroy 한다. */
+const homePickers = new WeakMap<HTMLElement, ReturnType<typeof createRunPicker>>();
 export function renderHome(host: HTMLElement, data: V2Data, draft?: { text: string; onChange(v: string): void }, dests?: HomeDest[]): void {
   const me = state.me || {};
   const name = personName(me);   // 이름 판정은 한 곳(#1813)
@@ -305,7 +307,10 @@ export function renderHome(host: HTMLElement, data: V2Data, draft?: { text: stri
       sv('circle', { cx: 50, cy: 50, r: 13.5 })), spin12()) as HTMLButtonElement;
   // [시키기] 왼쪽 네 칸 — 실행 컴퓨터·제공자(어느 회사 모델)·모델·추론강도(#1758·#3778). 기본은 내가 지난번에 고른 값이고,
   //  여기서 바꾸면 그게 다음 기본이 된다(v2/run-picker.ts — '새 AI 세션' 폼과 같은 기억을 쓴다).
+  //  (#6324) 홈을 다시 그리면 앞 칸은 버려진다 — 다시 보임을 지켜보던 것을 놓는다(탭마다 칸 하나).
+  homePickers.get(host)?.destroy();
   const runPicker = createRunPicker();
+  homePickers.set(host, runPicker);
   const runControl = homeRunControl(runPicker.el);
   // 첨부(#1870) — 프로젝트 칸의 새 세션 자리와 **같은 모듈**(v2/compose-attach.ts). 홈은 프로젝트가 없으므로
   //  내 개인 폴더 uploads/ 로 올라가고, 절대경로가 첫 지시 꼬리에 실린다. 홈 화면은 20초 틱에 다시 그리지

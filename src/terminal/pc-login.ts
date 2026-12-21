@@ -20,11 +20,19 @@ export interface PcNode {
 /** 줄의 pc 칸 — loggedIn: 참(어느 내 컴퓨터에서든 로그인됨) · 거짓(켜 둔 내 컴퓨터 모두 로그인 전) · null(모름). node: 그 컴퓨터 이름. */
 export interface PcLogin { loggedIn: boolean | null; node: string }
 
+/** 배터리 · 덮개(#6555) — 연결 프로그램이 잰 값(keep_awake.hardware). 둘 다 참·거짓일 때만 싣는다(꺼져 있어도 마지막 보고가 남는다). */
+export interface PcHardware { battery: boolean; lid: boolean }
+function hardwareOf(keepAwake: { hardware?: { battery?: unknown; lid?: unknown } | null } | null | undefined): { hardware?: PcHardware } {
+  const hw = keepAwake?.hardware;
+  return hw && typeof hw.battery === "boolean" && typeof hw.lid === "boolean" ? { hardware: { battery: hw.battery, lid: hw.lid } } : {};
+}
+
 /** Import exposes accessible computers and measured facts, never node credentials. */
 export function pcDevicesOf(member: string,
-  nodes: readonly { id: string; name: string; owner_member: string; shared?: boolean; kind?: string; enabled: boolean; agent_harnesses: string[] | null }[],
+  nodes: readonly { id: string; name: string; owner_member: string; shared?: boolean; kind?: string; enabled: boolean; agent_harnesses: string[] | null;
+    keep_awake?: { hardware?: { battery?: unknown; lid?: unknown } | null } | null }[],
   live: readonly { id: string; online: boolean; logins?: Record<string, boolean> | null }[],
-): Array<{ id: string; name: string; shared?: boolean; mine?: boolean; memberProfile?: boolean; online: boolean; harnesses: string[] | null; logins: Record<string, boolean> | null }> {
+): Array<{ id: string; name: string; shared?: boolean; mine?: boolean; memberProfile?: boolean; online: boolean; harnesses: string[] | null; logins: Record<string, boolean> | null; hardware?: PcHardware }> {
   if (!member) return [];
   const byId = new Map(live.map((n) => [n.id, n]));
   return nodes.filter((n) => nodeOpenTo(n, member) && (n.enabled || n.owner_member === member)).map((n) => {
@@ -32,7 +40,7 @@ export function pcDevicesOf(member: string,
     const memberProfile = !nodeHostProfile({ ...n, kind: n.kind ?? "member" }, member);
     const online = n.enabled && byId.get(n.id)?.online === true;
     return { id: n.id, name: n.name, online, ...(n.kind ? { mine, shared: !!n.shared, memberProfile } : {}), harnesses: n.agent_harnesses,
-      logins: online && !memberProfile ? byId.get(n.id)?.logins ?? null : null };
+      logins: online && !memberProfile ? byId.get(n.id)?.logins ?? null : null, ...hardwareOf(n.keep_awake) };
   });
 }
 

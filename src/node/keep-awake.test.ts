@@ -9,6 +9,8 @@ import assert from "node:assert/strict";
 import {
   keepAwakeSpec, startKeepAwake, winKeepAwakeScript, winPowerShellBin,
   WIN_STATE_ON, WIN_STATE_OFF, ES_CONTINUOUS, ES_SYSTEM_REQUIRED,
+  keepAwakeGaps, withPowerHardware, parsePmsetBatt, parseWinPowerCaps, winPowerCapsScript, detectPowerHardware,
+  type PowerHardware,
 } from "./keep-awake.js";
 
 let pass = 0;
@@ -180,5 +182,161 @@ t("E21 기동 실패 뒤 정지 — 던지지 않는다", () => {
   const boom = (() => { throw new Error("ENOENT"); }) as unknown as typeof import("node:child_process").spawn;
   startKeepAwake({ platform: "darwin", ppid: 1, spawnFn: boom, exists: yes }).stop();
 });
+
+// ── #6555 배터리 · 덮개 (K1~K19 — 스크래치패드 spec-6555.md 의 엣지 표) ──────────────────────────
+const LAPTOP: PowerHardware = { battery: true, lid: true };
+const DESKTOP: PowerHardware = { battery: false, lid: false };
+const PMSET_MBP = "Now drawing from 'AC Power'\n -InternalBattery-0 (id=4653155)\t100%; charged; 0:00 remaining present: true\n";
+const PMSET_MINI = "Now drawing from 'AC Power'\n";
+const PMSET_MINI_UPS = "Now drawing from 'UPS Power'\n -Back-UPS ES 550G FW:904.W1 (id=1234)\t97%; discharging; 1:20 remaining present: true\n";
+
+t("K1 맥 · 내장 배터리 줄이 있으면 노트북(배터리 · 덮개)", () => {
+  assert.deepEqual(parsePmsetBatt(PMSET_MBP), LAPTOP);
+  assert.deepEqual(parsePmsetBatt(PMSET_MBP.replace("AC Power", "Battery Power")), LAPTOP);
+});
+t("K2 맥 · 전원 줄만 있으면 데스크톱", () => {
+  assert.deepEqual(parsePmsetBatt(PMSET_MINI), DESKTOP);
+});
+t("K3 맥 · 출력이 비었거나 모양이 다르면 모름 — 데스크톱으로 단정하지 않는다", () => {
+  assert.equal(parsePmsetBatt(""), null);
+  assert.equal(parsePmsetBatt("pmset: unknown option\n"), null);
+});
+t("K4 ★ 맥 · UPS 줄만 있으면 배터리가 아니다", () => {
+  assert.deepEqual(parsePmsetBatt(PMSET_MINI_UPS), DESKTOP);
+});
+t("K5 윈도우 · 덮개 · 배터리 있음 · 단기 아님 → 노트북", () => {
+  assert.deepEqual(parseWinPowerCaps("lid=1 batteries=1 shortterm=0\r\n"), LAPTOP);
+});
+t("K6 윈도우 · 셋 다 없음 → 데스크톱", () => {
+  assert.deepEqual(parseWinPowerCaps("lid=0 batteries=0 shortterm=0\r\n"), DESKTOP);
+});
+t("K7 ★ 윈도우 · 배터리가 단기(UPS) → 배터리가 아니다", () => {
+  assert.deepEqual(parseWinPowerCaps("lid=0 batteries=1 shortterm=1\r\n"), DESKTOP);
+});
+t("K8 윈도우 · 출력 모양이 다르면 모름", () => {
+  assert.equal(parseWinPowerCaps(""), null);
+  assert.equal(parseWinPowerCaps("Add-Type : Cannot add type\r\n"), null);
+});
+t("K11 윈도우 감지 스크립트 — 인코딩 전달 · ASCII · 네 칸(덮개 2 · 배터리 30 · 단기 31 · 최신 대기 20)을 읽는다", () => {
+  const s = winPowerCapsScript();
+  // eslint-disable-next-line no-control-regex
+  assert.ok(!/[^\x00-\x7F]/.test(s), "비ASCII 문자가 섞이면 안 된다");
+  assert.ok(s.includes("GetPwrCapabilities"));
+  const idx = [...s.matchAll(/\$c\[(\d+)\]/g)].map((m) => Number(m[1]));
+  assert.deepEqual(idx, [2, 30, 31, 20], "SYSTEM_POWER_CAPABILITIES 의 LidPresent · SystemBatteriesPresent · BatteriesAreShortTerm · AoAc 자리");
+});
+t("K22 ★ 윈도우 최신 대기(S0) — aoac=1 이면 쓴다 · 0 이면 안 쓴다 · 칸이 없으면(옛 출력) 모른다", () => {
+  assert.deepEqual(parseWinPowerCaps("lid=0 batteries=0 shortterm=0 aoac=1\r\n"), { ...DESKTOP, standby: true });
+  assert.deepEqual(parseWinPowerCaps("lid=1 batteries=1 shortterm=0 aoac=0\r\n"), { ...LAPTOP, standby: false });
+  const old = parseWinPowerCaps("lid=0 batteries=0 shortterm=0\r\n");
+  assert.ok(old && !("standby" in old), "모르는데 최신 대기 칸을 싣는다 — 화면이 «안 쓴다» 로 읽는다");
+  //  감지 스크립트가 실제로 내는 모양을 읽는다(스크립트와 읽기가 따로 놀지 않게)
+  const line = "lid=1 batteries=1 shortterm=0 aoac=1";
+  assert.ok(/'lid=' \+ \$c\[2\] \+ ' batteries=' \+ \$c\[30\] \+ ' shortterm=' \+ \$c\[31\] \+ ' aoac=' \+ \$c\[20\]/.test(winPowerCapsScript()), "출력 모양이 읽기와 어긋난다");
+  assert.deepEqual(parseWinPowerCaps(line), { ...LAPTOP, standby: true });
+});
+t("K23 ★ 최신 대기를 안 쓴다고 잰 윈도우 PC 만 그 구멍이 빠진다 — 쓰거나 모르면 남고, 맥은 상관없다", () => {
+  assert.deepEqual(keepAwakeGaps("win32", true, { ...DESKTOP, standby: false }), []);
+  assert.deepEqual(keepAwakeGaps("win32", false, { ...LAPTOP, standby: false }), ["battery"]);
+  assert.deepEqual(keepAwakeGaps("win32", true, { ...DESKTOP, standby: true }), ["modern-standby"]);
+  assert.deepEqual(keepAwakeGaps("win32", true, DESKTOP), ["modern-standby"], "모르는데 구멍을 뺀다");
+  assert.deepEqual(keepAwakeGaps("darwin", true, { ...DESKTOP, standby: true }), [], "맥에 윈도우 구멍을 단다");
+  assert.deepEqual(keepAwakeSpec("win32", 1, { exists: yes, hardware: { ...DESKTOP, standby: false } })?.gaps, []);
+});
+t("K12 ★ 새 변수 부재 — 하드웨어를 모르면 구멍이 종전과 같다", () => {
+  for (const hw of [undefined, null]) {
+    assert.deepEqual(keepAwakeGaps("darwin", false, hw), ["clamshell", "battery"]);
+    assert.deepEqual(keepAwakeGaps("darwin", true, hw), ["clamshell"]);
+    assert.deepEqual(keepAwakeGaps("win32", false, hw), ["modern-standby", "battery"]);
+    assert.deepEqual(keepAwakeGaps("win32", true, hw), ["modern-standby"]);
+  }
+  assert.deepEqual(keepAwakeSpec("darwin", 1, { exists: yes, hardware: null })?.gaps, ["clamshell", "battery"]);
+  for (const hardware of [undefined, null]) {
+    for (const mode of ["ac", "off"] as const) {
+      const h = startKeepAwake({ mode, platform: "darwin", ppid: 1, spawnFn: spawnSpy().fn, exists: yes, hardware });
+      assert.ok(!("hardware" in h.status), "모르는데 하드웨어 칸을 싣는다 — 화면이 거짓 값을 읽는다");
+    }
+  }
+});
+t("K13 ★ 맥 데스크톱 — 뚜껑 · 배터리 구멍이 없다(맥미니에 «뚜껑을 닫으면» 을 말하지 않는다)", () => {
+  assert.deepEqual(keepAwakeSpec("darwin", 1, { exists: yes, hardware: DESKTOP })?.gaps, []);
+  assert.deepEqual(keepAwakeSpec("darwin", 1, { exists: yes, hardware: DESKTOP, includeBattery: true })?.gaps, []);
+});
+t("K14 맥 노트북 — 뚜껑 + 배터리(충전 중일 때만) / 뚜껑(항상)", () => {
+  assert.deepEqual(keepAwakeSpec("darwin", 1, { exists: yes, hardware: LAPTOP })?.gaps, ["clamshell", "battery"]);
+  assert.deepEqual(keepAwakeSpec("darwin", 1, { exists: yes, hardware: LAPTOP, includeBattery: true })?.gaps, ["clamshell"]);
+});
+t("K15 윈도우 데스크톱 — 대기 모드 구멍만", () => {
+  assert.deepEqual(keepAwakeSpec("win32", 1, { exists: yes, hardware: DESKTOP })?.gaps, ["modern-standby"]);
+});
+t("K16 ★ 꺼 둔 상태에도 하드웨어가 실린다 — 끈 데스크톱도 화면이 데스크톱 선택지를 보여야 한다", () => {
+  const spy = spawnSpy();
+  const h = startKeepAwake({ mode: "off", platform: "darwin", ppid: 1, spawnFn: spy.fn, exists: yes, hardware: DESKTOP });
+  assert.deepEqual(h.status.hardware, DESKTOP);
+  assert.deepEqual(h.status.gaps, []);
+  assert.equal(spy.calls.length, 0, "끔인데 억제를 건다");
+  const on = startKeepAwake({ mode: "ac", platform: "darwin", ppid: 1, spawnFn: spawnSpy().fn, exists: yes, hardware: DESKTOP });
+  assert.deepEqual(on.status.hardware, DESKTOP);
+  assert.deepEqual(on.status.gaps, []);
+});
+t("K17 ★ 도는 억제에 나중에 하드웨어를 실으면 구멍이 다시 계산된다(같은 객체 — 핸들이 들고 있는 것)", () => {
+  const h = startKeepAwake({ mode: "ac", platform: "darwin", ppid: 1, spawnFn: spawnSpy().fn, exists: yes });
+  assert.deepEqual(h.status.gaps, ["clamshell", "battery"]);
+  const same = withPowerHardware(h.status, "darwin", DESKTOP);
+  assert.equal(same, h.status, "새 객체를 만들면 hello 가 옛 객체를 싣는다");
+  assert.deepEqual(h.status.hardware, DESKTOP);
+  assert.deepEqual(h.status.gaps, []);
+  const w = startKeepAwake({ mode: "always", platform: "win32", ppid: 1, spawnFn: spawnSpy().fn, exists: yes });
+  withPowerHardware(w.status, "win32", LAPTOP);
+  assert.deepEqual(w.status.gaps, ["modern-standby"], "항상 모드에 배터리 구멍을 되살린다");
+});
+t("K18 끔 · 미지원 상태에 나중에 실으면 하드웨어만 실리고 구멍은 그대로", () => {
+  const off = startKeepAwake({ mode: "off", platform: "darwin", ppid: 1, spawnFn: spawnSpy().fn, exists: yes });
+  withPowerHardware(off.status, "darwin", LAPTOP);
+  assert.deepEqual(off.status.hardware, LAPTOP);
+  assert.deepEqual(off.status.gaps, [], "끔인데 «뚜껑을 닫으면» 을 말한다");
+  const lin = startKeepAwake({ platform: "linux", ppid: 1, spawnFn: spawnSpy().fn, exists: yes });
+  withPowerHardware(lin.status, "linux", LAPTOP);
+  assert.deepEqual(lin.status.gaps, []);
+});
+t("K19 시작 실패 상태에 나중에 실으면 구멍이 다시 계산된다(안내 입력은 실패해도 나간다 — E17)", () => {
+  const boom = (() => { throw new Error("ENOENT"); }) as unknown as typeof import("node:child_process").spawn;
+  const h = startKeepAwake({ platform: "darwin", ppid: 1, spawnFn: boom, exists: yes });
+  assert.equal(h.status.reason, "spawn-failed");
+  withPowerHardware(h.status, "darwin", DESKTOP);
+  assert.deepEqual(h.status.gaps, []);
+});
+
+// K9 · K10 · 배선 — 감지는 비동기다. 실행한 명령(argv)으로 단언한다.
+{
+  const calls: Array<{ cmd: string; args: string[] }> = [];
+  const runWith = (out: string | Error) => async (cmd: string, args: string[]): Promise<string> => {
+    calls.push({ cmd, args });
+    if (out instanceof Error) throw out;
+    return out;
+  };
+  assert.deepEqual(await detectPowerHardware({ platform: "darwin", run: runWith(PMSET_MINI) }), DESKTOP);
+  assert.deepEqual(calls.at(-1), { cmd: "/usr/bin/pmset", args: ["-g", "batt"] }, "맥은 pmset 으로 잰다");
+  pass++; console.log("ok  K2' 맥 감지 배선 — pmset -g batt 를 실제로 부르고 그 출력으로 판정한다");
+
+  assert.deepEqual(await detectPowerHardware({ platform: "win32", env: { SystemRoot: "C:\\Windows" }, run: runWith("lid=1 batteries=1 shortterm=0\r\n") }), LAPTOP);
+  const win = calls.at(-1)!;
+  assert.match(win.cmd, /powershell(\.exe)?$/i);
+  assert.ok(!win.args.some((a) => /runas|-Verb/i.test(a)), "권한 상승을 요구한다");
+  const i = win.args.indexOf("-EncodedCommand");
+  assert.ok(i >= 0);
+  assert.equal(Buffer.from(String(win.args[i + 1]), "base64").toString("utf16le"), winPowerCapsScript(), "스크립트가 손실 없이 전달돼야 한다");
+  pass++; console.log("ok  K11' 윈도우 감지 배선 — 권한 상승 없이 인코딩 전달");
+
+  for (const p of ["darwin", "win32"] as const) {
+    assert.equal(await detectPowerHardware({ platform: p, run: runWith(new Error("timeout")) }), null);
+  }
+  pass++; console.log("ok  K9 감지 명령이 실패하면 모름 — 던지지 않는다");
+
+  const before = calls.length;
+  assert.equal(await detectPowerHardware({ platform: "linux", run: runWith(PMSET_MBP) }), null);
+  assert.equal(calls.length, before, "리눅스에서 무언가 실행한다");
+  pass++; console.log("ok  K10 리눅스 — 재지 않는다(아무것도 실행하지 않는다)");
+}
 
 console.log(`\n${pass} checks passed`);

@@ -9,6 +9,7 @@ import express from "express";
 import { logger } from "../../../log.js";
 import { shortError } from "../plan.js";
 import { liveBridgeDeps } from "../manager.js";
+import { looksRelayed, RELAY_HEADER, relaySecret } from "../slack/http-plan.js";
 import { WEBHOOK_BODY_MAX } from "./plan.js";
 import { acceptWebhook, admitWebhook } from "./transport.js";
 
@@ -19,7 +20,7 @@ export function bridgeWebhookRouter(): express.Router {
   router.post("/:id",
     //  첫 문 — 본문을 읽기 전에: id 꼴이 아니면 404 · 워크스페이스 분당 상한을 넘으면 429(transport.ts «상한» 머리말).
     (req, res, next) => {
-      const stop = admitWebhook(String(req.params.id ?? ""), Date.now());
+      const stop = admitWebhook(String(req.params.id ?? ""), Date.now(), looksRelayed(relaySecret(), { [RELAY_HEADER]: firstOf(req.headers[RELAY_HEADER]) }));
       if (stop) { res.status(stop.status).json(stop.body); return; }
       next();
     },
@@ -31,7 +32,7 @@ export function bridgeWebhookRouter(): express.Router {
       for (const [k, v] of Object.entries(req.query ?? {})) query[k] = firstOf(v);
       try {
         const out = await acceptWebhook({ id: String(req.params.id ?? ""), rawBody: Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0), headers, query }, liveBridgeDeps());
-        res.status(out.status).json(out.body);
+        if (out.body === null) res.status(out.status).end(); else res.status(out.status).json(out.body);
       } catch (e) {
         logger.error({ bridge: req.params.id, err: shortError(e) }, "[bridge:webhook] 받기 실패");
         res.status(503).json({ error: "일시적으로 받을 수 없습니다 — 다시 보내 주세요" });
