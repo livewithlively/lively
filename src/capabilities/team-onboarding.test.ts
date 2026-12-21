@@ -33,6 +33,7 @@ import assert from "node:assert/strict";
 import { z } from "zod";
 import {
   makeTeamOnboardingCapability, teamOnboardingView, bridgeReady, GREETING_PENDING_MS, TEAM_ONBOARDING_TOOL,
+  teamSurveyDeps, TEAM_SURVEY_CHOICES, TEAM_SURVEY_KEY,
   type TeamOnboardingDeps, type StepResult,
 } from "./team-onboarding.js";
 import { registry } from "./index.js";
@@ -479,4 +480,33 @@ test("P1 기본값 — 손발 · 요청 관계 · 다리 모양", () => {
   assert.ok(!("app_id" in b) && !("route" in b) && !("run_as" in b), "P1 넘길 앱 · 대신 돌 구성원이 없다");
   assert.deepEqual(b.agent_routes, [{ agent: TEAM_AGENT_KEY, match: { on: "mention" }, external: true }, { agent: TEAM_AGENT_KEY, match: { on: "dm" }, external: true }]);
   assert.equal(b.app_token_ref, "slack_bridge_app:team"); assert.equal(b.bot_token_ref, "slack_bridge_bot:team");
+});
+
+// ── 유입 설문(#6584, 2026-12-21) — 화면만 부르는 창구 ─────────────────────────────
+//  S1  아는 선택지 → 그 사람 앞으로 한 번 쌓는다(축 이름 고정)
+//  S2  모르는 선택지 · 빈 값 → 400 · 쌓지 않는다
+//  S3  신원 없음 → 401 · 쌓지 않는다
+//  S4  도구 목록에는 싣지 않는다(화면 전용) · REST 는 POST 하나
+test("S1~S4 유입 설문 — 닫힌 선택지 · 사람 앞으로 한 번 · 화면 전용", async () => {
+  const cap = registry.get("me_team_onboarding_survey");
+  assert.ok(cap, "S4 등록부에 있다");
+  assert.equal(cap!.expose.mcp, false, "S4 도구 목록에 싣지 않는다");
+  const rest = Array.isArray(cap!.expose.rest) ? cap!.expose.rest : [];
+  assert.deepEqual(rest.map((r) => `${r.method} ${r.paths.join(",")}`), ["POST /api/ui/me/team-onboarding/survey"]);
+  const seen: Array<[string, string]> = [];
+  const real = teamSurveyDeps.append;
+  teamSurveyDeps.append = async (u, c) => { seen.push([u, c]); };
+  try {
+    const out = await cap!.handler({ choice: "linkedin" }, ADMIN, { source: "rest" });
+    assert.deepEqual(out, { ok: true, choice: "linkedin" }, "S1");
+    assert.deepEqual(seen, [[ADMIN.userId, "linkedin"]], "S1 그 사람 앞으로 한 번");
+    for (const bad of ["", "nope", "LINKEDIN", "linkedin "]) {
+      if (bad.trim() === "linkedin") continue;   // 앞뒤 공백은 다듬는다
+      await rejects(cap!.handler({ choice: bad }, ADMIN, { source: "rest" }), 400);
+    }
+    await rejects(cap!.handler({ choice: "friend" }, {} as LivelyUser, { source: "rest" }), 401);
+    assert.equal(seen.length, 1, "S2 · S3 거절된 것은 쌓지 않는다");
+    assert.equal(TEAM_SURVEY_KEY, "team_heard_from");
+    assert.equal(new Set(TEAM_SURVEY_CHOICES).size, 12, "선택지 12개 · 중복 없음");
+  } finally { teamSurveyDeps.append = real; }
 });
