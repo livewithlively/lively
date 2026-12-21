@@ -220,14 +220,25 @@ try {
   const bare = await plan("ops"), livPlan = await plan(liv.key);
   chk("★ H7c 배정하지 않은 에이전트 — 모두에게 가는 시작 문구가 있어도 지시에 실리지 않고 도구도 늘지 않는다 · 기본 에이전트만 배정 없이 받는다",
     !OPENING.test(bare.instructions) && !/HR_TONE_BODY/.test(bare.instructions) && J(bare.assignedTools) === "[]" && /HR_TONE_BODY/.test(livPlan.instructions) && J(livPlan.assignedTools) === "[]", [bare.instructions.slice(-300), livPlan.assignedTools]);
+  //  종전 식(역할 · 할 일 + 기억 · 스킬)을 따로 지어 한 글자씩 견준다.
+  const { composeRunInstructions } = await import(`${D}/v6/record/agent-spec.js`), row = (await sql(`SELECT * FROM agent WHERE key = 'ops'`))[0];
+  const was = composeRunInstructions({ agent: { key: "ops", name: row.name, stage: row.stage, charter_md: row.charter_md, instructions_md: row.instructions_md }, sponsorName: BOSS, routine: null, trigger: "now", nowText: "2026-12-21 09:00", feedback: [] }).text;
+  chk("★ H7c 배정하지 않은 에이전트의 지시는 종전 식과 한 글자도 다르지 않다", bare.instructions === `${was}\n\n${await agentMemorySkillsMd("ops", bare.memberId, { where: "run" })}`, [bare.instructions.length, was.length]);
   await set("opening", "hr-tone", "agent", "ops", "require"); await set("tool", "project_list_v6", "agent", "ops", "on");
+  //  배정할 때는 거절되는 것들 — 배정한 뒤에 관리 도구가 됐거나 사라진 경우를 표에 바로 적어 만든다.
+  await sql(`INSERT INTO org_harness_rule(asset_kind, asset_id, subject_kind, subject_id, rule) SELECT 'tool', t, 'agent', 'ops', 'on' FROM unnest(ARRAY['org_member_upsert','project_delete_v6','run_say','no_such_tool']) t`);
   const given = await plan("ops"), other2 = await plan(liv.key), wired = await (await liveAiRunDeps()).agentRun("ops", { appId: "agent-record", routine: null, trigger: "now" });
   const role = bare.instructions.split("\n\n## 이 에이전트의 스킬")[0];
   chk("★ H7c 배정하면 정기 업무 · 지금 깨우기에도 실린다 — 시작 문구는 역할과 할 일 뒤에, 도구는 상한에. 다른 에이전트에는 섞이지 않는다", given.instructions.startsWith(role) && /HR_TONE_BODY/.test(given.instructions) && J(given.assignedTools) === J(["project_list_v6"])
     && wired.base.includes("project_list_v6") && wired.base.includes("decision_record") && J(other2.assignedTools) === "[]", [given.assignedTools, given.instructions.slice(-400), wired.base?.length]);
+  await sql(`DELETE FROM org_harness_rule WHERE asset_id IN ('org_member_upsert','project_delete_v6','run_say','no_such_tool')`);
   await set("opening", "hr-tone", "agents", "", "forbid"); await set("tool", "project_list_v6", "agents", "", "forbid");
   const barred = await plan("ops");
   chk("★ H7c 넓게 건 금지가 좁은 «필수» 보다 앞선다", !/HR_TONE_BODY/.test(barred.instructions) && J(barred.assignedTools) === "[]" && role === barred.instructions.split("\n\n## 이 에이전트의 스킬")[0], barred.assignedTools);
+  await sql(`ALTER TABLE org_harness_rule RENAME COLUMN rule TO rule_x`);
+  const broken = await attempt(() => plan("ops"));
+  await sql(`ALTER TABLE org_harness_rule RENAME COLUMN rule_x TO rule`);
+  chk("★ H7c 배정을 읽지 못해도 정기 업무는 돈다 — 배정 없이, 도구는 줄어드는 쪽으로", !broken.threw && broken.out.instructions.startsWith(role) && J(broken.out.assignedTools) === "[]", broken);
 
   // ── H8 ──
   for (const x of await listHarnessRules()) await set(x.asset_kind, x.asset_id, x.subject_kind, x.subject_id, null);
