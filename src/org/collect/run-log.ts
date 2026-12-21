@@ -10,7 +10,7 @@ import { itemsPool, withTx } from "../../db/client.js";
 import { logger } from "../../log.js";
 import { currentTenant } from "../tenant-context.js";
 import type { CollectMode, CollectPlan } from "./collect-plan.js";
-import { classifyRunOutcome, refusedStart, runMetricsOf, summarizeRuns, type RunOutcome, type RunStatRow, type RunStats } from "./run-outcome.js";
+import { classifyRunOutcome, refusedStart, runMetricsOf, summarizeRuns, UNRENEWED_START, type RunOutcome, type RunStatRow, type RunStats } from "./run-outcome.js";
 import { collectProviderOf, type CollectProvider } from "./run-provider.js";
 
 /** 보관 — 90일 지난 실행은 지운다(지표 화면은 30일까지 본다). */
@@ -74,7 +74,7 @@ export async function reserveCollectRun(o: CollectRunReservation): Promise<boole
 
 /** 시작이 실패로 확정된 예약을 닫는다(끝의 모양은 refusedStart). 결과 작성에 실패했으면 마감 뒤 상태 확인이 이어받는다. */
 export async function failReservedCollectStart(
-  o: { runId: string; member: string; mode: CollectMode; started: Date }, end = refusedStart([], false),
+  o: { runId: string; member: string; mode: CollectMode; started: Date }, end = refusedStart([], "other"),
 ): Promise<boolean> {
   try {
     const ended = await recordRunEnd({ runId: o.runId, member: o.member, exit: end.exit, summary: end.summary, by: "gateway", startedAt: o.started });
@@ -83,6 +83,23 @@ export async function failReservedCollectStart(
     return true;
   } catch {
     logger.warn({ runId: o.runId }, "[collect-run] 시작 실패 기록을 남기지 못했다. 다음 상태 확인에서 다시 처리한다");
+    return false;
+  }
+}
+
+/** 이보다 가까운 앞 판은 «이어진 두 번째» 로 세지 않는다 — 사람이 연달아 누른 것은 같은 장애를 두 번 본 것이다. */
+const UNRENEWED_GAP_MIN = 5;
+/** (#6533) 그 사람의 같은 제공자 직접 수집이 앞에서도 로그인을 갱신하지 못했나 — 가장 가까운 앞 판(몇 분 안의 판은 건너뛴다) 하나로 본다. 못 읽으면 아니라고 본다. */
+export async function unrenewedBefore(o: { runId: string; member: string; provider: CollectProvider; started: Date }): Promise<boolean> {
+  try {
+    const r = await itemsPool.query<{ outcome: string | null; error: string | null }>(
+      `SELECT outcome, error FROM collect_run
+        WHERE member_id=$1 AND run_id<>$2 AND plan->>'execution'='direct' AND COALESCE(plan->>'provider', 'claude')=$3
+          AND started_at <= $4::timestamptz - make_interval(mins => $5::int)
+        ORDER BY started_at DESC LIMIT 1`, [o.member, o.runId, o.provider, o.started, UNRENEWED_GAP_MIN]);
+    return r.rows[0]?.outcome === "login" || r.rows[0]?.error === UNRENEWED_START;
+  } catch (e) {
+    logger.warn({ runId: o.runId, err: (e as Error)?.message }, "[collect-run] 앞 판의 로그인 갱신 결과를 읽지 못했다 — 이번 한 번으로는 끊김이라 하지 않는다");
     return false;
   }
 }

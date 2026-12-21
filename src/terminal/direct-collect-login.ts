@@ -225,12 +225,13 @@ export function codexSeatRefreshScript(home: string, minimumExpiry: number, rpcT
 }
 
 /**
- * (#6533) 그 사람이 **다시 로그인해야만 풀리는** 거절 — 쓸 수 있는 로그인이 없거나(없음 · 다른 방식), 이미 끝났고 갱신이 끝까지 돌았는데도 그대로다.
- *  startDirectRun 은 이것만 «로그인 끊김» 으로 남긴다(담당 건강 · «다시 로그인» 알림). 홈을 못 읽음 · 갱신 자리를 못 얻음 · 남은 시간이 모자람 ·
- *  그 사이 바뀐 계정은 다음 판에 풀릴 수 있어 여기 넣지 않는다 — 잠깐의 일로 다시 로그인하라고 알리지 않는다.
+ * (#6533) 로그인 탓일 수 있는 거절. closeRefusedStart 가 이것으로 «로그인 끊김» 을 정한다(담당 건강 · «다시 로그인» 알림).
+ *  · absent    — 쓸 로그인이 없다(없음 · 다른 방식). 다시 로그인해야만 풀린다.
+ *  · unrenewed — 이미 끝난 로그인인데 갱신해도 그대로다. 갱신 자격이 끊긴 것과 인증 서버의 잠깐 장애가 여기서는 같아 보여, **이어서 두 번째일 때만** 끊김이다.
+ *  홈을 못 읽음 · 갱신 자리를 못 얻음 · 남은 시간이 모자람 · 그 사이 바뀐 계정은 넣지 않는다 — 다음 판에 풀릴 수 있다.
  */
 export class DirectCollectLoginError extends HttpError {
-  constructor(message: string) { super(409, message); }
+  constructor(message: string, readonly kind: "absent" | "unrenewed") { super(409, message); }
 }
 
 /** (순수) 갱신 셸의 출력 → 끝까지 돌았나. 자리를 못 얻음 · 도구 없음(@@nocli) · 시간 상한(timeout 의 124)은 돌지 못한 것이다 — 로그인 탓이라 하지 않는다. */
@@ -341,10 +342,10 @@ export async function borrowDirectCollectLogin(
   const read = async (): Promise<Access | null> =>
     readAt<Access | null>(seat.osUser, READ_ACCESS_JS, { home: seat.home, provider }, { timeoutMs: seat.managed ? 20_000 : 10_000 })
       .then((v) => { unread = false; return v; }, () => { unread = true; return null; });
-  /** 쓸 로그인이 없다 — broken 이면 다시 로그인해야 풀리는 것, 아니면 다음 판이 다시 볼 것. 홈을 못 읽었으면 어느 쪽도 아니다. */
-  const refuse = (message: string, broken: boolean): HttpError => unread
+  /** 쓸 로그인이 없다 — kind 가 없으면 다음 판이 다시 볼 것이다. 홈을 못 읽었으면 로그인 탓이 아니다. */
+  const refuse = (message: string, kind: DirectCollectLoginError["kind"] | null): HttpError => unread
     ? new HttpError(503, "구성원 AI 로그인을 지금 확인하지 못했습니다. 잠시 뒤 다시 시도해 주세요")
-    : broken ? new DirectCollectLoginError(message) : new HttpError(409, message);
+    : kind ? new DirectCollectLoginError(message, kind) : new HttpError(409, message);
   let ran = false;      // 갱신이 끝까지 돌았나 — 돌지 못했으면 만료를 로그인 탓이라 하지 않는다
   const needsRefresh = (raw: Access): boolean => {
     const exp = raw.claudeAiOauth?.expiresAt;
@@ -365,19 +366,19 @@ export async function borrowDirectCollectLogin(
     raw = await read();
   }
   if (provider === "chatgpt") {
-    if (raw?.auth_mode !== "chatgpt") throw refuse(codexRelogin(seat.managed), true);
+    if (raw?.auth_mode !== "chatgpt") throw refuse(codexRelogin(seat.managed), "absent");
     const exp = codexExpiresAt(raw);
     if (exp !== null && exp <= d.now() + requiredMs) {
       const account = raw.tokens?.account_id;
       const minimumExpiry = d.now() + requiredMs;
       if (seat.managed) {
-        if (!d.refreshCodexSeat) throw refuse(codexRelogin(true), exp <= d.now());
+        if (!d.refreshCodexSeat) throw refuse(codexRelogin(true), exp <= d.now() ? "unrenewed" : null);
         ran = await d.refreshCodexSeat(user, seat.osUser, seat.home, minimumExpiry).catch(() => false) === true;
         raw = await read();
       } else {
         const t = execTopology();
         if (t.sessionHost !== "local" || t.storage !== "colocated" || t.isolation !== "os-user" || t.hooks.sessionEnsure || process.env.LIVELY_CODE_ROOT) {
-          throw refuse(codexRelogin(false), exp <= d.now());
+          throw refuse(codexRelogin(false), exp <= d.now() ? "unrenewed" : null);
         }
         raw = await d.read<Access | null>(seat.osUser, REFRESH_CODEX_JS, {
           home: seat.home, minimumExpiry, rpcTimeoutMs: CODEX_RPC_TIMEOUT_MS,
@@ -386,16 +387,16 @@ export async function borrowDirectCollectLogin(
       const renewed = raw?.auth_mode === "chatgpt" ? codexExpiresAt(raw) : null;
       //  갱신 사이에 다른 계정으로 바뀐 로그인은 쓰지 않는다 — 이 판은 앞의 계정을 보고 시작했다.
       if (renewed === null || renewed <= d.now() + requiredMs || raw?.tokens?.account_id !== account) {
-        throw refuse(codexRelogin(seat.managed), ran && (renewed ?? exp) <= d.now());
+        throw refuse(codexRelogin(seat.managed), ran && (renewed ?? exp) <= d.now() ? "unrenewed" : null);
       }
     }
   }
   const file = loginFileOf(provider, raw, d.now());
   if (!raw || !file) {
-    throw refuse(provider === "chatgpt" ? codexRelogin(seat.managed) : "직접 수집에 필요한 구성원 AI 로그인을 찾지 못했습니다", true);
+    throw refuse(provider === "chatgpt" ? codexRelogin(seat.managed) : "직접 수집에 필요한 구성원 AI 로그인을 찾지 못했습니다", "absent");
   }
   if (file.expired || (provider === "claude" && needsRefresh(raw))) {
-    throw refuse("구성원 AI 로그인의 남은 시간이 수집 실행에 부족합니다", file.expired && ran);
+    throw refuse("구성원 AI 로그인의 남은 시간이 수집 실행에 부족합니다", file.expired && ran ? "unrenewed" : null);
   }
   const login = Buffer.from(file.text, "utf8");
   if (login.length <= LOGIN_MAX) return login;

@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { isSystemDeniedTable } from "../../db/firewall.js";
 import {
   classifyRunOutcome, runMetricsOf, summarizeRuns, suggestSize, percentile, dayKey, RUN_OUTCOME_LABEL, MEMORY_SUSPECT,
-  gatewayExit, endedByOf, comparableMemory, refusedStart, STALE_RUN_MS, type RunStatRow,
+  gatewayExit, endedByOf, comparableMemory, refusedStart, STALE_RUN_MS, UNRENEWED_START, type RunStatRow,
 } from "./run-outcome.js";
 import { classifyCollectRun } from "./unit-plan.js";
 
@@ -105,16 +105,17 @@ t("G1 게이트웨이가 적는 끝 — 표식이 있고 분류가 맞다 · 러
 });
 t("G2 (#6533) 시작도 못 한 판 — «세션이 사라짐» · 메모리 탓이 아니다 · 로그인 거절은 실행 기록도 담당 건강도 «로그인 끊김»", () => {
   const at = new Date("2026-12-21T00:00:00.000Z");
-  const plain = refusedStart(["Slack"], false, at), login = refusedStart(["Slack"], true, at);
+  const plain = refusedStart(["Slack"], "other", at), login = refusedStart(["Slack"], "login", at), once = refusedStart(["Slack"], "unrenewed", at);
   assert.equal(outcome(plain.exit, plain.summary), "error");
   assert.equal(outcome(login.exit, login.summary), "login");
-  for (const e of [plain, login]) {
+  assert.deepEqual(classifyRunOutcome(once.exit, once.summary), { outcome: "error", error: UNRENEWED_START });
+  for (const e of [plain, login, once]) {
     assert.equal(endedByOf(e.exit), "gateway"); assert.equal(e.exit.endedAt, at.toISOString());
     assert.ok(!MEMORY_SUSPECT.has(classifyRunOutcome(e.exit, e.summary)!.outcome));
   }
   const health = (e: typeof plain) => classifyCollectRun({ exit: e.exit, summary: e.summary, requested: ["Slack"] }).changes.map((c) => [c.connector, c.state]);
   assert.deepEqual(health(login), [["*", "login_broken"]]);
-  assert.deepEqual(health(plain), []);
+  assert.deepEqual([health(plain), health(once)], [[], []]);
 });
 t("O17 라벨 · 메모리 의심 묶음", () => {
   for (const o of ["ok", "login", "quota", "no_connector", "connector_load", "oom", "gone", "timeout", "lost", "max_turns", "canceled", "error"] as const) assert.ok(RUN_OUTCOME_LABEL[o]);

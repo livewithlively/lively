@@ -87,18 +87,20 @@ export async function startDirectRun(user: LivelyUser, runId: string, plan: Coll
   return job.timeoutSec;
 }
 
-const REFUSED_DEPS = { fail: log.failReservedCollectStart, release: releaseRunLeases, health: recordCollectOutcome };
+const REFUSED_DEPS = { again: log.unrenewedBefore, fail: log.failReservedCollectStart, release: releaseRunLeases, health: recordCollectOutcome };
 /**
  * 시작 전에 확정된 실패를 남긴다 — 예약을 닫고, 붙잡은 단위를 놓는다. 못 닫았으면 false(마감 뒤 상태 확인이 이어받는다 — 단위도 그때 놓는다).
  *  다시 로그인해야 풀리는 거절이면 담당 건강에도 «로그인 끊김» 을 적는다: 그 사람을 건너뛰고 다음 후보가 이어받고, 메울 사람이 없으면 본인에게
- *   알린다 — 모델 방식의 판이 로그인 끊김으로 끝났을 때와 같다. 그 밖의 실패는 그 사람 탓인지 모르므로 건강을 건드리지 않는다.
+ *   알린다 — 모델 방식의 판이 로그인 끊김으로 끝났을 때와 같다. 갱신하지 못한 것은 앞 판에 이어 두 번째일 때만이다(잠깐의 장애로 알리지 않는다).
+ *   그 밖의 실패는 그 사람 탓인지 모르므로 건강을 건드리지 않는다.
  */
 export async function closeRefusedStart(
   o: { runId: string; member: string; mode: CollectPlan["mode"]; started: Date; apps: readonly string[]; provider: CollectProvider; leased: boolean },
   error: unknown, d: typeof REFUSED_DEPS = REFUSED_DEPS,
 ): Promise<boolean> {
-  const login = error instanceof DirectCollectLoginError;
-  const end = refusedStart(o.apps, login);
+  const kind = error instanceof DirectCollectLoginError ? error.kind : null;
+  const login = kind === "absent" || (kind === "unrenewed" && await d.again(o));
+  const end = refusedStart(o.apps, login ? "login" : kind === "unrenewed" ? "unrenewed" : "other");
   if (!await d.fail(o, end)) return false;
   if (o.leased) await d.release(o.runId);
   if (login) await d.health({ member: o.member, runId: o.runId, provider: o.provider, exit: end.exit, summary: end.summary, at: o.started });

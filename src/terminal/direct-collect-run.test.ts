@@ -62,19 +62,26 @@ test("마감 뒤에도 조회 불명은 재시도하고, 실행 상태를 확인
 // ── (#6533) 시작도 못 한 판 ───────────────────────────────────────────────────────────
 //  CR1 다시 로그인해야 풀리는 거절 → 끝에 «로그인 끊김» 의 재료를 싣고, 그 제공자의 담당 건강에 시작 시각으로 반영한다 · 붙잡은 단위를 놓는다
 //  CR2 그 밖의 거절(자리 없음 · 남은 시간이 모자람)은 건강을 건드리지 않는다      CR3 예약을 못 닫았으면 단위도 건강도 그대로(마감 뒤 확인이 이어받는다)
-//  CR4 붙잡은 단위가 없으면 놓는 문장도 없다
-const refused = async (error: unknown, over: { fail?: boolean; leased?: boolean } = {}) => {
+//  CR4 붙잡은 단위가 없으면 놓는 문장도 없다      CR5 갱신하지 못한 것 — 처음이면 «실행 오류» 로만, 앞 판에 이어 두 번째면 «로그인 끊김»
+const refused = async (error: unknown, over: { fail?: boolean; leased?: boolean; again?: boolean } = {}) => {
   const seen: Array<[string, unknown]> = [];
   const closed = await closeRefusedStart(
     { runId: "cr-x", member: "m1", mode: "collect", started: at, apps: ["Slack"], provider: "chatgpt", leased: over.leased ?? true }, error, {
+      again: async (o) => { seen.push(["again", [o.runId, o.member, o.provider, o.started]]); return over.again ?? false; },
       fail: async (o, end) => { seen.push(["fail", [o.runId, end?.exit.by, end?.summary?.stderrTail ?? null]]); return over.fail ?? true; },
       release: async (id) => { seen.push(["release", id]); return 1; },
       health: async (i) => { seen.push(["health", [i.member, i.runId, i.provider, i.summary?.stderrTail, i.at]]); return { changes: [], notified: 0 }; },
     });
   return { closed, seen };
 };
+test("CR5 갱신하지 못한 거절은 앞 판에 이어 두 번째일 때만 끊김이다", async () => {
+  const asked = ["again", ["cr-x", "m1", "chatgpt", at]];
+  assert.deepEqual((await refused(new DirectCollectLoginError("갱신 못 함", "unrenewed"))).seen, [asked, ["fail", ["cr-x", "gateway", null]], ["release", "cr-x"]]);
+  assert.deepEqual((await refused(new DirectCollectLoginError("갱신 못 함", "unrenewed"), { again: true })).seen,
+    [asked, ["fail", ["cr-x", "gateway", "Not logged in"]], ["release", "cr-x"], ["health", ["m1", "cr-x", "chatgpt", "Not logged in", at]]]);
+});
 test("CR1 다시 로그인해야 풀리는 거절은 그 제공자의 담당 건강에 «로그인 끊김» 으로 남는다", async () => {
-  assert.deepEqual(await refused(new DirectCollectLoginError("다시 로그인해 주세요")), { closed: true, seen: [
+  assert.deepEqual(await refused(new DirectCollectLoginError("다시 로그인해 주세요", "absent")), { closed: true, seen: [
     ["fail", ["cr-x", "gateway", "Not logged in"]], ["release", "cr-x"], ["health", ["m1", "cr-x", "chatgpt", "Not logged in", at]],
   ] });
 });
@@ -85,5 +92,5 @@ test("CR2·CR4 그 밖의 거절은 건강을 건드리지 않는다 — 같은 
   assert.deepEqual((await refused(new HttpError(503, "잠시 뒤"), { leased: false })).seen, [["fail", ["cr-x", "gateway", null]]]);
 });
 test("CR3 예약을 못 닫았으면 단위도 건강도 그대로 둔다", async () => {
-  assert.deepEqual(await refused(new DirectCollectLoginError("다시 로그인"), { fail: false }), { closed: false, seen: [["fail", ["cr-x", "gateway", "Not logged in"]]] });
+  assert.deepEqual(await refused(new DirectCollectLoginError("다시 로그인", "absent"), { fail: false }), { closed: false, seen: [["fail", ["cr-x", "gateway", "Not logged in"]]] });
 });

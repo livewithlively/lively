@@ -333,30 +333,34 @@ test("LG4 갱신 셸 — 코덱스가 로그인 파일을 갱신하고 출력에
 }));
 
 // ── (#6533) 거절의 갈래 — «다시 로그인해야 풀리는 것» 만 DirectCollectLoginError 다(실행 기록 · 담당 건강 · 알림이 이것으로 갈린다) ──────
-//  LE1 로그인 없음 · API 키 방식 → 끊김      LE2 홈을 못 읽음(중계 실패) → 503 · 끊김이 아니다
-//  LE3 이미 끝났고 갱신이 끝까지 돌았는데 그대로 → 끊김      LE4 이미 끝났지만 갱신이 못 돌았다(자리 없음) → 끊김이 아니다
-//  LE5 아직 남았는데 모자란다(경계: 정확히 지금 끝나면 끝난 것) · 그 사이 계정이 바뀜 → 끊김이 아니다      LE6 갱신 셸의 출력 → 끝까지 돌았나
-type Kind = "broken" | "later" | "unread";
+//  LE1 로그인 없음 · API 키 방식 → absent      LE2 홈을 못 읽음(중계 실패) → 503 · 로그인 탓이 아니다
+//  LE3 이미 끝났고 갱신이 끝까지 돌았는데 그대로 · 갱신할 길이 없는 자리 → unrenewed(이어서 두 번째일 때만 끊김)      LE4 이미 끝났지만 갱신이 못 돌았다(자리 없음) → 다음 판
+//  LE5 아직 남았는데 모자란다(경계: 정확히 지금 끝나면 끝난 것) · 그 사이 계정이 바뀜 → 다음 판      LE6 갱신 셸의 출력 → 끝까지 돌았나
+type Kind = "absent" | "unrenewed" | "later" | "unread";
 const kindOf = async (p: Promise<Buffer>): Promise<Kind> => {
   try { (await p).fill(0); } catch (e) {
     assert.ok(!String(e).includes(privateField));
     if ((e as { status?: number }).status === 503) return "unread";
     assert.equal((e as { status?: number }).status, 409);
-    return e instanceof DirectCollectLoginError ? "broken" : "later";
+    return e instanceof DirectCollectLoginError ? e.kind : "later";
   }
   return assert.fail("거절해야 한다");
 };
-test("LE1·LE2 로그인이 없으면 끊김 · 홈을 못 읽은 것은 끊김이 아니다", () => setup("seat-kind-a", async (seat, deps) => {
+test("LE1·LE2·LE3 로그인이 없으면 absent · 홈을 못 읽은 것은 로그인 탓이 아니다 · 갱신할 길이 없으면 끝났을 때만 unrenewed", () => setup("seat-kind-a", async (seat, deps) => {
   const user = userOf("seat-kind-a"), d = managedDeps(deps, async () => true);
   for (const p of ["claude", "chatgpt"] as const) {
-    assert.equal(await kindOf(borrowDirectCollectLogin(user, seat, p, required, d)), "broken", `${p} 로그인 없음`);
+    assert.equal(await kindOf(borrowDirectCollectLogin(user, seat, p, required, d)), "absent", `${p} 로그인 없음`);
     const lost = { ...d, readSeat: async () => { throw new Error(privateField); } };
     assert.equal(await kindOf(borrowDirectCollectLogin(user, seat, p, required, lost)), "unread", `${p} 중계 실패`);
   }
   await codexFile(seat.home, now + 2 * required, "apikey");
-  assert.equal(await kindOf(borrowDirectCollectLogin(user, seat, "chatgpt", required, d)), "broken", "API 키 방식");
+  assert.equal(await kindOf(borrowDirectCollectLogin(user, seat, "chatgpt", required, d)), "absent", "API 키 방식");
+  for (const [exp, want] of [[now - 1000, "unrenewed"], [now + required / 2, "later"]] as const) {
+    await codexFile(seat.home, exp);
+    assert.equal(await kindOf(borrowDirectCollectLogin(user, seat, "chatgpt", required, { ...d, refreshCodexSeat: undefined })), want, "갱신할 길이 없는 자리");
+  }
 }));
-test("LE3·LE4·LE5 끝난 로그인은 갱신이 끝까지 돌았을 때만 끊김이다 — 남은 로그인과 바뀐 계정은 다음 판이 본다", async () => {
+test("LE3·LE4·LE5 끝난 로그인은 갱신이 끝까지 돌았을 때만 unrenewed 다 — 남은 로그인과 바뀐 계정은 다음 판이 본다", async () => {
   const other = (home: string) => async (): Promise<boolean> => {
     await codexFile(home, now + 3 * required);
     const file = path.join(home, ".codex", "auth.json"), raw = JSON.parse(await fs.readFile(file, "utf8"));
@@ -365,7 +369,7 @@ test("LE3·LE4·LE5 끝난 로그인은 갱신이 끝까지 돌았을 때만 끊
   };
   let n = 0;
   for (const [label, exp, ran, want] of [
-    ["끝남 · 돌았다", now - 1000, true, "broken"], ["정확히 지금 끝남 · 돌았다", now, true, "broken"], ["끝남 · 못 돌았다", now - 1000, false, "later"],
+    ["끝남 · 돌았다", now - 1000, true, "unrenewed"], ["정확히 지금 끝남 · 돌았다", now, true, "unrenewed"], ["끝남 · 못 돌았다", now - 1000, false, "later"],
     ["끝남 · 던졌다", now - 1000, null, "later"], ["남았지만 모자람 · 돌았다", now + required / 2, true, "later"],
   ] as const) {
     //  Claude 는 같은 사람을 15분 안에 다시 갱신하지 않는다(session-login-lease) — 줄마다 다른 사람으로 잰다.

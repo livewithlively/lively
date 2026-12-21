@@ -89,16 +89,20 @@ export function gatewayExit(why: "lost" | "runner-gone", at: Date = new Date()):
 
 /**
  * (#6533) 띄우지도 못한 판의 끝 — 세션이 뜬 적이 없으니 «세션이 사라짐»(gone · 메모리 탓 후보)으로 세지 않는다. 까닭을 모르면 «실행 오류» 다.
- *  login = 그 사람이 다시 로그인해야 풀리는 거절(직접 수집은 띄우기 전에 로그인을 빌린다 — DirectCollectLoginError). 모델 방식의 판이 «로그인 끊김»
- *   으로 끝날 때와 같은 모양으로 적어, 실행 기록(classifyRunOutcome)과 담당 건강(classifyCollectRun)이 같은 판정을 받게 한다.
+ *  why (직접 수집은 띄우기 전에 로그인을 빌린다 — DirectCollectLoginError · closeRefusedStart):
+ *   · login     — 다시 로그인해야 풀린다. 모델 방식의 판이 «로그인 끊김» 으로 끝날 때와 같은 모양으로 적어, 실행 기록(classifyRunOutcome)과
+ *                 담당 건강(classifyCollectRun)이 같은 판정을 받게 한다.
+ *   · unrenewed — 끝난 로그인을 갱신하지 못했다. 한 번으로는 «실행 오류» 다 — 다음 판이 이 문구(UNRENEWED_START)를 보고 이어진 일인지 안다.
  */
-export function refusedStart(apps: readonly string[], login: boolean, at: Date = new Date()): {
+export const UNRENEWED_START = "AI 로그인을 갱신하지 못해 수집을 시작하지 못했습니다";
+const REFUSED_TEXT = { login: "AI 로그인이 없거나 끝나 수집을 시작하지 못했습니다", unrenewed: UNRENEWED_START, other: "수집 실행을 시작하지 못했습니다" } as const;
+export function refusedStart(apps: readonly string[], why: keyof typeof REFUSED_TEXT, at: Date = new Date()): {
   exit: { code: null; error: string; endedAt: string; by: "gateway" };
   summary: { apps: string[]; allowed: string[]; missing: string[]; stderrTail: string; result: { error: true } } | null;
 } {
   return {
-    exit: { code: null, error: login ? "AI 로그인이 없거나 끝나 수집을 시작하지 못했습니다" : "수집 실행을 시작하지 못했습니다", endedAt: at.toISOString(), by: "gateway" },
-    summary: login ? { apps: [...apps], allowed: [], missing: [], stderrTail: "Not logged in", result: { error: true } } : null,
+    exit: { code: null, error: REFUSED_TEXT[why], endedAt: at.toISOString(), by: "gateway" },
+    summary: why === "login" ? { apps: [...apps], allowed: [], missing: [], stderrTail: "Not logged in", result: { error: true } } : null,
   };
 }
 
