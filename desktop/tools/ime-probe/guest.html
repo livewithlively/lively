@@ -1,0 +1,17 @@
+<!doctype html><meta charset="utf-8"><title>ime-probe-guest</title>
+<body style="margin:0;font:14px sans-serif">
+<form>
+<input id="a" type="text" aria-label="이름" style="position:absolute;left:20px;top:20px;width:300px;height:30px">
+<input id="b" type="text" aria-label="주소" style="position:absolute;left:20px;top:80px;width:300px;height:30px">
+<textarea id="c" style="position:absolute;left:20px;top:140px;width:300px;height:60px"></textarea>
+</form>
+<script>
+window.__log = [];
+const nm = (t) => (t === window ? 'window' : t === document ? 'document' : (t && (t.id || t.tagName)) || '?');
+for (const ty of ['focus', 'blur']) window.addEventListener(ty, (e) => __log.push([ty, nm(e.target)]), true);
+for (const ty of ['compositionstart', 'compositionupdate', 'compositionend']) document.addEventListener(ty, (e) => __log.push([ty, nm(e.target), e.data]), true);
+document.addEventListener('keydown', (e) => __log.push(['keydown', nm(e.target), e.key, e.keyCode, e.isComposing]), true);
+window.__gstate = () => ({ active: document.activeElement ? (document.activeElement.id || document.activeElement.tagName) : null, hasFocus: document.hasFocus(),
+  a: document.getElementById('a').value, b: document.getElementById('b').value, c: document.getElementById('c').value, log: __log.splice(0) });
+</script>
+</body>
