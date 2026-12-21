@@ -1,41 +1,16 @@
-// 다리 — 맞추기 · 바깥(시험이 바꿔 끼우는 자리) · 지금 상태. 받는 방식과 무관한 자리다:
+// 다리 — 맞추기 · 지금 상태(바깥과 시험이 바꿔 끼우는 자리는 live.ts). 받는 방식과 무관한 자리다:
 //   · 꺼졌거나 지운 다리의 받는 쪽을 내린다(슬랙은 소켓 연결도) · 슬랙 다리는 연결을 맞춘다(slack/transport.reconcileSlackRows) ·
 //     웹훅 다리는 받는 쪽이 있으면 행만 새로 고친다(받는 쪽은 첫 요청 때 생긴다 — webhook/transport.ts) · 보존 정리(한 시간에 한 번).
 //  맞추기는 테넌트 정비가 30초마다 부른다(sessions/outbox-request-sweep.ts «bridge») — 슬랙 머리말(slack/transport.ts «어디서 도나») 참조.
-import os from "node:os";
 import { logger } from "../../log.js";
 import { currentTenant } from "../tenant-context.js";
-import { getMemberSecret } from "../credentials/member-secret-store.js";
 import * as store from "./store.js";
-import { isSlackTransport, shortError, type BridgeRow, type BridgeStatus, type TokenRef } from "./plan.js";
+import { isSlackTransport, shortError, type BridgeRow, type BridgeStatus } from "./plan.js";
 import { allReceivers, deleteReceiver, receiverOf, receiversOfTenant, retire, tenantKeyOf, type CoreDeps } from "./core.js";
-import { clearSlackCaches, ensureSlackHttp, reconcileSlackRows, setupError, stopSlackReceiver, type SlackBridgeDeps, type SlackDeps } from "./slack/transport.js";
-import { liveSlackApi } from "./slack/api.js";
-import { isSlackSocketUrl } from "./slack/plan.js";
+import { clearSlackCaches, ensureSlackHttp, reconcileSlackRows, setupError, stopSlackReceiver, type SlackBridgeDeps } from "./slack/transport.js";
+import { liveBridgeDeps, readSecretOf, setBridgeDepsForTest, type BridgeDeps } from "./live.js";
 
-/** 다리의 바깥 — 공통 코어(작업 시작 · 금고 · 시계)와 슬랙 받는 코드(슬랙 Web API · 소켓)의 것. */
-export type BridgeDeps = CoreDeps & SlackDeps;
-
-export async function readSecretOf(ref: TokenRef): Promise<string | null> {
-  const r = await getMemberSecret(ref.owner, ref.kind, ref.scope_key);
-  return r?.secret ? r.secret.trim() : null;
-}
-
-let depsOverride: BridgeDeps | null = null;
-/** 시험 전용 — 다리 흐름의 바깥(슬랙 · 작업 시작 · 금고 · 시계)을 바꿔 끼운다. 관리 도구가 부르는 맞추기 · 웹훅 입구도 이것을 쓴다. null 이면 되돌린다. */
-export function setBridgeDepsForTest(d: BridgeDeps | null): void { depsOverride = d; }
-
-export function liveBridgeDeps(): BridgeDeps {
-  if (depsOverride) return depsOverride;
-  return {
-    api: liveSlackApi(),
-    allowSocketUrl: isSlackSocketUrl,
-    startJob: async (input, user, ctx) => (await import("../../apps/app-jobs.js")).startAppJob(input, user, ctx),
-    readSecret: readSecretOf,
-    now: () => Date.now(),
-    holder: `${os.hostname()}:${process.pid}`,
-  };
-}
+export { liveBridgeDeps, readSecretOf, setBridgeDepsForTest, type BridgeDeps };
 
 export interface ReconcileResult { active: number; started: number; stopped: number; restarted: number; errors: number }
 

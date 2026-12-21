@@ -5,7 +5,7 @@ import { itemsPool } from "../../db/client.js";
 import { TENANT_DEFAULT_EXPR } from "../../db/tenant-column.js";
 import { logger } from "../../log.js";
 import type { ActorRef } from "../../agent-runtime/contract.js";
-import { liveBridgeDeps } from "../../org/bridge/manager.js";
+import { liveBridgeDeps } from "../../org/bridge/live.js";
 import { memberByIdentity, memberGate, receiverKey, receiverOf, setError, tenantKeyOf } from "../../org/bridge/core.js";
 import { botAuthTest } from "../../org/bridge/slack/api.js";
 import { memberBySlackEmail, memberBySlackLogin, type SlackPersonCtx } from "../../org/bridge/slack/person.js";

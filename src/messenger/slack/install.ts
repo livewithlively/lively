@@ -2,6 +2,7 @@
 //  봇 권한만 받는다(개인 자료를 읽는 [Slack 연결] 과 앱도 동의도 따로다). 봇 토큰은 이 워크스페이스의 금고에만 둔다 — 계정 서버는 지나 보내기만 하고 적지 않는다.
 //  한 슬랙 팀은 한 워크스페이스에만 이어진다(계정 서버가 지킨다): 같은 앱 · 같은 팀의 봇 토큰은 하나라, 둘에 이으면 한 글에 두 회사의 리브가 답한다.
 import crypto from "node:crypto";
+import { currentWorkspaceId } from "../../agent-runtime/ports.js";
 import { HttpError } from "../../http-error.js";
 import { logger } from "../../log.js";
 import { signState, verifyState } from "../../org/credentials/oauth-broker.js";
@@ -30,7 +31,8 @@ export async function startSlackAgentInstall(memberId: string): Promise<{ author
   const base = relay();
   if (!base) throw new HttpError(409, "이 배포에는 라이블리의 슬랙 앱이 없습니다 — 슬랙 앱을 직접 만들어 다리로 이으세요(org_bridges 의 setup.slack_http · slack_socket)");
   if (!runtimePort()) throw new HttpError(409, "대화를 실행할 기능이 아직 연결되지 않아 설치할 수 없습니다");
-  const state = signState({ m: memberId, s: PURPOSE, k: "", n: crypto.randomBytes(16).toString("base64url") });
+  //  k 에 이 워크스페이스를 묶는다 — 서명 열쇠는 한 게이트웨이의 모든 워크스페이스가 같이 쓴다. 묶지 않으면 남이 제 요청의 돌아갈 주소만 바꿔 자기 슬랙을 이 워크스페이스에 붙인다.
+  const state = signState({ m: memberId, s: PURPOSE, k: currentWorkspaceId(), n: crypto.randomBytes(16).toString("base64url") });
   return { authorization_url: relayStartUrl(base, state, (await getOrgProfile()).gateway_url ?? "") };
 }
 
@@ -43,6 +45,7 @@ export interface AgentInstallResult { bridge_id: string; app_id: string; team_id
 export async function completeSlackAgentInstall(stateToken: string, access: unknown): Promise<AgentInstallResult> {
   const st = verifyState(stateToken);
   if (st.s !== PURPOSE) throw new HttpError(400, "슬랙 앱 설치의 요청이 아닙니다");
+  if (st.k !== currentWorkspaceId()) throw new HttpError(400, "다른 워크스페이스에서 시작한 설치입니다 — 설치할 워크스페이스에서 다시 시작하세요");
   if (!runtimePort()) throw new HttpError(409, "대화를 실행할 기능이 아직 연결되지 않아 설치할 수 없습니다");
   let i;
   try { i = parseSlackAgentInstall(access); } catch (e) { throw new HttpError(400, (e as Error).message); }

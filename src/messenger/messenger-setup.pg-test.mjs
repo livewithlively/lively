@@ -3,14 +3,14 @@
 //  이게 틀리면: 남의 설치 응답으로 다리가 서고 · 토큰이 응답 · 표에 남고 · 실행할 계정이 없는데 «시켜 보세요» 라고 인사하고 · 남의 메신저 계정이 내 권한으로 이어지고 ·
 //   앱의 보내기가 같은 글을 두 번 보내거나 아무 채널에나 쓴다.
 //  표
-//   I1 설치 — state 는 이 게이트웨이가 서명한 설치용만 · 봇 토큰은 금고에만 · 다리가 서고 대화가 켜진다 · 받지 못한 권한을 알린다   I2 첫 인사 한 번 · 실행할 수 없으면 그렇다고(누구의 계정인지 없이)
+//   I1 설치 — state 는 이 워크스페이스에서 시작한 설치용만 · 봇 토큰은 금고에만 · 다리가 서고 대화가 켜진다 · 받지 못한 권한을 알린다   I2 첫 인사 한 번 · 실행할 수 없으면 그렇다고(누구의 계정인지 없이)
 //   I3 다시 설치하면 같은 다리 · 설정은 지킨다 · 다시 인사하지 않는다   I4 다른 용도의 같은 이름 다리 · 다른 팀의 토큰 · 준비되지 않은 배포는 거절
 //   L1 이메일이 같은 본인만 잇는다 · 확인 전에는 matched, 뒤에는 proven   L2 남이 연 링크 · 다시 쓴 링크 · 지난 링크는 잇지 않는다   L3 앱 · 에이전트의 토큰으로는 못 한다
 //   M1 보내기 — 구성원은 1:1 로 · 누가 · 어느 앱이 보냈는지 적힌다   M2 같은 부름은 한 번   M3 주소록에 없는 채널 · 모르는 사람은 거절   M4 답을 못 들으면 다시 보내지 않는다   M5 속도 제한은 기다렸다 보낸다
 //   B1 대화 방식은 실행 코어가 있을 때만 켠다 · 관리자가 적은 다른 칸은 그대로   B2 슬랙 HTTP 다리를 관리 도구로 만든다(서명 비밀이 있어야 · 팀 번호는 슬랙에 묻는다)
 import { flowTest, J, until } from "./test-world.mjs";
 
-await flowTest("mu", async ({ chk, slack, rt, engine, bridges, owner, T1, W1, BOT, SIGN, connectRuntime, withTenant, dm, last, waitReq, quiet, conv, ON }) => {
+await flowTest("mu", async ({ chk, slack, rt, engine, bridges, owner, T1, T2, W1, BOT, SIGN, connectRuntime, withTenant, dm, last, waitReq, quiet, conv, ON }) => {
   const D = new URL("../../dist", import.meta.url).href.replace(/\/$/, "");
   const { signState } = await import(`${D}/org/credentials/oauth-broker.js`);
   const { messengerFunctions } = await import(`${D}/messenger/index.js`);
@@ -38,11 +38,14 @@ await flowTest("mu", async ({ chk, slack, rt, engine, bridges, owner, T1, W1, BO
   // ── I 설치 ──
   const NEW = ["xoxb", "9", "installed"].join("-"); slack.bots[NEW] = { user_id: "UNEW", bot_id: "BNEW", team_id: "T77AB" };
   const access = (o = {}) => ({ ok: true, access_token: NEW, bot_user_id: "UNEW", app_id: "A77AB", scope: "assistant:write,chat:write", team: { id: "T77AB", name: "새 팀" }, authed_user: { id: "U0000001" }, ...o });
-  const state = (o = {}) => inT(async () => signState({ m: "u1", s: "slack-agent", k: "", n: "x", ...o }));
+  const state = (o = {}) => inT(async () => signState({ m: "u1", s: "slack-agent", k: W1, n: "x", ...o }));
   { const start = await cap("org_messenger_install", {}, admin), u = new URL(start.authorization_url);
     chk("I1 설치 주소 — 계정 서버의 시작점 · 서명한 state · 이 워크스페이스의 주소", u.origin === "https://cp.example" && u.searchParams.get("state").includes(".") && u.searchParams.get("gw") !== null, start);
     const bad = [await err(cap("org_messenger_install_complete", { state: "x.y", access: access() }, admin)), await err(cap("org_messenger_install_complete", { state: await state({ s: "slack" }), access: access() }, admin)), await err(cap("org_messenger_install_complete", { state: await state(), access: access({ ok: false, error: "invalid_code" }) }, admin)), await err(cap("org_messenger_install_complete", { state: await state(), access: access({ team: { id: "T88XX" } }) }, admin))];
     chk("I1 · I4 위조한 state · 다른 연결의 state · 슬랙의 거절 · 다른 팀의 토큰은 받지 않는다", bad.every(Boolean) && (await inT(() => bridges.getBridge("liv-t77ab"))) === null, bad.map((e) => e?.message));
+    //  서명 열쇠는 한 게이트웨이의 모든 워크스페이스가 같이 쓴다 — 둘째 회사의 관리자가 제 설치 요청의 돌아갈 주소만 바꿔 온 것이다.
+    const w2start = new URL((await withTenant(T2, () => registry.get("org_messenger_install").handler({}, { ...admin, userId: "w2u1" }, {}))).authorization_url).searchParams.get("state");
+    const cross = await err(cap("org_messenger_install_complete", { state: w2start, access: access() }, admin)); chk("I1 다른 워크스페이스에서 시작한 설치로는 이 워크스페이스에 다리가 서지 않는다", cross?.status === 400 && cross.message.includes("다른 워크스페이스") && (await inT(() => bridges.getBridge("liv-t77ab"))) === null, cross?.message);
     rt.availability = async () => ({ available: false, code: "no_account", message: "유하나(hana@corp.example)의 키가 없습니다", fix: null, until: null });
     const r = await cap("org_messenger_install_complete", { state: await state(), access: access() }, admin), b = await inT(() => bridges.getBridge("liv-t77ab"));
     chk("I1 다리가 서고 대화가 켜진다 — 중계로 받고 · 에이전트만", r.bridge_id === "liv-t77ab" && b.enabled && b.conversation.enabled && b.slack_app.mode === "relay" && b.slack_app.team_id === "T77AB" && b.agent_only && r.created, r);

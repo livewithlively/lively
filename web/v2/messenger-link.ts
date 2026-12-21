@@ -19,7 +19,7 @@ export function renderMessengerLink(host: HTMLElement, token: string): void {
     act.replaceChildren(...(v.status === 'ready' ? [button] : v.status === 'linked' ? [el('span', { class: 'pn-fine', text: '이 창은 닫으셔도 됩니다.' })] : []));
   };
   const failed = (e: unknown): void => { title.textContent = '확인하지 못했어요'; sub.textContent = String((e as Error)?.message || e); act.replaceChildren(); };
-  const button = el('button', { class: 'btn', type: 'button', text: '내 계정과 잇기' }) as HTMLButtonElement;
+  const button = el('button', { class: 'btn btn-primary', type: 'button', text: '내 계정과 잇기' }) as HTMLButtonElement;
   button.addEventListener('click', () => { button.disabled = true; ask(token, true).then(paint, failed); });
   if (!token) { paint({ status: 'expired', messenger_name: null, message: '메신저에서 받은 주소를 다시 열어 주세요.' }); return; }
   ask(token, false).then(paint, failed);
