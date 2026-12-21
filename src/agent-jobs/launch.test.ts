@@ -153,7 +153,7 @@ await t("H4 띄우기 배선 — 판정은 OS 계정 · 확보 앞 · 확보 뒤
   const at = (needle: string): number => { const i = body.indexOf(needle); assert.ok(i > 0, `못 찾았다: ${needle}`); return i; };
   const seq = [
     "const homelessWhy = homelessJobRefusal(job, o.agent === true);",
-    "const user = homeless ? null : await accountUser(seat);",
+    "const user = homeless ? null : o.home ? await agentHomeUser(o.home) : await accountUser(seat);",
     "made = await ensureSessionContainerViaRelay(sessionEnsureArgv(slug), jobEnsureRequest(job, { osUser, memMb, memRequestMb }));",
     "const skew = homelessEnsureMismatch(homeless, made);",
     "if (skew) throw stepFailure(\"ensure\", skew);",
@@ -166,7 +166,9 @@ await t("H4 띄우기 배선 — 판정은 OS 계정 · 확보 앞 · 확보 뒤
   assert.match(body, /if \(user\) \{\n\s*const \{ ensureMemberOsUser \}/, "OS 계정 준비는 사람 자리만");
   //  #5081 — 공용 시트 작업은 시트 홈에 키트 · git 자격을 심지 않는다(그 홈은 구성원 누구의 지시든 닿는 자리).
   //  #1639 — 앱 서버의 본인 구독 작업도 같다(앱 서버 코드가 시킨 일이 그 사람의 토큰 · git 자격을 새로 심지 않게).
-  assert.match(body, /if \(user && !o\.sharedSeat && !o\.appServerOwn\) \{\n\s*const \{ prepareMemberHome \} = await import\(/, "멤버 홈 준비는 사람 자리 · 공용 시트 · 앱 서버의 본인 구독 작업이 아닐 때만");
+  //  #6667 — 자기 홈에서 도는 에이전트의 홈에는 사람 세션의 키트(라이블리 토큰)를 심지 않는다. 홈 없는 작업에 홈이 실려 오면 부수효과 앞에서 막는다.
+  assert.match(body, /if \(o\.home\) await prepareAgentHome\([^\n]+\n\s*else if \(user && !o\.sharedSeat && !o\.appServerOwn\) \{\n\s*const \{ prepareMemberHome \} = await import\(/, "멤버 홈 준비는 사람 자리 · 공용 시트 · 앱 서버의 본인 구독 작업 · 에이전트의 홈이 아닐 때만");
+  assert.ok(body.indexOf("if (homeless && o.home) throw") > 0 && body.indexOf("if (homeless && o.home) throw") < seq[1]!);
 });
 
 await t("SW1 공용 시트 배선(#5081 · live.ts) — 띄울 때 표시를 넘기고 · 배차 직전 · 감시 재판정은 공용 시트면 그 판정으로 · 그 판정(service.assertSharedSeatJob)에 진짜 출처를 잇는다", () => {
