@@ -8,6 +8,7 @@ import {
   DEFAULT_AGENT_JOB_POLICY as D, AGENT_JOB_POLICY_RANGE as R, agentJobPolicyPatchError, agentJobPolicySource, normalizeAgentJobPolicy,
   resolveAgentJobPolicy,
 } from "./agent-job-policy.js";
+import { DEFAULT_AI_RUN_POLICY } from "./ai-run-policy.js";
 
 let pass = 0;
 const t = (name: string, fn: () => void): void => {
@@ -114,6 +115,10 @@ t("Q9 작업 메모리 상한(#5082) — 0 은 상한 없음(유효한 선택) �
   assert.equal(agentJobPolicyPatchError({ memory_max_mb: 0 }), null, "다른 축과 관계가 없다");
   assert.equal(agentJobPolicySource({ memory_max_mb: 1024 }), "db", "관리자가 적은 값은 관리 설정 출처");
 }));
+
+t("Q11 모델 호출 동시 상한 — 에이전트가 상한까지 돌아도 서로의 호출을 밀어내지 않는다(에이전트 동시 상한의 두 배 이상)", () => {
+  assert.ok(DEFAULT_AI_RUN_POLICY.max_inflight >= D.max_running * 2, `모델 호출 ${DEFAULT_AI_RUN_POLICY.max_inflight} · 에이전트 ${D.max_running}`);
+});
 
 t("Q10 공용 시트 상한(#5081) — 기본 5(워크스페이스 동시와 같다) · 범위 1~20 · ≤ 워크스페이스 동시(읽을 때 접고 · 고칠 때 거절) · 같아도 된다(경계)", () => withEnv({}, () => {
   assert.equal(D.max_running_per_service_seat, D.max_running, "공용 구독으로 도는 에이전트만 더 적은 자리에서 막히지 않는다");
