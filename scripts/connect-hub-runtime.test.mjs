@@ -193,9 +193,9 @@ import { buildSync } from "esbuild";
 import { dumpDom, findChrome, readOut } from "./headless-chrome.mjs";
 
 let pass = 0, fail = 0;
-//  (#6509) 이 파일은 네 몫으로 돈다 — 기본(main · 이 파일을 바로 돌릴 때) · 도우미 창 RA·RB·RC·RS(helper: connect-hub-helper-runtime.test.mjs) ·
+//  (#6509) 이 파일은 여러 몫으로 돈다 — 기본(main · 이 파일을 바로 돌릴 때) · 도우미 창 RA·RB·RC·RS(helper: connect-hub-helper-runtime.test.mjs) ·
 //   [못 해요] DH1~DH5(decline: connect-hub-decline-runtime.test.mjs) · DH6~DH11 · DHQ(decline-edge: connect-hub-decline-edge-runtime.test.mjs).
-//   세 파일은 HUB_PART 를 정하고 이 파일을 부른다.
+//   몫마다 파일이 HUB_PART 를 정하고 이 파일을 부른다.
 //   한 파일로는 CI 파일당 예산(45초 · run-tests --budget)을 자주 넘었다 — 병렬 묶음 뒤쪽에 놓이면 46~51초(2026-12-17 · main 머지 큐 포함 최근 10건 중 4건).
 //   DH 는 도우미가 일하는 창을 연 채 가상 시간을 오래 보내는 장면이라 가상 1초당 CI 시간이 다른 장면의 몇 배다(DH 12행 한 파일이 CI 27~45초) — 둘로 나눴다.
 //   하네스(가짜 서버 · 가짜 도우미 · 페이지)는 하나이고 몫마다 장면(step)과 행(t)만 고른다. 몫은 장면 열쇠 · 행 이름의 머리로 가른다(행 «RC4» ↔ 장면 «rc4»).
@@ -203,8 +203,12 @@ let pass = 0, fail = 0;
 //   (#6324) 가져오기 AI 로그인의 겹침 표(OV · ov…)와 «로그인은 한 팝업에서» 장면(LN · ln…)은 login 몫(connect-hub-login-runtime.test.mjs)이다 —
 //   기본 몫에 두면 CI 44~49초로 예산을 넘었다(2026-12-20).
 //   처음 설정의 로그인 차례(FL · fl…)와 로그인 칸(LG · lg…)은 flow 몫(connect-hub-flow-runtime.test.mjs)이다 — #6584 장면이 더해진 뒤 기본 몫이 CI 46초였다(2026-12-20).
-const hubPartOf = (key) => (/^dh[1-5]$/.test(key) ? "decline" : /^dh/.test(key) ? "decline-edge" : /^r[abcs]\d/.test(key) ? "helper" : /^(ov|ln)/.test(key) ? "login" : /^(fl|lg)\d/.test(key) ? "flow" : "main");
-const HUB_PART = ["decline", "decline-edge", "helper", "login", "flow"].includes(process.env.HUB_PART) ? process.env.HUB_PART : "main";
+//   (#6578) 팀 랜딩 온보딩 장면(TL · tl…)은 team 몫(connect-hub-team-runtime.test.mjs)이다 — 기본 몫이 다시 머지 큐에서 CI 45~53초였다(2026-12-21).
+//   TL 여섯 장면이 기본 몫 시간의 절반 남짓이다. TL0 은 p2 장면(처음 설정 화면)을 기준으로 견주므로 team 몫은 p2 장면도 돌린다(P2 행은 기본 몫 그대로 — SHARED_STEPS).
+const hubPartOf = (key) => (/^dh[1-5]$/.test(key) ? "decline" : /^dh/.test(key) ? "decline-edge" : /^r[abcs]\d/.test(key) ? "helper" : /^(ov|ln)/.test(key) ? "login" : /^(fl|lg)\d/.test(key) ? "flow" : /^tl\d/.test(key) ? "team" : "main");
+const HUB_PART = ["decline", "decline-edge", "helper", "login", "flow", "team"].includes(process.env.HUB_PART) ? process.env.HUB_PART : "main";
+//  다른 몫의 행이 기준으로 읽는 장면 — 그 몫에서도 돈다(행은 제 몫에서만 단언한다).
+const SHARED_STEPS = { p2: ["team"] };
 const t = (name, fn) => {
   if (hubPartOf(String(name).split(/\s/)[0].toLowerCase()) !== HUB_PART) return;
   try { fn(); pass++; console.log(`ok  ${name}`); }
@@ -422,8 +426,8 @@ async function PAGE_MAIN() {
   const qa = (s) => Array.from(host.querySelectorAll(s));
   const toasts = () => document.getElementById("toasts").textContent;
   const done = () => localStorage.getItem("lively_ob_done");
-  //  (#6509) 몫이 아닌 장면은 돌지 않는다(위 hubPartOf · HUB_PART — 페이지에 그대로 실린다).
-  const step = async (k, fn) => { if (window.hubPartOf(k) !== window.HUB_PART) return; try { R[k] = await fn(); } catch (e) { R[k] = { threw: String((e && e.stack) || e).slice(0, 400) }; } };
+  //  (#6509) 몫이 아닌 장면은 돌지 않는다(위 hubPartOf · HUB_PART · SHARED_STEPS — 페이지에 그대로 실린다).
+  const step = async (k, fn) => { if (window.hubPartOf(k) !== window.HUB_PART && !(window.SHARED_STEPS[k] || []).includes(window.HUB_PART)) return; try { R[k] = await fn(); } catch (e) { R[k] = { threw: String((e && e.stack) || e).slice(0, 400) }; } };
   const press = async (el, ms) => { if (!el) throw new Error("누를 것이 없다"); el.click(); await sleep(ms || 80); };
   const tile = (k) => q('.cnh-tile[data-key="' + k + '"]');
   const vis = (s) => { const n = typeof s === "string" ? q(s) : s; return !!n && !n.hidden && n.getClientRects().length > 0; };
@@ -3809,7 +3813,7 @@ const page = `<!doctype html><html data-theme="light"><meta charset="utf-8">
 ${CSS.map((f) => `<link rel="stylesheet" href="${path.basename(f)}">`).join("")}
 <style>html,body{margin:0}</style><div id="toasts"></div><pre id="out" style="position:fixed;left:-9999px">PENDING</pre><div id="root"></div>
 <script type="text/plain" id="src">${bundle.replace(/<\/script/gi, "<\\/script")}</script>
-<script>window.HUB_PART = ${JSON.stringify(HUB_PART)}; window.hubPartOf = ${hubPartOf.toString()};</script>
+<script>window.HUB_PART = ${JSON.stringify(HUB_PART)}; window.hubPartOf = ${hubPartOf.toString()}; window.SHARED_STEPS = ${JSON.stringify(SHARED_STEPS)};</script>
 <script>(${PAGE_MAIN.toString()})().catch(function (e) { document.getElementById('out').textContent = JSON.stringify({ fatal: String(e && e.stack || e) }) + 'ENDRESULT'; });</script>`;
 //  (#6509) 가상 시간 예산 — DH 장면들(45초 받침 대기 포함)이 더해져 3,000초를 넘었다. 실제 시간은 20초 안팎이다.
 const dom = await dumpDom(chrome, { html: page, serve: true, prefix: "connect-hub-", virtualTimeBudget: 4500000, timeoutMs: 300000, args: ["--window-size=1280,900"], copy: CSS });
