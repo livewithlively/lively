@@ -57,9 +57,12 @@ const put: Capability = {
   expose: { mcp: false, rest: [{ method: "POST", paths: ["/api/ui/record/agents/:agent/git-credential"], parse: body }] },
   handler: async (input: Record<string, unknown>, user: LivelyUser, ctx?: CapabilityCtx) => {
     const a = await agentFor(input, user, ctx);
-    if (a.stage === "retired") throw new HttpError(409, `«${a.name}» 는 물러난 에이전트라 자격을 넣지 않습니다`, { body: { code: "retired" } });
+    const retired = (): HttpError => new HttpError(409, `«${a.name}» 는 물러난 에이전트라 자격을 넣지 않습니다`, { body: { code: "retired" } });
+    if (a.stage === "retired") throw retired();
     const host = parseGitHost(input), owner = memberOwner(await ensureAgentMember(a)), before = await getGitCredentialPublic(owner, host);
     const done = await applyGitCredential(owner, input, user.userId);
+    //  넣는 사이에 물러났으면 거둔다 — 물러나는 트랜잭션이 이 줄을 쥐고 있으면 끝날 때까지 기다렸다가 본다(FOR SHARE). 그보다 늦게 물러나면 그쪽이 지운다.
+    if ((await itemsPool.query(`SELECT stage FROM agent WHERE id = $1 FOR SHARE`, [a.id])).rows[0]?.stage === "retired") { await deleteGitCredential(owner, host); throw retired(); }
     await audit(ENTITY, `${a.key}/${host}`, before ? "update" : "create", facts(before), facts(done.credential), user.userId, ctx?.source ?? "web");
     return { agent: a.key, credential: shown(done.credential), ...(done.public_key ? { public_key: done.public_key } : {}) };
   },

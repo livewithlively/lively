@@ -69,7 +69,7 @@ export async function conversationKit(jobId: number): Promise<{ files: Array<{ p
   //  git 자격은 홈이 새로 만들어지는 컨테이너에만 넘긴다 — 노드의 홈은 사람의 것이고, 거기에는 그 컴퓨터에 이미 있는 자격이 있다.
   const [{ memberOfAgentKey }, { gitHomeFiles }] = await Promise.all([import("../v6/record/agent-member.js"), import("../org/credentials/git-credential-materialize-gateway.js")]);
   const member = (await agentJobNode(jobId)) ? null : await memberOfAgentKey(await agentJobRecordAgent(jobId));
-  //  앱이 부탁한 일에는 자격을 싣지 않는다 — 답을 앱이 받아 가므로 부탁 글로 토큰을 꺼낼 수 있다(capabilities/agent-git). 실행을 읽지 못하면 싣지 않는 쪽이다.
+  //  앱이 부탁한 일에는 자격을 싣지 않는다 — 답을 앱이 받아 가므로 부탁 글로 토큰을 꺼낼 수 있다(capabilities/agent-git). 실행이 없으면 싣지 않고, 읽다가 실패하면 그 작업이 뜨지 않는다.
   const run = member ? await getRun(itemsPool, inId("r", s.runId)!) : null, keys = !!run && run.requester.trigger !== "app_call";
   return { files: [...skills, ...more.files], hooks: more.hooks, browser: { keep: true }, ...(member ? { home: await gitHomeFiles(member, keys) } : {}) };
 }

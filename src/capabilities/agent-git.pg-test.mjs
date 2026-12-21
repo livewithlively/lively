@@ -3,7 +3,7 @@
 //  이게 틀리면: 책임자가 아닌 사람이나 세션의 AI 가 토큰을 넣고 바꾸거나, 토큰이 응답 · 감사 기록에 남거나, 물러난 에이전트의 토큰이 계속 산다.
 //  사양: K1 HTTPS 넣기 — 응답 · 목록 · 감사에 토큰이 없다 · 누가 언제   K2 SSH — 공개키만   K3 같은 host 에 다시 — 한 줄로 바뀐다(종류를 바꿔도) · 넣은 사람도 새것
 //   K4 그 밖의 구성원 · 세션의 AI · 앱 · 실행 토큰 — 보기 · 넣기 · 지우기 모두 403   K5 지우기 — 없는 host 는 deleted false   K6 감사 — host · 종류만
-//   K7 물러나면 모두 지워지고 감사에 남는다 · 멈춤이면 남는다 · 다시 일하게 해도 돌아오지 않는다   K9 빈 토큰 · 이상한 host · 모르는 kind — 400 · 그대로
+//   K7 물러나면 모두 지워지고 감사에 남는다 · 멈춤이면 남는다 · 다시 일하게 해도 돌아오지 않는다 · 넣는 순간에 물러나도 남지 않는다   K9 빈 토큰 · 이상한 host · 모르는 kind — 400 · 그대로
 //   K10 암호화 열쇠가 없으면 503 · encryption_ready false   K11 없는 에이전트 404 · 구성원이 없던 옛 에이전트는 만들어 넣는다 · 물러난 에이전트 409   K12 다른 에이전트의 것과 섞이지 않는다
 import "../../scripts/test-apps-root.mjs";
 import "../../scripts/test-tmux-isolation.mjs";
@@ -58,6 +58,10 @@ try {
   await define({ key: "gc-b", stage: "paused" }); const paused = await view("gc-b"); await define({ key: "gc-b", stage: "working" }); const back = await view("gc-b"), n7 = (await log()).length; await define({ key: "gc-b", stage: "retired" });
   const gone = await view("gc-b"), left = await sql(`SELECT owner, host FROM git_credential ORDER BY owner`), l7 = (await log()).slice(n7), r11 = await call("agent_git_credential_set", { agent: "gc-b", kind: "https", token: "x" });
   chk("K7 멈추면 남고, 물러나면 지워진다 — 다른 에이전트의 것은 그대로고 감사에 남는다", paused.credentials.length === 1 && back.credentials.length === 1 && J(gone.credentials) === "[]" && left.length === 1 && left[0].host === "github.com" && l7.length === 1 && l7[0].op === "delete" && l7[0].entity_key === "gc-b/github.com" && l7[0].actor === BOSS && l7[0].after === null, { paused, back, gone, left, l7 });
+  //  넣는 순간에 물러난다 — 물러나는 트랜잭션이 자격을 지운 뒤 아직 커밋하지 않은 사이에 새 자격이 들어온다.
+  await define({ key: "gc-race", name: "겹침" }); const other = new pg.Client({ connectionString: process.env.ITEMS_DATABASE_URL }); await other.connect(); await other.query("BEGIN"); await other.query(`UPDATE agent SET stage = 'retired' WHERE key = 'gc-race'`); await other.query(`DELETE FROM git_credential WHERE owner = $1`, [memberOwner(await memberOfAgentKey("gc-race"))]);
+  let settledEarly = true; const racing = call("agent_git_credential_set", { agent: "gc-race", kind: "https", token: "늦은 토큰" }).then((r) => { settledEarly = settledEarly && false; return r; }); await new Promise((r) => setTimeout(r, 400)); const waited = settledEarly; await other.query("COMMIT"); const raced = await racing; await other.end();
+  chk("K7c 넣는 순간에 물러나도 자격이 남지 않는다", waited && raced.err === 409 && raced.code === "retired" && (await kept("gc-race")) === null, { waited, raced });
   await define({ key: "gc-b", stage: "working" }); const again = await view("gc-b");
   chk("K7b 다시 일하게 해도 지운 자격은 돌아오지 않는다 · K11 물러난 에이전트에는 넣지 못한다", J(again.credentials) === "[]" && r11.err === 409 && r11.code === "retired", { again, r11 });
   await define({ key: "gc-old", name: "옛 에이전트" }); const oldId = await memberOfAgentKey("gc-old"); await sql(`UPDATE agent SET member_id = NULL WHERE key = 'gc-old'`); await sql(`DELETE FROM org_member WHERE id = $1`, [oldId]);
