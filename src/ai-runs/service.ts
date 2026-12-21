@@ -506,7 +506,8 @@ export async function submitRun(input: SubmitInput, user: LivelyUser, ctx: { sou
     const a = d.agentAccount ? await d.agentAccount({ agentKey: agentPrep.key, requester: requesterOfAgentRun({
       trigger: user.appId ? "app" : ctx.agentTrigger ?? "now", member: ctx.wokenBy ?? who.member, appId, createdBy: ctx.scheduledBy ?? null, external: ctx.bridge?.external, signal: ctx.bridge?.signal,
     }) }) : null;
-    if (a && !a.availability.available) {
+    //  띄울 자리(executor_off)는 여기서 거절하지 않는다 — 아래 submitJob 이 종전대로 501 로 답한다(그 배포에서 무엇을 켜야 하는지까지 말한다).
+    if (a && !a.availability.available && a.availability.code !== "executor_off") {
       throw new HttpError(409, [a.availability.message, a.availability.fix?.text].filter(Boolean).join(" "), { body: { code: ACCOUNT_UNAVAILABLE, reason: a.availability.code } });
     }
     agentSeat = a?.account.kind === "service_seat";

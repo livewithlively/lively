@@ -112,6 +112,8 @@ export interface AgentJobDeps {
    *  없거나 false 면 종전대로(구독 작업의 대화는 홈에 남는다).
    */
   subscriptionTranscripts?: boolean;
+  /** #6667 이 배포가 사람 홈 없는 작업을 띄울 수 있나 — 박스 위 실행면(host)은 못 한다(launch-host). 에이전트의 실행은 늘 홈 없이 돌아 실행 가능 판정이 이것을 본다. 생략 = 된다. */
+  homeless?: boolean;
   /** #6667 판의 마지막 보고를 받았다 — 걷기(REAP_DELAY)를 기다리지 않고 곧바로 알린다. 실행 계정의 막힘을 적고, 대화 실행이면 답을 내보낸다. */
   onJobResult?(job: AgentJobRow): Promise<void>;
   /** #6667 대화 실행이 돌리는 작업 — 도는 중에 말을 더 받는다. 없으면 모든 작업이 종전대로다. */

@@ -40,14 +40,13 @@ async function loggedIn(memberId: string): Promise<boolean> {
 let accountsOnce: Promise<AgentAccounts> | null = null;
 export function agentAccounts(): Promise<AgentAccounts> {
   return (accountsOnce ??= (async () => {
-    const [ai, plan, aiStore, surface, members] = await Promise.all([
-      import("../ai-runs/live.js"), import("../ai-runs/plan.js"), import("../ai-runs/store.js"), import("../agent-jobs/surface.js"), import("../org/store/members.js")]);
+    const [ai, plan, aiStore, jobsLive, members] = await Promise.all([
+      import("../ai-runs/live.js"), import("../ai-runs/plan.js"), import("../ai-runs/store.js"), import("../agent-jobs/live.js"), import("../org/store/members.js")]);
     const { AGENT_RECORD_APP_ID } = await import("../v6/record/enabled.js");
     const settings = async (): Promise<ReturnType<typeof plan.parseAccountSettings>> => plan.parseAccountSettings(await aiStore.aiAccountRow());
     const seatOn = async (m: string): Promise<boolean> => plan.seatShared({ consented: plan.serviceSeatConsented(await settings(), m), ...(await ai.memberFactsOf(m)) });
     return createAccounts({
-      //  사람 홈 없이 띄울 수 있는 실행면만 — 박스 위(host)는 홈 없는 작업을 거절한다(launch-host).
-      surface: async () => { const s = await surface.jobSurface(); return (s.kind === "broker" || s.kind === "docker") && (await s.available()); },
+      surface: async () => { const j = await jobsLive.liveAgentJobDeps(); return j.homeless !== false && (await j.available()); },
       workspaceKey: async () => !!(await ai.workspaceApiKey()),
       dailyLimitUntil: async () => {
         const p = await (await ai.liveAiRunDeps()).policy();

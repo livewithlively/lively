@@ -90,6 +90,7 @@ export async function liveAgentJobDeps(): Promise<AgentJobDeps> {
     store,
     policy: () => pol.effectiveAgentJobPolicy(async () => pol.resolveAgentJobPolicy(await store.agentJobPolicyRow())),
     available: () => surface.available(),
+    homeless: surface.kind !== "host",
     unavailableMessage: () => surface.unavailableMessage(),
     //  #5081 — 공용 시트 작업이면 실행면이 시트 홈에 키트 · git 자격을 심지 않는다(매니지드 launch.ts · 박스 위 launch-host.ts 둘 다). #1639 앱 서버의 본인 구독 작업도 같다.
     launch: async (job, boot) => surface.launch(job, boot, { sharedSeat: await sharedSeatJob(job), appServerOwn: await appServerOwnJob(job), agent: (await store.agentJobRecordAgent(job.id)) !== null }),

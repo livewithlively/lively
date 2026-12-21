@@ -2336,6 +2336,10 @@ async function resumedEffort(prev: Effort | null, given?: Effort): Promise<{ w: 
     no.d.agentAccount = async () => ({ account: mine, availability: { available: false, code: "limit_reached", message: "사용 한도가 찼어요.", fix: { who: "admin", text: "다른 계정을 지정합니다" }, until: null } });
     await fails(submitRun({ agent_key: "raon", prompt: "p" }, appUser("alice", "agents"), {}, no.d), 409, /사용 한도가 찼어요\. 다른 계정을 지정합니다/, "account_unavailable");
     assert.equal(no.inserted.length + no.w.submitted.length, 0, "실행 행도 작업도 없다 — API 키가 있어도 그리로 넘어가지 않는다");
+    const off = agentWorld();
+    off.d.agentAccount = async () => ({ account: { kind: "workspace_key", provider: "anthropic" }, availability: { available: false, code: "executor_off", message: "자리가 없어요", fix: null, until: null } });
+    off.d.submitJob = async () => { throw new HttpError(501, "이 배포에서는 에이전트 작업을 띄울 수 없습니다"); };
+    await fails(submitRun({ agent_key: "raon", prompt: "p" }, appUser("alice", "agents"), {}, off.d), 501, /띄울 수 없습니다/);
     const key = agentWorld(prepOf(), { key: null });
     key.d.agentAccount = async () => ({ account: mine, availability: READY });
     assert.deepEqual((await submitRun({ agent_key: "raon", prompt: "p" }, appUser("alice", "agents"), {}, key.d)).account, { kind: "subscription", member: "carol" }, "지정한 계정이 있으면 API 키가 없어도 돈다");
