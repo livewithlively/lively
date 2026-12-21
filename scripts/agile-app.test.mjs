@@ -13,6 +13,10 @@
 //   #6639 고친 안(2026-12-21 · 쌓은 사람별 칸): 새 시험(ST · LN · AG · SK · BC · BM · BL13~)은 고치기 전 코드(1안)에서 빨간불을 먼저 봤고, 새 셈은 변이로 봤다 —
 //   내 칸을 맨 앞에 안 세우는 판 · 에이전트를 사람과 섞는 판 · 이름순을 안 보는 판 · 내 빈 칸을 빼는 판 · 칸 안 차례를 안 세우는 판 · 260px 경계를 넘긴 판 ·
 //   좁은 화면에서도 줄로 바꾸는 판 · 14일째를 «넘음» 으로 세는 판 · 2주 넘은 일을 안 세는 판 · 다른 칸에 놓기를 받는 판 · 사람을 안 가리는 기억 열쇠.
+//   #6639 항목 모달(2026-12-21 · 고치고 저장): 새 시험(DR · NB · PI · RM · CV · SP · PO · RB · SC · HM · MD)은 고치기 전 코드(서랍)에서 빨간불을 먼저 봤고, 새 셈은 변이로 봤다 —
+//   안 고친 칸까지 보내는 판 · 비운 칸을 clear 에 안 싣는 판 · 글의 앞뒤 빈칸을 고침으로 세는 판 · 함께 하는 사람의 차례를 고침으로 세는 판 · 맡은 사람을 함께에서 안 빼는 판 ·
+//   목적을 비울 때 지표까지 clear 에 싣는 판 · 고친 게 있어도 묻지 않고 닫는 판 · 보내는 중에 닫는 판 · 앞뒤 항목을 한 칸 건너뛰는 판 · 목록에 없는 항목에 앞뒤를 주는 판 ·
+//   지우기가 주기를 안 비우는 판 · 넘긴 항목을 되돌리는 판 · 제안을 계획으로 넣는 판 · 내가 고친 칸을 서버 값으로 덮는 판 · 닫힌 주기에서 다시 여는 판 · 보드 차례를 표 차례로 세는 판.
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -39,10 +43,12 @@ if (M) {
   const used = ["boardGroups", "peopleGroups", "goalGroups", "progressText", "cycleProgress", "prevBusinessDay", "weekDays", "mondayOf", "addDays", "statusTone", "sessionPromptFor", "slackScrumRows",
     "itemOfLine", "linesOfItems", "simText", "bizBetween", "parseLines", "scrumParts", "scrumSlackText", "scrumSlackHtml", "retroSlackText", "retroSlackHtml", "KPT_SECS", "SIM", "C_SIM", "reopenPlan", "nextCycleOf",
     "priorityPill", "backlogFilter", "backlogCounts", "backlogMove", "openCycles", "pickTargetCycle",
-    "backlogStackers", "stackerOf", "backlogUseLanes", "backlogAge", "stackedDay", "backlogSumKey", "mmdd"];
+    "backlogStackers", "stackerOf", "backlogUseLanes", "backlogAge", "stackedDay", "backlogSumKey", "mmdd",
+    "itemDraftOf", "blankDraft", "draftChanges", "draftProblem", "draftBody", "newItemBody", "putInBody", "removeItemBody", "restoreItemBody", "closeVerdict", "stepItems", "planOrder", "itemStale", "rebaseDraft",
+    "statusChoices", "itemHasMore", "ownerToken", "DRAFT_LABEL"];
   const imp = [...UI.matchAll(/import \{([\s\S]*?)\} from '\.\.\/lib\/agile-model\.js'/g)].map((m) => m[1]).join(",");
   ok(used.every((n) => new RegExp(`\\b${n}\\b`).test(imp)), "W0 화면이 셈을 모듈에서 가져온다", used.filter((n) => !new RegExp(`\\b${n}\\b`).test(imp)));
-  const copies = [...used, "coreText", "cleanSlack", "itemGroups", "listText", "listHtml", "escHtml", "cleanLines"];
+  const copies = [...used, "coreText", "cleanSlack", "itemGroups", "listText", "listHtml", "escHtml", "cleanLines", "ownerArg"];
   ok(!copies.some((n) => new RegExp(`(?:function|const|let|var) ${n}\\b`).test(UI)), "W0 화면에 같은 이름의 사본이 없다(옮겨 온 앱의 셈도 모듈로 갔다)", copies.filter((n) => new RegExp(`(?:function|const|let|var) ${n}\\b`).test(UI)));
 }
 
@@ -352,6 +358,110 @@ if (M) {
     && /\/links`, \{ add_project_ids: \[pid\], via: 'session' \}/.test(sess) && /location\.hash = '#\/s\/'/.test(sess) && /openItemSession\(/.test(UI.replace(sess, "")),
     "S10 서랍의 «이 항목으로 세션 열기» — 홈과 같은 길로 세션을 열고(항목 이름의 프로젝트 · #6023 먼저 실행 컴퓨터를 묻고 그만두면 멈춘다) 그 프로젝트를 via session 으로 이은 뒤 그 세션으로 간다", sess.slice(0, 200));
   //  옮겨 온 화면은 이름마다 aj- 가 붙는다(h() 가 붙인다) — 찾는 쪽 글이 이름을 맨 채로 적으면 null 이라 화면이 통째로 죽는다(2026-12-09 프리뷰에서 실측).
+  // ───────── #6639 항목 모달 — 고치고 저장(셈) ─────────
+  //  없는 함수를 부르면 시험 파일이 통째로 죽는다(고치기 전 코드 · 변이) — 묶음마다 받아서 빨간불 한 줄로 센다.
+  const group = (name, run) => { try { run(); } catch (e) { ok(false, `${name} 셈이 던졌다`, String(e && e.message)); } };
+  const item = (id, status, extra = {}) => ({ id, cycle_id: 1, statement: `일 ${id}`, track: "sprint", status, sort: id, owner: null, goal: null, projects: [], progress: { linked: 0, done: 0 }, scrum: { lines: 0, done: 0 }, ...extra });
+  const A = { kind: "member", id: "m-a", name: "가람" }, B = { kind: "member", id: "m-b", name: "나래" }, R = { kind: "agent", id: "agent:raon", key: "raon", name: "라온", member_id: "agent-raon" };
+  const base = { statement: "매니지드 한도 재설계", detail: "첫 줄\n- 둘째 줄", owner: "m-a", with: ["m-b"], priority: "high", status: "planned", due: "2026-12-17", cycle: "5", track: "sprint", goal: "7", measure: "70" };
+  const D = (patch) => ({ ...base, with: [...base.with], ...patch });
+  group("DR", () => {
+    eq([M.draftChanges(base, D({})), M.draftBody(base, D({}))], [[], null], "DR1 고친 것이 없으면 고친 곳 0 · 보낼 것 없음(null)");
+    eq(M.draftBody(base, D({ statement: "  한도\n재설계  " })), { statement: "한도 재설계" }, "DR2 결과 한 줄 — 고친 칸만, 앞뒤 빈칸은 떼고 줄바꿈은 빈칸 하나로");
+    eq([M.draftChanges(base, D({ statement: " 매니지드 한도 재설계 ", detail: "첫 줄\r\n- 둘째 줄\n" })), M.draftBody(base, D({ statement: " 매니지드 한도 재설계 " }))], [[], null], "DR3 앞뒤 빈칸 · 줄바꿈 꼴(CRLF)만 다른 글은 고친 것이 아니다");
+    eq(M.draftBody(base, D({ detail: "첫 줄\n\n- 둘째 줄\n- 셋째 줄 " })), { detail_md: "첫 줄\n\n- 둘째 줄\n- 셋째 줄" }, "DR4 자세한 내용 — 줄바꿈 그대로(빈 줄 포함) · 끝의 빈칸만 뗀다");
+    eq(M.draftBody(base, D({ detail: "  \n " })), { clear: ["detail_md"] }, "DR5 자세한 내용을 비우면 clear 에 싣는다(빈 글을 보내지 않는다)");
+    eq([M.draftBody(base, D({ owner: "m-c" })), M.draftBody(base, D({ owner: "" })), M.draftBody(base, D({ owner: "agent:raon" }))], [{ owner: { member: "m-c" } }, { owner: { none: true } }, { owner: { agent: "raon" } }],
+      "DR6 맡은 사람 — 구성원 {member} · 비우면 {none:true} · 구성원으로 안 이어진 에이전트 {agent}");
+    eq([M.draftBody(base, D({ with: ["m-b", "m-c"] })), M.draftBody(base, D({ with: [] }))], [{ with: [{ member: "m-b" }, { member: "m-c" }] }, { with: [] }], "DR7 함께 하는 사람은 통째로 맞춘다 · 다 빼면 []");
+    eq([M.draftChanges(D({ with: ["m-b", "m-c"] }), D({ with: ["m-c", "m-b"] })), M.draftChanges(base, D({ with: ["m-b", "m-b", ""] }))], [[], []], "DR8 함께 하는 사람의 차례만 바뀌거나 같은 사람이 겹친 것은 고친 것이 아니다");
+    eq(M.draftBody(base, D({ owner: "m-b" })), { owner: { member: "m-b" }, with: [] }, "DR9 함께 하던 사람이 맡으면 함께 하는 사람에서 빠진다(맡은 사람 · 함께 둘 다 보낸다)");
+    eq([M.draftBody(base, D({ priority: "urgent" })), M.draftBody(base, D({ priority: "" }))], [{ priority: "urgent" }, { clear: ["priority"] }], "DR10 우선순위 — 고르면 값 · «정하지 않음» 은 clear");
+    eq(M.draftBody(base, D({ status: "done" })), { status: "done" }, "DR11 상태도 다른 칸처럼 저장할 때 보낸다");
+    eq([M.draftBody(base, D({ due: "2026-12-24" })), M.draftBody(base, D({ due: "" }))], [{ due_on: "2026-12-24" }, { clear: ["due_on"] }], "DR12 기한 — 고치면 값 · 지우면 clear");
+    eq([M.draftBody(base, D({ cycle: "6" })), M.draftBody(base, D({ cycle: "" }))], [{ cycle_id: 6 }, { clear: ["cycle_id"] }], "DR13 주기 — 다른 주기는 번호(수) · 백로그로 빼면 clear");
+    eq(M.draftBody(base, D({ track: "fundamental" })), { track: "fundamental" }, "DR14 구분");
+    eq([M.draftBody(base, D({ goal: "8", measure: "" })), M.draftChanges(base, D({ goal: "8", measure: "" }))], [{ goal_id: 8 }, ["goal"]], "DR15 목적을 바꾸면 목적만 보낸다(앞 목적의 지표는 서버가 뗀다 · 고친 곳 1)");
+    eq(M.draftBody(base, D({ goal: "8", measure: "80" })), { goal_id: 8, measure_id: 80 }, "DR16 목적을 바꾸고 새 지표를 고르면 둘 다");
+    eq([M.draftBody(base, D({ goal: "", measure: "" })), M.draftBody(base, D({ goal: "", measure: "70" }))], [{ clear: ["goal_id"] }, { clear: ["goal_id"] }], "DR17 목적을 비우면 goal_id 만 clear(지표는 딸려 비워진다 · measure_id 를 따로 싣지 않는다)");
+    eq([M.draftBody(base, D({ measure: "71" })), M.draftBody(base, D({ measure: "" }))], [{ measure_id: 71 }, { clear: ["measure_id"] }], "DR18 목적은 그대로 두고 지표만 — 고르면 값 · 빼면 clear");
+    const many = D({ statement: "한도 재설계 끝내기", priority: "", status: "active", due: "", with: ["m-b", "m-c"], detail: "" });
+    eq(M.draftBody(base, many), { statement: "한도 재설계 끝내기", with: [{ member: "m-b" }, { member: "m-c" }], status: "active", clear: ["detail_md", "priority", "due_on"] }, "DR19 여러 칸을 한 번에 — 바뀐 칸만 body 하나에, 비운 칸은 clear 한 줄에");
+    eq(M.draftChanges(base, many), ["statement", "with", "priority", "status", "due", "detail"], "DR20 고친 곳은 화면의 차례로 센다(«고친 곳 6»)");
+    ok(!("owner" in M.draftBody(base, many)) && !("cycle_id" in M.draftBody(base, many)) && !("track" in M.draftBody(base, many)), "DR21 안 고친 칸(맡은 사람 · 주기 · 구분)은 싣지 않는다", M.draftBody(base, many));
+    eq([M.draftProblem(D({ statement: " \n " })), M.draftProblem(base), M.draftBody(base, D({ statement: "", priority: "low" }))], ["결과 한 줄을 적어 주세요.", null, { priority: "low" }], "DR22 결과 한 줄은 비울 수 없다(막는 까닭 · 빈 결과는 body 에 싣지 않는다)");
+    eq(Object.keys(M.DRAFT_LABEL).sort(), Object.keys(base).sort(), "DR23 칸 이름표가 모달의 칸과 같다");
+  });
+  group("DO", () => {
+    const srv = item(39, "done", { cycle_id: 5, statement: "매니지드 한도 재설계", detail_md: "첫 줄", priority: "high", due_on: null, owner: A, with: [B, R], goal: { id: 7, hidden: true }, measure: { id: 70, label: "지표" } });
+    eq(M.itemDraftOf(srv), { statement: "매니지드 한도 재설계", detail: "첫 줄", owner: "m-a", with: ["m-b", "agent-raon"], priority: "high", status: "done", due: "", cycle: "5", track: "sprint", goal: "7", measure: "70" },
+      "DO1 서버의 항목 → 모달의 칸(구성원으로 이어진 에이전트는 그 구성원 id · 볼 수 없는 목적도 번호는 든다)");
+    eq(M.itemDraftOf(item(1, "planned", { cycle_id: null, owner: null })), { statement: "일 1", detail: "", owner: "", with: [], priority: "", status: "planned", due: "", cycle: "", track: "sprint", goal: "", measure: "" }, "DO2 빈 칸은 빈 글 · 주기 없는 항목의 주기는 ''");
+    eq([M.ownerToken({ kind: "agent", id: "agent:coach", key: "coach", name: "코치", member_id: null }), M.ownerToken({ kind: "agent", id: "agent:coach", name: "코치" }), M.ownerToken(null)], ["agent:coach", "agent:coach", ""], "DO3 구성원으로 안 이어진 에이전트는 'agent:<key>'(key 가 없으면 id 에서) · 없으면 ''");
+    eq(M.draftBody(M.itemDraftOf(srv), M.itemDraftOf(srv)), null, "DO4 불러온 그대로면 보낼 것이 없다");
+  });
+  group("NB", () => {
+    eq(M.blankDraft({ status: "active", owner: "m-a", cycle: "6" }), { statement: "", detail: "", owner: "m-a", with: [], priority: "", status: "active", due: "", cycle: "6", track: "sprint", goal: "", measure: "" }, "NB1 새 항목의 빈 칸 — 그 칸의 맡은 사람 · 상태 · 지금 주기만 미리 채운다");
+    eq(M.newItemBody(M.blankDraft({ statement: " 새 일 ", owner: "m-a", cycle: "6" })), { statement: "새 일", owner: { member: "m-a" }, track: "sprint", cycle_id: 6 }, "NB2 새로 적기 — 채운 칸만(계획 상태는 싣지 않는다 · 서버 기본)");
+    eq(M.newItemBody(M.blankDraft({ statement: "쌓을 일" })), { statement: "쌓을 일", owner: { none: true }, track: "sprint" }, "NB3 백로그에 쌓기 — 주기 없이, 맡은 사람은 {none:true}(안 실으면 서버가 적은 사람으로 채운다)");
+    eq(M.newItemBody(D({ status: "active", with: ["m-a", "m-b"], due: "", goal: "7", measure: "70" })), { statement: "매니지드 한도 재설계", owner: { member: "m-a" }, track: "sprint", cycle_id: 5, status: "active", with: [{ member: "m-b" }], detail_md: "첫 줄\n- 둘째 줄", priority: "high", goal_id: 7, measure_id: 70 },
+      "NB4 다 채운 새 항목 — 상태 · 함께(맡은 사람은 뺀다) · 자세한 내용 · 우선순위 · 목적과 지표, 빈 기한은 뺀다");
+    eq(M.newItemBody(D({ goal: "", measure: "70" })).measure_id, undefined, "NB5 목적 없이 지표만 싣지 않는다");
+  });
+  group("PI", () => {
+    const bk = D({ cycle: "" });
+    eq(M.putInBody(bk, bk, 6), { status: "planned", cycle_id: 6 }, "PI1 백로그 항목을 주기에 넣기 — 주기 번호와 «계획»(보드의 [넣기] 와 같은 쓰기)");
+    eq(M.putInBody(D({ cycle: "", status: "proposed" }), D({ cycle: "", status: "proposed" }), 6), { cycle_id: 6 }, "PI2 제안은 제안인 채 넣는다(상태를 싣지 않는다)");
+    eq(M.putInBody(bk, D({ cycle: "", priority: "urgent", statement: "한도 재설계 마무리" }), 6), { statement: "한도 재설계 마무리", priority: "urgent", status: "planned", cycle_id: 6 }, "PI3 고친 것이 있으면 함께 싣는다(쓰기 한 번)");
+    eq(M.putInBody(D({ cycle: "", status: "proposed" }), D({ cycle: "", status: "planned" }), 6), { status: "planned", cycle_id: 6 }, "PI4 제안을 받아 둔 채 넣으면 «계획» 으로");
+    eq(M.putInBody(bk, D({ cycle: "5" }), 6).cycle_id, 6, "PI5 주기 칸을 다른 데로 골라 뒀어도 [넣기] 가 가리킨 주기로 간다");
+  });
+  group("RM", () => {
+    eq(M.removeItemBody(34), { id: 34, status: "dropped", clear: ["cycle_id"], close_note: "지움" }, "RM1 지우기 — «버림» 으로 닫고 주기에서 뺀다 · close_note «지움»(어느 목록에도 안 보인다 · 기록은 남는다)");
+    eq([M.restoreItemBody({ id: 34, status: "planned", cycle_id: 6 }), M.restoreItemBody({ id: 9, status: "dropped", cycle_id: null })], [{ id: 34, status: "planned", cycle_id: 6 }, { id: 9, status: "dropped" }], "RM2 지우기 되돌리기 — 지우기 전의 상태와 주기로(주기가 없던 것은 주기 없이)");
+    eq(M.restoreItemBody({ id: 35, status: "carried_over", cycle_id: 5 }), null, "RM3 넘긴 항목은 되돌릴 길이 없다(null · 화면은 지우기를 내지 않는다)");
+  });
+  group("CV", () => {
+    eq([M.closeVerdict(0), M.closeVerdict(1), M.closeVerdict(3)], ["close", "ask", "ask"], "CV1 고친 것이 없으면 닫고, 하나라도 있으면 묻는다");
+    eq([M.closeVerdict(0, true), M.closeVerdict(2, true)], ["wait", "wait"], "CV2 보내는 중에는 닫지도 묻지도 않고 기다린다");
+  });
+  group("SP", () => {
+    eq(M.stepItems([39, 40, 41], 40), { prev: 39, next: 41, at: 1, total: 3 }, "SP1 가운데 항목 — 앞 · 다음 · 몇 번째");
+    eq([M.stepItems([39, 40, 41], 39), M.stepItems([39, 40, 41], 41)], [{ prev: null, next: 40, at: 0, total: 3 }, { prev: 40, next: null, at: 2, total: 3 }], "SP2 처음에는 앞이, 끝에는 다음이 없다");
+    eq([M.stepItems([39, 40], 99), M.stepItems([39, 40], null), M.stepItems([], 1)], [{ prev: null, next: null, at: -1, total: 2 }, { prev: null, next: null, at: -1, total: 2 }, { prev: null, next: null, at: -1, total: 0 }], "SP3 보이는 목록에 없는 항목(다른 주기 · 거르기에 가려짐) · 새 항목은 앞뒤가 없다");
+    eq(M.stepItems([1, 2, 1, 3], 1), { prev: null, next: 2, at: 0, total: 3 }, "SP4 두 번 보이는 항목은 처음 자리로 센다");
+  });
+  group("PO", () => {
+    const its = [item(1, "done", { owner: B }), item(2, "planned", { owner: A, with: [B] }), item(3, "active", { owner: B, goal: { id: 7, statement: "목적" } }), item(4, "planned", { owner: null }), item(5, "dropped", { owner: A })];
+    eq(M.planOrder("board", its), [2, 4, 3, 1, 5], "PO1 보드 — 칸 차례(계획 → 진행 → 끝냄 → 버림 · 넘김)대로");
+    eq(M.planOrder("table", its), [1, 2, 3, 4, 5], "PO2 표 — 온 차례 그대로");
+    eq(M.planOrder("people", its), M.peopleGroups(its).flatMap((g) => g.items.map((x) => x.id)).filter((id, k, all) => all.indexOf(id) === k), "PO3 사람별 — 묶음 차례, 함께 하는 사람의 묶음에 또 보이는 항목은 처음 자리");
+    ok(M.planOrder("people", its).length === 5 && M.planOrder("goals", its)[0] === 3, "PO4 사람별은 항목을 한 번씩만 · 목적별은 목적 있는 묶음부터", [M.planOrder("people", its), M.planOrder("goals", its)]);
+    eq(M.planOrder("board", its, [item(9, "planned", { cycle_id: null }), item(8, "proposed", { cycle_id: null })]), [2, 4, 3, 1, 5, 9, 8], "PO5 아래 백로그 칸의 항목이 그 뒤에 선다");
+    eq(M.planOrder("nope", its), M.planOrder("board", its), "PO6 모르는 보기 방식은 보드로");
+  });
+  group("RB", () => {
+    const fresh = D({ priority: "low", status: "done", with: ["m-c"], detail: "다른 사람이 고친 글" });
+    eq(M.rebaseDraft(base, D({ statement: "내가 고친 결과" }), fresh), { ...fresh, statement: "내가 고친 결과" }, "RB1 새로 불러오기 — 서버의 새 값을 받되 내가 고친 칸은 그대로");
+    eq(M.rebaseDraft(base, D({ detail: "내 글", with: ["m-b", "m-d"] }), fresh), { ...fresh, detail: "내 글", with: ["m-b", "m-d"] }, "RB2 같은 칸을 둘 다 고쳤으면 내 것이 남는다(저장하면 내 값이 간다)");
+    eq(M.rebaseDraft(base, D({}), fresh), fresh, "RB3 내가 고친 것이 없으면 서버 값 그대로");
+    const out = M.rebaseDraft(base, D({}), fresh);
+    out.with.push("x");
+    eq(fresh.with, ["m-c"], "RB4 돌려준 칸은 사본이다(서버 값을 건드리지 않는다)");
+    eq([M.itemStale("2026-12-18T03:17:31.829Z", "2026-12-21T01:00:00.000Z"), M.itemStale("a", "a"), M.itemStale(null, "a"), M.itemStale("a", undefined)], [true, false, false, false], "RB5 그사이 바뀌었나 — 고친 때가 다르면 바뀐 것 · 못 읽은 값은 바뀐 것으로 치지 않는다");
+  });
+  group("SC", () => {
+    eq([M.statusChoices("planned"), M.statusChoices("done"), M.statusChoices("proposed")], [["planned", "active", "done", "dropped"], ["planned", "active", "done", "dropped"], ["planned", "active", "done", "dropped"]], "SC1 상태 고르기 — 계획 · 진행 · 끝냄 · 버림");
+    eq(M.statusChoices("carried_over"), [], "SC2 넘긴 항목은 고르지 않는다");
+    eq([M.statusChoices("active", true), M.statusChoices("done", true), M.statusChoices("dropped", true)], [["active", "done", "dropped"], ["done", "dropped"], ["dropped", "done"]], "SC3 닫힌 주기의 항목은 다시 열지 않는다(지금 상태와 끝냄 · 버림만)");
+  });
+  group("HM", () => {
+    const plain = { goal: null, measure: null, projects: [], scrum_lines: [], carried_chain: [], copied_from_id: null };
+    eq([M.itemHasMore(plain), M.itemHasMore({ goal: null })], [false, false], "HM1 접어 둔 칸이 다 비었으면 접은 채 연다");
+    eq([M.itemHasMore({ ...plain, goal: { id: 7 } }), M.itemHasMore({ ...plain, projects: [{ id: 6639 }] }), M.itemHasMore({ ...plain, scrum_lines: [{}] }), M.itemHasMore({ ...plain, carried_chain: [{}] }), M.itemHasMore({ ...plain, copied_from_id: 3 })], [true, true, true, true, true],
+      "HM2 목적 · 실행 · 스크럼 줄 · 몇 주기째 · 복사해 온 항목 가운데 하나라도 있으면 펼친 채 연다");
+  });
+
   const SR = code(read("web/v2/agile-sr.ts"));
   const bare = [...SR.matchAll(/(?:\$|querySelector(?:All)?)\(\s*'([^']*)'/g)].map((m) => m[1]).filter((q) => /[#.][A-Za-z]/.test(q) && /[#.](?!aj-)[A-Za-z]/.test(q.replace(/\[[^\]]*\]/g, "")));
   ok(SR.length > 10000 && !bare.length, "S12 옮겨 온 화면이 찾는 이름(#id · .class)은 모두 aj- 를 단다", bare.slice(0, 8));
@@ -403,16 +513,16 @@ if (M) {
   //  배선 — 화면이 위 셈을 실제로 쓰고, 닫기는 서랍 한 곳에서만 한다
   const PL = code(read("web/v2/agile.ts"));
   const fnOf = (src, name) => (src.match(new RegExp(`(?:async )?function ${name}\\([\\s\\S]*?\\n\\}`)) || [""])[0];
-  const closeD = fnOf(PL, "closeDrawer"), reopenD = fnOf(PL, "reopenDrawer"), reopen = fnOf(PL, "reopenCycle");
+  const closeD = fnOf(PL, "closeModal"), reopenD = fnOf(PL, "reopenModal"), reopen = fnOf(PL, "reopenCycle");
   const closePosts = [...PL.matchAll(/status: 'closed'/g)].length;
-  ok(closePosts === 1 && /status: 'closed', carry_unfinished/.test(closeD), "P1 주기를 닫는 쓰기는 «주기 닫기» 서랍 한 곳에만 있다", closePosts);
-  ok(/chipBtn\('주기 닫기', \(\) => go\(href\(\{ close: 'cycle'/.test(PL), "P1 도구의 «주기 닫기» 는 서랍을 열 뿐이다", PL.match(/chipBtn\('주기 닫기'[^\n]*/)?.[0]);
+  ok(closePosts === 1 && /status: 'closed', carry_unfinished/.test(closeD), "P1 주기를 닫는 쓰기는 «주기 닫기» 모달 한 곳에만 있다", closePosts);
+  ok(/chipBtn\('주기 닫기', \(\) => go\(href\(\{ close: 'cycle'/.test(PL), "P1 도구의 «주기 닫기» 는 모달을 열 뿐이다", PL.match(/chipBtn\('주기 닫기'[^\n]*/)?.[0]);
   ok(/action: \{ label: '되돌리기', run: [\s\S]*reopenCycle\(cycle\.id, prev\)/.test(closeD) && /이 주기에 두기/.test(closeD) && /nextCycleOf\(cycle, cycles\)/.test(closeD),
-    "P2 닫는 서랍은 넘겨받을 주기를 보이고 «넘기기 · 이 주기에 두기» 를 고르게 하며, 닫은 뒤 [되돌리기] 가 닫기 직전 상태로 되돌린다", closeD.slice(0, 120));
+    "P2 닫는 모달은 넘겨받을 주기를 보이고 «넘기기 · 이 주기에 두기» 를 고르게 하며, 닫은 뒤 [되돌리기] 가 닫기 직전 상태로 되돌린다", closeD.slice(0, 120));
   ok(/reopenPlan\(items, copies, prev\)/.test(reopen) && /status: 'active'/.test(reopen) && /status: 'dropped', clear: \['cycle_id'\]/.test(reopen) && /status: st\.origStatus/.test(reopen),
     "P3 다시 열기는 셈(reopenPlan)대로 — 주기를 열고 사본을 «버림» 으로 빼며 원래 항목을 되살린다", reopen.slice(0, 160));
-  ok(/reopenCycle\(cycle\.id\)/.test(reopenD) && /chipBtn\('주기 다시 열기', \(\) => go\(href\(\{ reopen: 'cycle'/.test(PL), "P3 «주기 다시 열기» 도 서랍에서 한 번 더 묻는다(다음 주기에서 빼 오므로)");
-  ok(/x\.status === 'carried_over' && x\.carried_to_id != null \? el\('a'/.test(PL), "P4 «넘긴 항목 보기» 는 정말 넘김인 항목에만 선다");
+  ok(/reopenCycle\(cycle\.id\)/.test(reopenD) && /chipBtn\('주기 다시 열기', \(\) => go\(href\(\{ reopen: 'cycle'/.test(PL), "P3 «주기 다시 열기» 도 모달에서 한 번 더 묻는다(다음 주기에서 빼 오므로)");
+  ok(/if \(e\.orig\.status === 'carried_over'\) \{\s*statusCell = [^\n]*\n\s*x\?\.carried_to_id != null \? el\('a'[^\n]*'넘긴 항목 보기'\)/.test(PL) && (PL.match(/'넘긴 항목 보기'/g) || []).length === 1, "P4 «넘긴 항목 보기» 는 정말 넘김인 항목에만 선다");
   //  계획 칸의 차례 — 주기(날짜) 줄 → 집중할 것 → 한눈에(지표) → 보기 고르기 → 보기
   const rp = fnOf(PL, "renderPlan");
   const at = (re) => { const m = rp.search(re); return m < 0 ? Infinity : m; };
@@ -448,9 +558,9 @@ if (M) {
   ok(/cur\.tab === 'backlog' \? renderBacklog\(cur\.host, cur\.params\) : renderPlan\(cur\.host, cur\.params\)/.test(PL) && /cur\.tab === 'backlog' \? renderBacklog\(host, cur\.params, true\) : renderPlan\(host, cur\.params, true\)/.test(PL),
     "BL5 쓰기 뒤 다시 그리기 · 20초 조용히 다시 읽기는 지금 보는 탭(계획 또는 백로그)을 그린다");
   const rb = fnOf(PL, "renderBacklog");
-  ok(/swapKids\(host, kids\)/.test(rp) && /swapKids\(host, kids\b/.test(rb) && /\.aj-pl-drawer/.test(fnOf(PL, "swapKids")), "BL5 계획 · 백로그가 같은 바꿔 끼우기(적다 만 글 · 서랍 스크롤 · 초점)를 쓴다");
-  ok(/\/api\/ui\/record\/plan\?backlog=true/.test(rb) && /backlogStackers\(/.test(rb) && /backlogFilter\(/.test(rb) && /backlogCounts\(items, today\)/.test(rb) && /pickTargetCycle\(/.test(rb) && /backlogMove\(/.test(rb) && /backlogUseLanes\(/.test(rb) && /backlogAge\(/.test(rb) && /itemDrawer\(/.test(rb),
-    "BL6 백로그 화면은 plan_board {backlog:true} 를 읽고 셈을 모듈에서 가져다 쓰며 같은 항목 서랍을 연다");
+  ok(/swapKids\(host, kids\)/.test(rp) && /swapKids\(host, kids\b/.test(rb) && /\.aj-md-back/.test(fnOf(PL, "swapKids")) && /keepFocus\(was, \(\) => \{ replaceKids\(host, \.\.\.kids\); writeDrafts\(host, drafts\); \}, host\)/.test(fnOf(PL, "swapKids")), "BL5 계획 · 백로그가 같은 바꿔 끼우기(적다 만 글 · 모달 스크롤 · 초점)를 쓴다");
+  ok(/\/api\/ui\/record\/plan\?backlog=true/.test(rb) && /backlogStackers\(/.test(rb) && /backlogFilter\(/.test(rb) && /backlogCounts\(items, today\)/.test(rb) && /pickTargetCycle\(/.test(rb) && /backlogMove\(/.test(rb) && /backlogUseLanes\(/.test(rb) && /backlogAge\(/.test(rb) && /itemModalFor\(params, \{/.test(rb) && /itemModalFor\(params, \{/.test(rp),
+    "BL6 백로그 화면은 plan_board {backlog:true} 를 읽고 셈을 모듈에서 가져다 쓰며 계획 탭과 같은 항목 모달을 연다");
   const put = fnOf(PL, "putInCycle");
   ok(/cycle_id: c\.id, \.\.\.\(x\.status === 'proposed' \? \{\} : \{ status: 'planned' \}\)/.test(put) && /label: '계획에서 보기', run: \(\) => go\(`#\/agile\?c=\$\{c\.id\}`\)/.test(put) && /putInCycle\(xs, target, btn\)/.test(rb), "BL7 주기에 넣기 — 제안은 제안인 채, 나머지는 계획으로 · 알림에 [계획에서 보기]");
   ok(!/owner/.test(put), "BL7 주기에 넣을 때 맡은 쪽은 건드리지 않는다(비어 있으면 빈 채로 계획 탭으로 간다)", put.match(/[^\n]*owner[^\n]*/)?.[0]);
@@ -461,7 +571,7 @@ if (M) {
     "BL8 다른 사람 칸 위에서는 놓기를 받지 않는다(dragover 를 막지 않아 브라우저가 놓을 수 없음을 보인다)");
   ok(/cur\?\.tab === 'backlog' && bl\.drag != null/.test(PL), "BL8 끌기 상태는 백로그 탭의 다시 읽기만 멈춘다(계획 탭은 그대로)");
   ok(/'aria-label': '백로그' \},\s*el\('h3', \{\}, '백로그'/.test(rp) && /href: '#\/agile\/backlog' \}, '백로그에서 보기'/.test(rp) && !/'후보'/.test(PL), "BL9 계획 탭의 «후보» 칸은 «백로그» · 머리에 [백로그에서 보기]");
-  ok(/label: '백로그\(주기에 넣지 않음\)'/.test(PL) && /: '백로그'\), acts\)/.test(PL), "BL9 서랍의 주기 첫 칸과 부제도 «백로그»");
+  ok(/label: '백로그\(주기에 넣지 않음\)'/.test(PL) && /el\('span', \{\}, cy \? cy\.title : '백로그'\)/.test(PL), "BL9 항목 모달의 주기 첫 칸과 머리의 주기 자리도 «백로그»");
   //  스크럼 · 회고는 메뉴에 한 줄 더하기만 — 있던 항목과 그 차례는 그대로다.
   const labels = (src) => [...src.matchAll(/label: ([^,]+?), (?:kbd|danger|disabled|run)/g)].map((m) => m[1].trim());
   eq(labels(fnOf(SR, "itemMenu")), ["it.d ? '끝냄 취소' : '끝냄 표시'", "'오늘 할 일로 넘기기'", "'내 오늘 할 일에 넣기'", "'글 복사'", "'백로그에 올리기'", "write ? '이 날 스크럼 고치기' : '내 스크럼에서 고치기'", "'이 줄 지우기'"],
@@ -487,22 +597,93 @@ if (M) {
     "BL15 한눈에 판의 다섯 수 — «맡은 쪽 없는 일» 대신 «2주 넘게 쌓인 일»");
   ok(/class: 'aj-card aj-pl-boardc aj-bl-board'/.test(rb) && /class: 'aj-pl-board', style: `--n:\$\{cols\.length\}`/.test(rb) && /class: 'aj-pl-col aj-bl-col'/.test(rb) && /head\(c, 'aj-pl-colh aj-bl-colh'\)/.test(rb) && /class: 'aj-pl-list aj-bl-list'/.test(rb) && /class: `aj-pl-card aj-bl-card aj-s-\$\{x\.status\}/.test(rb),
     "BL16 칸은 계획 보드의 부품(aj-pl-board · aj-pl-col · aj-pl-colh · aj-pl-list · aj-pl-card)을 그대로 쓴다");
-  ok(/class: 'aj-card aj-bl-lanes'/.test(rb) && /class: 'aj-bl-lane', role: 'group'/.test(rb) && /head\(c, 'aj-bl-laneh'\)/.test(rb) && /class: 'aj-bl-lanel' \}, c\.me \? quickAdd\(null, '적고 Enter', STACK_ONLY, 'aj-bl-addme'\) : null, c\.items\.map\(card\)\)/.test(rb) && /lanesNow \? lanes\(cols\) : board\(cols\)/.test(rb),
+  ok(/class: 'aj-card aj-bl-lanes'/.test(rb) && /class: 'aj-bl-lane', role: 'group'/.test(rb) && /head\(c, 'aj-bl-laneh'\)/.test(rb) && /class: 'aj-bl-lanel' \}, c\.me \? quickAdd\(null, '적고 Enter', STACK_ONLY, 'aj-bl-addme', moreNew\) : null, c\.items\.map\(card\)\)/.test(rb) && /lanesNow \? lanes\(cols\) : board\(cols\)/.test(rb),
     "BL17 사람이 많으면 사람마다 한 줄(aj-bl-lanes · lane · laneh · lanel) — 내 줄 맨 앞에 한 줄 더하기");
-  ok(/c\.items\.map\(card\), c\.me \? quickAdd\(null, '백로그에 적고 Enter', STACK_ONLY, 'aj-bl-addme'\) : null\)/.test(rb) && /const STACK_ONLY[^\n]*= \{ owner: \{ none: true \} \};/.test(PL), "BL18 한 줄 더하기는 내 칸 맨 아래에만 — 맡은 쪽 · 우선순위 없이 주기 없는 항목으로 적는다");
+  ok(/c\.items\.map\(card\), c\.me \? quickAdd\(null, '백로그에 적고 Enter', STACK_ONLY, 'aj-bl-addme', moreNew\) : null\)/.test(rb) && /const STACK_ONLY[^\n]*= \{ owner: \{ none: true \} \};/.test(PL), "BL18 한 줄 더하기는 내 칸 맨 아래에만 — 맡은 쪽 · 우선순위 없이 주기 없는 항목으로 적는다");
   ok(/c\.me \? el\('em', \{ class: 'aj-bl-me' \}, '나'\) : c\.who\.agent \? el\('em', \{ class: 'aj-bl-me aj-bl-agent' \}, '에이전트'\) : null/.test(rb) && /class: 'aj-bl-n' \}, `\$\{c\.items\.length\}개`/.test(rb) && /stackerFace\(c\.who\), el\('b', \{\}, c\.who\.name\)/.test(rb),
     "BL19 칸 머리: 얼굴 · 이름 · «나» 또는 «에이전트» 꼬리표 · 개수");
   const cardSrc = rb.slice(rb.indexOf("const card = "), rb.indexOf("const head = "));
   ok(/pr \? pill\(pr\.label, pr\.tone\) : null,\s*x\.track === 'fundamental' \? pill\(TRACK_LABEL\.fundamental, 'violet'\) : null,\s*x\.status === 'proposed' \? pill\(ITEM_STATUS_LABEL\.proposed, 'watch'\) : null,\s*x\.due_on \? el\('span', \{ class: 'aj-pl-due' \}, `\$\{mmdd\(x\.due_on\)\} 까지`\) : null,\s*age \? el\('span', \{ class: `aj-bl-age\$\{age\.old \? ' aj-old' : ''\}`/.test(cardSrc),
     "BL20 카드 곁말 차례: 우선순위 알약 · 펀더멘탈 · 제안 · 기한 «MM/DD 까지» · 쌓은 날(2주 넘으면 aj-old)");
   ok(!/who\(|withChip\(|x\.owner|x\.with/.test(cardSrc) && /class: 'aj-mini aj-bl-put'[^\n]*icon\('plus'\), '넣기'\)/.test(cardSrc) && /class: 'aj-bl-ck'/.test(cardSrc) && /href: href\(\{ i: String\(x\.id\) \}\)/.test(cardSrc), "BL20 카드에 맡은 사람 · 함께 하는 쪽은 그리지 않는다 · 고르기 칸 · 서랍 링크 · [넣기]");
-  const dr = fnOf(PL, "itemDrawer");
-  ok(/const inBacklog = x\.cycle_id == null/.test(dr) && /inBacklog \? byField : field\('맡은 쪽', ownerSel\),\s*inBacklog \? null : withField,/.test(dr), "BL21 서랍 — 주기가 없는 항목일 때만 «맡은 쪽» · «함께 하는 쪽» 대신 «쌓은 사람»");
-  ok(/'쌓은 사람'\)/.test(dr) && /`\$\{mmdd\(stackedOn\)\} 에 쌓음`/.test(dr) && /'맡을 사람은 주기에 넣은 뒤 계획 탭에서 정해요\.'/.test(dr) && /stackerOf\(x\.created_by,/.test(dr), "BL21 «쌓은 사람» 칸: 얼굴 · 이름 · «MM/DD 에 쌓음» · 도움말");
-  ok(/const acts = inBacklog && live \? el\('div', \{ class: 'aj-pl-acts' \}, putBtn, status\('dropped', '버리기', 'aj-quiet'\)\) : el\('div', \{ class: 'aj-pl-acts' \},\s*x\.status === 'proposed' \? status\('planned', '계획으로 받기', 'aj-primary'\)/.test(dr) && /chipBtn\(`«\$\{into\.target\.title\}» 에 넣기`/.test(dr),
-    "BL22 백로그 항목 서랍의 아래 단추는 [«주기» 에 넣기] [버리기] 둘 · 주기에 든 항목은 그대로");
+  const dr = fnOf(PL, "mountEd");
+  ok(/const inBacklog = e\.orig\.cycle === '';/.test(dr) && /if \(inBacklog\) \{[\s\S]{0,700}ownerCell = cell\('쌓은 사람'/.test(dr) && /\} else \{\s*const ownerSel = select\(/.test(dr) && /ownerCell = cell\('맡은 사람', ownerSel/.test(dr),
+    "BL21 항목 모달 — 주기가 없는 항목일 때만 «맡은 사람» · «함께 하는 사람» 대신 «쌓은 사람»");
+  ok(/`\$\{mmdd\(on\)\} 에 쌓음`/.test(dr) && /'맡을 사람은 주기에 넣은 뒤 계획 탭에서 정해요\.'/.test(dr) && /stackerOf\(x \? x\.created_by :/.test(dr), "BL21 «쌓은 사람» 칸: 얼굴 · 이름 · «MM/DD 에 쌓음» · 도움말");
+  ok(/const putB = x && inBacklog && live\s*\? \(target \? chipBtn\(`«\$\{target\.title\}» 에 넣기`, \(\) => \{ void putIn\(target\); \}/.test(dr) && /class: 'aj-md-fr' \}, note, chipBtn\('닫기', \(\) => tryClose\(\)\), putB, againB, saveB\)/.test(dr),
+    "BL22 백로그 항목 모달의 아래 줄 — [닫기] [«주기» 에 넣기] [저장]([넣기] 는 [저장] 곁의 둘째 단추)");
+  ok(/sendDraft\(e, \(base\) => putInBody\(e\.orig, base, c\.id\)\)/.test(dr), "BL22 [«주기» 에 넣기] 는 고친 것이 있으면 함께 보낸다(셈 putInBody · 쓰기 한 번)");
   ok(/if \(mine !== blSeq\) return;\n\s*lastBlSig = sig;/.test(rb) && (rb.match(/lastBlSig = sig;/g) || []).length === 1, "BL25 읽은 서명은 그린 판만 남긴다(뒤 판에 밀려 못 그린 판이 남기면 조용한 다시 읽기가 건너뛴다)");
   ok(/if \(tab !== 'backlog'\) \{ blWatch\?\.disconnect\(\); blWatch = null; \}/.test(app) && /blWatch\?\.disconnect\(\);\s*blWatch = null;\s*if \(onResize\)/.test(rb), "BL26 폭 지켜보기(ResizeObserver)는 다시 그릴 때와 백로그를 떠날 때 놓는다");
+  // ───────── #6639 항목 모달 — 서랍 → 가운데 모달 · 고치고 저장(배선) ─────────
+  const mdCss = read("public/styles/41-agile.css");
+  const mp = fnOf(PL, "modalPanel"), mb = fnOf(PL, "modalBack"), imf = fnOf(PL, "itemModalFor"), sd = fnOf(PL, "sendDraft"), sk = fnOf(PL, "swapKids");
+  ok(!/aj-pl-(drawer|back|dh|db|df|ds|dsub|title-in|stline|acts|withbox)\b/.test(PL + mdCss) && !/function (drawer|itemDrawer|cycleDrawer|copyDrawer|closeDrawer|reopenDrawer)\b/.test(PL), "MD1 오른쪽 서랍과 그 규칙(aj-pl-drawer · back · dh · db · df · ds …)은 지웠다",
+    (PL + mdCss).match(/[^\n]*aj-pl-(drawer|back|dh|db|df|ds|dsub|title-in|stline|acts|withbox)\b[^\n]*/)?.[0]?.slice(0, 160));
+  ok(/class: `aj-md\$\{o\.small \? ' aj-md-sm' : ''\}`, role: 'dialog', 'aria-modal': 'true', 'aria-label': title, tabindex: '-1'/.test(mp), "MD2 모달의 판은 role=dialog · aria-modal · 이름이 있다");
+  ok(/if \(e\.key === 'Escape'\) \{ e\.stopPropagation\(\); e\.preventDefault\(\); onClose\(\); \}/.test(mp) && /e\.key === 'Enter' && \(e\.ctrlKey \|\| e\.metaKey\) && o\.submit/.test(mp) && /e\.key === 'Tab'\) trapTab\(panel, e\)/.test(mp), "MD2 Esc 는 닫기 · Ctrl/⌘+Enter 는 저장 · Tab 은 판 안에 가둔다");
+  ok(/if \(e\.shiftKey && \(at === first \|\| at === panel\)\) \{ e\.preventDefault\(\); last\.focus\(\); \}\s*else if \(!e\.shiftKey && at === last\) \{ e\.preventDefault\(\); first\.focus\(\); \}/.test(fnOf(PL, "trapTab")), "MD2 초점은 끝에서 처음으로, 처음에서 끝으로 돈다");
+  ok(/onmousedown: \(e: MouseEvent\) => \{ downOnBack = e\.target === e\.currentTarget; \}/.test(mb) && /const hit = downOnBack && e\.target === e\.currentTarget;/.test(mb), "MD3 바깥 누르기는 뒤에서 누르기 시작해 뒤에서 뗀 것만(글을 끌어 고르다 벗어난 것은 닫지 않는다)");
+  eq(["cycleModal", "copyModal", "closeModal", "reopenModal"].map((n) => [n, (fnOf(PL, n).match(/modal\([^\n]*|\{ small: true/g) || []).length > 0 && /small: true/.test(fnOf(PL, n)) && !/window\.|drawer\(/.test(fnOf(PL, n))]),
+    [["cycleModal", true], ["copyModal", true], ["closeModal", true], ["reopenModal", true]], "MD4 새 주기 · 지난 계획 복사 · 주기 닫기 · 다시 열기도 같은 틀(짧은 것 · small)");
+  ok(/\.aj-md \{[^}]*width: min\(760px, 100%\); max-height: min\(88vh, 100%\);/.test(mdCss) && /\.aj-md\.aj-md-sm \{ width: min\(560px, 100%\);/.test(mdCss) && /\.aj-md-b \{ flex: 1; min-height: 0; overflow: auto;/.test(mdCss) && /\.aj-md-back \{ position: fixed; inset: 0;[^}]*background: color-mix\(in srgb, black \d+%, transparent\)/.test(mdCss),
+    "MD5 가운데 · 너비 760px(짧은 것 560px) · 높이는 화면의 88%까지 · 몸통만 스크롤 · 뒤는 어둡게");
+  const narrow = mdCss.slice(mdCss.indexOf("/* 좁은 화면 — 모달은 화면을 꽉 채운 시트 */"));
+  ok(/@container aj \(max-width: 640px\) \{(?:(?!\n\})[\s\S])*좁은 화면 — 모달은 화면을 꽉 채운 시트/.test(mdCss) && /\.aj-md-back \{ padding: 0; align-items: stretch; \}\s*\.aj-page \.aj-md, \.aj-page \.aj-md\.aj-md-sm \{ width: 100%; max-height: none;/.test(narrow), "MD5 좁은 화면(640px 이하)은 화면을 꽉 채운 시트");
+  ok(/const want = wantKey\(params\);/.test(imf) && /params\.get\('i'\) \? `i:\$\{Number\(params\.get\('i'\)\)\}` : params\.get\('new'\) === 'item' \? 'new' : ''/.test(PL) && /const closedHref = \(\): string => href\(\{ i: null, new: null/.test(PL), "MD6 주소가 정본 — ?i= 는 그대로, 만들기는 ?new=item(뒤로 가기로 닫힌다)");
+  ok(/if \(ed && ed\.key !== want\) \{\s*const v = closeVerdict\(edChanges\(ed\)\.length, ed\.saving\);\s*if \(v !== 'close'\) \{[\s\S]{0,200}if \(v === 'ask'\) ed\.ask = \{ kind: 'close', then: null, away: true \};[\s\S]{0,80}return ed\.el;/.test(imf),
+    "MD7 고친 채 주소가 떠나면(뒤로 가기 · 다른 항목 · 다른 화면) 모달이 그대로 서서 띠로 묻는다(셈 closeVerdict)");
+  ok(/if \(ed && ed\.key === want\) \{\s*ed\.ctx = ctx; ed\.hash = location\.hash;/.test(imf), "MD7 같은 항목이 열려 있으면 담아 둔 것을 다시 쓴다(다시 그려도 적던 글이 남는다)");
+  ok(/const tryClose = \(then\?: string \| null\): void => \{\s*const v = closeVerdict\(edChanges\(e\)\.length, e\.saving\);\s*if \(v === 'wait'\) return;\s*if \(v === 'ask'\) \{ e\.ask = \{ kind: 'close', then: then \?\? null, away: false \}; e\.paint\(\); return; \}\s*leave\(then\);/.test(dr),
+    "MD8 ✕ · Esc · 바깥 누르기 · 닫기 · 앞뒤 항목은 한 길(tryClose) — 고친 게 있으면 띠로 묻고 없으면 닫는다");
+  ok(/band\('watch', '저장하지 않은 고침이 있어요', chipBtn\('저장하고 닫기', [^\n]*chipBtn\('버리고 닫기', [^\n]*chipBtn\('계속 고치기', keepEditing\)\)/.test(dr) && !/\bconfirm\(/.test(PL), "MD8 묻는 띠 — «저장하지 않은 고침이 있어요» [저장하고 닫기] [버리고 닫기] [계속 고치기] · window.confirm 은 쓰지 않는다");
+  ok(!/\bpost\([^\n]*\{ id(?:: x\.id)?, (?:statement|detail_md|owner|with|priority|due_on|track|goal_id|measure_id|clear)\b/.test(dr) && !/addEventListener\('change', \(\) => \{[^\n]*post\(/.test(dr) && !/flush\b/.test(PL),
+    "MD9 칸을 고칠 때마다 보내지 않는다(초점을 잃을 때 저장 · 닫을 때 몰래 저장하던 길도 없다)", dr.match(/[^\n]*\bpost\([^\n]*\{ id[^\n]*/)?.[0]?.slice(0, 200));
+  ok(/const body = extra \? extra\(base\) : e\.x \? draftBody\(e\.orig, base\) : newItemBody\(base\);/.test(sd) && /await post\(ITEM_URL, e\.x \? \{ id: e\.x\.id, \.\.\.body \} : body\);\s*e\.orig = base;/.test(sd) && (sd.match(/\bpost\(/g) || []).length === 1,
+    "MD9 [저장] 은 바뀐 칸만 담은 body(draftBody) 하나를 쓰기 한 번으로 보낸다(만들기는 newItemBody)");
+  ok(/catch \(err\) \{ e\.err = `저장하지 못했어요\. \$\{errText\(err\)\}`; return false; \}/.test(sd) && !/e\.now = /.test(sd) && /e\.err \? band\('bad', e\.err,/.test(dr), "MD10 저장이 막히면 고친 것을 그대로 둔 채 까닭을 띠로 보인다");
+  ok(/if \(!edChanges\(e\)\.length \|\| !\(await sendDraft\(e\)\)\) return;\s*toast\('저장했어요'\);\s*await reloadEd\(e\);\s*redraw\(\);/.test(dr), "MD10 저장 뒤 알림 «저장했어요» · 서버 값으로 다시 짓고 뒤의 보드도 다시 그린다");
+  ok(/note\.textContent = x && n \? `고친 곳 \$\{n\}` : '';/.test(dr) && /saveB\.disabled = blocked \|\| \(!!x && !n\);/.test(dr) && /submit: \(\) => \{ if \(!saveB\.disabled\) void save\(\); \}/.test(dr),
+    "MD11 아래 줄 — 고친 것이 없으면 [저장] 이 흐리고, 있으면 «고친 곳 N» · Ctrl/⌘+Enter 로 저장");
+  const tick = PL.slice(PL.indexOf("const tick = (): void => {"), PL.indexOf("setInterval(tick, 20_000)"));
+  ok(/if \(ed && ed\.el\.isConnected && !document\.hidden && ed\.el\.getClientRects\(\)\.length\) \{ void checkStale\(ed\); return; \}/.test(tick) && /host\.querySelector\('\.aj-md-back, details\[open\]'\)/.test(fnOf(PL, "planIdle")),
+    "MD12 20초 다시 읽기는 열린 모달의 칸을 건드리지 않는다(항목 모달은 그 항목이 바뀌었는지만 본다)");
+  const cs = fnOf(PL, "checkStale"), rl = fnOf(PL, "reloadEd");
+  ok(/if \(itemStale\(e\.x\.updated_at, got\.updated_at\)\) \{ e\.stale = got; e\.paint\(\); \}/.test(cs) && !/mountEd|e\.now|e\.orig/.test(cs) && /'다른 사람이 이 항목을 고쳤어요'/.test(dr) && /chipBtn\('새로 불러오기', \(\) => \{ void reloadEd\(e, e\.stale\); \}/.test(dr),
+    "MD12 그사이 서버의 항목이 바뀌었으면 «다른 사람이 이 항목을 고쳤어요 [새로 불러오기]» 띠만 보인다");
+  ok(/e\.now = rebaseDraft\(e\.orig, e\.now, fd\);\s*e\.orig = fd; e\.x = got; e\.stale = null;\s*mountEd\(e\);/.test(rl), "MD12 새로 불러와도 내가 고친 칸은 그대로 둔다(셈 rebaseDraft)");
+  //  배치 — 결과 한 줄 → 속성 줄(맡은 사람 · 우선순위 · 상태 · 기한 · 주기 · 구분) → 자세한 내용 → 더 보기
+  const propsSrc = dr.slice(dr.indexOf("const props = el("), dr.indexOf("const goalOpts = ["));
+  eq([...propsSrc.matchAll(/^\s*(ownerCell|statusCell|dueCell|field\('([^']+)')/gm)].map((m) => m[2] ?? m[1]), ["ownerCell", "우선순위", "statusCell", "dueCell", "주기", "구분"], "MD13 속성 줄의 차례 — 맡은 사람(함께 하는 사람 칩을 같은 칸에서) · 우선순위 · 상태 · 기한 · 주기 · 구분");
+  ok(/class: 'aj-md-s aj-md-top' \}, statement\),\s*el\('div', \{ class: 'aj-md-s' \}, props\),\s*el\('div', \{ class: 'aj-md-s' \}, el\('label', \{ class: 'aj-pl-field' \}, el\('span', \{ class: 'aj-pl-fl' \}, '자세한 내용'\), detail\)\),\s*el\('div', \{ class: 'aj-md-s aj-md-mores' \}, moreBtn, moreBody\)/.test(dr),
+    "MD13 몸통의 차례 — 결과 한 줄 → 속성 줄 → 자세한 내용 → 더 보기");
+  ok(/class: 'aj-pl-in aj-md-detail', rows: '8', 'data-fit': '1'/.test(dr) && /\.aj-md-detail \{[^}]*white-space: pre-wrap;/.test(mdCss) && /ta\.style\.height = `\$\{ta\.scrollHeight \+ \(ta\.offsetHeight - ta\.clientHeight\)\}px`;/.test(fnOf(PL, "fitText")), "MD13 자세한 내용 — 처음 8줄 높이 · 글에 맞춰 늘어남 · 줄바꿈 그대로");
+  ok(/more: x \? itemHasMore\(x\) : false/.test(imf) && /moreBody\.hidden = !e\.more;/.test(dr) && /'aria-expanded': String\(e\.more\)/.test(dr) && /const moreKids: unknown\[\] = \[el\('div', \{ class: 'aj-md-s aj-pl-grid2' \}, field\('이어진 목적', goalSel\), measureSel \? field\('움직이려는 지표', measureSel\) : null\)\];/.test(dr) && /moreKids\.push\([^\n]*'실행'/.test(dr) && /moreKids\.push\([^\n]*'스크럼에 적힌 줄'/.test(dr) && /const moreBody = el\('div', \{ class: 'aj-md-moreb', id: 'aj-md-more' \}, \.\.\.moreKids\)/.test(dr),
+    "MD14 [더 보기] 에 목적 · 지표 · 실행 · 스크럼 줄 · 몇 주기째를 접는다 — 하나라도 값이 있으면 펼친 채 연다(셈 itemHasMore)");
+  ok(/const link = \(body: Record<string, unknown>, done: string\): void => \{ void post\(`\$\{ITEM_URL\}\/\$\{id\}\/links`, body\)\.then\(\(\) => \{ toast\(done\); void reloadEd\(e\); \}/.test(dr), "MD14 실행 잇기 · 떼기는 저장과 따로 바로 보낸다(고치던 칸은 그대로)");
+  ok(/const step = \(dir: 'prev' \| 'next'\): void => \{ const to = stepItems\(e\.ctx\.order\(\), id\)\[dir\]; if \(to != null\) tryClose\(href\(\{ i: String\(to\), new: null \}\)\); \};/.test(dr) && /order: \(\) => planOrder\(view, items, backlog\)/.test(rp) && /order: \(\) => shownOrder/.test(rb) && /shownOrder = cols\.flatMap\(\(c\) => c\.items\.map\(\(x\) => x\.id\)\);/.test(rb),
+    "MD15 [앞 항목] [다음 항목] 은 지금 화면에 보이는 차례(보기 방식 · 거르기 포함)로 넘긴다(셈 stepItems · planOrder)");
+  ok(/canRemove \? el\('button', \{ type: 'button', class: 'aj-md-mi aj-danger', role: 'menuitem', onclick: \(\) => \{ menu\.hidden = true; e\.ask = \{ kind: 'remove', then: null, away: false \}; e\.paint\(\); \} \}, icon\('trash'\), '지우기'\)/.test(dr) && /band\('bad', '이 항목을 지울까요\? 어느 목록에도 안 보이게 돼요\. 기록은 남아요\.', chipBtn\('지우기', \(\) => \{ void remove\(\); \}, 'aj-danger'\), chipBtn\('그만두기', keepEditing\)\)/.test(dr),
+    "MD16 [⋯] 의 «지우기» 는 모달 안 띠로 한 번 더 묻는다");
+  ok(/try \{ await post\(ITEM_URL, removeItemBody\(id\)\); \}/.test(dr) && /const canRemove = !!x && restoreItemBody\(x as PlanItem\) != null;/.test(dr) && /label: '되돌리기', run: \(\) => \{ void post\(ITEM_URL, back\)/.test(dr), "MD16 지우기는 셈(removeItemBody)대로 보내고 알림의 [되돌리기] 로 제자리에(넘긴 항목은 지우기를 내지 않는다)");
+  ok(/canCarry \? later\.map\(\(c\) => el\('button', \{[^\n]*onclick: \(\) => \{ void carry\(c\); \} \}, icon\('moveto'\), `«\$\{c\.title\}» 로 넘기기`\)\)/.test(dr) && /if \(!x \|\| \(edChanges\(e\)\.length && !\(await sendDraft\(e\)\)\)\) return;\s*try \{ await post\(ITEM_URL, \{ id: x\.id, status: 'carried_over', carry_to: c\.id \}\); \}/.test(dr),
+    "MD16 [⋯] 의 «다음 주기로 넘기기» 는 지금 동작 그대로(고친 것이 있으면 먼저 저장하고 넘긴다)");
+  ok(/open && \(g\.key === 'planned' \|\| g\.key === 'active'\) \? el\('button', \{ type: 'button', class: 'aj-mini aj-pl-colnew'[^\n]*onclick: \(\) => openNewItem\(\{ st: g\.key \}\) \}, icon\('plus'\), '자세히 적기'\)/.test(fnOf(PL, "boardView")) && /quickAdd\(cycle\.id, '이번 주기에 끝낼 일을 적고 Enter', \{\}, '', \(statement\) => openNewItem\(\{ st: 'planned', statement \}\)\)/.test(fnOf(PL, "boardView")),
+    "MD17 보드의 한 줄 더하기는 그대로 · 칸 머리와 그 곁에 [자세히 적기](그 칸의 상태를 미리 채운 만들기 모달)");
+  ok(/orig = blankDraft\(\{ status: \['planned', 'active', 'done', 'dropped'\]\.includes\(st\) \? st : 'planned', cycle: backlog \|\| !ctx\.cycle \? '' : String\(ctx\.cycle\.id\),\s*owner: backlog \? '' : params\.get\('o'\) \?\? String\(\(state\.me as \{ userId\?: string \} \| null\)\?\.userId \?\? ''\) \}\);/.test(imf),
+    "MD17 만들기 — 그 칸의 상태 · 맡은 사람(없으면 나)과 지금 주기를 미리 채운다 · 백로그는 맡은 사람 없이");
+  ok(/const againB = x \? null : chipBtn\('저장하고 하나 더', \(\) => \{ void create\(true\); \}\);/.test(dr) && /const kept = \{ owner: e\.now\.owner, status: e\.now\.status, cycle: e\.now\.cycle, track: e\.now\.track \};/.test(dr) && /e\.orig = blankDraft\(kept\);/.test(dr),
+    "MD17 [저장하고 하나 더] — 같은 모달에 남아 글만 비운다(맡은 사람 · 상태 · 주기 · 구분은 그대로)");
+  ok(/if \(e\.orig\.status === 'carried_over'\)/.test(dr) && /\} else if \(e\.now\.status === 'proposed'\) \{\s*statusCell = cell\('상태', el\('div', \{ class: 'aj-md-stbox' \}, pill\(ITEM_STATUS_LABEL\.proposed, 'watch'\), chipBtn\('계획으로 받기', \(\) => \{ e\.now\.status = 'planned'; remount\(\); \}, 'aj-primary'\)\)\);/.test(dr) && /statusChoices\(e\.orig\.status, closedCycle\)/.test(dr),
+    "MD18 상태는 칸 고르기(계획 · 진행 · 끝냄 · 버림 · 셈 statusChoices) · 제안인 항목은 «제안» 과 [계획으로 받기](받기도 저장할 때 보낸다)");
+  ok(/if \(!was\) opener = openerOf\(host\) \?\? opener;/.test(sk) && /\} else if \(was\) \{ focusOpener\(host, lastItem \? \{ item: lastItem \} : opener\); opener = null; \}/.test(sk) && /\(\(now\.querySelector\('\[data-aj-focus\]'\) \?\? now\.querySelector\('\.aj-md'\)\) as HTMLElement \| null\)\?\.focus/.test(sk),
+    "MD19 열리면 초점을 모달에(만들기는 첫 글 칸) · 닫으면 연 자리(마지막에 본 항목의 카드)로 돌려준다");
+  ok(/window\.addEventListener\('beforeunload'/.test(PL) && /if \(!ed \|\| !edChanges\(ed\)\.length \|\| \(window as unknown as \{ livelyDesktop\?: unknown \}\)\.livelyDesktop\) return;/.test(PL), "MD20 고친 것을 담아 둔 채 창을 닫으면 브라우저가 묻는다(데스크톱 앱은 걸지 않는다)");
+  const mdText = [...PL.slice(PL.indexOf("function trapTab"), PL.indexOf("let planSeq = 0")).matchAll(/'[^'\n]*'|`[^`\n]*`/g)].map((m) => m[0]).join("\n");
+  ok(mdText.length > 2000 && !/—/.test(mdText), "MD21 모달의 문구에 줄표(—)를 쓰지 않는다", mdText.match(/[^\n]*—[^\n]*/)?.[0]?.slice(0, 120));
+  ok(/\.aj-md-(title|props|detail|more|band|menu|foot|fr|dirty)\b/.test(mdCss) && ["aj-md-title", "aj-md-props", "aj-md-detail", "aj-md-more", "aj-md-band", "aj-md-menu", "aj-md-foot", "aj-md-dirty", "aj-md-with", "aj-md-nav"].every((c) => new RegExp(`\\.${c}\\b`).test(mdCss) && new RegExp(`\\b${c}\\b`).test(PL)),
+    "MD22 새 부품은 aj-md-* 이름으로 41-agile.css 에 있고 화면이 그 이름을 쓴다");
+  ok(!/aj-md|itemModalFor|openNewItem/.test(SR), "MD23 스크럼 · 회고(agile-sr.ts)는 모달을 모른다(손대지 않았다)");
   const srv = read("src/v6/record/tools-plan.ts");
   ok(/created_by: r\.created_by, created_at: r\.created_at, updated_at: r\.updated_at,/.test(fnOf(srv, "itemViews")), "BL23 서버의 계획 항목 응답이 created_by 곁에 created_at 을 싣는다");
   ok(!/—/.test([...PL.slice(PL.indexOf("async function renderBacklog")).matchAll(/'[^'\n]*'|`[^`\n]*`/g)].map((m) => m[0]).join("\n")), "BL24 백로그 화면의 문구에 줄표(—)를 쓰지 않는다");
