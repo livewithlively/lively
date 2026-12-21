@@ -10,7 +10,7 @@ import { itemsPool, withTx } from "../../db/client.js";
 import { logger } from "../../log.js";
 import { currentTenant } from "../tenant-context.js";
 import type { CollectMode, CollectPlan } from "./collect-plan.js";
-import { classifyRunOutcome, gatewayExit, runMetricsOf, summarizeRuns, type RunOutcome, type RunStatRow, type RunStats } from "./run-outcome.js";
+import { classifyRunOutcome, refusedStart, runMetricsOf, summarizeRuns, type RunOutcome, type RunStatRow, type RunStats } from "./run-outcome.js";
 import { collectProviderOf, type CollectProvider } from "./run-provider.js";
 
 /** 보관 — 90일 지난 실행은 지운다(지표 화면은 30일까지 본다). */
@@ -72,12 +72,14 @@ export async function reserveCollectRun(o: CollectRunReservation): Promise<boole
   return reserved;
 }
 
-/** 시작이 실패로 확정된 예약을 닫는다. 결과 작성에 실패했으면 마감 뒤 상태 확인이 이어받는다. */
-export async function failReservedCollectStart(o: { runId: string; member: string; mode: CollectMode; started: Date }): Promise<boolean> {
+/** 시작이 실패로 확정된 예약을 닫는다(끝의 모양은 refusedStart). 결과 작성에 실패했으면 마감 뒤 상태 확인이 이어받는다. */
+export async function failReservedCollectStart(
+  o: { runId: string; member: string; mode: CollectMode; started: Date }, end = refusedStart([], false),
+): Promise<boolean> {
   try {
-    const ended = await recordRunEnd({ runId: o.runId, member: o.member, exit: gatewayExit("runner-gone"), summary: null, by: "gateway", startedAt: o.started });
+    const ended = await recordRunEnd({ runId: o.runId, member: o.member, exit: end.exit, summary: end.summary, by: "gateway", startedAt: o.started });
     if (ended === "error") return false;
-    if (o.mode !== "probe") await finishIngest(o.runId, { state: "failed", mode: o.mode, error: "수집 실행을 시작하지 못했습니다" });
+    if (o.mode !== "probe") await finishIngest(o.runId, { state: "failed", mode: o.mode, error: end.exit.error });
     return true;
   } catch {
     logger.warn({ runId: o.runId }, "[collect-run] 시작 실패 기록을 남기지 못했다. 다음 상태 확인에서 다시 처리한다");

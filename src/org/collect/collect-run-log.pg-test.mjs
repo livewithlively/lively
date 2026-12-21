@@ -9,6 +9,7 @@
 const DIST = new URL("../../../dist", import.meta.url).href.replace(/\/$/, "");
 const { itemsPool } = await import(`${DIST}/db/client.js`);
 const log = await import(`${DIST}/org/collect/run-log.js`);
+const { refusedStart } = await import(`${DIST}/org/collect/run-outcome.js`);
 const rc = await import(`${DIST}/org/store/runtime-config.js`);
 const { effectiveCollectSessionPolicy } = await import(`${DIST}/sessions/session-memory-policy.js`);
 const { runtimeConfigCapabilities } = await import(`${DIST}/capabilities/delivery/runtime-config.js`);
@@ -23,7 +24,7 @@ const statusOf = async (fn) => { try { await fn(); return 200; } catch (e) { ret
 delete process.env.LIVELY_COLLECT_MEM_MB;
 delete process.env.LIVELY_COLLECT_MEM_REQUEST_MB;
 const ADMIN = { userId: "__crl_pg_admin__", email: "", scopes: ["items", "context", "memory", "admin"], projects: [] };
-const A = "__crl_pg_a__", B = "__crl_pg_b__";
+const A = "__crl_pg_a__", B = "__crl_pg_b__", C = "__crl_pg_c__";
 const update = runtimeConfigCapabilities.find((c) => c.name === "org_runtime_update");
 const stats = collectRunCapabilities.find((c) => c.name === "collect_claude_run_stats");
 const policySet = collectRunCapabilities.find((c) => c.name === "collect_session_policy_set");
@@ -37,7 +38,7 @@ const runRow = async (id) => (await itemsPool.query(`SELECT * FROM collect_run W
 const before = { collect: await rawPolicy("collect_session_policy"), mem: await rawPolicy("session_memory_policy") };
 const resetCollect = () => itemsPool.query(`UPDATE org_runtime_config SET collect_session_policy='{}'::jsonb WHERE id=1`);
 const cleanup = async () => {
-  await itemsPool.query(`DELETE FROM collect_run WHERE member_id = ANY($1::text[])`, [[A, B]]);
+  await itemsPool.query(`DELETE FROM collect_run WHERE member_id = ANY($1::text[])`, [[A, B, C]]);
   await itemsPool.query(`DELETE FROM org_member WHERE id = ANY($1::text[])`, [[A]]);
 };
 await cleanup();
@@ -212,6 +213,19 @@ try {
     const fresh = v.recent.find((x) => x.run_id === id(5));   // 방금 시작만 적은 판 — 아직 도는 중
     chk("D10 오래된 «도는 중» 은 끝 신호 못 받음으로 센다 · 방금 시작한 판은 도는 중", lost >= 1 && v.stats.running >= 1 && fresh && fresh.outcome === null,
       JSON.stringify({ lost, running: v.stats.running }));
+  }
+  {
+    //  (#6533) 시작도 못 한 판 — 로그인 거절은 «로그인 끊김», 그 밖은 «실행 오류» 다. 세션이 뜬 적이 없으니 «세션이 사라짐»(메모리 탓 후보)으로 세지 않는다.
+    const got = [];
+    for (const [n, login] of [[20, true], [21, false]]) {
+      const runId = id(n), o = { runId, member: C, mode: "listing", plan: { mode: "listing", app: "slack", provider: "chatgpt", execution: "direct" }, apps: ["Slack"], model: "direct", started: startedOf(0), deadline: new Date(now + 60_000) };
+      const held = await log.reserveCollectRun(o);
+      const closed = await log.failReservedCollectStart(o, ...(login ? [refusedStart(["Slack"], true)] : []));
+      const row = await runRow(runId);
+      got.push([held, closed, row?.outcome, row?.ended_by, row?.ingest?.state, row?.mem_peak_mb]);
+    }
+    chk("D11 시작도 못 한 판 — 로그인 끊김 · 실행 오류 · 저장 단계도 닫혀 다음 판을 막지 않는다",
+      JSON.stringify(got) === JSON.stringify([[true, true, "login", "gateway", "failed", null], [true, true, "error", "gateway", "failed", null]]), JSON.stringify(got));
   }
   {
     //  #4744 저장 결과의 «검색을 못 씀» 수가 목록 요약에 실린다(화면 «확인 필요» 의 이유).

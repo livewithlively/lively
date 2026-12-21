@@ -15,7 +15,7 @@ export type RunOutcome =
 
 export const RUN_OUTCOME_LABEL: Readonly<Record<RunOutcome, string>> = {
   ok: "성공",
-  login: "Claude 로그인 끊김",
+  login: "AI 로그인 끊김",
   quota: "사용 한도 초과",
   no_connector: "연결된 커넥터 없음",
   connector_load: "커넥터를 불러오지 못함",
@@ -85,6 +85,21 @@ export function classifyRunOutcome(
 /** 게이트웨이가 적는 끝(끝 신호 없음 · 판이 사라짐) — by: "gateway" 가 러너가 쓴 끝과 가르는 표식이다(러너의 exit.json 에는 이 칸이 없다). */
 export function gatewayExit(why: "lost" | "runner-gone", at: Date = new Date()): Record<string, unknown> {
   return { code: null, error: why, endedAt: at.toISOString(), by: "gateway" };
+}
+
+/**
+ * (#6533) 띄우지도 못한 판의 끝 — 세션이 뜬 적이 없으니 «세션이 사라짐»(gone · 메모리 탓 후보)으로 세지 않는다. 까닭을 모르면 «실행 오류» 다.
+ *  login = 그 사람이 다시 로그인해야 풀리는 거절(직접 수집은 띄우기 전에 로그인을 빌린다 — DirectCollectLoginError). 모델 방식의 판이 «로그인 끊김»
+ *   으로 끝날 때와 같은 모양으로 적어, 실행 기록(classifyRunOutcome)과 담당 건강(classifyCollectRun)이 같은 판정을 받게 한다.
+ */
+export function refusedStart(apps: readonly string[], login: boolean, at: Date = new Date()): {
+  exit: { code: null; error: string; endedAt: string; by: "gateway" };
+  summary: { apps: string[]; allowed: string[]; missing: string[]; stderrTail: string; result: { error: true } } | null;
+} {
+  return {
+    exit: { code: null, error: login ? "AI 로그인이 없거나 끝나 수집을 시작하지 못했습니다" : "수집 실행을 시작하지 못했습니다", endedAt: at.toISOString(), by: "gateway" },
+    summary: login ? { apps: [...apps], allowed: [], missing: [], stderrTail: "Not logged in", result: { error: true } } : null,
+  };
 }
 
 /** 그 끝을 누가 적었나 — 실행 기록은 게이트웨이 추정만 늦게 온 러너 끝이 덮게 한다(run-log recordRunEnd). */

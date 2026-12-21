@@ -29,6 +29,8 @@
 //   H2 Claude 정상 끝은 chatgpt 끊김을 되살리지 않는다        H3 chatgpt 정상 끝은 Claude 끊김을 되살리지 않는다
 //   H4 markAssigneeHealthy 에 제공자를 주면 그 줄만            H5 모르는 제공자의 결과는 아무 줄도 안 바꾼다
 //   H6 chatgpt 판의 끊김은 아직 안 알린 Claude 끊김 알림을 대신 띄우지 않는다
+//   H7 (#6533) ChatGPT 로만 볼 수 있는 단위의 끊김 → 그 사람에게 ChatGPT 의 말로 한 번 · chatgpt 줄에 «알렸다» · 같은 끊김은 다시 안 알림 · 다시 로그인한 뒤 또 끊기면 알림
+//   H8 (#6533) 앱 연결이 끊긴 것은 ChatGPT 의 앱 설정으로 안내한다 · 중복 막기 키는 Claude 와 다르다 · Claude 판의 끊김은 그 단위의 알림을 만들지 않는다
 //   ── R 사유 ──
 //   R1 건강 목록이 사유(reason)와 제공자를 돌려준다      R2 사유가 NULL 인 옛 줄도 읽힌다
 //   ── S 커넥터 기록 ──
@@ -604,6 +606,46 @@ await t("W3 건강 반영에 제공자를 싣고 · 계획에 제공자를 적�
   assert.ok(held.includes("const plan = planned.plan ? planWithProvider(planned.plan, provider) : null;"));
   assert.match(held, /goneStrikes: 0, mode, plan, provider,/);
   assert.match(held, /mode, plan, deadlineAt: new Date\(rec\.deadline\),/);
+});
+
+// ═══ H7 · H8 ChatGPT 쌍의 알림(#6533) ═══════════════════════════════════════════════
+
+const viaChatgpt = (id: number, member: string): Record<string, unknown> => {
+  const u = unit(id, "slack", "Slack", `C00000000${id}`, [member]);
+  return { ...u, members: (u.members as Array<Record<string, unknown>>).map((m) => ({ ...m, seen_via: ["chatgpt"] })) };
+};
+await t("H7 ChatGPT 로만 볼 수 있는 단위의 로그인 끊김 — ChatGPT 의 말로 한 번 알리고, 다시 로그인한 뒤 또 끊기면 다시 알린다", async () => {
+  chatgptEnabled = true; unitRows.push(viaChatgpt(81, "m81"));
+  try {
+    const broke = (runId: string, ms: number) => recordCollectOutcome({
+      member: "m81", runId, provider: "chatgpt", exit: { error: "codex exit 1", code: 1 }, summary: { stderrTail: "Not logged in" }, requested: ["Slack"],
+      at: iso(T0 + ms), notify: notify as never, now: T0 + ms + 1000,
+    });
+    const sent = notices.length, n = writes.length;
+    assert.equal((await broke("cr-h7a", 0)).notified, 1);
+    const got = notices.at(-1)!;
+    assert.deepEqual([notices.length - sent, got.memberId, got.title, got.dedupe_key], [1, "m81", "ChatGPT 로그인이 끊겨 수집이 멈췄어요", "collect-unit:chatgpt:login"]);
+    assert.match(String(got.body), /#u81 .*내 AI 계정에서 ChatGPT 에 다시 로그인해 주세요/); assert.doesNotMatch(String(got.body), /Claude/);
+    assert.deepEqual(since(n).map(([k, p]) => [k, p[1]]), [["health.set", "chatgpt:*"], ["health.notified", "chatgpt:*"]]);
+    assert.equal((await broke("cr-h7b", 2 * H)).notified, 0, "같은 끊김을 또 알렸다");
+    await markAssigneeHealthy("m81", ANY_CONNECTOR, "chatgpt");
+    const later = Date.now() - T0 + H;   // 되살린 시각(지금)보다 뒤의 판이어야 반영된다
+    assert.equal((await broke("cr-h7c", later)).notified, 1, "다시 로그인한 뒤의 새 끊김을 알리지 않았다");
+  } finally { chatgptEnabled = false; unitRows.pop(); }
+});
+
+await t("H8 ChatGPT 에서 앱 연결이 끊긴 것 — ChatGPT 의 앱 설정으로 안내한다 · Claude 판의 끊김은 이 단위의 알림을 만들지 않는다", async () => {
+  chatgptEnabled = true; unitRows.push(viaChatgpt(82, "m82"));
+  try {
+    const run = (provider: "claude" | "chatgpt", runId: string, ms: number) => recordCollectOutcome({
+      member: "m82", runId, provider, exit: { error: "no-connector", code: 1 }, summary: null, requested: ["Slack"], at: iso(T0 + ms), notify: notify as never, now: T0 + ms + 1000,
+    });
+    assert.equal((await run("claude", "cr-h8a", 0)).notified, 0);
+    assert.equal((await run("chatgpt", "cr-h8b", 1000)).notified, 1);
+    const got = notices.at(-1)!;
+    assert.deepEqual([got.title, got.dedupe_key], ["ChatGPT 에서 Slack 연결이 필요해요", "collect-unit:chatgpt:connector:slack"]);
+    assert.match(String(got.body), /ChatGPT 의 앱 설정에서 Slack 를 다시 연결/); assert.doesNotMatch(String(got.body), /claude/i);
+  } finally { chatgptEnabled = false; unitRows.pop(); }
 });
 
 console.log(`provider-flow: ${pass} passed`);

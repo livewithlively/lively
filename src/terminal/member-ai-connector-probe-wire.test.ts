@@ -19,7 +19,7 @@
 //   W6b chatgpt 줄이 있던 사람의 확인이 업무 앱 0개 → 첫 번째는 미확정(줄 그대로) · 두 번째에 removed
 //      («원래 있던 것» 으로 chatgpt 기록을 넘겨야 선다 — Claude 기록을 넘기면 보호가 꺼져 첫 번째에 바로 내려간다)
 //   W6c 자리가 던지면(용량 · 시간 초과) chatgpt 확인 줄에 사유 · Claude 확인 줄은 그대로
-//   W7 chatgpt 확인은 건강 되살림을 부르지 않는다(connected 앱이 있어도)
+//   W7 chatgpt 확인은 chatgpt 칸만 푼다(#6533) — 로그인 전체 칸과 connected 앱 칸 · Claude 칸은 건드리지 않는다 · 목록을 못 읽었으면 아무 칸도 풀지 않는다
 //   S1 (표면) provider 에 모르는 값 → 400 — 판정 함수 · REST 두 마운트(쿼리 · 본문) · MCP 스키마
 //   S2 (표면) 생략 = claude — REST 입력에 provider 칸이 없고(종전 입력과 같다) · 보기 응답의 칸은 policy · members 둘뿐 · 기록은 Claude 것
 //   S3 (표면) 보기 provider=chatgpt — 스위치 꺼짐이면 members 가 비고 skipped:'switch-off' · 켜지면 chatgpt 줄만
@@ -358,14 +358,15 @@ await t("W6c 자리가 던지면(용량 · 시간 초과) chatgpt 확인 줄에 
   assert.equal(snapshot("w6d", "claude"), claudeBefore);
 });
 
-await t("W7 chatgpt 확인은 건강 되살림을 부르지 않는다 — connected 앱이 있어도", async () => {
+await t("W7 chatgpt 확인은 chatgpt 칸만 푼다 — 로그인 전체 칸과 connected 앱 칸 · 목록을 못 읽었으면 아무 칸도 풀지 않는다", async () => {
   runtimeRow = SWITCH_ON;
   const marked: string[] = [];
-  const r = await probeMemberAiConnectors(user("w7"), {
-    provider: "chatgpt", run: seatOf([]), resolveOsUser: dedicated, markHealthy: async (m, c) => { marked.push(`${m}:${c}`); },
-  });
+  const markHealthy = async (m: string, c: string, p: string): Promise<void> => { marked.push(`${m}:${p}:${c}`); };
+  const r = await probeMemberAiConnectors(user("w7"), { provider: "chatgpt", run: seatOf([]), resolveOsUser: dedicated, markHealthy });
   assert.deepEqual(apps(r.record), [["Slack", "connected"]]);
-  assert.deepEqual(marked, [], "ChatGPT 확인이 Claude 길의 건강 칸을 풀었다");
+  assert.deepEqual(marked, ["w7:chatgpt:*", "w7:chatgpt:Slack"], "ChatGPT 확인이 푼 칸");
+  await probeMemberAiConnectors(user("w7b"), { provider: "chatgpt", run: async () => { throw new Error("400 LVLY_NODE_CAPACITY"); }, resolveOsUser: dedicated, markHealthy });
+  assert.equal(marked.length, 2, "못 읽은 확인이 칸을 풀었다");
 });
 
 // ── 표면 ─────────────────────────────────────────────────────────────────────

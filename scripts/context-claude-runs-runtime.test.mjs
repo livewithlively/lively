@@ -57,7 +57,7 @@ if (R.error) { console.error("FAIL  화면이 던졌다 — " + R.error); proces
 const J = JSON.stringify;
 check(J(R.u1a.on) === J(["모델이 부르기"]) && /사용 한도를 쓰고, 한도에 걸리면 수집이 멈춥니다/.test(R.u1a.text), "U1 지금 값(모델이 부르기)과 그 뜻");
 check(R.u2 === 0, "U2 지금 값을 다시 누르면 보내지 않는다");
-check(R.u1posts === J([{ runner: "direct" }]) && J(R.u1b.on) === J(["직접 부르기"]) && /Claude 사용 한도를 쓰지 않습니다/.test(R.u1b.text), "U1 ★ 직접 부르기로 바꾸면 runner 만 보내고 다시 읽어 그 값으로 선다");
+check(R.u1posts === J([{ runner: "direct" }]) && J(R.u1b.on) === J(["직접 부르기"]) && /읽는 데 Claude 사용 한도를 쓰지 않습니다/.test(R.u1b.text), "U1 ★ 직접 부르기로 바꾸면 runner 만 보내고 다시 읽어 그 값으로 선다");
 check(J(R.u5.on) === J(["직접 부르기"]) && R.u5.toast, "U5 저장이 실패하면 까닭을 알리고 지금 값 그대로 선다");
 check(R.u3.disabled === true && /직접 부르기를 돌릴 자리가 없어 고를 수 없습니다/.test(R.u3.text), "U3 자리가 없는 서버 — 고를 수 없고 까닭을 말한다");
 check(R.u4.card === false && R.u4.size === true, "U4 옛 서버 — 칸이 없고 다른 칸은 그대로");
