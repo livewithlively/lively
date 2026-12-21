@@ -20,7 +20,7 @@ export function livFace(cls = ''): HTMLElement {
 
 export const TEAM_UI_COPY = {
   noticeT: '지금부터 리브가 이 화면을 직접 움직여요',
-  noticeS: ['화면이 저절로 눌리고 글자가 채워져도 놀라지 마세요. 리브가 슬랙을 설정하는 모습이에요.', '로그인이나 [허용]처럼 직접 해야 할 일이 생기면 멈추고 알려 드려요.'],
+  noticeS: ['화면이 저절로 눌리고 글자가 채워져도 놀라지 마세요. 리브가 슬랙을 설정하는 모습이에요.', '로그인처럼 직접 해야 할 일이 생기면 멈추고 알려 드려요.'],
   noticeOk: '알겠어요',
   pct: '전체',
   cardKicker: '새 팀원이 들어왔어요',
