@@ -318,7 +318,7 @@ async function forwardClaimed(r: Receiver, item: WorkItem): Promise<void> {
 
 // ── 실행자 ──────────────────────────────────────────────────────────────────────────────────
 /** 그 서비스의 사람 → 구성원(신원 표 · 관리자가 확인한 것만 · 지금 워크스페이스의 활성 구성원 · 하나일 때만). */
-async function memberByIdentity(system: string, externalId: string): Promise<string | null> {
+export async function memberByIdentity(system: string, externalId: string): Promise<string | null> {
   //  구성원 행은 지금 워크스페이스의 것만 — getMember 와 같은 조건(매니지드는 구성원 행이 워크스페이스마다 따로다. 접기가 남긴 짝이 있으면
   //   조건 없는 조회는 남의 워크스페이스 행을 집는다 · 워크스페이스 둘 시험이 잡았다).
   const pi = await itemsPool.query(
@@ -350,6 +350,17 @@ export async function resolveActor(r: Receiver, item: WorkItem): Promise<Resolve
     return "error" in f ? f : { member: f.member, via: f.via, external_id: ext, kind: "member", type: a.type };
   }
   return { error: system ? "구성원 매핑 없음" : "구성원 매핑 없음(신원 표의 system 이 정해지지 않음)", notice: null };
+}
+
+/**
+ * 맞춘 구성원이 요청자가 될 수 있나 — 다리의 앱 갈래(runnable)와 같은 관문: 활성 · 이 워크스페이스에 들어올 수 있음 · 사람(에이전트 구성원이 아님).
+ *  registry 다중 워크스페이스에서 슬랙 연결 증명 덧길은 박스 전역 행으로 떨어질 수 있다(격리 리뷰 2단계 R1 F1). 못 지나면 까닭 — 부르는 쪽은 «구성원 아님» 으로 다룬다.
+ */
+export async function memberGate(memberId: string): Promise<string | null> {
+  const m = await getMember(memberId);
+  if (!m || m.state !== "active") return `구성원 '${memberId}' 이 활성 상태가 아닙니다`;
+  if (m.kind === "agent") return `'${memberId}' 는 에이전트 구성원입니다`;
+  return (await workspaceAccessAllowed(m.id)) ? null : `구성원 '${memberId}' 이 이 워크스페이스에 들어올 수 없습니다`;
 }
 
 /** 그 구성원으로 이 앱 작업을 돌릴 수 있나 — 못 돌리면 까닭(+ 사람에게 보일 안내). startAppJob 도 다시 보지만, 여기서 먼저 보면 안내를 가를 수 있다. */

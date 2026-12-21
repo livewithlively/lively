@@ -30,6 +30,7 @@ import { deviceStore, onShellPrefsAdopted, shellPrefStore, shellPrefsPush, shell
 import { watchStaleShell } from '../gen-watch.js';   // #1841 — 앱 창이 낡은 판을 영영 들고 있던 것
 import { workDayStart } from '../lib/sess-fold.js';   // #762 — 홈이 '오늘 일감'을 자르는 자(달력 자정이 아니다)
 import { renderLiv } from '../liv.js';   // #4970 — 리브 화면(단독). 리브 세션이 있으면 그 세션 화면으로 간다(lib/liv-desk livRoute)
+import { renderMessengerLink } from './messenger-link.js';   // #6668 메신저 본인 확인(#/messenger-link/<글>)
 import { askHash, renderAskPage } from './ask-page.js';   // #5713 — 요청 주소(#/ask/<id>): 로컬 터미널의 AI 가 주는 링크가 오는 자리
 import { focusAsk, mountFloatingAsks } from './session-ask-pane.js';
 import { getAsk } from '../asks/api.js';
@@ -558,7 +559,9 @@ const PROJ_TTL_MS = 5 * 60 * 1000;
  *   브라우저가 조용히 무시한다(오류도 안 난다). 그래서 잠시 뒤 아직 열려 있으면 직접 닫는 법을 말하고, 이 탭에서 이어 갈 길을 준다. */
 function renderRelayLanding(root: HTMLElement, l: { app: string; label: string; ok: boolean; err: string; admin?: boolean }): void {
   root.className = 'v2-relay-landing';
-  const back = location.pathname + '#/connect/' + encodeURIComponent(l.app);
+  //  #6668 리브 슬랙 앱 설치 — 자료 연결이 아니라 «가져오기» 화면에 이어질 것이 없다. 결과는 슬랙의 첫 인사로 확인한다.
+  const liv = l.app === 'slack_agent';
+  const back = location.pathname + (liv ? '#/' : '#/connect/' + encodeURIComponent(l.app));
   const blocked = el('p', { class: 'v2-relay-blocked', hidden: true,
     text: '브라우저가 이 창을 자동으로 닫지 못했어요. 탭의 ✕ 를 누르거나 ⌘W(윈도우는 Ctrl+W)로 닫아 주세요.' });
   const closeBtn = el('button', { type: 'button', class: 'btn btn-primary v2-relay-close', text: '이 창 닫기' }) as HTMLButtonElement;
@@ -575,7 +578,7 @@ function renderRelayLanding(root: HTMLElement, l: { app: string; label: string; 
     el('div', { class: 'v2-relay-card', role: 'status' },
       mark,
       el('h1', { class: 'v2-relay-title', text: l.ok ? `${l.label} 연결을 마쳤어요` : `${l.label} 연결을 마치지 못했어요` }),
-      el('p', { class: 'v2-relay-sub', text: l.ok
+      el('p', { class: 'v2-relay-sub', text: liv ? (l.ok ? '슬랙에서 리브가 보낸 첫 인사를 확인해 주세요. 이 창은 닫으셔도 됩니다.' : '라이블리로 돌아가 설치를 다시 시작해 주세요.') : l.ok
         ? '라이블리를 보던 원래 탭이 «연결됨» 으로 저절로 바뀌었어요. 이 창은 닫으셔도 됩니다.'
         : l.admin ? '회사 계정이라 관리자의 허용이 먼저 필요해요. 관리자가 허용한 뒤 원래 탭의 가져오기에서 [Outlook 연결]을 한 번 더 누르세요.'
         : '원래 탭으로 돌아가 가져오기에서 다시 시도해 주세요.' }),
@@ -608,7 +611,7 @@ export async function bootV2(): Promise<void> {
     const q = new URLSearchParams(location.search);
     let seen = false;
     let landing: { app: string; label: string; ok: boolean; err: string; admin?: boolean } | null = null;
-    for (const [app, label] of [['slack', 'Slack'], ['notion', '노션'], ['outlook', 'Outlook']] as const) {
+    for (const [app, label] of [['slack', 'Slack'], ['notion', '노션'], ['outlook', 'Outlook'], ['slack_agent', '슬랙 리브']] as const) {
       if (q.get(app) === 'ok') {
         seen = true; landing = { app, label, ok: true, err: '' };
         //  #2232 — 이 탭은 [허용]을 누르느라 열린 **새 탭**이다. 원래 탭(처음 설정·외부 앱 연결)이 곧바로 알게 신호를
@@ -1682,6 +1685,7 @@ function titleFor(route: string): { title: string; noAside: boolean; state?: str
   if (p === 'open') return { title: '앱 여는 중', noAside: true };   // #4769 설치한 앱의 문(#/open/<앱 id>) — 인스턴스를 확보해 #/i/ 로 넘긴다
   if (p === 'app-grant') return { title: '앱 사용 동의', noAside: true };   // #4482 앱 주소(새 탭 · 폰)에서 동의를 받으러 왔다 돌아가는 자리
   if (p === 'liv') return { title: '리브', noAside: true };
+  if (p === 'messenger-link') return { title: '메신저 본인 확인', noAside: true };   // #6668
   if (p === 'ask') return { title: '요청', noAside: true };   // #5713 AI 가 나에게 건 요청(값 입력 · 고르기 · 파일 올리기)
   if (p === 'welcome') return { title: '처음 설정', noAside: true };   // 온보딩(#1813) — 우패널 없이, 리브와 둘이서
   // 실험장 v4(2026-08-19 바탕화면): 프로젝트 화면은 우패널 없이 — 판이 폭 전체를 쓴다. 타임라인은 문패 [타임라인](알림 센터),
@@ -2199,6 +2203,13 @@ async function renderRoute(tab: ShellTab): Promise<void> {
       const host = el('div', { class: 'v2-livpage' });
       tab.center.append(host);
       await renderLiv(host, { embedded: true, sessionId: livId });
+    } else if (page === 'messenger-link') {
+      //  #6668 메신저(슬랙)에서 리브가 준 한 번짜리 주소 — 그 메신저 계정이 본인 것임을 확인하고 잇는다.
+      if (tab.chat) { tab.chat.destroy(); tab.chat = null; }
+      tab.aside.replaceChildren();
+      const host = el('div', { class: 'v2-askpage' });
+      tab.center.replaceChildren(host);
+      renderMessengerLink(host, /^[A-Za-z0-9_-]{20,100}$/.test(segs[1] || '') ? segs[1]! : '');
     } else if (page === 'ask') {
       //  #5713 요청 주소 — `#/ask/<id>`(로컬 터미널의 AI 가 사람에게 준 링크) · `#/ask`(내 열린 요청 전부).
       //   그 요청을 건 세션이 이 화면의 세션 목록에 있으면 **그 세션 화면**으로 넘긴다 — 곁칸 «요청» 칸이 그 카드를 짚는다(focusAsk).

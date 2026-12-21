@@ -83,6 +83,7 @@ import { nasFileCapabilities } from "./nas-files.js";
 import { oauthConnectCapabilities } from "./oauth-connect.js";
 import { slackConnectCapabilities } from "./slack-connect.js";
 import { bridgeCapabilities } from "./bridge.js";
+import { messengerCapabilities } from "./messenger.js";
 import { appCredentialCapabilities } from "./app-credential.js";
 import { notionConnectCapabilities } from "./notion-connect.js";
 import { githubConnectCapabilities } from "./github-connect.js";
@@ -228,6 +229,7 @@ const all: Capability[] = [
   ...recordRunCapabilities, // #5827 에이전트 지금 깨우기 — 사람이 화면에서(REST 만 · /api/ui/record/agents/:agent/run). 실행은 ai-runs 의 에이전트 갈래.
   ...recordCapabilities, // #5827 에이전트 기록 — 목적 · 지표 · 결정 · 믿음 · 원칙 · 검토를 읽고 쓰는 도구(scope=memory). 세션용은 MCP+REST(/api/ui/record/*), 사람의 판정 · 확정 · 화면용 읽기는 REST 만. 정의 record-spec.ts · 구현 v6/record · 신원 record-identity.ts.
   ...agileSlackCapabilities, // #5918 「애자일」 스크럼의 «슬랙에서 가져오기» — 부른 사람의 슬랙 자격으로 채널 글을 읽기만 한다(REST GET /api/ui/record/scrum/slack). 적는 것은 plan_import.
+  ...messengerCapabilities, // #6668 메신저 대화: 라이블리 슬랙 앱 설치 · 주소록(admin) · 내 메신저 계정 잇기. 대화 방식 켜기는 org_bridge_set.
   ...agentAccessCapabilities, // #6666 access_request(도는 에이전트만 · MCP) · 판정함의 권한 요청 · 허용 거두기 · 내 권한 쓰게 하기 · 실행 계정(사람의 화면 · REST)
 ];
 // MCP 표면 = expose.mcp:true 인 capability 전부(registerMcpCapabilities 자동등록) + db 직접등록 3툴(db_query·db_schema·db_sources, tools/db.ts).

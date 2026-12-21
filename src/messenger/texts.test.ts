@@ -1,0 +1,35 @@
+// 메신저에 보이는 까닭(#6668) — 순수. 이게 틀리면: 채널에 있는 모두에게 누구의 계정 · 어떤 자료의 권한인지가 새거나, 까닭을 몰라 사람이 다시 시도할 수 없다.
+//  표
+//   T1 실행 계정에 관한 까닭은 어디서나 고정 문장   T2 모르는 까닭 · 작업 쪽 실패는 받은 문장을 옮기지 않는다   T3 신원의 까닭 — 요청한 사람에게만 그대로 · 채널에는 고정 문장
+//   T4 받지 않은 요청 — 우리 쪽 고장은 까닭을 말하지 않는다   T5 규약의 실행 계정 까닭이 빠짐없이 들어 있다
+import test from "node:test";
+import assert from "node:assert/strict";
+import { accountText, failureText, refusalText, SORRY } from "./texts.js";
+
+const LEAK = "유하나(hana@corp.example)의 «재무» 자료 토큰이 만료됐습니다";
+const ACCOUNT = ["no_account", "consent_required", "use_not_allowed", "login_required", "limit_reached", "executor_off", "unsupported", "unknown"] as const;
+
+test("T1 · T5 실행 계정의 까닭은 고정 문장이다", () => {
+  for (const c of [...ACCOUNT, "account_changed", "account_unavailable"]) {
+    assert.ok(accountText(c), `${c} 의 문장이 없다`);
+    for (const alone of [true, false]) assert.equal(failureText(c, LEAK, true, alone).includes("유하나"), false, c);
+  }
+  assert.equal(refusalText("account_unavailable", LEAK).includes("유하나"), false);
+});
+
+test("T2 모르는 까닭 · 작업 쪽 실패는 받은 문장을 옮기지 않는다", () => {
+  for (const c of ["job_failed", "start_failed", "executor_lost", "answer_timeout", "timeout", "처음 보는 까닭"]) {
+    for (const alone of [true, false]) assert.equal(/유하나|재무|토큰/.test(failureText(c, LEAK, false, alone)), false, c);
+  }
+  assert.ok(failureText("job_failed", "", true, false).includes("다시 요청")); assert.equal(failureText("job_failed", "", false, false).includes("다시 요청"), false);
+});
+
+test("T3 신원의 까닭은 요청한 사람에게만 그대로", () => {
+  assert.equal(failureText("policy_denied", LEAK, false, true), LEAK); assert.equal(/유하나|재무/.test(failureText("policy_denied", LEAK, false, false)), false);
+  assert.equal(refusalText("policy_denied", LEAK), LEAK, "받지 않은 까닭은 그 사람에게만 보인다"); assert.equal(refusalText("limit", "하던 일이 많아요"), "하던 일이 많아요");
+});
+
+test("T4 우리 쪽 고장은 까닭을 말하지 않는다", () => {
+  for (const c of ["bad_input", "wrong_workspace", "no_such_run"] as const) assert.equal(refusalText(c, LEAK), SORRY);
+  assert.equal(refusalText("policy_denied", "  "), SORRY);
+});
