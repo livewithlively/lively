@@ -161,7 +161,7 @@ export async function runsOfAgent(q: Q, agent: Row, limit = 20, viewer: { member
 
 /**
  * 고를 수 있는 손발 — 그 에이전트를 돌리는 앱이 동의받은 도구(매니페스트 permissions.tools) 가운데 기록 도구가 아닌 것.
- *  기록 도구는 늘 켜져 있어(runCeiling 의 기본) 고르지 않는다. 그 앱 밖의 도구는 골라도 실행에서 빠지므로(앱 토큰) 보이지 않는다.
+ *  기록 도구는 늘 켜져 있어(ceiling.ts) 고르지 않는다. 그 앱 밖의 도구는 여기 보이지 않는다.
  *  이름 · 설명은 도구 후보(mcp-surface)에서 — 지금 이 게이트웨이에 없는 도구는 빠진다.
  */
 /**
