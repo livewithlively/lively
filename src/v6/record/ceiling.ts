@@ -1,0 +1,52 @@
+// 실행이 지금 쓸 수 있는 도구(#6666) — 정책을 세울 때 · 토큰을 구울 때 · 도구를 부를 때가 모두 이 함수로 센다. 부를 때마다 표를 다시 읽는다.
+//
+//   늘 켜진 것      기록 도구(에이전트가 자기 일을 적는다 — 판정을 거친다) · 권한을 청하는 도구
+//   그 에이전트의 손발  관리자 · 책임자가 정한 것(agent.tools) 가운데 지금도 고를 수 있는 것
+//   배정된 도구     워크스페이스가 그 신원에게 «필수» · «기본 켬» 으로 배정한 것(org_harness_rule)
+//   본인과의 1:1    그 사람의 자료를 읽는 도구(그 사람의 권한으로 읽는다)
+//   허용받은 것     이 실행 · 이 대화에 살아 있는 허용
+//   뺀다          금지된 결정 유형에 묶인 도구 · 워크스페이스가 금지한 도구 — 다른 모든 것보다 앞선다
+import { agentToolNames } from "./agent-run.js";
+import { ACCESS_TOOL, toolsOfCapability } from "./access-spec.js";
+import { forbiddenToolsOfAgent } from "./denied-tools.js";
+import type { RunRow } from "./run-store.js";
+import type { Row } from "./service.js";
+
+/** 본인과의 1:1 대화에서 더하는 읽기 도구 — 그 사람이 라이블리 화면에서 보는 것을 그대로 읽는다. 쓰는 도구는 그 에이전트의 손발에 있는 것만이다. */
+export const PERSONAL_READ_TOOLS: readonly string[] = [
+  "knowledge_search", "knowledge_get", "knowledge_grep", "knowledge_list", "category_list", "category_get", "source_list", "source_get", "source_tree",
+  "project_list_v6", "project_get_v6", "project_search", "project_grep", "task_detail_v6", "project_comments_v6", "activity_list", "team_list", "team_get", "whoami",
+];
+
+/** 손발로 고를 수 있는 도구 이름 — 에이전트 설정이 받는 목록과 같다(관리 · 비밀번호 · 앱 문맥 도구는 없다). */
+export async function grantableTools(): Promise<Set<string>> {
+  const { RECORD_MCP_TOOL_NAMES } = await import("../../capabilities/record-spec.js");
+  return agentToolNames(RECORD_MCP_TOOL_NAMES);
+}
+
+export interface Ceiling {
+  /** 쓸 수 있는 도구. */
+  tools: Set<string>;
+  /** 그 가운데 자료 하나를 여는 허용으로만 열린 것 — 그 자료가 아니면 못 쓴다. */
+  resourceOnly: Set<string>;
+  /** 어떤 허용으로도 열리지 않는 것(금지). */
+  forbidden: Set<string>;
+}
+
+export async function ceilingOf(agent: Row, run: Pick<RunRow, "runId" | "conversationId" | "agentId" | "requesterKey" | "identity" | "requesterMember">): Promise<Ceiling> {
+  const [{ RECORD_MCP_TOOL_NAMES }, { toolRulesOf }, { liveGrants }] = await Promise.all([
+    import("../../capabilities/record-spec.js"), import("../../org/store/harness-rules.js"), import("./access.js")]);
+  const personal = run.identity.kind === "member";
+  const [can, denied, agentRules, personRules, grants] = await Promise.all([
+    grantableTools(), forbiddenToolsOfAgent(String(agent.key)), toolRulesOf({ agent: String(agent.key) }),
+    personal ? toolRulesOf({ member: run.identity.memberId }) : Promise.resolve({ on: [] as string[], forbid: [] as string[] }), liveGrants(run)]);
+  const forbidden = new Set([...denied, ...agentRules.forbid, ...personRules.forbid]);
+  const base = new Set<string>([...RECORD_MCP_TOOL_NAMES, ACCESS_TOOL,
+    ...(Array.isArray(agent.tools) ? (agent.tools as string[]) : []).filter((t) => can.has(t)),
+    ...[...agentRules.on, ...personRules.on].filter((t) => can.has(t)),
+    ...(personal ? PERSONAL_READ_TOOLS.filter((t) => can.has(t) || t === "whoami") : []),
+    ...grants.filter((g) => g.kind === "tool" || g.kind === "external_write").flatMap((g) => [...toolsOfCapability(g.capability)])]);
+  const resourceOnly = new Set(grants.filter((g) => g.kind === "data").map((g) => g.capability).filter((t) => !base.has(t)));
+  const keep = (xs: Iterable<string>): Set<string> => new Set([...xs].filter((t) => !forbidden.has(t)));
+  return { tools: keep([...base, ...resourceOnly]), resourceOnly: keep(resourceOnly), forbidden };
+}

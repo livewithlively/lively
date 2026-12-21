@@ -125,8 +125,11 @@ export async function appToolAllowed(user: LivelyUser, toolName: string): Promis
   return decideAppTool(user.appId, tools, toolName, !user.appServer);
 }
 
-/** requireScope 옆에서 부르는 게이트. 앱 세션이 허용 밖 도구를 부르면 403. */
-export async function requireAppTool(user: LivelyUser, toolName: string): Promise<void> {
+/**
+ * requireScope 옆에서 부르는 게이트. 앱 세션이 허용 밖 도구를 부르면 403.
+ *  돌려주는 값은 **이 호출을 누구로 할 것인가**다 — 핸들러에는 이 값을 넘긴다. 대개 받은 주체 그대로이고, 실행 토큰(#6666)에서 본인이 자료를 빌려준 호출만 그 사람이다.
+ */
+export async function requireAppTool(user: LivelyUser, toolName: string, facts: { args?: unknown; writes?: boolean } = {}): Promise<LivelyUser> {
   //  상한 밖은 앱 동의 밖과 고칠 곳이 달라 말을 나눈다 — 앱 제작자가 매니페스트 ai.tools 를 고치면 된다.
   if (user.toolCeiling != null && !user.toolCeiling.includes(toolName)) {
     throw new HttpError(403, `이 작업은 '${toolName}' 도구를 쓸 수 없습니다(앱이 이 작업에 허용한 도구 밖 — 매니페스트 ai.tools · 에이전트면 「에이전트」 화면의 손발 설정)`);
@@ -140,6 +143,21 @@ export async function requireAppTool(user: LivelyUser, toolName: string): Promis
     if (regrant) throw regrant;
     throw new HttpError(403, `이 앱 세션은 '${toolName}' 도구를 쓸 수 없습니다(앱 권한 밖)`);
   }
+  //  실행 토큰 — 구울 때의 상한(위)을 지났어도 지금 다시 본다: 실행이 열려 있나 · 허용이 살아 있나 · 그 사이 손발에서 빠졌나(v6/record/run-gate).
+  if (user.run) return (await import("../v6/record/run-gate.js")).requireRunTool(user, toolName, facts);
+  return user;
+}
+
+/**
+ * AI 가 MCP 로 부르는 도구의 문 — 앱 · 실행의 판정(위)에 더해, 워크스페이스가 이 사람 · 이 에이전트에게 금지로 배정한 도구를 막는다(#6666 org_harness_rule).
+ *  도구 목록에서도 빠지지만(boot/mcp-transport) 그것은 보이는 것이고 경계는 여기다. REST(사람의 화면 · 스크립트)에는 걸지 않는다.
+ */
+export async function requireMcpTool(user: LivelyUser, toolName: string, facts: { args?: unknown; writes?: boolean } = {}): Promise<LivelyUser> {
+  requireAppToolMcp(user, toolName);
+  const as = await requireAppTool(user, toolName, facts);
+  const { forbiddenToolsFor } = await import("../org/store/harness-rules.js");
+  if ((await forbiddenToolsFor(user)).includes(toolName)) throw new HttpError(403, `워크스페이스가 '${toolName}' 도구를 쓰지 않기로 정했습니다 — 관리자가 에이전트 자산의 배정에서 바꿉니다`, { body: { code: "tool_forbidden" } });
+  return as;
 }
 
 // ── 앱 토큰의 MCP 도구 표면 — EXEMPT 는 **REST 배관 전용**(설계 v2.1 R4-M1) ──────────────────────────

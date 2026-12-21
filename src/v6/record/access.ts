@@ -1,0 +1,389 @@
+// 부족한 권한을 청하고 · 판정하고 · 거두기(#6666). 규칙은 access-spec.ts(순수), 표는 schema/agent-policy.ts, 부를 때의 검사는 run-gate.ts.
+//
+//  지키는 것
+//   · 청한 쪽은 정하지 못한다. 요청은 에이전트가 내고 판정은 사람이 한다. 누른 순간의 자격을 다시 본다 — 버튼을 보낸 뒤 책임자가 바뀌었으면 앞 책임자의 판정은 받지 않는다.
+//   · 허용은 요청자 · 에이전트 · 대화(또는 실행) · 도구 · 대상 · 답을 볼 사람에 묶인다. 하나라도 다르면 없는 허용이다.
+//   · 판정은 한 번이다. 뒤에 누른 답 · 오래된 버튼 · 끝난 실행의 버튼은 아무것도 바꾸지 않는다.
+//   · 거절한 같은 요청은 그 대화에서 다시 묻지 않는다. 같은 요청이 겹치면 하나로 합친다.
+//   · 볼 수 없는 자료는 «없는 자료» 와 같은 말로 답한다 — 권한을 청해 보는 것으로 무엇이 있는지 알아내지 못하게.
+//   · 계속 허용은 여기서 저장하지 않는다. 기존 변경안 판정(agent_define)을 거쳐 그 에이전트의 손발 · 쓰기 범위가 바뀐다.
+import { itemsPool, withTx } from "../../db/client.js";
+import { logger } from "../../log.js";
+import { getMember } from "../../org/store/members.js";
+import { effectiveScopes } from "../../auth/permissions.js";
+import { currentWorkspaceId } from "../../agent-runtime/ports.js";
+import type { ActorRef, ApprovalAsk, ApprovalChoice, Audience, AuthorizeInput, AuthorizeResult, DecideResult } from "../../agent-runtime/contract.js";
+import {
+  ANY, PENDING_MAX, PUBLISH, GRANT_TTL_MS, REQUEST_TTL_MS, actorKey, audienceKey, audienceText, choicesOf, cleanReason, isLent, isOnlyMember, kindOfAccess, onlyMember,
+  parseResource, provenMember, toolsOfCapability, withinPlace, type AccessKind,
+} from "./access-spec.js";
+import { mayWrite, normalizeWrites } from "./agent-spec.js";
+import { ceilingOf, grantableTools } from "./ceiling.js";
+import { agentById, loadRun, setOutput, type RunRow } from "./run-store.js";
+import type { Row } from "./service.js";
+
+export interface Grant {
+  id: string; kind: AccessKind; lifetime: "once" | "conversation"; runId: string | null; conversationId: string | null; agentId: number; requesterKey: string;
+  capability: string; resource: string; audience: Audience; lender: string | null; grantedBy: string; expiresAt: string;
+}
+const G_COLS = `id, kind, lifetime, run_id, conversation_id, agent_id, requester_key, capability, resource, audience, lender, granted_by, expires_at`;
+const iso = (d: unknown): string => new Date(d as string).toISOString();
+const grantOf = (r: Row): Grant => ({
+  id: String(r.id), kind: r.kind, lifetime: r.lifetime, runId: r.run_id ?? null, conversationId: r.conversation_id ?? null, agentId: Number(r.agent_id), requesterKey: r.requester_key,
+  capability: r.capability, resource: r.resource, audience: r.audience, lender: r.lender ?? null, grantedBy: r.granted_by, expiresAt: iso(r.expires_at),
+});
+/** 요청 번호는 실행 · 대화의 번호처럼 앞 글자를 붙인 글이다(«a12»). */
+const approvalId = (id: unknown): string => `a${String(id)}`;
+const rowIdOf = (approval: string): number | null => { const m = /^a([1-9]\d{0,14})$/.exec(String(approval)); return m ? Number(m[1]) : null; };
+
+type RunScope = Pick<RunRow, "runId" | "conversationId" | "agentId" | "requesterKey">;
+//  살아 있는 허용 — 만료 · 철회를 표에서 그때그때 읽는다. 다른 요청자 · 다른 대화 · 다른 실행의 것은 이 조건에서 걸러진다.
+const LIVE_SQL = `ended_at IS NULL AND expires_at > now() AND agent_id = $1 AND requester_key = $2
+  AND ((lifetime = 'once' AND run_id = $3) OR (lifetime = 'conversation' AND conversation_id = $4))`;
+const scopeArgs = (r: RunScope): unknown[] => [r.agentId, r.requesterKey, r.runId, r.conversationId];
+
+/** 이 실행에 지금 살아 있는 허용 전부. */
+export async function liveGrants(run: RunScope): Promise<Grant[]> {
+  return ((await itemsPool.query(`SELECT ${G_COLS} FROM agent_access_grant WHERE ${LIVE_SQL} ORDER BY id`, scopeArgs(run))).rows as Row[]).map(grantOf);
+}
+/** 번호로 — 이 실행의 것이고 지금 살아 있을 때만. */
+export async function liveGrantById(id: string, run: RunScope): Promise<Grant | null> {
+  if (!/^[1-9]\d{0,14}$/.test(id)) return null;
+  const r = (await itemsPool.query(`SELECT ${G_COLS} FROM agent_access_grant WHERE ${LIVE_SQL} AND id = $5`, [...scopeArgs(run), id])).rows[0] as Row | undefined;
+  return r ? grantOf(r) : null;
+}
+/**
+ * 이 실행이 그 도구로 그 대상을 여는 허용 — 답을 볼 사람이 «이 자리» 이거나 «본인만» 인 것 가운데, 이 자리의 것을 먼저 쓴다(본인만의 허용을 쓰면 답이 그 사람에게만 간다).
+ */
+export async function findGrant(run: RunScope & Pick<RunRow, "audience" | "requesterMember">, capability: string, resource: string): Promise<Grant | null> {
+  const place = audienceKey(run.audience);
+  const own = run.requesterMember ? audienceKey(onlyMember(run.requesterMember)) : place;
+  const r = (await itemsPool.query(
+    `SELECT ${G_COLS} FROM agent_access_grant WHERE ${LIVE_SQL} AND capability = $5 AND resource = $6 AND audience_key = ANY($7) ORDER BY (audience_key = $8) DESC, id DESC LIMIT 1`,
+    [...scopeArgs(run), capability, resource, [place, own], place])).rows[0] as Row | undefined;
+  return r ? grantOf(r) : null;
+}
+/** 바깥 자리에 쓰는 허용이 있나 — bridge_post 가 그 에이전트의 쓰기 범위 밖일 때 묻는다. */
+export async function hasWriteGrant(runId: string, bridge: string, channel: string): Promise<boolean> {
+  const run = await loadRun(runId);
+  if (!run || run.closed) return false;
+  const r = (await itemsPool.query(`SELECT 1 FROM agent_access_grant WHERE ${LIVE_SQL} AND kind = 'external_write' AND resource = $5 LIMIT 1`, [...scopeArgs(run), `bridge:${bridge}/${channel}`])).rows[0];
+  return !!r;
+}
+export async function markGrantUsed(id: string): Promise<void> {
+  await itemsPool.query(`UPDATE agent_access_grant SET used_at = now(), used_n = used_n + 1 WHERE id = $1`, [id]);
+}
+
+// ── 자료 ───────────────────────────────────────────────────────────────────────────────────
+/** 그 자료가 있고 이 구성원에게 보이나. 이름표는 보이는 사람에게만 준다. */
+export async function resourceSeenBy(resource: string, memberId: string): Promise<{ ok: boolean; label: string }> {
+  const r = parseResource(resource);
+  const none = { ok: false, label: "" };
+  if (!r || r.type === "bridge") return none;
+  const [{ canSeeKnowledge, canSeeProjectRow }, { canSeeSource }] = await Promise.all([import("../visibility.js"), import("../source-store.js")]);
+  if (r.type === "knowledge") {
+    const k = (await itemsPool.query(`SELECT title, name FROM knowledge WHERE name = $1`, [r.id])).rows[0] as { title: string | null; name: string } | undefined;
+    return k && (await canSeeKnowledge(r.id, memberId)) ? { ok: true, label: `지식 «${k.title || k.name}»` } : none;
+  }
+  if (r.type === "source") {
+    const s = (await itemsPool.query(`SELECT title, name FROM source WHERE id = $1`, [Number(r.id)])).rows[0] as { title: string | null; name: string | null } | undefined;
+    return s && (await canSeeSource(Number(r.id), memberId)) ? { ok: true, label: `자료 «${s.title || s.name || r.id}»` } : none;
+  }
+  const p = (await itemsPool.query(`SELECT name, level FROM project WHERE id = $1`, [Number(r.id)])).rows[0] as { name: string; level: string | null } | undefined;
+  return p && (await canSeeProjectRow(Number(r.id), memberId)) ? { ok: true, label: `${p.level === "project" || !p.level ? "프로젝트" : "태스크"} «${p.name}»` } : none;
+}
+/** 긴급 열람 중인 사람의 열람권은 빌리지 않는다 — 잠깐 연 문으로 읽은 것이 에이전트의 답으로 나가지 않게. */
+async function openedByEmergency(memberId: string): Promise<boolean> {
+  const { activeBreakGlass } = await import("../visibility.js");
+  return (await activeBreakGlass(memberId)).length > 0;
+}
+
+// ── 누가 정하나 ────────────────────────────────────────────────────────────────────────────
+interface Person { id: string; name: string; admin: boolean }
+/** 지금 판정할 수 있는 사람 구성원 — 활성이고 사람이고 이 워크스페이스에 들어올 수 있어야 한다. */
+async function activePerson(id: string | null): Promise<Person | null> {
+  if (!id) return null;
+  const m = await getMember(id);
+  if (!m || m.kind !== "human" || m.state !== "active") return null;
+  const { workspaceAccessAllowed } = await import("../../org/tenancy/gate.js");
+  if (!(await workspaceAccessAllowed(id))) return null;
+  return { id, name: String((m.use_nickname && m.nickname) || m.display_name || id), admin: effectiveScopes(m).includes("admin") };
+}
+/** 그 에이전트의 손발을 정하는 사람 — 결정권 «권한» 의 승인 주체, 없으면 책임자. 그 사람이 떠났으면 관리자. 금지된 유형이면 null. */
+async function toolJudge(agent: Row): Promise<string | null> {
+  const right = (await itemsPool.query(`SELECT tier, ratifier FROM decision_right WHERE agent_id = $1 AND area = 'authority' AND valid_to IS NULL`, [agent.id])).rows[0] as { tier: string; ratifier: string | null } | undefined;
+  if (right?.tier === "forbidden") return null;
+  const { humanJudge } = await import("./service.js");
+  const judge = humanJudge(right?.tier === "pre_approval" ? right.ratifier : null, "authority", String(agent.sponsor_member));
+  return judge === "role:admin" || (await activePerson(judge)) ? judge : "role:admin";
+}
+const refOf = (p: Person): ActorRef => ({ system: "lively", externalId: p.id, kind: "person", memberId: p.id, standing: "member", assurance: "proven", displayName: p.name });
+/** 승인할 수 있는 사람들. 요청한 본인이면 그 사람이 말한 자리의 신원을 그대로 준다(메신저가 다시 찾지 않게). */
+async function approversOf(approver: string, requester: ActorRef): Promise<ActorRef[]> {
+  if (approver === provenMember(requester)) return [requester];
+  if (approver !== "role:admin") { const p = await activePerson(approver); return p ? [refOf(p)] : []; }
+  const { listActiveAdminIds } = await import("../../org/store/members.js");
+  const out: ActorRef[] = [];
+  for (const id of await listActiveAdminIds()) { const p = await activePerson(id); if (p?.admin) out.push(refOf(p)); if (out.length >= 5) break; }
+  return out;
+}
+
+const deny = (code: string, message: string): AuthorizeResult => ({ effect: "deny", code, message });
+const NOT_FOUND = "그 자료를 찾지 못했습니다";
+const PROVE_FIRST = "본인 확인이 된 구성원만 자기 자료 · 계정을 쓰게 할 수 있습니다. 라이블리에 이 메신저 계정을 연결한 뒤 다시 부탁해 주세요";
+
+interface Weighed { kind: AccessKind; label: string; approver: string; standing: boolean; lender: string | null }
+/** 청한 것을 잰다 — 이미 되면 allow, 안 되는 것이면 deny, 사람이 정할 것이면 누가 정하는지. authorize 와 decide(누른 순간의 재확인)가 함께 쓴다. */
+async function weigh(run: RunRow, agent: Row, capability: string, resource: string): Promise<AuthorizeResult | Weighed> {
+  const can = await grantableTools();
+  const kind = kindOfAccess(capability, resource, (t) => can.has(t));
+  if (!kind) return deny("not_delegable", `'${capability}' 은(는) 이 길로 청할 수 없습니다. 관리 설정 · 비밀번호 · 보내기는 사람이 직접 합니다`);
+  const ceiling = await ceilingOf(agent, run);
+  if (toolsOfCapability(capability).some((t) => ceiling.forbidden.has(t))) return deny("forbidden", "이 워크스페이스가 이 에이전트에게 금지한 일입니다");
+  const name = String(agent.name), me = run.requesterMember;
+  if (kind === "tool") {
+    if (ceiling.tools.has(capability) && !ceiling.resourceOnly.has(capability)) return { effect: "allow" };
+    const judge = await toolJudge(agent);
+    if (!judge) return deny("forbidden", "이 에이전트의 손발은 바꿀 수 없게 정해져 있습니다");
+    //  손발을 아직 정하지 않은 옛 에이전트는 목록을 처음 적는 것이 종전 앱 작업의 도구를 지운다 — «계속» 은 설정 화면에서만 한다.
+    return { kind, label: `«${name}» 이(가) ${await toolTitle(capability)} 도구를 쓰려고 합니다`, approver: judge, standing: Array.isArray(agent.tools), lender: null };
+  }
+  if (kind === "external_write") {
+    const r = parseResource(resource)!, [bridge, channel] = r.id.split("/");
+    if (mayWrite(agent.writes, bridge, channel) && ceiling.tools.has("bridge_post")) return { effect: "allow" };
+    return { kind, label: `«${name}» 이(가) 바깥 앱의 새 자리(${bridge} · ${channel})에 글을 쓰려고 합니다`, approver: "role:admin", standing: ceiling.tools.has("bridge_post"), lender: null };
+  }
+  //  여기부터는 요청한 본인의 열람권 · 계정을 빌리는 일이다.
+  if (kind === "data") {
+    if (ceiling.tools.has(capability) && !ceiling.resourceOnly.has(capability) && (await resourceSeenBy(resource, run.identity.memberId)).ok) return { effect: "allow" };
+    if (!me) return deny("identity_not_proven", PROVE_FIRST);
+    const mine = await resourceSeenBy(resource, me);
+    if (!mine.ok || (await openedByEmergency(me))) return deny("not_found", NOT_FOUND);
+    return { kind, label: `«${name}» 이(가) 회원님이 볼 수 있는 ${mine.label} 을(를) 읽으려고 합니다`, approver: me, standing: false, lender: me };
+  }
+  if (!me) return deny("identity_not_proven", PROVE_FIRST);
+  if (kind === "personal") {
+    return { kind, label: capability === "browser" ? `«${name}» 이(가) 회원님의 브라우저로 일하려고 합니다` : `«${name}» 이(가) 회원님의 연결된 계정으로 ${await toolTitle(capability)} 을(를) 하려고 합니다`, approver: me, standing: false, lender: me };
+  }
+  if (!run.privateOwner || audienceKey(run.output) === audienceKey(run.audience)) return { effect: "allow" };   // 좁혀 둔 답이 없다 — 공개를 따로 정할 것이 없다
+  if (run.privateOwner !== me) return deny("forbidden", "이 답에 쓴 자료를 빌려준 사람만 공개를 정할 수 있습니다");
+  return { kind, label: `«${name}» 이(가) 회원님의 자료로 만든 답을 이 자리에 올리려고 합니다`, approver: me, standing: false, lender: me };
+}
+async function toolTitle(name: string): Promise<string> {
+  const { toolCandidates } = await import("../../mcp/mcp-surface.js");
+  const t = toolCandidates().find((c) => c.name === name);
+  return t?.title ? `«${t.title}»(${name})` : `'${name}'`;
+}
+
+const R_COLS = `id, run_id, conversation_id, agent_id, requester, requester_key, kind, capability, resource, audience, audience_key, title, reason, approver, choices, status, choice, decided_by, decided_at, created_at, expires_at`;
+async function askOf(r: Row): Promise<ApprovalAsk> {
+  const requester = r.requester as ActorRef;
+  return {
+    approvalId: approvalId(r.id), title: r.title, reason: r.reason, resource: r.resource, audienceText: audienceText(r.audience as Audience, provenMember(requester)),
+    choices: r.choices as ApprovalChoice[], approvers: await approversOf(r.approver, requester), expiresAt: iso(r.expires_at),
+    delivery: isLent(r.kind as AccessKind) ? "private" : "thread",
+  };
+}
+
+/** 이 실행이 이 일을 해도 되나 — 되면 allow, 안 되면 deny, 사람이 정할 일이면 승인 요청을 하나 만든다(같은 것이 기다리고 있으면 그것). */
+export async function authorize(i: AuthorizeInput): Promise<AuthorizeResult> {
+  const run = await loadRun(i.runId);
+  if (!run || run.closed) return deny("no_such_run", "이미 끝난 실행입니다");
+  //  다른 사람의 말은 이 실행의 권한을 바꾸지 못한다 — 대화에 함께 있어도 요청한 사람이 아니면 청하지도 못한다.
+  if (actorKey(i.actorRef) !== run.requesterKey) return deny("not_requester", "이 실행을 부탁한 사람의 요청이 아닙니다");
+  if (!withinPlace(i.audience, run.audience, run.requesterMember)) return deny("audience", "이 대화의 자리나 요청한 본인에게만 보이게 정할 수 있습니다");
+  const agent = await agentById(run.agentId);
+  if (!agent || ["paused", "retired"].includes(String(agent.stage))) return deny("agent_stopped", "이 에이전트는 지금 멈춰 있습니다");
+  const capability = String(i.capability ?? "").trim(), resource = String(i.resource ?? "").trim() || ANY;
+  const w = await weigh(run, agent, capability, resource);
+  if ("effect" in w) return w;
+  if (await findGrant({ ...run, audience: i.audience }, capability, resource)) return { effect: "allow" };
+  const reason = cleanReason(i.reason);
+  if (!reason) return deny("reason_required", "왜 필요한지 한 문장으로 적어야 청할 수 있습니다");
+  const aKey = audienceKey(i.audience);
+  const refused = (await itemsPool.query(
+    `SELECT 1 FROM agent_access_request WHERE status = 'denied' AND agent_id = $1 AND requester_key = $2 AND capability = $3 AND resource = $4 AND audience_key = $5
+        AND (run_id = $6 OR conversation_id = $7) LIMIT 1`, [run.agentId, run.requesterKey, capability, resource, aKey, run.runId, run.conversationId])).rows[0];
+  if (refused) return deny("refused_before", "이 대화에서 이미 거절된 요청입니다. 다시 묻지 말고 지금 가진 권한으로 할 수 있는 방법을 찾으세요");
+  const choices = choicesOf(w.kind, { conversation: run.conversationId !== null, external: i.audience.hasExternal, standing: w.standing });
+  const ask = await withTx(async (tx) => {
+    //  같은 실행의 요청을 한 줄로 세운다 — 동시에 여럿을 청해도 상한과 «같은 것은 하나» 가 지켜진다.
+    await tx.query(`SELECT 1 FROM agent_run_policy WHERE run_id = $1 AND closed_at IS NULL FOR UPDATE`, [run.runId]);
+    await tx.query(`UPDATE agent_access_request SET status = 'expired' WHERE run_id = $1 AND status = 'pending' AND expires_at <= now()`, [run.runId]);
+    const same = (await tx.query(`SELECT ${R_COLS} FROM agent_access_request WHERE run_id = $1 AND capability = $2 AND resource = $3 AND audience_key = $4 AND status = 'pending'`, [run.runId, capability, resource, aKey])).rows[0] as Row | undefined;
+    if (same) return same;
+    const waiting = Number((await tx.query(`SELECT count(*)::int AS n FROM agent_access_request WHERE run_id = $1 AND status = 'pending'`, [run.runId])).rows[0].n);
+    if (waiting >= PENDING_MAX) return null;
+    return (await tx.query(
+      `INSERT INTO agent_access_request(run_id, conversation_id, agent_id, requester, requester_key, kind, capability, resource, audience, audience_key, title, reason, approver, choices, expires_at)
+         VALUES ($1,$2,$3,$4::jsonb,$5,$6,$7,$8,$9::jsonb,$10,$11,$12,$13,$14::jsonb, now() + ($15::int * interval '1 second')) RETURNING ${R_COLS}`,
+      [run.runId, run.conversationId, run.agentId, JSON.stringify(run.requester.actor), run.requesterKey, w.kind, capability, resource, JSON.stringify(i.audience), aKey, w.label, reason, w.approver,
+        JSON.stringify(choices), Math.floor(REQUEST_TTL_MS / 1000)])).rows[0] as Row;
+  });
+  if (!ask) return deny("too_many", `한 번에 ${PENDING_MAX}개까지만 물을 수 있습니다. 앞서 물은 것의 답을 먼저 기다리세요`);
+  return { effect: "approval_required", ...(await askOf(ask)) };
+}
+
+// ── 판정 ───────────────────────────────────────────────────────────────────────────────────
+export type DecidedListener = (runId: string, approvalId: string, result: DecideResult) => Promise<void>;
+let decidedListener: DecidedListener | null = null;
+/** 판정함(웹)에서 정한 것을 실행 코어가 알게 한다 — 메신저 버튼으로 온 판정은 실행 코어가 스스로 부른 것이라 여기로 알리지 않는다. */
+export function onAccessDecided(fn: DecidedListener | null): void { decidedListener = fn; }
+
+const EXPIRED = "지난 요청입니다. 필요하면 다시 부탁해 주세요";
+const NOT_ALLOWED: DecideResult = { status: "not_allowed", message: "이 요청을 정할 수 있는 사람이 아닙니다" };
+
+/**
+ * 판정한다 — 누른 사람의 지금 자격을 보고, 한 번만 적는다. 자격이 없는 사람에게는 그 요청이 어떤 상태인지도 말하지 않는다.
+ *  자격 · 상황은 먼저 읽고, 마지막에 «아직 기다리는 중일 때만» 바꾸는 한 문장으로 자리를 잡는다 — 동시에 누른 둘 가운데 하나만 잡는다. 읽는 동안 연결을 쥐고
+ *  다른 연결을 기다리지 않는다(여럿이 한꺼번에 누르면 연결 풀이 서로를 기다리다 멈춘다).
+ */
+export async function decide(approval: string, verifiedActor: ActorRef, choice: ApprovalChoice): Promise<DecideResult> {
+  const id = rowIdOf(approval);
+  const who = await activePerson(provenMember(verifiedActor));
+  if (id === null || !who) return NOT_ALLOWED;
+  const read = async (): Promise<Row | undefined> => (await itemsPool.query(`SELECT ${R_COLS} FROM agent_access_request WHERE id = $1`, [id])).rows[0] as Row | undefined;
+  const r = await read();
+  const agent = r ? await agentById(Number(r.agent_id)) : null;
+  if (!r || !agent) return NOT_ALLOWED;
+  const kind = r.kind as AccessKind, lent = isLent(kind);
+  //  지금의 자격 — 빌려주는 것은 그 본인만(관리자도 남의 자료 · 계정을 빌려주지 못한다). 손발은 지금의 판정자나 관리자, 바깥 쓰기는 관리자.
+  const judge = lent ? String(r.approver) : kind === "tool" ? await toolJudge(agent) : "role:admin";
+  if (!(lent ? who.id === judge : who.admin || who.id === judge)) return NOT_ALLOWED;
+  const settled = (x: Row): DecideResult | null => (x.status === "granted" ? { status: "already", message: "이미 허용한 요청입니다" } : x.status === "denied" ? { status: "already", message: "이미 거절한 요청입니다" }
+    : x.status !== "pending" || new Date(x.expires_at).getTime() <= Date.now() ? { status: "expired", message: EXPIRED } : null);
+  const expire = async (message: string): Promise<DecideResult> => { await itemsPool.query(`UPDATE agent_access_request SET status = 'expired' WHERE id = $1 AND status = 'pending'`, [id]); return { status: "expired", message }; };
+  const before = settled(r);
+  if (before) return before.status === "expired" ? expire(EXPIRED) : before;
+  const run = await loadRun(r.run_id);
+  if (!run || run.closed) return expire(EXPIRED);
+  if (!(r.choices as string[]).includes(choice)) return { status: "not_allowed", message: "이 요청에서는 고를 수 없는 답입니다" };
+  if (choice !== "deny") {
+    //  청할 때와 지금 사이에 바뀐 것 — 그 자료를 더는 못 보거나, 그 일이 금지됐거나, 에이전트가 멈췄으면 허용할 것이 없다.
+    if (["paused", "retired"].includes(String(agent.stage))) return { status: "expired", message: "이 에이전트는 지금 멈춰 있습니다" };
+    const w = await weigh(run, agent, r.capability, r.resource);
+    if ("effect" in w && w.effect !== "allow") return expire("그 사이 상황이 바뀌어 허용할 수 없는 요청이 됐습니다");
+  }
+  //  자리를 잡는다 — 아직 기다리는 중이고, 기한 안이고, 실행이 열려 있을 때만.
+  const claim = `UPDATE agent_access_request r SET status = $2, choice = $3, decided_by = $4, decided_at = now() WHERE r.id = $1 AND r.status = 'pending' AND r.expires_at > now()
+    AND EXISTS (SELECT 1 FROM agent_run_policy p WHERE p.run_id = r.run_id AND p.tenant_id = r.tenant_id AND p.closed_at IS NULL) RETURNING r.id`;
+  const lost = async (): Promise<DecideResult> => { const now = await read(); return (now && settled(now)) ?? { status: "expired", message: EXPIRED }; };
+  if (choice === "deny") return (await itemsPool.query(claim, [id, "denied", choice, who.id])).rowCount ? { status: "denied" } : lost();
+  if (choice === "always") {
+    if (!(await itemsPool.query(claim, [id, "granted", choice, who.id])).rowCount) return lost();
+    try {
+      const change = await makeStanding(agent, kind, r.capability, r.resource, who, `${r.reason} (권한 요청 ${approval})`);
+      await itemsPool.query(`UPDATE agent_access_request SET change_request_id = $2 WHERE id = $1`, [id, change]);
+    } catch (e) {
+      //  설정이 바뀌지 않았으면 허용한 것이 아니다 — 자리를 놓아 다시 정할 수 있게 한다.
+      await itemsPool.query(`UPDATE agent_access_request SET status = 'pending', choice = NULL, decided_by = NULL, decided_at = NULL WHERE id = $1`, [id]);
+      throw e;
+    }
+    return { status: "granted", choice, expiresAt: null };
+  }
+  const expires = new Date(Date.now() + GRANT_TTL_MS).toISOString();
+  const won = await withTx(async (tx) => {
+    if (!(await tx.query(claim, [id, "granted", choice, who.id])).rowCount) return false;
+    await tx.query(
+      `INSERT INTO agent_access_grant(request_id, lifetime, run_id, conversation_id, agent_id, requester_key, kind, capability, resource, audience, audience_key, lender, granted_by, expires_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11,$12,$13,$14)`,
+      [id, choice, choice === "once" ? r.run_id : null, choice === "conversation" ? r.conversation_id : null, r.agent_id, r.requester_key, kind, r.capability, r.resource,
+        JSON.stringify(r.audience), r.audience_key, lent ? who.id : null, who.id, expires]);
+    return true;
+  });
+  if (!won) return lost();
+  if (kind === "publish") await setOutput(run.runId, r.audience as Audience);
+  return { status: "granted", choice, expiresAt: expires };
+}
+
+/** 계속 허용 — 기존 변경안 판정을 그대로 탄다(누른 사람이 그 변경의 판정 주체여야 확정된다). 그 에이전트의 다른 설정은 건드리지 않는다. */
+async function makeStanding(agent: Row, kind: AccessKind, capability: string, resource: string, who: Person, reason: string): Promise<number | null> {
+  const { call } = await import("./index.js");
+  let patch: Row;
+  if (kind === "external_write") {
+    const [bridge, channel] = parseResource(resource)!.id.split("/");
+    patch = { writes: normalizeWrites([...(Array.isArray(agent.writes) ? agent.writes : []), { bridge, places: [channel] }]).writes };
+  } else patch = { tools: [...new Set([...(Array.isArray(agent.tools) ? (agent.tools as string[]) : []), capability])] };
+  const out = (await call("agent_define", { surface: "web", member: who.id, admin: who.admin, agent: null }, { key: agent.key, ...patch, reason, apply: true })) as Row;
+  if (out?.status !== "applied") throw new Error(`계속 허용이 확정되지 않았다(${String(out?.status)})`);
+  return Number(out.change_request_id) || null;
+}
+
+/** 판정함(웹)에서 정한다 — 정한 뒤 실행 코어에 알려 기다리던 실행을 잇게 한다. */
+export async function decideFromInbox(approval: string, memberId: string, choice: ApprovalChoice): Promise<DecideResult> {
+  const p = await activePerson(memberId);
+  if (!p) return NOT_ALLOWED;
+  const out = await decide(approval, refOf(p), choice);
+  if ((out.status === "granted" || out.status === "denied") && decidedListener) {
+    const id = rowIdOf(approval);
+    const run = (await itemsPool.query(`SELECT run_id FROM agent_access_request WHERE id = $1`, [id])).rows[0] as { run_id: string } | undefined;
+    if (run) await decidedListener(run.run_id, approval, out).catch((err: unknown) => logger.warn({ err: String(err), approval }, "[access] 판정을 실행에 알리지 못했다(판정은 저장됐다)"));
+  }
+  return out;
+}
+
+// ── 철회 ───────────────────────────────────────────────────────────────────────────────────
+/** 허용을 거둔다 — 빌려준 본인 · 허용한 사람 · 그 에이전트의 책임자 · 관리자. 거둔 직후의 다음 호출부터 막힌다. 그 허용으로 구운 좁은 토큰도 함께 죽는다. */
+export async function revokeGrant(grantId: string, memberId: string): Promise<"revoked" | "already" | "not_found"> {
+  if (!/^[1-9]\d{0,14}$/.test(grantId)) return "not_found";
+  const who = await activePerson(memberId);
+  const g = (await itemsPool.query(`SELECT g.*, a.sponsor_member FROM agent_access_grant g JOIN agent a ON a.id = g.agent_id WHERE g.id = $1`, [grantId])).rows[0] as Row | undefined;
+  if (!who || !g || !(who.admin || [g.lender, g.granted_by, g.sponsor_member].includes(who.id))) return "not_found";   // 남의 허용은 있는지도 말하지 않는다
+  return (await endGrants(`id = $1`, [grantId], who.id, "revoked")) > 0 ? "revoked" : "already";
+}
+/** 그 조건의 살아 있는 허용을 끝내고 그 허용의 토큰을 거둔다. */
+async function endGrants(where: string, params: unknown[], by: string, why: string): Promise<number> {
+  const rows = (await itemsPool.query(
+    `UPDATE agent_access_grant SET ended_at = now(), ended_by = $${params.length + 1}, ended_why = $${params.length + 2} WHERE ended_at IS NULL AND ${where} RETURNING id`, [...params, by, why])).rows as Array<{ id: string }>;
+  const { revokeRunTokens } = await import("../../org/store/tokens.js");
+  for (const r of rows) await revokeRunTokens({ ws: currentWorkspaceId(), grant: String(r.id) });
+  return rows.length;
+}
+/** 실행이 끝났다 — «이번만» 허용과 기다리던 요청을 끝낸다. */
+export async function endRunAccess(runId: string): Promise<void> {
+  await endGrants(`lifetime = 'once' AND run_id = $1`, [runId], "system", "run_closed");
+  await itemsPool.query(`UPDATE agent_access_request SET status = 'expired' WHERE run_id = $1 AND status = 'pending'`, [runId]);
+}
+
+// ── 보기 ───────────────────────────────────────────────────────────────────────────────────
+/** 그 사람이 지금 정할 요청 — 판정함이 변경안과 함께 보인다. */
+export async function pendingFor(memberId: string): Promise<Array<ApprovalAsk & { agent: { key: string; name: string }; requester: string; kind: AccessKind; askedAt: string }>> {
+  const who = await activePerson(memberId);
+  if (!who) return [];
+  const rows = (await itemsPool.query(
+    `SELECT ${R_COLS.split(", ").map((c) => `r.${c}`).join(", ")}, a.key AS agent_key, a.name AS agent_name, a.sponsor_member
+       FROM agent_access_request r JOIN agent a ON a.id = r.agent_id JOIN agent_run_policy p ON p.run_id = r.run_id AND p.tenant_id = r.tenant_id
+      WHERE r.status = 'pending' AND r.expires_at > now() AND p.closed_at IS NULL ORDER BY r.id`)).rows as Row[];
+  const out: Array<ApprovalAsk & { agent: { key: string; name: string }; requester: string; kind: AccessKind; askedAt: string }> = [];
+  for (const r of rows) {
+    const lent = isLent(r.kind as AccessKind);
+    const judge = lent ? r.approver : r.kind === "tool" ? await toolJudge((await agentById(Number(r.agent_id)))!) : "role:admin";
+    if (!(who.id === judge || (judge === "role:admin" && who.admin))) continue;
+    const requester = r.requester as ActorRef;
+    out.push({ ...(await askOf(r)), agent: { key: r.agent_key, name: r.agent_name }, requester: requester.displayName || requester.memberId || requester.externalId, kind: r.kind, askedAt: iso(r.created_at) });
+  }
+  return out;
+}
+
+export interface GrantView { id: string; agent: { key: string; name: string }; title: string; reason: string; kind: AccessKind; lifetime: "once" | "conversation"; audienceText: string; requester: string; lender: string | null; grantedBy: string; grantedAt: string; expiresAt: string; usedAt: string | null; used: number }
+/** 살아 있는 허용 — 거둘 수 있는 사람에게만 보인다(빌려준 본인 · 허용한 사람 · 책임자 · 관리자). agentKey 를 주면 그 에이전트의 것만. */
+export async function grantsFor(memberId: string, agentKey: string | null = null): Promise<GrantView[]> {
+  const who = await activePerson(memberId);
+  if (!who) return [];
+  const rows = (await itemsPool.query(
+    `SELECT g.*, r.title, r.reason, r.requester, a.key AS agent_key, a.name AS agent_name FROM agent_access_grant g JOIN agent_access_request r ON r.id = g.request_id JOIN agent a ON a.id = g.agent_id
+      WHERE g.ended_at IS NULL AND g.expires_at > now() AND ($1::boolean OR g.lender = $2 OR g.granted_by = $2 OR a.sponsor_member = $2) AND ($3::text IS NULL OR a.key = $3) ORDER BY g.id DESC LIMIT 200`,
+    [who.admin, who.id, agentKey])).rows as Row[];
+  return rows.map((g) => {
+    const requester = g.requester as ActorRef, mine = g.lender === who.id || g.granted_by === who.id || provenMember(requester) === who.id;
+    //  남이 빌려준 자료의 이름은 책임자 · 관리자에게도 싣지 않는다 — 거둘 수 있을 만큼(누가 · 언제 · 어떤 종류)만 안다.
+    const hide = isLent(g.kind as AccessKind) && !mine;
+    return { id: String(g.id), agent: { key: g.agent_key, name: g.agent_name }, title: hide ? "본인이 빌려준 자료 · 계정" : g.title, reason: hide ? "" : g.reason, kind: g.kind, lifetime: g.lifetime,
+      audienceText: audienceText(g.audience as Audience, provenMember(requester)), requester: requester.displayName || requester.memberId || requester.externalId, lender: g.lender ?? null, grantedBy: g.granted_by,
+      grantedAt: iso(g.granted_at), expiresAt: iso(g.expires_at), usedAt: g.used_at ? iso(g.used_at) : null, used: Number(g.used_n) };
+  });
+}
+
+/** 쓴 허용이 답을 볼 범위를 좁히는가 — 이 자리가 아니라 본인에게만 허용한 것이면 그렇다. */
+export const narrowsTo = (g: Grant, run: Pick<RunRow, "audience">): boolean => audienceKey(g.audience) !== audienceKey(run.audience);
+export { PUBLISH, isOnlyMember };

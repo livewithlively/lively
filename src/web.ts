@@ -431,7 +431,8 @@ export function registerWebUi(app: express.Express, verifier: BearerVerifier): v
       //  #5827 — 워크스페이스 스위치로 꺼진 기능은 입력을 읽기 전에 «없는 주소» 로 답한다(Capability.gate — 단 능력만).
       if (cap.gate) await cap.gate();
       const input = mount.parse(req); // 기존 qstr/qint/parseMappingBody 검증 그대로(HttpError → wrap)
-      const user = userOf(req);
+      const caller = userOf(req);
+      let user = caller;
       // B3 defense-in-depth: 미들웨어(mw)에 더해 핸들러 경계에서도 scope 재확인(단일층 의존 제거).
       if (!capAllowed(user, cap)) {
         throw new HttpError(403, capDenialText(user, cap, "rest"));
@@ -441,7 +442,9 @@ export function registerWebUi(app: express.Express, verifier: BearerVerifier): v
         throw new HttpError(403, "정적 토큰으로는 관리/런타임 변경이 불가합니다 — 접속 해제할 수 있는 발급 토큰(lvk_)을 사용하세요");
       }
       // #1780: 앱 세션 토큰이면 그 앱 grant 의 도구 allowlist 로 축소(MCP 핸들러와 같은 판정 — 표면 간 일관). 일반 세션은 통과.
-      await requireAppTool(user, cap.name);
+      //  #6666: 실행 토큰이면 실행 · 허용을 지금 다시 본다. 본인이 빌려준 자료를 여는 호출만 주체가 그 사람으로 바뀐다(그때는 그 사람의 권한으로 다시 잰다).
+      user = await requireAppTool(user, cap.name, { args: input, writes: isReadOnlyBlocked(cap) });
+      if (user !== caller && !capAllowed(user, cap)) throw new HttpError(403, capDenialText(user, cap, "rest"));
       //  #5100: 맥락 범위를 선언한 앱 토큰이면 범위를 못 지키는 도구(휴지통 · 실행 취소 · 사용 내역 등)는 핸들러 전에 403 — 거절 기록은 여기서(source web).
       await assertAppContextSafeTool(user, cap.name, "web");
       // #4135 — 기록의 주인은 세션을 연 사람이다. MCP 어댑터와 **같은 판정**을 REST 에도 건다(리뷰 지적): 스크립트는 토큰과
@@ -456,7 +459,7 @@ export function registerWebUi(app: express.Express, verifier: BearerVerifier): v
       //  #5100 앱 맥락 범위 — 앱 토큰(앱 서버 · 앱 작업이 부르는 REST)이면 그 앱의 읽기 범위 안에서 돌린다. 앱 토큰이 아니면 그대로.
       res.json(await runWithAppReadScope(user, () => cap.handler(input, user, {
         source: "web",
-        actor: user.userId || user.email,
+        actor: caller.userId || caller.email,
         // 세션(#852) — REST(스크립트)도 x-lively-session 을 실으면 MCP 와 같은 규칙으로 기록된다(형식 검증 + 소비처 canAttach).
         //  ⚠ agent 는 일부러 안 채운다 — 여기서 User-Agent 를 읽으면 curl/스크립트의 UA("curl/8.4.0")가
         //   author_agent 를 이겨 버린다(normalizeHarness 는 모르는 값을 원문 보존). REST 는 body.author_agent 폴백 유지.
