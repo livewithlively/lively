@@ -7,7 +7,7 @@
 //   E4 승인 — 승인할 사람만 · 판정이 실행 정책까지 간다   E5 중단 — 실행기가 멎은 뒤에만 «중단했어요»   E6 끝난 뒤의 답글은 새 실행
 //   E7 같은 스레드에서 말하는 사람이 바뀌고 글에 계정을 적어도 에이전트에 지정된 계정 그대로   E8 쓸 수 있는 계정이 없으면 시작하지 않고 고정 문장   E9 DM 과 채널의 말이 섞이지 않는다
 //   E10 쓰는 동안 이어서 보인다(굵은 글씨의 별표 가운데서 끊겨도) · 도중에 보탠 말의 답은 새 글로 · 끝에 고쳐 쓰지 않는다
-//   E12 봇 글 신호 → 에이전트의 업무로 돌고 답은 그 스레드에 · 도는 중의 같은 신호는 조용히 넘긴다 · 그 스레드에 사람이 이어 부르면 앞 답을 아는 새 실행   E11 승인을 기다리는 동안의 글은 보이지 않고 끝 답에도 섞이지 않는다
+//   E12 봇 글 신호 → 에이전트의 업무로 돌고 답은 그 스레드에 · 도는 중의 같은 신호는 건너뛰고 그 스레드에 남긴다 · 그 스레드에 사람이 이어 부르면 앞 답을 아는 새 실행   E11 승인을 기다리는 동안의 글은 보이지 않고 끝 답에도 섞이지 않는다
 import { flowTest, J, sleep, until } from "./test-world.mjs";
 
 await flowTest("me", async ({ chk, slack, owner, U1, W1, connectRuntime, withTenant, T1, event, mention, reply, dm, press, quiet, conv, port }) => {
@@ -82,7 +82,7 @@ await flowTest("me", async ({ chk, slack, owner, U1, W1, connectRuntime, withTen
   { await conv({ bot_events: true }); await owner(`INSERT INTO org_bridge_agent_route(tenant_id, bridge_id, seq, agent_key, match, routine) VALUES ($1,'liv',1,'liv','{"on":"message","from_bot":true,"bots":["BREMIND"],"text_has":"점검"}'::jsonb,'daily')`, [W1]);
     const n = exec.started.length, ts = slack.newTs(), bot = (o) => event({ type: "message", subtype: "bot_message", channel: "C1", channel_type: "channel", bot_id: "BREMIND", text: "매일 점검 시간입니다", ...o }); await bot({ ts }); const s = await started(n + 1);
     chk("E12 봇 글 신호가 에이전트의 업무로 돈다 — 할 일은 설정에서, 온 글은 덧붙여", exec.started.length === n + 1 && s.prompt.includes("오늘 것을 점검한다.") && s.prompt.includes("매일 점검 시간입니다") && s.requester.trigger === "event" && s.requester.actor.kind === "automation" && s.mode === "autonomous", [s.requester, s.mode, s.prompt.slice(0, 400)]);
-    const busy = slack.newTs(); await bot({ ts: busy }); await quiet(); await sleep(150); chk("E12 도는 중에 같은 신호가 또 오면 조용히 넘긴다", exec.started.length === n + 1 && slack.texts("C1", busy).length === 0, slack.texts("C1", busy));
+    const busy = slack.newTs(); await bot({ ts: busy }); const skip = await shown(busy, "건너뛰었어요"); chk("E12 도는 중에 같은 신호가 또 오면 새로 시작하지 않고 건너뛰었다고 남긴다", exec.started.length === n + 1 && skip.length === 1, skip);
     await end(s, { status: "done", text: "이상 없습니다. 어제 고친 것은 두 개입니다." }); const out = await shown(ts, "이상 없습니다"); chk("E12 답은 그 글의 스레드에 하나", out.length === 1, out);
     await mention("U0000002", "그 두 개가 뭐야?", { root: ts }); const q = await started(n + 2); chk("E12 그 스레드에서 사람이 이어 부르면 앞 답을 아는 새 실행 — 그 사람이 맡긴 일", q.runId !== s.runId && q.requester.actor.memberId === "u2" && q.requester.trigger === "message" && q.prompt.includes("그 두 개가 뭐야?"), q.prompt.slice(0, 500));
     await end(q, { status: "done", text: "로그인과 검색입니다." }); await shown(ts, "로그인과 검색"); await owner(`DELETE FROM org_bridge_agent_route WHERE tenant_id = $1`, [W1]); await conv({}); }
