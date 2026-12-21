@@ -180,7 +180,7 @@ fs.writeFileSync(promptPath, J.prompt, { mode: 0o600 });
 //  같은 에이전트가 동시에 두 일을 하면 크롬이 profile 하나를 나눠 쓰지 못한다 — 쓰는 중이면 이 작업만의 빈 자리로 연다.
 const browserServer = (b) => {
   const has = (p) => { try { return fs.existsSync(p); } catch (e) { return false; } };
-  const exe = (process.platform === "darwin" ? ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/Applications/Chromium.app/Contents/MacOS/Chromium"] : ["/usr/bin/chromium", "/usr/bin/google-chrome", "/usr/bin/chromium-browser"]).find(has);
+  const exe = [process.env.LVLY_BROWSER].filter(Boolean).concat(process.platform === "darwin" ? ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/Applications/Chromium.app/Contents/MacOS/Chromium"] : ["/usr/bin/chromium", "/usr/bin/google-chrome", "/usr/bin/chromium-browser"]).find(has);
   const bin = (n) => String(process.env.PATH || "").split(path.delimiter).map((d) => path.join(d, n)).find(has);
   const cli = bin("playwright-mcp"), npx = cli ? null : bin("npx");
   if (!exe || !(cli || npx)) return null;
@@ -411,8 +411,21 @@ const onTurnEnd = async (ev) => {
   if (!said.size) endInput();
 };
 // 컴퓨터를 쓰는 에이전트는 셸로 다른 프로그램을 켜 둘 수 있다 — 제 묶음으로 띄워, 멈출 때와 끝날 때 묶음째 끊는다.
-const GROUP = !!J.computer && process.platform !== "win32";
-const signal = (sig) => { try { if (GROUP) process.kill(-child.pid, sig); else child.kill(sig); } catch (e) {} };
+//  셸이 띄운 것은 저마다 새 묶음이라 묶음 끊기가 닿지 않는다 — 이 작업의 표식을 물려받은 것(맥은 그 묶음까지)을 찾아 끊는다. 표식이 없는 것은 건드리지 않는다(사람의 프로그램일 수 있다).
+const GROUP = !!J.computer && process.platform !== "win32", MARK = "LVLY_JOB_MARK=" + require("crypto").randomUUID();
+if (GROUP) env.LVLY_JOB_MARK = MARK.slice(MARK.indexOf("=") + 1);
+const killGroup = (sig) => { try { if (GROUP) process.kill(-child.pid, sig); else child.kill(sig); } catch (e) {} };
+const killStrays = () => {
+  const hit = (pid) => { try { process.kill(pid, "SIGKILL"); } catch (e) {} };
+  try {
+    if (process.platform === "linux") {
+      for (const p of fs.readdirSync("/proc")) if (/^[0-9]+$/.test(p) && Number(p) !== process.pid) { let e = ""; try { e = fs.readFileSync("/proc/" + p + "/environ", "latin1"); } catch (x) {} if (e.includes(MARK)) hit(Number(p)); }
+    } else {
+      const rows = cp.execFileSync("/bin/ps", ["eww", "-axo", "pgid=,command="], { encoding: "utf8", maxBuffer: 1 << 27, timeout: 10000 }).split("\n");
+      for (const g of new Set(rows.filter((l) => l.includes(MARK)).map((l) => Number(l.trim().split(" ")[0])))) if (g > 1) hit(-g);
+    }
+  } catch (e) {}
+};
 try {
   const stdio = [LIVE ? "pipe" : fs.openSync(promptPath, "r"), "pipe", "pipe"];
   if (seatToken) { stdio.push("ignore"); stdio.push("pipe"); }
@@ -424,8 +437,8 @@ try {
 const kill = (why) => {
   if (stopped || !child) return;
   stopped = why;
-  signal("SIGTERM");
-  setTimeout(() => signal("SIGKILL"), 10000).unref();
+  killGroup("SIGTERM");
+  setTimeout(() => killGroup("SIGKILL"), 10000).unref();
 };
 const finish = async (code, signal) => {
   clearTimeout(deadline);
@@ -441,7 +454,7 @@ const finish = async (code, signal) => {
     cost_usd: typeof last.total_cost_usd === "number" ? last.total_cost_usd : null,
     usage: last.usage && typeof last.usage === "object" ? last.usage : null,
   } : null;
-  if (GROUP && child) signal("SIGKILL");
+  if (GROUP && child) { killGroup("SIGKILL"); killStrays(); }
   await saveTranscript();
   await call("result", { exit_code: code, signal: signal || null, stopped, conversation_id: conv, model, result: r, stderr_tail: errTail.slice(-J.stderrMax), tail: tail.join("\n"), transcript_note: tNote ? tNote.slice(-1000) : null, steps, ...(LIVE ? { read: readIds } : {}) }, 24);
   clearInterval(ticker);
