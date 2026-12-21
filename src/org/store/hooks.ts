@@ -2,6 +2,8 @@
 //  (#1313 R18) 구 org/store.ts 에서 verbatim 분리.
 import { itemsPool } from "../../db/client.js";
 import { audit, sha256, type WriteCtx } from "./audit.js";
+import { effectiveVisible } from "../asset-visibility.js";
+import { ruleKey, rulesFor } from "./harness-rules.js";
 
 // ════════ 커스텀 훅 — org_hook ════════
 // #1689 — opencode(#1519 때 누락)·antigravity 보강 · #1701 grok · #4927 cursor. delivery/shared.ts HOOK_HARNESSES 와 일치 유지.
@@ -72,21 +74,20 @@ export async function listOrgHooks(): Promise<OrgHook[]> {
 }
 
 // 런너 fetch 용 — enabled 훅만. harness 지정 시 그 하네스 또는 'all' 만. memberId 지정 시 per-member 유효성
-//  적용(#699): 개인 오버라이드(org_asset_pref) 있으면 그 state, 없으면 target_members(NULL/빈=전원). enabled=false=마스터킬.
+//  적용(#699) — 판정은 org/asset-visibility.effectiveVisible(배정 규칙 #6666 · 개인 오버라이드 · target_members). enabled=false=마스터킬.
 export async function listEnabledHooks(harness?: string, memberId?: string | null): Promise<OrgHook[]> {
+  const rules = await rulesFor({ member: memberId ?? null }, ["hook"]);
   const r = await itemsPool.query(
-    `SELECT ${HOOK_COLS_Q} FROM org_hook h
+    `SELECT ${HOOK_COLS_Q}, p.state AS pref_state FROM org_hook h
        LEFT JOIN org_asset_pref p ON p.target_kind='org_hook' AND p.ref_id=h.id AND p.member_id=$2
       WHERE h.enabled=true
         AND (to_jsonb(h)->>'agent_key') IS NULL   -- #5827 4단계 — 주인 에이전트가 있는 훅은 아직 돌리지 않는다(머신의 훅은 기본 에이전트의 것만)
         AND ($1::text IS NULL OR h.harness=$1 OR h.harness='all')
-        AND (CASE WHEN p.member_id IS NOT NULL THEN p.state
-                  ELSE (h.target_members IS NULL OR jsonb_array_length(h.target_members)=0
-                        OR ($2::text IS NOT NULL AND h.target_members @> to_jsonb($2::text))) END)
       ORDER BY h.sort, h.id`,
     [harness ?? null, memberId ?? null],
   );
-  return r.rows.map(mapHook);
+  return r.rows.filter((row) => effectiveVisible({ enabled: true, targetMembers: Array.isArray(row.target_members) ? row.target_members : null, memberId: memberId ?? null,
+    override: typeof row.pref_state === "boolean" ? row.pref_state : null, rule: rules.get(ruleKey("hook", String(row.id))) ?? null })).map(mapHook);
 }
 
 export async function getOrgHook(id: string): Promise<OrgHook | null> {

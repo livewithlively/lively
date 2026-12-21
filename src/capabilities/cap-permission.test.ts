@@ -28,6 +28,7 @@ import { needForExternalTool } from "./permission-map.js";
 import { requireNeed, type LivelyUser } from "../context.js";
 import { SCOPES, type Scope } from "../auth/scopes.js";
 import { permits, ROLE_GRANTS, type Grants } from "../auth/permissions.js";
+import { itemsPool } from "../db/client.js";
 
 const caps: Capability[] = [...registry.values()];
 const scoped = caps.filter((c) => c.scope !== null);
@@ -175,7 +176,12 @@ test("C8 requireNeed — 막히면 종전 꼴의 문구로 던진다", () => {
   assert.doesNotThrow(() => requireNeed(user({ scopes: [] }), null, "items"), "요구가 없으면 통과");
 });
 
-test("C9 배선 — MCP 어댑터에 등록된 핸들러가 이 판정을 실제로 쓴다", async () => {
+test("C9 배선 — MCP 어댑터에 등록된 핸들러가 이 판정을 실제로 쓴다", async (t) => {
+  //  #6666 — 핸들러는 권한 다음에 «이 워크스페이스가 이 사람의 AI 에게 금지한 도구인가» 를 DB 에서 본다. 그 표 하나만 여기서 대신 답한다(기본 = 규칙 없음).
+  //   규칙이 하나도 없으면 3초 동안 다시 묻지 않으므로 규칙을 바꾼 뒤에는 시계를 넘긴다.
+  let rules: Array<Record<string, unknown>> = [];
+  t.mock.timers.enable({ apis: ["Date"] });
+  t.mock.method(itemsPool, "query", async (sql: string) => { assert.match(sql, /FROM org_harness_rule/, "이 길이 읽는 표는 배정 규칙 하나다"); return { rows: rules }; });
   // 본체가 돌았는지 볼 수 있는 탐침 기능 둘(조회 · 변경)을 등록부에 잠깐 넣는다. scope memory · 표에 없는 이름 → 기본 배정(맥락).
   const ran: string[] = [];
   const probe = (name: string, mutates: boolean): Capability => ({
@@ -200,6 +206,12 @@ test("C9 배선 — MCP 어댑터에 등록된 핸들러가 이 판정을 실제
     assert.equal(await call(READ, user({ scopes: ["memory"] })), "ran");
     assert.equal(await call(WRITE, user({ scopes: ["memory"] })), "ran");
     assert.deepEqual(ran, [READ, WRITE]);
+    // #6666 — 권한이 되어도 금지로 배정된 도구는 본체에 닿지 않는다(다른 도구는 그대로)
+    t.mock.timers.tick(3_001);
+    rules = [{ asset_kind: "tool", asset_id: WRITE, subject_kind: "people", subject_id: "", rule: "forbid" }];
+    assert.match(await call(WRITE, user({ scopes: ["memory"] })), /쓰지 않기로 정했습니다/);
+    assert.deepEqual(ran, [READ, WRITE], "금지된 호출은 본체를 돌리지 않는다");
+    rules = [];
     assert.match(await call(READ, user({ userId: "carol", scopes: ["context", "admin"] })), /^Forbidden: user 'carol' lacks scope 'memory'$/);
     assert.deepEqual(ran, [READ, WRITE], "막힌 호출은 본체를 돌리지 않는다");
     // 새 주체 — 맥락 보기만: 조회는 돌고 변경은 막힌다(사본에 memory 가 있어도)

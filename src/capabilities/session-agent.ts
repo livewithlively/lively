@@ -14,6 +14,7 @@ import { agentRecordEnabled, AGENT_RECORD_APP_ID } from "../v6/record/enabled.js
 import { effectiveRequesters, personMayRequest } from "../v6/record/agent-spec.js";
 import { teamsOfMember } from "../v6/record/agent-run.js";
 import { agentContextMd, agentSkillOf, attachSessionAgent, bumpSessionContext, detachSessionAgent, sessionAgentState } from "../v6/record/session-agent.js";
+import { readDefaultAgent } from "../v6/record/default-agent.js";
 import { addToolGate } from "../mcp/mcp-surface.js";
 
 async function requireOn(): Promise<void> {
@@ -94,7 +95,12 @@ const sessionAgent: Capability = {
     await requireOn();
     const { session, member } = await sessionOf(user, ctx, input);
     const { key, usable } = await sessionAgentState(session, member);
-    if (!key) return { session, agent: null, default: true, note: "붙인 에이전트가 없다 — 기본 에이전트(조직 하네스 그대로)로 일한다" };
+    //  (#6666) 붙인 것이 없으면 이 워크스페이스의 기본 에이전트다. 누구인지 알려 주되, 이 세션이 쓰는 도구 · 하네스 · 기록의 주인은 종전 그대로(사람)다.
+    if (!key) {
+      const base = await readDefaultAgent();
+      return { session, agent: base ? { key: base.key, name: base.name, stage: base.stage } : null, default: true,
+        note: `붙인 에이전트가 없다 — 기본 에이전트${base ? ` «${base.name}»` : ""}(조직 하네스 그대로)로 일한다. 기록 · 지식은 너와 대화하는 사람의 것으로 적힌다` };
+    }
     //  붙여 뒀어도 지금 그 에이전트로 일할 수 없으면(멈춤 · 물러남 · 요청 관계 밖) 기록 · 지식은 사람의 것으로 적힌다 — 그대로 말한다(격리 리뷰 4단계 R1 F8).
     if (!usable) return { session, agent: { key }, default: true, usable: false,
       note: `붙여 둔 에이전트 '${key}' 로는 지금 일하지 않는다(멈춤 · 물러남 · 요청 관계 밖) — 기본 에이전트로 일하고 기록 · 지식은 사람의 것으로 적힌다. session_agent_detach 로 뗀다` };

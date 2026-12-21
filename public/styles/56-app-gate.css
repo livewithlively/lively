@@ -153,3 +153,18 @@
 
 /* 열린 뒤 «N초 뒤에 이 탭을 닫아요» — 숫자가 바뀌어도 줄이 흔들리지 않게(2026-12-09 원준 · 카운트다운). */
 .apg-count { font-variant-numeric: tabular-nums; }
+
+/* (#6584 원준 2026-12-21) 받기 얼굴 — 리브 얼굴 + 앱을 받아야 하는 까닭 세 가지. */
+.apg-card[data-step="get"] { width: min(520px, 100%); }
+.apg-liv { display: block; width: 88px; height: 88px; margin: 0 auto 18px; border-radius: 50%; background: color-mix(in srgb, var(--apg-accent) 16%, transparent); object-fit: cover; user-select: none; }
+.apg-why { display: flex; flex-direction: column; gap: 8px; margin: 22px 0 0; padding: 0; list-style: none; text-align: left; }
+.apg-why li { display: grid; grid-template-columns: 38px minmax(0, 1fr); align-items: start; gap: 13px; padding: 14px 16px; border-radius: 14px; background: var(--surface-2, rgba(18, 24, 38, .04)); }
+.apg-why li span { display: flex; flex-direction: column; gap: 3px; }
+.apg-why li b { font-size: 14.5px; font-weight: 700; color: var(--ink); letter-spacing: -.01em; }
+.apg-why li em { font-size: 13px; font-style: normal; line-height: 1.55; color: var(--ink-sub); word-break: keep-all; }
+.apg-why-ic { position: relative; display: block; width: 38px; height: 38px; border-radius: 11px; background: color-mix(in srgb, var(--apg-accent) 18%, var(--surface, #fff)); }
+.apg-why-ic::before { content: ''; position: absolute; inset: 9px; background: var(--ink); -webkit-mask: var(--m) center / contain no-repeat; mask: var(--m) center / contain no-repeat; }
+.apg-why-ic[data-ic="hand"] { --m: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 3l14 7-6 2-2 6z'/%3E%3Cpath d='M13 12l6 6'/%3E%3C/svg%3E"); }
+.apg-why-ic[data-ic="lock"] { --m: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='5' y='11' width='14' height='9' rx='2'/%3E%3Cpath d='M8 11V8a4 4 0 0 1 8 0v3'/%3E%3C/svg%3E"); }
+.apg-why-ic[data-ic="clock"] { --m: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='8'/%3E%3Cpath d='M12 8v4l3 2'/%3E%3C/svg%3E"); }
+.apg-card[data-step="get"] .apg-body { word-break: keep-all; text-wrap: balance; }

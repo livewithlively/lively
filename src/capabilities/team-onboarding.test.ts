@@ -33,7 +33,8 @@ import assert from "node:assert/strict";
 import { z } from "zod";
 import {
   makeTeamOnboardingCapability, teamOnboardingView, bridgeReady, GREETING_PENDING_MS, TEAM_ONBOARDING_TOOL,
-  type TeamOnboardingDeps, type StepResult,
+  type OnboardingAgent, type TeamOnboardingDeps, type StepResult,
+  teamSurveyDeps, TEAM_SURVEY_CHOICES, TEAM_SURVEY_KEY,
 } from "./team-onboarding.js";
 import { registry } from "./index.js";
 import { CAPABILITY_PERMISSIONS } from "./permission-map.js";
@@ -42,7 +43,7 @@ import { setTeamOnboardingFlagForTest } from "../org/team-onboarding/flag.js";
 import { teamOnboardingStateOf, type TeamOnboardingState } from "../org/team-onboarding/state.js";
 import {
   TEAM_AGENT_KEY, TEAM_AGENT_TOOLS, TEAM_BRIDGE_ID, DEFAULT_GREETING_EXAMPLES, GREETING_EXAMPLE_MAX,
-  teamAgentDefinition, teamBridgeInput, greetingExamples, greetingText, greetingRefusal,
+  teamAgentDefinition, teamBridgeInput, greetingExamples, greetingText, greetingRefusal, isGreeting,
 } from "../org/team-onboarding/plan.js";
 import { normalizeBridgeInput } from "../org/bridge/input.js";
 import { normalizeAgentRoutes, type AgentRoute } from "../org/bridge/agent-plan.js";
@@ -57,7 +58,7 @@ const BOT_TOKEN = ["xoxb", "1", "2", "faketokenfaketoken"].join("-");
 
 /** 가짜 세계 — 진행 기록 · 스위치 · 에이전트 · 다리 · 슬랙 채널을 기억하고, 바깥으로 나간 호출을 센다. */
 function world(o: Partial<{
-  flag: boolean; state: Partial<TeamOnboardingState>; recordOn: boolean; agent: { key: string; name: string; stage: string } | null;
+  flag: boolean; state: Partial<TeamOnboardingState>; recordOn: boolean; agent: { key: string; name: string; stage: string; external?: boolean } | null; keyTaken: boolean; openStatus: string;
   tokens: boolean; apiKey: boolean; switchFails: boolean; defineStatus: string; slack: "ok" | "not_in_channel" | "throw"; otherBridge: boolean; claimLost: boolean;
 }> = {}) {
   let now = Date.parse("2026-12-18T03:00:00.000Z");
@@ -65,13 +66,13 @@ function world(o: Partial<{
     flag: o.flag ?? true,
     state: teamOnboardingStateOf(o.state ?? null),
     recordOn: o.recordOn ?? false,
-    agent: o.agent ?? null as { key: string; name: string; stage: string } | null,
+    agent: (o.agent ? { ...o.agent, external: o.agent.external ?? true } : null) as OnboardingAgent | null,
     tokens: o.tokens ?? true, apiKey: o.apiKey ?? true, switchFails: o.switchFails ?? false, defineStatus: o.defineStatus ?? "applied",
     slack: o.slack ?? "ok" as "ok" | "not_in_channel" | "throw", claimLost: o.claimLost ?? false,
     bridge: (o.otherBridge ? { id: TEAM_BRIDGE_ID, transport: "slack_socket", app_id: "policy", route: "/api/x", enabled: true, agent_only: false, bot_token_ref: { owner: "gateway", kind: "k", scope_key: "x" } } : null) as BridgeRow | null,
     routes: [] as AgentRoute[],
     channelPosts: [] as Array<{ channel: string; text: string; ts: string }>,
-    calls: { flag: 0, readState: 0, switch: 0, define: [] as Array<Record<string, unknown>>, save: [] as Array<Record<string, unknown>>, post: 0, find: 0, audit: [] as Array<Record<string, unknown>>, stateWrites: 0, log: 0 },
+    calls: { flag: 0, readState: 0, switch: 0, define: [] as Array<Record<string, unknown>>, open: [] as string[], ensure: 0, asked: [] as string[], save: [] as Array<Record<string, unknown>>, post: 0, find: 0, audit: [] as Array<Record<string, unknown>>, stateWrites: 0, log: 0 },
     tick: (ms: number) => { now += ms; },
   };
   const d: TeamOnboardingDeps = {
@@ -84,10 +85,18 @@ function world(o: Partial<{
     setGreetingTs: async (ts) => { w.calls.stateWrites++; if (w.state.greeting) w.state.greeting.ts = ts; },
     recordOn: async () => w.recordOn,
     switchRecordOn: async () => { w.calls.switch++; if (w.switchFails) throw new Error("DB 가 응답하지 않습니다"); const changed = !w.recordOn; w.recordOn = true; return { changed, app: "installed" }; },
-    findAgent: async (key) => (w.agent && w.agent.key === key ? w.agent : null),
+    currentAgent: async () => w.agent,
+    keyTaken: async () => o.keyTaken ?? false,
+    ensureDefault: async () => { w.calls.ensure++; w.agent ??= { key: "liv", name: "리브", stage: "working", external: false }; return w.agent; },
+    openExternal: async (a) => {
+      w.calls.open.push(a.key);
+      const status = o.openStatus ?? "applied";
+      if (status === "applied" && w.agent) w.agent = { ...w.agent, external: true };
+      return { status };
+    },
     defineAgent: async (def) => {
       w.calls.define.push(def);
-      if (w.defineStatus === "applied") w.agent = { key: String(def.key), name: String(def.name), stage: "learning" };
+      if (w.defineStatus === "applied") w.agent = { key: String(def.key), name: String(def.name), stage: "learning", external: true };
       return { status: w.defineStatus, ...(w.defineStatus === "applied" ? {} : { note: "판정을 기다린다" }) };
     },
     getBridge: async () => w.bridge,
@@ -115,7 +124,7 @@ function world(o: Partial<{
       return { ok: true, ts, error: null };
     },
     findGreeting: async (_t, channel) => { w.calls.find++; return w.channelPosts.find((p) => p.channel === channel)?.ts ?? null; },
-    cannotAnswer: async () => (w.apiKey ? null : "에이전트는 워크스페이스 API 키로 돕니다 — 지금은 등록된 키가 없어 답하지 못합니다"),
+    cannotAnswer: async (key) => { w.calls.asked.push(key); return (w.apiKey ? null : "에이전트는 워크스페이스 API 키로 돕니다 — 지금은 등록된 키가 없어 답하지 못합니다"); },
     audit: async (before, after, actor, source) => { w.calls.audit.push({ before, after, actor, source }); },
     logCall: async () => { w.calls.log++; },
     now: () => new Date(now),
@@ -264,6 +273,45 @@ test("R3 에이전트 — 확정되지 않으면 failed · 이미 있으면 새�
     assert.equal(statuses(out.steps), "agent_record:done agent:failed bridge:pending greeting:pending", `R3 ${stage}`);
     assert.equal(x.w.calls.save.length, 0); assert.equal(x.w.calls.post, 0);
   }
+});
+
+test("R3b 기본 에이전트가 이미 있으면 새로 만들지 않는다 — 바깥 사람 요청만 더하고 다리 · 인사 · 실행 가능 판정이 모두 그 에이전트를 가리킨다", async () => {
+  const { w, run } = world({ recordOn: true, agent: { key: "liv", name: "하루", stage: "working", external: false } });
+  let out = await run();
+  assert.equal(statuses(out.steps), "agent_record:done agent:done bridge:done greeting:done");
+  assert.equal(w.calls.define.length, 0, "★ R3b 기본 에이전트가 있는데 하나 더 만들었다 — 둘이 함께 답한다");
+  assert.deepEqual(w.calls.open, ["liv"]);
+  assert.deepEqual(w.routes.map((r) => r.agent_key), ["liv", "liv"], "★ R3b 다리가 다른 에이전트로 간다");
+  assert.deepEqual(w.calls.asked, ["liv"], "R3b 인사 전 검사가 다른 에이전트의 계정을 봤다");
+  assert.match(w.channelPosts[0]!.text, /^안녕하세요, 오늘부터 함께 일하게 된 AI 팀원 하루예요/, "R3b 바꾼 이름으로 인사한다");
+  assert.equal(w.state.agent_key, "liv");
+
+  const again = world({ recordOn: true, agent: { key: "liv", name: "리브", stage: "working", external: true } });
+  out = await again.run();
+  assert.equal(statuses(out.steps), "agent_record:done agent:skipped bridge:done greeting:done");
+  assert.equal(again.w.calls.open.length, 0, "R3b 이미 받는 에이전트를 다시 고치지 않는다");
+});
+
+test("R3c 온보딩의 key 를 사람이 만든 에이전트가 쓰고 있으면 그것을 건드리지 않고 기본 에이전트를 따로 세운다", async () => {
+  const { w, run } = world({ keyTaken: true });
+  const out = await run();
+  assert.equal(statuses(out.steps), "agent_record:done agent:done bridge:done greeting:done");
+  assert.equal(w.calls.define.length, 0, "★ R3c 사람이 만든 에이전트를 온보딩의 정의로 고치려 했다");
+  assert.deepEqual(w.calls.open, ["liv"]);
+  assert.equal(w.state.agent_key, "liv");
+});
+
+test("R3d 바깥 사람 요청을 켜지 못하면 거기서 멈춘다 — 다리 · 인사로 가지 않는다", async () => {
+  const { w, run } = world({ recordOn: true, agent: { key: "liv", name: "리브", stage: "working", external: false }, openStatus: "proposed" });
+  const out = await run();
+  assert.equal(statuses(out.steps), "agent_record:done agent:failed bridge:pending greeting:pending");
+  assert.equal(w.calls.save.length, 0); assert.equal(w.calls.post, 0); assert.equal(w.state.steps.agent, undefined);
+});
+
+test("R3e 새로 만들면 그 에이전트를 워크스페이스의 기본으로 정한다", async () => {
+  const { w, run } = world();
+  await run();
+  assert.equal(w.calls.define.length, 1); assert.equal(w.calls.ensure, 1, "R3e 기본으로 정하지 않았다");
 });
 
 test("R4 다리 실패(토큰 칸이 빔) — 안내 · 다시 부르면 끝난 걸음은 건너뛴다", async () => {
@@ -479,4 +527,40 @@ test("P1 기본값 — 손발 · 요청 관계 · 다리 모양", () => {
   assert.ok(!("app_id" in b) && !("route" in b) && !("run_as" in b), "P1 넘길 앱 · 대신 돌 구성원이 없다");
   assert.deepEqual(b.agent_routes, [{ agent: TEAM_AGENT_KEY, match: { on: "mention" }, external: true }, { agent: TEAM_AGENT_KEY, match: { on: "dm" }, external: true }]);
   assert.equal(b.app_token_ref, "slack_bridge_app:team"); assert.equal(b.bot_token_ref, "slack_bridge_bot:team");
+});
+
+test("P 첫 인사 알아보기 — 지금 올리는 글과 앞의 판이 올린 글을 모두 알아본다 · 다른 글은 아니다", () => {
+  assert.equal(isGreeting(greetingText({ agentName: "리브", botUserId: "U0BOT00001", examples: DEFAULT_GREETING_EXAMPLES })), true, "★ 올리는 글을 알아보지 못하면 인사가 두 번 올라간다");
+  assert.equal(isGreeting("안녕하세요, 이 팀의 AI 팀원 라이블리예요."), true);
+  assert.equal(isGreeting("안녕하세요, 새로 온 팀원입니다"), false);
+  assert.equal(isGreeting(undefined), false);
+});
+
+// ── 유입 설문(#6584, 2026-12-21) — 화면만 부르는 창구 ─────────────────────────────
+//  S1  아는 선택지 → 그 사람 앞으로 한 번 쌓는다(축 이름 고정)
+//  S2  모르는 선택지 · 빈 값 → 400 · 쌓지 않는다
+//  S3  신원 없음 → 401 · 쌓지 않는다
+//  S4  도구 목록에는 싣지 않는다(화면 전용) · REST 는 POST 하나
+test("S1~S4 유입 설문 — 닫힌 선택지 · 사람 앞으로 한 번 · 화면 전용", async () => {
+  const cap = registry.get("me_team_onboarding_survey");
+  assert.ok(cap, "S4 등록부에 있다");
+  assert.equal(cap!.expose.mcp, false, "S4 도구 목록에 싣지 않는다");
+  const rest = Array.isArray(cap!.expose.rest) ? cap!.expose.rest : [];
+  assert.deepEqual(rest.map((r) => `${r.method} ${r.paths.join(",")}`), ["POST /api/ui/me/team-onboarding/survey"]);
+  const seen: Array<[string, string]> = [];
+  const real = teamSurveyDeps.append;
+  teamSurveyDeps.append = async (u, c) => { seen.push([u, c]); };
+  try {
+    const out = await cap!.handler({ choice: "linkedin" }, ADMIN, { source: "rest" });
+    assert.deepEqual(out, { ok: true, choice: "linkedin" }, "S1");
+    assert.deepEqual(seen, [[ADMIN.userId, "linkedin"]], "S1 그 사람 앞으로 한 번");
+    for (const bad of ["", "nope", "LINKEDIN", "linkedin "]) {
+      if (bad.trim() === "linkedin") continue;   // 앞뒤 공백은 다듬는다
+      await rejects(cap!.handler({ choice: bad }, ADMIN, { source: "rest" }), 400);
+    }
+    await rejects(cap!.handler({ choice: "friend" }, {} as LivelyUser, { source: "rest" }), 401);
+    assert.equal(seen.length, 1, "S2 · S3 거절된 것은 쌓지 않는다");
+    assert.equal(TEAM_SURVEY_KEY, "team_heard_from");
+    assert.equal(new Set(TEAM_SURVEY_CHOICES).size, 12, "선택지 12개 · 중복 없음");
+  } finally { teamSurveyDeps.append = real; }
 });

@@ -120,6 +120,8 @@ export class BearerVerifier {
           const here = (boundTenantId() ?? SINGLE_TENANT_ID).toLowerCase();
           if (appServer.appId !== dbUser.appId || appServer.tenantId !== here) throw new InvalidTokenError("app server token is bound to another workspace");
         } else {
+          //  실행 토큰(#6666)은 구운 워크스페이스에서만 — 실행 번호와 허용은 워크스페이스마다 따로라, 다른 곳에서 같은 번호의 남의 실행으로 읽히지 않게.
+          if (dbUser.run && dbUser.run.ws.toLowerCase() !== (boundTenantId() ?? SINGLE_TENANT_ID).toLowerCase()) throw new InvalidTokenError("run token is bound to another workspace");
           await assertWorkspaceMember(dbUser.userId);
         }
         const { clientId, resource, expiresAt, appId, ...identity } = dbUser;

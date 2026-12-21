@@ -2,7 +2,8 @@
 //
 //  평소라면 사람이 화면에서만 할 수 있거나 관리자 REST 로만 열린 일 넷을 이 도구 하나가 차례로 한다:
 //   ① 에이전트 스위치 켜기(평소: REST 전용 — capabilities/record-switch)
-//   ② 기본 팀 에이전트 하나 만들어 바로 확정(평소: 조직 설정 «관리자 세션의 바로 확정» 이 켜져야 한다 — v6/record/service propose)
+//   ② 기본 팀 에이전트 하나 만들어 바로 확정(평소: 조직 설정 «관리자 세션의 바로 확정» 이 켜져야 한다 — v6/record/service propose).
+//      이 에이전트가 워크스페이스의 기본 에이전트 «리브» 다(#6666). 기본 에이전트가 이미 있으면 새로 만들지 않고 그 에이전트가 바깥 사람의 요청도 받게만 한다
 //   ③ 슬랙 다리 만들기(소켓 모드 · 에이전트만 받음 · 멘션과 DM · 바깥 사람 요청 켬)
 //   ④ 고른 채널에 첫 인사 한 번(평소: 봇 이름으로 글을 쓰는 것은 에이전트의 실행만 — bridge_post)
 //
@@ -33,7 +34,7 @@ import {
 import {
   TEAM_AGENT_KEY, TEAM_AGENT_NAME, TEAM_BRIDGE_ID, EXTERNAL_NOTICE, GREETING_CHANNEL_RE,
   TEAM_SLACK_APP_NAME, TEAM_SLACK_BOT_NAME, TEAM_SLACK_APP_DESCRIPTION,
-  teamAgentDefinition, teamBridgeInput, greetingExamples, greetingText, greetingRefusal,
+  teamAgentDefinition, teamBridgeInput, greetingExamples, greetingText, greetingRefusal, isGreeting,
 } from "../org/team-onboarding/plan.js";
 import type { BridgeRow, TokenRef } from "../org/bridge/plan.js";
 import type { AgentRoute } from "../org/bridge/agent-plan.js";
@@ -47,6 +48,9 @@ export const GREETING_PENDING_MS = 2 * 60_000;
 export type StepStatus = "done" | "skipped" | "failed" | "unknown" | "pending";
 export interface StepResult { step: TeamOnboardingStep; status: StepStatus; detail?: string; reason?: string; warnings?: string[] }
 
+/** external — 구성원이 아닌 사람(같은 슬랙의 가입하지 않은 사람)의 요청도 받나. */
+export interface OnboardingAgent { key: string; name: string; stage: string; external: boolean }
+
 /** 바깥(계정 서버 · DB · 기록 서비스 · 다리 · 슬랙)을 갈아 끼우는 자리 — 시험이 가짜를 넣는다. */
 export interface TeamOnboardingDeps {
   flagOn: () => Promise<boolean>;
@@ -58,7 +62,14 @@ export interface TeamOnboardingDeps {
   setGreetingTs: typeof setGreetingTs;
   recordOn: () => Promise<boolean>;
   switchRecordOn: (actor: string, source: string, meta: { tokenHashPrefix?: string | null; ip?: string | null }) => Promise<{ changed: boolean; app: string | null }>;
-  findAgent: (key: string) => Promise<{ key: string; name: string; stage: string } | null>;
+  /** 이 온보딩이 쓸 에이전트 — 워크스페이스의 기본 에이전트, 아직 없으면 앞서 이 온보딩이 만든 것(생성 기록으로 확인). 없으면 null. */
+  currentAgent: () => Promise<OnboardingAgent | null>;
+  /** 이 온보딩이 만들 key 를 사람이 만든 에이전트가 쓰고 있나 — 그러면 그 에이전트를 건드리지 않고 기본 에이전트를 따로 세운다. */
+  keyTaken: () => Promise<boolean>;
+  /** 기본 에이전트를 보장한다(없으면 만든다 · 이 온보딩이 만든 것이 있으면 그것이 기본이 된다). */
+  ensureDefault: (sponsor: string) => Promise<OnboardingAgent | null>;
+  /** 기본 에이전트가 바깥 사람의 요청도 받게 한다 — 그 한 가지만 바로 확정된다(service propose). */
+  openExternal: (agent: OnboardingAgent, user: LivelyUser, ctx?: CapabilityCtx) => Promise<Record<string, unknown>>;
   /** 기본 팀 에이전트를 만들어 바로 확정한다 — 기록 서비스의 agent_define 을 온보딩 표시와 함께 부른다. */
   defineAgent: (def: Record<string, unknown>, user: LivelyUser, ctx?: CapabilityCtx) => Promise<Record<string, unknown>>;
   getBridge: (id: string) => Promise<BridgeRow | null>;
@@ -71,11 +82,20 @@ export interface TeamOnboardingDeps {
   postGreeting: (token: string, channel: string, text: string) => Promise<{ ok: boolean; ts: string | null; error: string | null }>;
   /** 그 채널에서 이 봇이 올린 인사 글의 ts(자리를 잡은 시각 뒤의 것) — 없으면 null. */
   findGreeting: (token: string, channel: string, botUserId: string | null, sinceIso: string) => Promise<string | null>;
-  /** 에이전트가 불렸을 때 답할 수 있나 — 못 하면 그 까닭(사람에게 할 말). */
-  cannotAnswer: () => Promise<string | null>;
+  /** 그 에이전트가 불렸을 때 답할 수 있나 — 못 하면 그 까닭(사람에게 할 말). 화면 · 실제 실행과 같은 판정이다(v6/record/agent-account). */
+  cannotAnswer: (agentKey: string) => Promise<string | null>;
   audit: (before: unknown, after: unknown, actor: string, source: string, meta: { tokenHashPrefix?: string | null; ip?: string | null }) => Promise<void>;
   logCall: (c: { bridge_id: string; member: string; channel: string; ts: string | null; ok: boolean; error: string | null }) => Promise<void>;
   now: () => Date;
+}
+
+/** 기록의 에이전트 → 이 온보딩이 보는 꼴. */
+async function agentView(key: string): Promise<OnboardingAgent | null> {
+  const [{ itemsPool }, { effectiveRequesters, externalMayRequest }, { AGENT_RECORD_APP_ID }] = await Promise.all([
+    import("../db/client.js"), import("../v6/record/agent-spec.js"), import("../v6/record/enabled.js")]);
+  const a = (await itemsPool.query(`SELECT key, name, stage, requesters, app_id FROM agent WHERE key = $1`, [key])).rows[0] as
+    { key: string; name: string; stage: string; requesters: unknown; app_id: string | null } | undefined;
+  return a ? { key: a.key, name: a.name, stage: a.stage, external: externalMayRequest(effectiveRequesters(a.requesters ?? null, a.app_id, AGENT_RECORD_APP_ID)) } : null;
 }
 
 const LIVE: TeamOnboardingDeps = {
@@ -85,10 +105,24 @@ const LIVE: TeamOnboardingDeps = {
   markStep: markTeamOnboardingStep,
   claimGreeting, releaseGreeting, setGreetingTs,
   recordOn: async () => (await import("../v6/record/enabled.js")).agentRecordEnabled(),
-  switchRecordOn: async (actor, source, meta) => (await import("./record-switch.js")).switchAgentRecord(true, actor, source, meta),
-  findAgent: async (key) => {
-    const { itemsPool } = await import("../db/client.js");
-    return ((await itemsPool.query(`SELECT key, name, stage FROM agent WHERE key = $1`, [key])).rows[0] as { key: string; name: string; stage: string } | undefined) ?? null;
+  switchRecordOn: async (actor, source, meta) => (await import("./record-switch.js")).switchAgentRecord(true, actor, source, meta, { withoutDefaultAgent: true }),
+  currentAgent: async () => {
+    const { readDefaultAgent, onboardingMadeAgent } = await import("../v6/record/default-agent.js");
+    const a = (await readDefaultAgent()) ?? (await onboardingMadeAgent());
+    return a ? agentView(a.key) : null;
+  },
+  keyTaken: async () => (await agentView(TEAM_AGENT_KEY)) !== null,
+  ensureDefault: async (sponsor) => {
+    const r = await (await import("../v6/record/default-agent.js")).ensureDefaultAgent({ sponsor });
+    return r.agent ? agentView(r.agent.key) : null;
+  },
+  openExternal: async (agent, user, ctx) => {
+    const [{ call }, { itemsPool }, { effectiveRequesters }, { AGENT_RECORD_APP_ID }] = await Promise.all([
+      import("../v6/record/index.js"), import("../db/client.js"), import("../v6/record/agent-spec.js"), import("../v6/record/enabled.js")]);
+    const a = (await itemsPool.query(`SELECT requesters, app_id FROM agent WHERE key = $1`, [agent.key])).rows[0] as { requesters: unknown; app_id: string | null } | undefined;
+    const now = effectiveRequesters(a?.requesters ?? null, a?.app_id ?? null, AGENT_RECORD_APP_ID);
+    return (await call("agent_define", { surface: "mcp", member: user.userId, admin: true, agent: null, session_id: ctx?.session ?? null, team_onboarding: true },
+      { key: agent.key, requesters: [...now, { kind: "external" }], reason: "팀 랜딩 온보딩 — 슬랙의 가입하지 않은 사람에게도 답한다(사람이 안내를 듣고 동의했다)", apply: true })) as Record<string, unknown>;
   },
   defineAgent: async (def, user, ctx) => {
     const { call } = await import("../v6/record/index.js");
@@ -122,18 +156,18 @@ const LIVE: TeamOnboardingDeps = {
     if (!slackOk(res)) return null;
     for (const m of (Array.isArray(res.body?.messages) ? res.body!.messages : []) as Array<Record<string, unknown>>) {
       const mine = botUserId ? m.user === botUserId : typeof m.bot_id === "string";
-      if (mine && typeof m.text === "string" && m.text.startsWith("안녕하세요, 이 팀의 AI 팀원") && typeof m.ts === "string") return m.ts;
+      if (mine && isGreeting(m.text) && typeof m.ts === "string") return m.ts;
     }
     return null;
   },
-  cannotAnswer: async () => {
-    const { workspaceApiKey } = await import("../ai-runs/live.js");
-    //  에이전트의 실행은 워크스페이스 API 키로만 돈다(ai-runs/service submitRun — 사람의 구독을 빌리지 않는다). 키가 없으면 슬랙에서 불러도
-    //   «워크스페이스 AI 키가 없어 일하지 못해요» 로 답한다 — 그 상태로 «불러 보세요» 인사를 팀 채널에 올리지 않는다.
-    return (await workspaceApiKey())
-      ? null
-      : "에이전트는 워크스페이스 API 키로 돕니다 — 지금은 등록된 키가 없어 슬랙에서 불러도 답하지 못합니다. 그래서 인사를 올리지 않았습니다. "
-        + "관리자가 키를 등록한 뒤(org_credential_set { kind: \"anthropic_api_key\" } 또는 관리 화면의 서비스 로그인) 다시 부르면 인사부터 이어 갑니다";
+  cannotAnswer: async (agentKey) => {
+    //  부르면 답하지 못하는 상태로 «불러 보세요» 인사를 팀 채널에 올리지 않는다.
+    const { executionAvailability } = await import("../v6/record/agent-account.js");
+    const a = await executionAvailability(agentKey);
+    if (a.available) return null;
+    //  이 글은 세션의 AI 가 읽고 사람을 거든다 — 화면에 나가는 문장(fix)과 달리 도구 이름까지 알려 준다.
+    const tool = a.code === "no_account" ? '(org_credential_set { kind: "anthropic_api_key" })' : "";
+    return `${a.message}. 슬랙에서 불러도 답하지 못하므로 인사를 올리지 않았습니다. ${a.fix ? `${a.fix.text}${tool}. 그 뒤` : "잠시 뒤"} 다시 부르면 인사부터 이어 갑니다`;
   },
   audit: async (before, after, actor, source, meta) => {
     const { audit } = await import("../org/store/audit.js");
@@ -163,10 +197,10 @@ const parseBody = (req: { body?: unknown }): Record<string, unknown> => {
 const actorOf = (u: LivelyUser): string => u?.userId || u?.email || "unknown";
 const why = (e: unknown): string => String((e as { message?: unknown })?.message ?? e ?? "오류").replace(/x(?:app|oxb|oxp|oxe)[-.][A-Za-z0-9.-]+/g, "[토큰]").slice(0, 400);
 
-/** (순수) 다리가 이 온보딩이 바라는 모양인가 — 켜짐 · 에이전트만 · 기본 팀 에이전트로 가는 멘션과 DM 경로(바깥 사람 켬). */
-export function bridgeReady(b: BridgeRow | null, routes: readonly AgentRoute[]): boolean {
+/** (순수) 다리가 이 온보딩이 바라는 모양인가 — 켜짐 · 에이전트만 · 그 에이전트로 가는 멘션과 DM 경로(바깥 사람 켬). */
+export function bridgeReady(b: BridgeRow | null, routes: readonly AgentRoute[], agentKey: string = TEAM_AGENT_KEY): boolean {
   if (!b || b.transport !== "slack_socket" || !b.enabled || !b.agent_only) return false;
-  const has = (on: "mention" | "dm"): boolean => routes.some((r) => r.enabled && r.agent_key === TEAM_AGENT_KEY && r.match.on === on && r.external === true);
+  const has = (on: "mention" | "dm"): boolean => routes.some((r) => r.enabled && r.agent_key === agentKey && r.match.on === on && r.external === true);
   return has("mention") && has("dm");
 }
 
@@ -192,7 +226,7 @@ export function makeTeamOnboardingCapability(d: TeamOnboardingDeps = LIVE): Capa
     title: "팀 랜딩 온보딩 — 슬랙에서 답하는 AI 팀원 세우기",
     description:
       "팀 랜딩(lvly.io/team)으로 가입한 워크스페이스에서만 되는 온보딩 도구다(관리자 · 한 번). 슬랙 다리 토큰 둘을 저장한 뒤 부르면 차례로 한다: "
-      + "① 에이전트 스위치를 켠다 ② 기본 팀 에이전트 하나(«라이블리» · 지식 읽기 · 구성원 전체와 바깥 사람이 요청)를 만들어 바로 확정한다 "
+      + "① 에이전트 스위치를 켠다 ② 워크스페이스의 기본 에이전트(«리브» · 지식 읽기)가 구성원 전체와 바깥 사람의 요청을 받게 한다 — 없으면 만들어 바로 확정한다 "
       + "③ 슬랙 다리(소켓 모드 · 에이전트만 받음 · 멘션과 DM · 바깥 사람 요청 켬)를 만든다 ④ 고른 채널에 그 에이전트의 첫 인사를 한 번 올린다. "
       + "결과의 steps 에 걸음마다 한 일(done · skipped)과 실패 이유(failed · unknown)가 온다. 중간에 실패하면 원인을 푼 뒤 같은 입력으로 다시 부른다 — 끝난 걸음은 건너뛰고 이어 간다. "
       + "done:true 면 끝났고 다시 부를 수 없다. 에이전트의 정의 · 다리의 모양은 입력으로 받지 않는다. 그 밖의 워크스페이스에서는 거절한다. 절차는 liv-connect-slack 스킬의 «슬랙에서 답하는 AI 팀원».",
@@ -220,6 +254,7 @@ export function makeTeamOnboardingCapability(d: TeamOnboardingDeps = LIVE): Capa
       const steps: StepResult[] = [];
       const pendingFrom = (i: number): void => { for (const s of TEAM_ONBOARDING_STEPS.slice(i)) steps.push({ step: s, status: "pending" }); };
       let botConnected: boolean | null = null;
+      let agent: { key: string; name: string } = { key: state.agent_key ?? TEAM_AGENT_KEY, name: TEAM_AGENT_NAME };
 
       const finish = async (): Promise<Record<string, unknown>> => {
         const allDone = steps.length === TEAM_ONBOARDING_STEPS.length && steps.every((s) => s.status === "done" || s.status === "skipped");
@@ -236,7 +271,7 @@ export function makeTeamOnboardingCapability(d: TeamOnboardingDeps = LIVE): Capa
         const failed = steps.find((s) => s.status === "failed" || s.status === "unknown");
         return {
           done: allDone, steps,
-          agent: state.agent_key ? { key: state.agent_key, name: TEAM_AGENT_NAME } : null,
+          agent: state.agent_key ? { key: state.agent_key, name: agent.name } : null,
           bridge: state.bridge_id ? { id: state.bridge_id, connected: botConnected } : null,
           greeting: state.greeting ? { channel: state.greeting.channel, ts: state.greeting.ts } : null,
           next: allDone
@@ -256,17 +291,31 @@ export function makeTeamOnboardingCapability(d: TeamOnboardingDeps = LIVE): Capa
         }
       } catch (e) { steps.push({ step: "agent_record", status: "failed", reason: why(e) }); pendingFrom(1); return finish(); }
 
-      // ② 기본 팀 에이전트
+      // ② 기본 팀 에이전트 — 워크스페이스의 기본 에이전트 하나다. 이미 있으면 그 에이전트를 쓰고, 없을 때만 만든다.
       try {
-        const cur = await d.findAgent(TEAM_AGENT_KEY);
+        let cur = await d.currentAgent();
+        //  이 온보딩의 key 를 사람이 만든 에이전트가 쓰고 있으면 그것을 덮지 않는다 — 기본 에이전트를 다른 key 로 세운다.
+        if (!cur && (await d.keyTaken())) cur = await d.ensureDefault(user.userId);
         if (cur) {
           if (cur.stage === "paused" || cur.stage === "retired") {
-            steps.push({ step: "agent", status: "failed", reason: `에이전트 '${TEAM_AGENT_KEY}' 가 ${cur.stage === "paused" ? "멈춤" : "물러남"} 상태입니다 — 「에이전트」 화면에서 단계를 되돌린 뒤 다시 부르세요` });
+            steps.push({ step: "agent", status: "failed", reason: `에이전트 '${cur.key}' 가 ${cur.stage === "paused" ? "멈춤" : "물러남"} 상태입니다 — 「에이전트」 화면에서 단계를 되돌린 뒤 다시 부르세요` });
             pendingFrom(2); return finish();
           }
-          if (!state.steps.agent) await d.markStep("agent", at());
-          if (!state.agent_key) await d.patchState({ agent_key: TEAM_AGENT_KEY });
-          steps.push({ step: "agent", status: "skipped", detail: `에이전트 '${TEAM_AGENT_KEY}'(«${cur.name}»)가 이미 있어 새로 만들지 않았습니다` });
+          let opened = false;
+          if (!cur.external) {
+            const out = await d.openExternal(cur, user, ctx);
+            if (out?.status !== "applied") {
+              steps.push({ step: "agent", status: "failed", reason: `기본 에이전트 '${cur.key}' 가 바깥 사람의 요청을 받도록 바꾸지 못했습니다(${String(out?.status ?? "알 수 없음")}${out?.note ? ` — ${String(out.note)}` : ""})` });
+              pendingFrom(2); return finish();
+            }
+            opened = true;
+          }
+          if (!state.steps.agent || opened) await d.markStep("agent", at());
+          if (state.agent_key !== cur.key) await d.patchState({ agent_key: cur.key });
+          steps.push(opened
+            ? { step: "agent", status: "done", detail: `기본 에이전트 «${cur.name}»(${cur.key})가 바깥 사람의 요청도 받습니다 — 새로 만들지 않았고 손발 · 역할은 그대로입니다` }
+            : { step: "agent", status: "skipped", detail: `에이전트 '${cur.key}'(«${cur.name}»)가 이미 있어 새로 만들지 않았습니다` });
+          agent = { key: cur.key, name: cur.name };
         } else {
           const out = await d.defineAgent(teamAgentDefinition(user.userId), user, ctx);
           if (out?.status !== "applied") {
@@ -275,8 +324,11 @@ export function makeTeamOnboardingCapability(d: TeamOnboardingDeps = LIVE): Capa
           }
           await d.markStep("agent", at());
           await d.patchState({ agent_key: TEAM_AGENT_KEY });
+          agent = { key: TEAM_AGENT_KEY, name: TEAM_AGENT_NAME };
           steps.push({ step: "agent", status: "done", detail: `기본 팀 에이전트 «${TEAM_AGENT_NAME}»(${TEAM_AGENT_KEY})를 만들어 확정했습니다 — 손발: 지식 읽기 · 요청: 구성원 전체와 바깥 사람 · 책임자: ${user.userId}` });
         }
+        //  방금 만든 에이전트를 워크스페이스의 기본으로 정한다. 못 정해도 온보딩은 잇는다 — 정비가 생성 기록을 보고 다시 정한다.
+        await d.ensureDefault(user.userId).catch((err: unknown) => logger.warn({ err: String(err) }, "팀 랜딩 온보딩: 기본 에이전트로 정하지 못했다(정비가 다시 정한다)"));
       } catch (e) { steps.push({ step: "agent", status: "failed", reason: why(e) }); pendingFrom(2); return finish(); }
 
       // ③ 슬랙 다리
@@ -288,12 +340,12 @@ export function makeTeamOnboardingCapability(d: TeamOnboardingDeps = LIVE): Capa
           steps.push({ step: "bridge", status: "failed", reason: `id 가 '${TEAM_BRIDGE_ID}' 인 다른 다리가 이미 있습니다 — 그 다리의 id 를 바꾸거나 지운 뒤 다시 부르세요(org_bridges)` });
           pendingFrom(3); return finish();
         }
-        if (bridgeReady(bridge, bridge ? await d.bridgeRoutes(TEAM_BRIDGE_ID) : [])) {
+        if (bridgeReady(bridge, bridge ? await d.bridgeRoutes(TEAM_BRIDGE_ID) : [], agent.key)) {
           if (!state.steps.bridge) await d.markStep("bridge", at());
           if (!state.bridge_id) await d.patchState({ bridge_id: TEAM_BRIDGE_ID });
           steps.push({ step: "bridge", status: "skipped", detail: `슬랙 다리 '${TEAM_BRIDGE_ID}' 가 이미 서 있습니다` });
         } else {
-          const saved = await d.saveBridge(teamBridgeInput(), user);
+          const saved = await d.saveBridge(teamBridgeInput(agent.key), user);
           bridge = saved.row;
           await d.markStep("bridge", at());
           await d.patchState({ bridge_id: TEAM_BRIDGE_ID });
@@ -312,7 +364,7 @@ export function makeTeamOnboardingCapability(d: TeamOnboardingDeps = LIVE): Capa
       // ④ 첫 인사 — 한 번만
       try {
         if (state.greeting?.ts) { steps.push({ step: "greeting", status: "skipped", detail: `첫 인사는 이미 올라갔습니다(채널 ${state.greeting.channel})` }); return finish(); }
-        const blocked = await d.cannotAnswer();
+        const blocked = await d.cannotAnswer(agent.key);
         if (blocked) { steps.push({ step: "greeting", status: "failed", reason: blocked }); return finish(); }
         const token = bridge?.bot_token_ref ? await d.readSecret(bridge.bot_token_ref) : null;
         if (!token) { steps.push({ step: "greeting", status: "failed", reason: `다리 '${TEAM_BRIDGE_ID}' 의 봇 토큰 칸이 비었습니다 — browser_capture_secret { target: "slack_bridge_bot" } 로 다시 저장하세요` }); return finish(); }
@@ -335,7 +387,7 @@ export function makeTeamOnboardingCapability(d: TeamOnboardingDeps = LIVE): Capa
           steps.push({ step: "greeting", status: "unknown", reason: "다른 호출이 지금 인사를 올리고 있습니다 — 잠시 뒤 다시 부르면 결과를 확인합니다" });
           return finish();
         }
-        const text = greetingText({ agentName: TEAM_AGENT_NAME, botUserId: botId, examples: ex.examples });
+        const text = greetingText({ agentName: agent.name, botUserId: botId, examples: ex.examples });
         let res: { ok: boolean; ts: string | null; error: string | null };
         try { res = await d.postGreeting(token, channel, text); }
         catch (e) {
@@ -350,7 +402,7 @@ export function makeTeamOnboardingCapability(d: TeamOnboardingDeps = LIVE): Capa
           return finish();
         }
         await d.setGreetingTs(res.ts); await d.markStep("greeting", at());
-        steps.push({ step: "greeting", status: "done", detail: `채널 ${channel} 에 «${TEAM_AGENT_NAME}» 의 첫 인사를 올렸습니다(${ex.custom ? "팀에 맞춘 예시" : "기본 예시"} 세 가지)` });
+        steps.push({ step: "greeting", status: "done", detail: `채널 ${channel} 에 «${agent.name}» 의 첫 인사를 올렸습니다(${ex.custom ? "팀에 맞춘 예시" : "기본 예시"} 세 가지)` });
       } catch (e) { steps.push({ step: "greeting", status: "failed", reason: why(e) }); }
       return finish();
     },
@@ -389,7 +441,7 @@ export async function teamOnboardingView(user: LivelyUser, d: Pick<TeamOnboardin
     on: true, can_run: isAdmin(user) && !st.done_at, done: !!st.done_at, done_at: st.done_at,
     steps_done: TEAM_ONBOARDING_STEPS.filter((k) => !!st.steps[k]),
     tool: TEAM_ONBOARDING_TOOL,
-    agent: { key: TEAM_AGENT_KEY, name: TEAM_AGENT_NAME },
+    agent: { key: st.agent_key ?? TEAM_AGENT_KEY, name: TEAM_AGENT_NAME },
     bridge: { id: TEAM_BRIDGE_ID, token_targets: ["slack_bridge_app", "slack_bridge_bot"] },
     slack_app: teamSlackApp(),
     greeting: st.greeting ? { channel: st.greeting.channel, posted: !!st.greeting.ts } : null,
@@ -415,7 +467,40 @@ const meTeamOnboarding: Capability = {
   },
 };
 
-export const teamOnboardingCapabilities: Capability[] = [makeTeamOnboardingCapability(), meTeamOnboarding];
+/** 유입 설문의 선택지 — 화면(web/v2/team-onboarding-ui.ts TEAM_UI_COPY.surveyOpts)과 한 벌이다. */
+export const TEAM_SURVEY_KEY = "team_heard_from";
+export const TEAM_SURVEY_QUESTION = "리브를 어디서 알게 되셨나요?";
+export const TEAM_SURVEY_CHOICES = ["friend", "linkedin", "x", "threads", "youtube", "instagram", "search", "ai", "community", "newsletter", "event", "other"] as const;
+
+/** 설문 답을 쌓는 이음매(시험이 바꿔 끼운다) — 구성원 답 집계(org_liv_answers)에 `by:"self"` 로 쌓는다. 같은 key 는 최신 하나로 갈린다. */
+export const teamSurveyDeps = {
+  append: async (userId: string, choice: string): Promise<void> => {
+    const { appendLivAnswer } = await import("../org/store.js");
+    await appendLivAnswer(userId, { at: new Date().toISOString(), key: TEAM_SURVEY_KEY, question: TEAM_SURVEY_QUESTION, choices: [choice], by: "self" });
+  },
+};
+
+/**
+ * 유입 설문(#6584, 원준 2026-12-21 «우리도 유입 설문 넣어줘 · 빅터랑 비슷한 위치에») — 온보딩 끝 화면에서 사람이 직접 하나를 누른다.
+ *  화면만 부른다(도구 목록에 싣지 않는다 — AI 가 대신 답하는 창구가 아니다). 선택지는 닫힌 목록이다.
+ */
+const meTeamOnboardingSurvey: Capability = {
+  name: "me_team_onboarding_survey",
+  title: "팀 랜딩 온보딩 유입 설문",
+  description: "온보딩 끝 화면의 «어디서 알게 되셨나요» 에 사람이 고른 답 하나를 남긴다. 화면이 부른다.",
+  scope: null,
+  input: { choice: z.string().describe("선택지 id") },
+  expose: { mcp: false, rest: [{ method: "POST", paths: ["/api/ui/me/team-onboarding/survey"], parse: (req) => ({ choice: (req.body as { choice?: unknown } | undefined)?.choice }) }] },
+  handler: async (input: Record<string, unknown>, user: LivelyUser) => {
+    if (!user?.userId) throw new HttpError(401, "인증이 필요합니다");
+    const choice = String(input.choice ?? "").trim();
+    if (!(TEAM_SURVEY_CHOICES as readonly string[]).includes(choice)) throw new HttpError(400, "모르는 선택지입니다");
+    await teamSurveyDeps.append(user.userId, choice);
+    return { ok: true, choice };
+  },
+};
+
+export const teamOnboardingCapabilities: Capability[] = [makeTeamOnboardingCapability(), meTeamOnboarding, meTeamOnboardingSurvey];
 
 //  세션의 도구 목록에는 표시가 켜진 워크스페이스에서만 싣는다(보이는 것 — 경계는 핸들러의 문이다). 그 밖의 워크스페이스의 도구 목록은 이 도구가 들어오기 전과 같다.
 addToolGate([TEAM_ONBOARDING_TOOL], teamOnboardingOn);

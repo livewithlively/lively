@@ -368,6 +368,11 @@ async function PAGE_MAIN() {
       return J(srv.turn || { step: null, ended: null, hold: false, why: "no-step" });
     }
     //  연결 세션이 건 물음(session_ask_choice) — 가져오는 중 창이 브라우저 아래에 그린다.
+    //  (#6584 6판) 온보딩 끝 화면의 유입 설문 — 사람이 누른 선택지를 적는다.
+    if (post && p === "/api/ui/me/team-onboarding/survey") {
+      const sv = (() => { try { return JSON.parse(String((init && init.body) || "{}")); } catch (_) { return null; } })();
+      (srv.surveys = srv.surveys || []).push(sv && sv.choice); return J({ ok: true, choice: sv && sv.choice });
+    }
     if (p === "/api/ui/me/asks") return J({ asks: (srv.asks || []).filter((a) => !u.searchParams.get("session") || a.session_id === u.searchParams.get("session")) });
     if (p === "/api/ui/me/app-gate") return J({ state: "done", workspace: { id: "11111111-2222-3333-4444-555555555555", name: "ACME" } });
     //  (#6584) 팀 랜딩 온보딩 상태 — srv.team 이 답을 정한다(없으면 대상 아님 · "404" 면 이 창구를 모르는 옛 서버).
@@ -3832,10 +3837,21 @@ async function PAGE_MAIN() {
       srv.team = { ...TEAM_ON, done: true, can_run: false };
       srv.turn = { step: steps[0], ended: { outcome: "done", label: steps[0] ? steps[0].label : "", why: "", at: 22 }, hold: false, why: "ended" };
       let seenToast = "";
-      for (let i = 0; i < 200 && !planNow().some((x) => x === "agent:slack:done"); i++) { await sleep(25); }
+      for (let i = 0; i < 200 && !q(".cnh-tend"); i++) { await sleep(25); }
       for (let i = 0; i < 20 && !seenToast; i++) { seenToast = toasts(); if (!seenToast) await sleep(25); }
       await sleep(200);
       const done = { plan: planNow(), toasts: seenToast, starts: D.start.length, face: teamFace() };
+      //  (#6584 6판) 끝 흐름 — 사원증 → 유입 설문 → 무료 제공량. 한 일의 목록은 없다.
+      const endFace = () => ({ stage: q(".cnh-tend")?.dataset.stage ?? null, card: !!q(".cnh-idc"), name: q(".cnh-idc-name")?.firstChild?.textContent ?? null,
+        opts: qa(".cnh-tsv-o").map((x) => x.dataset.id), rows: qa(".cnh-tcr-r dd b").map((x) => x.textContent), pct: vis(".cnh-tpct"), notice: vis(".cnh-tnotice") });
+      const end = { card: endFace() };
+      q('.cnh-tend-go[data-act="next"]').click(); await sleep(60);
+      end.survey = endFace(); end.before = (srv.surveys || []).slice();
+      q('.cnh-tsv-o[data-id="linkedin"]').click(); await sleep(120);
+      end.credit = endFace(); end.sent = (srv.surveys || []).slice();
+      //  다시 그려도(서버 값이 또 온다) 걸음이 처음으로 돌아가지 않는다.
+      await sleep(1200); end.after = endFace().stage;
+      done.end = end;
       srv = base();
       return { first, notYet, done };
     } finally { window.setInterval = realSI; }
@@ -3948,11 +3964,16 @@ t("TL3 ★ 슬랙이 이미 이어져 있으면 AI 팀원 칸만 — 그 절차�
   assert.equal(r.first.step.label, "슬랙 AI 팀원", "칸 이름 — 도우미가 session_connect_step 에 적는 이름과 같다");
   assert.equal(r.first.nowT, "리브가 슬랙에 들어오는 중");
   assert.deepEqual(r.notYet.plan, ["agent:slack:doing"], "★ 서버의 온보딩이 끝나지 않았는데 칸을 끝냈다");
-  assert.deepEqual(r.done.plan, ["agent:slack:done"], "★ 서버가 끝남으로 답했는데 칸이 끝나지 않았다");
+  assert.deepEqual(r.done.plan, [], "★ 끝 화면에 한 일의 목록이 남았다(6판 — 목록 대신 사원증)");
+  assert.deepEqual([r.done.end.card.stage, r.done.end.card.card, r.done.end.card.name, r.done.end.card.pct, r.done.end.card.notice], ["card", true, "리브", false, false], "★ 서버가 끝남으로 답했는데 사원증이 서지 않았다");
+  assert.equal(r.done.end.survey.stage, "survey"); assert.equal(r.done.end.survey.opts.length, 12); assert.deepEqual(r.done.end.before, [], "고르기 전에는 보내지 않는다");
+  assert.deepEqual(r.done.end.sent, ["linkedin"], "★ 고른 유입 경로를 한 번 보낸다");
+  assert.deepEqual([r.done.end.credit.stage, r.done.end.credit.rows, r.done.end.after], ["credit", ["주 20시간", "5GB", "내 구독"], "credit"], "설문 뒤 무료 제공량 · 다시 그려도 그 자리");
   assert.match(r.done.toasts, /슬랙에 리브가 들어왔어요/);
   assert.equal(r.done.starts, 1, "끝난 뒤 같은 일을 또 맡겼다");
   assert.deepEqual([r.first.face.bar, r.first.face.n, r.first.face.ai, r.first.face.aiT, r.first.face.chips], [["done", "done", "now"], "2 / 2", "doing", "리브가 슬랙에 들어오는 중", ["now", "wait", "wait"]]);
-  assert.deepEqual([r.done.face.bar, r.done.face.ai, r.done.face.chips, r.done.face.end], [["done", "done", "done"], "done", ["done", "done", "done"], "슬랙에 리브가 들어왔어요"]);
+  assert.deepEqual([r.done.face.bar, r.done.face.ai, r.done.face.chips, r.done.face.end], [["done", "done", "done"], null, [], r.done.face.end]);
+  assert.match(r.done.face.end, /^리브가 .+에 입사했어요$/);
 });
 //  ── (#6584 5판) AI 계정 고르기 · 평소 브라우저 로그인 — 엣지 표 ──
 //   TL1i  첫 카드(5판 03)가 고르기보다 먼저 선다 — 내가 할 일 둘 · 왼쪽 칸 없음 · 로그인 요청 0

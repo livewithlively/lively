@@ -162,6 +162,8 @@ try {
       && JSON.stringify(ag.requesters) === JSON.stringify([{ kind: "all" }, { kind: "external" }]) && ag.sponsor_member === OWNER && ag.name === "리브"
       && String(ag.instructions_md ?? "").includes("knowledge_search") && (ag.writes == null || ag.writes.length === 0), ag);
   chk("T2 에이전트는 하나뿐", Number((await one(`SELECT count(*)::int AS n FROM agent`)).n) === 1);
+  const def = await one(`SELECT d.source, a.key FROM agent_default d JOIN agent a ON a.id = d.agent_id`);
+  chk("★ T2 온보딩이 만든 에이전트가 워크스페이스의 기본 에이전트다(기본 에이전트가 따로 또 생기지 않는다)", def?.key === "team-agent" && def.source === "onboarding", def);
   const cr = await one(`SELECT * FROM change_request WHERE kind = 'agent_change' ORDER BY id DESC LIMIT 1`);
   chk("T2 변경안은 확정됐고 누가 · 어떤 길로 확정했는지 남는다", cr?.status === "applied" && cr.reviewed_by === OWNER && cr.proposed_by === OWNER && /팀 랜딩 온보딩/.test(cr.decision_note ?? ""), cr);
   chk("★ T2 조직 설정 «관리자 세션의 바로 확정» 은 여전히 꺼져 있다", (await recordSessionApplyEnabled()) === false);
@@ -176,6 +178,9 @@ try {
   chk("★ T2b 온보딩 표시가 없으면 새 에이전트도 세션에서 바로 확정되지 않는다(종전 그대로)", createNoMark.threw && createNoMark.code === "human_only" && Number((await one(`SELECT count(*)::int AS n FROM agent`)).n) === 1, createNoMark);
   const otherWithMark = await attempt(() => record.call("right_propose", { ...sessionCtx, team_onboarding: true }, { agent: "team-agent", area: "goal", tier: "sole", basis_md: "시험", reason: "시험", apply: true }));
   chk("★ T2b 온보딩 표시가 실려도 다른 종류의 변경(결정권)은 바로 확정되지 않는다", otherWithMark.threw && otherWithMark.code === "human_only", otherWithMark);
+
+  const openOther = await attempt(() => record.call("agent_define", { ...sessionCtx, team_onboarding: true }, { key: "team-agent", requesters: [{ kind: "external" }], reason: "모두를 빼고 바깥만", apply: true }));
+  chk("★ T2b 온보딩 표시가 실려도 있던 요청 관계를 빼는 변경은 바로 확정되지 않는다", openOther.threw && openOther.code === "human_only", openOther);
 
   // ── T3 토큰 둘 받기 ──
   for (const [target, tok, kind] of [["slack_bridge_app", APP_TOK, "slack_bridge_app"], ["slack_bridge_bot", BOT_TOK, "slack_bridge_bot"]]) {
@@ -194,7 +199,7 @@ try {
   // ── T4 API 키 없음 ──
   const t4 = await run.handler(INPUT, admin, ctx);
   chk("T4 API 키 없음 — 끝난 걸음은 건너뛰고 · 다리 done · 인사 failed", st(t4) === "agent_record:skipped agent:skipped bridge:done greeting:failed" && t4.done === false, t4);
-  chk("T4 인사 실패 까닭 = 답할 실행 계정이 없다 · 슬랙에 글 0", /워크스페이스 API 키/.test(t4.steps[3].reason ?? "") && posts().length === 0, t4.steps[3]);
+  chk("T4 인사 실패 까닭 = 답할 실행 계정이 없다 · 슬랙에 글 0", /워크스페이스 API 키/.test(t4.steps[3].reason ?? "") && /org_credential_set/.test(t4.steps[3].reason ?? "") && posts().length === 0, t4.steps[3]);
   const br = await bridgeStore.getBridge("team");
   const routes = await agentRoutesOf("team");
   chk("T4 다리 — 소켓 모드 · 에이전트만 · 넘길 앱 없음(빈 글) · 켜짐", !!br && br.transport === "slack_socket" && br.agent_only === true && br.app_id === "" && br.route === "" && br.enabled === true && br.run_as === null, br);
@@ -236,6 +241,21 @@ try {
   chk("T7 바깥 사람의 글 — 실행 짓기가 거절하지 않는다 · 손발은 지식 읽기", !ext.threw && ext.out.key === "team-agent" && JSON.stringify(ext.out.tools) === JSON.stringify(["knowledge_search", "knowledge_get", "knowledge_grep"]), ext);
   const mem = await attempt(() => planAgentRun("team-agent", { trigger: "bridge", requester: MATE, bridge: { external: false, private: false, signal: false } }));
   chk("T7 구성원의 글 — 실행 짓기가 거절하지 않는다", !mem.threw && mem.out.key === "team-agent", mem);
+
+  // ── T7b 이미 기본 에이전트가 있던 워크스페이스에서 온보딩(#6666) ──
+  await sql(`TRUNCATE agent_default, agent_access_grant, agent_access_request, agent_run_policy, agent_personal_use, state_release, change_request, agent CASCADE`);
+  await sql(`DELETE FROM org_slack_bridge`); await sql(`DELETE FROM org_member WHERE kind = 'agent'`);
+  await sql(`UPDATE org_runtime_config SET team_onboarding = NULL WHERE id = 1`);
+  const { ensureDefaultAgent } = await import(`${D}/v6/record/default-agent.js`);
+  await ensureDefaultAgent({ sponsor: OWNER });
+  const livBefore = await one(`SELECT * FROM agent WHERE key = 'liv'`);
+  const t7b = await run.handler(INPUT, admin, ctx);
+  const livAfter = await one(`SELECT * FROM agent WHERE key = 'liv'`);
+  chk("T7b 기본 에이전트가 있던 워크스페이스 — 온보딩이 끝까지 돈다", st(t7b) === "agent_record:done agent:done bridge:done greeting:done" && t7b.agent?.key === "liv", t7b);
+  chk("★ T7b 에이전트는 여전히 하나 · 바깥 사람 요청만 더해졌고 손발 · 역할 · 신원은 그대로", Number((await one(`SELECT count(*)::int AS n FROM agent`)).n) === 1
+    && JSON.stringify(livAfter.requesters) === JSON.stringify([{ kind: "all" }, { kind: "external" }]) && JSON.stringify(livAfter.tools) === JSON.stringify(livBefore.tools)
+    && livAfter.charter_md === livBefore.charter_md && livAfter.member_id === livBefore.member_id && livAfter.sponsor_member === livBefore.sponsor_member, livAfter);
+  chk("★ T7b 다리의 경로가 그 기본 에이전트로 간다", (await agentRoutesOf("team")).every((r) => r.agent_key === "liv" && r.external === true) && (await agentRoutesOf("team")).length === 2, await agentRoutesOf("team"));
 
   // ── T8 진행 기록의 인사 자리(진짜 SQL) ──
   await itemsPool.query(`UPDATE org_runtime_config SET team_onboarding = '{"steps":{"agent":"t"},"agent_key":"team-agent"}'::jsonb WHERE id = 1`);
