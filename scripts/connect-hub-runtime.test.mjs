@@ -203,8 +203,10 @@ let pass = 0, fail = 0;
 //   (#6324) 가져오기 AI 로그인의 겹침 표(OV · ov…)와 «로그인은 한 팝업에서» 장면(LN · ln…)은 login 몫(connect-hub-login-runtime.test.mjs)이다 —
 //   기본 몫에 두면 CI 44~49초로 예산을 넘었다(2026-12-20).
 //   처음 설정의 로그인 차례(FL · fl…)와 로그인 칸(LG · lg…)은 flow 몫(connect-hub-flow-runtime.test.mjs)이다 — #6584 장면이 더해진 뒤 기본 몫이 CI 46초였다(2026-12-20).
-const hubPartOf = (key) => (/^dh[1-5]$/.test(key) ? "decline" : /^dh/.test(key) ? "decline-edge" : /^r[abcs]\d/.test(key) ? "helper" : /^(ov|ln)/.test(key) ? "login" : /^(fl|lg)\d/.test(key) ? "flow" : "main");
-const HUB_PART = ["decline", "decline-edge", "helper", "login", "flow"].includes(process.env.HUB_PART) ? process.env.HUB_PART : "main";
+const hubPartOf = (key) => (/^dh[1-5]$/.test(key) ? "decline" : /^dh/.test(key) ? "decline-edge" : /^r[abcs]\d/.test(key) ? "helper" : /^(ov|ln)/.test(key) ? "login" : /^(fl|lg)\d/.test(key) ? "flow" : /^tl\d/.test(key) ? "team" : "main");
+//  팀 랜딩 온보딩 장면(TL · tl…)은 team 몫(connect-hub-team-runtime.test.mjs)이다 — 창 모양 장면(#6584 5판)이 더해진 뒤 기본 몫이 CI 49초였다(2026-12-21).
+//   TL0 이 처음 설정 화면(p2)과 견주므로 team 몫은 p2 장면도 같이 돈다(행 P2 는 기본 몫에서만 본다).
+const HUB_PART = ["decline", "decline-edge", "helper", "login", "flow", "team"].includes(process.env.HUB_PART) ? process.env.HUB_PART : "main";
 const t = (name, fn) => {
   if (hubPartOf(String(name).split(/\s/)[0].toLowerCase()) !== HUB_PART) return;
   try { fn(); pass++; console.log(`ok  ${name}`); }
@@ -423,7 +425,7 @@ async function PAGE_MAIN() {
   const toasts = () => document.getElementById("toasts").textContent;
   const done = () => localStorage.getItem("lively_ob_done");
   //  (#6509) 몫이 아닌 장면은 돌지 않는다(위 hubPartOf · HUB_PART — 페이지에 그대로 실린다).
-  const step = async (k, fn) => { if (window.hubPartOf(k) !== window.HUB_PART) return; try { R[k] = await fn(); } catch (e) { R[k] = { threw: String((e && e.stack) || e).slice(0, 400) }; } };
+  const step = async (k, fn) => { if (window.hubPartOf(k) !== window.HUB_PART && !(window.HUB_PART === "team" && k === "p2")) return; try { R[k] = await fn(); } catch (e) { R[k] = { threw: String((e && e.stack) || e).slice(0, 400) }; } };
   const press = async (el, ms) => { if (!el) throw new Error("누를 것이 없다"); el.click(); await sleep(ms || 80); };
   const tile = (k) => q('.cnh-tile[data-key="' + k + '"]');
   const vis = (s) => { const n = typeof s === "string" ? q(s) : s; return !!n && !n.hidden && n.getClientRects().length > 0; };
