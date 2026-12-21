@@ -352,6 +352,8 @@ interface Ed {
   key: string; hash: string; x: J | null; orig: ItemDraft; now: ItemDraft; ctx: EdCtx; el: HTMLElement;
   ask: { kind: 'close' | 'remove'; then: string | null; away: boolean } | null;
   stale: J | null; err: string; saving: boolean; more: boolean;
+  /** 내 쓰기 뒤 새 값을 못 읽었다 — 다음 다시 읽기가 그 값을 조용히 받아들인다(내가 고친 것을 «다른 사람의 고침» 으로 알리지 않게). */
+  adopt?: boolean;
   paint: () => void; close: () => void;
 }
 let ed: Ed | null = null, edSeq = 0;
@@ -361,11 +363,19 @@ const edChanges = (e: Ed): DraftKey[] => draftChanges(e.orig, e.now);
 const ITEM_URL = '/api/ui/record/plan/items';
 /** 모달을 닫은 주소 — 항목 · 만들기 칸만 뺀다(주기 · 보기 방식은 그대로). */
 const closedHref = (): string => href({ i: null, new: null, st: null, o: null, to: null });
+/** 그 주소로 간다 — 이미 그 주소면 주소 바뀜이 없으니 지금 화면을 다시 그린다. */
+const goOr = (hash: string): void => { if (location.hash === hash) redraw(); else go(hash); };
 const wantKey = (params: URLSearchParams): string => (params.get('i') ? `i:${Number(params.get('i'))}` : params.get('new') === 'item' ? 'new' : '');
 /** 새 항목 모달을 연다 — st = 그 칸의 상태, o = 그 묶음의 맡은 사람, backlog = 주기 없이 쌓는다. */
 function openNewItem(o: { st?: string; owner?: string; backlog?: boolean; statement?: string } = {}): void {
   newSeed = o.statement ? { statement: o.statement } : null;
   go(href({ new: 'item', st: o.st ?? null, o: o.owner ?? null, to: o.backlog ? 'backlog' : null, i: null, copy: null, from: null, close: null, reopen: null }));
+}
+/** 고친 채 주소가 다른 데로 갔으면 바로 묻는다 — 그 주소의 화면을 읽는 동안(1~2초) 말없이 서 있지 않게. 다 읽으면 itemModalFor 가 같은 판정으로 모달을 다시 세운다. */
+function askIfAway(params: URLSearchParams): void {
+  if (!ed || ed.key === wantKey(params) || ed.ask?.away || closeVerdict(edChanges(ed).length, ed.saving) !== 'ask') return;
+  ed.ask = { kind: 'close', then: null, away: true };
+  ed.paint();
 }
 /**
  * 주소가 가리키는 항목 모달 — 없으면 null. 같은 항목이 이미 열려 있으면 담아 둔 것을 그대로 다시 쓴다(다시 그려도 적던 글이 남는다).
@@ -373,6 +383,8 @@ function openNewItem(o: { st?: string; owner?: string; backlog?: boolean; statem
  */
 async function itemModalFor(params: URLSearchParams, ctx: EdCtx): Promise<HTMLElement | null> {
   const want = wantKey(params);
+  //  부를 때마다 판 번호를 올린다 — 앞선 판이 아직 항목을 읽고 있다가 뒤늦게 끝나도 ed 를 차지하지 못하게.
+  const mine = ++edSeq;
   if (ed && ed.key !== want) {
     const v = closeVerdict(edChanges(ed).length, ed.saving);
     if (v !== 'close') {
@@ -383,13 +395,14 @@ async function itemModalFor(params: URLSearchParams, ctx: EdCtx): Promise<HTMLEl
     }
   }
   if (!want) { ed = null; return null; }
+  //  다른 탭 · 다른 화면에 다녀온 사이(모달이 화면에 없었다) 고친 것이 없으면 담아 둔 것을 버리고 서버에서 새로 읽는다(낡은 값으로 열지 않게).
+  if (ed && ed.key === want && !ed.el.getClientRects().length && closeVerdict(edChanges(ed).length, ed.saving) === 'close') ed = null;
   if (ed && ed.key === want) {
     ed.ctx = ctx; ed.hash = location.hash;
     if (ed.ask?.away) ed.ask = null;   // 돌아왔다
     ed.paint();
     return ed.el;
   }
-  const mine = ++edSeq;
   const close = (): void => go(closedHref());
   let x: J | null = null;
   if (want !== 'new') {
@@ -441,13 +454,15 @@ async function sendDraft(e: Ed, extra?: (base: ItemDraft) => Record<string, unkn
   finally { e.saving = false; e.paint(); }
 }
 /** 서버의 새 값으로 모달을 다시 짓는다 — 내가 고친 칸은 그대로 둔다(rebaseDraft). 쓰기 뒤 · [새로 불러오기] 가 쓴다. */
-async function reloadEd(e: Ed, fresh?: J | null): Promise<void> {
+async function reloadEd(e: Ed, seen?: J | null): Promise<void> {
   if (!e.x) return;
-  const got = fresh ?? await api(`${ITEM_URL}/${e.x.id}`).catch(() => null);
-  if (!got || ed !== e) return;
+  //  지금 값을 다시 읽는다. 못 읽으면 다시 읽기가 봐 둔 값(seen)으로 짓는다.
+  const got = await api(`${ITEM_URL}/${e.x.id}`).catch(() => null) ?? seen ?? null;
+  if (!got) { if (seen === undefined) e.adopt = true; return; }
+  if (ed !== e) return;
   const fd = itemDraftOf(got as PlanItem);
   e.now = rebaseDraft(e.orig, e.now, fd);
-  e.orig = fd; e.x = got; e.stale = null;
+  e.orig = fd; e.x = got; e.stale = null; e.adopt = false;
   mountEd(e);
 }
 /** 20초마다 — 열린 모달의 칸은 건드리지 않고, 그사이 서버의 그 항목이 바뀌었는지만 본다(바뀌었으면 띠). */
@@ -455,6 +470,7 @@ async function checkStale(e: Ed): Promise<void> {
   if (!e.x || e.saving || e.stale) return;
   const got = await api(`${ITEM_URL}/${e.x.id}`).catch(() => null);
   if (!got || ed !== e || e.saving || !e.x) return;
+  if (e.adopt) { e.adopt = false; e.x.updated_at = got.updated_at; return; }
   if (itemStale(e.x.updated_at, got.updated_at)) { e.stale = got; e.paint(); }
 }
 /** 모달의 속을 지금 담긴 것(e)으로 짓는다 — 고르기 칸을 바꾸면 통째로 다시 짓고(초점은 같은 이름의 칸으로), 글을 치는 동안은 머리 · 띠 · 아래 줄만 고친다(e.paint). */
@@ -462,26 +478,33 @@ function mountEd(e: Ed): void {
   const x = e.x, id: number | null = x ? Number(x.id) : null;
   const { cycles, goals, people } = e.ctx;
   const remount = (): void => mountEd(e);
-  const leave = (then?: string | null): void => { if (ed === e) ed = null; go(then ?? closedHref()); };
+  /** 모달을 떠난다 — 갈 곳에 항목 모달이 없으면 바로 걷는다(그 화면을 다 읽을 때까지 떠 있지 않게. 자리는 swapKids 가 치우며 초점을 연 자리로 돌려준다). */
+  const depart = (to: string): void => {
+    if (ed === e) ed = null;
+    if (!wantKey(new URLSearchParams(to.split('?')[1] ?? ''))) e.el.hidden = true;
+    goOr(to);
+  };
+  const leave = (then?: string | null): void => depart(then ?? closedHref());
   /** 닫으려 한다(✕ · Esc · 바깥 누르기 · 닫기 · 앞뒤 항목) — 고친 것이 있으면 띠로 묻는다. then = 닫고 갈 주소(없으면 모달만 닫는다). */
   const tryClose = (then?: string | null): void => {
     const v = closeVerdict(edChanges(e).length, e.saving);
     if (v === 'wait') return;
-    if (v === 'ask') { e.ask = { kind: 'close', then: then ?? null, away: false }; e.paint(); return; }
+    if (v === 'ask') { e.ask = { kind: 'close', then: then ?? null, away: !!e.ask?.away }; e.paint(); return; }
     leave(then);
   };
   const keepEditing = (): void => {
     const a = e.ask;
     e.ask = null;
-    if (a?.away) go(e.hash); else { e.paint(); (e.el.querySelector('.aj-md') as HTMLElement | null)?.focus({ preventScroll: true }); }
+    e.paint();
+    if (a?.away && location.hash !== e.hash) go(e.hash); else (e.el.querySelector('.aj-md') as HTMLElement | null)?.focus({ preventScroll: true });
   };
-  /** 물음에 답했다(저장했거나 버렸다) — 가려던 곳으로 간다. 주소가 이미 떠나 있으면 그 주소를 다시 그린다. */
-  const goOn = (a: Ed['ask']): void => { if (ed === e) ed = null; if (a?.away) redraw(); else go(a?.then ?? closedHref()); };
+  /** 물음에 답했다(저장했거나 버렸다) — 가려던 곳(then)으로 간다. 갈 곳 없이 주소가 이미 떠나 있으면 그 주소를 다시 그린다. */
+  const goOn = (a: Ed['ask']): void => { if (a?.then) depart(a.then); else if (a?.away) depart(location.hash); else depart(closedHref()); };
   const saveAndClose = async (): Promise<void> => {
     const a = e.ask;
     if (await sendDraft(e)) { toast('저장했어요'); goOn(a); return; }
     e.ask = null;   // 못 보냈다 — 고친 것을 그대로 둔 채 까닭(띠)을 보인다
-    if (a?.away) go(e.hash); else e.paint();
+    if (a?.away && location.hash !== e.hash) go(e.hash); else e.paint();
   };
   e.close = (): void => { if (e.ask) keepEditing(); else if (!menu.hidden) menu.hidden = true; else tryClose(); };
 
@@ -631,8 +654,8 @@ function mountEd(e: Ed): void {
   const lead = el('div', { class: 'aj-md-ht' }) as HTMLElement;
   const step = (dir: 'prev' | 'next'): void => { const to = stepItems(e.ctx.order(), id)[dir]; if (to != null) tryClose(href({ i: String(to), new: null })); };
   const cnt = el('span', { class: 'aj-md-cnt', 'aria-live': 'polite' }) as HTMLElement;
-  const prevB = el('button', { type: 'button', class: 'aj-chip aj-md-step', title: '앞 항목', onclick: () => step('prev') }, icon('chevL'), el('span', {}, '앞 항목')) as HTMLButtonElement;
-  const nextB = el('button', { type: 'button', class: 'aj-chip aj-md-step', title: '다음 항목', onclick: () => step('next') }, el('span', {}, '다음 항목'), icon('chevR')) as HTMLButtonElement;
+  const prevB = el('button', { type: 'button', class: 'aj-chip aj-md-step', 'aria-label': '앞 항목', title: '앞 항목', onclick: () => step('prev') }, icon('chevL'), el('span', {}, '앞 항목')) as HTMLButtonElement;
+  const nextB = el('button', { type: 'button', class: 'aj-chip aj-md-step', 'aria-label': '다음 항목', title: '다음 항목', onclick: () => step('next') }, el('span', {}, '다음 항목'), icon('chevR')) as HTMLButtonElement;
   const tools = x ? el('div', { class: 'aj-md-nav' }, cnt, prevB, nextB) : null;
 
   // ── 띠 — 못 저장한 까닭 · 닫기 물음 · 지우기 물음 · 다른 사람의 고침 ──
@@ -644,7 +667,8 @@ function mountEd(e: Ed): void {
   // ── 아래 줄 — 왼쪽 [⋯], 오른쪽 «고친 곳 N» [닫기] [저장] ──
   const later = x ? cycles.filter((c) => c.status !== 'closed' && c.id !== x.cycle_id) : [];
   const canCarry = !!x && ['planned', 'active'].includes(e.orig.status) && x.cycle_id != null && later.length > 0;
-  const canRemove = !!x && restoreItemBody(x as PlanItem) != null;
+  const canRemove = !!x && e.orig.status !== 'carried_over';
+  let removing = false;
   /** 다음 주기로 넘긴다(지금 동작 그대로) — 고친 것이 있으면 먼저 저장한다(넘겨받는 쪽에 고친 내용이 가게). */
   const carry = async (c: Cycle): Promise<void> => {
     menu.hidden = true;
@@ -657,10 +681,11 @@ function mountEd(e: Ed): void {
   };
   /** 지운다 — 띠로 한 번 더 물은 뒤. «버림» 으로 닫고 주기에서 빼 어느 목록에도 안 보이게 한다(기록은 남는다). 알림의 [되돌리기] 로 제자리에. */
   const remove = async (): Promise<void> => {
-    if (!x || id == null) return;
-    const back = restoreItemBody(x as PlanItem);
+    if (!x || id == null || removing) return;
+    removing = true;
+    const back = restoreItemBody(x as PlanItem, closedCycle);
     try { await post(ITEM_URL, removeItemBody(id)); }
-    catch (err) { e.ask = null; e.err = `지우지 못했어요. ${errText(err)}`; e.paint(); return; }
+    catch (err) { removing = false; e.ask = null; e.err = `지우지 못했어요. ${errText(err)}`; e.paint(); return; }
     bl.picked.delete(id);
     toast('지웠어요', back ? { ms: 10000, action: { label: '되돌리기', run: () => { void post(ITEM_URL, back).then(() => { toast('되돌렸어요'); redraw(); }, (err) => toast(errText(err), true)); } } } : undefined);
     leave();
@@ -674,6 +699,7 @@ function mountEd(e: Ed): void {
   const note = el('span', { class: 'aj-md-dirty', 'aria-live': 'polite' }) as HTMLElement;
   /** [저장] — 보낸 뒤 서버의 값으로 모달을 다시 짓고 뒤의 보드도 다시 그린다. 모달은 열어 둔다(이어서 고치거나 다음 항목으로). */
   const save = async (): Promise<void> => {
+    if (e.ask?.kind === 'close') { await saveAndClose(); return; }   // 닫을지 묻는 중의 저장(Ctrl/⌘+Enter)은 «저장하고 닫기» 다
     if (!x) { await create(false); return; }
     if (!edChanges(e).length || !(await sendDraft(e))) return;
     toast('저장했어요');
@@ -727,9 +753,11 @@ function mountEd(e: Ed): void {
       replaceKids(bands,
         e.err ? band('bad', e.err, el('button', { type: 'button', class: 'aj-ib aj-md-x', 'aria-label': '알림 닫기', onclick: () => { e.err = ''; e.paint(); } }, icon('x'))) : null,
         e.ask?.kind === 'close' ? band('watch', '저장하지 않은 고침이 있어요', chipBtn('저장하고 닫기', () => { void saveAndClose(); }, 'aj-primary'), chipBtn('버리고 닫기', () => goOn(e.ask)), chipBtn('계속 고치기', keepEditing)) : null,
-        e.ask?.kind === 'remove' ? band('bad', '이 항목을 지울까요? 어느 목록에도 안 보이게 돼요. 기록은 남아요.', chipBtn('지우기', () => { void remove(); }, 'aj-danger'), chipBtn('그만두기', keepEditing)) : null,
+        e.ask?.kind === 'remove' ? band('bad', closedCycle ? '이 항목을 지울까요? 어느 목록에도 안 보이게 돼요. 닫힌 주기의 항목이라 되돌릴 수 없어요.' : '이 항목을 지울까요? 어느 목록에도 안 보이게 돼요. 기록은 남아요.', chipBtn('지우기', () => { void remove(); }, 'aj-danger'), chipBtn('그만두기', keepEditing)) : null,
         e.stale ? band('', n ? '다른 사람이 이 항목을 고쳤어요. 새로 불러와도 내가 고친 칸은 그대로 둬요.' : '다른 사람이 이 항목을 고쳤어요', chipBtn('새로 불러오기', () => { void reloadEd(e, e.stale); }, '', 'refresh')) : null);
-      if (e.ask) (bands.querySelector('.aj-chip') as HTMLElement | null)?.focus({ preventScroll: true });
+      //  묻는 띠가 서면 초점을 띠로 — 닫기 물음은 첫 단추(저장하고 닫기), 지우기 물음은 [그만두기](Enter 한 번에 지워지지 않게).
+      const chips = Array.from(bands.querySelectorAll('.aj-md-band:not(.aj-md-quiet) .aj-chip')) as HTMLElement[];
+      if (e.ask) (e.ask.kind === 'remove' ? chips[chips.length - 1] : chips[0])?.focus({ preventScroll: true });
     }
     note.textContent = x && n ? `고친 곳 ${n}` : '';
     note.title = ch.map((k) => DRAFT_LABEL[k]).join(' · ');
@@ -891,11 +919,12 @@ let planSeq = 0, lastPlanSig = '';
 /** quiet = 조용히 다시 읽기(아래 polling) — 읽은 것이 지난번과 같으면 화면을 건드리지 않고, 못 읽어도 지금 화면을 그대로 둔다. */
 async function renderPlan(host: HTMLElement, params: URLSearchParams, quiet = false): Promise<void> {
   const mine = ++planSeq;
+  if (!quiet) askIfAway(params);
   const q = new URLSearchParams({ backlog: 'true' });
   if (params.get('c')) q.set('cycle_id', String(params.get('c')));
-  let b: J, g: J;
+  let b: J, g: J, people: PersonLite[];
   try {
-    [b, g] = await Promise.all([api(`/api/ui/record/plan?${q}`), api('/api/ui/record/goals').catch(() => ({ goals: [] }))]);
+    [b, g, people] = await Promise.all([api(`/api/ui/record/plan?${q}`), api('/api/ui/record/goals').catch(() => ({ goals: [] })), peopleFaces().catch(() => [])]);
   } catch (e) {
     if (mine !== planSeq || quiet) return;
     replaceKids(host, el('div', { class: 'aj-card aj-emptybox' }, el('p', {}, `계획을 불러오지 못했어요. ${errText(e)}`), chipBtn('다시 불러오기', () => redraw())));
@@ -943,7 +972,7 @@ async function renderPlan(host: HTMLElement, params: URLSearchParams, quiet = fa
       : empty('아직 주기에 넣지 않은 일이 없어요.'), quickAdd(null, '나중에 할 일을 백로그에 적고 Enter', {}, '', (statement) => openNewItem({ backlog: true, statement }))));
   //  모달 — 항목(고친 채 떠난 것 포함)이 먼저다. 앞 · 다음 항목은 지금 이 보기 방식에 보이는 차례로 넘긴다.
   const openCycle = cycle && cycle.status !== 'closed' ? cycle : null;
-  const im = await itemModalFor(params, { cycles, goals: g.goals ?? [], people: await peopleFaces().catch(() => []), cycle: openCycle, target: openCycle ?? pickTargetCycle(cycles, b.as_of), today: b.as_of,
+  const im = await itemModalFor(params, { cycles, goals: g.goals ?? [], people, cycle: openCycle, target: openCycle ?? pickTargetCycle(cycles, b.as_of), today: b.as_of,
     order: () => planOrder(view, items, backlog) });
   if (im) kids.push(im);
   else if (params.get('new') === 'cycle') kids.push(cycleModal(cycles, b.as_of));
@@ -1012,6 +1041,7 @@ let blSeq = 0, lastBlSig = '', blWatch: ResizeObserver | null = null;
 /** quiet = 조용히 다시 읽기 — 읽은 것이 지난번과 같으면 화면을 건드리지 않고, 못 읽어도 지금 화면을 그대로 둔다(renderPlan 과 같다). */
 async function renderBacklog(host: HTMLElement, params: URLSearchParams, quiet = false): Promise<void> {
   const mine = ++blSeq;
+  if (!quiet) askIfAway(params);
   let b: J, g: J, people: PersonLite[];
   try {
     [b, g, people] = await Promise.all([api('/api/ui/record/plan?backlog=true'), api('/api/ui/record/goals').catch(() => ({ goals: [] })), peopleFaces().catch(() => [])]);

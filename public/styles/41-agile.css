@@ -775,6 +775,7 @@
 /* ══ 모달(#6639) — 항목 · 새 주기 · 지난 계획 복사 · 주기 닫기 · 다시 열기. 오른쪽 서랍 대신 이 화면(애자일 앱) 가운데에 선다 ══
    너비 760px(짧은 것은 560px) · 높이는 화면의 88%까지 · 몸통만 스크롤 · 뒤는 어둡게. 이 화면이 좁으면(640px 이하) 꽉 채운 시트(아래 @container). */
 .aj-page .aj-md-back { position: fixed; inset: 0; z-index: 60; display: flex; align-items: flex-start; justify-content: center; padding: 6vh 24px 24px; background: color-mix(in srgb, black 44%, transparent); }
+.aj-page .aj-md-back[hidden] { display: none; }
 .aj-page .aj-md-back.aj-md-pop { animation: aj-fade .15s ease-out; }
 .aj-page .aj-md-back.aj-md-pop > .aj-md { animation: aj-md-rise .18s ease-out; }
 @keyframes aj-md-rise { from { transform: translateY(8px); opacity: .6; } to { transform: none; opacity: 1; } }

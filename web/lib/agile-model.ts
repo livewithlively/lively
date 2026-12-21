@@ -308,19 +308,21 @@ export function newItemBody(now: ItemDraft): Record<string, unknown> {
     ...(now.goal ? { goal_id: Number(now.goal), ...(now.measure ? { measure_id: Number(now.measure) } : {}) } : {}),
   };
 }
-/** 백로그 항목을 주기에 넣는 body — 고친 것이 있으면 함께 싣는다. 제안은 제안인 채, 나머지는 계획으로(보드의 [넣기] 와 같다). */
+/** 백로그 항목을 주기에 넣는 body — 고친 것이 있으면 함께 싣는다. 제안은 제안인 채, 나머지는 계획으로(보드의 [넣기] 와 같다).
+ *  모달에서 상태를 직접 골랐으면(고친 곳에 센 것) 그 상태로 넣는다. */
 export function putInBody(orig: ItemDraft, now: ItemDraft, cycleId: number): Record<string, unknown> {
   const body = draftBody(orig, { ...now, cycle: String(cycleId) }) ?? {};
-  if (now.status === 'proposed') delete body.status; else body.status = 'planned';
+  if (now.status === orig.status) { if (now.status === 'proposed') delete body.status; else body.status = 'planned'; }
   return { ...body, cycle_id: cycleId };
 }
 /** 지우기 — 서버에 지우는 길이 없다. «버림» 으로 닫고 주기에서 빼면 어느 목록에도 안 보인다(주기 다시 열기가 사본을 거두는 것과 같은 방식 · 기록은 남는다). */
 export const REMOVED_NOTE = '지움';
 export const removeItemBody = (id: number): Record<string, unknown> => ({ id, status: 'dropped', clear: ['cycle_id'], close_note: REMOVED_NOTE });
-/** 지우기를 되돌리는 body — 지우기 전의 상태와 주기로. 넘긴 항목(carried_over)은 되돌릴 길이 없어 지우지 않는다(null). */
-export function restoreItemBody(x: Pick<PlanItem, 'id' | 'status' | 'cycle_id'>): Record<string, unknown> | null {
-  if (x.status === 'carried_over') return null;
-  return { id: x.id, status: x.status, ...(x.cycle_id != null ? { cycle_id: x.cycle_id } : {}) };
+/** 지우기를 되돌리는 body — 지우기 전의 상태 · 주기 · 닫은 까닭으로. 되돌릴 길이 없으면 null:
+ *  넘긴 항목(carried_over · 화면은 지우기를 내지 않는다)과 닫힌 주기의 항목(서버가 닫힌 주기에는 다시 넣지 않는다 · 화면은 되돌리기를 내지 않는다). */
+export function restoreItemBody(x: Pick<PlanItem, 'id' | 'status' | 'cycle_id'> & { close_note?: string | null }, closedCycle = false): Record<string, unknown> | null {
+  if (x.status === 'carried_over' || (closedCycle && x.cycle_id != null)) return null;
+  return { id: x.id, status: x.status, ...(x.cycle_id != null ? { cycle_id: x.cycle_id } : {}), ...(x.close_note ? { close_note: x.close_note } : {}) };
 }
 /** 닫으려 할 때(✕ · Esc · 바깥 누르기 · 뒤로 가기 · 다른 항목으로) — 고친 것이 있으면 묻고(ask), 보내는 중이면 기다리고(wait), 없으면 닫는다(close). */
 export const closeVerdict = (changes: number, saving = false): 'close' | 'ask' | 'wait' => (saving ? 'wait' : changes > 0 ? 'ask' : 'close');
