@@ -72,7 +72,7 @@ export async function installGuest({pkg,root,folders=[],signal,verify=verifyArti
   await verifyFolders(folders);
   signal?.throwIfAborted();
   const record=join(root,"instance.json");
-  let profile;
+  let profile,newlyProvisioned=false;
   try {
     if (await realpath(record)!==record) throw Error("unsafe-profile");
     profile=JSON.parse(await readFile(record,"utf8"));
@@ -81,13 +81,14 @@ export async function installGuest({pkg,root,folders=[],signal,verify=verifyArti
     const name="liv-"+randomBytes(6).toString("hex");
     const id=pkg.platform==="win32"?await provisionWindowsGuest({name,home:join(root,name),image:pkg.image}):null;
     profile={name,id,imageSha256:pkg.imageSha256};
+    newlyProvisioned=pkg.platform==="win32";
     await writeFile(record,JSON.stringify(profile),{flag:"wx",mode:0o600});
   }
   if (!/^liv-[a-f0-9]{12}$/.test(profile.name) || profile.imageSha256!==pkg.imageSha256) throw Error("image-changed");
   if (pkg.platform==="darwin") await mkdir(join(root,"vz"),{recursive:true,mode:0o700});
   const machine=pkg.platform==="darwin"?
     macGuest({...pkg,name:profile.name,home:join(root,"vz"),mounts:folders}):
-    windowsGuest({id:profile.id,home:join(root,profile.name),binary:pkg.binary});
+    windowsGuest({id:profile.id,home:join(root,profile.name),binary:pkg.binary,newlyProvisioned});
   // 부팅 전에 기록한다. 완료 여부를 모르는 동안 다음 설치가 이 기록을 덮지 못한다.
   const claim={name:profile.name,cacheId:pkg.download?.id,imageSha256:profile.imageSha256,folders:folders.length,
     writable:folders.some(m=>m.write),mountHash:mountFingerprint(folders)};

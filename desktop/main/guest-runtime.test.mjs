@@ -20,7 +20,11 @@ async function folder(t) {
 function rig() {
   const status={clock:0,signals:{},proof:{...idle},starts:0,stops:0};
   const machine={
-    status:async()=>"running",start:async()=>{status.starts++;},stop:async()=>{status.stops++;},snapshot:async()=>status.proof,
+    status:async()=>status.running?"running":"stopped",
+    start:async()=>{status.starts++;status.running=true;},
+    stop:async()=>{status.stops++;status.running=false;},
+    snapshot:async()=>status.proof,
+    probe:async()=>({version:1,isolated:true,harness:"codex",initialized:true,reclaimed:true}),
   };
   const runtime=guestRuntime({install:async()=>machine,clock:()=>status.clock,signals:()=>status.signals,wait:async()=>{},idleMs:10});
   return {status,runtime,machine};
@@ -77,7 +81,7 @@ test("기동 중 중복·취소는 기동 완료 뒤 회수하고 다시 준비�
   const {runtime,status,machine}=rig();
   let ready,finish;
   const pending=new Promise(resolve=>{ready=resolve;});
-  machine.start=()=>new Promise(resolve=>{ready();finish=resolve;});
+  machine.start=()=>new Promise(resolve=>{status.running=true;ready();finish=resolve;});
   const work=runtime.prepare({});
   await pending;
   assert.equal(await runtime.prepare({}),"busy");
@@ -133,7 +137,7 @@ test("앱 종료 시 이미 시작된 기동의 응답 뒤 회수를 확인한�
   const {machine,runtime,status}=rig();
   let begin,finish;
   const started=new Promise(r=>{begin=r;});
-  machine.start=()=>new Promise(r=>{begin();finish=r;});
+  machine.start=()=>new Promise(r=>{status.running=true;begin();finish=r;});
   const preparing=runtime.prepare({});
   await started;
   const quit=runtime.shutdown();
