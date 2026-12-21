@@ -19,7 +19,7 @@ import { spawnSession } from './quick-session.js';
 import { pickRunNode } from './node-pick.js';
 import { runPrefs } from './run-prefs.js';
 import { runAi } from './ai-connected.js';   // #6015 후속 — 고른 적 없으면 연결한 AI
-import { showAgile } from './agile-sr.js';
+import { clearStaleNotice, refreshAgile, showAgile, staleNotice } from './agile-sr.js';
 import {
   CYCLE_STATUS_LABEL, ITEM_STATUS_LABEL, PRIORITY_LABEL, TRACK_LABEL, VIEWS,
   addDays, backlogAge, backlogCounts, backlogFilter, backlogMove, backlogStackers, backlogSumKey, backlogUseLanes, boardGroups, cycleProgress, goalGroups, mmdd, mondayOf, nextCycleOf, openCycles, peopleGroups, periodLabel,
@@ -555,10 +555,12 @@ async function renderPlan(host: HTMLElement, params: URLSearchParams, quiet = fa
   try {
     [b, g] = await Promise.all([api(`/api/ui/record/plan?${q}`), api('/api/ui/record/goals').catch(() => ({ goals: [] }))]);
   } catch (e) {
-    if (mine !== planSeq || quiet) return;
+    if (mine !== planSeq) return;
+    if (quiet) { quietFailed(); return; }
     replaceKids(host, el('div', { class: 'aj-card aj-emptybox' }, el('p', {}, `계획을 불러오지 못했어요. ${errText(e)}`), chipBtn('다시 불러오기', () => redraw())));
     return;
   }
+  quietOk();
   const sig = JSON.stringify([params.toString(), b.cycle, b.cycles, b.items, b.backlog, b.summary, (g.goals ?? []).map((x: J) => [x.id, x.statement])]);
   if (quiet && (mine !== planSeq || sig === lastPlanSig)) return;
   lastPlanSig = sig;
@@ -656,10 +658,12 @@ async function renderBacklog(host: HTMLElement, params: URLSearchParams, quiet =
   try {
     [b, g, people] = await Promise.all([api('/api/ui/record/plan?backlog=true'), api('/api/ui/record/goals').catch(() => ({ goals: [] })), peopleFaces().catch(() => [])]);
   } catch (e) {
-    if (mine !== blSeq || quiet) return;
+    if (mine !== blSeq) return;
+    if (quiet) { quietFailed(); return; }
     replaceKids(host, el('div', { class: 'aj-card aj-emptybox' }, el('p', {}, `백로그를 불러오지 못했어요. ${errText(e)}`), chipBtn('다시 불러오기', () => redraw())));
     return;
   }
+  quietOk();
   const sig = JSON.stringify([params.toString(), b.as_of, b.cycles, b.backlog, (g.goals ?? []).map((x: J) => [x.id, x.statement]), people.map((p) => [p.id, p.name, p.kind ?? ''])]);
   if (quiet && (mine !== blSeq || sig === lastBlSig)) return;
   const cycles: Cycle[] = b.cycles ?? [], items: PlanItem[] = b.backlog ?? [], today: string = b.as_of;
@@ -841,7 +845,10 @@ function redrawLocal(): void { lastBlSig = ''; redraw(); }
 //  계획 탭은 스크럼 · 회고와 달리 다시 읽지 않아, 같이 보는 사람이 바꾼 것이 내 화면에 안 보였다(12/11 회의 «여기만 그래»).
 //  보이는 동안 20초마다(스크럼 · 회고와 같은 박자) · 창으로 돌아올 때 조용히 다시 읽는다. 서랍 · 펼친 칸을 보거나 무언가 적는 중이면 건너뛴다.
 //  백로그 탭도 같은 박자로 읽는다(#6639) — 끄는 중이면 건너뛴다.
-let planPollOn = false;
+let planPollOn = false, quietFailN = 0;
+/** 조용한 다시 읽기가 거듭 실패하면(#6578) 화면이 최신이 아닐 수 있다고 작게 알린다 — 한 번 실패로는 띄우지 않는다. */
+function quietFailed(): void { if (++quietFailN >= 2) staleNotice(() => { quietFailN = 0; clearStaleNotice(); redraw(); }); }
+function quietOk(): void { if (quietFailN) { quietFailN = 0; clearStaleNotice(); } }
 function planIdle(): HTMLElement | null {
   const host = cur?.host;
   if (!host || !host.isConnected || document.hidden || !host.getClientRects().length) return null;   // 다른 탭에 가려진 계획은 읽지 않는다
@@ -858,6 +865,34 @@ function startPlanPoll(): void {
   document.addEventListener('visibilitychange', () => { if (!document.hidden) tick(); });
 }
 
+// ── 다시 켠 창도 새로 읽는다(#6578) ────────────────────────────────────────────────────────────────────
+//  셸은 이미 그린 창(탭)을 다시 켤 때 화면을 다시 그리지 않는다(main.ts onActivate). 애자일 창이 둘이면(#/agile 과 #/agile/scrum 은
+//  다른 창이다 — tabs.ts routeKey) 이 모듈과 agile-sr 이 붙잡은 것은 마지막에 그린 창이라, 먼저 연 창으로 돌아오면 그 창은 숨은 것으로 보여
+//  20초 다시 읽기가 돌지 않았고 화면은 옛 글 그대로였다. 창이 숨었다가 보이는 순간을 지켜보다가 —
+//  다른 창이면 그 창에 다시 붙어(그 창의 주소로) 그리고, 같은 창이면 곧바로 한 번 다시 읽는다.
+//  셸은 창을 그 칸의 hidden 으로 숨기고 보인다(tabs.ts activate) — 그 속성을 지켜본다(크기 지켜보기는 그리는 틱에만 돌아 늦다).
+const paneArgs = new WeakMap<HTMLElement, { segs: string[]; params: URLSearchParams }>();
+const paneShown = new WeakMap<HTMLElement, boolean>();
+let paneWatch: MutationObserver | null = null;
+const paneVisible = (c: HTMLElement): boolean => c.isConnected && !c.closest('[hidden]');
+function watchPane(center: HTMLElement, segs: string[], params: URLSearchParams): void {
+  paneArgs.set(center, { segs, params });
+  if (typeof MutationObserver !== 'function' || paneShown.has(center)) return;
+  paneWatch ??= new MutationObserver((ms) => { for (const m of ms) onPaneShown(m.target as HTMLElement); });
+  paneShown.set(center, paneVisible(center));
+  paneWatch.observe(center, { attributes: true, attributeFilter: ['hidden'] });
+}
+function onPaneShown(c: HTMLElement): void {
+  const vis = paneVisible(c), was = paneShown.get(c);
+  paneShown.set(c, vis);
+  if (!vis || was) return;
+  const a = paneArgs.get(c);
+  if (!a || !c.querySelector(':scope > .aj-page')) { paneArgs.delete(c); return; }   // 그 창은 이제 다른 화면이다(다시 애자일을 그리면 watchPane 이 다시 적는다)
+  if (cur?.center !== c) { void renderAgileApp(c, a.segs, a.params); return; }
+  if (cur.tab === 'scrum' || cur.tab === 'retro') refreshAgile();
+  else if (cur.host) void (cur.tab === 'backlog' ? renderBacklog(cur.host, cur.params, true) : renderPlan(cur.host, cur.params, true));
+}
+
 // ── 들머리 ──────────────────────────────────────────────────────────────────────────────────────
 /** `#/agile…` 를 그린다. segs = 해시를 `/` 로 가른 것(segs[0] = 'agile'). 틀(페이지 탭)과 스크럼 · 회고는 agile-sr.ts 가 맡고, 계획 · 백로그는 여기서 그린다. */
 export async function renderAgileApp(center: HTMLElement, segs: string[], params: URLSearchParams): Promise<void> {
@@ -871,6 +906,7 @@ export async function renderAgileApp(center: HTMLElement, segs: string[], params
   const seg1 = segs[1] ? decodeURIComponent(segs[1]) : '';
   const tab: Tab = seg1 === 'scrum' ? 'scrum' : seg1 === 'retro' ? 'retro' : seg1 === 'backlog' ? 'backlog' : 'plan';
   cur = { center, segs, params, host: null, tab };
+  watchPane(center, segs, params);
   if (tab !== 'backlog') { blWatch?.disconnect(); blWatch = null; }   // 백로그를 떠나면 폭 지켜보기를 놓는다
   startPlanPoll();
   await showAgile(center, tab, params, {
