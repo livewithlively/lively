@@ -380,6 +380,12 @@ export function finalOutcome(r: RunnerReport, accountKind: "subscription" | "api
   return { status: "failed", error: `하네스가 답 없이 끝났습니다(종료코드 ${r.exit_code ?? "?"}${r.signal ? ` · ${r.signal}` : ""})${tail ? `: ${tail}` : ""}` };
 }
 
+/**
+ * (순수) 끝난 작업이 라이블리 도구를 썼나(#6667 — 구독이 막힌 일을 다른 구독으로 처음부터 다시 해도 되나). steps = 적힌 단계(agentJobSteps).
+ *  판이 끝을 알린 적이 없으면 뜨지 못한 것이라 안 썼고, 끝을 알렸는데 단계가 없으면(옛 판 · 못 적음) 썼다고 본다 — 한 일을 되풀이하지 않는 쪽이다.
+ */
+export const usedTools = (j: { exit_code: number | null; result: unknown }, steps: readonly unknown[] | null): boolean => (steps ? steps.length > 0 : j.exit_code !== null || j.result !== null);
+
 /** (순수) 판이 보낸 답들을 고른다(#6667 · 끝 보고의 answers 와 박동의 draft) — 빈 것은 버리고, 개수와 모두 더한 글자를 막는다. */
 export function parseAnswers(v: unknown): string[] {
   const out: string[] = [];

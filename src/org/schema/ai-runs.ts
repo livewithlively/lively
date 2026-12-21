@@ -57,6 +57,8 @@ export async function initAiRuns(pool: Pool): Promise<void> {
   //  #5827 record_agent — 이 실행이 어느 에이전트(에이전트 기록의 agent.key)의 실행인가. 앱이 agent_key 로 보낸 실행 · 사람의 «지금 깨우기» · 리듬이 적는다.
   //   한 앱이 에이전트 여럿을 돌리므로 앱 id 만으로는 누구의 실행인지 모른다. 실행 기록(«행동») · 금지 도구 · 기록의 신원이 이것을 본다. 접수 때 정해지고 안 바뀐다.
   await pool.query(`ALTER TABLE org_app_ai_run ADD COLUMN IF NOT EXISTS record_agent TEXT`);
+  //  #6667 이 실행에서 이미 막힌 공용 구독들 — 다음 구독으로 이을 때 다시 고르지 않는다(ai-runs/service.moveSharedSeat).
+  await pool.query(`ALTER TABLE org_app_ai_run ADD COLUMN IF NOT EXISTS spent_seats TEXT[] NOT NULL DEFAULT '{}'`);
   //  그 앱의 기록(최근 것부터) · 내 기록 · 열린 실행(동시 상한 셈 · 정비) · 작업 행 → 실행 행 · 프록시 토큰 → 실행 행.
   await pool.query(`CREATE INDEX IF NOT EXISTS org_app_ai_run_app_idx ON org_app_ai_run(app_id, id DESC)`);
   await pool.query(`CREATE INDEX IF NOT EXISTS org_app_ai_run_requester_idx ON org_app_ai_run(requester, id DESC)`);

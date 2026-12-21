@@ -1,26 +1,29 @@
 // 에이전트의 실행 계정 — 순수 판정(#6667 · 상민 2026-12-21). 어느 계정으로 모델을 돌리나 · 이 요청에 지금 쓸 수 있나 · 막힌 까닭을 실패 글에서 읽는다.
-//  지정한 계정을 쓸 수 없으면 멈추고 까닭을 말한다. 다른 계정으로 넘어가지 않는다 — 여기에는 «대신 쓸 계정» 을 고르는 함수가 없다.
+//  지정한 계정을 쓸 수 없으면 멈추고 까닭을 말한다. 다른 계정으로 넘어가지 않는다. 하나뿐인 예외가 «공용 구독» 이다 — 관리자가 순서를 정해 둔 구독들 안에서만 다음 것으로 넘어간다
+//   (상민 2026-12-21). API 키와 개인 계정은 «대신» 이 되지 않는다.
 //  계정 주인은 비용을 내는 사람일 뿐이다. 이 판정은 도구 권한 · 실행 신원 · 개인 자료를 다루지 않는다(그것은 신원 모듈의 몫이다).
 //
 //  개인 구독을 남의 요청에 쓰지 않는 까닭 — 제공사가 본인 사용만 허용한다(2026-12-21 확인).
 //   · Anthropic: 제3자가 사용자를 대신해 Free · Pro · Max 자격으로 요청을 보내는 것을 허용하지 않는다(code.claude.com/docs/en/legal-and-compliance).
 //   · OpenAI: 계정은 만든 사람만 쓴다(help.openai.com/en/articles/10471989).
 //   그래서 주인이 허락해도 «주인이 직접 시킨 일» 과 «주인이 만든 정기 업무» 까지다. 여럿이 부르는 에이전트에는 공용 키나 공용 구독을 지정한다.
-import type { AccountRef, AccountUse, AvailabilityCode, ExecutionAvailability, Requester } from "./contract.js";
+import type { AccountRef, AccountUse, AvailabilityCode, ExecutionAvailability, Requester, RunAccountRef } from "./contract.js";
 import { quotaHoldUntil } from "../scheduler/actions/quota-hold.js";
 
 /** 사람이 지정하지 않은 에이전트 — 워크스페이스 공용 API 키(종전 등록 에이전트와 같다). */
-export const DEFAULT_ACCOUNT: AccountRef = Object.freeze({ kind: "workspace_key", provider: "anthropic" }) as AccountRef;
+export const DEFAULT_ACCOUNT: RunAccountRef = Object.freeze({ kind: "workspace_key", provider: "anthropic" }) as RunAccountRef;
 export const ACCOUNT_USES: readonly AccountUse[] = Object.freeze(["own_requests", "own_schedules"]) as readonly AccountUse[];
-export const accountKey = (a: AccountRef): string => a.kind === "workspace_key" ? `workspace:${a.provider}` : `${a.kind}:${a.memberId}:${a.provider}`;
+/** 공용 구독 — 관리자가 정한 순서대로 쓴다. */
+export const SHARED_ACCOUNT: AccountRef = Object.freeze({ kind: "shared", provider: "anthropic" }) as AccountRef;
+export const accountKey = (a: AccountRef): string => a.kind === "workspace_key" ? `workspace:${a.provider}` : a.kind === "shared" ? `shared:${a.provider}` : `${a.kind}:${a.memberId}:${a.provider}`;
 export const sameAccount = (a: AccountRef | null, b: AccountRef | null): boolean => !!a && !!b && accountKey(a) === accountKey(b);
 
 export function accountRefError(a: unknown): string | null {
   const x = a && typeof a === "object" && !Array.isArray(a) ? (a as Record<string, unknown>) : null;
   if (!x) return "계정을 고르세요";
   if (x.provider !== "anthropic" && x.provider !== "openai") return "provider 는 anthropic 이나 openai 입니다";
-  if (x.kind === "workspace_key") return x.memberId === undefined ? null : "공용 키에는 구성원을 적지 않습니다";
-  if (x.kind !== "member" && x.kind !== "service_seat") return "kind 는 workspace_key · service_seat · member 가운데 하나입니다";
+  if (x.kind === "workspace_key" || x.kind === "shared") return x.memberId === undefined ? null : "공용 키와 공용 구독에는 구성원을 적지 않습니다";
+  if (x.kind !== "member" && x.kind !== "service_seat") return "kind 는 workspace_key · shared · service_seat · member 가운데 하나입니다";
   return typeof x.memberId === "string" && x.memberId.trim() ? null : "계정의 주인(memberId)이 필요합니다";
 }
 
@@ -52,7 +55,7 @@ export const LOGIN_RETRY_MS = 10 * 60_000;
 
 /** 판정에 쓰는 사실. null 은 «확인하지 못했다» 다. */
 export interface AccountFacts {
-  account: AccountRef;
+  account: RunAccountRef;
   uses: readonly AccountUse[];
   /** null 이면 «준비돼 있나» 까지만 본다. */
   requester: Requester | null;
@@ -117,12 +120,29 @@ export function judgeAccount(f: AccountFacts): ExecutionAvailability {
   return READY;
 }
 
+const SHARED_FIX = { who: "admin" as const, text: "관리자가 환경설정의 AI 계정에서 공용 구독에 로그인합니다" };
+/** 공용 구독 가운데 지금 쓸 수 있는 것이 하나도 없을 때의 까닭 — 차례대로 본 판정들에서 가장 쓸모 있는 것 하나. */
+export function sharedRefusal(seen: readonly ExecutionAvailability[]): ExecutionAvailability {
+  if (!seen.length) return no("no_account", "이 워크스페이스에 연결된 공용 구독이 없어요.", SHARED_FIX);
+  //  구독마다 다르지 않은 까닭(띄울 자리 · 구성원이 아닌 사람의 요청)이면 그것이 답이다.
+  const same = seen.find((x) => !["ready", "limit_reached", "login_required", "consent_required", "unknown"].includes(x.code));
+  if (same) return same;
+  //  ready = 쓸 수 있다고 나오지만 이 실행에서 이미 실패한 것 — 까닭을 모른다.
+  if (seen.some((x) => x.code === "unknown" || x.code === "ready")) return UNKNOWN;
+  const limited = seen.filter((x) => x.code === "limit_reached"), until = limited.map((x) => Date.parse(x.until ?? "")).filter(Number.isFinite);
+  if (!limited.length) return no("login_required", seen.length > 1 ? "공용 구독의 로그인이 모두 풀렸어요." : "공용 구독의 로그인이 풀렸어요.", SHARED_FIX);
+  const when = until.length ? Math.min(...until) : null;
+  if (limited.length < seen.length) return no("limit_reached", "지금 쓸 수 있는 공용 구독이 없어요. 한도가 찬 것과 로그인이 풀린 것이 있어요.", SHARED_FIX, when);
+  return no("limit_reached", seen.length > 1 ? "공용 구독의 사용 한도가 모두 찼어요." : "공용 구독의 사용 한도가 찼어요.", null, when);
+}
+
 /**
  * 도는 실행을 멈춰야 하나 — 멈춰야 하면 사람에게 보일 까닭. 지정이 바뀌었거나 허락이 사라진 것만 본다(한도 · 로그인은 실행이 스스로 실패한다).
- *  공용 키는 멈추지 않는다 — 키가 바뀌거나 지워지면 다음 모델 호출이 실패한다.
+ *  공용 키는 멈추지 않는다 — 키가 바뀌거나 지워지면 다음 모델 호출이 실패한다. inShared = 지금 공용 구독의 목록에 있나.
  */
-export function stopReason(run: AccountRef, now: { account: AccountRef; uses: readonly AccountUse[]; ownerActive: boolean; seatOn: boolean }): string | null {
+export function stopReason(run: RunAccountRef, now: { account: AccountRef; uses: readonly AccountUse[]; ownerActive: boolean; seatOn: boolean; inShared: boolean }): string | null {
   if (run.kind === "workspace_key") return null;
+  if (now.account.kind === "shared" && run.kind === "service_seat") return now.inShared ? null : "쓰던 공용 구독이 빠져 멈췄어요.";
   if (!sameAccount(run, now.account)) return "이 에이전트에 지정한 계정이 바뀌어 멈췄어요.";
   if (run.kind === "service_seat") return now.seatOn ? null : "이 에이전트의 공용 구독 사용이 거둬져 멈췄어요.";
   return now.ownerActive && now.uses.length ? null : "계정 주인이 사용 허락을 거둬 멈췄어요.";

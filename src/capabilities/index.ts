@@ -113,6 +113,7 @@ import { runsCapabilities } from "./runs.js";   // #6667 어느 길로 맡겼든
 import { appCallCapabilities } from "./app-call.js";   // #6667 앱이 다른 앱의 공개 기능을 부른다(app_call · app_call_get) · 무엇이 열려 있나(app_functions)
 import { conversationAskCapabilities } from "./conversation-ask.js";   // #6667 도는 에이전트가 대화의 사람에게 고르기를 묻는다(실행 토큰만)
 import { sessionAgentCapabilities } from "./session-agent.js";   // #5827 4단계 대화 세션 = 에이전트(붙이기 · 떼기 · 읽기)   // #5827 에이전트 지금 깨우기(사람의 화면 · 책임자 · 관리자)
+import { sharedSubscriptionCapabilities } from "./shared-subscriptions.js";   // #6667 에이전트가 함께 쓰는 Claude 구독
 import { agentAccessCapabilities } from "./agent-access.js";   // #6666 에이전트의 권한 요청 · 판정 · 거두기 · 실행 계정
 import type { Capability, RestMount } from "./types.js";
 import { DB_TOOLS } from "../tools/db.js";
@@ -234,6 +235,7 @@ const all: Capability[] = [
   ...recordCapabilities, // #5827 에이전트 기록 — 목적 · 지표 · 결정 · 믿음 · 원칙 · 검토를 읽고 쓰는 도구(scope=memory). 세션용은 MCP+REST(/api/ui/record/*), 사람의 판정 · 확정 · 화면용 읽기는 REST 만. 정의 record-spec.ts · 구현 v6/record · 신원 record-identity.ts.
   ...agileSlackCapabilities, // #5918 「애자일」 스크럼의 «슬랙에서 가져오기» — 부른 사람의 슬랙 자격으로 채널 글을 읽기만 한다(REST GET /api/ui/record/scrum/slack). 적는 것은 plan_import.
   ...messengerCapabilities, // #6668 메신저 대화: 라이블리 슬랙 앱 설치 · 주소록(admin) · 내 메신저 계정 잇기. 대화 방식 켜기는 org_bridge_set.
+  ...sharedSubscriptionCapabilities, // #6667 공용 구독의 목록 · 순서 · 로그인(관리자의 화면 · REST)
   ...agentAccessCapabilities, // #6666 access_request(도는 에이전트만 · MCP) · 판정함의 권한 요청 · 허용 거두기 · 내 권한 쓰게 하기 · 실행 계정(사람의 화면 · REST)
 ];
 // MCP 표면 = expose.mcp:true 인 capability 전부(registerMcpCapabilities 자동등록) + db 직접등록 3툴(db_query·db_schema·db_sources, tools/db.ts).

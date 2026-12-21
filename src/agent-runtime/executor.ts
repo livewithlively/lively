@@ -1,5 +1,5 @@
 // 실행기 — 구간 하나를 실제로 돌리는 쪽의 형식(#6667). 코어는 이 형식만 알고, 작업 컨테이너 · 가짜 실행기가 구현한다.
-import type { AccountRef, Audience, Requester, RunMode, RunPolicy } from "./contract.js";
+import type { Audience, Requester, RunAccountRef, RunMode, RunPolicy } from "./contract.js";
 
 export interface SegmentStart {
   /** 이 구간의 열쇠. 같은 열쇠로 두 번 불러도 하나만 돈다. */
@@ -8,7 +8,8 @@ export interface SegmentStart {
   runId: string;
   prompt: string;
   policy: RunPolicy;
-  account: AccountRef;
+  /** 이 구간이 모델에 로그인할 계정 — 공용 구독이면 그중 고른 하나다. */
+  account: RunAccountRef;
   requester: Requester;
   mode: RunMode;
   audience: Audience;
@@ -19,16 +20,20 @@ export interface SegmentStart {
 export type SegmentOutcome =
   /** answers = 턴마다 남긴 답(차례대로). 사람에게 물은 턴의 끝 글은 들어 있지 않다. 답을 나눠 주지 않는 실행기면 없다 — 그때는 text 가 답 하나다. */
   | { status: "done"; text: string; answers?: string[] }
-  | { status: "failed"; code: string; message: string }
+  /**
+   * 구독이 막혀 끝났으면(한도 · 로그인) seat = 그 구독이다. 그때만 두 칸을 더 싣는다: touched = 도구를 하나라도 썼나(처음부터 다시 해도 되는지 가른다 — 모르면 썼다고 적는다) ·
+   *  answers = 막히기 전에 다 쓴 답.
+   */
+  | { status: "failed"; code: string; message: string; seat?: string; touched?: boolean; answers?: string[] }
   /** 실행기가 멈췄다. reason 이 있으면 사람이 누른 중단이 아니라 다른 까닭(권한이 거둬짐 등)이다. */
   | { status: "cancelled"; reason: string | null };
 
 /** ended 뒤에는 바뀌지 않는다 · gone = 그런 작업을 모른다(지워졌거나 노드가 사라졌다). */
 export type SegmentLook = { state: "running" } | { state: "ended"; outcome: SegmentOutcome } | { state: "gone" };
 
-/** 띄우기 실패. retry 면 잠시 뒤 다시 해 볼 만하다(자리가 없음 · DB 가 잠깐 막힘). */
+/** 띄우기 실패. retry 면 잠시 뒤 다시 해 볼 만하다(자리가 없음 · DB 가 잠깐 막힘). seat = 로그인을 빌리지 못한 구독. */
 export class SegmentStartError extends Error {
-  constructor(message: string, readonly retry: boolean, readonly code = "start_failed") { super(message); }
+  constructor(message: string, readonly retry: boolean, readonly code = "start_failed", readonly seat: string | null = null) { super(message); }
 }
 
 export interface SegmentExecutor {

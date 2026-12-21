@@ -9,9 +9,10 @@ import { itemsPool, type Db } from "../db/client.js";
 import { logger } from "../log.js";
 import {
   CONTRACT_VERSION, inboundError, runModeOf, sameAudience,
-  type AccountRef, type ActorRef, type ApprovalAsk, type ApprovalChoice, type ApprovalPayload, type ChoicePayload, type DeliveryTarget, type ExecutionAvailability, type InboundRequest, type MessengerPort,
+  type ActorRef, type ApprovalAsk, type ApprovalChoice, type ApprovalPayload, type ChoicePayload, type DeliveryTarget, type InboundRequest, type MessengerPort,
   type OutboundEvent, type OutboundPayloads, type PolicyInput, type PolicyPort, type ProgressStage, type ReceiveResult, type RefusalCode, type Requester, type RuntimePort, type TextPayload,
 } from "./contract.js";
+import type { Judged } from "./account.js";
 import { sameAccount } from "./account-plan.js";
 import { SegmentStartError, type SegmentExecutor, type SegmentOutcome } from "./executor.js";
 import { closedPolicy, currentWorkspaceId } from "./ports.js";
@@ -26,8 +27,8 @@ export interface RuntimeDeps {
   policy(): PolicyPort;
   messenger(system: string): MessengerPort | null;
   executor: SegmentExecutor;
-  /** 그 에이전트에 지정된 계정과, 이 요청에 지금 쓸 수 있나. requester 가 null 이면 준비 여부만. */
-  account(q: { agentKey: string | null; requester: Requester | null }): Promise<{ account: AccountRef; availability: ExecutionAvailability }>;
+  /** 그 에이전트에 지정된 계정과, 이 요청에 지금 쓸 수 있나(use = 실제로 로그인할 계정). requester 가 null 이면 준비 여부만. not = 이 실행에서 이미 막힌 공용 구독. */
+  account(q: { agentKey: string | null; requester: Requester | null; not?: readonly string[] }): Promise<Judged>;
   /** 요청자가 아니어도 이 실행을 멈출 수 있는 사람인가(그 에이전트의 책임자 · 관리자). 잠금을 쥔 연결(db)로 읽는다. */
   isManager(db: Db, memberId: string, agentKey: string | null): Promise<boolean>;
   /** 지금 워크스페이스 문맥을 이어 조금 뒤에 돈다. */
@@ -47,6 +48,10 @@ const refused = (code: RefusalCode, message: string): ReceiveResult => ({ status
 const short = (e: unknown): string => String((e as Error)?.message ?? e).slice(0, 400);
 const sameActor = (a: Pick<ActorRef, "system" | "externalId">, b: Pick<ActorRef, "system" | "externalId">): boolean => a.system === b.system && a.externalId === b.externalId;
 const kst = (ms: number): string => new Date(ms + 9 * 3600_000).toISOString().slice(0, 16).replace("T", " ");
+/** 이 실행에서 이미 막힌 공용 구독 — 다시 고르지 않는다. */
+const spentSeats = (segments: readonly SegmentRow[]): string[] => segments.flatMap((s) => (s.outcome?.status === "failed" && s.outcome.seat ? [s.outcome.seat] : []));
+/** 구독이 막혀 도구 하나 쓰지 않고 끝난 구간. */
+const untouched = (s: SegmentRow): boolean => s.outcome?.status === "failed" && !!s.outcome.seat && s.outcome.touched === false;
 const NOT_READY = "아직 준비 중이에요. 잠시 뒤 다시 보내 주세요.";
 const STOPPED = "멈췄어요.";
 
@@ -315,7 +320,7 @@ export function createRuntime(d: RuntimeDeps): Runtime {
         return;
       }
       logger.warn({ segment: seg.id, run: seg.run_id, attempt: seg.attempts, err: err.message }, "[agent-runtime] 띄우지 못해 끝낸다");
-      await settle(seg.id, { status: "failed", code: err.code, message: err.retry ? "지금은 시작하지 못했어요. 잠시 뒤 다시 보내 주세요." : err.message });
+      await settle(seg.id, { status: "failed", code: err.code, message: err.retry ? "지금은 시작하지 못했어요. 잠시 뒤 다시 보내 주세요." : err.message, ...(err.seat ? { seat: err.seat, touched: false } : {}) });
     }
   }
   async function relaunch(segmentId: number): Promise<void> {
@@ -323,22 +328,35 @@ export function createRuntime(d: RuntimeDeps): Runtime {
     if (s) await launch(s);
   }
 
+  /**
+   * 공용 구독이 막혀 끝난 구간 — 다음 구독으로 이어 갈 수 있나(상민 2026-12-21 «하나가 안 되면 그다음 우선순위로»). 넘어가는 것은 관리자가 순서를 정한 공용 구독끼리뿐이고,
+   *  한 실행에서 같은 구독을 두 번 쓰지 않는다. 이미 도구를 썼는데 그 기록을 이을 수 없으면 이어 가지 않는다 — 처음부터 다시 하면 보낸 글 · 고친 것을 되풀이한다.
+   */
+  async function canSwitchSeat(run: RunRow, seg: SegmentRow, o: SegmentOutcome): Promise<boolean> {
+    if (o.status !== "failed" || !o.seat || run.ended_at || run.cancel_requested_at) return false;
+    if (o.touched !== false && !(seg.exec_ref && (await d.executor.resumable(seg.exec_ref)))) return false;
+    const next = await d.account({ agentKey: run.agent?.key ?? run.asked_agent, requester: run.requester, not: [...spentSeats(await st.segmentsOf(itemsPool, run.id)), o.seat] });
+    return next.account.kind === "shared" && next.availability.available;
+  }
+
   async function tryLaunch(seg: SegmentRow): Promise<void> {
     const run = await st.getRun(itemsPool, seg.run_id);
     if (!run || run.ended_at || run.cancel_requested_at) return settle(seg.id, { status: "cancelled", reason: null });
     const pr = await d.policy().resolvePolicy(policyInput(run));
     if (!pr.ok) return settle(seg.id, { status: "failed", code: pr.code, message: pr.message });
-    const acc = await d.account({ agentKey: pr.policy.agent.key, requester: run.requester });
+    const before = (await st.segmentsOf(itemsPool, run.id)).filter((s) => s.id !== seg.id);
+    const acc = await d.account({ agentKey: pr.policy.agent.key, requester: run.requester, not: spentSeats(before) });
     if (run.account && !sameAccount(run.account, acc.account)) {
       return settle(seg.id, { status: "failed", code: "account_changed", message: "그 사이 이 에이전트의 실행 계정이 바뀌어 이어 가지 않았어요. 다시 맡겨 주세요." });
     }
-    if (!acc.availability.available) return settle(seg.id, { status: "failed", code: acc.availability.code, message: acc.availability.message });
+    if (!acc.availability.available || !acc.use) return settle(seg.id, { status: "failed", code: acc.availability.code, message: acc.availability.message });
 
     //  신원 · 계정이 같고 도구가 줄지 않았을 때만 앞 구간의 기록(보이지 않은 글 포함)을 잇는다. 아니면 대화에 보인 말만 싣는다.
-    const before = (await st.segmentsOf(itemsPool, run.id)).filter((s) => s.id !== seg.id && s.exec_ref);
-    const prev = before.at(-1) ?? null;
+    //   구독이 막혀 한 일 없이 끝난 구간은 없던 것으로 친다. 도구를 쓴 뒤 막힌 구간은 그 기록을 이을 수 있을 때만 이어 한다(그 사이 권한이 줄었으면 여기서 멈춘다).
+    const prev = before.filter((s) => s.exec_ref && !untouched(s)).at(-1) ?? null;
     const same = !!prev && mayCarryTranscript({ tools: prev.tools, identity: prev.identity, account: run.account }, { tools: pr.policy.tools, identity: pr.policy.identity, account: acc.account });
     const resume = same && (await d.executor.resumable(prev!.exec_ref!));
+    if (prev?.outcome?.status === "failed" && !resume) return settle(seg.id, { status: "failed", code: prev.outcome.code, message: prev.outcome.message });
     const own = same && prev.outcome?.status === "done" && prev.outcome.text ? [{ who: "나", standing: "self" as const, text: prev.outcome.text }] : [];
     const inputs = await st.inputsOf(itemsPool, run.id, resume);
     const prompt = resume ? composeResume(inputs) : composePrompt({
@@ -347,7 +365,7 @@ export function createRuntime(d: RuntimeDeps): Runtime {
       inputs: inputs.map((x) => ({ kind: x.kind, text: x.text })),
     });
     const { ref } = await d.executor.start({
-      key: segmentKey(seg), runId: outId("r", run.id), prompt, policy: pr.policy, account: acc.account, requester: run.requester, mode: run.mode, audience: run.audience, resumeRef: resume ? prev!.exec_ref : null,
+      key: segmentKey(seg), runId: outId("r", run.id), prompt, policy: pr.policy, account: acc.use, requester: run.requester, mode: run.mode, audience: run.audience, resumeRef: resume ? prev!.exec_ref : null,
     });
     const late = await st.withTx(async (c) => {
       await st.lockConversation(c, run.conversation_id);
@@ -385,6 +403,7 @@ export function createRuntime(d: RuntimeDeps): Runtime {
     if (!seg.exec_ref) await d.executor.abandon(segmentKey(seg));
     //  답을 내기 직전의 정책으로 볼 수 있는 범위를 다시 정한다 — 그 사이 권한이 거둬졌으면 답을 내지 않는다.
     const pr = outcome.status === "done" && !before.ended_at && !before.cancel_requested_at ? await d.policy().resolvePolicy(policyInput(before)) : null;
+    const moving = await canSwitchSeat(before, seg, outcome).catch((e) => { logger.warn({ run: before.id, segment: seg.id, err: short(e) }, "[agent-runtime] 다음 공용 구독을 고르지 못했다 — 실패로 끝낸다"); return false; });
     await st.withTx(async (c) => {
       await st.lockConversation(c, before.conversation_id);
       if (!(await st.endSegment(c, seg.id, outcome))) return;
@@ -393,8 +412,15 @@ export function createRuntime(d: RuntimeDeps): Runtime {
       if (run.cancel_requested_at) return void (await st.endRun(c, run, "cancelled", { by: (run.cancel_by as OutboundPayloads["cancelled"]["by"] | null) ?? "system", message: STOPPED }));
       if (outcome.status === "cancelled") return void (await st.endRun(c, run, "cancelled", { by: "system", message: outcome.reason ?? STOPPED }));
       const fail = async (code: string, message: string): Promise<void> => { await st.endRun(c, run, "failed", { code, message, retryable: isRetryable(code) }); };
-      if (outcome.status === "failed") return fail(outcome.code, outcome.message);
+      if (outcome.status === "failed" && !moving) return fail(outcome.code, outcome.message);
       const asked = await st.openWait(c, run.id);
+      if (outcome.status === "failed") {
+        if (outcome.touched === false) await st.unreadInputs(c, run.id, seg.id);
+        else if (outcome.answers?.length) await st.holdAnswer(c, run.id, joinAnswers([run.held_text ?? "", ...outcome.answers]));
+        if (asked) return st.setRunState(c, run.id, "waiting");
+        await st.setRunState(c, run.id, "resuming");
+        return st.emit(c, run, "progress", { stage: "resuming", text: "이어서 하고 있어요" });
+      }
       if ((await st.inputsOf(c, run.id, true)).length) {
         await st.holdAnswer(c, run.id, joinAnswers([run.held_text ?? "", ...(outcome.answers ?? (asked ? [] : [outcome.text]))]));
         await st.setRunState(c, run.id, "resuming");
@@ -422,10 +448,14 @@ export function createRuntime(d: RuntimeDeps): Runtime {
     await st.markPolicyClosed(runId);
   }
 
-  /** 앞 구간들이 남긴 답(구간의 끝에 적혀 있다). 답을 나눠 주지 않던 판이 끝낸 구간이 섞였으면 이어 붙여 둔 글(held_text) 하나로 친다. */
+  /**
+   * 앞 구간들이 남긴 답(구간의 끝에 적혀 있다). 답을 나눠 주지 않던 판이 끝낸 구간이 섞였으면 이어 붙여 둔 글(held_text) 하나로 친다.
+   *  구독이 막혀 끝난 구간은 그 기록을 이어 갈 때만 센다 — 한 일이 없던 것으로 친 구간의 답은 다음 구간이 다시 쓴다.
+   */
   function heldAnswers(run: RunRow, segments: readonly SegmentRow[], now: number): string[] {
-    const done = segments.flatMap((s) => (s.id !== now && s.outcome?.status === "done" ? [s.outcome] : []));
-    return trimAnswers(done.every((o) => o.answers) ? done.flatMap((o) => o.answers!) : [run.held_text ?? ""]);
+    const past = segments.filter((s) => s.id !== now), done = past.flatMap((s) => (s.outcome?.status === "done" ? [s.outcome] : []));
+    if (!done.every((o) => o.answers)) return trimAnswers([run.held_text ?? ""]);
+    return trimAnswers(past.flatMap((s) => (s.outcome && s.outcome.status !== "cancelled" && !untouched(s) ? s.outcome.answers ?? [] : [])));
   }
 
   // ── 도는 중 ─────────────────────────────────────────────────────────────────────────────

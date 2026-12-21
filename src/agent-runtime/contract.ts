@@ -301,22 +301,24 @@ export interface PolicyPort {
 
 export type ModelProvider = "anthropic" | "openai";
 
-/**
- * 에이전트에 지정한 계정(상민 2026-12-21 — 리브를 포함한 모든 에이전트).
- *  workspace_key = 워크스페이스 공용 API 키 · service_seat = 관리자가 승인하고 주인이 동의한 공용 구독 · member = 지정한 개인 계정.
- *  지정은 발화자가 바뀌어도 그대로다. 쓸 수 없으면 멈추고 알린다. 다른 계정으로 넘어가지 않는다.
- */
-export type AccountRef =
+/** 실제로 모델에 로그인하는 계정 하나. */
+export type RunAccountRef =
   | { kind: "workspace_key"; provider: ModelProvider }
   | { kind: "service_seat"; provider: ModelProvider; memberId: string }
   | { kind: "member"; provider: ModelProvider; memberId: string };
+/**
+ * 에이전트에 지정한 계정(상민 2026-12-21 — 리브를 포함한 모든 에이전트).
+ *  workspace_key = 워크스페이스 공용 API 키 · shared = 공용 구독(여럿이면 관리자가 정한 순서대로) · service_seat = 관리자가 승인하고 주인이 동의한 구성원의 구독 · member = 지정한 개인 계정.
+ *  지정은 발화자가 바뀌어도 그대로다. 쓸 수 없으면 멈추고 알린다. 넘어가는 것은 공용 구독끼리뿐이다 — API 키나 개인 계정으로는 넘어가지 않는다.
+ */
+export type AccountRef = RunAccountRef | { kind: "shared"; provider: ModelProvider };
 
 /** 개인 계정 주인이 허락한 쓰임. own_requests = 주인이 직접 시킨 일 · own_schedules = 주인이 만든 정기 업무. 남의 요청은 어느 쪽에도 없다. */
 export type AccountUse = "own_requests" | "own_schedules";
 
 export type AvailabilityCode =
   | "ready"
-  | "no_account"        // 지정한 공용 키가 없다
+  | "no_account"        // 지정한 공용 키 · 공용 구독이 없다
   | "consent_required"  // 개인 계정 주인이 아직 허락하지 않았다 · 거뒀다
   | "use_not_allowed"   // 주인은 허락했지만 이 요청에는 쓸 수 없다(제공사가 본인 사용만 허용 · 허락한 쓰임 밖)
   | "login_required"    // 그 계정의 로그인이 없거나 만료됐다

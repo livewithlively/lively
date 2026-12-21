@@ -3,7 +3,6 @@ import { itemsPool, one, type Db } from "../db/client.js";
 import { logger } from "../log.js";
 import { effectiveScopes } from "../auth/permissions.js";
 import { createAccounts, type AgentAccounts } from "./account.js";
-import type { Requester } from "./contract.js";
 import { jobExecutor } from "./job-executor.js";
 import { currentWorkspaceId, messengerFor, policyPort } from "./ports.js";
 import { createRuntime, type Runtime } from "./runtime.js";
@@ -44,7 +43,10 @@ export function agentAccounts(): Promise<AgentAccounts> {
       import("../ai-runs/live.js"), import("../ai-runs/plan.js"), import("../ai-runs/store.js"), import("../agent-jobs/live.js"), import("../org/store/members.js")]);
     const { AGENT_RECORD_APP_ID } = await import("../v6/record/enabled.js");
     const settings = async (): Promise<ReturnType<typeof plan.parseAccountSettings>> => plan.parseAccountSettings(await aiStore.aiAccountRow());
-    const seatOn = async (m: string): Promise<boolean> => plan.seatShared({ consented: plan.serviceSeatConsented(await settings(), m), ...(await ai.memberFactsOf(m)) });
+    const shared = async (): Promise<string[]> => ((await settings()).shared_subscriptions ?? []).map((x) => x.id);
+    //  공용 구독은 관리자가 화면에서 등록한 것이 곧 승인이다 — 목록에 있으면 켜진 것이다. 구성원의 구독은 관리자 승인 · 본인 동의 · 기본 권한을 본다.
+    const seatOn = async (m: string): Promise<boolean> => plan.isSharedSubscriptionId(m) ? (await shared()).includes(m)
+      : plan.seatShared({ consented: plan.serviceSeatConsented(await settings(), m), ...(await ai.memberFactsOf(m)) });
     return createAccounts({
       surface: async () => { const j = await jobsLive.liveAgentJobDeps(); return j.homeless !== false && (await j.available()); },
       workspaceKey: async () => {
@@ -62,7 +64,7 @@ export function agentAccounts(): Promise<AgentAccounts> {
       activeHuman: async (m) => (await ai.memberFactsOf(m)).active,
       seatOn,
       seats: async () => { const out: string[] = []; for (const m of Object.keys((await settings()).service_seats ?? {})) if (await seatOn(m)) out.push(m); return out; },
-      loggedIn,
+      shared, loggedIn,
       manages: (m, k) => manages(itemsPool, m, k),
       defaultAgent: async () => (await defaultAgentKey()),
       nameOf: async (id) => { const m = await members.getMember(id); return m ? String((m.use_nickname && m.nickname) || m.display_name || m.id) : id; },
@@ -93,7 +95,7 @@ export function agentRuntime(): Promise<Runtime> {
         jobs: () => jobsLive.liveAgentJobDeps(), jobOfSegment: jobStore.agentJobOfSegment, appId: AGENT_RECORD_APP_ID,
         leaseState: async (m) => ((await cred.sandboxLeaseFor({ requester: m, harness: "claude" })) ? "ready" : (await cred.sessionLeasePending(m)) ? "pending" : "none"),
       }),
-      account: (q: { agentKey: string | null; requester: Requester | null }) => accounts.judge(q),
+      account: (q) => accounts.judge(q),
       isManager: async (db, m, k) => (await manages(db, m, k)) === true,
       later: (fn, ms) => { void later(fn, ms); }, now: () => Date.now(),
     });

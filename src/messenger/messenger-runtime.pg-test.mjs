@@ -15,7 +15,7 @@ await flowTest("me", async ({ chk, slack, owner, U1, W1, connectRuntime, withTen
   let ready = { available: true, code: "ready", message: "", fix: null, until: null };
   const rt = createRuntime({
     policy: () => policy, messenger: (s) => (s === "slack" ? port : null), executor: exec, isManager: async () => false, now: () => Date.now(),
-    account: async (q) => { asked.push(q); return { account: KEY, availability: ready }; },
+    account: async (q) => { asked.push(q); return { account: KEY, use: KEY, availability: ready }; },
     later: (fn, ms) => { const t = setTimeout(() => { void withTenant(T1, fn).catch((e) => console.error("later", e?.message)); }, Math.min(ms, 50)); t.unref?.(); },
   });
   connectRuntime(rt);

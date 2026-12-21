@@ -19,7 +19,7 @@ const bundle = buildSync({
 
 function PAGE_SETUP() {
   window.J = (o, status) => new Response(JSON.stringify(o), { status: status || 200, headers: { "content-type": "application/json" } });
-  window.calls = [];
+  window.calls = []; window.gets = 0;
   const use = (state, until, via) => ({ state, until: until || null, via_login: !!via });
   window.use = use;
   window.base = () => ({
@@ -37,7 +37,10 @@ function PAGE_SETUP() {
       runner: { member: "me", name: "원준", source: "db", is_me: true },
       is_admin: true, can_change_runner: true, session_login_allowed: true,
     },
+    shared: { items: [], agents: [], basic: null }, mode: "page", stored: false,
   });
+  const SH = "/api/ui/ai/shared-subscriptions";
+  window.sub = (n, o) => ({ id: "shared-claude-0000000" + n, name: null, state: "ok", until: null, ...o });
   window.srv = window.base();
   window.fetch = async (url, init) => {
     const u = new URL(String(url), location.href), p = u.pathname, post = init && init.method === "POST";
@@ -45,6 +48,20 @@ function PAGE_SETUP() {
     if (p === "/api/ui/me/ai-accounts") return window.srv.down ? J({ error: "x" }, 503) : J({ accounts: window.srv.accounts, devices: window.srv.devices });
     if (p === "/api/ui/me/ai-accounts/identity") return J({ identity: u.searchParams.get("ai") + "@example.test" });
     if (p === "/api/ui/me/headless") return J(window.srv.work);
+    //  공용 구독(#6667) — 서버(capabilities/shared-subscriptions)와 같은 길 · 같은 답.
+    if (p === SH) { window.gets++; return window.srv.sharedDown ? J({ error: "x" }, 503) : J(window.srv.shared); }
+    if (p.startsWith(SH)) {
+      const b = post ? JSON.parse(init.body) : {}, it = window.srv.shared.items;
+      if (p === SH + "/login/start") return J({ ok: true, mode: window.srv.mode });
+      if (p === SH + "/login/state") { if (window.srv.stored && !it.some((x) => x.id === u.searchParams.get("id"))) it.push({ id: u.searchParams.get("id"), name: null, state: "ok", until: null }); return J({ step: "browser", url: "https://claude.example.test/authorize", needsPaste: true, stored: window.srv.stored }); }
+      if (p === SH + "/login/paste") window.srv.stored = true;
+      if (p === SH + "/token") it.push({ id: b.id, name: null, state: "ok", until: null });
+      if (p === SH + "/order") window.srv.shared.items = b.ids.map((id) => it.find((x) => x.id === id));
+      if (p === SH + "/remove") window.srv.shared.items = it.filter((x) => x.id !== b.id);
+      if (p === SH + "/rename") it.find((x) => x.id === b.id).name = b.name;
+      return J({ ok: true });
+    }
+    if (p === "/api/ui/record/agents/liv/account") { window.srv.shared.agents = [{ key: "liv", name: "리브" }]; window.srv.shared.basic = null; return J({ view: {} }); }
     if (p === "/api/ui/me/ai-login/start") return J({ id: "job1", state: "running", url: "https://claude.example.test/login" });
     if (p === "/api/ui/ai-account") return J({ seats: [], settings: {} });
     if (p === "/api/ui/me/headless/prefs") { const b = JSON.parse(init.body); Object.assign(window.srv.work.mine, b); if (b.default) window.srv.work.mine.using = b.default; return J({ ok: true }); }
@@ -56,13 +73,18 @@ function PAGE_SETUP() {
   window.txt = (e) => (e ? e.textContent.replace(/\s+/g, " ").trim() : null);
   window.$$ = (s, r) => [...(r || pane()).querySelectorAll(s)];
   window.byText = (t, r) => $$("button, a", r).find((b) => txt(b) === t);
-  window.rows = () => $$(".v2ac-sec").map((s) => ({ h: txt(s.querySelector("h4")), rows: $$("li", s).map((l) => ({ n: txt(l.querySelector("b")), st: txt(l.querySelector(".v2ac-st")), bs: $$(".v2ac-ac > button, .v2ac-ac > .v2ac-mn > button", l).map(txt) })) }));
+  window.sections = () => $$(".v2ac-sec").map((s) => ({ h: txt(s.querySelector("h4")), rows: $$("li", s).map((l) => ({ n: txt(l.querySelector("b")), st: txt(l.querySelector(".v2ac-st")), bs: $$(".v2ac-ac > button, .v2ac-ac > .v2ac-mn > button", l).map(txt) })) }));
+  window.rows = () => sections().filter((x) => x.h !== "공용 구독");
+  window.shared = () => sections().find((x) => x.h === "공용 구독") || null;
+  window.sec = () => $$(".v2ac-sec").find((x) => txt(x.querySelector("h4")) === "공용 구독");
   window.scene = async (edit, aiTab) => {
     document.querySelectorAll("dialog, .overlay, .modal-back").forEach((d) => d.remove());
     const x = document.querySelector(".v2me-x, [aria-label='닫기']"); if (x) x.click();
     window.srv = window.base(); if (edit) edit(window.srv); window.calls.length = 0;
     AI.openMeModal({ tab: "aiacct", ...(aiTab ? { aiTab } : {}) });
-    await sleep(300);
+    //  다 읽을 때까지 기다린다 — 정한 시간만 기다리면 느린 CI 에서 첫 장면이 «불러오는 중» 인 채로 재어진다(2026-12-21 대기줄에서 세 번 떨어졌다).
+    for (let i = 0; i < 400 && (!pane() || pane().querySelector(".loading-caption")); i++) await sleep(25);
+    await sleep(100);
   };
 }
 async function PAGE_MAIN() {
@@ -89,6 +111,19 @@ async function PAGE_MAIN() {
   await step("app", async () => { await scene(W((w) => { other(w); w.can_change_runner = false; }), "work"); const kept = rows()[0].rows; await scene(W((w) => { w.team = []; w.runner = { member: null, name: null, source: "default", is_me: false }; w.can_change_runner = false; }), "work"); byText("정하기").click(); byText("정하기", pane().querySelector(".v2ac-sub")).click(); await sleep(200); return { kept, calls: [...calls] }; });
   await step("member", async () => { await scene(W((w) => { other(w); w.team = [{ name: "상민", is_me: false, key: "claude", partial: false }]; w.is_admin = false; w.can_change_runner = false; }), "work"); const t = pane().querySelector(".v2ac-sec.off"); return { tab: txt($$(".v2ac-tabs button")[1]), dim: txt(pane().querySelector(".v2ac-tabs .off")), rows: rows(), btns: $$("button, a", t).length, over: over(), bg: getComputedStyle(t.querySelector(".v2ac-bx")).backgroundColor !== getComputedStyle($$(".v2ac-sec:not(.off) .v2ac-bx")[0]).backgroundColor }; });
   await step("keys", async () => { const b = $$('[data-f="menu:w:claude"]')[0]; b.click(); const openN = $$(".v2ac-mp").length; document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); return { openN, after: $$(".v2ac-mp").length, modal: !!pane(), focus: document.activeElement.dataset.f }; });
+  const two = (o) => (s) => { s.shared = { items: [sub(1, { name: "운영팀 Max" }), sub(2)], agents: [{ key: "liv", name: "리브" }], basic: null, ...o }; };
+  const pick = async (n, text) => { sec().querySelectorAll(".v2ac-mb")[n].click(); await sleep(30); const m = $$(".v2ac-mp button").map(txt); if (text) { byText(text, sec()).click(); await sleep(250); } return m; };
+  const flowBox = () => { const b = sec().querySelector(".v2ac-sub"); return b && { t: txt(b), inputs: [...b.querySelectorAll("input")].map((x) => x.placeholder) }; };
+  await step("shNone", async () => { await scene(null, "work"); return { s: shared(), add: txt(sec().querySelector("li button")), who: txt(sec().querySelector(".v2ac-ft b")), note: txt(sec().querySelector(".v2ac-note")) }; });
+  await step("shList", async () => { await scene((s) => { two()(s); s.shared.items[0].state = "limit"; s.shared.items[0].until = new Date(2026, 11, 24, 9).toISOString(); s.shared.items.push(sub(3, { state: "expired" })); }, "work"); const m = [await pick(0), await pick(1), await pick(2)]; document.dispatchEvent(new MouseEvent("mousedown", { bubbles: true })); return { s: shared(), subs: [...sec().querySelectorAll(".v2ac-ml")].map(txt), m, who: txt(sec().querySelector(".v2ac-ft b")), over: over(), small: small(), blue: blue() }; });
+  await step("shMove", async () => { await scene(two(), "work"); const before = shared().rows.map((x) => [x.n, x.st]); calls.length = 0; await pick(1, "순서 올리기"); return { before, calls: [...calls], after: shared().rows.map((x) => [x.n, x.st]) }; });
+  await step("shAdd", async () => { await scene(two(), "work"); calls.length = 0; byText("구독 추가").click(); await sleep(200); const box = flowBox(), page = byText("로그인 페이지 열기").getAttribute("href"); sec().querySelector(".v2ac-sub input").value = "the-code"; byText("연결", sec()).click(); await sleep(2600); const named = flowBox(), n = shared().rows.length; const i = sec().querySelector(".v2ac-sub input"); i.value = "영업팀"; byText("이름 저장").click(); await sleep(250); return { box, page, named, n, calls: [...calls], rows: shared().rows.map((x) => x.n) }; });
+  await step("shCancel", async () => { await scene(null, "work"); calls.length = 0; byText("구독 연결").click(); await sleep(150); byText("취소", sec()).click(); await sleep(150); return { calls: [...calls], open: !!flowBox(), s: shared() }; });
+  await step("shToken", async () => { await scene((s) => { s.mode = "token"; }, "work"); calls.length = 0; byText("구독 연결").click(); await sleep(200); const box = flowBox(); sec().querySelector(".v2ac-sub input").value = " tok "; byText("연결", sec()).click(); await sleep(250); return { box, calls: [...calls].filter((c) => /token/.test(c)), rows: shared().rows.map((x) => x.n) }; });
+  await step("shRemove", async () => { await scene(two(), "work"); calls.length = 0; await pick(0, "연결 끊기"); const ask = flowBox().t, before = calls.length; byText("연결 끊기", sec().querySelector(".v2ac-sub")).click(); await sleep(250); return { ask, before, calls: [...calls], rows: shared().rows.map((x) => x.n) }; });
+  await step("shUse", async () => { await scene(two({ agents: [], basic: { key: "liv", name: "리브", version: 3 } }), "work"); const st0 = shared().rows.map((x) => x.st), who = txt(sec().querySelector(".v2ac-ft b")); calls.length = 0; byText("리브에 쓰기").click(); await sleep(250); return { st0, who, calls: [...calls], st: shared().rows.map((x) => x.st), after: txt(sec().querySelector(".v2ac-ft b")) }; });
+  await step("shMember", async () => { window.gets = 0; await scene((s) => { two()(s); s.work.is_admin = false; s.work.can_change_runner = false; }, "work"); return { s: shared(), gets, t: txt(pane()).includes("운영팀 Max") }; });
+  await step("shDown", async () => { await scene((s) => { s.sharedDown = true; }, "work"); return { t: txt(sec()), others: rows().length }; });
   await step("down", async () => { await scene((s) => { s.down = true; }); const a = txt(pane()); $$(".v2ac-tabs button")[1].click(); return { a, work: rows().length }; });
   await step("time", async () => { const now = new Date(2026, 11, 24, 7); return [AI.limitText(null, now), AI.limitText("bad", now), AI.limitText(new Date(2026, 11, 24, 0).toISOString(), now), AI.limitText(new Date(2026, 11, 25, 12, 30).toISOString(), now)]; });
   document.getElementById("out").textContent = JSON.stringify(R) + "ENDRESULT";
@@ -104,6 +139,9 @@ if (process.env.SHOT) {
     limit: 'scene(s=>{const w=s.work;w.mine.ai.claude=use("limit",new Date(2026,11,24,9).toISOString());w.mine.using="codex"},"work")',
     member: `scene(s=>{const w=s.work;${sm}w.is_admin=false;w.can_change_runner=false},"work")`,
     ask: `scene(s=>{const w=s.work;${sm}},"work").then(()=>byText("바꾸기").click())`,
+    shared: 'scene(s=>{s.shared={items:[sub(1,{name:"운영팀 Max",state:"limit",until:new Date(2026,11,24,9).toISOString()}),sub(2,{name:"ops@lvly.io"}),sub(3,{state:"expired"})],agents:[{key:"liv",name:"리브"}],basic:null}},"work").then(()=>sec().scrollIntoView())',
+    sharedNone: 'scene(null,"work").then(()=>sec().scrollIntoView())',
+    sharedAdd: 'scene(s=>{s.shared={items:[sub(1,{name:"운영팀 Max"})],agents:[],basic:{key:"liv",name:"리브",version:1}}},"work").then(()=>{byText("구독 추가").click();sec().scrollIntoView()})',
     first: 'scene(s=>{const w=s.work;w.mine.ai={claude:use("none"),codex:use("none")};w.mine.using=null},"work").then(()=>byText("연결").click())',
     adv: 'scene().then(()=>AI.openMeModal({tab:"advanced"}))',
   };
@@ -146,6 +184,23 @@ for (const size of ["390,844", "768,1000", "1440,900"]) {
   T("P16 Escape 는 메뉴만 닫는다", () => eq(r.keys, { openN: 1, after: 0, modal: true, focus: "menu:w:claude" }));
   T("P17 한쪽을 못 읽어도 다른 쪽은 보인다", () => { assert.match(r.down.a, /불러오지 못했습니다/); eq(r.down.work, 2); });
   T("P18 풀리는 때 글", () => eq(r.time, ["한도 초과", "한도 초과", "한도 초과 · 오늘 오전 12시에 풀림", "한도 초과 · 12월 25일 오후 12시 30분에 풀림"]));
+  const ID = /shared-claude-[0-9a-f]{8}/;
+  T("S1 공용 구독 — 없으면 [구독 연결] 하나 · 유의사항은 늘 작게 보인다", () => { eq(r.shNone.s.rows, [row("연결된 구독 없음", null)]); eq(r.shNone.add, "구독 연결"); eq(r.shNone.who, "연결된 구독 없음"); assert.match(r.shNone.note, /Pro · Max · Ultra .*허용하지 않습니다.*Team · Enterprise/); });
+  T("S2 차례 · 상태 · 이름 없는 것은 번호로 — 쓰는 것은 앞에서부터 막히지 않은 첫째", () => {
+    eq(r.shList.s.rows.slice(0, 3), [row("운영팀 Max", "한도 초과 · 12월 24일 오전 9시에 풀림", "관리"), row("구독 2", "사용 중", "관리"), row("구독 3", "로그인 만료", "다시 연결", "관리")]); eq(r.shList.subs, ["1순위", "2순위", "3순위"]); eq(r.shList.who, "쓰는 에이전트: 리브");
+    eq(r.shList.m, [["순서 내리기", "이름 바꾸기", "계정 바꾸기", "연결 끊기"], ["순서 올리기", "순서 내리기", "이름 바꾸기", "계정 바꾸기", "연결 끊기"], ["순서 올리기", "이름 바꾸기", "연결 끊기"]]); assert.ok(r.shList.over <= 0, `넘침 ${r.shList.over}`); eq(r.shList.small, []); assert.ok(r.shList.blue <= 1);
+  });
+  T("S3 순서 올리기 — 바뀐 차례를 통째로 보내고, 쓰는 것도 따라 바뀐다", () => { eq(r.shMove.before.slice(0, 2), [["운영팀 Max", "사용 중"], ["구독 2", null]]); eq(r.shMove.calls, ['/ai/shared-subscriptions/order {"ids":["shared-claude-00000002","shared-claude-00000001"]}']); eq(r.shMove.after.slice(0, 2), [["구독 1", "사용 중"], ["운영팀 Max", null]]); });
+  T("S4 추가 — 로그인 주소를 열고 코드를 넣으면 맨 뒤에 붙고, 이름을 묻는다. 한 로그인은 처음부터 끝까지 같은 id 다", () => {
+    eq(r.shAdd.box.inputs, ["로그인 후 나온 코드"]); eq(r.shAdd.page, "https://claude.example.test/authorize"); eq(r.shAdd.named.inputs, ["예: 운영팀 Max"]); eq(r.shAdd.rows.slice(0, 3), ["운영팀 Max", "구독 2", "영업팀"]);
+    const by = (k) => r.shAdd.calls.filter((c) => c.startsWith("/ai/shared-subscriptions" + k)); eq([by("/login/start").length, by("/login/paste").length, by("/rename").length], [1, 1, 1]); assert.match(by("/login/paste")[0], /"code":"the-code"/); eq(new Set(r.shAdd.calls.map((c) => c.match(ID)?.[0])).size, 1);
+  });
+  T("S5 취소하면 서버의 로그인도 멈춘다", () => { eq(r.shCancel.calls.map((c) => c.split(" ")[0]), ["/ai/shared-subscriptions/login/start", "/ai/shared-subscriptions/login/cancel"]); eq(r.shCancel.calls[0].match(ID)[0], r.shCancel.calls[1].match(ID)[0]); eq(r.shCancel.open, false); });
+  T("S6 로그인을 대신 돌릴 수 없는 서버면 토큰을 직접 받는다", () => { eq(r.shToken.box.inputs, ["sk-ant-oat01-…"]); assert.match(r.shToken.box.t, /claude setup-token/); eq(r.shToken.calls.length, 1); assert.match(r.shToken.calls[0], /"token":"tok"/); eq(r.shToken.rows[0], "구독 1"); });
+  T("S7 연결 끊기 — 한 번 묻고, 하던 일이 멈춘다고 말한다", () => { assert.match(r.shRemove.ask, /운영팀 Max 연결을 끊을까요\?.*멈춥니다/); eq(r.shRemove.before, 0); eq(r.shRemove.calls, ['/ai/shared-subscriptions/remove {"id":"shared-claude-00000001"}']); eq(r.shRemove.rows[0], "구독 1"); });
+  T("S8 쓰는 에이전트가 없으면 말하고, 기본 에이전트는 여기서 바로 바꾼다", () => { eq(r.shUse.st0.slice(0, 2), [null, null]); eq(r.shUse.who, "쓰는 에이전트 없음"); eq(r.shUse.calls, ['/record/agents/liv/account {"account":{"kind":"shared","provider":"anthropic"},"expected_version":3}']); eq(r.shUse.st[0], "사용 중"); eq(r.shUse.after, "쓰는 에이전트: 리브"); });
+  T("S9 구성원에게는 없고, 묻지도 않는다", () => eq(r.shMember, { s: null, gets: 0, t: false }));
+  T("S10 공용 구독만 못 읽어도 나머지는 보인다", () => { assert.match(r.shDown.t, /불러오지 못했습니다/); eq(r.shDown.others, 2); });
   T("P19 옆으로 넘치지 않고 13px 보다 작은 글이 없다", () => { for (const k of ["sess", "admin", "limit", "member"]) assert.ok(r[k].over <= 0, `${k} 넘침 ${r[k].over}`); eq([...r.sess.small, ...r.admin.small], []); });
 }
 console.log(`\n${pass} passed, ${fail} failed`);

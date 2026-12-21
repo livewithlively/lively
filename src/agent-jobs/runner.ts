@@ -391,7 +391,8 @@ const finish = async (code, signal) => {
   const r = last ? {
     text: LIVE && last.is_error !== true && answers.length ? answers.join("\n\n").slice(0, J.resultMax) : typeof last.result === "string" ? last.result.slice(0, J.resultMax) : null,
     // 답이 아주 길면(text 와 두 벌이 본문 상한을 넘는다) 나눈 것은 싣지 않는다 — 이어 붙인 text 하나로 간다.
-    ...(LIVE && last.is_error !== true && answers.join("").length * 2 <= J.resultMax ? { answers } : {}),
+    //  오류로 끝나도 그 전에 다 쓴 답은 싣는다 — 계정이 막혀 다른 구독으로 이어 갈 때 그 답을 잃지 않게.
+    ...(LIVE && answers.join("").length * 2 <= J.resultMax ? { answers } : {}),
     is_error: last.is_error === true, subtype: typeof last.subtype === "string" ? last.subtype : null,
     num_turns: typeof last.num_turns === "number" ? last.num_turns : null,
     duration_ms: typeof last.duration_ms === "number" ? last.duration_ms : null,

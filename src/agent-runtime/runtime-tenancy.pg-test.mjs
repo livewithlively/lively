@@ -42,7 +42,7 @@ try {
   const make = () => {
     const w = { policy: new X.FixedPolicy(), messenger: new X.MemoryMessenger(), exec: new X.FakeExecutor(), timers: 0 };
     //  진짜 타이머 — 요청이 끝난 뒤에 도는 일도 그 워크스페이스에서 도는지 본다.
-    w.rt = createRuntime({ policy: () => w.policy, messenger: () => w.messenger, executor: w.exec, account: async () => ({ account: KEY, availability: READY }), isManager: async () => false, now: () => Date.now(),
+    w.rt = createRuntime({ policy: () => w.policy, messenger: () => w.messenger, executor: w.exec, account: async () => ({ account: KEY, use: KEY, availability: READY }), isManager: async () => false, now: () => Date.now(),
       later: (fn, ms) => { w.timers++; setTimeout(() => { void fn().finally(() => w.timers--); }, ms); } });
     return w;
   };

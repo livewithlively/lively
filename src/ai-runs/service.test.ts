@@ -14,6 +14,7 @@ import { STEPS_MAX } from "../agent-jobs/plan.js";
 import type { Viewer } from "../apps/visibility.js";
 import { EFFORT_LEVELS, type Effort } from "../agent-jobs/runner.js";
 import type { Requester } from "../agent-runtime/contract.js";
+import type { Judged } from "../agent-runtime/account.js";
 import { CONFIG_DIR_PLACEHOLDER, PROXY_BASE_IN_CONTAINER, agentJobOfRun, bootEnvForJob, callerUnattended, cancelRunFor, composeSystem, getRunFor, listRunsFor, publicRun, submitRun, syncRun, targetsFor, type AiRunDeps, type AgentRunPrep, type SubmitJobInput } from "./service.js";
 
 let pass = 0;
@@ -32,7 +33,7 @@ interface World {
    * #5081 구성원 표(가짜) — 없는 이름은 활성 · 기본 권한뿐(앱 서버 id 는 늘 아님). 작업마다 · 실행마다 공용 시트 표시.
    *  실행 표시는 행 모양(COLS)에 없고 따로 읽는다(store.RUN_SHARED_SEAT_COL) — 가짜도 행 밖 지도로 둔다.
    */
-  members: Record<string, { active: boolean; elevated: boolean }>; jobShared: Map<number, boolean>; runShared: Map<number, boolean>;
+  members: Record<string, { active: boolean; elevated: boolean }>; jobShared: Map<number, boolean>; runShared: Map<number, boolean>; spentSeats: Map<number, string[]>;
   /**
    * #5101 이어받기 줄(가짜) — 실행 행 밖 지도(store.RUN_RESUME_COLS 도 COLS 밖이다). jobTranscripts = 게이트웨이가 대화 기록을 보관한 작업 id
    *  (API 키 작업의 이어받기 판정 · live.resumeTargetOf 와 같은 뜻). resumeCols42703 = 롤 창(칸이 아직 없다).
@@ -59,7 +60,7 @@ function world(o: Partial<World> = {}): { w: World; d: AiRunDeps } {
   let seq = 0, jseq = 100;
   const w: World = {
     runs: new Map(), calls: [], jobs: new Map(), submitted: [], llm: [], canceled: [], settings: {}, sessions: {}, key: "sk-ws", policy: { ...DEFAULT_AI_RUN_POLICY },
-    llmReply: () => okText("답"), usedToday: 0, inflightCount: 0, members: {}, jobShared: new Map(), runShared: new Map(),
+    llmReply: () => okText("답"), usedToday: 0, inflightCount: 0, members: {}, jobShared: new Map(), runShared: new Map(), spentSeats: new Map(),
     ownTokensToday: 0, unattended: false, unattendedAsks: 0,
     resumeLinks: new Map(), jobTranscripts: new Set(), runEfforts: new Map(), jobEfforts: new Map(), jobSteps: new Map(), consentGap: null, consentAsks: [], ...o,
   };
@@ -97,6 +98,13 @@ function world(o: Partial<World> = {}): { w: World; d: AiRunDeps } {
       async setAiRunJob(id, jobId) { w.runs.get(id)!.job_id = jobId; },
       async setAiRunProxyToken(id, h) { w.runs.get(id)!.proxy_token_hash = h; },
       async markAiRunRunning(id) { const r = w.runs.get(id)!; if (r.status === "queued") { r.status = "running"; r.started_at = new Date(); } },
+      //  SQL(store.claimSeatSwitch · switchAiRunSeat)과 같은 뜻 — 실 Postgres 는 store.pg-test.
+      async claimSeatSwitch(id, jobId, seat) {
+        const r = w.runs.get(id)!, had = w.spentSeats.get(id) ?? [];
+        if (r.job_id !== jobId || ended(r.status) || had.includes(seat)) return null;
+        w.spentSeats.set(id, [...had, seat]); r.updated_at = new Date(); return [...had, seat];
+      },
+      async switchAiRunSeat(id, from, to, seat) { const r = w.runs.get(id)!; if (r.job_id !== from || ended(r.status)) return false; r.job_id = to; r.account_member = seat; return true; },
       async retryAiRun(id, jobId) { const r = w.runs.get(id)!; if (ended(r.status)) return false; r.job_id = jobId; r.retries++; return true; },
       async finishAiRun(id, f) { const r = w.runs.get(id)!; if (ended(r.status)) return null; Object.assign(r, { status: f.status, result: f.result, error: f.error, ended_at: new Date(), input_tokens: f.inputTokens ?? r.input_tokens, output_tokens: f.outputTokens ?? r.output_tokens, retries: f.retries ?? r.retries }); return { ...r }; },
       async openJobRuns() { return [...w.runs.values()].filter((r) => !ended(r.status) && r.executor === "job"); },
@@ -2321,7 +2329,7 @@ async function resumedEffort(prev: Effort | null, given?: Effort): Promise<{ w: 
     const mine = { kind: "member" as const, provider: "anthropic" as const, memberId: "carol" };
     const x = agentWorld();
     const q: Array<{ agentKey: string; requester: Requester }> = [];
-    x.d.agentAccount = async (i) => { q.push(i); return { account: mine, availability: READY }; };
+    x.d.agentAccount = async (i) => { q.push({ agentKey: i.agentKey, requester: i.requester! }); return { account: mine, use: mine, availability: READY }; };
     const r = await submitRun({ app_id: "agent-record", agent_key: "raon", prompt: "지금" }, member("bob"), { source: "web", agentTrigger: "now", wokenBy: "carol" }, x.d);
     assert.deepEqual(r.account, { kind: "subscription", member: "carol" });
     const j = x.w.submitted[0]!;
@@ -2329,27 +2337,56 @@ async function resumedEffort(prev: Effort | null, given?: Effort): Promise<{ w: 
     assert.equal(j.requester, "bob", "보낸 사람은 그대로 — 계정 주인으로 바꾸지 않는다");
     assert.deepEqual([q[0]!.agentKey, q[0]!.requester.trigger, q[0]!.requester.actor.memberId, q[0]!.requester.actor.assurance], ["raon", "manual", "carol", "proven"], "깨운 사람으로 묻는다");
     const seat = agentWorld();
-    seat.d.agentAccount = async () => ({ account: { ...mine, kind: "service_seat" }, availability: READY });
+    seat.d.agentAccount = async () => ({ account: { ...mine, kind: "service_seat" }, use: { ...mine, kind: "service_seat" }, availability: READY });
     await submitRun({ agent_key: "raon", prompt: "p" }, appUser("alice", "agents"), {}, seat.d);
     assert.equal(seat.w.submitted[0]!.sharedSeat, true, "공용 구독으로 돈 실행은 구독 주인의 것이 아니다"); assert.equal(seat.inserted[0]!.sharedSeat, true);
     const no = agentWorld();
-    no.d.agentAccount = async () => ({ account: mine, availability: { available: false, code: "limit_reached", message: "사용 한도가 찼어요.", fix: { who: "admin", text: "다른 계정을 지정합니다" }, until: null } });
+    no.d.agentAccount = async () => ({ account: mine, use: mine, availability: { available: false, code: "limit_reached", message: "사용 한도가 찼어요.", fix: { who: "admin", text: "다른 계정을 지정합니다" }, until: null } });
     await fails(submitRun({ agent_key: "raon", prompt: "p" }, appUser("alice", "agents"), {}, no.d), 409, /사용 한도가 찼어요\. 다른 계정을 지정합니다/, "account_unavailable");
     assert.equal(no.inserted.length + no.w.submitted.length, 0, "실행 행도 작업도 없다 — API 키가 있어도 그리로 넘어가지 않는다");
     const off = agentWorld();
-    off.d.agentAccount = async () => ({ account: { kind: "workspace_key", provider: "anthropic" }, availability: { available: false, code: "executor_off", message: "자리가 없어요", fix: null, until: null } });
+    off.d.agentAccount = async () => ({ account: { kind: "workspace_key", provider: "anthropic" }, use: { kind: "workspace_key", provider: "anthropic" }, availability: { available: false, code: "executor_off", message: "자리가 없어요", fix: null, until: null } });
     off.d.submitJob = async () => { throw new HttpError(501, "이 배포에서는 에이전트 작업을 띄울 수 없습니다"); };
     await fails(submitRun({ agent_key: "raon", prompt: "p" }, appUser("alice", "agents"), {}, off.d), 501, /띄울 수 없습니다/);
     const key = agentWorld(prepOf(), { key: null });
-    key.d.agentAccount = async () => ({ account: mine, availability: READY });
+    key.d.agentAccount = async () => ({ account: mine, use: mine, availability: READY });
     assert.deepEqual((await submitRun({ agent_key: "raon", prompt: "p" }, appUser("alice", "agents"), {}, key.d)).account, { kind: "subscription", member: "carol" }, "지정한 계정이 있으면 API 키가 없어도 돈다");
     ok("R6b 지정한 계정으로 돌고, 쓸 수 없으면 멈춘다 — 홈 없음 · 도구 상한 · 보낸 사람은 그대로");
+  }
+  // R6d #6667 공용 구독이 막히면 다음 구독으로 같은 실행을 잇는다(F8) — 구독마다 한 번 · 도구를 썼으면 대화를 이을 수 있을 때만 · 다른 계정으로는 넘어가지 않는다
+  {
+    const READY = { available: true, code: "ready" as const, message: "", fix: null, until: null }, SHARED = { kind: "shared" as const, provider: "anthropic" as const };
+    const seat = (m: string) => ({ kind: "service_seat" as const, provider: "anthropic" as const, memberId: m });
+    const LIMIT = "You've hit your limit · resets 11pm (Asia/Seoul)", asked: string[][] = [];
+    const go = async (o: { seats?: string[]; account?: Judged["account"]; error?: string; started?: boolean; steps?: unknown[] | null; conv?: string | null; status?: string } = {}) => {
+      const x = agentWorld(), seats = o.seats ?? ["s1", "s2"];
+      x.d.agentAccount = async (i) => { const use = seats.find((s) => !(i.not ?? []).includes(s)); asked.push([...(i.not ?? [])]);
+        return use ? { account: o.account ?? SHARED, use: seat(use), availability: READY } : { account: SHARED, use: null, availability: { ...READY, available: false, code: "limit_reached" } }; };
+      x.d.jobRecordAgent = async () => "raon"; x.d.jobMcpOnly = async () => true; x.d.jobSteps = async () => (o.steps === undefined ? [] : o.steps);
+      const r = await submitRun({ app_id: "agent-record", agent_key: "raon", prompt: "아침 정리" }, member("agent-raon"), { agentTrigger: "schedule", scheduledBy: "carol" }, x.d), id = Number(r.id);
+      const end = async (): Promise<AiRunRow> => { const run = x.w.runs.get(id)!; Object.assign(x.w.jobs.get(run.job_id!)!, { status: o.status ?? "failed", error: o.error ?? LIMIT, exit_code: o.started === false ? null : 1, result: o.started === false ? null : { text: o.error ?? LIMIT, is_error: true }, started_at: new Date(), ended_at: new Date(), conversation_id: o.conv ?? null, prompt: "아침 정리 원문" });
+        return (await syncRun({ ...run }, x.d))!; };
+      return { x, id, end, run: () => x.w.runs.get(id)! };
+    };
+    const a = await go(), one = await a.end(), j = a.x.w.submitted[1]!;
+    assert.deepEqual([one.status, one.account_member, one.job_id, j.accountMember, j.sharedSeat, j.homeless, j.mcpOnly, j.recordAgent, j.prompt, j.resumeJobId], ["queued", "s2", 102, "s2", true, true, true, "raon", "아침 정리 원문", null], "한 일이 없으면 처음 지시 그대로");
+    const two = await a.end(); assert.deepEqual([two.status, a.x.w.submitted.length, asked.at(-1)], ["failed", 2, ["s1", "s2"]], "둘 다 막히면 한 번 실패한다"); assert.match(String(two.error), /limit/);
+    const b = await go({ steps: [{ id: "1" }], conv: "c-1" }); await b.end(); assert.deepEqual([b.x.w.submitted[1]!.resumeJobId, b.x.w.submitted[1]!.prompt], [101, "이어서 한다."], "도구를 썼으면 그 대화를 잇는다");
+    for (const [why, o] of [["도구를 썼는데 대화가 없다", { steps: [{ id: "1" }] }], ["단계를 모른다", { steps: null }], ["계정 탓이 아니다", { error: "일을 마치지 못했다" }], ["멈춘 것이다", { status: "canceled" }], ["공용 구독이 아니다", { account: seat("s1") }]] as const) {
+      const c = await go({ ...o } as Parameters<typeof go>[0]), r = await c.end(); assert.deepEqual([c.x.w.submitted.length, r.status], [1, o && "status" in o ? "canceled" : "failed"], why);
+    }
+    const boot = await go({ started: false, steps: null, error: "AI 연결 필요 — 지정한 계정의 Claude 로그인을 빌리지 못했습니다" }); await boot.end(); assert.equal(boot.x.w.submitted.length, 2, "판이 끝을 알린 적이 없으면 뜨지 못한 것이라 한 일도 없다");
+    const race = await go(), run = { ...race.run() }; Object.assign(race.x.w.jobs.get(101)!, { status: "failed", error: LIMIT, exit_code: 1, result: null, started_at: new Date(), ended_at: new Date(), prompt: "x" });
+    const both = await Promise.all([syncRun({ ...run }, race.x.d), syncRun({ ...run }, race.x.d)]); assert.equal(race.x.w.submitted.length, 2, "여럿이 함께 봐도 한 번만 잇는다"); assert.ok(both.every((r) => r && r.status !== "failed"), "쥔 쪽이 잇는 동안 다른 쪽이 실패로 끝내지 않는다");
+    const stop = await go(), submit = stop.x.d.submitJob; stop.x.d.submitJob = async (j2, u) => { const m = await submit(j2, u); stop.run().status = "canceled"; return m; }; await stop.end(); assert.deepEqual(stop.x.w.canceled, [102], "그 사이 취소됐으면 새로 띄운 작업을 거둔다");
+    const full = await go(); full.x.d.submitJob = async () => { throw new HttpError(429, "대기열이 찼습니다"); }; assert.equal((await full.end()).status, "failed", "다음 작업을 못 보내면 원래 실패로 끝난다"); assert.match(String(full.run().error), /limit/);
+    ok("R6d 공용 구독이 막히면 다음 구독으로 같은 실행을 잇는다 — 구독마다 한 번 · 되풀이하지 않고 · 다른 계정으로는 안 넘어간다");
   }
   // R6c #6667 누가 맡겼나 — 정기는 만든 사람 · 앱은 app_call · 다리의 사람은 이메일로 이은 것(matched) · 봇 신호는 사람이 아니다
   {
     const seen: Requester[] = [];
     const go = async (u: LivelyUser, ctx: Parameters<typeof submitRun>[2]): Promise<Requester> => {
-      const x = agentWorld(); x.d.agentAccount = async (i) => { seen.push(i.requester); return { account: { kind: "workspace_key", provider: "anthropic" }, availability: { available: true, code: "ready", message: "", fix: null, until: null } }; };
+      const x = agentWorld(); x.d.agentAccount = async (i) => { seen.push(i.requester!); return { account: { kind: "workspace_key", provider: "anthropic" }, use: { kind: "workspace_key", provider: "anthropic" }, availability: { available: true, code: "ready", message: "", fix: null, until: null } }; };
       await submitRun({ app_id: "agent-record", agent_key: "raon", prompt: "p" }, u, ctx, x.d); return seen.at(-1)!;
     };
     const s = await go(member("agent-raon"), { agentTrigger: "schedule", scheduledBy: "carol" });
