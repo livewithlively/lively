@@ -153,7 +153,9 @@ async function assignedTo(key: string, agentId: number, room: number, by: { aske
     const off = new Set([...rules.off, ...rules.forbid]), follows = byDefault ? [...byDefault.own, ...byDefault.shared].filter((t) => !off.has(t)) : [];
     //  배정한 뒤에 고를 수 없게 된 도구(관리 도구가 됨 · 사라짐)는 싣지 않는다.
     const can = rules.on.length ? await agentToolNames() : new Set<string>();
-    const texts = await runOpenings(assets.filter((x) => x.kind === "opening"), by.memberId, isDefault);
+    //  채울 값(팀 · 분류 · 고정한 글)을 읽지 못했으면 적힌 글 그대로 싣는다 — 그것 때문에 문구와 도구가 함께 빠지지 않게.
+    const own = assets.filter((x) => x.kind === "opening").map(({ id, body }) => ({ id, body }));
+    const texts = await runOpenings(own, by.memberId, isDefault).catch((e: unknown) => { logger.warn({ agent: key, err: String((e as Error)?.message ?? e) }, "[agent-run] 시작 문구의 자리표시를 채우지 못했다 — 적힌 글 그대로 싣는다"); return own; });
     return { openings: openingsSection(texts, { chars: room, chosen: chosenTexts(by.agent) }), assignedTools: [...new Set([...rules.on.filter((t) => can.has(t)), ...follows])] };
   } catch (e) {
     logger.warn({ agent: key, err: (e as Error)?.message ?? String(e) }, "[agent-run] 배정을 읽지 못했다 — 배정 없이 돈다");

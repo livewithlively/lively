@@ -304,7 +304,7 @@ async function indexBlocksFor(memberId: string): Promise<{ team: string; categor
   const [team, categoryMap, wikiUnits, wikiCats, memberAiConnectors] = await Promise.all([buildTeamBlock(memberId), categoryMapForIndex(memberId), listWikiPins(memberId), wikiCategoryMap(), memberAiConnectorsAllowed()]);
   return { team, categoryMap, wikiUnits, wikiCats, memberAiConnectorsAllowed: memberAiConnectors };
 }
-export interface RunOpening { id: string; body: string }
+export interface RunOpening { id: string; body: string; /** 자리가 모자라 싣지 못했을 때 대신 보는 길(없으면 그 이름의 지식이다) */ how?: string }
 /** 고정해 둔 글(WIKI 핀)의 목록이 쓰는 줄 수 — 사람의 세션은 전부 싣는다. 실행 지시는 자리가 정해져 있어 넘으면 «더 있다» 고 밝힌다. */
 const RUN_WIKI_LINES = 120;
 /**
@@ -316,12 +316,12 @@ const RUN_WIKI_LINES = 120;
 export async function runOpenings(own: readonly RunOpening[], memberId: string, likePeople: boolean): Promise<RunOpening[]> {
   const { substituteBlocks } = await import("./knowledge-index.js");
   const { categoryMap, ...rest } = await indexBlocksFor(memberId), blocks = { ...rest, categoryMap: categoryMap.map((c) => ({ ...c, active_units: 0 })) };
-  const out = own.map((x) => ({ id: x.id, body: substituteBlocks(strip(x.body), blocks) }));
+  const out: RunOpening[] = own.map((x) => ({ id: x.id, body: substituteBlocks(strip(x.body), blocks) }));
   if (likePeople) {
     const rc = await getRuntimeConfig();
-    out.push({ id: "라이블리에 적는 글의 형식", body: redactString(buildWritingGuideBlock(rc.writing_format)) });
+    out.push({ id: "라이블리에 적는 글의 형식", body: redactString(buildWritingGuideBlock(rc.writing_format)), how: "형식에 어긋난 글을 저장하면 까닭과 함께 거절된다. 그 까닭대로 고쳐 다시 저장한다" });
     const said = own.map((x) => x.body).join("\n"), topics = said.includes("${categories}") ? "" : substituteBlocks("${categories}", blocks), pins = (said.includes("${wiki}") ? "" : substituteBlocks("${wiki}", blocks)).split("\n").filter((l) => l.startsWith("- "));
-    if (rc.inject_ontology_guide && (topics || pins.length)) out.push({ id: "모인 지식", body: [
+    if (rc.inject_ontology_guide && (topics || pins.length)) out.push({ id: "모인 지식", how: "category_list 와 knowledge_list {is_wiki: true} 로 본다", body: [
       ...(topics ? ["지식의 주제(분류)다. 찾을 때 좁히는 데 쓰고, 새 지식은 이 가운데 하나에 넣는다.", topics] : []),
       ...(pins.length ? [`${topics ? "\n" : ""}워크스페이스가 늘 알고 있으라고 고정해 둔 글이다. 일과 닿아 있으면 knowledge_get 으로 본문을 읽는다.`, ...pins.slice(0, RUN_WIKI_LINES), ...(pins.length > RUN_WIKI_LINES ? [`- 이 밖에 ${pins.length - RUN_WIKI_LINES}개가 더 있다 — knowledge_list {is_wiki: true} 로 본다`] : [])] : []),
     ].join("\n") });
@@ -329,8 +329,12 @@ export async function runOpenings(own: readonly RunOpening[], memberId: string, 
   return out.filter((x) => x.body.trim() !== "");
 }
 
-/** 글에 AI 의 성격을 정하는 절이 있나 — 제목이 «페르소나» 로 시작하거나 «에이전트 페르소나 · AI 페르소나» 꼴이다. «고객 페르소나» 처럼 다른 것의 페르소나는 아니다. */
-export const hasPersona = (md: string): boolean => /^#{1,6}\s*(?:[^\n]*(?:에이전트|agent|\bai\b|어시스턴트|assistant|봇|\bbot\b)[^\n]*)?(?:페르소나|persona)/im.test(md);
+/** 글에 AI 의 성격을 정하는 절이 있나 — 제목이 «페르소나» 로 시작하거나 «에이전트 페르소나 · AI 페르소나» 꼴이다. «고객 페르소나» 처럼 다른 것의 페르소나는 아니다. 세션을 열 때마다 도므로 제목 줄만, 앞의 200자만 본다. */
+export const hasPersona = (md: string): boolean => md.split("\n").some((l) => {
+  if (!l.startsWith("#")) return false;
+  const h = l.slice(0, 200).replace(/^#{1,6}\s*/, ""), at = h.search(/페르소나|persona/i);
+  return at === 0 || (at > 0 && /에이전트|agent|\bai\b|어시스턴트|assistant|봇|\bbot\b/i.test(h.slice(0, at)));
+});
 /**
  * 기본 에이전트의 역할을 사람의 세션에도 싣는다(#6666) — 세션과 메신저의 AI 는 같은 기본 에이전트다. 역할을 적는 곳은 「에이전트 ▸ 리브」의 «맡은 역할» 한 곳이고, 여기서는 읽기만 한다.
  *  ★ 한 번만 싣는다: 워크스페이스가 공통 문구에 페르소나를 적어 두었으면 그것이 이 워크스페이스의 정한 바다 — 여기서 하나를 더 얹어 둘이 다른 말을 하게 두지 않는다.

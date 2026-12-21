@@ -13,7 +13,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { ARGV_PROMPT_MAX, tomlBasicString } from "../../node/tasks.js";
 import { RUN_INSTRUCTIONS_MAX } from "./agent-spec.js";
-import { composeInstructions, openingsSection, OPENINGS_MAX_BYTES, type RunInstructionsInput } from "./run-instructions.js";
+import { composeInstructions, INSTRUCTIONS_MAX_BYTES, openingsSection, OPENINGS_MAX_BYTES, type RunInstructionsInput } from "./run-instructions.js";
 
 const KIB32 = 32 * 1024;
 const input = (o: Partial<RunInstructionsInput> = {}): RunInstructionsInput => ({
@@ -29,8 +29,10 @@ test("★ O1 문구 하나의 상한에 꽉 찬 글이 통째로 실린다 — �
 test("★ O2 다 못 싣으면 빠진 글의 이름과 읽는 길을 밝힌다 — 중간에서 자르지 않고, 뒤의 작은 글은 싣는다", () => {
   const big = `큰 글 ${"나".repeat(9000)} 끝`, s = openingsSection([{ id: "first", body: big }, { id: "second-big", body: big }, { id: "small", body: "짧은 규칙" }]);
   assert.ok(s.includes(big) && s.includes("### small\n짧은 규칙")); assert.equal(s.split("큰 글").length, 2, "둘째 큰 글이 잘린 채 실렸다");
-  assert.match(s, /싣지 못한 글이 있다: «second-big»\..*knowledge_get/);
+  assert.match(s, /싣지 못한 글이 있다\. .*knowledge_get 으로 이 이름을 읽고 따른다: «second-big»\./);
   assert.ok(Buffer.byteLength(s) <= OPENINGS_MAX_BYTES + 400, String(Buffer.byteLength(s)));
+  const made = openingsSection([{ id: "first", body: big }, { id: "모인 지식", body: big, how: "category_list 로 본다" }]);
+  assert.match(made, /«모인 지식» — category_list 로 본다/); assert.doesNotMatch(made, /knowledge_get 으로 이 이름을/, "지식이 아닌 것을 지식 이름으로 읽으라고 한다");
 });
 
 test("★ O3 앞서는 것 — 정한 역할 · 방식은 워크스페이스의 글보다 먼저, 제품의 기본 글은 양보한다 · 자리의 주의와 권한은 늘 먼저다", () => {
@@ -46,7 +48,11 @@ test("★ O4 가장 긴 지시도 codex 의 실행 인자 하나에 들어간다
   const text = composeInstructions(input({ agent: { key: "liv", name: "리브", stage: "working", charter_md: fill(2000), instructions_md: fill(12_000) }, extra: fill(3000), openings: Array.from({ length: 5 }, (_, i) => ({ id: `s${i}`, body: fill(2400) })) }));
   const bytes = Buffer.byteLength(`developer_instructions=${tomlBasicString(text)}`);
   assert.ok(text.length > 25_000 && bytes <= ARGV_PROMPT_MAX, `${text.length}자 ${bytes}바이트`);
-  assert.ok(RUN_INSTRUCTIONS_MAX * 3 + OPENINGS_MAX_BYTES + 1500 <= ARGV_PROMPT_MAX, "두 상한을 더하면 실행 인자를 넘는다");
+  //  따옴표 · 줄바꿈 · 역슬래시만 빽빽한 글은 실행 인자에서 두 배가 된다 — 역할까지 지나치게 길어도 접수에서 던지지 않게 문구가 비켜선다.
+  const dense = '"\\\n'.repeat(6000), arg = (o: Partial<RunInstructionsInput>): number => Buffer.byteLength(`developer_instructions=${tomlBasicString(composeInstructions(input(o)))}`);
+  for (const o of [{ openings: [{ id: "a", body: dense }, { id: "b", body: fill(9000) }] }, { agent: { key: "liv", name: "리브", stage: "working", charter_md: fill(4000), instructions_md: fill(12_000) }, extra: dense.slice(0, 1500), openings: [{ id: "a", body: dense }, { id: "b", body: fill(9000) }, { id: "c", body: fill(1500) }] },
+    { agent: { key: "liv", name: "리브", stage: "working", charter_md: fill(20_000), instructions_md: fill(12_000) }, openings: [{ id: "a", body: fill(5000) }] }]) assert.ok(arg(o) <= ARGV_PROMPT_MAX, String(arg(o)));
+  assert.ok(INSTRUCTIONS_MAX_BYTES < ARGV_PROMPT_MAX && RUN_INSTRUCTIONS_MAX * 3 + OPENINGS_MAX_BYTES <= INSTRUCTIONS_MAX_BYTES);
 });
 
 test("O5 준 글자 수를 넘지 않는다 — 딱 맞으면 싣고, 한 글자 모자라면 싣지 않는다", () => {

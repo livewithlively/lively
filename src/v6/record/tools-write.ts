@@ -9,7 +9,7 @@ import { ONBOARDING_CREATE_NOTE, DEFAULT_KEEPS, fail, missing, pick, num, day, a
   gate, judgeOf, propose, review, recount, canSeeSource, canSeeRecord, insertMeasure, assertOwned, NEVER_SOLE, steeredBy, insWithOptional,
   type Q, type RecordCtx, type Row, type Def, type ToolMeta, type Gate } from "./service.js";
 import { limitsToolsValid } from "./denied-tools.js";
-import { normalizeTools, normalizeRoutines, normalizeRequesters, normalizeWrites, effectiveRequesters, personMayRequest, INSTRUCTIONS_MAX, FEEDBACK_MAX, type Requester, type WriteScope } from "./agent-spec.js";
+import { normalizeTools, normalizeRoutines, normalizeRequesters, normalizeWrites, effectiveRequesters, personMayRequest, CHARTER_MAX, INSTRUCTIONS_MAX, FEEDBACK_MAX, type Requester, type WriteScope } from "./agent-spec.js";
 import { AGENT_RECORD_APP_ID } from "./enabled.js";
 import { isBuiltinToolName } from "../../mcp/mcp-surface.js";
 import { isValidCron } from "../../scheduler/cron-expr.js";
@@ -178,6 +178,7 @@ export function registerWrites(def: Def): void {
     if (i.like_member !== undefined && (typeof i.like_member !== 'boolean' || !cur || !(await isDefaultAgent(q, cur.id)))) bad.push('like_member(구성원과 같은 기본 도구)는 기본 에이전트에서만 true · false 로 정한다');
     let routines: unknown[] | undefined;
     if (i.routines !== undefined) { const r = normalizeRoutines(i.routines, isValidCron); routines = r.routines; bad.push(...r.errors); }
+    if (typeof i.charter_md === 'string' && i.charter_md.length > CHARTER_MAX) bad.push(`charter_md 는 ${CHARTER_MAX.toLocaleString()}자까지다(${i.charter_md.length.toLocaleString()}자) — 자세한 방법은 instructions_md 에 적는다`);
     if (i.instructions_md !== undefined && typeof i.instructions_md === 'string' && i.instructions_md.length > INSTRUCTIONS_MAX)
       bad.push(`instructions_md 는 ${INSTRUCTIONS_MAX.toLocaleString()}자까지다(${i.instructions_md.length.toLocaleString()}자)`);
     //  «돌리는 앱» 은 없어졌다(대표 결정 2026-12-02 — 에이전트는 자기 신원으로 게이트웨이에서 돈다). 앱이 이 에이전트를 부르게 하려면 요청 관계에 앱을 넣는다.

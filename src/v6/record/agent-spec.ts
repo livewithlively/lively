@@ -13,6 +13,8 @@ export const ROUTINE_TASK_MAX = 4000;
 export const ROUTINE_TITLE_MAX = 60;
 export const AGENT_TOOLS_MAX = 60;
 export const INSTRUCTIONS_MAX = 12000;
+/** 맡은 역할의 상한 — 실행 지시의 맨 앞에 실리고, 기본 에이전트의 것은 구성원 모두의 세션 첫머리에도 실린다(#6666). */
+export const CHARTER_MAX = 4000;
 export const FEEDBACK_MAX = 4000;
 /** 실행 지시의 상한 — 앱 AI 실행의 system 상한(ai-runs/plan SYSTEM_MAX)과 같다. 넘으면 피드백부터 덜 싣는다. */
 export const RUN_INSTRUCTIONS_MAX = 20000;

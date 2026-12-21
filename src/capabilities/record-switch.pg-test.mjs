@@ -87,7 +87,10 @@ let server;
 try {
   // ── W1 칸 · 표가 없는 DB ──
   chk("★ W1 새로 올린 DB 는 켜짐이다(기본값) · 애자일은 꺼짐이다", (await agentRecordEnabled()) === true && (await agileEnabled()) === false);
+  await itemsPool.query(`ALTER TABLE org_runtime_config DROP COLUMN agile`);
+  chk("W1 애자일 칸만 아직 없는 DB(롤 창)에서는 에이전트 스위치를 따른다 — 쓰던 곳에서 앱이 사라지지 않게", (await agileEnabled()) === true);
   await itemsPool.query(`ALTER TABLE org_runtime_config DROP COLUMN agent_record`);
+  chk("W1 두 칸이 다 없으면 애자일도 꺼짐이다", (await agileEnabled()) === false);
   let noColumn = null; try { noColumn = await agentRecordEnabled(); } catch (e) { noColumn = `던짐: ${e.message}`; }
   chk("W1 설정 표에 칸이 없는 DB(이 기능이 올라오기 전)는 꺼짐으로 읽힌다 — 던지지 않는다", noColumn === false, noColumn);
   await itemsPool.query(`ALTER TABLE org_runtime_config RENAME TO org_runtime_config_gone`);

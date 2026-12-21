@@ -69,6 +69,8 @@ export function guestRuntime({root,install=installGuest,reopen=recoverGuest,noti
     update("preparing");
     let obj;
     try {
+      await verifyFolders(folders,root);
+      signal.throwIfAborted();
       const machine=await install({pkg,root,folders,signal});
       signal.throwIfAborted();
       obj=track(machine,folders);
@@ -87,7 +89,7 @@ export function guestRuntime({root,install=installGuest,reopen=recoverGuest,noti
           try { await snapshot(); break; }
           catch (e) { if (i===5) throw e; await wait(1500,undefined,{signal}); }
         }
-        await verifyFolders(folders);
+        await verifyFolders(folders,root);
         signal.throwIfAborted();
         if (constrained(signals())) throw Error("power");
       } finally {
@@ -118,7 +120,7 @@ export function guestRuntime({root,install=installGuest,reopen=recoverGuest,noti
     try {
       if (phase!=="ready") return await finish(obj);
       if (["stopped","absent"].includes(await obj.machine.status())) return await finish(obj,true);
-      await verifyFolders(obj.folders);
+      await verifyFolders(obj.folders,root);
       if (constrained(signals())) return await finish(obj);
       await obj.snapshot();
       if (await obj.host.tick()==="stopped") await finish(obj,true);

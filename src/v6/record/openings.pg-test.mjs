@@ -79,6 +79,11 @@ await policyWorld("openings", async ({ D1, T1, U1, W1, chk, define, inW, itemsPo
   const j1 = await bySponsor({ key: "liv", charter_md: "모두의 세션에 넣고 싶은 말" }), j2 = await bySponsor({ key: "liv", name: "다른 이름" }), now = await charterOf("liv"), j3 = await bySponsor({ key: "liv", instructions_md: "- 책임자가 정한 방식" }), j4 = await bySponsor({ key: "closed", charter_md: "책임자가 고친 역할" });
   chk("★ J1 관리자가 아닌 책임자가 고친 리브의 이름 · 역할은 관리자의 판정을 기다린다", j1.status === "proposed" && j1.judge === "role:admin" && j2.status === "proposed" && now.charter_md === ROLE && now.name === "리브" && !(await person()).includes("모두의 세션에 넣고 싶은 말"), [j1, j2, now]);
   chk("J1 리브의 그 밖의 설정과 다른 에이전트의 역할은 종전대로 책임자가 정한다", j3.status === "applied" && (await charterOf("liv")).instructions_md === "- 책임자가 정한 방식" && j4.status === "applied" && (await charterOf("closed")).charter_md === "책임자가 고친 역할", [j3, j4]);
+  const late = async (who, admin) => { try { return await inW(W1, () => record.call("change_review", { surface: "web", member: who, admin }, { id: j1.change_request_id, action: "approve", note: "좋습니다" })); } catch (e) { return { threw: true, code: e?.code, msg: String(e?.message ?? e) }; } };
+  const spLate = await late("sp", false), kept = (await charterOf("liv")).charter_md, bossLate = await late("boss", true);
+  chk("★ J1 앞서 낸 변경안을 뒤에 판정하는 것도 관리자만 된다", spLate.threw === true && kept === ROLE && bossLate.status === "applied" && (await charterOf("liv")).charter_md === "모두의 세션에 넣고 싶은 말", [spLate, kept, bossLate]);
+  let tooLong = null; try { await bySponsor({ key: "closed", charter_md: "역".repeat(4001) }); } catch (e) { tooLong = String(e?.message ?? e); }
+  chk("J1 역할은 4,000자까지다 — 모두의 세션에 실리는 글이 끝없이 길어지지 않게", /4,000자까지/.test(tooLong ?? "") && (await charterOf("closed")).charter_md === "책임자가 고친 역할", tooLong);
   await define(W1, { key: "liv", charter_md: "관리자가 정한 역할" });
   chk("J1 관리자는 바로 고친다 — 다음 세션부터 실린다", times(await person(), "관리자가 정한 역할") === 1);
 });
