@@ -41,7 +41,7 @@ export function handsTile(spec: J, now: SpecLike, dirty: () => void): HTMLElemen
     for (const g of Array.from(box.querySelectorAll('.ag-tool-g'))) (g as HTMLElement).hidden = !Array.from(g.querySelectorAll('.ag-tool')).some((x) => !(x as HTMLElement).hidden);
     find.hidden = like && rows.filter((r) => !has.has(r.c.name)).length < 9;
     count.textContent = like ? '구성원과 같음' : spec.tools == null && now.tools == null ? '아직 고르지 않음' : `${(now.tools ?? []).length}개`;
-    note.textContent = like ? '아래에서 고른 도구는 여기에 더해져요. 넓히는 것은 책임자가 판정해요.'
+    note.textContent = like ? '아래는 저절로 켜지지 않는 도구예요. 고르면 위의 기본 도구에 더해져요. 넓히는 것은 책임자가 판정해요.'
       : spec.tools == null ? '아직 고르지 않았어요 — 지금은 기록 도구(목적 · 결정 · 결과 · 질문을 적는 도구)만 써요. 앱이 부를 때는 그 앱이 작업마다 정해 둔 도구도 써요.'
         : '고른 도구와 기록 도구(목적 · 결정 · 결과 · 질문을 적는 도구)만 써요. 넓히는 것은 책임자가 판정해요. 쓸 수 있는지는 아래 «권한» 이 정해요.';
     if (detail) detail.hidden = !like;

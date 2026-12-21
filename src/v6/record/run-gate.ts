@@ -82,7 +82,7 @@ export async function requireRunTool(user: LivelyUser, tool: string, facts: Tool
       //  빌려준 사람이 지금도 그 자료를 볼 수 있을 때만 — 못 보면 바꾸지 않는다(에이전트의 신원으로 불러 «없음» 이 된다).
       if (g && lender && (await resourceSeenBy(resource, lender.userId)).ok) { await usedLent(g, run); return lender; }
       //  도구가 «없음» 이라고 답하게 두면 에이전트가 «그런 자료는 없다» 고 전한다. 있는지는 말하지 않고, 청할 수 있다는 것만 알린다.
-      if (!resourceOnly.has(tool)) return refuse("not_visible", `이 자료는 네 권한으로는 보이지 않는다. 없거나, 볼 수 있는 사람이 정해져 있다. 이름이나 번호가 맞다면 ${ACCESS_TOOL} 로 ${tool} 과 ${resource} 를 청한다 — 부탁한 사람이 볼 수 있는 자료면 그 사람에게 묻는다`);
+      if (!resourceOnly.has(tool)) return refuse("not_visible", `이 자료는 네 권한으로는 보이지 않는다. 없거나, 볼 수 있는 사람이 정해져 있다. 이름이나 번호가 맞다면 ${ACCESS_TOOL} 에 capability «${tool}», resource «${resource}» 를 적어 청한다. 부탁한 사람이 볼 수 있는 자료면 그 사람에게 묻는다`);
     }
   }
   if (!tools.has(tool) || resourceOnly.has(tool)) return refuse("not_in_ceiling", needsMe.has(tool) ? `'${tool}' 은(는) 본인 이름으로 적거나 바꾸는 도구라 본인의 허락이 먼저입니다. ${ACCESS_TOOL} 로 청합니다`
