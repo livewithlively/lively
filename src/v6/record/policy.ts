@@ -18,7 +18,7 @@ import { currentWorkspaceId } from "../../agent-runtime/ports.js";
 import { runModeOf, type ApprovalAsk, type AuthorizeInput, type PolicyInput, type PolicyPort, type PolicyResult, type RefusalCode, type Requester, type RunSkill } from "../../agent-runtime/contract.js";
 import { DANGEROUS_SCOPES } from "../../auth/scopes.js";
 import { effectiveScopes } from "../../auth/permissions.js";
-import { ACCESS_TOOL, actorKey, provenMember, toolsOfCapability } from "./access-spec.js";
+import { ACCESS_TOOL, actorKey, josa, plainText, provenMember, toolsOfCapability } from "./access-spec.js";
 import { authorize, decide, endRunAccess, liveGrantById } from "./access.js";
 import { appMayCall, effectiveRequesters, externalMayRequest, personMayRequest, RUN_INSTRUCTIONS_MAX } from "./agent-spec.js";
 import { AgentIdentityNotReady, ensureAgentMember } from "./agent-member.js";
@@ -100,7 +100,7 @@ async function resolve(i: PolicyInput): Promise<PolicyResult> {
   else if (run) agent = await agentById(run.agentId);
   else { const d = await ensureDefaultAgent(); agent = d.agent ? await agentById(d.agent.id) : null; }
   if (!agent) return no("policy_denied", i.agentKey ? "부탁한 에이전트가 이 워크스페이스에 없습니다" : "이 워크스페이스의 기본 에이전트가 아직 준비되지 않았습니다");
-  if (!RUNS_IN.has(String(agent.stage))) return no("policy_denied", `«${agent.name}» 은(는) 지금 멈춰 있습니다`);
+  if (!RUNS_IN.has(String(agent.stage))) { const name = plainText(agent.name, 120); return no("policy_denied", `«${name}»${josa(name, "은", "는")} 지금 멈춰 있습니다`); }
   const diff = run ? changed(run, i, agent) : null;
   if (diff) return no("policy_denied", `${diff}. 새로 부탁해 주세요`);
   const refusal = await mayAsk(agent, i.requester);
@@ -116,14 +116,15 @@ async function resolve(i: PolicyInput): Promise<PolicyResult> {
   const requesterMember = me !== null && (await livePerson(me)) ? me : null;
   const facts = { runId: i.runId, conversationId: i.conversationId ?? null, agentId: Number(agent.id), requesterKey, identity, requesterMember };
   const [{ tools }, base, sponsorName, requesterName] = await Promise.all([ceilingOf(agent, facts), readDefaultAgent(), nameOf(String(agent.sponsor_member)), nameOf(i.requester.actor.memberId)]);
-  const assets = await runAssetsOf({ key: String(agent.key), isDefault: base?.id === Number(agent.id) }, personal ? me : null);
+  const its = { key: String(agent.key), isDefault: base?.id === Number(agent.id) };
+  const assets = await runAssetsOf(its, personal ? me : null);
   const say = (extra: string): string => composeInstructions({
     agent: { key: String(agent!.key), name: String(agent!.name), stage: String(agent!.stage), charter_md: agent!.charter_md ?? null, instructions_md: agent!.instructions_md ?? null },
     sponsorName: sponsorName || String(agent!.sponsor_member), mode: i.mode, identity: identity.kind, requester: i.requester, requesterName: requesterName || i.requester.actor.displayName || "",
     audience: i.audience, openings: assets.filter((a) => a.kind === "opening"), extra,
   });
   const room = RUN_INSTRUCTIONS_MAX - say("").length - 2;
-  const extra = room > 400 ? await agentMemorySkillsMd(String(agent.key), identity.memberId, { budget: room, where: "run" }) : "";
+  const extra = room > 400 ? await agentMemorySkillsMd(String(agent.key), identity.memberId, { budget: room, where: "run", installed: new Set((await runSkillsOf(its, null, assets)).map((s) => s.id)) }) : "";
   const instructions = say(extra);
   const list = [...tools].sort();
   const pub = assets.map(({ kind, id, version }) => ({ kind, id, version }));

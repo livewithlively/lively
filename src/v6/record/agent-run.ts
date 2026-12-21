@@ -6,6 +6,7 @@
 //  꼴 · 지시 글은 agent-spec.ts(순수). 실행 자체(작업 컨테이너 · 토큰)는 ai-runs · agent-jobs 가 맡는다.
 import { itemsPool } from "../../db/client.js";
 import { HttpError } from "../../http-error.js";
+import { logger } from "../../log.js";
 import { agentRecordEnabled, AGENT_RECORD_APP_ID } from "./enabled.js";
 import { composeRunInstructions, runCeiling, effectiveRequesters, appMayCall, personMayRequest, externalMayRequest, RUN_INSTRUCTIONS_MAX, type Routine } from "./agent-spec.js";
 import { toolMeta, type Q, type Row } from "./service.js";
@@ -35,6 +36,8 @@ export interface AgentRunPlan {
   instructions: string;
   /** 에이전트의 손발(null = 아직 정하지 않음 — 부르는 쪽이 그 앱 작업의 선언을 쓴다). 기본 기록 도구는 runCeiling 이 더한다. */
   tools: string[] | null;
+  /** #6666 워크스페이스가 «필수 · 기본 켬» 으로 배정한 도구 — 손발을 정했든 아니든 더한다. 배정이 없으면 빈 목록(종전과 같다). */
+  assignedTools: string[];
   routine: Routine | null;
   feedbackIds: number[];
   label: string;
@@ -112,22 +115,43 @@ export async function planAgentRun(agentKey: string, o: { appId?: string | null;
     fb = fb.filter((f) => ok.get(f.author_member));
   }
   const now = o.now ?? new Date();
-  const { text, feedbackIds } = composeRunInstructions({
+  const composed = composeRunInstructions({
     agent: { key: String(a.key), name: String(a.name), stage: String(a.stage), charter_md: a.charter_md ?? null, instructions_md: a.instructions_md ?? null },
     sponsorName, routine, trigger: o.trigger, nowText: kst(now), ...(o.trigger === "bridge" && o.bridge ? { bridge: o.bridge } : {}),
     feedback: fb.map((f) => ({ id: Number(f.id), author: f.author, at: kst(new Date(f.created_at)).slice(0, 10), body_md: f.body_md, bySponsor: f.author_member === a.sponsor_member })),
   });
+  //  #6666 배정된 시작 문구 · 도구. 배정하지 않았으면 지시도 도구도 종전 그대로다 — 기본 에이전트만 «모두에게 가는 문구» 를 배정 없이 받는다.
+  //   구성원이 아직 없는 롤 창이면 싣지 않는다.
+  const { openings, assignedTools } = memberId ? await assignedTo(key, Number(a.id), RUN_INSTRUCTIONS_MAX - composed.text.length - 2) : NOTHING_ASSIGNED;
+  const text = openings ? `${composed.text}\n\n${openings}` : composed.text, feedbackIds = composed.feedbackIds;
   //  #5827 4단계 — 그 에이전트의 기억(주인 라벨 지식 — 에이전트 구성원이 볼 수 있는 것) · 스킬(주인 라벨 하네스 자산)을 지시 끝에 싣는다.
   //   구성원이 아직 없는 롤 창이면 싣지 않는다(누구의 눈으로 거를지 모른다).
   //   실행 지시 상한(RUN_INSTRUCTIONS_MAX) 안에서 남은 만큼만 싣는다(격리 리뷰 4단계 R1 F9 — 상한을 계산한 뒤에 덧붙였다).
   const extra = memberId ? await (await import("./session-agent.js")).agentMemorySkillsMd(key, memberId, { budget: RUN_INSTRUCTIONS_MAX - text.length - 2, where: "run" }).catch(() => "") : "";
   return {
     key: String(a.key), name: String(a.name), appId: host, sponsor: String(a.sponsor_member), instructions: extra ? `${text}\n\n${extra}` : text, memberId,
-    tools: Array.isArray(a.tools) ? (a.tools as string[]) : null, routine, feedbackIds,
+    tools: Array.isArray(a.tools) ? (a.tools as string[]) : null, assignedTools, routine, feedbackIds,
     //  책임자가 아닌 사람이 깨웠으면 그 사람을 이름표에 남긴다(관계 밖 관리자가 깨우면 요청자는 에이전트 구성원이라 이름표가 유일한 흔적이다 — record-run 머리말).
     label: `${a.name} · ${routine ? routine.title : o.trigger === "now" ? "지금 깨움" : "요청"}${o.wokenBy && o.wokenBy !== a.sponsor_member ? ` · ${await displayNameOf(o.wokenBy)} 깨움` : ""}`.slice(0, 120),
     hasInstructions: typeof a.instructions_md === "string" && a.instructions_md.trim() !== "",
   };
+}
+
+const NOTHING_ASSIGNED: { openings: string; assignedTools: string[] } = { openings: "", assignedTools: [] };
+/** 이 에이전트에게 배정된 시작 문구의 절과 도구. 읽지 못하면 배정 없이 돈다 — 문구는 막는 장치가 아니고 도구는 줄어드는 쪽이라, 이것 때문에 정기 업무가 멈추지 않게 한다. */
+async function assignedTo(key: string, agentId: number, room: number): Promise<{ openings: string; assignedTools: string[] }> {
+  try {
+    const [{ readDefaultAgent }, { runAssetsOf }, { openingsSection }, { toolRulesOf }] = await Promise.all([
+      import("./default-agent.js"), import("./run-assets.js"), import("./run-instructions.js"), import("../../org/store/harness-rules.js")]);
+    const isDefault = (await readDefaultAgent())?.id === agentId;
+    const [assets, rules] = await Promise.all([runAssetsOf({ key, isDefault }, null), toolRulesOf({ agent: key })]);
+    //  배정한 뒤에 고를 수 없게 된 도구(관리 도구가 됨 · 사라짐)는 싣지 않는다.
+    const can = rules.on.length ? await agentToolNames() : new Set<string>();
+    return { openings: openingsSection(assets.filter((x) => x.kind === "opening"), room), assignedTools: rules.on.filter((t) => can.has(t)) };
+  } catch (e) {
+    logger.warn({ agent: key, err: (e as Error)?.message ?? String(e) }, "[agent-run] 배정을 읽지 못했다 — 배정 없이 돈다");
+    return NOTHING_ASSIGNED;
+  }
 }
 
 /** 그 사람이 든 팀(보관하지 않은 팀) — 요청 관계의 팀 판정. */

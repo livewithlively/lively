@@ -56,6 +56,14 @@ eq(M.accountOptions(wait, choices, nameOf).map((x) => [x.key, x.label, x.needsCo
 eq(M.accountOptions(null, null, nameOf), [], "A4 빈 응답");
 ok(new Set([KEY, SEAT, ANA, { ...ANA, memberId: "u2" }, { ...KEY, provider: "openai" }].map(M.accountKey)).size === 5, "A4 다른 계정은 열쇠가 다르다");
 
+eq([M.accountLabel(ANA, nameOf, "u1"), M.accountLabel(ANA, nameOf, "u2"), M.accountLabel(KEY, nameOf, "u1")], ["내 개인 계정", "유하나 님의 개인 계정", "워크스페이스 API 키"], "A2 내 계정이면 내 것이라고 말한다");
+eq([{ key: "a", available: false, needsConsent: false }, { key: "b", available: true, needsConsent: false }, { key: "b", available: false, needsConsent: true }, { key: "b", available: false, needsConsent: false }].map((x) => M.optionNote(x, "a")),
+  [" · 지금", "", "", " · 지금은 쓸 수 없음"], "A5 고르는 목록 — 허락만 남은 내 계정을 «쓸 수 없음» 이라 하지 않는다");
+
+// ── 조사 ──
+eq([["리브", "이", "가"], ["라온", "이", "가"], ["리브", "으로", "로"], ["라온", "으로", "로"], ["하늘", "으로", "로"], ["하늘", "을", "를"], ["Liv", "을", "를"], ["", "이", "가"]].map(([w, a, b]) => M.josa(w, a, b)),
+  ["가", "이", "로", "으로", "로", "을", "을(를)", "이(가)"], "J1 받침 · ㄹ 받침 뒤의 «로» · 한글이 아니면 둘 다");
+
 // ── 받는 자산 ──
 eq([
   M.assetWhy({ rule: "forbid", own_rule: "forbid", on: false }), M.assetWhy({ rule: "forbid", own_rule: null, on: false }), M.assetWhy({ rule: "forbid", own_rule: "on", on: false }), M.assetWhy({ rule: "on", own_rule: "on", on: true }),
@@ -65,6 +73,13 @@ eq([
   "모두가 받는 것이라 기본 에이전트도 받아요", "몇 사람만 받는 것이라 싣지 않아요", "배정하지 않아 받지 않아요"], "R1 까닭 — 직접 적은 규칙과 넓게 적은 규칙을 가른다");
 eq(M.assetGroups([{ kind: "skill", label: "나", on: false }, { kind: "skill", label: "가", on: false }, { kind: "skill", label: "하", on: true }, { kind: "hook", label: "훅", on: true }, { kind: "이상함", label: "x", on: true }]).map((g) => [g.kind, g.on, g.rows.map((r) => r.label)]),
   [["skill", 1, ["하", "가", "나"]], ["hook", 1, ["훅"]]], "R2 받는 것 먼저 · 이름 차례 · 빈 종류와 모르는 종류는 없다");
+eq(["kind", "paired_hook", "person_only", "other_harness", "empty", "모르는 까닭"].map((not_carried) => M.assetWhy({ rule: "require", own_rule: "require", on: true, not_carried })),
+  ["배정했지만 에이전트의 실행에서는 아직 돌지 않아요", "함께 돌아야 하는 훅이 실행에서 돌지 않아 싣지 않아요", "사람만 부르는 스킬이라 싣지 않아요", "다른 AI 도구 전용이라 싣지 않아요", "본문이 비어 있어 싣지 않아요", "실행에 싣지 않아요"], "R4 배정했지만 실리지 않는 까닭 — «배정했어요» 로만 끝내지 않는다");
+ok(M.assetWhy({ rule: "forbid", own_rule: "forbid", on: false, not_carried: "kind" }) === "이 에이전트에게 금지했어요", "R4 받지 않는 것은 배정의 까닭을 말한다");
+eq(M.assetGroups([{ kind: "hook", label: "가 통제", on: true, not_carried: "kind" }, { kind: "hook", label: "나", on: false, not_carried: "kind" }, { kind: "skill", label: "다", on: true, not_carried: "paired_hook" }, { kind: "skill", label: "라", on: true, not_carried: null }]).map((g) => [g.kind, g.on, g.idle, g.rows.map((r) => r.label)]),
+  [["skill", 1, 1, ["라", "다"]], ["hook", 0, 1, ["가 통제", "나"]]], "R4 «받음» 은 실행에 정말 실리는 것만 센다");
+ok(["all:", "agents:", "agent:liv"].every((s) => /실행에서는 아직 돌지 않습니다/.test(M.ruleHint("hook", "require", s))) && ["people:", "team:3", "member:u1", ""].every((s) => !/실행에서는/.test(M.ruleHint("hook", "require", s)))
+  && !/실행에서는/.test(M.ruleHint("skill", "require", "agent:liv")) && !/실행에서는/.test(M.ruleHint("tool", "forbid", "agent:liv")) && !/실행에서는/.test(M.ruleHint("hook", "off", "agent:liv")), "R5 훅 · 서브에이전트 · 커맨드를 에이전트에게 배정할 때만 «아직 돌지 않는다» 고 알린다");
 ok(M.AGENT_RULE_CHOICES[0].value === "" && ["forbid", "require", "on", "off"].every((r) => M.RULE_LABEL[r] && M.RULE_HINT[r]), "R1 «기본값» 은 규칙을 지우는 것이다 · 규칙마다 이름과 설명이 있다");
 
 ok(["forbid", "require", "on", "off"].every((r) => M.ruleHint("opening", r) && !/본인/.test(M.ruleHint("opening", r))) && /본인이 끌 수 있습니다/.test(M.ruleHint("skill", "on")) && /화면에서 직접/.test(M.ruleHint("tool", "forbid")) && M.ruleHint("tool", "off") === "", "R3 배정 설명 — 시작 문구에는 본인이 켜고 끄는 자리가 없다 · 도구는 뜻이 다르다");

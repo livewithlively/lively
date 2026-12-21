@@ -7,8 +7,8 @@
 import { api, el, hasScope, replaceKids, toast } from '../core.js';
 import { confirmDialog } from '../ui-primitives.js';
 import {
-  ACCESS_KIND_LABEL, AGENT_RULE_CHOICES, CHOICE_DONE, CHOICE_LABEL, USE_LABEL,
-  accountKey, accountLabel, accountOptions, assetGroups, assetWhy, availabilityLine, choicesOf, consentLine, deadlineText, grantLine,
+  ACCESS_KIND_LABEL, AGENT_RULE_CHOICES, CHOICE_DONE, CHOICE_LABEL, NOT_IN_RUNS_NOTE, USE_LABEL,
+  accountKey, accountLabel, accountOptions, assetGroups, assetWhy, availabilityLine, carried, choicesOf, consentLine, deadlineText, grantLine, optionNote,
 } from '../lib/agents-access.js';
 import { cardHead, chip, dot, empty, errText, head, lab, meId, sel, send, tile, who } from './agents-atoms.js';
 
@@ -100,7 +100,7 @@ export function accountTile(o: J, people: J[]): HTMLElement {
       return;
     }
     const view = d.view;
-    const current = el('p', {}, '지금 계정 — ', el('b', {}, accountLabel(view.account, who)), view.chosen ? null : ' (기본값)');
+    const current = el('p', {}, '지금 계정 — ', el('b', {}, accountLabel(view.account, who, meId())), view.chosen ? null : ' (기본값)');
     replaceKids(slot, current, status, consent ? el('div', { class: 'ag-li' }, dot(consent.ok ? 'live' : 'watch'), el('span', {}, el('strong', {}, consent.text))) : null,
       consent?.mine ? ownerBox(view, consent.ok) : null, d.can_choose ? chooser(d) : null);
   };
@@ -122,7 +122,7 @@ export function accountTile(o: J, people: J[]): HTMLElement {
   /** 책임자 · 관리자의 칸 — 계정을 고른다. 다른 구성원의 개인 계정은 고른 뒤 그 사람이 허락해야 돈다. */
   const chooser = (d: J): HTMLElement => {
     const opts = accountOptions(d.view, d.choices ?? [], who), cur = accountKey(d.view.account);
-    const pick = sel([...opts.map((x) => ({ value: x.key, label: `${x.label}${x.key === cur ? ' · 지금' : x.available ? '' : ' · 지금은 쓸 수 없음'}` })), { value: OTHER, label: '다른 구성원의 개인 계정…' }], cur, '실행 계정');
+    const pick = sel([...opts.map((x) => ({ value: x.key, label: `${x.label}${optionNote(x, cur)}` })), { value: OTHER, label: '다른 구성원의 개인 계정…' }], cur, '실행 계정');
     const members = people.filter((m) => m?.id && m.id !== meId());
     const person = sel([{ value: '', label: '구성원 고르기' }, ...members.map((m) => ({ value: String(m.id), label: String(m.display_name || m.id) }))], '', '계정 주인');
     const uses = usesPicker([]);
@@ -191,17 +191,17 @@ export function assetsTile(o: J): HTMLElement {
         try { await post('/api/ui/org/harness-rules', { asset_kind: r.kind, asset_id: r.id, subject_kind: 'agent', subject_id: key, rule: pick.value || null }); toast('바꿨어요. 다음 실행부터 적용돼요'); await draw(); }
         catch (e) { pick.value = r.own_rule ?? ''; pick.disabled = false; toast(errText(e), true); }
       });
-      return el('div', { class: `ag-li ag-asset${r.on ? '' : ' off'}` }, dot(r.on ? 'live' : r.rule === 'forbid' ? 'bad' : 'off'),
+      return el('div', { class: `ag-li ag-asset${r.on ? '' : ' off'}` }, dot(carried(r) ? 'live' : r.on ? 'watch' : r.rule === 'forbid' ? 'bad' : 'off'),
         el('span', { title: String(r.description ?? '') }, el('strong', {}, r.label), el('small', {}, assetWhy(r))), pick);
     };
     const tools = d.tools ?? { on: [], forbid: [] };
     replaceKids(slot,
-      groups.length ? groups.map((g) => el('details', { class: 'ag-asset-g', ...(g.on && g.rows.length <= 6 ? { open: '' } : {}) }, el('summary', {}, g.label, chip(`${g.on}개 받음`), g.rows.length > g.on ? el('small', { class: 'ag-mute' }, `받지 않는 것 ${g.rows.length - g.on}개`) : null),
+      groups.length ? groups.map((g) => el('details', { class: 'ag-asset-g', ...(g.on && g.rows.length <= 6 ? { open: '' } : {}) }, el('summary', {}, g.label, chip(`${g.on}개 받음`), g.idle ? el('small', { class: 'ag-mute' }, `배정했지만 실리지 않는 것 ${g.idle}개`) : null, g.rows.length > g.on + g.idle ? el('small', { class: 'ag-mute' }, `받지 않는 것 ${g.rows.length - g.on - g.idle}개`) : null),
         el('div', { class: 'ag-list' }, g.rows.map(row)))) : empty('배정할 수 있는 것이 없어요.'),
       tools.forbid?.length ? el('p', { class: 'ag-mute' }, `금지한 도구 — ${tools.forbid.join(' · ')}`) : null,
       tools.on?.length ? el('p', { class: 'ag-mute' }, `손발 설정과 별개로 배정한 도구 — ${tools.on.join(' · ')}`) : null);
   };
   void draw();
   return tile('', head('받는 것', 'layers', ''),
-    el('p', { class: 'ag-mute' }, '이 에이전트의 실행에 실리는 시작 문구 · 스킬 · 훅이에요. 같은 것을 여러 에이전트에 배정해도 원본은 하나라서, 원본을 고치면 모두 바뀌어요.'), slot);
+    el('p', { class: 'ag-mute' }, '이 에이전트의 실행에 실리는 시작 문구와 스킬이에요. 같은 것을 여러 에이전트에 배정해도 원본은 하나라서, 원본을 고치면 모두 바뀌어요.'), el('p', { class: 'ag-mute' }, NOT_IN_RUNS_NOTE), slot);
 }
