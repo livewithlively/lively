@@ -205,8 +205,9 @@ let pass = 0, fail = 0;
 //   처음 설정의 로그인 차례(FL · fl…)와 로그인 칸(LG · lg…)은 flow 몫(connect-hub-flow-runtime.test.mjs)이다 — #6584 장면이 더해진 뒤 기본 몫이 CI 46초였다(2026-12-20).
 //   (#6578) 팀 랜딩 온보딩 장면(TL · tl…)은 team 몫(connect-hub-team-runtime.test.mjs)이다 — 기본 몫이 다시 머지 큐에서 CI 45~53초였다(2026-12-21).
 //   TL 여섯 장면이 기본 몫 시간의 절반 남짓이다. TL0 은 p2 장면(처음 설정 화면)을 기준으로 견주므로 team 몫은 p2 장면도 돌린다(P2 행은 기본 몫 그대로 — SHARED_STEPS).
-const hubPartOf = (key) => (/^dh[1-5]$/.test(key) ? "decline" : /^dh/.test(key) ? "decline-edge" : /^r[abcs]\d/.test(key) ? "helper" : /^(ov|ln)/.test(key) ? "login" : /^(fl|lg)\d/.test(key) ? "flow" : /^tl\d/.test(key) ? "team" : "main");
-const HUB_PART = ["decline", "decline-edge", "helper", "login", "flow", "team"].includes(process.env.HUB_PART) ? process.env.HUB_PART : "main";
+const hubPartOf = (key) => (/^dh[1-5]$/.test(key) ? "decline" : /^dh[6-8]$/.test(key) ? "decline-edge" : /^dh/.test(key) ? "decline-late" : /^r[abcs]\d/.test(key) ? "helper" : /^(ov|ln)/.test(key) ? "login" : /^(fl|lg)\d/.test(key) ? "flow" : /^tl\d/.test(key) ? "team" : "main");
+//  [못 해요] 뒤쪽 장면(DH9~DH11 · DHQ)은 decline-late 몫(connect-hub-decline-late-runtime.test.mjs)이다 — decline-edge 몫이 CI 43~49초로 예산을 넘나들었다(2026-12-21).
+const HUB_PART = ["decline", "decline-edge", "decline-late", "helper", "login", "flow", "team"].includes(process.env.HUB_PART) ? process.env.HUB_PART : "main";
 //  다른 몫의 행이 기준으로 읽는 장면 — 그 몫에서도 돈다(행은 제 몫에서만 단언한다).
 const SHARED_STEPS = { p2: ["team"] };
 const t = (name, fn) => {
