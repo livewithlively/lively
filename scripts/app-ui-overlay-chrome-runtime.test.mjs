@@ -18,7 +18,7 @@
 //  C0  다른 앱(받을 쪽 없음)                        → chrome:false · 접어 달라고 해도 {ok:false} · 머리줄이 그대로 한 줄을 차지한다
 //  C1  장표 수정 앱의 인사                          → chrome:true · menu:false · expand:false, 스스로 청한 {head:false} 가 {ok:true}
 //  C2  접힘                                         → 본문(앱 액자)이 덮개를 다 쓴다 · 머리줄은 안 보인다 · 고정 여백 없음
-//      경계: 가장자리 띠는 정확히 4px                → y=3 은 띠(셸) · y=4 부터는 앱의 것
+//      경계: 가장자리 띠는 정확히 4px(손가락 10px)   → 띠의 마지막 줄은 셸 · 그 바로 아래부터 앱의 것
 //  C3  앱의 종료 단추 {head:true}                    → 머리줄이 제자리(한 줄)로 돌아온다
 //  C4  본문만에서 앱 안 Esc                          → 머리줄이 돌아오고 덮개는 닫히지 않는다(Esc 는 앱의 것)
 //  C5  접힌 채 다시 불러옴 · 새 문서가 다시 청함      → 그 사이 머리줄이 한 번도 서지 않는다(깜빡임 없음)
@@ -104,6 +104,12 @@ const child = spawn(chrome, [
   // ⚠ 맥에서 새 프로필 크롬이 «키체인» 모달을 사람 화면에 띄우지 않게(headless-chrome.mjs 와 같은 이유)
   "--use-mock-keychain", "--password-store=basic", "--disable-background-networking", "--disable-component-update",
   "--disable-sync", "--disable-default-apps", "--disable-extensions", "--mute-audio", "--disable-breakpad",
+  //  마우스가 있는 화면으로 띄운다 — 마우스 장치가 없는 러너(리눅스 CI)의 헤드리스 크롬은 (hover: none) 이라 가장자리 띠가 10px 로 선다
+  //   (CI 실측 2026-12-22 · CDP 의 setEmulatedMedia 는 hover 를 바꾸지 못했다). HOVER_NONE=1 이면 거꾸로 손가락 화면으로 띄운다(이 스위치가 먹는지 재는 용).
+  //   그래도 C2 는 그 화면이 실제로 고른 쪽(4px · 10px)의 경계를 잰다 — 스위치가 안 먹는 크롬에서도 거짓 빨강이 나지 않게.
+  process.env.HOVER_NONE === "1"
+    ? "--blink-settings=primaryHoverType=1,availableHoverTypes=1,primaryPointerType=2,availablePointerTypes=2"
+    : "--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4",
   `--user-data-dir=${path.join(dir, "profile")}`, "--remote-debugging-port=0", "--window-size=1000,800", "about:blank",
 ], { env: { ...process.env, HOME: dir }, stdio: ["ignore", "ignore", "ignore"] });
 
@@ -142,7 +148,7 @@ try {
   };
   //  지금 배치 — 덮개(.v2-appui-ov) 기준. shown = 머리줄이 한 줄을 차지하고 서 있다 · full = 앱 액자가 덮개를 다 쓴다 ·
   //   floated = 접힌 머리줄이 본문 위에 다 내려와 보인다 · tucked = 접힌 머리줄이 안 보이고 가장자리 띠(strip px)만 걸친다.
-  //   at3 · at4 = 위에서 3px · 4px 자리를 누가 받나(띠의 경계).
+  //   inStrip · belowStrip = 띠의 마지막 줄 · 그 바로 아래를 누가 받나(띠의 경계) · noHover = 이 화면이 손가락 화면인가.
   const STATE = `(() => { const ov = document.querySelector('.v2-appui-ov'), box = document.querySelector('.v2-appui'), h = document.querySelector('.v2-appui-h'), f = document.querySelector('iframe.v2-appui-frame');
     if (!ov || !box || !h || !f) return { overlay: !!ov, closed: window.__closed, msgs: window.__msgs.slice() };
     const o = ov.getBoundingClientRect(), hb = h.getBoundingClientRect(), fb = f.getBoundingClientRect(), cs = getComputedStyle(h);
@@ -154,9 +160,9 @@ try {
       shown: head.pos !== 'absolute' && opacity === 1 && head.top === 0 && head.bottom > 20 && frame.top === head.bottom && frame.top + frame.height === frame.ovHeight,
       floated: full && head.pos === 'absolute' && opacity === 1 && head.top === 0 && head.bottom > 20,
       tucked: full && head.pos === 'absolute' && opacity === 0 && head.bottom <= 10, strip: head.bottom,
-      at3: who(3), at4: who(4), active: a === ov ? 'overlay' : a ? ((a.textContent || '').trim() || a.tagName) : null }; })()`;
+      noHover: matchMedia('(hover: none)').matches, inStrip: who(head.bottom - 1), belowStrip: who(head.bottom), active: a === ov ? 'overlay' : a ? ((a.textContent || '').trim() || a.tagName) : null }; })()`;
   const st = () => ev(STATE);
-  const brief = (s) => ({ headless: s.headless, head: s.head, frame: s.frame, at3: s.at3, at4: s.at4, active: s.active, closed: s.closed });
+  const brief = (s) => ({ headless: s.headless, head: s.head, frame: s.frame, strip: s.strip, noHover: s.noHover, inStrip: s.inStrip, belowStrip: s.belowStrip, active: s.active, closed: s.closed });
   const readyN = (s) => s.msgs.filter((m) => m.ev === "ready").length;
   const load = async () => {
     await cdp("Page.navigate", { url: `${origin}/p.html` });
@@ -189,9 +195,6 @@ try {
   const leave = () => move(300, -20);
   const closeBtn = () => ev(`(() => { const x = [...document.querySelectorAll('.v2-appui-h button')].find((y) => (y.textContent || '').trim() === '닫기'); if (!x) return null; const r = x.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
   await cdp("Page.enable");
-  //  마우스가 있는 화면으로 못박는다 — 마우스 장치가 없는 러너(리눅스 CI 의 헤드리스 크롬)는 (hover: none) 이라 띠가 10px 로 선다
-  //   (CI 실측 2026-12-22: C2 가 strip 10 으로 빨갰다). 손가락 화면은 C11 이 따로 바꿔서 잰다.
-  await cdp("Emulation.setEmulatedMedia", { features: [{ name: "hover", value: "hover" }, { name: "pointer", value: "fine" }] });
   await load();
 
   // C0 — 다른 앱: 억지로 청해도(force) 받을 쪽이 없다
@@ -207,8 +210,8 @@ try {
   const s1 = await until(st, (s) => s.tucked, 3000);
   ok(caps.chrome === true && caps.menu === false && caps.expand === false && s1.msgs.find((m) => m.ev === "chrome")?.ok === true,
     "C1 장표 수정 앱의 인사는 chrome:true · menu:false · expand:false, 스스로 청한 {head:false} 가 {ok:true}", { caps, reply: s1.msgs.find((m) => m.ev === "chrome") });
-  ok(s1.headless && s1.tucked && s1.full && s1.strip === 4 && s1.at3 === "head" && s1.at4 === "app",
-    "C2 접히면 본문이 덮개를 다 쓴다 — 머리줄은 안 보이고 가장자리 띠는 정확히 4px(y=3 은 띠 · y=4 부터 앱)", brief(s1));
+  ok(s1.headless && s1.tucked && s1.full && s1.strip === (s1.noHover ? 10 : 4) && s1.inStrip === "head" && s1.belowStrip === "app",
+    "C2 접히면 본문이 덮개를 다 쓴다 — 머리줄은 안 보이고 가장자리 띠는 정확히 4px(손가락 화면 10px) · 그 바로 아래부터 앱", brief(s1));
 
   // C3 — 앱의 종료 단추
   await pressInApp("exit");
@@ -296,14 +299,13 @@ try {
   // C11 — 손가락(hover 없음): 띠가 10px · 그 띠를 짚으면 뜬다
   await ev("AUI.closeAppUi(); window.__msgs = []");
   PREFS["deck-edit"] = {};
-  await cdp("Emulation.setEmulatedMedia", { features: [{ name: "hover", value: "none" }, { name: "pointer", value: "coarse" }] });
   await cdp("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 });
   await open("deck-edit");
   const t0 = await until(st, (s) => s.tucked, 3000);
   await cdp("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: 300, y: 5 }] });
   await cdp("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
   const t1 = await until(st, (s) => s.floated, 3000);
-  ok(t0.tucked && t0.strip === 10 && t1.floated && t1.full, "C11 손가락 화면은 띠가 10px · 그 띠를 짚으면 머리줄이 뜬다", { strip: t0.strip, tapped: brief(t1) });
+  ok(t0.tucked && t0.noHover && t0.strip === 10 && t0.inStrip === "head" && t0.belowStrip === "app" && t1.floated && t1.full, "C11 손가락 화면은 띠가 10px · 그 띠를 짚으면 머리줄이 뜬다", { strip: t0.strip, tapped: brief(t1) });
 } finally {
   try { ws?.close(); } catch (_) { /* noop */ }
   child.kill("SIGKILL");
