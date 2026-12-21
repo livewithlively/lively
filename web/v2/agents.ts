@@ -16,6 +16,7 @@ import { api, el, featureOn, hasScope, personDisplayName, personFace, replaceKid
 import { confirmDialog } from '../ui-primitives.js';
 import { icon } from './icons.js';
 import { cardHead, chip, dot, empty, errText, head, lab, meId, sel, send, tile, who } from './agents-atoms.js';
+import { josa } from '../lib/agents-access.js';
 import { accessCard, accountTile, assetsTile, grantList, grantsTile, loadAccess, personalUseTile } from './agents-access.js';
 import {
   AREA_LABEL, CLOSED_LABEL, CLOSE_AS_LABEL, CONFIDENCE_CHOICES, CRON_PRESETS, DECISION_STATUS, DUE_LABEL, PROCESS_LABEL, RUN_STATUS, STAGE_LABEL, STANCE_LABEL, TIER_LABEL, WEIGHT_LABEL,
@@ -298,10 +299,10 @@ function chatTile(o: J): HTMLElement {
   const may = o.viewer_may_request !== false;
   if (o.agent?.default) {
     return tile('', head('대화에서 쓰기', 'chat', ''),
-      el('p', { class: 'ag-mute' }, `에이전트를 따로 고르지 않은 대화는 ${String(o.agent.name)}이(가) 맡아요. 라이블리 대화 세션의 도구 권한은 그 사람의 것이에요.`));
+      el('p', { class: 'ag-mute' }, `에이전트를 따로 고르지 않은 대화는 ${String(o.agent.name)}${josa(String(o.agent.name), '이', '가')} 맡아요. 라이블리 대화 세션의 도구 권한은 그 사람의 것이에요.`));
   }
   return tile('', head('대화에서 쓰기', 'chat', '', n ? `최근 7일 이 에이전트로 일한 세션 ${n}개` : '붙은 세션 없음'),
-    el('p', { class: 'ag-mute' }, '라이블리 대화 세션에서 «이 세션을 ' + String(o.agent?.name ?? '') + '(으)로 일하게 해 줘» 라고 하면 붙어요. 붙은 세션의 결정 · 결과 기록은 이 에이전트의 것으로 적히고, 맡은 역할 · 일하는 방식 · 기억이 세션에 실려요. 도구 권한은 그 사람의 것이에요.'),
+    el('p', { class: 'ag-mute' }, '라이블리 대화 세션에서 «이 세션을 ' + String(o.agent?.name ?? '') + josa(String(o.agent?.name ?? ''), '으로', '로') + ' 일하게 해 줘» 라고 하면 붙어요. 붙은 세션의 결정 · 결과 기록은 이 에이전트의 것으로 적히고, 맡은 역할 · 일하는 방식 · 기억이 세션에 실려요. 도구 권한은 그 사람의 것이에요.'),
     el('p', { class: 'ag-mute' }, may ? `붙이는 말: session_agent_attach — agent ${String(o.agent?.key ?? '')}` : '이 에이전트에게 일을 맡길 수 있는 사람만 붙여요 — 책임자에게 «요청할 수 있는 사람» 에 넣어 달라고 하세요.'));
 }
 
@@ -647,7 +648,7 @@ async function tabSettings(o: J, redraw: () => void): Promise<HTMLElement> {
     const patch = specPatch(before, now);
     if (!Object.keys(patch).length) return;
     //  물러나게 하기는 되돌리기 어렵다 — 리듬이 모두 꺼지고 그 에이전트는 기록을 쓰지 못한다. 한 번 묻는다.
-    if (patch.stage === 'retired' && !(await confirmDialog({ title: `${a.name} 을(를) 물러나게 할까요?`, danger: true, confirmText: '물러나게 하기', cancelText: '취소',
+    if (patch.stage === 'retired' && !(await confirmDialog({ title: `${a.name}${josa(String(a.name), '을', '를')} 물러나게 할까요?`, danger: true, confirmText: '물러나게 하기', cancelText: '취소',
       message: '정해 둔 때가 모두 꺼지고, 이 에이전트는 더 기록을 쓰지 못해요. 지난 기록은 그대로 남아요.' }))) return;
     save.disabled = true;
     try {

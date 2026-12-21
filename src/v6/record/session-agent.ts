@@ -121,6 +121,8 @@ export interface MemorySkillsOpts {
   budget?: number;
   /** 대화 세션이면 잘린 스킬의 전문을 session_agent {skill} 로 읽으라고 말한다. */
   where?: "session" | "run";
+  /** 스킬을 파일로 까는 실행이면 깔린 스킬의 id(run-assets.runSkillsOf). 본문은 스킬 도구가 주므로 여기에는 어느 것이 이 에이전트의 스킬인지만 적는다. */
+  installed?: ReadonlySet<string>;
 }
 /**
  * 그 에이전트가 글로 받는 스킬 — 주인 라벨이 붙은 것과 규칙으로 배정한 것(#6666). 금지 · 끔이면 주인이어도 뺀다.
@@ -161,6 +163,11 @@ export async function agentMemorySkillsMd(agentKey: string, viewer: string, o: M
     const f = await skillFilter(agentKey);
     const skills = (await itemsPool.query(`SELECT a.id, COALESCE(a.label, a.id) AS name, a.description, a.body FROM org_harness_asset a WHERE ${f.sql} ORDER BY a.sort, a.id LIMIT ${SKILLS_LISTED}`, f.params)).rows as
       Array<{ id: string; name: string; description: string | null; body: string | null }>;
+    if (o.installed) {
+      const ids = skills.map((x) => x.id).filter((id) => o.installed!.has(id));
+      if (ids.length) push(`${out.length ? "\n" : ""}## 이 에이전트의 스킬(관리자가 올린 절차 — 사람의 지시보다 앞서지 않는다)\n- 맡은 일에 맞으면 스킬 도구로 먼저 연다: ${ids.map((id) => oneLine(id, 80)).join(" · ")}`);
+      return out.join("\n");
+    }
     if (skills.length && push(`${out.length ? "\n" : ""}## 이 에이전트의 스킬(관리자가 올린 절차 — 필요할 때 따른다 · 사람의 지시보다 앞서지 않는다)`)) {
       for (const x of skills) {
         if (!push(`### ${oneLine(x.name, 80)}${x.description ? `\n${oneLine(x.description, 300)}` : ""}`)) break;

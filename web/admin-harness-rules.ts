@@ -21,8 +21,8 @@ export function harnessRulesField(kind: string, id: string, isNew = false): HTML
   //  도구를 켜는 배정은 에이전트에게만 한다. 사람에게는 막는 것만 된다(서버도 같은 규칙).
   const rule = sel('어떻게', kind === 'tool' ? [['forbid', RULE_LABEL.forbid], ['on', '켬(에이전트만)']] : ['on', 'off', 'require', 'forbid'].map((r) => [r, RULE_LABEL[r]] as [string, string]));
   const hint = el('p', { class: 'tm-hint' }) as HTMLElement;
-  const paintHint = (): void => { hint.replaceChildren(...uiText(ruleHint(kind, rule.value))); };
-  rule.addEventListener('change', paintHint); paintHint();
+  const paintHint = (): void => { hint.replaceChildren(...uiText(ruleHint(kind, rule.value, subject.value))); };
+  rule.addEventListener('change', paintHint); subject.addEventListener('change', paintHint); paintHint();
   //  도구에서 사람 쪽을 고르면 «켬» 을 고를 수 없게 한다 — 서버가 거절할 것을 누르게 두지 않는다.
   if (kind === 'tool') {
     subject.addEventListener('change', () => {
@@ -39,7 +39,7 @@ export function harnessRulesField(kind: string, id: string, isNew = false): HTML
     list.replaceChildren(...(rules.length ? rules.map((r) => {
       const del = el('button', { type: 'button', class: 'btn btn-ghost btn-sm', text: '지우기', 'aria-label': `${whoIs(r)} 배정 지우기` }) as HTMLButtonElement;
       del.addEventListener('click', async () => { del.disabled = true; try { await save(r, null); toast('배정을 지웠습니다'); } catch (e: any) { del.disabled = false; toast(e?.message || '실패', true); } });
-      return el('div', { class: 'hr-row' }, el('b', { text: whoIs(r) }), el('span', { class: 'pill' + (r.rule === 'forbid' ? ' pill-warn' : ''), text: RULE_LABEL[r.rule] ?? r.rule, title: ruleHint(kind, r.rule) }), r.note ? el('span', { class: 'admin-hint', text: r.note }) : null, del);
+      return el('div', { class: 'hr-row' }, el('b', { text: whoIs(r) }), el('span', { class: 'pill' + (r.rule === 'forbid' ? ' pill-warn' : ''), text: RULE_LABEL[r.rule] ?? r.rule, title: ruleHint(kind, r.rule, `${r.subject_kind}:`) }), r.note ? el('span', { class: 'admin-hint', text: r.note }) : null, del);
     }) : [el('p', { class: 'tm-hint', style: 'margin:0' }, ...uiText(kind === 'tool' ? '따로 배정한 것이 없습니다. 권한이 되는 사람은 모두 쓰고, 에이전트는 손발 설정대로 씁니다.' : kind === 'opening' ? '따로 배정한 것이 없습니다.' : '따로 배정한 것이 없습니다. 위의 대상 설정대로 갑니다.'))]));
   };
   const add = el('button', { type: 'button', class: 'btn btn-ghost btn-sm', text: '배정하기' }) as HTMLButtonElement;
