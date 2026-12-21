@@ -9,7 +9,7 @@ import { runtimePort } from "../runtime.js";
 import type { Signal, SignalPlace } from "../signal.js";
 import * as store from "../store.js";
 import { matchAgentRoute, type AgentRoute } from "../../org/bridge/agent-plan.js";
-import { agentRoutesOf } from "../../org/bridge/agent.js";
+import { agentRoutesOf, routeMaker } from "../../org/bridge/agent.js";
 import { envelopeVerdict, slackAgentPlace, type BotIdentity, type EnvelopeVerdict, type SocketEnvelope } from "../../org/bridge/slack/plan.js";
 import type { BridgeRow } from "../../org/bridge/plan.js";
 import { ACTION_PREFIX, readPress } from "./blocks.js";
@@ -109,7 +109,10 @@ export async function receiveSlack(bridge: BridgeRow, bot: BotIdentity, env: Soc
     if (byBot && route?.match.from_bot !== true) return { took: false };   // 봇 글은 봇 글 경로로만 — 채널의 아무 알림이나 에이전트를 깨우지 않게
     if (byBot && inTalk) return { took: true, conv: null, why: "idle" };
     if (!signal.called && !route && !inTalk) return { took: false };
-    if (byBot || route?.routine) task = { routine: route!.routine, ...(byBot && route!.match.bots?.length ? { own: true as const } : {}) };
+    if (byBot || route?.routine) {
+      const own = byBot && !!route!.match.bots?.length, maker = byBot && !own ? await routeMaker(bridge.id, route!.seq) : null;
+      task = { routine: route!.routine, ...(own ? { own: true as const } : {}), ...(maker ? { maker } : {}) };
+    }
     if (route && !signal.called) { byRoute = !byBot; signal = { ...signal, called: true }; }   // 경로가 고른 글은 부른 글과 같다
     agentKey = route?.agent_key ?? null;
     outside = route?.external === true;
