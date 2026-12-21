@@ -3,11 +3,11 @@
 //  토큰은 다시 보여 주지 않는다. 볼 수 없는 사람(403)과 이 기능이 없는 서버(404)에서는 칸을 숨긴다.
 import { api, el, replaceKids, secretInput, secretRow, toast } from '../core.js';
 import { confirmDialog, copyButton } from '../ui-primitives.js';
-import { deployKeyHow, GIT_KIND_LABEL, gitAskError, gitHostOf, replaceNote, tokenHow, type GitCred, type GitKind } from '../lib/agents-git.js';
+import { deployKeyHow, GIT_KIND_LABEL, gitAskError, gitHostOf, nodeGitNote, replaceNote, tokenHow, type GitCred, type GitKind } from '../lib/agents-git.js';
 import { dayLabel } from '../lib/agents-model.js';
 import { empty, errText, head, lab, sel, send, tile, who } from './agents-atoms.js';
 
-export function gitTile(key: string): HTMLElement {
+export function gitTile(key: string, run?: Parameters<typeof nodeGitNote>[0]): HTMLElement {
   const base = `/api/ui/record/agents/${encodeURIComponent(key)}/git-credential`, slot = el('div', {}, el('p', { class: 'ag-mute' }, '읽는 중이에요.')) as HTMLElement;
   const row = (c: GitCred): HTMLElement => {
     const del = el('button', { class: 'ag-btn', type: 'button' }, '지우기') as HTMLButtonElement;
@@ -15,7 +15,7 @@ export function gitTile(key: string): HTMLElement {
       if (!(await confirmDialog({ title: `${c.host} 자격을 지울까요?`, danger: true, confirmText: '지우기', cancelText: '취소', message: `다음 일부터 이 에이전트가 ${c.host}의 비공개 레포를 받거나 올리지 못해요. ${c.kind === 'ssh' ? '레포에 등록한 공개키' : '발급한 토큰'}도 그쪽에서 지워 주세요.` }))) return;
       void send(del, `${base}/delete`, { host: c.host }, '지웠어요', () => void draw());
     });
-    const by = [GIT_KIND_LABEL[c.kind], c.label, c.created_by ? `${who(c.created_by)} 님이 넣음` : null, c.created_at ? dayLabel(c.created_at) : null].filter(Boolean).join(' · ');
+    const by = [GIT_KIND_LABEL[c.kind], c.label, c.created_by ? `${who(c.created_by)} 님이 넣음` : null, c.created_at ? dayLabel(c.created_at) : null, c.last_used_at ? `마지막으로 쓴 날 ${dayLabel(c.last_used_at)}` : null].filter(Boolean).join(' · ');
     return el('div', { class: 'ag-git' }, el('div', { class: 'ag-li' }, el('span', {}, el('strong', {}, c.host), el('small', {}, by)), del),
       c.kind === 'ssh' && c.ssh_public_key ? el('div', { class: 'ag-git-k' }, el('code', {}, c.ssh_public_key), copyButton(() => c.ssh_public_key, '공개키 복사'), el('p', { class: 'ag-mute' }, deployKeyHow(c.host))) : null);
   };
@@ -48,8 +48,10 @@ export function gitTile(key: string): HTMLElement {
     const creds = d.credentials ?? []; box.hidden = false;
     replaceKids(slot, ...(creds.length ? creds.map(row) : [empty('넣은 자격이 없어요. 공개 레포는 자격 없이도 받을 수 있어요.')]), adder(creds, d.encryption_ready !== false));
   };
+  const onNode = nodeGitNote(run);
   const box = tile('', head('코드 저장소 자격', 'cn-repo', ''),
-    el('p', { class: 'ag-mute' }, '이 에이전트가 비공개 레포를 받고 고친 것을 올릴 때 써요. 이 에이전트에게 일을 맡길 수 있는 사람은 이 자격으로 되는 일을 모두 시킬 수 있어요. 그러니 내 계정의 토큰 대신, 필요한 레포에만 되는 것을 넣어 주세요.'), slot);
+    el('p', { class: 'ag-mute' }, '이 에이전트가 비공개 레포를 받고 고친 것을 올릴 때 써요. 이 에이전트에게 일을 맡길 수 있는 사람은 이 자격으로 되는 일을 모두 시킬 수 있어요. 그러니 내 계정의 토큰 대신, 필요한 레포에만 되는 것을 넣어 주세요. 앱이 부탁한 일에는 쓰이지 않아요.'),
+    onNode ? el('p', { class: 'ag-mute' }, onNode) : null, slot);
   box.hidden = true;   // 볼 수 있는 사람인지 알기 전에는 보이지 않는다
   void draw();
   return box;

@@ -1,6 +1,6 @@
 // lib/agents-git.ts — 「에이전트」 설정의 «코드 저장소 자격»(#6666) 에서 쓰는 셈과 글. 화면은 v2/agents-git.ts.
 export type GitKind = 'ssh' | 'https';
-export interface GitCred { host: string; kind: GitKind; label?: string | null; username?: string | null; ssh_public_key?: string | null; created_by?: string | null; created_at?: string | null }
+export interface GitCred { host: string; kind: GitKind; label?: string | null; username?: string | null; ssh_public_key?: string | null; created_by?: string | null; created_at?: string | null; /** 실행에 마지막으로 실린 때 */ last_used_at?: string | null }
 
 /**
  * 저장소 주소에서 호스트만 — 레포 주소를 통째로 붙여 넣어도 된다(https · ssh · git@). 읽지 못하면 null.
@@ -17,6 +17,11 @@ export const gitAskError = (kind: GitKind, host: string, token: string): string 
   (gitHostOf(host) === null ? '저장소 주소를 확인해 주세요. 예: github.com' : kind === 'https' && !token.trim() ? '토큰을 넣어 주세요' : null);
 
 export const GIT_KIND_LABEL: Readonly<Record<GitKind, string>> = { ssh: 'SSH 키', https: '토큰' };
+/** 사람이 연결한 컴퓨터에서 도는 에이전트에는 여기 넣은 자격이 실리지 않는다 — 그 컴퓨터에 있는 것을 쓴다. 그런 에이전트가 아니면 null. */
+export function nodeGitNote(run: { node?: string | null; nodes?: ReadonlyArray<{ id: string; name?: string | null }> } | null | undefined): string | null {
+  if (!run?.node) return null;
+  return `지금은 «${run.nodes?.find((n) => n.id === run.node)?.name || run.node}» 컴퓨터에서 도는 에이전트예요. 그동안은 여기 넣은 자격이 아니라 그 컴퓨터에 있는 자격을 써요.`;
+}
 /** 있던 자격을 바꾸기 전에 할 말. */
 export const replaceNote = (old: GitKind): string => `지금 있는 ${old === 'ssh' ? 'SSH 키는' : '토큰은'} 지워지고 새것만 남아요. 저장소 주소마다 자격은 하나예요.`;
 /** 공개키를 어디에 등록하나 — 아는 곳이면 메뉴 이름까지. 배포 키는 읽기만 되는 것이 기본이라 올리기는 따로 켠다. */

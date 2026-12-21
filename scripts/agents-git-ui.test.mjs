@@ -8,6 +8,7 @@
 //   K1 저장 전에 볼 것 — 토큰인데 비었다 · 빈칸뿐이다 · 키는 토큰이 없어도 된다 · 주소가 틀리면 그것부터
 //   T1 안내 — 깃허브 · 깃랩(회사가 띄운 것 포함) · 그 밖   T2 토큰 안내는 어디서든 «모든 레포에 되는 토큰은 넣지 마세요» 로 끝난다
 //   T3 바꾸기 전에 할 말 — 종류에 맞는 조사
+//   N1 사람이 연결한 컴퓨터에서 도는 에이전트 — 여기 넣은 자격이 쓰이지 않는다고 말한다(이름을 모르면 id) · 그 밖에는 말하지 않는다
 //   W  칸은 볼 수 있다고 확인된 뒤에만 보인다(403 · 404 는 숨김) · 지우기와 바꾸기는 묻는다 · 토큰은 비밀 입력칸이다 · 설정에 칸이 서 있다
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -28,8 +29,11 @@ ok(/Deploy keys/.test(M.deployKeyHow("github.com")) && /Allow write access/.test
 ok(["github.com", "gitlab.com", "git.example.com", ""].every((h) => M.tokenHow(h).endsWith("내 계정의 모든 레포에 되는 토큰은 넣지 마세요.")), "★ T2 어디서든 넓은 토큰은 넣지 말라고 말한다");
 
 eq(["ssh", "https"].map(M.replaceNote), ["지금 있는 SSH 키는 지워지고 새것만 남아요. 저장소 주소마다 자격은 하나예요.", "지금 있는 토큰은 지워지고 새것만 남아요. 저장소 주소마다 자격은 하나예요."], "T3 바꾸기 전에 할 말");
+const NODES = [{ id: "mac-1", name: "회의실 맥" }, { id: "mac-2", name: "" }];
+ok(/«회의실 맥» 컴퓨터에서/.test(M.nodeGitNote({ node: "mac-1", nodes: NODES })) && /그 컴퓨터에 있는 자격을 써요/.test(M.nodeGitNote({ node: "mac-1", nodes: NODES })) && /«mac-2»/.test(M.nodeGitNote({ node: "mac-2", nodes: NODES })) && /«gone»/.test(M.nodeGitNote({ node: "gone" })), "N1 사람이 연결한 컴퓨터에서 돌면 여기 넣은 자격이 쓰이지 않는다고 말한다");
+eq([null, undefined, {}, { node: null, nodes: NODES }, { node: "" }].map(M.nodeGitNote), Array(5).fill(null), "N1 워크스페이스의 실행 자리에서 돌면 그 말이 없다");
 const V = code(read("web/v2/agents-git.ts")), S = code(read("web/v2/agents.ts"));
 ok(/box\.hidden = true;\s+void draw\(\);/.test(V.replace(/\/\/[^\n]*/g, "")) && /\[403, 404\]\.includes\(Number\([^\n]*\)\) box\.hidden = true/.test(V), "★ W 볼 수 있는 사람인지 알기 전에는 칸이 없고, 볼 수 없으면 그대로 숨는다");
 ok((V.match(/await confirmDialog\(/g) ?? []).length === 2 && /if \(old && !\(await confirmDialog/.test(V), "W 지우기와 바꾸기는 묻는다"); ok(/token = secretInput\(/.test(V) && !/type: 'password'/.test(V), "W 토큰은 비밀 입력칸이다(로그인 칸으로 보이지 않는다)");
-ok(/gitTile\(String\(a\.key\)\)/.test(S) && V.includes("/git-credential`") && V.includes("${base}/delete"), "W 설정에 칸이 서 있고 약속한 주소를 부른다");
+ok(/gitTile\(String\(a\.key\), spec\.run\)/.test(S) && /앱이 부탁한 일에는 쓰이지 않아요/.test(V) && V.includes("/git-credential`") && V.includes("${base}/delete"), "W 설정에 칸이 서 있고 약속한 주소를 부른다");
 console.log(`\n${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

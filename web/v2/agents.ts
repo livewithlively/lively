@@ -646,7 +646,7 @@ async function tabSettings(o: J, redraw: () => void): Promise<HTMLElement> {
     personalUseTile(o),
     accountTile(o, members),
     runTile(spec, now, dirty),
-    gitTile(String(a.key)),
+    gitTile(String(a.key), spec.run),
     assetsTile(o),
     outsideTile(o, now, () => { dirty(); exp.recount(now.requesters ?? null, now.writes ?? null); }),
     chatTile(o),
