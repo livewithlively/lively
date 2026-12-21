@@ -853,8 +853,9 @@ export async function syncRun(run: AiRunRow, d: AiRunDeps): Promise<AiRunRow | n
     d.store.finishAiRun(run.id, { ...f, ...toks }).then(async (r) => { if (r?.proxy_token_hash) await d.store.setAiRunProxyToken(r.id, null).catch(() => undefined); return r; });
   if (st !== "done" || jr.is_error === true) {
     const moved = await moveSharedSeat(run, job, d).catch((e) => { logger.warn({ run: run.id, job: job.id, err: (e as Error)?.message }, "[ai-run] 다음 공용 구독으로 이어 가지 못했다 — 실패로 끝낸다"); return null; });
-    if (moved) return moved;
-    return finish({ status: st === "canceled" ? "canceled" : "failed", result: text ? { ...base } : null, error: job.error ?? (jr.is_error ? "하네스가 오류로 끝났습니다" : "작업이 실패했습니다") });
+    if (moved && "id" in moved) return moved;
+    const error = job.error ?? (jr.is_error ? "하네스가 오류로 끝났습니다" : "작업이 실패했습니다");
+    return finish({ status: st === "canceled" ? "canceled" : "failed", result: text ? { ...base } : null, error: moved ? `${moved.why} (${error})` : error });
   }
   const judged = judgeOutput(text, run.schema);
   if (judged.ok) return finish({ status: "done", result: { ...base, ...(judged.json !== undefined ? { json: judged.json } : {}) }, error: null });
@@ -902,9 +903,10 @@ const SEAT_SWITCH_STALE_MS = 60_000;
 /**
  * #6667 공용 구독으로 돌던 에이전트의 작업이 그 구독 탓에(한도 · 로그인) 끝났다 — 다음 구독의 작업으로 같은 실행을 잇는다(상민 2026-12-21 «하나가 안 되면 그다음 우선순위로»).
  *  한 실행에서 구독마다 한 번씩이다. 이미 도구를 썼으면 그 대화를 이을 수 있을 때만 — 처음부터 다시 하면 적은 것 · 보낸 것을 되풀이한다.
- *  돌려주는 것: 이어 가는 중인 실행 행 · 이어 갈 수 없으면 null(부르는 쪽이 원래 실패로 끝낸다). 대화 실행의 같은 규칙은 agent-runtime/runtime.canSwitchSeat 다.
+ *  도구를 안 썼으면 막힌 작업은 없던 것으로 치고 **그 작업이 받은 그대로** 다시 보낸다 — 그 작업이 앞 작업을 잇던 것이면(앞 구독이 도구를 쓴 뒤 막혔다) 그 앞 작업을 다시 잇는다.
+ *  돌려주는 것: 이어 가는 중인 실행 행 · 이어 갈 수 없으면 null(부르는 쪽이 원래 실패로 끝낸다) · 남은 구독이 없으면 그 까닭(why). 대화 실행의 같은 규칙은 agent-runtime/runtime 의 nextSeat 다.
  */
-async function moveSharedSeat(run: AiRunRow, job: AgentJobRow, d: AiRunDeps): Promise<AiRunRow | null> {
+async function moveSharedSeat(run: AiRunRow, job: AgentJobRow, d: AiRunDeps): Promise<AiRunRow | { why: string } | null> {
   if (!d.agentAccount || !d.jobRecordAgent || job.status !== "failed" || run.account_kind !== "subscription" || !run.account_member) return null;
   if (!troubleOf([job.error, (job.result as { text?: unknown } | null)?.text].filter(Boolean).join("\n"), +new Date(job.ended_at ?? d.now()))) return null;
   const agentKey = await d.jobRecordAgent(job.id);
@@ -912,14 +914,16 @@ async function moveSharedSeat(run: AiRunRow, job: AgentJobRow, d: AiRunDeps): Pr
   const touched = usedTools(job, await d.jobSteps(job.id));
   if (touched && !(await d.resumeTarget(job.id))?.resumable) return null;
   const claim = await d.store.claimSeatSwitch(run.id, job.id, run.account_member);
+  if (claim === false) return null;
   if (!claim) {
     //  다른 쪽이 이미 이어 가고 있다 — 작업이 바뀌었거나 방금 쥐었으면 그대로 두고, 쥔 채 멎었으면 실패로 끝낸다.
     const now = await d.store.getAiRun(run.id);
     return now && (now.job_id !== job.id || d.now() - +new Date(now.updated_at) < SEAT_SWITCH_STALE_MS) ? now : null;
   }
   const next = await d.agentAccount({ agentKey, requester: null, not: claim });
-  if (next.account.kind !== "shared" || next.use?.kind !== "service_seat") return null;
-  const made = await d.submitJob({ ...(await sameJob(run, job, d)), accountMember: next.use.memberId, ...(touched ? { resumeJobId: job.id, prompt: "이어서 한다." } : {}) }, asRequester(run));
+  if (next.account.kind !== "shared") return null;
+  if (next.use?.kind !== "service_seat") return { why: [next.availability.message, next.availability.fix?.text].filter(Boolean).join(" ") };
+  const made = await d.submitJob({ ...(await sameJob(run, job, d)), accountMember: next.use.memberId, ...(touched ? { resumeJobId: job.id, prompt: "이어서 한다." } : { resumeJobId: job.resume_job_id }) }, asRequester(run));
   if (await d.store.switchAiRunSeat(run.id, job.id, made.id, next.use.memberId)) logger.info({ run: run.id, job: made.id, from: job.id }, "[ai-run] 공용 구독이 막혀 다음 구독으로 잇는다");
   else await d.cancelJob(made.id, asRequester(run));   // 그 사이 취소됐다 — 방금 띄운 것을 거둔다
   return d.store.getAiRun(run.id);

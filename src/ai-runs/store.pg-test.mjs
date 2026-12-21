@@ -257,7 +257,7 @@ try {
   await itemsPool.query(`ALTER TABLE org_app_ai_run DROP COLUMN IF EXISTS spent_seats`);
   let roll19; try { roll19 = [await st.claimSeatSwitch(await sw(9005), 9005, "s1")]; } catch (e) { roll19 = [e.message]; } finally { await itemsPool.query(`ALTER TABLE org_app_ai_run ADD COLUMN IF NOT EXISTS spent_seats TEXT[] NOT NULL DEFAULT '{}'`); }
   chk("T19b 끝난 실행은 갈아 끼우지 않는다 · 칸이 아직 없는 롤 창에서는 잇지 않을 뿐 던지지 않는다 · 행 읽기(COLS)엔 그 칸이 없다",
-    (await st.switchAiRunSeat(runB, 9004, 9006, "s2")) === false && (await st.claimSeatSwitch(runB, 9004, "s2")) === null && roll19[0] === null && !Object.keys(now19).includes("spent_seats"), JSON.stringify({ roll19 }));
+    (await st.switchAiRunSeat(runB, 9004, 9006, "s2")) === false && (await st.claimSeatSwitch(runB, 9004, "s2")) === null && roll19[0] === false && !Object.keys(now19).includes("spent_seats"), JSON.stringify({ roll19 }));
 
   // ── T17 이어받기 줄(#5101) — 이어받은 실행만 넷을 적는다 · 따로 읽는다(COLS 밖) · 한 질문(root)의 이어받기를 갈래까지 센다 ──
   const q0 = await st.insertAiRun(base({ prompt: "처음 질문" }));

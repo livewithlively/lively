@@ -9,7 +9,7 @@ import { itemsPool, type Db } from "../db/client.js";
 import { logger } from "../log.js";
 import {
   CONTRACT_VERSION, inboundError, runModeOf, sameAudience,
-  type ActorRef, type ApprovalAsk, type ApprovalChoice, type ApprovalPayload, type ChoicePayload, type DeliveryTarget, type InboundRequest, type MessengerPort,
+  type ActorRef, type ApprovalAsk, type ApprovalChoice, type ApprovalPayload, type ChoicePayload, type DeliveryTarget, type ExecutionAvailability, type InboundRequest, type MessengerPort,
   type OutboundEvent, type OutboundPayloads, type PolicyInput, type PolicyPort, type ProgressStage, type ReceiveResult, type RefusalCode, type Requester, type RuntimePort, type TextPayload,
 } from "./contract.js";
 import type { Judged } from "./account.js";
@@ -331,12 +331,14 @@ export function createRuntime(d: RuntimeDeps): Runtime {
   /**
    * 공용 구독이 막혀 끝난 구간 — 다음 구독으로 이어 갈 수 있나(상민 2026-12-21 «하나가 안 되면 그다음 우선순위로»). 넘어가는 것은 관리자가 순서를 정한 공용 구독끼리뿐이고,
    *  한 실행에서 같은 구독을 두 번 쓰지 않는다. 이미 도구를 썼는데 그 기록을 이을 수 없으면 이어 가지 않는다 — 처음부터 다시 하면 보낸 글 · 고친 것을 되풀이한다.
+   *  go = 이어 간다 · why = 공용 구독이 하나도 남지 않은 까닭(그 구간의 실패 글 대신 말한다).
    */
-  async function canSwitchSeat(run: RunRow, seg: SegmentRow, o: SegmentOutcome): Promise<boolean> {
-    if (o.status !== "failed" || !o.seat || run.ended_at || run.cancel_requested_at) return false;
-    if (o.touched !== false && !(seg.exec_ref && (await d.executor.resumable(seg.exec_ref)))) return false;
+  async function nextSeat(run: RunRow, seg: SegmentRow, o: SegmentOutcome): Promise<{ go: boolean; why?: ExecutionAvailability }> {
+    if (o.status !== "failed" || !o.seat || run.ended_at || run.cancel_requested_at) return { go: false };
+    if (o.touched !== false && !(seg.exec_ref && (await d.executor.resumable(seg.exec_ref)))) return { go: false };
     const next = await d.account({ agentKey: run.agent?.key ?? run.asked_agent, requester: run.requester, not: [...spentSeats(await st.segmentsOf(itemsPool, run.id)), o.seat] });
-    return next.account.kind === "shared" && next.availability.available;
+    if (next.account.kind !== "shared") return { go: false };
+    return next.availability.available ? { go: true } : { go: false, why: next.availability };
   }
 
   async function tryLaunch(seg: SegmentRow): Promise<void> {
@@ -403,7 +405,7 @@ export function createRuntime(d: RuntimeDeps): Runtime {
     if (!seg.exec_ref) await d.executor.abandon(segmentKey(seg));
     //  답을 내기 직전의 정책으로 볼 수 있는 범위를 다시 정한다 — 그 사이 권한이 거둬졌으면 답을 내지 않는다.
     const pr = outcome.status === "done" && !before.ended_at && !before.cancel_requested_at ? await d.policy().resolvePolicy(policyInput(before)) : null;
-    const moving = await canSwitchSeat(before, seg, outcome).catch((e) => { logger.warn({ run: before.id, segment: seg.id, err: short(e) }, "[agent-runtime] 다음 공용 구독을 고르지 못했다 — 실패로 끝낸다"); return false; });
+    const next = await nextSeat(before, seg, outcome).catch((e) => { logger.warn({ run: before.id, segment: seg.id, err: short(e) }, "[agent-runtime] 다음 공용 구독을 고르지 못했다 — 실패로 끝낸다"); return { go: false, why: undefined }; });
     await st.withTx(async (c) => {
       await st.lockConversation(c, before.conversation_id);
       if (!(await st.endSegment(c, seg.id, outcome))) return;
@@ -412,7 +414,7 @@ export function createRuntime(d: RuntimeDeps): Runtime {
       if (run.cancel_requested_at) return void (await st.endRun(c, run, "cancelled", { by: (run.cancel_by as OutboundPayloads["cancelled"]["by"] | null) ?? "system", message: STOPPED }));
       if (outcome.status === "cancelled") return void (await st.endRun(c, run, "cancelled", { by: "system", message: outcome.reason ?? STOPPED }));
       const fail = async (code: string, message: string): Promise<void> => { await st.endRun(c, run, "failed", { code, message, retryable: isRetryable(code) }); };
-      if (outcome.status === "failed" && !moving) return fail(outcome.code, outcome.message);
+      if (outcome.status === "failed" && !next.go) return next.why ? fail(next.why.code, next.why.message) : fail(outcome.code, outcome.message);
       const asked = await st.openWait(c, run.id);
       if (outcome.status === "failed") {
         if (outcome.touched === false) await st.unreadInputs(c, run.id, seg.id);

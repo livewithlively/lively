@@ -335,7 +335,7 @@ const T = {
   },
   async "Y4 구독마다 한 번씩만 — 모두 막히면 실패 한 번으로 끝난다"() {
     const { w, id } = await running({ pool: ["s1", "s2", "s3"] }); await w.end(id, blocked("s1")); await w.end(id, blocked("s2")); await w.end(id, blocked("s3")); const e = w.last(id);
-    return [J(seats(w, id)) === J(["s1", "s2", "s3"]) && e.kind === "failed" && e.payload.message === "한도가 찼어요" && w.kinds(id).filter((k) => k === "failed").length === 1 && (await segs(id)).length === 3, { s: seats(w, id), e }];
+    return [J(seats(w, id)) === J(["s1", "s2", "s3"]) && e.kind === "failed" && e.payload.message === "모두 찼어요" && w.kinds(id).filter((k) => k === "failed").length === 1 && (await segs(id)).length === 3, { s: seats(w, id), e }];
   },
   async "Y5 공용 구독이 아니면 넘어가지 않는다 — 계정이 막힌 채 끝난다"() { const { w, id } = await running({ account: { account: seat("s1"), availability: READY } }); await w.end(id, blocked("s1")); return [w.exec.of(id).length === 1 && w.last(id).kind === "failed", w.last(id)]; },
   async "Y6 멈추라고 한 뒤에 막혔으면 이어 가지 않는다"() { const { w, id } = await running({ pool: ["s1", "s2"] }); await w.send("cancel", {}); await w.end(id, blocked("s1")); return [w.exec.of(id).length === 1 && w.last(id).kind === "cancelled", w.last(id)]; },

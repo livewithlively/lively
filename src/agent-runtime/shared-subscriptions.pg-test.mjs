@@ -42,6 +42,16 @@ const T = {
     await call("shared_subscription_login_cancel", { id: ID(1) }); const still = await secret(1); await setMemberSecret(`member:${ID(3)}`, "claude_setup_token", "", { secret: tok(3) }, "login-job");
     return [gone === null && a === "1" && !!still && (await ids()) === "13" && J((await setting()).shared_subscriptions.map((x) => x.id)) === J([ID(1), ID(3)]), { gone, a, still: !!still }];
   },
+  async "L3b 목록을 여는 사이 다른 창이 연결을 끊으면 되살리지 않는다 — 여럿이 함께 열어도 한 줄씩만 붙는다"() {
+    //  목록이 토큰을 본 뒤 설정을 읽으려는 틈에 다른 창이 끊기를 마친다 — 설정 표를 잠가 그 순서를 만든다.
+    await put(1); const c = await itemsPool.connect(); let opening, stuck;
+    try {
+      await c.query("BEGIN"); await c.query("LOCK TABLE org_runtime_config IN ACCESS EXCLUSIVE MODE"); opening = list(); const pid = (await c.query("SELECT pg_backend_pid() AS p")).rows[0].p;
+      for (let i = 0; i < 100 && !stuck; i++) { await new Promise((r) => setTimeout(r, 20)); stuck = (await c.query("SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))", [pid])).rowCount > 0; }
+      await c.query(`DELETE FROM member_secret WHERE owner = $1`, [`member:${ID(1)}`]); await c.query(`UPDATE org_runtime_config SET app_ai_account = app_ai_account - 'shared_subscriptions' WHERE id = 1`); await c.query("COMMIT");
+    } finally { c.release(); }
+    await opening; const left = await ids(); for (const n of [2, 3]) await setMemberSecret(`member:${ID(n)}`, "claude_setup_token", "", { secret: tok(n) }, "login-job"); await Promise.all([list(), list(), list()]); return [stuck && left === "" && (await ids()).split("").sort().join("") === "23", { stuck, left, now: await ids() }];
+  },
   async "L4 관리자가 화면에서만 — 구성원 · 세션의 AI · 앱은 보지도 바꾸지도 못하고, 모두가 보는 설정에는 이름이 없다"() {
     await put(1); await call("shared_subscription_rename", { id: ID(1), name: "비밀 계정" }); const rs = [], ops = [...registry.values()].map((c) => c.name).filter((n) => n.startsWith("shared_subscription"));
     for (const n of ops) for (const [u, c] of [[bob, { source: "web" }], [boss, { source: "mcp" }], [{ ...boss, appId: "x" }, { source: "web" }], [{ ...boss, tokenSource: "db" }, { source: "web" }], [{ ...boss, toolCeiling: [] }, { source: "web" }]]) rs.push((await errOf(call(n, { id: ID(1), name: "바꿈", ids: [ID(1)], token: tok(2) }, u, c)))?.status);

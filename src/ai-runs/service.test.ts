@@ -2361,17 +2361,20 @@ async function resumedEffort(prev: Effort | null, given?: Effort): Promise<{ w: 
     const go = async (o: { seats?: string[]; account?: Judged["account"]; error?: string; started?: boolean; steps?: unknown[] | null; conv?: string | null; status?: string } = {}) => {
       const x = agentWorld(), seats = o.seats ?? ["s1", "s2"];
       x.d.agentAccount = async (i) => { const use = seats.find((s) => !(i.not ?? []).includes(s)); asked.push([...(i.not ?? [])]);
-        return use ? { account: o.account ?? SHARED, use: seat(use), availability: READY } : { account: SHARED, use: null, availability: { ...READY, available: false, code: "limit_reached" } }; };
-      x.d.jobRecordAgent = async () => "raon"; x.d.jobMcpOnly = async () => true; x.d.jobSteps = async () => (o.steps === undefined ? [] : o.steps);
+        return use ? { account: o.account ?? SHARED, use: seat(use), availability: READY } : { account: SHARED, use: null, availability: { ...READY, available: false, code: "limit_reached", message: "공용 구독의 사용 한도가 모두 찼어요." } }; };
+      x.d.jobRecordAgent = async () => "raon"; x.d.jobMcpOnly = async () => true; x.d.jobSteps = async () => (o.steps === undefined ? [] : o.steps); x.d.resumeTarget = async (id) => ({ projectId: null, model: null, conversation: "c", resumable: !!o.conv || id !== x.w.submitted.length + 100, why: null });
       const r = await submitRun({ app_id: "agent-record", agent_key: "raon", prompt: "아침 정리" }, member("agent-raon"), { agentTrigger: "schedule", scheduledBy: "carol" }, x.d), id = Number(r.id);
-      const end = async (): Promise<AiRunRow> => { const run = x.w.runs.get(id)!; Object.assign(x.w.jobs.get(run.job_id!)!, { status: o.status ?? "failed", error: o.error ?? LIMIT, exit_code: o.started === false ? null : 1, result: o.started === false ? null : { text: o.error ?? LIMIT, is_error: true }, started_at: new Date(), ended_at: new Date(), conversation_id: o.conv ?? null, prompt: "아침 정리 원문" });
+      const end = async (): Promise<AiRunRow> => { const run = x.w.runs.get(id)!; Object.assign(x.w.jobs.get(run.job_id!)!, { status: o.status ?? "failed", error: o.error ?? LIMIT, exit_code: o.started === false ? null : 1, result: o.started === false ? null : { text: o.error ?? LIMIT, is_error: true }, started_at: new Date(), ended_at: new Date(), conversation_id: o.conv ?? null, prompt: x.w.submitted.at(-1)!.prompt === "아침 정리" ? "아침 정리 원문" : x.w.submitted.at(-1)!.prompt, resume_job_id: x.w.submitted.at(-1)!.resumeJobId });
         return (await syncRun({ ...run }, x.d))!; };
       return { x, id, end, run: () => x.w.runs.get(id)! };
     };
     const a = await go(), one = await a.end(), j = a.x.w.submitted[1]!;
     assert.deepEqual([one.status, one.account_member, one.job_id, j.accountMember, j.sharedSeat, j.homeless, j.mcpOnly, j.recordAgent, j.prompt, j.resumeJobId], ["queued", "s2", 102, "s2", true, true, true, "raon", "아침 정리 원문", null], "한 일이 없으면 처음 지시 그대로");
-    const two = await a.end(); assert.deepEqual([two.status, a.x.w.submitted.length, asked.at(-1)], ["failed", 2, ["s1", "s2"]], "둘 다 막히면 한 번 실패한다"); assert.match(String(two.error), /limit/);
+    const two = await a.end(); assert.deepEqual([two.status, a.x.w.submitted.length, asked.at(-1)], ["failed", 2, ["s1", "s2"]], "둘 다 막히면 한 번 실패한다"); assert.match(String(two.error), /모두 찼어요.*limit/);
     const b = await go({ steps: [{ id: "1" }], conv: "c-1" }); await b.end(); assert.deepEqual([b.x.w.submitted[1]!.resumeJobId, b.x.w.submitted[1]!.prompt], [101, "이어서 한다."], "도구를 썼으면 그 대화를 잇는다");
+    //  A 가 도구를 쓴 뒤 막히고, 그 대화를 잇던 B 가 곧바로 막히면 — C 는 B 가 받은 그대로(A 의 대화)를 잇는다. 빈손으로 «이어서 한다» 만 받지 않는다(격리 리뷰).
+    const abc = { seats: ["s1", "s2", "s3"], steps: [{ id: "1" }] as unknown[], conv: "c-1" as string | null }, g = await go(abc); await g.end(); abc.steps = []; abc.conv = null; const c3 = await g.end(), j3 = g.x.w.submitted[2]!;
+    assert.deepEqual([c3.account_member, j3.resumeJobId, j3.prompt, g.x.w.submitted.length], ["s3", 101, "이어서 한다.", 3], "셋째 구독도 첫 구독의 대화를 잇는다");
     for (const [why, o] of [["도구를 썼는데 대화가 없다", { steps: [{ id: "1" }] }], ["단계를 모른다", { steps: null }], ["계정 탓이 아니다", { error: "일을 마치지 못했다" }], ["멈춘 것이다", { status: "canceled" }], ["공용 구독이 아니다", { account: seat("s1") }]] as const) {
       const c = await go({ ...o } as Parameters<typeof go>[0]), r = await c.end(); assert.deepEqual([c.x.w.submitted.length, r.status], [1, o && "status" in o ? "canceled" : "failed"], why);
     }

@@ -232,15 +232,15 @@ export async function retryAiRun(id: number, newJobId: number | null): Promise<b
 
 /**
  * #6667 이 실행이 그 공용 구독에서 막혔다고 적고, 다음 구독으로 잇는 일을 쥔다 — 같은 작업 · 같은 구독으로는 한 번만(여러 프로세스가 함께 봐도). 쥐었으면 지금까지 막힌 구독들, 아니면 null.
- *  칸이 아직 없는 롤 창에서는 잇지 않는다(null — 부르는 쪽이 종전대로 실패로 끝낸다).
+ *  칸이 아직 없는 롤 창이면 false — 잇지 못하니 부르는 쪽이 종전대로 곧바로 실패로 끝낸다.
  */
-export async function claimSeatSwitch(id: number, jobId: number, seat: string): Promise<string[] | null> {
+export async function claimSeatSwitch(id: number, jobId: number, seat: string): Promise<string[] | null | false> {
   try {
     const r = await itemsPool.query(
       `UPDATE org_app_ai_run SET spent_seats = array_append(spent_seats, $3::text), updated_at=now()
         WHERE id=$1 AND job_id=$2 AND status IN ('queued','running') AND NOT ($3::text = ANY(spent_seats)) RETURNING spent_seats`, [id, jobId, seat]);
     return r.rows[0] ? (r.rows[0].spent_seats as string[]).map(String) : null;
-  } catch (e) { if (isUndefinedColumn(e)) return null; throw e; }
+  } catch (e) { if (isUndefinedColumn(e)) return false; throw e; }
 }
 /** 다음 공용 구독의 작업으로 갈아 끼운다 — 그 사이 끝났거나(취소) 작업이 바뀌었으면 false. */
 export async function switchAiRunSeat(id: number, fromJob: number, toJob: number, seat: string): Promise<boolean> {

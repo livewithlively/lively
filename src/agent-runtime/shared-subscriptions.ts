@@ -3,7 +3,7 @@
 //  · 로그인은 구성원의 «자동 실행 업무» 연결과 같은 길이다(`claude setup-token` 을 판에서 대신 돌린다 — terminal/login-job). 판이 없는 배포는 관리자가 그 토큰을 직접 넣는다.
 //  · 목록(순서 · 이름)은 워크스페이스 설정 한 칸(app_ai_account.shared_subscriptions)이다. 토큰이 저장된 것만 목록에 있다 — 로그인을 마치지 않으면 흔적이 없고,
 //    마친 뒤 화면이 닫혀 목록에 못 적었으면 다음에 목록을 열 때 맨 뒤에 적는다.
-//  어떤 것을 쓸지는 account.pickShared, 도는 중에 막히면 runtime.canSwitchSeat(대화) · ai-runs/service.moveSharedSeat(정기)가 정한다.
+//  어떤 것을 쓸지는 account.pickShared, 도는 중에 막히면 runtime.nextSeat(대화) · ai-runs/service.moveSharedSeat(정기)가 정한다.
 import { HttpError } from "../http-error.js";
 import { isSharedSubscriptionId, parseAccountSettings, SHARED_SUBSCRIPTION_NAME_MAX, SHARED_SUBSCRIPTIONS_MAX, type SharedSubscription } from "../ai-runs/plan.js";
 import type { RunAccountRef } from "./contract.js";
@@ -19,10 +19,10 @@ async function read(): Promise<SharedSubscription[]> {
 export const sharedSubscriptionIds = async (): Promise<string[]> => (await read()).map((x) => x.id);
 
 /** 목록 한 번 고치기 — 설정 행을 잠그고 같은 트랜잭션에서 감사를 남긴다. fn 이 null 을 주면 바꾸지 않는다. */
-async function change(op: string, actor: string, fn: (cur: SharedSubscription[]) => SharedSubscription[] | null): Promise<void> {
+async function change(op: string, actor: string, fn: (cur: SharedSubscription[]) => SharedSubscription[] | null | Promise<SharedSubscription[] | null>): Promise<void> {
   const [{ updateAiAccountRow }, { audit }] = await Promise.all([import("../ai-runs/store.js"), import("../org/store/audit.js")]);
   await updateAiAccountRow(async (row, c) => {
-    const s = parseAccountSettings(row), before = s.shared_subscriptions ?? [], after = fn(before);
+    const s = parseAccountSettings(row), before = s.shared_subscriptions ?? [], after = await fn(before);
     if (!after || JSON.stringify(after) === JSON.stringify(before)) return { next: null, out: null };
     if (after.length) s.shared_subscriptions = after; else delete s.shared_subscriptions;
     await audit("org_runtime_config", "1", `shared_subscription_${op}`, before, after, actor, "web", c);
@@ -68,12 +68,18 @@ export async function sharedSubscriptionUsers(): Promise<{ agents: Array<{ key: 
   const row = (await itemsPool.query(`SELECT name FROM agent WHERE key = $1`, [key])).rows[0] as { name: string } | undefined;
   return { agents, basic: row ? { key, name: row.name, version: (await (await agentAccounts()).port.view(key)).version } : null };
 }
-/** 로그인을 마친 구독을 맨 뒤에 더한다. 이미 있으면 그대로다. */
+/**
+ * 로그인을 마친 구독을 맨 뒤에 더한다. 이미 있으면 그대로다.
+ *  토큰이 아직 있는지는 목록을 잠근 뒤에 다시 본다 — 그 사이 다른 창이 연결을 끊었거나 로그인을 그만뒀으면(토큰을 먼저 지운다) 되살리지 않는다.
+ */
 async function adopt(ids: readonly string[], actor: string): Promise<void> {
   const cur = await sharedSubscriptionIds();
   if (ids.every((id) => cur.includes(id))) return;
   const at = new Date().toISOString();
-  await change("add", actor, (list) => [...list, ...ids.filter((id) => !list.some((x) => x.id === id)).map((id) => ({ id, name: null, by: actor, at }))].slice(0, SHARED_SUBSCRIPTIONS_MAX));
+  await change("add", actor, async (list) => {
+    const stored = await storedIds();
+    return [...list, ...ids.filter((id) => stored.has(id) && !list.some((x) => x.id === id)).map((id) => ({ id, name: null, by: actor, at }))].slice(0, SHARED_SUBSCRIPTIONS_MAX);
+  });
 }
 export async function renameSharedSubscription(raw: unknown, name: unknown, actor: string): Promise<void> {
   const id = idOf(raw), v = typeof name === "string" ? name.replace(/\s+/g, " ").trim() : "";
