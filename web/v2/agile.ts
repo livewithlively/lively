@@ -473,7 +473,12 @@ async function sendDraft(e: Ed, extra?: (base: ItemDraft) => Record<string, unkn
     e.orig = base;
     return true;
   } catch (err) { e.err = `저장하지 못했어요. ${errText(err)}`; return false; }
-  finally { e.saving = false; e.paint(); }
+  finally { e.saving = false; e.paint(); holdFocus(e); }
+}
+/** 보내는 동안 누른 단추가 잠기면 초점이 모달 밖(body)으로 떨어진다 — 모달 안(확인 창이 서 있으면 그 창)으로 되돌려 Esc · Ctrl/⌘+Enter 가 계속 듣게 한다. */
+function holdFocus(e: Ed): void {
+  if (ed !== e || !e.el.isConnected || e.el.contains(document.activeElement)) return;
+  ((e.el.querySelector('.aj-md-ask [data-aj-focus]') ?? e.el.querySelector('.aj-md')) as HTMLElement | null)?.focus({ preventScroll: true });
 }
 /** 서버의 새 값으로 모달을 다시 짓는다 — 내가 고친 칸은 그대로 둔다(rebaseDraft). 쓰기 뒤 · [새로 불러오기] 가 쓴다. */
 async function reloadEd(e: Ed, seen?: J | null): Promise<void> {

@@ -730,6 +730,8 @@ if (M) {
     "MD17 새 항목의 아래 줄 — [취소] [저장 후 추가] [저장] · [저장 후 추가] 는 같은 모달에 남아 글만 비운다(맡은 사람 · 상태 · 주기 · 구분은 그대로)");
   ok(!/그만두기/.test(PL) && ["cycleModal", "copyModal", "closeModal", "reopenModal"].every((n) => /chipBtn\('취소', close\)/.test(fnOf(PL, n))) && !/chipBtn\('닫기'/.test(PL),
     "FT1 새 주기 · 지난 계획 복사 · 주기 닫기 · 다시 열기 모달의 «그만두기» 도, 항목 모달의 «닫기» 도 «취소»");
+  ok(/finally \{ e\.saving = false; e\.paint\(\); holdFocus\(e\); \}/.test(sd) && /if \(ed !== e \|\| !e\.el\.isConnected \|\| e\.el\.contains\(document\.activeElement\)\) return;\s*\(\(e\.el\.querySelector\('\.aj-md-ask \[data-aj-focus\]'\) \?\? e\.el\.querySelector\('\.aj-md'\)\) as HTMLElement \| null\)\?\.focus/.test(fnOf(PL, "holdFocus")),
+    "FT2 보내는 동안 잠긴 단추에서 초점이 모달 밖으로 떨어지면 모달 안으로 되돌린다(마우스로 [저장] 을 누른 뒤에도 Esc · Ctrl/⌘+Enter 가 듣는다)");
   ok(/if \(e\.orig\.status === 'carried_over'\)/.test(dr) && /\} else if \(e\.now\.status === 'proposed'\) \{\s*statusCell = cell\('상태', el\('div', \{ class: 'aj-md-stbox' \}, pill\(ITEM_STATUS_LABEL\.proposed, 'watch'\), chipBtn\('계획으로 받기', \(\) => \{ e\.now\.status = 'planned'; remount\(\); \}, 'aj-primary'\)\)\);/.test(dr) && /statusChoices\(e\.orig\.status, closedCycle\)/.test(dr),
     "MD18 상태는 칸 고르기(계획 · 진행 · 끝냄 · 버림 · 셈 statusChoices) · 제안인 항목은 «제안» 과 [계획으로 받기](받기도 저장할 때 보낸다)");
   ok(/if \(!was\) opener = openerOf\(host\) \?\? opener;/.test(sk) && /\} else if \(was\) \{ focusOpener\(host, lastItem \? \{ item: lastItem \} : opener\); opener = null; \}/.test(sk) && /\(\(now\.querySelector\('\.aj-md-ask \[data-aj-focus\]'\) \?\? now\.querySelector\('\[data-aj-focus\]'\) \?\? now\.querySelector\('\.aj-md'\)\) as HTMLElement \| null\)\?\.focus/.test(sk),
