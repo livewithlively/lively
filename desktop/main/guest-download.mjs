@@ -52,7 +52,9 @@ export function downloadPackage(pkg,key,files) {
   if (bytes>8704*MiB || (mac && [...byPath.keys()].some(p=>p!==image) &&
       (!byPath.has(helper) || !byPath.has(template) || !(byPath.has(agent)||byPath.has(agent+".gz"))))) throw Error("incomplete-download");
   const entries=Object.freeze([...byPath.values()]);
-  const id=createHash("sha256").update(JSON.stringify([key,entries])).digest("hex");
+  // 출처의 주소나 명세 순서가 달라져도 내용이 같으면 같은 파일을 쓴다.
+  const content=entries.map(({path,size,sha256})=>[path,size,sha256]).sort(([a],[b])=>a<b?-1:a>b?1:0);
+  const id=createHash("sha256").update(JSON.stringify([key,content])).digest("hex");
   const result=Object.freeze({...pkg,download:Object.freeze({entries,image,helper,bytes,id})});
   trusted.add(result);
   return result;
@@ -79,20 +81,22 @@ async function privateDirectory(path) {
 // 재확인하되 수 GB 디스크 전체를 상태 조회마다 다시 해시하지 않는다.
 async function checkTree(dir,entries,verify,signal,skipImage,previous) {
   const stamps=new Map();
-  const files=new Map(entries.map(e=>[e.path,e]));
+  const files=new Map(entries.filter(e=>e.path!==skipImage).map(e=>[e.path,e]));
   const folders=new Set(entries.flatMap(e=>e.path.split("/").slice(0,-1).map((_,i)=>e.path.split("/").slice(0,i+1).join("/"))));
   async function walk(base,relative) {
     await privateDirectory(base);
     for (const name of await readdir(base)) {
       const path=relative+name, target=join(base,name);
       if (folders.has(path)) { await walk(target,path+"/");continue; }
+      // 원본 이미지는 새로 기동할 때만 읽는다. 회수 중에는 없거나 달라져도 무관하다.
+      if (path===skipImage) continue;
       const entry=files.get(path);
       const info=await lstat(target,{bigint:true});
       if (!entry || !info.isFile() || info.nlink!==1n || info.size!==BigInt(entry.size)) throw Error("unsafe-cache");
       const stamp=[info.dev,info.ino,info.ctimeNs,info.mtimeNs,info.mode].join("/");
       if (previous) {
         if (previous.get(path)!==stamp) throw Error("changed-cache");
-      } else if (path!==skipImage) await verify(target,entry.sha256,signal);
+      } else await verify(target,entry.sha256,signal);
       stamps.set(path,stamp);
       files.delete(path);
     }
@@ -126,11 +130,13 @@ async function receive(dir,item,executable,signal,request) {
   if (size!==item.size || digest.digest("hex")!==item.sha256) throw Error("wrong-download");
 }
 
-export async function materialize({pkg,root,signal,request=fetch,verify,recover=false}) {
+export async function materialize({pkg,root,signal,request=fetch,verify,recover=false,recoveryId}) {
   if (!pkg.download) return pkg;
   if (!trusted.has(pkg) || (!recover && !authorized.delete(pkg))) throw Error("consent-required");
   const {entries,id,image,helper}=pkg.download;
-  const cache=join(root,"artifacts-"+id);
+  // 회수 기록은 위치만 정한다. 실행 도구와 부속 파일은 반드시 새 앱의 해시로 검증한다.
+  if (recoveryId!==undefined && (!recover || typeof recoveryId!=="string" || !/^[a-f0-9]{64}$/.test(recoveryId))) throw Error("invalid-cache-id");
+  const cache=join(root,"artifacts-"+(recoveryId??id));
   if (pending.has(cache)) throw Error("download-busy");
   pending.add(cache);
   let temp,stamps;
@@ -167,11 +173,10 @@ export async function materialize({pkg,root,signal,request=fetch,verify,recover=
       temp=null;
     }
     // 회수할 때는 대용량 원본 이미지의 유무와 관계없이 실행 도구만 필요하다.
-    if (recover && await exists(join(cache,image))) wanted.push(...entries.filter(e=>e.path===image));
     if (!stamps) stamps=await checkTree(cache,wanted,verify,signal,recover?image:undefined);
-    const checkCache=async()=>{
+    const checkCache=async(starting=true)=>{
       await privateDirectory(root);
-      await checkTree(cache,wanted,null,null,null,stamps);
+      await checkTree(cache,wanted,null,null,starting&&!recover?undefined:image,stamps);
     };
     await checkCache();
     return {...pkg,checkCache,binary:needBinary?join(cache,helper):pkg.binary,image:needImage?join(cache,image):pkg.image};

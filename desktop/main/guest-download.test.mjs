@@ -186,3 +186,23 @@ test("윈도우 원격 설치는 기본으로 막고 모의 서명 검증이 있
   assert.equal(await readFile(result.image,"utf8"),paths[0]);
   assert.equal(await readFile(result.binary,"utf8"),paths[1]);
 });
+
+macTest("명세 순서와 주소만 바뀌면 재사용하고 원본 이미지가 사라져도 회수한다",async t=>{
+  const root=await dir(t), pkg=await pkgFor(root);
+  const machine=await prepare(root,pkg);
+  await machine.claim();
+  const reordered=await pkgFor(root,entries.map(e=>({...e,url:prefix+"new/"+e.path})).reverse());
+  assert.equal(reordered.download.id,pkg.download.id);
+  authorizeGuestDownload(reordered);
+  const active=await materialize({pkg:reordered,root,verify:verifyArtifact,request:()=>assert.fail("cache")});
+  await unlink(active.image);
+  await assert.rejects(active.checkCache(true),/incomplete-cache/);
+  await active.checkCache(false);
+  const changed=await pkgFor(root,[{...entries[0],size:42},...entries.slice(1)]);
+  assert.notEqual(changed.download.id,pkg.download.id);
+  const record=await recoverGuest({root,bundle:async()=>changed,mac:()=>({stop:async()=>"stopped"})});
+  assert.equal(await record.machine.stop(),"stopped");
+  await writeFile(active.binary,"modified");
+  await assert.rejects(record.machine.stop(),/unsafe-cache|changed-cache/);
+  await assert.rejects(materialize({pkg,root,verify:verifyArtifact,recover:true,recoveryId:"../other"}),/invalid-cache-id/);
+});

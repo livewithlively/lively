@@ -48,7 +48,7 @@ export async function verifyArtifact(path,expected,signal) {
 function protect(machine,checkCache) {
   if (!checkCache) return machine;
   return Object.fromEntries(Object.entries(machine).map(([name,action])=>[name,async (...args)=>{
-    await checkCache();
+    await checkCache(name==="start");
     return action(...args);
   }]));
 }
@@ -88,7 +88,7 @@ export async function installGuest({pkg,root,folders=[],signal,verify=verifyArti
     macGuest({...pkg,name:profile.name,home:join(root,"vz"),mounts:folders}):
     windowsGuest({id:profile.id,home:join(root,profile.name),binary:pkg.binary});
   // 부팅 전에 기록한다. 완료 여부를 모르는 동안 다음 설치가 이 기록을 덮지 못한다.
-  const claim={name:profile.name,imageSha256:profile.imageSha256,folders:folders.length,
+  const claim={name:profile.name,cacheId:pkg.download?.id,imageSha256:profile.imageSha256,folders:folders.length,
     writable:folders.some(m=>m.write),mountHash:mountFingerprint(folders)};
   const file=join(root,"reclaim.json");
   return {...protect(machine,pkg.checkCache),
@@ -113,7 +113,7 @@ export async function recoverGuest({root,bundle=guestPackage,verify=verifyArtifa
       claim.imageSha256!==profile.imageSha256 || !digestRE.test(claim.mountHash) ||
       !Number.isSafeInteger(claim.folders) || claim.folders<0 || typeof claim.writable!=="boolean") throw Error("invalid-claim");
   const original=pkg;
-  pkg=await materialize({pkg,root,verify,recover:true});
+  pkg=await materialize({pkg,root,verify,recover:true,recoveryId:claim.cacheId});
   if (pkg.binary===original.binary) await verify(pkg.binary,pkg.helperSha256);
   const machine=pkg.platform==="darwin"?
     mac({...pkg,name:profile.name,home:join(root,"vz"),recoveryHash:claim.mountHash}):
