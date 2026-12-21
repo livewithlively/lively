@@ -1,7 +1,7 @@
 // 앱 → 앱 호출의 중개(#6667) — 부른 앱 · 사람 · 워크스페이스는 토큰에서 정하고, 공개된 기능만 그 사람의 동의를 보고 한 번만 부른다. 도구 · REST 는 capabilities/app-call.
 //  받는 쪽은 게이트웨이 안의 공식 모듈이 낸 기능(ports.registerAppFunction)이다 — 첫 사례 messenger.send. 받는 쪽에 부른 앱의 토큰을 넘기지 않으므로
 //   거기서 다시 다른 앱을 부를 길이 없다(돌고 도는 호출이 생기지 않는다).
-//  한 번만: (부른 앱, 요청 번호)가 행 하나다. 부르는 도중 프로세스가 죽었으면 같은 번호로 다시 부를 때 같은 callId 로 한 번 더 부른다 — 받는 쪽이 callId 로 두 번 하지 않게 한다.
+//  한 번만: (부른 앱, 부른 사람, 요청 번호)가 행 하나다. 사람마다 따로 세어, 한 사람이 쓴 번호 · 횟수가 같은 앱을 쓰는 다른 사람을 막지 않는다. 부르는 도중 프로세스가 죽었으면 같은 번호로 다시 부를 때 같은 callId 로 한 번 더 부른다 — 받는 쪽이 callId 로 두 번 하지 않게 한다.
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { itemsPool, one } from "../db/client.js";
@@ -71,17 +71,17 @@ export async function callApp(who: AppCaller, i: AppCallInput & { notifyRoute?: 
   if (Buffer.byteLength(json) > APP_CALL_INPUT_MAX) throw refuse(413, "bad_input", `입력이 너무 큽니다(${APP_CALL_INPUT_MAX / 1024}KB 이하)`);
   const hash = createHash("sha256").update(`${name}\n${json}`).digest("hex");
 
-  const find = (): Promise<Row | null> => one(itemsPool, `SELECT ${COLS} FROM org_app_function_call WHERE caller_app=$1 AND request_id=$2`, [who.appId, i.requestId]);
+  const find = (): Promise<Row | null> => one(itemsPool, `SELECT ${COLS} FROM org_app_function_call WHERE caller_app=$1 AND member_id=$2 AND request_id=$3`, [who.appId, who.memberId, i.requestId]);
   let row = await find();
   if (!row) {
-    const n = Number((await one(itemsPool, `SELECT count(*) AS n FROM org_app_function_call WHERE caller_app=$1 AND created_at > now() - interval '1 minute'`, [who.appId]))?.n);
-    if (n >= APP_CALLS_PER_MIN) throw refuse(429, "limit", `한 앱이 1분에 부를 수 있는 횟수(${APP_CALLS_PER_MIN}번)를 넘었습니다 — 잠시 뒤 다시 하세요`);
+    const n = Number((await one(itemsPool, `SELECT count(*) AS n FROM org_app_function_call WHERE caller_app=$1 AND member_id=$2 AND created_at > now() - interval '1 minute'`, [who.appId, who.memberId]))?.n);
+    if (n >= APP_CALLS_PER_MIN) throw refuse(429, "limit", `한 앱에서 한 사람이 1분에 부를 수 있는 횟수(${APP_CALLS_PER_MIN}번)를 넘었습니다 — 잠시 뒤 다시 하세요`);
     row = await one(itemsPool, `INSERT INTO org_app_function_call(caller_app, member_id, target_app, capability, request_id, input_hash) VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING RETURNING ${COLS}`,
       [who.appId, who.memberId, i.appId, i.capability, i.requestId, hash]);
     if (row) return run(row);
     row = (await find())!;   // 같은 부름이 동시에 와 먼저 넣었다
   }
-  if (row.member_id !== who.memberId || row.input_hash !== hash) throw refuse(409, "request_reused", "이 request_id 는 다른 부름에 이미 썼습니다 — 새 부름에는 새 값을 씁니다");
+  if (row.input_hash !== hash) throw refuse(409, "request_reused", "이 request_id 는 다른 부름에 이미 썼습니다 — 새 부름에는 새 값을 씁니다");
   if (!row.lost) return viewOf(row);
   //  부르던 프로세스가 죽었다 — 한 쪽만 다시 잡는다. 같은 callId 로 부르므로 받는 쪽은 이미 한 일을 다시 하지 않는다.
   const again = await one(itemsPool, `UPDATE org_app_function_call SET attempts=attempts+1, started_at=now() WHERE id=$1 AND status='running' AND attempts=$2 RETURNING ${COLS}`, [row.id, row.attempts]);

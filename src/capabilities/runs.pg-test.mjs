@@ -56,6 +56,13 @@ try {
   const shut = await errOf(run("run_cancel", { ref: `conversation:r${r1}` }, alice)); ports.registerPolicy(new X.FixedPolicy());
   const carol = await errOf(run("run_cancel", { ref: `conversation:r${r1}` }, U("carol"))), stopped = await run("run_cancel", { ref: `conversation:r${r1}` }, alice), bySponsor = await run("run_cancel", { ref: `conversation:r${r2}` }, bob);
   chk("W8 메신저에서 맡긴 본인(증명됨)이 라이블리에서도 멈춘다 — 책임자도 되고, 남은 볼 수도 없다", shut?.status === 403 && carol?.status === 404 && stopped.state === "cancelled" && bySponsor.state === "cancelled" && (await sql(`SELECT cancel_by FROM org_agent_run WHERE id = ANY($1) ORDER BY id`, [[r1, r2]])).map((x) => x.cancel_by).join() === "requester,manager", { shut, carol, stopped: stopped.state, bySponsor: bySponsor.state });
+  //  막아 둔 기능에 여기를 거쳐 닿지 못한다 — 이 사람에게 금지로 배정한 도구 · 도구 상한 밖의 도구. 상한이 연 것은 그대로 된다.
+  const { setHarnessRule } = await import(`${DIST}/org/store/harness-rules.js`); const t3 = await task(alice.userId, { prompt: "막힌 채 남을 위탁" });
+  const rule = (v) => setHarnessRule({ kind: "tool", id: "delegate_cancel", subject: { kind: "member", id: alice.userId } }, v, null, { actor: "pgt" }); await rule("forbid");
+  const barred = await errOf(run("run_cancel", { ref: `node:${t3}` }, alice)), direct2 = await errOf(run("delegate_list", {}, alice));
+  const capped = { ...alice, toolCeiling: ["run_start", "run_cancel", "run_list", "app_ai_runs"] }, viaStart = await errOf(run("run_start", { to: "node", prompt: "몰래 맡기기" }, capped)), seen = await run("run_list", { limit: 100 }, capped);
+  chk("W10 금지로 배정한 도구 · 상한 밖의 도구에는 run_start · run_cancel 로도 닿지 못한다", barred?.status === 403 && barred.code === "tool_forbidden" && direct2 === null && viaStart?.status === 403 && (await sql(`SELECT status FROM org_task WHERE id=$1`, [t3]))[0].status === "queued" && (await sql(`SELECT count(*)::int AS n FROM org_task WHERE prompt='몰래 맡기기'`))[0].n === 0
+    && refs(seen).includes(`ai:${aiOpen}`) && !!seen.unavailable.node && !refs(seen).some((x) => x.startsWith("node:")), { barred, direct2, viaStart, un: seen.unavailable }); await rule(null);
   const app = await errOf(run("run_list", {}, { ...alice, appId: "crm" })); chk("W9 앱의 자격으로는 쓰지 않는다", app?.status === 403 && app.code === "person_only", app);
 } catch (e) { fail++; console.error("FAIL (예외)", e?.stack ?? e); }
 finally { ports.resetPortsForTest(); await clean().catch((e) => console.error(String(e))); await itemsPool.end().catch(() => {}); }

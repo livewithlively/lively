@@ -82,8 +82,8 @@ try {
     const n = got.length; const b = await call("alice", { request_id: "one", input: { thread: "1.2", text: "안녕", to: "bob" } });
     chk("B1 같은 번호로 다시 부르면 다시 보내지 않고 같은 결과를 준다(칸 차례가 달라도 같은 입력)", b.status === 200 && b.body.call_id === r.body.call_id && J(b.body.output) === J(r.body.output) && got.length === n, b);
     const c = await call("alice", { request_id: "one", input: { to: "bob", text: "다른 글" } }); chk("B3 같은 번호로 다른 것을 부르면 거절한다", c.status === 409 && c.body?.code === "request_reused" && got.length === n, c);
-    const d = await call("bob", { request_id: "one", input: { to: "bob", text: "안녕", thread: "1.2" } }); chk("B4 다른 사람이 같은 번호를 써도 앞 사람의 결과를 보지 못한다", d.status === 409 && !J(d.body).includes(r.body.call_id) && d.body.output === undefined && got.length === n, d);
-    const e = await call("alice", { request_id: "one" }, "other"); chk("B5 다른 앱의 같은 번호는 다른 부름이다", e.status === 200 && e.body.call_id !== r.body.call_id && got.length === n + 1 && got.at(-1).ctx.callerAppId === "other", e);
+    const d = await call("bob", { request_id: "one", input: { to: "bob", text: "안녕", thread: "1.2" } }); chk("B4 같은 앱을 쓰는 다른 사람의 같은 번호는 따로 센다 — 앞 사람의 결과를 받지도, 앞 사람 때문에 막히지도 않는다", d.status === 200 && d.body.status === "done" && d.body.call_id !== r.body.call_id && got.length === n + 1 && got.at(-1).ctx.requesterMemberId === "bob", d);
+    const e = await call("alice", { request_id: "one" }, "other"); chk("B5 다른 앱의 같은 번호는 다른 부름이다", e.status === 200 && e.body.call_id !== r.body.call_id && got.length === n + 2 && got.at(-1).ctx.callerAppId === "other", e);
     // ── F1. 조회 ──
     const own = await rest("GET", `/api/ui/app-calls/${r.body.call_id}`, as("alice")); const others = [await rest("GET", `/api/ui/app-calls/${r.body.call_id}`, as("bob")), await rest("GET", `/api/ui/app-calls/${r.body.call_id}`, as("alice", "other")), await rest("GET", "/api/ui/app-calls/a999999", as("alice")), await rest("GET", "/api/ui/app-calls/1%20or%201", as("alice"))];
     chk("F1 부른 앱에서 부른 사람만 결과를 본다", own.status === 200 && own.body.output?.ok === true && others.every((x) => x.status === 404), { own, others: others.map((x) => x.status) }); }
@@ -119,9 +119,9 @@ try {
     const a = await rest("POST", "/api/ui/app-calls", { authorization: `Bearer ${human}` }, body); const b = await rest("POST", "/api/ui/app-calls", { authorization: `Bearer ${token.crm}` }, body);
     chk("F2 사람의 토큰으로도, 사람 없는 앱 서버 자신으로도 부르지 못한다", a.status === 403 && a.body?.code === "app_only" && b.status === 401 && got.length === n, { a, b });
     const f = await rest("GET", "/api/ui/app-functions", { authorization: `Bearer ${human}` }); chk("F4 무엇을 부를 수 있는지는 누구나 본다(이름 · 하는 일 · 입력 모양)", f.status === 200 && f.body.functions.some((x) => x.name === "messenger.send" && x.title === "메신저로 보내기" && x.input.required.includes("to")), f); }
-  { await itemsPool.query(`INSERT INTO org_app_function_call(caller_app, member_id, target_app, capability, request_id, input_hash, status) SELECT 'crm','alice','x','y','fill-' || g, 'h', 'done' FROM generate_series(1, $1::int - (SELECT count(*)::int FROM org_app_function_call WHERE caller_app='crm' AND created_at > now() - interval '1 minute') - 1) g`, [APP_CALLS_PER_MIN]);
-    const n = got.length; const last = await call("alice"); const over = await call("alice"); const other = await call("alice", {}, "other"); const same = await call("alice", { request_id: "race" });
-    chk("F3 1분 상한까지는 되고 하나 더는 거절 · 다른 앱은 상관없고 이미 부른 것은 그대로 본다", last.status === 200 && over.status === 429 && other.status === 200 && same.status === 200 && got.length === n + 2, { last: last.status, over, other: other.status, same: same.status }); }
+  { await itemsPool.query(`INSERT INTO org_app_function_call(caller_app, member_id, target_app, capability, request_id, input_hash, status) SELECT 'crm','alice','x','y','fill-' || g, 'h', 'done' FROM generate_series(1, $1::int - (SELECT count(*)::int FROM org_app_function_call WHERE caller_app='crm' AND member_id='alice' AND created_at > now() - interval '1 minute') - 1) g`, [APP_CALLS_PER_MIN]);
+    const n = got.length; const last = await call("alice"); const over = await call("alice"); const other = await call("alice", {}, "other"), bob = await call("bob"); const same = await call("alice", { request_id: "race" });
+    chk("F3 1분 상한까지는 되고 하나 더는 거절 · 다른 앱과 같은 앱의 다른 사람은 상관없고 이미 부른 것은 그대로 본다", last.status === 200 && over.status === 429 && other.status === 200 && bob.status === 200 && same.status === 200 && got.length === n + 3, { last: last.status, over, other: other.status, bob: bob.status, same: same.status }); }
 } catch (e) { fail++; console.error("FAIL (예외)", e?.stack ?? e); }
 finally {
   srv?.close(); await itemsPool.end().catch(() => {});

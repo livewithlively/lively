@@ -6866,7 +6866,7 @@
   "rest": [
    "POST /api/ui/app-calls"
   ],
-  "input_hash": "f1b2eeb645712d2d"
+  "input_hash": "f7cf59eeb058cc2d"
  },
  {
   "name": "app_call_get",

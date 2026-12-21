@@ -7,6 +7,7 @@ import { HttpError } from "../http-error.js";
 import { itemsPool, q } from "../db/client.js";
 import { inId, outId } from "../agent-runtime/plan.js";
 import { cancelRun, fromConversation, getRun, listRuns, sayToRun, startRun, type RunInfo, type RunsDeps } from "../agent-runtime/runs.js";
+import { requireAppTool, requireMcpTool } from "../apps/principal.js";
 import { capAllowed, capDenialText } from "./cap-permission.js";
 import { isAdmin } from "./principal.js";
 import { parseBody } from "./parse-body.js";
@@ -28,9 +29,11 @@ function depsFor(user: LivelyUser, ctx?: CapabilityCtx): RunsDeps {
   }));
   return {
     async call(name, input) {
-      const cap = (await import("./index.js")).registry.get(name)!;
-      if (!capAllowed(user, cap)) throw new HttpError(403, capDenialText(user, cap, "mcp"));
-      return cap.handler(input, user, ctx);
+      const { registry, isReadOnlyBlocked } = await import("./index.js"), cap = registry.get(name)!;
+      //  그 기능을 곧바로 부를 때와 같은 문을 지난다 — 도구 상한 · 실행 토큰 · 금지 배정. 건너뛰면 막아 둔 기능에 run_start · run_cancel 로 닿는다.
+      const as = await (ctx?.source === "mcp" ? requireMcpTool : requireAppTool)(user, name, { args: input, writes: isReadOnlyBlocked(cap) });
+      if (!capAllowed(as, cap)) throw new HttpError(403, capDenialText(as, cap, "mcp"));
+      return cap.handler(input, as, ctx);
     },
     jobsOfRuns: async (ids) => new Set((await q(itemsPool, `SELECT j.id FROM org_agent_job j WHERE j.id = ANY($1::bigint[]) AND (j.run_segment IS NOT NULL OR EXISTS (SELECT 1 FROM org_app_ai_run r WHERE r.job_id = j.id))`, [ids])).map((r) => Number(r.id))),
     conversation: {

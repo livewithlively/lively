@@ -189,9 +189,9 @@ export async function initAgentRuntime(pool: Pool): Promise<void> {
       created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
       started_at TIMESTAMPTZ NOT NULL DEFAULT now(),
       ended_at TIMESTAMPTZ,
-      UNIQUE (caller_app, request_id));
+      UNIQUE (caller_app, member_id, request_id));
   `);
-  await pool.query(`CREATE INDEX IF NOT EXISTS org_app_function_call_recent_idx ON org_app_function_call(caller_app, created_at DESC)`);
+  await pool.query(`CREATE INDEX IF NOT EXISTS org_app_function_call_recent_idx ON org_app_function_call(caller_app, member_id, created_at DESC)`);
 
   // ── 에이전트의 실행 계정(상민 2026-12-21) — 어느 계정으로 모델을 돌리나. 행이 없으면 워크스페이스 공용 API 키다.
   //  consent_uses 는 개인 계정 주인이 직접 허락한 쓰임이다(own_requests · own_schedules). 계정을 바꾸면 허락도 비운다.

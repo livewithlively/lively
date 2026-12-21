@@ -38,14 +38,14 @@ const callInput = {
   app_id: z.string().min(1).max(64).describe("부를 앱 id(예 messenger)"),
   capability: z.string().min(1).max(64).describe("그 앱의 공개 기능 이름(예 send)"),
   input: z.record(z.unknown()).optional().describe("그 기능의 입력 — 모양은 app_functions 의 input"),
-  request_id: z.string().min(1).max(200).describe("이 부름의 번호 — 부름마다 새로 짓고, 다시 시도할 때만 같은 값"),
+  request_id: z.string().min(1).max(200).describe("이 부름의 번호 — 부름마다 새로 짓고, 답을 받지 못해 다시 물을 때만 같은 값"),
   notify_route: z.string().max(512).optional().describe("20초 안에 끝나지 않은 부름의 결과를 받을 내 앱 서버의 라우트(예 /api/hooks/sent) — 앱 백그라운드 작업으로 한 번 부른다"),
 };
 const appCall: Capability = {
   name: APP_CALL_TOOLS[0],
   title: "다른 앱의 공개 기능 부르기",
   description: "다른 앱이 열어 둔 기능 하나를 부른다(무엇이 있는지는 app_functions — 예: messenger 의 send = 메신저로 글 보내기). 매니페스트 permissions.app_calls 에 \"messenger.send\" 꼴로 적고, 쓰는 사람이 동의해야 한다. "
-    + "부른 사람 · 앱은 라이블리가 붙인다. 같은 request_id 는 한 번만 부르고 같은 결과를 준다 — 답을 못 받아 다시 시도할 때는 같은 값을 쓴다. "
+    + "부른 사람 · 앱은 라이블리가 붙인다. 같은 request_id 는 한 번만 부르고 같은 결과를 준다(실패도 그 결과다) — 답을 못 받았을 때는 같은 값, 실패한 것을 다시 하려면 새 값을 쓴다. "
     + "{call_id, status, output, error} — status done · failed. 20초 안에 끝나지 않으면 running 이고, 결과는 app_call_get 으로 보거나 notify_route 로 받는다.",
   scope: null, mutates: true,
   input: callInput,
