@@ -401,3 +401,20 @@ t("HL3 작업 AI 의 앱 토큰 — 홈 없는 작업이면 앱 서버 급 주�
 });
 
 console.log(`# ${pass} pass`);
+
+// ── #6667 에이전트의 홈 이름 ──
+{
+  const { agentHomeName, agentOfHome } = await import("./plan.js"), { memberSlug, osUsername } = await import("../terminal/terminal-isolation.js");
+  const SAFE_AT_BROKER = /^[a-z0-9][a-z0-9_-]{0,62}$/;   // lvly-cloud sessionbroker.SAFE — `box_` 뒤에 맞춘다
+  assert.equal(agentHomeName("liv"), "box_agent--liv"); assert.equal(agentHomeName("liv", "c12"), "box_agentc12--liv");
+  //  긴 key 둘이 앞 글자가 같아도 다른 홈이다 — 사람의 이름 규칙(24자에서 자름)을 쓰면 하나가 된다.
+  const [a, b] = ["marketing-research-weekly-a", "marketing-research-weekly-b"]; assert.equal(memberSlug(`agent-${a}`), memberSlug(`agent-${b}`), "전제: 사람의 규칙으로는 겹친다"); assert.notEqual(agentHomeName(a), agentHomeName(b));
+  //  사람의 홈과 겹치지 않는다 — 사람이 에이전트처럼 생긴 id 를 가져도.
+  for (const id of ["agent--liv", "agent-liv", "agentc12--liv", "Agent  Liv"]) assert.equal(agentOfHome(osUsername(memberSlug(id))), null, id);
+  //  대화만의 홈처럼 생긴 key 로 남의 대화 홈을 얻지 못한다.
+  assert.notEqual(agentHomeName("liv--c12"), agentHomeName("liv", "c12")); assert.deepEqual(agentOfHome(agentHomeName("liv--c12")), { agentKey: "liv--c12", conversation: null });
+  const longest = agentHomeName("a".repeat(40), "c999999999999999"); assert.ok(SAFE_AT_BROKER.test(longest.slice(4)), longest); assert.deepEqual(agentOfHome(longest), { agentKey: "a".repeat(40), conversation: "c999999999999999" });
+  for (const [k, c] of [["", null], ["Liv", null], ["../x", null], ["a", null], ["liv", ""], ["liv", "12"], ["liv", "c0"], ["liv", "c1/../2"], ["liv\n", null]] as const) assert.throws(() => agentHomeName(k, c), `${k} ${c}`);
+  for (const h of ["box_sangmin-yoon", "box_lvly_job", "box_agent--", "box_agentc--liv", "xbox_agent--liv", "box_agent--liv/.."]) assert.equal(agentOfHome(h), null, h);
+  console.log("ok  #6667 에이전트의 홈 이름 — 사람 · 다른 에이전트 · 다른 대화와 겹치지 않는다");
+}

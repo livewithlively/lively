@@ -47,6 +47,8 @@ export interface Ceiling {
   needsMe: Set<string>;
   /** 부를 때마다 본인이 확인 단추를 눌러야 되는 것. tools 에도 들어 있다. */
   confirm: Set<string>;
+  /** 한 사람의 자료나 계정을 빌린 허용이 살아 있나 — 이 실행이 그것을 읽을 수 있다. */
+  borrows: boolean;
 }
 
 /** 기본 에이전트가 사람의 기본으로 갖는 것 — 다른 에이전트 · 꺼 둔 워크스페이스면 없다. */
@@ -85,5 +87,5 @@ export async function ceilingOf(agent: Row, run: Pick<RunRow, "runId" | "convers
   const resourceOnly = new Set(grants.filter((g) => g.kind === "data").map((g) => g.capability).filter((t) => !base.has(t)));
   const lentOnly = new Set(grants.filter((g) => g.kind === "personal").map((g) => g.capability).filter((t) => !base.has(t)));
   const keep = (xs: Iterable<string>): Set<string> => new Set([...xs].filter((t) => !forbidden.has(t)));
-  return { tools: keep([...base, ...resourceOnly, ...lentOnly]), resourceOnly: keep(resourceOnly), lentOnly: keep(lentOnly), forbidden, needsMe: keep(hands.filter((t) => held(t) && !base.has(t))), confirm: keep(confirm) };
+  return { tools: keep([...base, ...resourceOnly, ...lentOnly]), resourceOnly: keep(resourceOnly), lentOnly: keep(lentOnly), forbidden, needsMe: keep(hands.filter((t) => held(t) && !base.has(t))), confirm: keep(confirm), borrows: grants.some((g) => g.kind === "data" || g.kind === "personal") };
 }

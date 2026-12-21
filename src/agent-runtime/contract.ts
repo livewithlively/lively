@@ -151,6 +151,40 @@ export type ReceiveResult =
   | { status: "stale"; conversationId: string; runId: string | null; message: string }
   | { status: "refused"; code: RefusalCode; message: string };
 
+// ── 대화의 말이 아닌 일 ──────────────────────────────────────────────────────────────────────
+
+/** schedule = 정해 둔 때 · manual = 사람이 화면에서 깨움 · event = 연결된 앱의 신호(봇 글 …) · app_call = 앱의 부탁. */
+export type WorkTrigger = Exclude<Requester["trigger"], "message">;
+
+/**
+ * 등록 에이전트에게 맡기는 일(상민 2026-12-22 — 정기 업무 · 깨우기 · 신호 · 앱의 부탁도 대화와 같은 길로 돈다). 부르는 쪽(정기 작업 · 화면 · 다리 · 앱 입구)이 서버에서 확인해 채운다.
+ *  답은 reply 로 간다. 없으면 라이블리의 실행 기록에만 남는다.
+ *  맡긴 쪽이 사람이고 reply 가 있으면(스레드에서 «다시 해 줘») 대화처럼 되묻고 허락을 청한다. 그 밖에는 물을 사람이 앞에 없으므로 묻지 않고, 필요한 것을 question_raise 로 책임자에게 남긴다.
+ *  맡긴 쪽 적기 — 정기 업무 · 봇 글 신호는 그 에이전트 자신의 일이다: actor { system: "lively", externalId: "agent:<key>", kind: "automation", memberId: null, standing: "unknown", assurance: "none" }.
+ *   사람이 화면에서 누르거나 스레드에서 업무를 부르면 trigger 는 manual 이고 actor 는 그 사람이다.
+ *  reply 의 대화에 다른 사람이 이어 쓴 글은 그 사람이 맡긴 새 일이 된다(같은 대화라 앞 답을 안다). 이 일의 권한을 물려받지 않는다.
+ */
+export interface WorkRequest {
+  v: typeof CONTRACT_VERSION;
+  workspaceId: string;
+  /** 같은 일을 한 번만 시작하게 하는 번호 — 정기 업무면 업무와 그 차례, 신호면 바깥 이벤트 번호(slack event_id), 깨우기면 누른 요청의 번호. 다시 와도 duplicate 로 답한다. */
+  eventId: string;
+  agentKey: string;
+  /** 에이전트 설정에 정해 둔 업무(리듬)의 key. 할 일은 신원 모듈이 그 설정에서 읽는다(workBrief). */
+  routine: string | null;
+  /** 맡긴 쪽. trigger 는 WorkTrigger 가운데 하나. 정기 업무의 createdBy 는 그 업무를 마지막으로 고친 사람이다(개인 계정을 쓸 수 있는지 본다). */
+  requester: Requester;
+  /** 할 일에 덧붙이는 말(신호로 온 글 · 앱이 적은 지시). 비어도 된다. */
+  text: string;
+  /** 앞선 글. 지시가 아니라 자료로 다룬다. */
+  context?: ContextLine[];
+  attachments?: AttachmentRef[];
+  /** 답할 대화. 신호가 온 스레드처럼 메신저의 자리다. */
+  reply: { system: string; installationId: string; conversationKey: string; audience: Audience } | null;
+}
+/** busy = 같은 에이전트의 같은 업무가 아직 돌고 있어 새로 시작하지 않았다. */
+export type WorkResult = ReceiveResult | { status: "busy"; runId: string };
+
 // ── B → C 사건 ─────────────────────────────────────────────────────────────────────────────
 
 export type OutboundKind =
@@ -232,6 +266,32 @@ export interface PolicyInput {
   mode: RunMode;
 }
 
+/**
+ * 실행이 쓰는 컴퓨터(상민 2026-12-22 — 등록 에이전트도 사람의 대화 세션과 똑같이, 그 에이전트의 신원과 권한 안에서 셸 · 파일 · 코드 · 웹 · 브라우저를 쓴다).
+ *  여기서 열리는 것은 그 에이전트의 홈과 자격뿐이다. 책임자나 비용을 내는 사람의 홈 · 로그인 · 자격은 따라오지 않는다.
+ *  비밀: 모델 계정의 토큰은 env · 파일이 아니라 하네스에게만 닿는 길로 넘긴다(셸에서 보이지 않는다). 실행 토큰은 셸이 읽을 수 있다 — 상한은 서버가 부를 때마다 다시 잰다.
+ *   git 은 그 에이전트 구성원에게 등록된 자격만 들어온다. 그 밖의 비밀은 이 환경에 두지 않는다.
+ *  구간마다 다시 정한다(resolvePolicy) — 도중에 허락을 받아 home 이 바뀌면 다음 구간부터 바뀌고, 대화는 그대로 이어진다.
+ */
+export interface RunSetup {
+  /** 내장 도구(셸 · 파일 · 코드 · 웹 · 브라우저). false 면 라이블리 도구만 쓴다 — 구성원으로 확인되지 않은 사람의 부탁이다. */
+  builtin: boolean;
+  /**
+   * own = 그 에이전트의 자기 홈. 파일이 남아 다음 실행이 본다 · conversation = 그 대화만의 홈. 같은 대화의 다음 구간이 이어 쓰고, 며칠 쉬면 비운다 · fresh = 이 구간만의 빈 홈. 끝나면 사라진다.
+   *  한 사람만 볼 자료가 실릴 수 있는 실행(1:1 대화 · 개인 자료를 허락받은 실행)은 own 이 아니다. 그때 만든 파일을 다음 사람의 실행이 읽지 않게.
+   */
+  home: "own" | "conversation" | "fresh";
+  /** 모델 · 생각 깊이(에이전트 설정). null 이면 계정의 기본값. */
+  model: string | null;
+  effort: string | null;
+  /** 도는 컴퓨터(노드 id). null 이면 워크스페이스의 실행 자리다. 그 컴퓨터가 꺼져 있으면 멈추고 알린다 — 다른 곳으로 바꾸지 않는다. */
+  node: string | null;
+  /** 제한 시간(분). null 이면 워크스페이스의 기본값. */
+  timeoutMin: number | null;
+}
+/** 정책이 실행 환경을 적지 않았을 때 — 라이블리 도구만, 빈 홈, 기본 모델. */
+export const PLAIN_SETUP: Readonly<RunSetup> = Object.freeze({ builtin: false, home: "fresh", model: null, effort: null, node: null, timeoutMin: null });
+
 export interface PolicyAsset { kind: "opening" | "skill" | "hook" | "subagent" | "command" | "mcp"; id: string; version: string }
 
 export interface RunPolicy {
@@ -246,10 +306,21 @@ export interface RunPolicy {
   tools: string[];
   /** 이 실행의 답을 보일 수 있는 범위 — 입력 audience 보다 넓을 수 없다. */
   output: Audience;
+  /** 실행 환경. 없으면 PLAIN_SETUP. 허용을 받아 이어 가는 구간에서 달라질 수 있다(개인 자료를 허락받으면 home 이 fresh 가 된다). */
+  setup?: RunSetup;
 }
 
 /** 그 실행의 신원에 배정된 스킬 하나. B 가 실행 환경에 파일로 깔고, 모델은 설명을 보고 필요할 때 본문을 읽는다. */
 export interface RunSkill { id: string; description: string; body: string }
+/**
+ * 컴퓨터를 쓰는 실행(setup.builtin)에 더 까는 것 — 그 신원에 배정된 서브에이전트 · 커맨드 · 훅.
+ *  files 의 path 는 이 구간만의 빈 설정 폴더 기준이다(agents/<id>.md · commands/<id>.md · hooks/<이름>). hooks 는 하네스 설정의 hooks 칸 그대로이고, 명령은 "$CLAUDE_CONFIG_DIR/hooks/…" 로 적는다.
+ */
+export interface RunKit { files: Array<{ path: string; text: string }>; hooks: Record<string, unknown> | null }
+
+/** 정해 둔 업무(리듬) · 깨우기의 할 일 — 실행에 넣을 첫 말(이번에 처음 전하는 피드백 포함). */
+export interface WorkBrief { title: string; text: string; timeoutMin: number | null; feedbackIds: number[] }
+export type WorkBriefResult = { ok: true; brief: WorkBrief } | { ok: false; code: RefusalCode; message: string };
 
 /** 실패하면 돌리지 않는다. 더 넓은 권한으로 다시 묻지 않는다. message 는 요청한 사람에게 보여도 되는 문장이다. */
 export type PolicyResult = { ok: true; policy: RunPolicy } | { ok: false; code: RefusalCode; message: string };
@@ -302,6 +373,15 @@ export interface PolicyPort {
   mintRunToken(input: { runId: string; ttlSec: number; grantId?: string }): Promise<{ token: string; tokenHash: string }>;
   /** 그 실행의 신원에 배정된 스킬 — 판이 뜰 때마다 다시 묻는다. 금지된 것과 이 환경에서 통제할 수 없는 것은 오지 않는다. */
   runSkills(runId: string): Promise<RunSkill[]>;
+  /** 서브에이전트 · 커맨드 · 훅 — 컴퓨터를 쓰는 실행의 판이 뜰 때마다 묻는다. 없으면 깔지 않는다. */
+  runKit?(runId: string): Promise<RunKit>;
+  /**
+   * 그 에이전트가 이번에 할 일 — routine 이 있으면 설정에 적힌 그 업무, 없으면 trigger 에 맞는 말(깨우기면 «밀린 것부터»). 에이전트가 없거나 멈췄거나 그런 업무가 없으면 까닭.
+   *  아무것도 바꾸지 않는다. 실행이 접수되면 workTaken 으로 알린다.
+   */
+  workBrief(i: { agentKey: string; routine: string | null; trigger: WorkTrigger; wokenBy: string | null }): Promise<WorkBriefResult>;
+  /** 그 할 일로 실행이 생겼다 — 실은 피드백을 «전했다» 로 적는다. */
+  workTaken(runId: string, brief: WorkBrief): Promise<void>;
   /** 실행이 끝났다 — «이번만» 허용과 실행 토큰을 곧바로 끊는다. 여러 번 불러도 같다. */
   closeRun(runId: string, why: string): Promise<void>;
   /** 에이전트가 도는 중에 도구로 권한을 청하면 부를 함수를 받는다. B 는 그 실행을 대기로 돌리고 approval_required 를 낸다. */
@@ -366,6 +446,8 @@ export interface AccountChoice { account: AccountRef; label: string; needsConsen
 /** 실행 코어(B)가 구현한다. C 는 이 함수들만 부른다. */
 export interface RuntimePort {
   receive(req: InboundRequest): Promise<ReceiveResult>;
+  /** 정기 업무 · 깨우기 · 신호 · 앱의 부탁. 받은 뒤의 길(신원 · 계정 · 띄우기 · 묻기 · 멈추기 · 이어 가기)은 receive 와 같다. */
+  startWork(req: WorkRequest): Promise<WorkResult>;
   /** 그 번호 뒤의 사건(차례대로). C 가 재시작한 뒤 놓친 것을 맞춘다. 없는 실행이면 빈 배열. */
   eventsSince(runId: string, afterSeq: number): Promise<OutboundEvent[]>;
   /** 그 대화에서 열린 실행 — 뒤따라온 글을 followup 으로 보낼지 고르는 데 쓴다. 마지막 판단은 receive 가 한다. */
@@ -489,6 +571,29 @@ export function inboundError(r: unknown): string | null {
   if (!INBOUND_KINDS.has(String(r.kind))) return "kind 를 모릅니다";
   if (r.targetRunId !== undefined && r.targetRunId !== null) { const e = keyError("targetRunId", r.targetRunId); if (e) return e; }
   return actorError(r.actorRef) ?? audienceError(r.audience) ?? payloadError(r.kind as InboundKind, r.payload);
+}
+
+const WORK_TRIGGERS: ReadonlySet<string> = new Set(["schedule", "manual", "event", "app_call"]);
+/** (순수) 받을 수 있는 일인가 — 아니면 까닭 한 문장. */
+export function workError(r: unknown): string | null {
+  if (!isObj(r)) return "요청이 객체가 아닙니다";
+  if (r.v !== CONTRACT_VERSION) return `규약 판이 다릅니다(${String(r.v)} · 지금 ${CONTRACT_VERSION})`;
+  for (const k of ["workspaceId", "eventId", "agentKey"] as const) { const e = keyError(k, r[k]); if (e) return e; }
+  if (r.routine !== null) { const e = keyError("routine", r.routine); if (e) return e; }
+  if (typeof r.text !== "string") return "text 는 글입니다(없으면 빈 글)";
+  if (r.text.length > TEXT_MAX) return `text 가 너무 깁니다(${TEXT_MAX.toLocaleString()}자 이하)`;
+  if (r.context !== undefined && (!Array.isArray(r.context) || r.context.length > CONTEXT_LINES_MAX)) return `context 는 ${CONTEXT_LINES_MAX}줄까지입니다`;
+  const q = r.requester;
+  if (!isObj(q)) return "requester 가 없습니다";
+  if (!WORK_TRIGGERS.has(String(q.trigger))) return "requester.trigger 를 모릅니다";
+  const who = actorError(q.actor);
+  if (who) return who;
+  if (q.trigger === "manual" && (q.actor as { kind?: unknown }).kind !== "person") return "깨우기는 사람이 합니다";
+  if ((q.trigger === "app_call") !== (typeof q.appId === "string" && q.appId !== "")) return "requester.appId 는 앱의 부탁에만, 그때는 반드시 채웁니다";
+  if (r.reply === null) return null;
+  if (!isObj(r.reply)) return "reply 는 대화의 자리이거나 null 입니다";
+  for (const k of ["system", "installationId", "conversationKey"] as const) { const e = keyError(`reply.${k}`, r.reply[k]); if (e) return e; }
+  return audienceError(r.reply.audience);
 }
 
 /** (순수) 두 범위가 같은 자리인가. */
