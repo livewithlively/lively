@@ -38,7 +38,8 @@ export interface Part {
 export interface Pending { what: "note" | "part" | "end" | "private"; at: number; /** 글의 앞머리 — 찾을 때 견준다 */ head: string; from: number; to: number; stream: boolean; final: boolean }
 export interface Shown {
   session: { status: SessionStatus; at: number } | null;
-  note: { ref: string; text: string; stop: boolean; at: number } | null;
+  /** 진행 글. at 은 마지막으로 고친 때, born 은 올린 때 — 고쳐도 자리는 올린 때 그대로다 */
+  note: { ref: string; text: string; stop: boolean; at: number; born?: number } | null;
   parts: Part[];
   /** 고칠 수 없어 두고 새로 올린 글들 — 좁은 답으로 끝나면 이것도 걷는다 */
   strays: string[];
@@ -128,9 +129,30 @@ export const NOTE_CANCELLING = "중단하고 있어요.";
 const oneLine = (s: string, n: number): string => { const t = String(s ?? "").replace(/\s+/g, " ").trim(); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
 
 // ── 나누기 ──────────────────────────────────────────────────────────────────────────────────
-/** from 부터 max 글자 안에서 끊을 자리 — 문단 · 줄 · 빈칸 순서로 뒤쪽 절반에서 찾고, 없으면 그대로 자른다(글자 하나를 반으로 가르지 않는다). */
+/**
+ * 한 실행에 답이 여럿일 때(도는 중에 말을 보탰다) 답과 답 사이 — 여기서 반드시 새 글로 넘긴다. 사람이 말을 보탠 뒤의 답이 앞 답 끝에 붙으면 어느 것이 새 답인지 모른다.
+ *  보이는 글에는 넣지 않는다. 실행 코어의 글에 든 같은 글자는 받을 때 뺀다(events.ts).
+ */
+export const ANSWER_END = "\f";
+/** 다음 글이 시작할 자리 — 답 사이의 표시는 건너뛴다. */
+export function skipEnd(text: string, at: number): number { let n = at; while (text[n] === ANSWER_END) n++; return n; }
+/** 답 사이의 표시로 쓰는 글자가 답 안에 있으면 빈칸으로 — 글자 수는 그대로다(부분 답변의 자리가 어긋나지 않게). */
+export const noMarks = (s: string): string => s.replaceAll(ANSWER_END, " ");
+/**
+ * 부분 답변이 다음 답으로 넘어간 자리들에 이 조각을 더한다. part = 몇 번째 답의 조각인가(첫 답이면 없다) · 새 답의 첫 조각은 앞 글에 바로 이어지고 빈 줄로 시작한다.
+ *  첫 조각을 놓쳤으면 자리를 짐작하지 않는다 — 끝에 전문으로 맞춘다.
+ */
+export function answerEnds(text: string, ends: number[], piece: { offset: number; text: string; part?: number }): number[] {
+  return piece.part === ends.length + 1 && piece.offset === text.length && piece.text.startsWith("\n\n") ? [...ends, piece.offset] : ends;
+}
+/** 그 자리들의 빈 줄을 글을 나누는 표시로 바꾼다 — 끝의 전문(events.finaleOf)과 같은 꼴이 된다. */
+export function splitAnswers(text: string, ends: number[]): string {
+  return ends.reduceRight((s, at) => (s.startsWith("\n\n", at) ? `${s.slice(0, at)}${ANSWER_END}${s.slice(at + 2)}` : s), noMarks(text));
+}
+/** from 부터 max 글자 안에서 끊을 자리 — 답이 끝나는 자리를 넘지 않는다. 문단 · 줄 · 빈칸 순서로 뒤쪽 절반에서 찾고, 없으면 그대로 자른다(글자 하나를 반으로 가르지 않는다). */
 export function cutAt(text: string, from: number, max: number): number {
-  if (text.length - from <= max) return text.length;
+  const stop = text.indexOf(ANSWER_END, from), upto = stop < 0 ? text.length : stop;
+  if (upto - from <= max) return upto;
   const end = from + max;
   for (const sep of ["\n\n", "\n", " "]) {
     const at = text.lastIndexOf(sep, end - sep.length);
@@ -143,13 +165,14 @@ export function cutAt(text: string, from: number, max: number): number {
 /** 전문을 글 여럿으로. 빈 글이면 빈 목록. */
 export function layoutOf(text: string, max: number, start = 0): Array<{ from: number; to: number }> {
   const out: Array<{ from: number; to: number }> = [];
-  for (let from = start; from < text.length;) { const to = cutAt(text, from, max); out.push({ from, to }); from = to; }
+  for (let from = skipEnd(text, start); from < text.length;) { const to = cutAt(text, from, max); out.push({ from, to }); from = skipEnd(text, to); }
   return out;
 }
 /** 그 자리가 코드 묶음(```) 안이면 여는 줄, 아니면 null. */
 export function fenceAt(text: string, pos: number): string | null {
   let open: string | null = null;
-  for (const m of text.slice(0, pos).matchAll(/^[ \t]*(`{3,}|~{3,})([^\n`]*)$/gm)) {
+  const start = pos > 0 ? text.lastIndexOf(ANSWER_END, pos - 1) + 1 : 0;   // 앞 답이 닫지 않은 묶음은 이 답과 상관없다
+  for (const m of text.slice(start, pos).matchAll(/^[ \t]*(`{3,}|~{3,})([^\n`]*)$/gm)) {
     if (open === null) open = `${m[1]}${m[2]!.trim()}`;
     else if (m[1]![0] === open[0] && m[2]!.trim() === "") open = null;
   }
@@ -185,7 +208,7 @@ function liveText(i: PlanInput, waits: number[], closing: boolean): Step | null 
   const l = lastPart(s);
   const open = l && l.p.open ? l : null;
   if (open) {
-    const room = i.partMax - (open.p.to - open.p.from);
+    const room = v.text[from] === ANSWER_END ? 0 : i.partMax - (open.p.to - open.p.from);
     const ready = open.p.sentAt + (open.p.stream ? APPEND_GAP_MS : EDIT_GAP_MS);
     if (!open.p.stream) {
       //  고쳐 쓰는 글 — 닫을 때 부를 것이 없다. 남은 글을 마저 싣고 닫은 것으로 적기만 한다.
@@ -203,14 +226,14 @@ function liveText(i: PlanInput, waits: number[], closing: boolean): Step | null 
     const to = cutAt(v.text, from, room);
     return { do: "part_add", index: open.index, to, add: v.text.slice(from, to), whole: partText(v.text, open.p.from, to) };
   }
-  if (rest <= 0) return null;
+  const at = skipEnd(v.text, from), next = v.text.slice(at);
+  if (!next) return null;
   const stream = i.caps.stream && !closing;
   if (i.frozen && !stream) return null;
-  const next = v.text.slice(from);
   //  다음 조각이나 끝이 이어서 연다.
-  if (!closing && ((rest < FIRST_PART_MIN && !next.includes("\n")) || (stream && letters(next) < HEAD_LETTERS_MIN))) return null;
-  const to = cutAt(v.text, from, i.partMax);
-  return { do: "part_post", from, to, text: stream ? openerFor(v.text, from) + v.text.slice(from, to) : partText(v.text, from, to), stream, final: false };
+  if (!closing && ((next.length < FIRST_PART_MIN && !next.includes("\n")) || (stream && letters(next) < HEAD_LETTERS_MIN))) return null;
+  const to = cutAt(v.text, at, i.partMax);
+  return { do: "part_post", from: at, to, text: stream ? openerFor(v.text, at) + v.text.slice(at, to) : partText(v.text, at, to), stream, final: false };
 }
 
 function finalText(i: PlanInput, text: string): Step | null {
@@ -258,8 +281,8 @@ function endStep(i: PlanInput, f: Finale): Step {
     if (s.parts.length) return dropLast(s, i.othersOpen ? "processing" : "active");
     if (s.strays.length) return { do: "stray_remove", ref: s.strays[0]! };
     if (f.to !== null && s.privateTo < f.text.length) {
-      const upto = cutAt(f.text, s.privateTo, i.partMax);
-      return { do: "private_post", to: f.to, from: s.privateTo, upto, text: partText(f.text, s.privateTo, upto) };
+      const from = skipEnd(f.text, s.privateTo), upto = cutAt(f.text, from, i.partMax);
+      return { do: "private_post", to: f.to, from, upto, text: partText(f.text, from, upto) };
     }
     if (!s.ended) return { do: "end_post", text: f.notice };
   } else {
@@ -403,7 +426,7 @@ export function applied(shown: Shown, view: RunView, finale: Finale | null, step
   const setPart = (n: number, o: Partial<Part>): void => { s.parts[n] = { ...s.parts[n]!, ...o }; };
   switch (step.do) {
     case "session": s.session = { status: step.status, at: now }; break;
-    case "note_post": s.pending = null; s.note = { ref: ref!, text: step.text, stop: step.stop, at: now }; break;
+    case "note_post": s.pending = null; s.note = { ref: ref!, text: step.text, stop: step.stop, at: now, born: now }; break;
     case "note_edit": s.note = { ...s.note!, text: step.text, stop: step.stop, at: now }; break;
     case "note_remove": s.note = null; break;
     case "part_post":
@@ -440,7 +463,7 @@ export function found(shown: Shown, view: RunView, finale: Finale | null, ref: s
   if (!p) return shown;
   if (!ref) return { ...shown, pending: null };
   switch (p.what) {
-    case "note": return { ...shown, pending: null, note: { ref, text: p.head, stop: false, at: now } };
+    case "note": return { ...shown, pending: null, note: { ref, text: p.head, stop: false, at: now, born: p.at } };
     case "end": return { ...shown, pending: null, ended: true };
     case "private": return { ...shown, pending: null, privateTo: p.to };
     //  새 글은 «있거나 없거나» 둘 중 하나다 — 있으면 처음 보낸 글이 다 들어 있다. 부분 답변을 올리던 사이에 끝났으면 전문과 같은지 알 수 없어 고쳐 쓴다.

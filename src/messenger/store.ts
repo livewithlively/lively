@@ -135,15 +135,17 @@ export async function factsOf(c: Conv): Promise<ConversationFacts> {
 }
 
 // ── 실행 ────────────────────────────────────────────────────────────────────────────────────
+/** 실행의 모습 — ends 는 부분 답변이 다음 답으로 넘어간 자리들(답이 여럿일 때만). */
+export type SeenView = RunView & { ends?: number[] };
 export interface RunRow extends Conv {
   runId: string; channel: string; thread: string | null; sourceTs: string | null; scope: "person" | "group" | "channel"; outside: boolean;
   requester: string | null; title: string | null; ahead: number; stopToken: string;
-  view: RunView; finale: Finale | null; shown: Shown; capsOff: string[]; rev: number; attempts: number; error: string | null; nextAt: number; createdAt: number; endedAt: number | null; settled: boolean;
+  view: SeenView; finale: Finale | null; shown: Shown; capsOff: string[]; rev: number; attempts: number; error: string | null; nextAt: number; createdAt: number; endedAt: number | null; settled: boolean;
 }
 const runOf = (x: Row): RunRow => ({
   install: String(x.installation_id), key: String(x.conversation_key), runId: String(x.run_id), channel: String(x.channel), thread: str(x.thread), sourceTs: str(x.source_ts),
   scope: String(x.scope) as RunRow["scope"], outside: x.outside === true, requester: str(x.requester), title: str(x.title), ahead: Number(x.ahead), stopToken: String(x.stop_token),
-  view: x.view as RunView, finale: (x.finale as Finale | null) ?? null, shown: { ...emptyShown(), ...(x.shown as Shown) }, capsOff: (x.caps_off as string[]) ?? [],
+  view: x.view as SeenView, finale: (x.finale as Finale | null) ?? null, shown: { ...emptyShown(), ...(x.shown as Shown) }, capsOff: (x.caps_off as string[]) ?? [],
   rev: Number(x.rev), attempts: Number(x.attempts), error: str(x.error), nextAt: ms(x.next_at) ?? 0, createdAt: ms(x.created_at) ?? 0, endedAt: ms(x.ended_at), settled: x.settled_at !== null,
 });
 export interface NewRun extends Conv { runId: string; channel: string; thread: string | null; sourceTs: string | null; scope: RunRow["scope"]; outside: boolean; requester: string | null; title: string | null }
@@ -170,7 +172,7 @@ export async function runByStopToken(install: string, token: string): Promise<Ru
 /** 다시 그리게 한다 — 막혀서 쉬는 중(attempts)이면 그때까지 기다린다. */
 const WAKE = `rev = rev + 1, next_at = CASE WHEN attempts > 0 THEN GREATEST(next_at, now()) ELSE now() END`;
 /** 사건을 적용한 모습을 적고 다시 그리게 한다(막혀서 쉬는 중이면 그때까지 기다린다). 끝났으면 대화에 마지막으로 끝난 때를 남긴다. */
-export async function saveView(db: pg.PoolClient, r: RunRow, view: RunView, o: { finale?: Finale | null; ahead?: number } = {}): Promise<void> {
+export async function saveView(db: pg.PoolClient, r: RunRow, view: SeenView, o: { finale?: Finale | null; ahead?: number } = {}): Promise<void> {
   const ended = view.ended !== null && r.endedAt === null;
   await db.query(
     `UPDATE ${T_RUN} SET view = $2::jsonb, stage = $3, finale = COALESCE($4::jsonb, finale), ahead = COALESCE($5, ahead), ${WAKE}, updated_at = now(),
@@ -269,9 +271,14 @@ export async function promptByToken(install: string, token: string): Promise<Pro
   return x ? promptOf(x) : null;
 }
 /** 본인에게만 물은 것이 걸려 있나 — 있으면 그 종류. */
-export async function privateAsk(runId: string): Promise<"choice" | "approval" | null> {
-  const x = (await rows(`SELECT kind FROM ${T_ASK} WHERE run_id = $1 AND private AND closed_at IS NULL AND answerers <> '{}' ORDER BY id DESC LIMIT 1`, [runId]))[0];
-  return x ? (x.kind === "approval" ? "approval" : "choice") : null;
+export async function privateAsk(runId: string): Promise<{ kind: "choice" | "approval"; answerers: string[] } | null> {
+  const x = (await rows(`SELECT kind, answerers FROM ${T_ASK} WHERE run_id = $1 AND private AND closed_at IS NULL AND answerers <> '{}' ORDER BY id DESC LIMIT 1`, [runId]))[0];
+  return x ? { kind: x.kind === "approval" ? "approval" : "choice", answerers: (x.answerers as string[]) ?? [] } : null;
+}
+/** 그 스레드에 그때 뒤로 사람이 쓴 글이 있나 — 끝 글을 진행 글 자리에 바꿔 쓰면 그 글 위에 놓인다. 단추 누름(i:)과 메신저의 중단 단추(ts 없음)는 글이 아니다. */
+export async function saidAfter(r: Pick<RunRow, "install" | "key" | "channel" | "thread">, at: number): Promise<boolean> {
+  return (await rows(`SELECT 1 FROM ${T_IN} WHERE installation_id = $1 AND conversation_key = $2 AND channel = $3 AND ts IS NOT NULL AND COALESCE(root, ts) = $4 AND event_key NOT LIKE 'i:%'
+    AND created_at > to_timestamp($5::double precision / 1000) LIMIT 1`, [r.install, r.key, r.channel, r.thread, at])).length > 0;
 }
 /** 아직 그리지 않은 물음 — 새 것은 올리고, 답했거나 닫힌 것은 올린 글을 고친다. */
 export async function undrawnPrompts(runId: string): Promise<PromptRow[]> {
