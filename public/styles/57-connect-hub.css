@@ -1116,14 +1116,6 @@
 .cnh-tsv-o:hover i { background: var(--d3-mint); }
 @media (max-width: 640px) { .cnh-tsv { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 /* 무료 제공량 */
-.cnh-tcr { display: flex; flex-direction: column; gap: 0; width: 100%; margin: 0 0 12px; border-radius: var(--d3-r4); background: var(--d3-surface); box-shadow: var(--d3-shadow-1); text-align: left; overflow: hidden; }
-.cnh-tcr-r { display: grid; grid-template-columns: 104px minmax(0, 1fr); align-items: start; gap: 14px; padding: 15px 18px; }
-.cnh-tcr-r + .cnh-tcr-r { border-top: 1px solid var(--d3-line); }
-.cnh-tcr-r dt { padding-top: 3px; font-size: 13px; font-weight: 600; color: var(--d3-ink-3); }
-.cnh-tcr-r dd { display: flex; flex-direction: column; gap: 3px; margin: 0; }
-.cnh-tcr-r dd b { font-size: 18px; font-weight: 800; letter-spacing: -.02em; color: var(--d3-ink); }
-.cnh-tcr-r dd span { font-size: 12.5px; line-height: 1.55; color: var(--d3-ink-2); word-break: keep-all; }
-.cnh-tcr-n { width: 100%; margin: 0 0 18px; padding: 12px 14px; border-radius: var(--d3-r3); background: var(--d3-mint-tint); font-size: 12.5px; line-height: 1.6; color: var(--d3-ink); text-align: left; word-break: keep-all; }
 @media (prefers-reduced-motion: reduce) {
   .cnh-idc, .cnh-tprog[data-live="true"] i::after, .cnh-tnotice-cur, .cnh-tnotice-btn, .cnh-tp[data-state="turn"] .cnh-tp-mk, .cnh-tp-steps .cnh-step[data-state="me"] i, .cnh-sheet[data-team="true"] .cnh-now[data-who="me"] .cnh-now-h::before { animation: none; }
   .cnh-idc { transform: rotate(-2deg); }
@@ -1182,23 +1174,6 @@
 .cnh-tend-col .cnh-tsv-o:hover { box-shadow: none; transform: none; color: color-mix(in srgb, var(--d3-mint) 62%, #06281f); }
 .cnh-tend-col .cnh-tsv-o:hover i { background: none; box-shadow: inset 0 0 0 5.5px var(--d3-mint); }
 /* 제공량 — 그림: 20시간과 한 주 일곱 칸 / 목록: 가는 줄 셋 */
-.cnh-tart-week { display: flex; flex-direction: column; align-items: center; gap: 16px; }
-.cnh-tart-week p { display: flex; align-items: baseline; gap: 4px; margin: 0; }
-.cnh-tart-week p b { font-size: 54px; line-height: 1; font-weight: 800; letter-spacing: -.04em; color: #15233b; }
-.cnh-tart-week p span { font-size: 20px; font-weight: 800; color: #15233b; }
-.cnh-tart-week p em { margin-left: 12px; padding: 5px 11px; border-radius: 12px; background: var(--d3-surface); box-shadow: 0 10px 20px -12px rgba(16, 40, 60, .4), 0 0 0 1px rgba(18, 24, 38, .05); font-style: normal; font-size: 12px; font-weight: 700; color: color-mix(in srgb, var(--d3-mint) 62%, #06281f); }
-.cnh-tart-week ol { display: flex; gap: 7px; margin: 0; padding: 0; list-style: none; }
-.cnh-tart-week li { display: flex; flex-direction: column; align-items: center; gap: 6px; }
-.cnh-tart-week li i { width: 44px; height: 30px; border-radius: 9px; background: var(--d3-mint); box-shadow: 0 8px 14px -10px color-mix(in srgb, var(--d3-mint) 90%, #000); animation: cnh-tart-fill .45s calc(.15s + var(--i) * .07s) cubic-bezier(.2, .9, .3, 1) backwards; }
-.cnh-tart-week li span { font-size: 11.5px; font-weight: 600; color: var(--d3-ink-3); }
-.cnh-tend-col .cnh-tcr { margin: 0; border: 0; border-top: 1px solid var(--d3-line); border-radius: 0; background: none; box-shadow: none; }
-.cnh-tend-col .cnh-tcr-r { display: flex; align-items: center; gap: 12px; min-height: 50px; padding: 0 4px; border-bottom: 1px solid var(--d3-line); }
-.cnh-tend-col .cnh-tcr-r + .cnh-tcr-r { border-top: 0; }
-.cnh-tend-col .cnh-tcr-r dt { flex: none; width: 92px; padding: 0; font-size: 13.5px; font-weight: 600; color: var(--d3-ink-3); }
-.cnh-tend-col .cnh-tcr-r dd { flex: 1; flex-direction: row; align-items: baseline; justify-content: space-between; gap: 12px; }
-.cnh-tend-col .cnh-tcr-r dd b { font-size: 16px; }
-.cnh-tend-col .cnh-tcr-r dd span { font-size: 12.5px; color: var(--d3-ink-3); text-align: right; }
-.cnh-tend-col .cnh-tcr-n { margin: 12px 0 20px; padding: 0; border-radius: 0; background: none; font-size: 12.5px; line-height: 1.55; color: var(--d3-ink-3); }
 /* 슬랙에서 부르기 — 그림: 채널에 올라온 리브의 첫 인사와 입력 칸 */
 .cnh-tart-sl { width: min(380px, calc(100% - 48px)); padding: 12px 14px 14px; border-radius: 16px; background: var(--d3-surface); box-shadow: 0 22px 44px -24px rgba(16, 40, 60, .45), 0 0 0 1px rgba(18, 24, 38, .05); text-align: left; }
 .cnh-tart-ch { margin: 0 0 10px; padding-bottom: 8px; border-bottom: 1px solid var(--d3-line); font-size: 12.5px; font-weight: 800; color: var(--d3-ink); }
@@ -1215,7 +1190,6 @@
 @keyframes cnh-tart-fill { from { opacity: 0; transform: scaleY(.2); } }
 @keyframes cnh-tart-blink { 50% { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .cnh-tart * { animation: none !important; } }
-@media (max-width: 640px) { .cnh-tend-col .cnh-tend-t { font-size: 23px; } .cnh-tend-col .cnh-tsv { grid-template-columns: minmax(0, 1fr); } .cnh-tart-week li i { width: 34px; } .cnh-tend-col .cnh-tcr-r dd span { display: none; } }
 
 /* ── (#6584 원준 2026-12-22) 팀 차례의 여러 개 고르기 — 카드 대신 검색되는 체크박스 목록. ── */
 .cnh-ask-tools, .cnh-ask-sel, .cnh-ask-none { display: none; }

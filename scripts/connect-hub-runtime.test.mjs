@@ -3883,14 +3883,14 @@ async function PAGE_MAIN() {
       for (let i = 0; i < 20 && !seenToast; i++) { seenToast = toasts(); if (!seenToast) await sleep(25); }
       await sleep(200);
       const done = { plan: planNow(), toasts: seenToast, starts: D.start.length, face: teamFace() };
-      //  (#6584 6판) 끝 흐름 — 사원증 → 유입 설문 → 무료 제공량. 한 일의 목록은 없다.
+      //  (#6584 6판) 끝 흐름 — 사원증 → 유입 설문 → 슬랙에서 부르기. 한 일의 목록은 없다.
       const endFace = () => ({ stage: q(".cnh-tend")?.dataset.stage ?? null, card: !!q(".cnh-idc"), name: q(".cnh-idc-name")?.firstChild?.textContent ?? null,
-        opts: qa(".cnh-tsv-o").map((x) => x.dataset.id), rows: qa(".cnh-tcr-r dd b").map((x) => x.textContent), pct: vis(".cnh-tpct"), notice: vis(".cnh-tnotice") });
+        opts: qa(".cnh-tsv-o").map((x) => x.dataset.id), pct: vis(".cnh-tpct"), notice: vis(".cnh-tnotice") });
       const end = { card: endFace() };
       q('.cnh-tend-go[data-act="next"]').click(); await sleep(60);
       end.survey = endFace(); end.before = (srv.surveys || []).slice();
       q('.cnh-tsv-o[data-id="linkedin"]').click(); await sleep(120);
-      end.credit = endFace(); end.sent = (srv.surveys || []).slice();
+      end.slack = endFace(); end.sent = (srv.surveys || []).slice();
       //  다시 그려도(서버 값이 또 온다) 걸음이 처음으로 돌아가지 않는다.
       await sleep(1200); end.after = endFace().stage;
       done.end = end;
@@ -4010,7 +4010,7 @@ t("TL3 ★ 슬랙이 이미 이어져 있으면 AI 팀원 칸만 — 그 절차�
   assert.deepEqual([r.done.end.card.stage, r.done.end.card.card, r.done.end.card.name, r.done.end.card.pct, r.done.end.card.notice], ["card", true, "리브", false, false], "★ 서버가 끝남으로 답했는데 사원증이 서지 않았다");
   assert.equal(r.done.end.survey.stage, "survey"); assert.equal(r.done.end.survey.opts.length, 12); assert.deepEqual(r.done.end.before, [], "고르기 전에는 보내지 않는다");
   assert.deepEqual(r.done.end.sent, ["linkedin"], "★ 고른 유입 경로를 한 번 보낸다");
-  assert.deepEqual([r.done.end.credit.stage, r.done.end.credit.rows, r.done.end.after], ["credit", ["주 20시간", "5GB", "내 구독"], "credit"], "설문 뒤 무료 제공량 · 다시 그려도 그 자리");
+  assert.deepEqual([r.done.end.slack.stage, r.done.end.after], ["slack", "slack"], "설문 뒤 슬랙에서 부르기(무료 제공량 장은 뺐다 — 원준 2026-12-22) · 다시 그려도 그 자리");
   assert.match(r.done.toasts, /슬랙에 리브가 들어왔어요/);
   assert.equal(r.done.starts, 1, "끝난 뒤 같은 일을 또 맡겼다");
   assert.deepEqual([r.first.face.bar, r.first.face.n, r.first.face.ai, r.first.face.aiT, r.first.face.chips], [["done", "done", "now"], "2 / 2", "doing", "리브가 슬랙에 들어오는 중", ["now", "wait", "wait"]]);

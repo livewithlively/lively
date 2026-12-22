@@ -36,16 +36,6 @@ export const TEAM_UI_COPY = {
     ['youtube', '유튜브'], ['instagram', '인스타그램'], ['search', '검색(구글 · 네이버)'], ['ai', 'AI에게 물어봄'],
     ['community', '커뮤니티 · 오픈채팅'], ['newsletter', '뉴스레터 · 블로그'], ['event', '행사 · 데모데이'], ['other', '기타'],
   ] as ReadonlyArray<readonly [string, string]>,
-  creditT: ['리브는 매주 ', '20시간', ' 무료로 일해요'] as const,
-  creditS: '카드 등록 없이 시작해요. 다 쓰면 다음 월요일 0시에 다시 차요.',
-  creditRows: [
-    ['중앙 컴퓨터', '주 20시간', '리브가 일하는 클라우드 컴퓨터'],
-    ['저장 공간', '5GB', '슬랙 대화와 문서를 모아 두는 자리'],
-    ['생각하는 AI', '내 구독', '연결한 Claude · ChatGPT'],
-  ] as ReadonlyArray<readonly [string, string, string]>,
-  creditDays: ['월', '화', '수', '목', '금', '토', '일'] as const, creditRefill: '매주 월요일에 다시 차요',
-  creditNote: '내 컴퓨터의 Lively 앱에서 하는 작업은 이 시간에서 빠지지 않아요.',
-  creditGo: '계속',
   slackT: ['이제 슬랙에서 ', '@리브', '를 불러 보세요'] as const,
   slackS: '리브가 첫 인사를 올린 채널에서 바로 말을 걸 수 있어요.',
   slackCh: '# 우리 팀', slackHi: '안녕하세요, 오늘부터 함께 일하게 된 리브예요. 필요한 일이 있으면 @리브 로 불러 주세요.',
@@ -123,7 +113,7 @@ function surveyLogo(id: string): HTMLElement {
   return n;
 }
 
-export type TeamEndStage = 'card' | 'survey' | 'credit' | 'slack';
+export type TeamEndStage = 'card' | 'survey' | 'slack';
 
 /**
  * 끝 흐름 — 사원증 → 유입 설문 → 무료 제공량 → 슬랙에서 부르기. 한 번 만들면 같은 노드를 계속 쓴다(다시 그려도 걸음이 처음으로 돌아가지 않게).
@@ -138,7 +128,7 @@ export function teamEndFlow(o: { ws: string; date?: Date; survey(id: string, lab
   const head = (t: readonly [string, string, string], sub: string): HTMLElement[] => [
     el('h3', { class: 'cnh-tend-t' }, t[0], el('em', { text: t[1] }), t[2]) as HTMLElement, el('p', { class: 'cnh-tend-s', text: sub }) as HTMLElement];
   const dots = (): HTMLElement => el('ol', { class: 'cnh-tend-dots', 'aria-hidden': 'true' },
-    ...(['card', 'survey', 'credit', 'slack'] as const).map((s) => el('li', { 'data-on': s === stage ? 'true' : 'false' }))) as HTMLElement;
+    ...(['card', 'survey', 'slack'] as const).map((s) => el('li', { 'data-on': s === stage ? 'true' : 'false' }))) as HTMLElement;
   function paint(): void {
     node.dataset.stage = stage;
     if (stage === 'card') {
@@ -156,19 +146,9 @@ export function teamEndFlow(o: { ws: string; date?: Date; survey(id: string, lab
           ...([['linkedin', '링크드인'], ['friend', '지인 추천'], ['search', '검색'], ['youtube', '유튜브']] as const).map(([k, t], i) => el('span', { class: 'cnh-tart-chip', 'data-n': String(i), style: `--i:${i}` }, surveyLogo(k), t))),
         head(C.surveyT, C.surveyS),
         el('div', { class: 'cnh-tsv', role: 'group', 'aria-label': C.surveyT.join('') }, ...C.surveyOpts.map(([id, label]) =>
-          el('button', { class: 'cnh-tsv-o', type: 'button', 'data-id': id, onclick: () => { try { o.survey(id, label); } catch (_) { /* 비치명 */ } go('credit'); } },
+          el('button', { class: 'cnh-tsv-o', type: 'button', 'data-id': id, onclick: () => { try { o.survey(id, label); } catch (_) { /* 비치명 */ } go('slack'); } },
             surveyLogo(id), el('span', { text: label }), el('i', { 'aria-hidden': 'true' })))),
-        el('button', { class: 'cnh-tend-skip', type: 'button', text: C.surveySkip, onclick: () => go('credit') }),
-        dots()));
-    } else if (stage === 'credit') {
-      node.replaceChildren(col(
-        art('credit', el('div', { class: 'cnh-tart-week' },
-          el('p', {}, el('b', { text: '20' }), el('span', { text: '시간' }), el('em', { text: C.creditRefill })),
-          el('ol', {}, ...C.creditDays.map((d, i) => el('li', { style: `--i:${i}` }, el('i', {}), el('span', { text: d })))))),
-        head(C.creditT, C.creditS),
-        el('dl', { class: 'cnh-tcr' }, ...C.creditRows.map(([k, v, d]) => el('div', { class: 'cnh-tcr-r' }, el('dt', { text: k }), el('dd', {}, el('b', { text: v }), el('span', { text: d }))))),
-        el('p', { class: 'cnh-tcr-n', text: C.creditNote }),
-        el('button', { class: 'cnh-tend-go', type: 'button', 'data-act': 'next', text: C.creditGo, onclick: () => go('slack') }),
+        el('button', { class: 'cnh-tend-skip', type: 'button', text: C.surveySkip, onclick: () => go('slack') }),
         dots()));
     } else {
       node.replaceChildren(col(
