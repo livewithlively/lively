@@ -777,14 +777,15 @@ function unwrapContext(raw) {
   return raw;
 }
 
-function mergePreToolUse(outputs, relay) {
+//  own — 러너가 스스로 내는 결정(#6704). 조직 정책의 거르기를 받지 않고 훅들의 결정과 함께 가장 엄한 쪽으로 합친다.
+function mergePreToolUse(outputs, relay, own = "") {
   let best = null; const reasons = []; const ctxs = [];
-  for (const raw of outputs) {
+  for (const raw of own ? [own, ...outputs] : outputs) {
     const h = hookOutputOf(raw);
     if (!h) continue; // 비JSON stdout 은 PreToolUse 에서 하네스도 무시 → 버린다(호출부가 별도로 보고)
     if (h.additionalContext) ctxs.push(String(h.additionalContext));
     const d = h.permissionDecision;
-    if (!d || !RANK[d] || !relay.includes(d)) continue; // 정책상 전파 안 하는 결정은 무시
+    if (!d || !RANK[d] || (raw !== own && !relay.includes(d))) continue; // 정책상 전파 안 하는 결정은 무시
     if (!best || RANK[d] > RANK[best]) { best = d; reasons.length = 0; }
     if (RANK[d] === RANK[best] && h.permissionDecisionReason) reasons.push(String(h.permissionDecisionReason));
   }
@@ -1013,15 +1014,15 @@ async function main() {
     }
   }
   //  #6704 — 끊기면 중앙이 이어받는 세션의 바깥 동작은 부르기 전에 중앙에 적는다(effect-gate.mjs). 조직 훅보다 먼저 본다 — 막힌 동작에 조직 훅을 돌리지 않는다.
+  let asking = "";
   if (EVENT === "PreToolUse" || EVENT === "PostToolUse") {
     const at = { env: process.env, lively: LIVELY, post: postEffect };
     const told = EVENT === "PreToolUse" ? await beforeEffect(input, at) : await afterEffect(input, at);
+    const say = (permissionDecision, permissionDecisionReason) => JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision, permissionDecisionReason } });
+    if (told?.deny) { process.stdout.write(say("deny", told.deny) + "\n"); return; }
+    //  사람에게 다시 묻는 것은 막는 것이 아니다 — 조직 훅도 보고, 더 엄한 결정이 있으면 그것을 따른다.
     //  codex 의 PreToolUse 는 ask 를 받지 않는다 — 그쪽 승인 정책이 같은 동작을 다시 묻는다.
-    const permissionDecision = told?.deny ? "deny" : told?.ask && harness(HARNESS).id === "claude" ? "ask" : "";
-    if (permissionDecision) {
-      process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision, permissionDecisionReason: told[permissionDecision] } }) + "\n");
-      return;
-    }
+    if (told?.ask && harness(HARNESS).id === "claude") asking = say("ask", told.ask);
   }
   //  #6302 — codex 의 승인 요청으로 불린 Notification(위 «codex 의 확인 필요» 머리말): 자동 검토가 답하는 요청이면 사람에게 안 뜨므로
   //   여기서 끝낸다(목록도 묻지 않는다). 사람에게 묻는 요청이면 훅들이 받을 입력을 Claude 의 Notification 모양으로 바꾼다.
@@ -1046,7 +1047,7 @@ async function main() {
   }
   const relay = cfg.relay.filter((d) => RANK[d]); // 잡값 방어
   const hooks = cfg.hooks.filter((hk) => hk && (hk.event === EVENT) && matches(hk, toolName) && picked(hk));
-  if (!hooks.length) return emitContext(late);
+  if (!hooks.length && !asking) return emitContext(late);
 
   // 하네스가 밀어 넣은 프롬프트(작업 끝 알림·하위 에이전트 보고 등)면 훅 입력에 표시를 싣는다. 걸러 내지는 않는다 —
   //  공유폴더 동기화처럼 매 제출마다 돌아야 하는 훅이 있어서, 사람 의도에 반응하는 훅만 이 값을 보고 빠진다.
@@ -1092,7 +1093,7 @@ async function main() {
   // PreToolUse 는 결정 이벤트 — 파싱·병합해 단일 결정 JSON 으로 전파(exit 0 + JSON stdout = 하네스 계약).
   //  훅이 죽었으면 systemMessage 로 사용자에게도 알린다(조용한 죽음 방지 — 이 이벤트는 이미 JSON 출력이라 무위험).
   if (EVENT === "PreToolUse") {
-    const decision = mergePreToolUse(outputs, relay);
+    const decision = mergePreToolUse(outputs, relay, asking);
     const payload = decision ? { hookSpecificOutput: decision } : {};
     if (notable.length) payload.systemMessage = `Lively 커스텀 훅 실패: ${notable.map((f) => `${f.hook_id}(${f.reason})`).join(", ")}`;
     if (decision || notable.length) process.stdout.write(JSON.stringify(payload) + "\n");

@@ -41,7 +41,7 @@ import {
 import { execSeat } from "./exec-seat.js";   // #6704 — 실행 자리(시도 · 임대 · 이어 열기)
 import { nodeSeatHost } from "./exec-host.js";
 import { runPack } from "./workspace-jobs.js";
-import { enforceLeases, ensureGuard } from "./lease-guard.js";
+import { keepGuarded } from "./lease-guard.js";
 import { RENEW_MS } from "../agent-runtime/lease-terms.js";
 import { statePushKind, pushesStateAfter } from "./state-freshness.js";   // #2600 T2 d6 — «봤는데 그대로» 는 침묵이 아니라 박동 · 아웃박스 걸음은 강제 push 면제(#3773)
 // 위탁 태스크(P2) — 러너/리소스 샘플러는 중앙(게이트웨이 내장 노드)과 공유(node/tasks.ts).
@@ -936,6 +936,7 @@ function connect(): void {
     // #1713 — 게이트웨이가 알려준 서빙 지문. 내가 낡았으면 스스로 받아 교체하고 종료한다(런처가 되살린다).
     if (m.t === "helloOk") {
       connected = true;
+      if (m.lease !== true) void seat.park().catch(() => undefined);   // #6704 — 임대를 모르는 옛 서버다(protocol HelloOkMsg)
       void maybeSelfUpdate(m.agentVerLatest);
       if (!selfUpdating) void checkNodeCodex(reported.includes("codex"), true);
       return;
@@ -989,11 +990,6 @@ function connect(): void {
     const seats = await seat.leaseAsk();
     holding = seats.length > 0;
     if (!holding) return;
-    //  감시가 죽었으면 다시 띄운다. 띄우지 못하는 동안은 에이전트가 대신 만료를 본다.
-    if (!await ensureGuard().catch(() => false)) {
-      logger.warn("임대 감시를 띄우지 못했다 — 에이전트가 대신 본다");
-      await enforceLeases();
-    }
     if (ws.readyState !== WebSocket.OPEN) return;
     const at = Date.now();
     leaseAsks.add(at);
@@ -1170,4 +1166,11 @@ function applyMux(plan: ReturnType<typeof planNodeMux>): void {
 //   이 프로세스의 PATH 는 런처가 뜬 때의 것이다 — 그 뒤 깔린 claude · codex 의 자리를 여기서 더한다.
 await applyFreshPath("boot").catch(() => false);
 await killEmptyTmuxServer();
+// 임대 감시(#6704) — 연결과 무관하게 본다. 끊긴 채로 다시 뜬 에이전트도, 감시가 죽은 컴퓨터도 맡은 임대가 끝나면 그 세션을 멈춰야 한다.
+const watchLeases = (): void => {
+  void keepGuarded().then((ok) => { if (!ok) logger.warn("임대 감시를 띄우지 못했다 — 에이전트가 대신 본다"); }).catch(() => undefined);
+};
+watchLeases();
+setInterval(watchLeases, 10_000).unref();
+
 connect();

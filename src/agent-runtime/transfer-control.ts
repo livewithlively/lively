@@ -7,7 +7,7 @@ import { samePlace, transfers, unfit, type Attempt, type Candidate, type Locatio
 import { HttpError } from "../http-error.js";
 import { attemptCanWrite, extendSeat, finishTransferSource, lastTransfer, moveNote, noteMove, pendingTransfers, replayedEffects, transferFor, transferJournal } from "./turn-transfer-store.js";
 import { lastConfirmed, leaseOf, noteLease, overdueLeases, revokeLease, type LeaseRow } from "./execution-lease.js";
-import { LEASE_GRACE_MS } from "./lease-terms.js";
+import { LEASE_GRACE_MS, LEASE_MS } from "./lease-terms.js";
 import { movedText, recoveredText } from "./transfer-texts.js";
 import { logger } from "../log.js";
 import { one, itemsPool } from "../db/client.js";
@@ -114,7 +114,7 @@ function nudge(h:TransferBackend,id:string,spentAt=0) {
   const left=spentAt-Date.now()+500, wait=left>0 ? Math.min(NUDGE_MS[n]!,left) : NUDGE_MS[n]!;
   h.later(async()=>{
     const m=await transferJournal().load(id);
-    if (m && m.stage!=="running" && !(m.stage==="aborted" && !m.releasePending)) await carryOn(h,m);
+    if (m && (m.stage==="running" ? h.finished && !(await moveNote(id))?.told : m.stage!=="aborted" || m.releasePending)) await carryOn(h,m);
     else nudges.delete(id);
   },wait);
 }
@@ -289,8 +289,9 @@ export async function takeOver(l:LeaseRow,force=false):Promise<"started"|"idle"|
   if (!h) return "unavailable";
   const a=await h.resolve(l.run);
   if (!a || a.attempt!==l.attempt || a.place.kind!=="node" || a.place.id!==l.node) {
-    // 세션이 끝났거나 이미 다른 자리로 갔다. 남은 임대만 거둔다.
-    if (!a) await revokeLease(itemsPool,{run:l.run,attempt:l.attempt,place:{kind:"node",id:l.node}});
+    // 세션이 끝났거나 이미 다른 자리로 갔다. 남은 임대를 거둔다. 지금 그 자리에서 열고 있는 이동의 것이면 그 이동이 정한다.
+    const m=await lastTransfer(l.run);
+    if (!m || m.to.attempt!==l.attempt || m.stage==="aborted") await revokeLease(itemsPool,{run:l.run,attempt:l.attempt,place:{kind:"node",id:l.node}});
     return "stale";
   }
   const open=await transferFor(a), idle=!await h.pendingWork?.(a,l);
@@ -314,6 +315,9 @@ export async function takeOver(l:LeaseRow,force=false):Promise<"started"|"idle"|
   await drive(h,m.id);
   return "started";
 }
-export async function takeOverOverdue() {
+const STARTED=Date.now()-process.uptime()*1000;
+/** 방금 다시 뜬 게이트웨이는 노드가 다시 붙어 갱신할 틈을 준다. 그 전에 보면 멀쩡히 도는 세션이 모두 끊긴 것으로 보인다. */
+export async function takeOverOverdue(now=Date.now()) {
+  if (now-STARTED<LEASE_MS+LEASE_GRACE_MS) return;
   for (const l of await overdueLeases()) await takeOver(l).catch(e=>logger.warn({err:(e as Error).message,session:l.run},"이어받기를 다음 정비로 미룬다"));
 }

@@ -22,10 +22,25 @@ const LOCAL_TOOLS = new Set(["Read", "Grep", "Glob", "LS", "Edit", "MultiEdit", 
   "ExitWorktree", "LSP", "ListMcpResourcesTool", "ReadMcpResourceTool", "apply_patch", "update_plan", "view_image", "write_stdin"]);
 const SHELL_TOOLS = new Set(["Bash", "PowerShell", "shell", "shell_command", "local_shell", "exec_command", "run_terminal_cmd", "run_shell_command"]);
 const READS = /(?:^|[_-])(?:get|list|search|read|fetch|query|find|grep|view|status|whoami|describe|inspect|show|check|count|diff|history|preview|lookup|screenshot|snapshot)(?:[_-]|$)/i;
+// 읽는 말과 쓰는 말이 함께 있으면(create-view, status_set, post_status) 쓰는 도구다.
+const CHANGES = new RegExp("(?:^|[_-])(?:" + ("create set send post put add insert update upsert edit write save append patch delete remove trash purge archive restore move rename copy duplicate upload submit "
+  + "publish deploy release reply forward comment react notify invite assign share grant revoke approve reject resolve close reopen merge run start stop cancel trigger execute schedule install enable "
+  + "disable connect disconnect link unlink attach detach label unlabel mark unmark import apply record propose mint").replaceAll(" ", "|") + ")(?:[_-]|$)", "i");
 const LOCAL_CMD = new Set(("cd ls pwd cat head tail less more wc sort uniq cut tr awk sed grep egrep fgrep rg ag find fd tree stat file du df echo printf true false test [ [[ sleep date which "
   + "type command export set unset mkdir rmdir touch cp mv rm ln chmod chown tar zip unzip gzip gunzip diff patch cmp md5 md5sum shasum sha256sum jq yq tee basename dirname realpath readlink seq "
   + "ps top kill pkill lsof uname hostname whoami id for while until do done if then else elif fi case esac return exit wait read local declare "
   + "tsc eslint prettier biome vitest jest mocha pytest ruff mypy black gofmt rustc rustfmt javac").split(" "));
+// 모르는 하위 명령은 별칭일 수 있다. 바깥 저장소에 쓰지 않는 것만 적는다.
+const LOCAL_GIT = new Set(("add am annotate apply archive bisect blame branch bundle cat-file check-attr check-ignore checkout cherry cherry-pick clean clone commit commit-tree config count-objects "
+  + "describe diff diff-files diff-index diff-tree fetch for-each-ref format-patch fsck gc grep hash-object help init log ls-files ls-remote ls-tree maintenance merge merge-base merge-file merge-tree mv "
+  + "name-rev notes pack-refs prune pull range-diff read-tree rebase reflog remote repack replace rerere reset restore rev-list rev-parse revert rm shortlog show show-branch show-ref sparse-checkout "
+  + "stash status submodule switch symbolic-ref tag update-index update-ref var verify-commit version whatchanged worktree write-tree").split(" "));
+function localGit(rest) {
+  let i = 0;
+  while (rest[i]?.startsWith("-")) i += /^(?:-C|-c|--git-dir|--work-tree|--namespace|--config-env|--super-prefix)$/.test(rest[i]) ? 2 : 1;   // 하위 명령 앞의 전역 옵션
+  const sub = rest[i] ?? "", more = rest.slice(i + 1).join(" ");
+  return !sub || LOCAL_GIT.has(sub) && !/(?:^|\s)(?:foreach|run|--exec|-x)(?:\s|=|$)/.test(more);
+}
 const RUNNER = /^(?:npm|pnpm|yarn|bun)$/, WRITES_OUT = /deploy|release|publish|push|migrat|seed|send|upload|sync/i;
 /** curl · wget 이 무언가를 보내나. 짧은 옵션은 붙여 쓴다(-sXDELETE, -sd x). */
 function httpWrites(rest) {
@@ -43,7 +58,7 @@ function localStep(words) {
   const name = cmd.split("/").pop();
   if (name === "find") return !/-(?:exec|execdir|ok|delete)\b/.test(line) || /-delete\b/.test(line);
   if (LOCAL_CMD.has(name)) return true;
-  if (name === "git") return !/^(?:push|send-email|svn)$/.test(sub);
+  if (name === "git") return localGit(rest);
   if (RUNNER.test(name)) return !/^(?:publish|unpublish|deprecate|dist-tag|owner|access|dlx|exec|x)$/.test(sub) && !WRITES_OUT.test(goals);
   if (name === "node") return /^--(?:test|check)\b/.test(rest[0] ?? "") || rest[0] === "-v" || rest[0] === "--version";
   if (name === "curl" || name === "wget") return !httpWrites(rest);
@@ -51,17 +66,33 @@ function localStep(words) {
     return !WRITES_OUT.test(goals) && !(name === "cargo" && sub === "run") && !(name === "go" && sub === "run");
   return false;
 }
+/** 따옴표 안의 글은 Q 로 바꾸고 주석은 지운다. 주석 속의 따옴표가 다음 줄의 명령을 삼키지 않게 한 글자씩 본다. 닫히지 않은 따옴표면 null. */
+function plain(line) {
+  let out = "";
+  for (let i = 0; i < line.length;) {
+    const c = line[i];
+    if (c === "\\") { out += line[i + 1] === "\n" ? " " : "Q"; i += 2; }
+    else if (c === "'" || c === '"') {
+      let end = i + 1;
+      while (end < line.length && line[end] !== c) end += c === '"' && line[end] === "\\" ? 2 : 1;
+      if (end >= line.length) return null;
+      out += "Q"; i = end + 1;
+    } else if (c === "#" && (!i || /[\s;|&(]/.test(line[i - 1]))) { const end = line.indexOf("\n", i); i = end < 0 ? line.length : end; }
+    else { out += c; i++; }
+  }
+  return out.replace(/\d*[<>]&\d?-?|&>>?/g, " ");   // 2>&1 같은 돌림은 명령을 나누지 않는다
+}
 export function shellWritesOut(command) {
   // 여러 줄 입력(<<EOF)의 본문은 명령이 아니다. 명령 치환 안의 명령은 따로 본다. 안쪽부터 하나씩 꺼낸다.
   let line = String(command).replace(/<<-?\s*(['"]?)(\w+)\1([^\n]*)\n[\s\S]*?\n\s*\2(?=\s|$)/g, "$3 ");
   const lines = [];
   for (let m; (m = /\$\(([^()]*)\)|<\(([^()]*)\)|`([^`]*)`/.exec(line)); line = line.slice(0, m.index) + "X" + line.slice(m.index + m[0].length)) lines.push(m[1] ?? m[2] ?? m[3]);
-  // 따옴표 안과 2>&1 같은 돌림은 명령을 나누지 않는다. 따옴표 안의 글을 명령으로 돌리는 것(bash -c, ssh)은 이름에서 이미 «쓴다» 다.
-  const plain = (l) => l.replace(/'[^']*'|"(?:\\.|[^"\\])*"/g, "Q").replace(/\d*[<>]&\d?-?|&>>?/g, " ");
-  return ![line, ...lines].flatMap((l) => plain(l).split(/&&|\|\||[;|\n&]/)).map((s) => s.trim()).filter(Boolean).every((s) => {
+  // 따옴표 안의 글을 명령으로 돌리는 것(bash -c, ssh)은 이름에서 이미 «쓴다» 다.
+  const parts = [line, ...lines].map(plain);
+  return parts.includes(null) || !parts.flatMap((l) => l.split(/&&|\|\||[;|\n&]/)).map((s) => s.trim()).filter(Boolean).every((s) => {
     const words = s.replace(/^[({\s]+/, "").split(/\s+/);
     while (words.length && (/^\w+=/.test(words[0]) || /^(?:sudo|time|nohup|env|command|exec|then|do|else|!)$/.test(words[0]))) words.shift();
-    return !words.length || /^[)}#]/.test(words[0]) || localStep(words);
+    return !words.length || /^[)}]/.test(words[0]) || localStep(words);
   });
 }
 const shellOf = (input) => { const i = input.tool_input ?? input.toolInput ?? {}; const c = i.command ?? i.cmd; return Array.isArray(c) ? c.join(" ") : typeof c === "string" ? c : ""; };
@@ -74,8 +105,8 @@ export function outward(input) {
     const cmd = shellOf(input).trim();
     return cmd && shellWritesOut(cmd) ? { digest: hash(["shell", cmd]), label: cmd.slice(0, 160) } : null;
   }
-  const bare = tool.split("__").pop();
-  if (READS.test(bare)) return null;
+  const bare = tool.split("__").pop(), name = bare.replace(/([a-z0-9])([A-Z])/g, "$1_$2");
+  if (READS.test(name) && !CHANGES.test(name)) return null;
   const sorted = (v) => Array.isArray(v) ? v.map(sorted) : v && typeof v === "object" ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sorted(v[k])])) : v;
   return { digest: hash([tool, sorted(input.tool_input ?? input.toolInput ?? null)]), label: bare };
 }

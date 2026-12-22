@@ -13,7 +13,7 @@
   "dist/node/proc-control.js",
   "dist/node/proc-identity.js",
   "dist/node/workspace-jobs.js",
-  "dist/node/workspace-pack-cli.js",
+  "dist/node/workspace-pack-job.js",
   "dist/node/workspace-pack.js",
   "dist/org/store/team-access-sql.js",
   "dist/auth/scopes.js",

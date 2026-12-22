@@ -15,14 +15,15 @@ import { mintSessionHookToken, mintSessionMcpToken } from "../terminal/profiles.
 import { forgetMintedTokens } from "../terminal/node-session-token-backfill.js";
 import { getProjectRow } from "../v6/project-store.js";
 import { gatewayUrl } from "../gateway-url.js";
-import type { CreateInput } from "../terminal/catalog.js";
+import { tenantSlug, type CreateInput } from "../terminal/catalog.js";
 import { boxDriver, type BoxDeps, type BoxRow } from "./box-driver.js";
 import { centralSeat } from "./central-seat.js";
 import { seatCall } from "./execution-target.js";
-import { filesByDigest, TICKET_HEADER } from "./transfer-files.js";
+import { filesByDigest, localFiles, TICKET_HEADER } from "./transfer-files.js";
 import { TRANSFER_FILES_PATH } from "./transfer-files-routes.js";
 import { plainOrigin } from "../node/workspace-pack.js";
 import { currentWorkspaceId } from "./ports.js";
+import { inputClosed } from "./turn-transfer-store.js";
 import type { Candidate, Location } from "./turn-transfer.js";
 
 export const MOVABLE_HARNESSES=["claude","codex"];
@@ -110,17 +111,16 @@ const deps:BoxDeps={
     departNodeSession(place.id,session);
   },
   repos:repoSpecs, origins:async()=>(await registered()).map(r=>r.url),
-  // 노드는 바깥 주소로, 중앙은 같은 기계의 자기 주소로 받는다.
-  async filesUrl(place) {
-    if (place.kind==="central") return `http://127.0.0.1:${process.env.PORT||8080}`+TRANSFER_FILES_PATH;
-    const url=await gatewayUrl();
+  async filesWay(place,ticket) {
+    if (place.kind==="central") return {api:localFiles(ticket)};
+    const url=await gatewayUrl(), slug=tenantSlug();
     if (!url) throw Error("워크스페이스의 바깥 주소를 몰라 그 컴퓨터와 파일을 주고받을 수 없습니다");
-    return url.replace(/\/+$/,"")+TRANSFER_FILES_PATH;
+    return {url:url.replace(/\/+$/,"")+TRANSFER_FILES_PATH,headers:{[TICKET_HEADER]:ticket,...(slug?{"x-lively-workspace":slug}:{})}};
   },
+  hold:async a=>(await import("./execution-watch.js")).holdForMove(a),
+  letGo:async a=>(await import("./execution-watch.js")).letGo(a),
   deliver(session,place) { void deliverQueued(session,place).catch(e=>logger.warn({session,err:(e as Error).message},"옮긴 세션에 밀린 말을 전하지 못했다. 정비가 다시 한다")); },
 };
-export { TICKET_HEADER };
-
 /** 옮긴 세션의 입력함을 차례로 비운다. 노드로 간 말은 입력함 배달자가 전하지 않으므로 여기서 전한다. */
 const delivering=new Map<string,Promise<void>>();
 export async function deliverQueued(session:string,place:Location):Promise<void> {
@@ -131,13 +131,17 @@ export async function deliverQueued(session:string,place:Location):Promise<void>
   }
   const running=delivering.get(session);
   if (running) return running;
+  const back=(id:unknown)=>itemsPool.query("UPDATE org_session_outbox SET status='queued',updated_at=now() WHERE id=$1 AND status='sending'",[id]);
   const job=(async()=>{
     const {sendToNode}=await import("../terminal/deliver-prompt.js");
+    // 모델·생각 깊이 바꾸기는 중앙 화면에 치는 명령이다. 다른 컴퓨터에서는 말로 전해진다.
+    await itemsPool.query("UPDATE org_session_outbox SET status='failed',last_error='컴퓨터를 바꾸는 동안 온 설정 변경은 적용하지 못했어요. 다시 골라 주세요',updated_at=now() WHERE session_id=$1 AND status='queued' AND kind<>'prompt'",[session]);
     for (;;) {
       const next=await one(itemsPool,`UPDATE org_session_outbox SET status='sending',attempts=attempts+1,updated_at=now() WHERE id=(
         SELECT id FROM org_session_outbox WHERE session_id=$1 AND status='queued' ORDER BY seq,id LIMIT 1)
         AND NOT EXISTS(SELECT 1 FROM org_session_outbox WHERE session_id=$1 AND status='sending') RETURNING id,text`,[session]);
       if (!next) return;
+      if (await inputClosed(session)) { await back(next.id); return; } // 옮기려고 멈춘 판이다. 도착하거나 그만두면 다시 깨운다.
       // 보냈는지 모르면 다시 보내지 않는다. 보내기 전에 막힌 것만 줄에 되돌린다.
       const sent=await sendToNode(place.id,session,String(next.text)).then(()=>true as const,(e:Error & {sent?:boolean})=>e);
       const unsent=sent!==true && sent.sent===false;

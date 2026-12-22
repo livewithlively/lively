@@ -1,7 +1,10 @@
 // #6704. 옮기거나 확정할 작업 폴더의 판을 중앙에 둔다. 파일은 지문으로 저장하므로 바뀐 것만 오간다.
 // 보내고 받는 쪽은 한 번 쓰는 표(ticket)만 가진다. 세션 토큰을 쓰면 실행권을 거두는 순간 복원도 막힌다.
 import { createHash, randomBytes } from "node:crypto";
+import { createWriteStream } from "node:fs";
+import { readFile } from "node:fs/promises";
 import type { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import { defaultBlobStoreKind, SHA256_RE, storeBlobs, streamBlob } from "../apps/app-blob-store.js";
 import { itemsPool, one, q, withTx, type Db } from "../db/client.js";
 import { HttpError } from "../http-error.js";
@@ -16,7 +19,9 @@ const hash=(raw:string)=>createHash("sha256").update(raw).digest("hex");
 // 목록의 형식은 node/workspace-pack이 정한다. 여기서는 저장에 필요한 칸만 확인한다.
 export interface StoredManifest {
   v:1; digest:string; files:{path:string;size:number;sha256:string;exec:boolean}[]; dirs:string[];
-  repos:{path:string;branch:string|null;head:string;index:string;work:string;origin:string|null;needs:string[];bundle:{sha256:string;size:number}|null}[];
+  repos:{path:string;branch:string|null;head:string;index:string;work:string;origin:string|null;needs:string[];
+    /** 이 판에서 새로 묶은 것과, 그것이 기대는 전체 묶음. 등록되지 않은 저장소를 처음 받는 자리는 둘 다 필요하다. */
+    bundle:{sha256:string;size:number}|null;whole?:{sha256:string;size:number}}[];
   skipped:{path:string;reason:string}[];
 }
 export interface SideEntry { name:string; size:number; sha256:string }
@@ -70,12 +75,12 @@ function manifestOf(v:unknown):StoredManifest {
     m.dirs.every(d=>text(d)) && Array.isArray(m.repos) && m.repos.length<=200 && Array.isArray(m.skipped) &&
     m.files.every(f=>text(f?.path) && size(f.size) && SHA256_RE.test(f.sha256) && typeof f.exec==="boolean") &&
     m.repos.every(r=>text(r?.path) && [r.head,r.index,r.work].every(x=>/^[a-f0-9]{40,64}$/.test(x)) && Array.isArray(r.needs) &&
-      (r.bundle===null || SHA256_RE.test(r.bundle?.sha256) && size(r.bundle.size)));
+      [r.bundle,r.whole??null].every(b=>b===null || SHA256_RE.test(b?.sha256) && size(b.size)));
   if (!ok) throw new HttpError(400,"작업 폴더 목록의 형식이 잘못되었습니다");
   return m;
 }
 const blobsOf=(m:StoredManifest,side:readonly SideEntry[])=>
-  [...new Set([...m.files.map(f=>f.sha256),...m.repos.flatMap(r=>r.bundle?[r.bundle.sha256]:[]),...side.map(f=>f.sha256)])];
+  [...new Set([...m.files.map(f=>f.sha256),...m.repos.flatMap(r=>[r.bundle,r.whole].flatMap(b=>b?[b.sha256]:[])),...side.map(f=>f.sha256)])];
 
 /** 내용이 모두 도착한 판만 저장한다. 그 자리는 이제 이 판을 가진다. */
 export async function saveManifest(t:Pick<Ticket,"run"|"attempt"|"place">,raw:unknown,side:readonly SideEntry[]=[]):Promise<number> {
@@ -133,3 +138,24 @@ export async function manifestFor(t:Ticket):Promise<{manifest:StoredManifest;bas
     WHERE p.run_ref=$1 AND p.place=$2`,[t.run,t.place]);
   return want ? {manifest:want.manifest,base:base?.manifest??null} : null;
 }
+
+/** 중앙 자리가 제 저장소와 주고받는 길. 자기 서버에 HTTP로 묻지 않는다. 워크스페이스는 부른 쪽의 문맥이 정한다. */
+export const localFiles=(raw:string)=>({
+  async json(method:string,path:string,body?:unknown):Promise<unknown> {
+    if (path==="/missing") { await openTicket(raw,"push"); return {missing:await missingBlobs((body as {sha256?:unknown})?.sha256)}; }
+    if (method==="PUT") return {ok:true,id:await saveManifest(await openTicket(raw,"push"),body)};
+    return manifestFor(await openTicket(raw,"pull"));
+  },
+  async upload(b:{file:string;sha256:string}):Promise<void> {
+    await openTicket(raw,"push");
+    const data=await readFile(b.file);
+    if (createHash("sha256").update(data).digest("hex")!==b.sha256) throw Object.assign(Error("읽는 사이 파일이 바뀌었습니다"),{code:"changed-while-reading"});
+    await putBlob(b.sha256,data);
+  },
+  async download(sha:string,file:string):Promise<void> {
+    const b=await blobFor(await openTicket(raw,"pull"),sha);
+    if (!b) throw new HttpError(404,"이 판에 없는 파일입니다");
+    await pipeline(b.stream,createWriteStream(file,{mode:0o600}));
+  },
+  close() {},
+});

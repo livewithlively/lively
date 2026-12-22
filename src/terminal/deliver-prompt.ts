@@ -420,7 +420,7 @@ export async function sendToNode(nodeId: string, sessionId: string, text: string
   return deliverPromptToNode({ harness: harnessKey, stamp: await nodeSessionStamp(nodeId, sessionId) }, {
     chatSend: () => nodeRpc(nodeId, "chatSend", { id: sessionId, text, harness: harnessKey }),
     inject: opts.firstPromptTrustOk === undefined
-      ? () => injectPrompt(sessionId, text, { harness: harnessKey })
+      ? () => injectPrompt(sessionId, text, { harness: harnessKey, nodeId })
       : async () => {
         await nodeRpc(nodeId, "injectFirstPrompt", {
           id: sessionId, harness: harnessKey, text, trustOk: opts.firstPromptTrustOk,

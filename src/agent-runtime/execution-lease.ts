@@ -15,7 +15,7 @@ const COLS=`run_ref AS run, attempt, node_id AS node, (extract(epoch FROM lease_
 const row=(r:Record<string,any>|undefined):LeaseRow|null => r ? {run:r.run,attempt:r.attempt,node:r.node,
   leaseUntil:Math.round(r.lease_until),renewedAt:Math.round(r.renewed_at),revoked:r.revoked,expired:r.expired,state:r.state??{}} : null;
 
-/** 새 시도의 임대를 연다. 같은 실행의 앞선 임대는 거둔 뒤에만 바꿀 수 있다. */
+/** 새 시도의 임대를 연다. 같은 실행의 앞선 임대는 거둔 뒤에만 바꿀 수 있고, 한 번 거둔 시도는 다시 열지 못한다. */
 export async function grantLease(db:Db,a:Pick<Attempt,"run"|"attempt"|"place">,ms=LEASE_MS):Promise<boolean> {
   if (a.place.kind!=="node") return false;
   return !!await one(db,`INSERT INTO org_execution_lease(run_ref,attempt,node_id,lease_until)
@@ -23,7 +23,21 @@ export async function grantLease(db:Db,a:Pick<Attempt,"run"|"attempt"|"place">,m
     ON CONFLICT DO NOTHING RETURNING id`,[a.run,a.attempt,a.place.id,ms]) ||
     !!await one(db,`UPDATE org_execution_lease SET attempt=$2,node_id=$3,revoked_at=NULL,renewed_at=now(),state='{}'::jsonb,
       lease_until=clock_timestamp()+make_interval(secs=>$4::double precision/1000)
-    WHERE run_ref=$1 AND (revoked_at IS NOT NULL OR (attempt=$2 AND node_id=$3)) RETURNING id`,[a.run,a.attempt,a.place.id,ms]);
+    WHERE run_ref=$1 AND CASE WHEN attempt=$2 THEN revoked_at IS NULL AND node_id=$3 ELSE revoked_at IS NOT NULL END RETURNING id`,[a.run,a.attempt,a.place.id,ms]);
+}
+/** 그 컴퓨터가 시작하지 않겠다고 답했다. 쓰는 쪽이 없으므로 지운다. 같은 시도로 다시 해 볼 수 있다. */
+export const dropLease=(a:Pick<Attempt,"run"|"attempt">)=>
+  itemsPool.query("DELETE FROM org_execution_lease WHERE run_ref=$1 AND attempt=$2 AND revoked_at IS NULL",[a.run,a.attempt]).then(()=>undefined);
+/**
+ * 버리기로 한 목적지. 임대를 거두고, 연 적이 없으면 앞으로도 열지 못하게 지난 임대로 적는다. 시작하라는 말은 임대를 연 다음에만 보내므로
+ * 연 적이 없으면 그 컴퓨터는 이 시도를 시작하지 않았다.
+ */
+export async function banLease(a:Pick<Attempt,"run"|"attempt"|"place">):Promise<void> {
+  if (a.place.kind!=="node") return;
+  const v=[a.run,a.attempt,a.place.id], past="clock_timestamp()-interval '1 hour'";
+  if (await one(itemsPool,`INSERT INTO org_execution_lease(run_ref,attempt,node_id,lease_until,revoked_at) VALUES ($1,$2,$3,${past},now()) ON CONFLICT DO NOTHING RETURNING id`,v)) return;
+  await itemsPool.query(`UPDATE org_execution_lease SET revoked_at=now(),attempt=$2,node_id=$3,lease_until=CASE WHEN attempt=$2 THEN lease_until ELSE ${past} END
+    WHERE run_ref=$1 AND CASE WHEN attempt=$2 THEN revoked_at IS NULL ELSE revoked_at IS NOT NULL END`,v);
 }
 
 /** 그 컴퓨터가 청한 갱신. 거두지 않은 자기 시도만 받는다. 끝난 임대도 거두기 전이면 다시 이어진다. */
@@ -61,10 +75,15 @@ export async function leaseSpent(a:Pick<Attempt,"run"|"attempt">):Promise<boolea
     AND lease_until+make_interval(secs=>$3::double precision/1000)<=clock_timestamp()`,[a.run,a.attempt,LEASE_GRACE_MS]);
 }
 
-/** 여유 시간까지 지났는데 갱신되지 않은 시도. 아직 아무도 거두지 않았다. */
+/**
+ * 여유 시간까지 지났는데 갱신되지 않은 시도. 아직 아무도 거두지 않았다. 쉬던 세션과 확정한 적 없는 세션은 할 일이 생길 때까지 뺀다.
+ * 덮어 두고 간 노트북의 세션이 쌓여 방금 끊긴 것을 가리지 않게 한다.
+ */
 export async function overdueLeases(limit=50):Promise<LeaseRow[]> {
-  const rows=await q(itemsPool,`SELECT ${COLS} FROM org_execution_lease WHERE revoked_at IS NULL
-    AND lease_until+make_interval(secs=>$1::double precision/1000)<=clock_timestamp() ORDER BY lease_until LIMIT $2`,[LEASE_GRACE_MS,limit]);
+  const rows=await q(itemsPool,`SELECT ${COLS} FROM org_execution_lease l WHERE revoked_at IS NULL
+    AND lease_until+make_interval(secs=>$1::double precision/1000)<=clock_timestamp()
+    AND (COALESCE(state->>'waiting','') NOT IN ('idle','unconfirmed') OR state->>'waiting'='idle' AND
+      EXISTS(SELECT 1 FROM org_session_outbox o WHERE o.session_id=l.run_ref AND o.status='queued')) ORDER BY lease_until DESC LIMIT $2`,[LEASE_GRACE_MS,limit]);
   return rows.map(r=>row(r)!);
 }
 

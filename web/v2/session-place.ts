@@ -83,6 +83,18 @@ function conflictText(held: PlaceMove['held']): string {
   return '두 컴퓨터에서 다르게 바뀐 파일이 있어요' + (files.length ? `: ${some(files)}.` : '.');
 }
 
+/** 기다려도 풀리지 않는 것 — 무엇을 줄이거나 끝내야 하는지 말한다. */
+function tooMuch(detail: unknown): string {
+  const d = (detail && typeof detail === 'object' ? detail : {}) as { code?: unknown; path?: unknown };
+  const repo = typeof d.path === 'string' && d.path ? cut(d.path, 60) : '';
+  switch (d.code) {
+    case 'too-large': return repo ? `${repo} 저장소가 너무 커서 컴퓨터를 바꿀 수 없어요.` : '프로젝트 폴더가 너무 커서 컴퓨터를 바꿀 수 없어요.';
+    case 'too-many-files': return '프로젝트 폴더에 파일이 너무 많아 컴퓨터를 바꿀 수 없어요.';
+    case 'git-operation': return '병합이나 리베이스를 하던 저장소가 있어요. 그 일을 끝내면 이어가요.';
+    default: return '';
+  }
+}
+
 /** 아직 떠나기 전 — 지금 컴퓨터에서 턴이 끝나고 저장되기를 기다린다. */
 function waitingText(m: PlaceMove, from: string, to: string): string {
   const jobs = jobsOf(m.held?.detail);
@@ -90,7 +102,7 @@ function waitingText(m: PlaceMove, from: string, to: string): string {
     case undefined: case 'changed': case 'not-settled': return `AI가 답을 마치면 ${to}에서 이어가요.`;
     case 'jobs': return `AI가 켜 둔 작업${jobs.length ? `(${some(jobs)})` : ''}이 끝나면 ${to}에서 이어가요.`;
     case 'unreachable': return `지금은 ${from}에서 응답이 없어요.`;
-    case 'files': return conflictText(m.held) || '작업한 파일을 저장하지 못해 다시 시도하고 있어요.';
+    case 'files': return conflictText(m.held) || tooMuch(m.held?.detail) || '작업한 파일을 저장하지 못해 다시 시도하고 있어요.';
     default: return conflictText(m.held) || `준비가 끝나면 ${to}에서 이어가요.`;
   }
 }

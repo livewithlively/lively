@@ -37,14 +37,16 @@ export interface TranscriptWhere { harness:string; conversation:string; dir:stri
 export interface Placing { harness:string; conversation:string; rootKey:string; subpath:string; hostProfile?:boolean; sourceName?:string|null; firstLine?:string|null }
 
 const SIDE_FILES=5_000, SIDE_BYTES=512*1024*1024, CHUNK=512*1024;
-/** 옮기려고 멈춘 채 게이트웨이의 다음 말이 없으면 다시 잇는다. 실행권을 거둔 뒤라면 갱신이 거절돼 끝난다. */
-export const MOVE_FREEZE_MS=180_000;
+/** 옮기려고 멈춘 원본을, 게이트웨이가 «옮기는 중»이라고 하지 않으면 다시 잇는다. 멈추기 직전에 떠난 답이 늦게 올 수 있어 잠깐은 그대로 둔다. */
+export const MOVE_FREEZE_MS=30_000;
 const str=(v:unknown)=>typeof v==="string"?v:"";
 const inside=(root:string,file:string)=>{ const r=path.relative(root,file); return !!r && !r.startsWith("..") && !path.isAbsolute(r); };
 
+// 시작 시각을 읽지 못한 뿌리는 나중에 남의 프로세스와 가릴 수 없다. 그때는 보지 못한 것으로 친다.
 async function rootsOf(h:SeatHost,session:string):Promise<ProcRef[]|null> {
   const [pids,mux]=await Promise.all([h.panes(session),h.mux()]);
-  return pids && Promise.all(pids.map(p=>procRef(p,mux)));
+  const roots=pids && await Promise.all(pids.map(p=>procRef(p,mux)));
+  return roots?.every(r=>r.born) ? roots : null;
 }
 
 export interface SideFile { name:string; size:number; sha256:string }
@@ -128,14 +130,16 @@ export function execSeat(h:SeatHost,dir=execDir()) {
       if (base.frozen==="lease") return {value:{ok:false,code:"expired",...at()}};
       // 확정만 하려고 재는 것이면 사람이 쓰는 세션을 세우지 않는다. 재는 사이 바뀌었는지는 부르는 쪽이 한 번 더 재서 안다.
       if (a.peek===true) return {value:await measured().catch(failed)};
-      // 멈출 수 없는 옛 판은 사람이 치는 글만 막는다. 턴이 끝난 하네스는 그것만으로 새 일을 시작하지 않는다.
-      const hold=await h.holdable(session);
-      await (hold ? freezeSession(session,roots) : h.input(session,false));
+      // 멈추기 전에 적는다. 멈춘 다음에 적으면 그 사이 에이전트가 죽었을 때 멈춘 줄 아무도 모른다.
       const sealed:ExecRecord={...base,attempt,procs:roots,frozen:"move",frozenAt:h.now()};
-      try { return {next:sealed,value:await measured()}; }
-      catch (e) {
-        await release(session,roots);
-        return {value:failed(e)};
+      await writeRecord(sealed,dir);
+      try {
+        // 멈출 수 없는 옛 판은 사람이 치는 글만 막는다. 턴이 끝난 하네스는 그것만으로 새 일을 시작하지 않는다.
+        await (await h.holdable(session) ? freezeSession(session,roots) : h.input(session,false));
+        return {value:await measured()};
+      } catch (e) {
+        await release(session,roots); // 잇지 못하면 여기서 던져진다. 기록이 멈춤으로 남아 다음 갱신이 다시 잇는다.
+        return {next:{...sealed,frozen:null,frozenAt:null},value:failed(e)};
       }
     },dir);
   }
@@ -169,20 +173,23 @@ export function execSeat(h:SeatHost,dir=execDir()) {
   }
 
   // 폐기 → 종료 → 판 닫기. 기록이 없는 세션(이 기능 전에 뜬 것)도 지금 떠 있는 판을 뿌리로 삼아 끝낸다.
-  async function stop(a:Args) {
+  async function stop(a:Args):Promise<Answer> {
     const session=id(a), attempt=attemptOf(a);
-    const roots=await rootsOf(h,session);
+    const [roots,mux]=await Promise.all([rootsOf(h,session),h.mux()]);
     return withRecord<{state:"gone"}|{state:"ending";procs:ProcRef[]}>(session,async r=>{
       const base=r??blankRecord(session,str(a.run)||session);
       // 다른 시도가 이미 이 자리를 쓰고 있으면 그것은 건드리지 않고, 묻는 시도만 폐기로 적는다.
       const other=!!base.attempt && base.attempt!==attempt;
       const next:ExecRecord={...base,retired:[...base.retired.filter(x=>x!==attempt),attempt],
-        ...(other?{}:{attempt:null,leaseUntil:null,frozen:null,frozenAt:null})};
+        ...(other?{}:{attempt:null,leaseUntil:null,frozen:null,frozenAt:null,parked:undefined})};
       if (other) return {next,value:{state:"gone" as const}};
-      return {next,value:{state:"ending" as const,procs:[...base.procs,...(roots??[]).filter(x=>!base.procs.some(p=>p.pid===x.pid))]}};
+      next.procs=[...base.procs,...(roots??[]).filter(x=>!base.procs.some(p=>p.pid===x.pid))];
+      return {next,value:{state:"ending" as const,procs:next.procs}};
     },dir).then(async (v):Promise<Answer>=>{
       if (v.state==="gone") return {state:"gone"};
-      const dead=await killSessionProcs(session,v.procs);
+      // 프로세스를 보지 못하면 던져져 «모른다»가 된다. 끝내다 만 뿌리는 기록에 남아 다음 갱신 때 마저 끝낸다.
+      const dead=await killSessionProcs(session,v.procs,mux).catch(()=>null);
+      if (dead===null) return {state:"unknown"};
       const user={userId:str(a.owner)} as LivelyUser;
       if (roots===null || roots.length) await h.close(user,session).catch(()=>undefined);
       if (!dead) return {state:"still"};
@@ -258,6 +265,8 @@ export function execSeat(h:SeatHost,dir=execDir()) {
       try {
         const made=await h.create(user,input,Array.isArray(a.invites)?a.invites as string[]:[]);
         if (made.id!==session) { await h.close(user,made.id).catch(()=>undefined); return {value:{state:"refused",code:"other-id"}}; }
+        // 띄우는 데 임대보다 오래 걸렸다. 중앙은 이미 다른 자리로 갔을 수 있다.
+        if (late(lease)) { await h.close(user,session).catch(()=>undefined); return {value:{state:"refused",code:"late"}}; }
       } catch (e) {
         if (await h.gone(session).catch(()=>false)) return {value:{state:"refused",code:"create",reason:(e as Error).message.slice(0,200)}};
         return {value:{state:"unknown",code:"create"}};
@@ -285,20 +294,29 @@ export function execSeat(h:SeatHost,dir=execDir()) {
   async function leaseAsk():Promise<{run:string;attempt:string}[]> {
     const out:{run:string;attempt:string}[]=[];
     for (const r of await listRecords(dir)) {
-      if (!r.attempt || (r.leaseUntil===null && r.frozen!=="move")) continue;
+      if (!r.attempt && r.procs.length) { await finishStop(r).catch(()=>undefined); continue; }
+      if (!r.attempt || (r.leaseUntil===null && r.frozen!=="move" && !r.parked)) continue;
       // 스스로 끝난 세션(사람이 닫음, 재부팅)의 임대는 더 청하지 않는다. 하던 일이 있었으면 중앙이 이어받는다.
       if (r.procs.length && await h.gone(r.session).catch(()=>false)) { await retire(r.session,r.attempt); continue; }
       out.push({run:r.run,attempt:r.attempt});
     }
     return out;
   }
+  // 폐기했지만 끝내지 못한 판을 마저 끝낸다. 그 사이 같은 번호로 새로 뜬 판이 있으면 그것은 다른 세션이다. 기록만 지운다.
+  async function finishStop(r:ExecRecord) {
+    const up=await h.panes(r.session);
+    if (up===null) return;
+    const other=up.some(pid=>!r.procs.some(p=>p.pid===pid));
+    if (other || await killSessionProcs(r.session,r.procs,await h.mux())) await withRecord(r.session,async now=>({value:0,next:now && !now.attempt ? {...now,procs:[]} : undefined}),dir);
+  }
   const retire=(session:string,attempt:string)=>withRecord(session,async r=>({value:0,
-    next:r?.attempt===attempt ? {...r,attempt:null,procs:[],leaseUntil:null,frozen:null,frozenAt:null,retired:[...r.retired.filter(x=>x!==attempt),attempt]} : undefined}),dir);
+    next:r?.attempt===attempt ? {...r,attempt:null,procs:[],leaseUntil:null,frozen:null,frozenAt:null,parked:undefined,retired:[...r.retired.filter(x=>x!==attempt),attempt]} : undefined}),dir);
   /**
    * 게이트웨이의 답. ok는 아직 이 컴퓨터의 시도다: 임대를 늘리고 멈춘 것을 잇는다. gone은 다른 자리가 맡았다: 폐기하고 끝낸다.
-   * free는 더는 중앙이 이어받을 세션이 아니다: 임대를 풀고 그대로 둔다. 어디에도 없으면 판정하지 못한 것이라 건드리지 않는다.
+   * free는 더는 중앙이 이어받을 세션이 아니다: 임대를 풀고 그대로 둔다. hold는 옮기는 중이다: 재려고 멈춘 것을 풀지 않는다.
+   * 어디에도 없으면 판정하지 못한 것이라 건드리지 않는다.
    */
-  async function leaseAnswer(from:number,v:{ok:readonly string[];gone:readonly string[];free?:readonly string[]},owner:(session:string)=>string=()=>"") {
+  async function leaseAnswer(from:number,v:{ok:readonly string[];gone:readonly string[];free?:readonly string[];hold?:readonly string[]},owner:(session:string)=>string=()=>"") {
     const ended:string[]=[];
     for (const seen of await listRecords(dir)) {
       if (!seen.attempt) continue;
@@ -307,17 +325,25 @@ export function execSeat(h:SeatHost,dir=execDir()) {
         if (r.state==="gone") ended.push(seen.session);
         continue;
       }
-      const free=!!v.free?.includes(seen.attempt);
+      const free=!!v.free?.includes(seen.attempt), hold=!!v.hold?.includes(seen.attempt);
       if (free || v.ok.includes(seen.attempt)) await withRecord(seen.session,async r=>{
         if (!r || r.attempt!==seen.attempt) return {value:0};
-        const leaseUntil=free || r.leaseUntil===null ? null : Math.max(r.leaseUntil,from+LEASE_MS);
+        const leaseUntil=free || (r.leaseUntil===null && !r.parked) ? null : Math.max(r.leaseUntil??0,from+LEASE_MS);
         // 오래 걸린 답이 이미 지난 임대를 주기도 한다. 그때는 멈춘 채로 두고 다음 답을 기다린다.
-        const thaw=(leaseUntil===null || leaseUntil>h.now()) && (r.frozen==="lease" || (r.frozen==="move" && (free || h.now()-(r.frozenAt??0)>MOVE_FREEZE_MS)));
+        const thaw=(leaseUntil===null || leaseUntil>h.now()) && (r.frozen==="lease" || (r.frozen==="move" && !hold && h.now()-(r.frozenAt??0)>MOVE_FREEZE_MS));
         if (thaw) await release(r.session,r.procs);
-        return {next:{...r,leaseUntil,...(thaw?{frozen:null,frozenAt:null}:{})},value:0};
-      },dir);
+        return {next:{...r,leaseUntil,parked:undefined,...(thaw?{frozen:null,frozenAt:null}:{})},value:0};
+      },dir).catch(()=>undefined); // 한 세션을 잇지 못해도 나머지는 처리한다. 기록이 그대로라 다음 답에 다시 한다.
     }
     return ended;
   }
-  return {adopt,prepareTransfer,resume,read,stop,put,commit,start,observe,leaseAsk,leaseAnswer};
+  /** 임대를 모르는 서버에 붙었다. 갱신해 줄 쪽도 이어받을 쪽도 없으므로 임대를 내려놓고 잇는다. */
+  async function park() {
+    for (const seen of await listRecords(dir)) if (seen.attempt && seen.leaseUntil!==null) await withRecord(seen.session,async r=>{
+      if (!r?.attempt || r.leaseUntil===null) return {value:0};
+      if (r.frozen) await release(r.session,r.procs);
+      return {next:{...r,leaseUntil:null,frozen:null,frozenAt:null,parked:true as const},value:0};
+    },dir).catch(()=>undefined);
+  }
+  return {adopt,prepareTransfer,resume,read,stop,put,commit,start,observe,leaseAsk,leaseAnswer,park};
 }

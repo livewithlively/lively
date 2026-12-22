@@ -7,13 +7,13 @@ import type { CreateInput } from "../terminal/catalog.js";
 import { appendSessionLog, moveSessionLogKey, readSessionLog, sessionLogWatermark } from "../v6/session-log-store.js";
 import { captureConfirmed, type TurnReceipt, type VerifiedTurn } from "./transfer-checkpoint.js";
 import { sha256 } from "./transfer-artifacts.js";
-import { grantLease, lastConfirmed, leaseOf, leaseSpent, revokeLease, saveConfirmed } from "./execution-lease.js";
+import { banLease, dropLease, grantLease, lastConfirmed, leaseOf, leaseSpent, saveConfirmed } from "./execution-lease.js";
 import { blobFor, closeTicket, filesByDigest, issueTicket, latestFiles, missingBlobs, openTicket, placeHolds, putBlob, attachSide,
-  TICKET_HEADER, type FilesVersion, type SideEntry } from "./transfer-files.js";
+  type FilesVersion, type SideEntry } from "./transfer-files.js";
 import type { SeatCall } from "./execution-target.js";
 import type { PortableExecution } from "./portable-transfer.js";
 import { currentWorkspaceId } from "./ports.js";
-import { lastTransfer } from "./turn-transfer-store.js";
+import { lastTransfer, reopened } from "./turn-transfer-store.js";
 import type { Attempt, Candidate, Location, MoveRequest, Seat, Transfer } from "./turn-transfer.js";
 
 export interface BoxRow {
@@ -41,13 +41,18 @@ export interface BoxDeps {
   arriving(place:Location,session:string):void;
   /** 옛 자리에서 떠났다. 옛 목록에 남은 번호를 지운다. */
   departed(place:Location,session:string):void;
-  filesUrl(place:Location):Promise<string>;
+  /** 그 자리가 작업 폴더를 주고받는 길. 노드는 바깥 주소와 표를, 중앙은 제 저장소를 바로 쓰는 함수를 받는다. */
+  filesWay(place:Location,ticket:string):Promise<Record<string,unknown>>;
   /** 그 판에 든 저장소를 새 자리에서 받을 이름과 자격. */
   repos(run:string,digest:string,owner:string,place:Location):Promise<Record<string,unknown>>;
   /** 받는 쪽이 스스로 가져올 수 있는 저장소 주소. 여기 없는 저장소는 역사를 통째로 담는다. */
   origins():Promise<string[]>;
-  /** 새 자리에서 입력함을 비운다. */
+  /** 그 자리에서 입력함을 비운다. */
   deliver(session:string,place:Location):void;
+  /** 옮기는 동안 원본에 임대를 둔다. 도중에 그 컴퓨터가 꺼져도 임대가 끝나면 «더 쓰지 못한다»고 말할 수 있다. */
+  hold(a:Attempt):Promise<void>;
+  /** 옮기지 않기로 했다. 평소에 임대를 두지 않는 세션이면 거둔다. */
+  letGo(a:Attempt):Promise<void>;
   sleep?(ms:number):Promise<void>;
 }
 
@@ -77,9 +82,8 @@ export function boxDriver(d:BoxDeps) {
     const row=await d.row(session);
     if (!row || row.exited || row.superseded || row.incognito || !row.conversation || !MOVABLE_KINDS.has(row.kind || "human")) return null;
     const m=await lastTransfer(session);
-    const attempt=m?.stage==="running" ? m.to.attempt : m && m.stage!=="aborted" ? m.from.attempt : m?.checkpoint ? m.from.attempt : session;
-    const place:Location=m && m.stage!=="running" && (m.stage!=="aborted" || m.checkpoint) ? m.from.place :
-      row.node_id ? {kind:"node",id:row.node_id} : {kind:"central"};
+    const attempt=!m ? session : m.stage==="running" ? m.to.attempt : m.stage==="aborted" ? reopened(m) : m.from.attempt;
+    const place:Location=m && !["running","aborted"].includes(m.stage) ? m.from.place : row.node_id ? {kind:"node",id:row.node_id} : {kind:"central"};
     return {workspace:currentWorkspaceId(),conversation:session,run:session,attempt,place,identity:row.owner,account:"own",audience:"private",harness:row.harness};
   }
 
@@ -129,7 +133,7 @@ export function boxDriver(d:BoxDeps) {
   async function files(seat:SeatCall,place:Location,args:Record<string,unknown>,ticket:string) {
     const job=sha256(ticket).slice(0,24);
     try {
-      let r=await seat("files",{...args,job,url:await d.filesUrl(place),headers:{[TICKET_HEADER]:ticket}},60_000);
+      let r=await seat("files",{...args,job,...await d.filesWay(place,ticket)},60_000);
       for (const until=d.now()+20*60_000;r.state==="running";r=await seat("filesStatus",{job})) {
         if (d.now()>until) throw new Hold("files-timeout");
         await sleep(r.waitMs ?? 300);
@@ -145,7 +149,7 @@ export function boxDriver(d:BoxDeps) {
       return NO_FILES;
     }
     const r=await files(seat,a.place,{action:"push",...root,...ref(a),cwd:row.subpath,origins:await d.origins()},await issueTicket(a,"push"));
-    if (r.ok!==true) throw new Hold("files",{code:r.code,...(r.conflicts?{conflicts:r.conflicts}:{})});
+    if (r.ok!==true) throw new Hold("files",{code:r.code,...(r.path?{path:r.path}:{}),...(r.conflicts?{conflicts:r.conflicts}:{})});
     await attachSide(a,String(r.digest),String(r.digest),side);
     return String(r.digest);
   }
@@ -232,11 +236,11 @@ export function boxDriver(d:BoxDeps) {
         // 이어 열기에 실패하면 하네스는 곧 끝나고 런처 셸만 남는다. 잠깐 뒤에도 하네스가 있는지 본다.
         await sleep(2_500);
         const seen=await seat("observe",ref(to)).catch(()=>null);
-        if (seen?.state==="running" && seen.harness===false) { await note(m.id,{held:{code:"harness-exited"}}); await seat("stop",ref(to)).catch(()=>undefined); return "refused"; }
+        if (seen?.state==="running" && seen.harness===false) { await note(m.id,{held:{code:"harness-exited"}}); await driver.stop(to); return "refused"; }
         return seen?.state==="gone" ? "refused" : "running";
       }
       await note(m.id,{held:{code:"start-"+(r.code??r.state),detail:r.reason}});
-      if (r.state==="refused" && to.place.kind==="node") await revokeLease(itemsPool,to);
+      if (r.state==="refused") await dropLease(to);
       return r.state==="refused" ? "refused" : "unknown";
     } catch (e) {
       const h=e instanceof Hold ? {code:e.code,detail:e.detail} : {code:"unreachable",detail:(e as Error).message.slice(0,200)};
@@ -256,6 +260,14 @@ export function boxDriver(d:BoxDeps) {
     } finally { await closeTicket(ticket).catch(()=>undefined); }
   }
 
+  /** 대화 원문이 지금 있는 자리. 앞서 고른 목적지로 원문을 옮긴 직후 게이트웨이나 그 컴퓨터가 멈췄으면 떠난 자리에 없다. */
+  async function logKey(m:Transfer,conversation:string):Promise<string|null> {
+    const keys=[nodeKey(m.from.place),...(await q(itemsPool,"SELECT payload->'to'->'place'->>'id' AS id FROM org_execution_transfer WHERE run_ref=$1 AND from_attempt=$2 ORDER BY id DESC",
+      [m.from.run,m.from.attempt])).map(r=>String(r.id??""))];
+    for (const k of new Set(keys)) if (await sessionLogWatermark(k,conversation)) return k;
+    return null;
+  }
+
   const driver:PortableExecution={
     now:d.now, resolve,
     async current(a) {
@@ -273,6 +285,10 @@ export function boxDriver(d:BoxDeps) {
     release:async()=>undefined,
     async boundary(m) {
       try {
+        // 표시를 먼저 하고 «보내는 중»인 말이 있나 본다. 보내는 쪽은 행을 먼저 잡고 이 표시를 본다. 막힌 판에 친 글은 사라진다.
+        await note(m.id,{sealed:true});
+        if (await one(itemsPool,"SELECT 1 FROM org_session_outbox WHERE session_id=$1 AND status='sending' LIMIT 1",[m.from.run])) throw new Hold("sending");
+        await d.hold(m.from);
         const r=await measure(m.from,true);
         await note(m.id,{held:null,measured:d.now()});
         return r;
@@ -290,13 +306,21 @@ export function boxDriver(d:BoxDeps) {
       }
     },
     // 확정에 실패했거나 이동을 그만뒀다. 멈춰 둔 원본을 다시 잇는다.
-    async unseal(m) { await d.seat(m.from.place)("resume",ref(m.from)).catch(()=>undefined); },
+    async unseal(m) {
+      await d.seat(m.from.place)("resume",ref(m.from)).catch(()=>undefined);
+      await note(m.id,{sealed:false});
+      // 접은 이동이면 임대도 되돌린다. 잠시 뒤 다시 해 볼 이동이면 그때 다시 둔다.
+      if ((await one(itemsPool,"SELECT stage FROM org_execution_transfer WHERE move_id=$1",[m.id]))?.stage!=="reserved") await d.letGo(m.from);
+      d.deliver(m.from.run,m.from.place);
+    },
     // 물어보지 못해도, 거둔 임대가 여유 시간까지 지났으면 저쪽은 더 쓰지 못한다.
     async stop(a) {
+      // 도착한 적이 없는 시도면 버리는 목적지다. 임대를 먼저 거둬야 꺼진 채여도 언젠가 «더 쓰지 못한다»가 되고, 말이 계속 그리로 가지 않는다.
+      if (await one(itemsPool,"SELECT 1 FROM org_execution_transfer WHERE run_ref=$1 AND to_attempt=$2 AND stage<>'running'",[a.run,a.attempt])) await banLease(a);
       const r=await d.seat(a.place)("stop",ref(a),30_000).catch(()=>null);
-      if (r?.state==="gone") { d.departed(a.place,a.run); return "gone"; }
-      if (a.place.kind==="node" && await leaseSpent(a)) { d.departed(a.place,a.run); return "gone"; }
-      return r?.state==="still" ? "still" : "unknown";
+      if (r?.state!=="gone" && !(a.place.kind==="node" && await leaseSpent(a))) return r?.state==="still" ? "still" : "unknown";
+      d.departed(a.place,a.run);
+      return "gone";
     },
     async status(to) {
       const r=await d.seat(to.place)("observe",ref(to)).catch(()=>null);
@@ -313,8 +337,8 @@ export function boxDriver(d:BoxDeps) {
       const row=await d.row(m.from.run);
       if (!row?.conversation) throw Error("session-missing");
       const seen=await d.seat(m.to.place)("observe",ref(m.to)).catch(()=>null);
-      const from=nodeKey(m.from.place), to=nodeKey(m.to.place);
-      if (from!==to) {
+      const to=nodeKey(m.to.place), from=await logKey(m,row.conversation);
+      if (from!==null && from!==to) {
         const bytes=await sessionLogWatermark(from,row.conversation);
         if (bytes) await moveSessionLogKey({from,to,sessionId:row.conversation,owner:row.owner,expectBytes:bytes});
       }

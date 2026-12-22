@@ -43,19 +43,20 @@ function check(ok:unknown):asserts ok {
 // lost면 확정한 길이까지만 읽는다. 그 뒤에 올라온 줄은 끝나지 않은 턴이라 되감는다.
 async function boxLog(db:Db,a:Attempt,receipt:TurnReceipt,lost:boolean) {
   check(a.run===a.conversation && a.run.startsWith("box-") && receipt.session===a.run);
+  // 원문은 떠난 자리의 것이다. 새 자리로 옮겨 적은 직후 멈췄다가 다시 시작하면 그 자리에 있다. 어디에 있든 길이와 지문을 끝에서 다시 견준다.
   const node=a.place.kind==="node" ? a.place.id : "";
-  const box=await one(db,`SELECT b.claude_session_id AS conversation, b.project_id, l.bytes
-    FROM org_session_state b JOIN session s ON s.session_id=b.claude_session_id
-      AND s.node_id=$2 AND s.owner=b.owner AND s.harness=b.harness AND s.parent_session_id IS NULL
+  const box=await one(db,`SELECT b.claude_session_id AS conversation, b.project_id, l.bytes, l.node_id
+    FROM org_session_state b JOIN session s ON s.session_id=b.claude_session_id AND s.owner=b.owner AND s.harness=b.harness AND s.parent_session_id IS NULL
     JOIN session_log l ON l.node_id=s.node_id AND l.session_id=s.session_id
     WHERE b.id=$1 AND b.owner=$3 AND b.harness=$4 AND NOT b.incognito AND b.exited_at IS NULL
+      AND (s.node_id=$2 OR s.node_id IN (SELECT COALESCE(payload->'to'->'place'->>'id','') FROM org_execution_transfer WHERE run_ref=$1 AND from_attempt=$5))
       AND b.superseded_by IS NULL AND NOT EXISTS (
         SELECT 1 FROM session_purged p WHERE p.node_id=s.node_id AND p.session_id=s.session_id)
-    FOR SHARE OF b,s,l`,[a.run,node,a.identity,a.harness]);
+    ORDER BY s.node_id=$2 DESC, l.bytes DESC LIMIT 1 FOR SHARE OF b,s,l`,[a.run,node,a.identity,a.harness,a.attempt]);
   const want=receipt.transcript.bytes;
   check(box && (lost ? Number(box.bytes)>=want : Number(box.bytes)===want));
   const chunks=await q(db,`SELECT at_offset, data, codec, COALESCE(raw_len,octet_length(data)) AS size
-    FROM session_log_chunk WHERE node_id=$1 AND session_id=$2 AND at_offset<$3 ORDER BY at_offset FOR SHARE`,[node,box.conversation,want]);
+    FROM session_log_chunk WHERE node_id=$1 AND session_id=$2 AND at_offset<$3 ORDER BY at_offset FOR SHARE`,[box.node_id,box.conversation,want]);
   const transcript=Buffer.alloc(want);
   let offset=0;
   for (const row of chunks) {
@@ -70,7 +71,7 @@ async function boxLog(db:Db,a:Attempt,receipt:TurnReceipt,lost:boolean) {
   }
   check(offset===want);
   // 초대·승인 방식·모델은 그 사이 바뀔 수 있고, 새 자리는 지금 값으로 연다. 대화와 프로젝트가 같은지만 고정한다.
-  const {bytes:_bytes,...scope}=box;
+  const {bytes:_bytes,node_id:_node,...scope}=box;
   return {scope,transcript,toolFiles:new Map<string,Buffer>(),steps:null,layout:null};
 }
 
@@ -171,8 +172,9 @@ async function snapshot(db:Db,a:Attempt,receipt:TurnReceipt,o:{lost:boolean;pinn
     const names=receipt.side?.names ?? (pin || receipt.side ? null : []);
     tools=versionOf([inspectSession(a.harness,scope.conversation,transcript,names && new Set(names)).tools,receipt.side?.digest??null]);
   }
+  // 앞선 복구가 되감은 동작(replay_of)은 이 시도의 일이 아니다. 끝을 알 수 없는 채로 남으므로 세지 않는다. 지금 복구가 새로 표시한 것은 번호로 갈린다.
   const recorded=await q(db,`SELECT op,attempt,done_at,intent_hash FROM org_execution_effect
-    WHERE run_ref=$1 AND ($2::bigint IS NULL OR op<=$2) ORDER BY op FOR SHARE`,[a.run,o.lost?pin?.seal.ops??0:null]);
+    WHERE run_ref=$1 AND ($2::bigint IS NULL OR op<=$2) AND replay_of IS NULL ORDER BY op FOR SHARE`,[a.run,o.lost?pin?.seal.ops??0:null]);
   // 도구 지문을 추가하기 전 저장한 체크포인트도 같은 판으로 계산한다.
   const effects=recorded.map(({intent_hash,...receipt})=>intent_hash===null ? receipt : {...receipt,intent_hash});
   check(effects.every(e=>e.done_at));

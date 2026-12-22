@@ -36,6 +36,27 @@ test("자손은 부모 먼저, 순환이 있어도 한 번씩만 센다",()=>{
   assert.deepEqual(descendants(p,[10]),[10,11,13,12]);
   assert.deepEqual(descendants(p,[20]),[20,21]);
   assert.deepEqual(descendants(p,[99]),[]);
+  // 윈도우는 죽은 부모의 번호를 남긴다. 그 번호를 새로 받은 프로세스의 자식으로 읽으면 사람의 프로그램까지 멈춘다.
+  const w=new Map([[10,{ppid:1,born:5_000}],[11,{ppid:10,born:6_000}],[12,{ppid:10,born:1_000}],[13,{ppid:10,born:null}]]);
+  assert.deepEqual(descendants(w,[10]),[10,11,13]);
+});
+
+test("프로세스를 보지 못했거나 아직 뿌리를 모르면 멈췄다고 적지 않고 다시 본다",async t=>{
+  const dir=await mkdtemp(join(tmpdir(),"guard-")); t.after(()=>rm(dir,{recursive:true,force:true}));
+  const root={pid:4242,born:"Tue Dec 22 00:00:00 2026"}, put=(id:string,procs:typeof root[])=>writeRecord({...blankRecord(id),attempt:"a",procs,leaseUntil:1},dir);
+  await put("box-g-1",[root]); await put("box-g-2",[]); let blind=true;
+  const freeze=async(_s:string,roots:readonly unknown[])=>{ if (blind) throw Error("no-process-table"); return roots.length?[1]:[]; };
+  assert.deepEqual(await enforceLeases(dir,Date.now,freeze),[]); assert.equal((await readRecord("box-g-1",dir))!.frozen,null);
+  blind=false; assert.deepEqual(await enforceLeases(dir,Date.now,freeze),["box-g-1"],"띄우는 중인 판은 뿌리가 생긴 다음에 멈춘다");
+  await put("box-g-2",[root]); assert.deepEqual(await enforceLeases(dir,Date.now,freeze),["box-g-2"]);
+});
+
+test("잠금을 쥔 채 끝난 프로세스가 있으면 기다리지 않고 이어받고, 산 프로세스의 잠금은 기다린다",async t=>{
+  const dir=await mkdtemp(join(tmpdir(),"lock-")); t.after(()=>rm(dir,{recursive:true,force:true}));
+  const gone=spawn(process.execPath,["-e",""]); await new Promise(r=>gone.once("exit",r));
+  await writeFile(join(dir,"box-l-1.json.lock"),`${gone.pid}:1:1`); const began=Date.now();
+  assert.equal(await withRecord("box-l-1",async()=>({value:7}),dir),7); assert.ok(Date.now()-began<1_000);
+  let inside=0, most=0; await Promise.all(Array.from({length:12},()=>withRecord("box-l-1",async()=>{ most=Math.max(most,++inside); await wait(5); inside--; return {value:0}; },dir))); assert.equal(most,1);
 });
 
 test("멈추면 하네스와 도구 작업이 함께 서고, 다시 이으면 같은 프로세스가 계속한다",posix,async t=>{
@@ -77,7 +98,7 @@ test("임대가 끝난 시도만 멈추고, 잡는 사이 갱신됐으면 그대
   const frozen:string[]=[];
   let renewing=true;
   const now=()=>200;
-  const freeze=async(id:string)=>{ frozen.push(id); return []; };
+  const freeze=async(id:string)=>{ frozen.push(id); return [1]; };
   // 목록을 읽은 뒤 갱신이 먼저 자리를 잡는다.
   const racing=withRecord(renewed.session,async r=>{ while(renewing) await wait(5); return {next:{...r!,leaseUntil:900},value:0}; },dir);
   const run=enforceLeases(dir,now,freeze);
@@ -108,7 +129,7 @@ test("같은 번호의 세션이 다른 tmux 서버에서 돌면 건드리지 �
   const id=session(), kids=["/a,1","/b,2"].map(m=>spawn(process.execPath,["-e","setInterval(()=>{},1e3)"],{stdio:"ignore",detached:true,env:{...process.env,LIVELY_SESSION_ID:id,TMUX:m+",0"}}));
   t.after(()=>{ for (const k of kids) try { process.kill(-k.pid!,"SIGKILL"); } catch { /* 이미 끝났다 */ } });
   await wait(200); const [a,b]=kids.map(k=>k.pid!), gone={pid:2**22-1,born:null,mux:"/a,1"}; // 판은 이미 닫히고 떨어진 작업만 남은 모양
-  assert.deepEqual(await sessionProcs(id,[gone]),[a]); assert.deepEqual((await sessionProcs(id,[{...gone,mux:undefined}])).sort(),[a,b].sort(),"어느 서버인지 모르면 번호만 본다");
+  assert.deepEqual(await sessionProcs(id,[gone]),[a]); assert.deepEqual(await sessionProcs(id,[{...gone,mux:undefined}]),[],"어느 서버인지 모르면 어느 것도 이 판의 것으로 보지 않는다"); assert.deepEqual(await sessionProcs(id,[],"/a,1"),[a],"뿌리를 모르면 서버를 따로 준다");
   assert.equal(await killSessionProcs(id,[gone]),true); assert.equal(pidAlive(b!),true);
 });
 

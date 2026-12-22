@@ -1,17 +1,15 @@
-// #6704. 작업 폴더 담기와 되살리기를 중앙의 HTTP 창구와 잇는다. 표준 입력의 JSON 하나로 일을 받아 표준 출력 한 줄로 답한다.
-// 같은 일을 프로세스 안에서도 부를 수 있게 runPackJob으로 내보낸다. 불러오기만 해서는 아무 일도 하지 않는다.
-//
+// #6704. 작업 폴더 담기와 되살리기를 중앙의 창구와 잇는다. 노드에서는 표를 들고 중앙에 HTTP로 묻고, 중앙에서는 제 저장소를 바로 쓴다.
 // 토큰은 요청 머리말에만 쓴다. 답과 오류 문구에는 주소, 머리말, 파일 내용을 넣지 않는다.
 import { createHash, randomBytes } from "node:crypto";
 import { createReadStream, createWriteStream, existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import http, { type IncomingMessage } from "node:http";
 import https from "node:https";
-import { basename, dirname, join } from "node:path";
+import { dirname, join } from "node:path";
 import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { setTimeout as sleep } from "node:timers/promises";
-import { applyWorkspace, fetchNeeds, packWorkspace, pool, WorkspacePackError, type HashCache, type Limits, type RepoFilter, type WorkspaceManifest } from "./workspace-pack.js";
+import { applyWorkspace, fetchNeeds, packWorkspace, pool, soundRepo, WorkspacePackError, type HashCache, type Limits, type PackedRepo, type RepoFilter, type WorkspaceManifest } from "./workspace-pack.js";
 
 const IDLE_MS=30_000, TRIES=3, JSON_MAX=256*2**20;
 
@@ -20,7 +18,19 @@ class TransportError extends Error {
   constructor(readonly code:"http"|"network"|"timeout", readonly status:number|undefined, what:string) { super(code+(status ? " "+status : "")+": "+what); }
 }
 
-interface Upload { file:string; size:number; sha256:string }
+export interface Upload { file:string; size:number; sha256:string }
+
+/**
+ * 중앙의 창구. 보통은 url로 HTTP를 쓴다. 중앙 안에서 돌 때는 같은 일을 하는 함수를 input.api로 받고 url과 headers는 보지 않는다.
+ * json은 세 가지로만 불린다: POST /missing {sha256:string[]} → {missing:string[]}, PUT /manifest <판>, GET /manifest → {manifest,base}|null.
+ * upload는 내용이 지문과 같을 때만 저장해야 한다. 담은 뒤 파일이 바뀌었을 수 있다. 다시 시도할지는 이 함수들이 정하고, 던진 오류의 code와 status는 답에 실린다.
+ */
+export interface PackApi {
+  json(method:string,path:string,body?:unknown):Promise<unknown>;
+  upload(blob:Upload):Promise<void>;
+  download(sha256:string,file:string):Promise<void>;
+  close():void;
+}
 
 // 흘려보내며 해시를 잰다. 마지막 조각은 해시가 맞을 때만 내보내므로 틀린 내용이 온전한 길이로 도착하는 일이 없다.
 function verified(sha256:string,wrong:()=>Error):Transform {
@@ -32,7 +42,7 @@ function verified(sha256:string,wrong:()=>Error):Transform {
   });
 }
 
-function client(url:string,headers:Record<string,string>) {
+function client(url:string,headers:Record<string,string>):PackApi {
   const base=url.replace(/\/+$/,""), lib=new URL(base).protocol==="https:" ? https : http;
   const agent=new lib.Agent({keepAlive:true,maxSockets:4});
   // http.request는 이동 응답을 따라가지 않는다. 3xx도 실패로 읽는다.
@@ -89,16 +99,20 @@ function need(v:unknown,name:string):string {
   return v;
 }
 
-async function readCache(file:string):Promise<HashCache> {
+/** repos는 서버와 마지막으로 주고받은 판에서 역사 전체를 묶어 보낸 저장소다. 다음에는 그 위에 바뀐 것만 보낸다. */
+interface Memory { files:HashCache; repos:PackedRepo[] }
+const lasting=(repos:readonly PackedRepo[])=>repos.filter(r=>soundRepo(r) && r.whole);
+async function readCache(file:string):Promise<Memory> {
   try {
-    const v=JSON.parse(await readFile(file,"utf8")) as { v:number; files:[string,string,string,string,number,string][] };
-    return new Map(v.v===1 ? v.files.map(([p,mtimeNs,ctimeNs,ino,size,sha256])=>[p,{mtimeNs,ctimeNs,ino,size,sha256}]) : []);
-  } catch { return new Map(); }
+    const v=JSON.parse(await readFile(file,"utf8")) as { v:number; files:[string,string,string,string,number,string][]; repos:PackedRepo[] };
+    if (v.v===1) return {files:new Map(v.files.map(([p,mtimeNs,ctimeNs,ino,size,sha256])=>[p,{mtimeNs,ctimeNs,ino,size,sha256}])),repos:lasting(v.repos)};
+  } catch { /* 없거나 깨졌으면 처음부터 다시 잰다 */ }
+  return {files:new Map(),repos:[]};
 }
-async function writeCache(file:string,cache:HashCache):Promise<void> {
+async function writeCache(file:string,{files,repos}:Memory):Promise<void> {
   const tmp=file+"."+randomBytes(6).toString("hex");
   await mkdir(dirname(file),{recursive:true});
-  await writeFile(tmp,JSON.stringify({v:1,files:[...cache].map(([p,c])=>[p,c.mtimeNs,c.ctimeNs,c.ino,c.size,c.sha256])}));
+  await writeFile(tmp,JSON.stringify({v:1,files:[...files].map(([p,c])=>[p,c.mtimeNs,c.ctimeNs,c.ino,c.size,c.sha256]),repos}));
   await rename(tmp,file);
 }
 
@@ -119,14 +133,15 @@ async function run(input:Record<string,unknown>):Promise<Record<string,unknown>>
   if (op!=="push" && op!=="pull" && op!=="digest") throw Object.assign(Error("op"),{code:"bad-request"});
   await mkdir(need(input.tmp,"tmp"),{recursive:true});
   const tmp=await mkdtemp(join(need(input.tmp,"tmp"),"job-"));
-  const api=op==="digest" ? null : client(need(input.url,"url"),(input.headers??{}) as Record<string,string>);
-  const cacheFile=text(input.cacheFile), cache=cacheFile ? await readCache(cacheFile) : new Map();
+  const given=input.api as PackApi|undefined;
+  const api=op==="digest" ? null : typeof given?.json==="function" ? given : client(need(input.url,"url"),(input.headers??{}) as Record<string,string>);
+  const cacheFile=text(input.cacheFile), memory=cacheFile ? await readCache(cacheFile) : {files:new Map(),repos:[]};
   try {
     if (op==="pull") {
       const got=await api!.json("GET","/manifest") as { manifest?:WorkspaceManifest; base?:WorkspaceManifest|null }|null;
       if (!got?.manifest) return {ok:false,code:"no-manifest"};
       const repos=(input.repos??{}) as Record<string,string>, asked=new Set<string>(), files=new Map<string,Promise<string>>();
-      const r=await applyWorkspace(root,got.manifest,{tmp,base:got.base??null,limits,cache,
+      const r=await applyWorkspace(root,got.manifest,{tmp,base:got.base??null,limits,cache:memory.files,
         blob:sha=>{
           const file=join(tmp,sha);
           if (!files.has(sha)) files.set(sha,api!.download(sha,file).then(()=>file));
@@ -138,24 +153,33 @@ async function run(input:Record<string,unknown>):Promise<Record<string,unknown>>
           if (dir!==null && !asked.has(repo.path)) { asked.add(repo.path); await fetchNeeds(dir,repo,tmp); }
           return dir;
         }});
-      if (cacheFile) await writeCache(cacheFile,cache);
+      if (!r.conflicts.length) memory.repos=lasting(got.manifest.repos);
+      if (cacheFile) await writeCache(cacheFile,memory);
       return r.conflicts.length ? {ok:false,code:"conflict",conflicts:r.conflicts}
         : {ok:true,digest:r.digest,expected:got.manifest.digest,written:r.written,removed:r.removed,ms:Date.now()-began};
     }
     const session=text(input.session), origins=Array.isArray(input.origins) ? input.origins.map(text) : undefined;
-    const {manifest,blobs}=await packWorkspace(root,{tmp,cache,limits,origins,include:session ? sessionRepos(session,text(input.cwd)) : undefined});
-    if (cacheFile) await writeCache(cacheFile,cache);
-    let bytesSent=0;
-    if (api) {
-      const ids=[...blobs.keys()], missing=new Set<string>();
+    const absent=async(ids:readonly string[])=>{
+      const out=new Set<string>();
       for (let i=0;i<ids.length;i+=1000) {
-        const part=ids.slice(i,i+1000), r=await api.json("POST","/missing",{sha256:part}) as { missing?:unknown }|null;
+        const part=ids.slice(i,i+1000), r=await api!.json("POST","/missing",{sha256:part}) as { missing?:unknown }|null;
         if (!Array.isArray(r?.missing)) throw new TransportError("network",undefined,"POST /missing");
-        for (const id of r.missing) if (part.includes(id as string)) missing.add(id as string);
+        for (const id of r.missing) if (part.includes(id as string)) out.add(id as string);
       }
-      await pool(missing,4,async sha256=>{ const b=blobs.get(sha256)!; await api.upload({...b,sha256}); bytesSent+=b.size; });
-      await api.json("PUT","/manifest",manifest);
-    }
+      return out;
+    };
+    // 서버가 이미 정리한 묶음 위에 이어 붙이면 아무도 풀지 못한다. 물어보면 서버가 남은 것을 이번 판까지 지우지 않는다.
+    const shas=(r:PackedRepo)=>[r.whole!.sha256,r.bundle!.sha256], lost=api ? await absent(memory.repos.flatMap(shas)) : new Set<string>();
+    const {manifest,blobs}=await packWorkspace(root,{tmp,cache:memory.files,limits,origins,sent:memory.repos.filter(r=>!shas(r).some(id=>lost.has(id))),
+      include:session ? sessionRepos(session,text(input.cwd)) : undefined});
+    let bytesSent=0;
+    try {
+      if (api) {
+        await pool(await absent([...blobs.keys()]),4,async sha256=>{ const b=blobs.get(sha256)!; await api.upload({...b,sha256}); bytesSent+=b.size; });
+        await api.json("PUT","/manifest",manifest);
+        memory.repos=lasting(manifest.repos);
+      }
+    } finally { if (cacheFile) await writeCache(cacheFile,memory); }
     return {ok:true,digest:manifest.digest,files:manifest.files.length,repos:manifest.repos.length,...(api ? {bytesSent} : {}),skipped:manifest.skipped,ms:Date.now()-began};
   } finally {
     api?.close();
@@ -163,24 +187,11 @@ async function run(input:Record<string,unknown>):Promise<Record<string,unknown>>
   }
 }
 
-/** CLI와 같은 일을 한다. 예상한 실패는 던지지 않고 {ok:false, code, ...}로 답한다. */
+/** 예상한 실패는 던지지 않고 {ok:false, code, ...}로 답한다. */
 export async function runPackJob(input:Record<string,unknown>):Promise<Record<string,unknown>> {
   try { return await run(input??{}); }
   catch (e) {
     const {code,status,message}=e as { code?:unknown; status?:unknown; message?:unknown };
-    return {ok:false,code:typeof code==="string" ? code : "failed",...(typeof status==="number" ? {status} : {}),message:text(message).slice(0,500)};
+    return {ok:false,code:typeof code==="string" ? code : typeof status==="number" ? "http" : "failed",...(typeof status==="number" ? {status} : {}),...(e instanceof WorkspacePackError && e.path ? {path:e.path} : {}),message:text(message).slice(0,500)};
   }
 }
-
-async function main():Promise<void> {
-  const parts:Buffer[]=[];
-  for await (const b of process.stdin) parts.push(b as Buffer);
-  let input:unknown=null;
-  try { input=JSON.parse(Buffer.concat(parts).toString("utf8")); } catch { /* 아래에서 bad-request로 답한다 */ }
-  const answer=input && typeof input==="object" ? await runPackJob(input as Record<string,unknown>) : {ok:false,code:"bad-request",message:"stdin"};
-  process.stdout.write(JSON.stringify(answer)+"\n");
-}
-
-// 묶음(dist/workspace-pack.mjs)은 어떤 이름으로 놓여도 돈다. 노드 에이전트에 함께 묶였을 때는 돌지 않아야 하므로 import.meta.url로 가리지 않는다.
-declare const WORKSPACE_PACK_MAIN:boolean|undefined;
-if (typeof WORKSPACE_PACK_MAIN!=="undefined" || /^workspace-pack-cli\.[jt]s$/.test(basename(process.argv[1]??""))) void main();

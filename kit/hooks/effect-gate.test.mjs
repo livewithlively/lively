@@ -1,6 +1,7 @@
 // #6704 — 끊긴 컴퓨터를 중앙이 이어받을 때 바깥 동작이 두 번 나가지 않게 하는 관문.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,17 +13,19 @@ test("바깥에 쓰는 셸 명령만 가린다. 모르는 명령은 쓴다고 �
   const local = ["ls -la", "cat a | grep b | wc -l", "cd demo && git add -A && git commit -m x", "git status; git diff", "git pull", "npm test", "npm run build", "pnpm install",
     "echo hi >> note.txt", "FOO=1 node --test x.js", "curl https://a.b/c", "curl -s -X GET https://a.b", "cargo build --release", "go test ./...", "make", "sleep 5", "for f in a b; do cat $f; done",
     "find . -name '*.ts'", "sed -i '' s/a/b/ x", "D=$(date +%F); echo $D", "tsc -p .",
-    "npm test 2>&1 | tail -5", 'git commit -m "fix: push; send"', "cat <<EOF > x\nhello; curl -d x\nEOF", "make &> log"];
+    "npm test 2>&1 | tail -5", 'git commit -m "fix: push; send"', "cat <<EOF > x\nhello; curl -d x\nEOF", "make &> log",
+    "git -C demo status", "git -c user.name=x commit -m y", "git --no-pager log -3", "# it's a note\nls", "npm test # don't push", "echo it\\'s fine", "ls \\\n -la", "git worktree add ../x", "git stash push -m x"];
   const out = ["git push origin main", "cd demo && git push", "gh pr create --title x", "curl -X POST https://a.b", "curl -d x=1 https://a.b", "curl -sXDELETE https://a.b", "curl --json '{}' https://a.b", "wget --post-data=x https://a.b",
     "ssh host ls", "aws s3 cp a s3://b", "npm publish", "npm run deploy", "npx wrangler deploy", "node send.js", "python3 mail.py", "./deploy.sh", "psql -c 'delete from t'", "docker push x", "kubectl apply -f a", "ls && terraform apply",
-    "find . -name x -exec curl -d @{} u ;", "cat x | xargs -n1 curl", "bash -c 'git push'", "make deploy", "go run ./cmd/send", "echo $(gh issue close 1)", "slack-cli send hi", "python3 - <<E\nprint(1)\nE", 'X="$(curl -d a u)"; echo $X'];
+    "find . -name x -exec curl -d @{} u ;", "cat x | xargs -n1 curl", "bash -c 'git push'", "make deploy", "go run ./cmd/send", "echo $(gh issue close 1)", "slack-cli send hi", "python3 - <<E\nprint(1)\nE", 'X="$(curl -d a u)"; echo $X',
+    "git -C demo push", "git -c k=v push", "git --git-dir=.git --work-tree . push", "# it's done\ngit push", "git \\\n push", "git p origin", "git submodule foreach 'git push'", "git rebase --exec 'git push' main", "echo 'open && git push", '"git" push', "echo a#b; git push"];
   for (const c of local) assert.equal(shellWritesOut(c), false, c);
   for (const c of out) assert.equal(shellWritesOut(c), true, c);
 });
 test("도구 이름으로 읽기와 쓰기를 가르고, 같은 동작이면 지문이 같다", () => {
   const of = (tool_name, tool_input) => outward({ tool_name, tool_input });
-  for (const t of ["Read", "Edit", "Write", "WebFetch", "Task", "mcp__lively__knowledge_get", "mcp__slack__slack_read_channel", "mcp__x__search_issues", "mcp__pw__browser_snapshot"]) assert.equal(of(t, {}), null, t);
-  for (const t of ["mcp__slack__slack_send_message", "mcp__lively__github_create_issue", "mcp__x__do_it", "SomethingNew"]) assert.ok(of(t, {}), t);
+  for (const t of ["Read", "Edit", "Write", "WebFetch", "Task", "mcp__lively__knowledge_get", "mcp__slack__slack_read_channel", "mcp__x__search_issues", "mcp__pw__browser_snapshot", "mcp__gh__getIssue", "mcp__n__notion-get-comments"]) assert.equal(of(t, {}), null, t);
+  for (const t of ["mcp__slack__slack_send_message", "mcp__lively__github_create_issue", "mcp__x__do_it", "SomethingNew", "mcp__n__notion-create-view", "mcp__l__project_status_set", "mcp__x__post_status", "mcp__gh__createReadToken"]) assert.ok(of(t, {}), t);
   assert.equal(of("mcp__s__send", { a: 1, b: { c: 2, d: 3 } }).digest, of("mcp__s__send", { b: { d: 3, c: 2 }, a: 1 }).digest);
   assert.notEqual(of("mcp__s__send", { a: 1 }).digest, of("mcp__s__send", { a: 2 }).digest);
   assert.equal(of("Bash", { command: "git push", description: "올리기" }).digest, of("Bash", { command: "git push", description: "다시", timeout: 5 }).digest, "설명과 시간은 동작이 아니다");
@@ -69,8 +72,8 @@ test("설치된 러너로 끝까지: 부르기 전에 세션 자격으로 적고
   const { createServer } = await import("node:http"), { spawn } = await import("node:child_process"), { fileURLToPath } = await import("node:url");
   const home = mkdtempSync(join(tmpdir(), "gate-run-")), seen = []; mkdirSync(join(home, ".lively", "exec"), { recursive: true });
   writeFileSync(join(home, ".lively", "exec", ID + ".json"), JSON.stringify({ attempt: "a", leaseUntil: Date.now() + 60_000 }));
-  let answer = { go: true };
-  const srv = createServer((q, r) => { let b = ""; q.on("data", (d) => (b += d)).on("end", () => { if (q.url.endsWith("/effect")) { seen.push({ url: q.url, auth: q.headers.authorization, session: q.headers["x-lively-session"], body: JSON.parse(b) }); r.setHeader("content-type", "application/json"); r.end(JSON.stringify(answer)); } else { r.statusCode = 404; r.end("{}"); } }); });
+  let answer = { go: true }, org = null;
+  const srv = createServer((q, r) => { let b = ""; q.on("data", (d) => (b += d)).on("end", () => { if (q.url.endsWith("/effect")) { seen.push({ url: q.url, auth: q.headers.authorization, session: q.headers["x-lively-session"], body: JSON.parse(b) }); r.setHeader("content-type", "application/json"); r.end(JSON.stringify(answer)); } else if (org && q.url.includes("/org/runner/hooks")) { r.setHeader("content-type", "application/json"); r.end(JSON.stringify({ hooks: [org], relay_decisions: ["deny"] })); } else { r.statusCode = 404; r.end("{}"); } }); });
   await new Promise((r) => srv.listen(0, "127.0.0.1", r)); t.after(() => { srv.close(); rmSync(home, { recursive: true, force: true }); });
   const run = (event, input, more = {}) => new Promise((ok) => {
     const c = spawn(process.execPath, [fileURLToPath(new URL("./run-custom.mjs", import.meta.url)), event], { env: { PATH: process.env.PATH, ...sandboxEnv({ home, tmp: home }), LIVELY_HOST_EFFECTS_TEST_MODE: "sandbox", LIVELY_SESSION_ID: ID, LIVELY_TOKEN: "tok-1", LIVELY_GATEWAY_URL: `http://127.0.0.1:${srv.address().port}`, ...more } });
@@ -84,4 +87,9 @@ test("설치된 러너로 끝까지: 부르기 전에 세션 자격으로 적고
   answer = { go: true, ask: { at: Date.now() } };
   const k = JSON.parse(await run("PreToolUse", push)).hookSpecificOutput; assert.equal(k.permissionDecision, "ask"); assert.match(k.permissionDecisionReason, /승인을 기다리던/);
   assert.equal(await run("PreToolUse", push, { LIVELY_HARNESS: "codex" }), "", "코덱스는 ask 를 받지 않는다");
+  // 조직 훅은 다시 묻는 동작도 본다. 더 엄한 결정이 이긴다.
+  const hook = (d) => { const source_code = `process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "${d}", permissionDecisionReason: "조직 규칙" } }))`;
+    rmSync(join(home, ".lively", "hook-list-cache"), { recursive: true, force: true }); org = { id: "org-1", event: "PreToolUse", matcher: "", sort: 1, source_code, content_hash: createHash("sha256").update(source_code).digest("hex") }; };
+  hook("deny"); const o = JSON.parse(await run("PreToolUse", push)).hookSpecificOutput; assert.deepEqual([o.permissionDecision, o.permissionDecisionReason], ["deny", "조직 규칙"]);
+  hook("allow"); assert.equal(JSON.parse(await run("PreToolUse", push)).hookSpecificOutput.permissionDecision, "ask");
 });

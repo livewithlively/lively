@@ -5,7 +5,7 @@ import type { LivelyUser } from "../context.js";
 import { ensureProvisionBase, sharedRepoPath, type RepoProvisionAuth } from "../project/project-provision.js";
 import { resolveRootPath } from "../terminal/profiles.js";
 import { execDir } from "./exec-record.js";
-import { runPackJob } from "./workspace-pack-cli.js";
+import { runPackJob } from "./workspace-pack-job.js";
 
 type Reply=Record<string,unknown>;
 interface Job { state:"running"|"done"|"failed"; result?:Reply; code?:string; at:number }
@@ -17,7 +17,7 @@ async function work(a:Reply):Promise<Reply> {
   const user=(a.user ?? {userId:str(a.owner)}) as LivelyUser;
   const root=(await resolveRootPath(user,str(a.rootKey),str(a.subpath),null)).abs;
   const top=str(a.subpath).replace(/^\/+|\/+$/g,""), cwd=str(a.cwd).replace(/^\/+|\/+$/g,"");
-  const base={root,url:a.url,headers:a.headers,tmp:path.join(execDir(),"pack"),cacheFile:path.join(execDir(),"pack",str(a.session)+".json"),
+  const base={root,url:a.url,headers:a.headers,api:a.api,tmp:path.join(execDir(),"pack"),cacheFile:path.join(execDir(),"pack",str(a.session)+".json"),
     session:a.session,cwd:cwd.startsWith(top+"/") ? cwd.slice(top.length+1) : ""};
   if (a.action==="push") return runPackJob({op:"push",...base,origins:a.origins});
   // 새 컴퓨터에는 저장소의 원본이 없을 수 있다. 등록된 저장소만, 그 사람의 자격으로 받아 둔다.

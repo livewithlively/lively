@@ -1106,7 +1106,7 @@ function onNodeControlMsg(c: NodeConn, m: NodeToGwMsg): void {
     //  ⚠ helloOk 를 **먼저** 보낸다: 구 번들은 그 값으로 스스로 최신 번들을 받아 재기동하고(#1713), 그 새 번들이
     //   이 코드를 종결로 알아 재연결 루프를 끝낸다. 순서를 뒤집으면 구 번들은 영원히 붙었다 끊었다 한다.
     if (isSelfNode(c.node.id)) {
-      try { c.ws.send(JSON.stringify({ t: "helloOk", agentVerLatest: servedAgentVersion() } satisfies GwToNodeMsg)); } catch { /* noop */ }
+      try { c.ws.send(JSON.stringify({ t: "helloOk", agentVerLatest: servedAgentVersion(), lease: true } satisfies GwToNodeMsg)); } catch { /* noop */ }
       logger.warn({ node: c.node.id, agentVer: m.agentVer }, `노드 연결 거부 — ${selfNodeMessage(c.node.id)}`);
       maybeCleanSelfNode(c);   // 정리가 실패했던 경우의 재시도 자리(구독은 #4135 이후 늘 hydrate 보다 먼저 걸린다) — 위 머리말
       try { c.ws.close(CLOSE_SELF_NODE, SELF_NODE_REASON); } catch { /* noop */ }
@@ -1130,7 +1130,7 @@ function onNodeControlMsg(c: NodeConn, m: NodeToGwMsg): void {
     }).catch(() => { /* 비치명 */ });
     // #1713 — "지금 서빙 중인 번들의 지문". 노드가 이걸 받아 자기와 비교해 스스로 갱신한다.
     //  구 노드는 모르는 t 를 무시하므로 안전하다(무회귀).
-    try { c.ws.send(JSON.stringify({ t: "helloOk", agentVerLatest: servedAgentVersion() } satisfies GwToNodeMsg)); }
+    try { c.ws.send(JSON.stringify({ t: "helloOk", agentVerLatest: servedAgentVersion(), lease: true } satisfies GwToNodeMsg)); }
     catch { /* 전송 실패는 비치명 — 다음 재연결에 다시 알린다 */ }
     void Promise.resolve(nodeHelloHandler?.(c.node.id)).catch((err) =>
       logger.warn({ err, node: c.node.id }, "노드 hello 후속 처리 실패(비치명 — 다음 재연결이 재시도)"));

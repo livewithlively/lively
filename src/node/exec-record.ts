@@ -13,6 +13,8 @@ export interface ExecRecord {
   leaseUntil:number|null;
   /** 멈춰 둔 까닭. lease는 임대가 끝나서, move는 옮기려고 재는 중이라서다. */
   frozen:"lease"|"move"|null; frozenAt:number|null;
+  /** 임대를 모르는 옛 서버에 붙어 있어 임대를 내려놓았다. 아는 서버에 다시 붙으면 먼저 묻는다. */
+  parked?:true;
   retired:string[];
 }
 const RETIRED_MAX=50;
@@ -52,17 +54,26 @@ export async function listRecords(dir=execDir()):Promise<ExecRecord[]> {
   return out;
 }
 
-// 에이전트와 감시가 같은 기록을 고친다. 한 세션의 고치기는 한 줄로 세운다.
+// 에이전트와 감시가 같은 기록을 고친다. 한 세션의 고치기는 한 줄로 세운다. 잠금에는 쥔 프로세스를 적는다.
 const LOCK_STALE_MS=30_000;
+let locks=0;
+const dead=(held:string)=>{ const pid=Number(held.split(":")[0]); if (!(pid>0)) return false; try { process.kill(pid,0); return false; } catch (e) { return (e as NodeJS.ErrnoException).code==="ESRCH"; } };
 export async function withRecord<T>(session:string,fn:(r:ExecRecord|null)=>Promise<{next?:ExecRecord;value:T}>,dir=execDir()):Promise<T> {
   await fsp.mkdir(dir,{recursive:true,mode:0o700});
   const lock=fileOf(session,dir)+".lock";
   for (const until=Date.now()+20_000;;) {
-    try { fs.closeSync(fs.openSync(lock,"wx",0o600)); break; }
+    try { fs.writeFileSync(lock,`${process.pid}:${Date.now()}:${++locks}`,{flag:"wx",mode:0o600}); break; }
     catch (e) {
       if ((e as NodeJS.ErrnoException).code!=="EEXIST") throw e;
-      const st=await fsp.stat(lock).catch(()=>null);
-      if (st && Date.now()-st.mtimeMs>LOCK_STALE_MS) { await fsp.rm(lock,{force:true}); continue; }
+      const [held,st]=await Promise.all([fsp.readFile(lock,"utf8").catch(()=>null),fsp.stat(lock).catch(()=>null)]);
+      // 쥔 채로 끝난 프로세스의 잠금이다(갱신하려고 다시 뜬 에이전트). 치우는 사이 다른 쪽이 새로 잡았으면 그 잠금은 제자리에 돌려놓는다.
+      if (held!==null && st && (dead(held) || Date.now()-st.mtimeMs>LOCK_STALE_MS)) {
+        const aside=`${lock}.${process.pid}.${++locks}`;
+        await fsp.rename(lock,aside).catch(()=>undefined);
+        if (await fsp.readFile(aside,"utf8").catch(()=>held)!==held) await fsp.link(aside,lock).catch(()=>undefined);
+        await fsp.rm(aside,{force:true});
+        continue;
+      }
       if (Date.now()>until) throw Error("실행 기록이 사용 중입니다");
       await new Promise(r=>setTimeout(r,40));
     }

@@ -35,9 +35,14 @@ export async function movedRuns(runs:readonly string[]):Promise<string[]> {
   if (!runs.length) return [];
   return (await q(itemsPool,"SELECT DISTINCT run_ref FROM org_execution_transfer WHERE run_ref=ANY($1::text[])",[runs])).map(r=>String(r.run_ref));
 }
+/** 원본의 입력을 막았거나 자리를 바꾸는 사이인가. 이때 넣은 글은 사라진다. */
+export const inputClosed=async(run:string)=>!!await one(itemsPool,`SELECT 1 FROM (SELECT stage,note FROM org_execution_transfer WHERE run_ref=$1 ORDER BY id DESC LIMIT 1) m
+  WHERE stage IN ('fenced','stopped','starting') OR stage='reserved' AND COALESCE(note->>'sealed','false')='true'`,[run]);
 /** 그 실행의 지금 자리를 정하는 마지막 인계. 확정 전에 그만둔 것은 세지 않는다. */
 export const lastTransfer=async (run:string):Promise<Transfer|null>=>extracted(await one(itemsPool,`SELECT payload FROM org_execution_transfer
   WHERE run_ref=$1 AND (stage<>'aborted' OR payload ? 'checkpoint') ORDER BY id DESC LIMIT 1`,[run]));
+/** 실행권을 거둔 다음 사람이 닫아 그만둔 이동 뒤에, 다시 연 세션의 시도 번호. 앞 시도는 그 컴퓨터에서 이미 끝내 다시 쓸 수 없다. */
+export const reopened=(m:Pick<Transfer,"id">)=>"re-"+m.id;
 export type MoveNote=Record<string,any>;
 export const moveNote=async (id:string):Promise<MoveNote|null>=>(await one(itemsPool,"SELECT note FROM org_execution_transfer WHERE move_id=$1",[id]))?.note ?? null;
 export const noteMove=(id:string,patch:MoveNote)=>itemsPool.query(
@@ -53,12 +58,14 @@ export async function departures():Promise<{node:string;run:string}[]> {
   const rows=await q(itemsPool,`SELECT DISTINCT p.payload->'from'->'place'->>'id' AS node, p.run_ref AS run FROM org_execution_transfer p
     JOIN LATERAL (SELECT payload,stage FROM org_execution_transfer WHERE run_ref=p.run_ref AND (stage<>'aborted' OR payload ? 'checkpoint') ORDER BY id DESC LIMIT 1) l ON true
     WHERE p.run_ref LIKE 'box-%' AND p.payload ? 'checkpoint' AND p.payload->'from'->'place'->>'kind'='node'
-      AND NOT (l.stage='running' AND l.payload->'to'->'place'->>'id' IS NOT DISTINCT FROM p.payload->'from'->'place'->>'id')`);
+      AND l.stage<>'aborted' AND NOT (l.stage='running' AND l.payload->'to'->'place'->>'id' IS NOT DISTINCT FROM p.payload->'from'->'place'->>'id')`);
   return rows.map(r=>({node:String(r.node),run:String(r.run)}));
 }
 export async function pendingTransfers(limit=50): Promise<Transfer[]> {
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > 500) throw Error("invalid-limit");
-  const rows = await q(itemsPool, `SELECT payload FROM org_execution_transfer WHERE stage NOT IN ('running','aborted') OR (stage='aborted' AND payload->>'releasePending'='true') ORDER BY updated_at, id LIMIT $1`, [limit]);
+  // 새 자리로 확정했지만 이어 갈 말을 아직 넣지 못한 이동도 남은 일이다. 그 사이 게이트웨이가 다시 떴을 수 있다.
+  const rows = await q(itemsPool, `SELECT payload FROM org_execution_transfer WHERE stage NOT IN ('running','aborted') OR (stage='aborted' AND payload->>'releasePending'='true')
+    OR (stage='running' AND run_ref LIKE 'box-%' AND NOT COALESCE(note,'{}'::jsonb) ? 'told' AND updated_at>now()-interval '1 day') ORDER BY updated_at, id LIMIT $1`, [limit]);
   return rows.map(extracted).filter((m): m is Transfer => !!m);
 }
 
@@ -97,6 +104,7 @@ async function canWrite(c: Tx, a: Attempt) {
   const m = await last(c,a);
   if (m) {
     if (m.stage === "reserved") return isDeepStrictEqual(a,m.from) && activeSource(c,a,true);
+    if (m.stage === "aborted") return a.attempt===reopened(m) && activeSource(c,a,true);
     return m.stage==="running" && isDeepStrictEqual(a,m.to) && activeSource(c,a,false);
   }
   if (a.run.startsWith("box-") && a.attempt!==a.run) return false;
@@ -210,7 +218,7 @@ export function transferJournal(): TransferJournal {
         m.seat.attempt!==to.attempt || !samePlace(m.seat.place,to.place) || m.checkpoint) return false;
       await lock(c,from);
       const existing = await last(c,from);
-      if (existing && (existing.stage!=="running" || !isDeepStrictEqual(existing.to,from))) return false;
+      if (existing && (existing.stage==="aborted" ? from.attempt!==reopened(existing) : existing.stage!=="running" || !isDeepStrictEqual(existing.to,from))) return false;
       if (!await canWrite(c,from)) return false;
       if (await one(c,`SELECT 1 FROM org_execution_transfer WHERE run_ref=$1 AND from_attempt=$2
         AND payload->>'sourceDone'='true' LIMIT 1`,[from.run,from.attempt])) return false;
@@ -262,7 +270,8 @@ export function transferJournal(): TransferJournal {
       if (next.stage==="fenced") {
         if (!safeCheckpoint(a,next.checkpoint) || !await activeSource(c,a,true)) return false;
         // 끊긴 자리는 결과를 확인할 수 없는 동작을 남긴다. 복구를 막지 않고, 되감은 턴이 같은 동작을 되풀이하지 못하게 표시한다.
-        if (!prev.lost && await one(c,"SELECT 1 FROM org_execution_effect WHERE run_ref=$1 AND done_at IS NULL LIMIT 1",[a.run])) return false;
+        // 앞선 복구가 되감은 동작은 이미 알렸고 이 시도의 일이 아니다. 그것까지 세면 한 번 복구한 세션은 다시 옮기지 못한다.
+        if (!prev.lost && await one(c,"SELECT 1 FROM org_execution_effect WHERE run_ref=$1 AND done_at IS NULL AND replay_of IS NULL LIMIT 1",[a.run])) return false;
         if (!await confirmTurnCheckpoint(c,prev,next.checkpoint)) return false;
         if (await one(c,"SELECT 1 WHERE clock_timestamp() >= to_timestamp($1::double precision/1000)",[prev.seat.expiresAt])) return false;
         // 임대가 남아 있거나 그 사이 다시 받아 갔으면 저쪽이 아직 쓸 수 있다. 끝난 임대만 거둘 수 있다.
