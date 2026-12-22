@@ -12,6 +12,7 @@
 //   I14 부분 답 — 도는 중에 본인만 볼 자료를 읽으면 그 순간부터 채널에 보이지 않는다
 //   I13 신원에 배정된 스킬이 판에 실린다 — 채널은 리브의 것만, 허락한 개인 대화는 본인의 것까지 · 금지 · 짝훅 · 다른 하네스 · 사람만 부르는 스킬은 빠진다
 import http from "node:http";
+import { readFileSync } from "node:fs";
 import express from "express";
 import { flowTest, J, until } from "../messenger/test-world.mjs";
 
@@ -153,9 +154,13 @@ await flowTest("cn", async ({ chk, slack, owner, W1, W2, T1, T2, withTenant, men
     await first.end("인계했습니다.");
     if (accepted.j?.relayed) {
       const next = await pane(), actor = await who(next);
-      const photos = await inT(async () => (await itemsPool.query(`SELECT m.avatar FROM agent a JOIN org_member m ON m.id=a.member_id AND m.tenant_id=a.tenant_id WHERE a.key IN ('raon',$1)`, [liv.key])).rows);
+      const photos = await inT(async () => (await itemsPool.query(`SELECT a.key, m.avatar FROM agent a JOIN org_member m ON m.id=a.member_id AND m.tenant_id=a.tenant_id WHERE a.key IN ('raon',$1)`, [liv.key])).rows);
+      const { raster } = await at("messenger/slack/profile.js");
+      const { agentAvatar } = await at("v6/record/agent-avatar.js");
+      const mascot = readFileSync(new URL("../../public/media/liv-mascot.webp", import.meta.url));
       chk("I16 대상의 실제 신원과 독립된 프로필", actor === "agent-raon" && next.prompt.includes("라온이나와봐") &&
-        photos.length === 2 && photos.every(p => p.avatar?.startsWith("data:image/png;base64,")) && photos[0].avatar !== photos[1].avatar, [actor, photos.map(p => p.avatar?.length)]);
+        photos.length === 2 && raster(photos.find(p => p.key === liv.key)?.avatar)?.bytes.equals(mascot) &&
+        photos.find(p => p.key === "raon")?.avatar === agentAvatar("raon"), [actor, photos.map(p => p.avatar?.length)]);
       await next.end("라온이 왔어요.");
       const out = await shown("C1", root, "라온이 왔어요");
       chk("I16 같은 스레드에 라온 답변이 한 번만 달린다", out.filter(t => t.includes("라온이 왔어요")).length === 1, out.length);
