@@ -84,58 +84,79 @@ export interface NodePickOpts {
   note?: string;
 }
 
-/**
- * 창을 띄워 고르게 한다 → 고른 자리('' = 중앙 · 노드 id) · 그만두면 null · **물을 까닭이 없으면 undefined**(머리말 — node 를 싣지 않는다).
- *  anchor 가 없으면(단축키 · 프로그램이 부른 자리) 지금 초점이 있는 요소에, 그것도 없으면 화면 위쪽 가운데에 붙인다.
- */
-export async function pickRunNode(anchor: HTMLElement | null, o: NodePickOpts): Promise<string | null | undefined> {
-  const nodes = await refreshNodes(5000).catch(() => [] as RunNode[]);
-  if (!nodePickNeeded(nodes, o.harness)) return undefined;
-  const rows = nodePickRows(nodes, { harness: o.harness, here: o.here });
-  let pick = nodePickDefault(nodes, { pref: String(runPrefs().nodeDefault || ''), harness: o.harness, here: o.here });
+/** 창 하나의 재료 — 줄과 말은 부르는 쪽이 정한다(새 세션을 열 자리 · #6706 도는 세션의 컴퓨터 바꾸기). */
+export interface NodePickPanel {
+  title: string;
+  name?: string;
+  sub?: string;
+  /** 목록 위 이름표 — 무엇을 고르는지. */
+  label: string;
+  /** 확인 단추 글. */
+  go: string;
+  rows: NodePickRow[];
+  /** 처음 골라 둘 줄. null 이면 고를 때까지 확인 단추가 잠긴다. */
+  pick: string | null;
+  /** 창 아래 알림 글 — 고른 줄에 따라 바뀐다. */
+  note: (pick: string | null) => string;
+  /** 떠 있는 동안 줄을 새로 받는다 — 그리는 함수를 넘겨받고, 창이 닫힐 때 부를 함수를 돌려준다. */
+  live?: (paint: (rows: NodePickRow[]) => void) => () => void;
+}
+
+/** 창을 띄워 고르게 한다 → 고른 자리('' = 중앙 · 노드 id) · 그만두면 null.
+ *  anchor 가 없으면(단축키 · 프로그램이 부른 자리) 지금 초점이 있는 요소에, 그것도 없으면 화면 위쪽 가운데에 붙인다. */
+export function openNodePick(anchor: HTMLElement | null, o: NodePickPanel): Promise<string | null> {
+  let pick = o.pick;
   const group = 'nkp-' + Math.random().toString(36).slice(2, 8);
   return new Promise((resolve) => {
     let settled = false;
     let close: () => void = () => {};
     let mo: MutationObserver | null = null;
     let fallback: HTMLElement | null = null;
+    let offLive: () => void = () => {};
     const finish = (v: string | null): void => {
       if (settled) return;
-      settled = true; mo?.disconnect(); close(); fallback?.remove(); resolve(v);
+      settled = true; offLive(); mo?.disconnect(); close(); fallback?.remove(); resolve(v);
     };
+    const choose = (): void => { if (pick !== null) finish(pick); };
     const note = el('p', { class: 'fk-note nkp-note' }) as HTMLElement;
-    const paintNote = (): void => {
-      const here = o.here === undefined ? null : o.here;
-      note.textContent = o.note || (here !== null && pick !== here
-        ? '원래 세션과 다른 컴퓨터예요. 그 컴퓨터에만 있던 파일은 새 세션에서 볼 수 없어요.'
-        : '기본값은 홈 입력창의 «실행 컴퓨터» 와 같은 규칙이에요(켜진 내 PC → 공유 PC → 중앙).');
+    const list = el('div', { class: 'nkp-opts', role: 'radiogroup', 'aria-label': o.label }) as HTMLElement;
+    const go = el('button', { class: 'btn btn-primary btn-sm fk-go', type: 'button', onclick: choose },
+      el('span', { text: o.go })) as HTMLButtonElement;
+    const cancel = el('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: () => finish(null) }, el('span', { text: '취소' })) as HTMLButtonElement;
+    const focusList = (): void => { ((list.querySelector('input:checked') || list.querySelector('input:not(:disabled)') || cancel) as HTMLElement).focus(); };
+    const paintPick = (): void => {
+      list.querySelectorAll('.nkp-opt').forEach((x) => x.classList.toggle('on', (x as HTMLElement).dataset.v === pick));
+      go.disabled = pick === null;
+      note.textContent = o.note(pick);
     };
-    const list = el('div', { class: 'nkp-opts', role: 'radiogroup', 'aria-label': '어느 컴퓨터에서 열까요' },
-      ...rows.map((r) => {
+    let shown = '';
+    const paintRows = (rows: NodePickRow[]): void => {
+      const now = JSON.stringify(rows);
+      if (now === shown) return;                          // 같은 줄을 다시 그리면 키보드로 고르던 자리를 잃는다
+      shown = now;
+      const focused = list.contains(document.activeElement);
+      if (!rows.some((r) => r.v === pick && !r.off)) pick = null;   // 고른 컴퓨터가 그새 꺼졌다 — 다른 것으로 슬쩍 바꾸지 않는다
+      list.replaceChildren(...rows.map((r) => {
         const input = el('input', { type: 'radio', name: group, value: r.v, class: 'nkp-radio' }) as HTMLInputElement;
         input.checked = r.v === pick && !r.off;
         if (r.off) input.disabled = true;
-        input.addEventListener('change', () => {
-          if (!input.checked) return;
-          pick = r.v;
-          list.querySelectorAll('.nkp-opt').forEach((x) => x.classList.toggle('on', (x as HTMLElement).dataset.v === pick));
-          paintNote();
-        });
-        return el('label', { class: 'nkp-opt' + (input.checked ? ' on' : '') + (r.off ? ' off' : ''), 'data-v': r.v },
+        input.addEventListener('change', () => { if (input.checked) { pick = r.v; paintPick(); } });
+        return el('label', { class: 'nkp-opt' + (r.off ? ' off' : ''), 'data-v': r.v },
           input, el('span', { class: 'nkp-name', text: r.name, title: r.name }), el('span', { class: 'nkp-tag' + (r.ok && !r.off ? ' ok' : ''), text: r.tag }));
-      })) as HTMLElement;
-    paintNote();
-    const go = el('button', { class: 'btn btn-primary btn-sm fk-go', type: 'button', onclick: () => finish(pick) },
-      el('span', { text: o.go || '세션 열기' })) as HTMLButtonElement;
-    const cancel = el('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: () => finish(null) }, el('span', { text: '취소' }));
+      }));
+      paintPick();
+      if (focused) focusList();
+    };
+    paintRows(o.rows);
     const panel = el('div', { class: 'fk-pop nkp-pop', role: 'dialog', 'aria-label': o.title },
       el('div', { class: 'fk-h' }, el('b', { text: o.title })),
       o.name ? el('p', { class: 'fk-name', title: o.name, text: o.name }) : null,
       o.sub ? el('p', { class: 'fk-sub', text: o.sub }) : null,
-      el('div', { class: 'nkp-lbl', text: '어느 컴퓨터에서 열까요' }),
+      el('div', { class: 'nkp-lbl', text: o.label }),
       list, note,
       el('div', { class: 'fk-act' }, cancel, go)) as HTMLElement;
-    panel.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); finish(pick); } });
+    //  단추에서 누른 Enter 는 그 단추의 것이다 — [취소] 에서 누른 Enter 가 고르기로 넘어가지 않게.
+    panel.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing && !(e.target instanceof HTMLButtonElement)) { e.preventDefault(); choose(); } });
     const at = anchor && anchor.isConnected ? anchor
       : (document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null);
     if (!at) { fallback = el('span', { class: 'nkp-anchor', style: 'position:fixed;left:50%;top:96px;width:0;height:0' }) as HTMLElement; document.body.append(fallback); }
@@ -143,7 +164,22 @@ export async function pickRunNode(anchor: HTMLElement | null, o: NodePickOpts): 
     //  바깥을 누르거나 Esc 로 닫히면(anchoredPopover 가 패널을 뗀다) «그만두기» 다 — 떼어진 것을 보고 알아챈다.
     mo = new MutationObserver(() => { if (!panel.isConnected) finish(null); });
     mo.observe(document.body, { childList: true });
-    const first = list.querySelector('input:checked') as HTMLInputElement | null;
-    (first || go).focus();
+    focusList();
+    if (o.live) offLive = o.live(paintRows);
+  });
+}
+
+/** 새로 여는 세션의 자리를 고르게 한다 → 고른 자리('' = 중앙 · 노드 id) · 그만두면 null · **물을 까닭이 없으면 undefined**(머리말 — node 를 싣지 않는다). */
+export async function pickRunNode(anchor: HTMLElement | null, o: NodePickOpts): Promise<string | null | undefined> {
+  const nodes = await refreshNodes(5000).catch(() => [] as RunNode[]);
+  if (!nodePickNeeded(nodes, o.harness)) return undefined;
+  const here = o.here === undefined ? null : o.here;
+  return openNodePick(anchor, {
+    title: o.title, name: o.name, sub: o.sub, label: '어느 컴퓨터에서 열까요', go: o.go || '세션 열기',
+    rows: nodePickRows(nodes, { harness: o.harness, here: o.here }),
+    pick: nodePickDefault(nodes, { pref: String(runPrefs().nodeDefault || ''), harness: o.harness, here: o.here }),
+    note: (pick) => o.note || (here !== null && pick !== here
+      ? '원래 세션과 다른 컴퓨터예요. 그 컴퓨터에만 있던 파일은 새 세션에서 볼 수 없어요.'
+      : '기본값은 홈 입력창의 «실행 컴퓨터» 와 같은 규칙이에요(켜진 내 PC → 공유 PC → 중앙).'),
   });
 }
