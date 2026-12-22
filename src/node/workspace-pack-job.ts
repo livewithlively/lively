@@ -173,7 +173,7 @@ async function run(input:Record<string,unknown>):Promise<Record<string,unknown>>
       const got=await api!.json("GET","/manifest") as { manifest?:WorkspaceManifest; base?:WorkspaceManifest|null }|null;
       if (!got?.manifest) return {ok:false,code:"no-manifest"};
       const repos={...(input.repos??{}) as Record<string,string>,...await cloned(input.clones)}, asked=new Set<string>(), files=new Map<string,Promise<string>>();
-      const r=await applyWorkspace(root,got.manifest,{tmp,base:got.base??null,limits,cache:memory.files,
+      const r=await applyWorkspace(root,got.manifest,{tmp,base:got.base??null,limits,cache:memory.files,aside:text(input.aside)||undefined,
         blob:sha=>{
           const file=join(tmp,sha);
           if (!files.has(sha)) files.set(sha,api!.download(sha,file).then(()=>file));
@@ -188,7 +188,9 @@ async function run(input:Record<string,unknown>):Promise<Record<string,unknown>>
       if (!r.conflicts.length) memory.repos=lasting(got.manifest.repos);
       if (cacheFile) await writeCache(cacheFile,memory);
       return r.conflicts.length ? {ok:false,code:"conflict",conflicts:r.conflicts}
-        : {ok:true,digest:r.digest,expected:got.manifest.digest,written:r.written,removed:r.removed,ms:Date.now()-began};
+        // 여기에만 있거나 여기서만 고친 파일은 그대로 두었다. 나머지가 모두 놓였으면 이 판을 받은 것이다.
+        : {ok:true,digest:r.placed ? got.manifest.digest : r.digest,expected:got.manifest.digest,written:r.written,removed:r.removed,
+          ...(r.kept.length ? {kept:r.kept} : {}),...(r.aside.length ? {aside:r.aside} : {}),ms:Date.now()-began};
     }
     const session=text(input.session), origins=Array.isArray(input.origins) ? input.origins.map(text) : undefined;
     const absent=async(ids:readonly string[])=>{

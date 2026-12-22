@@ -136,9 +136,10 @@ export function execSeat(h:SeatHost,dir=execDir()) {
   async function prepareTransfer(a:Args) {
     const session=id(a), attempt=attemptOf(a);
     const roots=await rootsOf(h,session);
-    if (!roots) return {ok:false,code:"unmeasurable",reason:"no-tmux",...at()};
-    if (!roots.length) return {ok:false,code:"gone",...at()};
-    const jobs=await h.jobs(session);
+    // 하네스를 꺼 둔 세션이다. 도는 것이 없으니 멈출 것도 없고, 원문과 파일은 이 컴퓨터에 있다.
+    const rest=!roots?.length && await h.gone(session);
+    if (!roots?.length && !rest) return {ok:false,code:"unmeasurable",reason:"no-tmux",...at()};
+    const jobs=rest ? [] : await h.jobs(session);
     if (!jobs) return {ok:false,code:"unmeasurable",reason:"no-process-table",...at()};
     if (jobs.length) return {ok:false,code:"busy",reason:"jobs",jobs:jobs.slice(0,5),...at()};
     const where:TranscriptWhere={harness:str(a.harness),conversation:str(a.conversation),dir:str(a.dir),owner:str(a.owner),
@@ -149,24 +150,25 @@ export function execSeat(h:SeatHost,dir=execDir()) {
       const transcript=await measureTransferFile(file), side=await sideFiles(file);
       return {ok:true,checkpointId:attempt+"."+transcript.sha256.slice(0,16),conversation:where.conversation,
         transcript:{bytes:transcript.bytes,sha256:transcript.sha256},name:path.basename(file),
-        side:{digest:sideDigest(side.files),files:side.files},runningJobs:0,unknownWrites:0,conflicted:false,...at()};
+        side:{digest:sideDigest(side.files),files:side.files},runningJobs:0,unknownWrites:0,conflicted:false,...at(),...(rest?{rest:true}:{})};
     };
     const failed=(e:unknown):Answer=>({ok:false,code:"unmeasurable",reason:(e as Error).message.slice(0,80),...at()});
     return withRecord<Answer>(session,async r=>{
       const base=r??blankRecord(session,str(a.run)||session);
       if (base.retired.includes(attempt)) return {value:{ok:false,code:"gone",...at()}};
       if (base.attempt && base.attempt!==attempt) return {value:{ok:false,code:"expired",...at()}};
+      if (rest) return {value:await measured().catch(failed)};
       if (base.frozen==="lease") return {value:{ok:false,code:"expired",...at()}};
       // 확정만 하려고 재는 것이면 사람이 쓰는 세션을 세우지 않는다. 재는 사이 바뀌었는지는 부르는 쪽이 한 번 더 재서 안다.
       if (a.peek===true) return {value:await measured().catch(failed)};
       // 멈추기 전에 적는다. 멈춘 다음에 적으면 그 사이 에이전트가 죽었을 때 멈춘 줄 아무도 모른다.
-      const sealed:ExecRecord={...base,attempt,procs:roots,frozen:"move",frozenAt:h.now()};
+      const sealed:ExecRecord={...base,attempt,procs:roots!,frozen:"move",frozenAt:h.now()};
       await writeRecord(sealed,dir);
       try {
-        await halt(session,attempt,roots);
+        await halt(session,attempt,roots!);
         return {value:await measured()};
       } catch (e) {
-        await release(session,attempt,roots); // 잇지 못하면 여기서 던져진다. 기록이 멈춤으로 남아 다음 갱신이 다시 잇는다.
+        await release(session,attempt,roots!); // 잇지 못하면 여기서 던져진다. 기록이 멈춤으로 남아 다음 갱신이 다시 잇는다.
         return {next:{...sealed,frozen:null,frozenAt:null},value:failed(e)};
       }
     },dir);

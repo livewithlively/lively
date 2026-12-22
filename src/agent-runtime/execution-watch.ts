@@ -2,16 +2,17 @@
 import { itemsPool, one, q } from "../db/client.js";
 import { logger } from "../log.js";
 import { getNode } from "../node/store.js";
-import { listCentralSessions, nodeOnline, nodeRpc, nodeSessionRow, nodeSupports, onNodeLease } from "../node/registry.js";
+import { listCentralSessions, nodeOnline, nodeRpc, nodeSessionGone, nodeSessionRow, nodeSupports, onNodeLease } from "../node/registry.js";
 import { redactString } from "../org/ingest/redact.js";
 import { currentTenant, withTenant } from "../org/tenant-context.js";
 import { boxes, boxRow, capsOf } from "./box-live.js";
 import type { SessionInfo } from "../terminal/catalog.js";
 import { parseReportedPhase } from "../terminal/phase.js";
-import { getOpt } from "../terminal/tmux-exec.js";
+import { getOpt, sessionGoneVerdict } from "../terminal/tmux-exec.js";
 import { portableTransferBackend } from "./portable-transfer.js";
 import { grantLease, lastConfirmed, leaseOf, noteLease, renewLeases, type LeaseRow } from "./execution-lease.js";
 import { LEASE_GRACE_MS, LEASE_MS } from "./lease-terms.js";
+import { forgetOldFiles } from "./transfer-files.js";
 import { bindResourceHandoff } from "../capabilities/session-resources.js";
 import { bindTransferBackend, placesFor, requestRespec, takeOver, takeOverOverdue, transferAtBoundary, type TransferBackend } from "./transfer-control.js";
 import { askedSessionEffect, attemptCanWrite, beginSessionEffect, closeTurnEffects, endSessionEffect, inputClosed, type EffectAnswer } from "./turn-transfer-store.js";
@@ -165,13 +166,18 @@ async function isIdle(a:Attempt):Promise<boolean> {
   if (!a.run.startsWith("box-")) return false;
   const settled=(r:{phase:string;bg?:number;wake?:number;cron?:number})=>settledTurn({phase:r.phase,bg:r.bg??null,wake:r.wake??null,cron:r.cron??null,harness:a.harness});
   const still=(s:SessionInfo|undefined)=>!!s && (s.lastReport ? settled(s.lastReport) : !s.working && !s.awaiting);
+  // 쉬느라 하네스를 끈 세션은 물을 판이 없다. 꺼진 것이 확인되면 쉬는 것이다.
   if (a.place.kind==="node") {
     const l=await leaseOf(a.run);
-    return l?.attempt===a.attempt && typeof l.state.phase==="string" ? l.state.settled===true : still(nodeSessionRow(a.place.id,a.run));
+    return (l?.attempt===a.attempt && typeof l.state.phase==="string" ? l.state.settled===true : still(nodeSessionRow(a.place.id,a.run))) ||
+      await nodeSessionGone(a.place.id,a.run)===true;
   }
-  const said=parseReportedPhase(await getOpt(a.run,"@box_state"));
-  return said ? settled(said) : still((await listCentralSessions().catch(()=>[])).find(x=>x.id===a.run));
+  const said=parseReportedPhase(await getOpt(a.run,"@box_state").catch(()=>""));
+  return (said ? settled(said) : still((await listCentralSessions().catch(()=>[])).find(x=>x.id===a.run))) || await sessionGoneVerdict(a.run)===true;
 }
+/** 자리를 옮기기로 한 세션. 옮기는 쪽이 끝내므로, 쉬는 하네스를 끄는 정비는 건드리지 않는다. */
+export const leaving=async(sessions:string[]):Promise<string[]>=>!sessions.length ? [] : (await q(itemsPool,
+  "SELECT DISTINCT run_ref FROM org_execution_transfer WHERE run_ref=ANY($1::text[]) AND stage NOT IN ('running','aborted')",[sessions])).map(r=>String(r.run_ref));
 // 끊기던 때 턴이 돌고 있었거나, 마지막 확정 뒤에 받은 말이 있으면 하던 일이 있는 것이다. 보냈는지 모르는 말도 여기에 든다.
 async function pendingWork(a:Attempt,l:LeaseRow):Promise<boolean> {
   if (typeof l.state.phase==="string" && l.state.settled!==true) return true;
@@ -208,9 +214,14 @@ export async function sessionEffect(session:string,b:Record<string,unknown>):Pro
   return beginSessionEffect(a,{call,digest:b.digest,label,checked:b.checked===true});
 }
 
+const TIDY_MS=6*60*60_000, tidied=new Map<string,number>();
 /** 정비 한 판. 재기동으로 놓친 이동과 만료된 임대를 잇고, 노드로 간 세션에 남은 말을 전한다. */
 export async function sweepExecution():Promise<void> {
-  const {recoverTransfers}=await import("./transfer-control.js");
+  const {recoverTransfers}=await import("./transfer-control.js"), key=currentTenant()?.id??"";
+  if (Date.now()-(tidied.get(key)??0)>TIDY_MS) {
+    tidied.set(key,Date.now());
+    await forgetOldFiles().catch(e=>logger.warn({err:(e as Error).message},"옮기며 둔 옛 파일 판을 정리하지 못했다"));
+  }
   await recoverTransfers();
   await takeOverOverdue();
   const {deliverQueued}=await import("./box-live.js");
@@ -220,8 +231,10 @@ export async function sweepExecution():Promise<void> {
   }
 }
 
-const latest=async(session:string)=>one(itemsPool,`SELECT stage,payload->'from'->'place'->>'kind' AS from_kind,extract(epoch FROM clock_timestamp()-updated_at)::float8 AS age
-  FROM org_execution_transfer WHERE run_ref=$1 ORDER BY id DESC LIMIT 1`,[session]);
+// note는 새 칸이다. 이관이 끝나기 전에도 되살리기가 막히지 않게 행 전체에서 꺼내 읽는다.
+const latest=async(session:string)=>one(itemsPool,`SELECT CASE WHEN stage='reserved' AND to_jsonb(t)->'note'->>'sealed'='true' THEN 'sealed' ELSE stage END AS stage,
+  payload->'from'->'place'->>'kind' AS from_kind,extract(epoch FROM clock_timestamp()-updated_at)::float8 AS age
+  FROM org_execution_transfer t WHERE run_ref=$1 ORDER BY id DESC LIMIT 1`,[session]);
 const BETWEEN=["fenced","stopped","starting"];
 /**
  * 떠난 자리의 판이 닫히며 보낸 «끝났다»는 보고인가. 그 보고로 새 자리의 세션을 끝난 것으로 적지 않는다.
@@ -234,12 +247,13 @@ export async function leftBehind(session:string):Promise<boolean> {
 
 /**
  * 되살리기 전의 관문. 옮기는 사이에는 어디에도 떠 있지 않은 것이 정상이다. 여기서 되살리면 같은 대화가 두 곳에서 돈다.
+ * 떠날 자리를 재기 시작했으면(sealed) 거기서도 새로 열지 않는다. 쉬던 세션을 그 사이 깨우면 잰 뒤의 일이 옮긴 자리에 없다.
  * go는 평소대로, here는 옮긴 자리에 이미 떠 있다, moving은 아직 옮기는 중이다.
  */
 export async function restoreGate(session:string,waitMs=25_000):Promise<"go"|"here"|"moving"> {
   for (const until=Date.now()+waitMs;;) {
     const m=await latest(session);
-    if (!m || !BETWEEN.includes(m.stage)) return m?.stage==="running" && m.age<waitMs/1000 ? "here" : "go";
+    if (!m || !["sealed",...BETWEEN].includes(m.stage)) return m?.stage==="running" && m.age<waitMs/1000 ? "here" : "go";
     if (Date.now()>=until) return "moving";
     await new Promise(r=>setTimeout(r,400));
   }

@@ -165,7 +165,8 @@ export function memberShOut(osUser: string, script: string): Promise<string> {
 export function memberNodeJson<T>(osUser: string, js: string, input: unknown, opts: { timeoutMs?: number } = {}): Promise<T> {
   return nodeJsonAt(osUser, js, input, opts);
 }
-/** 같은 일을 자리를 골라 한다(#6704) — 저장소의 git 을 돌리는 일은 매니지드에서 그 세션의 컨테이너 안이어야 한다(위 ExecAt). */
+/** 같은 일을 자리를 골라 한다(#6704) — 저장소의 git 을 돌리는 일은 매니지드에서 그 세션의 컨테이너 안이어야 한다(위 ExecAt).
+ *  ⚠ 세션으로 보내는 스크립트는 입력의 끝(end)을 기다리면 안 된다 — 중계가 끝을 전하지 않는다. JSON 뒤의 줄바꿈을 끝으로 읽는다. */
 export function nodeJsonAt<T>(at: ExecAt, js: string, input: unknown, opts: { timeoutMs?: number } = {}): Promise<T> {
   return new Promise((resolve, reject) => {
     const c = memberSpawn(at, ["node", "-e", js], ["pipe", "pipe", "pipe"]);
@@ -176,7 +177,7 @@ export function nodeJsonAt<T>(at: ExecAt, js: string, input: unknown, opts: { ti
     if (!c.stdin) return reject(new Error("member node: no stdin"));
     if (opts.timeoutMs) timer = setTimeout(() => { c.kill(); reject(new Error(`member node: ${opts.timeoutMs}ms 안에 끝나지 않음`)); }, opts.timeoutMs);
     c.stdin.on("error", reject);
-    c.stdin.end(JSON.stringify(input));
+    c.stdin.end(JSON.stringify(input) + "\n");
     c.on("close", (code) => {
       if (timer) clearTimeout(timer);
       if (code !== 0) return reject(new Error(err.get() || `member node exit ${code}`));

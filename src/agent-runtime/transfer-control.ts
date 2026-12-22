@@ -98,9 +98,9 @@ async function push(h:TransferBackend,id:string):Promise<string> {
   if (m && h.finished) {
     const [from,to]=await Promise.all([m.from.place,m.to.place].map(p=>h.placeName?.(p) ?? Promise.resolve(p.kind==="central"?"중앙 컴퓨터":p.id)));
     const confirmed=m.lost ? await lastConfirmed(m.from) : null;
-    const effects=m.lost ? await replayedEffects(m.id) : [];
-    await h.finished(m,o=>!m.lost ? movedText(m,{from,to}) : m.lost.idle && !effects.length && !o.replay && !o.queued ? null :
-      recoveredText({from,to,at:confirmed?.at??m.lost.at,replay:o.replay,effects}));
+    const effects=m.lost ? await replayedEffects(m.id) : [], aside=m.lost ? (await moveNote(m.id))?.aside ?? null : null;
+    await h.finished(m,o=>!m.lost ? movedText(m,{from,to}) : m.lost.idle && !effects.length && !aside && !o.replay && !o.queued ? null :
+      recoveredText({from,to,at:confirmed?.at??m.lost.at,replay:o.replay,effects,aside}));
   }
   return result;
 }

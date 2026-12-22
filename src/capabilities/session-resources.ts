@@ -157,7 +157,7 @@ export async function withNextStep(r: ResourceReport, seat: ResourceSeat, user: 
 
 export const sessionResourceCapabilities: Capability[] = [{
   name: "session_resources", title: "현재 실행의 자원 조회와 조절",
-  description: "지금 이 실행의 CPU와 메모리를 조회하고 바꾼다. 큰 빌드·시험·데이터 처리를 시작하기 직전이나, 메모리 부족으로 프로세스가 죽었을 때(oomKills가 늘었을 때) 쓴다.\n"
+  description: "지금 이 실행의 CPU와 메모리를 조회하고 바꾼다. 큰 빌드·시험·데이터 처리를 시작하기 직전이나, 메모리가 모자라 프로세스가 종료됐을 때(코드 137, oomKills 증가. lastKilled에 무엇이 끝났는지 있다) 쓴다.\n"
     + "순서: ① inspect로 지금 쓰는 양(usedMb), 상한(cpus·memMb), 예약(requestMb), 지금 받을 수 있는 최대치(available)를 본다. ② 모자라면 직전 응답의 version과 목표값으로 resize한다. ③ 일이 끝나면 release로 돌려준다. "
     + "같은 프로세스에 바로 적용되며 세션을 다시 띄우지 않는다. 세션이 다시 뜨거나, 중앙에서 늘려 놓고 한 시간 쓰지 않으면 기본 사양으로 돌아가므로, 무거운 일을 시작할 때마다 다시 조회한다.\n"
     + "applied=적용함. stale=그사이 바뀌었으니 다시 조회한다. limit=허용된 최대치(ceiling)를 넘음. capacity=지금 여유가 없음. alternatives가 있으면 그 자리로 옮기면 받을 수 있다. "

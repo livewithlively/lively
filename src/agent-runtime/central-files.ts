@@ -1,10 +1,11 @@
 // #6704. 구성원마다 계정이 나뉜 중앙에서 작업 폴더를 담고 푼다. 게이트웨이의 계정으로는 그 파일을 고칠 수 없고, git은 저장소의 설정이 시키는
 // 프로그램까지 돌린다. 그래서 그 사람의 계정으로 돌리고, 세션을 컨테이너로 띄우는 중앙(매니지드)이면 그 세션의 컨테이너 안에서 돌린다.
+import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import type { LivelyUser } from "../context.js";
 import { gatewayCapability } from "../sessions/gateway-capabilities.js";
 import { tenantSlug } from "../terminal/catalog.js";
-import { reserveSeat, type SeatLimits } from "../terminal/local-seats.js";
+import { endSeat, reserveSeat, seatCapabilities, type SeatLimits } from "../terminal/local-seats.js";
 import { resolveRootPath } from "../terminal/profiles.js";
 import { ensureSessionContainerViaRelay, sessionEnsureArgv, tmuxInSessionContainer } from "../terminal/session-tmux.js";
 import { memberMkdir, nodeJsonAt } from "../terminal/terminal-member-fs.js";
@@ -16,9 +17,11 @@ export const contained=()=>tmuxInSessionContainer(tenantSlug());
 /** 세션 컨테이너 안에서 이 서버로 오는 주소. 브로커가 워크스페이스를 붙여 넘겨준다(lvly-cloud mcpsock · session-loopback). */
 export const CONTAINER_GATEWAY="http://127.0.0.1:8080";
 
-// 그 자리에는 우리 코드가 없다. 묶음(scripts/build-workspace-pack.mjs)을 표준 입력으로 넘겨 그대로 불러온다.
-const LOADER=`process.umask(2);let d="";process.stdin.setEncoding("utf8").on("data",c=>d+=c).on("end",async()=>{const {code,input}=JSON.parse(d);`+
-  `const m=await import("data:text/javascript;base64,"+code);process.stdout.write(JSON.stringify(await m.runPackJob(input)))})`;
+// 그 자리에는 우리 코드가 없다. 묶음(scripts/build-workspace-pack.mjs)을 표준 입력으로 넘겨 그대로 불러온다. 세션으로 가는 중계는 입력이
+// 끝났다고 알려 주지 않으므로(session-exec-relay) 줄바꿈을 끝으로 읽는다. 중계가 끊겨도 저쪽의 일은 남으므로 시간도 스스로 잰다.
+const LOADER=`process.umask(2);setTimeout(()=>{process.stderr.write("작업 폴더를 옮기는 시간이 다 됐습니다");process.exit(1)},${JOB_MS}).unref();let d="";`+
+  `process.stdin.setEncoding("utf8").on("data",async function f(c){d+=c;if(!d.endsWith("\\n"))return;process.stdin.off("data",f).pause();const {code,input}=JSON.parse(d);`+
+  `const m=await import("data:text/javascript;base64,"+code);process.stdout.write(JSON.stringify(await m.runPackJob(input)),()=>process.exit(0))})`;
 let bundle:Promise<string>|undefined;
 const code=()=>bundle ??= readFile(new URL("../workspace-pack.mjs",import.meta.url)).then(b=>b.toString("base64"));
 
@@ -33,17 +36,29 @@ async function openSeat(a:Args,osUser:string,cwd:string,o:{limits?:SeatLimits;me
   if (made.attempt!==attempt) throw Object.assign(Error("이 노드의 브로커가 자리 예약을 모르는 옛 판입니다"),{code:"old-broker"});
 }
 
+// 쉬는 세션에는 담을 자리가 없다. 담는 동안만 열었다가 거둔다. 끝난 시도로는 다시 열 수 없어 번호는 매번 새로 받는다.
+const REST="rest-";
+async function openRest(a:Args,osUser:string,cwd:string,o:Parameters<typeof openSeat>[3]):Promise<()=>Promise<void>> {
+  const session=String(a.session), close=async(attempt:string)=>{ await endSeat({session,attempt}).catch(()=>undefined); };
+  // 앞서 담다가 서버가 다시 떴으면 그때 연 것이 남아 있다.
+  for (const s of (await seatCapabilities()).seats) if (s.session===session && s.attempt.startsWith(REST)) await close(s.attempt);
+  const attempt=REST+randomUUID();
+  try { await openSeat({...a,attempt},osUser,cwd,o); } catch (e) { await close(attempt); throw e; }
+  return ()=>close(attempt);
+}
+
 export async function memberFiles(a:Args,osUser:string,o:{limits?:SeatLimits;memMb:number;memRequestMb:number}):Promise<Record<string,unknown>> {
   const user=(a.user ?? {userId:String(a.owner)}) as LivelyUser, session=String(a.session), inside=contained(), pull=a.action==="pull";
   const root=(await resolveRootPath(user,String(a.rootKey),String(a.subpath),osUser)).abs;
   const top=String(a.subpath).replace(/^\/+|\/+$/g,""), at=String(a.cwd??"").replace(/^\/+|\/+$/g,""), cwd=at.startsWith(top+"/") ? at.slice(top.length+1) : "";
+  const place=cwd ? root+"/"+cwd : root, close=!pull && inside && a.rest===true ? await openRest(a,osUser,place,o) : null;
   if (pull) {
-    const place=cwd ? root+"/"+cwd : root;
     await memberMkdir(osUser,place);
     if (inside) await openSeat(a,osUser,place,o);
     // 등록된 저장소는 그 사람의 git 자격으로 받는다. 세션을 만들 때와 같은 준비다.
     await prepareMemberHome(user,{osUser,sessionId:session});
   }
   const input={op:pull?"pull":"push",root,url:a.url,headers:a.headers,session,cwd,...(pull?{clones:a.repos}:{origins:a.origins})};
-  return nodeJsonAt({osUser,sessionId:inside?session:null},LOADER,{code:await code(),input},{timeoutMs:JOB_MS});
+  try { return await nodeJsonAt({osUser,sessionId:inside?session:null},LOADER,{code:await code(),input},{timeoutMs:JOB_MS}); }
+  finally { await close?.(); }
 }

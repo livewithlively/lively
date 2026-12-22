@@ -29,6 +29,8 @@ export const sideName = z.string().min(1).max(300).refine(n =>
 const job = z.object({
   state: z.enum(["running", "done", "failed"]), code: z.string().max(400).nullish(), waitMs: z.number().int().min(0).max(5_000).optional(),
   result: z.object({ ok: z.boolean(), code, digest: digest.optional(), conflicts: z.array(z.string().max(4096)).max(10_000).optional(),
+    /** 양쪽이 고쳐 이 자리의 것을 두고 새 판을 따로 둔 파일. */
+    aside: z.array(z.string().max(4096)).max(50_000).optional(),
     /** 멈춰 둔 세션을 담는 동안 잠깐 이었다. 그 사이 원문이 바뀌었는지 다시 재야 한다. */
     woke: z.boolean().optional() }).passthrough().optional(),
 });
@@ -72,6 +74,8 @@ const replies = {
   prepareTransfer: z.discriminatedUnion("ok", [
     z.object({
       ok: z.literal(true), at, checkpointId: id, conversation: id, name: z.string().max(300).optional(),
+      /** 쉬느라 하네스를 꺼 둔 세션이다. 도는 것이 없어 멈춰 두지 않았다. */
+      rest: z.boolean().optional(),
       transcript: z.object({ bytes: z.number().int().positive(), sha256: digest }),
       side: z.object({ digest, files: z.array(z.object({ name: sideName, size, sha256: digest })).max(5_000) }),
       runningJobs: size, unknownWrites: size, conflicted: z.boolean(),

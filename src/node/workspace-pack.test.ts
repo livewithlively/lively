@@ -530,6 +530,40 @@ test("충돌이 하나라도 있으면 아무것도 쓰지 않는다",async t=>{
   assert.deepEqual((await w.apply(b,base,null)).conflicts,["repo","바뀜"]);
 });
 
+test("저쪽이 손대지 않은 것은 여기서 고친 채로 두고, 나머지가 모두 놓였는지 말한다",async t=>{
+  const w=await world(t), a=await w.machine("a"), b=await w.machine("b"), r=await w.worktree(a), rb=join(b.root,"repo"), other=await w.worktree(a,"다른","project/2");
+  await put(a.root,{"그대로":"1","바뀜":"1","지움":"1"}); await put(r,{"n.txt":"1"}); await put(other,{"o":"1"});
+  const base=await w.pack(a); await w.move(base,b);
+  await put(a.root,{"바뀜":"2","지움":null}); await put(r,{"n.txt":"2"});
+  const next=await w.pack(a);
+  await put(b.root,{"그대로":"여기서 고침","여기만":"x","다른/o":"여기서 고침"}); await commit(join(b.root,"다른"),"여기서 커밋");
+  const done=await w.apply(b,next,base);
+  assert.deepEqual([done.conflicts,done.kept,done.placed,done.digest===next.manifest.digest],[[],["그대로","다른"],true,false]);
+  assert.deepEqual(await Promise.all([read(b.root,"그대로"),read(b.root,"바뀜"),read(b.root,"여기만"),read(b.root,"다른/o"),read(rb,"n.txt")]),["여기서 고침","2","x","여기서 고침","2"]);
+  assert.equal(existsSync(join(b.root,"지움")),false);
+  // 받은 뒤 저쪽이 고치면 그때는 양쪽이 고친 것이다.
+  await put(a.root,{"그대로":"저쪽도 고침"});
+  assert.deepEqual((await w.apply(b,await w.pack(a),next)).conflicts,["그대로"]);
+});
+
+test("겹친 파일을 따로 둘 폴더를 주면 여기 것을 지키고 새 판은 거기에 둔다",async t=>{
+  const w=await world(t), a=await w.machine("a"), b=await w.machine("b"), r=await w.worktree(a);
+  await put(a.root,{"둘 다":"1","지움":"1","안 겹침":"1"}); await put(r,{"n.txt":"1"});
+  const base=await w.pack(a); await w.move(base,b);
+  await put(a.root,{"둘 다":"저쪽","지움":null,"안 겹침":"2","폴더/안":"저쪽","빈 폴더/x":"1"}); await put(a.root,{"빈 폴더/x":null});
+  const next=await w.pack(a), here={"둘 다":"여기","지움":"여기서 고침","폴더":"파일이다","빈 폴더":"이것도 파일"};
+  await put(b.root,here);
+  assert.deepEqual((await w.apply(b,next,base)).conflicts,["둘 다","빈 폴더","지움","폴더"].sort());
+  const done=await w.apply(b,next,base,{aside:"겹친 파일"});
+  assert.deepEqual([done.conflicts,done.aside,done.kept,done.placed],[[],["둘 다","폴더/안"],["빈 폴더","지움","폴더"],true],JSON.stringify(done));
+  for (const [f,text] of Object.entries(here)) assert.equal(await read(b.root,f),text,f);
+  assert.deepEqual([await read(b.root,"겹친 파일/둘 다"),await read(b.root,"겹친 파일/폴더/안"),await read(b.root,"안 겹침")],["저쪽","저쪽","2"]);
+  // 저장소가 겹치면 따로 둘 수 없다. 그때는 아무것도 쓰지 않는다.
+  await put(r,{"n.txt":"저쪽"}); await put(join(b.root,"repo"),{"n.txt":"여기"}); await put(a.root,{"안 겹침":"3"});
+  const last=await w.apply(b,await w.pack(a),next,{aside:"겹친 파일"});
+  assert.deepEqual([last.conflicts,last.placed,await read(b.root,"안 겹침")],[["repo"],false,"2"]);
+});
+
 test("합의한 판과 같은 파일만 바꾸고 지운다. 여기에만 있는 파일은 둔다",async t=>{
   const w=await world(t), a=await w.machine("a"), b=await w.machine("b");
   await put(a.root,{"keep":"1","edit":"1","drop":"1","old/x/y":"1","Readme.md":"r","file":"1","folder/in":"1","개인/메모":"1"}); await chmod(join(a.root,"edit"),0o755);

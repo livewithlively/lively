@@ -8,11 +8,12 @@ import { appendSessionLog, moveSessionLogKey, readSessionLog, sessionLogWatermar
 import { captureConfirmed, type TurnReceipt, type VerifiedTurn } from "./transfer-checkpoint.js";
 import { sha256 } from "./transfer-artifacts.js";
 import { banLease, dropLease, grantLease, lastConfirmed, leaseOf, leaseSpent, saveConfirmed } from "./execution-lease.js";
-import { blobFor, closeTicket, filesByDigest, issueTicket, latestFiles, missingBlobs, openTicket, placeHolds, putBlob, attachSide,
+import { blobFor, closeTicket, filesByDigest, folderHolds, issueTicket, latestFiles, missingBlobs, openTicket, putBlob, attachSide,
   type FilesVersion, type SideEntry } from "./transfer-files.js";
 import type { SeatCall } from "./execution-target.js";
 import type { PortableExecution } from "./portable-transfer.js";
 import { currentWorkspaceId } from "./ports.js";
+import { asideFolder } from "./transfer-texts.js";
 import { lastTransfer, reopened } from "./turn-transfer-store.js";
 import type { Attempt, Candidate, Location, MoveRequest, Seat, Transfer } from "./turn-transfer.js";
 
@@ -142,13 +143,13 @@ export function boxDriver(d:BoxDeps) {
       return r.result;
     } finally { await closeTicket(ticket).catch(()=>undefined); }
   }
-  async function saveFiles(row:BoxRow,a:Attempt,seat:SeatCall,side:SideEntry[],still:boolean):Promise<{digest:string;woke:boolean}> {
+  async function saveFiles(row:BoxRow,a:Attempt,seat:SeatCall,side:SideEntry[],still:boolean,rest:boolean):Promise<{digest:string;woke:boolean}> {
     const root=still ? null : portableRoot(row);
     if (!root) {
       if (side.length) await attachSide(a,null,NO_FILES,side);
       return {digest:NO_FILES,woke:false};
     }
-    const r=await files(seat,a.place,{action:"push",...root,...ref(a),cwd:row.subpath,origins:await d.origins()},await issueTicket(a,"push"));
+    const r=await files(seat,a.place,{action:"push",...root,...ref(a),rest,cwd:row.subpath,origins:await d.origins()},await issueTicket(a,"push",{folder:root.subpath}));
     if (r.ok!==true) throw new Hold("files",{code:r.code,...(r.path?{path:r.path}:{}),...(r.conflicts?{conflicts:r.conflicts}:{})});
     await attachSide(a,String(r.digest),String(r.digest),side);
     return {digest:String(r.digest),woke:r.woke===true};
@@ -164,10 +165,11 @@ export function boxDriver(d:BoxDeps) {
     const side:SideEntry[]=p.side?.files??[];
     await syncLog(row,a,seat,at,p.transcript);
     await saveSide(seat,at,side);
-    const {digest,woke}=await saveFiles(row,a,seat,side,still);
-    if (woke) {
+    const {digest,woke}=await saveFiles(row,a,seat,side,still,p.rest===true);
+    // 담는 사이 돌던 판이거나, 멈춰 세울 것이 없던 쉬는 세션이다. 그동안 깨어나 새 일을 시작했으면 다음에 다시 잰다.
+    if (woke || (seal && p.rest)) {
       const again=await seat("prepareTransfer",{...at,peek:false},60_000).catch(()=>{ throw new Hold("unreachable"); });
-      if (again.ok!==true || again.transcript.sha256!==p.transcript.sha256) throw new Hold("changed");
+      if (again.ok!==true || again.transcript.sha256!==p.transcript.sha256 || !!again.rest!==!!p.rest) throw new Hold("changed");
     }
     return {session:a.run,transcript:{bytes:p.transcript.bytes,sha256:p.transcript.sha256},files:{project:row.project_id,digest},
       side:{digest:p.side.digest,names:side.map(f=>f.name)},runningJobs:p.runningJobs,unknownWrites:p.unknownWrites,conflicted:p.conflicted};
@@ -206,13 +208,16 @@ export function boxDriver(d:BoxDeps) {
     if (stays(m)) return {project:row.project_id,digest:NO_FILES};
     const want:FilesVersion|null=m.checkpoint ? (m.checkpoint.files===NO_FILES ? null : await filesByDigest(m.from.run,m.checkpoint.files)) :
       portableRoot(row) ? await latestFiles(m.from) : null;
-    if (!want) return !m.checkpoint || m.checkpoint.files===NO_FILES ? {project:row.project_id,digest:NO_FILES} : null;
-    const seat=d.seat(m.to.place);
-    const r=await files(seat,m.to.place,{action:"pull",...portableRoot(row)!,...ref(m.to),cwd:row.subpath,
-      user:{userId:row.owner},repos:await d.repos(m.from.run,want.digest,row.owner,m.to.place)},await issueTicket(m.to,"pull",want.id));
+    const root=portableRoot(row);
+    if (!want || !root) return !m.checkpoint || m.checkpoint.files===NO_FILES ? {project:row.project_id,digest:NO_FILES} : null;
+    // 사람이 고른 이동이면 겹친 파일을 사람이 정리하게 두고 옮기지 않는다. 끊긴 자리를 이어받을 때는 기다릴 사람이 없다. 여기 것을 지키고 세션의 것은 따로 둔다.
+    const seat=d.seat(m.to.place), aside=m.lost ? asideFolder(m.created) : null;
+    const r=await files(seat,m.to.place,{action:"pull",...root,...ref(m.to),cwd:row.subpath,...(aside ? {aside} : {}),
+      user:{userId:row.owner},repos:await d.repos(m.from.run,want.digest,row.owner,m.to.place)},await issueTicket(m.to,"pull",{files:want.id,folder:root.subpath}));
     if (r.ok!==true) throw new Hold(r.code==="conflict"?"file-conflict":r.code==="no-room"?"no-room":"files",
       {code:r.code,...(r.path?{path:r.path}:{}),...(r.conflicts?{conflicts:(r.conflicts as string[]).slice(0,20)}:{})});
-    if (r.digest===want.digest) await placeHolds(m.from.run,m.to.place,want.id);
+    if (r.digest===want.digest) await folderHolds(root.subpath,m.to.place,want.id);
+    if (r.aside?.length) await note(m.id,{aside:{folder:aside,count:r.aside.length,files:r.aside.slice(0,20)}});
     return {project:row.project_id,digest:String(r.digest)};
   }
   async function stage(seat:SeatCall,base:Reply,part:string,data:Buffer) {
@@ -266,7 +271,7 @@ export function boxDriver(d:BoxDeps) {
     }
   }
   async function sideBytes(m:Transfer,v:FilesVersion,f:SideEntry):Promise<Buffer> {
-    const ticket=await issueTicket(m.to,"pull",v.id);
+    const ticket=await issueTicket(m.to,"pull",{files:v.id});
     try {
       const b=await blobFor(await openTicket(ticket),f.sha256);
       if (!b) throw new Hold("side-missing",{name:f.name});
