@@ -1,0 +1,976 @@
+// #6704. 턴이 끝난 작업 폴더를 그대로 담고 다른 컴퓨터에 되살린다. 노드 에이전트에도 묶이므로 노드 내장 모듈과 git만 쓴다.
+//
+// 담을 때는 사용자의 저장소에 아무것도 쓰지 않는다. 저장소마다 빈 git 폴더를 따로 만들어 사용자의 객체를 빌려 읽고, 색인은 사본으로 계산한다.
+// .git/config와 .gitattributes는 격리된 에이전트도 고칠 수 있다. 거기 적힌 명령(filter, fsmonitor, 훅)을 이쪽 권한으로 돌리면
+// 격리가 뚫린다. 그래서 사용자 설정을 통째로 읽지 않고 내용 비교에 필요한 값(줄바꿈, 대소문자 등)만 골라 옮긴다.
+// filter.*는 이름만 읽고 전부 빈 명령으로 덮는다. filter가 걸린 파일은 git에 들어갈 모습을 알 수 없으므로 바뀌었으면 옮기지 않는다.
+//
+// 되살릴 때는 양쪽이 마지막으로 합의한 판(base)과 같은 파일만 바꾼다. 다른 것이 하나라도 있으면 아무것도 쓰지 않고 목록을 돌려준다.
+import { spawn } from "node:child_process";
+import { createHash, randomBytes } from "node:crypto";
+import { constants, type BigIntStats } from "node:fs";
+import { chmod, copyFile, lstat, mkdir, mkdtemp, open, readFile, readdir, realpath, rename, rm, rmdir, unlink, utimes, writeFile } from "node:fs/promises";
+import { basename, dirname, join, resolve } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+
+export interface PackedFile { path:string; size:number; sha256:string; exec:boolean }
+export interface PackedRepo {
+  path:string; branch:string|null; head:string;
+  /** git 트리 번호. index는 스테이지한 상태, work는 추적하지 않는 파일까지 담은 작업 폴더 상태다. */
+  index:string; work:string;
+  origin:string|null;
+  /** 받는 쪽이 origin에서 직접 받을 수 있다고 보고 묶음에서 뺀 커밋. */
+  needs:string[];
+  bundle:{ sha256:string; size:number }|null;
+}
+export type SkipReason = "secret"|"link"|"special"|"rebuildable"|"local-state"|"submodule"|"lfs"|"too-large"|"ignored-dir"|"other-session";
+export interface Skipped { path:string; reason:SkipReason }
+export interface WorkspaceManifest { v:1; files:PackedFile[]; dirs:string[]; repos:PackedRepo[]; skipped:Skipped[]; digest:string }
+export interface Limits { files:number; fileBytes:number; totalBytes:number }
+export type HashCache = Map<string,{ mtimeNs:string; ctimeNs:string; ino:string; size:number; sha256:string }>;
+/** 저장소를 담을지 고른다. gitDir는 그 작업 폴더만의 관리 폴더다(연결된 워크트리면 <공유>/.git/worktrees/<이름>). */
+export type RepoFilter = (repo:{ path:string; gitDir:string }) => boolean|Promise<boolean>;
+
+export type WorkspacePackCode = "git-operation"|"changed-while-reading"|"too-many-files"|"too-large"|"unsafe-path"|"git-failed"|"missing-base"|"conflict"|"corrupt-blob";
+export class WorkspacePackError extends Error {
+  constructor(readonly code:WorkspacePackCode, detail="") {
+    super(detail ? code+": "+detail : code);
+    this.name="WorkspacePackError";
+  }
+}
+function fail(code:WorkspacePackCode, detail=""):never { throw new WorkspacePackError(code,detail); }
+
+const LIMITS:Limits={files:50_000,fileBytes:200*2**20,totalBytes:2*2**30};
+const GIT_TIMEOUT=600_000;
+const LOCAL=".lively", STATE="workspace-pack.json";
+const TEMP=/^\.lively-restore-[0-9a-f]{16}$/, STAGE=/^restore-[0-9a-f]{16}$/;
+const SECRET=/^(?:\.(?:ssh|aws|gnupg|lively|claude|codex|docker|config|netrc|npmrc)|\.env(?:\..*)?|(?:auth|credentials)\.json|.*\.(?:pem|key|p12))$/i;
+const SAMPLE=/^\.env\.(?:example|sample|template)$/i;
+// 파일 관리자가 폴더를 여는 것만으로 만들고 고치는 파일. 옮기면 아무 일도 하지 않은 폴더가 충돌한다.
+const LITTER=/^(?:\.DS_Store|Thumbs\.db|desktop\.ini)$/i;
+const REBUILDABLE=new Set(["node_modules",".venv","__pycache__"]);
+const UNSAFE=/[\\\u0000-\u001f\u007f\ufffd]|[. ]$|^(?:con|prn|aux|nul|com[\d¹²³]|lpt[\d¹²³]|conin\$|conout\$) *(?:\.|$)|^(?:\.git|git~\d+)$/i;
+const ONGOING=["MERGE_HEAD","CHERRY_PICK_HEAD","REVERT_HEAD","BISECT_LOG","rebase-merge","rebase-apply","sequencer"];
+const NONE:ReadonlySet<string>=new Set();
+
+const sha256=(data:string)=>createHash("sha256").update(data).digest("hex");
+const hex=()=>randomBytes(8).toString("hex");
+const order=(a:string,b:string)=>a<b ? -1 : a>b ? 1 : 0;
+const byPath=<T extends {path:string}>(list:readonly T[])=>[...list].sort((a,b)=>order(a.path,b.path));
+const fold=(name:string)=>name.normalize("NFC").toLowerCase();
+const records=(out:string)=>out.split("\0").filter(Boolean);
+const lines=(out:string)=>out.split("\n").filter(Boolean);
+const nul=(list:readonly string[])=>list.join("\0")+"\0";
+const codeOf=(e:unknown)=>String((e as NodeJS.ErrnoException|null)?.code);
+const absent=(e:unknown)=>codeOf(e)==="ENOENT" || codeOf(e)==="ENOTDIR";
+const stat=(path:string)=>lstat(path,{bigint:true}).catch((e:unknown)=>{ if (absent(e)) return null; throw e; });
+const same=(a:BigIntStats|null,b:BigIntStats|null)=>a && b
+  ? a.dev===b.dev && a.ino===b.ino && a.mode===b.mode && a.size===b.size && a.mtimeNs===b.mtimeNs && a.ctimeNs===b.ctimeNs : a===b;
+
+// 같은 내용이면 어느 컴퓨터에서 재도 같은 값이다. 제외 목록, 묶음, 원격 주소는 컴퓨터마다 달라서 넣지 않는다.
+export function manifestDigest(m:Omit<WorkspaceManifest,"digest"|"skipped">|WorkspaceManifest):string {
+  return sha256(JSON.stringify({
+    dirs:[...m.dirs].sort(order),
+    files:byPath(m.files).map(f=>({exec:f.exec,path:f.path,sha256:f.sha256,size:f.size})),
+    repos:byPath(m.repos).map(r=>({branch:r.branch,head:r.head,index:r.index,path:r.path,work:r.work})),
+  }));
+}
+
+async function pool<T>(items:Iterable<T>,width:number,fn:(item:T)=>Promise<unknown>):Promise<void> {
+  const it=items[Symbol.iterator]();
+  let stop=false;
+  const ends=await Promise.allSettled(Array.from({length:width},async()=>{
+    for (let n=it.next();!stop && !n.done;n=it.next()) {
+      try { await fn(n.value); } catch (e) { stop=true; throw e; }
+    }
+  }));
+  for (const e of ends) if (e.status==="rejected") throw e.reason;
+}
+
+// 읽는 사이 바뀐 파일은 어느 시점의 내용인지 말할 수 없다. 앞뒤의 시각과 크기가 같을 때만 받는다.
+async function hashFile(path:string,before:BigIntStats,label:string):Promise<string> {
+  const file=await open(path,constants.O_RDONLY|(constants.O_NOFOLLOW||0)|(constants.O_NONBLOCK||0)).catch((e:unknown)=>{
+    if (absent(e) || codeOf(e)==="ELOOP") fail("changed-while-reading",label);
+    throw e;
+  });
+  try {
+    const hash=createHash("sha256"), size=Number(before.size), buf=Buffer.allocUnsafe(Math.min(size,2**20));
+    let ok=same(before,await file.stat({bigint:true})), at=0;
+    while (ok && at<size) {
+      const {bytesRead}=await file.read(buf,0,Math.min(buf.length,size-at),at);
+      if (!bytesRead) ok=false;
+      hash.update(buf.subarray(0,bytesRead));
+      at+=bytesRead;
+    }
+    if (!ok || !same(before,await file.stat({bigint:true})) || !same(before,await stat(path))) fail("changed-while-reading",label);
+    return hash.digest("hex");
+  } finally { await file.close(); }
+}
+
+// 시계 한 눈금 안에 두 번 쓰면 시각이 같다. 방금 쓴 파일은 눈금이 넘어간 뒤에 읽어야 앞뒤 비교와 캐시를 믿을 수 있다.
+async function settle(stats:Iterable<BigIntStats>):Promise<void> {
+  const now=Date.now();
+  let wait=0;
+  for (const s of stats) {
+    const tick=s.ctimeNs%1_000_000_000n===0n ? 2000 : 20, age=now-Number(s.ctimeNs/1_000_000n);
+    if (age<tick) wait=Math.max(wait,Math.min(tick,tick-age));
+  }
+  if (wait>0) await sleep(wait);
+}
+
+async function withScratch<T>(tmp:string,fn:(dir:string)=>Promise<T>):Promise<T> {
+  await mkdir(tmp,{recursive:true});
+  const dir=await mkdtemp(join(await realpath(tmp),"pack-"));
+  try {
+    await mkdir(join(dir,"hooks"));
+    await writeFile(join(dir,"empty"),"");
+    return await fn(dir);
+  } finally { await rm(dir,{recursive:true,force:true,maxRetries:5}); }
+}
+
+// 윈도우에서는 백신이나 색인기가 방금 만든 파일을 잠시 쥔다.
+async function move(from:string,to:string):Promise<void> {
+  for (let i=0;;i++) {
+    try { return await rename(from,to); }
+    catch (e) {
+      if (process.platform!=="win32" || i>=6 || !["EPERM","EACCES","EBUSY"].includes(codeOf(e))) throw e;
+      await sleep(50*2**i);
+    }
+  }
+}
+
+// ── git 실행 ──
+
+interface Run { cwd?:string; env?:Record<string,string|undefined>; stdin?:string; ok?:readonly number[] }
+type Call=(args:readonly string[],o?:Run)=>Promise<string>;
+
+function git(args:readonly string[],o:Run,parent:NodeJS.ProcessEnv={}):Promise<string> {
+  const inherited=Object.fromEntries(Object.entries(process.env).filter(([k])=>!/^GIT_/i.test(k)));
+  const env={...inherited,...parent,GIT_CONFIG_NOSYSTEM:"1",GIT_TERMINAL_PROMPT:"0",GIT_OPTIONAL_LOCKS:"0",
+    GIT_NO_REPLACE_OBJECTS:"1",GIT_NO_LAZY_FETCH:"1",GIT_LITERAL_PATHSPECS:"1",LC_ALL:"C",...o.env};
+  return new Promise((done,reject)=>{
+    const p=spawn("git",args,{cwd:o.cwd,env,stdio:"pipe",windowsHide:true,timeout:GIT_TIMEOUT,killSignal:"SIGKILL"});
+    const out:Buffer[]=[];
+    let err="";
+    const broken=(why:string)=>{
+      const name=args.filter((a,i)=>a!=="-c" && args[i-1]!=="-c")[0];
+      // 원격 주소에 박힌 토큰이 오류 문구에 섞여 나올 수 있다.
+      reject(new WorkspacePackError("git-failed",name+": "+why.replace(/\/\/[^/@\s]+@/g,"//").trim().slice(-400)));
+    };
+    p.stdout.on("data",(b:Buffer)=>out.push(b));
+    p.stderr.on("data",(b:Buffer)=>{ err=(err+b).slice(-4000); });
+    p.stdin.on("error",()=>{ /* 입력을 다 읽지 않고 끝난 git은 종료 코드로 판단한다 */ });
+    p.stdin.end(o.stdin??"");
+    p.on("error",e=>broken(e.message));
+    p.on("close",code=>{
+      if (code!==null && (o.ok??[0]).includes(code)) done(Buffer.concat(out).toString("utf8"));
+      else broken(err || "exit "+code);
+    });
+  });
+}
+
+interface Repo {
+  dir:string; git:string; common:string; index:string;
+  /** 사용자의 객체를 빌려 쓰는 빈 git 폴더. 새 객체와 색인 사본은 모두 여기에 쓴다. */
+  own:string;
+  zero:string; format:string; born:boolean; head:string; tree:string; branch:string|null;
+  origin:string|null; filters:ReadonlySet<string>;
+  /** 사용자의 저장소에서 돌린다. 담을 때는 읽기 명령만 쓴다. */
+  user:Call;
+  /** own에서 돌린다. 줄바꿈 변환은 사용자의 git과 같다. */
+  mine:Call;
+  /** own에서 돌리되 줄바꿈과 인코딩을 전혀 바꾸지 않는다. */
+  exact:Call;
+}
+
+const CORE="autocrlf|eol|filemode|symlinks|ignorecase|precomposeunicode|excludesfile|attributesfile|sparsecheckout|sparsecheckoutcone";
+const quoted=(v:string)=>'"'+v.replace(/[\\"]/g,"\\$&").replace(/\n/g,"\\n")+'"';
+
+function publicUrl(url:string):string {
+  try {
+    const u=new URL(url);
+    if (u.host) { u.username=""; u.password=""; u.search=""; u.hash=""; return u.href; }
+  } catch { /* git@host:path 형태나 경로 */ }
+  return url.replace(/^[^/@]+@(?=[^/]*:)/,"");
+}
+
+// 사본의 시각이 원본보다 늦으면, 같은 초에 다시 고친 파일을 git이 그대로라고 믿는다.
+async function copyIndex(from:string,to:string,flags=0):Promise<boolean> {
+  const st=await stat(from);
+  if (!st) return false;
+  await copyFile(from,to,flags);
+  const at=Number(st.mtimeNs/1_000_000n)/1000;
+  await utimes(to,at,at);
+  return true;
+}
+
+async function openRepo(scratch:string,dir:string,label:string):Promise<Repo> {
+  const hooks=join(scratch,"hooks"), dot=join(dir,".git"), at=await stat(dot) ? dot : dir;
+  const user:Call=(args,o={})=>git(["-c","core.hooksPath="+hooks,"-c","core.fsmonitor=false","-c","gc.auto=0",...args],
+    {cwd:dir,...o,env:{GIT_DIR:at,...o.env}});
+  const copied=["shallow","info/exclude","info/attributes","info/sparse-checkout"];
+  const where=["--show-object-format","--git-dir","--git-common-dir",...["index","objects",...copied].flatMap(f=>["--git-path",f])];
+  // HEAD에 아직 커밋이 없으면 앞의 자리들만 찍고 128로 끝난다.
+  const found=lines(await user(["rev-parse",...where,"HEAD^{commit}","HEAD^{tree}","--symbolic-full-name","HEAD"],{ok:[0,128]}));
+  const count=3+2+copied.length, born=found.length===count+3;
+  if (!born && found.length!==count+1) fail("git-failed",label+": 저장소를 읽을 수 없습니다");
+  const format=found[0], [gitDir,common,index,objects,...extras]=found.slice(1,count).map(p=>resolve(dir,p));
+  let head="0".repeat(format==="sha256"?64:40), tree="", ref:string;
+  const zero=head;
+  if (born) [head,tree,ref]=found.slice(count);
+  else {
+    ref=(await user(["symbolic-ref","HEAD"])).trim();
+    if ((await user(["for-each-ref",ref])).trim()) fail("git-failed",label+": HEAD가 가리키는 커밋이 없습니다");
+  }
+
+  // 줄바꿈 설정은 윈도우에서 시스템 설정에 들어 있다. 값을 읽기만 하는 이 명령에서만 시스템 설정을 함께 본다.
+  const conf=new Map<string,string>(), names=new Set<string>(), filters=new Set<string>();
+  for (const rec of records(await user(["config","--null","--get-regexp","^(core\\.("+CORE+")|remote\\.origin\\.url|filter\\..*)$"],
+    {ok:[0,1],env:{GIT_CONFIG_NOSYSTEM:undefined}}))) {
+    const cut=rec.indexOf("\n"), key=cut<0 ? rec : rec.slice(0,cut), value=cut<0 ? "true" : rec.slice(cut+1);
+    const filter=/^filter\.(.*)\.(\w+)$/s.exec(key);
+    if (!filter) conf.set(key,value);
+    else {
+      if (/[\u0000-\u001f]/.test(filter[1])) fail("git-failed",label+": 읽을 수 없는 filter 이름입니다");
+      names.add(filter[1]);
+      if (value && /^(?:clean|process)$/.test(filter[2])) filters.add(filter[1]);
+    }
+  }
+
+  const own=await mkdtemp(join(scratch,"git-")), exactDir=join(own,"exact");
+  for (const d of ["objects/info","refs/lively/cut","info","exact/refs","exact/info"]) await mkdir(join(own,d),{recursive:true});
+  await writeFile(join(own,"objects/info/alternates"),(process.platform==="win32" ? objects.replaceAll("\\","/") : objects)+"\n");
+  const at0=born ? head+"\n" : "ref: "+ref+"\n";
+  const settings=(skip:RegExp)=>["[core]","repositoryformatversion = "+(format==="sha1"?0:1),"bare = false","safecrlf = false","splitindex = false",
+    "longpaths = true","loosecompression = 0","fsmonitor = false","hookspath = "+quoted(hooks),
+    ...[...conf].filter(([k])=>k.startsWith("core.") && !skip.test(k)).map(([k,v])=>k.slice(5)+" = "+quoted(v)),"[gc]","auto = 0",
+    ...(format==="sha1" ? [] : ["[extensions]","objectformat = "+format]),
+    ...[...names].flatMap(n=>["[filter "+quoted(n)+"]","clean =","smudge =","process =","required = false"])].join("\n")+"\n";
+  await writeFile(join(own,"HEAD"),at0);
+  await writeFile(join(own,"config"),settings(/^$/));
+  await writeFile(join(exactDir,"HEAD"),at0);
+  await writeFile(join(exactDir,"config"),settings(/autocrlf|eol|attributesfile/));
+  // info/attributes는 다른 모든 속성 파일보다 앞선다.
+  await writeFile(join(exactDir,"info/attributes"),"* -text -ident !eol !working-tree-encoding\n");
+  for (const [i,f] of copied.entries()) if (await stat(extras[i])) await copyFile(extras[i],join(own,f));
+
+  const isolated={GIT_DIR:own,GIT_WORK_TREE:dir,GIT_CONFIG_GLOBAL:join(scratch,"empty")};
+  const mine:Call=(args,o={})=>git(args,{cwd:dir,...o,env:{...isolated,...o.env}});
+  const exact:Call=(args,o={})=>git(args,{cwd:dir,...o,
+    env:{...isolated,GIT_DIR:exactDir,GIT_OBJECT_DIRECTORY:join(own,"objects"),GIT_INDEX_FILE:join(own,"index"),...o.env}});
+  const url=conf.get("remote.origin.url");
+  return {dir,git:gitDir,common,index,own,zero,format,born,head,tree,branch:ref.startsWith("refs/heads/") ? ref.slice(11) : null,
+    origin:url ? publicUrl(url) : null,filters,user,mine,exact};
+}
+
+interface Diff { path:string; from:string|null; to:string|null }
+// from과 to는 "모드 객체번호"다. 없는 쪽은 null이다.
+async function diff(repo:Repo,a:string,b:string):Promise<Diff[]> {
+  if (a===b) return [];
+  const rec=records(await repo.mine(["diff-tree","-r","--raw","-z","--no-renames",a,b])), out:Diff[]=[];
+  for (let i=0;i+1<rec.length;i+=2) {
+    const [m1,m2,o1,o2]=rec[i].slice(1).split(" ");
+    out.push({path:rec[i+1],from:m1==="000000" ? null : m1+" "+o1,to:m2==="000000" ? null : m2+" "+o2});
+  }
+  return out;
+}
+
+// ── 이름 ──
+
+const named=(name:string):SkipReason|null=>SECRET.test(name) && !SAMPLE.test(name) ? "secret" : LITTER.test(name) ? "local-state" : null;
+
+// 경로 중간에 옮기지 않는 이름이 있으면 거기까지만 말한다.
+function barred(path:string):Skipped|null {
+  const parts=path.split("/");
+  for (let i=0;i<parts.length;i++) {
+    const reason=named(parts[i]);
+    if (reason) return {path:parts.slice(0,i+1).join("/"),reason};
+  }
+  return null;
+}
+
+// 받는 쪽이 윈도우나 맥일 수 있다. 거기서 만들 수 없는 이름, 대소문자나 한글 자모 표기만 달라 한 파일로 합쳐지는 이름은 담지 않는다.
+// known은 이미 커밋돼 있어 이쪽이 정할 수 없는 이름이다. 새 이름이 겹치는지 볼 때만 쓴다.
+function checkNames(fresh:Iterable<string>,known:Iterable<string>=[],prefix=""):void {
+  const seen=new Map<string,string>(), done=new Set<string>();
+  const add=(path:string,strict:boolean)=>{
+    for (let i=path.indexOf("/");;i=path.indexOf("/",i+1)) {
+      const p=i<0 ? path : path.slice(0,i);
+      if (!done.has(p)) {
+        const key=fold(p), had=seen.get(key);
+        if (had===undefined) seen.set(key,p);
+        else if (strict && had!==p) fail("unsafe-path",prefix+had+" / "+prefix+p);
+        done.add(p);
+      }
+      if (i<0) return;
+    }
+  };
+  for (const p of known) add(p,false);
+  for (const p of fresh) {
+    if (p.split("/").some(n=>!n || UNSAFE.test(n))) fail("unsafe-path",JSON.stringify(prefix+p));
+    add(p,true);
+  }
+}
+
+// ── 이 컴퓨터에만 남기는 기록 ──
+
+// raw와 modes는 이 파일 시스템이나 git 설정이 표현하지 못하는 것이다. 윈도우에는 실행 표시가 없고, 줄바꿈을 자동으로 바꾸는 설정에서는
+// CRLF로 만든 파일이 LF로 읽힌다. 적어 두지 않으면 방금 되살린 폴더도 다른 판으로 나온다.
+interface LocalRepo { path:string; raw:[path:string,index:string][]; modes:[path:string,seen:string,want:string][] }
+// 되살리다 끊긴 자리. 여기 적힌 판은 이쪽이 쓰던 것이므로 다음 되살리기가 덮어도 된다.
+interface PendingRepo { path:string; head:string[]; index:string[]; work:string; old:string[] }
+interface Local {
+  exec:[path:string,seen:boolean,want:boolean][]; repos:LocalRepo[];
+  pending?:{ base:string|null; files:[path:string,sha256:string][]; repos:PendingRepo[] };
+}
+const blank=():Local=>({exec:[],repos:[]});
+
+async function readLocal(root:string):Promise<Local> {
+  try {
+    const v=JSON.parse(await readFile(join(root,LOCAL,STATE),"utf8")) as Partial<Local>;
+    return {exec:v.exec??[],repos:v.repos??[],pending:v.pending};
+  } catch { return blank(); }
+}
+
+async function writeLocal(root:string,v:Local):Promise<void> {
+  const file=join(root,LOCAL,STATE), tmp=file+"."+hex();
+  if (!v.pending && !v.exec.length && !v.repos.length) { await rm(file,{force:true}); return; }
+  await writeFile(tmp,JSON.stringify(v));
+  await move(tmp,file);
+}
+
+// ── 담기 ──
+
+interface State { head:string; index:string; work:string }
+const state=(s:State)=>[s.head,s.index,s.work].join(" ");
+interface Captured extends State {
+  repo:Repo; path:string; branch:string|null; skipped:Skipped[]; bytes:number;
+  /** 지금 내용이 work와 다를 수 있는 파일. 비밀이나 LFS처럼 일부러 옮기지 않은 것이다. */
+  hidden:ReadonlySet<string>;
+  tracked:ReadonlyMap<string,string>;
+  /** 이 컴퓨터에만 있는 것이 저장소 안에 있다. */
+  sole:boolean;
+}
+type Spend=(files:number,bytes:number)=>void;
+interface Change { path:string; head:string|null; read:boolean; fresh:boolean; st:BigIntStats|null }
+
+async function capture(repo:Repo,path:string,lim:Limits,local:LocalRepo|undefined,spend:Spend):Promise<Captured> {
+  const here=(p:string)=>join(repo.dir,p), hidden=new Set<string>(), skipped=new Map<string,SkipReason>();
+  const skip=(p:string,reason:SkipReason)=>{ skipped.set(path+"/"+p,reason); };
+  for (const f of ONGOING) if (await stat(join(repo.git,f))) fail("git-operation",path+" "+f);
+  const seal=await stat(repo.index), own=join(repo.own,"index");
+  await copyIndex(repo.index,own);
+  if (seal) for (const n of await readdir(repo.git)) if (n.startsWith("sharedindex.")) await copyFile(join(repo.git,n),join(repo.own,n));
+
+  const tracked=new Map<string,string>(), flagged:string[]=[];
+  for (const rec of records(await repo.mine(["ls-files","-v","-s","-z"]))) {
+    const tab=rec.indexOf("\t"), [tag,mode,id,stage]=rec.slice(0,tab).split(" "), p=rec.slice(tab+1);
+    if (stage!=="0") fail("git-operation",path+"/"+p);
+    tracked.set(p,id);
+    if (mode==="160000") skip(p,"submodule");
+    else if (tag!=="H") flagged.push(p);
+  }
+  // assume-unchanged나 skip-worktree를 걸어 둔 수정은 git이 말해 주지 않는다. 조용히 빠뜨리지 않고 제외 목록에 적는다.
+  const present:string[]=[];
+  await pool(flagged,16,async p=>{ if ((await stat(here(p)))?.isFile()) present.push(p); });
+  if (present.length) {
+    const ids=lines(await repo.mine(["hash-object","--stdin-paths"],{stdin:present.join("\n")+"\n"}));
+    present.forEach((p,i)=>{ if (ids[i]!==tracked.get(p)) { hidden.add(p); skip(p,"local-state"); } });
+  }
+
+  const changes:Change[]=[], gone:string[]=[], ignored:string[]=[];
+  let staged=!seal || !repo.born;
+  // ignore-submodules=dirty가 없으면 git이 하위 모듈 안에서 그쪽 설정으로 다시 돈다.
+  for (const rec of records(await repo.mine(["status","--porcelain=v2","-z","--untracked-files=all","--ignored=matching","--no-renames","--ignore-submodules=dirty"]))) {
+    const p=rec.slice(2).replace(/\/$/,"");
+    if (rec[0]==="!") ignored.push(p);
+    else if (rec[0]==="u") fail("git-operation",path);
+    else if (rec[0]==="?") {
+      if (rec.endsWith("/")) skip(p,"submodule");
+      else changes.push({path:p,head:null,read:true,fresh:true,st:null});
+    } else if (rec[0]==="1") {
+      const f=rec.split(" "), name=f.slice(8).join(" "), [x,y]=f[1];
+      if (x!==".") staged=true;
+      if (f[2][0]==="S") continue;
+      const left=y==="D" || f[5]==="160000", read=y!=="." && !left;
+      if (left) gone.push(name);
+      if (f[5]==="160000") skip(name,"submodule");
+      if (read || (x!=="." && f[4]!=="000000")) changes.push({path:name,head:x==="." ? null : f[3]+" "+f[6],read,fresh:f[3]==="000000",st:null});
+    }
+  }
+
+  const masked:Change[]=[];
+  const mask=(c:Change,why:Skipped)=>{ masked.push(c); hidden.add(c.path); skip(why.path,why.reason); };
+  let open=changes.filter(c=>{ const why=barred(c.path); if (why) mask(c,why); return !why; });
+  await pool(open,16,async c=>{ c.st=await stat(here(c.path)); if (c.read && !c.st) fail("changed-while-reading",path+"/"+c.path); });
+  if (open.length) {
+    const attr=records(await repo.mine(["check-attr","-z","--stdin","filter"],{stdin:nul(open.map(c=>c.path))})), filter=new Map<string,string>();
+    for (let i=0;i+2<attr.length;i+=3) filter.set(attr[i],attr[i+2]);
+    const kept:Change[]=[];
+    for (const c of open) {
+      const f=filter.get(c.path)??"", lfs=f==="lfs";
+      // 내려받은 LFS 파일은 건드리기만 해도 포인터와 달라 보인다. 내용이 포인터 그대로면 바뀐 것이 아니다.
+      if (lfs && !c.head && await matchesPointer(repo,c,path,tracked.get(c.path))) continue;
+      // 다른 filter는 암호화일 수 있다. 풀린 내용이 나가지 않게 비밀로 다룬다.
+      if (lfs || repo.filters.has(f)) mask(c,{path:c.path,reason:lfs ? "lfs" : "secret"});
+      else if (c.st && c.st.size>BigInt(lim.fileBytes)) mask(c,{path:c.path,reason:"too-large"});
+      else kept.push(c);
+    }
+    open=kept;
+  }
+  const names=open.filter(c=>c.fresh).map(c=>c.path);
+  if (names.length) checkNames(names,tracked.keys(),path+"/");
+  const reads=open.filter(c=>c.read), bytes=reads.reduce((n,c)=>n+Number(c.st!.size),0);
+  spend(reads.length,bytes);
+
+  const fix=masked.filter(c=>c.head).map(c=>(c.head!.startsWith("000000") ? "0 "+repo.zero : c.head)+"\t"+c.path+"\0");
+  if (fix.length) await repo.mine(["update-index","-z","--index-info"],{stdin:fix.join("")});
+  const index=staged ? (await repo.mine(["write-tree","--missing-ok"])).trim() : repo.tree;
+
+  const removed=new Set(gone), watch=new Map(reads.map(c=>[c.path,c.st!]));
+  const raw:string[]=[];
+  for (const [p,id] of local?.raw??[]) {
+    if (hidden.has(p) || removed.has(p) || barred(p) || (tracked.get(p)??"")!==id || !(watch.has(p) || tracked.has(p))) continue;
+    const st=await stat(here(p));
+    if (st?.isFile()) { raw.push(p); watch.set(p,st); }
+  }
+  const converted=reads.map(c=>c.path).filter(p=>!raw.includes(p));
+  await settle(watch.values());
+  let work=index, broken:unknown;
+  try {
+    if (gone.length) await repo.mine(["update-index","--force-remove","-z","--stdin"],{stdin:nul(gone)});
+    if (converted.length) await repo.mine(["update-index","--add","--replace","-z","--stdin"],{stdin:nul(converted)});
+    if (raw.length) await repo.exact(["update-index","--add","--replace","-z","--stdin"],{stdin:nul(raw)});
+    const modes=new Map((local?.modes??[]).filter(m=>/^1(?:00644|00755|20000)$/.test(m[2])).map(m=>[m[0],m]));
+    const reset=modes.size ? records(await repo.mine(["ls-files","-s","-z"])).flatMap(rec=>{
+      const tab=rec.indexOf("\t"), [mode,id]=rec.split(" "), m=modes.get(rec.slice(tab+1));
+      return m && m[1]===mode ? [m[2]+" "+id+"\t"+m[0]+"\0"] : [];
+    }) : [];
+    if (reset.length) await repo.mine(["update-index","-z","--index-info"],{stdin:reset.join("")});
+    if (gone.length || converted.length || raw.length || reset.length) work=(await repo.mine(["write-tree","--missing-ok"])).trim();
+  } catch (e) { broken=e; }
+  // 재는 사이 파일, 색인, HEAD 가운데 하나라도 바뀌었으면 서로 다른 시점이 섞인 판이다.
+  await pool(watch,16,async([p,st])=>{ if (!same(st,await stat(here(p)))) fail("changed-while-reading",path+"/"+p); });
+  const ref=repo.branch===null ? "HEAD" : "refs/heads/"+repo.branch;
+  if (!same(seal,await stat(repo.index)) || (repo.born &&
+    lines(await repo.user(["rev-parse","HEAD^{commit}","--symbolic-full-name","HEAD"])).join()!==repo.head+","+ref)) fail("changed-while-reading",path);
+  if (broken) throw broken;
+
+  let shown=0;
+  for (const p of ignored) {
+    const why=barred(p);
+    if (why) skip(why.path,why.reason);
+    else if (shown++<50) skip(p,"ignored-dir");
+  }
+  const sole=[...skipped.values()].some(r=>r!=="ignored-dir") || ignored.some(p=>!REBUILDABLE.has(basename(p)));
+  return {repo,path,branch:repo.branch,head:repo.head,index,work,hidden,tracked,bytes,sole,
+    skipped:[...skipped].map(([p,reason])=>({path:p,reason}))};
+}
+
+async function matchesPointer(repo:Repo,c:Change,path:string,id:string|undefined):Promise<boolean> {
+  if (!id || !c.st?.isFile()) return false;
+  const text="version https://git-lfs.github.com/spec/v1\noid sha256:"+await hashFile(join(repo.dir,c.path),c.st,path+"/"+c.path)+"\nsize "+c.st.size+"\n";
+  return createHash(repo.format).update("blob "+text.length+"\0"+text).digest("hex")===id;
+}
+
+const STAMP={GIT_AUTHOR_NAME:"lively",GIT_AUTHOR_EMAIL:"lively@localhost",GIT_AUTHOR_DATE:"1000000000 +0000",
+  GIT_COMMITTER_NAME:"lively",GIT_COMMITTER_EMAIL:"lively@localhost",GIT_COMMITTER_DATE:"1000000000 +0000"};
+const originTips=async(repo:Repo)=>[...new Set(lines(await repo.user(["for-each-ref","--format=%(objectname)","refs/remotes/origin"])))];
+
+// origin에서 받을 수 있는 커밋은 빼고, 아직 올리지 않은 커밋과 두 트리를 커밋으로 감싸 한 파일로 묶는다.
+async function bundle(c:Captured,tmp:string):Promise<{needs:string[]; file:string|null}> {
+  const {repo}=c, walk=repo.born ? lines(await repo.mine(["rev-list","--boundary","--ignore-missing","--stdin"],
+    {stdin:[c.head,...(await originTips(repo)).map(t=>"^"+t)].join("\n")+"\n"})) : [];
+  const ahead=walk.filter(l=>l[0]!=="-"), needs=repo.born && !ahead.length ? [c.head] : walk.filter(l=>l[0]==="-").map(l=>l.slice(1));
+  if (repo.born && !ahead.length && c.index===repo.tree && c.work===repo.tree) return {needs,file:null};
+  const ref=async(name:string,id:string)=>{ await writeFile(join(repo.own,"refs/lively",name),id+"\n"); return "refs/lively/"+name; };
+  const wrap=async(tree:string)=>(await repo.mine(["commit-tree",tree,...(repo.born ? ["-p",c.head] : []),"-m","lively"],{env:STAMP})).trim();
+  const refs=[await ref("work",await wrap(c.work)),await ref("index",await wrap(c.index))];
+  if (ahead.length) refs.push(await ref("head",c.head));
+  // 얕은 클론의 끝 커밋은 부모를 여기서 구할 수 없다. 받는 쪽도 부모가 없으면 역사가 거기서 끝난다고 표시해야 한다.
+  const shallow=new Set(lines(await readFile(join(repo.own,"shallow"),"utf8").catch(()=>"")));
+  for (const id of ahead) if (shallow.has(id)) refs.push(await ref("cut/"+id,id));
+  const file=join(tmp,hex()+".bundle");
+  // 여러 갈래로 압축하면 같은 상태도 바이트가 달라져, 바뀐 것 없는 턴마다 다시 보내게 된다.
+  await repo.mine(["-c","pack.threads=1","bundle","create",file,...refs,...needs.map(n=>"^"+n)]);
+  return {needs,file};
+}
+
+async function gitDirOf(dir:string):Promise<string> {
+  const dot=join(dir,".git");
+  if (!(await stat(dot))?.isFile()) return dot;
+  const to=/^gitdir: *(.+?)\s*$/m.exec(await readFile(dot,"utf8"))?.[1];
+  return to ? resolve(dir,to) : dot;
+}
+
+interface Snapshot { manifest:WorkspaceManifest; blobs:Map<string,{file:string;size:number}>; repos:Map<string,Captured>; litter:string[] }
+
+// bundles는 묶음 파일을 남길 폴더다. 상태만 볼 때는 null이다.
+async function snapshot(scratch:string,root:string,o:{lim:Limits;cache:HashCache;local:Local;include:RepoFilter;bundles:string|null}):Promise<Snapshot> {
+  const paths:string[]=[], dirs:string[]=[], found:string[]=[], skipped:Skipped[]=[], litter:string[]=[];
+  const walk=async(rel:string):Promise<void>=>{
+    const at=join(root,rel), list=await readdir(at,{withFileTypes:true});
+    if (list.some(e=>e.name===".git")) {
+      if (!rel) fail("git-failed","작업 폴더 자체가 git 저장소입니다");
+      if (await o.include({path:rel,gitDir:await gitDirOf(at)})) found.push(rel);
+      else skipped.push({path:rel,reason:"other-session"});
+      return;
+    }
+    if (rel) dirs.push(rel);
+    for (const e of list) {
+      const path=rel ? rel+"/"+e.name : e.name, reason=path===LOCAL ? "local-state" : named(e.name);
+      if (TEMP.test(e.name)) litter.push(path);
+      else if (reason) skipped.push({path,reason});
+      else if (e.isSymbolicLink()) skipped.push({path,reason:"link"});
+      else if (e.isFile()) paths.push(path);
+      else if (!e.isDirectory()) skipped.push({path,reason:"special"});
+      else if (REBUILDABLE.has(e.name)) skipped.push({path,reason:"rebuildable"});
+      else await walk(path);
+    }
+    // 훑는 사이 폴더가 링크로 바뀌면 바깥 파일을 읽게 된다.
+    if (await realpath(at)!==at) fail("changed-while-reading",rel);
+  };
+  await walk("");
+
+  let count=0, total=0;
+  const spend:Spend=(files,bytes)=>{
+    if ((count+=files)>o.lim.files) fail("too-many-files",String(count));
+    if ((total+=bytes)>o.lim.totalBytes) fail("too-large",String(total));
+  };
+  const stats=new Map<string,BigIntStats>();
+  await pool(paths,16,async p=>{
+    const st=await stat(join(root,p));
+    if (!st?.isFile()) fail("changed-while-reading",p);
+    stats.set(p,st);
+  });
+  const kept=paths.filter(p=>{
+    const big=stats.get(p)!.size>BigInt(o.lim.fileBytes);
+    if (big) skipped.push({path:p,reason:"too-large"}); else spend(1,Number(stats.get(p)!.size));
+    return !big;
+  });
+  checkNames([...kept,...dirs,...found]);
+
+  const key=(st:BigIntStats)=>({mtimeNs:String(st.mtimeNs),ctimeNs:String(st.ctimeNs),ino:String(st.ino),size:Number(st.size)});
+  const stale=kept.filter(p=>{
+    const c=o.cache.get(p), k=key(stats.get(p)!);
+    return !c || c.mtimeNs!==k.mtimeNs || c.ctimeNs!==k.ctimeNs || c.ino!==k.ino || c.size!==k.size;
+  });
+  await settle(stale.map(p=>stats.get(p)!));
+  await pool(stale,8,async p=>{ const st=stats.get(p)!; o.cache.set(p,{...key(st),sha256:await hashFile(join(root,p),st,p)}); });
+  for (const p of o.cache.keys()) if (!stats.has(p)) o.cache.delete(p);
+
+  const exec=new Map(o.local.exec.map(e=>[e[0],e])), blobs=new Map<string,{file:string;size:number}>();
+  const files=kept.map((path):PackedFile=>{
+    const st=stats.get(path)!, size=Number(st.size), digest=o.cache.get(path)!.sha256, seen=(Number(st.mode)&0o111)!==0, known=exec.get(path);
+    blobs.set(digest,{file:join(root,path),size});
+    return {path,size,sha256:digest,exec:known && known[1]===seen ? known[2] : seen};
+  });
+
+  const repos:PackedRepo[]=[], captured=new Map<string,Captured>();
+  for (const path of found.sort(order)) {
+    const repo=await openRepo(scratch,join(root,path),path);
+    const c=await capture(repo,path,o.lim,o.local.repos.find(r=>r.path===path),spend);
+    captured.set(path,c);
+    skipped.push(...c.skipped);
+    const entry:PackedRepo={path,branch:c.branch,head:c.head,index:c.index,work:c.work,origin:repo.origin,needs:[],bundle:null};
+    if (o.bundles!==null) {
+      const b=await bundle(c,scratch);
+      entry.needs=b.needs;
+      if (b.file) {
+        const st=(await stat(b.file))!, size=Number(st.size), digest=await hashFile(b.file,st,path), file=join(o.bundles,digest+".bundle");
+        spend(0,Math.max(0,size-c.bytes));
+        await move(b.file,file);
+        entry.bundle={sha256:digest,size};
+        blobs.set(digest,{file,size});
+      }
+    }
+    repos.push(entry);
+  }
+  const body={v:1 as const,files:byPath(files),dirs:dirs.sort(order),repos,skipped:byPath(skipped)};
+  return {manifest:{...body,digest:manifestDigest(body)},blobs,repos:captured,litter};
+}
+
+export async function packWorkspace(root:string,o:{ tmp:string; cache?:HashCache; limits?:Partial<Limits>; include?:RepoFilter }):
+  Promise<{ manifest:WorkspaceManifest; blobs:Map<string,{file:string;size:number}> }> {
+  const base=await realpath(root);
+  return withScratch(o.tmp,async scratch=>{
+    const {manifest,blobs}=await snapshot(scratch,base,{lim:{...LIMITS,...o.limits},cache:o.cache??new Map(),local:await readLocal(base),
+      include:o.include??(()=>true),bundles:dirname(scratch)});
+    return {manifest,blobs};
+  });
+}
+
+// ── 되살리기 ──
+
+// 목록은 네트워크를 거쳐 온다. 작업 폴더 밖이나 .git 안을 가리키는 경로가 하나라도 있으면 전체를 받지 않는다.
+function checkManifest(m:WorkspaceManifest):void {
+  const id=/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/, sha=/^[0-9a-f]{64}$/, size=(n:unknown)=>Number.isSafeInteger(n) && Number(n)>=0;
+  const ok=m?.v===1 && Array.isArray(m.files) && Array.isArray(m.dirs) && Array.isArray(m.repos) && Array.isArray(m.skipped) &&
+    m.dirs.every(d=>typeof d==="string") && m.files.every(f=>typeof f.path==="string" && sha.test(f.sha256) && size(f.size) && typeof f.exec==="boolean") &&
+    m.repos.every(r=>typeof r.path==="string" && (r.branch===null || typeof r.branch==="string") && [r.head,r.index,r.work,...r.needs].every(v=>id.test(v)) &&
+      (r.bundle===null || (sha.test(r.bundle.sha256) && size(r.bundle.size)))) && m.digest===manifestDigest(m);
+  if (!ok) fail("corrupt-blob","manifest");
+  const leaves=new Set([...m.files,...m.repos].map(x=>x.path)), all=[...leaves,...m.dirs];
+  if (leaves.size!==m.files.length+m.repos.length) fail("unsafe-path","manifest");
+  checkNames(all);
+  for (const p of all) {
+    if (p===LOCAL || p.startsWith(LOCAL+"/") || (process.platform==="win32" && /[<>:"|?*]/.test(p))) fail("unsafe-path",p);
+    for (let i=p.indexOf("/");i>0;i=p.indexOf("/",i+1)) if (leaves.has(p.slice(0,i))) fail("unsafe-path",p);
+  }
+  for (const d of m.dirs) if (leaves.has(d)) fail("unsafe-path",d);
+}
+
+type Listing=Map<string,{names:Set<string>;folded:Map<string,string>}>;
+
+// 이 폴더 안의 모든 파일을 이번에 지울 예정이면 폴더도 비게 된다.
+async function vanishes(dir:string,at:string,gone:ReadonlySet<string>):Promise<boolean> {
+  for (const e of await readdir(join(dir,at),{withFileTypes:true})) {
+    const p=at+"/"+e.name;
+    if (!(e.isDirectory() ? await vanishes(dir,p,gone) : gone.has(p))) return false;
+  }
+  return true;
+}
+
+// 새로 놓을 자리에 이번 계획이 모르는 것이 있으면 그 경로를 돌려준다. 대소문자나 자모 표기만 다른 이름도 같은 자리로 본다.
+async function blocked(dir:string,path:string,folder:boolean,gone:ReadonlySet<string>,closed:ReadonlySet<string>,seen:Listing):Promise<string|null> {
+  const parts=path.split("/");
+  let at="";
+  for (const [i,part] of parts.entries()) {
+    const parent=join(dir,at);
+    let list=seen.get(parent);
+    if (!list) {
+      const names=await readdir(parent).catch((e:unknown)=>{ if (absent(e)) return []; throw e; });
+      seen.set(parent,list={names:new Set(names),folded:new Map(names.map(n=>[fold(n),n]))});
+    }
+    const name=list.names.has(part) ? part : list.folded.get(fold(part));
+    if (name===undefined) return null;
+    at=at ? at+"/"+name : name;
+    const st=await stat(join(dir,at));
+    if (!st) return null;
+    if (!st.isDirectory()) return gone.has(at) ? null : at;
+    if (closed.has(at)) return at;
+    if (name!==part || (i===parts.length-1 && !folder)) return await vanishes(dir,at,gone) ? null : at;
+  }
+  return null;
+}
+
+async function clearFolders(path:string):Promise<void> {
+  for (const n of await readdir(path)) await clearFolders(join(path,n));
+  await rmdir(path);
+}
+
+interface RepoPlan { r:PackedRepo; c:Captured|undefined; repo:Repo; file:string|null; cut:string[]; start:string; changes:Diff[]; none:string }
+
+export async function applyWorkspace(root:string,m:WorkspaceManifest,o:{
+  tmp:string; base:WorkspaceManifest|null;
+  /** 해시를 확인한 로컬 파일. 원본일 수 있으므로 옮기거나 고치지 않는다. */
+  blob:(sha256:string)=>Promise<string>;
+  /** 워크트리를 붙일 로컬 클론. needs가 없으면 origin에서 받은 뒤 돌려준다. */
+  baseRepo:(repo:PackedRepo)=>Promise<string|null>;
+  limits?:Partial<Limits>;
+}):Promise<{ digest:string; written:number; removed:number; conflicts:string[] }> {
+  checkManifest(m);
+  await mkdir(root,{recursive:true});
+  root=await realpath(root);
+  return withScratch(o.tmp,async scratch=>{
+    const since=Date.now(), {base}=o, at=(...p:string[])=>join(root,...p), local=await readLocal(root), cache:HashCache=new Map();
+    const pending=local.pending && local.pending.base===(base?.digest??null) ? local.pending : undefined;
+    // 다른 세션의 저장소는 새 판에도 base에도 없다. 읽지도 재지도 않는다.
+    const others=new Set(m.skipped.filter(s=>s.reason==="other-session").map(s=>s.path));
+    const agreedRepos=(base?.repos??[]).filter(r=>!others.has(r.path)), ours=new Set([...m.repos,...agreedRepos].map(r=>r.path));
+    const look=(l:Local)=>snapshot(scratch,root,{lim:{...LIMITS,...o.limits},cache,local:l,include:({path})=>ours.has(path),bundles:null});
+    const cur=await look(local), conflicts=new Set<string>(), seen:Listing=new Map();
+    const home=await stat(at(LOCAL));
+    if (home && !home.isDirectory()) conflicts.add(LOCAL);
+
+    const take=async(sha:string,size:number)=>{
+      const file=await realpath(await o.blob(sha)), st=await stat(file);
+      if (!st || Number(st.size)!==size || await hashFile(file,st,sha)!==sha) fail("corrupt-blob",sha);
+      return file;
+    };
+
+    // ① 저장소 밖의 파일
+    const have=new Map(cur.manifest.files.map(f=>[f.path,f])), want=new Map(m.files.map(f=>[f.path,f])), folders=new Set(cur.manifest.dirs);
+    const agreed=[...(base?.files??[]).map((f):[string,string]=>[f.path,f.sha256]),...(pending?.files??[])];
+    const versions=new Set(agreed.map(a=>a.join("\0"))), known=(f:PackedFile)=>versions.has(f.path+"\0"+f.sha256);
+    const gone=new Set<string>(), put:PackedFile[]=[], mode:PackedFile[]=[];
+    for (const path of new Set(agreed.map(a=>a[0]))) {
+      const f=have.get(path);
+      if (f && !want.has(path)) (known(f) ? gone : conflicts).add(path);
+    }
+    const closed=new Set([...cur.repos.keys(),...cur.manifest.skipped.filter(s=>s.reason==="other-session").map(s=>s.path)]);
+    for (const f of m.files) {
+      const c=have.get(f.path);
+      if (c?.sha256===f.sha256) { if (c.exec!==f.exec) mode.push(f); }
+      else if (c && !known(c)) conflicts.add(f.path);
+      else {
+        put.push(f);
+        const b=c ? null : await blocked(root,f.path,false,gone,closed,seen), v=b===null ? undefined : have.get(b);
+        if (v && fold(v.path)===fold(f.path) && (known(v) || v.sha256===f.sha256)) gone.add(v.path);
+        else if (b!==null) conflicts.add(b);
+      }
+    }
+    for (const d of m.dirs) if (!folders.has(d)) {
+      const b=await blocked(root,d,true,gone,closed,seen);
+      if (b!==null) conflicts.add(b);
+    }
+
+    // ② 저장소
+    const covered=async(c:Captured,p:PendingRepo|undefined)=>{
+      if (!p || !p.head.includes(c.head) || !p.index.includes(c.index)) return false;
+      const old=new Set(p.old);
+      return diff(c.repo,c.work,p.work).then(list=>list.every(d=>old.has(d.from+"\t"+d.path)),()=>false);
+    };
+    const planRepo=async(r:PackedRepo):Promise<RepoPlan|null>=>{
+      const c=cur.repos.get(r.path), agreedAs=agreedRepos.find(x=>x.path===r.path), dir=at(r.path);
+      if (c && state(c)===state(r) && c.branch===r.branch) return null;
+      if (c && state(c)!==state(r) && !(agreedAs && state(c)===state(agreedAs)) && !await covered(c,pending?.repos.find(x=>x.path===r.path))) {
+        conflicts.add(r.path);
+        return null;
+      }
+      if (!c) {
+        const b=await blocked(root,r.path,true,gone,closed,seen) ?? (await stat(dir) && !await vanishes(root,r.path,gone) ? r.path : null);
+        if (b!==null) { conflicts.add(b); return null; }
+      }
+      const from=c ? null : await o.baseRepo(r);
+      if (!c && from===null) fail("missing-base",r.path);
+      const repo=c?.repo??await openRepo(scratch,await realpath(from!),r.path), born=r.head!==repo.zero;
+
+      const ids=r.bundle || !born ? r.needs : [...r.needs,r.head];
+      const lacks=async(list:readonly string[])=>list.length>0 && lines(await repo.mine(["cat-file","--batch-check=%(objecttype)"],
+        {stdin:list.map(i=>i+"^{commit}\n").join("")})).some(l=>l!=="commit");
+      if (await lacks(ids)) {
+        if (c) await o.baseRepo(r);
+        if (!c || await lacks(ids)) fail("missing-base",r.path);
+      }
+      // 충돌이면 사용자의 저장소에 객체도 남기지 않는다. 먼저 빌려 쓰는 폴더에 풀어 보고 판단한다.
+      const file=r.bundle ? await take(r.bundle.sha256,r.bundle.size) : null, refs=new Map<string,string>();
+      const corrupt=()=>fail("corrupt-blob",r.path);
+      if (file) for (const l of lines(await repo.mine(["bundle","unbundle",file]).catch(corrupt))) refs.set(l.slice(l.indexOf(" ")+1),l.slice(0,l.indexOf(" ")));
+      const cut:string[]=[];
+      for (const [name,id] of refs) if (name.startsWith("refs/lively/cut/")) {
+        const parents=lines((await repo.mine(["cat-file","commit",id])).split("\n\n")[0]).filter(l=>l.startsWith("parent ")).map(l=>l.slice(7));
+        if (await lacks(parents)) cut.push(id);
+      }
+      if (cut.length) await writeFile(join(repo.own,"shallow"),cut.join("\n")+"\n",{flag:"a"});
+      await repo.mine(["rev-list","--objects","--quiet","--stdin"],
+        {stdin:[...(born ? [r.head] : []),r.index,r.work,...r.needs.map(n=>"^"+n)].join("\n")+"\n"}).catch(corrupt);
+
+      const none=(await repo.mine(["mktree"])).trim(), changes=await diff(repo,c?.work??none,r.work);
+      if (c) {
+        if (await stat(repo.index+".lock")) fail("git-operation",r.path+" index.lock");
+        const leaving=new Set(changes.filter(d=>!d.to).map(d=>d.path));
+        for (const d of changes) {
+          // 일부러 담지 않은 파일과 git이 무시하는 파일은 지금 상태에 나타나지 않는다. 새 판과 같은 내용이 아니면 덮지 않는다.
+          const b=c.hidden.has(d.path) ? d.path : d.from ? null : await blocked(dir,d.path,false,leaving,NONE,seen);
+          if (b!==null && !(b===d.path && d.to && await equals(repo,d.path,d.to))) conflicts.add(r.path+"/"+b);
+        }
+      }
+      if (r.branch!==null && !await branchFree(repo,r,c,dir,agreedAs)) { conflicts.add(r.path); return null; }
+      return {r,c,repo,file,cut,start:born ? r.head : refs.get("refs/lively/work")??corrupt(),changes,none};
+    };
+    const plans:RepoPlan[]=[], drops:Captured[]=[];
+    let lacking:unknown;
+    for (const r of m.repos) {
+      try { const p=await planRepo(r); if (p) plans.push(p); }
+      catch (e) { if (e instanceof WorkspacePackError && e.code==="missing-base") lacking??=e; else throw e; }
+    }
+    // 저쪽에서 없앤 워크트리는 합의한 판 그대로이고 여기에만 있는 파일이 없을 때만 걷는다. 커밋은 공유 클론의 가지에 남는다.
+    for (const b of agreedRepos) {
+      const c=cur.repos.get(b.path);
+      if (!c || m.repos.some(r=>r.path===b.path)) continue;
+      if (state(c)===state(b) && c.repo.git!==c.repo.common && !c.sole && !await stat(join(c.repo.git,"locked"))) drops.push(c);
+      else conflicts.add(b.path);
+    }
+    if (conflicts.size) return {digest:cur.manifest.digest,written:0,removed:0,conflicts:[...conflicts].sort(order)};
+    if (lacking) throw lacking;
+
+    const sources=new Map<string,string>();
+    await pool(new Map(put.map(f=>[f.sha256,f])).values(),4,async f=>{ sources.set(f.sha256,await take(f.sha256,f.size)); });
+
+    // ③ 여기부터 쓴다. 언제 끊겨도 파일마다 옛 판이거나 새 판이고, 무엇을 쓰던 중이었는지가 먼저 남아 있다.
+    const wanted=new Set(m.dirs), empty=(base?.dirs??[]).filter(d=>!wanted.has(d) && folders.has(d)).sort(order).reverse();
+    const fresh=m.dirs.filter(d=>!folders.has(d));
+    if (!put.length && !gone.size && !mode.length && !plans.length && !drops.length && !empty.length && !fresh.length) {
+      if (local.pending) await writeLocal(root,{...local,pending:undefined});
+      return {digest:cur.manifest.digest,written:0,removed:0,conflicts:[]};
+    }
+    const guard=async(path:string)=>{
+      const st=await stat(path);
+      if (st && !st.isDirectory() && Number(st.ctimeNs/1_000_000n)>=since) fail("changed-while-reading",path.slice(root.length+1));
+      return st;
+    };
+    const stage=at(LOCAL,"restore-"+hex());
+    let written=0, removed=0;
+    await mkdir(at(LOCAL),{recursive:true});
+    for (const n of await readdir(at(LOCAL))) if (STAGE.test(n)) await rm(at(LOCAL,n),{recursive:true,force:true});
+    await writeLocal(root,{...local,pending:{base:base?.digest??null,files:[...(pending?.files??[]),...put.map((f):[string,string]=>[f.path,f.sha256])],
+      repos:plans.map(p=>({path:p.r.path,head:[p.c?.head??p.start,p.r.head],index:[p.c?.index??p.none,p.r.index],work:p.r.work,old:p.changes.map(d=>d.from+"\t"+d.path)}))}});
+    try {
+      await mkdir(stage);
+      for (const p of cur.litter) await rm(at(p),{force:true});
+      for (const p of gone) if (await guard(at(p))) { await unlink(at(p)); removed++; }
+      for (const d of empty) await rmdir(at(d)).catch((e:unknown)=>{ if (!["ENOTEMPTY","EEXIST","ENOENT"].includes(codeOf(e))) throw e; });
+      for (const c of drops) {
+        await move(c.repo.dir,join(stage,hex()));
+        await git(["worktree","remove","--force",c.repo.dir],{cwd:c.repo.common,env:{GIT_DIR:c.repo.common}});
+        removed++;
+      }
+      for (const p of plans) {
+        await install(p,at(p.r.path),stage,scratch,guard);
+        written+=p.changes.filter(d=>d.to).length;
+        removed+=p.changes.filter(d=>!d.to).length;
+      }
+      for (const d of fresh.sort(order)) await mkdir(at(d),{recursive:true});
+      // 새 파일의 권한은 이 프로세스의 umask를 따르고, 이미 있던 파일의 권한은 넓히지 않는다.
+      await writeFile(join(scratch,"umask"),"",{mode:0o777});
+      const open=Number((await stat(join(scratch,"umask")))!.mode)&0o777;
+      const bits=(old:BigIntStats|null,exec:boolean)=>{
+        const base=(old ? Number(old.mode)&0o777 : open)&0o666;
+        return exec ? base|(base&0o444)>>2 : base;
+      };
+      await pool(put,8,async f=>{
+        const to=at(f.path), old=await guard(to), tmp=join(dirname(to),".lively-restore-"+hex());
+        if (old?.isDirectory()) await clearFolders(to);
+        await mkdir(dirname(to),{recursive:true});
+        try {
+          await copyFile(sources.get(f.sha256)!,tmp,constants.COPYFILE_EXCL|constants.COPYFILE_FICLONE);
+          await chmod(tmp,bits(old?.isFile() ? old : null,f.exec));
+          await move(tmp,to);
+        } catch (e) { await rm(tmp,{force:true}); throw e; }
+        written++;
+      });
+      for (const f of mode) { await chmod(at(f.path),bits(await stat(at(f.path)),f.exec)); written++; }
+    } finally { await rm(stage,{recursive:true,force:true,maxRetries:5}); }
+
+    let after=await look(blank());
+    const learned=blank(), got=new Map(after.manifest.files.map(f=>[f.path,f]));
+    if (after.manifest.digest!==m.digest) {
+      for (const f of m.files) { const g=got.get(f.path); if (g?.sha256===f.sha256 && g.exec!==f.exec) learned.exec.push([f.path,g.exec,f.exec]); }
+      for (const r of m.repos) {
+        const c=after.repos.get(r.path), one:LocalRepo={path:r.path,raw:[],modes:[]};
+        if (c) for (const d of await diff(c.repo,c.work,r.work)) if (d.from && d.to) {
+          const [m1,o1]=d.from.split(" "), [m2,o2]=d.to.split(" ");
+          if (o1!==o2) one.raw.push([d.path,c.tracked.get(d.path)??""]);
+          if (m1!==m2) one.modes.push([d.path,m1,m2]);
+        }
+        if (one.raw.length || one.modes.length) learned.repos.push(one);
+      }
+    }
+    await writeLocal(root,learned);
+    if (learned.exec.length || learned.repos.length) after=await look(learned);
+    if (!home) await rmdir(at(LOCAL)).catch(()=>{ /* 기록이 남아 있으면 둔다 */ });
+    return {digest:after.manifest.digest,written,removed,conflicts:[]};
+  });
+}
+
+async function equals(repo:Repo,path:string,to:string):Promise<boolean> {
+  if (!to.startsWith("100") || !(await stat(join(repo.dir,path)))?.isFile()) return false;
+  const id=to.split(" ")[1];
+  return (await repo.mine(["hash-object","--",path])).trim()===id || (await repo.mine(["hash-object","--no-filters","--",path])).trim()===id;
+}
+
+// 가지를 옮겨도 되는가. 다른 작업 폴더가 쓰고 있거나, 옮기면 어디에서도 닿지 않게 되는 커밋이 있으면 안 된다.
+async function branchFree(repo:Repo,r:PackedRepo,c:Captured|undefined,dir:string,agreed:PackedRepo|undefined):Promise<boolean> {
+  const ref="refs/heads/"+r.branch;
+  await repo.user(["check-ref-format",ref]).catch(()=>fail("unsafe-path",ref));
+  const now=lines(await repo.user(["for-each-ref","--format=%(objectname) %(refname)",ref])).find(l=>l.endsWith(" "+ref))?.split(" ")[0]??null;
+  const here=c?.branch===r.branch, moves=now!==(r.head===repo.zero ? null : r.head);
+  if (here && !moves) return true;
+  let place="";
+  for (const l of lines(await repo.user(["worktree","list","--porcelain"]))) {
+    if (l.startsWith("worktree ")) place=l.slice(9);
+    if (l!=="branch "+ref) continue;
+    // 폴더만 사라진 등록은 쓰는 사람이 없다. 상위 폴더까지 안 보이면 다른 곳에서 살아 있을 수 있다.
+    const real=await realpath(place).catch(()=>null);
+    if (real!==dir && (real!==null || !await stat(dirname(place)))) return false;
+  }
+  if (here || now===null || !moves || now===agreed?.head) return true;
+  if (r.head===repo.zero) return false;
+  const stray=await repo.mine(["rev-list","-n","1","--ignore-missing","--stdin"],{stdin:[now,"^"+r.head,...(await originTips(repo)).map(t=>"^"+t)].join("\n")+"\n"});
+  return !stray.trim();
+}
+
+// 준비한 파일을 제자리로 옮긴다. 이름만 바꾸므로 반쯤 쓰인 파일이 남지 않는다.
+async function graft(from:string,to:string,guard:(path:string)=>Promise<BigIntStats|null>):Promise<void> {
+  for (const e of await readdir(from,{withFileTypes:true})) {
+    const a=join(from,e.name), b=join(to,e.name), st=await guard(b);
+    if (e.isDirectory() && st?.isDirectory()) { await graft(a,b,guard); continue; }
+    if (st?.isDirectory()) await clearFolders(b);
+    await move(a,b);
+  }
+}
+
+// 순서는 객체, 파일, 색인, 가지다. 가지를 옮기기 전에 끊기면 옛 커밋 위의 수정으로 남고, 다시 부르면 이어진다.
+async function install(p:RepoPlan,dir:string,stage:string,scratch:string,guard:(path:string)=>Promise<BigIntStats|null>):Promise<void> {
+  const {r}=p;
+  let {repo}=p;
+  if (p.file) await repo.user(["bundle","unbundle",p.file]);
+  if (p.cut.length) {
+    const file=join(repo.common,"shallow"), old=lines(await readFile(file,"utf8").catch((e:unknown)=>{ if (absent(e)) return ""; throw e; }));
+    await writeFile(file+".lock",[...new Set([...old,...p.cut])].join("\n")+"\n",{flag:"wx"}).catch((e:unknown)=>{
+      if (codeOf(e)==="EEXIST") fail("git-operation",r.path+" shallow.lock");
+      throw e;
+    });
+    await move(file+".lock",file);
+  }
+  if (!p.c) {
+    if (await stat(dir)) await clearFolders(dir);
+    await mkdir(dirname(dir),{recursive:true});
+    // 같은 자리에 폴더 없는 옛 등록이 남아 있어도 다시 만든다. 다른 자리의 등록은 건드리지 않는다.
+    await repo.user(["worktree","add","--no-checkout","--detach","--force","--force",dir,p.start]);
+    repo=await openRepo(scratch,dir,r.path);
+  }
+  const put=p.changes.filter(d=>d.to).map(d=>d.path);
+  if (put.length) {
+    const tree=join(stage,hex()), env={GIT_INDEX_FILE:join(repo.own,"restore"),GIT_WORK_TREE:tree};
+    await mkdir(tree);
+    await repo.mine(["read-tree",r.work],{cwd:tree,env});
+    await repo.mine(["checkout-index","-f","-z","--stdin"],{cwd:tree,env,stdin:nul(put)});
+    for (const d of p.changes) if (!d.to) await dropFile(dir,d.path,guard);
+    await graft(tree,dir,guard);
+  } else for (const d of p.changes) await dropFile(dir,d.path,guard);
+
+  if (!p.c || p.c.index!==r.index || p.changes.length || !await stat(repo.index)) {
+    // 같은 항목의 시각과 assume-unchanged 같은 표시는 그대로 둔다.
+    const next=join(repo.own,"next"), env={GIT_INDEX_FILE:next}, had=await copyIndex(repo.index,next);
+    await repo.mine(["read-tree",...(had ? ["-m"] : []),r.index],{env});
+    await repo.mine(["update-index","-q","--refresh"],{env,ok:[0,1]});
+    await copyIndex(next,repo.index+".lock",constants.COPYFILE_EXCL).catch((e:unknown)=>{
+      if (codeOf(e)==="EEXIST") fail("git-operation",r.path+" index.lock");
+      throw e;
+    });
+    await move(repo.index+".lock",repo.index);
+  }
+  const why=["-m","lively: workspace restore"], born=r.head!==repo.zero;
+  if (r.branch===null) await repo.user(["update-ref","--no-deref",...why,"HEAD",r.head]);
+  else {
+    if (born) await repo.user(["update-ref",...why,"refs/heads/"+r.branch,r.head]);
+    if (repo.branch!==r.branch || !p.c) await repo.user(["symbolic-ref",...why,"HEAD","refs/heads/"+r.branch]);
+  }
+}
+
+async function dropFile(dir:string,path:string,guard:(path:string)=>Promise<BigIntStats|null>):Promise<void> {
+  const st=await guard(join(dir,path));
+  if (st?.isDirectory()) await rmdir(join(dir,path)).catch(()=>{ /* 내용이 있는 하위 모듈은 둔다 */ });
+  else if (st) await unlink(join(dir,path));
+  for (let d=dirname(path);d!==".";d=dirname(d)) {
+    const left=await rmdir(join(dir,d)).then(()=>false,()=>true);
+    if (left) return;
+  }
+}
+
+// 받는 쪽의 공유 클론에 필요한 커밋이 없으면 origin에서 한 번 받는다. 여기서만 사용자의 자격 증명과 전역 설정을 그대로 쓴다.
+export async function fetchNeeds(dir:string,repo:PackedRepo,tmp:string):Promise<void> {
+  await withScratch(tmp,async scratch=>{
+    const at=await stat(join(dir,".git")) ? join(dir,".git") : dir;
+    const run:Call=(args,o={})=>git(["-c","core.hooksPath="+join(scratch,"hooks"),"-c","core.fsmonitor=false","-c","gc.auto=0",...args],
+      {cwd:dir,...o,env:{GIT_DIR:at,...o.env}},Object.fromEntries(Object.entries(process.env).filter(([k])=>/^GIT_(?:SSH|ASKPASS|CONFIG_)/i.test(k))));
+    const ids=repo.bundle || /^0+$/.test(repo.head) ? repo.needs : [...repo.needs,repo.head];
+    if (!ids.length) return;
+    const out=lines(await run(["cat-file","--batch-check=%(objecttype)"],{stdin:ids.map(i=>i+"^{commit}\n").join("")}));
+    if (out.every(l=>l==="commit")) return;
+    await run(["fetch","--quiet","--no-recurse-submodules","origin"],{env:{GIT_CONFIG_NOSYSTEM:undefined}})
+      .catch((e:Error)=>fail("missing-base",repo.path+" "+e.message));
+  });
+}

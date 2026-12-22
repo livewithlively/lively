@@ -142,7 +142,13 @@ console.log(`[boot] ${installTenantBinding()}`);
   const { memberAiConnectorsPolicy } = await import("./org/store/member-ai-connectors.js");
   //  #6266 — 플랜의 주간 컴퓨팅 크레딧(매니지드 · 계정 서버 판정).
   const { assertCloudCompute } = await import("./capabilities/delivery/plan-gate.js");
-  registerGatewayCapabilities({ materializeMemberGit, resolveGitSecret, leaseGitSecretForNode, memberAiConnectorsPolicy, assertCloudCompute,
+  //  #6704 — 쓰는 순간에 싣는다. 부팅 초반의 이 자리에서 이동 모듈을 미리 끌어오지 않는다.
+  const trackedSession = {
+    node: async (id: string) => (await import("./agent-runtime/execution-watch.js")).trackedNode(id),
+    deliver: async (id: string, node: string) => (await import("./agent-runtime/box-live.js")).deliverQueued(id, { kind: "node", id: node }),
+    lost: async (id: string) => (await import("./agent-runtime/execution-watch.js")).promptForLost(id),
+  };
+  registerGatewayCapabilities({ trackedSession, materializeMemberGit, resolveGitSecret, leaseGitSecretForNode, memberAiConnectorsPolicy, assertCloudCompute,
     mintAppToken, materializeAppAssets: materializeAppAssets as never,
     harnessSeat: { ensure: ensureHarnessSeat, drop: dropProbeSeat },
     outboxHost: { pick: sessionHostTargetFor, rpc: nodeRpc, defersHere: gatewayDefersHere },

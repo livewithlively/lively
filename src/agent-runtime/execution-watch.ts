@@ -9,7 +9,7 @@ import { portableTransferBackend } from "./portable-transfer.js";
 import { grantLease, leaseOf, noteLease, renewLeases, type LeaseRow } from "./execution-lease.js";
 import { LEASE_GRACE_MS, LEASE_MS } from "./lease-terms.js";
 import { bindTransferBackend, takeOver, takeOverOverdue, transferAtBoundary, type TransferBackend } from "./transfer-control.js";
-import { lastTransfer } from "./turn-transfer-store.js";
+import { attemptCanWrite, lastTransfer } from "./turn-transfer-store.js";
 import type { Attempt } from "./turn-transfer.js";
 
 let bound=false;
@@ -17,6 +17,11 @@ export function bindExecution():void {
   if (bound) return;
   bound=true;
   const backend:TransferBackend={...portableTransferBackend(boxes),idle:isIdle,pendingWork,
+    later(run,ms) {
+      const tenant=currentTenant();
+      const go=()=>void run().catch(e=>logger.warn({err:(e as Error).message},"세션 이동을 정비로 미룬다"));
+      setTimeout(()=>tenant ? withTenant(tenant,go) : go(),ms).unref();
+    },
     placeName:async p=>p.kind==="central" ? "중앙 컴퓨터" : (await getNode(p.id).catch(()=>null))?.name || p.id};
   bindTransferBackend(()=>backend);
   onNodeLease(answerLeases);
@@ -44,15 +49,19 @@ function watch(run:string) {
   takeovers.set(key,t);
 }
 async function answerLeases(node:string,seats:{run:string;attempt:string}[]) {
-  const ok=await renewLeases(node,seats);
-  for (const s of seats) if (ok.has(s.attempt)) watch(s.run);
-  const gone:string[]=[];
-  for (const s of seats) if (!ok.has(s.attempt)) {
+  const ok=await renewLeases(node,seats), gone:string[]=[], free:string[]=[];
+  for (const s of seats) {
+    if (ok.has(s.attempt)) { watch(s.run); continue; }
     const l=await leaseOf(s.run);
-    // 행이 있고 이 시도의 것이 아닐 때만 끝내라고 말한다. 행이 없으면 모르는 것이다.
-    if (l && (l.revoked || l.attempt!==s.attempt || l.node!==node)) gone.push(s.attempt);
+    if (l && (l.revoked || l.attempt!==s.attempt || l.node!==node)) { gone.push(s.attempt); continue; }
+    if (l) continue; // 방금 바뀌었다. 다음 청에 다시 본다.
+    // 임대 없이 옮기려고 멈춘 시도거나, 임대를 붙이다 응답을 잃은 시도다. 장부가 말하는 지금의 시도와 견준다.
+    const a=await boxes.resolve(s.run);
+    if (!a) free.push(s.attempt);
+    else if (a.attempt!==s.attempt || a.place.kind!=="node" || a.place.id!==node || !await attemptCanWrite(a)) gone.push(s.attempt);
+    else free.push(s.attempt);
   }
-  return {ok:[...ok],gone};
+  return {ok:[...ok],gone,free};
 }
 
 /**
@@ -64,9 +73,11 @@ async function adopt(a:Attempt):Promise<LeaseRow|null> {
   const r=await itemsPool.query("SELECT project_id,root_key,subpath FROM org_session_state WHERE id=$1",[a.run]);
   const s=r.rows[0];
   if (!s || !portableRoot({...s,project_id:s.project_id==null?null:Number(s.project_id)})) return null;
-  // 노드가 임대를 세기 시작하는 시각은 중앙보다 늦다. 그만큼 넉넉히 열어 두고, 첫 갱신부터 제 길이로 센다.
-  if (!await grantLease(itemsPool,a,LEASE_MS*2)) return null;
-  const got=await nodeRpc<{ok?:boolean;code?:string}>(a.place.id,"exec",{op:"adopt",session:a.run,run:a.run,attempt:a.attempt,leased:true}).catch(()=>null);
+  // 노드는 방금 알려 준 제 시각부터 센다. 중앙은 그보다 늦게 끝나도록 넉넉히 연다. 첫 갱신부터 제 길이로 센다.
+  const ref={session:a.run,run:a.run,attempt:a.attempt};
+  const clock=await nodeRpc<{state?:string;at?:number}>(a.place.id,"exec",{op:"observe",...ref}).catch(()=>null);
+  if (clock?.state!=="running" || !await grantLease(itemsPool,a,LEASE_MS*2)) return null;
+  const got=await nodeRpc<{ok?:boolean;code?:string}>(a.place.id,"exec",{op:"adopt",...ref,leased:true,from:clock.at}).catch(()=>null);
   if (got?.ok!==true) {
     await itemsPool.query("DELETE FROM org_execution_lease WHERE run_ref=$1 AND attempt=$2 AND revoked_at IS NULL",[a.run,a.attempt]);
     return null;

@@ -27,6 +27,8 @@ export interface TransferBackend extends TransferHost {
   idle?(a:Attempt):Promise<boolean>;
   /** 끊긴 시도에 하던 턴이나 전달하지 못한 말이 남아 있나. */
   pendingWork?(a:Attempt,l:LeaseRow):Promise<boolean>;
+  /** 잠시 뒤에 같은 워크스페이스에서 이어서 한다. 없으면 정비가 잇는다. */
+  later?(run:()=>Promise<void>,ms:number):void;
   /** 화면에 보일 자리의 이름. */
   placeName?(p:Location):Promise<string>;
   relayAvailable(a:Attempt,need:MoveRequest):Promise<boolean>;
@@ -78,7 +80,17 @@ export async function assessMove(a:Attempt,q:MoveRequest,h:Pick<TransferBackend,
   return "move";
 }
 // 한 이동을 끝까지 민다. 새 자리로 확정되면 이어 갈 말과 밀린 입력을 한 번만 전한다.
-async function drive(h:TransferBackend,id:string):Promise<string> {
+// 같은 이동을 둘이 동시에 밀면 한쪽이 멈춘 원본을 다른 쪽이 잇는 일이 생긴다. 이 프로세스 안에서는 한 번에 하나만 민다.
+const driving=new Map<string,Promise<string>>();
+function drive(h:TransferBackend,id:string):Promise<string> {
+  const now=driving.get(id);
+  if (now) return now;
+  const job=push(h,id).finally(()=>driving.delete(id));
+  driving.set(id,job);
+  void job.then(r=>r.startsWith("waiting") || r==="conflict" ? nudge(h,id) : nudges.delete(id),()=>nudge(h,id));
+  return job;
+}
+async function push(h:TransferBackend,id:string):Promise<string> {
   const result=await transfers(transferJournal(),h).advance(id);
   if (result!=="running") return result;
   const m=await transferJournal().load(id);
@@ -88,6 +100,18 @@ async function drive(h:TransferBackend,id:string):Promise<string> {
     await h.finished(m,o=>m.lost ? recoveredText({from,to,at:confirmed?.at??m.lost.at,replay:o.replay}) : movedText(m,{from,to}));
   }
   return result;
+}
+// 방금 끝난 턴의 훅, 다시 붙는 노드, 끝나 가는 원본처럼 잠깐이면 풀리는 대기가 많다. 정비는 요청이 있을 때만 돌아 제때 잇지 못한다.
+const nudges=new Map<string,number>(), NUDGE_MS=[700,1_500,3_000,6_000,12_000,20_000,30_000,60_000,60_000];
+function nudge(h:TransferBackend,id:string) {
+  const n=nudges.get(id) ?? 0;
+  if (!h.later || n>=NUDGE_MS.length) { nudges.delete(id); return; }
+  nudges.set(id,n+1);
+  h.later(async()=>{
+    const m=await transferJournal().load(id);
+    if (m && m.stage!=="running" && !(m.stage==="aborted" && !m.releasePending)) await carryOn(h,m);
+    else nudges.delete(id);
+  },NUDGE_MS[n]!);
 }
 
 function publicPlan(m:Transfer) {
@@ -198,24 +222,24 @@ export async function transferAtBoundary(source:{session:string}|{job:number}) {
 
 const REDIRECT_MS=60_000, WAIT_TURN_MS=12*60*60_000;
 // 재기동 후에는 이미 저장이 끝나 실행권이 넘어간 이동만 자동으로 잇는다.
-// 예약만 있는 턴은 아직 작업 중일 수 있다. 자리를 붙들어 둔 채 턴이 끝나기를 기다린다.
 export async function recoverTransfers() {
   const h=backend(currentWorkspaceId());
   if (!h) return;
-  for (const m of await pendingTransfers()) {
-    try {
-      if (m.stage==="reserved" && !m.lost && m.seat.expiresAt>h.now()) {
-        if (await h.idle?.(m.from)) { await drive(h,m.id); continue; }
-        if (m.seat.expiresAt-h.now()<5*60_000 && h.now()-m.created<WAIT_TURN_MS) {
-          const seat=await h.reserve(m.to,m.request);
-          if (seat && !await extendSeat(m,seat)) await h.release(seat);
-        }
-        continue;
-      }
-      const result=await drive(h,m.id);
-      if (result==="waiting-destination" || result==="waiting-start") await reroute(h,m.id);
-    } catch (e) { logger.warn({err:(e as Error).message,move:m.id},"세션 이동을 다음 정비로 미룬다"); }
+  for (const m of await pendingTransfers()) await carryOn(h,m)
+    .catch(e=>logger.warn({err:(e as Error).message,move:m.id},"세션 이동을 다음 정비로 미룬다"));
+}
+// 예약만 있는 턴은 아직 작업 중일 수 있다. 자리를 붙들어 둔 채 턴이 끝나기를 기다린다.
+async function carryOn(h:TransferBackend,m:Transfer):Promise<void> {
+  if (m.stage==="reserved" && !m.lost && m.seat.expiresAt>h.now() && !await h.idle?.(m.from)) {
+    nudges.delete(m.id);
+    if (m.seat.expiresAt-h.now()<5*60_000 && h.now()-m.created<WAIT_TURN_MS) {
+      const seat=await h.reserve(m.to,m.request);
+      if (seat && !await extendSeat(m,seat)) await h.release(seat);
+    }
+    return;
   }
+  const result=await drive(h,m.id);
+  if (result==="waiting-destination" || result==="waiting-start") await reroute(h,m.id);
 }
 
 // 원본은 이미 끝났는데 고른 자리가 받지 못한다. 잠깐이면 기다리고, 계속되면 중앙에서 잇는다. 중앙도 안 되면 원래 자리로 돌아간다.

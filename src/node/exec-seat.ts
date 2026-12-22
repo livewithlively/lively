@@ -69,8 +69,15 @@ type Answer=Record<string,unknown>;
 export function execSeat(h:SeatHost,dir=execDir()) {
   const at=()=>({at:h.now()});
   const id=(a:Args)=>str(a.session), attemptOf=(a:Args)=>str(a.attempt);
+  // 첫 임대는 게이트웨이가 마지막으로 들은 이 컴퓨터의 시각(from)부터 센다. 잠든 사이 쌓였다가 늦게 닿은 요청은 이미 끝난 임대가 되어 거절된다.
+  const firstLease=(a:Args):number|null=>{
+    if (a.leased!==true) return null;
+    const from=Number(a.from);
+    return Number.isSafeInteger(from) && from>0 ? Math.min(from,h.now())+LEASE_MS : 0;
+  };
+  const late=(until:number|null)=>until!==null && until<=h.now();
 
-  // 이미 돌고 있는 세션을 이 시도로 맡는다. 임대를 처음 붙일 때 부른다. leaseFrom은 게이트웨이가 청을 받은 이쪽 시각이다.
+  // 이미 돌고 있는 세션을 이 시도로 맡는다. 임대를 처음 붙일 때 부른다.
   async function adopt(a:Args) {
     const session=id(a), attempt=attemptOf(a);
     const roots=await rootsOf(h,session);
@@ -78,7 +85,9 @@ export function execSeat(h:SeatHost,dir=execDir()) {
     return withRecord<Answer>(session,async r=>{
       const base=r??blankRecord(session,str(a.run)||session);
       if (base.retired.includes(attempt) || (base.attempt && base.attempt!==attempt)) return {value:{ok:false,code:"expired",...at()}};
-      return {next:{...base,attempt,procs:roots,leaseUntil:a.leased===true?Math.max(base.leaseUntil??0,Number(a.from)+LEASE_MS):null},value:{ok:true,...at()}};
+      const lease=firstLease(a);
+      if (late(lease)) return {value:{ok:false,code:"late",...at()}};
+      return {next:{...base,attempt,procs:roots,leaseUntil:lease===null?null:Math.max(base.leaseUntil??0,lease)},value:{ok:true,...at()}};
     },dir);
   }
 
@@ -95,21 +104,26 @@ export function execSeat(h:SeatHost,dir=execDir()) {
       reported:str(a.reported)||null,hostProfile:typeof a.hostProfile==="boolean"?a.hostProfile:undefined};
     const file=await h.transcript(where);
     if (!file) return {ok:false,code:"unmeasurable",reason:"no-transcript",...at()};
+    const measured=async():Promise<Answer>=>{
+      const transcript=await measureTransferFile(file), side=await sideFiles(file);
+      return {ok:true,checkpointId:attempt+"."+transcript.sha256.slice(0,16),conversation:where.conversation,
+        transcript:{bytes:transcript.bytes,sha256:transcript.sha256},name:path.basename(file),
+        side:{digest:sideDigest(side.files),files:side.files},runningJobs:0,unknownWrites:0,conflicted:false,...at()};
+    };
+    const failed=(e:unknown):Answer=>({ok:false,code:"unmeasurable",reason:(e as Error).message.slice(0,80),...at()});
     return withRecord<Answer>(session,async r=>{
       const base=r??blankRecord(session,str(a.run)||session);
       if (base.retired.includes(attempt)) return {value:{ok:false,code:"gone",...at()}};
       if (base.attempt && base.attempt!==attempt) return {value:{ok:false,code:"expired",...at()}};
       if (base.frozen==="lease") return {value:{ok:false,code:"expired",...at()}};
+      // 확정만 하려고 재는 것이면 사람이 쓰는 세션을 세우지 않는다. 재는 사이 바뀌었는지는 부르는 쪽이 한 번 더 재서 안다.
+      if (a.peek===true) return {value:await measured().catch(failed)};
       await freezeSession(session,roots);
       const sealed:ExecRecord={...base,attempt,procs:roots,frozen:"move",frozenAt:h.now()};
-      try {
-        const transcript=await measureTransferFile(file), side=await sideFiles(file);
-        return {next:sealed,value:{ok:true,checkpointId:attempt+"."+transcript.sha256.slice(0,16),conversation:where.conversation,
-          transcript:{bytes:transcript.bytes,sha256:transcript.sha256},name:path.basename(file),
-          side:{digest:sideDigest(side.files),files:side.files},runningJobs:0,unknownWrites:0,conflicted:false,...at()}};
-      } catch (e) {
+      try { return {next:sealed,value:await measured()}; }
+      catch (e) {
         await thawSession(session,roots);
-        return {value:{ok:false,code:"unmeasurable",reason:(e as Error).message.slice(0,80),...at()}};
+        return {value:failed(e)};
       }
     },dir);
   }
@@ -211,14 +225,20 @@ export function execSeat(h:SeatHost,dir=execDir()) {
     return withRecord<Answer>(session,async r=>{
       const base=r??blankRecord(session,str(a.run)||session);
       if (base.retired.includes(attempt)) return {value:{state:"refused",code:"retired"}};
-      const up=await h.panes(session);
+      const up=await h.panes(session), lease=firstLease(a);
       if (up===null) return {value:{state:"unknown",code:"no-tmux"}};
-      if (up.length) return {value:base.attempt===attempt ? {state:"running"} : {state:"refused",code:"conflict"}};
+      if (up.length) {
+        if (base.attempt!==attempt) return {value:{state:"refused",code:"conflict"}};
+        // 띄운 뒤 기록을 마치지 못하고 에이전트가 끊겼을 수 있다. 지금 떠 있는 판을 뿌리로 다시 적는다.
+        return {next:base.procs.length ? undefined : {...base,procs:await rootsOf(h,session)??[]},value:{state:"running"}};
+      }
       if (!await h.gone(session)) return {value:{state:"unknown",code:"tmux"}};
       // 판까지 뜬 적이 있는 시도는 다시 띄우지 않는다. 그 사이 한 일을 모른 채 같은 시도로 되풀이하게 된다.
       if (base.attempt===attempt && base.procs.length) return {value:{state:"refused",code:"ended"}};
       if (!want || have?.sha256!==want.sha256 || have.bytes!==want.bytes) return {value:{state:"refused",code:"transcript"}};
-      const claimed:ExecRecord={...base,attempt,procs:[],leaseUntil:null,frozen:null,frozenAt:null};
+      if (late(lease)) return {value:{state:"refused",code:"late"}};
+      // 임대는 띄우기 전에 적는다. 띄우는 도중 에이전트가 죽어도 감시가 이 시도를 멈출 수 있어야 한다.
+      const claimed:ExecRecord={...base,attempt,procs:[],leaseUntil:lease,frozen:null,frozenAt:null};
       await writeRecord(claimed,dir);
       try {
         const made=await h.create(user,input,Array.isArray(a.invites)?a.invites as string[]:[]);
@@ -227,8 +247,7 @@ export function execSeat(h:SeatHost,dir=execDir()) {
         if (await h.gone(session).catch(()=>false)) return {value:{state:"refused",code:"create",reason:(e as Error).message.slice(0,200)}};
         return {value:{state:"unknown",code:"create"}};
       }
-      const procs=await rootsOf(h,session)??[];
-      return {next:{...claimed,procs,leaseUntil:a.leased===true?Number(a.from)+LEASE_MS:null},value:{state:"running"}};
+      return {next:{...claimed,procs:await rootsOf(h,session)??[]},value:{state:"running"}};
     },dir);
   }
 
@@ -247,23 +266,29 @@ export function execSeat(h:SeatHost,dir=execDir()) {
   }
 
   // ── 임대 ──
-  /** 갱신을 청할 시도들. 청한 시각(from)을 함께 보내고, 답이 오면 그 시각부터 센다. */
+  /** 갱신을 청할 시도들. 청한 시각(from)을 함께 보내고, 답이 오면 그 시각부터 센다. 옮기려고 멈춘 시도는 임대가 없어도 묻는다. */
   async function leaseAsk():Promise<{run:string;attempt:string}[]> {
-    return (await listRecords(dir)).filter(r=>r.attempt && r.leaseUntil!==null).map(r=>({run:r.run,attempt:r.attempt!}));
+    return (await listRecords(dir)).filter(r=>r.attempt && (r.leaseUntil!==null || r.frozen==="move")).map(r=>({run:r.run,attempt:r.attempt!}));
   }
-  /** 게이트웨이의 답. 이어진 시도는 임대를 늘리고 멈춘 것을 잇는다. 거둔 시도는 폐기하고 끝낸다. 판정하지 못한 것은 그대로 둔다. */
-  async function leaseAnswer(from:number,ok:readonly string[],gone:readonly string[],owner:(session:string)=>string=()=>"") {
+  /**
+   * 게이트웨이의 답. ok는 아직 이 컴퓨터의 시도다: 임대를 늘리고 멈춘 것을 잇는다. gone은 다른 자리가 맡았다: 폐기하고 끝낸다.
+   * free는 더는 중앙이 이어받을 세션이 아니다: 임대를 풀고 그대로 둔다. 어디에도 없으면 판정하지 못한 것이라 건드리지 않는다.
+   */
+  async function leaseAnswer(from:number,v:{ok:readonly string[];gone:readonly string[];free?:readonly string[]},owner:(session:string)=>string=()=>"") {
     const ended:string[]=[];
     for (const seen of await listRecords(dir)) {
       if (!seen.attempt) continue;
-      if (gone.includes(seen.attempt)) {
-        const v=await stop({session:seen.session,attempt:seen.attempt,run:seen.run,owner:owner(seen.session)}).catch(()=>({state:"unknown"}));
-        if (v.state==="gone") ended.push(seen.session);
-      } else if (ok.includes(seen.attempt)) await withRecord(seen.session,async r=>{
-        if (!r || r.attempt!==seen.attempt || r.leaseUntil===null) return {value:0};
-        const leaseUntil=Math.max(r.leaseUntil,from+LEASE_MS);
+      if (v.gone.includes(seen.attempt)) {
+        const r=await stop({session:seen.session,attempt:seen.attempt,run:seen.run,owner:owner(seen.session)}).catch(()=>({state:"unknown"}));
+        if (r.state==="gone") ended.push(seen.session);
+        continue;
+      }
+      const free=!!v.free?.includes(seen.attempt);
+      if (free || v.ok.includes(seen.attempt)) await withRecord(seen.session,async r=>{
+        if (!r || r.attempt!==seen.attempt) return {value:0};
+        const leaseUntil=free || r.leaseUntil===null ? null : Math.max(r.leaseUntil,from+LEASE_MS);
         // 오래 걸린 답이 이미 지난 임대를 주기도 한다. 그때는 멈춘 채로 두고 다음 답을 기다린다.
-        const thaw=leaseUntil>h.now() && (r.frozen==="lease" || (r.frozen==="move" && h.now()-(r.frozenAt??0)>MOVE_FREEZE_MS));
+        const thaw=(leaseUntil===null || leaseUntil>h.now()) && (r.frozen==="lease" || (r.frozen==="move" && (free || h.now()-(r.frozenAt??0)>MOVE_FREEZE_MS)));
         if (thaw) await thawSession(r.session,r.procs);
         return {next:{...r,leaseUntil,...(thaw?{frozen:null,frozenAt:null}:{})},value:0};
       },dir);

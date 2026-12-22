@@ -37,6 +37,7 @@
 //  관련: session-first-prompt.ts(준비 판정의 원조 — 홈 첫 지시도 이제 이 큐를 탄다) · harness-io/locate.ts(에코 확인의
 //  파일 찾기) · terminal/routes.ts(웹 보내기 → enqueue · 복원의 큐 승계) · web/session-chat.ts(대기·실패 상태 렌더) ·
 //  outbox-exec.ts(한 걸음 — 보기·누르기·치기 — 을 어디서 실행하나: 그 세션의 호스트 또는 게이트웨이, #3773).
+import { gatewayCapability } from "./gateway-capabilities.js";
 import path from "node:path";
 import { itemsPool } from "../db/client.js";
 import { firstPromptStep, acceptTrustDialog, dismissUpdatePrompt, UPDATE_ESC_MAX } from "../terminal/session-first-prompt.js";   // #3949 — 신뢰 대화상자는 읽고 누른다(첫 지시와 같은 함수) · #4135 후속 — codex 업데이트 창은 Escape
@@ -408,8 +409,9 @@ export function healDue(sessionId: string, nowMs: number, seen: Map<string, numb
 
 async function deliverLoop(sessionId: string): Promise<void> {
   //  #6704 — 사람의 컴퓨터로 옮긴 세션의 말은 이쪽 tmux 에 넣을 수 없다. 여기서 «세션이 없다» 로 읽어 버리지 않고 그 컴퓨터로 보낸다.
-  const away = await import("../agent-runtime/execution-watch.js").then((m) => m.trackedNode(sessionId)).catch(() => null);
-  if (away) return (await import("../agent-runtime/box-live.js")).deliverQueued(sessionId, { kind: "node", id: away });
+  const tracked = gatewayCapability("trackedSession");
+  const away = await tracked?.node(sessionId).catch(() => null);
+  if (tracked && away) return tracked.deliver(sessionId, away);
   // 돌기 전에 **내 세션의** 죽은 잔재부터 되살린다(#2244) — 매니지드에는 전역 스윕이 없다(recoverStaleSending 머리말).
   //  실패는 삼킨다: 회수가 안 돼도 아래 queued 처리는 계속돼야 한다(회수는 보조 축이지 전제가 아니다).
   await recoverStaleSending(sessionId).catch((e) => logger.warn({ err: e, sessionId }, "outbox: 잔재 회수 실패(비치명)"));

@@ -6,6 +6,7 @@
 //   ② 이 박스의 세션 — 아웃박스(#1753): 로그인·대화상자에 멈춘 세션이면 글자가 조용히 사라지므로 곧바로 send-keys 하지 않는다.
 //   ③ 노드(멤버 PC) 세션 — 파일·tmux 가 그 컴퓨터에 있어 아웃박스 배달자가 닿지 않는다. 릴레이(injectPrompt).
 //  접근 판정(canAttach·nodeCanAttach)은 **여기 없다** — 라우트(사람 요청)가 한다. 서버 내부 호출은 이미 그 세션의 주인을 안다.
+import { gatewayCapability } from "../sessions/gateway-capabilities.js";
 import { itemsPool } from "../db/client.js";
 import { HttpError } from "../http/rest-util.js";
 import { logger } from "../log.js";
@@ -388,13 +389,13 @@ export async function deliverPrompt(sessionId: string, text: string, opts?: {
   }
   //  #6704 — 끊기면 중앙이 이어받는 세션의 말은 중앙에 먼저 적고 보낸다. 노드에만 보내면 그 컴퓨터가 꺼졌을 때 무엇을 부탁받았는지 알 수 없다.
   if (opts?.firstPromptTrustOk === undefined) {
-    const { trackedNode, promptForLost } = await import("../agent-runtime/execution-watch.js");
-    if (await trackedNode(sessionId).catch(() => null)) {
+    const tracked = gatewayCapability("trackedSession");
+    if (tracked && await tracked.node(sessionId).catch(() => null)) {
       const r = await itemsPool.query(
         `INSERT INTO org_session_outbox(session_id, seq, text) VALUES($1, COALESCE((SELECT MAX(seq) FROM org_session_outbox WHERE session_id=$1), 0) + 1, $2) RETURNING id, seq`, [sessionId, text]);
       const { nodeOnline } = await import("../node/registry.js");
-      if (nodeOnline(nodeId)) void (await import("../agent-runtime/box-live.js")).deliverQueued(sessionId, { kind: "node", id: nodeId }).catch(() => undefined);
-      else void promptForLost(sessionId).catch(() => undefined);   // 꺼진 컴퓨터의 쉬던 세션에 말을 걸었다 — 중앙에서 잇는다
+      if (nodeOnline(nodeId)) void tracked.deliver(sessionId, nodeId).catch(() => undefined);
+      else void tracked.lost(sessionId).catch(() => undefined);   // 꺼진 컴퓨터의 쉬던 세션에 말을 걸었다 — 중앙에서 잇는다
       return { ok: true, queued: true, outbox_id: Number(r.rows[0].id), seq: Number(r.rows[0].seq) };
     }
   }

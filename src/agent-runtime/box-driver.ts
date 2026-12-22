@@ -47,6 +47,8 @@ export interface BoxDeps {
   sleep?(ms:number):Promise<void>;
 }
 
+// 사람이 열었거나 자동화가 일반 생성 경로로 연 대화만 옮긴다. 상시·앱·위탁·로그인·수집은 각자의 관리자가 자리를 정한다.
+const MOVABLE_KINDS=new Set(["human","auxiliary"]);
 /** 작업 폴더를 옮기지 않는 세션(프로젝트 밖)의 판. 빈 폴더와 다르다. */
 export const NO_FILES=sha256("lively:no-files");
 const CHUNK=512*1024, RESERVE_MS=15*60_000;
@@ -73,7 +75,7 @@ export function boxDriver(d:BoxDeps) {
 
   async function resolve(session:string):Promise<Attempt|null> {
     const row=await d.row(session);
-    if (!row || row.exited || row.superseded || row.incognito || !row.conversation || (row.kind && row.kind!=="human")) return null;
+    if (!row || row.exited || row.superseded || row.incognito || !row.conversation || !MOVABLE_KINDS.has(row.kind || "human")) return null;
     const m=await lastTransfer(session);
     const attempt=m?.stage==="running" ? m.to.attempt : m && m.stage!=="aborted" ? m.from.attempt : m?.checkpoint ? m.from.attempt : session;
     const place:Location=m && m.stage!=="running" && (m.stage!=="aborted" || m.checkpoint) ? m.from.place :
@@ -219,9 +221,11 @@ export function boxDriver(d:BoxDeps) {
       await stage(seat,base,"transcript",turn.transcript);
       const kept=m.checkpoint?.files===NO_FILES ? await latestFiles(m.from,NO_FILES) : await filesByDigest(m.from.run,m.checkpoint!.files);
       for (const f of kept?.side??[]) await stage(seat,base,"side/"+f.name,await sideBytes(m,kept!,f));
-      // 임대를 먼저 연다. 새 자리의 첫 갱신이 이 행을 찾아야 한다. 시작에 걸리는 시간만큼 넉넉히 준다.
-      if (to.place.kind==="node" && !await grantLease(itemsPool,to,LEASE_MS*2)) return "refused";
-      const r=await seat("start",{...base,input:made.input,invites:made.invites,leased:to.place.kind==="node",
+      // 새 자리는 방금 알려 준 제 시각부터 임대를 센다. 시작 요청이 늦게 닿으면(잠들었다 깬 컴퓨터) 스스로 거절한다.
+      const leased=to.place.kind==="node", clock=leased ? await seat("observe",ref(to)) : null;
+      // 중앙의 임대를 먼저 연다. 새 자리의 첫 갱신이 이 행을 찾아야 한다. 시작에 걸리는 시간만큼 넉넉히 준다.
+      if (leased && !await grantLease(itemsPool,to,LEASE_MS*2)) return "refused";
+      const r=await seat("start",{...base,input:made.input,invites:made.invites,leased,from:clock?.at,
         transcript:{bytes:turn.transcript.length,sha256:sha256(turn.transcript)}},90_000);
       if (r.state==="running") {
         // 이어 열기에 실패하면 하네스는 곧 끝나고 런처 셸만 남는다. 잠깐 뒤에도 하네스가 있는지 본다.

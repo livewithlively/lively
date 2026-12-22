@@ -983,7 +983,7 @@ export function onTaskDone(cb: (nodeId: string, m: TaskDoneMsg) => void): void {
 //  running 위탁에 watchTask 를 다시 보낸다 — 에이전트가 tick 안에 재접속하면(자가갱신 등) 오프라인 판정이 없어
 //  재장전이 안 일어나고, 노드의 추적 목록이 비어 taskdone 이 안 와서 timeout 까지 멈췄다.
 //  onNodeReady(worker 복구 전용 · worker caps 최신 번들만)와 따로 둔다 — 단일 슬롯이라 섞으면 한쪽이 덮인다.
-type LeaseHandler = (nodeId: string, seats: Array<{ run: string; attempt: string }>) => Promise<{ ok: string[]; gone: string[] } | null>;
+type LeaseHandler = (nodeId: string, seats: Array<{ run: string; attempt: string }>) => Promise<{ ok: string[]; gone: string[]; free: string[] } | null>;
 let nodeLeaseHandler: LeaseHandler | null = null;
 /** #6704 — 임대 판정을 맡을 쪽을 건다(execution-watch). */
 export function onNodeLease(cb: LeaseHandler): void { nodeLeaseHandler = cb; }
@@ -1084,7 +1084,7 @@ function onNodeControlMsg(c: NodeConn, m: NodeToGwMsg): void {
       .map((x) => ({ run: x.run, attempt: x.attempt }));
     if (!nodeLeaseHandler || !Number.isSafeInteger(at) || !seats.length) return;
     void Promise.resolve(nodeLeaseHandler(c.node.id, seats)).then((v) => {
-      if (v) c.ws.send(JSON.stringify({ t: "leased", at, ok: v.ok, gone: v.gone } satisfies GwToNodeMsg));
+      if (v) c.ws.send(JSON.stringify({ t: "leased", at, ...v } satisfies GwToNodeMsg));
     }).catch((err) => logger.warn({ err, node: c.node.id }, "임대 갱신을 판정하지 못했다 — 다음 청에 다시 본다"));
     return;
   }
