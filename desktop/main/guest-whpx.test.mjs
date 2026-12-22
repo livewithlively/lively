@@ -155,6 +155,7 @@ test("부팅 로그와 응답의 누적 바이트 상한을 경계값까지 확�
 
 test("다른 종류·중복·누락·잘못된 응답과 대기 중이지 않은 메시지 뒤에는 명령을 보내지 않는다",async()=>{
   for (const data of [reply(proof),reply({...idle,...proof}),reply(idle)+reply(idle),
+    reply(idle).replace('"busy":false','"busy":true,"busy":false'),
     reply(idle)+"LIV","LIV_REPLY {bad}\n","LIV_READY\n","unknown\n"]) {
     const child=vm({onCommand:()=>child.send(data)}),guest=machine(child);
     await guest.start();
