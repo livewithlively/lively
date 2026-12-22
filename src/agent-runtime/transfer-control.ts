@@ -98,8 +98,8 @@ async function push(h:TransferBackend,id:string):Promise<string> {
   if (m && h.finished) {
     const [from,to]=await Promise.all([m.from.place,m.to.place].map(p=>h.placeName?.(p) ?? Promise.resolve(p.kind==="central"?"중앙 컴퓨터":p.id)));
     const confirmed=m.lost ? await lastConfirmed(m.from) : null;
-    const effects=m.lost ? await replayedEffects(m.id) : [], aside=m.lost ? (await moveNote(m.id))?.aside ?? null : null;
-    await h.finished(m,o=>!m.lost ? movedText(m,{from,to}) : m.lost.idle && !effects.length && !aside && !o.replay && !o.queued ? null :
+    const effects=m.lost ? await replayedEffects(m.id) : [], aside=(await moveNote(m.id))?.aside ?? null;
+    await h.finished(m,o=>!m.lost ? movedText(m,{from,to,aside}) : m.lost.idle && !effects.length && !aside && !o.replay && !o.queued ? null :
       recoveredText({from,to,at:confirmed?.at??m.lost.at,replay:o.replay,effects,aside}));
   }
   return result;
@@ -191,6 +191,18 @@ export async function cancelTransfer(session:string,owner:string):Promise<"cance
   return "cancelled";
 }
 
+/** 양쪽에서 고친 파일이 있어 멈춘 이동을 잇는다. 받는 쪽의 것은 그대로 두고 이 대화의 것은 새 폴더에 둔다. */
+export async function moveBeside(session:string,owner:string):Promise<boolean> {
+  const h=backend(currentWorkspaceId()), a=h && await h.resolve(session);
+  if (!h || !a || a.identity!==owner) return false;
+  const m=await transferFor(a);
+  if (!m || m.from.attempt!==a.attempt || ["running","aborted"].includes(m.stage) || (await moveNote(m.id))?.held?.code!=="file-conflict") return false;
+  await noteMove(m.id,{beside:true});
+  nudges.delete(m.id);
+  void carryOn(h,m).catch(e=>logger.warn({err:(e as Error).message,move:m.id},"세션 이동을 다음 정비로 미룬다"));
+  return true;
+}
+
 export interface PlaceChoice { place:Location; name:string; here:boolean; fit:boolean; why:string|null; os:string; isolated:boolean; cpus:number; memMb:number }
 /** 화면과 에이전트가 보는 현재 자리, 고를 수 있는 자리와 못 고르는 까닭, 진행 중인 이동. */
 export async function placeStatus(session:string,owner:string) {
@@ -208,7 +220,7 @@ export async function placeStatus(session:string,owner:string) {
   const open=m && !["running","aborted"].includes(m.stage) ? m : null;
   const note=m ? await moveNote(m.id) : null;
   return {place:a.place,name:await name(a.place),attempt:a.attempt,choices,
-    move:open ? {id:open.id,stage:open.stage,to:open.to.place,toName:await name(open.to.place),lost:!!open.lost,since:open.created,held:note?.held??null} : null,
+    move:open ? {id:open.id,stage:open.stage,to:open.to.place,toName:await name(open.to.place),lost:!!open.lost,since:open.created,held:note?.held??null,...(note?.beside ? {beside:true} : {})} : null,
     last:m?.stage==="running" ? {id:m.id,from:m.from.place,fromName:await name(m.from.place),lost:!!m.lost,at:m.created} : null,
     guard:lease && lease.attempt===a.attempt ? {automatic:!lease.revoked,overdue:lease.expired,waiting:lease.state.waiting??null} : null};
 }

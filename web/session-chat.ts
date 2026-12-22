@@ -3679,12 +3679,14 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
     const act = (text: string, run: () => Promise<void>): HTMLElement => {
       const b = el('button', { class: 'btn btn-sm btn-ghost', type: 'button', text }) as HTMLButtonElement;
       b.addEventListener('click', () => { b.disabled = true; void run().finally(() => { b.disabled = false; }); });
-      return el('div', { class: 'sc-wait-acts' }, b) as HTMLElement;
+      return b;
     };
+    const acts = [l.beside && act('새 폴더에 담아 바꾸기', besidePlace), l.act === 'cancel' && act('취소', cancelPlace),
+      l.act === 'central' && act('중앙에서 이어가기', () => setPlace(''))].filter((b): b is HTMLElement => !!b);
     replaceKids(placeBar,
       el('span', { class: 'v2-dot ' + (place?.move && !place.move.held ? 'busy' : 'wait'), 'aria-hidden': 'true' }),
       el('div', { class: 'sc-wait-t' }, el('b', { text: l.head }), ' ' + l.text),
-      l.act === 'cancel' ? act('취소', cancelPlace) : l.act === 'central' ? act('중앙에서 이어가기', () => setPlace('')) : null);
+      acts.length ? el('div', { class: 'sc-wait-acts' }, ...acts) : null);
   }
   async function changePlace(): Promise<void> {
     if (!place) return;
@@ -3704,6 +3706,12 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
       placeSoon = r?.status === 'recovering';
       placeUntil = Date.now() + (placeSoon ? 150_000 : PLACE_SOON_MS);
     } catch (e: any) { toast(e?.message || '컴퓨터를 바꾸지 못했어요.', true); }
+    await askPlace();
+  }
+  /** 양쪽에서 고친 파일은 받는 쪽의 것을 두고, 이 대화의 것은 새 폴더에 담아 바꾼다. 합치는 일은 옮긴 뒤 AI에게 알려 준다. */
+  async function besidePlace(): Promise<void> {
+    try { await api(placeUrl(), { method: 'POST', body: JSON.stringify({ beside: true }) }); placeUntil = Date.now() + PLACE_SOON_MS; }
+    catch (e: any) { toast(e?.message || '컴퓨터를 바꾸지 못했어요.', true); }
     await askPlace();
   }
   async function cancelPlace(): Promise<void> {

@@ -8,7 +8,7 @@ import { itemsPool, one, q } from "../../dist/db/client.js";
 import { boxDriver, NO_FILES } from "../../dist/agent-runtime/box-driver.js";
 import { portableTransferBackend } from "../../dist/agent-runtime/portable-transfer.js";
 import { sha256, versionOf } from "../../dist/agent-runtime/transfer-artifacts.js";
-import { bindTransferBackend, cancelTransfer, placeStatus, recoverTransfers, requestRespec, requestTransfer, takeOver, transferAtBoundary } from "../../dist/agent-runtime/transfer-control.js";
+import { bindTransferBackend, cancelTransfer, placeStatus, moveBeside, recoverTransfers, requestRespec, requestTransfer, takeOver, transferAtBoundary } from "../../dist/agent-runtime/transfer-control.js";
 import { attemptCanWrite, askedSessionEffect, beginSessionEffect, closeTurnEffects, departures, endSessionEffect, inputClosed, lastTransfer, movedRuns, replayedEffects, transferJournal } from "../../dist/agent-runtime/turn-transfer-store.js";
 import { grantLease, lastConfirmed, leaseOf, noteLease, overdueLeases, renewLeases } from "../../dist/agent-runtime/execution-lease.js";
 import { blobFor, filesPlaced, issueTicket, localFiles, manifestFor, openTicket, putBlob, saveManifest } from "../../dist/agent-runtime/transfer-files.js";
@@ -192,6 +192,13 @@ const cases={
     await w.go(w.mac); await w.until(async()=>(await placeStatus(w.id,w.owner)).move?.held?.code==="file-conflict","충돌");
     assert.deepEqual((await placeStatus(w.id,w.owner)).move.held.detail.conflicts,["notes.md"]);
     assert.ok(!w.central.alive(w.id).frozen); assert.equal(w.mac.disk.get("notes.md"),"맥에서 따로 쓴 글"); assert.deepEqual(w.where(),["central"]);
+  },
+  "겹친 파일 때문에 멈춘 이동을 따로 두고 가기로 하면, 받는 쪽의 것은 그대로 두고 합치라고 한 번 알린다":async()=>{
+    const w=await world(); w.mac.disk.set("notes.md","맥에서 따로 쓴 글"); assert.equal(await moveBeside(w.id,w.owner),false,"멈춘 이동이 없다");
+    await w.go(w.mac); await w.until(async()=>(await placeStatus(w.id,w.owner)).move?.held?.code==="file-conflict","충돌");
+    assert.equal(await moveBeside(w.id,"다른 사람"),false); assert.equal(await moveBeside(w.id,w.owner),true); await w.until(async()=>await w.stage()==="running","맥에서 재개");
+    const folder=[...w.mac.disk.keys()].find(k=>k.endsWith("/notes.md")); assert.deepEqual([w.mac.disk.get("notes.md"),w.mac.disk.get(folder)],["맥에서 따로 쓴 글","첫 판"]);
+    await w.until(async()=>(await w.inbox()).length===1,"안내"); const [[,text]]=await w.inbox(); assert.ok(text.startsWith("[라이블리]") && text.includes(folder.split("/")[0]) && text.includes("- notes.md"),text);
   },
   "쉬느라 하네스를 꺼 둔 세션도 고르면 그 자리에 열린다. 재는 사이 깨어났으면 옮기지 않는다":async()=>{
     const w=await world(); w.central.sessions.delete(w.id); const text=w.central.homes.get(w.id);

@@ -1957,9 +1957,14 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
   // 같은 대화를 고른 컴퓨터로 옮긴다. 턴이 돌고 있으면 끝난 뒤에 옮긴다. 세션 번호는 그대로다.
   app.post("/api/ui/terminal/sessions/:id/place", auth, wrap(async (req, res) => {
     const id = String(req.params.id), me = idOf(userOf(req));
-    const node = (req.body as { node?: unknown } | undefined)?.node;
-    if (typeof node !== "string" || node.length > 64) throw new HttpError(400, "어느 컴퓨터에서 이어갈지 골라 주세요");
+    const { node, beside } = (req.body ?? {}) as { node?: unknown; beside?: unknown };
     const m = await import("../agent-runtime/transfer-control.js");
+    //  양쪽에서 고친 파일이 있어 멈춘 이동을, 받는 쪽의 것은 두고 이 대화의 것은 새 폴더에 두기로 하고 잇는다.
+    if (beside === true) {
+      if (!await m.moveBeside(id, me)) throw new HttpError(409, "파일을 정하느라 기다리는 이동이 없어요. 화면을 새로고침해 주세요.");
+      res.json({ ok: true }); return;
+    }
+    if (typeof node !== "string" || node.length > 64) throw new HttpError(400, "어느 컴퓨터에서 이어갈지 골라 주세요");
     const now = await m.placeStatus(id, me);
     if (!now) throw new HttpError(404, NO_PLACE);
     //  지금 컴퓨터가 꺼져 있으면 옮기는 것이 아니라 중앙이 이어받는 것이다. 그 컴퓨터에 물을 수 없으니 마지막 확정 지점에서 잇는다.

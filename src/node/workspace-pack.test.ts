@@ -400,6 +400,26 @@ test("개수와 크기 한도를 지킨다",async t=>{
   await assert.rejects(w.pack(c,{limits:{totalBytes:9}}),code("too-large"));
 });
 
+test("이어받을 때 저장소도 양쪽에서 바뀌었으면 여기 것을 두고, 커밋과 고친 것이 모두 든 사본을 따로 둔다",async t=>{
+  const w=await world(t), a=await w.machine("a"), b=await w.machine("b"), ra=await w.worktree(a); await put(ra,{"local.txt":"첫 커밋\n"}); await commit(ra,"하나");
+  const p1=await w.pack(a); await w.move(p1,b); const rb=join(b.root,"repo"), rx=await w.worktree(a,"없앨 것","project/2"), p1b=await w.pack(a); await w.move(p1b,b,p1);
+  await put(ra,{"local.txt":"저쪽 커밋\n"}); await commit(ra,"둘"); await put(ra,{"a.txt":"저쪽에서 고치는 중\n","새것":"저쪽"}); await git(a.base,"worktree","remove","--force",rx);
+  await put(rb,{"b.txt":"여기 커밋\n"}); await commit(rb,"여기서 둘"); await put(rb,{"b.txt":"여기서 고치는 중\n"}); await put(b.root,{"없앨 것/여기만":"x"});
+  const p2=await w.pack(a), mine=await view(rb), before=await listing(b.root); assert.deepEqual((await w.apply(b,p2,p1b)).conflicts,["repo","없앨 것"]); assert.deepEqual(await listing(b.root),before,"사람이 고른 이동은 아무것도 바꾸지 않고 묻는다");
+  const aside="이어받은 파일 2026-12-22 18.30", r=await w.apply(b,p2,p1b,{aside}); assert.deepEqual([r.conflicts,r.aside,r.kept,r.placed],[[],["repo/"],["없앨 것"],true]);
+  assert.deepEqual(await view(rb),mine); assert.deepEqual(await view(join(b.root,aside,"repo")),await view(ra)); assert.equal(await read(b.root,"없앨 것/여기만"),"x");
+  // 저장소를 통째로 가진 사본이라 공용 클론이 바뀌어도 남고, 원격 주소도 있다. 다시 불러도 그대로다.
+  assert.equal(await git(join(b.root,aside,"repo"),"rev-parse","--git-common-dir"),".git\n"); assert.equal((await git(join(b.root,aside,"repo"),"remote","get-url","origin")).trim(),(await git(ra,"remote","get-url","origin")).trim());
+  const look=()=>listing(b.root,{stamps:true,skip:/^\.lively/}), once=await look(), again=await w.apply(b,p2,p1b,{aside}); assert.deepEqual([again.aside,again.written,again.placed],[["repo/"],0,true]); assert.deepEqual(await look(),once);
+});
+
+test("이어받을 때 저장소 안의 무시하던 파일이 겹쳐도 저장소를 따로 둔다",async t=>{
+  const w=await world(t), a=await w.machine("a"), b=await w.machine("b"), ra=await w.worktree(a), p1=await w.pack(a); await w.move(p1,b);
+  await put(ra,{"z.log":"저쪽은 담았다"}); await git(ra,"add","-f","z.log"); await commit(ra,"무시하던 것을 담음"); await put(b.root,{"repo/z.log":"여기 기록"});
+  const p2=await w.pack(a), r=await w.apply(b,p2,p1,{aside:"따로"}); assert.deepEqual([r.conflicts,r.aside,r.placed],[[],["repo/"],true]);
+  assert.deepEqual([await read(b.root,"repo/z.log"),await read(b.root,"따로/repo/z.log")],["여기 기록","저쪽은 담았다"]);
+});
+
 test("너무 커졌거나 링크로 바뀌어 보내지 않은 것을 저쪽에서 지우지 않는다",async t=>{
   const w=await world(t), a=await w.machine("a"), b=await w.machine("b"), limits={fileBytes:9};
   await put(a.root,{"기록":"12345","자료/하나":"1","자료/둘":"2","지울 것":"x"}); const p1=await w.pack(a,{limits}); await w.move(p1,b,null,{limits});
@@ -572,10 +592,10 @@ test("겹친 파일을 따로 둘 폴더를 주면 여기 것을 지키고 새 �
   assert.deepEqual([done.conflicts,done.aside,done.kept,done.placed],[[],["둘 다","폴더/안"],["빈 폴더","지움","폴더"],true],JSON.stringify(done));
   for (const [f,text] of Object.entries(here)) assert.equal(await read(b.root,f),text,f);
   assert.deepEqual([await read(b.root,"겹친 파일/둘 다"),await read(b.root,"겹친 파일/폴더/안"),await read(b.root,"안 겹침")],["저쪽","저쪽","2"]);
-  // 저장소가 겹치면 따로 둘 수 없다. 그때는 아무것도 쓰지 않는다.
+  // 저장소가 겹쳐도 같은 폴더에 따로 둔다.
   await put(r,{"n.txt":"저쪽"}); await put(join(b.root,"repo"),{"n.txt":"여기"}); await put(a.root,{"안 겹침":"3"});
   const last=await w.apply(b,await w.pack(a),next,{aside:"겹친 파일"});
-  assert.deepEqual([last.conflicts,last.placed,await read(b.root,"안 겹침")],[["repo"],false,"2"]);
+  assert.deepEqual([last.conflicts,last.aside.includes("repo/"),last.placed,await read(b.root,"안 겹침"),await read(b.root,"repo/n.txt"),await read(b.root,"겹친 파일/repo/n.txt")],[[],true,true,"3","여기","저쪽"]);
 });
 
 test("합의한 판과 같은 파일만 바꾸고 지운다. 여기에만 있는 파일은 둔다",async t=>{
