@@ -1,0 +1,11 @@
+<!doctype html><meta charset="utf-8"><title>g</title><body style="margin:0;font:14px sans-serif">
+<input id="a" style="position:absolute;left:20px;top:20px;width:300px;height:30px">
+<input id="b" style="position:absolute;left:20px;top:80px;width:300px;height:30px">
+<a id="lnk" href="#" style="position:absolute;left:20px;top:140px;width:300px;height:30px;display:block">link</a>
+<script>
+window.__log=[];
+for (const ty of ['focus','blur']) window.addEventListener(ty,(e)=>__log.push(ty+':'+(e.target===window?'win':e.target===document?'doc':e.target.id)),true);
+document.addEventListener('keydown',(e)=>__log.push('kd:'+e.key),true);
+document.addEventListener('mousedown',(e)=>__log.push('md:'+e.target.id),true);
+window.__g=()=>({active:document.activeElement&&(document.activeElement.id||document.activeElement.tagName),hasFocus:document.hasFocus(),vis:document.visibilityState,a:a.value,b:b.value,log:__log.splice(0)});
+</script></body>
