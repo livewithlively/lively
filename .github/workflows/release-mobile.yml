@@ -37,6 +37,10 @@ on:
         description: '배포 인증서와 앱스토어 프로파일을 발급할 공개 CSR(base64)'
         type: string
         default: ''
+      verify_version:
+        description: '조회할 아이폰 앱 버전'
+        type: string
+        default: '2.0.0'
       verify_build:
         description: '조회할 아이폰 빌드 번호'
         type: string
@@ -65,6 +69,7 @@ jobs:
         shell: bash
         env:
           APPLE_BUILD: ${{ inputs.verify_build }}
+          APPLE_VERSION: ${{ inputs.verify_version }}
           DISTRIBUTION_CSR: ${{ inputs.distribution_csr }}
           APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
           APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
@@ -148,12 +153,12 @@ jobs:
             const record = (ref) => included.find((item) => item.type === ref?.type && item.id === ref?.id);
             const build = data.find((item) => {
               const version = record(item.relationships?.preReleaseVersion?.data)?.attributes;
-              return version?.version === '2.0.0' && version.platform === 'IOS';
+              return version?.version === process.env.APPLE_VERSION && version.platform === 'IOS';
             });
             const state = build?.attributes.processingState || 'NOT_LISTED';
             const detail = record(build?.relationships?.buildBetaDetail?.data)?.attributes;
             const groups = (build?.relationships?.betaGroups?.data || []).map(record).filter(Boolean);
-            console.log(JSON.stringify({ version: '2.0.0', build: process.env.APPLE_BUILD, state,
+            console.log(JSON.stringify({ version: process.env.APPLE_VERSION, build: process.env.APPLE_BUILD, state,
               internalState: detail?.internalBuildState,
               internalGroups: groups.filter((item) => item.attributes.isInternalGroup).length }));
             if (state === 'VALID' && detail?.internalBuildState) process.exit(0);
