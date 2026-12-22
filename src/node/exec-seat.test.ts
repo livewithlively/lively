@@ -32,7 +32,7 @@ async function world(t:TestContext) {
   };
   const seat=execSeat(host,join(dir,"exec")), ref=(attempt:string)=>({session:id,run:id,attempt,owner:"me",harness:"claude",conversation:"conv",dir});
   await mkdir(dirname(file),{recursive:true}); await writeFile(file,"한 줄\n");
-  t.after(async()=>{ await host.close(user,id); await rm(dir,{recursive:true,force:true}); });
+  t.after(async()=>{ await host.close(id); await rm(dir,{recursive:true,force:true}); });
   const begin=(attempt:string,o:Record<string,unknown>={})=>seat.start({...ref(attempt),input:{preissued:{id}},leased:true,from:now,transcript:{bytes:Buffer.byteLength("한 줄\n"),sha256:sha("한 줄\n")},...o},user);
   return {seat,ref,id,file,dir,begin,spawnPane,record:()=>readRecord(id,join(dir,"exec")),write:(r:object)=>writeRecord(r as never,join(dir,"exec")),
     set:(o:{now?:number;jobs?:string[];fail?:typeof fail;guard?:boolean;holdable?:boolean})=>{ guard=o.guard??guard; holdable=o.holdable??holdable; now=o.now??now; jobs=o.jobs??jobs; if ("fail" in o) fail=o.fail??null; }, tick:(ms:number)=>{ now+=ms; }, slow:(ms:number)=>{ slow=ms; },

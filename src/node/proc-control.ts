@@ -14,10 +14,15 @@ export interface ProcRef { pid:number; born:string|null; mux?:string }
 export const procRef=async(pid:number,mux?:string):Promise<ProcRef>=>({pid,born:await procBorn(pid),...(mux?{mux}:{})});
 const muxOf=(env:readonly string[])=>/^TMUX=(.+,\d+),\d*$/.exec(env.find(x=>x.startsWith("TMUX="))??"")?.[1];
 
+/** 한꺼번에 온 물음에 한 번 훑은 결과로 답한다. 이미 돌고 있는 것은 물음보다 먼저 시작했으므로 쓰지 않고, 그다음 것을 함께 기다린다. */
+export function joined<T>(scan:()=>Promise<T>):()=>Promise<T> {
+  let running:Promise<unknown>=Promise.resolve(), next:Promise<T>|null=null;
+  return ()=>next ??= running.then(()=>undefined,()=>undefined).then(()=>{ next=null; const now=scan(); running=now; return now; });
+}
 interface Proc { ppid:number; name:string; /** 시작한 순간(ms). 윈도우의 표에만 함께 온다. */ born?:number|null }
 type Table=ReadonlyMap<number,Proc>;
 const ps=(script:string,timeout=15_000)=>run("powershell.exe",["-NoProfile","-NonInteractive","-Command",script],{timeout,windowsHide:true,maxBuffer:8<<20}).then(r=>r.stdout);
-async function table():Promise<Table> {
+const table=joined(async():Promise<Table>=>{
   let out:Map<number,Proc>;
   if (WIN) {
     out=new Map();
@@ -29,7 +34,9 @@ async function table():Promise<Table> {
   } else out=await readProcTable();
   if (!out.size) throw Error("no-process-table");
   return out;
-}
+});
+// 맥은 다른 프로세스의 환경을 ps로만 보여 준다.
+const environs=joined(()=>run("ps",["eww","-axo","pid=,command="],{maxBuffer:64<<20,timeout:10_000}).then(r=>r.stdout.split("\n")));
 export async function procBorn(pid:number):Promise<string|null> {
   if (WIN) { const born=(await table().catch(()=>null))?.get(pid)?.born; return born ? new Date(born).toISOString() : null; }
   return run("ps",["-o","lstart=","-p",String(pid)],{env:{...process.env,TZ:"UTC",LC_ALL:"C"},timeout:3000}).then(r=>r.stdout.trim()||null,()=>null);
@@ -74,8 +81,7 @@ async function marked(session:string,procs:Table,mux:string|undefined):Promise<n
   if (process.platform==="linux") {
     for (const pid of procs.keys()) if (ours((await fsp.readFile(`/proc/${pid}/environ`,"latin1").catch(()=>"")).split("\0"))) found.push(pid);
   } else if (process.platform==="darwin") {
-    const {stdout}=await run("ps",["eww","-axo","pid=,command="],{maxBuffer:64<<20,timeout:10_000});
-    for (const line of stdout.split("\n")) if (line.includes(mark) && ours(line.trim().split(" "))) found.push(Number.parseInt(line,10));
+    for (const line of await environs()) if (line.includes(mark) && ours(line.trim().split(" "))) found.push(Number.parseInt(line,10));
   }
   const spare=new Set<number>();
   for (let pid=process.pid;pid>1 && !spare.has(pid);pid=procs.get(pid)?.ppid??0) spare.add(pid);

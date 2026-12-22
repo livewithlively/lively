@@ -954,8 +954,7 @@ function connect(): void {
     if (m.t === "leased") {
       if (!leaseAsks.delete(m.at)) return;
       void (async () => {
-        const owners = new Map(m.gone.length ? (await listSessionsRaw().catch(() => [])).map((s) => [s.id, s.owner] as const) : []);
-        const ended = await seat.leaseAnswer(m.at, m, (id) => owners.get(id) ?? "");
+        const ended = await seat.leaseAnswer(m.at, m);
         if (ended.length) { logger.info({ sessions: ended }, "다른 자리가 맡은 세션을 이 컴퓨터에서 끝냈다"); void pushState(true); }
       })().catch((e) => logger.warn({ err: (e as Error)?.message ?? String(e) }, "임대 답 처리 실패 — 다음 갱신이 다시 한다"));
       return;

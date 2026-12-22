@@ -35,8 +35,8 @@ export const nodeSeatHost:SeatHost={
   },
   mux:muxServer,
   gone:session=>sessionGoneOnNode(session),
-  async close(user,session) {
-    await killSession(user,session);
+  async close(session) {
+    await killSession({} as LivelyUser,session,{admin:true});
     await removeSessionTokens(session);
   },
   async create(user,input,invites) {

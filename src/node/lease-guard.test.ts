@@ -5,7 +5,7 @@ import { spawn } from "node:child_process";
 import { mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { descendants, freezeSession, killSessionProcs, procBorn, sessionProcs, thawSession } from "./proc-control.js";
+import { descendants, freezeSession, joined, killSessionProcs, procBorn, sessionProcs, thawSession } from "./proc-control.js";
 import { blankRecord, readRecord, withRecord, writeRecord } from "./exec-record.js";
 import { enforceLeases, ensureGuard } from "./lease-guard.js";
 import { pidAlive } from "./proc-identity.js";
@@ -39,6 +39,12 @@ test("자손은 부모 먼저, 순환이 있어도 한 번씩만 센다",()=>{
   // 윈도우는 죽은 부모의 번호를 남긴다. 그 번호를 새로 받은 프로세스의 자식으로 읽으면 사람의 프로그램까지 멈춘다.
   const w=new Map([[10,{ppid:1,born:5_000}],[11,{ppid:10,born:6_000}],[12,{ppid:10,born:1_000}],[13,{ppid:10,born:null}]]);
   assert.deepEqual(descendants(w,[10]),[10,11,13]);
+});
+
+test("한꺼번에 온 물음은 물은 뒤에 시작한 한 번으로 답하고, 실패는 다음 물음에 번지지 않는다",async()=>{
+  let n=0, fail=false; const ask=joined(async()=>{ const k=++n; await wait(20); if (fail) throw Error("x"); return k; });
+  const first=[ask(),ask(),ask()]; await wait(5); const late=[ask(),ask()]; assert.deepEqual(await Promise.all(first),[1,1,1]); assert.deepEqual(await Promise.all(late),[2,2],"도는 중에 물으면 그다음 것으로 답한다");
+  fail=true; await assert.rejects(ask()); fail=false; assert.equal(await ask(),4);
 });
 
 test("프로세스를 보지 못했거나 아직 뿌리를 모르면 멈췄다고 적지 않고 다시 본다",async t=>{

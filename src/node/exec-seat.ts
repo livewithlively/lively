@@ -24,7 +24,8 @@ export interface SeatHost {
   mux():Promise<string|undefined>;
   /** 끝났다는 확답만 true. */
   gone(session:string):Promise<boolean>;
-  close(user:LivelyUser,session:string):Promise<void>;
+  /** 판을 닫는다. 맡겨도 되는지는 게이트웨이가 이미 보았다. */
+  close(session:string):Promise<void>;
   create(user:LivelyUser,input:CreateInput,invites:string[]):Promise<SessionInfo>;
   /** 하네스가 따로 돌리는 작업의 이름. null이면 판정하지 못했다. */
   jobs(session:string):Promise<string[]|null>;
@@ -190,8 +191,7 @@ export function execSeat(h:SeatHost,dir=execDir()) {
       // 프로세스를 보지 못하면 던져져 «모른다»가 된다. 끝내다 만 뿌리는 기록에 남아 다음 갱신 때 마저 끝낸다.
       const dead=await killSessionProcs(session,v.procs,mux).catch(()=>null);
       if (dead===null) return {state:"unknown"};
-      const user={userId:str(a.owner)} as LivelyUser;
-      if (roots===null || roots.length) await h.close(user,session).catch(()=>undefined);
+      if (roots===null || roots.length) await h.close(session).catch(()=>undefined);
       if (!dead) return {state:"still"};
       if (!await h.gone(session)) return {state:roots===null?"unknown":"still"};
       await withRecord(session,async r=>({next:r?{...r,procs:[]}:undefined,value:0}),dir);
@@ -264,9 +264,9 @@ export function execSeat(h:SeatHost,dir=execDir()) {
       await writeRecord(claimed,dir);
       try {
         const made=await h.create(user,input,Array.isArray(a.invites)?a.invites as string[]:[]);
-        if (made.id!==session) { await h.close(user,made.id).catch(()=>undefined); return {value:{state:"refused",code:"other-id"}}; }
+        if (made.id!==session) { await h.close(made.id).catch(()=>undefined); return {value:{state:"refused",code:"other-id"}}; }
         // 띄우는 데 임대보다 오래 걸렸다. 중앙은 이미 다른 자리로 갔을 수 있다.
-        if (late(lease)) { await h.close(user,session).catch(()=>undefined); return {value:{state:"refused",code:"late"}}; }
+        if (late(lease)) { await h.close(session).catch(()=>undefined); return {value:{state:"refused",code:"late"}}; }
       } catch (e) {
         if (await h.gone(session).catch(()=>false)) return {value:{state:"refused",code:"create",reason:(e as Error).message.slice(0,200)}};
         return {value:{state:"unknown",code:"create"}};
@@ -292,15 +292,14 @@ export function execSeat(h:SeatHost,dir=execDir()) {
   // ── 임대 ──
   /** 갱신을 청할 시도들. 청한 시각(from)을 함께 보내고, 답이 오면 그 시각부터 센다. 옮기려고 멈춘 시도는 임대가 없어도 묻는다. */
   async function leaseAsk():Promise<{run:string;attempt:string}[]> {
-    const out:{run:string;attempt:string}[]=[];
-    for (const r of await listRecords(dir)) {
-      if (!r.attempt && r.procs.length) { await finishStop(r).catch(()=>undefined); continue; }
-      if (!r.attempt || (r.leaseUntil===null && r.frozen!=="move" && !r.parked)) continue;
+    const mine=await Promise.all((await listRecords(dir)).map(async r=>{
+      if (!r.attempt && r.procs.length) await finishStop(r).catch(()=>undefined);
+      if (!r.attempt || (r.leaseUntil===null && r.frozen!=="move" && !r.parked)) return [];
       // 스스로 끝난 세션(사람이 닫음, 재부팅)의 임대는 더 청하지 않는다. 하던 일이 있었으면 중앙이 이어받는다.
-      if (r.procs.length && await h.gone(r.session).catch(()=>false)) { await retire(r.session,r.attempt); continue; }
-      out.push({run:r.run,attempt:r.attempt});
-    }
-    return out;
+      if (r.procs.length && await h.gone(r.session).catch(()=>false)) { await retire(r.session,r.attempt).catch(()=>undefined); return []; }
+      return [{run:r.run,attempt:r.attempt}];
+    }));
+    return mine.flat();
   }
   // 폐기했지만 끝내지 못한 판을 마저 끝낸다. 그 사이 같은 번호로 새로 뜬 판이 있으면 그것은 다른 세션이다. 기록만 지운다.
   async function finishStop(r:ExecRecord) {
@@ -316,15 +315,11 @@ export function execSeat(h:SeatHost,dir=execDir()) {
    * free는 더는 중앙이 이어받을 세션이 아니다: 임대를 풀고 그대로 둔다. hold는 옮기는 중이다: 재려고 멈춘 것을 풀지 않는다.
    * 어디에도 없으면 판정하지 못한 것이라 건드리지 않는다.
    */
-  async function leaseAnswer(from:number,v:{ok:readonly string[];gone:readonly string[];free?:readonly string[];hold?:readonly string[]},owner:(session:string)=>string=()=>"") {
-    const ended:string[]=[];
-    for (const seen of await listRecords(dir)) {
-      if (!seen.attempt) continue;
-      if (v.gone.includes(seen.attempt)) {
-        const r=await stop({session:seen.session,attempt:seen.attempt,run:seen.run,owner:owner(seen.session)}).catch(()=>({state:"unknown"}));
-        if (r.state==="gone") ended.push(seen.session);
-        continue;
-      }
+  async function leaseAnswer(from:number,v:{ok:readonly string[];gone:readonly string[];free?:readonly string[];hold?:readonly string[]}):Promise<string[]> {
+    // 세션마다 따로 한다. 하나가 늦거나 실패해도 나머지는 제때 잇고 끝낸다. 실패한 것은 기록이 그대로라 다음 답에 다시 한다.
+    const ended=await Promise.all((await listRecords(dir)).map(async seen=>{
+      if (!seen.attempt) return "";
+      if (v.gone.includes(seen.attempt)) return (await stop({session:seen.session,attempt:seen.attempt,run:seen.run}).catch(()=>null))?.state==="gone" ? seen.session : "";
       const free=!!v.free?.includes(seen.attempt), hold=!!v.hold?.includes(seen.attempt);
       if (free || v.ok.includes(seen.attempt)) await withRecord(seen.session,async r=>{
         if (!r || r.attempt!==seen.attempt) return {value:0};
@@ -333,17 +328,18 @@ export function execSeat(h:SeatHost,dir=execDir()) {
         const thaw=(leaseUntil===null || leaseUntil>h.now()) && (r.frozen==="lease" || (r.frozen==="move" && !hold && h.now()-(r.frozenAt??0)>MOVE_FREEZE_MS));
         if (thaw) await release(r.session,r.procs);
         return {next:{...r,leaseUntil,parked:undefined,...(thaw?{frozen:null,frozenAt:null}:{})},value:0};
-      },dir).catch(()=>undefined); // 한 세션을 잇지 못해도 나머지는 처리한다. 기록이 그대로라 다음 답에 다시 한다.
-    }
-    return ended;
+      },dir).catch(()=>undefined);
+      return "";
+    }));
+    return ended.filter(Boolean);
   }
   /** 임대를 모르는 서버에 붙었다. 갱신해 줄 쪽도 이어받을 쪽도 없으므로 임대를 내려놓고 잇는다. */
   async function park() {
-    for (const seen of await listRecords(dir)) if (seen.attempt && seen.leaseUntil!==null) await withRecord(seen.session,async r=>{
+    await Promise.all((await listRecords(dir)).filter(r=>r.attempt && r.leaseUntil!==null).map(seen=>withRecord(seen.session,async r=>{
       if (!r?.attempt || r.leaseUntil===null) return {value:0};
       if (r.frozen) await release(r.session,r.procs);
       return {next:{...r,leaseUntil:null,frozen:null,frozenAt:null,parked:true as const},value:0};
-    },dir).catch(()=>undefined);
+    },dir).catch(()=>undefined)));
   }
   return {adopt,prepareTransfer,resume,read,stop,put,commit,start,observe,leaseAsk,leaseAnswer,park};
 }
