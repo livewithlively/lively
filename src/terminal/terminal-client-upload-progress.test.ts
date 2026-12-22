@@ -713,6 +713,53 @@ t("N6 올리는 중 Enter — 맡아 두고 알린다 · 그 뒤 친 글은 줄 
   await until(() => h.sent.length === 6, "그다음 Enter");
   assert.equal(h.sent[5], "\r", "올리는 것이 없으면 바로 나간다");
 });
+//  입력 줄이 놓인 자리(커서 줄)를 바꾼다 — 24줄 화면. 판은 창의 40..740 에 있다.
+let drawn: Array<() => void> = [];   // 화면에 글이 그려질 때를 듣는 것들
+const caretAt = (h: Harness, row: number, mdock: any = null): void => {
+  (h.zone as any).getBoundingClientRect = () => ({ top: 40, bottom: 740, height: 700, left: 0, right: 900, width: 900 });
+  (globalThis as any).innerHeight = 800;
+  h.mod.__injectRefsForTest({ mdockEl: mdock, term: { cols: 80, rows: 24, onWriteParsed: (f: () => void) => { drawn.push(f); return { dispose: () => { drawn = drawn.filter((x) => x !== f); } }; }, textarea: new FakeNode("textarea"), modes: {}, buffer: { active: { type: "normal", length: 0, baseY: 0, cursorX: 0, cursorY: row, getLine: () => null } } } });
+};
+const lastToast = (h: Harness): string => { const n = h.body.children.filter((c: any) => c instanceof FakeNode && c.className !== "upq").at(-1); return String(n.attrs.style || n.style.cssText || ""); };
+t("V1 입력 줄이 아래에 있으면 칸과 알림은 위에 선다 — 치던 글을 덮지 않는다", async () => {
+  for (const row of [23, 12]) {
+    const h = await warm(); caretAt(h, row);
+    h.zone.fire("paste", pasteEv(clip()));
+    await until(() => h.xhrs.length === 1, "XHR");
+    assert.equal(panel(h)!.attrs["data-side"], "top", "줄 " + row);
+    key(h, "\r");
+    assert.match(lastToast(h), /top:52px/); assert.doesNotMatch(lastToast(h), /bottom:/);
+    okAll(h, 0); await until(() => !panel(h), "끝");
+  }
+});
+t("V2 입력 줄이 위에 있으면(막 연 세션) 아래에 선다 · 폰의 글 상자가 있으면 판 아래쪽 · 글 상자를 껐으면 커서를 따른다", async () => {
+  for (const [row, mdock, side] of [[0, null, "bottom"], [11, null, "bottom"], [23, { hidden: false }, "bottom"], [23, { hidden: true }, "top"]] as Array<[number, any, string]>) {
+    const h = await warm(); caretAt(h, row, mdock);
+    h.zone.fire("paste", pasteEv(clip()));
+    await until(() => h.xhrs.length === 1, "XHR");
+    assert.equal(panel(h)!.attrs["data-side"], side, "줄 " + row + " " + JSON.stringify(mdock));
+    okAll(h, 0); await until(() => !panel(h), "끝");
+  }
+});
+t("V3 못 올린 줄이 남은 동안 입력 줄이 내려오면 위로 비킨다 · 알림은 떠 있는 칸을 피한다", async () => {
+  drawn = [];
+  const h = await warm(); caretAt(h, 3);
+  h.zone.fire("paste", pasteEv(clip()));
+  await until(() => h.xhrs.length === 1, "XHR");
+  (panel(h) as any).getBoundingClientRect = () => ({ height: 80 });
+  key(h, "\r");
+  assert.match(lastToast(h), /bottom:160px/, "창 800 - 판 끝 740 + 12 + 칸 80 + 8");
+  h.xhrs[0].respond(500, { error: "x" });
+  await until(() => panel(h)!.find((n) => n.attrs["data-state"] === "fail") != null, "실패 줄");
+  assert.equal(panel(h)!.attrs["data-side"], "bottom");
+  caretAt(h, 20); assert.equal(drawn.length, 1); drawn[0]();
+  assert.equal(panel(h)!.attrs["data-side"], "top", "위로 비킨다");
+  caretAt(h, 3); drawn[0]();
+  assert.equal(panel(h)!.attrs["data-side"], "top", "다시 내려오지 않는다");
+  btnOf(rows(h)[0]).fire("click", {});
+  assert.equal(panel(h), null);
+  assert.equal(drawn.length, 0, "칸을 걷으면 듣기도 멈춘다");
+});
 t("N7 경계 — 올리기가 끝난 뒤 · 경로를 먼저 넣지 않은 올리기(탐색기) 중의 Enter 는 맡지 않는다", async () => {
   const h = await warm();
   h.mod.setupDnd();

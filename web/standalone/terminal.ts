@@ -959,8 +959,22 @@ async function api(path, opts: any = {}) {
 function fetchAuth(path, opts: any = {}) { return fetch(apiUrl(path), Object.assign({}, opts, { headers: authHeaders(opts.headers) })); }
 const sUrl = (suffix) => '/api/ui/terminal/sessions/' + encodeURIComponent(SESSION_ID) + suffix + nodeQ(suffix.indexOf('?') >= 0 ? '&' : '?');
 
+//  알림과 올리기 칸이 설 쪽(#6694) — 글을 치는 줄(커서)의 반대쪽이다. 아래에 박아 두면 AI 의 입력칸이 바로 그 자리라 치던 글을 덮는다
+//   (신고 원준 2026-12-22). 폰의 글 상자는 판 아래에 따로 있어 판 안에서는 아래쪽이 비어 있다.
+function noticeSide(): 'top' | 'bottom' {
+  if (mdockEl && !mdockEl.hidden) return 'bottom';
+  try { return term.buffer.active.cursorY * 2 >= term.rows ? 'top' : 'bottom'; } catch (_) { return 'top'; }
+}
+//  판(#panes)의 그쪽 끝에서 띄운다 — 창 끝에서 재면 폰의 글 상자를 덮는다. 올리기 칸이 떠 있으면 그만큼 비킨다.
+function toastAt(): string {
+  const box = panesEl && panesEl.getBoundingClientRect ? panesEl.getBoundingClientRect() : null;
+  if (!box || !box.height) return 'bottom:18px';
+  const card = upqEl && upqEl.getBoundingClientRect ? upqEl.getBoundingClientRect().height : 0;
+  const gap = 12 + (card ? card + 8 : 0);
+  return noticeSide() === 'top' ? 'top:' + (box.top + gap) + 'px' : 'bottom:' + (window.innerHeight - box.bottom + gap) + 'px';
+}
 function toast(msg, isErr?) {
-  const t = el('div', { text: msg, style: 'position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:' + (isErr ? '#c0392b' : '#333') + ';color:#fff;padding:8px 16px;border-radius:8px;font-size:13px;z-index:100;box-shadow:0 4px 16px rgba(0,0,0,.3)' });
+  const t = el('div', { text: msg, style: 'position:fixed;' + toastAt() + ';left:50%;transform:translateX(-50%);background:' + (isErr ? '#c0392b' : '#333') + ';color:#fff;padding:8px 16px;border-radius:8px;font-size:13px;z-index:100;box-shadow:0 4px 16px rgba(0,0,0,.3)' });
   document.body.append(t); setTimeout(() => t.remove(), 2800);
   return t;
 }
@@ -2183,8 +2197,8 @@ function showDropHint() {
 //   · 같은 파일(이름·크기·수정 시각)이 올라가는 중이면 다시 올리지 않고 알린다 · 함께 올라가는 같은 이름은 번호를 달리 준다
 //     (판정은 upload-queue.ts — 순수, 시험이 직접 부른다).
 //   · 올리는 동안 창을 닫거나 새로고침하려 하면 브라우저가 묻는다(guardUploadUnload).
-//  칸은 터미널 판(#panes) 오른쪽 아래에 둔다 — 폰에선 입력 바(#mdock)가 #panes 아래의 형제라 판의 오른쪽 아래가 곧 «입력 바
-//   바로 위»다(화면 고정 자리면 바를 덮는다). 세션 그리드의 칸(iframe)에서도 그 칸 안에 선다.
+//  칸은 터미널 판(#panes) 오른쪽 끝, 글을 치는 줄의 반대쪽에 둔다(noticeSide · #6694) — 폰에선 입력 바(#mdock)가 #panes 아래의 형제라
+//   판의 오른쪽 아래가 곧 «입력 바 바로 위»다(화면 고정 자리면 바를 덮는다). 세션 그리드의 칸(iframe)에서도 그 칸 안에 선다.
 //  끊겨도 반쯤 쓴 파일은 남지 않는다 — 서버는 임시 파일에 받다가 다 받은 뒤에야 이름을 바꾼다(src/terminal/upload-file.ts).
 const upBook = new UploadBook();
 //  경로를 먼저 넣고 올리는 파일들(#6694) — 다 올라갈 때까지 Enter 를 맡아 둔다(판정은 upload-queue.ts EnterHold).
@@ -2192,11 +2206,18 @@ const enterHold = new EnterHold();
 const placedJobs = new Map<number, UpJob>();
 const upUi = new Map<number, { row: any; nameEl: any; pctEl: any; bar: any; fill: any; sub: any; btn: any; ctl: AbortController | null }>();
 let upqEl: any = null;
+let upqWatch: { dispose(): void } | null = null;   // 칸이 떠 있는 동안 입력 줄이 내려왔는지 본다(화면에 글이 그려질 때마다)
 
 function upqPanel() {
   const host = panesEl || document.body;
   if (!upqEl) upqEl = el('div', { class: 'upq', role: 'region', 'aria-label': '파일 올리기' });
-  if (!host.contains(upqEl)) host.append(upqEl);
+  if (!host.contains(upqEl)) {
+    host.append(upqEl);
+    upqEl.setAttribute('data-side', noticeSide());
+    //  못 올린 줄은 사람이 닫을 때까지 남는다 — 그 사이 화면이 차서 입력 줄이 내려오면 위로 비킨다. 다시 내려오지는 않는다(칸이 오르내리지 않게).
+    if (upqWatch) upqWatch.dispose();
+    upqWatch = term && term.onWriteParsed ? term.onWriteParsed(() => { if (noticeSide() === 'top') upqEl.setAttribute('data-side', 'top'); }) : null;
+  }
   return upqEl;
 }
 function paintUpload(job: UpJob) {
@@ -2236,7 +2257,7 @@ function dropUpRow(job: UpJob) {
   if (!u) return;
   u.row.remove();
   upUi.delete(job.id);
-  if (!upUi.size && upqEl) upqEl.remove();
+  if (!upUi.size && upqEl) { upqEl.remove(); if (upqWatch) { upqWatch.dispose(); upqWatch = null; } }
 }
 function upButton(job: UpJob) {
   if (job.state === 'wait') { job.state = 'cancel'; upBook.release(job); dropUpRow(job); guardUploadUnload(); toast('올리기를 취소했어요 — ' + job.name + unplace(job)); return; }
