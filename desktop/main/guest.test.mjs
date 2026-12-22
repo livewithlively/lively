@@ -19,10 +19,11 @@ const tmp = () => mkdtempSync(join(tmpdir(), "liv-guest-"));
 const sha = (b) => createHash("sha256").update(b).digest("hex");
 const BODY = { vmlinuz: Buffer.from("커널"), "system.squashfs": Buffer.alloc(300_000, 7) };
 const releaseOf = (version = "2026.1-1", body = BODY) => ({
-  version, base: "https://files.test/", platforms: { "darwin-arm64": { session: "0c400d28", files: Object.entries(body).map(([name, b]) => ({ name, size: b.length, sha256: sha(b) })),
+  version, base: "https://files.test/", platforms: { "win32-x64": { session: "0c400d28", files: Object.entries(body).map(([name, b]) => ({ name, size: b.length, sha256: sha(b) })),
     harnesses: [{ id: "claude", name: "Claude Code", vendor: "Anthropic", version: "1", bytes: 10, files: [], links: {}, bin: "claude" }, { id: "codex", name: "Codex", vendor: "OpenAI", version: "1", bytes: 10, files: [], links: {}, bin: "codex" }] } },
 });
-const KEY = "darwin-arm64", release = (...a) => readRelease(releaseOf(...a), KEY);
+//  제어 시험은 어느 운영체제에서 돌려도 윈도우 판으로 한다. 맥의 희소 디스크는 윈도우 러너에서 만들 수 없고(자리를 다 차지한다), 순서와 규칙은 두 판이 같다.
+const KEY = "win32-x64", HERE = { platform: "win32", arch: "x64", kernel: "10.0.26200" }, release = (...a) => readRelease(releaseOf(...a), KEY);
 /** 이름으로 파일을 내주는 서버. 이어받기를 지원한다. hits 에 받은 범위가 남는다. */
 const server = (body = BODY, hits = []) => Object.assign(async (url, o = {}) => {
   o.signal?.throwIfAborted();
@@ -60,7 +61,7 @@ test("유휴 — 세션이 하나라도 있으면 끄지 않는다", () => {
   assert.equal(shouldStop({ sandboxes: 1, busySince: 0, now: 9e9 }), false); assert.equal(shouldStop({ sandboxes: undefined, busySince: 0, now: 9e9 }), false, "세션 수를 모르면 끄지 않는다");
 });
 test("명세 ★ 이 기기 것이 아니거나 꼴이 틀리면 쓰지 않는다", () => {
-  assert.equal(release().bytes, BODY.vmlinuz.length + 300_000); assert.equal(readRelease(releaseOf(), "win32-x64"), null); assert.equal(readRelease(null, KEY), null);
+  assert.equal(release().bytes, BODY.vmlinuz.length + 300_000); assert.equal(readRelease(releaseOf(), "darwin-arm64"), null); assert.equal(readRelease(null, KEY), null);
   const bad = (f) => { const r = structuredClone(releaseOf()); f(r, r.platforms[KEY]); return readRelease(r, KEY); };
   for (const f of [(r) => { r.base = "http://files.test/"; }, (r) => { r.base = "https://files.test/x"; }, (r) => { r.version = "../x"; }, (_, p) => { p.files[0].name = "../vmlinuz"; }, (_, p) => { p.files[0].sha256 = "0"; }, (_, p) => { p.files[0].size = 0; }, (_, p) => { p.files = []; }, (_, p) => { p.session = "latest"; }, (_, p) => { p.files[0].unpack = "../qemu"; }]) assert.equal(bad(f), null, String(f));
 });
@@ -98,7 +99,8 @@ test("의심 — 켜지지 않은 판은 상한 파일만 다시 받는다", asy
   s.hits.length = 0; await ensureRelease({ dir, release: r, request: s }); assert.deepEqual(s.hits, [["system.squashfs", 0]]);
 });
 test("데이터 디스크 — 이미 있으면 건드리지 않는다 · 빈 디스크는 자리를 차지하지 않는다", async () => {
-  const dir = tmp(), f = join(dir, "a.img"); assert.equal(await ensureDisk(f, "darwin", 1), true); assert.equal((await stat(f)).size, 2 ** 30); assert.ok((await stat(f)).blocks * 512 < 2 ** 20);
+  const dir = tmp(), f = join(dir, "a.img");
+  if (process.platform !== "win32") { assert.equal(await ensureDisk(f, "darwin", 1), true); assert.equal((await stat(f)).size, 2 ** 30); assert.ok((await stat(f)).blocks * 512 < 2 ** 20); }
   writeFileSync(f, "사람의 파일"); assert.equal(await ensureDisk(f, "darwin", 1), false); assert.equal(readFileSync(f, "utf8"), "사람의 파일");
   const q = join(dir, "a.qcow2"); await ensureDisk(q, "win32", 64); const h = readFileSync(q); assert.equal(h.readUInt32BE(0), 0x514649fb); assert.equal(h.readUInt32BE(4), 3); assert.equal(h.readBigUInt64BE(24), 64n * 2n ** 30n); assert.ok(h.length < 2 ** 20);
 });
@@ -135,7 +137,7 @@ function machine({ boot = () => true, readiness = { state: "ready", cpus: 8, mem
 const until = async (f, what = String(f)) => { for (let i = 0; i < 400; i++) { if (f()) return; await new Promise((r) => setTimeout(r, 5)); } assert.fail(`기다려도 오지 않는다: ${what}`); };
 function guestOn(m, o = {}) {
   const dir = o.dir ?? tmp(), reports = [], calls = []; let at = 1_000_000;
-  const g = createGuest({ dir, runner: "/runner", release: o.release === undefined ? release() : o.release, platform: "darwin", arch: "arm64", kernel: "25.2.0", run: m.run, request: o.request ?? server(), deviceName: () => "내 맥", pause: async () => {}, now: () => at, idleMs: 600_000, log: (x) => { (m.said ??= []).push(x); },
+  const g = createGuest({ dir, runner: "/runner", release: o.release === undefined ? release() : o.release, ...HERE, run: m.run, request: o.request ?? server(), deviceName: () => "내 맥", pause: async () => {}, now: () => at, idleMs: 600_000, log: (x) => { (m.said ??= []).push(x); },
     api: async (method, path, body) => { calls.push([method, path, body]); const e = o.fail?.(method, path, body); if (e) throw Object.assign(Error("서버"), { status: e }); if (path === "/api/ui/nodes/guest") return { node: `guest-${calls.length}`.replace(/\d+$/, "1"), token: "비밀", member: "kim", workspace: { id: "w", slug: "acme" } }; if (path.endsWith("/guest")) reports.push(`${body.state}${body.reason ? `/${body.reason}` : ""}`); return {}; } });
   return { g, dir, reports, calls, pass: (ms) => { at += ms; }, settings: () => JSON.parse(readFileSync(join(dir, "settings.json"), "utf8")) };
 }
@@ -226,7 +228,7 @@ test("연결을 끊은 컴퓨터 ★ 끄고 기다리다가 다시 허용하면 
 });
 test("지우기 — 이 계정의 디스크와 노드를 지우고, 다른 계정이 쓰는 파일은 둔다", async () => {
   const m = machine(), x = await ready(m); await x.g.setAccount(LEE); await x.g.enable(); await x.g.remove(); assert.deepEqual(x.calls.at(-1).slice(0, 2), ["DELETE", "/api/ui/nodes/guest-1"]); assert.deepEqual([x.g.state().state, x.g.state().reason, x.g.state().enabled], ["needs-consent", "not-enabled", false]);
-  assert.deepEqual(await readdir(join(x.dir, "data")), [`${accountKey(KIM.gateway, "kim")}.img`]); assert.ok(existsSync(join(x.dir, "files", "2026.1-1"))); await x.g.setAccount(KIM); await x.g.remove(); assert.deepEqual(await readdir(join(x.dir, "files")), []); assert.deepEqual(await readdir(join(x.dir, "data")), []);
+  assert.deepEqual(await readdir(join(x.dir, "data")), [`${accountKey(KIM.gateway, "kim")}.qcow2`]); assert.ok(existsSync(join(x.dir, "files", "2026.1-1"))); await x.g.setAccount(KIM); await x.g.remove(); assert.deepEqual(await readdir(join(x.dir, "files")), []); assert.deepEqual(await readdir(join(x.dir, "data")), []);
 });
 test("앱 종료 — 서버에 알리고 표준 입력을 닫는다. 기다리다 붙잡히지 않는다", async () => {
   const m = machine(), x = await ready(m), t = Date.now(); await x.g.quit(); assert.equal(x.reports.at(-1), "off/quit"); assert.ok(m.ops().includes("끔")); assert.ok(Date.now() - t < 1500);
@@ -248,7 +250,7 @@ test("확인 창 ★ 무엇을 얼마나 어디서 받는지 다 적는다 · �
 });
 function app(m, o = {}) {
   const dir = tmp(), releaseFile = join(dir, "r.json"), source = join(dir, "runner"), asked = []; writeFileSync(releaseFile, JSON.stringify(releaseOf())); writeFileSync(source, "실행기"); const s = { auth: { gw: "https://acme.test", headers: { Cookie: "a=1" } }, member: "kim", yes: true, answer: 0, folder: "/Users/kim/일", auto: false, ...o };
-  const files = server(), sent = []; const a = createGuestApp({ dir: join(dir, "g"), source, releaseFile, platform: "darwin", arch: "arm64", kernel: "25.2.0", hostname: () => "내 맥", hostNode: () => null, currentAuth: async () => s.auth, authFor: async (gw) => (s.auth?.gw === gw || s.also === gw ? { Cookie: "a=1" } : null),
+  const files = server(), sent = []; const a = createGuestApp({ dir: join(dir, "g"), source, releaseFile, ...HERE, hostname: () => "내 맥", hostNode: () => null, currentAuth: async () => s.auth, authFor: async (gw) => (s.auth?.gw === gw || s.also === gw ? { Cookie: "a=1" } : null),
     confirm: async (c) => { asked.push(c.message); return s.yes; }, ask: async (c) => { asked.push(c.message); return s.answer; }, pickFolder: async () => s.folder, autolaunch: () => s.auto, setAutolaunch: async (on) => { s.auto = on; }, changed: () => {}, log: () => {}, run: m.run,
     request: async (u, q) => { const p = new URL(u).pathname; if (!p.startsWith("/api")) return files(u, q); sent.push([q.method ?? "GET", p]); return Response.json(p.endsWith("whoami") ? { member_id: s.member } : p === "/api/ui/nodes/guest" ? { node: "guest-1", token: "비밀", member: "kim", workspace: { id: "w", slug: "acme" } } : {}); } });
   return { a, s, asked, files, sent };
