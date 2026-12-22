@@ -26,6 +26,7 @@ try {
   await set("reserved",{}); assert.deepEqual([await restoreGate(id,0),await leaving([id,"box-live-none"])],["go",[id]],"턴을 기다리는 동안은 원래 자리에서 다시 열 수 있다");
   await set("reserved",{sealed:true}); assert.equal(await restoreGate(id,0),"moving","재기 시작한 뒤에는 열지 않는다");
   await set("fenced",null); assert.equal(await restoreGate(id,0),"moving"); await set("aborted",{sealed:true}); assert.deepEqual([await restoreGate(id,0),await leaving([id])],["go",[]]);
+  await set("running",null); assert.equal(await restoreGate(id,25_000),"go","도착한 자리에 물어 이미 끝났다고 하면 다시 연다");
   console.log("ok 떠날 자리를 재는 동안에는 되살리지 않고, 옮기기로 한 세션을 알려 준다");
 
   await drop();

@@ -233,7 +233,7 @@ export async function sweepExecution():Promise<void> {
 
 // note는 새 칸이다. 이관이 끝나기 전에도 되살리기가 막히지 않게 행 전체에서 꺼내 읽는다.
 const latest=async(session:string)=>one(itemsPool,`SELECT CASE WHEN stage='reserved' AND to_jsonb(t)->'note'->>'sealed'='true' THEN 'sealed' ELSE stage END AS stage,
-  payload->'from'->'place'->>'kind' AS from_kind,extract(epoch FROM clock_timestamp()-updated_at)::float8 AS age
+  payload->'from'->'place'->>'kind' AS from_kind,payload->'to'->'place'->>'id' AS node,extract(epoch FROM clock_timestamp()-updated_at)::float8 AS age
   FROM org_execution_transfer t WHERE run_ref=$1 ORDER BY id DESC LIMIT 1`,[session]);
 const BETWEEN=["fenced","stopped","starting"];
 /**
@@ -253,7 +253,9 @@ export async function leftBehind(session:string):Promise<boolean> {
 export async function restoreGate(session:string,waitMs=25_000):Promise<"go"|"here"|"moving"> {
   for (const until=Date.now()+waitMs;;) {
     const m=await latest(session);
-    if (!m || !["sealed",...BETWEEN].includes(m.stage)) return m?.stage==="running" && m.age<waitMs/1000 ? "here" : "go";
+    // 방금 도착했으면 떠난 자리의 판이 사라진 것을 본 화면이 부른 것이다. 도착한 다음 하네스가 또 끝났을 수도 있어 그 자리에 묻는다.
+    if (!m || !["sealed",...BETWEEN].includes(m.stage)) return m?.stage==="running" && m.age<waitMs/1000 &&
+      await (m.node ? nodeSessionGone(m.node,session) : sessionGoneVerdict(session))!==true ? "here" : "go";
     if (Date.now()>=until) return "moving";
     await new Promise(r=>setTimeout(r,400));
   }
