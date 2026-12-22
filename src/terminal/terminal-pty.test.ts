@@ -79,6 +79,22 @@ t("상태질의 → display-message(마커 + alt/mouse/cursor 포맷변수, 단�
   assert.ok(cmd.includes("mux=tmux"), "기본값은 tmux(종전 경로 무변화)");
 });
 
+t("psmux 상태질의 → 셸이 시작한 창인지 싣는다(#6739 — 앞쪽 명령만으로는 도구 실행과 앱 종료를 못 가른다)", () => {
+  const cmd = stateCmd(true);
+  const m = /shell_launch=#\{m\/ri:(.+?),#\{pane_start_command\}\}/.exec(cmd);
+  assert.ok(m, "shell_launch 가 없다");
+  assert.ok(!/[{},']/.test(m[1]!), "포맷 구분자나 따옴표가 섞이면 psmux 가 식을 잘못 읽는다");
+  const re = new RegExp(m[1]!, "i");
+  for (const shell of ["", "powershell.exe -NoLogo", "cmd.exe /K", String.raw`C:\Windows\System32\cmd.exe /K`,
+    String.raw`"C:\Program Files\PowerShell\7\pwsh.exe" -NoLogo`, "bash", "wsl.exe",
+    // psmux 는 한 문자열로 받은 명령을 따옴표로 한 겹 더 싼다(3.4.0 실측)
+    `"cmd.exe /K ver"`, String.raw`""C:\a b\cmd.exe" /k ver"`]) assert.ok(re.test(shell), `셸: ${shell}`);
+  for (const app of [String.raw`C:\Users\USER\.local\bin\claude.exe --model opus`, String.raw`"C:\Users\Sang Min\.local\bin\claude.exe" --model opus`,
+    "claude --settings C:/x/cmd.exe", String.raw`C:\tools\cmd-runner.exe`, "node app.mjs bash"]) assert.ok(!re.test(app), `앱: ${app}`);
+  assert.ok(!stateCmd(false).includes("shell_launch"), "tmux 경로는 그대로다");
+  assert.ok(/cmd=#\{pane_current_command\}'$/.test(cmd), "앞쪽 명령은 여전히 마지막 항목이다");
+});
+
 // 디스패치 시퀀스 — 상태 동기화의 핵심 행위: cap 은 '상태→capture' 순서, st 는 상태만, i/r 은 상태 미첨부.
 //  (변경 전 코드에선 cap→[capture]뿐·st 미처리라 이 표가 red 가 된다 = fail-first.)
 const seqOf = (msg: any): string[] => { const out: string[] = []; handleControlMsg((l) => out.push(l), msg); return out; };

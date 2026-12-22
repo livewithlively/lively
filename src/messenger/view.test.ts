@@ -5,7 +5,7 @@
 //   V3 긴 답은 나뉘고 코드 묶음이 깨지지 않는다   V4 부분 답과 전문이 다르면 고쳐 쓴다(남는 글은 걷는다)   V5 조각이 빠져도 전문으로 채운다
 //   V6 이어 쓰는 글은 9분에 닫고 다음 글로   V7 물음은 답 글을 닫은 뒤 · 기다리는 동안은 suspended · 답하면 새 글로 잇는다
 //   V8 중단은 확인된 뒤에만 «중단했다»   V9 실패   V10 좁은 답은 채널에서 걷고 본인에게만   V11 줄 선 일   V12 같은 스레드에 다른 일이 돌면 표시를 풀지 않는다
-//   V13 금방 끝난 일에는 진행 글을 올리지 않는다   V14 45분마다 표시를 다시 건다   V15 올렸는지 모르는 글은 먼저 찾아본다
+//   V13 메신저가 처리 중 표시와 중단 단추를 보여 주면 진행 글을 올리지 않는다(글마다 알림이 간다) — 오래 걸려도 · 말이 바뀌어도   V14 45분마다 표시를 다시 건다   V15 올렸는지 모르는 글은 먼저 찾아본다
 //   V16 다 보인 실행은 물음 글만 고친다   V17 아무렇게나 섞어도(기능 꺼짐 · 결과 모름 · 조각 빠짐) 끝에 남는 글은 전문과 같다
 //   V18 메신저를 부른 뒤 적기 전에(또는 부르기 직전에) 죽기와, 메신저가 받지 않기(답을 못 들음 · 속도 제한 · 기능 없음 · 거절)를 되풀이해도 — 글이 겹치거나 빠지지 않고 · 좁은 답은 채널에 남지 않고 · 중단한 글에 같은 조각이 둘이 아니다
 //   V22 답이 여럿이면(도는 중에 말을 보탰다) 답마다 글이 따로다 — 이어 쓰든 고쳐 쓰든 · 한 글에 두 답이 섞이지 않는다
@@ -29,7 +29,6 @@ class Sim {
   finale: Finale | null = null;
   caps: Caps; partMax: number;
   now = 1_000_000;
-  readonly createdAt = 1_000_000;
   ahead = 0; others = false; prompts = false; frozen = false;
   /** 채널에 보이는 글. mark = 다시 찾을 표식(이어 쓰는 글에는 실을 수 없다) */
   msgs: Array<{ ref: string; text: string; open: boolean; stop: boolean; note: boolean; mark?: string }> = [];
@@ -49,7 +48,7 @@ class Sim {
   delta(text: string, offset = this.view.text.length): void { this.event("text_delta", { offset, text }); }
   complete(text: string): void { this.event("completed", { text, files: [], visibleTo: D1 }, { kind: "answer", text }); }
   step(): Step {
-    return plan({ view: this.view, shown: this.shown, caps: this.caps, finale: this.finale, createdAt: this.createdAt, ahead: this.ahead, othersOpen: this.others, promptsWaiting: this.prompts, now: this.now, partMax: this.partMax, frozen: this.frozen } satisfies PlanInput);
+    return plan({ view: this.view, shown: this.shown, caps: this.caps, finale: this.finale, ahead: this.ahead, othersOpen: this.others, promptsWaiting: this.prompts, now: this.now, partMax: this.partMax, frozen: this.frozen } satisfies PlanInput);
   }
   private msg(ref: string): (typeof this.msgs)[number] { const m = this.msgs.find((x) => x.ref === ref); assert.ok(m, `없는 글 ${ref}`); return m; }
   /** 할 일 하나를 가짜 메신저에 한다. */
@@ -259,13 +258,20 @@ test("V11 · V12 줄 선 일은 기다린다고 말하고, 같은 스레드에 �
   assert.equal(s.session, "processing"); assert.equal(s.answer(), words(12));
 });
 
-test("V13 · V14 금방 끝난 일에는 진행 글이 없고, 오래 걸리면 표시를 다시 건다", () => {
+test("V13 · V14 처리 중 표시가 있으면 오래 걸려도 진행 글을 올리지 않고, 표시를 다시 건다", () => {
   const s = new Sim(FULL, 1000);
-  s.event("progress", { stage: "working", text: "자료를 찾고 있어요." }); s.pump(); assert.equal(s.msgs.length, 0);
-  s.tick(5_100); assert.deepEqual(s.msgs.map((m) => m.text), ["자료를 찾고 있어요."]);
+  s.event("progress", { stage: "starting", text: "시작하고 있어요" }); s.pump(); s.tick(60_000);
+  s.event("progress", { stage: "working", text: "자료를 찾고 있어요." }); s.tick(60_000);
+  assert.equal(s.session, "processing"); assert.equal(s.msgs.length, 0); assert.equal(s.log.includes("note_post"), false);
   const n = s.log.filter((x) => x === "session").length;
   s.tick(SESSION_REFRESH_MS + 1); assert.equal(s.log.filter((x) => x === "session").length, n + 1);
-  s.delta(words(10)); s.pump(); assert.deepEqual(s.msgs.map((m) => m.text), [words(10)], "답이 나오기 시작하면 진행 글은 거둔다");
+  s.delta(words(10)); s.pump(); assert.deepEqual(s.msgs.map((m) => m.text), [words(10)], "먼저 오는 글은 답이다");
+});
+
+test("V13b 처리 중 표시를 쓸 수 없게 되면 진행 글로 바꾸고, 다시 쓸 수 있으면 걷는다", () => {
+  const s = new Sim(FULL, 1000); s.event("progress", { stage: "working", text: "자료를 찾고 있어요." }); s.pump(); assert.equal(s.msgs.length, 0);
+  s.caps = { ...NONE }; s.pump(); assert.deepEqual(s.msgs.map((m) => [m.text, m.stop]), [["자료를 찾고 있어요.", true]]);
+  s.caps = { ...FULL }; s.pump(); assert.equal(s.msgs.length, 0);
 });
 
 test("V15 올렸는지 모르는 글 — 먼저 찾아보고, 있으면 잇고 없으면 다시 올린다", () => {

@@ -106,7 +106,8 @@ for (const [v, n] of [[null, "null"], [undefined, "undefined"], [[], "빈 배열
     "C1 ★★ «이미 섰나» 집합은 **목록 전체**(shown)에서 모은다 — rest 면 압정 행이 빠져 접힘에 두 번 선다",
     "projListKids 가 shown 을 훑지 않는다");
 
-  const passes = (kids.match(/projGrpCard\(g, o, [^,)]+, standingSess\)/g) || []).length;
+  //  #6692 — 프로젝트별 축의 카드는 고정 칸 옵션(ro = { ...o, pinnedMenu: true })을 받는다. 넘기는 집합은 그대로다.
+  const passes = (kids.match(/projGrpCard\(g, ro, [^,)]+, standingSess\)/g) || []).length;
   //  #6650 — 「고정」 층에 고정 세션 조각 카드가 생겨 자리가 셋이 됐다. 수를 세는 것에 더해, 카드를 그리는 호출이 **전부** 넘기는지 본다.
   const draws = (kids.match(/projGrpCard\(/g) || []).length;
   check(passes === 3 && draws === passes,

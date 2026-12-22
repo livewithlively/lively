@@ -257,8 +257,8 @@ eq(preview.apiUrl("https://other.example/x"), "https://other.example/x", "㉑절
     "㉝A1 psmux + 앱 팬 → 금지 (alt=0 으로 보고돼도 캡처가 스트림을 멈춘다 — 실측)");
   ok3(captureAllowed({ mux: 'psmux', alt: false, cmd: 'powershell' }) === true,
     "㉝A2 psmux + 셸 팬 → 허용 (실측 40줄 정상 · 셸은 리사이즈로 다시 안 그리니 캡처가 유일한 복원 수단)");
-  ok3(captureAllowed({ mux: 'psmux', alt: true, cmd: 'powershell.exe' }) === true, "㉝A3 psmux 셸 판별은 .exe 를 벗긴다");
-  ok3(captureAllowed({ mux: 'psmux', alt: true, cmd: 'C:\\\\Windows\\\\System32\\\\cmd.exe' }) === true, "㉝A4 psmux 셸 판별은 Windows 경로도 벗긴다");
+  ok3(captureAllowed({ mux: 'psmux', alt: false, cmd: 'powershell.exe' }) === true, "㉝A3 psmux 셸 판별은 .exe 를 벗긴다");
+  ok3(captureAllowed({ mux: 'psmux', alt: false, cmd: 'C:\\\\Windows\\\\System32\\\\cmd.exe' }) === true, "㉝A4 psmux 셸 판별은 Windows 경로도 벗긴다");
   ok3(captureAllowed({ mux: 'psmux', cmd: '' }) === false, "㉝A5 psmux + cmd 미상 → 금지(구 서버 degrade 는 안전한 쪽으로)");
   ok3(captureAllowed({ mux: 'tmux', alt: true, cmd: 'nvim' }) === true, "㉝A6 tmux 는 앱 팬·alt-screen 도 캡처가 정상");
   ok3(captureAllowed({ alt: true, flagsMissing: true, cmd: 'claude' }) === false, "㉝A7 mux 미상 + flag 전부 빈 값 = psmux 지문 → 앱 팬이면 금지");
@@ -268,6 +268,16 @@ eq(preview.apiUrl("https://other.example/x"), "https://other.example/x", "㉑절
   //  셋(폰트 정착·focus·visibilitychange)이라, 그 창에서 psmux 팬에 캡처가 나가 제어 스트림이 멈췄다.
   ok3(captureAllowed(null) === false, "㉝A9 상태 없음 → 캡처 금지(fail-open 이 #1541 하얀 화면의 원인이었다)");
   ok3(captureAllowed(undefined) === false, "㉝A10 상태 undefined → 캡처 금지");
+
+  // #5577 — psmux 의 cmd 는 AI 가 부리는 자식이다(실측 `alt=1 cmd=bash` · Claude 가 도구를 돌리는 중). 셸 이름만으로 허용하면 스트림이 멈춘다.
+  for (const [st, want, why] of [
+    [{ mux: 'psmux', alt: true, cmd: 'bash', harness: 'claude' }, false, 'AI 세션 · 전체 화면 · 도구 실행 중'],
+    [{ mux: 'psmux', alt: false, cmd: 'bash', harness: 'claude' }, false, 'AI 세션은 alt=0 이어도 금지(옛 psmux 는 alt 를 늘 0 으로 준다)'],
+    [{ mux: 'psmux', alt: true, cmd: 'bash', harness: 'shell' }, false, '셸 세션에서 사람이 띄운 전체 화면 앱'],
+    [{ mux: 'psmux', alt: true, cmd: 'bash' }, false, '세션 종류를 몰라도 alt=1 이면 앱이 있다'],
+    [{ mux: 'psmux', alt: false, cmd: 'bash', harness: 'shell' }, true, '셸 세션의 맨 프롬프트'],
+    [{ mux: 'tmux', alt: true, cmd: 'bash', harness: 'claude' }, true, 'tmux 는 AI 세션도 종전대로 허용'],
+  ]) ok3(captureAllowed(st) === want, `㉝A11 ${why}`);
 
   // isShellCmd — 두 판정(캡처 허용 · 마우스 flag stale)이 공유하는 축.
   for (const c of ['zsh', '-zsh', '/bin/bash', 'powershell', 'pwsh', 'cmd', 'C:\\\\Windows\\\\System32\\\\WindowsPowerShell\\\\v1.0\\\\powershell.exe'])

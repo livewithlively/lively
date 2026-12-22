@@ -88,7 +88,7 @@ async function once(row: store.RunRow, d: DrawDeps): Promise<Next> {
   }
   const step = plan({
     askedPrivately: !priv ? null : priv.kind === "choice" ? ASKED_PRIVATELY : r.requester && priv.answerers.includes(r.requester) ? ASKED_YOUR_APPROVAL : ASKED_APPROVAL, frozen: off.has(NO_EDIT),
-    view: r.view, shown: r.shown, caps, finale: r.finale, createdAt: r.createdAt, ahead: r.ahead, othersOpen: await store.othersOpen(r), promptsWaiting: asks.length > 0, now: d.now(), partMax: inst.adapter.partMax,
+    view: r.view, shown: r.shown, caps, finale: r.finale, ahead: r.ahead, othersOpen: await store.othersOpen(r), promptsWaiting: asks.length > 0, now: d.now(), partMax: inst.adapter.partMax,
   });
   if (step.do === "settled") return settle(null);
   if (step.do !== "wait") {

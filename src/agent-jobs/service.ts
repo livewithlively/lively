@@ -40,7 +40,8 @@ import {
   jobSessionId, noNul, parseAnswers, parseBootFailure, parseRunnerReport, parseSteps, projectFolderCwd, sharedSeatJobRefusal, sweepDecision, timeoutSecOf, APP_ID_RE, JOB_SESSION_ID_RE,
   ASK_MARKS, DRAFT_GAP_MS, DRAFT_MAX, DRAFT_MIN, PRUNE_BATCH, PRUNE_ROUNDS_MAX, TRANSCRIPT_GZ_MAX, TRANSCRIPT_RAW_MAX, type AgentJobStep, agentOfFolder,
 } from "./plan.js";
-import { MODEL_RE, RUNNER_SOURCE, TOOL_SEARCH_MIN, WORK_DIR_PLACEHOLDER, claudeJobArgv, type Effort, type RunnerJob } from "./runner.js";
+import { linkedSource } from "../ai-runs/plan.js";
+import { MODEL_RE, RUNNER_SOURCE, TOOL_SEARCH_MIN, WORK_DIR_PLACEHOLDER, claudeJobArgv, codexScheduleArgv, type Effort, type RunnerJob } from "./runner.js";
 import { BROKER_GATEWAY, type PaneView } from "./surface.js";
 import type { AgentJobAuthRow, AgentJobRow, AgentJobSummaryRow, NewAgentJob } from "./store.js";
 
@@ -67,7 +68,7 @@ export interface AgentJobDeps {
    * 이 작업을 아직 돌려도 되나 — 실행 계정이 활성 구성원이고, 앱 작업이면 그 사람이 그 앱을 쓸 수 있나(보임 · 켜짐 · 동의).
    *  «안 된다» 는 HttpError 로 던진다(띄우기 직전 · 도는 동안 감시). 그 밖의 던짐은 «판정을 못 했다»(DB 가 잠깐 막힘)다.
    */
-  assertJobAllowed(job: Pick<AgentJobRow, "id" | "app_id" | "account_member" | "account_kind" | "requester" | "project_id" | "cwd">): Promise<void>;
+  assertJobAllowed(job: Pick<AgentJobRow, "id" | "harness" | "app_id" | "account_member" | "account_kind" | "requester" | "project_id" | "cwd">): Promise<void>;
   /** 이 게이트웨이가 판의 말을 듣기 시작한 시각(프로세스 시작, ms) — 재기동 직후 무응답 판정을 보류하는 기준. */
   listeningSince(): number;
   /** 작업 AI 의 라이블리 MCP 토큰 — 앱 작업이면 앱 토큰(구성원 권한 ∩ 앱 동의), 아니면 그 멤버 토큰. 만료 = 작업 상한 + 여유.
@@ -485,6 +486,11 @@ export async function onBoot(id: number, presented: string, d: AgentJobDeps): Pr
     system = d.jobSystem ? await d.jobSystem(booted) : null;
     mcpOnly = await d.jobMcpOnly(booted);
     effort = await d.jobEffort(booted);
+    if (booted.harness === "codex") {
+      if (!live || mcpOnly || booted.bare || booted.resume_job_id || booted.resume_conversation || !env.LVLY_JOB_CODEX_AUTH) throw new Error("코덱스를 쓸 수 있는 새 에이전트 실행이 아닙니다");
+      if (kit.hooks && Object.keys(kit.hooks).length) throw new Error("이 에이전트에 지정된 훅을 코덱스에서 적용할 수 없어 실행을 멈췄습니다");
+      if (booted.model && !/^gpt-[a-z0-9.-]{1,59}$/.test(booted.model)) throw new Error("ChatGPT 모델 이름이 맞지 않습니다");
+    }
     //  깊이를 정한 작업은 물려받은 CLAUDE_CODE_EFFORT_LEVEL 을 지운다 — 하네스는 그 변수를 `--effort` 보다 앞세운다(실측 claude 2.1.316: 변수 low + 인자 max →
     //   요청 low). 박스 · tmux · 컨테이너 환경에 그 변수가 있으면 요청한 깊이가 말없이 바뀐다. 빈 값은 판이 «그 변수를 지워라»로 읽는다(runner).
     if (effort) env = { ...env, CLAUDE_CODE_EFFORT_LEVEL: "" };
@@ -505,14 +511,14 @@ export async function onBoot(id: number, presented: string, d: AgentJobDeps): Pr
   logger.info({ job: booted.id, session: booted.session_id, bare: booted.bare, account: booted.account_kind, appInstructions: system ? system.length : 0, files: kit.files.length, computer, mcpOnly, toolCeiling: toolCeiling == null ? null : toolCeiling.length, effort }, "[agent-job] 판이 섰다");
   return {
     id: booted.id, secret: callback.secret, code: RUNNER_SOURCE,
-    argv: claudeJobArgv({ model: booted.model, effort, resume: booted.resume_conversation, mcp: !booted.bare, bare: booted.bare, system: !!system, mcpOnly, live, computer: computer ? { hooks: kit.hooks } : null, skills: kit.files.length > 0, search: (toolCeiling?.length ?? 0) > TOOL_SEARCH_MIN }),
-    prompt: booted.prompt, ...(live ? { live: true, draft: { min: DRAFT_MIN, max: DRAFT_MAX, gapMs: DRAFT_GAP_MS, asks: ASK_MARKS } } : {}), mcp, env, cwd: computer && !agentOfFolder(booted.cwd) ? WORK_DIR_PLACEHOLDER : view.cwd, ...(system ? { system } : {}), ...(kit.files.length ? { files: kit.files } : {}),
+    argv: booted.harness === "codex" ? codexScheduleArgv(booted.model, effort) : claudeJobArgv({ model: booted.model, effort, resume: booted.resume_conversation, mcp: !booted.bare, bare: booted.bare, system: !!system, mcpOnly, live, computer: computer ? { hooks: kit.hooks } : null, skills: kit.files.length > 0, search: (toolCeiling?.length ?? 0) > TOOL_SEARCH_MIN }),
+    prompt: booted.prompt, ...(booted.harness === "codex" ? { codex: true, teamCodex: linkedSource(booted.account_member ?? "") === "codex" && await d.store.agentJobSharedSeat(booted.id) } : live ? { live: true, draft: { min: DRAFT_MIN, max: DRAFT_MAX, gapMs: DRAFT_GAP_MS, asks: ASK_MARKS } } : {}), mcp, env, cwd: computer && !agentOfFolder(booted.cwd) ? WORK_DIR_PLACEHOLDER : view.cwd, ...(system ? { system } : {}), ...(kit.files.length ? { files: kit.files } : {}),
     ...(computer ? { computer: kit.browser ? { browser: kit.browser } : {}, ...(kit.home?.length ? { home: kit.home } : {}) } : {}),
     timeoutMs: booted.timeout_sec * 1000, tickMs: live ? LIVE_TICK_MS : TICK_MS, tailMax: TAIL_MAX, resultMax: RESULT_TEXT_MAX, stderrMax: STDERR_TAIL_MAX, stepsMax: STEPS_MAX, stepInputMax: STEP_INPUT_MAX,
     //  #5101 API 키 작업(#5082 도커 실행면이면 구독 작업도)만 — 끝에 대화 기록 묶음을 올린다(빈 설정 폴더 · 덮은 projects/ 가 끝나면 사라진다 ·
     //   관리자가 보관을 껐으면 안 올린다) · 이어받는 작업이면 앞 기록을 되돌려 놓는다(풀기 상한은 둘 다).
-    ...(ownTranscript && (await transcriptKept(d)) ? { transcriptMax: TRANSCRIPT_GZ_MAX } : {}),
-    ...(ownTranscript ? { transcriptRawMax: TRANSCRIPT_RAW_MAX } : {}),
+    ...(booted.harness !== "codex" && ownTranscript && (await transcriptKept(d)) ? { transcriptMax: TRANSCRIPT_GZ_MAX } : {}),
+    ...(booted.harness !== "codex" && ownTranscript ? { transcriptRawMax: TRANSCRIPT_RAW_MAX } : {}),
     ...(transcript ? { transcript } : {}),
   };
 }

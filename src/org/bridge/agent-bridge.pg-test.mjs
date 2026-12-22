@@ -29,6 +29,7 @@
 //   R3 멈춘 에이전트의 답은 보내지 않는다 · 기한(24시간) 지난 답은 닫는다
 //   J1 쓰기 범위 바꾸기는 관리자가 판정한다(책임자가 바로 확정하지 못한다) · 판정 카드에 노출 줄
 //   W1 쓰기 — 쓰기 범위 안 채널: 다리의 봇으로(채널 알림은 끈다) · 밖: 403 · 사람 토큰: 403 · 멈춘 에이전트: 403 · 비공개 채널 목록은 관리자만
+//   W2 공용 슬랙 앱 — 설정 목록 · 관리자 판정 · 허용 채널에만 발송. 웹훅과 꺼진 연결은 목록에서 뺀다.
 //   V1 노출 — 경로 · 쓰기 범위 · 다리 · 슬랙 바깥 사람 수 · 못 셈(까닭) · 바깥 사람 받기 · 미리 보기(writes)
 //   P1 비공개 자리에서 온 실행은 책임자에게 보이지 않는다(공개 자리는 보인다)
 //   C1 다리를 끄면 아직 보내지 않은 답을 닫는다
@@ -424,6 +425,29 @@ try {
       && w.outside.status === 403 && /C0WRITE01/.test(w.outside.msg) && w.human.status === 403 && w.paused.status === 403
       && places.sponsor.out?.places?.map((p) => p.id).join() === "C0WRITE01" && places.admin.out?.places?.length === 2,
     { w, sentCalls, places });
+
+  // ── W2 소켓에서 공용 앱으로 옮길 때도 같은 판정과 채널 제한을 적용한다 ──
+  const shared = { ...await store.getBridge("ab"), id: "shared", transport: "slack_http", app_token_ref: null,
+    slack_app: { mode: "relay", app_id: "A0SHARED1", team_id: "T0SHARED1", bot_user_id: "U0SHARED1", bot_id: "B0SHARED1", signing_secret_ref: null } };
+  await store.upsertBridge(shared, OWNER);
+  await store.upsertBridge({ ...shared, id: "offline", enabled: false }, OWNER);
+  await store.upsertBridge({ ...shared, id: "hook", transport: "webhook", slack_app: null, bot_token_ref: null }, OWNER);
+  const options = (await record.call("agent_overview", web, { agent: "ab-main" })).spec.bridges.map(b => b.id);
+  const changeWrites = (bridge) => record.call("agent_define", { surface: "web", member: SPONSOR },
+    { key: "ab-main", writes: [{ bridge, places: ["C0WRITE01"] }], reason: "공용 앱으로 이관", apply: true });
+  const hook = await attempt(() => changeWrites("hook"));
+  chk("W2 설정에서 활성 슬랙 연결만 고를 수 있고 웹훅 저장은 거부한다",
+    options.includes("ab") && options.includes("shared") && !options.includes("offline") && !options.includes("hook") && hook.threw, { options, hook });
+  const move = await changeWrites("shared");
+  const send = (bridge, channel) => attempt(() => post.handler({ bridge, channel, text: "공지" }, agentUser));
+  const beforeApproval = await send("shared", "C0WRITE01");
+  await record.call("change_review", web, { id: move.change_request_id, action: "approve" });
+  const afterApproval = await send("shared", "C0WRITE01");
+  const oldBridge = await send("ab", "C0WRITE01"), wrongPlace = await send("shared", "C0ROUTE01");
+  chk("W2 승인 뒤에만 공용 앱의 지정 채널에 쓴다 · 이전 앱과 다른 채널은 차단한다",
+    move.status === "proposed" && move.judge === "role:admin" && beforeApproval.status === 403
+      && afterApproval.out?.ok === true && oldBridge.status === 403 && wrongPlace.status === 403,
+    { beforeApproval, afterApproval, oldBridge, wrongPlace });
 
   // ── V1 보기 · 노출 ──
   await define({ key: "ab-main", requesters: [{ kind: "member", id: MATE }, { kind: "external" }] });

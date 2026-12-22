@@ -8,6 +8,7 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
+import { Readable } from "node:stream";
 import { receiveUpload, uploadError } from "./upload-file.js";
 
 const MAX = 1024 * 1024; // 이 테스트의 업로드 상한(1MB)
@@ -146,6 +147,25 @@ async function main(): Promise<void> {
   assert.equal(await stalledPut("nostall.bin", 0, offPort), 0, "상한 0(비활성)인데 정지 판정을 했다");
   await new Promise((r) => setTimeout(r, 250));   // 끊긴 요청의 임시파일 정리 시간
   offServer.close();
+
+  // ⑨ 조건부 올리기 — before 는 본문을 다 받은 뒤 **목적지를 바꾸기 직전에** 불린다. 던지면 목적지는 그대로고 임시파일도 안 남는다.
+  //  (올리기 훅이 큰 파일을 몇 분에 걸쳐 올리는 사이 남이 고친 판을 지키는 자리 — project-routes 의 X-Lively-If-State.)
+  const condAbs = path.join(dir, "cond.txt");
+  await fsp.writeFile(condAbs, "남이 고친 판");
+  const lsBefore = await ls();
+  let seenAtCheck = "";
+  await assert.rejects(
+    receiveUpload(Readable.from([Buffer.from("내가 올리는 판")]), condAbs, MAX, null, 0, async () => {
+      seenAtCheck = await fsp.readFile(condAbs, "utf8");
+      throw new Error("조건 불일치");
+    }),
+    /조건 불일치/, "before 가 던졌는데 올리기가 성공했다");
+  assert.equal(seenAtCheck, "남이 고친 판", "before 가 목적지를 바꾼 **뒤에** 불렸다");
+  assert.equal(await fsp.readFile(condAbs, "utf8"), "남이 고친 판", "🔴 조건이 어긋났는데 목적지를 바꿨다");
+  assert.deepEqual(await ls(), lsBefore, "조건이 어긋난 올리기가 임시파일을 남겼다");
+  await receiveUpload(Readable.from([Buffer.from("내가 올리는 판")]), condAbs, MAX, null, 0, async () => { /* 조건 맞음 */ });
+  assert.equal(await fsp.readFile(condAbs, "utf8"), "내가 올리는 판", "조건이 맞는데 올리지 않았다");
+  await fsp.rm(condAbs);
 
   server.close();
   await fsp.rm(dir, { recursive: true, force: true });

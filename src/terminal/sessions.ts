@@ -27,6 +27,7 @@ import { loadStoragePolicy } from "../org/policies/runtime-loaders.js"; // #1313
 import { assertDiskWritable } from "../ops/disk-guard.js";
 import { orgTimezone } from "../org/timezone.js"; // #778 pane TZ = 조직 시간대
 import { SESSION_ID_RE } from "../org/auth/agent-identity.js"; // #852 세션 id 형식 — 게이트웨이 헤더 판정과 같은 자
+import { takeNativeSeat } from "./local-seats.js";   // #6705 — 옮겨 온 세션이 쓰는 자리 예약
 import { wrapAsMember, memberExecConfigured, SCOPE_WITHOUT_CAPS, type CgroupLimit } from "./terminal-isolation.js";
 import { sessionMaxFileEnvArgs } from "./session-file-limit.js";
 import { tmuxInSessionContainer, sessionEnsureArgv, sessionPaneArgv, ensureSessionContainerViaRelay } from "./session-tmux.js";   // #2545 — 새 세션은 자기 세션 컨테이너 안 tmux(3단계)
@@ -922,6 +923,12 @@ export async function createSession(user: LivelyUser, input: CreateInput): Promi
   //  #2545 (3단계) — 이 세션이 **자기 세션 컨테이너 안 tmux** 로 뜨나. 격리(osUser)이고, ensure 훅과 슬러그 목록이 이 테넌트를
   //   가리킬 때만이다. 기존 세션은 안 바뀐다(태어날 때 정해진다) — 옛 경로는 아래 else(wrapAsMember) 그대로다.
   const inside = !!osUser && tmuxInSessionContainer(slug);
+  //  #6705 — 바로 뜨는 세션이 미리 잡아 둔 자리를 쓴다. 행 · 홈을 만들기 전에 본다 — 반납했거나 만료된 자리로 늦게 온 기동은 아무것도 남기지 않는다.
+  //   컨테이너로 뜨는 세션(inside)의 자리는 브로커가 확보 때 본다.
+  if (input.seat && !inside) {
+    try { takeNativeSeat(input.seat, id); }
+    catch (e) { throw new HttpError(409, (e as Error).message); }
+  }
   //  #5648 — 세션 컨테이너 안 codex 는 SQLite 를 공유 홈이 아닌 컨테이너 안에 둔다(공유 9p 위 WAL 손상 → 이어 열기 실패). 근거는 catalog.ts.
   args.push(...harnessStateEnvArgs(harness.key, { inSessionContainer: inside }));
   //  #4684 — 붙은 앱 폴더 능력(게이트웨이 전용 — 노드에는 없어 아무것도 안 한다). 새 id 복원이면 옛 세션의 붙은 앱을 이 id 로 넘긴다
@@ -1026,7 +1033,12 @@ export async function createSession(user: LivelyUser, input: CreateInput): Promi
           ...(reuseId ? { fresh: true } : {}),   // #4694 — 같은 id 복원은 늘 새 자리(SessionEnsureRequest.fresh 머리말)
           //  #4684 — 붙어 있어야 할 앱 폴더(SessionEnsureRequest.apps 머리말). 비었으면 싣지 않는다 — 새 컨테이너엔 뗄 것이 없다.
           ...(folderApps && folderApps.length ? { apps: folderApps } : {}),
+          //  #6705 · #6706 — 옮겨 온 대화는 미리 잡아 둔 자리에서, 제 시도의 이름으로 뜬다.
+          ...(input.seat ? { attempt: input.seat.attempt, seat: { reservation: input.seat.reservation } } : {}),
         });
+        //  #6705 — 예약을 모르는 옛 브로커는 이 요청을 보통 기동으로 읽는다. 그렇게 뜬 컨테이너에는 임대도 폐기도 듣지 않으므로 쓰지 않는다
+        //   (아직 아무것도 돌지 않는다. 브로커가 유휴로 거둔다).
+        if (input.seat && made.attempt !== input.seat.attempt) throw new Error("이 컴퓨터의 실행기가 자리 예약을 모르는 옛 판입니다");
         //  #4684 — 만들 때 못 붙인 것은 흔적을 남긴다(세션은 뜬다). 그리고 만드는 사이 붙인 앱이 바뀌었으면 한 번 더 맞춘다
         //   (그 사이의 붙이기·떼기는 컨테이너가 없어 «not-running» 이었다).
         const ma = made.apps as { supported?: unknown; failed?: unknown } | undefined;

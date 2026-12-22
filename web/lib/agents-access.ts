@@ -47,6 +47,7 @@ export const USE_LABEL: Readonly<Record<string, string>> = { own_requests: '내�
 export const accountKey = (a: J): string => (a?.kind === 'workspace_key' || a?.kind === 'shared' ? `${a.kind}:${a.provider}` : a?.kind ? `${a.kind}:${a.provider}:${a.memberId}` : '');
 /** 계정의 이름 — 서버가 준 이름(choices 의 label)이 있으면 그것, 없으면 종류로 짓는다. */
 export function accountLabel(a: J, nameOf: (id: string) => string, me = ''): string {
+  if (a?.kind === 'member' && a.provider === 'openai') return me && String(a.memberId) === me ? '내 ChatGPT 계정' : nameOf(String(a.memberId)) + ' 님의 ChatGPT 계정';
   if (a?.kind === 'member') return me && String(a.memberId) === me ? '내 개인 계정' : `${nameOf(String(a.memberId))} 님의 개인 계정`;
   if (a?.kind === 'shared') return '공용 구독';
   if (a?.kind === 'service_seat') return `${nameOf(String(a.memberId))} 님의 구독(공용으로 지정)`;
@@ -68,12 +69,21 @@ export function consentLine(view: J, me: string, nameOf: (id: string) => string)
   return { ok: false, mine, text: mine ? '내 계정을 쓰겠다고 해요. 허락하기 전에는 돌지 않아요' : `${nameOf(owner)} 님의 허락을 기다려요. 허락하기 전에는 돌지 않아요` };
 }
 /** 고르는 목록에서 이름 뒤에 붙는 말. 내 계정이 허락만 남은 것은 고르면서 허락하므로 «쓸 수 없다» 고 하지 않는다. */
-export const optionNote = (x: { key: string; available: boolean; needsConsent: boolean }, cur: string): string => (x.key === cur ? ' · 지금' : x.available || x.needsConsent ? '' : ' · 지금은 쓸 수 없음');
+export const optionNote = (x: { key: string; available: boolean; needsConsent: boolean; code?: string }, cur: string): string => {
+  const now = x.key === cur ? ' · 지금' : '';
+  if (x.available || x.needsConsent) return now;
+  if (x.key.startsWith('shared:')) {
+    if (x.code === 'no_account') return now + ' · 연결된 구독 없음';
+    if (x.code === 'login_required') return now + ' · 다시 연결 필요';
+    if (x.code === 'limit_reached') return now + ' · 한도 초과';
+  }
+  return now || ' · 지금은 쓸 수 없음';
+};
 /** 고를 수 있는 계정 — 서버가 준 것에 «지금 지정된 것» 이 빠져 있으면 맨 앞에 더한다(화면이 지금 값을 다른 것으로 보이지 않게). */
-export function accountOptions(view: J, choices: J[], nameOf: (id: string) => string): Array<{ key: string; label: string; account: J; needsConsent: boolean; available: boolean }> {
-  const rows = (choices ?? []).map((c) => ({ key: accountKey(c.account), label: String(c.label || accountLabel(c.account, nameOf)), account: c.account, needsConsent: c.needsConsent === true, available: c.availability?.available === true }));
+export function accountOptions(view: J, choices: J[], nameOf: (id: string) => string): Array<{ key: string; label: string; account: J; needsConsent: boolean; available: boolean; code?: string }> {
+  const rows = (choices ?? []).map((c) => ({ key: accountKey(c.account), label: String(c.label || accountLabel(c.account, nameOf)), account: c.account, needsConsent: c.needsConsent === true, code: c.availability?.code, available: c.availability?.available === true }));
   const cur = accountKey(view?.account);
-  if (cur && !rows.some((r) => r.key === cur)) rows.unshift({ key: cur, label: accountLabel(view.account, nameOf), account: view.account, needsConsent: view.consent?.required === true, available: false });
+  if (cur && !rows.some((r) => r.key === cur)) rows.unshift({ key: cur, label: accountLabel(view.account, nameOf), account: view.account, needsConsent: view.consent?.required === true, available: false, code: view.availability?.code });
   return rows;
 }
 

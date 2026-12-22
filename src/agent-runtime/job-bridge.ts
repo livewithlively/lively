@@ -1,5 +1,6 @@
 // 작업 컨테이너의 작업(agent-jobs) 쪽에서 에이전트 실행을 묻는 자리(#6667) — 돌려도 되나 · 판의 env · 도구 토큰 · 끝 알림.
 //  agent-jobs/live.ts 가 이 함수들만 부른다. 대화 실행의 작업은 구간 번호(org_agent_job.run_segment)로, 등록 에이전트의 작업은 record_agent 로 알아본다.
+import { parseCodexAuth } from "../org/credentials/codex-auth.js";
 import type { AgentJobRow } from "../agent-jobs/store.js";
 import { agentJobMcpOnly, agentJobNode, agentJobRecordAgent, agentJobRunSegment, agentJobSharedSeat } from "../agent-jobs/store.js";
 import { CONFIG_DIR_PLACEHOLDER, type RunnerJob } from "../agent-jobs/runner.js";
@@ -14,7 +15,7 @@ import type { Runtime } from "./runtime.js";
 import { getRun, getSegment, setProxyToken } from "./store.js";
 
 type HomeFile = NonNullable<RunnerJob["home"]>[number];
-type Job = Pick<AgentJobRow, "id" | "account_kind" | "account_member">;
+type Job = Pick<AgentJobRow, "id" | "account_kind" | "account_member" | "harness">;
 const accountOf = async (job: Job): Promise<ReturnType<typeof accountOfJob>> => accountOfJob(job, job.account_kind === "subscription" && (await agentJobSharedSeat(job.id)));
 
 /** 이 에이전트 작업을 아직 돌려도 되나 — 실행 계정의 지정이 바뀌었거나 허락이 거둬졌으면 던진다(배차 직전 · 도는 동안 감시가 부른다). */
@@ -36,6 +37,21 @@ export async function leasedEnv(memberId: string, lease: (memberId: string) => P
   };
 }
 
+/** 코덱스 실행 전용. 갱신 자격과 API 키는 내보내지 않는다. 만료 전에 끝낼 수 없는 작업은 시작하지 않는다. */
+export function codexScheduleEnv(raw: string | undefined, timeoutSec: number, now = Date.now()): Record<string, string> {
+  const info = parseCodexAuth(raw);
+  const auth = info?.mode === "chatgpt" && raw ? JSON.parse(raw) : null;
+  const t = auth?.tokens;
+  if (auth?.auth_mode !== "chatgpt" || typeof t?.id_token !== "string" || !t.id_token || !info?.accessExp || info.accessExp <= now + (timeoutSec + 60) * 1000) {
+    throw new Error("자동 실행 업무에서 ChatGPT 계정을 다시 연결해 주세요. 작업이 끝날 때까지 유효한 로그인이 필요합니다.");
+  }
+  return {
+    CODEX_HOME: CONFIG_DIR_PLACEHOLDER,
+    LVLY_JOB_CODEX_AUTH: JSON.stringify({ auth_mode: "chatgpt", tokens: { account_id: info.accountId, id_token: t.id_token, access_token: t.access_token, refresh_token: "" }, last_refresh: auth.last_refresh }),
+    OPENAI_API_KEY: "", CODEX_API_KEY: "", OPENAI_BASE_URL: "", CLAUDE_CODE_OAUTH_TOKEN: "", ANTHROPIC_API_KEY: "",
+  };
+}
+
 /** 대화 실행의 작업이면 그 구간. 아니면 null. */
 export async function segmentOfJob(jobId: number): Promise<{ segmentId: number; runId: string } | null> {
   const id = await agentJobRunSegment(jobId);
@@ -43,7 +59,10 @@ export async function segmentOfJob(jobId: number): Promise<{ segmentId: number; 
   return s ? { segmentId: s.id, runId: outId("r", s.run_id) } : null;
 }
 /** 이 작업의 도구 토큰 — 신원 모듈이 그 실행에 정한 신원과 지금의 도구 상한으로 굽는다. */
-export const mintConversationToken = (runId: string, ttlSec: number): Promise<{ token: string; tokenHash: string }> => policyPort().mintRunToken({ runId, ttlSec });
+export async function mintConversationToken(runId: string, ttlSec: number, session?: string | null): Promise<{ token: string; tokenHash: string }> {
+  const execution = await (await import("./transfer-control.js")).executionBinding(runId, session);
+  return policyPort().mintRunToken({ runId, ttlSec, ...(execution ? { execution } : {}) });
+}
 /**
  * 스킬의 설명을 모두 합쳐 이만큼까지 싣는다 — 설명은 모든 요청에 실리고 본문은 부를 때만 온다. 고르게 나눠 자른다(하네스에 맡기면 뒤의 스킬은 이름만 남는다).
  *  실측(2026-12-21, 매니지드 QA · claude 2.1.351): 자르지 않으면 기본 스킬만으로 4만 자가 매번 실렸다.

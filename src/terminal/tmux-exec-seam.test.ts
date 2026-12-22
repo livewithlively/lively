@@ -6,7 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import { installTenantSlugResolver } from "./catalog.js";
 import path from "node:path";
-import { tmux, tmuxExecArgv, tmuxTimeoutMs, TMUX_LOCAL_TIMEOUT_MS, TMUX_RELAY_TIMEOUT_MS, LIST_FMT, tmuxServerAbsenceIsFinal, tmuxViaRelay, isSessionGoneError } from "./tmux-exec.js";
+import { tmux, tmuxExecArgv, tmuxTimeoutMs, isTmuxCallCutOff, TMUX_PSMUX_TIMEOUT_MS, TMUX_LOCAL_TIMEOUT_MS, TMUX_RELAY_TIMEOUT_MS, LIST_FMT, tmuxServerAbsenceIsFinal, tmuxViaRelay, isSessionGoneError } from "./tmux-exec.js";
 
 afterEach(() => { delete process.env.LIVELY_TMUX_EXEC; });
 
@@ -281,13 +281,25 @@ test("★ T3 primary 는 안 바뀐다 — 공용 기본 소켓엔 그 논리가
 //   사람은 원인이 아니라 끊긴 사실만 본다 — 실측 2026-09-07: 세션 첫 지시가
 //   `브로커 응답 없음: http://…:9093` 으로 전달 실패했다(중계·허브·브로커는 그 뒤에도 일하고 있었다).
 test("★ 예산 — 중계 경로는 로컬보다 길다(안쪽 층들이 여기보다 짧아야 한다)", () => {
-  assert.equal(tmuxTimeoutMs([]), TMUX_LOCAL_TIMEOUT_MS, "미설정(로컬)은 종전 5초 그대로 — 셀프호스트 무회귀");
+  assert.equal(tmuxTimeoutMs([], "tmux"), TMUX_LOCAL_TIMEOUT_MS, "미설정(로컬)은 종전 5초 그대로 — 셀프호스트 무회귀");
   assert.equal(tmuxTimeoutMs(["node", "/opt/lively/libexec/tmux-relay.cjs", "acme"]), TMUX_RELAY_TIMEOUT_MS);
   // ★★ 이 줄이 이 수정이다. 중계 사슬의 상한(중계 20s 총)보다 **여기가 더 길어야** 자식이 자기
   //  재시도를 끝낼 수 있다 — 짧으면 코어가 중계를 죽여 그 회복 경로가 한 번도 안 돈다.
   assert.ok(TMUX_RELAY_TIMEOUT_MS > 20_000,
     `🔴 중계의 총 예산(20s)보다 짧으면 코어가 중계의 재시도를 끊는다: ${TMUX_RELAY_TIMEOUT_MS}`);
   assert.ok(TMUX_RELAY_TIMEOUT_MS > TMUX_LOCAL_TIMEOUT_MS);
+});
+
+test("★ #6728 예산 — 윈도우 노드(psmux)는 로컬 tmux 보다 길고, 부른 쪽 RPC 상한(15초)보다 짧다", () => {
+  assert.equal(tmuxTimeoutMs([], "C:\\x\\psmux.exe"), TMUX_PSMUX_TIMEOUT_MS);
+  assert.ok(TMUX_PSMUX_TIMEOUT_MS > 6_237, "실측 최댓값(6.2초)보다 짧으면 멀쩡한 답을 끊는다");
+  assert.ok(TMUX_PSMUX_TIMEOUT_MS < 15_000);
+});
+
+test("★ #6728 끊긴 답(시간 초과·시그널)과 «없다» 를 가른다", () => {
+  assert.equal(isTmuxCallCutOff({ killed: true, signal: "SIGTERM" }), true);
+  assert.equal(isTmuxCallCutOff({ killed: false, signal: null, code: 1, stderr: "" }), false);
+  assert.equal(isTmuxCallCutOff(null), false);
 });
 
 test("★ 예산 — 중계가 5초를 넘겨 답해도 코어가 안 끊는다(실제 자식으로)", async () => {

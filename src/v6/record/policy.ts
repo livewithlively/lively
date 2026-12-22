@@ -158,7 +158,7 @@ async function resolve(i: PolicyInput): Promise<PolicyResult> {
  * 그 실행만 쓰는 토큰 — 정책이 정한 신원과 지금의 도구 상한으로 굽는다. grantId 를 주면 그 허용을 빌려준 본인의 신원으로, 그 허용이 여는 도구만 된다(격리해서 돌릴 단계).
  *  상한은 구울 때 한 번 싣고, 부를 때마다 실행과 허용을 다시 본다(run-gate). 끝난 실행 · 거둔 허용으로는 굽지 않는다.
  */
-export async function mintRunToken(i: { runId: string; ttlSec: number; grantId?: string }): Promise<{ token: string; tokenHash: string }> {
+export async function mintRunToken(i: Parameters<PolicyPort["mintRunToken"]>[0]): Promise<{ token: string; tokenHash: string }> {
   const run = await loadRun(i.runId);
   const agent = run && !run.closed ? await agentById(run.agentId) : null;
   if (!run || !agent || !RUNS_IN.has(String(agent.stage))) throw new Error("열린 실행이 아니라 토큰을 굽지 않습니다");
@@ -178,7 +178,7 @@ export async function mintRunToken(i: { runId: string; ttlSec: number; grantId?:
   const t = await mintToken({
     //  권한은 그 신원의 지금 권한을 따른다 — 관리자가 줄이면 곧바로 듣는다. 관리 · 실행 환경 권한은 누구의 신원이어도 실리지 않는다(tokens.verifyDbToken 이 한 번 더 뺀다).
     userId: member, memberId: member, scopes: effectiveScopes(m).filter((s) => !DANGEROUS_SCOPES.has(s as never)), followMemberScopes: true, toolCeiling: ceiling, expiresInSec: ttl,
-    label: `agent-run:${run.runId}`, runRef: { ws: currentWorkspaceId(), run: run.runId, ...(i.grantId !== undefined ? { grant: i.grantId } : {}) },
+    label: `agent-run:${run.runId}`, runRef: { ws: currentWorkspaceId(), run: run.runId, ...(i.execution ? { execution: i.execution } : {}), ...(i.grantId !== undefined ? { grant: i.grantId } : {}) },
   }, "agent-run", "agent-policy");
   return { token: t.token, tokenHash: t.tokenHash };
 }
@@ -262,4 +262,14 @@ export async function outputNow(runId: string): Promise<Audience | null> {
   return run && !run.closed ? run.output : null;
 }
 
-export const agentPolicyPort: PolicyPort = { resolvePolicy, outputNow, authorize, decide, mintRunToken, runSkills, runKit, workBrief, workTaken, closeRun, onApprovalRequested };
+async function peers(requester: Requester) {
+  const member = requester.actor.memberId;
+  if (requester.trigger !== "message" || requester.actor.kind !== "person" || requester.actor.standing !== "member" || !member || !await livePerson(member)) return [];
+  const { teamsOfMember } = await import("./agent-run.js");
+  const teams = await teamsOfMember(member);
+  const { rows } = await itemsPool.query("SELECT key, name, requesters, app_id, sponsor_member FROM agent WHERE stage = ANY($1::text[]) ORDER BY key", [[...RUNS_IN]]);
+  return rows.filter(a => personMayRequest(effectiveRequesters(a.requesters, a.app_id, AGENT_RECORD_APP_ID), member, teams, a.sponsor_member))
+    .map(a => ({ key: String(a.key), name: plainText(a.name, 100) }));
+}
+
+export const agentPolicyPort: PolicyPort = { peers, resolvePolicy, outputNow, authorize, decide, mintRunToken, runSkills, runKit, workBrief, workTaken, closeRun, onApprovalRequested };

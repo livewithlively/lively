@@ -359,6 +359,9 @@ t("U0-AI 사용량 — AI 크레딧 칸(#6493): 옛 계정 서버(칸 없음)는
   assert.equal(done.aiMessage, "이번 주 AI 크레딧을 다 썼습니다");
   assert.equal(MY.planOver(done), true, "AI 를 다 썼으면 사용량에 빨간 점");
   assert.equal(MY.planOver(MY.readPlan(plan({ enforced: false, ai: { used: 999, limit: 200, over: true, warn: false } }))), false, "예고 중에는 점이 없다");
+  //  #6705 — 사양을 늘려 더 쓴 몫. 옛 계정 서버(칸 없음)와 0 이면 싣지 않는다.
+  assert.equal(MY.readPlan(plan({ compute: m({ extra: 2.5 }) })).compute.extra, 2.5);
+  for (const extra of [undefined, 0, -1, "2.5", NaN]) assert.equal("extra" in MY.readPlan(plan({ compute: m({ extra }) })).compute, false, String(extra));
 });
 t("앱 로그인으로 현재 팀의 요금표만 연다. 구 서버와 주소가 다른 경우는 브라우저로 보낸다", () => {
   const app = "https://app.lvly.io/plans?ws=acme-1";

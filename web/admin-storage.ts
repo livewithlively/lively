@@ -262,6 +262,8 @@ function storageEditor(detail, data) {
     const memHighIn = numIn(smp.per_session_high_mb ?? 0, 0, 1048576);
     const memMaxIn = numIn(smp.per_session_max_mb ?? 0, 0, 1048576);
     const memPolBtn = el('button', { class: 'btn btn-primary btn-sm', text: '세션 메모리 정책 저장' }); memPolBtn.disabled = !canEdit;
+    const memOurs = data.host_settings === false;   // 매니지드에서는 라이블리가 정한다(#6705). 서버도 받지 않는다
+    if (memOurs) memHighIn.disabled = memMaxIn.disabled = true;
     memPolBtn.addEventListener('click', async () => {
       memPolBtn.disabled = true;
       try {
@@ -457,7 +459,9 @@ function storageEditor(detail, data) {
           el('label', {}, el('span', { text: 'MemoryMax(MB, 0=무제한)' }), memMaxIn)),
         el('p', { class: 'storage-calc', text: 'MemoryMax 를 넘은 세션은 그 세션 안에서만 OOM-kill 되고 박스는 생존합니다(폭주 1개만 죽음). MemoryHigh 는 그 아래 소프트 스로틀. High ≤ Max.' }),
         el('p', { class: 'admin-hint' }, ...uiText('claude 는 네이티브라 힙제한이 안 통해 cgroup 이 유일 수단입니다. 0/0=무제한(무회귀). 캡을 걸면 새 세션이 격리 scope 로 뜹니다(박스에 격리 인프라 배포 필요 — 미설치면 종전대로 무제한). 예: 16GB 박스 High 3072 · Max 4096.')),
-        el('div', { class: 'storage-actions' }, memPolBtn)),
+        memOurs
+          ? el('p', { class: 'admin-hint', text: '이 값은 라이블리가 정합니다. 메모리가 더 필요한 세션은 세션 정보의 «CPU와 메모리»에서 늘리세요.' })
+          : el('div', { class: 'storage-actions' }, memPolBtn)),
       el('div', { class: 'storage-block' },
         el('strong', { text: '하네스 종료 규칙' }),
         el('div', { class: 'storage-fields' },

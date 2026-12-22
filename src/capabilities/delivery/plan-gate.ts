@@ -28,6 +28,15 @@ export function blockMessageOf(raw: unknown): string | null {
   return typeof p.block_message === "string" && p.block_message.trim() ? p.block_message : "이번 주 컴퓨팅 크레딧을 다 썼습니다.";
 }
 
+/**
+ * 이 워크스페이스는 늘린 사양만큼 컴퓨팅 크레딧을 빨리 쓰나(순수, #6705). 크레딧을 쓰지 않는 워크스페이스(plan 이 null)거나
+ *  그렇게 세지 않는 옛 계정 서버면 아니다 — 그때는 차감 속도를 말하지 않는다.
+ */
+export function specRateOf(raw: unknown): boolean {
+  const plan = raw && typeof raw === "object" ? (raw as { plan?: unknown }).plan : null;
+  return !!plan && typeof plan === "object" && (plan as { spec_rate?: unknown }).spec_rate === true;
+}
+
 async function askCp(t: PushRelayTarget): Promise<unknown> {
   const res = await fetch(`${t.base}${PLAN_PATH}`, {
     method: "POST",
@@ -66,6 +75,25 @@ export function createPlanGate(d: PlanGateDeps): () => Promise<void> {
     openUntil.set(t.slug, d.now() + ttl);
   };
 }
+
+/** 위 답을 기억하는 시간. 플랜이 바뀔 때나 달라지는 값이라 자원을 조회할 때마다 묻지 않는다. 못 물은 답은 짧게만 기억한다. */
+export const SPEC_RATE_TTL_MS = 5 * 60_000;
+/** 이 워크스페이스에 차감 속도를 말할까. 표시용이라 던지지 않는다 — 못 물으면 말하지 않는다. */
+export function createSpecRate(d: PlanGateDeps): () => Promise<boolean> {
+  const known = new Map<string, { on: boolean; until: number }>();
+  return async () => {
+    const t = await d.target();
+    if (!t) return false;
+    const hit = known.get(t.slug);
+    if (hit && d.now() < hit.until) return hit.on;
+    let on = false, ttl = SPEC_RATE_TTL_MS;
+    try { on = specRateOf(await d.ask(t)); } catch { ttl = PLAN_OPEN_TTL_MS; }
+    if (known.size >= CACHE_MAX) known.clear();
+    known.set(t.slug, { on, until: d.now() + ttl });
+    return on;
+  };
+}
+export const usesSpecRate = createSpecRate({ target: pushRelayTarget, ask: askCp, now: Date.now });
 
 /** 지금 이 워크스페이스가 새 클라우드 컨테이너를 띄워도 되나 — 안 되면 402 를 던진다. */
 export const assertCloudCompute = createPlanGate({ target: pushRelayTarget, ask: askCp, now: Date.now });

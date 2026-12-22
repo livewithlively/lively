@@ -332,6 +332,7 @@
 .cnh-d-link:hover { color: var(--blue); }
 .cnh-d-adv { color: var(--ink-sub); }
 .cnh-d-red { color: var(--danger); }
+.cnh-d-offnote { padding: 8px 2px; color: var(--ink-sub); font-size: 12.5px; line-height: 1.6; word-break: keep-all; }
 .cnh-d-arr { color: var(--muted); }
 .cnh-d-back { margin-bottom: 10px; font-size: 13px; }
 
@@ -1131,3 +1132,23 @@
 .cnh-sheet[data-team="true"] .cnh-ask-list > * { margin: 0; padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; }
 .cnh-sheet[data-team="true"] .cnh-ask .liv-pick-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 @media (max-width: 1100px) { .cnh-sheet[data-team="true"] .cnh-ask .liv-pick-grid { grid-template-columns: minmax(0, 1fr); } }
+
+/* ── (#6584 원준 2026-12-22) 팀 첫 카드 7판 — 상자를 걷었다: 그림 하나 · 제목 · 한 줄 · 가는 줄 셋 · 단추 하나. 위의 6판 규칙을 덮는다. ── */
+.cnh-sheet[data-team="true"][data-intro="true"] { background: var(--d3-surface); }
+.cnh-tintro { justify-content: safe center; padding: 12px 24px 36px; text-align: left; }
+.cnh-tintro-col { display: flex; flex-direction: column; width: 100%; max-width: 480px; }
+.cnh-tintro .cnh-tintro-art { display: block; max-width: none; padding: 30px 28px; border-radius: 24px; }
+.cnh-tintro .cnh-tintro-sl { border: 0; border-radius: 16px; padding: 14px 16px 16px; box-shadow: 0 16px 36px -20px rgba(18, 24, 38, .38), 0 0 0 1px rgba(18, 24, 38, .05); }
+.cnh-tintro .cnh-tintro-h { margin: 30px 0 0; font-size: 30px; line-height: 1.25; font-weight: 800; letter-spacing: -.025em; }
+.cnh-tintro .cnh-tintro-p { margin: 10px 0 0; font-size: 15.5px; line-height: 1.6; }
+.cnh-tintro .cnh-tintro-cs { display: block; max-width: none; margin: 22px 0 0; border-top: 1px solid var(--d3-line); }
+.cnh-tintro .cnh-tintro-c, .cnh-tintro-r { display: flex; flex-direction: row; align-items: center; gap: 12px; min-height: 52px; padding: 0 2px; border: 0; border-bottom: 1px solid var(--d3-line); border-radius: 0; background: none; }
+.cnh-tintro i.cnh-tintro-n { flex: none; display: grid; place-items: center; width: 22px; height: 22px; margin: 0; border-radius: 50%; background: var(--d3-fill); font-size: 12px; font-style: normal; font-weight: 700; color: var(--d3-ink-2); }
+.cnh-tintro .cnh-tintro-c b, .cnh-tintro-r strong { font-size: 15.5px; font-weight: 700; letter-spacing: -.01em; color: var(--d3-ink); }
+.cnh-tintro-r strong { font-weight: 600; color: var(--d3-ink-2); }
+.cnh-tintro .cnh-tintro-sub { flex: 1; min-width: 0; font-size: 13.5px; color: var(--d3-ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cnh-tintro-who { flex: none; display: inline-flex; align-items: center; gap: 5px; height: 24px; margin-left: auto; padding: 0 9px; border-radius: 12px; background: var(--d3-fill); font-size: 12px; font-weight: 650; color: var(--d3-ink-2); }
+.cnh-tintro-who[data-liv="true"] { padding-left: 3px; background: color-mix(in srgb, var(--d3-mint) 20%, var(--d3-surface)); color: color-mix(in srgb, var(--d3-mint) 50%, #053); }
+.cnh-tintro-who > .cnh-liv.cnh-tmark { width: 18px; height: 18px; border-radius: 50%; }
+.cnh-tintro .cnh-tintro-go { width: 100%; min-width: 0; margin-top: 26px; padding: 16px 28px; border-radius: 14px; font-size: 16px; }
+@media (max-width: 720px) { .cnh-tintro .cnh-tintro-h { font-size: 24px; } .cnh-tintro .cnh-tintro-art { padding: 18px 16px; } .cnh-tintro .cnh-tintro-sub { display: none; } }

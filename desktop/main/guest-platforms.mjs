@@ -18,24 +18,135 @@ async function execute(file, args, options = {}) {
   const {stdout} = await runFile(file, args, { encoding:"utf8", windowsHide:true, timeout:12_000, env:hostEnv(), ...options });
   return stdout.trim();
 }
-const powershell = () => win32.join(process.env.SystemRoot || "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
-const psArgs = script => ["-NoLogo","-NoProfile","-NonInteractive","-Command","$ErrorActionPreference='Stop'; " + script];
-const winProbe = [
-  "$cpu = Get-CimInstance Win32_Processor | Select-Object -First 1",
-  "$os = Get-CimInstance Win32_OperatingSystem",
-  "$system = Get-CimInstance Win32_ComputerSystem",
-  "$hostAccess = $false",
-  "if ($system.HypervisorPresent -and (Get-Command Get-VMHost -ErrorAction SilentlyContinue)) {try { $hostAccess = [bool](Get-VMHost) } catch {}}",
-  "[pscustomobject]@{build=[int]$os.BuildNumber; sku=[int]$os.OperatingSystemSKU; hypervisor=[bool]$system.HypervisorPresent; firmware=[bool]$cpu.VirtualizationFirmwareEnabled; access=$hostAccess} | ConvertTo-Json -Compress",
-].join("; ");
+function powershell() {
+  const root=process.env.SystemRoot || "C:\\Windows";
+  // 상대 경로·공유 경로·사용자 폴더로 바뀐 환경에서는 관리자 승인을 요청하지 않는다.
+  if (!/^[a-z]:\\Windows$/i.test(root)) throw Error("unsupported-windows-root");
+  return win32.join(root,"System32","WindowsPowerShell","v1.0","powershell.exe");
+}
+// 자식 프로세스에서도 사용자 프로필의 PowerShell 모듈을 자동으로 가져오지 않는다.
+const psArgs = script => ["-NoLogo","-NoProfile","-NonInteractive","-Command",
+  "$ErrorActionPreference='Stop'; $env:PSModulePath=$PSHOME+'\\Modules'; "+script];
+
+// 표준 계정에서 읽기만 한다. HypervisorPresent는 메모리 무결성이나 WSL만으로도 참일 수 있다.
+// Win32_OptionalFeature.InstallState는 1=사용, 2=끔, 3=제거, 4=알 수 없음이다.
+const winProbe = String.raw`
+$cpu = Get-CimInstance Win32_Processor | Select-Object -First 1
+$os = Get-CimInstance Win32_OperatingSystem
+$system = Get-CimInstance Win32_ComputerSystem
+$hostAccess = $false
+$cmdlet = [bool](Get-Command Get-VMHost -CommandType Cmdlet -ErrorAction SilentlyContinue)
+if ($system.HypervisorPresent -and $cmdlet) {
+  try { $hostAccess = [bool](Get-VMHost) } catch {}
+}
+$features = @{}
+try {
+  Get-CimInstance Win32_OptionalFeature -Filter "Name LIKE 'Microsoft-Hyper-V-%' OR Name='HypervisorPlatform'" |
+    ForEach-Object { $features[$_.Name] = [int]$_.InstallState }
+} catch { $features = @{} }
+$pending = $null
+try {
+  $key = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending')
+  $pending = $null -ne $key
+  if ($pending) { $key.Dispose() }
+} catch {}
+[pscustomobject]@{
+  build=[int]$os.BuildNumber; sku=[int]$os.OperatingSystemSKU
+  hypervisor=$system.HypervisorPresent; firmware=$cpu.VirtualizationFirmwareEnabled
+  slat=$cpu.SecondLevelAddressTranslationExtensions; access=$hostAccess; cmdlet=$cmdlet
+  core=$features['Microsoft-Hyper-V-Hypervisor']; services=$features['Microsoft-Hyper-V-Services']
+  platform=$features['HypervisorPlatform']
+  management=$features['Microsoft-Hyper-V-Management-PowerShell']; pending=$pending
+} | ConvertTo-Json -Compress
+`;
 
 export function windowsReadiness(facts) {
   if (!Number.isSafeInteger(facts.build) || facts.build < 22000) return "untested";
   if ([98,99,100,101].includes(facts.sku)) return "home";
   if (![4,27,48,49,121,122,125,126,161,162].includes(facts.sku)) return "untested";
-  if (facts.hypervisor !== true) return facts.firmware === true ? "hypervisor-off" : "firmware";
-  if (facts.access !== true) return "access";
-  return "available";
+  if (typeof facts.hypervisor!=="boolean") return "unknown";
+  if (facts.hypervisor && facts.cmdlet!==false && facts.access===true) return "available";
+  if (facts.pending===true) return "restart";
+  // 가상화가 이미 활성화된 경우 CPU의 가상화 지원 비트는 보이지 않을 수 있다.
+  if (!facts.hypervisor) {
+    if (facts.firmware!==true) return facts.firmware===false?"firmware":"unknown";
+    if (facts.slat===false) return "hardware";
+  }
+  const {core,services,management}=facts;
+  if ([core,services,management].every(s=>[1,2,3].includes(s)) &&
+      facts.pending===false && (facts.hypervisor || facts.slat===true)) {
+    if (core!==1 || services!==1) return "features-off";
+    if (!facts.hypervisor) return "hypervisor-off";
+    if (management!==1) return "management-off";
+  }
+  if (facts.cmdlet===false) return "management-missing";
+  if (!facts.hypervisor) return "hypervisor-off";
+  return "access";
+}
+
+// Windows 자체 DISM에 고정 인수만 보낸다. 앱, 다운로드한 파일, 사용자 명령을
+// 관리자 권한으로 실행하지 않으며 계정 그룹·개인 WSL·부팅 설정을 직접 바꾸지 않는다.
+const enableFeatures = String.raw`
+$dir = [Environment]::SystemDirectory
+try {
+  $p = Start-Process -Verb RunAs -PassThru -Wait -WorkingDirectory $dir -FilePath ($dir+'\dism.exe') -ArgumentList @(
+    '/Online','/Enable-Feature','/FeatureName:Microsoft-Hyper-V-Hypervisor',
+    '/FeatureName:Microsoft-Hyper-V-Services','/FeatureName:Microsoft-Hyper-V-Management-PowerShell',
+    '/All','/NoRestart')
+  [string]$p.ExitCode
+} catch {
+  for ($e=$_.Exception; $null -ne $e; $e=$e.InnerException) {
+    if ($e.NativeErrorCode -eq 1223) { 'cancelled'; return }
+  }
+  'failed'
+}
+`;
+
+// 가속 전용 묶음은 Hyper-V 관리 서비스와 관리용 PowerShell을 요구하지 않는다.
+const enablePlatform=String.raw`
+$dir=[Environment]::SystemDirectory
+try {
+  $p=Start-Process -Verb RunAs -PassThru -Wait -WorkingDirectory $dir -FilePath ($dir+'\dism.exe') -ArgumentList @(
+    '/Online','/Enable-Feature','/FeatureName:HypervisorPlatform','/All','/NoRestart')
+  [string]$p.ExitCode
+} catch {
+  for ($e=$_.Exception; $null -ne $e; $e=$e.InnerException) {
+    if ($e.NativeErrorCode -eq 1223) { 'cancelled'; return }
+  }
+  'failed'
+}
+`;
+
+export async function whpxReadiness(pkg,run=execute) {
+  try {
+    const facts=JSON.parse(await run(powershell(),psArgs(winProbe)));
+    if (!Number.isSafeInteger(facts.build) || facts.build<22000) return "untested";
+    let result;
+    try { result=await run(pkg.binary,["readiness","--json"],{cwd:pkg.dir}); }
+    catch (e) { if (e.code!==1 || !e.stdout) return "unknown";result=e.stdout; }
+    const r=JSON.parse(result);
+    if (r.version!==1) return "unknown";
+    if (r.available===true && r.hypervisorPresent===true) return "available";
+    if (r.available!==false || facts.pending==null) return "unknown";
+    if (facts.pending===true) return "restart";
+    if (facts.hypervisor!==true) {
+      if (facts.firmware!==true) return facts.firmware===false?"firmware":"unknown";
+      if (facts.slat!==true) return facts.slat===false?"hardware":"unknown";
+    }
+    if ([2,3].includes(facts.platform)) return "platform-off";
+    return facts.platform===1?"hypervisor-off":"unknown";
+  } catch {return "unknown";}
+}
+
+export async function enableWindowsGuestFeatures({whpx=false,platform=process.platform,arch=process.arch,run=execute}={}) {
+  if (platform!=="win32" || arch!=="x64") return "untested";
+  try {
+    const result=await run(powershell(),psArgs(whpx?enablePlatform:enableFeatures),{windowsHide:false,timeout:15*60_000});
+    if (result==="3010") return "restart";
+    if (result==="0") return "recheck";
+    if (result==="cancelled") return "cancelled";
+  } catch { /* 종료를 확인하지 못한 설치를 재시도하지 않는다. */ }
+  return "setup-failed";
 }
 
 export async function guestReadiness({platform=process.platform, arch=process.arch, run=execute}={}) {
@@ -49,11 +160,18 @@ export async function guestReadiness({platform=process.platform, arch=process.ar
 
 export const readinessMessage = {
   available:"가상화 기능을 사용할 수 있습니다. 이 확인만으로 로컬 실행을 시작하지 않습니다.",
-  home:"이 Windows 에디션에서는 전용 가상 컴퓨터를 사용할 수 없습니다.",
+  "platform-off":"이 컴퓨터에서 Windows 하이퍼바이저 플랫폼을 켜야 합니다.",
+  home:"이 Windows 에디션에서는 Hyper-V 관리 도구로 격리 환경을 준비할 수 없습니다.",
   untested:"아직 이 기기에서 격리 실행을 검증하지 않았습니다.",
-  "hypervisor-off":"기기에서 하이퍼바이저가 실행되고 있지 않습니다.",
-  firmware:"하드웨어 가상화를 사용할 수 있는지 확인해 주세요.",
-  access:"현재 계정으로 Hyper-V 관리 기능을 사용할 수 없습니다.",
+  "hypervisor-off":"이 컴퓨터에서 Windows 하이퍼바이저가 실행되고 있지 않습니다.",
+  "features-off":"Windows에서 Hyper-V 실행 기능이 꺼져 있습니다.",
+  "management-off":"Windows에서 Hyper-V 관리 도구가 꺼져 있습니다.",
+  "management-missing":"이 컴퓨터에서 Hyper-V 관리 명령을 찾지 못했습니다.",
+  restart:"Windows에서 다시 시작을 기다리고 있습니다. 다시 시작한 뒤 격리 환경을 확인해 주세요.",
+  hardware:"이 컴퓨터에서 Hyper-V에 필요한 2단계 주소 변환 기능을 확인하지 못했습니다.",
+  firmware:"하드웨어 가상화를 사용할 수 있는지 컴퓨터 설정에서 확인해 주세요.",
+  access:"현재 계정에 Hyper-V 관리 권한이 있는지 확인해 주세요.",
+  "setup-failed":"Windows 기능을 준비했는지 확인하지 못했습니다.",
   unknown:"기기의 가상화 상태를 확인하지 못했습니다.",
 };
 

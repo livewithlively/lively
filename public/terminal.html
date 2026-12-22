@@ -135,10 +135,15 @@
     box-shadow: 0 12px 34px rgba(0,0,0,.28); max-width: 88%; }
   .drop-note b { display: block; font-size: 14.5px; color: var(--fg); margin-bottom: 4px; }
   .drop-note span { font-size: 12.5px; color: var(--fg-dim); }
-  /* 파일 올리기 진행(#5361) — 터미널 판(#panes) 오른쪽 아래. 올리는 동안은 걷히지 않는다(알림은 2.8초 뒤 사라져, 큰 파일이
+  /* 파일 올리기 진행(#5361) — 터미널 판(#panes) 오른쪽, 글을 치는 줄의 반대쪽(data-side · #6694). 올리는 동안은 걷히지 않는다(알림은 2.8초 뒤 사라져, 큰 파일이
      올라가는지 알 길이 없었다). 폰에선 #panes 가 입력 바 위에서 끝나므로 바를 덮지 않는다. 판 끝(드롭존) 안이라 이 칸 위에 놓아도 올라간다. */
-  .upq { position: absolute; right: 12px; bottom: 12px; z-index: 6; width: min(320px, calc(100% - 24px));
+  .upq { position: absolute; right: 12px; top: 12px; z-index: 6; width: min(320px, calc(100% - 24px));
     max-height: calc(100% - 24px); overflow-y: auto; display: flex; flex-direction: column; gap: 6px; }
+  .upq[data-side="bottom"] { top: auto; bottom: 12px; }
+  /* 금방 끝나는 올리기(붙여넣은 이미지 대부분)는 칸을 띄우지 않는다 — 0.7초를 넘긴 줄만 보인다. 못 올린 줄은 바로 보인다. */
+  @keyframes upq-in { from { opacity: 0; visibility: hidden; } to { opacity: 1; visibility: visible; } }
+  .upq-row { animation: upq-in .15s ease .7s both; }
+  .upq-row[data-state="fail"], .upq-row.upq-flash { animation: none; }
   .upq-row { background: var(--bg); color: var(--fg); border: 1px solid var(--border); border-radius: 10px; padding: 9px 11px 8px;
     box-shadow: 0 6px 20px rgba(0,0,0,.16); font-size: 12.5px; transition: border-color .2s, box-shadow .2s; }
   .upq-head { display: flex; align-items: baseline; gap: 8px; }
@@ -157,7 +162,7 @@
   .upq-row[data-state="fail"] .upq-bar > i { background: var(--danger); }
   /* 같은 파일을 다시 놓았을 때 — 이미 올라가는 줄을 잠깐 짚어 준다 */
   .upq-row.upq-flash { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 30%, transparent), 0 6px 20px rgba(0,0,0,.16); }
-  body.mobile .upq { right: 8px; bottom: 8px; width: calc(100% - 16px); }
+  body.mobile .upq { right: 8px; width: calc(100% - 16px); }
   body.mobile .upq-btn { min-height: 32px; padding: 4px 12px; font-size: 13px; }
   .pane { position: absolute; inset: 0; display: none; flex-direction: column; }
   .pane.active { display: flex; }
