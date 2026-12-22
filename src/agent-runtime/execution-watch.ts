@@ -31,10 +31,11 @@ export function bindExecution():void {
   onNodeLease(answerLeases);
 }
 
-/** 이 세션이 지금 임대를 가지고 도는 노드. 임대가 없으면(중앙, 이 기능 전에 뜬 노드 세션) null이다. */
-export async function trackedNode(session:string):Promise<string|null> {
-  const l=session.startsWith("box-") ? await leaseOf(session) : null;
-  return l && !l.revoked ? l.node : null;
+/** 옮기는 사이인가, 임대를 가지고 도는 노드가 있나. 둘 다 아니면(중앙, 이 기능 전에 뜬 노드 세션) null이다. */
+export async function trackedAt(session:string):Promise<"moving"|{node:string}|null> {
+  if (!session.startsWith("box-")) return null;
+  const [m,l]=await Promise.all([latest(session),leaseOf(session)]);
+  return m && BETWEEN.includes(m.stage) ? "moving" : l && !l.revoked ? {node:l.node} : null;
 }
 
 // ── 임대 ──

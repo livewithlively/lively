@@ -7,7 +7,6 @@
 //   ③ 노드(멤버 PC) 세션 — 파일·tmux 가 그 컴퓨터에 있어 아웃박스 배달자가 닿지 않는다. 릴레이(injectPrompt).
 //  접근 판정(canAttach·nodeCanAttach)은 **여기 없다** — 라우트(사람 요청)가 한다. 서버 내부 호출은 이미 그 세션의 주인을 안다.
 import { gatewayCapability } from "../sessions/gateway-capabilities.js";
-import { itemsPool } from "../db/client.js";
 import { HttpError } from "../http/rest-util.js";
 import { logger } from "../log.js";
 import { codexChatMode } from "./codex-chat-mode.js";
@@ -143,6 +142,14 @@ export async function deliverPromptForMember(sessionId: string, memberId: string
   if (!text.trim()) throw new HttpError(400, "보낼 내용이 없습니다");
   const { remoteNodeOfSession, nodeCanAttach } = await import("../node/registry.js");
   const { canAttach } = await import("./terminal-sessions.js");
+  //  #6704 — 옮기는 사이엔 어디에도 떠 있지 않다. 거절하지 않고 적어 둔다 — 도착하면 이 순서대로 전한다. 붙을 세션이 없으니 접근은 행으로 본다.
+  if (await gatewayCapability("trackedSession")?.at(sessionId).catch(() => null) === "moving") {
+    const st = await getSessionState(sessionId);
+    if (!st || (st.owner !== memberId && !(st.invites ?? []).includes(memberId))) throw new HttpError(404, SESSION_NOT_FOUND);
+    const { enqueuePrompt } = await import("../sessions/session-outbox.js");
+    const q = await enqueuePrompt(sessionId, text);
+    return { ok: true, queued: true, outbox_id: q.id, seq: q.seq };
+  }
   const nodeId = (await remoteNodeOfSession(sessionId, sessionGone)) ?? "";
   if (nodeId) {
     const v = await nodeCanAttach(nodeId, sessionId, memberId);
@@ -390,13 +397,12 @@ export async function deliverPrompt(sessionId: string, text: string, opts?: {
   //  #6704 — 끊기면 중앙이 이어받는 세션의 말은 중앙에 먼저 적고 보낸다. 노드에만 보내면 그 컴퓨터가 꺼졌을 때 무엇을 부탁받았는지 알 수 없다.
   if (opts?.firstPromptTrustOk === undefined) {
     const tracked = gatewayCapability("trackedSession");
-    if (tracked && await tracked.node(sessionId).catch(() => null)) {
-      const r = await itemsPool.query(
-        `INSERT INTO org_session_outbox(session_id, seq, text) VALUES($1, COALESCE((SELECT MAX(seq) FROM org_session_outbox WHERE session_id=$1), 0) + 1, $2) RETURNING id, seq`, [sessionId, text]);
+    if (tracked && await tracked.at(sessionId).catch(() => null)) {
+      const { enqueuePrompt } = await import("../sessions/session-outbox.js");
+      const q = await enqueuePrompt(sessionId, text);
       const { nodeOnline } = await import("../node/registry.js");
-      if (nodeOnline(nodeId)) void tracked.deliver(sessionId, nodeId).catch(() => undefined);
-      else void tracked.lost(sessionId).catch(() => undefined);   // 꺼진 컴퓨터의 쉬던 세션에 말을 걸었다 — 중앙에서 잇는다
-      return { ok: true, queued: true, outbox_id: Number(r.rows[0].id), seq: Number(r.rows[0].seq) };
+      if (!nodeOnline(nodeId)) void tracked.lost(sessionId).catch(() => undefined);   // 꺼진 컴퓨터의 쉬던 세션에 말을 걸었다 — 중앙에서 잇는다
+      return { ok: true, queued: true, outbox_id: q.id, seq: q.seq };
     }
   }
   return sendToNode(nodeId, sessionId, text, { owner, harnessKey, firstPromptTrustOk: opts?.firstPromptTrustOk });

@@ -144,7 +144,7 @@ console.log(`[boot] ${installTenantBinding()}`);
   const { assertCloudCompute } = await import("./capabilities/delivery/plan-gate.js");
   //  #6704 — 쓰는 순간에 싣는다. 부팅 초반의 이 자리에서 이동 모듈을 미리 끌어오지 않는다.
   const trackedSession = {
-    node: async (id: string) => (await import("./agent-runtime/execution-watch.js")).trackedNode(id),
+    at: async (id: string) => (await import("./agent-runtime/execution-watch.js")).trackedAt(id),
     deliver: async (id: string, node: string) => (await import("./agent-runtime/box-live.js")).deliverQueued(id, { kind: "node", id: node }),
     lost: async (id: string) => void await (await import("./agent-runtime/execution-watch.js")).promptForLost(id),
   };

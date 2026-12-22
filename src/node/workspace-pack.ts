@@ -51,6 +51,8 @@ const SAMPLE=/^\.env\.(?:example|sample|template)$/i;
 const LITTER=/^(?:\.DS_Store|Thumbs\.db|desktop\.ini)$/i;
 const REBUILDABLE=new Set(["node_modules",".venv","__pycache__"]);
 const UNSAFE=/[\\\u0000-\u001f\u007f\ufffd]|[. ]$|^(?:con|prn|aux|nul|com[\d¹²³]|lpt[\d¹²³]|conin\$|conout\$) *(?:\.|$)|^(?:\.git|git~\d+)$/i;
+// git check-ref-format의 규칙.
+const BRANCH=/^(?!.*(?:\.\.|@\{|\/\/|\/\.|\.lock(?:\/|$)))(?![./-])[^\u0000- \u007f~^:?*[\\]+(?<![./])$/;
 const ONGOING=["MERGE_HEAD","CHERRY_PICK_HEAD","REVERT_HEAD","BISECT_LOG","rebase-merge","rebase-apply","sequencer"];
 const NONE:ReadonlySet<string>=new Set();
 const LOCK="lively workspace restore\n";
@@ -146,9 +148,10 @@ async function move(from:string,to:string):Promise<void> {
 interface Run { cwd?:string; env?:Record<string,string|undefined>; stdin?:string; ok?:readonly number[] }
 type Call=(args:readonly string[],o?:Run)=>Promise<string>;
 
-function git(args:readonly string[],o:Run,parent:NodeJS.ProcessEnv={}):Promise<string> {
-  const inherited=Object.fromEntries(Object.entries(process.env).filter(([k])=>!/^GIT_/i.test(k)));
-  const env={...inherited,...parent,GIT_CONFIG_NOSYSTEM:"1",GIT_TERMINAL_PROMPT:"0",GIT_OPTIONAL_LOCKS:"0",
+const parentEnv=(ok:(name:string)=>boolean)=>Object.fromEntries(Object.entries(process.env).filter(([k])=>ok(k)));
+
+function git(args:readonly string[],o:Run):Promise<string> {
+  const env={...parentEnv(k=>!/^GIT_/i.test(k)),GIT_CONFIG_NOSYSTEM:"1",GIT_TERMINAL_PROMPT:"0",GIT_OPTIONAL_LOCKS:"0",
     GIT_NO_REPLACE_OBJECTS:"1",GIT_NO_LAZY_FETCH:"1",GIT_LITERAL_PATHSPECS:"1",LC_ALL:"C",...o.env};
   return new Promise((done,reject)=>{
     const p=spawn("git",args,{cwd:o.cwd,env,stdio:"pipe",windowsHide:true,timeout:GIT_TIMEOUT,killSignal:"SIGKILL"});
@@ -203,7 +206,7 @@ export function plainOrigin(url:string):string {
 // 연결되지 않은 새 저장소. 담을 때 뺀 ssh 사용자 이름은 어느 서비스에서나 git이다.
 async function initRepo(dir:string,r:PackedRepo):Promise<string> {
   await git(["init","-q","--template=",...(r.head.length===64 ? ["--object-format=sha256"] : []),dir],{});
-  if (r.origin) await git(["remote","add","origin",r.origin.replace(/^ssh:\/\/|^(?=[^/:]{2,}:(?!\/\/))/i,"$&git@")],{cwd:dir});
+  if (r.origin) await git(["remote","add","--","origin",r.origin.replace(/^ssh:\/\/|^(?=[^/:]{2,}:(?!\/\/))/i,"$&git@")],{cwd:dir});
   return dir;
 }
 
@@ -287,6 +290,12 @@ async function checkLink(repo:Repo,label:string):Promise<void> {
     fail("git-failed",label+": .git이 이 폴더의 저장소를 가리키지 않습니다");
 }
 
+async function lacks(repo:Repo,commits:readonly string[]):Promise<boolean> {
+  return commits.length>0 && lines(await repo.mine(["cat-file","--batch-check=%(objecttype)"],{stdin:commits.map(i=>i+"^{commit}\n").join("")})).some(l=>l!=="commit");
+}
+// 묶음이 없으면 HEAD도 받는 쪽이 이미 가지고 있어야 한다.
+const wantedCommits=(r:PackedRepo)=>r.bundle ? r.needs : [...r.needs,r.head];
+
 interface Diff { path:string; from:string|null; to:string|null }
 // from과 to는 "모드 객체번호"다. 없는 쪽은 null이다.
 async function diff(repo:Repo,a:string,b:string):Promise<Diff[]> {
@@ -341,7 +350,8 @@ function checkNames(fresh:Iterable<string>,known:Iterable<string>=[],prefix=""):
 // raw와 modes는 이 파일 시스템이나 git 설정이 표현하지 못하는 것이다. 윈도우에는 실행 표시가 없고, 줄바꿈을 자동으로 바꾸는 설정에서는
 // CRLF로 만든 파일이 LF로 읽힌다. 적어 두지 않으면 방금 되살린 폴더도 다른 판으로 나온다.
 interface LocalRepo { path:string; raw:[path:string,index:string][]; modes:[path:string,seen:string,want:string][] }
-// 되살리다 끊긴 자리. 여기 적힌 판은 이쪽이 쓰던 것이므로 다음 되살리기가 덮어도 된다.
+// 이쪽이 놓은 판. 되살리다 끊겼거나, 여기에만 있는 파일 때문에 판이 달라 부른 쪽이 합의로 적지 못했을 때 남긴다.
+// 적힌 파일은 사람이 고친 것이 아니므로 다음 되살리기가 덮어도 된다.
 // from은 손대기 전의 상태다. 바꾸기 시작한 뒤의 상태는 파일마다 옛 판(old)이거나 work의 것이다.
 interface PendingRepo { path:string; from:string; head:string[]; index:string[]; work:string; old:string[] }
 interface Local {
@@ -365,7 +375,12 @@ async function readLocal(root:string):Promise<Local> {
 
 async function writeLocal(root:string,v:Local):Promise<void> {
   const file=join(root,LOCAL,STATE), tmp=file+".tmp";
-  if (v.pending || v.exec.length || v.repos.length) { await writeFile(tmp,JSON.stringify(v)); await move(tmp,file); return; }
+  if (v.pending || v.exec.length || v.repos.length) {
+    await mkdir(dirname(file),{recursive:true});
+    await writeFile(tmp,JSON.stringify(v));
+    await move(tmp,file);
+    return;
+  }
   await rm(file,{force:true});
   await rm(tmp,{force:true});
 }
@@ -449,7 +464,7 @@ async function capture(repo:Repo,path:string,lim:Limits,local:LocalRepo|undefine
       if (lfs && !c.head && await matchesPointer(repo,c,path,tracked.get(c.path)?.id)) continue;
       // 다른 filter는 암호화일 수 있다. 풀린 내용이 나가지 않게 비밀로 다룬다.
       if (lfs || repo.filters.has(f)) mask(c,{path:c.path,reason:lfs ? "lfs" : "secret"});
-      else if (c.st && c.st.size>BigInt(lim.fileBytes)) mask(c,{path:c.path,reason:"too-large"});
+      else if (c.st && Number(c.st.size)>lim.fileBytes) mask(c,{path:c.path,reason:"too-large"});
       else if (c.read && !c.st!.isFile() && !c.st!.isSymbolicLink()) mask(c,{path:c.path,reason:"special"});
       else kept.push(c);
     }
@@ -585,8 +600,8 @@ async function snapshot(scratch:string,root:string,o:{lim:Limits;cache:HashCache
     stats.set(p,st);
   });
   const kept=paths.filter(p=>{
-    const big=stats.get(p)!.size>BigInt(o.lim.fileBytes);
-    if (big) skipped.push({path:p,reason:"too-large"}); else spend(1,Number(stats.get(p)!.size));
+    const size=Number(stats.get(p)!.size), big=size>o.lim.fileBytes;
+    if (big) skipped.push({path:p,reason:"too-large"}); else spend(1,size);
     return !big;
   });
   // 옮기지 않는 것만 든 폴더는 적지 않는다. 적으면 한쪽에 남은 node_modules 때문에 같은 내용이 다른 판이 된다.
@@ -618,7 +633,7 @@ async function snapshot(scratch:string,root:string,o:{lim:Limits;cache:HashCache
     await checkLink(repo,path);
     const c=await capture(repo,path,o.lim,o.local.repos.find(r=>r.path===path),spend);
     captured.set(path,c);
-    skipped.push(...c.skipped);
+    for (const s of c.skipped) skipped.push(s);
     const entry:PackedRepo={path,branch:c.branch,head:c.head,index:c.index,work:c.work,origin:repo.origin,needs:[],bundle:null};
     if (o.bundles!==null) {
       const b=await bundle(c,scratch,o.origins!==undefined && !(repo.origin && o.origins.some(u=>plainOrigin(u)===plainOrigin(repo.origin!))));
@@ -655,10 +670,13 @@ export async function packWorkspace(root:string,o:{
 // 목록은 네트워크를 거쳐 온다. 작업 폴더 밖이나 .git 안을 가리키는 경로가 하나라도 있으면 전체를 받지 않는다.
 function checkManifest(m:WorkspaceManifest):void {
   const id=/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/, sha=/^[0-9a-f]{64}$/, size=(n:unknown)=>Number.isSafeInteger(n) && Number(n)>=0;
-  const ok=m?.v===1 && Array.isArray(m.files) && Array.isArray(m.dirs) && Array.isArray(m.repos) && Array.isArray(m.skipped) &&
-    m.dirs.every(d=>typeof d==="string") && m.files.every(f=>typeof f.path==="string" && sha.test(f.sha256) && size(f.size) && typeof f.exec==="boolean") &&
-    m.repos.every(r=>typeof r.path==="string" && (r.branch===null || typeof r.branch==="string") && [r.head,r.index,r.work,...r.needs].every(v=>id.test(v)) &&
-      (r.bundle===null || (sha.test(r.bundle.sha256) && size(r.bundle.size)))) && m.digest===manifestDigest(m);
+  const text=(v:unknown)=>typeof v==="string";
+  let ok=false;
+  try {
+    ok=m.v===1 && m.dirs.every(text) && m.skipped.every(s=>text(s.path)) && m.files.every(f=>text(f.path) && sha.test(f.sha256) && size(f.size) && typeof f.exec==="boolean") &&
+      m.repos.every(r=>text(r.path) && [r.branch,r.origin].every(v=>v===null || text(v)) && [r.head,r.index,r.work,...r.needs].every(v=>id.test(v)) &&
+        (r.bundle===null || (sha.test(r.bundle.sha256) && size(r.bundle.size)))) && m.digest===manifestDigest(m);
+  } catch { /* 모양이 다르다 */ }
   if (!ok) fail("corrupt-blob","manifest");
   const leaves=new Set([...m.files,...m.repos].map(x=>x.path)), all=[...leaves,...m.dirs];
   if (leaves.size!==m.files.length+m.repos.length) fail("unsafe-path","manifest");
@@ -668,6 +686,7 @@ function checkManifest(m:WorkspaceManifest):void {
     for (let i=p.indexOf("/");i>0;i=p.indexOf("/",i+1)) if (leaves.has(p.slice(0,i))) fail("unsafe-path",p);
   }
   for (const d of m.dirs) if (leaves.has(d)) fail("unsafe-path",d);
+  for (const r of m.repos) if (r.branch!==null && !BRANCH.test(r.branch)) fail("unsafe-path",r.path+" "+r.branch);
 }
 
 type Listing=Map<string,{names:Set<string>;folded:Map<string,string>}>;
@@ -712,7 +731,6 @@ async function clearFolders(path:string):Promise<void> {
   }
   await rmdir(path);
 }
-const STAYS=["ENOTEMPTY","EEXIST","ENOENT"];
 
 // git과 같은 잠금을 쓴다. 잠금 안에 이쪽 표시가 있으면 지난 되살리기가 끊기며 남긴 것이다.
 async function lockHeld(file:string):Promise<boolean> {
@@ -805,12 +823,9 @@ export async function applyWorkspace(root:string,m:WorkspaceManifest,o:{
       const from=c ? null : await o.baseRepo(r), alone=!c && from===null;
       const repo=c?.repo??await openRepo(scratch,from===null ? await initRepo(join(scratch,hex()),r) : await realpath(from),r.path), born=r.head!==repo.zero;
 
-      const ids=r.bundle || !born ? r.needs : [...r.needs,r.head];
-      const lacks=async(list:readonly string[])=>list.length>0 && lines(await repo.mine(["cat-file","--batch-check=%(objecttype)"],
-        {stdin:list.map(i=>i+"^{commit}\n").join("")})).some(l=>l!=="commit");
-      if (await lacks(ids)) {
+      if (await lacks(repo,wantedCommits(r))) {
         if (c) await o.baseRepo(r);
-        if (!c || await lacks(ids)) fail("missing-base",r.path);
+        if (!c || await lacks(repo,wantedCommits(r))) fail("missing-base",r.path);
       }
       // needs를 가지로 적어 두지 않으면 묶음을 풀 때마다 git이 전체 역사를 훑어 확인한다.
       for (const id of r.needs) await writeFile(join(repo.own,"refs/lively/needs-"+id),id+"\n");
@@ -821,13 +836,14 @@ export async function applyWorkspace(root:string,m:WorkspaceManifest,o:{
       const cut:string[]=[];
       for (const [name,id] of refs) if (name.startsWith("refs/lively/cut/")) {
         const parents=lines((await repo.mine(["cat-file","commit",id])).split("\n\n")[0]).filter(l=>l.startsWith("parent ")).map(l=>l.slice(7));
-        if (await lacks(parents)) cut.push(id);
+        if (await lacks(repo,parents)) cut.push(id);
       }
       if (cut.length) await writeFile(join(repo.own,"shallow"),cut.join("\n")+"\n",{flag:"a"});
+      const changes=await diff(repo,c?.work??EMPTY[repo.format],r.work).catch(corrupt);
+      // 묶음은 온전하므로, 그래도 없는 것은 공유 클론에 있어야 할 것이다(내용을 다 받지 않은 부분 클론 등). 쓰다가 알면 늦다.
+      const files=changes.flatMap(d=>d.to && !d.to.startsWith("160000") ? [d.to.split(" ")[1]] : []);
       await repo.mine(["rev-list","--objects","--quiet","--stdin"],
-        {stdin:[...(born ? [r.head] : []),r.index,r.work,...r.needs.map(n=>"^"+n)].join("\n")+"\n"}).catch(corrupt);
-
-      const changes=await diff(repo,c?.work??EMPTY[repo.format],r.work);
+        {stdin:[...(born ? [r.head] : []),r.index,r.work,...files,...r.needs.map(n=>"^"+n)].join("\n")+"\n"}).catch(()=>fail("missing-base",r.path));
       if (c) {
         if (await lockHeld(repo.index)) fail("git-operation",r.path+" index.lock");
         const leaving=new Set(changes.filter(d=>!d.to).map(d=>d.path));
@@ -868,8 +884,14 @@ export async function applyWorkspace(root:string,m:WorkspaceManifest,o:{
       await writeLocal(root,v);
       await rmdir(at(LOCAL)).catch(()=>{ /* 다른 기록이 있으면 둔다 */ });
     };
+    const before=[...put.flatMap(f=>have.get(f.path)??[]),...[...gone].map(p=>have.get(p)!)];
+    const record:Local["pending"]={digests:[...(pending?.digests??[]),...digests],files:[...(pending?.files??[]),...[...before,...m.files].map((f):[string,string]=>[f.path,f.sha256])],dirs:empty,
+      repos:m.repos.map(r=>{
+        const p=plans.find(x=>x.r===r);
+        return {path:r.path,from:p?.c ? state(p.c) : "",head:[r.head,p?.c?.head??p?.start??r.head],index:[r.index,p?.c?.index??EMPTY[r.head.length===64 ? "sha256" : "sha1"]],work:r.work,old:(p?.changes??[]).map(d=>d.from+"\t"+d.path)};
+      })};
     if (!put.length && !gone.size && !mode.length && !plans.length && !drops.length && !empty.length && !fresh.length) {
-      if (local.pending) await tidy({...local,pending:undefined});
+      await tidy({...local,pending:cur.manifest.digest===m.digest ? undefined : record});
       return {digest:cur.manifest.digest,written:0,removed:0,conflicts:[]};
     }
     const guard=async(path:string)=>{
@@ -879,19 +901,12 @@ export async function applyWorkspace(root:string,m:WorkspaceManifest,o:{
     };
     const stage=at(LOCAL,"restore-"+hex());
     let written=0, removed=0;
-    await mkdir(at(LOCAL),{recursive:true});
-    const before=[...put.flatMap(f=>have.get(f.path)??[]),...[...gone].map(p=>have.get(p)!)];
-    await writeLocal(root,{...local,pending:{digests:[...(pending?.digests??[]),...digests],files:[...(pending?.files??[]),...[...before,...put].map((f):[string,string]=>[f.path,f.sha256])],dirs:empty,
-      // 바꿀 것이 없는 저장소도 적는다. 지난번에 먼저 끝난 것일 수 있다.
-      repos:m.repos.map(r=>{
-        const p=plans.find(x=>x.r===r);
-        return {path:r.path,from:p?.c ? state(p.c) : "",head:[r.head,p?.c?.head??p?.start??r.head],index:[r.index,p?.c?.index??EMPTY[r.head.length===64 ? "sha256" : "sha1"]],work:r.work,old:(p?.changes??[]).map(d=>d.from+"\t"+d.path)};
-      })}});
+    await writeLocal(root,{...local,pending:record});
     try {
       await mkdir(stage);
       for (const p of cur.litter) await rm(at(p),{force:true});
       for (const p of gone) if (await guard(at(p))) { await unlink(at(p)); removed++; }
-      for (const d of empty) if (await vanishes(root,d,NONE).catch(()=>false)) await clearFolders(at(d)).catch((e:unknown)=>{ if (!STAYS.includes(codeOf(e))) throw e; });
+      for (const d of empty) if (await vanishes(root,d,NONE).catch(()=>false)) await clearFolders(at(d));
       for (const c of drops) {
         await move(c.repo.dir,join(stage,hex()));
         await c.repo.user(["worktree","remove","--force",c.repo.dir],{cwd:c.repo.common,env:{GIT_DIR:c.repo.common}});
@@ -938,8 +953,8 @@ export async function applyWorkspace(root:string,m:WorkspaceManifest,o:{
         if (one.raw.length || one.modes.length) learned.repos.push(one);
       }
     }
-    await tidy(learned);
     if (learned.exec.length || learned.repos.length) after=await look(learned);
+    await tidy({...learned,pending:after.manifest.digest===m.digest ? undefined : record});
     return {digest:after.manifest.digest,written,removed,conflicts:[]};
   });
 }
@@ -954,7 +969,6 @@ async function equals(repo:Repo,path:string,to:string):Promise<boolean> {
 async function branchFree(repo:Repo,r:PackedRepo,c:Captured|undefined,dir:string,agreed:PackedRepo|undefined):Promise<boolean> {
   const ref="refs/heads/"+r.branch, here=c?.branch===r.branch;
   if (here && c.head===r.head) return true;
-  await repo.user(["check-ref-format",ref]).catch(()=>fail("unsafe-path",ref));
   let place="";
   for (const l of lines(await repo.user(["worktree","list","--porcelain"]))) {
     if (l.startsWith("worktree ")) place=l.slice(9);
@@ -997,8 +1011,10 @@ async function install(p:RepoPlan,place:string,stage:string,scratch:string,guard
   }
   if (p.cut.length) {
     const file=join(repo.common,"shallow"), old=lines(await readFile(file,"utf8").catch((e:unknown)=>{ if (absent(e)) return ""; throw e; }));
-    await writeFile(file+".lively",[...new Set([...old,...p.cut])].join("\n")+"\n");
-    await replaceLocked(file,file+".lively",r.path);
+    if (p.cut.some(id=>!old.includes(id))) {
+      await writeFile(file+".lively",[...new Set([...old,...p.cut])].join("\n")+"\n");
+      await replaceLocked(file,file+".lively",r.path);
+    }
   }
   if (!p.c && await stat(place)) await clearFolders(place);
   if (!p.c) await mkdir(dirname(place),{recursive:true});
@@ -1045,16 +1061,11 @@ async function dropFile(dir:string,path:string,guard:(path:string)=>Promise<BigI
 }
 
 // 받는 쪽의 공유 클론에 필요한 커밋이 없으면 origin에서 한 번 받는다. 여기서만 사용자의 자격 증명과 전역 설정을 그대로 쓴다.
-export async function fetchNeeds(dir:string,repo:PackedRepo,tmp:string):Promise<void> {
+export async function fetchNeeds(dir:string,r:PackedRepo,tmp:string):Promise<void> {
   await withScratch(tmp,async scratch=>{
-    const at=await stat(join(dir,".git")) ? join(dir,".git") : dir;
-    const run:Call=(args,o={})=>git(["-c","core.hooksPath="+join(scratch,"hooks"),"-c","core.fsmonitor=false","-c","gc.auto=0",...args],
-      {cwd:dir,...o,env:{GIT_DIR:at,...o.env}},Object.fromEntries(Object.entries(process.env).filter(([k])=>/^GIT_(?:SSH|ASKPASS|CONFIG_)/i.test(k))));
-    const ids=repo.bundle || /^0+$/.test(repo.head) ? repo.needs : [...repo.needs,repo.head];
-    if (!ids.length) return;
-    const out=lines(await run(["cat-file","--batch-check=%(objecttype)"],{stdin:ids.map(i=>i+"^{commit}\n").join("")}));
-    if (out.every(l=>l==="commit")) return;
-    await run(["fetch","--quiet","--no-recurse-submodules","origin"],{env:{GIT_CONFIG_NOSYSTEM:undefined}})
-      .catch((e:Error)=>fail("missing-base",repo.path+" "+e.message));
+    const repo=await openRepo(scratch,await realpath(dir),r.path);
+    if (!await lacks(repo,wantedCommits(r))) return;
+    await repo.user(["fetch","--quiet","--no-recurse-submodules","origin"],{env:{GIT_CONFIG_NOSYSTEM:undefined,...parentEnv(k=>/^GIT_(?:SSH|ASKPASS|CONFIG_)/i.test(k))}})
+      .catch((e:Error)=>fail("missing-base",r.path+" "+e.message));
   });
 }

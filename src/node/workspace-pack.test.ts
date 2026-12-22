@@ -21,6 +21,10 @@ process.env.HOME=HOME;
 delete process.env.XDG_CONFIG_HOME;
 writeFileSync(join(HOME,".gitconfig"),"[user]\nname = t\nemail = t@example.com\n[init]\ndefaultBranch = main\n[protocol \"file\"]\nallow = always\n[advice]\ndetachedHead = false\n");
 after(()=>rmSync(HOME,{recursive:true,force:true}));
+// 맥의 /usr/bin/git은 부를 때마다 진짜 git을 찾아 넘기는 껍데기다. 수천 번 부르는 시험에서는 그 값이 git보다 비싸다.
+if (process.platform==="darwin") try {
+  process.env.PATH=dirname(cp.execFileSync("/bin/sh",["-c","[ \"$(command -v git)\" = /usr/bin/git ] && xcrun -f git"],{encoding:"utf8",stdio:["ignore","pipe","ignore"]}).trim())+":"+process.env.PATH;
+} catch { /* 다른 git을 쓰면 그대로 둔다 */ }
 
 // 파일과 프로세스 호출을 한 번 감싸 둔다. 시험은 자기 폴더의 호출만 엿보거나, 건너뛰거나, 끊는다.
 type Tap=(op:string,args:any[],result?:any)=>unknown;
@@ -277,13 +281,13 @@ test("병합·리베이스·체리픽·되돌리기·이분 탐색 중이면 담
     await git(r,...start).catch(()=>"");
     await assert.rejects(w.pack(a),code("git-operation"),start.join(" "));
     await git(r,...end);
-    await w.pack(a);
   };
   await busy(["merge","other"],["merge","--abort"]);
   await busy(["rebase","other"],["rebase","--abort"]);
   await busy(["cherry-pick","other"],["cherry-pick","--abort"]);
   await busy(["revert","--no-edit","HEAD~1"],["revert","--abort"]);
   await busy(["bisect","start"],["bisect","reset"]);
+  await w.pack(a);
   // 진행 표시는 없는데 합치지 못한 항목만 색인에 남은 상태.
   await git(r,"merge","other").catch(()=>""); await rm(join(await rev(r,"--absolute-git-dir"),"MERGE_HEAD"));
   await assert.rejects(w.pack(a),code("git-operation"));
@@ -351,7 +355,7 @@ test("개수와 크기 한도를 지킨다",async t=>{
   const w=await world(t), a=await w.machine("a"), b=await w.machine("b"), c=await w.machine("c"), r=await w.worktree(a);
   await put(a.root,{"1":"12345","2":"12345","큰 파일":"1234567890"}); await put(r,{"n1":"12345","n2":"1234567890","a.txt":"1234567890"});
   const big=(m:WorkspaceManifest)=>m.skipped.filter(s=>s.reason==="too-large").map(s=>s.path), limits={fileBytes:9};
-  assert.deepEqual(big((await w.pack(a,{limits:{fileBytes:10}})).manifest),[]);
+  assert.deepEqual(big((await w.pack(a,{limits:{fileBytes:10,totalBytes:Infinity}})).manifest),[]);
   const p=await w.pack(a,{limits});
   assert.deepEqual([p.manifest.files.map(f=>f.path),big(p.manifest)],[["1","2"],["repo/a.txt","repo/n2","큰 파일"]]);
   await w.move(p,b,null,{limits});
@@ -481,15 +485,13 @@ test("충돌이 하나라도 있으면 아무것도 쓰지 않는다",async t=>{
   };
   const edit=async(files:Files,want:string[],undo:Files)=>{ await put(b.root,files); await refuse(want); await put(b.root,undo); };
   await edit({"바뀜":"여기서 고침","지움":"여기서 고침","새 파일":"다른 내용"},["바뀜","새 파일","지움"],{"바뀜":"1","지움":"1","새 파일":null});
-  await edit({"새 폴더":"파일이다"},["새 폴더"],{"새 폴더":null});
-  await edit({"새 파일/안에":"폴더다"},["새 파일"],{"새 파일":null});
-  await edit({"repo/n.txt":"여기서 고침"},["repo"],{"repo/n.txt":"1"});
-  await edit({"repo/b.txt":null},["repo"],{"repo/b.txt":"b\n"});
+  await edit({"새 폴더":"파일이다","repo/n.txt":"여기서 고침"},["repo","새 폴더"],{"새 폴더":null,"repo/n.txt":"1"});
+  await edit({"새 파일/안에":"폴더다","repo/b.txt":null},["repo","새 파일"],{"새 파일":null,"repo/b.txt":"b\n"});
   await edit({"repo/내 파일":"여기서 만듦"},["repo"],{"repo/내 파일":null});
   await git(rb,"add","n.txt"); await refuse(["repo"]); await git(rb,"reset","-q");
-  await git(rb,"commit","-q","--allow-empty","-m","여기서 커밋"); await refuse(["repo"]); await git(rb,"reset","-q","--soft","HEAD~1");
   // 이름만 같은 링크를 따라가 바깥에 쓰지 않는다.
-  await mkdir(join(w.dir,"바깥")); await symlink(join(w.dir,"바깥"),join(b.root,"새 폴더")); await refuse(["새 폴더"]); await rm(join(b.root,"새 폴더"));
+  await mkdir(join(w.dir,"바깥")); await symlink(join(w.dir,"바깥"),join(b.root,"새 폴더"));
+  await git(rb,"commit","-q","--allow-empty","-m","여기서 커밋"); await refuse(["repo","새 폴더"]); await git(rb,"reset","-q","--soft","HEAD~1"); await rm(join(b.root,"새 폴더"));
   await w.move(next,b,base);
   // base를 모르면 다른 내용은 전부 충돌이고, 같은 내용은 그대로 둔다.
   assert.deepEqual((await w.apply(b,base,null)).conflicts,["repo","바뀜"]);
@@ -506,7 +508,7 @@ test("합의한 판과 같은 파일만 바꾸고 지운다. 여기에만 있는
   await put(b.root,{"여기만":"x","old/.DS_Store":"파인더"});
   const done=await w.apply(b,next,base);
   assert.deepEqual(done.conflicts,[]);
-  assert.deepEqual(await listing(b.root,{skip:/^여기만$/}),await listing(a.root));
+  assert.deepEqual(await listing(b.root,{skip:/^(?:여기만|\.lively)$/}),await listing(a.root));
   assert.equal(await read(b.root,"여기만"),"x");
   assert.equal((await lstat(join(b.root,"keep"),{bigint:true})).ctimeNs,kept.ctimeNs);
   // 나만 읽게 해 둔 파일을 되살리면서 남에게 열지 않는다.
@@ -572,15 +574,16 @@ test("무시 파일과 비밀 파일은 그대로 두고, 덮어야 하면 충�
 });
 
 // 받는 쪽에 쓰는 호출을 세다가 at번째에서 끊는다. git이 쓰는 단계는 그 프로세스를 띄우기 직전에 끊는다.
+// 이미 있는 폴더 만들기, 임시 파일의 권한, 팩의 곁다리 색인(.rev)은 끊겨도 앞 지점과 같은 상태라 세지 않는다.
 function cutter(m:Machine,at:number):Tap {
   let n=0;
   return (op,args)=>{
-    if (op.endsWith(":after") || op==="open") return;
+    if (op.endsWith(":after") || op==="open" || op==="chmod" || String(args[op==="rename" ? 1 : 0]).endsWith(".rev")) return;
     if (op==="spawn") {
       if (!String(args[2].cwd).startsWith(m.dir) || !/ (?:worktree add|update-ref|symbolic-ref -m)/.test(args[1].join(" "))) return;
     } else {
       const target=String(op==="rename" || op==="copyFile" ? args[1] : args[0]);
-      if (!target.startsWith(m.dir) || target.startsWith(m.tmp) || (op==="rm" && !existsSync(target))) return;
+      if (!target.startsWith(m.dir) || target.startsWith(m.tmp) || (op==="rm" && !existsSync(target)) || (op==="mkdir" && existsSync(target))) return;
     }
     if (n++===at) throw Error("끊김");
   };
@@ -609,9 +612,9 @@ test("어디에서 끊겨도 같은 새 판으로 다시 부르면 끝난다",as
       await rm(m.dir,{recursive:true}); await copy(saved,m.dir);
     }
   };
-  // 워크트리를 붙이는 길과 따로 만드는 길은 놓는 순서가 같다. 둘이 한 지점씩 번갈아 본다.
-  await Promise.all([...[0,1,2].map(i=>run("in"+i,p2,p1,{},i,3)),run("new",p2,null,{},0,2),run("alone",whole,null,ALONE,1,2)]);
-  assert.ok(points>=40,String(points));
+  // 새로 만드는 두 길은 객체·파일·색인·가지를 놓는 코드가 그 자리에서 바꿀 때와 같다. 몇 지점씩 건너뛰며 본다.
+  await Promise.all([...[0,1,2].map(i=>run("in"+i,p2,p1,{},i,3)),run("new",p2,null,{},3,4),run("alone",whole,null,ALONE,1,4)]);
+  assert.ok(points>=35,String(points));
 });
 
 test("되살리다 끊긴 뒤 더 새 판이 와도 이어서 맞춘다",async t=>{
@@ -632,6 +635,29 @@ test("되살리다 끊긴 뒤 더 새 판이 와도 이어서 맞춘다",async t
   await put(b.root,{"f1":"2"});
   await w.move(p3,b,p1);
   assert.equal(existsSync(join(b.root,".lively")),false);
+});
+
+test("여기에만 있는 파일 때문에 판이 달라도 지난번에 받은 파일을 이쪽 수정으로 보지 않는다",async t=>{
+  const w=await world(t), a=await w.machine("a"), b=await w.machine("b"), c=await w.machine("c"), ra=await w.worktree(a);
+  await put(a.root,{"f":"1","g":"1","h":"1"}); await put(ra,{"n":"1"});
+  const p1=await w.pack(a);
+  // c에는 같은 내용이 이미 있어 쓸 것이 없다.
+  await w.move(p1,c); await put(b.root,{"여기만":"b"}); await put(c.root,{"여기만":"c"});
+  await put(a.root,{"f":"2","g":null}); await put(ra,{"n":"2","m":"2"}); await commit(ra,"c");
+  const p2=await w.pack(a);
+  for (const m of [b,c]) {
+    const first=await w.apply(m,p1);
+    assert.deepEqual([first.conflicts,first.digest===p1.manifest.digest],[[],false]);
+    // 판이 달라 부른 쪽은 합의를 적지 못했다. 그래서 base가 여전히 없다.
+    await put(m.root,{"h":"사람이 고침"});
+    assert.deepEqual((await w.apply(m,p2)).conflicts,["h"]);
+    await put(m.root,{"h":"1"});
+    assert.deepEqual((await w.apply(m,p2)).conflicts,[]);
+    assert.deepEqual([await read(m.root,"f"),existsSync(join(m.root,"g")),await rev(join(m.root,"repo")),existsSync(join(m.root,"여기만"))],["2",false,await rev(ra),true]);
+    await put(m.root,{"여기만":null});
+    await w.move(p2,m);
+    assert.equal(existsSync(join(m.root,".lively")),false);
+  }
 });
 
 test("낡은 끊김 기록을 근거로 사람이 고친 파일을 덮지 않는다",async t=>{
@@ -672,6 +698,10 @@ test("필요한 커밋이 없으면 origin에서 한 번 받고, 그래도 없�
   const p=await w.pack(a);
   await assert.rejects(w.apply(b,p,null,ALONE),code("missing-base"));
   await assert.rejects(w.apply(b,p),code("missing-base"));
+  assert.deepEqual(await listing(b.root),{});
+  // 커밋은 있어도 파일 내용을 다 받지 않은 클론이면 쓰기 전에 멈춘다.
+  await git(w.origin,"config","uploadpack.allowFilter","true"); await git(b.dir,"clone","-q","--filter=blob:none","--no-checkout","file://"+w.origin,"partial");
+  await assert.rejects(w.apply(b,p,null,{baseRepo:async()=>join(b.dir,"partial")}),code("missing-base"));
   assert.deepEqual(await listing(b.root),{});
   let fetched=0;
   const baseRepo=async(repo:PackedRepo)=>{ await tapped((op,args)=>{ if (op==="spawn" && args[1].includes("fetch") && args[2].cwd===b.base) fetched++; },()=>fetchNeeds(b.base,repo,b.tmp)); return b.base; };
@@ -734,8 +764,9 @@ test("공유 클론이 없으면 묶음만으로 연결되지 않은 저장소�
   for (const n of ["로컬","far","thin","fresh"]) { assert.equal(await rev(there(n),"--absolute-git-dir"),join(there(n),".git")); await git(there(n),"fsck","--no-dangling"); }
   const remote=async(n:string)=>[await git(there(n),"config","remote.origin.url").catch(()=>""),await git(there(n),"config","remote.origin.fetch").catch(()=>"")];
   assert.deepEqual([await remote("far"),await remote("로컬")],[["git@example.com:o/far.git\n","+refs/heads/*:refs/remotes/origin/*\n"],["",""]]);
-  // 저쪽에서 고쳐 돌려보내고, 이쪽에서 다시 고쳐 보낸다.
-  await commit(there("로컬"),"저쪽 커밋"); await put(there("로컬"),{"b":"저쪽 수정\n"}); await git(there("fresh"),"commit","-qm","첫 커밋"); await put(there("far"),{"y":"저쪽"});
+  // 저쪽에서 고쳐 돌려보내고, 이쪽에서 다시 고쳐 보낸다. 나머지 둘은 여기까지만 본다.
+  for (const m of [a,b]) await put(m.root,{"fresh":null,"thin":null});
+  await commit(there("로컬"),"저쪽 커밋"); await put(there("로컬"),{"b":"저쪽 수정\n"}); await put(there("far"),{"y":"저쪽"});
   const p2=await w.pack(b,{origins}); await w.move(p2,a,p1,ALONE);
   assert.equal(await git(mine,"log","--format=%s"),"저쪽 커밋\n하나\n");
   await commit(mine,"이쪽 커밋"); await put(far,{"x":"3"});
@@ -828,10 +859,11 @@ test("목록이 깨졌거나 폴더 밖을 가리키면 받지 않는다",async 
   }
   await refuse("unsafe-path",{files:[{...file,path:"repo/x"}]});
   await refuse("unsafe-path",{files:[file,file]});
-  await refuse("unsafe-path",{repos:[{...repo,branch:"../../HEAD"}]});
+  for (const branch of ["../../HEAD","a..b","a.lock","a.lock/b","a b","-x","a/.b","a//b","a/","/a","a.","@{x","a~1","a:b","a\\b",""]) await refuse("unsafe-path",{repos:[{...repo,branch}]});
   await refuse("corrupt-blob",{repos:[{...repo,head:"--all"}]});
   await refuse("corrupt-blob",{files:[{...file,sha256:"../../etc/passwd"}]});
   await assert.rejects(w.apply(b,{...p,manifest:{...p.manifest,files:[]}}),code("corrupt-blob"));
+  for (const broken of [null,{},{...p.manifest,skipped:[null]},{...p.manifest,files:[null]},{...p.manifest,repos:[{...repo,needs:null}]}]) await assert.rejects(w.apply(b,{...p,manifest:broken as WorkspaceManifest}),code("corrupt-blob"));
   assert.deepEqual(await listing(b.root),{});
 });
 

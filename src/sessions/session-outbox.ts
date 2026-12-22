@@ -409,9 +409,11 @@ export function healDue(sessionId: string, nowMs: number, seen: Map<string, numb
 
 async function deliverLoop(sessionId: string): Promise<void> {
   //  #6704 — 사람의 컴퓨터로 옮긴 세션의 말은 이쪽 tmux 에 넣을 수 없다. 여기서 «세션이 없다» 로 읽어 버리지 않고 그 컴퓨터로 보낸다.
+  //   옮기는 사이면 그대로 둔다 — 도착하면 이동이 이 줄을 다시 깨운다.
   const tracked = gatewayCapability("trackedSession");
-  const away = await tracked?.node(sessionId).catch(() => null);
-  if (tracked && away) return tracked.deliver(sessionId, away);
+  const at = await tracked?.at(sessionId).catch(() => null);
+  if (at === "moving") return;
+  if (tracked && at) return tracked.deliver(sessionId, at.node);
   // 돌기 전에 **내 세션의** 죽은 잔재부터 되살린다(#2244) — 매니지드에는 전역 스윕이 없다(recoverStaleSending 머리말).
   //  실패는 삼킨다: 회수가 안 돼도 아래 queued 처리는 계속돼야 한다(회수는 보조 축이지 전제가 아니다).
   await recoverStaleSending(sessionId).catch((e) => logger.warn({ err: e, sessionId }, "outbox: 잔재 회수 실패(비치명)"));

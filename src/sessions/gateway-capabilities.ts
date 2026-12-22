@@ -70,12 +70,13 @@ export interface GatewayCapabilities {
     defersHere: () => boolean;
   };
   /**
-   * 끊기면 중앙이 이어받는 노드 세션(#6704) — 그 세션이 지금 도는 노드 · 입력함에 적은 말을 그 노드로 보내기 · 꺼진 노드의 세션에 건 말 처리.
+   * 옮길 수 있는 세션이 지금 어디에 있나(#6704) — `{node}` = 중앙이 이어받을 수 있게 맡겨 둔 그 컴퓨터 · `"moving"` = 옮기는 사이(어디에도 떠 있지 않다) ·
+   *  null = 종전 경로(중앙이거나 이 기능 밖의 세션). deliver 는 입력함의 말을 그 노드로, lost 는 꺼진 노드의 세션에 말을 걸었을 때다.
    *  이동 장부와 임대(DB)를 탄다 → 게이트웨이 전용. 입력함과 말 배달 모듈이 노드 번들에 실려 있어 직접 import 하면 이동 코드가 통째로 따라온다.
    *  등록이 없으면(노드) 그런 세션이 없는 것이고, 호출부는 종전 경로를 탄다.
    */
   trackedSession?: {
-    node: (sessionId: string) => Promise<string | null>;
+    at: (sessionId: string) => Promise<"moving" | { node: string } | null>;
     deliver: (sessionId: string, nodeId: string) => Promise<void>;
     lost: (sessionId: string) => Promise<void>;
   };
