@@ -36,6 +36,12 @@ const ROOMY={cpus:1024,memMb:1048576};
 const central=centralSeat();
 // 고객 컴퓨터의 게스트는 쓰지 않으면 꺼 둔다. 그 안의 것을 재거나 그 안에 놓을 때만 켠다. 끝났는지 묻거나 반납하는 일로는 켜지 않는다.
 const WAKES:ReadonlySet<string>=new Set(["reserve","files","put","commit","start","prepareTransfer","read"]);
+/** 쓰지 않아 꺼 둔 게스트인가. 연결이 끊긴 것이 아니라서 중앙이 이어받지 않는다. 할 일이 생기면 켠다. */
+export async function resting(place:Location):Promise<boolean> {
+  if (place.kind==="central" || nodeOnline(place.id)) return false;
+  const g=guestOf((await getNode(place.id))?.guest);
+  return g?.state==="idle" && guestWakeable(g);
+}
 export async function wake(place:Location):Promise<boolean> {
   if (place.kind==="central" || nodeOnline(place.id)) return true;
   const n=await getNode(place.id);

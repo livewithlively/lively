@@ -6,7 +6,7 @@ import { readFile } from "node:fs/promises";
 import type { LivelyUser } from "../context.js";
 import { gatewayCapability } from "../sessions/gateway-capabilities.js";
 import { tenantSlug } from "../terminal/catalog.js";
-import { endSeat, reserveSeat, seatCapabilities, type SeatLimits } from "../terminal/local-seats.js";
+import { endSeat, releaseSeat, reserveSeat, seatCapabilities, type SeatLimits } from "../terminal/local-seats.js";
 import { getRuntimeConfig } from "../org/store/runtime-config.js";
 import { effectiveSessionMemoryPolicy } from "../sessions/session-memory-policy.js";
 import { oneAtATime } from "./workspace-jobs.js";
@@ -31,8 +31,8 @@ declare const __WORKSPACE_PACK__:string|undefined;
 let bundle:Promise<string>|undefined;
 export const packCode=()=>bundle ??= typeof __WORKSPACE_PACK__==="string" ? Promise.resolve(__WORKSPACE_PACK__) : readFile(new URL("../workspace-pack.mjs",import.meta.url)).then(b=>b.toString("base64"));
 
-/** 하네스는 아직 띄우지 않고 뜰 자리의 컨테이너만 연다. 같은 시도의 기동(createSession)은 이 컨테이너를 그대로 쓴다. */
-async function openSeat(a:Args,osUser:string,cwd:string,limits?:SeatLimits):Promise<void> {
+/** 하네스는 아직 띄우지 않고 뜰 자리의 컨테이너만 연다. 같은 시도의 기동(createSession)은 이 컨테이너를 그대로 쓴다. 그때 댈 예약 번호를 돌려준다. */
+async function openSeat(a:Args,osUser:string,cwd:string,limits?:SeatLimits):Promise<string> {
   const session=String(a.session), attempt=String(a.attempt), slug=tenantSlug();
   const r=await reserveSeat({attempt,session,need:a.need??{},ttlMs:OPEN_MS,limits});
   if (!r.ok) throw Object.assign(Error("자리가 없습니다"),{code:"no-room"});
@@ -42,6 +42,9 @@ async function openSeat(a:Args,osUser:string,cwd:string,limits?:SeatLimits):Prom
   const made=await ensureSessionContainerViaRelay(sessionEnsureArgv(slug),{sessionId:session,osUser,cwd,memMb,memRequestMb:p.per_session_request_mb,tmux:"inside",
     attempt,seat:{reservation:r.reservation.id},...(apps?.length?{apps}:{})});
   if (made.attempt!==attempt) throw Object.assign(Error("이 노드의 브로커가 자리 예약을 모르는 옛 판입니다"),{code:"old-broker"});
+  // 앞서 연 컨테이너를 그대로 쓰면 이번 예약은 남는다. 남아 있는 동안 브로커는 아직 띄우지 않은 시도로 보고 임대를 받지 않는다.
+  if (!made.created) await releaseSeat({attempt,reservation:r.reservation.id});
+  return r.reservation.id;
 }
 
 // 쉬는 세션에는 담을 자리가 없다. 담는 동안만 열었다가 거둔다. 끝난 시도로는 다시 열 수 없어 번호는 매번 새로 받는다.
@@ -64,15 +67,16 @@ export async function memberFiles(a:Args,osUser:string,limits?:SeatLimits):Promi
   const user=(a.user ?? {userId:String(a.owner)}) as LivelyUser, session=String(a.session), inside=contained(), pull=a.action==="pull";
   const root=(await resolveRootPath(user,String(a.rootKey),String(a.subpath),osUser)).abs;
   const top=String(a.subpath).replace(/^\/+|\/+$/g,""), at=String(a.cwd??"").replace(/^\/+|\/+$/g,""), cwd=at.startsWith(top+"/") ? at.slice(top.length+1) : "";
+  let seat:string|undefined;
   const place=cwd ? root+"/"+cwd : root, close=!pull && inside && a.rest===true ? await openRest(a,osUser,place,limits) : null;
   if (pull) {
     await memberMkdir(osUser,place);
-    if (inside) await openSeat(a,osUser,place,limits);
+    if (inside) seat=await openSeat(a,osUser,place,limits);
     // 등록된 저장소는 그 사람의 git 자격으로 받는다. 세션을 만들 때와 같은 준비다.
     await prepareMemberHome(user,{osUser,sessionId:session});
   }
   const input={op:pull?"pull":"push",root,url:a.url,headers:a.headers,session,cwd,...(pull?{clones:a.repos,aside:a.aside}:{origins:a.origins})};
   const run=async():Promise<Record<string,unknown>>=>nodeJsonAt({osUser,sessionId:inside?session:null},PACK_LOADER,{code:await packCode(),input},{timeoutMs:JOB_MS});
-  try { return await oneAtATime((tenantSlug()??"")+"|"+root,run); }
+  try { return {...await oneAtATime((tenantSlug()??"")+"|"+root,run),...(seat ? {seat} : {})}; }
   finally { await close?.(); }
 }
