@@ -15,14 +15,15 @@ after(()=>rmSync(dir,{recursive:true,force:true}));
 const said=():{at:string;[k:string]:any}[]=>(existsSync(log) ? readFileSync(log,"utf8") : "").split("\n").filter(Boolean).map(l=>JSON.parse(l) as {at:string});
 // 확보 훅: 예약을 받고, 시도를 밝힌 기동만 연다. 세션과 구성원 자리의 중계: 뒤의 명령을 그대로 돌리되 어느 자리인지 적는다.
 const program=(name:string,body:string)=>{ const f=join(dir,name+".cjs"); writeFileSync(f,`const fs=require("fs"),cp=require("child_process"),note=o=>fs.appendFileSync(${JSON.stringify(log)},JSON.stringify(o)+"\\n");\n${body}`); return process.execPath+" "+f+" {slug}"; };
-const relay=(at:string)=>`const [,,slug,who,,...argv]=process.argv; note({at:${JSON.stringify(at)},slug,who,run:argv[0]});
-  const c=cp.spawn(argv[0],argv.slice(1),{stdio:"inherit",env:{...process.env,HOME:${JSON.stringify(join(dir,"home"))}}}); c.on("close",x=>process.exit(x??1));`;
+// 세션으로 가는 실제 중계는 표준 입력이 끝나도 컨테이너에 알리지 않는다. 구성원 자리의 중계는 알린다.
+const relay=(at:string,ends:boolean)=>`const [,,slug,who,,...argv]=process.argv; note({at:${JSON.stringify(at)},slug,who,run:argv[0]});
+  const c=cp.spawn(argv[0],argv.slice(1),{stdio:["pipe","inherit","inherit"],env:{...process.env,HOME:${JSON.stringify(join(dir,"home"))}}}); process.stdin.pipe(c.stdin,{end:${ends}}); c.on("close",x=>process.exit(x??1));`;
 Object.assign(process.env,{
   LIVELY_SHARED_DIR:shared, LIVELY_MEMBER_ISOLATION:"1",
   LIVELY_SESSION_ENSURE:program("ensure",`let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{ const q=JSON.parse(d); note({at:"ensure",...q}); const now=Date.now();
     if (q.seat&&q.seat.op==="reserve") return console.log(JSON.stringify({container:"none",created:false,seat:fs.existsSync(${JSON.stringify(join(dir,"full"))}) ? {ok:false,at:now,code:"capacity"} : {ok:true,at:now,reservation:{id:"rs.a."+q.seat.attempt,attempt:q.seat.attempt,expiresAt:now+9e5,cpus:0,memMb:1536,requestMb:768}}}));
     console.log(JSON.stringify({container:"c-"+q.sessionId,created:true,...(fs.existsSync(${JSON.stringify(old)})?{}:{attempt:q.attempt})})); });`),
-  LIVELY_MEMBER_EXEC:program("member",relay("구성원")), LIVELY_SESSION_EXEC:program("session",relay("세션")),
+  LIVELY_MEMBER_EXEC:program("member",relay("구성원",true)), LIVELY_SESSION_EXEC:program("session",relay("세션",false)),
 });
 const {withTenant}=await import("../org/tenant-context.js"), {contained,memberFiles}=await import("./central-files.js");
 (await import("../terminal/catalog.js")).installTenantSlugResolver(()=>"acme");
