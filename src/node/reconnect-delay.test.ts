@@ -44,6 +44,10 @@ t("R6 이상한 입력에도 무너지지 않는다(음수·NaN·소수)", () =>
   assert.equal(d(2.7), 4_000);
   assert.ok(reconnectDelayMs(3, NaN) > 0);
 });
+t("R7 중앙이 이어받을 세션을 맡고 있으면 오래 끊겨도 촘촘히 두드린다(그동안 그 세션은 멈춰 있다)", () => {
+  assert.equal(reconnectDelayMs(FAST_TRIES + 50, NOJIT, true), BACKOFF_FAST_MAX_MS);
+  assert.equal(reconnectDelayMs(FAST_TRIES + 50, NOJIT), BACKOFF_MAX_MS);
+});
 t("C1 상수 관계 — 촘촘 상한 < 느슨 상한, 촘촘 구간은 재시작 창(최악 33초)보다 길다", () => {
   assert.ok(BACKOFF_FAST_MAX_MS < BACKOFF_MAX_MS);
   let sum = 0;

@@ -328,7 +328,8 @@ export function boxDriver(d:BoxDeps) {
         const replay=m.lost ? await q(c,`UPDATE org_session_outbox SET status='queued',attempts=0,last_error=NULL,delivered_at=NULL,updated_at=now()
           WHERE session_id=$1 AND status IN ('delivered','sent','sending') AND (id>$2 OR id=ANY($3::bigint[])) RETURNING id`,
           [m.from.run,m.checkpoint?.inputSeq??0,m.checkpoint?.seal?.queued??[]]) : [];
-        const said=text({replay:replay.length});
+        const queued=Number((await one(c,"SELECT count(*) AS n FROM org_session_outbox WHERE session_id=$1 AND status='queued'",[m.from.run]))?.n);
+        const said=text({replay:replay.length,queued});
         // 밀린 말이 있으면 안내가 그보다 먼저 닿아야 한다.
         if (said) await c.query(`INSERT INTO org_session_outbox(session_id,seq,text,trust_ok,kind)
           SELECT $1,CASE WHEN MIN(seq) FILTER (WHERE status='queued') IS NULL THEN COALESCE(MAX(seq),0)+1

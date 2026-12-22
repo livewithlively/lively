@@ -31,6 +31,8 @@ export interface Lost {
   at:number; leaseUntil:number;
   /** 마지막으로 중앙에 확정된 기록의 번호. */
   confirmed:number;
+  /** 끊길 때 하던 턴도 전하지 못한 말도 없었다. 이어 갈 일이 없으므로 새 자리에서 말을 걸지 않는다. */
+  idle?:true;
 }
 export interface Checkpoint {
   id:string; attempt:string; transcript:string; files:string; approvals:string; tools:string;

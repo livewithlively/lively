@@ -264,6 +264,21 @@ const lost={
     await w.say("이어서 해줘","queued"); assert.equal(await takeOver(await leaseOf(w.id),true),"started");
     assert.equal(await w.stage(),"running"); assert.deepEqual((await w.inbox()).map(([s])=>s),["queued","queued"]);
   },
+  "쉬던 세션을 사람이 중앙에서 이으면 할 일이 없으므로 말을 걸지 않는다":async()=>{
+    const w=await world({at:"mac"}), a=await w.driver.resolve(w.id); await grantLease(itemsPool,a); await w.driver.confirm(w.id);
+    w.mac.online=false; await w.lease(-60_000); assert.equal(await takeOver(await leaseOf(w.id),true),"started");
+    assert.equal(await w.stage(),"running"); assert.ok(w.central.alive(w.id)); assert.deepEqual(await w.inbox(),[]);
+  },
+  "옮기기로 예약한 컴퓨터가 끊기면 쉬던 세션이라도 확정 지점에서 고른 곳으로 간다":async()=>{
+    const w=await world({at:"mac"}), a=await w.driver.resolve(w.id); await grantLease(itemsPool,a); await w.driver.confirm(w.id);
+    w.mac.fail.prepareTransfer=async()=>{ throw Error("끊김"); }; await w.go(w.pc); await w.until(async()=>(await w.stage())==="reserved","예약");
+    w.mac.online=false; await w.lease(-60_000); assert.equal(await takeOver(await leaseOf(w.id)),"started");
+    const m=await lastTransfer(w.id); assert.deepEqual([m.stage,m.to.place.id,!!m.lost,m.request.chosen],["running","pgt-pc",true,true]); assert.ok(w.pc.alive(w.id) && !w.central.alive(w.id)); assert.deepEqual(await w.inbox(),[]);
+    // 고른 곳도 꺼져 있으면 중앙이다.
+    const v=await world({at:"mac"}), b=await v.driver.resolve(v.id); await grantLease(itemsPool,b); await v.driver.confirm(v.id);
+    v.mac.fail.prepareTransfer=async()=>{ throw Error("끊김"); }; await v.go(v.pc); await v.until(async()=>(await v.stage())==="reserved","예약");
+    v.mac.online=v.pc.online=false; await v.lease(-60_000); assert.equal(await takeOver(await leaseOf(v.id)),"started"); assert.ok(v.central.alive(v.id));
+  },
   "한 번도 확정하지 못했으면 지어내지 않고 기다린다":async()=>{
     const w=await world({at:"mac"}); await grantLease(itemsPool,await w.driver.resolve(w.id)); w.phases.idle=false; w.mac.online=false; await w.lease(-60_000);
     assert.equal(await takeOver(await leaseOf(w.id)),"unconfirmed"); assert.equal(await w.stage(),undefined);

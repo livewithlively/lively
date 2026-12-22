@@ -134,21 +134,33 @@ export async function deliverPromptToNode(
 export const SESSION_NOT_FOUND = "없거나 접근할 수 없는 세션입니다";
 
 /**
+ * #6704 — 끊기면 중앙이 이어받는 세션의 말은 중앙에 먼저 적고 보낸다. 노드에만 보내면 그 컴퓨터가 꺼졌을 때 무엇을 부탁받았는지 알 수 없다.
+ *  꺼진 컴퓨터의 쉬던 세션이면 이 말이 중앙이 이어받는 계기다. 그런 세션이 아니면 null.
+ */
+async function queueTracked(sessionId: string, text: string): Promise<DeliverResult | null> {
+  const tracked = gatewayCapability("trackedSession"), at = await tracked?.at(sessionId).catch(() => null);
+  if (!tracked || !at) return null;
+  const [{ enqueuePrompt }, { nodeOnline }] = await Promise.all([import("../sessions/session-outbox.js"), import("../node/registry.js")]);
+  const q = await enqueuePrompt(sessionId, text);
+  if (at !== "moving" && !nodeOnline(at.node)) void tracked.lost(sessionId).catch(() => undefined);
+  return { ok: true, queued: true, outbox_id: q.id, seq: q.seq };
+}
+
+/**
  * **사람 요청**으로 세션에 글을 넣는 한 통로 — POST …/sessions/:id/prompt 라우트와 앱 화면의 chat-send(#4594)가 같이 쓴다.
  *  접근 판정이 여기 있다(deliverPrompt 는 서버 내부 호출도 타므로 판정이 없다): «정말 저쪽 기계인가»(remoteNodeOfSession — #2600 T2 d6)로
  *  갈라 노드면 nodeCanAttach, 아니면 canAttach. 두 호출부가 판정을 따로 베끼면 하나만 고쳐지는 날이 온다 — 그래서 한 함수다.
  */
 export async function deliverPromptForMember(sessionId: string, memberId: string, text: string): Promise<DeliverResult> {
   if (!text.trim()) throw new HttpError(400, "보낼 내용이 없습니다");
-  const { remoteNodeOfSession, nodeCanAttach } = await import("../node/registry.js");
+  const { remoteNodeOfSession, nodeCanAttach, nodeOnline } = await import("../node/registry.js");
   const { canAttach } = await import("./terminal-sessions.js");
-  //  #6704 — 옮기는 사이엔 어디에도 떠 있지 않다. 거절하지 않고 적어 둔다 — 도착하면 이 순서대로 전한다. 붙을 세션이 없으니 접근은 행으로 본다.
-  if (await gatewayCapability("trackedSession")?.at(sessionId).catch(() => null) === "moving") {
+  //  #6704 — 옮기는 사이이거나 그 컴퓨터가 꺼져 있으면 붙어 볼 세션이 없다. 거절하지 않고 적어 둔다 — 도착하거나 이어받은 자리에서 이 순서대로 전한다.
+  const at = await gatewayCapability("trackedSession")?.at(sessionId).catch(() => null);
+  if (at && (at === "moving" || !nodeOnline(at.node))) {
     const st = await getSessionState(sessionId);
     if (!st || (st.owner !== memberId && !(st.invites ?? []).includes(memberId))) throw new HttpError(404, SESSION_NOT_FOUND);
-    const { enqueuePrompt } = await import("../sessions/session-outbox.js");
-    const q = await enqueuePrompt(sessionId, text);
-    return { ok: true, queued: true, outbox_id: q.id, seq: q.seq };
+    return (await queueTracked(sessionId, text))!;
   }
   const nodeId = (await remoteNodeOfSession(sessionId, sessionGone)) ?? "";
   if (nodeId) {
@@ -394,17 +406,8 @@ export async function deliverPrompt(sessionId: string, text: string, opts?: {
     const q = await enqueuePrompt(sessionId, text);
     return { ok: true, queued: true, outbox_id: q.id, seq: q.seq };
   }
-  //  #6704 — 끊기면 중앙이 이어받는 세션의 말은 중앙에 먼저 적고 보낸다. 노드에만 보내면 그 컴퓨터가 꺼졌을 때 무엇을 부탁받았는지 알 수 없다.
-  if (opts?.firstPromptTrustOk === undefined) {
-    const tracked = gatewayCapability("trackedSession");
-    if (tracked && await tracked.at(sessionId).catch(() => null)) {
-      const { enqueuePrompt } = await import("../sessions/session-outbox.js");
-      const q = await enqueuePrompt(sessionId, text);
-      const { nodeOnline } = await import("../node/registry.js");
-      if (!nodeOnline(nodeId)) void tracked.lost(sessionId).catch(() => undefined);   // 꺼진 컴퓨터의 쉬던 세션에 말을 걸었다 — 중앙에서 잇는다
-      return { ok: true, queued: true, outbox_id: q.id, seq: q.seq };
-    }
-  }
+  const kept = opts?.firstPromptTrustOk === undefined ? await queueTracked(sessionId, text) : null;
+  if (kept) return kept;
   return sendToNode(nodeId, sessionId, text, { owner, harnessKey, firstPromptTrustOk: opts?.firstPromptTrustOk });
 }
 

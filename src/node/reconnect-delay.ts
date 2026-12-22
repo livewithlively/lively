@@ -23,10 +23,11 @@ export const JITTER = 0.2;
 /**
  * attempt(0부터) → 다음 재연결까지 기다릴 ms.
  * @param rand 0~1 난수(테스트에서 고정값을 넣는다). 0.5 면 지터 없음.
+ * @param holding 중앙이 이어받을 수 있는 세션을 맡고 있다(#6704). 끊긴 동안 그 세션은 멈춰 있으므로 느슨한 구간으로 넘어가지 않는다.
  */
-export function reconnectDelayMs(attempt: number, rand = Math.random()): number {
+export function reconnectDelayMs(attempt: number, rand = Math.random(), holding = false): number {
   const n = Number.isFinite(attempt) && attempt > 0 ? Math.floor(attempt) : 0;
-  const base = n < FAST_TRIES
+  const base = n < FAST_TRIES || holding
     ? Math.min(BACKOFF_FAST_MAX_MS, BACKOFF_MIN_MS * 2 ** n)
     : BACKOFF_MAX_MS;
   const r = Number.isFinite(rand) ? Math.min(1, Math.max(0, rand)) : 0.5;

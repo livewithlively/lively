@@ -120,12 +120,13 @@ async function run(input:Record<string,unknown>):Promise<Record<string,unknown>>
   await mkdir(need(input.tmp,"tmp"),{recursive:true});
   const tmp=await mkdtemp(join(need(input.tmp,"tmp"),"job-"));
   const api=op==="digest" ? null : client(need(input.url,"url"),(input.headers??{}) as Record<string,string>);
+  const cacheFile=text(input.cacheFile), cache=cacheFile ? await readCache(cacheFile) : new Map();
   try {
     if (op==="pull") {
       const got=await api!.json("GET","/manifest") as { manifest?:WorkspaceManifest; base?:WorkspaceManifest|null }|null;
       if (!got?.manifest) return {ok:false,code:"no-manifest"};
       const repos=(input.repos??{}) as Record<string,string>, asked=new Set<string>(), files=new Map<string,Promise<string>>();
-      const r=await applyWorkspace(root,got.manifest,{tmp,base:got.base??null,limits,
+      const r=await applyWorkspace(root,got.manifest,{tmp,base:got.base??null,limits,cache,
         blob:sha=>{
           const file=join(tmp,sha);
           if (!files.has(sha)) files.set(sha,api!.download(sha,file).then(()=>file));
@@ -137,11 +138,11 @@ async function run(input:Record<string,unknown>):Promise<Record<string,unknown>>
           if (dir!==null && !asked.has(repo.path)) { asked.add(repo.path); await fetchNeeds(dir,repo,tmp); }
           return dir;
         }});
+      if (cacheFile) await writeCache(cacheFile,cache);
       return r.conflicts.length ? {ok:false,code:"conflict",conflicts:r.conflicts}
         : {ok:true,digest:r.digest,expected:got.manifest.digest,written:r.written,removed:r.removed,ms:Date.now()-began};
     }
-    const cacheFile=text(input.cacheFile), session=text(input.session), cache=cacheFile ? await readCache(cacheFile) : new Map();
-    const origins=Array.isArray(input.origins) ? input.origins.map(text) : undefined;
+    const session=text(input.session), origins=Array.isArray(input.origins) ? input.origins.map(text) : undefined;
     const {manifest,blobs}=await packWorkspace(root,{tmp,cache,limits,origins,include:session ? sessionRepos(session,text(input.cwd)) : undefined});
     if (cacheFile) await writeCache(cacheFile,cache);
     let bytesSent=0;

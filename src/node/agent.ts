@@ -368,6 +368,8 @@ async function nodeSessionAbs(id: string, sub: string, requireSub = false): Prom
 const seat = execSeat(nodeSeatHost);
 /** 새로 맡은 시도의 첫 갱신을 다음 주기까지 미루지 않는다. 지금 붙어 있는 연결이 건다. */
 let renewSoon: (() => void) | null = null;
+/** 임대를 맡은 세션이 있나. 있으면 끊긴 뒤에 다시 붙기를 서두른다. */
+let holding = false;
 async function runExec(args: Record<string, unknown>): Promise<unknown> {
   const user = (args.user ?? {}) as LivelyUser;
   switch (args.op) {
@@ -985,7 +987,8 @@ function connect(): void {
   const leaseAsks = new Set<number>();
   const askLeases = async (): Promise<void> => {
     const seats = await seat.leaseAsk();
-    if (!seats.length) return;
+    holding = seats.length > 0;
+    if (!holding) return;
     //  감시가 죽었으면 다시 띄운다. 띄우지 못하는 동안은 에이전트가 대신 만료를 본다.
     if (!await ensureGuard().catch(() => false)) {
       logger.warn("임대 감시를 띄우지 못했다 — 에이전트가 대신 본다");
@@ -1032,7 +1035,7 @@ function connect(): void {
       try { keepAwake.stop(); } catch { /* noop */ }
       process.exit(0);
     }
-    const delay = reconnectDelayMs(attempt++);
+    const delay = reconnectDelayMs(attempt++, undefined, holding);
     logger.warn({ delay }, "게이트웨이 연결 끊김 — 재연결 예약");
     // ⚠ unref 금지(#1541 실기기 로그로 확정): teardown 뒤엔 이 타이머가 이벤트 루프를 지탱하는 유일한 핸들이라,
     //  unref 면 **재연결이 실행되기 전에 프로세스가 끝난다**. hammurabi 로그의 모든 "연결 끊김 — 재연결 예약" 뒤에

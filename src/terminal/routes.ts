@@ -2909,11 +2909,12 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
   // #1059 — claude SessionEnd 훅이 **사용자 정상 종료**(/exit·Ctrl-D=prompt_input_exit, logout)를 보고한다. 이 표시가 찍힌
   //  세션은 tmux 에서 사라진 뒤 복원목록에서 '종료됨(대화 이어보기)'으로 뜬다(재부팅·강제kill·reaper 회수는 훅이 프로세스
   //  사망으로 못 떠 표시 없음 → '복원 가능·중단됨'). owner-gated(markSessionExited) — 남의 세션엔 못 찍는다. best-effort(fire-and-forget).
+  const leftBehind = async (id: string): Promise<boolean> => (await import("../agent-runtime/execution-watch.js")).leftBehind(id);
   app.post("/api/ui/terminal/sessions/:id/exited", auth, wrap(async (req, res) => {
     res.setHeader("Cache-Control", "no-store");
     const reason = String(((req.body ?? {}) as Record<string, unknown>).reason ?? "").trim().slice(0, 64);
     //  #6704 — 다른 컴퓨터로 옮긴 세션의 옛 판이 닫히며 보내는 보고다. 새 자리의 세션을 «끝남» 으로 적지 않는다.
-    if (await (await import("../agent-runtime/execution-watch.js")).leftBehind(req.params.id)) { res.json({ ok: false }); return; }
+    if (await leftBehind(req.params.id)) { res.json({ ok: false }); return; }
     const ok = await markSessionExited(req.params.id, idOf(userOf(req)), reason);
     res.json({ ok }); // ok=false: 그 box 의 소유자가 아니거나 desired-state 레코드 없음(무해)
   }));
@@ -2929,8 +2930,7 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
     //  보고한 판이 자기를 밝혔으면(x-lively-session — 런처·훅이 싣는다) 그 판의 행만 고친다. 같은 주인의 다른 세션 안에서 돈 무언가가
     //   형제 세션을 «고장» 으로 먼저 적지 못하게(격리 리뷰 — 위험은 낮다).
     const claimed = String(req.headers["x-lively-session"] ?? "").trim();
-    if (claimed && claimed !== req.params.id) { res.json({ ok: false }); return; }
-    if (await (await import("../agent-runtime/execution-watch.js")).leftBehind(req.params.id)) { res.json({ ok: false }); return; }   // #6704 — 위 /exited 와 같다
+    if ((claimed && claimed !== req.params.id) || await leftBehind(req.params.id)) { res.json({ ok: false }); return; }   // 뒤는 #6704 — /exited 와 같다
     //  기동 실패(launch_fail)는 **임시 사유**다 — 셸이 남아 사람이 하네스를 다시 띄우면 판이 이어진다(SessionEndNote.prov 머리말).
     const ok = await markSessionEnded(req.params.id, { why: v.why, code: v.code, ...(v.prov ? { prov: true } : {}) }, { owner: idOf(userOf(req)), t0: v.t0 });
     res.json({ ok });   // ok=false: 남의 세션 · 행 없음 · 이미 적힘 · 옛 판의 보고(전부 무해)

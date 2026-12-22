@@ -154,10 +154,13 @@ function git(args:readonly string[],o:Run):Promise<string> {
   const env={...parentEnv(k=>!/^GIT_/i.test(k)),GIT_CONFIG_NOSYSTEM:"1",GIT_TERMINAL_PROMPT:"0",GIT_OPTIONAL_LOCKS:"0",
     GIT_NO_REPLACE_OBJECTS:"1",GIT_NO_LAZY_FETCH:"1",GIT_LITERAL_PATHSPECS:"1",LC_ALL:"C",...o.env};
   return new Promise((done,reject)=>{
-    const p=spawn("git",args,{cwd:o.cwd,env,stdio:"pipe",windowsHide:true,timeout:GIT_TIMEOUT,killSignal:"SIGKILL"});
+    const p=spawn("git",args,{cwd:o.cwd,env,stdio:"pipe",windowsHide:true});
+    // spawn의 timeout은 git을 띄우지 못했을 때 풀리지 않는다. 그러면 답을 낸 프로그램이 그 시간만큼 끝나지 않는다.
+    const late=setTimeout(()=>p.kill("SIGKILL"),GIT_TIMEOUT);
     const out:Buffer[]=[];
     let err="";
     const broken=(why:string)=>{
+      clearTimeout(late);
       const name=args.filter((a,i)=>a!=="-c" && args[i-1]!=="-c")[0];
       // 원격 주소에 박힌 토큰이 오류 문구에 섞여 나올 수 있다.
       reject(new WorkspacePackError("git-failed",name+": "+why.replace(/\/\/[^/@\s]+@/g,"//").trim().slice(-400)));
@@ -168,6 +171,7 @@ function git(args:readonly string[],o:Run):Promise<string> {
     p.stdin.end(o.stdin??"");
     p.on("error",e=>broken(e.message));
     p.on("close",code=>{
+      clearTimeout(late);
       if (code!==null && (o.ok??[0]).includes(code)) done(Buffer.concat(out).toString("utf8"));
       else broken(err || "exit "+code);
     });
@@ -357,9 +361,10 @@ interface PendingRepo { path:string; from:string; head:string[]; index:string[];
 interface Local {
   exec:[path:string,seen:boolean,want:boolean][]; repos:LocalRepo[];
   /** digests는 그때의 base와 새 판이다. 다음 되살리기가 둘 중 하나에서 이어질 때만 이 기록을 믿는다. */
-  pending?:{ digests:(string|null)[]; files:[path:string,sha256:string][]; dirs:string[]; repos:PendingRepo[] };
+  pending?:{ digests:(string|null)[]; files:string[]; dirs:string[]; repos:PendingRepo[] };
 }
 const blank=():Local=>({exec:[],repos:[]});
+const versionKey=(f:PackedFile)=>f.path+"\0"+f.sha256;
 
 // 에이전트가 고칠 수 있는 파일이다. 모양이 어긋난 항목은 없는 것으로 본다.
 async function readLocal(root:string):Promise<Local> {
@@ -369,7 +374,7 @@ async function readLocal(root:string):Promise<Local> {
     const v=JSON.parse(await readFile(join(root,LOCAL,STATE),"utf8")), p=v?.pending;
     return {exec:list(v?.exec,x=>typeof x[0]==="string"),
       repos:list(v?.repos,x=>typeof x.path==="string").map(x=>({path:x.path,raw:list(x.raw,texts),modes:list(x.modes,texts)})),
-      pending:Array.isArray(p?.digests) ? {digests:p.digests,files:list(p.files,texts),dirs:texts(p.dirs) ? p.dirs : [],repos:list(p.repos,x=>[x.head,x.index,x.old,[x.from,x.work]].every(texts))} : undefined};
+      pending:Array.isArray(p?.digests) ? {digests:p.digests,files:texts(p.files) ? p.files : [],dirs:texts(p.dirs) ? p.dirs : [],repos:list(p.repos,x=>[x.head,x.index,x.old,[x.from,x.work]].every(texts))} : undefined};
   } catch { return blank(); }
 }
 
@@ -748,24 +753,30 @@ async function replaceLocked(file:string,next:string,label:string):Promise<void>
 
 interface RepoPlan { r:PackedRepo; c:Captured|undefined; repo:Repo; alone:boolean; cut:string[]; start:string; changes:Diff[] }
 
+/**
+ * 되살린 뒤 폴더 전체를 다시 잰 판(digest)을 돌려준다. conflicts가 있으면 아무것도 바꾸지 않았다.
+ * 충돌이 없는데 digest가 m.digest와 다르면, 목록의 것은 놓였고 받는 쪽에만 있는 파일이 더 있는 것이다. 다음 판은 그대로 이어서 받을 수 있다.
+ */
 export async function applyWorkspace(root:string,m:WorkspaceManifest,o:{
   tmp:string; base:WorkspaceManifest|null;
   /** 해시를 확인한 로컬 파일. 원본일 수 있으므로 옮기거나 고치지 않는다. */
   blob:(sha256:string)=>Promise<string>;
   /** 워크트리를 붙일 로컬 클론. needs가 없으면 origin에서 받은 뒤 돌려준다. null이면 묶음만으로 온전한 저장소는 따로 만들고, 아니면 missing-base다. */
   baseRepo:(repo:PackedRepo)=>Promise<string|null>;
+  /** 담을 때와 같은 값을 준다. 파일 하나의 한도만 쓴다. 받는 폴더에 다른 큰 파일이 많다고 되살리기를 막지는 않는다. */
   limits?:Partial<Limits>;
+  cache?:HashCache;
 }):Promise<{ digest:string; written:number; removed:number; conflicts:string[] }> {
   checkManifest(m);
   await mkdir(root,{recursive:true});
   root=await realpath(root);
   return withScratch(o.tmp,async scratch=>{
-    const since=Date.now(), {base}=o, at=(...p:string[])=>join(root,...p), local=await readLocal(root), cache:HashCache=new Map();
+    const since=Date.now(), {base}=o, at=(...p:string[])=>join(root,...p), local=await readLocal(root), cache:HashCache=o.cache??new Map();
     const digests=[base?.digest??null,m.digest], pending=local.pending?.digests.some(d=>digests.includes(d)) ? local.pending : undefined;
     // 다른 세션의 저장소는 새 판에도 base에도 없다. 읽지도 재지도 않는다.
     const others=new Set(m.skipped.filter(s=>s.reason==="other-session").map(s=>s.path));
     const agreedRepos=(base?.repos??[]).filter(r=>!others.has(r.path)), ours=new Set([...m.repos,...agreedRepos].map(r=>r.path));
-    const look=(l:Local)=>snapshot(scratch,root,{lim:{...LIMITS,...o.limits},cache,local:l,include:({path})=>ours.has(path),bundles:null});
+    const look=(l:Local)=>snapshot(scratch,root,{lim:{...LIMITS,...o.limits,files:Infinity,totalBytes:Infinity},cache,local:l,include:({path})=>ours.has(path),bundles:null});
     const cur=await look(local), conflicts=new Set<string>(), seen:Listing=new Map();
     const home=await stat(at(LOCAL));
     if (home && !home.isDirectory()) conflicts.add(LOCAL);
@@ -778,10 +789,9 @@ export async function applyWorkspace(root:string,m:WorkspaceManifest,o:{
 
     // ① 저장소 밖의 파일
     const have=new Map(cur.manifest.files.map(f=>[f.path,f])), want=new Map(m.files.map(f=>[f.path,f])), folders=new Set(cur.manifest.dirs);
-    const agreed=[...(base?.files??[]).map((f):[string,string]=>[f.path,f.sha256]),...(pending?.files??[])];
-    const versions=new Set(agreed.map(a=>a.join("\0"))), known=(f:PackedFile)=>versions.has(f.path+"\0"+f.sha256);
+    const versions=new Set([...(base?.files??[]).map(versionKey),...(pending?.files??[])]), known=(f:PackedFile)=>versions.has(versionKey(f));
     const gone=new Set<string>(), put:PackedFile[]=[], mode:PackedFile[]=[];
-    for (const path of new Set(agreed.map(a=>a[0]))) {
+    for (const path of new Set([...versions].map(v=>v.slice(0,v.indexOf("\0"))))) {
       const f=have.get(path);
       if (f && !want.has(path)) (known(f) ? gone : conflicts).add(path);
     }
@@ -885,7 +895,7 @@ export async function applyWorkspace(root:string,m:WorkspaceManifest,o:{
       await rmdir(at(LOCAL)).catch(()=>{ /* 다른 기록이 있으면 둔다 */ });
     };
     const before=[...put.flatMap(f=>have.get(f.path)??[]),...[...gone].map(p=>have.get(p)!)];
-    const record:Local["pending"]={digests:[...(pending?.digests??[]),...digests],files:[...(pending?.files??[]),...[...before,...m.files].map((f):[string,string]=>[f.path,f.sha256])],dirs:empty,
+    const record:Local["pending"]={digests:[...new Set([...(pending?.digests??[]),...digests])],files:[...new Set([...(pending?.files??[]),...[...before,...m.files].map(versionKey)])],dirs:empty,
       repos:m.repos.map(r=>{
         const p=plans.find(x=>x.r===r);
         return {path:r.path,from:p?.c ? state(p.c) : "",head:[r.head,p?.c?.head??p?.start??r.head],index:[r.index,p?.c?.index??EMPTY[r.head.length===64 ? "sha256" : "sha1"]],work:r.work,old:(p?.changes??[]).map(d=>d.from+"\t"+d.path)};

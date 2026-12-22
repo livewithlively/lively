@@ -358,7 +358,8 @@ test("개수와 크기 한도를 지킨다",async t=>{
   assert.deepEqual(big((await w.pack(a,{limits:{fileBytes:10,totalBytes:Infinity}})).manifest),[]);
   const p=await w.pack(a,{limits});
   assert.deepEqual([p.manifest.files.map(f=>f.path),big(p.manifest)],[["1","2"],["repo/a.txt","repo/n2","큰 파일"]]);
-  await w.move(p,b,null,{limits});
+  // 받는 폴더에 다른 파일이 많고 커도 되살리기를 막지 않는다. 파일 하나의 한도만 같으면 된다.
+  await w.move(p,b,null,{limits:{...limits,files:1,totalBytes:1}});
   assert.equal(await read(b.root,"repo/a.txt"),"a\n");
   await w.pack(a,{limits:{files:6}});
   await assert.rejects(w.pack(a,{limits:{files:5}}),code("too-many-files"));
@@ -654,6 +655,8 @@ test("여기에만 있는 파일 때문에 판이 달라도 지난번에 받은 
     await put(m.root,{"h":"1"});
     assert.deepEqual((await w.apply(m,p2)).conflicts,[]);
     assert.deepEqual([await read(m.root,"f"),existsSync(join(m.root,"g")),await rev(join(m.root,"repo")),existsSync(join(m.root,"여기만"))],["2",false,await rev(ra),true]);
+    // 같은 판을 거듭 받아도 기록이 불어나지 않는다.
+    const size=async()=>(await read(m.root,".lively/workspace-pack.json")).length, again=async()=>{ await w.apply(m,p2); return size(); }; assert.equal(await again(),await again());
     await put(m.root,{"여기만":null});
     await w.move(p2,m);
     assert.equal(existsSync(join(m.root,".lively")),false);
@@ -694,7 +697,7 @@ test("다른 작업 폴더가 쓰는 가지나 잃을 커밋이 있는 가지는
 test("필요한 커밋이 없으면 origin에서 한 번 받고, 그래도 없으면 멈춘다",async t=>{
   const w=await world(t), a=await w.machine("a"), b=await w.machine("b");
   await w.push({"later.txt":"나중"}); await git(a.base,"fetch","-q");
-  const ra=await w.worktree(a); await put(ra,{"x":"1"});
+  const ra=await w.worktree(a); await put(ra,{"x":"0"}); await commit(ra,"올리지 않은 커밋"); await put(ra,{"x":"1"});
   const p=await w.pack(a);
   await assert.rejects(w.apply(b,p,null,ALONE),code("missing-base"));
   await assert.rejects(w.apply(b,p),code("missing-base"));
@@ -930,7 +933,9 @@ test("서버를 거쳐 보내고 받는다. 바뀐 것이 없으면 내용을 �
   assert.deepEqual([got.ok,got.digest,got.expected],[true,one.digest,one.digest],JSON.stringify(got));
   assert.deepEqual(await view(join(b.root,"repo")),await view(r));
   // 받을 것이 없으면 블롭도 받지 않는다.
-  s.log.length=0; await runPackJob(pull(b)); assert.deepEqual(s.log,["GET manifest"]);
+  const cached={...pull(b),cacheFile:join(b.dir,"hash.json")}; await runPackJob(cached); s.log.length=0;
+  const reread=await tapped((op,[path])=>{ if (op==="open") assert.ok(!String(path).startsWith(b.root),"다시 읽음 "+path); },()=>runPackJob(cached));
+  assert.deepEqual([reread.ok,s.log],[true,["GET manifest"]],JSON.stringify(reread));
   s.base=s.manifest; await put(r,{"y":"3"}); await runPackJob({...push,origins:[]}); await put(b.root,{"repo/y":"여기서 고침"});
   assert.deepEqual(await runPackJob(pull(b)),{ok:false,code:"conflict",conflicts:["repo"]});
   // 받는 쪽에 등록되지 않은 저장소는 묶음만으로 만든다.
@@ -962,12 +967,13 @@ test("깨진 블롭과 이동 응답은 받지 않고, 잠깐의 실패는 다�
 });
 
 const HERE=dirname(fileURLToPath(import.meta.url)), BUNDLE=join(HERE,"..","workspace-pack.mjs");
-function program(file:string,input:string):Promise<{out:string;err:string;code:number|null}> {
+// 답만 하고 끝나지 않는 프로그램은 끊고 code를 null로 돌려준다.
+function program(file:string,input:string,env=process.env):Promise<{out:string;err:string;code:number|null}> {
   return new Promise(done=>{
-    const p=spawn(process.execPath,[file],{stdio:"pipe"});
+    const p=spawn(process.execPath,[file],{stdio:"pipe",env}), late=setTimeout(()=>p.kill(),20_000);
     let out="", err="";
     p.stdout.on("data",b=>{ out+=b; }); p.stderr.on("data",b=>{ err+=b; });
-    p.on("close",c=>done({out,err,code:c}));
+    p.on("close",c=>{ clearTimeout(late); done({out,err,code:c}); });
     p.stdin.end(input);
   });
 }
@@ -983,6 +989,8 @@ test("프로그램은 JSON 한 줄로만 답하고 토큰과 파일 내용을 �
     assert.deepEqual([bad.code,JSON.parse(bad.out).code],[0,"network"]);
     assert.doesNotMatch(good.out+good.err+bad.out+bad.err,/tok-secret|파일-내용/);
     assert.equal(JSON.parse((await program(file,"{ 깨짐")).out).code,"bad-request");
+    const none=await program(file,JSON.stringify({op:"digest",root:a.root,tmp:a.tmp}),{...process.env,PATH:join(w.dir,"git 없음")});
+    assert.deepEqual([none.code,JSON.parse(none.out).code],[0,"git-failed"]);
   }
   assert.equal((await runPackJob({op:"지움",root:a.root,tmp:a.tmp})).code,"bad-request");
   assert.equal((await runPackJob({op:"digest",root:join(w.dir,"없음"),tmp:a.tmp})).ok,false);
