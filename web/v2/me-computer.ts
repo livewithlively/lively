@@ -83,7 +83,7 @@ export function computerPane(pane: (title: string, hint: string, ...kids: unknow
   //  섹션 설명은 이 섹션이 하는 일(원준 2026-12-18) — 잠자기 문장은 그 설정의 물음표 안으로 옮겼다.
   const node = pane('내 컴퓨터', '라이블리에 연결한 컴퓨터를 관리합니다.', body);
   const bridge = computerBridge();
-  const guest = guestSection();   // #6707 이 컴퓨터에서 격리 실행 — 상태를 스스로 읽고 그린다. 여기서는 자리만 준다
+  const guest = guestSection(() => paint());   // #6707 이 컴퓨터에서 격리 실행 — 상태를 스스로 읽고 그린다. 여기서는 자리만 준다
   let cur: ComputerState | null = null;
   let pcs: MyComputer[] | null = null;       // 내 컴퓨터 목록 — null = 아직 못 읽음
   let pcsErr = '';
@@ -423,7 +423,7 @@ export function computerPane(pane: (title: string, hint: string, ...kids: unknow
       report);
 
     //  AI 도구가 하나도 없는 컴퓨터에서는 따로 갖출 것이 없는 격리 실행을 먼저 보인다. 쓰던 도구가 있으면 그 연결이 먼저다.
-    const guestFirst = !s.tools.some((t) => t.detected);
+    const guestFirst = guest.usable() && !s.tools.some((t) => t.detected);
     return [el('div', { class: 'v2mc-grp' }, el('div', { class: 'v2mc-grp-l', text: '이 PC 설정' }), ...(guestFirst ? [guest.node] : []), ...(head ? [head] : []),
       ...(s.workspaceLink === 'available' || boundElsewhere(s.gatewayUrl, location.origin)
         ? [] : [toolsSec, nodeSec, ...(controls ? [controls] : [])]), ...(guestFirst ? [] : [guest.node]), fixSec)];

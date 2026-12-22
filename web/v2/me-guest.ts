@@ -41,7 +41,7 @@ function toolPicks(s: GuestState, picks: Set<string>): HTMLElement {
 }
 
 /** 설정 «내 컴퓨터» 의 칸. 다리가 없거나 이 앱에 격리 실행이 없으면 빈 채로 숨는다. */
-export function guestSection(): { node: HTMLElement; init: () => void } {
+export function guestSection(moved?: () => void): { node: HTMLElement; usable: () => boolean; init: () => void } {
   const node = el('section', { class: 'v2me-sec', 'data-guest-section': '', hidden: true }) as HTMLElement;
   const bridge = guestBridge();
   let cur: GuestState | null = null, busy = false;
@@ -83,8 +83,11 @@ export function guestSection(): { node: HTMLElement; init: () => void } {
     await run(on ? '켜기' : '끄기', () => (on ? bridge!.resume() : bridge!.disable()));
   }
 
+  let usable = false;
   function paint(): void {
     node.hidden = !cur;
+    const now = !!cur && cur.state !== 'unsupported';
+    if (now !== usable) { usable = now; moved?.(); }
     if (!cur) { node.replaceChildren(); return; }
     const s = cur, v = guestView(s), on = guestSwitch(s);
     const kids: (HTMLElement | null)[] = [
@@ -127,7 +130,7 @@ export function guestSection(): { node: HTMLElement; init: () => void } {
     try { cur = readGuestState(await bridge.state()); } catch (_) { /* 못 읽었으면 앞 값을 둔다 */ }
     paint();
   }
-  return { node, init: () => {
+  return { node, /** 이 컴퓨터에서 쓸 수 있거나 준비할 수 있나. 바뀌면 moved 를 부른다. */ usable: () => usable, init: () => {
     if (!bridge) return;
     //  설정 창이 닫히면 이 칸은 문서에서 떨어진다. 한 번 붙었던 칸이 떨어졌을 때만 구독을 푼다(처음엔 아직 안 붙어 있을 수 있다).
     let shown = false;
