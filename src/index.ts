@@ -146,7 +146,7 @@ console.log(`[boot] ${installTenantBinding()}`);
   const trackedSession = {
     node: async (id: string) => (await import("./agent-runtime/execution-watch.js")).trackedNode(id),
     deliver: async (id: string, node: string) => (await import("./agent-runtime/box-live.js")).deliverQueued(id, { kind: "node", id: node }),
-    lost: async (id: string) => (await import("./agent-runtime/execution-watch.js")).promptForLost(id),
+    lost: async (id: string) => void await (await import("./agent-runtime/execution-watch.js")).promptForLost(id),
   };
   registerGatewayCapabilities({ trackedSession, materializeMemberGit, resolveGitSecret, leaseGitSecretForNode, memberAiConnectorsPolicy, assertCloudCompute,
     mintAppToken, materializeAppAssets: materializeAppAssets as never,

@@ -10,6 +10,7 @@ import { syncBuiltinESMExports } from "node:module";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { applyWorkspace, fetchNeeds, manifestDigest, packWorkspace, plainOrigin, WorkspacePackError, type HashCache, type PackedRepo, type WorkspaceManifest } from "./workspace-pack.js";
 import { runPackJob, sessionRepos } from "./workspace-pack-cli.js";
@@ -336,6 +337,17 @@ test("읽는 사이 바뀐 파일은 판으로 인정하지 않는다",async t=>
   assert.deepEqual([forged,edited,moved],[1,1,1]);
 });
 
+test("스테이지한 직후 같은 크기로 다시 고친 파일도 놓치지 않는다",async t=>{
+  const w=await world(t), a=await w.machine("a"), b=await w.machine("b"), r=await w.worktree(a);
+  // git은 크기와 초 단위 시각이 같으면 색인의 시각과 견줘 의심한다. 세 동작을 한 초 안에 넣고, 초가 지난 뒤에 담는다.
+  await sleep(1010-Date.now()%1000);
+  await put(r,{"a.txt":"1\n"}); await git(r,"add","a.txt"); await put(r,{"a.txt":"2\n"});
+  await sleep(1010);
+  const p=await w.pack(a);
+  await w.move(p,b);
+  assert.deepEqual([await read(b.root,"repo/a.txt"),await git(join(b.root,"repo"),"show",":a.txt")],["2\n","1\n"]);
+});
+
 test("개수와 크기 한도를 지킨다",async t=>{
   const w=await world(t), a=await w.machine("a"), b=await w.machine("b"), c=await w.machine("c"), r=await w.worktree(a);
   await put(a.root,{"1":"12345","2":"12345","큰 파일":"1234567890"}); await put(r,{"n1":"12345","n2":"1234567890","a.txt":"1234567890"});
@@ -599,7 +611,8 @@ test("어디에서 끊겨도 같은 새 판으로 다시 부르면 끝난다",as
       await rm(m.dir,{recursive:true}); await copy(saved,m.dir);
     }
   };
-  await Promise.all([0,1,2].flatMap(i=>[run("in"+i,p2,p1,{},i,3),run("new"+i,p2,null,{},i,3)]).concat([0,1].map(i=>run("alone"+i,whole,null,ALONE,i,2))));
+  // 워크트리를 붙이는 길과 따로 만드는 길은 놓는 순서가 같다. 둘이 한 지점씩 번갈아 본다.
+  await Promise.all([...[0,1,2].map(i=>run("in"+i,p2,p1,{},i,3)),run("new",p2,null,{},0,2),run("alone",whole,null,ALONE,1,2)]);
   assert.ok(points>=40,String(points));
 });
 

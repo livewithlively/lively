@@ -14,6 +14,10 @@ export interface SeatHost {
   now():number;
   /** 만료된 임대를 멈출 감시가 돌고 있나. 없으면 임대를 맡지 않는다. 끊긴 뒤에도 하네스가 계속 쓰게 된다. */
   guard():Promise<boolean>;
+  /** 멈췄다 이을 수 있게 뜬 판인가. 이 기능 전에 뜬 판은 아니다. */
+  holdable(session:string):Promise<boolean>;
+  /** 터미널에 치는 글을 막거나 다시 받는다. */
+  input(session:string,on:boolean):Promise<void>;
   /** 판의 뿌리 프로세스. null이면 tmux를 보지 못했다(없다는 뜻이 아니다). */
   panes(session:string):Promise<number[]|null>;
   /** 끝났다는 확답만 true. */
@@ -84,6 +88,7 @@ export function execSeat(h:SeatHost,dir=execDir()) {
     const session=id(a), attempt=attemptOf(a);
     const roots=await rootsOf(h,session);
     if (!attempt || !roots?.length) return {ok:false,code:roots?"gone":"unknown",...at()};
+    if (a.leased===true && !await h.holdable(session)) return {ok:false,code:"old-launch",...at()};
     if (a.leased===true && !await h.guard()) return {ok:false,code:"no-guard",...at()};
     return withRecord<Answer>(session,async r=>{
       const base=r??blankRecord(session,str(a.run)||session);
@@ -121,20 +126,24 @@ export function execSeat(h:SeatHost,dir=execDir()) {
       if (base.frozen==="lease") return {value:{ok:false,code:"expired",...at()}};
       // 확정만 하려고 재는 것이면 사람이 쓰는 세션을 세우지 않는다. 재는 사이 바뀌었는지는 부르는 쪽이 한 번 더 재서 안다.
       if (a.peek===true) return {value:await measured().catch(failed)};
-      await freezeSession(session,roots);
+      // 멈출 수 없는 옛 판은 사람이 치는 글만 막는다. 턴이 끝난 하네스는 그것만으로 새 일을 시작하지 않는다.
+      const hold=await h.holdable(session);
+      await (hold ? freezeSession(session,roots) : h.input(session,false));
       const sealed:ExecRecord={...base,attempt,procs:roots,frozen:"move",frozenAt:h.now()};
       try { return {next:sealed,value:await measured()}; }
       catch (e) {
-        await thawSession(session,roots);
+        await release(session,roots);
         return {value:failed(e)};
       }
     },dir);
   }
+  // 무엇으로 세웠든 다시 잇는다. 둘 다 여러 번 불러도 같다.
+  const release=async(session:string,roots:readonly ProcRef[])=>{ await thawSession(session,roots); await h.input(session,true).catch(()=>undefined); };
   async function resume(a:Args) {
     return withRecord<Answer>(id(a),async r=>{
       if (!held(r,attemptOf(a))) return {value:{ok:false}};
       if (r!.frozen!=="move") return {value:{ok:r!.frozen===null}};
-      await thawSession(r!.session,r!.procs);
+      await release(r!.session,r!.procs);
       return {next:{...r!,frozen:null,frozenAt:null},value:{ok:true}};
     },dir);
   }
@@ -302,7 +311,7 @@ export function execSeat(h:SeatHost,dir=execDir()) {
         const leaseUntil=free || r.leaseUntil===null ? null : Math.max(r.leaseUntil,from+LEASE_MS);
         // 오래 걸린 답이 이미 지난 임대를 주기도 한다. 그때는 멈춘 채로 두고 다음 답을 기다린다.
         const thaw=(leaseUntil===null || leaseUntil>h.now()) && (r.frozen==="lease" || (r.frozen==="move" && (free || h.now()-(r.frozenAt??0)>MOVE_FREEZE_MS)));
-        if (thaw) await thawSession(r.session,r.procs);
+        if (thaw) await release(r.session,r.procs);
         return {next:{...r,leaseUntil,...(thaw?{frozen:null,frozenAt:null}:{})},value:0};
       },dir);
     }

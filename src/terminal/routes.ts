@@ -1950,13 +1950,29 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
     const node = (req.body as { node?: unknown } | undefined)?.node;
     if (typeof node !== "string" || node.length > 64) throw new HttpError(400, "옮길 컴퓨터를 고르세요");
     const m = await import("../agent-runtime/transfer-control.js");
+    const now = await m.placeStatus(id, me);
+    if (!now) throw new HttpError(404, "이 세션은 다른 컴퓨터로 옮길 수 없습니다. 대화를 시작하지 않았거나 본인 세션이 아닙니다.");
+    //  지금 컴퓨터가 꺼져 있으면 옮기는 것이 아니라 중앙이 이어받는 것이다. 그 컴퓨터에 물을 수 없으니 마지막 확정 지점에서 잇는다.
+    if (!node && now.place.kind === "node" && !nodeOnline(now.place.id)) {
+      const got = await (await import("../agent-runtime/execution-watch.js")).promptForLost(id);
+      if (got === "started" || got === "soon") { res.json({ ok: true, status: got === "soon" ? "recovering" : "reserved" }); return; }
+      throw new HttpError(409, got === "unconfirmed" ? "이 세션은 중앙에 확정된 지점이 없어 이어갈 수 없습니다. 그 컴퓨터가 켜지면 이어집니다."
+        : "이 세션의 파일은 그 컴퓨터에만 있어 중앙에서 이어갈 수 없습니다. 그 컴퓨터가 켜지면 이어집니다.", { body: { status: got } });
+    }
+    const pick = now.choices.find((c) => (c.place.kind === "node" ? c.place.id : "") === node);
+    if (!pick) throw new HttpError(404, "고른 컴퓨터를 찾지 못했습니다");
+    const cannot: Record<string, string> = {
+      here: "이미 그 컴퓨터에서 돌고 있습니다", offline: "그 컴퓨터가 꺼져 있습니다", connecting: "그 컴퓨터가 막 연결됐습니다. 잠시 뒤 다시 하세요",
+      update: "그 컴퓨터의 라이블리 앱을 업데이트해야 합니다", harness: "그 컴퓨터에 이 세션의 AI가 없습니다", login: "그 컴퓨터에서 AI에 로그인해야 합니다",
+      "harness-unsupported": "이 AI의 세션은 아직 옮길 수 없습니다", cpus: "그 컴퓨터의 CPU가 부족합니다", memory: "그 컴퓨터의 메모리가 부족합니다",
+    };
+    if (!pick.fit) throw new HttpError(409, cannot[pick.why ?? ""] ?? "그 컴퓨터로는 옮길 수 없습니다", { body: { status: pick.why } });
     const r = await m.requestTransfer(id, undefined, me, {
-      reason: "사용자가 화면에서 컴퓨터를 골랐다", remaining: "이어서 진행한다", tools: [], chosen: true,
-      destination: node ? { kind: "node", id: node } : { kind: "central" },
+      reason: "사용자가 화면에서 컴퓨터를 골랐다", remaining: "이어서 진행한다", tools: [], chosen: true, destination: pick.place,
     });
     const why: Record<string, string> = {
-      unsupported: "이 서버에서는 세션을 옮길 수 없습니다", unavailable: "고른 컴퓨터로 지금은 옮길 수 없습니다. 연결 상태와 AI 로그인을 확인하세요",
-      "already-here": "이미 그 컴퓨터에서 돌고 있습니다", "already-planned": "다른 컴퓨터로 옮기는 중입니다. 먼저 취소하세요", cooldown: "방금 옮겼습니다. 잠시 뒤 다시 하세요",
+      unsupported: "이 서버에서는 세션을 옮길 수 없습니다", unavailable: "지금은 옮길 수 없습니다. 잠시 뒤 다시 하세요",
+      "already-here": "이미 그 컴퓨터에서 돌고 있습니다", "already-planned": "다른 컴퓨터로 옮기는 중입니다. 먼저 취소하세요",
     };
     if (!("plan" in r)) throw new HttpError(409, why[r.status] ?? "옮길 수 없습니다", { body: { status: r.status } });
     res.json({ ok: true, ...r });

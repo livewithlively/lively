@@ -80,10 +80,10 @@ async function answerLeases(node:string,seats:{run:string;attempt:string}[]) {
 async function adopt(a:Attempt):Promise<LeaseRow|null> {
   if (a.place.kind!=="node" || !nodeSupports(a.place.id,"exec")) return null;
   if (!(await boxRow(a.run))?.folder) return null;
-  // 노드는 방금 알려 준 제 시각부터 센다. 중앙은 그보다 늦게 끝나도록 넉넉히 연다. 첫 갱신부터 제 길이로 센다.
+  // 노드는 방금 알려 준 제 시각부터 세고, 중앙은 그 답을 받은 지금부터 센다. 중앙의 임대가 늘 더 늦게 끝난다.
   const ref={session:a.run,run:a.run,attempt:a.attempt};
   const clock=await nodeRpc<{state?:string;at?:number}>(a.place.id,"exec",{op:"observe",...ref}).catch(()=>null);
-  if (clock?.state!=="running" || !await grantLease(itemsPool,a,LEASE_MS*2)) return null;
+  if (clock?.state!=="running" || !await grantLease(itemsPool,a)) return null;
   const got=await nodeRpc<{ok?:boolean;code?:string}>(a.place.id,"exec",{op:"adopt",...ref,leased:true,from:clock.at}).catch(()=>null);
   if (got?.ok!==true) {
     await itemsPool.query("DELETE FROM org_execution_lease WHERE run_ref=$1 AND attempt=$2 AND revoked_at IS NULL",[a.run,a.attempt]);
@@ -143,14 +143,22 @@ async function pendingWork(a:Attempt,l:LeaseRow):Promise<boolean> {
     OR status IN ('sent','delivered') AND (id>$2 OR id=ANY($3::bigint[]))) LIMIT 1`,[a.run,c?.inputSeq??0,c?.seal?.queued??[]]);
 }
 
-/** 꺼진 컴퓨터의 세션에 말을 걸었다. 임대가 끝났으면 곧바로, 아니면 끝나는 대로 중앙이 이어받는다. */
-export async function promptForLost(session:string):Promise<void> {
+/**
+ * 꺼진 컴퓨터의 세션을 중앙에서 잇는다: 그 세션에 말을 걸었거나 사람이 중앙을 골랐다.
+ * 그 컴퓨터가 아직 쓰고 있을 수 있는 동안에는 기다린다. 임대가 남았으면 끝나는 때에 맞춰 이어받는다.
+ */
+export async function promptForLost(session:string):Promise<"started"|"soon"|"unconfirmed"|"no"> {
   const l=await leaseOf(session);
-  if (!l || l.revoked || nodeOnline(l.node)) return;
-  const wait=l.leaseUntil+LEASE_GRACE_MS-Date.now();
-  if (wait>0) await new Promise(r=>setTimeout(r,wait+500));
-  const now=await leaseOf(session);
-  if (now && !now.revoked && now.expired) await takeOver(now,true);
+  if (!l || l.revoked || nodeOnline(l.node)) return "no";
+  const a=await boxes.resolve(session);
+  if (!a || a.attempt!==l.attempt) return "no";
+  if (!await lastConfirmed(a)) return "unconfirmed";
+  const left=l.leaseUntil+LEASE_GRACE_MS-Date.now();
+  const go=async()=>{ const now=await leaseOf(session); if (now && !now.revoked && now.expired) await takeOver(now,true); };
+  if (left<=0) { await go(); return "started"; }
+  const tenant=currentTenant();
+  setTimeout(()=>{ const run=()=>void go().catch(()=>undefined); tenant ? withTenant(tenant,run) : run(); },left+500).unref();
+  return "soon";
 }
 
 /** 정비 한 판. 재기동으로 놓친 이동과 만료된 임대를 잇고, 노드로 간 세션에 남은 말을 전한다. */

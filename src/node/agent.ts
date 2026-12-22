@@ -366,17 +366,19 @@ async function nodeSessionAbs(id: string, sub: string, requireSub = false): Prom
 
 // ── #6704 실행 자리 — 시도 · 임대 · 멈춤 · 이어 열기(exec-seat 머리말) ──
 const seat = execSeat(nodeSeatHost);
+/** 새로 맡은 시도의 첫 갱신을 다음 주기까지 미루지 않는다. 지금 붙어 있는 연결이 건다. */
+let renewSoon: (() => void) | null = null;
 async function runExec(args: Record<string, unknown>): Promise<unknown> {
   const user = (args.user ?? {}) as LivelyUser;
   switch (args.op) {
-    case "adopt": return seat.adopt(args);
+    case "adopt": { const r = await seat.adopt(args); if (r.ok) renewSoon?.(); return r; }
     case "prepareTransfer": return seat.prepareTransfer(args);
     case "resume": return seat.resume(args);
     case "read": return seat.read(args);
     case "stop": return seat.stop(args);
     case "put": return seat.put(args);
     case "commit": return seat.commit(args, user);
-    case "start": return seat.start(args, user);
+    case "start": { const r = await seat.start(args, user); if (r.state === "running") renewSoon?.(); return r; }
     case "observe": { const r = await seat.observe(args); return r.state === "running" ? { ...r, dir: await sessionDir(String(args.session)).catch(() => null) } : r; }
     case "files": case "filesStatus": return runPack(args.op, args);
     default: throw new Error(`exec: 모르는 연산 ${String(args.op)}`);
@@ -918,6 +920,8 @@ function connect(): void {
       pusher = setInterval(() => { void pushState(); }, STATE_PUSH_MS);
       void askLeases().catch(() => undefined);
       if (leaseTimer) clearInterval(leaseTimer);
+      renewSoon = soon;
+      soon();   // 다시 붙었다 — 끊긴 사이 다른 자리가 맡았는지 바로 묻는다
       if (ws.readyState === WebSocket.OPEN) leaseTimer = setInterval(() => { void askLeases().catch(() => undefined); }, RENEW_MS);
     })();
   });
@@ -994,9 +998,11 @@ function connect(): void {
     ws.send(JSON.stringify({ t: "lease", at, seats } satisfies NodeToGwMsg));
   };
   let leaseTimer: ReturnType<typeof setInterval> | null = null;
+  const soon = (): void => { setTimeout(() => void askLeases().catch(() => undefined), 1_000).unref(); };
 
   const teardown = (code?: number, reason?: string): void => {
     if (leaseTimer) { clearInterval(leaseTimer); leaseTimer = null; }
+    if (renewSoon === soon) renewSoon = null;
     leaseAsks.clear();
     pcAi.discard();
     memberAi.discard();

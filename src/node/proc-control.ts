@@ -82,7 +82,8 @@ const signal=(pid:number,name:NodeJS.Signals)=>{ try { process.kill(pid,name); r
  * 윈도우에는 멈춤 신호가 없어 프로세스마다 운영체제의 중단 기능을 부른다.
  */
 export async function freezeSession(session:string,roots:readonly ProcRef[]):Promise<number[]> {
-  const done=new Set<number>();
+  // 판의 첫 프로세스는 껍데기다(terminal/catalog.ts seatArgv). 멈추면 tmux가 곧바로 깨워 그 아래까지 흔든다. 윈도우에는 껍데기가 없다.
+  const done=new Set<number>(process.platform==="win32" ? [] : roots.map(r=>r.pid));
   for (let i=0;i<5;i++) {
     const fresh=(await sessionProcs(session,roots)).filter(p=>!done.has(p));
     if (!fresh.length) break;
@@ -90,7 +91,7 @@ export async function freezeSession(session:string,roots:readonly ProcRef[]):Pro
     else for (const pid of fresh) signal(pid,"SIGSTOP");
     for (const pid of fresh) done.add(pid);
   }
-  return [...done];
+  return [...done].filter(p=>process.platform==="win32" || !roots.some(r=>r.pid===p));
 }
 export async function thawSession(session:string,roots:readonly ProcRef[]):Promise<void> {
   const pids=(await sessionProcs(session,roots)).reverse();

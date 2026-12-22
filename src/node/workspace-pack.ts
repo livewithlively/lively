@@ -347,7 +347,7 @@ interface PendingRepo { path:string; from:string; head:string[]; index:string[];
 interface Local {
   exec:[path:string,seen:boolean,want:boolean][]; repos:LocalRepo[];
   /** digests는 그때의 base와 새 판이다. 다음 되살리기가 둘 중 하나에서 이어질 때만 이 기록을 믿는다. */
-  pending?:{ digests:(string|null)[]; files:[path:string,sha256:string][]; repos:PendingRepo[] };
+  pending?:{ digests:(string|null)[]; files:[path:string,sha256:string][]; dirs:string[]; repos:PendingRepo[] };
 }
 const blank=():Local=>({exec:[],repos:[]});
 
@@ -359,7 +359,7 @@ async function readLocal(root:string):Promise<Local> {
     const v=JSON.parse(await readFile(join(root,LOCAL,STATE),"utf8")), p=v?.pending;
     return {exec:list(v?.exec,x=>typeof x[0]==="string"),
       repos:list(v?.repos,x=>typeof x.path==="string").map(x=>({path:x.path,raw:list(x.raw,texts),modes:list(x.modes,texts)})),
-      pending:Array.isArray(p?.digests) ? {digests:p.digests,files:list(p.files,texts),repos:list(p.repos,x=>[x.head,x.index,x.old,[x.from,x.work]].every(texts))} : undefined};
+      pending:Array.isArray(p?.digests) ? {digests:p.digests,files:list(p.files,texts),dirs:texts(p.dirs) ? p.dirs : [],repos:list(p.repos,x=>[x.head,x.index,x.old,[x.from,x.work]].every(texts))} : undefined};
   } catch { return blank(); }
 }
 
@@ -719,9 +719,10 @@ async function lockHeld(file:string):Promise<boolean> {
   const text=await readFile(file+".lock","utf8").catch((e:unknown)=>{ if (absent(e)) return LOCK; throw e; });
   return text!==LOCK;
 }
+async function freeLock(file:string):Promise<void> { if (!await lockHeld(file)) await rm(file+".lock",{force:true}); }
 async function replaceLocked(file:string,next:string,label:string):Promise<void> {
   const lock=file+".lock";
-  if (!await lockHeld(file)) await rm(lock,{force:true});
+  await freeLock(file);
   await writeFile(lock,LOCK,{flag:"wx"}).catch((e:unknown)=>{ if (codeOf(e)==="EEXIST") fail("git-operation",label+" "+basename(lock)); throw e; });
   await move(next,file);
   await unlink(lock);
@@ -860,9 +861,10 @@ export async function applyWorkspace(root:string,m:WorkspaceManifest,o:{
     await pool(new Map(put.map(f=>[f.sha256,f])).values(),4,async f=>{ sources.set(f.sha256,await take(f.sha256,f.size)); });
 
     // ③ 여기부터 쓴다. 언제 끊겨도 파일마다 옛 판이거나 새 판이고, 무엇을 쓰던 중이었는지가 먼저 남아 있다.
-    const wanted=new Set(m.dirs), empty=(base?.dirs??[]).filter(d=>!wanted.has(d) && folders.has(d)).sort(order).reverse();
+    const wanted=new Set(m.dirs), empty=[...new Set([...(base?.dirs??[]),...(pending?.dirs??[])])].filter(d=>!wanted.has(d) && folders.has(d)).sort(order).reverse();
     const fresh=m.dirs.filter(d=>!folders.has(d));
     const tidy=async(v:Local)=>{
+      for (const {repo} of cur.repos.values()) for (const f of [repo.index,join(repo.common,"shallow")]) await freeLock(f);
       for (const n of await readdir(at(LOCAL)).catch(()=>[])) if (STAGE.test(n)) await rm(at(LOCAL,n),{recursive:true,force:true,maxRetries:5});
       await writeLocal(root,v);
       await rmdir(at(LOCAL)).catch(()=>{ /* 다른 기록이 있으면 둔다 */ });
@@ -880,7 +882,7 @@ export async function applyWorkspace(root:string,m:WorkspaceManifest,o:{
     let written=0, removed=0;
     await mkdir(at(LOCAL),{recursive:true});
     const before=[...put.flatMap(f=>have.get(f.path)??[]),...[...gone].map(p=>have.get(p)!)];
-    await writeLocal(root,{...local,pending:{digests:[...(pending?.digests??[]),...digests],files:[...(pending?.files??[]),...[...before,...put].map((f):[string,string]=>[f.path,f.sha256])],
+    await writeLocal(root,{...local,pending:{digests:[...(pending?.digests??[]),...digests],files:[...(pending?.files??[]),...[...before,...put].map((f):[string,string]=>[f.path,f.sha256])],dirs:empty,
       // 바꿀 것이 없는 저장소도 적는다. 지난번에 먼저 끝난 것일 수 있다.
       repos:m.repos.map(r=>{
         const p=plans.find(x=>x.r===r);

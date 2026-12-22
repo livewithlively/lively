@@ -22,10 +22,10 @@ async function world(t:TestContext) {
   const dir=await mkdtemp(join(tmpdir(),"seat-")), id="box-seat-"+(process.pid*100+ ++n).toString(16).padStart(8,"0").slice(-8);
   const file=join(dir,"home","conv.jsonl"), log=join(dir,"log");
   let now=1_000_000, pid=0, jobs:string[]=[], fail:string|null=null, made=0;
-  const spawnPane=async()=>{ const c=spawn("/bin/sh",["-c",'while :; do echo x >> "$0"; sleep 0.05; done',log],{stdio:"ignore",detached:true,env:{...process.env,LIVELY_SESSION_ID:id}}); pid=c.pid!; made++; await wait(60); };
-  let guard=true;
+  const spawnPane=async()=>{ const c=spawn("/bin/sh",["-c",'"$@"; exit $?',"lively-seat","/bin/sh","-c",'while :; do echo x >> "$0"; sleep 0.05; done',log],{stdio:"ignore",detached:true,env:{...process.env,LIVELY_SESSION_ID:id}}); pid=c.pid!; made++; await wait(60); };
+  let guard=true, holdable=true, typing=true;
   const host:SeatHost={
-    now:()=>now, guard:async()=>guard, panes:async()=>pid && pidAlive(pid) ? [pid] : [], gone:async()=>!(pid && pidAlive(pid)),
+    now:()=>now, guard:async()=>guard, holdable:async()=>holdable, input:async(_s,on)=>{ typing=on; }, panes:async()=>pid && pidAlive(pid) ? [pid] : [], gone:async()=>!(pid && pidAlive(pid)),
     close:async()=>{ if (pid) await killSessionProcs(id,[{pid,born:await procBorn(pid)}]); },
     async create(_u,input) { if (fail==="before") throw Error("만들지 못함"); await spawnPane(); if (fail==="after") throw Error("답을 잃음"); return {id:(input as {preissued:{id:string}}).preissued.id} as never; },
     jobs:async()=>jobs, transcript:async()=>file, destination:async()=>file,
@@ -35,8 +35,8 @@ async function world(t:TestContext) {
   t.after(async()=>{ await host.close(user,id); await rm(dir,{recursive:true,force:true}); });
   const begin=(attempt:string,o:Record<string,unknown>={})=>seat.start({...ref(attempt),input:{preissued:{id}},leased:true,from:now,transcript:{bytes:Buffer.byteLength("한 줄\n"),sha256:sha("한 줄\n")},...o},user);
   return {seat,ref,id,file,dir,begin,spawnPane,record:()=>readRecord(id,join(dir,"exec")),write:(r:object)=>writeRecord(r as never,join(dir,"exec")),
-    set:(o:{now?:number;jobs?:string[];fail?:typeof fail;guard?:boolean})=>{ guard=o.guard??guard; now=o.now??now; jobs=o.jobs??jobs; if ("fail" in o) fail=o.fail??null; }, tick:(ms:number)=>{ now+=ms; },
-    now:()=>now, made:()=>made, alive:()=>!!pid && pidAlive(pid),
+    set:(o:{now?:number;jobs?:string[];fail?:typeof fail;guard?:boolean;holdable?:boolean})=>{ guard=o.guard??guard; holdable=o.holdable??holdable; now=o.now??now; jobs=o.jobs??jobs; if ("fail" in o) fail=o.fail??null; }, tick:(ms:number)=>{ now+=ms; },
+    now:()=>now, made:()=>made, typing:()=>typing, alive:()=>!!pid && pidAlive(pid),
     moving:async()=>{ const len=async()=>(await readFile(log,"utf8").catch(()=>"")).length; const a=await len(); await wait(250); return await len()>a; }};
 }
 
@@ -78,6 +78,13 @@ test("확정하려고 재는 것은 세션을 세우지 않고, 옮기려고 재
   assert.deepEqual(await w.seat.resume(w.ref("a1")),{ok:true}); assert.ok(await w.moving());
   w.set({jobs:["npm run build"]}); const busy=await w.seat.prepareTransfer(w.ref("a1")); assert.deepEqual([busy.code,busy.jobs],["busy",["npm run build"]]); assert.ok(await w.moving(),"작업이 있으면 세우지 않는다"); w.set({jobs:[]});
   assert.equal((await w.seat.prepareTransfer(w.ref("a0"))).code,"expired","다른 시도의 이름으로는 재지 못한다");
+});
+
+test("이 기능 전에 뜬 판은 임대를 맡지 않고, 옮길 때는 치는 글만 막는다",posix,async t=>{
+  const w=await world(t); w.set({holdable:false}); await w.spawnPane();
+  assert.equal((await w.seat.adopt({...w.ref("a1"),leased:true,from:w.now()})).code,"old-launch"); assert.equal(await w.record(),null);
+  assert.equal((await w.seat.prepareTransfer(w.ref("a1"))).ok,true); assert.equal(w.typing(),false); assert.ok(await w.moving(),"런처를 건드리지 않는다");
+  assert.deepEqual(await w.seat.resume(w.ref("a1")),{ok:true}); assert.equal(w.typing(),true);
 });
 
 test("임대의 답: 이어지면 잇고, 다른 자리가 맡았으면 끝내고, 모르면 그대로 둔다",posix,async t=>{

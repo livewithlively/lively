@@ -1197,6 +1197,20 @@ export function harnessLaunchArgv(harnessKey: string, cmd: string[], platform: s
   return ["sh", "-c", withProbe(LAUNCH_SH, probe), "lively-launch", harnessFailNotice(harnessKey, { resumed }), harnessNotFoundNotice(harnessKey), ...argv];
 }
 
+/** #6704 — 멈출 수 있는 판의 표식(판의 첫 프로세스 인자). */
+export const SEAT_ARGV0 = "lively-seat";
+/**
+ * #6704 — 사람의 컴퓨터에서 도는 판을 **통째로 멈췄다 이을 수 있게** 감싼다. 연결이 끊긴 컴퓨터의 세션을 중앙이 이어받으려면, 그 컴퓨터의
+ *  하네스가 제때 멈춰야 한다(node/lease-guard.ts).
+ *  ⚠ 런처를 그대로 두고 멈추면 안 된다(2026-12-22 실측 — 맥 · 우분투): tmux 는 판의 첫 프로세스가 멈추면 곧바로 SIGCONT 를 보내고
+ *   (server_child_stopped), 깨어난 런처(set -m)는 자식의 멈춤을 «작업이 멈췄다» 로 읽어 터미널을 도로 가져가고 안내 + 셸로 떨어진다. 다시
+ *   이어도 하네스는 뒤로 밀려나 입력을 못 받는다. 그래서 아무것도 하지 않는 껍데기를 맨 위에 두고 **그 아래만** 멈춘다.
+ *  껍데기는 작업 제어를 켜지 않으므로 #1535 의 전면 프로세스 판정은 그대로다(전면 그룹의 대표는 여전히 하네스다 — 실측).
+ */
+export function seatArgv(argv: string[], platform: string = process.platform): string[] {
+  return platform === "win32" || !argv.length ? argv : ["sh", "-c", '"$@"; exit $?', SEAT_ARGV0, ...argv];
+}
+
 // 로그인 전용 세션(#1516) — 관리탭 [연결된 AI 계정]의 [로그인]이 여는 세션.
 //  종전엔 `harness: codex` 세션을 열었는데, **자격이 만료된 바로 그 상태에서는 그 세션도 즉사**해서
 //  로그인하려고 연 세션이 로그인 화면을 못 보여주는 데드락이었다. 로그인은 하네스 TUI 가 아니라

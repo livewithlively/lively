@@ -1,5 +1,7 @@
 // #6704. 노드의 실행 자리를 이 컴퓨터의 tmux·하네스·프로세스에 잇는다. 판정과 순서는 exec-seat.ts에 있다.
+import { execFile } from "node:child_process";
 import path from "node:path";
+import { promisify } from "node:util";
 import type { LivelyUser } from "../context.js";
 import { applyValidatedInvites, createSession, killSession } from "../terminal/terminal-sessions.js";
 import { resolveRootPath } from "../terminal/profiles.js";
@@ -7,14 +9,24 @@ import { harnessIo } from "../terminal/harness-io/adapter.js";
 import { locateTranscript } from "../terminal/harness-io/locate.js";
 import { findCodexRolloutAt, forkHomes } from "../terminal/session-fork-copy.js";
 import { forkCopyDest } from "../terminal/session-fork.js";
-import { listSessionPanePids, sessionGoneOnNode } from "../terminal/tmux-exec.js";
+import { SEAT_ARGV0 } from "../terminal/catalog.js";
+import { listSessionPanePids, sessionGoneOnNode, tmuxQuiet } from "../terminal/tmux-exec.js";
 import { removeSessionTokens } from "../terminal/session-token-file.js";
 import { ensureGuard } from "./lease-guard.js";
 import { readProcTable, sessionJobDetails } from "../sessions/session-rss.js";
 import type { SeatHost } from "./exec-seat.js";
 
+const run=promisify(execFile);
+
 export const nodeSeatHost:SeatHost={
   now:Date.now, guard:()=>ensureGuard(),
+  async holdable(session) {
+    if (process.platform==="win32") return true;
+    const pids=(await listSessionPanePids()).panes.get(session)??[];
+    const args=await Promise.all(pids.map(p=>run("ps",["-ww","-o","args=","-p",String(p)],{timeout:3_000}).then(r=>r.stdout,()=>"")));
+    return args.length>0 && args.every(a=>a.includes(SEAT_ARGV0));
+  },
+  async input(session,on) { await tmuxQuiet(["select-pane",on?"-e":"-d","-t",session]); },
   // 목록을 못 본 것과 그 세션이 없는 것을 가른다. 서버가 아예 없으면 확답 술어에 한 번 더 묻는다.
   async panes(session) {
     const seen=await listSessionPanePids();

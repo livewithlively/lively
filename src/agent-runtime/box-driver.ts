@@ -8,7 +8,6 @@ import { appendSessionLog, moveSessionLogKey, readSessionLog, sessionLogWatermar
 import { captureConfirmed, type TurnReceipt, type VerifiedTurn } from "./transfer-checkpoint.js";
 import { sha256 } from "./transfer-artifacts.js";
 import { grantLease, lastConfirmed, leaseOf, leaseSpent, revokeLease, saveConfirmed } from "./execution-lease.js";
-import { LEASE_MS } from "./lease-terms.js";
 import { blobFor, closeTicket, filesByDigest, issueTicket, latestFiles, missingBlobs, openTicket, placeHolds, putBlob, attachSide,
   TICKET_HEADER, type FilesVersion, type SideEntry } from "./transfer-files.js";
 import type { SeatCall } from "./execution-target.js";
@@ -219,9 +218,9 @@ export function boxDriver(d:BoxDeps) {
       const kept=m.checkpoint?.files===NO_FILES ? await latestFiles(m.from,NO_FILES) : await filesByDigest(m.from.run,m.checkpoint!.files);
       for (const f of kept?.side??[]) await stage(seat,base,"side/"+f.name,await sideBytes(m,kept!,f));
       // 새 자리는 방금 알려 준 제 시각부터 임대를 센다. 시작 요청이 늦게 닿으면(잠들었다 깬 컴퓨터) 스스로 거절한다.
+      // 중앙은 그 답을 받은 지금부터 센다. 늘 새 자리보다 늦게 끝난다. 새 자리의 첫 갱신이 이 행을 찾아야 하므로 띄우기 전에 연다.
       const leased=to.place.kind==="node", clock=leased ? await seat("observe",ref(to)) : null;
-      // 중앙의 임대를 먼저 연다. 새 자리의 첫 갱신이 이 행을 찾아야 한다. 시작에 걸리는 시간만큼 넉넉히 준다.
-      if (leased && !await grantLease(itemsPool,to,LEASE_MS*2)) return "refused";
+      if (leased && !await grantLease(itemsPool,to)) return "refused";
       const r=await seat("start",{...base,input:made.input,invites:made.invites,leased,from:clock?.at,
         transcript:{bytes:turn.transcript.length,sha256:sha256(turn.transcript)}},90_000);
       if (r.state==="running") {

@@ -14,7 +14,7 @@ test("배포본의 감시가 스스로 떠서 만료된 세션을 멈춘다", { 
   const text = await leaseGuardSource(join(dirname(fileURLToPath(import.meta.url)), ".."));
   assert.ok(text.length < 60_000, `감시 본문이 ${text.length}바이트다`);
   await writeFile(join(dir, "guard.mjs"), text);
-  const pane = spawn("/bin/sh", ["-c", 'while :; do echo x >> "$0"; sleep 0.05; done', log], { stdio: "ignore", detached: true, env: { ...process.env, LIVELY_SESSION_ID: id } });
+  const pane = spawn("/bin/sh", ["-c", '"$@"; exit $?', "lively-seat", "/bin/sh", "-c", 'while :; do echo x >> "$0"; sleep 0.05; done', log], { stdio: "ignore", detached: true, env: { ...process.env, LIVELY_SESSION_ID: id } });
   await writeFile(join(dir, id + ".json"), JSON.stringify({ v: 1, session: id, run: id, attempt: "a", procs: [{ pid: pane.pid, born: null }], leaseUntil: Date.now() + 1_000, frozen: null, frozenAt: null, retired: [] }));
   const guard = spawn(process.execPath, [join(dir, "guard.mjs"), dir, "v1"], { stdio: ["ignore", "ignore", "pipe"] });
   let err = ""; guard.stderr.on("data", (d) => { err += d; });
