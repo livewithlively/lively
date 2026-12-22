@@ -583,18 +583,18 @@ S["카테고리 붙이기 · 대상을 고르는 조건"] = async () => {
 };
 
 S["관리기 · 상한"] = async () => {
-  const toward = (...ks) => `[${Array.from({ length: 1024 }, (_, k) => (k === ks[0] ? 1 : ks.includes(k) ? 0.1 : 0)).join(",")}]`;
+  const toward = (main, side, weight) => `[${Array.from({ length: 1024 }, (_, k) => (k === main ? 1 : k === side ? weight : 0)).join(",")}]`;
   for (let i = 1; i <= 3; i++) {
     await category(i, `area-${i}`, { should: `${i}번 일을 맡는다.`, updated_at: at(3, i), embedding_vector: toward(i) });
     await sql(`INSERT INTO category_repo(category_id, repo) VALUES($1,'app')`, [i]);
   }
   await insert("repo", { id: 1, name: "app" });
-  for (let i = 1; i <= 3; i++) {
+  for (let i = 1; i <= 3; i++) {   // 곁가지의 무게를 다르게 준다 — 점수가 같으면 상한 안에 무엇이 드는지 정해지지 않는다
     await insert("code_unit", { id: i, repo_id: 1, kind: "module", path: `src/part-${i}` });
     await sql(`INSERT INTO mapping(target_kind, target_id, category_id, status) VALUES('code_unit',$1,$1,'confirmed')`, [i]);
     const same = `same-${i}`, stale = `stale-${i}`, wrong = `wrong-${i}`;
-    await knowledge(same, { type: "decision", embedding_vector: toward(500, 500 + i), updated_at: at(2, i) });
-    await knowledge(wrong, { type: "concept", embedding_vector: toward(2, 600 + i), updated_at: at(2, 10 + i) });
+    await knowledge(same, { type: "decision", embedding_vector: toward(500, 500 + i, 0.05 * i), updated_at: at(2, i) });
+    await knowledge(wrong, { type: "concept", embedding_vector: toward(2, 600 + i, 0.05 * i), updated_at: at(2, 10 + i) });
     await sql(`INSERT INTO knowledge_category(name, category_id, state) VALUES($1,1,'confirmed')`, [wrong]);
     await knowledge(stale, { type: "how-to", updated_at: "2025-10-01T00:00:00Z", body_updated_at: `2025-10-0${i}T00:00:00Z` });
     await source(100 + i, { when: at(28, i) }); await link(stale, 100 + i);
