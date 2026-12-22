@@ -33,6 +33,10 @@ let HEAD_FAIL = 0;        // 0 이 아니면 파일 HEAD 에 이 상태 코드�
 let HEAD_BARE = false;    // true 면 200 에 크기 · 시각 머리를 싣지 않는다(옛 게이트웨이 — «있다» 만 안다)
 let SLOW_MS = 0;          // 모든 응답을 이만큼 지연 — 느린 게이트웨이(데드라인 계약 검증용)
 let puts = [], deletes = [];
+let manifests = 0;        // 받은 목록 요청 수 — «네트워크를 타지 않았나»
+let COND_PUT = true;      // 서버가 조건부 올리기(X-Lively-If-State)를 지키나 — false 면 옛 게이트웨이(목록에 cond_put 없음, 머리 무시)
+let PUT_RACE = null;      // 함수면 PUT 본문을 다 받은 뒤 조건을 보기 직전에 부른다 — «올리는 사이 남이 고침» 을 만든다
+let PUT_FAIL = 0;         // 0 이 아니면 PUT 에 이 상태 코드로 답한다(서버가 받지 않음)
 // 케이스 경계 — reset() 마다 증가한다. **데드라인 케이스(SLOW_MS=1500)는 훅이 스스로 끝나면서 in-flight 요청을
 //  남긴다.** 그 요청은 최대 1.5초 뒤에 이 핸들러에서 깨어나는데, 그 사이 다음 케이스가 시작돼 있으면
 //  남의 puts/SERVER 를 오염시켜 **엉뚱한 케이스가 깨진다**(윈도우 러너에서 실측: NFD 케이스가 `a.md` 를
@@ -50,9 +54,10 @@ const server = http.createServer((req, res) => {
       return;
     }
     if (u.pathname === `/api/ui/v6/projects/${PROJECT_ID}/shared/manifest`) {
+      manifests++;
       const files = Object.entries(SERVER).map(([p, v]) => ({ path: p, mtime: v.mtime, size: Buffer.byteLength(v.body) }));
       res.writeHead(200, { "content-type": "application/json" });
-      return res.end(JSON.stringify({ files, newest: Math.max(0, ...files.map((f) => f.mtime)), count: files.length, truncated: TRUNCATED }));
+      return res.end(JSON.stringify({ files, newest: Math.max(0, ...files.map((f) => f.mtime)), count: files.length, truncated: TRUNCATED, ...(COND_PUT ? { cond_put: true } : {}) }));
     }
     if (u.pathname === `/api/ui/v6/projects/${PROJECT_ID}/file` && (req.method === "HEAD" || req.method === "GET")) {
       const p = u.searchParams.get("path");
@@ -64,6 +69,15 @@ const server = http.createServer((req, res) => {
     }
     if (u.pathname === `/api/ui/v6/projects/${PROJECT_ID}/file` && req.method === "PUT") {
       const p = u.searchParams.get("path");
+      if (PUT_FAIL) { puts.push({ path: p, refused: PUT_FAIL }); res.writeHead(PUT_FAIL); return res.end("{}"); }
+      // 진짜 라우트와 동형 — 본문을 다 받은 뒤 바꾸기 직전에 조건을 본다. 다르면 412, 목적지 무손상.
+      if (PUT_RACE) PUT_RACE(p);
+      const cond = COND_PUT ? req.headers["x-lively-if-state"] : undefined;
+      if (cond) {
+        const cur = SERVER[p] || HIDDEN[p];
+        const now = cur ? `${Buffer.byteLength(cur.body)}:${cur.mtime}` : "absent";
+        if (now !== cond) { puts.push({ path: p, refused: 412 }); res.writeHead(412); return res.end("{}"); }
+      }
       puts.push({ path: p, body: Buffer.concat(chunks).toString() });
       SERVER[p] = { body: Buffer.concat(chunks).toString(), mtime: Date.now() };
       res.writeHead(200, { "content-type": "application/json" });   // 진짜 라우트와 동형 — 결과 mtime/size 반환
@@ -109,12 +123,14 @@ async function mkProj(name, marker, files = {}, ledger = null) {
 }
 // hookTimeoutMs = run-custom 이 넘겨주는 '내가 SIGKILL 되는 시각'(LIVELY_HOOK_TIMEOUT_MS). 훅은 그 70% 에서 자력 종료한다.
 //  extra = 훅 입력(stdin JSON)에 더 실을 것 — Stop 판의 마지막 답(last_assistant_message) 등. 돌려주는 값은 훅의 stdout 이다.
-async function runHook(dir, hookTimeoutMs = null, extra = null) {
+//  env = 훅 프로세스에 더 실을 환경 변수(서버 상한을 낮춰 «상한 초과» 를 작은 파일로 재는 등).
+async function runHook(dir, hookTimeoutMs = null, extra = null, env = null) {
   const c = spawn(process.execPath, [HOOK], {
     cwd: dir,
     env: {
       ...process.env, ...sandboxEnv({ tmp: HOOK_TMP }), LIVELY_TOKEN: "t", LIVELY_GATEWAY_URL: BASE, LIVELY_HOME: dir,
       ...(hookTimeoutMs ? { LIVELY_HOOK_TIMEOUT_MS: String(hookTimeoutMs) } : {}),
+      ...(env || {}),
     },
     stdio: ["pipe", "pipe", "pipe"],
   });
@@ -129,8 +145,29 @@ async function runHook(dir, hookTimeoutMs = null, extra = null) {
 const stopWith = (reply, more = {}) => ({ hook_event_name: "Stop", last_assistant_message: reply, ...more });
 const blockOf = (out) => { try { const j = JSON.parse(String(out || "").trim()); return j && j.decision === "block" ? j : null; } catch { return null; } };
 const upOf = (dir) => { try { return JSON.parse(fs.readFileSync(path.join(dir, ".lively", "sync-up.json"), "utf8")); } catch { return null; } };
+// 큰 파일을 뒤에서 올리는 판(.lively/push-bg.json)이 끝날 때까지 기다린다 → 그 기록(못 끝내면 null).
+async function waitBg(dir, ms = 20000) {
+  const t0 = Date.now();
+  while (Date.now() - t0 < ms) {
+    try { const o = JSON.parse(fs.readFileSync(path.join(dir, ".lively", "push-bg.json"), "utf8")); if (o.ended) return o; } catch { /* 아직 없음 · 쓰는 중 */ }
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  return null;
+}
+// 앞 판(prevId)과 **다른** 판이 끝날 때까지 기다린다 — 연달아 돌릴 때 앞 판의 끝난 기록을 새 판의 것으로 읽지 않게.
+async function waitBgId(dir, prevId, ms = 20000) {
+  const t0 = Date.now();
+  while (Date.now() - t0 < ms) {
+    try { const o = JSON.parse(fs.readFileSync(path.join(dir, ".lively", "push-bg.json"), "utf8")); if (o.ended && o.id !== prevId) return o; } catch { /* 아직 없음 · 쓰는 중 */ }
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  return null;
+}
+const MIB = 1024 * 1024;
+const INLINE = 25 * MIB;   // 이 크기까지는 훅 안에서, 넘으면 뒤에서 올린다(훅의 INLINE_MAX_BYTES)
+async function mkBig(file, bytes) { await fsp.writeFile(file, ""); await fsp.truncate(file, bytes); }   // 내용 없이 크기만
 const ledgerOf = (dir) => { try { return JSON.parse(fs.readFileSync(path.join(dir, ".lively", "sync-ledger.json"), "utf8")).files; } catch { return null; } };
-const reset = () => { epoch++; puts = []; deletes = []; heads = []; SERVER = {}; HIDDEN = {}; TRUNCATED = false; SLOW_MS = 0; HEAD_FAIL = 0; HEAD_BARE = false; };
+const reset = () => { epoch++; puts = []; deletes = []; heads = []; manifests = 0; COND_PUT = true; PUT_RACE = null; PUT_FAIL = 0; SERVER = {}; HIDDEN = {}; TRUNCATED = false; SLOW_MS = 0; HEAD_FAIL = 0; HEAD_BARE = false; };
 // 원장 항목 = '우리가 받은 서버 버전의 신원'. 서버 상태에서 그대로 떠서 만든다.
 const heldFrom = (paths) => Object.fromEntries(paths.map((p) => [p, { mtime: SERVER[p].mtime, size: Buffer.byteLength(SERVER[p].body) }]));
 
@@ -526,23 +563,240 @@ try {
     ok("🔴 마지막 답 없음 · Stop 이 아닌 판 → 종전과 같음(올리지 않고 묻지 않고 출력 없음)");
   }
 
-  // ── 🔴 답에 적힌 파일이 끝내 서버에 없으면 턴을 한 번 붙잡는다 — 25MiB 초과 ──
+  // ── 25MiB 를 넘는 파일도 올라간다 — 훅 안에서가 아니라 뒤에서(2026-12-22) ──
+  //  종전엔 25MiB 를 넘으면 올리지 않고 턴을 붙잡아 «눌러도 안 열린다» 고 알렸다. 서버는 1GB 까지 받는다.
   {
     reset();
+    const dir = await mkProj("answer-big", { project_id: PROJECT_ID, sync: "both", last_pull: Date.now() }, { "작은문서.md": "x" });
+    const big = path.join(dir, "소개 영상.mp4");
+    await mkBig(big, INLINE + 1);
+    const out = await runHook(dir, null, stopWith(`영상은 ${big} 에 있습니다.`));
+    assert.deepEqual(puts.map((x) => x.path).sort(), ["소개 영상.mp4", "작은문서.md"].sort(), "큰 파일이 올라가지 않았다");
+    assert.equal(Buffer.byteLength(puts.find((x) => x.path === "소개 영상.mp4").body), INLINE + 1, "큰 파일이 끝까지 올라가지 않았다(크기)");
+    assert.equal(out.trim(), "", `남은 시간 안에 올라갔는데 턴을 붙잡았다 — stdout: ${JSON.stringify(out)}`);
+    assert.deepEqual(upOf(dir).unopenable, [], "올라간 파일이 «서버에 없는 파일» 기록에 남았다");
+    assert.equal(upOf(dir).background?.files, 1, "뒤에서 올리도록 넘긴 수가 기록에 없다");
+    // 불변식 — 올라간 파일은 로컬 mtime == 서버 mtime == 기준선 mtime(훅 안에서 올린 것과 같다).
+    const sv = SERVER["소개 영상.mp4"];
+    assert.deepEqual(ledgerOf(dir)["소개 영상.mp4"], { mtime: sv.mtime, size: INLINE + 1 }, "🔴 뒤에서 올린 파일의 기준선이 원장에 없다 — 다음 수정분이 «남의 작업» 으로 읽힌다");
+    assert.equal(Math.floor(fs.statSync(big).mtimeMs), sv.mtime, "🔴 올린 뒤 로컬 mtime 을 서버 결과값에 맞추지 않았다");
+    assert.ok(ledgerOf(dir)["작은문서.md"], "🔴 훅 안에서 올린 파일의 기준선이 지워졌다(원장을 서로 덮어씀)");
+    // 다음 턴 — 이미 같은 판이다. 다시 올리지 않는다.
+    puts = [];
+    const out2 = await runHook(dir, null, stopWith(`영상은 ${big} 에 있습니다.`));
+    assert.deepEqual(puts, [], "🔴 올라간 큰 파일을 다음 턴에 또 올렸다");
+    assert.equal(out2.trim(), "");
+    // 그 파일을 고치면 수정분이 올라간다(기준선이 있어 «남의 작업» 으로 읽히지 않는다).
+    await mkBig(big, INLINE + 2);
+    const out3 = await runHook(dir, null, stopWith(`영상은 ${big} 에 있습니다.`));
+    assert.equal(Buffer.byteLength(SERVER["소개 영상.mp4"].body), INLINE + 2, `🔴 고친 큰 파일이 올라가지 않았다 — 충돌: ${JSON.stringify(upOf(dir).conflicts)}`);
+    assert.equal(out3.trim(), "");
+    ok("25MiB 초과 파일 → 뒤에서 올림(턴을 붙잡지 않음) · 기준선 · mtime 맞춤 · 다음 턴 재전송 없음 · 수정분도 올라감");
+  }
+
+  // ── 25MiB 를 넘는 파일의 옛 판이 서버에 있으면 지금 내용으로 바꾼다 ──
+  {
+    reset();
+    const lastPull = Date.now();
+    SERVER = { "소개 영상.mp4": { body: "옛 영상", mtime: lastPull - 9000 } };
+    const dir = await mkProj("answer-big-stale", { project_id: PROJECT_ID, sync: "both", last_pull: lastPull }, {});
+    const big = path.join(dir, "소개 영상.mp4");
+    await mkBig(big, INLINE + 1);
+    const out = await runHook(dir, null, stopWith(`다시 만든 영상: ${big}`));
+    assert.equal(Buffer.byteLength(SERVER["소개 영상.mp4"].body), INLINE + 1, "서버의 옛 판이 지금 내용으로 바뀌지 않았다");
+    assert.equal(out.trim(), "", `올라갔는데 턴을 붙잡았다 — stdout: ${JSON.stringify(out)}`);
+    ok("25MiB 초과 파일의 옛 판이 서버에 있음(받은 뒤 안 바뀜) → 지금 내용으로 올림");
+  }
+
+  // ── 🔴 큰 파일도 «서버가 우리 기준선 이후로 바뀐 파일은 안 건드린다» — 남이 고친 판을 덮지 않는다 ──
+  {
+    reset();
+    const lastPull = Date.now() - 60_000;
+    SERVER = { "소개 영상.mp4": { body: "남이 방금 올린 영상", mtime: lastPull + 30_000 } };
+    const dir = await mkProj("answer-big-conflict", { project_id: PROJECT_ID, sync: "both", last_pull: lastPull }, {});
+    const big = path.join(dir, "소개 영상.mp4");
+    await mkBig(big, INLINE + 1);
+    const out = await runHook(dir, null, stopWith(`영상: ${big}`));
+    assert.deepEqual(puts, [], "🔴 남이 고친 큰 파일을 덮었다");
+    assert.equal(SERVER["소개 영상.mp4"].body, "남이 방금 올린 영상");
+    assert.match(blockOf(out)?.reason || "", /남의 작업/, "충돌을 알리지 않았다");
+    assert.equal(fs.existsSync(path.join(dir, ".lively", "push-bg.json")), false, "올릴 것이 없는데 뒤에서 올리는 판을 띄웠다");
+    ok("🔴 큰 파일 · 서버가 받은 뒤 바뀜 → 올리지 않고 충돌로 알림");
+  }
+
+  // ── 🔴 판정과 올리기 사이에 서버가 바뀌었으면 올리지 않는다(뒤에서 올리는 판이 직전에 다시 묻는다) ──
+  {
+    reset();
+    HIDDEN = { "소개 영상.mp4": { body: "판정 뒤에 남이 올린 영상", mtime: Date.now() } };   // 목록(판정)에는 없고, 직접 물으면 있다
+    const dir = await mkProj("answer-big-raced", { project_id: PROJECT_ID, sync: "both", last_pull: Date.now() }, {});
+    const big = path.join(dir, "소개 영상.mp4");
+    await mkBig(big, INLINE + 1);
+    const out = await runHook(dir, null, stopWith(`영상: ${big}`));
+    assert.deepEqual(puts, [], "🔴 판정 뒤에 서버에 생긴 남의 파일을 덮었다");
+    assert.match(blockOf(out)?.reason || "", /서버 쪽이 바뀜/, `올리지 못한 까닭을 알리지 않았다 — stdout: ${JSON.stringify(out)}`);
+    assert.equal(ledgerOf(dir)?.["소개 영상.mp4"], undefined, "올리지 않은 파일에 기준선을 적었다");
+    ok("🔴 큰 파일 · 판정 뒤 서버에 같은 이름이 생김 → 올리지 않고 알림");
+  }
+
+  // ── 🔴 살아 있는 판이 같은 이름의 **옛 판**을 올린 기록을 «지금 내용이 올라갔다» 로 읽지 않는다 ──
+  {
+    reset();
+    const dir = await mkProj("answer-big-stale-run", { project_id: PROJECT_ID, sync: "both", last_pull: Date.now() }, {});
+    const big = path.join(dir, "소개 영상.mp4");
+    await mkBig(big, INLINE + 1);
+    // 이 시험 프로세스의 pid 로 «살아 있는 판» 을 흉내 낸다 — 그 판은 크기가 다른 옛 판을 넘겨받아 이미 올렸다.
+    await fsp.writeFile(path.join(dir, ".lively", "push-bg.lock"), JSON.stringify({ pid: process.pid, at: Date.now() }));
+    await fsp.writeFile(path.join(dir, ".lively", "push-bg.json"), JSON.stringify({ id: "old", pid: process.pid, at: Date.now(), files: ["소개 영상.mp4"], sigs: { "소개 영상.mp4": "5:1" }, done: ["소개 영상.mp4"], failed: [], ended: false }));
+    const out = await runHook(dir, null, stopWith(`영상: ${big}`));
+    assert.deepEqual(puts, [], "살아 있는 판이 있는데 새 판을 띄웠다");
+    assert.match(blockOf(out)?.reason || "", /다음 턴에 올림/, `🔴 옛 판을 올린 기록을 지금 내용으로 읽었다 — stdout: ${JSON.stringify(out)}`);
+    assert.ok((upOf(dir).remaining || 0) >= 1, "아직 안 올라간 큰 파일이 «남음» 에 없다");
+    ok("🔴 살아 있는 판의 옛 판 기록 → 지금 내용이 올라갔다고 보지 않음(다음 턴으로)");
+  }
+
+  // ── 🔴 올리는 **사이에** 남이 그 파일을 올렸으면 덮지 않는다(서버가 바꾸기 직전에 조건을 본다 — 412) ──
+  //  큰 파일은 올리는 데 몇 분이 걸린다. 올리기 전에 한 번 묻는 것으로는 그사이를 못 지킨다.
+  {
+    reset();
+    const dir = await mkProj("answer-big-raced-during", { project_id: PROJECT_ID, sync: "both", last_pull: Date.now() }, {});
+    const big = path.join(dir, "소개 영상.mp4");
+    await mkBig(big, INLINE + 1);
+    PUT_RACE = (p) => { SERVER[p] = { body: "올리는 사이 남이 올린 영상", mtime: Date.now() }; };
+    const out = await runHook(dir, null, stopWith(`영상: ${big}`));
+    assert.equal(SERVER["소개 영상.mp4"].body, "올리는 사이 남이 올린 영상", "🔴 올리는 사이 남이 올린 판을 덮었다");
+    assert.match(blockOf(out)?.reason || "", /올리는 사이 서버 쪽이 바뀜/, `까닭을 알리지 않았다 — stdout: ${JSON.stringify(out)}`);
+    assert.equal(ledgerOf(dir)?.["소개 영상.mp4"], undefined, "올라가지 않은 파일에 기준선을 적었다");
+    // 올리는 사이 남이 **지운** 것도 되살리지 않는다(있다고 판정한 파일이 바꾸기 직전에 없다).
+    reset();
+    const lastPull = Date.now();
+    SERVER = { "소개 영상.mp4": { body: "옛 영상", mtime: lastPull - 9000 } };
+    const dir2 = await mkProj("answer-big-deleted-during", { project_id: PROJECT_ID, sync: "both", last_pull: lastPull }, {});
+    const big2 = path.join(dir2, "소개 영상.mp4");
+    await mkBig(big2, INLINE + 1);
+    PUT_RACE = (p) => { delete SERVER[p]; };
+    const out2 = await runHook(dir2, null, stopWith(`영상: ${big2}`));
+    assert.equal(SERVER["소개 영상.mp4"], undefined, "🔴 올리는 사이 남이 지운 파일을 되살렸다");
+    assert.match(blockOf(out2)?.reason || "", /올리는 사이 서버 쪽이 바뀜/);
+    ok("🔴 큰 파일 · 올리는 사이 남이 올리거나 지움 → 서버가 거절(412), 덮지도 되살리지도 않음");
+  }
+
+  // ── 🔴 서버가 조건부 올리기를 지키지 않으면(옛 게이트웨이) 큰 파일을 넘기지 않는다 ──
+  {
+    reset();
+    COND_PUT = false;
+    const dir = await mkProj("answer-big-old-gateway", { project_id: PROJECT_ID, sync: "both", last_pull: Date.now() }, { "작은문서.md": "x" });
+    const big = path.join(dir, "소개 영상.mp4");
+    await mkBig(big, INLINE + 1);
+    const out = await runHook(dir, null, stopWith(`영상: ${big}`));
+    assert.deepEqual(puts.map((x) => x.path), ["작은문서.md"], "🔴 조건을 지키지 않는 서버에 큰 파일을 올렸다");
+    assert.match(blockOf(out)?.reason || "", /아직 받지 않음/, `까닭을 알리지 않았다 — stdout: ${JSON.stringify(out)}`);
+    assert.equal(fs.existsSync(path.join(dir, ".lively", "push-bg.json")), false);
+    ok("🔴 큰 파일 · 서버가 조건부 올리기를 지키지 않음 → 넘기지 않고 알림(작은 파일은 그대로)");
+  }
+
+  // ── 🔴 올리는 사이 로컬 파일이 **같은 크기로** 또 바뀌면 그 수정분이 다음 턴에 올라간다 ──
+  //  수정 시각이 서버가 받은 시각보다 앞이라, 그대로 두면 «로컬이 서버보다 옛것 — 할 일 없음» 으로 읽혀 영영 안 올라간다.
+  {
+    reset();
+    const dir = await mkProj("big-changed-during", { project_id: PROJECT_ID, sync: "both", last_pull: Date.now() }, {});
+    const big = path.join(dir, "원본.raw");
+    await mkBig(big, INLINE + 1);
+    // 서버가 본문을 다 받은 순간(답하기 전)에 로컬 파일을 고친다 — 같은 크기, 다른 내용 · 다른 시각.
+    PUT_RACE = () => { const fd = fs.openSync(big, "r+"); fs.writeSync(fd, "고침", 0); fs.closeSync(fd); };
+    await runHook(dir, null, { hook_event_name: "Stop" });
+    const run = await waitBg(dir);
+    assert.match(run?.failed?.[0]?.why || "", /올리는 사이 파일이 다시 바뀜/, `🔴 올리는 사이 바뀐 것을 «올라갔다» 로 적었다: ${JSON.stringify(run)}`);
+    PUT_RACE = null; puts = [];
+    await runHook(dir, null, { hook_event_name: "Stop" });
+    await waitBgId(dir, run.id);
+    assert.equal(puts.filter((x) => x.path === "원본.raw" && !x.refused).length, 1, `🔴 올리는 사이 고친 내용이 다음 턴에 올라가지 않았다 — 충돌: ${JSON.stringify(upOf(dir).conflicts)}`);
+    assert.ok(String(SERVER["원본.raw"].body).startsWith("고침"), "서버에 고친 내용이 없다");
+    ok("🔴 큰 파일 · 올리는 사이 같은 크기로 고침 → 실패로 적고, 다음 턴에 수정분을 올림");
+  }
+
+  // ── 같은 판을 세 번 못 올리면 더 넘기지 않는다 — 안 될 일을 턴마다 처음부터 다시 보내지 않는다 ──
+  {
+    reset();
+    PUT_FAIL = 500;
+    const dir = await mkProj("big-gave-up", { project_id: PROJECT_ID, sync: "both", last_pull: Date.now() }, {});
+    const big = path.join(dir, "소개 영상.mp4");
+    await mkBig(big, INLINE + 1);
+    let last = null;
+    for (let i = 0; i < 3; i++) { await runHook(dir, null, { hook_event_name: "Stop" }); last = await waitBgId(dir, last?.id); }
+    assert.equal(puts.length, 3, "세 번은 시도해야 한다");
+    const out = await runHook(dir, null, stopWith(`영상: ${big}`));
+    assert.equal(puts.length, 3, "🔴 세 번 못 올린 판을 또 보냈다");
+    assert.match(blockOf(out)?.reason || "", /3번 올리지 못해 멈춤/, `멈춘 것을 알리지 않았다 — stdout: ${JSON.stringify(out)}`);
+    assert.deepEqual((upOf(dir).background_gave_up || []).map((x) => x.path), ["소개 영상.mp4"], "기록에 없다");
+    // 파일을 다시 저장하면(다른 판) 다시 올린다.
+    PUT_FAIL = 0;
+    await mkBig(big, INLINE + 2);
+    const out2 = await runHook(dir, null, stopWith(`영상: ${big}`));
+    assert.equal(out2.trim(), "", `다시 저장한 판을 올리지 않았다 — stdout: ${JSON.stringify(out2)}`);
+    assert.equal(Buffer.byteLength(SERVER["소개 영상.mp4"]?.body || ""), INLINE + 2);
+    ok("큰 파일 · 같은 판을 세 번 못 올림 → 더 넘기지 않고 알림 · 다시 저장하면 다시 올림");
+  }
+
+  // ── PostToolUse 판은 큰 파일을 넘기지 않는다 — 턴 중에 여러 번 고쳐 쓰는 파일을 도구마다 다시 올리지 않게 ──
+  {
+    reset();
+    const dir = await mkProj("big-per-tool", { project_id: PROJECT_ID, sync: "both", last_pull: Date.now() }, { "작은문서.md": "x" });
+    const big = path.join(dir, "묶음.zip");
+    await mkBig(big, INLINE + 1);
+    await runHook(dir, null, { hook_event_name: "PostToolUse" });
+    assert.deepEqual(puts.map((x) => x.path), ["작은문서.md"], "PostToolUse 판이 큰 파일을 올렸다");
+    assert.equal(fs.existsSync(path.join(dir, ".lively", "push-bg.json")), false, "PostToolUse 판이 뒤에서 올리는 판을 띄웠다");
+    assert.ok(upOf(dir).remaining >= 1, "🔴 안 올린 큰 파일이 «남음» 에 없다 — 다 올라간 것으로 읽힌다");
+    // 그 큰 파일 때문에 다음 PostToolUse 가 매번 게이트웨이를 왕복하면 안 된다(로컬이 그대로면 네트워크 앞에서 끝낸다).
+    //  (올린 직후 한 번은 다시 묻는다 — 올리면서 로컬 mtime 을 서버 값에 맞춰 로컬 도장이 바뀌었기 때문이다. 그 뒤를 잰다.)
+    await runHook(dir, null, { hook_event_name: "PostToolUse" });
+    const before = manifests;
+    await runHook(dir, null, { hook_event_name: "PostToolUse" });
+    assert.equal(manifests, before, "🔴 넘기지 않은 큰 파일 때문에 PostToolUse 판이 도구마다 서버에 물었다");
+    // 턴 끝(Stop) — 답에 적지 않았어도 넘긴다. 턴은 기다리지 않는다.
+    await fsp.rm(path.join(HOOK_TMP, "lively-hooks"), { recursive: true, force: true });
+    const out = await runHook(dir, null, { hook_event_name: "Stop" });
+    assert.equal(out.trim(), "");
+    const run = await waitBg(dir);
+    assert.deepEqual(run?.done, ["묶음.zip"], `뒤에서 올리는 판이 끝내지 못했다: ${JSON.stringify(run)}`);
+    assert.equal(Buffer.byteLength(SERVER["묶음.zip"]?.body || ""), INLINE + 1);
+    ok("PostToolUse 판은 큰 파일을 넘기지 않음(남음으로 기록) · Stop 판이 넘겨 뒤에서 올림");
+  }
+
+  // ── 남은 시간 안에 못 끝내면 «뒤에서 올리는 중» 으로 알리고, 그 뒤에 끝까지 올린다 ──
+  {
+    reset();
+    SLOW_MS = 700;   // 훅 수명 3초의 70%(2.1초) 안에 목록은 받지만, 뒤에서 올리는 판(HEAD 0.7 + PUT 0.7초)은 그 안에 못 끝낸다
+    const dir = await mkProj("answer-big-slow", { project_id: PROJECT_ID, sync: "both", last_pull: Date.now() }, {});
+    const big = path.join(dir, "소개 영상.mp4");
+    await mkBig(big, INLINE + 1);
+    const out = await runHook(dir, 3000, stopWith(`영상: ${big}`));
+    assert.match(blockOf(out)?.reason || "", /뒤에서 올리는 중/, `아직 안 올라갔는데 알리지 않았다 — stdout: ${JSON.stringify(out)}`);
+    assert.deepEqual((upOf(dir).unopenable || []).map((x) => x.path), ["소개 영상.mp4"]);
+    const run = await waitBg(dir);
+    assert.deepEqual(run?.done, ["소개 영상.mp4"], `🔴 훅이 끝난 뒤 올리기가 이어지지 않았다: ${JSON.stringify(run)}`);
+    assert.equal(Buffer.byteLength(SERVER["소개 영상.mp4"]?.body || ""), INLINE + 1);
+    ok("큰 파일을 남은 시간 안에 못 올림 → «뒤에서 올리는 중» 으로 알림 · 훅이 끝난 뒤에도 끝까지 올림");
+  }
+
+  // ── 🔴 서버 상한(1GB)을 넘는 파일은 보내지 않고, 답에 적었으면 턴을 한 번 붙잡는다 ──
+  //  상한을 환경 변수로 26MiB 로 낮춰 잰다(1GB 짜리 파일을 만들지 않는다).
+  {
+    reset();
+    const CAP = { LIVELY_PUSH_BIG_MAX_BYTES: String(26 * MIB) };
     const dir = await mkProj("answer-too-big", { project_id: PROJECT_ID, sync: "both", last_pull: Date.now() }, { "작은문서.md": "x" });
     const big = path.join(dir, "소개 영상.mp4");
-    await fsp.writeFile(big, "");
-    await fsp.truncate(big, 25 * 1024 * 1024 + 1);   // 내용 없이 크기만(읽지 않는다 — 상한을 넘으면 올리지 않는다)
-    const out = await runHook(dir, null, stopWith(`영상은 ${big} 에 있습니다.`));
+    await mkBig(big, 26 * MIB + 1);
+    const out = await runHook(dir, null, stopWith(`영상은 ${big} 에 있습니다.`), CAP);
     const b = blockOf(out);
     assert.ok(b, `서버에 없는 파일을 답에 적었는데 붙잡지 않았다 — stdout: ${JSON.stringify(out)}`);
     assert.ok(String(b?.reason).includes(big), `이유 글에 그 경로가 없다: ${b?.reason}`);
-    assert.match(String(b?.reason), /25MiB/, "왜 서버에 없는지(크기 상한)를 말해야 한다");
+    assert.match(String(b?.reason), /26MiB 를 넘는/, "왜 서버에 없는지(서버 상한)를 말해야 한다");
     assert.match(String(b?.reason), /누르면 열리지 않/, "사람이 눌러도 안 열린다는 사실을 말해야 한다");
-    assert.deepEqual(puts.map((x) => x.path), ["작은문서.md"], "큰 파일은 올리지 않는다(다른 문서는 그대로 올린다)");
+    assert.deepEqual(puts.map((x) => x.path), ["작은문서.md"], "상한을 넘는 파일은 올리지 않는다(다른 문서는 그대로 올린다)");
     assert.deepEqual((upOf(dir).unopenable || []).map((x) => x.path), ["소개 영상.mp4"], "기록(sync-up.json)에도 남아야 한다");
     // 이미 한 번 이어 간 턴이면 다시 붙잡지 않는다(끝없이 붙잡아 토큰을 태우지 않는다). 기록은 그대로 남긴다.
-    const out2 = await runHook(dir, null, stopWith(`영상은 ${big} 에 있습니다.`, { stop_hook_active: true }));
+    const out2 = await runHook(dir, null, stopWith(`영상은 ${big} 에 있습니다.`, { stop_hook_active: true }), CAP);
     assert.equal(out2.trim(), "", "🔴 stop_hook_active 인데 또 붙잡았다");
     assert.equal(upOf(dir).unopenable?.length, 1, "붙잡지 않아도 기록은 남는다");
     // 답을 판정하지 않는 판(PostToolUse)이 기록을 덮어도 **아직 서버에 없는 것은 이어 적는다** — 지우면 `lively status` 가 깨끗해 보인다.
@@ -550,7 +804,7 @@ try {
     // 느린 러너에서 직전 판의 훑기가 길면 자기제한이 걸려 PostToolUse 판이 기록을 다시 쓰지 않는다 — 상태 파일을 지워 자기제한 밖에서 돌린다.
     const clearPushState = () => fsp.rm(path.join(HOOK_TMP, "lively-hooks"), { recursive: true, force: true });
     await clearPushState();
-    const out3 = await runHook(dir, null, { hook_event_name: "PostToolUse" });
+    const out3 = await runHook(dir, null, { hook_event_name: "PostToolUse" }, CAP);
     assert.ok(puts.some((x) => x.path === "다음문서.md"), "PostToolUse 판이 새 문서를 올리지 않았다(이 단언의 전제)");
     assert.deepEqual((upOf(dir).unopenable || []).map((x) => x.path), ["소개 영상.mp4"], "🔴 PostToolUse 판이 «서버에 없는 파일» 기록을 지웠다");
     assert.equal(out3.trim(), "", "PostToolUse 판은 stdout 에 쓰지 않는다");
@@ -558,25 +812,24 @@ try {
     await fsp.rm(big);
     await fsp.writeFile(path.join(dir, "그다음문서.md"), "또 만든 문서");
     await clearPushState();
-    await runHook(dir, null, { hook_event_name: "PostToolUse" });
+    await runHook(dir, null, { hook_event_name: "PostToolUse" }, CAP);
     assert.deepEqual(upOf(dir).unopenable, [], "로컬에서 없어진 파일이 기록에 남았다");
-    ok("🔴 답에 적힌 파일이 25MiB 초과 → decision:block(경로 · 까닭) + 기록 · stop_hook_active 면 안 붙잡음 · 다른 판이 기록을 지우지 않음");
+    ok("🔴 답에 적힌 파일이 서버 상한 초과 → decision:block(경로 · 까닭) + 기록 · stop_hook_active 면 안 붙잡음 · 다른 판이 기록을 지우지 않음");
   }
 
-  // ── 🔴 25MiB 를 넘는 파일의 **옛 판**이 서버에 있어도 알린다 — 사람은 그 경로에서 옛 판을 연다 ──
+  // ── 🔴 서버 상한을 넘는 파일의 **옛 판**이 서버에 있어도 알린다 — 사람은 그 경로에서 옛 판을 연다 ──
   {
     reset();
     const lastPull = Date.now();
     SERVER = { "소개 영상.mp4": { body: "옛 영상", mtime: lastPull - 9000 } };
     const dir = await mkProj("answer-too-big-stale", { project_id: PROJECT_ID, sync: "both", last_pull: lastPull }, {});
     const big = path.join(dir, "소개 영상.mp4");
-    await fsp.writeFile(big, "");
-    await fsp.truncate(big, 25 * 1024 * 1024 + 1);
-    const out = await runHook(dir, null, stopWith(`다시 만든 영상: ${big}`));
+    await mkBig(big, 26 * MIB + 1);
+    const out = await runHook(dir, null, stopWith(`다시 만든 영상: ${big}`), { LIVELY_PUSH_BIG_MAX_BYTES: String(26 * MIB) });
     assert.equal(puts.length, 0);
-    assert.match(blockOf(out)?.reason || "", /25MiB/, `서버에 옛 판이 있는데 알리지 않았다 — stdout: ${JSON.stringify(out)}`);
+    assert.match(blockOf(out)?.reason || "", /26MiB 를 넘는/, `서버에 옛 판이 있는데 알리지 않았다 — stdout: ${JSON.stringify(out)}`);
     assert.match(blockOf(out)?.reason || "", /서버에는 다른 판/);
-    ok("🔴 답에 적힌 25MiB 초과 파일의 옛 판이 서버에 있음 → 붙잡아 알림(다른 판이 열린다)");
+    ok("🔴 답에 적힌 서버 상한 초과 파일의 옛 판이 서버에 있음 → 붙잡아 알림(다른 판이 열린다)");
   }
 
   // ── 🔴 답에 적혔어도 «중앙에서 지운 문서» 는 되살리지 않는다 ──

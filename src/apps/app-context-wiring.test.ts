@@ -77,7 +77,7 @@ t("C6 범위를 못 지키는 도구 목록 — 실제 도구를 가리키고 ·
     "org_manager_findings", "org_manager_finding_report", "org_manager_finding_resolve", "org_manager_findings_apply", "org_classifier_list",
     "org_token_mint_self", "org_token_mint", "device_approve", "app_server_token_mint", "broker_run", "delegate_run", "delegate_logs", "delegate_status",
     "cron_set", "cron_run_now", "cron_list", "me_liv_open", "project_chat_turn", "project_chat_get",
-    "collect_claude_run", "collect_claude_run_get", "collect_unit_listing", "org_collector_preview", "org_connector_run_log", "org_slack_collect_set", "org_google_collect",
+    "collect_claude_run", "collect_claude_run_get", "collect_unit_listing", "org_collector_preview", "org_connector_run_log", "org_slack_collect_set", "org_slack_disconnect", "org_google_collect",
     "me_welcome_apply", "me_welcome_progress", "me_liv_session"];   // (#6237) 분석 문(me_welcome_analyze · _read)은 걷었다 — 남은 처음 설정 문
   for (const name of mustDeny) {
     assert.ok(known.has(name), `짚은 도구가 표면에 없다(이름이 바뀌었나): ${name}`);

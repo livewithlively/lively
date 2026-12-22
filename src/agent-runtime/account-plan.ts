@@ -7,6 +7,7 @@
 //   · Anthropic: 제3자가 사용자를 대신해 Free · Pro · Max 자격으로 요청을 보내는 것을 허용하지 않는다(code.claude.com/docs/en/legal-and-compliance).
 //   · OpenAI: 계정은 만든 사람만 쓴다(help.openai.com/en/articles/10471989).
 //   그래서 주인이 허락해도 «주인이 직접 시킨 일» 과 «주인이 만든 정기 업무» 까지다. 여럿이 부르는 에이전트에는 공용 키나 공용 구독을 지정한다.
+import { linkedSource } from "../ai-runs/plan.js";
 import type { AccountRef, AccountUse, AvailabilityCode, ExecutionAvailability, Requester, RunAccountRef } from "./contract.js";
 import { AUTH_FAIL_RE } from "../agent-jobs/plan.js";
 import { quotaHoldUntil } from "../scheduler/actions/quota-hold.js";
@@ -30,25 +31,12 @@ export function accountRefError(a: unknown): string | null {
 
 /** 이 요청이 주인에게 어떤 쓰임인가. 주인이 직접 시킨 것도 주인이 만든 정기 업무도 아니면 null — 그 계정을 쓸 수 없다. */
 export function useOf(owner: string, r: Requester): AccountUse | null {
-  if (r.trigger === "schedule" || r.trigger === "event") return r.createdBy === owner ? "own_schedules" : null;
+  if (r.trigger === "schedule") return r.createdBy === owner ? "own_schedules" : null;
+  //  신호 — createdBy 는 경로를 만든 사람이지 글을 쓴 사람이 아니다. 주인이 허락한 것은 «내가 만든 정기 업무» 이고 남의 봇 글이 아니라서, 그 계정으로 돌리지 않는다(#6666 — 도구 · 컴퓨터와 같은 자다).
+  if (r.trigger === "event") return null;
   //  앱 · 다른 에이전트가 주인의 이름으로 부른 것은 주인이 직접 시킨 일이 아니다.
   if (r.trigger === "app_call") return null;
   return r.actor.kind === "person" && r.actor.assurance === "proven" && r.actor.memberId === owner ? "own_requests" : null;
-}
-
-/**
- * 등록 에이전트의 실행(지금 깨우기 · 정기 · 앱 · 다리)을 맡긴 쪽 — 접수하는 쪽이 아는 사실만으로 짓는다. 짐작이 섞이는 자리는 개인 계정을 쓰지 못하는 쪽으로 적는다:
- *  다리의 사람은 메신저 계정이 이메일로 이어진 것이라 matched, 앱이 부른 것은 app_call 이다.
- */
-export function requesterOfAgentRun(o: { trigger: "now" | "schedule" | "bridge" | "app"; member: string | null; appId: string | null; createdBy: string | null; external?: boolean; signal?: boolean }): Requester {
-  const person = (standing: "member" | "external", assurance: "proven" | "matched" | "none", system: string): Requester["actor"] =>
-    ({ system, externalId: o.member ?? "unknown", kind: "person", memberId: standing === "member" ? o.member : null, standing, assurance });
-  const machine: Requester["actor"] = { system: "lively", externalId: "schedule", kind: "automation", memberId: null, standing: "unknown", assurance: "none" };
-  if (o.trigger === "schedule") return { actor: machine, trigger: "schedule", createdBy: o.createdBy, appId: null };
-  if (o.trigger === "bridge" && o.signal) return { actor: { ...machine, externalId: "signal" }, trigger: "event", createdBy: null, appId: null };
-  if (o.trigger === "bridge") return { actor: o.external || !o.member ? person("external", "none", "bridge") : person("member", "matched", "bridge"), trigger: "message", createdBy: null, appId: null };
-  const actor = o.member ? person("member", "proven", "lively") : person("external", "none", "lively");
-  return o.trigger === "app" ? { actor, trigger: "app_call", createdBy: null, appId: o.appId } : { actor, trigger: "manual", createdBy: null, appId: null };
 }
 
 /** 로그인 · 키가 틀려 실패한 뒤 다시 해 볼 때까지 — 다시 로그인했는지 알 길이 없어 잠시만 막는다. */
@@ -84,7 +72,7 @@ const READY: ExecutionAvailability = Object.freeze({ available: true, code: "rea
 /** 지금 이 에이전트를 이 요청으로 돌릴 수 있나. 문장에는 주인의 이름 · id 를 싣지 않는다(대화에 다른 사람이 있을 수 있다). */
 export function judgeAccount(f: AccountFacts): ExecutionAvailability {
   if (f.surface === false) return no("executor_off", "이 워크스페이스에는 에이전트를 띄울 자리가 없어요.", { who: "admin", text: "관리자가 에이전트 작업(LIVELY_AGENT_JOBS=docker)을 켭니다" });
-  if (f.account.provider !== "anthropic") return no("unsupported", "지금은 이 종류의 계정으로 에이전트를 돌릴 수 없어요.", { who: "admin", text: "관리자가 Claude 계정이나 워크스페이스 API 키를 지정합니다" });
+  if (f.account.provider !== "anthropic" && !(f.account.provider === "openai" && (f.account.kind === "member" || (f.account.kind === "service_seat" && linkedSource(f.account.memberId) === "codex")))) return no("unsupported", "지금은 이 종류의 계정으로 에이전트를 돌릴 수 없어요.", { who: "admin", text: "관리자가 Claude 계정이나 워크스페이스 API 키를 지정합니다" });
   if (f.surface === null) return UNKNOWN;
   const limited = f.limitedUntil !== null && f.now < f.limitedUntil;
   const refused = f.loginFailedAt !== null && f.now - f.loginFailedAt < LOGIN_RETRY_MS;
@@ -96,6 +84,7 @@ export function judgeAccount(f: AccountFacts): ExecutionAvailability {
   }
   if (f.account.kind === "service_seat") {
     if (f.seatOn === null) return UNKNOWN;
+    if (!f.seatOn && linkedSource(f.account.memberId)) return no("login_required", "팀용으로 승격한 연결이 바뀌었어요. 다시 연결하고 승격해 주세요.", SHARED_FIX);
     if (!f.seatOn) return no("consent_required", "이 에이전트의 공용 구독을 지금은 쓸 수 없어요.", { who: "admin", text: "관리자의 승인과 그 계정 주인의 동의가 모두 있어야 합니다" });
     //  공용 구독은 구성원의 요청과 자동화에만 쓴다(앱 AI 실행의 공용 시트와 같은 규칙).
     const r = f.requester;
@@ -107,6 +96,9 @@ export function judgeAccount(f: AccountFacts): ExecutionAvailability {
     if (!f.ownerActive) return no("no_account", "이 에이전트에 지정한 계정을 더는 쓸 수 없어요.", { who: "admin", text: "관리자가 다른 계정을 지정합니다" });
     if (!f.uses.length) return no("consent_required", "이 에이전트에 지정한 계정의 주인이 아직 허락하지 않았어요.", { who: "account_owner", text: "계정 주인이 에이전트 설정에서 사용을 허락합니다" });
     const use = f.requester ? useOf(f.account.memberId, f.requester) : null;
+    if (f.account.provider === "openai" && (!f.uses.includes("own_schedules") || (f.requester && use !== "own_schedules"))) {
+      return no("use_not_allowed", "내 ChatGPT 계정은 내가 만든 정기 업무에만 쓸 수 있어요.");
+    }
     if (f.requester && !use) return no("use_not_allowed", "이 에이전트는 계정 주인이 직접 시킨 일만 할 수 있어요.", { who: "admin", text: TEAM_ACCOUNT });
     if (use && !f.uses.includes(use)) {
       return no("use_not_allowed", use === "own_schedules" ? "계정 주인이 정기 업무에는 이 계정을 쓰지 않기로 했어요." : "계정 주인이 직접 시키는 일에는 이 계정을 쓰지 않기로 했어요.",
@@ -114,7 +106,7 @@ export function judgeAccount(f: AccountFacts): ExecutionAvailability {
     }
   }
   const who = f.account.kind === "member" ? "account_owner" as const : "admin" as const;
-  const relogin = { who, text: "그 계정으로 Claude 에 다시 로그인합니다" };
+  const relogin = { who, text: f.account.provider === "openai" ? "자동 실행 업무에서 내 ChatGPT 계정을 다시 연결합니다" : "그 계정으로 Claude 에 다시 로그인합니다" };
   if (f.login === false || refused) return no("login_required", "이 에이전트에 지정한 계정의 로그인이 없거나 만료됐어요.", relogin);
   if (f.login === null) return UNKNOWN;
   if (limited) return no("limit_reached", "이 에이전트에 지정한 계정의 사용 한도가 찼어요.", null, f.limitedUntil);
@@ -155,7 +147,7 @@ const CREDIT_RETRY_MS = 60 * 60_000;
 /** 실패 글에서 계정 때문에 난 실패를 읽는다. 계정 탓이 아니면 null. */
 export function troubleOf(text: string | null | undefined, atMs: number): AccountTrouble | null {
   if (!text) return null;
-  if (/credit balance is too low/i.test(text)) return { kind: "limit", until: atMs + CREDIT_RETRY_MS };
+  if (text.includes("ChatGPT 사용 한도 초과") || /credit balance is too low/i.test(text)) return { kind: "limit", until: atMs + CREDIT_RETRY_MS };
   //  «You're out of extra usage» · «Your org is out of usage» — 한도 글과 달리 «hit your … limit» 이 없다. 풀리는 때가 적혀 있으면 그때까지, 없으면 한 시간 쉰다.
   const until = quotaHoldUntil(/\bout of (?:extra )?usage\b/i.test(text) ? `You've hit your limit · ${text}` : text, atMs);
   if (until !== null) return { kind: "limit", until };

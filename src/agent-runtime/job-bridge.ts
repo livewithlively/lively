@@ -1,19 +1,21 @@
 // 작업 컨테이너의 작업(agent-jobs) 쪽에서 에이전트 실행을 묻는 자리(#6667) — 돌려도 되나 · 판의 env · 도구 토큰 · 끝 알림.
 //  agent-jobs/live.ts 가 이 함수들만 부른다. 대화 실행의 작업은 구간 번호(org_agent_job.run_segment)로, 등록 에이전트의 작업은 record_agent 로 알아본다.
+import { parseCodexAuth } from "../org/credentials/codex-auth.js";
 import type { AgentJobRow } from "../agent-jobs/store.js";
-import { agentJobRecordAgent, agentJobRunSegment, agentJobSharedSeat } from "../agent-jobs/store.js";
-import { CONFIG_DIR_PLACEHOLDER } from "../agent-jobs/runner.js";
+import { agentJobMcpOnly, agentJobNode, agentJobRecordAgent, agentJobRunSegment, agentJobSharedSeat } from "../agent-jobs/store.js";
+import { CONFIG_DIR_PLACEHOLDER, type RunnerJob } from "../agent-jobs/runner.js";
 import { itemsPool } from "../db/client.js";
 import { HttpError } from "../http-error.js";
 import type { AgentAccounts } from "./account.js";
 import { accountOfJob, failureText } from "./job-executor.js";
 import type { RunSkill } from "./contract.js";
-import { doingText, outId } from "./plan.js";
+import { doingText, inId, outId } from "./plan.js";
 import { policyPort } from "./ports.js";
 import type { Runtime } from "./runtime.js";
-import { getSegment, setProxyToken } from "./store.js";
+import { getRun, getSegment, setProxyToken } from "./store.js";
 
-type Job = Pick<AgentJobRow, "id" | "account_kind" | "account_member">;
+type HomeFile = NonNullable<RunnerJob["home"]>[number];
+type Job = Pick<AgentJobRow, "id" | "account_kind" | "account_member" | "harness">;
 const accountOf = async (job: Job): Promise<ReturnType<typeof accountOfJob>> => accountOfJob(job, job.account_kind === "subscription" && (await agentJobSharedSeat(job.id)));
 
 /** 이 에이전트 작업을 아직 돌려도 되나 — 실행 계정의 지정이 바뀌었거나 허락이 거둬졌으면 던진다(배차 직전 · 도는 동안 감시가 부른다). */
@@ -35,6 +37,21 @@ export async function leasedEnv(memberId: string, lease: (memberId: string) => P
   };
 }
 
+/** 코덱스 실행 전용. 갱신 자격과 API 키는 내보내지 않는다. 만료 전에 끝낼 수 없는 작업은 시작하지 않는다. */
+export function codexScheduleEnv(raw: string | undefined, timeoutSec: number, now = Date.now()): Record<string, string> {
+  const info = parseCodexAuth(raw);
+  const auth = info?.mode === "chatgpt" && raw ? JSON.parse(raw) : null;
+  const t = auth?.tokens;
+  if (auth?.auth_mode !== "chatgpt" || typeof t?.id_token !== "string" || !t.id_token || !info?.accessExp || info.accessExp <= now + (timeoutSec + 60) * 1000) {
+    throw new Error("자동 실행 업무에서 ChatGPT 계정을 다시 연결해 주세요. 작업이 끝날 때까지 유효한 로그인이 필요합니다.");
+  }
+  return {
+    CODEX_HOME: CONFIG_DIR_PLACEHOLDER,
+    LVLY_JOB_CODEX_AUTH: JSON.stringify({ auth_mode: "chatgpt", tokens: { account_id: info.accountId, id_token: t.id_token, access_token: t.access_token, refresh_token: "" }, last_refresh: auth.last_refresh }),
+    OPENAI_API_KEY: "", CODEX_API_KEY: "", OPENAI_BASE_URL: "", CLAUDE_CODE_OAUTH_TOKEN: "", ANTHROPIC_API_KEY: "",
+  };
+}
+
 /** 대화 실행의 작업이면 그 구간. 아니면 null. */
 export async function segmentOfJob(jobId: number): Promise<{ segmentId: number; runId: string } | null> {
   const id = await agentJobRunSegment(jobId);
@@ -42,23 +59,38 @@ export async function segmentOfJob(jobId: number): Promise<{ segmentId: number; 
   return s ? { segmentId: s.id, runId: outId("r", s.run_id) } : null;
 }
 /** 이 작업의 도구 토큰 — 신원 모듈이 그 실행에 정한 신원과 지금의 도구 상한으로 굽는다. */
-export const mintConversationToken = (runId: string, ttlSec: number): Promise<{ token: string; tokenHash: string }> => policyPort().mintRunToken({ runId, ttlSec });
+export async function mintConversationToken(runId: string, ttlSec: number, session?: string | null): Promise<{ token: string; tokenHash: string }> {
+  const execution = await (await import("./transfer-control.js")).executionBinding(runId, session);
+  return policyPort().mintRunToken({ runId, ttlSec, ...(execution ? { execution } : {}) });
+}
 /**
  * 스킬의 설명을 모두 합쳐 이만큼까지 싣는다 — 설명은 모든 요청에 실리고 본문은 부를 때만 온다. 고르게 나눠 자른다(하네스에 맡기면 뒤의 스킬은 이름만 남는다).
  *  실측(2026-12-21, 매니지드 QA · claude 2.1.351): 자르지 않으면 기본 스킬만으로 4만 자가 매번 실렸다.
  */
 export const SKILL_LISTING_CHARS = 6000;
-/** 스킬 → 판이 깔 파일. 이름과 설명만 머리글로 싣는다. 사람의 작업 세션을 보고 쓴 절차도 있어, 여기에 없는 도구를 만났을 때 할 일을 앞에 적는다. */
-export function skillFiles(skills: readonly RunSkill[]): Array<{ id: string; md: string }> {
+/** 스킬 → 판이 깔 파일. 이름과 설명만 머리글로 싣는다. 사람의 작업 세션을 보고 쓴 절차도 있어, 내장 도구가 없는 실행이면 여기에 없는 도구를 만났을 때 할 일을 앞에 적는다. */
+export function skillFiles(skills: readonly RunSkill[], computer = false): Array<{ path: string; text: string }> {
   const max = Math.max(60, Math.min(600, Math.floor(SKILL_LISTING_CHARS / Math.max(skills.length, 1))));
   const short = (d: string): string => { const t = d.replace(/\s+/g, " ").trim(); return t.length <= max ? t : `${t.slice(0, max - 1)}…`; };
-  return skills.map((s) => ({ id: s.id, md: `---\nname: ${JSON.stringify(s.id)}\ndescription: ${JSON.stringify(short(s.description))}\n---\n\n${NO_TOOLS_HERE}\n\n${s.body.trim()}\n` }));
+  return skills.map((s) => ({ path: `skills/${s.id}/SKILL.md`, text: `---\nname: ${JSON.stringify(s.id)}\ndescription: ${JSON.stringify(short(s.description))}\n---\n\n${computer ? "" : `${NO_TOOLS_HERE}\n\n`}${s.body.trim()}\n` }));
 }
 const NO_TOOLS_HERE = "(이 실행에는 셸 · 파일 · 웹 도구가 없다. 아래 절차가 그것을 시키면 라이블리 도구로 할 수 있는 단계만 하고, 하지 못한 단계는 답에 적는다.)";
-/** 대화 실행의 작업에 깔 스킬 — 그 실행의 신원에 배정된 것. */
-export async function conversationSkills(jobId: number): Promise<Array<{ id: string; md: string }>> {
+/**
+ * 대화 실행의 작업에 깔 것 — 그 실행의 신원에 배정된 스킬. 컴퓨터를 쓰는 실행이면 서브에이전트 · 커맨드 · 훅과 브라우저도.
+ *  내장 도구가 없는 실행에는 스킬만 온다(서브에이전트 · 커맨드 · 훅은 셸과 파일을 전제로 쓴 것이다).
+ */
+export async function conversationKit(jobId: number): Promise<{ files: Array<{ path: string; text: string }>; hooks: Record<string, unknown> | null; browser: { keep: boolean } | null; home?: HomeFile[] }> {
   const s = await segmentOfJob(jobId);
-  return s ? skillFiles(await policyPort().runSkills(s.runId)) : [];
+  if (!s) return { files: [], hooks: null, browser: null };
+  const p = policyPort(), computer = !(await agentJobMcpOnly(jobId)), skills = skillFiles(await p.runSkills(s.runId), computer);
+  if (!computer) return { files: skills, hooks: null, browser: null };
+  const more = (await p.runKit?.(s.runId)) ?? { files: [], hooks: null };
+  //  git 자격은 홈이 새로 만들어지는 컨테이너에만 넘긴다 — 노드의 홈은 사람의 것이고, 거기에는 그 컴퓨터에 이미 있는 자격이 있다.
+  const [{ memberOfAgentKey }, { gitHomeFiles }] = await Promise.all([import("../v6/record/agent-member.js"), import("../org/credentials/git-credential-materialize-gateway.js")]);
+  const member = (await agentJobNode(jobId)) ? null : await memberOfAgentKey(await agentJobRecordAgent(jobId));
+  //  앱이 부탁한 일에는 자격을 싣지 않는다 — 답을 앱이 받아 가므로 부탁 글로 토큰을 꺼낼 수 있다(capabilities/agent-git). 실행이 없으면 싣지 않고, 읽다가 실패하면 그 작업이 뜨지 않는다.
+  const run = member ? await getRun(itemsPool, inId("r", s.runId)!) : null, keys = !!run && run.requester.trigger !== "app_call";
+  return { files: [...skills, ...more.files], hooks: more.hooks, browser: { keep: true }, ...(member ? { home: await gitHomeFiles(member, keys) } : {}) };
 }
 /** 공용 키로 도는 구간의 프록시 토큰을 새로 달고 그 env 를 준다. */
 export async function conversationProxyEnv(segmentId: number, at: { gateway: string; workspace: string | null }): Promise<Record<string, string>> {

@@ -38,7 +38,7 @@ await policyWorld("access_policy", async ({ D1, P, T1, U1, U1_MATCHED, U2, U3_CO
   chk("P1 도구 — 손발 · 기록 도구 · 청하는 도구가 있고 관리 도구는 없다", ["knowledge_get", "decision_record", "access_request"].every((t) => pol1.tools.includes(t)) && !pol1.tools.some((t) => /^org_|^me_|secret|^cron_|^browser_/.test(t)), pol1.tools);
   const again = await open({ run: p1.id });
   chk("P1 다시 물어도 같은 판 · 같은 답", again.r.ok && again.r.policy.version === pol1.version && J(again.r.policy.tools) === J(pol1.tools), [pol1.version, again.r.policy?.version]);
-  chk("P1 지시 — 이름 · 역할 · 자리의 주의 · 권한을 청하는 법이 실리고 시각은 없다", /«리브»/.test(pol1.instructions) && /여럿이 함께 보는 자리/.test(pol1.instructions) && /access_request/.test(pol1.instructions) && /코드를 고치거나 배포하는 일은 하지 못한다/.test(pol1.instructions) && /이름을 모르면 하려는 일을 적어/.test(pol1.instructions) && !/\d{4}-\d{2}-\d{2}/.test(pol1.instructions), pol1.instructions.slice(0, 500));
+  chk("P1 지시 — 이름 · 역할 · 자리의 주의 · 권한을 청하는 법이 실리고 시각은 없다", /«리브»/.test(pol1.instructions) && /여럿이 함께 보는 자리/.test(pol1.instructions) && /access_request/.test(pol1.instructions) && /코드를 고치는 일도 한다/.test(pol1.instructions) && /이름을 모르면 하려는 일을 적어/.test(pol1.instructions) && !/\d{4}-\d{2}-\d{2}/.test(pol1.instructions), pol1.instructions.slice(0, 500));
   const p2 = await open({ agent: "closed" }), p2none = await open({ agent: "nobody" });
   chk("P2 고른 에이전트가 우선한다 · 없는 에이전트를 기본으로 바꿔 답하지 않는다", p2.r.ok && p2.r.policy.agent.key === "closed" && !p2none.r.ok && p2none.r.code === "policy_denied", [p2.r.policy?.agent, p2none.r]);
   await define(W1, { key: "closed", stage: "paused" });
@@ -78,16 +78,19 @@ await policyWorld("access_policy", async ({ D1, P, T1, U1, U1_MATCHED, U2, U3_CO
   chk("P4 꺼진 워크스페이스 → off", !p4o.r.ok && p4o.r.code === "off", p4o.r);
 
   const who = async (o) => (await open(o)).r;
+  const ROUTE = { actor: { system: "slack", externalId: "B1", kind: "automation", memberId: null, standing: "unknown", assurance: "none" }, trigger: "event", createdBy: null, appId: null };   // 봇을 못 박지 않은 경로의 신호
   const p5 = {
     outside: await who({ agent: "closed", actor: U2 }), gone: await who({ actor: { ...U1, memberId: "gone" } }), colleague: await who({ actor: U3_COLLEAGUE }), colleagueOk: await who({ actor: U3_COLLEAGUE, agent: "open-out" }),
     external: await who({ actor: U4_EXTERNAL, agent: "open-out" }), app: await who({ requester: { actor: U1, trigger: "app_call", createdBy: null, appId: "some-app" } }),
     cronGone: await who({ requester: { actor: { system: "lively", externalId: "cron:1", kind: "automation", memberId: null, standing: "unknown", assurance: "none" }, trigger: "schedule", createdBy: "gone", appId: null }, mode: "autonomous" }),
     cronOwn: await who({ requester: { actor: { system: "lively", externalId: "agent:liv:daily", kind: "agent", memberId: null, standing: "unknown", assurance: "none" }, trigger: "schedule", createdBy: null, appId: null }, mode: "autonomous" }),
+    signal: await who({ requester: { ...ROUTE, createdBy: "boss" }, mode: "autonomous" }), signalNobody: await who({ requester: ROUTE, mode: "autonomous" }), signalGone: await who({ requester: { ...ROUTE, createdBy: "gone" }, mode: "autonomous" }),
+    signalSays: await who({ requester: { ...ROUTE, createdBy: "boss", trigger: "message" } }),
     cronWho: await who({ requester: { actor: { system: "slack", externalId: "B1", kind: "bot", memberId: null, standing: "unknown", assurance: "none" }, trigger: "event", createdBy: null, appId: null }, mode: "autonomous" }),
   };
-  chk("P5 맡길 수 없는 쪽 — 관계 밖 · 떠난 사람 · 가입 전 동료 · 다른 조직 · 부를 수 없는 앱 · 만든 사람이 떠난 업무 · 누가 만들었는지 모르는 신호",
-    ["outside", "gone", "colleague", "external", "app", "cronGone", "cronWho"].every((k) => !p5[k].ok && p5[k].code === "not_allowed"), p5);
-  chk("P5 맡길 수 있는 쪽 — 바깥 사람을 받기로 한 에이전트의 동료 · 에이전트 자신의 리듬", p5.colleagueOk.ok && p5.colleagueOk.policy.identity.kind === "agent" && p5.cronOwn.ok, [p5.colleagueOk, p5.cronOwn]);
+  chk("P5 맡길 수 없는 쪽 — 관계 밖 · 떠난 사람 · 가입 전 동료 · 다른 조직 · 부를 수 없는 앱 · 만든 사람이 떠난 업무 · 누가 만든 경로인지 모르거나 만든 사람이 떠난 신호 · 대화인 척하는 봇",
+    ["outside", "gone", "colleague", "external", "app", "cronGone", "cronWho", "signalNobody", "signalGone", "signalSays"].every((k) => !p5[k].ok && p5[k].code === "not_allowed"), p5);
+  chk("P5 맡길 수 있는 쪽 — 바깥 사람을 받기로 한 에이전트의 동료 · 에이전트 자신의 리듬 · 관리자가 만든 경로의 신호", p5.colleagueOk.ok && p5.colleagueOk.policy.identity.kind === "agent" && p5.cronOwn.ok && p5.signal.ok && p5.signal.policy.identity.kind === "agent", [p5.colleagueOk, p5.cronOwn, p5.signal]);
 
   // ══════════ T1 · P6 ══════════
   const run = await open(), tok = await token(run.id);
@@ -410,7 +413,7 @@ await policyWorld("access_policy", async ({ D1, P, T1, U1, U1_MATCHED, U2, U3_CO
   await own.query(`UPDATE org_member SET role = 'guest', grants = '{}'::jsonb WHERE id = 'visitor'`);   // 이 시험은 구성원 표가 워크스페이스 공용이라 저장 함수가 역할 칸을 못 찾는다
   const peopleTok = (await inW(W1, () => mintToken({ userId: "newbie", memberId: "newbie", scopes: ["items", "context", "memory", "code", "db"], followMemberScopes: true, expiresInSec: 600, label: "새 사람의 세션" }, "pgt"))).token, theirs = await listed(peopleTok);
   await define(W1, { key: "liv", like_member: true, requesters: [{ kind: "all" }, { kind: "external" }] });
-  const rl2 = await open({ conv: "l2" }), tl2 = await token(rl2.id), RUN_ONLY = ["access_request", "conversation_ask"], over = rl2.r.policy.tools.filter((t) => !theirs.includes(t) && !RUN_ONLY.includes(t));
+  const rl2 = await open({ conv: "l2" }), tl2 = await token(rl2.id), RUN_ONLY = ["access_request", "conversation_ask", "conversation_agent"], over = rl2.r.policy.tools.filter((t) => !theirs.includes(t) && !RUN_ONLY.includes(t));
   chk("★ L1 새 구성원의 AI 에게 없는 도구는 하나도 갖지 않는다", theirs.length > 300 && over.length === 0, [theirs.length, over]);
   const area = await inW(W1, () => createProjectList({ name: "시험 영역" }, { actor: "boss" })); await inW(W1, () => createCategory({ key: "ltest", name: "시험" }, { actor: "boss" }));
   const listedP = await callIt(tl2, "project_list_v6", {}), madeP = await callIt(tl2, "project_create_v6", { name: "리브가 만든 것", list_id: area.id }), pid = Number(madeP.json?.project?.id), madeT = await callIt(tl2, "task_create_v6", { projectId: pid, name: "할 일 하나" });

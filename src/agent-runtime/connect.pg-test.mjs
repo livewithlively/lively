@@ -12,6 +12,7 @@
 //   I14 부분 답 — 도는 중에 본인만 볼 자료를 읽으면 그 순간부터 채널에 보이지 않는다
 //   I13 신원에 배정된 스킬이 판에 실린다 — 채널은 리브의 것만, 허락한 개인 대화는 본인의 것까지 · 금지 · 짝훅 · 다른 하네스 · 사람만 부르는 스킬은 빠진다
 import http from "node:http";
+import { readFileSync } from "node:fs";
 import express from "express";
 import { flowTest, J, until } from "../messenger/test-world.mjs";
 
@@ -50,7 +51,7 @@ await flowTest("cn", async ({ chk, slack, owner, W1, W2, T1, T2, withTenant, men
     await add("sk-common"); await add("sk-mine", { to: ["u1"] }); await add("sk-codex", { harness: "codex" }); await itemsPool.query(`INSERT INTO org_hook(id, event) VALUES ('pgt-hook','PreToolUse')`); await add("sk-hook", { hook: "pgt-hook" }); await add("sk-human", { fm: { "disable-model-invocation": true } }); await add("sk-barred");
     await (await at("org/store/harness-rules.js")).setHarnessRule({ kind: "skill", id: "sk-barred", subject: { kind: "agent", id: liv.key } }, "forbid", null, { actor: "pgt" });
   });
-  const skillsOf = (p) => (p.skills ?? []).map((s) => s.id).filter((x) => x.startsWith("sk-")).sort().join();
+  const skillsOf = (p) => (p.files ?? []).map((f) => /^skills\/([^/]+)\/SKILL\.md$/.exec(f.path)?.[1] ?? "").filter((x) => x.startsWith("sk-")).sort().join();
 
   /** 다음에 뜬 판의 첫 말 — 받은 것(지시 · 도구 토큰)과 그 뒤의 말을 할 손을 준다. */
   let seen = 0;
@@ -138,6 +139,50 @@ await flowTest("cn", async ({ chk, slack, owner, W1, W2, T1, T2, withTenant, men
 
   chk("I13 신원에 배정된 스킬이 판에 실린다 — 채널과 허락 전 1:1 은 리브의 것만, 허락한 1:1 은 본인의 것까지", chan === "sk-common" && skillSeen.shy === "sk-common" && skillSeen.own === "sk-common,sk-mine", { chan, ...skillSeen });
 
+  // 운영 실행 경로를 거친다. 모델이 호출할 동작만 직접 보내며 실제 슬랙에 게시하지 않는다.
+  {
+    await inT(() => itemsPool.query(`INSERT INTO agent(key, name, sponsor_member, stage, created_by, requesters)
+      VALUES ('raon','라온','boss','working','boss','[{"kind":"member","id":"u1"}]'),
+             ('locked','비공개','boss','working','boss','[{"kind":"member","id":"boss"}]')`));
+    const path = "/api/ui/agent-runs/relay", root = slack.newTs();
+    await mention("U0000001", "라온이나와봐", { ts: root });
+    const first = await pane(), list = await first.call("POST", path, {mode:"list"});
+    const denied = await first.call("POST", path, {mode:"handoff", agent:"locked"});
+    chk("I16 대화를 맡긴 사람에게 허용된 후보만 보이고 나머지는 거절한다", list.j?.agents?.some(a => a.key === "raon") && !list.j.agents.some(a => a.key === "locked") && denied.s === 409, [list.s, list.j?.agents, denied.s]);
+    const accepted = await first.call("POST", path, {mode:"handoff", agent:"raon"});
+    chk("I16 대화 실행 토큰으로만 인계 요청", accepted.j?.relayed === true, [accepted.s, accepted.j?.code]);
+    await first.end("인계했습니다.");
+    if (accepted.j?.relayed) {
+      const next = await pane(), actor = await who(next);
+      const photos = await inT(async () => (await itemsPool.query(`SELECT a.key, m.avatar FROM agent a JOIN org_member m ON m.id=a.member_id AND m.tenant_id=a.tenant_id WHERE a.key IN ('raon',$1)`, [liv.key])).rows);
+      const { raster } = await at("messenger/slack/profile.js");
+      const { agentAvatar } = await at("v6/record/agent-avatar.js");
+      const mascot = readFileSync(new URL("../../public/media/liv-avatar.webp", import.meta.url));
+      chk("I16 대상의 실제 신원과 독립된 프로필", actor === "agent-raon" && next.prompt.includes("라온이나와봐") &&
+        photos.length === 2 && raster(photos.find(p => p.key === liv.key)?.avatar)?.bytes.equals(mascot) &&
+        photos.find(p => p.key === "raon")?.avatar === agentAvatar("raon"), [actor, photos.map(p => p.avatar?.length)]);
+      await next.end("라온이 왔어요.");
+      const out = await shown("C1", root, "라온이 왔어요");
+      chk("I16 같은 스레드에 라온 답변이 한 번만 달린다", out.filter(t => t.includes("라온이 왔어요")).length === 1, out.length);
+    }
+  }
+  {
+    const root = slack.newTs(), path = "/api/ui/agent-runs/relay";
+    await mention("U0000001", "라온에게 물어보고 네가 정리해줘", { ts: root });
+    const first = await pane(), accepted = await first.call("POST", path, { mode: "consult", agent: "raon" });
+    await first.end("의견 요청");
+    chk("I17 실제 실행 토큰으로 자문 요청", accepted.j?.relayed === true, accepted.s);
+    if (accepted.j?.relayed) {
+      const other = await pane(), blocked = await other.call("POST", path, { mode: "handoff", agent: liv.key });
+      chk("I17 자문은 라온 신원으로 실행하고 다시 인계할 수 없다", await who(other) === "agent-raon" && blocked.s === 403, blocked.s);
+      await other.end("자문 전용 숫자 47123");
+      const again = await pane();
+      chk("I17 원래 담당자만 결과를 받는다", (await who(again)) === "agent-" + liv.key && again.prompt.includes("47123"));
+      await again.end("정리 결과 88");
+      const out = await shown("C1", root, "정리 결과 88");
+      chk("I17 스레드에는 종합한 결과만 나온다", !J(out).includes("47123") && out.filter(x => x.includes("정리 결과 88")).length === 1, out.length);
+    }
+  }
   // ── I9 다른 앱의 보내기 ──
   { const { appCallGrant, APP_CALL_TOOLS } = await at("apps/manifest.js"), man = { id: "crm", title: "고객 관리", version: "1.0.0", permissions: { scopes: ["memory"], app_calls: ["messenger.send"] } }, asApp = { userId: "u1", email: "", scopes: ["memory"], projects: ["*"], appId: "crm" };
     await inT(async () => { await itemsPool.query(`INSERT INTO org_app(id, title, version, manifest, source, status, enabled, visibility) VALUES ('crm','고객 관리','1.0.0',$1::jsonb,'{"kind":"inline"}'::jsonb,'active',true,'all')`, [J(man)]); await itemsPool.query(`INSERT INTO org_app_grant(app_id, member_id, scopes, tools, granted_by) VALUES ('crm','u1','["memory"]'::jsonb,$1::jsonb,'u1')`, [J([...APP_CALL_TOOLS])]); });

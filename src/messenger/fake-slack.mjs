@@ -84,6 +84,11 @@ export class FakeSlack {
         const ims = [...new Set(this.msgs.filter((m) => m.channel.startsWith("D")).map((m) => m.channel))].map((id) => ({ id, is_im: true, user: `U${id.slice(1)}` }));
         return { ok: true, channels: b.types === "im" ? ims : [], response_metadata: { next_cursor: "" } };
       }
+      //  자리에 있는 사람 — 적어 두지 않은 자리는 모두가 있다. 배열의 배열이면 쪽을 나눈 것이다.
+      case "conversations.members": {
+        const m = this.channels[b.channel]?.members ?? Object.keys(this.people), pages = Array.isArray(m[0]) ? m : [m], i = Number(b.cursor || 0);
+        return this.channels[b.channel] ? { ok: true, members: pages[i], response_metadata: { next_cursor: i + 1 < pages.length ? String(i + 1) : "" } } : { ok: false, error: "channel_not_found" };
+      }
       case "conversations.info": return this.channels[b.channel] ? { ok: true, channel: { id: b.channel, ...this.channels[b.channel] } } : { ok: false, error: "channel_not_found" };
       case "conversations.replies": case "conversations.history": {
         const list = this.msgs.filter((m) => m.channel === b.channel && !m.deleted && (method.endsWith("history") ? !m.thread : m.thread === b.ts || m.ts === b.ts)

@@ -17,8 +17,9 @@ import { DEFAULT_BRIDGE_EVENTS } from "../../org/bridge/slack/plan.js";
 import { getBridge, upsertBridge } from "../../org/bridge/store.js";
 import { DEFAULT_SETTINGS } from "../decide.js";
 import { openInstallation } from "../installation.js";
+import { installerText, notReadyWhy } from "../link.js";
 import { runtimePort } from "../runtime.js";
-import { accountText, HELLO, HELLO_NOT_READY, SORRY } from "../texts.js";
+import { HELLO, HELLO_NOT_READY } from "../texts.js";
 import { clearSlackInstallations } from "./installation.js";
 
 /** state 의 쓰임 — 다른 연결의 state 를 설치에 쓰지 못한다. */
@@ -84,15 +85,21 @@ export async function completeSlackAgentInstall(stateToken: string, access: unkn
   if (saveData && data) await saveData(data);
   await reconcileBridges(undefined, { fresh: true }).catch(() => undefined);   // 다음 정비가 다시 한다
   logger.info({ bridge: id, team: i.team.id, by: st.m, again: !!prev }, "[messenger] 슬랙 앱을 설치했다");
-  const greeted = !withData && i.installer && !prev?.enabled ? await greet(id, i.installer).catch((e) => { logger.warn({ bridge: id, err: shortError(e) }, "[messenger] 첫 인사를 보내지 못했다"); return false; }) : false;
+  const greeted = !withData && i.installer ? await greet(id, i.installer, !prev?.enabled).catch((e) => { logger.warn({ bridge: id, err: shortError(e) }, "[messenger] 첫 인사를 보내지 못했다"); return false; }) : false;
   return { bridge_id: id, app_id: i.appId, team_id: i.team.id, team_name: i.team.name, created: !prev, missing_scopes: missingAgentScopes(i.scopes), greeted };
 }
 
-/** 첫 인사 — 지금 일을 시작할 수 있는지 실행 코어에 물어 그대로 말한다. 까닭은 누구의 계정인지 드러나지 않는 고정 문장만 쓴다. */
-async function greet(bridgeId: string, installer: string): Promise<boolean> {
+/**
+ * 첫 인사 — 지금 일을 시작할 수 있는지 실행 코어에 물어 그대로 말한다. 까닭은 누구의 계정인지 드러나지 않는 고정 문장만 쓴다.
+ *  설치한 사람이 아직 라이블리 계정과 이어지지 않았으면 연결부터 권한다(#6709) — 이메일이 다르면 첫 요청부터 막힌다. 이때는 다시 설치한 것이어도 권한다.
+ */
+async function greet(bridgeId: string, installer: string, first: boolean): Promise<boolean> {
   const inst = await openInstallation(bridgeId), rt = runtimePort();
   if (!inst || !rt) return false;
-  const a = await rt.availability({ agentKey: null, requester: null });
-  await inst.adapter.direct(installer, { text: a.available ? HELLO : HELLO_NOT_READY(accountText(a.code) ?? SORRY) });
+  const unlinked = await installerText(inst, installer);
+  if (unlinked) { await inst.adapter.direct(installer, { text: unlinked }); return true; }
+  if (!first) return false;
+  const why = await notReadyWhy(rt);
+  await inst.adapter.direct(installer, { text: why === null ? HELLO : HELLO_NOT_READY(why) });
   return true;
 }

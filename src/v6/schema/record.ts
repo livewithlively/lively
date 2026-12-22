@@ -847,6 +847,8 @@ ALTER TABLE agent ADD COLUMN IF NOT EXISTS member_id text`,
   `ALTER TABLE agent ADD COLUMN IF NOT EXISTS requesters jsonb`,
   `-- #5827 2단계 — «바깥 앱에 쓰기» 손발(bridge_post)의 범위: [{bridge, places:[채널 id]}]. 관리자가 판정한다(수집기 채널 고르기와 같다). null · [] = 어디에도 쓰지 못한다.
 ALTER TABLE agent ADD COLUMN IF NOT EXISTS writes jsonb`,
+  `-- #6666 — 어떤 모델로 · 얼마나 깊이 · 어느 컴퓨터에서 도나 {model, effort, node}. null · 빠진 칸 = 계정과 워크스페이스의 기본값(v6/record/run-setup). node 는 셸이 그 컴퓨터에서 돌게 하는 일이라 관리자가 판정한다.
+ALTER TABLE agent ADD COLUMN IF NOT EXISTS run_setup jsonb`,
   `-- #5827 4단계 — 사람이 대화(세션)에서 에이전트로 일하며 낸 변경안 · 결정의 그 사람(구성원 id). 이 기록은 결정권의 바로 확정을 쓰지 않고,
 --   잇기 · 고치기 · 거두기는 그 사람만 한다(격리 리뷰 4단계 R1 F1 · F2). null = 에이전트가 스스로(실행) 냈거나 사람이 사람으로 냈다.
 ALTER TABLE change_request ADD COLUMN IF NOT EXISTS steered_by text`,
@@ -859,7 +861,7 @@ CREATE TABLE IF NOT EXISTS agent_feedback (
   author_member text NOT NULL,                        -- 남긴 사람(구성원 id) — 에이전트는 남기지 못한다
   body_md       text NOT NULL,
   created_at    timestamptz NOT NULL DEFAULT now(),
-  delivered_run bigint,                               -- 처음 실린 실행(org_app_ai_run.id — 외래키 없이 값만)
+  delivered_run bigint,                               -- 처음 실린 실행(org_agent_run.id · 2026-12-22 전의 것은 org_app_ai_run.id — 외래키 없이 값만)
   delivered_at  timestamptz
 )`,
   `CREATE INDEX IF NOT EXISTS agent_feedback_agent_idx ON agent_feedback (agent_id, id DESC)`,

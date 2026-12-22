@@ -1,17 +1,16 @@
-// 공용 구독(#6667 · 상민 2026-12-21) — 관리자가 Claude 구독에 로그인해 워크스페이스에 등록해 두고, 에이전트가 앞에서부터 쓴다. 하나가 막히면(한도 · 로그인) 다음 것으로 잇는다.
-//  · 구독 하나 = 이름표 하나(id) + 그 로그인의 토큰. 구성원이 아니다 — 사람 목록 · 홈 · 라이블리 권한이 없다. 토큰은 자격 저장소의 `member:<id>` 칸에 암호화해 둔다.
-//  · 로그인은 구성원의 «자동 실행 업무» 연결과 같은 길이다(`claude setup-token` 을 판에서 대신 돌린다 — terminal/login-job). 판이 없는 배포는 관리자가 그 토큰을 직접 넣는다.
-//  · 목록(순서 · 이름)은 워크스페이스 설정 한 칸(app_ai_account.shared_subscriptions)이다. 토큰이 저장된 것만 목록에 있다 — 로그인을 마치지 않으면 흔적이 없고,
-//    마친 뒤 화면이 닫혀 목록에 못 적었으면 다음에 목록을 열 때 맨 뒤에 적는다.
-//  어떤 것을 쓸지는 account.pickShared, 도는 중에 막히면 runtime.nextSeat(대화) · ai-runs/service.moveSharedSeat(정기)가 정한다.
+// 관리자가 직접 연결한 Claude 구독과 본인이 팀 사용을 승인한 자동 실행 연결을 순서대로 정한다.
+// 직접 연결은 shared-claude 식별자에 저장한다. 승격한 연결은 원래 소유자의 로그인 버전만 참조한다.
+// 갱신되거나 끊긴 개인 연결은 다시 승인하기 전에는 팀이 쓸 수 없다. 직접 연결의 교체와 삭제는 승격에 적용하지 않는다.
+//  어떤 것을 쓸지는 account.pickShared, 도는 중에 막히면 runtime.nextSeat 이 정한다.
 import { HttpError } from "../http-error.js";
-import { isSharedSubscriptionId, parseAccountSettings, SHARED_SUBSCRIPTION_NAME_MAX, SHARED_SUBSCRIPTIONS_MAX, type SharedSubscription } from "../ai-runs/plan.js";
+import { randomBytes } from "node:crypto";
+import { linkedSource, isSharedSubscriptionId, parseAccountSettings, SHARED_SUBSCRIPTION_NAME_MAX, SHARED_SUBSCRIPTIONS_MAX, type SharedSubscription } from "../ai-runs/plan.js";
 import type { RunAccountRef } from "./contract.js";
 
 const TOKEN_KIND = "claude_setup_token", HARNESS = "claude";
 const ownerOf = (id: string): string => `member:${id}`;
 const login = (id: string): { memberId: string; purpose: "headless"; harness: "claude" } => ({ memberId: id, purpose: "headless", harness: HARNESS });
-export const sharedRef = (id: string): RunAccountRef => ({ kind: "service_seat", provider: "anthropic", memberId: id });
+export const sharedRef = (id: string): RunAccountRef => ({ kind: "service_seat", provider: linkedSource(id) === "codex" ? "openai" : "anthropic", memberId: id });
 
 async function read(): Promise<SharedSubscription[]> {
   return parseAccountSettings(await (await import("../ai-runs/store.js")).aiAccountRow()).shared_subscriptions ?? [];
@@ -33,6 +32,7 @@ const idOf = (raw: unknown): string => {
   if (!isSharedSubscriptionId(raw)) throw new HttpError(400, "공용 구독의 id 가 아닙니다");
   return raw;
 };
+const entryId = (raw: unknown): string => typeof raw === "string" && linkedSource(raw) ? raw : idOf(raw);
 const known = (list: readonly SharedSubscription[], id: string): void => { if (!list.some((x) => x.id === id)) throw new HttpError(404, "없는 공용 구독입니다. 목록을 다시 열어 주세요", { body: { code: "not_found" } }); };
 /** 구독이 빠졌다 — 그것으로 도는 실행을 감시(30초)를 기다리지 않고 곧바로 다시 본다. */
 async function recheck(): Promise<void> {
@@ -46,7 +46,65 @@ async function storedIds(): Promise<Set<string>> {
 }
 
 // ── 목록 ──────────────────────────────────────────────────────────────────────────────────
-export interface SharedSubscriptionView { id: string; name: string | null; state: "ok" | "limit" | "expired"; until: string | null }
+/** 자동 실행 로그인 한 건에 대한 승격 동의다. 연결을 교체하거나 지우면 새 동의를 받아야 한다. */
+async function connectionVersion(actor: string, source: "claude" | "codex"): Promise<string | null> {
+  const [{ getMemberSecretPublic }, { SANDBOX_CREDS }] = await Promise.all([
+    import("../org/credentials/member-secret-store.js"), import("../node/sandbox-credentials.js")]);
+  const row = await getMemberSecretPublic(ownerOf(actor), SANDBOX_CREDS[source].kind, "");
+  if (!row?.has_secret || !row.updated_at) return null;
+  return new Date(row.updated_at).toISOString();
+}
+
+async function personalLease(actor: string, source: "claude" | "codex") {
+  const { sandboxLeaseFor } = await import("../node/sandbox-credentials.js");
+  const lease = await sandboxLeaseFor({ requester: actor, harness: source }, undefined, undefined, async () => null);
+  if (source === "codex") {
+    // API 키와 이미 만료된 로그인은 팀 구독이 아니다. 실행 직전에는 작업 시간까지 다시 확인한다.
+    const { codexScheduleEnv } = await import("./job-bridge.js");
+    try { codexScheduleEnv(lease?.CODEX_AUTH_JSON, 0); } catch { return undefined; }
+  }
+  return lease;
+}
+
+/** 요청으로 들어온 구성원 id는 받지 않는다. 승격된 식별자와 제공사를 매번 함께 확인한다. */
+export async function linkedOwner(id: string, source: "claude" | "codex"): Promise<string | null> {
+  if (linkedSource(id) !== source) return null;
+  const item = (await read()).find((x) => x.id === id);
+  if (!item || !item.linkedAt || item.linkedAt !== await connectionVersion(item.by, source)) return null;
+  const { getMember } = await import("../org/store/members.js");
+  const member = await getMember(item.by);
+  return member?.kind === "human" && member.state === "active" ? item.by : null;
+}
+
+/** 승격된 연결의 로그인만 쓴다. 원래 연결이 바뀌면 다시 동의하기 전에는 쓰지 않는다. */
+export async function linkedLease(id: string, harness: "claude" | "codex"): Promise<Record<string, string> | undefined> {
+  const owner = await linkedOwner(id, harness);
+  if (!owner) return undefined;
+  const lease = await personalLease(owner, harness);
+  return lease && await linkedOwner(id, harness) === owner ? lease : undefined;
+}
+
+export async function linkSharedSubscription(source: unknown, actor: string, confirmed: unknown): Promise<void> {
+  if (confirmed !== true || (source !== "claude" && source !== "codex")) throw new HttpError(400, "팀 사용 권한과 연결할 구독을 확인하세요");
+  const linkedAt = await connectionVersion(actor, source);
+  const { getMember } = await import("../org/store/members.js");
+  const member = await getMember(actor);
+  if (!linkedAt || member?.kind !== "human" || member.state !== "active" || !await personalLease(actor, source)) throw new HttpError(400, "먼저 자동 실행 업무에서 본인 계정을 연결해 주세요");
+  await change("promote", actor, (list) => {
+    if (list.some((x) => linkedSource(x.id) === source && x.by === actor)) throw new HttpError(409, "이미 팀용으로 등록했습니다");
+    if (list.length >= SHARED_SUBSCRIPTIONS_MAX) throw new HttpError(409, "공용 구독은 10개까지 등록할 수 있습니다");
+    return [...list, { id: `linked-${source}-${randomBytes(8).toString("hex")}`, by: actor, name: null, at: new Date().toISOString(), linkedAt }];
+  });
+}
+
+export async function dropLinkedOwner(owner: string, actor: string): Promise<void> {
+  const keep = (x: SharedSubscription): boolean => x.by !== owner || !linkedSource(x.id);
+  if ((await read()).every(keep)) return;
+  await change("owner_inactive", actor, (list) => list.filter(keep));
+  await recheck();
+}
+
+export interface SharedSubscriptionView { source?: string; mine?: boolean; id: string; name: string | null; state: "ok" | "limit" | "expired"; until: string | null }
 
 /** 관리자가 보는 목록 — 차례대로, 지금 막힌 까닭까지. 토큰은 저장됐는데 목록에 없는 것(로그인을 마친 뒤 화면이 닫혔다)은 여기서 맨 뒤에 적는다. */
 export async function listSharedSubscriptions(actor: string): Promise<SharedSubscriptionView[]> {
@@ -54,9 +112,11 @@ export async function listSharedSubscriptions(actor: string): Promise<SharedSubs
   await adopt([...stored], actor);
   const accounts = await (await import("./live.js")).agentAccounts(), now = Date.now();
   return Promise.all((await read()).map(async (x): Promise<SharedSubscriptionView> => {
+    const source = linkedSource(x.id);
+    const present = source ? !!await linkedLease(x.id, source) : stored.has(x.id);
     const s = await accounts.seatState(x.id);
-    const state = !stored.has(x.id) || s.loginFailedAt !== null ? "expired" : s.limitedUntil !== null && s.limitedUntil > now ? "limit" : "ok";
-    return { id: x.id, name: x.name, state, until: state === "limit" ? new Date(s.limitedUntil!).toISOString() : null };
+    const state = !present || s.loginFailedAt !== null ? "expired" : s.limitedUntil !== null && s.limitedUntil > now ? "limit" : "ok";
+    return { id: x.id, name: x.name, ...(source ? { source, mine: actor === x.by } : {}), state, until: state === "limit" ? new Date(s.limitedUntil!).toISOString() : null };
   }));
 }
 /** 공용 구독으로 도는 에이전트들과, 아직 다른 계정으로 도는 기본 에이전트(화면이 바로 바꿔 준다). 에이전트 기록이 꺼진 워크스페이스면 둘 다 없다. */
@@ -82,21 +142,26 @@ async function adopt(ids: readonly string[], actor: string): Promise<void> {
   });
 }
 export async function renameSharedSubscription(raw: unknown, name: unknown, actor: string): Promise<void> {
-  const id = idOf(raw), v = typeof name === "string" ? name.replace(/\s+/g, " ").trim() : "";
+  const id = entryId(raw), v = typeof name === "string" ? name.replace(/\s+/g, " ").trim() : "";
   if (v.length > SHARED_SUBSCRIPTION_NAME_MAX) throw new HttpError(400, `이름은 ${SHARED_SUBSCRIPTION_NAME_MAX}자까지입니다`);
   await change("rename", actor, (list) => { known(list, id); return list.map((x) => (x.id === id ? { ...x, name: v || null } : x)); });
 }
 /** 순서를 통째로 다시 적는다 — 보던 목록과 다르면(그 사이 더해지거나 빠졌으면) 바꾸지 않는다. */
 export async function orderSharedSubscriptions(raw: unknown, actor: string): Promise<void> {
-  const ids = Array.isArray(raw) ? raw.map(idOf) : [];
+  const ids = Array.isArray(raw) ? raw.map(entryId) : [];
   await change("order", actor, (list) => {
     if (ids.length !== list.length || new Set(ids).size !== ids.length || list.some((x) => !ids.includes(x.id))) throw new HttpError(409, "그 사이 공용 구독 목록이 바뀌었습니다. 다시 열어 주세요", { body: { code: "stale" } });
     return ids.map((id) => list.find((x) => x.id === id)!);
   });
 }
-/** 뺀다 — 토큰을 지우고, 그 구독으로 도는 실행을 멈춘다. */
+/** 승격은 참조만 해제한다. 직접 등록한 공용 구독만 토큰을 지운다. */
 export async function removeSharedSubscription(raw: unknown, actor: string): Promise<void> {
-  const id = idOf(raw);
+  const id = entryId(raw);
+  if (linkedSource(id)) {
+    await change("unlink", actor, (list) => { known(list, id); return list.filter((x) => x.id !== id); });
+    await recheck();
+    return;
+  }
   await stopLogin(id);   // 로그인하는 중이면 먼저 멈춘다 — 뒤늦게 토큰이 저장돼 되살아나지 않게
   await forgetToken(id, actor);
   await change("remove", actor, (list) => { known(list, id); return list.filter((x) => x.id !== id); });

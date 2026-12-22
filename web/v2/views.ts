@@ -386,7 +386,7 @@ export function launchComposer(host: HTMLElement, o: LaunchOpts): LaunchComposer
   //  종전엔 [＋]가 줄의 맨 왼쪽 끝, [시키기]가 맨 오른쪽 끝에 떨어져 있었고 그 사이 셀렉트가 두 줄로 접히면
   //  [＋]만 아랫줄에 홀로 남아 어느 쪽에도 속하지 않는 단추로 보였다. 파일도 보내기도 '지금 이 지시에 하는 일'이라
   //  한 덩어리로 묶는다.
-  const card = el('div', { class: 'v2-launch' }, ta, att.chips, mention.chips, mention.menu,
+  const card = el('div', { class: 'v2-launch' }, att.chips, ta, mention.chips, mention.menu,
     el('div', { class: 'v2-launch-row' },
       runControl.el,
       el('div', { class: 'v2-launch-act' }, runPicker.gear, att.btn, send)), att.fileIn);

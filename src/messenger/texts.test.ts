@@ -2,12 +2,13 @@
 //  표
 //   T1 실행 계정에 관한 까닭은 어디서나 고정 문장   T2 모르는 까닭 · 작업 쪽 실패는 받은 문장을 옮기지 않는다   T3 신원의 까닭 — 요청한 사람에게만 그대로 · 채널에는 고정 문장
 //   T6 승인 대상은 사람이 읽는 말로
+//   T8 받지 못한 신호 — 까닭마다 한 문장, 사과가 겹치지 않는다
 //   T7 카드 제목의 이름은 글자 그대로 — 꾸밈으로 읽히지 않는다
 //   T4 받지 않은 요청 — 우리 쪽 고장은 까닭을 말하지 않는다   T5 규약의 실행 계정 까닭이 빠짐없이 들어 있다
 import test from "node:test";
 import assert from "node:assert/strict";
 import { bodyText } from "./slack/blocks.js";
-import { accountText, failureText, literal, refusalText, resourceText, SORRY } from "./texts.js";
+import { accountText, failureText, literal, refusalText, resourceText, SORRY, taskMissed } from "./texts.js";
 
 const LEAK = "유하나(hana@corp.example)의 «재무» 자료 토큰이 만료됐습니다";
 const ACCOUNT = ["no_account", "consent_required", "use_not_allowed", "login_required", "limit_reached", "executor_off", "unsupported", "unknown"] as const;
@@ -45,6 +46,12 @@ test("T7 아무 이름이나 카드에서 글자 그대로 읽힌다", () => {
     assert.equal(inner.replace(/\\([!-/:-@[-`{-~])/g, "$1"), `지식 «${want}»를 지울까요?`, JSON.stringify([name, out]));
     assert.doesNotMatch(inner.replace(/\\[!-/:-@[-`{-~]/g, "·"), /[\\`*~[\]<>]|&#?\w+;/, JSON.stringify([name, out]));
   }
+});
+
+test("T8 받지 못한 신호 — 누구나 보는 자리라 고정 문장만", () => {
+  const said = ["account_unavailable", "limit_reached", "limit", "policy_denied", "bad_input", "off", "unknown", "처음 보는 까닭"].map(taskMissed);
+  for (const s of said) { assert.ok(s.startsWith("이번 일을 시작하지 못했어요. ")); assert.equal(s.includes(SORRY), false, s); }
+  assert.ok(said[0]!.includes("관리자") && said[1]!.includes("한도") && said[3]!.includes("에이전트 설정") && said[4]!.includes("에이전트 설정") && said[7]!.includes("잠시 뒤"));
 });
 
 test("T2 모르는 까닭 · 작업 쪽 실패는 받은 문장을 옮기지 않는다", () => {

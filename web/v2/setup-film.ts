@@ -2,6 +2,7 @@
 // Its footer has exactly the original three steps; AI installation stays in the import page.
 import { api } from '../core.js';
 import { readComputerState, type ComputerState } from '../lib/computer-rules.js';
+import { teamLandingOn } from '../lib/connect-hub-view.js';
 import { openFilmNotice, openWelcomeFilm, WELCOME_FILM } from './welcome-film.js';
 import { filmCloseGate, filmDue, needsSetupFilm, prepReady, prepText, prepView, readFailShown, readPrepProgress, FILM_WAIT, PREP_CHECK_MAX_MS, PREP_GATE_MAX_MS, PREP_STALL_MS, type PrepView, type RowStatus } from '../lib/setup-film-rules.js';
 
@@ -198,6 +199,14 @@ export async function maybeOpenSetupFilm(wsSwitched = false): Promise<void> {
   let wait: ReturnType<typeof setTimeout> | undefined;
   await Promise.race([prep.initial, new Promise<void>((r) => { wait = setTimeout(r, 400); })]);
   clearTimeout(wait);
+  //  (#6584 원준 2026-12-22) 팀 랜딩으로 온 사람은 앱을 깐 뒤 곧바로 «슬랙에 리브 초대하기» 차례로 간다 — 설치 영상도 소개 영상도 그 앞을 막지 않는다.
+  //   그 차례는 중앙 컴퓨터의 도우미가 돌리므로 이 컴퓨터의 준비를 기다릴 까닭이 없다. 준비는 앱이 뒤에서 그대로 한다. 못 읽으면(옛 서버 · 끊김) 종전대로다.
+  if (prep.needsSetup() || prep.view().kind === 'done') {
+    let teamTimer: ReturnType<typeof setTimeout> | undefined;
+    const team = await Promise.race([api('/api/ui/me/team-onboarding').catch(() => null), new Promise<null>((r) => { teamTimer = setTimeout(() => r(null), 1500); })]);
+    clearTimeout(teamTimer);
+    if (teamLandingOn(team)) { prep.stop(); return; }
+  }
   if (prep.needsSetup()) { openWithPrep(prep, true); return; }
   if (prep.view().kind !== 'done') { prep.stop(); return; }
   const previous = await profile;

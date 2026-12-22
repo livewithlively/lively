@@ -5,7 +5,7 @@ import { itemsPool, one, q, withTx, type Db } from "../db/client.js";
 import type {
   AccountRef, ActorRef, AttachmentRef, Audience, ContextLine, InboundRequest, OutboundEvent, OutboundKind, OutboundPayloads, ReceiveResult, Requester, RunMode, RunPolicy,
 } from "./contract.js";
-import { CONTRACT_VERSION } from "./contract.js";
+import { CONTRACT_VERSION, sameAudience } from "./contract.js";
 import { outId, type PastRun } from "./plan.js";
 import type { SegmentOutcome } from "./executor.js";
 
@@ -16,12 +16,23 @@ export type RunState = "queued" | "starting" | "running" | "waiting" | "resuming
 export const actorKey = (a: Pick<ActorRef, "system" | "externalId">): string => `${a.system}:${a.externalId}`;
 
 export interface ConversationRow { id: number; system: string; installation_id: string; conversation_key: string; agent_key: string | null; audience: Audience }
+/** 대화의 말이 아니라 맡긴 일이면 그 할 일(contract WorkBrief). */
+export interface RunWork { agentKey: string; routine: string | null; title: string; text: string; timeoutMin: number | null; feedbackIds?: number[]; /** 답을 부르는 쪽이 직접 전하는 일이면 그 자리를 적은 말(WorkRequest.handed). */ handed?: string }
+/** 서버가 원요청에서 파생한 대화 인계. 실행 기록·개인 권한·도구 결과는 대상에게 복사하지 않는다. */
+export interface Relay {
+  trail: string[];
+  pending?: { key: string; name: string; mode: "handoff" | "consult" };
+  child?: number;
+  returnTo?: number;
+  answer?: string;
+}
 export interface RunRow {
+  relay?: Relay | null;
   id: number; conversation_id: number; state: RunState; source_event: string | null; requester: Requester; requester_key: string; requester_member: string | null;
   mode: RunMode; audience: Audience; asked_agent: string | null; prompt: string; attachments: AttachmentRef[]; context: ContextLine[];
   agent: { key: string; name: string } | null; identity: RunPolicy["identity"] | null; policy_version: string | null; account: AccountRef | null; visible_to: Audience | null;
   held_text: string | null; result_text: string | null; error_code: string | null; error_message: string | null; cancel_requested_at: Date | null; cancel_by: string | null; approvals: number; last_seq: number;
-  created_at: Date; started_at: Date | null; ended_at: Date | null; updated_at: Date;
+  created_at: Date; started_at: Date | null; ended_at: Date | null; updated_at: Date; work: RunWork | null;
 }
 export interface SegmentRow {
   id: number; run_id: number; n: number; why: string; state: "starting" | "running" | "ended"; executor: string; exec_ref: string | null; policy_version: string | null;
@@ -32,8 +43,9 @@ export interface WaitRow {
   id: number; run_id: number; kind: "choice" | "approval"; state: "open" | "deciding" | "answered" | "expired" | "closed"; ask: Record<string, unknown>; approval_id: string | null; answer_by: Date;
 }
 
+//  work 는 행을 통째로 옮겨 읽는다 — 배포는 새 게이트웨이를 먼저 띄우고 이관을 맨 끝에 한다. 칸 이름을 바로 쓰면 그 몇 분 동안 모든 대화가 «없는 칸» 으로 멎는다(칸이 없으면 null 이다).
 const RUN_COLS = `id, conversation_id, state, source_event, requester, requester_key, requester_member, mode, audience, asked_agent, prompt, attachments, context, agent, identity,
-  policy_version, account, visible_to, held_text, result_text, error_code, error_message, cancel_requested_at, cancel_by, approvals, last_seq, created_at, started_at, ended_at, updated_at`;
+  policy_version, account, visible_to, held_text, result_text, error_code, error_message, cancel_requested_at, cancel_by, approvals, last_seq, created_at, started_at, ended_at, updated_at, to_jsonb(org_agent_run)->'work' AS work, to_jsonb(org_agent_run)->'relay' AS relay`;
 const SEG_COLS = `id, run_id, n, why, state, executor, exec_ref, policy_version, identity, tools, resumed_from, outcome, attempts, updated_at`;
 const num = <T extends Record<string, unknown>>(r: T | undefined, keys: string[]): T | null =>
   r ? { ...r, ...Object.fromEntries(keys.map((k) => [k, r[k] == null ? null : Number(r[k])])) } : null;
@@ -46,11 +58,11 @@ export const notMigrated = (e: unknown): boolean => ["42P01", "42703"].includes(
 
 // ── 받은 이벤트 ──────────────────────────────────────────────────────────────────────────────
 /** 이 이벤트를 처음 받았으면 그 행 번호, 이미 받았으면 null. 같은 이벤트가 동시에 오면 뒤의 것은 앞의 것이 커밋할 때까지 기다린다. */
-export async function claimInbound(c: Tx, r: InboundRequest): Promise<number | null> {
+export async function claimInbound(c: Tx, r: { installationId: string; eventId: string; kind: string }): Promise<number | null> {
   const row = await one(c, `INSERT INTO org_agent_inbound(installation_id, event_id, kind) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING RETURNING id`, [r.installationId, r.eventId, r.kind]);
   return row ? Number(row.id) : null;
 }
-export async function priorInbound(db: Db, r: InboundRequest): Promise<{ conversationId: number | null; runId: number | null } | null> {
+export async function priorInbound(db: Db, r: { installationId: string; eventId: string }): Promise<{ conversationId: number | null; runId: number | null } | null> {
   const row = await one(db, `SELECT conversation_id, run_id FROM org_agent_inbound WHERE installation_id=$1 AND event_id=$2`, [r.installationId, r.eventId]);
   return row ? { conversationId: row.conversation_id == null ? null : Number(row.conversation_id), runId: row.run_id == null ? null : Number(row.run_id) } : null;
 }
@@ -58,18 +70,27 @@ export async function finishInbound(c: Tx, id: number, conversationId: number, r
   await c.query(`UPDATE org_agent_inbound SET conversation_id=$2, run_id=$3, result=$4::jsonb WHERE id=$1`, [id, conversationId, runId, J(result)]);
 }
 /** 받지 않은 것으로 되돌린다 — 같은 이벤트를 다시 보내면 처음부터 처리한다(판정을 못 물은 승인). */
-export async function forgetInbound(id: number): Promise<void> { await itemsPool.query(`DELETE FROM org_agent_inbound WHERE id=$1`, [id]); }
+export async function forgetInbound(id: number, db: Db = itemsPool): Promise<void> { await db.query(`DELETE FROM org_agent_inbound WHERE id=$1`, [id]); }
 /** 그 사람이 지난 한 시간에 새로 맡긴 일. */
 export async function newRunsLastHour(c: Tx, key: string): Promise<number> {
   return Number((await one(c, `SELECT count(*)::int AS n FROM org_agent_run WHERE requester_key=$1 AND created_at > now() - interval '1 hour'`, [key]))?.n ?? 0);
 }
+/** 지난 하루에 신호(봇 글)로 깨운 그 에이전트의 일. */
+export async function signalsLastDay(c: Tx, agentKey: string): Promise<number> {
+  return Number((await one(c, `SELECT count(*)::int AS n FROM org_agent_run WHERE work->>'agentKey'=$1 AND requester->>'trigger'='event' AND created_at > now() - interval '1 day'`, [agentKey]))?.n ?? 0);
+}
+/** 지난 하루에 그 연결에서 구성원으로 확인되지 않은 사람들이 맡긴 일(모두 합해서). */
+export async function outsideLastDay(c: Tx, installationId: string): Promise<number> {
+  return Number((await one(c, `SELECT count(*)::int AS n FROM org_agent_run r JOIN org_agent_conversation v ON v.id=r.conversation_id
+    WHERE v.installation_id=$1 AND r.requester->'actor'->>'standing' IN ('external','unknown') AND r.requester->'actor'->>'kind'='person' AND r.created_at > now() - interval '1 day'`, [installationId]))?.n ?? 0);
+}
 
 // ── 대화 ──────────────────────────────────────────────────────────────────────────────────
 /** 대화를 찾거나 만들고 그 행을 잠근다. 이 잠금이 그 대화의 모든 상태 바꾸기를 한 줄로 세운다. */
-export async function openConversation(c: Tx, r: InboundRequest): Promise<ConversationRow> {
+export async function openConversation(c: Tx, r: { system: string; installationId: string; conversationKey: string; audience: Audience; kind: InboundRequest["kind"] | "work" }): Promise<ConversationRow> {
   const args = [r.installationId, r.conversationKey];
   await c.query(`INSERT INTO org_agent_conversation(system, installation_id, conversation_key, audience) VALUES ($1,$2,$3,$4::jsonb) ON CONFLICT DO NOTHING`,
-    [r.actorRef.system, ...args, J(r.audience)]);
+    [r.system, ...args, J(r.audience)]);
   const row = await one(c, `SELECT id, system, installation_id, conversation_key, agent_key, audience FROM org_agent_conversation WHERE installation_id=$1 AND conversation_key=$2 FOR UPDATE`, args);
   //  자리는 글을 받을 때만 고친다 — 버튼은 본인 DM 에서도 눌린다(비공개 물음 · 비공개 승인).
   if (r.kind === "message" || r.kind === "followup") await c.query(`UPDATE org_agent_conversation SET audience=$2::jsonb, updated_at=now() WHERE id=$1`, [row.id, J(r.audience)]);
@@ -91,22 +112,34 @@ export async function pinAgent(c: Tx, conversationId: number, agentKey: string):
 // ── 실행 ──────────────────────────────────────────────────────────────────────────────────
 export interface NewRun {
   conversationId: number; sourceEvent: string | null; requester: Requester; mode: RunMode; audience: Audience; askedAgent: string | null; prompt: string; attachments: AttachmentRef[]; context: ContextLine[];
+  work?: RunWork;
 }
 export async function insertRun(c: Tx, n: NewRun): Promise<RunRow> {
   const a = n.requester.actor;
+  //  work 칸은 맡긴 일일 때만 적는다 — 이관 전에도 대화의 말은 그대로 받는다(RUN_COLS 머리말). 맡긴 일은 이관이 끝난 뒤에 시작한다.
   return runOf(await one(c,
-    `INSERT INTO org_agent_run(conversation_id, source_event, requester, requester_key, requester_member, mode, audience, asked_agent, prompt, attachments, context)
-     VALUES ($1,$2,$3::jsonb,$4,$5,$6,$7::jsonb,$8,$9,$10::jsonb,$11::jsonb) RETURNING ${RUN_COLS}`,
-    [n.conversationId, n.sourceEvent, J(n.requester), actorKey(a), a.memberId, n.mode, J(n.audience), n.askedAgent, n.prompt, J(n.attachments), J(n.context)]))!;
+    `INSERT INTO org_agent_run(conversation_id, source_event, requester, requester_key, requester_member, mode, audience, asked_agent, prompt, attachments, context${n.work ? ", work" : ""})
+     VALUES ($1,$2,$3::jsonb,$4,$5,$6,$7::jsonb,$8,$9,$10::jsonb,$11::jsonb${n.work ? ",$12::jsonb" : ""}) RETURNING ${RUN_COLS}`,
+    [n.conversationId, n.sourceEvent, J(n.requester), actorKey(a), a.memberId, n.mode, J(n.audience), n.askedAgent, n.prompt, J(n.attachments), J(n.context), ...(n.work ? [J(n.work)] : [])]))!;
+}
+/** 그 에이전트의 그 업무에서 끝나지 않은 실행. 트랜잭션이 끝날 때까지 같은 업무를 시작하는 다른 쪽을 세워 둔다(정기 실행과 깨우기가 겹쳐도 하나만). */
+export async function openWork(c: Tx, agentKey: string, routine: string): Promise<number | null> {
+  await c.query(`SELECT pg_advisory_xact_lock(hashtextextended('agent-work:' || COALESCE(NULLIF(current_setting('app.tenant_id', true), ''), '-') || ':' || $1 || ':' || $2, 0))`, [agentKey, routine]);
+  const r = await one(c, `SELECT id FROM org_agent_run WHERE ended_at IS NULL AND work->>'agentKey'=$1 AND work->>'routine'=$2 ORDER BY id LIMIT 1`, [agentKey, routine]);
+  return r ? Number(r.id) : null;
+}
+export async function setRelay(c: Tx, id: number, relay: Relay | null) {
+  await c.query("UPDATE org_agent_run SET relay=$2::jsonb, updated_at=now() WHERE id=$1 AND ended_at IS NULL", [id, relay && J(relay)]);
 }
 export async function getRun(db: Db, id: number): Promise<RunRow | null> { return runOf(await one(db, `SELECT ${RUN_COLS} FROM org_agent_run WHERE id=$1`, [id])); }
 /**
- * 이 사람이 라이블리에서 볼 수 있는 대화 실행(새것부터). mine = 본인으로 증명된 요청자다 — 이메일만 맞은 사람(matched)의 것은 본인의 것으로 세지 않는다.
- *  책임지는 에이전트의 실행과 관리자에게는 상태까지만 보인다(내용은 부르는 쪽이 mine 으로 가른다).
+ * 이 사람이 라이블리에서 볼 수 있는 대화 실행(새것부터). mine = 내용까지 본다: 본인으로 증명된 요청자(이메일만 맞은 사람(matched)의 것은 세지 않는다)이거나, 답할 자리가 없는 업무(정기 업무 · 깨우기 — 답이 실행 기록에만 남는다)의 책임자다. 비공개 채널에 올라간 신호의 답처럼 볼 사람이 따로 있는 것은 책임자에게도 상태까지다.
+ *  책임지는 에이전트가 사람과 나눈 대화, 그리고 관리자에게는 상태까지만 보인다(내용은 부르는 쪽이 mine 으로 가른다).
  */
 export async function seenRuns(memberId: string, o: { admin: boolean; open: boolean; limit: number; id?: number }): Promise<Array<RunRow & { mine: boolean }>> {
   return (await q(itemsPool,
-    `SELECT * FROM (SELECT ${RUN_COLS}, COALESCE(requester_member=$1 AND requester->'actor'->>'assurance'='proven', false) AS mine FROM org_agent_run) r
+    `SELECT * FROM (SELECT ${RUN_COLS}, COALESCE(requester_member=$1 AND requester->'actor'->>'assurance'='proven', false)
+          OR (mode='autonomous' AND audience->>'placeKey' LIKE 'lively:work:%' AND COALESCE(agent->>'key', asked_agent) IN (SELECT key FROM agent WHERE sponsor_member=$1)) AS mine FROM org_agent_run) r
       WHERE (mine OR $2::boolean OR COALESCE(agent->>'key', asked_agent) IN (SELECT key FROM agent WHERE sponsor_member=$1))
         AND ($3::boolean IS FALSE OR ended_at IS NULL) AND ($4::bigint IS NULL OR id=$4) ORDER BY id DESC LIMIT $5`,
     [memberId, o.admin, o.open, o.id ?? null, o.limit]).catch((e) => { if (notMigrated(e)) return []; throw e; })).map((r) => runOf(r) as RunRow & { mine: boolean });
@@ -144,7 +177,18 @@ export async function endRun<K extends EndKind>(c: Tx, run: RunRow, kind: K, pay
     [run.id, END_STATE[kind], done?.text ?? null, done ? J(done.visibleTo) : null, bad?.code ?? null, bad?.message ?? null]);
   if (!r) return false;
   await c.query(`UPDATE org_agent_wait SET state='closed', updated_at=now() WHERE run_id=$1 AND state IN ('open','deciding')`, [run.id]);
-  await putEvent(c, run.conversation_id, run.id, Number(r.last_seq), kind, payload);
+  // 자문은 대화에 게시하지 않는다. 결과 저장과 요청한 실행을 다시 깨우는 일은 같은 트랜잭션이다.
+  if (run.relay?.returnTo) {
+    const parent = await getRun(c, run.relay.returnTo);
+    if (parent?.relay?.child === run.id && parent.state === "waiting" && !parent.ended_at && !parent.cancel_requested_at &&
+        parent.conversation_id === run.conversation_id && parent.requester_key === run.requester_key && sameAudience(parent.audience, run.audience)) {
+      const answer = done && sameAudience(done.visibleTo, parent.audience)
+        ? done.text.slice(0, 12000) : "자문 결과를 받을 수 없었습니다. 성공했다고 말하지 마세요.";
+      await setRelay(c, parent.id, { trail: parent.relay.trail, answer });
+      await setRunState(c, parent.id, "resuming");
+      await emit(c, parent, "progress", { stage: "resuming", text: "답을 정리하고 있어요" });
+    }
+  } else await putEvent(c, run.conversation_id, run.id, Number(r.last_seq), kind, payload);
   return true;
 }
 
@@ -155,9 +199,9 @@ async function putEvent(c: Tx, conversationId: number, runId: number, seq: numbe
   await c.query(`INSERT INTO org_agent_event(conversation_id, run_id, seq, kind, payload) VALUES ($1,$2,$3,$4,$5::jsonb)`, [conversationId, runId, seq, kind, J(payload)]);
 }
 /** 끝이 아닌 사건 — 열린 실행에만 적힌다. 끝난 실행이면 아무것도 하지 않는다. */
-export async function emit<K extends Exclude<OutboundKind, EndKind>>(c: Tx, run: Pick<RunRow, "id" | "conversation_id">, kind: K, payload: OutboundPayloads[K]): Promise<void> {
+export async function emit<K extends Exclude<OutboundKind, EndKind>>(c: Tx, run: Pick<RunRow, "id" | "conversation_id" | "relay">, kind: K, payload: OutboundPayloads[K]): Promise<void> {
   const r = await one(c, `UPDATE org_agent_run SET last_seq=last_seq+1, updated_at=now() WHERE id=$1 AND ended_at IS NULL RETURNING last_seq`, [run.id]);
-  if (r) await putEvent(c, run.conversation_id, run.id, Number(r.last_seq), kind, payload);
+  if (r && !run.relay?.returnTo) await putEvent(c, run.conversation_id, run.id, Number(r.last_seq), kind, payload);
 }
 /** 도는 실행의 행을 잠근다 — 부분 답을 두 박동이 함께 내지 않게. 끝났거나 멈추는 중이면 false. */
 export async function lockRunning(c: Tx, runId: number): Promise<boolean> {
@@ -289,7 +333,7 @@ export async function setWait(c: Db, id: number, from: ReadonlyArray<WaitRow["st
 // ── 앞에서 오간 말 ─────────────────────────────────────────────────────────────────────────
 export async function pastRuns(conversationId: number, beforeRunId: number, agentKey: string, limit = 20): Promise<PastRun[]> {
   const rows = await q(itemsPool,
-    `SELECT requester, prompt, result_text, audience, visible_to, mode, ended_at FROM org_agent_run WHERE conversation_id=$1 AND id<$2 AND agent->>'key'=$4 ORDER BY id DESC LIMIT $3`, [conversationId, beforeRunId, limit, agentKey]);
+    `SELECT requester, concat_ws(E'\\n', '(' || (to_jsonb(org_agent_run)->'work'->>'title') || ')', NULLIF(prompt, '')) AS prompt, result_text, audience, visible_to, mode, ended_at FROM org_agent_run WHERE conversation_id=$1 AND id<$2 AND agent->>'key'=$4 AND to_jsonb(org_agent_run)->'relay'->>'returnTo' IS NULL ORDER BY id DESC LIMIT $3`, [conversationId, beforeRunId, limit, agentKey]);
   return rows.reverse().map((r) => ({
     requesterName: String((r.requester as Requester).actor.displayName ?? ""), prompt: String(r.prompt), answer: (r.result_text as string | null) ?? null,
     audience: r.audience as Audience, visibleTo: (r.visible_to as Audience | null) ?? null, mode: r.mode as RunMode, ended: r.ended_at != null,

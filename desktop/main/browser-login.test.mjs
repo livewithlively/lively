@@ -8,6 +8,7 @@ import { createServer, request as httpRequest } from "node:http";
 import { createHash, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import vm from "node:vm";
 
 async function mod() {
   const m = await import("./browser-login.mjs").catch(() => null);
@@ -30,10 +31,10 @@ function hit(port, path, { method = "GET", host } = {}) {
 const parse = (url) => { const u = new URL(url); return { port: Number(u.searchParams.get("port")), challenge: u.searchParams.get("challenge"), state: u.searchParams.get("state"), u }; };
 
 /** 한 판을 돌린다. browser(url) 가 계정 서버 + 브라우저 노릇을 한다. */
-async function run(m, { browser, exchange, timeoutMs = 5000, signal, createServerImpl } = {}) {
+async function run(m, { browser, exchange, timeoutMs = 5000, signal, createServerImpl, acceptServer } = {}) {
   const log = { opened: [], exchanged: [], urls: [] };
   const r = await m.browserLogin({
-    base: "https://cp.test/", createServer: createServerImpl || createServer, randomBytes, createHash, signal, timeoutMs,
+    base: "https://cp.test/", createServer: createServerImpl || createServer, randomBytes, createHash, signal, timeoutMs, acceptServer,
     //  브라우저는 따로 돈다(앱은 열기만 하고 기다린다) — 탭이 받은 화면까지 읽은 뒤에 판정하도록 그 일을 쥐어 둔다.
     openUrl: async (url) => { log.opened.push(url); if (browser) log.browsing = new Promise((res) => setTimeout(res, 5)).then(() => browser(url, log)); },
     onUrl: (u) => log.urls.push(u),
@@ -172,6 +173,107 @@ test("A15 앱 로그인 창의 단추 이름은 [계속하기] 다(원준 2026-1
   assert.ok(!html.includes(">Lively 앱 열기<"), "옛 단추 이름이 남았다 — 이미 앱 안이라 «앱 열기» 는 어색하다");
 });
 
+// ── CS. 회사 서버 주소를 넘겨받는다 (#6719) ─────────────────────────────────
+//  회사 도메인이라 가입이 막힌 사람을 계정 서버가 그 회사 라이블리로 보낸다(lvly-cloud appdl.ts serverHandoffUrl · signup.ts companyScreen).
+const CORP = "https://lively.corp.test";
+const toServer = (server, st) => (url, log) => { const p = parse(url); return hit(p.port, `/lively-login?${new URLSearchParams({ server, state: st ?? p.state })}`).then((x) => { (log.pages ||= []).push(x); }); };
+
+test("CS1 ★ 코드 대신 온 회사 주소 — 로그인도 교환도 하지 않고 그 주소만 돌려준다 · 탭은 앱에서 이어 하라고 말한다", async () => {
+  const m = await mod();
+  const { r, log } = await run(m, { acceptServer: true, browser: toServer(CORP) });
+  assert.deepEqual(r, { ok: false, server: CORP });
+  assert.equal(log.exchanged.length, 0);
+  assert.equal(new URL(log.opened[0]).searchParams.get("server"), "1", "계정 서버가 이 앱이 주소를 받는지 알 수 없다");
+  const page = log.pages[0];
+  assert.equal(page.status, 200);
+  assert.match(page.body, /<h1[^>]*>Lively 앱에서 이어서 진행하세요<\/h1>/);
+  assert.match(page.body, /\[다음\]/);
+  assert.ok(!page.body.includes("corp.test"), "받은 값을 탭에 적는다");
+  assert.ok(!page.body.includes("window.close"), "할 일을 읽기 전에 닫는다");
+});
+
+test("CS2 ★ 받겠다고 하지 않은 로그인(회사 서버 · 업그레이드) — 주소에 표식이 없고, 온 주소는 거절하고 계속 기다린다", async () => {
+  const m = await mod();
+  const { r, log } = await run(m, { browser: async (u, lg) => { await toServer(CORP)(u, lg); await good(u, lg); } });
+  assert.equal(r.ok, true, "주소가 기다림을 끝냈다");
+  assert.equal(new URL(log.opened[0]).searchParams.has("server"), false);
+  assert.equal(log.pages[0].status, 400);
+});
+
+test("CS3 ★ 받을 수 없는 요청은 거절하고 계속 기다린다 — state 틀림 · 웹 주소 아님 · 이름을 속이는 꼴 · 너무 김 · 빈 값 · 코드와 함께 온 것", async () => {
+  const m = await mod();
+  const bad = ["javascript:alert(1)", "file:///etc/passwd", "lively://open", "lively.corp.test", "https://corp.test@evil.test", "https://a:b@evil.test", `https://a.test/${"x".repeat(500)}`, ""];
+  const { r, log } = await run(m, { acceptServer: true, browser: async (u, lg) => {
+    await toServer(CORP, "s".repeat(24))(u, lg);
+    for (const b of bad) await toServer(b)(u, lg);
+    const p = parse(u);
+    lg.pages.push(await hit(p.port, `/lively-login?code=short&server=${encodeURIComponent(CORP)}&state=${p.state}`));
+    await good(u, lg);
+  } });
+  assert.deepEqual(log.pages.map((x) => x.status), Array(bad.length + 2).fill(400));
+  assert.equal(r.ok, true);
+  assert.equal(log.exchanged.length, 1);
+});
+
+test("CS4 주소의 꼴 — 경로와 포트는 남기고 끝 빗금만 뗀다 · 길이 경계 500자", async () => {
+  const m = await mod();
+  assert.equal(m.handedServer("https://lively.corp.test/"), CORP);
+  assert.equal(m.handedServer("https://portal.corp.test/lively/"), "https://portal.corp.test/lively");
+  assert.equal(m.handedServer("http://10.0.0.5:8080"), "http://10.0.0.5:8080");
+  const at = (n) => "https://a.test/" + "x".repeat(n - 15);
+  assert.equal(m.handedServer(at(500)), at(500));
+  assert.equal(m.handedServer(at(501)), null);
+  for (const v of [null, undefined, 5, {}]) assert.equal(m.handedServer(v), null);
+});
+
+/** 로그인 창의 화면 코드(renderer/app.js)를 가짜 화면에서 돌린다 — 메인이 보낸 상태가 주소 칸에 어떻게 남는지 본다. */
+async function signinWindow() {
+  const els = new Map(), calls = [];
+  const el = (id) => { if (!els.has(id)) els.set(id, { id, value: "", textContent: "", on: {}, disabled: false, focus() {}, classList: { set: new Set(), toggle(c, v) { v ? this.set.add(c) : this.set.delete(c); } }, addEventListener(t, f) { this.on[t] = f; } }); return els.get(id); };
+  let push = null;
+  const ctx = { document: { getElementById: el, body: { classList: { toggle() {} } } }, console, window: { lively: {
+    onSignin: (f) => { push = f; }, getState: async () => ({ signin: { screen: "start", error: null, code: "", cloud: true, gw: "" } }),
+    loginStart: async (...a) => { calls.push(a); return { ok: false, error: null }; }, loginCancel() {}, loginReopen() {},
+    gatewayAdvice: async (v) => (v === "bad" ? { error: "틀린 주소" } : { url: v, error: "", hint: "" }),
+  } } };
+  vm.runInNewContext(readFileSync(fileURLToPath(new URL("../renderer/app.js", import.meta.url)), "utf8"), ctx);
+  const tick = () => new Promise((r) => setTimeout(r, 0));
+  await tick();
+  return { el, calls, push: async (v) => { push(v); await tick(); }, shown: () => ["start", "server", "wait"].filter((x) => !el(`scr-${x}`).classList.set.has("hidden")) };
+}
+
+test("CS5 ★ 로그인 창 — 넘어온 주소가 칸에 채워지고 [다음] 을 누르기 전에는 연결하지 않는다 · 누르면 그 주소로", async () => {
+  const w = await signinWindow();
+  await w.push({ screen: "server", error: null, code: "", cloud: true, gw: CORP });
+  assert.deepEqual(w.shown(), ["server"]);
+  assert.equal(w.el("gw").value, CORP);
+  assert.match(w.el("gw-hint").textContent, /브라우저에서 받은 주소입니다/);
+  assert.equal(w.calls.length, 0, "사람이 누르기 전에 연결했다");
+  w.el("gw-go").on.click();
+  assert.deepEqual(w.calls, [["gateway", CORP]]);
+});
+
+test("CS6 ★ 사람이 고친 주소를 덮지 않는다 — 같은 상태가 다시 와도 그대로 · 실패 사유가 남는다 · 새로 넘어오면 다시 채운다", async () => {
+  const w = await signinWindow();
+  await w.push({ screen: "server", error: null, gw: CORP });
+  w.el("gw").value = "https://other.test"; await w.el("gw").on.input();
+  assert.equal(w.el("gw-hint").textContent, "https:// 는 생략해도 됩니다.");
+  await w.push({ screen: "server", error: "연결하지 못했습니다", gw: CORP });
+  assert.equal(w.el("gw").value, "https://other.test");
+  assert.equal(w.el("gw-err").textContent, "연결하지 못했습니다");
+  await w.push({ screen: "wait", error: null, gw: "" });   // [계속하기] 를 다시 눌렀다
+  await w.push({ screen: "server", error: null, gw: CORP });
+  assert.equal(w.el("gw").value, CORP);
+});
+
+test("CS7 넘어온 주소가 없던 사람이 손으로 친 주소는 [계속하기] 를 눌렀다 와도 남는다", async () => {
+  const w = await signinWindow();
+  w.el("gw").value = "lively.corp.test";
+  await w.push({ screen: "wait", error: null, gw: "" });
+  await w.push({ screen: "start", error: null, gw: "" });
+  assert.equal(w.el("gw").value, "lively.corp.test");
+});
+
 // ── 배선(main.mjs loginStart) ───────────────────────────────────────────────
 const main = readFileSync(fileURLToPath(new URL("./main.mjs", import.meta.url)), "utf8");
 test("W1 ★ [브라우저에서 로그인](cloud) 은 넘겨받기로 시작하고, 기다릴 수 없을 때만 기기 코드로 간다 — 회사 서버(gateway)는 종전 그대로", () => {
@@ -179,7 +281,7 @@ test("W1 ★ [브라우저에서 로그인](cloud) 은 넘겨받기로 시작하
   const fn = main.slice(at, main.indexOf("\n}\n", at));
   const i = (s) => { const k = fn.indexOf(s); assert.ok(k >= 0, `없음: ${s}`); return k; };
   assert.ok(i("if (cloud) {") < i("handed = await browserLogin({") && i("handed = await browserLogin({") < i("const s0 = await deviceStart("), "기기 코드를 먼저 연다");
-  assert.match(fn, /setSignin\(\{ screen: "wait", code: "", cloud, error: null \}\);/, "넘겨받기 창에 코드 칸이 남는다");
+  assert.match(fn, /setSignin\(\{ screen: "wait", code: "", cloud, error: null, gw: "" \}\);/, "넘겨받기 창에 코드 칸이나 앞서 받은 주소가 남는다");
   assert.match(fn, /exchange: \(\{ code, verifier \}\) => exchangeCode\(\{ base, code, verifier, fetchImpl: fetch \}\),/, "verifier 를 교환에 싣지 않는다");
   assert.match(fn, /if \(handed\.fallback\) handed = null;\s*else if \(!handed\.ok\) return fail\(handed\.cancelled \? null : handed\.error\);/);
   assert.match(fn, /if \(handed\) r = \{ ok: true, accountSession: handed\.session\.value, handoff: handed \};\s*else \{/);
@@ -187,10 +289,20 @@ test("W1 ★ [브라우저에서 로그인](cloud) 은 넘겨받기로 시작하
   assert.match(fn, /openSignedIn\(r\.handoff \? \{ list: r\.handoff\.workspaces \} : \{\}\)/, "받은 워크스페이스 목록으로 고르지 않는다");
   assert.ok(i("hideSignIn();") < i("bringAppFront();"), "브라우저 뒤의 앱 창을 앞으로 올리지 않는다");
   //  Windows 는 창 가로채기를 막는다 — 잠깐 맨 위로 올렸다 내린다(올린 채로 두지 않는다).
-  const front = main.slice(main.indexOf("function bringAppFront()"), main.indexOf("\n}\n", main.indexOf("function bringAppFront()")));
-  assert.match(front, /if \(process\.platform === "win32"\) \{ appWin\.setAlwaysOnTop\(true\); appWin\.show\(\); appWin\.focus\(\); appWin\.setAlwaysOnTop\(false\); \}/);
+  const front = main.slice(main.indexOf("function bringFront(w)"), main.indexOf("\n}\n", main.indexOf("function bringFront(w)")));
+  assert.match(main, /const bringAppFront = \(\) => bringFront\(appWin\);/);
+  assert.match(front, /if \(process\.platform === "win32"\) \{ w\.setAlwaysOnTop\(true\); w\.show\(\); w\.focus\(\); w\.setAlwaysOnTop\(false\); \}/);
   assert.match(front, /if \(process\.platform === "darwin"\) app\.focus\(\{ steal: true \}\);/);
   //  넘겨받기의 기다림도 [취소] · [브라우저 다시 열기] 가 닿는 자리(loginAbort · loginUrl)를 쓴다.
   assert.match(fn, /onUrl: \(u\) => \{ loginUrl = u; \},/);
   assert.ok(i("loginAbort = ctl;") < i("handed = await browserLogin({"));
+});
+
+test("W2 ★ 회사 주소를 받으면 채운 화면을 앞으로 올리고 끝난다 — 세션도 회사 서버 연결도 시작하지 않는다 · [계속하기] 에서만 받는다", () => {
+  const at = main.indexOf("async function loginStart(");
+  const fn = main.slice(at, main.indexOf("\n}\n", at));
+  const a = fn.indexOf("if (handed.server) {"), body = fn.slice(a, fn.indexOf("\n      }\n", a));
+  assert.ok(a > 0 && a < fn.indexOf("if (handed.fallback)") && a < fn.indexOf("deviceStart("), "받은 주소를 다른 답으로 다룬다");
+  assert.match(body, /setSignin\(\{ screen: "server", error: null, code: "", gw: handed\.server \}\);\s*showSignIn\(\);\s*bringFront\(win\);\s*return \{ ok: false, error: null \};/);
+  assert.equal(main.split("acceptServer: true").length - 1, 1, "업그레이드 로그인도 주소를 받는다");
 });

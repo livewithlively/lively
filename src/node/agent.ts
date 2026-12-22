@@ -24,6 +24,7 @@ import { reconnectDelayMs } from "./reconnect-delay.js";   // #1865 — 재연�
 import {
   listSessionsRaw, killEmptyTmuxServer, sessionDir, sharedRoot,
 } from "../terminal/terminal-sessions.js";
+import { sweepPsmuxRegistry } from "../terminal/psmux-registry-sweep.js";   // #6728 — 끝난 세션이 남긴 psmux 등록 파일
 import { sweepSessionTokenFiles, sessionTokenFileIds, envCarriesSessionToken, sessionTokenPresence } from "../terminal/session-token-file.js";   // #4135 — 죽은 세션의 세션 토큰 파일 정리 · 세션별 신원 보유 보고
 import { tmux, tmuxCliEnv } from "../terminal/tmux-exec.js";   // #4135 — pane env 에 세션 신원이 실려 떴는지(세션당 한 번) · #6218 tmux CLI env 의 PATH
 import { type AttachSocket } from "../terminal/terminal-pty.js";
@@ -38,14 +39,14 @@ import {
   selfUpdateBlockedForever, actionCap,
   type GwToNodeMsg, type NodeToGwMsg, type ReqMsg,
 } from "./protocol.js";
-import { statePushKind, pushesStateAfter } from "./state-freshness.js";   // #2600 T2 d6 — «봤는데 그대로» 는 침묵이 아니라 박동 · 아웃박스 걸음은 강제 push 면제(#3773)
+import { statePushKind, pushesStateAfter, singleFlightPush } from "./state-freshness.js";   // #2600 T2 d6 — «봤는데 그대로» 는 침묵이 아니라 박동 · 아웃박스 걸음은 강제 push 면제(#3773)
 // 위탁 태스크(P2) — 러너/리소스 샘플러는 중앙(게이트웨이 내장 노드)과 공유(node/tasks.ts).
 import { readModelMenus, codexModelsCacheFile } from "../terminal/harness-models.js";   // #5962 — 이 PC 의 codex 가 받아 둔 모델 목록(손으로 적는 카탈로그 대신)
 import { sampleResources, detectDocker, detectHarnesses, detectLogins, spawnTaskSession, checkTask, tailTask, spawnActionSession, readActionArtifact, livelyCliPath, NODE_ACTION_KEY_RE, type TaskWatch, type RunTaskInput } from "./tasks.js";
 import { provisionProjectRepos, markProvisionPending, type RepoSpec as ProvisionRepoSpec } from "../project/project-provision.js";
 import { logger } from "../log.js";
 import { freezeExecTopology, nodeChildEnv, tmuxNeedsTenantSlug } from "../exec-topology.js";   // #2599 T2 — 부팅 때 한 번 확정
-import { installTenantSlugResolver, tenantSlugIsWellFormed, TENANT_SLUG_SHAPE, TMUX_BIN, HARNESSES } from "../terminal/catalog.js";   // #2600 T2 — 매니지드 세션 호스트는 테넌트가 프로세스에 붙는다 · #4931 레거시 세대 바이너리
+import { installTenantSlugResolver, tenantSlugIsWellFormed, TENANT_SLUG_SHAPE, TMUX_BIN, HARNESSES, isPsmuxBin } from "../terminal/catalog.js";   // #2600 T2 — 매니지드 세션 호스트는 테넌트가 프로세스에 붙는다 · #4931 레거시 세대 바이너리
 import { WorkerHost, WorkerBundleStager, type WorkerStartSpec, type WorkerStopReason } from "../apps/worker-host.js";
 import { planNodeMux, ensurePinnedTmux, installedPinnedTmux, muxSocketDir, type MuxInstallDeps } from "./mux-install.js";   // #4931 — tmux 고정판·세대
 import { configureMuxGenerations, liveGenerations, muxUnansweredSessionIds, muxDedicatedSessionsAlive, MUX_GENERATIONS_MARK } from "../terminal/mux-generations.js";
@@ -432,6 +433,13 @@ async function runOp(op: string, args: Record<string, unknown>, pcAi: ReturnType
       trackedTasks.set(taskId, { taskId, sessionId: r.sessionId, taskDir: r.taskDir, harness: "action" });
       return r;
     }
+    //  #6667 에이전트의 작업 — 게이트웨이가 «이 컴퓨터에서» 라고 정한 실행. 판이 스스로 게이트웨이에 말하므로 여기서 지켜보지 않는다.
+    case "runJob": {
+      const { spawnJobPane } = await import("./job-pane.js");
+      return spawnJobPane({ jobId: Number(args.jobId), sessionId: String(args.sessionId ?? ""), boot: String(args.boot ?? ""), gatewayUrl: String(args.gatewayUrl || GW_URL), workspace: typeof args.workspace === "string" ? args.workspace : null,
+        agentKey: String(args.agentKey ?? ""), conversation: typeof args.conversation === "string" ? args.conversation : null });
+    }
+    case "stopJob": { const { stopJobPane } = await import("./job-pane.js"); return stopJobPane(String(args.sessionId ?? "")); }
     case "actionArtifact": return { content: await readActionArtifact(String(args.action ?? ""), Number(args.taskId), String(args.name ?? "")) };
     // 프로젝트 레포 provision(#905 C4) — clone 은 RPC 15s 를 넘기므로 **백그라운드로 시작만 하고 즉답**한다.
     //  게이트웨이가 provisionStatus 로 폴링해 완료를 기다린다. 게이트웨이가 레지스트리 git_url·자격을 spec.inject 로
@@ -506,7 +514,8 @@ async function runOp(op: string, args: Record<string, unknown>, pcAi: ReturnType
       }
       items.sort((a, b) => (a.type === b.type ? a.name.localeCompare(b.name) : a.type === "dir" ? -1 : 1));
       const rel = path.relative(base, abs);
-      return { path: rel, parent: rel ? (path.dirname(rel) === "." ? "" : path.dirname(rel)) : null, items };
+      //  root = 세션 작업폴더의 절대경로(#6694) — 붙여넣은 파일의 경로를 다 올리기 전에 입력창에 넣으려면 게이트웨이가 미리 알아야 한다(upload-root).
+      return { path: rel, parent: rel ? (path.dirname(rel) === "." ? "" : path.dirname(rel)) : null, items, root: base };
     }
     case "fsRead": { // len=0 → stat만(크기 프리체크). 아니면 offset 부터 len 바이트 base64.
       const { abs } = await nodeSessionAbs(String(args.id), String(args.path ?? ""), true);
@@ -652,7 +661,7 @@ function connect(): void {
     return out;
   };
 
-  const pushState = async (force = false): Promise<void> => {
+  const pushState = singleFlightPush(async (force) => {
     if (ws.readyState !== WebSocket.OPEN) return;
     try {
       // 리소스 상시 노출(§10) + 세션 스냅샷. res 는 매 push 변하므로 dedup 은 세션 부분만 본다.
@@ -701,7 +710,7 @@ function connect(): void {
       //   목록을 다시 쥔다. 빈 배열을 올리는 것이 아니라 **안 올리는 것**이 이 자리의 안전한 쪽이다.
       logger.warn({ err: (err as Error)?.message }, "상태 push 실패(비치명)");
     }
-  };
+  });
 
   //  #6218 — 붙은 뒤 새로 깔린 AI 를 알린다(머리말은 applyFreshPath 위). 15초 판은 파일 확인만 하고, 다시 잴 까닭이 있을 때만 띄운다:
   //   ① 아직 못 찾은 AI 의 실행 파일이 설치 자리에 보인다(지금까지 HARNESS_BIN_TRIES 번 미만으로 쟀다) ② 5분 판이 됐다.
@@ -1095,4 +1104,10 @@ function applyMux(plan: ReturnType<typeof planNodeMux>): void {
 //   이 프로세스의 PATH 는 런처가 뜬 때의 것이다 — 그 뒤 깔린 claude · codex 의 자리를 여기서 더한다.
 await applyFreshPath("boot").catch(() => false);
 await killEmptyTmuxServer();
+//  #6728 — 윈도우(psmux): 끝난 세션이 남긴 등록 파일을 부팅과 한 시간마다 걷는다. 쌓이면 모든 psmux 명령이 그만큼 느려진다.
+if (process.platform === "win32" && isPsmuxBin(TMUX_BIN)) {
+  const sweep = (): void => { void sweepPsmuxRegistry().then((n) => { if (n) logger.info({ removed: n }, "끝난 세션이 남긴 psmux 등록 파일을 걷었다"); }); };
+  sweep();
+  setInterval(sweep, 60 * 60_000).unref();
+}
 connect();

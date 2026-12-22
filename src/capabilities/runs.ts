@@ -23,7 +23,7 @@ function depsFor(user: LivelyUser, ctx?: CapabilityCtx): RunsDeps {
     return [...new Map(all.map((s) => [s.id, s])).values()].filter((s) => s.owned) as unknown as Array<Record<string, unknown>>;
   };
   const conversation = async (o: { open: boolean; limit: number; id?: number }): Promise<RunInfo[]> => (await (await store()).seenRuns(me, { admin: isAdmin(user), ...o })).map((r) => fromConversation({
-    id: outId("r", r.id), state: RUNTIME_STATE[r.state] ?? "running", stopping: !!r.cancel_requested_at, title: r.mine ? r.prompt.split("\n")[0]!.slice(0, 80) : null, agent: r.agent?.name ?? r.asked_agent, requester: r.requester_member, where: "메신저 대화",
+    id: outId("r", r.id), state: RUNTIME_STATE[r.state] ?? "running", stopping: !!r.cancel_requested_at, title: r.work ? `${r.agent?.name ?? r.asked_agent ?? "에이전트"} · ${r.work.title}` : r.mine ? r.prompt.split("\n")[0]!.slice(0, 80) : null, agent: r.agent?.name ?? r.asked_agent, requester: r.requester_member, where: "메신저 대화",
     startedAt: r.started_at?.toISOString() ?? null, endedAt: r.ended_at?.toISOString() ?? null, note: r.error_message, ...(o.id && r.mine ? { result: r.result_text } : {}),
   }));
   return {
@@ -35,6 +35,8 @@ function depsFor(user: LivelyUser, ctx?: CapabilityCtx): RunsDeps {
       return cap.handler(input, as, ctx);
     },
     jobsOfRuns: async (ids) => new Set((await q(itemsPool, `SELECT j.id FROM org_agent_job j WHERE j.id = ANY($1::bigint[]) AND (j.run_segment IS NOT NULL OR EXISTS (SELECT 1 FROM org_app_ai_run r WHERE r.job_id = j.id))`, [ids])).map((r) => Number(r.id))),
+    //  to_jsonb — agent_run 칸이 아직 없는 배포 중에도 읽힌다.
+    coreRunsOf: async (ids) => (await q(itemsPool, `SELECT to_jsonb(r)->>'agent_run' AS id FROM org_app_ai_run r WHERE r.id = ANY($1::bigint[])`, [ids])).filter((r) => r.id).map((r) => outId("r", Number(r.id))),
     conversation: {
       list: conversation,
       get: async (id) => { const n = inId("r", id); return n === null ? null : (await conversation({ open: false, limit: 1, id: n }))[0] ?? null; },

@@ -1,8 +1,9 @@
 // 설치·폴더 선택·쓰기 허용은 운영체제의 네이티브 대화상자로만 한다.
 // 원격 페이지에는 IPC도 폴더 목록도 노출하지 않는다.
 import { authorizeGuestDownload } from "./guest-download.mjs";
-import { guestPackage } from "./guest-install.mjs";
-import { guestReadiness,readinessMessage } from "./guest-platforms.mjs";
+import { guestPackage,verifyArtifact } from "./guest-install.mjs";
+import { checkWhpx } from "./guest-bundle.mjs";
+import { enableWindowsGuestFeatures,guestReadiness,readinessMessage,whpxReadiness } from "./guest-platforms.mjs";
 import { pinFolder } from "./guest-host.mjs";
 
 // 이 비교값은 메모리 안에만 유지하고, VM 프로필이나 메뉴에 남기지 않는다.
@@ -14,7 +15,8 @@ export function guestIdentity({gateway,member,generation,binding}) {
 const title="이 컴퓨터의 격리 실행";
 const central="중앙 실행과 기존 노드 설정은 그대로 유지합니다.";
 
-export function guestControl({runtime,dialog,account,probe=guestReadiness,bundle=guestPackage,pin=pinFolder}) {
+export function guestControl({runtime,dialog,account,probe=guestReadiness,bundle=guestPackage,pin=pinFolder,
+  enableFeatures=enableWindowsGuestFeatures,platform=process.platform,accelerator=whpxReadiness}) {
   let opening=false,owner=null;
   const info=(message,detail=central)=>dialog.showMessageBox({title,type:"info",message,detail,buttons:["확인"]});
   const ask=async(message,detail,choices)=>{
@@ -22,20 +24,71 @@ export function guestControl({runtime,dialog,account,probe=guestReadiness,bundle
       defaultId:choices.length,cancelId:choices.length,noLink:true});
     return Number.isInteger(response)&&response>=0&&response<choices.length?response:-1;
   };
+  async function offerWindowsFeatures(who,result,prepared) {
+    const whpx=result==="platform-off";
+    const current=()=>account()===who && runtime.phase()==="off";
+    // 명세만 있거나 파일이 잘못된 앱으로 OS 변경을 권하지 않는다.
+    try {
+      const pkg=prepared?prepared.pkg:await bundle();
+      if (!pkg || pkg.platform!=="win32" || pkg.download) throw Error("missing-windows-guest");
+      if (whpx) await prepared.check();
+      else {
+        await verifyArtifact(pkg.binary,pkg.helperSha256);
+        await verifyArtifact(pkg.image,pkg.imageSha256);
+      }
+    } catch {
+      if (current()) await info(readinessMessage[result],"이 앱에서 격리 실행 설치 파일을 확인하지 못했습니다. "+central);
+      return;
+    }
+    if (!current()) return;
+    const choice=whpx?await ask("Windows 하이퍼바이저 플랫폼을 켤까요?",
+      "Windows 관리자 승인이 필요합니다. 자동으로 재시작하지 않습니다. 필요하면 직접 다시 시작해 주세요. "+central,
+      ["관리자 승인 요청"]):await ask("이 컴퓨터에서 Hyper-V 기능을 켤까요?",
+      readinessMessage[result]+" Windows 관리자 승인을 받으면 하이퍼바이저, 가상 머신 서비스와 관리 도구를 준비합니다. "+
+      "개인 WSL 설정은 변경하지 않습니다. 필요하면 직접 컴퓨터를 다시 시작해 주세요. "+central,["관리자 승인 요청"]);
+    if (choice!==0 || !current()) return;
+    // 확인창이 열린 사이에 설정·로그인·실행 상태가 바뀌면 새 승인이 필요하다.
+    const recheck=async()=>{
+      if (!whpx) return probe();
+      await prepared.check();
+      return accelerator(prepared.pkg);
+    };
+    const before=await recheck();
+    if (!current()) return;
+    if (before!==result) return info("컴퓨터 상태가 바뀌었습니다. 다시 확인해 주세요.");
+    const outcome=whpx?await enableFeatures({whpx:true}):await enableFeatures();
+    if (!current() || outcome==="cancelled") return;
+    if (outcome!=="recheck") return info(readinessMessage[outcome]??readinessMessage["setup-failed"]);
+    const after=await recheck();
+    if (!current()) return;
+    if (after==="available") return info(whpx?"Windows 하이퍼바이저 플랫폼을 사용할 수 있습니다.":"Hyper-V를 사용할 수 있습니다.",
+      "메뉴에서 격리 환경을 다시 선택하면 가상 머신을 준비할 수 있습니다. "+central);
+    return info(readinessMessage[after]??readinessMessage.unknown);
+  }
   async function open() {
     const who=account();
     if(!who || opening || runtime.phase()!=="off") return;
     opening=true;
     try {
-      const result=await probe();
+      const local=platform==="win32"?await bundle():null;
+      const whpx=local?.backend==="whpx";
+      const prepared=platform==="win32"?{pkg:local,check:whpx?await checkWhpx(local,verifyArtifact):null}:null;
+      if (account()!==who || runtime.phase()!=="off") return;
+      if (whpx) await prepared.check();
+      const result=whpx?await accelerator(local):await probe();
+      if (account()!==who || runtime.phase()!=="off") return;
+      if (whpx?result==="platform-off":result==="features-off" || result==="management-off")
+        return await offerWindowsFeatures(who,result,prepared);
       if (result!=="available") return await info(readinessMessage[result]);
-      const pkg=await bundle();
+      const pkg=prepared?prepared.pkg:await bundle();
+      if (account()!==who || runtime.phase()!=="off") return;
       if (!pkg) return await info("가상화 기능을 사용할 수 있지만 이 앱에는 격리 실행 설치 파일이 없습니다.");
       const mac=pkg.platform==="darwin";
       const choice=await ask("이 컴퓨터에 전용 리눅스 가상 머신을 준비할까요?",
         (pkg.download?"설치 파일이 없으면 라이블리에서 최대 "+Math.ceil(pkg.download.bytes/1_000_000)+"MB를 받아 이 앱 전용 폴더에 저장합니다. 메뉴에서 준비를 취소할 수 있습니다.\n\n":"")+
         "코덱스를 격리 환경에서 한 번 시작하고 시험 환경을 정리할 수 있는지 확인합니다.\n\n"+
-        "실행 중에는 CPU 3코어와 메모리 4GB를 사용합니다. 작업이 없으면 5분 뒤 종료합니다. " +
+        (whpx?"가상 머신에 CPU 2코어와 메모리 3GB를 할당합니다. ":"실행 중에는 CPU 3코어와 메모리 4GB를 사용합니다. ")+
+        "작업이 없으면 5분 뒤 종료합니다. " +
         (mac?"디스크 상한은 14GB입니다. 공유할 폴더는 직접 선택합니다.":"개인 WSL과 드라이브는 연결하지 않습니다."),
         mac?["폴더 없이 준비","폴더 선택…"]:["준비"]);
       if (choice===-1 || account()!==who) return;

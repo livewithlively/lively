@@ -30,6 +30,12 @@ const NO_FEATURE: ReadonlySet<string> = new Set(["feature_disabled", "missing_sc
 const DEAD: ReadonlySet<string> = new Set(["invalid_auth", "not_authed", "account_inactive", "token_revoked", "token_expired", "access_denied"]);
 const CLOSED: ReadonlySet<string> = new Set(["message_not_in_streaming_state", "stopped_by_user"]);
 
+/** (순수) users.info 의 사람이 우리 조직 밖인가 — 손님 계정 · 다른 회사 사람. 큰 조직(Enterprise)은 집 팀이 달라도 우리 팀에 든 사람일 수 있어 든 팀 목록까지 본다. */
+export function slackOutsider(user: unknown, us: string | null | undefined): boolean {
+  const u = objOf(user), teams = objOf(u.enterprise_user).teams, home = sOf(u.team_id);
+  return u.is_restricted === true || u.is_ultra_restricted === true || u.is_stranger === true || (!!us && !!home && home !== us && !(Array.isArray(teams) && teams.includes(us)));
+}
+
 /** 설치마다 꺼 둔 기능 — 한 시간 뒤 다시 해 본다(관리자가 권한을 더했을 수 있다). */
 export class CapMemory {
   private readonly m = new Map<string, { until: number; why: string }>();
@@ -266,13 +272,12 @@ export class SlackMessenger implements MessengerAdapter {
     const u = objOf((await this.call("users.info", { user: externalId }, { json: false })).user);
     const p = objOf(u.profile);
     const email = sOf(p.email);
-    const teams = objOf(u.enterprise_user).teams, home = sOf(u.team_id), us = this.o.bot.team_id;
+    const us = this.o.bot.team_id;
     const facts: PersonFacts = {
       name: sOf(p.display_name) ?? sOf(p.real_name) ?? sOf(u.real_name) ?? sOf(u.name),
       email: email?.includes("@") ? email.trim().toLowerCase() : null, emailConfirmed: u.is_email_confirmed !== false,
       active: u.deleted !== true, bot: u.is_bot === true || u.is_app_user === true,
-      //  손님 계정 · 다른 회사 사람. 큰 조직(Enterprise)은 집 팀이 달라도 우리 팀에 든 사람일 수 있어 든 팀 목록까지 본다.
-      outside: u.is_restricted === true || u.is_ultra_restricted === true || u.is_stranger === true || (!!us && !!home && home !== us && !(Array.isArray(teams) && teams.includes(us))),
+      outside: slackOutsider(u, us),
     };
     people.set(k, facts, this.o.now());
     return facts;
@@ -283,6 +288,22 @@ export class SlackMessenger implements MessengerAdapter {
   }
   addressKind(address: string): "person" | "place" | null { return /^[UW][A-Z0-9]{2,30}$/.test(address) ? "person" : /^[CG][A-Z0-9]{2,30}$/.test(address) ? "place" : null; }
 
+  /** 자리에 있는 사람을 모두 훑지 않는다 — 다섯 쪽(5천 명) 안에서 못 찾으면 없는 것으로 친다(그 분께 따로 가는 편이 못 보는 것보다 낫다). */
+  async anyoneIn(channel: string, externalIds: readonly string[]): Promise<boolean> {
+    const want = new Set(externalIds);
+    try {
+      for (let cursor = "", page = 0; page < 5; page++) {
+        const r = await this.call("conversations.members", { channel, limit: 1000, ...(cursor ? { cursor } : {}) }, { json: false });
+        if (Array.isArray(r.members) && r.members.some((x) => want.has(String(x)))) return true;
+        cursor = String(objOf(r.response_metadata).next_cursor ?? "");
+        if (!cursor) return false;
+      }
+    } catch (e) {
+      //  잠깐 막힌 것을 «없다» 로 정하지 않는다 — 실행 코어가 그 사건을 다시 준다. 권한이 없어 볼 수 없는 것이면 없는 것으로 친다.
+      if (e instanceof MessengerError && (e.kind === "retry" || e.kind === "unknown")) throw e;
+    }
+    return false;
+  }
   async placeOf(channel: string): Promise<{ scope: "person" | "group" | "channel"; external: boolean }> {
     const k = `${this.o.install}|${channel}`, hit = places.get(k, this.o.now());
     if (hit) return hit;

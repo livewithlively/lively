@@ -32,6 +32,35 @@ export function statePushKind(o: { force: boolean; changed: boolean; tracked: nu
   return "beat";
 }
 
+/** 앞 판이 이만큼 안 끝나면 멈춘 것으로 보고 새 판을 띄운다 — 답 없는 한 판이 보고를 영영 막지 않게(정상 판은 길어야 tmux 상한 몇 번이다). */
+export const PUSH_STUCK_MS = 60_000;
+
+/**
+ * 상태 보고를 **한 번에 한 판만** 돌린다 (#6728).
+ *
+ * 종전엔 3초마다 앞 판이 끝났든 말든 새 목록 조회를 띄웠다. 조회가 3초를 넘는 컴퓨터에서는 조회가 겹쳐 쌓이고, 겹친 만큼 서로를 더
+ *  늦춘다 — 실측 2026-12-22(윈도우 노드): 80초에 목록 조회 156번 · 같은 시각에 8개가 떠 있었고, 한 시간에 831번이 5초 상한에 끊겼다.
+ *  그 여파로 같은 mux 를 쓰는 첫 지시 전달까지 끊겨 사람의 지시가 사라졌다.
+ * · 도는 중에 온 주기 판은 건너뛴다(다음 주기가 곧 온다).
+ * · 도는 중에 온 강제 판(RPC 뒤)은 버리지 않는다 — 앞 판은 그 변경 전을 봤을 수 있으므로 끝난 뒤 **한 번** 더 돈다(여럿이면 하나로 모은다).
+ */
+export function singleFlightPush(run: (force: boolean) => Promise<void>, now: () => number = Date.now): (force?: boolean) => Promise<void> {
+  let flight: { at: number; done: Promise<void>; again: Promise<void> | null } | null = null;
+  const start = (force: boolean): Promise<void> => {
+    const mine: NonNullable<typeof flight> = { at: now(), done: Promise.resolve(), again: null };
+    flight = mine;
+    mine.done = run(force).finally(() => { if (flight === mine) flight = null; });
+    return mine.done;
+  };
+  const push = (force = false): Promise<void> => {
+    const cur = flight;
+    if (!cur || now() - cur.at > PUSH_STUCK_MS) return start(force);
+    if (!force) return cur.done;
+    return cur.again ??= cur.done.catch(() => { /* 앞 판의 실패는 앞 판이 말한다 */ }).then(() => push(true));
+  };
+  return push;
+}
+
 /**
  * 박동을 받은 게이트웨이가 그 노드의 스냅샷 나이를 되돌려도 되나(순수).
  *
@@ -54,7 +83,7 @@ export function beatRefreshes(prev: { ts: number } | null | undefined): boolean 
  *  (보고·누르고·칠 뿐) 치기로 바뀌는 상태는 3초 주기 push 가 싣는다.
  * pcAi 도 폴링하며 완료 때 자체적으로 AI 상태를 보고한다. 모르는 op 를 포함해 나머지는 **종전대로 보낸다** — 안 보내는 쪽으로 틀리면 변경이 늦게 보인다.
  */
-const NO_FORCED_PUSH: ReadonlySet<string> = new Set<string>(["outboxStep", "pcAi", "pcAiMember"] satisfies NodeOp[]);
+const NO_FORCED_PUSH: ReadonlySet<string> = new Set<string>(["outboxStep", "pcAi", "pcAiMember", "resources"] satisfies NodeOp[]);
 
 export function pushesStateAfter(op: string): boolean {
   return !NO_FORCED_PUSH.has(op);

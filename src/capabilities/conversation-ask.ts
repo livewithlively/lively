@@ -4,7 +4,7 @@ import { z } from "zod";
 import type { Capability } from "./types.js";
 import type { LivelyUser } from "../context.js";
 import { HttpError } from "../http-error.js";
-import { CONVERSATION_ASK_TOOL } from "../agent-runtime/contract.js";
+import { CONVERSATION_ASK_TOOL, CONVERSATION_AGENT_TOOL } from "../agent-runtime/contract.js";
 import { parseBody } from "./parse-body.js";
 
 const input = {
@@ -13,6 +13,10 @@ const input = {
   multiple: z.boolean().optional().describe("여러 개를 고를 수 있나(기본 아니요)"),
 };
 
+const routeInput = {
+  mode: z.enum(["list", "handoff", "consult"]),
+  agent: z.string().min(1).max(100).optional().describe("list로 확인한 대상의 key"),
+};
 export const conversationAskCapabilities: Capability[] = [{
   name: CONVERSATION_ASK_TOOL,
   title: "대화의 사람에게 고르기 묻기",
@@ -34,5 +38,22 @@ export const conversationAskCapabilities: Capability[] = [{
       throw e;
     }
     return { asked: true, note: "물었다. 여기서 이 턴을 마친다 — 답은 같은 일의 다음 말로 온다. 이 턴에 더 쓴 글은 사람에게 가지 않는다." };
+  },
+}, {
+  name: CONVERSATION_AGENT_TOOL,
+  title: "대화를 인계하거나 다른 에이전트의 의견 구하기",
+  description: "사용자의 이번 요청에서 다른 에이전트에게 직접 답하라고 하면 handoff, 의견을 물어 네가 답하라고 하면 consult. 대상을 먼저 list로 확인한다. 이름을 언급하거나 소개만 부탁하면 넘기지 않는다. 성공하면 즉시 턴을 끝낸다.",
+  scope: "memory", mutates: true, meta: { "anthropic/alwaysLoad": true }, input: routeInput,
+  expose: { mcp: true, rest: [{ method: "POST", paths: ["/api/ui/agent-runs/relay"], parse: parseBody(routeInput) }] },
+  handler: async (i: Record<string, unknown>, user: LivelyUser) => {
+    if (!user.run || user.run.grant) throw new HttpError(403, "실행 중인 대화에서만 부릅니다.");
+    const { mode, agent } = z.object(routeInput).parse(i);
+    const [{ agentRuntime }, { AskError }] = await Promise.all([import("../agent-runtime/live.js"), import("../agent-runtime/runtime.js")]);
+    try {
+      return await (await agentRuntime()).relay(user.run.run, mode, agent);
+    } catch (e) {
+      if (e instanceof AskError) throw new HttpError(409, e.message);
+      throw e;
+    }
   },
 }];

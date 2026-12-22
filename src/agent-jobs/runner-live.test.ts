@@ -91,7 +91,8 @@ await t("L5 넣었지만 하네스가 읽기 전에 죽으면 읽었다고 하�
   assert.deepEqual(readOf(r), []); assert.equal(r.result.exit_code, 2); assert.equal(r.result.result, null);
 });
 await t("L6 중단이면 하네스를 끊는다 — 함께 온 말은 넣지 않는다", async () => {
-  const r = await run({ mode: "stubborn", turnMs: 5_000, answer: (n) => (n >= 2 ? { cancel: true, inputs: [{ id: 7, text: "표로" }] } : {}) });
+  // 느린 컴퓨터에서는 두 번째 박동에도 시험 실행기가 뜨지 않을 수 있다. 첫 입력을 읽은 뒤 취소해야 함께 보낸 말이 들어갔는지 잴 수 있다.
+  const r = await run({ mode: "stubborn", turnMs: 5_000, answer: (n, body) => (n >= 2 && body.events > 0 ? { cancel: true, inputs: [{ id: 7, text: "표로" }] } : {}) });
   assert.equal(r.result.stopped, "canceled"); assert.deepEqual(readOf(r), []); assert.deepEqual(r.heard.queued, []);
 });
 await t("L8 읽은 말이 든 턴이 오류로 끝나도 읽었다는 것은 마지막 보고에 실린다 — 같은 말을 다시 하지 않게", async () => {

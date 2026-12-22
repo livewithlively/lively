@@ -257,7 +257,7 @@ export async function main(h) {
   r = await call(who.ceo(T('2027-02-01', 13)), 'change_review', { id: ids.crRight, action: 'approve' });
   const cv = await call(who.ceo(T('2027-02-01', 13)), 'change_get', { id: ids.crRight });
   check('결정권 변경안에는 서버가 그 유형의 실적을 붙였다(결정 2 · 과정 평가는 확정 뒤에만 센다)', cv.detail.track.decisions === 2 && cv.detail.from === 'post_review' && cv.detail.to === 'sole');
-  r = await call(who.ceo(T('2027-02-01', 14)), 'agent_define', { key: 'conversion', stage: 'working', reason: '회고에서 수습을 마치기로 했다', apply: true });
+  r = await call(who.ceo(T('2027-02-01', 14)), 'agent_define', { key: 'conversion', stage: 'working', model: 'opus', effort: 'high', reason: '회고에서 수습을 마치기로 했다 — 이제 어려운 일을 맡으므로 모델과 생각 깊이도 정한다', apply: true });
 
   // ── 13. 모르는 것 · 잠긴 자료 ──
   r = await call(who.job(T('2027-02-01', 15), { agent_job_id: 9005 }), 'question_raise', { slot: { question: '기업 계약 단가는 어디에서 확인할 수 있나', kind: 'fact', category_id: 1 }, question: '기업 계약 단가는 어디에서 확인할 수 있나', reason: 'unknown', ask_whom: 'm-sales' });

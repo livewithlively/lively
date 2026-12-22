@@ -494,6 +494,7 @@ export function slackAgentPlace(env: SocketEnvelope, v: EnvelopeVerdict): import
     sender: v.slack_user ?? (typeof ev.bot_id === "string" ? ev.bot_id : null),
     ...(files.length ? { files } : {}),
     ...(ct ? { private: ct !== "channel" } : {}),
+    ...(typeof (env.payload as { is_ext_shared_channel?: unknown } | undefined)?.is_ext_shared_channel === "boolean" ? { external: (env.payload as { is_ext_shared_channel: boolean }).is_ext_shared_channel } : {}),
   };
 }
 

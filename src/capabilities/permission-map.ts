@@ -61,7 +61,7 @@ export const CAPABILITY_PERMISSIONS: Readonly<Record<Permission, readonly string
     "task_tag_delete_v6", "task_time_v6", "task_checklist_v6", "task_links_v6", "task_link_targets_v6", "task_comment_v6", "task_comment_reaction_v6",
     "project_comments_v6", "notify_feed", "notify_prefs", "notify_prefs_set", "task_field_create_v6", "task_field_update_v6", "task_field_delete_v6",
     "task_field_value_set_v6", "task_field_catalog_v6", "deleted_list", "trash_counts", "content_restore", "content_snapshot", "content_purge",
-    "project_access_get", "content_undo", "list_unmapped", "map_code_unit", "session_move", "session_resources", "session_task", "recall_route", "knowledge_recall", "knowledge_recall_result", "knowledge_recall_quality", "nas_find",
+    "project_access_get", "content_undo", "list_unmapped", "map_code_unit", "session_move", "session_resources", "session_resources_of", "session_task", "recall_route", "knowledge_recall", "knowledge_recall_result", "knowledge_recall_quality", "nas_find",
     "nas_list", "nas_manage",
     //  팀 편집 넷 — 종전 scope(context) 그대로 «맥락» 이다. 팀이 권한을 받는 단위가 된 조직(팀 대상 공개범위 · DB 지정 · 팀이 주는 권한이 하나라도 있음)에서는
     //   핸들러(teams.ts requireTeamWrite)가 관리자만 받는다 — 종전과 같은 조건부 규칙이다. 표에서 «관리» 로 올리면 그런 것이 없는 조직의 구성원이 팀 편집을 잃는다
@@ -87,9 +87,10 @@ export const CAPABILITY_PERMISSIONS: Readonly<Record<Permission, readonly string
     "session_agent_attach", "session_agent_detach", "session_agent",
     //  #6666 — 에이전트의 권한 요청(도는 실행만) · 판정과 거두기(사람 — 누가 정할 수 있는지는 요청마다 핸들러가 본다) · 내 권한 쓰게 하기(본인) · 실행 계정(책임자 · 관리자 · 계정 주인).
     "access_request", "agent_access", "agent_access_decide", "agent_access_revoke", "agent_personal_use", "agent_personal_use_set", "agent_assets",
-    "agent_account", "agent_account_set", "agent_account_consent", "agent_account_revoke",
+    "agent_account", "agent_account_set", "agent_account_consent", "agent_account_revoke", "agent_git_credentials", "agent_git_credential_set", "agent_git_credential_delete",
     //  #6667 — 도는 에이전트가 대화의 사람에게 고르기를 묻는다(실행 토큰만 — 핸들러가 본다).
     "conversation_ask",
+    "conversation_agent",
   ],
   // 수집 · 증류 · 분류 · 관리기 · 예약 · 경보 · 임베딩 · AI 전달 · 외부 도구 서버 · 앱 켜기
   pipeline: [
@@ -170,7 +171,7 @@ export const CAPABILITY_PERMISSIONS: Readonly<Record<Permission, readonly string
     "org_tokens", "org_token_mint", "org_session_mint", "org_git_credential_get", "org_git_credential_set", "org_git_credential_delete",
     "org_token_revoke", "org_oauth_clients", "org_oauth_client_upsert", "org_oauth_client_disable", "org_credentials", "org_credential_set", "shared_subscriptions", "shared_subscription_login_state",
     "shared_subscription_login_start", "shared_subscription_login_paste", "shared_subscription_login_cancel", "shared_subscription_token", "shared_subscription_order",
-    "shared_subscription_rename", "shared_subscription_remove",
+    "shared_subscription_link", "shared_subscription_rename", "shared_subscription_remove",
     "org_credential_delete", "org_slack_oauth_complete", "org_messenger_install_complete", "org_notion_oauth_complete", "org_github_oauth_complete", "org_linear_oauth_complete",
     "org_outlook_oauth_complete", "org_google_oauth_complete", "app_server_token_mint",
   ],

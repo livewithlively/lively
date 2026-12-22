@@ -79,6 +79,8 @@ export function secretMatches(hash: string | null | undefined, presented: string
 }
 
 export interface NewAgentJob {
+  /** #6667 이 작업을 돌릴 컴퓨터(노드 id). 없으면 이 배포의 실행 자리. */
+  nodeId?: string | null;
   requester: string;
   accountKind: "subscription" | "api_key";
   accountMember: string | null;
@@ -183,8 +185,9 @@ export async function insertAgentJob(j: NewAgentJob, p: Pick<AgentJobPolicy, "ma
     const ceiling = Array.isArray(j.scopeCeiling) ? j.scopeCeiling.map(String) : null;   // #5806 SCOPE_CEILING_COL 머리말(롤 창)
     const ceilingRef = ceiling != null ? param(ceiling) : null;
     const segmentRef = j.runSegment != null ? param(j.runSegment) : null;   // #6667 RUN_SEGMENT_COL 머리말(롤 창)
-    const extraCols = `${shared ? `, ${SHARED_SEAT_COL}` : ""}${appServerOwn ? `, ${APP_SERVER_OWN_COL}` : ""}${instrRef ? `, ${APP_INSTRUCTIONS_COL}` : ""}${mcpOnly ? `, ${MCP_ONLY_COL}` : ""}${toolsRef ? `, ${TOOL_ALLOWLIST_COL}` : ""}${effortRef ? `, ${EFFORT_COL}` : ""}${agentRef ? `, ${RECORD_AGENT_COL}` : ""}${ceilingRef ? `, ${SCOPE_CEILING_COL}` : ""}${segmentRef ? `, ${RUN_SEGMENT_COL}` : ""}`;
-    const extraVals = `${shared ? ", true" : ""}${appServerOwn ? ", true" : ""}${instrRef ? `, ${instrRef}` : ""}${mcpOnly ? ", true" : ""}${toolsRef ? `, ${toolsRef}::jsonb` : ""}${effortRef ? `, ${effortRef}` : ""}${agentRef ? `, ${agentRef}` : ""}${ceilingRef ? `, ${ceilingRef}::text[]` : ""}${segmentRef ? `, ${segmentRef}` : ""}`;
+    const nodeRef = j.nodeId ? param(j.nodeId) : null;   // #6667 agentJobNode 머리말(롤 창)
+    const extraCols = `${shared ? `, ${SHARED_SEAT_COL}` : ""}${appServerOwn ? `, ${APP_SERVER_OWN_COL}` : ""}${instrRef ? `, ${APP_INSTRUCTIONS_COL}` : ""}${mcpOnly ? `, ${MCP_ONLY_COL}` : ""}${toolsRef ? `, ${TOOL_ALLOWLIST_COL}` : ""}${effortRef ? `, ${EFFORT_COL}` : ""}${agentRef ? `, ${RECORD_AGENT_COL}` : ""}${ceilingRef ? `, ${SCOPE_CEILING_COL}` : ""}${segmentRef ? `, ${RUN_SEGMENT_COL}` : ""}${nodeRef ? `, node_id` : ""}`;
+    const extraVals = `${shared ? ", true" : ""}${appServerOwn ? ", true" : ""}${instrRef ? `, ${instrRef}` : ""}${mcpOnly ? ", true" : ""}${toolsRef ? `, ${toolsRef}::jsonb` : ""}${effortRef ? `, ${effortRef}` : ""}${agentRef ? `, ${agentRef}` : ""}${ceilingRef ? `, ${ceilingRef}::text[]` : ""}${segmentRef ? `, ${segmentRef}` : ""}${nodeRef ? `, ${nodeRef}` : ""}`;
     const rows = await q(c,
       `INSERT INTO org_agent_job(requester, account_kind, account_member, app_id, project_id, cwd, harness, model, label, prompt,
                                  resume_conversation, resume_job_id, timeout_sec, bare, homeless${extraCols})
@@ -254,6 +257,16 @@ export async function agentJobRecordAgent(id: number): Promise<string | null> {
     if ((e as { code?: string })?.code === "42703") return null;   // undefined_column — 마이그레이션 전(머리말)
     throw e;
   }
+}
+
+/**
+ * #6667 이 작업이 도는 컴퓨터(org_agent_job.node_id — 노드)도 COLS 에 넣지 않고 따로 읽는다 — SHARED_SEAT_COL 과 같은 까닭(롤 창).
+ *  칸이 아직 없으면(42703) null 이다 — 칸이 없으면 그 칸을 단 행도 없다.
+ */
+export async function agentJobNode(id: number): Promise<string | null> {
+  if (!Number.isSafeInteger(id) || id < 1) return null;
+  try { return ((await q(itemsPool, `SELECT node_id FROM org_agent_job WHERE id=$1`, [id]))[0]?.node_id as string | null) || null; }
+  catch (e) { if ((e as { code?: string })?.code === "42703") return null; throw e; }
 }
 
 /**
@@ -636,9 +649,9 @@ export async function requestCancelAgentJob(id: number, reason: string | null = 
  * 감시가 보는 칸 — 판단(시각·상한·취소)과 걷기(세션·토큰)에 필요한 것만. 프롬프트·결과(행당 수백 KB)는 읽지 않는다.
  *  project_id · cwd 는 도는 동안 재판정(#5081 공용 시트 작업의 모양 — plan.sharedSeatJobRefusal)이 본다.
  */
-export type AgentJobSweepRow = Pick<AgentJobRow, "id" | "status" | "reaped" | "session_id" | "mcp_token_hash" | "timeout_sec" | "cancel_requested" | "account_kind" | "requester"
+export type AgentJobSweepRow = Pick<AgentJobRow, "id" | "harness" | "status" | "reaped" | "session_id" | "mcp_token_hash" | "timeout_sec" | "cancel_requested" | "account_kind" | "requester"
   | "created_at" | "claimed_at" | "started_at" | "last_tick_at" | "ended_at" | "error" | "app_id" | "account_member" | "project_id" | "cwd">;
-const SWEEP_COLS = `id, status, reaped, session_id, mcp_token_hash, timeout_sec, cancel_requested, account_kind, requester, app_id, account_member, project_id, cwd,
+const SWEEP_COLS = `id, harness, status, reaped, session_id, mcp_token_hash, timeout_sec, cancel_requested, account_kind, requester, app_id, account_member, project_id, cwd,
   created_at, claimed_at, started_at, last_tick_at, ended_at, left(error, 600) AS error`;
 
 /** 감시 대상 — 열린 작업과, 끝났지만 아직 걷지 않은 작업(열린 작업 인덱스의 조건과 같은 꼴). */

@@ -30,6 +30,7 @@ export function portableTransferBackend(driver:PortableExecution):TransferBacken
     now:()=>driver.now(), current:a=>driver.current(a), allowed:(a,b,q)=>driver.allowed(a,b,q),
     seats:a=>driver.seats(a), reserve:(a,q)=>driver.reserve(a,q), valid:s=>driver.valid(s),
     release:s=>driver.release(s), stop:a=>driver.stop(a), status:a=>driver.status(a),
+    operation:driver.operation?.bind(driver),
     resolve:s=>driver.resolve(s), relayAvailable:(a,q)=>driver.relayAvailable(a,q),
     resizeAvailable:(a,q)=>driver.resizeAvailable(a,q),
     async checkpoint(a,m) {

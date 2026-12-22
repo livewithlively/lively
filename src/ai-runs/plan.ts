@@ -41,7 +41,13 @@ export interface AiAccountSettings {
  * 공용 구독 하나(#6667). id 는 구성원이 아니라 그 로그인의 이름표다 — 토큰은 자격 저장소의 `member:<id>` 칸에 암호화해 두고, 작업 행의 실행 계정(account_member)에 이 id 를 적는다.
  *  name 은 사람이 붙인 이름이다(어느 계정으로 로그인했는지는 토큰에서 읽을 수 없다). 없으면 화면이 차례로 부른다.
  */
-export interface SharedSubscription { id: string; name: string | null; by: string; at: string }
+export interface SharedSubscription { id: string; name: string | null; by: string; at: string; linkedAt?: string }
+export type LinkedSource = "claude" | "codex";
+// 별도의 로그인이 없는 항목은 기존 회원이나 구독 id로 해석하지 않는다.
+export function linkedSource(id: string): LinkedSource | null {
+  const kind = /^linked-(claude|codex)-[0-9a-f]{16}$/.exec(id)?.[1];
+  return kind === "claude" || kind === "codex" ? kind : null;
+}
 export const SHARED_SUBSCRIPTION_ID_RE = /^shared-claude-[0-9a-f]{8}$/;
 export const isSharedSubscriptionId = (id: unknown): id is string => typeof id === "string" && SHARED_SUBSCRIPTION_ID_RE.test(id);
 export const SHARED_SUBSCRIPTION_NAME_MAX = 60;
@@ -103,8 +109,11 @@ export function parseAccountSettings(raw: unknown): AiAccountSettings {
   if (Array.isArray(o.shared_subscriptions)) {
     const list: SharedSubscription[] = [];
     for (const v of o.shared_subscriptions) {
-      if (!isObj(v) || !SHARED_SUBSCRIPTION_ID_RE.test(String(v.id)) || list.some((x) => x.id === v.id)) continue;
-      list.push({ id: String(v.id), name: str(v.name)?.trim().slice(0, SHARED_SUBSCRIPTION_NAME_MAX) || null, by: str(v.by) ?? "", at: str(v.at) ?? "" });
+      if (!isObj(v) || typeof v.id !== "string" || list.some((x) => x.id === v.id)) continue;
+      const source = linkedSource(v.id);
+      if (!source && !isSharedSubscriptionId(v.id)) continue;
+      if (source && (!str(v.by)?.trim() || !str(v.linkedAt) || list.some((x) => linkedSource(x.id) === source && v.by === x.by))) continue;
+      list.push({ id: String(v.id), name: str(v.name)?.trim().slice(0, SHARED_SUBSCRIPTION_NAME_MAX) || null, by: str(v.by) ?? "", at: str(v.at) ?? "", ...(source ? { linkedAt: String(v.linkedAt) } : {}) });
     }
     if (list.length) out.shared_subscriptions = list.slice(0, SHARED_SUBSCRIPTIONS_MAX);
   }
@@ -196,7 +205,8 @@ export function runKindOf(input: { files?: unknown; project_id?: unknown; cwd?: 
   return "single";
 }
 
-export type Executor = "proxy" | "job";
+/** proxy = LLM 프록시로 한 번 · job = 작업 컨테이너 · agent = 등록 에이전트에게 맡김(실제 일은 대화 실행 코어 — agent-handle). */
+export type Executor = "proxy" | "job" | "agent";
 /** (순수) 실행 자리 표(§3-E) — 단발 + API 키만 프록시. */
 export function executorFor(kind: RunKind, account: AiAccount): Executor {
   return kind === "single" && account.kind === "api_key" ? "proxy" : "job";

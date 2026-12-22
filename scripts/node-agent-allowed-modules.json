@@ -44,6 +44,7 @@
   "dist/ops/disk-guard.js",
   "dist/ops/health.js",
   "dist/ops/host-mem.js",
+  "dist/ops/process-usage.js",
   "dist/ops/workspace-dir-key.js",
   "dist/org/asset-id.js",
   "dist/org/auth/agent-identity.js",
@@ -141,6 +142,7 @@
   "dist/terminal/phase.js",
   "dist/terminal/profile-kit-seed.js",
   "dist/terminal/profiles.js",
+  "dist/terminal/psmux-registry-sweep.js",
   "dist/terminal/runtime-switch-confirm.js",
   "dist/terminal/send-keys.js",
   "dist/terminal/session-create-guards.js",
@@ -155,6 +157,9 @@
   "dist/terminal/session-ops.js",
   "dist/terminal/session-project.js",
   "dist/terminal/session-runtime-mode.js",
+  "dist/terminal/local-resources.js",
+  "dist/terminal/local-seats.js",
+  "dist/terminal/restore-adopt.js",
   "dist/terminal/session-tmux.js",
   "dist/terminal/session-token-file.js",
   "dist/terminal/session-unobserved.js",
@@ -181,5 +186,7 @@
   "dist/terminal/harness-models.js",
   "dist/terminal/member-model-menus.js",
   "dist/terminal/win-launch.js",
-  "dist/terminal/window-heal.js"
+  "dist/terminal/window-heal.js",
+  "dist/agent-jobs/runner.js",
+  "dist/node/job-pane.js"
 ]

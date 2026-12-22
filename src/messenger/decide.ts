@@ -6,7 +6,7 @@
 //   · 다른 사람이 부른 글 = 그 사람의 새 요청. 앞 사람의 일에 붙이지 않는다.
 //   · 부르지 않은 글 = 맡긴 사람이 이어 쓴 것만 받는다. 나머지는 다음 요청의 앞 글로 적어 둔다.
 import type { ApprovalChoice, ProgressStage } from "../agent-runtime/contract.js";
-import { APPROVAL_LABEL, PRESS_ONLY } from "./texts.js";
+import { APPROVAL_LABEL, PRESS_ONLY, PRESS_THERE } from "./texts.js";
 import type { Signal } from "./signal.js";
 
 export interface OpenRun { runId: string; requesterExt: string; threadTs: string | null; stage: ProgressStage }
@@ -19,6 +19,8 @@ export interface OpenPrompt {
   answerers: string[];
   /** 단추로만 받는다(본인 확인 카드) */
   pressOnly?: boolean;
+  /** 이 대화가 아니라 1:1 로 따로 물었다 — 여기 쓴 글로는 받지 않는다 */
+  away?: true;
 }
 export interface ConversationFacts {
   /** 이 자리에서 이미 시작한 대화인가 */
@@ -97,7 +99,7 @@ export function answerOf(p: OpenPrompt, picked: readonly number[], text?: string
 
 /** 이 글이 답할 수 있는 걸린 물음 하나 — 스레드 안의 글은 그 스레드의 물음만, 꼭대기 글은 하나뿐일 때만. */
 function promptFor(s: Extract<Signal, { kind: "post" }>, f: ConversationFacts): OpenPrompt | null {
-  const mine = f.prompts.filter((p) => p.answerers.includes(s.sender.externalId) && (s.place.root === null || p.threadTs === s.place.root));
+  const mine = f.prompts.filter((p) => !p.away && p.answerers.includes(s.sender.externalId) && (s.place.root === null || p.threadTs === s.place.root));
   return mine.length === 1 ? mine[0]! : null;
 }
 
@@ -137,6 +139,8 @@ export function decidePost(s: Extract<Signal, { kind: "post" }>, f: Conversation
     const a = picked ? answerOf(p, picked) : p.kind === "choice" && p.allowText ? answerOf(p, [], s.text) : null;
     if (a) return a;
   }
+  //  따로 물은 것에 단추의 말을 여기 썼다 — 허락으로 치지도, 실행에 보태지도 않고 어디를 누르면 되는지 말한다.
+  else if (f.prompts.some((x) => x.away && x.threadTs === s.place.root && x.answerers.includes(s.sender.externalId) && x.options.some((o) => plain(o.label) === plain(s.text)))) return { do: "reply", text: PRESS_THERE };
   const run = mineHere(s, f);
   return run ? { do: "followup", runId: run.runId } : { do: "message" };
 }

@@ -39,6 +39,7 @@ import { takeShellSwitch, uiMode } from './lib/state.js';
 import { mountDesktopUpdate } from './desktop-update.js';   // 데스크톱 앱이 받아 둔 업데이트 — 클래식 셸 상단 띠(#1838)
 import { mountClassicCtx } from './classic-ctx.js';   // #3784 클래식 화면 우클릭 메뉴
 import { installOmniForwarder } from './v2/omni-frame.js';   // #4530 액자 안 ⌘K → 셸 통합검색
+import { renderMessengerLinkAlone } from './v2/messenger-link.js';   // #6709 슬랙 계정 연결 — 셸 없이 그 화면만
 import { bootV2 } from './v2/main.js'; // #1719 새 1탭 셸 — boot() 가 ui_mode 로 고른다. 정적 import(스탬프 경로 단일화), 부르기 전엔 아무 일도 안 함.
 import { renderShareSignedOut, SHARE_SHEET } from './v2/share-sheet.js'; // #6565 휴대폰 공유 창(?share=1)
 import { applyTheme, nextTheme, setThemePref, themeIconSvg, themePref, themeTitle, watchTheme } from './theme.js'; // #1683 다크모드 — 3단 테마
@@ -355,6 +356,8 @@ async function boot() {
   //  런치패드가 클래식 페이지를 실을 때만 shell=classic 을 명시한다(apps.ts embedUrl) — 그쪽은 종전 그대로다.
   const classicShell = new URLSearchParams(location.search).get('shell') === 'classic';
   if (embedded) document.body.classList.add('embed');
+  //  #6709 — 슬랙에서 리브가 준 계정 연결 주소면 셸을 띄우지 않고 그 화면만 보인다(앱 받기 창 · 처음 설정에 가리지 않게). 클래식 셸을 쓰는 조직에서도 같다.
+  if (!embedded && !solo && !SHARE_SHEET && renderMessengerLinkAlone()) { uiV2Active = true; return; }
   //  #6565 공유 창(?share=1)은 새 셸의 시키는 칸을 쓴다 — 조직이 클래식을 골랐어도(팝아웃과 같은 이유).
   if (SHARE_SHEET || (!classicShell && (solo || uiMode() === 'v2'))) {
     uiV2Active = true;

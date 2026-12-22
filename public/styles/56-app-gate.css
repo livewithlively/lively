@@ -127,27 +127,108 @@
   .apg-acts .btn { flex: 1 1 auto; }
 }
 
-/* ── 받는 중 — 받은 양 고리 하나(2026-12-10: 곁에 있던 파일 올리기는 앱의 처음 설정으로 갔다). ── */
-.apg-dl { display: flex; flex-direction: column; align-items: center; text-align: center; margin-top: 28px; }
-.apg-ring { position: relative; width: 168px; height: 168px; }
-.apg-ring-svg { width: 100%; height: 100%; transform: rotate(-90deg); }
-.apg-ring-bg { fill: none; stroke: var(--bg-tint-2); stroke-width: 10; }
-.apg-ring-arc { fill: none; stroke: var(--apg-accent); stroke-width: 10; stroke-linecap: round; transition: stroke-dashoffset .5s ease; }
-.apg-ring.apg-spin .apg-ring-svg { animation: apg-spin 1.4s linear infinite; }
-.apg-ring[data-face="stopped"] .apg-ring-arc { stroke: var(--muted); }
-/* 숫자가 고리 한가운데 선다 — 아랫줄(받은 양 · 완료)은 그 밑에 매달려 숫자를 밀어 올리지 않는다. */
-.apg-ring-mid { position: absolute; inset: 0; display: grid; place-items: center; }
-.apg-ring-pct { font-size: 30px; line-height: 1.1; font-weight: 800; color: var(--ink); font-variant-numeric: tabular-nums; }
-.apg-ring[data-face="counting"] .apg-ring-pct, .apg-ring[data-face="stopped"] .apg-ring-pct { font-size: 20px; }
-/* 받은 양을 모를 때(blind) — 돌지 않는 빈 고리 한가운데 받기 그림 하나. 그 밖의 얼굴에서는 숨긴다. */
-.apg-ring-ico { display: none; width: 44px; height: 44px; fill: none; stroke: var(--muted); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-.apg-ring[data-face="blind"] .apg-ring-ico { display: block; grid-area: 1 / 1; }
-.apg-ring[data-face="blind"] .apg-ring-pct { display: none; }
-.apg-ring-sub { position: absolute; left: 0; right: 0; top: calc(50% + 20px); text-align: center; font-size: 12.5px; line-height: 1.3; color: var(--muted); font-variant-numeric: tabular-nums; }
-.apg-ring[data-face="counting"] .apg-ring-sub { top: calc(50% + 14px); }
-.apg-dl-say { margin-top: 12px; text-align: center; }
+/* ── 받는 중 — 위에는 넘겨 보는 리브 소개, 아래에는 받은 양 직선 막대 하나(원준 2026-12-22). ── */
+.apg-card[data-step="recv"] { width: min(560px, 100%); padding-top: 28px; }
+.apg-tour { text-align: left; }
+.apg-tour-stage { position: relative; height: 296px; border-radius: 22px; overflow: hidden;
+  background: linear-gradient(150deg, color-mix(in srgb, var(--apg-accent) 26%, var(--surface, #fff)), color-mix(in srgb, var(--apg-accent) 7%, var(--surface, #fff)) 62%, color-mix(in srgb, #7aa2ff 10%, var(--surface, #fff))); }
+.apg-tv { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 22px 26px; opacity: 0; transform: translateX(18px); transition: opacity .38s ease, transform .38s ease; pointer-events: none; }
+.apg-tv.apg-on { opacity: 1; transform: none; }
+.apg-tour-say { min-height: 86px; margin-top: 22px; }
+.apg-tour-t { margin: 0; font-size: 23px; line-height: 1.3; font-weight: 800; letter-spacing: -.02em; color: var(--ink); text-wrap: balance; }
+.apg-tour-s { margin: 8px 0 0; font-size: 14.5px; line-height: 1.55; color: var(--muted); }
+.apg-tour-nav { display: flex; align-items: center; justify-content: space-between; margin-top: 6px; }
+.apg-tour-dots { display: flex; gap: 6px; }
+.apg-tour-dot { width: 7px; height: 7px; padding: 0; border: 0; border-radius: 4px; background: var(--bg-tint-2); cursor: pointer; transition: width .25s ease, background-color .25s ease; }
+.apg-tour-dot.apg-on { width: 22px; background: var(--ink); }
+.apg-tour-arw { position: relative; width: 34px; height: 34px; padding: 0; border: 0; border-radius: 50%; background: var(--surface-2, rgba(18, 24, 38, .05)); cursor: pointer; }
+.apg-tour-arw::before { content: ''; position: absolute; left: 50%; top: 50%; width: 8px; height: 8px; border: solid var(--ink); border-width: 2px 2px 0 0; transform: translate(-70%, -50%) rotate(45deg); }
+.apg-tour-arw[data-dir="prev"]::before { transform: translate(-30%, -50%) rotate(-135deg); }
+.apg-tour-arw:hover { background: var(--bg-tint-2); }
+/* 장면의 부품 — 얼굴 동그라미 · 말 · 창 */
+.apg-tv-av { flex: none; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 10px; font-style: normal; font-size: 13.5px; font-weight: 700; color: #fff; background: #3d6df2; object-fit: cover; }
+.apg-tv-av[data-tone="b"] { background: #f2884b; } .apg-tv-av[data-tone="c"] { background: #7a5af8; }
+.apg-tv-liv { border-radius: 50%; background: color-mix(in srgb, var(--apg-accent) 30%, #fff); }
+.apg-tv-win { width: 100%; max-width: 420px; padding: 14px 16px 16px; border-radius: 16px; background: var(--surface, #fff); box-shadow: 0 14px 34px -18px rgba(18, 24, 38, .35), 0 0 0 1px rgba(18, 24, 38, .06); }
+.apg-tv-ch { padding-bottom: 9px; margin-bottom: 11px; border-bottom: 1px solid var(--bg-tint-2); font-size: 13px; font-weight: 700; color: var(--ink); }
+.apg-tv-msg { display: flex; gap: 10px; align-items: flex-start; }
+.apg-tv-msg + .apg-tv-msg { margin-top: 12px; }
+.apg-tv-b { min-width: 0; text-align: left; }
+.apg-tv-b b { display: block; font-size: 13px; font-weight: 700; color: var(--ink); }
+.apg-tv-b p { margin: 2px 0 0; font-size: 13.5px; line-height: 1.5; color: var(--ink); }
+.apg-tv-at { padding: 1px 5px; border-radius: 5px; font-weight: 650; color: #1d5fd6; background: rgba(61, 109, 242, .12); }
+.apg-tv.apg-on[data-scene="slack"] .apg-tv-msg:nth-of-type(3) { animation: apg-tv-in .5s .5s backwards; }
+/* 둘째 장 — 혼자 쓰는 AI 와 견줌 */
+.apg-tv[data-scene="multi"] { gap: 8px; padding-block: 12px; }
+.apg-tv-card { position: relative; width: 100%; max-width: 400px; padding: 9px 12px; border-radius: 14px; background: var(--surface, #fff); box-shadow: 0 10px 26px -18px rgba(18, 24, 38, .35), 0 0 0 1px rgba(18, 24, 38, .06); text-align: left; }
+.apg-tv-tag { display: inline-block; padding: 3px 9px; border-radius: 9px; font-size: 11.5px; font-weight: 650; color: var(--muted); background: var(--surface-2, rgba(18, 24, 38, .05)); }
+.apg-tv-on .apg-tv-tag { color: color-mix(in srgb, var(--apg-accent) 55%, #063); background: color-mix(in srgb, var(--apg-accent) 18%, transparent); }
+.apg-tv-solo { display: flex; align-items: center; gap: 10px; margin-top: 6px; }
+.apg-tv-solo .apg-tv-av { width: 26px; height: 26px; border-radius: 50%; font-size: 11px; filter: grayscale(1); opacity: .7; }
+.apg-tv-dash { flex: 1; height: 0; border-top: 1.5px dashed var(--bg-tint-2); }
+.apg-tv-ai { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 8px; font-style: normal; font-size: 10px; font-weight: 700; color: var(--muted); background: var(--surface-2, rgba(18, 24, 38, .06)); }
+.apg-tv-only { display: block; margin-top: 0; text-align: center; font-size: 11.5px; color: var(--muted); }
+.apg-tv-hub { position: relative; height: 84px; margin-top: 0; }
+.apg-tv-core { position: absolute; left: 50%; top: 50%; width: 46px; height: 46px; margin: -23px 0 0 -23px; border-radius: 14px; object-fit: cover; background: color-mix(in srgb, var(--apg-accent) 34%, #fff); box-shadow: 0 8px 18px -8px color-mix(in srgb, var(--apg-accent) 70%, #000); }
+.apg-tv-p { position: absolute; } .apg-tv-p .apg-tv-av { width: 30px; height: 30px; border-radius: 50%; font-size: 12px; }
+.apg-tv-p[data-p="1"] { left: 12%; top: 4px; } .apg-tv-p[data-p="2"] { left: 16%; bottom: 0; } .apg-tv-p[data-p="3"] { right: 12%; top: 10px; }
+.apg-tv-p[data-p="1"] .apg-tv-av { box-shadow: 0 0 0 3px var(--surface, #fff), 0 0 0 5px var(--apg-accent); }
+.apg-tv-ln { position: absolute; left: 50%; top: 50%; height: 0; border-top: 1.5px solid color-mix(in srgb, var(--apg-accent) 45%, transparent); transform-origin: 0 0; }
+.apg-tv-ln[data-l="1"] { width: 34%; transform: rotate(196deg); border-top-style: dashed; border-top-color: var(--apg-accent); }
+.apg-tv-ln[data-l="2"] { width: 31%; transform: rotate(162deg); } .apg-tv-ln[data-l="3"] { width: 34%; transform: rotate(-14deg); }
+.apg-tv-chip { display: block; width: fit-content; margin: 2px auto 0; padding: 5px 11px; border-radius: 12px; font-size: 12px; color: var(--ink); background: var(--surface-2, rgba(18, 24, 38, .05)); }
+/* 셋째 장 — 기록 셋이 차례로 밝아지고 답이 선다 */
+.apg-tv-recs { display: flex; gap: 8px; width: 100%; max-width: 440px; }
+.apg-tv-rec { flex: 1; min-width: 0; padding: 9px 10px; border-radius: 12px; background: var(--surface, #fff); box-shadow: 0 0 0 1px rgba(18, 24, 38, .07); text-align: left; box-shadow: 0 0 0 1.5px var(--apg-accent), 0 8px 18px -12px color-mix(in srgb, var(--apg-accent) 70%, #000); }
+.apg-tv-rec b { display: block; font-size: 11.5px; color: var(--muted); } .apg-tv-rec span { display: block; margin-top: 3px; font-size: 12px; line-height: 1.4; color: var(--ink); }
+.apg-tv.apg-on .apg-tv-rec { animation: apg-tv-lit .45s calc(.25s + var(--i) * .3s) backwards; }
+.apg-tv-ans { display: flex; gap: 10px; width: 100%; max-width: 440px; padding: 12px 14px; border-radius: 14px; background: var(--surface, #fff); box-shadow: 0 14px 34px -18px rgba(18, 24, 38, .35), 0 0 0 1px rgba(18, 24, 38, .06); }
+.apg-tv.apg-on .apg-tv-ans { animation: apg-tv-in .5s 1.25s backwards; }
+.apg-tv-src { display: inline-block; margin-top: 7px; padding: 2px 8px; border-radius: 7px; font-size: 11.5px; color: var(--muted); box-shadow: 0 0 0 1px var(--bg-tint-2); }
+/* 넷째 장 — 구독 둘이 리브로 */
+.apg-tv-subs { display: flex; gap: 10px; }
+.apg-tv-pill { padding: 10px 20px; border-radius: 14px; font-size: 15px; font-weight: 700; color: var(--ink); background: var(--surface, #fff); box-shadow: 0 10px 26px -16px rgba(18, 24, 38, .35), 0 0 0 1px rgba(18, 24, 38, .06); }
+.apg-tv-down { width: 0; height: 26px; border-left: 2px dashed var(--apg-accent); }
+.apg-tv-core-lg { position: static; width: 72px; height: 72px; margin: 0; border-radius: 22px; }
+/* 다섯째 장 — 리브가 브라우저를 대신 누른다 */
+.apg-tv-brow { position: relative; padding-top: 0; overflow: hidden; }
+.apg-tv-bar { display: flex; align-items: center; gap: 5px; margin: 0 -16px 12px; padding: 9px 12px; background: var(--surface-2, rgba(18, 24, 38, .05)); }
+.apg-tv-bar i { width: 8px; height: 8px; border-radius: 50%; background: var(--bg-tint-2); }
+.apg-tv-bar span { margin-left: 8px; font-size: 11.5px; color: var(--muted); }
+.apg-tv-todo { margin: 0; padding: 0; list-style: none; text-align: left; }
+.apg-tv-todo li { display: flex; align-items: center; gap: 9px; padding: 6px 0; font-size: 13.5px; color: var(--ink); }
+.apg-tv-todo li i { position: relative; flex: none; width: 18px; height: 18px; border-radius: 50%; background: var(--apg-accent); }
+.apg-tv.apg-on .apg-tv-todo li i { animation: apg-tv-chk .3s calc(.5s + var(--i) * .7s) backwards; }
+.apg-tv-todo li i::after { content: ''; position: absolute; left: 6px; top: 3.5px; width: 4px; height: 8px; border: solid #fff; border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.apg-tv-by { position: absolute; right: 12px; bottom: 12px; display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px 4px 4px; border-radius: 14px; font-size: 11.5px; font-weight: 650; color: #fff; background: var(--ink); }
+.apg-tv-by .apg-tv-av { width: 20px; height: 20px; }
+@keyframes apg-tv-in { from { opacity: 0; transform: translateY(8px); } }
+@keyframes apg-tv-lit { from { opacity: .55; box-shadow: 0 0 0 1px rgba(18, 24, 38, .07); } }
+@keyframes apg-tv-chk { from { background: transparent; box-shadow: inset 0 0 0 1.5px var(--bg-tint-2); } }
+/* 받은 양 — 맨 아래 직선 막대 */
+.apg-dl { margin-top: 22px; padding-top: 16px; border-top: 1px solid var(--bg-tint-2); text-align: left; }
+.apg-card[data-step="recv"] .apg-dl .apg-title { margin: 0; font-size: 13.5px; font-weight: 650; letter-spacing: 0; color: var(--muted); }
+.apg-ring { display: block; }
+.apg-bar { position: relative; margin-top: -19px; }
+.apg-bar-row { display: flex; align-items: baseline; justify-content: flex-end; gap: 8px; min-height: 20px; }
+.apg-ring-pct { font-size: 15px; line-height: 20px; font-weight: 800; color: var(--ink); font-variant-numeric: tabular-nums; }
+.apg-ring-sub { order: -1; font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.apg-bar-track { position: relative; height: 8px; margin-top: 10px; border-radius: 4px; overflow: hidden; background: var(--bg-tint-2); }
+.apg-bar-fill { position: absolute; left: 0; top: 0; bottom: 0; width: 0; border-radius: 4px; background: var(--apg-accent); transition: width .5s ease; }
+.apg-bar.apg-spin .apg-bar-fill { animation: apg-slide 1.3s ease-in-out infinite; }
+.apg-bar[data-face="stopped"] .apg-bar-fill { background: var(--muted); }
+/* 받은 양을 모를 때(blind) — 빈 막대 곁에 받기 그림 하나. 그 밖의 얼굴에서는 숨긴다. */
+.apg-ring-ico { display: none; align-self: center; width: 18px; height: 18px; fill: none; stroke: var(--muted); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.apg-bar[data-face="blind"] .apg-ring-ico { display: block; }
+.apg-bar[data-face="blind"] .apg-ring-pct { display: none; }
+.apg-dl-say { margin-top: 10px; text-align: left; }
+.apg-dl-say:empty { display: none; }
+.apg-card[data-step="recv"] .apg-acts { justify-content: flex-end; margin-top: 16px; }
+.apg-card[data-step="recv"] .apg-acts .btn { min-height: 36px; padding-inline: 16px; font-size: 13.5px; }
+@keyframes apg-slide { 0% { left: -28%; } 100% { left: 100%; } }
 @keyframes apg-spin { to { transform: rotate(270deg); } }
-@media (prefers-reduced-motion: reduce) { .apg-ring.apg-spin .apg-ring-svg { animation: none; } .apg-ring-arc { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .apg-bar.apg-spin .apg-bar-fill { animation: none; } .apg-bar-fill, .apg-tv { transition: none; } .apg-tv.apg-on * { animation: none !important; } }
+@media (max-width: 560px) { .apg-tour-stage { height: 296px; } .apg-tour-t { font-size: 20px; } .apg-tv-recs { flex-direction: column; } .apg-tv-rec span { display: none; } }
 
 .apg-miss { margin-top: 14px; color: var(--ink); font-weight: 600; }
 
@@ -155,16 +236,14 @@
 .apg-count { font-variant-numeric: tabular-nums; }
 
 /* (#6584 원준 2026-12-21) 받기 얼굴 — 리브 얼굴 + 앱을 받아야 하는 까닭 세 가지. */
-.apg-card[data-step="get"] { width: min(520px, 100%); }
 .apg-liv { display: block; width: 88px; height: 88px; margin: 0 auto 18px; border-radius: 50%; background: color-mix(in srgb, var(--apg-accent) 16%, transparent); object-fit: cover; user-select: none; }
-.apg-why { display: flex; flex-direction: column; gap: 8px; margin: 22px 0 0; padding: 0; list-style: none; text-align: left; }
-.apg-why li { display: grid; grid-template-columns: 38px minmax(0, 1fr); align-items: start; gap: 13px; padding: 14px 16px; border-radius: 14px; background: var(--surface-2, rgba(18, 24, 38, .04)); }
-.apg-why li span { display: flex; flex-direction: column; gap: 3px; }
-.apg-why li b { font-size: 14.5px; font-weight: 700; color: var(--ink); letter-spacing: -.01em; }
-.apg-why li em { font-size: 13px; font-style: normal; line-height: 1.55; color: var(--ink-sub); word-break: keep-all; }
-.apg-why-ic { position: relative; display: block; width: 38px; height: 38px; border-radius: 11px; background: color-mix(in srgb, var(--apg-accent) 18%, var(--surface, #fff)); }
-.apg-why-ic::before { content: ''; position: absolute; inset: 9px; background: var(--ink); -webkit-mask: var(--m) center / contain no-repeat; mask: var(--m) center / contain no-repeat; }
+.apg-why { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin: 18px 0 0; padding: 0; list-style: none; }
+.apg-why li { display: inline-flex; align-items: center; gap: 7px; height: 34px; padding: 0 13px 0 6px; border-radius: 17px; background: var(--surface-2, rgba(18, 24, 38, .05)); }
+.apg-why li b { font-size: 13px; font-weight: 650; color: var(--ink); white-space: nowrap; }
+.apg-why-ic { position: relative; display: block; width: 24px; height: 24px; border-radius: 50%; background: color-mix(in srgb, var(--apg-accent) 22%, var(--surface, #fff)); }
+.apg-why-ic::before { content: ''; position: absolute; inset: 5px; background: var(--ink); -webkit-mask: var(--m) center / contain no-repeat; mask: var(--m) center / contain no-repeat; }
 .apg-why-ic[data-ic="hand"] { --m: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 3l14 7-6 2-2 6z'/%3E%3Cpath d='M13 12l6 6'/%3E%3C/svg%3E"); }
 .apg-why-ic[data-ic="lock"] { --m: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='5' y='11' width='14' height='9' rx='2'/%3E%3Cpath d='M8 11V8a4 4 0 0 1 8 0v3'/%3E%3C/svg%3E"); }
 .apg-why-ic[data-ic="clock"] { --m: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='8'/%3E%3Cpath d='M12 8v4l3 2'/%3E%3C/svg%3E"); }
 .apg-card[data-step="get"] .apg-body { word-break: keep-all; text-wrap: balance; }
+.apg-card[data-step="get"] { width: min(540px, 100%); }

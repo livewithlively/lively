@@ -2,13 +2,13 @@
 //  새 저장소도 새 권한도 아니다. 길마다 있던 기능을 그대로 불러(d.call) 같은 꼴로 옮긴다 — 볼 수 있는 것 · 멈출 수 있는 것은 그 기능이 정한 그대로다.
 //
 //   길             무엇                                            종류
-//   conversation   메신저 대화의 실행(이 코어)                       agent
-//   ai             앱 AI 실행 · 등록 에이전트(지금 깨우기 · 정기 · 다리)   agent · one_shot(모델 한 번 — 도구 없음)
+//   conversation   등록 에이전트의 실행(메신저 대화 · 정기 업무 · 깨우기)     agent
+//   ai             앱 AI 실행                                      agent · one_shot(모델 한 번 — 도구 없음)
 //   job            작업 컨테이너에 직접 보낸 작업                      agent
 //   node           노드 · 중앙 위탁(정기 헤드리스 포함)                  agent · server_work(AI 없는 노드 작업)
 //   app_job        앱 서버의 뒷작업(AI 없음)                          server_work
 //   session        사람이 연 대화형 세션 · 상시 세션                     session
-//  정기 업무(schedule)는 실행이 아니라 계기다 — 맡기는 곳(to)으로만 있고, 그것이 낳은 실행은 ai · node 에 나온다.
+//  정기 업무(schedule)는 실행이 아니라 계기다 — 맡기는 곳(to)으로만 있고, 그것이 낳은 실행은 conversation · node 에 나온다.
 //  수집 전용 실행(terminal/collect-run)은 여기 없다 — 제 권한과 제 도구(collect_claude_run)를 그대로 쓴다.
 //
 //  «맡겼다» 와 «끝났다» 를 가른다: 세션에 글을 넣은 것은 delivered 다. 그 세션이 언제 끝냈는지는 세션의 상태(running · waiting · idle)로 본다.
@@ -52,7 +52,7 @@ const base = (source: RunSource, r: Row, o: { kind: RunKind; title: string; wher
 
 // ── 길마다의 꼴 → 같은 꼴 ──
 export const fromAi = (r: Row): RunInfo => base("ai", r, {
-  kind: r.kind === "single" ? "one_shot" : "agent", title: r.label || line(r.prompt ?? r.prompt_preview) || `AI 실행 #${r.id}`, where: r.executor === "job" ? "작업 컨테이너" : "모델 호출",
+  kind: r.kind === "single" ? "one_shot" : "agent", title: r.label || line(r.prompt ?? r.prompt_preview) || `AI 실행 #${r.id}`, where: r.executor === "job" ? "작업 컨테이너" : r.executor === "agent" ? "에이전트" : "모델 호출",
   result: r.result === undefined ? undefined : r.result?.json ?? r.result?.text ?? null,
 });
 export const fromJob = (r: Row): RunInfo => base("job", r, { kind: "agent", title: r.label || line(r.prompt) || `작업 #${r.id}`, where: "작업 컨테이너", result: r.result === undefined ? undefined : r.result?.text ?? null });
@@ -85,6 +85,8 @@ export interface RunsDeps {
   call(capability: string, input: Record<string, unknown>): Promise<any>;
   /** 작업 컨테이너의 작업 가운데 ai · conversation 이 띄운 것 — 그쪽에서 이미 보인다. */
   jobsOfRuns(ids: number[]): Promise<Set<number>>;
+  /** 앱이 부른 에이전트의 번호(ai)가 가리키는 대화 실행(«r71» 꼴) — 같은 일이라 한 번만 보인다. */
+  coreRunsOf(ids: number[]): Promise<string[]>;
   conversation: { list(o: { open: boolean; limit: number }): Promise<RunInfo[]>; get(id: string): Promise<RunInfo | null>; cancel(id: string): Promise<void> };
   session: { list(): Promise<Row[]>; say(id: string, text: string): Promise<void>; interrupt(id: string): Promise<void> };
   defaultAgent(): Promise<string | null>;
@@ -113,10 +115,11 @@ export async function getRun(ref: string, d: RunsDeps): Promise<RunInfo> {
 
 /** open 이면 끝나지 않은 것만(쉬는 세션은 뺀다). 권한이 없거나 꺼진 길은 빼고, 어느 길을 못 읽었는지 함께 준다 — «없다» 와 «못 봤다» 를 가른다. */
 export async function listRuns(o: { source?: RunSource; open: boolean; limit: number }, d: RunsDeps): Promise<{ runs: RunInfo[]; unavailable: Partial<Record<RunSource, string>> }> {
-  const limit = Math.min(Math.max(Math.trunc(o.limit) || 20, 1), 100);
+  const limit = Math.min(Math.max(Math.trunc(o.limit) || 20, 1), 100), twice = new Set<string>();
   const read: Record<RunSource, () => Promise<RunInfo[]>> = {
     conversation: () => d.conversation.list({ open: o.open, limit }),
-    ai: async () => ((await d.call("app_ai_runs", { limit })).runs as Row[]).map(fromAi),
+    //  앱이 부른 에이전트는 앱의 번호로 보인다 — 맡긴 사람이 결과를 보는 자리가 그쪽이다.
+    ai: async () => { const rs = (await d.call("app_ai_runs", { limit })).runs as Row[], asked = rs.filter((r) => r.executor === "agent").map((r) => Number(r.id)); if (asked.length) for (const id of await d.coreRunsOf(asked)) twice.add(`conversation:${id}`); return rs.map(fromAi); },
     job: async () => { const js = (await d.call("agent_job_list", { limit })).jobs as Row[]; const own = await d.jobsOfRuns(js.map((j) => Number(j.id))); return js.filter((j) => !own.has(Number(j.id))).map(fromJob); },
     node: async () => ((await d.call("delegate_list", { limit })).tasks as Row[]).map((t) => fromTask(t)),
     app_job: async () => ((await d.call("app_jobs", { limit })).jobs as Row[]).map(fromAppJob),
@@ -124,7 +127,7 @@ export async function listRuns(o: { source?: RunSource; open: boolean; limit: nu
   };
   const unavailable: Partial<Record<RunSource, string>> = {};
   const got = await Promise.all((o.source ? [o.source] : SOURCES).map(async (s) => { try { return await read[s](); } catch (e) { if (!(e instanceof HttpError)) throw e; unavailable[s] = e.message; return []; } }));
-  const runs = got.flat().filter((r) => !o.open || (!ENDED.has(r.state) && r.state !== "idle"));
+  const runs = got.flat().filter((r) => !twice.has(r.ref)).filter((r) => !o.open || (!ENDED.has(r.state) && r.state !== "idle"));
   runs.sort((a, b) => (b.started_at ?? "9").localeCompare(a.started_at ?? "9"));   // 아직 시작하지 않은 것이 맨 앞
   return { runs: runs.slice(0, limit), unavailable };
 }
@@ -165,7 +168,7 @@ export async function startRun(o: { to: string; prompt?: string }, d: RunsDeps):
     const r = await d.call("cron_run_now", { id }), s = (r.summary && typeof r.summary === "object" ? r.summary : {}) as Row;
     const why = String(s.error ?? s.skipped ?? s.reason ?? s.deferred ?? (typeof r.summary === "string" ? r.summary : "")) || null;
     if (r.status !== "ok" || s.skipped) throw refuse(409, "not_started", why ?? "시작하지 못했습니다");
-    if (s.run != null) return getRun(`ai:${s.run}`, d);
+    if (s.run != null) return getRun(String(s.run).includes(":") ? String(s.run) : `ai:${s.run}`, d);
     if (s.task_id != null) return getRun(`node:${s.task_id}`, d);
     //  상시 세션에 주입한 것은 글을 넣은 데까지다. 그 밖(동기화 · 정리 같은 서버 작업)은 부른 자리에서 끝났다.
     const sent = s.injected === true;
@@ -177,7 +180,7 @@ export async function startRun(o: { to: string; prompt?: string }, d: RunsDeps):
     if (prompt) throw refuse(400, "bad_input", "에이전트는 깨우기만 합니다 — prompt 를 주지 않습니다. 글로 맡기는 것은 메신저에서 그 에이전트를 부릅니다");
     const key = id ?? (await d.defaultAgent());
     if (!key) throw refuse(409, "no_agent", "이 워크스페이스에는 아직 기본 에이전트가 없습니다 — agent:<key> 로 고릅니다");
-    return fromAi({ kind: "agent", executor: "job", ...(await d.call("agent_run_now", { agent: key })).run });
+    return getRun(String((await d.call("agent_run_now", { agent: key })).run.ref), d);
   }
   if (!prompt) throw refuse(400, "bad_input", "무엇을 할지(prompt)가 비었습니다");
   if (where === "session") return sayToRun(`session:${id}`, prompt, d);

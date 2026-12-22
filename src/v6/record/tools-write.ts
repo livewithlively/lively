@@ -8,7 +8,9 @@
 import { ONBOARDING_CREATE_NOTE, DEFAULT_KEEPS, fail, missing, pick, num, day, actorOf, agentByKey, metricByKey, openDef, openVersion, rightFor, maxRelease,
   gate, judgeOf, propose, review, recount, canSeeSource, canSeeRecord, insertMeasure, assertOwned, NEVER_SOLE, steeredBy, insWithOptional,
   type Q, type RecordCtx, type Row, type Def, type ToolMeta, type Gate } from "./service.js";
+import { isSlackTransport } from "../../org/bridge/plan.js";
 import { limitsToolsValid } from "./denied-tools.js";
+import { choiceDiff, nextChoice, runChoiceOf, type RunChoice } from "./run-setup.js";
 import { normalizeTools, normalizeRoutines, normalizeRequesters, normalizeWrites, effectiveRequesters, personMayRequest, CHARTER_MAX, INSTRUCTIONS_MAX, FEEDBACK_MAX, type Requester, type WriteScope } from "./agent-spec.js";
 import { AGENT_RECORD_APP_ID } from "./enabled.js";
 import { isBuiltinToolName } from "../../mcp/mcp-surface.js";
@@ -202,15 +204,24 @@ export function registerWrites(def: Def): void {
       for (const w of writes) {
         const br = await q.one(`SELECT to_jsonb(b)->>'transport' AS transport FROM org_slack_bridge b WHERE b.id = $1`, [w.bridge]).catch(() => null);
         if (!br) bad.push(`쓰기 범위의 다리 '${w.bridge}' 가 없다`);
-        else if ((br.transport ?? 'slack_socket') !== 'slack_socket') bad.push(`다리 '${w.bridge}' 는 슬랙 다리가 아니다(웹훅에는 쓸 수 없다)`);
+        else if (!isSlackTransport(br.transport ?? 'slack_socket')) bad.push(`다리 '${w.bridge}' 는 슬랙 다리가 아니다(웹훅에는 쓸 수 없다)`);
       }
+    }
+    //  #6666 — 어떤 모델로 · 얼마나 깊이 · 어느 컴퓨터에서 도나. 컴퓨터를 바꾸면 그 컴퓨터의 셸을 쓰게 되므로 관리자가 판정한다(service.judgeOf).
+    let runSetup: Partial<RunChoice> | undefined;
+    if (['model', 'effort', 'node'].some((k) => i[k] !== undefined) || (cur?.run_setup && i.sponsor_member !== undefined)) {
+      const { listNodes } = await import('../../node/store.js');
+      const r = nextChoice(runChoiceOf(cur?.run_setup), i, { sponsor: String(i.sponsor_member ?? cur?.sponsor_member ?? ''), nodes: await listNodes() });
+      bad.push(...r.errors);
+      const diff = choiceDiff(runChoiceOf(cur?.run_setup), r.choice);
+      if (Object.keys(diff).length) runSetup = diff;
     }
     if (bad.length) fail('invalid', `에이전트 설정을 받지 못했다 — ${bad.join(' · ')}`);
     if (cur && i.stage === 'retired' && (await isDefaultAgent(q, cur.id))) fail('bad_state', DEFAULT_KEEPS);
     const patch = { ...pick(i, ['name', 'sponsor_member', 'stage', 'charter_md', 'instructions_md']),
       ...(tools !== undefined ? { tools } : {}), ...(routines !== undefined ? { routines } : {}), ...(requesters !== undefined ? { requesters } : {}),
-      ...(writes !== undefined ? { writes } : {}), ...(i.like_member !== undefined ? { like_member: i.like_member } : {}) };
-    if (cur && !Object.keys(patch).length) fail('incomplete', '무엇을 고칠지 — name · sponsor_member · stage · charter_md · instructions_md · tools · like_member · routines · requesters · writes 가운데 하나 이상');
+      ...(writes !== undefined ? { writes } : {}), ...(i.like_member !== undefined ? { like_member: i.like_member } : {}), ...(runSetup !== undefined ? { run_setup: runSetup } : {}) };
+    if (cur && !Object.keys(patch).length) fail('incomplete', '무엇을 고칠지 — name · sponsor_member · stage · charter_md · instructions_md · tools · like_member · routines · requesters · writes · model · effort · node 가운데 하나 이상(지금과 다른 값으로)');
     //  새 에이전트의 요청 관계는 기본 «모두»(대표 결정 — 만들 때 바꿀 수 있다).
     const payload = cur ? { agent_id: cur.id, patch } : { create: { key: i.key, stage: 'learning', requesters: [{ kind: 'all' }], ...patch } };
     return propose(q, c, { kind: 'agent_change', target_kind: cur ? 'agent' : undefined, target_id: cur?.id, payload, reason: i.reason, agent: cur ?? undefined, apply: i.apply });

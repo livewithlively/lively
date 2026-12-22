@@ -11,11 +11,11 @@ import { currentWorkspaceId } from "../agent-runtime/ports.js";
 import type { OutPlace } from "./adapter.js";
 import { answerOf, decidePost, NOTHING_RUNNING, runToStop, type Decision } from "./decide.js";
 import type { Installation } from "./installation.js";
-import { confirmText } from "./link.js";
+import { linkByText, notLinkedText, offerText } from "./link.js";
 import { placeKeyOf } from "./keys.js";
 import type { Signal, SignalPlace } from "./signal.js";
 import * as store from "./store.js";
-import { ALREADY_ANSWERED, NOT_LINKED, NOT_YOURS, PAST_ITEM, PICK_FIRST, READ_THREAD, refusalText, RUN_ENDED, SAY_SOMETHING, SORRY } from "./texts.js";
+import { ALREADY_ANSWERED, NOT_YOURS, PAST_ITEM, PICK_FIRST, READ_THREAD, refusalText, RUN_ENDED, SAY_SOMETHING, SORRY, TASK_BUSY, TASK_SKIPPED, taskMissed } from "./texts.js";
 
 type Post = Extract<Signal, { kind: "post" }>;
 /** 조금 뒤 다시 할 일 — 아직 준비되지 않았다(물음을 올리는 중). */
@@ -31,11 +31,11 @@ const quietPlace = (p: SignalPlace): OutPlace => ({ channel: p.channel, thread: 
 
 interface Where { audience: Audience; scope: Audience["scope"]; outside: boolean }
 /** 답을 볼 수 있는 범위 — 자리의 종류를 이벤트가 말하지 않았으면 메신저에 묻는다. 바깥 사람이 부른 자리는 바깥 사람이 보는 자리다. */
-async function whereOf(inst: Installation, p: SignalPlace, actor: ActorRef): Promise<Where> {
+async function whereOf(inst: Installation, p: SignalPlace, actor: ActorRef | null): Promise<Where> {
   const known = p.scope === "person" ? { scope: "person" as const, external: false } : await inst.adapter.placeOf(p.channel);
   const scope = p.scope ?? known.scope;
-  const outside = known.external || actor.standing === "external" || actor.standing === "unknown";
-  return { scope, outside, audience: { scope, placeKey: placeKeyOf(inst.adapter.system, scope, p.channel), memberId: scope === "person" ? actor.memberId : null, hasExternal: outside } };
+  const outside = known.external || actor?.standing === "external" || actor?.standing === "unknown";
+  return { scope, outside, audience: { scope, placeKey: placeKeyOf(inst.adapter.system, scope, p.channel), memberId: scope === "person" ? actor?.memberId ?? null : null, hasExternal: outside } };
 }
 
 /** 실행 코어에 넘길 요청 — 정해진 칸만 채운다. */
@@ -50,6 +50,12 @@ export async function handleSignal(row: store.InboxRow, inst: Installation, rt: 
   const s = row.inbound.signal;
   const say = (text: string): Promise<void> => inst.adapter.whisper(quietPlace(s.place), s.sender.externalId, text).catch((e) => { inst.problem(`안내를 보내지 못했습니다: ${String((e as Error)?.message ?? e).slice(0, 200)}`); });
   if (s.kind === "press") return press(row, s, inst, rt, say, now);
+  //  계정을 잇는 말(번호 · «계정 연결») — 일을 시키는 말이 아니라서 에이전트에게 넘기지 않는다. 업무를 깨우는 경로보다도 먼저 본다.
+  if (s.kind === "post" && s.called && !s.sender.bot && !row.inbound.byRoute && !s.attachments.length) {
+    const l = await linkByText(inst, s.sender.externalId, await inst.adapter.readable(s.text), rt);
+    if (l) { await say(l.say); await store.forgetUnstarted(row); return done(l.outcome); }
+  }
+  if (s.kind === "post" && row.inbound.task && row.inbound.agentKey) return startTask(row, { ...s, text: await inst.adapter.readable(s.text) }, row.inbound.agentKey, row.inbound.task, inst, rt, say);
   const facts = await store.factsOf(row);
   if (s.kind === "stop") {
     const run = runToStop(facts, s.place.root, s.sender.externalId);
@@ -91,7 +97,7 @@ function admits(a: ActorRef, inst: Installation, outside: boolean): boolean {
 async function ask(row: store.InboxRow, s: Post, followRun: string | null, inst: Installation, rt: RuntimePort, say: Say): Promise<Handled> {
   const actor = await inst.actor(s.sender.externalId);
   if (!admits(actor, inst, row.inbound.outside)) {
-    if (actor.kind === "person") await say(NOT_LINKED);
+    if (actor.kind === "person" && !row.inbound.byRoute) await say(await notLinkedText(actor, inst));
     await store.forgetUnstarted(row);
     return done(`filtered:받지 않는 사람(${actor.standing})`);
   }
@@ -114,14 +120,14 @@ async function ask(row: store.InboxRow, s: Post, followRun: string | null, inst:
   const context = [...(!started && s.place.root !== null && s.place.ts ? await pastLines(inst, s.place) : []), ...lines].slice(-CONTEXT_LINES_MAX);
   const payload = { ...base, ...(row.inbound.agentKey ? { agentKey: row.inbound.agentKey } : {}), ...(context.length ? { context } : {}) };
   const out = await took(row, s, await rt.receive(request(row, actor, where.audience, "message", payload, followRun ? { suffix: ":new" } : {})), actor, where, inst, say);
-  //  1:1 대화의 첫 요청 — 이메일만 맞은 사람이면 본인 확인을 권한다(확인 전에는 개인 설정 · 권한을 쓰지 않는다).
-  if (!started && where.scope === "person" && actor.assurance === "matched" && out.runs.length) await offerConfirm(actor, inst, say);
+  //  1:1 대화의 첫 요청 — 아직 이어지지 않은 사람에게 한 번 권한다(잇기 전에는 개인 설정 · 권한을 쓰지 않는다). 가입하지 않은 사람을 받는 다리에서는 이메일이 다른 구성원도 여기서 처음 안다.
+  if (!started && where.scope === "person" && out.runs.length) await offerConfirm(actor, inst, say);
   return out;
 }
-/** 본인 확인 링크를 본인에게만 보낸다. */
+/** 계정을 잇는 링크를 본인에게만 보낸다. */
 async function offerConfirm(actor: ActorRef, inst: Installation, say: Say): Promise<void> {
-  const url = await inst.confirmUrl(actor.externalId, actor.displayName ?? null).catch(() => null);
-  if (url) await say(confirmText(url));
+  const text = await offerText(actor, inst);
+  if (text) await say(text);
 }
 
 /** 불리기 전부터 있던 스레드의 앞 글 — 누가 쓴 글인지 붙여 자료로 넘긴다. 못 읽으면 그 사실 한 줄. */
@@ -142,14 +148,64 @@ async function pastLines(inst: Installation, p: SignalPlace): Promise<ContextLin
 
 const titleOf = (text: string): string | null => text.split("\n").map((l) => l.trim()).find(Boolean)?.slice(0, 80) ?? null;
 
-async function took(row: store.InboxRow, s: Post, res: ReceiveResult, actor: ActorRef, where: Where, inst: Installation, say: Say): Promise<Handled> {
-  const bind = async (runId: string, conversationId: string | null): Promise<void> => {
-    await store.ensureRun({
-      install: row.install, key: row.key, runId, channel: s.place.channel, thread: threadOf(s.place), sourceTs: s.place.ts, scope: where.scope, outside: where.outside,
-      requester: actor.externalId, title: titleOf(s.text),
-    });
-    if (conversationId) await store.conversationTook(row, conversationId, actor.externalId);
+/** 실행을 이 글의 스레드에 잇는다 — 진행과 답이 거기에 보인다. who 가 null 이면 맡긴 사람이 없는 일이다(봇 글 신호). */
+async function bindRun(row: store.InboxRow, s: Post, where: Where, who: string | null, runId: string, conversationId: string | null): Promise<void> {
+  await store.ensureRun({
+    install: row.install, key: row.key, runId, channel: s.place.channel, thread: threadOf(s.place), sourceTs: s.place.ts, scope: where.scope, outside: where.outside,
+    requester: who, title: titleOf(s.text),
+  });
+  if (conversationId) await store.conversationTook(row, conversationId, who);
+}
+
+// ── 에이전트의 업무 ────────────────────────────────────────────────────────────────────────────
+/** 신원을 준비하는 중이라는 거절을 다시 넘겨 보는 횟수 — 3초씩 약 1분. */
+const STARTING_TRIES = 20;
+/** 봇 글 신호 · 정기 업무는 그 에이전트 자신의 일이다(contract.WorkRequest «맡긴 쪽 적기»). */
+const itself = (agentKey: string): ActorRef => ({ system: "lively", externalId: `agent:${agentKey}`, kind: "automation", memberId: null, standing: "unknown", assurance: "none" });
+/** 경로에 못 박지 않은 봇의 글 — 그 봇이 맡긴 일이다. 정책이 에이전트 자신의 일보다 좁게 연다. */
+const theBot = (system: string, externalId: string): ActorRef => ({ system, externalId, kind: "automation", memberId: null, standing: "unknown", assurance: "none" });
+
+/**
+ * 업무를 깨우는 글(리마인더 봇의 «스크럼» · 사람의 «스크럼 다시»)을 그 에이전트의 업무로 시작한다 — 할 일은 에이전트 설정에 있고, 이 글은 덧붙이는 말이다.
+ *  사람이 깨웠으면 그 사람이 맡긴 일이라 대화처럼 되묻고 허락을 청한다. 봇 글이면 앞에 사람이 없다: 묻지 않고, 받지 못했으면 그 글의 스레드에 남긴다.
+ */
+async function startTask(row: store.InboxRow, s: Post, agentKey: string, task: store.Task, inst: Installation, rt: RuntimePort, say: Say): Promise<Handled> {
+  const person = s.sender.bot ? null : await inst.actor(s.sender.externalId);
+  if (person && !admits(person, inst, row.inbound.outside)) {
+    if (person.kind === "person" && !row.inbound.byRoute) await say(await notLinkedText(person, inst));
+    await store.forgetUnstarted(row);
+    return done(`filtered:받지 않는 사람(${person.standing})`);
+  }
+  const where = await whereOf(inst, s.place, person), who = person?.externalId ?? null;
+  const context = s.place.root !== null && s.place.ts ? (await pastLines(inst, s.place)).slice(-CONTEXT_LINES_MAX) : [];
+  const res = await rt.startWork({
+    v: CONTRACT_VERSION, workspaceId: currentWorkspaceId(), eventId: row.eventKey, agentKey, routine: task.routine,
+    requester: { actor: person ?? (task.own ? itself(agentKey) : theBot(inst.adapter.system, s.sender.externalId)), trigger: person ? "manual" : "event", createdBy: person ? null : task.maker ?? null, appId: null },
+    text: s.text.trim().slice(0, TEXT_MAX), ...(context.length ? { context } : {}), ...(s.attachments.length ? { attachments: s.attachments } : {}),
+    reply: { system: inst.adapter.system, installationId: row.install, conversationKey: row.key, audience: where.audience },
+  });
+  //  신호에는 안내할 사람이 없다 — 시작하지 못한 까닭을 그 글의 스레드에 남긴다. 남기지 못해도 일은 끝난 것이다(다시 넘기면 같은 말이 또 나간다).
+  const tell = async (toPerson: string, toThread: string): Promise<void> => {
+    await store.forgetUnstarted(row);
+    if (person) return say(toPerson);
+    await inst.adapter.post({ channel: s.place.channel, thread: threadOf(s.place) }, { text: toThread }).catch((e) => { inst.problem(`업무를 시작하지 못한 것을 스레드에 남기지 못했습니다: ${String((e as Error)?.message ?? e).slice(0, 200)}`); });
   };
+  switch (res.status) {
+    case "accepted": await bindRun(row, s, where, who, res.runId, res.conversationId); return done(`run:${res.runId}`, res.runId);
+    case "duplicate": if (res.runId) await bindRun(row, s, where, who, res.runId, res.conversationId); return done("duplicate", res.runId);
+    //  앞의 것이 아직 돈다. 신호도 조용히 넘기지 않는다 — 앞의 것이 멈춰 있으면 날마다 빠지는데 아무도 모르게 된다.
+    case "busy": await tell(TASK_BUSY, TASK_SKIPPED); return done(`busy:${res.runId}`);
+    case "refused":
+      if (res.code === "policy_unavailable" && row.attempts < STARTING_TRIES) throw new NotYet(3_000);   // 배포 직후 잠깐이다
+      inst.problem(`업무를 시작하지 못했습니다(에이전트 ${agentKey}${task.routine ? ` · 업무 ${task.routine}` : ""} · ${res.code}): ${res.message}`);
+      await tell(refusalText(res.code, res.message), taskMissed(res.code));
+      return done(`refused:${res.code}`);
+    default: return done(res.status);
+  }
+}
+
+async function took(row: store.InboxRow, s: Post, res: ReceiveResult, actor: ActorRef, where: Where, inst: Installation, say: Say): Promise<Handled> {
+  const bind = (runId: string, conversationId: string | null): Promise<void> => bindRun(row, s, where, actor.externalId, runId, conversationId);
   switch (res.status) {
     case "accepted": await bind(res.runId, res.conversationId); return done(`run:${res.runId}`, res.runId);
     case "delivered":
@@ -164,6 +220,7 @@ async function took(row: store.InboxRow, s: Post, res: ReceiveResult, actor: Act
     case "refused":
       if (res.code === "bad_input" || res.code === "wrong_workspace" || res.code === "off" || res.code === "policy_unavailable") inst.problem(`요청을 넘기지 못했습니다(${res.code}): ${res.message}`);
       await say(refusalText(res.code, res.message));
+      if (res.code === "policy_denied" || res.code === "not_allowed") await offerConfirm(actor, inst, say);   // 이어지지 않아 자격이 모자란 것일 수 있다
       await store.forgetUnstarted(row);
       return done(`refused:${res.code}`);
   }
@@ -205,7 +262,9 @@ async function press(row: store.InboxRow, s: Extract<Signal, { kind: "press" }>,
 
 async function answer(row: store.InboxRow, p: store.PromptRow, a: Extract<Decision, { do: "choice" | "approval" }>, inst: Installation, rt: RuntimePort, say: Say, now: number): Promise<Handled> {
   const s = row.inbound.signal;
-  if (p.state === "answered") { await say(ALREADY_ANSWERED); return done("already_answered"); }
+  const picked = (a.do === "approval" ? [p.options.find((o) => o.id === a.choice)?.label ?? a.choice] : [...a.optionIds.map((id) => p.options.find((o) => o.id === id)?.label ?? id), ...(a.text ? [a.text] : [])]).join(", ");
+  //  같은 단추를 두 번 누른 것이면 말하지 않는다 — 카드에 그 답이 이미 적혀 있다.
+  if (p.state === "answered") { if (p.answer !== picked) await say(ALREADY_ANSWERED); return done("already_answered"); }
   if (p.state === "closed" || (p.expiresAt !== null && p.expiresAt <= now)) { await say(PAST_ITEM); return done("stale"); }
   if (!p.answerers.includes(s.sender.externalId)) { await say(NOT_YOURS); return done("refused:not_allowed"); }
   if (!(await store.takePrompt(p.id))) throw new NotYet(1_000);   // 다른 답을 넘기는 중이다 — 그 결과를 보고 다시 가른다
@@ -219,12 +278,11 @@ async function answer(row: store.InboxRow, p: store.PromptRow, a: Extract<Decisi
       //  이 사람이 답할 수 없었을 뿐이다 — 물음은 열어 둔다.
       await store.reopenPrompt(p.id);
       await say(refusalText(res.code, res.message));
-      if (a.do === "approval" && actor.assurance === "matched") await offerConfirm(actor, inst, say);   // 승인은 본인 확인이 된 사람만 할 수 있다
+      if (a.do === "approval") await offerConfirm(actor, inst, say);   // 승인은 본인 확인이 된 사람만 할 수 있다
       return done(`refused:${res.code}`);
     }
     if (res.status === "stale") { await store.closePrompt(p, null); await say(PAST_ITEM); return done("stale", p.runId); }
-    const picked = a.do === "approval" ? [p.options.find((o) => o.id === a.choice)?.label ?? a.choice] : [...a.optionIds.map((id) => p.options.find((o) => o.id === id)?.label ?? id), ...(a.text ? [a.text] : [])];
-    await store.closePrompt(p, { text: picked.join(", "), by: actor.displayName ?? null });
+    await store.closePrompt(p, { text: picked, by: actor.displayName ?? null });
     return done(`${a.do}:${p.runId}`, p.runId);
   } catch (e) { await store.reopenPrompt(p.id).catch(() => undefined); throw e; }
 }
@@ -232,5 +290,7 @@ async function answer(row: store.InboxRow, p: store.PromptRow, a: Extract<Decisi
 /** 여러 번 해도 되지 않은 일 — 부른 사람에게 한 번 알린다. */
 export async function giveUp(row: store.InboxRow, inst: Installation): Promise<void> {
   const s = row.inbound.signal;
+  //  봇에게는 말할 수 없다 — 신호로 시작하려던 일이면 그 글의 스레드에 남긴다.
+  if (s.sender.bot) { await inst.adapter.post({ channel: s.place.channel, thread: threadOf(s.place) }, { text: taskMissed("unknown") }).catch(() => undefined); return; }
   await inst.adapter.whisper(quietPlace(s.place), s.sender.externalId, SORRY).catch(() => undefined);
 }

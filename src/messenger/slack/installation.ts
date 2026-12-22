@@ -97,9 +97,15 @@ function build(row: BridgeRow, token: string, bot: BotIdentity, key: string, cus
     externalOf: async (memberId) => {
       const r = await itemsPool.query(
         `SELECT DISTINCT pi.external_id FROM person_identity pi JOIN org_member om ON om.id = pi.person_id AND om.tenant_id = ${TENANT_DEFAULT_EXPR}
-          WHERE pi.system = 'slack' AND pi.state = 'confirmed' AND pi.person_id = $1 AND om.state = 'active' LIMIT 2`, [memberId]);
-      return r.rows.length === 1 ? String((r.rows[0] as { external_id: string }).external_id) : null;
+          WHERE pi.system = 'slack' AND pi.state = 'confirmed' AND pi.person_id = $1 AND om.state = 'active' ORDER BY 1 LIMIT 10`, [memberId]);
+      const ids = (r.rows as Array<{ external_id: string }>).map((x) => String(x.external_id));
+      if (ids.length < 2) return ids[0] ?? null;
+      //  슬랙 팀이 둘 이상인 사람은 계정도 팀마다 있다 — 이 설치의 팀에 있는 하나를 고른다. 하나로 정해지지 않으면 모른다고 한다.
+      const here: string[] = [];
+      for (const id of ids) { const p = await adapter.person(id).catch(() => null); if (p && p.active && !p.bot && !p.outside) here.push(id); }
+      return here.length === 1 ? here[0]! : null;
     },
+    chatUrl: row.slack_app?.app_id && bot.team_id ? `https://slack.com/app_redirect?${new URLSearchParams({ app: row.slack_app.app_id, team: bot.team_id })}` : null,
     confirmUrl: async (ext, name) => (await import("../link.js")).confirmLinkFor(row.id, ext, name),
     problem: (why) => noteProblem(row.id, why),
   };

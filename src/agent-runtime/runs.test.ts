@@ -10,11 +10,11 @@ const err = async (p: Promise<unknown>): Promise<{ status: number; code: unknown
 type Rows = Record<string, any>;
 const conv = (o: Rows = {}): RunInfo => fromConversation({ id: "r3", state: "running", stopping: false, title: "보고서", agent: "리브", requester: "u1", where: "메신저 대화", startedAt: "2026-12-21T01:00:00.000Z", endedAt: null, note: null, ...o });
 /** 가짜 아래 기능 — 부른 것을 적고, 정한 답을 준다. 답이 함수면 부른다(오류를 낼 때). */
-function world(o: { replies?: Rows; sessions?: Rows[]; conversations?: RunInfo[]; ofRuns?: number[]; agent?: string | null } = {}) {
+function world(o: { replies?: Rows; sessions?: Rows[]; conversations?: RunInfo[]; ofRuns?: number[]; coreRuns?: Record<number, string>; agent?: string | null } = {}) {
   const calls: Array<[string, Rows]> = [], did: string[] = [];
   const d: RunsDeps = {
     async call(name, input) { calls.push([name, input]); const r = o.replies?.[name]; return typeof r === "function" ? r(input) : r ?? { runs: [], jobs: [], tasks: [] }; },
-    jobsOfRuns: async () => new Set(o.ofRuns ?? []),
+    jobsOfRuns: async () => new Set(o.ofRuns ?? []), coreRunsOf: async (ids) => ids.flatMap((n) => (o.coreRuns?.[n] ? [o.coreRuns[n]!] : [])),
     conversation: { list: async () => o.conversations ?? [], get: async (id) => (o.conversations ?? []).find((c) => c.ref === `conversation:${id}`) ?? null, cancel: async (id) => { did.push(`멈춤 ${id}`); } },
     session: { list: async () => o.sessions ?? [], say: async (id, text) => { did.push(`말 ${id} ${text}`); }, interrupt: async (id) => { did.push(`끊기 ${id}`); } },
     defaultAgent: async () => (o.agent === undefined ? "liv" : o.agent),
@@ -52,6 +52,12 @@ await t("L1·L3·L4 열린 것만 — 시작 전이 앞, 그다음 새것부터 
   const all = await listRuns({ open: false, limit: 20 }, mixed().d); assert.ok(all.runs.some((x) => x.ref === "ai:5") && all.runs.some((x) => x.ref === "session:box-a-1") && !all.runs.some((x) => x.ref === "job:8"));
   assert.equal((await listRuns({ open: false, limit: 2 }, mixed().d)).runs.length, 2);
 });
+await t("L1b 앱이 부른 에이전트는 앱의 번호로 한 번만 보인다 — 그 번호가 가리키는 대화 실행은 빠지고, 다른 대화와 아직 붙지 않은 번호는 그대로다", async () => {
+  const w = () => world({ replies: { app_ai_runs: { runs: [{ id: 20, status: "running", executor: "agent", label: "앱이 맡김" }, { id: 21, status: "queued", executor: "agent", label: "막 맡김" }, { id: 22, status: "running", executor: "job", label: "보통 실행" }] } }, coreRuns: { 20: "r3", 22: "r4" }, conversations: [conv(), conv({ id: "r4" }), conv({ id: "r5" })] });
+  const refs = (r: { runs: RunInfo[] }): string[] => r.runs.map((x) => x.ref).sort();
+  const all = await listRuns({ open: true, limit: 20 }, w().d); assert.deepEqual(refs(all), ["ai:20", "ai:21", "ai:22", "conversation:r4", "conversation:r5"]); assert.equal(all.runs.find((x) => x.ref === "ai:20")!.where, "에이전트");
+  assert.deepEqual(refs(await listRuns({ open: true, limit: 20, source: "conversation" }, w().d)), ["conversation:r3", "conversation:r4", "conversation:r5"], "대화만 볼 때는 앱의 번호가 없으니 그대로 보인다");
+});
 await t("L2 볼 수 없는 길은 까닭과 함께 알리고 나머지는 보인다 — 고장은 숨기지 않는다", async () => {
   const r = await listRuns({ open: true, limit: 20 }, mixed().d); assert.deepEqual(r.unavailable, { app_job: "권한 없음" });
   await assert.rejects(listRuns({ open: true, limit: 20 }, world({ replies: { delegate_list: () => { throw new Error("DB 끊김"); } } }).d), /DB 끊김/);
@@ -85,9 +91,10 @@ await t("Y1 말 보태기 — 세션에 넣은 것은 «전했다» 까지 · �
   assert.equal((await err(sayToRun("session:box-a-9", "x", w.d))).status, 404); assert.equal(w.did.length, 1);
 });
 await t("T1 에이전트 깨우기 — 고르지 않으면 기본 에이전트, 없으면 시작하지 않는다 · 할 일은 받지 않는다", async () => {
-  const made = { agent_run_now: { run: { id: 5, status: "queued", label: "리브 · 지금 깨움" }, agent: "liv", routine: null } }; const a = world({ replies: made }), r = await startRun({ to: "agent" }, a.d);
-  assert.deepEqual([r.ref, r.state, r.kind, r.title], ["ai:5", "queued", "agent", "리브 · 지금 깨움"]); assert.deepEqual(a.calls, [["agent_run_now", { agent: "liv" }]]);
-  const b = world({ replies: made }); await startRun({ to: "agent:raon" }, b.d); assert.deepEqual(b.calls[0]![1], { agent: "raon" });
+  const made = { agent_run_now: { run: { id: "r3", ref: "conversation:r3", status: "queued", label: "리브 · 지금 깨움" }, agent: "liv", routine: null } }, conversations = [conv({ state: "queued", title: "리브 · 지금 깨움" })];
+  const a = world({ replies: made, conversations }), r = await startRun({ to: "agent" }, a.d);
+  assert.deepEqual([r.ref, r.state, r.kind, r.title], ["conversation:r3", "queued", "agent", "리브 · 지금 깨움"]); assert.deepEqual(a.calls, [["agent_run_now", { agent: "liv" }]]);
+  const b = world({ replies: made, conversations }); await startRun({ to: "agent:raon" }, b.d); assert.deepEqual(b.calls[0]![1], { agent: "raon" });
   const c = world({ agent: null }); assert.equal((await err(startRun({ to: "agent" }, c.d))).status, 409); assert.equal((await err(startRun({ to: "agent:raon", prompt: "정리" }, c.d))).status, 400); assert.equal(c.calls.length, 0);
   assert.equal((await err(startRun({ to: "node" }, c.d))).status, 400); assert.equal((await err(startRun({ to: "session:box-a-1" }, c.d))).status, 400);
 });
@@ -97,6 +104,8 @@ await t("T2 노드에 맡기기 — 자리가 없으면 거절, 줄을 섰으면
 });
 await t("T3 정기 업무 — 낳은 실행을 돌려주고, 글을 넣은 것은 «전했다», 시작하지 못한 것은 까닭", async () => {
   const go = (reply: Rows, more: Rows = {}) => startRun({ to: "schedule:agent:raon:daily", ...more }, world({ replies: { cron_run_now: reply, app_ai_run_get: { id: 5, status: "running" }, delegate_status: { task: { id: 7, status: "running" } } } }).d);
+  //  에이전트의 정기 업무는 대화 실행을 낳고, 그 밖의 것은 종전 번호다.
+  assert.equal((await startRun({ to: "schedule:agent:liv:daily" }, world({ conversations: [conv()], replies: { cron_run_now: { status: "ok", summary: { run: "conversation:r3" } } } }).d)).ref, "conversation:r3");
   assert.equal((await go({ status: "ok", summary: { run: 5 } })).ref, "ai:5"); assert.equal((await go({ status: "ok", summary: { task_id: 7 } })).ref, "node:7");
   const sent = await go({ status: "ok", summary: { injected: true, tmux: "box-m-1" } }); assert.deepEqual([sent.ref, sent.state], ["session:box-m-1", "delivered"]); assert.equal((await go({ status: "ok", summary: { synced: 3 } })).state, "done");
   for (const r of [{ status: "error", summary: { error: "세션 없음" } }, { status: "ok", summary: { skipped: "앞 실행이 돈다", task_id: 7 } }, { status: "skipped", summary: "꺼져 있다" }]) { const e = await err(go(r)); assert.equal(e.status, 409); assert.match(e.message, /세션 없음|앞 실행이 돈다|꺼져 있다/); }

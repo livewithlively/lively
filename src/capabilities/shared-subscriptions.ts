@@ -29,7 +29,7 @@ const list = async (me: string): Promise<Record<string, unknown>> => ({ items: a
 
 const view: Capability = {
   name: "shared_subscriptions", title: "공용 구독",
-  description: "에이전트가 함께 쓰는 Claude 구독의 목록 — 앞에서부터 쓰고, 한도가 차거나 로그인이 풀리면 다음 것을 쓴다. 관리자에게만 준다.",
+  description: "에이전트가 쓰는 공용 구독 목록 — 앞에서부터 쓰고, 한도가 차거나 로그인이 풀리면 다음 것을 쓴다. 관리자에게만 준다.",
   scope: "admin", mutates: false, input: {}, expose: { mcp: false, rest: [{ method: "GET", paths: [BASE], parse: () => ({}) }] },
   handler: async (_i: unknown, user: LivelyUser, ctx?: CapabilityCtx) => list(await requireAdmin(user, ctx)),
 };
@@ -42,6 +42,9 @@ const loginState: Capability = {
 
 export const sharedSubscriptionCapabilities: Capability[] = [
   view, loginState,
+  write("shared_subscription_link", "개인 구독을 팀용으로 승격", "본인이 연결한 자동 실행 구독을 팀 에이전트에 사용하도록 승인한다.", "/link",
+    { source: z.enum(["claude", "codex"]), confirm: z.literal(true) },
+    async (i, me) => { await shared.linkSharedSubscription(i.source, me, i.confirm); return list(me); }),
   write("shared_subscription_login_start", "공용 구독 로그인 시작", "공용 구독을 새로 더하거나 다시 로그인한다.", "/login/start", { id, restart: z.boolean().optional() }, (i) => shared.startSharedLogin(i.id, i.restart === true)),
   write("shared_subscription_login_paste", "공용 구독 로그인 코드", "로그인 뒤에 받은 코드를 넣는다.", "/login/paste", { id, code: z.string().max(600).optional() }, (i) => shared.pasteSharedLogin(i.id, i.code)),
   write("shared_subscription_login_cancel", "공용 구독 로그인 취소", "하던 로그인을 그만둔다.", "/login/cancel", { id }, (i, me) => shared.cancelSharedLogin(i.id, me)),

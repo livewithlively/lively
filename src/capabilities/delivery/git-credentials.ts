@@ -16,15 +16,15 @@ import { resolveRepoInject, hostOf } from "../../project/project-provision.js";
 import { logger } from "../../log.js";
 import { actorOf, restOnly, restRead, str } from "./shared.js";
 
-// git 자격 등록(#540) 입력 파싱·적용 — self(me/*)·gateway(org/*) 공용. SSH 는 박스가 키페어 생성(개인키 박스밖 유출 없음),
+// git 자격 등록(#540) 입력 파싱·적용 — self(me/*)·gateway(org/*)·에이전트(capabilities/agent-git) 공용. SSH 는 박스가 키페어 생성(개인키 박스밖 유출 없음),
 //  HTTPS 는 토큰. 시크릿은 secret-box 봉투 암호화로 DB 저장(secretsEnabled 아니면 503 — 평문 저장 금지).
 const GIT_HOST_RE = /^[a-z0-9.-]{1,253}$/;
-function parseGitHost(input: Record<string, unknown>): string {
+export function parseGitHost(input: Record<string, unknown>): string {
   const raw = (input.host === undefined || input.host === null || String(input.host).trim() === "") ? "github.com" : String(input.host).trim().toLowerCase();
   if (!GIT_HOST_RE.test(raw)) throw new HttpError(400, "git 호스트명 형식이 올바르지 않습니다 (예: github.com)");
   return raw;
 }
-async function applyGitCredential(owner: string, input: Record<string, unknown>, actor: string): Promise<{ credential: GitCredentialPublic; public_key?: string }> {
+export async function applyGitCredential(owner: string, input: Record<string, unknown>, actor: string): Promise<{ credential: GitCredentialPublic; public_key?: string }> {
   if (!secretsEnabled()) throw new HttpError(503, "CONNECTOR_SECRET_KEY 가 설정되지 않아 자격을 저장할 수 없습니다 — 관리자에게 게이트웨이 env(CONNECTOR_SECRET_KEY) 설정을 요청하세요.");
   const host = parseGitHost(input);
   const kind = str(input.kind, "kind", 10).trim();

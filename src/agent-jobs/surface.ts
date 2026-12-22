@@ -6,12 +6,13 @@
 //   · host   — 브로커가 없는 박스(셀프호스트). 이 박스의 tmux 에 판을 띄운다 — 사람 세션과 같은 OS 계정 · 홈 규칙(launch-host.ts).
 //   · docker — 브로커가 없는 박스(셀프호스트 2단계). 작업마다 이 박스의 Docker 컨테이너를 띄운다 — 작업 폴더와 하네스가 쓰는 것만 붙인다(launch-docker.ts).
 //   · none   — 띄우지 않는다(접수 501). 셀프호스트는 관리자가 게이트웨이 env 에 LIVELY_AGENT_JOBS=docker(또는 host)를 넣고 다시 띄워 켠다.
-//  실행면이 바꾸는 것은 다섯이다: 띄울 수 있나(available) · 못 띄울 때의 까닭(unavailableMessage — 접수 501) · 띄우기(launch = OS 계정 ·
-//   메모리 상한 · 작업 폴더 · 홈 · 판) · 걷기(kill) · 판이 보는 자리(paneView — 작업 폴더 · 게이트웨이 주소 · 실을 워크스페이스).
+//  실행면이 바꾸는 것은 여섯이다: 띄울 수 있나(available) · 못 띄울 때의 까닭(unavailableMessage — 접수 501) · 띄우기(launch = OS 계정 ·
+//   메모리 상한 · 작업 폴더 · 홈 · 판) · 걷기(kill) · 도는 작업의 CPU·메모리 조절(resources #6705) · 판이 보는 자리(paneView — 작업 폴더 · 게이트웨이 주소 · 실을 워크스페이스).
 //   매니지드 판정은 그대로다 — 확보 훅이 있는 배포는 스위치와 무관하게 늘 broker 다(박스 위로 새지 않는다).
 import type { ExecTopology } from "../exec-topology.js";
 import { RUNNER_GATEWAY_URL } from "./runner.js";
 import type { AgentJobRow } from "./store.js";
+import type { ResourceReport, ResourceRequest } from "../terminal/local-resources.js";
 
 export type JobSurfaceKind = "broker" | "host" | "docker" | "none";
 
@@ -62,8 +63,8 @@ export interface PaneView { cwd: string; gateway: string; workspace: string | nu
  */
 export interface JobLaunchOpts {
   sharedSeat: boolean; appServerOwn: boolean;
-  /** #6667 등록 에이전트 · 대화 실행의 작업인가(작업 행의 record_agent) — 지정한 구독으로 사람 홈 없이 돌 수 있다(plan.homelessJobRefusal). 생략 = 아니다. */
-  agent?: boolean;
+  /** #6667 등록 에이전트 · 대화 실행의 작업이면 그 에이전트의 key(작업 행의 record_agent) — 지정한 구독으로 사람 홈 없이, 제 폴더에서 돌 수 있다(plan.homelessJobRefusal). 생략 · null = 아니다. */
+  agent?: string | null;
 }
 
 export interface JobSurface {
@@ -76,6 +77,8 @@ export interface JobSurface {
   launch(job: AgentJobRow, bootSecret: string, o: JobLaunchOpts): Promise<{ container: string }>;
   /** 걷는다 — 이미 없다는 확답이면 조용히, 그 밖은 던진다(부르는 쪽이 다음 감시에 다시 걷는다). */
   kill(sessionId: string): Promise<void>;
+  /** 도는 작업의 CPU·메모리를 조회하고 바꾼다(#6705). 기본값은 띄울 때 건 작업 정책이다. */
+  resources(sessionId: string, q: ResourceRequest): Promise<ResourceReport>;
   /** 판의 첫 말(boot)에 줄 자리 — 띄울 때와 같은 자로 다시 구한다. */
   paneView(job: AgentJobRow): Promise<PaneView>;
   /**
@@ -117,6 +120,7 @@ export async function jobSurface(): Promise<JobSurface> {
       unavailableMessage: () => unavailable,
       launch: (job, boot, o) => launch.launchJobContainer(job, boot, o),
       kill: (sid) => launch.killJobContainer(sid),
+      resources: async (sid, q) => (await import("../terminal/local-resources.js")).localSessionResources(sid, q),
       paneView: async (job) => ({ cwd: job.cwd, gateway: BROKER_GATEWAY, workspace: null }),
       subscriptionTranscripts: false, // 구독 작업의 대화는 그 사람의 홈(세션 컨테이너)에 남는다
     };
@@ -131,6 +135,7 @@ export async function jobSurface(): Promise<JobSurface> {
       unavailableMessage: () => docker.dockerUnavailableMessage(),
       launch: (job, boot, o) => docker.launchDockerJob(job, boot, undefined, o),
       kill: (sid) => docker.killDockerJob(sid),
+      resources: async (sid, q) => (await import("./docker-resources.js")).dockerJobResources(sid, q, (await (await import("./launch-host.js")).jobPolicy()).memory_max_mb),
       paneView: async (job) => docker.dockerPaneView(job, { port: topo.agentJobsPort, slug: (await import("../terminal/catalog.js")).tenantSlug() }),
       subscriptionTranscripts: true, // 그 계정 ~/.claude 안 기록 자리를 작업마다 덮는다(launch-docker 머리말)
     };
@@ -145,6 +150,7 @@ export async function jobSurface(): Promise<JobSurface> {
       : Promise.reject(new launch.JobLaunchError(unavailable)),
     //  꺼진 박스도 걷기는 박스 위 tmux 로 한다 — 스위치를 끈 뒤에 남은 판이 있을 수 있다(없으면 «이미 없다» 확답이라 조용하다).
     kill: (sid) => host.killHostJob(sid),
+    resources: async (sid, q) => (await import("../terminal/local-resources.js")).localSessionResources(sid, { ...q, policy: { highMb: 0, maxMb: host.jobMemoryLimit((await host.jobPolicy()).memory_max_mb)?.maxMb ?? 0 } }),
     paneView: (job) => host.hostPaneView(job),
     subscriptionTranscripts: false, // 박스 위 판은 그 사람의 홈에서 돈다 — 대화가 홈에 남는다
   };

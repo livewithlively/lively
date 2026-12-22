@@ -138,7 +138,12 @@ export function changeDays(changes: ReadonlyArray<{ at?: string | null }>, today
 }
 
 /** 'YYYY-MM-DD…' → 'MM.DD'. 없으면 빈 글. */
-export const dayLabel = (s: string | null | undefined): string => (s ? String(s).slice(5, 10).replace('-', '.') : '');
+//  날짜만 온 것은 그대로, 때까지 온 것(…T…Z)은 보는 사람의 시간대로 읽는다 — 글자를 그대로 자르면 한국의 새벽 0~9시에 생긴 것이 하루 앞으로 보인다.
+export const dayLabel = (s: string | null | undefined): string => {
+  if (!s) return '';
+  const t = String(s), d = /T\d/.test(t) ? new Date(t) : null;
+  return d && !Number.isNaN(d.getTime()) ? whenLabel(t).slice(0, 5) : t.slice(5, 10).replace('-', '.');
+};
 
 interface Goalish { measures?: Measure[] | null }
 /** 목적들에서 대표 지표 하나(없으면 null) — 목록의 판과 «지금» 띠가 보이는 수. */
@@ -258,8 +263,8 @@ export const newAgentKey = (now: number = Date.now()): string => `ag-${now.toStr
 export interface Requester { kind: 'all' | 'member' | 'team' | 'app' | 'external'; id?: string }
 /** 바깥 앱에 쓰기 범위 한 줄(#5827 2단계) — 다리 · 그 다리의 채널 id. */
 export interface WriteScope { bridge: string; places: string[] }
-export interface SpecLike { name?: string; charter_md?: string | null; instructions_md?: string | null; tools?: string[] | null; /** 구성원과 같은 기본 도구를 함께 쓰나(기본 에이전트만) */ like_member?: boolean; routines?: Routine[]; stage?: string; sponsor_member?: string; requesters?: Requester[] | null; writes?: WriteScope[] }
-const SPEC_KEYS: ReadonlyArray<keyof SpecLike> = ['name', 'charter_md', 'instructions_md', 'tools', 'like_member', 'routines', 'stage', 'sponsor_member', 'requesters', 'writes'];
+export interface SpecLike { name?: string; charter_md?: string | null; instructions_md?: string | null; tools?: string[] | null; /** 구성원과 같은 기본 도구를 함께 쓰나(기본 에이전트만) */ like_member?: boolean; /** 도는 모델 · 생각 깊이 · 컴퓨터 — 빈 글은 기본값이다 */ model?: string; effort?: string; node?: string; routines?: Routine[]; stage?: string; sponsor_member?: string; requesters?: Requester[] | null; writes?: WriteScope[] }
+const SPEC_KEYS: ReadonlyArray<keyof SpecLike> = ['name', 'charter_md', 'instructions_md', 'tools', 'like_member', 'model', 'effort', 'node', 'routines', 'stage', 'sponsor_member', 'requesters', 'writes'];
 /** 쓰기 범위를 견줄 꼴 — 다리 · 채널 차례와 무관 · 채널이 빈 다리는 뺀다. */
 export const writesNorm = (v: unknown): WriteScope[] => (Array.isArray(v) ? (v as WriteScope[]) : [])
   .map((w) => ({ bridge: String(w?.bridge ?? ''), places: [...new Set((Array.isArray(w?.places) ? w.places : []).map(String))].sort() }))
@@ -290,6 +295,11 @@ const specNorm = (k: keyof SpecLike, v: unknown): unknown => {
   if (typeof v === 'string') return v.trim() === '' && (k === 'instructions_md' || k === 'charter_md') ? null : v.trim();
   return v ?? null;
 };
+/** 고를 수 있는 모델 — 지금 쓰는 것이 여기 없으면(옛 모델 · 직접 적은 id) 그 값도 한 줄로 보인다. */
+export const RUN_MODELS: ReadonlyArray<{ value: string; label: string }> = [{ value: '', label: '계정의 기본 모델' }, { value: 'claude-opus-5-5', label: 'Opus 5.5' }, { value: 'claude-sonnet-5-5', label: 'Sonnet 5.5' }, { value: 'claude-haiku-5-5', label: 'Haiku 5.5' }, { value: 'claude-fable-5-2', label: 'Fable 5.2' }];
+export const RUN_EFFORTS: ReadonlyArray<{ value: string; label: string }> = [{ value: '', label: '계정의 기본값' }, { value: 'low', label: '얕게' }, { value: 'medium', label: '보통' }, { value: 'high', label: '깊게' }, { value: 'xhigh', label: '더 깊게' }, { value: 'max', label: '가장 깊게' }];
+/** 고르는 줄에 지금 값을 빠뜨리지 않는다 — 목록에 없는 값이 조용히 기본값으로 바뀌어 저장되지 않게. */
+export const withNow = (xs: ReadonlyArray<{ value: string; label: string }>, now: string, why = ''): Array<{ value: string; label: string }> => (now && !xs.some((x) => x.value === now) ? [...xs, { value: now, label: `${now}${why}` }] : [...xs]);
 /**
  * 저장할 것 — 바뀐 칸만(같은 값을 다시 보내면 판 이력에 빈 변경이 쌓인다). 도구는 차례와 무관하게 견주고, 빈 글은 «없음» 으로 본다.
  *  리듬은 통째로 보낸다(서버가 목록을 갈아 끼운다) — 한 줄이라도 다르면 전부.
@@ -368,8 +378,8 @@ export function toolNeedsGrant(name: string, identity: { db_sources?: string[] |
   return null;
 }
 
-export const RUN_STATUS: Readonly<Record<string, string>> = { queued: '기다리는 중', running: '도는 중', done: '끝남', failed: '실패', canceled: '취소함' };
-export const runTone = (status: string): 'live' | 'bad' | 'off' => (status === 'queued' || status === 'running' ? 'live' : status === 'failed' ? 'bad' : 'off');
+export const RUN_STATUS: Readonly<Record<string, string>> = { queued: '기다리는 중', running: '도는 중', waiting: '답을 기다리는 중', done: '끝남', failed: '실패', canceled: '취소함' };
+export const runTone = (status: string): 'live' | 'bad' | 'off' => (status === 'queued' || status === 'running' || status === 'waiting' ? 'live' : status === 'failed' ? 'bad' : 'off');
 /** 실행 한 줄의 뒤꼬리 — 쓴 토큰 · 비용(있는 것만). 실행 기록이 화면에 보이는 유일한 비용 표시다. */
 export function runCost(r: { tokens?: number | null; cost_usd?: number | null }): string {
   const parts: string[] = [];

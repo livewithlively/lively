@@ -18,6 +18,7 @@
 //   서버 코드다. 키트 · git 자격을 새로 심지 않는다(launch.ts · launch-host.ts). 첫 줄의 한계는 여기도 같다 — 내장 도구가 열린 작업의 AI 는 그 사람의 Claude 로그인 ·
 //   (도커 실행면이 아니면) 홈에 닿는다. 공용 시트의 «기본 권한뿐» 조건도 없다. 앱 화면에서 보낸 구독 실행과 같은 신뢰이고, 근거는 실행 계정에 구독을 거는 것이 그 사람
 //   본인이라는 것이다(ai-runs/plan.accountSetRefusal). 내장 도구를 끄는 ai.mcp_only 는 앱이 고르는 칸이라 사람 쪽 보호가 아니다.
+import { linkedSource } from "../ai-runs/plan.js";
 import crypto from "node:crypto";
 import { HttpError } from "../http-error.js";
 import { logger } from "../log.js";
@@ -65,6 +66,32 @@ async function agentJobMember(job: { id: number }): Promise<string | null> {
   return memberOfAgentKey(await agentJobRecordAgent(job.id));
 }
 
+/** 노드에 판을 띄우고 걷는 길 — 노드와의 연결은 이 게이트웨이 프로세스가 쥐고 있다(node/registry). */
+async function nodeLaunchDeps(): Promise<import("./launch-node.js").NodeLaunchDeps> {
+  const [{ nodeRpc }, { gatewayUrl }, { tenantSlug }] = await Promise.all([import("../node/registry.js"), import("../gateway-url.js"), import("../terminal/catalog.js")]);
+  return {
+    rpc: (n, op, args) => nodeRpc(n, op, args), gatewayUrl, workspace: () => tenantSlug(),
+    refusal: async (job, nodeId, agentKey) => {
+      const [{ itemsPool }, { accountOfJob }] = await Promise.all([import("../db/client.js"), import("../agent-runtime/job-executor.js")]);
+      const a = (await itemsPool.query(`SELECT sponsor_member FROM agent WHERE key=$1`, [agentKey])).rows[0] as { sponsor_member?: string } | undefined;
+      const linked = job.account_member && linkedSource(job.account_member);
+      if (linked && job.account_member) {
+        const owner = await (await import("../agent-runtime/shared-subscriptions.js")).linkedOwner(job.account_member, linked);
+        const node = await (await import("../node/store.js")).getNode(nodeId);
+        if (!owner || owner !== node?.owner_member || !await sharedSeatJob(job)) return "팀 구독을 승격한 계정 주인의 컴퓨터에서만 실행할 수 있습니다";
+      }
+      if (!linked && job.harness === "codex" && a?.sponsor_member !== job.account_member) return "정기 업무를 맡긴 책임자가 바뀌었습니다";
+      return nodeRefusalNow(nodeId, { sponsor: a?.sponsor_member ?? null, account: accountOfJob(job, await sharedSeatJob(job)) });
+    },
+  };
+}
+/** 이 에이전트의 일을 그 컴퓨터에서 돌려도 되나(launch-node.nodeRunRefusal 에 지금의 사실을 잇는다) — 접수할 때(agent-runtime)와 띄우기 직전이 같은 판정을 쓴다. */
+export async function nodeRefusalNow(nodeId: string, o: { sponsor: string | null; account: { kind: string; memberId?: string | null } }): Promise<string | null> {
+  const [{ getNode }, { nodeRunRefusal }, { getMember }, { effectiveScopes }] = await Promise.all([import("../node/store.js"), import("./launch-node.js"), import("../org/store/members.js"), import("../auth/permissions.js")]);
+  const n = (await getNode(nodeId)) ?? null, owner = n?.owner_member ? await getMember(n.owner_member) : null;
+  return nodeRunRefusal(n, { ...o, ownerIsAdmin: !!owner && owner.state === "active" && effectiveScopes(owner).includes("admin") });
+}
+
 const LISTENING_SINCE = Date.now() - Math.round(process.uptime() * 1000);
 
 /** 이 사람이 이 앱을 지금 쓸 수 있나(보임 · 켜짐 · 동의) — 접수 때와 띄우기 직전이 같은 판정을 쓴다. 안 되면 던진다. */
@@ -91,11 +118,20 @@ export async function liveAgentJobDeps(): Promise<AgentJobDeps> {
     policy: () => pol.effectiveAgentJobPolicy(async () => pol.resolveAgentJobPolicy(await store.agentJobPolicyRow())),
     available: () => surface.available(),
     homeless: surface.kind !== "host",
+    agentFolders: surface.kind === "broker",
     unavailableMessage: () => surface.unavailableMessage(),
     //  #5081 — 공용 시트 작업이면 실행면이 시트 홈에 키트 · git 자격을 심지 않는다(매니지드 launch.ts · 박스 위 launch-host.ts 둘 다). #1639 앱 서버의 본인 구독 작업도 같다.
-    launch: async (job, boot) => surface.launch(job, boot, { sharedSeat: await sharedSeatJob(job), appServerOwn: await appServerOwnJob(job), agent: (await store.agentJobRecordAgent(job.id)) !== null }),
-    kill: (sid) => surface.kill(sid),
-    paneView: (job) => surface.paneView(job),
+    //  #6667 — 에이전트 설정이 «이 컴퓨터에서» 라고 정한 작업은 그 노드에 띄운다(launch-node). 그 밖은 이 배포의 실행면이다.
+    launch: async (job, boot) => {
+      const nodeId = await store.agentJobNode(job.id), agent = await store.agentJobRecordAgent(job.id);
+      if (nodeId) return (await import("./launch-node.js")).launchNodeJob(job, boot, { nodeId, agentKey: agent ?? "" }, await nodeLaunchDeps());
+      return surface.launch(job, boot, { sharedSeat: await sharedSeatJob(job), appServerOwn: await appServerOwnJob(job), agent });
+    },
+    kill: async (sid) => {
+      const nodeId = await store.agentJobNode(Number(/^job-([0-9]+)-/.exec(sid)?.[1] ?? NaN));
+      return nodeId ? (await import("./launch-node.js")).killNodeJob(sid, nodeId, await nodeLaunchDeps()) : surface.kill(sid);
+    },
+    paneView: async (job) => ((await store.agentJobNode(job.id)) ? (await import("./launch-node.js")).nodePaneView(await nodeLaunchDeps()) : surface.paneView(job)),
     //  #5082 — 구독 작업의 기록 자리를 작업마다 덮는 실행면(도커)이면 그 대화를 묶음으로 잇는다(surface.subscriptionTranscripts).
     subscriptionTranscripts: surface.subscriptionTranscripts,
     assertJobAllowed: async (job) => {
@@ -136,12 +172,41 @@ export async function liveAgentJobDeps(): Promise<AgentJobDeps> {
     //  #6667 — 에이전트에 지정한 개인 · 공용 구독은 접근 토큰만 빌린다(홈 없는 작업). 대화 실행이 공용 키로 돌면 그 구간의 프록시 토큰을 단다.
     jobEnv: async (job, at) => {
       const bridge = await import("../agent-runtime/job-bridge.js");
-      if (job.homeless && job.account_kind === "subscription" && job.account_member) {
+      const seg = await bridge.segmentOfJob(job.id);
+      const id = job.account_member, source = id && linkedSource(id);
+      if (id && source) {
+        const agent = await store.agentJobRecordAgent(job.id);
+        if (!seg || !agent || !job.homeless || !await sharedSeatJob(job) || source !== job.harness) throw new HttpError(403, "승격한 구독은 팀 에이전트만 쓸 수 있습니다");
+        const { getRun } = await import("../agent-runtime/store.js"), { inId } = await import("../agent-runtime/plan.js"), { itemsPool } = await import("../db/client.js");
+        const run = await getRun(itemsPool, inId("r", seg.runId)!);
+        if (run?.account?.kind !== "shared" || (run.requester.trigger !== "schedule" && run.requester.trigger !== "event" && run.requester.actor.standing !== "member")) throw new HttpError(403, "팀 구독을 사용할 수 없는 요청입니다");
+        await bridge.assertAccountStillAllowed(job, agent, await (await import("../agent-runtime/live.js")).agentAccounts());
+        const node = await store.agentJobNode(job.id);
+        if (node) {
+          const why = await (await nodeLaunchDeps()).refusal(job, node, agent);
+          if (why) throw new HttpError(403, why);
+        }
+        const lease = await (await import("../agent-runtime/shared-subscriptions.js")).linkedLease(id, source);
+        if (source === "codex") return bridge.codexScheduleEnv(lease?.CODEX_AUTH_JSON, job.timeout_sec);
+        return bridge.leasedEnv(id, async () => lease?.CLAUDE_CODE_OAUTH_TOKEN ?? null);
+      }
+      if (job.harness === "codex") {
+        const owner = job.account_member, node = await store.agentJobNode(job.id), agent = await store.agentJobRecordAgent(job.id);
+        if (!seg || !agent || !node || !owner || job.account_kind !== "subscription" || (await sharedSeatJob(job))) throw new HttpError(403, "개인 정기 업무와 실행 컴퓨터를 확인하지 못했습니다");
+        const { getRun } = await import("../agent-runtime/store.js"), { inId } = await import("../agent-runtime/plan.js"), { itemsPool } = await import("../db/client.js");
+        const run = await getRun(itemsPool, inId("r", seg.runId)!);
+        if (run?.requester.trigger !== "schedule" || run.requester.createdBy !== owner) throw new HttpError(403, "내가 만든 정기 업무에만 쓸 수 있습니다");
+        await bridge.assertAccountStillAllowed(job, agent, await (await import("../agent-runtime/live.js")).agentAccounts());
+        const why = await (await nodeLaunchDeps()).refusal(job, node, agent);
+        if (why) throw new HttpError(403, why);
+        const lease = await (await import("../node/sandbox-credentials.js")).sandboxLeaseFor({ requester: owner, harness: "codex" });
+        return bridge.codexScheduleEnv(lease?.CODEX_AUTH_JSON, job.timeout_sec);
+      }
+      if ((job.homeless || seg) && job.account_kind === "subscription" && job.account_member) {
         const { sandboxLeaseFor } = await import("../node/sandbox-credentials.js");
         return bridge.leasedEnv(job.account_member, async (m) => (await sandboxLeaseFor({ requester: m, harness: "claude" }))?.CLAUDE_CODE_OAUTH_TOKEN ?? null);
       }
-      const conv = job.account_kind === "api_key" ? await bridge.segmentOfJob(job.id) : null;
-      if (conv) return bridge.conversationProxyEnv(conv.segmentId, at);
+      if (seg) return bridge.conversationProxyEnv(seg.segmentId, at);
       const ai = await import("../ai-runs/live.js"); return (await import("../ai-runs/service.js")).bootEnvForJob(job, await ai.liveAiRunDeps(), at);
     },
     //  #5082 앱 판 지시 — 작업 행에 실려 있다(앱 AI 실행이 접수 때 부른 사람의 판에서 읽어 함께 적었다 · 판이 뜰 때 다시 고르지 않는다).
@@ -172,7 +237,7 @@ export async function liveAgentJobDeps(): Promise<AgentJobDeps> {
     },
     conversation: {
       is: async (id) => (await store.agentJobRunSegment(id)) !== null,
-      skills: async (id) => (await import("../agent-runtime/job-bridge.js")).conversationSkills(id),
+      kit: async (id) => (await import("../agent-runtime/job-bridge.js")).conversationKit(id),
       tick: async (id, t) => { const [{ tickConversation }, live] = await Promise.all([import("../agent-runtime/job-bridge.js"), import("../agent-runtime/live.js")]); return tickConversation(id, t, await live.agentRuntime()); },
     },
     listeningSince: () => LISTENING_SINCE,
@@ -190,7 +255,7 @@ export async function liveAgentJobDeps(): Promise<AgentJobDeps> {
       //  #6667 대화 실행의 작업 — 그 실행에 정한 신원과 지금의 도구 상한으로 신원 모듈이 굽는다(여기 실린 상한은 접수 때의 것이라 쓰지 않는다).
       const bridge = await import("../agent-runtime/job-bridge.js");
       const conv = await bridge.segmentOfJob(job.id);
-      if (conv) return bridge.mintConversationToken(conv.runId, ttlSec);
+      if (conv) return bridge.mintConversationToken(conv.runId, ttlSec, job.session_id);
       //  #5827 1단계 — 에이전트가 박힌 작업(record_agent)은 그 에이전트 구성원의 토큰으로 돈다(앱 토큰이 아니다 — 요청자의 신원 · 앱 동의를 빌리지 않는다).
       //   구성원의 지금 권한을 따르고(followMemberScopes) 도구 상한(기록 도구 ∪ 손발)을 싣는다. 위험 권한은 검증이 뺀다(tokens.verifyDbToken).
       //   이름표 agent-job:<작업> 으로 기록 신원이 그 작업을 찾는다(capabilities/record-identity). 구성원이 아직 없으면(롤 창) 아래 종전 길.

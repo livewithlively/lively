@@ -71,8 +71,8 @@ export interface PlanInput {
   shown: Shown;
   caps: Caps;
   finale: Finale | null;
-  /** 접수한 때 · 먼저 끝나야 할 일이 있나 · 같은 스레드에 다른 열린 일이 있나 */
-  createdAt: number; ahead: number; othersOpen: boolean;
+  /** 먼저 끝나야 할 일이 있나 · 같은 스레드에 다른 열린 일이 있나 */
+  ahead: number; othersOpen: boolean;
   /** 아직 그리지 않은 물음이 있나(물음은 답 글을 닫은 뒤에 그린다) */
   promptsWaiting: boolean;
   /** 올린 글을 고칠 수 없는 자리다 — 부분 답변을 고쳐 쓰며 보이지 않고, 끝에 새 글로만 올린다 */
@@ -109,8 +109,6 @@ export type Step =
 export const APPEND_GAP_MS = 1_200;
 export const EDIT_GAP_MS = 3_000;
 export const NOTE_GAP_MS = 3_000;
-/** 처리 중 표시가 있는 메신저에서 진행 글을 따로 올리기까지 — 금방 끝나는 일에는 올리지 않는다. */
-export const NOTE_AFTER_MS = 5_000;
 /** 처음 몇 글자가 온 뒤 답 글을 열기까지 — 한두 글자짜리 글이 먼저 뜨지 않게. */
 export const FIRST_PART_MIN = 12;
 /** 이어 쓰는 글은 표식을 싣지 못해 앞머리로만 다시 찾는다 — 기호뿐인 앞머리로는 열지 않는다. */
@@ -184,17 +182,17 @@ const closerFor = (text: string, to: number): string => { const f = fenceAt(text
 export const partText = (text: string, from: number, to: number): string => `${openerFor(text, from)}${text.slice(from, to)}${closerFor(text, to)}`;
 
 // ── 진행 글 ─────────────────────────────────────────────────────────────────────────────────
-/** 진행 글에 쓸 말과 중단 단추. 지금 보일 까닭이 없으면 null. */
-export function noteFor(i: Pick<PlanInput, "view" | "caps" | "createdAt" | "ahead" | "now" | "shown" | "askedPrivately">): { text: string; stop: boolean; from: number } | null {
+/** 진행 글에 쓸 말과 중단 단추. 지금 보일 까닭이 없으면 null.
+ *  글은 올릴 때마다 사람에게 알림이 간다 — 메신저가 처리 중 표시와 중단 단추를 보여 주면 «하고 있다» 는 말은 글로 올리지 않는다. */
+export function noteFor(i: Pick<PlanInput, "view" | "caps" | "ahead" | "askedPrivately">): { text: string; stop: boolean } | null {
   const { view: v, caps } = i;
   const stop = !caps.stop && v.stage !== "cancelling";
   const always = !caps.session || !caps.stop;
-  if (v.stage === "cancelling") return { text: NOTE_CANCELLING, stop: false, from: 0 };
-  if (v.stage === "waiting") return i.askedPrivately ? { text: i.askedPrivately, stop, from: 0 } : always ? { text: NOTE_WAITING, stop, from: 0 } : null;
-  if (v.stage === "queued" && i.ahead > 0) return { text: NOTE_QUEUED, stop, from: 0 };
-  const said = v.stage === "queued" ? "" : oneLine(v.note, 200);
-  if (always) return { text: said || NOTE_CHECKING, stop, from: 0 };
-  return said && i.shown.parts.length === 0 ? { text: said, stop: false, from: i.createdAt + NOTE_AFTER_MS } : null;
+  if (v.stage === "cancelling") return { text: NOTE_CANCELLING, stop: false };
+  if (v.stage === "waiting") return i.askedPrivately ? { text: i.askedPrivately, stop } : always ? { text: NOTE_WAITING, stop } : null;
+  if (v.stage === "queued" && i.ahead > 0) return { text: NOTE_QUEUED, stop };
+  if (!always) return null;
+  return { text: (v.stage === "queued" ? "" : oneLine(v.note, 200)) || NOTE_CHECKING, stop };
 }
 
 // ── 다음 할 일 ───────────────────────────────────────────────────────────────────────────────
@@ -318,14 +316,13 @@ export function plan(i: PlanInput): Step {
     waits.push(s.session.at + SESSION_REFRESH_MS);
   }
   const n = noteFor(i);
-  if (n && now >= n.from) {
+  if (n) {
     if (!s.note) return { do: "note_post", text: n.text, stop: n.stop };
     if (s.note.text !== n.text || s.note.stop !== n.stop) {
       if (now >= s.note.at + NOTE_GAP_MS || v.stage === "cancelling") return { do: "note_edit", text: n.text, stop: n.stop };
       waits.push(s.note.at + NOTE_GAP_MS);
     }
-  } else if (n) waits.push(n.from);
-  else if (s.note) return { do: "note_remove" };
+  } else if (s.note) return { do: "note_remove" };
   if (t) return t;
   return { do: "wait", until: Math.min(...waits) };
 }

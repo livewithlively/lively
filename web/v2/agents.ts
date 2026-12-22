@@ -18,6 +18,8 @@ import { icon } from './icons.js';
 import { cardHead, chip, dot, empty, errText, head, lab, meId, sel, send, tile, who } from './agents-atoms.js';
 import { josa } from '../lib/agents-access.js';
 import { handsTile } from './agents-hands.js';
+import { runTile } from './agents-run.js';
+import { gitTile } from './agents-git.js';
 import { accessCard, accountTile, assetsTile, grantList, grantsTile, loadAccess, personalUseTile } from './agents-access.js';
 import {
   AREA_LABEL, CLOSED_LABEL, CLOSE_AS_LABEL, CONFIDENCE_CHOICES, CRON_PRESETS, DECISION_STATUS, DUE_LABEL, PROCESS_LABEL, RUN_STATUS, STAGE_LABEL, STANCE_LABEL, TIER_LABEL, WEIGHT_LABEL,
@@ -165,7 +167,7 @@ function requesterPicker(cur: Requester[], people: J[], teams: J[], apps: J[] | 
     emit();
   });
   const appBox = apps && apps.length
-    ? el('div', {}, el('small', { class: 'ag-mute' }, '부를 수 있는 앱 — 그 앱이 자기 로직(일정 · 받은 글)으로 이 에이전트를 부를 수 있어요'),
+    ? el('div', {}, el('small', { class: 'ag-mute' }, '부를 수 있는 앱 — 그 앱이 자기 로직(일정 · 받은 글)으로 이 에이전트를 부를 수 있어요. 구성원이 앱에서 시킨 일이면 에이전트가 자기 컴퓨터의 셸과 파일도 쓰고, 앱이 스스로 부른 일이면 라이블리 도구만 써요'),
       el('div', { class: 'ag-tools' }, apps.map((a) => box('app', String(a.id), a.title || a.id))))
     : null;
   //  바깥 사람(#5827 2단계) — 관리자가 슬랙 다리에서 «바깥 사람 요청» 경로를 켰을 때만 쓰인다(두 열쇠). id 가 없는 칸이라 box 의 id 비교 대신 kind 로 본다.
@@ -252,7 +254,7 @@ function outsideTile(o: J, now: SpecLike, dirty: () => void): HTMLElement {
   const routeList = routes.length
     ? el('div', { class: 'ag-list' }, routes.map((r) => el('div', { class: 'ag-li' }, dot(r.enabled ? 'ok' : 'off'),
       el('span', {}, el('strong', {}, `다리 ${r.bridge_id} · ${onWord(r.match)}${r.match?.places?.length ? ` · 채널 ${r.match.places.length}개` : r.match?.on === 'dm' ? '' : ' · 어느 채널이든'}`),
-        el('small', {}, [r.routine ? `리듬 ${r.routine}` : null, r.match?.text_has ? `«${r.match.text_has}» 가 든 글` : null, r.match?.from_bot ? '봇 글' : null,
+        el('small', {}, [r.routine ? `리듬 ${r.routine}` : null, r.match?.text_has ? `«${r.match.text_has}» 가 든 글` : null, r.match?.from_bot ? (r.match.bots?.length ? '고른 봇의 글 — 정해 둔 업무로 돌고 컴퓨터도 써요' : '봇 글(봇을 고르지 않음) — 라이블리 도구로만 돌아요') : null,
           r.external ? '라이블리 밖 사람의 요청도 받음' : null].filter(Boolean).join(' · ') || '요청을 받아 그 스레드에 답해요')))))
     : el('p', { class: 'ag-mute' }, '아직 이 에이전트를 부르는 다리가 없어요 — 관리자가 정해요(AI 에게 «org_bridge_set 의 agent_routes 로 이어 줘» 라고 하면 돼요).');
   const writeBox = el('div', { class: 'ag-tool-groups' }) as HTMLElement;
@@ -346,7 +348,9 @@ function newAgentDrawer(onClose: () => void): HTMLElement {
 // ── 실행 · 피드백 · 깨우기 ─────────────────────────────────────────────────────────────────────────
 const runRow = (r: J): HTMLElement => el('div', { class: 'ag-li' }, dot(runTone(r.status)),
   el('span', {}, el('strong', {}, r.label ?? '실행'), el('small', { class: r.status === 'failed' ? 'bad' : '' },
-    [RUN_STATUS[r.status] ?? r.status, whenLabel(r.at), runCost(r), r.status === 'failed' ? r.error : null].filter(Boolean).join(' · '))));
+    [RUN_STATUS[r.status] ?? r.status, whenLabel(r.at), runCost(r), r.status === 'failed' ? r.error : null].filter(Boolean).join(' · ')),
+    //  맡긴 일의 결과 — 책임자와 관리자에게만 서버가 싣는다. 대화의 내용은 오지 않는다.
+    r.result ? el('details', { class: 'ag-run-r' }, el('summary', {}, '결과 보기'), el('p', {}, String(r.result))) : null));
 
 /** 피드백 — 누구나 남긴다. 다음 실행의 지시에 실리고, 실리면 «전달됨». */
 function feedbackTile(o: J, redraw: () => void): HTMLElement {
@@ -570,7 +574,7 @@ async function tabSettings(o: J, redraw: () => void): Promise<HTMLElement> {
     ...(typeof r.timeout_min === 'number' ? { timeout_min: r.timeout_min } : {}) }));
   //  요청 관계 — 정하기 전(옛 에이전트)이면 서버가 «모두 + 돌리던 앱» 으로 펼쳐 준다. 그것을 «전» 으로 두어, 고치지 않으면 보내지 않는다.
   const before: SpecLike = { name: a.name, charter_md: a.charter_md, instructions_md: spec.instructions_md, tools: spec.tools ?? null, ...(typeof spec.like_member === 'boolean' ? { like_member: spec.like_member } : {}), routines: routinesOf(spec.routines),
-    stage: a.stage, sponsor_member: a.sponsor, requesters: (spec.requesters ?? [{ kind: 'all' }]) as Requester[], writes: (spec.writes ?? []) as SpecLike['writes'] };
+    ...(spec.run ? { model: spec.run.model ?? '', effort: spec.run.effort ?? '', node: spec.run.node ?? '' } : {}), stage: a.stage, sponsor_member: a.sponsor, requesters: (spec.requesters ?? [{ kind: 'all' }]) as Requester[], writes: (spec.writes ?? []) as SpecLike['writes'] };
   const now: SpecLike = { ...before, tools: spec.tools == null ? null : [...spec.tools], routines: routinesOf(spec.routines), requesters: [...(before.requesters ?? [])],
     writes: (before.writes ?? []).map((w) => ({ bridge: w.bridge, places: [...w.places] })) };
   const status: Record<string, J> = Object.fromEntries((spec.routines ?? []).map((r: J) => [r.key, r.status ?? null]));
@@ -624,7 +628,7 @@ async function tabSettings(o: J, redraw: () => void): Promise<HTMLElement> {
     save.disabled = true;
     try {
       const r = await api('/api/ui/record/agents/define', { method: 'POST', body: JSON.stringify({ key: a.key, ...patch, reason: reason.value.trim() || '「에이전트」 화면에서 설정을 바꿈', apply: true }) });
-      toast(r?.status === 'applied' ? '저장했어요 — 다음 실행부터 적용돼요' : `${who(r?.judge)} 님의 판정을 기다려요`);
+      toast(r?.status === 'applied' ? '저장했어요 — 다음 실행부터 적용돼요' : r?.judge === 'role:admin' ? '관리자가 확정하면 바뀌어요' : `${who(r?.judge)} 님이 확정하면 바뀌어요`);
       redraw();
     } catch (e) { save.disabled = false; toast(errText(e), true); }
   });
@@ -641,6 +645,8 @@ async function tabSettings(o: J, redraw: () => void): Promise<HTMLElement> {
     grantsTile(o),
     personalUseTile(o),
     accountTile(o, members),
+    runTile(spec, now, dirty),
+    gitTile(String(a.key), spec.run),
     assetsTile(o),
     outsideTile(o, now, () => { dirty(); exp.recount(now.requesters ?? null, now.writes ?? null); }),
     chatTile(o),

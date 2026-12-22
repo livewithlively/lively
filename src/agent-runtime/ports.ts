@@ -16,6 +16,8 @@ export const closedPolicy: PolicyPort = {
   decide: async () => ({ status: "not_allowed", message: UNAVAILABLE }),
   mintRunToken: async () => { throw new Error(UNAVAILABLE); },
   runSkills: async () => [],
+  workBrief: async () => ({ ok: false, code: "policy_unavailable", message: UNAVAILABLE }),
+  workTaken: async () => undefined,
   closeRun: async () => undefined,
   onApprovalRequested: () => undefined,
 };

@@ -16,6 +16,7 @@ import { GATEWAY_OWNER } from "../org/credentials/member-secret-store.js";
 import { channelSystemOf, channelPreCheck, channelPostFilter } from "../org/channels/channel-enforce.js";
 import { appOfToolName, memberToolsAllowed, toolsOffMessage } from "../org/store/connect-pref.js";
 import { resolveUser, requireNeed, type LivelyUser } from "../context.js";
+import { externalWrite, type ProxyCall } from "../agent-runtime/external-effect.js";
 import { needForExternalTool } from "../capabilities/permission-map.js";
 import { requireMcpTool } from "../apps/principal.js";
 import type { Need } from "../auth/permissions.js";
@@ -183,7 +184,7 @@ export function envelopeFailed(body: string): boolean {
 // http_proxy 툴 1회 호출 — 인증(env 또는 per-user vault) + url 고정 + args 는 query/body 로만 + 응답 redact(+옵션 PII 스크럽).
 //  callerId(P1 #746): tool.auth_kind 설정 시 이 멤버의 vault 자격으로 인증(요청자 귀속). 미설정이면 종전 auth_env(조직 공용).
 //  #1881: 대화 시스템(슬랙) 도구면 채널별 개인 정책(#1226)을 A 어댑터와 **같은 함수**로 집행한다 — 사전 게이트·사후 필터.
-export async function runHttpProxyTool(tool: OrgTool, args: Record<string, unknown>, callerId?: string | null): Promise<ProxyResult> {
+export async function runHttpProxyTool(tool: OrgTool, args: Record<string, unknown>, callerId?: string | null, call?: ProxyCall): Promise<ProxyResult> {
   if (!tool.url) throw new Error("툴 url 미설정");
   const cfg = await getRuntimeConfig();
 
@@ -248,16 +249,21 @@ export async function runHttpProxyTool(tool: OrgTool, args: Record<string, unkno
   const { url: base, body } = buildProxyRequest(tool.url, method, args ?? {});
   if (body !== undefined) headers["Content-Type"] = "application/json";
 
-  const res = await safeFetch(base.toString(), {
+  const guarded = call?.run?.execution && tool.level !== "L0";
+  const send = () => safeFetch(base.toString(), {
     method, headers, body,
     allowlist: cfg.url_allowlist,
     selfHosts,
     maxBytes: 256 * 1024,
     timeoutMs: 8000,
     allowHttp: false,
-    maxRedirects: 2,
+    maxRedirects: guarded ? 0 : 2,
     sensitiveHeaders, // 커스텀 자격 헤더명도 크로스-오리진 리다이렉트에서 벗긴다(#746)
   });
+  const res = tool.level !== "L0"
+    ? await externalWrite(call, tool.name, args, send,
+        r => r.status >= 200 && r.status < 300 && !r.truncated && !envelopeFailed(r.body))
+    : await send();
   // 봉투 판정은 **원문**으로 — 스크럽이 `"ok":false` 를 건드리진 않지만, 판정 근거는 상류가 준 그대로가 맞다.
   const httpOk = res.status >= 200 && res.status < 300;
   const ok = httpOk && !envelopeFailed(res.body);
@@ -342,7 +348,7 @@ export async function registerDynamicTools(server: McpServer): Promise<void> {
         const as = await requireMcpTool(u, tool.name, { args, writes: tool.level !== "L0" });
         if (u.run) need(as);
         try {
-          const r = await runHttpProxyTool(tool, args ?? {}, as.userId); // P1: 요청자 신원으로 vault 자격 해소
+          const r = await runHttpProxyTool(tool, args ?? {}, as.userId, { run: u.run, extra }); // P1: 요청자 신원으로 vault 자격 해소
           return {
             content: [{ type: "text" as const, text: JSON.stringify({ status: r.status, ok: r.ok, truncated: r.truncated, body: r.body }, null, 2) }],
             isError: !r.ok,

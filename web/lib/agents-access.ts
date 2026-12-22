@@ -47,6 +47,7 @@ export const USE_LABEL: Readonly<Record<string, string>> = { own_requests: '내�
 export const accountKey = (a: J): string => (a?.kind === 'workspace_key' || a?.kind === 'shared' ? `${a.kind}:${a.provider}` : a?.kind ? `${a.kind}:${a.provider}:${a.memberId}` : '');
 /** 계정의 이름 — 서버가 준 이름(choices 의 label)이 있으면 그것, 없으면 종류로 짓는다. */
 export function accountLabel(a: J, nameOf: (id: string) => string, me = ''): string {
+  if (a?.kind === 'member' && a.provider === 'openai') return me && String(a.memberId) === me ? '내 ChatGPT 계정' : nameOf(String(a.memberId)) + ' 님의 ChatGPT 계정';
   if (a?.kind === 'member') return me && String(a.memberId) === me ? '내 개인 계정' : `${nameOf(String(a.memberId))} 님의 개인 계정`;
   if (a?.kind === 'shared') return '공용 구독';
   if (a?.kind === 'service_seat') return `${nameOf(String(a.memberId))} 님의 구독(공용으로 지정)`;
@@ -68,12 +69,21 @@ export function consentLine(view: J, me: string, nameOf: (id: string) => string)
   return { ok: false, mine, text: mine ? '내 계정을 쓰겠다고 해요. 허락하기 전에는 돌지 않아요' : `${nameOf(owner)} 님의 허락을 기다려요. 허락하기 전에는 돌지 않아요` };
 }
 /** 고르는 목록에서 이름 뒤에 붙는 말. 내 계정이 허락만 남은 것은 고르면서 허락하므로 «쓸 수 없다» 고 하지 않는다. */
-export const optionNote = (x: { key: string; available: boolean; needsConsent: boolean }, cur: string): string => (x.key === cur ? ' · 지금' : x.available || x.needsConsent ? '' : ' · 지금은 쓸 수 없음');
+export const optionNote = (x: { key: string; available: boolean; needsConsent: boolean; code?: string }, cur: string): string => {
+  const now = x.key === cur ? ' · 지금' : '';
+  if (x.available || x.needsConsent) return now;
+  if (x.key.startsWith('shared:')) {
+    if (x.code === 'no_account') return now + ' · 연결된 구독 없음';
+    if (x.code === 'login_required') return now + ' · 다시 연결 필요';
+    if (x.code === 'limit_reached') return now + ' · 한도 초과';
+  }
+  return now || ' · 지금은 쓸 수 없음';
+};
 /** 고를 수 있는 계정 — 서버가 준 것에 «지금 지정된 것» 이 빠져 있으면 맨 앞에 더한다(화면이 지금 값을 다른 것으로 보이지 않게). */
-export function accountOptions(view: J, choices: J[], nameOf: (id: string) => string): Array<{ key: string; label: string; account: J; needsConsent: boolean; available: boolean }> {
-  const rows = (choices ?? []).map((c) => ({ key: accountKey(c.account), label: String(c.label || accountLabel(c.account, nameOf)), account: c.account, needsConsent: c.needsConsent === true, available: c.availability?.available === true }));
+export function accountOptions(view: J, choices: J[], nameOf: (id: string) => string): Array<{ key: string; label: string; account: J; needsConsent: boolean; available: boolean; code?: string }> {
+  const rows = (choices ?? []).map((c) => ({ key: accountKey(c.account), label: String(c.label || accountLabel(c.account, nameOf)), account: c.account, needsConsent: c.needsConsent === true, code: c.availability?.code, available: c.availability?.available === true }));
   const cur = accountKey(view?.account);
-  if (cur && !rows.some((r) => r.key === cur)) rows.unshift({ key: cur, label: accountLabel(view.account, nameOf), account: view.account, needsConsent: view.consent?.required === true, available: false });
+  if (cur && !rows.some((r) => r.key === cur)) rows.unshift({ key: cur, label: accountLabel(view.account, nameOf), account: view.account, needsConsent: view.consent?.required === true, available: false, code: view.availability?.code });
   return rows;
 }
 
@@ -112,19 +122,19 @@ const OPENING_RULE_HINT: Readonly<Record<string, string>> = {
   forbid: '싣지 않습니다. 다른 배정보다 앞섭니다.', require: '항상 싣습니다. 금지만 이보다 앞섭니다.',
   on: '싣습니다. 더 좁게 적은 배정이 있으면 그쪽을 따릅니다.', off: '싣지 않습니다. 더 좁게 적은 배정이 있으면 그쪽을 따릅니다.',
 };
-/** 에이전트의 실행에서 돌지 않는 종류 — 배정은 남지만 막아 주지도 거들지도 않는다. 막는 배정(금지)에는 해당이 없다. */
-const NOT_IN_RUNS = new Set(['hook', 'subagent', 'command']);
-export const NOT_IN_RUNS_NOTE = '훅 · 서브에이전트 · 커맨드는 아직 에이전트의 실행에서 돌지 않아요. 하면 안 되는 일은 도구를 금지해서 막아요.';
-/** 고른 배정의 뜻. 에이전트에게 가는 훅 · 서브에이전트 · 커맨드면 지금은 돌지 않는다고 덧붙인다. */
+/** 컴퓨터를 쓰는 실행에서만 도는 종류 — 가입하지 않은 사람의 부탁 · 다른 조직 사람이 보는 자리에는 컴퓨터가 없다(서버 v6/record/run-setup). 막는 배정(금지)에는 해당이 없다. */
+const WITH_COMPUTER = new Set(['hook', 'subagent', 'command']);
+export const WITH_COMPUTER_NOTE = '훅 · 서브에이전트 · 커맨드는 구성원이 부탁한 일과 정해 둔 업무에서 돌아요. 다른 조직 사람이 보는 자리나 가입하지 않은 사람의 부탁에서는 돌지 않아요. 하면 안 되는 일은 도구를 금지해서 막아요.';
+/** 고른 배정의 뜻. 에이전트에게 가는 훅 · 서브에이전트 · 커맨드면 어느 실행에서 도는지 덧붙인다. */
 export function ruleHint(kind: string, rule: string, subject = ''): string {
   const hint = (kind === 'tool' ? TOOL_RULE_HINT : kind === 'opening' ? OPENING_RULE_HINT : RULE_HINT)[rule] ?? '';
   const toAgents = /^(all|agents|agent)(:|$)/.test(subject);
-  if (/^people(:|$)/.test(subject) && hint && !NOT_IN_RUNS.has(kind)) return `${hint} ${kind === 'tool' ? '기본 에이전트도 이 도구를 기본으로는 쓰지 않습니다.' : '기본 에이전트도 이 배정을 기본값으로 따릅니다. 다르게 하려면 그 에이전트에 따로 배정합니다.'}`;
-  return toAgents && NOT_IN_RUNS.has(kind) && rule !== 'forbid' && rule !== 'off' ? `${hint} 다만 에이전트의 실행에서는 아직 돌지 않습니다. 하면 안 되는 일은 도구를 금지해서 막습니다.` : hint;
+  if (/^people(:|$)/.test(subject) && hint) return `${hint} ${kind === 'tool' ? '기본 에이전트도 이 도구를 기본으로는 쓰지 않습니다.' : '기본 에이전트도 이 배정을 기본값으로 따릅니다. 다르게 하려면 그 에이전트에 따로 배정합니다.'}`;
+  return toAgents && WITH_COMPUTER.has(kind) && rule !== 'forbid' && rule !== 'off' ? `${hint} 에이전트는 구성원이 부탁한 일과 정해 둔 업무에서만 이것을 싣습니다. 하면 안 되는 일은 도구를 금지해서 막습니다.` : hint;
 }
 const NOT_CARRIED: Readonly<Record<string, string>> = {
-  kind: '배정했지만 에이전트의 실행에서는 아직 돌지 않아요', paired_hook: '함께 돌아야 하는 훅이 실행에서 돌지 않아 싣지 않아요', person_only: '사람만 부르는 스킬이라 싣지 않아요',
-  other_harness: '다른 AI 도구 전용이라 싣지 않아요', empty: '본문이 비어 있어 싣지 않아요',
+  paired_hook: '함께 돌아야 하는 훅이 실행에서 돌지 않아 싣지 않아요', person_only: '사람만 부르는 것이라 싣지 않아요', session_hook: '사람의 작업 세션에 붙는 훅이라 싣지 않아요. 이 에이전트에게 따로 배정하면 돌아요',
+  other_harness: '다른 AI 도구 전용이라 싣지 않아요', empty: '본문이 비어 있어 싣지 않아요', unread_tools: '적어 둔 도구를 읽지 못해 싣지 않아요. 도구 이름만 적으면 실려요',
 };
 /** 실행에 정말 실리나 — 배정(on)만으로는 모른다. */
 export const carried = (r: J): boolean => r?.on === true && !r.not_carried;

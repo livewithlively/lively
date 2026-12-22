@@ -4237,9 +4237,20 @@
   "name": "session_resources",
   "scope": "memory",
   "mcp": true,
-  "mutates": true,
+  "mutates": false,
   "rest": [],
-  "input_hash": "cf85441f3c094d25"
+  "input_hash": "61937c52d8be5aaf"
+ },
+ {
+  "name": "session_resources_of",
+  "scope": "memory",
+  "mcp": false,
+  "mutates": true,
+  "rest": [
+   "GET /api/ui/terminal/sessions/:id/resources",
+   "POST /api/ui/terminal/sessions/:id/resources"
+  ],
+  "input_hash": "282182e3b2fe9d50"
  },
  {
   "name": "session_task",
@@ -4942,6 +4953,16 @@
   "input_hash": "0a4c61f36e8ea201"
  },
  {
+  "name": "org_slack_disconnect",
+  "scope": null,
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/org/slack/disconnect"
+  ],
+  "input_hash": "f831270477012e4f"
+ },
+ {
   "name": "org_slack_app_manifest",
   "scope": "memory",
   "mcp": true,
@@ -4979,7 +5000,7 @@
   "rest": [
    "POST /api/ui/org/bridge"
   ],
-  "input_hash": "f454a233584edfbf"
+  "input_hash": "2a6136c4243fe01a"
  },
  {
   "name": "org_bridge_remove",
@@ -6312,7 +6333,7 @@
   "rest": [
    "POST /api/ui/ai-runs"
   ],
-  "input_hash": "f0d712f8e4286c6d"
+  "input_hash": "7919f4f11e285a32"
  },
  {
   "name": "app_ai_run_get",
@@ -6915,6 +6936,16 @@
   "input_hash": "afec623137d6eaee"
  },
  {
+  "name": "conversation_agent",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/agent-runs/relay"
+  ],
+  "input_hash": "056fcd5f96efe444"
+ },
+ {
   "name": "session_agent_attach",
   "scope": "memory",
   "mcp": true,
@@ -7232,7 +7263,7 @@
   "rest": [
    "POST /api/ui/record/agents/define"
   ],
-  "input_hash": "cf32145f13812ed3"
+  "input_hash": "c86f4899c4e0bca9"
  },
  {
   "name": "feedback_add",
@@ -7595,6 +7626,16 @@
   "input_hash": "b086afcfefe8abe9"
  },
  {
+  "name": "shared_subscription_link",
+  "scope": "admin",
+  "mcp": false,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/ai/shared-subscriptions/link"
+  ],
+  "input_hash": "ca64e5fc249e0c0e"
+ },
+ {
   "name": "shared_subscription_login_start",
   "scope": "admin",
   "mcp": false,
@@ -7663,6 +7704,36 @@
    "POST /api/ui/ai/shared-subscriptions/remove"
   ],
   "input_hash": "b086afcfefe8abe9"
+ },
+ {
+  "name": "agent_git_credentials",
+  "scope": "memory",
+  "mcp": false,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/record/agents/:agent/git-credential"
+  ],
+  "input_hash": "3572489fdc698e1a"
+ },
+ {
+  "name": "agent_git_credential_set",
+  "scope": "memory",
+  "mcp": false,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/record/agents/:agent/git-credential"
+  ],
+  "input_hash": "020c5ecf71a45d3a"
+ },
+ {
+  "name": "agent_git_credential_delete",
+  "scope": "memory",
+  "mcp": false,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/record/agents/:agent/git-credential/delete"
+  ],
+  "input_hash": "dbccba381c7399f3"
  },
  {
   "name": "access_request",

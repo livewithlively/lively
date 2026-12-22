@@ -389,6 +389,13 @@ export function runRefOf(raw: unknown): RunRef | null {
   const o = raw as Record<string, unknown>;
   if (typeof o.ws !== "string" || !o.ws || typeof o.run !== "string" || !o.run) return null;
   if (o.grant !== undefined && (typeof o.grant !== "string" || !o.grant)) return null;
+  // 이동 가능한 실행 표가 손상된 경우 옛 표로 해석하면 쓰기 검사를 건너뛰게 된다.
+  if (o.execution !== undefined) {
+    const e = o.execution as Record<string, unknown> | null;
+    if (o.grant !== undefined || !e || typeof e.session !== "string" || !/^job-[1-9][0-9]{0,15}-[0-9a-f]{8}$/.test(e.session) ||
+        typeof e.attempt !== "string" || (e.attempt !== e.session && !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(e.attempt))) return null;
+    return { ws: o.ws, run: o.run, execution: { session: e.session, attempt: e.attempt } };
+  }
   return { ws: o.ws, run: o.run, ...(typeof o.grant === "string" ? { grant: o.grant } : {}) };
 }
 

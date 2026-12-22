@@ -13,8 +13,7 @@ setToolCandidates(buildToolCandidates());
 const member = { grants: ROLE_GRANTS.member, scopes: [] };
 
 //  살펴보고 저절로 켜도 된다고 정한 것 — 부탁받은 자리의 내용을 만들고 고치는 일이고, 되돌릴 수 있고, 권한 · 공개범위 · 모두의 설정을 바꾸지 않는다.
-// session_resources는 실행 중인 자기 작업만 기존 예산 안에서 조정한다.
-const REVIEWED = `session_resources activity_log knowledge_link knowledge_link_category knowledge_move knowledge_propose_category knowledge_save knowledge_set_fields knowledge_set_title
+const REVIEWED = `activity_log knowledge_link knowledge_link_category knowledge_move knowledge_propose_category knowledge_save knowledge_set_fields knowledge_set_title
   project_create_v6 project_folder_create_v6 project_folder_update_v6 project_link_category_v6 project_link_knowledge_v6 project_link_project_v6 project_list_create_v6 project_list_set_folder_v6
   project_list_update_v6 project_set_categories_v6 project_set_list_v6 project_set_repos_v6 project_set_status_v6 project_update_v6 source_link_knowledge source_save
   task_checklist_v6 task_comment_reaction_v6 task_comment_v6 task_create_v6 task_field_create_v6 task_field_update_v6 task_field_value_set_v6 task_links_v6 task_set_status_v6 task_tag_update_v6
@@ -37,6 +36,6 @@ test("맡긴 쪽 — 사람 · 정해 둔 업무 · 바깥 신호", () => {
   for (const x of [{ standing: "colleague" as const }, { standing: "external" as const }, { standing: "unknown" as const }, { memberId: null }, { kind: "bot" as const }]) assert.equal(askerOf({ actor: who(x), trigger: "message", createdBy: null }), "outside", JSON.stringify(x));
   const auto = who({ system: "lively", kind: "automation", memberId: null });
   assert.equal(askerOf({ actor: auto, trigger: "schedule", createdBy: null }), "itself", "만든 사람이 없는 정해 둔 업무는 에이전트 자신의 리듬이다");
-  assert.deepEqual(askerOf({ actor: auto, trigger: "schedule", createdBy: "u2" }), { member: "u2" }); assert.deepEqual(askerOf({ actor: auto, trigger: "event", createdBy: "u2" }), { member: "u2" });
+  assert.deepEqual(askerOf({ actor: auto, trigger: "schedule", createdBy: "u2" }), { member: "u2" }); assert.equal(askerOf({ actor: auto, trigger: "event", createdBy: "u2" }), "outside", "★ 경로를 만든 사람의 도구를 봇의 글이 썼다");
   assert.equal(askerOf({ actor: auto, trigger: "event", createdBy: null }), "outside", "★ 누가 보냈는지 모르는 신호가 구성원의 도구를 열었다");
 });

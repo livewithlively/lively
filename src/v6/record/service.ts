@@ -17,6 +17,7 @@
 //           'system' 정기 작업 · 서버 안에서 부른 것
 //  member   구성원 id          admin  관리자인가          agent  이 호출의 에이전트(표의 행) — 없으면 null
 //  session_id · agent_job_id · session_reads(그 세션의 지식 찾기 기록 — 결정을 정할 때 «본 것» 으로 옮긴다)
+import { runChoiceOf, withChoice } from "./run-setup.js";
 import { createHash } from "node:crypto";
 import pg from "pg";
 import { itemsPool, withTx } from "../../db/client.js";
@@ -261,6 +262,8 @@ export async function judgeOf(q: Q, cr: Row): Promise<string> {
     //  #5827 2단계 — 바깥 앱 쓰기 범위(회사 봇으로 어느 채널에 쓰나)는 관리자가 판정한다 — 수집기의 채널 고르기와 같다(대표 결정 3).
     //   책임자 혼자 정하면 자기가 없는 비공개 채널에 회사 봇 이름으로 쓰게 할 수 있다(격리 리뷰 2단계 R1 F9).
     if (cr.kind === "agent_change" && cr.payload?.patch && Object.prototype.hasOwnProperty.call(cr.payload.patch, "writes")) return "role:admin";
+    //  #6666 — 도는 컴퓨터를 바꾸면 그 컴퓨터의 셸을 쓰게 된다. 책임자 혼자 정하지 않는다. 모델 · 생각 깊이만 바꾸는 것은 종전대로 책임자가 정한다.
+    if (cr.kind === "agent_change" && cr.payload?.patch && "run_setup" in cr.payload.patch && withChoice(agent.run_setup, cr.payload.patch.run_setup).node !== runChoiceOf(agent.run_setup).node) return "role:admin";
     //  #6666 — 기본 에이전트의 이름 · 맡은 역할은 구성원 모두의 세션 첫머리에도 실린다(org/delivery/publish). 공통 문구를 고치는 것과 같은 일이라, 그것과 같이 관리자가 판정한다.
     if (cr.kind === "agent_change" && cr.payload?.patch && ["name", "charter_md"].some((k) => k in cr.payload.patch) && (await (await import("./default-agent.js")).isDefaultAgent(q, agent.id))) return "role:admin";
     const r = area ? await rightFor(q, agent.id, area) : null;
@@ -275,6 +278,7 @@ export async function judgeOf(q: Q, cr: Row): Promise<string> {
                             WHERE gm.metric_id=$1 AND gm.status='active' AND g.status IN ('agreed','active') AND g.sponsor_member IS NOT NULL`, [cr.target_id]);
     if (s.length === 1) return s[0].sponsor_member;
   }
+  //  여기까지 온 것은 관리자가 판정한다 — 새 에이전트를 만드는 것도 그렇다(책임자가 아직 없다. 만들면서 고른 컴퓨터도 이 판정을 거친다).
   return "role:admin";
 }
 
@@ -414,7 +418,7 @@ async function narrowBeliefVisibility(q: Q, beliefId: unknown, candidateId: unkn
 const quote = (text: unknown, max = 60): string => { const t = String(text ?? '').replace(/\s+/g, ' ').trim(); return `«${t.length > max ? `${t.slice(0, max)}…` : t}»`; };
 export const TIER_KO: Readonly<Record<string, string>> = { forbidden: "금지", pre_approval: "사전 승인", post_review: "사후 검증", sole: "단독 결정" };
 const CLOSED_KO: Readonly<Record<string, string>> = { superseded: "새 판으로 바뀜", refuted: "틀린 것으로 판정", stale: "낡음" };
-const SETTING_KO: Readonly<Record<string, string>> = { instructions_md: "일하는 방식", tools: "손발", like_member: "손발", routines: "리듬" };
+const SETTING_KO: Readonly<Record<string, string>> = { instructions_md: "일하는 방식", tools: "손발", like_member: "손발", routines: "리듬", run_setup: "모델 · 컴퓨터" };
 export const STAGE_KO: Readonly<Record<string, string>> = { learning: "파악하는 중", probation: "수습", working: "일하는 중", paused: "멈춤", retired: "물러남" };
 const GOAL_END_KO: Readonly<Record<string, string>> = { closed: "닫음", dropped: "버림", carried_over: "다음 기간으로 넘김" };
 /** 목적의 지표를 고칠 때 바꿀 수 있는 칸 — 도구 정의(measures_change)가 약속한 것만. 그 밖의 칸(goal_id · metric_id · status …)은 변경안에 실려도 쓰지 않는다. */
@@ -579,7 +583,7 @@ export async function applyChange(q: Q, c: RecordCtx, cr: Row, by: string, edits
     }
     case "agent_change": {
       //  설정 칸(일하는 방식 · 손발 · 리듬)도 여기서 반영한다 — 다음 실행부터 먹는다. 리듬은 정기 작업 행을 같은 트랜잭션에서 맞춘다(agent-run.syncRoutineCrons).
-      const COLS = ["name", "sponsor_member", "stage", "charter_md", "app_id", "instructions_md", "tools", "routines", "requesters", "writes"];
+      const COLS = ["name", "sponsor_member", "stage", "charter_md", "app_id", "instructions_md", "tools", "routines", "requesters", "writes", "run_setup"];
       let a: Row;
       if (p.create) {
         //  롤 창 — 요청 관계 칸(requesters)이 아직 없으면 그 칸 없이 만든다. 단 «모두» 일 때만이다(null = 정하기 전 = 모두 · 같은 뜻 · #5827 1단계).
@@ -605,7 +609,7 @@ export async function applyChange(q: Q, c: RecordCtx, cr: Row, by: string, edits
         const likeMember = typeof p.patch?.like_member === "boolean" ? { like_member: p.patch.like_member } : null;
         await setBefore({ ...pick(before, Object.keys(p.patch)), ...(likeMember ? pick(await q.one(`SELECT like_member FROM agent_default WHERE id = 1 AND agent_id = $1`, [before.id]), ["like_member"]) : {}) });
         if (likeMember) await q.all(`UPDATE agent_default SET like_member = $1 WHERE id = 1 AND agent_id = $2`, [likeMember.like_member, before.id]);
-        a = await q.upd("agent", { id: before.id }, { ...pick(p.patch, COLS), updated_at: now });
+        a = await q.upd("agent", { id: before.id }, { ...pick(p.patch, COLS), ...("run_setup" in p.patch ? { run_setup: withChoice(before.run_setup, p.patch.run_setup) } : {}), updated_at: now });
         const what = Object.keys(p.patch);
         msg = p.patch.stage ? `단계: ${STAGE_KO[before.stage]} → ${STAGE_KO[p.patch.stage]}`
           : what.some((k) => SETTING_KO[k])
@@ -629,6 +633,11 @@ export async function applyChange(q: Q, c: RecordCtx, cr: Row, by: string, edits
       if (p.create || (p.patch && ("routines" in p.patch || "stage" in p.patch))) {
         const { syncRoutineCrons } = await import("./agent-run.js");
         await syncRoutineCrons(q, await q.one(`SELECT * FROM agent WHERE id=$1`, [a.id]), String(cr.proposed_by));
+      }
+      //  물러나면 그 에이전트의 코드 저장소 자격을 지운다(#6667) — 쓰지 않는 토큰 · 키가 남지 않게. 단계가 바뀌는 것과 한 트랜잭션이다. 다시 일하게 해도 돌아오지 않는다.
+      if (p.patch?.stage === "retired" && a.member_id) {
+        const gone = await q.all(`DELETE FROM git_credential WHERE owner = $1 RETURNING host, kind`, [`member:${a.member_id}`]);
+        for (const g of gone) c.after.push(async () => (await import("../../org/store/audit.js")).audit("agent_git_credential", `${a.key}/${g.host}`, "delete", { host: g.host, kind: g.kind }, null, c.member ?? undefined, "agent-record"));
       }
       //  에이전트 구성원(#5827 1단계) — 커밋 뒤에 만든다 · 이름 · 단계가 바뀌면 맞춘다. 기록 트랜잭션은 기록 표만 알고, 구성원 저장은 따로 커밋해서
       //   트랜잭션 안에서 만들면 되돌려질 때 고아 구성원이 남는다(격리 리뷰 R1 F1). 실패해도 반영은 그대로다 — 첫 실행 · 보기가 다시 보장한다.

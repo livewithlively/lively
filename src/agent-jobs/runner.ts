@@ -28,6 +28,12 @@ export const MCP_CONFIG_PLACEHOLDER = "{{LVLY_MCP_CONFIG}}";
 export const SYSTEM_PROMPT_PLACEHOLDER = "{{LVLY_SYSTEM_PROMPT}}";
 /** env 값 자리표 — 판이 이 작업만의 빈 설정 폴더를 만들어 바꿔 넣는다(#4488 API 키 실행 · ai-runs/service.CONFIG_DIR_PLACEHOLDER 와 같은 글자). */
 export const CONFIG_DIR_PLACEHOLDER = "{{LVLY_CONFIG_DIR}}";
+/** 노드에서 npx 로 받는 브라우저 도구의 판 — 매니지드 세션 이미지(lvly-cloud tenant-image)에 깔린 것과 같은 값. */
+export const PLAYWRIGHT_MCP_VERSION = "0.0.88";
+/** 배정된 것을 담은 플러그인 폴더 자리표(#6667 컴퓨터를 쓰는 작업). */
+export const PLUGIN_DIR_PLACEHOLDER = "{{LVLY_PLUGIN_DIR}}";
+/** 작업 폴더 자리표 — 판이 이 작업만의 빈 폴더를 만들어 쓴다(#6667 빈 홈에서 도는 에이전트 — 끝나면 지운다). */
+export const WORK_DIR_PLACEHOLDER = "{{LVLY_WORK_DIR}}";
 /** 판(부트)이 받는 env 이름 — 작업 id 와 일회용 부트 비밀. 부트가 읽자마자 지운다(하네스에 안 물려준다). */
 export const JOB_ID_ENV = "LVLY_JOB_ID";
 export const JOB_BOOT_ENV = "LVLY_JOB_BOOT";
@@ -37,6 +43,9 @@ export const JOB_BOOT_ENV = "LVLY_JOB_BOOT";
  */
 export const JOB_PORT_ENV = "LVLY_JOB_PORT";
 export const JOB_WS_ENV = "LVLY_JOB_WS";
+/** #6667 노드에서 도는 판의 작업 폴더 — 그 컴퓨터가 정한다(node/job-pane). 게이트웨이는 자리표(JOB_DIR_PLACEHOLDER)만 보낸다. */
+export const JOB_DIR_ENV = "LVLY_JOB_DIR";
+export const JOB_DIR_PLACEHOLDER = "{{LVLY_JOB_DIR}}";
 /** 브로커 tmux 인자 상한(lvly-cloud validateTmuxArgv) — 부트가 넘으면 판이 아예 안 뜬다. */
 export const TMUX_ARG_MAX = 4096;
 
@@ -66,7 +75,14 @@ export const BOOT_SOURCE = [
 ].join("");
 
 /** 부트 응답 — 판 본체가 받는 job 객체(게이트웨이 service.ts 가 만든다). */
+export function codexScheduleArgv(model: string | null, effort: Effort | null): string[] {
+  return ["codex", "exec", "--json", "--ephemeral", "--skip-git-repo-check", "--sandbox", "workspace-write", "--model", model ?? "gpt-6.2-sol",
+    ...(effort ? ["-c", "model_reasoning_effort=" + JSON.stringify(effort)] : []), "-"];
+}
+
 export interface RunnerJob {
+  codex?: boolean;
+  teamCodex?: boolean;
   id: number;
   /** 콜백 비밀(Bearer) — 판 메모리에만 있다. */
   secret: string;
@@ -80,8 +96,18 @@ export interface RunnerJob {
   mcp: Record<string, unknown> | null;
   /** 하네스의 시스템 지시(#5082 앱 판 지시 · ai.instructions) — 판이 파일로 써서 SYSTEM_PROMPT_PLACEHOLDER 자리에 넣는다. 없으면 이 칸이 없다. */
   system?: string;
-  /** #6667 대화 실행의 신원에 배정된 스킬 — 판이 이 작업만의 빈 설정 폴더에 skills/<id>/SKILL.md 로 깐다. 사람의 설정 폴더를 쓰는 작업에는 깔지 않는다. */
-  skills?: Array<{ id: string; md: string }>;
+  /**
+   * #6667 그 실행의 신원에 배정된 것(스킬 · 서브에이전트 · 커맨드 · 훅) — path 는 skills/<id>/SKILL.md · agents/<id>.md · commands/<id>.md · hooks/<이름>.
+   *  컴퓨터를 쓰는 작업은 이 작업만의 플러그인 폴더에(훅 파일은 설정 폴더에), 그 밖은 빈 설정 폴더에 깐다. 사람의 설정 폴더를 쓰는 작업에는 깔지 않는다.
+   */
+  files?: Array<{ path: string; text: string }>;
+  /**
+   * #6667 컴퓨터를 쓰는 에이전트(셸 · 파일 · 코드 · 웹) — 하네스를 제 프로세스 묶음으로 띄우고, 끝나면 그 묶음에 남은 것(에이전트가 켜 둔 서버 등)까지 끊는다.
+   *  browser 가 있으면 이 컴퓨터에 브라우저가 있을 때만 브라우저 도구를 붙인다(keep = 로그인을 작업 폴더에 남긴다 — 아니면 이 작업만의 빈 자리).
+   */
+  computer?: { browser?: { keep: boolean } };
+  /** 새로 만든 홈에 둘 것(git 자격 등 · path 는 홈 기준 · {{HOME}} 은 홈의 경로) — 컨테이너에서만 쓴다. 노드의 홈은 사람의 것이라 건드리지 않는다. */
+  home?: Array<{ path: string; text: string; mode?: number }>;
   /** 하네스에 더 줄 env — 지금은 늘 비어 있다(service.onBoot). API 키 갈래(v2-9)의 프록시 주소·실행 토큰이 들어올 자리다. */
   env: Record<string, string>;
   /** 작업 폴더(컨테이너 경로). */
@@ -160,17 +186,43 @@ function call(kind, body, tries, raw) {
     once(tries);
   });
 }
+if (process.env.${JOB_DIR_ENV}) {
+  if (J.cwd === "${JOB_DIR_PLACEHOLDER}") J.cwd = process.env.${JOB_DIR_ENV};
+}
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lvly-job-"));
 fs.chmodSync(dir, 0o700);
+// 작업 폴더 — 자리표면 이 작업만의 빈 폴더다. 에이전트의 폴더를 붙이지 못한 자리(그 폴더를 모르는 옛 브로커)면 폴더가 없다 — 그때도 빈 폴더에서 돈다.
+if (J.cwd === "${WORK_DIR_PLACEHOLDER}" || (J.computer && !fs.existsSync(J.cwd))) { J.cwd = path.join(dir, "work"); fs.mkdirSync(J.cwd, { mode: 0o700 }); }
 const promptPath = path.join(dir, "prompt.txt");
 fs.writeFileSync(promptPath, J.prompt, { mode: 0o600 });
+// 에이전트의 브라우저(#6667) — 이 컴퓨터에 브라우저와 도구(playwright-mcp)가 있을 때만 붙인다. 사람의 브라우저가 아니라 그 에이전트의 것이다(keep 이면 로그인이 작업 폴더에 남는다).
+//  같은 에이전트가 동시에 두 일을 하면 크롬이 profile 하나를 나눠 쓰지 못한다 — 쓰는 중이면 이 작업만의 빈 자리로 연다.
+const browserServer = (b) => {
+  const has = (p) => { try { return fs.existsSync(p); } catch (e) { return false; } };
+  const exe = [process.env.LVLY_BROWSER].filter(Boolean).concat(process.platform === "darwin" ? ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/Applications/Chromium.app/Contents/MacOS/Chromium"] : ["/usr/bin/chromium-headless-shell", "/usr/bin/chromium", "/usr/bin/google-chrome", "/usr/bin/chromium-browser"]).find(has);
+  const bin = (n) => String(process.env.PATH || "").split(path.delimiter).map((d) => path.join(d, n)).find(has);
+  const cli = bin("playwright-mcp"), npx = cli ? null : bin("npx");
+  if (!exe || !(cli || npx)) return null;
+  const kept = path.join(J.cwd, ".lively", "browser");
+  let busy = true;
+  try { fs.readlinkSync(path.join(kept, "SingletonLock")); } catch (e) { busy = false; }
+  const args = ["--headless", "--executable-path", exe, "--user-data-dir", b.keep && !busy ? kept : path.join(dir, "browser"), "--output-dir", path.join(dir, "browser-out")].concat(process.platform === "linux" ? ["--no-sandbox"] : []);
+  return cli ? { command: cli, args } : { command: npx, args: ["-y", "@playwright/mcp@${PLAYWRIGHT_MCP_VERSION}"].concat(args) };
+};
+if (J.mcp && J.mcp.mcpServers && J.computer && J.computer.browser) { const b = browserServer(J.computer.browser); if (b) J.mcp.mcpServers.browser = b; }
 let mcpPath = null;
-if (J.mcp) { mcpPath = path.join(dir, "mcp.json"); fs.writeFileSync(mcpPath, JSON.stringify(J.mcp), { mode: 0o600 }); }
+if (J.mcp && !J.codex) { mcpPath = path.join(dir, "mcp.json"); fs.writeFileSync(mcpPath, JSON.stringify(J.mcp), { mode: 0o600 }); }
 let sysPath = null;
 if (J.system) { sysPath = path.join(dir, "system.md"); fs.writeFileSync(sysPath, J.system, { mode: 0o600 }); }
-const argv = J.argv.map((a) => (a === "${MCP_CONFIG_PLACEHOLDER}" ? mcpPath : a === "${SYSTEM_PROMPT_PLACEHOLDER}" ? sysPath : a)).filter((a) => a !== null);
+const argv = J.argv.map((a) => (a === "${MCP_CONFIG_PLACEHOLDER}" ? mcpPath : a === "${SYSTEM_PROMPT_PLACEHOLDER}" ? sysPath : a === "${PLUGIN_DIR_PLACEHOLDER}" ? path.join(dir, "kit") : a)).filter((a) => a !== null);
 const env = Object.assign({}, process.env, J.env || {});
-delete env.${JOB_ID_ENV}; delete env.${JOB_BOOT_ENV}; delete env.${JOB_PORT_ENV}; delete env.${JOB_WS_ENV};
+if (J.computer) env.LVLY_NODE = process.execPath; // 배정된 훅을 이 판과 같은 node 로 부른다(run-hook-call) — PATH 에 node 가 없는 컴퓨터에서 막는 훅이 소리 없이 꺼지지 않게
+// 모델 계정의 토큰은 env 로 물려주지 않는다 — 하네스가 띄우는 셸은 같은 사용자라 프로세스 목록 · /proc 로 하네스의 env 를 읽을 수 있다. 하네스에게만 닿는 파일 번호로 한 번 넘긴다.
+//  실측(2026-12-22, claude 2.1.353): 모델 서버에는 그 토큰으로 가고, 셸의 env · ps 에는 보이지 않는다.
+const TOKEN_FD = 4;
+const seatToken = env.CLAUDE_CODE_OAUTH_TOKEN || null;
+if (seatToken) { delete env.CLAUDE_CODE_OAUTH_TOKEN; env.CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR = String(TOKEN_FD); if (J.env) delete J.env.CLAUDE_CODE_OAUTH_TOKEN; }
+delete env.${JOB_ID_ENV}; delete env.${JOB_BOOT_ENV}; delete env.${JOB_PORT_ENV}; delete env.${JOB_WS_ENV}; delete env.${JOB_DIR_ENV};
 // 빈 설정 폴더 자리표(#4488 API 키 실행) — 하네스가 멤버 홈의 로그인을 읽지 않게 이 작업만의 설정 폴더를 만든다. 빈 값은 «그 변수를 지워라» 다.
 let cfgDir = null;
 for (const k of Object.keys(env)) {
@@ -201,14 +253,35 @@ const CONV_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const SEG_RE = /^[A-Za-z0-9._-]{1,200}$/;
 const BUNDLE_FILES_MAX = 2000;
 const RAW_MAX = J.transcriptRawMax || 67108864;
-if (cfgDir && Array.isArray(J.skills)) for (const s of J.skills) {
-  if (!s || !SEG_RE.test(s.id) || /^\.+$/.test(s.id)) continue;
-  const d = path.join(cfgDir, "skills", s.id);
-  fs.mkdirSync(d, { recursive: true, mode: 0o700 });
-  fs.writeFileSync(path.join(d, "SKILL.md"), String(s.md), { mode: 0o600 });
-}
 const projDir = () => path.join(convCfg, "projects");
 const safeRel = (rel) => typeof rel === "string" && rel.length < 1024 && rel.split("/").every((s) => SEG_RE.test(s) && s !== "." && s !== "..");
+const lay = (root, f, mode) => { const p = path.join(root, f.path); fs.mkdirSync(path.dirname(p), { recursive: true, mode: 0o700 }); fs.writeFileSync(p, String(f.text), { mode }); };
+// 컴퓨터를 쓰는 작업은 하네스가 설정 파일을 하나도 읽지 않는다(claudeJobArgv) — 배정된 것은 플러그인 폴더로 준다. 훅의 명령은 설정 폴더의 파일을 가리킨다.
+const kitDir = J.argv.includes("${PLUGIN_DIR_PLACEHOLDER}") ? path.join(dir, "kit") : null;
+if (kitDir) lay(kitDir, { path: ".claude-plugin/plugin.json", text: JSON.stringify({ name: "lively", version: "1.0.0", description: "이 에이전트에 배정된 것" }) }, 0o600);
+if (cfgDir && Array.isArray(J.files)) for (const f of J.files) if (f && safeRel(f.path)) lay(kitDir && !f.path.startsWith("hooks/") ? kitDir : cfgDir, f, 0o600);
+// 코덱스는 격리된 작업 폴더의 설정만 읽는다. 갱신 자격은 없고 실행 인자와 자식 환경에는 로그인 값을 싣지 않는다.
+let setupError = "";
+if (J.codex) {
+  try {
+    const servers = J.mcp.mcpServers, live = servers.lively, auth = J.env.LVLY_JOB_CODEX_AUTH;
+    if (!cfgDir || !auth || !live.headers.Authorization || (!process.env.LVLY_JOB_DIR && !J.teamCodex)) throw Error();
+    const q = JSON.stringify;
+    const config = ['cli_auth_credentials_store = "file"', 'forced_login_method = "chatgpt"',
+      'developer_instructions = ' + q(J.system || ""), '[mcp_servers.lively]', 'required = true', 'url = ' + q(live.url),
+      '[mcp_servers.lively.http_headers]', 'Authorization = ' + q(live.headers.Authorization)];
+    if (live.headers["x-lively-workspace"]) config.push('"x-lively-workspace" = ' + q(live.headers["x-lively-workspace"]));
+    if (servers.browser) config.push('[mcp_servers.browser]', 'command = ' + q(servers.browser.command), 'args = ' + q(servers.browser.args));
+    lay(cfgDir, {path:"config.toml", text:config.join("\n") + "\n"}, 0o600);
+    lay(cfgDir, {path:"auth.json", text:auth}, 0o600);
+    model = argv[argv.indexOf("--model") + 1] || null;
+  } catch (_) { setupError = "코덱스의 실행 계정과 도구를 준비하지 못했습니다"; }
+  delete env.LVLY_JOB_CODEX_AUTH;
+  if (J.env) delete J.env.LVLY_JOB_CODEX_AUTH;
+}
+if (J.computer && !process.env.${JOB_DIR_ENV} && Array.isArray(J.home)) for (const f of J.home) if (f && safeRel(f.path)) lay(os.homedir(), { path: f.path, text: String(f.text).replaceAll("{{HOME}}", os.homedir()) }, f.mode === 0o644 ? 0o644 : 0o600);
+// 하네스가 대화를 두는 폴더 이름 — 작업 폴더의 글자 · 숫자 밖을 - 로 바꾼 것. 앞 구간과 작업 폴더가 다르면(빈 홈으로 바뀌었다) 되돌린 대화를 지금 폴더의 이름으로 옮겨 놓는다.
+const projName = (() => { let c = J.cwd; try { c = fs.realpathSync(J.cwd); } catch (e) {} return c.replace(/[^a-zA-Z0-9]/g, "-"); })();
 const listProjectFiles = () => {
   const out = [];
   const walk = (d, rel) => {
@@ -228,6 +301,8 @@ if (convCfg && J.transcript && CONV_RE.test(String(J.transcript.conv))) {
     if (!b || b.v !== 1) throw new Error("묶음 형식(v " + String(JSON.stringify(b && b.v)).slice(0, 40) + ")을 모른다");
     const from = typeof b.cfg === "string" && b.cfg.length > 1 ? b.cfg + "/" : null;
     const files = Array.isArray(b.files) ? b.files.slice(0, BUNDLE_FILES_MAX) : [];
+    const main = files.map((f) => String((f && f.p) || "")).find((p) => p.endsWith("/" + J.transcript.conv + ".jsonl")), was = main && main.split("/").length === 2 ? main.split("/")[0] : null;
+    if (J.computer && was && was !== projName && SEG_RE.test(projName)) for (const f of files) if (f && String(f.p).startsWith(was + "/")) f.p = projName + String(f.p).slice(was.length);
     //  전부 아니면 없음 — 먼저 다 바꿔 세고(경로를 바꿔 쓰면 늘 수 있다 · 짧은 앞 경로) 상한 안일 때만 쓴다. 반쯤 놓인 대화(큰 결과 파일 없이)로 잇지 않는다.
     const put = [];
     let found = false, written = 0;
@@ -293,10 +368,31 @@ const onToolResult = (c) => {
   st.ended_at = new Date().toISOString();
   st.is_error = c.is_error === true;
 };
+// 코덱스 단일 회차. 중간 답과 완료를 구분하고 도구 입력, 출력 원문은 작업 기록에 남기지 않는다.
+let codexText = "", codexFailure = "";
+const onCodexEvent = (e) => {
+  const i = e && e.item;
+  if (e.type === "error" || e.type === "turn.failed") {
+    const message = String(e.error?.message || e.message || "");
+    if (/usage_limit_reached|hit your .*limit|usage limit|quota exceeded/i.test(message)) codexFailure = "ChatGPT 사용 한도 초과";
+    if (/unauthorized|invalid[_ ]token|authentication failed|login required/i.test(message)) codexFailure = "AI 연결 필요 — ChatGPT";
+  }
+  if (e.type === "turn.completed") {
+    last = { result: codexText, is_error: false, usage: e.usage, num_turns: 1 };
+  } else if (e.type === "turn.failed") {
+    last = { result: codexFailure || "코덱스 실행을 마치지 못했습니다", is_error: true };
+  } else if (i && e.type === "item.completed" && i.type === "agent_message" && typeof i.text === "string") {
+    codexText = i.text.slice(0, J.resultMax);
+  } else if (i && ["command_execution", "file_change", "mcp_tool_call", "web_search"].includes(i.type)) {
+    if (e.type === "item.started") onToolUse({ id: i.id, name: i.tool || i.type, input: "" });
+    if (e.type === "item.completed") onToolResult({ tool_use_id: i.id, is_error: i.status === "failed" || !!i.exit_code });
+  }
+};
 const onLine = (line) => {
   if (!line.trim()) return;
   events++;
-  let ev; try { ev = JSON.parse(line); } catch (e) { pushTail(line); return; }
+  let ev; try { ev = JSON.parse(line); } catch (e) { if (!J.codex) pushTail(line); return; }
+  if (J.codex) { if (ev) onCodexEvent(ev); return; }
   if (ev && ev.type === "stream_event") { if (!ev.parent_tool_use_id) onPartial(ev.event); return; }
   if (ev && ev.type === "system" && ev.subtype === "init") { if (typeof ev.session_id === "string") conv = ev.session_id; if (typeof ev.model === "string") model = ev.model; }
   if (ev && ev.type === "result") { last = ev; if (typeof ev.session_id === "string") conv = ev.session_id; if (LIVE) onTurnEnd(ev); }
@@ -336,7 +432,7 @@ const onPartial = (e) => {
   } else if (e.type === "message_delta" && e.delta && e.delta.stop_reason === "tool_use") dropCur();
 };
 const onAsked = (c) => {
-  const st = D && c.is_error !== true ? stepById.get(c.tool_use_id) : null, mark = st && D.asks[st.name];
+  const st = D && c.is_error !== true ? stepById.get(c.tool_use_id) : null, mark = st && (D.asks[st.name] || (/^mcp__lively__/.test(st.name) ? D.asks["mcp__lively__*"] : null));
   if (!mark) return;
   const text = typeof c.content === "string" ? c.content : Array.isArray(c.content) ? c.content.map((x) => (x && typeof x.text === "string" ? x.text : "")).join("\n") : "";
   if (new RegExp(mark).test(text)) asked = true;
@@ -374,20 +470,43 @@ const onTurnEnd = async (ev) => {
   await beat(2);
   if (!said.size) endInput();
 };
+// 컴퓨터를 쓰는 에이전트는 셸로 다른 프로그램을 켜 둘 수 있다 — 제 묶음으로 띄워, 멈출 때와 끝날 때 묶음째 끊는다.
+//  셸이 띄운 것은 저마다 새 묶음이라 묶음 끊기가 닿지 않는다 — 이 작업의 표식을 물려받은 것(맥은 그 묶음까지)을 찾아 끊는다. 표식이 없는 것은 건드리지 않는다(사람의 프로그램일 수 있다).
+const GROUP = !!J.computer && process.platform !== "win32", MARK = "LVLY_JOB_MARK=" + require("crypto").randomUUID();
+if (GROUP) env.LVLY_JOB_MARK = MARK.slice(MARK.indexOf("=") + 1);
+const killGroup = (sig) => { try { if (GROUP) process.kill(-child.pid, sig); else child.kill(sig); } catch (e) {} };
+const killStrays = () => {
+  const hit = (pid) => { try { process.kill(pid, "SIGKILL"); } catch (e) {} };
+  try {
+    if (process.platform === "linux") {
+      for (const p of fs.readdirSync("/proc")) if (/^[0-9]+$/.test(p) && Number(p) !== process.pid) { let e = ""; try { e = fs.readFileSync("/proc/" + p + "/environ", "latin1"); } catch (x) {} if (e.includes(MARK)) hit(Number(p)); }
+    } else {
+      const rows = cp.execFileSync("/bin/ps", ["eww", "-axo", "pgid=,command="], { encoding: "utf8", maxBuffer: 1 << 27, timeout: 10000 }).split("\n");
+      for (const g of new Set(rows.filter((l) => l.includes(MARK)).map((l) => Number(l.trim().split(" ")[0])))) if (g > 1) hit(-g);
+    }
+  } catch (e) {}
+};
 try {
-  child = cp.spawn(argv[0], argv.slice(1), { cwd: J.cwd, env, stdio: [LIVE ? "pipe" : fs.openSync(promptPath, "r"), "pipe", "pipe"] });
+  if (setupError) throw Error(setupError);
+  const stdio = [LIVE ? "pipe" : fs.openSync(promptPath, "r"), "pipe", "pipe"];
+  if (seatToken) { stdio.push("ignore"); stdio.push("pipe"); }
+  child = cp.spawn(argv[0], argv.slice(1), { cwd: J.cwd, env, stdio, detached: GROUP });
+  if (seatToken) { child.stdio[TOKEN_FD].on("error", () => {}); child.stdio[TOKEN_FD].end(seatToken); }
 } catch (e) {
   errTail = "spawn: " + (e && e.message);
 }
+// 판이 밖에서 끊긴다(노드의 kill-session — 컨테이너가 없어 함께 사라지지 않는다) — 하네스와 그것이 켜 둔 것까지 거두고 끝난다. 보고는 하지 않는다(게이트웨이가 끊은 것이다).
+if (GROUP) for (const s of ["SIGHUP", "SIGTERM"]) process.on(s, () => { if (child) { killGroup("SIGKILL"); killStrays(); } try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) {} process.exit(1); });
 const kill = (why) => {
   if (stopped || !child) return;
   stopped = why;
-  try { child.kill("SIGTERM"); } catch (e) {}
-  setTimeout(() => { try { child.kill("SIGKILL"); } catch (e) {} }, 10000).unref();
+  killGroup("SIGTERM");
+  setTimeout(() => killGroup("SIGKILL"), 10000).unref();
 };
 const finish = async (code, signal) => {
   clearTimeout(deadline);
   if (buf.trim()) { onLine(buf); buf = ""; }
+  if (J.codex && !last) last = { result: setupError || codexFailure || "코덱스에서 완료 응답을 받지 못했습니다", is_error: true };
   const r = last ? {
     text: LIVE && last.is_error !== true && answers.length ? answers.join("\n\n").slice(0, J.resultMax) : typeof last.result === "string" ? last.result.slice(0, J.resultMax) : null,
     // 답이 아주 길면(text 와 두 벌이 본문 상한을 넘는다) 나눈 것은 싣지 않는다 — 이어 붙인 text 하나로 간다.
@@ -399,7 +518,8 @@ const finish = async (code, signal) => {
     cost_usd: typeof last.total_cost_usd === "number" ? last.total_cost_usd : null,
     usage: last.usage && typeof last.usage === "object" ? last.usage : null,
   } : null;
-  await saveTranscript();
+  if (GROUP && child) { killGroup("SIGKILL"); killStrays(); }
+  if (!J.codex) await saveTranscript();
   await call("result", { exit_code: code, signal: signal || null, stopped, conversation_id: conv, model, result: r, stderr_tail: errTail.slice(-J.stderrMax), tail: tail.join("\n"), transcript_note: tNote ? tNote.slice(-1000) : null, steps, ...(LIVE ? { read: readIds } : {}) }, 24);
   clearInterval(ticker);
   try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) {}
@@ -413,7 +533,7 @@ else {
   child.stdout.setEncoding("utf8");
   child.stdout.on("data", (d) => { buf += d; let i; while ((i = buf.indexOf("\n")) >= 0) { const line = buf.slice(0, i); buf = buf.slice(i + 1); onLine(line); } });
   child.stderr.setEncoding("utf8");
-  child.stderr.on("data", (d) => { errTail = (errTail + d).slice(-J.stderrMax); });
+  child.stderr.on("data", (d) => { if (J.codex) return; errTail = (errTail + d).slice(-J.stderrMax); });
   child.on("error", (e) => { errTail += "\nspawn: " + (e && e.message); });
   child.on("close", (code, signal) => { finish(code, signal); });
 }
@@ -460,6 +580,7 @@ export const isEffort = (v: unknown): v is Effort => typeof v === "string" && (E
  *     apiKeyHelper 를 심으면 이 작업도 그 명령을 돌린다. «MCP 만» 은 이 작업의 AI 를 막는 것이지, 같은 계정의 다른 작업이 남긴 설정까지 막지는 않는다.
  *  · #6667 skills(대화 실행의 신원에 배정된 스킬이 깔렸다) — 내장 도구 가운데 스킬 도구 하나만 켠다(`--tools Skill`). 스킬 본문의 셸 끼워넣기(!`…`)와 하네스에 딸려 온 스킬(설정 고치기 · 코드 리뷰 … — 여기서는 못 쓰는데 요청마다 6천 자가 실린다)은 끈다.
  *    실측(2026-12-21, claude 2.1.353): 설명이 요청에 실리고, 부르면 본문이 오고, 그 자리의 셸 명령은 돌지 않는다.
+ *  · #6667 computer(등록 에이전트가 제 홈에서 돈다 — 상민 2026-12-22 «대화세션이랑 똑같이») — 내장 도구를 모두 열고 COMPUTER_DENIED 만 뺀다. 스킬의 셸 끼워넣기 · 하네스에 딸려 온 스킬도 대화 세션과 같게 둔다.
  *  · #6666 search(라이블리 도구가 많은 작업 — TOOL_SEARCH_MIN) — 도구 찾기(ToolSearch)를 함께 켠다. 하네스가 도구의 정의를 이름만 싣고, 쓸 때 불러온다(alwaysLoad 를 단 도구는 처음부터 실린다).
  *    실측(2026-12-21, claude 2.1.353 · 도구 153개): 요청에 실리는 도구 정의가 13만 6천 자에서 8천 자로 준다. 기본 주소로 부르든 우리 프록시로 부르든 같다. 작업이 닿는 도구는 그대로다. 내장 도구를 끄지 않은 작업은 하네스가 기본으로 켜 두므로 따로 켜지 않는다.
  *  · effort(앱 AI 실행이 준 생각 깊이 — `--effort <level>`)는 준 작업에만 싣는다. 안 주면 인자가 없다(하네스 · 실행 계정의 기본 그대로).
@@ -468,19 +589,36 @@ export const isEffort = (v: unknown): v is Effort => typeof v === "string" && (E
  */
 /** 라이블리 도구가 이만큼 넘게 열린 작업은 도구 찾기를 켠다 — 그 아래는 정의를 다 싣는 종전 그대로다. */
 export const TOOL_SEARCH_MIN = 100;
-export function claudeJobArgv(o: { model?: string | null; effort?: string | null; resume?: string | null; mcp: boolean; bare?: boolean; system?: boolean; mcpOnly?: boolean; live?: boolean; skills?: boolean; search?: boolean }): string[] {
+/**
+ * 컴퓨터를 쓰는 에이전트에게 열지 않는 내장 도구 — 사람이 앞에 있는 세션의 것이다(묻기 · 계획 모드 · 나중에 깨우기 · 다른 세션에 말 걸기 · 클라우드 작업).
+ *  묻기는 conversation_ask, 나중에 할 일은 그 에이전트의 정해 둔 업무로 한다. 노드에서 도는 실행이 그 컴퓨터에 열린 사람의 세션에 말을 걸지 못하게도 한다.
+ */
+export const COMPUTER_DENIED: readonly string[] = ["AskUserQuestion", "EnterPlanMode", "ExitPlanMode", "ScheduleWakeup", "CronCreate", "CronDelete", "CronList", "RemoteTrigger", "PushNotification", "SendMessage", "ListAgents",
+  "EnterWorktree", "ExitWorktree", "ReportFindings", "SendToProject", "SendToProjectContext"];
+export function claudeJobArgv(o: {
+  model?: string | null; effort?: string | null; resume?: string | null; mcp: boolean; bare?: boolean; system?: boolean; mcpOnly?: boolean; live?: boolean; skills?: boolean; search?: boolean;
+  /**
+   * #6667 컴퓨터를 쓰는 에이전트 — 내장 도구를 열고, 배정된 훅(hooks — settings 의 hooks 칸)을 돌린다.
+   *  하네스가 설정 파일을 하나도 읽지 않는다(`--setting-sources ""`). 셸이 있는 실행은 설정 파일을 고칠 수 있고, 하네스는 고친 것을 도는 중에도 따른다.
+   *   실측(2026-12-22, claude 2.1.353 · 가짜 모델 서버 — #6666 · #6667): ① 작업 폴더에 남은 .claude/settings.json 의 env.ANTHROPIC_BASE_URL 로 다음 실행의 모델 요청이 **계정의 토큰과 함께** 다른 주소로 갔다
+   *   ② 출처를 user 로 좁혀도, 도는 중에 셸이 그 구간의 설정 폴더에 같은 것(또는 HTTPS_PROXY)을 적으면 그다음 요청부터 갔다 ③ 출처를 비우면 둘 다 가지 않는다(settings · settings.local · .claude.json · 작업 폴더 · 홈).
+   *   그래서 배정된 스킬 · 서브에이전트 · 커맨드는 이 작업만의 플러그인 폴더로 준다(`--plugin-dir` — 이름 앞에 `lively:` 가 붙는다). 훅은 `--settings` 로 주므로 그대로 돈다.
+   */
+  computer?: { hooks?: Record<string, unknown> | null } | null;
+}): string[] {
   if (o.model && !MODEL_RE.test(o.model)) throw new Error(`모델 이름 형식 밖: ${JSON.stringify(o.model)}`);
   if (o.effort && !isEffort(o.effort)) throw new Error(`effort 값 형식 밖: ${JSON.stringify(o.effort)} — ${EFFORT_LEVELS.join(" · ")} 중 하나`);
   return [
     "claude", "-p", "--output-format", "stream-json", "--verbose", "--dangerously-skip-permissions",
-    "--settings", JSON.stringify({ disableAllHooks: true, ...(o.skills ? { disableSkillShellExecution: true, disableBundledSkills: true } : {}) }),
+    "--settings", JSON.stringify(o.computer ? (o.computer.hooks ? { disableAllHooks: false, hooks: o.computer.hooks } : { disableAllHooks: true })
+      : { disableAllHooks: true, ...(o.skills ? { disableSkillShellExecution: true, disableBundledSkills: true } : {}) }),
     "--strict-mcp-config",
     //  #4488 단발 — 도구 없이 글만(`--tools ""` = 내장 도구 전부 끔 · 실측 2026-10-16 claude 2.1.301: init 이벤트 tools []). 파일 · 셸에 닿지 않는다.
     //  MCP 만 쓰는 작업도 같은 인자다 — 단발과 달리 아래 --mcp-config 는 남는다.
-    ...(o.bare || o.mcpOnly ? ["--tools", o.bare ? "" : [...(o.skills ? ["Skill"] : []), ...(o.search ? ["ToolSearch"] : [])].join(",")] : []),
+    ...(o.computer ? ["--disallowedTools", COMPUTER_DENIED.join(",")] : o.bare || o.mcpOnly ? ["--tools", o.bare ? "" : [...(o.skills ? ["Skill"] : []), ...(o.search ? ["ToolSearch"] : [])].join(",")] : []),
     ...(o.mcp ? ["--mcp-config", MCP_CONFIG_PLACEHOLDER] : []),
     ...(o.system ? ["--append-system-prompt-file", SYSTEM_PROMPT_PLACEHOLDER] : []),
-    ...(o.system || o.mcpOnly ? ["--setting-sources", "user"] : []),
+    ...(o.computer ? ["--setting-sources", "", ...(o.skills ? ["--plugin-dir", PLUGIN_DIR_PLACEHOLDER] : [])] : o.system || o.mcpOnly ? ["--setting-sources", "user"] : []),
     ...(o.model ? ["--model", o.model] : []),
     ...(o.effort ? ["--effort", o.effort] : []),
     ...(o.resume ? ["--resume", o.resume, "--fork-session"] : []),

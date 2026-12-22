@@ -32,7 +32,7 @@ async function exercise(GB) {
   const tick = (ms = 60) => new Promise(resolve => setTimeout(resolve, ms));
   const share = detail => window.dispatchEvent(new CustomEvent("lively:share", { detail }));
   const toasts = () => document.getElementById("toasts").textContent;
-  const chipsOf = root => [...root.querySelectorAll(".pn-att-c .n")].map(n => n.textContent);
+  const chipsOf = root => [...root.querySelectorAll(".att-tile")].map(t => { const g = t.querySelector(".att-ring"); return t.querySelector(".att-n").textContent + (g.hidden ? "" : " · " + g.getAttribute("aria-valuenow") + "%"); });
   const mount = () => { const r = document.createElement("div"); document.body.append(r); Share.renderShareSheet(r); return r; };
 
   // ── iOS 다리 ──
@@ -56,8 +56,8 @@ async function exercise(GB) {
   const r = { text: input.value, firstChips: chipsOf(root), uploads: ios.filter(m => m.op === "upload"), origin: location.origin, toastBig: toasts() };
 
   // W6 — 꽉 찬 파일 칩의 ✕
-  const maxChip = [...root.querySelectorAll(".pn-att-c")].find(c => c.textContent.includes("꽉참"));
-  maxChip.querySelector(".pn-att-x").click();
+  const maxChip = [...root.querySelectorAll(".att-tile")].find(c => c.textContent.includes("꽉참"));
+  maxChip.querySelector(".att-x").click();
   await tick();
   r.afterCancel = { chips: chipsOf(root), cancels: ios.filter(m => m.op === "cancel-upload") };
 
