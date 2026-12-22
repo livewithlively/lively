@@ -1036,6 +1036,9 @@ export async function createSession(user: LivelyUser, input: CreateInput): Promi
           //  #6705 · #6706 — 옮겨 온 대화는 미리 잡아 둔 자리에서, 제 시도의 이름으로 뜬다.
           ...(input.seat ? { attempt: input.seat.attempt, seat: { reservation: input.seat.reservation } } : {}),
         });
+        //  #6705 — 예약을 모르는 옛 브로커는 이 요청을 보통 기동으로 읽는다. 그렇게 뜬 컨테이너에는 임대도 폐기도 듣지 않으므로 쓰지 않는다
+        //   (아직 아무것도 돌지 않는다. 브로커가 유휴로 거둔다).
+        if (input.seat && made.attempt !== input.seat.attempt) throw new Error("이 컴퓨터의 실행기가 자리 예약을 모르는 옛 판입니다");
         //  #4684 — 만들 때 못 붙인 것은 흔적을 남긴다(세션은 뜬다). 그리고 만드는 사이 붙인 앱이 바뀌었으면 한 번 더 맞춘다
         //   (그 사이의 붙이기·떼기는 컨테이너가 없어 «not-running» 이었다).
         const ma = made.apps as { supported?: unknown; failed?: unknown } | undefined;
