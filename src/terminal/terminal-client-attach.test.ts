@@ -301,8 +301,10 @@ t("A5 글 상자에 이미지를 붙여넣으면(사진 앱 «복사») 같은 �
   const ev = c.fire("paste", { clipboardData: { items: [{ kind: "file", type: "image/png", getAsFile: () => img("image.png", "image/png") }] }, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } });
   assert.equal(ev.defaultPrevented, true, "이미지는 우리가 받는다");
   const puts = await waitPut(h);
-  assert.ok(puts[0] && puts[0].includes(encodeURIComponent("uploads/image.png")), `업로드: ${JSON.stringify(puts)}`);
-  assert.ok(c.value.includes("'/srv/box/work/uploads/image.png'"));
+  //  #6694 — 브라우저가 붙인 뜻 없는 이름(image.png) 대신 붙여넣은 시각이 든 이름으로 올린다.
+  const name = (/uploads%2F(image-\d{8}-\d{6}-\d{3}\.png)/.exec(puts[0] || "") || [])[1];
+  assert.ok(name, `업로드: ${JSON.stringify(puts)}`);
+  assert.ok(c.value.includes("'/srv/box/work/uploads/" + name + "'"), c.value);
 });
 t("A5b 글 붙여넣기는 가로채지 않는다(브라우저 기본 동작) · 업로드 0건", async () => {
   const h = await makeCtx();

@@ -454,6 +454,47 @@ html.pn-tab-dragging .pn-tabwrap:hover:not(.dragging) { background: none; }
 .pn-att-c .n { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pn-att-x { flex: none; width: 15px; height: 15px; border: 0; border-radius: 50%; background: none; color: var(--muted-2); font-size: 9px; line-height: 1; cursor: pointer; }
 .pn-att-x:hover { background: var(--bg-punch); color: var(--ink); }
+/* 첨부 타일(#6694, compose-attach.ts) — 홈 · 프로젝트 새 세션 · 세션 화면 · 곁칸이 같이 쓴다. 이미지는 정사각 썸네일, 그 밖은 파일 카드.
+   .pn-att-c(알약)는 초대한 사람 · 담은 태스크가 계속 쓴다. */
+.att-tray { --att: 64px; gap: 8px; padding: 0 0 10px; }
+.att-tile { position: relative; flex: none; display: block; box-sizing: border-box; height: var(--att); max-width: 100%; border: 1px solid var(--line-net); border-radius: 12px; background: var(--bg-tint); overflow: hidden; }
+.att-tile.img { width: var(--att); }
+.att-open { display: block; width: 100%; height: 100%; padding: 0; border: 0; border-radius: inherit; background: none; cursor: zoom-in; }
+.att-open:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
+.att-img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.att-open:hover .att-img { filter: brightness(.93); }
+.att-file { display: flex; align-items: center; gap: 10px; box-sizing: border-box; width: 220px; max-width: 100%; height: 100%; padding: 0 30px 0 10px; }
+.att-ic { flex: none; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 9px; background: var(--bg-punch); color: var(--muted); }
+.att-tx { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.att-n { font-size: 13px; font-weight: 600; line-height: 1.35; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.att-m { font-size: 11.5px; line-height: 1.35; color: var(--muted); font-variant-numeric: tabular-nums; }
+/* 올리는 중 — 썸네일을 덮는 막 위에 채워지는 고리. 파일 카드에선 아이콘 자리에만 선다 */
+.att-ring { position: absolute; inset: 0; display: grid; place-items: center; background: rgba(0, 0, 0, .38); color: #fff; pointer-events: none; }
+.att-ring[hidden] { display: none; }
+.att-ring::before { content: ""; width: 24px; height: 24px; border-radius: 50%;
+  background: conic-gradient(currentColor calc(var(--p, 0) * 1%), color-mix(in srgb, currentColor 30%, transparent) 0);
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 0); mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 0); }
+.att-tile:not(.img) .att-ring { inset: auto; left: 10px; top: 50%; width: 40px; height: 40px; border-radius: 9px; background: var(--bg-punch); color: var(--blue); transform: translateY(-50%); }
+/* 빼기 — 썸네일이 밝든 어둡든 보이게 어두운 동그라미에 흰 글자. 누르는 자리는 보이는 것보다 넓다 */
+.att-x { position: absolute; right: 4px; top: 4px; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 50%; background: rgba(0, 0, 0, .62); color: #fff; font-size: 10px; line-height: 20px; text-align: center; cursor: pointer; }
+.att-x::after { content: ""; position: absolute; inset: -4px; }
+.att-x:hover { background: rgba(0, 0, 0, .85); }
+.att-file ~ .att-x { background: none; color: var(--muted); }
+.att-file ~ .att-x:hover { background: var(--bg-punch); color: var(--ink); }
+.att-x:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
+/* 크게 보기(lib/image-viewer.ts) — 띠는 다이어그램 크게 보기(.md-mmv)와 같다 */
+.imgv { position: fixed; inset: 0; z-index: 1700; display: flex; flex-direction: column; padding-top: var(--v2-desk-tb, 0px); background: rgba(0, 0, 0, .86); color: #fff; }
+.imgv-bar { flex: none; display: flex; align-items: center; gap: 12px; padding: 10px 14px; }
+.imgv-name { flex: 1; min-width: 0; font-size: 13.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.imgv-stage { flex: 1; min-height: 0; display: grid; place-items: center; grid-template: minmax(0, 1fr) / minmax(0, 1fr); padding: 6px 64px 32px; }
+.imgv-img { max-width: 100%; max-height: 100%; border-radius: 6px; object-fit: contain; }
+.imgv-btn { flex: none; width: 36px; height: 36px; padding: 0; border: 0; border-radius: 50%; background: rgba(255, 255, 255, .14); color: #fff; font-size: 15px; line-height: 1; cursor: pointer; }
+.imgv-btn:hover { background: rgba(255, 255, 255, .26); }
+.imgv-btn:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.imgv-prev, .imgv-next { position: absolute; top: 50%; margin-top: -18px; font-size: 22px; }
+.imgv-prev { left: 14px; }
+.imgv-next { right: 14px; }
+@media (max-width: 640px) { .imgv-stage { padding: 6px 12px 72px; } .imgv-prev, .imgv-next { top: auto; bottom: 18px; } }
 .pn-newpane.drop-active { outline: 2px dashed var(--blue); outline-offset: -6px; }
 
 /* ══ 자료 — 맥 파인더 문법(폴더·보기·정렬·다중선택) ═════════════════════════ */

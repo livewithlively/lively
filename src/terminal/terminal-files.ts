@@ -265,6 +265,7 @@ async function nodeFor(req: express.Request): Promise<string | null> {
   if (!v.ok) throw new HttpError(v.code === 4410 ? 404 : v.code === 4462 ? 503 : 403, v.reason);
   return nodeId;
 }
+const UPLOAD_DIR = "uploads";   // 끌어놓기 · 붙여넣기가 앉는 폴더 — 화면(web/standalone/terminal.ts)이 'uploads/<이름>' 으로 올린다
 const NODE_FS_CHUNK = 256 * 1024; // base64 하면 ~341KB < ws maxPayload(1MB). 파일 바이트를 이 크기로 청크.
 
 // 경로 공개범위를 태우는 루트 — 'personal' 은 애초에 멤버별로 갈린 폴더라 잠글 대상이 없다(비파괴).
@@ -782,6 +783,26 @@ export function registerTerminalFiles(app: express.Express, verifier: BearerVeri
       path: rel, parent: rel ? (path.dirname(rel) === "." ? "" : path.dirname(rel)) : null, items,
       ...(coord ? { shareRoot: coord.root, sharePath: coord.rel } : {}),
     });
+  }));
+
+  // 끌어놓기 · 붙여넣기가 앉는 폴더(uploads)의 **절대경로**(#6694) — 화면이 세션을 열 때 한 번 받아 두고, 붙여넣은 그 순간
+  //  경로를 입력창에 넣은 뒤 올린다. 종전엔 이 값을 PUT 의 답에서만 알 수 있어, 다 올라간 뒤에야 경로가 치던 글 사이로 끼어들었다.
+  //  값은 아래 PUT 이 돌려줄 path 의 폴더와 같아야 한다 — 그래서 자리를 정하는 함수도 PUT 과 같은 것을 쓴다.
+  //  모르면 dir 은 null 이다(root 를 안 주는 옛 노드) — 화면은 종전대로 다 올린 뒤 PUT 의 답을 넣는다. 경로를 지어내지 않는다.
+  app.get("/api/ui/terminal/sessions/:id/upload-root", auth, wrap(async (req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    const nodeId = await nodeFor(req);
+    if (nodeId) {
+      const me = idOf(userOf(req));
+      const slot = await gatewayUploadForNodeSession(req.params.id, me, UPLOAD_DIR);
+      if (slot) { res.json({ dir: slot.nodeAbs }); return; }
+      const d = await nodeRpc<{ root?: string }>(nodeId, "fsLs", { id: req.params.id, sub: "", user: { userId: me } });
+      const root = typeof d?.root === "string" ? d.root : "";
+      const sep = root.includes("\\") && !root.includes("/") ? "\\" : "/";
+      res.json({ dir: root ? root.replace(/[\\/]+$/, "") + sep + UPLOAD_DIR : null }); return;
+    }
+    const { base } = await resolveInSession(req, false);
+    res.json({ dir: path.join(base, UPLOAD_DIR) });
   }));
 
   // 미리보기/다운로드. 격리 세션(#524)은 멤버 uid 로 stat+cat.
