@@ -39,6 +39,7 @@ async function runCell({ name, seq }) {
   const ready = async () => { for (let i = 0; i < 80; i++) { try { if (guest && !guest.isDestroyed() && !guest.isLoading() && guest.getURL().includes('guest.html')) break; } catch { /* 아직 */ } await sleep(100); } await sleep(300); };
   await win.loadURL(`http://127.0.0.1:${port}/shell.html?m=docked&ff=${arg('ff', '1')}&g=${encodeURIComponent(`http://localhost:${port}/guest.html`)}`);
   win.show(); win.focus(); await ready();
+  if (probe) { probe.first(); await sleep(250); }   // 창이 갓 뜬 맥에서는 첫 응답자를 잡아 주자마자 보낸 첫 누르기가 사라진다(실측) — 잡고 한 박자 쉰다
   const sh = (c) => win.webContents.executeJavaScript(c, true); const d = win.webContents.debugger; d.attach('1.3'); const keeper = createFocusKeeper();
   const click = async (x, y) => { if (probe) probe.first(); for (const [type, b] of [['mouseMoved', 'none'], ['mousePressed', 'left'], ['mouseReleased', 'left']]) await d.sendCommand('Input.dispatchMouseEvent', { type, x, y, button: b, clickCount: b === 'left' ? 1 : 0 }); };
   const key = async (ch) => {

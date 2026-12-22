@@ -10,6 +10,7 @@
 //  | U2  | 액자가 사라짐 · 초점은 셸 글 칸 · 치고 있지 않음                | 곧바로 한 번 |
 //  | U3  | 초점이 웹 칸 / 다른 액자에 있음                               | 안 함 — 나중에도 |
 //  | U4  | 방금 쳤다                                                    | 마지막 키에서 TYPING_LULL_MS 뒤에 한 번(더 치면 더 미룬다) |
+//  | U4b | 방금 쳤지만 초점은 글 칸이 아님(BODY · 단추)                      | 곧바로 한 번 |
 //  | U5  | 한글 조합 중(키는 오래전)                                      | 조합이 끝나고 잠잠해질 때까지 안 함 |
 //  | U6  | 조합하던 칸이 초점을 잃음(compositionend 가 안 옴)              | 막히지 않는다 |
 //  | U7  | 기다리는 사이 사람이 웹 칸으로 감                              | 안 함 |
@@ -74,6 +75,10 @@ ok("U4 치는 중이면 마지막 키에서 잠잠해진 뒤에", () => {
   w.run(TYPING_LULL_MS - 100); assert.equal(w.n, 0); w.ff.typed();
   w.run(TYPING_LULL_MS - 100); assert.equal(w.n, 0, "더 쳤으면 더 미룬다");
   w.run(100 + RESYNC_POLL_MS); assert.equal(w.n, 1); w.run(5_000); assert.equal(w.n, 1);
+});
+ok("U4b 글 칸이 아니면 방금 쳤어도 기다리지 않는다", () => {
+  for (const t of ["BODY", "BUTTON"]) { const w = world(t); w.ff.typed(); w.ff.gone(); assert.equal(w.n, 1, t); }
+  const w = world("DIV"); w.active.isContentEditable = true; w.ff.typed(); w.ff.gone(); assert.equal(w.n, 0, "contenteditable 은 글 칸이다");
 });
 ok("U5 한글 조합 중이면 키가 오래전이어도 기다린다", () => {
   const w = world("TEXTAREA"); w.ff.composing(w.active); w.ff.typed(); w.run(3_000); w.ff.gone(); w.run(10_000); assert.equal(w.n, 0);
