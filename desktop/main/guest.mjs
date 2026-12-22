@@ -12,7 +12,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { rm, statfs } from "node:fs/promises";
 import { release as osRelease } from "node:os";
 import { join } from "node:path";
-import { accountKey, folderName, guestSize, readinessOf, reasonText, shouldStop } from "./guest-policy.mjs";
+import { accountKey, failureOf, folderName, guestSize, readinessOf, reasonText, RETRY_REASONS, retryDelay, shouldStop } from "./guest-policy.mjs";
 import { doubtRelease, ensureDisk, ensureRelease, haveRelease, pruneReleases } from "./guest-files.mjs";
 
 const TICK_MS = 20_000, REPORT_MS = 60_000, BOOT_MS = 120_000;
@@ -67,10 +67,10 @@ export function askRunner(runner, args, input, { ms = 30_000, run = spawn } = {}
 
 /**
  * @param {{ dir:string, runner:string, release:object|null, api:(method:string,path:string,body?:object)=>Promise<any>, deviceName:()=>string,
- *   hostNode?:()=>string|null, onChange?:()=>void, log?:(m:string)=>void, platform?:string, arch?:string, run?:Function, request?:Function, now?:()=>number, idleMs?:number, kernel?:string, pause?:(ms:number)=>Promise<void> }} o
+ *   hostNode?:()=>string|null, onChange?:()=>void, onFirstReady?:()=>void, log?:(m:string)=>void, platform?:string, arch?:string, run?:Function, request?:Function, now?:()=>number, idleMs?:number, kernel?:string, pause?:(ms:number)=>Promise<void> }} o
  */
 export function createGuest(o) {
-  const { dir, runner, release, api, log = () => {}, onChange = () => {}, platform = process.platform, arch = process.arch, run = spawn, request = fetch, now = Date.now, idleMs, kernel = osRelease(), pause = (ms) => new Promise((ok) => setTimeout(ok, ms)) } = o;
+  const { dir, runner, release, api, log = () => {}, onChange = () => {}, onFirstReady = () => {}, platform = process.platform, arch = process.arch, run = spawn, request = fetch, now = Date.now, idleMs, kernel = osRelease(), pause = (ms) => new Promise((ok) => setTimeout(ok, ms)) } = o;
   const settingsFile = join(dir, "settings.json"), files = join(dir, "files"), key = `${platform}-${arch === "x64" ? "x64" : arch}`;
   mkdirSync(join(dir, "data"), { recursive: true, mode: 0o700 }); mkdirSync(join(dir, "run"), { recursive: true, mode: 0o700 });
   let settings = {}; try { settings = JSON.parse(readFileSync(settingsFile, "utf8")); } catch { /* 처음이거나 깨졌다. 다시 허락을 받는다 */ }
@@ -78,7 +78,7 @@ export function createGuest(o) {
   const save = () => { const t = `${settingsFile}.tmp`; writeFileSync(t, JSON.stringify(settings, null, 1), { mode: 0o600 }); renameSync(t, settingsFile); };
 
   let account = null, link = null, starting = null, abort = null, phase = "off";
-  let view = { state: "off", reason: "signed-out" }, readiness = null, lastStatus = null, busySince = now(), crashes = [], shares = new Map(), installing = new Set(), reportedAt = 0, asleep = false;
+  let view = { state: "off", reason: "signed-out" }, readiness = null, lastStatus = null, busySince = now(), crashes = [], shares = new Map(), installing = new Set(), reportedAt = 0, asleep = false, tries = 0, retryAt = 0;
   const mine = () => account && (settings.accounts[account.key] ??= { enabled: false, lan: false, folders: [], harnesses: [] });
   function set(state, reason = null, percent) {
     if (view.state === state && view.reason === reason && view.percent === percent) return;
@@ -125,7 +125,11 @@ export function createGuest(o) {
       log(`켜기 실패: ${e.stack ?? e}`);
       await halt();
       if (e.status === 403) { await cutOff(); return false; }
-      if (account && mine().enabled && !abort?.signal.aborted) set("off", /download|checksum|fetch failed|short|oversized/.test(String(e.message)) ? "download-failed" : "start-failed");
+      if (account && mine().enabled && !abort?.signal.aborted) {
+        const why = failureOf(e);
+        if (RETRY_REASONS.includes(why)) retryAt = now() + retryDelay(tries++);   // 컴퓨터를 켠 직후라 네트워크가 아직 붙지 않은 때가 흔하다
+        set("off", why);
+      }
       return false;
     }).finally(() => { starting = null; });
     return starting;
@@ -138,7 +142,7 @@ export function createGuest(o) {
     const signal = abort.signal, same = () => { signal.throwIfAborted(); if (account !== me) throw Error("account-changed"); };
     phase = "starting"; set("preparing", "starting");
     const r = await check(); same();
-    if (r.state !== "ready") { phase = "off"; set(r.state, r.reason); return false; }
+    if (r.state !== "ready") { phase = "off"; set(r.state, r.reason); getAhead(r); return false; }
     const { at, spec } = await prepare(signal); same();
     const data = join("data", `${me.key}.${platform === "win32" ? "qcow2" : "img"}`);
     await ensureDisk(join(dir, data), platform);
@@ -169,13 +173,24 @@ export function createGuest(o) {
     await l.call("configure", { slug: enrolled.workspace.slug, workspaceId: enrolled.workspace.id, gateway: me.gateway, nodeId: enrolled.node, nodeToken: enrolled.token, member: enrolled.member,
       image: spec.session, lan: a.lan === true, reserveMb: size.reserveMb, sessionCpus: size.sessionCpus, sessionMemMb: size.sessionMemMb }, 5 * 60_000);
     same();
+    await connected(a.node, same);
     phase = "running"; busySince = now(); shares = new Map(); lastStatus = await l.call("status").catch(() => null);
-    settings.good = spec.version; save();
+    settings.good = spec.version; tries = 0; save();
     void pruneReleases(files, [spec.version, release.version]);
     await syncFolders().catch((e) => log(`폴더 연결: ${e.message}`));
     set("ready");
+    if (!a.told) { a.told = true; save(); onFirstReady(); }
     for (const id of a.harnesses) void installHarness(id).catch((e) => log(`${id} 설치: ${e.message}`));
     return true;
+  }
+  /** 게스트 안의 노드가 서버에 붙을 때까지 기다린다(30초). 파일은 받아도 웹소켓이 막힌 망이 있어, 붙은 것을 서버에 확인한 뒤에만 준비됐다고 한다. online 을 답하지 않는 옛 서버면 지나간다. */
+  async function connected(node, same) {
+    for (let i = 0; ; i++) {
+      const r = await api("POST", `/api/ui/nodes/${node}/guest`, { state: "preparing", reason: "starting" }); same();
+      if (r?.online !== false) return;
+      if (i >= 60) throw Error("agent-offline");
+      await pause(500); same();
+    }
   }
   /** 실행기를 띄우고 게스트가 준비됐다고 할 때까지 기다린다. 준비되지 못하고 끝나면 null. */
   async function launch(what) {
@@ -215,9 +230,11 @@ export function createGuest(o) {
     const stop = new AbortController();
     const job = ensureRelease({ dir: files, release, signal: stop.signal, request, progress: (p) => { if (phase === "starting" && view.reason === "download") set("preparing", "download", Math.min(99, Math.floor(p * 100))); } });
     fetching = { job, stop };
-    job.catch(() => {}).finally(() => { fetching = null; });
+    job.catch((e) => { e.at ??= "download"; }).finally(() => { fetching = null; });
     return job;
   }
+  /** 운영체제의 승인은 받았고 재시작만 남았다. 그동안 받아 두면 다시 시작한 뒤 곧바로 켠다. 끊겨도 이어받는다. */
+  function getAhead(r) { if (r.state === "needs-reboot" && !fetching) fetchRelease().catch((e) => log(`미리 받기: ${e.message}`)); }
   const stopFetching = async () => { const f = fetching; f?.stop.abort(Error("stopped")); await f?.job.catch(() => {}); };
   async function halt() {
     const l = link; link = null; phase = "off"; lastStatus = null; shares = new Map();
@@ -296,6 +313,7 @@ export function createGuest(o) {
   // ── 돌아가는 동안 ──
   async function tick() {
     if (now() - reportedAt >= REPORT_MS) void report();
+    if (phase === "off" && !starting && !asleep && view.state === "off" && RETRY_REASONS.includes(view.reason) && mine()?.enabled && now() >= retryAt) return void start();
     if (phase !== "running" || starting || asleep) return;
     const l = link;
     try {
@@ -330,8 +348,10 @@ export function createGuest(o) {
     const r = await check();
     if (r.state === "unsupported") return set(r.state, r.reason);
     if (!mine().enabled) return set("needs-consent", r.state === "needs-consent" ? r.reason : "not-enabled");
-    if (r.state !== "ready") return set(r.state, r.reason);
-    //  준비를 허락한 기기다. 필요한 판이 있으면 쉬는 상태로 두고, 없으면 이어서 준비한다(재시작이나 앱 업데이트 뒤가 여기다).
+    if (r.state !== "ready") { set(r.state, r.reason); return getAhead(r); }
+    //  준비를 허락한 기기다. 한 번 켜 본 적이 있고 필요한 판이 있으면 쉬는 상태로 둔다. 아니면 이어서 준비한다(재시작이나 앱 업데이트 뒤가 여기다).
+    //  파일만 있는 것은 준비된 것이 아니다. 재시작을 기다리는 동안 미리 받아 두기 때문이다.
+    if (!mine().node) return void start();
     if (await haveRelease(files, release.version)) return set("idle");
     if (settings.good && await haveRelease(files, settings.good)) {
       set("idle");
@@ -386,7 +406,7 @@ export function createGuest(o) {
     state() {
       const a = mine();
       return { state: view.state, reason: view.reason, text: reasonText(view.reason), percent: view.percent ?? null, enabled: !!a?.enabled, lan: !!a?.lan, sessions: lastStatus?.sandboxes ?? 0,
-        bytes: release?.bytes ?? 0, node: a?.node ?? null, size: readiness ? guestSize(readiness) : null,
+        bytes: release?.bytes ?? 0, notices: release ? new URL("NOTICES.txt", release.base).href : null, node: a?.node ?? null, size: readiness ? guestSize(readiness) : null,
         folders: (a?.folders ?? []).map((f) => ({ id: f.id, name: f.name, write: f.write, ok: phase !== "running" || shares.get(f.id)?.ok !== false, reason: shares.get(f.id)?.reason ?? null })),
         harnesses: (release?.harnesses ?? []).map((h) => ({ id: h.id, name: h.name, vendor: h.vendor, bytes: h.bytes, version: h.version, wanted: !!a?.harnesses.includes(h.id), installing: installing.has(h.id) })) };
     },

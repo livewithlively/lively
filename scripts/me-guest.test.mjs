@@ -30,6 +30,7 @@ const TOOLS = [{ id: "claude", name: "Claude Code", vendor: "Anthropic", bytes: 
 const raw = (o = {}) => ({ available: true, state: "ready", reason: null, text: "", percent: null, enabled: true, lan: false, sessions: 0, bytes: 950e6, size: { cpus: 6, memoryMb: 6144 }, folders: [], harnesses: TOOLS, ...o });
 const st = (o) => G.readGuestState(raw(o));
 
+t("R0 고지 주소는 https 만 받는다", () => { assert.equal(st({ notices: "https://a.test/NOTICES.txt" }).notices, "https://a.test/NOTICES.txt"); for (const x of [undefined, "javascript:alert(1)", "http://a.test/", 3]) assert.equal(st({ notices: x }).notices, ""); });
 t("R1 ★ 옛 앱 · 리눅스 · 모르는 상태는 null — 그 칸을 그리지 않는다", () => {
   for (const x of [null, undefined, "ready", [], {}, { available: false }, raw({ available: false }), raw({ state: "running" }), raw({ available: "true" })]) assert.equal(G.readGuestState(x), null, JSON.stringify(x));
   assert.equal(G.readGuestState(raw({ available: false, state: "unsupported" })).state, "unsupported", "쓸 수 없는 까닭은 보여야 한다");
@@ -52,7 +53,7 @@ t("V3 사람이 할 일이 있는 상태에만 단추가 있고, 하는 일이 �
   assert.equal(act({ state: "needs-consent", reason: "not-enabled", enabled: false }), "enable");
   assert.equal(act({ state: "needs-consent", reason: "platform-off", enabled: false }), "enable", "준비를 허락하기 전에는 Windows 기능부터 켜라고 하지 않는다");
   assert.equal(act({ state: "needs-consent", reason: "platform-off", enabled: true }), "platform");
-  for (const reason of ["start-failed", "download-failed"]) assert.equal(act({ state: "off", reason }), "resume");
+  for (const reason of ["start-failed", "download-failed", "server-unreachable"]) assert.equal(act({ state: "off", reason }), "resume");
   for (const o of [{ state: "ready" }, { state: "idle" }, { state: "preparing", reason: "download" }, { state: "needs-reboot" }, { state: "unsupported", reason: "mac-intel", enabled: false }, { state: "off", reason: "cut" }, { state: "off", reason: "sleeping" }]) assert.equal(act(o), null, JSON.stringify(o));
 });
 t("V4 진행 막대 — 준비 중에만 · 퍼센트를 알면 그만큼 · 모르면 끝을 모르는 막대", () => {
@@ -125,6 +126,7 @@ let pc: any = { tools: [] };
   q('[data-guest-sw=lan]').click(); await tick(); R.lan = took();
   document.getElementById('toasts')!.replaceChildren(); answer = { ok: false, cancelled: true }; q('[data-guest-act=folder-add]').click(); await tick(); took(); R.cancelQuiet = said() === '';
   answer = { ok: false, text: '홈 폴더나 드라이브 전체는 연결할 수 없습니다.' }; q('[data-guest-act=folder-add]').click(); await tick(); took(); R.failSaid = /드라이브 전체는/.test(said()); answer = { ok: true };
+  push({ ...RAW, notices: 'https://a.test/NOTICES.txt' }); await tick(); R.notices = [q('.v2mg-foot a')?.href, q('.v2mg-foot a')?.target];
   push({ ...RAW, state: 'preparing', reason: 'download', percent: 40, text: '필요한 파일을 받고 있습니다.' }); await tick(); R.repaint = q('[data-guest-pill]').dataset.guestPill; R.bar = q('.v2mc-prog-bar i').style.width;
   wipe(); push(RAW); await tick(); R.unsub = took();
   (window as any).livelyDesktop = {}; const none = guestSection(); document.body.append(none.node); none.init(); await tick(); R.hidden = none.node.hidden;
@@ -132,6 +134,10 @@ let pc: any = { tools: [] };
   const w = { waitFree: async () => true }; let p = maybePromptGuest(w); await tick(); q('.ov-confirm .btn-ghost').click(); R.later = await p; R.laterCalls = took(); R.again = await maybePromptGuest(w);
   localStorage.clear(); await tick(300); p = maybePromptGuest(w); await tick(); q('.ov-confirm .btn-primary').click(); R.started = await p; R.startCalls = took();
   localStorage.clear(); pc = { tools: [{ id: 'claude', detected: true, installed: true }] }; R.hasTools = await maybePromptGuest(w);
+  //  로그인 직후: 앱이 아직 계정을 따라오지 못해 «꺼짐» 이다. 앱이 다른 설치를 하는 동안도 기다린다.
+  const quick = { ...w, pollMs: 20 }; pc = { tools: [], busy: 'setup' }; const asking = { ...state }; state = { ...asking, state: 'off', reason: 'signed-out' };
+  p = maybePromptGuest(quick); await tick(120); R.earlyOff = !!q('.ov-confirm'); state = asking; await tick(120); R.earlyBusy = !!q('.ov-confirm'); pc = { tools: [] }; await tick(200); R.asksAfter = !!q('.ov-confirm'); q('.ov-confirm .btn-ghost').click(); await p;
+  localStorage.clear(); await tick(300); state = { ...asking, state: 'off', reason: 'signed-out' }; R.givesUp = await maybePromptGuest({ ...quick, maxWaitMs: 80 }); state = { ...asking, state: 'unsupported', reason: 'mac-intel' }; R.cannot = await maybePromptGuest(quick);
   done(R);
 })().catch((e) => done({ error: String(e && e.stack || e), ...R }));
 function done(v: any) { const pre = document.createElement('pre'); pre.id = 'out'; pre.textContent = JSON.stringify(v) + 'ENDRESULT'; document.body.replaceChildren(pre); }
@@ -148,10 +154,14 @@ function done(v: any) { const pre = document.createElement('pre'); pre.id = 'out
   t("D4b 도구 설치 · 사내망", () => { assert.deepEqual(R.tool, [["tool", "codex"]]); assert.equal(R.noInstalled, true); assert.deepEqual(R.lan, [["setLan", true]]); });
   t("D5 그만둔 동작은 조용히 · 실패는 까닭을 말한다", () => { assert.equal(R.cancelQuiet, true); assert.equal(R.failSaid, true); });
   t("D6 앱이 알려 온 변화로 다시 그린다 · 닫힌 창은 구독을 푼다", () => { assert.equal(R.repaint, "preparing"); assert.equal(R.bar, "40%"); assert.deepEqual(R.unsub, [["off"]]); });
+  t("D6b 오픈소스 고지를 새 창으로 연다", () => assert.deepEqual(R.notices, ["https://a.test/NOTICES.txt", "_blank"]));
   t("D7 다리가 없으면 숨는다", () => assert.equal(R.hidden, true));
   t("D8 ★ 새 컴퓨터 창 — [나중에] 는 부르지 않고 미룬다 · [준비하기] 는 한 번 · 쓰던 도구가 있으면 안 묻는다", () => {
     assert.deepEqual([R.later, R.laterCalls, R.again], ["later", [], "none"]);
     assert.deepEqual([R.started, R.startCalls], ["started", [["enable", { harnesses: ["claude", "codex"] }]]]); assert.equal(R.hasTools, "none");
+  });
+  t("D9 ★ 로그인 직후의 «꺼짐» 으로 정하지 않는다 · 앱이 바쁘면 기다린다 · 끝내 모르거나 못 쓰는 컴퓨터면 묻지 않는다", () => {
+    assert.deepEqual([R.earlyOff, R.earlyBusy, R.asksAfter], [false, false, true]); assert.deepEqual([R.givesUp, R.cannot], ["none", "none"]);
   });
 } else console.log("skip  D — 크롬이 없다");
 console.log(`\n${pass} passed, ${fail} failed`);

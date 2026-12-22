@@ -60,6 +60,10 @@
     ${endIf}
     Delete "$APPDATA\${APP_PACKAGE_NAME}\Network\Cookies"
     Delete "$APPDATA\${APP_PACKAGE_NAME}\Network\Cookies-journal"
+    ; 컴퓨터를 켤 때 앱을 켜는 등록(#6707 — 격리 실행을 준비하면 켜진다). 두면 지워진 앱이 «시작 앱» 목록에 남는다.
+    ;  값의 이름은 앱의 AppUserModelID 다(desktop/main/main.mjs setLoginItemSettings). 운영 앱과 시험용 앱은 이름이 다르다.
+    DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${APP_ID}"
+    DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run" "${APP_ID}"
     ${if} $installMode == "all"
       SetShellVarContext all
     ${endIf}

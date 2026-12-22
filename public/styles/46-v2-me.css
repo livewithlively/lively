@@ -447,6 +447,7 @@
 /* ── 이 컴퓨터(#5965 «창은 하나») — 데스크톱 앱이 따로 띄우던 창의 일을 이 칸이 한다(web/v2/me-computer.ts) ── */
 .v2mc-none { margin: 0; font-size: 13.5px; color: var(--ink-sub); }
 .v2mc-head { display: flex; align-items: flex-start; gap: 14px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-2); margin-bottom: 22px; }
+[data-guest-section] + .v2mc-head { margin-top: 24px; }
 .v2mc-head-t { flex: 1; min-width: 0; }
 .v2mc-head-t b { display: block; font-size: 14.5px; font-weight: 700; color: var(--ink); }
 .v2mc-head-t p { margin: 4px 0 0; font-size: 12.5px; line-height: 1.55; color: var(--ink-sub); }
@@ -586,6 +587,8 @@
 .v2mg-now { margin: 10px 0 0; font-size: 13.5px; line-height: 1.6; color: var(--ink); word-break: keep-all; }
 .v2mg-now ~ .v2mc-sw { margin-top: 16px; }
 .v2mg-part { margin-top: 18px; }
+.v2mg-foot { margin: 14px 0 0; font-size: 12px; }
+.v2mg-foot a { color: var(--ink-sub); text-decoration: underline; text-underline-offset: 2px; }
 .v2mg-part-t { font-size: 13.5px; font-weight: 700; color: var(--ink); }
 .v2mg-folders { margin: 10px 0 0; padding: 0; list-style: none; border: 1px solid var(--line); border-radius: 10px; }
 .v2mg-folder { display: flex; align-items: center; gap: 10px; padding: 9px 10px 9px 12px; }

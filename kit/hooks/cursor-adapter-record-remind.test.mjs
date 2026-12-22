@@ -8,7 +8,7 @@
 //   ② 다음 턴(beforeSubmitPrompt additional_context) — stop 의 게이트가 막은 넛지를 CARRY 로 넘겨 다음 질문에 싣는다.
 //  행 이름의 [E#]·[G#] 는 사양 엣지 표의 행이다(stop 끼어듦 0 · 턴당 1회 · 세션당 2회 · CARRY 1회 · 기록했으면 버림 · 옛 앱 제외 ·
 //   peek 는 .blocked 무관). 단언은 문구가 아니라 부작용으로 — 출력 JSON 의 맥락 유무 · 게이트 스텁 호출 argv/건수 · 플래그 파일.
-import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync, existsSync } from "node:fs";
+import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { spawnSync, execFileSync, spawn } from "node:child_process";
@@ -26,6 +26,9 @@ const eq = (n, got, want) => (JSON.stringify(got) === JSON.stringify(want) ? ok(
 const SB = mkdtempSync(join(tmpdir(), "cursor-remind-test-"));
 const HOOKS = join(SB, ".lively", "hooks");
 const CAP = join(SB, "captures");
+const BG = join(SB, ".lively", "cursor-bg");
+const HELD_RUNNER_RELEASE = join(SB, "held-runner.release");
+const HELD_RUNNER_DONE = join(SB, "held-runner.done");
 const TMP = join(SB, "tmp");
 const FLAGS = join(TMP, "lively-hooks");
 mkdirSync(HOOKS, { recursive: true }); mkdirSync(CAP, { recursive: true }); mkdirSync(FLAGS, { recursive: true });
@@ -33,12 +36,21 @@ mkdirSync(HOOKS, { recursive: true }); mkdirSync(CAP, { recursive: true }); mkdi
 // 스텁 — argv·stdin 을 캡처하고, 응답은 파일에서 읽는다(행마다 응답을 바꾸려고 스텁을 다시 쓰지 않게).
 const outFile = (name) => join(SB, `${name}.out`);
 const stub = (name) => writeFileSync(join(HOOKS, name), `#!/usr/bin/env node
-import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 let stdin = "";
 process.stdin.setEncoding("utf8");
 process.stdin.on("data", (c) => { stdin += c; });
 process.stdin.on("end", () => {
+  ${name === "run-custom.mjs" ? `const hold = process.env.STUB_HOLD_RUNNER === "1";
+  if (hold) {
+    const until = Date.now() + 10000;
+    while (!existsSync(${JSON.stringify(HELD_RUNNER_RELEASE)})) {
+      if (Date.now() >= until) process.exit(1);
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+    }
+  }` : ""}
   appendFileSync(${JSON.stringify(join(CAP, name + ".log"))}, JSON.stringify({ argv: process.argv.slice(2), stdin }) + "\\n");
+  ${name === "run-custom.mjs" ? `if (hold) writeFileSync(${JSON.stringify(HELD_RUNNER_DONE)}, "");` : ""}
   ${name === "work-flag.mjs" ? `// 진짜 work-flag 처럼 편집 뒤 .worked 를 세운다 — STUB_NO_WORK=1 이면 안 세운다(범위 밖 세션 흉내).
   try { const sid = JSON.parse(stdin).session_id; if (sid && process.env.STUB_NO_WORK !== "1") writeFileSync(${JSON.stringify(FLAGS)} + "/" + sid + ".worked", ""); } catch {}` : ""}
   try { process.stdout.write(readFileSync(${JSON.stringify(outFile(name))}, "utf8")); } catch {}
@@ -58,25 +70,43 @@ const PEEK_MS = "10000";
 const runAdapter = (event, payload, extraEnv = {}) => spawnSync(process.execPath, [ADAPTER, event], {
   input: JSON.stringify(payload), encoding: "utf8", timeout: 30000,
   env: { ...process.env, ...offlineLivelyEnv(), LIVELY_HOST_EFFECTS_TEST_MODE: "sandbox", LIVELY_HOME: SB, TMPDIR: TMP, TEMP: TMP, TMP,
-    CURSOR_VERSION: "3.32.25", CURSOR_PROJECT_DIR: "/ws-env", CLAUDECODE: "", LIVELY_TEST_CURSOR_PEEK_MS: PEEK_MS, ...extraEnv },
+    CURSOR_VERSION: "3.32.25", CURSOR_PROJECT_DIR: "/ws-env", CLAUDECODE: "", LIVELY_TEST_CURSOR_PEEK_MS: PEEK_MS, STUB_HOLD_RUNNER: "", ...extraEnv },
 });
 const lines = (r) => String(r.stdout || "").split("\n").filter((l) => l.trim());
 const outOf = (r) => { const ls = lines(r); try { return ls.length === 1 ? JSON.parse(ls[0]) : { __lines: ls.length }; } catch { return { __invalid: ls[0] }; } };
 const capOf = (name) => { try { return readFileSync(join(CAP, name + ".log"), "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)); } catch { return []; } };
-const resetCaps = () => { rmSync(CAP, { recursive: true, force: true }); mkdirSync(CAP, { recursive: true }); };
+const sleepMs = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+// 뒤 작업은 자물쇠(lock.*)를 잡은 뒤에 번호표(job.*)를 걷고, 훅 호출을 끝낸 뒤 자물쇠를 걷는다.
+// 리눅스와 윈도우 CI에서 늦게 도는 훅이 captures를 비우는 중에 다시 쓰며 ENOTEMPTY가 났다.
+const bgBusy = () => {
+  try { return readdirSync(BG).filter((f) => /^(job|lock)\./.test(f)); }
+  catch (e) { if (e?.code === "ENOENT") return []; throw e; }
+};
+const settle = (ms = 30000) => {
+  const end = Date.now() + ms;
+  let pending = bgBusy();
+  while (pending.length) {
+    const left = end - Date.now();
+    if (left <= 0) throw new Error(`뒤 작업이 대기 상한 안에 끝나지 않았습니다 (${pending.join(", ")})`);
+    sleepMs(Math.min(50, left));
+    pending = bgBusy();
+  }
+};
+const resetCaps = (ms) => {
+  settle(ms);
+  rmSync(CAP, { recursive: true, force: true });
+  mkdirSync(CAP, { recursive: true });
+};
 const gateCalls = () => capOf("stop-writeback-gate.mjs");
 const flag = (sid, name) => join(FLAGS, `${sid}.${name}`);
 const ctxOf = (r) => String(outOf(r).additional_context || "");
 // 동시에 N 개 — 병렬 툴콜의 postToolUse 훅들(턴당 1회는 O_EXCL 점유 하나가 지킨다).
 const runAdapterAsync = (event, payload) => new Promise((resolve) => {
   const c = spawn(process.execPath, [ADAPTER, event], { env: { ...process.env, ...offlineLivelyEnv(), LIVELY_HOST_EFFECTS_TEST_MODE: "sandbox", LIVELY_HOME: SB, TMPDIR: TMP, TEMP: TMP, TMP,
-    CURSOR_VERSION: "3.32.25", CURSOR_PROJECT_DIR: "/ws-env", CLAUDECODE: "", LIVELY_TEST_CURSOR_PEEK_MS: PEEK_MS } });
+    CURSOR_VERSION: "3.32.25", CURSOR_PROJECT_DIR: "/ws-env", CLAUDECODE: "", LIVELY_TEST_CURSOR_PEEK_MS: PEEK_MS, STUB_HOLD_RUNNER: "" } });
   let stdout = ""; c.stdout.on("data", (d) => { stdout += d; }); c.on("close", () => resolve({ stdout }));
   c.stdin.end(JSON.stringify(payload));
 });
-const sleepMs = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-const settle = () => sleepMs(400);   // 뒤 작업(분리된 프로세스)이 다음 행의 캡처에 섞이지 않게
-
 const base = (sid) => ({ conversation_id: sid, generation_id: "g", model: "m", workspace_roots: ["/ws"], session_id: sid });
 const edit = (sid) => runAdapter("postToolUse", { ...base(sid), tool_name: "Write", tool_input: { file_path: "/ws/a.py", content: "x" }, tool_output: "{}", tool_use_id: "t" });
 const prompt = (sid, env) => runAdapter("beforeSubmitPrompt", { ...base(sid), prompt: "다음 질문" }, env);
@@ -90,7 +120,8 @@ try {
   // ── ① 턴 도중 알림 ──
   {
     gateSays("기록 안내 본문");
-    resetCaps();
+    resetCaps(0);
+    eq("[E0] 뒤 작업 폴더가 아직 없어도 캡처를 비울 수 있다", [existsSync(BG), readdirSync(CAP)], [false, []]);
     const t = ctxOf(edit("s1"));
     eq("[E9] 편집 + 게이트 «넛지할 상황» → 턴-도중 알림 · 본문 그대로", [isMid(t), t.includes("기록 안내 본문")], [true, true]);
     eq("[E9b] 게이트는 --peek 로 1회 · 세션 id 전달", [gateCalls().length, gateCalls()[0]?.argv, JSON.parse(gateCalls()[0]?.stdin || "{}").session_id], [1, ["--peek"], "s1"]);
@@ -126,8 +157,7 @@ try {
     eq("[E21] 이미 기록한 세션(.writeback) → 게이트를 띄우지 않는다", [ctxOf(edit("s2w")).startsWith(MID), gateCalls().length], [false, 0]);
     resetCaps();
     const noWork = runAdapter("postToolUse", { ...base("s2n"), tool_name: "Write", tool_input: { file_path: "/ws/a.py", content: "x" }, tool_output: "{}", tool_use_id: "t" }, { STUB_NO_WORK: "1" });
-    //  work-flag 는 이 세션(s2n) 몫만 센다 — 앞 행들의 stop 이 띄운 뒤 작업(분리된 프로세스 · settle 0.4초에 기대는 자리)이 느린 자리에서
-    //   늦게 돌면 그 work-flag 가 resetCaps 뒤에 섞인다(세션이 다르다).
+    // work-flag는 이 세션(s2n)의 호출을 센다. 앞 행의 뒤 작업은 resetCaps에서 모두 끝낸다.
     eq("[E22] 작업 표시(.worked)가 안 선 편집 → 게이트를 띄우지 않는다", [ctxOf(noWork).startsWith(MID), gateCalls().length,
       capOf("work-flag.mjs").filter((c) => { try { return JSON.parse(c.stdin).session_id === "s2n"; } catch { return false; } }).length], [false, 0, 1]);
     orgSays("PostToolUse", "조직 맥락");
@@ -159,7 +189,17 @@ try {
     eq("[E7] 옛 앱(2.x — 맥락을 버림) → continue:true 만", outOf(prompt("s5", { CURSOR_VERSION: "2.6.13" })), { continue: true });
     runAdapter("stop", { ...base("s5o"), status: "completed", loop_count: 0 }, { CURSOR_VERSION: "2.6.13" });
     eq("[E7b] 옛 앱의 stop → 실을 수 없는 CARRY 를 남기지 않는다", existsSync(flag("s5o", "cursor-carry")), false);
+    runAdapter("stop", { ...base("s5-drain"), status: "aborted", loop_count: 0 }, { STUB_HOLD_RUNNER: "1" });
+    const sentinel = join(CAP, "pending-sentinel");
+    writeFileSync(sentinel, "pending");
+    const pending = bgBusy().length > 0;
+    let timedOut = false;
+    try { resetCaps(0); } catch (e) { if (e?.code) throw e; timedOut = true; }
+    eq("[E7c] 뒤 작업이 남으면 대기 마감에서 실패하고 캡처를 보존한다",
+      [pending, timedOut, existsSync(HELD_RUNNER_DONE), existsSync(sentinel)], [true, true, false, true]);
+    writeFileSync(HELD_RUNNER_RELEASE, "");
     resetCaps();
+    eq("[E7d] 뒤 작업의 쓰기가 끝난 뒤 캡처를 비운다", [existsSync(HELD_RUNNER_DONE), bgBusy(), readdirSync(CAP)], [true, [], []]);
     stop("s6", "aborted");
     eq("[E2] 중단된 턴 → 게이트 0회 · CARRY 없음", [gateCalls().length, existsSync(flag("s6", "cursor-carry"))], [0, false]);
     gateSays("");
@@ -205,7 +245,7 @@ try {
     eq("[G7] peek 본문 = 어드민 문구(writeback_notice)", reasonOf(gate("p3", ["--peek"])), "어드민 문구");
   }
 } finally {
-  sleepMs(300);
+  settle();
   rmSync(SB, { recursive: true, force: true });
 }
 

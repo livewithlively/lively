@@ -41,7 +41,7 @@ function toolPicks(s: GuestState, picks: Set<string>): HTMLElement {
 }
 
 /** 설정 «내 컴퓨터» 의 칸. 다리가 없거나 이 앱에 격리 실행이 없으면 빈 채로 숨는다. */
-export function guestSection(): { node: HTMLElement; init: () => void } {
+export function guestSection(moved?: () => void): { node: HTMLElement; usable: () => boolean; init: () => void } {
   const node = el('section', { class: 'v2me-sec', 'data-guest-section': '', hidden: true }) as HTMLElement;
   const bridge = guestBridge();
   let cur: GuestState | null = null, busy = false;
@@ -83,8 +83,11 @@ export function guestSection(): { node: HTMLElement; init: () => void } {
     await run(on ? '켜기' : '끄기', () => (on ? bridge!.resume() : bridge!.disable()));
   }
 
+  let usable = false;
   function paint(): void {
     node.hidden = !cur;
+    const now = !!cur && cur.state !== 'unsupported';
+    if (now !== usable) { usable = now; moved?.(); }
     if (!cur) { node.replaceChildren(); return; }
     const s = cur, v = guestView(s), on = guestSwitch(s);
     const kids: (HTMLElement | null)[] = [
@@ -105,6 +108,7 @@ export function guestSection(): { node: HTMLElement; init: () => void } {
       if (on) kids.push(...settings(s));
       kids.push(el('div', { class: 'v2mc-acts' }, btn('이 컴퓨터에서 지우기', () => { void run('지우기', () => bridge!.remove(), '격리 실행을 지웠습니다.'); }, 'btn btn-ghost btn-sm', 'remove')));
     }
+    if (s.notices) kids.push(el('p', { class: 'v2mg-foot' }, el('a', { href: s.notices, target: '_blank', rel: 'noopener', text: '오픈소스 고지' })));
     node.replaceChildren(...kids.filter((k): k is HTMLElement => !!k));
   }
   function settings(s: GuestState): HTMLElement[] {
@@ -127,7 +131,7 @@ export function guestSection(): { node: HTMLElement; init: () => void } {
     try { cur = readGuestState(await bridge.state()); } catch (_) { /* 못 읽었으면 앞 값을 둔다 */ }
     paint();
   }
-  return { node, init: () => {
+  return { node, /** 이 컴퓨터에서 쓸 수 있거나 준비할 수 있나. 바뀌면 moved 를 부른다. */ usable: () => usable, init: () => {
     if (!bridge) return;
     //  설정 창이 닫히면 이 칸은 문서에서 떨어진다. 한 번 붙었던 칸이 떨어졌을 때만 구독을 푼다(처음엔 아직 안 붙어 있을 수 있다).
     let shown = false;
@@ -146,15 +150,22 @@ const snoozed = (): number | null => { try { const v = localStorage.getItem(SNOO
  * 이 컴퓨터에 AI 도구가 하나도 없으면 격리 실행을 권한다. waitFree 는 다른 창이 닫히기를 기다린다(pc-link-prompt.ts 와 같은 규칙).
  *  돌려주는 값은 시험이 본다.
  */
-export async function maybePromptGuest(o: { waitFree: () => Promise<boolean>; openComputer?: () => void }): Promise<'none' | 'later' | 'started'> {
-  const bridge = guestBridge(), computer = desktop()?.computer;
-  if (!bridge || !(await o.waitFree())) return 'none';
-  const read = async () => {
-    const [g, c] = await Promise.all([bridge.state().catch(() => null), computer?.state?.().catch(() => null)]);
-    return { guest: readGuestState(g), pc: readComputerState(c) };
-  };
-  const { guest, pc } = await read();
-  if (!shouldPromptGuest({ guest, hasTools: !!pc?.tools.some((t) => t.detected), busy: !!pc?.busy, snoozedAt: snoozed(), now: Date.now() })) return 'none';
+export async function maybePromptGuest(o: { waitFree: () => Promise<boolean>; openComputer?: () => void; pollMs?: number; maxWaitMs?: number }): Promise<'none' | 'later' | 'started'> {
+  const bridge = guestBridge(), computer = desktop()?.computer, end = Date.now() + (o.maxWaitMs ?? 30 * 60_000);
+  if (!bridge) return 'none';
+  let guest: GuestState | null = null;
+  //  로그인 직후에는 앱이 이 계정을 아직 따라오지 못해 «꺼짐» 으로 답한다. 앱이 다른 설치를 하는 중일 수도 있다. 그 답으로 «묻지 않는다» 고 정하지 않는다.
+  for (;; await new Promise((r) => setTimeout(r, o.pollMs ?? 2000))) {
+    if (!(await o.waitFree()) || Date.now() > end) return 'none';
+    guest = readGuestState(await bridge.state().catch(() => null));
+    if (!guest) return 'none';
+    if (guest.state === 'off') continue;
+    if (guest.state !== 'needs-consent') return 'none';
+    const pc = readComputerState(await computer?.state?.().catch(() => null));
+    if (pc?.busy) continue;
+    if (!shouldPromptGuest({ guest, hasTools: !!pc?.tools.some((t) => t.detected), busy: false, snoozedAt: snoozed(), now: Date.now() })) return 'none';
+    break;
+  }
   if (!(await o.waitFree())) return 'none';
   const picks = new Set(defaultTools(guest!));
   const yes = await confirmDialog({
@@ -168,6 +179,7 @@ export async function maybePromptGuest(o: { waitFree: () => Promise<boolean>; op
   if (r.cancelled) return later();
   const action = o.openComputer ? { label: '진행 보기', run: o.openComputer } : undefined;
   if (!r.ok) { toast(r.text || '준비를 시작하지 못했습니다.', { error: true, ...(action ? { action } : {}) }); return 'none'; }
-  toast('이 컴퓨터를 준비하고 있습니다. 그동안 중앙 컴퓨터에서 바로 일할 수 있습니다.', action ? { action } : {});
+  const reboot = readGuestState(await bridge.state().catch(() => null))?.state === 'needs-reboot';
+  toast(`${reboot ? '컴퓨터를 다시 시작하면 준비를 이어갑니다.' : '이 컴퓨터를 준비하고 있습니다.'} 그동안 중앙 컴퓨터에서 바로 일할 수 있습니다.`, action ? { action } : {});
   return 'started';
 }

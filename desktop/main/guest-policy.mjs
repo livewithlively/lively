@@ -17,6 +17,7 @@ export const REASON_TEXT = Object.freeze({
   starting: "켜고 있습니다.",
   harness: "AI 도구를 설치하고 있습니다.",
   "download-failed": "필요한 파일을 받지 못했습니다. 인터넷 연결을 확인해 주세요.",
+  "server-unreachable": "격리 실행에서 라이블리 서버에 연결하지 못했습니다. 네트워크 연결을 확인해 주세요.",
   "start-failed": "격리 실행을 켜지 못했습니다.",
   "signed-out": "로그인하면 다시 쓸 수 있습니다.",
   disabled: "사용하지 않도록 설정했습니다.",
@@ -25,6 +26,10 @@ export const REASON_TEXT = Object.freeze({
   quit: "라이블리 앱이 종료됐습니다.",
 });
 export const reasonText = (r) => REASON_TEXT[r] ?? "";
+/** 켜지 못한 까닭. 내려받기와 서버 연결은 네트워크가 돌아오면 풀리므로 앱이 스스로 다시 해 본다(RETRY_REASONS). */
+export const failureOf = (e) => (e?.at === "download" ? "download-failed" : e?.status >= 500 || /agent-unavailable|agent-offline|no-network|fetch failed|timeout|aborted due to/i.test(String(e?.message)) ? "server-unreachable" : "start-failed");
+export const RETRY_REASONS = ["download-failed", "server-unreachable"];
+export const retryDelay = (tries) => Math.min(10 * 60_000, 30_000 * 2 ** tries);
 
 /** 실행기의 준비 확인 결과와 이 컴퓨터의 사정으로, 지금 무엇이 필요한지 정한다. ready 는 «켤 수 있다» 는 뜻이다. */
 export function readinessOf(raw, { platform, arch, release, freeDiskMb } = {}) {

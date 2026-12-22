@@ -19,7 +19,8 @@
   },
   "devDependencies": {
     "electron": "^43.10.0",
-    "electron-builder": "^26.16.1"
+    "electron-builder": "^26.16.1",
+    "resedit": "^1.7.2"
   },
   "build": {
     "appId": "io.lvly.desktop",
