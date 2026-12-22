@@ -6,6 +6,7 @@ import os from "node:os";
 import { logger } from "../log.js";
 import type { DeliveryTarget, MessengerPort, OutboundEvent, RuntimePort } from "../agent-runtime/contract.js";
 import { currentTenant, withTenant } from "../org/tenant-context.js";
+import { tenantKeyOf } from "../org/bridge/core.js";
 import { shortError } from "../org/bridge/plan.js";
 import { backoffMs, draw, heldRetryMs } from "./display.js";
 import { takeEvent } from "./events.js";
@@ -23,7 +24,7 @@ let clock: () => number = () => Date.now();
 export function setMessengerClockForTest(f: (() => number) | null): void { clock = f ?? (() => Date.now()); }
 
 /** 지금 워크스페이스의 열쇠 — 프로세스 기억을 워크스페이스마다 가른다. */
-const here = (k: string): string => `${currentTenant()?.id ?? "_"}|${k}`;
+const here = (k: string): string => `${tenantKeyOf(currentTenant())}|${k}`;
 const bound = (fn: () => Promise<void>): (() => Promise<void>) => { const t = currentTenant(); return () => (t ? withTenant(t, fn) : fn()); };
 const running = new Set<Promise<void>>();
 function background(fn: () => Promise<void>): void {

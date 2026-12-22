@@ -15,7 +15,7 @@
 //   슬랙 다리가 run_as_human 을 켰으면(사람이 양식을 내는 워크플로만 골랐다) 사람의 질문으로 본다.
 import { grantsField, effectiveScopes } from "../../auth/permissions.js";
 import { itemsPool } from "../../db/client.js";
-import { TENANT_DEFAULT_EXPR } from "../../db/tenant-column.js";
+import { SINGLE_TENANT_ID, TENANT_DEFAULT_EXPR } from "../../db/tenant-column.js";
 import { logger } from "../../log.js";
 import type { LivelyUser } from "../../context.js";
 import { currentTenant, withTenant, type TenantContext } from "../tenant-context.js";
@@ -108,7 +108,8 @@ export const BRIDGE_MAX_QUEUE = 500;
 
 // ── 받는 쪽 등록부 ─────────────────────────────────────────────────────────────────────────────
 const receivers = new Map<string, Receiver>();
-export const tenantKeyOf = (t: TenantContext | null): string => t?.id ?? "_";
+/** 다중 워크스페이스에서 컨텍스트 없음은 primary 다 — primary 컨텍스트와 열쇠가 같아야 한다. */
+export const tenantKeyOf = (t: TenantContext | null): string => t?.id ?? SINGLE_TENANT_ID;
 export const receiverKey = (tenantKey: string, bridgeId: string): string => `${tenantKey}|${bridgeId}`;
 const nowIso = (d: CoreDeps): string => new Date(d.now()).toISOString();
 
