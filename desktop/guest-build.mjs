@@ -19,6 +19,7 @@ if (which === "mac") {
   const exe = join(out, "lively-guest-win.exe");
   run("go", ["build", "-trimpath", "-ldflags", "-s -w", "-o", exe, "."], { cwd, env });
   //  윈도우의 관리자 승인 창은 여기 적은 이름을 보인다. 없으면 파일 이름이 나와 무엇을 승인하는지 알 수 없다.
+  run(process.execPath, ["tools-gen-icon.mjs"], { cwd: here });   // 아이콘은 레포에 두지 않고 만든다(npm run icon)
   const { Data, NtExecutable, NtExecutableResource, Resource } = await import("resedit"), lang = 1042, codepage = 1200;
   const pe = NtExecutable.from(readFileSync(exe)), res = NtExecutableResource.from(pe), info = Resource.VersionInfo.createEmpty();
   const version = JSON.parse(readFileSync(join(here, "package.json"), "utf8")).version;
