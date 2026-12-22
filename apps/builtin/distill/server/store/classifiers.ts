@@ -245,10 +245,10 @@ function toList(v: unknown): string[] | null {
 
 export async function upsertClassifier(input: ClassifierUpsertInput, actor?: string, source?: string): Promise<ClassifierRow> {
   const cur = input.id ? await getClassifier(input.id) : (input.key ? await getClassifier(input.key) : null);
-  if (input.id && !cur) throw new Error(`카테고리 붙이기 레인을 찾을 수 없습니다: id=${input.id}`);
+  if (input.id && !cur) throw new Error(`카테고리 붙이기 업무를 찾을 수 없습니다: id=${input.id}`);
   const key = String(input.key ?? cur?.key ?? "").trim().toLowerCase()
     .replace(/[^a-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 64);
-  if (!key) throw new Error("카테고리 붙이기 레인 식별자(key)가 필요합니다");
+  if (!key) throw new Error("카테고리 붙이기 업무 식별자(key)가 필요합니다");
 
   const pick = <T>(v: T | undefined, prev: T): T => (v === undefined ? prev : v);
   const row = {

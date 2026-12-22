@@ -22,7 +22,7 @@ export async function ensureImportDistiller(
     return { key: draft.key, enabled: !!result.row.enabled, job_plan };
   } catch {
     // 수집은 이미 켜졌다. 응답에는 실패한 단계만 싣고 원문이나 연결 정보는 남기지 않는다.
-    console.warn(`[distill] 기본 증류기 ${draft.key} 준비 실패`);
+    console.warn(`[distill] 기본 증류 업무 ${draft.key} 준비 실패`);
     return { key: draft.key, error: "setup_failed" as const };
   }
 }

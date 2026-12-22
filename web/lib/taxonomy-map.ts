@@ -91,7 +91,7 @@ export function barPct(v: number, max: number): number {
 /** 손볼 이유. 어긋남(mismatch)은 이유가 아니다: #4173 에서 «점검 결과» 표시로 걷었고, 점검기(#4174)가 붙으면 그쪽이 보인다. */
 export type FixReason = 'nodef' | 'empty' | 'proposed';
 export const FIX_REASONS: ReadonlyArray<{ key: FixReason; label: string; hint: string }> = [
-  { key: 'nodef', label: '정의 없음', hint: '증류기가 이 분류로 지식을 보낼 기준이 없습니다' },
+  { key: 'nodef', label: '정의 없음', hint: '자료를 증류할 때 이 분류로 보낼 기준이 없습니다' },
   { key: 'empty', label: '빈 분류', hint: '지식도 프로젝트 목록도 없습니다' },
   { key: 'proposed', label: '제안 대기', hint: '이 분류에 붙이자는 지식이 사람 확인을 기다립니다' },
 ];

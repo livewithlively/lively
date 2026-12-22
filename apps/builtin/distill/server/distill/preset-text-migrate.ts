@@ -41,11 +41,37 @@ export async function migrateDistillerPresetText(db: Pick<pg.Pool, "query"> = it
   return { changed, keys: [...keys] };
 }
 
+/**
+ * 우리가 심은 정기 작업의 설명과 이름 — «증류기» 를 «증류 업무» 로 부르기 전(#6744)의 글. 심을 때 한 번 복사되므로, 글자 그대로 같은 것만 새 말로 옮긴다.
+ *  실행에 쓰는 칸(id · action · params)은 건드리지 않는다.
+ */
+export const OLD_JOB_NOTES: readonly string[] = [
+  "증류기를 켤 때 자동 등록(#2415). distiller 를 비워 켜진 증류기 전부를 각각 배치로 접수한다 — 레인마다 잡을 만들지 않는다.",
+  "피그마 코멘트(자료 kind=figma_comment)를 지식으로 — 증류기 'figma-comments' 전용(#1881 F8).",
+  "이슈 대화(github_issue·gitlab_issue·linear_issue)를 지식으로 — 증류기 'issue-threads' 전용(#2247).",
+  "올린 파일(자료 kind=local_file)을 지식으로 — 증류기 'local-files' 전용. 온보딩 승인 때 등록됨(#1881 L3).",
+  "GitHub 이슈·PR 대화(자료 kind=github_issue)를 지식으로 — 증류기 'github-issues' 전용(#2247).",
+  "Zotero 논문(자료 kind=zotero_item)을 지식으로 — 증류기 'zotero-papers' 전용.",
+  "증류기의 카테고리 붙이기(옛 분류) — 카테고리 0건 지식(노션 미러 등 인입분)을 상시 세션에 주입해 카테고리 전체에서 골라 붙인다(propose+근거→proposed). 미분류=recall INNER JOIN 에서 소환 불가라 편입의 핵심. 활성화 전 params.session 설정 필요 → 기본 enabled=false.",
+  "켜진 증류기별로 미증류 자료 배치를 헤드리스 AI 세션에 접수. 증류기가 없으면 전 자료 공통 기본 증류.",
+  "켜진 증류기별로 미증류 자료 배치를 헤드리스 AI 세션에 접수. 증류기가 없으면 전 자료 공통 기본 증류. 새 워크스페이스는 켠 채로 시작(#4052).",
+  "켜진 카테고리 붙이기 증류기별로 미분류 지식 배치를 헤드리스 AI 세션에 접수. 켜진 것이 없으면 전 지식 공통 기본 기준.",
+  "켜진 카테고리 붙이기 증류기별로 미분류 지식 배치를 헤드리스 AI 세션에 접수. 켜진 것이 없으면 전 지식 공통 기본 기준. 새 워크스페이스는 켠 채로 시작(#4052).",
+];
+const OLD_JOB_LABEL = "자료 증류 — 켜진 레인 전부", JOB_LABEL = "자료 증류 — 켜진 업무 전부";
+const newJobNote = (old: string): string => old.replaceAll("증류기의 카테고리 붙이기", "카테고리 붙이기").replaceAll("카테고리 붙이기 증류기", "카테고리 붙이기 업무").replaceAll("증류기", "증류 업무").replaceAll("레인마다", "업무마다");
+export async function migrateJobNotes(db: Pick<pg.Pool, "query"> = itemsPool): Promise<number> {
+  const notes = await db.query(`UPDATE org_cron c SET note = m.now FROM unnest($1::text[], $2::text[]) AS m(old, now) WHERE c.note = m.old`, [OLD_JOB_NOTES, OLD_JOB_NOTES.map(newJobNote)]);
+  const labels = await db.query(`UPDATE org_cron SET label = $2 WHERE label = $1`, [OLD_JOB_LABEL, JOB_LABEL]);
+  return (notes.rowCount ?? 0) + (labels.rowCount ?? 0);
+}
+
 /** 부팅용 — 비치명(실패해도 부팅은 계속 · 다음 부팅에 다시 한다). 표가 없는 배포면 아무것도 안 한다. */
 export async function migrateDistillerPresetTextSafe(): Promise<void> {
   try {
     const t = await itemsPool.query(`SELECT to_regclass('public.org_distiller') IS NOT NULL AS ok`);
     if (!t.rows[0]?.ok) return;
+    await migrateJobNotes();
     const r = await migrateDistillerPresetText();
     if (r.changed) lively.log.info(`[distill] 프리셋 레인의 저장된 문구를 새 문구로 옮김(#4824) — ${r.changed}칸 · 레인 ${r.keys.join(", ")}`);
   } catch (e) {

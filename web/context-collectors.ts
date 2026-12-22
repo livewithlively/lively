@@ -449,12 +449,12 @@ function collectorEditor(c: any | null, presets: any[], reload: () => void, newP
   // 산출 정책(T3) — 고급. 기본값이면 사람이 알 필요가 없다.
   const outSel = el('select', { class: 'cxc-in' }) as HTMLSelectElement;
   outSel.append(el('option', { value: 'preset', text: '기본 — 이 앱에 맞는 방식으로(리브가 정합니다)' }));
-  outSel.append(el('option', { value: 'source', text: '자료로 저장 — 증류기가 골라 지식으로' }));
+  outSel.append(el('option', { value: 'source', text: '자료로 저장 — 증류할 때 골라 지식으로' }));
   outSel.append(el('option', { value: 'knowledge', text: '지식 직행 — 가져오는 즉시 지식으로' }));
   outSel.append(el('option', { value: 'both', text: '둘 다 — 원문을 남기면서 지식도' }));
   outSel.value = c?.output_mode ?? 'preset';
   const catIn = el('input', { type: 'text', class: 'cxc-in',
-    value: (c?.output_config?.target_category as string) ?? '', placeholder: '비우면 증류기(카테고리 붙이기)가 정합니다' }) as HTMLInputElement;
+    value: (c?.output_config?.target_category as string) ?? '', placeholder: '비우면 카테고리 붙이기 업무가 정합니다' }) as HTMLInputElement;
   const catField = F('지식 분류 고정', '지식 직행일 때, 만들어진 지식을 항상 이 분류에 넣습니다.', catIn);
   const syncCatVis = () => { catField.hidden = outSel.value !== 'knowledge' && outSel.value !== 'both'; };
   outSel.addEventListener('change', syncCatVis); syncCatVis();

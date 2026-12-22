@@ -50,11 +50,11 @@ export async function runClassifyKnowledgeHeadless(params: Record<string, unknow
       const one = await getClassifier(String(params.classifier));
       if (one && isHeld(one)) return AGENT_PAUSED;
       //  자동 정지 레인은 오류가 아니라 대기다(증류 전용 잡과 같은 규칙 — scheduler/actions/distill.ts).
-      if (one && isAutoDisabledLane(one)) return { status: "ok", summary: { skipped: `카테고리 붙이기 레인 '${String(params.classifier)}' 이 실행 계정의 자격 실패로 자동 정지됨 — 계정을 다시 연결한 뒤 관리탭에서 레인을 켜세요` } };
+      if (one && isAutoDisabledLane(one)) return { status: "ok", summary: { skipped: `카테고리 붙이기 업무 '${String(params.classifier)}' 이 실행 계정의 자격 실패로 자동 정지됨 — 계정을 다시 연결한 뒤 관리탭에서 업무를 켜세요` } };
       // 지정한 분류기가 꺼졌거나 사라졌으면 조용히 no-op — 잡이 헛돌지 않게(수집기 잡과 같은 규칙).
       //  #4194 — 폐지된 재분류 모드 레인도 같다(인박스가 빈다 — lanes.ts isActiveLane).
       if (one && isActiveLane(one)) targets = [one];
-      else return { status: "ok", summary: { skipped: `카테고리 붙이기 증류기 '${String(params.classifier)}' 가 없거나 꺼져 있음(또는 폐지된 재분류 모드)` } };
+      else return { status: "ok", summary: { skipped: `카테고리 붙이기 업무 '${String(params.classifier)}' 가 없거나 꺼져 있음(또는 폐지된 재분류 모드)` } };
     } else {
       //  #4194 — «켜진» 이 아니라 «일하는» 레인만(isActiveLane). 폐지된 재분류 레인을 세면 그 레인만 켜진 조직에서
       //   아래 기본 기준 폴백이 영영 안 돌고, 계정이 없으면 할 일도 없는 잡이 REQUESTER_MISSING 으로 차단기를 올린다.
@@ -66,7 +66,7 @@ export async function runClassifyKnowledgeHeadless(params: Record<string, unknow
 
   if (!targets.length && claiming) {
     if (await pausedAgent()) return AGENT_PAUSED;
-    return { status: "ok", summary: { skipped: "일하는 카테고리 붙이기 레인이 없고, 실행 계정의 자격 실패로 자동 정지된 레인이 그 몫을 맡고 있어 기본 기준 폴백을 돌리지 않음 — 계정을 다시 연결한 뒤 관리탭에서 레인을 켜세요" } };
+    return { status: "ok", summary: { skipped: "일하는 카테고리 붙이기 업무가 없고, 실행 계정의 자격 실패로 자동 정지된 업무가 그 몫을 맡고 있어 기본 기준 폴백을 돌리지 않음 — 계정을 다시 연결한 뒤 관리탭에서 업무를 켜세요" } };
   }
 
   if (targets.length) {

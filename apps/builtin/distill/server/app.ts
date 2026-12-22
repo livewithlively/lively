@@ -40,7 +40,7 @@ async function onCollectorSaved({ preset, actor }: EventPayload<"collector.saved
   const ensure = preset === "figma" ? ensureFigmaCommentsDistiller : preset === "zotero" ? ensureZoteroPapersDistiller : null;
   if (!ensure) return;
   try { await ensure({ actor, source: "collector-upsert" }); }
-  catch (err) { lively.log.warn(`${preset} 증류기 준비 실패(무시) — org_distill_duty_${preset}_ensure 로 다시 시도할 수 있다`, { err }); }
+  catch (err) { lively.log.warn(`${preset} 증류 업무 준비 실패(무시) — org_distill_duty_${preset}_ensure 로 다시 시도할 수 있다`, { err }); }
 }
 
 async function onWelcomeCategories({ actor, created, drawers, cadence }: EventPayload<"welcome.categories">): Promise<void> {
@@ -48,11 +48,11 @@ async function onWelcomeCategories({ actor, created, drawers, cadence }: EventPa
   //   카테고리를 하나도 안 만든 사람에게는 켜지 않는다 — 승인한 적이 없다. 실패해도 처음 설정은 끝난다. 나중에 관리 화면에서 켤 수 있다.
   if (created) {
     try { await ensureLocalFilesDistiller({ enable: true, actor, requester: actor, source: "welcome" }); }
-    catch (err) { lively.log.warn("처음 설정에서 로컬 증류기를 켜지 못했습니다", { err }); }
+    catch (err) { lively.log.warn("처음 설정에서 로컬 증류 업무를 켜지 못했습니다", { err }); }
   }
   //  레인 뼈대(#1631) — 카테고리(만든 것 + 이미 있던 것)마다 꺼진 증류기 초안과 나머지를 받는 레인 하나. 리브(2턴)가 표본을 읽고 이 초안을 채운다.
   try { await applyLaneSkeleton({ drawers, cadence, actor }); }
-  catch (err) { lively.log.warn("처음 설정에서 레인 뼈대를 만들지 못했습니다", { err }); }
+  catch (err) { lively.log.warn("처음 설정에서 업무 뼈대를 만들지 못했습니다", { err }); }
 }
 
 /** 업무 도구는 예전에 «증류기» 도구였다. 옛 이름으로 부르는 스킬과, 옛 이름으로 저장된 도구 설정을 계속 받는다(옛 이름은 새 이름으로 읽는다). */
