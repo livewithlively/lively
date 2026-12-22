@@ -28,6 +28,16 @@ export function blockMessageOf(raw: unknown): string | null {
   return typeof p.block_message === "string" && p.block_message.trim() ? p.block_message : "이번 주 컴퓨팅 크레딧을 다 썼습니다.";
 }
 
+/**
+ * 계정 서버의 답 → 컴퓨팅 크레딧 1배의 기준이 되는 세션 메모리(MiB)(순수, #6705).
+ *  크레딧을 쓰지 않는 워크스페이스(plan 이 null)거나 이 칸을 모르는 옛 계정 서버면 null 이고, 그때는 차감 속도를 말하지 않는다.
+ */
+export function creditBaseOf(raw: unknown): number | null {
+  const plan = raw && typeof raw === "object" ? (raw as { plan?: unknown }).plan : null;
+  const mb = plan && typeof plan === "object" ? (plan as { session_base_mem_mb?: unknown }).session_base_mem_mb : null;
+  return typeof mb === "number" && Number.isFinite(mb) && mb > 0 ? mb : null;
+}
+
 async function askCp(t: PushRelayTarget): Promise<unknown> {
   const res = await fetch(`${t.base}${PLAN_PATH}`, {
     method: "POST",
@@ -66,6 +76,25 @@ export function createPlanGate(d: PlanGateDeps): () => Promise<void> {
     openUntil.set(t.slug, d.now() + ttl);
   };
 }
+
+/** 크레딧 1배의 기준을 기억하는 시간. 운영이 가끔 바꾸는 값이라 자원을 조회할 때마다 묻지 않는다. 못 물은 답은 짧게만 기억한다. */
+export const CREDIT_BASE_TTL_MS = 5 * 60_000;
+/** 이 워크스페이스에서 크레딧 1배의 기준이 되는 세션 메모리(MiB). 못 물으면 null 이다 — 표시용이라 던지지 않는다. */
+export function createCreditBase(d: PlanGateDeps): () => Promise<number | null> {
+  const known = new Map<string, { mb: number | null; until: number }>();
+  return async () => {
+    const t = await d.target();
+    if (!t) return null;
+    const hit = known.get(t.slug);
+    if (hit && d.now() < hit.until) return hit.mb;
+    let mb: number | null = null, ttl = CREDIT_BASE_TTL_MS;
+    try { mb = creditBaseOf(await d.ask(t)); } catch { ttl = PLAN_OPEN_TTL_MS; }
+    if (known.size >= CACHE_MAX) known.clear();
+    known.set(t.slug, { mb, until: d.now() + ttl });
+    return mb;
+  };
+}
+export const computeCreditBase = createCreditBase({ target: pushRelayTarget, ask: askCp, now: Date.now });
 
 /** 지금 이 워크스페이스가 새 클라우드 컨테이너를 띄워도 되나 — 안 되면 402 를 던진다. */
 export const assertCloudCompute = createPlanGate({ target: pushRelayTarget, ask: askCp, now: Date.now });
