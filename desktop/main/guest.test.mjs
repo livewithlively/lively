@@ -142,7 +142,7 @@ const until = async (f, what = String(f)) => { for (const end = Date.now() + 30_
 const settle = () => new Promise((r) => setTimeout(r, 60));
 function guestOn(m, o = {}) {
   const dir = o.dir ?? tmp(), reports = [], calls = []; let at = 1_000_000;
-  const g = createGuest({ dir, runner: "/runner", release: o.release === undefined ? release() : o.release, ...HERE, run: m.run, request: o.request ?? server(), deviceName: () => "내 맥", pause: async () => {}, now: () => at, idleMs: 600_000, addresses: () => m.addresses ?? ["192.168.0.7"], onFirstReady: o.onFirstReady, onRestart: o.onRestart, log: (x) => { (m.said ??= []).push(x); },
+  const g = createGuest({ dir, runner: "/runner", release: o.release === undefined ? release() : o.release, ...HERE, run: m.run, request: o.request ?? server(), deviceName: () => "내 맥", pause: async () => {}, now: () => at, idleMs: 600_000, addresses: () => m.addresses ?? ["192.168.0.7"], onFirstReady: o.onFirstReady, onRestart: o.onRestart, edition: o.edition, log: (x) => { (m.said ??= []).push(x); },
     api: async (method, path, body) => { calls.push([method, path, body]); const e = o.fail?.(method, path, body); if (e) throw Object.assign(Error("서버"), { status: e }); if (path === "/api/ui/nodes/guest") return { node: `guest-${calls.length}`.replace(/\d+$/, "1"), token: "비밀", member: "kim", workspace: { id: "w", slug: "acme" } }; if (path.endsWith("/guest")) { reports.push(`${body.state}${body.reason ? `/${body.reason}` : ""}`); return { ok: true, ...(o.online ? { online: o.online(reports.length) } : {}) }; } return {}; } });
   return { g, dir, reports, calls, pass: (ms) => { at += ms; }, settings: () => JSON.parse(readFileSync(join(dir, "settings.json"), "utf8")) };
 }
@@ -211,6 +211,16 @@ test("새 판이 켜지지 않으면 ★ 전에 켜지던 판으로 돌아가고
   await b.g.setAccount(KIM); await until(() => existsSync(join(a.dir, "files", "2026.2-1", "release.json"))); m.take();
   assert.equal(await b.g.wake(), true); assert.match(m.log.filter((l) => l[0] === "켬").at(-1)[1], /2026\.1-1/); assert.equal(b.settings().bad, "2026.2-1"); assert.equal(b.g.state().state, "ready");
   await b.g.disable(); s.hits.length = 0; broken = false; assert.equal(await b.g.enable(), true); await until(() => existsSync(join(a.dir, "files", "2026.2-1", "release.json"))); assert.equal(b.settings().bad, undefined);
+});
+test("켜지지 않던 판도 ★ 앱이 새로워지면 한 번 더 해 본다 · 앱이 그대로면 다시 받지 않는다", async () => {
+  let broken = true; const m = machine({ boot: (_, q) => !(broken && q.kernel.includes("2026.2-1")) }), a = await ready(m); await a.g.quit(); const next = { ...BODY, vmlinuz: Buffer.from("새 커널") }, s = server(next);
+  const on = (edition) => guestOn(m, { dir: a.dir, release: release("2026.2-1", next), request: s, edition }), got = () => existsSync(join(a.dir, "files", "2026.2-1", "release.json")), last = () => /2026\.\d/.exec(m.log.filter((l) => l[0] === "켬").at(-1)[1])[0];
+  const b = on("1.0"); await b.g.setAccount(KIM); await until(got); assert.equal(await b.g.wake(), true); assert.equal(last(), "2026.1"); await b.g.quit(); s.hits.length = 0; broken = false;
+  const c = on("1.0"); await c.g.setAccount(KIM); assert.equal(await c.g.wake(), true); assert.equal(last(), "2026.1"); await settle(); assert.deepEqual(s.hits, [], "켜지지 않던 판을 또 받는다"); await c.g.quit();
+  const d = on("1.1"); await d.g.setAccount(KIM); await until(got, "앱이 새로워졌는데 다시 받지 않는다"); assert.equal(await d.g.wake(), true); assert.equal(last(), "2026.2");
+});
+test("새로 푼 판은 한 번 불러 둔다 ★ 있던 판이면 하지 않는다 · 잘 안 돼도 준비는 된 것이다", async () => {
+  const dir = tmp(), called = [], firstRun = async (at) => { called.push(at); throw Error("백신이 막았다"); }, o = { dir, release: release(), request: server(), firstRun }; const at = await ensureRelease(o); assert.deepEqual(called, [at]); assert.ok(await haveRelease(dir, release().version)); await ensureRelease(o); assert.equal(called.length, 1);
 });
 test("설정 단계에서 실패해도 ★ 쓰던 판으로 돌아간다 · 쓰던 판도 켜지지 않으면 새 판의 잘못으로 적지 않는다", async () => {
   const m = machine(), a = await ready(m); await a.g.quit(); const next = { ...BODY, vmlinuz: Buffer.from("새 커널") }, b = guestOn(m, { dir: a.dir, release: release("2026.2-1", next), request: server(next) });
