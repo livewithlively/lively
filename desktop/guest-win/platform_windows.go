@@ -32,7 +32,8 @@ func feature(n uintptr) bool { r, _, _ := isProcessorFeaturePresent.Call(n); ret
 func cpuid(leaf uint32) (eax, ebx, ecx, edx uint32)
 
 // hyperV 는 이 윈도우가 이미 하이퍼바이저 위에서 주인으로 돌고 있는지 CPU 에 묻는다. 메모리 무결성, WSL2, Hyper-V 를 쓰는 컴퓨터가 그렇다.
-//  가상 머신 안의 윈도우도 하이퍼바이저가 있다고 답하므로, 다른 가상 머신을 만들 권한(CreatePartitions)까지 본다.
+//
+//	가상 머신 안의 윈도우도 하이퍼바이저가 있다고 답하므로, 다른 가상 머신을 만들 권한(CreatePartitions)까지 본다.
 func hyperV() bool {
 	if _, _, ecx, _ := cpuid(1); ecx&(1<<31) == 0 {
 		return false
@@ -160,16 +161,16 @@ func enablePlatform() int {
 }
 
 type shellExecuteInfo struct {
-	size                         uint32
-	mask                         uint32
-	hwnd                         uintptr
-	verb, file, params, dir      *uint16
-	show                         int32
-	instApp, idList              uintptr
-	class                        *uint16
-	hkeyClass                    uintptr
-	hotKey                       uint32
-	icon, process                uintptr
+	size                    uint32
+	mask                    uint32
+	hwnd                    uintptr
+	verb, file, params, dir *uint16
+	show                    int32
+	instApp, idList         uintptr
+	class                   *uint16
+	hkeyClass               uintptr
+	hotKey                  uint32
+	icon, process           uintptr
 }
 
 // requestPlatform 은 윈도우의 관리자 확인 창을 띄운다. 사람이 거절하면 아무것도 바꾸지 않는다.
