@@ -23,7 +23,7 @@ const isFile=(u:string)=>u.startsWith("file:"), isRepo=(u:string)=>u.startsWith(
 export const pathOf=(u:string)=>u.slice(5);
 export const blank=(at:string):Held=>({seen:{},open:[],at});
 // 따로 둔 파일이 이보다 많으면 하나씩 세지 않고 폴더째 담지 않은 것으로 둔다. 돌아올 때 겹쳤다고 더 묻게 될 뿐 잃는 것은 없다.
-const OPEN_MAX=200;
+export const OPEN_MAX=200;
 
 export const vectorOf=(s:Seen,u:string):Vector=>s[u] ?? (isFile(u) ? s[LOOSE] : undefined) ?? {};
 const join=(a:Vector,b:Vector):Vector=>{ const out={...a}; for (const [p,n] of Object.entries(b)) out[p]=Math.max(out[p]??0,n); return out; };

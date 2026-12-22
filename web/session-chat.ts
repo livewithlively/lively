@@ -461,11 +461,11 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
   //   뷰어 할 수 있는게 있으면 좋겠는데") — 칸 셸의 머리줄에서 곁칸의 자료 칸을 켠다(폰: 오른쪽 서랍이 열린다). 종전엔 폰에서
   //   자료로 가는 입구가 맨 윗줄의 [타임라인] 단추뿐이었고, 그 이름으론 아무도 자료를 거기서 찾지 않았다.
   //   위 [파일](onToggleFiles)은 팝아웃(우패널) 것이라 둘이 같이 뜨지 않는다.
-  const filesGoBtn = el('button', { class: 'btn-text sc-act sc-act-files', type: 'button', title: '이 세션의 자료를 우측 사이드바에서 봅니다. 세션이 만든 파일을 보고 내려받아요.',
+  const filesGoBtn = el('button', { class: 'btn-text sc-act sc-act-files', type: 'button', title: '이 세션의 자료를 엽니다', 'aria-label': '세션 자료 열기',
     onclick: () => { if (opts.onOpenFiles) opts.onOpenFiles(); } },
     sv('svg', { viewBox: '0 0 24 24', class: 'sc-act-ic', 'aria-hidden': 'true' },
       sv('path', { d: ICONS.folder })),   // #4233 — 우측 사이드바 「자료」 탭과 같은 둥근 폴더(원준 2026-10-04)
-    el('span', { text: opts.filesLabel || '자료' })) as HTMLButtonElement;
+    el('span', { class: 'sc-files-label', text: opts.filesLabel || '자료' })) as HTMLButtonElement;
   //  #4443 [붙은 앱](원준 10-08 «이런 곁칸도 모바일에서 좀 대응되게»). 폰에서 붙은 앱으로 가는 길이 [자료] → 서랍의 탭 하나뿐이었다.
   //   붙은 목록이 오면 그 앱의 아이콘 · 이름으로 선다(여럿이면 «앱 n개»). 넓은 폭에선 CSS 가 숨긴다(36-chat.css .sc-act-app).
   const appDoor = opts.appDoor;
@@ -622,11 +622,12 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
   //  ⚠ fixPair(연결 칩 · 화면 복구)는 **큰 머리일 때만** 여기 — 작은 머리는 headR 에 이미 들어 있고, el() 이 자식을 **옮기므로** 여기 넣으면
   //   붙지 않는 subEl 로 떨어져 칩이 DOM 에서 사라진다(scripts/term-warm-runtime.test.mjs W18 이 잡았다).
   const subEl = el('div', { class: 'sc-sub' }, subLead, subSep, subActs, ...(opts.bigHead ? [fixPair] : []), metaEl);
+  const phoneHeadMq = window.matchMedia('(max-width: 640px)');
   const wideMq = opts.bigHead && typeof window.matchMedia === 'function' ? window.matchMedia('(min-width: 901px)') : null;
   const leadParts = (): HTMLElement[] => [opts.onOpenFiles ? filesGoBtn : null, appGoBtn].filter((n): n is HTMLButtonElement => !!n);
   const sessActs = (): HTMLElement[] => [duoBtn, forkBtn, moveBtn].filter((n): n is HTMLButtonElement => !!n);
   function placeHead(): void {
-    if (!wideMq) return;
+    if (!wideMq) { if (phoneHeadMq.matches) head.append(fixPair); else headR.insertBefore(fixPair, moreBtn); return; }
     if (wideMq.matches) { subLead.append(facesEl, ...leadParts()); subActs.append(...sessActs()); headR.insertBefore(fixPair, moreBtn); }
     else {
       topRow.insertBefore(facesEl, chatBadge);
@@ -634,7 +635,9 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
       for (const b of sessActs()) headR.insertBefore(b, moreBtn);
       subEl.insertBefore(fixPair, metaEl);
     }
+    if (phoneHeadMq.matches) head.append(fixPair);
   }
+  phoneHeadMq.addEventListener('change', placeHead);
   wideMq?.addEventListener('change', placeHead);
   const head = el('div', { class: 'sc-head' + (opts.bigHead ? ' sc-head--big' : ''), 'data-ctx': 'session', 'data-sid': first.id },
     opts.bigHead
@@ -1740,8 +1743,8 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
     if (m && m.type === 'lively-term-composer') { wrap.classList.toggle('sc-kb', !!m.focus); return; }
     if (!m || m.type !== 'lively-term-status') return;
     if (!termReady) { termReady = true; const q = termQueue; termQueue = []; for (const c of q) termSend(c.cmd, c.text); }
-    termStatusEl.textContent = String(m.text || '');
-    termStatusEl.title = termStatusEl.textContent;   // 좁은 칸에선 …로 줄어든다(36-chat.css #5319) — 손을 얹으면 전체 글
+    termStatusEl.textContent = matchMedia('(max-width: 640px)').matches && m.cls === 'err' ? '연결 끊김 · 다시 연결 중' : String(m.text || '');
+    termStatusEl.title = String(m.text || '');   // 좁은 칸에선 …로 줄어든다(36-chat.css #5319) — 손을 얹으면 전체 글
     termStatusEl.className = 'sc-termstat' + (m.cls ? ' ' + String(m.cls).replace(/[^a-z]/g, '') : '');
     const stCls = m.cls ? String(m.cls).replace(/[^a-z]/g, '') : '';
     //  #4794 — 숨겨 붙이는 동안 액자가 «끝났다»(end — 종료 배너)를 말하면 기다리지 않고 터미널로 넘긴다(그 배너를 봐야 한다 · 종전 화면).
@@ -2094,8 +2097,8 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
     panel.append(
       el('header', { class: 'v2me-h' },
         el('div', { class: 'v2me-h-txt' },
-          el('div', { class: 'v2me-h-name', text: (no > 0 ? '#' + no + ' ' : '') + nm }),
-          target.projectName ? el('div', { class: 'v2me-h-sub', text: target.projectName }) : null),
+          el('div', { class: 'v2me-h-name', text: (no > 0 && !matchMedia('(max-width: 640px)').matches ? '#' + no + ' ' : '') + nm }),
+          target.projectName ? el('div', { class: 'v2me-h-sub sc-settings-sub', text: target.projectName }) : null),
         el('button', { class: 'v2me-x', type: 'button', 'aria-label': '닫기', title: '닫기 (Esc)', onclick: close },
           sv('svg', { viewBox: '0 0 24 24', class: 'v2me-x-ic', 'aria-hidden': 'true' },
             sv('path', { d: 'M6 6l12 12' }), sv('path', { d: 'M18 6 6 18' })))),
@@ -4099,7 +4102,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
     viewMode() { return viewNow(); },
     reshown() { reshown(); },
     revivedHere() { return !destroyed && revivedAt > 0 && Date.now() - revivedAt < REVIVE_TRUST_MS && !goneByFrame; },
-    destroy() { destroyed = true; window.clearTimeout(placeTimer); if (termHold !== null) clearTimeout(termHold); endTermWarm(false); offSessInput(); if (pollTimer) clearTimeout(pollTimer); olderAuto.destroy(); stopWatchOutbox(); offEvents(); shownWatch.stop(); offViewers(); offAppDoor?.(); wideMq?.removeEventListener('change', placeHead); duoClose?.(); live?.destroy(); tasksDock?.destroy(); window.removeEventListener('message', onTermMsg); window.removeEventListener('resize', syncTermSafeArea); view.destroy(); },
+    destroy() { destroyed = true; window.clearTimeout(placeTimer); if (termHold !== null) clearTimeout(termHold); endTermWarm(false); offSessInput(); if (pollTimer) clearTimeout(pollTimer); olderAuto.destroy(); stopWatchOutbox(); offEvents(); shownWatch.stop(); offViewers(); offAppDoor?.(); wideMq?.removeEventListener('change', placeHead); phoneHeadMq.removeEventListener('change', placeHead); duoClose?.(); live?.destroy(); tasksDock?.destroy(); window.removeEventListener('message', onTermMsg); window.removeEventListener('resize', syncTermSafeArea); view.destroy(); },
   };
 }
 

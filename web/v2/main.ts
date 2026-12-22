@@ -699,7 +699,7 @@ export async function bootV2(): Promise<void> {
       webTopbar.append(mobile.asideBtn);
       //  #5615 폰 맨 윗줄 — 왼쪽 끝 워크스페이스 타일, 오른쪽 종. 자리는 CSS order 가 정한다(50-mobile.css). 폰 밖에선 둘 다 숨는다.
       //  #5820 [모든 앱] — 아래 탭 바를 걷었다. 홈 · 세션 목록 · 프로젝트 · 위키 · 나 는 이 단추가 여는 앱 찾기 맨 위 「바로가기」 줄에 있다.
-      webTopbar.append(mobile.wsBtn, mobile.appsBtn, mobile.bellBtn);
+      webTopbar.append(mobile.wsBtn, mobile.appsBtn, mobile.profileBtn);
     }
     if (titlebar) titlebar.host.prepend(mobile.menuBtn); else webTopbar?.prepend(mobile.menuBtn);
     //  #5581 — 미리보기 안이면 «미리보기» 표시와 [워크스페이스로 돌아가기]. 브라우저는 창 맨 위 띠, 데스크톱 앱은 타이틀바 줄 안의 알약(preview-strip.ts).

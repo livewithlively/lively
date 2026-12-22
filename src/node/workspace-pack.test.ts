@@ -48,8 +48,9 @@ async function tapped<T>(tap:Tap,fn:()=>Promise<T>):Promise<T> {
 }
 
 const sha=(data:string|Buffer)=>createHash("sha256").update(data).digest("hex");
+// 시험이 만드는 저장소에는 이 컴퓨터의 시스템 설정(git-lfs가 까는 필터와 훅 등)이 걸리지 않게 한다. 옮기는 쪽은 그대로 둔다.
 function git(cwd:string,...args:string[]):Promise<string> {
-  return new Promise((done,fail)=>cp.execFile("git",args,{cwd,maxBuffer:2**28,encoding:"utf8"},(e,out,err)=>e ? fail(Error(args.join(" ")+"\n"+err)) : done(out)));
+  return new Promise((done,fail)=>cp.execFile("git",args,{cwd,maxBuffer:2**28,encoding:"utf8",env:{...process.env,GIT_CONFIG_NOSYSTEM:"1"}},(e,out,err)=>e ? fail(Error(args.join(" ")+"\n"+err)) : done(out)));
 }
 const rev=async(cwd:string,name="HEAD")=>(await git(cwd,"rev-parse",name)).trim();
 const commit=async(repo:string,message:string)=>{ await git(repo,"add","-A"); await git(repo,"commit","-qm",message); };
@@ -417,6 +418,8 @@ test("이어받을 때 저장소도 양쪽에서 바뀌었으면 여기 것을 �
   const aside="이어받은 파일 2026-12-22 18.30", r=await w.apply(b,p2,p1b,{aside}); assert.deepEqual([r.conflicts,r.aside,r.kept,r.placed],[[],["repo/"],["없앨 것"],true]);
   // 커밋과 고친 것이 모두 있고, 가지 이름만 새것이다. 여기 저장소에 붙은 작업 폴더라 그 가지를 바로 병합할 수 있다.
   const twin=join(b.root,aside,"repo"), branch=r.branches!.repo!; assert.match(branch,/^project\/1-[0-9a-f]{6}$/); assert.deepEqual(await view(rb),mine); assert.deepEqual(await view(twin),{...await view(ra),branch:branch+"\n"}); assert.equal(await read(b.root,"없앨 것/여기만"),"x");
+  // 안내한 대로 지우려 하면, 옮기지 않은 수정이 남아 있을 때 git이 지우지 않는다.
+  await assert.rejects(git(rb,"worktree","remove",twin)); assert.ok(existsSync(join(twin,"새것")));
   assert.equal(await realpath((await git(twin,"rev-parse","--path-format=absolute","--git-common-dir")).trim()),await realpath(join(b.base,".git"))); assert.equal((await git(rb,"merge-base",branch,"HEAD")).trim(),(await git(ra,"rev-parse","HEAD~1")).trim());
   const look=()=>listing(b.root,{stamps:true,skip:/^\.lively/}), once=await look(), again=await w.apply(b,p2,p1b,{aside}); assert.deepEqual([again.aside,again.written,again.placed],[["repo/"],0,true]); assert.deepEqual(await look(),once);
 });
@@ -429,6 +432,9 @@ test("한꺼번에 이어받는 세션들이 같은 것을 저마다 따로 두�
   const one=await w.apply(b,pA,p1,{aside:"따로 하나"}); assert.deepEqual([one.aside,one.at],[["repo/","글"],undefined]); const kept=await view(join(b.root,"따로 하나/repo"));
   const two=await w.apply(b,pB,p1,{aside:"따로 둘",spots:spots(pA,"따로 하나")}); assert.deepEqual([two.conflicts,two.aside,two.at,two.placed],[[],["repo/","글"],{"repo/":"따로 하나/repo","글":"따로 하나/글"},true]);
   assert.deepEqual([existsSync(join(b.root,"따로 둘")),await read(b.root,"따로 하나/글"),await read(b.root,"글")],[false,"저쪽 둘","여기"]); assert.deepEqual(await view(join(b.root,"따로 하나/repo")),{...await view(ra),branch:kept.branch}); assert.deepEqual(await view(rb),mine);
+  // 사람이 따로 둔 폴더에서 다른 가지로 바꿔 쓰고 있으면 그 가지를 옮기지 않고 새로 둔다.
+  const spare=join(b.root,"따로 하나/repo"), was=(await git(spare,"rev-parse","HEAD")).trim(); await git(spare,"checkout","-q","-b","사람의-가지"); const moved=await w.apply(b,pB,p1,{aside:"따로 가지",spots:spots(pB,"따로 하나")});
+  assert.deepEqual([moved.at,(await git(spare,"rev-parse","사람의-가지")).trim(),existsSync(join(b.root,"따로 가지/repo"))],[{"글":"따로 하나/글"},was,true]); await git(spare,"checkout","-q",kept.branch.trim()); await git(rb,"worktree","remove","--force",join(b.root,"따로 가지/repo")); await put(b.root,{"따로 가지":null});
   // 같은 판이 또 오면 쓸 것이 없고, 저쪽에서 그 자리를 지웠다고 해도 남는다. 사람이 따로 둔 것을 고쳤으면 덮지 않고 새로 둔다.
   const base={...pB,manifest:{...pB.manifest,files:[...p1.manifest.files,{...pB.manifest.files[0]!,path:"따로 하나/글"}],repos:[...p1.manifest.repos,{...pB.manifest.repos[0]!,path:"따로 하나/repo",branch:kept.branch.trim()}]}};
   const same=await w.apply(b,pB,base,{aside:"따로 셋",spots:spots(pB,"따로 하나")}); assert.deepEqual([same.written,same.removed,same.placed,await read(b.root,"따로 하나/글"),existsSync(join(b.root,"따로 하나/repo/a.txt"))],[0,0,true,"저쪽 둘",true]);
@@ -1267,7 +1273,8 @@ test("깨진 블롭과 이동 응답은 받지 않고, 잠깐의 실패는 다�
 test("자리를 정해 주지 않으면 그 계정의 홈을 쓰고, 등록된 저장소는 공용 클론에서 되살린다",async t=>{
   // 게이트웨이가 그 사람의 계정이나 세션 컨테이너 안에서 돌릴 때의 모양이다.
   const w=await world(t), s=await central(t), a=await w.machine("a"), b=await w.machine("b"), home=join(w.dir,"집"), was=process.env.HOME; await w.worktree(a); await put(a.root,{"f":"내용"});
-  process.env.HOME=home; t.after(()=>{ process.env.HOME=was; });
+  // 이 파일의 시험은 한 프로세스에서 함께 돈다. 홈을 바꾸는 동안 다른 시험의 git이 이름을 잃지 않게 설정을 함께 둔다.
+  await mkdir(home,{recursive:true}); await copyTree(join(was!,".gitconfig"),join(home,".gitconfig")); process.env.HOME=home; t.after(()=>{ process.env.HOME=was; });
   const api={url:s.url,headers}, sent=await runPackJob({op:"push",root:a.root,...api,session:"box-1",origins:[plainOrigin(w.origin)]}); assert.equal(sent.ok,true,JSON.stringify(sent)); assert.ok(existsSync(join(home,".lively","exec","pack","box-1.json")));
   const none=await runPackJob({op:"pull",root:b.root,...api,session:"box-2",clones:{repo:{name:"app",url:join(w.dir,"없는 저장소")}}}); assert.deepEqual([none.code,none.path],["repo-access","repo"]);
   await put(home,{".lively/work-roots":"# 첫 줄은 설명이다\n"+join(home,"일")+"\n"});
