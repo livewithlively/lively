@@ -413,7 +413,9 @@ async function deliverLoop(sessionId: string): Promise<void> {
   const tracked = gatewayCapability("trackedSession");
   const at = await tracked?.at(sessionId).catch(() => null);
   if (at === "moving") return;
-  if (tracked && at) return tracked.deliver(sessionId, at.node);
+  //  맡겨 두지 않은 세션(at 이 null)도 옮긴 적이 있으면 그 컴퓨터에 있다 — 옮기는 사이 쌓인 말을 그리로 전한다.
+  const node = at ? at.node : await tracked?.movedTo(sessionId).catch(() => null);
+  if (tracked && node) return tracked.deliver(sessionId, node);
   // 돌기 전에 **내 세션의** 죽은 잔재부터 되살린다(#2244) — 매니지드에는 전역 스윕이 없다(recoverStaleSending 머리말).
   //  실패는 삼킨다: 회수가 안 돼도 아래 queued 처리는 계속돼야 한다(회수는 보조 축이지 전제가 아니다).
   await recoverStaleSending(sessionId).catch((e) => logger.warn({ err: e, sessionId }, "outbox: 잔재 회수 실패(비치명)"));

@@ -10,7 +10,7 @@ import { portableTransferBackend } from "../../dist/agent-runtime/portable-trans
 import { transfers } from "../../dist/agent-runtime/turn-transfer.js";
 import { sha256, versionOf } from "../../dist/agent-runtime/transfer-artifacts.js";
 import { bindTransferBackend, cancelTransfer, placeStatus, moveBeside, recoverTransfers, requestRespec, requestTransfer, takeOver, transferAtBoundary } from "../../dist/agent-runtime/transfer-control.js";
-import { attemptCanWrite, askedSessionEffect, beginSessionEffect, closeTurnEffects, departures, endSessionEffect, inputClosed, lastTransfer, movedRuns, replayedEffects, transferJournal } from "../../dist/agent-runtime/turn-transfer-store.js";
+import { attemptCanWrite, askedSessionEffect, beginSessionEffect, closeTurnEffects, departures, endSessionEffect, inputClosed, lastTransfer, moveNote, movedRuns, replayedEffects, transferJournal } from "../../dist/agent-runtime/turn-transfer-store.js";
 import { grantLease, lastConfirmed, leaseOf, noteLease, overdueLeases, renewLeases } from "../../dist/agent-runtime/execution-lease.js";
 import { beginFiles, blobFor, filesMerged, filesPlaced, issueTicket, localFiles, manifestFor, openTicket, putBlob, saveManifest } from "../../dist/agent-runtime/transfer-files.js";
 import { currentWorkspaceId } from "../../dist/agent-runtime/ports.js";
@@ -291,6 +291,9 @@ const cases={
     const w=await world({project:null});
     await w.go(w.mac); await w.until(async()=>await w.stage()==="running","맥에서 재개");
     assert.equal((await lastTransfer(w.id)).checkpoint.files,NO_FILES); assert.equal(w.mac.disk.size,0); assert.ok(!w.central.log.includes("files"));
+    // 평소에 임대를 두지 않는 세션이다. 옮기려고 둔 것을 도착한 뒤에도 남기면, 연결이 끊길 때 이어받지도 못하면서 멈추기만 한다.
+    await w.until(async()=>!await leaseOf(w.id),"임대 거둠"); await w.go(w.pc); await w.until(async()=>w.where().join()==="pc" && !await leaseOf(w.id),"윈도우에서 재개");
+    const v=await world(); await v.go(v.mac); await v.until(async()=>(await moveNote((await lastTransfer(v.id)).id))?.told,"맥에서 재개"); assert.equal((await leaseOf(v.id))?.revoked,false,"이어받을 세션은 그대로 둔다");
   },
   "대화 곁의 파일도 함께 가고, 하나라도 없으면 옮기지 않는다":async()=>{
     const w=await world(), s=w.central.alive(w.id), big=Buffer.from("긴 결과"), sub=Buffer.from("{}\n");
