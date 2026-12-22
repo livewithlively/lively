@@ -58,6 +58,11 @@ const { switchAgentRecord } = await import(`${D}/capabilities/record-switch.js`)
 const { sessionAgentCapabilities } = await import(`${D}/capabilities/session-agent.js`);
 const { ensureDefaultAgent, readDefaultAgent, sweepDefaultAgent, DEFAULT_AGENT_REVIEWER } = await import(`${D}/v6/record/default-agent.js`);
 const { ensureAgentMember } = await import(`${D}/v6/record/agent-member.js`);
+const { agentAvatar } = await import(`${D}/v6/record/agent-avatar.js`);
+const { raster } = await import(`${D}/messenger/slack/profile.js`);
+const face = fs.readFileSync(path.join(REPO, "public/media/liv-mascot.webp"));
+const photo = async key => one(`SELECT m.avatar, m.version FROM org_member m JOIN agent a ON m.id=a.member_id WHERE a.key=$1`, [key]);
+const hasFace = async key => raster((await photo(key))?.avatar)?.bytes.equals(face);
 const record = await import(`${D}/v6/record/index.js`);
 setToolCandidates(buildToolCandidates());
 
@@ -118,6 +123,23 @@ try {
   chk("D2 에이전트 구성원 — 사람도 관리자도 아닌 자기 신원", member?.kind === "agent" && member.state === "active" && member.display_name === "리브" && !member.scopes.includes("admin") && member.role !== "admin", member);
 
   // ── D3 ──
+  chk("D2 기본 리브의 슬랙 사진이 홈페이지 원본과 같다", await hasFace(liv.key));
+  await sql("UPDATE org_member SET avatar=$1 WHERE id=$2", [agentAvatar(liv.key), liv.member_id]);
+  await sweepDefaultAgent();
+  chk("D3 예전 자동 생성 사진을 교체한다", await hasFace(liv.key));
+  const v = (await photo(liv.key)).version;
+  await sweepDefaultAgent();
+  chk("D3 같은 사진으로 다시 쓰지 않는다", (await photo(liv.key)).version === v);
+  const chosen = agentAvatar("manual");
+  await sql("UPDATE org_member SET avatar=$1 WHERE id=$2", [chosen, liv.member_id]);
+  await sweepDefaultAgent();
+  chk("D3 개인이 고른 사진은 그대로 둔다", (await photo(liv.key)).avatar === chosen);
+  await sql("UPDATE org_member SET avatar=NULL, avatar_char='L' WHERE id=$1", [liv.member_id]);
+  await sweepDefaultAgent();
+  chk("D3 직접 지정한 이니셜은 유지한다", (await photo(liv.key)).avatar === null);
+  await sql("UPDATE org_member SET avatar_char=NULL WHERE id=$1", [liv.member_id]);
+  await sweepDefaultAgent();
+  chk("D3 기존 기본 에이전트의 빈 사진도 채운다", await hasFace(liv.key));
   const before3 = await counts();
   for (let i = 0; i < 5; i++) await ensureDefaultAgent();
   chk("D3 되풀이 — 그대로 하나", same(await counts(), before3) && (await readDefaultAgent()).key === liv.key, await counts());
@@ -139,6 +161,7 @@ try {
     crons: await sql(`SELECT id, cron_expr, enabled, params, version FROM org_cron WHERE id LIKE 'agent:%' ORDER BY id`), feedback: await sql(`SELECT * FROM agent_feedback ORDER BY id`) });
   const before5 = await snap();
   const d5 = await ensureDefaultAgent();
+  chk("D5 이름과 식별자가 겹쳐도 기본 에이전트만 홈페이지 사진을 쓴다", await hasFace("liv-default") && (await photo("liv")).avatar === agentAvatar("liv") && (await photo("helper")).avatar === agentAvatar("helper"));
   chk("D5 사람이 쓰는 key — 기본은 다른 key 로 생긴다", d5.done === "created" && d5.agent.key === "liv-default" && d5.agent.name === "리브", d5);
   chk("★ D5 · D6 사람이 만든 에이전트(같은 key 후보 · 같은 이름 · 리듬이 있는 운영 에이전트)는 정의 · 신원 · 리듬 · 피드백이 그대로다", same(await snap(), before5), { before: before5.agents.length });
 
@@ -149,6 +172,7 @@ try {
   await ensureAgentMember(await row("team-agent"));
   const before7 = { a: await row("team-agent"), c: await counts() };
   const d7 = await ensureDefaultAgent();
+  chk("D7 온보딩에서 만든 에이전트도 기본으로 지정되는 즉시 사진이 바뀐다", await hasFace("team-agent"));
   chk("D7 팀 온보딩이 만든 에이전트 — 새로 만들지 않고 기본이 된다", d7.done === "adopted" && d7.agent.key === "team-agent" && d7.agent.source === "onboarding", d7);
   chk("D7 그 에이전트의 손발 · 요청 관계 · 신원 · 기록은 그대로", same(await row("team-agent"), before7.a) && same(await counts(), { ...before7.c, pointers: 1 }), await counts());
 
