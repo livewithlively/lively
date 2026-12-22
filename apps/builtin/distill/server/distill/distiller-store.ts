@@ -1,5 +1,6 @@
 // 자료 증류기 저장 — org_distiller 의 입력 정규화 · 저장 · 삭제 · 실행 결과 기록(#1289). org/store/ingest.ts 에서 가른 것이다(#6744 — 내용은 그대로).
 import { audit, itemsPool, lively } from "../core.js";
+import { takeOn } from "../agent/in-charge.js";
 import { bumpCoverageVersion } from "./coverage-version.js";   // #5147 레인 쓰기 → 커버리지 캐시 무효화
 import { drawerOfLane, settleDrawerTarget } from "./lane-skeleton.js";   // #1631 · #5235 — 서랍 레인의 목적지
 import type { LaneJobPlan } from "./ensure-job.js";
@@ -75,6 +76,7 @@ const D_SEL = `id, key, label, enabled, priority,
   prefilter_level, prefilter_rules, prompt_sections,
   batch_size, batch_max_msgs, mode, session_ref, harness, model, effort, requester,
   last_run_at, last_status, last_summary, note, updated_at`;
+const distillerRow = async (id: number) => (await itemsPool.query(`SELECT ${D_SEL} FROM org_distiller WHERE id=$1`, [id])).rows[0];
 
 // 부분 갱신의 병합 규칙(순수 — 테스트 seam). 이 결함의 전부가 이 한 줄의 판정이다:
 //  · 입력에 그 키가 있고 undefined 가 아니면 → 보낸 값을 쓴다(명시적 null 은 '지우기'라 그대로 반영).
@@ -191,7 +193,7 @@ export async function saveDistiller(input: DistillerUpsertInput, actor?: string,
   //  갱신"이라 부분 갱신을 약속하는데 동작은 전체 치환이었다. 모든 필드가 optional 인 스키마도 같은 약속이다.
   //  ⚠ 없음(undefined)과 비움(null)은 다르다 — 명시적 null 은 그 필드를 지우는 뜻이므로 그대로 반영한다.
   const before0 = targetId
-    ? (await itemsPool.query(`SELECT ${D_SEL} FROM org_distiller WHERE id=$1`, [targetId])).rows[0] as Record<string, unknown> | undefined
+    ? await distillerRow(targetId) as Record<string, unknown> | undefined
     : undefined;
   if (targetId && !before0) throw new Error(`org_distiller #${targetId} 없음`);
   const pick = <T>(k: keyof DistillerUpsertInput, next: T): T =>
@@ -287,7 +289,8 @@ export async function saveDistiller(input: DistillerUpsertInput, actor?: string,
        input.enabled !== undefined && Boolean(input.enabled) !== Boolean(before.enabled), vals.match_visibility]);
     await audit("org_distiller", String(targetId), "update", before, r.rows[0], actor, source);
     bumpCoverageVersion();
-    return { row: r.rows[0], job_plan: await ensureJobForEnabled(r.rows[0], actor) };
+    await takeOn("org_distiller", targetId, input);
+    return { row: await distillerRow(targetId), job_plan: await ensureJobForEnabled(r.rows[0], actor) };
   }
 
   const r = await itemsPool.query(
@@ -314,7 +317,8 @@ export async function saveDistiller(input: DistillerUpsertInput, actor?: string,
   }
   await audit("org_distiller", String(r.rows[0].id), "insert", null, r.rows[0], actor, source);
   bumpCoverageVersion();
-  return { row: r.rows[0], job_plan: await ensureJobForEnabled(r.rows[0], actor) };
+  await takeOn("org_distiller", Number(r.rows[0].id), input);
+  return { row: await distillerRow(Number(r.rows[0].id)), job_plan: await ensureJobForEnabled(r.rows[0], actor) };
 }
 
 export async function removeDistiller(idOrKey: number | string, actor?: string, source?: string): Promise<void> {

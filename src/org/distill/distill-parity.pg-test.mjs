@@ -12,6 +12,7 @@
 //   · 같은 인자로 매니지드의 격리 실행(샌드박스)을 띄울 때 판에 들어가는 파일 — 여는 자리만 가로챈다
 //   · 그 위탁으로 도는 세션이 받는 규칙 — /mcp 도구 목록과 호출, 지식 저장과 근거 연결의 거절
 //   · 코어가 증류를 부르는 자리의 답 — 현황, 지식의 되짚기, 수집을 켤 때와 파일을 올릴 때와 처음 설정을 마칠 때 생기는 레인, 도구와 REST 주소
+//  두 번 돈다. 처음은 담당 에이전트가 없는 채로, 다음은 정기 작업을 돌리기 전마다 10분 정비를 돌려 업무를 에이전트에게 이은 채로. 둘 다 같은 기준과 견준다.
 //  일부러 안 보는 것:
 //   · 실행 하네스 자동 선택 — 그 기계의 로그인 상태에 달렸고 headless-harness 시험이 맡는다. 여기 잡은 전부 하네스를 적는다.
 //   · 스케줄러가 격리 실행과 노드 가운데 고르는 분기 — 유닉스 소켓이 있어야 해서 윈도우에서 못 잰다. sandbox-wiring · sandbox-task 시험이 맡는다.
@@ -60,6 +61,7 @@ await initAllSchemas({ quiet: true });
 const { itemsPool } = await import(`${D}/db/client.js`);
 const { cronCapabilities } = await import(`${D}/capabilities/cron.js`);
 const { runSchedulerTickOnce } = await import(`${D}/scheduler/engine.js`);
+const { setAgentRecordEnabled } = await import(`${D}/v6/record/enabled.js`);
 const { updateRuntimeConfig } = await import(`${D}/org/store/runtime-config.js`);
 const { registerMcpTransport } = await import(`${D}/boot/mcp-transport.js`);
 const { setupNodeUpgrade, schedulableRemotes } = await import(`${D}/node/registry.js`);
@@ -70,7 +72,7 @@ const { spawnSandboxTask } = await import(`${D}/node/sandbox-task.js`);
 const { knowledgeSave } = await import(`${D}/capabilities/knowledge/authoring.js`);
 const { sourceCapabilities } = await import(`${D}/capabilities/source.js`);
 const { addAppCapabilities, restMounts } = await import(`${D}/capabilities/index.js`);
-const { loadBuiltinServers } = await import(`${D}/apps/builtin-servers.js`);
+const { emitToApps, loadBuiltinServers } = await import(`${D}/apps/builtin-servers.js`);
 addAppCapabilities((await loadBuiltinServers()).flatMap(({ server }) => server.tools ?? []));   // src/index.ts 와 같은 순서 — 도구 목록을 처음 읽기 전
 const { pipelineCapabilities } = await import(`${D}/capabilities/delivery/pipeline.js`);
 const { collectorsCapabilities } = await import(`${D}/capabilities/delivery/collectors.js`);
@@ -152,7 +154,7 @@ const link = (name, id, when = at(6)) => sql(`INSERT INTO knowledge_source(name,
 const category = (id, key, o = {}) => insert("category", { id, key, name: `${key} 분류`, origin: "human", ...o });
 
 async function reset() {
-  for (const t of ["org_task", "org_cron", "org_manager_finding", "org_manager", "org_classifier", "org_distiller", "org_stranded_seen", "org_ingest_policy",
+  for (const t of ["org_distill_agent", "org_task", "org_cron", "org_manager_finding", "org_manager", "org_classifier", "org_distiller", "org_stranded_seen", "org_ingest_policy",
     "org_collector", "member_secret", "knowledge_source", "knowledge_category", "collect_unit_source", "collect_unit", "source_member", "source", "knowledge", "category_repo", "mapping", "code_unit", "repo", "category"]) await sql(`DELETE FROM ${t}`);
   await sql(`UPDATE org_member SET liv_profile = NULL WHERE liv_profile IS NOT NULL`).catch(() => sql(`UPDATE org_member SET liv_profile = '{}'::jsonb`));
   await sql(`UPDATE org_member SET display_name = id`);
@@ -213,8 +215,21 @@ async function snapshot() {
   if (lanes.length) out.lanes = Object.fromEntries(lanes.map((l) => [l.key, l.last_status]));
   return out;
 }
+/** 업무를 담당 에이전트에게 잇는다(둘째 바퀴에서만). 증류가 달라져 되돌렸거나 담당이 빈 업무가 남았으면 던진다. */
+let withAgent = false, handed = 0;
+async function handOver() {
+  if (!withAgent) return;
+  await emitToApps("workspace.upkeep", null);
+  const [d] = await sql(`SELECT agent_key, joined FROM org_distill_agent`);
+  const lanes = await sql(`SELECT key, agent_key FROM org_distiller UNION ALL SELECT key, agent_key FROM org_classifier`);
+  if (!lanes.length && !(await sql(`SELECT 1 FROM org_cron WHERE enabled AND action ~ '^distill_sources'`)).length) return;   // 맡길 것이 없다
+  if (!d?.agent_key || d.joined?.ok !== true) throw new Error(`업무를 잇지 못했다 — ${JSON.stringify(d ?? null)}`);
+  if (lanes.some((l) => l.agent_key !== d.agent_key)) throw new Error(`담당이 빈 업무가 남았다 — ${JSON.stringify(lanes)}`);
+  handed += lanes.length;
+}
 /** 정기 작업 하나를 지금 돌리고 그 결과를 뜬다. */
 async function run(id, input = {}) {
+  await handOver();
   const r = await cronRunNow.handler({ id, ...input }, { userId: OWNER }, {});
   const snap = await snapshot();   // 위탁 번호를 먼저 매긴다 — 요약의 task_id 가 같은 번호를 쓴다
   return { job: id, ...input, status: r.status, summary: stable(r.summary), ...snap };
@@ -506,6 +521,7 @@ S["정기 작업 둘이 동시에 돎"] = async () => {
   await chat(101, "가"); await chat(102, "나"); await chat(103, "다");
   await lane("a", { priority: 2, include_channels: ["가"] }); await lane("b", { priority: 1, include_channels: ["나"] });
   await job("all"); await job("all-2");
+  await handOver();
   const both = await Promise.all(["all", "all-2"].map((id) => cronRunNow.handler({ id }, { userId: OWNER }, {})));
   const snap = await snapshot();
   //  어느 잡이 먼저 도는지는 정해지지 않았다 — 잡 이름을 지우고 순서 없이 견준다. 같은 자료가 두 번 나가지 않는 것이 요점이다.
@@ -559,6 +575,7 @@ S["켜 둔 정기 작업만 저절로 돈다"] = async () => {
   await chat(101, "가"); await chat(102, "나");
   await lane("a", { include_channels: ["가"] }); await lane("b", { include_channels: ["나"] });
   await job("job-on", { distiller: "a" }); await job("job-off", { distiller: "b" }, { enabled: false });
+  await handOver();
   await runSchedulerTickOnce();
   await until("틱이 잡을 끝냄", async () => (await sql(`SELECT 1 FROM org_cron WHERE id='job-on' AND last_status IS NOT NULL`)).length > 0);
   const snap = await snapshot();
@@ -763,20 +780,30 @@ S["부르는 자리 · 도구와 REST 주소"] = async () => {
 
 // ── 돌리기 ──
 let failed = 0;
-const actual = {}, threw = new Set();
+const ONCE = new Set(["부르는 자리 · 파일을 올릴 때와 처음 설정을 마칠 때"]);   // 첫 업로드의 증류기 초안은 게이트웨이가 뜬 뒤 한 번만 만든다 — 둘째 바퀴에는 생기지 않는다
+const rounds = [{ name: "", actual: {}, threw: new Set() }, { name: " · 담당을 채운 채", actual: {}, threw: new Set() }];
 try {
   for (const m of [OWNER, JOBR, LANER, WSR, LONE]) await sql(`INSERT INTO org_member(id, email, display_name, state) VALUES($1,$2,$1,'active')`, [m, `${m}@parity.test`]);
   for (const m of [OWNER, JOBR, LANER, WSR]) await connectNode(m);
   await until("가짜 노드가 붙음", async () => schedulableRemotes().length === 4 && (await sql(`SELECT 1 FROM org_node WHERE agent_harnesses IS NOT NULL`)).length === 4);
-  for (const [name, scenario] of Object.entries(S)) {
-    try {
-      await reset();
-      actual[name] = JSON.parse(JSON.stringify(await scenario()));
-    } catch (e) {   // 하나가 던져도 나머지는 견준다 — 어디까지 깨졌는지 한 번에 보인다
-      failed++; threw.add(name);
-      console.error(`FAIL ${name} — 도중에 던졌다: ${e?.stack ?? e}`);
+  for (const round of WRITE ? rounds.slice(0, 1) : rounds) {
+    if (round !== rounds[0]) {
+      withAgent = true;
+      await sql(`INSERT INTO org_member(id, email, display_name, kind, state, scopes) VALUES('t-admin','t-admin@parity.test','t-admin','human','active','["admin"]')`);   // 에이전트의 책임자
+      await setAgentRecordEnabled(true, "t-admin", "parity");
+    }
+    for (const [name, scenario] of Object.entries(S)) {
+      if (withAgent && ONCE.has(name)) continue;
+      try {
+        await reset();
+        round.actual[name] = JSON.parse(JSON.stringify(await scenario()));
+      } catch (e) {   // 하나가 던져도 나머지는 견준다 — 어디까지 깨졌는지 한 번에 보인다
+        failed++; round.threw.add(name);
+        console.error(`FAIL ${name}${round.name} — 도중에 던졌다: ${e?.stack ?? e}`);
+      }
     }
   }
+  if (!WRITE && !handed) throw new Error("둘째 바퀴에서 이은 업무가 하나도 없다");
 } catch (e) {
   failed++;
   console.error(`FAIL 시험이 끝까지 못 돌았다 — ${e?.stack ?? e}`);
@@ -812,20 +839,20 @@ function around(v, i) {
 
 if (!failed && WRITE) {
   const texts = {};
-  const scenarios = pack(actual, texts);
+  const scenarios = pack(rounds[0].actual, texts);
   writeFileSync(GOLDEN, JSON.stringify({ texts: Object.fromEntries(Object.entries(texts).sort(([a], [b]) => (a < b ? -1 : 1))), scenarios }, null, 1) + "\n");
-  console.log(`기준을 새로 썼다 — 시나리오 ${Object.keys(actual).length}개 · ${GOLDEN}`);
+  console.log(`기준을 새로 썼다 — 시나리오 ${Object.keys(S).length}개 · ${GOLDEN}`);
 } else if (!WRITE) {
   const { texts, scenarios } = JSON.parse(readFileSync(GOLDEN, "utf8"));
-  for (const name of new Set([...Object.keys(scenarios), ...Object.keys(actual)])) {
-    if (threw.has(name)) continue;
+  for (const { name: round, actual, threw } of rounds) for (const name of new Set([...Object.keys(scenarios), ...Object.keys(actual)])) {
+    if (threw.has(name) || (round && ONCE.has(name))) continue;
     const d = firstDiff(unpack(scenarios[name], texts), actual[name]);
-    if (!d) { console.log(`ok  ${name}`); continue; }
+    if (!d) { console.log(`ok  ${name}${round}`); continue; }
     failed++;
     const [path, want, got] = d;
     let i = 0;
     if (typeof want === "string" && typeof got === "string") while (i < want.length && want[i] === got[i]) i++;
-    console.error(`FAIL ${name} — 전과 다르다: ${path}\n  전: ${around(want, i)}\n  후: ${around(got, i)}`);
+    console.error(`FAIL ${name}${round} — 전과 다르다: ${path}\n  전: ${around(want, i)}\n  후: ${around(got, i)}`);
   }
   if (failed) console.error("\n증류 동작을 일부러 바꾼 것이면 --write 로 기준을 새로 쓰고, 바뀐 줄을 PR 에서 설명한다. 아니면 되돌린다.");
 }
@@ -836,5 +863,5 @@ server.close();
 await itemsPool.end().catch(() => {});
 await su.query(`DROP DATABASE IF EXISTS ${DB} WITH (FORCE)`).catch(() => {});
 await su.end().catch(() => {});
-console.log(`\n${failed ? "✗" : "✓"} 증류 전후 비교 — 시나리오 ${Object.keys(actual).length} · 실패 ${failed}`);
+console.log(`\n${failed ? "✗" : "✓"} 증류 전후 비교 — 시나리오 ${Object.keys(S).length} · 이은 업무 ${handed} · 실패 ${failed}`);
 process.exit(failed ? 1 : 0);

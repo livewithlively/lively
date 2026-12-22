@@ -1,6 +1,8 @@
 // 증류 앱이 코어에 내놓는 것 — 도구, 정기 작업, 코어가 알리는 사건, 코어가 묻는 조회.
 //  증류 = 자료를 지식으로 만들기(증류기) · 지식에 카테고리 붙이기 · 지식 관리(관리기). 앱을 끄면 정기 작업과 사건이 멈추고, 수집과 검색은 그대로 돈다.
 import type { BuiltinAppServer, EventPayload } from "../../../../src/apps/builtin-contract.js";
+import { upkeep } from "./agent/convert.js";
+import { dutiesOf, settleDuties } from "./agent/in-charge.js";
 import { lively } from "./core.js";
 import { ensureImportDistiller } from "./distill/default-on.js";
 import { legacyDistillRules } from "./distill/distill-tools.js";
@@ -13,6 +15,7 @@ import { ensureZoteroPapersDistiller } from "./distill/zotero-preset.js";
 import { runClassifyKnowledgeHeadless, runClassifyKnowledgeInject } from "./jobs/classify.js";
 import { planDistillRun, runDistillHeadless, runDistillInject } from "./jobs/distill.js";
 import { runManagers } from "./jobs/manage.js";
+import { initDistillAgent } from "./schema.js";
 import { openReviewHints } from "./store/managers.js";
 import { classifiersCapabilities } from "./tools/classifiers.js";
 import { ingestDistillersCapabilities } from "./tools/ingest-distillers.js";
@@ -58,6 +61,9 @@ export const server: BuiltinAppServer = {
     "collector.saved": onCollectorSaved,
     "file.ingested": ({ uploader }) => ensureLocalFilesDistillerOnce(uploader),
     "welcome.categories": onWelcomeCategories,
+    "workspace.upkeep": () => upkeep(),
+    "agent.stage": () => settleDuties(),
+    "agent.duties": ({ agent }) => dutiesOf(agent),
   },
   functions: {
     "distill.numbers": () => distillNumbers(),
@@ -67,7 +73,8 @@ export const server: BuiltinAppServer = {
     "knowledge.reviewHints": ({ name }) => openReviewHints(name),
   },
   //  꺼진 동안 앱을 연결하거나 파일을 올려도 증류기와 자동 실행은 준비해 둔다. 정기 작업은 멈춰 있으니 배치는 다시 켠 뒤에 나간다.
-  whileOff: ["collect.enabled", "collector.saved", "file.ingested", "welcome.categories", "distill.legacyTaskRules"],
+  //  에이전트를 멈추거나 물러나게 하는 일도 그대로 받는다 — 앱을 다시 켰을 때 쉬어야 할 업무가 돌지 않게.
+  whileOff: ["collect.enabled", "collector.saved", "file.ingested", "welcome.categories", "distill.legacyTaskRules", "agent.stage", "agent.duties"],
   //  프리셋 레인(내 컴퓨터 · GitHub · 피그마)에 저장된 옛 문구를 글자 그대로 같을 때만 새 문구로 옮긴다(#4824). 사람이 고친 줄은 그대로다.
-  boot: { migrate: migrateDistillerPresetTextSafe },
+  boot: { schema: initDistillAgent, migrate: migrateDistillerPresetTextSafe },
 };

@@ -217,7 +217,7 @@ test("㉒ 자동 정지된 카테고리 붙이기 레인은 몫을 계속 맡는
   //  크론 — 위탁은 일하는 레인만, 폴백 판정은 맡은 레인으로.
   assert.match(ACT, /targets = all\.filter\(isActiveLane\);/, "자동 정지 레인이 위탁을 낸다 — 죽은 자격으로 다시 401");
   assert.match(ACT, /claiming = all\.filter\(isClaimingLane\)\.length;/, "폴백 판정이 맡은 레인을 세지 않는다");
-  assert.match(ACT, /if \(!targets\.length && claiming\) \{\s*return \{ status: "ok"/, "레인이 전부 자동 정지되면 레거시 전역 폴백이 조직 전체를 잡 계정으로 분류한다");
+  assert.match(ACT, /if \(!targets\.length && claiming\) \{\s*if \(await pausedAgent\(\)\) return AGENT_PAUSED;\s*return \{ status: "ok"/, "레인이 전부 자동 정지되면 레거시 전역 폴백이 조직 전체를 잡 계정으로 분류한다");
   assert.ok(ACT.indexOf("if (!targets.length && claiming)") < ACT.indexOf("// ── 레거시 전역 경로"), "폴백 차단이 레거시 경로보다 뒤에 있다");
   //  전용 잡이 자동 정지 레인을 가리키면 오류가 아니라 대기 — 오류로 세면 크론 차단기가 전용 잡까지 끈다.
   assert.match(ACT, /if \(one && isAutoDisabledLane\(one\)\) return \{ status: "ok", summary: \{ skipped:/, "자동 정지 레인 전용 잡이 대기로 끝나지 않는다");
