@@ -93,7 +93,7 @@ test("배선 — 세션은 폴더 · 토큰 · 기록 앞에서, 작업은 컨�
 // #6705 — 늘린 세션의 차감 속도를 말해도 되는 워크스페이스인가. 표시용이라 못 물어도 던지지 않는다.
 test("차감 속도는 계정 서버가 그렇게 센다고 알린 워크스페이스에서만 말한다", () => {
   assert.deepEqual(specRateOf({ plan: { spec_rate: true } }), { small: 1 }, "작은 사양을 따로 세지 않는 계정 서버");
-  assert.deepEqual(specRateOf({ plan: { spec_rate: true, small: { mem_mb: 512, per_hour: 0.5 } } }), { small: 0.5 });
+  assert.deepEqual(specRateOf({ plan: { spec_rate: true, small: { mem_mb: 640, per_hour: 0.5 } } }), { small: 0.5 });
   for (const small of [null, {}, { per_hour: 0 }, { per_hour: 2 }, { per_hour: "0.5" }, { per_hour: NaN }]) assert.deepEqual(specRateOf({ plan: { spec_rate: true, small } }), { small: 1 }, JSON.stringify(small));
   for (const raw of [null, {}, { plan: null }, { plan: {} }, { plan: { spec_rate: "true" } }, { plan: { spec_rate: 1 } }, { spec_rate: true }]) assert.equal(specRateOf(raw), null, JSON.stringify(raw));
 });
