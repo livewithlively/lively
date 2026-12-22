@@ -59,7 +59,10 @@ export async function segmentOfJob(jobId: number): Promise<{ segmentId: number; 
   return s ? { segmentId: s.id, runId: outId("r", s.run_id) } : null;
 }
 /** 이 작업의 도구 토큰 — 신원 모듈이 그 실행에 정한 신원과 지금의 도구 상한으로 굽는다. */
-export const mintConversationToken = (runId: string, ttlSec: number): Promise<{ token: string; tokenHash: string }> => policyPort().mintRunToken({ runId, ttlSec });
+export async function mintConversationToken(runId: string, ttlSec: number, session?: string | null): Promise<{ token: string; tokenHash: string }> {
+  const execution = await (await import("./transfer-control.js")).executionBinding(runId, session);
+  return policyPort().mintRunToken({ runId, ttlSec, ...(execution ? { execution } : {}) });
+}
 /**
  * 스킬의 설명을 모두 합쳐 이만큼까지 싣는다 — 설명은 모든 요청에 실리고 본문은 부를 때만 온다. 고르게 나눠 자른다(하네스에 맡기면 뒤의 스킬은 이름만 남는다).
  *  실측(2026-12-21, 매니지드 QA · claude 2.1.351): 자르지 않으면 기본 스킬만으로 4만 자가 매번 실렸다.

@@ -81,25 +81,38 @@ export async function attemptCanWrite(a: Attempt) {
 }
 
 // 번호는 실제 동작을 계획하는 시점에 코어가 발급한다. 동일 번호의 결과 불명은 자동 재전송 금지다.
-export async function claimTransferEffect(a: Attempt, operation: number): Promise<"blocked"|"claimed"|"done"|"uncertain"> {
+export async function claimTransferEffect(a: Attempt, operation: number, proxy?: {session:string; digest:string}): Promise<"blocked"|"claimed"|"done"|"uncertain"> {
   effectKey(a,operation);
   if (!scoped(a)) return "blocked";
   return withTx(async c => {
     await lock(c,a);
     if (!await canWrite(c,a)) return "blocked";
-    const row = await one(c,`INSERT INTO org_execution_effect(run_ref,op,attempt) VALUES ($1,$2,$3)
-      ON CONFLICT DO NOTHING RETURNING id`, [a.run,operation,a.attempt]);
+    if (proxy) {
+      // 재개한 뒤에도 토큰을 받은 작업 자체가 현재 돌고 있어야 한다.
+      const run=inId("r",a.run);
+      if (!run || !/^[0-9a-f]{64}$/.test(proxy.digest) || !await one(c,`SELECT j.id FROM org_agent_job j
+        JOIN org_agent_run_segment s ON j.run_segment=s.id JOIN org_agent_run r ON s.run_id=r.id
+        WHERE j.session_id=$1 AND r.id=$2 AND NOT r.policy_closed AND s.state='running'
+          AND s.policy_version=r.policy_version AND s.identity=r.identity AND s.exec_ref=j.id::text
+          AND j.status='running' AND NOT j.cancel_requested FOR UPDATE OF s,j`,[proxy.session,run])) return "blocked";
+    }
+    const digest=proxy?.digest??null;
+    const row = await one(c,`INSERT INTO org_execution_effect(run_ref,op,attempt,intent_hash) VALUES ($1,$2,$3,$4)
+      ON CONFLICT DO NOTHING RETURNING id`, [a.run,operation,a.attempt,digest]);
     if (row) return "claimed";
-    return (await one(c,"SELECT done_at FROM org_execution_effect WHERE run_ref=$1 AND op=$2", [a.run,operation]))?.done_at ? "done" : "uncertain";
+    const previous=await one(c,"SELECT done_at,intent_hash FROM org_execution_effect WHERE run_ref=$1 AND op=$2", [a.run,operation]);
+    // 같은 번호를 다른 동작에 붙인 오류는 성공한 재시도로 해석하지 않는다.
+    if (!previous || previous.intent_hash!==digest) return "blocked";
+    return previous.done_at ? "done" : "uncertain";
   });
 }
-export async function finishTransferEffect(a: Attempt, operation: number): Promise<boolean> {
+export async function finishTransferEffect(a: Attempt, operation: number, digest?:string): Promise<boolean> {
   effectKey(a,operation);
   if (!scoped(a)) return false;
   return withTx(async c => {
     await lock(c,a);
     return !!await one(c,`UPDATE org_execution_effect SET done_at=COALESCE(done_at,now())
-      WHERE run_ref=$1 AND op=$2 AND attempt=$3 RETURNING id`,[a.run,operation,a.attempt]);
+      WHERE run_ref=$1 AND op=$2 AND attempt=$3 AND intent_hash IS NOT DISTINCT FROM $4::text RETURNING id`,[a.run,operation,a.attempt,digest??null]);
   });
 }
 

@@ -31,6 +31,7 @@ export async function initAgentRuntime(pool: Pool): Promise<void> {
       done_at TIMESTAMPTZ,
       UNIQUE (run_ref, op));
   `);
+  await pool.query(`ALTER TABLE org_execution_effect ADD COLUMN IF NOT EXISTS intent_hash TEXT`);
 
   // ── 대화 — 메신저의 자리 하나(DM · 스레드)와 내부 번호를 잇는다. 이 행의 잠금이 그 대화의 모든 상태 바꾸기를 한 줄로 세운다.
   //  installation_id · conversation_key 는 메신저 모듈이 정한 글이고 여기서는 뜻을 풀지 않는다.
