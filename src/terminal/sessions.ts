@@ -735,10 +735,10 @@ export async function createSession(user: LivelyUser, input: CreateInput): Promi
     if (input.fork) {
       if (!RESUME_ID_RE.test(input.fork)) throw new HttpError(400, "복제할 대화 id 형식이 잘못되었습니다");
       if (!harness.forkArgv) throw new HttpError(409, `${harness.label} 세션은 아직 복제할 수 없습니다`);
-      cmd.push(...harness.forkArgv(input.fork));
+      cmd.push(...harness.forkArgv(input.fork), ...(harness.hereArgv ?? []));
     } else if (input.resume) {
       if (!RESUME_ID_RE.test(input.resume)) throw new HttpError(400, "resume 세션 id 형식이 잘못되었습니다");
-      const ra = harness.resumeArgv?.(input.resume) ?? [];
+      const ra = [...harness.resumeArgv?.(input.resume) ?? [], ...(harness.hereArgv ?? [])];
       cmd.push(...ra);
       resumeArgc = ra.length;
     } else if (input.resumePick) {
