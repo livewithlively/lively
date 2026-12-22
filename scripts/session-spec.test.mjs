@@ -1,0 +1,38 @@
+// 세션 정보의 «CPU와 메모리» 줄(#6705) — 서버 응답을 고를 사양과 문장으로 옮기는 규칙. 화면 빌드 산출물로 잰다.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+const { gb, specChoices, specOutcome, usageText } = await import(new URL("../public/app/lib/session-spec.js", import.meta.url).href);
+
+const central = (o = {}) => ({ status: "observed", cpus: 1.5, memMb: 2560, usedMb: 1229, base: { cpus: 1.5, memMb: 2560 }, available: { cpus: 1.75, memMb: 5120 }, ...o });
+const keys = (r) => specChoices(r).choices.map((c) => c.key);
+
+test("서버가 지금 줄 수 있다고 한 값 안에서만 고른다", () => {
+  const all = specChoices(central());
+  assert.deepEqual(all.choices.map((c) => c.label), ["기본 2.5GB · 1.5코어", "3.8GB · 1.75코어", "5GB · 1.75코어"]);
+  assert.deepEqual([all.current, all.choices[0].need, all.choices[2].need], ["base", null, { memMb: 5120, cpus: 1.75 }]);
+  assert.deepEqual(keys(central({ available: { cpus: 1.75, memMb: 4000 } })), ["base", "half"]);
+  assert.deepEqual(keys(central({ available: { cpus: 1.75, memMb: 2560 } })), ["base"]);
+});
+
+test("지금 사양을 있는 그대로 고른 상태로 보인다", () => {
+  assert.equal(specChoices(central({ memMb: 5120, cpus: 1.75 })).current, "twice");
+  const other = specChoices(central({ memMb: 3000, cpus: 1.5 }));
+  assert.deepEqual([other.current, other.choices[0].label, other.choices.length], ["now", "지금 2.9GB · 1.5코어", 4]);
+});
+
+test("상한이 없는 실행에는 고를 것을 내지 않고 쓰는 양만 보인다", () => {
+  const native = { status: "observed", enforced: false, usedMb: 900, available: { cpus: 10, memMb: 9000 } };
+  assert.deepEqual([keys(native), usageText(native), usageText({ status: "observed", usedMb: null }), gb(1024)], [[], "0.9GB 사용 중", "", "1GB"]);
+});
+
+test("바뀌지 않은 결과를 성공으로 말하지 않는다", () => {
+  assert.deepEqual(specOutcome(central({ status: "applied", memMb: 5120 })), { ok: true, text: "사양을 바꿨습니다. 지금 5GB · 1.5코어입니다." });
+  assert.equal(specOutcome({ status: "restart-required", appliesAt: "next-turn" }).ok, true);
+  assert.match(specOutcome({ status: "releasing", appliesAt: "when-free" }).text, /자동으로 돌려줍니다/);
+  assert.match(specOutcome({ status: "releasing", appliesAt: null }).text, /다시 기본 사양을 골라/);
+  for (const r of [{ status: "restart-required", reason: "memory-in-use", appliesAt: null }, { status: "capacity", reason: "node-memory" }, { status: "capacity", reason: "workspace-memory" },
+    { status: "limit" }, { status: "stale" }, { status: "reconcile-required" }, { status: "unsupported", reason: "node-update-required" }]) {
+    const said = specOutcome(r);
+    assert.equal(said.ok, false, r.status); assert.ok(said.text.endsWith("다.") || said.text.endsWith("요."), said.text);
+  }
+});

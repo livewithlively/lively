@@ -4,6 +4,7 @@
 import { itemsPool, one, q, withTx, type Db } from "../db/client.js";
 import { HttpError } from "../http-error.js";
 import type { AccountChoice, AccountRef, AccountUse, AgentAccountPort, AgentAccountView, ExecutionAvailability, Requester, RunAccountRef } from "./contract.js";
+import { linkedSource } from "../ai-runs/plan.js";
 import { accountKey, accountRefError, ACCOUNT_USES, DEFAULT_ACCOUNT, judgeAccount, sameAccount, SHARED_ACCOUNT, sharedRefusal, stopReason, troubleOf } from "./account-plan.js";
 
 export interface AccountDeps {
@@ -20,8 +21,10 @@ export interface AccountDeps {
   seats(): Promise<string[]>;
   /** 공용 구독의 id — 관리자가 정한 차례대로. */
   shared(): Promise<string[]>;
+  dropLinks?(memberId: string, actor: string): Promise<void>;
+  sharedEligible?(agentKey: string, id: string): Promise<boolean>;
   /** 그 사람의 Claude 로그인을 빌릴 수 있나(읽기만). */
-  loggedIn(memberId: string): Promise<boolean>;
+  loggedIn(memberId: string, provider: RunAccountRef["provider"]): Promise<boolean>;
   /** 그 에이전트가 없으면 null, 있으면 이 사람이 책임자 · 관리자인가. */
   manages(memberId: string, agentKey: string): Promise<boolean | null>;
   defaultAgent(): Promise<string | null>;
@@ -33,7 +36,7 @@ export interface AccountDeps {
 }
 
 export interface Judged { account: AccountRef; use: RunAccountRef | null; availability: ExecutionAvailability }
-const seatRef = (memberId: string): RunAccountRef => ({ kind: "service_seat", provider: "anthropic", memberId });
+const seatRef = (memberId: string): RunAccountRef => ({ kind: "service_seat", provider: linkedSource(memberId) === "codex" ? "openai" : "anthropic", memberId });
 interface AccountRow { account: AccountRef; uses: AccountUse[]; consentAt: string | null; version: number }
 const missingTable = (e: unknown): boolean => ["42P01", "42703"].includes((e as { code?: string })?.code ?? "");
 
@@ -77,15 +80,19 @@ export function createAccounts(d: AccountDeps): AgentAccounts {
     const who = account.kind === "workspace_key" ? null : account.memberId;
     const [surface, daily, key, ownerActive, seatOn, login, block] = await Promise.all([
       unknown(d.surface()), who ? null : d.dailyLimitUntil(), who ? null : unknown(d.workspaceKey()), account.kind === "member" ? unknown(d.activeHuman(who!)) : null,
-      account.kind === "service_seat" ? unknown(d.seatOn(who!)) : null, who ? unknown(d.loggedIn(who)) : null, blockOf(account)]);
+      account.kind === "service_seat" ? unknown(d.seatOn(who!)) : null, who ? unknown(d.loggedIn(who, account.provider)) : null, blockOf(account)]);
     const limitedUntil = daily === null ? block.limitedUntil : Math.max(daily, block.limitedUntil ?? 0);
     const replaced = key?.since != null && block.loginFailedAt !== null && key.since > block.loginFailedAt;
     return judgeAccount({ account, uses, requester, surface, key: key?.has ?? null, ownerActive, seatOn, login, loginFailedAt: replaced ? null : block.loginFailedAt, limitedUntil, now: d.now() });
   }
   /** 공용 구독에서 앞에서부터 지금 쓸 수 있는 것. 없으면 왜 없는지. not 에 든 것은 고르지 않되 까닭을 말할 때는 센다. */
-  async function pickShared(requester: Requester | null, not: readonly string[] = []): Promise<Omit<Judged, "account">> {
+  async function pickShared(agentKey: string | null, requester: Requester | null, not: readonly string[] = []): Promise<Omit<Judged, "account">> {
     const seen: ExecutionAvailability[] = [];
     for (const m of await d.shared()) {
+      if (agentKey && d.sharedEligible && !await d.sharedEligible(agentKey, m)) {
+        seen.push({ available: false, code: "use_not_allowed", message: "이 에이전트의 실행 컴퓨터나 모델에 맞는 공용 구독이 없어요.", fix: null, until: null });
+        continue;
+      }
       const use = seatRef(m), availability = await availabilityOf(use, [], requester);
       if (availability.available && !not.includes(m)) return { use, availability };
       seen.push(availability);
@@ -96,7 +103,7 @@ export function createAccounts(d: AccountDeps): AgentAccounts {
     const agentKey = x.agentKey ?? (await d.defaultAgent());
     const r = agentKey ? await rowOf(agentKey) : null;
     const account = r?.account ?? DEFAULT_ACCOUNT;
-    if (account.kind === "shared") return { account, ...(await pickShared(x.requester, x.not)) };
+    if (account.kind === "shared") return { account, ...(await pickShared(agentKey, x.requester, x.not)) };
     return { account, use: account, availability: await availabilityOf(account, r?.uses ?? [], x.requester) };
   }
 
@@ -141,21 +148,27 @@ export function createAccounts(d: AccountDeps): AgentAccounts {
       const cur = await rowOf(agentKey);
       const list: Array<{ account: AccountRef; label: string }> = [{ account: DEFAULT_ACCOUNT, label: "워크스페이스 API 키" }, { account: SHARED_ACCOUNT, label: "공용 구독" }];
       for (const m of await d.seats()) list.push({ account: seatRef(m), label: `${await d.nameOf(m)} 님의 구독(공용으로 지정)` });
-      if (await d.activeHuman(actor)) list.push({ account: { kind: "member", provider: "anthropic", memberId: actor }, label: "내 Claude 계정" });
+      if (await d.activeHuman(actor)) {
+        list.push({ account: { kind: "member", provider: "anthropic", memberId: actor }, label: "내 Claude 계정" });
+        list.push({ account: { kind: "member", provider: "openai", memberId: actor }, label: "내 ChatGPT 계정 · 내 컴퓨터의 정기 업무" });
+      }
       if (cur && !list.some((x) => sameAccount(x.account, cur.account))) {
         const a = cur.account;
         list.push({ account: a, label: a.kind === "workspace_key" ? "워크스페이스 API 키" : a.kind === "shared" ? "공용 구독" : a.kind === "member" ? `개인 계정 · ${await d.nameOf(a.memberId)}` : `${await d.nameOf(a.memberId)} 님의 구독(공용으로 지정)` });
       }
       return Promise.all(list.map(async (x): Promise<AccountChoice> => {
         const uses = cur && sameAccount(cur.account, x.account) ? cur.uses : [];
-        return { ...x, needsConsent: x.account.kind === "member" && !uses.length, availability: x.account.kind === "shared" ? (await pickShared(null)).availability : await availabilityOf(x.account, uses, null) };
+        return { ...x, needsConsent: x.account.kind === "member" && !uses.length, availability: x.account.kind === "shared" ? (await pickShared(agentKey, null)).availability : await availabilityOf(x.account, uses, null) };
       }));
     },
     async choose(agentKey, account, actor, o) {
       const bad = accountRefError(account);
       if (bad) throw new HttpError(400, bad);
+      if (account.kind === "service_seat" && linkedSource(account.memberId)) throw new HttpError(400, "팀으로 승격한 계정은 공용 구독에서만 쓸 수 있습니다");
       await assertManages(actor, agentKey);
+      if (account.provider === "openai" && (account.kind !== "member" || account.memberId !== actor)) throw new HttpError(403, "본인 ChatGPT 계정만 선택할 수 있습니다");
       const uses = o.uses === undefined ? [] : usesOf(o.uses);
+      if (account.provider === "openai" && (uses.length !== 1 || uses[0] !== "own_schedules")) throw new HttpError(400, "내 ChatGPT 계정은 내가 만든 정기 업무에만 쓸 수 있습니다");
       if (uses.length && !(account.kind === "member" && account.memberId === actor)) throw new HttpError(403, "계정을 써도 된다는 허락은 그 계정의 주인만 합니다", { body: { code: "not_owner" } });
       if (account.kind === "member" && !(await d.activeHuman(account.memberId))) throw new HttpError(400, "이 워크스페이스에서 활동 중인 사람의 계정만 지정할 수 있습니다", { body: { code: "not_active" } });
       if (account.kind === "service_seat" && !(await d.seatOn(account.memberId))) throw new HttpError(400, "공용 구독으로 켜진 계정이 아닙니다", { body: { code: "not_a_seat" } });
@@ -176,7 +189,11 @@ export function createAccounts(d: AccountDeps): AgentAccounts {
       const xs = usesOf(uses);
       if (!xs.length) throw new HttpError(400, "허락할 쓰임을 하나 이상 고르세요");
       if (!(await d.activeHuman(owner))) throw new HttpError(403, "활동 중인 구성원만 허락할 수 있습니다", { body: { code: "not_active" } });
-      return change(agentKey, "consent", owner, (cur) => ({ account: mine(cur, owner).account, uses: xs }));
+      return change(agentKey, "consent", owner, (cur) => {
+        const account = mine(cur, owner).account;
+        if (account.provider === "openai" && (xs.length !== 1 || xs[0] !== "own_schedules")) throw new HttpError(400, "내 ChatGPT 계정은 내가 만든 정기 업무에만 쓸 수 있습니다");
+        return { account, uses: xs };
+      });
     },
     async revoke(agentKey, owner) {
       const v = await change(agentKey, "revoke", owner, (cur) => (mine(cur, owner).uses.length ? { account: cur!.account, uses: [] } : null));
@@ -190,10 +207,11 @@ export function createAccounts(d: AccountDeps): AgentAccounts {
     async stopReason(agentKey, account) {
       if (account.kind === "workspace_key") return null;
       const r = await rowOf(agentKey);
+      const seatOn = account.kind !== "service_seat" || await d.seatOn(account.memberId);
       return stopReason(account, {
         account: r?.account ?? DEFAULT_ACCOUNT, uses: r?.uses ?? [],
-        ownerActive: account.kind === "member" ? await d.activeHuman(account.memberId) : true, seatOn: account.kind === "service_seat" ? await d.seatOn(account.memberId) : true,
-        inShared: account.kind === "service_seat" && (await d.shared()).includes(account.memberId),
+        ownerActive: account.kind === "member" ? await d.activeHuman(account.memberId) : true, seatOn,
+        inShared: account.kind === "service_seat" && (await d.shared()).includes(account.memberId) && (!linkedSource(account.memberId) || seatOn),
       });
     },
     seatState: (memberId) => blockOf(seatRef(memberId)),
@@ -212,6 +230,7 @@ export function createAccounts(d: AccountDeps): AgentAccounts {
       } catch (e) { if (!missingTable(e)) throw e; }
     },
     async dropOwner(memberId, actor) {
+      await d.dropLinks?.(memberId, actor);
       const rows = await q(itemsPool, `SELECT agent_key FROM org_agent_account WHERE account->>'kind'='member' AND account->>'memberId'=$1 AND cardinality(consent_uses)>0`, [memberId]).catch((e) => { if (missingTable(e)) return []; throw e; });
       for (const r of rows) await change(String(r.agent_key), "owner_inactive", actor, (cur) => (cur && cur.account.kind === "member" && cur.account.memberId === memberId ? { account: cur.account, uses: [] } : null));
       return rows.length;

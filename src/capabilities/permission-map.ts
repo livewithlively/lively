@@ -61,7 +61,7 @@ export const CAPABILITY_PERMISSIONS: Readonly<Record<Permission, readonly string
     "task_tag_delete_v6", "task_time_v6", "task_checklist_v6", "task_links_v6", "task_link_targets_v6", "task_comment_v6", "task_comment_reaction_v6",
     "project_comments_v6", "notify_feed", "notify_prefs", "notify_prefs_set", "task_field_create_v6", "task_field_update_v6", "task_field_delete_v6",
     "task_field_value_set_v6", "task_field_catalog_v6", "deleted_list", "trash_counts", "content_restore", "content_snapshot", "content_purge",
-    "project_access_get", "content_undo", "list_unmapped", "map_code_unit", "session_move", "session_resources", "session_task", "recall_route", "knowledge_recall", "knowledge_recall_result", "knowledge_recall_quality", "nas_find",
+    "project_access_get", "content_undo", "list_unmapped", "map_code_unit", "session_move", "session_resources", "session_resources_of", "session_task", "recall_route", "knowledge_recall", "knowledge_recall_result", "knowledge_recall_quality", "nas_find",
     "nas_list", "nas_manage",
     //  팀 편집 넷 — 종전 scope(context) 그대로 «맥락» 이다. 팀이 권한을 받는 단위가 된 조직(팀 대상 공개범위 · DB 지정 · 팀이 주는 권한이 하나라도 있음)에서는
     //   핸들러(teams.ts requireTeamWrite)가 관리자만 받는다 — 종전과 같은 조건부 규칙이다. 표에서 «관리» 로 올리면 그런 것이 없는 조직의 구성원이 팀 편집을 잃는다
@@ -171,7 +171,7 @@ export const CAPABILITY_PERMISSIONS: Readonly<Record<Permission, readonly string
     "org_tokens", "org_token_mint", "org_session_mint", "org_git_credential_get", "org_git_credential_set", "org_git_credential_delete",
     "org_token_revoke", "org_oauth_clients", "org_oauth_client_upsert", "org_oauth_client_disable", "org_credentials", "org_credential_set", "shared_subscriptions", "shared_subscription_login_state",
     "shared_subscription_login_start", "shared_subscription_login_paste", "shared_subscription_login_cancel", "shared_subscription_token", "shared_subscription_order",
-    "shared_subscription_rename", "shared_subscription_remove",
+    "shared_subscription_link", "shared_subscription_rename", "shared_subscription_remove",
     "org_credential_delete", "org_slack_oauth_complete", "org_messenger_install_complete", "org_notion_oauth_complete", "org_github_oauth_complete", "org_linear_oauth_complete",
     "org_outlook_oauth_complete", "org_google_oauth_complete", "app_server_token_mint",
   ],

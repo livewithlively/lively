@@ -75,7 +75,14 @@ export const BOOT_SOURCE = [
 ].join("");
 
 /** 부트 응답 — 판 본체가 받는 job 객체(게이트웨이 service.ts 가 만든다). */
+export function codexScheduleArgv(model: string | null, effort: Effort | null): string[] {
+  return ["codex", "exec", "--json", "--ephemeral", "--skip-git-repo-check", "--sandbox", "workspace-write", "--model", model ?? "gpt-6.2-sol",
+    ...(effort ? ["-c", "model_reasoning_effort=" + JSON.stringify(effort)] : []), "-"];
+}
+
 export interface RunnerJob {
+  codex?: boolean;
+  teamCodex?: boolean;
   id: number;
   /** 콜백 비밀(Bearer) — 판 메모리에만 있다. */
   secret: string;
@@ -204,7 +211,7 @@ const browserServer = (b) => {
 };
 if (J.mcp && J.mcp.mcpServers && J.computer && J.computer.browser) { const b = browserServer(J.computer.browser); if (b) J.mcp.mcpServers.browser = b; }
 let mcpPath = null;
-if (J.mcp) { mcpPath = path.join(dir, "mcp.json"); fs.writeFileSync(mcpPath, JSON.stringify(J.mcp), { mode: 0o600 }); }
+if (J.mcp && !J.codex) { mcpPath = path.join(dir, "mcp.json"); fs.writeFileSync(mcpPath, JSON.stringify(J.mcp), { mode: 0o600 }); }
 let sysPath = null;
 if (J.system) { sysPath = path.join(dir, "system.md"); fs.writeFileSync(sysPath, J.system, { mode: 0o600 }); }
 const argv = J.argv.map((a) => (a === "${MCP_CONFIG_PLACEHOLDER}" ? mcpPath : a === "${SYSTEM_PROMPT_PLACEHOLDER}" ? sysPath : a === "${PLUGIN_DIR_PLACEHOLDER}" ? path.join(dir, "kit") : a)).filter((a) => a !== null);
@@ -253,6 +260,25 @@ const lay = (root, f, mode) => { const p = path.join(root, f.path); fs.mkdirSync
 const kitDir = J.argv.includes("${PLUGIN_DIR_PLACEHOLDER}") ? path.join(dir, "kit") : null;
 if (kitDir) lay(kitDir, { path: ".claude-plugin/plugin.json", text: JSON.stringify({ name: "lively", version: "1.0.0", description: "이 에이전트에 배정된 것" }) }, 0o600);
 if (cfgDir && Array.isArray(J.files)) for (const f of J.files) if (f && safeRel(f.path)) lay(kitDir && !f.path.startsWith("hooks/") ? kitDir : cfgDir, f, 0o600);
+// 코덱스는 격리된 작업 폴더의 설정만 읽는다. 갱신 자격은 없고 실행 인자와 자식 환경에는 로그인 값을 싣지 않는다.
+let setupError = "";
+if (J.codex) {
+  try {
+    const servers = J.mcp.mcpServers, live = servers.lively, auth = J.env.LVLY_JOB_CODEX_AUTH;
+    if (!cfgDir || !auth || !live.headers.Authorization || (!process.env.LVLY_JOB_DIR && !J.teamCodex)) throw Error();
+    const q = JSON.stringify;
+    const config = ['cli_auth_credentials_store = "file"', 'forced_login_method = "chatgpt"',
+      'developer_instructions = ' + q(J.system || ""), '[mcp_servers.lively]', 'required = true', 'url = ' + q(live.url),
+      '[mcp_servers.lively.http_headers]', 'Authorization = ' + q(live.headers.Authorization)];
+    if (live.headers["x-lively-workspace"]) config.push('"x-lively-workspace" = ' + q(live.headers["x-lively-workspace"]));
+    if (servers.browser) config.push('[mcp_servers.browser]', 'command = ' + q(servers.browser.command), 'args = ' + q(servers.browser.args));
+    lay(cfgDir, {path:"config.toml", text:config.join("\n") + "\n"}, 0o600);
+    lay(cfgDir, {path:"auth.json", text:auth}, 0o600);
+    model = argv[argv.indexOf("--model") + 1] || null;
+  } catch (_) { setupError = "코덱스의 실행 계정과 도구를 준비하지 못했습니다"; }
+  delete env.LVLY_JOB_CODEX_AUTH;
+  if (J.env) delete J.env.LVLY_JOB_CODEX_AUTH;
+}
 if (J.computer && !process.env.${JOB_DIR_ENV} && Array.isArray(J.home)) for (const f of J.home) if (f && safeRel(f.path)) lay(os.homedir(), { path: f.path, text: String(f.text).replaceAll("{{HOME}}", os.homedir()) }, f.mode === 0o644 ? 0o644 : 0o600);
 // 하네스가 대화를 두는 폴더 이름 — 작업 폴더의 글자 · 숫자 밖을 - 로 바꾼 것. 앞 구간과 작업 폴더가 다르면(빈 홈으로 바뀌었다) 되돌린 대화를 지금 폴더의 이름으로 옮겨 놓는다.
 const projName = (() => { let c = J.cwd; try { c = fs.realpathSync(J.cwd); } catch (e) {} return c.replace(/[^a-zA-Z0-9]/g, "-"); })();
@@ -342,10 +368,31 @@ const onToolResult = (c) => {
   st.ended_at = new Date().toISOString();
   st.is_error = c.is_error === true;
 };
+// 코덱스 단일 회차. 중간 답과 완료를 구분하고 도구 입력, 출력 원문은 작업 기록에 남기지 않는다.
+let codexText = "", codexFailure = "";
+const onCodexEvent = (e) => {
+  const i = e && e.item;
+  if (e.type === "error" || e.type === "turn.failed") {
+    const message = String(e.error?.message || e.message || "");
+    if (/usage_limit_reached|hit your .*limit|usage limit|quota exceeded/i.test(message)) codexFailure = "ChatGPT 사용 한도 초과";
+    if (/unauthorized|invalid[_ ]token|authentication failed|login required/i.test(message)) codexFailure = "AI 연결 필요 — ChatGPT";
+  }
+  if (e.type === "turn.completed") {
+    last = { result: codexText, is_error: false, usage: e.usage, num_turns: 1 };
+  } else if (e.type === "turn.failed") {
+    last = { result: codexFailure || "코덱스 실행을 마치지 못했습니다", is_error: true };
+  } else if (i && e.type === "item.completed" && i.type === "agent_message" && typeof i.text === "string") {
+    codexText = i.text.slice(0, J.resultMax);
+  } else if (i && ["command_execution", "file_change", "mcp_tool_call", "web_search"].includes(i.type)) {
+    if (e.type === "item.started") onToolUse({ id: i.id, name: i.tool || i.type, input: "" });
+    if (e.type === "item.completed") onToolResult({ tool_use_id: i.id, is_error: i.status === "failed" || !!i.exit_code });
+  }
+};
 const onLine = (line) => {
   if (!line.trim()) return;
   events++;
-  let ev; try { ev = JSON.parse(line); } catch (e) { pushTail(line); return; }
+  let ev; try { ev = JSON.parse(line); } catch (e) { if (!J.codex) pushTail(line); return; }
+  if (J.codex) { if (ev) onCodexEvent(ev); return; }
   if (ev && ev.type === "stream_event") { if (!ev.parent_tool_use_id) onPartial(ev.event); return; }
   if (ev && ev.type === "system" && ev.subtype === "init") { if (typeof ev.session_id === "string") conv = ev.session_id; if (typeof ev.model === "string") model = ev.model; }
   if (ev && ev.type === "result") { last = ev; if (typeof ev.session_id === "string") conv = ev.session_id; if (LIVE) onTurnEnd(ev); }
@@ -440,6 +487,7 @@ const killStrays = () => {
   } catch (e) {}
 };
 try {
+  if (setupError) throw Error(setupError);
   const stdio = [LIVE ? "pipe" : fs.openSync(promptPath, "r"), "pipe", "pipe"];
   if (seatToken) { stdio.push("ignore"); stdio.push("pipe"); }
   child = cp.spawn(argv[0], argv.slice(1), { cwd: J.cwd, env, stdio, detached: GROUP });
@@ -458,6 +506,7 @@ const kill = (why) => {
 const finish = async (code, signal) => {
   clearTimeout(deadline);
   if (buf.trim()) { onLine(buf); buf = ""; }
+  if (J.codex && !last) last = { result: setupError || codexFailure || "코덱스에서 완료 응답을 받지 못했습니다", is_error: true };
   const r = last ? {
     text: LIVE && last.is_error !== true && answers.length ? answers.join("\n\n").slice(0, J.resultMax) : typeof last.result === "string" ? last.result.slice(0, J.resultMax) : null,
     // 답이 아주 길면(text 와 두 벌이 본문 상한을 넘는다) 나눈 것은 싣지 않는다 — 이어 붙인 text 하나로 간다.
@@ -470,7 +519,7 @@ const finish = async (code, signal) => {
     usage: last.usage && typeof last.usage === "object" ? last.usage : null,
   } : null;
   if (GROUP && child) { killGroup("SIGKILL"); killStrays(); }
-  await saveTranscript();
+  if (!J.codex) await saveTranscript();
   await call("result", { exit_code: code, signal: signal || null, stopped, conversation_id: conv, model, result: r, stderr_tail: errTail.slice(-J.stderrMax), tail: tail.join("\n"), transcript_note: tNote ? tNote.slice(-1000) : null, steps, ...(LIVE ? { read: readIds } : {}) }, 24);
   clearInterval(ticker);
   try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) {}
@@ -484,7 +533,7 @@ else {
   child.stdout.setEncoding("utf8");
   child.stdout.on("data", (d) => { buf += d; let i; while ((i = buf.indexOf("\n")) >= 0) { const line = buf.slice(0, i); buf = buf.slice(i + 1); onLine(line); } });
   child.stderr.setEncoding("utf8");
-  child.stderr.on("data", (d) => { errTail = (errTail + d).slice(-J.stderrMax); });
+  child.stderr.on("data", (d) => { if (J.codex) return; errTail = (errTail + d).slice(-J.stderrMax); });
   child.on("error", (e) => { errTail += "\nspawn: " + (e && e.message); });
   child.on("close", (code, signal) => { finish(code, signal); });
 }

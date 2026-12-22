@@ -6,11 +6,13 @@
 //   I1 설치 — state 는 이 워크스페이스에서 시작한 설치용만 · 봇 토큰은 금고에만 · 다리가 서고 대화가 켜진다 · 받지 못한 권한을 알린다   I2 첫 인사 한 번 · 실행할 수 없으면 그렇다고(누구의 계정인지 없이)
 //   I3 다시 설치하면 같은 다리 · 설정은 지킨다 · 다시 인사하지 않는다   I4 다른 용도의 같은 이름 다리 · 다른 팀의 토큰 · 준비되지 않은 배포는 거절
 //   L1 이메일이 같은 본인만 잇는다 · 확인 전에는 matched, 뒤에는 proven   L2 남이 연 링크 · 다시 쓴 링크 · 지난 링크는 잇지 않는다   L3 앱 · 에이전트의 토큰으로는 못 한다
+//   C 이메일이 다른 사람(#6709) — 링크를 열어 받은 번호를 그 슬랙 계정이 보내야 이어진다 · 넘겨받은 링크 · 남이 보낸 번호 · 다섯 번 틀린 번호 · 지난 번호로는 이어지지 않는다
+//   S 설치한 사람(#6709) — 이메일이 다르면 연결부터 권한다 · 설치를 시작한 구성원에게 저절로 잇지 않는다(대신 허용한 슬랙 관리자)
 //   M1 보내기 — 구성원은 1:1 로 · 누가 · 어느 앱이 보냈는지 적힌다   M2 같은 부름은 한 번   M3 주소록에 없는 채널 · 모르는 사람은 거절   M4 답을 못 들으면 다시 보내지 않는다   M5 속도 제한은 기다렸다 보낸다
 //   B1 대화 방식은 실행 코어가 있을 때만 켠다 · 관리자가 적은 다른 칸은 그대로   B2 슬랙 HTTP 다리를 관리 도구로 만든다(서명 비밀이 있어야 · 팀 번호는 슬랙에 묻는다)
 import { flowTest, J, until } from "./test-world.mjs";
 
-await flowTest("mu", async ({ chk, slack, rt, engine, bridges, owner, T1, T2, W1, BOT, SIGN, connectRuntime, withTenant, dm, last, waitReq, quiet, conv, ON }) => {
+await flowTest("mu", async ({ chk, slack, rt, engine, bridges, owner, T1, T2, W1, BOT, SIGN, connectRuntime, withTenant, dm, last, waitReq, quiet, conv, ON, mention, URL0, signRelay }) => {
   const D = new URL("../../dist", import.meta.url).href.replace(/\/$/, "");
   const { signState } = await import(`${D}/org/credentials/oauth-broker.js`);
   const { messengerFunctions } = await import(`${D}/messenger/index.js`);
@@ -96,9 +98,78 @@ await flowTest("mu", async ({ chk, slack, rt, engine, bridges, owner, T1, T2, W1
     chk("L2 이메일이 있는 다른 구성원이 열어도 · 토큰에 적힌 이메일이 같다고 해도 잇지 않는다(구성원 표의 이메일을 본다)", mail.status === "email_mismatch" && (await owner(`SELECT 1 FROM person_identity WHERE external_id = 'U0000005'`)).length === 0, mail); await owner(`UPDATE org_member SET email = '' WHERE id = 'u2' AND tenant_id = $1`, [W1]);
     const app = await err(cap("me_messenger_link", { token, confirm: true }, { ...u5, appId: "x" })), agent = await err(cap("me_messenger_link", { token, confirm: true }, { ...u5, toolCeiling: [] })); chk("L3 앱 · 에이전트의 토큰으로는 이을 수 없다", app?.status === 403 && agent?.status === 403);
     const look = await cap("me_messenger_link", { token }, u5), yes = await cap("me_messenger_link", { token, confirm: true }, u5), twice = await cap("me_messenger_link", { token, confirm: true }, u5);
-    chk("L1 · L2 본인이면 먼저 보이고 누르면 이어진다 · 링크는 한 번", look.status === "ready" && yes.status === "linked" && twice.status === "expired", [look.status, yes.status, twice.status]);
+    const late = await cap("me_messenger_link", { token, confirm: true }, { ...u5, userId: "u2", email: "" });
+    chk("L1 · L2 본인이면 먼저 보이고 누르면 이어진다 · 링크는 한 번 — 다시 열면 본인에게는 이어졌다고만, 남에게는 끝난 링크", look.status === "ready" && look.needs_code === false && yes.status === "linked" && twice.status === "linked" && late.status === "expired"
+      && (await owner(`SELECT identities FROM org_member WHERE id = 'u5' AND tenant_id = $1`, [W1]))[0].identities.filter((x) => x.external_id === "U0000005").length === 1, [look.status, yes.status, twice.status, late.status]);
     await dm("U0000005", "이제 내 권한으로"); await waitReq(n + 2); chk("L1 이은 뒤에는 proven", last().actorRef.assurance === "proven" && last().actorRef.memberId === "u5", last().actorRef);
     await dm("U0000005", "또"); await waitReq(n + 3); await quiet(); chk("L1 한 번 권하고 거듭 권하지 않는다", slack.texts("D0000005").filter((x) => x.includes("messenger-link")).length === 1); }
+
+  // ── C 이메일이 다른 사람(#6709) — U0000003(three@nowhere.example)이 라이블리의 u3(이메일이 다르다)으로 잇는다 ──
+  { const D3 = "D0000003", ids = () => owner(`SELECT person_id FROM person_identity WHERE external_id = 'U0000003' AND state = 'confirmed'`), linkIn = () => /messenger-link\/([\w-]+)/.exec(slack.texts(D3).filter((x) => x.includes("messenger-link")).at(-1) ?? "")?.[1] ?? "";
+    const { upsertMember } = await import(`${D}/org/store/members.js`);
+    await inT(() => upsertMember({ id: "u3", kind: "human", display_name: "유세 *찬*", email: "sechan@corp.example" }, "pgt")); await inT(() => upsertMember({ id: "u6", kind: "human", display_name: "남", email: "six@corp.example" }, "pgt"));
+    const u3 = { userId: "u3", email: "", scopes: ["memory"], projects: ["*"] }, u6 = { ...u3, userId: "u6" }, open = (token, u, confirm = false) => cap("me_messenger_link", { token, confirm }, u);
+    const said = async (text, want) => { const k = slack.texts(D3).length; await dm("U0000003", text); await until(() => slack.texts(D3).slice(k).some((x) => x.includes(want)), 5000); return slack.texts(D3).slice(k).join("\n"); };
+    await conv({}); const n = rt.of(T1).length;
+    const first = await said("내 일정 정리해 줘", "messenger-link"), t1 = linkIn();
+    chk("C1 연결되지 않은 같은 팀 사람 — 시작하지 않고 바로 누를 링크를 본인에게 준다 · 가져오기 화면으로 보내지 않는다", rt.of(T1).length === n && t1.length > 20 && first.includes("[계정 연결하기](https://w1.example/ui/#/messenger-link/") && !first.includes("가져오기"), first);
+    const look = await open(t1, u3);
+    chk("C2 열면 두 계정을 보이고 번호가 더 필요하다고 말한다 — 슬랙 이메일은 가린다", look.status === "ready" && look.needs_code === true && look.messenger_name === "유세찬" && look.messenger_email === "th•••@nowhere.example" && look.member_name === "유세 *찬*" && look.member_email === "sechan@corp.example" && !look.code, look);
+    const got = await open(t1, u3, true), wait = await open(t1, u3);
+    chk("C3 눌러도 곧바로 이어지지 않는다 — 번호는 만든 때 한 번만 보이고 표에는 해시만", got.status === "code" && /^\d{6}$/.test(got.code) && wait.status === "code" && wait.code === undefined && (await ids()).length === 0 && !J(await owner(`SELECT * FROM org_messenger_link`)).includes(got.code), [got, wait]);
+    chk("C3 1:1 대화를 여는 주소", got.chat_url === null || got.chat_url.startsWith("https://slack.com/app_redirect?"), got.chat_url);
+    const bad = got.code === "000000" ? "000001" : "000000", wrong = await said(bad, "번호가 맞지 않아요");
+    chk("C4 틀린 번호는 잇지 않고 그렇다고 말한다 · 에이전트에게 넘기지 않는다", wrong.includes("번호가 맞지 않아요") && (await ids()).length === 0 && rt.of(T1).length === n, wrong);
+    { const k = rt.of(T1).length; await dm("U0000001", got.code); await waitReq(k + 1); await quiet(); chk("C5 다른 슬랙 계정이 그 번호를 보내면 아무것도 잇지 않는다(번호를 본 남) — 그 사람에게는 보통 글이다", (await ids()).length === 0 && last().payload.text === got.code, last()?.payload); }
+    await said("안녕", "messenger-link"); const mid = await open(t1, u3); chk("C6 번호를 보내기 전에 다른 말을 해도 받아 둔 번호는 살아 있다", mid.status === "code", mid);
+    await owner(`ALTER TABLE person_identity ADD CONSTRAINT pgt_block CHECK (external_id <> 'U0000003') NOT VALID`); setTimeout(() => void owner(`ALTER TABLE person_identity DROP CONSTRAINT pgt_block`), 1500);   // 번호가 맞았는데 신원을 적지 못하는 동안
+    const done = await said(`${got.code.slice(0, 3)} ${got.code.slice(3)}`, "연결했어요");
+    chk("C7 그 슬랙 계정이 번호를 보내면 이어진다(적다가 실패하면 같은 번호로 다시 한다) — 이름의 별표는 글자로 · 바로 무엇을 하면 되는지 말한다", J((await ids()).map((x) => x.person_id)) === J(["u3"]) && done.includes("유세 \\*찬\\* 님 계정과 연결했어요") && done.includes("할 일을 적어 주세요"), done);
+    chk("C7 기다리던 화면은 이어졌다고 안다 · 남이 그 링크를 열면 끝난 링크", (await open(t1, u3)).status === "linked" && (await open(t1, u6, true)).status === "expired");
+    { const k = rt.of(T1).length; await dm("U0000003", "이제 시작"); await waitReq(k + 1); chk("C8 이은 뒤의 요청은 그 구성원의 것이다", last().actorRef.memberId === "u3" && last().actorRef.assurance === "proven", last().actorRef);
+      await dm("U0000003", got.code); await waitReq(k + 2); await dm("U0000003", "계정 연결해줘"); await waitReq(k + 3); chk("C8 이어진 사람의 여섯 자리 · «계정 연결» 은 보통 글이다", last().payload.text === "계정 연결해줘"); }
+
+    // 갑(U0000003)이 제 링크를 을(u6)에게 넘긴 경우 · 다섯 번 틀림 · 다른 구성원의 이메일
+    const off = async () => { await inT(async () => { const { getMember, unbindMemberIdentities } = await import(`${D}/org/store/members.js`); const m = await getMember("u3"); await upsertMember({ id: "u3", identities: [] }, "pgt"); await unbindMemberIdentities("u3", m.identities, [], "pgt"); }); };
+    await off(); await said("계정 연결", "messenger-link"); const t2 = linkIn(), tricked = await open(t2, u6, true);
+    chk("C9 넘겨받은 링크를 누른 남 — 번호는 그 사람의 화면에만 보이고 슬랙에는 오지 않는다. 이어지지 않는다", t2 !== t1 && tricked.status === "code" && (await ids()).length === 0 && !slack.texts(D3).some((x) => x.includes(tricked.code)));
+    const miss = tricked.code === "111111" ? "222222" : "111111"; for (let i = 0; i < 4; i++) await said(miss, "번호가 맞지 않아요"); const spent = await said(miss, "여러 번 틀려");
+    { const w = await said(tricked.code, "messenger-link"); chk("C10 다섯 번 틀리면 맞는 번호도 더는 통하지 않는다", spent.includes("여러 번 틀려") && w.includes("연결되지 않아") && (await ids()).length === 0 && (await open(t2, u6)).status === "expired", [spent, w]); }
+    const t3 = linkIn(), a = await open(t3, u3, true), b = await open(t3, u3, true);
+    { const w = a.code === b.code ? "번호가 맞지 않아요" : await said(a.code, "번호가 맞지 않아요"); chk("C11 다시 누르면 앞 번호는 끝난다", w.includes("번호가 맞지 않아요")); }
+    await owner(`UPDATE org_messenger_link SET expires_at = now() - interval '1 second' WHERE external_id = 'U0000003' AND used_at IS NULL`); const old = await said(b.code, "messenger-link"); chk("C12 시간이 지난 번호는 통하지 않는다", old.includes("연결되지 않아") && (await ids()).length === 0, old);
+    { const t4 = linkIn(); await open(t4, u3, true); const x = await open(t4, u6, true), y = await said(x.code, "연결했어요"); chk("C13 번호는 마지막에 누른 사람의 것이다 — 앞사람에게 이어지지 않는다", y.includes("남 님 계정") && J((await ids()).map((r) => r.person_id)) === J(["u6"]), y); }
+    { const k = slack.whispers.length; await mention("U0000004", "저도요"); await until(() => slack.whispers.length > k); const w = slack.whispers.at(-1).text; chk("C14 바깥 손님에게는 링크를 주지 않고 관리자에게 부탁하라고 한다", !w.includes("messenger-link") && w.includes("관리자"), w); }
+    { await conv({ conversation: { ...ON, colleagues: true } }); slack.people.U0000006 = { profile: { display_name: "여섯", email: "other@nowhere.example" } }; const k = rt.of(T1).length, links = () => slack.texts("D0000006").filter((x) => x.includes("messenger-link")).length;
+      await dm("U0000006", "회의록 정리해 줘"); await waitReq(k + 1); await until(() => links() === 1, 5000); await dm("U0000006", "하나 더"); await waitReq(k + 2); await quiet(); chk("C15 가입하지 않은 사람을 받는 다리 — 일은 시작하고, 첫 1:1 요청에 한 번만 연결을 권한다", links() === 1 && last().actorRef.assurance === "none", slack.texts("D0000006"));
+      rt.next.push(async () => ({ status: "refused", code: "policy_denied", message: "구성원만 할 수 있는 일이에요." })); await dm("U0000006", "내 비공개 자료 보여 줘"); chk("C15 자격이 모자라 거절되면 연결을 다시 권한다", await until(() => links() === 2, 5000), slack.texts("D0000006")); }
+    chk("C16 가입하지 않은 사람을 받는 다리 — «계정 연결» 이라고 하면 링크를 준다", await (async () => { await conv({ conversation: { ...ON, colleagues: true } }); slack.people.U0000007 = { profile: { display_name: "새 동료", email: "seven@nowhere.example" } }; const k = rt.of(T1).length; await dm("U0000007", "계정 연결"); return await until(() => slack.texts("D0000007").some((x) => x.includes("messenger-link")), 5000) && rt.of(T1).length === k; })(), slack.texts("D0000007")); await conv({});
+  }
+
+  // ── S 설치한 사람(#6709) — 이메일이 다르면 첫 인사에서 연결부터 권한다 ──
+  { process.env.SLACK_AGENT_RELAY_URL = "https://cp.example/oauth/slack-agent/start"; let evs = 0; const D8 = "D0000008", B = "liv-t77ab", ids = (x) => owner(`SELECT person_id FROM person_identity WHERE external_id = $1 AND state = 'confirmed'`, [x]);
+    slack.people.U0000008 = { profile: { display_name: "dabetai", email: "da@nowhere.example" } }; const { upsertMember } = await import(`${D}/org/store/members.js`);
+    await inT(() => upsertMember({ id: "u8", kind: "human", display_name: "윤팔", email: "eight@corp.example" }, "pgt")); await inT(() => upsertMember({ id: "u9", kind: "human", display_name: "윤구", email: "nine@corp.example" }, "pgt"));
+    const setup = async (m, ext) => cap("org_messenger_install_complete", { state: await state({ m }), access: access({ authed_user: { id: ext } }) }, admin), as = (u) => ({ userId: u, email: "", scopes: ["memory"], projects: ["*"] });
+    const token = (d) => /messenger-link\/([\w-]+)/.exec(slack.texts(d).filter((x) => x.includes("messenger-link")).at(-1) ?? "")?.[1] ?? "";
+    const tell = async (user, text) => {   // 라이블리의 슬랙 앱은 계정 서버를 거쳐 온다 — 중계 서명
+      const raw = J({ type: "event_callback", team_id: "T77AB", api_app_id: "A77AB", event_id: `EvS${++evs}`, event: { type: "message", channel: `D${user.slice(1)}`, channel_type: "im", user, ts: slack.newTs(), text } }), ts = Math.floor(Date.now() / 1000);
+      const res = await fetch(`${URL0}/${B}`, { method: "POST", body: raw, headers: { "content-type": "application/json", "x-test-ws": "w1", "x-lvly-tenant-slack-relay": signRelay("relay-shared-secret", { workspaceId: W1, bridgeId: B, ts }, Buffer.from(raw)) } });
+      if (res.status !== 200) throw new Error(`이벤트 ${res.status} ${await res.text()}`);
+    };
+    const r = await setup("u8", "U0000008"), hi = slack.texts(D8).at(-1) ?? "";
+    chk("S1 설치한 사람의 이메일이 다르면 첫 인사에서 연결부터 권한다 — 설치를 시작한 구성원에게 저절로 잇지 않는다", r.greeted && hi.startsWith("안녕하세요, 리브예요.") && hi.includes("[계정 연결하기](") && (await ids("U0000008")).length === 0 && !hi.includes("윤팔"), hi);
+    const got = await cap("me_messenger_link", { token: token(D8), confirm: true }, as("u8")); await tell("U0000008", got.code); await until(async () => (await ids("U0000008")).length > 0, 5000);
+    chk("S2 그 링크와 번호로 이어진다 · 1:1 대화를 여는 주소를 준다", J((await ids("U0000008")).map((x) => x.person_id)) === J(["u8"]) && got.chat_url === "https://slack.com/app_redirect?app=A77AB&team=T77AB", got);
+    await until(() => slack.texts(D8).some((x) => x.includes("연결했어요")), 5000); const n = slack.texts(D8).length; await setup("u8", "U0000008"); chk("S3 이어진 뒤 다시 설치하면 말하지 않는다", slack.texts(D8).length === n);
+    slack.people.U0000009 = { profile: { display_name: "슬랙 관리자", email: "adm@nowhere.example" } }; await setup("u8", "U0000009");
+    chk("S4 설치 주소를 받아 대신 허용한 슬랙 관리자 — 설치를 시작한 구성원에게 이어지지 않고 그 이름도 말하지 않는다 · 이미 설치된 곳이어도 권한다", token("D0000009").length > 20 && (await ids("U0000009")).length === 0 && !J(slack.texts("D0000009")).includes("윤팔"), slack.texts("D0000009"));
+    slack.people.U0000010 = { profile: { display_name: "구성원 구", email: "nine@corp.example" }, is_email_confirmed: true }; await inT(() => bridges.setBridgeEnabled(B, false, "t")); await setup("u8", "U0000010");
+    chk("S5 이메일이 같은 구성원에게는 보통 첫 인사", slack.texts("D0000010").at(-1)?.includes("할 일을 적어 주세요") && !J(slack.texts("D0000010")).includes("messenger-link"), slack.texts("D0000010"));
+    //  한 사람이 슬랙 팀 둘에 계정이 있을 때 — 승인 카드를 보낼 자리는 이 팀의 계정이다
+    slack.people.U0000011 = { team_id: "T-OTHER", profile: { display_name: "다른 팀의 나" } }; await inT(async () => { const { getMember } = await import(`${D}/org/store/members.js`); const m = await getMember("u8"); await upsertMember({ id: "u8", identities: [{ system: "slack", external_id: "U0000011" }, ...m.identities] }, "pgt"); });
+    const { openInstallation } = await import(`${D}/messenger/installation.js`); chk("S6 슬랙 계정이 팀마다 하나씩이면 이 팀의 것을 고른다", await inT(async () => (await openInstallation(B)).externalOf("u8")) === "U0000008");
+    await cap("org_bridge_remove", { id: B }, admin); delete process.env.SLACK_AGENT_RELAY_URL; }
 
   // ── M 다른 앱의 보내기 ──
   { const send = messengerFunctions[0], call = (o, input) => inT(() => send.handle({ callId: "k1", workspaceId: W1, callerAppId: "ops", requesterMemberId: "u1", requestId: "q1", ...o }, input));

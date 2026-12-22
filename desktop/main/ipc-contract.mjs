@@ -23,7 +23,7 @@ export const IPC = {
   GATEWAY_ADVICE: "lively:gateway-advice",
 
   // 메인 → 렌더러 (send, 단방향)
-  SIGNIN: "lively:signin",             // 로그인 창의 화면 상태 — { screen:"start"|"server"|"wait", error, code, cloud } (비밀 없음)
+  SIGNIN: "lively:signin",             // 로그인 창의 화면 상태 — { screen:"start"|"server"|"wait", error, code, cloud, gw } (비밀 없음 — gw 는 브라우저가 넘긴 회사 서버 주소)
 };
 
 /**
