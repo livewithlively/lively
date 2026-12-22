@@ -126,7 +126,6 @@ function machine({ boot = () => true, readiness = HOST, folder = (p) => ({ ok: t
       if (q.kernel) { m.log.push(["켬", q.kernel, q.data]); m.vms.push(c); if (!boot(++m.boots, q)) return setImmediate(() => c.stop(1)); return say({ event: "ready" }); }
       if (q.host === "share") { m.log.push(["호스트 공유", q.shares.map((s) => s.tag)]); return say({ host: { event: "shared", folders: q.shares.map((s) => (m.shareFails.has(s.path) ? { tag: s.tag, ok: false, reason: "folder-unavailable" } : { tag: s.tag, ok: true, source: `virtiofs:${s.tag}` })) } }); }
       m.log.push([q.op, q.args]);
-      if (m.unknown?.has(q.op)) return say({ id: q.id, ok: false, error: "unknown-op" });
       if (m.guestFails.has(q.op)) return say({ id: q.id, ok: false, error: "실패" });
       const data = q.op === "status" ? { sandboxes: m.sandboxes, at: Date.now(), harnesses: m.harnesses ?? {} } : q.op === "folders" ? { failed: {} } : {};
       if (q.op === "harness") m.harnesses = { ...m.harnesses, [q.args.id]: q.args.version };
@@ -253,15 +252,20 @@ test("절전 ★ 먼저 통신을 막고 알린다 · 자는 동안 깨우지 �
   const m = machine(), x = await ready(m); await x.g.suspend(); assert.deepEqual(m.ops(), ["suspend"]); assert.equal(x.reports.at(-1), "off/sleeping"); assert.equal(await x.g.wake(), false); m.take(); x.pass(9e6); await x.g.tick(); assert.deepEqual(m.ops(), [], "자는 동안 유휴로 끈다");
   await x.g.resume(); assert.equal(m.take()[0][0], "resume"); assert.equal(x.g.state().state, "ready"); await x.g.suspend(); m.guestFails.add("resume"); m.boots = 0; await x.g.resume(); assert.equal(m.boots, 1); assert.equal(x.g.state().state, "ready");
 });
-test("이 컴퓨터의 주소 ★ 켤 때 알리고, 다른 망으로 옮기면 다시 알린다 · 깨어날 때는 통신을 열기 전에 · 그 명령을 모르는 앞선 판의 게스트는 지나간다", async () => {
-  const m = machine(), x = guestOn(m), hosts = () => m.take().filter((l) => l[0] === "hosts").map((l) => l[1].hosts); await x.g.setAccount(KIM); await x.g.enable();
-  assert.deepEqual(m.log.find((l) => l[0] === "configure")[1].hosts, ["192.168.0.7"]); m.take(); await x.g.tick(); assert.deepEqual(hosts(), [], "그대로인 주소를 또 알린다");
-  m.addresses = ["10.1.0.9", "192.168.0.7"]; await x.g.tick(); await x.g.tick(); assert.deepEqual(hosts(), [["10.1.0.9", "192.168.0.7"]]);
-  m.guestFails.add("hosts"); m.addresses = ["10.1.0.10"]; await x.g.tick(); m.guestFails.clear(); await x.g.tick(); await x.g.tick(); assert.deepEqual(hosts(), [["10.1.0.10"], ["10.1.0.10"]], "알리지 못했으면 다음 점검에서 다시 알린다");
-  await x.g.suspend(); m.take(); m.addresses = ["172.20.10.2"]; await x.g.resume(); assert.deepEqual(m.ops().slice(0, 2), ["hosts", "resume"]); m.take();
-  m.unknown = new Set(["hosts"]); m.addresses = ["10.1.0.11"]; await x.g.tick(); await x.g.tick(); assert.equal(hosts().length, 1); assert.equal(x.g.state().state, "ready");
+test("네트워크 ★ 이 컴퓨터의 주소를 켤 때 알리고, 다른 망으로 옮기면 다시 알린다 · 깨어날 때는 통신을 열기 전에", async () => {
+  const m = machine(), x = guestOn(m), told = () => m.take().filter((l) => l[0] === "network").map((l) => l[1].hosts.join()); await x.g.setAccount(KIM); await x.g.enable();
+  assert.deepEqual(m.log.find((l) => l[0] === "configure")[1].hosts, ["192.168.0.7"]); await x.g.tick(); assert.deepEqual(told(), [], "그대로인 주소를 또 알린다");
+  m.addresses = ["10.1.0.9", "192.168.0.7"]; await x.g.tick(); await x.g.tick(); assert.deepEqual(told(), ["10.1.0.9,192.168.0.7"]);
+  m.guestFails.add("network"); m.addresses = ["10.1.0.10"]; await x.g.tick(); m.guestFails.clear(); await x.g.tick(); await x.g.tick(); assert.deepEqual(told(), ["10.1.0.10", "10.1.0.10"], "알리지 못했으면 다음 점검에서 다시 알린다");
+  await x.g.suspend(); m.take(); m.addresses = ["172.20.10.2"]; await x.g.resume(); assert.deepEqual(m.ops().slice(0, 2), ["network", "resume"]);
   const nic = (family, address, internal = false) => ({ family, address, internal });
   assert.deepEqual(ownAddresses({ lo0: [nic("IPv4", "127.0.0.1", true)], en0: [nic("IPv6", "fe80::1"), nic("IPv4", "192.168.0.7")], utun4: [nic("IPv4", "10.8.0.2")], bridge100: undefined }), ["10.8.0.2", "192.168.0.7"]);
+});
+test("사내 네트워크 ★ 도는 작업을 멈추지 않고 켜고 끈다 · 켜는 중에 바꾸면 다 켠 다음에 맞춘다 · 거두지 못하면 다시 켜서라도 거둔다", async () => {
+  const m = machine(), x = await ready(m), lan = () => m.log.filter((l) => l[0] === "network").map((l) => l[1].lan); m.boots = 0;
+  await x.g.setLan(true); await x.g.setLan(true); assert.deepEqual(lan(), [true]); assert.equal(x.g.state().lan, true); await x.g.setLan(false); assert.deepEqual(lan(), [true, false]); assert.equal(m.boots, 0, "멈추지 않아도 되는 작업을 멈춘다");
+  await x.g.setLan(true); m.take(); m.guestFails.add("network"); await x.g.setLan(false); m.guestFails.clear(); assert.equal(m.boots, 1); assert.equal(m.log.find((l) => l[0] === "configure")[1].lan, false); assert.equal(x.g.state().state, "ready");
+  await x.g.disable(); m.take(); const on = x.g.enable(); await until(() => m.ops().includes("configure")); await x.g.setLan(true); await on; assert.equal(m.log.find((l) => l[0] === "configure")[1].lan, false); assert.deepEqual(lan(), [true]);
 });
 test("연결을 끊은 컴퓨터 ★ 끄고 기다리다가 다시 허용하면 돌아온다", async () => {
   let cut = false; const m = machine(), x = await ready(m, { fail: () => (cut ? 403 : 0) }); cut = true; x.pass(60_000); await x.g.tick(); await until(() => x.g.state().reason === "cut" && m.vms.length === 0);

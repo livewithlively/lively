@@ -82,7 +82,7 @@ export function createGuest(o) {
   const save = () => { const t = `${settingsFile}.tmp`; writeFileSync(t, JSON.stringify(settings, null, 1), { mode: 0o600 }); renameSync(t, settingsFile); };
 
   let account = null, link = null, starting = null, abort = null, phase = "off";
-  let view = { state: "off", reason: "signed-out" }, readiness = null, lastStatus = null, busySince = now(), crashes = [], shares = new Map(), installing = new Set(), reportedAt = 0, asleep = false, tries = 0, retryAt = 0, toldHosts = null;
+  let view = { state: "off", reason: "signed-out" }, readiness = null, lastStatus = null, busySince = now(), crashes = [], shares = new Map(), installing = new Set(), reportedAt = 0, asleep = false, tries = 0, retryAt = 0, toldNetwork = null;
   const mine = () => account && (settings.accounts[account.key] ??= { enabled: false, lan: false, folders: [], harnesses: [] });
   function set(state, reason = null, percent) {
     if (view.state === state && view.reason === reason && view.percent === percent) return;
@@ -174,14 +174,15 @@ export function createGuest(o) {
     }
     same();
     await l.call("clock", { at: now() });
-    const hosts = addresses(); toldHosts = hosts.join();
+    const net = network(); toldNetwork = JSON.stringify(net);
     await l.call("configure", { slug: enrolled.workspace.slug, workspaceId: enrolled.workspace.id, gateway: me.gateway, nodeId: enrolled.node, nodeToken: enrolled.token, member: enrolled.member,
-      image: spec.session, lan: a.lan === true, hosts, reserveMb: size.reserveMb, sessionCpus: size.sessionCpus, sessionMemMb: size.sessionMemMb }, 5 * 60_000);
+      image: spec.session, ...net, reserveMb: size.reserveMb, sessionCpus: size.sessionCpus, sessionMemMb: size.sessionMemMb }, 5 * 60_000);
     same();
     await connected(a.node, same);
     phase = "running"; busySince = now(); shares = new Map(); lastStatus = await l.call("status").catch(() => null);
     settings.good = spec.version; tries = 0; save();
     void pruneReleases(files, [spec.version, release.version]);
+    await syncNetwork(l);   // 켜는 사이에 사람이 허용을 바꿨을 수 있다
     await syncFolders().catch((e) => log(`폴더 연결: ${e.message}`));
     set("ready");
     if (!a.told) { a.told = true; save(); onFirstReady(); }
@@ -316,12 +317,12 @@ export function createGuest(o) {
   }
 
   // ── 돌아가는 동안 ──
-  /** 와이파이를 옮기거나 VPN 을 켜면 주소가 바뀐다. 바뀐 때만 게스트에 알린다. 이 명령을 모르는 앞선 판의 게스트는 지나간다. */
-  async function syncHosts(l) {
-    const hosts = addresses(), k = hosts.join();
-    if (k === toldHosts) return;
-    try { await l.call("hosts", { hosts }); } catch (e) { if (!/unknown-op/.test(e.message)) throw e; }
-    toldHosts = k;
+  /** 세션이 닿아도 되는 곳. 사내 네트워크를 허용했는지와, 늘 막을 이 컴퓨터의 주소다. */
+  const network = () => ({ lan: mine().lan === true, hosts: addresses() });
+  /** 바뀐 때만 게스트에 알린다. 와이파이를 옮기거나 VPN 을 켜면 주소가 바뀐다. 도는 작업은 멈추지 않는다. */
+  async function syncNetwork(l) {
+    const net = network(), k = JSON.stringify(net);
+    if (k !== toldNetwork) { await l.call("network", net); toldNetwork = k; }
   }
   async function tick() {
     if (now() - reportedAt >= REPORT_MS) void report();
@@ -336,7 +337,7 @@ export function createGuest(o) {
       if (waiting && !s.sandboxes && !installing.size) { const to = waiting; await setAccount(to); return; }
       if (s.sandboxes > 0 || installing.size) busySince = now();
       else if (shouldStop({ sandboxes: s.sandboxes, busySince, now: now(), idleMs })) { await halt(); set("idle"); return; }
-      await syncHosts(l);
+      await syncNetwork(l);
       await syncFolders();
       onChange();
     } catch (e) { log(`상태 확인: ${e.message}`); }
@@ -397,7 +398,12 @@ export function createGuest(o) {
       if (node) await api("DELETE", `/api/ui/nodes/${node}`).catch((e) => log(`노드 지우기: ${e.message}`));
       set("needs-consent", "not-enabled"); onChange();
     },
-    async setLan(on) { const a = mine(); if (!a || a.lan === (on === true)) return; a.lan = on === true; save(); if (phase === "running") { await halt(); await start(); } },
+    async setLan(on) {
+      const a = mine(); if (!a || a.lan === (on === true)) return;
+      a.lan = on === true; save();
+      //  켜는 중이면 다 켠 다음에 맞춘다(boot). 게스트가 답하지 않으면 다시 켜서라도 거둔다.
+      if (phase === "running") await syncNetwork(link).catch(async (e) => { log(`네트워크 설정: ${e.message}`); await halt(); await start(); });
+    },
     async requestPlatform() {
       const r = await askRunner(runner, ["request-platform"], undefined, { run, ms: 15 * 60_000 });
       await settle();
@@ -407,7 +413,7 @@ export function createGuest(o) {
     async resume() {
       asleep = false;
       if (phase !== "running") return account ? settle() : undefined;
-      await syncHosts(link).catch((e) => log(`주소 알리기: ${e.message}`));   // 통신을 열기 전에. 잠든 사이 다른 곳으로 옮겼을 수 있다
+      await syncNetwork(link).catch((e) => log(`네트워크 설정: ${e.message}`));   // 통신을 열기 전에. 잠든 사이 다른 곳으로 옮겼을 수 있다
       try { await link.call("resume", { at: now() }, 40_000); set("ready"); }
       catch (e) { log(`복귀: ${e.message}`); await halt(); await start(); }
     },
