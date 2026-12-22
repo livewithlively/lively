@@ -172,7 +172,9 @@ ok(/const pins = splitHomePins\(shown, projPinnedId\);/.test(kids) && /const res
   && /if \(pinPlan\.loose\.length\) kids\.push\(pinCard\(pinPlan\.loose, o\)\);/.test(kids) && !/pinCard\(pinnedRows, o\)/.test(kids),
   "W1a ★프로젝트별 축: 잎 모듈로 나누고, 묶을 프로젝트가 없는 고정 줄만 머리 없는 세션 카드(pinCard)에 선다 — 카드 밖 줄이 없다");
 ok(/const pinSlices = pinSliceGroups\(pinPlan\.cards\);/.test(kids)
-  && /kids\.push\(pinCard\(pinPlan\.loose, o\)\);\s*for \(const g of pinSlices\) kids\.push\(projGrpCard\(g, o, false, standingSess\)\);\s*for \(const g of pinnedGrps\) kids\.push\(projGrpCard\(g, o, false, standingSess\)\);/.test(kids),
+  && /kids\.push\(pinCard\(pinPlan\.loose, o\)\);\s*for \(const g of pinSlices\) kids\.push\(projGrpCard\(g, ro, false, standingSess\)\);\s*for \(const g of pinnedGrps\) kids\.push\(projGrpCard\(g, ro, false, standingSess\)\);/.test(kids)
+  //  #6692 — 프로젝트 카드는 고정 칸 옵션(ro)을 받는다 · 머리 없는 카드(pinCard)는 두 축이 같이 쓰는 부품이라 o 그대로다.
+  && /const ro: RowOpts = \{ \.\.\.o, pinnedMenu: true \};/.test(kids),
   "W8a ★★ 프로젝트별 축의 「고정」 층: 머리 없는 카드 → 고정 세션 조각 카드(프로젝트마다) → 카드째 고정한 프로젝트 순서로 선다(#6650)");
 {
   const psg = cut(SIDE, "function pinSliceGroups(", "\n}\n");
