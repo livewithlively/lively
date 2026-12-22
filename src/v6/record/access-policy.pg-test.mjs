@@ -413,7 +413,7 @@ await policyWorld("access_policy", async ({ D1, P, T1, U1, U1_MATCHED, U2, U3_CO
   await own.query(`UPDATE org_member SET role = 'guest', grants = '{}'::jsonb WHERE id = 'visitor'`);   // 이 시험은 구성원 표가 워크스페이스 공용이라 저장 함수가 역할 칸을 못 찾는다
   const peopleTok = (await inW(W1, () => mintToken({ userId: "newbie", memberId: "newbie", scopes: ["items", "context", "memory", "code", "db"], followMemberScopes: true, expiresInSec: 600, label: "새 사람의 세션" }, "pgt"))).token, theirs = await listed(peopleTok);
   await define(W1, { key: "liv", like_member: true, requesters: [{ kind: "all" }, { kind: "external" }] });
-  const rl2 = await open({ conv: "l2" }), tl2 = await token(rl2.id), RUN_ONLY = ["access_request", "conversation_ask"], over = rl2.r.policy.tools.filter((t) => !theirs.includes(t) && !RUN_ONLY.includes(t));
+  const rl2 = await open({ conv: "l2" }), tl2 = await token(rl2.id), RUN_ONLY = ["access_request", "conversation_ask", "conversation_agent"], over = rl2.r.policy.tools.filter((t) => !theirs.includes(t) && !RUN_ONLY.includes(t));
   chk("★ L1 새 구성원의 AI 에게 없는 도구는 하나도 갖지 않는다", theirs.length > 300 && over.length === 0, [theirs.length, over]);
   const area = await inW(W1, () => createProjectList({ name: "시험 영역" }, { actor: "boss" })); await inW(W1, () => createCategory({ key: "ltest", name: "시험" }, { actor: "boss" }));
   const listedP = await callIt(tl2, "project_list_v6", {}), madeP = await callIt(tl2, "project_create_v6", { name: "리브가 만든 것", list_id: area.id }), pid = Number(madeP.json?.project?.id), madeT = await callIt(tl2, "task_create_v6", { projectId: pid, name: "할 일 하나" });

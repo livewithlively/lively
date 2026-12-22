@@ -3,6 +3,7 @@
 //
 //  돌려주는 것은 «누구로 부를 것인가» 다. 대개 토큰의 신원 그대로이고, 요청한 본인이 자료 하나를 빌려준 호출만 그 사람으로 바꿔 부른다:
 //   에이전트가 못 보는 그 자료 하나를 · 그 도구로만 · 그 대화에서만. 바꾼 신원에는 그 도구 하나의 상한이 실려 다른 일에는 쓰이지 않는다.
+import { itemsPool } from "../../db/client.js";
 import { HttpError } from "../../http-error.js";
 import type { LivelyUser } from "../../context.js";
 import { DANGEROUS_PERMISSIONS, effectiveScopes, grantsField, type Grants } from "../../auth/permissions.js";
@@ -70,6 +71,12 @@ export async function requireRunTool(user: LivelyUser, tool: string, facts: Tool
   const ref = user.run!;
   const run = await loadRun(ref.run);
   if (!run || run.closed) return refuse("run_closed", "이 실행은 끝났습니다. 끝난 실행의 권한으로는 아무 도구도 쓸 수 없습니다");
+  // 자문 실행에는 쓰기·다른 실행 요청을 허용하지 않는다. 인계 접수 뒤 이전 실행의 추가 쓰기도 막는다.
+  if (facts.writes !== false && /^r[1-9]\d{0,14}$/.test(ref.run)) {
+    const state = await itemsPool.query("SELECT to_jsonb(r)->'relay' AS relay FROM org_agent_run r WHERE id=$1", [ref.run.slice(1)]);
+    const relay = state.rows[0]?.relay;
+    if (relay?.returnTo || relay?.pending || relay?.child) return refuse("read_only", "자문과 인계 대기 중에는 읽기만 가능합니다.");
+  }
   const agent = await agentById(run.agentId);
   if (!agent || ["paused", "retired"].includes(String(agent.stage))) return refuse("agent_stopped", "이 에이전트는 지금 멈춰 있습니다");
 

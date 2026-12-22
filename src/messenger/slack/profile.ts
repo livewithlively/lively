@@ -2,6 +2,7 @@
 import crypto from "node:crypto";
 import type { RequestHandler } from "express";
 import { currentWorkspaceId } from "../../agent-runtime/ports.js";
+import { registryModeActive } from "../../org/tenancy/state.js";
 import { itemsPool } from "../../db/client.js";
 import { fileUrlKey } from "../../files/file-url-token.js";
 import { gatewayUrl } from "../../gateway-url.js";
@@ -29,8 +30,8 @@ async function bound(run: string, installation?: string) {
     JOIN org_messenger_run msg ON msg.run_id=$1 AND msg.installation_id=c.installation_id AND msg.conversation_key=c.conversation_key
     JOIN agent a ON a.key=r.agent->>'key'
     LEFT JOIN agent_default d ON d.id=1 AND d.agent_id=a.id
-    LEFT JOIN org_member m ON m.id=a.member_id AND m.kind='agent' AND m.state='active'
-    WHERE r.id=$2 AND ($3::text IS NULL OR c.installation_id=$3)`, [run, run.slice(1), installation ?? null]);
+    LEFT JOIN org_member m ON m.id=a.member_id AND ($4::boolean OR m.tenant_id=a.tenant_id) AND m.kind='agent' AND m.state='active'
+    WHERE r.id=$2 AND ($3::text IS NULL OR c.installation_id=$3)`, [run, run.slice(1), installation ?? null, registryModeActive()]);
   return q.rows[0] as { name: string; id: string; avatar: string | null; is_default: boolean } | undefined;
 }
 

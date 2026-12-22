@@ -90,6 +90,7 @@ export const CAPABILITY_PERMISSIONS: Readonly<Record<Permission, readonly string
     "agent_account", "agent_account_set", "agent_account_consent", "agent_account_revoke", "agent_git_credentials", "agent_git_credential_set", "agent_git_credential_delete",
     //  #6667 — 도는 에이전트가 대화의 사람에게 고르기를 묻는다(실행 토큰만 — 핸들러가 본다).
     "conversation_ask",
+    "conversation_agent",
   ],
   // 수집 · 증류 · 분류 · 관리기 · 예약 · 경보 · 임베딩 · AI 전달 · 외부 도구 서버 · 앱 켜기
   pipeline: [

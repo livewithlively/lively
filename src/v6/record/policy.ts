@@ -262,4 +262,14 @@ export async function outputNow(runId: string): Promise<Audience | null> {
   return run && !run.closed ? run.output : null;
 }
 
-export const agentPolicyPort: PolicyPort = { resolvePolicy, outputNow, authorize, decide, mintRunToken, runSkills, runKit, workBrief, workTaken, closeRun, onApprovalRequested };
+async function peers(requester: Requester) {
+  const member = requester.actor.memberId;
+  if (requester.trigger !== "message" || requester.actor.kind !== "person" || requester.actor.standing !== "member" || !member || !await livePerson(member)) return [];
+  const { teamsOfMember } = await import("./agent-run.js");
+  const teams = await teamsOfMember(member);
+  const { rows } = await itemsPool.query("SELECT key, name, requesters, app_id, sponsor_member FROM agent WHERE stage = ANY($1::text[]) ORDER BY key", [[...RUNS_IN]]);
+  return rows.filter(a => personMayRequest(effectiveRequesters(a.requesters, a.app_id, AGENT_RECORD_APP_ID), member, teams, a.sponsor_member))
+    .map(a => ({ key: String(a.key), name: plainText(a.name, 100) }));
+}
+
+export const agentPolicyPort: PolicyPort = { peers, resolvePolicy, outputNow, authorize, decide, mintRunToken, runSkills, runKit, workBrief, workTaken, closeRun, onApprovalRequested };
