@@ -52,13 +52,20 @@ final class ShareFlowTests: XCTestCase {
         return nil
     }
 
+    //  인텔 맥은 시뮬레이터가 느리다 — 기다리는 한도만 늘린다(먼저 되면 먼저 넘어간다).
+    #if arch(x86_64)
+    private let slow = 2.5
+    #else
+    private let slow = 1.0
+    #endif
+
     private func waitFor(_ seconds: TimeInterval, _ what: String, _ check: () -> Bool) {
-        let end = Date().addingTimeInterval(seconds)
+        let end = Date().addingTimeInterval(seconds * slow)
         while Date() < end {
             if check() { return }
             RunLoop.current.run(until: Date().addingTimeInterval(0.4))
         }
-        XCTFail("\(Int(seconds))초 안에 보이지 않았다: \(what)")
+        XCTFail("\(Int(seconds * slow))초 안에 보이지 않았다: \(what)")
     }
 
     private func pause(_ s: TimeInterval) { RunLoop.current.run(until: Date().addingTimeInterval(s)) }
@@ -75,7 +82,9 @@ final class ShareFlowTests: XCTestCase {
             if let b = hittable(springboard, ["허용 안 함", "Don’t Allow", "Don't Allow"]) { b.tap(); return false }
             return cells.count > 0
         }
-        pause(1.5)
+        //  «사진의 새로운 기능» 안내는 목록이 다 보인 뒤에 늦게 덮이기도 한다 — 잠시 두고 한 번 더 넘긴다.
+        pause(4 * slow)
+        if let b = hittable(photos, ["계속", "Continue"]) { b.tap(); pause(2) }
         //  사진 격자의 칸은 화면에 보여도 isHittable 이 거짓이다(iOS 26) — 자리로 고르고 자리를 누른다.
         let seen = photos.frame.insetBy(dx: 0, dy: 100)
         let all = cells.allElementsBoundByIndex.filter { !$0.frame.isEmpty && seen.contains(CGPoint(x: $0.frame.midX, y: $0.frame.midY)) }
@@ -163,9 +172,10 @@ final class ShareFlowTests: XCTestCase {
         pw.typeText(env("QA_PASSWORD") + "\n")
         //  로그인 → (이 계정으로 계속) → 앱으로 돌아와 워크스페이스. 처음 방문의 안내와 알림 허용을 넘긴다.
         let apps = app.buttons["모든 앱"].firstMatch, composer = app.textViews.firstMatch   // 폰 개편판에는 맨 윗줄의 [모든 앱] 이 없어 홈의 글 칸도 본다
+        //  [끝내기] 가 맨 앞이다 — «처음 설정을 여기서 끝낼까요?» 가 떠도 뒤의 [나중에 할게요] 가 눌린다고 나와, 뒤에 두면 그것만 되풀이해 누른다.
         waitFor(150, "워크스페이스 홈") {
             if let b = hittable(springboard, ["허용", "Allow", "열기", "Open", "나중에", "지금 안 함", "Not Now"]) { b.tap(); return false }
-            if let b = hittable(app, ["지금 안 함", "Not Now", "계속", "건너뛰기", "나중에 할게요", "끝내기", "닫기", "브라우저에서 사용"]) { b.tap(); return false }
+            if let b = hittable(app, ["끝내기", "지금 안 함", "Not Now", "계속", "건너뛰기", "나중에 할게요", "닫기", "브라우저에서 사용"]) { b.tap(); return false }
             return (apps.exists && apps.isHittable) || (composer.exists && composer.isHittable)
         }
         quiet = false

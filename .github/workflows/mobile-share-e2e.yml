@@ -27,7 +27,7 @@ jobs:
   ios:
     #  애플 칩 맥(macos-latest)은 2026-12-22 밤에 17분씩 두 번 기다려도 배정되지 않았다 — 줄이 다른 인텔 맥을 쓴다.
     runs-on: macos-26-intel
-    timeout-minutes: 80
+    timeout-minutes: 110
     env:
       SHOTS: ${{ github.workspace }}/share-shots
       LIVELY_TARGET: qa
@@ -66,7 +66,11 @@ jobs:
         shell: bash
         working-directory: mobile/e2e/ios-share
         run: |
-          command -v xcodegen >/dev/null || HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen >/dev/null
+          #  인텔 맥에는 brew 의 지어 둔 판이 없어 소스부터 짓느라 10분쯤 걸린다 — 만든 곳이 올린 실행 파일을 먼저 쓴다.
+          if ! command -v xcodegen >/dev/null; then
+            curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip && unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP" && export PATH="$RUNNER_TEMP/xcodegen/bin:$PATH" || true
+            xcodegen --version || HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen >/dev/null
+          fi
           xcodegen generate
           xcodebuild build-for-testing -project ShareE2E.xcodeproj -scheme ShareE2E \
             -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/dd-e2e" ARCHS="$(uname -m)" \
