@@ -17,7 +17,7 @@ import { getProjectRow } from "../v6/project-store.js";
 import { gatewayUrl } from "../gateway-url.js";
 import { tenantSlug, type CreateInput } from "../terminal/catalog.js";
 import { boxDriver, type BoxDeps, type BoxRow } from "./box-driver.js";
-import { contained } from "./central-files.js";
+import { CONTAINER_GATEWAY, contained } from "./central-files.js";
 import { centralSeat } from "./central-seat.js";
 import { seatCall, type ExecCapabilities, type SeatCall } from "./execution-target.js";
 import { filesByDigest, localFiles, placeKey, TICKET_HEADER } from "./transfer-files.js";
@@ -128,12 +128,13 @@ const deps:BoxDeps={
   },
   repos:repoSpecs, origins:async()=>(await registered()).map(r=>r.url),
   async filesWay(place,ticket) {
-    const slug=tenantSlug(), headers={[TICKET_HEADER]:ticket,...(slug?{"x-lively-workspace":slug}:{})}, central=place.kind==="central";
-    // 중앙은 제 저장소를 바로 쓴다. 그 사람의 계정으로 따로 도는 자리(central-files)는 같은 컴퓨터의 주소로, 세션 컨테이너 안이면 바깥 주소로 온다.
-    if (central && !contained()) return {api:localFiles(ticket),url:`http://127.0.0.1:${process.env.PORT||8080}`+TRANSFER_FILES_PATH,headers};
+    const slug=tenantSlug(), headers={[TICKET_HEADER]:ticket,...(slug?{"x-lively-workspace":slug}:{})};
+    const way=(base:string)=>({url:base.replace(/\/+$/,"")+TRANSFER_FILES_PATH,headers});
+    // 중앙은 제 저장소를 바로 쓴다. 그 사람의 계정으로 따로 돌면(central-files) 이 서버의 주소로 온다. 세션 컨테이너 안에서는 브로커가 이어 주는 주소다.
+    if (place.kind==="central") return {api:localFiles(ticket),...way(contained() ? CONTAINER_GATEWAY : `http://127.0.0.1:${process.env.PORT||8080}`)};
     const url=await gatewayUrl();
     if (!url) throw Error("워크스페이스의 바깥 주소를 몰라 그 컴퓨터와 파일을 주고받을 수 없습니다");
-    return {url:url.replace(/\/+$/,"")+TRANSFER_FILES_PATH,headers};
+    return way(url);
   },
   hold:async a=>(await import("./execution-watch.js")).holdForMove(a),
   letGo:async a=>(await import("./execution-watch.js")).letGo(a),

@@ -1,0 +1,62 @@
+// #6704. 세션을 컨테이너로 띄우는 중앙에서 작업 폴더를 담고 푼다. 브로커와 컨테이너는 이 컴퓨터의 작은 프로그램이 흉내 내고, 담고 푸는 묶음은 배포되는 그대로를 쓴다.
+import { after, test } from "node:test";
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const dir=mkdtempSync(join(tmpdir(),"central-files-")), shared=join(dir,"shared"), log=join(dir,"log"), old=join(dir,"old-broker");
+after(()=>rmSync(dir,{recursive:true,force:true}));
+const said=():{at:string;[k:string]:any}[]=>(existsSync(log) ? readFileSync(log,"utf8") : "").split("\n").filter(Boolean).map(l=>JSON.parse(l) as {at:string});
+// 확보 훅: 예약을 받고, 시도를 밝힌 기동만 연다. 세션과 구성원 자리의 중계: 뒤의 명령을 그대로 돌리되 어느 자리인지 적는다.
+const program=(name:string,body:string)=>{ const f=join(dir,name+".cjs"); writeFileSync(f,`const fs=require("fs"),cp=require("child_process"),note=o=>fs.appendFileSync(${JSON.stringify(log)},JSON.stringify(o)+"\\n");\n${body}`); return process.execPath+" "+f+" {slug}"; };
+const relay=(at:string)=>`const [,,slug,who,,...argv]=process.argv; note({at:${JSON.stringify(at)},slug,who,run:argv[0]});
+  const c=cp.spawn(argv[0],argv.slice(1),{stdio:"inherit",env:{...process.env,HOME:${JSON.stringify(join(dir,"home"))}}}); c.on("close",x=>process.exit(x??1));`;
+Object.assign(process.env,{
+  LIVELY_SHARED_DIR:shared, LIVELY_MEMBER_ISOLATION:"1",
+  LIVELY_SESSION_ENSURE:program("ensure",`let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{ const q=JSON.parse(d); note({at:"ensure",...q}); const now=Date.now();
+    if (q.seat&&q.seat.op==="reserve") return console.log(JSON.stringify({container:"none",created:false,seat:fs.existsSync(${JSON.stringify(join(dir,"full"))}) ? {ok:false,at:now,code:"capacity"} : {ok:true,at:now,reservation:{id:"rs.a."+q.seat.attempt,attempt:q.seat.attempt,expiresAt:now+9e5,cpus:0,memMb:1536,requestMb:768}}}));
+    console.log(JSON.stringify({container:"c-"+q.sessionId,created:true,...(fs.existsSync(${JSON.stringify(old)})?{}:{attempt:q.attempt})})); });`),
+  LIVELY_MEMBER_EXEC:program("member",relay("구성원")), LIVELY_SESSION_EXEC:program("session",relay("세션")),
+});
+const {withTenant}=await import("../org/tenant-context.js"), {contained,memberFiles}=await import("./central-files.js");
+(await import("../terminal/catalog.js")).installTenantSlugResolver(()=>"acme");
+const root=fileURLToPath(new URL("../..",import.meta.url));
+if (!existsSync(join(root,"dist/workspace-pack.mjs"))) execFileSync(process.execPath,[join(root,"scripts/build-workspace-pack.mjs")]);
+
+// 중앙의 파일 창구를 메모리로 흉내 낸다.
+const blobs=new Map<string,Buffer>(); let manifest:any=null;
+const server=http.createServer((q,r)=>{ const parts:Buffer[]=[]; q.on("data",b=>parts.push(b)).on("end",()=>{ const body=Buffer.concat(parts), json=(v:unknown)=>r.end(JSON.stringify(v)), sha=q.url!.split("/").at(-1)!;
+  if (q.headers["x-lively-transfer"]!=="ticket") { r.statusCode=401; return r.end(); }
+  if (q.url==="/missing") return json({missing:JSON.parse(body.toString()).sha256.filter((h:string)=>!blobs.has(h))});
+  if (q.url==="/manifest" && q.method==="PUT") { manifest=JSON.parse(body.toString()); return json({ok:true}); }
+  if (q.url==="/manifest") return json({manifest,base:null});
+  if (q.method==="PUT") { assert.equal(createHash("sha256").update(body).digest("hex"),sha); blobs.set(sha,body); r.statusCode=204; return r.end(); }
+  r.end(blobs.get(sha)); }); });
+await new Promise<void>(ok=>server.listen(0,"127.0.0.1",ok)); after(()=>server.close());
+const url="http://127.0.0.1:"+(server.address() as AddressInfo).port, ask=(action:string,attempt:string,o={})=>withTenant({id:"00000000-0000-0000-0000-000000000001",slug:"acme"},()=>
+  memberFiles({action,rootKey:"shared",subpath:"project/7",cwd:"project/7/app",session:"box-me-1",attempt,owner:"me",user:{userId:"me"},url,headers:{"x-lively-transfer":"ticket"},origins:[],repos:{},...o},"box_me",{memMb:1536,memRequestMb:768}));
+
+test("떠날 때는 그 세션의 컨테이너 안에서 담는다",async()=>{
+  withTenant({id:"00000000-0000-0000-0000-000000000001",slug:"acme"},()=>assert.equal(contained(),true));
+  mkdirSync(join(shared,"project/7/app"),{recursive:true}); writeFileSync(join(shared,"project/7/app/a.txt"),"내용");
+  const r=await ask("push","a1"); assert.equal(r.ok,true,JSON.stringify(r)); assert.deepEqual(manifest.files.map((f:any)=>f.path),["app/a.txt"]);
+  assert.deepEqual(said().filter(x=>x.run==="node").map(x=>[x.at,x.slug,x.who]),[["세션","acme","box-me-1"]]); assert.ok(!said().some(x=>x.at==="ensure"),"담을 때는 새 컨테이너를 열지 않는다");
+});
+
+test("올 때는 예약한 자리의 컨테이너를 그 시도로 먼저 열고, 그 안에서 푼다",async()=>{
+  rmSync(join(shared,"project"),{recursive:true}); rmSync(log); const r=await ask("pull","a2"); assert.equal(r.ok,true,JSON.stringify(r)); assert.equal(readFileSync(join(shared,"project/7/app/a.txt"),"utf8"),"내용");
+  const [asked,made]=said().filter(x=>x.at==="ensure"); assert.deepEqual([asked.seat.op,asked.seat.attempt,asked.noCreate],["reserve","a2",true]);
+  assert.deepEqual([made.sessionId,made.attempt,made.seat.reservation,made.osUser,made.cwd,made.tmux],["box-me-1","a2","rs.a.a2","box_me",join(shared,"project/7/app"),"inside"]);
+  const steps=said().map(x=>x.at+(x.run==="node"?"*":"")); assert.ok(steps.lastIndexOf("ensure")<steps.indexOf("세션*"),"컨테이너를 연 다음에 푼다");
+});
+
+test("자리가 없거나 예약을 모르는 브로커면 풀지 않고 까닭을 말한다",async()=>{
+  rmSync(log); writeFileSync(join(dir,"full"),""); await assert.rejects(ask("pull","a3"),(e:any)=>e.code==="no-room"); rmSync(join(dir,"full"));
+  writeFileSync(old,""); await assert.rejects(ask("pull","a4"),(e:any)=>e.code==="old-broker"); assert.ok(!said().some(x=>x.at==="세션" && x.run==="node"));
+});
