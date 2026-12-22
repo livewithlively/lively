@@ -83,7 +83,7 @@ export interface StageJobSpec {
   prefer?: (job: any) => boolean;
   /**
    * [지금 한 번 실행] 직전에 부른다 — 돌려준 값을 실행 요청 본문으로 보내고, null 이면 실행하지 않는다.
-   *  증류가 쓴다(#5235) — 기본 기준으로 함께 나갈 자료를 누르기 전에 보인다(distill-run-check.ts).
+   *  증류가 쓴다(#5235) — 기본 기준으로 함께 나갈 자료를 누르기 전에 보인다(apps/builtin/distill/ui/run-check.ts).
    */
   beforeRun?: (job: any) => Promise<Record<string, unknown> | null>;
 }

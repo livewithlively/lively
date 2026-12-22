@@ -6,7 +6,7 @@
 //  · 목록 반영(collect_unit_listing)은 **부르는 사람 자신의** 목록만, 그리고 **본인 신고**로만 받는다 — 후보로 설 뿐 이미 모인 자료는
 //    열리지 않는다. 그 사람 커넥터로 실제로 읽은 것이 확인돼야(서버가 연 목록 실행 · 그 사람 실행의 저장) 볼 수 있는 구성원이 된다.
 //  · 담당(누가 모으나)은 저장하지 않고 늘 그 자리에서 판정한다(org/collect/unit-plan.ts) — 응답의 assignee 가 그 판정이다.
-import { ensureImportDistiller } from "../org/distill/default-on.js";
+import { announceCollectEnabled } from "../org/collect/announce.js";
 import { z } from "zod";
 import type { Capability, CapabilityCtx } from "./types.js";
 import type { LivelyUser } from "../context.js";
@@ -180,7 +180,7 @@ const collectUnitUpdate: Capability = {
     }, actorOf(user), ctx);
     // 단위만 볼 수 있는 구성원이 워크스페이스 전체의 증류 규칙을 만들 수는 없다.
     const distiller = input.state === "active" && unit.route === "member_ai" && canManageWorkspace(user)
-      ? await ensureImportDistiller(unit.app, user.userId, ctx?.source ?? "web", "member_ai")
+      ? await announceCollectEnabled(unit.app, user.userId, ctx?.source ?? "web", "member_ai")
       : null;
     return { ok: true, unit, distiller, visibility_enforced: await axisOn("source") };
   }),

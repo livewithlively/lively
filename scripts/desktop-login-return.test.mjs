@@ -1,5 +1,5 @@
-// #6238 웹 쪽 — 데스크톱 앱 넘겨받기 도중의 로그인(web/lib/desktop-login-return.ts) · 토큰 로그인 앱의 안내(web/lib/vault-sync-plan.ts) ·
-//  그 배선(web/main.ts · web/v2/passwords.ts). 사양 엣지 표(스크래치 spec-6238.md) W1–W3 + 배선.
+// #6238 웹 쪽 — 데스크톱 앱 넘겨받기 도중의 로그인(web/lib/desktop-login-return.ts) · 토큰 로그인 앱의 안내(apps/builtin/passwords/ui/sync-plan.ts) ·
+//  그 배선(web/main.ts · 암호 관리 앱의 ui/app.ts). 사양 엣지 표(스크래치 spec-6238.md) W1–W3 + 배선.
 //   W1 표지 desktop_login=1 → true · =0 · 없음 · 다른 칸 → false
 //   W2 회사 계정(OIDC) 로그인 뒤 돌아올 곳 — 표지를 잃지 않는다 · 로그인 화면의 해시는 싣지 않는다 · 표지 없으면 종전 그대로
 //   W3 토큰 로그인 앱의 거절 — 다리 있으면 [계정으로 로그인] 안내 · 없으면 옛 안내([앱에서 열기]) · 다른 문구는 그대로
@@ -10,6 +10,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { inspect, isDeepStrictEqual } from "node:util";
+import { loadAppModule } from "./app-ui-load.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const read = (p) => { try { return readFileSync(join(root, p), "utf8"); } catch { return ""; } };
@@ -35,11 +36,11 @@ if (typeof R.desktopLoginPending === "function") {
   eq(R.DESKTOP_LOGIN_RESUME, "/api/ui/desktop-login", "W 돌아갈 곳은 고정 경로");
 }
 
-const P = await load("public/app/lib/vault-sync-plan.js");
-const gate = read("src/vault/gate.ts");
+const P = await loadAppModule("apps/builtin/passwords/ui/sync-plan.ts");
+const gate = read("apps/builtin/passwords/server/gate.ts");
 const human = /export const HUMAN_ONLY =\s*"([^"]+)"/.exec(gate)?.[1] ?? "";
 const reg = /export const REGISTER_NEEDS_SESSION =\s*"([^"]+)"/.exec(gate)?.[1] ?? "";
-ok(!!human && !!reg && typeof P.friendlyVaultError === "function", "W3 전제 — 서버 문구 둘 · 판정 모듈", P.__err);
+ok(!!human && !!reg && typeof P.friendlyVaultError === "function", "W3 전제 — 서버 문구 둘 · 판정 모듈");
 if (typeof P.friendlyVaultError === "function") {
   eq(P.friendlyVaultError(human, true), P.TOKEN_LOGIN_UPGRADE_HELP, "W3 다리 있음 + 사람 문 거절 → [계정으로 로그인] 안내");
   eq(P.friendlyVaultError(reg, true), P.TOKEN_LOGIN_UPGRADE_HELP, "W3 다리 있음 + 새 컴퓨터 등록 거절 → [계정으로 로그인] 안내");
@@ -57,10 +58,10 @@ const markAt = boot.indexOf("if (desktopLoginPending(location.search)) { locatio
 ok(meAt > 0 && markAt > meAt, "B1 ★ 로그인을 마친 화면은 표지가 있으면 넘김 입구로 돌아간다(로그인 확인 뒤에만)", { meAt, markAt });
 ok(/encodeURIComponent\(oidcReturnTo\(location\.search, location\.hash\)\)/.test(main), "B1 ★ 회사 계정 로그인 단추가 표지를 싣는다");
 
-const pw = code(read("web/v2/passwords.ts"));
+const pw = code(read("apps/builtin/passwords/ui/app.ts"));
 const render = /export async function renderPasswords\([\s\S]*?\n\}/.exec(pw)?.[0] ?? "";
 ok(/const bridge = loginBridge\(\);/.test(render) && /tokenOnly && bridge \? upgradeLoginButton\(bridge\) : null/.test(render), "B2 ★ 토큰 로그인 앱 + 다리 → [계정으로 로그인] 단추");
-const lu = code(read("web/v2/login-upgrade.ts"));
+const lu = code(read("apps/builtin/passwords/ui/login-upgrade.ts"));
 ok(/typeof l\.state === 'function' && typeof l\.upgrade === 'function' && typeof l\.cancel === 'function'/.test(lu), "B2 다리는 세 함수가 다 있을 때만 쓴다(구 앱이면 단추 없음)");
 
 const srv = read("src/auth/desktop-login.ts");

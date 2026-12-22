@@ -7,6 +7,9 @@
 // 반대로 저장(upsert)은 계속 차단돼야 한다 — 읽기전용의 본령이다.
 import { strict as assert } from "node:assert";
 import { registry, capMutates, isReadOnlyBlocked } from "./index.js";
+import { joinAppTools } from "../apps/builtin-tools.js";
+
+await joinAppTools();   // 기본 앱의 도구까지 본다
 
 const get = (n: string) => {
   const c = [...registry.values()].find((x) => x.name === n);

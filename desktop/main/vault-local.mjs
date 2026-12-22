@@ -5,9 +5,9 @@
 //   값은 Electron safeStorage(맥 = 키체인)로 잠근 파일 userData/vault-local.json 에만 있다. 사람이 값을 넣고 보는 곳은
 //   데스크톱 앱이 직접 띄우는 창(renderer/vault-save.html — 앱에 든 파일)뿐이다. 게이트웨이가 준 웹 화면은 값을 보지 않는다.
 //  서버는 이름 · 사이트 · 칸 종류 · AI 권한 · 어느 컴퓨터인지(메타)만 안다. 메타는 이 컴퓨터의 서명 열쇠(vault-device.mjs)로 서명해 올린다 —
-//   서버는 등록된 기기의 서명일 때만 메타를 만들고 고친다(src/vault/local.ts 가 같은 글로 확인한다 — scripts/vault-local.test.mjs).
+//   서버는 등록된 기기의 서명일 때만 메타를 만들고 고친다(apps/builtin/passwords/server/local.ts 가 같은 글로 확인한다 — scripts/vault-local.test.mjs).
 //  한 컴퓨터를 여러 워크스페이스 · 계정이 쓸 수 있다 — 칸마다 출처(게이트웨이 origin)와 사람(member)을 적고, 그 둘이 맞을 때만 보이고 넣는다.
-//  ⚠ 판정 규칙(사이트 · 2단계 인증 키 · 입력 검사)은 서버(src/vault/plan.ts · totp.ts · apps/app-credential/plan.ts)와 같다 — 한쪽만 바꾸지 않는다.
+//  ⚠ 판정 규칙(사이트 · 2단계 인증 키 · 입력 검사)은 서버(apps/builtin/passwords/server/plan.ts · totp.ts · apps/app-credential/plan.ts)와 같다 — 한쪽만 바꾸지 않는다.
 import { createHash, createHmac, randomUUID } from "node:crypto";
 
 export const VAULT_LOCAL_FILE = "vault-local.json";
@@ -56,7 +56,7 @@ export function normalizeHost(raw) {
   return sub ? `.${name}` : name;
 }
 
-/** 사이트 목록 — 서버 src/vault/plan.ts normalizeHosts 와 같다. */
+/** 사이트 목록 — 서버 apps/builtin/passwords/server/plan.ts normalizeHosts 와 같다. */
 export function normalizeHosts(v) {
   const arr = Array.isArray(v) ? v : typeof v === "string" ? v.split(/[\s,]+/) : null;
   if (!arr) throw bad("사이트를 적으세요(예 github.com)");
@@ -75,7 +75,7 @@ export function siteOfTabUrl(url) {
   try { return { ok: true, host: normalizeHost(u.hostname) }; } catch (e) { return { ok: false, reason: String(e?.message || e) }; }
 }
 
-// ── 2단계 인증 — 서버 src/vault/totp.ts 와 같다(RFC 6238) ───────────────────────────────────────
+// ── 2단계 인증 — 서버 apps/builtin/passwords/server/totp.ts 와 같다(RFC 6238) ───────────────────────────────────────
 const B32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 function base32(s) {
   const t = String(s).toUpperCase().replace(/[\s-]/g, "").replace(/=+$/, "");
@@ -165,7 +165,7 @@ export function strictestPolicy(a, b) {
 /** 권한을 느슨하게 바꾸는가(사람에게 한 번 더 묻는다). */
 export const loosens = (from, to) => ({ always: 0, ask: 1, never: 2 }[to] ?? 2) < ({ always: 0, ask: 1, never: 2 }[from] ?? 2);
 
-// ── 서버로 올리는 메타 · 서명 글 — 서버 src/vault/local.ts 와 같다 ──────────────────────────────
+// ── 서버로 올리는 메타 · 서명 글 — 서버 apps/builtin/passwords/server/local.ts 와 같다 ──────────────────────────────
 /** 메타 — 값은 없다. op = put(만들기 · 고치기) | delete. */
 export function metaOf(item, keyId, op = "put", ts = Date.now()) {
   return {

@@ -64,15 +64,18 @@ await initAllSchemas({ quiet: true });
 const { itemsPool } = await import(`${D}/db/client.js`);
 const kst = await import(`${D}/v6/knowledge-store.js`);
 const links = await import(`${D}/v6/knowledge-links.js`);
-const mstore = await import(`${D}/org/store/managers.js`);
-const rm = await import(`${D}/org/manage/run-manager.js`);
-const det = await import(`${D}/org/manage/detectors.js`);
+const { loadBuiltinServers } = await import(`${D}/apps/builtin-servers.js`);
+await loadBuiltinServers();   // 증류 앱의 모듈은 앱이 뜬 뒤에 쓸 수 있다
+const APP = `${D}/builtin-apps/distill/server`;
+const mstore = await import(`${APP}/store/managers.js`);
+const rm = await import(`${APP}/manage/run-manager.js`);
+const det = await import(`${APP}/manage/detectors.js`);
 const rc = await import(`${D}/org/store/runtime-config.js`);
 const { setVisAxes } = await import(`${D}/v6/visibility-axes.js`);
 const { invalidateVisibilityCache } = await import(`${D}/v6/visibility.js`);
 const { readNamedCapabilities } = await import(`${D}/capabilities/knowledge/read.js`);
 const { classificationCapabilities } = await import(`${D}/capabilities/knowledge/classification.js`);
-const { managersCapabilities } = await import(`${D}/capabilities/delivery/managers.js`);
+const { managersCapabilities } = await import(`${APP}/tools/managers.js`);
 
 let pass = 0, fail = 0;
 const chk = (n, c, why = "") => { if (c) { pass++; console.log(`ok  ${n}`); } else { fail++; console.error(`FAIL ${n} — ${why}`); } };

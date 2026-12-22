@@ -131,6 +131,13 @@ export async function updateCronJob(v: CronJobUpdate): Promise<CronJobRow> {
   return r.rows[0];
 }
 
+/** 잡의 params 에서 칸 하나만 뺀다 — 나머지 설정은 그대로다. */
+export async function dropCronJobParam(id: string, param: string, actor: string | null): Promise<void> {
+  await itemsPool.query(
+    `UPDATE org_cron SET params = COALESCE(params,'{}'::jsonb) - $3::text, updated_at=now(), updated_by=$2
+      WHERE id=$1`, [id, actor, param]);
+}
+
 // 삭제 — 지운 행이 있었으면 true(없는 id 도 에러가 아니다: 관리탭은 멱등 삭제).
 export async function deleteCronJob(id: string): Promise<boolean> {
   const r = await itemsPool.query(`DELETE FROM org_cron WHERE id=$1`, [id]);

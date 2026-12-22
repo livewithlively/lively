@@ -11,10 +11,8 @@
 //   파이프라인 화면 "3단계 확인 필요"). 그래서 계산은 스토어에 두고, 표면(capability)은 내려와서 부른다.
 import { itemsPool, q } from "../../db/client.js";
 import { listCollectors } from "./collectors.js";
-import { classifierCoverage, listClassifiers } from "./classifiers.js";
-import { isActiveLane } from "../distill/lanes.js";
-import { managerOverview } from "./managers.js";
-import { PLACEHOLDER_MARK } from "../liv/lane-skeleton.js";
+import { askApp } from "../../apps/builtin-servers.js";
+import type { DistillNumbers } from "../../apps/builtin-contract.js";
 
 /** 한 숫자를 세는 작은 헬퍼 — 테이블이 없는 배포(구 스키마)에서도 0 으로 떨어진다. */
 async function count(sql: string, params: unknown[] = []): Promise<number> {
@@ -46,6 +44,12 @@ export interface PipelineOverview {
   gates: { knowledge_pending: number; classification_proposed: number };
 }
 
+const NO_DISTILL: DistillNumbers = {
+  lanes: { configured: 0, draft: 0, total: 0, enabled: 0 },
+  fill: { configured: 0, enabled: 0, backlog: 0, uncovered: 0 },
+  manage: { configured: 0, enabled: 0, open: { total: 0, high: 0, warn: 0, note: 0 }, by_kind: [] },
+};
+
 /**
  * 4단계 현황 계산 — 이 파일이 그 **단일 출처**다.
  *
@@ -64,17 +68,10 @@ export async function computePipelineOverview(): Promise<PipelineOverview> {
       const undistilled = await count(
         `SELECT count(*)::int AS n FROM source s
           WHERE NOT EXISTS (SELECT 1 FROM knowledge_source ks WHERE ks.source_id = s.id)`);
-      //  ⚠ criteria_md 도 읽는다 — 처음 설정이 만든 **뼈대**는 기준이 자리표뿐이라 켜도 쓸 수 없다.
-      //   그걸 «설정됨» 으로 세면 화면이 «7개 다 있고 2개만 꺼둠» 으로 보이는데, 실제로는 5개가 미완성이다
-      //   (실측 2026-08-31: 자료 12건이 그 5개 몫이라 아무도 안 집었다). 세는 축을 갈라 사실대로 말한다.
-      const distillers = await q(itemsPool, `SELECT id, key, label, enabled, criteria_md FROM org_distiller ORDER BY priority DESC, id`)
-        .catch(() => [] as Array<Record<string, unknown>>);
-      const isDraft = (d: Record<string, unknown>): boolean => String(d.criteria_md ?? "").includes(PLACEHOLDER_MARK);
-      const draftCount = distillers.filter(isDraft).length;
+      //  증류기 · 카테고리 붙이기 · 관리기가 저마다 세는 수 — 증류 앱이 센다. 앱이 꺼져 있으면 0 이다.
+      const own = (await askApp("distill.numbers", null)) ?? NO_DISTILL;
 
-      // ── ②-b 증류 · 카테고리 붙이기 레인(저장소 org_classifier — org/distill/lanes.ts) ──
-      const classifiers = await listClassifiers().catch(() => []);
-      const clsCov = await classifierCoverage().catch(() => ({ total_unclassified: 0, uncovered: 0, classifiers: [] }));
+      // ── ②-b 증류 · 카테고리 붙이기 레인 — 레인의 수는 own.fill ──
       const knowledgeTotal = await count(`SELECT count(*)::int AS n FROM knowledge WHERE lifecycle='active'`);
       const proposed = await count(
         `SELECT count(*)::int AS n FROM knowledge_category WHERE state='proposed'`);
@@ -82,11 +79,6 @@ export async function computePipelineOverview(): Promise<PipelineOverview> {
       //   «카테고리 12칸» 이라는데 목록엔 9칸인 모순이 된다. 0칸이면 새 지식을 아예 못 저장한다(upsertKnowledge 가 카테고리 필수).
       const categories = await count(`SELECT count(*)::int AS n FROM category WHERE COALESCE(state,'active')='active'`);
       const noDefinition = await count(`SELECT count(*)::int AS n FROM category WHERE COALESCE(state,'active')='active' AND COALESCE(should,'')=''`);
-
-      // ── ③ 관리 ──
-      const mgr = await managerOverview().catch(() => ({
-        managers: 0, enabled: 0, open: { total: 0, high: 0, warn: 0, note: 0 }, by_kind: [],
-      }));
 
       // ── 검토 대기(파이프라인 밖 큐지만 '막힘'으로 보여야 한다) ──
       const pendingReview = await count(`SELECT count(*)::int AS n FROM knowledge WHERE lifecycle='pending'`);
@@ -109,12 +101,8 @@ export async function computePipelineOverview(): Promise<PipelineOverview> {
         };
       };
 
-      //  카테고리 붙이기 레인 한 벌 — «켜진 수» 는 **일하는** 레인만(isActiveLane: 폐지된 재분류 모드는 인박스가 빈다).
       const fill = {
-        configured: classifiers.length,
-        enabled: classifiers.filter(isActiveLane).length,
-        backlog: clsCov.total_unclassified,
-        uncovered: clsCov.uncovered,
+        ...own.fill,
         pending_review: proposed,
         job: jobFor(["classify_knowledge_headless", "classify_knowledge"]),
       };
@@ -129,22 +117,14 @@ export async function computePipelineOverview(): Promise<PipelineOverview> {
             job: jobFor(["connector_sync"]),
           },
           distill: {
-            //  configured 는 «쓸 수 있는 것» 만 센다 — 기준이 자리표뿐인 뼈대는 켜도 증류를 못 한다.
-            //  draft 를 따로 내보내 화면이 «미완성 N» 을 말할 수 있게 한다(#1631).
-            configured: distillers.length - draftCount,
-            draft: draftCount,
-            total: distillers.length,
-            enabled: distillers.filter((d) => d.enabled === true).length,
+            ...own.lanes,
             output: knowledgeTotal,
             backlog: undistilled,
             job: jobFor(["distill_sources_headless", "distill_sources"]),
             knowledge: fill,
           },
           manage: {
-            configured: mgr.managers,
-            enabled: mgr.enabled,
-            open: mgr.open,
-            by_kind: mgr.by_kind,
+            ...own.manage,
             job: jobFor(["run_managers"]),
           },
           classify: { ...fill, categories, no_definition: noDefinition },   // ⚠ 옛 모양 별칭 — 타입 주석 참조

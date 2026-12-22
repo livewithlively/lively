@@ -44,7 +44,7 @@ if (lib) {
 }
 
 // ───────────────────────── W. 배선 (소스) ─────────────────────────
-const PART = code(read("web/liv-mark.ts")), COL = code(read("web/context-collectors.ts")), DIS = code(read("web/distillers.ts"));
+const PART = code(read("web/liv-mark.ts")), COL = code(read("web/context-collectors.ts")), DIS = code(read("apps/builtin/distill/ui/distillers.ts"));
 ok(PART.length > 800 && COL.length > 5000 && DIS.length > 5000, "W0 소스를 실제로 읽었다");
 ok(/export function livMark\(/.test(PART) && /export function madeBy\(/.test(PART) && /export function livSum\(/.test(PART), "W1 공통 부품이 이름표 · 누가 만들었나 · 머리 요약을 낸다");
 ok(/livSummary\(total, liv\)/.test(PART) && /LIV_MARK_TEXT/.test(PART), "W1 부품의 글자와 셈은 잎 모듈에서 온다");
