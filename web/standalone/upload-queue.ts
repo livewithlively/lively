@@ -31,8 +31,10 @@ export interface UpJob {
   state: UpState;
   /** 못 올린 이유(사람이 읽는 문장). */
   error: string;
-  /** 다 올린 뒤 덧붙일 말(경로가 어디에 들어갔나). */
+  /** 문장 뒤에 덧붙일 말(다 올리면 바로 보낸다 · 입력창의 경로를 지워 달라). */
   note: string;
+  /** 올리기 전에 입력창에 먼저 넣은 글(#6694 — 따옴표로 감싼 경로, 앞뒤 공백 포함). 아직 안 넣었으면 빈 글. */
+  placed: string;
 }
 
 /** 같은 파일 판정 표지 — 폴더 + 이름·크기·수정 시각. 사람이 같은 파일을 두 번 놓으면 브라우저는 세 값이 같은 File 을 준다.
@@ -66,7 +68,7 @@ export class UploadBook {
     const had = this.live.get(key);
     if (had) return { job: had, dup: true };
     const size = f && Number.isFinite(f.size) ? Math.max(0, Number(f.size)) : 0;
-    const job: UpJob = { id: ++this.seq, key, dir: String(dir || ''), name: String(name || ''), reserved: false, size, loaded: 0, state: 'wait', error: '', note: '' };
+    const job: UpJob = { id: ++this.seq, key, dir: String(dir || ''), name: String(name || ''), reserved: false, size, loaded: 0, state: 'wait', error: '', note: '', placed: '' };
     this.live.set(key, job);
     return { job, dup: false };
   }
@@ -99,6 +101,72 @@ export class UploadBook {
   busy(): boolean { return this.live.size > 0; }
 }
 
+/** 클립보드 이미지에 브라우저가 붙이는 뜻 없는 이름인가(크롬 · 사파리 'image.png', 우리 폴백 'pasted.png', 이름 없음). */
+export function isClipboardName(name: string | undefined): boolean {
+  return !name || /^(image|pasted|blob)(\.[a-z0-9]+)?$/i.test(name);
+}
+
+/** 붙여넣은 이미지에 줄 이름(#6694) — 붙여넣은 시각을 밀리초까지 넣는다. 서버 목록을 묻지 않고도 겹치지 않아야 붙여넣은 그 순간
+ *  경로를 정할 수 있다(같은 프로젝트 폴더를 여러 세션 · 여러 사람이 함께 쓴다). ext 는 점을 뺀 확장자. */
+export function clipboardImageName(at: Date, ext: string): string {
+  const p = (n: number, w = 2): string => String(n).padStart(w, '0');
+  return 'image-' + at.getFullYear() + p(at.getMonth() + 1) + p(at.getDate())
+    + '-' + p(at.getHours()) + p(at.getMinutes()) + p(at.getSeconds()) + '-' + p(at.getMilliseconds(), 3) + '.' + ext;
+}
+
+/** 폴더 절대경로 + 이름 — 그 폴더가 쓰는 구분자로 잇는다(윈도우 노드의 세션은 역슬래시다). */
+export function joinUploadPath(dir: string, name: string): string {
+  const sep = dir.includes('\\') && !dir.includes('/') ? '\\' : '/';
+  return dir.replace(/[\\/]+$/, '') + sep + name;
+}
+
+/** 경로를 먼저 넣은 파일이 다 올라갈 때까지 Enter 를 맡아 둔다(#6694).
+ *  경로가 파일보다 먼저 입력창에 서므로, 다 올라가기 전에 Enter 가 나가면 AI 는 아직 없는 파일을 읽으려 한다. 그래서:
+ *   · 올리는 중에 누른 Enter 는 맡고, 그 뒤에 친 것도 순서대로 줄 세운다(Enter 보다 먼저 나가면 앞글에 섞인다).
+ *   · 다 올라가면 Enter → 줄 세운 것 순서로 내보낸다.
+ *   · 하나라도 못 올리거나 취소되면 Enter 는 버린다 — 없는 파일을 가리키는 글을 보내지 않는다. 친 글은 잃지 않고 입력창에 넣는다.
+ *   · Esc 는 맡은 Enter 만 거둔다(AI 에게는 안 간다 — 일하던 AI 를 멈추게 하면 안 된다). Ctrl+C 는 거두고 그대로 전한다. */
+export class EnterHold {
+  private waiting = new Set<number>();
+  private queue: string[] | null = null;   // null = 맡은 Enter 가 없다
+
+  /** 경로를 먼저 넣은 일을 세운다. */
+  add(id: number): void { this.waiting.add(id); }
+  holding(): boolean { return this.queue !== null; }
+
+  /** 입력 하나를 묻는다. pass 면 그대로 보내고, 아니면 send 에 든 것만 순서대로 보낸다. */
+  offer(d: string): { act: 'pass' | 'hold' | 'queue' | 'cancel'; send: string[] } {
+    if (this.queue === null) {
+      if (d !== '\r' || !this.waiting.size) return { act: 'pass', send: [d] };
+      this.queue = [];
+      return { act: 'hold', send: [] };
+    }
+    if (d === '\x1b' || d === '\x03') {
+      const send = this.drop();
+      if (d === '\x03') send.push(d);
+      return { act: 'cancel', send };
+    }
+    if (d !== '\r' || this.queue.length) this.queue.push(d);   // 맡은 직후 또 누른 Enter 는 같은 Enter 다
+    return { act: 'queue', send: [] };
+  }
+
+  /** 세운 일이 끝났다(ok = 다 올렸다). sent = 이제 Enter 를 보낸다 · dropped = Enter 를 버렸다. send 를 순서대로 보낸다. */
+  settle(id: number, ok: boolean): { act: 'none' | 'sent' | 'dropped'; send: string[] } {
+    if (!this.waiting.delete(id) || this.queue === null) return { act: 'none', send: [] };
+    if (!ok) return { act: 'dropped', send: this.drop() };
+    if (this.waiting.size) return { act: 'none', send: [] };
+    const send = ['\r', ...this.queue];
+    this.queue = null;
+    return { act: 'sent', send };
+  }
+
+  private drop(): string[] {
+    const q = (this.queue || []).filter((d) => d !== '\r');
+    this.queue = null;
+    return q;
+  }
+}
+
 /** 사람이 읽는 크기 — 1024 단위, MB 는 소수 한 자리, GB 는 두 자리. */
 export function fmtBytes(n: number): string {
   const b = Number.isFinite(n) && n > 0 ? n : 0;
@@ -116,14 +184,15 @@ export function upPercent(loaded: number, total: number): number {
 
 /** 줄 아래 문장 — 화면 문구 규약대로 어미까지 맺는다(설명문은 명사로 끊지 않는다). */
 export function upStatusText(job: UpJob): string {
+  const note = job.note ? ' ' + job.note : '';
   switch (job.state) {
-    case 'wait': return '차례를 기다리고 있어요.';
+    case 'wait': return '차례를 기다리고 있어요.' + note;
     case 'send':
-      return job.size > 0 && job.loaded >= job.size
+      return (job.size > 0 && job.loaded >= job.size
         ? '다 보냈어요. 저장을 마치는 중이에요.'
-        : fmtBytes(job.size) + ' 중 ' + fmtBytes(job.loaded) + '를 올렸어요.';
-    case 'done': return '다 올렸어요.' + (job.note ? ' ' + job.note : '');
-    case 'fail': return '올리지 못했어요.' + (job.error ? ' ' + job.error : '');
+        : fmtBytes(job.size) + ' 중 ' + fmtBytes(job.loaded) + '를 올렸어요.') + note;
+    case 'done': return '다 올렸어요.' + note;
+    case 'fail': return '올리지 못했어요.' + (job.error ? ' ' + job.error : '') + note;
     default: return '올리기를 멈췄어요.';
   }
 }

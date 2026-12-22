@@ -6,7 +6,7 @@
 //  ①은 «그리나» 로, ②는 «배선했나» 로 지킨다. 규칙이 맞아도 **안 부르면** 화면은 그대로다.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { dirname, join } from "node:path";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -14,7 +14,7 @@ const read = (p) => readFileSync(join(root, p), "utf8");
 let pass = 0;
 const ok = (cond, name) => { assert.ok(cond, name); pass++; console.log(`ok  ${name}`); };
 
-const V = await import(join(root, "public/app/session-surface-view.js"));
+const V = await import(pathToFileURL(join(root, "public/app/session-surface-view.js")).href);
 
 // ── 승인 카드 ────────────────────────────────────────────────────────────────────
 {
@@ -236,9 +236,9 @@ const V = await import(join(root, "public/app/session-surface-view.js"));
   ok(/m\.paneShell === true \|\| m\.paneShell === false/.test(sc),
     "㉝-c 프레임이 보낸 판정만 받는다 — «모름»(null·없음)으로 덮지 않는다");
   const term = read("web/standalone/terminal.ts");
-  ok(/paneShell: lastPaneCmd \? isShellCmd\(lastPaneCmd\) : null/.test(term),
+  ok(/paneShell: lastPaneCmd \? lastPaneShell : null/.test(term),
     "㉝-d 판정은 프레임이 한다 — 목록 두 벌을 만들지 않는다");
-  ok(/postPaneCmd\(String\(st\.cmd \|\| ''\)\)/.test(term),
+  ok(/postPaneCmd\(String\(st\.cmd \|\| ''\), paneIsShell\(st\)\)/.test(term),
     "㉝-e pane 상태가 올 때마다 알린다(재접속·앱 교체에도 따라간다)");
   ok(/onclick: \(\) => void handoffToTerminal\(\)/.test(sc), "㉝ 안내줄의 단추가 넘기기에 배선돼 있다(죽은 단추 금지)");
   ok(/async function handoffToTerminal/.test(sc) && /codex-chat\/release/.test(sc),

@@ -72,6 +72,7 @@
 //   K3   ★ 끈 뒤 그 앱 상세 — «더 보기» 가 펴져 있고 «내가 꺼 둔 길이에요» + [다시 켜기] · 누르면 {enabled:true} · 칸이 다시 «연결됨»
 //   K4   ★ 계정 연결(OAuth)과 ai 길이 둘 다 있으면 종전 해제가 먼저다 — 확인 창 글도 종전 그대로(«… 연결을 해제할까요?» · 로그인 정보가 지워집니다) · ai 길을 끄는 문은 부르지 않는다
 //   K5   끊을 것이 없는 연결된 칸(라이블리 앱으로 모으는 중 · 내 로그인 정보 없음 · ai 길 없음)에는 [연결 끊기] 가 서지 않는다(종전)
+//   K7~K10 슬랙(#6709) — 서버가 정한 범위로 끊는다: 봇 수집만 남은 상태도 끊는다 · 관리할 수 없으면 까닭만 · 남의 연결이 있으면 내 것만 · 옛 서버는 종전 해제
 //   K6   다시 로그인이 필요한 Claude 길(손볼 것)의 서랍에도 [연결 끊기] 가 선다 — 로그인을 고치기 전에 끌 수 있다
 //   L2   ★ AI 계정 화면 — 로그인된 계정 칸에 [로그아웃] · 로그인돼 있지 않은 칸에는 없다 · 누르면 확인 창(새 세션 · 자료 가져오기 · 자료 정리가 멈춘다) · [취소] → 보내지 않는다
 //   L3   ★ 확인 → POST /api/ui/me/ai-accounts/logout {harness:"claude"} · 칸을 다시 그린다(그 칸의 [로그아웃] 이 사라진다) · 이 화면의 AI 줄도 다시 읽는다
@@ -279,6 +280,13 @@ async function PAGE_MAIN() {
     //  (#5999) 내 연결 표 — 계정 연결(OAuth)이 있는 장면만 srv.oauth 를 준다.
     if (p === "/api/ui/me/oauth/connectors") return J({ connectors: srv.oauth || [] });
     if (post && p === "/api/ui/me/oauth/disconnect") { (srv.disconnects = srv.disconnects || []).push(JSON.parse(String(init.body || "{}"))); srv.oauth = []; return J({ ok: true }); }
+    //  (#6709) 슬랙 끊기의 범위 — 장면이 srv.slackOff 를 줄 때만 답한다(없으면 옛 서버 — 404). 끊으면 슬랙 칸이 «연결 전» 이 된다.
+    if (p === "/api/ui/org/slack/disconnect") {
+      if (!srv.slackOff) return J({ error: "not found" }, 404);
+      const cut = JSON.parse(String(init?.body || "{}"));   // scope 가 없으면 보기만
+      if (cut.scope) { (srv.slackCuts = srv.slackCuts || []).push(cut); srv.oauth = []; if (srv.slackOff.scope === "team") srv.apps = srv.apps.map((a) => (a.app === "slack" ? APP("slack", "슬랙", "connect") : a)); return J({ ...srv.slackOff, disconnected: true, stopped: [] }); }
+      return J({ ...srv.slackOff, disconnected: false });
+    }
     //  (#5999) 내가 끄는 ai 길 — 받은 값대로 그 앱의 그 길을 off · member 로(다시 켜면 연결됨으로) 바꿔, 다시 읽은 화면이 그 상태를 보게 한다.
     if (post && p === "/api/ui/me/connect/route") {
       const b = JSON.parse(String(init.body || "{}")); (srv.routeCalls = srv.routeCalls || []).push(b);
@@ -1902,6 +1910,29 @@ async function PAGE_MAIN() {
       srv = base(); return r;
     });
   }
+
+  /* ── 슬랙 [연결 끊기](#6709) — 내 로그인과 워크스페이스의 봇 연결이 따로다 ── */
+  const slackScene = async (off, user, oauth) => {
+    const D = mkDrive(), from = calls.length; srv = base(); srv.slackOff = off; srv.oauth = oauth ? [{ server: "slack", connected: true }] : [];
+    srv.apps = srv.apps.map((a) => (a.app === "slack" ? APP("slack", "슬랙", "collecting") : a));
+    await mount("normal", { drive: D, pane: "slack", userId: user });
+    const red = () => Array.from(host.querySelectorAll(".cnh-d-link.cnh-d-red")).find((b) => !b.hidden) || null, note = () => host.querySelector(".cnh-d-offnote")?.textContent ?? null;
+    for (let i = 0; i < 40 && !red() && !note(); i++) await sleep(25);
+    const r = { drawer: vis(".cnh-page"), link: red() ? red().textContent : null, note: note(), ask: null, cuts: [], disconnects: 0 };
+    for (let i = 0; i < 40 && !host.querySelector(".cn-gone .m"); i++) await sleep(25);
+    r.detail = host.querySelector(".cn-gone .m")?.textContent ?? null;   // 아래 상세의 [연결 지우기] 옆 한 줄
+    if (red()) {
+      await press(red(), 150);
+      const c = document.querySelector(".ov-back:not(.closing) > .ov-confirm");
+      if (c) { r.ask = { title: c.querySelector("h3").textContent, msg: c.querySelector(".ov-confirm-msg")?.textContent ?? null, lines: Array.from(c.querySelectorAll(".ov-confirm-line")).map((x) => x.textContent) }; await press(c.querySelector(".ov-confirm-acts button:last-child"), 500); }
+    }
+    r.cuts = (srv.slackCuts || []).slice(); r.disconnects = (srv.disconnects || []).length; r.tools = calls.slice(from).filter((c) => c.post && c.p === "/api/ui/me/connect/tools").map((c) => JSON.parse(c.body)); r.closed = !vis(".cnh-page"); r.tile = snap().tiles["app:slack"] ?? null; r.toast = toasts();
+    srv = base(); return r;
+  };
+  await step("k7", () => slackScene({ scope: "team", left: null, others: 0 }, "u-k7", false));
+  await step("k8", () => slackScene({ scope: "none", left: "bot", others: 0 }, "u-k8", false));
+  await step("k9", () => slackScene({ scope: "mine", left: "others", others: 2 }, "u-k9", true));
+  await step("k10", () => slackScene(null, "u-k10", true));
 
   /* ── AI 계정 화면의 [로그아웃](#5999 · 2026-12-14) ── */
   await step("l2", async () => {
@@ -4931,6 +4962,28 @@ t("K5 끊을 것이 없는 연결된 칸(내 로그인 정보도 ai 길도 없�
 t("K6 다시 로그인이 필요한 Claude 길의 서랍에도 [연결 끊기] 가 선다", () => {
   const r = got("k6");
   assert.deepEqual(r, { drawer: true, link: "연결 끊기" }, JSON.stringify(r));
+});
+t("K7 ★ 슬랙 — 내 로그인은 지웠는데 봇 수집이 남은 상태에서도 [연결 끊기] 가 서고, 끊으면 «연결됨» 이 아니다", () => {
+  const r = got("k7");
+  assert.deepEqual({ drawer: r.drawer, link: r.link }, { drawer: true, link: "연결 끊기" }, "★ 끊을 길이 없다 — 슬랙이 «연결됨» 인 채로 갇힌다");
+  assert.equal(r.ask.title, "슬랙 연결을 끊을까요?");
+  assert.ok(r.ask.lines.some((l) => /자료함에 남아요/.test(l)) && r.ask.lines.some((l) => /리브와 나누는 대화는 그대로/.test(l)), JSON.stringify(r.ask));
+  assert.deepEqual(r.tools, [{ app: "slack", enabled: true }], "★ 꺼 둔 «직접 사용» 이 남는다 — 다시 연결해도 AI 가 슬랙을 못 쓴다");
+  assert.deepEqual(r.cuts, [{ scope: "team" }]); assert.equal(r.closed, true); assert.ok(!/연결됨/.test(JSON.stringify(r.tile)), JSON.stringify(r.tile));
+});
+t("K8 ★ 슬랙 — 관리할 수 없는 사람에게는 단추 대신 누가 끊을 수 있는지 말한다", () => {
+  const r = got("k8");
+  assert.deepEqual({ link: r.link, note: r.note, cuts: r.cuts }, { link: null, note: "워크스페이스의 슬랙 수집이 켜져 있어요. 워크스페이스 관리자가 끊을 수 있어요.", cuts: [] });
+});
+t("K9 ★ 슬랙 — 다른 구성원이 연결해 두었으면 내 것만 끊고, 팀 수집이 남는다고 확인 창과 결과에서 말한다", () => {
+  const r = got("k9");
+  assert.ok(/다른 구성원 2명/.test(r.detail ?? "") && !/자료 가져오기도 함께 멈추고/.test(r.detail ?? ""), `★ 상세의 말이 범위와 다르다 — ${r.detail}`);
+  assert.equal(r.ask.title, "내 슬랙 연결을 끊을까요?"); assert.ok(r.ask.lines.some((l) => /다른 구성원 2명/.test(l) && /계속돼요/.test(l)), JSON.stringify(r.ask));
+  assert.deepEqual(r.cuts, [{ scope: "mine" }]); assert.equal(r.disconnects, 0); assert.ok(/계속돼요/.test(JSON.stringify(r.toast)), JSON.stringify(r.toast));
+});
+t("K10 슬랙 — 이 문이 없는 옛 서버에서는 종전 해제로 간다", () => {
+  const r = got("k10");
+  assert.deepEqual({ link: r.link, title: r.ask.title, disconnects: r.disconnects, cuts: r.cuts }, { link: "연결 끊기", title: "Slack 연결을 해제할까요?", disconnects: 1, cuts: [] });
 });
 t("L2 ★ AI 계정 화면 — 로그인된 계정 칸에만 [로그아웃] · 확인 창이 멈추는 것과 남는 것을 말한다 · [취소] 는 보내지 않는다", () => {
   const r = got("l2");
