@@ -53,6 +53,9 @@ eq(paneMouseMode(psm("claude", { mux: "" })), "keep", "A16 구 노드 번들(mux
 eq(paneMouseMode(psm("claude", { flagsMissing: false, mux: "psmux" })), "keep", "A17 서버가 psmux 라고 알려주면 flag 가 0/1 로 와도 믿지 않는다(ConPTY 뒤의 모드 추적은 미검증)");
 eq(paneMouseMode(psm("powershell")), "none", "A18 psmux 라도 포그라운드가 셸이면 끈다 — 셸은 마우스를 켜지 않는다(#1302 보호 유지)");
 eq(paneMouseMode(psm("cmd.exe")), "none", "A19 Windows 셸(cmd.exe)도 셸");
+eq(paneMouseMode(psm("bash", { harness: "claude" })), "keep", "A18-b #5577 psmux 의 AI 세션에서 보이는 셸은 AI 가 돌리는 도구다 → 살아 있는 앱의 마우스를 끄지 않는다");
+eq(paneMouseMode(psm("bash", { harness: "shell" })), "none", "A18-c psmux 의 셸 세션은 종전대로 끈다");
+eq(paneMouseMode({ ...st({ any: 1 }, "zsh"), harness: "claude" }), "none", "A18-d tmux 의 AI 세션은 종전대로 — AI 가 끝나고 셸이 남을 수 있다");
 eq(paneMouseMode({ any: false, btn: false, std: false, sgr: false, flagsMissing: false, mux: "tmux", cmd: "2.1.222" }), "none",
   "A20 경계: tmux 가 flag 를 0 으로 **말해준** 것은 '꺼짐'이다 — 종전 동작 그대로(앱이 off 한 뒤 재접속 갭 보정, #1092)");
 
