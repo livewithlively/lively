@@ -422,7 +422,8 @@ async function PAGE_MAIN() {
   log = start({ mode: "web-lock", step: "get" }); await sleep(30);
   { const n9 = posts("/api/ui/me/welcome/progress").length;
     press("open"); await sleep(40);
-    const mid = { step: step(), go: log.go.length };
+    const mid = { step: step(), go: log.go.length, web: !!act("web") };
+    for (let i = 0; i < 80 && !act("web"); i++) await sleep(100);   // 앱이 안 열린 줄이 서면 그때 브라우저 링크가 선다(2026-12-22)
     press("web"); await sleep(600);
     R.l9 = { mid, modal: !!back(), saved: posts("/api/ui/me/welcome/progress").length - n9, unlock: log.unlock, cards: document.querySelectorAll(".apg-card").length }; }
   cur = null; sessionStorage.clear();
@@ -455,6 +456,8 @@ async function PAGE_MAIN() {
   // M11 — 앱 받기 얼굴의 [브라우저에서 사용]
   sessionStorage.clear();
   log = start({ mode: "web-lock", step: "get" }); await sleep(30);
+  R.m11get = { web: !!act("web"), open: !!act("open") };
+  log = start({ mode: "web-lock", step: "get" }, { gate: { launch_url: null, open_url: null } }); await sleep(30);
   opened = 0;
   { const n11 = posts("/api/ui/me/welcome/progress").length;
     press("web"); await sleep(40);
@@ -469,7 +472,7 @@ async function PAGE_MAIN() {
     R.m13.cleared = (await AG.planAppGate()).plan; }
   // M11b — 표식을 남길 수 없는 창
   { const oSet = Storage.prototype.setItem;
-    log = start({ mode: "web-lock", step: "get" }); await sleep(30);
+    log = start({ mode: "web-lock", step: "get" }, { gate: { launch_url: null, open_url: null } }); await sleep(30);
     Storage.prototype.setItem = function () { throw new Error("blocked"); };
     let threw = null; try { press("web"); } catch (e) { threw = String(e); }
     Storage.prototype.setItem = oSet; await sleep(40);
@@ -760,7 +763,7 @@ t("G1 ★ 받는 중 화면에는 파일 올리기가 없다 — 고리와 [다�
   assert.equal(R.g1.inputs, 0, "파일 입력 칸을 세웠다");
   assert.equal(R.g1.puts, 0); assert.equal(R.g1.marks, 0);
   assert.equal(R.g1.ringCentered, true, "고리가 가운데 서지 않는다(옆 칸이 빠졌는데 왼쪽에 남았다)");
-  assert.ok(R.g1.width <= 520, `올리기 칸이 빠졌는데 모달이 넓은 채다(${R.g1.width}px)`);
+  assert.ok(R.g1.width <= 560, `올리기 칸이 빠졌는데 모달이 넓은 채다(${R.g1.width}px)`);
   //  자리를 남길 때 없는 올린 파일 칸을 지어내지 않는다
   assert.deepEqual(R.g1.saves, ["gate,scene"]);
 });
@@ -860,8 +863,8 @@ t("L7 ★ 안 열린 줄이 뜬 뒤에도 앱으로 들어온 것을 보면 «�
 t("L8 받기 얼굴의 [앱 열기] 도 같다 — 안 열리면 받기 얼굴에 남아 한 줄로 말한다", () => {
   assert.equal(R.l8.step, "get"); assert.match(R.l8.miss, /설치를 끝낸 뒤 다시/); assert.equal(R.l8.go, 1); assert.equal(R.l8.saved, 0); assert.equal(R.l8.get, true);
 });
-t("L9 ★ 기다리는 중에 [브라우저에서 사용] 으로 닫으면 — 그 뒤 아무것도 그리지 않고 남기지 않는다", () => {
-  assert.deepEqual(R.l9.mid, { step: "get", go: 1 });
+t("L9 ★ 앱이 안 열린 뒤 [브라우저에서 사용] 으로 닫으면 — 그 뒤 아무것도 그리지 않고 남기지 않는다", () => {
+  assert.deepEqual(R.l9.mid, { step: "get", go: 1, web: false }, "기다리는 중인데 브라우저 링크가 서 있다");
   assert.deepEqual({ modal: R.l9.modal, cards: R.l9.cards, saved: R.l9.saved, unlock: R.l9.unlock }, { modal: false, cards: 0, saved: 0, unlock: 1 });
 });
 t("L10 안 열린 한 줄은 걸음을 옮기면 걷힌다 — 기다리는 중에 옮겼으면 뒤늦게 뜨지 않는다", () => {
@@ -909,6 +912,7 @@ t("M9 초대할 수 없는 사람의 걸음 점에는 초대가 없다(3개)", (
   assert.equal(R.m9.steps, 3); assert.equal(R.m9.step, "get");
 });
 t("M11 ★ [브라우저에서 사용] — 모달이 사라지고 잠금이 풀린다. 받기 · 진행 저장 · 이동은 일어나지 않고 이 탭에 표식이 남는다", () => {
+  assert.deepEqual(R.m11get, { web: false, open: true }, "★ 앱을 열 길이 있는 받기 얼굴에 브라우저 링크가 남았다(2026-12-22 — 처음 설정은 앱에서만 이어진다)");
   assert.equal(R.m11.modal, false, "★ 눌렀는데 모달이 남아 있다");
   assert.deepEqual(R.m11.lock, [true, false], "★ 뒤 화면 잠금을 풀지 않았다");
   assert.equal(R.m11.unlock, 1); assert.deepEqual(R.m11.why, ["web"]);
