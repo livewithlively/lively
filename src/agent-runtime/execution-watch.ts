@@ -18,6 +18,7 @@ import { runGuard } from "./run-guard.js";
 import { centralRuns, eitherBackend, homeNode, runs as runBackend } from "./run-live.js";
 import { behind, bindTransferBackend, placesFor, requestRespec, takeOver, takeOverOverdue, transferAtBoundary, type TransferBackend } from "./transfer-control.js";
 import { askedSessionEffect, attemptCanWrite, beginSessionEffect, closeTurnEffects, endSessionEffect, inputClosed, sessionPoint, type EffectAnswer } from "./turn-transfer-store.js";
+import type { StopMark } from "./transfer-artifacts.js";
 import type { Attempt } from "./turn-transfer.js";
 
 let bound=false;
@@ -132,7 +133,7 @@ export async function letGo(a:Attempt):Promise<void> {
 
 // ── 턴 ──
 /** waits가 false면 남은 백그라운드 작업이 전부터 띄워 둔 개발 서버 따위뿐이다. AI가 결과를 기다리지 않는다(kit/hooks/bg-jobs.mjs). */
-export interface Phase { phase:string; bg:number|null; wake:number|null; cron:number|null; harness:string; waits?:boolean; /** 사람이 턴을 멈췄다(ms) */ stopped?:number }
+export interface Phase { phase:string; bg:number|null; wake:number|null; cron:number|null; harness:string; waits?:boolean; /** 사람이 턴을 멈췄다 */ stopped?:true }
 /** 턴이 끝났고 뒤에 남은 일이 없나. 클로드는 남은 일의 수를 알려 준다. 알려 주지 않는 하네스는 0으로 본다. */
 export function settledTurn(p:Phase):boolean {
   if (p.phase!=="idle" || p.stopped) return false; // 멈췄을 때는 뒤에 남은 작업이 있는지 모른다.
@@ -154,7 +155,7 @@ export async function onPhase(session:string,p:Phase):Promise<void> {
   const a=await boxes.resolve(session);
   if (!a) return;
   const lease=a.place.kind==="node" ? await leaseOf(session) ?? await adopt(a) : null;
-  if (lease && !lease.revoked && lease.attempt===a.attempt) await noteLease(session,a.attempt,{phase:p.phase,settled:settledTurn(p),resting:restingTurn(p),phaseAt:Date.now(),waiting:null,...(p.stopped ? {stopped:p.stopped} : {})});
+  if (lease && !lease.revoked && lease.attempt===a.attempt) await noteLease(session,a.attempt,{phase:p.phase,settled:settledTurn(p),resting:restingTurn(p),phaseAt:Date.now(),waiting:null,...(p.phase==="idle" ? {endedAt:Date.now()} : {})});
   if (p.phase==="waiting") await askedSessionEffect(a);
   if (p.phase!=="idle") return;
   if (lease && (settledTurn(p) || p.bg===0)) await closeTurnEffects(a); // 백그라운드 작업이 남았으면 그 작업이 한 바깥 동작의 결과는 아직 모른다.
@@ -176,11 +177,20 @@ export async function onPhase(session:string,p:Phase):Promise<void> {
         await noteLease(session,a.attempt,{confirmHeld:r,missed});
         if (!["changed","not-settled"].includes(r.code)) free(); // 곧 풀릴 까닭이 아니다. 다음 말을 붙들지 않는다.
       }
-      if (typeof r==="string") await noteLease(session,a.attempt,{confirmHeld:null,...(r==="confirmed"?{confirmedAt:Date.now(),missed:0,stopped:null}:{})});
+      if (typeof r==="string") await noteLease(session,a.attempt,{confirmHeld:null,...(r==="confirmed"?{confirmedAt:Date.now(),missed:0,dropped:null}:{})});
     } while (endedAgain.has(session));
   } finally { confirming.delete(session); endedAgain.delete(session); free(); }
 }
 
+const same=(a:string,b:string)=>a.replace(/\s+/g," ").trim()===b.replace(/\s+/g," ").trim();
+/** 멈춘 턴에 전한 말. 앞 턴이 끝난 뒤부터 멈출 때까지 전한 것이다. 멈춘 뒤에 하네스가 이어서 처리하는 말은 뺀다. 앞서 끝낸 턴의 말은 들지 않는다. */
+export async function stoppedInputs(session:string,ended:number,pressed:number,mark:Pick<StopMark,"asked"|"after">):Promise<number[]> {
+  const rows=await q(itemsPool,`SELECT id,text,COALESCE(delivered_at>to_timestamp($2::float8/1000),false) AS late FROM org_session_outbox
+    WHERE session_id=$1 AND status IN ('delivered','sent') AND delivered_at<=to_timestamp($3::float8/1000) ORDER BY id DESC LIMIT 50`,[session,ended,pressed]);
+  // 앞 턴의 끝과 거의 함께 전한 말은 시각으로 가를 수 없다. 멈춘 턴을 연 말과 글이 같은 것 하나를 더한다.
+  const asked=rows.find(r=>mark.asked!==null && same(String(r.text),mark.asked));
+  return rows.filter(r=>r===asked || r.late && !mark.after.some(t=>same(String(r.text),t))).map(r=>Number(r.id));
+}
 const looking=new Set<string>();
 /**
  * 사람이 화면에서 멈추기를 누르거나 터미널에 멈추는 키를 쳤다. 다른 뜻으로 친 키일 수 있어 대화 원문에서 확인한다. 멈췄으면 그 턴을 끝난 것으로 적고
@@ -197,9 +207,10 @@ export async function stopPressed(session:string):Promise<void> {
       await new Promise(f=>setTimeout(f,ms));
       const mark=await boxes.stopped(session).catch(()=>null);
       if (!mark || mark.at===l.state.stopMark) continue;
-      await noteLease(session,l.attempt,{stopMark:mark.at,stopped:pressed});
+      const old=Array.isArray(l.state.dropped) ? l.state.dropped.map(Number) : [];
+      await noteLease(session,l.attempt,{stopMark:mark.at,dropped:[...new Set([...old,...await stoppedInputs(session,Number(l.state.endedAt ?? 0),pressed,mark)])].slice(-200)});
       const a=mark.end ? await boxes.resolve(session) : null; // 그새 다른 말을 걸었으면 그 턴은 계속 돈다.
-      if (a) await onPhase(session,{phase:"idle",bg:null,wake:null,cron:null,harness:a.harness,waits:false,stopped:pressed});
+      if (a) await onPhase(session,{phase:"idle",bg:null,wake:null,cron:null,harness:a.harness,waits:false,stopped:true});
       return;
     }
   } finally { looking.delete(session); }

@@ -581,9 +581,13 @@ const lost={
   "사람이 멈춘 턴은 원문에서 알아보고, 확정하지 못한 채 끊겨도 멈춘 지시를 다시 전하지 않는다":async()=>{
     const w=await world({at:"mac"}), a=await w.driver.resolve(w.id); await grantLease(itemsPool,a); await w.driver.confirm(w.id); assert.equal(await w.driver.stopped(w.id),null);
     await w.say("지워 줘"); w.mac.type(w.id,line(w.conv,"user","지워 줘")); assert.equal(await w.driver.stopped(w.id),null,"도는 턴이다"); w.mac.type(w.id,line(w.conv,"user","[Request interrupted by user]")); const mark=await w.driver.stopped(w.id); assert.equal(mark.end,true);
-    const at=Date.now()+50; await noteLease(w.id,a.attempt,{phase:"idle",settled:false,resting:true,stopped:at,missed:1}); await sql("UPDATE org_session_outbox SET delivered_at=now() WHERE session_id=$1 AND status='delivered'",[w.id]); await w.say("다른 일을 해 줘","queued");
+    assert.equal(mark.asked,"지워 줘"); const before=await w.say("멈추기 전에 끝낸 일"), gone=Number((await one(itemsPool,"SELECT id FROM org_session_outbox WHERE session_id=$1 AND text='지워 줘'",[w.id])).id); await noteLease(w.id,a.attempt,{phase:"idle",settled:false,resting:true,dropped:[gone],missed:1}); await w.say("다른 일을 해 줘","queued"); assert.ok(before);
     w.mac.online=false; await w.lease(-60_000); w.phases.idle=false; assert.equal(await takeOver(await leaseOf(w.id)),"started"); assert.equal(await w.stage(),"running"); const box=await w.inbox(), next=box.filter(([s])=>s==="queued").map(([,t])=>t);
-    assert.ok(!next.includes("지워 줘"),"멈춘 지시는 다시 전하지 않는다"); assert.match(next[0],/사용자가 멈춘 요청이 있습니다/); assert.equal(next.at(-1),"다른 일을 해 줘");
+    assert.ok(!next.includes("지워 줘"),"멈춘 지시는 다시 전하지 않는다"); assert.match(next[0],/사용자가 멈춘 요청이 있습니다/); assert.deepEqual(next.slice(1),["멈추기 전에 끝낸 일","다른 일을 해 줘"],"멈추지 않은 말은 순서대로 전한다");
+  },
+  "하네스가 꺼진 세션은 결과를 모르던 바깥 동작이 남아 있어도 옮긴다":async()=>{
+    const w=await world({at:"mac"}), a=await w.driver.resolve(w.id); await grantLease(itemsPool,a); await beginSessionEffect(a,{call:"c1",digest:sha256("서버"),label:"서버",checked:false}); w.mac.sessions.delete(w.id);
+    await w.go(w.central); await w.until(async()=>await w.stage()==="running","중앙에서 재개"); assert.ok(w.central.alive(w.id));
   },
   "끝난 턴이 둘 이상 중앙에 남지 않았으면 스스로 되감지 않고, 알고 고르면 저장된 곳부터 잇는다":async()=>{
     const w=await world({at:"mac"}), a=await w.driver.resolve(w.id); await grantLease(itemsPool,a); await w.driver.confirm(w.id); w.phases.idle=false; w.mac.online=false; await w.lease(-60_000);

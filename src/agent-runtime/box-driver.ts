@@ -6,7 +6,7 @@ import type { LivelyUser } from "../context.js";
 import type { CreateInput } from "../terminal/catalog.js";
 import { appendSessionLog, moveSessionLogKey, readSessionLog, sessionLogWatermark } from "../v6/session-log-store.js";
 import { captureConfirmed, logPlace, type TurnReceipt, type VerifiedTurn } from "./transfer-checkpoint.js";
-import { sha256, stoppedIn } from "./transfer-artifacts.js";
+import { sha256, stoppedIn, type StopMark } from "./transfer-artifacts.js";
 import { banLease, dropLease, grantLease, lastConfirmed, leaseOf, leaseSpent, saveConfirmed } from "./execution-lease.js";
 import { blobFor, closeTicket, filesByDigest, issueTicket, latestFiles, missingBlobs, openTicket, putBlob, attachSide,
   type FilesVersion, type SideEntry } from "./transfer-files.js";
@@ -14,7 +14,7 @@ import type { SeatCall } from "./execution-target.js";
 import type { PortableExecution } from "./portable-transfer.js";
 import { currentWorkspaceId } from "./ports.js";
 import { asideFolder } from "./transfer-texts.js";
-import { lastTransfer, moveNote, reopened, sessionPoint } from "./turn-transfer-store.js";
+import { closeTurnEffects, lastTransfer, moveNote, reopened, sessionPoint } from "./turn-transfer-store.js";
 import type { Attempt, Candidate, Location, MoveRequest, Seat, Transfer } from "./turn-transfer.js";
 
 export interface BoxRow {
@@ -162,6 +162,7 @@ export function boxDriver(d:BoxDeps) {
     const seat=d.seat(a.place), at=await where(row,a);
     const p=await seat("prepareTransfer",{...at,peek:!seal},60_000).catch(()=>{ throw new Hold("unreachable"); });
     if (p.ok!==true) throw new Hold(p.code==="busy" ? "jobs" : String(p.reason??p.code??"unmeasurable"),p.jobs?{jobs:p.jobs}:undefined);
+    if (seal && p.rest) await closeTurnEffects(a); // 하네스가 꺼져 있다. 결과를 모르던 바깥 동작도 더는 돌고 있지 않다.
     const side:SideEntry[]=p.side?.files??[];
     await syncLog(row,a,seat,at,p.transcript);
     await saveSide(seat,at,side);
@@ -287,14 +288,14 @@ export function boxDriver(d:BoxDeps) {
   // 띄우기 전에 자리가 거둬진 시도. 끝난 시도의 번호로는 다시 열 수 없으므로 그 이동을 접고 새 번호로 다시 한다.
   const lapsed=new Set<string>();
   /** 마지막 확정 뒤에 사람이 멈춘 자국. 하네스를 세우지 않고 원문의 끝만 읽는다. at은 원문 안의 자리다. */
-  async function stopped(session:string):Promise<{at:number;end:boolean}|null> {
+  async function stopped(session:string):Promise<StopMark|null> {
     const a=await resolve(session), row=a && await d.row(session);
     if (!a || !row || a.place.kind!=="node") return null;
     const seat=d.seat(a.place), at=await where(row,a), size=Number((await seat("read",{...at,part:"transcript",offset:0,len:0})).size);
     const from=Math.max((await sessionPoint(a))?.checkpoint.seal?.bytes ?? 0,size-STOP_TAIL), parts:Buffer[]=[];
     await pull(seat,at,"transcript",from,size,async (_at,data)=>{ parts.push(data); });
     const mark=stoppedIn(row.harness,Buffer.concat(parts));
-    return mark && {at:from+mark.at,end:mark.end};
+    return mark && {...mark,at:from+mark.at};
   }
 
   const driver:PortableExecution={
@@ -388,12 +389,12 @@ export function boxDriver(d:BoxDeps) {
       await withTx(async c=>{
         if (!await one(c,`UPDATE org_execution_transfer SET note=COALESCE(note,'{}'::jsonb)||'{"told":true,"held":null}'::jsonb
           WHERE move_id=$1 AND NOT COALESCE(note,'{}'::jsonb) ? 'told' RETURNING id`,[m.id])) return;
-        // 사람이 멈춘 턴의 말은 다시 전하지 않는다. 언제 전했는지 모르는 말은 그 뒤의 것일 수 있어 전한다.
-        const after=`session_id=$1 AND status IN ('delivered','sent','sending') AND (id>$2 OR id=ANY($3::bigint[]))`, stopped="COALESCE(delivered_at<=to_timestamp($4::float8/1000),false)";
-        const which=[m.from.run,m.checkpoint?.inputSeq??0,m.checkpoint?.seal?.queued??[],m.lost?.stopped??null];
-        const dropped=m.lost?.stopped ? Number((await one(c,`SELECT count(*) AS n FROM org_session_outbox WHERE ${after} AND ${stopped}`,which))?.n) : 0;
+        // 사람이 멈춘 턴의 말은 다시 전하지 않는다.
+        const given="session_id=$1 AND status IN ('delivered','sent','sending') AND (id>$2 OR id=ANY($3::bigint[]))";
+        const which=[m.from.run,m.checkpoint?.inputSeq??0,m.checkpoint?.seal?.queued??[],m.lost?.dropped??[]];
+        const dropped=m.lost?.dropped ? Number((await one(c,`SELECT count(*) AS n FROM org_session_outbox WHERE ${given} AND id=ANY($4::bigint[])`,which))?.n) : 0;
         const replay=m.lost ? await q(c,`UPDATE org_session_outbox SET status='queued',attempts=0,last_error=NULL,delivered_at=NULL,updated_at=now()
-          WHERE ${after} AND NOT ${stopped} RETURNING id`,which) : [];
+          WHERE ${given} AND NOT id=ANY($4::bigint[]) RETURNING id`,which) : [];
         const queued=Number((await one(c,"SELECT count(*) AS n FROM org_session_outbox WHERE session_id=$1 AND status='queued'",[m.from.run]))?.n);
         const said=text({replay:replay.length,queued,dropped});
         // 밀린 말이 있으면 안내가 그보다 먼저 닿아야 한다.

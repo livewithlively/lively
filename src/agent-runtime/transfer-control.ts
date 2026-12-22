@@ -356,7 +356,7 @@ export async function takeOver(l:LeaseRow,force=false):Promise<"started"|"idle"|
   const plan=(to:Pick<MoveRequest,"destination"|"chosen">)=>transfers(transferJournal(),h).plan(randomUUID(),randomUUID(),a,
     {reason:"node-lost",remaining:"끊긴 턴을 이어서 진행한다",tools:[],...to},
     {at:h.now(),leaseUntil:l.leaseUntil,confirmed:last.id,...(idle && l.state.settled!==false?{idle:true as const}:{}), // 띄워 둔 서버가 있었으면 이어지지 않는다고 알린다
-      ...(typeof l.state.stopped==="number"?{stopped:l.state.stopped}:{})});
+      ...(Array.isArray(l.state.dropped) && l.state.dropped.length?{dropped:l.state.dropped.map(Number)}:{})});
   const m=leaving && await plan({destination:open!.to.place,...(leaving.chosen?{chosen:true as const}:{})}) || await plan({destination:{kind:"central"}});
   if (!m) {
     // 로그인하면 풀리는 것은 가려서 알린다. 로그인은 여기에 알려 오지 않으므로 가끔 다시 본다(overdueLeases).
