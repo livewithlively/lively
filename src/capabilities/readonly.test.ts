@@ -231,10 +231,10 @@ t("불변식: POST 마운트인데 읽기전용에서 안 막히는 집합 == �
   ]);
 });
 
-t("불변식: MCP 전용 도구 중 실행 위치·한도를 변경하는 두 도구만 읽기 전용에서 차단한다", () => {
+t("불변식: MCP 전용 도구 중 대화를 다른 자리로 옮기는 도구만 읽기 전용에서 차단한다", () => {
   const mcpOnly = [...registry.values()].filter((cap) => cap.expose.rest === false);
   assert.ok(mcpOnly.length > 0, "there should be some MCP-only capabilities");
-  assert.deepEqual(mcpOnly.filter(isReadOnlyBlocked).map(cap => cap.name), ["session_move", "session_resources"]);
+  assert.deepEqual(mcpOnly.filter(isReadOnlyBlocked).map(cap => cap.name), ["session_move"]);
 });
 
 // ── §MCP 표면 강제: registerMcpCapabilities ───────────────────────────────

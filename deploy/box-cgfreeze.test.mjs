@@ -28,7 +28,11 @@ const src = fs.readFileSync(SRC, "utf8");
 const SLICE_LINE = /^SLICE_DIR="[^"]*"$/m;
 assert.match(src, SLICE_LINE, "래퍼의 SLICE_DIR 줄을 찾지 못했다(이 시험의 끼워 넣기 자리)");
 const wrapper = path.join(dir, "box-cgfreeze");
-fs.writeFileSync(wrapper, src.replace(SLICE_LINE, `SLICE_DIR="${slice}"`), { mode: 0o755 });
+//  systemctl 자리에는 받은 인자를 적는 가짜를 둔다.
+const SYSTEMCTL_LINE = /^SYSTEMCTL="systemctl"$/m, asked = path.join(dir, "asked"), fake = path.join(dir, "systemctl");
+assert.match(src, SYSTEMCTL_LINE, "래퍼의 SYSTEMCTL 줄을 찾지 못했다(이 시험의 끼워 넣기 자리)");
+fs.writeFileSync(fake, `#!/bin/bash\nprintf '%s\\n' "$@" > '${asked}'\n`, { mode: 0o755 });
+fs.writeFileSync(wrapper, src.replace(SLICE_LINE, `SLICE_DIR="${slice}"`).replace(SYSTEMCTL_LINE, `SYSTEMCTL="${fake}"`), { mode: 0o755 });
 
 const scope = (name, files) => {
   const d = path.join(slice, name);
@@ -101,6 +105,22 @@ t("G4 모르는 명령 · 인자 개수가 틀리면 거부", () => {
   assert.equal(run("freeze").code, 2);
   assert.equal(run("freeze", "run-u1.scope", "extra").code, 2);
   assert.equal(run("io", "extra").code, 2);
+});
+
+t("G5 limit — 준 칸만 systemd 에 넘긴다. «-» 는 건드리지 않고 infinity 는 상한을 푼다", () => {
+  const props = (...args) => { fs.rmSync(asked, { force: true }); const r = run("limit", "run-u1.scope", ...args); assert.equal(r.code, 0, r.err); return fs.readFileSync(asked, "utf8").trim().split("\n"); };
+  assert.deepEqual(props("-", "4096M", "-"), ["set-property", "--runtime", "run-u1.scope", "MemoryMax=4096M"]);
+  assert.deepEqual(props("900M", "infinity", "150%"), ["set-property", "--runtime", "run-u1.scope", "MemoryHigh=900M", "MemoryMax=infinity", "CPUQuota=150%"]);
+  assert.deepEqual(props("-", "-", "infinity"), ["set-property", "--runtime", "run-u1.scope", "CPUQuota="]);
+});
+
+t("G6 limit — 다른 속성 · 형식 밖의 값 · 슬라이스 밖의 대상은 systemd 에 닿지 않는다", () => {
+  fs.rmSync(asked, { force: true });
+  for (const args of [["run-u1.scope", "-", "-", "-"], ["run-u1.scope", "0M", "-", "-"], ["run-u1.scope", "-", "4096", "-"], ["run-u1.scope", "-", "4G ExecStart=x", "-"],
+    ["run-u1.scope", "-", "-", "150"], ["run-u1.scope", "-", "-", "0%"], ["run-u1.scope", "-", "-"], ["../../system.slice/docker-db.scope", "-", "64M", "-"], ["run-link.scope", "-", "64M", "-"], ["run-none.scope", "-", "64M", "-"]]) {
+    assert.equal(run("limit", ...args).code, 2, args.join(" "));
+  }
+  assert.equal(fs.existsSync(asked), false);
 });
 
 fs.rmSync(dir, { recursive: true, force: true });

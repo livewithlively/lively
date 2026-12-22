@@ -4237,9 +4237,20 @@
   "name": "session_resources",
   "scope": "memory",
   "mcp": true,
-  "mutates": true,
+  "mutates": false,
   "rest": [],
-  "input_hash": "cf85441f3c094d25"
+  "input_hash": "61937c52d8be5aaf"
+ },
+ {
+  "name": "session_resources_of",
+  "scope": "memory",
+  "mcp": false,
+  "mutates": true,
+  "rest": [
+   "GET /api/ui/terminal/sessions/:id/resources",
+   "POST /api/ui/terminal/sessions/:id/resources"
+  ],
+  "input_hash": "282182e3b2fe9d50"
  },
  {
   "name": "session_task",
