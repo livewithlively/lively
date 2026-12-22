@@ -11,7 +11,10 @@ const args=[
 
 function decode(line,op) {
   if (!line.startsWith("LIV_REPLY ")) throw Error("unexpected-reply");
-  const reply=JSON.parse(line.slice("LIV_REPLY ".length));
+  const raw=line.slice("LIV_REPLY ".length).trim();
+  const reply=JSON.parse(raw);
+  // 전용 게스트가 JSON.stringify로 쓴 원문만 받는다. 같은 키가 두 번 오면 유휴로 오인하지 않는다.
+  if (JSON.stringify(reply)!==raw) throw Error("noncanonical-reply");
   // 최종 유휴·격리 판정은 guest-runtime이 한다. 여기서는 다른 명령의 응답을 거부한다.
   if (reply?.version!==1 || (op==="status"
     ? typeof reply.observed!=="boolean" || "initialized" in reply
