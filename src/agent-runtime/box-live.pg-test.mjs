@@ -17,6 +17,12 @@ try {
   assert.equal((await report({...idle(),phase:"busy"})).pending,true,"턴이 돌고 있다"); const from=Date.now(), build=await report(idle({bg:1}));
   assert.equal(build.pending,true,"맡긴 작업의 결과를 기다린다"); await settling(run,300); assert.ok(Date.now()-from>=290,"작업이 남았어도 확정을 시작했다"); await settling(run,8_000); const freed=Date.now()-from; assert.ok(freed<4_500,"곧 풀릴 까닭이 아니면 다음 말을 붙들지 않는다: "+freed);
   assert.equal((await report(idle({bg:1,waits:false}))).pending,false,"띄워 둔 서버만 남았으면 쉬는 것이다"); const said=await sql("INSERT INTO org_session_outbox(session_id,seq,text,status) VALUES ($1,1,'새 부탁','queued') RETURNING id",[run]); assert.equal(await pendingWork(a,await leaseOf(run)),true,"받은 말이 있으면 할 일이 있다");
+  // 끝난 턴에 전한 말은 중앙에 남기지 못했어도 할 일이 아니다. 턴이 끝난 뒤에 전한 말은 시작했다는 보고가 없어도 할 일이다.
+  const given=async ago=>{ await sql("UPDATE org_session_outbox SET status='delivered',delivered_at=now()-make_interval(secs=>$2) WHERE id=$1",[said.rows[0].id,ago]); return pendingWork(a,await leaseOf(run)); };
+  assert.equal(await given(60),false,"이미 처리한 말이다"); assert.equal(await given(-1),true,"그 뒤에 전한 말이다"); assert.ok(Number((await leaseOf(run)).state.missed)>=1,"남기지 못한 턴을 센다");
+  // 사람이 끝낸 세션이다. 옮기지도 이어받지도 않는다. 닿지 않는 컴퓨터의 세션을 끝내면 실행권을 거둔다.
+  const {endLost}=await import(D+"/agent-runtime/execution-watch.js"); assert.equal(await endLost(run),true); assert.equal((await leaseOf(run)).revoked,true); assert.equal(await endLost(run),false);
+  await sql(`UPDATE org_session_state SET end_note='{"v":1,"at":1,"why":"reclaim"}' WHERE id=$1`,[run]); assert.ok(await boxes.resolve(run),"쉬느라 끈 세션은 옮길 수 있다"); await sql(`UPDATE org_session_state SET end_note='{"v":1,"at":1,"why":"stop"}' WHERE id=$1`,[run]); assert.equal(await boxes.resolve(run),null);
   await sql("DELETE FROM org_session_outbox WHERE id=$1",[said.rows[0].id]); console.log("ok 턴이 끝나면 백그라운드 작업이 남았어도 확정하고, AI가 기다리는 것이 있을 때만 하던 일로 본다");
 } catch (e) { failed++; console.error("not ok",e); } finally { await clean(); await itemsPool.end(); }
 process.exit(failed ? 1 : 0);

@@ -1993,7 +1993,7 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
     if (!now) throw new HttpError(404, NO_PLACE);
     //  지금 컴퓨터가 꺼져 있으면 옮기는 것이 아니라 중앙이 이어받는 것이다. 그 컴퓨터에 물을 수 없으니 마지막 확정 지점에서 잇는다.
     if (!node && now.place.kind === "node" && !nodeOnline(now.place.id)) {
-      const got = await (await import("../agent-runtime/execution-watch.js")).promptForLost(id);
+      const got = await (await import("../agent-runtime/execution-watch.js")).promptForLost(id, true);   // 고르는 창이 «저장된 곳부터 이어간다» 고 알린 다음이다
       if (got === "started" || got === "soon") { res.json({ ok: true, status: got === "soon" ? "recovering" : "reserved" }); return; }
       throw new HttpError(409, got === "unconfirmed" ? "중앙 컴퓨터에 저장된 내용이 없어 이어갈 수 없어요. 그 컴퓨터가 다시 연결되면 이어져요."
         : got === "login" ? centralLogin
@@ -2250,7 +2250,8 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
         // ⚠ 노드가 꺼져 있으면 **아무것도 못 했으면서 ok 를 주지 않는다**(상민님 2026-08-21 "여전히 X 안 된다").
         //  종전엔 kill 을 건너뛰고 {ok:true} 를 돌려줘, 화면은 "지난 세션으로 보냈어요" 를 띄우는데 목록은 그대로였다
         //  — 사용자에겐 '눌러도 안 없어지는 ×' 였다. 그 PC 가 켜져야 그 세션을 멈출 수 있다는 게 사실이므로 그대로 말한다.
-        if (!killed && !nodeOnline(nodeId)) {
+        //  #6706 — 끊긴 컴퓨터의 세션을 중앙이 이어받을 참이면 실행권을 거둘 수 있다. 그 컴퓨터는 돌아오는 대로 스스로 끝낸다.
+        if (!killed && !nodeOnline(nodeId) && !await (await import("../agent-runtime/execution-watch.js")).endLost(id)) {
           throw new HttpError(503, "그 컴퓨터(" + nodeId + ")가 지금 연결돼 있지 않아 이 세션을 멈출 수 없어요 — 켜지면 다시 시도해 주세요");
         }
         //  #4783 — 사람이 멈췄다(끝난 사유). 노드에 끄기를 **보낸 뒤** 적는다 — 노드 세션은 그 컴퓨터의 런처가 보고하지 않아 앞설 쪽이 없고,

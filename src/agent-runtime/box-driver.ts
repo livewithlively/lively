@@ -5,8 +5,8 @@ import { logger } from "../log.js";
 import type { LivelyUser } from "../context.js";
 import type { CreateInput } from "../terminal/catalog.js";
 import { appendSessionLog, moveSessionLogKey, readSessionLog, sessionLogWatermark } from "../v6/session-log-store.js";
-import { captureConfirmed, type TurnReceipt, type VerifiedTurn } from "./transfer-checkpoint.js";
-import { sha256 } from "./transfer-artifacts.js";
+import { captureConfirmed, logPlace, type TurnReceipt, type VerifiedTurn } from "./transfer-checkpoint.js";
+import { sha256, stoppedIn } from "./transfer-artifacts.js";
 import { banLease, dropLease, grantLease, lastConfirmed, leaseOf, leaseSpent, saveConfirmed } from "./execution-lease.js";
 import { blobFor, closeTicket, filesByDigest, issueTicket, latestFiles, missingBlobs, openTicket, putBlob, attachSide,
   type FilesVersion, type SideEntry } from "./transfer-files.js";
@@ -14,7 +14,7 @@ import type { SeatCall } from "./execution-target.js";
 import type { PortableExecution } from "./portable-transfer.js";
 import { currentWorkspaceId } from "./ports.js";
 import { asideFolder } from "./transfer-texts.js";
-import { lastTransfer, moveNote, reopened } from "./turn-transfer-store.js";
+import { lastTransfer, moveNote, reopened, sessionPoint } from "./turn-transfer-store.js";
 import type { Attempt, Candidate, Location, MoveRequest, Seat, Transfer } from "./turn-transfer.js";
 
 export interface BoxRow {
@@ -61,7 +61,7 @@ export interface BoxDeps {
 const MOVABLE_KINDS=new Set(["human","auxiliary"]);
 /** 작업 폴더를 옮기지 않는 세션(프로젝트 밖)의 판. 빈 폴더와 다르다. */
 export const NO_FILES=sha256("lively:no-files");
-const CHUNK=512*1024, RESERVE_MS=15*60_000;
+const CHUNK=512*1024, RESERVE_MS=15*60_000, STOP_TAIL=256*1024;
 const nodeKey=(p:Location)=>p.kind==="node" ? p.id : "";
 
 /** 옮길 수 있는 작업 폴더. 프로젝트 폴더만이다. 개인 폴더와 그 컴퓨터에서 고른 폴더는 그 자리에 남는다. */
@@ -284,12 +284,17 @@ export function boxDriver(d:BoxDeps) {
     } finally { await closeTicket(ticket).catch(()=>undefined); }
   }
 
-  /** 대화 원문이 지금 있는 자리. 앞서 고른 목적지로 원문을 옮긴 직후 게이트웨이나 그 컴퓨터가 멈췄으면 떠난 자리에 없다. */
-  async function logKey(m:Transfer,conversation:string):Promise<string|null> {
-    const keys=[nodeKey(m.from.place),...(await q(itemsPool,"SELECT payload->'to'->'place'->>'id' AS id FROM org_execution_transfer WHERE run_ref=$1 AND from_attempt=$2 ORDER BY id DESC",
-      [m.from.run,m.from.attempt])).map(r=>String(r.id??""))];
-    for (const k of new Set(keys)) if (await sessionLogWatermark(k,conversation)) return k;
-    return null;
+  // 띄우기 전에 자리가 거둬진 시도. 끝난 시도의 번호로는 다시 열 수 없으므로 그 이동을 접고 새 번호로 다시 한다.
+  const lapsed=new Set<string>();
+  /** 마지막 확정 뒤에 사람이 멈춘 자국. 하네스를 세우지 않고 원문의 끝만 읽는다. at은 원문 안의 자리다. */
+  async function stopped(session:string):Promise<{at:number;end:boolean}|null> {
+    const a=await resolve(session), row=a && await d.row(session);
+    if (!a || !row || a.place.kind!=="node") return null;
+    const seat=d.seat(a.place), at=await where(row,a), size=Number((await seat("read",{...at,part:"transcript",offset:0,len:0})).size);
+    const from=Math.max((await sessionPoint(a))?.checkpoint.seal?.bytes ?? 0,size-STOP_TAIL), parts:Buffer[]=[];
+    await pull(seat,at,"transcript",from,size,async (_at,data)=>{ parts.push(data); });
+    const mark=stoppedIn(row.harness,Buffer.concat(parts));
+    return mark && {at:from+mark.at,end:mark.end};
   }
 
   const driver:PortableExecution={
@@ -306,7 +311,7 @@ export function boxDriver(d:BoxDeps) {
       if (r && !r.ok && r.soft) return {...seat,id:"open-"+to.attempt,expiresAt:d.now()+RESERVE_MS};
       return r?.ok ? {...seat,id:r.reservation.id,expiresAt:d.now()+r.reservation.expiresAt-r.at} : null;
     },
-    valid:async s=>d.online(s.place),
+    valid:async s=>!lapsed.has(s.attempt) && d.online(s.place),
     // 닿지 못하면 그대로 둔다. 쓰지 않은 예약은 기한이 지나면 사라진다.
     async release(s) {
       // 접은 이동이면 그 시도를 폐기한다. 작업 폴더를 풀려고 먼저 열어 둔 컨테이너가 있을 수 있다.
@@ -331,7 +336,10 @@ export function boxDriver(d:BoxDeps) {
     async destinationFiles(m) {
       try { return await bringFiles(m); }
       catch (e) {
-        await note(m.id,{held:e instanceof Hold ? {code:e.code,detail:e.detail} : {code:"destination",detail:(e as Error).message.slice(0,200)}});
+        const h=e instanceof Hold ? {code:e.code,detail:e.detail} : {code:"destination",detail:(e as Error).message.slice(0,200)};
+        if ((h.detail as {code?:string}|undefined)?.code==="seat-gone") lapsed.add(m.to.attempt);
+        await note(m.id,{held:h});
+        logger.warn({move:m.id,session:m.from.run,...h},"세션 이동: 새 자리에 작업 폴더를 놓지 못했다");
         return null;
       }
     },
@@ -367,7 +375,7 @@ export function boxDriver(d:BoxDeps) {
       const row=await d.row(m.from.run);
       if (!row?.conversation) throw Error("session-missing");
       const seen=await d.seat(m.to.place)("observe",ref(m.to)).catch(()=>null);
-      const to=nodeKey(m.to.place), from=await logKey(m,row.conversation);
+      const to=nodeKey(m.to.place), from=await logPlace(m);
       if (from!==null && from!==to) {
         const bytes=await sessionLogWatermark(from,row.conversation);
         if (bytes) await moveSessionLogKey({from,to,sessionId:row.conversation,owner:row.owner,expectBytes:bytes});
@@ -380,11 +388,14 @@ export function boxDriver(d:BoxDeps) {
       await withTx(async c=>{
         if (!await one(c,`UPDATE org_execution_transfer SET note=COALESCE(note,'{}'::jsonb)||'{"told":true,"held":null}'::jsonb
           WHERE move_id=$1 AND NOT COALESCE(note,'{}'::jsonb) ? 'told' RETURNING id`,[m.id])) return;
+        // 사람이 멈춘 턴의 말은 다시 전하지 않는다. 언제 전했는지 모르는 말은 그 뒤의 것일 수 있어 전한다.
+        const after=`session_id=$1 AND status IN ('delivered','sent','sending') AND (id>$2 OR id=ANY($3::bigint[]))`, stopped="COALESCE(delivered_at<=to_timestamp($4::float8/1000),false)";
+        const which=[m.from.run,m.checkpoint?.inputSeq??0,m.checkpoint?.seal?.queued??[],m.lost?.stopped??null];
+        const dropped=m.lost?.stopped ? Number((await one(c,`SELECT count(*) AS n FROM org_session_outbox WHERE ${after} AND ${stopped}`,which))?.n) : 0;
         const replay=m.lost ? await q(c,`UPDATE org_session_outbox SET status='queued',attempts=0,last_error=NULL,delivered_at=NULL,updated_at=now()
-          WHERE session_id=$1 AND status IN ('delivered','sent','sending') AND (id>$2 OR id=ANY($3::bigint[])) RETURNING id`,
-          [m.from.run,m.checkpoint?.inputSeq??0,m.checkpoint?.seal?.queued??[]]) : [];
+          WHERE ${after} AND NOT ${stopped} RETURNING id`,which) : [];
         const queued=Number((await one(c,"SELECT count(*) AS n FROM org_session_outbox WHERE session_id=$1 AND status='queued'",[m.from.run]))?.n);
-        const said=text({replay:replay.length,queued});
+        const said=text({replay:replay.length,queued,dropped});
         // 밀린 말이 있으면 안내가 그보다 먼저 닿아야 한다.
         if (said) await c.query(`INSERT INTO org_session_outbox(session_id,seq,text,trust_ok,kind)
           SELECT $1,CASE WHEN MIN(seq) FILTER (WHERE status='queued') IS NULL THEN COALESCE(MAX(seq),0)+1
@@ -393,7 +404,7 @@ export function boxDriver(d:BoxDeps) {
       d.deliver(m.from.run,m.to.place);
     },
   };
-  return {...driver,confirm,note,adoptable:async(session:string)=>{ const a=await resolve(session); return a?.place.kind==="node" ? a : null; },
+  return {...driver,confirm,stopped,note,adoptable:async(session:string)=>{ const a=await resolve(session); return a?.place.kind==="node" ? a : null; },
     lastConfirmed};
 }
 export type BoxDriver=ReturnType<typeof boxDriver>;

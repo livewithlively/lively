@@ -111,7 +111,7 @@ async function activeSource(c: Tx, a: Attempt, requireSource: boolean): Promise<
   }
   if (!a.run.startsWith("box-") || a.run !== a.conversation) return false;
   return !!await one(c, `SELECT id FROM org_session_state WHERE id=$1 AND owner=$2 AND harness=$3
-    AND superseded_by IS NULL AND exited_at IS NULL
+    AND superseded_by IS NULL AND exited_at IS NULL AND COALESCE(end_note->>'why','')<>'stop'
     AND ($4::boolean=false OR node_id IS NOT DISTINCT FROM $5) FOR UPDATE`,
     [a.run,a.identity,a.harness,requireSource,a.place.kind==="node" ? a.place.id : null]);
 }

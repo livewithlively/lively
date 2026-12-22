@@ -2,7 +2,8 @@
 // 원본이 삭제·변경되면 재개를 보류한다. 저장 시점은 이전 실행권을 거두는 장부의 단일 UPDATE다.
 import { isDeepStrictEqual, promisify } from "node:util";
 import { zstdDecompress } from "node:zlib";
-import { one, q, withTx, type Db } from "../db/client.js";
+import { itemsPool, one, q, withTx, type Db } from "../db/client.js";
+import { logger } from "../log.js";
 import type { RunnerJob } from "../agent-jobs/runner.js";
 import { TRANSCRIPT_RAW_MAX } from "../agent-jobs/plan.js";
 import { currentWorkspaceId } from "./ports.js";
@@ -43,20 +44,27 @@ function check(ok:unknown):asserts ok {
 // lost면 확정한 길이까지만 읽는다. 그 뒤에 올라온 줄은 끝나지 않은 턴이라 되감는다.
 async function boxLog(db:Db,a:Attempt,receipt:TurnReceipt,lost:boolean) {
   check(a.run===a.conversation && a.run.startsWith("box-") && receipt.session===a.run);
-  // 원문은 떠난 자리의 것이다. 새 자리로 옮겨 적은 직후 멈췄다가 다시 시작하면 그 자리에 있다. 어디에 있든 길이와 지문을 끝에서 다시 견준다.
-  const node=a.place.kind==="node" ? a.place.id : "";
-  const box=await one(db,`SELECT b.claude_session_id AS conversation, b.project_id, l.bytes, l.node_id
+  // 원문이 어느 자리의 이름으로 있는지는 정해져 있지 않다. 새 자리로 옮겨 적다 멈췄을 수도, 옮겨 온 지점이라 앞자리에 있을 수도 있고, 전에 들른
+  // 자리에는 그때까지의 짧은 원문이 남아 있다. 이 세션이 다닌 자리에서 찾아 길이와 지문이 맞는 것만 쓴다.
+  const node=a.place.kind==="node" ? a.place.id : "", want=receipt.transcript.bytes;
+  for (const {bytes:_bytes,node_id:at,...scope} of await q(db,`SELECT b.claude_session_id AS conversation, b.project_id, l.bytes, l.node_id
     FROM org_session_state b JOIN session s ON s.session_id=b.claude_session_id AND s.owner=b.owner AND s.harness=b.harness AND s.parent_session_id IS NULL
     JOIN session_log l ON l.node_id=s.node_id AND l.session_id=s.session_id
     WHERE b.id=$1 AND b.owner=$3 AND b.harness=$4 AND NOT b.incognito AND b.exited_at IS NULL
-      AND (s.node_id=$2 OR s.node_id IN (SELECT COALESCE(payload->'to'->'place'->>'id','') FROM org_execution_transfer WHERE run_ref=$1 AND from_attempt=$5))
+      AND (s.node_id=$2 OR s.node_id IN (SELECT COALESCE(payload->e->'place'->>'id','') FROM org_execution_transfer, unnest(ARRAY['from','to']) e WHERE run_ref=$1))
+      AND (l.bytes=$5 OR $6 AND l.bytes>$5)
       AND b.superseded_by IS NULL AND NOT EXISTS (
         SELECT 1 FROM session_purged p WHERE p.node_id=s.node_id AND p.session_id=s.session_id)
-    ORDER BY s.node_id=$2 DESC, l.bytes DESC LIMIT 1 FOR SHARE OF b,s,l`,[a.run,node,a.identity,a.harness,a.attempt]);
-  const want=receipt.transcript.bytes;
-  check(box && (lost ? Number(box.bytes)>=want : Number(box.bytes)===want));
+    ORDER BY s.node_id=$2 DESC, l.bytes=$5 DESC, l.bytes DESC LIMIT 8 FOR SHARE OF b,s,l`,[a.run,node,a.identity,a.harness,want,lost])) {
+    const transcript=await logHead(db,at,scope.conversation,want,lost).catch(()=>null);
+    // 초대·승인 방식·모델은 그 사이 바뀔 수 있고, 새 자리는 지금 값으로 연다. 대화와 프로젝트가 같은지만 고정한다.
+    if (transcript && sha256(transcript)===receipt.transcript.sha256) return {scope,transcript,at:String(at),toolFiles:new Map<string,Buffer>(),steps:null,layout:null};
+  }
+  throw Error("incomplete-transfer-checkpoint");
+}
+async function logHead(db:Db,node:string,conversation:string,want:number,lost:boolean):Promise<Buffer> {
   const chunks=await q(db,`SELECT at_offset, data, codec, COALESCE(raw_len,octet_length(data)) AS size
-    FROM session_log_chunk WHERE node_id=$1 AND session_id=$2 AND at_offset<$3 ORDER BY at_offset FOR SHARE`,[box.node_id,box.conversation,want]);
+    FROM session_log_chunk WHERE node_id=$1 AND session_id=$2 AND at_offset<$3 ORDER BY at_offset FOR SHARE`,[node,conversation,want]);
   const transcript=Buffer.alloc(want);
   let offset=0;
   for (const row of chunks) {
@@ -70,10 +78,10 @@ async function boxLog(db:Db,a:Attempt,receipt:TurnReceipt,lost:boolean) {
     offset=Math.min(want,offset+size);
   }
   check(offset===want);
-  // 초대·승인 방식·모델은 그 사이 바뀔 수 있고, 새 자리는 지금 값으로 연다. 대화와 프로젝트가 같은지만 고정한다.
-  const {bytes:_bytes,node_id:_node,...scope}=box;
-  return {scope,transcript,toolFiles:new Map<string,Buffer>(),steps:null,layout:null};
+  return transcript;
 }
+/** 확정한 원문이 지금 어느 자리의 이름으로 있나. 노드의 번호이고 중앙이면 빈 글이다. 없으면 null. */
+export const logPlace=(m:Transfer):Promise<string|null>=>m.checkpoint?.seal ? boxLog(itemsPool,m.from,receiptOf(m.checkpoint),!!m.lost).then(x=>x.at,()=>null) : Promise.resolve(null);
 
 // #6667. 계정과 공개 범위는 실행기가 선택할 수 없다. 코어가 정한 각각의 판을 시도와 대조한다.
 async function jobLog(db:Db,a:Attempt,receipt:TurnReceipt,run:number) {
@@ -152,7 +160,7 @@ function approvalVersion(waits:Record<string,any>[],job:boolean,prior:number[]|u
 // pinned를 주면 그 지점이 고정한 입력·질문·동작만 견준다. 그 뒤에 생긴 것은 새 자리나 되감기가 다룬다.
 type Pin = {seal:Seal; inputSeq:number; approvals:string};
 const pinOf=(p:Checkpoint):Pin=>({seal:p.seal!,inputSeq:p.inputSeq,approvals:p.approvals});
-async function snapshot(db:Db,a:Attempt,receipt:TurnReceipt,o:{lost:boolean;pinned?:Pin}) {
+async function snapshot(db:Db,a:Attempt,receipt:TurnReceipt,o:{lost:boolean;pinned?:Pin;running?:boolean}) {
   const run=inId("r",a.run), pin=o.pinned;
   check(a.workspace===currentWorkspaceId());
   check(receipt.runningJobs===0 && receipt.unknownWrites===0 && receipt.conflicted===false &&
@@ -173,8 +181,10 @@ async function snapshot(db:Db,a:Attempt,receipt:TurnReceipt,o:{lost:boolean;pinn
     tools=versionOf([inspectSession(a.harness,scope.conversation,transcript,names && new Set(names)).tools,receipt.side?.digest??null]);
   }
   // 앞선 복구가 되감은 동작(replay_of)은 이 시도의 일이 아니다. 끝을 알 수 없는 채로 남으므로 세지 않는다. 지금 복구가 새로 표시한 것은 번호로 갈린다.
+  // 백그라운드 작업이 남은 채 확정하면(running) 결과를 아직 모르는 동작의 바로 앞까지만 확정한다. 그 뒤의 동작은 끊겼을 때 확인하기 전에 되풀이하지 못한다.
+  const sure=o.running ? await one(db,"SELECT MIN(op)-1 AS op FROM org_execution_effect WHERE run_ref=$1 AND replay_of IS NULL AND done_at IS NULL",[a.run]) : null;
   const recorded=await q(db,`SELECT op,attempt,done_at,intent_hash FROM org_execution_effect
-    WHERE run_ref=$1 AND ($2::bigint IS NULL OR op<=$2) AND replay_of IS NULL ORDER BY op FOR SHARE`,[a.run,o.lost?pin?.seal.ops??0:null]);
+    WHERE run_ref=$1 AND ($2::bigint IS NULL OR op<=$2) AND replay_of IS NULL ORDER BY op FOR SHARE`,[a.run,o.lost?pin?.seal.ops??0:sure?.op??null]);
   // 도구 지문을 추가하기 전 저장한 체크포인트도 같은 판으로 계산한다.
   const effects=recorded.map(({intent_hash,...receipt})=>intent_hash===null ? receipt : {...receipt,intent_hash});
   check(effects.every(e=>e.done_at));
@@ -277,7 +287,7 @@ function receiptOf(p:Checkpoint):TurnReceipt {
 // 턴이 끝난 자리에서 잰 값을 중앙 원본과 대조해 확정 지점으로 만든다. 이동이 없어도 턴마다 부른다(#6704).
 // 끊긴 뒤에는 이 지점만 근거가 된다. 중앙이 다 받지 못했거나 그 사이 새 입력이 나갔으면 만들지 않는다.
 export async function captureConfirmed(db:Db,a:Attempt,receipt:TurnReceipt):Promise<Checkpoint|null> {
-  try { return (await snapshot(db,a,receipt,{lost:false})).checkpoint; } catch { return null; }
+  try { return (await snapshot(db,a,receipt,{lost:false,running:true})).checkpoint; } catch { return null; }
 }
 
 // 이전 토큰을 거두기 직전에 같은 트랜잭션에서 다시 확인한다. 준비 후 들어온 입력도 이때는 충돌이다.
@@ -285,7 +295,10 @@ export async function confirmTurnCheckpoint(db:Db,m:Transfer,p:Checkpoint) {
   try {
     const saved=await snapshot(db,m.from,receiptOf(p),m.lost ? {lost:true,pinned:pinOf(p)} : {lost:false});
     return isDeepStrictEqual(saved.checkpoint,p);
-  } catch { return false; }
+  } catch (e) {
+    logger.warn({move:m.id,session:m.from.run,err:(e as Error).message},"세션 이동: 확정한 내용을 중앙의 기록과 맞추지 못했다");
+    return false;
+  }
 }
 
 const moved=(m:Transfer)=>isDeepStrictEqual({...m.from,attempt:m.to.attempt,place:m.to.place},m.to);

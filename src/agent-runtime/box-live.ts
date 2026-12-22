@@ -78,7 +78,7 @@ export async function boxRow(id:string):Promise<BoxRow|null> {
   if (!s) return null;
   // 노드 세션의 대화 번호는 행이 비어도 노드 표에 남는다.
   const map=s.claude_session_id ? null : (await nodeSessionMapFor([id])).get(id);
-  const more=await one(itemsPool,`SELECT exited_at IS NOT NULL AS exited, superseded_by IS NOT NULL AS superseded,
+  const more=await one(itemsPool,`SELECT exited_at IS NOT NULL OR end_note->>'why'='stop' AS exited, superseded_by IS NOT NULL AS superseded,
     COALESCE((SELECT to_jsonb(n)->>'guest' FROM org_node n WHERE n.id=s.node_id),'')<>'' AS guest FROM org_session_state s WHERE id=$1`,[id]);
   // 고객 컴퓨터의 격리 실행(#6707)은 대화와 폴더가 세션 컨테이너 안에 있어 아직 옮기거나 이어받을 수 없다. 임대도 걸지 않는다.
   if (more?.guest) return null;

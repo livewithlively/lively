@@ -163,6 +163,7 @@ export async function pressSessionKey(id: string, uid: string, action: ChatActio
   if (!io?.answer) throw new HttpError(409, `${io?.label || harness || "이 하네스"} 는 아직 여기서 승인·중단을 대신 누를 수 없습니다 — 터미널에서 눌러 주세요.`);
   const key: ChatKey = io.answer(action);
   await sendKeyToSession(id, key);
+  if (action === "interrupt") void import("../agent-runtime/execution-watch.js").then((m) => m.stopPressed(id)).catch(() => { /* 턴이 끝났다는 보고가 뒤따른다 */ });   // #6706 — 하네스는 사람이 멈춘 것을 알려 오지 않는다
   return key;
 }
 

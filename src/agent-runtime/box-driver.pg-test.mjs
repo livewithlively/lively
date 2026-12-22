@@ -14,6 +14,7 @@ import { attemptCanWrite, askedSessionEffect, beginSessionEffect, closeTurnEffec
 import { grantLease, lastConfirmed, leaseOf, noteLease, overdueLeases, renewLeases } from "../../dist/agent-runtime/execution-lease.js";
 import { beginFiles, blobFor, filesMerged, filesPlaced, issueTicket, localFiles, manifestFor, openTicket, putBlob, saveManifest } from "../../dist/agent-runtime/transfer-files.js";
 import { currentWorkspaceId } from "../../dist/agent-runtime/ports.js";
+import { appendSessionLog } from "../../dist/v6/session-log-store.js";
 import { sideDigest } from "../../dist/node/exec-seat.js";
 import { seatCall } from "../../dist/agent-runtime/execution-target.js";
 
@@ -552,6 +553,43 @@ const lost={
     await sql("UPDATE org_session_outbox SET status='delivered' WHERE session_id=$1",[w.id]); await w.say("맥에서 한 부탁"); w.phases.idle=false; w.mac.type(w.id,line(w.conv,"user","맥에서 한 부탁")); w.mac.disk.set("notes.md","확정 전 수정");
     w.mac.online=false; await w.lease(-60_000); assert.equal(await takeOver(await leaseOf(w.id)),"started"); assert.equal(await w.stage(),"running"); assert.deepEqual(w.central.alive(w.id).text,came,"옮겨 온 지점으로 되감는다"); assert.equal(w.central.disk.get("notes.md"),"첫 판");
     const box=await w.inbox(); assert.deepEqual(box.filter(([s])=>s!=="queued").map(([,t])=>t),["처음 부탁"],"옮기기 전에 처리한 말은 다시 전하지 않는다"); const again=box.filter(([s])=>s==="queued").map(([,t])=>t); assert.ok(again[0].includes("연결이 끊겨")); assert.deepEqual(again.slice(-2),["옮기는 사이 온 말","맥에서 한 부탁"]);
+  },
+  "앞서 들른 컴퓨터에 짧은 옛 원문이 남아 있어도, 옮겨 온 지점의 원문을 찾아 중앙이 잇는다":async()=>{
+    // 떠난 뒤에 늦게 온 훅이 그 컴퓨터의 이름으로 원문을 다시 올린다. 그러면 다시 들를 때 원문이 옮겨 적히지 않는다.
+    const late=(w,node,b)=>appendSessionLog({nodeId:node,sessionId:w.conv,atOffset:0,data:b,harness:"claude",owner:w.owner}), reach=(w,c)=>w.until(async()=>(await lastTransfer(w.id)).to.place.id===c.place.id && await w.stage()==="running",c.name+"에서 재개");
+    for (const via of ["central","pc"]) {
+      const w=await world(); await w.go(w.mac); await reach(w,w.mac); const old=w.mac.alive(w.id).text; w.mac.type(w.id,turn(w.conv,"맥에서","했다"));
+      await w.go(w[via]); await reach(w,w[via]); await late(w,"pgt-mac",old); w[via].type(w.id,turn(w.conv,"그다음 자리에서","했다")); const full=w[via].alive(w.id).text; assert.ok(full.length>old.length);
+      await w.go(w.mac); await reach(w,w.mac); assert.deepEqual((await w.logs()).find(([n])=>n==="pgt-mac"),["pgt-mac",old.length],"맥의 이름으로는 옛 원문이 남아 있다");
+      w.phases.idle=false; w.mac.type(w.id,line(w.conv,"user","긴 일")); w.mac.online=false; await w.lease(-60_000); assert.equal(await takeOver(await leaseOf(w.id)),"started",via); assert.equal(await w.stage(),"running",via+"를 거쳐 다시 왔다가 끊겼다"); assert.deepEqual(w.central.alive(w.id).text,full); assert.deepEqual((await w.logs()).find(([n])=>n===""),["",full.length],"중앙의 기록도 온전한 원문이다");
+    }
+  },
+  "띄우기 전에 자리가 거둬졌으면 그 번호를 버리고 새 번호로 다시 연다":async()=>{
+    const w=await world({at:"mac"}); await grantLease(itemsPool,await w.driver.resolve(w.id)); await w.driver.confirm(w.id); let dead=null;
+    w.central.fail.files=async(a,go)=>{ if (a.action!=="pull") return; dead??=a.attempt; return a.attempt===dead ? {state:"failed",code:"seat-gone"} : undefined; };
+    w.phases.idle=false; w.mac.online=false; await w.lease(-60_000); await takeOver(await leaseOf(w.id)); assert.notEqual(await w.stage(),"running"); const first=await lastTransfer(w.id);
+    await recoverTransfers(); assert.equal((await transferJournal().load(first.id)).stage,"aborted","끝난 자리를 붙들고 기다리지 않는다"); assert.equal((await leaseOf(w.id)).revoked,false); await takeOver(await leaseOf(w.id)); assert.equal(await w.stage(),"running"); assert.notEqual((await lastTransfer(w.id)).to.attempt,first.to.attempt);
+  },
+  "백그라운드 작업이 한 바깥 동작은 그 작업이 끝날 때까지 확정하지 않아, 이어받은 다음 되풀이되지 않는다":async()=>{
+    const w=await world({at:"mac"}), a=await w.driver.resolve(w.id), d=s=>sha256(s), op=(who,call,what)=>beginSessionEffect(who,{call,digest:d(what),label:what,checked:false}); await grantLease(itemsPool,a);
+    await op(a,"c1","앞 턴에 보냄"); await closeTurnEffects(a); assert.equal(await w.driver.confirm(w.id),"confirmed"); await op(a,"c2","하위 에이전트가 보냄"); await op(a,"c3","본 대화가 보냄"); await endSessionEffect(a,"c3");
+    w.mac.type(w.id,turn(w.conv,"에이전트에게 맡겨 줘","맡겼다")); assert.equal(await w.driver.confirm(w.id),"confirmed","결과를 모르는 동작이 있어도 확정한다"); assert.equal((await lastConfirmed(a)).checkpoint.seal.ops,1);
+    w.phases.idle=false; w.mac.online=false; await w.lease(-60_000); assert.equal(await takeOver(await leaseOf(w.id)),"started"); assert.equal(await w.stage(),"running"); const b=await w.driver.resolve(w.id);
+    assert.deepEqual((await replayedEffects((await lastTransfer(w.id)).id)).map(x=>[x.label,x.done]),[["하위 에이전트가 보냄",false],["본 대화가 보냄",true]]); assert.equal((await op(b,"d1","하위 에이전트가 보냄")).go,false); assert.deepEqual(await op(b,"d2","앞 턴에 보냄"),{go:true});
+    const v=await world({at:"mac"}), x=await v.driver.resolve(v.id); await grantLease(itemsPool,x); await op(x,"c1","맡긴 일"); await v.driver.confirm(v.id); assert.equal((await lastConfirmed(x)).checkpoint.seal.ops,0); await closeTurnEffects(x); v.mac.type(v.id,turn(v.conv,"끝났나","끝났다")); await v.driver.confirm(v.id); assert.equal((await lastConfirmed(x)).checkpoint.seal.ops,1,"작업이 끝나면 함께 확정한다");
+  },
+  "사람이 멈춘 턴은 원문에서 알아보고, 확정하지 못한 채 끊겨도 멈춘 지시를 다시 전하지 않는다":async()=>{
+    const w=await world({at:"mac"}), a=await w.driver.resolve(w.id); await grantLease(itemsPool,a); await w.driver.confirm(w.id); assert.equal(await w.driver.stopped(w.id),null);
+    await w.say("지워 줘"); w.mac.type(w.id,line(w.conv,"user","지워 줘")); assert.equal(await w.driver.stopped(w.id),null,"도는 턴이다"); w.mac.type(w.id,line(w.conv,"user","[Request interrupted by user]")); const mark=await w.driver.stopped(w.id); assert.equal(mark.end,true);
+    const at=Date.now()+50; await noteLease(w.id,a.attempt,{phase:"idle",settled:false,resting:true,stopped:at,missed:1}); await sql("UPDATE org_session_outbox SET delivered_at=now() WHERE session_id=$1 AND status='delivered'",[w.id]); await w.say("다른 일을 해 줘","queued");
+    w.mac.online=false; await w.lease(-60_000); w.phases.idle=false; assert.equal(await takeOver(await leaseOf(w.id)),"started"); assert.equal(await w.stage(),"running"); const box=await w.inbox(), next=box.filter(([s])=>s==="queued").map(([,t])=>t);
+    assert.ok(!next.includes("지워 줘"),"멈춘 지시는 다시 전하지 않는다"); assert.match(next[0],/사용자가 멈춘 요청이 있습니다/); assert.equal(next.at(-1),"다른 일을 해 줘");
+  },
+  "끝난 턴이 둘 이상 중앙에 남지 않았으면 스스로 되감지 않고, 알고 고르면 저장된 곳부터 잇는다":async()=>{
+    const w=await world({at:"mac"}), a=await w.driver.resolve(w.id); await grantLease(itemsPool,a); await w.driver.confirm(w.id); w.phases.idle=false; w.mac.online=false; await w.lease(-60_000);
+    await noteLease(w.id,a.attempt,{missed:2}); assert.equal(await takeOver(await leaseOf(w.id)),"behind"); assert.equal((await placeStatus(w.id,w.owner)).guard.waiting,"behind"); assert.ok(!(await overdueLeases(500)).some(l=>l.run===w.id),"거듭 묻지 않는다");
+    assert.equal(await takeOver(await leaseOf(w.id),true),"started"); assert.equal(await w.stage(),"running");
+    const v=await world({at:"mac"}), b=await v.driver.resolve(v.id); await grantLease(itemsPool,b); await v.driver.confirm(v.id); await noteLease(v.id,b.attempt,{missed:1}); v.phases.idle=false; v.mac.online=false; await v.lease(-60_000); assert.equal(await takeOver(await leaseOf(v.id)),"started","하나까지는 다시 한다");
   },
   "백그라운드 작업이 도는 세션도 턴마다 확정한다. 띄워 둔 서버만 남았으면 스스로 이어받지 않고, 중앙을 고르면 마지막 턴에서 잇는다":async()=>{
     const w=await world({at:"mac"}), a=await w.driver.resolve(w.id); await grantLease(itemsPool,a); assert.equal(await w.driver.confirm(w.id),"confirmed"); w.mac.alive(w.id).jobs=["npm run dev"];
