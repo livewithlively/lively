@@ -10,7 +10,7 @@ import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { rm, statfs } from "node:fs/promises";
-import { release as osRelease } from "node:os";
+import { networkInterfaces, release as osRelease } from "node:os";
 import { join } from "node:path";
 import { accountKey, failureOf, folderName, guestSize, readinessOf, reasonText, RETRY_REASONS, retryDelay, shouldStop } from "./guest-policy.mjs";
 import { doubtRelease, ensureDisk, ensureRelease, haveRelease, pruneReleases } from "./guest-files.mjs";
@@ -65,12 +65,16 @@ export function askRunner(runner, args, input, { ms = 30_000, run = spawn } = {}
   });
 }
 
+/** 이 컴퓨터가 지금 쓰는 IPv4 주소. 게스트가 이 주소들을 늘 막는다. 사내 네트워크를 허용해도 AI가 이 컴퓨터 자체에는 접속하지 못한다. */
+export const ownAddresses = (all = networkInterfaces()) =>
+  [...new Set(Object.values(all).flat().filter((x) => x && !x.internal && (x.family === "IPv4" || x.family === 4)).map((x) => x.address))].sort().slice(0, 64);
+
 /**
  * @param {{ dir:string, runner:string, release:object|null, api:(method:string,path:string,body?:object)=>Promise<any>, deviceName:()=>string,
- *   hostNode?:()=>string|null, onChange?:()=>void, onFirstReady?:()=>void, log?:(m:string)=>void, platform?:string, arch?:string, run?:Function, request?:Function, now?:()=>number, idleMs?:number, kernel?:string, pause?:(ms:number)=>Promise<void> }} o
+ *   hostNode?:()=>string|null, onChange?:()=>void, onFirstReady?:()=>void, log?:(m:string)=>void, platform?:string, arch?:string, run?:Function, request?:Function, now?:()=>number, idleMs?:number, kernel?:string, addresses?:()=>string[], pause?:(ms:number)=>Promise<void> }} o
  */
 export function createGuest(o) {
-  const { dir, runner, release, api, log = () => {}, onChange = () => {}, onFirstReady = () => {}, platform = process.platform, arch = process.arch, run = spawn, request = fetch, now = Date.now, idleMs, kernel = osRelease(), pause = (ms) => new Promise((ok) => setTimeout(ok, ms)) } = o;
+  const { dir, runner, release, api, log = () => {}, onChange = () => {}, onFirstReady = () => {}, platform = process.platform, arch = process.arch, run = spawn, request = fetch, now = Date.now, idleMs, kernel = osRelease(), addresses = ownAddresses, pause = (ms) => new Promise((ok) => setTimeout(ok, ms)) } = o;
   const settingsFile = join(dir, "settings.json"), files = join(dir, "files"), key = `${platform}-${arch === "x64" ? "x64" : arch}`;
   mkdirSync(join(dir, "data"), { recursive: true, mode: 0o700 }); mkdirSync(join(dir, "run"), { recursive: true, mode: 0o700 });
   let settings = {}; try { settings = JSON.parse(readFileSync(settingsFile, "utf8")); } catch { /* 처음이거나 깨졌다. 다시 허락을 받는다 */ }
@@ -78,7 +82,7 @@ export function createGuest(o) {
   const save = () => { const t = `${settingsFile}.tmp`; writeFileSync(t, JSON.stringify(settings, null, 1), { mode: 0o600 }); renameSync(t, settingsFile); };
 
   let account = null, link = null, starting = null, abort = null, phase = "off";
-  let view = { state: "off", reason: "signed-out" }, readiness = null, lastStatus = null, busySince = now(), crashes = [], shares = new Map(), installing = new Set(), reportedAt = 0, asleep = false, tries = 0, retryAt = 0;
+  let view = { state: "off", reason: "signed-out" }, readiness = null, lastStatus = null, busySince = now(), crashes = [], shares = new Map(), installing = new Set(), reportedAt = 0, asleep = false, tries = 0, retryAt = 0, toldHosts = null;
   const mine = () => account && (settings.accounts[account.key] ??= { enabled: false, lan: false, folders: [], harnesses: [] });
   function set(state, reason = null, percent) {
     if (view.state === state && view.reason === reason && view.percent === percent) return;
@@ -170,8 +174,9 @@ export function createGuest(o) {
     }
     same();
     await l.call("clock", { at: now() });
+    const hosts = addresses(); toldHosts = hosts.join();
     await l.call("configure", { slug: enrolled.workspace.slug, workspaceId: enrolled.workspace.id, gateway: me.gateway, nodeId: enrolled.node, nodeToken: enrolled.token, member: enrolled.member,
-      image: spec.session, lan: a.lan === true, reserveMb: size.reserveMb, sessionCpus: size.sessionCpus, sessionMemMb: size.sessionMemMb }, 5 * 60_000);
+      image: spec.session, lan: a.lan === true, hosts, reserveMb: size.reserveMb, sessionCpus: size.sessionCpus, sessionMemMb: size.sessionMemMb }, 5 * 60_000);
     same();
     await connected(a.node, same);
     phase = "running"; busySince = now(); shares = new Map(); lastStatus = await l.call("status").catch(() => null);
@@ -311,6 +316,13 @@ export function createGuest(o) {
   }
 
   // ── 돌아가는 동안 ──
+  /** 와이파이를 옮기거나 VPN 을 켜면 주소가 바뀐다. 바뀐 때만 게스트에 알린다. 이 명령을 모르는 앞선 판의 게스트는 지나간다. */
+  async function syncHosts(l) {
+    const hosts = addresses(), k = hosts.join();
+    if (k === toldHosts) return;
+    try { await l.call("hosts", { hosts }); } catch (e) { if (!/unknown-op/.test(e.message)) throw e; }
+    toldHosts = k;
+  }
   async function tick() {
     if (now() - reportedAt >= REPORT_MS) void report();
     if (phase === "off" && !starting && !asleep && view.state === "off" && RETRY_REASONS.includes(view.reason) && mine()?.enabled && now() >= retryAt) return void start();
@@ -324,6 +336,7 @@ export function createGuest(o) {
       if (waiting && !s.sandboxes && !installing.size) { const to = waiting; await setAccount(to); return; }
       if (s.sandboxes > 0 || installing.size) busySince = now();
       else if (shouldStop({ sandboxes: s.sandboxes, busySince, now: now(), idleMs })) { await halt(); set("idle"); return; }
+      await syncHosts(l);
       await syncFolders();
       onChange();
     } catch (e) { log(`상태 확인: ${e.message}`); }
@@ -394,6 +407,7 @@ export function createGuest(o) {
     async resume() {
       asleep = false;
       if (phase !== "running") return account ? settle() : undefined;
+      await syncHosts(link).catch((e) => log(`주소 알리기: ${e.message}`));   // 통신을 열기 전에. 잠든 사이 다른 곳으로 옮겼을 수 있다
       try { await link.call("resume", { at: now() }, 40_000); set("ready"); }
       catch (e) { log(`복귀: ${e.message}`); await halt(); await start(); }
     },
