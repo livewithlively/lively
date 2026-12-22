@@ -51,6 +51,13 @@ export function measured(h:Held,id:number,m:Listing):{version:Said;held:Held} {
   return {version:{seen:Object.fromEntries(Object.entries(held.seen).filter(([u])=>!silent.has(u))),open:held.open},held};
 }
 
+/** 재는 사이 이 자리의 기록이 더 나아갔어도(두 서버가 잠깐 함께 돌 때) 잃지 않게, 재면서 달라진 것만 지금 기록에 얹는다. */
+export function advanced(now:Held,before:Held,after:Held):Held {
+  const left=new Set(after.open.map(o=>o.at)), seen:Seen={...now.seen};
+  for (const [u,v] of Object.entries(after.seen)) if (!before.seen[u]) seen[u]=join(now.seen[u]??{},v);
+  return merged({...now,seen},at=>before.open.some(o=>o.at===at) && !left.has(at));
+}
+
 /**
  * 그 판을 다 놓았다. aside는 겹쳐서 at에 따로 둔 것이다. 그것은 아직 담은 것이 아니다. left는 앞서 따로 두었던 것(양쪽의 open)이 놓은 뒤에도
  * 여기 남아 있나다. 없으면 이 판이나 앞의 판을 놓으며 지운 것, 곧 다른 자리에서 합친 것이다. 합친 것이 여기 놓였으면 v가 이미 말하고,
@@ -112,6 +119,12 @@ function baseIn<V extends Version,T>(list:readonly V[],a:Vector,b:Vector,u:strin
     vec=join(vec,theirs);
   }
   return out;
+}
+/** baseOf가 읽을 수 있는 판. 목록은 커서 이것만 가져온다. */
+export function readsOf(list:readonly Version[],a:Vector,b:Vector,u:string):number[] {
+  const out=new Set<number>();
+  baseOf(list,a,b,u,v=>{ out.add(v.id); return new Map([["",v.id]]); },(x,y)=>x===y);
+  return [...out];
 }
 /** 기준을 따로 골라야 하는 단위. 보낸 판이 말하지 않는 저장소는 들지 않는다. 어느 판에서든 따로 세던 파일은 따로 고른다. */
 export const unitsOf=(list:readonly Version[],here:Seen,theirs:Seen):string[]=>

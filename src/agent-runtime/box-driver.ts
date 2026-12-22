@@ -216,7 +216,7 @@ export function boxDriver(d:BoxDeps) {
       user:{userId:row.owner},repos:await d.repos(m.from.run,want.digest,row.owner,m.to.place)},await issueTicket(m.to,"pull",{files:want.id,folder:root.subpath}));
     if (r.ok!==true) throw new Hold(r.code==="conflict"?"file-conflict":r.code==="no-room"?"no-room":"files",
       {code:r.code,...(r.path?{path:r.path}:{}),...(r.conflicts?{conflicts:(r.conflicts as string[]).slice(0,20)}:{})});
-    if (r.aside?.length) await note(m.id,{aside:{folder:aside,count:r.aside.length,files:r.aside.slice(0,20)}});
+    if (r.aside?.length) await note(m.id,{aside:{folder:aside,count:r.aside.length,files:r.aside.slice(0,20),...(r.branches ? {branches:r.branches} : {})}});
     return {project:row.project_id,digest:String(r.digest)};
   }
   async function stage(seat:SeatCall,base:Reply,part:string,data:Buffer) {

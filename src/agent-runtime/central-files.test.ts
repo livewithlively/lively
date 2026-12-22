@@ -35,14 +35,14 @@ const pack=join(root,"dist/workspace-pack.mjs"), born=(f:string)=>existsSync(f) 
 if (["workspace-pack","workspace-pack-job"].some(n=>born(join(root,"dist/node",n+".js"))>born(pack))) execFileSync(process.execPath,[join(root,"scripts/build-workspace-pack.mjs")]);
 
 // 중앙의 파일 창구를 메모리로 흉내 낸다.
-const blobs=new Map<string,Buffer>(), calls:string[]=[]; let manifest:any=null, base:any=null, slow=0;
-const server=http.createServer((q,r)=>{ const parts:Buffer[]=[]; q.on("data",b=>parts.push(b)).on("end",()=>{ const body=Buffer.concat(parts), json=(v:unknown)=>r.end(JSON.stringify(v)), sha=q.url!.split("/").at(-1)!;
+const blobs=new Map<string,Buffer>(), calls:string[]=[], told:any[]=[]; let manifest:any=null, base:any=null, slow=0;
+const server=http.createServer((q,r)=>{ const parts:Buffer[]=[]; q.on("data",b=>parts.push(b)).on("end",()=>{ const body=Buffer.concat(parts), json=(v:unknown)=>r.end(JSON.stringify(v)), sha=q.url!.split("/").at(-1)!, at=String(q.url!.split("?")[0]);
   if (q.headers["x-lively-transfer"]!=="ticket") { r.statusCode=401; return r.end(); }
-  if (!/^\/(missing|blob)/.test(q.url!)) calls.push(q.method+" "+q.url);
-  if (q.url==="/placed" || q.url==="/begin") return json({ok:true});
+  if (!/^\/(missing|blob)/.test(at)) calls.push(q.method+" "+at);
+  if (at==="/placed" || at==="/begin") { told.push({at,...JSON.parse(body.toString())}); return json({ok:true}); }
   if (q.url==="/missing") return json({missing:JSON.parse(body.toString()).sha256.filter((h:string)=>!blobs.has(h))});
-  if (q.url==="/manifest" && q.method==="PUT") { manifest=JSON.parse(body.toString()); return json({ok:true}); }
-  if (q.url==="/manifest") return void setTimeout(()=>json({manifest,base}),slow);
+  if (at==="/manifest" && q.method==="PUT") { manifest=JSON.parse(body.toString()); return json({ok:true}); }
+  if (at==="/manifest") return void setTimeout(()=>json({manifest,base}),slow);
   if (q.method==="PUT") { assert.equal(createHash("sha256").update(body).digest("hex"),sha); blobs.set(sha,body); r.statusCode=204; return r.end(); }
   r.end(blobs.get(sha)); }); });
 await new Promise<void>(ok=>server.listen(0,"127.0.0.1",ok)); after(()=>server.close());
@@ -72,6 +72,8 @@ test("이어받을 때 겹친 파일은 여기 것을 두고 새 판을 따로 �
     writeFileSync(at("app/a.txt"),"여기서 고침"); const stop=await pull({}); assert.deepEqual([stop.ok,stop.code,stop.conflicts],[false,"conflict",["app/a.txt"]]); assert.equal(read("app/a.txt"),"여기서 고침");
     calls.length=0; const aside="이어받은 파일 "+i, r=await pull({aside}); assert.deepEqual([r.ok,r.aside],[true,["app/a.txt"]],JSON.stringify(r));
     assert.deepEqual([read("app/a.txt"),read(aside+"/app/a.txt")],["여기서 고침","내용"]); assert.equal(calls.at(-1),"PUT /placed");
+    // 따로 둔 것은 아직 담은 것이 아니다. 어디에 두었는지, 어느 폴더인지 함께 알린다.
+    const {root:mark,...said}=told.at(-1); assert.deepEqual(said,{at:"/placed",aside:{folder:aside,paths:["app/a.txt"]},left:[]}); assert.equal(mark,read(".lively/folder-id")!.trim()); assert.match(mark,/^[0-9a-f-]{36}$/);
   }
 });
 

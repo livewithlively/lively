@@ -11,7 +11,7 @@ import { sha256, versionOf } from "../../dist/agent-runtime/transfer-artifacts.j
 import { bindTransferBackend, cancelTransfer, placeStatus, moveBeside, recoverTransfers, requestRespec, requestTransfer, takeOver, transferAtBoundary } from "../../dist/agent-runtime/transfer-control.js";
 import { attemptCanWrite, askedSessionEffect, beginSessionEffect, closeTurnEffects, departures, endSessionEffect, inputClosed, lastTransfer, movedRuns, replayedEffects, transferJournal } from "../../dist/agent-runtime/turn-transfer-store.js";
 import { grantLease, lastConfirmed, leaseOf, noteLease, overdueLeases, renewLeases } from "../../dist/agent-runtime/execution-lease.js";
-import { beginFiles, blobFor, filesPlaced, issueTicket, localFiles, manifestFor, openTicket, putBlob, saveManifest } from "../../dist/agent-runtime/transfer-files.js";
+import { beginFiles, blobFor, filesMerged, filesPlaced, issueTicket, localFiles, manifestFor, openTicket, putBlob, saveManifest } from "../../dist/agent-runtime/transfer-files.js";
 import { currentWorkspaceId } from "../../dist/agent-runtime/ports.js";
 import { sideDigest } from "../../dist/node/exec-seat.js";
 import { seatCall } from "../../dist/agent-runtime/execution-target.js";
@@ -24,7 +24,7 @@ const turn=(conv,ask,say)=>Buffer.concat([line(conv,"user",ask),line(conv,"assis
 
 // 컴퓨터 하나. 세션마다 원문과 상태를 갖고, 프로젝트 폴더 하나를 갖는다. fail에 적은 연산은 그대로 던지거나 바꿔 답한다.
 class Computer {
-  constructor(place,name) { Object.assign(this,{place,name,online:true,sessions:new Map(),homes:new Map(),retired:new Set(),disk:new Map(),fail:{},log:[],stages:new Map(),seats:new Map(),full:false}); }
+  constructor(place,name) { Object.assign(this,{place,name,mark:randomUUID(),online:true,sessions:new Map(),homes:new Map(),retired:new Set(),disk:new Map(),fail:{},log:[],stages:new Map(),seats:new Map(),full:false}); }
   digest() { return versionOf([...this.disk].sort()); }
   alive(id) { return this.sessions.get(id); }
   type(id,data) { const s=this.sessions.get(id); assert.ok(s && !s.frozen && !s.lost,"멈춘 세션은 쓰지 못한다"); s.text=Buffer.concat([s.text,data]); this.homes.set(id,s.text); }
@@ -67,7 +67,7 @@ class Computer {
       case "release": if (this.seats.get(a.attempt)===a.reservation) this.seats.delete(a.attempt); return {ok:true};
       case "observe": return {state:s ? "running" : "gone",harness:s?.harness??true,dir:"/on/"+this.name,at};
       case "files": {
-        if (a.action==="push") await beginFiles(a.ticket);
+        if (a.action==="push") await beginFiles(a.ticket,this.mark);
         const t=await openTicket(a.ticket,a.action);
         if (a.action==="push") {
           const files=[];
@@ -76,13 +76,14 @@ class Computer {
           return {state:"done",result:{ok:true,digest:this.digest()}};
         }
         if (this.opened) { this.opened.add(a.attempt); this.seats.delete(a.attempt); }
-        const {manifest,base}=await manifestFor(t), conflicts=[], kept=new Set();
+        const gone=(await manifestFor(t,this.mark)).open.here.filter(p=>!this.disk.has(p)); if (gone.length) await filesMerged(t,{root:this.mark,gone});
+        const {manifest,base,open}=await manifestFor(t,this.mark), conflicts=[], kept=new Set();
         for (const f of manifest.files) { const have=this.disk.get(f.path), was=base?.files.find(x=>x.path===f.path), now=have===undefined?null:sha256(Buffer.from(have));
           if (now && now!==f.sha256 && now!==was?.sha256) was?.sha256===f.sha256 ? kept.add(f.path) : conflicts.push(f.path); }
         if (conflicts.length && !a.aside) return {state:"done",result:{ok:false,code:"conflict",conflicts}};
         for (const f of base?.files??[]) if (!manifest.files.some(x=>x.path===f.path)) this.disk.delete(f.path);
         for (const f of manifest.files.filter(f=>!kept.has(f.path)).map(f=>conflicts.includes(f.path)?{...f,path:a.aside+"/"+f.path}:f)) { const b=await blobFor(t,f.sha256), parts=[]; for await (const x of b.stream) parts.push(x); this.disk.set(f.path,Buffer.concat(parts).toString()); }
-        await filesPlaced(t);
+        await filesPlaced(t,{root:this.mark,aside:{folder:a.aside,paths:conflicts},left:[...open.here,...open.theirs].filter(p=>this.disk.has(p))});
         return {state:"done",result:{ok:true,digest:manifest.digest,...(conflicts.length?{aside:conflicts}:{})}};
       }
     }
@@ -127,6 +128,14 @@ async function world(o={}) {
     logs:async()=>(await q(itemsPool,"SELECT node_id,bytes FROM session_log WHERE session_id=$1 ORDER BY node_id",[conv])).map(r=>[r.node_id,Number(r.bytes)]),
     say:async(t,status="delivered")=>Number((await one(itemsPool,`INSERT INTO org_session_outbox(session_id,seq,text,status) VALUES ($1,COALESCE((SELECT MAX(seq) FROM org_session_outbox WHERE session_id=$1),0)+1,$2,$3) RETURNING id`,[id,t,status])).id),
     inbox:async()=>(await q(itemsPool,"SELECT text,status FROM org_session_outbox WHERE session_id=$1 ORDER BY seq,id",[id])).map(r=>[r.status,r.text])};
+}
+
+/** 폴더 하나와 자리 둘. 판을 직접 적고 받는다. */
+function folders() {
+  const folder="project/"+randomUUID(), mac={place:{kind:"node",id:"pgt-mac"},mark:randomUUID()}, central={place:{kind:"central"},mark:randomUUID()};
+  const start=async at=>{ const run="box-pgt-"+randomUUID().slice(0,8); made.push({id:run,conv:run}); const t=await issueTicket({run,attempt:run,place:at.place},"push",{folder}); await beginFiles(t,at.mark); return {run,t,folder}; };
+  const save=async(p,m)=>{ const v={v:1,files:[],dirs:[],repos:[],skipped:[],...m}; return saveManifest(await openTicket(p.t,"push"),{...v,digest:sha256(JSON.stringify(v))}); };
+  return {start,save,mac,central,pull:async(p,files,at)=>openTicket(await issueTicket({run:p.run,attempt:p.run,place:at.place},"pull",{files,folder}),"pull")};
 }
 
 /** 같은 컴퓨터들의 같은 폴더를 쓰는 다른 세션. */
@@ -249,19 +258,30 @@ const cases={
     }
   },
   "판의 순서는 재기 시작한 때로 정한다. 재는 사이 들어온 판까지 담았다고 적지 않는다":async()=>{
-    const folder="project/"+randomUUID(), mac={kind:"node",id:"pgt-mac"}, central={kind:"central"}, man=x=>({v:1,digest:sha256(x),files:[],dirs:[x],repos:[],skipped:[]});
-    const start=async place=>{ const run="box-pgt-"+randomUUID().slice(0,8); made.push({id:run,conv:run}); const t=await issueTicket({run,attempt:run,place},"push",{folder}); await beginFiles(t); return {run,t}; };
-    const save=async(p,x)=>saveManifest(await openTicket(p.t,"push"),man(x)), pull=async(p,files,place)=>openTicket(await issueTicket({run:p.run,attempt:p.run,place},"pull",{files,folder}),"pull"), base=async t=>(await manifestFor(t)).base?.dirs[0]??null;
-    const a=await start(mac), one=await save(a,"처음"); await filesPlaced(await pull(a,one,central)); assert.equal(await save(a,"처음"),one,"답을 받지 못해 다시 보내도 같은 판이다");
+    const {start,save,pull,mac,central}=folders(), man=x=>({dirs:[x]}), base=async(p,files,at)=>(await manifestFor(await pull(p,files,at),at.mark)).base.dirs[0]??null, take=async(p,files,at)=>filesPlaced(await pull(p,files,at),{root:at.mark});
+    const a=await start(mac), one=await save(a,man("처음")); await take(a,one,central); assert.equal(await save(a,man("처음")),one,"답을 받지 못해 다시 보내도 같은 판이다");
     // 맥에서 재기 시작한 다음 중앙의 판이 맥에 놓였다. 잰 것에는 그 판이 들어 있지 않다.
-    const early=await start(mac), c=await start(central), two=await save(c,"중앙의 둘째"); await filesPlaced(await pull(c,two,mac)); const mixed=await save(early,"맥에서 먼저 잰 것");
-    assert.equal(await base(await pull(early,mixed,central)),"처음","놓이기 전의 판이 기준이다");
+    const early=await start(mac), c=await start(central), two=await save(c,man("중앙의 둘째")); await take(c,two,mac); const mixed=await save(early,man("맥에서 먼저 잰 것"));
+    assert.equal(await base(early,mixed,central),"처음","놓이기 전의 판이 기준이다");
     // 먼저 잰 것이 나중에 올라왔다. 나중 판을 이미 받은 자리에서는 그 자리의 것이 더 새것이다.
-    const x=await start(mac), y=await start(mac), newer=await save(y,"나중에 잰 것"); await filesPlaced(await pull(y,newer,central)); const older=await save(x,"먼저 잰 것");
-    assert.equal(await base(await pull(x,older,central)),"먼저 잰 것");
+    const x=await start(mac), y=await start(mac), newer=await save(y,man("나중에 잰 것")); await take(y,newer,central); const older=await save(x,man("먼저 잰 것"));
+    assert.equal(await base(x,older,central),"먼저 잰 것");
     // 재기만 하고 올리지 못한 판이 있어도 그 앞의 판에서 이어진다.
-    await start(mac); const next=await start(mac), last=await save(next,"그다음"); assert.equal(await base(await pull(next,last,central)),"나중에 잰 것");
-    const bare=await issueTicket({run:a.run,attempt:a.run,place:mac},"push",{folder}); await assert.rejects(save({t:bare},"번호 없이"),e=>e.status===409);
+    await start(mac); const next=await start(mac), last=await save(next,man("그다음")); assert.equal(await base(next,last,central),"나중에 잰 것");
+    // 폴더를 새로 만들었으면 앞서 받은 것이 여기 없다.
+    assert.equal(await base(next,last,{...central,mark:randomUUID()}),null);
+    const bare=await issueTicket({run:a.run,attempt:a.run,place:mac.place},"push",{folder:a.folder}); await assert.rejects(save({...a,t:bare},man("번호 없이")),e=>e.status===409);
+  },
+  "세션마다 제 저장소만 담는 폴더에서도 저장소마다 기준을 따로 찾고, 따로 둔 저장소는 합치기 전에는 담은 것으로 보지 않는다":async()=>{
+    const {start,save,pull,mac,central}=folders(), hex=n=>String(n).padStart(40,"0"), repo=(path,n)=>({path,branch:"b",head:hex(n),index:hex(n),work:hex(n),origin:null,needs:[],bundle:null}), other=path=>({path,reason:"other-session"});
+    const bases=async(p,files,at)=>Object.fromEntries((await manifestFor(await pull(p,files,at),at.mark)).base.repos.map(r=>[r.path,Number(r.head)])), take=async(p,files,at,more={})=>filesPlaced(await pull(p,files,at),{root:at.mark,...more});
+    for (const [mine,theirs] of [["가","나"],["나","가"]]) { const p=await start(central); await take(p,await save(p,{repos:[repo(mine,1)],skipped:[other(theirs)]}),mac); }
+    // 두 세션이 맥에서 저마다 제 저장소를 고쳤다. 맥이 끊겨 나중 것이 먼저 왔다.
+    const a=await start(mac), av=await save(a,{repos:[repo("가",2)],skipped:[other("나")]}), b=await start(mac), bv=await save(b,{repos:[repo("나",2)],skipped:[other("가")]});
+    assert.deepEqual(await bases(b,bv,central),{"나":1}); await take(b,bv,central); assert.deepEqual(await bases(a,av,central),{"가":1},"옆 세션의 판을 받았다고 이 저장소까지 받은 것은 아니다");
+    // 중앙의 «가»도 바뀌어 있어 따로 두었다. 돌아갈 때는 다시 겹친 것이다. 중앙에서 합치고 따로 둔 것을 지우면 그때부터 담은 것이다.
+    await take(a,av,central,{aside:{folder:"따로",paths:["가/"]},left:[]}); const c=await start(central), cv=await save(c,{repos:[repo("가",3),repo("따로/가",2)],skipped:[other("나")]}); assert.deepEqual(await bases(c,cv,mac),{"가":1});
+    const d=await start(central), dv=await save(d,{repos:[repo("가",4)],skipped:[other("나")]}); assert.deepEqual(await bases(d,dv,mac),{"가":2});
   },
   "프로젝트 밖의 세션은 대화만 옮기고 그 폴더의 파일은 두고 간다":async()=>{
     const w=await world({project:null});

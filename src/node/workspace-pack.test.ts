@@ -13,6 +13,7 @@ import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { applyWorkspace, fetchNeeds, manifestDigest, packWorkspace, plainOrigin, WorkspacePackError, type HashCache, type PackedRepo, type WorkspaceManifest } from "./workspace-pack.js";
 import { runPackJob, sessionRepos, type PackApi } from "./workspace-pack-job.js";
+import { begun, blank, fileUnit, LOOSE, measured, repoUnit, took, vectorOf, type Held, type Said } from "../agent-runtime/folder-versions.js";
 
 // 이 사람의 전역 git 설정과 무시 목록이 시험 결과를 바꾸지 않게 한다.
 const HOME=mkdtempSync(join(tmpdir(),"workspace-pack-home-"));
@@ -80,8 +81,8 @@ const traces=(m:Machine)=>Promise.all([listing(m.root,{stamps:true}),listing(m.b
 const code=(want:string)=>(e:unknown)=>{ assert.ok(e instanceof WorkspacePackError,String(e)); assert.equal(e.code,want,e.message); return true; };
 const reasons=(m:WorkspaceManifest)=>m.skipped.map(s=>s.path+" "+s.reason);
 
-interface Machine { name:string; seen:Record<string,number>; dir:string; base:string; root:string; tmp:string }
-type Packed=Awaited<ReturnType<typeof packWorkspace>> & { no:number; from:string; seen:Record<string,number> };
+interface Machine { held:Held; dir:string; base:string; root:string; tmp:string }
+type Packed=Awaited<ReturnType<typeof packWorkspace>> & { no:number; at:string; said:Said };
 type PackOptions=Partial<Parameters<typeof packWorkspace>[1]>;
 type ApplyOptions=Partial<Parameters<typeof applyWorkspace>[2]>;
 const ALONE:ApplyOptions={baseRepo:async()=>null};
@@ -120,7 +121,7 @@ async function world(t:TestContext,seed:Files=SEED) {
     await git(first,"add","-A","-f"); await git(first,"commit","-qm","원본"); await git(first,"push","-q","origin","HEAD:main");
   };
   const machine=async(name:string,core=""):Promise<Machine>=>{
-    const m={name,seen:{},dir:join(dir,name),base:join(dir,name,"base"),root:join(dir,name,"root"),tmp:join(dir,name,"tmp")};
+    const m={held:blank(name),dir:join(dir,name),base:join(dir,name,"base"),root:join(dir,name,"root"),tmp:join(dir,name,"tmp")};
     await mkdir(m.root,{recursive:true});
     await bring("base",m.base,core && "[core]\n"+core);
     return m;
@@ -128,14 +129,15 @@ async function world(t:TestContext,seed:Files=SEED) {
   // 중앙 서버 노릇. 원본이 나중에 바뀌어도 담았던 내용을 그대로 내준다.
   const pack=async(m:Machine,o:PackOptions={}):Promise<Packed>=>{
     // 번호는 재기 시작할 때 받는다. 그 폴더가 지금까지 담아 본 것이 모두 이 판에 들어 있다.
-    const no=m.seen[m.name]=++count, seen={...m.seen}, p=await packWorkspace(m.root,{tmp:m.tmp,...o});
+    const no=++count; m.held=begun(m.held,no); const p=await packWorkspace(m.root,{tmp:m.tmp,...o}), {version,held}=measured(m.held,no,p.manifest); m.held=held;
     for (const [id,b] of p.blobs) await writeFile(join(store,id),await readFile(b.file));
-    return {...p,no,from:m.name,seen};
+    return {...p,no,at:held.at,said:version};
   };
   const apply=async(m:Machine,p:Packed,base:Packed|null=null,o:ApplyOptions={})=>{
-    const done=await applyWorkspace(m.root,p.manifest,{tmp:m.tmp,base:base?.manifest??null,mark:{id:p.no,place:p.from,seen:p.seen,here:m.name,last:m.seen[m.name]??0},
+    const done=await applyWorkspace(m.root,p.manifest,{tmp:m.tmp,base:base?.manifest??null,mark:{id:p.no,at:p.at,seen:p.said.seen,here:m.held.at,last:vectorOf(m.held.seen,LOOSE)[m.held.at]??0,known:true},
       blob:async id=>join(store,id),baseRepo:async()=>m.base,...o});
-    if (done.placed) for (const [k,n] of Object.entries(p.seen)) m.seen[k]=Math.max(m.seen[k]??0,n);
+    const aside=done.aside.map(a=>a.endsWith("/") ? {unit:repoUnit(a.slice(0,-1)),at:o.aside+"/"+a.slice(0,-1)} : {unit:fileUnit(a),at:o.aside+"/"+a});
+    if (done.placed) m.held=took(m.held,p.said,aside,at=>existsSync(join(m.root,at)));
     return done;
   };
   // 되살린 뒤의 판이 보낸 판과 같은지까지 본다.
@@ -413,9 +415,9 @@ test("이어받을 때 저장소도 양쪽에서 바뀌었으면 여기 것을 �
   await put(rb,{"b.txt":"여기 커밋\n"}); await commit(rb,"여기서 둘"); await put(rb,{"b.txt":"여기서 고치는 중\n"}); await put(b.root,{"없앨 것/여기만":"x"});
   const p2=await w.pack(a), mine=await view(rb), before=await listing(b.root); assert.deepEqual((await w.apply(b,p2,p1b)).conflicts,["repo","없앨 것"]); assert.deepEqual(await listing(b.root),before,"사람이 고른 이동은 아무것도 바꾸지 않고 묻는다");
   const aside="이어받은 파일 2026-12-22 18.30", r=await w.apply(b,p2,p1b,{aside}); assert.deepEqual([r.conflicts,r.aside,r.kept,r.placed],[[],["repo/"],["없앨 것"],true]);
-  assert.deepEqual(await view(rb),mine); assert.deepEqual(await view(join(b.root,aside,"repo")),await view(ra)); assert.equal(await read(b.root,"없앨 것/여기만"),"x");
-  // 저장소를 통째로 가진 사본이라 공용 클론이 바뀌어도 남고, 원격 주소도 있다. 다시 불러도 그대로다.
-  assert.equal(await git(join(b.root,aside,"repo"),"rev-parse","--git-common-dir"),".git\n"); assert.equal((await git(join(b.root,aside,"repo"),"remote","get-url","origin")).trim(),(await git(ra,"remote","get-url","origin")).trim());
+  // 커밋과 고친 것이 모두 있고, 가지 이름만 새것이다. 여기 저장소에 붙은 작업 폴더라 그 가지를 바로 병합할 수 있다.
+  const twin=join(b.root,aside,"repo"), branch=r.branches!.repo!; assert.match(branch,/^project\/1-[0-9a-f]{6}$/); assert.deepEqual(await view(rb),mine); assert.deepEqual(await view(twin),{...await view(ra),branch:branch+"\n"}); assert.equal(await read(b.root,"없앨 것/여기만"),"x");
+  assert.equal(await realpath((await git(twin,"rev-parse","--path-format=absolute","--git-common-dir")).trim()),await realpath(join(b.base,".git"))); assert.equal((await git(rb,"merge-base",branch,"HEAD")).trim(),(await git(ra,"rev-parse","HEAD~1")).trim());
   const look=()=>listing(b.root,{stamps:true,skip:/^\.lively/}), once=await look(), again=await w.apply(b,p2,p1b,{aside}); assert.deepEqual([again.aside,again.written,again.placed],[["repo/"],0,true]); assert.deepEqual(await look(),once);
 });
 
@@ -579,7 +581,9 @@ test("저쪽이 손대지 않은 것은 여기서 고친 채로 두고, 나머�
   // 여기서 지운 파일은 저쪽이 손대지 않았으면 되살리지 않는다. 폴더를 통째로 비웠으면 지운 것으로 보지 않고 다시 놓는다.
   await put(a.root,{"둘":"2","셋":"3"}); const more=await w.pack(a); await w.apply(b,more,next); await put(b.root,{"둘":null});
   const again=await w.apply(b,more,more); assert.deepEqual([again.kept.includes("둘"),again.placed,existsSync(join(b.root,"둘"))],[true,true,false]);
-  await put(b.root,{"그대로":null,"바뀜":null,"셋":null}); assert.equal((await w.apply(b,more,more)).placed,true); assert.deepEqual([await read(b.root,"둘"),await read(b.root,"셋")],["2","3"]);
+  const many=Object.fromEntries(Array.from({length:21},(_,i)=>["여럿/"+i,String(i)])); await put(a.root,many); const full=await w.pack(a); await w.apply(b,full,more);
+  await put(b.root,{...Object.fromEntries(Object.keys(many).map(k=>[k,null])),"그대로":null,"바뀜":null,"셋":null}); assert.equal((await w.apply(b,full,full)).placed,true); assert.deepEqual([await read(b.root,"둘"),await read(b.root,"셋"),await read(b.root,"여럿/3")],["2","3","3"]);
+  await put(a.root,Object.fromEntries(Object.keys(many).map(k=>[k,null]))); await w.apply(b,await w.pack(a),full);
   await put(b.root,{"그대로":"여기서 고침"});
   // 받은 뒤 저쪽이 고치면 그때는 양쪽이 고친 것이다.
   await put(a.root,{"그대로":"저쪽도 고침"});
@@ -1112,7 +1116,7 @@ async function central(t:TestContext) {
   const server=http.createServer(async(req,res)=>{
     const parts:Buffer[]=[];
     try { for await (const b of req) parts.push(b as Buffer); } catch { return; }
-    const body=Buffer.concat(parts), [,kind,id]=req.url!.replace("/w","").split("/");
+    const body=Buffer.concat(parts), [,kind,id]=req.url!.split("?")[0].replace("/w","").split("/");
     log.push(req.method+" "+kind);
     if (s.fault(req,res)) return;
     if (req.headers.authorization!==headers.authorization) return void res.writeHead(401).end();
@@ -1201,8 +1205,8 @@ test("중앙 안에서는 주소 없이 함수로 바로 주고받는다",async 
   const w=await world(t), a=await w.machine("a"), b=await w.machine("b"), c=await w.machine("c"), r=await w.worktree(a); await messy(r); await put(a.root,{"문서.md":"문서"});
   const blobs=new Map<string,Buffer>(), log:string[]=[]; let manifest:unknown=null, closed=0;
   const api:PackApi={
-    json:async(method,path,body)=>{
-      log.push(method+" "+path);
+    json:async(method,at,body)=>{
+      const path=at.split("?")[0]; log.push(method+" "+path);
       if (path==="/missing") return {missing:(body as {sha256:string[]}).sha256.filter(id=>!blobs.has(id))};
       if (path==="/placed" || path==="/begin") return {ok:true};
       if (method==="GET") return manifest===null ? null : {manifest,base:null};
@@ -1221,7 +1225,7 @@ test("중앙 안에서는 주소 없이 함수로 바로 주고받는다",async 
   // 거절과 깨진 내용은 HTTP로 받을 때와 같은 꼴로 답한다.
   const no=await runPackJob({...push,api:{...api,json:async()=>{ throw Object.assign(Error("표가 끝났습니다"),{status:401}); }}}); assert.deepEqual([no.ok,no.code,no.status],[false,"http",401]);
   for (const id of blobs.keys()) blobs.set(id,Buffer.from("다른 내용"));
-  assert.equal((await pull(c)).code,"corrupt-blob"); assert.deepEqual(await listing(c.root),{});
+  assert.equal((await pull(c)).code,"corrupt-blob"); assert.deepEqual(await listing(c.root,{skip:/^\.lively/}),{});
   // JSON으로는 함수를 넘길 수 없다. 그때는 주소가 있어야 한다.
   assert.equal((await runPackJob({...push,api:{}})).code,"bad-request");
 });
@@ -1238,11 +1242,11 @@ test("깨진 블롭과 이동 응답은 받지 않고, 잠깐의 실패는 다�
   for (const [id,data] of [...s.blobs]) s.blobs.set(id,Buffer.concat([data.subarray(0,-1),Buffer.from("!")]));
   assert.equal((await runPackJob(pull)).code,"corrupt-blob");
   assert.equal((await runPackJob({...pull,headers:{}})).status,401);
-  assert.deepEqual(Object.keys(await listing(b.root)),["g"]);
+  assert.deepEqual(Object.keys(await listing(b.root,{skip:/^\.lively/})),["g"]);
   // 라이브러리를 직접 부를 때도 쓰기 전에 내용을 확인한다.
   const p=await w.pack(a); await writeFile(join(w.store,p.manifest.files[0].sha256),"내욤");
   await assert.rejects(w.apply(b,p),code("corrupt-blob"));
-  assert.deepEqual(Object.keys(await listing(b.root)),["g"]);
+  assert.deepEqual(Object.keys(await listing(b.root,{skip:/^\.lively/})),["g"]);
 });
 
 test("자리를 정해 주지 않으면 그 계정의 홈을 쓰고, 등록된 저장소는 공용 클론에서 되살린다",async t=>{

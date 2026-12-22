@@ -1,9 +1,9 @@
 // #6704. 작업 폴더 담기와 되살리기를 중앙의 창구와 잇는다. 노드에서는 표를 들고 중앙에 HTTP로 묻고, 중앙에서는 제 저장소를 바로 쓴다.
 // 토큰은 요청 머리말에만 쓴다. 답과 오류 문구에는 주소, 머리말, 파일 내용을 넣지 않는다.
 import { spawn } from "node:child_process";
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { createReadStream, createWriteStream, existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import http, { type IncomingMessage } from "node:http";
 import https from "node:https";
 import { homedir } from "node:os";
@@ -11,7 +11,7 @@ import { dirname, join } from "node:path";
 import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { setTimeout as sleep } from "node:timers/promises";
-import { applyWorkspace, fetchNeeds, packWorkspace, pool, soundRepo, WorkspacePackError, type HashCache, type Limits, type Mark, type PackedRepo, type RepoFilter, type WorkspaceManifest } from "./workspace-pack.js";
+import { applyWorkspace, fetchNeeds, LOCAL, packWorkspace, pool, soundRepo, WorkspacePackError, type HashCache, type Limits, type Mark, type PackedRepo, type RepoFilter, type WorkspaceManifest } from "./workspace-pack.js";
 
 const IDLE_MS=30_000, TRIES=3, JSON_MAX=256*2**20;
 
@@ -24,8 +24,9 @@ export interface Upload { file:string; size:number; sha256:string }
 
 /**
  * 중앙의 창구. 보통은 url로 HTTP를 쓴다. 중앙 안에서 돌 때는 같은 일을 하는 함수를 input.api로 받고 url과 headers는 보지 않는다.
- * json은 다섯 가지로만 불린다: PUT /begin → 지금부터 잰다, POST /missing {sha256:string[]} → {missing:string[]}, PUT /manifest <판>,
- * GET /manifest → {manifest,base,mark}|null, PUT /placed → 그 판을 이 폴더에 모두 놓았다. base는 begin과 placed의 순서로 정해지므로,
+ * json은 이렇게만 불린다: PUT /begin {root} → 지금부터 잰다, POST /missing {sha256:string[]} → {missing:string[]}, PUT /manifest <판>,
+ * GET /manifest?root= → {manifest,base,mark,open}|null, PUT /merged {root,gone} → 따로 두었던 것을 여기서 합쳤다,
+ * PUT /placed {root,aside,left} → 그 판을 이 폴더에 모두 놓았다. root는 이 폴더의 표식이다. base는 begin과 placed의 순서로 정해지므로
  * 한 폴더에서 begin부터 재기까지와 받아서 placed까지는 서로 겹치지 않아야 한다(workspace-jobs의 oneAtATime, input.lane).
  * upload는 내용이 지문과 같을 때만 저장해야 한다. 담은 뒤 파일이 바뀌었을 수 있다. 다시 시도할지는 이 함수들이 정하고, 던진 오류의 code와 status는 답에 실린다.
  */
@@ -160,6 +161,21 @@ const clone=(url:string,dir:string)=>new Promise<void>((ok,no)=>{
   p.once("error",no); p.once("close",c=>c===0 ? ok() : no(Error("clone")));
 });
 
+/** 폴더의 표식. 같은 자리라도 폴더를 새로 만들었으면 앞서 받은 것이 여기 없다. 적지 못하면 null이고, 그러면 지운 파일을 가리지 못한다. */
+async function folderMark(root:string):Promise<string|null> {
+  const file=join(root,LOCAL,"folder-id"), read=()=>readFile(file,"utf8").then(s=>/^[\w-]{8,64}$/.test(s.trim()) ? s.trim() : null,()=>null), had=await read();
+  if (had) return had;
+  return mkdir(join(root,LOCAL),{recursive:true}).then(()=>writeFile(file,randomUUID()+"\n",{flag:"wx"})).then(read,read);
+}
+/** 따로 둔 것이 아직 있나. 저장소나 폴더째 둔 것은 안에 파일이 하나라도 있으면 남은 것이다. */
+async function remains(path:string):Promise<boolean> {
+  const st=await lstat(path).catch(()=>null);
+  if (!st?.isDirectory()) return st!==null;
+  for (const e of await readdir(path).catch(()=>[])) if (await remains(join(path,e))) return true;
+  return false;
+}
+const missingOf=async(root:string,paths:readonly string[])=>(await Promise.all(paths.map(async p=>await remains(join(root,p)) ? [] : [p]))).flat();
+
 async function run(input:Record<string,unknown>):Promise<Record<string,unknown>> {
   const began=Date.now(), {op}=input, root=need(input.root,"root"), limits=(input.limits??undefined) as Partial<Limits>|undefined;
   if (op!=="push" && op!=="pull" && op!=="digest") throw Object.assign(Error("op"),{code:"bad-request"});
@@ -172,7 +188,12 @@ async function run(input:Record<string,unknown>):Promise<Record<string,unknown>>
   const cacheFile=text(input.cacheFile)||(text(input.tmp) ? "" : join(home,need(input.session,"session")+".json")), memory=cacheFile ? await readCache(cacheFile) : {files:new Map(),repos:[]};
   try {
     if (op==="pull") {
-      const got=await api!.json("GET","/manifest") as { manifest?:WorkspaceManifest; base?:WorkspaceManifest|null; mark?:Mark }|null;
+      await mkdir(root,{recursive:true});
+      type Offer={ manifest?:WorkspaceManifest; base?:WorkspaceManifest|null; mark?:Mark; open?:{here:string[];theirs:string[]} }|null;
+      const id=await folderMark(root), ask=()=>api!.json("GET","/manifest"+(id ? "?root="+id : "")) as Promise<Offer>;
+      let got=await ask();
+      const gone=await missingOf(root,got?.open?.here??[]);
+      if (gone.length) { await api!.json("PUT","/merged",{root:id,gone}); got=await ask(); }
       if (!got?.manifest) return {ok:false,code:"no-manifest"};
       const repos={...(input.repos??{}) as Record<string,string>,...await cloned(input.clones)}, asked=new Set<string>(), files=new Map<string,Promise<string>>();
       const r=await applyWorkspace(root,got.manifest,{tmp,base:got.base??null,mark:got.mark,limits,cache:memory.files,aside:text(input.aside)||undefined,
@@ -189,11 +210,14 @@ async function run(input:Record<string,unknown>):Promise<Record<string,unknown>>
         }});
       if (!r.conflicts.length) memory.repos=lasting(got.manifest.repos);
       if (cacheFile) await writeCache(cacheFile,memory);
-      if (r.placed) await api!.json("PUT","/placed",{});
+      if (r.placed) {
+        const open=[...new Set([...got.open?.here??[],...got.open?.theirs??[]])], lost=new Set(await missingOf(root,open));
+        await api!.json("PUT","/placed",{root:id,aside:{folder:text(input.aside),paths:r.aside},left:open.filter(p=>!lost.has(p))});
+      }
       return r.conflicts.length ? {ok:false,code:"conflict",conflicts:r.conflicts}
         // 여기에만 있거나 여기서만 고친 파일은 그대로 두었다. 나머지가 모두 놓였으면 이 판을 받은 것이다.
         : {ok:true,digest:r.placed ? got.manifest.digest : r.digest,expected:got.manifest.digest,written:r.written,removed:r.removed,
-          ...(r.kept.length ? {kept:r.kept} : {}),...(r.aside.length ? {aside:r.aside} : {}),ms:Date.now()-began};
+          ...(r.kept.length ? {kept:r.kept} : {}),...(r.aside.length ? {aside:r.aside} : {}),...(r.branches ? {branches:r.branches} : {}),ms:Date.now()-began};
     }
     const session=text(input.session), origins=Array.isArray(input.origins) ? input.origins.map(text) : undefined;
     const absent=async(ids:readonly string[])=>{
@@ -209,7 +233,7 @@ async function run(input:Record<string,unknown>):Promise<Record<string,unknown>>
     const shas=(r:PackedRepo)=>[r.whole!.sha256,r.bundle!.sha256], lost=api ? await absent(memory.repos.flatMap(shas)) : new Set<string>();
     const lane=typeof input.lane==="function" ? input.lane as <T>(work:()=>Promise<T>)=>Promise<T> : <T>(work:()=>Promise<T>)=>work();
     const {manifest,blobs}=await lane(async()=>{
-      await api?.json("PUT","/begin",{});
+      if (api) await api.json("PUT","/begin",{root:await folderMark(root)});
       return packWorkspace(root,{tmp,cache:memory.files,limits,origins,sent:memory.repos.filter(r=>!shas(r).some(id=>lost.has(id))),
         include:session ? sessionRepos(session,text(input.cwd)) : undefined});
     });
