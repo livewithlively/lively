@@ -27,7 +27,7 @@ import { sessWork } from './v2/sess-merge.js';
 import { taskMarkOf, machineOpenedWhy } from './lib/liv-work.js';   // #5579 — AI · 예약 작업이 연 세션의 «열린 까닭» 한 문장
 import { remoteNodeOf } from './lib/node-coord.js';
 import { computerLabel } from './lib/node-platform.js';   // 돌아가는 컴퓨터는 id 가 아니라 컴퓨터 이름으로   // #4904 — 노드 좌표가 «정말 다른 컴퓨터» 인가(세션 호스트는 아니다)
-import { specChoices, specOutcome, usageText, type SpecReport } from './lib/session-spec.js';   // #6705 — «CPU와 메모리» 줄
+import { killedText, specChoices, specOutcome, usageText, type SpecReport } from './lib/session-spec.js';   // #6705 — «CPU와 메모리» 줄
 import { openNodePick, pickRunNode } from './v2/node-pick.js';   // #6024 AI 전환 때 «어느 컴퓨터에서 열까요»
 import { canChangePlace, moveInProgress, placeDone, placeElsewhere, placeId, placeLine, placeNote, placeRows, takeoverDue, type PlaceMove, type SessionPlace } from './v2/session-place.js';   // #6706 세션이 도는 컴퓨터
 import { latchAfterRow, stoppedCanRevive } from './lib/stop-latch.js';   // #5620 — 멈춘 세션에 친 첫 말이 묻히지 않게
@@ -1920,14 +1920,17 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
 
     //  #6705 — 이 세션의 CPU와 메모리. 창을 열 때 한 번 묻고, 답이 온 뒤에 줄을 채운다. 못 물으면 줄을 걷는다(모르는 값을 보이지 않는다).
     const specRow = (): HTMLElement => {
-      const value = el('span', { class: 'v2set-v', text: '확인 중' });
-      const box = el('div', { class: 'v2set-row' }, el('div', { class: 'v2set-t' }, el('span', { class: 'n', text: 'CPU와 메모리' })), value);
+      const value = el('span', { class: 'v2set-v', text: '확인 중' }), head = el('div', { class: 'v2set-t' }, el('span', { class: 'n', text: 'CPU와 메모리' }));
+      const box = el('div', { class: 'v2set-row' }, head, value);
       const url = `/api/ui/terminal/sessions/${encodeURIComponent(target.id)}/resources`;
       const paint = (r: SpecReport): void => {
         const { choices, current } = specChoices(r);
         if (r.enforced === false) { value.textContent = usageText(r) || '상한 없음'; return; }
         if (!choices.length) { box.remove(); return; }
         value.textContent = usageText(r);
+        const killed = killedText(r, Date.now());
+        head.querySelector('.m')?.remove();
+        if (killed) head.append(el('span', { class: 'm', text: killed }));
         const sel = el('select', { class: 'v2set-sel', 'aria-label': 'CPU와 메모리 사양' }, ...choices.map((c) => el('option', { value: c.key }, c.label))) as HTMLSelectElement;
         sel.value = current;
         sel.addEventListener('change', async () => {
