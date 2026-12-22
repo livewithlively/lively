@@ -11,6 +11,7 @@
 ;
 ; 지우지 않는 것 — 앱 [로그아웃]이 지우지 않는 것은 여기서도 남긴다: 이 컴퓨터에만 둔 개인 로그인(vault-local.json)과
 ;  기기 열쇠, 자동 폴더 설정, .lively\gateway-url, CLI 자체. 완전 제거는 `lively uninstall` 이다.
+;  폴더째 지우는 것은 격리 실행이 쓰던 .lively\guest 하나뿐이다(#6707 — 아래 livelyLogoutDotLively).
 ;
 ; 건너뛰는 때 — 로그인을 지켜야 하는 두 경우:
 ;   · 업데이트·덮어 설치 — 새 설치기가 옛 설치본의 이 삭제기를 부를 때 늘 --updated 를 준다(app-builder-lib installUtil.nsh).
@@ -59,6 +60,10 @@
     ${endIf}
     Delete "$APPDATA\${APP_PACKAGE_NAME}\Network\Cookies"
     Delete "$APPDATA\${APP_PACKAGE_NAME}\Network\Cookies-journal"
+    ; 컴퓨터를 켤 때 앱을 켜는 등록(#6707 — 격리 실행을 준비하면 켜진다). 두면 지워진 앱이 «시작 앱» 목록에 남는다.
+    ;  값의 이름은 앱의 AppUserModelID 다(desktop/main/main.mjs setLoginItemSettings). 운영 앱과 시험용 앱은 이름이 다르다.
+    DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${APP_ID}"
+    DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run" "${APP_ID}"
     ${if} $installMode == "all"
       SetShellVarContext all
     ${endIf}
@@ -124,6 +129,21 @@
     ; CLI 가 없거나 끝내지 못했어도 로그인은 남기지 않는다(앱 [로그아웃]의 CLI 없는 길과 같다).
     Delete "$1\token"
     Delete "$1\desktop-last-workspace.json"
+
+    ; 격리 실행(#6707) — 내려받은 리눅스와 그 안의 작업 디스크. 몇 GB 이고 그 안에 AI 로그인도 있어 앱 없이 남겨 두지 않는다.
+    ;  앱이 닫히면 실행기가 스스로 게스트를 끄고 끝난다(15초 안). 그동안 파일이 잠겨 있을 수 있어 기다리며 지운다. 연결했던 폴더의 원본은 여기에 없다.
+    ${if} ${FileExists} "$1\guest\*.*"
+      StrCpy $2 0
+      ${Do}
+        RMDir /r "$1\guest"
+        IntOp $2 $2 + 1
+        ${IfNot} ${FileExists} "$1\guest\*.*"
+        ${OrIf} $2 > 30
+          ${ExitDo}
+        ${EndIf}
+        Sleep 1000
+      ${Loop}
+    ${endIf}
 !macroend
 
 !ifdef LIVELY_CHANNEL_HOME

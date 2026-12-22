@@ -39,7 +39,11 @@ export interface PinNode {
   owner_member: string | null;
   shared?: boolean | null;
   enabled?: boolean | null;
+  /** #6707 — 고객 기기의 격리 실행이면 참. */
+  guest?: boolean;
 }
+/** 격리 실행에서는 위탁 · 예약 작업이 돌지 못한다(task-scheduler candidatesFor). */
+const GUEST_NO_JOBS = "격리 실행에서는 예약 작업을 돌릴 수 없습니다. 중앙 컴퓨터나 다른 컴퓨터를 골라 주세요.";
 
 const str = (v: unknown): string => (typeof v === "string" ? v.trim() : "");
 
@@ -70,6 +74,7 @@ export function pinSaveVerdict(o: {
 }): PinSaveVerdict {
   const n = o.node;
   if (!n) return { ok: false, status: 400, message: "지정한 노드가 없습니다 — 노드 목록에서 다시 고르세요" };
+  if (n.guest) return { ok: false, status: 400, message: GUEST_NO_JOBS };
   if (!o.actor) return { ok: false, status: 403, message: "신원 없음 — 노드 지정 잡은 로그인한 사람만 저장할 수 있습니다" };
   if (!o.harness) return { ok: false, status: 400, message: "노드를 지정한 잡은 하네스를 명시해야 합니다 — 그 노드가 띄울 수 있는 하네스 중 하나를 고르세요" };
   if (!o.harnesses.includes(o.harness)) {
@@ -150,6 +155,7 @@ export function pinFireVerdict(o: {
 }): PinFireVerdict {
   const n = o.node;
   if (!n) return { kind: "error", reason: "지정한 노드가 없다(지워졌다) — 잡을 다른 노드로 옮기거나 지우세요" };
+  if (n.guest) return { kind: "error", reason: GUEST_NO_JOBS };
   if (n.enabled === false) return { kind: "error", reason: `노드 '${n.id}' 가 꺼져(차단돼) 있다` };
   if (!o.requester) return { kind: "error", reason: "의뢰자(requester)가 비었다 — 노드를 지정한 잡은 다시 저장해야 한다" };
   if (n.shared !== true) {

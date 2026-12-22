@@ -171,6 +171,18 @@ async function run() {
   b.step('cli', '실패'); document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); await sleep();
   check('installation error allows immediate Escape without marking seen', !film() && posts() === beforeFailure && b.changes.size === 0);
 
+  //  #6707 — 앱이 설치를 시작하지 않는 판(회사 서버에 직접 로그인 · 거절). 기다릴 설치가 없으니 잠그지 않는다.
+  const idle = () => ({ ...base(), busy: null }), beforeIdle = posts();
+  b = bridge(); b.value = idle(); window.livelyDesktop = { computer: b.api }; profile = {};
+  await freshModule().maybeOpenSetupFilm(); await sleep();
+  check('★ nothing is installing: the film introduces Lively without claiming progress', film() && q('.sf-prep').dataset.kind === 'none' && !/준비하고 있어요 ·/.test(line()));
+  q('.wf-close').click(); await sleep(); check('★ nothing is installing: the film closes at once and is remembered', !film() && posts() === beforeIdle + 1 && b.changes.size === 0);
+  b = bridge(); b.value = idle(); window.livelyDesktop = { computer: b.api }; profile = { welcome_film_seen_at: 'already-seen' };
+  await freshModule().maybeOpenSetupFilm(); await sleep(); check('★ nothing is installing: a film already seen is not shown at every launch', !film() && b.changes.size === 0 && b.progress.size === 0);
+  b = bridge(); b.value = idle(); window.livelyDesktop = { computer: b.api }; profile = {};
+  await freshModule().maybeOpenSetupFilm(); b.emit(base()); await sleep(); q('.wf-close').click(); await sleep();
+  check('an installation that starts late still shows its progress and waits', film() && line().includes('1/3') && q('.sf-prep').dataset.kind === 'run'); await finish(b); profile = { welcome_film_seen_at: 'already-seen' };
+
   b = bridge(); b.value = ready(); window.livelyDesktop = { computer: b.api }; profile = { welcome_film_seen_at: 'already-seen' };
   const oldRoute = location.hash; await freshModule().maybeOpenSetupFilm(); check('prepared seen computer has no repeated film or route change', !film() && oldRoute === location.hash && b.changes.size === 0);
   profilePending = new Promise(() => {}); await freshModule().maybeOpenSetupFilm();

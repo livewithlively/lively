@@ -61,7 +61,7 @@ function walk(dir) {
   }
   return out;
 }
-const webFiles = walk(join(root, "web"));
+const webFiles = [...walk(join(root, "web")), ...walk(join(root, "apps", "builtin"))];
 ok(webFiles.length > 50, `R0 web/ 의 소스를 찾았다(${webFiles.length}개)`);
 const found = [];
 for (const f of webFiles) {

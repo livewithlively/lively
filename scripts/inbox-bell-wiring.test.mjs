@@ -66,7 +66,7 @@ ok(/dir: st\.dir/.test(ROUTES), "④e 중앙 보고 경로는 작업 폴더를 �
 // ⑥ #6578 「확인할 것」은 앱이 아니다
 const SURF = read("web/v2/shell-surfaces.ts");
 const SEED = read("src/apps/seed.ts");
-const DOCS = read("web/docs-content.ts");
+const DOCS = read("apps/builtin/learn/ui/docs-content.ts");
 const MOBILE_CSS = read("public/styles/50-mobile.css");
 ok(/^\s*inbox:\s*\{\s*kind:\s*"os",\s*why:\s*"[^"]+"/m.test(SURF), "⑥a 화면 대장에서 inbox 는 OS 표면이고 앱이 아닌 이유를 적었다");
 ok(!existsSync(join(root, "apps/builtin/inbox")), "⑥b 기본 앱 패키지(apps/builtin/inbox)가 없다 — 시더가 다시 심지 않는다");
