@@ -1215,11 +1215,6 @@
 .cnh-sheet[data-team="true"] .cnh-ask .liv-pick-send { min-width: 0; flex: 1; height: 46px; border-radius: 23px; background: #2b2f38; color: #fff; }
 /* ── Claude 허용 화면 그림 — 실제 화면의 두 걸음(Authorize → Copy Code). ── */
 /* (원준 2026-12-22 «한 창에 클로드가 두 번 · 뭐 해야 하는지 명확히») 창에는 지금 걸음 하나만 선다. 아래 걸음을 누르거나 코드 칸에 들어가면 그림이 따라 바뀐다. */
-.cnh-tlh-seg { display: inline-flex; gap: 4px; padding: 4px; border-radius: 999px; background: var(--d3-fill); }
-.cnh-tlh-seg button { display: inline-flex; align-items: center; gap: 7px; padding: 6px 14px 6px 6px; border: 0; border-radius: 999px; background: none; font: inherit; font-size: 13px; font-weight: 650; color: var(--d3-ink-3); cursor: pointer; }
-.cnh-tlh-seg button i { display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--d3-line-2); font-style: normal; font-size: 11.5px; font-weight: 800; color: var(--d3-surface); }
-.cnh-tlh-seg button[aria-pressed="true"] { background: var(--d3-surface); box-shadow: var(--d3-shadow-1); color: var(--d3-ink); }
-.cnh-tlh-seg button[aria-pressed="true"] i { background: var(--d3-mint); color: #06281f; }
 .cnh-tlh-do { margin: 2px 0 0; font-size: 19px; line-height: 1.4; font-weight: 800; letter-spacing: -.02em; color: var(--d3-ink); }
 .cnh-tbw-real { position: relative; padding: 22px 20px 30px; background: #f5f4ee; }
 .cnh-tbw-step { position: relative; display: none; flex-direction: column; align-items: center; gap: 9px; width: 100%; max-width: 300px; padding: 22px 18px 20px; border-radius: 14px; background: #fff; box-shadow: 0 0 0 1px rgba(18, 24, 38, .06), 0 14px 28px -20px rgba(18, 24, 38, .5); text-align: center; }
@@ -1241,17 +1236,16 @@
 @media (prefers-reduced-motion: reduce) { .cnh-tbw-cta, .cnh-tbw-here, .cnh-tbw-step { animation: none !important; } }
 /* (원준 2026-12-23 «화면이 한 페이지에 다 안 들어와 · 코드 붙여넣기까지 한 화면에») 걸음 그림이 있는 로그인(Claude)은 두 칸으로 편다 —
    왼쪽은 내가 누를 것(브라우저 열기 · 허용 · 코드 붙여넣기), 오른쪽은 그때 브라우저에 뜨는 화면. 위에 큰 안내 한 줄, 아래에 비밀번호 안내.
-   .cnh-tlh 는 상자를 없애(display: contents) 그 안의 문장 · 걸음 단추 · 창 그림이 로그인 칸의 격자에 바로 선다. 좁으면(1280px 미만) 종전 한 줄 세로 배치. */
+   .cnh-tlh 는 상자를 없애(display: contents) 그 안의 문장 · 창 그림이 로그인 칸의 격자에 바로 선다. 좁으면(1280px 미만) 종전 한 줄 세로 배치. */
 @media (min-width: 1280px) {
   .cnh-sheet[data-team="true"] > .cnh-sh-b > .cnh-login:not([hidden]):has(.cnh-tbw-real) {
-    display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: auto auto auto auto auto; align-content: center; align-items: start;
-    grid-template-areas: "do do" "steps seg" "steps win" "safe safe" "back back"; column-gap: 28px; row-gap: 14px; padding: 24px 32px;
+    display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: auto auto auto auto; align-content: center; align-items: start;
+    grid-template-areas: "do do" "steps win" "safe safe" "back back"; column-gap: 28px; row-gap: 14px; padding: 24px 32px;
   }
   .cnh-sheet[data-team="true"] > .cnh-sh-b > .cnh-login:has(.cnh-tbw-real) > * { max-width: none; }
   .cnh-login > .cnh-tlh:has(.cnh-tbw-real) { display: contents; }
   .cnh-login:has(.cnh-tbw-real) .cnh-tlh-do { grid-area: do; margin: 0 0 8px; font-size: 22px; text-align: center; }
-  .cnh-login:has(.cnh-tbw-real) .cnh-tlh-seg { grid-area: seg; justify-self: center; }
-  .cnh-login:has(.cnh-tbw-real) .cnh-tbw { grid-area: win; max-width: none; }
+  .cnh-login:has(.cnh-tbw-real)   .cnh-login:has(.cnh-tbw-real) .cnh-tbw { grid-area: win; max-width: none; }
   .cnh-login:has(.cnh-tbw-real) .cnh-tbw-real { padding: 18px 16px 26px; }
   .cnh-login:has(.cnh-tbw-real) .cnh-tlh-safe { grid-area: safe; justify-self: center; margin-top: 6px; }
   .cnh-login:has(.cnh-tbw-real) > #cnhAiList { grid-area: steps; align-self: center; }

@@ -433,7 +433,7 @@ export const HUB_COPY = {
   teamBrowserNo: '취소', teamBrowserOk: '허용',
   //  실제 화면의 글 그대로(영어) — 사람이 브라우저에서 같은 글자를 찾는다. 걸음 꼬리표만 우리말이다.
   teamBrowserReal: { claude: { title: 'Claude Code would like to connect to your Claude chat account', ok: 'Authorize', codeT: 'Authentication Code', codeS: 'Paste this into Claude Code:', copy: 'Copy Code',
-    tags: ['Authorize 누르기', '코드 복사하기'], dos: ['브라우저에 이 화면이 뜨면 Authorize 를 눌러요', 'Copy Code 를 누르고 아래 칸에 붙여 넣어요'], here: '여기를 눌러요' } } as Record<string, { title: string; ok: string; codeT: string; codeS: string; copy: string; tags: readonly [string, string]; dos: readonly [string, string]; here: string }>,
+    dos: ['브라우저에 이 화면이 뜨면 Authorize 를 눌러요', 'Copy Code 를 누르고 아래 칸에 붙여 넣어요'], here: '여기를 눌러요' } } as Record<string, { title: string; ok: string; codeT: string; codeS: string; copy: string; dos: readonly [string, string]; here: string }>,
   teamBrowserS: { paste: (l: string): string => `Authorize 를 누르면 ${l}가 코드를 보여 줘요. Copy Code 로 복사해 아래에 붙여 넣으면 끝나요.`,
     code: (): string => '아래 코드를 브라우저에 입력하고 허용하면 여기서 저절로 이어져요.',
     browser: (): string => '브라우저에서 허용하면 여기서 저절로 이어져요.' } as Record<string, (l: string) => string>,
@@ -992,8 +992,13 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   //  아래 로그인 걸음(1 브라우저 · 2 허용 · 3 코드 붙여넣기)을 누르거나 코드 칸에 글자를 넣으면 위 창 그림이 그 걸음으로 바뀐다.
   const teamHeadFollow = (e: Event): void => {
     const li = (e.target as HTMLElement | null)?.closest?.('.ob-gs') as HTMLElement | null;
-    if (li && !teamLoginHead.contains(li)) teamHeadStep(li.dataset.step === '3' ? 'code' : 'auth');
+    if (!li || teamLoginHead.contains(li)) return;
+    teamHeadStep(li.dataset.step === '3' ? 'code' : 'auth');
+    if (li.dataset.step === '1' && (e.target as HTMLElement).closest('button, a')) teamHeadOut = true;
   };
+  //  [브라우저 열기]를 누르고 나갔다가 이 창으로 돌아오면 허용은 마친 것으로 보고 코드 붙여넣기 그림으로 넘긴다. 아래 1 · 2번 걸음을 누르면 첫 그림으로 돌아간다.
+  let teamHeadOut = false;
+  window.addEventListener('focus', () => { if (teamHeadOut && !teamLoginHead.hidden) { teamHeadOut = false; teamHeadStep('code'); } });
   //  focusin 은 듣지 않는다 — 칸이 설 때 코드 칸이 저절로 초점을 받아, 누르기도 전에 둘째 걸음으로 넘어간다.
   loginBox.addEventListener('click', teamHeadFollow); loginBox.addEventListener('input', teamHeadFollow);
   /** (#6584 5판) 팀 랜딩 차례의 AI 계정 고르기 — 로그인 칸이 서기 전의 자리(Claude · ChatGPT 중 하나). */
@@ -2529,14 +2534,12 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       el('div', { class: 'cnh-tbw-step', 'data-k': 'code' }, aiTile(it.icon), el('b', { text: real.codeT }), el('span', { class: 'cnh-tbw-paste', text: real.codeS }),
         el('span', { class: 'cnh-tbw-codebox', text: 'x7Kp…#9fQ2' }), el('i', { class: 'cnh-tbw-cta' }, real.copy, here()))) as HTMLElement : null;
     //  (원준 2026-12-22 «누른 버튼에 따라 위의 창 모습이 달라지게 · 뭐 해야 하는지 명확히») 창에는 지금 걸음 하나만 그린다.
+    //  (원준 2026-12-23 «상단 알약 슬라이더 다 빼 · 상황마다 맞는 거 그냥 보여주면 되지») 걸음을 고르는 단추는 없다 — 그림은 사람이 한 일을 따라 저절로 바뀐다(teamHeadFollow).
     const doLine = realBody && real ? el('p', { class: 'cnh-tlh-do', text: real.dos[0] }) as HTMLElement : null;
-    const seg = realBody && real ? el('div', { class: 'cnh-tlh-seg', role: 'group' }, ...real.tags.map((t, i) =>
-      el('button', { type: 'button', 'data-k': i ? 'code' : 'auth', 'aria-pressed': i ? 'false' : 'true', onclick: () => teamHeadStep(i ? 'code' : 'auth') }, el('i', { text: String(i + 1) }), t))) as HTMLElement : null;
     teamHeadStep = (k: 'auth' | 'code'): void => {
       if (!realBody || !real || realBody.dataset.step === k) return;
       realBody.dataset.step = k;
       if (doLine) doLine.textContent = real.dos[k === 'code' ? 1 : 0];
-      seg?.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String((b as HTMLElement).dataset.k === k)));
     };
     const win = el('div', { class: 'cnh-tbw', 'aria-hidden': 'true' },
       el('div', { class: 'cnh-tbw-bar' }, el('i'), el('i'), el('i'), el('span', { class: 'cnh-tbw-tab' }, aiTile(it.icon), el('span', { text: it.label }))),
@@ -2548,7 +2551,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     teamLoginHead.replaceChildren(...([
       //  (원준 2026-12-23 «평소쓰는 뭐시기 알약 버렸으면 · 코드 붙여넣기까지 한 화면에») 알약은 걸음 그림(realBody)이 있을 때 뺀다 — 그때는 큰 안내 문장이 같은 말을 한다.
       realBody ? null : el('span', { class: 'cnh-tlh-tag' }, el('i', { 'aria-hidden': 'true' }), HUB_COPY.teamBrowserTag),
-      doLine, seg,
+      doLine,
       win,
       realBody ? null : el('p', { class: 'cnh-tlh-s', text: (HUB_COPY.teamBrowserS[shape] ?? HUB_COPY.teamBrowserS.browser)(it.label) }),
       el('p', { class: 'cnh-tlh-safe' }, lock.cloneNode(true), HUB_COPY.teamBrowserSafe(it.label))] as Array<Node | null>).filter((n): n is Node => !!n));
