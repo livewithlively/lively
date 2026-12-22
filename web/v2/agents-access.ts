@@ -140,7 +140,7 @@ export function accountTile(o: J, people: J[]): HTMLElement {
       save.disabled = !a || accountKey(a) === cur;
       note.textContent = codex ? '내가 책임자인 에이전트가 내 컴퓨터에서 실행하는 정기 업무에만 쓸 수 있어요. 연결이 끊기거나 한도가 차면 실행을 멈춰요.' : pick.value === OTHER || a?.kind === 'member'
         ? `개인 계정은 계정 주인이 직접 부탁한 일과 직접 만든 정기 업무에만 쓸 수 있어요.${mine ? '' : ' 주인이 허락하기 전에는 돌지 않아요.'} 여럿이 함께 쓰는 에이전트라면 워크스페이스 API 키나 공용 구독을 고르세요.`
-        : a?.kind === 'shared' ? '관리자가 정한 순서대로 써요. 한도가 차거나 로그인이 풀리면 다음 구독으로 이어 가고, 모두 안 되면 멈추고 알려요. Pro · Max · Ultra 구독은 Claude 약관상 여러 사람의 일에 쓸 수 없어요.'
+        : a?.kind === 'shared' ? '관리자가 AI 계정에서 팀용으로 등록한 Claude와 ChatGPT 중 실행 환경에 맞는 구독을 순서대로 써요. 한도가 차거나 로그인이 풀리면 다음 구독으로 이어 가고, 모두 안 되면 멈추고 알려요. Pro · Max · Ultra 구독은 Claude 약관상 여러 사람의 일에 쓸 수 없어요.'
           : '고른 계정을 쓸 수 없게 되면 멈추고 알려요. 다른 계정으로 저절로 넘어가지 않아요.';
     };
     pick.addEventListener('change', paint); person.addEventListener('change', paint);

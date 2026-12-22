@@ -82,6 +82,7 @@ export function codexScheduleArgv(model: string | null, effort: Effort | null): 
 
 export interface RunnerJob {
   codex?: boolean;
+  teamCodex?: boolean;
   id: number;
   /** 콜백 비밀(Bearer) — 판 메모리에만 있다. */
   secret: string;
@@ -264,7 +265,7 @@ let setupError = "";
 if (J.codex) {
   try {
     const servers = J.mcp.mcpServers, live = servers.lively, auth = J.env.LVLY_JOB_CODEX_AUTH;
-    if (!cfgDir || !auth || !live.headers.Authorization || !process.env.LVLY_JOB_DIR) throw Error();
+    if (!cfgDir || !auth || !live.headers.Authorization || (!process.env.LVLY_JOB_DIR && !J.teamCodex)) throw Error();
     const q = JSON.stringify;
     const config = ['cli_auth_credentials_store = "file"', 'forced_login_method = "chatgpt"',
       'developer_instructions = ' + q(J.system || ""), '[mcp_servers.lively]', 'required = true', 'url = ' + q(live.url),

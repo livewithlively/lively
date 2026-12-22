@@ -7,6 +7,7 @@
 //   · Anthropic: 제3자가 사용자를 대신해 Free · Pro · Max 자격으로 요청을 보내는 것을 허용하지 않는다(code.claude.com/docs/en/legal-and-compliance).
 //   · OpenAI: 계정은 만든 사람만 쓴다(help.openai.com/en/articles/10471989).
 //   그래서 주인이 허락해도 «주인이 직접 시킨 일» 과 «주인이 만든 정기 업무» 까지다. 여럿이 부르는 에이전트에는 공용 키나 공용 구독을 지정한다.
+import { linkedSource } from "../ai-runs/plan.js";
 import type { AccountRef, AccountUse, AvailabilityCode, ExecutionAvailability, Requester, RunAccountRef } from "./contract.js";
 import { AUTH_FAIL_RE } from "../agent-jobs/plan.js";
 import { quotaHoldUntil } from "../scheduler/actions/quota-hold.js";
@@ -71,7 +72,7 @@ const READY: ExecutionAvailability = Object.freeze({ available: true, code: "rea
 /** 지금 이 에이전트를 이 요청으로 돌릴 수 있나. 문장에는 주인의 이름 · id 를 싣지 않는다(대화에 다른 사람이 있을 수 있다). */
 export function judgeAccount(f: AccountFacts): ExecutionAvailability {
   if (f.surface === false) return no("executor_off", "이 워크스페이스에는 에이전트를 띄울 자리가 없어요.", { who: "admin", text: "관리자가 에이전트 작업(LIVELY_AGENT_JOBS=docker)을 켭니다" });
-  if (f.account.provider !== "anthropic" && !(f.account.kind === "member" && f.account.provider === "openai")) return no("unsupported", "지금은 이 종류의 계정으로 에이전트를 돌릴 수 없어요.", { who: "admin", text: "관리자가 Claude 계정이나 워크스페이스 API 키를 지정합니다" });
+  if (f.account.provider !== "anthropic" && !(f.account.provider === "openai" && (f.account.kind === "member" || (f.account.kind === "service_seat" && linkedSource(f.account.memberId) === "codex")))) return no("unsupported", "지금은 이 종류의 계정으로 에이전트를 돌릴 수 없어요.", { who: "admin", text: "관리자가 Claude 계정이나 워크스페이스 API 키를 지정합니다" });
   if (f.surface === null) return UNKNOWN;
   const limited = f.limitedUntil !== null && f.now < f.limitedUntil;
   const refused = f.loginFailedAt !== null && f.now - f.loginFailedAt < LOGIN_RETRY_MS;
@@ -83,6 +84,7 @@ export function judgeAccount(f: AccountFacts): ExecutionAvailability {
   }
   if (f.account.kind === "service_seat") {
     if (f.seatOn === null) return UNKNOWN;
+    if (!f.seatOn && linkedSource(f.account.memberId)) return no("login_required", "팀용으로 승격한 연결이 바뀌었어요. 다시 연결하고 승격해 주세요.", SHARED_FIX);
     if (!f.seatOn) return no("consent_required", "이 에이전트의 공용 구독을 지금은 쓸 수 없어요.", { who: "admin", text: "관리자의 승인과 그 계정 주인의 동의가 모두 있어야 합니다" });
     //  공용 구독은 구성원의 요청과 자동화에만 쓴다(앱 AI 실행의 공용 시트와 같은 규칙).
     const r = f.requester;

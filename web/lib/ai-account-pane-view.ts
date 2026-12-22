@@ -32,11 +32,11 @@ export function limitText(until: string | null, now = new Date()): string {
 
 // ── 공용 구독(#6667) — 서버 응답은 GET /api/ui/ai/shared-subscriptions (관리자만) ──
 export const SHARED_BASE = '/api/ui/ai/shared-subscriptions';
-export interface SharedSubscription { id: string; name: string | null; state: 'ok' | 'limit' | 'expired'; until: string | null }
+export interface SharedSubscription { source?: PaneAi; mine?: boolean; id: string; name: string | null; state: 'ok' | 'limit' | 'expired'; until: string | null }
 export interface SharedAgent { key: string; name: string }
 /** agents = 공용 구독으로 도는 에이전트 · basic = 기본 에이전트가 아직 다른 계정이면 그 에이전트(바꾸는 단추가 쓴다). */
 export interface SharedAccounts { items: SharedSubscription[]; agents: SharedAgent[]; basic: (SharedAgent & { version: number }) | null }
-export const sharedName = (x: SharedSubscription, i: number): string => x.name || `구독 ${i + 1}`;
+export const sharedName = (x: SharedSubscription, i: number): string => x.name || (x.source ? `${x.mine ? '내 ' : ''}${x.source === 'codex' ? 'ChatGPT' : 'Claude'}` : `구독 ${i + 1}`);
 /** 지금 쓰는 것 — 앞에서부터 막히지 않은 첫째. 쓰는 에이전트가 없거나 모두 막혔으면 없다(-1). */
 export const sharedInUse = (s: SharedAccounts): number => (s.agents.length ? s.items.findIndex((x) => x.state === 'ok') : -1);
 /** 한 칸 옮긴 차례. 끝을 넘으면 null. */
@@ -49,4 +49,4 @@ export function movedIds(items: readonly SharedSubscription[], at: number, by: -
 /** 새 구독의 이름표 — 서버(ai-runs/plan SHARED_SUBSCRIPTION_ID_RE)와 같은 꼴. 화면이 지어 같은 로그인을 다시 시도해도 하나로 남는다. */
 export const newSharedId = (): string => 'shared-claude-' + Array.from(crypto.getRandomValues(new Uint8Array(4)), (b) => b.toString(16).padStart(2, '0')).join('');
 /** 사용 유의사항(상민 2026-12-21 «조그맣게 표시해 놓자») — 근거: 지식 headless-credential-anthropic-terms-judgment-4423. */
-export const SHARED_CAUTION = 'Claude 약관은 Pro · Max · Ultra 구독으로 여러 사람의 일을 처리하는 것을 허용하지 않습니다. Team · Enterprise도 허용이 분명하지 않고, 어기면 예고 없이 막힐 수 있습니다.';
+export const SHARED_CAUTION = 'Claude 약관은 Pro · Max · Ultra 구독으로 여러 사람의 일을 처리하는 것을 허용하지 않습니다. Team · Enterprise도 허용이 분명하지 않고, 어기면 예고 없이 막힐 수 있습니다. ChatGPT도 계정을 다른 사람과 공유할 수 없습니다. 제공사가 팀 사용을 허용한 경우에만 승격하세요.';
