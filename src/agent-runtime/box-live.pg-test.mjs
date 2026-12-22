@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { itemsPool } from "../../dist/db/client.js";
 import { boxRow } from "../../dist/agent-runtime/box-live.js";
 import { leaving, restoreGate } from "../../dist/agent-runtime/execution-watch.js";
-import { folderHolds, forgetOldFiles } from "../../dist/agent-runtime/transfer-files.js";
+import { filesPlaced, forgetOldFiles } from "../../dist/agent-runtime/transfer-files.js";
 import { purgeSessionLog } from "../../dist/v6/session-log-store.js";
 import { setNodeSessionMap } from "../../dist/sessions/session-state.js";
 
@@ -33,12 +33,17 @@ try {
   const add=async(run,days)=>Number((await itemsPool.query(`INSERT INTO org_execution_files(run_ref,attempt,digest,manifest,created_at) VALUES ($1,'a','d','{}',now()-make_interval(days=>$2)) RETURNING id`,[run,days])).rows[0].id);
   const left=async()=>(await itemsPool.query("SELECT run_ref,id FROM org_execution_files WHERE run_ref LIKE $1 ORDER BY id",[id+"%"])).rows.map(r=>Number(r.id));
   const [live,old,base,recent]=[await add(id,30),await add(id+"-gone",30),await add(id+"-gone",30),await add(id+"-gone",3)];
-  await folderHolds("project/"+id,{kind:"central"},base); await forgetOldFiles(); assert.deepEqual(await left(),[live,base,recent],"도는 세션, 폴더의 기준, 최근 것은 남는다"); assert.ok(old);
+  await itemsPool.query("UPDATE org_execution_files SET folder=$1,seen=jsonb_build_object('central',id) WHERE id=$2",["project/"+id,base]);
+  await filesPlaced({folder:"project/"+id,place:"central",files:base}); await forgetOldFiles(); assert.deepEqual(await left(),[live,base,recent],"도는 세션, 폴더의 기준, 최근 것은 남는다"); assert.ok(old);
   console.log("ok 끝난 지 오래된 세션의 파일 판만 지운다");
   await purgeSessionLog("pc-1",conv,"kim"); assert.deepEqual(await left(),[base,recent],"대화를 완전히 지우면 곁 파일의 사본도 지운다");
   console.log("ok 대화를 완전히 지우면 옮기며 둔 사본도 지운다");
+  // 새 서버가 먼저 뜨고 이관이 뒤따르는 배포에서는 잠깐 이 표들이 없다. 그동안에도 대화는 지워져야 한다. 이름만 잠깐 바꿨다가 되돌린다.
+  const swap=(from,to)=>itemsPool.query(`ALTER TABLE org_execution_files${from} RENAME TO org_execution_files${to}`);
+  await swap("","_pgt"); try { await purgeSessionLog("pc-1",conv+"-2","kim"); } finally { await swap("_pgt",""); }
+  console.log("ok 이관이 끝나기 전에도 대화를 완전히 지울 수 있다");
 } finally {
-  await itemsPool.query("DELETE FROM org_execution_files WHERE run_ref LIKE $1",[id+"%"]); await itemsPool.query("DELETE FROM session_purged WHERE session_id=$1",[conv]);
+  await itemsPool.query("DELETE FROM org_execution_folder WHERE folder=$1",["project/"+id]); await itemsPool.query("DELETE FROM org_execution_files WHERE run_ref LIKE $1",[id+"%"]); await itemsPool.query("DELETE FROM session_purged WHERE session_id=ANY($1)",[[conv,conv+"-2"]]);
   for (const [t,k] of [["org_node_session_map","box_id"],["org_session_conv","box_id"],["org_session_state","id"],["org_execution_transfer","run_ref"]]) await itemsPool.query(`DELETE FROM ${t} WHERE ${k}=$1`,[id]).catch(()=>undefined);
   await itemsPool.end();
 }

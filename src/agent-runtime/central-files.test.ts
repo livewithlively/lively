@@ -19,7 +19,7 @@ const program=(name:string,body:string)=>{ const f=join(dir,name+".cjs"); writeF
 const relay=(at:string,ends:boolean)=>`const [,,slug,who,,...argv]=process.argv; note({at:${JSON.stringify(at)},slug,who,run:argv[0]});
   const c=cp.spawn(argv[0],argv.slice(1),{stdio:["pipe","inherit","inherit"],env:{...process.env,HOME:${JSON.stringify(join(dir,"home"))}}}); process.stdin.pipe(c.stdin,{end:${ends}}); c.on("close",x=>process.exit(x??1));`;
 Object.assign(process.env,{
-  LIVELY_SHARED_DIR:shared, LIVELY_MEMBER_ISOLATION:"1",
+  LIVELY_SHARED_DIR:shared, LIVELY_MEMBER_ISOLATION:"1", LIVELY_HOME:join(dir,"own"), TERMINAL_ROOT_SHARED:shared,
   LIVELY_SESSION_ENSURE:program("ensure",`let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{ const q=JSON.parse(d); note({at:"ensure",...q}); const now=Date.now();
     if (q.seat&&q.seat.op==="capabilities") return console.log(JSON.stringify({container:"none",created:false,seat:{seats:fs.existsSync(${JSON.stringify(join(dir,"left"))}) ? [{session:"box-me-1",attempt:"rest-old"},{session:"box-me-2",attempt:"rest-other"}] : []}}));
     if (q.seat&&q.seat.op==="end") return console.log(JSON.stringify({container:"none",created:false,seat:{state:"gone"}}));
@@ -33,12 +33,14 @@ const root=fileURLToPath(new URL("../..",import.meta.url));
 if (!existsSync(join(root,"dist/workspace-pack.mjs"))) execFileSync(process.execPath,[join(root,"scripts/build-workspace-pack.mjs")]);
 
 // 중앙의 파일 창구를 메모리로 흉내 낸다.
-const blobs=new Map<string,Buffer>(); let manifest:any=null;
+const blobs=new Map<string,Buffer>(), calls:string[]=[]; let manifest:any=null, base:any=null, slow=0;
 const server=http.createServer((q,r)=>{ const parts:Buffer[]=[]; q.on("data",b=>parts.push(b)).on("end",()=>{ const body=Buffer.concat(parts), json=(v:unknown)=>r.end(JSON.stringify(v)), sha=q.url!.split("/").at(-1)!;
   if (q.headers["x-lively-transfer"]!=="ticket") { r.statusCode=401; return r.end(); }
+  if (!/^\/(missing|blob)/.test(q.url!)) calls.push(q.method+" "+q.url);
+  if (q.url==="/placed") return json({ok:true});
   if (q.url==="/missing") return json({missing:JSON.parse(body.toString()).sha256.filter((h:string)=>!blobs.has(h))});
   if (q.url==="/manifest" && q.method==="PUT") { manifest=JSON.parse(body.toString()); return json({ok:true}); }
-  if (q.url==="/manifest") return json({manifest,base:null});
+  if (q.url==="/manifest") return void setTimeout(()=>json({manifest,base}),slow);
   if (q.method==="PUT") { assert.equal(createHash("sha256").update(body).digest("hex"),sha); blobs.set(sha,body); r.statusCode=204; return r.end(); }
   r.end(blobs.get(sha)); }); });
 await new Promise<void>(ok=>server.listen(0,"127.0.0.1",ok)); after(()=>server.close());
@@ -53,10 +55,28 @@ test("떠날 때는 그 세션의 컨테이너 안에서 담는다",async()=>{
 });
 
 test("올 때는 예약한 자리의 컨테이너를 그 시도로 먼저 열고, 그 안에서 푼다",async()=>{
-  rmSync(join(shared,"project"),{recursive:true}); rmSync(log); const r=await ask("pull","a2"); assert.equal(r.ok,true,JSON.stringify(r)); assert.equal(readFileSync(join(shared,"project/7/app/a.txt"),"utf8"),"내용");
+  rmSync(join(shared,"project"),{recursive:true}); rmSync(log); calls.length=0; const r=await ask("pull","a2",{need:{cpus:2,memMb:2048}}); assert.equal(r.ok,true,JSON.stringify(r)); assert.equal(readFileSync(join(shared,"project/7/app/a.txt"),"utf8"),"내용");
   const [asked,made]=said().filter(x=>x.at==="ensure"); assert.deepEqual([asked.seat.op,asked.seat.attempt,asked.noCreate],["reserve","a2",true]);
+  assert.deepEqual(asked.seat.need,{cpus:2,memMb:2048},"옮기기로 할 때와 같은 조건으로 예약한다"); assert.deepEqual(calls,["GET /manifest","PUT /placed"],"다 놓았다고 알린다");
   assert.deepEqual([made.sessionId,made.attempt,made.seat.reservation,made.osUser,made.cwd,made.tmux],["box-me-1","a2","rs.a.a2","box_me",join(shared,"project/7/app"),"inside"]);
   const steps=said().map(x=>x.at+(x.run==="node"?"*":"")); assert.ok(steps.lastIndexOf("ensure")<steps.indexOf("세션*"),"컨테이너를 연 다음에 푼다");
+});
+
+test("이어받을 때 겹친 파일은 여기 것을 두고 새 판을 따로 둔다. 어느 계정으로 풀어도 같다",async()=>{
+  const at=(p:string)=>p ? join(shared,"project/7",p) : join(shared,"project/7"), read=(p:string)=>existsSync(at(p)) ? readFileSync(at(p),"utf8") : null, {ownFiles}=await import("../node/workspace-jobs.js"), {resolveRootPath}=await import("../terminal/profiles.js");
+  assert.equal((await resolveRootPath({userId:"me"} as never,"shared","project/7",null)).abs,at(""),"시험 폴더 밖에는 쓰지 않는다");
+  const own=(o:object)=>withTenant({id:"00000000-0000-0000-0000-000000000001",slug:"acme"},()=>ownFiles({action:"pull",rootKey:"shared",subpath:"project/7",cwd:"project/7/app",session:"box-me-1",attempt:"a6",owner:"me",user:{userId:"me"},url,headers:{"x-lively-transfer":"ticket"},repos:{},...o}));
+  for (const [i,pull] of [(o:object)=>ask("pull","a6",o),own].entries()) {
+    writeFileSync(at("app/a.txt"),"여기서 고침"); const stop=await pull({}); assert.deepEqual([stop.ok,stop.code,stop.conflicts],[false,"conflict",["app/a.txt"]]); assert.equal(read("app/a.txt"),"여기서 고침");
+    calls.length=0; const aside="이어받은 파일 "+i, r=await pull({aside}); assert.deepEqual([r.ok,r.aside],[true,["app/a.txt"]],JSON.stringify(r));
+    assert.deepEqual([read("app/a.txt"),read(aside+"/app/a.txt")],["여기서 고침","내용"]); assert.equal(calls.at(-1),"PUT /placed");
+  }
+});
+
+test("한 폴더로 여럿이 한꺼번에 와도 앞 판을 다 놓은 다음에 뒤 판의 기준을 묻는다",async()=>{
+  rmSync(join(shared,"project"),{recursive:true}); calls.length=0; slow=250;
+  const all=await Promise.all(["b1","b2","b3"].map(a=>ask("pull",a,{session:"box-me-"+a}))); slow=0; assert.ok(all.every(r=>r.ok),JSON.stringify(all));
+  assert.deepEqual(calls,Array(3).fill(["GET /manifest","PUT /placed"]).flat());
 });
 
 test("하네스를 꺼 둔 세션은 담는 동안만 컨테이너를 열고, 담다가 실패해도 거둔다",async()=>{

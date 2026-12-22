@@ -4,6 +4,7 @@ import path from "node:path";
 import type { LivelyUser } from "../context.js";
 import { ensureProvisionBase, sharedRepoPath, type RepoProvisionAuth } from "../project/project-provision.js";
 import { resolveRootPath } from "../terminal/profiles.js";
+import { createKeyedSerializer } from "../terminal/restore-adopt.js";
 import { execDir } from "./exec-record.js";
 import { runPackJob } from "./workspace-pack-job.js";
 
@@ -12,6 +13,12 @@ interface Job { state:"running"|"done"|"failed"; result?:Reply; code?:string; at
 const jobs=new Map<string,Job>();
 const KEEP_MS=60*60_000;
 const str=(v:unknown)=>typeof v==="string"?v:"";
+
+// 컴퓨터 하나가 끊기면 한 폴더를 함께 쓰던 세션들이 한꺼번에 이어받는다. 앞 판을 놓았다고 적은 다음에 뒤 판의 기준을 물어야,
+// 늦게 닿은 옛 판이 더 새 파일을 덮지 않는다.
+const pulls=createKeyedSerializer();
+/** 한 폴더에는 한 번에 하나만 푼다. */
+export const oneAtATime=<T>(folder:string,work:()=>Promise<T>)=>pulls.run(folder,work);
 
 type Work=(a:Reply)=>Promise<Reply>;
 /** 이 프로세스의 계정으로 돌린다. */
@@ -28,7 +35,7 @@ export async function ownFiles(a:Reply):Promise<Reply> {
     const got=await ensureProvisionBase(r.name,user.userId??null,r.inject);
     if (got.status!=="error") repos[at]=sharedRepoPath(r.name);
   }
-  return runPackJob({op:"pull",...base,repos});
+  return oneAtATime(root,()=>runPackJob({op:"pull",...base,repos,aside:a.aside}));
 }
 
 export async function runPack(op:"files"|"filesStatus",a:Reply,work:Work=ownFiles):Promise<Reply> {

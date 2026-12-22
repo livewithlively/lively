@@ -3,7 +3,7 @@ import express from "express";
 import { pipeline } from "node:stream/promises";
 import { HttpError } from "../http-error.js";
 import { wrap } from "../http/rest-util.js";
-import { BLOB_MAX, blobFor, manifestFor, missingBlobs, openTicket, putBlob, saveManifest, TICKET_HEADER } from "./transfer-files.js";
+import { BLOB_MAX, blobFor, filesPlaced, manifestFor, missingBlobs, openTicket, putBlob, saveManifest, TICKET_HEADER } from "./transfer-files.js";
 
 export const TRANSFER_FILES_PATH="/api/ui/transfer/files";
 export function registerTransferFiles(app:express.Express) {
@@ -30,6 +30,10 @@ export function registerTransferFiles(app:express.Express) {
     const m=await manifestFor(await ticket(req,"pull"));
     if (!m) throw new HttpError(404,"옮길 작업 폴더가 없습니다");
     res.json(m);
+  }));
+  app.put(at+"/placed",wrap(async (req,res)=>{
+    await filesPlaced(await ticket(req,"pull"));
+    res.json({ok:true});
   }));
   app.get(at+"/blob/:sha",wrap(async (req,res)=>{
     const b=await blobFor(await ticket(req,"pull"),String(req.params.sha));

@@ -128,7 +128,7 @@ export function execSeat(h:SeatHost,dir=execDir()) {
       const lease=firstLease(a);
       if (late(lease)) return {value:{ok:false,code:"late",...at()}};
       if (lease!==null && !await lend(session,attempt,lease,Number(a.from))) return {value:{ok:false,code:"expired",...at()}};
-      return {next:{...base,attempt,procs:roots,leaseUntil:lease===null?null:Math.max(base.leaseUntil??0,lease)},value:{ok:true,...at()}};
+      return {next:{...base,attempt,procs:roots,ended:base.ended?.filter(x=>x!==attempt),leaseUntil:lease===null?null:Math.max(base.leaseUntil??0,lease)},value:{ok:true,...at()}};
     },dir);
   }
 
@@ -274,6 +274,7 @@ export function execSeat(h:SeatHost,dir=execDir()) {
     return withRecord<Answer>(session,async r=>{
       const base=r??blankRecord(session,str(a.run)||session);
       if (base.retired.includes(attempt)) return {value:{state:"refused",code:"retired"}};
+      if (base.ended?.includes(attempt)) return {value:{state:"refused",code:"ended"}};
       const up=await h.panes(session), lease=firstLease(a);
       if (up===null) return {value:{state:"unknown",code:"no-tmux"}};
       if (up.length) {
@@ -323,8 +324,9 @@ export function execSeat(h:SeatHost,dir=execDir()) {
     const mine=await Promise.all((await listRecords(dir)).map(async r=>{
       if (!r.attempt && r.procs.length) await finishStop(r).catch(()=>undefined);
       if (!r.attempt || (r.leaseUntil===null && r.frozen!=="move" && !r.parked)) return [];
-      // 스스로 끝난 세션(사람이 닫음, 재부팅)의 임대는 더 청하지 않는다. 하던 일이 있었으면 중앙이 이어받는다.
-      if (r.procs.length && await h.gone(r.session).catch(()=>false)) { await retire(r.session,r.attempt).catch(()=>undefined); return []; }
+      // 스스로 끝난 세션(쉬느라 끔, 사람이 닫음, 재부팅)의 임대는 더 청하지 않는다. 하던 일이 있었으면 중앙이 이어받는다.
+      // 폐기한 것은 아니다. 원문과 파일이 여기 있으므로 다른 컴퓨터로 옮길 때 그대로 잰다.
+      if (r.procs.length && await h.gone(r.session).catch(()=>false)) { await lapse(r.session,r.attempt).catch(()=>undefined); return []; }
       return [{run:r.run,attempt:r.attempt}];
     }));
     return mine.flat();
@@ -338,8 +340,8 @@ export function execSeat(h:SeatHost,dir=execDir()) {
     if (other || await killSessionProcs(r.session,r.procs,await h.mux())) await cleared(r.session);
   }
   const cleared=(session:string)=>withRecord(session,async now=>({value:0,next:now && !now.attempt ? {...now,procs:[]} : undefined}),dir);
-  const retire=(session:string,attempt:string)=>withRecord(session,async r=>({value:0,
-    next:r?.attempt===attempt ? {...r,attempt:null,procs:[],leaseUntil:null,frozen:null,frozenAt:null,parked:undefined,retired:[...r.retired.filter(x=>x!==attempt),attempt]} : undefined}),dir);
+  const lapse=(session:string,attempt:string)=>withRecord(session,async r=>({value:0,
+    next:r?.attempt===attempt ? {...r,attempt:null,procs:[],leaseUntil:null,frozen:null,frozenAt:null,parked:undefined,ended:[...(r.ended??[]).filter(x=>x!==attempt),attempt]} : undefined}),dir);
   /**
    * 게이트웨이의 답. ok는 아직 이 컴퓨터의 시도다: 임대를 늘리고 멈춘 것을 잇는다. gone은 다른 자리가 맡았다: 폐기하고 끝낸다.
    * free는 더는 중앙이 이어받을 세션이 아니다: 임대를 풀고 그대로 둔다. hold는 옮기는 중이다: 재려고 멈춘 것을 풀지 않는다.

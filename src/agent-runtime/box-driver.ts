@@ -8,7 +8,7 @@ import { appendSessionLog, moveSessionLogKey, readSessionLog, sessionLogWatermar
 import { captureConfirmed, type TurnReceipt, type VerifiedTurn } from "./transfer-checkpoint.js";
 import { sha256 } from "./transfer-artifacts.js";
 import { banLease, dropLease, grantLease, lastConfirmed, leaseOf, leaseSpent, saveConfirmed } from "./execution-lease.js";
-import { blobFor, closeTicket, filesByDigest, folderHolds, issueTicket, latestFiles, missingBlobs, openTicket, putBlob, attachSide,
+import { blobFor, closeTicket, filesByDigest, issueTicket, latestFiles, missingBlobs, openTicket, putBlob, attachSide,
   type FilesVersion, type SideEntry } from "./transfer-files.js";
 import type { SeatCall } from "./execution-target.js";
 import type { PortableExecution } from "./portable-transfer.js";
@@ -212,11 +212,10 @@ export function boxDriver(d:BoxDeps) {
     if (!want || !root) return !m.checkpoint || m.checkpoint.files===NO_FILES ? {project:row.project_id,digest:NO_FILES} : null;
     // 사람이 고른 이동이면 겹친 파일을 사람이 정리하게 두고 옮기지 않는다. 끊긴 자리를 이어받을 때는 기다릴 사람이 없다. 여기 것을 지키고 세션의 것은 따로 둔다.
     const seat=d.seat(m.to.place), aside=m.lost ? asideFolder(m.created) : null;
-    const r=await files(seat,m.to.place,{action:"pull",...root,...ref(m.to),cwd:row.subpath,...(aside ? {aside} : {}),
+    const r=await files(seat,m.to.place,{action:"pull",...root,...ref(m.to),need:needOf(m.request),cwd:row.subpath,...(aside ? {aside} : {}),
       user:{userId:row.owner},repos:await d.repos(m.from.run,want.digest,row.owner,m.to.place)},await issueTicket(m.to,"pull",{files:want.id,folder:root.subpath}));
     if (r.ok!==true) throw new Hold(r.code==="conflict"?"file-conflict":r.code==="no-room"?"no-room":"files",
       {code:r.code,...(r.path?{path:r.path}:{}),...(r.conflicts?{conflicts:(r.conflicts as string[]).slice(0,20)}:{})});
-    if (r.digest===want.digest) await folderHolds(root.subpath,m.to.place,want.id);
     if (r.aside?.length) await note(m.id,{aside:{folder:aside,count:r.aside.length,files:r.aside.slice(0,20)}});
     return {project:row.project_id,digest:String(r.digest)};
   }
@@ -228,9 +227,11 @@ export function boxDriver(d:BoxDeps) {
     if (r.ok!==true) throw new Hold("place-transcript",{code:r.code});
   }
 
+  // 같은 시도의 예약은 언제나 같은 조건으로 청한다. 다르면 자리가 거절한다.
+  const needOf=(q:MoveRequest)=>({cpus:q.cpus??0,memMb:q.memMb??0});
   // 뜰 자리의 메모리를 미리 잡는다. 같은 시도로 다시 부르면 같은 번호를 주고 기한만 늘린다. 답의 시각은 그 컴퓨터의 것이다.
   const take=(to:Attempt,need:MoveRequest)=>d.seat(to.place)("reserve",{attempt:to.attempt,session:to.run,
-    need:{cpus:need.cpus??0,memMb:need.memMb??0},ttlMs:RESERVE_MS}).catch(()=>null);
+    need:needOf(need),ttlMs:RESERVE_MS}).catch(()=>null);
 
   async function resume(m:Transfer,turn:VerifiedTurn):Promise<"running"|"unknown"|"refused"> {
     const row=await d.row(m.from.run), to=m.to, seat=d.seat(to.place);

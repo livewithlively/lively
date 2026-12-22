@@ -145,7 +145,9 @@ test("스스로 끝난 세션은 더 청하지 않고, 같은 시도로 다시 �
   const w=await world(t); await w.begin("a1"); await w.seat.stop({...w.ref("없는시도")}); assert.ok(w.alive());
   const pids=await sessionProcs(w.id,(await w.record())!.procs); for (const p of pids) try { process.kill(p,"SIGKILL"); } catch { /* 짧은 자식은 그 사이 끝난다 */ } while (w.alive()) await wait(20);
   assert.deepEqual(await w.seat.leaseAsk(),[]); const r=(await w.record())!; assert.deepEqual([r.attempt,r.leaseUntil],[null,null]);
-  assert.deepEqual(await w.begin("a1"),{state:"refused",code:"retired"});
+  assert.deepEqual(await w.begin("a1"),{state:"refused",code:"ended"});
+  // 원문은 여기 있다. 쉬느라 끈 지 오래된 세션도 다른 컴퓨터로 옮길 수 있어야 한다.
+  const rest=await w.seat.prepareTransfer(w.ref("a1")); assert.deepEqual([rest.ok,rest.rest],[true,true]); assert.deepEqual(await w.seat.stop(w.ref("a1")),{state:"gone"}); assert.equal((await w.seat.prepareTransfer(w.ref("a1"))).code,"gone","떠난 다음에는 재지 않는다");
 });
 
 test("대화 곁의 자리 밖은 읽지도 쓰지도 못하고, 조각은 순서와 지문이 맞아야 놓인다",posix,async t=>{

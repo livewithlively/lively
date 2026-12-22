@@ -6,6 +6,7 @@ import type { LivelyUser } from "../context.js";
 import { gatewayCapability } from "../sessions/gateway-capabilities.js";
 import { tenantSlug } from "../terminal/catalog.js";
 import { endSeat, reserveSeat, seatCapabilities, type SeatLimits } from "../terminal/local-seats.js";
+import { oneAtATime } from "../node/workspace-jobs.js";
 import { resolveRootPath } from "../terminal/profiles.js";
 import { ensureSessionContainerViaRelay, sessionEnsureArgv, tmuxInSessionContainer } from "../terminal/session-tmux.js";
 import { memberMkdir, nodeJsonAt } from "../terminal/terminal-member-fs.js";
@@ -58,7 +59,8 @@ export async function memberFiles(a:Args,osUser:string,o:{limits?:SeatLimits;mem
     // 등록된 저장소는 그 사람의 git 자격으로 받는다. 세션을 만들 때와 같은 준비다.
     await prepareMemberHome(user,{osUser,sessionId:session});
   }
-  const input={op:pull?"pull":"push",root,url:a.url,headers:a.headers,session,cwd,...(pull?{clones:a.repos}:{origins:a.origins})};
-  try { return await nodeJsonAt({osUser,sessionId:inside?session:null},LOADER,{code:await code(),input},{timeoutMs:JOB_MS}); }
+  const input={op:pull?"pull":"push",root,url:a.url,headers:a.headers,session,cwd,...(pull?{clones:a.repos,aside:a.aside}:{origins:a.origins})};
+  const run=async():Promise<Record<string,unknown>>=>nodeJsonAt({osUser,sessionId:inside?session:null},LOADER,{code:await code(),input},{timeoutMs:JOB_MS});
+  try { return await (pull ? oneAtATime((tenantSlug()??"")+"|"+root,run) : run()); }
   finally { await close?.(); }
 }

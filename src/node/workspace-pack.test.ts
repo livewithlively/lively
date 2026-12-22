@@ -400,6 +400,15 @@ test("개수와 크기 한도를 지킨다",async t=>{
   await assert.rejects(w.pack(c,{limits:{totalBytes:9}}),code("too-large"));
 });
 
+test("너무 커졌거나 링크로 바뀌어 보내지 않은 것을 저쪽에서 지우지 않는다",async t=>{
+  const w=await world(t), a=await w.machine("a"), b=await w.machine("b"), limits={fileBytes:9};
+  await put(a.root,{"기록":"12345","자료/하나":"1","자료/둘":"2","지울 것":"x"}); const p1=await w.pack(a,{limits}); await w.move(p1,b,null,{limits});
+  await put(a.root,{"기록":"1234567890","지울 것":null,"자료/하나":null,"자료/둘":null}); await rm(join(a.root,"자료"),{recursive:true,force:true}); await symlink(w.dir,join(a.root,"자료"));
+  const p2=await w.pack(a,{limits}); assert.deepEqual(reasons(p2.manifest),["기록 too-large","자료 link"]);
+  const r=await w.apply(b,p2,p1,{limits}); assert.deepEqual([r.placed,r.conflicts,r.kept],[true,[],["기록","자료/둘","자료/하나"]]);
+  assert.deepEqual([await read(b.root,"기록"),await read(b.root,"자료/하나"),existsSync(join(b.root,"지울 것"))],["12345","1",false]);
+});
+
 test("하위 모듈·안에 든 다른 저장소·LFS·git에 숨긴 수정은 이유를 적고 내용은 뺀다",async t=>{
   const pointer=(s:string)=>"version https://git-lfs.github.com/spec/v1\noid sha256:"+sha(s)+"\nsize "+Buffer.byteLength(s)+"\n";
   const w=await world(t,{...SEED,".gitattributes":"*.psd filter=lfs\n*.enc filter=vault\n","same.psd":pointer("그림"),"changed.psd":pointer("그림"),"plan.enc":"암호문\n","hide.txt":"h\n","skip.txt":"s\n"});
@@ -541,6 +550,11 @@ test("저쪽이 손대지 않은 것은 여기서 고친 채로 두고, 나머�
   assert.deepEqual([done.conflicts,done.kept,done.placed,done.digest===next.manifest.digest],[[],["그대로","다른"],true,false]);
   assert.deepEqual(await Promise.all([read(b.root,"그대로"),read(b.root,"바뀜"),read(b.root,"여기만"),read(b.root,"다른/o"),read(rb,"n.txt")]),["여기서 고침","2","x","여기서 고침","2"]);
   assert.equal(existsSync(join(b.root,"지움")),false);
+  // 여기서 지운 파일은 저쪽이 손대지 않았으면 되살리지 않는다. 폴더를 통째로 비웠으면 지운 것으로 보지 않고 다시 놓는다.
+  await put(a.root,{"둘":"2","셋":"3"}); const more=await w.pack(a); await w.apply(b,more,next); await put(b.root,{"둘":null});
+  const again=await w.apply(b,more,more); assert.deepEqual([again.kept.includes("둘"),again.placed,existsSync(join(b.root,"둘"))],[true,true,false]);
+  await put(b.root,{"그대로":null,"바뀜":null,"셋":null}); assert.equal((await w.apply(b,more,more)).placed,true); assert.deepEqual([await read(b.root,"둘"),await read(b.root,"셋")],["2","3"]);
+  await put(b.root,{"그대로":"여기서 고침"});
   // 받은 뒤 저쪽이 고치면 그때는 양쪽이 고친 것이다.
   await put(a.root,{"그대로":"저쪽도 고침"});
   assert.deepEqual((await w.apply(b,await w.pack(a),next)).conflicts,["그대로"]);
@@ -727,6 +741,8 @@ test("여기에만 있는 파일 때문에 판이 달라도 지난번에 받은 
     await put(m.root,{"h":"1"});
     assert.deepEqual((await w.apply(m,p2)).conflicts,[]);
     assert.deepEqual([await read(m.root,"f"),existsSync(join(m.root,"g")),await rev(join(m.root,"repo")),existsSync(join(m.root,"여기만"))],["2",false,await rev(ra),true]);
+    // 사람이 앞 판의 내용으로 되돌린 것은 그 사람이 고친 것이다. 놓기 전에 있던 내용이라고 덮지 않는다.
+    await put(m.root,{"f":"1"}); assert.deepEqual((await w.apply(m,p2)).conflicts,["f"]); await put(m.root,{"f":"2"});
     // 같은 판을 거듭 받아도 기록이 불어나지 않는다.
     const size=async()=>(await read(m.root,".lively/workspace-pack.json")).length, again=async()=>{ await w.apply(m,p2); return size(); }; assert.equal(await again(),await again());
     await put(m.root,{"여기만":null});
@@ -1057,7 +1073,7 @@ const headers={authorization:"Bearer tok-secret-1"};
 const named=(m:unknown)=>{ const {files,repos}=m as WorkspaceManifest; return new Set([...files,...repos.flatMap(r=>[r.bundle,r.whole])].flatMap(x=>x ? [x.sha256] : [])); };
 async function central(t:TestContext) {
   const blobs=new Map<string,Buffer>(), log:string[]=[];
-  const s={blobs,log,url:"",manifest:null as unknown,base:null as unknown,fault:(_req:http.IncomingMessage,_res:http.ServerResponse):boolean=>false};
+  const s={blobs,log,url:"",manifest:null as unknown,base:null as unknown,placed:0,fault:(_req:http.IncomingMessage,_res:http.ServerResponse):boolean=>false};
   const server=http.createServer(async(req,res)=>{
     const parts:Buffer[]=[];
     try { for await (const b of req) parts.push(b as Buffer); } catch { return; }
@@ -1066,6 +1082,7 @@ async function central(t:TestContext) {
     if (s.fault(req,res)) return;
     if (req.headers.authorization!==headers.authorization) return void res.writeHead(401).end();
     const json=(v:unknown)=>void res.writeHead(200,{"content-type":"application/json"}).end(JSON.stringify(v));
+    if (kind==="placed") { s.placed++; return json({ok:true}); }
     if (kind==="missing") return json({missing:(JSON.parse(body.toString()).sha256 as string[]).filter(x=>!blobs.has(x))});
     if (kind==="manifest") { if (req.method==="GET") return json({manifest:s.manifest,base:s.base}); const m=JSON.parse(body.toString()) as unknown; if ([...named(m)].some(x=>!blobs.has(x))) return void res.writeHead(409).end(); s.manifest=m; return json({}); }
     if (req.method==="GET") return void res.writeHead(blobs.has(id) && named(s.manifest).has(id) ? 200 : 404).end(blobs.get(id));
@@ -1096,7 +1113,7 @@ test("서버를 거쳐 보내고 받는다. 바뀐 것이 없으면 내용을 �
   // 받을 것이 없으면 블롭도 받지 않고, 이쪽 폴더를 다시 읽거나 쓰지도 않는다.
   const cached={...pull(b),cacheFile:join(b.dir,"hash.json")}; await runPackJob(cached); s.log.length=0;
   const reread=await tapped((op,[path])=>{ if (["open","writeFile","rename"].includes(op)) assert.ok(!String(path).startsWith(b.root),op+" "+path); },()=>runPackJob(cached));
-  assert.deepEqual([reread.ok,s.log],[true,["GET manifest"]],JSON.stringify(reread));
+  assert.deepEqual([reread.ok,s.log],[true,["GET manifest","PUT placed"]],JSON.stringify(reread));
   s.base=s.manifest; await put(r,{"y":"3"}); await runPackJob({...push,origins:[]}); await put(b.root,{"repo/y":"여기서 고침"});
   assert.deepEqual(await runPackJob(pull(b)),{ok:false,code:"conflict",conflicts:["repo"]});
   // 받는 쪽에 등록되지 않은 저장소는 묶음만으로 만든다.
@@ -1152,6 +1169,7 @@ test("중앙 안에서는 주소 없이 함수로 바로 주고받는다",async 
     json:async(method,path,body)=>{
       log.push(method+" "+path);
       if (path==="/missing") return {missing:(body as {sha256:string[]}).sha256.filter(id=>!blobs.has(id))};
+      if (path==="/placed") return {ok:true};
       if (method==="GET") return manifest===null ? null : {manifest,base:null};
       manifest=body; return {ok:true};
     },
@@ -1163,7 +1181,7 @@ test("중앙 안에서는 주소 없이 함수로 바로 주고받는다",async 
   assert.deepEqual([(await pull(b)).code,closed],["no-manifest",1]);
   const one=await runPackJob(push), got=await pull(b);
   assert.deepEqual([one.ok,one.bytesSent,got.ok,got.digest],[true,[...blobs.values()].reduce((n,x)=>n+x.length,0),true,one.digest],JSON.stringify([one,got]));
-  assert.deepEqual([log,closed],[["GET /manifest","POST /missing","PUT /manifest","GET /manifest"],3]);
+  assert.deepEqual([log,closed],[["GET /manifest","POST /missing","PUT /manifest","GET /manifest","PUT /placed"],3]);
   assert.deepEqual(await view(join(b.root,"repo")),await view(r));
   // 거절과 깨진 내용은 HTTP로 받을 때와 같은 꼴로 답한다.
   const no=await runPackJob({...push,api:{...api,json:async()=>{ throw Object.assign(Error("표가 끝났습니다"),{status:401}); }}}); assert.deepEqual([no.ok,no.code,no.status],[false,"http",401]);

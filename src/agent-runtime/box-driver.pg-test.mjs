@@ -11,7 +11,7 @@ import { sha256, versionOf } from "../../dist/agent-runtime/transfer-artifacts.j
 import { bindTransferBackend, cancelTransfer, placeStatus, recoverTransfers, requestRespec, requestTransfer, takeOver, transferAtBoundary } from "../../dist/agent-runtime/transfer-control.js";
 import { attemptCanWrite, askedSessionEffect, beginSessionEffect, closeTurnEffects, departures, endSessionEffect, inputClosed, lastTransfer, movedRuns, replayedEffects, transferJournal } from "../../dist/agent-runtime/turn-transfer-store.js";
 import { grantLease, lastConfirmed, leaseOf, noteLease, overdueLeases, renewLeases } from "../../dist/agent-runtime/execution-lease.js";
-import { blobFor, issueTicket, localFiles, manifestFor, openTicket, putBlob, saveManifest } from "../../dist/agent-runtime/transfer-files.js";
+import { blobFor, filesPlaced, issueTicket, localFiles, manifestFor, openTicket, putBlob, saveManifest } from "../../dist/agent-runtime/transfer-files.js";
 import { currentWorkspaceId } from "../../dist/agent-runtime/ports.js";
 import { sideDigest } from "../../dist/node/exec-seat.js";
 import { seatCall } from "../../dist/agent-runtime/execution-target.js";
@@ -81,6 +81,7 @@ class Computer {
         if (conflicts.length && !a.aside) return {state:"done",result:{ok:false,code:"conflict",conflicts}};
         for (const f of base?.files??[]) if (!manifest.files.some(x=>x.path===f.path)) this.disk.delete(f.path);
         for (const f of manifest.files.filter(f=>!kept.has(f.path)).map(f=>conflicts.includes(f.path)?{...f,path:a.aside+"/"+f.path}:f)) { const b=await blobFor(t,f.sha256), parts=[]; for await (const x of b.stream) parts.push(x); this.disk.set(f.path,Buffer.concat(parts).toString()); }
+        await filesPlaced(t);
         return {state:"done",result:{ok:true,digest:manifest.digest,...(conflicts.length?{aside:conflicts}:{})}};
       }
     }
@@ -90,7 +91,7 @@ class Computer {
 
 async function world(o={}) {
   const id="box-pgt-"+randomUUID().slice(0,8), conv=randomUUID(), owner="pgt-mover";
-  const central=new Computer({kind:"central"},"central"), mac=new Computer({kind:"node",id:"pgt-mac"},"mac"), pc=new Computer({kind:"node",id:"pgt-pc"},"pc");
+  const {central,mac,pc}=o.with ?? {central:new Computer({kind:"central"},"central"),mac:new Computer({kind:"node",id:"pgt-mac"},"mac"),pc:new Computer({kind:"node",id:"pgt-pc"},"pc")};
   const all=[central,mac,pc], at=p=>p.kind==="central"?central:all.find(c=>c.place.id===p.id);
   made.push({id,conv});
   const start=o.at??central, text=turn(conv,"처음 부탁","처음 답");
@@ -99,8 +100,8 @@ async function world(o={}) {
   const here=o.at==="mac"?mac:central;
   if (here===mac) await sql("UPDATE org_session_state SET node_id='pgt-mac' WHERE id=$1",[id]);
   here.sessions.set(id,{attempt:null,text,side:[],sideBytes:new Map()}); here.homes.set(id,text);
-  here.disk.set("notes.md","첫 판");
-  const delivered=[], phases={idle:true}, deny=new Set();
+  if (!o.with) here.disk.set("notes.md","첫 판");
+  const delivered=[], phases=o.with?.phases ?? {idle:true}, deny=new Set();
   const driver=boxDriver({
     now:Date.now, seat:p=>seatCall(at(p).call), online:p=>at(p).online, sleep:async()=>{},
     row:async sid=>{ const r=await one(itemsPool,`SELECT id,owner,harness,node_id,claude_session_id AS conversation,transcript_path,project_id,root_key,subpath,dir,kind,incognito,
@@ -116,7 +117,7 @@ async function world(o={}) {
   const backend={...portableTransferBackend(driver),idle:async()=>phases.idle,pendingWork:async()=>!phases.idle,placeName:async p=>at(p).name};
   bindTransferBackend(ws=>ws===currentWorkspaceId()?backend:null);
   const go=(c,extra={})=>requestTransfer(id,undefined,owner,{reason:"시험",remaining:"이어서",tools:[],chosen:true,destination:c.place,...extra});
-  const until=async(ok,what)=>{ for(let i=0;i<200;i++){ if(await ok()) return; await new Promise(r=>setTimeout(r,25)); } assert.fail("기다린 상태가 오지 않는다: "+what); };
+  const until=async(ok,what)=>{ for(let i=0;i<200;i++){ if(await ok()) return; await new Promise(r=>setTimeout(r,25)); } const m=await lastTransfer(id); assert.fail("기다린 상태가 오지 않는다: "+what+" "+JSON.stringify([m?.stage,m?.note])); };
   const stage=async()=>(await lastTransfer(id))?.stage;
   const where=()=>all.filter(c=>c.alive(id)).map(c=>c.name);
   return {id,conv,owner,central,mac,pc,all,driver,backend,phases,deny,delivered,go,until,stage,where,
@@ -126,6 +127,9 @@ async function world(o={}) {
     say:async(t,status="delivered")=>Number((await one(itemsPool,`INSERT INTO org_session_outbox(session_id,seq,text,status) VALUES ($1,COALESCE((SELECT MAX(seq) FROM org_session_outbox WHERE session_id=$1),0)+1,$2,$3) RETURNING id`,[id,t,status])).id),
     inbox:async()=>(await q(itemsPool,"SELECT text,status FROM org_session_outbox WHERE session_id=$1 ORDER BY seq,id",[id])).map(r=>[r.status,r.text])};
 }
+
+/** 같은 컴퓨터들의 같은 폴더를 쓰는 다른 세션. */
+const beside=async(w,o={})=>world({...o,with:w,folder:(await one(itemsPool,"SELECT subpath FROM org_session_state WHERE id=$1",[w.id])).subpath});
 
 const cases={
   "쉬는 세션을 고르면 곧바로 옮기고, 세 자리를 돌아 중앙으로 와도 같은 대화와 파일이다":async()=>{
@@ -201,9 +205,44 @@ const cases={
   },
   "다른 번호로 다시 연 세션도 그 폴더가 마지막으로 합의한 판을 기준으로 돌아온다":async()=>{
     const w=await world(); await w.go(w.mac); await w.until(async()=>await w.stage()==="running","맥에서 재개"); w.mac.disk.set("notes.md","맥이 고침");
-    const folder=(await one(itemsPool,"SELECT subpath FROM org_session_state WHERE id=$1",[w.id])).subpath, v=await world({at:"mac",folder}); v.central.disk=w.central.disk; v.mac.disk=w.mac.disk;
+    const v=await beside(w,{at:"mac"});
     w.central.disk.set("남이 올린 파일","x"); await v.go(v.central); await v.until(async()=>await v.stage()==="running","중앙에서 재개");
     assert.deepEqual([v.central.disk.get("notes.md"),v.central.disk.get("남이 올린 파일")],["맥이 고침","x"]);
+  },
+  "한 폴더의 다른 세션이 올려 둔 판을 합의한 것으로 보고 받는 쪽의 수정을 덮거나 지우지 않는다":async()=>{
+    const w=await world(); w.central.disk.set("공용","1"); await w.go(w.mac); await w.until(async()=>await w.stage()==="running","맥에서 재개");
+    // 맥에서 고친 것을 확정해 두었다. 중앙은 이 판을 받은 적이 없다.
+    w.mac.disk.set("notes.md","맥이 고침"); w.mac.disk.set("새 파일","맥이 만듦"); w.mac.type(w.id,turn(w.conv,"고쳐","고쳤다")); assert.equal(await w.driver.confirm(w.id),"confirmed");
+    const v=await beside(w); await v.go(v.mac); await v.until(async()=>await v.stage()==="running","옆 세션도 맥에서 재개");
+    assert.deepEqual([w.mac.disk.get("notes.md"),w.mac.disk.get("새 파일")],["맥이 고침","맥이 만듦"]);
+    // 반대쪽도 같다. 중앙에서 고쳐 올린 뒤에 맥의 판이 와도, 맥이 손대지 않은 파일은 중앙의 것을 둔다.
+    w.central.disk.set("공용","중앙이 고침"); const u=await beside(w); await u.go(u.pc); await u.until(async()=>await u.stage()==="running","옆 세션은 윈도우에서 재개");
+    await w.go(w.central); await w.until(async()=>w.where()[0]==="central","중앙에서 재개");
+    assert.deepEqual(["notes.md","새 파일","공용"].map(f=>w.central.disk.get(f)),["맥이 고침","맥이 만듦","중앙이 고침"]);
+  },
+  "여러 컴퓨터를 거쳐 돌아와도 처음 나눠 가진 판을 기준으로 양쪽의 수정을 합친다":async()=>{
+    const w=await world(); w.central.disk.set("공용","1"); for (const c of [w.mac,w.pc]) { assert.equal((await w.go(c)).status,"reserved"); await w.until(async()=>w.where()[0]===c.name && await w.stage()==="running",c.name); }
+    w.pc.disk.set("notes.md","윈도우가 고침"); w.central.disk.set("공용","중앙이 고침");
+    await w.go(w.central); await w.until(async()=>w.where()[0]==="central","중앙에서 재개"); assert.deepEqual([w.central.disk.get("notes.md"),w.central.disk.get("공용")],["윈도우가 고침","중앙이 고침"]);
+  },
+  "오래 돌며 여러 번 확정한 세션이 끊겨도 처음 나눠 가진 판이 남아 있어 겹치지 않은 파일을 따로 두지 않는다":async()=>{
+    const w=await world(); w.central.disk.set("공용","1"); await w.go(w.mac); await w.until(async()=>await w.stage()==="running","맥에서 재개");
+    const v=await beside(w); await v.go(v.mac); await v.until(async()=>await v.stage()==="running","옆 세션도 맥에서 재개");
+    for (let i=0;i<7;i++) { w.mac.disk.set("notes.md","맥 "+i); w.mac.type(w.id,turn(w.conv,"고쳐 "+i,"고쳤다")); assert.equal(await w.driver.confirm(w.id),"confirmed"); }
+    w.central.disk.set("공용","중앙이 고침"); w.phases.idle=false; w.mac.online=false; await w.lease(-60_000); await takeOver(await leaseOf(w.id)); await w.until(async()=>w.where()[0]==="central","중앙에서 재개");
+    assert.deepEqual([...w.central.disk].sort(),[["notes.md","맥 6"],["공용","중앙이 고침"]]);
+  },
+  "재는 사이 그 폴더에 다른 판이 들어왔으면 그것까지 담았다고 적지 않는다":async()=>{
+    const folder="project/"+randomUUID(), mac={kind:"node",id:"pgt-mac"}, central={kind:"central"}, man=x=>({v:1,digest:sha256(x),files:[],dirs:[x],repos:[],skipped:[]});
+    const start=place=>{ const run="box-pgt-"+randomUUID().slice(0,8); made.push({id:run,conv:run}); return issueTicket({run,attempt:run,place},"push",{folder}).then(t=>({run,t})); };
+    const save=async(p,x)=>saveManifest(await openTicket(p.t,"push"),man(x)), pull=async(p,files,place)=>openTicket(await issueTicket({run:p.run,attempt:p.run,place},"pull",{files,folder}),"pull"), base=async t=>(await manifestFor(t)).base?.dirs[0]??null;
+    const a=await start(mac), one=await save(a,"처음"); await filesPlaced(await pull(a,one,central));
+    // 맥에서 재기 시작한 다음 중앙의 판이 맥에 놓였다. 잰 것에는 그 판이 들어 있지 않을 수 있다.
+    const early=await start(mac), c=await start(central), two=await save(c,"중앙의 둘째"); await filesPlaced(await pull(c,two,mac)); const mixed=await save(early,"맥에서 먼저 잰 것");
+    assert.equal(await base(await pull(early,mixed,central)),"처음","놓이기 전의 판이 기준이다");
+    // 둘이 함께 재서 거꾸로 적혔다. 나중에 적힌 것이 더 새것이라는 보장이 없다.
+    const x=await start(mac), y=await start(mac), newer=await save(y,"나중에 잰 것"); await filesPlaced(await pull(y,newer,central)); const older=await save(x,"먼저 잰 것");
+    assert.notEqual(await base(await pull(x,older,central)),"나중에 잰 것"); const next=await start(mac), last=await save(next,"그다음"); assert.equal(await base(await pull(next,last,central)),"나중에 잰 것","그다음 판부터는 다시 이어진다");
   },
   "프로젝트 밖의 세션은 대화만 옮기고 그 폴더의 파일은 두고 간다":async()=>{
     const w=await world({project:null});
@@ -340,7 +379,7 @@ const cases={
   "이어 열린 하네스가 곧바로 끝나면 재개로 치지 않는다":async()=>{
     const w=await world(); w.mac.fail.observe=async(a,run)=>({...await run(),harness:false});
     await w.go(w.mac); await w.until(async()=>(await placeStatus(w.id,w.owner)).move?.held?.code==="harness-exited","기동 확인");
-    assert.notEqual(await w.stage(),"running"); assert.deepEqual(w.where(),[]);
+    await w.until(async()=>!w.where().length,"곧 끝낸다"); assert.notEqual(await w.stage(),"running");
   },
 };
 

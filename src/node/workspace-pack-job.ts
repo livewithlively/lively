@@ -24,7 +24,8 @@ export interface Upload { file:string; size:number; sha256:string }
 
 /**
  * 중앙의 창구. 보통은 url로 HTTP를 쓴다. 중앙 안에서 돌 때는 같은 일을 하는 함수를 input.api로 받고 url과 headers는 보지 않는다.
- * json은 세 가지로만 불린다: POST /missing {sha256:string[]} → {missing:string[]}, PUT /manifest <판>, GET /manifest → {manifest,base}|null.
+ * json은 네 가지로만 불린다: POST /missing {sha256:string[]} → {missing:string[]}, PUT /manifest <판>, GET /manifest → {manifest,base}|null,
+ * PUT /placed → 그 판을 이 폴더에 모두 놓았다. 다음에 받을 판의 base가 이것으로 정해진다.
  * upload는 내용이 지문과 같을 때만 저장해야 한다. 담은 뒤 파일이 바뀌었을 수 있다. 다시 시도할지는 이 함수들이 정하고, 던진 오류의 code와 status는 답에 실린다.
  */
 export interface PackApi {
@@ -187,6 +188,7 @@ async function run(input:Record<string,unknown>):Promise<Record<string,unknown>>
         }});
       if (!r.conflicts.length) memory.repos=lasting(got.manifest.repos);
       if (cacheFile) await writeCache(cacheFile,memory);
+      if (r.placed) await api!.json("PUT","/placed",{});
       return r.conflicts.length ? {ok:false,code:"conflict",conflicts:r.conflicts}
         // 여기에만 있거나 여기서만 고친 파일은 그대로 두었다. 나머지가 모두 놓였으면 이 판을 받은 것이다.
         : {ok:true,digest:r.placed ? got.manifest.digest : r.digest,expected:got.manifest.digest,written:r.written,removed:r.removed,
