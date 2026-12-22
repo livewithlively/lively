@@ -12,7 +12,7 @@ import type { NodePickRow } from './node-pick.js';
 
 export type PlaceRef = { kind: 'central' } | { kind: 'node'; id: string };
 export interface PlaceChoice { place: PlaceRef; name: string; here: boolean; fit: boolean; why: string | null; cpus: number; memMb: number }
-export interface PlaceMove { id: string; stage: string; to: PlaceRef; toName: string; lost: boolean; held: { code: string; detail?: unknown } | null }
+export interface PlaceMove { id: string; stage: string; to: PlaceRef; toName: string; lost: boolean; held: { code: string; detail?: unknown } | null; beside?: boolean }
 export interface SessionPlace {
   place: PlaceRef; name: string;
   /** 이 판의 번호 — 다른 자리에서(또는 같은 자리에서 새로) 뜨면 바뀐다. */
@@ -63,7 +63,8 @@ export function placeNote(v: SessionPlace, pick: string | null): string {
 }
 
 // ── 머리줄 아래 한 줄 ─────────────────────────────────────────────────────────
-export interface PlaceLine { head: string; text: string; act: 'cancel' | 'central' | null }
+/** beside — 양쪽에서 고친 파일 때문에 멈췄다. 받는 쪽의 것은 두고 이 대화의 것은 새 폴더에 두기로 하면 이어진다. */
+export interface PlaceLine { head: string; text: string; act: 'cancel' | 'central' | null; beside?: true }
 
 /** 앞의 둘만 적고 나머지는 센다. */
 const some = (list: string[]): string => list.slice(0, 2).join(', ') + (list.length > 2 ? ` 외 ${list.length - 2}개` : '');
@@ -134,8 +135,10 @@ export function placeLine(v: SessionPlace | null, soon = false): PlaceLine | nul
     if (m.lost) return { head: cutOff, text: openingText(m, to), act: null };
     //  가는 곳이 지금 그 컴퓨터면 바꾸는 것이 아니라 같은 자리에서 새로 여는 것이다(사양을 바꿨다 · 고른 자리에서 못 열어 돌아온다).
     const what = placeId(m.to) === placeId(v.place) ? '세션을 다시 열' : '컴퓨터를 바꾸';
-    if (m.stage === 'reserved') return { head: what + '려고 기다리고 있어요.', text: waitingText(m, from, to), act: 'cancel' };
-    return { head: what + '고 있어요.', text: openingText(m, to), act: null };
+    const apart = m.held?.code === 'file-conflict' && !m.beside ? { beside: true as const } : {};
+    const ask = apart.beside ? ` ${to}에 있는 것은 그대로 두고, 이 대화의 것은 새 폴더에 담아 갈 수 있어요.` : '';
+    if (m.stage === 'reserved') return { head: what + '려고 기다리고 있어요.', text: waitingText(m, from, to) + ask, act: 'cancel', ...apart };
+    return { head: what + '고 있어요.', text: openingText(m, to) + ask, act: null, ...apart };
   }
   if (v.place.kind !== 'node' || !(g?.overdue || soon)) return null;
   if (soon) return { head: cutOff, text: '잠시 뒤 중앙 컴퓨터에서 이어가요.', act: null };

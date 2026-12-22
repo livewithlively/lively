@@ -80,8 +80,8 @@ const traces=(m:Machine)=>Promise.all([listing(m.root,{stamps:true}),listing(m.b
 const code=(want:string)=>(e:unknown)=>{ assert.ok(e instanceof WorkspacePackError,String(e)); assert.equal(e.code,want,e.message); return true; };
 const reasons=(m:WorkspaceManifest)=>m.skipped.map(s=>s.path+" "+s.reason);
 
-interface Machine { dir:string; base:string; root:string; tmp:string }
-type Packed=Awaited<ReturnType<typeof packWorkspace>>;
+interface Machine { name:string; seen:Record<string,number>; dir:string; base:string; root:string; tmp:string }
+type Packed=Awaited<ReturnType<typeof packWorkspace>> & { no:number; from:string; seen:Record<string,number> };
 type PackOptions=Partial<Parameters<typeof packWorkspace>[1]>;
 type ApplyOptions=Partial<Parameters<typeof applyWorkspace>[2]>;
 const ALONE:ApplyOptions={baseRepo:async()=>null};
@@ -107,6 +107,7 @@ async function world(t:TestContext,seed:Files=SEED) {
   t.after(()=>rm(dir,{recursive:true,force:true,maxRetries:3}));
   const origin=join(dir,"origin.git"), first=join(dir,"seed"), store=join(dir,"store");
   await mkdir(store);
+  let count=0;
   const bring=async(name:string,to:string,extra="")=>{
     await copyTree(join(from,name),to,{recursive:true});
     const config=join(to,name==="origin.git" ? "config" : ".git/config");
@@ -119,19 +120,24 @@ async function world(t:TestContext,seed:Files=SEED) {
     await git(first,"add","-A","-f"); await git(first,"commit","-qm","원본"); await git(first,"push","-q","origin","HEAD:main");
   };
   const machine=async(name:string,core=""):Promise<Machine>=>{
-    const m={dir:join(dir,name),base:join(dir,name,"base"),root:join(dir,name,"root"),tmp:join(dir,name,"tmp")};
+    const m={name,seen:{},dir:join(dir,name),base:join(dir,name,"base"),root:join(dir,name,"root"),tmp:join(dir,name,"tmp")};
     await mkdir(m.root,{recursive:true});
     await bring("base",m.base,core && "[core]\n"+core);
     return m;
   };
   // 중앙 서버 노릇. 원본이 나중에 바뀌어도 담았던 내용을 그대로 내준다.
   const pack=async(m:Machine,o:PackOptions={}):Promise<Packed>=>{
-    const p=await packWorkspace(m.root,{tmp:m.tmp,...o});
+    // 번호는 재기 시작할 때 받는다. 그 폴더가 지금까지 담아 본 것이 모두 이 판에 들어 있다.
+    const no=m.seen[m.name]=++count, seen={...m.seen}, p=await packWorkspace(m.root,{tmp:m.tmp,...o});
     for (const [id,b] of p.blobs) await writeFile(join(store,id),await readFile(b.file));
-    return p;
+    return {...p,no,from:m.name,seen};
   };
-  const apply=(m:Machine,p:Packed,base:Packed|null=null,o:ApplyOptions={})=>
-    applyWorkspace(m.root,p.manifest,{tmp:m.tmp,base:base?.manifest??null,blob:async id=>join(store,id),baseRepo:async()=>m.base,...o});
+  const apply=async(m:Machine,p:Packed,base:Packed|null=null,o:ApplyOptions={})=>{
+    const done=await applyWorkspace(m.root,p.manifest,{tmp:m.tmp,base:base?.manifest??null,mark:{id:p.no,place:p.from,seen:p.seen,here:m.name,last:m.seen[m.name]??0},
+      blob:async id=>join(store,id),baseRepo:async()=>m.base,...o});
+    if (done.placed) for (const [k,n] of Object.entries(p.seen)) m.seen[k]=Math.max(m.seen[k]??0,n);
+    return done;
+  };
   // 되살린 뒤의 판이 보낸 판과 같은지까지 본다.
   const move=async(p:Packed,to:Machine,base:Packed|null=null,o:ApplyOptions={})=>{
     const done=await apply(to,p,base,o);
@@ -400,6 +406,35 @@ test("개수와 크기 한도를 지킨다",async t=>{
   await assert.rejects(w.pack(c,{limits:{totalBytes:9}}),code("too-large"));
 });
 
+test("이어받을 때 저장소도 양쪽에서 바뀌었으면 여기 것을 두고, 커밋과 고친 것이 모두 든 사본을 따로 둔다",async t=>{
+  const w=await world(t), a=await w.machine("a"), b=await w.machine("b"), ra=await w.worktree(a); await put(ra,{"local.txt":"첫 커밋\n"}); await commit(ra,"하나");
+  const p1=await w.pack(a); await w.move(p1,b); const rb=join(b.root,"repo"), rx=await w.worktree(a,"없앨 것","project/2"), p1b=await w.pack(a); await w.move(p1b,b,p1);
+  await put(ra,{"local.txt":"저쪽 커밋\n"}); await commit(ra,"둘"); await put(ra,{"a.txt":"저쪽에서 고치는 중\n","새것":"저쪽"}); await git(a.base,"worktree","remove","--force",rx);
+  await put(rb,{"b.txt":"여기 커밋\n"}); await commit(rb,"여기서 둘"); await put(rb,{"b.txt":"여기서 고치는 중\n"}); await put(b.root,{"없앨 것/여기만":"x"});
+  const p2=await w.pack(a), mine=await view(rb), before=await listing(b.root); assert.deepEqual((await w.apply(b,p2,p1b)).conflicts,["repo","없앨 것"]); assert.deepEqual(await listing(b.root),before,"사람이 고른 이동은 아무것도 바꾸지 않고 묻는다");
+  const aside="이어받은 파일 2026-12-22 18.30", r=await w.apply(b,p2,p1b,{aside}); assert.deepEqual([r.conflicts,r.aside,r.kept,r.placed],[[],["repo/"],["없앨 것"],true]);
+  assert.deepEqual(await view(rb),mine); assert.deepEqual(await view(join(b.root,aside,"repo")),await view(ra)); assert.equal(await read(b.root,"없앨 것/여기만"),"x");
+  // 저장소를 통째로 가진 사본이라 공용 클론이 바뀌어도 남고, 원격 주소도 있다. 다시 불러도 그대로다.
+  assert.equal(await git(join(b.root,aside,"repo"),"rev-parse","--git-common-dir"),".git\n"); assert.equal((await git(join(b.root,aside,"repo"),"remote","get-url","origin")).trim(),(await git(ra,"remote","get-url","origin")).trim());
+  const look=()=>listing(b.root,{stamps:true,skip:/^\.lively/}), once=await look(), again=await w.apply(b,p2,p1b,{aside}); assert.deepEqual([again.aside,again.written,again.placed],[["repo/"],0,true]); assert.deepEqual(await look(),once);
+});
+
+test("이어받을 때 저장소 안의 무시하던 파일이 겹쳐도 저장소를 따로 둔다",async t=>{
+  const w=await world(t), a=await w.machine("a"), b=await w.machine("b"), ra=await w.worktree(a), p1=await w.pack(a); await w.move(p1,b);
+  await put(ra,{"z.log":"저쪽은 담았다"}); await git(ra,"add","-f","z.log"); await commit(ra,"무시하던 것을 담음"); await put(b.root,{"repo/z.log":"여기 기록"});
+  const p2=await w.pack(a), r=await w.apply(b,p2,p1,{aside:"따로"}); assert.deepEqual([r.conflicts,r.aside,r.placed],[[],["repo/"],true]);
+  assert.deepEqual([await read(b.root,"repo/z.log"),await read(b.root,"따로/repo/z.log")],["여기 기록","저쪽은 담았다"]);
+});
+
+test("너무 커졌거나 링크로 바뀌어 보내지 않은 것을 저쪽에서 지우지 않는다",async t=>{
+  const w=await world(t), a=await w.machine("a"), b=await w.machine("b"), limits={fileBytes:9};
+  await put(a.root,{"기록":"12345","자료/하나":"1","자료/둘":"2","지울 것":"x"}); const p1=await w.pack(a,{limits}); await w.move(p1,b,null,{limits});
+  await put(a.root,{"기록":"1234567890","지울 것":null,"자료/하나":null,"자료/둘":null}); await rm(join(a.root,"자료"),{recursive:true,force:true}); await symlink(w.dir,join(a.root,"자료"));
+  const p2=await w.pack(a,{limits}); assert.deepEqual(reasons(p2.manifest),["기록 too-large","자료 link"]);
+  const r=await w.apply(b,p2,p1,{limits}); assert.deepEqual([r.placed,r.conflicts,r.kept],[true,[],["기록","자료/둘","자료/하나"]]);
+  assert.deepEqual([await read(b.root,"기록"),await read(b.root,"자료/하나"),existsSync(join(b.root,"지울 것"))],["12345","1",false]);
+});
+
 test("하위 모듈·안에 든 다른 저장소·LFS·git에 숨긴 수정은 이유를 적고 내용은 뺀다",async t=>{
   const pointer=(s:string)=>"version https://git-lfs.github.com/spec/v1\noid sha256:"+sha(s)+"\nsize "+Buffer.byteLength(s)+"\n";
   const w=await world(t,{...SEED,".gitattributes":"*.psd filter=lfs\n*.enc filter=vault\n","same.psd":pointer("그림"),"changed.psd":pointer("그림"),"plan.enc":"암호문\n","hide.txt":"h\n","skip.txt":"s\n"});
@@ -541,6 +576,11 @@ test("저쪽이 손대지 않은 것은 여기서 고친 채로 두고, 나머�
   assert.deepEqual([done.conflicts,done.kept,done.placed,done.digest===next.manifest.digest],[[],["그대로","다른"],true,false]);
   assert.deepEqual(await Promise.all([read(b.root,"그대로"),read(b.root,"바뀜"),read(b.root,"여기만"),read(b.root,"다른/o"),read(rb,"n.txt")]),["여기서 고침","2","x","여기서 고침","2"]);
   assert.equal(existsSync(join(b.root,"지움")),false);
+  // 여기서 지운 파일은 저쪽이 손대지 않았으면 되살리지 않는다. 폴더를 통째로 비웠으면 지운 것으로 보지 않고 다시 놓는다.
+  await put(a.root,{"둘":"2","셋":"3"}); const more=await w.pack(a); await w.apply(b,more,next); await put(b.root,{"둘":null});
+  const again=await w.apply(b,more,more); assert.deepEqual([again.kept.includes("둘"),again.placed,existsSync(join(b.root,"둘"))],[true,true,false]);
+  await put(b.root,{"그대로":null,"바뀜":null,"셋":null}); assert.equal((await w.apply(b,more,more)).placed,true); assert.deepEqual([await read(b.root,"둘"),await read(b.root,"셋")],["2","3"]);
+  await put(b.root,{"그대로":"여기서 고침"});
   // 받은 뒤 저쪽이 고치면 그때는 양쪽이 고친 것이다.
   await put(a.root,{"그대로":"저쪽도 고침"});
   assert.deepEqual((await w.apply(b,await w.pack(a),next)).conflicts,["그대로"]);
@@ -558,10 +598,10 @@ test("겹친 파일을 따로 둘 폴더를 주면 여기 것을 지키고 새 �
   assert.deepEqual([done.conflicts,done.aside,done.kept,done.placed],[[],["둘 다","폴더/안"],["빈 폴더","지움","폴더"],true],JSON.stringify(done));
   for (const [f,text] of Object.entries(here)) assert.equal(await read(b.root,f),text,f);
   assert.deepEqual([await read(b.root,"겹친 파일/둘 다"),await read(b.root,"겹친 파일/폴더/안"),await read(b.root,"안 겹침")],["저쪽","저쪽","2"]);
-  // 저장소가 겹치면 따로 둘 수 없다. 그때는 아무것도 쓰지 않는다.
+  // 저장소가 겹쳐도 같은 폴더에 따로 둔다.
   await put(r,{"n.txt":"저쪽"}); await put(join(b.root,"repo"),{"n.txt":"여기"}); await put(a.root,{"안 겹침":"3"});
   const last=await w.apply(b,await w.pack(a),next,{aside:"겹친 파일"});
-  assert.deepEqual([last.conflicts,last.placed,await read(b.root,"안 겹침")],[["repo"],false,"2"]);
+  assert.deepEqual([last.conflicts,last.aside.includes("repo/"),last.placed,await read(b.root,"안 겹침"),await read(b.root,"repo/n.txt"),await read(b.root,"겹친 파일/repo/n.txt")],[[],true,true,"3","여기","저쪽"]);
 });
 
 test("합의한 판과 같은 파일만 바꾸고 지운다. 여기에만 있는 파일은 둔다",async t=>{
@@ -727,12 +767,23 @@ test("여기에만 있는 파일 때문에 판이 달라도 지난번에 받은 
     await put(m.root,{"h":"1"});
     assert.deepEqual((await w.apply(m,p2)).conflicts,[]);
     assert.deepEqual([await read(m.root,"f"),existsSync(join(m.root,"g")),await rev(join(m.root,"repo")),existsSync(join(m.root,"여기만"))],["2",false,await rev(ra),true]);
+    // 사람이 앞 판의 내용으로 되돌린 것은 그 사람이 고친 것이다. 놓기 전에 있던 내용이라고 덮지 않는다.
+    await put(m.root,{"f":"1"}); assert.deepEqual((await w.apply(m,p2)).conflicts,["f"]); await put(m.root,{"f":"2"});
     // 같은 판을 거듭 받아도 기록이 불어나지 않는다.
     const size=async()=>(await read(m.root,".lively/workspace-pack.json")).length, again=async()=>{ await w.apply(m,p2); return size(); }; assert.equal(await again(),await again());
     await put(m.root,{"여기만":null});
     await w.move(p2,m);
     assert.equal(existsSync(join(m.root,".lively")),false);
   }
+});
+
+test("옆 세션의 더 옛 판이 늦게 와도, 방금 놓은 더 새 파일을 옛것으로 보고 덮거나 지우지 않는다",async t=>{
+  const w=await world(t), a=await w.machine("a"), b=await w.machine("b"), ra=await w.worktree(a);
+  await put(a.root,{"글":"1"}); await w.move(await w.pack(a),b); await put(b.root,{"여기만":"b"});
+  // 한 컴퓨터에서 두 세션이 차례로 확정했다. 그 사이 글이 바뀌고 파일이 생겼다. 끊긴 뒤 나중 판이 먼저 놓였다.
+  const older=await w.pack(a); await put(a.root,{"글":"2","새것":"x"}); await put(ra,{"b.txt":"2\n"}); const newer=await w.pack(a);
+  assert.equal((await w.apply(b,newer,older)).placed,true); const r=await w.apply(b,older,older); assert.deepEqual([r.conflicts,r.placed],[[],true]);
+  assert.deepEqual([await read(b.root,"글"),await read(b.root,"새것"),await read(b.root,"repo/b.txt")],["2","x","2\n"]);
 });
 
 test("낡은 끊김 기록을 근거로 사람이 고친 파일을 덮지 않는다",async t=>{
@@ -742,7 +793,7 @@ test("낡은 끊김 기록을 근거로 사람이 고친 파일을 덮지 않는
   await assert.rejects(tapped((op,args)=>{ if (op==="rename" && String(args[1]).startsWith(join(b.root,"f"))) throw Error("끊김"); },()=>w.apply(b,p2,p1)),/끊김/);
   assert.ok(existsSync(join(b.root,".lively")));
   // 그 뒤 이 컴퓨터에서 계속 일해 새 합의가 생겼다. 사람이 우연히 옛 판과 같은 내용으로 고쳤어도 새 합의와는 다르다.
-  await put(b.root,{"f3":"b"}); const mine=await w.pack(b);
+  await put(b.root,{"f3":"b"}); const mine=await w.pack(b); await w.apply(a,mine,p1);
   await put(b.root,{"f2":"2"}); await put(a.root,{"f1":"1","f2":"3","f3":"b"});
   assert.deepEqual((await w.apply(b,await w.pack(a),mine)).conflicts,["f2"]);
 });
@@ -1041,7 +1092,7 @@ test("처음 쓰는 자리이거나 이쪽 기록이 없고 깨져 있어도 된
   assert.deepEqual(await view(join(b.root,"repo")),await view(r));
   const file=".lively/workspace-pack.json", cacheFile=join(a.dir,"hash.json");
   for (const [text,from,to] of [["{ 깨짐",c,d],["null",c,d],["[]",c,d],["5",c,d],["{\"exec\":5,\"repos\":\"x\",\"pending\":7}",c,d],["{\"exec\":[null,1,[2]]}",c,d],
-    ["{\"pending\":{\"digests\":[null],\"files\":[null,[1]],\"dirs\":[null],\"repos\":[null,{},{\"path\":\"repo\"}]}}",c,d],["{\"repos\":[null,{\"path\":\"repo\"},{\"path\":\"repo\",\"raw\":[null,[1]],\"modes\":[3]}]}",a,b]] as const) {
+    ["{\"pending\":{\"to\":\"x\",\"mark\":{\"id\":\"1\"},\"files\":[null,[1]],\"dirs\":[null],\"repos\":[null,{},{\"path\":\"repo\"}]}}",c,d],["{\"repos\":[null,{\"path\":\"repo\"},{\"path\":\"repo\",\"raw\":[null,[1]],\"modes\":[3]}]}",a,b]] as const) {
     await put(from.root,{[file]:text}); await put(to.root,{[file]:text}); await writeFile(cacheFile,text);
     const q=await w.pack(from), got=await runPackJob({op:"digest",root:from.root,tmp:from.tmp,cacheFile});
     assert.deepEqual([got.ok,got.digest],[true,q.manifest.digest],text);
@@ -1066,6 +1117,7 @@ async function central(t:TestContext) {
     if (s.fault(req,res)) return;
     if (req.headers.authorization!==headers.authorization) return void res.writeHead(401).end();
     const json=(v:unknown)=>void res.writeHead(200,{"content-type":"application/json"}).end(JSON.stringify(v));
+    if (kind==="placed" || kind==="begin") return json({ok:true});
     if (kind==="missing") return json({missing:(JSON.parse(body.toString()).sha256 as string[]).filter(x=>!blobs.has(x))});
     if (kind==="manifest") { if (req.method==="GET") return json({manifest:s.manifest,base:s.base}); const m=JSON.parse(body.toString()) as unknown; if ([...named(m)].some(x=>!blobs.has(x))) return void res.writeHead(409).end(); s.manifest=m; return json({}); }
     if (req.method==="GET") return void res.writeHead(blobs.has(id) && named(s.manifest).has(id) ? 200 : 404).end(blobs.get(id));
@@ -1096,7 +1148,7 @@ test("서버를 거쳐 보내고 받는다. 바뀐 것이 없으면 내용을 �
   // 받을 것이 없으면 블롭도 받지 않고, 이쪽 폴더를 다시 읽거나 쓰지도 않는다.
   const cached={...pull(b),cacheFile:join(b.dir,"hash.json")}; await runPackJob(cached); s.log.length=0;
   const reread=await tapped((op,[path])=>{ if (["open","writeFile","rename"].includes(op)) assert.ok(!String(path).startsWith(b.root),op+" "+path); },()=>runPackJob(cached));
-  assert.deepEqual([reread.ok,s.log],[true,["GET manifest"]],JSON.stringify(reread));
+  assert.deepEqual([reread.ok,s.log],[true,["GET manifest","PUT placed"]],JSON.stringify(reread));
   s.base=s.manifest; await put(r,{"y":"3"}); await runPackJob({...push,origins:[]}); await put(b.root,{"repo/y":"여기서 고침"});
   assert.deepEqual(await runPackJob(pull(b)),{ok:false,code:"conflict",conflicts:["repo"]});
   // 받는 쪽에 등록되지 않은 저장소는 묶음만으로 만든다.
@@ -1135,7 +1187,7 @@ test("서버에 남은 묶음 위에는 바뀐 것만 보내고, 서버가 지�
 test("묶음 하나가 서버의 파일 한도를 넘으면 올리기 전에 그 저장소를 알린다",async t=>{
   const w=await world(t), s=await central(t), a=await w.machine("a"), r=await w.worktree(a,"안쪽/repo"); await put(r,{"큰 파일":randomBytes(50_000)}); await commit(r,"큰 커밋");
   const job={op:"push",root:a.root,url:s.url,headers,tmp:a.tmp}, {size}=(await w.pack(a)).manifest.repos[0].bundle!, over=await runPackJob({...job,limits:{bundleBytes:size-1}});
-  assert.deepEqual([over.ok,over.code,over.path,s.log],[false,"too-large","안쪽/repo",[]]);
+  assert.deepEqual([over.ok,over.code,over.path,s.log],[false,"too-large","안쪽/repo",["PUT begin"]]);
   assert.equal((await runPackJob({...job,limits:{bundleBytes:size}})).ok,true);
   // 전체를 새로 묶으면 한도를 넘지만 바뀐 것은 넘지 않으면, 절반을 넘었어도 증분으로 잇는다.
   const p=await w.pack(a,{origins:[]}), {whole}=p.manifest.repos[0]; await put(r,{"큰 파일 2":randomBytes(40_000)});
@@ -1152,6 +1204,7 @@ test("중앙 안에서는 주소 없이 함수로 바로 주고받는다",async 
     json:async(method,path,body)=>{
       log.push(method+" "+path);
       if (path==="/missing") return {missing:(body as {sha256:string[]}).sha256.filter(id=>!blobs.has(id))};
+      if (path==="/placed" || path==="/begin") return {ok:true};
       if (method==="GET") return manifest===null ? null : {manifest,base:null};
       manifest=body; return {ok:true};
     },
@@ -1163,7 +1216,7 @@ test("중앙 안에서는 주소 없이 함수로 바로 주고받는다",async 
   assert.deepEqual([(await pull(b)).code,closed],["no-manifest",1]);
   const one=await runPackJob(push), got=await pull(b);
   assert.deepEqual([one.ok,one.bytesSent,got.ok,got.digest],[true,[...blobs.values()].reduce((n,x)=>n+x.length,0),true,one.digest],JSON.stringify([one,got]));
-  assert.deepEqual([log,closed],[["GET /manifest","POST /missing","PUT /manifest","GET /manifest"],3]);
+  assert.deepEqual([log,closed],[["GET /manifest","PUT /begin","POST /missing","PUT /manifest","GET /manifest","PUT /placed"],3]);
   assert.deepEqual(await view(join(b.root,"repo")),await view(r));
   // 거절과 깨진 내용은 HTTP로 받을 때와 같은 꼴로 답한다.
   const no=await runPackJob({...push,api:{...api,json:async()=>{ throw Object.assign(Error("표가 끝났습니다"),{status:401}); }}}); assert.deepEqual([no.ok,no.code,no.status],[false,"http",401]);

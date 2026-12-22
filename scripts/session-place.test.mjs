@@ -66,6 +66,7 @@ eq([null, at(CENTRAL, "", { choices: two }), at(CENTRAL, "", { choices: [two[0]]
 eq([null, at(CENTRAL, "중앙 컴퓨터"), at(MAC, "맥북"), at(MAC, "맥북", { guard: { automatic: true, overdue: false, waiting: null } })].map((v) => line(v)), [null, null, null, null], "C1 평소엔 아무 줄도 없다");
 const WAIT = "컴퓨터를 바꾸려고 기다리고 있어요.", MOVE = "컴퓨터를 바꾸고 있어요.";
 const from = (o) => at(CENTRAL, "중앙 컴퓨터", { move: go(o) });
+const BESIDE = " 맥북에 있는 것은 그대로 두고, 이 대화의 것은 새 폴더에 담아 갈 수 있어요.";
 for (const [held, text] of [
   [null, "AI가 답을 마치면 맥북에서 이어가요."],
   [{ code: "changed" }, "AI가 답을 마치면 맥북에서 이어가요."],
@@ -83,7 +84,11 @@ for (const [held, text] of [
   [{ code: "files", detail: { code: "conflict", conflicts: ["web/a.ts"] } }, "두 컴퓨터에서 다르게 바뀐 파일이 있어요: web/a.ts."],
   [{ code: "file-conflict", detail: { conflicts: ["web/a.ts", "web/b.ts", "c.md", "d.md"] } }, "두 컴퓨터에서 다르게 바뀐 파일이 있어요: web/a.ts, web/b.ts 외 2개."],
   [{ code: "log-mismatch", detail: "x" }, "준비가 끝나면 맥북에서 이어가요."],
-]) eq(line(from({ held })), { head: WAIT, text, act: "cancel" }, `C2 떠나기 전 · ${held ? held.code : "까닭 없음"} → ${text}`);
+]) {
+  const beside = held?.code === "file-conflict";
+  eq(line(from({ held })), { head: WAIT, text: text + (beside ? BESIDE : ""), act: "cancel", ...(beside ? { beside: true } : {}) }, `C2 떠나기 전 · ${held ? held.code : "까닭 없음"} → ${text}`);
+}
+eq(line(from({ held: { code: "file-conflict", detail: { conflicts: ["a"] } }, beside: true })), { head: WAIT, text: "두 컴퓨터에서 다르게 바뀐 파일이 있어요: a.", act: "cancel" }, "C3 새 폴더에 담기로 한 뒤에는 다시 묻지 않는다");
 
 // ── D. 한 줄 — 떠난 뒤 ───────────────────────────────────────────────────
 const BACK = " 계속 안 되면 중앙 컴퓨터에서 이어가요.";
@@ -96,12 +101,15 @@ for (const [held, text] of [
   [{ code: "no-room", detail: { reason: "node-memory" } }, "맥북에 메모리가 부족해 기다리고 있어요." + BACK],
   ...["start-create", "start-transcript", "start-anything-new", "harness-exited", "place-transcript"].map((code) => [{ code, detail: "boom" }, "맥북에서 세션을 열지 못해 다시 시도하고 있어요." + BACK]),
   [{ code: "side-missing", detail: { name: "x" } }, "조금 더 걸리고 있어요. 끝나면 맥북에서 이어가요."],
-]) eq(line(from({ stage: "stopped", held })), { head: MOVE, text, act: null }, `D2 떠난 뒤 · ${held.code} → ${text}`);
+]) {
+  const beside = held.code === "file-conflict";
+  eq(line(from({ stage: "stopped", held })), { head: MOVE, text: text + (beside ? BESIDE : ""), act: null, ...(beside ? { beside: true } : {}) }, `D2 떠난 뒤 · ${held.code} → ${text}`);
+}
 eq(line(at(MAC, "맥북", { move: go({ stage: "starting", to: CENTRAL, toName: "중앙 컴퓨터", held: { code: "start-create" } }) })).text,
   "중앙 컴퓨터에서 세션을 열지 못해 다시 시도하고 있어요. 계속 안 되면 원래 컴퓨터에서 이어가요.", "D3 중앙으로 가다 막히면 돌아갈 곳은 원래 컴퓨터다");
 eq([line(from({ to: CENTRAL, toName: "중앙 컴퓨터" })).head, line(from({ to: CENTRAL, toName: "중앙 컴퓨터", stage: "starting" })).head],
   ["세션을 다시 열려고 기다리고 있어요.", "세션을 다시 열고 있어요."], "D4 같은 컴퓨터에서 새로 여는 것을 컴퓨터를 바꾼다고 하지 않는다");
-ok(line(from({ stage: "stopped", held: { code: "file-conflict", detail: { conflicts: ["a/".repeat(80) + "z.ts"] } } })).text.length < 150, "D5 아주 긴 경로는 줄인다");
+ok(line(from({ stage: "stopped", held: { code: "file-conflict", detail: { conflicts: ["a/".repeat(80) + "z.ts"] } } })).text.length < 200, "D5 아주 긴 경로는 줄인다");
 
 // ── E. 한 줄 — 쓰던 컴퓨터가 끊겼다 ───────────────────────────────────────
 const CUT = "맥북 연결이 끊겼어요.";

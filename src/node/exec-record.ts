@@ -16,6 +16,8 @@ export interface ExecRecord {
   /** 임대를 모르는 옛 서버에 붙어 있어 임대를 내려놓았다. 아는 서버에 다시 붙으면 먼저 묻는다. */
   parked?:true;
   retired:string[];
+  /** 스스로 끝난 시도. 같은 시도로 다시 띄우지 않는 것은 폐기와 같지만, 원문과 파일이 여기 있어 다른 컴퓨터로 옮길 때 잴 수 있다. */
+  ended?:string[];
 }
 const RETIRED_MAX=50;
 // 세션 번호가 그대로 파일 이름이 된다. 폴더를 벗어날 수 있는 이름은 받지 않는다.
@@ -41,7 +43,7 @@ export async function writeRecord(r:ExecRecord,dir=execDir()):Promise<void> {
   const file=fileOf(r.session,dir), tmp=`${file}.${process.pid}.${Date.now()}.tmp`;
   const fh=await fsp.open(tmp,"wx",0o600);
   // 폐기 기록이 전원 차단으로 사라지면 끝난 시도가 되살아난다. 내용까지 내려간 다음에 이름을 바꾼다.
-  try { await fh.writeFile(JSON.stringify({...r,retired:r.retired.slice(-RETIRED_MAX)})); await fh.sync(); } finally { await fh.close(); }
+  try { await fh.writeFile(JSON.stringify({...r,retired:r.retired.slice(-RETIRED_MAX),...(r.ended ? {ended:r.ended.slice(-RETIRED_MAX)} : {})})); await fh.sync(); } finally { await fh.close(); }
   await fsp.rename(tmp,file);
 }
 export async function listRecords(dir=execDir()):Promise<ExecRecord[]> {

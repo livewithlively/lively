@@ -3,17 +3,21 @@ import { samePlace, type Transfer } from "./turn-transfer.js";
 
 const at=(ms:number)=>new Intl.DateTimeFormat("ko-KR",{timeZone:"Asia/Seoul",month:"long",day:"numeric",hour:"2-digit",minute:"2-digit",second:"2-digit",hour12:false}).format(new Date(ms));
 
-/** 이어받을 때 겹친 파일을 따로 두는 폴더. 윈도우에서도 쓸 수 있는 이름이고, 같은 이동을 다시 해도 같다. */
-export const asideFolder=(ms:number)=>"이어받은 파일 "+new Date(ms+9*3600_000).toISOString().slice(0,16).replace("T"," ").replace(":",".");
+/** 겹친 파일을 따로 두는 폴더. 윈도우에서도 쓸 수 있는 이름이다. 같은 이동을 다시 해도 같고, 한꺼번에 이어받는 다른 세션과는 다르다. */
+export const asideFolder=(m:Pick<Transfer,"id"|"created">)=>"이어받은 파일 "+new Date(m.created+9*3600_000).toISOString().slice(0,16).replace("T"," ").replace(":",".")+" "+m.id.slice(0,4);
 export interface Aside { folder:string; count:number; files:string[] }
 
-/** 계획한 이동. 사람이 쉬는 세션을 옮긴 것이면 할 일이 없으므로 말을 넣지 않는다. */
-export function movedText(m:Transfer,p:{from:string;to:string}):string|null {
-  if (m.request.chosen) return null;
+const asideText=(a:Aside,to:string)=>`\n\n${to}에서도 고친 ${a.count}개는 그곳의 것을 그대로 두었습니다. 이 대화에서 고친 것은 작업 폴더의 \`${a.folder}\`에 같은 경로로 있습니다. `+
+  `${a.files.some(f=>f.endsWith("/")) ? "/로 끝나는 것은 저장소이고, 커밋과 고친 파일이 모두 든 사본입니다. " : ""}견주어 합친 뒤 사용자에게 알려 주세요.\n`+
+  a.files.map(f=>"- "+f).join("\n")+(a.count>a.files.length ? "\n- …" : "");
+
+/** 계획한 이동. 사람이 쉬는 세션을 옮긴 것이면 할 일이 없으므로 말을 넣지 않는다. 겹친 파일을 따로 두었으면 합칠 일이 있다. */
+export function movedText(m:Transfer,p:{from:string;to:string;aside?:Aside|null}):string|null {
+  if (m.request.chosen) return p.aside ? `[라이블리] ${p.from}에서 ${p.to}(으)로 옮겼습니다. 같은 대화입니다.${asideText(p.aside,p.to)}` : null;
   if (m.request.respec) return `[라이블리] 요청한 사양으로 ${p.to}에서 다시 열었습니다. 같은 대화입니다. 이어서 할 일: ${m.request.remaining}`;
   if (samePlace(m.from.place,m.to.place)) return `[라이블리] ${m.redirected ? "요청한 자리나 사양으로 열지 못해 " : ""}${p.to}에서 원래 사양으로 다시 열었습니다. 같은 대화입니다. 이어서 할 일: ${m.request.remaining}`;
   return `[라이블리] ${p.from}에서 ${p.to}(으)로 옮겼습니다. 같은 대화이고 작업 폴더의 확정한 변경도 함께 왔습니다. `+
-    `앞 컴퓨터의 절대 경로는 이 컴퓨터에 없을 수 있습니다. 무시 파일(node_modules, .env 등)은 옮기지 않았습니다.\n\n이어서 할 일: ${m.request.remaining}`;
+    `앞 컴퓨터의 절대 경로는 이 컴퓨터에 없을 수 있습니다. 무시 파일(node_modules, .env 등)은 옮기지 않았습니다.${p.aside ? asideText(p.aside,p.to) : ""}\n\n이어서 할 일: ${m.request.remaining}`;
 }
 
 /** 끊긴 자리에서 이어받은 경우. 확정 뒤의 일은 알 수 없으므로 되풀이하기 전에 확인하게 한다. */
@@ -23,7 +27,6 @@ export function recoveredText(p:{from:string;to:string;at:number;replay:number;e
     (p.effects.length ? `\n\n끊기기 전에 시작한 바깥 동작입니다. 같은 일을 다시 하기 전에 결과가 이미 있는지 확인하세요. 확인할 방법이 없으면 하지 말고 사용자에게 알려 주세요.\n`+
       p.effects.map(e=>`- ${e.label} (${e.done?"끝남":e.asked?"승인을 기다리던 중":"끝났는지 모름"})`).join("\n") :
       " 보낸 메시지나 올린 커밋처럼 바깥에 이미 반영됐을 수 있는 일은 다시 하기 전에 결과를 확인하세요.")+
-    (p.aside ? `\n\n파일 ${p.aside.count}개는 그 사이 ${p.to}에서도 고쳐져 있어 그대로 두었습니다. 이 대화에서 고친 것은 작업 폴더의 \`${p.aside.folder}\`에 같은 경로로 있습니다. `+
-      `견주어 합친 뒤 사용자에게 알려 주세요.\n`+p.aside.files.map(f=>"- "+f).join("\n")+(p.aside.count>p.aside.files.length ? "\n- …" : "") : "")+
+    (p.aside ? asideText(p.aside,p.to) : "")+
     (p.replay ? "\n\n이어서 전하는 말은 끊기기 전에 받았지만 처리 결과를 확인하지 못한 요청입니다." : "\n\n끊기기 전에 하던 일이 있으면 위 기록을 보고 이어서 진행하세요.");
 }

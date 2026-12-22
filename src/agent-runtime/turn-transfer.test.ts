@@ -202,6 +202,9 @@ test("사양만 바꾸는 요청은 지금 자리에서만 되고, 원본이 끝
   const s=scenario(a,a), {destination:_d,...need}=s.request;
   assert.equal(await s.svc.plan("moved","dst",s.from,need),null,"사양 변경이라고 밝히지 않으면 같은 자리로 옮기지 않는다");
   assert.equal(unfit(s.from,{...need,respec:true},row()),"here","다른 자리는 사양 변경의 대상이 아니다");
+  const fullUp={...row(),place:s.from.place,blocked:"memory"};
+  assert.equal(unfit(s.from,{...need,respec:true},fullUp),null,"꽉 찬 자리에서도 앉은 세션의 사양은 바꿀 수 있다");
+  assert.equal(unfit(s.from,{...need,respec:true},{...fullUp,blocked:"update"}),"offline"); assert.equal(unfit(s.from,need,row({blocked:"memory"})),"offline");
   const m=await s.svc.plan("key","dst",s.from,{...need,respec:true});
   assert.deepEqual([m?.to.place,m?.to.attempt,m?.to.run],[a,"dst","r11"]);
   assert.equal(await s.svc.advance("key"),"running");

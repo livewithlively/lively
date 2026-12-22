@@ -110,7 +110,8 @@ export function unfit(a:Attempt, q:MoveRequest, c:Candidate, back=false):Unfit|n
   if (q.destination && !samePlace(q.destination,c.place)) return "elsewhere";
   // 사양만 바꾸는 요청은 지금 자리만, 이동은 다른 자리만 본다. 원본이 이미 끝난 뒤에는 원래 자리로 돌아갈 수 있다.
   if (!back && samePlace(a.place,c.place)!==!!q.respec) return "here";
-  if (!c.online || c.blocked) return "offline";
+  // 자리가 꽉 찼다는 것은 새로 앉을 때의 이야기다. 앉은 자리에서 사양만 바꾸는 것은 막지 않는다.
+  if (!c.online || c.blocked && !(q.respec && c.blocked==="memory")) return "offline";
   if (!c.isolated && !(q.chosen && q.destination)) return "not-isolated";
   if (q.os && q.os!==c.os) return "os";
   if (!c.harnesses.includes(a.harness)) return "harness";

@@ -32,10 +32,10 @@ export function bindExecution():void {
   bindTransferBackend(()=>backend);
   onNodeLease(answerLeases);
   bindResourceHandoff({
-    // 상한을 거는 자리에서만 뜻이 있다. 하네스가 바로 뜨는 자리는 이미 컴퓨터의 자원을 다 쓸 수 있다.
+    // 상한을 거는 자리에서만 뜻이 있다. 하네스가 바로 뜨는 자리는 이미 컴퓨터의 자원을 다 쓸 수 있다. 바쁜 자리가 제때 답하지 못했으면 예약이 정한다.
     async respec(seat,user,need) {
       const a=await boxes.resolve(seat.session), c=a && await capsOf(a.place);
-      if (!c?.features.includes("end")) return {status:"unsupported"};
+      if (!a || c && !c.features.includes("end")) return {status:"unsupported"};
       return requestRespec(seat.session,undefined,user.userId||user.email||"",need);
     },
     places:(seat,user,need)=>placesFor(seat.session,user.userId||user.email||"",need),
