@@ -141,6 +141,8 @@ export function createGuest(o) {
     }).finally(() => { starting = null; });
     return starting;
   }
+  /** 켜는 길에서 부르는 서버. 답을 받지 못했으면 표시해 둔다. 네트워크나 서버의 일이라 게스트의 판을 탓하지 않는다. */
+  const ask = (method, path, body) => api(method, path, body).catch((e) => { throw e.status ? e : Object.assign(Error(e.message, { cause: e }), { at: "server" }); });
   /** 사람이 준비를 허락했고 끄지 않았다. */
   const wanted = () => { const a = mine(); return !!a?.enabled && !a.off; };
   /** avoid 는 방금 켜지지 않은 새 판이다. 쓰던 판으로 켜 보고, 그것이 켜지면 새 판의 잘못으로 적는다. 둘 다 안 되면 판의 잘못이 아니다. */
@@ -159,7 +161,7 @@ export function createGuest(o) {
       await syncNetwork(link);   // 켜는 사이에 사람이 허용을 바꿨을 수 있다
     } catch (e) {
       same();
-      if (e.status || e.at === "disk") throw e;   // 서버가 거절했다. 또는 디스크가 상했다. 어느 판으로 켜도 같다
+      if (e.status || e.at === "server" || e.at === "disk") throw e;   // 서버가 거절했거나 답이 없다. 또는 디스크가 상했다. 어느 판으로 켜도 같다
       await halt();
       //  앱이 먼저 새로워져, 있던 판이 이 앱의 명령을 모른다. 그 판은 더 쓸 수 없다. 새 판을 다 받을 때까지 기다렸다 켠다.
       if (e.message === "unknown-op" && spec.version !== release.version && !avoid) {
@@ -190,7 +192,7 @@ export function createGuest(o) {
   async function bring(me, a, r, at, spec, same) {
     const data = join("data", `${me.key}.${platform === "win32" ? "qcow2" : "img"}`);
     await ensureDisk(join(dir, data), platform);
-    const enrolled = await api("POST", "/api/ui/nodes/guest", { device: settings.device, os: platform, name: o.deviceName(), host_node: o.hostNode?.() ?? undefined }); same();
+    const enrolled = await ask("POST", "/api/ui/nodes/guest", { device: settings.device, os: platform, name: o.deviceName(), host_node: o.hostNode?.() ?? undefined }); same();
     a.node = enrolled.node; save();
     set("preparing", "starting");
     const size = guestSize(r), rel = (f) => platform === "win32" ? `files/${spec.version}/${f}` : join(at, f);
@@ -219,7 +221,7 @@ export function createGuest(o) {
   /** 게스트 안의 노드가 서버에 붙을 때까지 기다린다(30초). 파일은 받아도 웹소켓이 막힌 망이 있어, 붙은 것을 서버에 확인한 뒤에만 준비됐다고 한다. online 을 답하지 않는 옛 서버면 지나간다. */
   async function connected(node, same) {
     for (let i = 0; ; i++) {
-      const r = await api("POST", `/api/ui/nodes/${node}/guest`, { state: "preparing", reason: "starting" }); same();
+      const r = await ask("POST", `/api/ui/nodes/${node}/guest`, { state: "preparing", reason: "starting" }); same();
       if (r?.online !== false) return;
       if (i >= 60) throw Error("agent-offline");
       await pause(500); same();

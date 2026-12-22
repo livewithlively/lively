@@ -9,6 +9,9 @@ const g = (o: Partial<GuestInfo> = {}): GuestInfo => ({ device: "a".repeat(16), 
 test("앱이 살아 있고 꺼 두었거나 잠깐 끊긴 게스트만 깨운다", () => {
   for (const state of GUEST_STATES) assert.equal(guestWakeable(g({ state }), NOW), state === "idle" || state === "ready", state);
   assert.equal(guestWakeable(null, NOW), false);
+  //  서버에 붙지 못해 쉬는 앱은 부르면 바로 다시 켠다. 사람이 껐거나 앱이 종료된 것, 고장 난 것은 아니다.
+  for (const [reason, able] of [["server-unreachable", true], ["disabled", false], ["quit", false], ["signed-out", false], ["sleeping", false], ["start-failed", false], ["disk-damaged", false], [null, false]] as const) assert.equal(guestWakeable(g({ state: "off", reason }), NOW), able, String(reason));
+  assert.equal(guestWakeable(g({ state: "off", reason: "server-unreachable", at: new Date(NOW - GUEST_FRESH_MS).toISOString() }), NOW), false);
 });
 test("앱이 두 번 넘게 소식이 없으면 깨울 수 없다", () => {
   assert.equal(guestWakeable(g({ at: new Date(NOW - GUEST_FRESH_MS + 1).toISOString() }), NOW), true);
