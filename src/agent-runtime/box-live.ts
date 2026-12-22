@@ -205,7 +205,9 @@ export async function deliverQueued(session:string,place:Location):Promise<void>
     const {sendToNode}=await import("../terminal/deliver-prompt.js");
     // 모델·생각 깊이 바꾸기는 중앙 화면에 치는 명령이다. 다른 컴퓨터에서는 말로 전해진다.
     await itemsPool.query("UPDATE org_session_outbox SET status='failed',last_error='컴퓨터를 바꾸는 동안 온 설정 변경은 적용하지 못했어요. 다시 골라 주세요',updated_at=now() WHERE session_id=$1 AND status='queued' AND kind<>'prompt'",[session]);
+    const {settling}=await import("./execution-watch.js");
     for (;;) {
+      await settling(session).catch(()=>undefined);
       const next=await one(itemsPool,`UPDATE org_session_outbox SET status='sending',attempts=attempts+1,updated_at=now() WHERE id=(
         SELECT id FROM org_session_outbox WHERE session_id=$1 AND status='queued' ORDER BY seq,id LIMIT 1)
         AND NOT EXISTS(SELECT 1 FROM org_session_outbox WHERE session_id=$1 AND status='sending') RETURNING id,text`,[session]);
