@@ -10,7 +10,7 @@ import { logger } from "../log.js";
 import { publishNotify } from "../v6/notify-bus.js";
 import { hereSlug } from "../v6/notify-scope.js";
 import { getMember, listTokens, mintToken, revokeToken } from "../org/store.js";
-import { endNodeSessions, nodeOnline } from "./registry.js";
+import { endNodeSessions, nodeOnline, nodeReady } from "./registry.js";
 import { createNode, getNode, rotateNodeToken, type OrgNode } from "./store.js";
 
 export const GUEST_STATES = ["ready", "idle", "preparing", "needs-consent", "needs-reboot", "unsupported", "off"] as const;
@@ -137,18 +137,21 @@ function tell(node: OrgNode, kind: "wake" | "harness", ai?: string): number {
   return publishNotify({ ws: hereSlug(), member: node.owner_member }, { type: "device", kind, node: node.id, ...(ai ? { ai } : {}), key: `dv:${node.id}:${kind}:${ts}`, ts });
 }
 const waking = new Map<string, Promise<boolean>>();
-/** 앱에 깨워 달라고 하고 노드가 붙을 때까지 기다린다. 같은 게스트를 여러 번 불러도 한 번만 깨운다. */
+/**
+ * 앱에 깨워 달라고 하고 쓸 수 있을 때까지 기다린다. 같은 게스트를 여러 번 불러도 한 번만 깨운다.
+ *  붙은 것만 보면 안 된다. 무엇을 할 수 있는지는 붙고 조금 뒤에 알려 오고, 그 전에는 옛 노드로 보여 첫 지시와 이동이 다른 길로 가거나 거절된다.
+ */
 export function wakeGuest(node: OrgNode, timeoutMs: number = GUEST_WAKE_MS): Promise<boolean> {
   const key = `${hereSlug()}:${node.id}`;
   const had = waking.get(key);
   if (had) return had;
   const job = (async () => {
-    if (nodeOnline(node.id)) return true;
-    if (!guestWakeable(guestOf(node.guest)) || !tell(node, "wake")) return false;
+    if (nodeReady(node.id)) return true;
+    if (!nodeOnline(node.id) && (!guestWakeable(guestOf(node.guest)) || !tell(node, "wake"))) return false;
     const until = Date.now() + timeoutMs;
     while (Date.now() < until) {
       await new Promise((r) => setTimeout(r, 250));
-      if (nodeOnline(node.id)) return true;
+      if (nodeReady(node.id)) return true;
     }
     return false;
   })().finally(() => waking.delete(key));
@@ -159,7 +162,7 @@ export function wakeGuest(node: OrgNode, timeoutMs: number = GUEST_WAKE_MS): Pro
 export async function ensureGuestAwake(node: OrgNode | null | undefined): Promise<boolean> {
   const guest = guestOf(node?.guest);
   if (!node || !guest) return false;
-  if (nodeOnline(node.id) || await wakeGuest(node)) return true;
+  if (await wakeGuest(node)) return true;
   throw new HttpError(409, guestUnavailableText(guest), { body: { code: "guest-unavailable", state: guest.state, reason: guest.reason } });
 }
 /** 게스트에 AI 도구를 설치해 달라고 앱에 알린다. 설치는 앱이 사람의 동의를 받고 한다. */
