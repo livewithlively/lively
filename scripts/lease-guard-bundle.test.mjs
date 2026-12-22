@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { leaseGuardSource } from "./lease-guard-bundle.mjs";
+import { procRef } from "../dist/node/proc-control.js";
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 test("배포본의 감시가 스스로 떠서 만료된 세션을 멈춘다", { skip: process.platform === "win32" ? "윈도우는 실기기에서 확인한다" : false }, async (t) => {
@@ -15,7 +16,7 @@ test("배포본의 감시가 스스로 떠서 만료된 세션을 멈춘다", { 
   assert.ok(text.length < 60_000, `감시 본문이 ${text.length}바이트다`);
   await writeFile(join(dir, "guard.mjs"), text);
   const pane = spawn("/bin/sh", ["-c", '"$@"; exit $?', "lively-seat", "/bin/sh", "-c", 'while :; do echo x >> "$0"; sleep 0.05; done', log], { stdio: "ignore", detached: true, env: { ...process.env, LIVELY_SESSION_ID: id } });
-  await writeFile(join(dir, id + ".json"), JSON.stringify({ v: 1, session: id, run: id, attempt: "a", procs: [{ pid: pane.pid, born: null }], leaseUntil: Date.now() + 1_000, frozen: null, frozenAt: null, retired: [] }));
+  await writeFile(join(dir, id + ".json"), JSON.stringify({ v: 1, session: id, run: id, attempt: "a", procs: [await procRef(pane.pid)], leaseUntil: Date.now() + 1_000, frozen: null, frozenAt: null, retired: [] }));
   const guard = spawn(process.execPath, [join(dir, "guard.mjs"), dir, "v1"], { stdio: ["ignore", "ignore", "pipe"] });
   let err = ""; guard.stderr.on("data", (d) => { err += d; });
   t.after(async () => { guard.kill("SIGKILL"); try { process.kill(-pane.pid, "SIGKILL"); } catch { /* 이미 끝났다 */ } await rm(dir, { recursive: true, force: true }); });

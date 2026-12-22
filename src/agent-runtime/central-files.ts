@@ -1,0 +1,47 @@
+// #6704. 구성원마다 계정이 나뉜 중앙에서 작업 폴더를 담고 푼다. 게이트웨이의 계정으로는 그 파일을 고칠 수 없고, git은 저장소의 설정이 시키는
+// 프로그램까지 돌린다. 그래서 그 사람의 계정으로 돌리고, 세션을 컨테이너로 띄우는 중앙(매니지드)이면 그 세션의 컨테이너 안에서 돌린다.
+import { readFile } from "node:fs/promises";
+import type { LivelyUser } from "../context.js";
+import { gatewayCapability } from "../sessions/gateway-capabilities.js";
+import { tenantSlug } from "../terminal/catalog.js";
+import { reserveSeat, type SeatLimits } from "../terminal/local-seats.js";
+import { resolveRootPath } from "../terminal/profiles.js";
+import { ensureSessionContainerViaRelay, sessionEnsureArgv, tmuxInSessionContainer } from "../terminal/session-tmux.js";
+import { memberMkdir, nodeJsonAt } from "../terminal/terminal-member-fs.js";
+import { prepareMemberHome } from "../terminal/sessions.js";
+
+type Args=Record<string,any>;
+const JOB_MS=20*60_000, OPEN_MS=15*60_000;
+export const contained=()=>tmuxInSessionContainer(tenantSlug());
+
+// 그 자리에는 우리 코드가 없다. 묶음(scripts/build-workspace-pack.mjs)을 표준 입력으로 넘겨 그대로 불러온다.
+const LOADER=`let d="";process.stdin.setEncoding("utf8").on("data",c=>d+=c).on("end",async()=>{const {code,input}=JSON.parse(d);`+
+  `const m=await import("data:text/javascript;base64,"+code);process.stdout.write(JSON.stringify(await m.runPackJob(input)))})`;
+let bundle:Promise<string>|undefined;
+const code=()=>bundle ??= readFile(new URL("../workspace-pack.mjs",import.meta.url)).then(b=>b.toString("base64"));
+
+/** 하네스는 아직 띄우지 않고 뜰 자리의 컨테이너만 연다. 같은 시도의 기동(createSession)은 이 컨테이너를 그대로 쓴다. */
+async function openSeat(a:Args,osUser:string,cwd:string,o:{limits?:SeatLimits;memMb:number;memRequestMb:number}):Promise<void> {
+  const session=String(a.session), attempt=String(a.attempt), slug=tenantSlug();
+  const r=await reserveSeat({attempt,session,need:a.need??{},ttlMs:OPEN_MS,limits:o.limits});
+  if (!r.ok) throw Object.assign(Error("자리가 없습니다"),{code:"no-room"});
+  const apps=await gatewayCapability("sessionAppFolders")?.listFor(session).catch(()=>undefined);
+  const made=await ensureSessionContainerViaRelay(sessionEnsureArgv(slug),{sessionId:session,osUser,cwd,memMb:o.memMb,memRequestMb:o.memRequestMb,tmux:"inside",
+    attempt,seat:{reservation:r.reservation.id},...(apps?.length?{apps}:{})});
+  if (made.attempt!==attempt) throw Object.assign(Error("이 노드의 브로커가 자리 예약을 모르는 옛 판입니다"),{code:"old-broker"});
+}
+
+export async function memberFiles(a:Args,osUser:string,o:{limits?:SeatLimits;memMb:number;memRequestMb:number}):Promise<Record<string,unknown>> {
+  const user=(a.user ?? {userId:String(a.owner)}) as LivelyUser, session=String(a.session), inside=contained(), pull=a.action==="pull";
+  const root=(await resolveRootPath(user,String(a.rootKey),String(a.subpath),osUser)).abs;
+  const top=String(a.subpath).replace(/^\/+|\/+$/g,""), at=String(a.cwd??"").replace(/^\/+|\/+$/g,""), cwd=at.startsWith(top+"/") ? at.slice(top.length+1) : "";
+  if (pull) {
+    const place=cwd ? root+"/"+cwd : root;
+    await memberMkdir(osUser,place);
+    if (inside) await openSeat(a,osUser,place,o);
+    // 등록된 저장소는 그 사람의 git 자격으로 받는다. 세션을 만들 때와 같은 준비다.
+    await prepareMemberHome(user,{osUser,sessionId:session});
+  }
+  const input={op:pull?"pull":"push",root,url:a.url,headers:a.headers,session,cwd,...(pull?{clones:a.repos}:{origins:a.origins})};
+  return nodeJsonAt({osUser,sessionId:inside?session:null},LOADER,{code:await code(),input},{timeoutMs:JOB_MS});
+}

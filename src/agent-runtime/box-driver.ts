@@ -142,20 +142,20 @@ export function boxDriver(d:BoxDeps) {
       return r.result;
     } finally { await closeTicket(ticket).catch(()=>undefined); }
   }
-  async function saveFiles(row:BoxRow,a:Attempt,seat:SeatCall,side:SideEntry[]):Promise<string> {
-    const root=portableRoot(row);
+  async function saveFiles(row:BoxRow,a:Attempt,seat:SeatCall,side:SideEntry[],still:boolean):Promise<{digest:string;woke:boolean}> {
+    const root=still ? null : portableRoot(row);
     if (!root) {
       if (side.length) await attachSide(a,null,NO_FILES,side);
-      return NO_FILES;
+      return {digest:NO_FILES,woke:false};
     }
     const r=await files(seat,a.place,{action:"push",...root,...ref(a),cwd:row.subpath,origins:await d.origins()},await issueTicket(a,"push"));
     if (r.ok!==true) throw new Hold("files",{code:r.code,...(r.path?{path:r.path}:{}),...(r.conflicts?{conflicts:r.conflicts}:{})});
     await attachSide(a,String(r.digest),String(r.digest),side);
-    return String(r.digest);
+    return {digest:String(r.digest),woke:r.woke===true};
   }
 
-  /** 턴이 끝난 자리를 재고 중앙에 그대로 옮겨 적는다. seal이면 잰 뒤에도 멈춰 둔다. */
-  async function measure(a:Attempt,seal:boolean):Promise<TurnReceipt> {
+  /** 턴이 끝난 자리를 재고 중앙에 그대로 옮겨 적는다. seal이면 잰 뒤에도 멈춰 둔다. still이면 같은 중앙에서 다시 여는 것이라 파일은 그 자리에 있다. */
+  async function measure(a:Attempt,seal:boolean,still=false):Promise<TurnReceipt> {
     const row=await d.row(a.run);
     if (!row?.conversation) throw new Hold("no-conversation");
     const seat=d.seat(a.place), at=await where(row,a);
@@ -164,7 +164,11 @@ export function boxDriver(d:BoxDeps) {
     const side:SideEntry[]=p.side?.files??[];
     await syncLog(row,a,seat,at,p.transcript);
     await saveSide(seat,at,side);
-    const digest=await saveFiles(row,a,seat,side);
+    const {digest,woke}=await saveFiles(row,a,seat,side,still);
+    if (woke) {
+      const again=await seat("prepareTransfer",{...at,peek:false},60_000).catch(()=>{ throw new Hold("unreachable"); });
+      if (again.ok!==true || again.transcript.sha256!==p.transcript.sha256) throw new Hold("changed");
+    }
     return {session:a.run,transcript:{bytes:p.transcript.bytes,sha256:p.transcript.sha256},files:{project:row.project_id,digest},
       side:{digest:p.side.digest,names:side.map(f=>f.name)},runningJobs:p.runningJobs,unknownWrites:p.unknownWrites,conflicted:p.conflicted};
   }
@@ -192,17 +196,22 @@ export function boxDriver(d:BoxDeps) {
     } catch (e) { return e instanceof Hold ? {code:e.code,detail:e.detail} : {code:"failed",detail:(e as Error).message.slice(0,200)}; }
   }
 
+  // 중앙에서 사양만 바꿔 다시 연다. 작업 폴더는 그 자리에 그대로 있다. 노드에서는 그 컴퓨터가 끝내 못 열면 중앙으로 와야 하므로 담아 둔다.
+  const stays=(m:Transfer)=>m.request.respec===true && m.from.place.kind==="central";
+
   // ── 새 자리 준비 ──
   async function bringFiles(m:Transfer):Promise<{project:number|null;digest:string}|null> {
     const row=await d.row(m.from.run);
     if (!row) return null;
+    if (stays(m)) return {project:row.project_id,digest:NO_FILES};
     const want:FilesVersion|null=m.checkpoint ? (m.checkpoint.files===NO_FILES ? null : await filesByDigest(m.from.run,m.checkpoint.files)) :
       portableRoot(row) ? await latestFiles(m.from) : null;
     if (!want) return !m.checkpoint || m.checkpoint.files===NO_FILES ? {project:row.project_id,digest:NO_FILES} : null;
     const seat=d.seat(m.to.place);
     const r=await files(seat,m.to.place,{action:"pull",...portableRoot(row)!,...ref(m.to),cwd:row.subpath,
       user:{userId:row.owner},repos:await d.repos(m.from.run,want.digest,row.owner,m.to.place)},await issueTicket(m.to,"pull",want.id));
-    if (r.ok!==true) throw new Hold(r.code==="conflict"?"file-conflict":"files",{code:r.code,...(r.conflicts?{conflicts:(r.conflicts as string[]).slice(0,20)}:{})});
+    if (r.ok!==true) throw new Hold(r.code==="conflict"?"file-conflict":r.code==="no-room"?"no-room":"files",
+      {code:r.code,...(r.path?{path:r.path}:{}),...(r.conflicts?{conflicts:(r.conflicts as string[]).slice(0,20)}:{})});
     if (r.digest===want.digest) await placeHolds(m.from.run,m.to.place,want.id);
     return {project:row.project_id,digest:String(r.digest)};
   }
@@ -290,14 +299,18 @@ export function boxDriver(d:BoxDeps) {
     },
     valid:async s=>d.online(s.place),
     // 닿지 못하면 그대로 둔다. 쓰지 않은 예약은 기한이 지나면 사라진다.
-    release:async s=>{ await d.seat(s.place)("release",{attempt:s.attempt,reservation:s.id}).catch(()=>undefined); },
+    async release(s) {
+      // 접은 이동이면 그 시도를 폐기한다. 작업 폴더를 풀려고 먼저 열어 둔 컨테이너가 있을 수 있다.
+      const over=await one(itemsPool,"SELECT run_ref FROM org_execution_transfer WHERE to_attempt=$1 AND stage='aborted'",[s.attempt]);
+      await d.seat(s.place)("release",{attempt:s.attempt,reservation:s.id,session:over?.run_ref}).catch(()=>undefined);
+    },
     async boundary(m) {
       try {
         // 표시를 먼저 하고 «보내는 중»인 말이 있나 본다. 보내는 쪽은 행을 먼저 잡고 이 표시를 본다. 막힌 판에 친 글은 사라진다.
         await note(m.id,{sealed:true});
         if (await one(itemsPool,"SELECT 1 FROM org_session_outbox WHERE session_id=$1 AND status='sending' LIMIT 1",[m.from.run])) throw new Hold("sending");
         await d.hold(m.from);
-        const r=await measure(m.from,true);
+        const r=await measure(m.from,true,stays(m));
         await note(m.id,{held:null,measured:d.now()});
         return r;
       } catch (e) {

@@ -13,7 +13,9 @@ const jobs=new Map<string,Job>();
 const KEEP_MS=60*60_000;
 const str=(v:unknown)=>typeof v==="string"?v:"";
 
-async function work(a:Reply):Promise<Reply> {
+type Work=(a:Reply)=>Promise<Reply>;
+/** 이 프로세스의 계정으로 돌린다. */
+export async function ownFiles(a:Reply):Promise<Reply> {
   const user=(a.user ?? {userId:str(a.owner)}) as LivelyUser;
   const root=(await resolveRootPath(user,str(a.rootKey),str(a.subpath),null)).abs;
   const top=str(a.subpath).replace(/^\/+|\/+$/g,""), cwd=str(a.cwd).replace(/^\/+|\/+$/g,"");
@@ -29,13 +31,13 @@ async function work(a:Reply):Promise<Reply> {
   return runPackJob({op:"pull",...base,repos});
 }
 
-export async function runPack(op:"files"|"filesStatus",a:Reply):Promise<Reply> {
+export async function runPack(op:"files"|"filesStatus",a:Reply,work:Work=ownFiles):Promise<Reply> {
   const id=str(a.job), found=jobs.get(id);
   if (op==="files" && !found) {
     for (const [k,j] of jobs) if (j.state!=="running" && Date.now()-j.at>KEEP_MS) jobs.delete(k);
     const job:Job={state:"running",at:Date.now()};
     jobs.set(id,job);
-    void work(a).then(result=>{ job.result=result; job.state="done"; },e=>{ job.code=(e as Error).message.slice(0,200); job.state="failed"; })
+    void work(a).then(result=>{ job.result=result; job.state="done"; },e=>{ job.code=String((e as {code?:unknown}).code ?? (e as Error).message).slice(0,200); job.state="failed"; })
       .finally(()=>{ job.at=Date.now(); });
     // 작은 폴더는 곧 끝난다. 다시 묻지 않게 잠깐 기다려 준다.
     for (const until=Date.now()+1_500;job.state==="running" && Date.now()<until;) await new Promise(r=>setTimeout(r,50));

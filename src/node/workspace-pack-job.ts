@@ -1,10 +1,12 @@
 // #6704. 작업 폴더 담기와 되살리기를 중앙의 창구와 잇는다. 노드에서는 표를 들고 중앙에 HTTP로 묻고, 중앙에서는 제 저장소를 바로 쓴다.
 // 토큰은 요청 머리말에만 쓴다. 답과 오류 문구에는 주소, 머리말, 파일 내용을 넣지 않는다.
+import { spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { createReadStream, createWriteStream, existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import http, { type IncomingMessage } from "node:http";
 import https from "node:https";
+import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -128,19 +130,49 @@ export function sessionRepos(session:string,cwd:string):RepoFilter {
   };
 }
 
+// 등록된 저장소의 공용 클론. 워크트리 도구(kit/cli/repo-worktree-core.mjs의 reposDir)와 같은 자리라 함께 쓴다. 없으면 이 계정의 자격으로 받는다.
+async function reposDir():Promise<string> {
+  if (process.env.LIVELY_REPOS_DIR) return process.env.LIVELY_REPOS_DIR;
+  const home=process.env.LIVELY_HOME||homedir(), roots=await readFile(join(home,".lively","work-roots"),"utf8").catch(()=>"");
+  const first=roots.split("\n").map(s=>s.trim()).find(l=>l && !l.startsWith("#"));
+  return first ? join(first,"repos") : join(home,"lively","repos");
+}
+async function cloned(want:unknown):Promise<Record<string,string>> {
+  const out:Record<string,string>={};
+  for (const [path,r] of Object.entries((want??{}) as Record<string,{name:string;url:string}>)) {
+    if (!/^(?!\.+$)[A-Za-z0-9._-]{1,100}$/.test(r.name) || !r.url || r.url.startsWith("-")) continue;
+    const base=await reposDir(), dir=join(base,r.name);
+    if (!existsSync(join(dir,".git"))) {
+      const fresh=dir+".new-"+randomBytes(6).toString("hex");
+      await mkdir(base,{recursive:true});
+      try { await clone(r.url,fresh); await rename(fresh,dir); }
+      catch { await rm(fresh,{recursive:true,force:true}); if (!existsSync(join(dir,".git"))) throw new WorkspacePackError("repo-access","",path); }
+    }
+    out[path]=dir;
+  }
+  return out;
+}
+// 자격이 없으면 묻지 않고 곧바로 실패한다. 여럿이 함께 쓰는 폴더라 그룹도 쓸 수 있게 만든다.
+const clone=(url:string,dir:string)=>new Promise<void>((ok,no)=>{
+  const p=spawn("sh",["-c",'umask 0002; exec git clone -q -- "$0" "$1"',url,dir],{stdio:"ignore",env:{...process.env,GIT_TERMINAL_PROMPT:"0"},timeout:10*60_000});
+  p.once("error",no); p.once("close",c=>c===0 ? ok() : no(Error("clone")));
+});
+
 async function run(input:Record<string,unknown>):Promise<Record<string,unknown>> {
   const began=Date.now(), {op}=input, root=need(input.root,"root"), limits=(input.limits??undefined) as Partial<Limits>|undefined;
   if (op!=="push" && op!=="pull" && op!=="digest") throw Object.assign(Error("op"),{code:"bad-request"});
-  await mkdir(need(input.tmp,"tmp"),{recursive:true});
-  const tmp=await mkdtemp(join(need(input.tmp,"tmp"),"job-"));
+  // 자리를 정해 주지 않으면(다른 계정이나 컨테이너 안) 그 계정의 홈에 둔다.
+  const home=join(homedir(),".lively","exec","pack"), work=text(input.tmp)||home;
+  await mkdir(work,{recursive:true});
+  const tmp=await mkdtemp(join(work,"job-"));
   const given=input.api as PackApi|undefined;
   const api=op==="digest" ? null : typeof given?.json==="function" ? given : client(need(input.url,"url"),(input.headers??{}) as Record<string,string>);
-  const cacheFile=text(input.cacheFile), memory=cacheFile ? await readCache(cacheFile) : {files:new Map(),repos:[]};
+  const cacheFile=text(input.cacheFile)||(text(input.tmp) ? "" : join(home,need(input.session,"session")+".json")), memory=cacheFile ? await readCache(cacheFile) : {files:new Map(),repos:[]};
   try {
     if (op==="pull") {
       const got=await api!.json("GET","/manifest") as { manifest?:WorkspaceManifest; base?:WorkspaceManifest|null }|null;
       if (!got?.manifest) return {ok:false,code:"no-manifest"};
-      const repos=(input.repos??{}) as Record<string,string>, asked=new Set<string>(), files=new Map<string,Promise<string>>();
+      const repos={...(input.repos??{}) as Record<string,string>,...await cloned(input.clones)}, asked=new Set<string>(), files=new Map<string,Promise<string>>();
       const r=await applyWorkspace(root,got.manifest,{tmp,base:got.base??null,limits,cache:memory.files,
         blob:sha=>{
           const file=join(tmp,sha);

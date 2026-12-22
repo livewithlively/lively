@@ -91,6 +91,7 @@ function tooMuch(detail: unknown): string {
     case 'too-large': return repo ? `${repo} 저장소가 너무 커서 컴퓨터를 바꿀 수 없어요.` : '프로젝트 폴더가 너무 커서 컴퓨터를 바꿀 수 없어요.';
     case 'too-many-files': return '프로젝트 폴더에 파일이 너무 많아 컴퓨터를 바꿀 수 없어요.';
     case 'git-operation': return '병합이나 리베이스를 하던 저장소가 있어요. 그 일을 끝내면 이어가요.';
+    case 'repo-access': return `${repo || '저장소'}를 받을 git 권한이 없어요. 프로필에서 git 계정을 연결해 주세요.`;
     default: return '';
   }
 }
@@ -109,7 +110,7 @@ function waitingText(m: PlaceMove, from: string, to: string): string {
 /** 이미 떠났다 — 새 자리에서 여는 중이거나 막혔다. */
 function openingText(m: PlaceMove, to: string): string {
   const code = m.held?.code ?? '';
-  const stuck = conflictText(m.held)
+  const stuck = conflictText(m.held) || (code === 'files' ? tooMuch(m.held?.detail) : '')
     || (code === 'files' ? `${to}에서 파일을 받지 못해 다시 시도하고 있어요.`
       : code === 'unreachable' ? `${to}에서 응답이 없어 다시 시도하고 있어요.`
       : code === 'no-room' ? `${to}에 메모리가 부족해 기다리고 있어요.`

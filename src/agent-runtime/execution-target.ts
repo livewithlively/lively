@@ -28,7 +28,9 @@ export const sideName = z.string().min(1).max(300).refine(n =>
 
 const job = z.object({
   state: z.enum(["running", "done", "failed"]), code: z.string().max(400).nullish(), waitMs: z.number().int().min(0).max(5_000).optional(),
-  result: z.object({ ok: z.boolean(), code, digest: digest.optional(), conflicts: z.array(z.string().max(4096)).max(10_000).optional() }).passthrough().optional(),
+  result: z.object({ ok: z.boolean(), code, digest: digest.optional(), conflicts: z.array(z.string().max(4096)).max(10_000).optional(),
+    /** 멈춰 둔 세션을 담는 동안 잠깐 이었다. 그 사이 원문이 바뀌었는지 다시 재야 한다. */
+    woke: z.boolean().optional() }).passthrough().optional(),
 });
 
 const replies = {

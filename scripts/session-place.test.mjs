@@ -91,6 +91,7 @@ for (const stage of ["fenced", "stopped", "starting", "later-stage"]) eq(line(fr
 for (const [held, text] of [
   [{ code: "file-conflict", detail: { code: "conflict", conflicts: ["web/a.ts", "web/b.ts", "c.md"] } }, "두 컴퓨터에서 다르게 바뀐 파일이 있어요: web/a.ts, web/b.ts 외 1개." + BACK],
   [{ code: "files", detail: { code: "timeout" } }, "맥북에서 파일을 받지 못해 다시 시도하고 있어요." + BACK],
+  [{ code: "files", detail: { code: "repo-access", path: "app" } }, "app를 받을 git 권한이 없어요. 프로필에서 git 계정을 연결해 주세요." + BACK],
   [{ code: "unreachable", detail: "ECONNRESET" }, "맥북에서 응답이 없어 다시 시도하고 있어요." + BACK],
   [{ code: "no-room", detail: { reason: "node-memory" } }, "맥북에 메모리가 부족해 기다리고 있어요." + BACK],
   ...["start-create", "start-transcript", "start-anything-new", "harness-exited", "place-transcript"].map((code) => [{ code, detail: "boom" }, "맥북에서 세션을 열지 못해 다시 시도하고 있어요." + BACK]),

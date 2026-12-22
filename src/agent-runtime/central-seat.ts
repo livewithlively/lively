@@ -12,7 +12,7 @@ import { ensureMemberOsUser, resolveRootPath } from "../terminal/profiles.js";
 import { findCodexRolloutAt, forkHomes, writeForkCopy } from "../terminal/session-fork-copy.js";
 import { forkCopyDest } from "../terminal/session-fork.js";
 import { memberNodeJson } from "../terminal/terminal-member-fs.js";
-import { listSessionPanePids, muxServer, sessionDir, sessionGoneVerdict, tmuxQuiet } from "../terminal/tmux-exec.js";
+import { listSessionPanePids, muxServer, sessionDir, sessionGoneVerdict, tmux, tmuxQuiet } from "../terminal/tmux-exec.js";
 import { endSeat, holdSeat, seatOp } from "../terminal/local-seats.js";
 import { centralLimits } from "../capabilities/session-resources.js";
 import { getRuntimeConfig } from "../org/store/runtime-config.js";
@@ -20,7 +20,8 @@ import { effectiveSessionMemoryPolicy } from "../sessions/session-memory-policy.
 import { liveJobVerdicts } from "../sessions/session-reaper.js";
 import { killSessionProcs, procRef, sessionProcs } from "../node/proc-control.js";
 import { sideDigest, sideFiles, type SideFile } from "../node/exec-seat.js";
-import { runPack } from "../node/workspace-jobs.js";
+import { ownFiles, runPack } from "../node/workspace-jobs.js";
+import { contained, memberFiles } from "./central-files.js";
 import { sha256 } from "./transfer-artifacts.js";
 import { seatCall, type SeatCall } from "./execution-target.js";
 
@@ -64,6 +65,18 @@ export function centralSeat():SeatCall {
     if (r) holds.set(session,setInterval(()=>void holdSeat({session,attempt,on:true}).catch(()=>undefined),HOLD_BEAT_MS).unref());
   }
   const unhold=(session:string)=>{ clearInterval(holds.get(session)); holds.delete(session); };
+  // 작업 폴더를 담고 푼다. 계정이 나뉘지 않은 중앙이면 이 프로세스가, 아니면 그 사람의 계정이 한다(central-files).
+  async function files(a:Args):Promise<Args> {
+    const osUser=await ensureMemberOsUser((a.user ?? {userId:str(a.owner)}) as LivelyUser);
+    if (!osUser) return ownFiles(a);
+    const p=await sessionMemory(), session=str(a.session), attempt=str(a.attempt);
+    const go=()=>memberFiles(a,osUser,{limits:centralLimits(p),memMb:p.per_session_max_mb>0 ? p.per_session_max_mb : p.per_session_high_mb,memRequestMb:p.per_session_request_mb});
+    if (a.action!=="push" || !holds.has(session)) return go();
+    // 멈춘 컨테이너 안에서는 아무것도 돌지 않는다. 담는 동안만 잇고 다시 멈춘다. 그 사이 원문이 바뀌었는지는 부르는 쪽이 다시 잰다.
+    unhold(session);
+    await holdSeat({session,attempt,on:false});
+    try { return {...await go(),woke:true}; } finally { await halt(session,attempt); }
+  }
   async function release(session:string,attempt:string) {
     unhold(session);
     const r=await holdSeat({session,attempt,on:false}).catch(()=>null);
@@ -141,7 +154,7 @@ export function centralSeat():SeatCall {
   async function commit(a:Args) {
     const s=stages.get(key(a)), data=s && Buffer.concat(s.parts);
     if (!data || data.length!==a.bytes || sha256(data)!==a.sha256) return {ok:false,code:"corrupt"};
-    if (await sessionGoneVerdict(str(a.session))!==true) return {ok:false,code:"conflict"};
+    if (await absent(str(a.session))!==true) return {ok:false,code:"conflict"};
     const to=await destination(a);
     if (!to) return {ok:false,code:"no-place"};
     const side=to.file.replace(/\.jsonl$/,"");
@@ -152,8 +165,14 @@ export function centralSeat():SeatCall {
     stages.delete(key(a));
     return {ok:true,file};
   }
+  // 열어 둔 컨테이너에 하네스를 아직 띄우지 않았으면 그 안에 tmux 서버가 없다. 그것은 «모른다»가 아니라 «없다»다.
+  async function absent(session:string):Promise<boolean|null> {
+    const gone=await sessionGoneVerdict(session);
+    if (gone!==null || !contained()) return gone;
+    return tmux(["has-session","-t",session]).then(()=>false,e=>/no server running|error connecting to/.test(String((e as Error)?.message)) ? true : null);
+  }
   async function start(a:Args) {
-    const session=str(a.session), gone=await sessionGoneVerdict(session);
+    const session=str(a.session), gone=await absent(session);
     if (gone===null) return {state:"unknown",code:"no-tmux"};
     if (gone===false) return {state:"running"};
     const to=await destination(a);
@@ -169,7 +188,11 @@ export function centralSeat():SeatCall {
     const session=str(a.session), gone=await sessionGoneVerdict(session), at=Date.now();
     if (gone!==false) return {state:gone?"gone":"unknown",at};
     const dir=await sessionDir(session).catch(()=>null);
-    if (await osUserOf(str(a.owner))) return {state:"running",dir,at};
+    if (await osUserOf(str(a.owner))) {
+      // 그 사람의 프로세스는 여기서 보이지 않는다. 판의 맨 앞에 런처의 셸만 있으면 하네스는 끝난 것이다.
+      const front=(await tmux(["display-message","-p","-t",session,"#{pane_current_command}"]).catch(()=>"")).trim();
+      return {state:"running",dir,...(front ? {harness:!/^-?(?:ba|da|z|k|c|tc|fi)?sh$/.test(front)} : {}),at};
+    }
     const roots=await rootsOf(session);
     return {state:"running",dir,harness:(await sessionProcs(session,roots)).length>roots.length,at};
   }
@@ -185,8 +208,12 @@ export function centralSeat():SeatCall {
       case "commit": return commit(a);
       case "start": return start(a);
       case "observe": return observe(a);
-      case "files": case "filesStatus": return runPack(op,a);
-      case "capabilities": case "reserve": case "release": return seatOp(op,{...a,limits:centralLimits(await sessionMemory())});
+      case "files": case "filesStatus": return runPack(op,a,files);
+      case "release":
+        // 작업 폴더를 풀려고 열어 둔 컨테이너까지 거둔다. 시도를 폐기하므로 늦게 온 기동도 뜨지 못한다.
+        if (contained() && a.session) await endSeat({session:str(a.session),attempt:str(a.attempt)});
+        return seatOp(op,a);
+      case "capabilities": case "reserve": return seatOp(op,{...a,limits:centralLimits(await sessionMemory())});
       default: throw Error("모르는 연산: "+op);
     }
   });

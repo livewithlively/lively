@@ -260,17 +260,20 @@ async function carryOn(h:TransferBackend,m:Transfer):Promise<void> {
   if (result==="waiting-destination" || result==="waiting-start") await reroute(h,m.id);
 }
 
-// 원본은 이미 끝났는데 고른 자리가 받지 못한다. 잠깐이면 기다리고, 계속되면 중앙에서 잇는다. 중앙도 안 되면 원래 자리로 돌아간다.
+// 원본은 이미 끝났는데 고른 자리가 받지 못한다. 잠깐이면 기다리고, 계속되면 중앙에서, 중앙도 안 되면 원래 자리에서 잇는다. 둘 다 안 되면
+// 같은 자리를 새 시도로 다시 연다. 한 번 띄우다 만 시도는 그 컴퓨터가 다시 받지 않는다. 거듭 실패하면 간격을 넓힌다.
 async function reroute(h:TransferBackend,id:string) {
   const m=await transferJournal().load(id);
   if (!m || (m.stage!=="stopped" && m.stage!=="starting")) return;
   const note=await moveNote(id);
   const since=typeof note?.stuckAt==="number" ? note.stuckAt : h.now();
   if (note?.stuckAt===undefined) await noteMove(id,{stuckAt:since});
-  if (h.now()-since<REDIRECT_MS) return;
-  // 사양을 바꾸려던 것이면 먼저 그 자리에서 원래 사양으로 연다.
+  const tried=Number((await one(itemsPool,"SELECT count(*) AS n FROM org_execution_transfer WHERE run_ref=$1 AND from_attempt=$2 AND payload ? 'checkpoint'",[m.from.run,m.from.attempt]))?.n ?? 1);
+  if (h.now()-since<REDIRECT_MS*2**Math.min(5,Math.max(0,tried-2))) return;
+  // 사양을 바꾸려던 것이면 먼저 그 자리에서 원래 사양으로 연다. 그 밖에는 방금 실패한 자리를 맨 뒤로 미룬다.
   const order:Location[]=m.request.respec ? [m.from.place,{kind:"central"}] : [{kind:"central"},m.from.place];
-  const targets=order.filter((p,i)=>(m.request.respec || !samePlace(p,m.to.place)) && order.findIndex(x=>samePlace(x,p))===i);
+  const unique=order.filter((p,i)=>order.findIndex(x=>samePlace(x,p))===i), last=(p:Location)=>!m.request.respec && samePlace(p,m.to.place);
+  const targets=[...unique.filter(p=>!last(p)),...unique.filter(last)];
   for (const place of targets) {
     const next=await transfers(transferJournal(),h).redirect(id,randomUUID(),randomUUID(),place);
     if (next==="waiting-stop" || next==="conflict") return;

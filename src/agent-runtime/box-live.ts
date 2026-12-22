@@ -17,6 +17,7 @@ import { getProjectRow } from "../v6/project-store.js";
 import { gatewayUrl } from "../gateway-url.js";
 import { tenantSlug, type CreateInput } from "../terminal/catalog.js";
 import { boxDriver, type BoxDeps, type BoxRow } from "./box-driver.js";
+import { contained } from "./central-files.js";
 import { centralSeat } from "./central-seat.js";
 import { seatCall, type ExecCapabilities, type SeatCall } from "./execution-target.js";
 import { filesByDigest, localFiles, placeKey, TICKET_HEADER } from "./transfer-files.js";
@@ -127,10 +128,12 @@ const deps:BoxDeps={
   },
   repos:repoSpecs, origins:async()=>(await registered()).map(r=>r.url),
   async filesWay(place,ticket) {
-    if (place.kind==="central") return {api:localFiles(ticket)};
-    const url=await gatewayUrl(), slug=tenantSlug();
+    const slug=tenantSlug(), headers={[TICKET_HEADER]:ticket,...(slug?{"x-lively-workspace":slug}:{})}, central=place.kind==="central";
+    // 중앙은 제 저장소를 바로 쓴다. 그 사람의 계정으로 따로 도는 자리(central-files)는 같은 컴퓨터의 주소로, 세션 컨테이너 안이면 바깥 주소로 온다.
+    if (central && !contained()) return {api:localFiles(ticket),url:`http://127.0.0.1:${process.env.PORT||8080}`+TRANSFER_FILES_PATH,headers};
+    const url=await gatewayUrl();
     if (!url) throw Error("워크스페이스의 바깥 주소를 몰라 그 컴퓨터와 파일을 주고받을 수 없습니다");
-    return {url:url.replace(/\/+$/,"")+TRANSFER_FILES_PATH,headers:{[TICKET_HEADER]:ticket,...(slug?{"x-lively-workspace":slug}:{})}};
+    return {url:url.replace(/\/+$/,"")+TRANSFER_FILES_PATH,headers};
   },
   hold:async a=>(await import("./execution-watch.js")).holdForMove(a),
   letGo:async a=>(await import("./execution-watch.js")).letGo(a),
@@ -177,7 +180,7 @@ export async function repoSpecs(run:string,digest:string,owner:string,place:Loca
   const kind=place.kind==="node" ? ((await getNode(place.id))?.kind==="worker" ? "worker" as const : "member" as const) : "member" as const;
   for (const r of v.manifest.repos) {
     const hit=r.origin && known.find(k=>k.url===plainOrigin(r.origin!));
-    if (hit) out[r.path]={name:hit.name,...(place.kind==="node"?{inject:await resolveRepoInject(hit.name,owner,kind)}:{})};
+    if (hit) out[r.path]={name:hit.name,url:hit.url,...(place.kind==="node"?{inject:await resolveRepoInject(hit.name,owner,kind)}:{})};
   }
   return out;
 }

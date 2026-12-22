@@ -1158,6 +1158,16 @@ test("깨진 블롭과 이동 응답은 받지 않고, 잠깐의 실패는 다�
   assert.deepEqual(Object.keys(await listing(b.root)),["g"]);
 });
 
+test("자리를 정해 주지 않으면 그 계정의 홈을 쓰고, 등록된 저장소는 공용 클론에서 되살린다",async t=>{
+  // 게이트웨이가 그 사람의 계정이나 세션 컨테이너 안에서 돌릴 때의 모양이다.
+  const w=await world(t), s=await central(t), a=await w.machine("a"), b=await w.machine("b"), home=join(w.dir,"집"), was=process.env.HOME; await w.worktree(a); await put(a.root,{"f":"내용"});
+  process.env.HOME=home; t.after(()=>{ process.env.HOME=was; });
+  const api={url:s.url,headers}, sent=await runPackJob({op:"push",root:a.root,...api,session:"box-1",origins:[plainOrigin(w.origin)]}); assert.equal(sent.ok,true,JSON.stringify(sent)); assert.ok(existsSync(join(home,".lively","exec","pack","box-1.json")));
+  const none=await runPackJob({op:"pull",root:b.root,...api,session:"box-2",clones:{repo:{name:"app",url:join(w.dir,"없는 저장소")}}}); assert.deepEqual([none.code,none.path],["repo-access","repo"]);
+  await put(home,{".lively/work-roots":"# 첫 줄은 설명이다\n"+join(home,"일")+"\n"});
+  const got=await runPackJob({op:"pull",root:b.root,...api,session:"box-2",clones:{repo:{name:"app",url:w.origin}}}); assert.equal(got.ok,true,JSON.stringify(got)); assert.equal(got.digest,sent.digest); assert.ok(existsSync(join(home,"일","repos","app",".git")),"워크트리 도구와 같은 자리에 받아 둔다");
+});
+
 test("실패해도 던지지 않고, 답에 토큰과 파일 내용을 싣지 않는다",async t=>{
   const w=await world(t), s=await central(t), a=await w.machine("a"); await w.worktree(a); await put(a.root,{"f":"파일-내용"});
   const good=await runPackJob({op:"push",root:a.root,url:s.url,headers,tmp:a.tmp}), bad=await runPackJob({op:"push",root:a.root,url:"http://127.0.0.1:1/x-tok-secret-1",headers,tmp:a.tmp});

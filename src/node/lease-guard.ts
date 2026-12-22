@@ -22,7 +22,7 @@ export async function enforceLeases(dir=execDir(),now=Date.now,freeze=freezeSess
   const stopped=await Promise.all((await listRecords(dir)).filter(due).map(seen=>withRecord(seen.session,async r=>{
     if (!due(r)) return {value:""}; // 기록을 잡는 사이에 갱신됐다.
     const pids=await freeze(r.session,r.procs);
-    if (!pids.length && !r.procs.length) return {value:""};
+    if (!pids.length && (!r.procs.length || r.procs.some(p=>!p.born))) return {value:""}; // 뿌리를 모르거나 그 프로세스인지 가릴 수 없다.
     return {next:{...r,frozen:"lease" as const,frozenAt:now()},value:r.session};
   },dir).catch(()=>"")));
   return stopped.filter(Boolean);

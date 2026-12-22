@@ -44,9 +44,9 @@ export type HashCache = Map<string,{ mtimeNs:string; ctimeNs:string; ino:string;
 /** 저장소를 담을지 고른다. gitDir는 그 작업 폴더만의 관리 폴더다(연결된 워크트리면 <공유>/.git/worktrees/<이름>). */
 export type RepoFilter = (repo:{ path:string; gitDir:string }) => boolean|Promise<boolean>;
 
-export type WorkspacePackCode = "git-operation"|"changed-while-reading"|"too-many-files"|"too-large"|"unsafe-path"|"git-failed"|"missing-base"|"conflict"|"corrupt-blob";
+export type WorkspacePackCode = "repo-access"|"git-operation"|"changed-while-reading"|"too-many-files"|"too-large"|"unsafe-path"|"git-failed"|"missing-base"|"conflict"|"corrupt-blob";
 export class WorkspacePackError extends Error {
-  /** path는 묶음이 너무 큰 저장소다. */
+  /** path는 묶음이 너무 크거나 받을 자격이 없는 저장소다. */
   constructor(readonly code:WorkspacePackCode, detail="", readonly path?:string) {
     super(detail ? code+": "+detail : code);
     this.name="WorkspacePackError";
