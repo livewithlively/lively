@@ -38,6 +38,7 @@ import { defaultRunAi, rememberedAi } from '../lib/run-default-ai.js';   // #601
 import { centralLoginsNow, connectedAi, connectedAiNow } from './ai-connected.js';
 import { askImportLogin, openImportLogin } from './central-login.js';
 import { centralNoticeGate } from './central-notice.js';   // #6543 — 중앙 컴퓨터에서 열릴 때 크레딧 · 앱 설치 안내
+import { guestNodeHere } from './me-guest.js';   // #6707 — 이 컴퓨터의 격리 실행
 import { AI_BRAND } from '../lib/ai-logos.js';
 import { watchShown } from '../lib/shown.js';   // #6324 — 다시 보이면 로그인 상태를 다시 잰다
 // 잎 모듈로 옮긴 것들의 재수출 — 종전 import 경로(run-picker)를 그대로 쓰는 소비자를 깨지 않는다.
@@ -78,15 +79,22 @@ export const providerLabel = (h: RunHarness | null | undefined): string =>
 //  하네스·노드·구성원을 같은 응답에서 얻으므로 원문 config 를 캐시하고 셋을 파생한다(runCatalog 시그니처는 그대로).
 interface RunConfig { harnesses: RunHarness[]; nodes: RunNode[]; members: MentionMember[]; central: ModelMenus | null; lastUsedModels: LastUsedModels }
 let cached: RunConfig | null = null;
+/** #6707 — 지금 앞에 있는 컴퓨터의 격리 실행에 표를 단다(자동으로 고를 때 먼저 본다 — run-prefs defaultNodeId). */
+async function markHere(nodes: RunNode[]): Promise<RunNode[]> {
+  const id = await guestNodeHere();
+  for (const n of nodes) if (id && n.id === id) n.here = true;
+  return nodes;
+}
 let inflight: Promise<RunConfig> | null = null;
 function loadConfig(): Promise<RunConfig> {
   if (cached) return Promise.resolve(cached);
   if (!inflight) {
     inflight = api('/api/ui/terminal/config')
-      .then((cfg: any) => {
+      .then(async (cfg: any) => {
+        const nodes = await markHere(Array.isArray(cfg && cfg.nodes) ? cfg.nodes : []);
         cached = {
           harnesses: Array.isArray(cfg && cfg.harnesses) ? cfg.harnesses : [],
-          nodes: Array.isArray(cfg && cfg.nodes) ? cfg.nodes : [],
+          nodes,
           members: Array.isArray(cfg && cfg.members) ? cfg.members : [],
           lastUsedModels: cfg?.lastUsedModels || {},
           //  #5962 중앙에서 열 때의 모델 목록(내 홈의 codex 캐시) — 구 게이트웨이는 안 준다 → 카탈로그.
@@ -117,8 +125,8 @@ export async function refreshNodes(maxAgeMs = 0): Promise<RunNode[]> {
   if (maxAgeMs > 0 && nodesAt && Date.now() - nodesAt < maxAgeMs) return cached.nodes;
   if (!nodesInflight) {
     nodesInflight = api('/api/ui/terminal/config?only=nodes')
-      .then((out: any) => {
-        const ns = Array.isArray(out && out.nodes) ? out.nodes as RunNode[] : null;
+      .then(async (out: any) => {
+        const ns = Array.isArray(out && out.nodes) ? await markHere(out.nodes as RunNode[]) : null;
         if (!ns || !cached) return cached ? cached.nodes : [];
         nodesAt = Date.now();
         nodeReads++;

@@ -20,10 +20,13 @@ import { listSessionsRaw } from "../terminal/sessions.js";
 import { markSessionSeen } from "../terminal/phase.js";
 import { harnessIo } from "../terminal/harness-io/adapter.js";
 import { locateTranscript } from "../terminal/harness-io/locate.js";
-import { localTranscriptFs } from "../terminal/harness-io/transcript-fs.js";
+import { transcriptFsFor } from "../terminal/harness-io/transcript-fs.js";
 import type { ReadableAdapter, TranscriptTarget } from "../terminal/transcript-locate.js";
 import type { QuotaWait } from "../terminal/harness-io/quota-wait.js";
+import { probeSessionProcTable, resolveContainerJobVerdicts, sessionPanePids } from "../sessions/container-jobs.js";
 import { localJobVerdicts, readProcTable } from "../sessions/session-rss.js";
+import { sessionExecConfigured } from "../terminal/session-exec.js";
+import { memberSlug, osUsername } from "../terminal/terminal-isolation.js";
 import { readQuotaWaitFrom } from "../sessions/session-quota-scan.js";
 import { LAST_RESULT_SEEN_FMT, lastResultSeenFrom } from "../sessions/session-end.js";
 
@@ -88,7 +91,8 @@ export interface LocalQuotaArgs { id: string; threadId: string; reportedPath: st
 
 const defaultDeps = (): StopStepDeps => ({
   tmux: (args) => tmux(args),
-  jobs: async (ids) => localJobVerdicts(ids, await listSessionPanePids(), await readProcTable()),
+  //  고객 기기의 게스트(#6707)는 세션이 컨테이너 안에 있어 이 프로세스의 표에 보이지 않는다. 중앙과 같이 세션마다 그 안을 묻는다.
+  jobs: async (ids) => (sessionExecConfigured() ? resolveContainerJobVerdicts(ids, sessionPanePids, probeSessionProcTable) : localJobVerdicts(ids, await listSessionPanePids(), await readProcTable())),
   procTable: () => readProcTable(),
   owned: () => attachOwnerPids(),
   markSeen: (id) => markSessionSeen(id),
@@ -114,7 +118,7 @@ export async function runStopStep(args: Record<string, unknown>, d: StopStepDeps
     }
     case "viewers": {
       const ids = new Set(idsOf(args.ids));
-      if (!ids.size) return { local: {} };
+      if (!ids.size || sessionExecConfigured()) return { local: {} };   // 컨테이너 안의 tmux 에는 웹 화면만 붙는다. 보는 중인지는 게이트웨이가 안다
       const raw = await d.tmux(["list-clients", "-F", "#{client_pid}\t#{session_name}"]);
       //  물은 세션에 붙은 클라이언트가 없으면 프로세스 표를 안 읽는다(리눅스는 /proc 를 다 걷는다 — 컴퓨터마다 1분에 한 번).
       if (!raw.split("\n").some((line) => clientOf(line, ids))) return { local: {} };
@@ -155,6 +159,7 @@ export async function localQuotaWait(a: LocalQuotaArgs, over: Partial<LocalQuota
   const d: LocalQuotaDeps = { sessions: () => listSessionsRaw({ strict: true }), locate: locateTranscript, read: readQuotaWaitFrom, ...over };
   const session = (await d.sessions()).find((s) => s.id === a.id);
   if (!session) throw new Error("이 PC 에 그 세션이 없다");
+  const tfs = transcriptFsFor(osUsername(memberSlug(session.owner)));   // 파일 도우미가 있는 자리(게스트)면 그쪽으로, 아니면 이 PC 의 파일
   const resolve = async (): Promise<TranscriptTarget> => {
     if (!a.threadId) return { ok: false, why: "no-uuid" };
     const io = harnessIo(session.harness);
@@ -162,9 +167,9 @@ export async function localQuotaWait(a: LocalQuotaArgs, over: Partial<LocalQuota
     const readable = io as ReadableAdapter;
     const found = await d.locate(readable, {
       cwd: session.dir, convId: a.threadId, owner: session.owner, ...(a.reportedPath ? { reportedPath: a.reportedPath } : {}),
-    }, localTranscriptFs.stat);
+    }, tfs.stat);
     if (!found) return { ok: false, why: "not-found" };
-    return { ok: true, uuid: a.threadId, mapped: a.threadId, io: readable, cwd: session.dir, tfs: localTranscriptFs, found };
+    return { ok: true, uuid: a.threadId, mapped: a.threadId, io: readable, cwd: session.dir, tfs, found };
   };
   return d.read(a.id, { launchedAtMs: a.launchedAtMs, nowMs: a.nowMs }, resolve);
 }
