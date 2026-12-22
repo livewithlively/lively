@@ -48,8 +48,9 @@ async function tapped<T>(tap:Tap,fn:()=>Promise<T>):Promise<T> {
 }
 
 const sha=(data:string|Buffer)=>createHash("sha256").update(data).digest("hex");
+// 시험이 만드는 저장소에는 이 컴퓨터의 시스템 설정(git-lfs가 까는 필터와 훅 등)이 걸리지 않게 한다. 옮기는 쪽은 그대로 둔다.
 function git(cwd:string,...args:string[]):Promise<string> {
-  return new Promise((done,fail)=>cp.execFile("git",args,{cwd,maxBuffer:2**28,encoding:"utf8"},(e,out,err)=>e ? fail(Error(args.join(" ")+"\n"+err)) : done(out)));
+  return new Promise((done,fail)=>cp.execFile("git",args,{cwd,maxBuffer:2**28,encoding:"utf8",env:{...process.env,GIT_CONFIG_NOSYSTEM:"1"}},(e,out,err)=>e ? fail(Error(args.join(" ")+"\n"+err)) : done(out)));
 }
 const rev=async(cwd:string,name="HEAD")=>(await git(cwd,"rev-parse",name)).trim();
 const commit=async(repo:string,message:string)=>{ await git(repo,"add","-A"); await git(repo,"commit","-qm",message); };
