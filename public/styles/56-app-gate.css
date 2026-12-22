@@ -364,3 +364,21 @@
 .apg-why-ic[data-ic="app"] { --m: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='3' y='4' width='18' height='13' rx='2.5'/%3E%3Cpath d='M8 21h8M12 17v4'/%3E%3C/svg%3E"); }
 .apg-card[data-step="get"] .apg-body { word-break: keep-all; text-wrap: balance; }
 .apg-card[data-step="get"] { width: min(540px, 100%); }
+
+/* ── unslop 손질안 (원준 2026-12-23 «Unslop 스킬 써서 온보딩 화면 수정 · 전후 비교해 고를게») — 원준이 전후 비교를 보고 골랐다.
+   기준: unslop(Damir Sokolovsky @heydamir, github.com/heydamir/unslop, CC BY 4.0)의 징후 목록과 한글 규칙(cjk.md). 손질 수준은 «가벼움»: 색 · 글꼴 · 배치는 그대로 두고 감사에서 걸린 것만 고친다.
+   ① 색 번짐 바탕(민트에서 파랑으로 가는 그라데이션 둘 + 점 무늬) → 한 톤 ② 아바타 그라데이션 → 단색 ③ 제목 안의 색 낱말 → 잉크 ④ 아이콘 색 타일 → 글자 색 아이콘 ⑤ 되풀이 맥박 → 멈춤 ⑥ 간격 4px 눈금. */
+.apg-tour-stage { border-radius: 24px; background: color-mix(in srgb, var(--apg-accent) 7%, #f3f5f7); }
+.apg-tour-stage::before { content: none; }
+.apg-tv-av, .apg-tv-av[data-tone="b"], .apg-tv-av[data-tone="c"], .apg-tv-av[data-tone="d"] { background: #3f6fd8; }
+.apg-tv-av[data-tone="b"] { background: #d9793f; } .apg-tv-av[data-tone="c"] { background: #7257d6; } .apg-tv-av[data-tone="d"] { background: #cf5680; }
+.apg-tv.apg-on .apg-tv-core { animation: none; }
+.apg-tour-t { font-weight: 700; letter-spacing: -.02em; }
+.apg-tour-t em { color: inherit; }
+.apg-why { padding: 4px 20px; border-radius: 16px; box-shadow: 0 0 0 1px var(--bg-tint-2); }
+.apg-why li { gap: 12px; padding: 16px 0; }
+.apg-why li b { font-weight: 700; letter-spacing: 0; }
+.apg-why li small { font-size: 13px; letter-spacing: 0; }
+.apg-why-ic { width: 20px; height: 20px; border-radius: 0; background: none; align-self: flex-start; margin-top: 2px; }
+.apg-why-ic::before { inset: 0; background: var(--muted); }
+.apg-tv-cur em { padding-left: 9px; }

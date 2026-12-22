@@ -155,7 +155,7 @@ export function openProjectSharePopover(anchor: HTMLElement, p: any, onChanged?:
 
   function accessSwitch(): HTMLElement | null {
     if (!isOwner) {
-      return fine(ownerId ? `공개 범위는 만든 사람(${memberName(ownerId)}님)만 바꿀 수 있어요.` : '공개 범위는 만든 사람만 바꿀 수 있어요.');
+      return null;
     }
     const host = el('div', { class: 'pj-share-switch' }) as HTMLElement;
     const ask = (to: 'invite' | 'open'): void => {

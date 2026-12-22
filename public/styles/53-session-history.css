@@ -18,6 +18,7 @@ body[data-route="sessions"] main { max-width: none; padding-top: 16px; padding-b
 
 /* ── 머리 — 타일 · 이름 · 가로탭(트랙 위의 알약) ── */
 .shx-head { flex: none; display: flex; align-items: center; gap: 18px; flex-wrap: wrap; }
+.shx-mobile-head { display: none; }
 .shx-brand { display: inline-flex; align-items: center; gap: 10px; }
 .shx-brand h2 { margin: 0; font-size: 20px; font-weight: 800; letter-spacing: -.4px; line-height: 1.2; color: var(--ink); }
 .shx-brand .shx-tile { width: 34px; height: 34px; border-radius: 10px; }
@@ -442,3 +443,41 @@ a.shx-chip:hover { box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 4
   .shx-dot.busy, .shx-skel-r i, .shx-ibtn.spin .shx-ic { animation: none; }
   .sess-more .shx-ic, .sess-tools-c, .shx-jchev, .shx-results { transition: none; }
 }
+
+/* #6213 phone: the session list and conversation search each own one screen. */
+@media (max-width: 640px) {
+  .shx { height: var(--shx-h); gap: 10px; max-width: 100%; }
+  .shx > .shx-head { display: none; }
+  .shx > .shx-mobile-head { flex: none; display: flex; align-items: center; gap: 8px; min-height: 44px; }
+  .shx-mobile-head h2 { flex: 1; margin: 0; font-size: 22px; line-height: 1.25; font-weight: 700; }
+  .shx-mobile-head .shx-btn { min-height: 44px; height: auto; padding: 0 10px; font-size: 14px; }
+  .shx-mobile-more { position: relative; }
+  .shx-mobile-more summary { display: grid; place-items: center; width: 44px; height: 44px; font-size: 22px; list-style: none; cursor: pointer; }
+  .shx-mobile-more summary::-webkit-details-marker { display: none; }
+  .shx-mobile-more > button { position: absolute; right: 0; top: 44px; z-index: 4; min-width: 132px; min-height: 44px; padding: 10px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); color: var(--ink); font: inherit; white-space: nowrap; box-shadow: 0 8px 24px rgba(var(--shadow-ink), .15); }
+  .shx .shx-split { display: flex; min-height: 0; }
+  .shx .shx-master { flex: 1; max-height: none; border-radius: 12px; }
+  .shx .shx-split > .shx-pane { display: none; }
+  .shx .shx-mhead { padding: 12px; gap: 10px; }
+  .shx .shx-filters { gap: 8px; }
+  .shx .shx-fchip { min-height: 44px; padding: 0 10px; font-size: 13px; }
+  .shx .shx-pick { min-height: 44px; font-size: 14px; }
+  .shx .shx-pick .shx-select { height: 34px; max-width: 148px; }
+  .shx .shx-search { height: 44px; }
+  .shx .shx-search .shx-input { height: 42px; font-size: 16px; }
+  .shx .shx-srow > .shx-ibtn { width: 44px; height: 44px; }
+  .shx .shx-count { font-size: 13px; line-height: 20px; }
+  .shx .shx-thead { grid-template-columns: minmax(0, 1fr) auto; padding: 0 12px; }
+  .shx .shx-thc.proj, .shx .shx-thc.state { display: none; }
+  .shx .shx-th { height: 36px; font-size: 13px; }
+  .shx .shx-tscroll { padding: 0 4px 12px; }
+  .shx .shx-tr { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: 'name last' 'proj state'; column-gap: 10px; row-gap: 4px; margin: 0; padding: 14px 10px; border-radius: 0; border-bottom: 1px solid var(--line-row); }
+  .shx .shx-tname { font-size: 17px; line-height: 24px; font-weight: 600; }
+  .shx .shx-td-proj { font-size: 15px; line-height: 22px; }
+  .shx .shx-td-last { font-size: 12px; padding: 0; }
+  .shx .shx-row { padding: 14px 8px; }
+  .shx .shx-grp { font-size: 14px; padding-top: 12px; }
+  .shx-tabpanel:not([hidden]) { animation: shx-phone-enter .18s ease-out; }
+}
+@keyframes shx-phone-enter { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .shx-tabpanel:not([hidden]) { animation: none; } }
