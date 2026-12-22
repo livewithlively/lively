@@ -2251,6 +2251,8 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
         res.json({ ok: true, reclaimed: true, killed });
         return;
       }
+      //  #6706 — 닿지 않는 컴퓨터면 실행권도 거둔다. 남겨 두면 그 컴퓨터가 돌아왔을 때 지운 세션이 이어서 돈다.
+      if (!killed) await (await import("../agent-runtime/execution-watch.js")).endLost(id).catch(() => false);
       await deleteSessionState(id).catch((e) => logger.warn({ err: e, id }, "노드 세션 desired-state 삭제 실패(비치명)"));
       //  이 경로는 노드에 kill 을 **릴레이**하므로 게이트웨이 killSession 을 안 거친다 — 인스턴스는 여기서 닫는다(#1954 후속).
       await closeSessionAppInstances(id, "kill").catch((e) => logger.warn({ err: e, id }, "앱 인스턴스 닫기 실패(비치명)"));
