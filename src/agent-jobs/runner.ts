@@ -146,6 +146,11 @@ export interface RunnerJob {
   transcript?: { conv: string; gz: string };
 }
 
+/** 빌린 토큰이 끝나는 때를 판에 알리는 env 이름 — 판이 읽고 지운다(하네스에는 가지 않는다). */
+export const TOKEN_UNTIL_ENV = "LVLY_JOB_TOKEN_UNTIL";
+/** 이만큼 남으면 새 토큰을 청한다. Claude Code 는 5분쯤 아래로 남아야 갱신하므로(ai-accounts/logins.CLAUDE_NEED_MS 와 같은 값) 그보다 일찍 청해도 새 토큰이 없다. */
+export const RENEW_BEFORE_MS = 4 * 60_000;
+
 /**
  * ② 본체 — `new Function("job","require", RUNNER_SOURCE)(job, require)` 로 돈다(ES2020 · 노드 내장만).
  *  하는 일: 프롬프트·MCP 설정을 컨테이너 /tmp 의 0700 폴더에 쓰고 → 하네스를 stdin=프롬프트로 띄우고 → stream-json 을 줄마다 읽어
@@ -220,6 +225,9 @@ if (J.computer) env.LVLY_NODE = process.execPath; // 배정된 훅을 이 판과
 //  실측(2026-12-22, claude 2.1.353): 모델 서버에는 그 토큰으로 가고, 셸의 env · ps 에는 보이지 않는다.
 const TOKEN_FD = 4;
 const seatToken = env.CLAUDE_CODE_OAUTH_TOKEN || null;
+// 그 토큰이 끝나는 때(ms · 모르거나 오래가는 토큰이면 0) — 입력을 열어 둔 작업은 끝나기 조금 전에 새 토큰을 받아 바꿔 넣는다(renewal).
+let tokenUntil = Number(env.${TOKEN_UNTIL_ENV}) || 0;
+delete env.${TOKEN_UNTIL_ENV}; if (J.env) delete J.env.${TOKEN_UNTIL_ENV};
 if (seatToken) { delete env.CLAUDE_CODE_OAUTH_TOKEN; env.CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR = String(TOKEN_FD); if (J.env) delete J.env.CLAUDE_CODE_OAUTH_TOKEN; }
 delete env.${JOB_ID_ENV}; delete env.${JOB_BOOT_ENV}; delete env.${JOB_PORT_ENV}; delete env.${JOB_WS_ENV}; delete env.${JOB_DIR_ENV};
 // 빈 설정 폴더 자리표(#4488 API 키 실행) — 하네스가 멤버 홈의 로그인을 읽지 않게 이 작업만의 설정 폴더를 만든다. 빈 값은 «그 변수를 지워라» 다.
@@ -396,6 +404,8 @@ const onLine = (line) => {
   if (J.codex) { if (ev) onCodexEvent(ev); return; }
   if (ev && ev.type === "stream_event") { if (!ev.parent_tool_use_id) onPartial(ev.event); return; }
   if (ev && ev.type === "system" && ev.subtype === "init") { if (typeof ev.session_id === "string") conv = ev.session_id; if (typeof ev.model === "string") model = ev.model; }
+  // 모델이 토큰을 거절했다 — 하네스가 다시 해 보는 몇 초 안에 새 토큰을 넣는다. 도는 박동을 기다리지 않는다.
+  if (LIVE && seatToken && ev && ev.type === "system" && ev.error_status === 401 && !refused) { refused = true; beat(1); }
   if (ev && ev.type === "result") { last = ev; if (typeof ev.session_id === "string") conv = ev.session_id; if (LIVE) onTurnEnd(ev); }
   if (LIVE && ev && ev.type === "user" && ev.isReplay === true && said.has(ev.uuid)) {
     readIds.push(said.get(ev.uuid)); said.delete(ev.uuid);
@@ -450,11 +460,19 @@ const say = (text, id) => {
   child.stdin.write(JSON.stringify({ type: "user", uuid: u, message: { role: "user", content: String(text) } }) + "\n");
 };
 const endInput = () => { if (!closing) { closing = true; try { child.stdin.end(); } catch (e) {} } };
+// #6745 빌린 접근 토큰은 몇 시간짜리다 — 끝나기 조금 전이나 모델이 거절한 순간(401)에 게이트웨이에 새 토큰을 청해 하네스의 입력으로 바꿔 넣는다. 하네스는 다음 요청부터 새 토큰을 쓴다.
+//  실측(2026-12-22, claude 2.1.353): 도구가 도는 사이에 바꿔도 이어지고, 첫 401 뒤 1초쯤에 바꿔도 이어진다(하네스가 두 번 다시 해 본다). 토큰은 셸의 env · 파일에 남지 않는다.
+let refused = false, askedAt = 0;
+const wantsToken = () => LIVE && !!seatToken && !closing && (refused || (tokenUntil > 0 && Date.now() > tokenUntil - ${RENEW_BEFORE_MS})) && Date.now() - askedAt >= (refused ? 1000 : 20000);
 const beat = async (tries) => {
-  const read = readIds.slice(), draft = D && !between ? soFar() : [];
-  beating++; beatAt = Date.now();
-  const r = await call("tick", Object.assign({ events, tail: tail.join("\n"), conversation_id: conv, model, steps }, LIVE ? { live: true, read } : {}, draft.length ? { draft } : {}), tries);
+  const read = readIds.slice(), draft = D && !between ? soFar() : [], renew = wantsToken();
+  beating++; beatAt = Date.now(); if (renew) askedAt = Date.now();
+  const r = await call("tick", Object.assign({ events, tail: tail.join("\n"), conversation_id: conv, model, steps }, LIVE ? { live: true, read } : {}, draft.length ? { draft } : {}, renew ? { renew: true } : {}), tries);
   beating--;
+  if (renew && r && typeof r.token === "string" && r.token && !closing) {
+    child.stdin.write(JSON.stringify({ type: "update_environment_variables", variables: { CLAUDE_CODE_OAUTH_TOKEN: r.token } }) + "\n");
+    tokenUntil = Number(r.token_until) || 0; refused = false;
+  }
   if (r && !r.status) readIds = readIds.filter((x) => !read.includes(x));
   if (r && (r.cancel === true || r.gone === true)) kill("canceled");
   else if (LIVE && !closing && r && Array.isArray(r.inputs)) for (const x of r.inputs) say(x.text, x.id);

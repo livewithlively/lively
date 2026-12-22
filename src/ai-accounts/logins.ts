@@ -24,7 +24,7 @@ export interface LoginDeps {
   /** 그 사람의 중앙 홈에 있는 로그인. 읽지 못하면 던진다. */
   home(memberId: string): Promise<Record<Provider, HomeLogin>>;
   /** 그 사람의 중앙 홈에서 접근 토큰을 빌린다. 로그인이 없거나 갱신되지 않으면 null. */
-  borrow(memberId: string, provider: Provider, needMs: number): Promise<string | null>;
+  borrow(memberId: string, provider: Provider, needMs: number): Promise<{ value: string; until: number | null } | null>;
   workspace(): string;
   now(): number;
 }
@@ -40,7 +40,7 @@ export const CLAUDE_NEED_MS = 4 * 60_000;
 /** 이 일에 빌릴 토큰에 남아 있어야 하는 시간. Codex 실행은 도중에 바꾸지 않으므로 끝날 때까지 버텨야 한다(갱신은 아무 때나 된다). */
 export const needMsOf = (provider: Provider, timeoutSec: number): number => (provider === "openai" ? (timeoutSec + 120) * 1000 : CLAUDE_NEED_MS);
 /** none = 로그인이 없거나 갱신되지 않는다(다시 로그인해야 한다) · pending = 갱신하는 중이거나 잠깐 확인하지 못했다(조금 뒤 다시 하면 된다). */
-export type Lease = { state: "ready"; env: Record<string, string> } | { state: "pending" | "none" };
+export type Lease = { state: "ready"; env: Record<string, string>; /** 이 토큰이 끝나는 때(ms). 오래가는 것이거나 모르면 null. */ until: number | null } | { state: "pending" | "none" };
 /** 다시 로그인해야만 풀리는 거절인가 — 로그인이 없다 · 갱신해도 그대로다 · 그 사람의 자리가 아니다. 그 밖은 잠깐 막힌 것으로 본다. */
 const needsLogin = (e: unknown): boolean => ["absent", "unrenewed"].includes(String((e as { kind?: unknown })?.kind)) || (e as { status?: unknown })?.status === 403;
 
@@ -70,10 +70,11 @@ export function createLogins(d: LoginDeps): Logins {
   async function leaseNow(a: Account, needMs: number): Promise<Lease> {
     const s = await stored(a), env = SECRET[a.provider].env;
     //  저장해 둔 ChatGPT 로그인은 접근 토큰이 끝나 갈 수 있다 — 모자라면 그 사람의 홈에서 갱신해 빌린다.
-    if (s.value && (a.provider === "anthropic" || (parseCodexAuth(s.value)?.accessExp ?? 0) > d.now() + needMs)) return { state: "ready", env: { [env]: s.value } };
+    const exp = s.value && a.provider === "openai" ? parseCodexAuth(s.value)?.accessExp ?? 0 : null;
+    if (s.value && (exp === null || exp > d.now() + needMs)) return { state: "ready", env: { [env]: s.value }, until: exp };
     if (isLoginTag(a.id)) return { state: "none" };
     const v = await d.borrow(a.id, a.provider, needMs);
-    return v ? { state: "ready", env: { [env]: v } } : { state: "none" };
+    return v ? { state: "ready", env: { [env]: v.value }, until: v.until } : { state: "none" };
   }
   return {
     async loggedIn(a) {
@@ -154,14 +155,16 @@ const live: LoginDeps = {
     const seat = await seatOf(memberId);
     if (!seat) {
       if (provider !== "anthropic") return null;
-      const { claudeSessionAccessToken } = await import("../terminal/session-login-lease.js");
-      return claudeSessionAccessToken(memberId);
+      const { claudeSessionAccessToken } = await import("../terminal/session-login-lease.js"), v = await claudeSessionAccessToken(memberId);
+      return v ? { value: v, until: null } : null;
     }
     const { borrowDirectCollectLogin } = await import("../terminal/direct-collect-login.js");
     const file = await borrowDirectCollectLogin(stubUser(memberId), seat, provider === "openai" ? "chatgpt" : "claude", needMs);
     try {
       const text = file.toString("utf8");
-      return provider === "openai" ? text : String((JSON.parse(text) as { claudeAiOauth?: { accessToken?: unknown } }).claudeAiOauth?.accessToken ?? "") || null;
+      if (provider === "openai") return { value: text, until: parseCodexAuth(text)?.accessExp ?? null };
+      const o = (JSON.parse(text) as { claudeAiOauth?: { accessToken?: unknown; expiresAt?: unknown } }).claudeAiOauth;
+      return typeof o?.accessToken === "string" && o.accessToken ? { value: o.accessToken, until: typeof o.expiresAt === "number" ? o.expiresAt : null } : null;
     } finally { file.fill(0); }
   },
 };

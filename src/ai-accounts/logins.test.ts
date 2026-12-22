@@ -22,7 +22,7 @@ const world = (o: Partial<World> = {}): World & { l: ReturnType<typeof createLog
   const d: LoginDeps = {
     now: () => w.now, workspace: () => w.ws, secret: async (id, kind) => w.secrets[`${id}/${kind}`] ?? { value: null, updatedAt: null },
     home: async (m) => { w.asked.push(m); const h = w.home[m]; if (h instanceof Error) throw h; return { anthropic: h?.anthropic ?? none, openai: h?.openai ?? none }; },
-    borrow: async (m, p, need) => { w.borrowed.push([m, p, need]); if (w.slow) await new Promise((r) => setTimeout(r, w.slow)); const v = w.tokens[`${m}/${p}`]; if (v instanceof Error) throw v; return v ?? null; },
+    borrow: async (m, p, need) => { w.borrowed.push([m, p, need]); if (w.slow) await new Promise((r) => setTimeout(r, w.slow)); const v = w.tokens[`${m}/${p}`]; if (v instanceof Error) throw v; return v ? { value: v, until: NOW + 9 } : null; },
   };
   return Object.assign(w, { l: createLogins(d) });
 };
@@ -46,8 +46,8 @@ await t("3 ★ 계정의 표지 — ChatGPT 는 토큰을 갱신해도 같고 �
 });
 await t("4 토큰 빌리기 — 따로 연결한 것이 먼저 · 없으면 홈에서 · ChatGPT 는 일이 끝날 때까지 남은 것만", async () => {
   const w = world({ secrets: { "me/claude_setup_token": { value: "tok", updatedAt: "t1" }, "me/codex_auth_json": { value: codex(3600_000), updatedAt: "t1" } }, tokens: { "me/openai": "home-auth", "other/anthropic": "home-tok" } });
-  assert.deepEqual(await w.l.lease(login("me"), 1000), { state: "ready", env: { CLAUDE_CODE_OAUTH_TOKEN: "tok" } }); assert.deepEqual(await w.l.lease(login("me", "openai"), 3599_000), { state: "ready", env: { CODEX_AUTH_JSON: codex(3600_000) } }); assert.deepEqual(w.borrowed, []);
-  assert.deepEqual(await w.l.lease(login("me", "openai"), 3600_000), { state: "ready", env: { CODEX_AUTH_JSON: "home-auth" } }); assert.deepEqual(await w.l.lease(login("other"), 7), { state: "ready", env: { CLAUDE_CODE_OAUTH_TOKEN: "home-tok" } }); assert.deepEqual(w.borrowed, [["me", "openai", 3600_000], ["other", "anthropic", 7]]);
+  assert.deepEqual(await w.l.lease(login("me"), 1000), { state: "ready", env: { CLAUDE_CODE_OAUTH_TOKEN: "tok" }, until: null }); assert.deepEqual(await w.l.lease(login("me", "openai"), 3599_000), { state: "ready", env: { CODEX_AUTH_JSON: codex(3600_000) }, until: NOW + 3600_000 }); assert.deepEqual(w.borrowed, []);
+  assert.deepEqual(await w.l.lease(login("me", "openai"), 3600_000), { state: "ready", env: { CODEX_AUTH_JSON: "home-auth" }, until: NOW + 9 }); assert.deepEqual(await w.l.lease(login("other"), 7), { state: "ready", env: { CLAUDE_CODE_OAUTH_TOKEN: "home-tok" }, until: NOW + 9 }); assert.deepEqual(w.borrowed, [["me", "openai", 3600_000], ["other", "anthropic", 7]]);
   assert.deepEqual(await w.l.lease(KEY, 1), { state: "none" }); assert.deepEqual(await w.l.lease(login("own-codex-0123456789abcdef", "openai"), 1), { state: "none" });
 });
 await t("5 ★ 다시 로그인해야 하는 것과 잠깐 막힌 것을 가른다", async () => {
