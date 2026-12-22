@@ -81,7 +81,8 @@ import { SESS_TITLE_CHANNEL, applySessTitleMsg, sessTitleMsg, syncDocTitle } fro
 import { rememberFirstPrompt } from './quick-session.js';   // #4906 — 액자에서 만든 세션의 첫 지시를 이 문서의 기억으로 옮긴다
 import { openRouteFirstPrompt } from '../lib/open-route.js';
 import { WS_SWITCH_KEY, workspaceInfo } from './switcher.js';   // #2171 — 워크스페이스 전환 부팅에는 자동 진입하지 않는다 · #4054 배너 윗줄 이름
-import { maybePromptPcLink } from './pc-link-prompt.js';   // #6501 앱으로 들어왔는데 이 PC 가 여기에 연결돼 있지 않으면 한 번 묻는다
+import { maybePromptGuest } from './me-guest.js';
+import { maybePromptPcLink, waitForFree } from './pc-link-prompt.js';   // #6501 앱으로 들어왔는데 이 PC 가 여기에 연결돼 있지 않으면 한 번 묻는다
 import { confirmSessionArchive, watchSessionTrash, SESSION_LEFT_EVENT } from '../session-actions.js';
 import { mountMobileChrome, type MobileChrome, MOBILE_MQ } from './mobile.js';
 import { drawRail, mountRail, railIsHidden, railShownSection, reloadRailPrefs, resetRailSection, setRailSection, toggleRail, type RailSection } from './rail.js';
@@ -1122,7 +1123,11 @@ export async function bootV2(): Promise<void> {
   if (!SOLO && !EMBEDDED && hasBrowserSurface()) startVaultAutosave();
   // #6501 데스크톱 앱으로 들어왔는데 이 PC 가 이 워크스페이스에 연결돼 있지 않으면 한 번 묻는다(본 창만 — 팝아웃 · 끼워 넣은 판은 아니다).
   //  처음 설정 · 가져오기 화면에서도 묻는다 — 거기서 여는 연결 도우미가 어느 컴퓨터에서 돌지가 이 연결에 달려 있다(v2/pc-link-prompt.ts).
-  if (!SOLO && !EMBEDDED) void maybePromptPcLink({ name: () => workspaceInfo().name, openComputer: () => openMeModal({ tab: 'computer' }) });
+  //  그 물음이 끝나면, AI 도구가 없는 새 컴퓨터에는 격리 실행을 한 번 권한다(#6707 v2/me-guest.ts).
+  if (!SOLO && !EMBEDDED) {
+    const openComputer = (): void => openMeModal({ tab: 'computer' });
+    void maybePromptPcLink({ name: () => workspaceInfo().name, openComputer }).then(() => maybePromptGuest({ waitFree: () => waitForFree(), openComputer }));
+  }
 
   // 방금 클래식에서 올라왔다면(#1898) 같은 성격의 창을 [화면] 자리에 다시 연다 — 왕복이 대칭이어야
   //  사람이 '내가 방금 누른 그 자리로 돌아왔다'고 읽는다. 도장은 1회용(lib/state takeShellSwitch).
@@ -1804,7 +1809,7 @@ function applyTabChrome(tab: ShellTab): void {
  */
 const ME_AI_ROUTE = /^#\/me\/ai(?:[/?]|$)/;
 /** 그 창을 어느 쪽으로 펼지 — 자동 실행이 멈췄다는 알림은 for=work 를 싣는다(#6657 · 서버 HEADLESS_NOTICE_HREF). */
-const meAiTab = (h: string): AiAccountTab => (/[?&]for=work(?:&|$)/.test(h) ? 'work' : 'sessions');
+const meAiTab = (h: string): AiAccountTab => (/[?&]for=work(?:&|$)/.test(h) ? 'workspace' : 'mine');
 
 async function onHash(): Promise<void> {
   if (!tabsApi) return;

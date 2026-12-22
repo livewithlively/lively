@@ -1,6 +1,6 @@
 // 앱 AI 실행 — 흐름 (#4488 앱 v2-9). 입구 하나 `/_lively/ai/runs`(= 능력 app_ai_run).
 //
-//  접수(submitRun) → 실행 계정(작업별 > 앱별 > 워크스페이스 기본값 · plan.resolveAccount) → 실행 자리(단발+API 키 = 프록시 · 그 밖 = 작업 컨테이너)
+//  접수(submitRun) → 실행 계정(지정해 둔 것 · 없으면 요청한 사람부터 차례대로 · accountFor) → 실행 자리(단발+API 키 = 프록시 · 그 밖 = 작업 컨테이너)
 //   → 상한(앱당 빈도 · 사람당 동시 · 워크스페이스 동시 · 앱당 하루 토큰) → 앱 판 지시(#5082 — 그 사람 · 주소의 판에서 한 번)
 //   → 실행 행 → 프록시면 뒤에서 LLM 한 번(runProxy) · 작업이면 작업 컨테이너 접수(지시는 작업 행에 함께)
 //   → 결과 형식 판정(스키마 — 어긋나면 «형식에 맞게 다시» 1회) → 끝.
@@ -33,21 +33,26 @@ import type { Viewer } from "../apps/visibility.js";
 import { narrowAllowlist } from "../apps/app-job-tools.js";
 import type { AiRunPolicy } from "../org/policies/ai-run-policy.js";
 import type { AgentJobRow, NewAgentJob } from "../agent-jobs/store.js";
-import { EFFORT_LEVELS, RUNNER_GATEWAY_URL, isEffort, type Effort } from "../agent-jobs/runner.js";
-import { STEPS_MAX } from "../agent-jobs/plan.js";
+import { CARRY_ON, EFFORT_LEVELS, RUNNER_GATEWAY_URL, isEffort, type Effort } from "../agent-jobs/runner.js";
+import { STEPS_MAX, usedTools } from "../agent-jobs/plan.js";
 import { askAgent, cancelAgentRun, syncAgentRun, type AgentHandleDeps } from "./agent-handle.js";
 import { RateWindow } from "../apps/app-chat-send.js";
 import { CONSENT_REQUIRED } from "../apps/app-consent.js";
 import { describeGrantGap, type GrantGap } from "../apps/grant.js";
 import { isExternalExecutionSessionId } from "../org/auth/agent-identity.js";
 import {
-  DEFAULT_MODEL, JOB_NAME_RE, LABEL_MAX, MODEL_RE, PROMPT_MAX, RESUME_REASON_MAX, SYSTEM_MAX, executorFor, isAppServerOwn, isEndedRun, judgeOutput, overDailyBudget,
+  DEFAULT_MODEL, JOB_NAME_RE, LABEL_MAX, MODEL_RE, PROMPT_MAX, RESUME_REASON_MAX, SYSTEM_MAX, executorFor, isAppServerOwn, isEndedRun, isSharedSubscriptionId, judgeOutput, overDailyBudget,
   resolveAccount, resumeHistory, resumeInputError, resumeLabel, resumeLimitRefusal, resumeRefusal, retryInstruction, runKindOf, runStatusOfJob, schemaInputError, schemaInstruction,
   seatShared, serviceSeatConsented, subscriptionRefusal, waitSecOf,
   type AiAccount, type AiAccountSettings, type ChatTurn, type ResumeLink, type RunKind, type SeatTerms, type SessionTie,
 } from "./plan.js";
 import type { SingleShotInput, SingleShotOutput, Usage } from "./anthropic.js";
 import type { AiRunRow, AiRunSummaryRow, NewAiRun } from "./store.js";
+import { askerOfRun, chooseRunAccount, refusalText, triedIn, type ChooseInput, type RunAccountNote, type RunSurface } from "./account.js";
+import type { AccountPicker } from "../ai-accounts/pick.js";
+import { accountId, WORKSPACE_KEY, type Account, type Asker } from "../ai-accounts/choose.js";
+import { LATE_LOGIN } from "../ai-accounts/logins.js";
+import { troubleOf } from "../agent-runtime/account-plan.js";
 
 type Store = typeof import("./store.js");
 
@@ -105,14 +110,21 @@ export function agentJobOfRun(j: SubmitJobInput, o: { cwd: string; resumeConvers
 }
 
 /** 이어받을 작업의 사실(#5101) — 작업 폴더 · 모델 · 그 대화 id · 이을 대화가 남았나(대화 id 와, API 키 작업이면 게이트웨이가 보관한 기록) · 없으면 그 까닭. */
-export interface ResumeTarget { projectId: number | null; model: string | null; conversation: string | null; resumable: boolean; why: string | null }
+export interface ResumeTarget {
+  projectId: number | null; model: string | null; conversation: string | null; resumable: boolean; why: string | null;
+  /** 그 대화를 게이트웨이가 보관하나 — 그러면 어느 자리에서든 잇는다. 아니면 그 사람의 홈에만 있다. */
+  bundled: boolean;
+  /** 홈 없는 자리에서 토큰만 빌려 돈 작업인가(#6745). */
+  lent: boolean;
+}
 
 export interface AiRunDeps extends Omit<AgentHandleDeps, "store" | "agentWork"> {
   /** #6667 등록 에이전트에게 맡기는 일 — 대화 실행 코어(agent-runtime)의 접수 · 보기 · 멈춤 · 단계. */
   agentWork: AgentHandleDeps["agentWork"] & { steps(runId: number): Promise<unknown[]> };
   store: Pick<Store, "insertAiRun" | "getAiRun" | "getAiRunByToken" | "getAiRunByJob" | "setAiRunJob" | "setAiRunProxyToken" | "markAiRunRunning" | "retryAiRun"
     | "finishAiRun" | "openJobRuns" | "staleProxyRuns" | "openRunCountOf" | "listAiRuns" | "appConversations" | "insertLlmCall" | "tokensUsedTodayByApp" | "appServerOwnTokensToday" | "agentTokensToday" | "aiRunSharedSeat"
-    | "aiRunResumeLink" | "resumeCountOfRoot" | "insertResumedAiRun" | "aiRunEffort" | "aiRunAgentRun" | "aiRunOfAgentRun" | "setAiRunAgentRun">;
+    | "aiRunResumeLink" | "resumeCountOfRoot" | "insertResumedAiRun" | "aiRunEffort" | "aiRunAgentRun" | "aiRunOfAgentRun" | "setAiRunAgentRun"
+    | "aiRunAccountNote" | "setAiRunAccountNote" | "moveAiRunAccount" | "lentTokensToday">;
   /** #5101 이어받을 작업(앞 실행의 작업 행)의 사실 — 작업 행이 없으면(보존 정리로 지워짐) null. */
   resumeTarget(jobId: number): Promise<ResumeTarget | null>;
   policy(): Promise<AiRunPolicy>;
@@ -121,6 +133,15 @@ export interface AiRunDeps extends Omit<AgentHandleDeps, "store" | "agentWork"> 
   apiKey(): Promise<string | null>;
   /** 그 키의 Anthropic 워크스페이스 id(자격 meta.workspace_id) — 워크스페이스에 묶이지 않은 키는 이게 있어야 돈다. 없으면 null. */
   apiWorkspaceId?(): Promise<string | null>;
+  /** #6745 계정을 고르는 규칙(대화 · 정기 업무와 같은 것) — 워크스페이스 API 키에는 이 앱의 하루 한도를 건다. */
+  accounts(appId: string): AccountPicker;
+  runSurface(): Promise<RunSurface>;
+  /** 이 사람의 중앙 홈에 Claude 로그인이 있나(ai-runs/account atHome). 읽지 못하면 던진다. */
+  loginAtHome(memberId: string): Promise<boolean>;
+  /** 실행이 끝났다 — 계정 탓에 실패했으면 그 계정에 막힘을 적고, 잘 돌았으면 지운다. 계정 탓이 아닌 실패는 적지 않는다. */
+  noteAccount(a: Account, o: { ok: boolean; text: string | null }): Promise<void>;
+  /** 사람이 시키지 않은 앱의 실행이 AI 계정 때문에 멈췄다 — 앱의 책임자와 로그인이 풀린 계정의 주인에게 알린다(ai-accounts/stopped). 기다리지 않는다. */
+  stopped?(x: { appId: string; code: string; message: string; expired: readonly string[] }): void;
   getApp(appId: string): Promise<OrgApp | null>;
   /** 이 사람이 이 앱을 지금 쓸 수 있나(보임 · 켜짐 · 동의) — 안 되면 던진다. */
   assertAppUsable(user: LivelyUser, appId: string): Promise<void>;
@@ -225,11 +246,15 @@ export interface SubmitInput {
 // ── 공개 모양 ──
 /** effort — 그 실행에 요청한 생각 깊이(실행 행의 기록 · store.RUN_EFFORT_COL — 행 모양 밖이라 부르는 쪽이 따로 읽어 준다 · 없으면 null). model 옆에 싣는다.
  *  하네스가 실제로 쓴 깊이가 아니다 — 모델이 받지 않는 깊이는 하네스가 낮추거나 빼고, 하네스 기록(stream-json)에는 쓴 깊이 칸이 없어 게이트웨이가 확인할 수 없다. */
-function head(r: AiRunRow | AiRunSummaryRow, effort: string | null): Record<string, unknown> {
+function head(r: AiRunRow | AiRunSummaryRow, effort: string | null, picked: boolean, why: string | null): Record<string, unknown> {
+  //  #6745 정한 차례로 고른 남의 계정 — 누구의 계정인지는 싣지 않는다(비용을 내는 사람일 뿐이고, 이 실행을 볼 수도 없다).
+  const lent = (picked && r.account_member !== r.requester) || isSharedSubscriptionId(r.account_member);
   return {
     id: r.id, status: r.status, app_id: r.app_id, requester: r.requester, requester_kind: r.requester_kind, job: r.job_name, kind: r.kind,
     //  등록 에이전트에게 맡긴 실행의 계정은 그 에이전트의 설정이 정한다 — 앱에게는 그렇다는 것만 말한다.
-    account: r.executor === "agent" ? { kind: "agent" } : r.account_kind === "subscription" ? { kind: "subscription", member: r.account_member } : { kind: "api_key" },
+    account: r.executor === "agent" ? { kind: "agent" } : r.account_kind !== "subscription" ? { kind: "api_key" } : lent ? { kind: "subscription", shared: true } : { kind: "subscription", member: r.account_member },
+    //  왜 그 계정인가 — requester 요청한 사람의 것 · workspace 워크스페이스의 것. 앱에 지정해 둔 계정이면 칸이 없다.
+    ...(why ? { account_why: why } : {}),
     executor: r.executor, job_id: r.job_id, model: r.model, effort, label: r.label, error: r.error, retries: r.retries,
     //  #1639 앱 서버 경유 · 본인 구독 — 구독 주인이 앱이 뒤에서 쓴 제 구독을 목록에서 가려 본다(그 밖의 실행엔 칸이 없다).
     ...(isAppServerOwn(r) ? { app_server_own: true } : {}),
@@ -241,10 +266,11 @@ function head(r: AiRunRow | AiRunSummaryRow, effort: string | null): Record<stri
  * 앱이 보는 실행 — 답·지시는 보낸 사람(own)에게만.
  *  resume(#5101) — 이 실행이 이어받은 줄(어느 실행 · 처음 실행 · 몇 번째 · 까닭). 준 자리(접수 · 하나 보기)에만 싣는다 — 까닭은 지시처럼 보낸 사람에게만.
  *  effort — 실행 행의 기록(store.aiRunEffort). 필수다 — 실행을 돌려주는 자리(접수 · 보기 · 취소)가 빠뜨리면 준 깊이가 없는 것처럼 보인다.
+ *  note — 정한 차례로 고른 계정의 기록(store.aiRunAccountNote · 없으면 null). 필수다 — 빠뜨리면 남의 계정으로 돈 실행에 그 사람의 id 가 실린다.
  */
-export function publicRun(r: AiRunRow, o: { own: boolean; withPrompt?: boolean; resume?: ResumeLink | null; effort: string | null; steps?: unknown[] | null }): Record<string, unknown> {
+export function publicRun(r: AiRunRow, o: { own: boolean; withPrompt?: boolean; resume?: ResumeLink | null; effort: string | null; note: RunAccountNote | null; steps?: unknown[] | null }): Record<string, unknown> {
   return {
-    ...head(r, o.effort),
+    ...head(r, o.effort, o.note !== null, o.note?.why ?? null),
     ...(o.own ? { result: r.result, session_note: r.session_note } : { has_result: r.result !== null }),
     //  작업 컨테이너 실행의 도구 호출 단계(작업 행 steps — 이름 · 입력 앞머리 · 시작 · 끝 · 오류). 본인에게만, 하나 보기(getRunFor)가 줄 때만.
     ...(o.own && Array.isArray(o.steps) ? { steps: o.steps } : {}),
@@ -253,7 +279,7 @@ export function publicRun(r: AiRunRow, o: { own: boolean; withPrompt?: boolean; 
   };
 }
 export function publicRunSummary(r: AiRunSummaryRow, o: { own: boolean }): Record<string, unknown> {
-  return { ...head(r, r.effort), prompt_preview: o.own ? r.prompt_preview : null, has_result: r.has_result };
+  return { ...head(r, r.effort, r.picked, null), prompt_preview: o.own ? r.prompt_preview : null, has_result: r.has_result };
 }
 
 // ── 접수 ──
@@ -287,11 +313,11 @@ export function appDeclaresAiRuns(app: OrgApp | null): boolean {
 }
 
 /**
- * 요청이 매인 세션의 tie(plan.SessionTie) — 구독 실행일 때만 묻는다(API 키는 누구든 · 사람이 아닌 요청자는 plan 이 먼저 거절).
+ * 요청이 매인 세션의 tie(plan.SessionTie) — 사람이 보낸 요청에만 묻는다(앱 서버의 호출은 unattended · automation 표시로 본다).
  *  세션이 없으면 null(본인은 통과 · 남은 거절). 조회 실패는 «모르는 세션» 으로 — 막는 쪽.
  */
-async function sessionTieOf(ctx: { session?: string }, who: { member: string; kind: string }, account: AiAccount | null, d: AiRunDeps): Promise<SessionTie | null> {
-  if (!account || account.kind !== "subscription" || who.kind !== "member") return null;
+async function sessionTieOf(ctx: { session?: string }, who: { member: string; kind: string }, d: AiRunDeps): Promise<SessionTie | null> {
+  if (who.kind !== "member") return null;
   const sid = typeof ctx.session === "string" ? ctx.session.trim() : "";
   if (!sid) return null;
   return d.sessionTie(sid, who.member).catch(() => ({ owner: null, participant: false, human: false }));
@@ -414,7 +440,7 @@ const dailyFull = (p: AiRunPolicy): HttpError => new HttpError(429, `이 앱의 
  *  앱의 토큰으로 온 것만 받는다 — 사람은 「에이전트」 화면이나 메신저에서 맡긴다. 이 앱이 그 에이전트를 부를 수 있는지 · 이 사람이 맡길 수 있는지는 코어의 정책이 본다.
  *  그 에이전트의 설정이 정하는 것(모델 · 깊이 · 시간 · 폴더)을 앱이 함께 보내면 말없이 버리지 않고 거절한다.
  */
-async function submitAgentRun(input: SubmitInput, agentKey: string, user: LivelyUser, who: { member: string; kind: "member" | "app_server" }, ctx: { source?: string }, d: AiRunDeps): Promise<Record<string, unknown>> {
+async function submitAgentRun(input: SubmitInput, agentKey: string, user: LivelyUser, who: { member: string; kind: "member" | "app_server" }, ctx: { source?: string; session?: string }, d: AiRunDeps): Promise<Record<string, unknown>> {
   const appId = user.appId;
   if (!appId) throw new HttpError(403, "에이전트 실행(agent_key)은 앱에서만 보냅니다 — 사람은 「에이전트」 화면이나 메신저에서 맡깁니다", { body: { code: "agent_run_not_here" } });
   const app = await d.getApp(appId);
@@ -429,15 +455,17 @@ async function submitAgentRun(input: SubmitInput, agentKey: string, user: Lively
   if ((await d.store.openRunCountOf(who.member)) >= p.max_running_per_member) throw new HttpError(429, `${who.member}님의 AI 실행이 이미 ${p.max_running_per_member}개 돌고 있습니다 — 끝난 뒤 다시 보내세요`);
   if (overDailyBudget(await d.store.tokensUsedTodayByApp(appId) + await d.store.agentTokensToday(appId), p.daily_tokens_per_app)) throw dailyFull(p);
   const title = String(app.title || appId).slice(0, 60);
+  //  누구의 일인가(AI 계정을 고를 때만 쓴다) — 앱을 쓴 사람이다. 사람이 시키지 않은 부탁이면 비우고, 누가 시켰는지 모르면 밝혀 둔다.
+  const asker = await askerFor({ user, who }, await sessionTieOf(ctx, who, d), d);
   const row = await askAgent({
     appId, requester: who.member, requesterKind: who.kind, source: ctx.source ?? null, label, agentKey, routine, text: prompt, system, schema,
     //  앱이 실어 보낸 사람이다 — 그 사람이 라이블리에 직접 누른 것이 아니므로 «본인으로 증명됨» 으로 적지 않는다(개인 권한 · 본인 확인은 열리지 않는다).
-    who: { actor: { system: "lively", externalId: who.member, kind: "person", memberId: who.member, standing: "member", assurance: "matched" }, trigger: "app_call", createdBy: null, appId },
+    who: { actor: { system: "lively", externalId: who.member, kind: "person", memberId: who.member, standing: "member", assurance: "matched" }, trigger: "app_call", createdBy: null, appId, asker: asker.kind === "person" ? asker.memberId : null, ...(asker.kind === "outsider" ? { outside: true } : {}) },
     //  앱 화면은 이 워크스페이스의 구성원이 본다. 앱 서버는 답을 누구에게 보여 줄지 여기서 알 수 없다 — 바깥 사람이 볼 수 있는 자리로 본다.
     handed: { audience: { scope: "group", placeKey: `lively:app:${appId}`, memberId: null, hasExternal: who.kind !== "member" }, how: `네 답은 이 부탁을 한 앱 «${title}» 이 받아 쓴다.` },
   }, d);
   const waitSec = waitSecOf(input.wait), latest = waitSec > 0 ? await waitForRun(row.id, waitSec, d) : await d.store.getAiRun(row.id);
-  return publicRun(latest ?? row, { own: true, resume: null, effort: null });
+  return publicRun(latest ?? row, { own: true, resume: null, effort: null, note: null });
 }
 
 export async function submitRun(input: SubmitInput, user: LivelyUser, ctx: { source?: string; session?: string }, d: AiRunDeps): Promise<Record<string, unknown>> {
@@ -482,29 +510,8 @@ export async function submitRun(input: SubmitInput, user: LivelyUser, ctx: { sou
   }
   if (typeof input.cwd === "string" && input.cwd.trim()) throw new HttpError(400, "cwd 는 아직 받지 않습니다 — 앱 폴더(기본) 또는 project_id 를 쓰세요");
 
-  // 실행 계정 — 작업별 > 앱별 > 워크스페이스 기본값 > (있으면) API 키. 이어받기는 앞 실행의 계정 그대로(대화가 그 자리에 있다) — 아래 판정은 지금 다시 탄다.
-  const [settings, key] = await Promise.all([d.accountSettings(), d.apiKey()]);
-  let account: AiAccount;
-  if (resume) {
-    account = resume.parent.account_kind === "subscription" ? { kind: "subscription", member: resume.parent.account_member ?? "" } : { kind: "api_key" };
-  } else {
-    const picked = resolveAccount(settings, appId, jobName, !!key);
-    if (!picked) {
-      throw new HttpError(409, "실행 계정이 없습니다 — 관리자가 워크스페이스 API 키(org_credential_set kind=anthropic_api_key)를 등록하거나, 구성원이 자기 구독을 기본 실행 계정으로 걸어야 합니다(app_ai_account_set)",
-        { body: { code: ACCOUNT_UNAVAILABLE } });
-    }
-    account = picked.account;
-  }
-  //  #5081 공용 시트 — 지정(두 동의)이 있으면 시트 계정과 보낸 사람의 사실을 모은다. 켜져 있으면(plan.seatShared) 본인 · 초대 조건 대신 «활성 구성원» 을 본다.
-  const seat = await seatTermsOf(settings, account, who, d);
-  const sharedSeat = account.kind === "subscription" && !!seat && seatShared(seat.facts);
-  //  #1639 앱 서버가 보낸 본인 요청 — 사람이 보지 않는 자리에서 온 신원이면 아래에서 거절된다. 공용 시트가 켜진 구독이면 이 갈래가 아니다(시트 홈 · 시트 상한 · #5081 그대로).
-  const appServerOwn = !sharedSeat && isAppServerOwn({ requester: who.member, requester_kind: who.kind, account_kind: account.kind, account_member: account.kind === "subscription" ? account.member : null });
-  const unattended = appServerOwn && (await d.appServerUnattended(user));
-  const automation = account.kind === "subscription" && (await requesterAutomation(user, who, d));
-  const refusal = subscriptionRefusal(account, { ...who, unattended, automation }, await sessionTieOf(ctx, who, account, d), seat);
-  if (refusal) throw new HttpError(403, refusal, { body: { code: ACCOUNT_UNAVAILABLE } });
-  if (account.kind === "api_key" && !key) throw new HttpError(409, "이 앱의 실행 계정은 워크스페이스 API 키인데 등록된 키가 없습니다", { body: { code: ACCOUNT_UNAVAILABLE } });
+  const settings = await d.accountSettings();
+  const { account, sharedSeat, appServerOwn, lent, note } = await accountFor({ user, who, ctx, appId, jobName, kind, projectId, resume, policy: p, settings }, d);
   const executor = executorFor(kind, account);
   if (resume && executor !== resume.parent.executor) {
     throw new HttpError(409, "이어받을 실행의 자리가 맞지 않습니다 — 새 실행으로 보내세요", { body: { code: "resume_not_resumable" } });
@@ -530,8 +537,9 @@ export async function submitRun(input: SubmitInput, user: LivelyUser, ctx: { sou
   //   작업 폴더는 그 앱 폴더뿐 — 프로젝트 폴더는 사람 경계(공개범위)다. 구독은 아래 두 예외 말고는 위에서 이미 거절됐다 — 한 겹 더 본다.
   //   #5081 예외 — 공용 시트는 앱 서버의 사람 대리 요청도 시트 계정의 홈(Claude 로그인)에서 돈다(홈 없는 자리엔 구독 로그인이 없다 · 상민 2026-10-28).
   //   #1639 예외 — 앱 서버가 보낸 본인 요청도 그 사람의 홈(Claude 로그인)에서 돈다. 실행 계정에 구독을 거는 것은 그 사람 본인이다(plan.accountSetRefusal).
-  const homeless = executor === "job" && who.kind === "app_server" && !sharedSeat && !appServerOwn;
-  if (homeless && account.kind !== "api_key") throw new HttpError(403, "앱 서버가 보낸 에이전트 작업은 워크스페이스 API 키로만 돕니다", { body: { code: ACCOUNT_UNAVAILABLE } });
+  //   #6745 — 정한 차례로 고른 로그인 가운데 그 사람의 홈에 있지 않은 것은 누가 보냈든 홈 없는 자리에서 토큰만 빌린다(lent).
+  const homeless = lent || (executor === "job" && who.kind === "app_server" && !sharedSeat && !appServerOwn);
+  if (homeless && !lent && account.kind !== "api_key") throw new HttpError(403, "앱 서버가 보낸 에이전트 작업은 워크스페이스 API 키로만 돕니다", { body: { code: ACCOUNT_UNAVAILABLE } });
   //  이어받기는 앞 실행의 작업 폴더를 그대로 쓴다 — 사람이 프로젝트 폴더에서 돌린 대화를 앱 서버가 · 공용 시트로 잇지 못한다(그 자리는 앱 폴더뿐이다).
   const projectGap = resume ? "이 실행은 프로젝트 폴더에서 돌았습니다 — 이 자리(앱 서버 · 공용 시트)에서는 그 대화를 이어받을 수 없습니다(앱 폴더 실행만)" : null;
   if (homeless && projectId != null) throw new HttpError(400, projectGap ?? "앱 서버가 보낸 에이전트 작업은 앱 폴더에서만 돕니다 — project_id 를 빼세요");
@@ -548,8 +556,9 @@ export async function submitRun(input: SubmitInput, user: LivelyUser, ctx: { sou
     throw new HttpError(429, `${who.member}님의 AI 실행이 이미 ${p.max_running_per_member}개 돌고 있습니다 — 끝난 뒤 다시 보내세요`);
   }
   //  구독 작업은 프록시를 지나지 않아 tokensUsedTodayByApp 이 못 센다 — 앱 서버의 본인 구독 실행은 실행 행에 남은 토큰을 더한다(앱이 뒤에서 쓰는 구독의 끝).
-  const dailyLimited = account.kind === "api_key" || appServerOwn;
-  if (dailyLimited && overDailyBudget(await d.store.tokensUsedTodayByApp(appId) + (appServerOwn ? await d.store.appServerOwnTokensToday(appId) : 0), p.daily_tokens_per_app)) {
+  //   #6745 빌린 계정으로 도는 실행도 같은 상한을 탄다 — 앱 하나가 워크스페이스 계정의 한도를 다 쓰지 않게.
+  const dailyLimited = account.kind === "api_key" || appServerOwn || lent;
+  if (dailyLimited && overDailyBudget(await d.store.tokensUsedTodayByApp(appId) + (appServerOwn ? await d.store.appServerOwnTokensToday(appId) : lent ? await d.store.lentTokensToday(appId) : 0), p.daily_tokens_per_app)) {
     throw dailyFull(p);
   }
   if (executor === "proxy" && d.inflight.count(tenant) >= p.max_inflight) {
@@ -598,7 +607,8 @@ export async function submitRun(input: SubmitInput, user: LivelyUser, ctx: { sou
     model: runModel ?? (executor === "proxy" ? settings.default_model ?? DEFAULT_MODEL : null),
     label: label ?? (resume ? resumeLabel(resume.parent.label, resume.link.root, resume.link.depth) : null),
     prompt, systemPrompt: resume ? resume.parent.system_prompt : system, schema: runSchema,
-    status: executor === "proxy" ? "running" : "queued", sharedSeat, resume: resume?.link ?? null, effort: runEffort,
+    //  빌린 계정(lent)도 공용 시트와 같이 적는다 — 계정 주인의 «내 실행» 이 아니고, 작업 AI 의 신원은 보낸 사람이다.
+    status: executor === "proxy" ? "running" : "queued", sharedSeat: sharedSeat || lent, resume: resume?.link ?? null, effort: runEffort,
   };
   //  #5101 이어받은 실행은 그 질문의 잠금 안에서 세고 넣는다(store.insertResumedAiRun — 동시에 여럿 이어도 한 질문당 상한을 넘지 않는다).
   const put = await (resume ? d.store.insertResumedAiRun({ ...n, resume: resume.link }, p.max_resumes) : d.store.insertAiRun(n).then((row) => ({ row }))).catch((e) => {
@@ -615,6 +625,7 @@ export async function submitRun(input: SubmitInput, user: LivelyUser, ctx: { sou
     throw new HttpError(r.status, r.message, { body: { code: r.code } });
   }
   const row = put.row;
+  if (note) await d.store.setAiRunAccountNote(row.id, note).catch((e) => logger.warn({ run: row.id, err: (e as Error)?.message }, "[ai-run] 고른 계정을 기록하지 못했다"));
   logger.info({ run: row.id, app: appId, requester: who.member, kind, account: account.kind, executor, ...(appServerOwn ? { appServerOwn } : {}), ...(resume ? { resumeOf: resume.link.of, depth: resume.link.depth } : {}) }, "[ai-run] 접수");
 
   if (executor === "proxy") {
@@ -626,7 +637,7 @@ export async function submitRun(input: SubmitInput, user: LivelyUser, ctx: { sou
         prompt: jobPrompt(row, input.files, { resumed: !!resume }), timeoutMin: typeof input.timeout_min === "number" ? input.timeout_min : null, bare: kind === "single",
         //  #5101 — 앞 실행의 마지막 작업(형식 재시도가 있었으면 그 작업)의 대화를 갈라 잇는다(runner.claudeJobArgv --fork-session).
         resumeJobId: resume ? resume.parent.job_id : null,
-        homeless, sharedSeat, appServerOwn, appInstructions: instructions, mcpOnly, toolAllowlist, effort: runEffort,
+        homeless, sharedSeat: sharedSeat || lent, appServerOwn, appInstructions: instructions, mcpOnly, toolAllowlist, effort: runEffort,
       }, user);
       await d.store.setAiRunJob(row.id, job.id);
     } catch (e) {
@@ -648,8 +659,59 @@ export async function submitRun(input: SubmitInput, user: LivelyUser, ctx: { sou
   }
   const waitSec = waitSecOf(input.wait);
   const latest = waitSec > 0 ? await waitForRun(row.id, waitSec, d) : await d.store.getAiRun(row.id);
-  //  effort 는 방금 넣은 값이다(넣기가 됐으면 칸에 적혔다 — 다시 읽지 않는다).
-  return publicRun(latest ?? row, { own: true, resume: resume?.link ?? null, effort: runEffort });
+  //  effort 는 방금 넣은 값이다(넣기가 됐으면 칸에 적혔다 — 다시 읽지 않는다). 계정은 기다리는 사이 다음 것으로 옮겼을 수 있어 다시 읽는다.
+  return publicRun(latest ?? row, { own: true, resume: resume?.link ?? null, effort: runEffort, note: note && ((await d.store.aiRunAccountNote(row.id)) ?? note) });
+}
+
+interface RunAccount { account: AiAccount; sharedSeat: boolean; appServerOwn: boolean; /** 홈 없는 자리에서 토큰만 빌린다(#6745). */ lent: boolean; /** 정한 차례대로 골랐으면 그 기록. 지정해 둔 계정이면 null. */ note: RunAccountNote | null }
+interface AccountAsk { user: LivelyUser; who: { member: string; kind: "member" | "app_server" }; ctx: { source?: string; session?: string }; appId: string; jobName: string | null; kind: RunKind; projectId: number | null }
+
+/** 지정해 둔(또는 앞 실행의) 계정을 이 요청에 쓸 수 있나 — 접수와 대상 보기가 같은 판정을 쓴다. 쓸 수 없으면 거절 문장과 상태. */
+async function designated(account: AiAccount, q: AccountAsk, f: { settings: AiAccountSettings; key: string | null; tie: SessionTie | null }, d: AiRunDeps): Promise<(RunAccount & { refusal: null }) | { refusal: string; status: number; sharedSeat: boolean }> {
+  //  #5081 공용 시트 — 지정(두 동의)이 있으면 시트 계정과 보낸 사람의 사실을 모은다. 켜져 있으면(plan.seatShared) 본인 · 초대 조건 대신 «활성 구성원» 을 본다.
+  const seat = await seatTermsOf(f.settings, account, q.who, d);
+  const sharedSeat = account.kind === "subscription" && !!seat && seatShared(seat.facts);
+  //  #1639 앱 서버가 보낸 본인 요청 — 사람이 보지 않는 자리에서 온 신원이면 아래에서 거절된다. 공용 시트가 켜진 구독이면 이 갈래가 아니다(시트 홈 · 시트 상한 · #5081 그대로).
+  const appServerOwn = !sharedSeat && isAppServerOwn({ requester: q.who.member, requester_kind: q.who.kind, account_kind: account.kind, account_member: account.kind === "subscription" ? account.member : null });
+  const unattended = appServerOwn && (await d.appServerUnattended(q.user));
+  const automation = account.kind === "subscription" && (await requesterAutomation(q.user, q.who, d));
+  const refusal = subscriptionRefusal(account, { ...q.who, unattended, automation }, account.kind === "subscription" ? f.tie : null, seat);
+  if (refusal) return { refusal, status: 403, sharedSeat };
+  if (account.kind === "api_key" && !f.key) return { refusal: "이 앱의 실행 계정은 워크스페이스 API 키인데 등록된 키가 없습니다", status: 409, sharedSeat };
+  return { account, sharedSeat, appServerOwn, lent: false, note: null, refusal: null };
+}
+/** 계정을 고를 때 보는 자리 — 이 배포가 띄울 수 있는 것과, 보낸 사람의 홈에 로그인이 있는지(차례가 와야 묻는다). */
+async function placeOf(who: { member: string }, d: AiRunDeps): Promise<Pick<ChooseInput, "surface" | "atHome">> {
+  return { surface: await d.runSurface(), atHome: () => d.loginAtHome(who.member) };
+}
+/** 이 요청을 시킨 쪽(ai-runs/account.askerOfRun) — 앱 서버의 호출이면 사람이 시키지 않았거나 보지 않는 자리에서 왔는지 함께 본다. 읽지 못하면 사람이 없는 것으로 본다(개인 계정을 열지 않는다). */
+async function askerFor(q: Pick<AccountAsk, "user" | "who">, tie: SessionTie | null, d: AiRunDeps): Promise<Asker> {
+  //  앱 화면 · 도구로 온 요청은 로그인한 그 사람이다. 앱 서버가 실은 이름은 앱 서버 자신일 수 있어 구성원인지 본다.
+  const active = q.who.kind === "member" || (await d.memberFacts(q.who.member)).active;
+  const alone = q.who.kind === "app_server" && active && ((await requesterAutomation(q.user, q.who, d)) || (await d.appServerUnattended(q.user).catch(() => true)));
+  return askerOfRun(q.who, { active, alone, tie });
+}
+/**
+ * 실행 계정 — 작업별 > 앱별 > 워크스페이스 기본값으로 지정해 둔 것이 있고 이 요청에 쓸 수 있으면 그것이다(지금까지와 같은 범위). 지정이 없거나 이 요청에는 쓸 수 없으면
+ *  대화 · 정기 업무와 같은 차례로 고른다(#6745 · ai-runs/account). 구독을 지정해 둔 자리는 막혀도 API 키로 넘어가지 않는다.
+ *  이어받기는 앞 실행의 계정 그대로다(대화가 그 자리에 있다). 토큰만 빌려 돈 실행은 대화를 게이트웨이가 보관하므로, 지금 쓸 수 있는 계정으로 다시 고른다.
+ */
+async function accountFor(q: AccountAsk & { resume: ResumeCtx | null; policy: AiRunPolicy; settings: AiAccountSettings }, d: AiRunDeps): Promise<RunAccount> {
+  const { settings } = q, [key, tie] = await Promise.all([d.apiKey(), sessionTieOf(q.ctx, q.who, d)]);
+  const parent = q.resume?.parent ?? null, carry = q.resume?.target?.lent === true;
+  const set: AiAccount | null = carry ? null
+    : parent ? (parent.account_kind === "subscription" ? { kind: "subscription", member: parent.account_member ?? "" } : { kind: "api_key" })
+      : resolveAccount(settings, q.appId, q.jobName, false)?.account ?? null;
+  const first = set ? await designated(set, q, { settings, key, tie }, d) : null;
+  if (first && first.refusal === null) return first;
+  if (first && parent) throw new HttpError(first.status, first.refusal, { body: { code: ACCOUNT_UNAVAILABLE } });
+  const keys = carry ? (await d.store.aiRunAccountNote(parent!.id))?.keys === true : set?.kind !== "subscription";
+  const asker = await askerFor(q, tie, d), got = await chooseRunAccount(d.accounts(q.appId), { asker, who: q.who, kind: q.kind, projectId: q.projectId, ...(await placeOf(q.who, d)), keys, carry });
+  if (!("refusal" in got)) return { account: got.account, sharedSeat: false, appServerOwn: false, lent: got.lent, note: got.note };
+  if (asker.kind === "none") d.stopped?.({ appId: q.appId, code: got.refusal.code, message: got.refusal.message, expired: got.expired });
+  if (first) throw new HttpError(first.status, first.refusal, { body: { code: ACCOUNT_UNAVAILABLE } });
+  if (key && got.refusal.code === "limit_reached" && overDailyBudget(await d.store.tokensUsedTodayByApp(q.appId), q.policy.daily_tokens_per_app)) throw dailyFull(q.policy);
+  throw new HttpError(409, refusalText(got.refusal), { body: { code: ACCOUNT_UNAVAILABLE } });
 }
 
 /** 끝날 때까지 기다린다(상한 안) — 끝나지 않으면 지금 상태 그대로. */
@@ -738,6 +800,8 @@ export async function runProxy(row: AiRunRow, p: AiRunPolicy, d: AiRunDeps, inst
   };
   try {
     let out = await call({ model, prompt, system, maxTokens, ...(first ? { messages: first } : {}) });
+    //  키가 틀렸거나 크레딧이 떨어졌으면 적어 둔다 — 다음 부탁은 다른 계정부터 본다. 잘 답했으면 지운다.
+    await d.noteAccount(accountOf(row), { ok: out.ok, text: out.error }).catch((e) => logger.warn({ run: row.id, err: (e as Error)?.message }, "[ai-run] API 키의 막힘을 적지 못했다"));
     if (!out.ok) {
       await d.store.finishAiRun(row.id, { status: "failed", result: null, error: out.error ?? "LLM 호출 실패", inputTokens: total.input_tokens, outputTokens: total.output_tokens });
       return;
@@ -785,8 +849,8 @@ export async function syncRun(run: AiRunRow, d: AiRunDeps): Promise<AiRunRow | n
   if (run.executor === "agent") return syncAgentRun(run, d);
   if (run.executor !== "job" || isEndedRun(run.status)) return run;
   if (run.job_id == null) {
-    //  접수 뒤 작업 행을 못 달았다(submitJob 실패는 접수가 끝냈다) — 오래됐으면 끝낸다.
-    if (d.now() - +new Date(run.created_at) > 5 * 60_000) return d.store.finishAiRun(run.id, { status: "failed", result: null, error: "작업 컨테이너에 보내지 못했습니다" });
+    //  접수 뒤 작업 행을 못 달았다(submitJob 실패는 접수가 끝냈다) — 오래됐으면 끝낸다. 다음 계정으로 옮기는 중이면 잠깐 비어 있다(moveAccount — updated_at 이 방금이다).
+    if (d.now() - Math.max(+new Date(run.created_at), +new Date(run.updated_at)) > 5 * 60_000) return d.store.finishAiRun(run.id, { status: "failed", result: null, error: "작업 컨테이너에 보내지 못했습니다" });
     return run;
   }
   const job = await d.getJob(run.job_id);
@@ -803,9 +867,13 @@ export async function syncRun(run: AiRunRow, d: AiRunDeps): Promise<AiRunRow | n
   };
   const toks = { inputTokens: typeof usage?.input_tokens === "number" ? usage.input_tokens : null, outputTokens: typeof usage?.output_tokens === "number" ? usage.output_tokens : null };
   const finish = (f: { status: "done" | "failed" | "canceled"; result: Record<string, unknown> | null; error: string | null }): Promise<AiRunRow | null> =>
-    d.store.finishAiRun(run.id, { ...f, ...toks }).then(async (r) => { if (r?.proxy_token_hash) await d.store.setAiRunProxyToken(r.id, null).catch(() => undefined); return r; });
-  if (st !== "done" || jr.is_error === true) {
-    return finish({ status: st === "canceled" ? "canceled" : "failed", result: text ? { ...base } : null, error: job.error ?? (jr.is_error ? "하네스가 오류로 끝났습니다" : "작업이 실패했습니다") });
+    d.store.finishAiRun(run.id, { ...f, ...toks, job: job.id }).then(async (r) => { if (r?.proxy_token_hash) await d.store.setAiRunProxyToken(r.id, null).catch(() => undefined); return r; });
+  const good = st === "done" && jr.is_error !== true, why = [jr.is_error === true ? text : "", job.error ?? ""].filter(Boolean).join("\n");
+  if (st !== "canceled") await d.noteAccount(accountOf(run), { ok: good, text: why }).catch((e) => logger.warn({ run: run.id, err: (e as Error)?.message }, "[ai-run] 계정의 막힘을 적지 못했다"));
+  if (!good) {
+    const next = st === "canceled" ? null : await moveAccount(run, job, why, d).catch((e) => { logger.warn({ run: run.id, err: (e as Error)?.message }, "[ai-run] 다음 계정으로 옮기지 못했다 — 실패로 끝낸다"); return null; });
+    if (next && "run" in next) return next.run;
+    return finish({ status: st === "canceled" ? "canceled" : "failed", result: text ? { ...base } : null, error: next?.none ?? job.error ?? (jr.is_error ? "하네스가 오류로 끝났습니다" : "작업이 실패했습니다") });
   }
   const judged = judgeOutput(text, run.schema);
   if (judged.ok) return finish({ status: "done", result: { ...base, ...(judged.json !== undefined ? { json: judged.json } : {}) }, error: null });
@@ -822,6 +890,44 @@ export async function syncRun(run: AiRunRow, d: AiRunDeps): Promise<AiRunRow | n
     }
   }
   return finish({ status: "failed", result: { ...base }, error: `답이 결과 형식에 맞지 않습니다(${judged.errors.slice(0, 3).join(" · ")}) — 원문은 result.text 에` });
+}
+
+const accountOf = (run: Pick<AiRunRow, "account_kind" | "account_member">): Account => run.account_kind === "subscription" && run.account_member
+  ? { kind: "login", provider: "anthropic", id: run.account_member } : { kind: "key", provider: "anthropic", id: WORKSPACE_KEY };
+/**
+ * 계정이 막혀 끝난 작업 — 정한 차례의 다음 계정으로 같은 실행을 잇는다(#6745). 차례대로 고른 실행만 옮긴다(앱에 지정해 둔 계정이면 그 계정 하나로 끝난다).
+ *  도구를 하나도 쓰지 않았으면 처음부터 다시 하고, 썼으면 게이트웨이가 보관한 대화를 이을 수 있을 때만 잇는다 — 처음부터 다시 하면 보낸 글 · 고친 것을 되풀이한다.
+ *  run = 옮겼다(지금 행) · none = 남은 계정이 없는 까닭 · null = 옮길 일이 아니다.
+ */
+async function moveAccount(run: AiRunRow, job: AgentJobRow, why: string, d: AiRunDeps): Promise<{ run: AiRunRow | null; none?: never } | { none: string } | null> {
+  const note = await d.store.aiRunAccountNote(run.id);
+  //  토큰을 새로 받는 것이 늦어 시작하지 못한 것도 다음 계정으로 잇는다 — 그 계정의 막힘으로 적지는 않는다(로그인이 풀린 것이 아니다).
+  if (!note || !(troubleOf(why, d.now()) || why.includes(LATE_LOGIN))) return null;
+  //  다른 쪽이 먼저 옮겼다 — 기록에는 이미 다음 계정이 적혀 있다. 그것까지 «써 봤다» 로 세면 남은 계정이 없다고 끝내 버린다.
+  if (accountId(note.account) !== accountId(accountOf(run))) return { run: await d.store.getAiRun(run.id) };
+  const touched = usedTools(job, await d.jobSteps(job.id)), from = touched ? job.id : job.resume_job_id ?? null;
+  const target = from === null ? null : await d.resumeTarget(from);
+  if (from !== null && !(target?.resumable && target.bundled)) return null;
+  const got = await chooseRunAccount(d.accounts(run.app_id), {
+    asker: note.asker, who: { member: run.requester, kind: run.requester_kind }, kind: run.kind, projectId: job.project_id, ...(await placeOf({ member: run.requester }, d)),
+    //  단발은 이미 작업 컨테이너에서 돌고 있다 — 프록시로 바꾸지 않는다(키를 쓸 수 있었으면 처음부터 키로 돌았다).
+    keys: note.keys && run.kind !== "single", carry: from !== null, tried: triedIn(note),
+  });
+  if ("refusal" in got && note.asker.kind === "none") d.stopped?.({ appId: run.app_id, code: got.refusal.code, message: got.refusal.message, expired: got.expired });
+  if ("refusal" in got) return got.refusal.code === "unknown" ? null : { none: refusalText(got.refusal) };
+  const same = await sameJob(run, job, d), accountKind = got.account.kind, accountMember = got.account.kind === "subscription" ? got.account.member : null;
+  if (!(await d.store.moveAiRunAccount(run.id, job.id, { accountKind, accountMember, sharedSeat: got.lent, note: { ...got.note, jobs: [...(note.jobs ?? []), job.id] } }))) return { run: await d.store.getAiRun(run.id) };
+  try {
+    const next = await d.submitJob({ ...same, accountKind, accountMember, homeless: got.lent || run.requester_kind === "app_server", sharedSeat: got.lent, appServerOwn: false, prompt: touched ? CARRY_ON : job.prompt, resumeJobId: from }, asRequester(run));
+    await d.store.setAiRunJob(run.id, next.id);
+    logger.info({ run: run.id, from: job.id, job: next.id, account: accountKind, why: got.note.why, carried: from !== null }, "[ai-run] 계정이 막혀 다음 계정으로 잇는다");
+    const now = await d.store.getAiRun(run.id);
+    //  옮기는 사이 취소됐다 — 방금 보낸 작업을 거둔다.
+    if (now && isEndedRun(now.status)) await d.cancelJob(next.id, asRequester(run)).catch((e) => logger.warn({ run: run.id, job: next.id, err: (e as Error)?.message }, "[ai-run] 취소된 실행의 작업을 멈추지 못했다"));
+    return { run: now };
+  } catch (e) {
+    return { run: await d.store.finishAiRun(run.id, { status: "failed", result: null, error: `다음 계정으로 잇지 못했습니다: ${(e as Error)?.message ?? e}`.slice(0, 600) }) };
+  }
 }
 
 const asRequester = (run: Pick<AiRunRow, "requester">): LivelyUser => ({ userId: run.requester, email: "", scopes: [], projects: ["*"] }) as LivelyUser;
@@ -930,12 +1036,12 @@ async function sharedSeatRunFor(r: Pick<AiRunRow, "id" | "requester" | "account_
  *  형식 재시도(syncRun · 한 번)는 실행을 재시도 작업으로 갈아 끼운다(job_id) — 앞 작업의 단계를 앞에 잇는다. 도구를 쓴 턴은 대개 앞 작업이라, 안 이으면 재시도가 나가는 순간 목록이 빈다.
  *  이어받은 실행의 앞 작업(retries 0 의 resume_job_id)은 다른 실행의 것이라 잇지 않는다.
  */
-async function runSteps(jobId: number, retries: number, d: AiRunDeps): Promise<unknown[]> {
+async function runSteps(jobId: number, retries: number, d: AiRunDeps, before: readonly number[] = []): Promise<unknown[]> {
   const read = async (id: number): Promise<unknown[]> => (await d.jobSteps(id).catch(() => null)) ?? [];
-  const last = await read(jobId);
-  if (retries < 1) return last;
-  const first = (await d.getJob(jobId).catch(() => null))?.resume_job_id;
-  return first != null ? [...await read(first), ...last].slice(-STEPS_MAX) : last;
+  const last = await read(jobId), first = retries < 1 ? null : (await d.getJob(jobId).catch(() => null))?.resume_job_id;
+  //  #6745 계정이 막혀 다음 계정으로 옮긴 실행이면 앞 작업들의 단계가 먼저다.
+  const ids = [...new Set([...before, ...(first != null ? [first] : [])])].filter((id) => id !== jobId);
+  return ids.length ? [...(await Promise.all(ids.map(read))).flat(), ...last].slice(-STEPS_MAX) : last;
 }
 
 /** #5827 1단계 — 에이전트 실행은 그 에이전트의 책임자도 본다(리듬 실행의 요청자는 에이전트 구성원이라 사람이 아무도 못 보게 되므로 · 격리 리뷰 R1 F3). 앱 토큰은 아니다. */
@@ -953,9 +1059,9 @@ export async function getRunFor(id: number, user: LivelyUser, d: AiRunDeps): Pro
   if (row.executor !== "proxy" && !isEndedRun(row.status)) row = (await syncRun(row, d)) ?? row;
   const own = isOwnRun(row, user, shared) || bySponsor;
   //  작업 컨테이너 실행이면 도구 호출 단계를 함께 준다(본인만) — 도는 동안에도 판의 박동마다 늘어난다.
-  const work = own && row.executor === "agent" ? await d.store.aiRunAgentRun(row.id) : null;
-  const steps = work !== null ? await d.agentWork.steps(work).catch(() => []) : own && row.executor === "job" && row.job_id != null ? await runSteps(row.job_id, row.retries, d) : null;
-  return publicRun(row, { own, withPrompt: true, resume: await d.store.aiRunResumeLink(row.id), effort: await d.store.aiRunEffort(row.id), steps });
+  const work = own && row.executor === "agent" ? await d.store.aiRunAgentRun(row.id) : null, note = await d.store.aiRunAccountNote(row.id);
+  const steps = work !== null ? await d.agentWork.steps(work).catch(() => []) : own && row.executor === "job" && row.job_id != null ? await runSteps(row.job_id, row.retries, d, note?.jobs) : null;
+  return publicRun(row, { own, withPrompt: true, resume: await d.store.aiRunResumeLink(row.id), effort: await d.store.aiRunEffort(row.id), note, steps });
 }
 
 export async function listRunsFor(f: { app_id?: unknown; status?: unknown; limit?: unknown }, user: LivelyUser, d: AiRunDeps): Promise<Record<string, unknown>> {
@@ -975,19 +1081,19 @@ export async function cancelRunFor(id: number, user: LivelyUser, d: AiRunDeps): 
   //  책임자는 에이전트 실행을 보기만 한다(끊기는 요청자 · 관리자 — 도는 에이전트를 멈추려면 책임자는 에이전트를 «멈춤» 으로 둔다: 구성원이 꺼져 작업이 멈춘다).
   if (!row || !canSeeRun(row, user, d, shared)) throw new HttpError(404, "없는 실행입니다");
   const own = isOwnRun(row, user, shared);
-  const effort = await d.store.aiRunEffort(row.id);
-  if (isEndedRun(row.status)) return publicRun(row, { own, effort });
-  if (row.executor === "agent") return publicRun((await cancelAgentRun(row, d)) ?? row, { own, effort });
+  const effort = await d.store.aiRunEffort(row.id), note = await d.store.aiRunAccountNote(row.id);
+  if (isEndedRun(row.status)) return publicRun(row, { own, effort, note });
+  if (row.executor === "agent") return publicRun((await cancelAgentRun(row, d)) ?? row, { own, effort, note });
   if (row.executor === "job" && row.job_id != null) {
     await d.cancelJob(row.job_id, user);
     const synced = await syncRun((await d.store.getAiRun(row.id)) ?? row, d);
-    if (synced && isEndedRun(synced.status)) return publicRun(synced, { own, effort });
+    if (synced && isEndedRun(synced.status)) return publicRun(synced, { own, effort, note });
     //  도는 중이면 판의 다음 박동이 받는다 — 실행 행은 작업이 끝날 때 따라 끝난다(reapJob → onJobEnded).
-    return publicRun(synced ?? row, { own, effort });
+    return publicRun(synced ?? row, { own, effort, note });
   }
   //  프록시 실행은 몇 초짜리라 끊지 않는다 — 끝나는 대로 결과가 남고, 앱이 보지 않으면 그만이다.
   const ended = await d.store.finishAiRun(row.id, { status: "canceled", result: null, error: "취소했습니다" });
-  return publicRun(ended ?? row, { own, effort });
+  return publicRun(ended ?? row, { own, effort, note });
 }
 
 /**
@@ -1002,34 +1108,35 @@ export async function targetsFor(user: LivelyUser, input: { app_id?: unknown }, 
   if (!user.appId) await d.assertAppUsable(user, appId);
   const app = await d.getApp(appId);
   const [settings, key] = await Promise.all([d.accountSettings(), d.apiKey()]);
-  //  세션 tie 는 요청마다 한 번만 조회한다(계정 종류가 셋이어도 — 격리 리뷰 nit).
-  let tieP: Promise<SessionTie | null> | null = null;
-  const tieOnce = (a: AiAccount): Promise<SessionTie | null> => (tieP ??= sessionTieOf(ctx, who, a, d));
-  const describe = async (a: AiAccount | null, from: string | null): Promise<Record<string, unknown>> => {
-    if (!a) return { kind: null, available: false, reason: "실행 계정이 없습니다 — 워크스페이스 API 키 또는 구독을 설정하세요", from };
-    if (a.kind === "api_key") return { kind: "api_key", available: !!key, reason: key ? null : "워크스페이스 API 키가 등록되지 않았습니다", from };
-    //  #5081 공용 시트 — 접수와 같은 판정. 구성원 표를 못 읽으면 «쓸 수 없음» 으로(대상 보기는 던지지 않는다).
-    const seat = await seatTermsOf(settings, a, who, d).catch(() => undefined);
-    if (seat === undefined) return { kind: "subscription", member: a.member, shared_seat: false, available: false, logged_in: null, reason: "실행 계정을 확인하지 못했습니다 — 잠시 뒤 다시 보세요", from };
-    const shared = !!seat && seatShared(seat.facts);
-    //  #1639 앱 서버의 본인 구독 — 접수와 같은 판정(이 신원이 사람이 보지 않는 자리에서 왔으면 쓸 수 없다 · 못 읽으면 «쓸 수 없음» 쪽으로).
-    const own = !shared && isAppServerOwn({ requester: who.member, requester_kind: who.kind, account_kind: a.kind, account_member: a.member });
-    const unattended = own && (await d.appServerUnattended(user).catch(() => true));
-    const automation = await requesterAutomation(user, who, d);
-    const refusal = subscriptionRefusal(a, { ...who, unattended, automation }, await tieOnce(a), seat);
-    const loggedIn = refusal ? null : await d.subscriptionLoggedIn(a.member).catch(() => null);
-    return { kind: "subscription", member: a.member, shared_seat: shared, available: !refusal && loggedIn !== false, logged_in: loggedIn, reason: refusal ?? (loggedIn === false ? (shared ? "AI 연결 필요 — 공용 시트 계정이 Claude 에 로그인해야 합니다" : "AI 연결 필요 — 그 구성원이 Claude 에 로그인해야 합니다") : null), from };
+  const tie = await sessionTieOf(ctx, who, d), ask = (jobName: string | null): AccountAsk => ({ user, who, ctx, appId, jobName, kind: "agent", projectId: null });
+  /** 지정이 없거나 이 요청에 쓸 수 없을 때 — 접수와 같은 차례로 고른다. 남의 계정이면 누구 것인지 싣지 않는다. */
+  const byOrder = async (jobName: string | null, keys: boolean): Promise<Record<string, unknown>> => {
+    const got = await chooseRunAccount(d.accounts(appId), { asker: await askerFor(ask(jobName), tie, d), who, kind: "agent", projectId: null, ...(await placeOf(who, d)), keys });
+    if ("refusal" in got) return { kind: null, available: false, reason: refusalText(got.refusal), from: "order" };
+    if (got.account.kind === "api_key") return { kind: "api_key", available: true, reason: null, from: "api_key" };
+    return { kind: "subscription", ...(got.note.why === "requester" ? { member: who.member } : { shared: true }), shared_seat: false, available: true, logged_in: true, reason: null, from: "order" };
   };
-  const def = resolveAccount(settings, appId, null, !!key);
-  const jobs = await Promise.all(declaredAiJobs(app).map(async (j) => {
-    const r = resolveAccount(settings, appId, j.name, !!key);
-    return { ...j, account: await describe(r?.account ?? null, r?.from ?? null) };
-  }));
+  const describe = async (jobName: string | null): Promise<Record<string, unknown>> => {
+    const set = resolveAccount(settings, appId, jobName, false);
+    if (!set) return byOrder(jobName, true);
+    const a = set.account, from = set.from;
+    //  구성원 표 · 앱 서버의 표시를 못 읽으면 «쓸 수 없음» 으로(대상 보기는 던지지 않는다).
+    const got = await designated(a, ask(jobName), { settings, key, tie }, d).catch(() => undefined);
+    if (got === undefined) return { kind: a.kind, ...(a.kind === "subscription" ? { member: a.member, shared_seat: false, logged_in: null } : {}), available: false, reason: "실행 계정을 확인하지 못했습니다 — 잠시 뒤 다시 보세요", from };
+    if (got.refusal !== null) {
+      const next = await byOrder(jobName, a.kind !== "subscription");
+      if (next.available) return next;
+    }
+    if (a.kind === "api_key") return { kind: "api_key", available: got.refusal === null, reason: got.refusal, from };
+    const loggedIn = got.refusal ? null : await d.subscriptionLoggedIn(a.member).catch(() => null);
+    return { kind: "subscription", member: a.member, shared_seat: got.sharedSeat, available: !got.refusal && loggedIn !== false, logged_in: loggedIn, reason: got.refusal ?? (loggedIn === false ? (got.sharedSeat ? "AI 연결 필요 — 공용 시트 계정이 Claude 에 로그인해야 합니다" : "AI 연결 필요 — 그 구성원이 Claude 에 로그인해야 합니다") : null), from };
+  };
+  const jobs = await Promise.all(declaredAiJobs(app).map(async (j) => ({ ...j, account: await describe(j.name) })));
   const attached = who.kind === "member" ? await d.attachedSessions(appId, who.member).catch(() => []) : [];
   const conversations = await d.store.appConversations(appId, who.member).catch(() => []);
   return {
     invoker: { member: who.member, kind: who.kind },
-    account: await describe(def?.account ?? null, def?.from ?? null),
+    account: await describe(null),
     default_model: settings.default_model ?? DEFAULT_MODEL,
     llm_proxy: !!key,
     jobs,

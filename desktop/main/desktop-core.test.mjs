@@ -1192,7 +1192,9 @@ t('U18 맥 업데이트 교체 중 옛 앱 재실행을 막고, 성공·기한 �
     // A6 CLI 심 이름·자리가 설치 규약과 같다
     assert.equal(cliShimName('win32'), 'lively.cmd');
     // A7 지우면 안 되는 것 — 이 컴퓨터에만 둔 개인 로그인, 앱 데이터 폴더 통째
-    assert.doesNotMatch(code, /vault-local|RMDir/i, '삭제기가 개인 로그인이나 앱 데이터 폴더를 통째로 지운다');
+    assert.doesNotMatch(code, /vault-local/i, '삭제기가 개인 로그인을 지운다');
+    //  폴더째 지우는 자리는 격리 실행이 쓰던 .lively\guest 하나뿐이다(#6707). $1 은 그 .lively 폴더다.
+    assert.deepEqual(code.match(/^\s*RMDir.*$/gim)?.map((l) => l.trim()), ['RMDir /r "$1\\guest"'], '삭제기가 앱 데이터 폴더를 통째로 지운다');
   });
   t('S3 배선 — 시작 때 감지·트레이 항목, 정리는 사람이 누를 때만', () => {
     const main = readFileSync(fileURLToPath(new URL('./main.mjs', import.meta.url)), 'utf8');
@@ -3368,6 +3370,19 @@ t("V5 업데이트 상태 문구 — reason 마다 다르고, '구조적 불가'
       assert.ok(reset.includes(k), `초기화에 ${k} 가 없다`);
     }
   });
+  await ta("★ 매인 곳이 정해지면 기다리던 재시도를 앞당기고, 답이 시작되지 않는 연결은 끊고 다시 붙는다 (#6707 — 그동안은 서버가 이 컴퓨터를 깨우지 못한다)", async () => {
+    const main = readFileSync(fileURLToPath(new URL("./main.mjs", import.meta.url)), "utf8"), take = (head) => { const at = main.indexOf(head); return main.slice(at, main.indexOf("\n}\n", at) + 2); };
+    const reset = (timer) => new Function("calls", "streamTimer", `let notifyGen = 0, notifySnapshot, personSeen, personSince, boundWs, notifyPrefsCache, streamCtl = null, streamTries = 4;
+      const NOTIFY_DEFAULTS = {}, streamSeen = new Set(), setTimeout = (f) => f(), clearTimeout = (x) => calls.push("지움 " + x), pollNotifications = () => calls.push("폴"), connectNotifyStream = () => calls.push("붙음 " + streamTries);
+      ${take("function resetNotifyBinding(")} resetNotifyBinding(); return [calls, streamTimer];`)([], timer);
+    assert.deepEqual(reset("예약"), [["폴", "지움 예약", "붙음 0"], null]); assert.deepEqual(reset(null), [["폴"], null], "이미 붙어 있거나 붙는 중인데 또 붙었다");
+    const connect = (fetch, openMs) => new Function("fetch", "STREAM_OPEN_MS", "seen", `let streamCtl = null, streamAlive = false, streamTries = 0, notifyGen = 0; const streamUrl = (g) => g, guest = null, streamSeen = new Set(), stableStream = () => false, parseSse = (b) => ({ events: [], rest: b }), notifyPrefs = () => ({}),
+      notifyConnection = async () => ({ gw: "https://gw", headers: {} }), scheduleStreamRetry = () => { seen.retry = Date.now(); }; ${take("async function connectNotifyStream(")} return connectNotifyStream().then(() => seen);`)(fetch, openMs, {});
+    const t0 = Date.now(), stuck = await connect((_u, o) => new Promise((_ok, no) => o.signal.addEventListener("abort", () => no(new Error("aborted")))), 40);
+    assert.ok(stuck.retry - t0 >= 35 && stuck.retry - t0 < 2000, "막힌 연결을 끊고 다시 예약하지 않았다");
+    let cut = null; await connect(async (_u, o) => ({ ok: true, body: { getReader: () => ({ read: async () => { await new Promise((ok) => setTimeout(ok, 120)); cut = o.signal.aborted; return { done: true }; } }) } }), 40);
+    assert.equal(cut, false, "잘 붙은 연결을 끊었다");
+  });
   t("A47 배선 — 옛 매인 곳으로 떠난 폴·스트림은 초기화 뒤에 상태를 되써 넣지 않는다(세대 가드, #4054)", () => {
     const main = readFileSync(fileURLToPath(new URL("./main.mjs", import.meta.url)), "utf8");
     const poll = main.slice(main.indexOf("async function pollNotifications("), main.indexOf("async function pollPersonFeed("));
@@ -4407,6 +4422,17 @@ t("WH6 배선 — 워크스페이스 창 · 로그인 창 숨기기가 전부 hi
     assert.match(co, /dialog\.showMessageBox\(appWin, spec\)/); assert.match(co, /return r\.response === 0;/);
   });
 
+  t("CB14b ★ 배선 — 격리 실행(#6707) 채널도 전부 onComputer(출처 먼저)로, 채널마다 정해진 동작 하나로만 등록한다", () => {
+    const main = readFileSync(fileURLToPath(new URL("./main.mjs", import.meta.url)), "utf8"), preload = readFileSync(fileURLToPath(new URL("../preload/web.cjs", import.meta.url)), "utf8");
+    const at = main.indexOf("for (const [channel, name] of [[IPC_WEB.GUEST_STATE"), loop = main.slice(at, main.indexOf(";", at));
+    assert.ok(at > 0 && /onComputer\(channel, async \(arg\) => \(guest \? guest\.bridge\[name\]\(arg\) : \{ available: false \}\)\)$/.test(loop), "출처를 보지 않고 등록한다");
+    for (const [k, ch] of Object.entries(IPC_WEB).filter(([k]) => k.startsWith("GUEST_"))) {
+      if (k !== "GUEST_CHANGE") assert.equal(loop.split(`IPC_WEB.${k},`).length - 1, 1, `${k} 가 한 번 등록되지 않았다`);
+      assert.equal(main.split(`IPC_WEB.${k}`).length - 1, k === "GUEST_CHANGE" ? 2 : 1, `${k} 를 다른 자리에서도 쓴다`);
+      assert.ok(!main.includes(ch), `${ch} 를 글자로 적었다`); assert.ok(preload.includes(`"${ch}"`), `${ch} 가 다리에 없다`);
+    }
+  });
+
   t("CB15 ★ 배선 — 상태 변화 · 진행 줄은 지금 화면(워크스페이스 창)의 출처로만 가고, 진행 줄은 전부 가림 규칙을 거친다", () => {
     const main = readFileSync(fileURLToPath(new URL("./main.mjs", import.meta.url)), "utf8");
     assert.match(main, /function publishState\(\) \{ renderTray\(\); pushWebUpdate\(\); pushComputerChange\(\); \}/);
@@ -4414,7 +4440,7 @@ t("WH6 배선 — 워크스페이스 창 · 로그인 창 숨기기가 전부 hi
     assert.match(main, /const webProgress = \(p\) => \{ if \(p\) sendWeb\(IPC_WEB\.COMPUTER_PROGRESS, p\); \};/);
     assert.match(main, /const logLine = \(l\) => webProgress\(progressOfLog\(l\)\);/);
     //  두 채널 이름은 보내는 자리 하나 + «워크스페이스 화면에만» 거르는 목록(COMPUTER_PUSH) 하나에만 나온다.
-    assert.match(main, /const COMPUTER_PUSH = new Set\(\[IPC_WEB\.COMPUTER_CHANGE, IPC_WEB\.COMPUTER_PROGRESS\]\);/);
+    assert.match(main, /const COMPUTER_PUSH = new Set\(\[IPC_WEB\.COMPUTER_CHANGE, IPC_WEB\.COMPUTER_PROGRESS, IPC_WEB\.GUEST_CHANGE\]\);/);
     assert.equal(main.split("IPC_WEB.COMPUTER_PROGRESS").length - 1, 2, "진행 줄을 webProgress 말고도 보낸다");
     assert.equal(main.split("IPC_WEB.COMPUTER_CHANGE").length - 1, 2, "상태 변화를 pushComputerChange 말고도 보낸다");
     const sw = main.slice(main.indexOf("function sendWeb("), main.indexOf("const webUpdate ="));
