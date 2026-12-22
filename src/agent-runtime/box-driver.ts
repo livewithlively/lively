@@ -52,7 +52,7 @@ export interface BoxDeps {
   deliver(session:string,place:Location):void;
   /** 옮기는 동안 원본에 임대를 둔다. 도중에 그 컴퓨터가 꺼져도 임대가 끝나면 «더 쓰지 못한다»고 말할 수 있다. */
   hold(a:Attempt):Promise<void>;
-  /** 옮기지 않기로 했다. 평소에 임대를 두지 않는 세션이면 거둔다. */
+  /** 옮기기를 마쳤거나 옮기지 않기로 했다. 평소에 임대를 두지 않는 세션이면 거둔다. */
   letGo(a:Attempt):Promise<void>;
   sleep?(ms:number):Promise<void>;
 }
@@ -375,6 +375,7 @@ export function boxDriver(d:BoxDeps) {
       await d.arrived(m,row,typeof seen?.dir==="string" ? seen.dir : null);
     },
     async finished(m,text) {
+      await d.letGo(m.to);
       // 이어 갈 말은 한 번만 넣는다. 표시와 넣기를 한 트랜잭션에서 한다.
       await withTx(async c=>{
         if (!await one(c,`UPDATE org_execution_transfer SET note=COALESCE(note,'{}'::jsonb)||'{"told":true,"held":null}'::jsonb
