@@ -21,17 +21,18 @@ const STUB = {
   "./lib/widgets.js": "export const errorNote = (e, lead) => lead + ': ' + e.message;",
   "./v2/welcome-film.js": "export const FILMS = ['영상'], openWelcomeFilm = () => {};",
 };
-async function loader() {   // 부를 때마다 새 모듈(받아 둔 것이 없는 상태)
+async function loader(files = {}) {   // 부를 때마다 새 모듈(받아 둔 것이 없는 상태). files 의 null 은 아직 받을 수 없는 앱
   const { outputFiles } = await build({ entryPoints: [path.join(root, "web/app-ui.ts")], bundle: true, format: "esm", write: false, splitting: false, supported: { "dynamic-import": true },
     plugins: [{ name: "stub", setup(b) {
       b.onResolve({ filter: /./ }, (a) => a.path in STUB ? { path: a.path, namespace: "stub" } : undefined);
       b.onLoad({ filter: /./, namespace: "stub" }, (a) => ({ contents: STUB[a.path] }));
     } }] });
   const dir = mkdtempSync(path.join(tmp, "l-"));
-  for (const [id, js] of [["learn", APP], ["passwords", ASKED]]) { mkdirSync(path.join(dir, `apps/${id}/ui`), { recursive: true }); writeFileSync(path.join(dir, `apps/${id}/ui/main.js`), js); }
+  const put = (id, js) => { mkdirSync(path.join(dir, `apps/${id}/ui`), { recursive: true }); writeFileSync(path.join(dir, `apps/${id}/ui/main.js`), js); };
+  for (const [id, js] of Object.entries({ learn: APP, passwords: ASKED, ...files })) if (js) put(id, js);
   writeFileSync(path.join(dir, "package.json"), '{"type":"module"}');
   writeFileSync(path.join(dir, "app-ui.mjs"), outputFiles[0].text);
-  return import(pathToFileURL(path.join(dir, "app-ui.mjs")).href + "?v=abc");
+  return { ...await import(pathToFileURL(path.join(dir, "app-ui.mjs")).href + "?v=abc"), put };
 }
 const rootEl = () => ({ kids: [], get firstChild() { return this.kids[0] ?? null; }, replaceChildren(...k) { this.kids = k; } });
 const at = (route) => ({ route: () => route, classic: false });
@@ -145,21 +146,27 @@ test("화면 없이 도는 일은 셸의 본 창에서만, 앱마다 한 번 시
 });
 
 test("본 창이 앱을 받지 못했으면 그 창에 돌아올 때 다시 받아 시작한다", async () => {
-  const ui = await loader(), good = globalThis.document.querySelector;
-  globalThis.document.querySelector = () => ({ before: (l) => queueMicrotask(l.onerror) });
+  const ui = await loader({ learn: null });
   await ui.warmAppScreens();
-  assert.deepEqual([T.starts, focus.length], [0, 2]);
-  globalThis.document.querySelector = good;
+  assert.deepEqual([T.starts, focus.length], [1, 1]);   // 받은 앱(passwords)만 시작했다
+  ui.put("learn", APP);
   for (const f of focus) f();
-  await Promise.all([ui.askAppUi("vaultComputer"), ui.openAppScreen(rootEl(), "learn", at("#/learn"), () => true)]);
+  await ui.openAppScreen(rootEl(), "learn", at("#/learn"), () => true);
   assert.equal(T.starts, 2);
 });
 
-test("셸이 앱에 물으면 아직 받지 않은 앱도 받아서 답을 준다. 답할 것이 없거나 받지 못하면 던진다", async () => {
-  const ui = await loader(), good = globalThis.document.querySelector;
+test("스타일을 받지 못해도 화면 없이 도는 일은 시작하고 셸의 물음에 답한다", { timeout: 5000 }, async () => {
+  const ui = await loader();
   globalThis.document.querySelector = () => ({ before: (l) => queueMicrotask(l.onerror) });
-  await assert.rejects(ui.askAppUi("vaultComputer"), /받지 못했습니다/);
-  globalThis.document.querySelector = good;
+  await ui.warmAppScreens();
+  assert.deepEqual(await ui.askAppUi("vaultComputer"), { ok: true, saves: false });
+  while (T.starts < 2) await new Promise(setImmediate);   // learn · passwords — 스타일이 먼저 실패하면 코드는 조금 뒤에 온다
+});
+
+test("셸이 앱에 물으면 아직 받지 않은 앱도 받아서 답을 준다. 답할 것이 없거나 받지 못하면 던진다", async () => {
+  const ui = await loader({ passwords: null });
+  await assert.rejects(ui.askAppUi("vaultComputer"));
+  ui.put("passwords", ASKED);
   assert.deepEqual(await ui.askAppUi("vaultComputer"), { ok: true, saves: false });
   await assert.rejects(ui.askAppUi("saveLogin", {}), /답하지 않습니다/);
 });

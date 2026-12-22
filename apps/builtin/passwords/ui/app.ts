@@ -1,4 +1,4 @@
-// 암호 관리(#5918) — 셸이 직접 그리는 내장 앱(#/passwords). 사이트 로그인(아이디 · 비밀번호 · 2단계 인증 키)을 두고,
+// 암호 관리(#5918)의 화면(#/passwords). 사이트 로그인(아이디 · 비밀번호 · 2단계 인증 키)을 두고,
 //  AI 는 이름만 보고 «넣어 줘» 를 부탁한다(vault_list · browser_fill_secret). 값은 연결한 컴퓨터의 열쇠로만 열린다(desktop/main/vault-device.mjs).
 //  개인 로그인(내 로그인)은 서버에 값을 두지 않는다(원준 2026-12-06 «우리 서버에 개인 비번 안오는 방식 · 너도 못봐야함») —
 //   저장 · 보기 · 고치기는 데스크톱 앱이 직접 띄우는 창에서 하고, 값은 그 컴퓨터의 키체인에만 있다(desktop/main/vault-local.mjs).
@@ -343,7 +343,7 @@ export function leavePasswords(host: HTMLElement): void {
  *   다른 화면(가져오기)으로 간 뒤에도 그 자리는 문서에 그대로 있다. 그 상태에서 «목록이 바뀌었다»(lively:vault-changed — 웹 칸에서 로그인하고
  *   [저장]을 누르면 온다)가 오면 종전 판정(`document.contains(ctx.host)`)이 참이라 **지금 보고 있는 화면 자리에 암호 관리를 덮어 그렸다.**
  *   가져오기의 연결 창 · AI 브라우저가 통째로 사라졌고 주소는 #/connect 그대로였다. 암호 관리가 스스로 다시 그리는 길(이 신호 · 저장 뒤 ·
- *   승인 뒤의 paint)은 모두 이 판정을 지난다. 셸이 주소로 불러 그리는 길(main.ts 의 mount)은 먼저 자리를 우리 것으로 만든다.
+ *   승인 뒤의 paint)은 모두 이 판정을 지난다. 셸이 주소로 불러 그리는 길(ui/main.ts 의 mount)은 먼저 자리를 우리 것으로 만든다.
  */
 function oursNow(host: HTMLElement): boolean {
   const top = host.firstElementChild;

@@ -784,6 +784,7 @@ export async function bootV2(): Promise<void> {
       dropTabGuest(tab);   // 그 탭이 연 미리보기는 탭과 함께 걷는다(고정 문서는 어느 탭의 것도 아니라 남는다)
       if (tab.appView) { tab.appView.destroy(); tab.appView = null; }
       leaveAppScreen(tab.center);
+      tab.seq++;   // 받는 중이던 앱 화면이 닫힌 칸에 서지 않게
       // 탭 닫기 = AppWindow 연결 해제. AppInstance·세션·worker 생애주기는 별도라 여기서 종료 API를 부르지 않는다.
       dropProjView(tab); shellProject.delete(tab); drawSide();
     },
@@ -2117,7 +2118,7 @@ async function renderRoute(tab: ShellTab): Promise<void> {
         .catch(() => { /* 앱이 아직 안 깔린 게이트웨이. 화면은 그대로 선다 */ });
     } else if (page === 'passwords') {
       //  암호 관리(#5918) — 앱 폴더의 화면. [나] 창 · 세션 카드는 여기로 잇기만 한다.
-      //  암호 관리가 꺼진 워크스페이스에 주소로 들어왔으면 화면이 «켜져 있지 않다» 고만 말한다 — 최근 기록에 적지 않고 앱 인스턴스도 만들지 않는다(passwords.ts).
+      //  암호 관리가 꺼진 워크스페이스에 주소로 들어왔으면 화면이 «켜져 있지 않다» 고만 말한다 — 최근 기록에 적지 않고 앱 인스턴스도 만들지 않는다.
       markActive('passwords');
       tab.aside.replaceChildren();
       if (featureOn('vault')) {

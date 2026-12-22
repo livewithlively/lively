@@ -27,6 +27,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { inspect, isDeepStrictEqual } from "node:util";
+import { transform } from "esbuild";
 import { loadAppModule } from "./app-ui-load.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -113,7 +114,25 @@ ok(/const said = friendlyVaultError\(errMsg\(e\), !!bridge\);/.test(pwRender) &&
 const vsync = code(read("apps/builtin/passwords/ui/sync.ts"));
 ok(/catch \(e\) \{ throw new Error\(friendlyVaultError\(/.test(vsync) && /state: \(\) => vapi\('\/api\/ui\/vault\/state'\)\.catch\(\(e: unknown\) => \{ throw new Error\(friendlyVaultError\(/.test(vsync), "T2 ★ 연결 · 목록 받기의 거절도 같은 말로 바꾼다");
 const save = /async function opSaveLogin\([\s\S]*?\n\}/.exec(host)?.[0] ?? "";
-ok(save.indexOf("askAppUi('vaultComputer')") > 0 && save.indexOf("askAppUi('saveLogin'") > save.indexOf("notifyHuman(") && /const connected = keys\.includes\(me\.key_id\);/.test(save) && /if \(r\.outcome === 'declined'\) saveDeclinedAt\.set\(/.test(save), "W4 셸은 연결됐는지만 보고 저장은 암호 관리 앱에 맡긴다");
+{
+  //  셸 쪽 절반 — 이 함수가 부르는 것만 흉내 내어 실제로 돌린다.
+  const log = [], tab = { key: "s1", url: "https://github.com/login", view: { getWebContentsId: () => 7 } };
+  const env = { SESSIONLESS: "", SAVE_DECLINE_HOLD_MS: 600_000, saveDeclinedAt: new Map(), pickTab: () => tab, markAi() {}, reveal() {}, tabNoOfKey: () => 1,
+    notifyHuman: () => log.push("notify"), askAppUi: async (name, a) => { log.push(name + (a ? ` ${a.id} ${a.connected}` : "")); return env[name](); } };
+  const opSaveLogin = new Function(...Object.keys(env), (await transform(save, { loader: "ts" })).code + "\nreturn opSaveLogin;")(...Object.values(env));
+  const ask = async (computer, login, keys = ["k1"]) => { log.length = 0; Object.assign(env, { vaultComputer: computer, saveLogin: login }); return opSaveLogin("s1", { keys, member: "me" }); };
+  const me = async () => ({ ok: true, saves: true, key_id: "k1" }), cut = async () => { throw new Error("끊김"); };
+  eq([await ask(me, async () => ({ outcome: "saved", meta: 1 })), [...log]], [{ outcome: "saved", meta: 1, tab: 1 }, ["vaultComputer", "notify", "saveLogin 7 true"]], "W4 ★ 사람에게 알린 뒤 저장을 앱에 맡기고, 저장했으면 탭 번호를 붙인다");
+  await ask(me, async () => ({ outcome: "failed" }), []);
+  ok(log.includes("saveLogin 7 false"), "W4 연결 전인 컴퓨터라고 알린다", [...log]);
+  const lost = await ask(cut);
+  ok(lost.outcome === "failed" && /불러오지 못했습니다.*끊김/.test(lost.reason) && !log.includes("notify"), "W4 앱을 받지 못하면 사람을 부르지 않고 실패라고 한다", lost);
+  eq(await ask(me, cut), { outcome: "failed", reason: "끊김" }, "W4 저장이 던지면 그 까닭으로 실패라고 한다");
+  eq((await ask(async () => ({ ok: true, saves: false }))).outcome, "refused", "W4 저장 창이 없는 구 앱이면 거절한다");
+  eq(await ask(me, async () => ({ outcome: "declined" })), { outcome: "declined" }, "W4 사람이 저장하지 않았다");
+  eq([(await ask(me)).outcome, [...log]], ["declined", ["vaultComputer"]], "W4 ★ 방금 저장하지 않은 사이트는 다시 묻지 않는다");
+}
+ok(/vault = await askAppUi\('vaultComputer'\)/.test(host) && /mergeComputer\(computer, \{ node, vault \}\)/.test(host), "W4 이 컴퓨터의 열쇠 번호도 앱에 묻는다");
 {
   const log = [];
   globalThis.W4 = { toast: (m) => log.push("toast " + m), api: async (p, o) => { log.push(`${o?.method ?? "GET"} ${p}`); if (globalThis.W4.refuse === p) throw new Error("서버가 거절했다"); return {}; } };

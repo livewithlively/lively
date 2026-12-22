@@ -60,39 +60,43 @@ function loadStyle(id: string): Promise<void> {
 }
 
 const ready = new Map<string, AppUi>();
-const coming = new Map<string, Promise<AppUi>>();
 const asked = new Set<string>();   // 받기 전에 창 이름을 물어본 앱
 const watchers: Array<() => void> = [];
 let mainWindow = false;   // 셸의 본 창인가(warmAppScreens 를 부른 창)
 const begin = (ui: AppUi): void => { try { ui.start?.(); } catch (e) { console.error(e); } };
-function load(id: string): Promise<AppUi> {
-  let p = coming.get(id);
-  if (!p) {
-    p = Promise.all([import(builtFile(id, 'main.js')) as Promise<AppUi>, loadStyle(id)]).then(([ui]) => {
-      ready.set(id, ui);
-      if (mainWindow) begin(ui);
-      if (asked.delete(id)) for (const f of watchers) f();
-      return ui;
-    });
-    coming.set(id, p);
-    p.catch(() => coming.delete(id));   // 다음에 열 때 다시 받는다
-  }
-  return p;
+/** 앱마다 한 번만 받는다. 받지 못하면 다음에 부를 때 다시 받는다. */
+function once<T>(get: (id: string) => Promise<T>): (id: string) => Promise<T> {
+  const coming = new Map<string, Promise<T>>();
+  return (id) => {
+    let p = coming.get(id);
+    if (!p) { p = get(id); coming.set(id, p); p.catch(() => coming.delete(id)); }
+    return p;
+  };
 }
+const loadCode = once(async (id) => {
+  const ui = await import(builtFile(id, 'main.js')) as AppUi;
+  ready.set(id, ui);
+  if (mainWindow) begin(ui);
+  if (asked.delete(id)) for (const f of watchers) f();
+  return ui;
+});
+const loadStyleOnce = once(loadStyle);
+/** 화면을 그리는 데 필요한 것. 화면 없이 도는 일(start · functions)은 코드만 있으면 된다. */
+const load = async (id: string): Promise<AppUi> => (await Promise.all([loadCode(id), loadStyleOnce(id)]))[0];
 
 /** 그 주소의 창 이름. 앱을 아직 받지 않았으면 받기 시작하고 null 을 준다 — 받으면 onAppScreenReady 로 알린다. */
 export function appScreenTitle(id: string, route: string): string | null {
   const ui = ready.get(id);
   if (ui) return ui.titleOf?.(route) ?? null;
   asked.add(id);
-  load(id).catch(() => { /* 화면을 열 때 말한다 */ });
+  loadCode(id).catch(() => { /* 화면을 열 때 말한다 */ });
   return null;
 }
 export function onAppScreenReady(f: () => void): void { watchers.push(f); }
 
 /** 앱에 묻는다. 아직 받지 않은 앱이면 받아서 묻고, 받지 못하면 던진다. */
 export async function askAppUi<K extends keyof UiFunctions>(name: K, ...a: Parameters<UiFunctions[K]>): Promise<Awaited<ReturnType<UiFunctions[K]>>> {
-  const answer = (await load(ANSWERS[name])).functions?.[name] as ((...x: Parameters<UiFunctions[K]>) => ReturnType<UiFunctions[K]>) | undefined;
+  const answer = (await loadCode(ANSWERS[name])).functions?.[name] as ((...x: Parameters<UiFunctions[K]>) => ReturnType<UiFunctions[K]>) | undefined;
   if (!answer) throw new Error(`앱이 ${name} 에 답하지 않습니다`);
   return await answer(...a);
 }

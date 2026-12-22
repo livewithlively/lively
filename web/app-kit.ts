@@ -8,6 +8,6 @@ export { relTime } from './lib/format.js';
 export { iconPath } from './lib/icon-paths.js';
 export { renderMarkdown } from './lib/markdown.js';
 export { toast } from './lib/overlay.js';
-export { secretInput } from './lib/widgets.js';
+export { errorNote, secretInput } from './lib/widgets.js';
 export { confirmDialog } from './ui-primitives.js';
 export { icon } from './v2/icons.js';
