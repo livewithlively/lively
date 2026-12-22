@@ -36,7 +36,10 @@ export const LEASE_WAIT_MS = 10_000;
 export const CLAUDE_NEED_MS = 4 * 60_000;
 /** 이 일에 빌릴 토큰에 남아 있어야 하는 시간. Codex 실행은 도중에 바꾸지 않으므로 끝날 때까지 버텨야 한다(갱신은 아무 때나 된다). */
 export const needMsOf = (provider: Provider, timeoutSec: number): number => (provider === "openai" ? (timeoutSec + 120) * 1000 : CLAUDE_NEED_MS);
+/** none = 로그인이 없거나 갱신되지 않는다(다시 로그인해야 한다) · pending = 갱신하는 중이거나 잠깐 확인하지 못했다(조금 뒤 다시 하면 된다). */
 export type Lease = { state: "ready"; env: Record<string, string> } | { state: "pending" | "none" };
+/** 다시 로그인해야만 풀리는 거절인가 — 로그인이 없다 · 갱신해도 그대로다 · 그 사람의 자리가 아니다. 그 밖은 잠깐 막힌 것으로 본다. */
+const needsLogin = (e: unknown): boolean => ["absent", "unrenewed"].includes(String((e as { kind?: unknown })?.kind)) || (e as { status?: unknown })?.status === 403;
 
 export interface Logins {
   loggedIn(a: Account): Promise<boolean>;
@@ -91,7 +94,10 @@ export function createLogins(d: LoginDeps): Logins {
       const k = `${keyOf(a.id)}|${a.provider}`;
       let p = going.get(k);
       if (!p) {
-        p = leaseNow(a, needMs).catch((e): Lease => { logger.warn({ account: a.id, provider: a.provider, err: (e as Error)?.message }, `[ai-accounts] ${BRAND[a.provider]} 토큰을 빌리지 못했다`); return { state: "none" }; }).finally(() => { going.delete(k); });
+        p = leaseNow(a, needMs).catch((e): Lease => {
+          logger.warn({ account: a.id, provider: a.provider, err: (e as Error)?.message }, `[ai-accounts] ${BRAND[a.provider]} 토큰을 빌리지 못했다`);
+          return { state: needsLogin(e) ? "none" : "pending" };
+        }).finally(() => { going.delete(k); });
         going.set(k, p);
       }
       let timer: ReturnType<typeof setTimeout> | undefined;

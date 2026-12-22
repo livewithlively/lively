@@ -4,6 +4,7 @@
 //  · 한도 · 로그인 끊김은 실행이 그 까닭으로 끝났을 때 계정에 적고(note), 다음 실행을 띄우기 전에 본다.
 import { itemsPool, q, withTx, type Db } from "../db/client.js";
 import { HttpError } from "../http-error.js";
+import { linkedSource } from "../ai-runs/plan.js";
 import { accountId, sameLogin, troubleNow, type Account, type Ask, type Candidate, type Provider } from "../ai-accounts/choose.js";
 import type { AccountNote, AccountPicker, PickAsk } from "../ai-accounts/pick.js";
 import * as store from "../ai-accounts/store.js";
@@ -41,7 +42,7 @@ export interface AgentAccounts {
    *  builtin = 셸을 쓰는 실행인가. 아니면 에이전트에 정한 컴퓨터가 아니라 이 배포의 자리에서 돌아, 컴퓨터 주인을 가리지 않는다. 모르면 정한 컴퓨터에서 도는 것으로 본다.
    */
   judge(q: { agentKey: string | null; requester: Requester | null; not?: readonly string[]; builtin?: boolean }): Promise<Judged>;
-  /** 이 계정으로 도는 실행을 멈춰야 하나 — 멈춰야 하면 사람에게 보일 까닭. 할당 · 승격이 풀렸거나 주인이 나간 것만 본다(한도 · 로그인은 실행이 스스로 실패한다). */
+  /** 이 계정으로 도는 실행을 멈춰야 하나 — 멈춰야 하면 사람에게 보일 까닭. 할당 · 승격이 풀렸거나 주인이 나갔거나 API 키 사용이 꺼진 것만 본다(한도 · 로그인은 실행이 스스로 실패한다). */
   stopReason(q: { agentKey: string; account: RunAccountRef; requester: Requester | null }): Promise<string | null>;
   /** 실행이 끝났다 — 실패 글이 계정 탓이면 적고, 성공이면 적힌 막힘을 지운다. */
   note(account: RunAccountRef, o: { ok: boolean; text: string | null }): Promise<void>;
@@ -80,9 +81,12 @@ export function createAccounts(d: AccountDeps): AgentAccounts {
     if (ok === null) throw new HttpError(404, `에이전트 '${agentKey}' 가 없습니다`, { body: { code: "not_found" } });
     return ok;
   }
-  /** 예전에 지정해 둔 것 가운데 이 사람의 것을 지운다 — 새로 할당했거나 해제했다. */
-  const forgetOld = async (c: Db, agentKey: string, owner: string): Promise<boolean> =>
-    !!(await c.query(`DELETE FROM org_agent_account WHERE agent_key=$1 AND account->>'memberId'=$2`, [agentKey, owner])).rowCount;
+  /** 예전에 지정해 둔 것 가운데 이 사람의 것을 지운다 — 새로 할당했거나 해제했다. 구독을 지정해 둔 에이전트는 API 키로 넘어가지 않았으므로, 지정이 없어진 뒤에도 관리자가 켜기 전까지 그대로 둔다. */
+  const forgetOld = async (c: Db, agentKey: string, owner: string, actor: string): Promise<boolean> => {
+    if (!(await c.query(`DELETE FROM org_agent_account WHERE agent_key=$1 AND account->>'memberId'=$2`, [agentKey, owner])).rowCount) return false;
+    if ((await store.keysSetting(agentKey, c)) === null) await store.setKeys(c, agentKey, false, actor);
+    return true;
+  };
 
   const port: AgentAccountPort = {
     view,
@@ -95,7 +99,7 @@ export function createAccounts(d: AccountDeps): AgentAccounts {
       await withTx(async (c) => {
         await store.lockAccounts(c);
         await store.assignAccount(c, account, { agentKey, owner, ref });
-        await forgetOld(c, agentKey, owner);
+        await forgetOld(c, agentKey, owner, owner);
         await d.audit(c, agentKey, "assign", null, { account: accountId(account), owner }, owner);
       });
       return view(agentKey);
@@ -105,7 +109,7 @@ export function createAccounts(d: AccountDeps): AgentAccounts {
       if (!manages && owner !== actor) throw new HttpError(403, "할당은 계정 주인이나 그 에이전트의 책임자 · 관리자가 해제합니다", { body: { code: "not_owner" } });
       const gone = await withTx(async (c) => {
         await store.lockAccounts(c);
-        const a = await store.unassignAccount(c, account, agentKey), b = await forgetOld(c, agentKey, account.id);
+        const a = await store.unassignAccount(c, account, agentKey), b = await forgetOld(c, agentKey, account.id, actor);
         if (a || b) await d.audit(c, agentKey, "unassign", { account: accountId(account), owner }, null, actor);
         return a || b;
       });
@@ -115,8 +119,14 @@ export function createAccounts(d: AccountDeps): AgentAccounts {
     async setKeys(agentKey, on, actor) {
       await mustManage(actor, agentKey);
       if (!(await d.isAdmin(actor))) throw new HttpError(403, "워크스페이스 API 키를 쓰게 할지는 관리자가 정합니다", { body: { code: "not_admin" } });
-      const was = !(await store.keysOff(agentKey));
-      if (was !== on) await withTx(async (c) => { await store.setKeysOff(c, agentKey, !on, actor); await d.audit(c, agentKey, "api_key", { on: was }, { on }, actor); });
+      await withTx(async (c) => {
+        await store.lockAccounts(c);
+        const was = await store.keysSetting(agentKey, c);
+        if (was === on) return;
+        await store.setKeys(c, agentKey, on, actor);
+        await d.audit(c, agentKey, "api_key", { on: was }, { on }, actor);
+      });
+      if (!on) d.recheck();
       return view(agentKey);
     },
   };
@@ -124,10 +134,12 @@ export function createAccounts(d: AccountDeps): AgentAccounts {
   return {
     port, judge,
     async stopReason(x) {
-      if (x.account.kind === "workspace_key") return null;   // 키가 바뀌거나 지워지면 다음 모델 호출이 실패한다
+      const ask = { ...askOf(x.requester), agentKey: x.agentKey };
+      //  키가 지워지거나 바뀌었으면 다음 모델 호출이 실패한다 — 여기서는 관리자가 사용을 껐는지만 본다.
+      if (x.account.kind === "workspace_key") return (await d.picker.pools(ask)).keys ? null : "이 에이전트의 API 키 사용이 꺼져 멈췄어요.";
+      if (linkedSource(x.account.memberId)) return null;   // 이 규칙이 생기기 전에 예전 공용 구독의 이름표로 뜬 실행이다 — 끝까지 둔다
       //  그 사이 에이전트의 모델을 다른 회사 것으로 바꿨어도 도는 실행은 끝까지 둔다 — 그 계정을 쓸 자격만 본다.
-      const ok = await d.picker.entitled(aiAccountOf(x.account), { ...askOf(x.requester), agentKey: x.agentKey, provider: x.account.provider });
-      return ok ? null : "이 일에 쓰던 AI 계정의 할당이나 승격이 해제돼 멈췄어요.";
+      return (await d.picker.entitled(aiAccountOf(x.account), { ...ask, provider: x.account.provider })) ? null : "이 일에 쓰던 AI 계정의 할당이나 승격이 해제돼 멈췄어요.";
     },
     async note(account, o) {
       const t = o.ok ? null : troubleOf(o.text, d.now());
@@ -140,7 +152,7 @@ export function createAccounts(d: AccountDeps): AgentAccounts {
       if (!old.length && !given.length && !shared.length) return 0;
       await withTx(async (c) => {
         await store.lockAccounts(c);
-        for (const r of old) await forgetOld(c, String(r.agent_key), memberId);
+        for (const r of old) await forgetOld(c, String(r.agent_key), memberId, actor);
         for (const r of given) await store.unassignAccount(c, r, r.agentKey);
         for (const r of shared) await store.putAccount(c, r, { workspaceSort: null, sharedRef: null, sharedBy: null, sharedAt: null });
         for (const k of new Set([...old.map((r) => String(r.agent_key)), ...given.map((r) => r.agentKey), ...(shared.length ? ["*"] : [])])) await d.audit(c, k, "owner_inactive", { owner: memberId }, null, actor);

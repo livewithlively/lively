@@ -14,16 +14,16 @@ const row = (a: Account, o: Partial<AccountRow> = {}): AccountRow => ({ ...a, ow
 const given = (a: Account, owner: string, ref: string | null = null, agentKey = "liv"): AssignedRow => ({ ...a, agentKey, owner, ref, at: "2026-12-22T00:00:00.000Z" });
 
 interface World {
-  rows: AccountRow[]; assigned: AssignedRow[]; old: OldChoice | null; off: Set<string>; active: Set<string>; seats: Set<string>;
+  rows: AccountRow[]; assigned: AssignedRow[]; old: OldChoice | null; keys: Record<string, boolean>; active: Set<string>; seats: Set<string>;
   key: { has: boolean; since: number | null }; daily: number | null;
   /** 로그인이 없는 id · 지금 로그인의 표지 · 실행이 남긴 막힘 · 읽다가 던질 것 · 로그인을 물은 차례. */
   out: Set<string>; refs: Record<string, string>; blocks: Record<string, { limitedUntil?: number; refusedAt?: number }>; boom: Set<string>; asked: string[];
 }
 function world(o: Partial<World> = {}): World & { p: AccountPicker } {
-  const w: World = { rows: [], assigned: [], old: null, off: new Set(), active: new Set(["me", "other", "boss"]), seats: new Set(), key: { has: true, since: null }, daily: null, out: new Set(), refs: {}, blocks: {}, boom: new Set(), asked: [], ...o };
+  const w: World = { rows: [], assigned: [], old: null, keys: {}, active: new Set(["me", "other", "boss"]), seats: new Set(), key: { has: true, since: null }, daily: null, out: new Set(), refs: {}, blocks: {}, boom: new Set(), asked: [], ...o };
   const p = createPicker({
     workspaceRows: async () => w.rows.filter((r) => r.workspaceSort !== null).sort((a, b) => a.workspaceSort! - b.workspaceSort!), ownedRows: async (m) => w.rows.filter((r) => r.owner === m),
-    assignedRows: async (k) => w.assigned.filter((r) => r.agentKey === k), oldChoice: async () => w.old, keysOff: async (k) => w.off.has(k), activeHuman: async (m) => w.active.has(m), seatOn: async (m) => w.seats.has(m),
+    assignedRows: async (k) => w.assigned.filter((r) => r.agentKey === k), oldChoice: async () => w.old, keysSetting: async (k) => w.keys[k] ?? null, activeHuman: async (m) => w.active.has(m), seatOn: async (m) => w.seats.has(m),
     workspaceKey: async () => w.key, dailyLimitUntil: async () => w.daily,
     loggedIn: async (a) => { w.asked.push(accountId(a)); if (w.boom.has(a.id)) throw new Error("못 읽음"); return !w.out.has(a.id); },
     refOf: async (a) => { if (w.boom.has("ref:" + a.id)) throw new Error("못 읽음"); return w.refs[a.id] ?? null; },
@@ -79,7 +79,16 @@ await t("8 API 키 — 실패한 뒤에 바꾼 키는 다시 쓴다 · 하루 �
   const w = world({ blocks: { [accountId(KEY)]: { refusedAt: NOW - 1000 } } }), a = { asker: none };
   assert.equal(await used(w, a), null); w.key.since = NOW - 1000; assert.equal(await used(w, a), null, "같은 때면 바꾼 것이 아니다"); w.key.since = NOW - 999; assert.equal(await used(w, a), "workspace:key");
   w.blocks = { [accountId(KEY)]: { limitedUntil: NOW + 10 } }; w.daily = NOW + 5000; assert.equal((await w.p.pick(q(a))).refusal!.until, NOW + 5000); w.daily = NOW + 5; assert.equal((await w.p.pick(q(a))).refusal!.until, NOW + 10);
-  assert.equal(await used(w), "requester:me", "키의 한도가 구독을 막았다"); w.blocks = {}; w.daily = null; w.off.add("liv"); assert.equal(await used(w, a), null); assert.equal(await used(w, { ...a, agentKey: "raon" }), "workspace:key");
+  assert.equal(await used(w), "requester:me", "키의 한도가 구독을 막았다"); w.blocks = {}; w.daily = null; w.keys["liv"] = false; assert.equal(await used(w, a), null); assert.equal(await used(w, { ...a, agentKey: "raon" }), "workspace:key");
+});
+await t("8b ★ API 키의 기본값 — 구독을 지정해 둔 에이전트는 관리자가 켜기 전까지 키로 넘어가지 않는다 · 지정한 적이 없으면 지금처럼 쓴다 · 관리자가 정했으면 그대로다", async () => {
+  const olds: OldChoice[] = [{ kind: "shared" }, { kind: "member", provider: "anthropic", memberId: "other", ownSchedules: true }, { kind: "service_seat", provider: "anthropic", memberId: "seat", ownSchedules: false }];
+  for (const old of olds) {
+    const w = world({ old }), a: Partial<PickAsk> = { asker: none }; assert.equal(await used(w, a), null, old.kind); assert.equal((await w.p.pools(q(a))).keys, false, old.kind);
+    w.keys["liv"] = true; assert.equal(await used(w, a), "workspace:key", old.kind);
+  }
+  const w = world(); assert.equal(await used(w, { asker: none }), "workspace:key"); w.keys["liv"] = false; assert.equal(await used(w, { asker: none }), null);
+  assert.equal(await used(world({ old: { kind: "shared" }, rows: [row(login("boss"), { owner: "boss", workspaceSort: 0 })] }), { asker: none }), "workspace:boss", "공용 구독은 워크스페이스 계정이 대신한다");
 });
 await t("9 로그인 확인이 실패해도 던지지 않고 다음 계정으로 간다 · 차례가 온 계정만 묻는다", async () => {
   const w = world({ assigned: [given(login("other"), "other")], boom: new Set(["me"]) });
@@ -96,6 +105,6 @@ await t("11 도는 동안 — 할당 · 승격이 거둬졌거나 주인이 나�
   const ok = (a: Account, o: Partial<PickAsk> = {}): Promise<boolean> => w.p.entitled(a, q({ asker: none, ...o }));
   assert.deepEqual([await ok(login("other")), await ok(login("boss")), await ok(KEY), await ok(login("me"), { asker: me }), await ok(login("me"))], [true, true, true, true, false]);
   assert.deepEqual(w.asked, []);
-  w.assigned = []; w.rows = []; w.off.add("liv"); w.active.delete("me"); assert.deepEqual([await ok(login("other")), await ok(login("boss")), await ok(KEY), await ok(login("me"), { asker: me })], [false, false, false, false]);
+  w.assigned = []; w.rows = []; w.keys["liv"] = false; w.active.delete("me"); assert.deepEqual([await ok(login("other")), await ok(login("boss")), await ok(KEY), await ok(login("me"), { asker: me })], [false, false, false, false]);
 });
 console.log(`\n${n} 통과`);

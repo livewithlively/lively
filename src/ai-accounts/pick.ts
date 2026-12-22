@@ -5,16 +5,16 @@
 import { accountId, candidates, choose, refusalOf, WORKSPACE_KEY, type Account, type AccountState, type Ask, type Asker, type Assigned, type Candidate, type Listed, type PassedCode, type Pools, type Provider, type Refusal, type Why } from "./choose.js";
 import type { AccountRow, AssignedRow } from "./store.js";
 
-/** 예전 방식의 지정(org_agent_account) — 새로 할당하기 전까지 그 범위에서만 쓴다. */
-export interface OldChoice { kind: "member" | "service_seat"; provider: Provider; memberId: string; ownSchedules: boolean }
+/** 예전 방식의 지정(org_agent_account) — 새로 할당하기 전까지 그 범위에서만 쓴다. shared = 공용 구독을 골라 둔 것 — 그 구독들은 이제 워크스페이스 계정이다. */
+export type OldChoice = { kind: "member" | "service_seat"; provider: Provider; memberId: string; ownSchedules: boolean } | { kind: "shared" };
 
 export interface PickDeps {
   workspaceRows(): Promise<AccountRow[]>;
   ownedRows(memberId: string): Promise<AccountRow[]>;
   assignedRows(agentKey: string): Promise<AssignedRow[]>;
   oldChoice(agentKey: string): Promise<OldChoice | null>;
-  /** 이 에이전트가 워크스페이스 API 키를 쓰지 않게 관리자가 껐나. */
-  keysOff(agentKey: string): Promise<boolean>;
+  /** 이 에이전트가 워크스페이스 API 키를 써도 되는지 관리자가 정한 값. 정하지 않았으면 null. */
+  keysSetting(agentKey: string): Promise<boolean | null>;
   /** 이 워크스페이스의 활성 사람 구성원인가. */
   activeHuman(memberId: string): Promise<boolean>;
   /** 예전 공용 시트가 두 동의와 기본 권한을 갖췄나. */
@@ -66,10 +66,10 @@ export function createPicker(d: PickDeps): AccountPicker {
     const sorted = new Map(rows.filter((r) => r.mineSort !== null).map((r) => [accountId(r), r.mineSort!]));
     return out.map((x, i) => ({ x, i, at: sorted.get(accountId(x)) ?? Number.MAX_SAFE_INTEGER })).sort((a, b) => a.at - b.at || a.i - b.i).map((v) => v.x);
   }
-  async function assignedTo(agentKey: string): Promise<Assigned[]> {
-    const [rows, old] = await Promise.all([d.assignedRows(agentKey), d.oldChoice(agentKey)]), out: Assigned[] = [];
+  async function assignedTo(agentKey: string, old: OldChoice | null): Promise<Assigned[]> {
+    const rows = await d.assignedRows(agentKey), out: Assigned[] = [];
     for (const r of rows) if (await d.activeHuman(r.owner)) out.push({ account: { kind: r.kind, provider: r.provider, id: r.id, owner: r.owner, ref: r.ref } });
-    if (old && (old.kind === "service_seat" ? await d.seatOn(old.memberId) : await d.activeHuman(old.memberId))) {
+    if (old && old.kind !== "shared" && (old.kind === "service_seat" ? await d.seatOn(old.memberId) : await d.activeHuman(old.memberId))) {
       const account: Listed = { kind: "login", provider: old.provider, id: old.memberId, owner: old.memberId };
       out.push(old.kind === "service_seat" ? { account } : { account, only: { owner: old.memberId, ownSchedules: old.ownSchedules } });
     }
@@ -84,8 +84,10 @@ export function createPicker(d: PickDeps): AccountPicker {
   }
   async function pools(q: Pick<PickAsk, "asker" | "agentKey">): Promise<{ pools: Pools; keys: boolean }> {
     const who = q.asker.kind === "person" ? q.asker.memberId : null;
-    const [mine, assigned, workspace, off] = await Promise.all([who ? mineOf(who) : [], q.agentKey ? assignedTo(q.agentKey) : [], workspaceList(), q.agentKey ? d.keysOff(q.agentKey) : false]);
-    return { pools: { mine, assigned, workspace }, keys: !off };
+    const [set, old] = q.agentKey ? await Promise.all([d.keysSetting(q.agentKey), d.oldChoice(q.agentKey)]) : [null, null];
+    const [mine, assigned, workspace] = await Promise.all([who ? mineOf(who) : [], q.agentKey ? assignedTo(q.agentKey, old) : [], workspaceList()]);
+    //  API 키는 관리자가 켠 곳에서만 쓴다. 정하지 않았으면 — 구독을 지정해 둔 에이전트는 막혀도 키로 넘어가지 않았으니 그대로 두고, 나머지는 지금처럼 등록한 키를 쓴다.
+    return { pools: { mine, assigned, workspace }, keys: set ?? !old };
   }
 
   async function state(c: Candidate): Promise<AccountState> {

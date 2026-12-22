@@ -33,10 +33,11 @@ export async function workspaceKey(): Promise<{ has: boolean; since: number | nu
   const s = await getMemberSecretPublic(GATEWAY_OWNER, ANTHROPIC_KEY_KIND, "");
   return { has: true, since: s?.updated_at ? +new Date(s.updated_at) : null };
 }
-/** 예전에 에이전트마다 하나씩 지정해 둔 계정(org_agent_account). 공용 구독과 API 키를 고른 것은 워크스페이스 계정이 대신한다. */
-async function oldChoice(agentKey: string): Promise<OldChoice | null> {
+/** 예전에 에이전트마다 하나씩 지정해 둔 구독(org_agent_account). API 키를 골라 둔 것은 정하지 않은 것과 같다. */
+export async function oldChoice(agentKey: string): Promise<OldChoice | null> {
   const r = await one(itemsPool, `SELECT account, consent_uses FROM org_agent_account WHERE agent_key=$1`, [agentKey]).catch((e) => { if (store.missingTable(e)) return null; throw e; });
   const a = r?.account as { kind?: string; provider?: Provider; memberId?: string } | undefined;
+  if (a?.kind === "shared") return { kind: "shared" };
   if (!a?.memberId || (a.kind !== "member" && a.kind !== "service_seat")) return null;
   return { kind: a.kind, provider: a.provider ?? "anthropic", memberId: a.memberId, ownSchedules: ((r!.consent_uses ?? []) as string[]).includes("own_schedules") };
 }
@@ -49,7 +50,7 @@ async function seatOn(memberId: string): Promise<boolean> {
 /** dailyLimitUntil = 워크스페이스 API 키로 오늘 쓸 수 있는 양을 다 썼으면 풀리는 때(ms). 부르는 쪽(에이전트 · 앱)마다 세는 자가 다르다. */
 export const livePicker = (o: { dailyLimitUntil(): Promise<number | null> }): AccountPicker => createPicker({
   workspaceRows: async () => { await importSharedSubscriptions(); return store.workspaceRows(); }, ownedRows: (m) => store.ownedRows(m), assignedRows: (agentKey) => store.assignedRows({ agentKey }),
-  oldChoice, keysOff: (k) => store.keysOff(k), activeHuman, seatOn, workspaceKey, dailyLimitUntil: o.dailyLimitUntil,
+  oldChoice, keysSetting: (k) => store.keysSetting(k), activeHuman, seatOn, workspaceKey, dailyLimitUntil: o.dailyLimitUntil,
   loggedIn: (a) => logins.loggedIn(a), refOf: (a) => logins.refOf(a), block: (a) => store.blockOf(a), now: () => Date.now(),
 });
 /** 실행 계정 → 컴퓨터(노드)로 보내도 되는지 볼 때의 꼴. member = 주인이 있는 로그인 · service_seat = 주인이 없는 워크스페이스 로그인. */

@@ -91,12 +91,13 @@ export async function unassignAccount(db: Db, a: Account, agentKey: string): Pro
 export async function lentLoginIds(db: Db = itemsPool): Promise<string[]> {
   return (await orEmpty(q(db, `SELECT id FROM org_ai_account WHERE kind='login' AND workspace_sort IS NOT NULL UNION SELECT account_id FROM org_ai_account_agent WHERE kind='login'`, []))).map((r: Raw) => String(r.id));
 }
-/** 이 에이전트가 워크스페이스 API 키를 쓰지 않게 관리자가 껐나. */
-export async function keysOff(agentKey: string, db: Db = itemsPool): Promise<boolean> {
-  return (await orNull(one(db, `SELECT keys_off FROM org_ai_agent_setting WHERE agent_key=$1`, [agentKey])))?.keys_off === true;
+/** 이 에이전트가 워크스페이스 API 키를 써도 되는지 관리자가 정한 값. 정하지 않았으면 null. */
+export async function keysSetting(agentKey: string, db: Db = itemsPool): Promise<boolean | null> {
+  const r = await orNull(one(db, `SELECT use_keys FROM org_ai_agent_setting WHERE agent_key=$1`, [agentKey]));
+  return r ? r.use_keys === true : null;
 }
-export async function setKeysOff(db: Db, agentKey: string, off: boolean, by: string): Promise<void> {
-  await put(db, "org_ai_agent_setting", { agent_key: agentKey }, { keys_off: off, updated_by: by });
+export async function setKeys(db: Db, agentKey: string, on: boolean, by: string): Promise<void> {
+  await put(db, "org_ai_agent_setting", { agent_key: agentKey }, { use_keys: on, updated_by: by });
 }
 
 // ── 막힘 — 사용 한도 · 로그인 끊김. 실행이 그 까닭으로 끝났을 때 적고, 다음 실행을 띄우기 전에 본다. ──

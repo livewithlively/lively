@@ -280,11 +280,11 @@ export async function initAgentRuntime(pool: Pool): Promise<void> {
       updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
       PRIMARY KEY (agent_key, kind, provider, account_id));
   `);
-  //  에이전트마다 관리자가 끄는 것 — keys_off 면 워크스페이스 API 키를 쓰지 않는다. 행이 없으면 켠 것이다.
+  //  에이전트마다 관리자가 정하는 것 — use_keys 는 워크스페이스 API 키를 써도 되나. 행이 없으면 정하지 않은 것이다(기본값은 ai-accounts/pick 이 정한다).
   await pool.query(`
     CREATE TABLE IF NOT EXISTS org_ai_agent_setting(
       agent_key TEXT PRIMARY KEY,
-      keys_off BOOLEAN NOT NULL DEFAULT false,
+      use_keys BOOLEAN NOT NULL,
       updated_by TEXT,
       updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
   `);
