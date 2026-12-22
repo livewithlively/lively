@@ -174,7 +174,7 @@ export interface UsageView {
   plansAppUrl: string | null;
 }
 /** 지금 이 워크스페이스의 플랜(#6266). 한도를 걸지도 예고하지도 않은 워크스페이스면 null — 화면은 종전대로 그린다. */
-export interface PlanMeterView { used: number; limit: number | null; over: boolean; warn: boolean; /** used 중 CPU·메모리를 늘려 더 쓴 크레딧(#6705) */ extra?: number }
+export interface PlanMeterView { used: number; limit: number | null; over: boolean; warn: boolean; /** used 중 CPU·메모리를 늘려 더 쓴 크레딧(#6705) */ extra?: number; /** 작은 사양이라 덜 쓴 크레딧 */ saved?: number }
 export interface PlanView {
   label: string;
   /** 한도를 거는 중인가. false 면 startsAt 부터 건다 */
@@ -185,6 +185,8 @@ export interface PlanView {
   resetsAt: string | null;
   compute: PlanMeterView;
   storage: PlanMeterView;
+  /** 작은 사양의 메모리와, 그 안에서 도는 세션이 1시간에 쓰는 크레딧(#6705). 따로 세지 않는 계정 서버면 null */
+  small: { memMb: number; perHour: number } | null;
   blockMessage: string | null;
   /** #6493 — 이번 주 AI 크레딧. 옛 계정 서버(칸 없음)면 null — 칸을 그리지 않는다 */
   ai: PlanMeterView | null;
@@ -196,7 +198,7 @@ const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v)
 function readMeter(raw: unknown): PlanMeterView | null {
   if (!raw || typeof raw !== 'object') return null;
   const m = raw as Record<string, unknown>;
-  return { used: num(m.used), limit: typeof m.limit === 'number' && Number.isFinite(m.limit) ? m.limit : null, over: m.over === true, warn: m.warn === true, ...(num(m.extra) > 0 ? { extra: num(m.extra) } : {}) };
+  return { used: num(m.used), limit: typeof m.limit === 'number' && Number.isFinite(m.limit) ? m.limit : null, over: m.over === true, warn: m.warn === true, ...(num(m.extra) > 0 ? { extra: num(m.extra) } : {}), ...(num(m.saved) > 0 ? { saved: num(m.saved) } : {}) };
 }
 /** 계정 서버의 plan 칸 → 화면 모양. 모양이 아니면 null. */
 export function readPlan(raw: unknown): PlanView | null {
@@ -204,9 +206,10 @@ export function readPlan(raw: unknown): PlanView | null {
   const p = raw as Record<string, unknown>;
   const compute = readMeter(p.compute), storage = readMeter(p.storage), label = str(p.label);
   if (!compute || !storage || !label) return null;
+  const s = (p.small ?? {}) as Record<string, unknown>, memMb = num(s.mem_mb), perHour = num(s.per_hour);
   return {
     label, enforced: p.enforced === true, startsAt: str(p.starts_at) ?? null, paidUntil: str(p.paid_until) ?? null, resetsAt: str(p.resets_at) ?? null,
-    compute, storage, blockMessage: p.block_compute === true ? (str(p.block_message) ?? null) : null,
+    compute, storage, small: memMb > 0 && perHour > 0 && perHour < 1 ? { memMb, perHour } : null, blockMessage: p.block_compute === true ? (str(p.block_message) ?? null) : null,
     ai: readMeter(p.ai), aiMessage: p.block_ai === true ? (str(p.ai_message) ?? null) : null,
   };
 }

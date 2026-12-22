@@ -54,6 +54,12 @@ test("라이블리 서버의 세션은 고르기 전에 크레딧이 몇 배로 
   assert.deepEqual(labels(twice), ["기본 2.5GB · 1.5코어", "3.8GB · 1.75코어 · 크레딧 1.5배", "5GB · 1.75코어"], "고른 칸에는 다시 적지 않는다");
   assert.equal(creditText(twice), "이 사양은 1시간에 컴퓨팅 크레딧이 2씩 줄어듭니다");
   assert.deepEqual([creditText(paid()), creditText(central()), creditText(paid({ credit: { perHour: 1.04 } }))], ["", "", ""], "기본 속도면 말하지 않는다");
+  //  작은 사양 — 캐시를 뺀 양을 보이고, 언제 기본 속도가 되는지까지 말한다. 넘겨 쓰는 동안은 기본 속도라 말할 것이 없다.
+  const small = (now, perHour, o = {}) => paid({ usedMb: 716, heldMb: 320, small: { memMb: 640, now }, credit: { perHour }, ...o });
+  assert.equal(usageText(small(true, 0.5)), "0.3GB 사용 중");
+  assert.equal(creditText(small(true, 0.5)), "지금은 1시간에 컴퓨팅 크레딧이 0.5씩 줄어듭니다. 메모리를 640MB보다 많이 쓰는 동안은 1씩 줄어듭니다");
+  assert.deepEqual([creditText(small(false, 1)), creditText(small(true, 1)), creditText(small(true, 1.17))], ["", "", "이 사양은 1시간에 컴퓨팅 크레딧이 1.2씩 줄어듭니다"]);
+  assert.deepEqual(labels(small(true, 0.5)), labels(paid()), "고를 수 있는 사양은 그대로다");
   assert.equal(specOutcome({ ...twice, status: "applied" }).text, "사양을 바꿨습니다. 지금 5GB · 1.75코어입니다. 이 사양은 1시간에 컴퓨팅 크레딧이 2씩 줄어듭니다.");
 });
 

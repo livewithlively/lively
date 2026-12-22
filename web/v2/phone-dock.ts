@@ -2,87 +2,25 @@ import { el, sv } from '../core.js';
 import { icon } from './icons.js';
 import { MOBILE_HOME_PATH } from '../lib/icon-paths.js';
 
-export type DockPage = 'home' | 'sessions' | 'projects' | 'sources' | 'wiki';
+export type DockPage = 'home' | 'sessions' | 'projects' | 'sources' | 'search';
 
 const pages: ReadonlyArray<{ key: DockPage; label: string }> = [
   { key: 'home', label: '홈' }, { key: 'sessions', label: '세션' }, { key: 'projects', label: '프로젝트' },
-  { key: 'sources', label: '자료' }, { key: 'wiki', label: '위키' },
+  { key: 'sources', label: '자료' }, { key: 'search', label: '검색' },
 ];
 
 function glyph(page: DockPage): SVGElement {
   if (page === 'sessions') return icon('sess', 'v2-phone-dock-icon');
   if (page === 'projects') return icon('proj', 'v2-phone-dock-icon');
   if (page === 'sources') return icon('src', 'v2-phone-dock-icon');
-  if (page === 'wiki') return icon('wiki', 'v2-phone-dock-icon');
+  if (page === 'search') return icon('search', 'v2-phone-dock-icon');
   return sv('svg', { class: 'v2-phone-dock-icon filled', viewBox: '0 0 24 24', 'aria-hidden': 'true' },
     sv('path', { d: MOBILE_HOME_PATH }));
 }
 
-type NativeDockMessage = { visible: boolean; page: string | null; theme: string };
-
-function bridgeNativeDock(dock: HTMLElement, buttons: HTMLButtonElement[], run: (page: DockPage) => void): void {
-  const native = (window as Window & {
-    webkit?: { messageHandlers?: { livelyPhoneDock?: { postMessage(message: NativeDockMessage): void } } };
-  }).webkit?.messageHandlers?.livelyPhoneDock;
-  if (!native) return;
-
-  const phone = matchMedia('(max-width: 640px)');
-  const dark = matchMedia('(prefers-color-scheme: dark)');
-  let sent = '', pending = false, active = false, suspended = false;
-  function send(visible: boolean): void {
-    const theme = document.documentElement.dataset.theme || (dark.matches ? 'dark' : 'light');
-    const page = dock.querySelector<HTMLElement>('[aria-current="page"]')?.dataset.page ?? null;
-    const message = { visible, page, theme };
-    const next = JSON.stringify(message);
-    if (sent === next) return;
-    native!.postMessage(message);
-    sent = next;
-    active = visible;
-    dock.classList.toggle('is-native', visible);
-    if (visible) dock.setAttribute('aria-hidden', 'true');
-    else dock.removeAttribute('aria-hidden');
-    buttons.forEach((button) => { button.tabIndex = visible ? -1 : 0; });
-  }
-  function update(): void {
-    pending = false;
-    if (suspended) return;
-    const { top, width, height } = dock.getBoundingClientRect();
-    // Test the web layer even while it is transparent. A search dialog, sheet,
-    // keyboard, or any other overlay must stay above the system dock.
-    const visible = phone.matches && width > 0 && height > 0 && buttons.every((button) => {
-      const { left: x, width: w } = button.getBoundingClientRect();
-      const target = document.elementFromPoint(x + w / 2, top + height / 2);
-      return !!target && dock.contains(target);
-    });
-    send(visible);
-  }
-  const schedule = (): void => {
-    if (pending || suspended) return;
-    pending = true;
-    queueMicrotask(update);
-  };
-  new MutationObserver(schedule).observe(document.documentElement, {
-    subtree: true, childList: true,
-    attributes: true, attributeFilter: ['aria-current', 'class', 'data-theme', 'hidden', 'open'],
-  });
-  window.addEventListener('resize', schedule);
-  window.visualViewport?.addEventListener('resize', schedule);
-  window.addEventListener('focusin', schedule);
-  window.addEventListener('focusout', schedule);
-  window.addEventListener('pageshow', () => { suspended = false; schedule(); });
-  window.addEventListener('pagehide', () => {
-    suspended = true;
-    send(false);
-  });
-  dark.addEventListener('change', schedule);
-  phone.addEventListener('change', schedule);
-  window.addEventListener('lively:native-dock-select', (event) => {
-    const key = (event as CustomEvent<unknown>).detail;
-    const page = pages.find((item) => item.key === key);
-    if (active && page) run(page.key);
-  });
-  schedule();
-}
+// Native v1 chrome is wired by mobile.ts. Explicitly retire the old wiki dock.
+const oldNativeDock = (window as Window & { webkit?: { messageHandlers?: { livelyPhoneDock?: { postMessage(message: unknown): void } } } }).webkit?.messageHandlers?.livelyPhoneDock;
+oldNativeDock?.postMessage({ visible: false, page: null, theme: document.documentElement.dataset.theme || 'light' });
 
 export function phoneDock(run: (page: DockPage) => void): {
   el: HTMLElement; sync(page: DockPage | null): void;
@@ -93,7 +31,7 @@ export function phoneDock(run: (page: DockPage) => void): {
   const track = el('div', { class: 'v2-phone-dock-track' }, ...buttons);
   const lens = el('div', { class: 'v2-phone-dock-lens', 'aria-hidden': 'true' });
   const dock = el('nav', { class: 'v2-phone-dock', 'aria-label': '주 메뉴' }, lens, track);
-  bridgeNativeDock(dock, buttons, run);
+
   const reduced = matchMedia('(prefers-reduced-motion: reduce), (prefers-reduced-transparency: reduce)');
   let selected: DockPage = 'home';
   let position = 0, frame = 0, suppressClick = false;
