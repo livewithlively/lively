@@ -150,11 +150,11 @@ export function agentOfFolder(cwd: string): { agentKey: string; conversation: st
 /**
  * (순수) 홈 없는 작업이 될 수 있나(#4891) — API 키 실행 · 앱 작업 · 프로젝트 없음 · 작업 폴더가 그 앱 폴더. 어기면 사유, 맞으면 null.
  *  구독은 그 사람의 로그인(홈)으로만 돌고, 프로젝트 폴더는 사람 경계(공개범위)라 홈 없는 자리에 붙이지 않는다. 홈 없는 작업이 아니면 null.
- *  예외 하나(#6667): 에이전트의 작업(agent = 그 에이전트의 key)은 그 에이전트에 지정한 구독으로도 홈 없이 돈다 — 그 사람의 홈은 붙이지 않고 접근 토큰만 판의 env 로 빌린다(agent-runtime/job-bridge.leasedEnv).
+ *  예외 둘 — 에이전트의 작업(#6667 · agent = 그 에이전트의 key)과 빌린 계정으로 도는 앱 작업(#6745 · lent)은 구독으로도 홈 없이 돈다. 그 사람의 홈은 붙이지 않고 접근 토큰만 판의 env 로 빌린다(agent-runtime/job-bridge.leasedEnv).
  */
-export function homelessJobRefusal(job: { homeless?: boolean; account_kind: string; account_member?: string | null; app_id: string | null; project_id: number | null; cwd: string }, agent: string | null = null): string | null {
+export function homelessJobRefusal(job: { homeless?: boolean; account_kind: string; account_member?: string | null; app_id: string | null; project_id: number | null; cwd: string }, agent: string | null = null, lent = false): string | null {
   if (job.homeless !== true) return null;
-  if (job.account_kind !== "api_key" && !(agent && job.account_kind === "subscription" && job.account_member)) return "홈 없는 작업은 API 키 실행만 됩니다";
+  if (job.account_kind !== "api_key" && !((agent || lent) && job.account_kind === "subscription" && job.account_member)) return "홈 없는 작업은 API 키 실행만 됩니다";
   if (!job.app_id || !APP_ID_RE.test(job.app_id)) return "홈 없는 작업은 앱 작업만 됩니다";
   if (job.project_id != null) return "홈 없는 작업은 프로젝트 폴더에서 돌 수 없습니다(앱 폴더에서만)";
   //  #6667 에이전트의 작업은 그 에이전트의 폴더에서도 돈다 — 다른 에이전트의 폴더는 안 된다.

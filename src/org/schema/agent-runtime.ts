@@ -247,4 +247,47 @@ export async function initAgentRuntime(pool: Pool): Promise<void> {
       login_failed_at TIMESTAMPTZ,
       updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
   `);
+
+  // ── AI 계정 보관소(#6745 · 상민 2026-12-22) — 개인 계정과 워크스페이스 계정의 목록과 차례. 규칙은 ai-accounts/choose, 읽고 쓰는 것은 ai-accounts/store.
+  //  (kind, provider, id) 가 계정 하나다. login 의 id 는 구성원 id(그 사람이 중앙에 해 둔 로그인)이거나 따로 등록한 로그인의 이름표다. 자격 자체는 여기 두지 않는다(member_secret · 그 사람의 홈).
+  //  구성원이 중앙에 해 둔 로그인과 워크스페이스 API 키는 행이 없어도 있는 것으로 본다 — 행은 차례 · 이름 · 승격을 적을 때 생긴다. 그래서 이미 연결한 계정은 다시 로그인하지 않아도 쓰인다.
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS org_ai_account(
+      kind TEXT NOT NULL,
+      provider TEXT NOT NULL,
+      id TEXT NOT NULL,
+      owner_member TEXT,
+      name TEXT,
+      mine_sort INT,
+      workspace_sort INT,
+      shared_ref TEXT,
+      shared_by TEXT,
+      shared_at TIMESTAMPTZ,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      PRIMARY KEY (kind, provider, id));
+  `);
+  //  할당 — 개인 계정의 주인이 «이 에이전트의 일은 나를 위한 일» 이라고 밝힌 것. ref 는 그때 로그인해 둔 계정의 표지다(다른 계정으로 바꾸면 다시 할당한다).
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS org_ai_account_agent(
+      agent_key TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      provider TEXT NOT NULL,
+      account_id TEXT NOT NULL,
+      owner_member TEXT NOT NULL,
+      ref TEXT,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      PRIMARY KEY (agent_key, kind, provider, account_id));
+  `);
+  //  에이전트마다 관리자가 정하는 것 — use_keys 는 워크스페이스 API 키를 써도 되나. 행이 없으면 정하지 않은 것이다(기본값은 ai-accounts/pick 이 정한다).
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS org_ai_agent_setting(
+      agent_key TEXT PRIMARY KEY,
+      use_keys BOOLEAN NOT NULL,
+      updated_by TEXT,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
+  `);
+  //  그 구간을 실제로 돌린 계정 · 고른 까닭 · 앞에서 넘긴 계정(ai-accounts/live 의 AccountNote).
+  await pool.query(`ALTER TABLE org_agent_run_segment ADD COLUMN IF NOT EXISTS account JSONB`);
 }

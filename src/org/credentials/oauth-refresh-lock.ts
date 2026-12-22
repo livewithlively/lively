@@ -41,7 +41,7 @@ export function slotLockKey(slot: { owner: string; kind: string; scope_key: stri
  * 세션 advisory lock 을 try 로 잡는다. 기다리는 동안 풀 연결을 쥐지 않는다 — 잠금을 쥔 쪽이 갱신 결과를 금고에 쓸 연결이
  *  있어야 하기 때문이다(org/store/apps.ts withAppInstallLock 과 같은 이유, #4638).
  */
-async function acquireSlotLock(key: string, waitMs: number): Promise<SlotRelease | null> {
+export async function acquireSlotLock(key: string, waitMs: number): Promise<SlotRelease | null> {
   const deadline = Date.now() + waitMs;
   for (;;) {
     if (heldSlotLocks < MAX_HELD_SLOT_LOCKS) {

@@ -2,9 +2,10 @@
 import { itemsPool, one, type Db } from "../db/client.js";
 import { logger } from "../log.js";
 import { effectiveScopes } from "../auth/permissions.js";
+import { providerOf } from "../ai-accounts/choose.js";
 import { createAccounts, type AgentAccounts } from "./account.js";
 import { jobExecutor } from "./job-executor.js";
-import { currentWorkspaceId, messengerFor, policyPort } from "./ports.js";
+import { messengerFor, policyPort } from "./ports.js";
 import { createRuntime, type Runtime } from "./runtime.js";
 
 /** 지금 워크스페이스 문맥을 이어 뒤에서 돈다. 던지면 적어 두고, 정비가 다시 본다. */
@@ -25,74 +26,44 @@ async function manages(db: Db, memberId: string, agentKey: string | null): Promi
   return !!m && m.state === "active" && m.kind === "human" && effectiveScopes(m).includes("admin");
 }
 
-/** 로그인 확인은 비싸다(그 사람의 세션 자리에서 파일을 읽는다) — 60초 기억한다. 못 읽은 것은 기억하지 않는다. */
-const LOGIN_TTL_MS = 60_000;
-const logins = new Map<string, { at: number; v: boolean }>();
-async function loggedIn(memberId: string, provider: "anthropic" | "openai"): Promise<boolean> {
-  const harness = provider === "openai" ? "codex" : "claude";
-  if ((await import("../ai-runs/plan.js")).linkedSource(memberId)) {
-    return !!await (await import("./shared-subscriptions.js")).linkedLease(memberId, harness);
-  }
-  const k = `${currentWorkspaceId()}|${provider}|${memberId}`, hit = logins.get(k);
-  if (hit && Date.now() - hit.at < LOGIN_TTL_MS) return hit.v;
-  const v = await (await import("../node/sandbox-credentials.js")).sandboxCredPresent({ requester: memberId, harness: provider === "openai" ? "codex" : "claude" });
-  logins.set(k, { at: Date.now(), v });
-  return v;
-}
-
 let accountsOnce: Promise<AgentAccounts> | null = null;
 export function agentAccounts(): Promise<AgentAccounts> {
   return (accountsOnce ??= (async () => {
-    const [ai, plan, aiStore, jobsLive, members] = await Promise.all([
-      import("../ai-runs/live.js"), import("../ai-runs/plan.js"), import("../ai-runs/store.js"), import("../agent-jobs/live.js"), import("../org/store/members.js")]);
+    const [ai, plan, aiStore, jobsLive, acc, { logins }] = await Promise.all([
+      import("../ai-runs/live.js"), import("../ai-runs/plan.js"), import("../ai-runs/store.js"), import("../agent-jobs/live.js"), import("../ai-accounts/live.js"), import("../ai-accounts/logins.js")]);
     const { AGENT_RECORD_APP_ID } = await import("../v6/record/enabled.js");
-    const settings = async (): Promise<ReturnType<typeof plan.parseAccountSettings>> => plan.parseAccountSettings(await aiStore.aiAccountRow());
-    const shared = async (): Promise<string[]> => ((await settings()).shared_subscriptions ?? []).map((x) => x.id);
-    //  공용 구독은 관리자가 화면에서 등록한 것이 곧 승인이다 — 목록에 있으면 켜진 것이다. 구성원의 구독은 관리자 승인 · 본인 동의 · 기본 권한을 본다.
-    const seatOn = async (m: string): Promise<boolean> => plan.linkedSource(m)
-      ? !!await (await import("./shared-subscriptions.js")).linkedOwner(m, plan.linkedSource(m)!)
-      : plan.isSharedSubscriptionId(m) ? (await shared()).includes(m)
-      : plan.seatShared({ consented: plan.serviceSeatConsented(await settings(), m), ...(await ai.memberFactsOf(m)) });
     return createAccounts({
+      picker: acc.livePicker({
+        dailyLimitUntil: async () => {
+          const p = await (await ai.liveAiRunDeps()).policy();
+          if (!plan.overDailyBudget(await aiStore.tokensUsedTodayByApp(AGENT_RECORD_APP_ID), p.daily_tokens_per_app)) return null;
+          const d = new Date();
+          return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1);
+        },
+      }),
       surface: async () => { const j = await jobsLive.liveAgentJobDeps(); return j.homeless !== false && (await j.available()); },
-      workspaceKey: async () => {
-        if (!(await ai.workspaceApiKey())) return { has: false, since: null };
-        const { getMemberSecretPublic, GATEWAY_OWNER } = await import("../org/credentials/member-secret-store.js");
-        const s = await getMemberSecretPublic(GATEWAY_OWNER, ai.ANTHROPIC_KEY_KIND, "");
-        return { has: true, since: s?.updated_at ? +new Date(s.updated_at) : null };
+      runsOn: async (key) => {
+        const a = key ? await one(itemsPool, `SELECT run_setup FROM agent WHERE key=$1`, [key]) : null;
+        const { node, model } = (await import("../v6/record/run-setup.js")).runChoiceOf(a?.run_setup), provider = providerOf(model);
+        if (!node) return { provider, place: null };
+        const owner = (await (await import("../node/store.js")).getNode(node))?.owner_member ?? null;
+        return { provider, place: { owner, ownerIsAdmin: !!owner && (await acc.isAdmin(owner)) } };
       },
-      dailyLimitUntil: async () => {
-        const p = await (await ai.liveAiRunDeps()).policy();
-        if (!plan.overDailyBudget(await aiStore.tokensUsedTodayByApp(AGENT_RECORD_APP_ID), p.daily_tokens_per_app)) return null;
-        const d = new Date();
-        return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1);
-      },
-      activeHuman: async (m) => (await ai.memberFactsOf(m)).active,
-      seatOn,
-      seats: async () => { const out: string[] = []; for (const m of Object.keys((await settings()).service_seats ?? {})) if (await seatOn(m)) out.push(m); return out; },
-      shared, loggedIn,
-      dropLinks: async (m, actor) => (await import("./shared-subscriptions.js")).dropLinkedOwner(m, actor),
-      sharedEligible: async (key, id) => {
-        const a = await one(itemsPool, `SELECT run_setup FROM agent WHERE key=$1`, [key]);
-        const { node, model } = (await import("../v6/record/run-setup.js")).runChoiceOf(a?.run_setup);
-        const source = plan.linkedSource(id);
-        if (model && model.startsWith("gpt-") !== (source === "codex")) return false;
-        if (!node || !source) return true;
-        const owner = await (await import("./shared-subscriptions.js")).linkedOwner(id, source);
-        return !!owner && owner === (await (await import("../node/store.js")).getNode(node))?.owner_member;
-      },
+      activeHuman: acc.activeHuman, isAdmin: acc.isAdmin, ownerOf: acc.ownerOf, loggedIn: (a) => logins.loggedIn(a), refOf: (a) => logins.refOf(a),
       manages: (m, k) => manages(itemsPool, m, k),
       defaultAgent: async () => (await defaultAgentKey()),
-      nameOf: async (id) => { const m = await members.getMember(id); return m ? String((m.use_nickname && m.nickname) || m.display_name || m.id) : id; },
       audit: async (c, key, op, before, after, actor) => {
         const { audit } = await import("../org/store/audit.js");
         await audit("agent_account", key, op, before, after, actor, "agent-runtime", c as never);
       },
-      //  허락이 거둬졌다 — 감시(30초)를 기다리지 않고 도는 작업을 곧바로 다시 본다.
-      recheck: () => { void later(async () => { const [{ sweepAgentJobs }, { liveAgentJobDeps }] = await Promise.all([import("../agent-jobs/service.js"), import("../agent-jobs/live.js")]); await sweepAgentJobs(await liveAgentJobDeps()); }, 0); },
+      recheck: recheckJobs,
       now: () => Date.now(),
     });
   })().catch((e) => { accountsOnce = null; throw e; }));
+}
+/** 할당 · 승격이 풀렸다 — 감시(30초)를 기다리지 않고 도는 작업을 곧바로 다시 본다. */
+export function recheckJobs(): void {
+  void later(async () => { const [{ sweepAgentJobs }, { liveAgentJobDeps }] = await Promise.all([import("../agent-jobs/service.js"), import("../agent-jobs/live.js")]); await sweepAgentJobs(await liveAgentJobDeps()); }, 0);
 }
 
 /** 워크스페이스의 기본 에이전트 — 신원 모듈이 정한다(connect.ts 가 꽂는다). 꽂기 전에는 없다. */
@@ -107,27 +78,26 @@ export async function stopAgentRuntime(ms = 1_200): Promise<void> {
 }
 export function agentRuntime(): Promise<Runtime> {
   return (runtimeOnce ??= (async () => {
-    const [accounts, jobsLive, jobStore, cred, { AGENT_RECORD_APP_ID }] = await Promise.all([
-      agentAccounts(), import("../agent-jobs/live.js"), import("../agent-jobs/store.js"), import("../node/sandbox-credentials.js"), import("../v6/record/enabled.js")]);
+    const [accounts, jobsLive, jobStore, { logins, CLAUDE_NEED_MS }, { AGENT_RECORD_APP_ID }] = await Promise.all([
+      agentAccounts(), import("../agent-jobs/live.js"), import("../agent-jobs/store.js"), import("../ai-accounts/logins.js"), import("../v6/record/enabled.js")]);
     return createRuntime({
       policy: policyPort, messenger: messengerFor,
       executor: jobExecutor({
         jobs: () => jobsLive.liveAgentJobDeps(), jobOfSegment: jobStore.agentJobOfSegment, appId: AGENT_RECORD_APP_ID,
         nodeCheck: async (id, o) => {
-          const why = await jobsLive.nodeRefusalNow(id, o);
+          const why = await jobsLive.nodeRefusalNow(id, { sponsor: o.sponsor, account: await (await import("../ai-accounts/live.js")).placedAccount(o.account) });
           if (why) return { why, transient: false };
           const [{ getNode }, { nodeOnline }] = await Promise.all([import("../node/store.js"), import("../node/registry.js")]);
           return nodeOnline(id) ? null : { why: `이 에이전트가 도는 컴퓨터(${(await getNode(id))?.name || id})가 꺼져 있거나 연결이 끊겼어요. 켜진 뒤 다시 맡겨 주세요.`, transient: true };
         },
-        leaseState: async (m, harness) => {
-          if ((await import("../ai-runs/plan.js")).linkedSource(m)) {
-            return await (await import("./shared-subscriptions.js")).linkedLease(m, harness) ? "ready" : "none";
-          }
-          return (await cred.sandboxLeaseFor({ requester: m, harness })) ? "ready" : harness === "claude" && (await cred.sessionLeasePending(m)) ? "pending" : "none";
-        },
+        leaseState: async (id, provider) => (await logins.lease({ kind: "login", provider, id }, CLAUDE_NEED_MS)).state,
       }),
       account: (q) => accounts.judge(q),
       isManager: async (db, m, k) => (await manages(db, m, k)) === true,
+      stopped: (x) => void later(async () => {
+        const a = await one(itemsPool, `SELECT name, sponsor_member FROM agent WHERE key=$1`, [x.agentKey]);
+        if (a) await (await import("../ai-accounts/stopped.js")).tellStopped({ ...x, of: { kind: "agent", key: x.agentKey, name: String(a.name) }, sponsor: String(a.sponsor_member) });
+      }, 0),
       later: (fn, ms) => { void later(fn, ms); }, now: () => Date.now(),
     });
   })().catch((e) => { runtimeOnce = null; throw e; }));
