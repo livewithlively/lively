@@ -23,9 +23,10 @@ export const TEAM_UI_COPY = {
   noticeS: ['화면이 저절로 눌리고 글자가 채워져도 놀라지 마세요. 리브가 슬랙을 설정하는 모습이에요.', '로그인처럼 직접 해야 할 일이 생기면 멈추고 알려 드려요.'],
   noticeOk: '알겠어요',
   pct: '전체',
+  slackAck: '라이블리에 가입하지 않은 같은 슬랙의 팀원과 게스트가 불러도 리브가 답해요. 그래서 리브가 읽는 회사 자료가 그 사람에게 닿을 수 있어요.',
   cardKicker: '새 팀원이 들어왔어요',
   cardT: (ws: string): string => (ws ? `리브가 ${ws}에 입사했어요` : '리브가 우리 팀에 입사했어요'),
-  cardS: '고른 슬랙 채널에 리브가 첫 인사를 올렸어요. 슬랙에서 @리브 로 부르면 답해요.',
+  cardS: '리브가 슬랙 DM으로 첫 인사를 보냈어요. 슬랙에서 @Lively 를 부르면 리브가 답해요.',
   cardBrand: 'Lively', cardName: '리브', cardNameEn: 'Liv', cardRole: 'AI 팀원 · 신입',
   cardRows: ['소속', '입사일', '사번'] as const, cardNo: 'LIV-0001', cardWs: '우리 팀',
   cardGo: '계속',
@@ -56,7 +57,9 @@ export function teamSlackCard(onAdd: () => void): HTMLElement {
       el('b', { class: 'cnh-tnotice-t', text: title }),
       el('p', { class: 'cnh-tnotice-s', text: '팀이 나눈 대화를 라이블리로 가져와요. 슬랙에서 워크스페이스와 요청 권한을 확인하고 허용해 주세요.' }),
       el('p', { class: 'cnh-tnotice-s', 'data-slack-next': 'separate', text: '다음 단계에서 같은 워크스페이스에 대화용 리브를 초대해요.' }),
-      el('p', { class: 'cnh-tnotice-s', 'data-slack-next': 'unified', hidden: true, text: '자료 가져오기와 리브 대화 권한을 함께 요청해요. 허용한 뒤 리브와 대화할 채널을 고를 수 있어요.' }),
+      el('p', { class: 'cnh-tnotice-s', 'data-slack-next': 'unified', hidden: true, text: '자료 가져오기와 리브 대화 권한을 함께 요청해요. 허용하면 리브가 슬랙에 들어와 DM으로 먼저 인사해요.' }),
+      //  (#6584 · 원준 2026-12-22 «슬랙 앱 추가만») 바깥 사람 요청 안내 — 따로 묻지 않는다. 이 글을 본 사람이 [Lively 앱 추가] 를 누르는 것이 동의다.
+      el('p', { class: 'cnh-tnotice-s', 'data-slack-next': 'unified', 'data-slack-ack': '', hidden: true, text: TEAM_UI_COPY.slackAck }),
       el('button', { class: 'cnh-tnotice-ok', type: 'button', text: 'Lively 앱 추가', onclick: onAdd }))) as HTMLElement;
 }
 

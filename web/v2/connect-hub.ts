@@ -413,8 +413,8 @@ export const HUB_COPY = {
   teamSheet: '슬랙에 리브 초대하기', teamMine: '내가 할 일', teamBar: ['AI 계정', '슬랙 앱 추가', '리브 초대'],
   teamRowAi: 'AI 계정 연결', teamRowSlack: 'Lively 앱 추가', teamRowSlackS: '슬랙 자료 연결', teamRowPre: '이미 연결돼 있어요',
   teamAiIdle: '나머지는 리브가 해요', teamAiNow: '리브가 슬랙에 들어오는 중', teamAiDone: '슬랙에 리브가 들어왔어요', teamAiSkip: '리브 초대는 건너뛰었어요',
-  teamChips: ['리브 설치', '채널 초대', '첫 인사'],
-  teamFinS: '고른 슬랙 채널에 리브가 첫 인사를 올렸어요.',
+  teamChips: ['리브 설치', '대화 켜기', '첫 인사'],
+  teamFinS: '리브가 슬랙 DM으로 첫 인사를 보냈어요.',
   teamLoginS: '로그인하면 리브가 슬랙 연결부터 첫 인사까지 이어서 해요.',
   //  (#6584 5판) AI 계정 고르기 · 평소 브라우저 로그인 — 팀 랜딩 차례의 첫 칸.
   teamPickT: '리브가 쓸 AI 계정을 골라 주세요', teamPickS: '리브가 생각하고 답할 때 쓰는 계정이에요. 지금 쓰는 구독 계정이면 됩니다.',
@@ -422,7 +422,7 @@ export const HUB_COPY = {
   teamPickBtn: '연결', teamPickPlan: { claude: 'Pro, Max, Team 구독', codex: 'Plus, Pro, Team 구독' } as Record<string, string>,
   teamPickBack: '다른 AI 계정 고르기', teamRowAiPick: '쓸 계정 고르기',
   //  (#6584 5판 03) 첫 카드 — 무엇이 생기는지 한 장면으로 보이고, 내가 할 일이 둘뿐임을 먼저 말한다. [시작하기] 를 눌러야 AI 계정 고르기가 선다.
-  teamIntroT: '우리 팀 슬랙에 리브가 들어와요', teamIntroS: ['AI 계정을 연결하고 슬랙에 Lively 앱을 추가해요.', '그다음 리브가 인사할 채널을 골라 주세요.'],
+  teamIntroT: '우리 팀 슬랙에 리브가 들어와요', teamIntroS: ['AI 계정을 연결하고 슬랙에 Lively 앱을 추가해요.', '앱을 추가하면 리브가 슬랙에 들어와 DM으로 먼저 인사해요.'],
   teamIntroMe: '내가', teamIntroCards: [['AI 계정 연결', '평소 브라우저에서 허용'], ['Lively 앱 추가', '슬랙 자료 연결']] as ReadonlyArray<readonly [string, string]>,
   teamIntroGo: '시작하기',
   teamIntroPills: ['Claude나 ChatGPT로 생각해요', '슬랙 대화를 읽고 기억해요', '중앙 컴퓨터에서 일해요'],
@@ -1011,8 +1011,16 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   });
   teamNotice.hidden = true;
   webFrame.append(teamNotice);
+  /**
+   * (#6584 · 원준 2026-12-22 «슬랙 앱 추가만 하는 걸로») 바깥 사람 요청 안내를 본 채로 [Lively 앱 추가] 를 눌렀나 — 이 기기 · 이 사람.
+   *  눌렀으면 앱을 추가한 뒤 리브 칸을 AI 에 맡기지 않고 서버가 마무리한다(teamFinishDirect). 누른 적이 없으면(이미 연결돼 있던 워크스페이스 ·
+   *  다른 기기) 종전대로 AI 가 안내하고 동의를 묻는다.
+   */
+  const TEAM_ACK_STORE = 'lively_team_slack_ack';
+  const teamAcked = (): boolean => { try { return localStorage.getItem(TEAM_ACK_STORE) === hubWho(); } catch (_) { return false; } };
   const slackAdd = teamSlackCard(() => {
     if (gone || sending || !RUN.direct?.awaitingAdd || curDirect()?.key !== 'app:slack' || !teamRun()) return;
+    if (curDirect()?.unifiedSlack) { try { localStorage.setItem(TEAM_ACK_STORE, hubWho()); } catch (_) { /* 비치명 — 그러면 리브 칸에서 AI 가 묻는다 */ } }
     RUN.direct = null;
     RUN.sent = null;
     void advance(undefined, true);
@@ -2685,7 +2693,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     const dnow = dir && RUN.direct && RUN.direct.key === it!.key ? RUN.direct : null;
     slackAdd.hidden = !dnow?.awaitingAdd;
     if (!slackAdd.hidden) {
-      slackAdd.querySelector<HTMLElement>('[data-slack-next="unified"]')!.hidden = !it?.unifiedSlack;
+      for (const x of slackAdd.querySelectorAll<HTMLElement>('[data-slack-next="unified"]')) x.hidden = !it?.unifiedSlack;
       slackAdd.querySelector<HTMLElement>('[data-slack-next="separate"]')!.hidden = !!it?.unifiedSlack;
     }
     //  (#5999 · 2026-12-15) 도우미가 쉬고 있다 — 대화(끊긴 터미널) 대신 «쉬고 있어요» 칸이 선다. 사람 차례다([이어서 하기]).
@@ -3088,6 +3096,21 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       if (first) { reserved = picked.size > 0 && reserved; help = false; if (!sheet) sheet = 'open'; }
       paint();
       return;
+    }
+    //  (#6584) 리브 칸 — 라이블리 슬랙 앱을 이미 추가했으면 AI 에 맡기지 않는다. 서버가 에이전트 · 대화 설정 · DM 인사를 마친다(사람 몫 없음).
+    //   마치지 못했으면(앱이 아직 없다 · 안내를 본 적 없다 · 서버가 거절) 아래로 내려가 종전대로 AI 에 맡긴다.
+    if (it.key === TEAM_AGENT_ITEM_KEY) {
+      paint();
+      const ok = await teamFinishDirect();
+      if (gone) return;
+      if (curItem() !== it || RUN.done.has(it.key) || RUN.skipped.has(it.key)) { sending = false; void advance(); return; }
+      if (ok) {
+        sending = false;
+        RUN.done.add(it.key);
+        toast(HUB_COPY.teamAgentDone);
+        void advance();
+        return;
+      }
     }
     //  (#6531) 연결 전용 앱의 계정을 아직 정하지 않았다 — 도우미에게 맡기지 않는다. 차례가 온 이때 하나로 정해져 있으면(그사이 로그인 · 로그아웃 ·
     //   길을 끔) 묻지 않고 그 계정으로 간다 — 이 칸이 첫 말이었으면 그 표시를 되돌려, 다음 칸이 첫 말로 창을 띄우고 «준비 중» 을 보이게 한다.
@@ -3879,6 +3902,17 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     enqueue(plan);
   }
   /** AI 팀원 칸 — 도우미가 끝을 알렸다. 서버의 온보딩 상태가 끝남이면 그 칸을 끝내고, 아니면 그대로 둔다(사람이 [건너뛰기] 로 넘길 수 있다). */
+  /** 리브 칸을 서버가 마무리한다 — 끝났으면 true. 앱을 추가하며 안내를 본 사람만이다(teamAcked). 못 마친 까닭은 가리지 않는다(AI 가 이어 받는다). */
+  async function teamFinishDirect(): Promise<boolean> {
+    try {
+      const view: any = await api('/api/ui/me/team-onboarding');
+      if (!view || view.on !== true) return false;
+      if (view.done === true) return true;
+      if (!teamAcked() || view.can_run !== true || view.slack_app?.installed !== true) return false;
+      const r: any = await api('/api/ui/org/team-onboarding/run', { method: 'POST', body: JSON.stringify({ external_ack: true }) });
+      return !!r && r.done === true;
+    } catch (_) { return false; }
+  }
   async function teamAgentCheck(it: PlanItem): Promise<void> {
     let view: any = null;
     try { view = await api('/api/ui/me/team-onboarding'); } catch (_) { return; }

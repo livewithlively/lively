@@ -376,6 +376,12 @@ async function PAGE_MAIN() {
     if (p === "/api/ui/me/asks") return J({ asks: (srv.asks || []).filter((a) => !u.searchParams.get("session") || a.session_id === u.searchParams.get("session")) });
     if (p === "/api/ui/me/app-gate") return J({ state: "done", workspace: { id: "11111111-2222-3333-4444-555555555555", name: "ACME" } });
     //  (#6584) 팀 랜딩 온보딩 상태 — srv.team 이 답을 정한다(없으면 대상 아님 · "404" 면 이 창구를 모르는 옛 서버).
+    //  (#6584) 온보딩 도구 — srv.teamRunAns 가 답이다(없으면 거절). 끝났다고 답하면 상태도 끝난 것으로 바꾼다.
+    if (post && p === "/api/ui/org/team-onboarding/run") {
+      if (!srv.teamRunAns) return J({ error: "리브 앱을 설치해 주세요" }, 409);
+      if (srv.teamRunAns.done) srv.team = { ...srv.team, done: true, can_run: false };
+      return J(srv.teamRunAns);
+    }
     if (p === "/api/ui/me/team-onboarding") return srv.team === "404" ? J({ error: "없는 주소" }, 404) : J(srv.team || { on: false });
     //  느린 서버 — 처음 설정 진행 · 자료 정리 자리가 오래 걸린다(실측 3초 · 1초). 풀어 줄 때까지 답하지 않는다.
     if (srv.hang && (p === "/api/ui/me/headless" || (p === W && !post))) await srv.hang;
@@ -3826,6 +3832,35 @@ async function PAGE_MAIN() {
     const requests = calls.slice(at).filter(c => c.post && ["/api/ui/me/oauth/connect", "/api/ui/org/messenger/install"].includes(c.p)).map(c => [c.p, JSON.parse(c.body)]);
     srv = base(); return { before, consent, requests, pages: D.page.length };
   });
+  //  (#6584 · 원준 2026-12-22 «슬랙 앱 추가만») 앱을 추가하면 리브 칸은 AI 에 맡기지 않고 서버가 마무리한다.
+  await step("tl2direct", async () => {
+    const one = async (o) => {
+      const D = mkDriveP(); srv = base(); srv.team = { ...TEAM_ON, slack_app: { unified: true } };
+      srv.authz = { slack: { ok: true, authorization_url: SLACK_RELAY.replace("slack/start", "slack-agent/start") } };
+      try { localStorage.removeItem("lively_team_slack_ack"); } catch (_) { /* */ }
+      const at = calls.length;
+      await mount("onboarding", { drive: D, admin: true }); await sleep(400);
+      await press(q(".cnh-slack-add button"), 400);
+      const acked = localStorage.getItem("lively_team_slack_ack") !== null;
+      if (o.forget) localStorage.removeItem("lively_team_slack_ack");
+      D.pnav("https://lively.example.invalid/ui/?slack=ok#/connect/slack"); await sleep(400);
+      srv.team = { ...TEAM_ON, slack_app: { installed: o.installed } };
+      srv.teamRunAns = o.ans;
+      collecting("slack"); await sleep(9200);
+      const runs = calls.slice(at).filter(c => c.post && c.p === "/api/ui/org/team-onboarding/run").map(c => JSON.parse(c.body));
+      const r = { acked, runs, starts: D.start.length, plan: planNow(), end: teamFace().end || null, toasts: toasts() };
+      srv = base(); return r;
+    };
+    const r = {
+      ok: await one({ installed: true, ans: { done: true, steps: [] } }),
+      forgot: await one({ installed: true, ans: { done: true, steps: [] }, forget: true }),
+      notInstalled: await one({ installed: false, ans: { done: true, steps: [] } }),
+      refused: await one({ installed: true, ans: null }),
+      half: await one({ installed: true, ans: { done: false, steps: [] } }),
+    };
+    try { localStorage.removeItem("lively_team_slack_ack"); } catch (_) { /* */ }
+    return r;
+  });
   await step("tl2app", async () => {
     const D = mkDriveP(); srv = base(); srv.team = TEAM_ON;
     srv.authz = { slack: { ok: true, authorization_url: SLACK_RELAY } };
@@ -4021,6 +4056,37 @@ t("TL2UNIFIED 관리자가 앱 추가를 눌러야 자료와 대화를 한 번�
   const r = got("tl2unified");
   assert.deepEqual(r.requests, [["/api/ui/org/messenger/install", { with_data: true }]]);
   assert.equal(r.before, 0); assert.equal(r.pages, 1); assert.match(r.consent, /함께/);
+  assert.match(r.consent, /가입하지 않은 같은 슬랙의 팀원과 게스트가 불러도 리브가 답해요.*회사 자료가 그 사람에게 닿을 수 있어요/s, "★ 앱 추가 카드에 바깥 사람 요청 안내가 없다");
+  assert.doesNotMatch(r.consent, /채널을 고/, "앱 추가 뒤 채널을 고른다고 말한다");
+});
+//  ── (#6584 · 원준 2026-12-22 «슬랙 앱 추가만 하는 걸로») 엣지 표 ──
+//   TL2D1  안내를 보고 앱을 추가했다 · 서버가 끝냈다      → AI 에 맡기지 않는다(start 0) · 도구를 { external_ack:true } 로 한 번 · 끝 화면
+//   TL2D2  안내를 본 기록이 없다(다른 기기 · 지움)          → 도구를 부르지 않는다 · AI 가 맡아 안내하고 묻는다
+//   TL2D3  앱이 아직 설치되지 않았다                        → 도구를 부르지 않는다 · AI 가 맡는다
+//   TL2D4  서버가 거절했다 · 끝나지 않았다고 답했다         → 끝났다고 하지 않는다 · AI 가 이어 받는다
+t("TL2D1 안내를 보고 앱을 추가하면 리브 칸은 AI 에 맡기지 않고 서버가 마무리한다", () => {
+  const r = got("tl2direct").ok;
+  assert.equal(r.acked, true, "★ 앱 추가를 눌러도 안내를 본 것이 적히지 않는다");
+  assert.deepEqual(r.runs, [{ external_ack: true }], "★ 온보딩 도구를 채널 없이 한 번 부르지 않는다");
+  assert.equal(r.starts, 0, "★ 리브 칸을 AI 에 맡겼다 — 채널 고르기 · 초대 물음이 다시 선다");
+  assert.match(String(r.end), /^리브가 .+에 입사했어요$/, "★ 끝 화면이 서지 않았다");
+  assert.match(r.toasts, /슬랙에 리브가 들어왔어요/);
+});
+t("TL2D2 안내를 본 기록이 없으면 동의를 대신 보내지 않는다", () => {
+  const r = got("tl2direct").forgot;
+  assert.deepEqual([r.runs, r.starts], [[], 1], "★ 안내를 보지 않은 사람의 동의를 보냈다");
+  assert.deepEqual(r.plan.filter((x) => /^agent:slack/.test(x)), ["agent:slack:doing"]);
+});
+t("TL2D3 앱이 설치되지 않았으면 도구를 부르지 않고 AI 가 맡는다", () => {
+  const r = got("tl2direct").notInstalled;
+  assert.deepEqual([r.runs, r.starts], [[], 1]);
+});
+t("TL2D4 서버가 거절하거나 끝나지 않았다고 하면 끝났다고 하지 않는다", () => {
+  for (const k of ["refused", "half"]) {
+    const r = got("tl2direct")[k];
+    assert.deepEqual([r.runs.length, r.starts, r.end], [1, 1, null], `★ ${k} — 끝나지 않았는데 끝 화면이 섰다`);
+    assert.deepEqual(r.plan.filter((x) => /^agent:slack/.test(x)), ["agent:slack:doing"]);
+  }
 });
 t("TL2APP 자료 앱 허용은 한 번만 요청하고 실제 연결된 뒤에만 리브 설치를 시작한다", () => {
   const r = got("tl2app");
