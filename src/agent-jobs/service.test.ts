@@ -2220,4 +2220,9 @@ await t("LT3 ★ 토큰만 빌린 작업에는 계정 주인의 id 를 싣지 �
   const seat = await bootedWith({ homeless: false }); assert.deepEqual(publicJob(seat.w.rows.get(seat.id)!, { own: true }).account, { kind: "subscription", member: "boss" });
 });
 
+await t("LT4 ★ 토큰을 기다리는 판에는 새 말을 주지 않는다 — 지금 넣으면 그 말의 턴도 실패한다. 읽은 말은 그대로 받는다", async () => {
+  const asked: Array<{ read: number[]; take: boolean }> = []; const { id, job, d } = await bootedWith({}, { conversation: { is: async () => false, kit: async () => ({ files: [], hooks: null, browser: null }), tick: async (_id, x) => { asked.push({ read: x.read, take: x.take }); return x.take ? [{ id: 9, text: "추가" }] : []; } } });
+  assert.deepEqual(await onTick(id, job.secret, { live: true, read: [3], hold: true }, d), { cancel: false }); assert.deepEqual(await onTick(id, job.secret, { live: true }, d), { cancel: false, inputs: [{ id: 9, text: "추가" }] }); assert.deepEqual(asked, [{ read: [3], take: false }, { read: [], take: true }]);
+});
+
 console.log(`# ${pass} pass`);

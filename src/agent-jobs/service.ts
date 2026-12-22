@@ -622,8 +622,9 @@ export async function onTick(id: number, presented: string, body: unknown, d: Ag
   if (next && next !== "gone") logger.info({ job: id, until: next.until ? new Date(next.until).toISOString() : null }, "[agent-job] 도는 작업의 토큰을 바꾼다");
   const token = next === "gone" ? { token_gone: true as const } : next ? { token: next.token, token_until: next.until } : {};
   if (b.live !== true || !d.conversation) return { ...r, ...token };
+  //  hold = 토큰이 끊겨 새것을 기다리는 판 — 지금 넣으면 그 말의 턴도 실패한다. 이어진 뒤의 박동에 싣는다(#6745).
   //  말을 못 전해도 박동은 받는다 — 전하지 못한 말은 남아 있다가 다음 박동이나 다음 구간이 싣는다.
-  const inputs = await d.conversation.tick(id, { read: readIdsOf(b.read), tool: (steps ?? []).filter((x) => !x.ended_at).at(-1)?.name ?? null, take: !r.cancel, draft: r.cancel ? [] : parseAnswers(b.draft) })
+  const inputs = await d.conversation.tick(id, { read: readIdsOf(b.read), tool: (steps ?? []).filter((x) => !x.ended_at).at(-1)?.name ?? null, take: !r.cancel && b.hold !== true, draft: r.cancel ? [] : parseAnswers(b.draft) })
     .catch((e) => { logger.warn({ job: id, err: (e as Error)?.message }, "[agent-job] 대화 실행의 말을 전하지 못했다 — 다음 박동에 다시 본다"); return []; });
   return { ...r, ...token, ...(inputs.length ? { inputs } : {}) };
 }

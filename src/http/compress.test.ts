@@ -151,7 +151,7 @@ test("C12 index.ts — 그 두 자리에 compressionFilter 로, 웹 라우트를
   const src = readFileSync("src/index.ts", "utf8");
   const mount = src.indexOf('app.use(["/api/ui", "/ui"], compression({ filter: compressionFilter }));');
   assert.ok(mount > 0, "🔴 index.ts 에 웹 화면 압축 배선이 없다");
-  for (const later of ["registerWebUi(app, verifier);", "registerProjectV6Routes(app, verifier,", "registerSessionLogRoutes(app, verifier);"]) {
+  for (const later of ["registerWebUi(app, verifier", "registerProjectV6Routes(app, verifier,", "registerSessionLogRoutes(app, verifier);"]) {
     const at = src.indexOf(later);
     assert.ok(at > mount, `🔴 ${later} 가 압축 배선보다 먼저다 — Express 는 붙인 순서대로 돌아 그 라우트는 압축을 안 탄다`);
   }
