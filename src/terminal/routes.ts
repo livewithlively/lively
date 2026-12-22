@@ -361,7 +361,7 @@ async function runNodesFor(me: string, rows?: Awaited<ReturnType<typeof listNode
     .map(async (n) => {
       const peer = live.get(n.id);
       const op = pcOperation(me, n, peer, isSessionHostNode(n.id));
-      const remoteAi = !!op && nodeSupports(n.id, op);
+      let remoteAi = !!op && nodeSupports(n.id, op);
       const memberProfile = !nodeHostProfile(n, me);
       let logins = op === "pcAi" ? peer?.logins ?? null : null;
       if (op === "pcAiMember" && remoteAi) {
@@ -372,7 +372,7 @@ async function runNodesFor(me: string, rows?: Awaited<ReturnType<typeof listNode
       //  #6707 — 꺼 둔 격리 실행 환경도 깨울 수 있으면 고를 수 있다. 화면은 online 하나로 판정하므로 그 답에 넣고, 잠들어 있다는 것은 따로 알린다.
       const guest = guestOf(n.guest);
       const asleep = !peer?.online && guestWakeable(guest);
-      if (asleep) logins = guest?.logins ?? null;
+      if (asleep) { logins = guest?.logins ?? null; remoteAi = n.owner_member === me; }   // 로그인 · 설치도 깨워서 한다(device 라우트)
       return {
         id: n.id, name: n.name, kind: n.kind, shared: n.shared, mine: n.owner_member === me,
         ...(guest ? { guest: { state: guest.state, reason: guest.reason, asleep, hostNode: n.host_node ?? null } } : {}),
@@ -505,7 +505,8 @@ function registerTicketProfileRoutes(app: express.Express, auth: express.Request
     const peers = liveNodes();
     const pcNodes = await runNodesFor(me, rows, peers);
     const byId = new Map(pcNodes.map(n => [n.id, n]));
-    const devices = pcDevicesOf(me, rows, peers);
+    //  #6707 — 꺼 둔 격리 실행도 깨울 수 있으면 켜진 기기다. 로그인하기 전에 쉬기 시작한 기기에서 로그인할 길이 여기뿐이다.
+    const devices = pcDevicesOf(me, rows, [...peers, ...rows.flatMap((n) => { const f = byId.get(n.id); return f?.guest?.asleep ? [{ id: n.id, online: true, logins: f.logins }] : []; })]);
     res.json({ devices: devices.map(d => {
       const fact = byId.get(d.id);
       const remoteAi = fact?.remoteAi === true;
@@ -767,6 +768,7 @@ function registerTicketProfileRoutes(app: express.Express, auth: express.Request
     // A shared or admin-accessible PC is not the requesting member's personal profile.
     const me = idOf(userOf(req));
     const row = await getNode(node);
+    if (row?.owner_member === me) await ensureGuestAwake(row);   // #6707 — 꺼 둔 격리 실행이면 깨운 다음에 한다
     const peer = liveNodes().find(d => d.id === node && d.online);
     if (!peer) throw new HttpError(409, "이 컴퓨터의 연결을 확인해 주세요.");
     const op = pcOperation(me, row, peer, isSelfNode(node) || isSessionHostNode(node));

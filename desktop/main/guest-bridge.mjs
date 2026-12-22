@@ -46,6 +46,7 @@ const FOLDER_ERROR = {
   "folder-too-wide": "홈 폴더나 드라이브 전체는 연결할 수 없습니다. 작업에 필요한 폴더 하나를 골라 주세요.",
   "folder-private": "로그인 정보나 앱의 데이터가 들어 있는 폴더라 연결할 수 없습니다.",
   "folder-already": "이미 연결한 폴더입니다.",
+  "folder-overlaps": "이미 연결한 폴더의 안이나 바깥에 있는 폴더입니다. 겹치지 않는 폴더를 골라 주세요.",
   "too-many-folders": "폴더는 8개까지 연결할 수 있습니다.",
   "folder-unavailable": "폴더를 열지 못했습니다. 접근 권한을 확인해 주세요.",
   "folder-changed": "고른 뒤에 폴더가 바뀌었습니다. 다시 골라 주세요.",

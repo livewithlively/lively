@@ -54,10 +54,13 @@ const REASONS: Record<string, string> = {
   preparing: "이 컴퓨터에서 격리 실행을 준비하고 있습니다.",
   unsupported: "이 컴퓨터에서는 격리 실행을 쓸 수 없습니다.",
   off: "이 컴퓨터의 격리 실행이 꺼져 있습니다. 라이블리 앱을 켜 주세요.",
+  disabled: "이 컴퓨터에서 격리 실행을 사용하지 않도록 설정했습니다. 라이블리 앱의 «이 컴퓨터 설정»에서 다시 켤 수 있습니다.",
+  trouble: "이 컴퓨터의 격리 실행에 문제가 있습니다. 라이블리 앱의 «이 컴퓨터 설정»에서 확인해 주세요.",
 };
+const TROUBLE = ["start-failed", "download-failed", "server-unreachable", "disk-damaged"];
 /** (순수) 못 쓰는 까닭 한 문장. 언제나 중앙에서 시작할 수 있다고 함께 말한다. */
 export function guestUnavailableText(g: GuestInfo, now: number = Date.now()): string {
-  const why = guestWakeable(g, now) ? "이 컴퓨터의 격리 실행을 깨우지 못했습니다." : REASONS[g.state] ?? REASONS.off!;
+  const why = guestWakeable(g, now) ? "이 컴퓨터의 격리 실행을 깨우지 못했습니다." : REASONS[g.state !== "off" ? g.state : g.reason === "disabled" ? "disabled" : TROUBLE.includes(g.reason ?? "") ? "trouble" : "off"] ?? REASONS.off!;
   return `${why} 지금은 중앙 컴퓨터에서 시작할 수 있습니다.`;
 }
 

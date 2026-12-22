@@ -9,6 +9,7 @@ import "./workspace-env.js";   // 세션 모듈이 홈과 소켓을 고정하기
 import { codexUpdater } from "./codex-release.js";
 import { selectNodeCodex } from "../terminal/node-codex-bin.js";
 import { pcAiJobs, memberAiJobs, type Provider } from "./pc-ai.js";
+import { guestFiles, guestOps } from "./guest-files.js";
 import { guestMember, guestLogins, launchGuestAi, dropGuestSeat, isGuestSeat, sweepGuestSeats } from "./guest-ai.js";   // #6707 고객 기기의 게스트 — 로그인 CLI 는 세션 컨테이너 안에서 돈다
 import { guestKitDeps } from "./guest-kit.js";   // #6707 — 게스트의 구성원 홈에 심을 키트
 import { registerGatewayCapabilities } from "../sessions/gateway-capabilities.js";
@@ -40,7 +41,7 @@ import { isConfined, probeLocal } from "../terminal/path-jail.js";   // #3668 T1
 import {
   nodeWsUrl, PROTO_VER, NODE_OPS, CLOSE_SELF_NODE, encodeChanFrame, decodeChanFrame, parseMsg,
   selfUpdateBlockedForever, actionCap,
-  type GwToNodeMsg, type NodeToGwMsg, type ReqMsg,
+  type GwToNodeMsg, type NodeToGwMsg, type NodeOp, type ReqMsg,
 } from "./protocol.js";
 import { execSeat } from "./exec-seat.js";   // #6704 — 실행 자리(시도 · 임대 · 이어 열기)
 import { nodeSeatHost } from "./exec-host.js";
@@ -399,7 +400,13 @@ async function runExec(args: Record<string, unknown>): Promise<unknown> {
 //  ★ #2600 T1 — **세션 op 는 여기서 구현하지 않는다.** `terminal/session-ops.ts` 한 곳이 갖고, 이 파일은
 //   봉투를 그대로 넘기는 전송 어댑터다. 아래 남은 case 들은 노드 전용(그 PC 의 파일·위탁 태스크·앱 워커·
 //   provision·대화 런타임)이라 세션 호스트의 몫이 아니다.
+/** #6707 고객 기기의 게스트면 파일과 대화를 그 사람의 파일 도우미로 다룬다. 못 하는 연산은 서버에 알리지 않고, 와도 하지 않는다. */
+const guest = guestMember() ? guestFiles() : null;
+const nodeOps: readonly NodeOp[] = guest ? guestOps(NODE_OPS) : NODE_OPS;
 async function runOp(op: string, args: Record<string, unknown>, pcAi: ReturnType<typeof pcAiJobs>, memberAi: ReturnType<typeof memberAiJobs>): Promise<unknown> {
+  const atGuest = guest?.ops[op as NodeOp];
+  if (atGuest) return atGuest(args);
+  if (guest && !nodeOps.includes(op as NodeOp)) throw new Error(`unknown op: ${op}`);
   if (isSessionOp(op)) return runSessionOp(op, args);
   switch (op) {
     case "setKeepAwake": return changeKeepAwake(args.mode);
@@ -528,6 +535,7 @@ async function runOp(op: string, args: Record<string, unknown>, pcAi: ReturnType
         String(args.threadId ?? ""),
         Number(args.offset) || 0,
         Number(args.len) || 0,
+        guest?.transcripts,
       );
     }
     // 노드 세션 파일 릴레이(#875) — @box_dir 봉쇄(.. 탈출 거부). 노드는 멤버 본인 머신(단일 유저)이라 OS-유저 격리 없이
@@ -579,7 +587,7 @@ async function runOp(op: string, args: Record<string, unknown>, pcAi: ReturnType
       return { ok: true };
     }
     case "prompts": // '내 질문'(#875 ③) — 노드 세션의 tmux 트랜스크립트에서 사용자 프롬프트 추출(노드 로컬 ~/.claude 등).
-      return sessionPrompts(await sessionDir(String(args.id)));
+      return sessionPrompts(await sessionDir(String(args.id)), undefined, guest?.promptFiles);
     default: throw new Error(`unknown op: ${op}`);
   }
 }
@@ -888,7 +896,7 @@ function connect(): void {
         // agentVer = 이 번들의 지문 · caps = **이 빌드가 실제로 구현한 op**(protocol.NODE_OPS — 목록과 타입이 한 출처).
         //  둘 다 없으면 게이트웨이는 "이 노드가 무엇인지·무엇을 하는지" 알 방법이 없어, 미지원을 실패와 구별 못 한다.
         //  #6097 — 노드 작업 능력(`action:<key>@<v>`)도 함께 싣는다(kit 이 아는 것만).
-        ...(AGENT_VER ? { agentVer: AGENT_VER } : {}), caps: [...NODE_OPS, ...actionCaps], harnesses,
+        ...(AGENT_VER ? { agentVer: AGENT_VER } : {}), caps: [...nodeOps, ...actionCaps], harnesses,
         // #1849 — 잠자기 억제 결과. 못 막는 구멍(gaps)까지 보내야 화면이 "왜 아직 끊기나"를 말할 수 있다.
         keepAwake: keepAwake.status,
         ...(models ? { models } : {}),
@@ -915,7 +923,7 @@ function connect(): void {
         void probeActionCaps().then((caps) => {
           if (caps.join("|") === actionCaps.join("|")) return;
           actionCaps = caps;
-          if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ t: "capsUpdate", caps: [...NODE_OPS, ...actionCaps] } satisfies NodeToGwMsg));
+          if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ t: "capsUpdate", caps: [...nodeOps, ...actionCaps] } satisfies NodeToGwMsg));
         });
       }, ACTION_CAPS_RECHECK_MS);
       //  #6218 — 붙은 뒤 새로 깔린 AI 를 알린다(hello 는 연결 때 한 번뿐이다 — 앱의 처음 설정은 노드를 켠 뒤 AI 를 깐다).
