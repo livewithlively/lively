@@ -136,7 +136,7 @@ async function world(t:TestContext,seed:Files=SEED) {
   const apply=async(m:Machine,p:Packed,base:Packed|null=null,o:ApplyOptions={})=>{
     const done=await applyWorkspace(m.root,p.manifest,{tmp:m.tmp,base:base?.manifest??null,mark:{id:p.no,at:p.at,seen:p.said.seen,here:m.held.at,last:vectorOf(m.held.seen,LOOSE)[m.held.at]??0,known:true},
       blob:async id=>join(store,id),baseRepo:async()=>m.base,...o});
-    const aside=done.aside.map(a=>a.endsWith("/") ? {unit:repoUnit(a.slice(0,-1)),at:o.aside+"/"+a.slice(0,-1)} : {unit:fileUnit(a),at:o.aside+"/"+a});
+    const aside=done.aside.map(a=>{ const p=a.replace(/\/$/,""); return {unit:p===a ? fileUnit(p) : repoUnit(p),at:done.at?.[a]??o.aside+"/"+p}; });
     if (done.placed) m.held=took(m.held,p.said,aside,at=>existsSync(join(m.root,at)));
     return done;
   };
@@ -419,6 +419,21 @@ test("이어받을 때 저장소도 양쪽에서 바뀌었으면 여기 것을 �
   const twin=join(b.root,aside,"repo"), branch=r.branches!.repo!; assert.match(branch,/^project\/1-[0-9a-f]{6}$/); assert.deepEqual(await view(rb),mine); assert.deepEqual(await view(twin),{...await view(ra),branch:branch+"\n"}); assert.equal(await read(b.root,"없앨 것/여기만"),"x");
   assert.equal(await realpath((await git(twin,"rev-parse","--path-format=absolute","--git-common-dir")).trim()),await realpath(join(b.base,".git"))); assert.equal((await git(rb,"merge-base",branch,"HEAD")).trim(),(await git(ra,"rev-parse","HEAD~1")).trim());
   const look=()=>listing(b.root,{stamps:true,skip:/^\.lively/}), once=await look(), again=await w.apply(b,p2,p1b,{aside}); assert.deepEqual([again.aside,again.written,again.placed],[["repo/"],0,true]); assert.deepEqual(await look(),once);
+});
+
+test("한꺼번에 이어받는 세션들이 같은 것을 저마다 따로 두지 않는다. 앞서 둔 것이 앞선 내용이면 거기에 이어서 놓는다",async t=>{
+  const w=await world(t), a=await w.machine("a"), b=await w.machine("b"), ra=await w.worktree(a); await put(a.root,{"글":"1"}); const p1=await w.pack(a); await w.move(p1,b); const rb=join(b.root,"repo");
+  await put(ra,{"a.txt":"저쪽 하나\n"}); await commit(ra,"저쪽 하나"); await put(a.root,{"글":"저쪽 하나"}); const pA=await w.pack(a); await put(ra,{"a.txt":"저쪽 둘\n"}); await commit(ra,"저쪽 둘"); await put(ra,{"b.txt":"고치는 중\n"}); await put(a.root,{"글":"저쪽 둘"}); const pB=await w.pack(a);
+  await put(rb,{"c2.txt":"여기\n"}); await commit(rb,"여기"); await put(b.root,{"글":"여기"}); const mine=await view(rb);
+  const spots=(p:Packed,at:string)=>[{path:"repo",at:at+"/repo",repo:true,base:p.manifest.repos[0]!},{path:"글",at:at+"/글",repo:false,base:p.manifest.files[0]!}];
+  const one=await w.apply(b,pA,p1,{aside:"따로 하나"}); assert.deepEqual([one.aside,one.at],[["repo/","글"],undefined]); const kept=await view(join(b.root,"따로 하나/repo"));
+  const two=await w.apply(b,pB,p1,{aside:"따로 둘",spots:spots(pA,"따로 하나")}); assert.deepEqual([two.conflicts,two.aside,two.at,two.placed],[[],["repo/","글"],{"repo/":"따로 하나/repo","글":"따로 하나/글"},true]);
+  assert.deepEqual([existsSync(join(b.root,"따로 둘")),await read(b.root,"따로 하나/글"),await read(b.root,"글")],[false,"저쪽 둘","여기"]); assert.deepEqual(await view(join(b.root,"따로 하나/repo")),{...await view(ra),branch:kept.branch}); assert.deepEqual(await view(rb),mine);
+  // 같은 판이 또 오면 쓸 것이 없고, 저쪽에서 그 자리를 지웠다고 해도 남는다. 사람이 따로 둔 것을 고쳤으면 덮지 않고 새로 둔다.
+  const base={...pB,manifest:{...pB.manifest,files:[...p1.manifest.files,{...pB.manifest.files[0]!,path:"따로 하나/글"}],repos:[...p1.manifest.repos,{...pB.manifest.repos[0]!,path:"따로 하나/repo",branch:kept.branch.trim()}]}};
+  const same=await w.apply(b,pB,base,{aside:"따로 셋",spots:spots(pB,"따로 하나")}); assert.deepEqual([same.written,same.removed,same.placed,await read(b.root,"따로 하나/글"),existsSync(join(b.root,"따로 하나/repo/a.txt"))],[0,0,true,"저쪽 둘",true]);
+  await put(b.root,{"따로 하나/글":"사람이 합치는 중","따로 하나/repo/a.txt":"사람이 합치는 중\n"}); const three=await w.apply(b,pB,p1,{aside:"따로 넷",spots:spots(pA,"따로 하나")});
+  assert.deepEqual([three.at,three.placed,await read(b.root,"따로 하나/글"),await read(b.root,"따로 넷/글"),await read(b.root,"따로 하나/repo/a.txt"),await read(b.root,"따로 넷/repo/a.txt")],[undefined,true,"사람이 합치는 중","저쪽 둘","사람이 합치는 중\n","저쪽 둘\n"]);
 });
 
 test("이어받을 때 저장소 안의 무시하던 파일이 겹쳐도 저장소를 따로 둔다",async t=>{

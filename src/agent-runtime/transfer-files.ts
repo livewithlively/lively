@@ -161,11 +161,12 @@ export async function filesMerged(t:Ticket,b:{root?:unknown;gone?:unknown}):Prom
     await keepHeld(c,folder,place,merged(await heldNow(c,{folder,place},rootOf(t,b.root)),at=>gone.has(at)));
   });
 }
-/** 받는 자리가 그 판을 모두 놓았다. aside는 겹쳐서 folder 아래에 따로 둔 것(저장소는 이름 끝에 /), left는 앞서 따로 두었던 것 가운데 아직 남은 자리다. */
-export async function filesPlaced(t:Ticket,b:{root?:unknown;aside?:{folder?:unknown;paths?:unknown};left?:unknown}={}):Promise<void> {
+/** 받는 자리가 그 판을 모두 놓았다. aside는 겹쳐서 folder 아래에 따로 둔 것(저장소는 이름 끝에 /. 앞서 둔 자리에 이어서 놓았으면 at에 그 자리), left는 앞서 따로 두었던 것 가운데 아직 남은 자리다. */
+export async function filesPlaced(t:Ticket,b:{root?:unknown;aside?:{folder?:unknown;paths?:unknown;at?:unknown};left?:unknown}={}):Promise<void> {
   const {folder,place,files}=t, texts=(v:unknown)=>Array.isArray(v) ? v.filter((x):x is string=>typeof x==="string") : [];
   if (folder===null || files===null) return;
-  const left=new Set(texts(b.left)), under=String(b.aside?.folder??""), aside=under ? texts(b.aside?.paths).map(p=>p.endsWith("/") ? {unit:repoUnit(p.slice(0,-1)),at:under+"/"+p.slice(0,-1)} : {unit:fileUnit(p),at:under+"/"+p}) : [];
+  const left=new Set(texts(b.left)), under=String(b.aside?.folder??""), at=(b.aside?.at ?? {}) as Record<string,unknown>;
+  const aside=under ? texts(b.aside?.paths).map(p=>{ const repo=p.endsWith("/"), path=repo ? p.slice(0,-1) : p; return {unit:repo ? repoUnit(path) : fileUnit(path),at:Object.hasOwn(at,p) ? String(at[p]) : under+"/"+path}; }) : [];
   await withTx(async c=>{
     await lockFolder(c,folder);
     const said=(await one(c,"SELECT said FROM org_execution_files WHERE id=$1 AND folder=$2",[files,folder]))?.said;
@@ -201,6 +202,8 @@ export interface Offer {
   manifest:StoredManifest; base:StoredManifest; mark:Mark;
   /** 겹쳐서 따로 두었던 자리. here는 이 폴더의 것, theirs는 그 판에 딸려 온 것이다. */
   open:{here:string[];theirs:string[]};
+  /** 앞서 따로 둔 자리 가운데 이번에도 겹치면 이어서 놓을 수 있는 곳. 거기 있는 것이 base 그대로면 이 판의 앞선 내용이다. */
+  spots:{path:string;at:string;repo:boolean;base:StoredManifest["files"][number]|StoredManifest["repos"][number]|null}[];
 }
 export async function manifestFor(t:Ticket,root?:unknown):Promise<Offer|null> {
   if (t.files===null) return null;
@@ -209,17 +212,21 @@ export async function manifestFor(t:Ticket,root?:unknown):Promise<Offer|null> {
   const at=rootOf(t,root), folder=t.folder, here=folder===null ? blank(at) : await heldNow(itemsPool,{folder,place:t.place},at), theirs:Said=want.said ?? {seen:{},open:[]};
   const list:Version[]=folder===null ? [] : (await q(itemsPool,"SELECT id,root AS at,said FROM org_execution_files WHERE folder=$1",[folder])).map(r=>({id:Number(r.id),at:r.at,...r.said as Said}));
   const units=unitsOf(list,here.seen,theirs.seen), vectors=(u:string)=>[vectorOf(here.seen,u),vectorOf(theirs.seen,u)] as const;
-  const reads=[...new Set(units.flatMap(u=>readsOf(list,...vectors(u),u)))], all=new Map((await q(itemsPool,"SELECT id,manifest FROM org_execution_files WHERE id=ANY($1::bigint[])",[reads]))
+  // 그 자리가 보낸 판에도 있으면 저쪽도 아직 합치지 않은 것이라 다른 내용으로 덮을 수 없다.
+  const carried=new Set([...(want.manifest as StoredManifest).files,...(want.manifest as StoredManifest).repos].map(x=>x.path)), spots=here.open.filter(o=>o.unit!==LOOSE && !carried.has(o.at) && (!o.unit.startsWith("repo:") || theirs.seen[o.unit]));
+  const reads=[...new Set([...units.flatMap(u=>readsOf(list,...vectors(u),u)),...spots.flatMap(o=>readsOf(list,o.seen,vectorOf(theirs.seen,o.unit),o.unit))])], all=new Map((await q(itemsPool,"SELECT id,manifest FROM org_execution_files WHERE id=ANY($1::bigint[])",[reads]))
     .map(r=>{ const m=r.manifest as StoredManifest; return [Number(r.id),{files:new Map(m.files.map(f=>[f.path,f])),repos:new Map(m.repos.map(x=>[x.path,x])),dirs:new Map(m.dirs.map(d=>[d,d]))}] as const; }));
   type File=StoredManifest["files"][number]; type Repo=StoredManifest["repos"][number];
-  const files=(u:string)=>baseOf<Version,File>(list,...vectors(u),u,v=>all.get(v.id)!.files,(x,y)=>x.sha256===y.sha256), loose=files(LOOSE), repos:Repo[]=[];
+  const files=(u:string,[a,b]=vectors(u))=>baseOf<Version,File>(list,a,b,u,v=>all.get(v.id)!.files,(x,y)=>x.sha256===y.sha256), loose=files(LOOSE), repos:Repo[]=[];
+  const repo=(u:string,[a,b]=vectors(u))=>baseOf<Version,Repo>(list,a,b,u,v=>all.get(v.id)!.repos,(x,y)=>[x.branch,x.head,x.index,x.work].join()===[y.branch,y.head,y.index,y.work].join()).get(pathOf(u));
   for (const u of units) {
     if (u.startsWith("file:")) { const p=pathOf(u), f=files(u).get(p); if (f) loose.set(p,f); else loose.delete(p); }
-    else if (u!==LOOSE) { const r=baseOf<Version,Repo>(list,...vectors(u),u,v=>all.get(v.id)!.repos,(x,y)=>[x.branch,x.head,x.index,x.work].join()===[y.branch,y.head,y.index,y.work].join()).get(pathOf(u)); if (r) repos.push(r); }
+    else if (u!==LOOSE) { const r=repo(u); if (r) repos.push(r); }
   }
   const dirs=[...baseOf<Version,string>(list,...vectors(LOOSE),LOOSE,v=>all.get(v.id)!.dirs,()=>true).keys()];
   return {manifest:want.manifest,base:{v:1,digest:"",files:[...loose.values()],dirs,repos,skipped:[]},
-    mark:{id:t.files,at:want.root??"",seen:theirs.seen,here:at,last:vectorOf(here.seen,LOOSE)[at]??0,known:at!==t.place},open:{here:here.open.map(o=>o.at),theirs:theirs.open.map(o=>o.at)}};
+    mark:{id:t.files,at:want.root??"",seen:theirs.seen,here:at,last:vectorOf(here.seen,LOOSE)[at]??0,known:at!==t.place},open:{here:here.open.map(o=>o.at),theirs:theirs.open.map(o=>o.at)},
+    spots:spots.map(o=>{ const path=pathOf(o.unit), pair=[o.seen,vectorOf(theirs.seen,o.unit)] as const, isRepo=o.unit.startsWith("repo:"); return {path,at:o.at,repo:isRepo,base:(isRepo ? repo(o.unit,pair) : files(o.unit,pair).get(path))??null}; })};
 }
 
 /** 끝난 지 오래된 세션이 남긴 판과 확정 지점을 지운다. 폴더의 기준으로 쓰이는 판은 남긴다. 다시 돌아오지 않는 폴더의 기준은 더 오래 두고 지운다. */

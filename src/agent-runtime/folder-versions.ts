@@ -71,7 +71,12 @@ export function took(h:Held,v:Said,aside:readonly {unit:string;at:string}[],left
     const mine=vectorOf(h.seen,u);
     seen[u]=kept.has(u) || isFile(u) && kept.has(LOOSE) || isRepo(u) && !v.seen[u] ? mine : join(mine,vectorOf(v.seen,u));
   }
-  const open=new Map([...[...h.open,...v.open].filter(o=>left(o.at)),...put.map(a=>({...a,seen:vectorOf(v.seen,a.unit)}))].map(o=>[o.unit+"\0"+o.at,o]));
+  const open=new Map<string,Open>();
+  // 앞서 따로 둔 자리에 이어서 놓았으면 그 자리는 두 판을 모두 담은 것이다.
+  for (const o of [...[...h.open,...v.open].filter(o=>left(o.at)),...put.map(a=>({...a,seen:vectorOf(v.seen,a.unit)}))]) {
+    const k=o.unit+"\0"+o.at, was=open.get(k);
+    open.set(k,was ? {...o,seen:join(was.seen,o.seen)} : o);
+  }
   return {seen:tidy(seen),open:[...open.values()],at:h.at};
 }
 

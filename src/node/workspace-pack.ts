@@ -420,6 +420,7 @@ interface LocalRepo { path:string; raw:[path:string,index:string][]; modes:[path
  * 마지막으로 잰 번호다. known이면 받는 폴더가 표식으로 확인한 같은 폴더라서, 기준에는 있는데 여기 없는 파일은 여기서 지운 것이다.
  */
 export interface Mark { id:number; at:string; seen:Seen; here:string; last:number; known:boolean }
+export interface Spot { path:string; at:string; repo:boolean; base:PackedFile|PackedRepo|null }
 interface PendingRepo { path:string; from:string; head:string[]; index:string[]; work:string; old:string[] }
 interface Local {
   exec:[path:string,seen:boolean,want:boolean][]; repos:LocalRepo[];
@@ -867,7 +868,9 @@ export async function applyWorkspace(root:string,m:WorkspaceManifest,o:{
   cache?:HashCache;
   /** 겹친 파일과 저장소의 새 판을 둘 폴더. root 아래의 새 이름이다. 저장소는 여기 저장소에 새 가지로 붙인 작업 폴더가 된다. */
   aside?:string;
-}):Promise<{ digest:string; written:number; removed:number; conflicts:string[]; kept:string[]; aside:string[]; /** 따로 둔 저장소가 쓰는 새 가지 */ branches?:Record<string,string|null>; placed:boolean }> {
+  /** 앞서 따로 둔 자리. 거기 있는 것이 새 판과 같거나 base 그대로면 새로 만들지 않고 거기에 이어서 놓는다. */
+  spots?:readonly Spot[];
+}):Promise<{ digest:string; written:number; removed:number; conflicts:string[]; kept:string[]; aside:string[]; /** 따로 둔 저장소가 쓰는 새 가지 */ branches?:Record<string,string|null>; /** 앞서 둔 자리에 이어서 놓은 것 */ at?:Record<string,string>; placed:boolean }> {
   checkManifest(m);
   await mkdir(root,{recursive:true});
   root=await realpath(root);
@@ -880,8 +883,8 @@ export async function applyWorkspace(root:string,m:WorkspaceManifest,o:{
       repos:was.repos.filter(r=>again || follows(repoUnit(r.path)))};
     // 다른 세션의 저장소는 새 판에도 base에도 없다. 읽지도 재지도 않는다.
     const others=new Set(m.skipped.filter(s=>s.reason==="other-session").map(s=>s.path));
-    const agreedRepos=(base?.repos??[]).filter(r=>!others.has(r.path)), besides=(p:string)=>o.aside+"/"+p, twinOf=(r:PackedRepo):PackedRepo=>({...r,path:besides(r.path),branch:r.branch===null ? null : r.branch+"-"+sha256(o.aside!).slice(0,6)});
-    const ours=new Set([...m.repos,...agreedRepos].flatMap(r=>o.aside===undefined ? [r.path] : [r.path,besides(r.path)]));
+    const agreedRepos=(base?.repos??[]).filter(r=>!others.has(r.path)), besides=(p:string)=>o.aside+"/"+p, spots=o.aside===undefined ? [] : o.spots??[], twinOf=(r:PackedRepo):PackedRepo=>({...r,path:besides(r.path),branch:r.branch===null ? null : r.branch+"-"+sha256(o.aside!).slice(0,6)});
+    const ours=new Set([...m.repos,...agreedRepos].flatMap(r=>o.aside===undefined ? [r.path] : [r.path,besides(r.path),...spots.filter(s=>s.repo && s.path===r.path).map(s=>s.at)]));
     const look=(l:Local)=>snapshot(scratch,root,{lim:{...LIMITS,...o.limits,files:Infinity,totalBytes:Infinity},cache,local:l,include:({path})=>ours.has(path),bundles:null});
     const cur=await look(local), conflicts=new Set<string>(), seen:Listing=new Map();
     const home=await stat(at(LOCAL));
@@ -898,8 +901,8 @@ export async function applyWorkspace(root:string,m:WorkspaceManifest,o:{
     const versions=new Set([...(base?.files??[]).map(versionKey),...(pending?.files??[])]), known=(f:PackedFile)=>versions.has(versionKey(f));
     const gone=new Set<string>(), put:PackedFile[]=[], mode:PackedFile[]=[];
     // 저쪽이 합의한 뒤 손대지 않은 파일이면, 여기서 고친 것이 더 새것이다.
-    const agreed=new Set((base?.files??[]).map(versionKey)), kept=new Set<string>(), aside=new Map<string,PackedFile>(), barred=new Set<string>();
-    const clash=(path:string,f?:PackedFile)=>{ if (o.aside===undefined) conflicts.add(path); else if (f) aside.set(f.path,f); else kept.add(path); };
+    const agreed=new Set((base?.files??[]).map(versionKey)), kept=new Set<string>(), aside=new Map<string,PackedFile>(), reused=new Map<string,string>(), barred=new Set<string>();
+    const clash=(path:string,f?:PackedFile)=>{ if (o.aside===undefined) conflicts.add(path); else if (f) { aside.set(f.path,f); const s=spots.find(s=>{ const h=!s.repo && s.path===f.path ? have.get(s.at) : undefined; return h && (h.sha256===f.sha256 || h.sha256===(s.base as PackedFile|null)?.sha256); }); if (s) reused.set(f.path,s.at); } else kept.add(path); };
     // 저쪽에 있지만 크기나 종류 때문에 보내지 않은 것은 지운 것이 아니다. 여기 것을 둔다.
     const unsent=new Set(m.skipped.map(s=>s.path)), withheld=(p:string)=>{ for (let d=p;d!==".";d=dirname(d)) if (unsent.has(d)) return true; return false; };
     for (const path of new Set([...versions].map(v=>v.slice(0,v.indexOf("\0"))))) {
@@ -923,6 +926,8 @@ export async function applyWorkspace(root:string,m:WorkspaceManifest,o:{
         put.push(f);
       }
     }
+    // 저쪽에서 합치고 지운 자리라도 이번 것을 이어서 두면 남긴다.
+    for (const s of reused.values()) gone.delete(s);
     for (const d of m.dirs) if (!folders.has(d)) {
       const b=await blocked(root,d,true,gone,closed,seen);
       if (b!==null) { clash(b); barred.add(d); }
@@ -936,8 +941,8 @@ export async function applyWorkspace(root:string,m:WorkspaceManifest,o:{
       return diff(c.repo,c.work,p.work).then(list=>list.every(d=>old.has(d.from+"\t"+d.path)),()=>false);
     };
     // twin은 겹친 저장소를 새 폴더에 따로 만들 때의 원래 항목이다. 여기 저장소에 새 가지로 붙인 작업 폴더라 바로 병합할 수 있다.
-    const planRepo=async(r:PackedRepo,twin?:PackedRepo):Promise<RepoPlan|null>=>{
-      const c=cur.repos.get(r.path), agreedAs=agreedRepos.find(x=>x.path===r.path), dir=at(r.path), same=c!==undefined && state(c)===state(r);
+    const planRepo=async(r:PackedRepo,twin?:PackedRepo,was?:PackedRepo):Promise<RepoPlan|null>=>{
+      const c=cur.repos.get(r.path), agreedAs=twin ? was : agreedRepos.find(x=>x.path===r.path), dir=at(r.path), same=c!==undefined && state(c)===state(r);
       if (c && !same && !(agreedAs && state(c)===state(agreedAs)) && !await covered(c,pending?.repos.find(x=>x.path===r.path))) {
         (agreedAs && state(r)===state(agreedAs) ? kept : conflicts).add(r.path);
         return null;
@@ -1012,9 +1017,13 @@ export async function applyWorkspace(root:string,m:WorkspaceManifest,o:{
         const before=new Set(conflicts);
         let p=await planRepo(r);
         if (o.aside!==undefined && conflicts.size>before.size) {
-          for (const x of conflicts) if (!before.has(x)) conflicts.delete(x);
-          twins.set(r.path,twinOf(r));
-          p=await planRepo(twinOf(r),r);
+          const undo=()=>{ for (const x of conflicts) if (!before.has(x)) conflicts.delete(x); };
+          undo();
+          const spot=spots.find(s=>{ const c=s.repo && s.path===r.path ? cur.repos.get(s.at) : undefined; return c && (state(c)===state(r) || s.base && state(c)===state(s.base as PackedRepo)); });
+          const into=spot && {...twinOf(r),path:spot.at,branch:cur.repos.get(spot.at)!.branch};
+          p=into ? await planRepo(into,r,spot.base as PackedRepo|null??undefined) : null;
+          if (into && conflicts.size===before.size) { twins.set(r.path,into); reused.set(r.path+"/",spot.at); }
+          else { undo(); twins.set(r.path,twinOf(r)); p=await planRepo(twinOf(r),r); }
         }
         if (p) plans.push(p);
       } catch (e) { if (e instanceof WorkspacePackError && e.code==="missing-base") lacking??=e; else throw e; }
@@ -1022,12 +1031,12 @@ export async function applyWorkspace(root:string,m:WorkspaceManifest,o:{
     // 저쪽에서 없앤 워크트리는 합의한 판 그대로이고 여기에만 있는 파일이 없을 때만 걷는다. 커밋은 공유 클론의 가지에 남는다.
     for (const b of agreedRepos) {
       const c=cur.repos.get(b.path);
-      if (!c || m.repos.some(r=>r.path===b.path)) continue;
+      if (!c || m.repos.some(r=>r.path===b.path) || [...reused.values()].includes(b.path)) continue;
       if (state(c)===state(b) && c.repo.git!==c.repo.common && !c.sole && !await stat(join(c.repo.git,"locked"))) drops.push(c);
       else (o.aside===undefined ? conflicts : kept).add(b.path);
     }
     const notes=()=>({kept:[...kept].sort(order),aside:[...aside.keys(),...[...twins.keys()].map(p=>p+"/")].sort(order),
-      ...(twins.size ? {branches:Object.fromEntries([...twins].map(([p,t])=>[p,t.branch]))} : {})});
+      ...(reused.size ? {at:Object.fromEntries(reused)} : {}),...(twins.size ? {branches:Object.fromEntries([...twins].map(([p,t])=>[p,t.branch]))} : {})});
     if (conflicts.size) return {digest:cur.manifest.digest,written:0,removed:0,conflicts:[...conflicts].sort(order),...notes(),placed:false};
     if (lacking) throw lacking;
     // 여기에만 있거나 여기서만 고친 것은 빼고, 목록의 것이 모두 그대로 놓였나.
@@ -1038,7 +1047,7 @@ export async function applyWorkspace(root:string,m:WorkspaceManifest,o:{
         (await Promise.all(m.dirs.map(async d=>barred.has(d) || (await stat(at(d)))?.isDirectory()))).every(Boolean);
     };
     // 놓을 자리가 겹친 파일은 새 폴더에 원래 경로 그대로 둔다. 이미 있는 이름이면 그 사이 다시 한 것이라 같은 자리에 덮는다.
-    for (const f of aside.values()) put.push({...f,path:o.aside+"/"+f.path});
+    for (const f of aside.values()) if (have.get(reused.get(f.path)??"")?.sha256!==f.sha256) put.push({...f,path:reused.get(f.path)??besides(f.path)});
 
     const sources=new Map<string,string>();
     await pool(new Map(put.map(f=>[f.sha256,f])).values(),4,async f=>{ sources.set(f.sha256,await take(f.sha256,f.size)); });

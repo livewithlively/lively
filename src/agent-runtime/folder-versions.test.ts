@@ -15,7 +15,7 @@ interface Snap extends Version { files:Tree; repos:Tree; gone:Map<string,Text>; 
 interface Sess { name:string; at:Folder; own:string|null; confirmed:Snap|null }
 
 const FILES=["가","나","다","라"], ASIDE="따로";
-const asked={all:0,needless:0,quiet:0};
+const asked={all:0,needless:0,quiet:0,joined:0};
 function world(seed:number) {
   let x=seed*2654435761>>>0; const rnd=(n:number)=>{ x^=x<<13; x>>>=0; x^=x>>>17; x^=x<<5; x>>>=0; return x%n; };
   let ids=0, texts=0, asides=0; const list:Snap[]=[], log:string[]=[];
@@ -38,7 +38,8 @@ function world(seed:number) {
     const here=q.held.seen, at=ASIDE+(++asides), from=(kind:"files"|"repos",u:string)=>baseOf(list,vectorOf(here,u),vectorOf(v.seen,u),u,x=>x[kind],(x,y)=>x.body===y.body);
     const units=unitsOf(list,here,v.seen), loose=from("files",LOOSE);
     for (const u of units) if (u.startsWith("file:")) { const t=from("files",u).get(pathOf(u)); if (t) loose.set(pathOf(u),t); else loose.delete(pathOf(u)); }
-    const put:(()=>void)[]=[], kept:{unit:string;at:string}[]=[], why=(what:string,path:string,h?:Text,f?:Text)=>`${what} ${path}@${q.name} ← ${v.id}@${v.at} 여기 ${h?.id}(${h?.body}) 저쪽 ${f?.id}(${f?.body})\n${log.slice(-Number(process.env.LOG??30)).join("\n")}`;
+    // 지우는 것을 먼저 한다. 저쪽에서 합치고 지운 자리에 이번 것을 이어서 둘 수 있다.
+    const drop:(()=>void)[]=[], put:(()=>void)[]=[], kept:{unit:string;at:string}[]=[], why=(what:string,path:string,h?:Text,f?:Text)=>`${what} ${path}@${q.name} ← ${v.id}@${v.at} 여기 ${h?.id}(${h?.body}) 저쪽 ${f?.id}(${f?.body})\n${log.slice(-Number(process.env.LOG??30)).join("\n")}`;
     // t가 old를 보고 난 다음의 것인가. 본 뒤에 저쪽에서 더 고쳤더라도 마지막으로 본 내용으로 돌아와 있으면 잃는 것이 없다.
     const saw=(t:Text,id:number)=>t.id===id || t.past.has(id);
     const after=(t:Text,old:Text)=>old.twins.some(n=>saw(t,n)), knows=(t:Text|undefined,old:Text)=>{
@@ -56,18 +57,22 @@ function world(seed:number) {
         if (agreed) { assert.ok(knows(h,f),why("새것을 버렸다",path,h,f)); put.push(both); return true; }
         // 서로 다르게 고친 것을 두 자리에서 따로 합쳤으면 기준이 없다. 그때만 한쪽이 다른 쪽을 알아도 묻는다.
         asked.all++; if (after(f,h) || after(h,f)) { asked.needless++; assert.ok(!b,why("겹치지 않았는데 겹쳤다고 했다",path,h,f)); }
-        if (aside) { kept.push({unit:own,at:at+"/"+path}); put.push(()=>q[kind].set(at+"/"+path,f)); } return aside;
+        if (!aside) return false;
+        // 앞서 따로 둔 것이 이 판의 앞선 내용 그대로면 거기에 이어서 놓는다. 사본이 세션 수만큼 늘지 않는다. 그 자리가 저쪽에도 있으면 저쪽도 아직 합치지 않은 것이다.
+        const spot=q.held.open.filter(o=>o.unit===own && !v[kind].has(o.at)).map(o=>({at:o.at,h:q[kind].get(o.at),b:baseOf(list,o.seen,vectorOf(v.seen,own),own,x=>x[kind],(x,y)=>x.body===y.body).get(path)})).find(s=>s.h && (s.h.body===f.body || s.b?.body===s.h.body));
+        if (spot && spot.h!.body!==f.body) { asked.joined++; assert.ok(knows(f,spot.h!),why("따로 둔 것을 모르고 덮었다",path,spot.h,f)); }
+        const to=spot?.at ?? at+"/"+path; kept.push({unit:own,at:to}); put.push(()=>q[kind].set(to,spot ? mix(f,spot.h!) : f)); return true;
       }
       if (f) { if (kind==="files" && agreed) { assert.ok(knows(q.gone.get(path),f),why("지운 적 없는데 지웠다고 봤다",path,h,f)); put.push(()=>{ q.gone.set(path,mix(q.gone.get(path)!,f)); }); } else put.push(()=>{ const was=q.gone.get(path); q[kind].set(path,was ? mix(f,was) : f); }); return true; }
       if (!b) return true;
-      if (known) { assert.ok(knows(v.gone.get(path),h!),why("모르고 지웠다",path,h,f)); put.push(()=>{ q[kind].delete(path); q.gone.set(path,mix(v.gone.get(path)!,h!)); }); return true; }
+      if (known) { assert.ok(knows(v.gone.get(path),h!),why("모르고 지웠다",path,h,f)); drop.push(()=>{ q[kind].delete(path); q.gone.set(path,mix(v.gone.get(path)!,h!)); }); return true; }
       return aside;
     };
     let ok=true;
     for (const path of new Set([...v.files.keys(),...q.files.keys()])) ok=step("files",path,loose.get(path),true) && ok;
     for (const path of new Set([...v.repos.keys(),...q.repos.keys()])) ok=step("repos",path,from("repos",repoUnit(path)).get(path),v.seen[repoUnit(path)]!==undefined) && ok;
     if (!ok) return false;
-    for (const f of put) f();
+    for (const f of [...drop,...put]) f();
     // 저쪽에서 지운 것을 알고도 여기 것이 남았으면, 지운 것까지 보고 남긴 것이다.
     for (const [path,t] of v.gone) if (!v.files.has(path) && !v.repos.has(path)) {
       const at=q.files.has(path) ? q.files : q.repos.has(path) ? q.repos : q.gone, mine=at.get(path); at.set(path,mine ? mix(mine,t) : t);

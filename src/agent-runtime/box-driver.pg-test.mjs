@@ -280,7 +280,10 @@ const cases={
     const a=await start(mac), av=await save(a,{repos:[repo("가",2)],skipped:[other("나")]}), b=await start(mac), bv=await save(b,{repos:[repo("나",2)],skipped:[other("가")]});
     assert.deepEqual(await bases(b,bv,central),{"나":1}); await take(b,bv,central); assert.deepEqual(await bases(a,av,central),{"가":1},"옆 세션의 판을 받았다고 이 저장소까지 받은 것은 아니다");
     // 중앙의 «가»도 바뀌어 있어 따로 두었다. 돌아갈 때는 다시 겹친 것이다. 중앙에서 합치고 따로 둔 것을 지우면 그때부터 담은 것이다.
-    await take(a,av,central,{aside:{folder:"따로",paths:["가/"]},left:[]}); const c=await start(central), cv=await save(c,{repos:[repo("가",3),repo("따로/가",2)],skipped:[other("나")]}); assert.deepEqual(await bases(c,cv,mac),{"가":1});
+    await take(a,av,central,{aside:{folder:"따로",paths:["가/"]},left:[]});
+    // 맥에서 더 고친 판이 이어서 오면, 앞서 따로 둔 자리에 이어서 놓을 수 있다고 알려 준다.
+    const e=await start(mac), ev=await save(e,{repos:[repo("가",5)],skipped:[other("나")]}), offer=await manifestFor(await pull(e,ev,central),central.mark); assert.deepEqual(offer.spots.map(s=>[s.path,s.at,s.repo,Number(s.base.head)]),[["가","따로/가",true,2]]); assert.deepEqual(offer.open,{here:["따로/가"],theirs:[]});
+    const c=await start(central), cv=await save(c,{repos:[repo("가",3),repo("따로/가",2)],skipped:[other("나")]}); assert.deepEqual(await bases(c,cv,mac),{"가":1});
     const d=await start(central), dv=await save(d,{repos:[repo("가",4)],skipped:[other("나")]}); assert.deepEqual(await bases(d,dv,mac),{"가":2});
   },
   "프로젝트 밖의 세션은 대화만 옮기고 그 폴더의 파일은 두고 간다":async()=>{
