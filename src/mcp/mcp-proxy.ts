@@ -23,6 +23,7 @@ import type { AwsCreds } from "../net/aws/aws-sigv4.js";
 import { scrubPii } from "../org/ingest/pii-scrub.js";
 import { EXT_PREFIX, markExternalTool } from "../org/policies/tool-log.js";
 import { resolveUser, requireNeed } from "../context.js";
+import { externalWrite, type ProxyCall } from "../agent-runtime/external-effect.js";
 import { needForExternalTool } from "../capabilities/permission-map.js";
 import { requireMcpTool } from "../apps/principal.js";
 import { isScope, type Scope } from "../auth/scopes.js";
@@ -86,12 +87,14 @@ export function classifyToolLevel(name: string, dflt: "L0" | "L1" | "L2"): "L0" 
 
 // 상류 접속 — SSRF-안전 fetch + StreamableHTTP + (택1) 정적 인증 헤더(bearer) 또는 OAuthClientProvider(oauth). 호출자가 close 책임.
 //  운영자 명시 내부 host(allowed_internal_hosts) 외의 사설/메타데이터/게이트웨이 자기자신은 makeSsrfFetch 가 차단.
-async function connectUpstream(url: string, opts: { headers?: Record<string, string>; authProvider?: OAuthClientProvider; sigv4?: { creds: AwsCreds; region: string; service: string } }): Promise<Client> {
+async function connectUpstream(url: string, opts: { singleCall?: boolean; headers?: Record<string, string>; authProvider?: OAuthClientProvider; sigv4?: { creds: AwsCreds; region: string; service: string } }): Promise<Client> {
   const cfg = await getRuntimeConfig().catch(() => null);
   const selfHosts: string[] = [];
   try { const p = await getOrgProfile(); if (p.gateway_url) selfHosts.push(new URL(p.gateway_url).hostname.toLowerCase()); }
   catch { /* 프로필 없음 — selfHosts 비움 */ }
-  const ssrfFetch = makeSsrfFetch({ allowedInternalHosts: cfg?.allowed_internal_hosts ?? [], selfHosts, timeoutMs: CALL_TIMEOUT_MS });
+  let connected = false;
+  const ssrfFetch = makeSsrfFetch({ allowedInternalHosts: cfg?.allowed_internal_hosts ?? [], selfHosts, timeoutMs: CALL_TIMEOUT_MS,
+    singlePost: opts.singleCall ? () => connected : undefined });
   // sigv4(aws): SSRF-안전 fetch 를 SigV4 서명으로 감싼다(서명 → 가드 → connect). 그 외는 ssrf fetch 직접.
   const fetchFn = opts.sigv4 ? makeSigv4Fetch({ creds: opts.sigv4.creds, region: opts.sigv4.region, service: opts.sigv4.service, inner: ssrfFetch }) : ssrfFetch;
   const transport = new StreamableHTTPClientTransport(new URL(url), {
@@ -101,6 +104,7 @@ async function connectUpstream(url: string, opts: { headers?: Record<string, str
   });
   const client = new Client({ name: "lively-gateway-proxy", version: "0.1.0" }, { capabilities: {} });
   await client.connect(transport);
+  connected = true;
   return client;
 }
 
@@ -219,7 +223,7 @@ export { channelSystemOf };
 // tools/call 프록시 — per-member 자격 해소·주입 → 상류 호출 → (옵션) 응답 PII 스크럽 + 주입자격 리터럴 스크럽. 통제는 등록 핸들러(scope)가 선행.
 //  #1226 채널 정책도 여기서 집행한다 — callProxyTool·등록 핸들러가 전부 이 함수를 지나므로 A 어댑터에선 우회로가 없는 유일한 자리.
 //  집행 순서(사전 게이트 → 상류 → 사후 필터)는 channel-enforce 가 정의하고 http_proxy(dynamic-tools)와 **같은 함수**를 쓴다(#1881).
-async function callUpstream(server: McpServerRow, toolName: string, args: Record<string, unknown>, callerId: string | null, level?: "L0" | "L1" | "L2", opts?: { skipPii?: boolean; collect?: boolean }): Promise<{ content: unknown[]; isError: boolean }> {
+async function callUpstream(server: McpServerRow, toolName: string, args: Record<string, unknown>, callerId: string | null, level?: "L0" | "L1" | "L2", opts?: { skipPii?: boolean; collect?: boolean; call?: ProxyCall }): Promise<{ content: unknown[]; isError: boolean }> {
   if (!server.url) throw new Error("proxy url 미설정");
   const effLevel = level ?? server.level; // per-tool 등급 우선(없으면 서버 기본) — 폴백 정책 결정
 
@@ -266,10 +270,14 @@ async function callUpstream(server: McpServerRow, toolName: string, args: Record
     Object.assign(headers, buildProxyAuthHeaders(resolved.meta, resolved.secret).headers);
   }
   let client: Client;
-  try { client = await connectUpstream(server.url, { headers, authProvider, sigv4 }); }
+  const singleCall = !!opts?.call?.run?.execution && effLevel !== "L0";
+  try { client = await connectUpstream(server.url, { headers, authProvider, sigv4, singleCall }); }
   catch (err) { throw upstreamCallError(err, await secretsToScrub(injectedSecret, authProvider)); }
   try {
-    const res = await client.callTool({ name: toolName, arguments: args ?? {} }, undefined, { timeout: CALL_TIMEOUT_MS });
+    const send = () => client.callTool({ name: toolName, arguments: args ?? {} }, undefined, { timeout: CALL_TIMEOUT_MS });
+    const res = effLevel !== "L0"
+      ? await externalWrite(opts?.call, proxyToolName(server.name, toolName), args, send, r => r.isError !== true)
+      : await send();
     let content = (res.content as unknown[]) ?? [];
     // 채널 정책 2차 방벽(#1226 · #1262) — ② 응답 필터. ⚠ PII 스크럽·자격 스크럽보다 **먼저**(구조 보존). 규칙은 channel-enforce.
     content = await channelPostFilter(enforcement, toolName, content);
@@ -386,7 +394,7 @@ export async function registerProxiedMcpTools(server: McpServer): Promise<void> 
             requireNeed(u, needForExternalTool(callScope, toolLevel), callScope);   // 권한 게이트(#5799 — 외부 앱 · 조회 등급은 보기로 충분)
             await requireMcpTool(u, toolName, { args, writes: toolLevel !== "L0" });   // #1780: 앱 세션이면 ext_tools allowlist 로 축소(일반 세션 통과)
             try {
-              const r = await callUpstream(srv, tool.name, args ?? {}, u.userId, toolLevel);
+              const r = await callUpstream(srv, tool.name, args ?? {}, u.userId, toolLevel, { call: { run: u.run, extra } });
               return { content: r.content as never, isError: r.isError }; // 상류 content 는 임의 구조 — SDK 블록 유니온으로 정적 검증 불가
             } catch (err) {
               const msg = (err as Error).message; // callUpstream 에서 주입 자격은 이미 스크럽됨

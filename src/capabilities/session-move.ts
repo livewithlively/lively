@@ -32,6 +32,6 @@ export const sessionMoveCapabilities: Capability[]=[{
     const central=await resourceOwner(user,ctx);
     const sid=central??ctx?.session;
     if (!sid) throw new HttpError(403,"실행을 확인할 수 없습니다.");
-    return requestTransfer(sid,user.run?.run,user.userId||user.email,moveRequest(i));
+    return requestTransfer(sid,user.run?.run,user.userId||user.email,moveRequest(i),user.run?.execution);
   },
 }];

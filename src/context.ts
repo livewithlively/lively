@@ -1,6 +1,7 @@
 // 요청 컨텍스트 — 모든 툴의 "보안 경계"가 여기서 시작된다.
 // 모든 툴 핸들러는 첫 줄에서 resolveUser() → requireScope() 를 통과해야 한다.
 
+import type { ExecutionBinding } from "./agent-runtime/contract.js";
 import { SELF_SOURCE } from "./db/self-source.js"; // 값 상수만(런타임 의존 없음 — self-source.ts 는 무-import)
 import { allows, permits, type Grants, type Need } from "./auth/permissions.js";
 
@@ -8,7 +9,7 @@ import { allows, permits, type Grants, type Need } from "./auth/permissions.js";
  * 이 토큰이 돌리는 실행(#6666 · auth_token.run_ref) — 대화 한 건의 실행만 쓰는 토큰이다. 신원(userId)은 그 실행의 정책이 정한 사람이나 에이전트이고,
  *  도구를 부를 때마다 그 실행이 아직 열려 있는지 · 그 허용이 살아 있는지를 다시 본다(v6/record/run-gate). ws 는 구운 워크스페이스 — 다른 워크스페이스에서는 통하지 않는다.
  */
-export interface RunRef { ws: string; run: string; /** 이 허용 한 가지만 되는 좁은 토큰이면 그 번호. */ grant?: string }
+export interface RunRef { ws: string; run: string; execution?: ExecutionBinding; /** 이 허용 한 가지만 되는 좁은 토큰이면 그 번호. */ grant?: string }
 
 export interface LivelyUser {
   userId: string;

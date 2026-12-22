@@ -155,7 +155,9 @@ async function snapshot(db:Db,m:Transfer,receipt:TurnReceipt,through?:number) {
   check(sha256(transcript)===receipt.transcript.sha256);
   const {calls,tools}=inspectTranscript(a.harness,scope.conversation,transcript,toolFiles);
   if (steps) check(steps.every(s=>calls.get(s.id)===s.name));
-  const effects=await q(db,`SELECT op,attempt,done_at FROM org_execution_effect WHERE run_ref=$1 ORDER BY op FOR SHARE`,[a.run]);
+  const recorded=await q(db,`SELECT op,attempt,done_at,intent_hash FROM org_execution_effect WHERE run_ref=$1 ORDER BY op FOR SHARE`,[a.run]);
+  // 도구 지문을 추가하기 전 저장한 체크포인트도 같은 판으로 계산한다.
+  const effects=recorded.map(({intent_hash,...receipt})=>intent_hash===null ? receipt : {...receipt,intent_hash});
   check(effects.every(e=>e.done_at));
 
   // 입력은 전체 순서와 읽음 상태를 함께 확인한다. 전송 중 끊긴 건을 임의로 미전송으로 바꾸지 않는다.
