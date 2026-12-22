@@ -12,12 +12,6 @@ import { audit } from "../org/store/audit.js";
 /** 「암호 관리」 앱의 빌트인 패키지 id(apps/builtin/passwords) — 스위치가 켜진 워크스페이스에만 깔린다(apps/seed). */
 export const VAULT_APP_ID = "passwords";
 
-/** 스위치에 묶인 AI 도구 — 꺼진 워크스페이스의 세션 도구 목록에 없다(capabilities/vault.ts 가 건다). */
-export const VAULT_MCP_TOOL_NAMES: readonly string[] = ["vault_list", "browser_fill_secret", "vault_save_ask"];
-
-/** 꺼진 워크스페이스에서 주소 · 도구가 돌려주는 말. */
-export const VAULT_OFF = "이 워크스페이스에는 암호 관리가 켜져 있지 않습니다";
-
 /** Postgres: 없는 칸(42703) · 없는 표(42P01) — 이 기능이 올라오기 전의 DB. */
 const NOT_INSTALLED: ReadonlySet<string> = new Set(["42703", "42P01"]);
 
@@ -41,7 +35,7 @@ export const vaultEnabledSafe = (): Promise<boolean> => vaultEnabled().catch(() 
 
 /**
  * 스위치를 켜거나 끈다. 설정 행이 아직 없는 워크스페이스면 행을 만든다(다른 칸은 표의 기본값). 값이 바뀌었을 때만 감사 기록에 남긴다.
- *  누가 바꿀 수 있는가(관리자 · 앱의 자격은 안 됨)는 부르는 쪽(capabilities/vault.ts org_vault_set)이 본다.
+ *  누가 바꿀 수 있는가(관리자 · 앱의 자격은 안 됨)는 부르는 쪽(암호 관리 앱의 org_vault_set)이 본다.
  */
 export async function setVaultEnabled(enabled: boolean, actor?: string, source?: string, meta?: { tokenHashPrefix?: string | null; ip?: string | null }): Promise<{ enabled: boolean; changed: boolean }> {
   const before = await vaultEnabled();

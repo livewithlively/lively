@@ -1,8 +1,6 @@
-// 암호 관리(#5918) — 사람 문을 지나는 요청(vapi)과 데스크톱 앱 다리(browserVault)의 꼴. 암호 관리 화면(passwords.ts)과
-//  AI 브라우저 호스트(browser-host.ts — AI 가 저장을 부탁할 때)가 같이 쓴다.
+// 암호 관리(#5918) — 사람 문을 지나는 요청(vapi)과 데스크톱 앱 다리(browserVault)의 꼴. 이 앱의 파일들이 같이 쓴다.
 //  ⚠ 개인 로그인의 값은 이 화면을 지나지 않는다 — 데스크톱 앱이 직접 띄우는 창에서 넣고, 여기로는 메타(값 없음)와 그 컴퓨터의 서명만 온다.
-import { api } from '../core.js';
-import { currentWorkspace } from '../lib/net.js';
+import { api, currentWorkspace } from '@lively/shell';
 
 export type VaultOutcome = 'saved' | 'declined' | 'refused' | 'failed';
 /** 데스크톱 앱이 서명한 메타 — 값은 없다(desktop/main/vault-local.mjs metaOf). */
@@ -22,10 +20,10 @@ export interface BrowserVault {
   local?: (a: { member: string; drop?: string[] }) => Promise<{ ok: boolean; items?: Array<{ meta: LocalMeta; sig: string }>; error?: string }>;
   remove?: (a: { item: string; member: string }) => Promise<{ ok: boolean; removed?: boolean; declined?: boolean; error?: string }>;
   policy?: (a: { item: string; member: string; ai_policy: string }) => Promise<LocalSaveResult>;
-  //  사람이 웹 칸에서 직접 로그인하면 앱이 묻는다(web/v2/vault-autosave.ts) — 새 앱부터.
+  //  사람이 웹 칸에서 직접 로그인하면 앱이 묻는다(autosave.ts) — 새 앱부터.
   context?: (a: { on: boolean; member: string; ws: string }) => Promise<{ ok: boolean; on?: boolean; error?: string }>;
   onSaved?: (cb: (p: { meta: LocalMeta; sig: string; where?: string }) => void) => () => void;
-  //  다른 컴퓨터 승인 · 믿는 컴퓨터끼리의 동기화(web/v2/vault-pair.ts) — 새 앱부터. 번호는 앱 창에만 — 여기로 오지 않는다.
+  //  다른 컴퓨터 승인 · 믿는 컴퓨터끼리의 동기화(pair.ts) — 새 앱부터. 번호는 앱 창에만 — 여기로 오지 않는다.
   pair?: (a: Record<string, unknown>) => Promise<any>;
   sync?: (a: Record<string, unknown>) => Promise<any>;
 }
