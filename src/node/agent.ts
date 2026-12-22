@@ -10,7 +10,7 @@ import { codexUpdater } from "./codex-release.js";
 import { selectNodeCodex } from "../terminal/node-codex-bin.js";
 import { pcAiJobs, memberAiJobs, type Provider } from "./pc-ai.js";
 import { guestFiles, guestOps } from "./guest-files.js";
-import { guestMember, guestLogins, launchGuestAi, dropGuestSeat, isGuestSeat, sweepGuestSeats } from "./guest-ai.js";   // #6707 고객 기기의 게스트 — 로그인 CLI 는 세션 컨테이너 안에서 돈다
+import { guestMember, guestLogins, launchGuestAi, dropGuestSeat, isGuestSeat, sweepGuestSeats, warmGuest } from "./guest-ai.js";   // #6707 고객 기기의 게스트 — 로그인 CLI 는 세션 컨테이너 안에서 돈다
 import { guestKitDeps } from "./guest-kit.js";   // #6707 — 게스트의 구성원 홈에 심을 키트
 import { registerGatewayCapabilities } from "../sessions/gateway-capabilities.js";
 import { pcAccountIdentity } from "./ai-account-identity.js";
@@ -823,6 +823,7 @@ function connect(): void {
     lastFullCheck = 0;
     loginNext.clear();
     void recheckHarnesses().then(() => recheckLogins());
+    if (guest) warmGuest();
   };
 
   ws.on("open", () => {

@@ -106,11 +106,11 @@ async function loadNodeStopPolicy(): Promise<SessionReclaimPolicy | null> {
 /** #5043 — 이 컴퓨터의 하네스 종료 규칙 칸 셋(직접 정한 값 · 실제 값 · 기본값)과 «적용 안 됨» 까닭. 정책을 못 읽었으면 값 칸은 null. */
 function stopRuleView(n: OrgNode, own: NodeStopRuleOverride | null, policy: SessionReclaimPolicy | null): Pick<NodeView,
   "stop_rule" | "stop_rule_effective" | "stop_rule_workspace" | "stop_rule_note"> {
-  const effective = policy ? effectiveNodeStopRule(policy, own) : null;
+  const effective = policy ? effectiveNodeStopRule(policy, own, !!n.guest) : null;
   return {
     stop_rule: own,
     stop_rule_effective: effective,
-    stop_rule_workspace: policy ? effectiveNodeStopRule(policy, null) : null,
+    stop_rule_workspace: policy ? effectiveNodeStopRule(policy, null, !!n.guest) : null,
     stop_rule_note: nodeStopRuleNote({
       ruleEnabled: !!effective?.enabled && n.enabled, platform: n.platform, self: isSelfNode(n.id),
       sessionHost: nodeDeclaresSessionHost(n.id),
