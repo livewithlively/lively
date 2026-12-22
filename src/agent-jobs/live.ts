@@ -190,8 +190,8 @@ export async function liveAgentJobDeps(): Promise<AgentJobDeps> {
         else await assertLentJobAllowed(job);
         const why = node ? await (await nodeLaunchDeps()).refusal(job, node, agent ?? "") : null;
         if (why) throw new HttpError(403, why);
-        const [{ logins, needMsOf }, { providerOfHarness }] = await Promise.all([import("../ai-accounts/logins.js"), import("../ai-accounts/choose.js")]);
-        const provider = providerOfHarness(job.harness), lease = await logins.lease({ kind: "login", provider, id: job.account_member }, needMsOf(provider, job.timeout_sec));
+        const [{ logins, needMsOf, BOOT_WAIT_MS }, { providerOfHarness }] = await Promise.all([import("../ai-accounts/logins.js"), import("../ai-accounts/choose.js")]);
+        const provider = providerOfHarness(job.harness), lease = await logins.lease({ kind: "login", provider, id: job.account_member }, needMsOf(provider, job.timeout_sec), BOOT_WAIT_MS);
         if (lease.state !== "ready") throw new Error("AI 연결 필요 — 이 일에 쓸 계정의 로그인을 빌리지 못했습니다");
         return provider === "openai" ? bridge.codexScheduleEnv(lease.env.CODEX_AUTH_JSON, job.timeout_sec) : bridge.leasedEnv(job.account_member, async () => lease.env.CLAUDE_CODE_OAUTH_TOKEN ?? null);
       }

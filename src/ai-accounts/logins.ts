@@ -7,6 +7,7 @@
 import { createHash } from "node:crypto";
 import type { LivelyUser } from "../context.js";
 import { logger } from "../log.js";
+import { parseCodexAuth } from "../org/credentials/codex-auth.js";
 import { currentTenant } from "../org/tenant-context.js";
 import { BRAND, type Account, type Provider } from "./choose.js";
 
@@ -32,6 +33,8 @@ export interface LoginDeps {
 export const FACT_TTL_MS = 60_000;
 /** 토큰을 이만큼 기다린다. 갱신이 더 걸리면 «곧 된다» 로 답하고 뒤에서 마친다. */
 export const LEASE_WAIT_MS = 10_000;
+/** 이미 뜬 작업이 토큰을 받을 때는 더 기다린다 — 여기서 못 받으면 그 작업은 실패한다(그 사람의 자리를 새로 띄우고 갱신하는 데 20초쯤 걸릴 수 있다). */
+export const BOOT_WAIT_MS = 40_000;
 /** Claude Code 는 남은 시간이 5분쯤 아래로 떨어져야 갱신한다(2.1.353 실측 — 4분은 갱신, 9분은 안 함). 그보다 많이 남은 토큰은 그대로 빌려주고, 도는 중에 끝나가면 새 토큰으로 바꾼다. */
 export const CLAUDE_NEED_MS = 4 * 60_000;
 /** 이 일에 빌릴 토큰에 남아 있어야 하는 시간. Codex 실행은 도중에 바꾸지 않으므로 끝날 때까지 버텨야 한다(갱신은 아무 때나 된다). */
@@ -45,8 +48,8 @@ export interface Logins {
   loggedIn(a: Account): Promise<boolean>;
   /** 지금 로그인해 둔 계정의 표지 — 할당 · 승격할 때 적어 두고, 다른 계정으로 바뀌었는지 볼 때 견준다. 이름표가 붙은 로그인은 이름표가 곧 계정이라 null 이다. */
   refOf(a: Account): Promise<string | null>;
-  /** 이만큼 쓸 수 있는 짧은 토큰을 빌린다. */
-  lease(a: Account, needMs: number): Promise<Lease>;
+  /** 이만큼 쓸 수 있는 짧은 토큰을 빌린다. waitMs = 기다리는 시간(기본 LEASE_WAIT_MS). */
+  lease(a: Account, needMs: number, waitMs?: number): Promise<Lease>;
   /** 로그인하거나 로그아웃했다 — 기억한 것을 버린다. */
   forget(memberId: string): void;
 }
@@ -66,7 +69,8 @@ export function createLogins(d: LoginDeps): Logins {
 
   async function leaseNow(a: Account, needMs: number): Promise<Lease> {
     const s = await stored(a), env = SECRET[a.provider].env;
-    if (s.value) return { state: "ready", env: { [env]: s.value } };
+    //  저장해 둔 ChatGPT 로그인은 접근 토큰이 끝나 갈 수 있다 — 모자라면 그 사람의 홈에서 갱신해 빌린다.
+    if (s.value && (a.provider === "anthropic" || (parseCodexAuth(s.value)?.accessExp ?? 0) > d.now() + needMs)) return { state: "ready", env: { [env]: s.value } };
     if (isLoginTag(a.id)) return { state: "none" };
     const v = await d.borrow(a.id, a.provider, needMs);
     return v ? { state: "ready", env: { [env]: v } } : { state: "none" };
@@ -83,13 +87,12 @@ export function createLogins(d: LoginDeps): Logins {
       if (s.value) {
         //  Claude 의 자동 실행용 토큰에서는 계정을 읽을 수 없다 — 언제 연결한 것인지로 가른다. ChatGPT 는 갱신할 때마다 저장 시각이 바뀌므로 계정으로 가른다.
         if (a.provider === "anthropic") return s.updatedAt ? `token:${s.updatedAt}` : null;
-        const { parseCodexAuth } = await import("../org/credentials/codex-auth.js");
         const id = parseCodexAuth(s.value)?.accountId;
         return id ? mark("acct", id) : null;
       }
       return (await homeOf(a.id))[a.provider].account;
     },
-    async lease(a, needMs) {
+    async lease(a, needMs, waitMs = LEASE_WAIT_MS) {
       if (a.kind !== "login") return { state: "none" };
       const k = `${keyOf(a.id)}|${a.provider}`;
       let p = going.get(k);
@@ -101,17 +104,17 @@ export function createLogins(d: LoginDeps): Logins {
         going.set(k, p);
       }
       let timer: ReturnType<typeof setTimeout> | undefined;
-      const late = new Promise<Lease>((r) => { timer = setTimeout(() => r({ state: "pending" }), LEASE_WAIT_MS); });
+      const late = new Promise<Lease>((r) => { timer = setTimeout(() => r({ state: "pending" }), waitMs); });
       try { return await Promise.race([p, late]); } finally { clearTimeout(timer); }
     },
     forget(memberId) { facts.delete(keyOf(memberId)); },
   };
 }
 
-/** 그 사람의 홈에서 «있나» 와 계정의 표지만 꺼낸다. 토큰 · 이메일은 그 사람의 자리를 떠나지 않는다. */
+/** 그 사람의 홈에서 «있나» 와 계정의 표지만 꺼낸다. 토큰 · 이메일은 그 사람의 자리를 떠나지 않는다 — 깨진 파일의 오류 글에는 내용의 조각이 실려, 까닭을 밝히지 않고 던진다. */
 export const HOME_FACTS_JS = `
 const fs=require("fs"),c=require("crypto");let d="";process.stdin.on("data",x=>d+=x).on("end",()=>{const {home}=JSON.parse(d);
-const J=f=>{try{return JSON.parse(fs.readFileSync(home+"/"+f,"utf8"))}catch(e){if(e&&e.code==="ENOENT")return null;throw e}};
+const J=f=>{try{return JSON.parse(fs.readFileSync(home+"/"+f,"utf8"))}catch(e){if(e&&e.code==="ENOENT")return null;throw Error("login file unreadable")}};
 const m=v=>typeof v==="string"&&v?"acct:"+c.createHash("sha256").update(v).digest("hex").slice(0,16):null;
 const o=J(".claude/.credentials.json")?.claudeAiOauth,x=J(".codex/auth.json");let a=null;try{a=J(".claude.json")?.oauthAccount?.accountUuid}catch(e){}
 const on=!!(o&&(o.accessToken||o.refreshToken)),gpt=!!(x&&x.auth_mode==="chatgpt"&&x.tokens&&x.tokens.access_token);let g=x&&x.tokens&&x.tokens.account_id;
