@@ -332,6 +332,7 @@
 .cnh-d-link:hover { color: var(--blue); }
 .cnh-d-adv { color: var(--ink-sub); }
 .cnh-d-red { color: var(--danger); }
+.cnh-d-offnote { padding: 8px 2px; color: var(--ink-sub); font-size: 12.5px; line-height: 1.6; word-break: keep-all; }
 .cnh-d-arr { color: var(--muted); }
 .cnh-d-back { margin-bottom: 10px; font-size: 13px; }
 
