@@ -74,8 +74,8 @@ export function grantsTile(o: J): HTMLElement {
 
 // ── 실행 계정 ───────────────────────────────────────────────────────────────────────────────────
 /** 허락하는 쓰임 — 계정 주인만 고른다. */
-function usesPicker(cur: string[]): { node: HTMLElement; get: () => string[] } {
-  const boxes = Object.entries(USE_LABEL).map(([value, label]) => {
+function usesPicker(cur: string[], schedulesOnly = false): { node: HTMLElement; get: () => string[] } {
+  const boxes = Object.entries(USE_LABEL).filter(([value]) => !schedulesOnly || value === "own_schedules").map(([value, label]) => {
     const b = el('input', { type: 'checkbox', 'aria-label': label }) as HTMLInputElement;
     b.checked = cur.length ? cur.includes(value) : value === 'own_requests';
     return { value, b, node: el('label', { class: 'ag-tool' }, b, el('span', {}, el('strong', {}, label))) };
@@ -106,7 +106,7 @@ export function accountTile(o: J, people: J[]): HTMLElement {
   };
   /** 계정 주인의 칸 — 허락하거나 거둔다. */
   const ownerBox = (view: J, granted: boolean): HTMLElement => {
-    const uses = usesPicker(view.consent?.uses ?? []);
+    const uses = usesPicker(view.consent?.uses ?? [], view.account?.provider === 'openai');
     const ok = el('button', { class: 'ag-btn primary', type: 'button' }, granted ? '허락 바꾸기' : '허락하기') as HTMLButtonElement;
     ok.addEventListener('click', () => {
       if (!uses.get().length) { toast('어디에 쓰게 할지 하나 이상 골라 주세요', true); return; }
@@ -125,8 +125,8 @@ export function accountTile(o: J, people: J[]): HTMLElement {
     const pick = sel([...opts.map((x) => ({ value: x.key, label: `${x.label}${optionNote(x, cur)}` })), { value: OTHER, label: '다른 구성원의 개인 계정…' }], cur, '실행 계정');
     const members = people.filter((m) => m?.id && m.id !== meId());
     const person = sel([{ value: '', label: '구성원 고르기' }, ...members.map((m) => ({ value: String(m.id), label: String(m.display_name || m.id) }))], '', '계정 주인');
-    const uses = usesPicker([]);
-    const usesBox = el('div', {}, el('small', { class: 'ag-mute' }, '이 에이전트가 내 계정을 쓸 수 있는 일'), uses.node) as HTMLElement;
+    const uses = usesPicker([]), scheduled = usesPicker([], true);
+    const usesBox = el('div', {}, el('small', { class: 'ag-mute' }, '이 에이전트가 내 계정을 쓸 수 있는 일'), uses.node, scheduled.node) as HTMLElement;
     const note = el('p', { class: 'ag-mute' }) as HTMLElement;
     const save = el('button', { class: 'ag-btn primary', type: 'button', disabled: 'true' }, '이 계정으로 바꾸기') as HTMLButtonElement;
     const chosen = (): J => (pick.value === OTHER ? (person.value ? { kind: 'member', provider: 'anthropic', memberId: person.value } : null) : opts.find((x) => x.key === pick.value)?.account ?? null);
@@ -134,8 +134,11 @@ export function accountTile(o: J, people: J[]): HTMLElement {
       const a = chosen(), mine = a?.kind === 'member' && a.memberId === meId();
       person.hidden = pick.value !== OTHER;
       usesBox.hidden = !(mine && accountKey(a) !== cur);
+      const codex = a?.provider === 'openai';
+      uses.node.hidden = codex;
+      scheduled.node.hidden = !codex;
       save.disabled = !a || accountKey(a) === cur;
-      note.textContent = pick.value === OTHER || a?.kind === 'member'
+      note.textContent = codex ? '내가 책임자인 에이전트가 내 컴퓨터에서 실행하는 정기 업무에만 쓸 수 있어요. 연결이 끊기거나 한도가 차면 실행을 멈춰요.' : pick.value === OTHER || a?.kind === 'member'
         ? `개인 계정은 계정 주인이 직접 부탁한 일과 직접 만든 정기 업무에만 쓸 수 있어요.${mine ? '' : ' 주인이 허락하기 전에는 돌지 않아요.'} 여럿이 함께 쓰는 에이전트라면 워크스페이스 API 키나 공용 구독을 고르세요.`
         : a?.kind === 'shared' ? '관리자가 정한 순서대로 써요. 한도가 차거나 로그인이 풀리면 다음 구독으로 이어 가고, 모두 안 되면 멈추고 알려요. Pro · Max · Ultra 구독은 Claude 약관상 여러 사람의 일에 쓸 수 없어요.'
           : '고른 계정을 쓸 수 없게 되면 멈추고 알려요. 다른 계정으로 저절로 넘어가지 않아요.';
@@ -145,8 +148,9 @@ export function accountTile(o: J, people: J[]): HTMLElement {
       const a = chosen();
       if (!a) return;
       const mine = a.kind === 'member' && a.memberId === meId();
-      if (mine && !uses.get().length) { toast('어디에 쓰게 할지 하나 이상 골라 주세요', true); return; }
-      void send(save, agentPath(key, 'account'), { account: a, expected_version: d.view.version, ...(mine ? { uses: uses.get() } : {}) },
+      const allowed = a.provider === 'openai' ? scheduled.get() : uses.get();
+      if (mine && !allowed.length) { toast('어디에 쓰게 할지 하나 이상 골라 주세요', true); return; }
+      void send(save, agentPath(key, 'account'), { account: a, expected_version: d.view.version, ...(mine ? { uses: allowed } : {}) },
         a.kind === 'member' && !mine ? '바꿨어요. 계정 주인이 허락하면 돌기 시작해요' : '바꿨어요', () => void draw());
     });
     paint();

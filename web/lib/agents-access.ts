@@ -47,6 +47,7 @@ export const USE_LABEL: Readonly<Record<string, string>> = { own_requests: '내�
 export const accountKey = (a: J): string => (a?.kind === 'workspace_key' || a?.kind === 'shared' ? `${a.kind}:${a.provider}` : a?.kind ? `${a.kind}:${a.provider}:${a.memberId}` : '');
 /** 계정의 이름 — 서버가 준 이름(choices 의 label)이 있으면 그것, 없으면 종류로 짓는다. */
 export function accountLabel(a: J, nameOf: (id: string) => string, me = ''): string {
+  if (a?.kind === 'member' && a.provider === 'openai') return me && String(a.memberId) === me ? '내 ChatGPT 계정' : nameOf(String(a.memberId)) + ' 님의 ChatGPT 계정';
   if (a?.kind === 'member') return me && String(a.memberId) === me ? '내 개인 계정' : `${nameOf(String(a.memberId))} 님의 개인 계정`;
   if (a?.kind === 'shared') return '공용 구독';
   if (a?.kind === 'service_seat') return `${nameOf(String(a.memberId))} 님의 구독(공용으로 지정)`;

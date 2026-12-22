@@ -60,7 +60,7 @@ const T = {
   },
   async "C15 고를 것 — 공용 키 · 켜진 공용 구독 · 내 계정, 지금 지정이 그 밖이면 그것도"() {
     const w = make({ shared: ["__acct_seat"] }); await w.a.port.choose(AG, me("u2"), "boss", { expectedVersion: 0 }); const c = await w.a.port.choices(AG, "u1"); const kinds = c.map((x) => `${x.account.kind}:${x.account.memberId ?? ""}:${x.needsConsent}:${x.availability.code}`);
-    return [J(kinds) === J(["workspace_key::false:ready", "shared::false:ready", "service_seat:__acct_seat:false:ready", "member:u1:true:consent_required", "member:u2:true:consent_required"]), kinds];
+    return [J(kinds) === J(["workspace_key::false:ready", "shared::false:ready", "service_seat:__acct_seat:false:ready", "member:u1:true:consent_required", "member:u1:true:consent_required", "member:u2:true:consent_required"]), kinds];
   },
   async "C16 다른 계정으로 바꾸면 도는 실행을 곧바로 다시 본다 — 같은 계정이면 그대로 둔다"() {
     const w = make(); await w.a.port.choose(AG, KEY, "boss", { expectedVersion: 0 }); const same = w.rechecks; await w.a.port.choose(AG, me("u1"), "u1", { expectedVersion: 1, uses: ["own_requests"] }); const moved = w.rechecks; await w.a.port.choose(AG, me("u1"), "u1", { expectedVersion: 2, uses: ["own_requests", "own_schedules"] });
