@@ -808,7 +808,8 @@
 
 /* ── (#6584 5판) 팀 랜딩 창 — «AI 팀원 만들기». 3판 토큰(.ds3) 위에서만 그린다. 내 차례 = 호박 · AI 가 하는 중 = 잉크 + 민트 · 끝남 = 파랑.
    원준 2026-12-21 «오늘 할 일이라는 표현이 웃기고 · 할 일이 너무 많아 보인다 · AI가 해 주는 티를 내고 앞의 동그라미를 빼서 퍼널이 길지 않은 것처럼». */
-.cnh-sheet[data-team="true"] { --turn: var(--d3-amber); --turn-rgb: 227, 138, 0; --turn-ink: var(--d3-amber-ink); background: var(--d3-canvas); color: var(--d3-ink); }
+/* (원준 2026-12-22 «노란 거 싹 다 수정») 내 차례는 노랑이 아니라 잉크색 — 리브가 하는 일(민트)과 두 색으로만 나눈다. */
+.cnh-sheet[data-team="true"] { --turn: var(--d3-primary); --turn-rgb: 21, 35, 59; --turn-ink: var(--d3-ink); background: var(--d3-canvas); color: var(--d3-ink); }
 .cnh-sheet[data-team="true"] .cnh-sh-h { gap: 18px; padding: 14px 22px; border-bottom: 0; background: var(--d3-canvas); }
 .cnh-sheet[data-team="true"] .cnh-sh-name { font-size: 15.5px; font-weight: 700; letter-spacing: -.01em; }
 .cnh-sheet[data-team="true"] .cnh-sh-logo .cnh-tmark { width: 30px; height: 30px; padding: 0; background: none; }
@@ -838,8 +839,9 @@
 .cnh-sheet[data-team="true"] .cnh-now-h { font-size: 13px; font-weight: 700; letter-spacing: 0; }
 .cnh-sheet[data-team="true"] .cnh-now-t { margin: 8px 0 6px; font-size: 19px; font-weight: 700; letter-spacing: -.02em; text-wrap: balance; }
 .cnh-sheet[data-team="true"] .cnh-now-s { font-size: 14px; line-height: 1.6; }
-.cnh-sheet[data-team="true"] .cnh-now[data-who="me"] { background: var(--d3-amber-tint); color: var(--d3-ink); }
-.cnh-sheet[data-team="true"] .cnh-now[data-who="me"] .cnh-now-h { padding: 0; background: none; color: var(--d3-amber-ink); }
+.cnh-sheet[data-team="true"] .cnh-now[data-who="me"] { background: var(--d3-surface); color: var(--d3-ink); box-shadow: inset 0 0 0 1.5px var(--d3-primary), var(--d3-shadow-1); }
+.cnh-sheet[data-team="true"] .cnh-web-tag[data-who="me"] { color: var(--d3-on-primary); }
+.cnh-sheet[data-team="true"] .cnh-now[data-who="me"] .cnh-now-h { padding: 0; background: none; color: var(--d3-ink); }
 .cnh-sheet[data-team="true"] .cnh-now[data-who="me"] .cnh-now-t { color: var(--d3-ink); }
 .cnh-sheet[data-team="true"] .cnh-now[data-who="me"] .cnh-now-s { color: var(--d3-ink-2); }
 .cnh-sheet[data-team="true"] .cnh-now[data-who="ai"] { background: radial-gradient(120% 140% at 100% 0%, color-mix(in srgb, var(--d3-mint) 26%, transparent) 0%, transparent 55%), var(--d3-primary); color: var(--d3-on-primary); }
@@ -867,9 +869,9 @@
 .cnh-tp[data-state="done"] .cnh-tp-mk { background: var(--d3-blue); box-shadow: none; }
 .cnh-tp[data-state="done"] .cnh-plan-nm { color: var(--d3-ink-2); font-weight: 500; }
 .cnh-tp[data-state="turn"], .cnh-tp[data-state="doing"] { border: 0; background: var(--d3-sunken); }
-.cnh-tp[data-state="turn"] .cnh-tp-mk { background: var(--d3-amber); box-shadow: none; }
+.cnh-tp[data-state="turn"] .cnh-tp-mk { background: var(--d3-primary); box-shadow: none; }
 .cnh-tp[data-state="turn"] .cnh-tp-mk::after { content: ''; width: 6px; height: 6px; border-radius: 50%; background: #fff; }
-.cnh-tp[data-state="turn"] .cnh-plan-st { color: var(--d3-amber-ink); font-weight: 600; }
+.cnh-tp[data-state="turn"] .cnh-plan-st { color: var(--d3-ink); font-weight: 600; }
 .cnh-tp[data-state="doing"] .cnh-tp-mk { box-shadow: none; border: 2.5px solid var(--d3-mint-tint); border-top-color: var(--d3-mint); animation: cnh-spin .8s linear infinite; }
 .cnh-tp[data-state="doing"] .cnh-plan-st { color: var(--d3-ink-2); font-weight: 600; }
 .cnh-tp[data-state="wait"] .cnh-plan-nm, .cnh-tp[data-state="skip"] .cnh-plan-nm { color: var(--d3-ink-3); }
@@ -881,7 +883,7 @@
 .cnh-tp-steps .cnh-step[data-state="done"] i { border-color: var(--d3-blue); background: var(--d3-blue); }
 .cnh-tp-steps .cnh-step[data-state="done"] { color: var(--d3-ink-2); }
 .cnh-tp-steps .cnh-step[data-state="me"] { color: var(--d3-ink); font-weight: 600; }
-.cnh-tp-steps .cnh-step[data-state="me"] i { border-color: var(--d3-amber); background: var(--d3-amber); box-shadow: none; }
+.cnh-tp-steps .cnh-step[data-state="me"] i { border-color: var(--d3-primary); background: var(--d3-primary); box-shadow: none; }
 .cnh-tp-steps .cnh-step[data-state="ai"] { color: var(--d3-ink); font-weight: 600; }
 .cnh-tp-steps .cnh-step[data-state="ai"] i { border-color: var(--d3-mint); background: var(--d3-mint); }
 .cnh-tp-steps .cnh-step[data-state="todo"], .cnh-tp-steps .cnh-step[data-state="todo"] i { color: var(--d3-ink-4); border-color: var(--d3-line-2); }
@@ -927,8 +929,8 @@
 .cnh-sheet[data-team="true"] > .cnh-sh-b > .cnh-login:not([hidden]) { display: flex; flex-direction: column; align-items: center; padding: 22px 28px; }
 .cnh-sheet[data-team="true"] > .cnh-sh-b > .cnh-login > * { width: 100%; max-width: 560px; }
 .cnh-tlh { display: flex; flex-direction: column; align-items: center; gap: 12px; margin: 0 auto 18px; text-align: center; }
-.cnh-tlh-tag { display: inline-flex; align-items: center; gap: 7px; padding: 6px 13px; border-radius: 999px; background: var(--d3-amber-tint); color: var(--d3-amber-ink); font-size: 12.5px; font-weight: 700; }
-.cnh-tlh-tag i { width: 8px; height: 8px; border-radius: 50%; background: var(--d3-amber); }
+.cnh-tlh-tag { display: inline-flex; align-items: center; gap: 7px; padding: 6px 13px; border-radius: 999px; background: var(--d3-fill); color: var(--d3-ink-2); font-size: 12.5px; font-weight: 700; }
+.cnh-tlh-tag i { width: 8px; height: 8px; border-radius: 50%; background: var(--d3-mint); }
 .cnh-tbw { width: 100%; max-width: 480px; border: 1px solid var(--d3-line); border-radius: 12px; background: var(--d3-surface); box-shadow: var(--d3-shadow-2); overflow: hidden; text-align: left; }
 .cnh-tbw-bar { display: flex; align-items: flex-end; gap: 7px; height: 38px; padding: 0 12px; background: var(--d3-fill); }
 .cnh-tbw-bar > i { align-self: center; width: 10px; height: 10px; border-radius: 50%; background: var(--d3-line-2); }
@@ -1167,12 +1169,15 @@
 /* 설문 — 그림: 리브와 물음표, 떠 있는 낱말 넷 / 목록: 두 줄짜리 가는 줄 */
 .cnh-tart[data-art="survey"] .cnh-liv { width: 92px; height: 92px; box-shadow: 0 0 0 8px color-mix(in srgb, var(--d3-mint) 16%, transparent), 0 16px 30px -14px color-mix(in srgb, var(--d3-mint) 80%, #000); }
 .cnh-tart-q { position: absolute; left: calc(50% + 34px); top: 42px; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50% 50% 50% 6px; background: #15233b; font-size: 17px; font-weight: 800; color: #fff; }
-.cnh-tart-chip { position: absolute; padding: 7px 13px; border-radius: 14px; background: var(--d3-surface); box-shadow: 0 12px 24px -14px rgba(16, 40, 60, .45), 0 0 0 1px rgba(18, 24, 38, .05); font-size: 12.5px; font-weight: 650; color: var(--d3-ink); animation: cnh-tart-bob 3.6s calc(var(--i) * -.9s) ease-in-out infinite; }
+.cnh-tart-chip { position: absolute; display: inline-flex; align-items: center; gap: 7px; padding: 6px 13px 6px 7px; border-radius: 14px; background: var(--d3-surface); box-shadow: 0 12px 24px -14px rgba(16, 40, 60, .45), 0 0 0 1px rgba(18, 24, 38, .05); font-size: 12.5px; font-weight: 650; color: var(--d3-ink); animation: cnh-tart-bob 3.6s calc(var(--i) * -.9s) ease-in-out infinite; }
 .cnh-tart-chip[data-n="0"] { left: 9%; top: 34px; } .cnh-tart-chip[data-n="1"] { right: 8%; top: 52px; } .cnh-tart-chip[data-n="2"] { left: 14%; bottom: 34px; } .cnh-tart-chip[data-n="3"] { right: 13%; bottom: 30px; }
 .cnh-sheet[data-team="true"]:has(.cnh-tend-col) { background: var(--d3-surface); }
 .cnh-tend:has(.cnh-tend-col) { justify-content: safe center; min-height: 100%; }
 .cnh-tend-col .cnh-tsv { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 20px; margin: 0; border-top: 1px solid var(--d3-line); }
 .cnh-tend-col .cnh-tsv-o { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 46px; padding: 0 4px; border: 0; border-bottom: 1px solid var(--d3-line); border-radius: 0; background: none; box-shadow: none; font: inherit; font-size: 14.5px; font-weight: 600; color: var(--d3-ink); text-align: left; cursor: pointer; transform: none; }
+.cnh-tend-col .cnh-tsv-o { justify-content: flex-start; gap: 11px; } .cnh-tend-col .cnh-tsv-o > span:not(.cnh-tsv-lg) { flex: 1; text-align: left; }
+.cnh-tsv-lg { flex: none; display: grid; place-items: center; width: 26px; height: 26px; border-radius: 7px; background: var(--d3-fill); color: var(--d3-ink-2); overflow: hidden; }
+.cnh-tsv-lg svg { width: 100%; height: 100%; display: block; } .cnh-tsv-lg[data-plain] svg { width: 16px; height: 16px; }
 .cnh-tend-col .cnh-tsv-o i { flex: none; width: 18px; height: 18px; border-radius: 50%; background: none; box-shadow: inset 0 0 0 1.5px var(--d3-line-2); transition: box-shadow .15s ease; }
 .cnh-tend-col .cnh-tsv-o:hover { box-shadow: none; transform: none; color: color-mix(in srgb, var(--d3-mint) 62%, #06281f); }
 .cnh-tend-col .cnh-tsv-o:hover i { background: none; box-shadow: inset 0 0 0 5.5px var(--d3-mint); }
@@ -1235,17 +1240,31 @@
 .cnh-sheet[data-team="true"] .cnh-ask-none:not([hidden]) { display: block; margin: 0; padding: 18px 12px; border: 1px solid var(--d3-line); border-top: 0; border-radius: 0 0 12px 12px; font-size: 13px; color: var(--d3-ink-3); text-align: center; }
 .cnh-sheet[data-team="true"] .cnh-ask .liv-pick-send { min-width: 0; flex: 1; height: 46px; border-radius: 23px; background: #2b2f38; color: #fff; }
 /* ── Claude 허용 화면 그림 — 실제 화면의 두 걸음(Authorize → Copy Code). ── */
-.cnh-tbw-real { flex-direction: row; align-items: stretch; gap: 10px; padding: 14px; background: #f5f4ee; }
-.cnh-tbw-step { position: relative; flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 7px; padding: 22px 12px 14px; border-radius: 12px; background: #fff; box-shadow: 0 0 0 1px rgba(18, 24, 38, .06); text-align: center; }
-.cnh-tbw-step > em { position: absolute; top: -9px; left: 50%; transform: translateX(-50%); padding: 2px 9px; border-radius: 9px; background: var(--d3-primary); font-style: normal; font-size: 11px; font-weight: 700; color: var(--d3-on-primary); white-space: nowrap; }
-.cnh-tbw-step > .cnh-ai-tile { width: 24px; height: 24px; padding: 0; background: none; box-shadow: none; }
-.cnh-tbw-step > b { font-size: 12px; line-height: 1.4; font-weight: 700; color: #1a1915; }
+/* (원준 2026-12-22 «한 창에 클로드가 두 번 · 뭐 해야 하는지 명확히») 창에는 지금 걸음 하나만 선다. 아래 걸음을 누르거나 코드 칸에 들어가면 그림이 따라 바뀐다. */
+.cnh-tlh-seg { display: inline-flex; gap: 4px; padding: 4px; border-radius: 999px; background: var(--d3-fill); }
+.cnh-tlh-seg button { display: inline-flex; align-items: center; gap: 7px; padding: 6px 14px 6px 6px; border: 0; border-radius: 999px; background: none; font: inherit; font-size: 13px; font-weight: 650; color: var(--d3-ink-3); cursor: pointer; }
+.cnh-tlh-seg button i { display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--d3-line-2); font-style: normal; font-size: 11.5px; font-weight: 800; color: var(--d3-surface); }
+.cnh-tlh-seg button[aria-pressed="true"] { background: var(--d3-surface); box-shadow: var(--d3-shadow-1); color: var(--d3-ink); }
+.cnh-tlh-seg button[aria-pressed="true"] i { background: var(--d3-mint); color: #06281f; }
+.cnh-tlh-do { margin: 2px 0 0; font-size: 19px; line-height: 1.4; font-weight: 800; letter-spacing: -.02em; color: var(--d3-ink); }
+.cnh-tbw-real { position: relative; padding: 22px 20px 30px; background: #f5f4ee; }
+.cnh-tbw-step { position: relative; display: none; flex-direction: column; align-items: center; gap: 9px; width: 100%; max-width: 300px; padding: 22px 18px 20px; border-radius: 14px; background: #fff; box-shadow: 0 0 0 1px rgba(18, 24, 38, .06), 0 14px 28px -20px rgba(18, 24, 38, .5); text-align: center; }
+.cnh-tbw-real[data-step="auth"] .cnh-tbw-step[data-k="auth"], .cnh-tbw-real[data-step="code"] .cnh-tbw-step[data-k="code"] { display: flex; animation: cnh-tbw-in .32s cubic-bezier(.2, .8, .2, 1) backwards; }
+.cnh-tbw-step > .cnh-ai-tile { width: 28px; height: 28px; padding: 0; background: none; box-shadow: none; }
+.cnh-tbw-step > b { font-size: 13.5px; line-height: 1.4; font-weight: 700; color: #1a1915; }
 .cnh-tbw-lines { display: flex; flex-direction: column; gap: 5px; width: 78%; }
 .cnh-tbw-lines i { height: 5px; border-radius: 3px; background: #ebe9e0; } .cnh-tbw-lines i:last-child { width: 60%; }
-.cnh-tbw-cta { margin-top: auto; padding: 7px 18px; border-radius: 8px; background: #1a1915; font-style: normal; font-size: 12px; font-weight: 600; color: #fff; box-shadow: 0 0 0 3px #fff, 0 0 0 5px var(--d3-mint); }
-.cnh-tbw-paste { font-size: 11px; color: #6b6a63; }
-.cnh-tbw-codebox { padding: 5px 12px; border: 1px solid #dedcd1; border-radius: 7px; background: #faf9f5; font: 600 11.5px ui-monospace, SFMono-Regular, Menlo, monospace; color: #1a1915; }
-.cnh-tbw-arrow { align-self: center; flex: none; width: 8px; height: 8px; border: solid var(--d3-ink-3); border-width: 2px 2px 0 0; transform: rotate(45deg); }
+.cnh-tbw-cta { position: relative; margin-top: 6px; padding: 9px 26px; border-radius: 9px; background: #1a1915; font-style: normal; font-size: 13px; font-weight: 600; color: #fff; animation: cnh-tbw-ring 1.8s ease-in-out infinite; }
+.cnh-tbw-paste { font-size: 12px; color: #6b6a63; }
+.cnh-tbw-codebox { padding: 6px 14px; border: 1px solid #dedcd1; border-radius: 7px; background: #faf9f5; font: 600 12.5px ui-monospace, SFMono-Regular, Menlo, monospace; color: #1a1915; }
+/* 누를 곳 — 손가락 화살표와 말풍선 */
+.cnh-tbw-here { position: absolute; left: calc(50% + 26px); top: calc(50% + 4px); display: flex; align-items: flex-start; white-space: nowrap; pointer-events: none; animation: cnh-tbw-tap 1.8s ease-in-out infinite; }
+.cnh-tbw-here svg { width: 20px; height: 20px; fill: var(--d3-primary); stroke: #fff; stroke-width: 1.4; stroke-linejoin: round; filter: drop-shadow(0 3px 4px rgba(18, 24, 38, .3)); }
+.cnh-tbw-here em { margin: 14px 0 0 -2px; padding: 4px 10px; border-radius: 10px; background: var(--d3-primary); font-style: normal; font-size: 11.5px; font-weight: 700; color: var(--d3-on-primary); }
+@keyframes cnh-tbw-in { from { opacity: 0; transform: translateY(8px); } }
+@keyframes cnh-tbw-ring { 0%, 100% { box-shadow: 0 0 0 3px #fff, 0 0 0 5px var(--d3-mint); } 50% { box-shadow: 0 0 0 3px #fff, 0 0 0 9px color-mix(in srgb, var(--d3-mint) 35%, transparent); } }
+@keyframes cnh-tbw-tap { 0%, 100% { transform: translate(6px, 6px); } 45%, 60% { transform: none; } }
+@media (prefers-reduced-motion: reduce) { .cnh-tbw-cta, .cnh-tbw-here, .cnh-tbw-step { animation: none !important; } }
 .cnh-sheet[data-team="true"]:has(.cnh-tend-col) > .cnh-sh-b { background: var(--d3-surface); }
 .cnh-sheet[data-team="true"] .cnh-ask .liv-pick-card[data-rows="1"] .liv-pick-count { display: none; }
 .cnh-sheet[data-team="true"] .cnh-ask-rows .liv-pick-nm b { color: var(--d3-ink); }

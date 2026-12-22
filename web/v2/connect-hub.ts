@@ -433,7 +433,7 @@ export const HUB_COPY = {
   teamBrowserNo: '취소', teamBrowserOk: '허용',
   //  실제 화면의 글 그대로(영어) — 사람이 브라우저에서 같은 글자를 찾는다. 걸음 꼬리표만 우리말이다.
   teamBrowserReal: { claude: { title: 'Claude Code would like to connect to your Claude chat account', ok: 'Authorize', codeT: 'Authentication Code', codeS: 'Paste this into Claude Code:', copy: 'Copy Code',
-    tags: ['① 이 단추를 눌러요', '② 코드를 복사해요'] } } as Record<string, { title: string; ok: string; codeT: string; codeS: string; copy: string; tags: readonly [string, string] }>,
+    tags: ['Authorize 누르기', '코드 복사하기'], dos: ['브라우저에 이 화면이 뜨면 Authorize 를 눌러요', 'Copy Code 를 누르고 아래 칸에 붙여 넣어요'], here: '여기를 눌러요' } } as Record<string, { title: string; ok: string; codeT: string; codeS: string; copy: string; tags: readonly [string, string]; dos: readonly [string, string]; here: string }>,
   teamBrowserS: { paste: (l: string): string => `Authorize 를 누르면 ${l}가 코드를 보여 줘요. Copy Code 로 복사해 아래에 붙여 넣으면 끝나요.`,
     code: (): string => '아래 코드를 브라우저에 입력하고 허용하면 여기서 저절로 이어져요.',
     browser: (): string => '브라우저에서 허용하면 여기서 저절로 이어져요.' } as Record<string, (l: string) => string>,
@@ -989,6 +989,13 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   /** (#6584 5판) 팀 랜딩 차례의 로그인 머리 — «평소 쓰는 브라우저에서» 창 그림. 로그인 칸(aiHost) 위에 선다. 그림일 뿐이다(누를 것은 [다른 AI 계정 고르기] 하나). */
   const teamLoginHead = el('div', { class: 'cnh-tlh', hidden: true }) as HTMLElement;
   loginBox.prepend(teamLoginHead);
+  //  아래 로그인 걸음(1 브라우저 · 2 허용 · 3 코드 붙여넣기)을 누르거나 코드 칸에 글자를 넣으면 위 창 그림이 그 걸음으로 바뀐다.
+  const teamHeadFollow = (e: Event): void => {
+    const li = (e.target as HTMLElement | null)?.closest?.('.ob-gs') as HTMLElement | null;
+    if (li && !teamLoginHead.contains(li)) teamHeadStep(li.dataset.step === '3' ? 'code' : 'auth');
+  };
+  //  focusin 은 듣지 않는다 — 칸이 설 때 코드 칸이 저절로 초점을 받아, 누르기도 전에 둘째 걸음으로 넘어간다.
+  loginBox.addEventListener('click', teamHeadFollow); loginBox.addEventListener('input', teamHeadFollow);
   /** (#6584 5판) 팀 랜딩 차례의 AI 계정 고르기 — 로그인 칸이 서기 전의 자리(Claude · ChatGPT 중 하나). */
   const teamPickBox = el('div', { class: 'cnh-tpick', hidden: true }) as HTMLElement;
   loginBox.after(teamPickBox);
@@ -2501,11 +2508,13 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   }
   /** 로그인 칸의 머리 — 평소 쓰는 브라우저의 창 그림(그 AI 의 이름 · 주소 · 허용 단추 모양)과 한 줄 안내. */
   let teamHeadFor = '';
+  /** 창 그림의 걸음을 바꾼다 — 그림이 한 걸음짜리면 아무 일도 없다. */
+  let teamHeadStep: (k: 'auth' | 'code') => void = () => {};
   function paintTeamLoginHead(it: PlanItem | null): void {
     teamLoginHead.hidden = !it;
     //  되돌아갈 고르기가 있을 때만 — 로그인 칸이 하나뿐이면 고를 것이 없다.
     teamBackBtn.hidden = !it || RUN.plan.filter((x) => x.kind === 'login' && !RUN.done.has(x.key)).length < 2;
-    if (!it) { teamLoginHead.replaceChildren(); teamHeadFor = ''; return; }
+    if (!it) { teamLoginHead.replaceChildren(); teamHeadFor = ''; teamHeadStep = () => {}; return; }
     if (teamHeadFor === it.key) return;   // 그릴 때마다 갈아 끼우지 않는다(그림이 깜빡인다)
     teamHeadFor = it.key;
     const shape = aiLoginShape(it.icon);
@@ -2513,12 +2522,22 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     const lock = svgNode('cnh-tbw-lock', '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="7" width="9" height="6.5" rx="1.6"/><path d="M5.5 7V5.2a2.5 2.5 0 0 1 5 0V7"/></svg>');
     //  (원준 2026-12-22 «실제로 브라우저 열기를 누르면 나오는 화면하고 많이 다를 것 같은데») Claude 는 실제 화면의 영어 문구와 두 걸음(Authorize → Copy Code)을 그대로 그린다.
     const real = HUB_COPY.teamBrowserReal[it.icon];
-    const realBody = real && shape === 'paste' ? el('div', { class: 'cnh-tbw-body cnh-tbw-real' },
-      el('div', { class: 'cnh-tbw-step' }, el('em', { text: real.tags[0] }), aiTile(it.icon), el('b', { text: real.title }), el('span', { class: 'cnh-tbw-lines' }, el('i'), el('i'), el('i')),
-        el('i', { class: 'cnh-tbw-cta', text: real.ok })),
-      el('span', { class: 'cnh-tbw-arrow' }),
-      el('div', { class: 'cnh-tbw-step' }, el('em', { text: real.tags[1] }), aiTile(it.icon), el('b', { text: real.codeT }), el('span', { class: 'cnh-tbw-paste', text: real.codeS }),
-        el('span', { class: 'cnh-tbw-codebox', text: 'x7Kp…#9fQ2' }), el('i', { class: 'cnh-tbw-cta', text: real.copy }))) : null;
+    const here = (): HTMLElement => el('span', { class: 'cnh-tbw-here' }, svgNode('', '<svg viewBox="0 0 24 24"><path d="M5 3l14 8-6.2 1.6L10 19z"/></svg>'), el('em', { text: real?.here ?? '' })) as HTMLElement;
+    const realBody = real && shape === 'paste' ? el('div', { class: 'cnh-tbw-body cnh-tbw-real', 'data-step': 'auth' },
+      el('div', { class: 'cnh-tbw-step', 'data-k': 'auth' }, aiTile(it.icon), el('b', { text: real.title }), el('span', { class: 'cnh-tbw-lines' }, el('i'), el('i'), el('i')),
+        el('i', { class: 'cnh-tbw-cta' }, real.ok, here())),
+      el('div', { class: 'cnh-tbw-step', 'data-k': 'code' }, aiTile(it.icon), el('b', { text: real.codeT }), el('span', { class: 'cnh-tbw-paste', text: real.codeS }),
+        el('span', { class: 'cnh-tbw-codebox', text: 'x7Kp…#9fQ2' }), el('i', { class: 'cnh-tbw-cta' }, real.copy, here()))) as HTMLElement : null;
+    //  (원준 2026-12-22 «누른 버튼에 따라 위의 창 모습이 달라지게 · 뭐 해야 하는지 명확히») 창에는 지금 걸음 하나만 그린다.
+    const doLine = realBody && real ? el('p', { class: 'cnh-tlh-do', text: real.dos[0] }) as HTMLElement : null;
+    const seg = realBody && real ? el('div', { class: 'cnh-tlh-seg', role: 'group' }, ...real.tags.map((t, i) =>
+      el('button', { type: 'button', 'data-k': i ? 'code' : 'auth', 'aria-pressed': i ? 'false' : 'true', onclick: () => teamHeadStep(i ? 'code' : 'auth') }, el('i', { text: String(i + 1) }), t))) as HTMLElement : null;
+    teamHeadStep = (k: 'auth' | 'code'): void => {
+      if (!realBody || !real || realBody.dataset.step === k) return;
+      realBody.dataset.step = k;
+      if (doLine) doLine.textContent = real.dos[k === 'code' ? 1 : 0];
+      seg?.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String((b as HTMLElement).dataset.k === k)));
+    };
     const win = el('div', { class: 'cnh-tbw', 'aria-hidden': 'true' },
       el('div', { class: 'cnh-tbw-bar' }, el('i'), el('i'), el('i'), el('span', { class: 'cnh-tbw-tab' }, aiTile(it.icon), el('span', { text: it.label }))),
       el('div', { class: 'cnh-tbw-addr' }, lock, el('b', { text: HUB_COPY.teamBrowserHost[it.icon] ?? it.label })),
@@ -2526,11 +2545,12 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
         el('b', { class: 'cnh-tbw-t', text: HUB_COPY.teamBrowserT(it.label, shape === 'code') }),
         codeRow,
         el('span', { class: 'cnh-tbw-btns' }, el('i', { text: HUB_COPY.teamBrowserNo }), el('i', { class: 'cnh-tbw-ok', text: HUB_COPY.teamBrowserOk })))) as HTMLElement;
-    teamLoginHead.replaceChildren(
+    teamLoginHead.replaceChildren(...([
       el('span', { class: 'cnh-tlh-tag' }, el('i', { 'aria-hidden': 'true' }), HUB_COPY.teamBrowserTag),
+      seg, doLine,
       win,
-      el('p', { class: 'cnh-tlh-s', text: (HUB_COPY.teamBrowserS[shape] ?? HUB_COPY.teamBrowserS.browser)(it.label) }),
-      el('p', { class: 'cnh-tlh-safe' }, lock.cloneNode(true), HUB_COPY.teamBrowserSafe(it.label)));
+      realBody ? null : el('p', { class: 'cnh-tlh-s', text: (HUB_COPY.teamBrowserS[shape] ?? HUB_COPY.teamBrowserS.browser)(it.label) }),
+      el('p', { class: 'cnh-tlh-safe' }, lock.cloneNode(true), HUB_COPY.teamBrowserSafe(it.label))] as Array<Node | null>).filter((n): n is Node => !!n));
   }
   const TEAM_KINDS: ReadonlyArray<(k: PlanItem['kind']) => boolean> = [(k) => k === 'login' || k === 'seat', (k) => k === 'app', (k) => k === 'agent'];
   const overState = (s: StepState): boolean => s === 'done' || s === 'skip';
