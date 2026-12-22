@@ -83,9 +83,13 @@ export async function assessMove(a:Attempt,q:MoveRequest,h:Pick<TransferBackend,
 // 한 이동을 끝까지 민다. 새 자리로 확정되면 이어 갈 말과 밀린 입력을 한 번만 전한다.
 // 같은 이동을 둘이 동시에 밀면 한쪽이 멈춘 원본을 다른 쪽이 잇는 일이 생긴다. 이 프로세스 안에서는 한 번에 하나만 민다.
 const driving=new Map<string,Promise<string>>();
+// 이 프로세스가 한 번이라도 민 이동. 서버가 다시 떴으면 앞에서 밀던 것이 여기에 없다.
+const touched=new Set<string>();
 function drive(h:TransferBackend,id:string):Promise<string> {
   const now=driving.get(id);
   if (now) return now;
+  if (touched.size>2_000) touched.clear();
+  touched.add(id);
   const job=push(h,id).finally(()=>driving.delete(id));
   driving.set(id,job);
   void job.then(async r=>r.startsWith("waiting") || r==="conflict" ? nudge(h,id,r==="waiting-stop" ? await spentAt(id).catch(()=>0) : 0) : nudges.delete(id),()=>nudge(h,id));
@@ -218,6 +222,8 @@ export async function placeStatus(session:string,owner:string) {
     return {place:c.place,name:await name(c.place),here,fit:!why,why,os:c.os,isolated:c.isolated,cpus:c.availableCpus,memMb:c.maxMb??c.availableMb};
   }));
   const open=m && !["running","aborted"].includes(m.stage) ? m : null;
+  // 옮기는 도중 서버가 다시 떴다. 화면이 묻고 있으면 다음 정비(1분)까지 기다리지 않는다.
+  if (open && !touched.has(open.id) && !nudges.has(open.id)) nudge(h,open.id);
   const note=m ? await moveNote(m.id) : null;
   return {place:a.place,name:await name(a.place),attempt:a.attempt,choices,
     move:open ? {id:open.id,stage:open.stage,to:open.to.place,toName:await name(open.to.place),lost:!!open.lost,since:open.created,held:note?.held??null,...(note?.beside ? {beside:true} : {})} : null,

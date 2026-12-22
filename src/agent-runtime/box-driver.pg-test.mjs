@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { itemsPool, one, q } from "../../dist/db/client.js";
 import { boxDriver, NO_FILES } from "../../dist/agent-runtime/box-driver.js";
 import { portableTransferBackend } from "../../dist/agent-runtime/portable-transfer.js";
+import { transfers } from "../../dist/agent-runtime/turn-transfer.js";
 import { sha256, versionOf } from "../../dist/agent-runtime/transfer-artifacts.js";
 import { bindTransferBackend, cancelTransfer, placeStatus, moveBeside, recoverTransfers, requestRespec, requestTransfer, takeOver, transferAtBoundary } from "../../dist/agent-runtime/transfer-control.js";
 import { attemptCanWrite, askedSessionEffect, beginSessionEffect, closeTurnEffects, departures, endSessionEffect, inputClosed, lastTransfer, movedRuns, replayedEffects, transferJournal } from "../../dist/agent-runtime/turn-transfer-store.js";
@@ -313,6 +314,12 @@ const cases={
       for (let i=0;i<4 && await w.stage()!=="running";i++) await recoverTransfers();
       assert.equal(await w.stage(),"running",`${who}.${op} ${when}`); assert.deepEqual(w.where(),["mac"],`${who}.${op} ${when}`);
     }
+  },
+  "옮기는 도중 서버가 다시 떠도, 화면이 묻고 있으면 정비를 기다리지 않고 잇는다":async()=>{
+    // 앞의 서버가 예약까지만 하고 멈췄다. 이 프로세스는 그 이동을 민 적이 없다.
+    const w=await world(), a=await w.driver.resolve(w.id), move=await transfers(transferJournal(),w.backend).plan(randomUUID(),randomUUID(),a,{reason:"시험",remaining:"이어서",tools:[],chosen:true,destination:w.mac.place}); assert.ok(move);
+    bindTransferBackend(()=>({...w.backend,later:run=>void setTimeout(()=>void run().catch(()=>undefined),5)}));
+    assert.equal((await placeStatus(w.id,w.owner)).move.stage,"reserved"); await w.until(async()=>await w.stage()==="running","맥에서 재개"); assert.deepEqual(w.where(),["mac"]);
   },
   "원본을 멈춘 뒤 목적지가 끝내 받지 못하면 중앙에서 잇는다":async()=>{
     const w=await world({at:"mac"}); await grantLease(itemsPool,await w.driver.resolve(w.id));

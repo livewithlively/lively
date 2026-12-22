@@ -169,9 +169,12 @@ async function folderMark(root:string):Promise<string|null> {
 }
 /** 따로 둔 것이 아직 있나. 저장소나 폴더째 둔 것은 안에 파일이 하나라도 있으면 남은 것이다. */
 async function remains(path:string):Promise<boolean> {
-  const st=await lstat(path).catch(()=>null);
-  if (!st?.isDirectory()) return st!==null;
-  for (const e of await readdir(path).catch(()=>[])) if (await remains(join(path,e))) return true;
+  // 읽지 못한 것은 남은 것으로 본다. 없어졌다고 하면 합친 것이 되어 다음에 덮을 수 있게 된다.
+  const none=(e:unknown)=>["ENOENT","ENOTDIR"].includes(String((e as NodeJS.ErrnoException).code)), st=await lstat(path).catch(e=>none(e) ? null : "unknown" as const);
+  if (st===null || st==="unknown" || !st.isDirectory()) return st!==null;
+  const names=await readdir(path).catch(e=>none(e) ? [] : null);
+  if (!names) return true;
+  for (const e of names) if (await remains(join(path,e))) return true;
   return false;
 }
 const missingOf=async(root:string,paths:readonly string[])=>(await Promise.all(paths.map(async p=>await remains(join(root,p)) ? [] : [p]))).flat();

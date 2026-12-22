@@ -14,7 +14,7 @@ import { constants, type BigIntStats } from "node:fs";
 import { chmod, copyFile, lstat, mkdir, mkdtemp, open, readFile, readdir, realpath, rename, rm, rmdir, unlink, utimes, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { fileUnit, LOOSE, repoUnit, vectorOf, type Seen } from "../agent-runtime/folder-versions.js";
+import { fileUnit, LOOSE, OPEN_MAX, repoUnit, vectorOf, type Seen } from "../agent-runtime/folder-versions.js";
 
 export interface PackedFile { path:string; size:number; sha256:string; exec:boolean }
 export interface Bundle { sha256:string; size:number }
@@ -926,6 +926,8 @@ export async function applyWorkspace(root:string,m:WorkspaceManifest,o:{
         put.push(f);
       }
     }
+    // 너무 많으면 하나씩 세지 않고 새 폴더째로 센다(folder-versions의 took). 그때는 모두 새 폴더에 둔다.
+    if (aside.size>OPEN_MAX) reused.clear();
     // 저쪽에서 합치고 지운 자리라도 이번 것을 이어서 두면 남긴다.
     for (const s of reused.values()) gone.delete(s);
     for (const d of m.dirs) if (!folders.has(d)) {
@@ -1019,11 +1021,12 @@ export async function applyWorkspace(root:string,m:WorkspaceManifest,o:{
         if (o.aside!==undefined && conflicts.size>before.size) {
           const undo=()=>{ for (const x of conflicts) if (!before.has(x)) conflicts.delete(x); };
           undo();
-          const spot=spots.find(s=>{ const c=s.repo && s.path===r.path ? cur.repos.get(s.at) : undefined; return c && (state(c)===state(r) || s.base && state(c)===state(s.base as PackedRepo)); });
+          // 따로 둔 뒤 사람이 다른 가지로 바꿔 쓰고 있으면 그 가지를 옮기지 않는다.
+          const spot=spots.find(s=>{ const c=s.repo && s.path===r.path ? cur.repos.get(s.at) : undefined, own=c && (r.branch===null ? c.branch===null : c.branch?.startsWith(r.branch+"-") && /^[0-9a-f]{6}$/.test(c.branch.slice(r.branch.length+1))); return own && (state(c)===state(r) || s.base && state(c)===state(s.base as PackedRepo)); });
           const into=spot && {...twinOf(r),path:spot.at,branch:cur.repos.get(spot.at)!.branch};
           p=into ? await planRepo(into,r,spot.base as PackedRepo|null??undefined) : null;
           if (into && conflicts.size===before.size) { twins.set(r.path,into); reused.set(r.path+"/",spot.at); }
-          else { undo(); twins.set(r.path,twinOf(r)); p=await planRepo(twinOf(r),r); }
+          else { undo(); const t=twinOf(r); twins.set(r.path,t); p=await planRepo(t,r); }
         }
         if (p) plans.push(p);
       } catch (e) { if (e instanceof WorkspacePackError && e.code==="missing-base") lacking??=e; else throw e; }
@@ -1035,8 +1038,10 @@ export async function applyWorkspace(root:string,m:WorkspaceManifest,o:{
       if (state(c)===state(b) && c.repo.git!==c.repo.common && !c.sole && !await stat(join(c.repo.git,"locked"))) drops.push(c);
       else (o.aside===undefined ? conflicts : kept).add(b.path);
     }
+    // 원래 저장소와 같은 곳에 붙었을 때만 그 가지가 원래 저장소에서 보인다.
+    const joined=(p:string,t:PackedRepo)=>{ const was=cur.repos.get(p)?.repo.common, plan=plans.find(x=>x.r===t); return was!==undefined && (plan ? !plan.alone && plan.repo.common : cur.repos.get(t.path)?.repo.common)===was; };
     const notes=()=>({kept:[...kept].sort(order),aside:[...aside.keys(),...[...twins.keys()].map(p=>p+"/")].sort(order),
-      ...(reused.size ? {at:Object.fromEntries(reused)} : {}),...(twins.size ? {branches:Object.fromEntries([...twins].map(([p,t])=>[p,t.branch]))} : {})});
+      ...(reused.size ? {at:Object.fromEntries(reused)} : {}),...(twins.size ? {branches:Object.fromEntries([...twins].flatMap(([p,t])=>joined(p,t) ? [[p,t.branch]] : []))} : {})});
     if (conflicts.size) return {digest:cur.manifest.digest,written:0,removed:0,conflicts:[...conflicts].sort(order),...notes(),placed:false};
     if (lacking) throw lacking;
     // 여기에만 있거나 여기서만 고친 것은 빼고, 목록의 것이 모두 그대로 놓였나.
