@@ -25,6 +25,8 @@ export async function ownerOf(a: Account): Promise<string | null> {
   if (isLoginTag(a.id)) return (await store.accountRow(a))?.owner ?? null;
   return (await activeHuman(a.id)) ? a.id : null;
 }
+/** 방금 로그인했다 — 앞에 난 막힘을 지우고, 기억해 둔 로그인의 사실을 버린다. */
+export async function loggedInAgain(a: Account): Promise<void> { logins.forget(a.id); await store.setBlock(a, null); }
 /** 워크스페이스 API 키 — 있나 · 언제 등록했나(ms). */
 export async function workspaceKey(): Promise<{ has: boolean; since: number | null }> {
   const { workspaceApiKey, ANTHROPIC_KEY_KIND } = await import("../ai-runs/live.js");

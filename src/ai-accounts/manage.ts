@@ -63,11 +63,12 @@ export interface AccountsView {
   first: boolean;
 }
 export async function accountsView(me: string): Promise<AccountsView> {
+  logins.forget(me);   // 방금 로그인하고 이 화면으로 돌아왔을 수 있다
   const [{ pools }, admin] = await Promise.all([picker.pools({ asker: { kind: "person", memberId: me }, agentKey: null }), isAdmin(me)]);
   const [mine, workspace] = await Promise.all([describe(pools.mine, "requester"), describe(pools.workspace, "workspace")]);
   return {
-    //  중앙에 로그인한 적이 없는 AI 는 목록에 없다 — 화면은 [계정 추가] 로 로그인하게 한다.
-    mine: mine.filter((x) => !(x.primary && x.state === "none")),
+    //  로그인하지 않은 것은 목록에 없다 — 화면은 [계정 추가] 로 로그인하게 한다. 승격 · 할당해 둔 것이면 남긴다(로그인이 없어 쓰이지 않는다는 것을 알아야 한다).
+    mine: mine.filter((x) => x.state !== "none" || x.shared || x.agents.length > 0),
     workspace: admin ? workspace : workspace.map((x) => ({ provider: x.provider, kind: x.kind, owner_name: x.owner_name, name: x.name })),
     is_admin: admin, first: !workspace.length,
   };

@@ -6,6 +6,7 @@ import type { Capability, CapabilityCtx } from "./types.js";
 import type { LivelyUser } from "../context.js";
 import { HttpError } from "./rest-util.js";
 import { isHumanSurface } from "./record-identity.js";
+import * as extra from "../ai-accounts/extra.js";
 import * as manage from "../ai-accounts/manage.js";
 import { missingTable } from "../ai-accounts/store.js";
 
@@ -40,8 +41,24 @@ const view: Capability = {
   scope: "memory", mutates: false, input: {}, expose: { mcp: false, rest: [{ method: "GET", paths: [BASE], parse: () => ({}) }] },
   handler: async (_i: unknown, user: LivelyUser, ctx?: CapabilityCtx) => manage.accountsView(await requireSelf(user, ctx)),
 };
+/** 계정을 더하는 로그인 — 목록이 아니라 그 로그인의 답을 돌려준다. */
+const login = (name: string, title: string, description: string, path: string, input: Capability["input"], run: (i: Record<string, unknown>, me: string) => Promise<unknown>): Capability => ({
+  ...write(name, title, description, path, input, run),
+  handler: async (i: Record<string, unknown>, user: LivelyUser, ctx?: CapabilityCtx) => { const me = await requireSelf(user, ctx); return { ok: true, ...((await run(i, me).catch(notYet)) as Record<string, unknown> | undefined) }; },
+});
+const loginState: Capability = {
+  name: "ai_account_login_state", title: "계정 로그인 상태", description: "지금 하는 로그인의 주소와 다음 단계. 사람이 화면에서만 본다.",
+  scope: "memory", mutates: false, input: { id }, expose: { mcp: false, rest: [{ method: "GET", paths: [`${BASE}/login/state`], parse: (req) => ({ id: (req.query as Record<string, unknown> | undefined)?.id }) }] },
+  handler: async (i: { id?: unknown }, user: LivelyUser, ctx?: CapabilityCtx) => extra.extraLoginState(await requireSelf(user, ctx), i.id),
+};
 export const aiAccountCapabilities: Capability[] = [
-  view,
+  view, loginState,
+  login("ai_account_login_start", "계정 추가 로그인 시작", "AI 계정을 하나 더 로그인한다. id 를 주면 그 계정에 다시 로그인한다. 중앙 컴퓨터에 해 둔 로그인은 바뀌지 않는다.", "/login/start", { provider: z.enum(["anthropic", "openai"]), id: id.optional(), restart: z.boolean().optional() },
+    (i, me) => extra.startExtraLogin(me, i.provider, i.id, i.restart === true)),
+  login("ai_account_login_paste", "계정 추가 로그인 코드", "로그인 뒤에 받은 코드를 넣는다.", "/login/paste", { id, code: z.string().max(600) }, (i, me) => extra.pasteExtraLogin(me, i.id, i.code)),
+  login("ai_account_login_cancel", "계정 추가 로그인 취소", "하던 로그인을 그만둔다. fresh 면 새로 더하던 자리도 지운다.", "/login/cancel", { id, fresh: z.boolean().optional() }, (i, me) => extra.cancelExtraLogin(me, i.id, i.fresh === true)),
+  login("ai_account_login_token", "계정 토큰 넣기", "로그인 도구가 준 토큰을 직접 넣는다(화면 로그인을 쓸 수 없는 서버).", "/login/token", { id, token: z.string().max(16_384) }, (i, me) => extra.putExtraToken(me, i.id, i.token)),
+  write("ai_account_remove", "계정 로그아웃", "더한 계정을 목록 · 할당 · 승격에서 빼고 로그인을 지운다. 본인만 한다. 그 계정으로 돌던 일은 멈춘다.", "/remove", { id }, (i, me) => extra.removeExtra(me, i.id)),
   write("ai_account_order", "AI 계정 순서", "내 계정(mine)이나 워크스페이스 계정(workspace — 관리자)을 쓰는 순서를 바꾼다.", "/order", { list: z.enum(["mine", "workspace"]), ids: z.array(id).max(60).describe("앞에서부터 쓸 차례") },
     (i, me) => (i.list === "workspace" ? manage.reorderWorkspace(me, i.ids) : manage.reorderMine(me, i.ids))),
   write("ai_account_rename", "AI 계정 이름", "계정에 이름을 붙인다.", "/rename", { id, name: z.string().max(200).optional() }, (i, me) => manage.renameAccount(me, i.id, i.name)),

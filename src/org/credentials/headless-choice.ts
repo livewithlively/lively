@@ -78,6 +78,8 @@ export async function saveHeadlessPref(memberId: string, patch: Partial<Headless
 export async function noteCentralLogin(memberId: string, harness: string): Promise<void> {
   if (!memberId || !isHeadlessLoginHarness(harness)) return;
   await mergeCell(memberId, { ["login_" + harness]: new Date().toISOString() });
+  //  #6745 에이전트와 앱의 실행이 계정에 적어 둔 막힘도 지운다(ai-accounts/store — 위의 것은 정기 작업 넷이 본다).
+  await (await import("../../ai-accounts/live.js")).loggedInAgain({ kind: "login", provider: harness === "codex" ? "openai" : "anthropic", id: memberId });
 }
 
 // ── 한도 ─────────────────────────────────────────────────────────────────────

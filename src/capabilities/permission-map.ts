@@ -87,7 +87,7 @@ export const CAPABILITY_PERMISSIONS: Readonly<Record<Permission, readonly string
     "session_agent_attach", "session_agent_detach", "session_agent",
     //  #6666 — 에이전트의 권한 요청(도는 실행만) · 판정과 거두기(사람 — 누가 정할 수 있는지는 요청마다 핸들러가 본다) · 내 권한 쓰게 하기(본인) · 실행 계정(책임자 · 관리자 · 계정 주인).
     "access_request", "agent_access", "agent_access_decide", "agent_access_revoke", "agent_personal_use", "agent_personal_use_set", "agent_assets",
-    "agent_account", "agent_account_keys", "ai_accounts", "ai_account_order", "ai_account_rename", "ai_account_share", "ai_account_unshare", "ai_account_assign", "ai_account_unassign", "agent_git_credentials", "agent_git_credential_set", "agent_git_credential_delete",
+    "agent_account", "agent_account_keys", "ai_accounts", "ai_account_order", "ai_account_rename", "ai_account_share", "ai_account_unshare", "ai_account_assign", "ai_account_unassign", "ai_account_login_start", "ai_account_login_state", "ai_account_login_paste", "ai_account_login_cancel", "ai_account_login_token", "ai_account_remove", "agent_git_credentials", "agent_git_credential_set", "agent_git_credential_delete",
     //  #6667 — 도는 에이전트가 대화의 사람에게 고르기를 묻는다(실행 토큰만 — 핸들러가 본다).
     "conversation_ask",
     "conversation_agent",

@@ -46,7 +46,7 @@ const needsLogin = (e: unknown): boolean => ["absent", "unrenewed"].includes(Str
 
 export interface Logins {
   loggedIn(a: Account): Promise<boolean>;
-  /** 지금 로그인해 둔 계정의 표지 — 할당 · 승격할 때 적어 두고, 다른 계정으로 바뀌었는지 볼 때 견준다. 이름표가 붙은 로그인은 이름표가 곧 계정이라 null 이다. */
+  /** 지금 로그인해 둔 계정의 표지 — 할당 · 승격할 때 적어 두고, 다른 계정으로 바뀌었는지 볼 때 견준다. 알 수 없으면 null. */
   refOf(a: Account): Promise<string | null>;
   /** 이만큼 쓸 수 있는 짧은 토큰을 빌린다. waitMs = 기다리는 시간(기본 LEASE_WAIT_MS). */
   lease(a: Account, needMs: number, waitMs?: number): Promise<Lease>;
@@ -82,7 +82,7 @@ export function createLogins(d: LoginDeps): Logins {
       return isLoginTag(a.id) ? false : (await homeOf(a.id))[a.provider].present;
     },
     async refOf(a) {
-      if (a.kind !== "login" || isLoginTag(a.id)) return null;
+      if (a.kind !== "login") return null;
       const s = await stored(a);
       if (s.value) {
         //  Claude 의 자동 실행용 토큰에서는 계정을 읽을 수 없다 — 언제 연결한 것인지로 가른다. ChatGPT 는 갱신할 때마다 저장 시각이 바뀌므로 계정으로 가른다.
@@ -90,6 +90,7 @@ export function createLogins(d: LoginDeps): Logins {
         const id = parseCodexAuth(s.value)?.accountId;
         return id ? mark("acct", id) : null;
       }
+      if (isLoginTag(a.id)) return null;
       return (await homeOf(a.id))[a.provider].account;
     },
     async lease(a, needMs, waitMs = LEASE_WAIT_MS) {
