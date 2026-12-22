@@ -19,15 +19,30 @@ const MAX_FILES = APP_BUNDLE_POLICY_MAX.files_max;                    // 앱 패
 const MAX_TOTAL_BYTES = APP_BUNDLE_POLICY_MAX.version_max_mb * 1024 * 1024; // 판 하나 천장
 
 /**
+ * 기본 앱의 코드인가(#6759) — 게이트웨이와 셸이 빌드 산출물로 바로 돌리는 파일이라 설치할 것이 아니다. 해시에 넣으면 코드 한 줄에 모든 워크스페이스가 그 앱을 다시 깐다.
+ *  판 묶음(app-versions.ts readPackageDir)도 같은 규칙으로 뺀다 — 해시가 같으면 묶음의 내용도 같아야 옛 판이 지금 상태로 쓰이지 않는다.
+ *  코드 입구(ui/main.ts · server/index.ts)가 있는 앱에만 쓴다. 커스텀 앱은 코드가 곧 설치할 것이라 전부 해시에 넣는다.
+ */
+const BUILTIN_CODE = /^(?:(?:ui|server|shared)\/|(?:package\.json|README\.md)$)/;
+/** 기본 앱에서 설치할 파일만. 경로 구분자는 판정할 때만 맞춘다(해시에 섞는 글자는 그대로 둔다). */
+export function installableFiles(rels: string[]): string[] {
+  const posix = (r: string): string => r.split(path.sep).join("/");
+  const has = new Set(rels.map(posix));
+  return has.has("ui/main.ts") || has.has("server/index.ts") ? rels.filter((r) => !BUILTIN_CODE.test(posix(r))) : rels;
+}
+
+/**
  * 스테이지 디렉터리의 content_hash 를 계산한다(전체 sha256 hex).
  *  - 심링크·소켓·FIFO·디바이스 등 일반 파일/디렉터리가 아닌 항목을 만나면 **거부**(HttpError 400).
  *  - 해시는 정렬된 상대경로 + 파일 내용에 대해 결정론적(플랫폼·순회순서 무관).
+ * @param opts builtin — 기본 앱의 코드는 뺀다.
  * @returns { hash, files, bytes }
  */
-export async function hashAppPackage(stageDir: string): Promise<{ hash: string; files: number; bytes: number }> {
+export async function hashAppPackage(stageDir: string, opts: { builtin?: boolean } = {}): Promise<{ hash: string; files: number; bytes: number }> {
   const root = path.resolve(stageDir);
-  const rels: string[] = [];
-  await collect(root, "", rels);
+  const all: string[] = [];
+  await collect(root, "", all);
+  const rels = opts.builtin ? installableFiles(all) : all;
   rels.sort(); // 결정론 — 순회 순서에 의존하지 않는다.
 
   const h = createHash("sha256");

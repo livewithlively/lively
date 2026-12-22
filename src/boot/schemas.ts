@@ -14,6 +14,7 @@ import { init as initDomainmapSchema } from "../domainmap/core/schema.js";
 import { initActivitySchema } from "../activity/schema.js";
 import { initV6Schema } from "../v6/schema.js";
 import { initConnectorRunSchema } from "../connectors/run-schema.js";
+import { runAppBoot } from "../apps/builtin-servers.js";
 import { itemsPool } from "../db/client.js";
 import { ensureTenantColumn, pinIdentityGlobalTenant, refreshTenantDefault } from "../db/tenant-column.js";
 import { reconcilePersonalUploadVisibilitySafe } from "../v6/vis-personal-unlock.js"; // #4007 — 개인 업로드 자동 잠금 소급 해제(멱등)
@@ -55,6 +56,7 @@ export async function initAllSchemas(opts?: { quiet?: boolean }): Promise<void> 
   //  ensureTenantColumn **앞**이라 같은 체인에서 tenant_id·격리 정책이 붙는다. 상세 connectors/run-schema.ts.
   await initConnectorRunSchema();
   note("connector_run schema ready");
+  await runAppBoot("schema");   // 기본 앱의 표(#6759) — ensureTenantColumn 앞이라 tenant_id 와 격리가 함께 붙는다
   // #1437 — `tenant_id` 와 복합 UNIQUE 보장. **모든 스키마가 만들어진 뒤**여야 한다(카탈로그를 읽으므로).
   //  단일 테넌트에서는 값이 상수라 동작이 달라지지 않는다 — SQL 방언을 하나로 유지하기 위한 것이다.
   const tc = await ensureTenantColumn();
@@ -95,4 +97,5 @@ export async function initAllSchemas(opts?: { quiet?: boolean }): Promise<void> 
   //  #4824 — 프리셋 레인(내 컴퓨터·GitHub·피그마)에 저장된 옛 문구(«source_link_knowledge 를 건다» 등)를 글자 그대로 같을 때만
   //   새 문구로 옮긴다(사람이 고친 줄은 그대로). 멱등 · 비치명.
   await migrateDistillerPresetTextSafe();
+  await runAppBoot("migrate");   // 기본 앱의 데이터 옮기기(#6759)
 }
