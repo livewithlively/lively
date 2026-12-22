@@ -7,7 +7,7 @@ import type { LivelyUser } from "../context.js";
 import type { CreateInput, SessionInfo } from "../terminal/catalog.js";
 import { LEASE_MS } from "../agent-runtime/lease-terms.js";
 import { measureTransferFile } from "../agent-runtime/file-digest.js";
-import { blankRecord, execDir, listRecords, withRecord, writeRecord, type ExecRecord } from "./exec-record.js";
+import { blankRecord, execDir, listRecords, readRecord, withRecord, writeRecord, type ExecRecord } from "./exec-record.js";
 import { sideDigest, sideDir, type Placing, type SeatFiles, type TranscriptWhere } from "./seat-files.js";
 import { freezeSession, killSessionProcs, procRef, sessionProcs, thawSession, type ProcRef } from "./proc-control.js";
 
@@ -63,7 +63,7 @@ async function rootsOf(h:SeatHost,session:string):Promise<ProcRef[]|null> {
   return roots?.every(r=>r.born) ? roots : null;
 }
 
-const held=(r:ExecRecord|null,attempt:string)=>!!r && r.attempt===attempt && !r.retired.includes(attempt);
+const held=(r:ExecRecord|null,attempt:string,frozen?:"move")=>!!r && r.attempt===attempt && !r.retired.includes(attempt) && (!frozen || r.frozen===frozen);
 type Args=Record<string,unknown>;
 type Answer=Record<string,unknown>;
 
@@ -119,7 +119,8 @@ export function execSeat(h:SeatHost,dir=execDir()) {
     // 하네스를 꺼 둔 세션이다. 도는 것이 없으니 멈출 것도 없고, 원문과 파일은 이 컴퓨터에 있다.
     const rest=!roots?.length && await h.gone(session);
     if (!roots?.length && !rest) return {ok:false,code:"unmeasurable",reason:"no-tmux",...at()};
-    const jobs=rest ? [] : await h.jobs(session);
+    // 옮기려고 이미 멈춘 컨테이너 안에는 물을 수 없다. 멈추기 전에 보았고, 멈춘 동안에는 새로 도는 것이 없다.
+    const jobs=rest ? [] : await h.jobs(session) ?? (h.broker() && held(await readRecord(session,dir),attempt,"move") ? [] : null);
     if (!jobs) return {ok:false,code:"unmeasurable",reason:"no-process-table",...at()};
     if (jobs.length) return {ok:false,code:"busy",reason:"jobs",jobs:jobs.slice(0,5),...at()};
     const where:TranscriptWhere={harness:str(a.harness),conversation:str(a.conversation),dir:str(a.dir),owner:str(a.owner),
