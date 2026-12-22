@@ -4,7 +4,7 @@
 import Foundation
 import Virtualization
 
-struct Share: Decodable { let tag: String; let path: String; let write: Bool }
+struct Folder: Decodable { let tag: String; let path: String; let write: Bool; let identity: String? }
 struct Spec: Decodable {
   let kernel: String, initrd: String, system: String, session: String, data: String
   let cpus: Int, memoryMb: UInt64
@@ -12,7 +12,7 @@ struct Spec: Decodable {
   let console: String?
   let append: String?
 }
-struct Command: Decodable { let host: String; let shares: [Share]?; let targetMb: UInt64? }
+struct Command: Decodable { let host: String; let shares: [Folder]? }
 
 func emit(_ o: [String: Any]) {
   guard let d = try? JSONSerialization.data(withJSONObject: ["host": o]) else { return }
@@ -20,6 +20,41 @@ func emit(_ o: [String: Any]) {
 }
 func fail(_ why: String) -> Never { emit(["event": "failed", "reason": why]); exit(1) }
 let outLock = NSLock()
+
+// 폴더 하나에 공유 장치 하나를 쓴다. 한 장치에 여럿을 실으면 폴더를 더할 때 이미 열어 둔 다른 폴더의 파일까지 끊긴다.
+let slotCount = 8
+
+// 통째로 넘겨서는 안 되는 자리를 거절한다. 앱도 같은 검사를 하지만 여기서 한 번 더 본다.
+func refusal(_ path: String) -> String? {
+  guard path.hasPrefix("/") else { return "bad-path" }
+  let real = URL(fileURLWithPath: path).resolvingSymlinksInPath()
+  var isDir: ObjCBool = false
+  guard FileManager.default.fileExists(atPath: real.path, isDirectory: &isDir), isDir.boolValue else { return "folder-unavailable" }
+  let home = FileManager.default.homeDirectoryForCurrentUser.resolvingSymlinksInPath().path
+  func within(_ outer: String, _ inner: String) -> Bool {
+    let o = outer.lowercased(), i = inner.lowercased()
+    return i == o || i.hasPrefix(o.hasSuffix("/") ? o : o + "/")
+  }
+  if (try? real.resourceValues(forKeys: [.isVolumeKey]).isVolume) == true { return "folder-too-wide" }
+  for p in [URL(fileURLWithPath: path).standardizedFileURL.path, real.path] {
+    if p == "/" || p == "/Volumes" || within(p, home) { return "folder-too-wide" }
+    let cloud = [home + "/Library/Mobile Documents", home + "/Library/CloudStorage"]
+    let inCloud = cloud.contains { within($0, p) && p.lowercased() != $0.lowercased() }
+    for s in ["/System", "/Library", "/usr", "/etc", "/private/etc", "/Applications", home + "/Library"] where !inCloud {
+      if within(s, p) || within(p, s) { return "folder-private" }
+    }
+    // 홈의 숨김 폴더에는 열쇠와 로그인 정보가 있다.
+    if within(home, p), p.dropFirst(home.count + 1).hasPrefix(".") { return "folder-private" }
+  }
+  return nil
+}
+// 볼륨과 폴더 번호. 같은 자리에 다른 장치가 붙어도 구별된다.
+func identity(_ path: String) -> String? {
+  let real = URL(fileURLWithPath: path).resolvingSymlinksInPath()
+  var st = stat()
+  guard stat(real.path, &st) == 0, let v = try? real.resourceValues(forKeys: [.volumeUUIDStringKey]).volumeUUIDString else { return nil }
+  return "\(v.lowercased())-\(String(st.st_ino, radix: 16))"
+}
 
 final class Runner: NSObject, VZVirtualMachineDelegate {
   let queue = DispatchQueue(label: "io.lvly.guest")
@@ -29,7 +64,7 @@ final class Runner: NSObject, VZVirtualMachineDelegate {
 
   func disk(_ path: String, _ id: String, readOnly: Bool) throws -> VZVirtioBlockDeviceConfiguration {
     let a = try VZDiskImageStorageDeviceAttachment(url: URL(fileURLWithPath: path), readOnly: readOnly,
-      cachingMode: readOnly ? .cached : .automatic, synchronizationMode: readOnly ? .none : .fsync)
+      cachingMode: .cached, synchronizationMode: readOnly ? .none : .fsync)
     let d = VZVirtioBlockDeviceConfiguration(attachment: a)
     d.blockDeviceIdentifier = id
     return d
@@ -50,10 +85,11 @@ final class Runner: NSObject, VZVirtualMachineDelegate {
     net.attachment = VZNATNetworkDeviceAttachment()
     c.networkDevices = [net]
     c.entropyDevices = [VZVirtioEntropyDeviceConfiguration()]
-    c.memoryBalloonDevices = [VZVirtioTraditionalMemoryBalloonDeviceConfiguration()]
-    let fs = VZVirtioFileSystemDeviceConfiguration(tag: "work")
-    fs.share = VZMultipleDirectoryShare(directories: [:])
-    c.directorySharingDevices = [fs]
+    c.directorySharingDevices = (0..<slotCount).map { i in
+      let fs = VZVirtioFileSystemDeviceConfiguration(tag: "slot\(i)")
+      fs.share = VZMultipleDirectoryShare(directories: [:])
+      return fs
+    }
     if let log = s.console {
       let serial = VZVirtioConsoleDeviceSerialPortConfiguration()
       serial.attachment = try VZFileSerialPortAttachment(url: URL(fileURLWithPath: log), append: false)
@@ -74,11 +110,7 @@ final class Runner: NSObject, VZVirtualMachineDelegate {
       let c = try configure(s)
       queue.sync { machine = VZVirtualMachine(configuration: c, queue: queue); machine.delegate = self }
     } catch { fail("configuration: \(error.localizedDescription)") }
-    fromGuest.fileHandleForReading.readabilityHandler = { h in
-      let d = h.availableData
-      if d.isEmpty { h.readabilityHandler = nil; return }
-      outLock.lock(); FileHandle.standardOutput.write(d); outLock.unlock()
-    }
+    Thread.detachNewThread { self.relayFromGuest() }
     queue.async {
       self.machine.start { r in
         switch r {
@@ -89,20 +121,53 @@ final class Runner: NSObject, VZVirtualMachineDelegate {
     }
   }
 
-  func share(_ list: [Share]) {
-    queue.async {
-      guard let dev = self.machine.directorySharingDevices.first as? VZVirtioFileSystemDevice else { return emit(["event": "share-failed"]) }
-      var dirs: [String: VZSharedDirectory] = [:]
-      for s in list { dirs[s.tag] = VZSharedDirectory(url: URL(fileURLWithPath: s.path), readOnly: !s.write) }
-      dev.share = VZMultipleDirectoryShare(directories: dirs)
-      emit(["event": "shared", "tags": Array(dirs.keys).sorted()])
+  // 게스트가 보낸 줄은 그대로 넘긴다. 이 실행기의 알림을 흉내 내는 줄과 지나치게 긴 줄은 버린다.
+  func relayFromGuest() {
+    var pending = Data(), skipping = false
+    let fd = fromGuest.fileHandleForReading.fileDescriptor
+    var chunk = [UInt8](repeating: 0, count: 65536)
+    while true {
+      let n = read(fd, &chunk, chunk.count)
+      if n < 0 && errno == EINTR { continue }
+      if n <= 0 { return }
+      pending.append(contentsOf: chunk[0..<n])
+      while let nl = pending.firstIndex(of: 10) {
+        let line = pending[pending.startIndex..<nl]
+        if !skipping && line.range(of: Data("\"host\":".utf8)) == nil {
+          outLock.lock(); FileHandle.standardOutput.write(line + Data([10])); outLock.unlock()
+        }
+        skipping = false
+        pending = Data(pending[pending.index(after: nl)...])
+      }
+      if pending.count > 1 << 20 { pending = Data(); skipping = true }
     }
   }
-  func balloon(_ mb: UInt64) {
+
+  var slots: [Int: Folder] = [:]
+  var lastUsed = [Int](repeating: 0, count: slotCount), turn = 0
+  func share(_ list: [Folder]) {
     queue.async {
-      guard let b = self.machine.memoryBalloonDevices.first as? VZVirtioTraditionalMemoryBalloonDevice else { return }
-      b.targetVirtualMachineMemorySize = mb << 20
-      emit(["event": "balloon", "targetMb": mb])
+      let devices = self.machine.directorySharingDevices.compactMap { $0 as? VZVirtioFileSystemDevice }
+      let same = { (a: Folder, b: Folder) in a.tag == b.tag && a.path == b.path && a.write == b.write }
+      // 끊을 것부터 끊는다. 이 줄이 끝나면 게스트가 열어 둔 파일도 더는 읽거나 쓸 수 없다.
+      for (i, f) in self.slots where !list.contains(where: { same($0, f) }) || identity(f.path) == nil || (f.identity != nil && f.identity != identity(f.path)) {
+        devices[i].share = VZMultipleDirectoryShare(directories: [:]); self.slots[i] = nil
+      }
+      var out: [[String: Any]] = []
+      for f in list {
+        if let i = self.slots.first(where: { same($0.value, f) })?.key {
+          out.append(["tag": f.tag, "ok": true, "identity": identity(f.path) ?? "", "source": "virtiofs:slot\(i)"]); continue
+        }
+        let id = identity(f.path)
+        let why = refusal(f.path) ?? (id == nil ? "folder-unavailable" : (f.identity != nil && f.identity != id ? "folder-changed" : nil))
+        let free = (0..<devices.count).filter { self.slots[$0] == nil }.min { self.lastUsed[$0] < self.lastUsed[$1] }
+        guard why == nil, let i = free else { out.append(["tag": f.tag, "ok": false, "reason": why ?? "too-many-folders"]); continue }
+        self.turn += 1; self.lastUsed[i] = self.turn
+        devices[i].share = VZSingleDirectoryShare(directory: VZSharedDirectory(url: URL(fileURLWithPath: f.path).resolvingSymlinksInPath(), readOnly: !f.write))
+        self.slots[i] = f
+        out.append(["tag": f.tag, "ok": true, "identity": id!, "source": "virtiofs:slot\(i)"])
+      }
+      emit(["event": "shared", "folders": out])
     }
   }
   // 게스트가 스스로 끝낼 시간을 준 다음에만 강제로 멈춘다.
@@ -124,11 +189,20 @@ final class Runner: NSObject, VZVirtualMachineDelegate {
 
 setvbuf(stdout, nil, _IONBF, 0)
 signal(SIGPIPE, SIG_IGN)
-if CommandLine.arguments.dropFirst().first == "readiness" {
-  let os = ProcessInfo.processInfo.operatingSystemVersion
-  emit(["supported": VZVirtualMachine.isSupported, "macos": "\(os.majorVersion).\(os.minorVersion)", "maxCpus": VZVirtualMachineConfiguration.maximumAllowedCPUCount,
-        "maxMemoryMb": VZVirtualMachineConfiguration.maximumAllowedMemorySize >> 20])
-  exit(VZVirtualMachine.isSupported ? 0 : 1)
+switch CommandLine.arguments.dropFirst().first {
+case "readiness":
+  let info = ProcessInfo.processInfo, ok = VZVirtualMachine.isSupported
+  var out: [String: Any] = ["event": "readiness", "state": ok ? "ready" : "unsupported", "cpus": info.activeProcessorCount, "memoryMb": info.physicalMemory >> 20]
+  if !ok { out["reason"] = "virtualization-unavailable" }
+  emit(out); exit(0)
+case "folder":
+  struct Ask: Decodable { let path: String }
+  guard let line = readLine(strippingNewline: true), let ask = try? JSONDecoder().decode(Ask.self, from: Data(line.utf8)) else { exit(64) }
+  // 읽어 보는 것까지 해야 운영체제의 폴더 접근 확인이 이때 뜬다.
+  let id = identity(ask.path), why = refusal(ask.path) ?? (id == nil || (try? FileManager.default.contentsOfDirectory(atPath: ask.path)) == nil ? "folder-unavailable" : nil)
+  emit(why == nil ? ["event": "folder", "ok": true, "identity": id!] : ["event": "folder", "ok": false, "reason": why!]); exit(0)
+case nil: break
+default: exit(64)
 }
 guard let first = readLine(strippingNewline: true), let spec = try? JSONDecoder().decode(Spec.self, from: Data(first.utf8)) else { fail("bad-spec") }
 let runner = Runner()
@@ -138,7 +212,6 @@ Thread.detachNewThread {
     if line.hasPrefix("{\"host\":"), let c = try? JSONDecoder().decode(Command.self, from: Data(line.utf8)) {
       switch c.host {
       case "share": runner.share(c.shares ?? [])
-      case "balloon": if let mb = c.targetMb { runner.balloon(mb) }
       case "stop": runner.stop(after: 15)
       default: emit(["event": "unknown-command"])
       }

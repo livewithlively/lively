@@ -23,6 +23,10 @@ import { nodeOpenTo, visibleCodexVersion, shareChangeVerdict, normalizeNodeName,
 import { liveNodes, nodeCodexVersion, isSelfNode, logNodeAuthDenial, looksLikeGatewayBox, forgetNode, nodeOnline, nodeSupports, nodeDeclaresSessionHost, schedulableRemotes, nodeRpc } from "./registry.js";
 import { selfNodeMessage } from "./self-node.js";   // #2592 — «이 노드는 게이트웨이 자신» 을 말하는 문장의 단일 출처
 import { nodeHarnesses, agentIsLatest } from "./protocol.js";
+import { enrollGuest, reportGuest } from "./guest.js";   // #6707 고객 기기의 격리 실행 환경
+import { currentTenant } from "../org/tenant-context.js";
+import { PRIMARY_TENANT_ID } from "../org/tenancy/registry.js";
+import { userSlug } from "../terminal/profiles.js";
 import { AGENT_BUNDLE, AGENT_BUNDLE_ROOT, servedAgentVersion, agentBundleExists } from "./agent-bundle.js";
 import { logger } from "../log.js";
 
@@ -185,6 +189,25 @@ export function registerNodeRoutes(app: express.Express, verifier: BearerVerifie
       ...toView(n, live, linkEvents, Date.now(), stopPolicy),
       codex_version: visibleCodexVersion(n, me, isAdmin(u), nodeCodexVersion(n.id)),
     })) });
+  }));
+
+  // #6707 — 이 사람의 맥·윈도우에 있는 격리 실행 환경. 앱이 켤 때마다 등록하고(토큰은 매번 새로) 상태를 알린다.
+  //  사람의 로그인으로만 받는다. 노드 토큰이나 앱 토큰으로는 기기를 만들 수 없다.
+  const person = (req: express.Request): string => {
+    const u = userOf(req), me = idOf(u);
+    if (!me || u.appId || u.appServer || u.oauthClientId) throw new HttpError(403, "라이블리에 로그인한 뒤 다시 시도해 주세요");
+    return me;
+  };
+  app.post("/api/ui/nodes/guest", auth, wrap(async (req, res) => {
+    const me = person(req);
+    const { node, token } = await enrollGuest(me, (req.body ?? {}) as Record<string, unknown>);
+    const t = currentTenant();
+    res.setHeader("Cache-Control", "no-store");
+    res.json({ node: node.id, token, member: userSlug({ userId: me } as LivelyUser), workspace: { id: t?.id ?? PRIMARY_TENANT_ID, slug: t?.slug ?? "primary" } });
+  }));
+  app.post("/api/ui/nodes/:id/guest", auth, wrap(async (req, res) => {
+    await reportGuest(person(req), String(req.params.id), (req.body ?? {}) as Record<string, unknown>);
+    res.json({ ok: true });
   }));
 
   // 등록 — member=본인, worker=admin. 평문 토큰은 이 응답 1회.

@@ -1,0 +1,131 @@
+// 고객 기기의 격리 실행 환경(게스트) (#6707)
+//  라이블리 앱이 맥·윈도우 안에 작은 리눅스를 띄우고, 그 안의 노드 에이전트가 자기 노드로 붙는다. 세션을 다루는 길은 보통 노드와 같다.
+//  다른 것은 수명이다. 쓰지 않으면 앱이 끄고, 세션을 열 일이 생기면 여기서 앱에 깨워 달라고 한다. 앱은 알림 스트림으로 듣고 상태를 REST 로 알린다.
+//  상태의 뜻(#6705 · #6706 과 합의): ready 켜져 있음 · idle 꺼져 있지만 깨울 수 있음 · preparing 준비 중 · needs-consent 사람의 동의가 필요함 ·
+//   needs-reboot 컴퓨터를 다시 시작해야 함 · unsupported 이 기기에서 쓸 수 없음 · off 사람이 껐거나 앱이 종료됨.
+import crypto from "node:crypto";
+import { itemsPool } from "../db/client.js";
+import { HttpError } from "../http-error.js";
+import { publishNotify } from "../v6/notify-bus.js";
+import { hereSlug } from "../v6/notify-scope.js";
+import { nodeOnline } from "./registry.js";
+import { createNode, getNode, rotateNodeToken, type OrgNode } from "./store.js";
+
+export const GUEST_STATES = ["ready", "idle", "preparing", "needs-consent", "needs-reboot", "unsupported", "off"] as const;
+export type GuestState = typeof GUEST_STATES[number];
+export interface GuestInfo {
+  device: string; os: "darwin" | "win32"; state: GuestState; reason: string | null;
+  /** 앱이 마지막으로 알린 시각(ISO). 앱이 죽으면 더는 갱신되지 않는다. */
+  at: string;
+  /** 준비 중일 때의 진행률(0~100). */
+  percent?: number;
+  /** 꺼져 있는 동안에도 «로그인됨» 을 알기 위해 남겨 둔 마지막 값. */
+  logins?: Record<string, boolean>;
+}
+/** 앱은 1분마다 알린다. 두 번 놓치면 앱이 없는 것으로 본다. */
+export const GUEST_FRESH_MS = 150_000;
+export const GUEST_WAKE_MS = 60_000;
+
+const DEVICE = /^[0-9a-f]{16,64}$/;
+/** (순수) 앱의 보고를 읽는다. 모르는 상태는 받지 않는다. */
+export function parseGuestReport(b: Record<string, unknown>): Pick<GuestInfo, "state" | "reason" | "percent"> {
+  const state = GUEST_STATES.find((s) => s === b.state);
+  if (!state) throw new HttpError(400, "기기 상태를 읽지 못했습니다");
+  const reason = typeof b.reason === "string" && /^[a-z0-9-]{1,60}$/.test(b.reason) ? b.reason : null;
+  const percent = state === "preparing" && Number.isInteger(b.percent) && (b.percent as number) >= 0 && (b.percent as number) <= 100 ? b.percent as number : undefined;
+  return { state, reason, ...(percent === undefined ? {} : { percent }) };
+}
+/** (순수) DB 의 칸을 읽는다. 게스트가 아닌 노드와 깨진 값은 null. */
+export function guestOf(raw: unknown): GuestInfo | null {
+  const g = raw as Partial<GuestInfo> | null;
+  if (!g || typeof g !== "object" || !GUEST_STATES.includes(g.state as GuestState) || typeof g.at !== "string") return null;
+  return g as GuestInfo;
+}
+/** (순수) 지금 깨울 수 있나. 앱이 살아 있고 게스트가 꺼져 있거나 잠깐 끊긴 상태다. */
+export function guestWakeable(g: GuestInfo | null, now: number = Date.now()): boolean {
+  return !!g && (g.state === "idle" || g.state === "ready") && now - Date.parse(g.at) < GUEST_FRESH_MS;
+}
+
+const REASONS: Record<string, string> = {
+  "needs-consent": "이 컴퓨터에서 격리 실행을 아직 준비하지 않았습니다. 라이블리 앱의 «이 컴퓨터 설정»에서 준비할 수 있습니다.",
+  "needs-reboot": "이 컴퓨터를 다시 시작하면 격리 실행 준비를 이어갑니다.",
+  preparing: "이 컴퓨터에서 격리 실행을 준비하고 있습니다.",
+  unsupported: "이 컴퓨터에서는 격리 실행을 쓸 수 없습니다.",
+  off: "이 컴퓨터의 격리 실행이 꺼져 있습니다. 라이블리 앱을 켜 주세요.",
+};
+/** (순수) 못 쓰는 까닭 한 문장. 언제나 중앙에서 시작할 수 있다고 함께 말한다. */
+export function guestUnavailableText(g: GuestInfo, now: number = Date.now()): string {
+  const why = guestWakeable(g, now) ? "이 컴퓨터의 격리 실행을 깨우지 못했습니다." : REASONS[g.state] ?? REASONS.off!;
+  return `${why} 지금은 중앙 컴퓨터에서 시작할 수 있습니다.`;
+}
+
+/** (순수) 기기와 사람마다 노드 하나. 같은 기기에서 계정을 바꾸면 다른 노드가 된다. */
+export function guestNodeId(device: string, member: string): string {
+  if (!DEVICE.test(device)) throw new HttpError(400, "기기 번호 형식이 잘못되었습니다");
+  return `guest-${crypto.createHash("sha256").update(`${device}:${member}`).digest("hex").slice(0, 16)}`;
+}
+
+/** 등록하거나 다시 등록한다. 게스트를 켤 때마다 부르고, 그때마다 토큰을 새로 준다. 토큰은 게스트의 메모리에만 둔다. */
+export async function enrollGuest(member: string, b: Record<string, unknown>): Promise<{ node: OrgNode; token: string }> {
+  const device = String(b.device ?? "");
+  const id = guestNodeId(device, member);
+  const os = b.os === "darwin" || b.os === "win32" ? b.os : null;
+  if (!os) throw new HttpError(400, "맥과 윈도우만 지원합니다");
+  const name = String(b.name ?? "").replace(/[\0-\x1f\x7f]/g, " ").trim().slice(0, 80) || (os === "darwin" ? "내 맥" : "내 윈도우");
+  const existing = await getNode(id);
+  if (existing && existing.owner_member !== member) throw new HttpError(403, "다른 사람의 기기입니다");
+  if (existing && !existing.enabled) throw new HttpError(403, "관리자가 이 기기의 연결을 껐습니다");
+  const { node, token } = existing ? await rotateNodeToken(id, member) : await createNode({ id, name: `${name} (격리)`, kind: "member", owner: member }, member);
+  const host = typeof b.host_node === "string" && (await getNode(b.host_node))?.owner_member === member ? b.host_node : null;
+  const info: GuestInfo = { ...(guestOf(node.guest)?.logins ? { logins: guestOf(node.guest)!.logins } : {}), device, os, state: "preparing", reason: "starting", at: new Date().toISOString() };
+  const r = await itemsPool.query(`UPDATE org_node SET guest=$2::jsonb, host_node=$3, updated_at=now() WHERE id=$1 RETURNING *`, [id, JSON.stringify(info), host]);
+  return { node: r.rows[0] as OrgNode, token };
+}
+
+/** 앱의 상태 보고. 주인만 할 수 있다. */
+export async function reportGuest(member: string, id: string, b: Record<string, unknown>): Promise<void> {
+  const next = { ...parseGuestReport(b), at: new Date().toISOString() };
+  //  percent 는 준비 중일 때만 뜻이 있다. 지난 값을 지우고 새 값을 얹는다.
+  const r = await itemsPool.query(
+    `UPDATE org_node SET guest=(guest - 'percent') || $3::jsonb, updated_at=now() WHERE id=$1 AND owner_member=$2 AND guest IS NOT NULL`,
+    [id, member, JSON.stringify(next)]);
+  if (!r.rowCount) throw new HttpError(404, "등록하지 않은 기기입니다");
+}
+/** 붙어 있는 동안 알린 로그인 표를 남긴다. 꺼진 뒤에도 «로그인 필요» 를 바르게 말하기 위해서다. 자격은 싣지 않는다. */
+export async function rememberGuestLogins(id: string, logins: Record<string, boolean | null>): Promise<void> {
+  const known = Object.fromEntries(Object.entries(logins).filter(([, v]) => typeof v === "boolean"));
+  await itemsPool.query(`UPDATE org_node SET guest=jsonb_set(guest, '{logins}', $2::jsonb) WHERE id=$1 AND guest IS NOT NULL`, [id, JSON.stringify(known)]);
+}
+
+function tell(node: OrgNode, kind: "wake" | "harness", ai?: string): number {
+  const ts = Date.now();
+  return publishNotify({ ws: hereSlug(), member: node.owner_member }, { type: "device", kind, node: node.id, ...(ai ? { ai } : {}), key: `dv:${node.id}:${kind}:${ts}`, ts });
+}
+const waking = new Map<string, Promise<boolean>>();
+/** 앱에 깨워 달라고 하고 노드가 붙을 때까지 기다린다. 같은 게스트를 여러 번 불러도 한 번만 깨운다. */
+export function wakeGuest(node: OrgNode, timeoutMs: number = GUEST_WAKE_MS): Promise<boolean> {
+  const key = `${hereSlug()}:${node.id}`;
+  const had = waking.get(key);
+  if (had) return had;
+  const job = (async () => {
+    if (nodeOnline(node.id)) return true;
+    if (!guestWakeable(guestOf(node.guest)) || !tell(node, "wake")) return false;
+    const until = Date.now() + timeoutMs;
+    while (Date.now() < until) {
+      await new Promise((r) => setTimeout(r, 250));
+      if (nodeOnline(node.id)) return true;
+    }
+    return false;
+  })().finally(() => waking.delete(key));
+  waking.set(key, job);
+  return job;
+}
+/** 꺼 둔 게스트면 깨운다. 깨우지 못하면 까닭과 «중앙에서 시작할 수 있다» 를 함께 던진다. 게스트가 아니면 아무것도 하지 않는다. */
+export async function ensureGuestAwake(node: OrgNode | null | undefined): Promise<boolean> {
+  const guest = guestOf(node?.guest);
+  if (!node || !guest) return false;
+  if (nodeOnline(node.id) || await wakeGuest(node)) return true;
+  throw new HttpError(409, guestUnavailableText(guest), { body: { code: "guest-unavailable", state: guest.state, reason: guest.reason } });
+}
+/** 게스트에 AI 도구를 설치해 달라고 앱에 알린다. 설치는 앱이 사람의 동의를 받고 한다. */
+export const askGuestHarness = (node: OrgNode, ai: string): boolean => tell(node, "harness", ai) > 0;

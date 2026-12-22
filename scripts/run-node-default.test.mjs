@@ -340,4 +340,22 @@ for (const [f, why] of [["web/v2/views.ts", "홈"], ["web/v2/panes-parts.ts", "�
   eq(needsLoginAt([n("mac", { mine: true, online: true, harnesses: ["codex"], logins: { claude: false } })], "mac", want(false, "claude")), false, "L16d 그 PC 에 그 AI 가 안 깔렸다 → 로그인 문제가 아니다");
 }
 
+// ── G. 격리 실행 환경(#6707) — 같은 컴퓨터 안의 다른 자리 ─────────────────────
+{
+  const native = (o = {}) => n("mac", { mine: true, online: true, harnesses: ["claude", "shell"], connectedAt: 1, ...o });
+  const guest = (g = {}, o = {}) => n("guest-1", { name: "내 맥 (격리)", mine: true, online: true, harnesses: ["claude", "shell"], connectedAt: 9, guest: { state: "ready", asleep: false, ...g }, ...o });
+  const optOf = (node, w) => nodeOptions([node], w).find((o) => o.v === node.id);
+  eq(defaultNodeId([guest(), native()]), "mac", "G1 쓰던 컴퓨터가 있으면 격리 실행이 나중에 붙었어도 기본을 바꾸지 않는다");
+  eq(defaultNodeId([guest()]), "guest-1", "G2 격리 실행뿐이면 그것이 내 컴퓨터다");
+  eq(defaultNodeId([guest(), native({ online: false })]), "guest-1", "G3 쓰던 컴퓨터가 꺼져 있으면 격리 실행");
+  eq(defaultNodeId([guest(), n("box", { shared: true, mine: false, online: true, connectedAt: 99 })]), "guest-1", "G4 남의 공유 컴퓨터보다 내 격리 실행이 먼저");
+  ok(/쉬는 중/.test(optOf(guest({ state: "idle", asleep: true })).t) && optOf(guest({ state: "idle", asleep: true })).off === false, "G5 꺼 둔 격리 실행은 고를 수 있고 그렇다고 말한다");
+  for (const [state, text] of [["preparing", "준비 중"], ["needs-consent", "준비 필요"], ["needs-reboot", "재시작 필요"], ["unsupported", "쓸 수 없음"], ["off", "지금 꺼짐"]]) {
+    const o = optOf(guest({ state }, { online: false }));
+    ok(o.t.includes(text) && o.off === true, `G6 ${state} 는 고를 수 없고 까닭을 말한다`);
+    eq(resolveNodeChoice([guest({ state }, { online: false })], "guest-1").id, "", `G7 ${state} 인 자리를 골라 두었어도 중앙에서 열린다`);
+  }
+  ok(/로그인 필요/.test(optOf(guest({ state: "idle", asleep: true }, { logins: { claude: false } }), { ai: "claude", central: true }).t), "G8 꺼져 있어도 로그인이 없으면 그것을 먼저 말한다");
+}
+
 console.log(`\n${pass} assertions passed`);

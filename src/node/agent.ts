@@ -9,6 +9,7 @@ import "./workspace-env.js";   // 세션 모듈이 홈과 소켓을 고정하기
 import { codexUpdater } from "./codex-release.js";
 import { selectNodeCodex } from "../terminal/node-codex-bin.js";
 import { pcAiJobs, memberAiJobs, type Provider } from "./pc-ai.js";
+import { guestMember, guestLogins, launchGuestAi, dropGuestSeat, isGuestSeat, sweepGuestSeats } from "./guest-ai.js";   // #6707 고객 기기의 게스트 — 로그인 CLI 는 세션 컨테이너 안에서 돈다
 import { pcAccountIdentity } from "./ai-account-identity.js";
 import WebSocket from "ws";
 import os from "node:os";
@@ -370,7 +371,7 @@ async function runOp(op: string, args: Record<string, unknown>, pcAi: ReturnType
   switch (op) {
     case "setKeepAwake": return changeKeepAwake(args.mode);
     case "pcAi": return args.action === "identity" && (args.ai === "claude" || args.ai === "codex")
-      ? { identity: await pcAccountIdentity(args.ai, nodeChildEnv()) } : pcAi.handle(args);
+      ? { identity: guestMember() ? null : await pcAccountIdentity(args.ai, nodeChildEnv()) } : pcAi.handle(args);
     case "pcAiMember": return memberAi.handle(args);
     case "stageWorkerChunk": return workerBundleStages.stage(args);
     case "startWorker": {
@@ -670,7 +671,8 @@ function connect(): void {
       //   서버 부재(«확답으로 없음»)는 strict 여도 빈 배열이라, 세션이 정말 0개인 노드는 종전 그대로다.
       //  ⇒ 못 봤으면 **아무것도 올리지 않는다.** 스냅샷이 낡으면 게이트웨이가 스스로 소유를 되찾는다(fail-closed).
       //   이 레포가 반복해 못박은 «못 봤다 ≠ 없다» 교리(#835·#1251·#2154·#2544)의 이 자리 판이다.
-      const [rawSessions, res] = await Promise.all([listSessionsRaw({ strict: true }), sampleResources(sharedRoot().base)]);
+      const [allSessions, res] = await Promise.all([listSessionsRaw({ strict: true }), sampleResources(sharedRoot().base)]);
+      const rawSessions = guestMember() ? allSessions.filter((s) => !isGuestSeat(s)) : allSessions;
       //  #4135 — 목록 밖의 세션 토큰 파일(~/.lively/session-tokens)은 죽은 세션의 것이다 — 걷는다(best-effort).
       //   ⚠ 빈 목록으로는 걷지 않는다(sweepSessionTokenFiles 머리말 — tmux 가 잠깐 못 받은 판에 전부 지워졌다).
       //  #4931 — tmux 세대가 켜진 노드는 목록이 **세대별로** 빠질 수 있다(한 세대가 잠깐 연결을 거부하면 그 세대 세션만 빠지고 목록은
@@ -745,9 +747,10 @@ function connect(): void {
     } finally { harnessChecking = false; }
   };
 
+  const loginsOf = guestMember() ? guestLogins : detectLogins;
   //  #6237 — 깔린 AI 의 로그인을 잰다. AI 마다 다음에 잴 시각을 정한다(로그인 전: 처음 여덟 번 15초 · 그 뒤 1분 / 로그인됨: 5분).
   const measureLogins = async (keys: readonly string[]): Promise<Record<string, boolean | null>> => {
-    const { logins: got, slow } = await detectLogins(keys);
+    const { logins: got, slow } = await loginsOf(keys);
     const now = Date.now();
     for (const k of keys) {
       const v = Object.hasOwn(got, k) ? got[k] : null;
@@ -794,14 +797,14 @@ function connect(): void {
   const memberAi = memberAiJobs(() => reported, detectLogins, verifyInstalled);
   const pcAi = pcAiJobs(async (ai, action, current) => {
     if (!await verifyInstalled(ai, current, action === "install")) return false;
-    const { logins: got } = await detectLogins([ai]);
+    const { logins: got } = await loginsOf([ai]);
     if (!current() || ws.readyState !== WebSocket.OPEN) return false;
     loginRevision++;
     loginNext.delete(ai);
     loginsReported = mergeLogins(loginsReported, got, reported);
     ws.send(JSON.stringify({ t: "logins", logins: loginsReported } satisfies NodeToGwMsg));
     return action === "install" || got[ai] === (action === "login");
-  });
+  }, guestMember() ? launchGuestAi : undefined, guestMember() ? (ai) => void dropGuestSeat(ai) : undefined);
 
   const onLoginPoke = (cur: fs.Stats, prev: fs.Stats): void => {
     if (cur.mtimeMs === prev.mtimeMs) return;
@@ -1045,6 +1048,7 @@ for (const sig of ["SIGTERM", "SIGINT"] as const) {
 }
 
 logger.info({ gw: GW_URL, node: NODE_ID || "(token-derived)" }, "노드 에이전트 시작");
+if (guestMember()) void sweepGuestSeats(() => listSessionsRaw());   // #6707
 
 // ── tmux 세대 (#4931) — «새 세션은 어느 tmux 서버에» 를 정한다. ─────────────────────────────────────
 //  **첫 tmux 호출 전에** 정한다(아래 빈 서버 정리부터 세대 규칙을 탄다). 떠 있는 세션은 그 세션이 사는 서버에서 끝까지 다뤄지고
