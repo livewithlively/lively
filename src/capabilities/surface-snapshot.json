@@ -6915,6 +6915,16 @@
   "input_hash": "afec623137d6eaee"
  },
  {
+  "name": "conversation_agent",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/agent-runs/relay"
+  ],
+  "input_hash": "056fcd5f96efe444"
+ },
+ {
   "name": "session_agent_attach",
   "scope": "memory",
   "mcp": true,

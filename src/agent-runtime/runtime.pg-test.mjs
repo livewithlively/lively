@@ -90,7 +90,80 @@ const until = async (f) => { for (let i = 0; i < 200; i++) { if (await f()) retu
 /** 보내지 못한 사건을 여럿 쌓아 둔다. 그때까지 나간 수를 돌려준다. */
 const piled = async (w, id, conv) => { await lease(conv, 60); await w.done(id, "답"); await w.say("다음 일"); await itemsPool.query(`UPDATE org_agent_conversation SET deliver_lease = NULL WHERE id=$1`, [conv]); w.delayed.length = 0; return w.messenger.sent.length; };
 
+function peersWorld() {
+  const w = world();
+  w.policy.peers = async () => ["liv", "raon", "sales"].map(key => ({ key, name: key }));
+  const base = w.policy.resolvePolicy.bind(w.policy);
+  w.policy.resolvePolicy = async i => {
+    const result = await base(i);
+    if (result.ok && i.agentKey) {
+      result.policy.agent = { ...result.policy.agent, key: i.agentKey, name: i.agentKey, memberId: "agent-" + i.agentKey };
+      result.policy.identity = { kind: "agent", memberId: "agent-" + i.agentKey };
+    }
+    return result;
+  };
+  return w;
+}
+
 const T = {
+  async "H1 에이전트 사이의 인계는 새 실행으로 한 번만 하고 순환하지 않는다"() {
+    const w = peersWorld(), { runId } = await w.send("message", { text: "영업팀장 나와봐", assignedAgent: "raon" });
+    const self = await errOf(w.rt.relay(runId, "handoff", "raon")), denied = await errOf(w.rt.relay(runId, "handoff", "nobody"));
+    const results = await Promise.allSettled([1, 2].map(() => w.rt.relay(runId, "handoff", "sales")));
+    await w.done(runId, "비공개 초안");
+    const b = w.exec.started.at(-1), cycle = await errOf(w.rt.relay(b.runId, "handoff", "raon"));
+    await w.done(b.runId, "제가 영업팀장입니다.");
+    const runs = await w.runs();
+    return [!!self && !!denied && !!cycle && results.filter(r => r.status === "fulfilled").length === 1 && runs.length === 2 &&
+      runs[1].agent.key === "sales" && runs[1].requester_member === runs[0].requester_member && runs[1].conversation_id === runs[0].conversation_id &&
+      b.resumeRef === null && b.prompt.includes("영업팀장 나와봐") && !b.prompt.includes("비공개 초안") && w.last(b.runId).payload.text === "제가 영업팀장입니다.", runs.map(r => r.state)];
+  },
+  async "H2 자문은 초안도 결과도 따로 보내지 않고 첫 담당자가 이어서 답한다"() {
+    const w = peersWorld(), { runId } = await w.say("라온에게 물어보고 정리해줘");
+    await w.rt.relay(runId, "consult", "raon");
+    await w.done(runId, "준비", []);
+    const b = w.exec.started.at(-1), nested = await errOf(w.rt.relay(b.runId, "consult", "sales"));
+    await w.draft(b.runId, ["중간 의견"]);
+    await w.done(b.runId, "라온 의견 723");
+    const resumed = w.exec.started.at(-1);
+    await w.done(runId, "종합 의견");
+    return [!!nested && b.policy.agent.key === "raon" && !w.kinds(b.runId).length && resumed.runId === runId &&
+      resumed.prompt.includes("라온 의견 723") && w.last(runId).payload.text === "종합 의견", [w.kinds(b.runId), w.kinds(runId)]];
+  },
+  async "H3 자문 취소와 개인 답변의 공개 차단"() {
+    const w = peersWorld(), { runId } = await w.say("자문");
+    await w.rt.relay(runId, "consult", "sales"); await w.done(runId, "", []);
+    const child = w.exec.started.at(-1);
+    await w.send("cancel", {}, { targetRunId: runId });
+    await w.end(child.runId, { status: "cancelled", reason: null });
+    return [(await w.run(runId)).state === "cancelled" && !w.kinds(child.runId).length && w.exec.started.length === 2, w.kinds(runId)];
+  },
+  async "H4 자문 도중 결과가 요청자 전용으로 좁아지면 내용을 넘기지 않는다"() {
+    const w = peersWorld(), { runId } = await w.say("자문");
+    const base = w.policy.resolvePolicy;
+    w.policy.resolvePolicy = async i => {
+      const v = await base(i);
+      if (i.agentKey === "raon") v.policy.output = X.D1;
+      return v;
+    };
+    await w.rt.relay(runId, "consult", "raon"); await w.done(runId, "", []);
+    const child = w.exec.started.at(-1);
+    await w.done(child.runId, "개인 정보 831");
+    const next = w.exec.started.at(-1);
+    return [next.runId === runId && !next.prompt.includes("831") && next.prompt.includes("결과를 받을 수 없었습니다") && !w.kinds(child.runId).length, w.kinds(runId)];
+  },
+  async "H5 앞선 질문은 같은 요청자와 같은 대화에서만 인계한다"() {
+    const w = peersWorld();
+    const prior = await w.say("지표 2391은?");
+    await w.done(prior.runId, "첫 담당자의 답 945");
+    const other = await w.say("다른 사람의 질문 553", {actorRef: U2});
+    await w.done(other.runId, "다른 사람에게 준 답입니다.");
+    const { runId } = await w.say("그 질문을 라온에게 물어봐");
+    await w.rt.relay(runId, "consult", "raon");
+    await w.done(runId, "", []);
+    const next = w.exec.started.at(-1);
+    return [next.prompt.includes("2391") && !next.prompt.includes("553") && !next.prompt.includes("945"), next.policy.agent.key];
+  },
   // ── R 받기 ──
   async "R1 같은 이벤트를 두 번 보내면 실행은 하나 · 둘째는 duplicate 와 같은 번호"() {
     const w = world(); const a = await w.say("해 줘", { eventId: "same" }); const b = await w.say("해 줘", { eventId: "same" });

@@ -14,12 +14,14 @@
 
 export const CONTRACT_VERSION = 1;
 
+/** 실행 중 대화 상대가 다른 에이전트를 지정하거나 그 의견을 요청한다. */
+export const CONVERSATION_AGENT_TOOL = "conversation_agent";
 /** 도는 에이전트가 사람에게 고르기를 묻는 도구(capabilities/conversation-ask). */
 export const CONVERSATION_ASK_TOOL = "conversation_ask";
 /** 앱의 자격으로만 부르는 도구(capabilities/app-call) — 사람의 세션 도구 목록에는 싣지 않는다. */
 export const APP_ONLY_TOOLS: readonly string[] = Object.freeze(["app_call", "app_call_get"]) as readonly string[];
 /** 실행 토큰(도는 에이전트)에게만 뜻이 있는 도구 — 사람의 세션 도구 목록에는 싣지 않는다(boot/mcp-transport). access_request 는 신원 모듈의 «모자란 권한 청하기» 다. */
-export const RUN_ONLY_TOOLS: readonly string[] = Object.freeze([CONVERSATION_ASK_TOOL, "access_request"]) as readonly string[];
+export const RUN_ONLY_TOOLS: readonly string[] = Object.freeze([CONVERSATION_ASK_TOOL, CONVERSATION_AGENT_TOOL, "access_request"]) as readonly string[];
 
 // ── 사람과 자리 ─────────────────────────────────────────────────────────────────────────────
 
@@ -367,6 +369,8 @@ export interface ExecutionBinding { session: string; attempt: string }
 
 /** 신원과 승인(A)이 구현한다. verifiedActor 는 C 가 확인한 사람이고, 판정할 자격이 있는지는 A 가 그때의 권한으로 다시 본다. */
 export interface PolicyPort {
+  /** 원요청자가 이 대화에서 직접 요청할 수 있는 대상만. 실행 전에는 resolvePolicy 로 다시 검사한다. */
+  peers?(requester: Requester): Promise<Array<{ key: string; name: string }>>;
   /**
    * 구간을 띄우기 전마다, 그리고 답을 내보내기 직전에 같은 runId 로 다시 부른다. 요청자 · 에이전트 · 대화 · 자리가 처음과 다르면 거절한다.
    *  그 사이 읽은 자료 때문에 output 이 좁아질 수 있다. B 는 답을 내보내기 직전의 값을 쓴다.

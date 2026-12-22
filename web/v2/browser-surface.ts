@@ -30,7 +30,7 @@ export function hasBrowserSurface(): boolean {
 }
 
 /** 확장(애드온) 다리 — 데스크톱 안에서만 있다. 없으면 화면이 확장 UI 를 아예 안 그린다. */
-function extBridge(): ExtBridge | null {
+export function extBridge(): ExtBridge | null {
   const d = (window as any).livelyDesktop as DesktopBridge | undefined;
   return (d && d.browserExtensions) || null;
 }
@@ -251,10 +251,9 @@ export function browserSurface(opts: SurfaceOpts): { root: HTMLElement; destroy(
 // ── 확장(애드온) 팝오버 (#1829) ──
 //  ⚠ 여기서 파일 경로를 만들지 않는다 — `install()` 은 인자가 없고, 메인이 네이티브 선택창을 띄운다.
 //   페이지가 경로를 정할 수 있으면 이 화면의 XSS 한 방이 임의 파일을 확장으로 심는 통로가 된다.
-async function openExtensions(anchor: HTMLElement, ext: ExtBridge): Promise<void> {
+//  곁칸 [웹] 의 우클릭 메뉴도 이 창을 연다(#6690) — 웹 브라우저 앱이 앱 목록에서 빠져, 확장을 더하고 빼는 문은 그 메뉴다.
+export async function openExtensions(anchor: HTMLElement, ext: ExtBridge): Promise<void> {
   const body = el('div', { class: 'v2-bs-ext' });
-  const closePop = anchoredPopover(anchor, body);   // 반환값 = 닫기 함수
-
   const draw = async (): Promise<void> => {
     body.replaceChildren(el('p', { class: 'v2-bs-ext-h', text: '확장' }));
     let items: ExtItem[] = [];
@@ -276,7 +275,7 @@ async function openExtensions(anchor: HTMLElement, ext: ExtBridge): Promise<void
           onclick: async () => {
             const r = await ext.remove(it.id);
             if (!r.ok) { toast(r.error || '제거하지 못했습니다'); return; }
-            toast(it.name + ' 을(를) 제거했습니다. 다시 켜려면 브라우저를 새로 여세요.');
+            toast(it.name + ' 을(를) 제거했습니다. 열려 있는 페이지는 다시 불러오면 적용됩니다.');
             void draw();
           },
         })));
@@ -292,6 +291,6 @@ async function openExtensions(anchor: HTMLElement, ext: ExtBridge): Promise<void
       },
     }));
   };
-  void draw();
-  void closePop;   // 닫기는 바깥 클릭이 한다 — 핸들은 잡아만 둔다(팝오버 계약)
+  await draw();   // 먼저 채운다 — 빈 채로 띄우면 높이를 몰라 화면 아래쪽에서 단추가 창 밖으로 나간다
+  if (anchor.isConnected) anchoredPopover(anchor, body);   // 닫기는 바깥 클릭이 한다(팝오버 계약)
 }
