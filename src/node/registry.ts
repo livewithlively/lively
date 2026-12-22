@@ -15,7 +15,7 @@ import {
 } from "./protocol.js";
 import { authNodeTokenDetailed, getNode, touchNode, appendNodeLinkEvent, type OrgNode } from "./store.js";
 import { denialMessage, denialKey, shouldLogDenial, type NodeAuthOutcome } from "./auth-denial.js";   // #2161
-import { loadNodeStates, saveNodeState, sessionsDigest, shouldPersist } from "./node-state-store.js";
+import { clearNodeSessions, loadNodeStates, saveNodeState, sessionsDigest, shouldPersist } from "./node-state-store.js";
 import { beatRefreshes } from "./state-freshness.js";   // #2600 T2 d6 — 박동은 스냅샷이 있을 때만 나이를 되돌린다
 import { sharesGatewayTmux, hasSelfProbeCandidate, shouldMarkSelfNode, declaredSessionHost, nodeSnapshotSessions, nodeSnapshotVerdict, sessionHostVerdict, hostOwnedSnapshot, remoteNodeCoordinate, sessionHostTarget, selfNodeMessage, SELF_NODE_REASON, type SessionHostTargetWhy } from "./self-node.js";
 import { makeTmuxCallCensus, censusSite } from "../terminal/tmux-call-census.js";   // #2600 T2 d6 — 판정 계수(같은 세 칸: 슬러그·축·호출부)
@@ -76,9 +76,7 @@ interface NodeConn {
 interface NodeState { ts: number; sessions: SessionInfo[]; name: string; kind: string; owner: string; res: NodeResources | null;
   /** #2600 T2 — 선언된 세션 호스트인가. **상태와 함께 다닌다** — 면제가 «지금 연결돼 있나» 에 걸리면
    *  부팅 직후(연결 0) 판정에서 선언이 안 보여 sticky 오분류가 난다(node-state-store 의 같은 주석). */
-  sessionHost: boolean;
-  /** #6707 — 꺼진 것이 확실해 목록을 비웠다(endNodeSessions). 다시 붙어 목록을 보내면 새 상태가 이 표시를 지운다. */
-  ended?: boolean }
+  sessionHost: boolean }
 
 // ── 인메모리 맵의 **테넌트 스코프** (#2044) ─────────────────────────────────
 // 판정(나눠야 하는가·어느 스코프인가)은 순수 모듈 registry-scope.ts 가 소유한다 — 사연·불변식은 거기 머리말.
@@ -516,13 +514,18 @@ export function forgetNode(nodeId: string): void {
  *  보통 노드에는 쓰지 않는다. 연결이 끊긴 것만으로는 세션이 끝났는지 알 수 없다(#835).
  */
 export function endNodeSessions(nodeId: string): void {
-  const k = keyOf(nodeId);
+  const k = keyOf(nodeId), st = states.get(k);
   try { conns.get(k)?.ws.terminate(); } catch { /* 이미 닫혔다 */ }   // 가상 머신이 통째로 꺼져 닫힘을 알리지 못한 연결
-  const st = states.get(k);
-  if (!st || st.ended) return;
-  states.set(k, { ...st, sessions: [], ended: true });
+  if (st?.sessions.length) states.set(k, { ...st, sessions: [] });
   persisted.delete(k);
-  void saveNodeState(nodeId, [], st.res, st.ts).catch((err) => logger.warn({ err, node: nodeId }, "꺼진 노드의 스냅샷 정리 실패(비치명)"));
+  void clearNodeSessions(nodeId).catch((err) => logger.warn({ err, node: nodeId }, "꺼진 노드의 스냅샷 정리 실패(비치명)"));
+}
+/** 앱이 껐다고 알려 온 격리 실행인가. 서버가 다시 떠도 알 수 있게 적어 둔 상태를 본다. */
+async function nodeEnded(nodeId: string): Promise<boolean> {
+  if (!GUEST_NODE_RE.test(nodeId)) return false;
+  const { guestOf, guestStopped } = await import("./guest.js");
+  const g = guestOf((await getNode(nodeId).catch(() => undefined))?.guest);
+  return !!g && guestStopped(g);
 }
 
 // ── 게이트웨이 자신이 노드로도 등록된 경우(#2108) ──
@@ -818,7 +821,7 @@ export async function nodeRpc<T = unknown>(nodeId: string, op: NodeOp, args?: Re
  * @returns `true` 종료 확답 · `false` 살아 있음 확답 · `null` 판정 불가(노드 오프라인·무응답 — 죽음으로 접지 말 것)
  */
 export async function nodeSessionGone(nodeId: string, sessionId: string): Promise<boolean | null> {
-  if (!conns.has(keyOf(nodeId))) return states.get(keyOf(nodeId))?.ended ? true : null;   // 오프라인 — 물어볼 곳이 없다. 꺼졌다고 알려 온 노드만 확답이 있다(#6707)
+  if (!conns.has(keyOf(nodeId))) return await nodeEnded(nodeId) ? true : null;   // 오프라인 — 물어볼 곳이 없다. 꺼졌다고 알려 온 노드만 확답이 있다(#6707)
   const st = states.get(keyOf(nodeId));
   // 신선한 스냅샷에 있으면 그것만으로 살아있음 확답(RPC 아낌). 없을 때만 노드에 직접 묻는다.
   if (st && Date.now() - st.ts <= STATE_STALE_MS && st.sessions.some((s) => s.id === sessionId)) return false;
@@ -829,7 +832,7 @@ export async function nodeSessionGone(nodeId: string, sessionId: string): Promis
 export async function nodeCanAttach(nodeId: string, sessionId: string, viewer: string):
   Promise<{ ok: true } | { ok: false; code: number; reason: string }> {
   const conn = conns.get(keyOf(nodeId));
-  if (!conn) return states.get(keyOf(nodeId))?.ended ? { ok: false, code: 4410, reason: "session-gone" } : { ok: false, code: CLOSE_NODE_OFFLINE, reason: "node-offline" };
+  if (!conn) return await nodeEnded(nodeId) ? { ok: false, code: 4410, reason: "session-gone" } : { ok: false, code: CLOSE_NODE_OFFLINE, reason: "node-offline" };
   let st = states.get(keyOf(nodeId));
   if (!st || Date.now() - st.ts > STATE_STALE_MS) {
     try {
