@@ -1272,7 +1272,8 @@ test("깨진 블롭과 이동 응답은 받지 않고, 잠깐의 실패는 다�
 test("자리를 정해 주지 않으면 그 계정의 홈을 쓰고, 등록된 저장소는 공용 클론에서 되살린다",async t=>{
   // 게이트웨이가 그 사람의 계정이나 세션 컨테이너 안에서 돌릴 때의 모양이다.
   const w=await world(t), s=await central(t), a=await w.machine("a"), b=await w.machine("b"), home=join(w.dir,"집"), was=process.env.HOME; await w.worktree(a); await put(a.root,{"f":"내용"});
-  process.env.HOME=home; t.after(()=>{ process.env.HOME=was; });
+  // 이 파일의 시험은 한 프로세스에서 함께 돈다. 홈을 바꾸는 동안 다른 시험의 git이 이름을 잃지 않게 설정을 함께 둔다.
+  await mkdir(home,{recursive:true}); await copyTree(join(was!,".gitconfig"),join(home,".gitconfig")); process.env.HOME=home; t.after(()=>{ process.env.HOME=was; });
   const api={url:s.url,headers}, sent=await runPackJob({op:"push",root:a.root,...api,session:"box-1",origins:[plainOrigin(w.origin)]}); assert.equal(sent.ok,true,JSON.stringify(sent)); assert.ok(existsSync(join(home,".lively","exec","pack","box-1.json")));
   const none=await runPackJob({op:"pull",root:b.root,...api,session:"box-2",clones:{repo:{name:"app",url:join(w.dir,"없는 저장소")}}}); assert.deepEqual([none.code,none.path],["repo-access","repo"]);
   await put(home,{".lively/work-roots":"# 첫 줄은 설명이다\n"+join(home,"일")+"\n"});
