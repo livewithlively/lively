@@ -844,6 +844,8 @@ export interface CreateInput {
   //  «그 대화를 도는 세션» 으로 찾아져야 다시 부른 복원이 새로 만들지 않고 이리로 잇는다(routes.ts restore · restore-adopt.ts).
   //  resume(argv)과 따로 둔다: picker 로 뜨는 복원도 매핑은 승계한다(routes.ts carryConvMapping 과 같은 값).
   carryConv?: { convId: string; transcriptPath?: string | null };
+  /** #6704 — 옮겨 온 세션이다. 바깥에 쓰는 동작을 중앙에 적고 부른다(kit/hooks/effect-gate.mjs). 이동 드라이버만 싣는다. */
+  trackEffects?: boolean;
   // #6053 — **복원 전용**: 이어받는(resume) codex 대화의 기록 파일 경로(그 세션 행의 transcript_path — 훅이 보고한 값).
   //  여럿이 쓰는 컴퓨터가 세션을 구성원별 CODEX_HOME 으로 띄우게 된 뒤(#6355), 그 전에 만든 대화의 기록은 그 컴퓨터의 기본
   //  codex 홈(~/.codex)에 남아 `codex resume <id>` 가 못 찾았다. 노드가 이 경로를 근거로 그 기록을 구성원 홈에 **복사**해 둔다

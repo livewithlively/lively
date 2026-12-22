@@ -6,7 +6,7 @@ import { boxDriver, NO_FILES } from "../../dist/agent-runtime/box-driver.js";
 import { portableTransferBackend } from "../../dist/agent-runtime/portable-transfer.js";
 import { sha256, versionOf } from "../../dist/agent-runtime/transfer-artifacts.js";
 import { bindTransferBackend, cancelTransfer, placeStatus, recoverTransfers, requestTransfer, takeOver, transferAtBoundary } from "../../dist/agent-runtime/transfer-control.js";
-import { attemptCanWrite, departures, lastTransfer, movedRuns, transferJournal } from "../../dist/agent-runtime/turn-transfer-store.js";
+import { attemptCanWrite, beginSessionEffect, closeTurnEffects, departures, endSessionEffect, lastTransfer, movedRuns, replayedEffects, transferJournal } from "../../dist/agent-runtime/turn-transfer-store.js";
 import { grantLease, lastConfirmed, leaseOf, renewLeases } from "../../dist/agent-runtime/execution-lease.js";
 import { blobFor, manifestFor, openTicket, putBlob, saveManifest, TICKET_HEADER } from "../../dist/agent-runtime/transfer-files.js";
 import { currentWorkspaceId } from "../../dist/agent-runtime/ports.js";
@@ -287,6 +287,21 @@ const lost={
     w.pc.type(w.id,turn(w.conv,"윈도우에서","했다")); assert.equal(await w.driver.confirm(w.id),"confirmed");
     const settled=w.pc.alive(w.id).text; w.phases.idle=false; w.pc.online=false; await w.lease(-60_000);
     assert.equal(await takeOver(await leaseOf(w.id)),"started"); assert.equal(await w.stage(),"running"); assert.deepEqual(w.central.alive(w.id).text,settled);
+  },
+  "확정 뒤에 시작한 바깥 동작은 중앙이 이어받은 다음 확인 없이 되풀이되지 않는다":async()=>{
+    const w=await world({at:"mac"}), a=await w.driver.resolve(w.id), d=s=>sha256(s), op=(who,call,what,checked=false)=>beginSessionEffect(who,{call,digest:d(what),label:what,checked});
+    await grantLease(itemsPool,a);
+    assert.deepEqual(await op(a,"c1","확정 전에 보냄"),{go:true}); await closeTurnEffects(a); assert.equal(await w.driver.confirm(w.id),"confirmed");
+    assert.deepEqual(await op(a,"c2","끝낸 동작"),{go:true}); await endSessionEffect(a,"c2"); assert.deepEqual(await op(a,"c3","하던 동작"),{go:true}); assert.deepEqual(await op(a,"c3","하던 동작"),{go:true},"같은 호출의 재보고는 하나다");
+    w.phases.idle=false; w.mac.online=false; await w.lease(-60_000); assert.equal(await takeOver(await leaseOf(w.id)),"started"); assert.equal(await w.stage(),"running");
+    const b=await w.driver.resolve(w.id), move=(await lastTransfer(w.id)).id;
+    assert.deepEqual(await replayedEffects(move),[{label:"끝낸 동작",done:true},{label:"하던 동작",done:false}],"확정한 턴의 동작은 되감지 않았다");
+    assert.match((await w.inbox()).find(([,t])=>t.startsWith("[라이블리]"))[1],/끝낸 동작 \(끝남\)\n- 하던 동작 \(끝났는지 모름\)/);
+    assert.deepEqual(await op(a,"c9","원기기의 늦은 동작"),{go:false,moved:true},"거둔 시도는 새 동작을 시작하지 못한다");
+    const held=await op(b,"d1","하던 동작"); assert.deepEqual([held.go,held.done,held.label],[false,false,"하던 동작"]); assert.equal((await op(b,"d2","끝낸 동작")).done,true); assert.equal((await op(b,"d1","하던 동작")).go,false);
+    assert.deepEqual(await op(b,"d3","확정 전에 보냄"),{go:true},"확정한 동작을 다시 하는 것은 새 부탁이다");
+    assert.deepEqual(await op(b,"d4","하던 동작",true),{go:true}); assert.deepEqual(await op(b,"d5","하던 동작"),{go:true},"확인한 표시는 한 번으로 끝난다");
+    assert.deepEqual(await replayedEffects(move),[{label:"끝낸 동작",done:true}]);
   },
   "확정하는 사이 새 턴이 시작되면 그 판은 확정하지 않는다":async()=>{
     const w=await world({at:"mac"}), a=await w.driver.resolve(w.id); await grantLease(itemsPool,a);

@@ -5,7 +5,7 @@ import type { ExecutionBinding } from "./contract.js";
 import { currentWorkspaceId } from "./ports.js";
 import { samePlace, transfers, unfit, type Attempt, type Candidate, type Location, type MoveRequest, type TransferHost, type Transfer } from "./turn-transfer.js";
 import { HttpError } from "../http-error.js";
-import { attemptCanWrite, extendSeat, finishTransferSource, lastTransfer, moveNote, noteMove, pendingTransfers, transferFor, transferJournal } from "./turn-transfer-store.js";
+import { attemptCanWrite, extendSeat, finishTransferSource, lastTransfer, moveNote, noteMove, pendingTransfers, replayedEffects, transferFor, transferJournal } from "./turn-transfer-store.js";
 import { lastConfirmed, leaseOf, noteLease, overdueLeases, revokeLease, type LeaseRow } from "./execution-lease.js";
 import { movedText, recoveredText } from "./transfer-texts.js";
 import { logger } from "../log.js";
@@ -97,7 +97,8 @@ async function push(h:TransferBackend,id:string):Promise<string> {
   if (m && h.finished) {
     const [from,to]=await Promise.all([m.from.place,m.to.place].map(p=>h.placeName?.(p) ?? Promise.resolve(p.kind==="central"?"중앙 컴퓨터":p.id)));
     const confirmed=m.lost ? await lastConfirmed(m.from) : null;
-    await h.finished(m,o=>m.lost ? recoveredText({from,to,at:confirmed?.at??m.lost.at,replay:o.replay}) : movedText(m,{from,to}));
+    const effects=m.lost ? await replayedEffects(m.id) : [];
+    await h.finished(m,o=>m.lost ? recoveredText({from,to,at:confirmed?.at??m.lost.at,replay:o.replay,effects}) : movedText(m,{from,to}));
   }
   return result;
 }

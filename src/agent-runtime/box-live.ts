@@ -51,7 +51,7 @@ async function launch(r:BoxRow,to:{place:Location},conversation:string) {
     kind:normalizeSessionKind(s.kind),creationOrigin:s.creation_origin,label:s.label||r.id,labelSource:carriedSourceOf(s.label_source),
     rootKey:s.root_key||"shared",subpath:s.subpath||"",harness:s.harness,flags:s.flags,autoApprove:s.auto_approve,
     projectId:project.projectId,projectSrc:project.projectSrc,readOnly:s.read_only,incognito:s.incognito,
-    writeVis:s.write_vis??undefined,restrictRead:!!s.restrict_read,appId:s.app_id||undefined,resume:conversation,
+    writeVis:s.write_vis??undefined,restrictRead:!!s.restrict_read,appId:s.app_id||undefined,resume:conversation,trackEffects:true,
   } as CreateInput;
   if (to.place.kind==="central") return {user,input:{...input,invites:s.invites,carryConv:{convId:conversation,transcriptPath:null}} as CreateInput,invites:[]};
   const hostProfile=await isHostProfile(to.place.id,r.owner);

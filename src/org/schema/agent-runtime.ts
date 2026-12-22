@@ -37,6 +37,9 @@ export async function initAgentRuntime(pool: Pool): Promise<void> {
   await pool.query(`ALTER TABLE org_execution_effect ADD COLUMN IF NOT EXISTS intent_hash TEXT`);
   // #6704. 끊긴 시도에서 마지막 확정 지점 뒤에 시작한 동작. 되감은 대화가 같은 동작을 다시 시키면 이 표시로 막는다.
   await pool.query(`ALTER TABLE org_execution_effect ADD COLUMN IF NOT EXISTS replay_of TEXT`);
+  // 사람 세션의 도구 호출 번호와 사람이 읽을 이름. settled_at은 되풀이하기 전에 결과를 확인했다는 표시다.
+  await pool.query(`ALTER TABLE org_execution_effect ADD COLUMN IF NOT EXISTS call_id TEXT, ADD COLUMN IF NOT EXISTS label TEXT,
+    ADD COLUMN IF NOT EXISTS started_at TIMESTAMPTZ NOT NULL DEFAULT now(), ADD COLUMN IF NOT EXISTS settled_at TIMESTAMPTZ`);
 
   // #6704. 사람의 컴퓨터에서 도는 시도 하나의 임대. 그 컴퓨터가 스스로 갱신을 청한다.
   // 끝난 임대를 중앙이 거두면(revoked_at) 같은 시도는 다시 받지 못한다. 거두기와 갱신은 이 행 하나에서 순서가 정해진다.

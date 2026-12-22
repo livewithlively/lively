@@ -3,6 +3,7 @@ import { itemsPool, one, q } from "../db/client.js";
 import { logger } from "../log.js";
 import { getNode } from "../node/store.js";
 import { listCentralSessions, nodeOnline, nodeRpc, nodeSessionRow, nodeSupports, onNodeLease } from "../node/registry.js";
+import { redactString } from "../org/ingest/redact.js";
 import { currentTenant, withTenant } from "../org/tenant-context.js";
 import { boxes, boxRow } from "./box-live.js";
 import type { SessionInfo } from "../terminal/catalog.js";
@@ -12,7 +13,7 @@ import { portableTransferBackend } from "./portable-transfer.js";
 import { grantLease, lastConfirmed, leaseOf, noteLease, renewLeases, type LeaseRow } from "./execution-lease.js";
 import { LEASE_GRACE_MS, LEASE_MS } from "./lease-terms.js";
 import { bindTransferBackend, takeOver, takeOverOverdue, transferAtBoundary, type TransferBackend } from "./transfer-control.js";
-import { attemptCanWrite } from "./turn-transfer-store.js";
+import { attemptCanWrite, beginSessionEffect, closeTurnEffects, endSessionEffect, type EffectAnswer } from "./turn-transfer-store.js";
 import type { Attempt } from "./turn-transfer.js";
 
 let bound=false;
@@ -108,6 +109,7 @@ export async function onPhase(session:string,p:Phase):Promise<void> {
   const lease=a.place.kind==="node" ? await leaseOf(session) ?? await adopt(a) : null;
   if (lease && !lease.revoked && lease.attempt===a.attempt) await noteLease(session,a.attempt,{phase:p.phase,settled:settledTurn(p),phaseAt:Date.now(),waiting:null});
   if (!settledTurn(p)) return;
+  await closeTurnEffects(a);
   if (await transferAtBoundary({session})) return;
   if (!lease || confirming.has(session)) return;
   confirming.add(session);
@@ -159,6 +161,16 @@ export async function promptForLost(session:string):Promise<"started"|"soon"|"un
   const tenant=currentTenant();
   setTimeout(()=>{ const run=()=>void go().catch(()=>undefined); tenant ? withTenant(tenant,run) : run(); },left+500).unref();
   return "soon";
+}
+
+/** 하네스가 바깥에 쓰는 도구를 부르기 직전과 직후에 알린다. 이어받을 대상이 아닌 세션은 그대로 지나간다. */
+export async function sessionEffect(session:string,b:Record<string,unknown>):Promise<EffectAnswer> {
+  const a=await boxes.resolve(session), call=typeof b.call==="string" ? b.call.slice(0,200) : "";
+  if (!a || !call) return {go:true};
+  if (b.phase==="end") { await endSessionEffect(a,call); return {go:true}; }
+  if (typeof b.digest!=="string" || !/^[0-9a-f]{64}$/.test(b.digest)) return {go:true};
+  const label=redactString(String(b.label??"")).replace(/\s+/g," ").trim().slice(0,160);
+  return beginSessionEffect(a,{call,digest:b.digest,label,checked:b.checked===true});
 }
 
 /** 정비 한 판. 재기동으로 놓친 이동과 만료된 임대를 잇고, 노드로 간 세션에 남은 말을 전한다. */

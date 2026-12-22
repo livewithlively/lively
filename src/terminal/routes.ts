@@ -1944,6 +1944,14 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
     if (!v) throw new HttpError(404, "이 세션은 다른 컴퓨터로 옮길 수 없습니다. 대화를 시작하지 않았거나 본인 세션이 아닙니다.");
     res.json(v);
   }));
+  // #6704 — 바깥에 쓰는 도구를 부르기 직전(begin)과 직후(end)의 보고(kit/hooks/effect-gate.mjs). 중앙이 이어받은 뒤 같은 동작이 두 번 나가지 않게 한다.
+  app.post("/api/ui/terminal/sessions/:id/effect", auth, wrap(async (req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    const id = String(req.params.id), st = await getSessionState(id);
+    if (st && st.owner !== idOf(userOf(req))) throw new HttpError(403, "이 세션의 소유자만 보고할 수 있습니다");
+    const { sessionEffect } = await import("../agent-runtime/execution-watch.js");
+    res.json(await sessionEffect(id, (req.body ?? {}) as Record<string, unknown>));
+  }));
   // 같은 대화를 고른 컴퓨터로 옮긴다. 턴이 돌고 있으면 끝난 뒤에 옮긴다. 세션 번호는 그대로다.
   app.post("/api/ui/terminal/sessions/:id/place", auth, wrap(async (req, res) => {
     const id = String(req.params.id), me = idOf(userOf(req));

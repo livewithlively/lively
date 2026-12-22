@@ -12,9 +12,11 @@ export function movedText(m:Transfer,p:{from:string;to:string}):string|null {
 }
 
 /** 끊긴 자리에서 이어받은 경우. 확정 뒤의 일은 알 수 없으므로 되풀이하기 전에 확인하게 한다. */
-export function recoveredText(p:{from:string;to:string;at:number;replay:number}):string {
-  return `[라이블리] ${p.from}와(과) 연결이 끊겨 ${p.to}에서 이어갑니다. 대화와 파일은 ${at(p.at)}에 확정한 상태입니다.\n`+
-    `그 뒤에 ${p.from}에서 한 일은 여기에 없습니다. 보낸 메시지, 올린 커밋, 바깥에 만든 것은 이미 처리됐을 수 있습니다. `+
-    `같은 일을 다시 하기 전에 결과가 있는지 먼저 확인하고, 확인할 수 없으면 하지 말고 사용자에게 알려 주세요.`+
-    (p.replay ? "\n아래에 다시 전하는 말은 끊기기 전에 받았지만 처리 결과를 확인하지 못한 요청입니다." : "\n끊기기 전에 하던 일이 있으면 위 기록을 보고 이어서 진행해 주세요.");
+export function recoveredText(p:{from:string;to:string;at:number;replay:number;effects:readonly {label:string;done:boolean}[]}):string {
+  return `[라이블리] ${p.from}의 연결이 끊겨 ${p.to}에서 이어갑니다. 대화와 파일은 ${at(p.at)}에 확정한 상태입니다.\n`+
+    `그 뒤에 ${p.from}에서 한 일은 여기에 없습니다.`+
+    (p.effects.length ? `\n\n끊기기 전에 시작한 바깥 동작입니다. 같은 일을 다시 하기 전에 결과가 이미 있는지 확인하세요. 확인할 방법이 없으면 하지 말고 사용자에게 알려 주세요.\n`+
+      p.effects.map(e=>`- ${e.label} (${e.done?"끝남":"끝났는지 모름"})`).join("\n") :
+      " 보낸 메시지나 올린 커밋처럼 바깥에 이미 반영됐을 수 있는 일은 다시 하기 전에 결과를 확인하세요.")+
+    (p.replay ? "\n\n이어서 전하는 말은 끊기기 전에 받았지만 처리 결과를 확인하지 못한 요청입니다." : "\n\n끊기기 전에 하던 일이 있으면 위 기록을 보고 이어서 진행하세요.");
 }
