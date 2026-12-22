@@ -5,7 +5,7 @@
 //  이 표의 항목이 `native` 로 바뀌거나 빠진다(표가 곧 '아직 안 옮긴 것' 목록이다).
 //  ⚠ 노출은 클래식과 같은 규칙(navOn — ui_nav 로 끈 탭은 여기서도 안 보인다).
 import { el, featureOn, navOn, sv } from '../core.js';
-import { appShownBy, shadowedByNative } from '../lib/app-gate.js';   // #5827 — 줄이 설 수 있나 · 깔린 앱이 표의 줄과 같은 문인가(순수 판정)
+import { appShownBy, shadowedByNative, unlistedInstalled } from '../lib/app-gate.js';   // #5827 — 줄이 설 수 있나 · 깔린 앱이 표의 줄과 같은 문인가(순수 판정)
 import { shellPrefStore, shellPrefsPush } from './shell-prefs.js';   // #2460 — 최근 줄의 정본은 서버
 import { ICONS } from './icons.js';
 import { sessionTermUrl } from '../lib/session-open.js';   // #1820 — 세션 주소는 한 곳에서만 만든다
@@ -184,6 +184,7 @@ function installedDefOf(a: { id: string; title: string; hasUi: boolean; icon: Ap
 }
 /** 이 설치 앱이 지금 최근 줄 · 레일 최근 칸에 설 수 있나 — 앱 찾기가 앱으로 세우는 것만(만드는 중인 앱은 앱빌더 「만들던 앱」 에만 선다, #4878). */
 function installedRecentOk(a: SessionApp): boolean {
+  if (unlistedInstalled(a)) return false;   // #6690 앱 찾기에 안 서는 앱(웹 브라우저)은 최근 줄 · 레일에도 안 선다
   return installedRecentEligible({ id: a.id, hasUi: hasAppScreen(a), systemRoute: a.system?.route || null, visibility: a.visibility, studio: a.studio }, buildingNow(a));
 }
 /** 최근 줄에 설 수 있는 설치 앱(앱 표 뒤에 선다) — 받아 둔 행에서 **부를 때마다** 거른다. hasUi 는 installedRecentOk 가 이미 걸렀으니 참. */
@@ -444,7 +445,7 @@ export function openLaunchpad(): void {
     //   보통 AI 세션이 저장한 앱 · 앱빌더에서 고치는 중인 쓰던 앱은 그대로 선다.
     //  #5827 — 같은 문인지는 id 만이 아니라 정본 주소로도 본다(패키지 id 가 표의 키와 다른 앱 — 에이전트). system 이 없는 보통 앱은 id 가 표의 키와 같아도 가리지 않는다(lib/app-gate).
     const natives = APPS.filter((x) => x.kind === 'native');
-    const session: Tile[] = sApps.filter((a) => a.id !== 'ai-session' && !shadowedByNative(a, natives))
+    const session: Tile[] = sApps.filter((a) => !unlistedInstalled(a) && !shadowedByNative(a, natives))
       .filter((a) => !isAppInProgress(a, buildingNow(a)))
       .filter((a) => !q || a.title.toLowerCase().includes(q) || a.id.toLowerCase().includes(q))
       .sort((a, b) => rank(a.title) - rank(b.title)).map((a) => {
