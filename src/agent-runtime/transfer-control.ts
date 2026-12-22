@@ -32,6 +32,8 @@ export interface TransferBackend extends TransferHost {
   later?(run:()=>Promise<void>,ms:number):void;
   /** 화면에 보일 자리의 이름. */
   placeName?(p:Location):Promise<string>;
+  /** 지금 기본보다 늘려 쓰는 사양. 없거나 모르면 null이다. */
+  grown?(a:Attempt):Promise<{cpus?:number;memMb?:number}|null>;
   relayAvailable(a:Attempt,need:MoveRequest):Promise<boolean>;
   resizeAvailable(a:Attempt,need:MoveRequest):Promise<boolean>;
 }
@@ -147,7 +149,8 @@ export async function requestTransfer(session:string, run:string|undefined, owne
   }
   const previous=await transferFor(a);
   if (previous && previous.from.attempt===a.attempt) {
-    return isDeepStrictEqual(previous.request,need) ? publicPlan(previous) : {status:"already-planned"};
+    const {grown:_,...asked}=previous.request;
+    return isDeepStrictEqual(asked,need) ? publicPlan(previous) : {status:"already-planned"};
   }
   if (!await attemptCanWrite(a)) return {status:"unavailable"};
   // 2분 안에 같은 사유로 방금 떠난 컴퓨터를 다시 찾으면 자동 왕복을 막는다.
@@ -156,7 +159,9 @@ export async function requestTransfer(session:string, run:string|undefined, owne
       (!need.destination || samePlace(need.destination,previous.from.place))) return {status:"cooldown"};
   const status=await assessMove(a,need,h);
   if (status!=="move") return {status};
-  const move=await transfers(transferJournal(),h).plan(randomUUID(),randomUUID(),a,need);
+  // 늘려 쓰던 사양은 함께 간다(자원 규약 6절). 사양을 따로 청했으면 그것이 먼저다.
+  const grown=need.respec || need.cpus || need.memMb ? null : await h.grown?.(a).catch(()=>null);
+  const move=await transfers(transferJournal(),h).plan(randomUUID(),randomUUID(),a,{...need,...(grown?.cpus || grown?.memMb ? {grown} : {})});
   if (!move) return {status:"unavailable"};
   // 이미 턴이 끝나 있으면 다음 턴을 기다릴 까닭이 없다.
   if (!run) void carryOn(h,move).catch(e=>logger.warn({err:(e as Error).message,move:move.id},"세션 이동을 시작하지 못해 다음 정비로 미룬다"));
@@ -307,7 +312,7 @@ async function reroute(h:TransferBackend,id:string) {
  * 갱신이 끊긴 시도를 중앙이 이어받는다. 하던 일이 있을 때만 한다. 쉬던 세션은 그 컴퓨터가 돌아오면 그대로 이어지므로 표시만 남긴다.
  * force는 사람이 끊긴 세션에 말을 걸었거나 직접 이어받기를 고른 경우다.
  */
-export async function takeOver(l:LeaseRow,force=false):Promise<"started"|"idle"|"unconfirmed"|"unavailable"|"stale"> {
+export async function takeOver(l:LeaseRow,force=false):Promise<"started"|"idle"|"unconfirmed"|"login"|"unavailable"|"stale"> {
   const h=backend(currentWorkspaceId());
   if (!h) return "unavailable";
   const a=await h.resolve(l.run);
@@ -332,7 +337,12 @@ export async function takeOver(l:LeaseRow,force=false):Promise<"started"|"idle"|
     {reason:"node-lost",remaining:"끊긴 턴을 이어서 진행한다",tools:[],...to},
     {at:h.now(),leaseUntil:l.leaseUntil,confirmed:last.id,...(idle?{idle:true as const}:{})});
   const m=leaving && await plan({destination:open!.to.place,...(leaving.chosen?{chosen:true as const}:{})}) || await plan({destination:{kind:"central"}});
-  if (!m) { await noteLease(l.run,l.attempt,{waiting:"unavailable"}); return "unavailable"; }
+  if (!m) {
+    // 로그인하면 풀리는 것은 가려서 알린다. 로그인은 여기에 알려 오지 않으므로 가끔 다시 본다(overdueLeases).
+    const waiting=(await h.seats(a)).find(c=>c.place.kind==="central")?.blocked==="login" ? "login" as const : "unavailable" as const;
+    await noteLease(l.run,l.attempt,{waiting,waitingAt:h.now()});
+    return waiting;
+  }
   await noteLease(l.run,l.attempt,{waiting:null});
   logger.warn({session:l.run,node:l.node,move:m.id,confirmed:last.at},"노드가 끊겨 마지막 확정 지점에서 중앙이 이어받는다");
   await drive(h,m.id);

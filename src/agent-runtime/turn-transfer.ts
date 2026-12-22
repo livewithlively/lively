@@ -16,6 +16,8 @@ export interface MoveRequest {
   chosen?:true;
   /** 자리는 그대로 두고 사양만 바꾼다. 원본이 끝난 뒤 같은 자리에서 새 시도로 연다. */
   respec?:true;
+  /** 원본이 기본보다 늘려 쓰던 사양. 청한 것이 아니므로 받을 여유가 없는 자리에서는 버린다. */
+  grown?:{cpus?:number;memMb?:number};
 }
 export interface Candidate {
   workspace:string; place:Location; os:string; tools:readonly string[]; harnesses:readonly string[];
@@ -110,8 +112,8 @@ export function unfit(a:Attempt, q:MoveRequest, c:Candidate, back=false):Unfit|n
   if (q.destination && !samePlace(q.destination,c.place)) return "elsewhere";
   // 사양만 바꾸는 요청은 지금 자리만, 이동은 다른 자리만 본다. 원본이 이미 끝난 뒤에는 원래 자리로 돌아갈 수 있다.
   if (!back && samePlace(a.place,c.place)!==!!q.respec) return "here";
-  // 자리가 꽉 찼다는 것은 새로 앉을 때의 이야기다. 앉은 자리에서 사양만 바꾸는 것은 막지 않는다.
-  if (!c.online || c.blocked && !(q.respec && c.blocked==="memory")) return "offline";
+  // 꽉 찼거나 로그인이 없다는 것은 새로 앉을 때의 이야기다. 지금까지 돌던 자리에서 다시 여는 것은 막지 않는다. 되는지는 예약이 정한다.
+  if (!c.online || c.blocked && !(samePlace(a.place,c.place) && ["memory","login"].includes(c.blocked))) return "offline";
   if (!c.isolated && !(q.chosen && q.destination)) return "not-isolated";
   if (q.os && q.os!==c.os) return "os";
   if (!c.harnesses.includes(a.harness)) return "harness";
@@ -153,9 +155,12 @@ export function transfers(journal:TransferJournal, host:TransferHost) {
       if (unfit(from,request,candidate)) continue;
       const to:Attempt={...from,attempt:nextAttempt,place:candidate.place};
       if (!await host.allowed(from,to,request)) continue;
-      const seat=await host.reserve(to,request);
+      // 늘려 쓰던 사양까지 받는 자리면 그대로 잡고, 아니면 그 자리의 기본 사양으로 잡는다. 상한을 걸지 않는 자리에는 뜻이 없다.
+      const {grown,...plain}=request;
+      let taken:MoveRequest=grown && candidate.isolated ? request : plain, seat=await host.reserve(to,taken);
+      if (!seat && taken.grown) seat=await host.reserve(to,taken=plain);
       if (!seat) continue;
-      const move:Transfer={id,from,to,request,seat,stage:"reserved",created:host.now(),...(lost?{lost}:{})};
+      const move:Transfer={id,from,to,request:taken,seat,stage:"reserved",created:host.now(),...(lost?{lost}:{})};
       if (await permitted(move) && await journal.insert(move)) return move;
       // 중복 요청이 이미 같은 예약으로 기록된 경우에만 해제하지 않는다.
       const winner=await journal.load(id);
@@ -299,7 +304,7 @@ export function transfers(journal:TransferJournal, host:TransferHost) {
       if (await host.stop(m.to)!=="gone") return "waiting-stop";
     }
     // 어디서든 잇는 것이 먼저다. 바라던 사양은 이어진 다음 다시 청할 수 있다.
-    const {chosen:_chosen,respec:_respec,cpus:_cpus,memMb:_mem,requestMb:_request,...need}=m.request;
+    const {chosen:_chosen,respec:_respec,cpus:_cpus,memMb:_mem,requestMb:_request,grown:_grown,...need}=m.request;
     const request:MoveRequest={...need,destination,...(destination.kind==="node"?{chosen:true as const}:{})};
     const candidate=(await host.seats(m.from)).find(c=>!unfit(m.from,request,c,true));
     if (!candidate) return null;

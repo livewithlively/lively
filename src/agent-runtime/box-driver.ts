@@ -228,7 +228,7 @@ export function boxDriver(d:BoxDeps) {
   }
 
   // 같은 시도의 예약은 언제나 같은 조건으로 청한다. 다르면 자리가 거절한다.
-  const needOf=(q:MoveRequest)=>({cpus:q.cpus??0,memMb:q.memMb??0});
+  const needOf=(q:MoveRequest)=>({cpus:q.cpus??q.grown?.cpus??0,memMb:q.memMb??q.grown?.memMb??0});
   // 뜰 자리의 메모리를 미리 잡는다. 같은 시도로 다시 부르면 같은 번호를 주고 기한만 늘린다. 답의 시각은 그 컴퓨터의 것이다.
   const take=(to:Attempt,need:MoveRequest)=>d.seat(to.place)("reserve",{attempt:to.attempt,session:to.run,
     need:needOf(need),ttlMs:RESERVE_MS}).catch(()=>null);

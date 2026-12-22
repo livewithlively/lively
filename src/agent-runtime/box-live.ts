@@ -11,7 +11,8 @@ import { getSessionState, nodeSessionMapFor, setNodeSessionMap } from "../sessio
 import { normalizeSessionKind } from "../sessions/session-kind.js";
 import { carriedSourceOf } from "../sessions/session-label-source.js";
 import { restoreProjectRef } from "../terminal/restore-project.js";
-import { mintSessionHookToken, mintSessionMcpToken } from "../terminal/profiles.js";
+import { aiAccountStatus, mintSessionHookToken, mintSessionMcpToken } from "../terminal/profiles.js";
+import { inspectSeat } from "../capabilities/session-resources.js";
 import { forgetMintedTokens } from "../terminal/node-session-token-backfill.js";
 import { getProjectRow } from "../v6/project-store.js";
 import { gatewayUrl } from "../gateway-url.js";
@@ -46,6 +47,28 @@ const PLAIN_MB=1024;
 const room=(c:ExecCapabilities|null)=>c ? {availableCpus:c.available.cpus,availableMb:c.available.memMb,maxMb:c.memMb.maxPerSeat} : {availableCpus:ROOMY.cpus,availableMb:ROOMY.memMb};
 // 상한을 거는 자리만 막는다. 하네스가 바로 뜨는 컴퓨터의 여유는 보여 주기만 한다. 새 세션을 띄울 때도 막지 않는다.
 const full=(c:ExecCapabilities|null)=>!!c?.isolated && c.available.memMb<(c.defaults?.memMb ?? PLAIN_MB);
+
+// 셀프호스팅에서 서버의 환경 변수로 준 키. 세션이 그대로 물려받으므로 로그인 파일이 없어도 된다. 세션 컨테이너에는 전해지지 않는다.
+const ENV_KEYS:Record<string,readonly string[]>={claude:["ANTHROPIC_API_KEY","ANTHROPIC_AUTH_TOKEN","CLAUDE_CODE_OAUTH_TOKEN","CLAUDE_CODE_USE_BEDROCK","CLAUDE_CODE_USE_VERTEX"],codex:["OPENAI_API_KEY","CODEX_API_KEY"]};
+const LOGIN_MS=15_000, logins=new Map<string,{at:number;said:ReturnType<typeof aiAccountStatus>}>();
+/** 중앙에 이 사람의 AI 로그인이 있나. 없으면 이어도 답하지 못하고 «로그인하세요»에서 멈춘다. 잴 수 없으면 null이고 막지 않는다. */
+export async function centralLogin(owner:string,harness:string):Promise<boolean|null> {
+  if (!contained() && ENV_KEYS[harness]?.some(k=>process.env[k])) return true;
+  const key=currentWorkspaceId()+"|"+owner;
+  let known=logins.get(key);
+  if (!known || Date.now()-known.at>LOGIN_MS) {
+    if (logins.size>1_000) logins.clear();
+    logins.set(key,known={at:Date.now(),said:aiAccountStatus({userId:owner} as LivelyUser)});
+  }
+  return known.said.then(l=>l.find(x=>x.key===harness)?.loggedIn ?? null,()=>null);
+}
+/** 지금 기본보다 늘려 쓰는 사양. 상한이 없는 자리와 답하지 못한 자리는 null이다. */
+export async function grownSpec(a:{run:string;place:Location;identity:string}):Promise<{cpus?:number;memMb?:number}|null> {
+  const r=await inspectSeat({session:a.run,node:a.place.kind==="node" ? a.place.id : null,run:null},{userId:a.identity} as LivelyUser);
+  const base=r.base as {cpus?:number;memMb?:number}|undefined, more=(now:unknown,was:number|undefined)=>typeof now==="number" && was!==undefined && now>was ? now : undefined;
+  const cpus=more(r.cpus,base?.cpus), memMb=more(r.memMb,base?.memMb);
+  return cpus || memMb ? {...(cpus?{cpus}:{}),...(memMb?{memMb}:{})} : null;
+}
 
 export async function boxRow(id:string):Promise<BoxRow|null> {
   const s=await getSessionState(id);
@@ -84,14 +107,14 @@ async function candidates(a:{identity:string;harness:string;workspace:string}):P
   const movable=MOVABLE_HARNESSES.includes(a.harness);
   const base={workspace:a.workspace,tools:[] as string[]}, live=new Map(liveNodes().map(n=>[n.id,n]));
   const nodes=(await listNodes()).filter(n=>n.enabled && nodeOpenTo(n,a.identity) && !isSelfNode(n.id) && !n.session_host);
-  const [here,...there]=await Promise.all([capsOf({kind:"central"}),...nodes.map(async (n):Promise<Candidate>=>{
+  const [login,here,...there]=await Promise.all([movable ? centralLogin(a.identity,a.harness) : null,capsOf({kind:"central"}),...nodes.map(async (n):Promise<Candidate>=>{
     const place={kind:"node" as const,id:n.id}, online=live.get(n.id)?.online ?? false, list=nodeHarnessList(n.id)??[];
     const shut=!movable ? "harness-unsupported" : !online ? "offline" : !nodeReady(n.id) ? "connecting" : !nodeSupports(n.id,"exec") ? "update" :
       !list.includes(a.harness) ? "harness" : nodeLoginOf(n.id,a.harness)===false ? "login" : undefined;
     const c=shut ? null : await capsOf(place), blocked=shut ?? (full(c) ? "memory" : undefined);
     return {...base,...room(c),place,os:n.platform??"linux",harnesses:list,online,isolated:c?.isolated ?? false,...(blocked?{blocked}:{})};
   })]);
-  const blocked=!movable ? "harness-unsupported" : full(here) ? "memory" : undefined;
+  const blocked=!movable ? "harness-unsupported" : login===false ? "login" : full(here) ? "memory" : undefined;
   return [{...base,...room(here),place:{kind:"central"},os:process.platform==="darwin"?"darwin":"linux",harnesses:MOVABLE_HARNESSES,online:true,isolated:true,
     ...(blocked?{blocked}:{})},...there];
 }

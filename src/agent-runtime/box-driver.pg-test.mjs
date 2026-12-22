@@ -104,12 +104,12 @@ async function world(o={}) {
   if (here===mac) await sql("UPDATE org_session_state SET node_id='pgt-mac' WHERE id=$1",[id]);
   here.sessions.set(id,{attempt:null,text,side:[],sideBytes:new Map()}); here.homes.set(id,text);
   if (!o.with) here.disk.set("notes.md","첫 판");
-  const delivered=[], phases=o.with?.phases ?? {idle:true}, deny=new Set();
+  const delivered=[], phases=o.with?.phases ?? {idle:true}, deny=new Set(), blocked={}, grown={};
   const driver=boxDriver({
     now:Date.now, seat:p=>seatCall(at(p).call), online:p=>at(p).online, sleep:async()=>{},
     row:async sid=>{ const r=await one(itemsPool,`SELECT id,owner,harness,node_id,claude_session_id AS conversation,transcript_path,project_id,root_key,subpath,dir,kind,incognito,
       exited_at IS NOT NULL AS exited,superseded_by IS NOT NULL AS superseded FROM org_session_state WHERE id=$1`,[sid]); return r?{...r,project_id:r.project_id===null?null:Number(r.project_id),folder:r.subpath||null}:null; },
-    candidates:async a=>all.map(c=>({workspace:a.workspace,place:c.place,os:"linux",tools:[],harnesses:["claude"],online:c.online,isolated:c===central,availableCpus:8,availableMb:8192})),
+    candidates:async a=>all.map(c=>({workspace:a.workspace,place:c.place,os:"linux",tools:[],harnesses:["claude"],online:c.online,isolated:c===central || c.isolated===true,availableCpus:8,availableMb:8192,...(blocked[c.name]?{blocked:blocked[c.name]}:{})})),
     allowed:async(a,b)=>!deny.has(at(b.place).name),
     launch:async(row,to)=>({user:{userId:row.owner},input:{rootKey:row.root_key,subpath:row.subpath,preissued:{id:row.id}},invites:[]}),
     hostProfile:async()=>undefined, repos:async()=>({}), origins:async()=>[], filesWay:async(_p,ticket)=>({ticket}),
@@ -117,13 +117,13 @@ async function world(o={}) {
     arrived:async(m,row,dir)=>{ await sql("UPDATE org_session_state SET node_id=$2,dir=$3 WHERE id=$1",[row.id,m.to.place.id??null,dir]); },
     arriving:(p,sid)=>{ assert.ok(!at(p).alive(sid),"띄우기 전에 알린다"); }, departed:()=>{}, deliver:(sid,p)=>delivered.push([sid,at(p).name]),
   });
-  const backend={...portableTransferBackend(driver),idle:async()=>phases.idle,pendingWork:async()=>!phases.idle,placeName:async p=>at(p).name};
+  const backend={...portableTransferBackend(driver),idle:async()=>phases.idle,pendingWork:async()=>!phases.idle,placeName:async p=>at(p).name,grown:async()=>grown.spec??null};
   bindTransferBackend(ws=>ws===currentWorkspaceId()?backend:null);
   const go=(c,extra={})=>requestTransfer(id,undefined,owner,{reason:"시험",remaining:"이어서",tools:[],chosen:true,destination:c.place,...extra});
   const until=async(ok,what)=>{ for(let i=0;i<200;i++){ if(await ok()) return; await new Promise(r=>setTimeout(r,25)); } const m=await lastTransfer(id); assert.fail("기다린 상태가 오지 않는다: "+what+" "+JSON.stringify([m?.stage,m?.note])); };
   const stage=async()=>(await lastTransfer(id))?.stage;
   const where=()=>all.filter(c=>c.alive(id)).map(c=>c.name);
-  return {id,conv,owner,central,mac,pc,all,driver,backend,phases,deny,delivered,go,until,stage,where,
+  return {id,conv,owner,central,mac,pc,all,driver,backend,phases,deny,blocked,grown,delivered,go,until,stage,where,
     row:()=>one(itemsPool,"SELECT node_id,dir FROM org_session_state WHERE id=$1",[id]),
     lease:ms=>sql("UPDATE org_execution_lease SET lease_until=now()+make_interval(secs=>$2) WHERE run_ref=$1",[id,ms/1000]),
     logs:async()=>(await q(itemsPool,"SELECT node_id,bytes FROM session_log WHERE session_id=$1 ORDER BY node_id",[conv])).map(r=>[r.node_id,Number(r.bytes)]),
@@ -397,6 +397,31 @@ const cases={
     await requestRespec(v.id,undefined,v.owner,{memMb:2304,reason:"memory-in-use"}); await v.until(async()=>["starting","stopped"].includes(await v.stage()),"기동 실패"); assert.deepEqual(v.where(),[]);
     const id=(await lastTransfer(v.id)).id; await sql("UPDATE org_execution_transfer SET note=note||'{\"stuckAt\":1}' WHERE move_id=$1",[id]); await recoverTransfers(); await v.until(async()=>await v.stage()==="running","원래 사양");
     const m=await lastTransfer(v.id); assert.deepEqual([m.stage,m.to.place.kind,m.redirected,m.request.memMb],["running","central",id,undefined]); assert.deepEqual(v.where(),["central"]);
+  },
+  "늘려 쓰던 사양은 상한을 거는 자리로 함께 가고, 여유가 없으면 그 자리의 기본 사양으로 연다":async()=>{
+    // 원본의 기본값을 그대로 청하면 기본이 더 작은 자리에서는 늘린 세션이 된다. 늘린 몫이 없으면 0으로 청한다.
+    const w=await world({at:"mac"}), asks=[]; w.central.fail.reserve=(a,run)=>{ asks.push(a.need); return run(); };
+    await w.go(w.central); await w.until(async()=>await w.stage()==="running","중앙에서 재개"); assert.ok(asks.length && asks.every(n=>n.cpus===0 && n.memMb===0),JSON.stringify(asks));
+    for (const [room,want] of [[true,{cpus:0,memMb:3072}],[false,{cpus:0,memMb:0}]]) {
+      const x=await world({at:"mac"}), seen=[]; x.grown.spec={memMb:3072}; x.central.fail.reserve=(a,run)=>{ if (a.need.memMb && !room) return {ok:false,at:Date.now(),code:"capacity",reason:"node-memory"}; seen.push(a.need); return run(); };
+      const need={reason:"시험",remaining:"이어서",tools:[],chosen:true,destination:x.central.place}, r=await requestTransfer(x.id,undefined,x.owner,need); assert.equal(r.status,"reserved");
+      assert.ok(["reserved","running","unavailable"].includes((await requestTransfer(x.id,undefined,x.owner,need)).status),"같은 요청을 다시 보내도 다른 이동으로 보지 않는다");
+      await x.until(async()=>await x.stage()==="running","중앙에서 재개"); assert.ok(seen.every(n=>n.cpus===want.cpus && n.memMb===want.memMb),JSON.stringify([room,seen]));
+    }
+    // 하네스가 바로 뜨는 컴퓨터에는 걸 상한이 없다. 늘려 쓰던 양을 청해 자리가 없다고 막지 않는다.
+    const n=await world(), at=[]; n.grown.spec={cpus:2,memMb:3072}; n.mac.fail.reserve=(a,run)=>{ at.push(a.need); return run(); }; await n.go(n.mac); await n.until(async()=>await n.stage()==="running","맥에서 재개"); assert.ok(at.every(x=>x.cpus===0 && x.memMb===0),JSON.stringify(at));
+  },
+  "중앙에 로그인이 없으면 이어받지 않고 그 컴퓨터를 기다리며, 로그인하면 이어받는다":async()=>{
+    const w=await world({at:"mac"}); await w.driver.adoptable(w.id); const a=await w.driver.resolve(w.id); assert.ok(await grantLease(itemsPool,a)); assert.equal(await w.driver.confirm(w.id),"confirmed");
+    w.phases.idle=false; w.mac.online=false; await w.lease(-20_000); w.blocked.central="login";
+    assert.equal(await takeOver(await leaseOf(w.id)),"login"); const l=await leaseOf(w.id); assert.deepEqual([l.revoked,l.state.waiting],[false,"login"]); assert.ok(!(await overdueLeases()).some(x=>x.run===w.id),"로그인을 기다리는 세션을 정비마다 다시 보지 않는다");
+    // 그대로 돌아오면 원래 컴퓨터가 잇는다.
+    assert.ok((await renewLeases("pgt-mac",[{run:w.id,attempt:a.attempt}])).has(a.attempt)); assert.deepEqual(w.where(),["mac"]);
+    await w.lease(-20_000); await sql("UPDATE org_execution_lease SET state=state||jsonb_build_object('waitingAt',0) WHERE run_ref=$1",[w.id]); assert.ok((await overdueLeases()).some(x=>x.run===w.id),"가끔은 다시 본다");
+    delete w.blocked.central; assert.equal(await takeOver(await leaseOf(w.id)),"started"); await w.until(async()=>await w.stage()==="running","중앙에서 재개"); assert.ok(w.central.alive(w.id));
+    // 지금 도는 자리의 사양을 바꾸는 것은 로그인 파일이 보이지 않아도 막지 않는다. 이미 거기서 답하고 있다.
+    const c=await world(); c.blocked.central="login"; assert.equal((await requestRespec(c.id,undefined,c.owner,{memMb:2048,reason:"시험"})).status,"reserved"); await c.until(async()=>await c.stage()==="running","같은 자리에서 재개");
+    const s=await placeStatus(c.id,c.owner); assert.deepEqual(s.choices.map(x=>[x.name,x.why]).sort(),[["central","here"],["mac",null],["pc",null]]);
   },
   "중앙 자리는 자기 서버에 HTTP로 묻지 않고 같은 표와 저장소를 쓴다":async()=>{
     const w=await world(), a=await w.driver.resolve(w.id), dir=await mkdtemp(join(tmpdir(),"local-files-")), body=Buffer.from("내용"+w.id), sha=sha256(body);

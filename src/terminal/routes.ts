@@ -1958,6 +1958,7 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
   app.post("/api/ui/terminal/sessions/:id/place", auth, wrap(async (req, res) => {
     const id = String(req.params.id), me = idOf(userOf(req));
     const { node, beside } = (req.body ?? {}) as { node?: unknown; beside?: unknown };
+    const centralLogin = "중앙 컴퓨터에 AI 로그인이 없어 이어갈 수 없어요. 내 프로필의 «AI 계정 연결»에서 로그인한 뒤 다시 눌러 주세요.";
     const m = await import("../agent-runtime/transfer-control.js");
     //  양쪽에서 고친 파일이 있어 멈춘 이동을, 받는 쪽의 것은 두고 이 대화의 것은 새 폴더에 두기로 하고 잇는다.
     if (beside === true) {
@@ -1972,6 +1973,8 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
       const got = await (await import("../agent-runtime/execution-watch.js")).promptForLost(id);
       if (got === "started" || got === "soon") { res.json({ ok: true, status: got === "soon" ? "recovering" : "reserved" }); return; }
       throw new HttpError(409, got === "unconfirmed" ? "중앙 컴퓨터에 저장된 내용이 없어 이어갈 수 없어요. 그 컴퓨터가 다시 연결되면 이어져요."
+        : got === "login" ? centralLogin
+        : got === "unavailable" ? "지금은 중앙 컴퓨터에서 이어갈 수 없어요. 잠시 뒤 다시 해 주세요."
         : "이 세션의 파일은 그 컴퓨터에만 있어 중앙 컴퓨터에서 이어갈 수 없어요. 그 컴퓨터가 다시 연결되면 이어져요.", { body: { status: got } });
     }
     const pick = now.choices.find((c) => (c.place.kind === "node" ? c.place.id : "") === node);
@@ -1981,7 +1984,7 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
       update: "그 컴퓨터의 라이블리 앱을 업데이트해 주세요", harness: "그 컴퓨터에 이 세션의 AI가 없어요", login: "그 컴퓨터에서 AI에 로그인해 주세요",
       "harness-unsupported": "이 AI의 세션은 아직 컴퓨터를 바꿀 수 없어요", cpus: "그 컴퓨터의 CPU가 부족해요", memory: "그 컴퓨터의 메모리가 부족해요",
     };
-    if (!pick.fit) throw new HttpError(409, cannot[pick.why ?? ""] ?? "그 컴퓨터로는 바꿀 수 없어요", { body: { status: pick.why } });
+    if (!pick.fit) throw new HttpError(409, !node && pick.why === "login" ? centralLogin : cannot[pick.why ?? ""] ?? "그 컴퓨터로는 바꿀 수 없어요", { body: { status: pick.why } });
     const r = await m.requestTransfer(id, undefined, me, {
       reason: "사용자가 화면에서 컴퓨터를 골랐다", remaining: "이어서 진행한다", tools: [], chosen: true, destination: pick.place,
     });
