@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { inspectSession, versionOf } from "./transfer-artifacts.js";
+import { inspectSession, stoppedIn, versionOf } from "./transfer-artifacts.js";
 
 const id=randomUUID();
 const lines=(rows:unknown[])=>Buffer.from(rows.map(x=>JSON.stringify(x)+"\n").join(""));
@@ -54,4 +54,13 @@ test("코덱스: 턴의 시작과 끝이 맞고 도구가 모두 끝난 대화�
 
 test("값의 판은 속성의 순서를 가리지 않고 값의 차이는 가린다",()=>{
   assert.equal(versionOf({a:1,b:{c:2,d:[1,2]}}),versionOf({b:{d:[1,2],c:2},a:1})); assert.notEqual(versionOf({a:[1,2]}),versionOf({a:[2,1]}));
+});
+
+test("사람이 멈춘 자국은 원문에서 찾고, 그 뒤로 이어진 말이 있는지 가른다",()=>{
+  const user=(text:string,x={})=>({type:"user",message:{content:[{type:"text",text}]},...x}), say={type:"assistant",message:{content:[{type:"text",text:"했다"}]}}, event=(type:string)=>({type:"event_msg",payload:{type}});
+  const look=(harness:string,...rows:(object|string)[])=>{ const lines=rows.map(r=>typeof r==="string" ? r : JSON.stringify(r)), m=stoppedIn(harness,Buffer.from(lines.join("\n")+"\n")); return m && [lines.findIndex((_,i)=>Buffer.byteLength(lines.slice(0,i).map(l=>l+"\n").join(""))===m.at),m.end]; };
+  const stop=user("[Request interrupted by user for tool use]");
+  assert.equal(look("claude",user("해 줘"),say),null); assert.deepEqual(look("claude",'"앞이 잘린 줄"}',user("해 줘"),stop),[2,true]); assert.deepEqual(look("claude",stop,user("해 줘"),user("[Request interrupted by user]")),[2,true],"마지막 것을 본다");
+  assert.deepEqual(look("claude",user("해 줘"),stop,user("<command-name>/model</command-name>"),user("훅의 말",{isMeta:true}),{...say,isSidechain:true}),[1,true],"사람의 말이 아니다"); assert.deepEqual(look("claude",stop,user("다른 일")),[0,false]); assert.deepEqual(look("claude",stop,say),[0,false]);
+  assert.equal(look("claude",user("«[Request interrupted by user]» 라고 나와요")),null); assert.deepEqual(look("codex",event("task_started"),event("turn_aborted")),[1,true]); assert.deepEqual(look("codex",event("turn_aborted"),event("task_started")),[0,false]); assert.equal(look("codex",event("task_complete")),null);
 });

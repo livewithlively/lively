@@ -33,7 +33,9 @@ async function openSeat(a:Args,osUser:string,cwd:string,o:{limits?:SeatLimits;me
   if (!r.ok) throw Object.assign(Error("자리가 없습니다"),{code:"no-room"});
   const apps=await gatewayCapability("sessionAppFolders")?.listFor(session).catch(()=>undefined);
   const made=await ensureSessionContainerViaRelay(sessionEnsureArgv(slug),{sessionId:session,osUser,cwd,memMb:o.memMb,memRequestMb:o.memRequestMb,tmux:"inside",
-    attempt,seat:{reservation:r.reservation.id},...(apps?.length?{apps}:{})});
+    attempt,seat:{reservation:r.reservation.id},...(apps?.length?{apps}:{})})
+    // 띄우기 전에 오래 비어 있으면 브로커가 거둔다. 끝난 시도의 번호로는 다시 열지 못한다(lvly-cloud sessiontenure).
+    .catch((e:Error)=>{ throw /LVLY_SEAT_GONE/.test(e.message) ? Object.assign(Error("자리가 거둬졌습니다"),{code:"seat-gone"}) : e; });
   if (made.attempt!==attempt) throw Object.assign(Error("이 노드의 브로커가 자리 예약을 모르는 옛 판입니다"),{code:"old-broker"});
 }
 

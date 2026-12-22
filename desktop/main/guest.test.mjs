@@ -186,6 +186,13 @@ test("서버에 붙은 것을 확인한 뒤에만 ★ 준비됐다고 한다 · 
   const n = machine(), y = guestOn(n, { online: () => false }); await y.g.setAccount(KIM); assert.equal(await y.g.enable(), false);
   assert.deepEqual([y.g.state().state, y.g.state().reason], ["off", "server-unreachable"]); assert.ok(!y.reports.includes("ready")); assert.equal(n.vms.length, 0, "켜 둔 채로 남았다");
 });
+test("게스트가 뜬 뒤 서버에 묻는 말이 잠깐 막혀도 ★ 멀쩡한 게스트를 끄지 않고 다시 묻는다 · 거절이면 되풀이하지 않는다", async () => {
+  for (const [why, times] of [["The operation was aborted due to timeout", 3], [503, 2]]) {
+    const m = machine(); let left = times; const x = guestOn(m, { fail: (_m, path) => (path.endsWith("/guest") && path !== "/api/ui/nodes/guest" && m.boots && left > 0 ? (left--, typeof why === "number" ? why : Error(why)) : 0) });
+    await x.g.setAccount(KIM); assert.equal(await x.g.enable(), true, String(why)); assert.equal(left, 0); assert.equal(m.boots, 1, "게스트를 껐다 다시 켰다"); assert.ok(!m.ops().includes("끔")); assert.equal(x.reports.at(-1), "ready");
+  }
+  const n = machine(); let asked = 0; const y = guestOn(n, { fail: (_m, path) => (path.endsWith("/guest") && path !== "/api/ui/nodes/guest" && n.boots ? (asked++, 404) : 0) }); await y.g.setAccount(KIM); assert.equal(await y.g.enable(), false); assert.ok(asked <= 3, `거절인데 ${asked}번 물었다`); assert.equal(n.vms.length, 0);
+});
 test("켜지 못한 까닭 — 받기 · 서버 · 그 밖을 가른다", () => {
   assert.equal(failureOf(Object.assign(Error("fetch failed"), { at: "download" })), "download-failed"); for (const e of ["agent-unavailable", "agent-offline", "no-network", "fetch failed"]) assert.equal(failureOf(Error(e)), "server-unreachable", e); assert.equal(failureOf(Object.assign(Error("점검 중입니다"), { status: 503 })), "server-unreachable");
   for (const e of ["start: no-ready", "실패"]) assert.equal(failureOf(Error(e)), "start-failed", e); assert.equal(failureOf(Object.assign(Error("거절"), { status: 409 })), "start-failed"); assert.deepEqual([0, 1, 2, 9].map(retryDelay), [30_000, 60_000, 120_000, 600_000]);
@@ -217,9 +224,9 @@ test("서버가 잠깐 답하지 않은 것을 ★ 새 판의 잘못으로 세�
   const next = { ...BODY, vmlinuz: Buffer.from("새 커널") };
   for (const [why, at] of [["The operation was aborted due to timeout", "/api/ui/nodes/guest"], ["net::ERR_INTERNET_DISCONNECTED", "/api/ui/nodes/guest"], ["fetch failed", "/api/ui/nodes/guest-1/guest"]]) {
     const m = machine(), a = await ready(m); await a.g.quit(); let down = false; const booted = () => m.log.filter((l) => l[0] === "켬").map((l) => /2026\.\d/.exec(l[1])[0]);
-    const b = guestOn(m, { dir: a.dir, release: release("2026.2-1", next), request: server(next), fail: (_, path, body) => down && path === at && (at.endsWith("guest-1/guest") ? body.state === "preparing" && m.boots > 1 : true) ? (down = false, Error(why)) : 0 });
+    const b = guestOn(m, { dir: a.dir, release: release("2026.2-1", next), request: server(next), fail: (_, path, body) => down && path === at && (at.endsWith("guest-1/guest") ? body.state === "preparing" && m.boots > 1 : true) ? (at.endsWith("guest-1/guest") || (down = false), Error(why)) : 0 });
     await b.g.setAccount(KIM); await until(() => existsSync(join(a.dir, "files", "2026.2-1", "release.json"))); m.take(); down = true;
-    assert.equal(await b.g.wake(), false, why); assert.deepEqual([b.g.state().state, b.g.state().reason], ["off", "server-unreachable"], why); assert.ok(!booted().includes("2026.1"), `${why}: 옛 판으로 돌아갔다`); assert.equal(m.vms.length, 0);
+    assert.equal(await b.g.wake(), false, why); assert.deepEqual([b.g.state().state, b.g.state().reason], ["off", "server-unreachable"], why); assert.ok(!booted().includes("2026.1"), `${why}: 옛 판으로 돌아갔다`); assert.equal(m.vms.length, 0); down = false;
     m.take(); b.pass(31_000); await b.g.tick(); await until(() => b.g.state().state === "ready"); assert.deepEqual(booted(), ["2026.2"], why); assert.equal(b.settings().bad, undefined); assert.equal(b.settings().good, "2026.2-1");
   }
 });
@@ -383,6 +390,12 @@ test("페이지가 준 값은 꼴을 본다", () => {
 test("확인 창 ★ 무엇을 얼마나 어디서 받는지 다 적는다 · 기본 단추는 [취소] · 폴더는 읽기가 앞", () => {
   const s = { bytes: 950e6, size: { memoryMb: 6144 }, harnesses: [{ id: "claude", name: "Claude Code", vendor: "Anthropic", bytes: 130e6 }, { id: "codex", name: "Codex", vendor: "OpenAI", bytes: 160e6 }] }, c = enableSpec({ state: s, harnesses: ["claude"], platform: "win32", autolaunch: false });
   assert.match(c.detail, /950MB[\s\S]*Anthropic[\s\S]*130MB[\s\S]*약관[\s\S]*6GB[\s\S]*함께 켭니다/); assert.doesNotMatch(c.detail, /Codex/); assert.equal(c.title, "라이블리"); assert.doesNotMatch(c.detail, /하이퍼바이저/); assert.match(enableSpec({ state: { ...s, reason: "platform-off" }, harnesses: [], platform: "win32", autolaunch: true }).detail, /하이퍼바이저[\s\S]*관리자 승인[\s\S]*다시 시작/); assert.equal(c.buttons[c.defaultId], "취소"); assert.equal(folderSpec("/a").buttons[folderSpec("/a").defaultId], "읽기만 허용");
+});
+test("준비할 때 받을 크기 ★ 같은 컴퓨터의 다른 계정이 이미 받아 두었으면 또 받는다고 하지 않는다 · 모두 지우면 다시 받는다", async () => {
+  const m = machine(), fresh = guestOn(m); await fresh.g.setAccount(KIM); assert.ok(fresh.g.state().bytes > 0);
+  const x = await ready(m); await x.g.setAccount(LEE); assert.equal(x.g.state().state, "needs-consent"); assert.equal(x.g.state().bytes, 0);
+  const said = (bytes) => enableSpec({ state: { ...x.g.state(), bytes }, harnesses: [], platform: "win32", autolaunch: true }).detail; assert.match(said(0), /이미 받아 둔/); assert.doesNotMatch(said(0), /내려받습니다/); assert.match(said(9e8), /900MB를 내려받습니다/);
+  await x.g.setAccount(KIM); await x.g.remove(); assert.ok(x.g.state().bytes > 0, "지웠는데 받아 두었다고 한다");
 });
 function app(m, o = {}) {
   const dir = tmp(), releaseFile = join(dir, "r.json"), source = join(dir, "runner"), asked = []; writeFileSync(releaseFile, JSON.stringify(releaseOf())); writeFileSync(source, "실행기"); const s = { auth: { gw: "https://acme.test", headers: { Cookie: "a=1" } }, member: "kim", yes: true, answer: 0, folder: "/Users/kim/일", auto: false, ...o };

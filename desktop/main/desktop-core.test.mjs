@@ -3370,6 +3370,19 @@ t("V5 업데이트 상태 문구 — reason 마다 다르고, '구조적 불가'
       assert.ok(reset.includes(k), `초기화에 ${k} 가 없다`);
     }
   });
+  await ta("★ 매인 곳이 정해지면 기다리던 재시도를 앞당기고, 답이 시작되지 않는 연결은 끊고 다시 붙는다 (#6707 — 그동안은 서버가 이 컴퓨터를 깨우지 못한다)", async () => {
+    const main = readFileSync(fileURLToPath(new URL("./main.mjs", import.meta.url)), "utf8"), take = (head) => { const at = main.indexOf(head); return main.slice(at, main.indexOf("\n}\n", at) + 2); };
+    const reset = (timer) => new Function("calls", "streamTimer", `let notifyGen = 0, notifySnapshot, personSeen, personSince, boundWs, notifyPrefsCache, streamCtl = null, streamTries = 4;
+      const NOTIFY_DEFAULTS = {}, streamSeen = new Set(), setTimeout = (f) => f(), clearTimeout = (x) => calls.push("지움 " + x), pollNotifications = () => calls.push("폴"), connectNotifyStream = () => calls.push("붙음 " + streamTries);
+      ${take("function resetNotifyBinding(")} resetNotifyBinding(); return [calls, streamTimer];`)([], timer);
+    assert.deepEqual(reset("예약"), [["폴", "지움 예약", "붙음 0"], null]); assert.deepEqual(reset(null), [["폴"], null], "이미 붙어 있거나 붙는 중인데 또 붙었다");
+    const connect = (fetch, openMs) => new Function("fetch", "STREAM_OPEN_MS", "seen", `let streamCtl = null, streamAlive = false, streamTries = 0, notifyGen = 0; const streamUrl = (g) => g, guest = null, streamSeen = new Set(), stableStream = () => false, parseSse = (b) => ({ events: [], rest: b }), notifyPrefs = () => ({}),
+      notifyConnection = async () => ({ gw: "https://gw", headers: {} }), scheduleStreamRetry = () => { seen.retry = Date.now(); }; ${take("async function connectNotifyStream(")} return connectNotifyStream().then(() => seen);`)(fetch, openMs, {});
+    const t0 = Date.now(), stuck = await connect((_u, o) => new Promise((_ok, no) => o.signal.addEventListener("abort", () => no(new Error("aborted")))), 40);
+    assert.ok(stuck.retry - t0 >= 35 && stuck.retry - t0 < 2000, "막힌 연결을 끊고 다시 예약하지 않았다");
+    let cut = null; await connect(async (_u, o) => ({ ok: true, body: { getReader: () => ({ read: async () => { await new Promise((ok) => setTimeout(ok, 120)); cut = o.signal.aborted; return { done: true }; } }) } }), 40);
+    assert.equal(cut, false, "잘 붙은 연결을 끊었다");
+  });
   t("A47 배선 — 옛 매인 곳으로 떠난 폴·스트림은 초기화 뒤에 상태를 되써 넣지 않는다(세대 가드, #4054)", () => {
     const main = readFileSync(fileURLToPath(new URL("./main.mjs", import.meta.url)), "utf8");
     const poll = main.slice(main.indexOf("async function pollNotifications("), main.indexOf("async function pollPersonFeed("));
