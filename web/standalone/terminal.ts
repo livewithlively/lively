@@ -1269,15 +1269,18 @@ export function parsePaneState(line) {
   for (const tok of String(line).trim().split(/\s+/)) { const i = tok.indexOf('='); if (i > 0) m[tok.slice(0, i)] = tok.slice(i + 1); }
   const num = (k) => { const n = parseInt(m[k], 10); return Number.isFinite(n) ? n : null; };
   const any = num('any'), btn = num('btn'), std = num('std'), sgr = num('sgr'), cx = num('cx'), cy = num('cy');
+  // psmux 의 any 는 «무엇이든 켜짐» 이다 — 1002 만 켜도 any=1 btn=1(3.4.0 실측). 그대로 쓰면 앱이 청하지 않은 이동 보고(1003)까지 켠다.
+  const any1003 = any === 1 && !(m.mux === 'psmux' && (btn === 1 || std === 1));
   return {
     alt: num('alt') === 1,
     mouseOn: any === 1 || btn === 1 || std === 1,   // 1003/1002/1000 중 하나라도 = tmux flag 상 마우스 리포트 요구
-    any: any === 1, btn: btn === 1, std: std === 1, sgr: sgr === 1,
+    any: any1003, btn: btn === 1, std: std === 1, sgr: sgr === 1,
     mux: m.mux || '',                               // 백엔드(tmux|psmux) — 서버가 알려주면 이게 답
     // 구 노드 번들엔 mux 토큰이 없다 → 지문으로 판별한다: psmux 는 마우스 flag 포맷변수를 구현하지 않아
     //  `any= btn= std= sgr=` 처럼 **전부 빈 값**으로 온다(실측). tmux 는 0/1 을 준다.
     flagsMissing: any === null && btn === null && std === null && sgr === null,
     codexLaunch: num('codex_launch') === 1,          // psmux pane을 Codex 실행 파일이 직접 시작했는지
+    appLaunch: num('shell_launch') === 0,            // psmux pane을 셸이 아닌 앱이 직접 시작했는지 — 값이 없으면(구 노드 번들) 모르는 것이라 false
     cmd: m.cmd || '',                               // foreground 프로세스 — flag 가 stale 인지 가리는 단서(paneMouseMode)
     cx, cy, hasCursor: cx !== null && cy !== null,
   };
@@ -1298,20 +1301,34 @@ export function parsePaneState(line) {
 //  `cmd=claude`) → 종전 판정은 '없음'을 '꺼짐'으로 읽어 'none' → applyPaneState 가 살아있는 앱의 트래킹을 껐다
 //  → alt-screen 에서 xterm 이 휠을 화살표로 폴백. 앱이 다시 그리며(넛지) 1003h 를 재발행할 때까지 몇 초.
 //  psmux 상태블록은 마우스에 관해 **정보가 없다** — 그때의 진실은 xterm 이 스트림에서 스스로 추적한 모드뿐이다.
+//
+// ⚠ #6739 (2026-12-22 신고): "윈도우에서 연결이 지연되거나 끊길 때마다 휠이 ↑/↓ 로 입력된다". 위 두 규칙의 틈이었다.
+//  psmux 는 클로드가 도구를 실행하는 동안 포그라운드를 powershell 로 보고한다 → 다시 붙는 순간의 상태블록 하나에 '셸 = 앱 없음'
+//  으로 읽혀 살아있는 앱의 트래킹이 꺼졌다. psmux 는 다시 붙어도·다시 그려도 모드를 재발행하지 않고, 그 뒤의 상태블록은 'keep'
+//  이라 켜지도 못해 굳었다. 그래서 psmux 에선 ① 앱이 직접 시작한 창(appLaunch — 앱이 끝나면 창도 끝난다)의 셸 이름은 도구로
+//  보고 ② 켜짐은 믿어 되살린다(3.4.0 실측: 앱이 켜고 끄는 대로 따라온다). 꺼짐은 여전히 끄는 근거로 쓰지 않는다 — 3.3.7 의 빈 값과 못 가른다.
 export function paneMouseMode(st) {
   if (!st) return 'none';
   // Codex가 만든 전체 화면에서 psmux가 잠시 셸 도구를 보고해도 앱이 종료된 것은 아니다.
   if (st.mux === 'psmux' && st.alt && st.codexLaunch) return 'keep';
-  if (isShellCmd(st.cmd)) return 'none';              // 셸이 포그라운드 = 앱 없음. flag 유무와 무관(psmux 에서도 성립 — #1302 보호 유지)
-  if (!paneMouseKnown(st)) return 'keep';             // flag 를 못 주는 백엔드 — xterm 자체 추적을 건드리지 않는다
-  if (!(st.any || st.btn || st.std)) return 'none';
+  if (isShellCmd(st.cmd) && !appOwnsScreen(st)) return 'none';   // 셸이 포그라운드 = 앱 없음. flag 유무와 무관(psmux 에서도 성립 — #1302 보호 유지)
+  const on = st.any || st.btn || st.std;
+  if (!paneMouseKnown(st) && !(st.mux === 'psmux' && st.alt && on)) return 'keep';   // 말해주지 않은 것 — xterm 자체 추적을 건드리지 않는다
+  if (!on) return 'none';
   return st.any ? 'any' : st.btn ? 'drag' : 'vt200';  // 1003 > 1002 > 1000 (상위모드 우선)
+}
+/** psmux 창을 앱이 직접 시작했고 지금 전체 화면인가 — 그러면 앞쪽 명령이 무엇이든 그 화면은 앱의 것이다. 순수. */
+function appOwnsScreen(st) { return st.mux === 'psmux' && !!st.alt && !!st.appLaunch; }
+/** 앱은 마우스를 켜 뒀다는데 이 브라우저에는 꺼져 있을 때, 휠을 방향키로 바꾸지 말고 상태 답을 기다릴 창인가(#6739). 순수.
+ *  방향키는 클로드의 이전 프롬프트를 불러온다. 답이 오면 추적이 켜지거나(스크롤) 꺼짐으로 확인된다(종전 방향키 스크롤). */
+function wheelAwaitsMouse(st) {
+  const m = paneMouseMode(st);   // 답이 추적을 켤 창에서만 기다린다 — 'keep'(코덱스)에서 기다리면 휠이 영영 안 먹는다
+  return m !== 'none' && m !== 'keep' && appOwnsScreen(st);
 }
 /** 이 상태블록이 마우스 트래킹 모드를 **말해주는가** — 순수(전역 의존 없음).
  *  tmux 는 mouse_*_flag 를 0/1 로 준다 → 안다. psmux(Windows 노드)는 그 포맷변수를 구현하지 않아 **전부 빈 값**으로
- *  온다(실측 psmux 3.3.7: `alt=1 any= btn= std= sgr= cmd=claude`) → 모른다. 서버가 mux=psmux 라고 알려주면 flag 가
- *  0/1 로 와도 믿지 않는다 — ConPTY 가 앱 출력을 정규화하는 뒤에서 psmux 가 모드를 추적한다는 검증이 없고, 틀린 0 을
- *  믿으면 살아있는 앱의 마우스를 끄는 이 버그가 그대로 재발한다(그 검증이 생기면 이 게이트를 좁혀라).
+ *  온다(실측 psmux 3.3.7: `alt=1 any= btn= std= sgr= cmd=claude`) → 모른다. 서버가 mux=psmux 라고 알려주면 0 을 믿지
+ *  않는다 — 틀린 0 을 믿으면 살아있는 앱의 마우스를 끄는 이 버그가 그대로 재발한다. 1 은 paneMouseMode 가 따로 믿는다(#6739).
  *  구 노드 번들(mux 토큰 없음)은 '전부 빈 값' 지문으로 psmux 를 알아본다(captureSafeBackend 와 같은 축). */
 // ── 휠 폴백 래치 끊기 (#1943 후속) ─────────────────────────────────────────────
 // alt-screen 인데 클라 xterm 의 마우스 트래킹이 꺼져 있으면 xterm 은 휠을 ↑/↓ 키로 폴백한다(xterm 의 정상 설계).
@@ -3797,6 +3814,7 @@ export function setupWheel() {
       sendCodexPageScroll(n);
       return false;
     }
+    if (alt && wheelAwaitsMouse(lastKnownState)) return false;   // 상태를 되찾는 중(#6739) — 재질의는 휠 리스너(wheelResyncAction)가 한다
     if (alt) return true;                            // 마우스모드 아닌 alt 앱(옛 pager 등) → xterm 기본
     if (n) term.scrollLines(n);
     return false;
@@ -3840,6 +3858,12 @@ export function setupTouch() {
       sendInput(seq);
     } else if (codexInput === 'page') {
       sendCodexPageScroll(n);
+    } else if (alt && wheelAwaitsMouse(lastKnownState)) {
+      // 휠과 같다 — 마우스 상태를 되찾을 때까지 방향키로 바꾸지 않는다(#6739). 스와이프는 휠 리스너를 안 지나므로 여기서 묻는다.
+      if (Date.now() - lastMouseProbeAt >= WHEEL_RESYNC_GAP_MS && ws && ws.readyState === 1) {
+        lastMouseProbeAt = Date.now();
+        try { ws.send(JSON.stringify({ t: 'st' })); } catch (_) { /* noop */ }
+      }
     } else if (alt) {
       let seq = '';
       for (let i = 0; i < reps; i++) seq += n < 0 ? '\x1b[A' : '\x1b[B';

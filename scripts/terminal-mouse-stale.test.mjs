@@ -18,7 +18,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 // 배선(무엇이 무엇을 부르는가)만 소스 텍스트로 확인한다 — 판정이 맞아도 호출부가 빠지면 버그는 그대로다.
 const src = readFileSync(join(root, "web/standalone/terminal.ts"), "utf8");
 
-const { paneMouseMode, isMouseReport } = await importTerminalModule();
+const { paneMouseMode, isMouseReport, parsePaneState } = await importTerminalModule();
 assert.equal(typeof paneMouseMode, "function");
 assert.equal(typeof isMouseReport, "function");
 
@@ -55,6 +55,30 @@ eq(paneMouseMode(psm("powershell")), "none", "A18 psmux 라도 포그라운드�
 eq(paneMouseMode(psm("cmd.exe")), "none", "A19 Windows 셸(cmd.exe)도 셸");
 eq(paneMouseMode({ any: false, btn: false, std: false, sgr: false, flagsMissing: false, mux: "tmux", cmd: "2.1.222" }), "none",
   "A20 경계: tmux 가 flag 를 0 으로 **말해준** 것은 '꺼짐'이다 — 종전 동작 그대로(앱이 off 한 뒤 재접속 갭 보정, #1092)");
+// ── 표 A″. psmux 3.4.0 — 앱이 직접 시작한 창 (#6739, 2026-12-22 윈도우 노드 실측) ──
+//  클로드가 도구를 실행하는 동안 psmux 는 앞쪽 명령을 powershell 로 보고한다(`alt=1 any=1 sgr=1 cmd=powershell`).
+//  그때 연결이 끊겼다 붙으면 상태 응답 한 번에 살아있는 앱의 마우스가 꺼졌고, psmux 는 모드를 다시 보내지 않아 굳었다.
+const direct = (cmd, extra = {}) => psm(cmd, { flagsMissing: false, alt: true, any: true, sgr: true, mouseOn: true, appLaunch: true, ...extra });
+for (const cmd of ["powershell", "cmd.exe", "bash", "pwsh"])
+  eq(paneMouseMode(direct(cmd)), "any", `A21 앱이 직접 시작한 창은 도구(${cmd})가 앞에 보여도 앱이 살아 있다 → 켠 상태로 맞춘다`);
+eq(paneMouseMode(direct("claude")), "any", "A22 psmux 가 켜짐을 말해주면 잃어버린 모드를 되살린다('keep' 이면 한번 꺼진 휠이 안 풀린다)");
+eq(paneMouseMode(direct("node", { any: false, btn: true })), "drag", "A23 psmux 버튼 트래킹");
+eq(paneMouseMode(direct("powershell", { any: false, sgr: false, mouseOn: false })), "keep", "A24 꺼짐(0)은 끄는 근거로 쓰지 않는다 — 구 psmux 의 빈 값과 같은 취급");
+eq(paneMouseMode(direct("powershell", { flagsMissing: true, any: false, sgr: false, mouseOn: false })), "keep", "A25 flag 를 못 주는 구 psmux 라도 앱이 직접 시작한 창이면 끄지 않는다");
+eq(paneMouseMode(direct("powershell", { appLaunch: false })), "none", "A26 셸로 시작한 창의 셸은 앱이 죽은 자리일 수 있다 — 실측: 앱이 정리 없이 죽어도 alt=1 이 남는다(#1302 보호 유지)");
+eq(paneMouseMode(direct("powershell", { alt: false })), "none", "A27 일반 화면으로 돌아온 셸은 끈다");
+eq(paneMouseMode(direct("node", { alt: false })), "keep", "A28 일반 화면의 앱은 종전대로 건드리지 않는다");
+eq(paneMouseMode(direct("node", { appLaunch: false })), "any", "A29 셸에서 띄운 앱도 앞에 앱이 보이고 켜짐이면 되살린다");
+eq(paneMouseMode(direct("powershell", { codexLaunch: true })), "keep", "A30 코덱스 창은 종전 경로 그대로(#6418)");
+{
+  const line = (launch) => `__LTSTATE__ mux=psmux alt=1 any=1 btn=0 std=0 sgr=1 cx=0 cy=0 codex_launch=0${launch} cmd=powershell`;
+  eq(paneMouseMode(parsePaneState(line(" shell_launch=0"))), "any", "A31 상태 한 줄 → 판정: 앱이 직접 시작한 창");
+  eq(paneMouseMode(parsePaneState(line(" shell_launch=1"))), "none", "A32 상태 한 줄 → 판정: 셸로 시작한 창");
+  eq(paneMouseMode(parsePaneState(line(" shell_launch="))), "none", "A33 psmux 가 값을 못 주면 모르는 것 — 종전 판정");
+  eq(paneMouseMode(parsePaneState(line(""))), "none", "A34 구 노드 번들(항목 없음) — 종전 판정");
+  eq(paneMouseMode(parsePaneState(line(" shell_launch=0").replace("btn=0", "btn=1"))), "drag", "A35 psmux 는 1002 만 켜도 any=1 btn=1 을 준다 → 1003 까지 켜지 않는다");
+  eq(paneMouseMode(parsePaneState("__LTSTATE__ mux=tmux alt=1 any=1 btn=1 std=0 sgr=1 cx=0 cy=0 cmd=vim")), "any", "A36 tmux 해석은 종전 그대로");
+}
 
 // ── 표 B. 마우스 리포트 판별 ──
 eq(isMouseReport("\x1b[<35;70;12M"), true, "B1 SGR 누름/이동");
