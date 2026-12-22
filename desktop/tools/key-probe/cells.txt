@@ -21,6 +21,7 @@ frame-gone=If,hi,kq,Ix,ga,kx,gb,ky
 frame-gone-emul=If,hi,E1,Ix,ga,kx,gb,ky
 frame-gone-late=ga,kx,If,hi,Ix,ga,ky
 frame-gone-back=ga,If,hi,Ix,hs,kz,w900,ga,ky
+frame-gone-quick=ga,If,hi,Ix,hs,kz,ga,w900,ga,ky
 frame-gone-shell=If,hi,Ix,hs,kx,ky,kz
 frame-move=If,hi,Im,ga,kx
 frame-sandbox-gone=Is,hi,Ix,ga,kx

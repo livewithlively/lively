@@ -14,9 +14,11 @@
 //
 //  지킬 것
 //   · 사람이 치는 중(마지막 키 · 조합에서 TYPING_LULL_MS)이거나 한글을 조합 중이면 기다린다 — 초점을 옮기면 조합이 끊긴다.
+//   · 고르기 목록(select 등)이 펼쳐져 있으면 기다린다 — 초점을 잃으면 목록이 닫힌다.
 //   · 초점이 웹 칸이나 다른 액자에 있으면 아무것도 안 한다 — 그쪽이 초점 기록을 쥐고 있고, 옮기면 사람이 치던 글을 뺏는다.
 //   · window.focus() 를 쓰지 않는다 — 사람이 다른 앱을 쓰는 중이면 이 창이 앞으로 나올 수 있다. 요소의 focus 만 쓴다.
 //   · 이 오감은 앱의 다른 코드에 안 보이게 한다(창 blur 로 닫히는 메뉴 · 창 focus 로 «사람이 만졌다» 를 적는 자리가 있다).
+//    입력칸은 초점을 잃을 때 change 도 낸다 — 쓰다 만 값이 확정되지 않게 막아 두었다가, 사람이 정말 그 칸을 떠날 때 낸다.
 //    창에 난 focus · blur 는 캡처 여부와 관계없이 등록 순서로 불린다 — 그래서 부팅 맨 앞에서 건다(main.ts bootV2).
 import { TYPING_LULL_MS } from './browser-focus-guard.js';
 
@@ -29,6 +31,8 @@ export interface FrameFocusEnv {
   active: () => FocusSpot | null;
   now: () => number;
   later: (fn: () => void, ms: number) => void;
+  /** 이 요소의 고르기 목록이 펼쳐져 있나. */
+  picking: (el: FocusSpot) => boolean;
   /** 초점 프레임을 셸로 다시 알린다 — 끝나면 초점은 원래 자리다. */
   resync: () => void;
 }
@@ -55,7 +59,7 @@ export function createFrameFocus(env: FrameFocusEnv): FrameFocus {
     const a = env.active();
     if (a && HOLDS_DOC.has(String(a.tagName || '').toUpperCase())) { pending = false; return; }
     //  조합하던 칸이 초점을 잃었거나 사라졌으면 조합도 끝난 것이다(칸이 통째로 지워지면 compositionend 가 문서까지 안 온다).
-    const busy = (composingAt !== null && composingAt === a) || env.now() - lastKeyAt < TYPING_LULL_MS;
+    const busy = (composingAt !== null && composingAt === a) || env.now() - lastKeyAt < TYPING_LULL_MS || (a !== null && env.picking(a));
     if (!busy) { pending = false; env.resync(); return; }
     if (waiting) return;
     waiting = true;
@@ -69,6 +73,9 @@ export function createFrameFocus(env: FrameFocusEnv): FrameFocus {
   };
 }
 
+/** `:open` 을 모르는 판(크롬 133 앞)에서는 안 펼친 것으로 본다. */
+const isOpen = (el: Element): boolean => { try { return el.matches(':open'); } catch { return false; } };
+
 let installed = false;
 
 /** 이 창의 셸 문서에 건다 — 웹 칸을 띄울 수 있는 데스크톱 앱 창에서 한 번. */
@@ -80,6 +87,20 @@ export function installFrameFocus(): void {
   for (const ty of ['focus', 'blur', 'focusin', 'focusout']) {
     window.addEventListener(ty, (ev) => { if (quiet) ev.stopImmediatePropagation(); }, true);
   }
+  //  되맞추느라 난 change 는 막고 그 칸에 «빚» 으로 적는다. 크롬은 그때 값을 확정된 것으로 치므로, 사람이 더 고치지 않고 떠나면 다시 안 낸다 —
+  //   그래서 떠날 때(blur) · 한 줄 칸에서 Enter 를 칠 때 우리가 낸다. 더 고쳤으면 크롬이 스스로 낸다(그러면 빚은 없어진다).
+  let owed: EventTarget | null = null;
+  const pay = (at: EventTarget | null): void => {
+    if (!owed || at !== owed) return;
+    const el = owed;
+    owed = null;
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+  };
+  window.addEventListener('change', (ev) => {
+    if (quiet) { ev.stopImmediatePropagation(); owed = ev.target; } else if (ev.target === owed) owed = null;
+  }, true);
+  window.addEventListener('blur', (ev) => { if (!quiet) pay(ev.target); }, true);
+  window.addEventListener('keypress', (ev) => { if (ev.key === 'Enter' && ev.target instanceof HTMLInputElement) pay(ev.target); }, true);
 
   const resync = (): void => {
     const back = document.activeElement as HTMLElement | null;
@@ -90,9 +111,13 @@ export function installFrameFocus(): void {
     own = f;
     quiet = true;
     try {
-      //  모달 창이 떠 있으면 그 밖의 요소는 초점을 못 받는다 — 그 안에 세운다.
-      (Array.from(document.querySelectorAll('dialog:modal')).pop() ?? document.body).append(f);
-      f.focus({ preventScroll: true });
+      //  모달 창이 떠 있으면 그 밖의 요소는 초점을 못 받는다 — 맨 위 모달 안에 세운다. 여럿이면 어느 것이 맨 위인지 문서 순서로는 모르니 되는 곳을 찾는다.
+      const modals = Array.from(document.querySelectorAll('dialog:modal')).reverse();
+      for (const host of [...modals, document.body]) {
+        host.append(f);
+        f.focus({ preventScroll: true });
+        if (document.activeElement === f) break;
+      }
       if (back && back !== document.body && back.isConnected) back.focus({ preventScroll: true });
       if (document.activeElement === f) f.blur();
     } finally {
@@ -105,6 +130,7 @@ export function installFrameFocus(): void {
     active: () => document.activeElement,
     now: () => performance.now(),
     later: (fn, ms) => { window.setTimeout(fn, ms); },
+    picking: (el) => (el instanceof HTMLSelectElement || el instanceof HTMLInputElement) && isOpen(el),
     resync,
   });
   document.addEventListener('keydown', () => ff.typed(), true);
