@@ -4,19 +4,16 @@
 //   1) 앱에 «이 사람 · 이 워크스페이스는 암호 관리가 켜져 있다» 를 알린다(꺼져 있거나 모르면 앱은 묻지 않는다).
 //   2) 저장이 끝나면 앱이 준 서명 메타(값 없음)를 서버에 올린다 — AI 의 vault_list 에 그 로그인이 보이게.
 //   3) (#6211) 이 컴퓨터에 저장해 둔 로그인이 서버 목록에 없으면(컴퓨터가 연결 전이라 올리기가 막혔던 것) 컴퓨터를 연결하고 올린다 —
-//      앱을 켤 때 한 번 · 저장한 메타 올리기가 막힐 때. 종전엔 막힌 것을 조용히 삼켜, 그 컴퓨터에만 로그인이 있고 목록은 0개였다(vault-sync.ts 머리말).
-import { state, featureOn } from '../lib/state.js';
-import { currentWorkspace } from '../lib/net.js';
-import { toast } from '../core.js';
-import { registerLocalMeta, vaultBridge, type LocalMeta } from './vault-api.js';
-import { syncVaultMail } from './vault-pair.js';
-import { autosaveContext, type MeLike } from './vault-context.js';
-import { syncThisComputer } from './vault-sync.js';
+//      앱을 켤 때 한 번 · 저장한 메타 올리기가 막힐 때. 종전엔 막힌 것을 조용히 삼켜, 그 컴퓨터에만 로그인이 있고 목록은 0개였다(sync.ts 머리말).
+import { toast } from '@lively/ui';
+import { currentWorkspace, featureOn, state } from '@lively/shell';
+import { registerLocalMeta, vaultBridge } from './api.js';
+import { syncVaultMail } from './pair.js';
+import { autosaveContext, type MeLike } from './context.js';
+import { syncThisComputer } from './sync.js';
 
 let started = false;
 let lastKey = '';
-
-export { autosaveContext };
 
 export function startVaultAutosave(): void {
   const v = vaultBridge();
@@ -43,7 +40,7 @@ export function startVaultAutosave(): void {
   startMailLoop();
 }
 
-//  이 컴퓨터에 저장한 로그인을 서버 목록에 올린다(vault-sync.ts) — 겹쳐 부르면 한 번만. 못 올렸으면 한 번만 알린다(같은 앱 실행 안에서).
+//  이 컴퓨터에 저장한 로그인을 서버 목록에 올린다(sync.ts) — 겹쳐 부르면 한 번만. 못 올렸으면 한 번만 알린다(같은 앱 실행 안에서).
 let listing: Promise<void> | null = null;
 let toldStuck = false;
 const announceChanged = (): void => { window.dispatchEvent(new CustomEvent('lively:vault-changed')); };
@@ -63,7 +60,7 @@ function listThisComputer(member: string, afterSave: boolean): Promise<void> {
   return listing;
 }
 
-//  믿는 컴퓨터끼리의 동기화(다른 컴퓨터 승인 뒤 · web/v2/vault-pair.ts) — 앱이 켜져 있는 동안 20초마다 · 창에 돌아올 때.
+//  믿는 컴퓨터끼리의 동기화(다른 컴퓨터 승인 뒤 · pair.ts) — 앱이 켜져 있는 동안 20초마다 · 창에 돌아올 때.
 //   새 승인 요청(다른 컴퓨터가 «내 로그인 가져오기»)은 한 번만 알린다. 이 컴퓨터가 연결 안 됐거나 꺼진 워크스페이스면 5분 쉬었다 다시.
 const MAIL_EVERY_MS = 20_000;
 const MAIL_IDLE_MS = 5 * 60_000;
@@ -101,5 +98,3 @@ function startMailLoop(): void {
   mailTimer = window.setTimeout(() => { void tick(); }, 3000);
   window.addEventListener('focus', () => { void tick(); });
 }
-
-export type { LocalMeta };

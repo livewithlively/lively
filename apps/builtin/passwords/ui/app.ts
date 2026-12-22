@@ -2,7 +2,7 @@
 //  AI 는 이름만 보고 «넣어 줘» 를 부탁한다(vault_list · browser_fill_secret). 값은 연결한 컴퓨터의 열쇠로만 열린다(desktop/main/vault-device.mjs).
 //  개인 로그인(내 로그인)은 서버에 값을 두지 않는다(원준 2026-12-06 «우리 서버에 개인 비번 안오는 방식 · 너도 못봐야함») —
 //   저장 · 보기 · 고치기는 데스크톱 앱이 직접 띄우는 창에서 하고, 값은 그 컴퓨터의 키체인에만 있다(desktop/main/vault-local.mjs).
-//   이 화면은 그 로그인의 메타(이름 · 사이트 · 칸 종류 · 권한 · 어느 컴퓨터)만 보고, 앱이 서명한 메타를 서버에 올린다(vault-api.ts registerLocalMeta).
+//   이 화면은 그 로그인의 메타(이름 · 사이트 · 칸 종류 · 권한 · 어느 컴퓨터)만 보고, 앱이 서명한 메타를 서버에 올린다(api.ts registerLocalMeta).
 //   공유 그룹의 로그인만 종전대로 이 화면의 양식으로 서버에 저장한다(그룹 사람끼리 나눠 써야 해서).
 //   공유 그룹은 사람이 직접 만들고 이름 짓고 사람을 고른다(원준 2026-12-06 «누구 맘대로 근로팀 금고라고 돼있어?» — 조직 팀에서 저절로 생기지 않는다).
 //  말(2026-12-06 «금고라는 말도 어색한데?»): «금고» 는 쓰지 않는다 — Apple 암호 · 구글 비밀번호 관리자처럼 «내 로그인» · «공유 그룹».
@@ -16,16 +16,14 @@
 //  말: 칸 → 로그인 · 일회용 번호 씨앗 → 2단계 인증 키 · 기기 → 연결된 컴퓨터 · AI 규칙 → AI 사용 권한.
 //  ⚠ 모든 요청은 사람 문(apps/builtin/passwords/server/gate.ts)을 지난다 — 웹 로그인 세션이거나, 등록된 이 컴퓨터의 서명(x-lively-vault-sig)이 실린 것만.
 //   데스크톱 앱이면 화면이 메인에 서명을 받아 싣는다(vapi). 서명 열쇠는 메인 밖으로 나오지 않는다.
-import { api, el, featureOn, loadPeopleAvatars, personDisplayName, personFace, relTime, replaceKids, secretInput, toast } from '../core.js';
-import { confirmDialog, copyText } from '../ui-primitives.js';
-import { icon } from './icons.js';
-import { applyDesktopUpdate, desktopUpdateState } from '../desktop-update.js';
-import { connectState as connectStateOf, type ConnectAction, type ConnectState } from '../lib/vault-connect.js';
-import { localVault, registerLocalMeta, vaultBridge, vapi, type LocalSaveResult } from './vault-api.js';
-import { syncThisComputer } from './vault-sync.js';   // #6211 — 연결 전 컴퓨터에 저장된 로그인을 올린다
-import { friendlyVaultError, isTokenLoginRefusal } from '../lib/vault-sync-plan.js';
+import { confirmDialog, copyText, el, icon, relTime, replaceKids, secretInput, toast } from '@lively/ui';
+import { api, applyDesktopUpdate, desktopUpdateState, featureOn, loadPeopleAvatars, personDisplayName, personFace } from '@lively/shell';
+import { connectState as connectStateOf, type ConnectAction, type ConnectState } from './connect.js';
+import { localVault, registerLocalMeta, vaultBridge, vapi, type LocalSaveResult } from './api.js';   // 사람 문 요청 · 데스크톱 앱 다리(browserVault)
+import { syncThisComputer } from './sync.js';   // #6211 — 연결 전 컴퓨터에 저장된 로그인을 올린다
+import { friendlyVaultError, isTokenLoginRefusal } from './sync-plan.js';
 import { loginBridge, upgradeLoginButton } from './login-upgrade.js';   // #6238 토큰으로 열린 앱 → [계정으로 로그인]
-import { approveAsOld, canPair, declinePair, pairAsNew, type PairResult, type PairStep, type PairView } from './vault-pair.js';   // 다른 컴퓨터 승인 — 번호는 앱 창에만   // 사람 문 요청 · 데스크톱 앱 다리(browser-host 와 같이 쓴다)   // 이 컴퓨터 연결 상태 — 순수 판정   // 구 데스크톱 앱 — 받아 둔 새 버전으로 그 자리에서 바꾸기(#1838 발치 띠와 같은 길)
+import { approveAsOld, canPair, declinePair, pairAsNew, type PairResult, type PairStep, type PairView } from './pair.js';   // 다른 컴퓨터 승인 — 번호는 앱 창에만
 
 type Field = 'username' | 'password' | 'otp';
 type Policy = 'always' | 'ask' | 'never';
@@ -58,7 +56,7 @@ const REASON_LABEL: Record<string, string> = { policy_never: '«쓰지 않음» 
 /** 이 화면이 라이블리 데스크톱 앱 안인가 — 다리 객체가 있으면 앱이다(판이 낡아 browserVault 가 없어도). */
 const inDesktopApp = (): boolean => !!(window as unknown as { livelyDesktop?: unknown }).livelyDesktop;
 
-/** 이 컴퓨터를 AI 가 값을 넣을 곳으로 쓸 수 있나 — 판정은 lib/vault-connect(순수). 여기서는 화면의 사실만 모아 넘긴다. */
+/** 이 컴퓨터를 AI 가 값을 넣을 곳으로 쓸 수 있나 — 판정은 connect.ts(순수). 여기서는 화면의 사실만 모아 넘긴다. */
 function connectState(st: VState): ConnectState {
   return connectStateOf({ bridge: !!vaultBridge(), inDesktop: inDesktopApp(), thisDevice: !!st.this_device, active: st.devices.filter((d) => !d.revoked_at).length });
 }
@@ -86,7 +84,7 @@ function connectActionEl(st: VState, a: ConnectAction, side = false): HTMLElemen
   return null;
 }
 
-// ── 다른 컴퓨터 승인(#5918 · web/v2/vault-pair.ts) ──────────────────────────────────────────
+// ── 다른 컴퓨터 승인(#5918 · pair.ts) ──────────────────────────────────────────
 //  원준 2026-12-06 «다른 컴퓨터 접근 … 계정은 ㅇㅇ 코드 보고 확인 가능한 방식으로». 새 컴퓨터(B)가 부탁하면 원래 컴퓨터(A) 화면에
 //   «이 컴퓨터가 맞나요?» 가 뜨고, [네, 저예요] → A 앱 창에 번호 → B 앱 창에 그 번호 → 맞으면 A 의 내 로그인이 잠겨서 B 로 간다.
 //  화면은 진행만 보인다(번호 · 값은 앱 창에만). 한 번에 하나 — pairRun 이 있는 동안 다른 승인을 시작하지 않는다.
@@ -171,7 +169,7 @@ function pairPanel(st: VState): HTMLElement | null {
         : '이 데스크톱 앱은 다른 컴퓨터 승인이 들어가기 전 판입니다. 새 버전으로 다시 시작한 뒤 승인하세요.' })),
     canPair() ? el('div', { class: 'pw-pair-btns' }, yes, no) : updateAction(false));
 }
-//  다른 곳(앱의 주기 동기화 — vault-autosave.ts)에서 새 승인 요청 · 받은 바뀜을 알리면 화면을 새로 그린다(진행 중이 아닐 때만).
+//  다른 곳(앱의 주기 동기화 — autosave.ts)에서 새 승인 요청 · 받은 바뀜을 알리면 화면을 새로 그린다(진행 중이 아닐 때만).
 //  ⚠ «자리가 문서에 있나» 로 가르지 않는다 — 그 자리는 탭의 가운데 칸이라 다른 화면이 서 있어도 문서에 있다(oursNow 머리말).
 window.addEventListener('lively:vault-changed', () => { if (ctx && !pairRun && ctx.host.isConnected && oursNow(ctx.host)) reload(); });
 
@@ -247,7 +245,7 @@ async function syncLocal(st: VState): Promise<void> {
   const v = localVault();
   if (!v?.local) return;
   //  (#6211) 이 컴퓨터가 연결 전인데 이 컴퓨터에 저장해 둔 로그인이 있다 — 종전엔 여기서 멈춰, 그 로그인이 목록에 영영 안 올라갔다
-  //   (자동 묻기로 저장한 것). 컴퓨터를 연결하고 올린다(vault-sync.ts). 로그인이 없으면 아무것도 하지 않는다(연결은 사람이 단추로).
+  //   (자동 묻기로 저장한 것). 컴퓨터를 연결하고 올린다(sync.ts). 로그인이 없으면 아무것도 하지 않는다(연결은 사람이 단추로).
   if (!st.this_device) {
     const r = await syncThisComputer(st.me, st).catch((e) => ({ local: 0, uploaded: 0, connectedNow: false, connected: false, failed: 1, error: errMsg(e) }));
     if (r.connectedNow) toast(`이 컴퓨터를 연결했습니다${r.uploaded ? ` — 이 컴퓨터에 저장해 둔 로그인 ${r.uploaded}개를 목록에 올렸습니다` : ''}`);
@@ -329,6 +327,11 @@ export async function renderPasswords(host: HTMLElement): Promise<void> {
   void syncLocal(st);
 }
 let lastWanted: string | null = null;
+/** 이 자리를 떠난다 — 자리를 비워, 아직 돌아오지 않은 읽기가 떠난 뒤에 그리지 않게 한다(oursNow). */
+export function leavePasswords(host: HTMLElement): void {
+  if (ctx?.host === host) ctx = null;
+  host.replaceChildren();
+}
 
 /**
  * 그 자리(host)에 지금 서 있는 것이 **이 화면**인가 — 맨 위 요소가 이 화면의 뿌리(`.pw-app` — 불러오는 중 · 잠김 · 본 화면 모두 그 클래스다).
@@ -340,7 +343,7 @@ let lastWanted: string | null = null;
  *   다른 화면(가져오기)으로 간 뒤에도 그 자리는 문서에 그대로 있다. 그 상태에서 «목록이 바뀌었다»(lively:vault-changed — 웹 칸에서 로그인하고
  *   [저장]을 누르면 온다)가 오면 종전 판정(`document.contains(ctx.host)`)이 참이라 **지금 보고 있는 화면 자리에 암호 관리를 덮어 그렸다.**
  *   가져오기의 연결 창 · AI 브라우저가 통째로 사라졌고 주소는 #/connect 그대로였다. 암호 관리가 스스로 다시 그리는 길(이 신호 · 저장 뒤 ·
- *   승인 뒤의 paint)은 모두 이 판정을 지난다. 셸이 주소로 불러 그리는 길(renderPasswords 를 main.ts 가 부를 때)은 먼저 자리를 우리 것으로 만든다.
+ *   승인 뒤의 paint)은 모두 이 판정을 지난다. 셸이 주소로 불러 그리는 길(main.ts 의 mount)은 먼저 자리를 우리 것으로 만든다.
  */
 function oursNow(host: HTMLElement): boolean {
   const top = host.firstElementChild;
