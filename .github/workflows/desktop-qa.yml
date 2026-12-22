@@ -28,6 +28,10 @@ on:
         description: "빌드할 브랜치 · 태그 · 커밋"
         type: string
         default: main
+      publish:
+        description: "사전 릴리스 desktop-qa 를 이 판으로 덮는다. 끄면 이 실행의 아티팩트로만 남긴다(작업 브랜치를 혼자 시험할 때)"
+        type: boolean
+        default: true
   workflow_call:
     inputs:
       ref:
@@ -112,6 +116,8 @@ jobs:
           fi
 
       # ── mac — release-desktop.yml 「빌드 (mac)」과 같은 절차(빈 시크릿 unset · .p8 내용 → 파일 · 인증서 없으면 ad-hoc 재봉인) ──
+      - uses: ./.github/actions/guest-runner
+
       - name: 빌드 (mac)
         if: matrix.name == 'mac'
         working-directory: desktop
@@ -216,7 +222,13 @@ jobs:
           WIN_SIGN_PUBLISHER: "CN=라이블리, O=라이블리"
         run: |
           if [ -z "${AZURE_CLIENT_ID:-}" ]; then echo "win: 서명 자격 없음 — 무서명 번들이라 서명 검증을 건너뛴다"; exit 0; fi
-          node win-signing.mjs verify-files "release-qa/Lively-QA-Setup.exe" "release-qa/win-unpacked/Lively QA.exe"
+          node win-signing.mjs verify-files "release-qa/Lively-QA-Setup.exe" "release-qa/win-unpacked/Lively QA.exe" "release-qa/win-unpacked/resources/guest/lively-guest-win.exe"
+
+      # ★ 앱 안의 격리 실행기가 정말 돌고, 권한과 서명을 갖췄는지 본다(#6707).
+      - name: 격리 실행기 확인
+        shell: bash
+        working-directory: desktop
+        run: node guest-verify.mjs release-qa ${{ secrets.MAC_CSC_LINK != '' && '--signed' || '' }}
 
       # ★ 번들이 **정말 QA 채널로 뜨는지** 본다 — 채널 칸이 안 실렸거나 앱이 못 읽으면 조용히 운영 값으로 뜬다(이름만 QA 인 운영 앱).
       #  패키지된 실행 파일을 창 없이(ELECTRON_RUN_AS_NODE) 띄워 패키지 안의 모듈이 읽은 값을 빌드 설정과 대 본다(desktop/verify-qa-bundle.mjs).
@@ -242,6 +254,7 @@ jobs:
   # 두 OS 가 **다** 나왔을 때만 올린다 — 한쪽만 바꾸면 릴리스 노트의 커밋과 다른 파일이 섞인다.
   publish:
     needs: build
+    if: inputs.publish != false      # 운영 릴리스가 부를 때(workflow_call)는 이 칸이 없다 — 그때는 올린다
     runs-on: ubuntu-latest
     concurrency:
       group: desktop-qa-publish     # 굴러가는 릴리스 하나를 두 실행이 동시에 덮지 않게

@@ -36,6 +36,7 @@ import { sessionRuntimeMode } from "./session-runtime-mode.js"; // #2439 — 세
 import { sessionTerminalOnlyAxes } from "./harness-io/coverage.js";   // #2439 — 웹에서 못 하는 축
 import { getNode } from "../node/store.js";
 import { nodeOpenTo, nodeHostProfile } from "../node/node-access.js";
+import { ensureGuestAwake } from "../node/guest.js";   // #6707 고객 기기의 격리 실행 환경
 import { nodeRpc, nodeSupports, nodeOnline, isSelfNode, nodeAgentStale } from "../node/registry.js";
 import type { NodeOp } from "../node/protocol.js";
 import { nodeOfflineNote } from "../node/offline-note.js";      // #1849 — 오프라인 원인 추정 한 문장
@@ -228,6 +229,8 @@ export async function requireCreatableNode(requesterId: string, nodeId: string):
   }
   // #1849 — 새 세션을 못 여는 것도 같은 뿌리다(실측: 사용자는 "세션도 안 열림"으로 겪었다).
   //  왜 오프라인인지 추정이 서면 함께 말한다 — 이 자리가 사용자가 실제로 막히는 지점이다.
+  //  #6707 — 격리 실행 환경은 쓰지 않으면 꺼 둔다. 그 기기의 앱에 깨워 달라고 하고 붙을 때까지 기다린다.
+  if (await ensureGuestAwake(n)) return;
   if (!nodeOnline(nodeId)) {
     const extra = await nodeOfflineNote(nodeId).catch(() => null);
     throw new HttpError(409, "노드가 오프라인입니다(에이전트 연결 대기)" + (extra ? `\n\n${extra}` : ""));

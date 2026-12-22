@@ -95,10 +95,12 @@ assert.deepEqual([...scan([{ file: "base.css", css: ":root { --muted: #ccc; }" }
 // ── 실제 레포 ──────────────────────────────────────────────────────────────────────
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const styleDir = join(root, "public/styles");
+const appDir = join(root, "apps/builtin");   // 앱 스타일은 앱 폴더에 있다(#6759). 셸이 선언한 변수를 쓴다
 const sheets = readdirSync(styleDir).filter((n) => n.endsWith(".css")).sort()
-  .map((n) => ({ file: `public/styles/${n}`, css: readFileSync(join(styleDir, n), "utf8") }));
+  .map((n) => ({ file: `public/styles/${n}`, css: readFileSync(join(styleDir, n), "utf8") }))
+  .concat(readdirSync(appDir, { recursive: true }).filter((n) => /[\\/]ui[\\/].*\.css$/.test(n)).map((n) => ({ file: `apps/builtin/${n}`, css: readFileSync(join(appDir, n), "utf8") })));
 const runtime = [
-  ...readdirSync(join(root, "web"), { recursive: true }).filter(isRuntimeSource).map((p) => readFileSync(join(root, "web", p), "utf8")),
+  ...["web", "apps/builtin"].flatMap((d) => readdirSync(join(root, d), { recursive: true }).filter(isRuntimeSource).map((p) => readFileSync(join(root, d, p), "utf8"))),
   readFileSync(join(root, "public/index.html"), "utf8"),
 ];
 const { declared, uses, ghosts } = findUndeclaredVars({ sheets, runtime });

@@ -88,6 +88,18 @@ description = "세션 자원 시험의 고정 해시 앞자리"
 targetRules = ["generic-api-key"]
 regexes = ['''^123456789abc$''']
 
+# AI 계정 시험(#6745, src/ai-accounts/logins.test.ts)의 가짜 로그인 표에서 «사람/회사» 로 적은 칸 이름이다(자격증명 아님).
+#  generic-api-key 가 커밋 bfcc23124 의 `tokens: { "me/openai": …, "me/anthropic": … }` 에서 칸 이름을 값으로 오인했다 → 그 이름 하나만 통째 일치로 뺀다.
+[[allowlists]]
+description = "AI 계정 시험의 가짜 로그인 표에 있는 칸 이름"
+targetRules = ["generic-api-key"]
+regexes = ['''^me/anthropic$''']
+
+[[allowlists]]
+description = "모바일 검색 헤더의 CSS 클래스명(기존 커밋 78b1d2b의 선택자)"
+targetRules = ["generic-api-key"]
+regexes = ['''^\.v2-omni-head$''']
+
 # ── 벤더링한 서드파티 번들의 압축 코드 (#3537) ────────────────────────────────
 #  머리말의 «파일 단위 제외 금지» 는 **우리 소스**를 향한 규칙이다. 우리가 쓴 파일은 언젠가 진짜 자격증명이
 #  들어올 수 있으니 통째로 빼면 그게 조용히 통과한다. 여기는 성격이 다르다 — `public/vendor/` 는 upstream 이

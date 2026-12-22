@@ -7,6 +7,8 @@ import type { RunnerJob } from "../agent-jobs/runner.js";
 import { TRANSCRIPT_RAW_MAX } from "../agent-jobs/plan.js";
 import { currentWorkspaceId } from "./ports.js";
 import { accountOfJob } from "./job-executor.js";
+import { seatKey } from "./account-plan.js";
+import { accountId } from "../ai-accounts/choose.js";
 import { lockConversation, type Tx } from "./store.js";
 import { approvalAnswerText, choiceAnswerError, choiceAnswerText, inId } from "./plan.js";
 import type { Checkpoint, Transfer } from "./turn-transfer.js";
@@ -74,7 +76,7 @@ async function jobLog(db:Db,m:Transfer,receipt:TurnReceipt,run:number) {
   const a=m.from;
   check(!a.attempt.startsWith("job-") || receipt.session===a.attempt);
   const rows=await q(db,`SELECT j.transcript, j.transcript_bytes, j.transcript_conv AS conversation, j.steps,
-      j.project_id, j.account_kind, j.account_member, j.shared_seat, j.id AS job_id, s.id AS segment, s.tools,
+      j.project_id, j.account_kind, j.account_member, j.shared_seat, j.id AS job_id, s.id AS segment, s.tools, s.account AS picked,
       r.identity, r.account, r.policy_version, r.audience, r.visible_to, r.agent, r.approvals
     FROM org_agent_run r JOIN org_agent_run_segment s ON s.run_id=r.id
     JOIN org_agent_job j ON j.run_segment=s.id JOIN org_agent_conversation c ON c.id=r.conversation_id
@@ -88,8 +90,9 @@ async function jobLog(db:Db,m:Transfer,receipt:TurnReceipt,run:number) {
     FOR SHARE OF r,s,j,c`,[run,inId("c",a.conversation),a.identity,receipt.session,a.harness]);
   check(rows.length===1);
   const {transcript,transcript_bytes,steps,...scope}=rows[0];
-  check(a.harness==="claude" && versionOf(scope.account)===a.account && versionOf(scope.audience)===a.audience);
-  check(isDeepStrictEqual(scope.account,accountOfJob(scope,scope.shared_seat)));
+  // #6745. 실행의 행에는 «차례대로 고른다»만 있다. 이 구간을 실제로 돌리는 계정은 구간에 적은 것이고, 그것이 작업의 계정과 같아야 한다.
+  check(scope.picked?.account && accountId(scope.picked.account)===seatKey(accountOfJob(scope,scope.shared_seat)));
+  check(a.harness==="claude" && versionOf(scope.picked.account)===a.account && versionOf(scope.audience)===a.audience);
   check(Array.isArray(steps) && steps.every(s=>s?.id && s.ended_at));
   const archive=await readJobArchive(Buffer.from(transcript),Number(transcript_bytes),scope.conversation);
   return {scope,...archive,steps};

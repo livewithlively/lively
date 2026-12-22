@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import test from "node:test";
-import { mkdtemp, mkdir, writeFile, symlink, rm } from "node:fs/promises";
+import { cp, mkdtemp, mkdir, readdir, writeFile, symlink, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { hashAppPackage } from "./package-hash.js";
@@ -64,4 +64,34 @@ test("중첩 디렉터리 순회", async () => {
   const dir = await stage({ "a/b/c/deep.txt": "z", "top.txt": "t" });
   assert.equal((await hashAppPackage(dir)).files, 2);
   await rm(dir, { recursive: true });
+});
+
+//  #6759 — 기본 앱의 코드는 게이트웨이와 셸이 빌드 산출물로 돌린다. 해시에 들면 코드를 고칠 때마다 모든 워크스페이스가 앱을 다시 깐다.
+test("기본 앱의 코드는 해시에 들지 않고, 커스텀 앱의 코드는 든다", async () => {
+  const manifest = { "lively-app.json": "{}", "skills/a/SKILL.md": "s" };
+  const code = { "ui/main.ts": "1", "ui/index.html": "<p>", "server/index.ts": "2", "shared/x.ts": "3", "package.json": "{}", "README.md": "r" };
+  const bare = await stage(manifest), full = await stage({ ...manifest, ...code });
+  assert.equal((await hashAppPackage(full, { builtin: true })).hash, (await hashAppPackage(bare)).hash);
+  assert.equal((await hashAppPackage(full)).files, 8);
+  await rm(bare, { recursive: true }); await rm(full, { recursive: true });
+});
+
+test("코드 입구가 없는 기본 앱은 화면 파일과 README 까지 해시에 든다(장표 수정 · 웹 브라우저)", async () => {
+  const dir = await stage({ "lively-app.json": "{}", "ui/index.html": "<p>", "README.md": "r" });
+  assert.equal((await hashAppPackage(dir, { builtin: true })).files, 3);
+  await rm(dir, { recursive: true });
+});
+
+test("실제 기본 앱: 설치할 것만 남긴 사본과 해시가 같다", async () => {
+  const names = await readdir("apps/builtin");
+  assert.ok(names.length >= 13, String(names.length));
+  for (const name of names) {
+    const src = path.join("apps/builtin", name), copy = await mkdtemp(path.join(tmpdir(), "app-bare-"));
+    const has = async (p: string): Promise<boolean> => (await readdir(path.join(src, path.dirname(p))).catch(() => [] as string[])).includes(path.basename(p));
+    const coded = (await has("ui/main.ts")) || (await has("server/index.ts"));
+    await cp(src, copy, { recursive: true });
+    if (coded) for (const p of ["ui", "server", "shared", "package.json", "README.md"]) await rm(path.join(copy, p), { recursive: true, force: true });
+    assert.equal((await hashAppPackage(src, { builtin: true })).hash, (await hashAppPackage(copy)).hash, name);
+    await rm(copy, { recursive: true });
+  }
 });

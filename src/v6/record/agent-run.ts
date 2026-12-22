@@ -2,6 +2,7 @@
 //  · markFeedbackDelivered: 실린 피드백에 그 실행 번호를 적는다(전달됨).
 //  · syncRoutineCrons: 리듬을 정기 작업 행(org_cron 'agent:<key>:<리듬>')에 맞춘다 — 에이전트 변경안이 반영될 때(service.applyChange) 같은 트랜잭션에서.
 //  · runsOfAgent: 그 에이전트의 실행 기록(한눈에 보기의 «행동»).
+import { noteNames, noteView } from "../../ai-accounts/note.js";
 import { itemsPool } from "../../db/client.js";
 import { HttpError } from "../../http-error.js";
 import type { Routine } from "./agent-spec.js";
@@ -149,13 +150,16 @@ async function coreRunsOf(q: Q, agent: Row, limit: number, viewer: { member?: st
   try {
     await q.all(`SAVEPOINT core_runs_of_agent`);
     const rows = await q.all(
-      `SELECT r.id, r.state, r.mode, r.audience->>'scope' AS scope, r.audience->>'placeKey' LIKE 'lively:work:%' AS own_place, r.work, r.created_at, r.ended_at, r.error_message, left(r.result_text, 2000) AS result_text, u.*
+      `SELECT r.id, r.state, r.mode, r.audience->>'scope' AS scope, r.audience->>'placeKey' LIKE 'lively:work:%' AS own_place, r.work, r.created_at, r.ended_at, r.error_message, left(r.result_text, 2000) AS result_text, u.*,
+              (SELECT s.account FROM org_agent_run_segment s WHERE s.run_id = r.id AND s.account IS NOT NULL ORDER BY s.n DESC LIMIT 1) AS picked
          FROM (SELECT * FROM org_agent_run WHERE COALESCE(agent->>'key', asked_agent, work->>'agentKey') = $1 ORDER BY id DESC LIMIT $2) r LEFT JOIN LATERAL (${SPENT}) u ON true ORDER BY r.id DESC`, [agent.key, limit]);
     await q.all(`RELEASE SAVEPOINT core_runs_of_agent`);
     const responsible = viewer.admin === true || (!!viewer.member && viewer.member === String(agent.sponsor_member));
     const spent = (r: Row): { tokens: number | null; cost_usd: number | null } => (r.work || responsible
       ? { tokens: r.tokens_in == null && r.tokens_out == null ? null : Number(r.tokens_in ?? 0) + Number(r.tokens_out ?? 0), cost_usd: r.cost_usd == null ? null : Number(r.cost_usd) } : { tokens: null, cost_usd: null });
-    return rows.map((r) => ({ id: Number(r.id), ref: `conversation:r${r.id}`, label: r.work ? String(r.work.title ?? "맡긴 일") : r.scope === "person" ? "1:1 대화" : "채널 대화", status: RUN_STATE[String(r.state)] ?? "running", source: r.work ? "work" : "conversation", routine: r.work?.routine ?? null, at: r.created_at, ended_at: r.ended_at,
+    //  #6745 어느 계정으로 왜 — 책임자와 관리자에게만. 대화에서는 계정의 주인이 곧 말을 건 사람일 수 있다.
+    const names = responsible ? await noteNames(rows.map((r) => r.picked)) : null;
+    return rows.map((r) => ({ id: Number(r.id), ref: `conversation:r${r.id}`, ...(names && r.picked ? { account: noteView(r.picked, names) } : {}), label: r.work ? String(r.work.title ?? "맡긴 일") : r.scope === "person" ? "1:1 대화" : "채널 대화", status: RUN_STATE[String(r.state)] ?? "running", source: r.work ? "work" : "conversation", routine: r.work?.routine ?? null, at: r.created_at, ended_at: r.ended_at,
       error: r.work && responsible && r.error_message ? String(r.error_message).slice(0, 300) : null, ...spent(r), ...(r.work && r.own_place === true && responsible && r.result_text ? { result: String(r.result_text) } : {}) }));
   } catch (e) {
     if (!["42703", "42P01"].includes((e as { code?: string })?.code ?? "")) throw e;

@@ -835,10 +835,19 @@ const AUTHORIZATION_PAGES = new Map([
   ['google-calendar', GOOGLE_AUTHORIZE],
   ['outlook', 'https://login.microsoftonline.com/common/oauth2/v2.0/authorize'],
 ]);
+/**
+ * (#6748) 매니지드의 슬랙 승인은 계정 서버의 시작 주소(`/oauth/slack/start` · 통합 설치는 `/oauth/slack-agent/start`)를 거쳐 슬랙으로 간다.
+ *  돌아갈 워크스페이스(gw)가 그 계정 서버의 하위 주소일 때만 받는다(`<이름>.app.lvly.io` ⊂ `app.lvly.io`).
+ */
+const SLACK_START = /^\/oauth\/slack(?:-agent)?\/start$/;
+function slackRelayStart(u: URL): boolean {
+  if (u.protocol !== 'https:' || !SLACK_START.test(u.pathname)) return false;
+  try { const gw = new URL(u.searchParams.get('gw') ?? ''); return gw.protocol === 'https:' && gw.hostname.endsWith('.' + u.hostname); } catch { return false; }
+}
 export function browserAuthorization(app: string, address: string): boolean {
   try {
     const u = new URL(address);
-    return !u.username && !u.password && !u.hash && u.origin + u.pathname === AUTHORIZATION_PAGES.get(app)
+    return !u.username && !u.password && !u.hash && (u.origin + u.pathname === AUTHORIZATION_PAGES.get(app) || (app === 'slack' && slackRelayStart(u)))
       && !!u.searchParams.get('state') && !u.searchParams.has('code') && !u.searchParams.has('access_token');
   } catch { return false; }
 }

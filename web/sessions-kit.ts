@@ -134,7 +134,7 @@ const fitted = new Map<HTMLElement, number>();
 let fitBound = false;
 function applyFit(node: HTMLElement, bottom: number): void {
   const top = node.getBoundingClientRect().top + (window.scrollY || 0);
-  node.style.setProperty('--shx-h', Math.max(420, Math.round(window.innerHeight - top - bottom)) + 'px');
+  node.style.setProperty('--shx-h', Math.max(matchMedia('(max-width: 640px)').matches ? 120 : 420, Math.round(window.innerHeight - top - bottom)) + 'px');
 }
 
 // ── 「남긴 것」 — 한 일(작업 기록) · 산출 지식 · 맡은 태스크 · 커밋 · 고친 파일 ──

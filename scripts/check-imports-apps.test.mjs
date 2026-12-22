@@ -1,0 +1,51 @@
+// #6759 — 앱 경계 검사(check-imports.mjs ④)가 실제로 잡는지 작은 트리로 본다. 레포 자체의 판정은 check-imports.test.mjs 가 한다.
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+
+const SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), "check-imports.mjs");
+/** 옮긴 앱 둘과 코어 · 셸 파일 하나씩이 있는 트리에 files 를 얹어 돌린다. */
+function run(files) {
+  const dir = mkdtempSync(path.join(tmpdir(), "imports-"));
+  const base = { "src/core.ts": "export const a = 1;\n", "web/shell.ts": "export const b = 1;\n", "web/app-ui.ts": "const SCREENS = ['one'];\n", "apps/builtin/one/ui/main.ts": "export const c = 1;\n", "apps/builtin/two/server/index.ts": "export const d = 1;\n",
+    "apps/builtin/one/lively-app.json": "{}", "apps/builtin/two/lively-app.json": "{}" };
+  try {
+    for (const [p, body] of Object.entries({ ...base, ...files })) { mkdirSync(path.dirname(path.join(dir, p)), { recursive: true }); writeFileSync(path.join(dir, p), body); }
+    const r = spawnSync(process.execPath, [SCRIPT, dir], { encoding: "utf8" });
+    return { ok: r.status === 0, out: r.stderr.split("\n").filter((l) => !l.startsWith("⚠")).join("\n") };
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+
+test("타입만 가져오거나 자기 폴더 안에서 부르면 통과한다", () => {
+  const r = run({ "apps/builtin/two/server/index.ts": 'import type { X } from "../../../../src/core.js";\nimport type { PoolClient } from "pg";\nexport let y: import("../../../../src/core.js").Y, z: typeof import("../../../../src/core.js");\nimport { t } from "../shared/t.js";\nexport const d: X = await import("../shared/t.js");\n', "apps/builtin/two/shared/t.ts": "export const t = 1;\n" });
+  assert.deepEqual(r, { ok: true, out: "" });
+});
+
+for (const [name, files, want] of [
+  ["앱 → 코어", { "apps/builtin/two/server/index.ts": 'import { a } from "../../../../src/core.js";\nexport const d = a;\n' }, /lively 손잡이로.*two\/server\/index\.ts -> src\/core\.js/],
+  ["앱 → 셸, 늦게 불러오기", { "apps/builtin/one/ui/main.ts": 'export const c = () => import("../../../../web/shell.js");\n' }, /one\/ui\/main\.ts -> web\/shell\.js/],
+  ["앱 → 다른 앱", { "apps/builtin/one/ui/main.ts": 'export { d } from "../../two/server/index.js";\n' }, /one\/ui\/main\.ts -> apps\/builtin\/two/],
+  ["코어 → 앱", { "src/core.ts": 'import "../apps/builtin/two/server/index.js";\n' }, /등록부로 부른다.*src\/core\.ts/],
+  ["셸 → 앱, 늦게 불러오기", { "web/shell.ts": 'export const b = () => import("../apps/builtin/one/ui/main.js");\n' }, /web\/shell\.ts -> apps\/builtin\/one/],
+  ["앱이 DB 를 늦게 직접 연다", { "apps/builtin/two/server/index.ts": 'export const d = () => import("pg");\n' }, /lively\.db 로만/],
+  ["코드가 있는 앱의 매니페스트가 화면 파일을 가리킨다", { "apps/builtin/one/lively-app.json": '{"ui":{"pages":[{"entry":"ui/index.html"}]}}' }, /코드 폴더의 파일을 가리킨다: "ui\/index\.html"/],
+  ["앱이 DB 를 다른 묶음으로 연다", { "apps/builtin/two/server/index.ts": 'export { drizzle as d } from "drizzle-orm/node-postgres";\n' }, /lively\.db 로만/],
+  ["코드가 있는 앱의 매니페스트가 ./ 를 붙여 화면 파일을 가리킨다", { "apps/builtin/one/lively-app.json": '{"web":{"root":"./ui/"}}' }, /코드 폴더의 파일을 가리킨다: "\.\/ui\/"/],
+  ["빌드된 앱을 상대 경로로 불러온다", { "src/core.ts": 'export const a = () => import("../builtin-apps/one/server.mjs");\n' }, /불러오는 파일은 src\/apps\/builtin-servers\.ts, .* 뿐.*src\/core\.ts/],
+  ["앱이 DB 를 직접 연다", { "apps/builtin/two/server/index.ts": 'import pg from "pg";\nexport const d = pg;\n' }, /lively\.db 로만/],
+  ["빌드된 앱을 다른 파일이 불러온다", { "src/core.ts": 'export const a = ["builtin-apps", "one"];\n' }, /불러오는 파일은 src\/apps\/builtin-servers\.ts, .* 뿐.*src\/core\.ts/],
+  ["지은 화면을 다른 파일이 불러온다", { "web/shell.ts": 'export const b = () => import("./apps/one/ui/main.js");\n' }, /불러오는 파일은 .*web\/app-ui\.ts 뿐.*web\/shell\.ts/],
+  ["지은 화면을 다른 파일이 계산한 주소로 불러온다", { "web/shell.ts": "export const b = (id: string) => import(`./apps/${id}/ui/main.js`);\n" }, /불러오는 파일은 .*web\/app-ui\.ts 뿐.*web\/shell\.ts/],
+  ["목록에 없는 화면", { "web/app-ui.ts": "const SCREENS = [];\n" }, /앱 one 의 화면이 web\/app-ui\.ts 의 SCREENS 에 없다/],
+  ["목록에는 있는데 화면이 없는 앱", { "web/app-ui.ts": "const SCREENS = ['one', 'two'];\n" }, /화면이 없는 앱이 있다: two/],
+  ["코드 입구가 없는 새 앱", { "apps/builtin/three/lively-app.json": "{}" }, /새 앱 three 에 코드 입구/],
+  ["옮겼는데 예외 목록에 남은 앱", { "apps/builtin/trash/server/index.ts": "export const x = 1;\n", "apps/builtin/trash/lively-app.json": "{}" }, /trash 은\(는\) 이미 옮겼다/],
+]) test(`막는다: ${name}`, () => {
+  const r = run(files);
+  assert.equal(r.ok, false);
+  assert.match(r.out, want);
+});

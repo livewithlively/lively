@@ -4,6 +4,7 @@
 //   · 거두기                    화면에서도, 본인의 세션에서도 된다(권한이 줄기만 한다). 앱 · 에이전트의 토큰은 아니다.
 import { z } from "zod";
 import type { Capability, CapabilityCtx } from "./types.js";
+import { notYet } from "./ai-accounts.js";
 import type { LivelyUser } from "../context.js";
 import { HttpError } from "./rest-util.js";
 import { isAdmin } from "./principal.js";
@@ -18,7 +19,7 @@ import { agentAccounts, executionAvailability } from "../v6/record/agent-account
 import { hasPersonalUse, setPersonalUse } from "../v6/record/run-store.js";
 import { agentAssets } from "../v6/record/run-assets.js";
 import { readDefaultAgent } from "../v6/record/default-agent.js";
-import type { AccountRef, AccountUse, AgentAccountView, ApprovalChoice } from "../agent-runtime/contract.js";
+import type { ApprovalChoice } from "../agent-runtime/contract.js";
 
 async function requireOn(): Promise<void> {
   if (!(await agentRecordEnabled())) throw new HttpError(404, "이 워크스페이스에는 에이전트 기록이 켜져 있지 않습니다", { body: { code: "not_enabled" } });
@@ -160,95 +161,50 @@ const assets: Capability = {
 };
 
 // ── 실행 계정 ──────────────────────────────────────────────────────────────────────────────
-const USES: ReadonlySet<string> = new Set(["own_requests", "own_schedules"]);
-const usesOf = (v: unknown): AccountUse[] => {
-  if (!Array.isArray(v) || v.some((x) => !USES.has(String(x)))) throw new HttpError(400, "uses 는 own_requests · own_schedules 의 목록입니다");
-  return [...new Set(v.map(String))] as AccountUse[];
-};
-const providerOf = (v: unknown): "anthropic" | "openai" => (v === "openai" ? "openai" : "anthropic");
-function accountOf(v: unknown): AccountRef {
-  const o = (v && typeof v === "object" ? v : {}) as Record<string, unknown>;
-  if (o.kind === "workspace_key" || o.kind === "shared") return { kind: o.kind, provider: providerOf(o.provider) };
-  if ((o.kind === "service_seat" || o.kind === "member") && str(o.memberId)) return { kind: o.kind, provider: providerOf(o.provider), memberId: str(o.memberId) };
-  throw new HttpError(400, "account 는 { kind: 'workspace_key' | 'shared' } · { kind: 'service_seat' | 'member', memberId } 형식이어야 합니다");
-}
 const port = (): NonNullable<ReturnType<typeof agentAccounts>> => {
   const p = agentAccounts();
-  if (!p) throw new HttpError(409, "이 판에서는 실행 계정을 고를 수 없습니다. 에이전트는 워크스페이스 API 키로 돕니다", { body: { code: "not_connected" } });
+  if (!p) throw new HttpError(409, "이 판에서는 실행 계정을 정할 수 없습니다. 에이전트는 워크스페이스 API 키로 돕니다", { body: { code: "not_connected" } });
   return p;
 };
-const ownerOf = (v: AgentAccountView): string | null => ("memberId" in v.account ? v.account.memberId : null);
-
+/** 계정 주인의 이름을 붙인다. */
+async function withOwners<T extends { owner: string | null }>(list: readonly T[]): Promise<Array<T & { owner_name: string | null }>> {
+  const { getMember } = await import("../org/store/members.js");
+  return Promise.all(list.map(async (x) => { const m = x.owner ? await getMember(x.owner) : null; return { ...x, owner_name: m ? String((m.use_nickname && m.nickname) || m.display_name || m.id) : null }; }));
+}
+/** 책임자 · 관리자에게는 차례와 상태를 모두, 그 밖의 구성원에게는 자기가 할당한 것만 보인다. */
+async function accountView(user: LivelyUser, me: string, a: { key: string; sponsor: string | null }): Promise<Record<string, unknown>> {
+  const availability = await executionAvailability(a.key), p = agentAccounts();
+  if (!p) return { agent: a.key, availability, manages: false, connected: false };
+  const v = await p.view(a.key), manages = isAdmin(user) || a.sponsor === me;
+  const assigned = await withOwners(v.assigned.filter((x) => manages || x.owner === me).map((x) => ({ ...x, id: `${x.account.kind}:${x.account.provider}:${x.account.id}`, mine: x.owner === me })));
+  return { agent: a.key, availability, connected: true, manages, is_admin: isAdmin(user), provider: v.provider, assigned, ...(manages ? { workspace: await withOwners(v.workspace), keys: v.keys, daily_tokens: await (await import("../ai-accounts/manage.js")).dailyTokens() } : {}) };
+}
 const account: Capability = {
   name: "agent_account",
   title: "에이전트의 실행 계정",
-  description: "이 에이전트를 돌리는 모델 계정과 지금 쓸 수 있는지를 돌려준다. 누구의 계정인지 · 고를 수 있는 계정은 책임자 · 관리자 · 그 계정의 주인에게만 싣는다. 계정 주인은 비용을 내는 사람일 뿐이고 책임자 · 권한과는 상관없다.",
+  description: "이 에이전트가 어떤 차례로 모델 계정을 쓰는지(요청한 사람의 계정 → 할당된 계정 → 워크스페이스 계정)와 지금 쓸 수 있는지를 돌려준다. 할당 · 워크스페이스 계정은 책임자 · 관리자와 그 계정의 주인에게만 싣는다. 계정 주인은 비용을 내는 사람일 뿐이고 책임자 · 권한과는 상관없다.",
   scope: "memory", mutates: false,
   input: { agent: z.string().max(40).optional().describe("에이전트 key") },
   expose: { mcp: false, rest: [{ method: "GET", paths: ["/api/ui/record/agents/:agent/account"], parse: (req) => ({ agent: req.params?.agent }) }] },
-  handler: async (input: { agent?: unknown }, user: LivelyUser) => {
-    await requireOn();
-    const me = requirePerson(user), a = await agentRow(str(input.agent));
-    const availability = await executionAvailability(a.key);
-    const p = agentAccounts();
-    if (!p) return { agent: a.key, availability, can_choose: false, connected: false };
-    const view = await p.view(a.key), owner = ownerOf(view), chooser = isAdmin(user) || a.sponsor === me;
-    if (!chooser && owner !== me) return { agent: a.key, availability, can_choose: false, connected: true };
-    return { agent: a.key, availability, can_choose: chooser, connected: true, mine: owner === me, view, choices: chooser ? await p.choices(a.key, me) : [] };
-  },
+  handler: async (input: { agent?: unknown }, user: LivelyUser) => { await requireOn(); return accountView(user, requirePerson(user), await agentRow(str(input.agent))); },
 };
-const accountSet: Capability = {
-  name: "agent_account_set",
-  title: "에이전트의 실행 계정 고르기",
-  description: "이 에이전트를 돌릴 모델 계정을 책임자 · 관리자가 고른다. 남의 개인 계정은 주인이 허락해야 돈다. 쓸 수 없는 계정이면 멈추고 알린다 — 다른 계정으로 넘어가지 않는다. 공용 구독(shared)은 관리자가 등록한 구독들을 순서대로 쓰고, 막히면 그 안에서만 다음 것으로 넘어간다. 사람이 화면에서만 한다.",
+const accountKeys: Capability = {
+  name: "agent_account_keys",
+  title: "에이전트의 API 키 사용",
+  description: "이 에이전트가 워크스페이스 API 키를 써도 되는지 관리자가 켜고 끈다. 끄면 구독을 쓸 수 없을 때 멈추고 알린다. 사람이 화면에서만 한다.",
   scope: "memory", mutates: true,
-  input: {
-    agent: z.string().max(40).optional().describe("에이전트 key"), account: z.object({}).passthrough().optional().describe("{kind:'workspace_key'|'shared'} | {kind:'service_seat'|'member', memberId} · provider"),
-    expected_version: z.number().int().optional().describe("보던 판"), uses: z.array(z.string()).optional().describe("본인 계정을 고를 때 함께 허락하는 쓰임 — own_requests · own_schedules"),
-  },
-  expose: { mcp: false, rest: [{ method: "POST", paths: ["/api/ui/record/agents/:agent/account"], parse: body }] },
-  handler: async (input: { agent?: unknown; account?: unknown; expected_version?: unknown; uses?: unknown }, user: LivelyUser, ctx?: CapabilityCtx) => {
+  input: { agent: z.string().max(40).optional().describe("에이전트 key"), on: z.boolean().describe("켜면 true") },
+  expose: { mcp: false, rest: [{ method: "POST", paths: ["/api/ui/record/agents/:agent/account/keys"], parse: body }] },
+  handler: async (input: { agent?: unknown; on?: unknown }, user: LivelyUser, ctx?: CapabilityCtx) => {
     await requireOn();
-    const me = await requireHuman(user, ctx, "실행 계정을 고르는 것"), a = await agentRow(str(input.agent));
-    if (!isAdmin(user) && a.sponsor !== me) throw new HttpError(403, "실행 계정은 이 에이전트의 책임자나 관리자가 고릅니다");
-    const ref = accountOf(input.account);
-    const uses = input.uses === undefined ? undefined : usesOf(input.uses);
-    //  허락은 주인만 한다 — 남의 계정을 고르면서 주인의 허락을 함께 적어 보낼 수 없다.
-    if (uses?.length && !(ref.kind === "member" && ref.memberId === me)) throw new HttpError(403, "계정의 허락은 그 계정의 주인이 직접 합니다", { body: { code: "owner_only" } });
-    if (!Number.isInteger(input.expected_version)) throw new HttpError(400, "expected_version 에 보던 판을 적습니다");
-    return { view: await port().choose(a.key, ref, me, { expectedVersion: Number(input.expected_version), ...(uses ? { uses } : {}) }) };
-  },
-};
-const accountConsent: Capability = {
-  name: "agent_account_consent",
-  title: "내 계정을 쓰게 하기",
-  description: "이 에이전트가 내 모델 계정으로 도는 것을 계정 주인이 허락한다 — own_requests(내가 직접 부탁한 일) · own_schedules(내가 만든 정기 업무). 남의 부탁에는 쓰이지 않는다. 사람이 화면에서만 한다.",
-  scope: "memory", mutates: true,
-  input: { agent: z.string().max(40).optional().describe("에이전트 key"), uses: z.array(z.string()).optional().describe("own_requests · own_schedules") },
-  expose: { mcp: false, rest: [{ method: "POST", paths: ["/api/ui/record/agents/:agent/account/consent"], parse: body }] },
-  handler: async (input: { agent?: unknown; uses?: unknown }, user: LivelyUser, ctx?: CapabilityCtx) => {
-    await requireOn();
-    const me = await requireHuman(user, ctx, "내 계정을 쓰게 하는 것"), a = await agentRow(str(input.agent));
-    const uses = usesOf(input.uses);
-    if (!uses.length) throw new HttpError(400, "어디에 쓰게 할지 하나 이상 고릅니다");
-    return { view: await port().consent(a.key, me, uses) };
-  },
-};
-const accountRevoke: Capability = {
-  name: "agent_account_revoke",
-  title: "내 계정 거두기",
-  description: "이 에이전트가 내 모델 계정으로 도는 것을 계정 주인이 거둔다. 도는 일은 멈추고, 다른 계정으로 넘어가지 않는다.",
-  scope: "memory", mutates: true,
-  input: { agent: z.string().max(40).optional().describe("에이전트 key") },
-  expose: { mcp: false, rest: [{ method: "POST", paths: ["/api/ui/record/agents/:agent/account/revoke"], parse: body }] },
-  handler: async (input: { agent?: unknown }, user: LivelyUser) => {
-    await requireOn();
-    const me = requirePerson(user), a = await agentRow(str(input.agent));
-    return { view: await port().revoke(a.key, me) };
+    const me = await requireHuman(user, ctx, "API 키 사용을 정하는 것"), a = await agentRow(str(input.agent));
+    if (!isAdmin(user)) throw new HttpError(403, "API 키를 쓰게 할지는 관리자가 정합니다", { body: { code: "admin_only" } });
+    await port().setKeys(a.key, input.on === true, me).catch(notYet);
+    return accountView(user, me, a);
   },
 };
 
-export const agentAccessCapabilities: Capability[] = [accessRequest, accessView, accessDecide, accessRevoke, personalUse, personalUseSet, assets, account, accountSet, accountConsent, accountRevoke];
+export const agentAccessCapabilities: Capability[] = [accessRequest, accessView, accessDecide, accessRevoke, personalUse, personalUseSet, assets, account, accountKeys];
 
 //  에이전트 기록이 꺼진 워크스페이스의 도구 목록에는 없다(기록 도구와 같은 문).
 addToolGate([ACCESS_TOOL], agentRecordEnabled);
