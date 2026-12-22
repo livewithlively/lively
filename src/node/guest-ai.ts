@@ -2,32 +2,28 @@
 //  게스트의 세션은 격리 컨테이너 안에서 돌고 하네스 실행 파일도 그 안에만 있다. 그래서 로그인 CLI 는 그 사람 홈이 붙은 컨테이너에서
 //  띄운다. 로그인 여부는 그 홈의 자격 파일이 있는지로 본다. 자격의 값은 있는지만 확인하고 어디에도 싣지 않는다.
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import fsp from "node:fs/promises";
-import path from "node:path";
 import type { LivelyUser } from "../context.js";
 import { aiLoginArgv } from "../terminal/ai-login-flow.js";
 import { ensureHarnessSeat, dropLoginSession } from "../terminal/ai-login-run.js";
 import { sessionSpawnArgv } from "../terminal/session-exec.js";
+import { memberSlug, osUsername } from "../terminal/terminal-isolation.js";
+import { memberNodeJson } from "../terminal/terminal-member-fs.js";
+import { MEMBER_HOME_BASE } from "../terminal/terminal-transcript.js";
 
 /** 게스트 관리 프로세스가 정해 준 구성원. 게스트가 아니면 빈 문자열이다. */
 export const guestMember = (env: NodeJS.ProcessEnv = process.env): string => env.LIVELY_GUEST_MEMBER || "";
 
-const FILES: Readonly<Record<string, { file: string; has: (v: Record<string, any>) => boolean }>> = {
-  claude: { file: ".claude/.credentials.json", has: (v) => !!(v.claudeAiOauth?.refreshToken || v.claudeAiOauth?.accessToken) },
-  codex: { file: ".codex/auth.json", has: (v) => !!(v.tokens?.refresh_token || v.tokens?.access_token || v.OPENAI_API_KEY) },
-};
-
+/** 로그인 여부. 자격은 그 사람의 파일 도우미 안에서만 열어 보고 «있다 · 없다 · 모른다» 만 받는다. */
+export const LOGINS_JS = `
+const fs=require("fs");let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{const a=JSON.parse(d),out={};
+const F={claude:[".claude/.credentials.json",v=>!!(v.claudeAiOauth?.refreshToken||v.claudeAiOauth?.accessToken)],codex:[".codex/auth.json",v=>!!(v.tokens?.refresh_token||v.tokens?.access_token||v.OPENAI_API_KEY)]};
+for(const k of a.keys)if(Object.hasOwn(F,k))try{out[k]=F[k][1](JSON.parse(fs.readFileSync(a.home+"/"+F[k][0],"utf8")))}catch(e){out[k]=e.code==="ENOENT"?false:null}
+process.stdout.write(JSON.stringify(out))});`;
 /** detectLogins 와 같은 답 모양. 파일이 없으면 로그인 전, 읽을 수 없으면 «모름» 이다. */
-export async function guestLogins(keys: readonly string[], env: NodeJS.ProcessEnv = process.env): Promise<{ logins: Record<string, boolean | null>; slow: string[] }> {
-  const home = path.join(env.LIVELY_GUEST_HOMES || "", `box_${guestMember(env)}`);
-  const logins: Record<string, boolean | null> = {};
-  for (const k of keys) {
-    const f = Object.hasOwn(FILES, k) ? FILES[k] : undefined;
-    if (!f) continue;
-    try { logins[k] = f.has(JSON.parse(await fsp.readFile(path.join(home, f.file), "utf8"))); }
-    catch (e) { logins[k] = (e as NodeJS.ErrnoException).code === "ENOENT" ? false : null; }
-  }
-  return { logins, slow: [] };
+export async function guestLogins(keys: readonly string[], run: typeof memberNodeJson = memberNodeJson): Promise<{ logins: Record<string, boolean | null>; slow: string[] }> {
+  const me = osUsername(memberSlug(guestMember()));
+  const got = await run<Record<string, unknown>>(me, LOGINS_JS, { keys, home: `${MEMBER_HOME_BASE}/${me}` }).catch(() => ({} as Record<string, unknown>));
+  return { logins: Object.fromEntries(keys.filter((k) => k === "claude" || k === "codex").map((k) => [k, typeof got?.[k] === "boolean" ? got[k] as boolean : null])), slow: [] };
 }
 
 const owner = (): LivelyUser => ({ userId: guestMember() }) as LivelyUser;
