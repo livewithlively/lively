@@ -23,8 +23,8 @@ const names = { name: "lively-names", setup(b) {
   b.onResolve({ filter: /^@lively\/shell$/ }, () => ({ errors: [{ text: "@lively/shell 은 기본 앱만 쓸 수 있습니다" }] }));
 } };
 
-/** 화면을 액자에 글로 실으면(srcdoc) `#…` 링크가 라이블리 자신의 주소로 풀려 액자 안에 라이블리가 또 뜬다. 앱의 제 주소를 옮기는 것으로 바꾼다. 앱이 먼저 다루게 앱 코드 뒤에 둔다. */
-const HASH_LINKS = `addEventListener("click",(e)=>{const a=e.target.closest?.('a[href^="#"]');if(!a||a.target&&a.target!=="_self"||e.defaultPrevented||e.button||e.metaKey||e.ctrlKey||e.shiftKey||e.altKey)return;e.preventDefault();location.hash=a.getAttribute("href")});`;
+/** 화면을 액자에 글로 실으면(srcdoc) `#…` 링크가 라이블리 자신의 주소로 풀려 액자 안에 라이블리가 또 뜬다. 앱의 제 주소를 옮기는 것으로 바꾼다. 앱의 듣개가 먼저 돌게 누를 때마다 맨 뒤에 건다. */
+const HASH_LINKS = `{const go=(e)=>{const a=e.target.closest?.('a[href^="#"]');if(!a||a.target&&a.target!=="_self"||e.defaultPrevented||e.button||e.metaKey||e.ctrlKey||e.shiftKey||e.altKey)return;e.preventDefault();location.hash=a.getAttribute("href")};addEventListener("click",()=>addEventListener("click",go,{once:true}),true)}`;
 
 async function packScreen(dir) {
   const ui = path.join(dir, "ui");
@@ -42,7 +42,7 @@ async function packScreen(dir) {
   const kit = "web/app-kit.ts" in metafile.inputs, css = (f) => readFileSync(path.join(ROOT, "public", "styles", f + ".css"), "utf8");
   const style = await transform([...(kit ? KIT_CSS.map(css) : []), text(".css"), ...(kit ? [css(DARK_CSS)] : [])].join("\n"), { loader: "css", charset: "utf8", minifyWhitespace: true, logLevel: "silent" });
   const code = text(".js").replaceAll("<!--", "\\x3C!--");   // 글자 `<!--` 뒤에 `<script` 가 오면 브라우저가 끝 태그를 지나친다. `</script` 는 esbuild 가 바꾼다
-  return html.replace(STYLE, () => `<style>\n${style.code}</style>`).replace(SCRIPT, () => `<script type="module">\n${code}${HASH_LINKS}\n</script>`);   // 함수로 — 코드 안의 $& 를 바꾸지 않게
+  return html.replace(STYLE, () => `<style>\n${style.code}</style>`).replace(SCRIPT, () => `<script type="module">\n${HASH_LINKS}\n${code}</script>`);   // 함수로 — 코드 안의 $& 를 바꾸지 않게
 }
 
 const SERVER = `import { readFileSync } from "node:fs";

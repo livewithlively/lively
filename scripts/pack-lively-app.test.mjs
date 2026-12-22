@@ -82,9 +82,9 @@ test("코드에 HTML 글자가 있거나 틀에 주석이 있어도 화면이 �
   assert.deepEqual(r, { ...TODO_OK, S: ["<!--<script>", true, "</script>", "$&"], color: "rgb(45, 107, 240)" });
 });
 
-test("앱이 스스로 다루는 링크는 앱에 맡기고, target=_self 도 앱 안에서 옮긴다", needsChrome, async () => {
+test("링크는 앱이 먼저 다루고, 앱이 뜨는 중이거나 target=_self 여도 앱 안에서 옮긴다", needsChrome, async () => {
   const dir = create("todo-links");
-  edit(path.join(dir, "ui/main.ts"), (s) => `${s}\naddEventListener('click', (e) => { if ((e.target as Element).id === 'mine') e.preventDefault(); });\n`);
+  edit(path.join(dir, "ui/main.ts"), (s) => `${s}\naddEventListener('click', (e) => { if ((e.target as Element).id === 'mine') e.preventDefault(); });\nawait new Promise(() => {});\n`);
   edit(path.join(dir, "ui/index.html"), (s) => s.replace('<div id="root">', '<a id="mine" href="#/mine">가</a><a id="self" target="_self" href="#/self">나</a>\n<div id="root">'));
   await packApp(dir);
   const r = await open(readFileSync(path.join(dir, "dist/index.html"), "utf8"), TODO, async () => {
