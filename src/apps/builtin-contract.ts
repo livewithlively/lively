@@ -46,7 +46,7 @@ export interface BuiltinAppServer {
    * 게이트웨이가 앱에 주지 않는 x-lively-* 머리글 가운데 이 앱이 받을 것(소문자). 앞단이 확인한 값이 아니다 —
    *  앱이 서명처럼 지어낼 수 없는 것을 스스로 확인할 때만 적는다.
    */
-  readonly headers?: readonly string[];
+  readonly headers?: readonly `x-lively-${string}`[];
   /** 1MB 를 넘는 JSON 본문을 받는 자리. */
   readonly bodies?: readonly BigBody[];
   /** 도구와 REST. 종전 능력(Capability) 그대로다. 이름이 이미 있으면 부팅이 멈춘다. */

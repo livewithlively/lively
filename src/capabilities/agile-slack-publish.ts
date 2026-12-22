@@ -24,7 +24,9 @@ interface VaultChoice { id: string; title: string; ai: string; hosts: string[]; 
 /** 암호 관리 앱의 도구를 이 사람의 이름으로 부른다. */
 async function useVault(tool: 'vault_list' | 'browser_fill_secret', input: ObjectValue, user: LivelyUser): Promise<unknown> {
   const { registry } = await import('./index.js');   // 등록부가 이 파일을 가져오므로 부를 때 찾는다
-  return registry.get(tool)!.handler(input, user);
+  const cap = registry.get(tool);
+  if (!cap) throw new HttpError(404, '암호 관리 앱이 이 게이트웨이에 없습니다.');
+  return cap.handler(input, user);
 }
 export function assertScrumSlackAccess(user: LivelyUser, write = false): void {
   if (!user.userId || isAppPrincipal(user) || user.toolCeiling) throw new HttpError(403, '본인 계정으로만 슬랙에 올릴 수 있습니다.');
