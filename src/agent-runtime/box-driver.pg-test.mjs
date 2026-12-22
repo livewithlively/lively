@@ -52,8 +52,9 @@ class Computer {
       case "start": {
         if (this.retired.has(a.attempt)) return {state:"refused",code:"retired"};
         if (s) return {state:s.attempt===a.attempt?"running":"refused"};
-        if (this.full!=="soft" && (a.input.seat?.attempt!==a.attempt || this.seats.get(a.attempt)!==a.input.seat.reservation)) return {state:"refused",code:"create",reason:"예약한 자리가 없습니다"};
-        this.seats.delete(a.attempt);
+        // 작업 폴더를 풀려고 먼저 연 컨테이너가 있으면 그대로 쓴다. 그때 온 예약은 쓰지 않는다.
+        if (this.opened?.has(a.attempt)) assert.ok(this.seats.has(a.attempt)); else if (this.full!=="soft" && (a.input.seat?.attempt!==a.attempt || this.seats.get(a.attempt)!==a.input.seat.reservation)) return {state:"refused",code:"create",reason:"예약한 자리가 없습니다"};
+        if (!this.opened?.has(a.attempt)) this.seats.delete(a.attempt);
         const text=this.homes.get(a.session);
         if (!text || sha256(text)!==a.transcript.sha256) return {state:"refused",code:"transcript"};
         const side=[...this.homes].filter(([k])=>k.startsWith(a.session+"/")).map(([k,b])=>[k.slice(a.session.length+1),b]);
@@ -73,6 +74,7 @@ class Computer {
           await saveManifest(t,{v:1,digest:this.digest(),files,dirs:[],repos:[],skipped:[]});
           return {state:"done",result:{ok:true,digest:this.digest()}};
         }
+        if (this.opened) { this.opened.add(a.attempt); this.seats.delete(a.attempt); }
         const {manifest,base}=await manifestFor(t), conflicts=[], kept=new Set();
         for (const f of manifest.files) { const have=this.disk.get(f.path), was=base?.files.find(x=>x.path===f.path), now=have===undefined?null:sha256(Buffer.from(have));
           if (now && now!==f.sha256 && now!==was?.sha256) was?.sha256===f.sha256 ? kept.add(f.path) : conflicts.push(f.path); }
@@ -293,6 +295,8 @@ const cases={
     w.pc.full=false; await recoverTransfers(); assert.equal(await w.stage(),"running"); assert.deepEqual(w.where(),["pc"]);
     // 상한을 걸 수 없는 컴퓨터의 «여유 부족»은 짐작이다. 새 세션처럼 막지 않는다.
     w.mac.full="soft"; assert.equal((await w.go(w.mac)).status,"reserved"); await w.until(async()=>await w.stage()==="running" && w.where()[0]==="mac","예약 없이 재개");
+    // 컨테이너로 띄우는 자리는 작업 폴더를 풀 때 먼저 연다. 띄우기 직전에 다시 받은 예약은 쓰이지 않으니 돌려준다.
+    w.central.opened=new Set(); await w.go(w.central); await w.until(async()=>w.where()[0]==="central","중앙에서 재개"); assert.ok(w.central.opened.size); assert.equal(w.central.seats.size,0,"쓰지 않은 예약이 남지 않는다");
   },
   "사양만 바꾸면 턴이 끝난 뒤 같은 자리에서 새 시도로 다시 열고, 이어 갈 말을 한 번 넣는다":async()=>{
     const w=await world(), before=await w.driver.resolve(w.id), asked=[]; w.central.fail.reserve=async a=>{ asked.push(a.need); }; w.phases.idle=false;

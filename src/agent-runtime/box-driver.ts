@@ -253,6 +253,8 @@ export function boxDriver(d:BoxDeps) {
       d.arriving(to.place,to.run);
       const r=await seat("start",{...base,input:{...made.input,...(held.ok ? {seat:{attempt:to.attempt,reservation:held.reservation.id}} : {})},invites:made.invites,leased,from:clock?.at,
         transcript:{bytes:turn.transcript.length,sha256:sha256(turn.transcript)}},90_000);
+      // 작업 폴더를 풀려고 먼저 연 자리에 띄웠으면 이 예약은 쓰이지 않고 남는다. 다시 해 볼 때는 새로 받는다.
+      if (held.ok && r.state!=="unknown") await seat("release",{attempt:to.attempt,reservation:held.reservation.id}).catch(()=>undefined);
       if (r.state==="running") {
         // 이어 열기에 실패하면 하네스는 곧 끝나고 런처 셸만 남는다. 잠깐 뒤에도 하네스가 있는지 본다.
         await sleep(2_500);
