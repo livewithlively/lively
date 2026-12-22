@@ -201,7 +201,7 @@ export interface UsageView {
   plansAppUrl: string | null;
 }
 /** 지금 이 워크스페이스의 플랜(#6266). 한도를 걸지도 예고하지도 않은 워크스페이스면 null — 화면은 종전대로 그린다. */
-export interface PlanMeterView { used: number; limit: number | null; over: boolean; warn: boolean }
+export interface PlanMeterView { used: number; limit: number | null; over: boolean; warn: boolean; /** used 중 CPU·메모리를 늘려 더 쓴 크레딧(#6705) */ extra?: number }
 export interface PlanView {
   label: string;
   /** 한도를 거는 중인가. false 면 startsAt 부터 건다 */
@@ -223,7 +223,7 @@ const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v)
 function readMeter(raw: unknown): PlanMeterView | null {
   if (!raw || typeof raw !== 'object') return null;
   const m = raw as Record<string, unknown>;
-  return { used: num(m.used), limit: typeof m.limit === 'number' && Number.isFinite(m.limit) ? m.limit : null, over: m.over === true, warn: m.warn === true };
+  return { used: num(m.used), limit: typeof m.limit === 'number' && Number.isFinite(m.limit) ? m.limit : null, over: m.over === true, warn: m.warn === true, ...(num(m.extra) > 0 ? { extra: num(m.extra) } : {}) };
 }
 /** 계정 서버의 plan 칸 → 화면 모양. 모양이 아니면 null. */
 export function readPlan(raw: unknown): PlanView | null {
