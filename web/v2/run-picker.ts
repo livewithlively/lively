@@ -382,7 +382,8 @@ export function createRunPicker(opts?: { onChange?: (p: RunPick) => void; rememb
       const o = s.selectedOptions && s.selectedOptions[0];
       measure.textContent = o ? (o.textContent || '') : '';
       const w = measure.offsetWidth;
-      if (w > 0) s.style.width = Math.min(w + 30, 240) + 'px';   // 8 왼쪽 + 18 ▾ 자리 + 4 여유
+      const width = Math.min(w + 30, 240) + 'px';
+      if (w > 0 && s.style.width !== width) s.style.width = width;   // 8 왼쪽 + 18 ▾ 자리 + 4 여유
     }
     sep0.hidden = nodeSel.hidden;
     sep1.hidden = modelSel.hidden || provSel.disabled;
@@ -394,7 +395,12 @@ export function createRunPicker(opts?: { onChange?: (p: RunPick) => void; rememb
     //  ⚠ ready 프로미스로 기다리면 iPadOS 17 에서 무한 마이크로태스크가 되어 화면 전체가 멈췄다(#5616, lib/font-refit.ts 머리말).
     refitAfterFonts((document as Document & { fonts?: FontSetLike }).fonts, refitState, fit);
   }
-  if (typeof ResizeObserver !== 'undefined') new ResizeObserver(() => fit()).observe(root);
+  // 관찰 대상의 폭을 같은 ResizeObserver 전달 중에 바꾸지 않는다.
+  let fitFrame = 0;
+  const fitObserver = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => {
+    if (!fitFrame) fitFrame = requestAnimationFrame(() => { fitFrame = 0; fit(); });
+  }) : null;
+  fitObserver?.observe(root);
 
   function paintFlag(box: HTMLSelectElement, name: string, emptyText: string, label: (v: string) => string): void {
     const choices = name === '--effort' ? effortChoices(cur(), modelSel.value) : flagChoices(cur(), name);
@@ -618,7 +624,7 @@ export function createRunPicker(opts?: { onChange?: (p: RunPick) => void; rememb
   return {
     el: root, gear,
     value: pick, resolve,
-    destroy: () => shownWatch.stop(),
+    destroy: () => { shownWatch.stop(); fitObserver?.disconnect(); cancelAnimationFrame(fitFrame); },
     disable(on: boolean) {
       pickerDisabled = on;
       nodeSel.disabled = on || !nodes.length; provSel.disabled = on || !harnesses.length; modelSel.disabled = on; effortSel.disabled = on; gear.disabled = on;
