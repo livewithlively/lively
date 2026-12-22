@@ -53,6 +53,7 @@ interface NodeConn {
   // 이 노드가 실제로 할 수 있는 op(#905 C4). hello 전에는 **기준선으로 시작한다** — hello 는 연결 직후 오지만
   //  그 사이 도착한 req 를 "미지원"으로 오판해 떨구면 안 되기 때문(구 노드도 기준선은 전부 한다).
   caps: Set<string>;
+  hello?: true;          // #6704 — hello 를 받았다. 그 전의 caps·하네스는 기준선이라 «못 한다» 는 근거로 쓰지 않는다.
   harnesses: string[];   // #1713 — 이 노드가 실제로 띄울 수 있는 하네스(hello 보고 · 미보고면 기준선)
   //  #5962 — 이 노드의 AI 가 실제로 고를 수 있는 모델(hello · models 보고). null = 모른다(구 번들 · 못 읽음) → 화면·검사는 카탈로그.
   models: ModelMenus | null;
@@ -773,6 +774,8 @@ export function nodeSessionRuntimeRow(nodeId: string, sessionId: string): { row:
 // 이 노드가 op 를 할 수 있나(#905 C4) — hello.caps 가 근거, 안 보낸 구 노드는 v1 기준선.
 //  provision-remote.ts(assertNodeUsable 의 requireProvision 게이트)가 배치 전 사전 조회로 쓴다 — 못 할 노드를
 //   미리 걸러 사람 말로 안내한다. 강제 게이트는 nodeRpc 가 이미 한다(여긴 사전 조회용).
+/** #6704 — 붙은 뒤 무엇을 할 수 있는지까지 알려 왔나. 붙은 직후 몇 초는 하네스를 찾느라 아직 모른다. */
+export const nodeReady = (nodeId: string): boolean => conns.get(keyOf(nodeId))?.hello === true;
 export function nodeSupports(nodeId: string, op: NodeOp): boolean {
   const c = conns.get(keyOf(nodeId));
   return !!c && c.caps.has(op);
@@ -1104,6 +1107,7 @@ function onNodeControlMsg(c: NodeConn, m: NodeToGwMsg): void {
       return;
     }
     c.hasDocker = !!m.hasDocker;
+    c.hello = true;
     c.caps = nodeCaps(m.caps);   // 미전송(구 노드) → v1 기준선. 기준선 밖 op 는 선언한 노드에만 간다.
     // #1713 — 이 PC 에서 실제로 띄울 수 있는 하네스. 미전송(구 번들) → 기준선(claude·codex·shell)으로 본다.
     //  세션 폼이 이 값으로 선택지를 거른다 — 없는 하네스를 고르고 [생성하기] 뒤에 502 를 보던 것을 사전에 막는다.
