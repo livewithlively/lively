@@ -14,6 +14,7 @@
 //  | U6  | 조합하던 칸이 초점을 잃음(compositionend 가 안 옴)              | 막히지 않는다 |
 //  | U7  | 기다리는 사이 사람이 웹 칸으로 감                              | 안 함 |
 //  | U8  | 여러 액자가 잇달아 사라짐(치는 중) / 되맞춘 뒤 또 사라짐          | 한 번 / 또 한 번 |
+//  | U9  | 고르기 목록이 펼쳐져 있음                                    | 닫힌 뒤에 한 번 |
 //  | R0  | (관측 장치) 액자에 초점을 주면 창 blur · 돌아오면 창 focus 가 들린다 | |
 //  | R1  | 초점 쥔 액자를 없앰                                           | 되맞춤 한 번 · 앱에는 그 오감이 안 들린다 · 빈 액자가 안 남는다 |
 //  | R2  | 초점은 글 칸 · 커서가 가운데                                   | 초점 · 커서 · 글 그대로 |
@@ -23,6 +24,10 @@
 //  | R6  | 액자 없는 칸을 없앰                                           | 안 함 |
 //  | R7  | 모달 창(dialog.showModal)이 떠 있음                            | 그 안에서 되맞춘다 · 초점은 모달 안 그 자리 |
 //  | R8  | 굴려 둔 화면                                                  | 스크롤 그대로 |
+//  | R9  | 셸에서 키를 친 직후 / 조합 중(진짜 사건으로 — 배선)               | 안 함 → 잠잠해지면 한 번 |
+//  | R10 | 쓰다 만 입력칸                                               | 앱에 change 가 안 들린다 · 떠날 때 · Enter 때 한 번 · 더 고쳤으면 크롬 것 한 번만 |
+//  | R11 | select 목록이 펼쳐져 있음(배선)                                | 안 함 → 닫히면 한 번 |
+//  | R12 | 모달 둘 — 문서에서 앞에 있는 것이 맨 위                         | 맨 위 모달 안에서 되맞춘다 |
 //  | W1  | 배선 — 부팅 맨 앞에서(웹 칸을 띄울 수 있는 창이면 팝아웃도) 건다     | |
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -52,7 +57,7 @@ function world(tag = "BODY") {
     clock = end;
   };
   w.timers = () => timers.length;
-  w.ff = createFrameFocus({ active: () => w.active, now: () => clock, later: (fn, ms) => { timers.push({ fn, at: clock + ms }); }, resync: () => { w.n++; } });
+  w.ff = createFrameFocus({ active: () => w.active, now: () => clock, later: (fn, ms) => { timers.push({ fn, at: clock + ms }); }, picking: (el) => !!el.open, resync: () => { w.n++; } });
   return w;
 }
 
@@ -84,6 +89,9 @@ ok("U8 기다리는 동안 여럿이 사라져도 한 번 · 그 뒤 또 사라�
   const w = world("TEXTAREA"); w.ff.typed(); w.ff.gone(); w.run(50); w.ff.gone(); w.ff.gone(); assert.equal(w.timers(), 1);
   w.run(5_000); assert.equal(w.n, 1); w.ff.gone(); assert.equal(w.n, 2);
 });
+ok("U9 고르기 목록이 펼쳐져 있으면 닫힌 뒤에", () => {
+  const w = world("SELECT"); w.active.open = true; w.ff.gone(); w.run(5_000); assert.equal(w.n, 0); w.active.open = false; w.run(RESYNC_POLL_MS); assert.equal(w.n, 1);
+});
 ok("W1 부팅 맨 앞에서 건다 — 기다림 · 다른 창 초점 리스너보다 먼저 · 팝아웃도", () => {
   const src = readFileSync(join(root, "web/v2/main.ts"), "utf8");
   const at = src.indexOf("export async function bootV2()"); const boot = src.slice(at);
@@ -99,7 +107,8 @@ if (!chrome) {
   const b = await build({ entryPoints: [join(root, "web/v2/frame-focus.ts")], bundle: true, write: false, format: "iife", globalName: "FF", platform: "browser", logLevel: "error" });
   const html = `<!doctype html><meta charset="utf-8"><body style="margin:0;height:4000px">
 <p id="txt">끌어서 고른 글자</p><textarea id="ta">가나다라마바</textarea><div id="ce" contenteditable="true">가나다라마바</div>
-<dialog id="dlg"><input id="di" value="abc"></dialog><pre id="out"></pre>
+<dialog id="dlg"><input id="di" value="abc"></dialog><input id="in"><select id="se"><option>1</option></select>
+<dialog id="d1"><input id="i1"></dialog><dialog id="d2"><input id="i2"></dialog><pre id="out"></pre>
 <script>${b.outputFiles[0].text}</script><script>
 (async () => {
   const $ = (i) => document.getElementById(i), out = {}, nap = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -128,6 +137,20 @@ if (!chrome) {
     let where = ''; const fo = HTMLIFrameElement.prototype.focus; HTMLIFrameElement.prototype.focus = function (o) { fo.call(this, o); where = this.parentNode.id + '/' + (document.activeElement === this); };
     reset(); f.remove(); await nap(50); out.R7 = { ...st(), where, sel: $('di').selectionStart }; HTMLIFrameElement.prototype.focus = fo; $('dlg').close();
     f = frame(); $('ta').focus({ preventScroll: true }); scrollTo(0, 1500); await nap(20); reset(); f.remove(); await nap(50); out.R8 = { ...st(), y: scrollY };
+    const gone = async (el) => { f = frame(); el.focus({ preventScroll: true }); await nap(20); reset(); f.remove(); await nap(50); };
+    const fire = (el, T, ty, o) => el.dispatchEvent(new T(ty, { bubbles: true, ...o }));
+    f = frame(); $('ta').focus(); await nap(1000); reset(); fire($('ta'), KeyboardEvent, 'keydown', { key: 'a' }); f.remove(); await nap(300); const k0 = made; await nap(1200); out.R9k = [k0, made];
+    f = frame(); $('ta').focus(); await nap(1000); reset(); fire($('ta'), CompositionEvent, 'compositionstart'); f.remove(); await nap(3000); const c0 = made;
+    fire($('ta'), CompositionEvent, 'compositionend'); await nap(300); const c1 = made; await nap(1200); out.R9c = [c0, c1, made];
+    f = frame(); $('ta').focus(); await nap(1000); reset(); fire($('ta'), CompositionEvent, 'compositionupdate'); f.remove(); await nap(300); const u0 = made; await nap(1200); out.R9u = [u0, made];
+    let ch = []; document.addEventListener('change', (e) => ch.push(e.target.id + '=' + e.target.value)); const inp = $('in'); const type = (t) => document.execCommand('insertText', false, t);
+    inp.focus(); type('가'); inp.blur(); out.R10ctl = ch.slice(); ch = [];
+    inp.focus(); type('나'); await gone(inp); out.R10mid = { ...st(), ch: ch.slice() }; inp.blur(); out.R10leave = ch.slice(); inp.focus(); inp.blur(); out.R10again = ch.slice(); ch = [];
+    inp.focus(); type('다'); await gone(inp); type('라'); inp.blur(); out.R10more = ch.slice(); ch = [];
+    inp.focus(); type('마'); await gone(inp); fire(inp, KeyboardEvent, 'keypress', { key: 'a' }); const e0 = ch.length; fire(inp, KeyboardEvent, 'keypress', { key: 'Enter' }); const e1 = ch.length; inp.blur(); out.R10enter = [e0, e1, ch.length]; ch = [];
+    const se = $('se'); let open = true; se.matches = (q) => q === ':open' && open; await gone(se); await nap(1000); const s0 = made; open = false; await nap(400); out.R11 = [s0, made];
+    $('d2').showModal(); $('d1').showModal(); f = frame(); $('i1').focus(); await nap(20); where = ''; HTMLIFrameElement.prototype.focus = function (o) { fo.call(this, o); where += this.parentNode.id + '/' + (document.activeElement === this) + ' '; };
+    reset(); f.remove(); await nap(50); out.R12 = { ...st(), where: where.trim() }; HTMLIFrameElement.prototype.focus = fo;
   } catch (e) { out.err = String(e && e.stack || e); }
   $('out').textContent = 'RESULT' + encodeURIComponent(JSON.stringify(out)) + 'ENDRESULT';
 })();
@@ -149,5 +172,15 @@ if (!chrome) {
   ok("R6 액자 없는 칸이 사라진 것은 세지 않는다", () => { assert.equal(r.R6.made, 0); assert.deepEqual(r.R6.log, []); });
   ok("R7 모달이 떠 있으면 그 안에서 되맞춘다", () => { quiet(r.R7, "di", "R7"); assert.equal(r.R7.where, "dlg/true"); assert.equal(r.R7.sel, 1); });
   ok("R8 스크롤이 그대로", () => { quiet(r.R8, "ta", "R8"); assert.equal(r.R8.y, 1500); });
+  ok("R9 키 · 조합 사건이 실제로 이어져 있다 — 치는 중 · 조합 중엔 안 하고 잠잠해지면 한 번", () => {
+    assert.deepEqual(r.R9k, [0, 1], "keydown"); assert.deepEqual(r.R9c, [0, 0, 1], "compositionstart · end"); assert.deepEqual(r.R9u, [0, 1], "compositionupdate");
+  });
+  ok("R10 쓰다 만 입력칸 — change 는 떠날 때 · Enter 때 한 번만", () => {
+    assert.deepEqual(r.R10ctl, ["in=가"], "(관측 장치) 고치고 떠나면 change 가 난다"); quiet(r.R10mid, "in", "R10"); assert.deepEqual(r.R10mid.ch, [], "쓰다 만 값이 확정됐다");
+    assert.deepEqual(r.R10leave, ["in=가나"]); assert.deepEqual(r.R10again, ["in=가나"], "안 고치고 다시 떠나면 안 난다");
+    assert.deepEqual(r.R10more, ["in=가나다라"], "더 고쳤으면 크롬 것 한 번만"); assert.deepEqual(r.R10enter, [0, 1, 1]);
+  });
+  ok("R11 펼친 select 는 닫힌 뒤에", () => { assert.deepEqual(r.R11, [0, 1]); });
+  ok("R12 모달이 둘이면 맨 위 모달 안에서", () => { quiet(r.R12, "i1", "R12"); assert.equal(r.R12.where, "d2/false d1/true"); });
 }
 console.log(`\n${pass} passed`);
