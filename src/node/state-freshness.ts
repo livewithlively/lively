@@ -54,7 +54,7 @@ export function beatRefreshes(prev: { ts: number } | null | undefined): boolean 
  *  (보고·누르고·칠 뿐) 치기로 바뀌는 상태는 3초 주기 push 가 싣는다.
  * pcAi 도 폴링하며 완료 때 자체적으로 AI 상태를 보고한다. 모르는 op 를 포함해 나머지는 **종전대로 보낸다** — 안 보내는 쪽으로 틀리면 변경이 늦게 보인다.
  */
-const NO_FORCED_PUSH: ReadonlySet<string> = new Set<string>(["outboxStep", "pcAi", "pcAiMember"] satisfies NodeOp[]);
+const NO_FORCED_PUSH: ReadonlySet<string> = new Set<string>(["outboxStep", "pcAi", "pcAiMember", "resources"] satisfies NodeOp[]);
 
 export function pushesStateAfter(op: string): boolean {
   return !NO_FORCED_PUSH.has(op);

@@ -1,7 +1,9 @@
 [
  "dist/db/tenant-column.js",
  "dist/gateway-url.js",
+ "dist/ops/process-usage.js",
  "dist/org/tenant-context.js",
  "dist/sessions/session-outbox.js",
+ "dist/terminal/local-resources.js",
  "dist/terminal/member-kit-seed.js"
 ]
