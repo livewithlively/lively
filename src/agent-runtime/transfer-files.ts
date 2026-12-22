@@ -9,6 +9,7 @@ import { defaultBlobStoreKind, SHA256_RE, storeBlobs, streamBlob } from "../apps
 import { itemsPool, one, q, withTx, type Db } from "../db/client.js";
 import { HttpError } from "../http-error.js";
 import { currentWorkspaceId } from "./ports.js";
+import type { Mark } from "../node/workspace-pack.js";
 import type { Attempt, Location } from "./turn-transfer.js";
 
 export const TICKET_HEADER="x-lively-transfer";
@@ -172,15 +173,15 @@ export async function latestFiles(a:Pick<Attempt,"run"|"attempt">,digest:string|
  * 받을 판과 그 기준. 기준은 받는 자리와 보낸 쪽이 모두 담아 본 판 가운데 가장 새것이다. 그 뒤로 달라진 쪽이 고친 것이다.
  * 받는 자리가 따로 올린 판은 보낸 쪽이 담은 적이 없으면 기준이 되지 못한다. 기준으로 삼으면 그 수정을 옛것으로 보고 덮는다.
  */
-export async function manifestFor(t:Ticket):Promise<{manifest:StoredManifest;base:StoredManifest|null}|null> {
+export async function manifestFor(t:Ticket):Promise<{manifest:StoredManifest;base:StoredManifest|null;mark:Mark}|null> {
   if (t.files===null) return null;
-  const want=await one(itemsPool,"SELECT manifest,seen FROM org_execution_files WHERE id=$1 AND run_ref=$2",[t.files,t.run]);
+  const want=await one(itemsPool,"SELECT manifest,seen,place FROM org_execution_files WHERE id=$1 AND run_ref=$2",[t.files,t.run]);
   if (!want) return null;
   const here=t.folder ? await seenAt(itemsPool,t.folder,t.place) : {}, theirs:Seen=want.seen, both=Object.keys(here).filter(p=>theirs[p]);
   // 받다 만 판이나 정리한 판은 남아 있지 않다. 그 앞의 판도 둘 다 담은 것이라 기준이 된다.
   const base=await one(itemsPool,`SELECT x.manifest FROM org_execution_files x JOIN unnest($2::text[],$3::bigint[]) AS c(place,upto) ON c.place=x.place AND x.id<=c.upto
     WHERE x.folder=$1 ORDER BY x.id DESC LIMIT 1`,[t.folder,both,both.map(p=>Math.min(here[p]!,theirs[p]!))]);
-  return {manifest:want.manifest,base:base?.manifest??null};
+  return {manifest:want.manifest,base:base?.manifest??null,mark:{id:t.files,place:want.place??"",seen:theirs,here:t.place,last:here[t.place]??0}};
 }
 
 /** 끝난 지 오래된 세션이 남긴 판과 확정 지점을 지운다. 폴더의 기준으로 쓰이는 판은 남긴다. 다시 돌아오지 않는 폴더의 기준은 더 오래 두고 지운다. */

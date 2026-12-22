@@ -11,7 +11,7 @@ import { dirname, join } from "node:path";
 import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { setTimeout as sleep } from "node:timers/promises";
-import { applyWorkspace, fetchNeeds, packWorkspace, pool, soundRepo, WorkspacePackError, type HashCache, type Limits, type PackedRepo, type RepoFilter, type WorkspaceManifest } from "./workspace-pack.js";
+import { applyWorkspace, fetchNeeds, packWorkspace, pool, soundRepo, WorkspacePackError, type HashCache, type Limits, type Mark, type PackedRepo, type RepoFilter, type WorkspaceManifest } from "./workspace-pack.js";
 
 const IDLE_MS=30_000, TRIES=3, JSON_MAX=256*2**20;
 
@@ -25,7 +25,7 @@ export interface Upload { file:string; size:number; sha256:string }
 /**
  * 중앙의 창구. 보통은 url로 HTTP를 쓴다. 중앙 안에서 돌 때는 같은 일을 하는 함수를 input.api로 받고 url과 headers는 보지 않는다.
  * json은 다섯 가지로만 불린다: PUT /begin → 지금부터 잰다, POST /missing {sha256:string[]} → {missing:string[]}, PUT /manifest <판>,
- * GET /manifest → {manifest,base}|null, PUT /placed → 그 판을 이 폴더에 모두 놓았다. base는 begin과 placed의 순서로 정해지므로,
+ * GET /manifest → {manifest,base,mark}|null, PUT /placed → 그 판을 이 폴더에 모두 놓았다. base는 begin과 placed의 순서로 정해지므로,
  * 한 폴더에서 begin부터 재기까지와 받아서 placed까지는 서로 겹치지 않아야 한다(workspace-jobs의 oneAtATime, input.lane).
  * upload는 내용이 지문과 같을 때만 저장해야 한다. 담은 뒤 파일이 바뀌었을 수 있다. 다시 시도할지는 이 함수들이 정하고, 던진 오류의 code와 status는 답에 실린다.
  */
@@ -172,10 +172,10 @@ async function run(input:Record<string,unknown>):Promise<Record<string,unknown>>
   const cacheFile=text(input.cacheFile)||(text(input.tmp) ? "" : join(home,need(input.session,"session")+".json")), memory=cacheFile ? await readCache(cacheFile) : {files:new Map(),repos:[]};
   try {
     if (op==="pull") {
-      const got=await api!.json("GET","/manifest") as { manifest?:WorkspaceManifest; base?:WorkspaceManifest|null }|null;
+      const got=await api!.json("GET","/manifest") as { manifest?:WorkspaceManifest; base?:WorkspaceManifest|null; mark?:Mark }|null;
       if (!got?.manifest) return {ok:false,code:"no-manifest"};
       const repos={...(input.repos??{}) as Record<string,string>,...await cloned(input.clones)}, asked=new Set<string>(), files=new Map<string,Promise<string>>();
-      const r=await applyWorkspace(root,got.manifest,{tmp,base:got.base??null,limits,cache:memory.files,aside:text(input.aside)||undefined,
+      const r=await applyWorkspace(root,got.manifest,{tmp,base:got.base??null,mark:got.mark,limits,cache:memory.files,aside:text(input.aside)||undefined,
         blob:sha=>{
           const file=join(tmp,sha);
           if (!files.has(sha)) files.set(sha,api!.download(sha,file).then(()=>file));

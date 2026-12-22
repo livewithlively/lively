@@ -211,7 +211,7 @@ export function boxDriver(d:BoxDeps) {
     const root=portableRoot(row);
     if (!want || !root) return !m.checkpoint || m.checkpoint.files===NO_FILES ? {project:row.project_id,digest:NO_FILES} : null;
     // 사람이 고른 이동이면 겹친 파일을 어떻게 할지 묻고 기다린다. 끊긴 자리를 이어받을 때는 기다릴 사람이 없다. 여기 것을 지키고 세션의 것은 따로 둔다.
-    const seat=d.seat(m.to.place), aside=m.lost || (await moveNote(m.id))?.beside ? asideFolder(m.created) : null;
+    const seat=d.seat(m.to.place), aside=m.lost || (await moveNote(m.id))?.beside ? asideFolder(m) : null;
     const r=await files(seat,m.to.place,{action:"pull",...root,...ref(m.to),need:needOf(m.request),cwd:row.subpath,...(aside ? {aside} : {}),
       user:{userId:row.owner},repos:await d.repos(m.from.run,want.digest,row.owner,m.to.place)},await issueTicket(m.to,"pull",{files:want.id,folder:root.subpath}));
     if (r.ok!==true) throw new Hold(r.code==="conflict"?"file-conflict":r.code==="no-room"?"no-room":"files",

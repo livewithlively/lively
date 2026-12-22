@@ -80,8 +80,8 @@ const traces=(m:Machine)=>Promise.all([listing(m.root,{stamps:true}),listing(m.b
 const code=(want:string)=>(e:unknown)=>{ assert.ok(e instanceof WorkspacePackError,String(e)); assert.equal(e.code,want,e.message); return true; };
 const reasons=(m:WorkspaceManifest)=>m.skipped.map(s=>s.path+" "+s.reason);
 
-interface Machine { dir:string; base:string; root:string; tmp:string }
-type Packed=Awaited<ReturnType<typeof packWorkspace>>;
+interface Machine { name:string; seen:Record<string,number>; dir:string; base:string; root:string; tmp:string }
+type Packed=Awaited<ReturnType<typeof packWorkspace>> & { no:number; from:string; seen:Record<string,number> };
 type PackOptions=Partial<Parameters<typeof packWorkspace>[1]>;
 type ApplyOptions=Partial<Parameters<typeof applyWorkspace>[2]>;
 const ALONE:ApplyOptions={baseRepo:async()=>null};
@@ -107,6 +107,7 @@ async function world(t:TestContext,seed:Files=SEED) {
   t.after(()=>rm(dir,{recursive:true,force:true,maxRetries:3}));
   const origin=join(dir,"origin.git"), first=join(dir,"seed"), store=join(dir,"store");
   await mkdir(store);
+  let count=0;
   const bring=async(name:string,to:string,extra="")=>{
     await copyTree(join(from,name),to,{recursive:true});
     const config=join(to,name==="origin.git" ? "config" : ".git/config");
@@ -119,19 +120,24 @@ async function world(t:TestContext,seed:Files=SEED) {
     await git(first,"add","-A","-f"); await git(first,"commit","-qm","원본"); await git(first,"push","-q","origin","HEAD:main");
   };
   const machine=async(name:string,core=""):Promise<Machine>=>{
-    const m={dir:join(dir,name),base:join(dir,name,"base"),root:join(dir,name,"root"),tmp:join(dir,name,"tmp")};
+    const m={name,seen:{},dir:join(dir,name),base:join(dir,name,"base"),root:join(dir,name,"root"),tmp:join(dir,name,"tmp")};
     await mkdir(m.root,{recursive:true});
     await bring("base",m.base,core && "[core]\n"+core);
     return m;
   };
   // 중앙 서버 노릇. 원본이 나중에 바뀌어도 담았던 내용을 그대로 내준다.
   const pack=async(m:Machine,o:PackOptions={}):Promise<Packed>=>{
-    const p=await packWorkspace(m.root,{tmp:m.tmp,...o});
+    // 번호는 재기 시작할 때 받는다. 그 폴더가 지금까지 담아 본 것이 모두 이 판에 들어 있다.
+    const no=m.seen[m.name]=++count, seen={...m.seen}, p=await packWorkspace(m.root,{tmp:m.tmp,...o});
     for (const [id,b] of p.blobs) await writeFile(join(store,id),await readFile(b.file));
-    return p;
+    return {...p,no,from:m.name,seen};
   };
-  const apply=(m:Machine,p:Packed,base:Packed|null=null,o:ApplyOptions={})=>
-    applyWorkspace(m.root,p.manifest,{tmp:m.tmp,base:base?.manifest??null,blob:async id=>join(store,id),baseRepo:async()=>m.base,...o});
+  const apply=async(m:Machine,p:Packed,base:Packed|null=null,o:ApplyOptions={})=>{
+    const done=await applyWorkspace(m.root,p.manifest,{tmp:m.tmp,base:base?.manifest??null,mark:{id:p.no,place:p.from,seen:p.seen,here:m.name,last:m.seen[m.name]??0},
+      blob:async id=>join(store,id),baseRepo:async()=>m.base,...o});
+    if (done.placed) for (const [k,n] of Object.entries(p.seen)) m.seen[k]=Math.max(m.seen[k]??0,n);
+    return done;
+  };
   // 되살린 뒤의 판이 보낸 판과 같은지까지 본다.
   const move=async(p:Packed,to:Machine,base:Packed|null=null,o:ApplyOptions={})=>{
     const done=await apply(to,p,base,o);
@@ -771,6 +777,15 @@ test("여기에만 있는 파일 때문에 판이 달라도 지난번에 받은 
   }
 });
 
+test("옆 세션의 더 옛 판이 늦게 와도, 방금 놓은 더 새 파일을 옛것으로 보고 덮거나 지우지 않는다",async t=>{
+  const w=await world(t), a=await w.machine("a"), b=await w.machine("b"), ra=await w.worktree(a);
+  await put(a.root,{"글":"1"}); await w.move(await w.pack(a),b); await put(b.root,{"여기만":"b"});
+  // 한 컴퓨터에서 두 세션이 차례로 확정했다. 그 사이 글이 바뀌고 파일이 생겼다. 끊긴 뒤 나중 판이 먼저 놓였다.
+  const older=await w.pack(a); await put(a.root,{"글":"2","새것":"x"}); await put(ra,{"b.txt":"2\n"}); const newer=await w.pack(a);
+  assert.equal((await w.apply(b,newer,older)).placed,true); const r=await w.apply(b,older,older); assert.deepEqual([r.conflicts,r.placed],[[],true]);
+  assert.deepEqual([await read(b.root,"글"),await read(b.root,"새것"),await read(b.root,"repo/b.txt")],["2","x","2\n"]);
+});
+
 test("낡은 끊김 기록을 근거로 사람이 고친 파일을 덮지 않는다",async t=>{
   const w=await world(t), a=await w.machine("a"), b=await w.machine("b");
   await put(a.root,{"f1":"1","f2":"1"}); const p1=await w.pack(a); await w.move(p1,b);
@@ -778,7 +793,7 @@ test("낡은 끊김 기록을 근거로 사람이 고친 파일을 덮지 않는
   await assert.rejects(tapped((op,args)=>{ if (op==="rename" && String(args[1]).startsWith(join(b.root,"f"))) throw Error("끊김"); },()=>w.apply(b,p2,p1)),/끊김/);
   assert.ok(existsSync(join(b.root,".lively")));
   // 그 뒤 이 컴퓨터에서 계속 일해 새 합의가 생겼다. 사람이 우연히 옛 판과 같은 내용으로 고쳤어도 새 합의와는 다르다.
-  await put(b.root,{"f3":"b"}); const mine=await w.pack(b);
+  await put(b.root,{"f3":"b"}); const mine=await w.pack(b); await w.apply(a,mine,p1);
   await put(b.root,{"f2":"2"}); await put(a.root,{"f1":"1","f2":"3","f3":"b"});
   assert.deepEqual((await w.apply(b,await w.pack(a),mine)).conflicts,["f2"]);
 });
@@ -1077,7 +1092,7 @@ test("처음 쓰는 자리이거나 이쪽 기록이 없고 깨져 있어도 된
   assert.deepEqual(await view(join(b.root,"repo")),await view(r));
   const file=".lively/workspace-pack.json", cacheFile=join(a.dir,"hash.json");
   for (const [text,from,to] of [["{ 깨짐",c,d],["null",c,d],["[]",c,d],["5",c,d],["{\"exec\":5,\"repos\":\"x\",\"pending\":7}",c,d],["{\"exec\":[null,1,[2]]}",c,d],
-    ["{\"pending\":{\"digests\":[null],\"files\":[null,[1]],\"dirs\":[null],\"repos\":[null,{},{\"path\":\"repo\"}]}}",c,d],["{\"repos\":[null,{\"path\":\"repo\"},{\"path\":\"repo\",\"raw\":[null,[1]],\"modes\":[3]}]}",a,b]] as const) {
+    ["{\"pending\":{\"to\":\"x\",\"mark\":{\"id\":\"1\"},\"files\":[null,[1]],\"dirs\":[null],\"repos\":[null,{},{\"path\":\"repo\"}]}}",c,d],["{\"repos\":[null,{\"path\":\"repo\"},{\"path\":\"repo\",\"raw\":[null,[1]],\"modes\":[3]}]}",a,b]] as const) {
     await put(from.root,{[file]:text}); await put(to.root,{[file]:text}); await writeFile(cacheFile,text);
     const q=await w.pack(from), got=await runPackJob({op:"digest",root:from.root,tmp:from.tmp,cacheFile});
     assert.deepEqual([got.ok,got.digest],[true,q.manifest.digest],text);

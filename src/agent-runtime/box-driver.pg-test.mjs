@@ -406,7 +406,7 @@ const lost={
   "이어받을 때 중앙에서도 고친 파일은 그대로 두고, 세션이 고친 것은 따로 두고 알린다":async()=>{
     const w=await world(); await w.go(w.mac); await w.until(async()=>await w.stage()==="running","맥에서 재개"); w.mac.disk.set("notes.md","맥이 고침"); w.mac.type(w.id,turn(w.conv,"고쳐","고쳤다")); assert.equal(await w.driver.confirm(w.id),"confirmed");
     w.central.disk.set("notes.md","중앙에서 남이 고침"); w.phases.idle=false; w.mac.online=false; await w.lease(-60_000); await takeOver(await leaseOf(w.id)); await w.until(async()=>w.where()[0]==="central","중앙에서 재개");
-    const folder=[...w.central.disk.keys()].find(k=>k.endsWith("/notes.md")); assert.match(folder,/^이어받은 파일 \d{4}-\d\d-\d\d \d\d\.\d\d\/notes\.md$/);
+    const folder=[...w.central.disk.keys()].find(k=>k.endsWith("/notes.md")); assert.match(folder,/^이어받은 파일 \d{4}-\d\d-\d\d \d\d\.\d\d [0-9a-f]{4}\/notes\.md$/);
     assert.deepEqual([w.central.disk.get("notes.md"),w.central.disk.get(folder)],["중앙에서 남이 고침","맥이 고침"]); assert.ok((await w.inbox())[0][1].includes(folder.split("/")[0]),(await w.inbox())[0][1]);
   },
   "끊기면 마지막 확정 지점에서 중앙이 잇고, 확정하지 못한 말은 순서대로 다시 전한다":async()=>{

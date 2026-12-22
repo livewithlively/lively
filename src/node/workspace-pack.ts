@@ -414,11 +414,13 @@ interface LocalRepo { path:string; raw:[path:string,index:string][]; modes:[path
 // 이쪽이 놓은 판. 되살리다 끊겼거나, 여기에만 있는 파일 때문에 판이 달라 부른 쪽이 합의로 적지 못했을 때 남긴다.
 // 적힌 파일은 사람이 고친 것이 아니므로 다음 되살리기가 덮어도 된다.
 // from은 손대기 전의 상태다. 바꾸기 시작한 뒤의 상태는 파일마다 옛 판(old)이거나 work의 것이다.
+/** 중앙이 판마다 주는 번호. place는 잰 자리, seen은 그 판이 이어받은 자리별 마지막 번호, here와 last는 받는 자리와 그 자리에서 마지막으로 잰 번호다. */
+export interface Mark { id:number; place:string; seen:Record<string,number>; here:string; last:number }
 interface PendingRepo { path:string; from:string; head:string[]; index:string[]; work:string; old:string[] }
 interface Local {
   exec:[path:string,seen:boolean,want:boolean][]; repos:LocalRepo[];
-  /** digests는 그때의 base와 새 판이다. 다음 되살리기가 둘 중 하나에서 이어질 때만 이 기록을 믿는다. */
-  pending?:{ digests:(string|null)[]; files:string[]; dirs:string[]; repos:PendingRepo[] };
+  /** 놓던 판(to)과 그 번호. 다음에 받는 판이 그것을 이어받은 것일 때만 이 기록을 믿는다. 옆 세션의 더 옛 판이면 놓인 것은 이쪽의 새 내용이다. */
+  pending?:{ to:string; mark:Mark|null; files:string[]; dirs:string[]; repos:PendingRepo[] };
 }
 const blank=():Local=>({exec:[],repos:[]});
 const versionKey=(f:PackedFile)=>f.path+"\0"+f.sha256;
@@ -431,7 +433,7 @@ async function readLocal(root:string):Promise<Local> {
     const v=JSON.parse(await readFile(join(root,LOCAL,STATE),"utf8")), p=v?.pending;
     return {exec:list(v?.exec,x=>typeof x[0]==="string"),
       repos:list(v?.repos,x=>typeof x.path==="string").map(x=>({path:x.path,raw:list(x.raw,texts),modes:list(x.modes,texts)})),
-      pending:Array.isArray(p?.digests) ? {digests:p.digests,files:texts(p.files) ? p.files : [],dirs:texts(p.dirs) ? p.dirs : [],repos:list(p.repos,x=>[x.head,x.index,x.old,[x.from,x.work]].every(texts))} : undefined};
+      pending:typeof p?.to==="string" ? {to:p.to,mark:p.mark && Number.isSafeInteger(p.mark.id) && Number.isSafeInteger(p.mark.last) ? p.mark : null,files:texts(p.files) ? p.files : [],dirs:texts(p.dirs) ? p.dirs : [],repos:list(p.repos,x=>[x.head,x.index,x.old,[x.from,x.work]].every(texts))} : undefined};
   } catch { return blank(); }
 }
 
@@ -854,6 +856,8 @@ export async function applyWorkspace(root:string,m:WorkspaceManifest,o:{
   blob:(sha256:string)=>Promise<string>;
   /** 워크트리를 붙이거나 커밋을 떠 올 로컬 클론. needs가 없으면 origin에서 받은 뒤 돌려준다. null이면 묶음만으로 온전한 저장소는 따로 만들고, 아니면 missing-base다. */
   baseRepo:(repo:PackedRepo)=>Promise<string|null>;
+  /** 이 판의 번호와 이어받은 것. 앞서 놓다 만 판이 이 판에 들어 있는지 가린다. 없으면 같은 판을 다시 놓을 때만 이어서 한다. */
+  mark?:Mark;
   /** 담을 때와 같은 값을 준다. 파일 하나의 한도만 쓴다. 받는 폴더에 다른 큰 파일이 많다고 되살리기를 막지는 않는다. */
   limits?:Partial<Limits>;
   cache?:HashCache;
@@ -865,7 +869,9 @@ export async function applyWorkspace(root:string,m:WorkspaceManifest,o:{
   root=await realpath(root);
   return withScratch(o.tmp,async scratch=>{
     const since=Date.now(), {base}=o, at=(...p:string[])=>join(root,...p), local=await readLocal(root), cache:HashCache=o.cache??new Map();
-    const digests=[base?.digest??null,m.digest], pending=local.pending?.digests.some(d=>digests.includes(d)) ? local.pending : undefined;
+    const mark=o.mark??null, was=local.pending, prior=was?.mark;
+    // 그 뒤 이 폴더를 잰 판이 새 판에 들어 있으면(last) 놓다 만 것도 그 판에 담겨 있다. 기록은 낡은 것이다.
+    const pending=was && (was.to===m.digest || prior && mark && (mark.seen[prior.place]??0)>=prior.id && (mark.seen[mark.here]??0)<=prior.last) ? was : undefined;
     // 다른 세션의 저장소는 새 판에도 base에도 없다. 읽지도 재지도 않는다.
     const others=new Set(m.skipped.filter(s=>s.reason==="other-session").map(s=>s.path));
     const agreedRepos=(base?.repos??[]).filter(r=>!others.has(r.path)), besides=(r:PackedRepo)=>o.aside+"/"+r.path;
@@ -1039,14 +1045,14 @@ export async function applyWorkspace(root:string,m:WorkspaceManifest,o:{
       await rmdir(at(LOCAL)).catch(()=>{ /* 다른 기록이 있으면 둔다 */ });
     };
     const before=[...put.flatMap(f=>have.get(f.path)??[]),...[...gone].map(p=>have.get(p)!)];
-    const record:Local["pending"]={digests:[...new Set([...(pending?.digests??[]),...digests])],files:[...new Set([...(pending?.files??[]),...[...before,...m.files].map(versionKey)])],dirs:empty,
+    const record:Local["pending"]={to:m.digest,mark,files:[...new Set([...(pending?.files??[]),...[...before,...m.files].map(versionKey)])],dirs:empty,
       repos:m.repos.map(r=>{
         const p=plans.find(x=>x.r===r);
         return {path:r.path,from:p?.c ? state(p.c) : "",head:[r.head,p?.c?.head??p?.start??r.head],index:[r.index,p?.c?.index??EMPTY[r.head.length===64 ? "sha256" : "sha1"]],work:r.work,old:(p?.changes??[]).map(d=>d.from+"\t"+d.path)};
       })};
     // 다 놓았으면 놓은 판만 남긴다. 쓰기 전의 내용까지 남기면 사람이 일부러 되돌린 파일을 옛것으로 보고 덮는다.
     const left=(x:typeof cur,placed:boolean):Local["pending"]=>x.manifest.digest===m.digest ? undefined : !placed ? record :
-      {digests,files:m.files.map(versionKey),dirs:[],repos:m.repos.map(r=>({path:r.path,from:state(r),head:[r.head],index:[r.index],work:r.work,old:[]}))};
+      {to:m.digest,mark,files:m.files.map(versionKey),dirs:[],repos:m.repos.map(r=>({path:r.path,from:state(r),head:[r.head],index:[r.index],work:r.work,old:[]}))};
     if (!put.length && !gone.size && !mode.length && !plans.length && !drops.length && !empty.length && !fresh.length) {
       const placed=await settled(cur);
       await tidy({...local,pending:left(cur,placed)});

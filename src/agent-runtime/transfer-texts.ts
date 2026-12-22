@@ -3,8 +3,8 @@ import { samePlace, type Transfer } from "./turn-transfer.js";
 
 const at=(ms:number)=>new Intl.DateTimeFormat("ko-KR",{timeZone:"Asia/Seoul",month:"long",day:"numeric",hour:"2-digit",minute:"2-digit",second:"2-digit",hour12:false}).format(new Date(ms));
 
-/** 이어받을 때 겹친 파일을 따로 두는 폴더. 윈도우에서도 쓸 수 있는 이름이고, 같은 이동을 다시 해도 같다. */
-export const asideFolder=(ms:number)=>"이어받은 파일 "+new Date(ms+9*3600_000).toISOString().slice(0,16).replace("T"," ").replace(":",".");
+/** 겹친 파일을 따로 두는 폴더. 윈도우에서도 쓸 수 있는 이름이다. 같은 이동을 다시 해도 같고, 한꺼번에 이어받는 다른 세션과는 다르다. */
+export const asideFolder=(m:Pick<Transfer,"id"|"created">)=>"이어받은 파일 "+new Date(m.created+9*3600_000).toISOString().slice(0,16).replace("T"," ").replace(":",".")+" "+m.id.slice(0,4);
 export interface Aside { folder:string; count:number; files:string[] }
 
 const asideText=(a:Aside,to:string)=>`\n\n${to}에서도 고친 ${a.count}개는 그곳의 것을 그대로 두었습니다. 이 대화에서 고친 것은 작업 폴더의 \`${a.folder}\`에 같은 경로로 있습니다. `+
