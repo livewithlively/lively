@@ -4,16 +4,16 @@ import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { itemsPool } from "../../dist/db/client.js";
-import { boxRow } from "../../dist/agent-runtime/box-live.js";
-import { leaving, restoreGate } from "../../dist/agent-runtime/execution-watch.js";
-import { filesPlaced, forgetOldFiles } from "../../dist/agent-runtime/transfer-files.js";
-import { purgeSessionLog } from "../../dist/v6/session-log-store.js";
-import { setNodeSessionMap } from "../../dist/sessions/session-state.js";
 
 if (!process.env.ITEMS_DATABASE_URL) throw Error("ITEMS_DATABASE_URL 필요");
-// 이 컴퓨터에 남은 tmux 서버와 소켓을 보지 않는다. 다른 것이 있으면 «끝났는지 모른다»가 답이 된다.
+// 이 컴퓨터에 남은 tmux 서버와 소켓을 보지 않는다. 다른 것이 있으면 «끝났는지 모른다»가 답이 된다. 환경은 불러올 때 읽으므로 먼저 정한다.
 delete process.env.TMUX; process.env.TMUX_TMPDIR=mkdtempSync(join(tmpdir(),"box-live-"));
+const { itemsPool }=await import("../../dist/db/client.js");
+const { boxRow }=await import("../../dist/agent-runtime/box-live.js");
+const { leaving, restoreGate }=await import("../../dist/agent-runtime/execution-watch.js");
+const { filesPlaced, forgetOldFiles }=await import("../../dist/agent-runtime/transfer-files.js");
+const { purgeSessionLog }=await import("../../dist/v6/session-log-store.js");
+const { setNodeSessionMap }=await import("../../dist/sessions/session-state.js");
 const id="box-live-"+randomUUID().slice(0,8), conv=randomUUID();
 try {
   await itemsPool.query(`INSERT INTO org_session_state(id,owner,harness,label,dir,root_key,subpath) VALUES($1,'kim','claude','시험','/w','shared','project/1')`,[id]);
