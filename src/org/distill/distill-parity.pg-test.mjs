@@ -9,8 +9,16 @@
 //  무엇을 견주나(시나리오마다):
 //   · 잡이 돌려준 상태와 요약 · 위탁 행(실행 계정 · 표식 · 하네스 · 모델 · 실행 프로필 · 노드) · 지시문 전문(자료 번호와 순서가 이 안에 있다)
 //   · 노드가 실제로 받은 실행 인자(가짜 노드가 /node/ws 로 붙어 runTask 를 받는다) · 판정 기록(다음 배치에서 빠질 자료) · 레인의 마지막 상태
-//   · 그 위탁으로 도는 세션이 받는 규칙 — /mcp 도구 목록, 지식 저장과 근거 연결의 거절
-//  일부러 안 보는 것: 실행 하네스 자동 선택. 그 기계의 로그인 상태에 달렸고 headless-harness 시험이 맡는다 — 여기 잡은 전부 하네스를 적는다.
+//   · 같은 인자로 매니지드의 격리 실행(샌드박스)을 띄울 때 판에 들어가는 파일 — 여는 자리만 가로챈다
+//   · 그 위탁으로 도는 세션이 받는 규칙 — /mcp 도구 목록과 호출, 지식 저장과 근거 연결의 거절
+//  일부러 안 보는 것:
+//   · 실행 하네스 자동 선택 — 그 기계의 로그인 상태에 달렸고 headless-harness 시험이 맡는다. 여기 잡은 전부 하네스를 적는다.
+//   · 스케줄러가 격리 실행과 노드 가운데 고르는 분기 — 유닉스 소켓이 있어야 해서 윈도우에서 못 잰다. sandbox-wiring · sandbox-task 시험이 맡는다.
+//   · 셀프호스팅 중앙의 tmux 실행 — 노드와 같은 인자를 같은 함수(spawnTaskSession)가 받는다. tool-allowlist-wiring 시험이 맡는다.
+//
+//  시나리오를 더할 때:
+//   · 정기 작업 id 하나에는 실행 종류(action) 하나만 쓴다. 게이트웨이가 «이 잡이 증류인가» 를 5분 기억해서, 같은 id 를 다른 종류로 다시 쓰면 앞 시나리오의 답이 남는다.
+//   · 자료 시각의 기본값은 번호를 60 으로 나눈 나머지(분)다. 60 이상 차이 나는 번호를 함께 쓰면 시각이 같아질 수 있으니 when 을 적는다.
 process.env.TZ = "UTC";   // 지시문 머리줄의 시각이 기계 시간대를 탄다
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -51,6 +59,7 @@ const { registerMcpTransport } = await import(`${D}/boot/mcp-transport.js`);
 const { setupNodeUpgrade, schedulableRemotes } = await import(`${D}/node/registry.js`);
 const { createNode } = await import(`${D}/node/store.js`);
 const { markFinished } = await import(`${D}/node/task-store.js`);
+const { spawnSandboxTask } = await import(`${D}/node/sandbox-task.js`);
 const { knowledgeSave } = await import(`${D}/capabilities/knowledge/authoring.js`);
 const { sourceCapabilities } = await import(`${D}/capabilities/source.js`);
 const cap = (list, name) => list.find((c) => c.name === name);
@@ -63,6 +72,7 @@ const OWNER = "t-owner", JOBR = "t-job", LANER = "t-lane", WSR = "t-ws", LONE = 
 const nodeOf = (m) => `n-${m.slice(2)}`;
 const PINNED = "parity-session";   // 상시 세션 — OWNER 의 노드에 떠 있다
 let rpc = [];                       // 노드가 받은 요청
+let launched = new Map();           // 위탁 id → 노드가 받은 실행 인자(이 시나리오 동안)
 const sockets = [];
 
 const app = express();
@@ -84,6 +94,7 @@ async function connectNode(member) {
     const m = JSON.parse(String(raw));
     if (m.t !== "req") return;
     rpc.push({ node: id, op: m.op, args: m.args });
+    if (m.op === "runTask") launched.set(String(m.args.taskId), m.args);
     const data = m.op === "runTask" ? { sessionId: `s-${m.args.taskId}`, taskDir: `/tmp/parity/${m.args.taskId}`, workspace: "/tmp/parity" } : {};
     ws.send(JSON.stringify({ t: "res", id: m.id, ok: true, data }));
   });
@@ -126,35 +137,47 @@ async function reset() {
     "knowledge_source", "knowledge_category", "collect_unit_source", "collect_unit", "source_member", "source", "knowledge", "category_repo", "mapping", "code_unit", "repo", "category"]) await sql(`DELETE FROM ${t}`);
   await sql(`UPDATE org_member SET liv_profile = NULL WHERE liv_profile IS NOT NULL`).catch(() => sql(`UPDATE org_member SET liv_profile = '{}'::jsonb`));
   await updateRuntimeConfig({ context_job_policy: { runner_member: null }, writing_format: { enabled: false } }, "parity");
-  laneNo = 0; rpc = []; tasks = new Map();
+  laneNo = 0; rpc = []; launched = new Map(); tasks = new Map(); masks = [];
 }
 
 // ── 뜨기 ──
 let tasks = new Map();   // 위탁 id → 이 시나리오에서의 번호(1부터)
 const label = (id) => { const k = String(id); if (!tasks.has(k)) tasks.set(k, tasks.size + 1); return `위탁 ${tasks.get(k)}`; };
-/** 실행마다 달라지는 값(위탁 번호 · 세션 이름)만 라벨로 바꾼다 — 나머지는 그대로 견준다. */
+/** 오늘을 기준으로 잡은 시각은 날마다 달라진다 — 지시문에 찍히는 꼴을 이름표로 바꾼다. */
+let masks = [];
+function daysAgo(days, name) {
+  const iso = new Date(Date.now() - days * 86_400_000).toISOString();
+  for (const shown of [iso, String(new Date(iso))]) masks.push([shown.slice(0, 19).replace("T", " "), `<${name}>`]);   // 지시문 머리줄과 같은 꼴로 자른다
+  return iso;
+}
+const masked = (text) => masks.reduce((t, [from, to]) => t.replaceAll(from, to), text);
+const filled = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== null && v !== undefined));
+/** 실행마다 달라지는 값(위탁 번호 · 풀리는 시각)만 라벨로 바꾼다 — 나머지는 그대로 견준다. */
 function stable(v, key = "") {
   if (Array.isArray(v)) return v.map((x) => stable(x, key));
   if (v && typeof v === "object" && !(v instanceof Date)) return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, stable(x, k)]));
+  if (key === "hold_until" && v != null) return Date.parse(v) > Date.now() ? "앞으로 올 시각" : "지난 시각";
   return (key === "task_id" || key === "task_ids") && v != null ? label(v) : v;
 }
 const lines = (text) => (text.includes("\n") ? text.split("\n") : text);
 
 async function snapshot() {
-  const rows = await sql(`SELECT id, requester, requester_session, prompt, harness, repo, flags, node_pref, exec_profile, status, node_id FROM org_task ORDER BY id`);
+  const rows = await sql(`SELECT id, requester, requester_session, prompt, harness, repo, git_ref, subpath, flags, node_pref, exec_profile, max_attempts, timeout_sec, need_cpu, need_ram_mb, need_disk_mb, needs_docker, status, node_id FROM org_task ORDER BY id`);
   const fresh = rows.filter((r) => !tasks.has(String(r.id)));
   const out = {
     tasks: fresh.map((r) => {
-      const run = rpc.find((x) => x.op === "runTask" && String(x.args.taskId) === String(r.id))?.args;
-      return {
-        task: label(r.id), requester: r.requester, marker: r.requester_session, harness: r.harness, flags: r.flags, exec_profile: r.exec_profile,
-        ...(r.repo ? { repo: r.repo } : {}), ...(r.node_pref ? { node_pref: r.node_pref } : {}), status: r.status, node: r.node_id,
-        ...(run ? { launch: { user: run.user?.userId, harness: run.harness, flags: run.flags, extraFlags: run.extraFlags ?? null, repo: run.repo ?? null, same_prompt: run.prompt === r.prompt } } : {}),
-        prompt: lines(r.prompt),
-      };
+      const { id, requester_session: marker, prompt, node_id: node, status, ...row } = r;
+      const sent = rpc.find((x) => x.op === "runTask" && String(x.args.taskId) === String(id))?.args;
+      let launch = {};
+      if (sent) {
+        //  실행 인자는 통째로 견준다. 빼는 것은 이 시험을 돌린 자리에 달린 값(위탁 번호 · 주소 · 워크스페이스)뿐이다.
+        const { taskId, gatewayUrl, tenantSlug, prompt: typedPrompt, ...rest } = sent;
+        launch = { launch: { ...filled(rest), same_prompt: typedPrompt === prompt } };
+      }
+      return { task: label(id), marker, ...filled(row), status, node, ...launch, prompt: lines(masked(prompt)) };
     }),
   };
-  const typed = rpc.filter((x) => x.op === "sendKeys").map((x) => ({ node: x.node, session: x.args.id, text: lines(x.args.text) }));
+  const typed = rpc.filter((x) => x.op === "sendKeys").map((x) => ({ node: x.node, session: x.args.id, text: lines(masked(x.args.text)) }));
   if (typed.length) out.typed = typed;
   rpc = [];
   const seen = [
@@ -179,15 +202,41 @@ async function run(id, input = {}) {
 async function finish(ok = true) {
   for (const r of await sql(`SELECT id FROM org_task WHERE status IN ('queued','running') ORDER BY id`)) await markFinished(r.id, ok, { summary: "끝" }, ok ? null : "시험용 실패");
 }
+/** 매니지드의 격리 실행 — 노드가 받은 인자 그대로 판을 띄우되 여는 자리(op 호출)만 가로채, 판에 들어가는 파일과 머리글을 뜬다. */
+async function sandboxed() {
+  const out = [];
+  for (const [id, args] of [...launched].sort(([a], [b]) => Number(a) - Number(b))) {
+    const [row] = await sql(`SELECT prompt, timeout_sec, requester_session FROM org_task WHERE id=$1`, [id]);
+    let sent;
+    await spawnSandboxTask({ ...args, gatewayUrl: "https://gateway.test", tenantSlug: "parity", env: { CLAUDE_CODE_OAUTH_TOKEN: "x", CODEX_AUTH_JSON: "{}" }, attempt: 1, timeoutSec: row.timeout_sec }, {
+      mint: async () => "x", revoke: async () => {}, bind: async () => {},
+      call: async (header, parts) => { sent = { header, ...parts }; return { ok: true, task_dir: "/tmp/parity" }; },
+    });
+    const { nonce, task_id, env, ...header } = sent.header;
+    const files = Object.fromEntries(sent.files.map((f) => [f.name, f.data.toString("utf8")]));
+    const { "prompt.txt": prompt, "mcp.json": mcp, ...rest } = files;
+    out.push({
+      marker: row.requester_session, ...header, same_task: String(task_id) === id && env.LIVELY_TASK_ID === id, env_names: Object.keys(env).sort(), creds: sent.creds.map((c) => c.name),
+      same_prompt: prompt === row.prompt, ...(mcp ? { "mcp.json": JSON.parse(mcp) } : {}), ...Object.fromEntries(Object.entries(rest).map(([k, v]) => [k, lines(v)])),
+    });
+  }
+  return out;
+}
 const attempt = async (fn) => { try { return { ok: true, v: await fn() }; } catch (e) { return { refused: e?.status ?? 500, why: String(e?.message ?? e) }; } };
 
-async function mcpTools(user, headers) {
+async function mcp(user, headers, method, params = {}) {
   const res = await fetch(`http://127.0.0.1:${port}/mcp`, {
     method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream", "x-test-user": user, "x-lively-harness": "claude-code", ...headers },
-    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }),
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
   });
   const data = (await res.text()).split("\n").find((l) => l.startsWith("data: "));
-  return JSON.parse(data.slice(6)).result.tools;
+  return JSON.parse(data.slice(6));
+}
+const mcpTools = async (user, headers) => (await mcp(user, headers, "tools/list")).result.tools;
+/** 읽기만 하는 도구 하나를 불러 본다 — 목록에서 빠진 도구는 이름을 알아도 못 불러야 한다. */
+async function callable(user, headers, name) {
+  const r = await mcp(user, headers, "tools/call", { name, arguments: {} });
+  return !r.error && r.result?.isError !== true;
 }
 /** 도는 위탁의 세션이 받는 규칙 — 도구 목록 · 저장 · 근거 연결. 위탁마다 자기 지식을 새로 심어 서로 안 섞인다. */
 async function rules(full) {
@@ -207,6 +256,7 @@ async function rules(full) {
       tools: tools.length === full ? "제한 없음" : tools.map((x) => x.name).sort(),
       always_loaded: tools.every((x) => x._meta?.["anthropic/alwaysLoad"] === true),
       tools_for_other_member: others.length === full ? "제한 없음" : others.length,
+      can_call: { category_list: await callable(t.requester, { "x-lively-task": String(t.id) }, "category_list"), whoami: await callable(t.requester, { "x-lively-task": String(t.id) }, "whoami") },
       replace_existing: shape(await save({ name: `doc-${n}`, body_md: "통째로 새로 쓴 글이다.", derived_from: [901] })),
       append_existing: shape(await save({ name: `doc-${n}`, mode: "append", body_md: "덧붙인 글이다.", derived_from: [901] })),
       save_without_source: shape(await save({ name: `new-a-${n}`, body_md: "근거 없이 쓴 글이다." })),
@@ -316,6 +366,17 @@ S["메일 증류"] = async () => {
   return [await run("all"), await run("inject")];
 };
 
+S["메일 증류 · 레인에 계정을 안 적음"] = async () => {
+  await insert("collect_unit", { id: 1, app: "outlook", ref: "t-job@mail.test" });
+  for (const [id, see] of [[101, [JOBR]], [102, [OWNER]]]) {
+    await source(id, { system: "outlook", kind: "email", title: `메일 ${id}`, see, fields: { container_name: "INBOX", container_ref: "box-1", author_name: "거래처", conversationId: `C${id}` } });
+    await sql(`INSERT INTO collect_unit_source(unit_id, source_id, audience) VALUES(1,$1,true)`, [id]);
+  }
+  await lane("outlook-threads", { match_system: "outlook", thread_aware: true });
+  await job("all", { requester: JOBR });
+  return [await run("all")];
+};
+
 S["볼 수 있는 사람이 다른 자료가 섞인 레인"] = async () => {
   await source(101, { see: [LANER], when: at(9) }); await source(102, { when: at(8) }); await source(103, { see: [LANER, OWNER], when: at(7) }); await source(104, { see: [OWNER], when: at(6) }); await source(105, { see: [LANER], when: at(5) });
   await lane("mixed", { requester: LANER });
@@ -352,6 +413,83 @@ S["배치 크기 · 다음 배치 · 실패하면 되돌아옴"] = async () => {
   return [first, busy, again, await run("all")];
 };
 
+S["자료를 고르는 조건"] = async () => {
+  await chat(101, "가", null, { who: "나래" }); await chat(102, "가", null, { who: "다온" }); await chat(103, "가", null, { who: "알림봇" });
+  await chat(110, "나", 110, { body: "이번 주에 배포 하기로 했다." }); await chat(111, "나", 111, { body: "날씨가 좋다." });
+  await chat(120, "다", 120, { body: "환불 요청이 왔다." }); await chat(121, "다", 121, { body: "아무 말." }); await chat(122, "다", 121, { body: "또 아무 말." }); await chat(123, "다", 123, { body: "한 마디." });
+  await source(130, { system: "notion", kind: "doc", when: daysAgo(29.9, "기간 안") }); await source(131, { system: "notion", kind: "doc", when: daysAgo(30.1, "기간 밖") });
+  await source(140, { system: "drive", kind: "file" }); await source(141, { system: "drive", kind: "file", see: [OWNER] });
+  await lane("people", { priority: 6, include_channels: ["가"], include_authors: ["나래", "알림봇"], exclude_authors: ["알림봇"] });
+  await lane("decisive", { priority: 5, include_channels: ["나"], thread_aware: true, prefilter_rules: { min_msgs: 0, min_authors: 0, min_chars: 0, min_decisive: 1 } });
+  await lane("any-of", { priority: 4, include_channels: ["다"], thread_aware: true, prefilter_rules: { min_msgs: 2, min_authors: 0, min_chars: 0, min_decisive: 1, keywords: ["환불"], match: "any" } });
+  await lane("recent", { priority: 3, match_system: "notion", lookback_days: 30 });
+  await lane("open-only", { priority: 2, match_system: "drive", match_visibility: "open" });
+  await job("all");
+  return [await run("all")];
+};
+
+S["상한 · 대화의 메시지 수"] = async () => {
+  for (const [i, t] of [101, 111, 121].entries()) { await chat(t, "가", t, { when: at(9 - i) }); await chat(t + 1, "가", t, { when: at(9 - i, 5) }); }
+  await lane("tight", { thread_aware: true, batch_max_msgs: 4 });
+  await job("all");
+  return [await run("all")];
+};
+
+S["상한 · 자료 본문의 길이"] = async () => {
+  const long = "배포 기록이다. ".repeat(625);   // 5,000자를 넘는다 — 자료마다 4,000자에서 잘리고, 일곱 번째에서 배치의 전체 상한(64,000바이트)을 넘는다
+  for (let i = 0; i < 7; i++) await source(101 + i, { when: at(20 - i), body: long });
+  const short = "짧은 자료는 앞의 것이 빠져도 남은 자리에 들어간다.";
+  //  109 가 남은 자리를 거의 채워, 앞서 들어간 것만큼 짧은 110 도 안 들어간다 — 상한이 조금만 바뀌어도 여기서 드러난다.
+  await source(108, { when: at(10), body: short }); await source(109, { when: at(9), body: long.slice(0, 3200) }); await source(110, { when: at(8), body: short });
+  await lane("docs", { batch_size: 20 });
+  await job("all");
+  return [await run("all")];
+};
+
+S["상한 · 맡은 레인이 없는 자료"] = async () => {
+  for (let i = 0; i < 52; i++) await source(101 + i, { when: at(5, i) });
+  await lane("on", { include_channels: ["없는 채널"] });
+  await job("all");
+  return [await run("all")];
+};
+
+S["상한 · 증류기가 하나도 없는 곳"] = async () => {
+  for (let i = 0; i < 52; i++) await source(101 + i, { when: at(5, i) });
+  await job("all");
+  return [await run("all")];
+};
+
+S["사용 한도가 다 찬 실행 계정"] = async () => {
+  await chat(101, "가"); await chat(102, "나");
+  await lane("full", { priority: 2, include_channels: ["가"], requester: LANER }); await lane("fine", { priority: 1, include_channels: ["나"] });
+  await job("all");
+  const past = (status, error, minutes) => sql(`INSERT INTO org_task(requester, requester_session, prompt, harness, exec_profile, status, error, finished_at) VALUES($1,'cron:all#full','지난 배치','claude','context',$2,$3,now() - make_interval(mins => $4))`, [LANER, status, error, minutes]);
+  await past("failed", "You've hit your weekly limit", 10);
+  await snapshot();
+  const held = await run("all");
+  await past("done", null, 5); await snapshot();
+  return [held, await run("all")];   // 그 뒤에 성공한 배치가 있으면 다시 나간다
+};
+
+S["레인 하나가 고장 난 곳"] = async () => {
+  await chat(101, "가"); await chat(102, "나");
+  await lane("fine", { priority: 2, include_channels: ["가"] }); await lane("broken", { priority: 1, include_channels: ["나"], lookback_days: 2147483647 });   // 날짜가 범위를 넘어 조회가 실패한다
+  await job("all");
+  const all = await run("all");
+  await job("broken-job", { distiller: "broken" });   // 전용 작업이 있으면 전체 작업이 그 레인을 빼므로 뒤에 만든다
+  return [all, await run("broken-job")];
+};
+
+S["정기 작업 둘이 동시에 돎"] = async () => {
+  await chat(101, "가"); await chat(102, "나"); await chat(103, "다");
+  await lane("a", { priority: 2, include_channels: ["가"] }); await lane("b", { priority: 1, include_channels: ["나"] });
+  await job("all"); await job("all-2");
+  const both = await Promise.all(["all", "all-2"].map((id) => cronRunNow.handler({ id }, { userId: OWNER }, {})));
+  const snap = await snapshot();
+  //  어느 잡이 먼저 도는지는 정해지지 않았다 — 잡 이름을 지우고 순서 없이 견준다. 같은 자료가 두 번 나가지 않는 것이 요점이다.
+  return [{ both: both.map((r) => JSON.stringify(stable({ status: r.status, summary: r.summary }))).sort(), markers: snap.tasks.map((t) => t.marker.replace(/^cron:all(-2)?(?=#|$)/, "cron:*")), seen: snap.seen }];
+};
+
 S["잡에 적은 지시문 · 모델 · 노드"] = async () => {
   await chat(101, "가"); await chat(102, "나");
   await lane("one", { include_channels: ["가"], model: "opus" });
@@ -381,7 +519,11 @@ S["처음 설정 직후라 쉬는 곳"] = async () => {
   await lane("one", {});
   await sql(`UPDATE org_member SET liv_profile=$2::jsonb WHERE id=$1`, [OWNER, JSON.stringify({ welcome: { done_at: new Date().toISOString(), upload_started_at: new Date().toISOString(), flow: "files" } })]);
   await job("all"); await job("pinned", { distiller: "one" });
-  return [await run("all"), await run("pinned")];
+  const out = [await run("all"), await run("pinned")];
+  await finish(false);
+  await sql(`UPDATE org_cron SET enabled=false WHERE id='pinned'`);   // 전용 작업이 켜져 있으면 전체 작업이 그 레인을 뺀다
+  await sql(`UPDATE org_member SET liv_profile=jsonb_set(liv_profile, '{welcome,distill_at}', to_jsonb($2::text)) WHERE id=$1`, [OWNER, new Date().toISOString()]);
+  return [...out, await run("all")];   // 리브가 정리 지시를 받은 뒤에는 다시 돈다
 };
 
 S["배정할 노드가 없음"] = async () => {
@@ -419,6 +561,30 @@ S["카테고리 붙이기 · 레인 여러 개"] = async () => {
   return [first, stopped, await run("cat")];
 };
 
+S["카테고리 붙이기 · 상한"] = async () => {
+  for (let i = 0; i < 52; i++) await knowledge(`k-${String(i).padStart(2, "0")}`, { updated_at: at(2, i) });
+  await job("cat", {}, { action: "classify_knowledge_headless" });
+  const none = await run("cat");
+  await finish();
+  await classifier("few", { batch_size: 2 });
+  return [none, await run("cat")];
+};
+
+S["관리기 · 분류가 어긋난 지식"] = async () => {
+  const toward = (i) => `[${Array.from({ length: 1024 }, (_, k) => (k === i ? 1 : 0)).join(",")}]`;
+  await category(1, "ops", { embedding_vector: toward(1) }); await category(2, "hr", { embedding_vector: toward(2) });
+  for (const [name, type, near] of [["k-report", "decision", 2], ["k-auto", "how-to", 2], ["k-right", "how-to", 1]]) {
+    await knowledge(name, { type, embedding_vector: toward(near) });
+    await sql(`INSERT INTO knowledge_category(name, category_id, state) VALUES($1,1,'confirmed')`, [name]);
+  }
+  await manager("tell", "mismatch", { priority: 2, match_types: ["decision"] }); await manager("fix", "mismatch", { priority: 1, match_types: ["how-to"], action_level: "auto" });
+  await job("manage", {}, { action: "run_managers" });
+  return [await run("manage"), {
+    findings: await sql(`SELECT kind, target_ref, severity, summary, evidence, state FROM org_manager_finding ORDER BY id`),
+    categories: await sql(`SELECT kc.name, c.key, kc.state FROM knowledge_category kc JOIN category c ON c.id = kc.category_id ORDER BY 1, 2`),
+  }];
+};
+
 S["관리기"] = async () => {
   const axis = (i) => `[${Array.from({ length: 1024 }, (_, k) => (k === 0 ? 1 : k === i ? 0.1 : 0)).join(",")}]`;
   await category(1, "ops", { should: "배포를 맡는다.", updated_at: at(3) });
@@ -428,10 +594,19 @@ S["관리기"] = async () => {
   await sql(`INSERT INTO category_repo(category_id, repo) VALUES(1,'app')`);
   await insert("repo", { id: 1, name: "app" }); await insert("code_unit", { id: 1, repo_id: 1, kind: "module", path: "src/deploy" });
   await sql(`INSERT INTO mapping(target_kind, target_id, category_id, status) VALUES('code_unit',1,1,'confirmed')`);
-  await manager("clash", "contradiction", { criteria_md: "수치가 다르면 모순이다.", requester: LANER }); await manager("old", "outdated"); await manager("code", "code_drift", { requester: LONE });
+  await manager("clash", "contradiction", { criteria_md: "수치가 다르면 모순이다.", requester: LANER }); await manager("old", "outdated"); await manager("code", "code_drift", { requester: JOBR });
   await job("manage", {}, { action: "run_managers" });
   const r = await run("manage");
   return [r, { findings: await sql(`SELECT kind, target_kind, target_ref, severity, summary, evidence, state FROM org_manager_finding ORDER BY id`) }];
+};
+
+S["매니지드의 격리 실행"] = async () => {
+  await chat(101, "가"); await chat(102, "나"); await knowledge("k-aa");
+  await lane("claude-lane", { priority: 2, include_channels: ["가"], model: "opus", effort: "high" }); await lane("codex-lane", { priority: 1, include_channels: ["나"], harness: "codex" });
+  await classifier("cat-lane");
+  await job("all"); await job("cat", {}, { action: "classify_knowledge_headless" });
+  await run("all"); await run("cat");
+  return [{ sandbox: await sandboxed() }];
 };
 
 S["위탁으로 도는 세션이 받는 규칙"] = async () => {
@@ -450,14 +625,19 @@ S["위탁으로 도는 세션이 받는 규칙"] = async () => {
 
 // ── 돌리기 ──
 let failed = 0;
-const actual = {};
+const actual = {}, threw = new Set();
 try {
   for (const m of [OWNER, JOBR, LANER, WSR, LONE]) await sql(`INSERT INTO org_member(id, email, display_name, state) VALUES($1,$2,$1,'active')`, [m, `${m}@parity.test`]);
   for (const m of [OWNER, JOBR, LANER, WSR]) await connectNode(m);
   await until("가짜 노드가 붙음", async () => schedulableRemotes().length === 4 && (await sql(`SELECT 1 FROM org_node WHERE agent_harnesses IS NOT NULL`)).length === 4);
   for (const [name, scenario] of Object.entries(S)) {
-    await reset();
-    actual[name] = JSON.parse(JSON.stringify(await scenario()));
+    try {
+      await reset();
+      actual[name] = JSON.parse(JSON.stringify(await scenario()));
+    } catch (e) {   // 하나가 던져도 나머지는 견준다 — 어디까지 깨졌는지 한 번에 보인다
+      failed++; threw.add(name);
+      console.error(`FAIL ${name} — 도중에 던졌다: ${e?.stack ?? e}`);
+    }
   }
 } catch (e) {
   failed++;
@@ -476,25 +656,38 @@ function unpack(v, texts) {
   if (Array.isArray(v)) return v.map((x) => unpack(x, texts));
   return v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, unpack(x, texts)])) : v;
 }
-/** 어긋난 첫 글자 앞뒤만 — 문단 하나가 2천 자라 줄째로 찍으면 어디가 다른지 안 보인다. */
-const around = (line, i) => (line === undefined ? "(없음)" : `${i > 60 ? "…" : ""}${line.slice(Math.max(0, i - 60), i + 100)}${line.length > i + 100 ? "…" : ""}`);
+/** 처음으로 어긋난 칸 — [경로, 전, 후]. 없으면 null. 객체는 순서가 달라도 같다고 본다. */
+function firstDiff(want, got, path = "") {
+  if (want === null || got === null || typeof want !== "object" || typeof got !== "object" || Array.isArray(want) !== Array.isArray(got)) return want === got ? null : [path || "(전체)", want, got];
+  for (const k of new Set([...Object.keys(want), ...Object.keys(got)])) {
+    const d = firstDiff(want[k], got[k], Array.isArray(want) ? `${path}[${k}]` : path ? `${path}.${k}` : k);
+    if (d) return d;
+  }
+  return null;
+}
+/** 어긋난 첫 글자 앞뒤만 — 문단 하나가 2천 자라 통째로 찍으면 어디가 다른지 안 보인다. */
+function around(v, i) {
+  if (v === undefined) return "(없음)";
+  const t = typeof v === "string" ? v : JSON.stringify(v);
+  return `${i > 60 ? "…" : ""}${t.slice(Math.max(0, i - 60), i + 140)}${t.length > i + 140 ? "…" : ""}`;
+}
 
 if (!failed && WRITE) {
   const texts = {};
   const scenarios = pack(actual, texts);
   writeFileSync(GOLDEN, JSON.stringify({ texts: Object.fromEntries(Object.entries(texts).sort(([a], [b]) => (a < b ? -1 : 1))), scenarios }, null, 1) + "\n");
   console.log(`기준을 새로 썼다 — 시나리오 ${Object.keys(actual).length}개 · ${GOLDEN}`);
-} else if (!failed) {
+} else if (!WRITE) {
   const { texts, scenarios } = JSON.parse(readFileSync(GOLDEN, "utf8"));
   for (const name of new Set([...Object.keys(scenarios), ...Object.keys(actual)])) {
-    const want = JSON.stringify(unpack(scenarios[name], texts), null, 1)?.split("\n") ?? [], got = JSON.stringify(actual[name], null, 1)?.split("\n") ?? [];
-    if (want.join("\n") === got.join("\n")) { console.log(`ok  ${name}`); continue; }
+    if (threw.has(name)) continue;
+    const d = firstDiff(unpack(scenarios[name], texts), actual[name]);
+    if (!d) { console.log(`ok  ${name}`); continue; }
     failed++;
-    const k = Array.from({ length: Math.max(want.length, got.length) }, (_, n) => n).find((n) => want[n] !== got[n]);
+    const [path, want, got] = d;
     let i = 0;
-    while (want[k]?.[i] !== undefined && want[k][i] === got[k]?.[i]) i++;
-    //  어느 위탁의 어느 칸인지 읽히게 앞줄 몇 개를 함께 낸다.
-    console.error(`FAIL ${name} — 전과 다르다(${k + 1}번째 줄)\n${want.slice(Math.max(0, k - 4), k).map((l) => `      ${around(l, 0)}`).join("\n")}\n  전: ${around(want[k], i)}\n  후: ${around(got[k], i)}`);
+    if (typeof want === "string" && typeof got === "string") while (i < want.length && want[i] === got[i]) i++;
+    console.error(`FAIL ${name} — 전과 다르다: ${path}\n  전: ${around(want, i)}\n  후: ${around(got, i)}`);
   }
   if (failed) console.error("\n증류 동작을 일부러 바꾼 것이면 --write 로 기준을 새로 쓰고, 바뀐 줄을 PR 에서 설명한다. 아니면 되돌린다.");
 }
