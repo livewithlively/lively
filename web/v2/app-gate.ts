@@ -384,10 +384,11 @@ function tourScene(key: string): HTMLElement {
       tourStep(tourMsg(tourPerson('a'), '김민지', '오전 10:12', false, el('p', {}, tourAt(), ' 이번 주 캠페인 성과 정리해 줘')), '05'),
       el('div', { class: 'apg-tv-reply' },
         el('div', { class: 'apg-tv-typing' }, tourFace('apg-tv-av apg-tv-liv'), el('span', {}, el('i', {}), el('i', {}), el('i', {})), el('em', { text: '리브가 쓰는 중' })),
-        tourStep(tourMsg(tourFace('apg-tv-av apg-tv-liv'), '리브', '오전 10:12', true, el('p', { text: '지난주와 견줘 정리했어요.' }),
-          el('div', { class: 'apg-tv-stats' }, ...[['클릭', '12,480', '18%', '45'], ['문의', '42건', '6건', '50'], ['전환율', '3.1%', '0.4%p', '55']].map(([k, v, d, at]) =>
-            tourStep(el('div', {}, el('span', { text: k }), el('b', { text: v }), el('em', { text: d })), at))),
-          tourStep(el('p', { class: 'apg-tv-note', text: '문의가 가장 많이 늘었어요.' }), '65')), '40')))));
+        tourStep(tourMsg(tourFace('apg-tv-av apg-tv-liv'), '리브', '오전 10:12', true,
+          el('p', {}, '지난주보다 ', el('b', { text: '문의가 6건' }), ' 늘었어요.'),
+          el('div', { class: 'apg-tv-rep' }, el('strong', { text: '이번 주 캠페인 성과' }),
+            ...[['클릭', '12,480', '18%', '45'], ['문의', '42건', '6건', '50'], ['전환율', '3.1%', '0.4%p', '55']].map(([k, v, d, at]) =>
+              tourStep(el('div', {}, el('span', { text: k }), el('b', { text: v }), el('em', { text: d })), at)))), '40')))));
   if (key === 'multi') return box(el('div', { class: 'apg-tv-vs' },
     el('div', { class: 'apg-tv-card apg-tv-solo' }, el('span', { class: 'apg-tv-tag', text: '다른 AI' }),
       el('div', { class: 'apg-tv-chat' },
