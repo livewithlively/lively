@@ -39,7 +39,7 @@
   }
   body.mobile .term-sel { background: color-mix(in srgb, var(--composer-mint) 34%, transparent); }
   * { box-sizing: border-box; }
-  html, body { margin: 0; height: 100%; }
+  html, body { margin: 0; height: 100%; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
   body { font-family: Pretendard, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
     background: var(--bg); color: var(--fg); overflow: hidden; }
   #ws { display: flex; height: 100vh; height: 100dvh; }
@@ -288,9 +288,10 @@
   #mdock[hidden] { display: none; }
   .mkeys { display: flex; gap: 6px; overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: none; padding-bottom: 1px; }
   .mkeys::-webkit-scrollbar { display: none; }
-  .mkey { flex: none; min-width: 44px; height: 36px; padding: 0 10px; border: 1px solid var(--border); border-radius: 8px;
-    background: var(--bg); color: var(--fg); font: inherit; font-size: 13px; font-family: ui-monospace, "D2Coding", monospace;
+  .mkey { flex: none; min-width: 44px; height: 44px; padding: 0 10px; border: 1px solid var(--border); border-radius: 8px;
+    background: var(--bg); color: var(--fg); font: inherit; font-size: 15px; font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", sans-serif;
     -webkit-tap-highlight-color: transparent; touch-action: manipulation; user-select: none; -webkit-user-select: none; }
+  .mkey-arrow { width: 22px; height: 22px; vertical-align: middle; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
   .mkey:active { background: var(--border); }
   .mrow { display: flex; gap: 8px; align-items: flex-end; }
   /* #4229 사진·파일 첨부 — 글 상자 왼쪽, 키보드가 떠 있어도 늘 보이는 자리 */
@@ -313,9 +314,10 @@
   .mattach { width: 38px; height: 38px; padding: 0; border: 0; border-radius: 50%; background: color-mix(in srgb, var(--fg-dim) 16%, var(--bg)); color: var(--fg); }
   .mattach-ic { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2.3; stroke-linecap: round; }
   /*  모드 단추 = 작은 «모드» + 지금 방식 이름 + 아래 꺾쇠(고르는 칸). 글쇠와 같은 틀이다. */
-  .mkey-mode { display: inline-flex; align-items: center; gap: 5px; font-family: inherit; padding: 0 9px 0 11px; }
-  .mkey-l { font-size: 11.5px; color: var(--fg-dim); }
-  .mkey-t { font-size: 13.5px; font-weight: 700; }
+  .mkey-mode { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 44px; padding: 0; }
+  .mkey-sr { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .mkey-l { font-size: 13px; color: var(--fg-dim); }
+  .mkey-t { font-size: 15px; font-weight: 700; }
   .mkey-caret { width: 14px; height: 14px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; opacity: .7; }
   /*  번호로 고르기 — AI 가 번호로 물을 때만 글쇠 줄 **맨 앞에** 붙는다. 글쇠는 그대로 남아 번호가 안 먹는 목록(/permissions)에서도
        Esc·↑↓·⏎ 로 빠져나온다(#4990). 생김새는 글쇠 그대로(.mkey, 원준 «디자인 언어가 달라져서»)이고 세로선 하나로 글쇠와 가른다.

@@ -24,6 +24,11 @@ on:
     tags: ['mobile-v*']
   workflow_dispatch:          # 서명 · 업로드만 따로 확인하거나 QA 판을 뽑을 때
     inputs:
+      platform:
+        description: '빌드할 앱 — all | ios | android'
+        type: choice
+        options: [all, ios, android]
+        default: all
       target:
         description: '계정 서버 — prod(운영 app.lvly.io) | qa(qa.lvly.io)'
         type: choice
@@ -79,6 +84,7 @@ jobs:
 
   ios:
     needs: prepare
+    if: github.event_name == 'push' || inputs.platform != 'android'
     runs-on: macos-latest
     env:
       LIVELY_APP_VERSION: ${{ needs.prepare.outputs.version }}
@@ -226,6 +232,7 @@ jobs:
 
   android:
     needs: prepare
+    if: github.event_name == 'push' || inputs.platform != 'ios'
     runs-on: ubuntu-latest
     env:
       LIVELY_APP_VERSION: ${{ needs.prepare.outputs.version }}

@@ -8,6 +8,7 @@
 //  탭 규칙(#1719 상민님 2026-08-18): 주소는 활성 탭의 라우트다. 링크는 활성 탭 안에서 이동하되, 같은 화면이 이미 다른
 //  탭에 있으면 그 탭으로 간다(한 세션 = 한 탭). Alt+클릭 = 새 탭에서 열기.
 //  데스크톱(일렉트론)에서 그대로 쓰기 위한 규약: 정적 자산 + 해시 라우트 + api()(상대 경로·bearer/쿠키)만 쓴다.
+import { appOpenLink } from '../lib/relay-return.js';   // #6748 허용 뒤 앱으로 돌아가는 단추
 import { reviewResumeTarget } from './review-resume.js';   // #4632 ③ 앱 화면 새로고침 복귀
 import { onboardingDone, markWelcomeSeen } from './welcome-state.js'; // #/welcome 처음 설정의 표식(#1813·#2171)
 import { SHARE_GUIDE_ROUTE, maybeShowShareGuide, openShareGuide } from './share-guide.js'; // #5598 «누가 무엇을 보나요»
@@ -580,13 +581,14 @@ function renderRelayLanding(root: HTMLElement, l: { app: string; label: string; 
       mark,
       el('h1', { class: 'v2-relay-title', text: l.ok ? `${l.label} 연결을 마쳤어요` : `${l.label} 연결을 마치지 못했어요` }),
       el('p', { class: 'v2-relay-sub', text: liv ? (l.ok ? '슬랙에서 리브가 보낸 첫 인사를 확인해 주세요. 이 창은 닫으셔도 됩니다.' : '라이블리로 돌아가 설치를 다시 시작해 주세요.') : l.ok
-        ? '라이블리를 보던 원래 탭이 «연결됨» 으로 저절로 바뀌었어요. 이 창은 닫으셔도 됩니다.'
+        ? '라이블리로 돌아가면 저절로 이어져요. 이 창은 닫으셔도 됩니다.'
         : l.admin ? '회사 계정이라 관리자의 허용이 먼저 필요해요. 관리자가 허용한 뒤 원래 탭의 가져오기에서 [Outlook 연결]을 한 번 더 누르세요.'
         : '원래 탭으로 돌아가 가져오기에서 다시 시도해 주세요.' }),
       ...(l.ok ? [] : [el('p', { class: 'v2-relay-err', text: l.err })]),
       //  #4211 — 회사 계정이 관리자 허용에 막혔다. «다시 시도»로는 영영 안 풀린다 — 관리자에게 보낼 링크가 곧 다음 한 걸음이다.
       ...(l.admin && l.app === 'outlook' ? [outlookAdminConsentBox(null, { strong: true })] : []),
       closeBtn,
+      ...(liv ? [] : [appOpenLink(document, false)]),   // #6748 앱에서 시작한 사람은 앱으로 돌아간다. 웹만 쓰는 사람도 보는 화면이라 보조 단추다
       blocked,
       el('a', { class: 'v2-relay-alt', href: back, text: l.ok ? '원래 탭이 없나요? 이 창에서 라이블리 계속하기' : '이 창에서 다시 시도하기' }))));
   setTimeout(() => closeBtn.focus(), 50);
@@ -698,7 +700,7 @@ export async function bootV2(): Promise<void> {
       webTopbar.append(mobile.asideBtn);
       //  #5615 폰 맨 윗줄 — 왼쪽 끝 워크스페이스 타일, 오른쪽 종. 자리는 CSS order 가 정한다(50-mobile.css). 폰 밖에선 둘 다 숨는다.
       //  #5820 [모든 앱] — 아래 탭 바를 걷었다. 홈 · 세션 목록 · 프로젝트 · 위키 · 나 는 이 단추가 여는 앱 찾기 맨 위 「바로가기」 줄에 있다.
-      webTopbar.append(mobile.wsBtn, mobile.appsBtn, mobile.bellBtn);
+      webTopbar.append(mobile.wsBtn, mobile.appsBtn, mobile.profileBtn);
     }
     if (titlebar) titlebar.host.prepend(mobile.menuBtn); else webTopbar?.prepend(mobile.menuBtn);
     //  #5581 — 미리보기 안이면 «미리보기» 표시와 [워크스페이스로 돌아가기]. 브라우저는 창 맨 위 띠, 데스크톱 앱은 타이틀바 줄 안의 알약(preview-strip.ts).
