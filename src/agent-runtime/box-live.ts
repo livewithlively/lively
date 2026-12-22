@@ -3,7 +3,9 @@ import type { LivelyUser } from "../context.js";
 import { itemsPool, one, q } from "../db/client.js";
 import { logger } from "../log.js";
 import { listNodes, getNode } from "../node/store.js";
+import { guestOf, guestWakeable, wakeGuest } from "../node/guest.js";
 import { nodeHostProfile, nodeOpenTo } from "../node/node-access.js";
+import { nodeHarnesses } from "../node/protocol.js";
 import { arriveNodeSession, departNodeSession, isSelfNode, isSessionHostNode, liveNodes, nodeHarnessList, nodeLoginOf, nodeOnline, nodeReady, nodeRpc, nodeSessionRow, nodeSupports } from "../node/registry.js";
 import { projectFolderOfCoord, projectIdForSessionCoord } from "../project/folder-bind.js";
 import { resolveRepoInject } from "../project/project-provision.js";
@@ -18,7 +20,7 @@ import { getProjectRow } from "../v6/project-store.js";
 import { gatewayUrl } from "../gateway-url.js";
 import { tenantSlug, type CreateInput } from "../terminal/catalog.js";
 import { boxDriver, type BoxDeps, type BoxRow } from "./box-driver.js";
-import { CONTAINER_GATEWAY, contained } from "./central-files.js";
+import { CONTAINER_GATEWAY, contained } from "../node/member-files.js";
 import { centralSeat } from "./central-seat.js";
 import { seatCall, type ExecCapabilities, type SeatCall } from "./execution-target.js";
 import { filesByDigest, localFiles, placeKey, TICKET_HEADER } from "./transfer-files.js";
@@ -31,7 +33,17 @@ import type { Candidate, Location } from "./turn-transfer.js";
 export const MOVABLE_HARNESSES=["claude","codex"];
 const ROOMY={cpus:1024,memMb:1048576};
 const central=centralSeat();
-const seatAt=(place:Location):SeatCall=>place.kind==="central" ? central : seatCall((op,args,timeout)=>nodeRpc(place.id,"exec",{op,...args},timeout));
+// 고객 컴퓨터의 게스트는 쓰지 않으면 꺼 둔다. 그 안의 것을 재거나 그 안에 놓을 때만 켠다. 끝났는지 묻거나 반납하는 일로는 켜지 않는다.
+const WAKES:ReadonlySet<string>=new Set(["reserve","files","put","commit","start","prepareTransfer","read"]);
+export async function wake(place:Location):Promise<boolean> {
+  if (place.kind==="central" || nodeOnline(place.id)) return true;
+  const n=await getNode(place.id);
+  return !!n && !!guestOf(n.guest) && await wakeGuest(n);
+}
+const seatAt=(place:Location):SeatCall=>place.kind==="central" ? central : seatCall(async (op,args,timeout)=>{
+  if (WAKES.has(op) && args.peek!==true) await wake(place);
+  return nodeRpc(place.id,"exec",{op,...args},timeout);
+});
 
 // 그 자리가 지금 받을 수 있는 양. 고르는 창을 여닫을 때마다 모든 컴퓨터에 묻지 않게 잠깐 기억한다. 답이 없으면 모르는 것으로 두고 예약이 정하게 한다.
 const CAPS_MS=10_000, caps=new Map<string,{at:number;said:Promise<ExecCapabilities|null>}>();
@@ -103,16 +115,20 @@ async function launch(r:BoxRow,to:{place:Location},conversation:string) {
 }
 const isHostProfile=(node:string,owner:string)=>getNode(node).then(n=>!!n && nodeHostProfile(n,owner),()=>false);
 
+/** 게스트를 지금 켤 수 없는 까닭 가운데 화면이 따로 말하는 것. 나머지(끔, 앱이 꺼짐)는 꺼진 컴퓨터와 같다. */
+const GUEST_SHUT:ReadonlySet<string>=new Set(["preparing","needs-consent","needs-reboot"]);
 async function candidates(a:{identity:string;harness:string;workspace:string}):Promise<Candidate[]> {
   const movable=MOVABLE_HARNESSES.includes(a.harness);
   const base={workspace:a.workspace,tools:[] as string[]}, live=new Map(liveNodes().map(n=>[n.id,n]));
-  const nodes=(await listNodes()).filter(n=>n.enabled && nodeOpenTo(n,a.identity) && !isSelfNode(n.id) && !n.session_host);
+  const nodes=(await listNodes()).filter(n=>n.enabled && nodeOpenTo(n,a.identity) && !isSelfNode(n.id) && !n.session_host && guestOf(n.guest)?.state!=="unsupported");
   const [login,here,...there]=await Promise.all([movable ? centralLogin(a.identity,a.harness) : null,capsOf({kind:"central"}),...nodes.map(async (n):Promise<Candidate>=>{
-    const place={kind:"node" as const,id:n.id}, online=live.get(n.id)?.online ?? false, list=nodeHarnessList(n.id)??[];
-    const shut=!movable ? "harness-unsupported" : !online ? "offline" : !nodeReady(n.id) ? "connecting" : !nodeSupports(n.id,"exec") ? "update" :
-      !list.includes(a.harness) ? "harness" : nodeLoginOf(n.id,a.harness)===false ? "login" : undefined;
-    const c=shut ? null : await capsOf(place), blocked=shut ?? (full(c) ? "memory" : undefined);
-    return {...base,...room(c),place,os:n.platform??"linux",harnesses:list,online,isolated:c?.isolated ?? false,...(blocked?{blocked}:{})};
+    const place={kind:"node" as const,id:n.id}, online=live.get(n.id)?.online ?? false, guest=guestOf(n.guest), asleep=!online && guestWakeable(guest);
+    // 꺼 둔 게스트는 마지막으로 알린 것으로 본다.
+    const list=(asleep ? nodeHarnesses(n.agent_harnesses) : nodeHarnessList(n.id))??[], can=asleep ? n.agent_caps?.includes("exec") : nodeSupports(n.id,"exec"), login=asleep ? guest!.logins?.[a.harness] : nodeLoginOf(n.id,a.harness);
+    const shut=!movable ? "harness-unsupported" : !online && !asleep ? guest && GUEST_SHUT.has(guest.state) ? guest.state : "offline" : online && !nodeReady(n.id) ? "connecting" : !can ? "update" :
+      !list.includes(a.harness) ? "harness" : login===false ? "login" : undefined;
+    const c=shut || asleep ? null : await capsOf(place), blocked=shut ?? (full(c) ? "memory" : undefined);
+    return {...base,...room(c),place,os:n.platform??"linux",harnesses:list,online:online || asleep,isolated:!!guest || (c?.isolated ?? false),...(asleep?{asleep:true as const}:{}),...(blocked?{blocked}:{})};
   })]);
   const blocked=!movable ? "harness-unsupported" : login===false ? "login" : full(here) ? "memory" : undefined;
   return [{...base,...room(here),place:{kind:"central"},os:process.platform==="darwin"?"darwin":"linux",harnesses:MOVABLE_HARNESSES,online:true,isolated:true,
@@ -120,7 +136,7 @@ async function candidates(a:{identity:string;harness:string;workspace:string}):P
 }
 
 const deps:BoxDeps={
-  now:Date.now,row:boxRow,candidates,launch,
+  now:Date.now,row:boxRow,candidates,launch,wake,
   seat:seatAt,
   online:place=>place.kind==="central" || nodeOnline(place.id),
   hostProfile:async (r,place)=>place.kind==="node" ? isHostProfile(place.id,r.owner) : undefined,
@@ -132,7 +148,7 @@ const deps:BoxDeps={
     if (to.place.kind==="central") return true;
     const n=await getNode(to.place.id);
     // 격리하지 않은 컴퓨터는 그 사람이 직접 고른 이동만 받는다. 고른 뒤에 공유가 풀렸으면 여기서 멈춘다.
-    return !!n && n.enabled!==false && !isSelfNode(n.id) && nodeOpenTo(n,from.identity) && (need.chosen===true || need.respec===true);
+    return !!n && n.enabled!==false && !isSelfNode(n.id) && nodeOpenTo(n,from.identity) && (need.chosen===true || need.respec===true || !!guestOf(n.guest));
   },
   async arrived(m,r,dir) {
     const node=m.to.place.kind==="node" ? m.to.place.id : null;

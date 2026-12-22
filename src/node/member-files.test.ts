@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const dir=mkdtempSync(join(tmpdir(),"central-files-")), shared=join(dir,"shared"), log=join(dir,"log"), old=join(dir,"old-broker");
+const dir=mkdtempSync(join(tmpdir(),"member-files-")), shared=join(dir,"shared"), log=join(dir,"log"), old=join(dir,"old-broker");
 after(()=>rmSync(dir,{recursive:true,force:true}));
 const said=():{at:string;[k:string]:any}[]=>(existsSync(log) ? readFileSync(log,"utf8") : "").split("\n").filter(Boolean).map(l=>JSON.parse(l) as {at:string});
 // 확보 훅: 예약을 받고, 시도를 밝힌 기동만 연다. 세션과 구성원 자리의 중계: 뒤의 명령을 그대로 돌리되 어느 자리인지 적는다.
@@ -27,7 +27,7 @@ Object.assign(process.env,{
     console.log(JSON.stringify({container:"c-"+q.sessionId,created:true,...(fs.existsSync(${JSON.stringify(old)})?{}:{attempt:q.attempt})})); });`),
   LIVELY_MEMBER_EXEC:program("member",relay("구성원",true)), LIVELY_SESSION_EXEC:program("session",relay("세션",false)),
 });
-const {withTenant}=await import("../org/tenant-context.js"), {contained,memberFiles}=await import("./central-files.js");
+const {withTenant}=await import("../org/tenant-context.js"), {contained,memberFiles}=await import("./member-files.js");
 (await import("../terminal/catalog.js")).installTenantSlugResolver(()=>"acme");
 const root=fileURLToPath(new URL("../..",import.meta.url));
 // 묶음이 없거나 지금 코드보다 오래됐으면 다시 만든다. 옛 묶음으로는 고친 것이 시험되지 않는다.
@@ -47,7 +47,7 @@ const server=http.createServer((q,r)=>{ const parts:Buffer[]=[]; q.on("data",b=>
   r.end(blobs.get(sha)); }); });
 await new Promise<void>(ok=>server.listen(0,"127.0.0.1",ok)); after(()=>server.close());
 const url="http://127.0.0.1:"+(server.address() as AddressInfo).port, ask=(action:string,attempt:string,o={})=>withTenant({id:"00000000-0000-0000-0000-000000000001",slug:"acme"},()=>
-  memberFiles({action,rootKey:"shared",subpath:"project/7",cwd:"project/7/app",session:"box-me-1",attempt,owner:"me",user:{userId:"me"},url,headers:{"x-lively-transfer":"ticket"},origins:[],repos:{},...o},"box_me",{memMb:1536,memRequestMb:768}));
+  memberFiles({action,rootKey:"shared",subpath:"project/7",cwd:"project/7/app",session:"box-me-1",attempt,owner:"me",user:{userId:"me"},url,headers:{"x-lively-transfer":"ticket"},origins:[],repos:{},...o},"box_me"));
 
 test("떠날 때는 그 세션의 컨테이너 안에서 담는다",async()=>{
   withTenant({id:"00000000-0000-0000-0000-000000000001",slug:"acme"},()=>assert.equal(contained(),true));
@@ -65,7 +65,7 @@ test("올 때는 예약한 자리의 컨테이너를 그 시도로 먼저 열고
 });
 
 test("이어받을 때 겹친 파일은 여기 것을 두고 새 판을 따로 둔다. 어느 계정으로 풀어도 같다",async()=>{
-  const at=(p:string)=>p ? join(shared,"project/7",p) : join(shared,"project/7"), read=(p:string)=>existsSync(at(p)) ? readFileSync(at(p),"utf8") : null, {ownFiles}=await import("../node/workspace-jobs.js"), {resolveRootPath}=await import("../terminal/profiles.js");
+  const at=(p:string)=>p ? join(shared,"project/7",p) : join(shared,"project/7"), read=(p:string)=>existsSync(at(p)) ? readFileSync(at(p),"utf8") : null, {ownFiles}=await import("./workspace-jobs.js"), {resolveRootPath}=await import("../terminal/profiles.js");
   assert.equal((await resolveRootPath({userId:"me"} as never,"shared","project/7",null)).abs,at(""),"시험 폴더 밖에는 쓰지 않는다");
   const own=(o:object)=>withTenant({id:"00000000-0000-0000-0000-000000000001",slug:"acme"},()=>ownFiles({action:"pull",rootKey:"shared",subpath:"project/7",cwd:"project/7/app",session:"box-me-1",attempt:"a6",owner:"me",user:{userId:"me"},url,headers:{"x-lively-transfer":"ticket"},repos:{},...o}));
   for (const [i,pull] of [(o:object)=>ask("pull","a6",o),own].entries()) {

@@ -33,6 +33,8 @@ export interface BoxDeps {
   candidates(a:Attempt):Promise<Candidate[]>;
   allowed(from:Attempt,to:Attempt,need:MoveRequest):Promise<boolean>;
   online(place:Location):boolean;
+  /** 꺼 둔 자리(게스트)면 켜고 붙을 때까지 기다린다. 켤 수 없는 자리면 곧바로 false다. */
+  wake(place:Location):Promise<boolean>;
   /** 새 자리에서 열 재료. 그 세션 번호로 토큰을 새로 굽는다. 굽는 순간 옛 자리의 토큰은 죽는다. */
   launch(row:BoxRow,to:Attempt,conversation:string):Promise<Launch>;
   hostProfile(row:BoxRow,place:Location):Promise<boolean|undefined>;
@@ -292,6 +294,7 @@ export function boxDriver(d:BoxDeps) {
     return null;
   }
 
+  const ready=async(p:Location)=>d.online(p) || await d.wake(p);
   const driver:PortableExecution={
     now:d.now, resolve,
     async current(a) {
@@ -302,11 +305,12 @@ export function boxDriver(d:BoxDeps) {
     seats:a=>d.candidates(a),
     relayAvailable:async()=>false, resizeAvailable:async()=>false,
     async reserve(to,need):Promise<Seat|null> {
-      const r=d.online(to.place) ? await take(to,need) : null, seat={attempt:to.attempt,place:to.place};
+      const r=await ready(to.place) ? await take(to,need) : null, seat={attempt:to.attempt,place:to.place};
       if (r && !r.ok && r.soft) return {...seat,id:"open-"+to.attempt,expiresAt:d.now()+RESERVE_MS};
       return r?.ok ? {...seat,id:r.reservation.id,expiresAt:d.now()+r.reservation.expiresAt-r.at} : null;
     },
-    valid:async s=>d.online(s.place),
+    // 턴이 끝나기를 기다리는 사이 쓰지 않아 꺼졌을 수 있다.
+    valid:async s=>ready(s.place),
     // 닿지 못하면 그대로 둔다. 쓰지 않은 예약은 기한이 지나면 사라진다.
     async release(s) {
       // 접은 이동이면 그 시도를 폐기한다. 작업 폴더를 풀려고 먼저 열어 둔 컨테이너가 있을 수 있다.

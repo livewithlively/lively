@@ -1991,6 +1991,8 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
     if (typeof node !== "string" || node.length > 64) throw new HttpError(400, "어느 컴퓨터에서 이어갈지 골라 주세요");
     const now = await m.placeStatus(id, me);
     if (!now) throw new HttpError(404, NO_PLACE);
+    //  쉬느라 꺼 둔 게스트의 세션이면 켜서 파일을 가져온다(#6707). 그 밖에 꺼진 컴퓨터는 켤 수 없다.
+    if (now.place.kind === "node") await (await import("../agent-runtime/box-live.js")).wake(now.place).catch(() => false);
     //  지금 컴퓨터가 꺼져 있으면 옮기는 것이 아니라 중앙이 이어받는 것이다. 그 컴퓨터에 물을 수 없으니 마지막 확정 지점에서 잇는다.
     if (!node && now.place.kind === "node" && !nodeOnline(now.place.id)) {
       const got = await (await import("../agent-runtime/execution-watch.js")).promptForLost(id);
@@ -2004,7 +2006,8 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
     if (!pick) throw new HttpError(404, "고른 컴퓨터를 찾지 못했어요");
     const cannot: Record<string, string> = {
       here: "이미 그 컴퓨터에서 돌고 있어요", offline: "그 컴퓨터가 꺼져 있어요", connecting: "그 컴퓨터가 막 연결됐어요. 잠시 뒤 다시 해 주세요",
-      update: "그 컴퓨터의 라이블리 앱을 업데이트해 주세요", harness: "그 컴퓨터에 이 세션의 AI가 없어요", login: "그 컴퓨터에서 AI에 로그인해 주세요",
+      preparing: "그 컴퓨터의 격리 실행을 준비하고 있어요. 끝난 뒤 다시 해 주세요", "needs-consent": "그 컴퓨터의 격리 실행을 아직 준비하지 않았어요. 라이블리 앱의 «이 컴퓨터 설정»에서 준비할 수 있어요",
+      "needs-reboot": "그 컴퓨터를 다시 시작하면 격리 실행 준비가 이어져요", update: "그 컴퓨터의 라이블리 앱을 업데이트해 주세요", harness: "그 컴퓨터에 이 세션의 AI가 없어요", login: "그 컴퓨터에서 AI에 로그인해 주세요",
       "harness-unsupported": "이 AI의 세션은 아직 컴퓨터를 바꿀 수 없어요", cpus: "그 컴퓨터의 CPU가 부족해요", memory: "그 컴퓨터의 메모리가 부족해요",
     };
     if (!pick.fit) throw new HttpError(409, !node && pick.why === "login" ? centralLogin : cannot[pick.why ?? ""] ?? "그 컴퓨터로는 바꿀 수 없어요", { body: { status: pick.why } });

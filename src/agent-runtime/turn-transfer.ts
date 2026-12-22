@@ -26,6 +26,8 @@ export interface Candidate {
   availableMb:number; maxMb?:number;
   /** 판정 전에 이미 막힌 까닭(옛 판의 에이전트, 로그인 안 됨 등). 후보로 쓰지 않고 화면에만 보인다. */
   blocked?:string;
+  /** 쓰지 않아 꺼 두었다. 고르면 켠다. */
+  asleep?:true;
 }
 // 응답하지 않는 자리에서 잇는 이동. 원본에 묻지 않는다. 임대가 끝난 것과 중앙에 확정된 판만 근거로 삼는다.
 export interface Lost {

@@ -212,7 +212,7 @@ export async function moveBeside(session:string,owner:string):Promise<boolean> {
   return true;
 }
 
-export interface PlaceChoice { place:Location; name:string; here:boolean; fit:boolean; why:string|null; os:string; isolated:boolean; cpus:number; memMb:number }
+export interface PlaceChoice { place:Location; name:string; here:boolean; fit:boolean; why:string|null; os:string; isolated:boolean; cpus:number; memMb:number; asleep?:true }
 /** 화면과 에이전트가 보는 현재 자리, 고를 수 있는 자리와 못 고르는 까닭, 진행 중인 이동. */
 export async function placeStatus(session:string,owner:string) {
   const h=backend(currentWorkspaceId());
@@ -224,7 +224,7 @@ export async function placeStatus(session:string,owner:string) {
     const here=samePlace(c.place,a.place);
     const need:MoveRequest={reason:"choice",remaining:"choice",destination:c.place,tools:[],chosen:true};
     const why=here ? "here" : c.blocked ?? unfit(a,need,c);
-    return {place:c.place,name:await name(c.place),here,fit:!why,why,os:c.os,isolated:c.isolated,cpus:c.availableCpus,memMb:c.maxMb??c.availableMb};
+    return {place:c.place,name:await name(c.place),here,fit:!why,why,os:c.os,isolated:c.isolated,cpus:c.availableCpus,memMb:c.maxMb??c.availableMb,...(c.asleep ? {asleep:c.asleep} : {})};
   }));
   const open=m && !["running","aborted"].includes(m.stage) ? m : null;
   // 옮기는 도중 서버가 다시 떴다. 화면이 묻고 있으면 다음 정비(1분)까지 기다리지 않는다.
