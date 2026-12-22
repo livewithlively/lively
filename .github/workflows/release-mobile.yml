@@ -77,6 +77,18 @@ jobs:
           const signature = sign('sha256', Buffer.from(unsigned), {
             key: process.env.APPLE_API_KEY, dsaEncoding: 'ieee-p1363',
           }).toString('base64url');
+          for (const resource of ['certificates?limit=200', 'bundleIds?filter[identifier]=io.lvly.app']) {
+            const response = await fetch('https://api.appstoreconnect.apple.com/v1/' + resource, {
+              headers: { Authorization: 'Bearer ' + unsigned + '.' + signature },
+              signal: AbortSignal.timeout(20000),
+            });
+            const value = await response.json();
+            console.log(JSON.stringify({ inventory: resource.split('?')[0], status: response.status,
+              entries: (value.data || []).map(item => ({ id: item.id,
+                type: item.attributes.certificateType || item.attributes.identifier,
+                expires: item.attributes.expirationDate })),
+              errors: (value.errors || []).map(item => ({code:item.code,title:item.title})) }));
+          }
           const url = new URL('https://api.appstoreconnect.apple.com/v1/builds');
           url.search = new URLSearchParams({
             'filter[app]': '6757179315',
