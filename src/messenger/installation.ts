@@ -15,8 +15,10 @@ export interface Installation {
   actor(externalId: string): Promise<ActorRef>;
   /** 구성원의 이 메신저 식별자 — 확인된 신원 표만 본다. 모르면 null */
   externalOf(memberId: string): Promise<string | null>;
-  /** 이메일만 맞은 사람이 본인임을 확인하는 한 번짜리 주소(본인에게만 보인다). 만들 수 없으면 null */
+  /** 그 메신저 계정을 자기 라이블리 계정에 잇는 한 번짜리 주소(본인에게만 보인다). 만들 수 없으면 null */
   confirmUrl(externalId: string, name: string | null): Promise<string | null>;
+  /** 이 봇과의 1:1 대화를 여는 주소. 모르면 null */
+  chatUrl: string | null;
   /** 관리자가 보는 다리 상태에 남긴다 */
   problem(why: string): void;
 }

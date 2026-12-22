@@ -170,6 +170,24 @@ const T = {
     const w = world({ agentFolders: true }); w.policy.setup = SETUP; await w.member("u1"); const r = await w.say("해 줘"); const p = await w.boot(r.runId); const { waitId } = await w.rt.askChoice(r.runId, ASK); await w.upload(p); await w.result(p, "물었습니다"); await w.send("choice", { waitId, optionIds: ["a"] }); const js = await w.jobsOf(r.runId), q = await w.boot(r.runId);
     return [js.length === 2 && js.every((j) => j.cwd === "/work/agents/liv" && j.account_kind === "subscription") && q.transcript?.conv === `${SID}1` && q.argv.includes("--resume"), { t: q.transcript?.conv, js: js.map((x) => [x.cwd, x.resume_job_id]) }];
   },
+  async "H-팀 승격한 ChatGPT로 다른 구성원의 요청을 처리하고 팀용을 해제하면 멈춘다"() {
+    const id = "linked-codex-0000000000000001";
+    const w = world({ agentFolders: true });
+    w.policy.setup = SETUP;
+    await w.pool(id);
+    const access = "demo." + Buffer.from(J({ exp: Math.floor(Date.now()/1000) + 7200 })).toString("base64url") + ".demo";
+    const raw = J({ auth_mode: "chatgpt", tokens: { id_token: "demo", access_token: access, account_id: "test", refresh_token: "unused-refresh" } });
+    w.jobs.jobEnv = async (job) => bridge.codexScheduleEnv(raw, job.timeout_sec);
+    const r = await w.say("팀 업무", { actorRef: U2 });
+    const [job] = await w.jobsOf(r.runId);
+    if (!job?.shared_seat || job.harness !== "codex" || job.account_member !== id) return [false, { state: r.state, harness: job?.harness }];
+    const p = await w.boot(r.runId);
+    if (!p.teamCodex || J(p).includes("unused-refresh")) return [false, "boot"];
+    w.shared = [];
+    await svc.sweepAgentJobs(w.jobs);
+    const t = await w.tick(p);
+    return [t.cancel === true, { cancel: t.cancel }];
+  },
   async "H-Codex 내 컴퓨터에서 내가 만든 예약만 실행한다. 권한을 거두면 도중에 중단한다"() {
     const w = world({ agentFolders: true, nodes: { mac: null } });
     w.policy.setup = { ...SETUP, node: "mac", model: "gpt-6.2-sol", effort: "high" };

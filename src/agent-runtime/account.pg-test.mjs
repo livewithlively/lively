@@ -11,7 +11,7 @@ let pass = 0, fail = 0;
 const chk = (n, c, why = "") => { if (c) { pass++; console.log(`ok  ${n}`); } else { fail++; console.error(`FAIL ${n} — ${typeof why === "string" ? why : J(why)}`); } };
 const errOf = async (p) => { try { await p; return null; } catch (e) { return e; } };
 const AG = "__acct_pg__", KEY = { kind: "workspace_key", provider: "anthropic" }, me = (m) => ({ kind: "member", provider: "anthropic", memberId: m });
-const clean = async () => { await itemsPool.query(`DELETE FROM org_agent_account WHERE agent_key LIKE '__acct_pg__%'`); await itemsPool.query(`DELETE FROM org_model_account_state WHERE account_key LIKE '%__acct_%'`); };
+const clean = async () => { await itemsPool.query(`DELETE FROM org_agent_account WHERE agent_key LIKE '__acct_pg__%'`); await itemsPool.query(`DELETE FROM org_model_account_state WHERE account_key LIKE '%__acct_%' OR account_key LIKE '%linked-codex-1234567812345678%'`); };
 const sameAcc = (a, b) => a.kind === b.kind && a.provider === b.provider && a.memberId === b.memberId;   // JSONB 는 칸 차례를 지키지 않는다
 const said = (actor) => ({ actor, trigger: "message", createdBy: null, appId: null });
 
@@ -30,7 +30,23 @@ const sharedWorld = async (ids) => {
   const w = make({ shared: ids }); for (const id of ids) { w.seats.add(id); w.login.add(id); } await w.a.port.choose(AG, SHARED, "boss", { expectedVersion: (await w.a.port.view(AG)).version });
   w.judge = (o = {}) => w.a.judge({ agentKey: AG, requester: said(U2), ...o }); w.pick = async (o) => (await w.judge(o)).use?.memberId ?? null; return w;
 };
+const chat = "linked-codex-1234567812345678", claude = "linked-claude-1234567812345678";
 const T = {
+  async "T1 팀원 요청과 정기 업무는 승격한 구독을 우선순위대로 사용하고, 외부 요청은 거부"() {
+    const w = await sharedWorld([chat, claude]);
+    const team = await w.judge(), other = await w.judge({requester:said(U4_EXTERNAL)});
+    const daily = await w.judge({requester:{ trigger:"schedule", createdBy:"u2", actor:U2 }});
+    return [team.use?.kind==="service_seat" && team.use.memberId===chat && team.use.provider==="openai" && !other.use && daily.use?.memberId===chat, {team,other,daily}];
+  },
+  async "T2 순서 변경과 한도, 사용 철회, 개인 키로 돌아가지 않음"() {
+    const w = await sharedWorld([chat,claude]), c = (await w.judge()).use;
+    const skip = await w.pick({not:[chat]});
+    const before = await w.a.stopReason(AG,c);
+    await w.a.note(c,{ok:false,text:"ChatGPT 사용 한도 초과"});
+    const after = await w.pick();
+    w.shared = [];
+    return [!before && skip === claude && after === claude && !!await w.a.stopReason(AG,c) && !(await w.judge()).use, {skip,before,after}];
+  },
   async "C1 지정하지 않은 에이전트는 공용 키 · 판 0"() { const w = make(); const v = await w.a.port.view(AG); const j = await w.a.judge({ agentKey: AG, requester: said(U2) }); return [!v.chosen && v.version === 0 && sameAcc(v.account, KEY) && !v.consent.required && j.availability.code === "ready", { v, j }]; },
   async "C2 책임자가 남의 개인 계정을 지정하면 허락이 없어 아직 돌지 않는다"() { const w = make(); const v = await w.a.port.choose(AG, me("u2"), "boss", { expectedVersion: 0 }); const j = await w.a.judge({ agentKey: AG, requester: said(U2) }); return [v.chosen && v.version === 1 && v.consent.required && !v.consent.granted && j.availability.code === "consent_required" && w.audits.length === 1 && w.audits[0].actor === "boss", { v, j, a: w.audits }]; },
   async "C3 주인이 자기 계정을 지정하며 허락도 함께 한다"() { const w = make(); const v = await w.a.port.choose(AG, me("u1"), "u1", { expectedVersion: 0, uses: ["own_requests"] }); const j = await w.a.judge({ agentKey: AG, requester: said(U1) }); return [v.consent.granted && J(v.consent.uses) === J(["own_requests"]) && v.consent.at && j.availability.code === "ready", { v, j }]; },

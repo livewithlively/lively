@@ -29,6 +29,10 @@ async function manages(db: Db, memberId: string, agentKey: string | null): Promi
 const LOGIN_TTL_MS = 60_000;
 const logins = new Map<string, { at: number; v: boolean }>();
 async function loggedIn(memberId: string, provider: "anthropic" | "openai"): Promise<boolean> {
+  const harness = provider === "openai" ? "codex" : "claude";
+  if ((await import("../ai-runs/plan.js")).linkedSource(memberId)) {
+    return !!await (await import("./shared-subscriptions.js")).linkedLease(memberId, harness);
+  }
   const k = `${currentWorkspaceId()}|${provider}|${memberId}`, hit = logins.get(k);
   if (hit && Date.now() - hit.at < LOGIN_TTL_MS) return hit.v;
   const v = await (await import("../node/sandbox-credentials.js")).sandboxCredPresent({ requester: memberId, harness: provider === "openai" ? "codex" : "claude" });
@@ -45,7 +49,9 @@ export function agentAccounts(): Promise<AgentAccounts> {
     const settings = async (): Promise<ReturnType<typeof plan.parseAccountSettings>> => plan.parseAccountSettings(await aiStore.aiAccountRow());
     const shared = async (): Promise<string[]> => ((await settings()).shared_subscriptions ?? []).map((x) => x.id);
     //  공용 구독은 관리자가 화면에서 등록한 것이 곧 승인이다 — 목록에 있으면 켜진 것이다. 구성원의 구독은 관리자 승인 · 본인 동의 · 기본 권한을 본다.
-    const seatOn = async (m: string): Promise<boolean> => plan.isSharedSubscriptionId(m) ? (await shared()).includes(m)
+    const seatOn = async (m: string): Promise<boolean> => plan.linkedSource(m)
+      ? !!await (await import("./shared-subscriptions.js")).linkedOwner(m, plan.linkedSource(m)!)
+      : plan.isSharedSubscriptionId(m) ? (await shared()).includes(m)
       : plan.seatShared({ consented: plan.serviceSeatConsented(await settings(), m), ...(await ai.memberFactsOf(m)) });
     return createAccounts({
       surface: async () => { const j = await jobsLive.liveAgentJobDeps(); return j.homeless !== false && (await j.available()); },
@@ -65,6 +71,16 @@ export function agentAccounts(): Promise<AgentAccounts> {
       seatOn,
       seats: async () => { const out: string[] = []; for (const m of Object.keys((await settings()).service_seats ?? {})) if (await seatOn(m)) out.push(m); return out; },
       shared, loggedIn,
+      dropLinks: async (m, actor) => (await import("./shared-subscriptions.js")).dropLinkedOwner(m, actor),
+      sharedEligible: async (key, id) => {
+        const a = await one(itemsPool, `SELECT run_setup FROM agent WHERE key=$1`, [key]);
+        const { node, model } = (await import("../v6/record/run-setup.js")).runChoiceOf(a?.run_setup);
+        const source = plan.linkedSource(id);
+        if (model && model.startsWith("gpt-") !== (source === "codex")) return false;
+        if (!node || !source) return true;
+        const owner = await (await import("./shared-subscriptions.js")).linkedOwner(id, source);
+        return !!owner && owner === (await (await import("../node/store.js")).getNode(node))?.owner_member;
+      },
       manages: (m, k) => manages(itemsPool, m, k),
       defaultAgent: async () => (await defaultAgentKey()),
       nameOf: async (id) => { const m = await members.getMember(id); return m ? String((m.use_nickname && m.nickname) || m.display_name || m.id) : id; },
@@ -103,7 +119,12 @@ export function agentRuntime(): Promise<Runtime> {
           const [{ getNode }, { nodeOnline }] = await Promise.all([import("../node/store.js"), import("../node/registry.js")]);
           return nodeOnline(id) ? null : { why: `이 에이전트가 도는 컴퓨터(${(await getNode(id))?.name || id})가 꺼져 있거나 연결이 끊겼어요. 켜진 뒤 다시 맡겨 주세요.`, transient: true };
         },
-        leaseState: async (m, harness) => ((await cred.sandboxLeaseFor({ requester: m, harness })) ? "ready" : harness === "claude" && (await cred.sessionLeasePending(m)) ? "pending" : "none"),
+        leaseState: async (m, harness) => {
+          if ((await import("../ai-runs/plan.js")).linkedSource(m)) {
+            return await (await import("./shared-subscriptions.js")).linkedLease(m, harness) ? "ready" : "none";
+          }
+          return (await cred.sandboxLeaseFor({ requester: m, harness })) ? "ready" : harness === "claude" && (await cred.sessionLeasePending(m)) ? "pending" : "none";
+        },
       }),
       account: (q) => accounts.judge(q),
       isManager: async (db, m, k) => (await manages(db, m, k)) === true,
