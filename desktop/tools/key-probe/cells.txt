@@ -1,0 +1,27 @@
+human=hs,kx,ga,ky,hs,kz
+emul=hs,E1,ga,kx
+page-focus=hs,Fa,ga,kx
+page-focus-noprev=Fa,ga,kx
+ai-prev=hs,kq,E1,Aa,ga,kx,gb,ky
+ai-prev-bounce=hs,E1,Aa,ga,kx,hs,kz,ga,ky
+ai-noprev=E1,Aa,ga,kx
+ai-warm=hs,kq,Mw,E1,Aa,Md,ga,kx,gb,ky
+ai-warm-nav=hs,Mw,E1,Aa,N,Md,ga,kx
+ai-warm-link=hs,Mw,E1,Aa,Md,LN,ga,kx,hs,kz,ga,ky
+ai-link-focus=hs,E1,Aa,LN,Fa,ga,kx
+reload=hs,E1,Ab,RL,ga,kx
+reload-held=hs,ga,kx,E1,RL,ga,ky
+revive-held=hs,ga,kx,E1,RV,ga,ky
+hide-show=hs,E1,Aa,Hw,Sw,ga,kx
+hide-show-held=hs,E1,ga,kx,Hw,Sw,ky,gb,kz
+blur-focus-held=hs,E1,ga,kx,Bw,Fw,ky,gb,kz
+# #6721 — 셸 안의 액자가 초점을 쥔 채 사라진 뒤. frame-gone-back 은 웹 칸에서 곧바로 액자를 누르는 순서라 판마다 갈린다(고치기 전 10번에 4번 꼴) — 여러 번 돌려 본다.
+frame-live=If,hi,kq,ga,kx
+frame-gone=If,hi,kq,Ix,ga,kx,gb,ky
+frame-gone-emul=If,hi,E1,Ix,ga,kx,gb,ky
+frame-gone-late=ga,kx,If,hi,Ix,ga,ky
+frame-gone-back=ga,If,hi,Ix,hs,kz,w900,ga,ky
+frame-gone-quick=ga,If,hi,Ix,hs,kz,ga,w900,ga,ky
+frame-gone-shell=If,hi,Ix,hs,kx,ky,kz
+frame-move=If,hi,Im,ga,kx
+frame-sandbox-gone=Is,hi,Ix,ga,kx
