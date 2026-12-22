@@ -1,7 +1,7 @@
 // #6112 · #6113 증류 배치 세션의 지식 저장 규약 — PG 통합 시험(**실제 Postgres 필요**, 기본 유닛 체인 밖).
 //  실행: npm run build && ITEMS_DATABASE_URL=… node src/org/distill/distill-save.pg-test.mjs
 //
-//  왜 PG 통합인가: «증류 배치 세션인가» 는 세션 → 위탁 행 → 크론 잡 액션을 DB 로 잇는 판정이고(distill-batch.ts), 거절은 쓰기 **전에**
+//  왜 PG 통합인가: «증류 배치 세션인가» 는 세션 → 위탁 행 → 크론 잡 액션을 DB 로 잇는 판정이고(node/task-rules.ts), 거절은 쓰기 **전에**
 //   걸려 행이 그대로여야 한다. 순수 함수 시험(distill-save.test.ts)은 문장과 응답 모양만 본다 — 핸들러가 그 판정을 실제로 부르는지,
 //   사람 세션 · 다른 자동화가 종전대로인지는 핸들러를 불러 DB 를 되읽어야 보인다.
 //
@@ -15,11 +15,12 @@
 //   D6 증류 배치가 아닌 세션 · 기존 지식 · replace → 종전대로 저장 · 응답도 종전대로(E8 — 본문 포함)
 //   D7 세션 머리글 없음 → 종전대로
 //   D8 다른 자동화(카테고리 붙이기 잡)의 위탁 판 → 종전대로
+//   D9 위탁 행에 규약 하나만 적힌 판 → 그 규약만 걸린다(전체 교체 거절 · 짧은 응답이 따로 선다) · 거절 문구는 적힌 이름으로 부른다
 import crypto from "node:crypto";
 const DIST = new URL("../../../dist", import.meta.url).href.replace(/\/$/, "");
 const { itemsPool } = await import(`${DIST}/db/client.js`);
 const { knowledgeSave } = await import(`${DIST}/capabilities/knowledge/authoring.js`);
-const { invalidateDistillBatchCache } = await import(`${DIST}/org/distill/distill-batch.js`);
+const { resetTaskRuleCache } = await import(`${DIST}/node/task-rules.js`);
 
 let pass = 0, fail = 0;
 const ok = (n) => { pass++; console.log(`ok  ${n}`); };
@@ -58,7 +59,7 @@ async function cleanup() {
   await itemsPool.query(`DELETE FROM org_cron WHERE id = ANY($1::text[])`, [[JOB, CJOB]]);
   await itemsPool.query(`DELETE FROM category WHERE key=$1`, [CAT]);
   await itemsPool.query(`DELETE FROM org_member WHERE id=$1`, [A]);
-  invalidateDistillBatchCache();
+  resetTaskRuleCache();
 }
 
 try {
@@ -75,7 +76,7 @@ try {
       `INSERT INTO org_task(requester, requester_session, prompt, status, session_id, started_at, exec_profile)
        VALUES($1, $2, '대상 자료 id: …', 'running', $3, now() - interval '5 minutes', 'context')`, [A, marker, session]);
   }
-  invalidateDistillBatchCache();
+  resetTaskRuleCache();
 
   // ── D1 · D2 증류 배치의 기존 지식 전체 교체 → 거절 · 행 그대로 ──
   await mkKnowledge(kname("k0"));
@@ -121,6 +122,20 @@ try {
     const after = await row(kname(key));
     chk(`${n} → replace 종전대로 저장(판 2 · 전문 교체)`, r.ok && after.version === 2 && after.body_md === "통째로 새로 쓴 전문", JSON.stringify({ r: r.ok ? "ok" : r, after }));
     chk(`${n} → 응답도 종전대로(지식 행 전체 · 본문 포함)`, r.ok && r.v.knowledge?.body_md === "통째로 새로 쓴 전문" && "updated_at" in r.v.knowledge, keysOf(r.v?.knowledge));
+  }
+
+  // ── D9 적힌 규약만 걸린다 ──
+  for (const [n, save1, key] of [["noReplace", { noReplace: true }, "k9a"], ["shortReply", { shortReply: true }, "k9b"], ["narrowOwnOnly", { narrowOwnOnly: true }, "k9c"]]) {
+    const session = `box-${TAG}-${key}`;
+    await itemsPool.query(
+      `INSERT INTO org_task(requester, requester_session, prompt, status, session_id, started_at, run_rules) VALUES($1, $2, 'x', 'running', $3, now(), $4)`,
+      [A, `cron:${CJOB}#${key}`, session, JSON.stringify({ save: { label: "시험 배치", ...save1 } })]);
+    await mkKnowledge(kname(key));
+    const r = await save({ name: kname(key), title: "새 제목", body_md: "통째로 새로 쓴 전문" }, session);
+    if (save1.noReplace) chk(`D9 ${n}만 → 전체 교체 거절 · «시험 배치»`, !r.ok && r.status === 400 && r.msg.startsWith("시험 배치에서는") && (await row(kname(key))).version === 1, JSON.stringify(r));
+    else chk(`D9 ${n}만 → 전체 교체는 저장된다`, r.ok && (await row(kname(key))).version === 2, JSON.stringify(r));
+    const a = await save({ name: kname(key), mode: "append", body_md: "덧붙임" }, session);
+    chk(`D9 ${n}만 → 응답은 ${save1.shortReply ? "짧다" : "종전대로"}`, a.ok && (keysOf(a.v.knowledge) === "lifecycle,name,version") === !!save1.shortReply, JSON.stringify(a));
   }
 } catch (e) {
   bad("예외", e?.stack ?? String(e));

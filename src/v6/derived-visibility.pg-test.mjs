@@ -64,7 +64,7 @@ const { invalidateVisAxes } = await import(`${DIST}/v6/visibility-axes.js`);
 const { invalidateSourceVisRules } = await import(`${DIST}/v6/source-vis-policy.js`);
 const { linkKnowledgeSource, getKnowledge } = await import(`${DIST}/v6/knowledge-store.js`);
 const dv = await import(`${DIST}/v6/derived-visibility.js`);
-const { invalidateDistillBatchCache } = await import(`${DIST}/org/distill/distill-batch.js`);
+const { resetTaskRuleCache } = await import(`${DIST}/node/task-rules.js`);
 const store = await import(`${DIST}/org/collect/unit-store.js`);
 const { sourceVisPolicyCapabilities } = await import(`${DIST}/ee/capabilities/source-vis-policy.js`);
 const { mirrorExternalToV6 } = await import(`${DIST}/v6/connector-mirror.js`);
@@ -162,7 +162,7 @@ async function cleanup() {
   await itemsPool.query(`DELETE FROM team WHERE key = ANY($1::text[])`, [[`${TAG}-team`, `${TAG}-team2`]]);
   await itemsPool.query(`DELETE FROM org_member WHERE id = ANY($1::text[])`, [MEMBERS]);
   await setAxes({ source: true, knowledge: true });
-  invalidateSourceVisRules(); invalidateDistillBatchCache();
+  invalidateSourceVisRules(); resetTaskRuleCache();
 }
 
 try {
@@ -256,7 +256,7 @@ try {
   await itemsPool.query(
     `INSERT INTO org_task(requester, requester_session, prompt, status, session_id, started_at, exec_profile)
      VALUES($1, $2, '대상 자료 id: …', 'running', $3, now() - interval '5 minutes', 'context')`, [A, `cron:${JOB}#lane`, BATCH_SESSION]);
-  invalidateDistillBatchCache();
+  resetTaskRuleCache();
   {
     const r = await attempt(() => save(NEW(kname("g1")), A, BATCH_SESSION));
     chk("G1 ★증류 배치의 derived_from 없는 저장 → 400 · 지식 없음", !r.ok && r.status === 400 && !(await knowRow(kname("g1"))), JSON.stringify(r));

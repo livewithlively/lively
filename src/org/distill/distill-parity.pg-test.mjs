@@ -23,6 +23,7 @@ process.env.TZ = "UTC";   // 지시문 머리줄의 시각이 기계 시간대�
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { isDeepStrictEqual } from "node:util";
 import pg from "pg";
 import WebSocket from "ws";
 import express from "express";
@@ -60,6 +61,7 @@ const { registerMcpTransport } = await import(`${D}/boot/mcp-transport.js`);
 const { setupNodeUpgrade, schedulableRemotes } = await import(`${D}/node/registry.js`);
 const { createNode } = await import(`${D}/node/store.js`);
 const { markFinished } = await import(`${D}/node/task-store.js`);
+const { tryAssignNow } = await import(`${D}/node/task-scheduler.js`);
 const { spawnSandboxTask } = await import(`${D}/node/sandbox-task.js`);
 const { knowledgeSave } = await import(`${D}/capabilities/knowledge/authoring.js`);
 const { sourceCapabilities } = await import(`${D}/capabilities/source.js`);
@@ -239,11 +241,12 @@ async function callable(user, headers, name) {
   const r = await mcp(user, headers, "tools/call", { name, arguments: {} });
   return !r.error && r.result?.isError !== true;
 }
-/** 도는 위탁의 세션이 받는 규칙 — 도구 목록 · 저장 · 근거 연결. 위탁마다 자기 지식을 새로 심어 서로 안 섞인다. */
+/** 도는 위탁의 세션이 받는 규칙 — 실행 인자 · 도구 목록 · 저장 · 근거 연결. 위탁마다 자기 지식을 새로 심어 서로 안 섞인다. */
 async function rules(full) {
   const out = [];
+  await sql(`DELETE FROM knowledge WHERE name ~ '^(doc|wide|new-a|new-b)-[0-9]+$'`);   // 앞서 잰 것을 치운다
   for (const t of await sql(`SELECT id, requester, requester_session, session_id FROM org_task WHERE status='running' ORDER BY id`)) {
-    const n = tasks.get(String(t.id));
+    const n = out.length + 1;
     const tools = await mcpTools(t.requester, { "x-lively-task": String(t.id) });
     const others = await mcpTools(LONE, { "x-lively-task": String(t.id) });
     const ctx = { actor: t.requester, source: "mcp", viewer: t.requester, session: t.session_id };
@@ -253,7 +256,7 @@ async function rules(full) {
     const shape = (r) => (r.ok ? { saved: Object.keys(r.v.knowledge ?? {}).length > 3 ? "전체 응답" : "짧은 응답" } : r);
     const bound = await attempt(() => linkSource.handler({ name: `wide-${n}`, source_id: 900, relation: "derived_from" }, { userId: t.requester }, ctx));
     out.push({
-      marker: t.requester_session, requester: t.requester,
+      marker: t.requester_session, requester: t.requester, launch_args: launched.get(String(t.id))?.extraFlags ?? null,
       tools: tools.length === full ? "제한 없음" : tools.map((x) => x.name).sort(),
       always_loaded: tools.every((x) => x._meta?.["anthropic/alwaysLoad"] === true),
       tools_for_other_member: others.length === full ? "제한 없음" : others.length,
@@ -656,7 +659,15 @@ S["위탁으로 도는 세션이 받는 규칙"] = async () => {
   for (const id of ["all", "cat", "manage"]) await run(id);
   await sql(`INSERT INTO org_task(requester, requester_session, prompt, status, session_id, started_at) VALUES($1,NULL,'사람이 맡긴 일','running','s-human',now())`, [OWNER]);
   await snapshot();
-  return [{ rules: await rules((await mcpTools(OWNER, {})).length) }];
+  const full = (await mcpTools(OWNER, {})).length;
+  const now = await rules(full);
+  const written = (await sql(`SELECT requester_session FROM org_task WHERE run_rules IS NOT NULL ORDER BY id`)).map((r) => r.requester_session);
+  //  규칙 칸이 생기기 전에 접수돼 대기하던 위탁 — 업데이트한 뒤 배정돼도 같은 규칙을 받아야 한다.
+  await finish();
+  for (const t of await sql(`INSERT INTO org_task(requester, requester_session, prompt, harness, flags, exec_profile)
+    SELECT requester, requester_session, prompt, harness, flags, exec_profile FROM org_task WHERE requester_session IS NOT NULL ORDER BY id RETURNING *`)) await tryAssignNow(t);
+  const old = await rules(full);
+  return [{ rules: now, rules_written_on: written, waiting_before_update: isDeepStrictEqual(old, now.filter((r) => r.marker)) ? "규칙이 적힌 위탁과 같다" : old }];
 };
 
 // ── 돌리기 ──

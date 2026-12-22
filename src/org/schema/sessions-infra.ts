@@ -536,6 +536,9 @@ export async function initSessionsInfra(pool: Pool): Promise<void> {
   //  이 표지가 붙은 태스크만 중앙 샌드박스로 가고, 멤버 PC·워커 노드로 나가지 않는다(상민님 2026-09-16 결정).
   //  NULL = 종전 위탁(사람의 delegate_run 등).
   await pool.query(`ALTER TABLE org_task ADD COLUMN IF NOT EXISTS exec_profile TEXT`);
+  // #6744 — 이 위탁의 판에 거는 규칙(부를 수 있는 도구 · 실행 인자 · 지식 저장 규약). 모양과 읽는 법은 node/task-rules.ts.
+  //  NULL = 규칙 없음, 또는 이 칸이 생기기 전에 접수된 행.
+  await pool.query(`ALTER TABLE org_task ADD COLUMN IF NOT EXISTS run_rules JSONB`);
   // #6097 — 노드 작업(exec_profile='action')은 노드당 동시에 하나. 메모리 카운터·잡당 SELECT→INSERT 가드는 수동 [정리]·자동 잡·
   //  청/녹 이중 발사를 서로 못 보므로 DB 가 지킨다. **tenant_id 를 선두에** — 부팅마다 도는 ensureTenantColumn 이 tenant_id 없는
   //  부분 유니크를 DROP→재생성으로 바꿔 쓰며 org_task 를 잠근다(db/tenant-column.ts). 다만 새 DB 의 첫 부팅엔 tenant_id 가

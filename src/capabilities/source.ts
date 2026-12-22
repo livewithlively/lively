@@ -9,7 +9,7 @@ import { listSourcesPage, getSource, upsertSource, deleteSource, listUndistilled
 import { SOURCE_GROUP_FILTERS } from "../v6/source-group.js";
 import { linkKnowledgeSource, unlinkKnowledgeSource } from "../v6/knowledge-store.js";
 import { canSeeKnowledge, type Viewer } from "../v6/visibility.js";
-import { distillBatchOf } from "../org/distill/distill-batch.js";
+import { sessionTaskRules } from "../node/task-rules.js";
 // #1442 소프트캡 — 짧은 메타 필드의 길이 초과가 원문(body_md) 전체를 튕기지 않게 한다.
 import { SOFT_CAPS, applySoftCaps, softCapHint } from "./soft-cap.js";
 import { personalRootMember } from "../ingest/local-file-core.js";   // 순수 — 휴지통 목록의 «내 개인 폴더» 판정(#3778)
@@ -208,8 +208,8 @@ const sourceLinkKnowledge: Capability = {
     if (input.unlink) { await unlinkKnowledgeSource(input.name, input.source_id, input.relation, writeCtx); return { unlinked: true }; }
     //  #4824 — derived_from 은 연결·판정·맞추기가 한 트랜잭션이다. 단독 연결은 좁힌다(닫히는 쪽) — 증류 배치는 그 판에 쓴
     //   지식만 좁힐 수 있다(아니면 409, HttpError 그대로 나간다). 잠긴 자료로의 cites 는 더 넓은 지식에서 409.
-    const batch = input.relation === "derived_from" ? await distillBatchOf(ctx?.session) : null;
-    const r = await linkKnowledgeSource(input.name, input.source_id, input.relation, writeCtx, { batchSince: batch?.since ?? null, viewer });
+    const batch = input.relation === "derived_from" ? await sessionTaskRules(ctx?.session) : null;
+    const r = await linkKnowledgeSource(input.name, input.source_id, input.relation, writeCtx, { batchSince: batch?.rules.save?.narrowOwnOnly ? batch.since : null, viewer });
     //  #1631 — 이 자료에서 파생된 지식이 이미 있으면 그 사실을 **응답에 실어** 알린다(막지는 않는다).
     //   증류 세션이 그 자리에서 «합칠까 그대로 둘까» 를 정할 수 있어야 중복이 조용히 쌓이지 않는다.
     const visibility = r.derived?.changed

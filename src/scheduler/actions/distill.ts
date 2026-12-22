@@ -4,6 +4,7 @@ import { getWritingFormat } from "../../org/store/runtime-config.js";
 import { resolveSessionTmux, injectToSession, resolveJobRunner, explicitRunner, HEADLESS_REQUESTER_MISSING, headlessRun, headlessHarness, enqueueHeadlessTask } from "./_headless.js";
 import { logger } from "../../log.js";
 import { BINARY_TRIAGE_RULE } from "../../org/distill/binary-triage.js";
+import { DISTILL_RULES } from "../../org/distill/distill-tools.js";
 import type { DistillerRow } from "../../org/distill/distiller.js";
 import type { LaneError } from "../../org/distill/lanes.js";
 
@@ -94,6 +95,7 @@ async function enqueueBatches(params: Record<string, unknown>, jobId: string, cr
       nodePref: typeof params.node === "string" && params.node.trim() ? params.node.trim() : null,
       extra: { distiller: b.key, undistilled: b.ids.length, backlog: b.backlog },
       execProfile: "context",   // #4012 T3 — 기본 제공 맥락 잡: 매니지드에선 중앙 샌드박스로만 간다
+      runRules: DISTILL_RULES,
     });
     if (b.distillerId) await recordDistillerRunSafe(b.distillerId, r.status, r.summary);
     // 배치에 낸 자료를 '판정함'으로 기록 — 안 하면 skip 한 것이 다음 배치에 그대로 다시 올라온다(실측 64% 재독).
