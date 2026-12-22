@@ -183,13 +183,19 @@ export async function onPhase(session:string,p:Phase):Promise<void> {
 }
 
 const same=(a:string,b:string)=>a.replace(/\s+/g," ").trim()===b.replace(/\s+/g," ").trim();
-/** 멈춘 턴에 전한 말. 앞 턴이 끝난 뒤부터 멈출 때까지 전한 것이다. 멈춘 뒤에 하네스가 이어서 처리하는 말은 뺀다. 앞서 끝낸 턴의 말은 들지 않는다. */
+/**
+ * 멈춘 턴에 전한 말. 앞 턴이 끝난 뒤부터 멈출 때까지 전한 것이고, 앞서 끝낸 턴의 말은 들지 않는다. 일하는 사이 보낸 말은 줄을 서 있다가 멈추면
+ * 하네스가 바로 이어서 처리한다(클로드 2.1.356 실측). 그 말은 멈춘 것이 아니므로 뺀다.
+ */
 export async function stoppedInputs(session:string,ended:number,pressed:number,mark:Pick<StopMark,"asked"|"after">):Promise<number[]> {
   const rows=await q(itemsPool,`SELECT id,text,COALESCE(delivered_at>to_timestamp($2::float8/1000),false) AS late FROM org_session_outbox
     WHERE session_id=$1 AND status IN ('delivered','sent') AND delivered_at<=to_timestamp($3::float8/1000) ORDER BY id DESC LIMIT 50`,[session,ended,pressed]);
+  // 같은 글을 거듭 보냈을 수 있다. 나중에 처리한 말부터 가장 나중 행과 짝짓는다.
+  const find=(t:string|null)=>t===null ? -1 : rows.findIndex(r=>same(String(r.text),t));
+  for (const t of [...mark.after].reverse()) { const i=find(t); if (i>=0) rows.splice(i,1); }
   // 앞 턴의 끝과 거의 함께 전한 말은 시각으로 가를 수 없다. 멈춘 턴을 연 말과 글이 같은 것 하나를 더한다.
-  const asked=rows.find(r=>mark.asked!==null && same(String(r.text),mark.asked));
-  return rows.filter(r=>r===asked || r.late && !mark.after.some(t=>same(String(r.text),t))).map(r=>Number(r.id));
+  const asked=rows[find(mark.asked)];
+  return rows.filter(r=>r===asked || r.late).map(r=>Number(r.id));
 }
 const looking=new Set<string>();
 /**
