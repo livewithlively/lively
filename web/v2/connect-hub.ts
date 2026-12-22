@@ -428,7 +428,7 @@ export const HUB_COPY = {
   teamIntroPills: ['Claude나 ChatGPT로 생각해요', '슬랙 대화를 읽고 기억해요', '중앙 컴퓨터에서 일해요'],
   teamIntroCh: '제품기획', teamIntroWho: '김민지', teamIntroAsk: '지난주에 정한 출시 일정 정리해 줘', teamIntroName: '리브',
   teamIntroAns: '세 가지예요. 베타는 1월 8일, 가격은 지난주 회의에서 정한 대로, 안내 메일은 다음 주에 보내요.', teamIntroSrc: '슬랙 대화 3',
-  teamBrowserTag: '평소 쓰는 브라우저에서', teamBrowserHost: { claude: 'claude.ai', codex: 'auth.openai.com' } as Record<string, string>,
+  teamBrowserHost: { claude: 'claude.ai', codex: 'auth.openai.com' } as Record<string, string>,
   teamBrowserT: (l: string, code: boolean): string => code ? `${l} 계정으로 로그인하고 코드를 입력해요` : `${l} 계정으로 로그인하고 허용을 눌러요`,
   teamBrowserNo: '취소', teamBrowserOk: '허용',
   //  실제 화면의 글 그대로(영어) — 사람이 브라우저에서 같은 글자를 찾는다. 걸음 꼬리표만 우리말이다.
@@ -2562,8 +2562,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
         codeRow,
         el('span', { class: 'cnh-tbw-btns' }, el('i', { text: HUB_COPY.teamBrowserNo }), el('i', { class: 'cnh-tbw-ok', text: HUB_COPY.teamBrowserOk })))) as HTMLElement;
     teamLoginHead.replaceChildren(...([
-      //  (원준 2026-12-23 «평소쓰는 뭐시기 알약 버렸으면 · 코드 붙여넣기까지 한 화면에») 알약은 걸음 그림(realBody)이 있을 때 뺀다 — 그때는 큰 안내 문장이 같은 말을 한다.
-      realBody ? null : el('span', { class: 'cnh-tlh-tag' }, el('i', { 'aria-hidden': 'true' }), HUB_COPY.teamBrowserTag),
+      //  (원준 2026-12-23 «평소쓰는 뭐시기 알약 버렸으면 · 상단 알약 다 빼») «평소 쓰는 브라우저에서» 알약은 Claude · ChatGPT 어느 로그인에도 두지 않는다.
       doLine,
       win,
       realBody ? null : el('p', { class: 'cnh-tlh-s', text: (HUB_COPY.teamBrowserS[shape] ?? HUB_COPY.teamBrowserS.browser)(it.label) }),
