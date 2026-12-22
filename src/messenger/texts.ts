@@ -23,7 +23,7 @@ const NOT_STARTED = "아직 라이블리 계정과 연결되지 않아 시작하
 /** 연결 링크를 줄 수 없는 사람(다른 회사 · 손님)이거나 공개 주소를 모를 때. */
 export const NOT_LINKED = `${NOT_STARTED} 워크스페이스 관리자에게 슬랙 계정 연결을 부탁해 주세요.`;
 const linkTo = (url: string, minutes: number): string => `[계정 연결하기](${url})를 눌러 주세요. 링크는 ${minutes}분 동안 쓸 수 있고, 지나면 저에게 «계정 연결» 이라고 보내 주세요.`;
-export const NOT_LINKED_YET = (url: string, minutes: number): string => `${NOT_STARTED} ${linkTo(url, minutes)} 연결한 뒤 다시 불러 주시면 바로 시작할게요. 라이블리 계정이 없으면 관리자에게 초대를 부탁해 주세요.`;
+export const NOT_LINKED_YET = (url: string, minutes: number): string => `${NOT_STARTED} ${linkTo(url, minutes)} 연결한 뒤 다시 불러 주세요. 라이블리 계정이 없으면 관리자에게 초대를 부탁해 주세요.`;
 export const LINK_HERE = (url: string, minutes: number): string => `라이블리 계정이 있으면 연결해 주세요. 내 설정과 권한으로 일할 수 있어요. ${linkTo(url, minutes)}`;
 export const LINKED_TO = (name: string): string => `라이블리의 ${literal(name)} 님 계정과 연결했어요.`;
 export const LINK_TAKEN = "이 슬랙 계정은 라이블리의 다른 구성원 계정과 이어져 있어 연결하지 못했어요. 관리자에게 알려 주세요.";
@@ -37,7 +37,7 @@ export const HELLO = `안녕하세요, 리브예요. ${HOW_TO_ASK}`;
 const NOT_READY = (why: string): string => `다만 아직 일을 시작할 수 없어요. ${why}`;
 export const HELLO_NOT_READY = (why: string): string => `리브를 설치했어요. ${NOT_READY(why)}`;
 /** 설치한 사람이 아직 라이블리 계정과 이어지지 않았을 때의 첫 인사 — 이메일이 다르면 첫 요청부터 막히므로 연결부터 권한다. */
-export const HELLO_LINK = (url: string, minutes: number): string => `안녕하세요, 리브예요. 먼저 라이블리 계정을 연결해 주세요. ${linkTo(url, minutes)} 연결하면 바로 일을 시작할 수 있어요.`;
+export const HELLO_LINK = (url: string, minutes: number): string => `안녕하세요, 리브예요. 먼저 라이블리 계정을 연결해 주세요. ${linkTo(url, minutes)}`;
 /** 연결한 뒤 — 이제 무엇을 하면 되는지. why 는 아직 일을 시작할 수 없는 까닭. */
 export const LINKED_NOW = (name: string, why: string | null): string => `${LINKED_TO(name)} ${why === null ? HOW_TO_ASK : NOT_READY(why)}`;
 
