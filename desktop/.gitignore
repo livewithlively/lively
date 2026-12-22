@@ -1,2 +1,4 @@
 # 시험용 번들(QA) 산출물 — electron-builder.qa.cjs 의 출력 폴더(운영 release/ 는 루트 .gitignore 가 가린다)
 release-qa/
+# 격리 실행의 실행기(#6707) — guest-build.mjs 가 빌드 때 만든다
+guest-bin/

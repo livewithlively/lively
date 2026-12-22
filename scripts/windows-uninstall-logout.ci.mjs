@@ -73,6 +73,10 @@ function uninstall(it, extra = [], env) {
   return run(it.uninst, ["/S", ...extra, `_?=${it.dir}`], { env });
 }
 
+/** 컴퓨터를 켤 때 앱을 켜는 등록 — 앱이 AppUserModelID 를 이름으로 적는다(desktop/package.json build.appId). */
+const RUN_KEYS = ["HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run", "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run"], RUN_NAME = "io.lvly.desktop";
+const autorun = () => RUN_KEYS.filter((k) => spawnSync("reg", ["query", k, "/v", RUN_NAME]).status === 0).length;
+
 /** 가짜 CLI — 부른 인자를 적는다. mode=record 는 진짜 CLI 처럼 토큰을 지우고, hang 은 멈춘다. */
 function seed(home, { cli = "record", token = true } = {}) {
   const L = lv(home);
@@ -93,6 +97,11 @@ function seed(home, { cli = "record", token = true } = {}) {
   writeFileSync(COOKIES, "ci-cookie-db");
   writeFileSync(COOKIES_J, "ci-cookie-journal");
   writeFileSync(VAULT, "{}");
+  for (const k of RUN_KEYS) spawnSync("reg", ["add", k, "/v", RUN_NAME, "/t", "REG_SZ", "/d", "ci", "/f"]);
+  chk(autorun() === 2, "준비: 자동 시작 등록 두 자리");
+  //  격리 실행(#6707)의 파일 — 깊은 폴더 하나와 디스크 하나.
+  mkdirSync(join(L, "guest", "files", "ci", "qemu"), { recursive: true }); mkdirSync(join(L, "guest", "data"), { recursive: true });
+  writeFileSync(join(L, "guest", "files", "ci", "qemu", "a.dll"), "x"); writeFileSync(join(L, "guest", "data", "ci.qcow2"), "x");
 }
 
 const calls = (home) => {
@@ -106,6 +115,8 @@ function untouched(label, home) {
   chk(has(join(L, "token")), `${label}: 토큰 그대로`);
   chk(has(COOKIES) && has(COOKIES_J), `${label}: 앱 로그인 쿠키 그대로`);
   chk(has(join(L, "desktop-last-workspace.json")), `${label}: 지난 워크스페이스 기록 그대로`);
+  chk(has(join(L, "guest", "data", "ci.qcow2")), `${label}: 격리 실행의 디스크 그대로`);
+  chk(autorun() === 2, `${label}: 자동 시작 등록 그대로`);
 }
 
 // 처음 상태 — 러너에 남은 것이 없어야 시험이 무엇을 봤는지 말할 수 있다.
@@ -130,6 +141,9 @@ it = installed();
   chk(!has(join(L, "token")), "U1: 토큰 없음");
   chk(!has(COOKIES) && !has(COOKIES_J), "U1: 앱 로그인 쿠키 없음");
   chk(!has(join(L, "desktop-last-workspace.json")), "U1: 지난 워크스페이스 기록 없음");
+  chk(!has(join(L, "guest")), "U1: 격리 실행의 파일과 디스크 없음");
+  chk(autorun() === 0, "U1: 자동 시작 등록 없음", `남은 자리 ${autorun()}`);
+  chk(has(join(L, "bin", "lively.cmd")), "U1: .lively 의 나머지는 남음");
   chk(has(VAULT), "U1: 이 컴퓨터의 개인 로그인(vault-local.json)은 남음");
   chk(has(join(L, "gateway-url")), "U1: gateway-url 은 남음(앱 [로그아웃]과 같다)");
   chk(!installed() && !has(it.exe), "U1: 앱 제거됨");

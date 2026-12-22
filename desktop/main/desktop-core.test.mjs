@@ -1192,7 +1192,9 @@ t('U18 맥 업데이트 교체 중 옛 앱 재실행을 막고, 성공·기한 �
     // A6 CLI 심 이름·자리가 설치 규약과 같다
     assert.equal(cliShimName('win32'), 'lively.cmd');
     // A7 지우면 안 되는 것 — 이 컴퓨터에만 둔 개인 로그인, 앱 데이터 폴더 통째
-    assert.doesNotMatch(code, /vault-local|RMDir/i, '삭제기가 개인 로그인이나 앱 데이터 폴더를 통째로 지운다');
+    assert.doesNotMatch(code, /vault-local/i, '삭제기가 개인 로그인을 지운다');
+    //  폴더째 지우는 자리는 격리 실행이 쓰던 .lively\guest 하나뿐이다(#6707). $1 은 그 .lively 폴더다.
+    assert.deepEqual(code.match(/^\s*RMDir.*$/gim)?.map((l) => l.trim()), ['RMDir /r "$1\\guest"'], '삭제기가 앱 데이터 폴더를 통째로 지운다');
   });
   t('S3 배선 — 시작 때 감지·트레이 항목, 정리는 사람이 누를 때만', () => {
     const main = readFileSync(fileURLToPath(new URL('./main.mjs', import.meta.url)), 'utf8');
@@ -4407,6 +4409,17 @@ t("WH6 배선 — 워크스페이스 창 · 로그인 창 숨기기가 전부 hi
     assert.match(co, /dialog\.showMessageBox\(appWin, spec\)/); assert.match(co, /return r\.response === 0;/);
   });
 
+  t("CB14b ★ 배선 — 격리 실행(#6707) 채널도 전부 onComputer(출처 먼저)로, 채널마다 정해진 동작 하나로만 등록한다", () => {
+    const main = readFileSync(fileURLToPath(new URL("./main.mjs", import.meta.url)), "utf8"), preload = readFileSync(fileURLToPath(new URL("../preload/web.cjs", import.meta.url)), "utf8");
+    const at = main.indexOf("for (const [channel, name] of [[IPC_WEB.GUEST_STATE"), loop = main.slice(at, main.indexOf(";", at));
+    assert.ok(at > 0 && /onComputer\(channel, async \(arg\) => \(guest \? guest\.bridge\[name\]\(arg\) : \{ available: false \}\)\)$/.test(loop), "출처를 보지 않고 등록한다");
+    for (const [k, ch] of Object.entries(IPC_WEB).filter(([k]) => k.startsWith("GUEST_"))) {
+      if (k !== "GUEST_CHANGE") assert.equal(loop.split(`IPC_WEB.${k},`).length - 1, 1, `${k} 가 한 번 등록되지 않았다`);
+      assert.equal(main.split(`IPC_WEB.${k}`).length - 1, k === "GUEST_CHANGE" ? 2 : 1, `${k} 를 다른 자리에서도 쓴다`);
+      assert.ok(!main.includes(ch), `${ch} 를 글자로 적었다`); assert.ok(preload.includes(`"${ch}"`), `${ch} 가 다리에 없다`);
+    }
+  });
+
   t("CB15 ★ 배선 — 상태 변화 · 진행 줄은 지금 화면(워크스페이스 창)의 출처로만 가고, 진행 줄은 전부 가림 규칙을 거친다", () => {
     const main = readFileSync(fileURLToPath(new URL("./main.mjs", import.meta.url)), "utf8");
     assert.match(main, /function publishState\(\) \{ renderTray\(\); pushWebUpdate\(\); pushComputerChange\(\); \}/);
@@ -4414,7 +4427,7 @@ t("WH6 배선 — 워크스페이스 창 · 로그인 창 숨기기가 전부 hi
     assert.match(main, /const webProgress = \(p\) => \{ if \(p\) sendWeb\(IPC_WEB\.COMPUTER_PROGRESS, p\); \};/);
     assert.match(main, /const logLine = \(l\) => webProgress\(progressOfLog\(l\)\);/);
     //  두 채널 이름은 보내는 자리 하나 + «워크스페이스 화면에만» 거르는 목록(COMPUTER_PUSH) 하나에만 나온다.
-    assert.match(main, /const COMPUTER_PUSH = new Set\(\[IPC_WEB\.COMPUTER_CHANGE, IPC_WEB\.COMPUTER_PROGRESS\]\);/);
+    assert.match(main, /const COMPUTER_PUSH = new Set\(\[IPC_WEB\.COMPUTER_CHANGE, IPC_WEB\.COMPUTER_PROGRESS, IPC_WEB\.GUEST_CHANGE\]\);/);
     assert.equal(main.split("IPC_WEB.COMPUTER_PROGRESS").length - 1, 2, "진행 줄을 webProgress 말고도 보낸다");
     assert.equal(main.split("IPC_WEB.COMPUTER_CHANGE").length - 1, 2, "상태 변화를 pushComputerChange 말고도 보낸다");
     const sw = main.slice(main.indexOf("function sendWeb("), main.indexOf("const webUpdate ="));

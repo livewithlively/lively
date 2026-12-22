@@ -108,7 +108,7 @@ export interface NodeStopResult {
 /** 시험 seam — 기본값은 전부 프로덕션 경로다. */
 export interface NodeStopDeps {
   loadPolicy: () => Promise<SessionReclaimPolicy>;
-  listNodeRows: () => Promise<Array<{ id: string; enabled: boolean; platform: string | null; stop_rule?: unknown }>>;
+  listNodeRows: () => Promise<Array<{ id: string; enabled: boolean; platform: string | null; stop_rule?: unknown; guest?: unknown }>>;
   snapshots: () => NodeSnapshotFacts[];
   supports: (nodeId: string) => boolean;
   /** 그 컴퓨터에 한 걸음을 묻는다(node/stop-step.ts) */
@@ -134,7 +134,7 @@ export interface NodeStopDeps {
 function defaultDeps(): NodeStopDeps {
   return {
     loadPolicy: () => effectiveSessionReclaimPolicy(async () => normalizeSessionReclaimPolicy((await getRuntimeConfig()).session_reclaim_policy)),
-    listNodeRows: async () => (await listNodes()).map((n) => ({ id: n.id, enabled: n.enabled, platform: n.platform, stop_rule: n.stop_rule })),
+    listNodeRows: async () => (await listNodes()).map((n) => ({ id: n.id, enabled: n.enabled, platform: n.platform, stop_rule: n.stop_rule, guest: n.guest })),
     snapshots: () => nodeSnapshotsInScope(),
     supports: (nodeId) => nodeSupports(nodeId, "stopStep"),
     step: (nodeId, args) => nodeRpc(nodeId, "stopStep", args),
@@ -210,7 +210,7 @@ export async function sweepNodeStopRule(over: Partial<NodeStopDeps> = {}): Promi
       //   그새 목록에서 사라졌으면(지워짐) 끊긴 것으로 본다 — 옛 사진으로 걸음을 보내지 않는다.
       const snap = d.snapshots().find((x) => x.nodeId === first.nodeId) ?? { ...first, online: false };
       const row = rowById.get(snap.nodeId);
-      const rule = effectiveNodeStopRule(policy, parseNodeStopRuleOverride(row?.stop_rule));
+      const rule = effectiveNodeStopRule(policy, parseNodeStopRuleOverride(row?.stop_rule), !!row?.guest);
       if (rule.enabled && row?.enabled) out.enabled = true;
       const skip = nodeStopEligibility({ snap, row, rule, supports: d.supports(snap.nodeId), staleMs: d.staleMs });
       if (skip) { out.nodes.push({ id: snap.nodeId, skip }); continue; }
