@@ -1,0 +1,157 @@
+// #6704. 사람 세션 이동을 실제 게이트웨이에 잇는다: 세션 행, 노드 연결, 접근 권한, 토큰, 입력함.
+import type { LivelyUser } from "../context.js";
+import { itemsPool, one, q } from "../db/client.js";
+import { logger } from "../log.js";
+import { listNodes, getNode } from "../node/store.js";
+import { nodeHostProfile, nodeOpenTo } from "../node/node-access.js";
+import { arriveNodeSession, departNodeSession, isSelfNode, liveNodes, nodeHarnessList, nodeLoginOf, nodeOnline, nodeRpc, nodeSupports } from "../node/registry.js";
+import { resolveRepoInject } from "../project/project-provision.js";
+import { getSessionState, setNodeSessionMap } from "../sessions/session-state.js";
+import { normalizeSessionKind } from "../sessions/session-kind.js";
+import { carriedSourceOf } from "../sessions/session-label-source.js";
+import { restoreProjectRef } from "../terminal/restore-project.js";
+import { mintSessionHookToken, mintSessionMcpToken } from "../terminal/profiles.js";
+import { forgetMintedTokens } from "../terminal/node-session-token-backfill.js";
+import { gatewayUrl } from "../gateway-url.js";
+import type { CreateInput } from "../terminal/catalog.js";
+import { boxDriver, portableRoot, type BoxDeps, type BoxRow } from "./box-driver.js";
+import { centralSeat } from "./central-seat.js";
+import { filesByDigest, TICKET_HEADER } from "./transfer-files.js";
+import { TRANSFER_FILES_PATH } from "./transfer-files-routes.js";
+import { currentWorkspaceId } from "./ports.js";
+import type { Candidate, Location } from "./turn-transfer.js";
+
+export const MOVABLE_HARNESSES=["claude","codex"];
+const ROOMY={cpus:1024,memMb:1048576};
+const central=centralSeat();
+
+async function row(id:string):Promise<BoxRow|null> {
+  const s=await getSessionState(id);
+  if (!s) return null;
+  // 노드 세션의 대화 번호는 행이 비어도 노드 표에 남는다.
+  const map=s.claude_session_id ? null : await one(itemsPool,"SELECT conv_uuid FROM org_node_session_map WHERE session_id=$1",[id]);
+  const more=await one(itemsPool,"SELECT exited_at IS NOT NULL AS exited, superseded_by IS NOT NULL AS superseded FROM org_session_state WHERE id=$1",[id]);
+  return {id,owner:s.owner,harness:s.harness,node_id:s.node_id && !isSelfNode(s.node_id) ? s.node_id : null,
+    conversation:s.claude_session_id ?? map?.conv_uuid ?? null,transcript_path:s.transcript_path ?? null,
+    project_id:s.project_id==null?null:Number(s.project_id),root_key:s.root_key,subpath:s.subpath,dir:s.dir,kind:s.kind ?? null,
+    incognito:s.incognito,exited:!!more?.exited,superseded:!!more?.superseded};
+}
+
+// 새 자리에서 열 때 복원(restore)과 같은 값을 쓴다. 모델·이름·권한은 지금 행의 값이다.
+async function launch(r:BoxRow,to:{place:Location},conversation:string) {
+  const s=(await getSessionState(r.id))!;
+  const project=await restoreProjectRef(s,async pid=>!!await one(itemsPool,"SELECT 1 FROM task WHERE id=$1",[pid]));
+  const user={userId:r.owner} as LivelyUser;
+  const input:CreateInput={
+    kind:normalizeSessionKind(s.kind),creationOrigin:s.creation_origin,label:s.label||r.id,labelSource:carriedSourceOf(s.label_source),
+    rootKey:s.root_key||"shared",subpath:s.subpath||"",harness:s.harness,flags:s.flags,autoApprove:s.auto_approve,
+    projectId:project.projectId,projectSrc:project.projectSrc,readOnly:s.read_only,incognito:s.incognito,
+    writeVis:s.write_vis??undefined,restrictRead:!!s.restrict_read,appId:s.app_id||undefined,resume:conversation,
+  } as CreateInput;
+  if (to.place.kind==="central") return {user,input:{...input,invites:s.invites,carryConv:{convId:conversation,transcriptPath:null}} as CreateInput,invites:[]};
+  const hostProfile=await isHostProfile(to.place.id,r.owner);
+  // 같은 번호로 구우면 앞서 구운 토큰이 먼저 죽는다. 옛 자리의 훅과 도구는 이 순간부터 거절된다.
+  const [hookToken,mcpToken]=[await mintSessionHookToken(r.owner,r.id).catch(()=>null),await mintSessionMcpToken(r.owner,r.id).catch(()=>null)];
+  return {user,invites:Array.isArray(s.invites)?s.invites:[],hostProfile,
+    input:{...input,invites:[],hostProfile,preissued:{id:r.id,hookToken,mcpToken}} as CreateInput};
+}
+const isHostProfile=(node:string,owner:string)=>getNode(node).then(n=>!!n && nodeHostProfile(n,owner),()=>false);
+
+async function candidates(a:{identity:string;harness:string;workspace:string}):Promise<Candidate[]> {
+  const movable=MOVABLE_HARNESSES.includes(a.harness);
+  const base={workspace:a.workspace,tools:[] as string[],availableCpus:ROOMY.cpus,availableMb:ROOMY.memMb};
+  const out:Candidate[]=[{...base,place:{kind:"central"},os:process.platform==="darwin"?"darwin":"linux",harnesses:MOVABLE_HARNESSES,online:true,isolated:true,
+    ...(movable?{}:{blocked:"harness-unsupported"})}];
+  const live=new Map(liveNodes().map(n=>[n.id,n]));
+  for (const n of await listNodes()) {
+    if (!n.enabled || !nodeOpenTo(n,a.identity) || isSelfNode(n.id) || n.session_host) continue;
+    const online=live.get(n.id)?.online ?? false, list=nodeHarnessList(n.id)??[];
+    const blocked=!movable ? "harness-unsupported" : !online ? "offline" : !nodeSupports(n.id,"exec") ? "update" :
+      !list.includes(a.harness) ? "harness" : nodeLoginOf(n.id,a.harness)===false ? "login" : undefined;
+    out.push({...base,place:{kind:"node",id:n.id},os:n.platform??"linux",harnesses:list,online,isolated:false,...(blocked?{blocked}:{})});
+  }
+  return out;
+}
+
+const deps:BoxDeps={
+  now:Date.now,row,candidates,launch,
+  seat:place=>place.kind==="central" ? central : (op,args,timeout)=>nodeRpc<Record<string,any>>(place.id,"exec",{op,...args},timeout),
+  online:place=>place.kind==="central" || nodeOnline(place.id),
+  hostProfile:async (r,place)=>place.kind==="node" ? isHostProfile(place.id,r.owner) : undefined,
+  async allowed(from,to,need) {
+    if (from.identity!==to.identity || from.workspace!==currentWorkspaceId()) return false;
+    if (to.place.kind==="central") return true;
+    const n=await getNode(to.place.id);
+    // 격리하지 않은 컴퓨터는 그 사람이 직접 고른 이동만 받는다. 고른 뒤에 공유가 풀렸으면 여기서 멈춘다.
+    return !!n && n.enabled!==false && !isSelfNode(n.id) && nodeOpenTo(n,from.identity) && (need.chosen===true || need.respec===true);
+  },
+  async arrived(m,r,dir) {
+    const node=m.to.place.kind==="node" ? m.to.place.id : null;
+    if (node) arriveNodeSession(node,r.id);
+    // 중앙은 createSession이 행을 이미 새로 썼다. 노드에는 DB가 없으므로 여기서 자리와 폴더를 적는다.
+    await itemsPool.query(`UPDATE org_session_state SET node_id=$2,dir=COALESCE($3,dir),transcript_path=CASE WHEN $2::text IS NULL THEN transcript_path ELSE NULL END,
+      claude_session_id=COALESCE(claude_session_id,$4),end_note=NULL,stop_note=NULL,updated_at=now() WHERE id=$1 AND owner=$5`,[r.id,node,dir,r.conversation,r.owner]);
+    if (node && r.conversation) await setNodeSessionMap(r.id,node,r.conversation,r.owner).catch(()=>false);
+  },
+  departed(place,session) {
+    if (place.kind!=="node") return;
+    forgetMintedTokens(place.id,session);
+    departNodeSession(place.id,session);
+  },
+  repos:repoSpecs,
+  // 노드는 바깥 주소로, 중앙은 같은 기계의 자기 주소로 받는다.
+  async filesUrl(place) {
+    if (place.kind==="central") return `http://127.0.0.1:${process.env.PORT||8080}`+TRANSFER_FILES_PATH;
+    const url=await gatewayUrl();
+    if (!url) throw Error("워크스페이스의 바깥 주소를 몰라 그 컴퓨터와 파일을 주고받을 수 없습니다");
+    return url.replace(/\/+$/,"")+TRANSFER_FILES_PATH;
+  },
+  deliver(session,place) { void deliverQueued(session,place).catch(e=>logger.warn({session,err:(e as Error).message},"옮긴 세션에 밀린 말을 전하지 못했다. 정비가 다시 한다")); },
+};
+export { TICKET_HEADER };
+
+/** 옮긴 세션의 입력함을 차례로 비운다. 노드로 간 말은 입력함 배달자가 전하지 않으므로 여기서 전한다. */
+const delivering=new Map<string,Promise<void>>();
+export async function deliverQueued(session:string,place:Location):Promise<void> {
+  if (place.kind==="central") {
+    const {recoverStaleSending,kickOutbox}=await import("../sessions/session-outbox.js");
+    await recoverStaleSending(session);
+    return kickOutbox(session);
+  }
+  const running=delivering.get(session);
+  if (running) return running;
+  const job=(async()=>{
+    const {sendToNode}=await import("../terminal/deliver-prompt.js");
+    for (;;) {
+      const next=await one(itemsPool,`UPDATE org_session_outbox SET status='sending',attempts=attempts+1,updated_at=now() WHERE id=(
+        SELECT id FROM org_session_outbox WHERE session_id=$1 AND status='queued' ORDER BY seq,id LIMIT 1)
+        AND NOT EXISTS(SELECT 1 FROM org_session_outbox WHERE session_id=$1 AND status='sending') RETURNING id,text`,[session]);
+      if (!next) return;
+      // 보냈는지 모르면 다시 보내지 않는다. 보내기 전에 막힌 것만 줄에 되돌린다.
+      const sent=await sendToNode(place.id,session,String(next.text)).then(()=>true as const,(e:Error & {sent?:boolean})=>e);
+      const unsent=sent!==true && sent.sent===false;
+      await itemsPool.query(`UPDATE org_session_outbox SET status=$2,last_error=$3,delivered_at=CASE WHEN $2='delivered' THEN now() END,updated_at=now() WHERE id=$1`,
+        [next.id,sent===true?"delivered":unsent?"queued":"sent",sent===true?null:sent.message.slice(0,200)]);
+      if (sent!==true) return;
+    }
+  })().finally(()=>delivering.delete(session));
+  delivering.set(session,job);
+  return job;
+}
+
+/** 새 자리에서 받을 저장소마다, 등록된 이름과 그 사람의 자격을 붙인다. 등록되지 않은 저장소는 비워 둔다. */
+export async function repoSpecs(run:string,digest:string,owner:string,place:Location) {
+  const v=await filesByDigest(run,digest), out:Record<string,unknown>={};
+  if (!v?.manifest.repos.length) return out;
+  const known=(await q(itemsPool,"SELECT name,git_url FROM repo WHERE git_url IS NOT NULL")).map(r=>({name:String(r.name),url:plain(r.git_url)}));
+  const kind=place.kind==="node" ? ((await getNode(place.id))?.kind==="worker" ? "worker" as const : "member" as const) : "member" as const;
+  for (const r of v.manifest.repos) {
+    const hit=r.origin && known.find(k=>k.url===plain(r.origin!));
+    if (hit) out[r.path]={name:hit.name,...(place.kind==="node"?{inject:await resolveRepoInject(hit.name,owner,kind)}:{})};
+  }
+  return out;
+}
+const plain=(url:string)=>String(url).trim().replace(/^git@([^:]+):/,"https://$1/").replace(/^(https?:\/\/)[^/@]*@/,"$1").replace(/\.git$/,"").replace(/\/+$/,"").toLowerCase();
+
+export const boxes=boxDriver(deps);
+export { portableRoot };

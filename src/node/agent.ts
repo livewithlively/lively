@@ -38,6 +38,11 @@ import {
   selfUpdateBlockedForever, actionCap,
   type GwToNodeMsg, type NodeToGwMsg, type ReqMsg,
 } from "./protocol.js";
+import { execSeat } from "./exec-seat.js";   // #6704 — 실행 자리(시도 · 임대 · 이어 열기)
+import { nodeSeatHost } from "./exec-host.js";
+import { runPack } from "./workspace-jobs.js";
+import { ensureGuard } from "./lease-guard.js";
+import { RENEW_MS } from "../agent-runtime/lease-terms.js";
 import { statePushKind, pushesStateAfter } from "./state-freshness.js";   // #2600 T2 d6 — «봤는데 그대로» 는 침묵이 아니라 박동 · 아웃박스 걸음은 강제 push 면제(#3773)
 // 위탁 태스크(P2) — 러너/리소스 샘플러는 중앙(게이트웨이 내장 노드)과 공유(node/tasks.ts).
 import { readModelMenus, codexModelsCacheFile } from "../terminal/harness-models.js";   // #5962 — 이 PC 의 codex 가 받아 둔 모델 목록(손으로 적는 카탈로그 대신)
@@ -359,6 +364,25 @@ async function nodeSessionAbs(id: string, sub: string, requireSub = false): Prom
   return { base, abs };
 }
 
+// ── #6704 실행 자리 — 시도 · 임대 · 멈춤 · 이어 열기(exec-seat 머리말) ──
+const seat = execSeat(nodeSeatHost);
+async function runExec(args: Record<string, unknown>): Promise<unknown> {
+  const user = (args.user ?? {}) as LivelyUser;
+  switch (args.op) {
+    case "adopt": { const r = await seat.adopt(args); void ensureGuard().catch(() => undefined); return r; }
+    case "prepareTransfer": return seat.prepareTransfer(args);
+    case "resume": return seat.resume(args);
+    case "read": return seat.read(args);
+    case "stop": return seat.stop(args);
+    case "put": return seat.put(args);
+    case "commit": return seat.commit(args, user);
+    case "start": { const r = await seat.start(args, user); void ensureGuard().catch(() => undefined); return r; }
+    case "observe": { const r = await seat.observe(args); return r.state === "running" ? { ...r, dir: await sessionDir(String(args.session)).catch(() => null) } : r; }
+    case "files": case "filesStatus": return runPack(args.op, args);
+    default: throw new Error(`exec: 모르는 연산 ${String(args.op)}`);
+  }
+}
+
 // ── ops 디스패치 — 게이트웨이가 이미 정책(소유·초대 검증)을 끝냈다는 전제의 기계적 실행. ──
 //  user 는 게이트웨이가 넘긴 신원 그대로 tmux 메타(@box_owner)·소유자 확인(assertManage)에 쓰인다.
 //
@@ -438,6 +462,8 @@ async function runOp(op: string, args: Record<string, unknown>, pcAi: ReturnType
       return spawnJobPane({ jobId: Number(args.jobId), sessionId: String(args.sessionId ?? ""), boot: String(args.boot ?? ""), gatewayUrl: String(args.gatewayUrl || GW_URL), workspace: typeof args.workspace === "string" ? args.workspace : null,
         agentKey: String(args.agentKey ?? ""), conversation: typeof args.conversation === "string" ? args.conversation : null });
     }
+    //  #6704 — 세션을 다른 컴퓨터로 옮기거나 이 컴퓨터가 끊겼을 때 멈추는 연산(exec@1). 판정은 게이트웨이, 여기는 실행만 한다.
+    case "exec": return runExec(args);
     case "stopJob": { const { stopJobPane } = await import("./job-pane.js"); return stopJobPane(String(args.sessionId ?? "")); }
     case "actionArtifact": return { content: await readActionArtifact(String(args.action ?? ""), Number(args.taskId), String(args.name ?? "")) };
     // 프로젝트 레포 provision(#905 C4) — clone 은 RPC 15s 를 넘기므로 **백그라운드로 시작만 하고 즉답**한다.
@@ -890,6 +916,9 @@ function connect(): void {
       if (!loginPokeOn && ws.readyState === WebSocket.OPEN) { fs.watchFile(loginPokeFile, { interval: 2000, persistent: false }, onLoginPoke); loginPokeOn = true; }
       await pushState(true);
       pusher = setInterval(() => { void pushState(); }, STATE_PUSH_MS);
+      void askLeases().catch(() => undefined);
+      if (leaseTimer) clearInterval(leaseTimer);
+      if (ws.readyState === WebSocket.OPEN) leaseTimer = setInterval(() => { void askLeases().catch(() => undefined); }, RENEW_MS);
     })();
   });
 
@@ -910,8 +939,18 @@ function connect(): void {
       //  성공한 RPC 뒤엔 상태를 곧바로 전량 보낸다 — 단 아웃박스 걸음과 AI 상태 조회는 뺀다(#3773 · `pushesStateAfter` 머리말). 그 걸음은
       //   준비 판정의 폴 단위(500ms)로 오는데, 강제 push 한 번이 strict 세션 목록 + 자원 표본이다.
       void runOp(req.op, req.args ?? {}, pcAi, memberAi)
-        .then((data) => { ws.send(JSON.stringify({ t: "res", id: req.id, ok: true, data } satisfies NodeToGwMsg)); if (pushesStateAfter(req.op)) void pushState(true); })
+        .then((data) => { ws.send(JSON.stringify({ t: "res", id: req.id, ok: true, data } satisfies NodeToGwMsg)); if (req.op === "exec" ? req.args?.op === "start" || req.args?.op === "stop" : pushesStateAfter(req.op)) void pushState(true); })
         .catch((e) => { try { ws.send(JSON.stringify({ t: "res", id: req.id, ok: false, error: (e as Error)?.message ?? String(e) } satisfies NodeToGwMsg)); } catch { /* noop */ } });
+      return;
+    }
+    //  #6704 — 임대 갱신의 답. 이 연결에서 방금 청한 것만 받는다 — 잠든 사이 쌓인 답이나 두 번 온 답으로 임대를 늘리지 않는다.
+    if (m.t === "leased") {
+      if (!leaseAsks.delete(m.at)) return;
+      void (async () => {
+        const owners = new Map(m.gone.length ? (await listSessionsRaw().catch(() => [])).map((s) => [s.id, s.owner] as const) : []);
+        const ended = await seat.leaseAnswer(m.at, m.ok, m.gone, (id) => owners.get(id) ?? "");
+        if (ended.length) { logger.info({ sessions: ended }, "다른 자리가 맡은 세션을 이 컴퓨터에서 끝냈다"); void pushState(true); }
+      })().catch((e) => logger.warn({ err: (e as Error)?.message ?? String(e) }, "임대 답 처리 실패 — 다음 갱신이 다시 한다"));
       return;
     }
     if (m.t === "open") {
@@ -938,7 +977,23 @@ function connect(): void {
     if (m.t === "close") { chans.get(m.chan)?.feedClose(); return; }
   });
 
+  //  #6704 — 임대 갱신을 청한다. 맡은 시도가 없으면 아무것도 보내지 않는다.
+  const leaseAsks = new Set<number>();
+  const askLeases = async (): Promise<void> => {
+    const seats = await seat.leaseAsk();
+    if (!seats.length) return;
+    void ensureGuard().catch(() => undefined);
+    if (ws.readyState !== WebSocket.OPEN) return;
+    const at = Date.now();
+    leaseAsks.add(at);
+    for (const old of leaseAsks) if (leaseAsks.size > 4) leaseAsks.delete(old);
+    ws.send(JSON.stringify({ t: "lease", at, seats } satisfies NodeToGwMsg));
+  };
+  let leaseTimer: ReturnType<typeof setInterval> | null = null;
+
   const teardown = (code?: number, reason?: string): void => {
+    if (leaseTimer) { clearInterval(leaseTimer); leaseTimer = null; }
+    leaseAsks.clear();
     pcAi.discard();
     memberAi.discard();
     if (workerStateSocket === ws) workerStateSocket = null;

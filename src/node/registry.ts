@@ -130,10 +130,13 @@ export function rememberNodePlatform(nodeId: string, platform: string | null | u
 export async function hydrateNodeStates(): Promise<number> {
   const rows = await loadNodeStates();
   let n = 0;
+  //  #6704 — 옮겨 간 세션을 먼저 적는다. 못 읽으면 다음 이동 정비가 다시 채운다(execution-watch).
+  await (await import("../agent-runtime/turn-transfer-store.js")).departures().then((all) => { for (const d of all) departNodeSession(d.node, d.run); })
+    .catch((err) => logger.warn({ err }, "옮겨 간 세션 목록을 읽지 못함(비치명)"));
   for (const r of rows) {
     const k = keyOf(r.nodeId);
     if (states.has(k)) continue;
-    states.set(k, { ts: r.reportedAt, sessions: r.sessions.filter(isListedSession), name: r.name, kind: r.kind, owner: r.owner, res: r.res, sessionHost: r.sessionHost });
+    states.set(k, { ts: r.reportedAt, sessions: r.sessions.filter((x) => isListedSession(x) && !departed.get(k)?.has(x.id)), name: r.name, kind: r.kind, owner: r.owner, res: r.res, sessionHost: r.sessionHost });
     persisted.set(k, { digest: sessionsDigest(r.sessions, r.res?.codex_version), at: r.reportedAt });
     n++;
   }
@@ -576,6 +579,9 @@ function probeSelfNodes(): Promise<void> {
         new Promise<never>((_, rej) => { cap = setTimeout(() => rej(new Error(SELF_PROBE_TIMEOUT)), SELF_PROBE_CAP_MS); cap.unref?.(); }),
       ]).finally(() => clearTimeout(cap));
       const mine = new Set(listed.map((s) => s.id));
+      //  #6704 — 컴퓨터를 옮긴 세션은 같은 번호로 이쪽에 다시 뜬다. 꺼진 컴퓨터의 마지막 목록에는 그 번호가 남아 있어, 겹침을 근거로
+      //   삼으면 이어받는 순간 그 컴퓨터를 «게이트웨이 자신» 으로 읽고 그 컴퓨터의 다른 세션까지 중앙 것으로 바꾼다. 이력을 못 읽으면 판정하지 않는다.
+      for (const id of await (await import("../agent-runtime/turn-transfer-store.js")).movedRuns([...mine])) mine.delete(id);
       for (const [k, st] of states) {
         // #2600 T2 — **선언된 세션 호스트는 면제한다.** 그 노드는 게이트웨이와 같은 tmux 를 보는 것이
         //  정상이다(매니지드 세션 호스트는 같은 브로커 소켓으로 그 tmux 에 닿는다 — 그게 존재 이유다).
@@ -761,6 +767,12 @@ export function nodeHarnessList(nodeId: string): string[] | null {
   return c ? [...c.harnesses] : null;
 }
 
+/** #6704 — 그 노드의 마지막 스냅샷에 있는 세션 행(없으면 undefined). */
+export const nodeSessionRow = (nodeId: string, sessionId: string): SessionInfo | undefined => states.get(keyOf(nodeId))?.sessions.find((s) => s.id === sessionId);
+
+/** #6704 — 그 노드에서 그 AI 가 로그인돼 있나. 모르면(꺼짐 · 구 번들 · 아직 안 잼) null 이다. */
+export const nodeLoginOf = (nodeId: string, harness: string): boolean | null => conns.get(keyOf(nodeId))?.logins?.[harness] ?? null;
+
 /** #5962 이 노드가 보고한 모델 목록 — 연결이 없거나 보고가 없으면 null(카탈로그로). 떠 있는 세션의 모델 전환 검사가 쓴다. */
 export function nodeModelMenus(nodeId: string): ModelMenus | null {
   return conns.get(keyOf(nodeId))?.models ?? null;
@@ -908,10 +920,23 @@ export function isListedSession(s: Pick<SessionInfo, "harness">): boolean {
   return s.harness !== "action";
 }
 
+// #6704 — 이 노드에서 다른 자리로 옮겨 간 세션. 끊긴 노드의 마지막 목록이나, 돌아온 노드가 끝내기 전에 올리는 목록에 그 번호가 남아 있어도
+//  «그 노드의 세션» 으로 읽지 않는다 — 읽으면 말이 옛 자리로 가고, 화면에 같은 세션이 둘 보인다. 정본은 인계 장부이고 이것은 그 사본이다.
+const departed = new Map<string, Set<string>>();
+export function departNodeSession(nodeId: string, sessionId: string): void {
+  const k = keyOf(nodeId);
+  departed.set(k, (departed.get(k) ?? new Set()).add(sessionId));
+  const st = states.get(k);
+  if (st) st.sessions = st.sessions.filter((s) => s.id !== sessionId);
+}
+/** 그 세션이 다시 이 노드로 왔다. */
+export function arriveNodeSession(nodeId: string, sessionId: string): void { departed.get(keyOf(nodeId))?.delete(sessionId); }
+
 function applyState(c: NodeConn, snapshot: SessionInfo[], res?: NodeResources | null): NodeState {
-  const sessions = snapshot.filter(isListedSession);
   const nodeId = c.node.id;
   const k = keyOf(nodeId, c.tenant);
+  const away = departed.get(k);
+  const sessions = snapshot.filter((s) => isListedSession(s) && !away?.has(s.id));
   const prev = states.get(k);
   const st: NodeState = {
     ts: Date.now(), sessions,
@@ -958,6 +983,10 @@ export function onTaskDone(cb: (nodeId: string, m: TaskDoneMsg) => void): void {
 //  running 위탁에 watchTask 를 다시 보낸다 — 에이전트가 tick 안에 재접속하면(자가갱신 등) 오프라인 판정이 없어
 //  재장전이 안 일어나고, 노드의 추적 목록이 비어 taskdone 이 안 와서 timeout 까지 멈췄다.
 //  onNodeReady(worker 복구 전용 · worker caps 최신 번들만)와 따로 둔다 — 단일 슬롯이라 섞으면 한쪽이 덮인다.
+type LeaseHandler = (nodeId: string, seats: Array<{ run: string; attempt: string }>) => Promise<{ ok: string[]; gone: string[] } | null>;
+let nodeLeaseHandler: LeaseHandler | null = null;
+/** #6704 — 임대 판정을 맡을 쪽을 건다(execution-watch). */
+export function onNodeLease(cb: LeaseHandler): void { nodeLeaseHandler = cb; }
 let nodeHelloHandler: ((nodeId: string) => void | Promise<void>) | null = null;
 export function onNodeHello(cb: (nodeId: string) => void | Promise<void>): void { nodeHelloHandler = cb; }
 // 능력 훅(#6097) — hello 와 capsUpdate 때 그 노드가 선언한 능력으로 부른다. 노드 작업 기본 켬(저장소 자동 정리)이 이걸로 «이 노드가
@@ -1044,6 +1073,19 @@ function onNodeControlMsg(c: NodeConn, m: NodeToGwMsg): void {
   }
   if (m.t === "beat") {
     applyBeat(c);
+    return;
+  }
+  //  #6704 — 그 PC 가 맡은 시도의 임대 갱신. 판정은 구독자(DB)가 하고 여기는 답만 나른다. 답하지 못하면 보내지 않는다 —
+  //   PC 는 임대가 끝나면 멈추고, 다음 청에 답이 오면 잇는다. 모르는 것을 «끝내라» 로 말하지 않는다.
+  if (m.t === "lease") {
+    const at = Number(m.at);
+    const seats = (Array.isArray(m.seats) ? m.seats : []).slice(0, 256)
+      .filter((x) => typeof x?.run === "string" && typeof x?.attempt === "string" && x.run.length <= 128 && x.attempt.length <= 128)
+      .map((x) => ({ run: x.run, attempt: x.attempt }));
+    if (!nodeLeaseHandler || !Number.isSafeInteger(at) || !seats.length) return;
+    void Promise.resolve(nodeLeaseHandler(c.node.id, seats)).then((v) => {
+      if (v) c.ws.send(JSON.stringify({ t: "leased", at, ok: v.ok, gone: v.gone } satisfies GwToNodeMsg));
+    }).catch((err) => logger.warn({ err, node: c.node.id }, "임대 갱신을 판정하지 못했다 — 다음 청에 다시 본다"));
     return;
   }
   if (m.t === "hello") {

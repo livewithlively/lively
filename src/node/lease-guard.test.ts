@@ -1,0 +1,113 @@
+// #6704. 실제 프로세스를 띄워 멈춤·재개·종료와 임대 만료를 확인한다.
+import { test, type TestContext } from "node:test";
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { descendants, freezeSession, killSessionProcs, procBorn, sessionProcs, thawSession } from "./proc-control.js";
+import { blankRecord, readRecord, withRecord, writeRecord } from "./exec-record.js";
+import { enforceLeases, ensureGuard } from "./lease-guard.js";
+import { pidAlive } from "./conv-probe.js";
+
+const wait=(ms:number)=>new Promise<void>(r=>setTimeout(r,ms));
+const until=async(ok:()=>Promise<boolean>|boolean,ms=8000)=>{ for(const end=Date.now()+ms;Date.now()<end;await wait(50)) if(await ok()) return true; return false; };
+const posix={skip:process.platform==="win32"?"윈도우는 실기기에서 따로 확인한다":false};
+let n=0;
+const session=()=>"box-lease-"+(process.pid*100+ ++n).toString(16).padStart(8,"0").slice(-8);
+
+// 런처 셸 → 하네스 → 도구 셸의 모양. 자식은 0.05초마다 한 줄씩 쓴다. 따로 떨어진 작업도 하나 둔다.
+async function fakePane(t:TestContext,o:{stray?:boolean}={}) {
+  const dir=await mkdtemp(join(tmpdir(),"lease-")), id=session(), log=join(dir,"log"), strayPid=join(dir,"stray");
+  const tick=`setInterval(()=>require("fs").appendFileSync(process.argv[1],process.pid+"\\n"),50)`;
+  const harness=`const cp=require("child_process");${o.stray?`const s=cp.spawn(process.execPath,["-e",${JSON.stringify(tick)},process.argv[1]],{detached:true,stdio:"ignore"});s.unref();require("fs").writeFileSync(process.argv[2],String(s.pid));`:""}cp.spawn(process.execPath,["-e",${JSON.stringify(tick)},process.argv[1]],{detached:true,stdio:"ignore"});setInterval(()=>{},1e3)`;
+  const child=spawn("/bin/sh",["-c",'"$0" -e "$1" "$2" "$3"; echo ended >> "$2"; sleep 60',process.execPath,harness,log,strayPid],
+    {stdio:"ignore",env:{...process.env,LIVELY_SESSION_ID:id},detached:true});
+  const roots=[{pid:child.pid!,born:await procBorn(child.pid!)}];
+  t.after(async()=>{ await killSessionProcs(id,roots); await rm(dir,{recursive:true,force:true}); });
+  const lines=async()=>(await readFile(log,"utf8").catch(()=>"")).split("\n").length;
+  assert.ok(await until(async()=>await lines()>3),"가짜 하네스가 돌지 않는다");
+  return {dir,id,roots,lines,stray:async()=>Number(await readFile(strayPid,"utf8"))};
+}
+const moving=async(lines:()=>Promise<number>)=>{ const a=await lines(); await wait(400); return await lines()>a; };
+
+test("자손은 부모 먼저, 순환이 있어도 한 번씩만 센다",()=>{
+  const p=new Map([[10,{ppid:1}],[11,{ppid:10}],[12,{ppid:11}],[13,{ppid:10}],[20,{ppid:21}],[21,{ppid:20}]]);
+  assert.deepEqual(descendants(p,[10]),[10,11,13,12]);
+  assert.deepEqual(descendants(p,[20]),[20,21]);
+  assert.deepEqual(descendants(p,[99]),[]);
+});
+
+test("멈추면 하네스와 도구 작업이 함께 서고, 다시 이으면 같은 프로세스가 계속한다",posix,async t=>{
+  const s=await fakePane(t,{stray:true});
+  assert.ok(await moving(s.lines));
+  const before=await sessionProcs(s.id,s.roots);
+  assert.ok(before.includes(await s.stray()),"따로 떨어진 작업도 이 세션의 것이다");
+  await freezeSession(s.id,s.roots);
+  await wait(100);
+  assert.equal(await moving(s.lines),false,"멈춘 뒤에는 한 줄도 쓰지 않는다");
+  await thawSession(s.id,s.roots);
+  assert.ok(await moving(s.lines));
+  assert.deepEqual((await sessionProcs(s.id,s.roots)).sort(),before.sort());
+  assert.equal((await readFile(join(s.dir,"log"),"utf8")).includes("ended"),false,"런처 셸이 자식의 멈춤을 종료로 읽지 않는다");
+});
+
+test("끝내면 멈춰 둔 것과 떨어져 나간 작업까지 모두 사라진다",posix,async t=>{
+  const s=await fakePane(t,{stray:true}), stray=await s.stray();
+  await freezeSession(s.id,s.roots);
+  assert.equal(await killSessionProcs(s.id,s.roots),true);
+  assert.deepEqual(await sessionProcs(s.id,s.roots),[]);
+  assert.equal(pidAlive(stray),false);
+  assert.equal(await moving(s.lines),false);
+});
+
+test("번호가 같아도 시작 시각이 다르면 남의 프로세스로 보고 건드리지 않는다",posix,async t=>{
+  const s=await fakePane(t);
+  const other="box-lease-0badf00d";
+  assert.deepEqual(await sessionProcs(other,[{pid:s.roots[0].pid,born:"Thu Jan  1 00:00:00 2026"}]),[]);
+  assert.equal(await killSessionProcs(other,[{pid:s.roots[0].pid,born:"Thu Jan  1 00:00:00 2026"}]),true);
+  assert.ok(await moving(s.lines));
+});
+
+test("임대가 끝난 시도만 멈추고, 잡는 사이 갱신됐으면 그대로 둔다",async t=>{
+  const dir=await mkdtemp(join(tmpdir(),"lease-rec-")); t.after(()=>rm(dir,{recursive:true,force:true}));
+  const rec=(leaseUntil:number|null)=>({...blankRecord(session()),attempt:"a",leaseUntil});
+  const due=rec(100), alive=rec(300), free=rec(null), renewed=rec(100);
+  for (const r of [due,alive,free,renewed]) await writeRecord(r,dir);
+  const frozen:string[]=[];
+  let renewing=true;
+  const now=()=>200;
+  const freeze=async(id:string)=>{ frozen.push(id); return []; };
+  // 목록을 읽은 뒤 갱신이 먼저 자리를 잡는다.
+  const racing=withRecord(renewed.session,async r=>{ while(renewing) await wait(5); return {next:{...r!,leaseUntil:900},value:0}; },dir);
+  const run=enforceLeases(dir,now,freeze);
+  await wait(60); renewing=false; await racing;
+  assert.deepEqual(await run,[due.session]);
+  assert.deepEqual(frozen,[due.session]);
+  assert.equal((await readRecord(due.session,dir))?.frozen,"lease");
+  assert.equal((await readRecord(renewed.session,dir))?.frozen,null);
+  assert.deepEqual(await enforceLeases(dir,now,freeze),[],"이미 멈춘 것은 다시 멈추지 않는다");
+});
+
+test("감시는 에이전트 없이 따로 돌며 만료된 세션을 2초 안에 멈춘다",posix,async t=>{
+  const s=await fakePane(t), dir=join(s.dir,"exec");
+  await writeRecord({...blankRecord(s.id),attempt:"a",procs:s.roots,leaseUntil:Date.now()+1500},dir);
+  const pid=await ensureGuard(dir);
+  t.after(()=>{ try { process.kill(pid!,"SIGKILL"); } catch { /* 이미 끝났다 */ } });
+  assert.ok(await until(async()=>(await readFile(join(dir,"guard.pid"),"utf8").catch(()=>""))===pid+" dev"));
+  assert.equal(await ensureGuard(dir),pid,"이미 돌고 있으면 하나 더 띄우지 않는다");
+  assert.ok(await moving(s.lines),"만료 전에는 멈추지 않는다");
+  const due=(await readRecord(s.id,dir))!.leaseUntil!;
+  assert.ok(await until(async()=>(await readRecord(s.id,dir))?.frozen==="lease"));
+  assert.ok(Date.now()-due<2000,`만료 뒤 ${Date.now()-due}ms`);
+  assert.equal(await moving(s.lines),false);
+});
+
+test("읽을 수 없는 기록은 없는 것으로 치지 않는다",async t=>{
+  const dir=await mkdtemp(join(tmpdir(),"lease-bad-")); t.after(()=>rm(dir,{recursive:true,force:true}));
+  const id=session();
+  assert.equal(await readRecord(id,dir),null);
+  await writeFile(join(dir,id+".json"),"{");
+  await assert.rejects(readRecord(id,dir));
+  await assert.rejects(readRecord("../x",dir));
+});

@@ -104,6 +104,10 @@ export interface StateMsg { t: "state"; sessions: SessionInfo[]; res?: NodeResou
  * ⚠ **못 봤을 때는 보내지 않는다.** 박동은 관측의 결과이지 «살아 있다» 의 표시가 아니다(그건 WS ping 의 몫).
  */
 export interface BeatMsg { t: "beat" }
+/** #6704 — 이 PC 가 맡은 시도의 임대 갱신을 청한다. at = 청을 보낸 이 PC 의 시각. 답이 오면 그 시각부터 센다 — 잠든 사이 쌓인 답이 새 임대를 주지 못하게. */
+export interface LeaseMsg { t: "lease"; at: number; seats: Array<{ run: string; attempt: string }> }
+/** #6704 — ok = 이어졌다 · gone = 다른 자리가 맡았다(끝낸다). 어느 쪽에도 없으면 판정하지 못한 것이다. */
+export interface LeasedMsg { t: "leased"; at: number; ok: string[]; gone: string[] }
 export interface ResMsg { t: "res"; id: number; ok: boolean; data?: unknown; error?: string }
 export interface OpenedMsg { t: "opened"; chan: number }
 export interface OpenFailMsg { t: "openfail"; chan: number; code: number; reason: string }
@@ -205,7 +209,7 @@ const NODE_OPS_V1 = ["list", "create", "kill", "edit", "gone", "label", "runTask
 //   둘 다 선언하지 않은 옛 번들 노드엔 보내지 않는다 — 게이트웨이는 그 노드에 노드 작업을 배정하지 않는다.
 //  runJob(#6667) = 에이전트의 작업을 이 컴퓨터에서 돌리는 판을 띄운다(node/job-pane — 작업 컨테이너와 같은 판). stopJob = 그 판을 끊는다. 선언하지 않은 옛 번들엔 보내지 않는다 —
 //   게이트웨이가 «그 컴퓨터의 라이블리가 옛 판» 이라고 말하고 다른 곳에서 돌리지 않는다.
-const NODE_OPS_NEW = ["provision", "provisionStatus", "markActive", "markSeen", "sendKeys", "setProject", "createAppSession", "stageWorkerChunk", "startWorker", "workerStatus", "stopWorker", "injectFirstPrompt", "chatSend", "chatAnswer", "chatTranscript", "chatTranscriptStored", "outboxStep", "sessionTokens", "forkSession", "stopStep", "forkStage", "convProbe", "runAction", "actionArtifact", "runJob", "stopJob", "pcAi", "pcAiMember", "setKeepAwake"] as const;
+const NODE_OPS_NEW = ["provision", "provisionStatus", "markActive", "markSeen", "sendKeys", "setProject", "createAppSession", "stageWorkerChunk", "startWorker", "workerStatus", "stopWorker", "injectFirstPrompt", "chatSend", "chatAnswer", "chatTranscript", "chatTranscriptStored", "outboxStep", "sessionTokens", "forkSession", "stopStep", "forkStage", "convProbe", "runAction", "actionArtifact", "runJob", "stopJob", "pcAi", "pcAiMember", "setKeepAwake", "exec"] as const;
 
 // 이 빌드가 아는 op 전량. **타입이 이 배열에서 파생**되므로 목록과 타입이 어긋날 수 없다.
 export const NODE_OPS = [...NODE_OPS_V1, ...NODE_OPS_NEW] as const;
@@ -302,7 +306,7 @@ export function selfUpdateBlockedForever(code: string | null | undefined): boole
   return code === "EACCES" || code === "EPERM" || code === "EROFS";
 }
 
-export type NodeToGwMsg = { t: "keepAwake"; status: KeepAwakeStatus } | HelloMsg | ModelsMsg | StateMsg | BeatMsg | ResMsg | OpenedMsg | OpenFailMsg | CloseChanMsg | TaskDoneMsg | WorkerStateMsg | ChatEventMsg | CapsUpdateMsg | HarnessesMsg | LoginsMsg;
+export type NodeToGwMsg = LeaseMsg | { t: "keepAwake"; status: KeepAwakeStatus } | HelloMsg | ModelsMsg | StateMsg | BeatMsg | ResMsg | OpenedMsg | OpenFailMsg | CloseChanMsg | TaskDoneMsg | WorkerStateMsg | ChatEventMsg | CapsUpdateMsg | HarnessesMsg | LoginsMsg;
 
 // ── 노드 작업 능력(#6097) — caps 의 `action:<key>@<계약버전>`. 게이트웨이가 아는 버전과 교집합이 있고 runAction 을 선언했을 때만 보낸다.
 //  계약 버전이 다르면 보내지 않는다 — 새 안전 인자가 옛 러너에서 조용히 무시되지 않게.
@@ -316,7 +320,7 @@ export function nodeSupportsAction(caps: Iterable<string> | null | undefined, ke
   if (!set.has("runAction")) return false;
   return versions.some((v) => set.has(actionCap(key, v)));
 }
-export type GwToNodeMsg = ReqMsg | OpenMsg | CtlMsg | CloseChanMsg | HelloOkMsg;
+export type GwToNodeMsg = ReqMsg | OpenMsg | CtlMsg | CloseChanMsg | HelloOkMsg | LeasedMsg;
 
 export function parseMsg<T>(raw: unknown): T | null {
   try {

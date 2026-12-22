@@ -28,6 +28,13 @@ const outfile = join(root, "dist", "node-agent", "agent.mjs");
   }
 }
 
+// #6704 — 임대 감시는 에이전트와 따로 도는 프로세스다. 노드가 받는 묶음은 한 파일이라 감시의 본문을 문자열로 담아 보낸다(lease-guard.ensureGuard).
+const guard = await build({
+  entryPoints: [join(root, "dist", "node", "lease-guard-main.js")],
+  bundle: true, platform: "node", format: "esm", target: "node20", write: false, logLevel: "warning", minifyWhitespace: true,
+  define: { __LEASE_GUARD__: "undefined" },
+});
+
 const result = await build({
   entryPoints: [join(root, "dist", "node", "agent.js")],
   bundle: true,
@@ -35,6 +42,7 @@ const result = await build({
   format: "esm",
   target: "node20",
   outfile,
+  define: { __LEASE_GUARD__: JSON.stringify(guard.outputFiles[0].text) },
   // node-pty = 네이티브 애드온 → 번들 밖. 실행환경(agent.mjs 옆 node_modules/node-pty)에서 로드.
   external: ["node-pty"],
   // ESM 번들에서 CJS 의존(pg 등)의 require/__dirname 참조가 깨지지 않게.

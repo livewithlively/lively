@@ -1,0 +1,338 @@
+// #6704. 사람 세션(box-)을 한 자리에서 다른 자리로 옮기는 실제 절차. 이동의 순서와 실행권은 turn-transfer와 장부가 정한다.
+// 중앙과 노드는 같은 연산(exec@1)을 가진 «자리»로만 보인다. 대화와 파일은 언제나 중앙에 먼저 확정하고, 새 자리는 중앙에서 받는다.
+import { itemsPool, one, q, withTx } from "../db/client.js";
+import { logger } from "../log.js";
+import type { LivelyUser } from "../context.js";
+import type { CreateInput } from "../terminal/catalog.js";
+import { appendSessionLog, moveSessionLogKey, readSessionLog, sessionLogWatermark } from "../v6/session-log-store.js";
+import { captureConfirmed, type TurnReceipt, type VerifiedTurn } from "./transfer-checkpoint.js";
+import { sha256 } from "./transfer-artifacts.js";
+import { grantLease, lastConfirmed, leaseOf, leaseSpent, revokeLease, saveConfirmed } from "./execution-lease.js";
+import { LEASE_MS } from "./lease-terms.js";
+import { blobFor, closeTicket, filesByDigest, issueTicket, latestFiles, missingBlobs, openTicket, placeHolds, putBlob, attachSide,
+  TICKET_HEADER, type FilesVersion, type SideEntry } from "./transfer-files.js";
+import type { PortableExecution } from "./portable-transfer.js";
+import { currentWorkspaceId } from "./ports.js";
+import { lastTransfer } from "./turn-transfer-store.js";
+import type { Attempt, Candidate, Location, MoveRequest, Seat, Transfer } from "./turn-transfer.js";
+
+export interface BoxRow {
+  id:string; owner:string; harness:string; node_id:string|null; conversation:string|null; transcript_path:string|null;
+  project_id:number|null; root_key:string|null; subpath:string|null; dir:string|null; kind:string|null;
+  incognito:boolean; exited:boolean; superseded:boolean;
+}
+type Reply=Record<string,any>;
+/** 자리 하나. 닿지 못하면 던진다. 닿았는지 모르는 경우도 같다. */
+export type SeatCall=(op:string,args:Record<string,unknown>,timeoutMs?:number)=>Promise<Reply>;
+export interface Launch { user:LivelyUser; input:CreateInput; invites:string[]; hostProfile?:boolean }
+export interface BoxDeps {
+  now():number;
+  row(id:string):Promise<BoxRow|null>;
+  seat(place:Location):SeatCall;
+  candidates(a:Attempt):Promise<Candidate[]>;
+  allowed(from:Attempt,to:Attempt,need:MoveRequest):Promise<boolean>;
+  online(place:Location):boolean;
+  /** 새 자리에서 열 재료. 그 세션 번호로 토큰을 새로 굽는다. 굽는 순간 옛 자리의 토큰은 죽는다. */
+  launch(row:BoxRow,to:Attempt,conversation:string):Promise<Launch>;
+  hostProfile(row:BoxRow,place:Location):Promise<boolean|undefined>;
+  /** 세션 행이 새 자리를 가리키게 한다. 여러 번 불러도 같다. */
+  arrived(m:Transfer,row:BoxRow,dir:string|null):Promise<void>;
+  /** 옛 자리에서 떠났다. 옛 목록에 남은 번호를 지운다. */
+  departed(place:Location,session:string):void;
+  filesUrl(place:Location):Promise<string>;
+  /** 그 판에 든 저장소를 새 자리에서 받을 이름과 자격. */
+  repos(run:string,digest:string,owner:string,place:Location):Promise<Record<string,unknown>>;
+  /** 새 자리에서 입력함을 비운다. */
+  deliver(session:string,place:Location):void;
+  sleep?(ms:number):Promise<void>;
+}
+
+/** 작업 폴더를 옮기지 않는 세션(프로젝트 밖)의 판. 빈 폴더와 다르다. */
+export const NO_FILES=sha256("lively:no-files");
+const CHUNK=512*1024, RESERVE_MS=15*60_000;
+const nodeKey=(p:Location)=>p.kind==="node" ? p.id : "";
+
+/** 옮길 수 있는 작업 폴더. 프로젝트 폴더만이다. 개인 폴더와 그 컴퓨터에서 고른 폴더는 그 자리에 남는다. */
+export function portableRoot(row:Pick<BoxRow,"project_id"|"root_key"|"subpath">) {
+  const base="project/"+row.project_id;
+  const sub=(row.subpath??"").replace(/^\/+|\/+$/g,"");
+  return row.project_id!==null && row.root_key==="shared" && (sub===base || sub.startsWith(base+"/")) ? {rootKey:"shared",subpath:base} : null;
+}
+
+export interface Held { code:string; detail?:unknown }
+class Hold extends Error { constructor(readonly code:string,readonly detail?:unknown) { super(code); } }
+
+export function boxDriver(d:BoxDeps) {
+  const sleep=d.sleep ?? ((ms:number)=>new Promise<void>(r=>setTimeout(r,ms)));
+  /** 왜 멈춰 있는지 이동 기록 곁에 적는다. 화면과 에이전트가 읽는다. 판정에는 쓰지 않는다. */
+  const note=(move:string,patch:Record<string,unknown>)=>itemsPool.query(
+    "UPDATE org_execution_transfer SET note=COALESCE(note,'{}'::jsonb)||$2::jsonb WHERE move_id=$1",[move,JSON.stringify(patch)]).catch(()=>undefined);
+  const ref=(a:Attempt)=>({session:a.run,run:a.run,attempt:a.attempt,owner:a.identity});
+  const where=async(row:BoxRow,a:Attempt)=>({...ref(a),harness:row.harness,conversation:row.conversation,dir:row.dir??"",
+    reported:row.transcript_path,hostProfile:await d.hostProfile(row,a.place)});
+
+  async function resolve(session:string):Promise<Attempt|null> {
+    const row=await d.row(session);
+    if (!row || row.exited || row.superseded || row.incognito || !row.conversation || (row.kind && row.kind!=="human")) return null;
+    const m=await lastTransfer(session);
+    const attempt=m?.stage==="running" ? m.to.attempt : m && m.stage!=="aborted" ? m.from.attempt : m?.checkpoint ? m.from.attempt : session;
+    const place:Location=m && m.stage!=="running" && (m.stage!=="aborted" || m.checkpoint) ? m.from.place :
+      row.node_id ? {kind:"node",id:row.node_id} : {kind:"central"};
+    return {workspace:currentWorkspaceId(),conversation:session,run:session,attempt,place,identity:row.owner,account:"own",audience:"private",harness:row.harness};
+  }
+
+  // ── 중앙에 확정하기 ──
+  async function pull(seat:SeatCall,at:Reply,part:string,from:number,size:number,put:(at:number,data:Buffer)=>Promise<void>) {
+    for (let offset=from;offset<size;) {
+      const r=await seat("read",{...at,part,offset,len:CHUNK});
+      const data=Buffer.from(String(r.data??""),"base64");
+      if (!data.length || Number(r.size)!==size) throw new Hold("changed");
+      await put(offset,data);
+      offset+=data.length;
+    }
+  }
+  // 훅은 턴이 끝난 순간까지만 올린다. 하네스가 그 뒤에 적은 줄까지 원문과 길이·내용을 똑같이 맞춘다.
+  async function syncLog(row:BoxRow,a:Attempt,seat:SeatCall,at:Reply,want:{bytes:number;sha256:string}) {
+    const key=nodeKey(a.place), id=row.conversation!;
+    const fill=async()=>{
+      const have=await sessionLogWatermark(key,id);
+      if (have>want.bytes) return;
+      await pull(seat,at,"transcript",have,want.bytes,async (atOffset,data)=>{
+        const v=await appendSessionLog({nodeId:key,sessionId:id,atOffset,data,harness:row.harness,owner:row.owner});
+        // 그 사이 훅이 같은 구간을 올렸으면 이어진 자리에서 계속하도록 처음부터 다시 맞춘다.
+        if (!v.ok || v.bytes!==atOffset+data.length) throw new Hold("log-race");
+      });
+    };
+    await fill().catch(async e=>{ if ((e as Hold).code!=="log-race") throw e; await fill(); });
+    const saved=await readSessionLog(key,id);
+    if (saved.bytes===want.bytes && sha256(saved.data)===want.sha256) return;
+    // 앞부분이 다르다. 원문이 다시 쓰였거나 다른 자리에서 갈라진 기록이다. 지우지 않고 따로 남긴 뒤 원문으로 다시 채운다.
+    const aside="replaced:"+a.run+":"+key;
+    await withTx(async c=>{
+      for (const t of ["session_log_chunk","session_log"]) await c.query(`DELETE FROM ${t} WHERE node_id=$1 AND session_id=$2`,[aside,id]);
+      for (const t of ["session_log_chunk","session_log"]) await c.query(`UPDATE ${t} SET node_id=$1 WHERE node_id=$2 AND session_id=$3`,[aside,key,id]);
+    });
+    await fill();
+    const again=await readSessionLog(key,id);
+    if (again.bytes!==want.bytes || sha256(again.data)!==want.sha256) throw new Hold("log-mismatch");
+  }
+  async function saveSide(seat:SeatCall,at:Reply,side:SideEntry[]) {
+    for (const h of await missingBlobs(side.map(f=>f.sha256))) {
+      const f=side.find(x=>x.sha256===h)!, buf=Buffer.alloc(f.size);
+      await pull(seat,at,"side/"+f.name,0,f.size,async (o,data)=>{ data.copy(buf,o); });
+      await putBlob(h,buf);
+    }
+  }
+  // 오래 걸릴 수 있어 시작만 시키고 결과를 묻는다.
+  async function files(seat:SeatCall,place:Location,args:Record<string,unknown>,ticket:string):Promise<Reply> {
+    const job=sha256(ticket).slice(0,24);
+    try {
+      let r=await seat("files",{...args,job,url:await d.filesUrl(place),headers:{[TICKET_HEADER]:ticket}},60_000);
+      for (const until=d.now()+20*60_000;r.state==="running";r=await seat("filesStatus",{job})) {
+        if (d.now()>until) throw new Hold("files-timeout");
+        await sleep(r.waitMs ?? 300);
+      }
+      if (r.state!=="done") throw new Hold("files",{code:r.code??"unknown"});
+      return r.result as Reply;
+    } finally { await closeTicket(ticket).catch(()=>undefined); }
+  }
+  async function saveFiles(row:BoxRow,a:Attempt,seat:SeatCall,side:SideEntry[]):Promise<string> {
+    const root=portableRoot(row);
+    if (!root) {
+      if (side.length) await attachSide(a,null,NO_FILES,side);
+      return NO_FILES;
+    }
+    const r=await files(seat,a.place,{action:"push",...root,...ref(a),cwd:row.subpath},await issueTicket(a,"push"));
+    if (r.ok!==true) throw new Hold("files",{code:r.code,...(r.conflicts?{conflicts:r.conflicts}:{})});
+    await attachSide(a,String(r.digest),String(r.digest),side);
+    return String(r.digest);
+  }
+
+  /** 턴이 끝난 자리를 재고 중앙에 그대로 옮겨 적는다. seal이면 잰 뒤에도 멈춰 둔다. */
+  async function measure(a:Attempt,seal:boolean):Promise<TurnReceipt> {
+    const row=await d.row(a.run);
+    if (!row?.conversation) throw new Hold("no-conversation");
+    const seat=d.seat(a.place), at=await where(row,a);
+    const p=await seat("prepareTransfer",{...at,peek:!seal},60_000).catch(()=>{ throw new Hold("unreachable"); });
+    if (p.ok!==true) throw new Hold(p.code==="busy" ? "jobs" : String(p.reason??p.code??"unmeasurable"),p.jobs?{jobs:p.jobs}:undefined);
+    const side:SideEntry[]=p.side?.files??[];
+    await syncLog(row,a,seat,at,p.transcript);
+    await saveSide(seat,at,side);
+    const digest=await saveFiles(row,a,seat,side);
+    return {session:a.run,transcript:{bytes:p.transcript.bytes,sha256:p.transcript.sha256},files:{project:row.project_id,digest},
+      side:{digest:p.side.digest,names:side.map(f=>f.name)},runningJobs:p.runningJobs,unknownWrites:p.unknownWrites,conflicted:p.conflicted};
+  }
+
+  /**
+   * 턴이 끝날 때마다 부른다. 이동이 없어도 여기까지는 중앙에서 이을 수 있게 된다.
+   * 하네스를 멈추지 않고 재므로, 재는 사이 새 턴이 시작됐으면 이번 확정은 건너뛴다.
+   */
+  async function confirm(session:string):Promise<"confirmed"|"skipped"|Held> {
+    const a=await resolve(session);
+    if (!a || a.place.kind!=="node") return "skipped";
+    const lease=await leaseOf(a.run);
+    if (!lease || lease.revoked || lease.attempt!==a.attempt) return "skipped";
+    try {
+      const receipt=await measure(a,false);
+      const row=(await d.row(session))!;
+      const again=await d.seat(a.place)("prepareTransfer",{...await where(row,a),peek:true},60_000);
+      if (again.ok!==true || again.transcript?.sha256!==receipt.transcript.sha256) return {code:"changed"};
+      const saved=await withTx(async c=>{
+        const p=await captureConfirmed(c,a,receipt);
+        if (p) await saveConfirmed(c,a,p);
+        return p;
+      });
+      return saved ? "confirmed" : {code:"not-settled"};
+    } catch (e) { return e instanceof Hold ? {code:e.code,detail:e.detail} : {code:"failed",detail:(e as Error).message.slice(0,200)}; }
+  }
+
+  // ── 새 자리 준비 ──
+  async function bringFiles(m:Transfer):Promise<{project:number|null;digest:string}|null> {
+    const row=await d.row(m.from.run);
+    if (!row) return null;
+    const want:FilesVersion|null=m.checkpoint ? (m.checkpoint.files===NO_FILES ? null : await filesByDigest(m.from.run,m.checkpoint.files)) :
+      portableRoot(row) ? await latestFiles(m.from) : null;
+    if (!want) return !m.checkpoint || m.checkpoint.files===NO_FILES ? {project:row.project_id,digest:NO_FILES} : null;
+    const seat=d.seat(m.to.place);
+    const r=await files(seat,m.to.place,{action:"pull",...portableRoot(row)!,...ref(m.to),cwd:row.subpath,
+      user:{userId:row.owner},repos:await d.repos(m.from.run,want.digest,row.owner,m.to.place)},await issueTicket(m.to,"pull",want.id));
+    if (r.ok!==true) throw new Hold(r.code==="conflict"?"file-conflict":"files",{code:r.code,...(r.conflicts?{conflicts:(r.conflicts as string[]).slice(0,20)}:{})});
+    if (r.digest===want.digest) await placeHolds(m.from.run,m.to.place,want.id);
+    return {project:row.project_id,digest:String(r.digest)};
+  }
+  async function stage(seat:SeatCall,base:Reply,part:string,data:Buffer) {
+    for (let offset=0;offset===0 || offset<data.length;offset+=CHUNK) {
+      await seat("put",{...base,part,offset,data:data.subarray(offset,offset+CHUNK).toString("base64")});
+    }
+    const r=await seat("commit",{...base,part,bytes:data.length,sha256:sha256(data)},60_000);
+    if (r.ok!==true) throw new Hold("place-transcript",{code:r.code});
+  }
+
+  async function resume(m:Transfer,turn:VerifiedTurn):Promise<"running"|"unknown"|"refused"> {
+    const row=await d.row(m.from.run), to=m.to, seat=d.seat(to.place);
+    if (!row) return "refused";
+    try {
+      const made=await d.launch(row,to,turn.conversation);
+      const first=row.harness==="codex" ? turn.transcript.subarray(0,64*1024).toString("utf8").split("\n",1)[0] : null;
+      const base={...ref(to),user:made.user,harness:row.harness,conversation:turn.conversation,rootKey:made.input.rootKey,subpath:made.input.subpath,
+        hostProfile:made.hostProfile,firstLine:first};
+      await stage(seat,base,"transcript",turn.transcript);
+      const kept=m.checkpoint?.files===NO_FILES ? await latestFiles(m.from,NO_FILES) : await filesByDigest(m.from.run,m.checkpoint!.files);
+      for (const f of kept?.side??[]) await stage(seat,base,"side/"+f.name,await sideBytes(m,kept!,f));
+      // 임대를 먼저 연다. 새 자리의 첫 갱신이 이 행을 찾아야 한다. 시작에 걸리는 시간만큼 넉넉히 준다.
+      if (to.place.kind==="node" && !await grantLease(itemsPool,to,LEASE_MS*2)) return "refused";
+      const r=await seat("start",{...base,input:made.input,invites:made.invites,leased:to.place.kind==="node",
+        transcript:{bytes:turn.transcript.length,sha256:sha256(turn.transcript)}},90_000);
+      if (r.state==="running") {
+        // 이어 열기에 실패하면 하네스는 곧 끝나고 런처 셸만 남는다. 잠깐 뒤에도 하네스가 있는지 본다.
+        await sleep(2_500);
+        const seen=await seat("observe",ref(to)).catch(()=>null);
+        if (seen?.state==="running" && seen.harness===false) { await note(m.id,{held:{code:"harness-exited"}}); await seat("stop",ref(to)).catch(()=>undefined); return "refused"; }
+        return seen?.state==="gone" ? "refused" : "running";
+      }
+      await note(m.id,{held:{code:"start-"+(r.code??r.state),detail:r.reason}});
+      if (r.state==="refused" && to.place.kind==="node") await revokeLease(itemsPool,to);
+      return r.state==="refused" ? "refused" : "unknown";
+    } catch (e) {
+      const h=e instanceof Hold ? {code:e.code,detail:e.detail} : {code:"unreachable",detail:(e as Error).message.slice(0,200)};
+      await note(m.id,{held:h});
+      logger.warn({move:m.id,session:m.from.run,...h},"세션 이동: 새 자리에서 열지 못했다");
+      return e instanceof Hold ? "refused" : "unknown";
+    }
+  }
+  async function sideBytes(m:Transfer,v:FilesVersion,f:SideEntry):Promise<Buffer> {
+    const ticket=await issueTicket(m.to,"pull",v.id);
+    try {
+      const b=await blobFor(await openTicket(ticket),f.sha256);
+      if (!b) throw new Hold("side-missing",{name:f.name});
+      const parts:Buffer[]=[];
+      for await (const x of b.stream) parts.push(Buffer.from(x as Buffer));
+      return Buffer.concat(parts);
+    } finally { await closeTicket(ticket).catch(()=>undefined); }
+  }
+
+  const driver:PortableExecution={
+    now:d.now, resolve,
+    async current(a) {
+      const row=await d.row(a.run).catch(()=>undefined);
+      return row===undefined ? "unknown" : !row || row.exited || row.superseded ? "cancelled" : "active";
+    },
+    allowed:(a,b,need)=>d.allowed(a,b,need),
+    seats:a=>d.candidates(a),
+    relayAvailable:async()=>false, resizeAvailable:async()=>false,
+    // 자원 예약은 실행기가 있는 자리에서만 뜻이 있다(#6705). 네이티브 판과 중앙은 닿을 수 있는지만 본다.
+    async reserve(to):Promise<Seat|null> {
+      return d.online(to.place) ? {id:"seat-"+to.attempt,attempt:to.attempt,place:to.place,expiresAt:d.now()+RESERVE_MS} : null;
+    },
+    valid:async s=>d.online(s.place),
+    release:async()=>undefined,
+    async boundary(m) {
+      try {
+        const r=await measure(m.from,true);
+        await note(m.id,{held:null,measured:d.now()});
+        return r;
+      } catch (e) {
+        const h=e instanceof Hold ? {code:e.code,detail:e.detail} : {code:"failed",detail:(e as Error).message.slice(0,200)};
+        await note(m.id,{held:h});
+        return null;
+      }
+    },
+    async destinationFiles(m) {
+      try { return await bringFiles(m); }
+      catch (e) {
+        await note(m.id,{held:e instanceof Hold ? {code:e.code,detail:e.detail} : {code:"destination",detail:(e as Error).message.slice(0,200)}});
+        return null;
+      }
+    },
+    // 확정에 실패했거나 이동을 그만뒀다. 멈춰 둔 원본을 다시 잇는다.
+    async unseal(m) { await d.seat(m.from.place)("resume",ref(m.from)).catch(()=>undefined); },
+    // 물어보지 못해도, 거둔 임대가 여유 시간까지 지났으면 저쪽은 더 쓰지 못한다.
+    async stop(a) {
+      const r=await d.seat(a.place)("stop",ref(a),30_000).catch(()=>null);
+      if (r?.state==="gone") { d.departed(a.place,a.run); return "gone"; }
+      if (a.place.kind==="node" && await leaseSpent(a)) { d.departed(a.place,a.run); return "gone"; }
+      return r?.state==="still" ? "still" : "unknown";
+    },
+    async status(to) {
+      const r=await d.seat(to.place)("observe",ref(to)).catch(()=>null);
+      // 런처 셸만 남은 판은 재개한 것이 아니다. 시작 단계가 다시 확인하고 정리한다.
+      return r?.state==="gone" || r?.state==="running" && r.harness===false ? "gone" : r?.state==="running" ? "running" : "unknown";
+    },
+    async returned(m) {
+      const l=await leaseOf(m.from.run);
+      return !!l && l.attempt===m.from.attempt && !l.revoked && !l.expired;
+    },
+    resume,
+    // 새 자리가 떴다고 확정하기 직전. 세션 행과 대화 기록의 자리를 함께 옮긴다. 중간에 죽어도 다시 부르면 같은 결과다.
+    async settle(m) {
+      const row=await d.row(m.from.run);
+      if (!row?.conversation) throw Error("session-missing");
+      const seen=await d.seat(m.to.place)("observe",ref(m.to)).catch(()=>null);
+      const from=nodeKey(m.from.place), to=nodeKey(m.to.place);
+      if (from!==to) {
+        const bytes=await sessionLogWatermark(from,row.conversation);
+        if (bytes) await moveSessionLogKey({from,to,sessionId:row.conversation,owner:row.owner,expectBytes:bytes});
+      }
+      await d.arrived(m,row,typeof seen?.dir==="string" ? seen.dir : null);
+    },
+    async finished(m,text) {
+      // 이어 갈 말은 한 번만 넣는다. 표시와 넣기를 한 트랜잭션에서 한다.
+      await withTx(async c=>{
+        if (!await one(c,`UPDATE org_execution_transfer SET note=COALESCE(note,'{}'::jsonb)||'{"told":true,"held":null}'::jsonb
+          WHERE move_id=$1 AND NOT COALESCE(note,'{}'::jsonb) ? 'told' RETURNING id`,[m.id])) return;
+        const replay=m.lost ? await q(c,`UPDATE org_session_outbox SET status='queued',attempts=0,last_error=NULL,delivered_at=NULL,updated_at=now()
+          WHERE session_id=$1 AND status IN ('delivered','sent','sending') AND (id>$2 OR id=ANY($3::bigint[])) RETURNING id`,
+          [m.from.run,m.checkpoint?.inputSeq??0,m.checkpoint?.seal?.queued??[]]) : [];
+        const said=text({replay:replay.length});
+        // 밀린 말이 있으면 안내가 그보다 먼저 닿아야 한다.
+        if (said) await c.query(`INSERT INTO org_session_outbox(session_id,seq,text,trust_ok,kind)
+          SELECT $1,CASE WHEN MIN(seq) FILTER (WHERE status='queued') IS NULL THEN COALESCE(MAX(seq),0)+1
+            ELSE MIN(seq) FILTER (WHERE status='queued')-1 END,$2,false,'prompt' FROM org_session_outbox WHERE session_id=$1`,[m.from.run,said]);
+      });
+      d.deliver(m.from.run,m.to.place);
+    },
+  };
+  return {...driver,confirm,note,adoptable:async(session:string)=>{ const a=await resolve(session); return a?.place.kind==="node" ? a : null; },
+    lastConfirmed};
+}
+export type BoxDriver=ReturnType<typeof boxDriver>;

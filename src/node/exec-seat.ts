@@ -1,0 +1,274 @@
+// #6704. 노드의 실행 자리. 게이트웨이가 정책을 끝낸 뒤 부르는 기계적 연산만 있다(exec@1의 대화 쪽).
+// 시도(attempt)가 열쇠다. 폐기를 먼저 적고 끝내므로, 응답을 잃거나 에이전트가 다시 떠도 끝난 시도가 되살아나지 않는다.
+import { createHash } from "node:crypto";
+import fsp from "node:fs/promises";
+import path from "node:path";
+import type { LivelyUser } from "../context.js";
+import type { CreateInput, SessionInfo } from "../terminal/catalog.js";
+import { LEASE_MS } from "../agent-runtime/lease-terms.js";
+import { measureTransferFile } from "../agent-runtime/file-digest.js";
+import { blankRecord, execDir, listRecords, withRecord, writeRecord, type ExecRecord } from "./exec-record.js";
+import { freezeSession, killSessionProcs, procBorn, sessionProcs, thawSession, type ProcRef } from "./proc-control.js";
+
+export interface SeatHost {
+  now():number;
+  /** 판의 뿌리 프로세스. null이면 tmux를 보지 못했다(없다는 뜻이 아니다). */
+  panes(session:string):Promise<number[]|null>;
+  /** 끝났다는 확답만 true. */
+  gone(session:string):Promise<boolean>;
+  close(user:LivelyUser,session:string):Promise<void>;
+  create(user:LivelyUser,input:CreateInput,invites:string[]):Promise<SessionInfo>;
+  /** 하네스가 따로 돌리는 작업의 이름. null이면 판정하지 못했다. */
+  jobs(session:string):Promise<string[]|null>;
+  /** 이 컴퓨터에서 그 대화의 원문이 있는 자리. */
+  transcript(q:TranscriptWhere):Promise<string|null>;
+  /** 새로 둘 자리. 하네스가 이어 열 때 찾는 곳과 같아야 한다. */
+  destination(user:LivelyUser,q:Placing):Promise<string|null>;
+}
+export interface TranscriptWhere { harness:string; conversation:string; dir:string; owner:string; reported?:string|null; hostProfile?:boolean }
+export interface Placing { harness:string; conversation:string; rootKey:string; subpath:string; hostProfile?:boolean; sourceName?:string|null; firstLine?:string|null }
+
+const SIDE_FILES=5_000, SIDE_BYTES=512*1024*1024, CHUNK=512*1024;
+/** 옮기려고 멈춘 채 게이트웨이의 다음 말이 없으면 다시 잇는다. 실행권을 거둔 뒤라면 갱신이 거절돼 끝난다. */
+export const MOVE_FREEZE_MS=180_000;
+const str=(v:unknown)=>typeof v==="string"?v:"";
+const inside=(root:string,file:string)=>{ const r=path.relative(root,file); return !!r && !r.startsWith("..") && !path.isAbsolute(r); };
+
+async function rootsOf(h:SeatHost,session:string):Promise<ProcRef[]|null> {
+  const pids=await h.panes(session);
+  return pids && Promise.all(pids.map(async pid=>({pid,born:await procBorn(pid)})));
+}
+
+export interface SideFile { name:string; size:number; sha256:string }
+/** 대화 곁 폴더(긴 도구 결과, 하위 에이전트). 이름은 '/'로 쓴다. 링크와 특수 파일은 세지 않는다. */
+export async function sideFiles(transcript:string):Promise<{dir:string;files:SideFile[]}> {
+  const dir=transcript.replace(/\.jsonl$/,""), files:SideFile[]=[];
+  let total=0;
+  const walk=async(at:string,rel:string,depth:number):Promise<void>=>{
+    for (const e of (await fsp.readdir(at,{withFileTypes:true}).catch(()=>[])).sort((a,b)=>a.name<b.name?-1:1)) {
+      const name=rel?rel+"/"+e.name:e.name;
+      if (e.isDirectory() && depth<4) await walk(path.join(at,e.name),name,depth+1);
+      else if (e.isFile()) {
+        const m=await measureTransferFile(path.join(at,e.name));
+        total+=m.bytes;
+        if (files.length>=SIDE_FILES || total>SIDE_BYTES) throw Error("side-files-too-large");
+        files.push({name,size:m.bytes,sha256:m.sha256});
+      }
+    }
+  };
+  if (dir!==transcript) await walk(dir,"",0);
+  return {dir,files};
+}
+export const sideDigest=(files:readonly SideFile[])=>createHash("sha256").update(JSON.stringify(
+  [...files].sort((a,b)=>a.name<b.name?-1:1).map(f=>[f.name,f.size,f.sha256]))).digest("hex");
+
+const held=(r:ExecRecord|null,attempt:string)=>!!r && r.attempt===attempt && !r.retired.includes(attempt);
+type Args=Record<string,unknown>;
+type Answer=Record<string,unknown>;
+
+export function execSeat(h:SeatHost,dir=execDir()) {
+  const at=()=>({at:h.now()});
+  const id=(a:Args)=>str(a.session), attemptOf=(a:Args)=>str(a.attempt);
+
+  // 이미 돌고 있는 세션을 이 시도로 맡는다. 임대를 처음 붙일 때 부른다. leaseFrom은 게이트웨이가 청을 받은 이쪽 시각이다.
+  async function adopt(a:Args) {
+    const session=id(a), attempt=attemptOf(a);
+    const roots=await rootsOf(h,session);
+    if (!attempt || !roots?.length) return {ok:false,code:roots?"gone":"unknown",...at()};
+    return withRecord<Answer>(session,async r=>{
+      const base=r??blankRecord(session,str(a.run)||session);
+      if (base.retired.includes(attempt) || (base.attempt && base.attempt!==attempt)) return {value:{ok:false,code:"expired",...at()}};
+      return {next:{...base,attempt,procs:roots,leaseUntil:a.leased===true?Math.max(base.leaseUntil??0,Number(a.from)+LEASE_MS):null},value:{ok:true,...at()}};
+    },dir);
+  }
+
+  // 멈춘 다음에 잰다. 멈추기 전에 재면 그 사이 한 줄이 더 붙을 수 있다.
+  async function prepareTransfer(a:Args) {
+    const session=id(a), attempt=attemptOf(a);
+    const roots=await rootsOf(h,session);
+    if (!roots) return {ok:false,code:"unmeasurable",reason:"no-tmux",...at()};
+    if (!roots.length) return {ok:false,code:"gone",...at()};
+    const jobs=await h.jobs(session);
+    if (!jobs) return {ok:false,code:"unmeasurable",reason:"no-process-table",...at()};
+    if (jobs.length) return {ok:false,code:"busy",reason:"jobs",jobs:jobs.slice(0,5),...at()};
+    const where:TranscriptWhere={harness:str(a.harness),conversation:str(a.conversation),dir:str(a.dir),owner:str(a.owner),
+      reported:str(a.reported)||null,hostProfile:typeof a.hostProfile==="boolean"?a.hostProfile:undefined};
+    const file=await h.transcript(where);
+    if (!file) return {ok:false,code:"unmeasurable",reason:"no-transcript",...at()};
+    return withRecord<Answer>(session,async r=>{
+      const base=r??blankRecord(session,str(a.run)||session);
+      if (base.retired.includes(attempt)) return {value:{ok:false,code:"gone",...at()}};
+      if (base.attempt && base.attempt!==attempt) return {value:{ok:false,code:"expired",...at()}};
+      if (base.frozen==="lease") return {value:{ok:false,code:"expired",...at()}};
+      await freezeSession(session,roots);
+      const sealed:ExecRecord={...base,attempt,procs:roots,frozen:"move",frozenAt:h.now()};
+      try {
+        const transcript=await measureTransferFile(file), side=await sideFiles(file);
+        return {next:sealed,value:{ok:true,checkpointId:attempt+"."+transcript.sha256.slice(0,16),conversation:where.conversation,
+          transcript:{bytes:transcript.bytes,sha256:transcript.sha256},name:path.basename(file),
+          side:{digest:sideDigest(side.files),files:side.files},runningJobs:0,unknownWrites:0,conflicted:false,...at()}};
+      } catch (e) {
+        await thawSession(session,roots);
+        return {value:{ok:false,code:"unmeasurable",reason:(e as Error).message.slice(0,80),...at()}};
+      }
+    },dir);
+  }
+  async function resume(a:Args) {
+    return withRecord<Answer>(id(a),async r=>{
+      if (!held(r,attemptOf(a))) return {value:{ok:false}};
+      if (r!.frozen!=="move") return {value:{ok:r!.frozen===null}};
+      await thawSession(r!.session,r!.procs);
+      return {next:{...r!,frozen:null,frozenAt:null},value:{ok:true}};
+    },dir);
+  }
+
+  // 멈춰 둔 원문만 읽는다. 곁 파일은 대화의 곁 폴더 안으로 가둔다.
+  async function read(a:Args) {
+    const part=str(a.part), offset=Number(a.offset), len=Math.min(CHUNK,Number(a.len)||0);
+    if (!Number.isSafeInteger(offset) || offset<0) throw Error("위치가 잘못되었습니다");
+    const file=await h.transcript({harness:str(a.harness),conversation:str(a.conversation),dir:str(a.dir),owner:str(a.owner),
+      reported:str(a.reported)||null,hostProfile:typeof a.hostProfile==="boolean"?a.hostProfile:undefined});
+    if (!file) throw Error("대화 원문을 찾지 못했습니다");
+    const side=file.replace(/\.jsonl$/,"");
+    const target=part==="transcript" ? file : part.startsWith("side/") ? path.join(side,part.slice(5)) : "";
+    if (!target || (target!==file && !inside(side,target))) throw Error("읽을 수 없는 자리입니다");
+    const fh=await fsp.open(target,"r");
+    try {
+      const size=(await fh.stat()).size, buf=Buffer.alloc(Math.max(0,Math.min(len,size-offset)));
+      const {bytesRead}=buf.length?await fh.read(buf,0,buf.length,offset):{bytesRead:0};
+      return {size,data:buf.subarray(0,bytesRead).toString("base64")};
+    } finally { await fh.close(); }
+  }
+
+  // 폐기 → 종료 → 판 닫기. 기록이 없는 세션(이 기능 전에 뜬 것)도 지금 떠 있는 판을 뿌리로 삼아 끝낸다.
+  async function stop(a:Args) {
+    const session=id(a), attempt=attemptOf(a);
+    const roots=await rootsOf(h,session);
+    return withRecord<{state:"gone"}|{state:"ending";procs:ProcRef[]}>(session,async r=>{
+      const base=r??blankRecord(session,str(a.run)||session);
+      // 다른 시도가 이미 이 자리를 쓰고 있으면 그것은 건드리지 않고, 묻는 시도만 폐기로 적는다.
+      const other=!!base.attempt && base.attempt!==attempt;
+      const next:ExecRecord={...base,retired:[...base.retired.filter(x=>x!==attempt),attempt],
+        ...(other?{}:{attempt:null,leaseUntil:null,frozen:null,frozenAt:null})};
+      if (other) return {next,value:{state:"gone" as const}};
+      return {next,value:{state:"ending" as const,procs:[...base.procs,...(roots??[]).filter(x=>!base.procs.some(p=>p.pid===x.pid))]}};
+    },dir).then(async (v):Promise<Answer>=>{
+      if (v.state==="gone") return {state:"gone"};
+      const dead=await killSessionProcs(session,v.procs);
+      const user={userId:str(a.owner)} as LivelyUser;
+      if (roots===null || roots.length) await h.close(user,session).catch(()=>undefined);
+      if (!dead) return {state:"still"};
+      if (!await h.gone(session)) return {state:roots===null?"unknown":"still"};
+      await withRecord(session,async r=>({next:r?{...r,procs:[]}:undefined,value:0}),dir);
+      return {state:"gone"};
+    });
+  }
+
+  const stageOf=(a:Args)=>{
+    const name=createHash("sha256").update(id(a)+"\0"+attemptOf(a)+"\0"+str(a.part)).digest("hex");
+    return path.join(dir,"stage",name);
+  };
+  async function put(a:Args) {
+    const file=stageOf(a), offset=Number(a.offset), data=Buffer.from(str(a.data),"base64");
+    if (!Number.isSafeInteger(offset) || offset<0) throw Error("위치가 잘못되었습니다");
+    await fsp.mkdir(path.dirname(file),{recursive:true,mode:0o700});
+    const fh=await fsp.open(file,offset===0?"w":"r+",0o600);
+    try {
+      if ((await fh.stat()).size!==offset) throw Error("조각의 순서가 어긋났습니다");
+      await fh.write(data,0,data.length,offset);
+    } finally { await fh.close(); }
+    return {size:offset+data.length};
+  }
+  // 받은 조각을 확인한 다음 하네스가 찾는 자리에 둔다. 이 대화의 예전 사본이 있으면 하나만 곁에 남기고 바꾼다.
+  async function commit(a:Args,user:LivelyUser) {
+    const part=str(a.part), file=stageOf(a);
+    const got=await measureTransferFile(file).catch(()=>null);
+    if (!got || got.bytes!==Number(a.bytes) || got.sha256!==a.sha256) return {ok:false,code:"corrupt"};
+    const main=await h.destination(user,a as unknown as Placing);
+    if (!main) return {ok:false,code:"no-place"};
+    const side=main.replace(/\.jsonl$/,"");
+    const target=part==="transcript" ? main : path.join(side,part.slice(5));
+    if (part!=="transcript" && (!part.startsWith("side/") || !inside(side,target))) return {ok:false,code:"no-place"};
+    if (await h.gone(id(a))!==true) return {ok:false,code:"conflict"}; // 같은 번호의 세션이 이 파일을 쓰고 있다.
+    await fsp.mkdir(path.dirname(target),{recursive:true,mode:0o700});
+    const same=await measureTransferFile(target).then(m=>m.sha256===got.sha256,()=>false);
+    if (!same) {
+      if (part==="transcript") await fsp.copyFile(target,target+".before-move").catch(()=>undefined);
+      const tmp=target+"."+process.pid+".tmp";
+      await fsp.copyFile(file,tmp); await fsp.chmod(tmp,0o600); await fsp.rename(tmp,target);
+    }
+    await fsp.rm(file,{force:true});
+    return {ok:true,file:target};
+  }
+
+  // 같은 시도로 여러 번 불러도 한 번만 띄운다. 띄우다 끊겨 결과를 모르면 unknown이고, 부르는 쪽은 observe로 확인한다.
+  async function start(a:Args,user:LivelyUser) {
+    const session=id(a), attempt=attemptOf(a), input=a.input as CreateInput;
+    const main=await h.destination(user,a as unknown as Placing);
+    const have=main?await measureTransferFile(main).catch(()=>null):null;
+    const want=a.transcript as {bytes:number;sha256:string}|undefined;
+    if (!attempt || input?.preissued?.id!==session) return {state:"refused",code:"invalid"};
+    return withRecord<Answer>(session,async r=>{
+      const base=r??blankRecord(session,str(a.run)||session);
+      if (base.retired.includes(attempt)) return {value:{state:"refused",code:"retired"}};
+      const up=await h.panes(session);
+      if (up===null) return {value:{state:"unknown",code:"no-tmux"}};
+      if (up.length) return {value:base.attempt===attempt ? {state:"running"} : {state:"refused",code:"conflict"}};
+      if (!await h.gone(session)) return {value:{state:"unknown",code:"tmux"}};
+      // 판까지 뜬 적이 있는 시도는 다시 띄우지 않는다. 그 사이 한 일을 모른 채 같은 시도로 되풀이하게 된다.
+      if (base.attempt===attempt && base.procs.length) return {value:{state:"refused",code:"ended"}};
+      if (!want || have?.sha256!==want.sha256 || have.bytes!==want.bytes) return {value:{state:"refused",code:"transcript"}};
+      const claimed:ExecRecord={...base,attempt,procs:[],leaseUntil:null,frozen:null,frozenAt:null};
+      await writeRecord(claimed,dir);
+      try {
+        const made=await h.create(user,input,Array.isArray(a.invites)?a.invites as string[]:[]);
+        if (made.id!==session) { await h.close(user,made.id).catch(()=>undefined); return {value:{state:"refused",code:"other-id"}}; }
+      } catch (e) {
+        if (await h.gone(session).catch(()=>false)) return {value:{state:"refused",code:"create",reason:(e as Error).message.slice(0,200)}};
+        return {value:{state:"unknown",code:"create"}};
+      }
+      const procs=await rootsOf(h,session)??[];
+      return {next:{...claimed,procs,leaseUntil:a.leased===true?Number(a.from)+LEASE_MS:null},value:{state:"running"}};
+    },dir);
+  }
+
+  async function observe(a:Args) {
+    const session=id(a), attempt=attemptOf(a);
+    const r=(await listRecords(dir)).find(x=>x.session===session)??null;
+    const up=await h.panes(session);
+    const own=!r?.attempt || r.attempt===attempt;
+    if (r?.retired.includes(attempt)) return {state:up?.length && own?"unknown":"gone",...at()};
+    if (!own) return {state:"gone",...at()};
+    if (up===null) return {state:"unknown",...at()};
+    if (!up.length) return {state:await h.gone(session)?"gone":"unknown",...at()};
+    // 하네스가 끝나고 런처 셸만 남은 판도 떠 있는 것으로 보인다. 자손 수로 가른다.
+    const procs=await sessionProcs(session,await rootsOf(h,session)??[]);
+    return {state:"running",harness:procs.length>up.length,sealed:r?.frozen==="move",frozen:r?.frozen??null,leaseUntil:r?.leaseUntil??null,...at()};
+  }
+
+  // ── 임대 ──
+  /** 갱신을 청할 시도들. 청한 시각(from)을 함께 보내고, 답이 오면 그 시각부터 센다. */
+  async function leaseAsk():Promise<{run:string;attempt:string}[]> {
+    return (await listRecords(dir)).filter(r=>r.attempt && r.leaseUntil!==null).map(r=>({run:r.run,attempt:r.attempt!}));
+  }
+  /** 게이트웨이의 답. 이어진 시도는 임대를 늘리고 멈춘 것을 잇는다. 거둔 시도는 폐기하고 끝낸다. 판정하지 못한 것은 그대로 둔다. */
+  async function leaseAnswer(from:number,ok:readonly string[],gone:readonly string[],owner:(session:string)=>string=()=>"") {
+    const ended:string[]=[];
+    for (const seen of await listRecords(dir)) {
+      if (!seen.attempt) continue;
+      if (gone.includes(seen.attempt)) {
+        const v=await stop({session:seen.session,attempt:seen.attempt,run:seen.run,owner:owner(seen.session)}).catch(()=>({state:"unknown"}));
+        if (v.state==="gone") ended.push(seen.session);
+      } else if (ok.includes(seen.attempt)) await withRecord(seen.session,async r=>{
+        if (!r || r.attempt!==seen.attempt || r.leaseUntil===null) return {value:0};
+        const leaseUntil=Math.max(r.leaseUntil,from+LEASE_MS);
+        // 오래 걸린 답이 이미 지난 임대를 주기도 한다. 그때는 멈춘 채로 두고 다음 답을 기다린다.
+        const thaw=leaseUntil>h.now() && (r.frozen==="lease" || (r.frozen==="move" && h.now()-(r.frozenAt??0)>MOVE_FREEZE_MS));
+        if (thaw) await thawSession(r.session,r.procs);
+        return {next:{...r,leaseUntil,...(thaw?{frozen:null,frozenAt:null}:{})},value:0};
+      },dir);
+    }
+    return ended;
+  }
+  return {adopt,prepareTransfer,resume,read,stop,put,commit,start,observe,leaseAsk,leaseAnswer};
+}

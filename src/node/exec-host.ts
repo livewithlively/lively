@@ -1,0 +1,60 @@
+// #6704. 노드의 실행 자리를 이 컴퓨터의 tmux·하네스·프로세스에 잇는다. 판정과 순서는 exec-seat.ts에 있다.
+import path from "node:path";
+import type { LivelyUser } from "../context.js";
+import { applyValidatedInvites, createSession, killSession } from "../terminal/terminal-sessions.js";
+import { resolveRootPath } from "../terminal/profiles.js";
+import { harnessIo } from "../terminal/harness-io/adapter.js";
+import { locateTranscript } from "../terminal/harness-io/locate.js";
+import { findCodexRolloutAt, forkHomes } from "../terminal/session-fork-copy.js";
+import { forkCopyDest } from "../terminal/session-fork.js";
+import { listSessionPanePids, sessionGoneOnNode } from "../terminal/tmux-exec.js";
+import { removeSessionTokens } from "../terminal/session-token-file.js";
+import { readProcTable, sessionJobDetails } from "../sessions/session-rss.js";
+import type { SeatHost } from "./exec-seat.js";
+
+export const nodeSeatHost:SeatHost={
+  now:Date.now,
+  // 목록을 못 본 것과 그 세션이 없는 것을 가른다. 서버가 아예 없으면 확답 술어에 한 번 더 묻는다.
+  async panes(session) {
+    const seen=await listSessionPanePids();
+    if (seen.ok) return seen.panes.get(session)??[];
+    return await sessionGoneOnNode(session).catch(()=>false) ? [] : null;
+  },
+  gone:session=>sessionGoneOnNode(session),
+  async close(user,session) {
+    await killSession(user,session);
+    await removeSessionTokens(session);
+  },
+  async create(user,input,invites) {
+    const made=await createSession(user,input);
+    if (invites.length) { await applyValidatedInvites(user,made.id,invites); made.invites=invites; }
+    return made;
+  },
+  async jobs(session) {
+    // 윈도우는 프로세스 그룹이 없어 하네스의 도우미와 작업을 가를 수 없다. 하네스가 훅으로 알린 작업 수를 게이트웨이가 먼저 본다.
+    if (process.platform==="win32") return [];
+    const [seen,table]=await Promise.all([listSessionPanePids(),readProcTable()]);
+    const roots=seen.panes.get(session);
+    if (!seen.ok || !table.size || !roots?.some(pid=>table.has(pid))) return null;
+    return sessionJobDetails(table,new Map([[session,roots]])).get(session)??[];
+  },
+  async transcript(q) {
+    if (q.harness==="codex") {
+      const {codexHome}=forkHomes({userId:q.owner} as LivelyUser,null,q.hostProfile);
+      return findCodexRolloutAt({osUser:null,codexHome},q.conversation);
+    }
+    const io=harnessIo(q.harness);
+    if (!io || (io.convIdOk && !io.convIdOk(q.conversation))) return null;
+    return (await locateTranscript(io,{cwd:q.dir,convId:q.conversation,owner:q.owner,reportedPath:q.reported}))?.file??null;
+  },
+  async destination(user,q) {
+    const homes=forkHomes(user,null,q.hostProfile);
+    if (q.harness==="codex") {
+      // 같은 대화의 파일이 둘이면 코덱스가 어느 쪽을 이을지 알 수 없다. 이미 있으면 그 자리를 쓴다.
+      const have=await findCodexRolloutAt({osUser:null,codexHome:homes.codexHome},q.conversation);
+      if (have) return have;
+    }
+    const cwd=(await resolveRootPath(user,q.rootKey||"personal",q.subpath||"",null)).abs;
+    return forkCopyDest({harness:q.harness,convId:q.conversation,cwd:path.resolve(cwd),...homes,sourceName:q.sourceName,firstLine:q.firstLine});
+  },
+};
