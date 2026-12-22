@@ -244,6 +244,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - uses: ./.github/actions/guest-runner
       - name: 설치기 빌드 (서명·게시 없음)
         shell: bash
         working-directory: desktop
@@ -268,6 +269,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - uses: ./.github/actions/guest-runner
       - name: QA 설치기 빌드 (서명·게시 없음)
         shell: bash
         working-directory: desktop
