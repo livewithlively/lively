@@ -154,11 +154,18 @@ export function createGuest(o) {
     const r = await check(); same();
     if (r.state !== "ready") { phase = "off"; set(r.state, r.reason); getAhead(r); return false; }
     const { at, spec } = await prepare(signal, avoid); same();
-    try { await bring(me, a, r, at, spec, same); }
-    catch (e) {
+    try {
+      await bring(me, a, r, at, spec, same);
+      await syncNetwork(link);   // 켜는 사이에 사람이 허용을 바꿨을 수 있다
+    } catch (e) {
       same();
       if (e.status || e.at === "disk") throw e;   // 서버가 거절했다. 또는 디스크가 상했다. 어느 판으로 켜도 같다
       await halt();
+      //  앱이 먼저 새로워져, 있던 판이 이 앱의 명령을 모른다. 그 판은 더 쓸 수 없다. 새 판을 다 받을 때까지 기다렸다 켠다.
+      if (e.message === "unknown-op" && spec.version !== release.version && !avoid) {
+        log(`${spec.version} 판이 이 앱의 명령을 모른다. 새 판을 받아 켠다`);
+        delete settings.good; save(); return boot();
+      }
       //  파일이 상했을 수 있으니 다음에는 다시 확인하고 받는다. 서버에 붙지 못한 것은 파일의 잘못이 아니다.
       if (failureOf(e) === "start-failed") await doubtRelease(files, spec).catch((x) => log(`판 확인: ${x.message}`));
       if (spec.version !== release.version || settings.good === release.version || !await haveRelease(files, settings.good ?? "")) throw e;
@@ -167,7 +174,6 @@ export function createGuest(o) {
     }
     settings.good = spec.version; if (avoid) settings.bad = trial; save();
     void pruneReleases(files, [spec.version, release.version]);
-    await syncNetwork(link);   // 켜는 사이에 사람이 허용을 바꿨을 수 있다
     await syncFolders().catch((e) => log(`폴더 연결: ${e.message}`)); same();
     //  AI 도구가 하나도 없으면 할 수 있는 일이 없다. 설치한 다음에만 준비됐다고 한다. 하나라도 되면 나머지는 켜 둔 채로 다시 해 본다(tick).
     const lack = missing();

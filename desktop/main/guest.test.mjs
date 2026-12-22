@@ -123,10 +123,11 @@ function machine({ boot = () => true, readiness = HOST, folder = (p) => ({ ok: t
     c.stdin.on("end", () => { m.log.push(["끔"]); setImmediate(() => c.stop(0)); });
     c.stdin.on("data", (d) => { buf += d; for (let i; (i = buf.indexOf("\n")) >= 0;) { const q = JSON.parse(buf.slice(0, i)); buf = buf.slice(i + 1); step(q); } });
     const step = (q) => {
-      if (q.kernel) { m.onBoot?.(); m.log.push(["켬", q.kernel, q.data]); m.vms.push(c); if (!boot(++m.boots, q)) return setImmediate(() => c.stop(1)); return say(m.broken ? { event: "failed", reason: m.broken } : { event: "ready" }); }
+      if (q.kernel) { c.kernel = q.kernel; m.onBoot?.(); m.log.push(["켬", q.kernel, q.data]); m.vms.push(c); if (!boot(++m.boots, q)) return setImmediate(() => c.stop(1)); return say(m.broken ? { event: "failed", reason: m.broken } : { event: "ready" }); }
       if (q.host === "share") { m.log.push(["호스트 공유", q.shares.map((s) => s.tag)]); return say({ host: { event: "shared", folders: q.shares.map((s) => (m.shareFails.has(s.path) ? { tag: s.tag, ok: false, reason: "folder-unavailable" } : { tag: s.tag, ok: true, source: `virtiofs:${s.tag}` })) } }); }
       m.log.push([q.op, q.args]);
       if (m.guestFails.has(q.op)) return say({ id: q.id, ok: false, error: "실패" });
+      if (m.unknown?.(c.kernel, q.op)) return say({ id: q.id, ok: false, error: "unknown-op" });
       if (q.op === "harness" && m.toolFails?.has(q.args.id)) return say({ id: q.id, ok: false, error: "받지 못함" });
       const data = q.op === "status" ? { sandboxes: m.sandboxes, at: Date.now(), harnesses: m.harnesses ?? {}, ...m.status } : q.op === "folders" ? { failed: {} } : q.op === "resume" ? { network: m.wakeNetwork ?? "open" } : {};
       if (q.op === "harness") m.harnesses = { ...m.harnesses, [q.args.id]: q.args.version };
@@ -211,6 +212,13 @@ test("새 판이 켜지지 않으면 ★ 전에 켜지던 판으로 돌아가고
   await b.g.setAccount(KIM); await until(() => existsSync(join(a.dir, "files", "2026.2-1", "release.json"))); m.take();
   assert.equal(await b.g.wake(), true); assert.match(m.log.filter((l) => l[0] === "켬").at(-1)[1], /2026\.1-1/); assert.equal(b.settings().bad, "2026.2-1"); assert.equal(b.g.state().state, "ready");
   await b.g.disable(); s.hits.length = 0; broken = false; assert.equal(await b.g.enable(), true); await until(() => existsSync(join(a.dir, "files", "2026.2-1", "release.json"))); assert.equal(b.settings().bad, undefined);
+});
+test("앱만 먼저 새로워져 있던 판이 새 명령을 모르면 ★ 새 판을 다 받은 다음 그것으로 켠다 · 새 판도 모르면 되풀이하지 않는다", async () => {
+  const m = machine(), a = await ready(m); await a.g.quit(); m.take(); const next = { ...BODY, vmlinuz: Buffer.from("새 커널") }, s = server(next); let open; const gate = new Promise((ok) => { open = ok; }), slow = async (u, o) => { await gate; return s(u, o); };
+  const booted = () => m.log.filter((l) => l[0] === "켬").map((l) => /2026\.\d/.exec(l[1])[0]); m.unknown = (kernel, op) => kernel.includes("2026.1-1") && op === "configure";
+  const b = guestOn(m, { dir: a.dir, release: release("2026.2-1", next), request: slow }); await b.g.setAccount(KIM); const woke = b.g.wake(); await until(() => b.g.state().reason === "download", "새 판을 기다리지 않는다"); assert.deepEqual(booted(), ["2026.1"]); open();
+  assert.equal(await woke, true); assert.deepEqual(booted(), ["2026.1", "2026.2"]); assert.equal(b.settings().good, "2026.2-1"); assert.equal(b.settings().bad, undefined); await b.g.disable(); m.take();
+  m.unknown = () => true; assert.equal(await b.g.enable(), false); assert.deepEqual(booted(), ["2026.2"]); assert.equal(b.g.state().reason, "start-failed");
 });
 test("켜지지 않던 판도 ★ 앱이 새로워지면 한 번 더 해 본다 · 앱이 그대로면 다시 받지 않는다", async () => {
   let broken = true; const m = machine({ boot: (_, q) => !(broken && q.kernel.includes("2026.2-1")) }), a = await ready(m); await a.g.quit(); const next = { ...BODY, vmlinuz: Buffer.from("새 커널") }, s = server(next);
