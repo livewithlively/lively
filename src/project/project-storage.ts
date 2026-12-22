@@ -74,7 +74,7 @@ export interface ProjectStorage {
   /** 이미 손에 쥔 바이트를 목적지에 — 임시파일 뒤 rename */
   writeBuffer(abs: string, data: Buffer): Promise<void>;
   /** 업로드 스트림 → 목적지(receiveUpload 계약: 취소·초과면 목적지 무손상) */
-  receive(src: Readable, abs: string, maxBytes: number): Promise<void>;
+  receive(src: Readable, abs: string, maxBytes: number, before?: () => Promise<void>): Promise<void>;
   mkdirp(abs: string): Promise<void>;
   move(fromAbs: string, toAbs: string): Promise<void>;
   remove(abs: string): Promise<void>;
@@ -198,7 +198,7 @@ function localStorage(base: string, project: StorageProject | null): ProjectStor
       await fsp.mkdir(path.dirname(abs), { recursive: true });
       await receiveUpload(Readable.from([data]), abs, data.length, null);
     },
-    receive: (src, abs, maxBytes) => receiveUpload(src, abs, maxBytes, null),
+    receive: (src, abs, maxBytes, before) => receiveUpload(src, abs, maxBytes, null, undefined, before),
     async mkdirp(abs) {
       await fsp.mkdir(abs, { recursive: true });
       // 게이트웨이 소유(lively)·umask(755)로 생긴 폴더는 box_ 격리 세션(lively-shared 그룹)이 못 쓴다(#1246).
@@ -300,7 +300,7 @@ function memberStorage(base: string, osUser: string, localBase: string, project:
     async writeBuffer(abs, data) {
       await receiveUpload(Readable.from([data]), abs, data.length, osUser);   // memberMkdir(부모) → 임시파일 → mv
     },
-    receive: (src, abs, maxBytes) => receiveUpload(src, abs, maxBytes, osUser),
+    receive: (src, abs, maxBytes, before) => receiveUpload(src, abs, maxBytes, osUser, undefined, before),
     mkdirp: (abs) => memberMkdir(osUser, abs),
     move: (fromAbs, toAbs) => memberMv(osUser, fromAbs, toAbs),
     remove: (abs) => memberRm(osUser, abs),

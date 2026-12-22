@@ -1,0 +1,28 @@
+<!doctype html><meta charset="utf-8"><title>s</title><body style="margin:0">
+<textarea id="human" style="position:absolute;left:10px;top:10px;width:400px;height:60px"></textarea>
+<script type="module">
+import { createFocusGuard, createScrollKeeper } from '/browser-focus-guard.js';
+const qs=new URLSearchParams(location.search); if(qs.get('ff')!=='0') (await import('/frame-focus.js')).installFrameFocus();
+window.__view='real'; window.__mode='docked';
+let wv; const mk=()=>{ const v=document.createElement('webview'); v.id='wv'; v.dataset.btKey='k1'; v.setAttribute('src', new URLSearchParams(location.search).get('g')); const wb=v.blur; v.blur=function(){__log.push('CALL wv.blur');return wb.call(this);}; return v; }; window.__log=[]; wv=mk();
+window.__revive=()=>{ const old=wv; wv=mk(); old.replaceWith(wv); __setMode(window.__mode); };
+const docked='position:fixed;left:0;top:100px;width:800px;height:400px;transform:scale(1);transform-origin:0 0;z-index:6;';
+const warm='position:fixed;left:0;top:0;width:800px;height:400px;opacity:0.01;pointer-events:none;z-index:-1;transform:none;';
+const cold='position:fixed;left:0;top:0;width:800px;height:400px;display:none;';
+window.__setMode=(m)=>{ window.__mode=m; wv.style.cssText=m==='docked'?docked:m==='warm'?warm:cold; if(m!=='docked'){ try{ if(document.activeElement===wv) wv.blur(); }catch{} } };
+__setMode(new URLSearchParams(location.search).get('m')||'docked');
+document.body.append(wv);
+const viewOf=(el)=>el!==wv?null: window.__view!=='real'?window.__view : (window.__mode==='docked'&&document.visibilityState==='visible'?'shown':'hidden');
+const guard=createFocusGuard({doc:document,now:()=>performance.now(),later:(f,ms)=>{setTimeout(f,ms);},viewOf,scroll:createScrollKeeper(document)});
+guard.install(); window.__guard=guard;
+for(const ty of ['focus','blur']) window.addEventListener(ty,()=>__log.push('win-'+ty));
+for(const ty of ['focusin','focusout']) document.addEventListener(ty,(e)=>__log.push(ty+':'+(e.target.id||e.target.tagName)),true);
+document.addEventListener('keydown',(e)=>__log.push('kd:'+e.key),true);
+const of=HTMLElement.prototype.focus, ob=HTMLElement.prototype.blur;
+document.getElementById('human').focus=function(o){__log.push('CALL human.focus');return of.call(this,o);};
+const send=(ev)=>Promise.resolve(wv.sendInputEvent(ev)).catch(()=>{}); const nap=(ms)=>new Promise(r=>setTimeout(r,ms));
+window.__aiClick=async(x,y)=>{ await send({type:'mouseMove',x,y}); const r=await guard.press(wv,async()=>{await send({type:'mouseDown',x,y,button:'left',clickCount:1});await send({type:'mouseUp',x,y,button:'left',clickCount:1});},nap); return r.waitedMs; };
+window.__frame=(on,box)=>{ const o=document.getElementById('fr'); if(o) o.remove(); if(!on) return; const f=document.createElement('iframe'); f.id='fr'; f.style.cssText='position:absolute;left:450px;top:10px;width:300px;height:60px;border:0'; if(box) f.setAttribute('sandbox','allow-scripts'); f.src='/frame.html'; document.body.append(f); };
+window.__fv=()=>{ try{ return document.getElementById('fr').contentDocument.getElementById('fi').value; }catch{ return ''; } };
+window.__s=()=>({active:document.activeElement&&(document.activeElement.id||document.activeElement.tagName),hasFocus:document.hasFocus(),vis:document.visibilityState,human:document.getElementById('human').value,frame:__fv(),fh:(()=>{try{return document.getElementById('fr').contentDocument.hasFocus();}catch{return null;}})(),log:__log.splice(0)});
+</script></body>
