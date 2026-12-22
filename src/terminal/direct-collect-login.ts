@@ -332,8 +332,11 @@ export async function borrowDirectCollectLogin(
   provider: CollectProvider, requiredMs: number, d: DirectCollectLoginDeps = defaults,
 ): Promise<Buffer> {
   const member = user.userId;
+  //  판정을 못 한 것(DB 가 잠깐 막힘)은 «안 된다» 가 아니다 — 로그인이 없다고 읽으면 도는 실행을 끝내고 빌려준 것을 거둔다(#6745).
+  const may = await d.mayBorrow(member, seat.managed).catch(() => null);
+  if (may === null) throw new HttpError(503, "구성원 AI 로그인을 지금 확인하지 못했습니다. 잠시 뒤 다시 시도해 주세요");
   if (!member || seat.osUser !== osUsername(memberSlug(member)) || !path.isAbsolute(seat.home)
-    || path.basename(seat.home) !== seat.osUser || !(await d.mayBorrow(member, seat.managed).catch(() => false))) {
+    || path.basename(seat.home) !== seat.osUser || !may) {
     throw new HttpError(403, "직접 수집에 쓸 구성원 전용 로그인 홈을 확인하지 못했습니다");
   }
   // lease-claude를 쓰는 자료 정리와 같은 키를 써서 갱신을 겹치지 않게 한다.

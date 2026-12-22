@@ -473,7 +473,7 @@ const wantsToken = () => LIVE && !!seatToken && !closing && (refused || (tokenUn
 const beat = async (tries) => {
   const read = readIds.slice(), draft = D && !between ? soFar() : [], renew = wantsToken();
   beating++; beatAt = Date.now(); if (renew) askedAt = Date.now();
-  const r = await call("tick", Object.assign({ events, tail: tail.join("\n"), conversation_id: conv, model, steps }, LIVE ? { live: true, read } : {}, draft.length ? { draft } : {}, renew ? { renew: true } : {}), tries);
+  const r = await call("tick", Object.assign({ events, tail: tail.join("\n"), conversation_id: conv, model, steps }, LIVE ? { live: true, read, ...(refused ? { hold: true } : {}) } : {}, draft.length ? { draft } : {}, renew ? { renew: true } : {}), tries);
   beating--;
   if (renew && r && r.token_gone === true) gone = true;
   if (renew && r && typeof r.token === "string" && r.token && !closing) {
@@ -489,9 +489,9 @@ const beat = async (tries) => {
   else if (LIVE && !closing && r && Array.isArray(r.inputs)) for (const x of r.inputs) say(x.text, x.id);
   return r;
 };
-// 토큰이 끊겨 실패한 턴을 이어 갈 수 있나 — 새 토큰이 이미 왔거나 곧 오면 된다. 다른 까닭의 실패 · 줄 토큰이 없다는 답 · 같은 토큰만 되풀이하는 답이면 아니다.
-const revive = async () => {
-  if (!seatToken || closing || stopped || revived >= 5 || Date.now() - deniedAt > 5000) return false;
+// 토큰이 끊겨 실패한 턴을 이어 갈 수 있나 — 새 토큰이 이미 왔거나 곧 오면 된다. 다른 까닭의 실패(한도 …) · 줄 토큰이 없다는 답 · 같은 토큰만 되풀이하는 답이면 아니다.
+const revive = async (said) => {
+  if (!seatToken || closing || stopped || revived >= 5 || Date.now() - deniedAt > 5000 || !/authenticat|oauth|\/login/i.test(String(said || ""))) return false;
   const by = Date.now() + ${REVIVE_MS}; again = 0;
   while (refused && !closing && !stopped && !gone && again < 4 && Date.now() < by) { await new Promise((ok) => setTimeout(ok, 1000)); if (refused) await beat(1); }
   if (refused || closing || stopped) return false;
@@ -501,7 +501,7 @@ const revive = async () => {
 const onTurnEnd = async (ev) => {
   if (ev.is_error === true) {
     if (waiting) return;   // 기다리는 사이 넣어 둔 말의 턴도 실패했다 — 새 토큰이 오면 함께 잇는다
-    waiting = true; const ok = await revive(); waiting = false;
+    waiting = true; const ok = await revive(ev.result); waiting = false;
     if (!ok) return endInput();
     cur = ""; out = false; return say(${JSON.stringify(CARRY_ON)});   // 이미 보인 앞 글(kept)은 그대로 둔다 — 같은 턴을 잇는 것이다
   }
