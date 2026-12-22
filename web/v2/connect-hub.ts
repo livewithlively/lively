@@ -415,7 +415,7 @@ export const HUB_COPY = {
   teamAiIdle: '나머지는 리브가 해요', teamAiNow: '리브가 슬랙에 들어오는 중', teamAiDone: '슬랙에 리브가 들어왔어요', teamAiSkip: '리브 초대는 건너뛰었어요',
   teamChips: ['리브 설치', '채널 초대', '첫 인사'],
   teamFinS: '고른 슬랙 채널에 리브가 첫 인사를 올렸어요.',
-  teamLoginS: '로그인하면 리브가 슬랙 연결부터 첫 인사까지 이어서 해요.',
+  teamLoginS: '로그인하면 다음은 슬랙에 Lively 앱을 추가할 차례예요.',
   //  (#6584 5판) AI 계정 고르기 · 평소 브라우저 로그인 — 팀 랜딩 차례의 첫 칸.
   teamPickT: '리브가 쓸 AI 계정을 골라 주세요', teamPickS: '리브가 생각하고 답할 때 쓰는 계정이에요. 지금 쓰는 구독 계정이면 됩니다.',
   teamPickH: '어느 AI 계정으로 일할까요?', teamPickP: '고르면 평소 쓰는 브라우저에 로그인 창이 열려요. 이미 로그인돼 있으면 허용만 누르면 돼요.',

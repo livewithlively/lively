@@ -96,13 +96,14 @@ export const AG_COPY = {
   getTail: '를 눌러 데스크톱 앱을 설치합니다.',
   //  (#6584 원준 2026-12-21 «디자인팀 시작 저게 뭐야 · 쓸데없는 말 말고 앱을 왜 받아야 하는지 이해시키는 장면») 받기 얼굴의 제목과 까닭 세 가지.
   //  (원준 2026-12-22 «글이 너무 많다 · 책 쓰냐 · 누구 맘대로 ○○ 워크스페이스래») 제목 하나 · 한 줄 · 짧은 낱말 셋. 워크스페이스 이름은 싣지 않는다.
-  getWhyT: '앱에서 리브가 슬랙 연결을 대신 해 드려요',
-  getWhyS: '앱을 받아 열면 리브가 이어서 진행해요.',
+  //  (원준 2026-12-23 «전체적으로 슬랙을 리브가 조작하는 것처럼 나와 있다 · 슬랙은 우리가 직접 기본 브라우저 열어서 한다») 리브가 대신 누른다는 말을 걷는다. 사람이 평소 브라우저에서 두 번 허용한다.
+  getWhyT: '앱에서 리브를 슬랙에 초대해요',
+  getWhyS: '앱을 받아 열면 바로 이어서 진행해요.',
   //  (원준 2026-12-22 «중요한 내용을 저렇게 대충 적어 놓으면 어떡해») 낱말 토막이 아니라 줄마다 온전한 한 문장. 덧붙이는 설명 문단은 두지 않는다.
   getWhy: [
-    ['hand', '슬랙 설정은 리브가 대신 눌러요', '앱 안에서 리브가 화면을 직접 움직여요.'],
-    ['lock', '로그인만 내가 해요', '비밀번호는 리브도 라이블리도 볼 수 없어요.'],
-    ['app', '처음 연결은 앱에서만 할 수 있어요', '웹 브라우저에서는 리브가 화면을 움직일 수 없어요.'],
+    ['hand', '내가 누를 것은 허용 두 번이에요', 'AI 계정과 슬랙을 평소 쓰는 브라우저에서 허용해요.'],
+    ['lock', '비밀번호는 내 브라우저에만 넣어요', '리브도 라이블리도 볼 수 없어요.'],
+    ['app', '처음 연결은 앱에서만 할 수 있어요', '앱이 브라우저를 열어 주고, 허용하면 이어서 진행해요.'],
   ] as ReadonlyArray<readonly [string, string, string]>,
   getNoDevice: 'Mac 또는 Windows 컴퓨터에서 이 주소를 열어 앱을 설치합니다.',
   getHave: '이미 설치했나요? ', getOpen: '앱 열기', getCant: '설치할 수 없나요? ', getWeb: '브라우저에서 사용',
@@ -352,7 +353,7 @@ const TOUR: ReadonlyArray<{ key: string; t: readonly [string, string, string]; s
   { key: 'multi', t: ['다른 AI는 혼자 쓰고, 리브는 ', '팀이 함께', ' 써요'], s: '리브 하나를 팀 모두가 불러요. 답은 채널에 남아요.' },
   { key: 'memory', t: ['우리 팀이 나눈 대화를 ', '다 알아', '요'], s: '지난주에 정한 것을 물으면 그 대화를 찾아 답해요.' },
   { key: 'sub', t: ['쓰던 ', 'Claude나 ChatGPT', '로 생각해요'], s: '이미 있는 구독 계정으로 한 번만 로그인하면 돼요.' },
-  { key: 'setup', t: ['설정은 ', '리브가 대신', ' 해요'], s: '앱을 열면 리브가 슬랙 연결을 직접 눌러요. 나는 로그인만 해요.' },
+  { key: 'setup', t: ['설정은 ', '허용 두 번', '이면 끝나요'], s: '평소 쓰는 브라우저에서 AI 계정과 슬랙을 허용해요. 첫 인사는 리브가 해요.' },
 ];
 const TOUR_EVERY_MS = 6000;
 const TOUR_COPY = { go: '계속', again: '처음부터 보기' };
@@ -416,12 +417,12 @@ function tourScene(key: string): HTMLElement {
     el('div', { class: 'apg-tv-sub', 'data-ai': 'codex' }, tourLogo(AI_LOGO.codex, 'apg-tv-logo'), el('b', { text: 'ChatGPT' }), el('span', { text: '내 구독' })),
     tourFace('apg-tv-core apg-tv-core-lg'), tourStep(el('span', { class: 'apg-tv-chip apg-tv-chip-on', text: '로그인 한 번' }), '45')));
   return box(el('div', { class: 'apg-tv-win apg-tv-brow' },
-    el('div', { class: 'apg-tv-bar' }, el('i', {}), el('i', {}), el('i', {}), el('span', {}, tourSlack('apg-tv-slogo'), 'api.slack.com/apps')),
+    el('div', { class: 'apg-tv-bar' }, el('i', {}), el('i', {}), el('i', {}), el('span', {}, tourSlack('apg-tv-slogo'), 'slack.com')),
     el('div', { class: 'apg-tv-page' },
-      el('div', { class: 'apg-tv-form' }, el('b', { text: 'Lively 앱을 워크스페이스에 설치' }), el('i', {}), el('i', {}), el('i', { class: 'apg-tv-short' }),
+      el('div', { class: 'apg-tv-form' }, el('b', { text: '워크스페이스에 Lively 추가' }), el('i', {}), el('i', {}), el('i', { class: 'apg-tv-short' }),
         el('span', { class: 'apg-tv-allow', text: '허용' })),
-      el('ul', { class: 'apg-tv-todo' }, ...['슬랙 앱 만들기', '채널에 들어가기', '첫 인사 올리기'].map((t, i) => el('li', { style: `--i:${i}` }, el('i', {}), t)))),
-    el('span', { class: 'apg-tv-cur' }, sv('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, sv('path', { d: 'M5 3l14 8-6.2 1.6L10 19z' })), el('em', {}, tourFace('apg-tv-av apg-tv-liv'), '리브'))));
+      el('ul', { class: 'apg-tv-todo' }, ...['Lively 앱 추가', '슬랙에 들어오기', '첫 인사 보내기'].map((t, i) => el('li', { style: `--i:${i}` }, el('i', {}), t)))),
+    el('span', { class: 'apg-tv-cur' }, sv('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, sv('path', { d: 'M5 3l14 8-6.2 1.6L10 19z' })), el('em', { text: '나' }))));
 }
 /** 소개 장면 묶음 — 저절로 넘어가고, [계속] 이나 점을 누르면 그 장에 선다(그 뒤로는 저절로 넘기지 않는다). alive() 가 거짓이면 스스로 멈춘다. */
 function tourNode(alive: () => boolean, everyMs: number): HTMLElement {
