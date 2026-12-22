@@ -111,12 +111,15 @@ test("같은 앱 서버가 두 자리에서 같은 답을 한다", async (t) => 
 });
 
 test("사람을 읽는 규칙이 lively-db.mjs 와 같다(열쇠가 있으면 열쇠부터 맞춘다)", async () => {
-  const [{ memberOf }, { livelyMember }] = await Promise.all(["lively-server.mjs", "lively-db.mjs"].map((f) => import(pathToFileURL(path.join(root, "public/sdk", f)).href)));
+  const [{ memberOf, requestOf }, { livelyMember }] = await Promise.all(["lively-server.mjs", "lively-db.mjs"].map((f) => import(pathToFileURL(path.join(root, "public/sdk", f)).href)));
   const had = process.env.LIVELY_GUARD_KEY;
   try {
     for (const key of ["", "k1"]) for (const headers of [{}, { "x-lively-member": encodeURIComponent(MEMBER) }, { "x-lively-member": "a", "x-lively-guard-key": "k1" }, { "x-lively-member": "a", "x-lively-guard-key": "k2" }]) {
       process.env.LIVELY_GUARD_KEY = key;
-      assert.equal(memberOf(headers)?.id, livelyMember({ headers })?.id, JSON.stringify({ key, headers }));
+      const member = memberOf(headers), asked = { method: "GET", url: "/", headers, params: {}, body: undefined, member };
+      assert.equal(member?.id, livelyMember({ headers })?.id, JSON.stringify({ key, headers }));
+      assert.deepEqual(livelyMember(requestOf({ ...asked, guarded: true })), livelyMember({ headers }), "따로 띄운 앱은 건네받은 요청으로도 같은 사람을 읽는다");
+      assert.equal(livelyMember(requestOf(asked)), null, "게이트웨이 안에서는 머리글로 사람을 읽을 수 없다");
     }
   } finally { if (had === undefined) delete process.env.LIVELY_GUARD_KEY; else process.env.LIVELY_GUARD_KEY = had; }
 });

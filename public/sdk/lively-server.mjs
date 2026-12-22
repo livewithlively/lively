@@ -27,7 +27,7 @@ export const LIVELY_SERVER_SDK_VERSION = "1";
 const METHODS = new Set(["GET", "POST", "PUT", "PATCH", "DELETE"]);
 const BODY_MAX = 1024 * 1024;   // 게이트웨이의 JSON 본문 상한과 같다
 /** 앱에 주지 않는 머리글 — 로그인 값이다. 누가 불렀는지는 req.member 로 안다. */
-const HIDDEN_HEADER = /^(?:authorization|proxy-authorization|cookie|x-api-key|x-lively-guard-key)$/;
+const HIDDEN_HEADER = /^(?:authorization|proxy-authorization|cookie|x-api-key)$/;
 /** 라이블리가 붙이는 머리글. 따로 띄운 앱에는 앞단이 남의 값을 지우고 다시 붙여 준다(lively-db.mjs 가 읽는다). 게이트웨이 안에는 그 앞단이 없어 브라우저가 지어낸 값일 수 있으므로 뺀다. */
 const LIVELY_HEADER = /^x-(?:lively|lvly)-/;
 
