@@ -498,6 +498,8 @@ async function candidatesFor(t: DelegateTask, counts: Map<string, number>, extra
   for (const r of schedulableRemotes()) {
     const row = rows.get(r.id);
     if (!row || !row.enabled) continue;                                          // 삭제·비활성(스냅샷은 모를 수 있다)
+    //  #6707 — 고객 기기의 격리 실행은 세션마다 컨테이너를 따로 띄운다. 위탁 러너는 세션 없이 tmux 를 바로 열어 거기서는 돌지 못한다.
+    if (row.guest) continue;
     if (isAction) {
       //  #6097 노드 작업 — 리스(하네스 로그인)를 안 본다. 배정 때 다시 판정: 개인 노드면 의뢰자 = 지금의 주인,
       //   공유 노드면 주인 ∪ 관리자(게이트웨이 저장소 정책을 관리자가 정하는 것과 같은 수준).

@@ -89,3 +89,8 @@ export async function saveNodeState(
     [nodeId, at, JSON.stringify(sessions ?? []), res ? JSON.stringify(res) : null],
   );
 }
+
+/** 꺼진 것이 확실한 노드의 세션 목록을 비운다(#6707). 언제 본 목록인지와 자원 표는 그대로 둔다. 이미 비었으면 쓰지 않는다. */
+export async function clearNodeSessions(nodeId: string): Promise<void> {
+  await itemsPool.query(`UPDATE org_node_state SET sessions='[]'::jsonb, updated_at=now() WHERE node_id=$1 AND sessions <> '[]'::jsonb`, [nodeId]);
+}
