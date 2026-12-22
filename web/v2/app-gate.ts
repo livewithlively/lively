@@ -350,7 +350,7 @@ function ringNode(): { node: HTMLElement; set(face: DlFace): void } {
 const TOUR: ReadonlyArray<{ key: string; t: readonly [string, string, string]; s: string }> = [
   { key: 'slack', t: ['리브는 슬랙에서 일하는 ', 'AI 팀원', '이에요'], s: '채널에서 @리브를 부르면 그 자리에서 답해요.' },
   { key: 'multi', t: ['다른 AI는 혼자 쓰고, 리브는 ', '팀이 함께', ' 써요'], s: '리브 하나를 팀 모두가 불러요. 답은 채널에 남아요.' },
-  { key: 'memory', t: ['우리 팀이 나눈 대화를 ', '기억', '해요'], s: '지난주에 정한 것을 물으면 그 대화를 찾아 답해요.' },
+  { key: 'memory', t: ['우리 팀이 나눈 대화를 ', '다 알아', '요'], s: '지난주에 정한 것을 물으면 그 대화를 찾아 답해요.' },
   { key: 'sub', t: ['쓰던 ', 'Claude나 ChatGPT', '로 생각해요'], s: '이미 있는 구독 계정으로 한 번만 로그인하면 돼요.' },
   { key: 'setup', t: ['설정은 ', '리브가 대신', ' 해요'], s: '앱을 열면 리브가 슬랙 연결을 직접 눌러요. 나는 로그인만 해요.' },
 ];
