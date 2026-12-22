@@ -11,7 +11,7 @@ import { currentWorkspaceId } from "../agent-runtime/ports.js";
 import type { OutPlace } from "./adapter.js";
 import { answerOf, decidePost, NOTHING_RUNNING, runToStop, type Decision } from "./decide.js";
 import type { Installation } from "./installation.js";
-import { answerInstaller, linkByText, notLinkedText, offerText } from "./link.js";
+import { linkByText, notLinkedText, offerText } from "./link.js";
 import { placeKeyOf } from "./keys.js";
 import type { Signal, SignalPlace } from "./signal.js";
 import * as store from "./store.js";
@@ -120,8 +120,8 @@ async function ask(row: store.InboxRow, s: Post, followRun: string | null, inst:
   const context = [...(!started && s.place.root !== null && s.place.ts ? await pastLines(inst, s.place) : []), ...lines].slice(-CONTEXT_LINES_MAX);
   const payload = { ...base, ...(row.inbound.agentKey ? { agentKey: row.inbound.agentKey } : {}), ...(context.length ? { context } : {}) };
   const out = await took(row, s, await rt.receive(request(row, actor, where.audience, "message", payload, followRun ? { suffix: ":new" } : {})), actor, where, inst, say);
-  //  1:1 대화의 첫 요청 — 이메일만 맞은 사람이면 본인 확인을 권한다(확인 전에는 개인 설정 · 권한을 쓰지 않는다).
-  if (!started && where.scope === "person" && actor.assurance === "matched" && out.runs.length) await offerConfirm(actor, inst, say);
+  //  1:1 대화의 첫 요청 — 아직 이어지지 않은 사람에게 한 번 권한다(잇기 전에는 개인 설정 · 권한을 쓰지 않는다). 가입하지 않은 사람을 받는 다리에서는 이메일이 다른 구성원도 여기서 처음 안다.
+  if (!started && where.scope === "person" && out.runs.length) await offerConfirm(actor, inst, say);
   return out;
 }
 /** 계정을 잇는 링크를 본인에게만 보낸다. */
@@ -220,6 +220,7 @@ async function took(row: store.InboxRow, s: Post, res: ReceiveResult, actor: Act
     case "refused":
       if (res.code === "bad_input" || res.code === "wrong_workspace" || res.code === "off" || res.code === "policy_unavailable") inst.problem(`요청을 넘기지 못했습니다(${res.code}): ${res.message}`);
       await say(refusalText(res.code, res.message));
+      if (res.code === "policy_denied" || res.code === "not_allowed") await offerConfirm(actor, inst, say);   // 이어지지 않아 자격이 모자란 것일 수 있다
       await store.forgetUnstarted(row);
       return done(`refused:${res.code}`);
   }
@@ -252,14 +253,6 @@ async function press(row: store.InboxRow, s: Extract<Signal, { kind: "press" }>,
   }
   const p = await store.promptByToken(row.install, s.token);
   if (p?.state === "new") throw new NotYet(1_000);
-  if (!p) {
-    const l = await answerInstaller(inst, s.sender.externalId, s.token, s.selected, rt);
-    if (l) {
-      //  카드 자리에 결과를 적는다 — 단추가 남지 않게. 고치지 못하면 글로 말한다.
-      if (l.say) await inst.adapter.edit({ channel: s.place.channel, thread: s.place.root }, s.place.ts ?? "", { text: l.say, rich: true }).catch(() => say(l.say!));
-      return done(l.outcome);
-    }
-  }
   //  다른 글에 옮겨 붙은 단추는 받지 않는다 — 우리가 올린 바로 그 글이어야 한다.
   if (!p || !p.posts.some((x) => x.channel === s.place.channel && x.ref === s.place.ts)) { await say(PAST_ITEM); return done("stale"); }
   const a = answerOf({ ...p, threadTs: p.thread }, s.selected);

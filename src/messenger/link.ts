@@ -1,9 +1,9 @@
 // 메신저 사람 ↔ 라이블리 계정(#6668 · #6709) — 연결되지 않은 사람이 스스로 잇는 길.
 //
-// ── 잇는 길 셋 ────────────────────────────────────────────────────────────────────────────────
+// ── 잇는 길 둘 ────────────────────────────────────────────────────────────────────────────────
 //  ① 이메일이 같다 — 본인에게만 보이는 한 번짜리 링크를 열고 누르면 이어진다.
 //  ② 이메일이 다르다 — 링크를 열고 누르면 라이블리 화면에 여섯 자리 번호가 보인다. 그 번호를 메신저에서 리브에게 보내면 이어진다.
-//  ③ 이 메신저에 설치한 사람 — 리브가 1:1 로 «설치한 라이블리 구성원이 본인인가» 를 묻고, 단추를 누르면 이어진다.
+//  설치한 사람도 같다. 설치를 시작한 구성원에게 저절로 잇거나 단추 하나로 묻지 않는다: 설치 주소를 받은 슬랙 관리자가 [허용]을 눌렀다면, 그 사람이 설치를 시작한 구성원의 권한을 갖게 된다.
 //
 // ── 왜 링크만으로 잇지 않나 ─────────────────────────────────────────────────────────────────────
 //  링크는 메신저의 그 사람에게만 보인다. 그래도 남에게 넘길 수 있다: 갑이 제 링크를 을에게 보내 을이 로그인한 채로 누르면, 갑의 메신저 계정이 을의 권한으로 이어진다.
@@ -15,15 +15,14 @@ import { gatewayUrl } from "../gateway-url.js";
 import { HttpError } from "../http-error.js";
 import { getMember, upsertMember, type OrgMember } from "../org/store/members.js";
 import { memberByIdentity, memberGate } from "../org/bridge/core.js";
-import type { Controls } from "./adapter.js";
 import { openInstallation, type Installation } from "./installation.js";
 import * as store from "./store.js";
 import {
-  accountText, ASK_INSTALLER, CODE_SPENT, CODE_WRONG, INSTALLER_DECLINED, INSTALLER_NO, INSTALLER_YES, LINK_FAILED, LINK_HERE, LINK_TAKEN, LINKED_NOW, NOT_LINKED,
+  accountText, CODE_SPENT, CODE_WRONG, HELLO_LINK, LINK_FAILED, LINK_HERE, LINK_TAKEN, LINKED_NOW, NOT_LINKED,
   NOT_LINKED_YET, SORRY,
 } from "./texts.js";
 
-const MINUTES = 15, CODE_MINUTES = 10, OFFER_MINUTES = 24 * 60;
+const MINUTES = 15, CODE_MINUTES = 10;
 
 /** 그 메신저 계정을 잇는 한 번짜리 링크. 공개 주소를 모르면 null. */
 export async function confirmLinkFor(install: string, externalId: string, name: string | null): Promise<string | null> {
@@ -32,7 +31,7 @@ export async function confirmLinkFor(install: string, externalId: string, name: 
   return `${base.replace(/\/+$/, "")}/ui/#/messenger-link/${await store.newLink(install, externalId, name, MINUTES)}`;
 }
 /** 이메일만 맞은 사람에게 본인 확인을 권하는 말. */
-export const confirmText = (url: string): string => `지금은 팀이 함께 보는 범위로만 답해요. [본인 확인하기](${url})를 누르면 이 대화에서 내 설정과 권한으로 일할 수 있어요. 이 링크는 ${MINUTES}분 동안 쓸 수 있어요.`;
+export const confirmText = (url: string): string => `지금은 팀이 함께 보는 범위로만 답해요. [본인 확인하기](${url})를 누르면 이 대화에서 내 설정과 권한으로 일할 수 있어요. 이 링크는 ${MINUTES}분 동안 쓸 수 있고, 지나면 저에게 «계정 연결» 이라고 보내 주세요.`;
 
 const linkOf = (a: ActorRef, inst: Installation): Promise<string | null> => inst.confirmUrl(a.externalId, a.displayName ?? null).catch(() => null);
 /** 연결되지 않아 시작하지 못한 사람에게 할 말 — 같은 팀 사람이면 바로 누를 링크를 준다. 다른 회사 사람 · 손님은 관리자가 잇는다. */
@@ -74,10 +73,11 @@ async function bind(inst: Installation, externalId: string, memberId: string): P
 export async function linkByText(inst: Installation, externalId: string, text: string, rt: RuntimePort): Promise<{ say: string; outcome: string } | null> {
   const code = codeIn(text);
   if (code) {
-    const t = await store.takeCode(inst.id, externalId, code);
+    const t = await store.matchCode(inst.id, externalId, code);
     if (t.state === "none") return null;
     if (t.state !== "ok") return { say: t.state === "spent" ? CODE_SPENT : CODE_WRONG, outcome: `link:${t.state}` };
-    const b = await bind(inst, externalId, t.member);
+    const b = await bind(inst, externalId, t.member);   // 잇기가 던지면 번호는 살아 있다 — 다시 처리할 때 같은 번호로 잇는다
+    await store.finishCode(t.id, t.member);
     return b.state === "linked" ? { say: LINKED_NOW(nameOf(b.member), await notReadyWhy(rt).catch(() => null)), outcome: "link:linked" } : { say: b.state === "taken" ? LINK_TAKEN : LINK_FAILED, outcome: `link:${b.state}` };
   }
   if (!isLinkText(text)) return null;
@@ -92,25 +92,12 @@ export async function notReadyWhy(rt: RuntimePort): Promise<string | null> {
   const a = await rt.availability({ agentKey: null, requester: null });
   return a.available ? null : accountText(a.code) ?? SORRY;
 }
-/**
- * 설치한 사람이 아직 이어지지 않았으면 물을 카드, 물을 것이 없으면 null.
- *  설치를 시작한 구성원과 슬랙에서 [허용]을 누른 사람이 다를 수 있다(슬랙 관리자에게 주소를 넘긴 경우) — 그래서 묻지 않고 잇지 않는다.
- */
-export async function installerCard(inst: Installation, externalId: string, memberId: string): Promise<{ text: string; controls: Controls } | null> {
-  const a = await inst.actor(externalId), m = await getMember(memberId);
-  if (!m || m.kind !== "human" || a.kind !== "person" || a.assurance === "proven" || (a.memberId && a.memberId !== m.id)) return null;
-  const token = await store.newOffer(inst.id, externalId, a.displayName ?? null, m.id, OFFER_MINUTES);
-  return { text: ASK_INSTALLER(nameOf(m), m.email), controls: { kind: "approval", token, options: [{ label: INSTALLER_YES, tone: "yes" }, { label: INSTALLER_NO, tone: "back" }] } };
-}
-/** 그 카드의 단추를 눌렀다 — 우리 카드가 아니면 null. say 가 비면 이미 답한 것이라 할 말이 없다. */
-export async function answerInstaller(inst: Installation, externalId: string, token: string, picked: readonly number[], rt: RuntimePort): Promise<{ say: string | null; outcome: string } | null> {
-  if (picked.length !== 1 || (picked[0] !== 0 && picked[0] !== 1)) return null;
-  const yes = picked[0] === 0, t = await store.takeOffer(token, inst.id, externalId, yes);
-  if (t.state !== "ok") return t.state === "none" ? null : { say: null, outcome: "link:answered" };
-  if (!yes) return { say: INSTALLER_DECLINED, outcome: "link:declined" };
-  const b = await bind(inst, externalId, t.member);
-  if (b.state !== "linked") return { say: b.state === "taken" ? LINK_TAKEN : LINK_FAILED, outcome: `link:${b.state}` };
-  return { say: LINKED_NOW(nameOf(b.member), await notReadyWhy(rt).catch(() => null)), outcome: "link:linked" };
+/** 설치한 사람이 아직 이어지지 않았으면 연결부터 권하는 첫 인사, 아니면 null. 설치를 시작한 구성원에게 저절로 잇지 않는다 — [허용]을 다른 사람(슬랙 관리자)이 눌렀을 수 있다. */
+export async function installerText(inst: Installation, externalId: string): Promise<string | null> {
+  const a = await inst.actor(externalId);
+  if (a.kind !== "person" || a.memberId || a.standing !== "colleague") return null;
+  const url = await linkOf(a, inst);
+  return url && HELLO_LINK(url, MINUTES);
 }
 
 // ── 라이블리 화면 ──────────────────────────────────────────────────────────────────────────────
@@ -130,7 +117,7 @@ export interface LinkView {
   chat_url: string | null;
 }
 const bare = { messenger_name: null, messenger_email: null, member_name: null, member_email: null, chat_url: null };
-const expired = (): LinkView => ({ ...bare, status: "expired", message: "이 링크는 이미 썼거나 시간이 지났어요. 슬랙에서 리브를 다시 불러 새 링크를 받아 주세요." });
+const expired = (): LinkView => ({ ...bare, status: "expired", message: "이 링크는 이미 썼거나 시간이 지났어요. 슬랙에서 리브에게 «계정 연결» 이라고 보내 새 링크를 받아 주세요." });
 /** 이메일을 가린다 — «da•••@snu.ac.kr». */
 export function maskEmail(email: string | null): string | null {
   const at = email?.lastIndexOf("@") ?? -1;
@@ -159,9 +146,9 @@ export async function linkAccount(token: string, memberId: string, confirm: bool
     return { ...who, status: "ready", needs_code: !same, message: same ? "두 계정이 모두 본인 것이면 연결해 주세요." : "이메일이 서로 달라요. 두 계정이 모두 본인 것이면 연결을 누른 뒤, 화면에 나오는 번호를 슬랙에서 리브에게 보내 주세요." };
   }
   if (same) {
-    if (!(await store.useLink(token, m.id))) return expired();
     const b = await bind(inst, l.externalId, m.id);
     if (b.state !== "linked") return no("계정을 연결하지 못했어요. 관리자에게 알려 주세요.");
+    await store.useLink(token, m.id);   // 이은 뒤에 닫는다 — 잇다 실패하면 같은 링크로 다시 할 수 있게
     return { ...who, status: "linked", message: "슬랙으로 돌아가 리브에게 할 일을 말해 주세요." };
   }
   const code = String(crypto.randomInt(0, 1_000_000)).padStart(6, "0");

@@ -37,6 +37,12 @@ export function renderMessengerLink(host: HTMLElement, token: string): void {
       go.addEventListener('click', () => { go.disabled = true; ask(token, true).then(paint, failed); });
       body.replaceChildren(el('div', { class: 'ml-pair' }, account('슬랙', v.messenger_name, v.messenger_email), account('라이블리', v.member_name, v.member_email)), go);
     } else if (v.status === 'code' && v.code) showCode(v, v.code);
+    else if (v.status === 'code') {   // 번호를 받아 둔 링크를 다시 열었다 — 번호는 만든 때 한 번만 오므로 새로 받게 한다
+      title.textContent = '번호를 새로 받아 주세요'; sub.textContent = '앞서 받은 번호는 다시 보여 드릴 수 없어요. 새 번호를 받으면 앞 번호는 쓸 수 없어요.';
+      const again = el('button', { class: 'btn btn-primary v2-relay-close', type: 'button', text: '새 번호 받기' }) as HTMLButtonElement;
+      again.addEventListener('click', () => { again.disabled = true; ask(token, true).then(paint, failed); });
+      body.replaceChildren(again);
+    }
     else body.replaceChildren(...(v.status === 'linked' ? chat(v, 'btn btn-primary v2-relay-close') : []), home());
   };
 

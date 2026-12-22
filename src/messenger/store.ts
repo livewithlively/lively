@@ -398,24 +398,24 @@ const hashOf = (token: string): string => crypto.createHash("sha256").update(tok
  *  번호를 받아 둔 링크는 두고 간다: 번호를 보내기 전에 다른 말을 먼저 해도 화면에 보인 번호가 그대로 통해야 한다. */
 export async function newLink(install: string, externalId: string, name: string | null, minutes: number): Promise<string> {
   const token = newToken();
-  await itemsPool.query(`UPDATE org_messenger_link SET expires_at = now() WHERE installation_id = $1 AND external_id = $2 AND used_at IS NULL AND expires_at > now() AND code_hash IS NULL AND offer_member IS NULL`, [install, externalId]);
+  await itemsPool.query(`UPDATE org_messenger_link SET expires_at = now() WHERE installation_id = $1 AND external_id = $2 AND used_at IS NULL AND expires_at > now() AND code_hash IS NULL`, [install, externalId]);
   await itemsPool.query(`INSERT INTO org_messenger_link(token_hash, installation_id, external_id, display_name, expires_at) VALUES ($1,$2,$3,$4, now() + make_interval(mins => $5::int))`, [hashOf(token), install, externalId, name, minutes]);
   return token;
 }
 export interface LinkRow { install: string; externalId: string; name: string | null; /** 번호를 받아 간 구성원 */ codeFor: string | null }
 const linkRow = (x: Record<string, unknown>): LinkRow => ({ install: String(x.installation_id), externalId: String(x.external_id), name: str(x.display_name), codeFor: x.code_hash ? str(x.code_member) : null });
 export async function openLink(token: string): Promise<LinkRow | null> {
-  const x = (await rows(`SELECT installation_id, external_id, display_name, code_hash, code_member FROM org_messenger_link WHERE token_hash = $1 AND used_at IS NULL AND expires_at > now() AND offer_member IS NULL`, [hashOf(token)]))[0];
+  const x = (await rows(`SELECT installation_id, external_id, display_name, code_hash, code_member FROM org_messenger_link WHERE token_hash = $1 AND used_at IS NULL AND expires_at > now()`, [hashOf(token)]))[0];
   return x ? linkRow(x) : null;
 }
 /** 이 구성원이 이미 쓴 링크인가 — 번호로 이어진 것을 화면이 되물을 때 본다. */
 export async function linkUsedBy(token: string, member: string): Promise<LinkRow | null> {
-  const x = (await rows(`SELECT installation_id, external_id, display_name, code_hash, code_member FROM org_messenger_link WHERE token_hash = $1 AND used_at IS NOT NULL AND member_id = $2 AND offer_member IS NULL`, [hashOf(token), member]))[0];
+  const x = (await rows(`SELECT installation_id, external_id, display_name, code_hash, code_member FROM org_messenger_link WHERE token_hash = $1 AND used_at IS NOT NULL AND member_id = $2`, [hashOf(token), member]))[0];
   return x ? linkRow(x) : null;
 }
 /** 링크를 쓴다 — 먼저 쓴 하나만 true. */
 export async function useLink(token: string, member: string): Promise<boolean> {
-  return ((await itemsPool.query(`UPDATE org_messenger_link SET used_at = now(), member_id = $2 WHERE token_hash = $1 AND used_at IS NULL AND expires_at > now() AND offer_member IS NULL`, [hashOf(token), member])).rowCount ?? 0) > 0;
+  return ((await itemsPool.query(`UPDATE org_messenger_link SET used_at = now(), member_id = $2 WHERE token_hash = $1 AND used_at IS NULL AND expires_at > now()`, [hashOf(token), member])).rowCount ?? 0) > 0;
 }
 
 /** 번호를 틀릴 수 있는 횟수. */
@@ -423,35 +423,26 @@ const CODE_TRIES = 5;
 const codeHash = (install: string, externalId: string, code: string): string => hashOf(`${install}|${externalId}|${code}`);
 /** 링크에 번호를 건다 — 그 메신저 계정이 이 번호를 보내면 member 에게 이어진다. 같은 사람의 다른 링크 · 앞 번호는 못 쓰게 한다. 링크가 끝났으면 false. */
 export async function issueCode(token: string, l: LinkRow, member: string, code: string, minutes: number): Promise<boolean> {
-  const id = (await rows(`UPDATE org_messenger_link SET code_hash = $2, code_member = $3, code_tries = 0, expires_at = now() + make_interval(mins => $4::int) WHERE token_hash = $1 AND used_at IS NULL AND expires_at > now() AND offer_member IS NULL RETURNING id`,
+  const id = (await rows(`UPDATE org_messenger_link SET code_hash = $2, code_member = $3, code_tries = 0, expires_at = now() + make_interval(mins => $4::int) WHERE token_hash = $1 AND used_at IS NULL AND expires_at > now() RETURNING id`,
     [hashOf(token), codeHash(l.install, l.externalId, code), member, minutes]))[0]?.id;
   if (id === undefined) return false;
-  await itemsPool.query(`UPDATE org_messenger_link SET expires_at = now() WHERE installation_id = $1 AND external_id = $2 AND used_at IS NULL AND expires_at > now() AND offer_member IS NULL AND id <> $3`, [l.install, l.externalId, id]);
+  await itemsPool.query(`UPDATE org_messenger_link SET expires_at = now() WHERE installation_id = $1 AND external_id = $2 AND used_at IS NULL AND expires_at > now() AND id <> $3`, [l.install, l.externalId, id]);
   return true;
 }
-/** 그 메신저 계정이 보낸 번호를 맞춰 본다 — 걸린 번호가 없으면 none. 맞으면 그 자리에서 쓴 것이 되고, 다섯 번 틀리면 그 번호는 끝난다. */
-export async function takeCode(install: string, externalId: string, code: string): Promise<{ state: "none" | "wrong" | "spent" } | { state: "ok"; member: string }> {
+/**
+ * 그 메신저 계정이 보낸 번호를 맞춰 본다 — 걸린 번호가 없으면 none. 다섯 번 틀리면 그 번호는 끝난다.
+ *  맞아도 아직 쓴 것으로 적지 않는다: 잇기 전에 죽으면 다시 처리할 때 같은 번호가 또 맞아야 한다. 이은 뒤에 finishCode 로 닫는다.
+ */
+export async function matchCode(install: string, externalId: string, code: string): Promise<{ state: "none" | "wrong" | "spent" } | { state: "ok"; id: string; member: string }> {
   const x = (await rows(
-    `UPDATE org_messenger_link SET code_tries = code_tries + 1,
-        used_at = CASE WHEN code_hash = $3 THEN now() END, member_id = CASE WHEN code_hash = $3 THEN code_member END,
+    `UPDATE org_messenger_link SET code_tries = code_tries + CASE WHEN code_hash = $3 THEN 0 ELSE 1 END,
         expires_at = CASE WHEN code_hash <> $3 AND code_tries + 1 >= $4 THEN now() ELSE expires_at END
       WHERE id = (SELECT id FROM org_messenger_link WHERE installation_id = $1 AND external_id = $2 AND code_hash IS NOT NULL AND used_at IS NULL AND expires_at > now() ORDER BY id DESC LIMIT 1)
-        AND used_at IS NULL AND code_tries < $4 RETURNING member_id, code_tries`, [install, externalId, codeHash(install, externalId, code), CODE_TRIES]))[0];
+        AND used_at IS NULL AND code_tries < $4 RETURNING id, code_member, code_tries, code_hash = $3 AS hit`, [install, externalId, codeHash(install, externalId, code), CODE_TRIES]))[0];
   if (!x) return { state: "none" };
-  return x.member_id ? { state: "ok", member: String(x.member_id) } : { state: Number(x.code_tries) >= CODE_TRIES ? "spent" : "wrong" };
+  return x.hit === true && x.code_member ? { state: "ok", id: String(x.id), member: String(x.code_member) } : { state: Number(x.code_tries) >= CODE_TRIES ? "spent" : "wrong" };
 }
-
-/** 설치한 구성원이 본인인지 묻는 단추의 글 — 그 메신저 계정만 답할 수 있다. 앞에 물은 것은 못 쓰게 한다. */
-export async function newOffer(install: string, externalId: string, name: string | null, member: string, minutes: number): Promise<string> {
-  const token = newToken();
-  await itemsPool.query(`UPDATE org_messenger_link SET expires_at = now() WHERE installation_id = $1 AND external_id = $2 AND used_at IS NULL AND expires_at > now() AND offer_member IS NOT NULL`, [install, externalId]);
-  await itemsPool.query(`INSERT INTO org_messenger_link(token_hash, installation_id, external_id, display_name, offer_member, expires_at) VALUES ($1,$2,$3,$4,$5, now() + make_interval(mins => $6::int))`, [hashOf(token), install, externalId, name, member, minutes]);
-  return token;
-}
-/** 그 단추에 답한다 — 누른 사람이 물은 그 계정이고 처음 답한 것일 때만 구성원을 준다. answered 는 이미 답한 단추(두 번 누름). */
-export async function takeOffer(token: string, install: string, externalId: string, yes: boolean): Promise<{ state: "none" | "answered" } | { state: "ok"; member: string }> {
-  const x = (await rows(`UPDATE org_messenger_link SET used_at = now(), member_id = CASE WHEN $4 THEN offer_member END WHERE token_hash = $1 AND installation_id = $2 AND external_id = $3 AND offer_member IS NOT NULL AND used_at IS NULL AND expires_at > now() RETURNING offer_member`,
-    [hashOf(token), install, externalId, yes]))[0];
-  if (x) return { state: "ok", member: String(x.offer_member) };
-  return { state: (await rows(`SELECT 1 FROM org_messenger_link WHERE token_hash = $1 AND external_id = $2 AND offer_member IS NOT NULL AND used_at IS NOT NULL`, [hashOf(token), externalId])).length ? "answered" : "none" };
+/** 맞은 번호를 닫는다 — 이은 뒤에(또는 이을 수 없다고 정해진 뒤에) 부른다. */
+export async function finishCode(id: string, member: string): Promise<void> {
+  await itemsPool.query(`UPDATE org_messenger_link SET used_at = now(), member_id = $2 WHERE id = $1 AND used_at IS NULL`, [id, member]);
 }

@@ -14,6 +14,7 @@
 //  L10 번호를 보낸 뒤            → 되묻기는 늘 확인만(confirm:false) · 되묻다 한 번 실패해도 이어 묻는다 · 이어지면 화면이 바뀌고 더 묻지 않는다
 //  L11 번호가 끝났다             → 끝난 링크라고 말하고 번호를 걷는다
 //  L12 셸 없이 여는 판정         → 이 화면의 주소만 · 글의 꼴이 다르면 빈 글(끝난 링크로 보인다)
+//  L14 번호를 받아 둔 링크를 다시 열었다 → 번호는 다시 오지 않으므로 [새 번호 받기]를 준다(갇히지 않는다)
 //  L13 슬랙 주소                 → https 가 아니면 단추를 만들지 않는다
 // fail-first(2026-12-21): LINK_MUT=eager(열자마자 잇는다)이면 L1 이, LINK_MUT=keepurl(주소를 지우지 않는다)이면 L7 이 빨간불이었다.
 // 크롬이 없는 면에서는 조용히 건너뛴다(종료코드 0).
@@ -76,6 +77,7 @@ async function PAGE_MAIN() {
     v.host.querySelector("button").click(); await sleep(60); R.l9 = v.see(); await sleep(2100); R.l10a = v.see(); await sleep(2100); R.l10b = v.see(); await sleep(2100); R.l10c = v.see(); await sleep(4500); R.l10d = v.see(); }
   { let n = 0; const v = await scene((b) => (b.confirm ? { ...two, chat_url: "javascript:alert(1)", status: "code", code: "111222", message: "보내 주세요" } : n++ === 0 ? { ...two, status: "ready", message: "" } : { status: "expired", messenger_name: null, message: "시간이 지났어요" }), T);
     v.host.querySelector("button").click(); await sleep(60); R.l13 = v.see(); await sleep(2100); R.l11 = v.see(); }
+  { const v = await scene((b) => (b.confirm ? { ...two, status: "code", code: "333444", message: "보내 주세요" } : { ...two, status: "code", message: "기다린다" }), T); R.l14 = v.see(); v.host.querySelector("button").click(); await sleep(60); R.l14b = v.see(); }
   R.l12 = ["#/messenger-link/" + T, "#/messenger-link/" + T + "?x=1", "#/messenger-link", "#/messenger-link/짧다", "#/messenger-linkx/" + T, "#/", "", "#/s/messenger-link"].map((h) => ML.linkTokenOf(h)).map((x) => (x === T ? "T" : x));
   document.getElementById("out").textContent = JSON.stringify(R) + "ENDRESULT";
 }
@@ -103,6 +105,7 @@ check(R.l9.text.includes("048 213") && J(R.l9.buttons) === J(["번호 복사"]) 
 check(R.l10a.text.includes("048 213") && R.l10b.text.includes("048 213") && R.l10c.title === "계정을 연결했어요" && J(conf(R.l10c)) === J([false, true, false, false, false]) && R.l10d.calls.length === R.l10c.calls.length, "L10 이어질 때까지 확인만 되묻고, 이어지면 멈춘다", [R.l10a, R.l10b, R.l10c, R.l10d]);
 check(R.l11.title === "쓸 수 없는 링크예요" && !R.l11.text.includes("111 222"), "L11 번호가 끝나면 걷는다", R.l11);
 check(J(R.l12) === J(["T", "T", "", "", null, null, null, null]), "L12 이 화면의 주소만 셸 없이 연다", R.l12);
+check(J(R.l14.buttons) === J(["새 번호 받기"]) && J(conf(R.l14)) === "[false]" && R.l14b.text.includes("333 444"), "L14 번호를 받아 둔 링크를 다시 열면 새 번호를 받는다", [R.l14, R.l14b]);
 check(R.l13.links.length === 0 && R.l13.text.includes("111 222"), "L13 https 가 아닌 주소로는 단추를 만들지 않는다", R.l13);
 console.log(`\n${fail ? "✗" : "✓"} 슬랙 계정 연결 화면 — 실패 ${fail}`);
 process.exit(fail ? 1 : 0);
