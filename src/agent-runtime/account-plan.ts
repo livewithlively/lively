@@ -38,6 +38,12 @@ export const NO_SURFACE = no("executor_off", "이 워크스페이스에는 에�
 export const refused = (r: Refusal): ExecutionAvailability => no(r.code, r.message, r.fix, r.until);
 
 export type AccountTrouble = { kind: "limit"; until: number } | { kind: "login" };
+/** 실행이 끝났다 → 그 계정에 적을 막힘. 잘 돌았으면 null(적힌 막힘을 지운다), 계정 탓이 아닌 실패면 undefined(아무것도 적지 않는다). */
+export function blockFrom(o: { ok: boolean; text: string | null | undefined }, atMs: number): { limitedUntil: number | null; refusedAt: number | null } | null | undefined {
+  if (o.ok) return null;
+  const t = troubleOf(o.text, atMs);
+  return t ? { limitedUntil: t.kind === "limit" ? t.until : null, refusedAt: t.kind === "login" ? atMs : null } : undefined;
+}
 /** 크레딧이 떨어진 공용 키 — 언제 채워질지 모르니 한 시간마다 한 번 해 본다. */
 const CREDIT_RETRY_MS = 60 * 60_000;
 /** 실패 글에서 계정 때문에 난 실패를 읽는다. 계정 탓이 아니면 null. */

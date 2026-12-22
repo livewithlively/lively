@@ -58,6 +58,20 @@ async function assertSharedSeatJobAllowed(job: Pick<AgentJobRow, "app_id" | "acc
 }
 
 let cached: AgentJobDeps | null = null;
+/**
+ * 빌린 계정으로 도는 앱 작업을 아직 돌려도 되나(#6745) — 앱 폴더에서 도는 앱 작업이고, 보낸 사람이 활성 구성원으로 그 앱을 쓸 수 있고, 그 계정이 보낸 사람의 것이거나 아직 워크스페이스 계정인가.
+ *  «안 된다» 는 HttpError 로 던진다 — 배차 직전이면 그 작업의 끝, 도는 중이면 감시가 멈춘다.
+ */
+async function assertLentJobAllowed(job: Pick<AgentJobRow, "app_id" | "account_member" | "requester" | "project_id" | "cwd">): Promise<void> {
+  const [{ memberFactsOf }, { livePicker }, { getMember }, { appFolderCwd }] = await Promise.all([import("../ai-runs/live.js"), import("../ai-accounts/live.js"), import("../org/store/members.js"), import("./plan.js")]);
+  if (!job.app_id || !job.account_member || job.project_id != null || job.cwd !== appFolderCwd(job.app_id)) throw new HttpError(409, "빌린 AI 계정으로는 앱 폴더에서 도는 앱의 작업만 돕니다");
+  if (!(await memberFactsOf(job.requester)).active) throw new HttpError(409, `보낸 사람(${job.requester})이 이 워크스페이스의 활성 구성원이 아닙니다`);
+  const ok = await livePicker({ dailyLimitUntil: async () => null }).entitled({ kind: "login", provider: "anthropic", id: job.account_member }, { asker: { kind: "person", memberId: job.requester }, agentKey: null, provider: "anthropic" });
+  if (!ok) throw new HttpError(409, "이 일에 쓰던 AI 계정의 승격이 해제돼 멈췄어요.");
+  const r = await getMember(job.requester);
+  await assertAppUsableFor({ userId: job.requester, scopes: Array.isArray(r?.scopes) ? r!.scopes : [] } as LivelyUser, job.app_id);
+}
+
 /** 이 프로세스가 판의 말을 듣기 시작한 시각 — 재기동 직후의 무응답 판정 보류 기준(plan.sweepDecision listeningSince). */
 /** #5827 1단계 — 그 작업에 박힌 에이전트의 구성원(없거나 · 에이전트 작업이 아니거나 · 칸이 아직 없으면 null). */
 async function agentJobMember(job: { id: number }): Promise<string | null> {
@@ -144,6 +158,8 @@ export async function liveAgentJobDeps(): Promise<AgentJobDeps> {
         if (!am || am.state !== "active") throw new HttpError(409, `에이전트 구성원(${agentMember})이 활성이 아닙니다 — 에이전트가 멈췄거나 물러났습니다`);
         return;
       }
+      //  #6745 앱의 AI 실행이 빌린 계정 — 계정 주인이 아니라 보낸 사람의 일이다. 자리에 구성원의 홈이 없으므로 아래의 판정(실행 계정 = 자리의 구성원)을 타지 않는다.
+      if (job.homeless && job.account_kind === "subscription") return assertLentJobAllowed(job);
       const seat = jobSeatMember(job);
       const m = seat ? await getMember(seat) : null;
       if (!m || m.state !== "active") throw new HttpError(409, `실행 계정(${seat ?? "?"})이 활성 구성원이 아닙니다`);
@@ -166,11 +182,13 @@ export async function liveAgentJobDeps(): Promise<AgentJobDeps> {
       const bridge = await import("../agent-runtime/job-bridge.js");
       const seg = await bridge.segmentOfJob(job.id);
       //  #6745 — 에이전트의 일은 정한 차례로 고른 계정의 접근 토큰만 빌린다. 띄우기 직전에 그 계정을 아직 써도 되는지, 그 컴퓨터로 보내도 되는지 다시 본다.
-      if (seg && job.account_kind === "subscription" && job.account_member) {
+      //   앱의 AI 실행이 빌린 계정도 같다(홈 없는 작업 — 보낸 사람의 홈에서 도는 구독 작업은 그 홈의 로그인을 쓴다).
+      if ((seg || job.homeless) && job.account_kind === "subscription" && job.account_member) {
         const agent = await store.agentJobRecordAgent(job.id), node = await store.agentJobNode(job.id);
-        if (!agent || !job.homeless) throw new HttpError(403, "이 계정은 에이전트의 작업에만 쓸 수 있습니다");
-        await bridge.assertAccountStillAllowed(job, agent, await (await import("../agent-runtime/live.js")).agentAccounts());
-        const why = node ? await (await nodeLaunchDeps()).refusal(job, node, agent) : null;
+        if (seg && (!agent || !job.homeless)) throw new HttpError(403, "이 계정은 에이전트의 작업에만 쓸 수 있습니다");
+        if (agent) await bridge.assertAccountStillAllowed(job, agent, await (await import("../agent-runtime/live.js")).agentAccounts());
+        else await assertLentJobAllowed(job);
+        const why = node ? await (await nodeLaunchDeps()).refusal(job, node, agent ?? "") : null;
         if (why) throw new HttpError(403, why);
         const [{ logins, needMsOf }, { providerOfHarness }] = await Promise.all([import("../ai-accounts/logins.js"), import("../ai-accounts/choose.js")]);
         const provider = providerOfHarness(job.harness), lease = await logins.lease({ kind: "login", provider, id: job.account_member }, needMsOf(provider, job.timeout_sec));
@@ -178,10 +196,6 @@ export async function liveAgentJobDeps(): Promise<AgentJobDeps> {
         return provider === "openai" ? bridge.codexScheduleEnv(lease.env.CODEX_AUTH_JSON, job.timeout_sec) : bridge.leasedEnv(job.account_member, async () => lease.env.CLAUDE_CODE_OAUTH_TOKEN ?? null);
       }
       if (job.harness === "codex") throw new HttpError(403, "ChatGPT 는 에이전트의 작업에만 쓸 수 있습니다");
-      if (job.homeless && job.account_kind === "subscription" && job.account_member) {
-        const { sandboxLeaseFor } = await import("../node/sandbox-credentials.js");
-        return bridge.leasedEnv(job.account_member, async (m) => (await sandboxLeaseFor({ requester: m, harness: "claude" }))?.CLAUDE_CODE_OAUTH_TOKEN ?? null);
-      }
       if (seg) return bridge.conversationProxyEnv(seg.segmentId, at);
       const ai = await import("../ai-runs/live.js"); return (await import("../ai-runs/service.js")).bootEnvForJob(job, await ai.liveAiRunDeps(), at);
     },

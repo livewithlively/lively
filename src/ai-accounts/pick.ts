@@ -38,6 +38,7 @@ export interface PickAsk {
   provider: Provider;
   scheduleBy?: string | null;
   place?: Ask["place"];
+  usable?: Ask["usable"];
   /** 이 실행에서 이미 실패한 계정(accountId). */
   tried?: readonly string[];
 }
@@ -104,7 +105,7 @@ export function createPicker(d: PickDeps): AccountPicker {
     return { present: now === null ? null : true, changed: now !== null && now !== c.ref, ...block };
   }
 
-  const askOf = (q: PickAsk, keys: boolean): Ask => ({ asker: q.asker, provider: q.provider, keys, scheduleBy: q.scheduleBy ?? null, place: q.place ?? null });
+  const askOf = (q: PickAsk, keys: boolean): Ask => ({ asker: q.asker, provider: q.provider, keys, scheduleBy: q.scheduleBy ?? null, place: q.place ?? null, ...(q.usable ? { usable: q.usable } : {}) });
   return {
     pools, state,
     async pick(q) {

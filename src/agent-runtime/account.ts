@@ -9,7 +9,7 @@ import { accountId, sameLogin, troubleNow, type Account, type Ask, type Candidat
 import type { AccountNote, AccountPicker, PickAsk } from "../ai-accounts/pick.js";
 import * as store from "../ai-accounts/store.js";
 import type { AccountRef, AgentAccountEntry, AgentAccountPort, AgentAccountView, ExecutionAvailability, Requester, RunAccountRef } from "./contract.js";
-import { aiAccountOf, askerOf, NO_SURFACE, READY, refused, runRefOf, troubleOf, UNSURE } from "./account-plan.js";
+import { aiAccountOf, askerOf, blockFrom, NO_SURFACE, READY, refused, runRefOf, UNSURE } from "./account-plan.js";
 
 export interface AccountDeps {
   picker: AccountPicker;
@@ -142,9 +142,8 @@ export function createAccounts(d: AccountDeps): AgentAccounts {
       return (await d.picker.entitled(aiAccountOf(x.account), { ...ask, provider: x.account.provider })) ? null : "이 일에 쓰던 AI 계정의 할당이나 승격이 해제돼 멈췄어요.";
     },
     async note(account, o) {
-      const t = o.ok ? null : troubleOf(o.text, d.now());
-      if (!o.ok && !t) return;
-      await store.setBlock(aiAccountOf(account), t ? { limitedUntil: t.kind === "limit" ? t.until : null, refusedAt: t.kind === "login" ? d.now() : null } : null);
+      const b = blockFrom(o, d.now());
+      if (b !== undefined) await store.setBlock(aiAccountOf(account), b);
     },
     async dropOwner(memberId, actor) {
       const old = await q(itemsPool, `SELECT agent_key FROM org_agent_account WHERE account->>'memberId'=$1`, [memberId]).catch((e) => { if (store.missingTable(e)) return []; throw e; });

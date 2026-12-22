@@ -46,6 +46,8 @@ export interface Ask {
   scheduleBy?: string | null;
   /** 사람의 컴퓨터(노드)에서 도는 일이면 그 컴퓨터의 주인. 토큰은 그 컴퓨터의 주인이 볼 수 있어, 주인이 있는 로그인은 그 사람의 컴퓨터로만 보낸다. */
   place?: { owner: string | null; ownerIsAdmin: boolean } | null;
+  /** 그 밖에 이 실행이 도는 자리에서 쓸 수 있는 계정만 남긴다(앱의 AI 실행 — ai-runs/account). */
+  usable?: (x: Listed) => boolean;
 }
 export interface Candidate { account: Account; why: Why; owner: string | null; ref: string | null }
 
@@ -65,7 +67,7 @@ export function candidates(p: Pools, a: Ask): Candidate[] {
   return out;
 }
 /** 그 컴퓨터로 보내도 되는 계정인가. API 키는 중계를 지나 키가 나가지 않는다. 주인이 없는 워크스페이스 로그인은 관리자의 컴퓨터로만 보낸다. */
-const sendable = (x: Listed, a: Ask): boolean => !a.place || x.kind === "key" || (x.owner ? x.owner === a.place.owner : a.place.ownerIsAdmin);
+const sendable = (x: Listed, a: Ask): boolean => (!a.place || x.kind === "key" || (x.owner ? x.owner === a.place.owner : a.place.ownerIsAdmin)) && (!a.usable || a.usable(x));
 /** 예전 방식의 지정 — 주인이 직접 시킨 일은 «요청자의 계정» 으로 이미 앞에 있다. 여기서 남는 것은 주인이 만든 정기 업무뿐이다. */
 const inScope = (x: Assigned, a: Ask): boolean => !x.only || (x.only.ownSchedules && a.asker.kind === "none" && !!a.scheduleBy && a.scheduleBy === x.only.owner);
 
@@ -120,6 +122,10 @@ export function refusalOf(p: Pools, a: Ask, passed: readonly Passed[]): Refusal 
     ? { who: "account_owner", text: `환경설정의 AI 계정에서 ${brand}에 로그인하면 바로 쓸 수 있어요.` }
     : { who: "admin", text: "이 에이전트에 계정을 할당하거나, 관리자가 워크스페이스 계정을 등록하면 돌 수 있어요." };
   const no = (code: Refusal["code"], message: string, fix: Refusal["fix"] = null, until: number | null = null): Refusal => ({ code, message, fix, until });
+  //  자리 때문에 빠진 계정이 있으면 그것부터 말한다 — 남은 후보가 모두 로그인한 적 없는 것일 때도(로그인하면 되는 것은 fix 가 말한다).
+  if (a.usable && passed.every((x) => x.code === "none") && candidates(p, { ...a, usable: undefined }).some((c) => !passed.some((x) => sameLogin(x.account, c.account)))) {
+    return no("use_not_allowed", "이 실행이 도는 자리에서 쓸 수 있는 AI 계정이 없어요. 프로젝트 폴더에서 도는 실행에는 본인의 로그인과 API 키만 써요.", connect);
+  }
   if (!passed.length) {
     if (a.asker.kind === "outsider") return no("use_not_allowed", "구성원이 아닌 분의 요청을 처리할 계정이 없어요.", { who: "admin", text: "관리자가 워크스페이스 API 키를 등록하고 사용을 켜야 합니다." });
     if (a.place && candidates(p, { ...a, place: null }).length) return no("use_not_allowed", "이 에이전트가 도는 컴퓨터에서 쓸 수 있는 AI 계정이 없어요. 개인 계정은 그 주인의 컴퓨터에서만 써요.", { who: "admin", text: "에이전트 설정에서 도는 컴퓨터를 바꾸거나, 그 컴퓨터 주인의 계정을 할당해 주세요." });
