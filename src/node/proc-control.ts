@@ -8,8 +8,10 @@ import { readProcTable, type ProcEntry } from "../sessions/session-rss.js";
 
 const run=promisify(execFile);
 const pause=(ms:number)=>new Promise<void>(r=>setTimeout(r,ms));
-/** 번호는 다시 쓰인다. 시작 시각이 같을 때만 같은 프로세스로 본다. */
-export interface ProcRef { pid:number; born:string|null }
+/** 번호는 다시 쓰인다. 시작 시각이 같을 때만 같은 프로세스로 본다. mux는 그 판이 도는 tmux 서버('소켓,서버 번호' — 판 안의 TMUX 값 앞부분)다. */
+export interface ProcRef { pid:number; born:string|null; mux?:string }
+export const procRef=async(pid:number,mux?:string):Promise<ProcRef>=>({pid,born:await procBorn(pid),...(mux?{mux}:{})});
+const muxOf=(env:readonly string[])=>/^TMUX=(.+,\d+),\d*$/.exec(env.find(x=>x.startsWith("TMUX="))??"")?.[1];
 
 export async function procBorn(pid:number):Promise<string|null> {
   if (process.platform==="win32") {
@@ -48,19 +50,15 @@ export function descendants(procs:ReadonlyMap<number,{ppid:number}>,roots:readon
 }
 
 // 부모와 떨어진 작업(nohup, setsid)은 환경에 남은 세션 번호로 찾는다. tmux 서버와 우리 프로세스, 그 조상은 넣지 않는다.
-async function marked(session:string,procs:ReadonlyMap<number,Pick<ProcEntry,"ppid"|"name">>):Promise<number[]> {
-  const mark="LIVELY_SESSION_ID="+session;
+// 옮긴 세션은 번호가 같다. 중앙과 노드가 한 컴퓨터에 있으면 새 자리의 프로세스도 같은 번호를 가지므로, 같은 tmux 서버의 것만 이 판의 것으로 본다.
+async function marked(session:string,procs:ReadonlyMap<number,Pick<ProcEntry,"ppid"|"name">>,mux:string|undefined):Promise<number[]> {
+  const mark="LIVELY_SESSION_ID="+session, ours=(env:readonly string[])=>env.includes(mark) && (!mux || muxOf(env)===mux);
   const found:number[]=[];
   if (process.platform==="linux") {
-    for (const pid of procs.keys()) {
-      const env=await fsp.readFile(`/proc/${pid}/environ`,"latin1").catch(()=>"");
-      if (env.split("\0").includes(mark)) found.push(pid);
-    }
+    for (const pid of procs.keys()) if (ours((await fsp.readFile(`/proc/${pid}/environ`,"latin1").catch(()=>"")).split("\0"))) found.push(pid);
   } else if (process.platform==="darwin") {
     const {stdout}=await run("ps",["eww","-axo","pid=,command="],{maxBuffer:64<<20,timeout:10_000}).catch(()=>({stdout:""}));
-    for (const line of stdout.split("\n")) {
-      if (new RegExp(`(?:^| )${mark}(?: |$)`).test(line)) found.push(Number.parseInt(line,10));
-    }
+    for (const line of stdout.split("\n")) if (line.includes(mark) && ours(line.trim().split(" "))) found.push(Number.parseInt(line,10));
   }
   const spare=new Set<number>();
   for (let pid=process.pid;pid>1 && !spare.has(pid);pid=procs.get(pid)?.ppid??0) spare.add(pid);
@@ -72,7 +70,7 @@ export async function sessionProcs(session:string,roots:readonly ProcRef[]):Prom
   const live:number[]=[];
   for (const r of roots) if (pidAlive(r.pid) && await sameProcess(r.pid,r.born??undefined,procBorn)) live.push(r.pid);
   const procs=await table();
-  return [...new Set([...descendants(procs,live),...descendants(procs,await marked(session,procs))])];
+  return [...new Set([...descendants(procs,live),...descendants(procs,await marked(session,procs,roots.find(r=>r.mux)?.mux))])];
 }
 
 const signal=(pid:number,name:NodeJS.Signals)=>{ try { process.kill(pid,name); return true; } catch { return false; } };

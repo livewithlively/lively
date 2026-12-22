@@ -8,7 +8,7 @@ import type { CreateInput, SessionInfo } from "../terminal/catalog.js";
 import { LEASE_MS } from "../agent-runtime/lease-terms.js";
 import { measureTransferFile } from "../agent-runtime/file-digest.js";
 import { blankRecord, execDir, listRecords, withRecord, writeRecord, type ExecRecord } from "./exec-record.js";
-import { freezeSession, killSessionProcs, procBorn, sessionProcs, thawSession, type ProcRef } from "./proc-control.js";
+import { freezeSession, killSessionProcs, procRef, sessionProcs, thawSession, type ProcRef } from "./proc-control.js";
 
 export interface SeatHost {
   now():number;
@@ -20,6 +20,8 @@ export interface SeatHost {
   input(session:string,on:boolean):Promise<void>;
   /** 판의 뿌리 프로세스. null이면 tmux를 보지 못했다(없다는 뜻이 아니다). */
   panes(session:string):Promise<number[]|null>;
+  /** 판이 도는 tmux 서버. 같은 번호의 세션이 다른 서버에 있어도 섞지 않는다. */
+  mux():Promise<string|undefined>;
   /** 끝났다는 확답만 true. */
   gone(session:string):Promise<boolean>;
   close(user:LivelyUser,session:string):Promise<void>;
@@ -41,8 +43,8 @@ const str=(v:unknown)=>typeof v==="string"?v:"";
 const inside=(root:string,file:string)=>{ const r=path.relative(root,file); return !!r && !r.startsWith("..") && !path.isAbsolute(r); };
 
 async function rootsOf(h:SeatHost,session:string):Promise<ProcRef[]|null> {
-  const pids=await h.panes(session);
-  return pids && Promise.all(pids.map(async pid=>({pid,born:await procBorn(pid)})));
+  const [pids,mux]=await Promise.all([h.panes(session),h.mux()]);
+  return pids && Promise.all(pids.map(p=>procRef(p,mux)));
 }
 
 export interface SideFile { name:string; size:number; sha256:string }

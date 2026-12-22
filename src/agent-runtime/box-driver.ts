@@ -42,6 +42,8 @@ export interface BoxDeps {
   filesUrl(place:Location):Promise<string>;
   /** 그 판에 든 저장소를 새 자리에서 받을 이름과 자격. */
   repos(run:string,digest:string,owner:string,place:Location):Promise<Record<string,unknown>>;
+  /** 받는 쪽이 스스로 가져올 수 있는 저장소 주소. 여기 없는 저장소는 역사를 통째로 담는다. */
+  origins():Promise<string[]>;
   /** 새 자리에서 입력함을 비운다. */
   deliver(session:string,place:Location):void;
   sleep?(ms:number):Promise<void>;
@@ -140,7 +142,7 @@ export function boxDriver(d:BoxDeps) {
       if (side.length) await attachSide(a,null,NO_FILES,side);
       return NO_FILES;
     }
-    const r=await files(seat,a.place,{action:"push",...root,...ref(a),cwd:row.subpath},await issueTicket(a,"push"));
+    const r=await files(seat,a.place,{action:"push",...root,...ref(a),cwd:row.subpath,origins:await d.origins()},await issueTicket(a,"push"));
     if (r.ok!==true) throw new Hold("files",{code:r.code,...(r.conflicts?{conflicts:r.conflicts}:{})});
     await attachSide(a,String(r.digest),String(r.digest),side);
     return String(r.digest);

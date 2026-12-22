@@ -307,8 +307,8 @@ test("윈도우나 맥에서 만들 수 없거나 한 파일로 합쳐지는 이
   }
   // 이미 커밋된 이름은 이쪽이 정할 수 없다. 그것 때문에 저장소 전체를 못 담으면 안 된다.
   await git(r,...exact,"--add","--cacheinfo","100644,"+id+",aux.c"); await git(r,"commit","-qm","윈도우에서 못 쓰는 이름");
-  await put(r,{"aux.c":"a\n"});
-  await w.pack(a);
+  await put(r,{"aux.c":"고침\n"});
+  assert.notEqual((await w.pack(a)).manifest.repos[0].work,await rev(r,"HEAD^{tree}"));
 });
 
 test("읽는 사이 바뀐 파일은 판으로 인정하지 않는다",async t=>{
@@ -326,15 +326,14 @@ test("읽는 사이 바뀐 파일은 판으로 인정하지 않는다",async t=>
       return got;
     };
   },()=>w.pack(a)),code("changed-while-reading"));
-  let edited=0, moved=0;
-  await assert.rejects(tapped((op,args)=>{
-    if (op==="spawn" && !edited && args[1].includes("--add") && args[2].cwd===r) { edited++; writeFileSync(join(r,"new.txt"),"5678"); }
-  },()=>w.pack(a)),code("changed-while-reading"));
-  // 담는 사이 커밋이 바뀌면 옛 커밋과 새 색인이 섞인다.
-  await assert.rejects(tapped((op,args)=>{
-    if (op==="spawn" && !moved && args[1].includes("write-tree") && args[2].cwd===r) { moved++; cp.execFileSync("git",["commit","-q","--allow-empty","-m","그 사이"],{cwd:r}); }
-  },()=>w.pack(a)),code("changed-while-reading"));
-  assert.deepEqual([forged,edited,moved],[1,1,1]);
+  assert.equal(forged,1);
+  // 담는 사이 파일, 색인, 커밋 가운데 하나만 바뀌어도 서로 다른 시점이 섞인다.
+  const next=(await git(r,"commit-tree","-m","그 사이","-p","HEAD","HEAD^{tree}")).trim();
+  for (const [why,change] of [["파일",()=>writeFileSync(join(r,"new.txt"),"5678")],["색인",()=>cp.execFileSync("git",["update-index","--assume-unchanged","b.txt"],{cwd:r})],["커밋",()=>cp.execFileSync("git",["update-ref","HEAD",next],{cwd:r})]] as const) {
+    let done=0;
+    await assert.rejects(tapped((op,args)=>{ if (op==="spawn" && !done && args[1].includes("--add") && args[2].cwd===r) { done++; change(); } },()=>w.pack(a)),code("changed-while-reading"),why);
+    assert.equal(done,1);
+  }
 });
 
 test("스테이지한 직후 같은 크기로 다시 고친 파일도 놓치지 않는다",async t=>{
@@ -434,8 +433,8 @@ test("다른 저장소를 가리키게 고친 .git은 따라가지 않는다",as
 });
 
 test("캐시가 있으면 바뀐 파일만 다시 읽는다",async t=>{
-  const w=await world(t), a=await w.machine("a"), cache:HashCache=new Map();
-  await put(a.root,Object.fromEntries(Array.from({length:40},(_,i)=>["d"+i%4+"/f"+i,"내용"+i])));
+  const w=await world(t), a=await w.machine("a"), cache:HashCache=new Map(), file=join(a.root,"d1/f1");
+  await put(a.root,Object.fromEntries(Array.from({length:40},(_,i)=>["d"+i%4+"/f"+i,"내용"+i]))); await utimes(file,1000,1000);
   let opened:string[]=[];
   const count=()=>{ opened=[]; return tapped((op,[path])=>{ if (op==="open" && String(path).startsWith(a.root)) opened.push(path); },()=>packWorkspace(a.root,{tmp:a.tmp,cache})); };
   const one=await count();
@@ -443,8 +442,7 @@ test("캐시가 있으면 바뀐 파일만 다시 읽는다",async t=>{
   const two=await count();
   assert.deepEqual([opened,two.manifest],[[],one.manifest]);
   // 크기와 수정 시각이 같아도 다시 쓴 파일은 다시 읽는다.
-  const file=join(a.root,"d1/f1"), st=await lstat(file);
-  await writeFile(file,"내용9"); await utimes(file,st.atime,st.mtime); await unlink(join(a.root,"d2/f2"));
+  await writeFile(file,"내용9"); await utimes(file,1000,1000); await unlink(join(a.root,"d2/f2"));
   const three=await count();
   assert.deepEqual(opened,[file]);
   assert.equal(three.manifest.files.find(f=>f.path==="d1/f1")?.sha256,sha("내용9"));
@@ -848,8 +846,8 @@ test("처음 쓰는 자리이거나 이쪽 기록이 없고 깨져 있어도 된
   const p=await w.pack(a); await w.move(p,b);
   assert.deepEqual(await view(join(b.root,"repo")),await view(r));
   const file=".lively/workspace-pack.json", cacheFile=join(a.dir,"hash.json");
-  for (const [text,from,to] of [["{ 깨짐",c,d],["null",c,d],["[]",c,d],["5",c,d],["{\"exec\":5,\"repos\":\"x\",\"pending\":7}",c,d],
-    ["{\"exec\":[null,1,[2]],\"repos\":[null,{\"path\":\"repo\"},{\"path\":\"repo\",\"raw\":[null,[1]],\"modes\":[3]}],\"pending\":{\"digests\":[null],\"files\":[null],\"repos\":[null,{}]}}",a,b]] as const) {
+  for (const [text,from,to] of [["{ 깨짐",c,d],["null",c,d],["[]",c,d],["5",c,d],["{\"exec\":5,\"repos\":\"x\",\"pending\":7}",c,d],["{\"exec\":[null,1,[2]]}",c,d],
+    ["{\"pending\":{\"digests\":[null],\"files\":[null,[1]],\"dirs\":[null],\"repos\":[null,{},{\"path\":\"repo\"}]}}",c,d],["{\"repos\":[null,{\"path\":\"repo\"},{\"path\":\"repo\",\"raw\":[null,[1]],\"modes\":[3]}]}",a,b]] as const) {
     await put(from.root,{[file]:text}); await put(to.root,{[file]:text}); await writeFile(cacheFile,text);
     const q=await w.pack(from), got=await runPackJob({op:"digest",root:from.root,tmp:from.tmp,cacheFile});
     assert.deepEqual([got.ok,got.digest],[true,q.manifest.digest],text);

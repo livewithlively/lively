@@ -10,7 +10,7 @@ import { locateTranscript } from "../terminal/harness-io/locate.js";
 import { findCodexRolloutAt, forkHomes } from "../terminal/session-fork-copy.js";
 import { forkCopyDest } from "../terminal/session-fork.js";
 import { SEAT_ARGV0 } from "../terminal/catalog.js";
-import { listSessionPanePids, sessionGoneOnNode, tmuxQuiet } from "../terminal/tmux-exec.js";
+import { listSessionPanePids, muxServer, sessionGoneOnNode, tmuxQuiet } from "../terminal/tmux-exec.js";
 import { removeSessionTokens } from "../terminal/session-token-file.js";
 import { ensureGuard } from "./lease-guard.js";
 import { readProcTable, sessionJobDetails } from "../sessions/session-rss.js";
@@ -33,6 +33,7 @@ export const nodeSeatHost:SeatHost={
     if (seen.ok) return seen.panes.get(session)??[];
     return await sessionGoneOnNode(session).catch(()=>false) ? [] : null;
   },
+  mux:muxServer,
   gone:session=>sessionGoneOnNode(session),
   async close(user,session) {
     await killSession(user,session);

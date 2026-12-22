@@ -12,9 +12,9 @@ import { ensureMemberOsUser, resolveRootPath } from "../terminal/profiles.js";
 import { findCodexRolloutAt, forkHomes, writeForkCopy } from "../terminal/session-fork-copy.js";
 import { forkCopyDest } from "../terminal/session-fork.js";
 import { memberNodeJson } from "../terminal/terminal-member-fs.js";
-import { listSessionPanePids, sessionDir, sessionGoneVerdict, tmuxQuiet } from "../terminal/tmux-exec.js";
+import { listSessionPanePids, muxServer, sessionDir, sessionGoneVerdict, tmuxQuiet } from "../terminal/tmux-exec.js";
 import { liveJobVerdicts } from "../sessions/session-reaper.js";
-import { killSessionProcs, procBorn, sessionProcs } from "../node/proc-control.js";
+import { killSessionProcs, procRef, sessionProcs } from "../node/proc-control.js";
 import { sideDigest, sideFiles, type SideFile } from "../node/exec-seat.js";
 import { runPack } from "../node/workspace-jobs.js";
 import { sha256 } from "./transfer-artifacts.js";
@@ -47,6 +47,7 @@ export function centralSeat():SeatCall {
     if (size===null) throw Error("no-transcript");
     return tfs.read(file,size,r=>r.read(0,size));
   }
+  const rootsOf=async(session:string)=>{ const [{panes},mux]=await Promise.all([listSessionPanePids(),muxServer()]); return Promise.all((panes.get(session)??[]).map(p=>procRef(p,mux))); };
   const input=(session:string,on:boolean)=>tmuxQuiet(["select-pane",on?"-e":"-d","-t",session]);
 
   async function prepareTransfer(a:Args) {
@@ -85,8 +86,8 @@ export function centralSeat():SeatCall {
   async function stop(a:Args) {
     const session=str(a.session), user={userId:str(a.owner)} as LivelyUser;
     if (await sessionGoneVerdict(session)===true) return {state:"gone"};
-    const panes=(await listSessionPanePids()).panes.get(session)??[];
-    if (panes.length && !await osUserOf(str(a.owner))) await killSessionProcs(session,await Promise.all(panes.map(async pid=>({pid,born:await procBorn(pid)}))));
+    const roots=await rootsOf(session);
+    if (roots.length && !await osUserOf(str(a.owner))) await killSessionProcs(session,roots);
     if (await sessionGoneVerdict(session)!==true) await killSession(user,session,{preserveState:true}).catch(()=>undefined);
     const gone=await sessionGoneVerdict(session);
     return {state:gone===true?"gone":gone===false?"still":"unknown"};
@@ -142,9 +143,8 @@ export function centralSeat():SeatCall {
     if (gone!==false) return {state:gone?"gone":"unknown",at};
     const dir=await sessionDir(session).catch(()=>null);
     if (await osUserOf(str(a.owner))) return {state:"running",dir,at};
-    const panes=(await listSessionPanePids()).panes.get(session)??[];
-    const procs=await sessionProcs(session,await Promise.all(panes.map(async pid=>({pid,born:await procBorn(pid)}))));
-    return {state:"running",dir,harness:procs.length>panes.length,at};
+    const roots=await rootsOf(session);
+    return {state:"running",dir,harness:(await sessionProcs(session,roots)).length>roots.length,at};
   }
 
   return seatCall(async (op,args)=>{

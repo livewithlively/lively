@@ -103,6 +103,15 @@ test("감시는 에이전트 없이 따로 돌며 만료된 세션을 2초 안�
   assert.equal(await moving(s.lines),false);
 });
 
+test("같은 번호의 세션이 다른 tmux 서버에서 돌면 건드리지 않는다",posix,async t=>{
+  // 옮긴 세션은 번호가 같다. 중앙과 노드가 한 컴퓨터에 있을 때 옛 자리를 끝내면서 새 자리까지 끝내면 안 된다.
+  const id=session(), kids=["/a,1","/b,2"].map(m=>spawn(process.execPath,["-e","setInterval(()=>{},1e3)"],{stdio:"ignore",detached:true,env:{...process.env,LIVELY_SESSION_ID:id,TMUX:m+",0"}}));
+  t.after(()=>{ for (const k of kids) try { process.kill(-k.pid!,"SIGKILL"); } catch { /* 이미 끝났다 */ } });
+  await wait(200); const [a,b]=kids.map(k=>k.pid!), gone={pid:2**22-1,born:null,mux:"/a,1"}; // 판은 이미 닫히고 떨어진 작업만 남은 모양
+  assert.deepEqual(await sessionProcs(id,[gone]),[a]); assert.deepEqual((await sessionProcs(id,[{...gone,mux:undefined}])).sort(),[a,b].sort(),"어느 서버인지 모르면 번호만 본다");
+  assert.equal(await killSessionProcs(id,[gone]),true); assert.equal(pidAlive(b!),true);
+});
+
 test("감시가 뜨지 못하면 있다고 답하지 않고, 번호만 같은 다른 프로그램도 감시로 읽지 않는다",posix,async t=>{
   const dir=await mkdtemp(join(tmpdir(),"lease-none-")); t.after(()=>rm(dir,{recursive:true,force:true}));
   assert.equal(await ensureGuard(dir,"/usr/bin/false"),false);

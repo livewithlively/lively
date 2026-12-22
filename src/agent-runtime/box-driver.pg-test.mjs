@@ -97,7 +97,7 @@ async function world(o={}) {
     candidates:async a=>all.map(c=>({workspace:a.workspace,place:c.place,os:"linux",tools:[],harnesses:["claude"],online:c.online,isolated:c===central,availableCpus:8,availableMb:8192})),
     allowed:async(a,b)=>!deny.has(at(b.place).name),
     launch:async(row,to)=>({user:{userId:row.owner},input:{rootKey:row.root_key,subpath:row.subpath,preissued:{id:row.id}},invites:[]}),
-    hostProfile:async()=>undefined, repos:async()=>({}), filesUrl:async()=>"test:",
+    hostProfile:async()=>undefined, repos:async()=>({}), origins:async()=>[], filesUrl:async()=>"test:",
     arrived:async(m,row,dir)=>{ await sql("UPDATE org_session_state SET node_id=$2,dir=$3 WHERE id=$1",[row.id,m.to.place.id??null,dir]); },
     departed:()=>{}, deliver:(sid,p)=>delivered.push([sid,at(p).name]),
   });

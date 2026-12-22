@@ -823,8 +823,7 @@ export async function createSession(user: LivelyUser, input: CreateInput): Promi
           ? chatRuntimePaneArgv({ label: harness.label, bin: harness.bin || harness.key })
           //  #4695 T5 — 하네스 종료 규칙을 따르는 세션(매니지드 ∧ 사람 세션 ∧ claude·codex·agy)은 런처 ①②③(비정상 종료 처리)을 쓴다.
           //   그 밖(셀프호스트·위탁·앱·grok·opencode)은 종전 런처 그대로 — 셸로 떨어진다.
-          //  #6704 — 노드의 판은 멈췄다 이을 수 있는 모양으로 띄운다(seatArgv 머리말).
-          : (onNode() ? seatArgv : (x: string[]) => x)(harnessLaunchArgv(harness.key, cmd, process.platform, { stopRule: input.kind === "human" && tmuxInSessionContainer(tenantSlug()), resumeArgc }));
+          : harnessLaunchArgv(harness.key, cmd, process.platform, { stopRule: input.kind === "human" && tmuxInSessionContainer(tenantSlug()), resumeArgc });
   const invites = await validInvites(input.invites, ownerId(user));
   // 이름(#1808) — ① 사람이 준 이름 ② 없으면 **첫 지시**로 짓는다 ③ 그것도 없으면 id(= '아직 이름 없음' 표식. 근거는 아래 tmux(args) 뒤 주석).
   //  #2545 — 선언을 여기로 올렸다: 새 경로는 desired 행을 new-session **전**에 쓴다(생성 순서 역전). 값은 종전과 같다.
@@ -1118,7 +1117,8 @@ export async function createSession(user: LivelyUser, input: CreateInput): Promi
     // 대화 안내·설정 같은 공백/따옴표가 셸 문법이나 사용자의 zsh/PowerShell 명령으로 재해석되지 않게 한다.
     // #6137 — Windows 는 첫 칸을 바로 띄울 수 있는 절대 경로로 푼다. psmux 는 맨 이름을 풀 때 확장자 없는 파일
     //  (npm 이 `claude.cmd` 옆에 두는 sh 스크립트)을 먼저 집어 os error 193 으로 세션 생성이 실패했다(win-launch.ts 머리말).
-    const paneArgv = process.platform === "win32" ? resolveWinLaunchArgv(launch, process.env, winLaunchFs) : launch;
+    //  #6704 — 노드의 판은 멈췄다 이을 수 있는 모양으로 띄운다(catalog.seatArgv 머리말).
+    const paneArgv = process.platform === "win32" ? resolveWinLaunchArgv(launch, process.env, winLaunchFs) : onNode() ? seatArgv(launch) : launch;
     args.push(...paneLaunchArgv(paneArgv, process.platform));
   }
   // 웹터미널은 xterm.js 로 렌더된다 — pane TERM 을 xterm-256color 로 통일(색 일관성: 격리 세션은 box-spawn 이

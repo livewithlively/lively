@@ -19,7 +19,7 @@ async function work(a:Reply):Promise<Reply> {
   const top=str(a.subpath).replace(/^\/+|\/+$/g,""), cwd=str(a.cwd).replace(/^\/+|\/+$/g,"");
   const base={root,url:a.url,headers:a.headers,tmp:path.join(execDir(),"pack"),cacheFile:path.join(execDir(),"pack",str(a.session)+".json"),
     session:a.session,cwd:cwd.startsWith(top+"/") ? cwd.slice(top.length+1) : ""};
-  if (a.action==="push") return runPackJob({op:"push",...base});
+  if (a.action==="push") return runPackJob({op:"push",...base,origins:a.origins});
   // 새 컴퓨터에는 저장소의 원본이 없을 수 있다. 등록된 저장소만, 그 사람의 자격으로 받아 둔다.
   const repos:Record<string,string>={};
   for (const [at,r] of Object.entries((a.repos ?? {}) as Record<string,{name:string;inject?:RepoProvisionAuth}>)) {

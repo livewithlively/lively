@@ -803,7 +803,6 @@ export async function applyWorkspace(root:string,m:WorkspaceManifest,o:{
         if (b!==null) { conflicts.add(b); return null; }
       }
       const from=c ? null : await o.baseRepo(r), alone=!c && from===null;
-      if (alone && (r.needs.length || !r.bundle)) fail("missing-base",r.path);
       const repo=c?.repo??await openRepo(scratch,from===null ? await initRepo(join(scratch,hex()),r) : await realpath(from),r.path), born=r.head!==repo.zero;
 
       const ids=r.bundle || !born ? r.needs : [...r.needs,r.head];

@@ -21,6 +21,7 @@ import { centralSeat } from "./central-seat.js";
 import { seatCall } from "./execution-target.js";
 import { filesByDigest, TICKET_HEADER } from "./transfer-files.js";
 import { TRANSFER_FILES_PATH } from "./transfer-files-routes.js";
+import { plainOrigin } from "../node/workspace-pack.js";
 import { currentWorkspaceId } from "./ports.js";
 import type { Candidate, Location } from "./turn-transfer.js";
 
@@ -105,7 +106,7 @@ const deps:BoxDeps={
     forgetMintedTokens(place.id,session);
     departNodeSession(place.id,session);
   },
-  repos:repoSpecs,
+  repos:repoSpecs, origins:async()=>(await registered()).map(r=>r.url),
   // 노드는 바깥 주소로, 중앙은 같은 기계의 자기 주소로 받는다.
   async filesUrl(place) {
     if (place.kind==="central") return `http://127.0.0.1:${process.env.PORT||8080}`+TRANSFER_FILES_PATH;
@@ -150,14 +151,14 @@ export async function deliverQueued(session:string,place:Location):Promise<void>
 export async function repoSpecs(run:string,digest:string,owner:string,place:Location) {
   const v=await filesByDigest(run,digest), out:Record<string,unknown>={};
   if (!v?.manifest.repos.length) return out;
-  const known=(await q(itemsPool,"SELECT name,git_url FROM repo WHERE git_url IS NOT NULL")).map(r=>({name:String(r.name),url:plain(r.git_url)}));
+  const known=await registered();
   const kind=place.kind==="node" ? ((await getNode(place.id))?.kind==="worker" ? "worker" as const : "member" as const) : "member" as const;
   for (const r of v.manifest.repos) {
-    const hit=r.origin && known.find(k=>k.url===plain(r.origin!));
+    const hit=r.origin && known.find(k=>k.url===plainOrigin(r.origin!));
     if (hit) out[r.path]={name:hit.name,...(place.kind==="node"?{inject:await resolveRepoInject(hit.name,owner,kind)}:{})};
   }
   return out;
 }
-const plain=(url:string)=>String(url).trim().replace(/^git@([^:]+):/,"https://$1/").replace(/^(https?:\/\/)[^/@]*@/,"$1").replace(/\.git$/,"").replace(/\/+$/,"").toLowerCase();
+const registered=async()=>(await q(itemsPool,"SELECT name,git_url FROM repo WHERE git_url IS NOT NULL")).map(r=>({name:String(r.name),url:plainOrigin(String(r.git_url))}));
 
 export const boxes=boxDriver(deps);
