@@ -1051,6 +1051,16 @@ t("DR11 ★ 이 워크스페이스가 아닌 곳의 콜백 — 바로 실패(1�
     assert.equal(f(u), null, `아직 돌아오지 않은 화면에 판정을 내린다: ${u}`);
   }
 });
+t("(#6748) 매니지드 슬랙 — 계정 서버의 시작 주소도 평소 브라우저로 보낸다 · 돌아갈 워크스페이스가 그 서버의 하위일 때만", () => {
+  const allow = need().browserAuthorization;
+  const gw = "&gw=" + encodeURIComponent("https://ws.app.lvly.io");
+  for (const p of ["/oauth/slack/start", "/oauth/slack-agent/start"]) assert.equal(allow("slack", "https://app.lvly.io" + p + "?state=s" + gw + "&with_data=1"), true, p);
+  assert.equal(allow("slack", "https://qa.lvly.io/oauth/slack-agent/start?state=s&gw=https%3A%2F%2Fws.qa.lvly.io"), true, "시험 환경");
+  for (const [app, u] of [["notion", "https://app.lvly.io/oauth/slack/start?state=s" + gw], ["slack", "https://app.lvly.io/oauth/slack/start?gw=x" + gw],
+    ["slack", "https://app.lvly.io/oauth/slack/start?state=s"], ["slack", "https://evil.example/oauth/slack/start?state=s" + gw],
+    ["slack", "https://app.lvly.io/oauth/slack/callback?state=s" + gw], ["slack", "http://app.lvly.io/oauth/slack/start?state=s" + gw],
+    ["slack", "https://app.lvly.io/oauth/slack/start?state=s&code=c" + gw]]) assert.equal(allow(app, u), false, u);
+});
 t("기본 브라우저에는 해당 앱의 승인 시작 주소만 보낸다", () => {
   const allow = need().browserAuthorization;
   const page = "https://linear.app/oauth/authorize";
