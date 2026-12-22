@@ -549,14 +549,17 @@ func (n *node) escapes(from, to string) bool {
 	if strings.Count(to, "/") >= strings.Count(from, "/") {
 		return false
 	}
+	out := func(p string) bool {
+		t, err := n.f.root.Readlink(p)
+		t = filepath.ToSlash(t)
+		return err != nil || path.IsAbs(t) || !filepath.IsLocal(path.Join(path.Dir(to+strings.TrimPrefix(p, from)), t))
+	}
+	if fi, err := n.f.root.Lstat(from); err != nil || !fi.IsDir() {
+		return err == nil && fi.Mode()&fs.ModeSymlink != 0 && out(from)
+	}
 	bad := false
 	_ = fs.WalkDir(n.f.root.FS(), from, func(p string, d fs.DirEntry, err error) error {
-		if err != nil || d.Type()&fs.ModeSymlink == 0 {
-			return nil
-		}
-		t, err := n.f.root.Readlink(p)
-		at := path.Dir(to + strings.TrimPrefix(p, from))
-		if t = filepath.ToSlash(t); err != nil || path.IsAbs(t) || !filepath.IsLocal(path.Join(at, t)) {
+		if err == nil && d.Type()&fs.ModeSymlink != 0 && out(p) {
 			bad = true
 			return fs.SkipAll
 		}
