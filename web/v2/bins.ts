@@ -621,7 +621,7 @@ export function renderPast(host: HTMLElement, data: V2Data, hooks: BinHooks = {}
     });
   }
 
-  const needle = ui.q.trim().toLowerCase();
+  let needle = ui.q.trim().toLowerCase();
   const hay = (it: PastItem): string => `${it.name} ${projName(data, it.projectId ?? null)} ${it.id}`.toLowerCase();
   const visible = (): PastItem[] => selectPast(items, {
     dismissed: dism, scope: ui.scope, period: ui.period, now, newestFirst: ui.newestFirst,
@@ -701,6 +701,9 @@ export function renderPast(host: HTMLElement, data: V2Data, hooks: BinHooks = {}
   };
 
   const rowOf = (it: PastItem): HTMLElement => {
+    const actions = () => el('span', { class: 'acts' },
+      it.dismissed ? el('button', { class: 'btn-text', type: 'button', text: '홈 목록으로', title: '홈 목록에 다시 세웁니다', onclick: () => void restoreRows([it]) }) : null,
+      el('button', { class: 'btn-text danger', type: 'button', text: '휴지통으로', title: '휴지통으로 보냅니다 — 되돌릴 수 있어요', onclick: () => void trashRows([it]) }));
     const tr = el('tr', { class: (ui.focus === it.key ? 'focus' : '') + (it.dismissed ? ' dism' : '') },
       el('td', { class: 'c-cb' }, cb(ui.sel.has(it.key), it.name + ' 선택', (on) => { if (on) ui.sel.add(it.key); else ui.sel.delete(it.key); paintBar(); paintAside(); })),
       el('td', { class: 'c-name' }, sessIcon(),
@@ -709,12 +712,11 @@ export function renderPast(host: HTMLElement, data: V2Data, hooks: BinHooks = {}
       ...(ui.group ? [] : [el('td', { class: 'c-in' }, projIcon(!!it.projectId), el('span', { text: it.projectId ? projName(data, it.projectId) : NO_PROJECT_NAME }))]),   // #4233 — 세션 목록의 같은 열과 맞춘다
       el('td', { class: 'c-kind' }, dot(it.stateKey), el('span', { text: it.stateLabel || '지난 세션' })),
       el('td', { class: 'c-when' }, el('span', { class: 'm', text: whenMs(Number(it.lastSeen) || 0), title: it.lastSeen ? new Date(Number(it.lastSeen)).toLocaleString() : '' })),
-      el('td', { class: 'c-acts' }, el('span', { class: 'acts' },
-        it.dismissed ? el('button', { class: 'btn-text', type: 'button', text: '홈 목록으로', title: '홈 목록에 다시 세웁니다', onclick: () => void restoreRows([it]) }) : null,
-        el('button', { class: 'btn-text danger', type: 'button', text: '휴지통으로', title: '휴지통으로 보냅니다 — 되돌릴 수 있어요', onclick: () => void trashRows([it]) }))));
+      el('td', { class: 'c-acts' }, actions(), el('details', { class: 'v2-past-row-menu' }, el('summary', { 'aria-label': it.name + ' 메뉴', text: '···' }), actions())));
     tr.addEventListener('click', (ev) => {
       const t = ev.target as HTMLElement;
-      if (t.closest('button, input, a')) return;
+      if (t.closest('button, input, a, details')) return;
+      if (matchMedia('(max-width: 640px)').matches) { (tr.querySelector('a.t') as HTMLAnchorElement | null)?.click(); return; }
       ui.focus = ui.focus === it.key ? null : it.key;
       paint();
     });
@@ -816,17 +818,21 @@ export function renderPast(host: HTMLElement, data: V2Data, hooks: BinHooks = {}
   };
 
   const paint = () => {
+    needle = ui.q.trim().toLowerCase();
+    const focused = document.activeElement === search;
+    const caret = search.selectionStart;
     if (ui.mode === 'proj') { paintChips(); paintTools(); archivedProjects(tblWrap, barEl, countEl, data, hooks, aside, paint); return; }
     paintChips(); paintTools(); paintTable(); paintBar(); paintAside();
+    if (focused) { search.focus(); try { search.setSelectionRange(caret, caret); } catch { /* search selection is optional */ } }
   };
 
   const hadFocus = document.activeElement instanceof HTMLElement && document.activeElement.classList.contains('v2-bin-search');
   const scrollTop = host.scrollTop;
-  host.replaceChildren(el('div', { class: 'v2-center v2-binpage wide' },
+  host.replaceChildren(el('div', { class: 'v2-center v2-binpage v2-past-page wide' },
     el('div', { class: 'v2-bin-top' },
       el('div', {},
         el('h1', { class: 'v2-title', text: '지난 세션' }),
-        el('p', { class: 'v2-desc', text: '박스가 멈춰 지금은 안 도는 세션과, 홈 목록에서 × 로 치운 세션이에요. 이름을 누르면 그때 대화를 그대로 이어서 계속할 수 있어요.' }))),
+        el('p', { class: 'v2-desc', text: '멈추거나 홈 목록에서 치운 세션을 다시 열 수 있습니다.' }))),
     el('section', { class: 'v2-bin-sec' }, toolsEl, barEl, tblWrap)));
   paint();
   ensureDismissed(() => { if (host.isConnected) renderPast(host, data, hooks, aside); });
@@ -1030,7 +1036,8 @@ export function renderSessAll(host: HTMLElement, data: V2Data, hooks: SessAllHoo
   const tools = el('div', { class: 'v2-sa-tools' }, ...picks,
     el('span', { class: 'sp' }), search,
     hooks.onNew ? el('button', { class: 'v2-sa-new', type: 'button', title: '새 세션 — 홈에서 무엇이든 시키면 열려요', onclick: () => hooks.onNew?.() },
-      svgI(IC_PLUS), el('span', { text: '새 세션' })) : null);
+      svgI(IC_PLUS), el('span', { text: '새 세션' })) : null,
+    el('details', { class: 'v2-session-manage-menu' }, el('summary', { 'aria-label': '세션 메뉴', text: '···' }), el('a', { href: '#/terminal', text: '세션 관리' })));
 
   //  「지금 볼 것」 카드 줄은 걷었다(원준 2026-09-27): «AI 세션의 목표는 기존에 만들었던 세션들에 대한 정보를 얻거나
   //   거기로 가는 것이 우선인데, 실행 상태별로 보여주는 것은 이 탭의 취지와 안 맞는다». 상태로 좁히는 길은
@@ -1070,10 +1077,7 @@ export function renderSessAll(host: HTMLElement, data: V2Data, hooks: SessAllHoo
     el('div', { class: 'v2-sa-body' },
       list,
       more,
-      !vis.length ? el('p', { class: 'v2-bin-empty', text: empty }) : null,
-      //  클래식 세션 관리(만들기 폼 · 노드 · 여러 개 한꺼번에 종료·복원)는 없애지 않았다 — 셸 안 `#/terminal` 로 그대로 열린다.
-      el('p', { class: 'v2-bin-fine', text: '새 세션 만들기 · 노드 연결 · 여러 세션 한꺼번에 종료·복원은 세션 관리 화면에서 해요.' },
-        el('a', { class: 'btn-text', href: '#/terminal', text: '세션 관리 열기 →' })))));
+      !vis.length ? el('p', { class: 'v2-bin-empty', text: empty }) : null)));
   //  셸의 결(8초)이 통째로 다시 그려도 고르던 칸 · 보던 자리 · 입력 중인 글을 잃지 않게 — 「지난 세션」의 검색칸과 같은 규율.
   if (hadPick) {
     const f = host.querySelector<HTMLElement>(`[data-pick="${hadPick}"]`);
