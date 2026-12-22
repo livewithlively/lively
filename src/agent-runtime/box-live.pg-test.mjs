@@ -38,7 +38,7 @@ try {
   const add=async(run,days)=>Number((await itemsPool.query(`INSERT INTO org_execution_files(run_ref,attempt,digest,manifest,created_at) VALUES ($1,'a','d','{}',now()-make_interval(days=>$2)) RETURNING id`,[run,days])).rows[0].id);
   const left=async()=>(await itemsPool.query("SELECT run_ref,id FROM org_execution_files WHERE run_ref LIKE $1 ORDER BY id",[id+"%"])).rows.map(r=>Number(r.id));
   const [live,old,base,recent]=[await add(id,30),await add(id+"-gone",30),await add(id+"-gone",30),await add(id+"-gone",3)];
-  await itemsPool.query("UPDATE org_execution_files SET folder=$1,seen=jsonb_build_object('central',id) WHERE id=$2",["project/"+id,base]);
+  await itemsPool.query("UPDATE org_execution_files SET folder=$1,place='central',seen=jsonb_build_object('central',id) WHERE id=$2",["project/"+id,base]);
   await filesPlaced({folder:"project/"+id,place:"central",files:base}); await forgetOldFiles(); assert.deepEqual(await left(),[live,base,recent],"도는 세션, 폴더의 기준, 최근 것은 남는다"); assert.ok(old);
   console.log("ok 끝난 지 오래된 세션의 파일 판만 지운다");
   await purgeSessionLog("pc-1",conv,"kim"); assert.deepEqual(await left(),[base,recent],"대화를 완전히 지우면 곁 파일의 사본도 지운다");
