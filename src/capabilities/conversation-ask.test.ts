@@ -21,6 +21,11 @@ assert.deepEqual([1, 2, 25, 26].map(options), [false, true, true, false], "보�
 console.log("ok  보기는 둘 이상이다");
 
 assert.ok(RUN_ONLY_TOOLS.includes(cap.name));
+const relay = conversationAskCapabilities.find(c => c.name === "conversation_agent")!;
+assert.ok(RUN_ONLY_TOOLS.includes(relay.name));
+for (const u of [user(), user({ ws: "w", run: "r1", grant: "g1" })]) {
+  await assert.rejects(async () => relay.handler({ mode: "list" }, u), { status: 403 });
+}
 const transport = readFileSync(new URL("../../src/boot/mcp-transport.ts", import.meta.url), "utf8");
 assert.match(transport, /if \(!\(req as [^\n]+\)\.auth\?\.extra\?\.run\) overrides = withToolsOff\(overrides, new Set\(RUN_ONLY_TOOLS\)\);/, "실행 토큰이 아니면 도구 목록에서 뺀다");
 console.log("ok  사람의 세션 도구 목록에 싣지 않는다");
