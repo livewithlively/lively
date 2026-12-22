@@ -264,6 +264,8 @@ export interface AppGateOpts {
   readProgress?: (url: string) => Promise<DlProgress | null>;
   /** 받은 양을 다시 읽는 간격(ms). */
   progressEveryMs?: number;
+  /** 받는 중 소개 장면이 저절로 넘어가는 간격(시험용). */
+  tourEveryMs?: number;
   /** 윈도우 설치 도우미를 «다 받았다» 로 보기까지(기본 HELPER_READY_MS) — 시험이 줄인다. */
   helperReadyMs?: number;
   /** 다 받은 뒤 설치 안내로 넘어가기까지(기본 DL_DONE_ADVANCE_MS) — 시험이 줄인다. */
@@ -312,31 +314,88 @@ const DL_SLOW_ASK_MS = 3000;
  *  ★ 끝을 모를 때(blind — 맥 · 브라우저가 받는다)는 **돌지 않는다**: 빈 고리에 받기 그림만 둔다. 끝을 모르는 채 돌면
  *   다 받은 뒤에도 «받는 중» 으로 보인다(2026-12-12 원준 «10초면 받는데 계속 내려받는 중이라고 떠 있고 완료됐다는 느낌이 안 든다»).
  */
-const RING_R = 52;
-const RING_C = 2 * Math.PI * RING_R;
+/** 받은 양 — 화면 아래 직선 막대 하나(원준 2026-12-22 «하단에 직선형 프로그레스바»). 이름(apg-ring*)은 종전 고리의 것을 그대로 쓴다. */
 function ringNode(): { node: HTMLElement; set(face: DlFace): void } {
-  const arc = sv('circle', { class: 'apg-ring-arc', cx: '60', cy: '60', r: String(RING_R), 'stroke-dasharray': String(RING_C), 'stroke-dashoffset': String(RING_C) }) as SVGElement;
-  const svg = sv('svg', { class: 'apg-ring-svg', viewBox: '0 0 120 120', 'aria-hidden': 'true' },
-    sv('circle', { class: 'apg-ring-bg', cx: '60', cy: '60', r: String(RING_R) }), arc) as SVGElement;
+  const fill = el('i', { class: 'apg-bar-fill' }) as HTMLElement;
   const big = el('b', { class: 'apg-ring-pct' }) as HTMLElement;
   const sub = el('span', { class: 'apg-ring-sub' }) as HTMLElement;
   //  받기 그림(아래 화살표 + 받침) — 받은 양을 모를 때만 보인다(56-app-gate.css).
   const ico = sv('svg', { class: 'apg-ring-ico', viewBox: '0 0 24 24', 'aria-hidden': 'true' },
     sv('path', { d: 'M12 4.5v10.5M7.5 10.5 12 15l4.5-4.5M5.5 19.5h13' })) as SVGElement;
-  const node = el('div', { class: 'apg-ring', role: 'progressbar', 'aria-label': '앱 내려받기', 'aria-valuemin': '0', 'aria-valuemax': '100' },
-    svg, el('div', { class: 'apg-ring-mid' }, big, sub, ico)) as HTMLElement;
+  const node = el('div', { class: 'apg-ring apg-bar', role: 'progressbar', 'aria-label': '앱 내려받기', 'aria-valuemin': '0', 'aria-valuemax': '100' },
+    el('div', { class: 'apg-bar-row' }, ico, big, sub), el('div', { class: 'apg-bar-track' }, fill)) as HTMLElement;
   return {
     node,
     set(face: DlFace): void {
       node.dataset.face = face.kind;
       const pct = face.kind === 'done' ? 100 : face.kind === 'progress' ? face.pct : null;
       node.classList.toggle('apg-spin', face.kind === 'waiting' || face.kind === 'counting');
-      arc.setAttribute('stroke-dashoffset', String(face.kind === 'blind' ? RING_C : pct == null ? RING_C * 0.72 : RING_C * (1 - pct / 100)));
+      fill.style.width = face.kind === 'blind' ? '0%' : pct == null ? '28%' : pct + '%';
       if (pct == null) node.removeAttribute('aria-valuenow'); else node.setAttribute('aria-valuenow', String(pct));
       big.textContent = pct == null ? (face.kind === 'stopped' ? AG_COPY.recvStopped : face.kind === 'counting' ? fmtBytes(face.sent) : '') : pct + '%';
       sub.textContent = face.kind === 'progress' ? `${fmtBytes(face.sent)} / ${fmtBytes(face.total)}` : face.kind === 'done' ? AG_COPY.recvDone : '';
     },
   };
+}
+
+/** 받는 동안 넘겨 보는 리브 소개 — 한 장에 한 문장과 그림 하나(원준 2026-12-22). 글은 우리 것이고, 둘째 장(혼자 쓰는 AI 와 견줌)만 짜임을 Viktor 에게서 빌렸다. */
+const TOUR: ReadonlyArray<{ key: string; t: string; s: string }> = [
+  { key: 'slack', t: '리브는 슬랙에서 일하는 AI 팀원이에요', s: '채널에서 @리브를 부르면 그 자리에서 답해요.' },
+  { key: 'multi', t: '다른 AI는 혼자 쓰고, 리브는 팀이 함께 써요', s: '리브 하나를 팀 모두가 불러요. 답은 채널에 남아요.' },
+  { key: 'memory', t: '우리 팀이 나눈 대화를 기억해요', s: '지난주에 정한 것을 물으면 그 대화를 찾아 답해요.' },
+  { key: 'sub', t: '쓰던 Claude나 ChatGPT로 생각해요', s: '이미 있는 구독 계정으로 한 번만 로그인하면 돼요.' },
+  { key: 'setup', t: '설정은 리브가 대신 해요', s: '앱을 열면 리브가 슬랙 연결을 직접 눌러요. 나는 로그인만 해요.' },
+];
+const TOUR_EVERY_MS = 5200;
+const tourFace = (cls: string): HTMLElement => el('img', { class: cls, src: 'media/liv-mascot.webp', alt: '', draggable: 'false' }) as HTMLElement;
+const tourAv = (ch: string, tone: string): HTMLElement => el('i', { class: 'apg-tv-av', 'data-tone': tone, text: ch }) as HTMLElement;
+const tourMsg = (who: HTMLElement, name: string, ...body: unknown[]): HTMLElement =>
+  el('div', { class: 'apg-tv-msg' }, who, el('div', { class: 'apg-tv-b' }, el('b', { text: name }), el('p', {}, ...body))) as HTMLElement;
+const tourAt = (): HTMLElement => el('span', { class: 'apg-tv-at', text: '@리브' }) as HTMLElement;
+function tourScene(key: string): HTMLElement {
+  const box = (...kids: unknown[]): HTMLElement => el('div', { class: 'apg-tv', 'data-scene': key, 'aria-hidden': 'true' }, ...kids) as HTMLElement;
+  if (key === 'slack') return box(el('div', { class: 'apg-tv-win' }, el('div', { class: 'apg-tv-ch', text: '# 마케팅' }),
+    tourMsg(tourAv('김', 'a'), '김민지', tourAt(), ' 이번 주 캠페인 성과 정리해 줘'),
+    tourMsg(tourFace('apg-tv-av apg-tv-liv'), '리브', '세 가지로 정리했어요. 클릭은 지난주보다 늘었고, 문의는 화요일에 가장 많았어요.')));
+  if (key === 'multi') return box(
+    el('div', { class: 'apg-tv-card' }, el('span', { class: 'apg-tv-tag', text: '다른 AI · 혼자 써요' }),
+      el('div', { class: 'apg-tv-solo' }, tourAv('나', 'c'), el('i', { class: 'apg-tv-dash' }), el('i', { class: 'apg-tv-ai', text: 'AI' })),
+      el('span', { class: 'apg-tv-only', text: '나만 볼 수 있어요' })),
+    el('div', { class: 'apg-tv-card apg-tv-on' }, el('span', { class: 'apg-tv-tag', text: '리브 · 팀이 함께 써요' }),
+      el('div', { class: 'apg-tv-hub' }, el('i', { class: 'apg-tv-ln', 'data-l': '1' }), el('i', { class: 'apg-tv-ln', 'data-l': '2' }), el('i', { class: 'apg-tv-ln', 'data-l': '3' }),
+        el('span', { class: 'apg-tv-p', 'data-p': '1' }, tourAv('김', 'a')), el('span', { class: 'apg-tv-p', 'data-p': '2' }, tourAv('박', 'b')), el('span', { class: 'apg-tv-p', 'data-p': '3' }, tourAv('이', 'c')),
+        tourFace('apg-tv-core')),
+      el('span', { class: 'apg-tv-chip' }, tourAt(), ' 고객 안내문 초안 써 줘')));
+  if (key === 'memory') return box(
+    el('div', { class: 'apg-tv-recs' }, ...[['# 제품기획', '출시는 1월 8일로 해요'], ['# 영업', '가격은 회의에서 정한 대로'], ['# 공지', '안내 메일은 다음 주에']].map(([c, t], i) =>
+      el('div', { class: 'apg-tv-rec', style: `--i:${i}` }, el('b', { text: c }), el('span', { text: t })))),
+    el('div', { class: 'apg-tv-ans' }, tourFace('apg-tv-av apg-tv-liv'), el('div', { class: 'apg-tv-b' }, el('b', { text: '리브' }), el('p', { text: '출시는 1월 8일이에요. 가격과 안내 메일 일정도 같이 정리했어요.' }), el('span', { class: 'apg-tv-src', text: '슬랙 대화 3' }))));
+  if (key === 'sub') return box(el('div', { class: 'apg-tv-subs' },
+    el('span', { class: 'apg-tv-pill', text: 'Claude' }), el('span', { class: 'apg-tv-pill', text: 'ChatGPT' })),
+    el('i', { class: 'apg-tv-down' }), tourFace('apg-tv-core apg-tv-core-lg'), el('span', { class: 'apg-tv-only', text: '내 구독으로 로그인' }));
+  return box(el('div', { class: 'apg-tv-win apg-tv-brow' }, el('div', { class: 'apg-tv-bar' }, el('i', {}), el('i', {}), el('i', {}), el('span', { text: 'slack.com' })),
+    el('ul', { class: 'apg-tv-todo' }, ...['슬랙 앱 만들기', '채널에 들어가기', '첫 인사 올리기'].map((t, i) => el('li', { style: `--i:${i}` }, el('i', {}), t))),
+    el('span', { class: 'apg-tv-by' }, tourFace('apg-tv-av apg-tv-liv'), '리브가 조작 중')));
+}
+/** 소개 장면 묶음 — 저절로 넘어가고, 화살표나 점을 누르면 그 장에 선다(그 뒤로는 저절로 넘기지 않는다). alive() 가 거짓이면 스스로 멈춘다. */
+function tourNode(alive: () => boolean, everyMs: number): HTMLElement {
+  let at = 0, auto = true;
+  const stage = el('div', { class: 'apg-tour-stage' }, ...TOUR.map((x) => tourScene(x.key))) as HTMLElement;
+  const t = el('h3', { class: 'apg-tour-t' }) as HTMLElement;
+  const s = el('p', { class: 'apg-tour-s' }) as HTMLElement;
+  const dots = TOUR.map((_, i) => el('button', { class: 'apg-tour-dot', type: 'button', 'aria-label': `${i + 1}번째 소개`, 'data-no-autofocus': '', onclick: () => { auto = false; show(i); } }) as HTMLButtonElement);
+  const arrow = (dir: number, label: string): HTMLElement => el('button', { class: 'apg-tour-arw', type: 'button', 'aria-label': label, 'data-dir': dir < 0 ? 'prev' : 'next', 'data-no-autofocus': '',
+    onclick: () => { auto = false; show((at + dir + TOUR.length) % TOUR.length); } }) as HTMLElement;
+  const show = (i: number): void => {
+    at = i;
+    Array.from(stage.children).forEach((c, k) => { (c as HTMLElement).classList.toggle('apg-on', k === i); });
+    t.textContent = TOUR[i].t; s.textContent = TOUR[i].s;
+    dots.forEach((d, k) => { d.classList.toggle('apg-on', k === i); });
+  };
+  show(0);
+  const timer = setInterval(() => { if (!alive()) { clearInterval(timer); return; } if (auto) show((at + 1) % TOUR.length); }, everyMs);
+  return el('section', { class: 'apg-tour', 'aria-label': '리브 소개', 'aria-live': 'off' }, stage, el('div', { class: 'apg-tour-say' }, t, s),
+    el('div', { class: 'apg-tour-nav' }, arrow(-1, '앞 소개'), el('div', { class: 'apg-tour-dots' }, ...dots), arrow(1, '다음 소개'))) as HTMLElement;
 }
 
 /** 모달을 세운다. plan.mode 가 none 이면 아무것도 하지 않는다. */
@@ -551,8 +610,10 @@ export function startAppGate(o: AppGateOpts): { destroy(): void } | null {
     const say = can ? line('apg-body', el('b', { text: AG_COPY.getGo }), AG_COPY.getTail) : line('apg-body', AG_COPY.getNoDevice);
     //  이미 설치한 사람은 받지 않고 곧장 연다 · 앱을 못 쓰는 자리에서는 브라우저로 — 여는 주소가 없으면 그 링크는 없다.
     const web = link(AG_COPY.getWeb, 'web', useWeb);
+    //  (원준 2026-12-22 «브라우저에서 사용 저거 있어도 돼?») 앱을 열 길이 있으면 이 얼굴에 브라우저 링크를 두지 않는다 — 처음 설정은 앱에서만 이어진다.
+    //   눌러도 앱이 열리지 않은 사람(launchMiss)에게만 그 링크가 다시 선다 — 앱을 끝내 못 쓰는 사람이 갇히지 않게.
     const alt = canLaunch()
-      ? line('apg-sub', AG_COPY.getHave, link(AG_COPY.getOpen, 'open', () => launch()), ' · ', web)
+      ? line('apg-sub', AG_COPY.getHave, link(AG_COPY.getOpen, 'open', () => launch()), ...(launchMiss ? [' · ', web] : []))
       : line('apg-sub', AG_COPY.getCant, web);
     //  (#6584) 워크스페이스 이름 타일 + «○○ 시작» 대신 리브 얼굴과 앱을 받아야 하는 까닭 세 가지를 보인다. 받을 수 없는 기기에서는 종전 한 줄(getNoDevice)을 그대로 둔다.
     const face = el('img', { class: 'apg-liv', src: 'media/liv-mascot.webp', alt: '', width: '96', height: '96', draggable: 'false' }) as HTMLImageElement;
@@ -621,8 +682,10 @@ export function startAppGate(o: AppGateOpts): { destroy(): void } | null {
     };
     again.onclick = () => { startDownload(); watch(); };
     watch();
-    const left = el('section', { class: 'apg-dl', 'aria-label': '내려받기' }, ring.node, say) as HTMLElement;
-    return [head, left, el('div', { class: 'apg-acts' }, again, next) as HTMLElement, noticeBack()].filter(Boolean) as HTMLElement[];
+    //  (원준 2026-12-22) 받는 동안 리브 소개를 한 장씩 넘겨 보이고, 받은 양은 맨 아래 직선 막대 하나로 둔다.
+    const tour = tourNode(() => !gone && step === 'recv' && gen === recvGen, o.tourEveryMs ?? TOUR_EVERY_MS);
+    const left = el('section', { class: 'apg-dl', 'aria-label': '내려받기' }, head, ring.node, say) as HTMLElement;
+    return [tour, left, el('div', { class: 'apg-acts' }, again, next) as HTMLElement, noticeBack()].filter(Boolean) as HTMLElement[];
   }
 
   /**

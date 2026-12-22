@@ -15,6 +15,7 @@ import { registryModeActive } from "../../org/tenancy/state.js";
 import { listWorkspaceMembers, PRIMARY_TENANT_ID } from "../../org/tenancy/registry.js";
 import { currentTenant, managedMode } from "../../org/tenant-context.js";
 import { agentRecordEnabled } from "./enabled.js";
+import { refreshDefaultAvatar } from "./agent-avatar.js";
 import { DEFAULT_AGENT_KEYS, ONBOARDING_AGENT_KEY, PRODUCT_CHARTERS, PRODUCT_INSTRUCTIONS, defaultAgentCreate } from "./default-agent-spec.js";
 import { TEAM_AGENT_CHARTER, TEAM_AGENT_INSTRUCTIONS } from "../../org/team-onboarding/plan.js";
 import { callInternal, fail, review, ONBOARDING_CREATE_NOTE, type Q, type RecordCtx, type Row } from "./service.js";
@@ -134,6 +135,8 @@ export async function ensureDefaultAgent(o: { sponsor?: string | null } = {}): P
 
 async function point(q: Q, c: RecordCtx, agent: Row, source: DefaultAgent["source"], changeId: unknown): Promise<DefaultAgent> {
   await q.all(`INSERT INTO agent_default(id, agent_id, source, change_request_id, set_by, set_at) VALUES (1, $1, $2, $3, 'system', $4)`, [agent.id, source, changeId, c.now]);
+  // 새 구성원은 생성할 때 채운다. 온보딩에서 이미 만든 구성원은 기본 지정이 확정된 뒤 바꾼다.
+  if (source === "onboarding") c.after.push(() => refreshDefaultAvatar(String(agent.key)));
   return viewOf({ ...agent, source });
 }
 
@@ -145,9 +148,10 @@ export async function standDefaultAgent(sponsor?: string): Promise<void> {
   await ensureDefaultAgent({ sponsor }).catch((e: unknown) => logger.warn({ err: String((e as Error)?.message ?? e) }, "[default-agent] 워크스페이스를 만들며 기본 에이전트를 세우지 못했다(정비가 다시 세운다)"));
 }
 
-/** 정비 — 켜져 있는데 아직 기본 에이전트가 없는 워크스페이스에 세운다(이 기능보다 먼저 켠 곳 · 켤 때 관리자가 없던 곳). 다 세웠으면 조회 두 번이다. */
+/** 정비 — 아직 없는 기본 에이전트를 세우고 기존 기본 에이전트의 빈 사진과 이전 자동 생성 사진을 맞춘다. */
 export async function sweepDefaultAgent(): Promise<EnsureDefaultAgent> {
   const r = await ensureDefaultAgent();
+  if (r.agent && r.done === "kept") await refreshDefaultAvatar(r.agent.key);
   if (r.agent && r.done !== "kept") logger.info({ agent: r.agent.key, done: r.done }, "[default-agent] 기본 에이전트를 세웠다");
   return r;
 }
