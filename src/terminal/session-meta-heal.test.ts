@@ -5,7 +5,7 @@
 //  목록이 `agentState:"exited"` + `working:true` 를 냈고 사이드바는 회색 «셸» 점 · 「지금 볼 것」 제외로 그렸다.
 //  여기 잠그는 것 넷(배선은 scripts/session-meta-heal-wiring.test.mjs):
 //   O    실행 관측은 **해소된 하네스**로 잰다 — 원시 빈 하네스로 재면 사건의 모순 조합이 난다(재현 포함)
-//   M·W  표식·창 옵션 목록 한 벌 — createSession 이 인라인으로 두던 목록과 **순서·값이 같다**(무회귀)
+//   M·W  실행 방식을 먼저 쓰고 나머지 표식과 창 옵션은 종전 순서와 값을 유지한다.
 //   H·N  되채우기 — DB 행으로 무엇을 다시 박나 · 언제 박나
 //   G    쿨다운 — 폴링마다 나가지 않는다
 import { strict as assert } from "node:assert";
@@ -133,11 +133,11 @@ function legacyMeta(id: string, v: { owner: string; label: string; harness: stri
   ];
 }
 
-test("M1 표식 목록은 종전 createSession 인라인 목록과 같다 — 선택 칸 전부 켬 / 전부 끔 / 출처 없음 (E10·E11)", () => {
+test("M1 실행 방식만 맨 앞으로 옮기고 종전 표식 목록을 유지한다 (E10·E11)", () => {
   const full = { owner: "sangmin-yoon", label: "3749 진행해", harness: "claude", chatRuntime: true, kind: "human", target: "/work/shared/project/2600", autoApprove: true, appliedFlags: { "--model": "opus", "--effort": "max" }, invites: ["wonjoon-jang"], appId: "app-7", projectId: 2600, projectSrc: "org" };
   assert.deepEqual(
     sessionMetaCmds(ID, { owner: full.owner, label: full.label, harness: full.harness, runtime: full.chatRuntime ? "chat" : undefined, kind: full.kind, dir: full.target, autoApprove: full.autoApprove, flags: full.appliedFlags, invites: full.invites, appId: full.appId, projectId: full.projectId, projectSrc: full.projectSrc }),
-    legacyMeta(ID, full));
+    [["set-option", "-t", ID, "@box_runtime", "chat"], ...legacyMeta(ID, { ...full, chatRuntime: false })]);
   const bare = { owner: "u", label: ID, harness: "shell", chatRuntime: false, kind: "task", target: "/work/u", autoApprove: false, appliedFlags: {}, invites: [] };
   assert.deepEqual(
     sessionMetaCmds(ID, { owner: bare.owner, label: bare.label, harness: bare.harness, runtime: undefined, kind: bare.kind, dir: bare.target, autoApprove: false, flags: {}, invites: [] }),

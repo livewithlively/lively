@@ -52,15 +52,15 @@ export interface SessionMetaValues {
 
 /**
  * (순수) 세션 표식 목록 — 한 묶음으로 보낼 set-option 들. **전부 같은 세션을 지목한다**(묶음 라우팅 불변식, tmux-exec.ts #3668).
- *  순서·값은 #3537 이 createSession 에 인라인으로 두던 목록 그대로다(값 표현은 encodeOptJson — #1541).
+ *  psmux는 하나씩 저장한다. 중간에 목록을 읽어도 코덱스를 모드 없는 옛 세션으로 판단하지 않도록
+ *  실행 방식을 소유자와 하네스보다 먼저 기록한다.
  */
 export function sessionMetaCmds(id: string, v: SessionMetaValues): TmuxCmd[] {
   return [
+    ...(v.runtime ? [["set-option", "-t", id, "@box_runtime", v.runtime] as TmuxCmd] : []),
     ["set-option", "-t", id, "@box_owner", v.owner],
     ["set-option", "-t", id, "@box_label", v.label],
     ["set-option", "-t", id, "@box_harness", v.harness],
-    //  ★ #2439 — 이 세션이 **어느 모드로 떴나**. 배달·화면이 같은 값을 봐야 판정이 갈리지 않는다.
-    ...(v.runtime ? [["set-option", "-t", id, "@box_runtime", v.runtime] as TmuxCmd] : []),
     ["set-option", "-t", id, "@box_kind", v.kind],   // #2162 — 종류(@box_* 와 같은 자리·같은 규약)
     ...(v.dir ? [["set-option", "-t", id, "@box_dir", v.dir] as TmuxCmd] : []),
     ["set-option", "-t", id, "@box_auto", v.autoApprove ? "1" : "0"],
