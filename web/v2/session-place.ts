@@ -112,6 +112,7 @@ function openingText(m: PlaceMove, to: string): string {
   const stuck = conflictText(m.held)
     || (code === 'files' ? `${to}에서 파일을 받지 못해 다시 시도하고 있어요.`
       : code === 'unreachable' ? `${to}에서 응답이 없어 다시 시도하고 있어요.`
+      : code === 'no-room' ? `${to}에 메모리가 부족해 기다리고 있어요.`
       : /^(start-|harness-exited$|place-transcript$)/.test(code) ? `${to}에서 세션을 열지 못해 다시 시도하고 있어요.` : '');
   //  서버는 1분쯤 해 보고 다른 자리에서 연다 — 중앙, 중앙이 안 되면 원래 컴퓨터. 끊긴 컴퓨터로는 돌아갈 수 없다.
   if (stuck) return stuck + (m.lost ? '' : ` 계속 안 되면 ${m.to.kind === 'node' ? '중앙' : '원래'} 컴퓨터에서 이어가요.`);

@@ -92,6 +92,7 @@ for (const [held, text] of [
   [{ code: "file-conflict", detail: { code: "conflict", conflicts: ["web/a.ts", "web/b.ts", "c.md"] } }, "두 컴퓨터에서 다르게 바뀐 파일이 있어요: web/a.ts, web/b.ts 외 1개." + BACK],
   [{ code: "files", detail: { code: "timeout" } }, "맥북에서 파일을 받지 못해 다시 시도하고 있어요." + BACK],
   [{ code: "unreachable", detail: "ECONNRESET" }, "맥북에서 응답이 없어 다시 시도하고 있어요." + BACK],
+  [{ code: "no-room", detail: { reason: "node-memory" } }, "맥북에 메모리가 부족해 기다리고 있어요." + BACK],
   ...["start-create", "start-transcript", "start-anything-new", "harness-exited", "place-transcript"].map((code) => [{ code, detail: "boom" }, "맥북에서 세션을 열지 못해 다시 시도하고 있어요." + BACK]),
   [{ code: "side-missing", detail: { name: "x" } }, "조금 더 걸리고 있어요. 끝나면 맥북에서 이어가요."],
 ]) eq(line(from({ stage: "stopped", held })), { head: MOVE, text, act: null }, `D2 떠난 뒤 · ${held.code} → ${text}`);

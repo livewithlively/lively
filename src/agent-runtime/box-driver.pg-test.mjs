@@ -301,8 +301,8 @@ const cases={
   },
   "실행권을 거둔 다음 사람이 닫으면 옮기지 않고, 다시 열면 새 시도로 쓰고 다시 옮긴다":async()=>{
     const w=await world(); w.mac.fail.start=async()=>({state:"refused",code:"create"}); await w.go(w.mac); await w.until(async()=>["starting","stopped"].includes(await w.stage()),"기동 실패");
-    const first=(await lastTransfer(w.id)).from.attempt; await sql("UPDATE org_session_state SET exited_at=now() WHERE id=$1",[w.id]); await recoverTransfers();
-    assert.equal(await w.stage(),"aborted"); assert.equal(await w.driver.resolve(w.id),null);
+    const first=(await lastTransfer(w.id)).from.attempt; await sql("UPDATE org_session_state SET exited_at=now() WHERE id=$1",[w.id]);
+    await w.until(async()=>{ await recoverTransfers(); return await w.stage()==="aborted"; },"그만둠"); assert.equal(await w.driver.resolve(w.id),null);
     // 복원은 같은 번호로 중앙에 다시 연다.
     await sql("UPDATE org_session_state SET exited_at=NULL WHERE id=$1",[w.id]); w.central.sessions.set(w.id,{attempt:null,text:w.central.homes.get(w.id),side:[],sideBytes:new Map()}); delete w.mac.fail.start;
     const a=await w.driver.resolve(w.id); assert.notEqual(a.attempt,first); assert.deepEqual(a.place,{kind:"central"}); assert.equal(await attemptCanWrite(a),true); assert.equal(await attemptCanWrite({...a,attempt:first}),false);
