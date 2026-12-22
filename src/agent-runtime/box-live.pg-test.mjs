@@ -1,6 +1,9 @@
 // #6704. 세션 행을 읽는 길. 대화를 시작하기 전의 세션과 대화 번호가 노드 표에만 남은 세션은 다른 길을 지난다. 실제 표로 본다.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { itemsPool } from "../../dist/db/client.js";
 import { boxRow } from "../../dist/agent-runtime/box-live.js";
 import { leaving, restoreGate } from "../../dist/agent-runtime/execution-watch.js";
@@ -9,6 +12,8 @@ import { purgeSessionLog } from "../../dist/v6/session-log-store.js";
 import { setNodeSessionMap } from "../../dist/sessions/session-state.js";
 
 if (!process.env.ITEMS_DATABASE_URL) throw Error("ITEMS_DATABASE_URL 필요");
+// 이 컴퓨터에 남은 tmux 서버와 소켓을 보지 않는다. 다른 것이 있으면 «끝났는지 모른다»가 답이 된다.
+delete process.env.TMUX; process.env.TMUX_TMPDIR=mkdtempSync(join(tmpdir(),"box-live-"));
 const id="box-live-"+randomUUID().slice(0,8), conv=randomUUID();
 try {
   await itemsPool.query(`INSERT INTO org_session_state(id,owner,harness,label,dir,root_key,subpath) VALUES($1,'kim','claude','시험','/w','shared','project/1')`,[id]);
@@ -45,6 +50,6 @@ try {
 } finally {
   await itemsPool.query("DELETE FROM org_execution_folder WHERE folder=$1",["project/"+id]); await itemsPool.query("DELETE FROM org_execution_files WHERE run_ref LIKE $1",[id+"%"]); await itemsPool.query("DELETE FROM session_purged WHERE session_id=ANY($1)",[[conv,conv+"-2"]]);
   for (const [t,k] of [["org_node_session_map","box_id"],["org_session_conv","box_id"],["org_session_state","id"],["org_execution_transfer","run_ref"]]) await itemsPool.query(`DELETE FROM ${t} WHERE ${k}=$1`,[id]).catch(()=>undefined);
-  await itemsPool.end();
+  await itemsPool.end(); rmSync(process.env.TMUX_TMPDIR,{recursive:true,force:true});
 }
 process.exit(0);
