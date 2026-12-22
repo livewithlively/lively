@@ -1154,7 +1154,7 @@
   .v2-run-phone-option[aria-checked="true"] > svg { visibility: visible; }
   .v2-run-phone-option:disabled { opacity: .5; cursor: default; }
   :is(.v2-run-phone-button,.v2-run-phone-option,.v2-run-phone-close):focus-visible { outline: 2px solid var(--phone-mint-stroke); outline-offset: -2px; }
-  :is(.v2-run-phone-button,.v2-run-phone-option,.v2-run-phone-close) > svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: var(--icon-stroke); stroke-linecap: round; stroke-linejoin: round; }
+  :is(.v2-run-phone-button,.v2-run-phone-option,.v2-run-phone-close) > svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: var(--ic-stroke); stroke-linecap: round; stroke-linejoin: round; }
 }
 
 @media (max-width: 640px) {
