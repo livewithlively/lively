@@ -204,6 +204,9 @@ export function boxDriver(d:BoxDeps) {
   const stays=(m:Transfer)=>m.request.respec===true && m.from.place.kind==="central";
 
   // ── 새 자리 준비 ──
+  // 세션을 컨테이너로 띄우는 자리는 작업 폴더를 풀려고 그 시도의 컨테이너를 먼저 연다. 띄울 때 그 예약을 그대로 댄다. 새로 예약하면 쓰이지
+  // 않은 예약이 남아 브로커가 임대를 받지 않는다. 띄우기 전에 늘 다시 풀므로 이 프로세스의 기억이면 충분하다.
+  const opened=new Map<string,string>();
   async function bringFiles(m:Transfer):Promise<{project:number|null;digest:string}|null> {
     const row=await d.row(m.from.run);
     if (!row) return null;
@@ -218,6 +221,7 @@ export function boxDriver(d:BoxDeps) {
       user:{userId:row.owner},repos:await d.repos(m.from.run,want.digest,row.owner,m.to.place)},await issueTicket(m.to,"pull",{files:want.id,folder:root.subpath}));
     if (r.ok!==true) throw new Hold(r.code==="conflict"?"file-conflict":r.code==="no-room"?"no-room":"files",
       {code:r.code,...(r.path?{path:r.path}:{}),...(r.conflicts?{conflicts:(r.conflicts as string[]).slice(0,20)}:{})});
+    if (r.seat) opened.set(m.to.attempt,String(r.seat)); else opened.delete(m.to.attempt);
     if (r.aside?.length) await note(m.id,{aside:{folder:aside,count:r.aside.length,files:r.aside.slice(0,20),...(r.branches ? {branches:r.branches} : {}),...(r.at ? {at:r.at} : {})}});
     return {project:row.project_id,digest:String(r.digest)};
   }
@@ -247,7 +251,7 @@ export function boxDriver(d:BoxDeps) {
       const kept=m.checkpoint?.files===NO_FILES ? await latestFiles(m.from,NO_FILES) : await filesByDigest(m.from.run,m.checkpoint!.files);
       for (const f of kept?.side??[]) await stage(seat,base,"side/"+f.name,await sideBytes(m,kept!,f));
       // 예약은 한 번 쓰면 사라지고, 그 컴퓨터의 에이전트가 다시 떴어도 사라진다. 띄우기 직전에 다시 받는다.
-      const held=await take(to,m.request);
+      const open=opened.get(to.attempt), held=open ? {ok:true as const,reservation:{id:open}} : await take(to,m.request);
       if (!held || (!held.ok && !held.soft)) throw new Hold(held?.code==="capacity" || held?.code==="limit" ? "no-room" : "unreachable",held?{reason:held.reason}:undefined);
       // 새 자리는 방금 알려 준 제 시각부터 임대를 센다. 시작 요청이 늦게 닿으면(잠들었다 깬 컴퓨터) 스스로 거절한다.
       // 중앙은 그 답을 받은 지금부터 센다. 늘 새 자리보다 늦게 끝난다. 새 자리의 첫 갱신이 이 행을 찾아야 하므로 띄우기 전에 연다.
@@ -256,9 +260,10 @@ export function boxDriver(d:BoxDeps) {
       d.arriving(to.place,to.run);
       const r=await seat("start",{...base,input:{...made.input,...(held.ok ? {seat:{attempt:to.attempt,reservation:held.reservation.id}} : {})},invites:made.invites,leased,from:clock?.at,
         transcript:{bytes:turn.transcript.length,sha256:sha256(turn.transcript)}},90_000);
-      // 작업 폴더를 풀려고 먼저 연 자리에 띄웠으면 이 예약은 쓰이지 않고 남는다. 다시 해 볼 때는 새로 받는다.
-      if (held.ok && r.state!=="unknown") await seat("release",{attempt:to.attempt,reservation:held.reservation.id}).catch(()=>undefined);
+      // 띄우지 못했으면 예약이 남는다. 다시 해 볼 때는 새로 받는다.
+      if (held.ok && !open && r.state!=="unknown") await seat("release",{attempt:to.attempt,reservation:held.reservation.id}).catch(()=>undefined);
       if (r.state==="running") {
+        opened.delete(to.attempt);
         // 이어 열기에 실패하면 하네스는 곧 끝나고 런처 셸만 남는다. 잠깐 뒤에도 하네스가 있는지 본다.
         await sleep(2_500);
         const seen=await seat("observe",ref(to)).catch(()=>null);

@@ -53,9 +53,9 @@ class Computer {
       case "start": {
         if (this.retired.has(a.attempt)) return {state:"refused",code:"retired"};
         if (s) return {state:s.attempt===a.attempt?"running":"refused"};
-        // 작업 폴더를 풀려고 먼저 연 컨테이너가 있으면 그대로 쓴다. 그때 온 예약은 쓰지 않는다.
-        if (this.opened?.has(a.attempt)) assert.ok(this.seats.has(a.attempt)); else if (this.full!=="soft" && (a.input.seat?.attempt!==a.attempt || this.seats.get(a.attempt)!==a.input.seat.reservation)) return {state:"refused",code:"create",reason:"예약한 자리가 없습니다"};
-        if (!this.opened?.has(a.attempt)) this.seats.delete(a.attempt);
+        // 작업 폴더를 풀려고 먼저 연 컨테이너가 있으면 그대로 쓴다. 쓰지 않은 예약이 남아 있으면 브로커가 임대를 받지 않는다(lvly-cloud sessiontenure).
+        const open=this.opened?.get(a.attempt); if (open) { if (a.leased && this.seats.has(a.attempt)) return {state:"refused",code:"retired"}; assert.equal(a.input.seat?.reservation,open); } else if (this.full!=="soft" && (a.input.seat?.attempt!==a.attempt || this.seats.get(a.attempt)!==a.input.seat.reservation)) return {state:"refused",code:"create",reason:"예약한 자리가 없습니다"};
+        this.seats.delete(a.attempt);
         const text=this.homes.get(a.session);
         if (!text || sha256(text)!==a.transcript.sha256) return {state:"refused",code:"transcript"};
         const side=[...this.homes].filter(([k])=>k.startsWith(a.session+"/")).map(([k,b])=>[k.slice(a.session.length+1),b]);
@@ -76,7 +76,7 @@ class Computer {
           await saveManifest(t,{v:1,digest:this.digest(),files,dirs:[],repos:[],skipped:[]});
           return {state:"done",result:{ok:true,digest:this.digest()}};
         }
-        if (this.opened) { this.opened.add(a.attempt); this.seats.delete(a.attempt); }
+        if (this.opened) { if (!this.opened.has(a.attempt)) this.opened.set(a.attempt,this.seats.get(a.attempt)??"rs."+randomUUID()); this.seats.delete(a.attempt); }
         const gone=(await manifestFor(t,this.mark)).open.here.filter(p=>!this.disk.has(p)); if (gone.length) await filesMerged(t,{root:this.mark,gone});
         const {manifest,base,open}=await manifestFor(t,this.mark), conflicts=[], kept=new Set();
         for (const f of manifest.files) { const have=this.disk.get(f.path), was=base?.files.find(x=>x.path===f.path), now=have===undefined?null:sha256(Buffer.from(have));
@@ -85,7 +85,7 @@ class Computer {
         for (const f of base?.files??[]) if (!manifest.files.some(x=>x.path===f.path)) this.disk.delete(f.path);
         for (const f of manifest.files.filter(f=>!kept.has(f.path)).map(f=>conflicts.includes(f.path)?{...f,path:a.aside+"/"+f.path}:f)) { const b=await blobFor(t,f.sha256), parts=[]; for await (const x of b.stream) parts.push(x); this.disk.set(f.path,Buffer.concat(parts).toString()); }
         await filesPlaced(t,{root:this.mark,aside:{folder:a.aside,paths:conflicts},left:[...open.here,...open.theirs].filter(p=>this.disk.has(p))});
-        return {state:"done",result:{ok:true,digest:manifest.digest,...(conflicts.length?{aside:conflicts}:{})}};
+        return {state:"done",result:{ok:true,digest:manifest.digest,...(this.opened?{seat:this.opened.get(a.attempt)}:{}),...(conflicts.length?{aside:conflicts}:{})}};
       }
     }
     throw Error("모르는 연산 "+op);
@@ -386,8 +386,12 @@ const cases={
     w.pc.full=false; await recoverTransfers(); assert.equal(await w.stage(),"running"); assert.deepEqual(w.where(),["pc"]);
     // 상한을 걸 수 없는 컴퓨터의 «여유 부족»은 짐작이다. 새 세션처럼 막지 않는다.
     w.mac.full="soft"; assert.equal((await w.go(w.mac)).status,"reserved"); await w.until(async()=>await w.stage()==="running" && w.where()[0]==="mac","예약 없이 재개");
-    // 컨테이너로 띄우는 자리는 작업 폴더를 풀 때 먼저 연다. 띄우기 직전에 다시 받은 예약은 쓰이지 않으니 돌려준다.
-    w.central.opened=new Set(); await w.go(w.central); await w.until(async()=>w.where()[0]==="central","중앙에서 재개"); assert.ok(w.central.opened.size); assert.equal(w.central.seats.size,0,"쓰지 않은 예약이 남지 않는다");
+    // 컨테이너로 띄우는 자리는 작업 폴더를 풀 때 먼저 연다. 띄울 때 그 예약을 그대로 댄다.
+    w.central.opened=new Map(); await w.go(w.central); await w.until(async()=>w.where()[0]==="central","중앙에서 재개"); assert.ok(w.central.opened.size); assert.equal(w.central.seats.size,0,"쓰지 않은 예약이 남지 않는다");
+  },
+  "세션을 컨테이너로 띄우는 컴퓨터에는 작업 폴더를 풀려고 연 자리에 그대로 띄운다. 도중에 다시 해도 쓰지 않은 예약이 남아 임대를 막지 않는다":async()=>{
+    const w=await world(); w.mac.opened=new Map(); assert.equal((await w.go(w.mac)).status,"reserved"); await w.until(async()=>await w.stage()==="running","맥에서 재개"); assert.deepEqual(w.where(),["mac"]); assert.equal(w.mac.seats.size,0); assert.equal((await leaseOf(w.id)).attempt,(await w.driver.resolve(w.id)).attempt);
+    const v=await world(); v.pc.opened=new Map(); let n=0; v.pc.fail.commit=(_a,go)=>++n<2 ? {ok:false,code:"corrupt"} : go(); await v.go(v.pc); await v.until(async()=>{ await recoverTransfers(); return await v.stage()==="running"; },"윈도우에서 재개"); assert.deepEqual(v.where(),["pc"]); assert.ok(n>=2);
   },
   "사양만 바꾸면 턴이 끝난 뒤 같은 자리에서 새 시도로 다시 열고, 이어 갈 말을 한 번 넣는다":async()=>{
     const w=await world(), before=await w.driver.resolve(w.id), asked=[]; w.central.fail.reserve=async a=>{ asked.push(a.need); }; w.phases.idle=false;
@@ -515,7 +519,7 @@ const lost={
     assert.equal(await w.stage(),"running"); assert.deepEqual((await w.inbox()).map(([s])=>s),["queued","queued"]);
   },
   "쓰지 않아 꺼 둔 컴퓨터의 세션은 줄 선 말이 있어도 중앙이 가져가지 않고, 끊겼다고 하지도 않는다. 사람이 중앙을 고르면 잇는다":async()=>{
-    const w=await world({at:"mac"}), a=await w.driver.resolve(w.id); await grantLease(itemsPool,a); await w.driver.confirm(w.id); w.backend.resting=async p=>p.id===w.mac.place.id && w.mac.resting;
+    const w=await world({at:"mac"}), a=await w.driver.resolve(w.id); await grantLease(itemsPool,a); await w.driver.confirm(w.id); Object.assign(w.backend,{resting:async p=>p.id===w.mac.place.id && w.mac.resting,pendingWork:async()=>true});
     Object.assign(w.mac,{online:false,resting:true}); await w.lease(-60_000); await w.say("이어서 해줘","queued"); assert.equal(await takeOver(await leaseOf(w.id)),"idle"); assert.equal(await w.stage(),undefined); assert.equal((await placeStatus(w.id,w.owner)).guard.overdue,false);
     w.mac.resting=false; assert.equal((await placeStatus(w.id,w.owner)).guard.overdue,true,"컴퓨터를 끈 것이면 끊긴 것이다"); w.mac.resting=true; assert.equal(await takeOver(await leaseOf(w.id),true),"started"); assert.equal(await w.stage(),"running"); assert.ok(w.central.alive(w.id));
   },
