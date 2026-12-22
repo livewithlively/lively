@@ -118,6 +118,7 @@ import { refreshUnread, startNotificationBanners, startUnreadWatch } from './not
 import { startLiveSync } from './live-sync.js';   // #2041 — 배너가 뜨는 그 순간 목록도 그 순간을 본다
 import { startPaneSync } from './pane-sync.js';   // #6256 — 곁칸 상태(열린 앱 · 탭 · 웹 주소)의 정본은 서버 — 다른 기기 · 창과 맞춘다
 import { startBrowserHost } from './browser-host.js';
+import { installFrameFocus } from './frame-focus.js';
 import { startVaultAutosave } from './vault-autosave.js';   // #5918 사람이 웹 칸에서 직접 로그인하면 앱이 «저장할까요?»   // #4993 AI 와 사람이 같이 쓰는 브라우저 — 게이트웨이 명령을 받는 자리
 import { NO_PROJECT_NAME, isSpentLoginSess, isCollectSessRow, isHelperSessRow } from '../lib/proj-none.js';
 import { helperRoute, isHelperSession, onUnheardHandoff, pickHelper, setHelperSessions } from '../lib/helper-sessions.js';   // #5999 — 연결 도우미 세션은 목록에 세우지 않는다(가져오기 창이 그 창)
@@ -595,6 +596,8 @@ function renderRelayLanding(root: HTMLElement, l: { app: string; label: string; 
 export async function bootV2(): Promise<void> {
   root = document.getElementById('v2-root');
   if (!root) return;
+  //  #6721 셸의 액자(터미널 · 파일 보기)가 사라진 뒤 웹 칸에 글이 안 들어가던 것 — 창 초점 사건을 앱의 다른 코드보다 먼저 받아야 해서 맨 앞에서 건다(팝아웃도).
+  if (hasBrowserSurface()) installFrameFocus();
   // 전환 표식은 설치 영상과 나머지 부팅 경로가 함께 사용한다.
   const wsSwitched = (() => {
     try { const v = sessionStorage.getItem(WS_SWITCH_KEY) === '1'; if (v) sessionStorage.removeItem(WS_SWITCH_KEY); return v; }
