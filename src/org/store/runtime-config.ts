@@ -196,6 +196,18 @@ export function hostAllowlistRefusal(patch: Partial<HostAllowlists>, managed: bo
     + "도구의 토큰은 구성원 자격이나 통합 자격에, DB 비밀번호는 라이블리 금고(lively:<소스 이름>)에 넣어 주세요.";
 }
 
+/** 계정 서버가 워크스페이스마다 두는 운영 계정(lvly-cloud tenants.ts `OPS_MEMBER_ID`). 매니지드의 사람은 이 이름을 쓰지 않는다. */
+const OPERATOR_MEMBER = "admin";
+/**
+ * 세션 메모리 정책의 저장을 받지 않을 까닭(순수). 괜찮으면 null.
+ *  매니지드에서는 운영이 계정마다 정하는 값이고(계정 서버가 운영 계정으로 내려보낸다), 컴퓨팅 크레딧 1배의 기준이다(#6705).
+ *  워크스페이스가 스스로 올리면 큰 사양을 1배로 쓴다. 자가호스팅은 관리자가 곧 서버 주인이라 스스로 정한다.
+ */
+export function sessionMemoryRefusal(patch: { session_memory_policy?: unknown }, by: string, managed: boolean = managedMode()): string | null {
+  if (!managed || patch.session_memory_policy === undefined || by === OPERATOR_MEMBER) return null;
+  return "세션의 기본 메모리는 라이블리가 정합니다. 메모리가 더 필요한 세션은 세션 정보의 «CPU와 메모리»에서 늘려 주세요.";
+}
+
 export async function getRuntimeConfig(): Promise<OrgRuntimeConfig> {
   const r = await itemsPool.query(
     `SELECT hooks, writeback_notice, work_roots, allowed_auth_envs, url_allowlist, allowed_db_secret_refs, allowed_db_hosts, allowed_internal_hosts, write_tools, pull_tools, embedding_config, storage_policy, call_log_policy, session_memory_policy, session_reclaim_policy, delegate_policy, hook_relay_decisions, session_share, hook_grace_ms, embedding_backfill_paused, knowledge_chunk_search, inject_ontology_guide, oidc_config, ui_nav, announcement, ui_profile, usage_url, ui_mode, workspace_kind, workspace_hub_url, worker_policy, context_job_policy, writing_format, ontology_loops, version, updated_at, updated_by
