@@ -655,6 +655,8 @@ button.sc-title:focus-visible { outline: 2px solid var(--blue); outline-offset: 
 .v2set-v { flex: none; max-width: 240px; font-size: 13px; color: var(--ink-sub); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /*  고르는 칸은 한 칸 안에서 폭이 같다(색상 테마 · 커서 모양 · 글꼴 — 제각각이면 줄이 들쭉날쭉해 보인다 · 원준 2026-12-17). */
 .v2set-pane .v2set-sel { width: 260px; max-width: 55vw; }
+/* 값과 고르는 칸이 함께 있는 줄(CPU와 메모리 #6705) — 칸을 줄여 이름이 두 줄로 꺾이지 않게 한다. */
+.v2set-pane .v2set-v + .v2set-sel { width: 180px; max-width: 42vw; }
 /*  되돌릴 수 없는 줄은 **여기서만** 붉다 — 창 전체를 물들이지 않는다(디자인시스템 §0.5: 채운 색은 화면당 하나). */
 .v2set-row.danger .n { color: var(--danger-ink); }
 .v2set-danger { border: 1px solid var(--danger-line, var(--line-net)); background: none; color: var(--danger-ink); }
