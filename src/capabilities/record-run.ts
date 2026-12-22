@@ -50,7 +50,8 @@ const agentRunNow: Capability = {
     const { startAgentWork } = await import("../agent-runtime/work.js");
     const out = await startAgentWork(mine
       ? { agentKey: key, routine, trigger: "manual", member: { id: user.userId, name }, eventId: `wake:${randomUUID()}` }
-      : { agentKey: key, routine, trigger: "schedule", createdBy: null, text: `(관리자 ${name} 님이 화면에서 지금 깨웠다.)`, eventId: `wake:${randomUUID()}` });
+      //  요청 관계 밖의 관리자가 깨운 것은 에이전트 자신의 일로 돈다. AI 계정은 누른 사람의 것부터 쓴다(#6745).
+      : { agentKey: key, routine, trigger: "schedule", createdBy: null, asker: user.userId, text: `(관리자 ${name} 님이 화면에서 지금 깨웠다.)`, eventId: `wake:${randomUUID()}` });
     const run = (id: string, status: string): Record<string, unknown> => ({ id, ref: `conversation:${id}`, status, label: `${a.name} · ${routine ?? "지금 깨움"}` });
     if (out.status === "accepted") return { run: run(out.runId, "queued"), agent: key, routine };
     if (out.status === "busy") throw new HttpError(409, "같은 일이 아직 돌고 있습니다 — 끝난 뒤에 다시 깨웁니다", { body: { code: "busy", run: run(out.runId, "running") } });

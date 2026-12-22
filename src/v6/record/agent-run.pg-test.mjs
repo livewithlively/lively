@@ -12,7 +12,7 @@
 //   P3 할 일 짓기 — 아직 전하지 않은 피드백만 들어온 차례로 실린다 · 리듬의 할 일 · 이름 · 일하는 방식은 지시에   P3b 말로 맡긴 일이면 그 말이 할 일이다
 //   N1 지금 깨우기 — 스위치 꺼짐 404 · 없는 에이전트 404 · 책임자도 관리자도 아님 403 · 세션 토큰(사람의 화면이 아님) 403 · 앱 토큰 403
 //   N2 지금 깨우기 — 앱 동의를 보지 않는다(#5827 1단계 — 에이전트는 자기 신원으로 돈다) · 접수(실행 행) → 작업 자리 없음 501 → 실행 행 실패 · 피드백은 그대로(전달되지 않음)
-//   N3 지금 깨우기 — 워크스페이스 API 키가 없으면 409(실행 행 없음)
+//   N3 지금 깨우기 — 누른 사람의 계정도 워크스페이스 계정도 없으면 409(실행 행 없음)
 //   N4 지금 깨우기 — 관리자는 남의 에이전트를 깨운다(책임자가 아니어도)
 //   C2 리듬 — 잡 id 가 리듬 앵커가 아니면 error · 스위치 꺼짐 · 멈춤 · 없는 에이전트 · 책임자 비활성은 skipped · 정상이면 접수까지(작업 자리 없음 → skipped 501)
 //   C3 일반 크론 도구는 agent_routine 을 만들지 못한다(400)
@@ -160,8 +160,8 @@ try {
 
   // ── N2 · N3 앱 동의를 보지 않는다 — 키가 없으면 409 ──
   const n3 = await wake("ar-solo", loginS);
-  chk("N2 · N3 책임자의 앱 동의 없이도 깨운다(동의 표지가 아니다) — 워크스페이스 API 키가 없으면 409 · 실행 행 없음",
-    n3.status === 409 && n3.json?.code !== "consent_required" && /API 키/.test(n3.json?.error ?? n3.text) && (await runRows()).length === 0, [n3.status, n3.text]);
+  chk("N2 · N3 책임자의 앱 동의 없이도 깨운다(동의 표지가 아니다) — 쓸 AI 계정이 없으면 409 · 실행 행 없음",
+    n3.status === 409 && n3.json?.code !== "consent_required" && /쓸 수 있는 AI 계정이 없어요/.test(n3.json?.error ?? n3.text) && (await runRows()).length === 0, [n3.status, n3.text]);
 
   // ── N2 접수 → 실행 코어의 실행 하나와 작업 하나 ──
   await setMemberSecret(GATEWAY_OWNER, "anthropic_api_key", "", { secret: "sk-ant-pgt-not-real" }, "pgt");
@@ -183,6 +183,7 @@ try {
   await record.call("agent_define", web, { key: "ar-narrow", name: "좁은", sponsor_member: SPONSOR, charter_md: "시험", reason: "시험", apply: true,
     requesters: [{ kind: "member", id: SPONSOR }] });
   const n4c = await wake("ar-narrow", loginO), narrowRun = (await runRows()).at(-1); const runSeenBy = async (m) => (await (await import(`${D}/agent-runtime/store.js`)).seenRuns(m, { admin: m === OWNER, open: false, limit: 50 })).find((r) => String(r.id) === String(narrowRun.id));
+  chk("N4'' ★ 그래도 깨운 관리자의 AI 계정부터 쓴다(#6745) — 권한은 그 에이전트의 것 그대로다", narrowRun.requester.asker === OWNER && narrowRun.requester.trigger === "schedule", narrowRun.requester);
   chk("N4' 요청 관계 밖 관리자가 깨우면 그 에이전트 자신의 일로 돈다 — 관리자는 내용을 받지 않고 책임자가 본다 · 깨운 사람이 적힌다",
     n4c.status === 200 && narrowRun.requester.actor.externalId === "agent:ar-narrow" && narrowRun.requester.actor.memberId === null && /관리자 .* 깨웠다/.test((await itemsPool.query(`SELECT prompt FROM org_agent_run WHERE id=$1`, [narrowRun.id])).rows[0].prompt) && (await runSeenBy(OWNER))?.mine === false && (await runSeenBy(SPONSOR))?.mine === true, { n4c: [n4c.status, n4c.text], narrowRun });
   await finish(narrowRun.id);
