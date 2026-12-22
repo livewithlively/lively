@@ -34,7 +34,7 @@ const talk=()=>fs.existsSync(file) ? fs.readFileSync(file,"utf8").split("\\n").f
 const hook=async(event,input)=>{ for (const h of (hooks[event]||[]).flatMap(x=>x.hooks)) { const r=cp.spawnSync("/bin/sh",["-c",h.command],{input:JSON.stringify(input),encoding:"utf8"}); if (r.stderr) fs.appendFileSync(path.join(cfg,"hook.err"),r.stderr);
   try { const d=JSON.parse(r.stdout).hookSpecificOutput; if (d.permissionDecision==="deny") return d.permissionDecisionReason; } catch {} } };
 const tool=async(name,input)=>{ const t="toolu_"+uuid().slice(0,12); put("assistant",[{type:"tool_use",id:t,name,input}]); out({type:"assistant",message:{content:[{type:"tool_use",id:t,name,input}]}}); const base={tool_name:name,tool_input:input,tool_use_id:t};
-  const no=await hook("PreToolUse",base); let text=no, bad=!!no; if (!no && input.run_in_background) { cp.exec(input.command,{cwd:process.cwd()},()=>{}); text="Command running in background with ID: b1"; await hook("PostToolUse",base); } else if (!no && name==="Bash") { const r=await new Promise(ok=>cp.exec(input.command,{cwd:process.cwd()},(e,a,b)=>ok([a+b,!!e]))); [text,bad]=r; await hook("PostToolUse",base); } else if (!no) text="확인함";
+  const no=await hook("PreToolUse",base); let text=no, bad=!!no; if (!no && input.run_in_background) { cp.exec(input.command,{cwd:process.cwd()},()=>{}); text="Command running in background with ID: b1"; await hook("PostToolUse",base); } else if (!no && name==="Bash") { const r=await new Promise(ok=>cp.exec(input.command,{cwd:process.cwd()},(e,a,b)=>ok([a+b,!!e]))); [text,bad]=r; await hook(bad ? "PostToolUseFailure" : "PostToolUse",base); } else if (!no) text="확인함";
   put("user",[{type:"tool_result",tool_use_id:t,content:text||"(빈 결과)",is_error:bad}]); out({type:"user",message:{content:[{type:"tool_result",tool_use_id:t,content:text,is_error:bad}]}}); return no; };
 const queue=[]; let closed=false,busy=false;
 const pump=async()=>{ if (busy) return; busy=true; while (queue.length) { const m=queue.shift(), said=String(m.message.content); out({type:"user",isReplay:true,uuid:m.uuid,message:m.message}); await nap(1200); put("user",said,m.uuid);
@@ -120,6 +120,11 @@ async function world(home="mac",o={}) {
 const lines=t=>(t??"").split("\n").filter(Boolean);
 
 const T={
+  "실패한 바깥 명령은 끝난 것으로 적어, 그 뒤의 동작까지 결과를 모르는 것으로 남기지 않는다":async()=>{
+    const w=await world("mac"), step="실행:sleep 0.3", run=await w.say(["올려 줘","실행:curl -s -m 1 -d f http://127.0.0.1:9",...Array(6).fill(step),"실행:echo 끝 >> log.txt"].join("\n"));
+    const p=await until("실패한 뒤의 저장 지점",()=>one(itemsPool,"SELECT checkpoint FROM org_execution_confirm WHERE run_ref=$1 AND confirmed_at>(SELECT MIN(done_at) FROM org_execution_effect WHERE run_ref=$1) ORDER BY id DESC LIMIT 1",[run])); assert.equal(p.checkpoint.seal.ops,1);
+    assert.equal((await w.done(run)).kind,"completed"); await w.close();
+  },
   "백그라운드로 시킨 바깥 동작은 끝난 것으로 확정하지 않아, 이어받은 다음 확인하기 전에는 되풀이하지 못한다":async()=>{
     const w=await world("mac"), b=send("b"+w.n), step="실행:sleep 0.3", run=await w.say(["맡겨 줘","실행:뒤에서 "+b,...Array(6).fill(step),"실행:echo 하나 >> log.txt","실행:sleep $LAG","실행:"+b,"실행:echo 끝 >> log.txt"].join("\n"));
     const later=()=>one(itemsPool,"SELECT checkpoint FROM org_execution_confirm WHERE run_ref=$1 AND confirmed_at>(SELECT MIN(started_at) FROM org_execution_effect WHERE run_ref=$1) ORDER BY id DESC LIMIT 1",[run]);

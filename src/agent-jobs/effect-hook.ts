@@ -26,5 +26,6 @@ export async function withEffectGate(kit: Kit): Promise<Kit> {
   const hook = (when: string, seconds: number): unknown => ({ hooks: [{ type: "command", command: `"\${LVLY_NODE:-node}" "$CLAUDE_CONFIG_DIR/hooks/_effect.mjs" ${when}`, timeout: seconds }] });
   const more = (event: string, h: unknown): unknown[] => [...(Array.isArray(kit.hooks?.[event]) ? kit.hooks![event] as unknown[] : []), h];
   return { files: [...kit.files, { path: "hooks/effect-gate.mjs", text }, { path: "hooks/_effect.mjs", text: CALL }],
-    hooks: { ...kit.hooks, PreToolUse: more("PreToolUse", hook("before", 40)), PostToolUse: more("PostToolUse", hook("after", 5)) } };
+    hooks: { ...kit.hooks, PreToolUse: more("PreToolUse", hook("before", 40)), PostToolUse: more("PostToolUse", hook("after", 5)),
+      PostToolUseFailure: more("PostToolUseFailure", hook("after", 5)) } };   // 실패한 도구에는 PostToolUse 대신 이것이 불린다(실측 2.1.356). 끝을 알리지 않으면 그 뒤로 한 동작이 모두 «결과를 모름» 이 된다
 }
