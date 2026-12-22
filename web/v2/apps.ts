@@ -69,20 +69,22 @@ export const DASH_OLD_NAMES: readonly string[] = ['홈(클래식)', '홈 클래�
 export const APPS: AppDef[] = [
   { key: 'terminal', title: '세션 목록', desc: '지금까지 만든 세션 전체 · 묶기 · 정렬 · 찾기', route: 'terminal', tab: 'terminal', icon: 'chat' },   // 말풍선 — 사이드바 세션 행과 같은 붓(원준 2026-08-26 "터미널 아이콘 말고 말풍선으로 통일")
   { key: 'projects2', title: '프로젝트', desc: '보드 · 리스트 · 타임라인 · 태스크', route: 'projects2', tab: 'projects2', icon: 'proj' },
-  { key: 'knowledge', title: 'WIKI', desc: '지식 트리 · 문서 · 검토 큐', route: 'knowledge', tab: 'knowledge', icon: 'wiki' },
+  { key: 'knowledge', title: 'WIKI', desc: '지식 트리 · 문서 · 검토 큐', route: 'knowledge', tab: 'knowledge', icon: 'wiki', aka: ['위키', '분류체계', '분류 체계', '분류 편집', '카테고리'] },   // #6689 분류 편집은 위키의 화면이라 그 말로도 위키가 찾힌다
   //  자료(#2423) — 새 셸이 직접 그리는 첫 native 앱. 위키 옆에 둔다(지식의 원본이 자료다).
   //   ⚠ 레일에 못 박지 않는다(원준 2026-08-31): "맥락관리·사용가이드 저 위계로 앱에서만 보이고, 눌러서 최근에
   //   나오다가, 원하면 독에 고정". 그래서 문은 런치패드 하나이고, 열면 ② 최근 연 앱에 서고, 거기서 고정한다.
   { key: 'sources', title: '자료', desc: '출처별 원본(대화 · 파일 · 이슈 · 적어 둔 것)', route: 'sources', tab: null, icon: 'src', kind: 'native' },
-  //  분류체계(#4233). 맥락 관리의 카테고리 탭을 앱으로 뺐다(원준 2026-09-26). 분류는 위키만의 것이 아니라 지식과 프로젝트가
-  //   함께 붙는 축이라, 위키 · 프로젝트 · 맥락 관리 어느 한 화면 안에 두지 않는다. 자료처럼 셸이 직접 그리는 native 앱이다.
   //  에이전트(#5827). 사업 목표를 맡은 에이전트의 목적 · 결정 · 성장을 보고 판정하는 자리. 셸이 직접 그리는 native 앱(web/v2/agents.ts).
   //   에이전트 기록이 켜진 워크스페이스에서만 선다(needs — 기본 꺼짐). 빌트인 패키지의 id 는 agent-record 다(같은 id 의 워크스페이스 앱과 겹치지 않게 — 앱 찾기는 정본 주소로 같은 문임을 안다).
   { key: 'agents', title: '에이전트', desc: '목표를 맡은 에이전트 · 무엇을 정했고 무엇이 나왔나 · 판정함', route: 'agents', tab: null, icon: 'agent', kind: 'native', needs: 'agent_record', aka: ['에이전트 기록', '판정함', '목표', 'KPI'] },
   //  애자일(#5975, 상민 2026-12-07 «목표와 계획은 코어에, 실행은 프로젝트 · 태스크에»). 주기의 계획 항목 · 스크럼 · 회고. 셸이 직접 그리는 native 앱(web/v2/agile.ts).
   //   목표가 에이전트 기록에 있어 같은 스위치 아래 선다(needs).
   { key: 'agile', title: '애자일', desc: '이번 주기에 끝내기로 한 일 · 날마다의 스크럼 · 주기 끝의 회고', route: 'agile', tab: null, icon: 'agile', kind: 'native', needs: 'agile', aka: ['스크럼', '회고', '스프린트', '계획', 'OKR', '주간 계획'] },
-  { key: 'taxonomy', title: '분류체계', desc: '분류와 묶음 · 분류마다 붙은 지식과 프로젝트 · 정의 고치기', route: 'taxonomy', tab: null, icon: 'tags', kind: 'native' },
+  //  분류 편집 — 앱 목록에서 **뺐다**(#6689, 원준 2026-12-22 «분류체계 앱으로 따로 있을 필요가 있을까? 그냥 위키 앱으로 편입시켜버리면 어때»).
+  //   #4233(2026-09-26)에서 맥락 관리의 탭을 앱으로 뺐던 것인데, 위키 사이드바의 [편집] 이 이미 이리로 온다. 이제 위키의 한 화면이고
+  //   (사이드바도 위키 것 — lib/side-owner DOOR), 프로젝트 쪽 문은 리스트 설정의 「분류 고치기」 다(projects/list-forms). 주소(#/taxonomy)는 그대로다.
+  //   ⚠ 줄을 지우지 않는다 — 지우면 같은 문의 빌트인 패키지(apps/builtin/taxonomy)가 가려지지 않아(shadowedByNative) 앱 찾기에 도로 선다.
+  { key: 'taxonomy', title: '분류 편집', desc: '분류와 묶음 · 분류마다 붙은 지식과 프로젝트 · 정의 고치기', route: 'taxonomy', tab: null, icon: 'tags', kind: 'native', hidden: true },
   //  #4233(원준 2026-09-27). 이름을 「맥락 관리」에서 바꿨다. 옛 이름은 검색어(aka)로만 남아 앱 찾기 · 통합검색이 옛 이름으로도 찾는다.
   { key: 'context', title: CTX_APP_NAME, desc: '여러 원천에서 맥락이 수집되고 증류되는 것을 실시간으로 보고 설정해요', route: 'context', tab: 'context', icon: 'ctx', aka: CTX_OLD_NAMES },
   //  세션 이력(#4553, 원준 2026-10-04). 한 장짜리 목록이던 것을 가로탭 셋으로 갈랐다(web/sessions-app.ts).

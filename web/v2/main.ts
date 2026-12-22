@@ -59,7 +59,7 @@ import { renderFileView } from '../filepage.js';   // #4672 자료 보기 — �
 import { shareRootLabel } from '../lib/sharelink.js';
 import { renderAgentsApp } from './agents.js';   // #5827 에이전트 앱
 import { renderAgileApp } from './agile.js';   // #5975 애자일 앱
-import { renderTaxonomyApp } from './taxonomy.js';   // #4233 분류체계 앱(사이드바 갈래는 side.ts renderTaxonomySection)
+import { renderTaxonomyApp } from './taxonomy.js';   // #4233 분류 편집 — 위키의 한 화면(#6689 · 사이드바는 side.ts renderWiki)
 import { builderTabTitleFor, renderBuilderApp } from './builder.js';   // #4632 앱빌더(셸이 직접 그린다 · 앱 만들기 여섯 단계가 이 안에 선다)
 import { isBuilderProjectName, isBuilderSession, isTrySessionRow } from '../lib/builder-flow.js';   // #4632 — 앱빌더 프로젝트 · 앱빌딩 세션 판정(순수)
 import { guideTabTitle, parseGuideRoute, renderGuideApp } from '../guide/app.js';   // #4179 사용 가이드 앱(셸이 직접 그린다)
@@ -1670,7 +1670,7 @@ function titleFor(route: string): { title: string; noAside: boolean; state?: str
     const pn = pm ? projectPath(Number(pm[1]))?.name : '';
     return { title: pn || (fp ? fp.split('/').pop()! : shareRootLabel(q.get('root') || 'shared')), noAside: true };
   }
-  if (p === 'taxonomy') return { title: '분류체계', noAside: true };
+  if (p === 'taxonomy') return { title: '분류 편집', noAside: true };
   if (p === 'agents') return { title: segs[1] === 'inbox' ? '판정함' : '에이전트', noAside: true };   // #5827
   if (p === 'agile') return { title: segs[1] === 'scrum' ? '스크럼' : segs[1] === 'retro' ? '회고' : segs[1] === 'backlog' ? '백로그' : '애자일', noAside: true };   // #5975 · #6639
   if (p === 'builder') return { title: builderTabTitleFor(segs, parseRoute(route).params), noAside: true };   // #4632 앱빌더
@@ -2040,14 +2040,14 @@ async function renderRoute(tab: ShellTab): Promise<void> {
         consent: (appId, title) => ensureAppGrant(appId, title).catch((e: any) => { toast('동의하지 못했어요 — ' + ((e && e.message) || e), true); return false; }),
       });
     } else if (page === 'taxonomy') {
-      // #4233 분류체계 앱. builtin(project=global·single). 자료와 같은 규칙: 주소가 정본, 인스턴스는 뒤에서 멱등 확보.
+      // #4233 분류 편집 — 위키의 한 화면이다(#6689). builtin(project=global·single). 자료와 같은 규칙: 주소가 정본, 인스턴스는 뒤에서 멱등 확보.
       //  `#/taxonomy` = 전체 지도 · `#/taxonomy?view=fix` = 손볼 것 · `#/taxonomy/<id>` = 분류 하나.
       markActive('taxonomy');
-      noteAppUse('taxonomy');
-      drawSide();              // 앱 소유 사이드바. 들어온 즉시 사이드바 칸이 분류체계의 것으로 바뀐다
+      noteAppUse('knowledge');   // 연 앱은 위키다
+      drawSide();              // 위키 사이드바에 편집 도구가 바로 선다
       tab.aside.replaceChildren();
       renderTaxonomyApp(tab.center, segs[1] ? decodeURIComponent(segs[1]) : '', params, { projects: () => data.projects, redrawSide: () => drawSide() });
-      void ensureSingletonAppInstance('taxonomy', '분류체계')
+      void ensureSingletonAppInstance('taxonomy', '분류 편집')
         .then((inst) => { if (inst && seq === tab.seq) setTabAppInstance(tab, inst.id, inst.app_id); })
         .catch(() => { /* 앱이 아직 안 깔린 게이트웨이. 무회귀 */ });
     } else if (page === 'agents') {
@@ -3530,7 +3530,7 @@ function drawSide(): void {
     //  #2016 — 사이드바가 무엇을 그릴지는 레일이 고른 구역이 정한다(홈 · AI 세션 · 프로젝트 · 위키).
     //   #4632 — 기억한 구역 가운데 이 화면의 것이 아닌 것은 비킨다(railShownSection — 구역과 같은 문 · 세션 화면의 위키). 폰 탭 바로 연 목록은 그 구역 그대로.
     section: () => mobile?.sheetSection() || railShownSection(),
-    //  #4632 사이드바의 주인 — 앱이면 그 앱의 사이드바(앱빌더 · 자료 · 분류체계 · 세션 이력). 폰 탭 바로 연 목록은 사람이 고른 구역이 앞선다.
+    //  #4632 사이드바의 주인 — 앱이면 그 앱의 사이드바(앱빌더 · 자료 · 세션 이력). 폰 탭 바로 연 목록은 사람이 고른 구역이 앞선다.
     owner: () => (mobile?.sheetSection() ? 'section' : sideOwnerOfShell(tabsApi?.current()?.route || location.hash)),
     onSessProject: showSessAll,   // #4158 — [AI 세션] 사이드바의 프로젝트 줄 → 가운데 전체 목록을 그 프로젝트로
     onHistPick: (o) => { if (!o?.keepDrawer) mobile?.closeAll(); },   // #4553 — 「세션 이력」 사이드바에서 골랐다: 범위는 액자가 받는다, 셸은 폰 서랍만 닫는다

@@ -137,7 +137,7 @@ ok(/createCachedLoader\s*</.test(tax) && /from '\.\.\/lib\/tax-loader\.js'/.test
 ok(/export function loadTaxonomy\([^)]*\)[^{]*\{\s*store\.load\(/.test(tax), "S2 loadTaxonomy 는 캐시에 맡긴다(제 규칙을 따로 두지 않는다)");
 ok(!/flush\(\);\s*return;/.test(tax), "S3 옛 «신선하면 곧바로 부르기»(flush(); return;)가 없다");
 const sideSrc = code(read("web/v2/side.ts"));
-ok(/loadTaxonomy\(\(\) => \{[^}]*redraw\(\)/.test(sideSrc), "S4 (전제) 사이드바는 그릴 때마다 loadTaxonomy(() => redraw()) 를 부른다 — 이 전제가 바뀌면 이 시험을 다시 본다");
+ok(/const taxRedraw = \(\): void => \{[^}]*redraw\(\)/.test(sideSrc) && /if \(tx\) loadTaxonomy\(taxRedraw\);/.test(sideSrc), "S4 (전제) 분류 편집 화면의 위키 사이드바는 그릴 때마다 loadTaxonomy(다시 그리기) 를 부른다 — 이 전제가 바뀌면 이 시험을 다시 본다");
 
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail) process.exit(1);

@@ -1,6 +1,9 @@
 // v2/taxonomy.ts. 「분류체계」 앱(#4233). 맥락 관리의 카테고리 탭을 앱으로 뺐다(원준 2026-09-26
 //  «이거 맥락 관리에 탭으로 있잖아, 그거 없애버리고 앱으로 따로 빼버리자. 우리 앱 화면에도 띄워야지»).
 //
+//  ★ #6689(원준 2026-12-22 «그냥 위키 앱으로 편입시켜버리면 어때») — 앱 목록에서 빠져 **위키의 한 화면**(「분류 편집」)이 됐다. 주소 · 화면은 그대로다.
+//   아래 «왜 앱인가» 는 #4233 때의 까닭이다. 프로젝트 쪽 사람의 문은 리스트 설정의 「분류 고치기」(projects/list-forms)가 맡는다.
+//
 //  왜 앱인가: 분류는 위키만의 것이 아니다. 지식은 knowledge_category 로, 프로젝트는 «그 분류를 단 프로젝트 목록»
 //   (project_list.category_id, #541)으로 붙는다. 위키 · 프로젝트 · 맥락 관리 어느 한 화면 안에 두면 나머지 쪽 사람은
 //   분류를 고칠 자리를 못 찾는다. 그래서 자료(#2423)처럼 셸이 직접 그리는 native 앱으로 두고, 각 화면에서 이리로 온다.
@@ -11,13 +14,13 @@
 //   · `#/taxonomy?view=fix`   손볼 것: 정의 없음 · 빈 분류 · 제안 대기.
 //   · `#/taxonomy/<id>`       분류 상세 3안(원준 2026-09-26 «3안이 좋아 가자»): 가운데 분류, 왼쪽 지식 유형, 오른쪽 프로젝트
 //                             목록을 선으로 잇고 선마다 수를 적은 연결 그림 + 그 아래 지식 목록 · 프로젝트 목록.
-//  사이드바는 side.ts renderTaxonomySection 이 그린다(위키 사이드바 3판과 같은 부품). 재료는 이 파일이 쥔다(taxonomyData).
+//  사이드바는 위키 것이다(side.ts renderWiki — 이 화면에선 편집 도구가 더 선다). 재료는 이 파일이 쥔다(taxonomyData).
 //
 //  고치기는 전부 기존 API 다(새 서버 기능 없음): 정의·이름 = POST /api/ui/categories/:id (category_update, 폼은 category-form.ts),
 //   묶음 옮기기 = 같은 경로 {group}, 치우기·되살리기 = {state}, 지우기 = /delete(비었을 때만 연다), 묶음 = /api/ui/category-groups.
 //  합치기는 아직 API 가 없어 이 앱에 없다(자리만 잡은 단추도 두지 않는다).
 //  잣대(세기 · 늘어놓기 · 손볼 이유 · 지울 수 있나)는 lib/taxonomy-map.ts(순수. scripts/taxonomy-app.test.mjs).
-import { api, el, hasScope, relTime, replaceKids, sv, toast } from '../core.js';
+import { api, el, hasScope, navOn, relTime, replaceKids, sv, toast } from '../core.js';
 import { confirmDialog } from '../ui-primitives.js';
 import { icon } from './icons.js';
 import { showCtxMenu } from './ctx-menu.js';
@@ -83,6 +86,8 @@ const catHref = (c: { id: number | string }): string => '#/taxonomy/' + encodeUR
 const canEdit = (): boolean => hasScope('context');
 
 // ── 공용: 머리 두 줄(빵부스러기 · 도구줄) ──
+/** 빵부스러기의 뿌리 — 위키 / 분류 편집. 위키를 끈 워크스페이스에선 갈 데가 없는 «위키» 를 뺀다. */
+const rootCrumbs = (): Array<{ t: string; href: string }> => [...(navOn('knowledge') ? [{ t: '위키', href: '#/knowledge' }] : []), { t: '분류 편집', href: '#/taxonomy' }];
 function head(crumbs: Array<{ t: string; href?: string }>, desc: string, tools: Array<HTMLElement | null>): HTMLElement[] {
   const cr: HTMLElement[] = [];
   crumbs.forEach((c, i) => {
@@ -124,11 +129,22 @@ window.addEventListener('hashchange', () => {
   const h = location.hash;
   if (h === lastDrawn || !/^#\/taxonomy(\/|\?|$)/.test(h)) return;
   if (!ownsHost(mounted.host)) return;   // 그 칸에 다른 화면이 서 있으면 셸에 맡긴다(덮지 않는다)
-  const q = h.indexOf('?');
-  const segs = (q >= 0 ? h.slice(2, q) : h.slice(2)).split('/').filter(Boolean);
-  renderTaxonomyApp(mounted.host, segs[1] ? decodeURIComponent(segs[1]) : '', new URLSearchParams(q >= 0 ? h.slice(q + 1) : ''), mounted.hooks);
+  drawAt(mounted, h);
   mounted.hooks.redrawSide();   // 사이드바의 «지금 보는 것» 표시(고정 줄 · 분류 줄)를 따라 옮긴다
 });
+function drawAt(m: { host: HTMLElement; hooks: TaxonomyHooks }, h: string): void {
+  const q = h.indexOf('?');
+  const segs = (q >= 0 ? h.slice(2, q) : h.slice(2)).split('/').filter(Boolean);
+  renderTaxonomyApp(m.host, segs[1] ? decodeURIComponent(segs[1]) : '', new URLSearchParams(q >= 0 ? h.slice(q + 1) : ''), m.hooks);
+}
+/** 사이드바에서 고쳤다([새 분류] · [정리]) — 재료를 새로 받아 가운데 화면과 사이드바를 함께 다시 그린다. 사이드바만 그리면 지도가 옛것으로 남는다. */
+export function reloadTaxonomy(): void {
+  loadTaxonomy(() => {
+    if (!mounted) return;
+    if (ownsHost(mounted.host) && /^#\/taxonomy(\/|\?|$)/.test(location.hash)) drawAt(mounted, location.hash);
+    mounted.hooks.redrawSide();
+  }, true);
+}
 
 /** 이 칸에 지금 분류체계가 서 있나. 이 앱의 화면은 늘 칸의 바로 아래에 `.v2-tx` 하나로 선다. */
 export function ownsHost(host: HTMLElement): boolean {
@@ -153,8 +169,8 @@ export function renderTaxonomyApp(host: HTMLElement, sub: string, params: URLSea
     const d = store.data();
     if (!d) {
       const err = store.error();
-      replaceKids(host, el('div', { class: 'v2-tx' }, ...head([{ t: '분류체계' }], '', []),
-        el('p', { class: 'v2-tx-note', text: err ? '분류체계를 불러오지 못했습니다. ' + err : '불러오는 중…' })));
+      replaceKids(host, el('div', { class: 'v2-tx' }, ...head(rootCrumbs(), '', []),
+        el('p', { class: 'v2-tx-note', text: err ? '분류를 불러오지 못했습니다. ' + err : '불러오는 중…' })));
       return;
     }
     host.dataset.txView = sub ? 'detail' : params.get('view') === 'fix' ? 'fix' : 'map';
@@ -413,7 +429,7 @@ function renderMap(host: HTMLElement, d: TaxonomyData, reload: () => void): void
         if (cid && (picked.length !== linked.size || picked.some((r) => !linked.has(r)))) await post('/api/ui/categories/' + cid + '/repos', { repos: picked });
         if (side?.canPolicy && reviewIn.checked !== !!rule) {
           if (reviewIn.checked) await post('/api/ui/org/ingest-policy', { match_category: ckey, match_actor_kind: 'ai', action: 'confirm', action_update: 'auto', enabled: true,
-            note: '분류체계 앱 — 이 분류는 AI 가 만든 지식을 사람이 확인한 뒤 반영' });
+            note: '분류 편집 — 이 분류는 AI 가 만든 지식을 사람이 확인한 뒤 반영' });
           else if (rule) await post('/api/ui/org/ingest-policy/remove', { id: Number(rule.id) });
           loadSide(true, repaint);
         }
@@ -495,7 +511,7 @@ function renderMap(host: HTMLElement, d: TaxonomyData, reload: () => void): void
     icon('plus', 'v2-tx-ic'), el('span', { text: '새 분류' })) : null;
 
   replaceKids(host, el('div', { class: 'v2-tx' + (edit ? ' editing' : '') },
-    ...head([{ t: '분류체계', href: '#/taxonomy' }, { t: '전체 지도' }],
+    ...head([...rootCrumbs(), { t: '전체 지도' }],
       `분류 ${active.length} · 지식 ${fmt(totalK)} · 프로젝트 ${fmt(totalP)}`,
       [el('span', { class: 'v2-tx-legend' },
         el('span', {}, el('i', { class: 'k' }), el('span', { text: '지식' })),
@@ -532,7 +548,7 @@ function renderFix(host: HTMLElement, d: TaxonomyData, reload: () => void): void
       }));
   }).filter(Boolean) as HTMLElement[];
   replaceKids(host, el('div', { class: 'v2-tx' },
-    ...head([{ t: '분류체계', href: '#/taxonomy' }, { t: '손볼 것' }], `분류 ${items.length}개`, [
+    ...head([...rootCrumbs(), { t: '손볼 것' }], `분류 ${items.length}개`, [
       el('span', { class: 'v2-tx-tip', text: '정의 없음 · 빈 분류 · 제안 대기인 분류입니다. 누르면 그 분류를 엽니다.' }),
       el('span', { class: 'sp' }), newCatBtn(reload)]),
     el('div', { class: 'v2-tx-body' },
@@ -545,7 +561,7 @@ const defOpen = new Set<number>();
 function renderDetail(host: HTMLElement, d: TaxonomyData, id: number, hooks: TaxonomyHooks, reload: () => void, live: () => boolean): void {
   const c = d.cats.find((x) => catId(x) === id);
   if (!c) {
-    replaceKids(host, el('div', { class: 'v2-tx' }, ...head([{ t: '분류체계', href: '#/taxonomy' }, { t: '찾을 수 없음' }], '', []),
+    replaceKids(host, el('div', { class: 'v2-tx' }, ...head([...rootCrumbs(), { t: '찾을 수 없음' }], '', []),
       el('div', { class: 'v2-tx-empty' }, el('b', { text: '이 분류를 찾지 못했어요' }),
         el('p', { text: '지워졌거나 주소가 바뀌었습니다.' }), el('a', { class: 'btn-text', href: '#/taxonomy', text: '전체 지도로' }))));
     return;
@@ -640,7 +656,7 @@ function renderDetail(host: HTMLElement, d: TaxonomyData, id: number, hooks: Tax
       })));
 
   replaceKids(host, el('div', { class: 'v2-tx' },
-    ...head([{ t: '분류체계', href: '#/taxonomy' }, { t: groupName(d, gk), href: '#/taxonomy' }, { t: c.name }],
+    ...head([...rootCrumbs(), { t: groupName(d, gk), href: '#/taxonomy' }, { t: c.name }],
       `지식 ${fmt(knowledgeOf(c))} · 프로젝트 목록 ${n.lists} · 프로젝트 ${fmt(n.projects)}`, tools),
     el('div', { class: 'v2-tx-body' },
       el('div', { class: 'v2-tx-dhead' },

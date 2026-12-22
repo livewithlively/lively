@@ -7,7 +7,8 @@
 //  누가 사이드바를 갖나는 side-owner.test.mjs, 앱빌더 사이드바 본문은 builder-side-runtime.test.mjs 가 잰다.
 //
 // 엣지 표(스크래치패드 spec-side-foot-phone.md):
-//  F1~F4 자료 · 분류체계 · 세션 이력 · 앱빌더 — 구역 도크 없음(세션 이력 「세션 목록」 · 앱빌더 「앱 찾기」 는 그 앱의 문이라 남는다)
+//  F1~F4 자료 · 세션 이력 · 앱빌더 — 구역 도크 없음(세션 이력 「세션 목록」 · 앱빌더 「앱 찾기」 는 그 앱의 문이라 남는다)
+//  F2 · F8 분류 편집(#6689) — 위키의 화면이라 위키 사이드바가 서고, 거기 편집 도구가 더 선다 · 분류 줄은 그 분류의 편집 화면으로 · 고친 것이 새로고침 없이 보인다
 //  F5 구역 넷 — 도크 없음(#5568 · 종전엔 도크 셋 그대로) · F6 레일 숨김 — 앱 사이드바에 [앱] · [나] 줄 · 도크 없음 · F7 보이는 게 없는 발치는 자리를 안 차지한다
 //  P1~P8 좁은 폭 ☰ — 사이드바 없는 앱은 ☰ 없음 · 어떤 길로도 서랍 안 열림 · 넓은 폭 단추는 그대로 · 문턱 넘나들기 · 열린 서랍 닫기 · 폰 탭 바 · setSide 부재
 //  W 셸 배선 — main.ts 가 사이드바 주인으로 setSide 를 부른다
@@ -55,7 +56,7 @@ const pack = (entry, name) => execFileSync(ESBUILD, [path.join(WEB, entry), "--b
   "--define:import.meta.url=\"file:///x.js\"", "--log-level=error"], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }).replace(/<\/script/gi, "<\\/script");
 //  사이드바 + 레일 숨기기(사람이 ⌘⇧S 로 숨긴 것과 같은 상태) — side.ts 는 레일의 상태를 직접 읽는다(rail.ts railIsHidden).
 const packSideRail = () => execFileSync(ESBUILD, ["--bundle", "--format=iife", "--global-name=Side", "--platform=browser", "--loader=ts", "--sourcefile=side-rail.ts",
-  "--define:import.meta.url=\"file:///x.js\"", "--log-level=error"], { cwd: WEB, input: "export * from './v2/side.ts'; export { toggleRail, railIsHidden } from './v2/rail.ts';", encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }).replace(/<\/script/gi, "<\\/script");
+  "--define:import.meta.url=\"file:///x.js\"", "--log-level=error"], { cwd: WEB, input: "export * from './v2/side.ts'; export { toggleRail, railIsHidden } from './v2/rail.ts'; export { loadTaxonomy } from './v2/taxonomy.ts'; export { state } from './core.ts';", encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }).replace(/<\/script/gi, "<\\/script");
 const css = (...fs) => fs.map((f) => readFileSync(path.join(STYLES, f), "utf8")).join("\n").replace(/<\/style/gi, "<\\/style");
 const FETCH = `<script>window.__calls = [];
 window.fetch = async (u) => {
@@ -63,6 +64,8 @@ window.fetch = async (u) => {
   const j = (o) => new Response(JSON.stringify(o), { status: 200, headers: { "Content-Type": "application/json" } });
   if (url.includes("/api/ui/me/whoami")) return j({ member_id: "wonjoon-jang", display_name: "원준" });
   if (url.includes("/api/ui/apps")) return j({ apps: [] });
+  if (/\\/api\\/ui\\/categories(\\?|$)/.test(url)) return j({ categories: window.__cats || [] });
+  if (url.includes("/api/ui/category-groups")) return j({ groups: window.__groups || [] });
   return j({});
 };</script>`;
 const grab = async (html, prefix) => {
@@ -84,7 +87,7 @@ async function PAGE_FOOT() {
   const data = { projects: [{ id: 1, name: "결제" }], sessions: [{ id: "box-1", label: "결제 백오프", projectId: 1, owned: true, lastSeen: Date.now() }], lists: [], folders: [], loadedAt: Date.now() };
   //  화면마다 [활성 키, 주인, 구역] — 주인은 셸이 넘기는 그대로(main.ts owner 훅). 구역 넷은 주인 «section» 에 그 구역.
   const SCREENS = {
-    sources: ["sources", "sources", "home"], taxonomy: ["taxonomy", "taxonomy", "home"], sessions: ["app:sessions", "sessions", "home"], builder: ["builder", "builder", "home"],
+    sources: ["sources", "sources", "home"], taxonomy: ["taxonomy", "section", "wiki"], sessions: ["app:sessions", "sessions", "home"], builder: ["builder", "builder", "home"],
     home: ["home", "section", "home"], sess: ["app:terminal", "section", "sess"], proj: ["app:projects2", "section", "proj"], wiki: ["app:knowledge", "section", "wiki"],
   };
   const HASH = { sources: "#/sources", taxonomy: "#/taxonomy", sessions: "#/app/sessions", builder: "#/builder", home: "#/", sess: "#/app/terminal", proj: "#/projects2", wiki: "#/app/knowledge" };
@@ -107,6 +110,32 @@ async function PAGE_FOOT() {
   Side.toggleRail();
   R.railHidden = Side.railIsHidden();
   for (const k of Object.keys(SCREENS)) R.hidden[k] = await look(k, true);
+  // F8 — 분류 편집(#6689). 재료를 바꿔 가며 같은 사이드바를 잰다.
+  Side.toggleRail();
+  const tax = async (hash, ak) => {
+    history.replaceState(null, "", hash);
+    Side.drawSide(host, data, () => ak, { section: () => "wiki", owner: () => "section", instances: () => [], navHost: () => null, railHidden: () => false });
+    await sleep(80);
+    const hrefs = (sel) => [...host.querySelectorAll(sel)].map((a) => a.getAttribute("href"));
+    return {
+      fixed: [...host.querySelectorAll(".v2-kview")].map((a) => txt(a.querySelector(".n"))), on: [...host.querySelectorAll(".v2-kview.on, .v2-kcat.on")].map((a) => txt(a.querySelector(".n"))),
+      tools: [...host.querySelectorAll(".v2-kgroup .v2-kedit")].map(txt), done: [...host.querySelectorAll(".v2-kgroup a.v2-kedit")].map((a) => a.getAttribute("href")),
+      rows: [...host.querySelectorAll(".v2-kcat .n")].map(txt), hrefs: hrefs(".v2-kcat"), pens: host.querySelectorAll(".v2-kcat-edit, .v2-ksp-edit").length, plus: host.querySelectorAll(".v2-app-new").length,
+    };
+  };
+  const cat = (id, name, extra) => ({ id, name, key: "c" + id, should: "정의", state: "active", group: "g1", group_key: "g1", knowledge_count: 10 - id, ...extra });
+  window.__groups = [{ key: "g1", name: "작업", sort: 0 }]; window.__cats = [cat(1, "결제"), cat(2, "배포", { should: "" })];
+  Side.state.me = { userId: "u", scopes: ["context"] };
+  const fresh = () => new Promise((r) => Side.loadTaxonomy(r, true));
+  await fresh();
+  R.f8 = { wiki: await tax("#/knowledge", "app:knowledge"), map: await tax("#/taxonomy", "taxonomy"), fix: await tax("#/taxonomy?view=fix", "taxonomy"), one: await tax("#/taxonomy/2", "taxonomy") };
+  window.__cats = [cat(1, "결제와 정산"), cat(2, "배포", { should: "" })];
+  await fresh();
+  R.f8.renamed = await tax("#/knowledge", "app:knowledge");
+  Side.state.me = { userId: "u", scopes: ["memory"] };
+  R.f8.viewer = await tax("#/taxonomy", "taxonomy");
+  Side.state.me = { userId: "u", scopes: ["context"], ui_nav: { tabs: { knowledge: false } } };
+  R.f8.wikiOff = await tax("#/taxonomy/2", "taxonomy");
   R.errors = errors;
   document.getElementById("out").textContent = "RESULT" + JSON.stringify(R) + "ENDRESULT";
 }
@@ -327,7 +356,7 @@ if (process.env.DEBUG) console.log(JSON.stringify({ F, P }, null, 1));
 // ── F ──
 const S = F.shown || {}, H = F.hidden || {};
 same(S.sources && [S.sources.sec, S.sources.dock], ["sources", []], "F1 자료 사이드바 — 구역 도크(지난 세션 · 휴지통 · 외부 앱 연결)가 없다");
-same(S.taxonomy && [S.taxonomy.sec, S.taxonomy.dock], ["taxonomy", []], "F2 분류체계 사이드바 — 구역 도크가 없다");
+same(S.taxonomy && [S.taxonomy.sec, S.taxonomy.dock], ["wiki", []], "F2 분류 편집 — 위키 사이드바가 선다(#6689) · 구역 도크가 없다");
 same(S.sessions && [S.sessions.sec, S.sessions.dock, S.sessions.links], ["sessions", [], ["세션 목록"]], "F3 세션 이력 사이드바 — 구역 도크 없이 그 앱의 문 「세션 목록」 만");
 same(S.builder && [S.builder.sec, S.builder.dock, S.builder.links], ["builder", [], ["앱 찾기"]], "F4 앱빌더 사이드바 — 구역 도크 없이 「앱 찾기」");
 //  #5568(상민님 2026-11-16 «사이드바 하단 지난세션, 휴지통, 외부 앱 연결은 모두 앱 안에 넣고 사이드바에선 지워») — 구역 발치의 도크 셋도 걷었다. 셋은 앱 찾기의 앱이다.
@@ -335,12 +364,21 @@ const DOCK = [];
 const secs = ["home", "sess", "proj", "wiki"];
 same(secs.map((k) => S[k] && [S[k].sec, S[k].dock]), secs.map((k) => [k, DOCK]), "F5 구역 넷(홈 · 세션 목록 · 프로젝트 · 위키) — 도크 셋이 없다(#5568 — 셋 다 앱이 됐다)");
 check(F.railHidden === true, "F6 배선 — 레일이 실제로 숨었다(이게 아니면 아래 F6 은 아무것도 안 잰다)", String(F.railHidden));
-const apps = ["sources", "taxonomy", "sessions", "builder"];
+const apps = ["sources", "sessions", "builder"];
 same(apps.map((k) => H[k] && [H[k].row, H[k].dock.length]), apps.map(() => [true, 0]), "F6 레일을 숨기면 앱 사이드바 발치에 [앱] · [나] 줄(레일 그 자체) — 도크는 여전히 없다");
 same(H.builder && H.builder.links, [], "F6 레일을 숨긴 앱빌더 — 「앱 찾기」 대신 [앱] 하나(같은 일이 둘 서지 않는다)");
 same(secs.map((k) => H[k] && [H[k].row, H[k].dock.length]), secs.map(() => [true, 0]), "F6 레일을 숨긴 구역 — [앱] · [나] 줄만(도크 없음 · #5568)");
-check(S.sources && (S.sources.footH === 0 || S.sources.footH === null) && S.taxonomy && (S.taxonomy.footH === 0 || S.taxonomy.footH === null),
-  "F7 보이는 게 없는 발치(자료 · 분류체계, 레일 보임)는 줄(위 선 · 여백)도 안 선다", JSON.stringify([S.sources && S.sources.footH, S.taxonomy && S.taxonomy.footH]));
+check(S.sources && (S.sources.footH === 0 || S.sources.footH === null),
+  "F7 보이는 게 없는 발치(자료, 레일 보임)는 줄(위 선 · 여백)도 안 선다", JSON.stringify([S.sources && S.sources.footH]));
+{
+  const T = F.f8 || {}, W = T.wiki || {}, M = T.map || {}, X = T.fix || {}, O = T.one || {}, V = T.viewer || {}, N = T.wikiOff || {};
+  same([W.fixed, W.tools, W.hrefs, W.pens], [["전체 문서", "인덱스"], ["편집"], ["#/knowledge?category=1", "#/knowledge?category=2"], 3], "F8 위키 화면 — 고정 두 줄 · [편집] · 분류 줄은 문서로 · ✎(묶음 하나 · 분류 둘)");
+  same([M.fixed, M.tools, M.hrefs, M.pens, M.on, M.done], [["전체 문서", "인덱스", "전체 지도", "손볼 것"], ["새 분류", "정리", "완료"], ["#/taxonomy/1", "#/taxonomy/2"], 0, ["전체 지도"], ["#/knowledge"]], "F8 분류 편집 — 위키 목록 그대로에 편집 도구가 더 서고, 분류 줄은 그 분류의 편집 화면으로");
+  same([X.on, O.on, O.done], [["손볼 것"], ["배포"], ["#/knowledge?category=2"]], "F8 지금 보는 것(손볼 것 · 분류 하나)이 켜지고 [완료] 는 보던 분류의 문서로");
+  same(T.renamed && T.renamed.rows, ["결제와 정산", "배포"], "F8 분류 이름을 고치면 위키 사이드바에도 새로고침 없이 새 이름이 선다");
+  same([V.tools, V.fixed], [["완료"], ["전체 문서", "인덱스", "전체 지도", "손볼 것"]], "F8 고칠 권한이 없으면 [새 분류] · [정리] 가 없다");
+  same([N.fixed, N.tools, N.plus, N.hrefs], [["전체 지도", "손볼 것"], ["새 분류", "정리"], 0, ["#/taxonomy/1", "#/taxonomy/2"]], "F8 위키를 끈 워크스페이스 — 문서로 가는 줄 · [완료] · 새 문서가 없고 편집은 된다");
+}
 check(S.sessions && S.sessions.footH > 0, "F7 문이 있는 발치(세션 이력)는 선다(경계)", String(S.sessions && S.sessions.footH));
 same(F.errors, [], "F  페이지 예외 없음");
 

@@ -43,11 +43,11 @@ import { lastAsk, watchLastAsk } from './last-ask.js';   // #2016 6차 — 세�
 import { appIcon, openLaunchpad, visibleApps } from './apps.js';
 import { appLogo, selKey as srcSelKey, sourcesFindInput, sourcesFindShown, sourcesHref, sourcesSideData, sourcesSideCount, sourcesUploadPick, toggleSourcesFind, uploaderLabel } from './sources.js';   // #2423 자료 앱 사이드바 재료(#4233 3판: 조립은 여기)
 import { isChatSys, sysLabel as srcSysLabel, type SrcSel } from './sources-plan.js';
-import { loadTaxonomy, openForm as openTaxForm, openGroupManager, taxonomyData } from './taxonomy.js';   // #4233 분류체계 앱 사이드바 재료
+import { loadTaxonomy, openForm as openTaxForm, openGroupManager, reloadTaxonomy, taxonomyData } from './taxonomy.js';   // #6689 위키 사이드바의 분류 편집 재료(그 화면과 같은 캐시)
 import { sideOwnerOf, type SideOwner } from '../lib/side-owner.js';   // #4632 사이드바는 지금 화면의 앱 것 — 구역 · 앱 제 것 · 없음
 import { builderModelFailed, builderModelNow, memberName, onBuilderModel, refreshBuilderModel } from './builder-model.js';   // #4632 앱빌더 사이드바 재료 — 가운데 목록과 같은 한 벌
 import { installedAppFace } from './glass-icon.js';   // #4769 앱 줄의 그림 = 그 앱의 얼굴
-import { catId as taxCatId, fixList as taxFixList, groupKeyOf as taxGroupKey, isArchived as taxArchived, isEmptyCat as taxEmpty, knowledgeOf as taxKnow } from '../lib/taxonomy-map.js';
+import { catId as taxCatId, fixList as taxFixList, isArchived as taxArchived } from '../lib/taxonomy-map.js';
 import { sessNameFace, type SessFace } from '../lib/sess-name.js';   // #3870 — 세션 이름 규칙 한 벌(머리줄과 같은 것)
 import { keepSessionLabel } from './sess-merge.js';
 import { SIDE_BOOT_BARS, sideTruthReady } from '../lib/side-boot.js';   // #3870 — 목록 · 숫자 · «없어요» 안내는 정본을 받은 뒤에만 그린다
@@ -1419,8 +1419,6 @@ function render(): void {
   //   그때 여기 그리는 구역 목록은 어디에도 안 보인다. 폰 아래 탭 바로 구역을 고르면 셸이 주인을 «구역» 으로 넘겨 그 구역의 목록으로 다시 그린다.
   const own = ownerNow();
   if (own === 'sources') { sideRoot?.setAttribute('data-sec', 'sources'); renderSourcesSection(); return; }
-  //  #4233 분류체계 앱도 앱 소유 사이드바다(자료와 같은 판정 · 같은 틀).
-  if (own === 'taxonomy') { sideRoot?.setAttribute('data-sec', 'taxonomy'); renderTaxonomySection(); return; }
   //  #4553 안 A — 세션 이력 앱도 앱 소유 사이드바다. 종전엔 제 것이 없어 직전 구역(홈 등)의 목록이 그대로 남았다.
   //   ⚠ 목록만 다시 그리는 붓(listPaint)을 여기서 비운다 — 직전 구역(홈)의 붓이 남아 있으면 늦게 온 답이 이 목록 자리에 홈의 줄을 그린다.
   if (own === 'sessions') { sideRoot?.setAttribute('data-sec', 'sessions'); listPaint = null; renderHistorySection(); return; }
@@ -1454,7 +1452,7 @@ function wsHead(): HTMLElement {
   const sec = hooks.section?.() || 'home';
   const ak = last ? last.activeKey() : '';
   //  구역 아닌 화면의 특례 — 리브('갈 곳')와 자료(앱, #2423). 여기 있는데 머리가 «홈»이면 거짓말이다.
-  const cur = ak === 'liv' ? { label: '리브', icon: 'liv' } : ak === 'sources' ? { label: '자료', icon: 'src' } : ak === 'taxonomy' ? { label: '분류체계', icon: 'tags' } : ak === 'app:sessions' ? { label: '세션 이력', icon: 'sess' } : ak === 'builder' ? { label: '앱빌더', icon: 'builder' } : sectionDef(sec);
+  const cur = ak === 'liv' ? { label: '리브', icon: 'liv' } : ak === 'sources' ? { label: '자료', icon: 'src' } : ak === 'app:sessions' ? { label: '세션 이력', icon: 'sess' } : ak === 'builder' ? { label: '앱빌더', icon: 'builder' } : sectionDef(sec);
   return el('div', { class: 'v2-side-wshd' },
     stackTile({ small: true, label: true }),
     el('button', { class: 'v2-secdd', type: 'button', 'aria-haspopup': 'menu', title: '구역 바꾸기 — 홈 · 세션 목록 · 프로젝트 · 위키 · 리브',
@@ -1477,7 +1475,7 @@ function footRow(): HTMLElement {
       el('span', { class: 'v2-me-name', text: name }), icon('gear', 'v2-me-ic')));
 }
 
-/** 사이드바 발치 — 구역(홈 · 세션 목록 · 프로젝트 · 위키)과 제 사이드바를 그리는 앱(자료 · 분류체계 · 세션 이력 · 앱빌더)이 같은 틀을 쓴다.
+/** 사이드바 발치 — 구역(홈 · 세션 목록 · 프로젝트 · 위키)과 제 사이드바를 그리는 앱(자료 · 세션 이력 · 앱빌더)이 같은 틀을 쓴다.
  *  서는 것: 데스크톱 업데이트 알림(#1838 — 어느 화면에서든 같은 자리) · 그 화면의 문(rows — 세션 목록의 「세션 이력」 · 세션 이력의 「세션 목록」 · 앱빌더의 「앱 찾기」) ·
  *   레일을 숨겼을 때 내려오는 [앱] · [나](footRow — 레일 그 자체다). 다 비면 발치 줄도 안 선다(47-v2-rail.css .v2-app-foot).
  *  ★ 도크 셋(지난 세션 · 휴지통 · 외부 앱 연결)은 없다 — 셋 다 앱이 됐고(apps.ts APPS · apps/builtin/{archive,trash,connect}) 문은 앱 찾기 · 통합검색 · 최근 연 앱이다.
@@ -1621,120 +1619,6 @@ function renderSourcesSection(): void {
         findBtnEl),
       ...(findOn ? [el('div', { class: 'v2-find v2-find--apps' }, sourcesFindInput(() => redraw()))] : []),
       el('nav', { class: 'v2-kviews', 'aria-label': '모든 자료' }, allRow),
-      listEl),
-    appFoot());
-  fitWikiList(listEl, order, sizes, forced, build);
-  listAfter(keep);
-  bindSideKeys();
-}
-
-// ══ [분류체계] 앱 사이드바 (#4233). 위키 사이드바 3판과 같은 부품(고정 두 줄 · 이름표 · 묶음 카드 · 높이에 맞춘 줄 나누기) ══
-//  고정 두 줄 = 「전체 지도 N」(쓰는 중인 분류 수) · 「손볼 것 N」(정의 없음 · 빈 분류 · 제안 대기인 분류 수).
-//  묶음 카드의 줄 = 빈 분류가 아닌 분류(지식 많은 순, 수는 지식 수). 빈 분류는 「N개 더 · 빈 분류 M」 줄 안으로 접힌다.
-//  재료는 taxonomy.ts 가 쥔다(앱 화면과 같은 캐시). 팀 · 담당 개념은 없다(#4233 에서 걷었다).
-const taxClosed = new Set<string>();
-const taxMore = new Set<string>();
-/** 지금 보는 것. 주소에서 읽는다(`#/taxonomy` · `?view=fix` · `/<id>`). */
-function taxActive(): { view: 'map' | 'fix' | 'cat'; id: number } {
-  const h = location.hash.replace(/^#\/?/, '');
-  const [path, q] = h.split('?');
-  const segs = path.split('/').filter(Boolean);
-  if (segs[0] !== 'taxonomy') return { view: 'map', id: 0 };
-  if (segs[1]) return { view: 'cat', id: Number(decodeURIComponent(segs[1])) || 0 };
-  return { view: /(^|&)view=fix(&|$)/.test(q || '') ? 'fix' : 'map', id: 0 };
-}
-function renderTaxonomySection(): void {
-  if (!last) return;
-  const { host } = last;
-  const navEl = navRow();
-  const navHost = hooks.navHost?.() || null;
-  if (navHost) { navHost.querySelector('.v2-side-nav')?.remove(); navHost.prepend(navEl); }
-  loadTaxonomy(() => { if (last && last.activeKey() === 'taxonomy') redraw(); });
-  bindWikiResize();
-  const d = taxonomyData();
-  const at = taxActive();
-  const edit = hasScope('context');
-  const fmtN = (n: number): string => Number(n).toLocaleString('en-US');
-  const active = d ? d.cats.filter((c) => !taxArchived(c)) : [];
-  const fixN = d ? taxFixList(d.cats, d.counts).length : null;
-  const reload = (): void => { loadTaxonomy(() => { if (last && last.activeKey() === 'taxonomy') redraw(); }, true); };
-
-  //  묶음(sort 순) + 모르는 묶음 · 묶음 없음은 맨 끝 한 카드(그런 분류가 있을 때만). 전체 지도(planTaxMap)와 같은 규칙.
-  const groups = d ? [...d.groups].sort((a, b) => (Number(a.sort) || 0) - (Number(b.sort) || 0)) : [];
-  const known = new Set(groups.map((g) => g.key));
-  const cards = groups.map((g) => ({ key: g.key, name: g.name, hint: String(g.hint || '') }));
-  if (active.some((c) => !known.has(taxGroupKey(c)))) cards.push({ key: '', name: '묶음 없음', hint: '' });
-  const rank = (a: { name: string }, b: { name: string }, ka: number, kb: number): number => kb - ka || a.name.localeCompare(b.name, 'ko');
-  const parts = cards.map((g) => {
-    const inG = active.filter((c) => (g.key ? taxGroupKey(c) === g.key : !known.has(taxGroupKey(c))));
-    const rows = inG.filter((c) => !taxEmpty(c, d!.counts)).sort((a, b) => rank(a, b, taxKnow(a), taxKnow(b)));
-    const empties = inG.filter((c) => taxEmpty(c, d!.counts)).sort((a, b) => a.name.localeCompare(b.name, 'ko'));
-    const full = taxMore.has(g.key) || empties.some((c) => taxCatId(c) === at.id);
-    const idx = rows.findIndex((c) => taxCatId(c) === at.id);
-    const open = !taxClosed.has(g.key) || rows.some((c) => taxCatId(c) === at.id) || empties.some((c) => taxCatId(c) === at.id);
-    return { g, rows, empties, full, open, forced: idx >= 0 ? idx + 1 : 0, sum: inG.reduce((a, c) => a + taxKnow(c), 0) };
-  });
-  const order = parts.filter((x) => x.open && !x.full).map((x) => x.g.key);
-  const sizes = Object.fromEntries(parts.map((x) => [x.g.key, x.rows.length]));
-  const forced = Object.fromEntries(parts.filter((x) => x.forced).map((x) => [x.g.key, x.forced]));
-
-  const catRow = (c: (typeof active)[number]): HTMLElement => {
-    const on = at.view === 'cat' && at.id === taxCatId(c);
-    const n = taxKnow(c);
-    return el('a', { class: 'v2-wcat v2-ptl v2-kcat' + (on ? ' on' : '') + (n ? '' : ' zero'), href: '#/taxonomy/' + encodeURIComponent(String(taxCatId(c))),
-      title: c.name, ...(on ? { 'aria-current': 'true' } : {}) },
-      icon('list', 'v2-ptl-ic'), el('span', { class: 'n', text: c.name }), el('span', { class: 'v2-cnt', text: fmtN(n) }));
-  };
-  const moreRow = (x: (typeof parts)[number], hidden: number): HTMLElement | null => {
-    const e = x.empties.length;
-    if (!x.full && hidden <= 0 && !e) return null;
-    const label = x.full ? '접기' : hidden > 0 ? `${hidden}개 더${e ? ` · 빈 분류 ${e}` : ''}` : `빈 분류 ${e}`;
-    return el('button', { class: 'v2-pg-past' + (x.full ? ' open' : ''), type: 'button', 'aria-expanded': String(x.full),
-      title: x.full ? '이 묶음 접기' : '이 묶음의 분류 전부 보기',
-      onclick: (ev: Event) => { ev.preventDefault(); if (taxMore.has(x.g.key)) taxMore.delete(x.g.key); else taxMore.add(x.g.key); redraw(); } },
-      el('span', { class: 'v2-car', 'aria-hidden': 'true', text: '\u203a' }), el('span', { class: 'n', text: label })) as HTMLElement;
-  };
-  const card = (x: (typeof parts)[number], n: number): HTMLElement => {
-    const shown = x.full ? [...x.rows, ...x.empties] : x.rows.slice(0, n);
-    const kids: HTMLElement[] = shown.map(catRow);
-    const more = moreRow(x, x.full ? 0 : x.rows.length - shown.length);
-    if (more) kids.push(more);
-    if (!x.rows.length && !x.empties.length) kids.push(el('p', { class: 'v2-ksp-empty', text: '아직 이 묶음에 든 분류가 없어요.' }));
-    return el('section', { class: 'v2-ksp' + (x.open ? ' open' : ''), 'aria-label': x.g.name, 'data-grp': x.g.key },
-      el('div', { class: 'v2-ksp-h' },
-        el('button', { class: 'v2-ksp-t', type: 'button', 'aria-expanded': String(x.open), title: x.g.hint || x.g.name,
-          onclick: () => { if (taxClosed.has(x.g.key)) taxClosed.delete(x.g.key); else taxClosed.add(x.g.key); redraw(); } },
-          el('span', { class: 'v2-car', 'aria-hidden': 'true', text: '\u203a' }), icon('layers', 'v2-ksp-ic'), el('span', { class: 'n', text: x.g.name })),
-        el('span', { class: 'v2-cnt', text: fmtN(x.sum) })),
-      x.open ? el('div', { class: 'v2-ksp-b' }, ...kids) : null);
-  };
-  const build = (alloc: Record<string, number>): HTMLElement[] => {
-    if (!d) return [el('p', { class: 'v2-empty', text: '불러오는 중…' })];
-    if (!d.cats.length) return [el('p', { class: 'v2-empty', text: '아직 분류가 없어요.' })];
-    return [
-      el('div', { class: 'v2-app-group v2-kgroup', role: 'presentation' },
-        el('span', { class: 'n', text: '묶음' }),
-        edit ? el('button', { class: 'v2-kedit', type: 'button', title: '묶음 이름 · 순서 · 새 묶음 · 지우기', onclick: () => openGroupManager(reload) },
-          icon('pen', 'v2-kedit-ic'), el('span', { text: '정리' })) : null),
-      ...parts.map((x) => card(x, alloc[x.g.key] ?? x.rows.length)),
-    ];
-  };
-  const keep = listBefore();
-  const listEl = el('div', { class: 'v2-app-list v2-kshelf', 'aria-label': '묶음' });
-  appListEl = listEl;
-  const fixRow = (href: string, ic: string, label: string, n: number | null, on: boolean, tip: string): HTMLElement =>
-    el('a', { class: 'v2-wcat v2-ptl v2-kview' + (on ? ' on' : ''), href, title: tip, ...(on ? { 'aria-current': 'true' } : {}) },
-      icon(ic, 'v2-ptl-ic'), el('span', { class: 'n', text: label }), n != null ? el('span', { class: 'v2-cnt', text: fmtN(n) }) : null);
-  host.replaceChildren(
-    ...topBits(navEl, navHost),
-    el('section', { class: 'v2-app-space', 'aria-label': '분류체계' },
-      secHead('분류체계', d ? active.length : null,
-        edit ? el('button', { class: 'v2-app-new', type: 'button', 'aria-label': '새 분류', title: '새 분류를 만듭니다',
-          onclick: () => void openTaxForm(null, reload) },
-          sv('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, sv('path', { d: 'M12 5v14M5 12h14' }))) : null),
-      el('nav', { class: 'v2-kviews', 'aria-label': '분류 모아 보기' },
-        fixRow('#/taxonomy', 'chart', '전체 지도', d ? active.length : null, at.view === 'map', '전체 지도: 묶음마다 분류와 지식 수 · 프로젝트 수'),
-        fixRow('#/taxonomy?view=fix', 'alert', '손볼 것', fixN, at.view === 'fix', '손볼 것: 정의 없음 · 빈 분류 · 제안 대기')),
       listEl),
     appFoot());
   fitWikiList(listEl, order, sizes, forced, build);
@@ -2036,7 +1920,7 @@ function renderSessions(): void {
 
 // ══ [앱빌더] 앱 사이드바 (#4632) ══════════════════════════════════════════════════════════════════════
 //  원준 2026-10-17 «앱 빌더의 사이드바도 기획해줘 … 사이드바 내용까지가 하나의 앱이야». 앱 만드는 서비스들의 왼쪽 줄(v0 · Lovable · 클로드의 「새로 만들기」 +
-//   묶음 + 최근 것)을 우리 부품으로 — 고정 줄 둘(새 앱 만들기 · 모든 앱) + 카드 셋(만들던 앱 · 내가 만든 앱 · 팀원이 만든 앱). 위키 · 분류체계 사이드바와 같은 부품이다.
+//   묶음 + 최근 것)을 우리 부품으로 — 고정 줄 둘(새 앱 만들기 · 모든 앱) + 카드 셋(만들던 앱 · 내가 만든 앱 · 팀원이 만든 앱). 위키 사이드바와 같은 부품이다.
 //  · 만들던 앱 줄 → 그 앱을 이어서 만든다(#/builder/s/<세션>) · 짧은 단계(「③ 시안」)가 수 자리에 선다.
 //  · 내가 만든 앱 · 팀원이 만든 앱 줄 → 가운데 목록에서 그 카드를 골라 배포 설정을 연다(#/builder?sel=<앱>). 고치기는 그 패널 · 카드의 단추로.
 //  · 켜진 줄 = 지금 앱빌더가 보는 것(lib/builder-flow builderSideKey) — 이어 만드는 그 앱 · 고치는 그 앱 · 고른 카드.
@@ -2685,8 +2569,10 @@ function renderProjects(): void {
 //   묶음 카드 = 홈 프로젝트 카드(.v2-pg)와 같은 모양(접히면 한 줄, 펴면 흰 카드) · 분류 행 = 프로젝트 트리 리스트 행 ·
 //   「N개 더」 = 홈 카드의 「지난 세션」 줄(.v2-pg-past). 원준: "지금 디자인 시스템과 벗어나면 안 돼."
 //  ⚠ 이모지는 쓰지 않는다 — 아이콘은 icons.ts 한 벌(#2043 원준 지시). 「담당」은 알약 대신 이름 뒤 사람 아이콘(person).
-//  분류 편집(#4233): 「분류」 소제목의 [편집] · 묶음 머리 호버 ✎ 는 분류체계 앱(#/taxonomy)으로, 분류 줄에 올리면 뜨는 ✎ 는
+//  분류 편집(#4233 · #6689): 「분류」 소제목의 [편집] · 묶음 머리 호버 ✎ 는 분류 편집 화면(#/taxonomy)으로, 분류 줄에 올리면 뜨는 ✎ 는
 //   그 분류(#/taxonomy/<id>)로 간다. 맥락 관리의 카테고리 탭(#/categories)은 걷었다.
+//  #6689(원준 2026-12-22 «그냥 위키 앱으로 편입시켜버리면 어때») — 분류 편집은 따로 선 앱이 아니라 위키의 한 화면이다. 거기서도 이 사이드바가 그대로 선다:
+//   고정 줄에 「전체 지도」 · 「손볼 것」 이 더 서고, 「분류」 소제목에 [새 분류] · [정리] · [완료] 가 서고, 분류 줄은 그 분류의 편집 화면으로 간다.
 interface WikiCat { id: number; name: string; key: string; description?: string | null; knowledge_count?: number; group?: string | null; state?: string | null }
 let wikiCats: WikiCat[] | null = null;
 let wikiLoading = false;
@@ -2705,16 +2591,34 @@ function wikiActiveCat(): number {
   return m ? Number(m[1]) : 0;
 }
 
+/** 분류 편집 화면에서 지금 보는 것. 주소에서 읽는다(`#/taxonomy` · `?view=fix` · `/<id>`). */
+function taxActive(): { view: 'map' | 'fix' | 'cat'; id: number } {
+  const [path, q] = location.hash.replace(/^#\/?/, '').split('?');
+  const segs = path.split('/').filter(Boolean);
+  if (segs[0] !== 'taxonomy') return { view: 'map', id: 0 };
+  if (segs[1]) return { view: 'cat', id: Number(segs[1]) || 0 };
+  return { view: /(^|&)view=fix(&|$)/.test(q || '') ? 'fix' : 'map', id: 0 };
+}
+/** 분류 편집이 새로 받은 재료를 이 사이드바도 쓴다 — 아래 받기는 한 번뿐이라, 안 옮기면 고친 이름 · 묶음이 새로고침 전까지 옛것으로 남는다. */
+let wikiTaxSeen: unknown = null;
+function adoptTaxonomy(): void {
+  const d = taxonomyData();
+  if (!d || d === wikiTaxSeen) return;
+  wikiTaxSeen = d;
+  wikiCats = d.cats.map((c) => ({ ...c, id: taxCatId(c) })) as WikiCat[];
+  wikiGroups = d.groups as WikiGroup[];
+}
+
 function loadWikiCats(): void {
   if (wikiCats || wikiLoading) return;
   wikiLoading = true;
   void api('/api/ui/categories').then((d: any) => {
-    wikiCats = ((d && d.categories) || []) as WikiCat[];
+    if (!wikiCats) wikiCats = ((d && d.categories) || []) as WikiCat[];   // 그 사이 분류 편집이 더 새 것을 받아 왔으면 덮지 않는다
     wikiLoading = false;
     if (last && (hooks.section?.() || 'home') === 'wiki') redraw();
   }).catch(() => {
     wikiLoading = false;
-    wikiCats = [];
+    if (!wikiCats) wikiCats = [];
     if (last && (hooks.section?.() || 'home') === 'wiki') redraw();
   });
 }
@@ -2728,13 +2632,13 @@ function loadWikiGroups(): void {
   if (wikiGroups || wikiGroupsLoading) return;
   wikiGroupsLoading = true;
   void api('/api/ui/category-groups').then((d: any) => {
-    wikiGroups = ((d && d.groups) || []) as WikiGroup[];
+    if (!wikiGroups) wikiGroups = ((d && d.groups) || []) as WikiGroup[];
     wikiGroupsLoading = false;
     if (last && (hooks.section?.() || 'home') === 'wiki') redraw();
   }).catch(() => {
     //  못 받으면 종전 한 카드로 선다(무회귀) — 묶음은 화면 층이라 분류·검색은 그대로다.
     wikiGroupsLoading = false;
-    wikiGroups = [];
+    if (!wikiGroups) wikiGroups = [];
     if (last && (hooks.section?.() || 'home') === 'wiki') redraw();
   });
 }
@@ -2757,7 +2661,7 @@ function bindWikiResize(): void {
   let t = 0;
   window.addEventListener('resize', () => {
     window.clearTimeout(t);
-    t = window.setTimeout(() => { if (last && ((hooks.section?.() || 'home') === 'wiki' || last.activeKey() === 'taxonomy')) redraw(); }, 150);
+    t = window.setTimeout(() => { if (last && (hooks.section?.() || 'home') === 'wiki') redraw(); }, 150);
   });
 }
 
@@ -2800,9 +2704,16 @@ function renderWiki(): void {
   loadWikiPins();
   loadWikiGroups();
   bindWikiResize();
+  adoptTaxonomy();
 
-  const activeCat = wikiActiveCat();
-  //  치운 분류(deprecated)는 여기 서지 않는다 — 분류체계 앱 사이드바(taxSideBody)·문서의 분류 고르기와 같은 규칙.
+  //  분류 편집 화면(#/taxonomy…)이면 거기서 보는 것, 아니면 null(#6689).
+  const tx = last.activeKey() === 'taxonomy' ? taxActive() : null;
+  const taxRedraw = (): void => { if (last && last.activeKey() === 'taxonomy') redraw(); };
+  if (tx) loadTaxonomy(taxRedraw);
+  const txData = tx ? taxonomyData() : null;
+  const wikiOn = navOn('knowledge');   // 위키를 끈 워크스페이스에서도 분류 편집은 열린다 — 문서로 가는 줄만 세우지 않는다
+  const activeCat = tx ? tx.id : wikiActiveCat();
+  //  치운 분류(deprecated)는 여기 서지 않는다 — 문서의 분류 고르기와 같은 규칙.
   //   지금 보고 있는 분류만은 치운 것이어도 남긴다(주소로 들어온 «지금 여기» 가 사라지면 안 된다).
   const all = (wikiCats || []).filter((c) => !taxArchived(c) || c.id === activeCat);
   const total = all.reduce((n, c) => n + (Number(c.knowledge_count) || 0), 0);
@@ -2813,14 +2724,14 @@ function renderWiki(): void {
   const catRow = (c: WikiCat): HTMLElement => {
     const on = activeCat === c.id;
     const n = Number(c.knowledge_count) || 0;
-    return el('a', { class: 'v2-wcat v2-ptl v2-kcat' + (on ? ' on' : '') + (n ? '' : ' zero'), href: '#/knowledge?category=' + encodeURIComponent(String(c.id)),
+    return el('a', { class: 'v2-wcat v2-ptl v2-kcat' + (on ? ' on' : '') + (n ? '' : ' zero'), href: (tx ? '#/taxonomy/' : '#/knowledge?category=') + encodeURIComponent(String(c.id)),
       'data-ctx': 'wikicat', 'data-cat': String(c.id), 'data-name': c.name,
       title: c.name + (c.description ? ' — ' + c.description : ''), ...(on ? { 'aria-current': 'true' } : {}) },
       icon('list', 'v2-ptl-ic'),
       el('span', { class: 'n', text: c.name }),
       el('span', { class: 'v2-cnt', text: fmtN(n) }),
-      //  #4233. 줄에 올리면 ✎: 분류체계 앱에서 이 분류를 연다. 줄 자체가 링크라 안에 링크를 또 두지 않고 누름만 받는다.
-      el('span', { class: 'v2-kcat-edit', role: 'button', tabindex: '0', 'aria-label': c.name + ' 분류 고치기', title: '분류체계 앱에서 이 분류를 엽니다',
+      //  #4233. 줄에 올리면 ✎: 이 분류의 편집 화면을 연다. 줄 자체가 링크라 안에 링크를 또 두지 않고 누름만 받는다. 편집 중엔 줄이 곧 그 문이라 없다.
+      tx ? null : el('span', { class: 'v2-kcat-edit', role: 'button', tabindex: '0', 'aria-label': c.name + ' 분류 고치기', title: '이 분류의 정의와 묶음을 고칩니다',
         onclick: (ev: MouseEvent) => { ev.preventDefault(); ev.stopPropagation(); location.hash = '#/taxonomy/' + encodeURIComponent(String(c.id)); },
         onkeydown: (ev: KeyboardEvent) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); ev.stopPropagation(); location.hash = '#/taxonomy/' + encodeURIComponent(String(c.id)); } } },
         icon('pen', 'v2-kedit-ic')));
@@ -2869,16 +2780,27 @@ function renderWiki(): void {
           icon('layers', 'v2-ksp-ic'),
           el('span', { class: 'n', text: head.name })),
         el('span', { class: 'v2-cnt', text: fmtN(sum) }),
-        el('a', { class: 'v2-ksp-edit', href: '#/taxonomy', 'aria-label': head.name + ' 묶음 편집', title: '분류체계 앱에서 이 묶음의 분류를 고칩니다' }, icon('pen', 'v2-kedit-ic'))),
+        tx ? null : el('a', { class: 'v2-ksp-edit', href: '#/taxonomy', 'aria-label': head.name + ' 묶음 편집', title: '이 묶음의 분류를 고칩니다' }, icon('pen', 'v2-kedit-ic'))),
       p.open ? el('div', { class: 'v2-ksp-b' }, ...kids) : null);
   };
+  //  편집 중 「분류」 소제목의 도구 — 고치면 재료를 새로 받아 다시 그린다. [완료] 는 보던 분류의 문서로(분류를 안 보고 있었으면 전체 문서로).
+  const taxTools = (): HTMLElement[] => {
+    return [
+      ...(hasScope('context') ? [
+        el('button', { class: 'v2-kedit', type: 'button', title: '새 분류를 만듭니다', onclick: () => void openTaxForm(null, reloadTaxonomy) }, icon('plus', 'v2-kedit-ic'), el('span', { text: '새 분류' })),
+        el('button', { class: 'v2-kedit', type: 'button', title: '묶음 이름 · 순서 · 새 묶음 · 지우기', onclick: () => openGroupManager(reloadTaxonomy) }, icon('pen', 'v2-kedit-ic'), el('span', { text: '정리' })),
+      ] : []),
+      ...(wikiOn ? [el('a', { class: 'v2-kedit', href: '#/knowledge' + (activeCat ? '?category=' + activeCat : ''), title: '분류 편집을 끝내고 문서로 돌아갑니다' }, el('span', { text: '완료' }))] : []),
+    ];
+  };
+  const none = (): HTMLElement => el('p', { class: 'v2-empty', text: wikiCats ? '아직 분류가 없어요.' : '불러오는 중…' });
   const build = (alloc: Record<string, number>): HTMLElement[] => {
-    if (!plans.length) return [el('p', { class: 'v2-empty', text: wikiCats ? '아직 분류가 없어요.' : '불러오는 중…' })];
+    if (!plans.length && !tx) return [none()];
     return [
       el('div', { class: 'v2-app-group v2-kgroup', role: 'presentation' },
         el('span', { class: 'n', text: '분류' }),
-        el('a', { class: 'v2-kedit', href: '#/taxonomy', title: '분류체계 앱에서 묶음과 분류를 고칩니다' }, icon('pen', 'v2-kedit-ic'), el('span', { text: '편집' }))),
-      ...parts.map((x) => card(x, alloc[x.p.key] ?? x.rows.length)),
+        ...(tx ? taxTools() : [el('a', { class: 'v2-kedit', href: '#/taxonomy', title: '묶음과 분류를 고칩니다' }, icon('pen', 'v2-kedit-ic'), el('span', { text: '편집' }))])),
+      ...(plans.length ? parts.map((x) => card(x, alloc[x.p.key] ?? x.rows.length)) : [none()]),
     ];
   };
 
@@ -2899,11 +2821,15 @@ function renderWiki(): void {
     ...topBits(navEl, navHost),
     el('section', { class: 'v2-app-space', 'aria-label': '위키' },
       secHead('위키', total || null,
-        el('a', { class: 'v2-app-new', href: '#/knowledge/new', 'aria-label': '새 문서', title: '새 문서 — 지식을 하나 씁니다' },
+        !wikiOn ? null : el('a', { class: 'v2-app-new', href: '#/knowledge/new', 'aria-label': '새 문서', title: '새 문서 — 지식을 하나 씁니다' },
           sv('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, sv('path', { d: 'M12 5v14M5 12h14' })))),
       el('nav', { class: 'v2-kviews', 'aria-label': '문서 모아 보기' },
-        fixRow('#/knowledge', 'wiki', '전체 문서', total || null, onAll, '전체 문서 — 본문이 최근순으로 열립니다'),
-        fixRow('#/knowledge?indexed=1', 'pin', '인덱스', wikiPins, onIdx, '인덱스 — 모든 대화 첫머리에 깔리는 핀')),
+        ...(wikiOn ? [
+          fixRow('#/knowledge', 'wiki', '전체 문서', total || null, onAll, '전체 문서 — 본문이 최근순으로 열립니다'),
+          fixRow('#/knowledge?indexed=1', 'pin', '인덱스', wikiPins, onIdx, '인덱스 — 모든 대화 첫머리에 깔리는 핀')] : []),
+        ...(tx ? [
+          fixRow('#/taxonomy', 'chart', '전체 지도', txData ? txData.cats.filter((c) => !taxArchived(c)).length : null, tx.view === 'map', '전체 지도: 묶음마다 분류와 지식 수 · 프로젝트 수'),
+          fixRow('#/taxonomy?view=fix', 'alert', '손볼 것', txData ? taxFixList(txData.cats, txData.counts).length : null, tx.view === 'fix', '손볼 것: 정의 없음 · 빈 분류 · 제안 대기')] : [])),
       listEl),
     appFoot());
 
