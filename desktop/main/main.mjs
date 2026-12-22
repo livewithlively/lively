@@ -121,8 +121,8 @@ let state = {                       // 트레이·창 선택·«이 컴퓨터 �
   nodeRegistered: false, nodeDaemon: false, nodeRunning: false, busy: false,
 };
 // ── 로그인 창(#5965 2026-12-07 «창은 하나») ── 로그인만 한다. 이 컴퓨터에 아무것도 깔지 않는다(그건 워크스페이스 화면의 설정 칸이 한다).
-//  ⚠ 계정 세션 · 토큰 · 승인 주소는 화면으로 보내지 않는다 — signinView 에는 화면 이름 · 사유 · 연결 코드(사람이 견줘 보는 값)뿐이다.
-let signinView = { screen: "start", error: null, code: "", cloud: true };
+//  ⚠ 계정 세션 · 토큰 · 승인 주소는 화면으로 보내지 않는다 — signinView 에는 화면 이름 · 사유 · 연결 코드(사람이 견줘 보는 값) · 브라우저가 넘긴 회사 서버 주소(gw)뿐이다.
+let signinView = { screen: "start", error: null, code: "", cloud: true, gw: "" };
 let signingIn = false;              // 로그인 흐름이 도는 중(시작 → 승인 대기 → 세션 심기 → 워크스페이스 열기) — 두 번 돌지 않게, 그 사이 창 맞춤이 따로 창을 열지 않게
 let loginAbort = null;              // 기다리는 승인 폴 루프의 AbortController
 let loginUrl = null;                // 승인 주소 — [브라우저 다시 열기] 가 이걸 연다(화면이 URL 을 넘기지 않는다)
@@ -2134,7 +2134,7 @@ async function loginStart({ mode, url } = {}) {
     //   브라우저가 이미 로그인돼 있으면 탭이 곧바로 닫히고 아래에서 워크스페이스가 열린다.
     let handed = null;
     if (cloud) {
-      setSignin({ screen: "wait", code: "", cloud, error: null });
+      setSignin({ screen: "wait", code: "", cloud, error: null, gw: "" });
       showSignIn();
       const ctl = new AbortController();
       loginAbort = ctl;
@@ -2143,8 +2143,16 @@ async function loginStart({ mode, url } = {}) {
           base, createServer: createHttpServer, randomBytes, createHash, signal: ctl.signal,
           openUrl: (u) => shell.openExternal(u), onUrl: (u) => { loginUrl = u; },
           exchange: ({ code, verifier }) => exchangeCode({ base, code, verifier, fetchImpl: fetch }),
+          acceptServer: true,
         });
       } finally { loginAbort = null; loginUrl = null; }
+      //  회사 라이블리를 쓰는 사람이었다(#6719) — 계정 서버가 그 주소를 넘겼다. 주소 칸을 채운 화면까지만 간다. 연결은 사람이 주소를 보고 [다음] 을 누를 때 한다.
+      if (handed.server) {
+        setSignin({ screen: "server", error: null, code: "", gw: handed.server });
+        showSignIn();
+        bringFront(win);
+        return { ok: false, error: null };
+      }
       //  이 컴퓨터에서 기다릴 수 없다(포트) — 종전 기기 코드 로그인으로 간다(아래). 그 밖의 실패는 사유를 말한다.
       if (handed.fallback) handed = null;
       else if (!handed.ok) return fail(handed.cancelled ? null : handed.error);
@@ -2204,18 +2212,19 @@ async function loginStart({ mode, url } = {}) {
   } finally { signingIn = false; appLoginArmed = false; }
 }
 /**
- * 브라우저 뒤에 있는 앱 창을 앞으로 — 로그인이 브라우저에서 끝난 뒤에 부른다.
+ * 브라우저 뒤에 있는 창을 앞으로 — 브라우저에서 할 일이 끝난 뒤에 부른다.
  *  Windows 는 다른 앱이 앞에 있을 때 창을 앞으로 가져오지 못하게 막는다(작업 표시줄만 깜박인다) — 잠깐 맨 위로 올렸다 내린다.
  */
-function bringAppFront() {
+function bringFront(w) {
   try {
     if (process.platform === "darwin") app.focus({ steal: true });
-    if (!appWin || appWin.isDestroyed()) return;
-    if (appWin.isMinimized()) appWin.restore();
-    if (process.platform === "win32") { appWin.setAlwaysOnTop(true); appWin.show(); appWin.focus(); appWin.setAlwaysOnTop(false); }
-    else { appWin.show(); appWin.focus(); }
-  } catch { /* 앞으로 못 와도 로그인은 됐다 */ }
+    if (!w || w.isDestroyed()) return;
+    if (w.isMinimized()) w.restore();
+    if (process.platform === "win32") { w.setAlwaysOnTop(true); w.show(); w.focus(); w.setAlwaysOnTop(false); }
+    else { w.show(); w.focus(); }
+  } catch { /* 앞으로 못 와도 할 일은 됐다 */ }
 }
+const bringAppFront = () => bringFront(appWin);
 /** 회사 서버 로그인을 이 컴퓨터에 저장한다 — CLI 가 쓰는 자리와 같다(`~/.lively/token` 0600 · `gateway-url`). 나중에 CLI 를 깔면 그대로 이어 쓴다. */
 function saveGatewayLogin(gateway, token) {
   try {
