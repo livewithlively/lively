@@ -17,6 +17,7 @@ import { confirmDialog } from '../ui-primitives.js';
 import { icon } from './icons.js';
 import { cardHead, chip, dot, empty, errText, head, lab, meId, sel, send, tile, who } from './agents-atoms.js';
 import { josa } from '../lib/agents-access.js';
+import { runAccountText } from '../lib/ai-account-pane-view.js';
 import { handsTile } from './agents-hands.js';
 import { runTile } from './agents-run.js';
 import { gitTile } from './agents-git.js';
@@ -348,7 +349,7 @@ function newAgentDrawer(onClose: () => void): HTMLElement {
 // ── 실행 · 피드백 · 깨우기 ─────────────────────────────────────────────────────────────────────────
 const runRow = (r: J): HTMLElement => el('div', { class: 'ag-li' }, dot(runTone(r.status)),
   el('span', {}, el('strong', {}, r.label ?? '실행'), el('small', { class: r.status === 'failed' ? 'bad' : '' },
-    [RUN_STATUS[r.status] ?? r.status, whenLabel(r.at), runCost(r), r.status === 'failed' ? r.error : null].filter(Boolean).join(' · ')),
+    [RUN_STATUS[r.status] ?? r.status, whenLabel(r.at), runCost(r), runAccountText(r.account), r.status === 'failed' ? r.error : null].filter(Boolean).join(' · ')),
     //  맡긴 일의 결과 — 책임자와 관리자에게만 서버가 싣는다. 대화의 내용은 오지 않는다.
     r.result ? el('details', { class: 'ag-run-r' }, el('summary', {}, '결과 보기'), el('p', {}, String(r.result))) : null));
 
@@ -548,11 +549,26 @@ function routineEditor(r: Routine, status: J | null, onChange: () => void, onRem
     cron.hidden = !custom; cronHint.hidden = !custom;
     if (!custom) { r.cron = when.value; cron.value = r.cron; }
     else cron.focus();
-    onChange();
+    edited();
   });
-  cron.addEventListener('input', () => { r.cron = cron.value; cronHint.textContent = cronLabel(cron.value); onChange(); });
+  cron.addEventListener('input', () => { r.cron = cron.value; cronHint.textContent = cronLabel(cron.value); edited(); });
   const task = el('textarea', { class: 'ag-why', rows: '2', placeholder: '그때 할 일 — 예) 어제 전환을 재고, 떨어졌으면 까닭을 찾아 결정으로 남긴다', 'aria-label': '할 일' }, r.task_md) as HTMLTextAreaElement;
-  task.addEventListener('input', () => { r.task_md = task.value; onChange(); });
+  task.addEventListener('input', () => { r.task_md = task.value; edited(); });
+  //  부탁한 사람(#6745) — 그 사람의 AI 계정부터 쓴다. 본인만 적을 수 있고, 남이 부탁한 일을 고치면 풀린다(서버 agent-spec.settleAskers 와 같은 규칙).
+  const was = { by: r.asked_by ?? null, cron: r.cron, task: r.task_md }, other = !!was.by && was.by !== meId();
+  const mine = el('input', { type: 'checkbox' }) as HTMLInputElement, said = el('strong', {}) as HTMLElement, changedBy = el('small', {}) as HTMLElement;
+  const drawAsk = (): void => {
+    const lost = other && r.asked_by === null && (r.cron !== was.cron || r.task_md !== was.task);
+    mine.checked = !!r.asked_by;
+    said.textContent = other && !lost && (r.asked_by === was.by || r.asked_by === null) ? `${who(was.by)} 님이 부탁한 일` : '내가 부탁한 일';
+    changedBy.textContent = lost ? `${who(was.by)} 님이 부탁한 일을 고쳐서, 저장하면 그 사람의 계정을 쓰지 않아요` : other && r.asked_by === was.by ? `${who(was.by)} 님의 AI 계정부터 써요. 할 일이나 때를 고치면 풀려요` : '내 AI 계정부터 써요';
+  };
+  //  적힌 적이 없으면 보내지 않는다. 적혀 있던 것을 지울 때만 null 을 보낸다(안 보내면 서버가 그대로 둔다).
+  const ask = (by: string | null): void => { r.asked_by = by ?? (was.by ? null : undefined); };
+  const same = (): boolean => r.cron === was.cron && r.task_md === was.task;
+  const edited = (): void => { if (other) ask(same() ? was.by : r.asked_by === was.by ? null : r.asked_by ?? null); drawAsk(); onChange(); };
+  mine.addEventListener('change', () => { ask(!mine.checked ? null : other && same() ? was.by : meId()); drawAsk(); onChange(); });
+  drawAsk();
   const del = el('button', { class: 'ag-x', type: 'button', 'aria-label': '이 리듬 빼기', title: '빼기', onclick: onRemove }, icon('x'));
   const st = status
     ? [r.enabled !== false && status.next_at ? `다음 ${whenLabel(status.next_at)}` : r.enabled === false ? '꺼 둠' : null,
@@ -561,6 +577,7 @@ function routineEditor(r: Routine, status: J | null, onChange: () => void, onRem
     : '저장하면 정한 때부터 돌아요';
   return el('div', { class: `ag-rt${r.enabled === false ? ' off' : ''}` },
     el('div', { class: 'ag-rt-h' }, on, title, when, del), cron, cronHint, task,
+    el('label', { class: 'ag-tool ag-rt-a' }, mine, el('span', {}, said, changedBy)),
     el('small', { class: `ag-rt-s${status?.last_status === 'error' || status?.stopped ? ' bad' : ''}` }, st));
 }
 
@@ -571,7 +588,7 @@ async function tabSettings(o: J, redraw: () => void): Promise<HTMLElement> {
   const teams: J[] = teamsRes?.teams ?? [];
   //  timeout_min(한 번 실행의 시간 상한)은 화면에서 고치지 않지만 지킨다 — 빼면 설정 저장이 그 칸을 지운다(#5827 2단계).
   const routinesOf = (rs: J[]): Routine[] => (rs ?? []).map((r) => ({ key: r.key, title: r.title, cron: r.cron, task_md: r.task_md, enabled: r.enabled !== false,
-    ...(typeof r.timeout_min === 'number' ? { timeout_min: r.timeout_min } : {}) }));
+    ...(typeof r.timeout_min === 'number' ? { timeout_min: r.timeout_min } : {}), ...(typeof r.asked_by === 'string' ? { asked_by: r.asked_by } : {}) }));
   //  요청 관계 — 정하기 전(옛 에이전트)이면 서버가 «모두 + 돌리던 앱» 으로 펼쳐 준다. 그것을 «전» 으로 두어, 고치지 않으면 보내지 않는다.
   const before: SpecLike = { name: a.name, charter_md: a.charter_md, instructions_md: spec.instructions_md, tools: spec.tools ?? null, ...(typeof spec.like_member === 'boolean' ? { like_member: spec.like_member } : {}), routines: routinesOf(spec.routines),
     ...(spec.run ? { model: spec.run.model ?? '', effort: spec.run.effort ?? '', node: spec.run.node ?? '' } : {}), stage: a.stage, sponsor_member: a.sponsor, requesters: (spec.requesters ?? [{ kind: 'all' }]) as Requester[], writes: (spec.writes ?? []) as SpecLike['writes'] };
@@ -644,7 +661,7 @@ async function tabSettings(o: J, redraw: () => void): Promise<HTMLElement> {
     identityTile(o, teams, redraw),
     grantsTile(o),
     personalUseTile(o),
-    accountTile(o, members),
+    accountTile(o),
     runTile(spec, now, dirty),
     gitTile(String(a.key), spec.run),
     assetsTile(o),

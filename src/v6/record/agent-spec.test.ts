@@ -25,7 +25,7 @@
 //   E6 바뀌지 않은 칸은 적지 않는다 · 아무것도 안 바뀌면 «바뀌는 것 없음»
 //   E7 전 값을 모름(판정이 끝난 변경안) — 바뀐 뒤 값만(화살표 없음)
 import assert from "node:assert/strict";
-import { normalizeTools, normalizeRoutines, feedbackSection, agentChangeEffect } from "./agent-spec.js";
+import { normalizeTools, normalizeRoutines, settleAskers, feedbackSection, agentChangeEffect } from "./agent-spec.js";
 
 let pass = 0;
 const t = (name: string, fn: () => void): void => {
@@ -166,5 +166,22 @@ t("E7 전 값을 모르면 바뀐 뒤 값만", () => {
   assert.equal(fx({ name: "라온2", stage: "paused", tools: ["knowledge_get"], routines: [R()] }, null), "에이전트를 고친다 — 이름 «라온2» · 단계 멈춤 · 손발 knowledge_get · 리듬 «아침 스크럼»");
   assert.equal(fx({ tools: null, routines: [] }, null), "에이전트를 고친다 — 손발 고르지 않음 · 리듬 없음");
 });
+
+// ── 예약을 부탁한 사람(#6745) — 그 사람의 AI 계정으로 돌게 된다. 이게 틀리면: 남의 이름을 적어 그 사람의 계정으로 일을 돌린다. ──
+const settle = (next: unknown[], before: unknown, asker: string | null): { by: Array<string | null>; errors: number } => { const n = normalizeRoutines(next, () => true); assert.deepEqual(n.errors, []); const r = settleAskers(n.routines, before, asker); return { by: r.routines.map((x) => x.asked_by ?? null), errors: r.errors.length }; };
+t("Q1 ★ 본인만 적는다 — 남을 적거나 누가 부탁하는지 모르면 받지 않는다", () => {
+  assert.deepEqual(settle([R({ asked_by: "me" })], null, "u1"), { by: ["u1"], errors: 0 }); assert.deepEqual(settle([R({ asked_by: "u1" })], null, "u1"), { by: ["u1"], errors: 0 });
+  assert.deepEqual(settle([R({ asked_by: "u2" })], null, "u1"), { by: [null], errors: 1 }); assert.deepEqual(settle([R({ asked_by: "u1" })], null, null), { by: [null], errors: 1 }); assert.deepEqual(settle([R({ asked_by: "me" })], null, null), { by: [null], errors: 1 });
+});
+t("Q2 적지 않으면 지금 값을 잇는다 — 이름이나 켬 · 끔을 바꿔도 그대로다. 비우면 지운다", () => {
+  const now = [R({ asked_by: "u1" })];
+  for (const who of ["u1", "u2", null]) assert.deepEqual(settle([R({ title: "새 이름", enabled: false })], now, who), { by: ["u1"], errors: 0 }, String(who)); assert.deepEqual(settle([R({ asked_by: "u1", title: "새 이름" })], now, "u2"), { by: ["u1"], errors: 0 }); assert.deepEqual(settle([R({ asked_by: null })], now, "u2"), { by: [null], errors: 0 });
+});
+t("Q3 ★ 본인이 아닌 사람이 할 일이나 때를 바꾸면 지워진다 — 적어 둔 채로 바꾸면 까닭을 말한다. 본인이 바꾸면 그대로다", () => {
+  const now = [R({ asked_by: "u1" })];
+  for (const x of [{ task_md: "다른 일" }, { cron: "0 7 * * *" }]) { assert.deepEqual(settle([R(x)], now, "u2"), { by: [null], errors: 0 }); assert.deepEqual(settle([R({ ...x, asked_by: "u1" })], now, "u2"), { by: [null], errors: 1 }); assert.deepEqual(settle([R(x)], now, "u1"), { by: ["u1"], errors: 0 }); }
+  assert.deepEqual(settle([R({ key: "other" })], now, "u2"), { by: [null], errors: 0 }, "다른 업무로 옮겨 붙지 않는다");
+});
+t("Q4 부탁한 사람이 바뀌면 변경안의 글에 보인다", () => assert.match(fx({ routines: [R({ asked_by: "u1" })] }, { ...NOW, routines: [R()] }), /리듬 고침/));
 
 console.log(`# ${pass} pass`);

@@ -329,7 +329,7 @@
 
 /* ── AI 계정(#6657 web/v2/ai-account-pane.ts) — 이름 · 상태 · 단추만. 이 창의 다른 칸을 고칠 때도 이 모양을 쓴다. ── */
 .v2ac ul { margin: 0; padding: 0; list-style: none; }
-.v2ac :is(button, input, a):focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.v2ac :is(button, input, select, textarea, a):focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
 .v2ac-tabs { display: inline-grid; grid-template-columns: auto auto; margin-top: 14px; padding: 3px; border-radius: 9px; background: var(--bg-tint-2); }
 .v2ac-tabs button { border: 0; border-radius: 7px; background: none; padding: 5px 16px; font: inherit; font-size: 14px; font-weight: 600; color: var(--ink-sub); cursor: pointer; }
 .v2ac-tabs button:hover { color: var(--ink); }
@@ -378,10 +378,12 @@
 .v2ac-fl + .v2ac-fl:has(.v2ac-say:not(:empty)) { margin-top: 10px; }
 .v2ac-fl > :is(input, code) { flex: 1 1 160px; min-width: 0; padding: 6px 11px; border: 1px solid var(--line-net-2); border-radius: 9px; background: var(--bg); color: var(--ink); font-size: 14px; }
 .v2ac-fl > code { font-weight: 700; letter-spacing: .06em; }
+.v2ac-fl > :is(select, textarea) { flex: 1 1 160px; min-width: 0; padding: 6px 10px; border: 1px solid var(--line-net-2); border-radius: 9px; background: var(--bg); color: var(--ink); font: inherit; font-size: 14px; }
+.v2ac-fl > select { flex: 0 1 240px; height: 36px; }
+.v2ac-pick { margin: 10px 0 9px; }
 .v2ac-fl a[aria-disabled="true"] { opacity: .5; pointer-events: none; }
 .v2ac-sub .v2ac-say { flex: 1 1 160px; margin: 0; }
 /* 컴퓨터 탭 */
-.v2ac-note { margin: 9px 2px 0; font-size: 13px; line-height: 1.55; color: var(--muted); }
 .v2ac-sub p code { padding: 1px 6px; border-radius: 6px; background: var(--bg-tint-2); font-size: 13px; }
 .v2ac-pcs { display: flex; flex-wrap: wrap; gap: 0 22px; border-bottom: 1px solid var(--line); }
 .v2ac-pcs button { max-width: 100%; margin-bottom: -1px; padding: 9px 1px; border: 0; border-bottom: 2px solid transparent; background: none; font: inherit; font-size: 14.5px; font-weight: 600; color: var(--ink-sub); cursor: pointer; }

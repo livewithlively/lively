@@ -19,7 +19,8 @@ import { wkRouteCleanup } from './wiki-data.js';   // #764 — 라우트 이탈 
 import { pjvCloseProjectModalOnRoute, pjvConsumeSkipRouteRender, renderProjectV2Detail, renderProjectsV2 } from './projects.js';
 import { pjvCloseTaskModalOnRoute, pjvRenderTaskRoute } from './taskmodal.js';   // #804 라우트 이탈 시 모달 정리 · #810 태스크 딥링크
 import { renderLearnTour, renderOnboarding } from './learn.js';
-import { parseGuideRoute, renderGuideApp } from './guide/app.js';   // #4179 사용 가이드 앱
+import { leaveAppScreen, openAppScreen } from './app-ui.js';   // #6759 앱 폴더의 화면
+import { aliasRoute } from './v2/apps.js';
 import { renderStart, renderStartMigrate, renderStartProject } from './start.js'; // #/start — 구성원 온보딩(#846/850) + 프로젝트 체험(#853)
 import { renderActivate } from './activate.js'; // #/activate — CLI 디바이스 로그인 승인(#880)
 import { renderSessions } from './sessions-app.js'; // #/sessions — 세션 이력 앱(가로탭 셋, #4553) · #/sessions/<sid> 대화록(#905 C1)
@@ -161,6 +162,7 @@ async function route() {
   const { segs, params } = parseHash();
   const view = $view();
   const page = segs[0] || 'dashboard'; // 홈(빈 해시·로고) = 대시보드(#617 — 옛 기본값 install 에서 개편)
+  if (view) leaveAppScreen(view, page);
   // 꺼진 탭 라우트 직접 진입 가드(#1454 S2) — ui_nav 로 숨긴 탭은 딥링크·북마크로도 못 들어간다.
   //  리다이렉트 라우트(#/domainmap→#/context 등)는 replace 가 route() 를 재발화하므로 최종 목적지에서 걸린다.
   const navTab = NAV_PAGE_TAB[page];
@@ -193,14 +195,14 @@ async function route() {
       }
     } else if (page === 'learn') {
       setActiveTab('learn'); // '사용 가이드' — 우측 상단 보조 링크(.help-link).
-      //  #4179 — 가이드는 새 셸이 직접 그리는 앱이 됐다(web/guide/app.ts). 클래식 화면은 같은 앱을 문서 흐름으로 그린다.
+      //  #4179 — 가이드는 앱이다(apps/builtin/learn). 클래식 화면은 같은 앱을 문서 흐름으로 그린다.
       //  액자 안(새 셸이 실은 클래식 화면)에서 가이드 링크를 누르면 액자 안에 그리지 않고 **셸 창의 주소**를 옮긴다(taxonomy-link.ts 와 같은 방식).
       if (document.body.classList.contains('embed')) {
         try { const top = window.top || window; if (top !== window) { top.location.hash = location.hash; return; } } catch (_) { /* 다른 오리진이면 아래로 */ }
       }
-      const where = parseGuideRoute(segs, params);
-      if (where.redirect) { location.replace(where.redirect); return; }   // 옛 #/learn/tour · #/learn/install
-      if (view) renderGuideApp(view, where, { shell: false });
+      const to = aliasRoute(page, segs);
+      if (to) { location.replace(to); return; }   // 옛 #/learn/tour · #/learn/install
+      if (view) await openAppScreen(view, 'learn', { route: () => location.hash, classic: true }, () => /^#\/learn(\/|\?|$)/.test(location.hash));
     } else if (page === 'start') {
       // #/start — 구성원 온보딩 '시작하기'. **온보딩의 유일한 진입·완주 표면.** 상태 SoT 는 서버
       //  computeMemberOnboarding 이고 이 화면과 AI 스킬이 같은 REST 를 읽는다(드리프트 0).

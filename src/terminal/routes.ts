@@ -354,6 +354,8 @@ async function runNodesFor(me: string, rows?: Awaited<ReturnType<typeof listNode
   logins: Record<string, boolean> | null; memberProfile?: boolean; remoteAi: boolean;
   platform: string | null;
   guest?: { state: string; reason: string | null; asleep: boolean; hostNode: string | null };
+  /** 중앙의 로그인을 빌려 쓰는 AI(#6745). */
+  lent?: string[];
 }>> {
   const live = new Map(peers.map((n) => [n.id, n]));
   return Promise.all((rows ?? await listNodes().catch(() => []))
@@ -373,9 +375,12 @@ async function runNodesFor(me: string, rows?: Awaited<ReturnType<typeof listNode
       const guest = guestOf(n.guest);
       const asleep = !peer?.online && guestWakeable(guest);
       if (asleep) { logins = guest?.logins ?? null; remoteAi = n.owner_member === me; }   // 로그인 · 설치도 깨워서 한다(device 라우트)
+      //  #6745 — 격리 실행은 중앙에 해 둔 로그인을 빌려 쓴다. 아직 깨우지 않았거나 빌려주기 전이어도 «로그인 필요» 라고 하지 않는다.
+      const lent = guest && n.owner_member === me && n.agent_caps?.includes("lendLogin") ? await (await import("../ai-accounts/guest-login.js")).lentAis(me, guest.lent) : [];
+      if (lent.length) logins = { ...logins, ...Object.fromEntries(lent.map((k) => [k, true])) };
       return {
         id: n.id, name: n.name, kind: n.kind, shared: n.shared, mine: n.owner_member === me,
-        ...(guest ? { guest: { state: guest.state, reason: guest.reason, asleep, hostNode: n.host_node ?? null } } : {}),
+        ...(guest ? { guest: { state: guest.state, reason: guest.reason, asleep, hostNode: n.host_node ?? null } } : {}), ...(lent.length ? { lent } : {}),
         online: (live.get(n.id)?.online ?? false) || asleep, connectedAt: live.get(n.id)?.connectedAt ?? null,
         sessions: live.get(n.id)?.sessions ?? 0,
         harnesses: nodeHarnesses(n.agent_harnesses),
@@ -510,7 +515,7 @@ function registerTicketProfileRoutes(app: express.Express, auth: express.Request
     res.json({ devices: devices.map(d => {
       const fact = byId.get(d.id);
       const remoteAi = fact?.remoteAi === true;
-      return { ...d, remoteAi, logins: fact?.logins ?? null, harnesses: remoteAi ? nodeHarnessList(d.id) ?? d.harnesses : d.harnesses };
+      return { ...d, remoteAi, ...(fact?.lent ? { lent: fact.lent } : {}), logins: fact?.logins ?? null, harnesses: remoteAi ? nodeHarnessList(d.id) ?? d.harnesses : d.harnesses };
     }), accounts: accounts.map((a, i) => {
       const pc = pcLoginOf(a.key, pcNodes);
       return { ...a, installed: installed[i], ...(appLogin.has(a.key) ? { appLogin: true } : {}), ...(pc ? { pc } : {}) };
@@ -632,6 +637,7 @@ function registerTicketProfileRoutes(app: express.Express, auth: express.Request
     //  #3894 — 화면이 폴링하는 동안은 사람이 그 자리 앞에 있다. 장치 인증(최대 15분) 도중에 자리가 걷히지 않게 도장을 찍는다.
     await touchHarnessSeat(userOf(req), h);
     const st = parseAiLogin(h, raw);
+    if (st.exited && st.exitCode === 0 && check?.loggedIn) await import("../org/credentials/headless-choice.js").then((m) => m.centralLoginDone(userOf(req).userId, h, true)).catch((e) => logger.warn({ err: (e as Error)?.message }, "로그인한 때 기록 실패"));
     res.setHeader("Cache-Control", "no-store");
     res.json({ ...st, loggedIn: check?.loggedIn ?? null, step: aiLoginStep(st, check?.loggedIn ?? null) });
   }));
@@ -804,6 +810,7 @@ function registerTicketProfileRoutes(app: express.Express, auth: express.Request
     const harness = String(((req.body ?? {}) as Record<string, unknown>).harness ?? "").trim();
     if (!harness) throw new HttpError(400, "harness(AI 키)가 필요합니다");
     await aiAccountLogout(userOf(req), harness);
+    await import("../org/credentials/headless-choice.js").then((m) => m.centralLoggedOut(userOf(req).userId, harness)).catch((e) => logger.warn({ err: (e as Error)?.message }, "로그아웃 기록 실패"));
     res.setHeader("Cache-Control", "no-store");
     res.json({ ok: true, accounts: await aiAccountStatus(userOf(req)) });
   }));

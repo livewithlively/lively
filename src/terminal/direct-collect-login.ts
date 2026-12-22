@@ -270,16 +270,17 @@ async function refreshOwnerLogin(user: LivelyUser, osUser: string, home: string)
   }
 }
 
-async function refreshCodexAtSeat(user: LivelyUser, osUser: string, home: string, minimumExpiry: number): Promise<boolean> {
+/** 그 사람 자리(세션 컨테이너)에서 코덱스 갱신 스크립트를 돌리고 자리를 치운다. key — 겹쳐도 서로의 자리를 치우지 않게 쓰임마다 이름을 가른다. */
+export async function refreshCodexAtSeat(user: LivelyUser, osUser: string, script: string, key: string): Promise<boolean> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return seatRefreshRan(await Promise.race([
-      spawnAtLoginSeat(user, osUser, CODEX_LEASE_SEAT_KEY, codexSeatRefreshScript(home, minimumExpiry)),
+      spawnAtLoginSeat(user, osUser, key, script),
       new Promise<void>((resolve) => { timer = setTimeout(resolve, REFRESH_TIMEOUT_MS); }),
     ]));
   } finally {
     clearTimeout(timer);
-    await dropLoginSession(user, CODEX_LEASE_SEAT_KEY).catch(() => undefined);
+    await dropLoginSession(user, key).catch(() => undefined);
   }
 }
 
@@ -287,7 +288,7 @@ async function refreshCodexAtSeat(user: LivelyUser, osUser: string, home: string
  * (#6533) 구성원 중계로 node 스크립트를 돌려 JSON 을 받는다 — memberNodeJson 과 같은 계약(입력은 표준 입력 JSON · 출력은 JSON 한 줄).
  *  node 가 없는 자리면 null(빌릴 로그인이 없는 것으로 접힌다 — 파일을 통째로 읽는 길로 물러나지 않는다).
  */
-async function seatNodeJson<T>(osUser: string, js: string, input: unknown, opts: { timeoutMs?: number } = {}): Promise<T> {
+export async function seatNodeJson<T>(osUser: string, js: string, input: unknown, opts: { timeoutMs?: number } = {}): Promise<T> {
   const { runAtLoginSeatSh } = await import("./ai-login-run.js");
   const script = `command -v node >/dev/null 2>&1 || { echo null; exit 0; }\nprintf '%s' ${loginShQuote(JSON.stringify(input))} | node -e ${loginShQuote(js)}`;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -313,7 +314,7 @@ const defaults: DirectCollectLoginDeps = {
     return ![...await workspacePersonIds({ managed })].some((other) => other !== id && memberSlug(other) === slug);
   },
   refresh: refreshOwnerLogin,
-  refreshCodexSeat: refreshCodexAtSeat,
+  refreshCodexSeat: (user, osUser, home, minimumExpiry) => refreshCodexAtSeat(user, osUser, codexSeatRefreshScript(home, minimumExpiry), CODEX_LEASE_SEAT_KEY),
   now: Date.now,
 };
 
@@ -331,8 +332,11 @@ export async function borrowDirectCollectLogin(
   provider: CollectProvider, requiredMs: number, d: DirectCollectLoginDeps = defaults,
 ): Promise<Buffer> {
   const member = user.userId;
+  //  판정을 못 한 것(DB 가 잠깐 막힘)은 «안 된다» 가 아니다 — 로그인이 없다고 읽으면 도는 실행을 끝내고 빌려준 것을 거둔다(#6745).
+  const may = await d.mayBorrow(member, seat.managed).catch(() => null);
+  if (may === null) throw new HttpError(503, "구성원 AI 로그인을 지금 확인하지 못했습니다. 잠시 뒤 다시 시도해 주세요");
   if (!member || seat.osUser !== osUsername(memberSlug(member)) || !path.isAbsolute(seat.home)
-    || path.basename(seat.home) !== seat.osUser || !(await d.mayBorrow(member, seat.managed).catch(() => false))) {
+    || path.basename(seat.home) !== seat.osUser || !may) {
     throw new HttpError(403, "직접 수집에 쓸 구성원 전용 로그인 홈을 확인하지 못했습니다");
   }
   // lease-claude를 쓰는 자료 정리와 같은 키를 써서 갱신을 겹치지 않게 한다.

@@ -117,7 +117,8 @@ async function readJson(req) {
 
 /** 앱 서버를 $PORT 로 띄운다. 듣기 시작한 node 서버를 돌려준다. */
 export async function serve(createApp, { app = process.env.LIVELY_APP_ID ?? "app", port = Number(process.env.PORT ?? 8080), host } = {}) {
-  const write = (level) => (message, detail) => console[level](JSON.stringify({ level, app, message, ...(detail === undefined ? {} : { detail }) }));
+  const plain = (_key, v) => (v instanceof Error ? { message: v.message, stack: v.stack } : v);   // JSON 은 오류를 {} 로 적는다
+  const write = (level) => (message, detail) => console[level](JSON.stringify({ level, app, message, ...(detail === undefined ? {} : { detail }) }, plain));
   const lively = { app, log: { info: write("info"), warn: write("warn"), error: write("error") }, error: appError };
   const routes = routesOf(await createApp(lively));
   const server = createServer(async (req, res) => {

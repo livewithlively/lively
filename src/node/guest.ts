@@ -23,6 +23,8 @@ export interface GuestInfo {
   percent?: number;
   /** 꺼져 있는 동안에도 «로그인됨» 을 알기 위해 남겨 둔 마지막 값. */
   logins?: Record<string, boolean>;
+  /** 중앙의 로그인을 빌려 쓰는 AI(#6745 — own 은 여기서 직접 로그인한 것). */
+  lent?: Record<string, "own" | "lent" | "none">;
 }
 /** 앱은 1분마다 알린다. 두 번 놓치면 앱이 없는 것으로 본다. */
 export const GUEST_FRESH_MS = 150_000;
@@ -130,6 +132,11 @@ export async function reportGuest(member: string, id: string, b: Record<string, 
 export async function rememberGuestLogins(id: string, logins: Record<string, boolean | null>): Promise<void> {
   const known = Object.fromEntries(Object.entries(logins).filter(([, v]) => typeof v === "boolean"));
   await itemsPool.query(`UPDATE org_node SET guest=jsonb_set(guest, '{logins}', $2::jsonb) WHERE id=$1 AND guest IS NOT NULL`, [id, JSON.stringify(known)]);
+}
+
+/** 중앙의 로그인을 빌려준 것을 남긴다(#6745). 화면이 «내 계정을 쓴다» 고 말하는 근거다. */
+export async function rememberGuestLent(id: string, lent: Record<string, string>): Promise<void> {
+  await itemsPool.query(`UPDATE org_node SET guest=jsonb_set(guest, '{lent}', $2::jsonb) WHERE id=$1 AND guest IS NOT NULL`, [id, JSON.stringify(lent)]);
 }
 
 function tell(node: OrgNode, kind: "wake" | "harness", ai?: string): number {

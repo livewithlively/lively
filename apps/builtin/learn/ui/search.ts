@@ -1,7 +1,7 @@
-// guide/search.ts. 사용 가이드 안에서 찾기(#4179). 원고(docs-content.ts)를 글자로 풀어 문서와 절 단위로 찾는다.
+// 사용 가이드 안에서 찾기(#4179). 원고(docs-content.ts)를 글자로 풀어 문서와 절 단위로 찾는다.
 //  서버를 부르지 않는다. 원고가 번들에 들어 있으므로 브라우저에서 바로 찾는다.
 //  잣대: 검색어를 공백으로 나눈 낱말이 전부 들어 있어야 맞는다(대소문자 구분 없음). 제목 > 찾는 말(keys) > 절 제목 > 본문 순으로 앞에 선다.
-import { DOC_PAGES, type DocPage } from '../docs-content.js';
+import { DOC_PAGES, type DocPage } from './docs-content.js';
 import { splitGuideSections } from './render.js';
 
 export interface GuideHit { slug: string; page: string; sec: string; secId: string; snippet: string; score: number }

@@ -24,7 +24,7 @@ export async function runAgentRoutine(params: Record<string, unknown>, job: Cron
   //  정해 둔 때가 없는 리듬(바깥 앱 신호 · 깨우기로만 도는)이나 없어진 리듬의 정기 행은 돌리지 않고 끈다 — 빈 cron 을 간격(10분)으로 읽는 옛 행이 하루 종일 깨우지 않게.
   const a = (await itemsPool.query(`SELECT to_jsonb(a)->'routines' AS routines FROM agent a WHERE key = $1`, [agentKey]).catch((e) => { if ((e as { code?: string })?.code === "42P01") return { rows: [] }; throw e; })).rows[0] as { routines: unknown } | undefined;
   if (!a) return { status: "skipped", summary: `에이전트 '${agentKey}' 가 없습니다` };
-  const rt = Array.isArray(a.routines) ? (a.routines as Array<{ key?: unknown; cron?: unknown }>).find((x) => x?.key === routine) : undefined;
+  const rt = Array.isArray(a.routines) ? (a.routines as Array<{ key?: unknown; cron?: unknown; asked_by?: unknown }>).find((x) => x?.key === routine) : undefined;
   if (!rt || !String(rt.cron ?? "").trim()) {
     await itemsPool.query(`UPDATE org_cron SET enabled = false WHERE id = $1`, [job.id]).catch(() => {});
     return { status: "skipped", summary: `리듬 '${routine}' 은 ${rt ? "정해 둔 때가 없는(바깥 앱 신호로만 도는)" : "없어진"} 리듬이라 정기로 돌리지 않는다 — 이 정기 행을 껐다` };
@@ -34,7 +34,7 @@ export async function runAgentRoutine(params: Record<string, unknown>, job: Cron
   try {
     const { startAgentWork } = await import("../../agent-runtime/work.js");
     //  이 차례의 번호 — 앞 차례의 시각이다(엔진은 이 차례를 마친 뒤에 새 시각을 적는다). 배포 중에 두 게이트웨이가 같은 차례를 함께 불러도 한 번만 시작한다.
-    const out = await startAgentWork({ agentKey, routine, trigger: "schedule", createdBy: row?.by ?? null, eventId: `cron:${job.id}:${job.last_run_at ? +new Date(job.last_run_at) : "first"}` });
+    const out = await startAgentWork({ agentKey, routine, trigger: "schedule", createdBy: row?.by ?? null, asker: str(rt.asked_by) || null, eventId: `cron:${job.id}:${job.last_run_at ? +new Date(job.last_run_at) : "first"}` });
     if (out.status === "accepted") return { status: "ok", summary: { run: `conversation:${out.runId}`, agent: agentKey, routine } };
     if (out.status === "duplicate") return { status: "ok", summary: { run: out.runId ? `conversation:${out.runId}` : null, agent: agentKey, routine, note: "이 차례는 이미 시작했습니다" } };
     if (out.status === "busy") return { status: "skipped", summary: { reason: "앞 실행이 아직 끝나지 않았습니다", run: `conversation:${out.runId}`, agent: agentKey, routine } };

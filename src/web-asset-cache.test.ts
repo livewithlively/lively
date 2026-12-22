@@ -69,7 +69,7 @@ assert.ok(!/tsc\s+-p\s+web\/tsconfig\.json(?!\s+--noEmit)/.test(pkg.scripts.buil
 //  ⚠ import 줄을 걷어내고 본다 — 상단 `import { … renameSync … }` 가 '첫 교체 지점'으로 잡히면
 //   순서가 뒤집혀도 통과하는 vacuous 검사가 된다(실제로 처음 쓸 때 그렇게 잡혔다).
 const buildWeb = read("scripts/build-web.mjs").split("\n").filter((l) => !/^\s*import\s/.test(l)).join("\n");
-const failGate = buildWeb.indexOf("r.status !== 0");
+const failGate = buildWeb.indexOf("status !== 0");
 const firstSwap = buildWeb.search(/\brenameSync\(/);
 assert.ok(failGate > 0, "B4: build-web.mjs 에서 컴파일 실패 게이트를 찾지 못했다");
 assert.ok(firstSwap > 0, "B4: build-web.mjs 에서 교체(rename) 지점을 찾지 못했다");
