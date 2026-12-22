@@ -73,6 +73,7 @@ async function nodeLaunchDeps(): Promise<import("./launch-node.js").NodeLaunchDe
     refusal: async (job, nodeId, agentKey) => {
       const [{ itemsPool }, { accountOfJob }] = await Promise.all([import("../db/client.js"), import("../agent-runtime/job-executor.js")]);
       const a = (await itemsPool.query(`SELECT sponsor_member FROM agent WHERE key=$1`, [agentKey])).rows[0] as { sponsor_member?: string } | undefined;
+      if (job.harness === "codex" && a?.sponsor_member !== job.account_member) return "정기 업무를 맡긴 책임자가 바뀌었습니다";
       return nodeRefusalNow(nodeId, { sponsor: a?.sponsor_member ?? null, account: accountOfJob(job, await sharedSeatJob(job)) });
     },
   };
@@ -165,6 +166,18 @@ export async function liveAgentJobDeps(): Promise<AgentJobDeps> {
     jobEnv: async (job, at) => {
       const bridge = await import("../agent-runtime/job-bridge.js");
       const seg = await bridge.segmentOfJob(job.id);
+      if (job.harness === "codex") {
+        const owner = job.account_member, node = await store.agentJobNode(job.id), agent = await store.agentJobRecordAgent(job.id);
+        if (!seg || !agent || !node || !owner || job.account_kind !== "subscription" || (await sharedSeatJob(job))) throw new HttpError(403, "개인 정기 업무와 실행 컴퓨터를 확인하지 못했습니다");
+        const { getRun } = await import("../agent-runtime/store.js"), { inId } = await import("../agent-runtime/plan.js"), { itemsPool } = await import("../db/client.js");
+        const run = await getRun(itemsPool, inId("r", seg.runId)!);
+        if (run?.requester.trigger !== "schedule" || run.requester.createdBy !== owner) throw new HttpError(403, "내가 만든 정기 업무에만 쓸 수 있습니다");
+        await bridge.assertAccountStillAllowed(job, agent, await (await import("../agent-runtime/live.js")).agentAccounts());
+        const why = await (await nodeLaunchDeps()).refusal(job, node, agent);
+        if (why) throw new HttpError(403, why);
+        const lease = await (await import("../node/sandbox-credentials.js")).sandboxLeaseFor({ requester: owner, harness: "codex" });
+        return bridge.codexScheduleEnv(lease?.CODEX_AUTH_JSON, job.timeout_sec);
+      }
       if ((job.homeless || seg) && job.account_kind === "subscription" && job.account_member) {
         const { sandboxLeaseFor } = await import("../node/sandbox-credentials.js");
         return bridge.leasedEnv(job.account_member, async (m) => (await sandboxLeaseFor({ requester: m, harness: "claude" }))?.CLAUDE_CODE_OAUTH_TOKEN ?? null);

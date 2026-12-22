@@ -28,10 +28,10 @@ async function manages(db: Db, memberId: string, agentKey: string | null): Promi
 /** 로그인 확인은 비싸다(그 사람의 세션 자리에서 파일을 읽는다) — 60초 기억한다. 못 읽은 것은 기억하지 않는다. */
 const LOGIN_TTL_MS = 60_000;
 const logins = new Map<string, { at: number; v: boolean }>();
-async function loggedIn(memberId: string): Promise<boolean> {
-  const k = `${currentWorkspaceId()}|${memberId}`, hit = logins.get(k);
+async function loggedIn(memberId: string, provider: "anthropic" | "openai"): Promise<boolean> {
+  const k = `${currentWorkspaceId()}|${provider}|${memberId}`, hit = logins.get(k);
   if (hit && Date.now() - hit.at < LOGIN_TTL_MS) return hit.v;
-  const v = await (await import("../node/sandbox-credentials.js")).sandboxCredPresent({ requester: memberId, harness: "claude" });
+  const v = await (await import("../node/sandbox-credentials.js")).sandboxCredPresent({ requester: memberId, harness: provider === "openai" ? "codex" : "claude" });
   logins.set(k, { at: Date.now(), v });
   return v;
 }
@@ -103,7 +103,7 @@ export function agentRuntime(): Promise<Runtime> {
           const [{ getNode }, { nodeOnline }] = await Promise.all([import("../node/store.js"), import("../node/registry.js")]);
           return nodeOnline(id) ? null : { why: `이 에이전트가 도는 컴퓨터(${(await getNode(id))?.name || id})가 꺼져 있거나 연결이 끊겼어요. 켜진 뒤 다시 맡겨 주세요.`, transient: true };
         },
-        leaseState: async (m) => ((await cred.sandboxLeaseFor({ requester: m, harness: "claude" })) ? "ready" : (await cred.sessionLeasePending(m)) ? "pending" : "none"),
+        leaseState: async (m, harness) => ((await cred.sandboxLeaseFor({ requester: m, harness })) ? "ready" : harness === "claude" && (await cred.sessionLeasePending(m)) ? "pending" : "none"),
       }),
       account: (q) => accounts.judge(q),
       isManager: async (db, m, k) => (await manages(db, m, k)) === true,
