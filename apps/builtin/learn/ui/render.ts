@@ -1,14 +1,13 @@
-// guide/render.ts. 사용 가이드 본문 렌더러(#4179, 2026-09-27 전면 개편).
+// 사용 가이드 본문 렌더러(#4179, 2026-09-27 전면 개편).
 //  원고(docs-content.ts 의 md) 한 장을 절(## 제목) 단위로 나눠 그린다. 절마다 닻(id)을 달아 오른쪽 「이 문서에서」 목록과
 //   주소(?h=<id>)가 그 절을 가리킬 수 있게 한다.
 //  원고 문법은 web/lib/markdown.ts 그대로이고(칩 [버튼] · 「이름」, :::steps · :::callout · :::tabs · :::shot …), 여기서 더하는 것은 셋이다.
 //   · `## 제목 {#id}`   절의 닻 이름을 원고가 정한다. 없으면 순번(s1, s2 …)을 쓴다.
-//   · `{{fig:이름}}`     한 줄을 통째로 차지하면 그 자리에 도식(guide/figures.ts)이 선다.
+//   · `{{fig:이름}}`     한 줄을 통째로 차지하면 그 자리에 도식(figures.ts)이 선다.
 //   · `{{ic:이름}}`      글 안에 선 아이콘 하나(lib/icon-paths.ts 의 이름). 화면의 그림과 같은 그림이다.
 //   · `{{origin}}`       지금 워크스페이스의 주소(설치 명령에 쓴다).
 //  ⚠ 모든 글은 renderMarkdown 을 거친다(textContent 만 쓴다). 이 파일은 innerHTML 을 쓰지 않는다.
-import { el, renderMarkdown } from '../core.js';
-import { copyButton } from '../ui-primitives.js';
+import { copyButton, el, renderMarkdown } from '@lively/ui';
 import { guideFigure } from './figures.js';
 import { guideIcon } from './icon.js';
 
