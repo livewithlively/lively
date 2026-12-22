@@ -432,8 +432,18 @@ function mountProjectRoutes(app: express.Express, auth: express.RequestHandler, 
     const { project, store, base } = await projStore(Number(req.params.id), req);
     assertNotAppFolderMount(req.query.path);
     const abs = await resolveInProject(store, nfcPath(req.query.path), true);   // 저장 이름은 NFC 정본(#1278b)
-    try { await store.receive(req, abs, MAX_UPLOAD); }
-    catch (e) { const he = uploadError(e, MAX_UPLOAD); if (!he) return; throw he; } // he=null → 업로드 취소, 응답할 상대가 없다
+    // 조건부 올리기(X-Lively-If-State) — 올리기 훅이 큰 파일을 뒤에서 올릴 때 싣는다. 값은 그 훅이 «올려도 안전하다» 고 판정할 때
+    //  본 서버 상태다: 없었으면 "absent", 있었으면 "크기:시각(ms)". 본문을 다 받은 뒤 **목적지를 바꾸기 직전에** 지금 상태와 견줘
+    //  다르면 412 로 거절한다(목적지 무손상). 큰 파일은 받는 데 몇 분이 걸려, 그사이 남이 올리거나 지운 것을 덮거나 되살리게 된다.
+    //  이 머리를 싣지 않은 요청은 종전 그대로다. 목록(shared/manifest)의 cond_put 이 «이 서버는 이 머리를 지킨다» 는 표시다.
+    const cond = typeof req.headers["x-lively-if-state"] === "string" ? req.headers["x-lively-if-state"].trim() : "";
+    const before = cond ? async (): Promise<void> => {
+      const st = await store.stat(abs);
+      const now = !st ? "absent" : st.file ? `${st.size}:${Math.floor(st.mtime)}` : "other";
+      if (now !== cond) throw new HttpError(412, "올리는 사이 서버의 파일이 바뀌었습니다 — 바꾸지 않았습니다");
+    } : undefined;
+    try { await store.receive(req, abs, MAX_UPLOAD, before); }
+    catch (e) { if (e instanceof HttpError) throw e; const he = uploadError(e, MAX_UPLOAD); if (!he) return; throw he; } // he=null → 업로드 취소, 응답할 상대가 없다
     // 마무리(그룹 rw·자료 등록·좌표 ref·결과 도장)는 **브라우즈 업로드와 같은 함수**다(#3787 D) — 갈리지 않게.
     //  osUser 는 바이트가 놓인 자리의 것이다 — 멤버 저장소면 자료 등록·도장도 그 경계로 읽어야 한다.
     const u = userOf(req);
@@ -652,7 +662,8 @@ function mountProjectRoutes(app: express.Express, auth: express.RequestHandler, 
     const includeDirectories = req.query.directories === "1";
     const { files, truncated, directories } = await store.manifest(undefined, undefined, includeDirectories);
     const newest = files.reduce((m, f) => (f.mtime > m ? f.mtime : m), 0);
-    res.json({ files, newest, count: files.length, truncated, ...(includeDirectories ? { directories: directories || [] } : {}) });
+    //  cond_put — 이 서버의 파일 올리기가 X-Lively-If-State(조건부 올리기)를 지킨다. 올리기 훅은 이 표시가 있을 때만 큰 파일을 뒤에서 올린다.
+    res.json({ files, newest, count: files.length, truncated, cond_put: true, ...(includeDirectories ? { directories: directories || [] } : {}) });
   }));
 
   // ── ①-c 프로젝트 규칙(AGENTS.md 의 '규칙' 영역) — 로드/저장. digest 는 자동, 규칙만 사람이 편집. v6 전용. ──

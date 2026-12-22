@@ -83,14 +83,19 @@ function writeTmp(src: Readable, tmp: string, maxBytes: number, stallMs: number)
 // 업로드 수신: dirname mkdir -p → 임시파일 → 목적지로 rename.
 //  실패·중단이면 임시파일만 지우고 목적지는 건드리지 않는다(기존 파일이 있었다면 그대로 살아있다).
 //  osUser: 격리 멤버(#524)면 그 uid 로 써서 파일 소유자 = 멤버. null 이면 게이트웨이 uid.
+//  before: 본문을 다 받은 뒤 **목적지를 바꾸기 직전에** 부른다 — 던지면 임시파일만 지우고 목적지는 그대로다.
+//   조건부 올리기(«올리는 동안 서버의 파일이 바뀌지 않았을 때만 바꾼다»)의 자리다. 큰 파일은 받는 데 몇 분이 걸리므로
+//   받기 전에 본 상태로는 그사이 남이 고친 판을 지킬 수 없다.
 export async function receiveUpload(
   src: Readable, abs: string, maxBytes: number, osUser: string | null, stallMs = UPLOAD_STALL_MS,
+  before?: () => Promise<void>,
 ): Promise<void> {
   const tmp = tmpPathFor(abs);
   if (osUser) {
     await memberMkdir(osUser, path.dirname(abs));
     try {
       await memberWriteFrom(osUser, tmp, src, maxBytes, stallMs);
+      if (before) await before();
       await memberMv(osUser, tmp, abs);
     } catch (e) {
       await memberRm(osUser, tmp).catch(() => { /* 못 지워도 목적지는 무손상 */ });
@@ -101,6 +106,7 @@ export async function receiveUpload(
   await fsp.mkdir(path.dirname(abs), { recursive: true });
   try {
     await writeTmp(src, tmp, maxBytes, stallMs);
+    if (before) await before();
     await fsp.rename(tmp, abs); // ← 여기까지 와야 목적지가 바뀐다(원자적)
   } catch (e) {
     await fsp.rm(tmp, { force: true }).catch(() => { /* 못 지워도 목적지는 무손상 */ });
