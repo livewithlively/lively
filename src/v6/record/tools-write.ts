@@ -8,6 +8,7 @@
 import { ONBOARDING_CREATE_NOTE, DEFAULT_KEEPS, fail, missing, pick, num, day, actorOf, agentByKey, metricByKey, openDef, openVersion, rightFor, maxRelease,
   gate, judgeOf, propose, review, recount, canSeeSource, canSeeRecord, insertMeasure, assertOwned, NEVER_SOLE, steeredBy, insWithOptional,
   type Q, type RecordCtx, type Row, type Def, type ToolMeta, type Gate } from "./service.js";
+import { isSlackTransport } from "../../org/bridge/plan.js";
 import { limitsToolsValid } from "./denied-tools.js";
 import { choiceDiff, nextChoice, runChoiceOf, type RunChoice } from "./run-setup.js";
 import { normalizeTools, normalizeRoutines, normalizeRequesters, normalizeWrites, effectiveRequesters, personMayRequest, CHARTER_MAX, INSTRUCTIONS_MAX, FEEDBACK_MAX, type Requester, type WriteScope } from "./agent-spec.js";
@@ -203,7 +204,7 @@ export function registerWrites(def: Def): void {
       for (const w of writes) {
         const br = await q.one(`SELECT to_jsonb(b)->>'transport' AS transport FROM org_slack_bridge b WHERE b.id = $1`, [w.bridge]).catch(() => null);
         if (!br) bad.push(`쓰기 범위의 다리 '${w.bridge}' 가 없다`);
-        else if ((br.transport ?? 'slack_socket') !== 'slack_socket') bad.push(`다리 '${w.bridge}' 는 슬랙 다리가 아니다(웹훅에는 쓸 수 없다)`);
+        else if (!isSlackTransport(br.transport ?? 'slack_socket')) bad.push(`다리 '${w.bridge}' 는 슬랙 다리가 아니다(웹훅에는 쓸 수 없다)`);
       }
     }
     //  #6666 — 어떤 모델로 · 얼마나 깊이 · 어느 컴퓨터에서 도나. 컴퓨터를 바꾸면 그 컴퓨터의 셸을 쓰게 되므로 관리자가 판정한다(service.judgeOf).
