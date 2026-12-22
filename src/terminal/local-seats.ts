@@ -122,6 +122,14 @@ export function takeNativeSeat(seat: { reservation: string; attempt: string }, s
   mine.expiresAt = nowMs + SETTLE_MS;
 }
 
+/** exec@1의 자원 연산. 노드 에이전트와 중앙 자리가 같은 자리에서 부른다. */
+export function seatOp(op: "capabilities" | "reserve" | "release", a: Record<string, unknown>): Promise<unknown> {
+  const limits = a.limits as SeatLimits | undefined;
+  if (op === "capabilities") return seatCapabilities({ limits });
+  if (op === "release") return releaseSeat({ attempt: String(a.attempt), reservation: String(a.reservation) });
+  return reserveSeat({ attempt: String(a.attempt), session: String(a.session), need: (a.need ?? {}) as SeatNeed, ttlMs: Number(a.ttlMs) || undefined, limits });
+}
+
 // ── 컨테이너로 뜬 세션의 실행권 ── 브로커가 없는 자리면 null이다.
 export type TenureReply = { ok: boolean; code?: string; at?: number; until?: number | null };
 /**

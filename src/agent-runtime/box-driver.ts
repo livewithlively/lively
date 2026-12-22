@@ -214,6 +214,10 @@ export function boxDriver(d:BoxDeps) {
     if (r.ok!==true) throw new Hold("place-transcript",{code:r.code});
   }
 
+  // 뜰 자리의 메모리를 미리 잡는다. 같은 시도로 다시 부르면 같은 번호를 주고 기한만 늘린다. 답의 시각은 그 컴퓨터의 것이다.
+  const take=(to:Attempt,need:MoveRequest)=>d.seat(to.place)("reserve",{attempt:to.attempt,session:to.run,
+    need:{cpus:need.cpus??0,memMb:need.memMb??0},ttlMs:RESERVE_MS}).catch(()=>null);
+
   async function resume(m:Transfer,turn:VerifiedTurn):Promise<"running"|"unknown"|"refused"> {
     const row=await d.row(m.from.run), to=m.to, seat=d.seat(to.place);
     if (!row) return "refused";
@@ -225,12 +229,15 @@ export function boxDriver(d:BoxDeps) {
       await stage(seat,base,"transcript",turn.transcript);
       const kept=m.checkpoint?.files===NO_FILES ? await latestFiles(m.from,NO_FILES) : await filesByDigest(m.from.run,m.checkpoint!.files);
       for (const f of kept?.side??[]) await stage(seat,base,"side/"+f.name,await sideBytes(m,kept!,f));
+      // 예약은 한 번 쓰면 사라지고, 그 컴퓨터의 에이전트가 다시 떴어도 사라진다. 띄우기 직전에 다시 받는다.
+      const held=await take(to,m.request);
+      if (!held?.ok) throw new Hold(held?.code==="capacity" || held?.code==="limit" ? "no-room" : "unreachable",held?{reason:held.reason}:undefined);
       // 새 자리는 방금 알려 준 제 시각부터 임대를 센다. 시작 요청이 늦게 닿으면(잠들었다 깬 컴퓨터) 스스로 거절한다.
       // 중앙은 그 답을 받은 지금부터 센다. 늘 새 자리보다 늦게 끝난다. 새 자리의 첫 갱신이 이 행을 찾아야 하므로 띄우기 전에 연다.
       const leased=to.place.kind==="node", clock=leased ? await seat("observe",ref(to)) : null;
       if (leased && !await grantLease(itemsPool,to)) return "refused";
       d.arriving(to.place,to.run);
-      const r=await seat("start",{...base,input:made.input,invites:made.invites,leased,from:clock?.at,
+      const r=await seat("start",{...base,input:{...made.input,seat:{attempt:to.attempt,reservation:held.reservation.id}},invites:made.invites,leased,from:clock?.at,
         transcript:{bytes:turn.transcript.length,sha256:sha256(turn.transcript)}},90_000);
       if (r.state==="running") {
         // 이어 열기에 실패하면 하네스는 곧 끝나고 런처 셸만 남는다. 잠깐 뒤에도 하네스가 있는지 본다.
@@ -277,12 +284,13 @@ export function boxDriver(d:BoxDeps) {
     allowed:(a,b,need)=>d.allowed(a,b,need),
     seats:a=>d.candidates(a),
     relayAvailable:async()=>false, resizeAvailable:async()=>false,
-    // 자원 예약은 실행기가 있는 자리에서만 뜻이 있다(#6705). 네이티브 판과 중앙은 닿을 수 있는지만 본다.
-    async reserve(to):Promise<Seat|null> {
-      return d.online(to.place) ? {id:"seat-"+to.attempt,attempt:to.attempt,place:to.place,expiresAt:d.now()+RESERVE_MS} : null;
+    async reserve(to,need):Promise<Seat|null> {
+      const r=d.online(to.place) ? await take(to,need) : null;
+      return r?.ok ? {id:r.reservation.id,attempt:to.attempt,place:to.place,expiresAt:d.now()+r.reservation.expiresAt-r.at} : null;
     },
     valid:async s=>d.online(s.place),
-    release:async()=>undefined,
+    // 닿지 못하면 그대로 둔다. 쓰지 않은 예약은 기한이 지나면 사라진다.
+    release:async s=>{ await d.seat(s.place)("release",{attempt:s.attempt,reservation:s.id}).catch(()=>undefined); },
     async boundary(m) {
       try {
         // 표시를 먼저 하고 «보내는 중»인 말이 있나 본다. 보내는 쪽은 행을 먼저 잡고 이 표시를 본다. 막힌 판에 친 글은 사라진다.

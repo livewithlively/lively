@@ -8,7 +8,7 @@ import { itemsPool, one, q } from "../../dist/db/client.js";
 import { boxDriver, NO_FILES } from "../../dist/agent-runtime/box-driver.js";
 import { portableTransferBackend } from "../../dist/agent-runtime/portable-transfer.js";
 import { sha256, versionOf } from "../../dist/agent-runtime/transfer-artifacts.js";
-import { bindTransferBackend, cancelTransfer, placeStatus, recoverTransfers, requestTransfer, takeOver, transferAtBoundary } from "../../dist/agent-runtime/transfer-control.js";
+import { bindTransferBackend, cancelTransfer, placeStatus, recoverTransfers, requestRespec, requestTransfer, takeOver, transferAtBoundary } from "../../dist/agent-runtime/transfer-control.js";
 import { attemptCanWrite, askedSessionEffect, beginSessionEffect, closeTurnEffects, departures, endSessionEffect, inputClosed, lastTransfer, movedRuns, replayedEffects, transferJournal } from "../../dist/agent-runtime/turn-transfer-store.js";
 import { grantLease, lastConfirmed, leaseOf, noteLease, overdueLeases, renewLeases } from "../../dist/agent-runtime/execution-lease.js";
 import { blobFor, issueTicket, localFiles, manifestFor, openTicket, putBlob, saveManifest } from "../../dist/agent-runtime/transfer-files.js";
@@ -24,7 +24,7 @@ const turn=(conv,ask,say)=>Buffer.concat([line(conv,"user",ask),line(conv,"assis
 
 // 컴퓨터 하나. 세션마다 원문과 상태를 갖고, 프로젝트 폴더 하나를 갖는다. fail에 적은 연산은 그대로 던지거나 바꿔 답한다.
 class Computer {
-  constructor(place,name) { Object.assign(this,{place,name,online:true,sessions:new Map(),homes:new Map(),retired:new Set(),disk:new Map(),fail:{},log:[],stages:new Map()}); }
+  constructor(place,name) { Object.assign(this,{place,name,online:true,sessions:new Map(),homes:new Map(),retired:new Set(),disk:new Map(),fail:{},log:[],stages:new Map(),seats:new Map(),full:false}); }
   digest() { return versionOf([...this.disk].sort()); }
   alive(id) { return this.sessions.get(id); }
   type(id,data) { const s=this.sessions.get(id); assert.ok(s && !s.frozen && !s.lost,"멈춘 세션은 쓰지 못한다"); s.text=Buffer.concat([s.text,data]); this.homes.set(id,s.text); }
@@ -52,12 +52,18 @@ class Computer {
       case "start": {
         if (this.retired.has(a.attempt)) return {state:"refused",code:"retired"};
         if (s) return {state:s.attempt===a.attempt?"running":"refused"};
+        if (a.input.seat?.attempt!==a.attempt || this.seats.get(a.attempt)!==a.input.seat.reservation) return {state:"refused",code:"create",reason:"예약한 자리가 없습니다"};
+        this.seats.delete(a.attempt); this.spec=a.input.seat;
         const text=this.homes.get(a.session);
         if (!text || sha256(text)!==a.transcript.sha256) return {state:"refused",code:"transcript"};
         const side=[...this.homes].filter(([k])=>k.startsWith(a.session+"/")).map(([k,b])=>[k.slice(a.session.length+1),b]);
         this.sessions.set(a.session,{attempt:a.attempt,text,side:side.map(([name,b])=>({name,size:b.length,sha256:sha256(b)})),sideBytes:new Map(side)});
         return {state:"running"};
       }
+      // 예약은 한 번 쓰면 사라지고, 에이전트가 다시 떠도 사라진다. 같은 시도로 다시 부르면 같은 번호다.
+      case "reserve": { const id=this.seats.get(a.attempt)??"rs."+randomUUID(); if (this.full) return {ok:false,at,code:"capacity",reason:"node-memory"}; this.seats.set(a.attempt,id);
+        return {ok:true,at,reservation:{id,attempt:a.attempt,expiresAt:at+a.ttlMs,cpus:a.need.cpus,memMb:a.need.memMb,requestMb:1024}}; }
+      case "release": if (this.seats.get(a.attempt)===a.reservation) this.seats.delete(a.attempt); return {ok:true};
       case "observe": return {state:s ? "running" : "gone",harness:s?.harness??true,dir:"/on/"+this.name,at};
       case "files": {
         const t=await openTicket(a.ticket,a.action);
@@ -260,6 +266,27 @@ const cases={
     // 옮기지 않기로 하면 임대도 사라진다.
     const v=await world({at:"mac",project:null}); v.mac.alive(v.id).jobs=["하던 작업"]; await v.go(v.pc); await v.until(async()=>(await placeStatus(v.id,v.owner)).move?.held,"작업 대기");
     assert.ok(await leaseOf(v.id)); await cancelTransfer(v.id,v.owner); await v.until(async()=>!await leaseOf(v.id),"임대 거둠");
+  },
+  "뜰 자리를 먼저 잡고, 자리가 없으면 옮기지 않으며, 그만두면 돌려준다":async()=>{
+    const w=await world(); w.mac.full=true; assert.equal((await w.go(w.mac)).status,"unavailable"); assert.ok(!w.central.alive(w.id).frozen); w.mac.full=false;
+    w.phases.idle=false; assert.equal((await w.go(w.mac)).status,"reserved"); assert.equal(w.mac.seats.size,1); assert.equal(await cancelTransfer(w.id,w.owner),"cancelled"); assert.equal(w.mac.seats.size,0,"예약을 돌려준다");
+    // 예약한 뒤 그 컴퓨터의 에이전트가 다시 떠 예약이 사라졌다. 띄우기 직전에 다시 받는다.
+    assert.equal((await w.go(w.mac)).status,"reserved"); w.mac.seats.clear(); w.phases.idle=true; await transferAtBoundary({session:w.id}); assert.equal(await w.stage(),"running"); assert.equal(w.mac.seats.size,0,"쓴 예약은 남지 않는다");
+    // 원본을 끝낸 다음 자리가 차 있으면 까닭을 남기고 기다린다.
+    w.pc.fail.files=async()=>{ delete w.pc.fail.files; w.pc.full=true; }; await w.go(w.pc); await w.until(async()=>(await placeStatus(w.id,w.owner)).move?.held?.code==="no-room","자리 없음"); assert.deepEqual(w.where(),[]);
+    w.pc.full=false; await recoverTransfers(); assert.equal(await w.stage(),"running"); assert.deepEqual(w.where(),["pc"]);
+  },
+  "사양만 바꾸면 턴이 끝난 뒤 같은 자리에서 새 시도로 다시 열고, 이어 갈 말을 한 번 넣는다":async()=>{
+    const w=await world(), before=await w.driver.resolve(w.id), asked=[]; w.central.fail.reserve=async a=>{ asked.push(a.need); }; w.phases.idle=false;
+    const r=await requestRespec(w.id,undefined,w.owner,{memMb:2304,reason:"memory-in-use"}); assert.deepEqual([r.status,r.appliesAt],["reserved","next-turn"]);
+    w.phases.idle=true; await transferAtBoundary({session:w.id}); assert.equal(await w.stage(),"running"); assert.deepEqual(w.where(),["central"]);
+    assert.ok(asked.length>=2 && asked.every(n=>n.memMb===2304),"예약과 기동이 같은 사양이다"); assert.notEqual((await w.driver.resolve(w.id)).attempt,before.attempt); assert.equal(await attemptCanWrite(before),false);
+    const [box]=await w.inbox(); assert.match(box[1],/요청한 사양으로 central에서 다시 열었습니다/);
+    // 새 사양으로 끝내 열리지 않으면 같은 자리에서 원래 사양으로 잇는다.
+    const v=await world(); v.central.fail.start=async(a,run)=>v.central.want ? {state:"refused",code:"create"} : run(); v.central.fail.reserve=async a=>{ v.central.want=a.need.memMb; };
+    await requestRespec(v.id,undefined,v.owner,{memMb:2304,reason:"memory-in-use"}); await v.until(async()=>["starting","stopped"].includes(await v.stage()),"기동 실패"); assert.deepEqual(v.where(),[]);
+    const id=(await lastTransfer(v.id)).id; await sql("UPDATE org_execution_transfer SET note=note||'{\"stuckAt\":1}' WHERE move_id=$1",[id]); await recoverTransfers(); await v.until(async()=>await v.stage()==="running","원래 사양");
+    const m=await lastTransfer(v.id); assert.deepEqual([m.stage,m.to.place.kind,m.redirected,m.request.memMb],["running","central",id,undefined]); assert.deepEqual(v.where(),["central"]);
   },
   "중앙 자리는 자기 서버에 HTTP로 묻지 않고 같은 표와 저장소를 쓴다":async()=>{
     const w=await world(), a=await w.driver.resolve(w.id), dir=await mkdtemp(join(tmpdir(),"local-files-")), body=Buffer.from("내용"+w.id), sha=sha256(body);

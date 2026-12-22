@@ -75,7 +75,7 @@ export async function resolveBoundOperation(ws:string,run:string,b:ExecutionBind
 }
 
 export async function assessMove(a:Attempt,q:MoveRequest,h:Pick<TransferBackend,"relayAvailable"|"resizeAvailable">) {
-  if (q.destination && samePlace(a.place,q.destination)) return "already-here";
+  if (!q.respec && q.destination && samePlace(a.place,q.destination)) return "already-here";
   if (!q.destination && q.tools.length && await h.relayAvailable(a,q)) return "use-relay";
   if (!q.destination && !q.os && !q.tools.length && (q.memMb||q.cpus) && await h.resizeAvailable(a,q)) return "use-resize";
   return "move";
@@ -268,7 +268,9 @@ async function reroute(h:TransferBackend,id:string) {
   const since=typeof note?.stuckAt==="number" ? note.stuckAt : h.now();
   if (note?.stuckAt===undefined) await noteMove(id,{stuckAt:since});
   if (h.now()-since<REDIRECT_MS) return;
-  const targets:Location[]=[{kind:"central"},m.from.place].filter((p,i,l)=>!samePlace(p as Location,m.to.place) && l.findIndex(x=>samePlace(x as Location,p as Location))===i) as Location[];
+  // 사양을 바꾸려던 것이면 먼저 그 자리에서 원래 사양으로 연다.
+  const order:Location[]=m.request.respec ? [m.from.place,{kind:"central"}] : [{kind:"central"},m.from.place];
+  const targets=order.filter((p,i)=>(m.request.respec || !samePlace(p,m.to.place)) && order.findIndex(x=>samePlace(x,p))===i);
   for (const place of targets) {
     const next=await transfers(transferJournal(),h).redirect(id,randomUUID(),randomUUID(),place);
     if (next==="waiting-stop" || next==="conflict") return;

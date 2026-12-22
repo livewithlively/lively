@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { execSeat, MOVE_FREEZE_MS, type SeatHost } from "./exec-seat.js";
+import { execSeat, type Broker, MOVE_FREEZE_MS, type SeatHost } from "./exec-seat.js";
 import { readRecord, writeRecord } from "./exec-record.js";
 import { freezeSession, killSessionProcs, procBorn, sessionProcs } from "./proc-control.js";
 import { LEASE_MS } from "../agent-runtime/lease-terms.js";
@@ -23,9 +23,9 @@ async function world(t:TestContext) {
   const file=join(dir,"home","conv.jsonl"), log=join(dir,"log");
   let now=1_000_000, pid=0, jobs:string[]=[], fail:string|null=null, made=0;
   const spawnPane=async()=>{ const c=spawn("/bin/sh",["-c",'"$@"; exit $?',"lively-seat","/bin/sh","-c",'while :; do echo x >> "$0"; sleep 0.05; done',log],{stdio:"ignore",detached:true,env:{...process.env,LIVELY_SESSION_ID:id}}); pid=c.pid!; made++; await wait(60); };
-  let guard=true, holdable=true, typing=true, slow=0;
+  let guard=true, holdable=true, typing=true, slow=0, broker:Broker|null=null;
   const host:SeatHost={
-    now:()=>now, guard:async()=>guard, holdable:async()=>holdable, input:async(_s,on)=>{ typing=on; }, panes:async()=>pid && pidAlive(pid) ? [pid] : [], gone:async()=>!(pid && pidAlive(pid)), mux:async()=>undefined,
+    now:()=>now, broker:()=>broker, guard:async()=>guard, holdable:async()=>holdable, input:async(_s,on)=>{ typing=on; }, panes:async()=>pid && pidAlive(pid) ? [pid] : [], gone:async()=>!(pid && pidAlive(pid)), mux:async()=>undefined,
     close:async()=>{ if (pid) await killSessionProcs(id,[{pid,born:await procBorn(pid)}]); },
     async create(_u,input) { if (fail==="before") throw Error("만들지 못함"); await spawnPane(); now+=slow; if (fail==="after") throw Error("답을 잃음"); return {id:(input as {preissued:{id:string}}).preissued.id} as never; },
     jobs:async()=>jobs, transcript:async()=>file, destination:async()=>file,
@@ -35,7 +35,7 @@ async function world(t:TestContext) {
   t.after(async()=>{ await host.close(id); await rm(dir,{recursive:true,force:true}); });
   const begin=(attempt:string,o:Record<string,unknown>={})=>seat.start({...ref(attempt),input:{preissued:{id}},leased:true,from:now,transcript:{bytes:Buffer.byteLength("한 줄\n"),sha256:sha("한 줄\n")},...o},user);
   return {seat,ref,id,file,dir,begin,spawnPane,record:()=>readRecord(id,join(dir,"exec")),write:(r:object)=>writeRecord(r as never,join(dir,"exec")),
-    set:(o:{now?:number;jobs?:string[];fail?:typeof fail;guard?:boolean;holdable?:boolean})=>{ guard=o.guard??guard; holdable=o.holdable??holdable; now=o.now??now; jobs=o.jobs??jobs; if ("fail" in o) fail=o.fail??null; }, tick:(ms:number)=>{ now+=ms; }, slow:(ms:number)=>{ slow=ms; },
+    set:(o:{now?:number;jobs?:string[];fail?:typeof fail;guard?:boolean;holdable?:boolean})=>{ guard=o.guard??guard; holdable=o.holdable??holdable; now=o.now??now; jobs=o.jobs??jobs; if ("fail" in o) fail=o.fail??null; }, tick:(ms:number)=>{ now+=ms; }, slow:(ms:number)=>{ slow=ms; }, contain:(b:Broker)=>{ broker=b; }, drop:()=>host.close(id),
     now:()=>now, made:()=>made, typing:()=>typing, alive:()=>!!pid && pidAlive(pid),
     moving:async()=>{ const len=async()=>(await readFile(log,"utf8").catch(()=>"")).length; const a=await len(); await wait(250); return await len()>a; }};
 }
@@ -151,4 +151,26 @@ test("대화 곁의 자리 밖은 읽지도 쓰지도 못하고, 조각은 순�
   await put("side/../../x",0,"x"); assert.deepEqual(await w.seat.commit({...ref,part:"side/../../x",bytes:1,sha256:sha("x")},user),{ok:false,code:"no-place"});
   await put("side/a/b.txt",0,"곁"); assert.equal((await w.seat.commit({...ref,part:"side/a/b.txt",bytes:3,sha256:sha("곁")},user)).ok,true); assert.equal(await readFile(join(w.dir,"home","conv","a","b.txt"),"utf8"),"곁");
   await w.spawnPane(); await put("transcript",0,"늦은 글"); assert.deepEqual(await w.seat.commit({...ref,part:"transcript",bytes:Buffer.byteLength("늦은 글"),sha256:sha("늦은 글")},user),{ok:false,code:"conflict"},"도는 세션의 원문은 바꾸지 않는다");
+});
+
+test("컨테이너로 뜬 판은 멈춤·임대·종료를 브로커에 맡기고 프로세스를 건드리지 않는다",posix,async t=>{
+  // 브로커의 규칙(lvly-cloud sessiontenure)만 흉내 낸다: 폐기한 시도는 되살지 않고, 거절한 임대는 기록에 남기지 않는다.
+  const w=await world(t), said:string[]=[], ended=new Set<string>(); let no=false; const heard=()=>said.splice(0);
+  w.contain({
+    hold:async q=>{ said.push(q.on?"멈춤":"이음"); return no ? {ok:false,code:"failed"} : {ok:true}; },
+    lease:async q=>{ said.push(q.until===null?"임대 없앰":"임대 "+(q.until-q.from)); return no || ended.has(q.attempt) ? {ok:false,code:"expired"} : {ok:true}; },
+    end:async q=>{ said.push("끝"); ended.add(q.attempt); if (no) return {state:"still"}; await w.drop(); return {state:"gone"}; },
+  });
+  w.set({guard:false}); assert.equal((await w.begin("a0")).code,"no-guard"); w.set({guard:true});
+  assert.equal((await w.begin("a1")).state,"running"); assert.deepEqual(heard(),["임대 "+LEASE_MS],"띄우기 전에 임대부터 적는다"); assert.equal((await w.record())!.leaseUntil,w.now()+LEASE_MS);
+  const seen:Record<string,unknown>=await w.seat.observe(w.ref("a1")); assert.deepEqual([seen.state,seen.harness],["running",undefined],"컨테이너 안의 하네스는 보이지 않는다고 말한다");
+  no=true; assert.deepEqual(await w.seat.prepareTransfer(w.ref("a1")).then(r=>[r.ok,r.reason],e=>[e.message]),["hold-failed"],"멈췄는지 모르면 잰 값을 주지 않는다"); assert.equal((await w.record())!.frozen,"move","기록이 남아 다음 갱신이 다시 잇는다"); no=false; heard();
+  assert.equal((await w.seat.prepareTransfer(w.ref("a1"))).ok,true); assert.deepEqual(heard(),["멈춤"]); assert.ok(await w.moving(),"프로세스에는 신호를 보내지 않는다");
+  await w.seat.leaseAnswer(w.now(),{ok:["a1"],gone:[],hold:["a1"]}); assert.deepEqual(heard(),["임대 "+LEASE_MS,"멈춤"],"옮기는 동안은 멈춤을 다시 알린다");
+  w.tick(MOVE_FREEZE_MS+1); await w.seat.leaseAnswer(w.now(),{ok:["a1"],gone:[]}); assert.deepEqual(heard(),["임대 "+LEASE_MS,"이음"]); assert.equal((await w.record())!.frozen,null);
+  const until=(await w.record())!.leaseUntil; w.tick(1_000); no=true; await w.seat.leaseAnswer(w.now(),{ok:["a1"],gone:[]}); assert.equal((await w.record())!.leaseUntil,until,"브로커가 받지 않은 임대는 적지 않는다"); no=false; heard();
+  await w.seat.leaseAnswer(w.now(),{ok:[],gone:[],free:["a1"]}); assert.deepEqual(heard(),["임대 없앰"]); assert.equal((await w.record())!.leaseUntil,null);
+  no=true; assert.deepEqual(await w.seat.stop(w.ref("a1")),{state:"still"}); assert.ok(w.alive()); assert.equal((await w.record())!.attempt,null,"폐기는 먼저 적는다");
+  no=false; heard(); assert.deepEqual(await w.seat.leaseAsk(),[]); assert.deepEqual(heard(),["끝"],"끝날 때까지 다시 청한다"); assert.equal(w.alive(),false); assert.deepEqual((await w.record())!.procs,[]);
+  assert.deepEqual(await w.begin("a1"),{state:"refused",code:"retired"}); assert.equal((await w.begin("a2")).state,"running"); assert.deepEqual(await w.seat.stop(w.ref("a2")),{state:"gone"});
 });

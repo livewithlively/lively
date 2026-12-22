@@ -18,8 +18,8 @@ import { gatewayUrl } from "../gateway-url.js";
 import { tenantSlug, type CreateInput } from "../terminal/catalog.js";
 import { boxDriver, type BoxDeps, type BoxRow } from "./box-driver.js";
 import { centralSeat } from "./central-seat.js";
-import { seatCall } from "./execution-target.js";
-import { filesByDigest, localFiles, TICKET_HEADER } from "./transfer-files.js";
+import { seatCall, type ExecCapabilities, type SeatCall } from "./execution-target.js";
+import { filesByDigest, localFiles, placeKey, TICKET_HEADER } from "./transfer-files.js";
 import { TRANSFER_FILES_PATH } from "./transfer-files-routes.js";
 import { plainOrigin } from "../node/workspace-pack.js";
 import { currentWorkspaceId } from "./ports.js";
@@ -29,6 +29,21 @@ import type { Candidate, Location } from "./turn-transfer.js";
 export const MOVABLE_HARNESSES=["claude","codex"];
 const ROOMY={cpus:1024,memMb:1048576};
 const central=centralSeat();
+const seatAt=(place:Location):SeatCall=>place.kind==="central" ? central : seatCall((op,args,timeout)=>nodeRpc(place.id,"exec",{op,...args},timeout));
+
+// 그 자리가 지금 받을 수 있는 양. 고르는 창을 여닫을 때마다 모든 컴퓨터에 묻지 않게 잠깐 기억한다. 답이 없으면 모르는 것으로 두고 예약이 정하게 한다.
+const CAPS_MS=10_000, caps=new Map<string,{at:number;said:Promise<ExecCapabilities|null>}>();
+export function capsOf(place:Location):Promise<ExecCapabilities|null> {
+  const key=currentWorkspaceId()+"|"+placeKey(place), known=caps.get(key);
+  if (known && Date.now()-known.at<CAPS_MS) return known.said;
+  const said=seatAt(place)("capabilities",{},4_000).catch(()=>null);
+  caps.set(key,{at:Date.now(),said});
+  return said;
+}
+/** 하네스 하나가 뜨는 데 필요한 메모리(MiB). 기본 사양을 말하지 않는 자리에서 쓴다(local-seats PLAIN_SEAT_MB와 같다). */
+const PLAIN_MB=1024;
+const room=(c:ExecCapabilities|null)=>c ? {availableCpus:c.available.cpus,availableMb:c.available.memMb,maxMb:c.memMb.maxPerSeat} : {availableCpus:ROOMY.cpus,availableMb:ROOMY.memMb};
+const full=(c:ExecCapabilities|null)=>!!c && c.available.memMb<(c.defaults?.memMb ?? PLAIN_MB);
 
 export async function boxRow(id:string):Promise<BoxRow|null> {
   const s=await getSessionState(id);
@@ -65,23 +80,23 @@ const isHostProfile=(node:string,owner:string)=>getNode(node).then(n=>!!n && nod
 
 async function candidates(a:{identity:string;harness:string;workspace:string}):Promise<Candidate[]> {
   const movable=MOVABLE_HARNESSES.includes(a.harness);
-  const base={workspace:a.workspace,tools:[] as string[],availableCpus:ROOMY.cpus,availableMb:ROOMY.memMb};
-  const out:Candidate[]=[{...base,place:{kind:"central"},os:process.platform==="darwin"?"darwin":"linux",harnesses:MOVABLE_HARNESSES,online:true,isolated:true,
-    ...(movable?{}:{blocked:"harness-unsupported"})}];
-  const live=new Map(liveNodes().map(n=>[n.id,n]));
-  for (const n of await listNodes()) {
-    if (!n.enabled || !nodeOpenTo(n,a.identity) || isSelfNode(n.id) || n.session_host) continue;
-    const online=live.get(n.id)?.online ?? false, list=nodeHarnessList(n.id)??[];
-    const blocked=!movable ? "harness-unsupported" : !online ? "offline" : !nodeReady(n.id) ? "connecting" : !nodeSupports(n.id,"exec") ? "update" :
+  const base={workspace:a.workspace,tools:[] as string[]}, live=new Map(liveNodes().map(n=>[n.id,n]));
+  const nodes=(await listNodes()).filter(n=>n.enabled && nodeOpenTo(n,a.identity) && !isSelfNode(n.id) && !n.session_host);
+  const [here,...there]=await Promise.all([capsOf({kind:"central"}),...nodes.map(async (n):Promise<Candidate>=>{
+    const place={kind:"node" as const,id:n.id}, online=live.get(n.id)?.online ?? false, list=nodeHarnessList(n.id)??[];
+    const shut=!movable ? "harness-unsupported" : !online ? "offline" : !nodeReady(n.id) ? "connecting" : !nodeSupports(n.id,"exec") ? "update" :
       !list.includes(a.harness) ? "harness" : nodeLoginOf(n.id,a.harness)===false ? "login" : undefined;
-    out.push({...base,place:{kind:"node",id:n.id},os:n.platform??"linux",harnesses:list,online,isolated:false,...(blocked?{blocked}:{})});
-  }
-  return out;
+    const c=shut ? null : await capsOf(place), blocked=shut ?? (full(c) ? "memory" : undefined);
+    return {...base,...room(c),place,os:n.platform??"linux",harnesses:list,online,isolated:c?.isolated ?? false,...(blocked?{blocked}:{})};
+  })]);
+  const blocked=!movable ? "harness-unsupported" : full(here) ? "memory" : undefined;
+  return [{...base,...room(here),place:{kind:"central"},os:process.platform==="darwin"?"darwin":"linux",harnesses:MOVABLE_HARNESSES,online:true,isolated:true,
+    ...(blocked?{blocked}:{})},...there];
 }
 
 const deps:BoxDeps={
   now:Date.now,row:boxRow,candidates,launch,
-  seat:place=>place.kind==="central" ? central : seatCall((op,args,timeout)=>nodeRpc(place.id,"exec",{op,...args},timeout)),
+  seat:seatAt,
   online:place=>place.kind==="central" || nodeOnline(place.id),
   hostProfile:async (r,place)=>place.kind==="node" ? isHostProfile(place.id,r.owner) : undefined,
   async allowed(from,to,need) {

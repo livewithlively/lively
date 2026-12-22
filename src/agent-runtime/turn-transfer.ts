@@ -116,7 +116,8 @@ export function unfit(a:Attempt, q:MoveRequest, c:Candidate, back=false):Unfit|n
   if (!c.harnesses.includes(a.harness)) return "harness";
   if (!q.tools.every(t=>c.tools.includes(t))) return "tools";
   if (c.availableCpus < (q.cpus ?? 0)) return "cpus";
-  if (c.availableMb < (q.requestMb ?? q.memMb ?? 0) || (c.maxMb ?? c.availableMb) < (q.memMb ?? 0)) return "memory";
+  // 같은 자리에서 사양만 바꾸면 늘어난 몫만 더 잡는다. 남은 양으로 되는지는 예약이 정한다.
+  if ((!q.respec && c.availableMb < (q.requestMb ?? q.memMb ?? 0)) || (c.maxMb ?? c.availableMb) < (q.memMb ?? 0)) return "memory";
   return null;
 }
 
@@ -296,7 +297,8 @@ export function transfers(journal:TransferJournal, host:TransferHost) {
       }
       if (await host.stop(m.to)!=="gone") return "waiting-stop";
     }
-    const {chosen:_chosen,respec:_respec,...need}=m.request;
+    // 어디서든 잇는 것이 먼저다. 바라던 사양은 이어진 다음 다시 청할 수 있다.
+    const {chosen:_chosen,respec:_respec,cpus:_cpus,memMb:_mem,requestMb:_request,...need}=m.request;
     const request:MoveRequest={...need,destination,...(destination.kind==="node"?{chosen:true as const}:{})};
     const candidate=(await host.seats(m.from)).find(c=>!unfit(m.from,request,c,true));
     if (!candidate) return null;

@@ -37,21 +37,19 @@ const replies = {
     // idle은 꺼져 있지만 동의가 있어 깨울 수 있는 상태, off는 동의가 없거나 해제한 상태다.
     state: z.enum(["ready", "idle", "preparing", "needs-consent", "needs-reboot", "unsupported", "off"]), reason: code,
     // os는 하네스가 도는 운영체제, hostOs는 그 컴퓨터의 운영체제다. 맥의 게스트는 os=linux, hostOs=darwin이다.
-    os, hostOs: os, isolated: z.boolean(), harnesses: names, features: names,
+    os, hostOs: os.optional(), isolated: z.boolean(), harnesses: names.default([]), features: names,
     // 그 자리에서만 되는 일(연결한 폴더, 로그인한 브라우저 등). 이동 대상을 고를 때와 대기 사유를 말할 때 쓴다.
     tools: names.default([]),
     cpus: z.object({ total: amount, maxPerSeat: amount }),
     memMb: z.object({ total: amount, budget: amount, reserved: amount, free: amount, maxPerSeat: amount }),
     defaults: spec.optional(),
-    seats: z.array(spec.extend({
-      attempt: id, session: id, state: z.enum(["reserved", "starting", "running", "stopping", "unknown"]),
-      usedMb: amount.nullish(), expiresAt: at.nullish(), leaseUntil: at.nullish(),
-    })).max(256),
+    // 지금 예약할 수 있는 사양의 최대치. 예약되는 양이 상한보다 작아 free보다 클 수 있다.
+    available: z.object({ cpus: amount, memMb: amount }),
   }),
   reserve: z.discriminatedUnion("ok", [
     z.object({ ok: z.literal(true), at, reservation: spec.extend({ id, attempt: id, expiresAt: at }) }),
     z.object({
-      ok: z.literal(false), at, code: z.enum(["capacity", "limit", "not-ready", "retired", "conflict", "unsupported"]),
+      ok: z.literal(false), at, code: z.enum(["capacity", "limit", "not-ready", "retired", "conflict", "unsupported"]), reason: code,
       available: z.object({ cpus: amount, memMb: amount }).optional(),
     }),
   ]),

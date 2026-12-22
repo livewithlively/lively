@@ -1,5 +1,5 @@
 // #6704. 자리를 옮긴 세션에 넣는 안내. 하네스가 읽는 글이라 사실과 할 일만 적는다.
-import type { Transfer } from "./turn-transfer.js";
+import { samePlace, type Transfer } from "./turn-transfer.js";
 
 const at=(ms:number)=>new Intl.DateTimeFormat("ko-KR",{timeZone:"Asia/Seoul",month:"long",day:"numeric",hour:"2-digit",minute:"2-digit",second:"2-digit",hour12:false}).format(new Date(ms));
 
@@ -7,6 +7,7 @@ const at=(ms:number)=>new Intl.DateTimeFormat("ko-KR",{timeZone:"Asia/Seoul",mon
 export function movedText(m:Transfer,p:{from:string;to:string}):string|null {
   if (m.request.chosen) return null;
   if (m.request.respec) return `[라이블리] 요청한 사양으로 ${p.to}에서 다시 열었습니다. 같은 대화입니다. 이어서 할 일: ${m.request.remaining}`;
+  if (samePlace(m.from.place,m.to.place)) return `[라이블리] ${m.redirected ? "요청한 자리나 사양으로 열지 못해 " : ""}${p.to}에서 원래 사양으로 다시 열었습니다. 같은 대화입니다. 이어서 할 일: ${m.request.remaining}`;
   return `[라이블리] ${p.from}에서 ${p.to}(으)로 옮겼습니다. 같은 대화이고 작업 폴더의 확정한 변경도 함께 왔습니다. `+
     `앞 컴퓨터의 절대 경로는 이 컴퓨터에 없을 수 있습니다. 무시 파일(node_modules, .env 등)은 옮기지 않았습니다.\n\n이어서 할 일: ${m.request.remaining}`;
 }

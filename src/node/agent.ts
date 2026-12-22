@@ -42,6 +42,7 @@ import { execSeat } from "./exec-seat.js";   // #6704 — 실행 자리(시도 �
 import { nodeSeatHost } from "./exec-host.js";
 import { runPack } from "./workspace-jobs.js";
 import { keepGuarded } from "./lease-guard.js";
+import { seatOp } from "../terminal/local-seats.js";
 import { RENEW_MS } from "../agent-runtime/lease-terms.js";
 import { statePushKind, pushesStateAfter } from "./state-freshness.js";   // #2600 T2 d6 — «봤는데 그대로» 는 침묵이 아니라 박동 · 아웃박스 걸음은 강제 push 면제(#3773)
 // 위탁 태스크(P2) — 러너/리소스 샘플러는 중앙(게이트웨이 내장 노드)과 공유(node/tasks.ts).
@@ -383,6 +384,7 @@ async function runExec(args: Record<string, unknown>): Promise<unknown> {
     case "start": { const r = await seat.start(args, user); if (r.state === "running") renewSoon?.(); return r; }
     case "observe": { const r = await seat.observe(args); return r.state === "running" ? { ...r, dir: await sessionDir(String(args.session)).catch(() => null) } : r; }
     case "files": case "filesStatus": return runPack(args.op, args);
+    case "capabilities": case "reserve": case "release": return seatOp(args.op, args);
     default: throw new Error(`exec: 모르는 연산 ${String(args.op)}`);
   }
 }
@@ -1167,6 +1169,7 @@ await applyFreshPath("boot").catch(() => false);
 await killEmptyTmuxServer();
 // 임대 감시(#6704) — 연결과 무관하게 본다. 끊긴 채로 다시 뜬 에이전트도, 감시가 죽은 컴퓨터도 맡은 임대가 끝나면 그 세션을 멈춰야 한다.
 const watchLeases = (): void => {
+  if (nodeSeatHost.broker()) return;   // 컨테이너로 뜬 세션의 임대는 브로커가 본다
   void keepGuarded().then((ok) => { if (!ok) logger.warn("임대 감시를 띄우지 못했다 — 에이전트가 대신 본다"); }).catch(() => undefined);
 };
 watchLeases();

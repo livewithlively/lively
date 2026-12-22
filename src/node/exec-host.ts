@@ -9,7 +9,9 @@ import { harnessIo } from "../terminal/harness-io/adapter.js";
 import { locateTranscript } from "../terminal/harness-io/locate.js";
 import { findCodexRolloutAt, forkHomes } from "../terminal/session-fork-copy.js";
 import { forkCopyDest } from "../terminal/session-fork.js";
-import { SEAT_ARGV0 } from "../terminal/catalog.js";
+import { SEAT_ARGV0, tenantSlug } from "../terminal/catalog.js";
+import { endSeat, holdSeat, leaseSeat } from "../terminal/local-seats.js";
+import { tmuxInSessionContainer } from "../terminal/session-tmux.js";
 import { listSessionPanePids, muxServer, sessionGoneOnNode, tmuxQuiet } from "../terminal/tmux-exec.js";
 import { removeSessionTokens } from "../terminal/session-token-file.js";
 import { ensureGuard } from "./lease-guard.js";
@@ -17,9 +19,11 @@ import { readProcTable, sessionJobDetails } from "../sessions/session-rss.js";
 import type { SeatHost } from "./exec-seat.js";
 
 const run=promisify(execFile);
+const contained=()=>tmuxInSessionContainer(tenantSlug());
 
 export const nodeSeatHost:SeatHost={
-  now:Date.now, guard:()=>ensureGuard(),
+  now:Date.now, broker:()=>contained() ? {hold:q=>holdSeat(q),lease:q=>leaseSeat(q),end:q=>endSeat(q)} : null,
+  guard:async()=>contained() || ensureGuard(),
   async holdable(session) {
     if (process.platform==="win32") return true;
     const pids=(await listSessionPanePids()).panes.get(session)??[];
@@ -46,7 +50,8 @@ export const nodeSeatHost:SeatHost={
   },
   async jobs(session) {
     // 윈도우는 프로세스 그룹이 없어 하네스의 도우미와 작업을 가를 수 없다. 하네스가 훅으로 알린 작업 수를 게이트웨이가 먼저 본다.
-    if (process.platform==="win32") return [];
+    // 컨테이너 안의 프로세스도 여기서 보이지 않는다.
+    if (process.platform==="win32" || contained()) return [];
     const [seen,table]=await Promise.all([listSessionPanePids(),readProcTable()]);
     const roots=seen.panes.get(session);
     if (!seen.ok || !table.size || !roots?.some(pid=>table.has(pid))) return null;

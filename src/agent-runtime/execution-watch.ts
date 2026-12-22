@@ -5,7 +5,7 @@ import { getNode } from "../node/store.js";
 import { listCentralSessions, nodeOnline, nodeRpc, nodeSessionRow, nodeSupports, onNodeLease } from "../node/registry.js";
 import { redactString } from "../org/ingest/redact.js";
 import { currentTenant, withTenant } from "../org/tenant-context.js";
-import { boxes, boxRow } from "./box-live.js";
+import { boxes, boxRow, capsOf } from "./box-live.js";
 import type { SessionInfo } from "../terminal/catalog.js";
 import { parseReportedPhase } from "../terminal/phase.js";
 import { getOpt } from "../terminal/tmux-exec.js";
@@ -13,7 +13,7 @@ import { portableTransferBackend } from "./portable-transfer.js";
 import { grantLease, lastConfirmed, leaseOf, noteLease, renewLeases, type LeaseRow } from "./execution-lease.js";
 import { LEASE_GRACE_MS, LEASE_MS } from "./lease-terms.js";
 import { bindResourceHandoff } from "../capabilities/session-resources.js";
-import { bindTransferBackend, placesFor, takeOver, takeOverOverdue, transferAtBoundary, type TransferBackend } from "./transfer-control.js";
+import { bindTransferBackend, placesFor, requestRespec, takeOver, takeOverOverdue, transferAtBoundary, type TransferBackend } from "./transfer-control.js";
 import { askedSessionEffect, attemptCanWrite, beginSessionEffect, closeTurnEffects, endSessionEffect, inputClosed, type EffectAnswer } from "./turn-transfer-store.js";
 import type { Attempt } from "./turn-transfer.js";
 
@@ -31,8 +31,12 @@ export function bindExecution():void {
   bindTransferBackend(()=>backend);
   onNodeLease(answerLeases);
   bindResourceHandoff({
-    // 새 사양으로 다시 여는 것은 실행기가 그 사양의 자리를 잡아 줄 때 연다(#6705 자리 예약).
-    respec:async()=>({status:"unsupported"}),
+    // 상한을 거는 자리에서만 뜻이 있다. 하네스가 바로 뜨는 자리는 이미 컴퓨터의 자원을 다 쓸 수 있다.
+    async respec(seat,user,need) {
+      const a=await boxes.resolve(seat.session), c=a && await capsOf(a.place);
+      if (!c?.features.includes("end")) return {status:"unsupported"};
+      return requestRespec(seat.session,undefined,user.userId||user.email||"",need);
+    },
     places:(seat,user,need)=>placesFor(seat.session,user.userId||user.email||"",need),
   });
 }

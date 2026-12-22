@@ -13,6 +13,10 @@ import { findCodexRolloutAt, forkHomes, writeForkCopy } from "../terminal/sessio
 import { forkCopyDest } from "../terminal/session-fork.js";
 import { memberNodeJson } from "../terminal/terminal-member-fs.js";
 import { listSessionPanePids, muxServer, sessionDir, sessionGoneVerdict, tmuxQuiet } from "../terminal/tmux-exec.js";
+import { endSeat, holdSeat, seatOp } from "../terminal/local-seats.js";
+import { centralLimits } from "../capabilities/session-resources.js";
+import { getRuntimeConfig } from "../org/store/runtime-config.js";
+import { effectiveSessionMemoryPolicy } from "../sessions/session-memory-policy.js";
 import { liveJobVerdicts } from "../sessions/session-reaper.js";
 import { killSessionProcs, procRef, sessionProcs } from "../node/proc-control.js";
 import { sideDigest, sideFiles, type SideFile } from "../node/exec-seat.js";
@@ -21,8 +25,9 @@ import { sha256 } from "./transfer-artifacts.js";
 import { seatCall, type SeatCall } from "./execution-target.js";
 
 const str=(v:unknown)=>typeof v==="string"?v:"";
-const CHUNK=512*1024, STAGE_TTL_MS=30*60_000;
+const CHUNK=512*1024, STAGE_TTL_MS=30*60_000, HOLD_BEAT_MS=60_000;
 type Args=Record<string,any>;
+const sessionMemory=()=>effectiveSessionMemoryPolicy(()=>getRuntimeConfig().then(c=>c.session_memory_policy));
 
 // 멤버 홈은 게이트웨이가 직접 읽지 못한다. 그 사람 권한으로 곁 폴더의 이름·크기·지문을 센다. 링크와 특수 파일은 세지 않는다.
 const SIDE_JS=String.raw`let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{const fs=require("fs"),p=require("path"),h=require("crypto");const {dir}=JSON.parse(d),out=[];let total=0;const walk=(a,r,n)=>{let l=[];try{l=fs.readdirSync(a,{withFileTypes:true})}catch{return}for(const e of l.sort((x,y)=>x.name<y.name?-1:1)){const name=r?r+"/"+e.name:e.name,f=p.join(a,e.name);if(e.isDirectory()&&n<4)walk(f,name,n+1);else if(e.isFile()){const b=fs.readFileSync(f);total+=b.length;if(out.length>=5000||total>536870912)throw Error("side-files-too-large");out.push({name,size:b.length,sha256:h.createHash("sha256").update(b).digest("hex")})}}};walk(dir,"",0);process.stdout.write(JSON.stringify(out))})`;
@@ -49,6 +54,22 @@ export function centralSeat():SeatCall {
   }
   const rootsOf=async(session:string)=>{ const [{panes},mux]=await Promise.all([listSessionPanePids(),muxServer()]); return Promise.all((panes.get(session)??[]).map(p=>procRef(p,mux))); };
   const input=(session:string,on:boolean)=>tmuxQuiet(["select-pane",on?"-e":"-d","-t",session]);
+  // 컨테이너로 뜬 판은 브로커가 통째로 멈춘다. 다음 말이 없으면 3분 뒤 스스로 이으므로, 파일을 옮기는 동안 계속 알린다.
+  const holds=new Map<string,NodeJS.Timeout>();
+  async function halt(session:string,attempt:string) {
+    await input(session,false);
+    const r=await holdSeat({session,attempt,on:true});
+    if (r && !r.ok) throw Error("hold-"+(r.code??"lost"));
+    clearInterval(holds.get(session));
+    if (r) holds.set(session,setInterval(()=>void holdSeat({session,attempt,on:true}).catch(()=>undefined),HOLD_BEAT_MS).unref());
+  }
+  const unhold=(session:string)=>{ clearInterval(holds.get(session)); holds.delete(session); };
+  async function release(session:string,attempt:string) {
+    unhold(session);
+    const r=await holdSeat({session,attempt,on:false}).catch(()=>null);
+    await input(session,true);
+    return {ok:!r || r.ok || r.code==="gone"};
+  }
 
   async function prepareTransfer(a:Args) {
     const at=Date.now(), session=str(a.session), gone=await sessionGoneVerdict(session);
@@ -58,8 +79,10 @@ export function centralSeat():SeatCall {
     const hit=await find(a);
     if (!hit) return {ok:false,code:"unmeasurable",reason:"no-transcript",at};
     // 사람이 터미널에 치는 글이 재는 사이 새 턴을 열지 못하게 입력을 막는다.
-    if (a.peek!==true) await input(session,false);
+    // 컨테이너로 떴으면 돌던 것까지 통째로 멈춘다.
+    const attempt=str(a.attempt);
     try {
+      if (a.peek!==true) await halt(session,attempt);
       const data=await bytes(hit.file,hit.osUser);
       const dir=hit.file.replace(/\.jsonl$/,"");
       const files:SideFile[]=dir===hit.file ? [] : hit.osUser ? await memberNodeJson<SideFile[]>(hit.osUser,SIDE_JS,{dir},{timeoutMs:60_000}) : (await sideFiles(hit.file)).files;
@@ -67,7 +90,7 @@ export function centralSeat():SeatCall {
       return {ok:true,checkpointId:str(a.attempt)+"."+sha.slice(0,16),conversation:a.conversation,transcript:{bytes:data.length,sha256:sha},
         name:path.basename(hit.file),side:{digest:sideDigest(files),files},runningJobs:0,unknownWrites:0,conflicted:false,at};
     } catch (e) {
-      if (a.peek!==true) await input(session,true);
+      if (a.peek!==true) await release(session,attempt);
       return {ok:false,code:"unmeasurable",reason:(e as Error).message.slice(0,80),at};
     }
   }
@@ -83,8 +106,12 @@ export function centralSeat():SeatCall {
     return {size,data:data.toString("base64")};
   }
   // 하네스를 먼저 끝내 종료 훅이 기록을 더 쓰지 못하게 한다. 다른 계정으로 도는 판은 신호를 보낼 수 없어 판을 닫는 것으로 끝낸다.
+  // 컨테이너로 뜬 판은 브로커가 시도를 폐기하고 끝낸다. 이미 없어 보여도 묻는다. 폐기해야 늦은 기동이 되살아나지 않는다.
   async function stop(a:Args) {
     const session=str(a.session), user={userId:str(a.owner)} as LivelyUser;
+    unhold(session);
+    const ended=await endSeat({session,attempt:str(a.attempt)});
+    if (ended) return ended;
     if (await sessionGoneVerdict(session)===true) return {state:"gone"};
     const roots=await rootsOf(session);
     if (roots.length && !await osUserOf(str(a.owner))) await killSessionProcs(session,roots);
@@ -151,7 +178,7 @@ export function centralSeat():SeatCall {
     const a=args as Args;
     switch (op) {
       case "prepareTransfer": return prepareTransfer(a);
-      case "resume": await input(str(a.session),true); return {ok:true};
+      case "resume": return release(str(a.session),str(a.attempt));
       case "read": return read(a);
       case "stop": return stop(a);
       case "put": return put(a);
@@ -159,6 +186,7 @@ export function centralSeat():SeatCall {
       case "start": return start(a);
       case "observe": return observe(a);
       case "files": case "filesStatus": return runPack(op,a);
+      case "capabilities": case "reserve": case "release": return seatOp(op,{...a,limits:centralLimits(await sessionMemory())});
       default: throw Error("모르는 연산: "+op);
     }
   });
