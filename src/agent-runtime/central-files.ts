@@ -61,6 +61,6 @@ export async function memberFiles(a:Args,osUser:string,o:{limits?:SeatLimits;mem
   }
   const input={op:pull?"pull":"push",root,url:a.url,headers:a.headers,session,cwd,...(pull?{clones:a.repos,aside:a.aside}:{origins:a.origins})};
   const run=async():Promise<Record<string,unknown>>=>nodeJsonAt({osUser,sessionId:inside?session:null},LOADER,{code:await code(),input},{timeoutMs:JOB_MS});
-  try { return await (pull ? oneAtATime((tenantSlug()??"")+"|"+root,run) : run()); }
+  try { return await oneAtATime((tenantSlug()??"")+"|"+root,run); }
   finally { await close?.(); }
 }

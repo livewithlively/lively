@@ -26,19 +26,19 @@ export interface StoredManifest {
   skipped:{path:string;reason:string}[];
 }
 export interface SideEntry { name:string; size:number; sha256:string }
-// 자리마다 가장 새 판의 번호. 한 자리의 폴더는 이어서 바뀌므로, 그 번호가 들어 있으면 그 자리의 앞선 판도 모두 들어 있다.
+// 자리마다 가장 새 판의 번호. 한 자리에서는 한 번에 하나만 재고 번호는 재기 직전에 받는다. 그래서 그 번호가 들어 있으면 그 자리의 앞선 판도 모두 들어 있다.
 type Seen=Record<string,number>;
 interface Ticket { run:string; attempt:string; place:string; mode:"push"|"pull"; files:number|null;
   /** 공유 폴더 아래의 작업 폴더. 그 자리가 지금까지 담아 본 판을 이 이름으로 찾는다. */
   folder:string|null;
-  /** 표를 낸 때 그 폴더가 담아 본 것. 담기는 표를 받은 다음에 시작하므로, 이 표로 올린 판은 적어도 여기까지를 이어받았다. */
+  /** 재기 시작한 때 그 폴더가 담아 본 것. 이 표로 올릴 판의 번호도 들어 있다. */
   seen:Seen }
 
 export async function issueTicket(a:Pick<Attempt,"run"|"attempt"|"place">,mode:"push"|"pull",o:{files?:number;folder?:string|null}={}):Promise<string> {
   const raw=randomBytes(32).toString("base64url");
   await itemsPool.query("DELETE FROM org_execution_ticket WHERE expires_at<now()");
-  await itemsPool.query(`INSERT INTO org_execution_ticket(hash,run_ref,attempt,place,mode,files_id,folder,seen,expires_at)
-    VALUES ($1,$2,$3,$4,$5,$6,$7,(SELECT f.seen FROM org_execution_folder f WHERE f.folder=$7 AND f.place=$4),now()+make_interval(secs=>$8::double precision/1000))`,
+  await itemsPool.query(`INSERT INTO org_execution_ticket(hash,run_ref,attempt,place,mode,files_id,folder,expires_at)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,now()+make_interval(secs=>$8::double precision/1000))`,
     [hash(raw),a.run,a.attempt,placeKey(a.place),mode,o.files??null,o.folder??null,TICKET_MS]);
   return raw;
 }
@@ -96,27 +96,36 @@ async function noteSeen(db:Db,folder:string,place:string,seen:Seen) {
   if (await one(db,"UPDATE org_execution_folder SET seen=$3::jsonb,updated_at=now() WHERE folder=$1 AND place=$2 RETURNING id",[folder,place,JSON.stringify(seen)])) return;
   await db.query("INSERT INTO org_execution_folder(folder,place,seen) VALUES ($1,$2,$3::jsonb) ON CONFLICT DO NOTHING",[folder,place,JSON.stringify(seen)]);
 }
-// 기준이 될 수 없는 판인가(x는 org_execution_files). 지금 담아 본 자리가 있거나, 확정해 둔 판이 이어받은 것이면 남긴다.
-const UNUSED=`NOT EXISTS(SELECT 1 FROM org_execution_folder p, jsonb_each_text(p.seen) s WHERE p.folder=x.folder AND s.value::bigint=x.id)
-  AND NOT EXISTS(SELECT 1 FROM org_execution_files y JOIN org_execution_confirm k ON k.run_ref=y.run_ref AND k.checkpoint->>'files'=y.digest,
-    jsonb_each_text(y.seen) s WHERE y.folder=x.folder AND s.value::bigint=x.id)`;
+// 기준이 될 수 없는 판인가(x는 org_execution_files). 어느 자리나 확정해 둔 판이 담아 본 것 가운데 자리마다 가장 새 판은 남긴다.
+const UNUSED=`NOT EXISTS(SELECT 1 FROM (SELECT p.seen FROM org_execution_folder p WHERE p.folder=x.folder
+    UNION ALL SELECT y.seen FROM org_execution_files y JOIN org_execution_confirm k ON k.run_ref=y.run_ref AND k.checkpoint->>'files'=y.digest WHERE y.folder=x.folder) r
+  WHERE (r.seen->>x.place)::bigint>=x.id AND NOT EXISTS(SELECT 1 FROM org_execution_files z
+    WHERE z.folder=x.folder AND z.place=x.place AND z.id>x.id AND z.id<=(r.seen->>x.place)::bigint))`;
 
+/** 재기 직전에 부른다. 올릴 판의 번호를 받는다. 그 자리의 폴더가 앞서 담아 본 것은 모두 이 판에 들어 있다. */
+export async function beginFiles(raw:unknown):Promise<void> {
+  const t=await openTicket(raw,"push"), {folder,place}=t;
+  if (folder===null) return;
+  await withTx(async c=>{
+    await lockFolder(c,folder);
+    const id=Number((await one(c,"SELECT nextval(pg_get_serial_sequence('org_execution_files','id')) AS id"))!.id);
+    const seen={...await seenAt(c,folder,place),[place]:id};
+    await noteSeen(c,folder,place,seen);
+    await c.query("UPDATE org_execution_ticket SET seen=$2::jsonb WHERE hash=$1",[hash(raw as string),JSON.stringify(seen)]);
+  });
+}
 /** 내용이 모두 도착한 판만 저장한다. */
 export async function saveManifest(t:Pick<Ticket,"run"|"attempt"|"place"|"folder"|"seen">,raw:unknown,side:readonly SideEntry[]=[]):Promise<number> {
   const m=manifestOf(raw), need=blobsOf(m,side);
   const lost=await missingBlobs(need);
   if (lost.length) throw new HttpError(409,`아직 받지 못한 파일이 ${lost.length}개 있습니다`);
   return withTx(async c=>{
-    if (t.folder) await lockFolder(c,t.folder);
-    const id=Number((await one(c,`INSERT INTO org_execution_files(run_ref,attempt,folder,digest,manifest,side) VALUES ($1,$2,$3,$4,$5::jsonb,$6::jsonb) RETURNING id`,
-      [t.run,t.attempt,t.folder,m.digest,JSON.stringify(m),JSON.stringify(side)]))!.id);
+    const own=t.folder ? t.seen[t.place] : undefined, row=[t.run,t.attempt,t.folder,t.place,m.digest,JSON.stringify(m),JSON.stringify(side),JSON.stringify(t.seen)];
+    if (t.folder && own===undefined) throw new HttpError(409,"재기 전에 판 번호를 받지 않았습니다");
+    // 답을 받지 못해 다시 보낸 것이면 이미 같은 번호로 적혀 있다.
+    const id=own ?? Number((await one(c,"SELECT nextval(pg_get_serial_sequence('org_execution_files','id')) AS id"))!.id);
+    await c.query(`INSERT INTO org_execution_files(id,run_ref,attempt,folder,place,digest,manifest,side,seen) VALUES ($9,$1,$2,$3,$4,$5,$6::jsonb,$7::jsonb,$8::jsonb) ON CONFLICT DO NOTHING`,[...row,id]);
     await c.query("INSERT INTO org_execution_blob(files_id,sha256) SELECT $1,h FROM unnest($2::text[]) AS h ON CONFLICT DO NOTHING",[id,need]);
-    if (t.folder) {
-      // 표를 낸 뒤 그 자리의 다른 세션이 먼저 올렸으면 어느 쪽을 나중에 쟀는지 모른다. 그때는 이 판을 그 자리의 새 판으로 적지 않는다.
-      const now=await seenAt(c,t.folder,t.place), next=(now[t.place]??0)===(t.seen[t.place]??0), seen=next ? {...t.seen,[t.place]:id} : t.seen;
-      await c.query("UPDATE org_execution_files SET seen=$2::jsonb WHERE id=$1",[id,JSON.stringify(seen)]);
-      if (next) await noteSeen(c,t.folder,t.place,merged(now,seen));
-    }
     // 기준으로 쓰이지 않고 확정 지점도 가리키지 않는 옛 판을 정리한다.
     await c.query(`DELETE FROM org_execution_files x WHERE run_ref=$1 AND id<=(SELECT id FROM org_execution_files WHERE run_ref=$1 ORDER BY id DESC OFFSET $2 LIMIT 1)
       AND ${UNUSED}
@@ -167,9 +176,10 @@ export async function manifestFor(t:Ticket):Promise<{manifest:StoredManifest;bas
   if (t.files===null) return null;
   const want=await one(itemsPool,"SELECT manifest,seen FROM org_execution_files WHERE id=$1 AND run_ref=$2",[t.files,t.run]);
   if (!want) return null;
-  const here=t.folder ? await seenAt(itemsPool,t.folder,t.place) : {}, theirs:Seen=want.seen;
-  const both=Object.entries(here).flatMap(([p,id])=>theirs[p] ? [Math.min(id,theirs[p])] : []);
-  const base=await one(itemsPool,"SELECT manifest FROM org_execution_files WHERE id=ANY($1::bigint[]) AND folder=$2 ORDER BY id DESC LIMIT 1",[both,t.folder]);
+  const here=t.folder ? await seenAt(itemsPool,t.folder,t.place) : {}, theirs:Seen=want.seen, both=Object.keys(here).filter(p=>theirs[p]);
+  // 받다 만 판이나 정리한 판은 남아 있지 않다. 그 앞의 판도 둘 다 담은 것이라 기준이 된다.
+  const base=await one(itemsPool,`SELECT x.manifest FROM org_execution_files x JOIN unnest($2::text[],$3::bigint[]) AS c(place,upto) ON c.place=x.place AND x.id<=c.upto
+    WHERE x.folder=$1 ORDER BY x.id DESC LIMIT 1`,[t.folder,both,both.map(p=>Math.min(here[p]!,theirs[p]!))]);
   return {manifest:want.manifest,base:base?.manifest??null};
 }
 
@@ -185,6 +195,7 @@ export async function forgetOldFiles(days=14):Promise<void> {
 export const localFiles=(raw:string)=>({
   async json(method:string,path:string,body?:unknown):Promise<unknown> {
     if (path==="/missing") { await openTicket(raw,"push"); return {missing:await missingBlobs((body as {sha256?:unknown})?.sha256)}; }
+    if (path==="/begin") { await beginFiles(raw); return {ok:true}; }
     if (path==="/placed") { await filesPlaced(await openTicket(raw,"pull")); return {ok:true}; }
     if (method==="PUT") return {ok:true,id:await saveManifest(await openTicket(raw,"push"),body)};
     return manifestFor(await openTicket(raw,"pull"));

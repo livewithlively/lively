@@ -39,7 +39,7 @@ const blobs=new Map<string,Buffer>(), calls:string[]=[]; let manifest:any=null, 
 const server=http.createServer((q,r)=>{ const parts:Buffer[]=[]; q.on("data",b=>parts.push(b)).on("end",()=>{ const body=Buffer.concat(parts), json=(v:unknown)=>r.end(JSON.stringify(v)), sha=q.url!.split("/").at(-1)!;
   if (q.headers["x-lively-transfer"]!=="ticket") { r.statusCode=401; return r.end(); }
   if (!/^\/(missing|blob)/.test(q.url!)) calls.push(q.method+" "+q.url);
-  if (q.url==="/placed") return json({ok:true});
+  if (q.url==="/placed" || q.url==="/begin") return json({ok:true});
   if (q.url==="/missing") return json({missing:JSON.parse(body.toString()).sha256.filter((h:string)=>!blobs.has(h))});
   if (q.url==="/manifest" && q.method==="PUT") { manifest=JSON.parse(body.toString()); return json({ok:true}); }
   if (q.url==="/manifest") return void setTimeout(()=>json({manifest,base}),slow);

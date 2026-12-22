@@ -1093,7 +1093,7 @@ const headers={authorization:"Bearer tok-secret-1"};
 const named=(m:unknown)=>{ const {files,repos}=m as WorkspaceManifest; return new Set([...files,...repos.flatMap(r=>[r.bundle,r.whole])].flatMap(x=>x ? [x.sha256] : [])); };
 async function central(t:TestContext) {
   const blobs=new Map<string,Buffer>(), log:string[]=[];
-  const s={blobs,log,url:"",manifest:null as unknown,base:null as unknown,placed:0,fault:(_req:http.IncomingMessage,_res:http.ServerResponse):boolean=>false};
+  const s={blobs,log,url:"",manifest:null as unknown,base:null as unknown,fault:(_req:http.IncomingMessage,_res:http.ServerResponse):boolean=>false};
   const server=http.createServer(async(req,res)=>{
     const parts:Buffer[]=[];
     try { for await (const b of req) parts.push(b as Buffer); } catch { return; }
@@ -1102,7 +1102,7 @@ async function central(t:TestContext) {
     if (s.fault(req,res)) return;
     if (req.headers.authorization!==headers.authorization) return void res.writeHead(401).end();
     const json=(v:unknown)=>void res.writeHead(200,{"content-type":"application/json"}).end(JSON.stringify(v));
-    if (kind==="placed") { s.placed++; return json({ok:true}); }
+    if (kind==="placed" || kind==="begin") return json({ok:true});
     if (kind==="missing") return json({missing:(JSON.parse(body.toString()).sha256 as string[]).filter(x=>!blobs.has(x))});
     if (kind==="manifest") { if (req.method==="GET") return json({manifest:s.manifest,base:s.base}); const m=JSON.parse(body.toString()) as unknown; if ([...named(m)].some(x=>!blobs.has(x))) return void res.writeHead(409).end(); s.manifest=m; return json({}); }
     if (req.method==="GET") return void res.writeHead(blobs.has(id) && named(s.manifest).has(id) ? 200 : 404).end(blobs.get(id));
@@ -1172,7 +1172,7 @@ test("서버에 남은 묶음 위에는 바뀐 것만 보내고, 서버가 지�
 test("묶음 하나가 서버의 파일 한도를 넘으면 올리기 전에 그 저장소를 알린다",async t=>{
   const w=await world(t), s=await central(t), a=await w.machine("a"), r=await w.worktree(a,"안쪽/repo"); await put(r,{"큰 파일":randomBytes(50_000)}); await commit(r,"큰 커밋");
   const job={op:"push",root:a.root,url:s.url,headers,tmp:a.tmp}, {size}=(await w.pack(a)).manifest.repos[0].bundle!, over=await runPackJob({...job,limits:{bundleBytes:size-1}});
-  assert.deepEqual([over.ok,over.code,over.path,s.log],[false,"too-large","안쪽/repo",[]]);
+  assert.deepEqual([over.ok,over.code,over.path,s.log],[false,"too-large","안쪽/repo",["PUT begin"]]);
   assert.equal((await runPackJob({...job,limits:{bundleBytes:size}})).ok,true);
   // 전체를 새로 묶으면 한도를 넘지만 바뀐 것은 넘지 않으면, 절반을 넘었어도 증분으로 잇는다.
   const p=await w.pack(a,{origins:[]}), {whole}=p.manifest.repos[0]; await put(r,{"큰 파일 2":randomBytes(40_000)});
@@ -1189,7 +1189,7 @@ test("중앙 안에서는 주소 없이 함수로 바로 주고받는다",async 
     json:async(method,path,body)=>{
       log.push(method+" "+path);
       if (path==="/missing") return {missing:(body as {sha256:string[]}).sha256.filter(id=>!blobs.has(id))};
-      if (path==="/placed") return {ok:true};
+      if (path==="/placed" || path==="/begin") return {ok:true};
       if (method==="GET") return manifest===null ? null : {manifest,base:null};
       manifest=body; return {ok:true};
     },
@@ -1201,7 +1201,7 @@ test("중앙 안에서는 주소 없이 함수로 바로 주고받는다",async 
   assert.deepEqual([(await pull(b)).code,closed],["no-manifest",1]);
   const one=await runPackJob(push), got=await pull(b);
   assert.deepEqual([one.ok,one.bytesSent,got.ok,got.digest],[true,[...blobs.values()].reduce((n,x)=>n+x.length,0),true,one.digest],JSON.stringify([one,got]));
-  assert.deepEqual([log,closed],[["GET /manifest","POST /missing","PUT /manifest","GET /manifest","PUT /placed"],3]);
+  assert.deepEqual([log,closed],[["GET /manifest","PUT /begin","POST /missing","PUT /manifest","GET /manifest","PUT /placed"],3]);
   assert.deepEqual(await view(join(b.root,"repo")),await view(r));
   // 거절과 깨진 내용은 HTTP로 받을 때와 같은 꼴로 답한다.
   const no=await runPackJob({...push,api:{...api,json:async()=>{ throw Object.assign(Error("표가 끝났습니다"),{status:401}); }}}); assert.deepEqual([no.ok,no.code,no.status],[false,"http",401]);

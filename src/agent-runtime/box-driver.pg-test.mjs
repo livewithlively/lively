@@ -11,7 +11,7 @@ import { sha256, versionOf } from "../../dist/agent-runtime/transfer-artifacts.j
 import { bindTransferBackend, cancelTransfer, placeStatus, moveBeside, recoverTransfers, requestRespec, requestTransfer, takeOver, transferAtBoundary } from "../../dist/agent-runtime/transfer-control.js";
 import { attemptCanWrite, askedSessionEffect, beginSessionEffect, closeTurnEffects, departures, endSessionEffect, inputClosed, lastTransfer, movedRuns, replayedEffects, transferJournal } from "../../dist/agent-runtime/turn-transfer-store.js";
 import { grantLease, lastConfirmed, leaseOf, noteLease, overdueLeases, renewLeases } from "../../dist/agent-runtime/execution-lease.js";
-import { blobFor, filesPlaced, issueTicket, localFiles, manifestFor, openTicket, putBlob, saveManifest } from "../../dist/agent-runtime/transfer-files.js";
+import { beginFiles, blobFor, filesPlaced, issueTicket, localFiles, manifestFor, openTicket, putBlob, saveManifest } from "../../dist/agent-runtime/transfer-files.js";
 import { currentWorkspaceId } from "../../dist/agent-runtime/ports.js";
 import { sideDigest } from "../../dist/node/exec-seat.js";
 import { seatCall } from "../../dist/agent-runtime/execution-target.js";
@@ -67,6 +67,7 @@ class Computer {
       case "release": if (this.seats.get(a.attempt)===a.reservation) this.seats.delete(a.attempt); return {ok:true};
       case "observe": return {state:s ? "running" : "gone",harness:s?.harness??true,dir:"/on/"+this.name,at};
       case "files": {
+        if (a.action==="push") await beginFiles(a.ticket);
         const t=await openTicket(a.ticket,a.action);
         if (a.action==="push") {
           const files=[];
@@ -239,17 +240,28 @@ const cases={
     w.central.disk.set("공용","중앙이 고침"); w.phases.idle=false; w.mac.online=false; await w.lease(-60_000); await takeOver(await leaseOf(w.id)); await w.until(async()=>w.where()[0]==="central","중앙에서 재개");
     assert.deepEqual([...w.central.disk].sort(),[["notes.md","맥 6"],["공용","중앙이 고침"]]);
   },
-  "재는 사이 그 폴더에 다른 판이 들어왔으면 그것까지 담았다고 적지 않는다":async()=>{
+  "턴이 끝날 때의 확정과 옮기려고 담는 일이 겹쳐도, 여섯 방향을 돌아 제자리로 와서 겹친 것으로 보지 않는다":async()=>{
+    const w=await world(); let at=w.central, text="첫 판";
+    for (const to of [w.mac,w.pc,w.central,w.pc,w.mac,w.central]) {
+      text+="·"+at.name; at.disk.set("notes.md",text); at.type(w.id,turn(w.conv,"고쳐 "+at.name,"고쳤다"));
+      const [,moved]=await Promise.all([w.driver.confirm(w.id).catch(()=>null),w.go(to)]); assert.equal(moved.status,"reserved");
+      await w.until(async()=>w.where()[0]===to.name && await w.stage()==="running",at.name+"→"+to.name); assert.equal(to.disk.get("notes.md"),text); at=to;
+    }
+  },
+  "판의 순서는 재기 시작한 때로 정한다. 재는 사이 들어온 판까지 담았다고 적지 않는다":async()=>{
     const folder="project/"+randomUUID(), mac={kind:"node",id:"pgt-mac"}, central={kind:"central"}, man=x=>({v:1,digest:sha256(x),files:[],dirs:[x],repos:[],skipped:[]});
-    const start=place=>{ const run="box-pgt-"+randomUUID().slice(0,8); made.push({id:run,conv:run}); return issueTicket({run,attempt:run,place},"push",{folder}).then(t=>({run,t})); };
+    const start=async place=>{ const run="box-pgt-"+randomUUID().slice(0,8); made.push({id:run,conv:run}); const t=await issueTicket({run,attempt:run,place},"push",{folder}); await beginFiles(t); return {run,t}; };
     const save=async(p,x)=>saveManifest(await openTicket(p.t,"push"),man(x)), pull=async(p,files,place)=>openTicket(await issueTicket({run:p.run,attempt:p.run,place},"pull",{files,folder}),"pull"), base=async t=>(await manifestFor(t)).base?.dirs[0]??null;
-    const a=await start(mac), one=await save(a,"처음"); await filesPlaced(await pull(a,one,central));
-    // 맥에서 재기 시작한 다음 중앙의 판이 맥에 놓였다. 잰 것에는 그 판이 들어 있지 않을 수 있다.
+    const a=await start(mac), one=await save(a,"처음"); await filesPlaced(await pull(a,one,central)); assert.equal(await save(a,"처음"),one,"답을 받지 못해 다시 보내도 같은 판이다");
+    // 맥에서 재기 시작한 다음 중앙의 판이 맥에 놓였다. 잰 것에는 그 판이 들어 있지 않다.
     const early=await start(mac), c=await start(central), two=await save(c,"중앙의 둘째"); await filesPlaced(await pull(c,two,mac)); const mixed=await save(early,"맥에서 먼저 잰 것");
     assert.equal(await base(await pull(early,mixed,central)),"처음","놓이기 전의 판이 기준이다");
-    // 둘이 함께 재서 거꾸로 적혔다. 나중에 적힌 것이 더 새것이라는 보장이 없다.
+    // 먼저 잰 것이 나중에 올라왔다. 나중 판을 이미 받은 자리에서는 그 자리의 것이 더 새것이다.
     const x=await start(mac), y=await start(mac), newer=await save(y,"나중에 잰 것"); await filesPlaced(await pull(y,newer,central)); const older=await save(x,"먼저 잰 것");
-    assert.notEqual(await base(await pull(x,older,central)),"나중에 잰 것"); const next=await start(mac), last=await save(next,"그다음"); assert.equal(await base(await pull(next,last,central)),"나중에 잰 것","그다음 판부터는 다시 이어진다");
+    assert.equal(await base(await pull(x,older,central)),"먼저 잰 것");
+    // 재기만 하고 올리지 못한 판이 있어도 그 앞의 판에서 이어진다.
+    await start(mac); const next=await start(mac), last=await save(next,"그다음"); assert.equal(await base(await pull(next,last,central)),"나중에 잰 것");
+    const bare=await issueTicket({run:a.run,attempt:a.run,place:mac},"push",{folder}); await assert.rejects(save({t:bare},"번호 없이"),e=>e.status===409);
   },
   "프로젝트 밖의 세션은 대화만 옮기고 그 폴더의 파일은 두고 간다":async()=>{
     const w=await world({project:null});

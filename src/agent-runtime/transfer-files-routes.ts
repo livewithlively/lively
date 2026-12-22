@@ -3,7 +3,7 @@ import express from "express";
 import { pipeline } from "node:stream/promises";
 import { HttpError } from "../http-error.js";
 import { wrap } from "../http/rest-util.js";
-import { BLOB_MAX, blobFor, filesPlaced, manifestFor, missingBlobs, openTicket, putBlob, saveManifest, TICKET_HEADER } from "./transfer-files.js";
+import { beginFiles, BLOB_MAX, blobFor, filesPlaced, manifestFor, missingBlobs, openTicket, putBlob, saveManifest, TICKET_HEADER } from "./transfer-files.js";
 
 export const TRANSFER_FILES_PATH="/api/ui/transfer/files";
 export function registerTransferFiles(app:express.Express) {
@@ -21,6 +21,10 @@ export function registerTransferFiles(app:express.Express) {
     await new Promise<void>((ok,no)=>body(req,res,e=>e?no(new HttpError(413,"파일이 너무 큽니다")):ok()));
     await putBlob(String(req.params.sha),Buffer.isBuffer(req.body)?req.body:Buffer.alloc(0));
     res.status(204).end();
+  }));
+  app.put(at+"/begin",wrap(async (req,res)=>{
+    await beginFiles(req.get(TICKET_HEADER));
+    res.json({ok:true});
   }));
   app.put(at+"/manifest",wrap(async (req,res)=>{
     const t=await ticket(req,"push"); await parsed(req,res);
