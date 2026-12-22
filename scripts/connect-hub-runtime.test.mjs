@@ -1046,6 +1046,8 @@ async function PAGE_MAIN() {
   });
   //  (#5999 · 2026-12-12 상민 «유저가 로그인해야 하면 해야 하는 앱을 프론트에 보여주고 로그인받고» · «병렬연결» 의 첫 걸음) 바로 연결 —
   //   로그인형 앱은 AI 에 맡기지 않고 가져오기 창이 허용 화면을 바로 연다. 허용을 마치고 돌아오면 곧바로 상태를 읽고 다음 앱의 허용 화면으로 간다.
+  /** 그 일을 하는 동안 평소 브라우저로 나간 주소(window.open). */
+  const openedBy = async (fn) => { const real = window.open, out = []; window.open = (u) => { out.push(String(u)); return null; }; try { await fn(); } finally { window.open = real; } return out; };
   const mkDriveP = (mode) => {
     const D = mkDrive(mode); D.page = []; D.pDestroy = 0; D.pnav = null;
     D.api.page = (h, key, url, nav) => { D.page.push({ key, url }); D.pnav = nav; const n = document.createElement("div"); n.className = "stub-page"; n.dataset.url = url; h.replaceChildren(n); return { destroy() { D.pDestroy++; } }; };
@@ -3858,10 +3860,11 @@ async function PAGE_MAIN() {
     const at = calls.length;
     await mount("onboarding", { drive: D, admin: true }); await sleep(400);
     const before = (srv.authzCalls || []).length;
-    const consent = q(".cnh-slack-add")?.innerText || "";
-    await press(q(".cnh-slack-add button"), 400);
+    const consent = q(".cnh-sg")?.innerText || "";
+    const ackFirst = !!(q("[data-slack-ack]").compareDocumentPosition(q(".cnh-sg-go")) & Node.DOCUMENT_POSITION_FOLLOWING);
+    const outs = await openedBy(() => press(q(".cnh-sg-go"), 400));
     const requests = calls.slice(at).filter(c => c.post && ["/api/ui/me/oauth/connect", "/api/ui/org/messenger/install"].includes(c.p)).map(c => [c.p, JSON.parse(c.body)]);
-    srv = base(); return { before, consent, requests, pages: D.page.length };
+    srv = base(); return { before, consent, requests, pages: D.page.length, outs, ackFirst };
   });
   //  (#6584 · 원준 2026-12-22 «슬랙 앱 추가만») 앱을 추가하면 리브 칸은 AI 에 맡기지 않고 서버가 마무리한다.
   await step("tl2direct", async () => {
@@ -3871,10 +3874,9 @@ async function PAGE_MAIN() {
       try { localStorage.removeItem("lively_team_slack_ack"); } catch (_) { /* */ }
       const at = calls.length;
       await mount("onboarding", { drive: D, admin: true }); await sleep(400);
-      await press(q(".cnh-slack-add button"), 400);
+      await openedBy(() => press(q(".cnh-sg-go"), 400));
       const acked = localStorage.getItem("lively_team_slack_ack") !== null;
       if (o.forget) localStorage.removeItem("lively_team_slack_ack");
-      D.pnav("https://lively.example.invalid/ui/?slack=ok#/connect/slack"); await sleep(400);
       srv.team = { ...TEAM_ON, slack_app: { installed: o.installed } };
       srv.teamRunAns = o.ans;
       collecting("slack"); await sleep(9200);
@@ -3892,35 +3894,53 @@ async function PAGE_MAIN() {
     try { localStorage.removeItem("lively_team_slack_ack"); } catch (_) { /* */ }
     return r;
   });
+  //  (#6748) 팀 차례의 슬랙은 이 창의 브라우저 칸이 아니라 평소 브라우저에서 허용한다 — 안내 · 단추 · 기다림 · 다시 열기.
+  const sg = () => ({ on: vis(".cnh-sg"), phase: q(".cnh-sg")?.dataset.phase ?? null, go: q(".cnh-sg-go")?.textContent ?? null, frame: vis(".cnh-web-frame"), nowT: q(".cnh-now-t")?.textContent ?? null });
   await step("tl2app", async () => {
     const D = mkDriveP(); srv = base(); srv.team = TEAM_ON;
     srv.authz = { slack: { ok: true, authorization_url: SLACK_RELAY } };
     await mount("onboarding", { drive: D, admin: true }); await sleep(400);
-    const before = { card: vis(".cnh-slack-add"), calls: (srv.authzCalls || []).length, pages: D.page.length, starts: D.start.length };
-    if (before.card) await press(q(".cnh-slack-add button"), 400);
-    const open = { card: vis(".cnh-slack-add"), pages: D.page.map(x => x.url), calls: (srv.authzCalls || []).map(x => x.app) };
-    D.pnav("https://lively.example.invalid/ui/?slack=ok#/connect/slack"); await sleep(400);
+    const before = { ...sg(), calls: (srv.authzCalls || []).length, pages: D.page.length, starts: D.start.length };
+    const outs = await openedBy(() => press(q(".cnh-sg-go"), 400));
+    const open = { ...sg(), outs, pages: D.page.length, calls: (srv.authzCalls || []).map(x => x.app), extra: qa(".cnh-switch-browser, .cnh-now-retry").length };
+    const again = await openedBy(() => press(q(".cnh-sg-go"), 400));
     const unverified = D.start.length;
-    collecting("slack"); await sleep(9200);
-    const after = { calls: (srv.authzCalls || []).length, start: D.start.map(x => x.text), plan: planNow() };
-    srv = base(); return { before, open, unverified, after };
+    collecting("slack"); window.dispatchEvent(new Event("focus")); await sleep(1500);
+    const after = { on: vis(".cnh-sg"), calls: (srv.authzCalls || []).length, start: D.start.map(x => x.text), plan: planNow() };
+    srv = base(); return { before, open, again, unverified, after };
   });
+  //  이 앱 안에서 열기 — 종전 브라우저 칸. 거절하면 다시 열 수 있고, 평소 브라우저로 옮겨 갈 수 있다.
   await step("tl2cancel", async () => {
     const D = mkDriveP(); srv = base(); srv.team = TEAM_ON;
     srv.authz = { slack: { ok: true, authorization_url: SLACK_RELAY } };
     await mount("onboarding", { drive: D, admin: true }); await sleep(400);
-    if (vis(".cnh-slack-add")) await press(q(".cnh-slack-add button"), 400);
+    const outs = await openedBy(() => press(q(".cnh-sg-inapp"), 400));
+    const inside = { on: vis(".cnh-sg"), frame: vis(".cnh-web-frame"), pages: D.page.map(x => x.url), outs };
     D.pnav("https://lively.example.invalid/ui/?slack_error=access_denied#/connect/slack"); await sleep(200);
     const rejected = [D.start.length, vis(".cnh-now-retry")];
     if (rejected[1]) await press(q(".cnh-now-retry"), 300);
-    const retry = [D.page.length, D.start.length, vis(".cnh-slack-add")];
-    srv = base(); return { rejected, retry };
+    const retry = [D.page.length, D.start.length, vis(".cnh-sg")];
+    const moved = await openedBy(() => press(q(".cnh-switch-browser"), 400));
+    const outside = [moved, vis(".cnh-sg"), q(".cnh-sg")?.dataset.phase, D.start.length];
+    srv = base(); return { inside, rejected, retry, outside };
+  });
+  //  주소를 못 받았다 — 안내에 까닭과 다시 시도가 선다(왼쪽 카드의 단추와 겹치지 않는다). 다시 누르면 평소 브라우저로 나간다.
+  await step("tl2err", async () => {
+    const D = mkDriveP(); srv = base(); srv.team = TEAM_ON;
+    srv.authz = { slack: { status: 409, error: "슬랙 앱이 아직 준비되지 않았어요" } };
+    await mount("onboarding", { drive: D, admin: true }); await sleep(400);
+    const none = await openedBy(() => press(q(".cnh-sg-go"), 400));
+    const err = { ...sg(), err: q(".cnh-sg-err")?.textContent, left: vis(".cnh-now-retry"), none };
+    srv.authz = { slack: { ok: true, authorization_url: SLACK_RELAY } };
+    const outs = await openedBy(() => press(q(".cnh-sg-go"), 400));
+    const r = { err, outs, phase: sg().phase, errGone: !vis(".cnh-sg-err"), pages: D.page.length };
+    srv = base(); return r;
   });
   await step("tl2skip", async () => {
     const D = mkDriveP(); srv = base(); srv.team = TEAM_ON;
     await mount("onboarding", { drive: D, admin: true }); await sleep(400);
     await press(q('.cnh-plan-i[data-key="app:slack"] .cnh-plan-skip'), 500);
-    const out = [D.page.length, (srv.authzCalls || []).length, D.start.length, vis(".cnh-slack-add")];
+    const out = [D.page.length, (srv.authzCalls || []).length, D.start.length, vis(".cnh-sg")];
     srv = base(); return out;
   });
   //  tl3 — 표시 켬 · AI 로그인됨 · 슬랙은 이미 모으는 중: 슬랙 AI 팀원 칸만. 도우미가 끝을 알리고 서버가 «끝남» 이면 그 칸이 끝난다 — 아니면 그대로다.
@@ -4086,8 +4106,9 @@ t("TL3 ★ 슬랙이 이미 이어져 있으면 AI 팀원 칸만 — 그 절차�
 t("TL2UNIFIED 관리자가 앱 추가를 눌러야 자료와 대화를 한 번에 신청한다", () => {
   const r = got("tl2unified");
   assert.deepEqual(r.requests, [["/api/ui/org/messenger/install", { with_data: true }]]);
-  assert.equal(r.before, 0); assert.equal(r.pages, 1); assert.match(r.consent, /함께/);
+  assert.equal(r.before, 0); assert.equal(r.pages, 0); assert.deepEqual(r.outs, [SLACK_RELAY.replace("slack/start", "slack-agent/start")], "★ 통합 설치가 평소 브라우저에서 열리지 않는다"); assert.match(r.consent, /함께/);
   assert.match(r.consent, /가입하지 않은 같은 슬랙의 팀원과 게스트가 불러도 리브가 답해요.*회사 자료가 그 사람에게 닿을 수 있어요/s, "★ 앱 추가 카드에 바깥 사람 요청 안내가 없다");
+  assert.equal(r.ackFirst, true, "★ 바깥 사람 요청 안내가 단추보다 아래다 — 낮은 창에서 못 보고 누른다");
   assert.doesNotMatch(r.consent, /채널을 고/, "앱 추가 뒤 채널을 고른다고 말한다");
 });
 //  ── (#6584 · 원준 2026-12-22 «슬랙 앱 추가만 하는 걸로») 엣지 표 ──
@@ -4119,15 +4140,25 @@ t("TL2D4 서버가 거절하거나 끝나지 않았다고 하면 끝났다고 �
     assert.deepEqual(r.plan.filter((x) => /^agent:slack/.test(x)), ["agent:slack:doing"]);
   }
 });
-t("TL2APP 자료 앱 허용은 한 번만 요청하고 실제 연결된 뒤에만 리브 설치를 시작한다", () => {
+t("TL2APP ★ 슬랙 앱 추가는 평소 브라우저에서 연다 — 안내가 서고 · 이 창의 브라우저 칸은 없고 · 실제 연결된 뒤에만 다음으로 간다", () => {
   const r = got("tl2app");
-  assert.deepEqual(r.before, { card: true, calls: 0, pages: 0, starts: 0 });
-  assert.deepEqual(r.open, { card: false, pages: [SLACK_RELAY], calls: ["slack"] });
-  assert.equal(r.unverified, 0);
-  assert.deepEqual(r.after, { calls: 1, start: [TEAMMATE], plan: ["app:slack:done", "agent:slack:doing"] });
+  assert.deepEqual(r.before, { on: true, phase: "ask", go: "브라우저에서 앱 추가하기 ↗", frame: false, nowT: "슬랙에 Lively 앱을 추가해 주세요", calls: 0, pages: 0, starts: 0 }, "★ 누르기 전에 주소를 받거나 화면을 열었다");
+  assert.deepEqual(r.open, { on: true, phase: "wait", go: "브라우저 다시 열기 ↗", frame: false, nowT: "브라우저에서 허용을 눌러 주세요", outs: [SLACK_RELAY], pages: 0, calls: ["slack"], extra: 0 }, "★ 평소 브라우저가 아니라 이 창에서 열렸다");
+  assert.deepEqual(r.again, [SLACK_RELAY], "다시 열기가 브라우저를 다시 열지 않는다");
+  assert.equal(r.unverified, 0, "★ 연결되기 전에 다음 일을 시작했다");
+  assert.deepEqual(r.after, { on: false, calls: 2, start: [TEAMMATE], plan: ["app:slack:done", "agent:slack:doing"] }, "★ 앱으로 돌아왔는데 다음 단계로 넘어가지 않았다");
 });
-t("TL2CANCEL 슬랙을 거절하면 리브를 시작하지 않고 다시 열 수 있다", () => {
-  assert.deepEqual(got("tl2cancel"), { rejected: [0, true], retry: [2, 0, false] });
+t("TL2CANCEL 이 앱 안에서 열기 — 브라우저 칸이 서고 · 거절하면 다시 열 수 있고 · 평소 브라우저로 옮길 수 있다", () => {
+  const r = got("tl2cancel");
+  assert.deepEqual(r.inside, { on: false, frame: true, pages: [SLACK_RELAY], outs: [] });
+  assert.deepEqual([r.rejected, r.retry], [[0, true], [2, 0, false]]);
+  assert.deepEqual(r.outside, [[SLACK_RELAY], true, "wait", 0], "★ 매니지드 슬랙 주소가 평소 브라우저로 나가지 않는다");
+});
+t("TL2ERR 승인 주소를 못 받으면 안내에 까닭과 다시 시도가 서고, 다시 누르면 평소 브라우저로 나간다", () => {
+  const r = got("tl2err");
+  assert.deepEqual([r.err.on, r.err.phase, r.err.go, r.err.left, r.err.none], [true, "ask", "다시 시도하기 ↗", false, []]);
+  assert.match(r.err.err, /아직 준비되지 않았어요/);
+  assert.deepEqual([r.outs, r.phase, r.errGone, r.pages], [[SLACK_RELAY], "wait", true, 0]);
 });
 t("TL2SKIP 자료 연결을 건너뛰면 개인 권한 요청 없이 리브 초대로 넘어간다", () => {
   assert.deepEqual(got("tl2skip"), [0, 0, 1, false]);

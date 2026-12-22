@@ -3282,7 +3282,8 @@ button.v2-studio-crumb:focus-visible { outline: 2px solid var(--purple, #7B61E0)
 .v2-relay-title{font-size:20px; font-weight:700; letter-spacing:-.01em; margin:0 0 8px; color:var(--ink)}
 .v2-relay-sub{margin:0 0 22px; font-size:14px; color:var(--ink-sub)}
 .v2-relay-err{margin:-8px 0 22px; padding:8px 12px; width:100%; box-sizing:border-box; border-radius:10px; background:var(--line-row); color:var(--ink-sub); font-size:12.5px; word-break:break-word}
-.v2-relay-card .v2-relay-close{width:100%; padding:11px 16px; font-size:15px; font-weight:600; border-radius:11px}
+.v2-relay-card .v2-relay-close{width:100%; box-sizing:border-box; justify-content:center; text-align:center; text-decoration:none; padding:11px 16px; font-size:15px; font-weight:600; border-radius:11px}
+.v2-relay-card .v2-relay-close + .v2-relay-close{margin-top:8px}
 .v2-relay-blocked{margin:12px 0 0; font-size:12.5px; color:var(--ink-sub)}
 .v2-relay-alt{margin-top:16px; font-size:12.5px; color:var(--muted); text-decoration:none}
 .v2-relay-alt:hover{color:var(--ink); text-decoration:underline}
