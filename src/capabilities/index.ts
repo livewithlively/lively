@@ -266,6 +266,15 @@ export function addEnterpriseCapabilities(caps: Capability[]): void {
   }
 }
 
+/** 기본 앱의 서버 코드가 내는 도구(#6759 apps/builtin-servers.ts). 역시 buildToolCandidates()/restMounts() 가 처음 불리기 전에 끝나야 한다. 이름이 겹치면 던진다. */
+export function addAppCapabilities(caps: readonly Capability[]): void {
+  for (const c of caps) {
+    if (registry.has(c.name)) throw new Error(`도구 이름이 이미 있습니다: ${c.name}`);
+    all.push(c);
+    registry.set(c.name, c);
+  }
+}
+
 const json = (d: unknown) => ({ content: [{ type: "text" as const, text: JSON.stringify(d, null, 2) }] });
 
 // ── MCP 표면 노출 판정 (웹 후보 buildToolCandidates 와 실제 노출 registerMcpCapabilities 가 공유하는 단일 SoT) ──

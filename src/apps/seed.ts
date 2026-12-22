@@ -103,7 +103,7 @@ export async function seedBuiltinApps(root: string = builtinAppsRoot(), deps: Se
     const dir = path.join(root, name);
     let loaded;
     try {
-      loaded = await loadAppPackage(dir);
+      loaded = await loadAppPackage(dir, { builtin: true });
     } catch (err) {
       logger.warn({ err, dir }, "빌트인 앱 로드 실패(건너뜀)");
       continue;
