@@ -206,8 +206,9 @@ export function registerNodeRoutes(app: express.Express, verifier: BearerVerifie
     res.json({ node: node.id, token, member: userSlug({ userId: me } as LivelyUser), workspace: { id: t?.id ?? PRIMARY_TENANT_ID, slug: t?.slug ?? "primary" } });
   }));
   app.post("/api/ui/nodes/:id/guest", auth, wrap(async (req, res) => {
-    await reportGuest(person(req), String(req.params.id), (req.body ?? {}) as Record<string, unknown>);
-    res.json({ ok: true });
+    const id = String(req.params.id);
+    await reportGuest(person(req), id, (req.body ?? {}) as Record<string, unknown>);
+    res.json({ ok: true, online: nodeOnline(id) });   // 앱은 게스트의 노드가 실제로 붙은 것을 보고 나서야 준비됐다고 한다
   }));
 
   // 등록 — member=본인, worker=admin. 평문 토큰은 이 응답 1회.

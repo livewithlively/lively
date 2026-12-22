@@ -173,6 +173,7 @@ export function createGuest(o) {
     await l.call("configure", { slug: enrolled.workspace.slug, workspaceId: enrolled.workspace.id, gateway: me.gateway, nodeId: enrolled.node, nodeToken: enrolled.token, member: enrolled.member,
       image: spec.session, lan: a.lan === true, reserveMb: size.reserveMb, sessionCpus: size.sessionCpus, sessionMemMb: size.sessionMemMb }, 5 * 60_000);
     same();
+    await connected(a.node, same);
     phase = "running"; busySince = now(); shares = new Map(); lastStatus = await l.call("status").catch(() => null);
     settings.good = spec.version; tries = 0; save();
     void pruneReleases(files, [spec.version, release.version]);
@@ -181,6 +182,15 @@ export function createGuest(o) {
     if (!a.told) { a.told = true; save(); onFirstReady(); }
     for (const id of a.harnesses) void installHarness(id).catch((e) => log(`${id} 설치: ${e.message}`));
     return true;
+  }
+  /** 게스트 안의 노드가 서버에 붙을 때까지 기다린다(30초). 파일은 받아도 웹소켓이 막힌 망이 있어, 붙은 것을 서버에 확인한 뒤에만 준비됐다고 한다. online 을 답하지 않는 옛 서버면 지나간다. */
+  async function connected(node, same) {
+    for (let i = 0; ; i++) {
+      const r = await api("POST", `/api/ui/nodes/${node}/guest`, { state: "preparing", reason: "starting" }); same();
+      if (r?.online !== false) return;
+      if (i >= 60) throw Error("agent-offline");
+      await pause(500); same();
+    }
   }
   /** 실행기를 띄우고 게스트가 준비됐다고 할 때까지 기다린다. 준비되지 못하고 끝나면 null. */
   async function launch(what) {

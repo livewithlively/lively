@@ -142,7 +142,7 @@ const settle = () => new Promise((r) => setTimeout(r, 60));
 function guestOn(m, o = {}) {
   const dir = o.dir ?? tmp(), reports = [], calls = []; let at = 1_000_000;
   const g = createGuest({ dir, runner: "/runner", release: o.release === undefined ? release() : o.release, ...HERE, run: m.run, request: o.request ?? server(), deviceName: () => "내 맥", pause: async () => {}, now: () => at, idleMs: 600_000, onFirstReady: o.onFirstReady, log: (x) => { (m.said ??= []).push(x); },
-    api: async (method, path, body) => { calls.push([method, path, body]); const e = o.fail?.(method, path, body); if (e) throw Object.assign(Error("서버"), { status: e }); if (path === "/api/ui/nodes/guest") return { node: `guest-${calls.length}`.replace(/\d+$/, "1"), token: "비밀", member: "kim", workspace: { id: "w", slug: "acme" } }; if (path.endsWith("/guest")) reports.push(`${body.state}${body.reason ? `/${body.reason}` : ""}`); return {}; } });
+    api: async (method, path, body) => { calls.push([method, path, body]); const e = o.fail?.(method, path, body); if (e) throw Object.assign(Error("서버"), { status: e }); if (path === "/api/ui/nodes/guest") return { node: `guest-${calls.length}`.replace(/\d+$/, "1"), token: "비밀", member: "kim", workspace: { id: "w", slug: "acme" } }; if (path.endsWith("/guest")) { reports.push(`${body.state}${body.reason ? `/${body.reason}` : ""}`); return { ok: true, ...(o.online ? { online: o.online(reports.length) } : {}) }; } return {}; } });
   return { g, dir, reports, calls, pass: (ms) => { at += ms; }, settings: () => JSON.parse(readFileSync(join(dir, "settings.json"), "utf8")) };
 }
 const KIM = { gateway: "https://acme.test", member: "kim" }, LEE = { gateway: "https://acme.test", member: "lee" };
@@ -178,8 +178,14 @@ test("네트워크가 늦게 붙어도 ★ 사람이 누르지 않아도 이어�
   up = true; x.pass(30_000); await x.g.tick(); await until(() => x.g.state().state === "ready");
   const y = guestOn(machine(), { fail: (_m, path) => (path === "/api/ui/nodes/guest" ? 503 : 0) }); await y.g.setAccount(KIM); await y.g.enable(); await y.g.disable(); y.pass(3_600_000); await y.g.tick(); await settle(); assert.equal(y.g.state().reason, "disabled"); assert.equal(y.calls.filter((c) => c[1] === "/api/ui/nodes/guest").length, 1);
 });
+test("서버에 붙은 것을 확인한 뒤에만 ★ 준비됐다고 한다 · 끝내 붙지 않으면 끄고 까닭을 말한다", async () => {
+  const m = machine(); let live = false, asked = 0; const x = guestOn(m, { online: () => { if (++asked > 5) live = true; return live; } }); await x.g.setAccount(KIM); assert.equal(await x.g.enable(), true);
+  assert.ok(asked > 5); assert.equal(x.reports.indexOf("ready"), x.reports.length - 1, "붙기 전에 준비됐다고 했다"); assert.ok(m.ops().indexOf("configure") >= 0);
+  const n = machine(), y = guestOn(n, { online: () => false }); await y.g.setAccount(KIM); assert.equal(await y.g.enable(), false);
+  assert.deepEqual([y.g.state().state, y.g.state().reason], ["off", "server-unreachable"]); assert.ok(!y.reports.includes("ready")); assert.equal(n.vms.length, 0, "켜 둔 채로 남았다");
+});
 test("켜지 못한 까닭 — 받기 · 서버 · 그 밖을 가른다", () => {
-  assert.equal(failureOf(Object.assign(Error("fetch failed"), { at: "download" })), "download-failed"); for (const e of ["agent-unavailable", "no-network", "fetch failed"]) assert.equal(failureOf(Error(e)), "server-unreachable", e); assert.equal(failureOf(Object.assign(Error("점검 중입니다"), { status: 503 })), "server-unreachable");
+  assert.equal(failureOf(Object.assign(Error("fetch failed"), { at: "download" })), "download-failed"); for (const e of ["agent-unavailable", "agent-offline", "no-network", "fetch failed"]) assert.equal(failureOf(Error(e)), "server-unreachable", e); assert.equal(failureOf(Object.assign(Error("점검 중입니다"), { status: 503 })), "server-unreachable");
   for (const e of ["start: no-ready", "실패"]) assert.equal(failureOf(Error(e)), "start-failed", e); assert.equal(failureOf(Object.assign(Error("거절"), { status: 409 })), "start-failed"); assert.deepEqual([0, 1, 2, 9].map(retryDelay), [30_000, 60_000, 120_000, 600_000]);
 });
 test("재시작을 기다리는 동안 미리 받는다 ★ 승인만 남았을 때는 받지 않는다 · 다시 시작한 뒤 이어서 켜고 한 번만 알린다", async () => {
