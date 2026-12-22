@@ -81,6 +81,13 @@ export async function liveAiRunDeps(): Promise<AiRunDeps> {
     runSurface: async () => { const j = await (await import("../agent-jobs/live.js")).liveAgentJobDeps(); return { jobs: await j.available(), homeless: j.homeless !== false }; },
     loginAtHome: async (m) => (await import("../ai-accounts/logins.js")).logins.atHome({ kind: "login", provider: "anthropic", id: m }),
     noteAccount: async (a, o) => { const b = blockFrom(o, Date.now()); if (b !== undefined) await (await import("../ai-accounts/store.js")).setBlock(a, b); },
+    stopped: (x) => {
+      const t = currentTenant(), run = async (): Promise<void> => {
+        const a = await (await import("../org/store/apps.js")).getApp(x.appId);
+        if (a) await (await import("../ai-accounts/stopped.js")).tellStopped({ ...x, of: { kind: "app", key: x.appId, name: a.title || x.appId }, title: null, fix: "관리자가 워크스페이스 계정을 등록하면 돌 수 있어요.", asker: null, sponsor: a.owner_member });
+      };
+      void Promise.resolve().then(() => (t ? withTenant(t, run) : run())).catch((e) => logger.warn({ app: x.appId, err: (e as Error)?.message }, "[ai-run] 멈춘 실행을 알리지 못했다"));
+    },
     apiWorkspaceId: workspaceAnthropicWorkspaceId,
     getApp: async (id) => (await import("../org/store/apps.js")).getApp(id),
     assertAppUsable: assertAppUsableFor,

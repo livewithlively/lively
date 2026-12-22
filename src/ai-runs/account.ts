@@ -36,7 +36,7 @@ export function askerOfRun(who: RunWho, f: { active: boolean; alone: boolean; ti
   return alone ? { kind: "none" } : { kind: "person", memberId: who.member };
 }
 
-export async function chooseRunAccount(picker: AccountPicker, q: ChooseInput): Promise<ChosenAccount | { refusal: Refusal }> {
+export async function chooseRunAccount(picker: AccountPicker, q: ChooseInput): Promise<ChosenAccount | { refusal: Refusal; /** 로그인이 풀린 계정의 주인들 — 알림에만 쓴다. */ expired: string[] }> {
   const keyOk = q.keys && (q.kind === "single" ? !q.carry : q.surface.jobs), lend = q.surface.jobs && q.surface.homeless && q.projectId === null;
   const ask = { asker: q.asker, agentKey: null, provider: "anthropic" as const, ...(q.tried ? { tried: q.tried } : {}) };
   const first = q.kind === "single" && keyOk ? await picker.pick({ ...ask, usable: (x) => x.kind === "key" }) : null;
@@ -44,7 +44,7 @@ export async function chooseRunAccount(picker: AccountPicker, q: ChooseInput): P
   const home = !first?.use && !q.carry && q.who.kind === "member" && q.surface.jobs && (await q.atHome().catch(() => true));
   const own = (x: Pick<Listed, "kind" | "id">): boolean => home && x.kind === "login" && x.id === q.who.member;
   const got = first?.use ? first : await picker.pick({ ...ask, usable: (x) => (x.kind === "key" ? keyOk : q.surface.jobs && (own(x) || lend)) });
-  if (!got.use) return { refusal: got.refusal! };
+  if (!got.use) return { refusal: got.refusal!, expired: got.expired ?? [] };
   const a = got.use.account, note: RunAccountNote = { ...got.note!, asker: q.asker, keys: q.keys };
   return a.kind === "key" ? { account: { kind: "api_key" }, lent: false, note } : { account: { kind: "subscription", member: a.id }, lent: !own(a), note };
 }

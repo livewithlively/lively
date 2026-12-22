@@ -44,7 +44,7 @@ export interface PickAsk {
 }
 /** 실행 기록에 남기는 것 — 무엇으로 돌았고 왜 그것인지 · 앞에서 넘긴 계정과 까닭. */
 export interface AccountNote { account: Account; why: Why; passed: Array<{ account: Account; why: Why; code: PassedCode; until: number | null }> }
-export interface Picked { use: Candidate | null; note: AccountNote | null; refusal: Refusal | null }
+export interface Picked { use: Candidate | null; note: AccountNote | null; refusal: Refusal | null; /** 쓸 계정이 없을 때 — 로그인이 풀린(또는 바뀐) 계정의 주인들. 알림을 보내는 데만 쓰고 다른 사람에게 보이지 않는다(ai-accounts/stopped). */ expired?: string[] }
 
 export interface AccountPicker {
   pools(q: Pick<PickAsk, "asker" | "agentKey">): Promise<{ pools: Pools; keys: boolean }>;
@@ -117,7 +117,7 @@ export function createPicker(d: PickDeps): AccountPicker {
     async pick(q) {
       const { pools: p, keys } = await pools(q), a = askOf(q, keys);
       const got = await choose(candidates(p, a), state, { now: d.now(), ...(q.tried ? { tried: q.tried } : {}) });
-      if (!got.use) return { use: null, note: null, refusal: refusalOf(p, a, got.passed) };
+      if (!got.use) return { use: null, note: null, refusal: refusalOf(p, a, got.passed), expired: [...new Set(got.passed.flatMap((x) => ((x.code === "login" || x.code === "changed") && x.owner ? [x.owner] : [])))] };
       return { use: got.use, note: { account: got.use.account, why: got.use.why, passed: got.passed.map((x) => ({ account: x.account, why: x.why, code: x.code, until: x.until })) }, refusal: null };
     },
     entitled: async (a, q) => (await listedAs(a, q)) !== null,

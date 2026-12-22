@@ -30,6 +30,8 @@ const tick = (): Promise<void> => new Promise((r) => setImmediate(r));
 const settle = async (): Promise<void> => { for (let i = 0; i < 20; i++) await tick(); };
 
 interface World {
+  /** 사람이 시키지 않은 실행이 계정 때문에 멈췄다고 넘긴 것(#6745). */
+  stops: Array<{ appId: string; code: string; message: string; expired: readonly string[] }>;
   sessions: Record<string, { owner: string; members: string[]; human?: boolean }>;
   runs: Map<number, AiRunRow>; calls: NewLlmCall[]; jobs: Map<number, AgentJobRow>; submitted: SubmitJobInput[]; llm: SingleShotInput[]; canceled: number[];
   settings: AiAccountSettings; key: string | null; policy: AiRunPolicy; llmReply: (i: SingleShotInput, n: number) => SingleShotOutput; submitThrows?: HttpError;
@@ -73,7 +75,7 @@ const okText = (text: string): SingleShotOutput => ({ ok: true, status: 200, tex
 function world(o: Partial<World> = {}): { w: World; d: AiRunDeps } {
   let seq = 0, jseq = 100;
   const w: World = {
-    runs: new Map(), calls: [], jobs: new Map(), submitted: [], llm: [], canceled: [], settings: {}, sessions: {}, key: "sk-ws", policy: { ...DEFAULT_AI_RUN_POLICY },
+    stops: [], runs: new Map(), calls: [], jobs: new Map(), submitted: [], llm: [], canceled: [], settings: {}, sessions: {}, key: "sk-ws", policy: { ...DEFAULT_AI_RUN_POLICY },
     llmReply: () => okText("답"), usedToday: 0, inflightCount: 0, members: {}, jobShared: new Map(), runShared: new Map(), agentRuns: new Map(),
     ownTokensToday: 0, agentTokensToday: 0, unattended: false, unattendedAsks: 0,
     resumeLinks: new Map(), jobTranscripts: new Set(), runEfforts: new Map(), jobEfforts: new Map(), jobSteps: new Map(), consentGap: null, consentAsks: [],
@@ -146,6 +148,7 @@ function world(o: Partial<World> = {}): { w: World; d: AiRunDeps } {
       loggedIn: async (a) => w.logins.has(a.id), refOf: async () => null, block: async (a) => w.blocks.get(accountId(a)) ?? { limitedUntil: null, refusedAt: null }, now: () => Date.now(),
     }),
     runSurface: async () => w.surface, loginAtHome: async (m) => w.logins.has(m) && !w.storedOnly.has(m),
+    stopped: (x) => { w.stops.push(x); },
     noteAccount: async (a: Account, o2) => { const b = blockFrom(o2, Date.now()); if (b === null) w.blocks.delete(accountId(a)); else if (b) w.blocks.set(accountId(a), b); },
     policy: async () => w.policy,
     accountSettings: async () => w.settings,
@@ -2448,12 +2451,18 @@ async function resumedEffort(prev: Effort | null, given?: Effort): Promise<{ w: 
     const lost = world({ logins: new Set(["boss", "dan"]), team: ["boss", "dan"] }); await submitRun(AGENT, alice, ui, lost.d); end(lost.w, 101, { text: LIMIT, steps: [{ name: "x" }], conv: "c-1" }); assert.equal((await syncRun(run1(lost.w), lost.d))!.status, "failed"); assert.equal(lost.w.submitted.length, 1);
     ok("O12 ★ 이미 도구를 썼으면 게이트웨이가 보관한 대화를 이어서 한다 — 이을 수 없으면(그 사람의 홈에만 있다 · 기록이 없다) 다시 하지 않고 끝낸다"); }
 
+  { //  사람이 시키지 않은 앱의 실행 — 시작하지 못하거나(계정이 없다) 도중에 남은 계정이 없어지면 알릴 것을 넘긴다. 다음 계정으로 이어 가면 알리지 않는다.
+    const none = world({ logins: new Set(["alice"]), key: null, unattended: true }); await fails(submitRun(AGENT, srv(), { source: "web" }, none.d), 409, undefined, "account_unavailable"); assert.deepEqual(none.w.stops.map((x) => [x.appId, x.code, x.expired]), [["crm", "no_account", []]]);
+    const { w, d } = world({ logins: new Set(["boss", "team2"]), team: ["boss", "team2"], key: null, unattended: true }); await submitRun(AGENT, srv(), { source: "web" }, d); end(w, 101, { text: LIMIT }); await syncRun(run1(w), d); assert.equal(w.stops.length, 0); end(w, 102, { text: LIMIT }); await syncRun(run1(w), d);
+    assert.equal(run1(w).status, "failed"); assert.deepEqual(w.stops.map((x) => [x.code, x.message]), [["limit_reached", "쓸 수 있는 AI 계정의 한도가 찼어요."]]);
+    ok("O12b ★ 사람이 시키지 않은 실행이 계정 때문에 멈추면 알릴 것을 한 번 넘긴다 — 다음 계정으로 이어 가면 넘기지 않는다"); }
   { const { w, d } = world({ logins: new Set(["alice", "boss"]), team: ["boss"], key: null }); await submitRun(AGENT, alice, ui, d); for (const id of [101, 102]) { end(w, id, { text: LIMIT }); await syncRun(run1(w), d); }
     assert.equal(run1(w).status, "failed"); assert.match(run1(w).error!, /한도가 찼어요/); assert.equal(w.submitted.length, 2);
     const other = world({ logins: new Set(["alice", "boss"]), team: ["boss"] }); await submitRun(AGENT, alice, ui, other.d); end(other.w, 101, { error: "실행 시간 상한을 넘겨 멈췄습니다" }); assert.equal((await syncRun(run1(other.w), other.d))!.error, "실행 시간 상한을 넘겨 멈췄습니다"); assert.equal(other.w.submitted.length, 1); assert.equal(other.w.blocks.size, 0);
     const named = world({ settings: { default: { kind: "subscription", member: "alice" } }, logins: new Set(["alice", "boss"]), team: ["boss"] }); await submitRun(AGENT, alice, ui, named.d); end(named.w, 101, { text: LIMIT }); assert.equal((await syncRun(run1(named.w), named.d))!.status, "failed"); assert.equal(named.w.submitted.length, 1); assert.ok(named.w.blocks.has("login:anthropic:alice"));
     //  막힘이 적히지 않았거나 그 사이 다른 실행이 지웠어도, 한 실행에서 같은 계정을 두 번 쓰지 않는다.
     const loop = world({ logins: new Set(["alice", "boss"]), team: ["boss"], key: null }); loop.d.noteAccount = async () => undefined; await submitRun(AGENT, alice, ui, loop.d); for (const id of [101, 102]) { end(loop.w, id, { text: LIMIT }); await syncRun(run1(loop.w), loop.d); } assert.equal(run1(loop.w).status, "failed"); assert.equal(loop.w.submitted.length, 2);
+    assert.deepEqual([w.stops, other.w.stops, loop.w.stops], [[], [], []], "사람이 시킨 일은 그 화면이 까닭을 말한다");
     ok("O13 남은 계정이 없으면 까닭을 말하고 끝낸다 · 계정 탓이 아닌 실패는 옮기지도 적지도 않는다 · 지정해 둔 계정이면 그 계정 하나로 끝난다"); }
 
   { const { w, d } = world({ logins: new Set(["alice", "boss"]), team: ["boss"] }); await submitRun(AGENT, alice, ui, d); end(w, 101, { text: LIMIT }); const row = { ...run1(w) }; await Promise.all([syncRun(row, d), syncRun(row, d), syncRun(row, d)]); assert.equal(w.submitted.length, 2, "셋이 함께 봐도 새 작업은 하나");
