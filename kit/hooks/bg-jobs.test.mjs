@@ -36,6 +36,24 @@ t("L1 띄움 네 갈래 — Bash 백그라운드 · 시간 초과로 넘어간 B
   assert.deepEqual(lc({ type: "user", message: { content: [{ type: "tool_result", content: [{ type: "text", text: AGENT }] }] } }).launched, ["a43e481f202df93e9"]);
 });
 
+t("L2 띄움 — 도는 사이 넘어간 Bash 는 문구가 달라도, 출력이 앞에 붙어도 toolUseResult 로 알아본다(#6706 · 2.1.356 실측)", () => {
+  const out = "/private/tmp/x/tasks/btvepzs6b.output", tail = `Output is being written to: ${out}. You will be notified when it completes.`;
+  const arrived = "Command was moved to the background (ID: btvepzs6b) so that a message that arrived while it was running can reach you; it was not interrupted. " + tail;
+  const byUser = `Command was manually backgrounded by user with ID: btvepzs6b. Output is being written to: ${out}.`, late = "하나\nCommand did not complete within its 4s timeout and was moved to the background (ID: btvepzs6b). " + tail;
+  for (const text of [arrived, byUser, late]) {
+    const e = jobEventsOf(result(text, { toolUseResult: { stdout: "", backgroundTaskId: "btvepzs6b", backgroundOutputPath: out } }));
+    assert.deepEqual([e.launched, e.answered, e.outputs], [["btvepzs6b"], ["toolu_x"], { btvepzs6b: out }], text.slice(0, 40));
+    //  출력 파일 칸이 없는 판이면 문구에서 읽는다.
+    assert.deepEqual(jobEventsOf(result(text, { toolUseResult: { backgroundTaskId: "btvepzs6b" } })).outputs, { btvepzs6b: out });
+  }
+  //  두 방식이 같은 것을 알아봐도 한 번만 센다. 칸이 없거나(보통 결과) 글(오류)이면 아무것도 아니다.
+  assert.deepEqual(jobEventsOf(result(BASH, { toolUseResult: { backgroundTaskId: "bdkb93vju" } })).launched, ["bdkb93vju"]);
+  assert.deepEqual([jobEventsOf(result("끝", { toolUseResult: { stdout: "끝" } })).launched, jobEventsOf(result("끝", { toolUseResult: "Error: x" })).launched], [[], []]);
+  //  줄 거르기(HINTS)도 지난다 — 사람의 말이 와서 넘어간 명령은 AI 가 결과를 기다리는 것이다.
+  const st = feedLines(JSON.stringify(result(byUser, { toolUseResult: { backgroundTaskId: "btvepzs6b", backgroundOutputPath: out } })) + "\n", { open: [], closed: [] });
+  assert.deepEqual([st.open, st.fresh], [["btvepzs6b"], ["btvepzs6b"]]);
+});
+
 t("C1 끝남 — 완료 알림(<status> 가 running 이 아닌 것)은 대기열·첨부·사용자 줄 어디에 적혀도 같다", () => {
   for (const st of ["completed", "failed", "killed"]) {
     assert.deepEqual(lc({ type: "queue-operation", operation: "enqueue", content: notice("bdkb93vju", st) }).closed, ["bdkb93vju"], `대기열 ${st}`);

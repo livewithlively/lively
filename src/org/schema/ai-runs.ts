@@ -60,6 +60,9 @@ export async function initAiRuns(pool: Pool): Promise<void> {
   //  #6667 등록 에이전트에게 맡긴 실행(executor 'agent') — 번호 · 보기 · 취소만 이 행의 것이고 실제 일은 대화 실행 코어가 한다. agent_run = 그 실행(org_agent_run.id).
   //   ⚠ 롤 창 — agent_run 은 ai-runs/store 의 COLS 에 넣지 않는다(store.aiRunAgentRun 머리말). spent_seats 는 옛 갈래가 쓰던 칸이라 새로 만들지 않는다.
   await pool.query(`ALTER TABLE org_app_ai_run ADD COLUMN IF NOT EXISTS agent_run BIGINT`);
+  //  #6745 정한 차례대로 고른 계정과 까닭 · 앞에서 넘긴 계정(ai-runs/account.RunAccountNote). 앱에 지정해 둔 계정으로 돈 실행은 비어 있다.
+  //   ⚠ 롤 창 — ai-runs/store 의 COLS 에 넣지 않는다(store.aiRunAccountNote 머리말).
+  await pool.query(`ALTER TABLE org_app_ai_run ADD COLUMN IF NOT EXISTS account_note JSONB`);
   await pool.query(`CREATE UNIQUE INDEX IF NOT EXISTS org_app_ai_run_agent_run_idx ON org_app_ai_run(agent_run) WHERE agent_run IS NOT NULL`);
   await pool.query(`
     DO $$ BEGIN
