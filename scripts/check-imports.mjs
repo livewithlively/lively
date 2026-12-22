@@ -322,11 +322,13 @@ for (const leaf of LEAF_FILES) {
 {
   /** 실행 때 가져오는 것 전부 — 정적 + 글자로 적은 import(). */
   const runtimeSpecs = (src) => [...staticSpecs(src), ...[...src.matchAll(/(?<!\btypeof\s+)\bimport\(\s*["'`]([^"'`]+)["'`](?!\s*\)\s*\.\s*[A-Z])/g)].map((m) => m[1])];
-  /** 표 → 주인 앱. 표를 만드는 문장이 있는 앱이 주인이다. */
+  /** SQL 을 찾을 글 — 주석과 가져오기 줄은 뺀다. */
+  const sqlText = (src) => src.replace(/(^|\s)\/\*[\s\S]*?\*\/|(^|\s)\/\/.*|^\s*(?:import|export|\})[^;`]*?\bfrom\s*["'][^"']*["']/gm, " ");
+  /** 표 → 주인 앱. 표를 만드는 문장이 서버 코드에 있는 앱이 주인이다. */
   const tables = new Map();
   for (const f of files) {
-    const id = /^apps\/builtin\/([^/]+)\//.exec(rel(f))?.[1];
-    if (id && !/\.test\.ts$/.test(f)) for (const m of fs.readFileSync(f, "utf8").matchAll(/\bcreate\s+table\s+(?:if\s+not\s+exists\s+)?"?(\w+)/gi)) tables.set(m[1].toLowerCase(), id);
+    const id = /^apps\/builtin\/([^/]+)\/server\//.exec(rel(f))?.[1];
+    if (id && !/\.test\.ts$/.test(f)) for (const m of sqlText(fs.readFileSync(f, "utf8")).matchAll(/\bcreate\s+(?:unlogged\s+)?table\s+(?:if\s+not\s+exists\s+)?(?:"?public"?\.)?"?(\w+)/gi)) tables.set(m[1].toLowerCase(), id);
   }
   for (const f of files) {
     const from = rel(f);
@@ -339,7 +341,7 @@ for (const leaf of LEAF_FILES) {
       const to = rel(path.resolve(path.dirname(f), s));
       if (own ? !to.startsWith(own) : to.startsWith("apps/")) problems.push(`앱 경계 [${own ? "앱은 자기 폴더의 코드만 가져온다 — 코어 기능은 lively 손잡이로" : "코어는 앱 코드를 가져오지 않는다 — 등록부로 부른다"}]: ${from} -> ${to}`);
     }
-    for (const [, t] of src.matchAll(/\b(?:from|join|into|update|table|references)\s+(?:only\s+)?(?:if\s+(?:not\s+)?exists\s+)?(?:public\.)?"?(\w+)/gi)) {
+    for (const [, t] of sqlText(src).matchAll(/\b(?:from|join|into|update|table|references|copy|on|(?:truncate|lock)(?:\s+table)?)\s+(?:only\s+)?(?:if\s+(?:not\s+)?exists\s+)?(?:"?public"?\.)?"?(\w+)/gi)) {
       const id = tables.get(t.toLowerCase());
       if (id && !from.startsWith(`apps/builtin/${id}/`)) problems.push(`앱 경계 [앱 ${id} 의 표 ${t} 은(는) 그 앱만 읽고 쓴다 — 앱의 기능으로 부른다]: ${from}`);
     }
