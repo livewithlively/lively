@@ -85,7 +85,7 @@ jobs:
   ios:
     needs: prepare
     if: github.event_name == 'push' || inputs.platform != 'android'
-    runs-on: macos-15
+    runs-on: macos-15-intel
     env:
       LIVELY_APP_VERSION: ${{ needs.prepare.outputs.version }}
       LIVELY_BUILD_NUMBER: ${{ needs.prepare.outputs.build }}
