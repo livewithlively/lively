@@ -39,6 +39,7 @@ import { hostEffects } from "./host-effects-port.mjs";
 import { workspaceCreds, inScopeNow, startedOutside, clearStartedOutside, sessionOffToolText, sessionModeNow, readonlyToolText, readonlyUnknownToolText } from "./record-scope.mjs";
 import { isInjectedPrompt } from "./prompt-origin.mjs";
 import { reportStopHold } from "./stop-hold.mjs";
+import { before as beforeEffect, after as afterEffect } from "./effect-gate.mjs";   // #6704
 import { nestedRun, orgHookEnv } from "./nested-run.mjs";   // #6123 — 사람 세션 안의 비대화 실행은 조직 훅에 «사람의 작업 세션» 이 아니다
 
 //  #6123 — 이번 호출이 사람 세션 안에서 띄운 **안쪽 실행**(AI 가 셸로 돌린 `claude -p` · `codex exec`)인가. main() 이 입력을 읽고 정한다.
@@ -952,6 +953,17 @@ function codexAutoReviews(transcriptPath) {
     && (policy === "on-request" || !!policy?.granular);
 }
 
+async function postEffect(body, timeoutMs) {
+  try {
+    const r = await fetch(`${GW}/api/ui/terminal/sessions/${encodeURIComponent(process.env.LIVELY_SESSION_ID)}/effect`, {
+      method: "POST", signal: AbortSignal.timeout(timeoutMs), body: JSON.stringify(body),
+      headers: { "content-type": "application/json", authorization: `Bearer ${TOKEN}`, ...scopeHeaders() },
+    });
+    //  401 · 403 — 옮긴 뒤 옛 자리의 자격은 죽는다. 404 — 이 창구를 모르는 구 서버다(적을 수 없으니 종전대로 둔다).
+    return r.ok ? await r.json() : r.status === 404 ? { go: true } : r.status === 401 || r.status === 403 ? { go: false, moved: true } : null;
+  } catch { return null; }
+}
+
 async function main() {
   if (!EVENT) return;
   const stdin = await readStdin(SESSIONEND ? STDIN_MS_SESSIONEND : undefined);
@@ -998,6 +1010,17 @@ async function main() {
           permissionDecisionReason: verdict === "deny" ? readonlyToolText(bareToolName(toolName), h) : readonlyUnknownToolText(h) } }) + "\n");
         return;
       }
+    }
+  }
+  //  #6704 — 끊기면 중앙이 이어받는 세션의 바깥 동작은 부르기 전에 중앙에 적는다(effect-gate.mjs). 조직 훅보다 먼저 본다 — 막힌 동작에 조직 훅을 돌리지 않는다.
+  if (EVENT === "PreToolUse" || EVENT === "PostToolUse") {
+    const at = { env: process.env, lively: LIVELY, post: postEffect };
+    const told = EVENT === "PreToolUse" ? await beforeEffect(input, at) : await afterEffect(input, at);
+    //  codex 의 PreToolUse 는 ask 를 받지 않는다 — 그쪽 승인 정책이 같은 동작을 다시 묻는다.
+    const permissionDecision = told?.deny ? "deny" : told?.ask && harness(HARNESS).id === "claude" ? "ask" : "";
+    if (permissionDecision) {
+      process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision, permissionDecisionReason: told[permissionDecision] } }) + "\n");
+      return;
     }
   }
   //  #6302 — codex 의 승인 요청으로 불린 Notification(위 «codex 의 확인 필요» 머리말): 자동 검토가 답하는 요청이면 사람에게 안 뜨므로

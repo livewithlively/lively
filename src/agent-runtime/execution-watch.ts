@@ -44,6 +44,13 @@ export async function trackedAt(session:string):Promise<"moving"|{node:string}|n
   return m && BETWEEN.includes(m.stage) ? "moving" : l && !l.revoked ? {node:l.node} : null;
 }
 
+/** 옮긴 적이 있는 세션이 지금 도는 노드. 중앙이면 빈 글이고, 옮긴 적이 없으면 null이다. */
+export async function movedTo(session:string):Promise<string|null> {
+  if (!session.startsWith("box-")) return null;
+  const r=await one(itemsPool,`SELECT node_id FROM org_session_state WHERE id=$1 AND EXISTS(SELECT 1 FROM org_execution_transfer WHERE run_ref=$1 AND stage='running')`,[session]);
+  return r ? r.node_id ?? "" : null;
+}
+
 // ── 임대 ──
 const takeovers=new Map<string,ReturnType<typeof setTimeout>>();
 // 정비는 요청이 있을 때 돈다. 아무도 보고 있지 않아도 제때 이어받도록, 갱신할 때마다 만료 직후를 맞춰 둔다.

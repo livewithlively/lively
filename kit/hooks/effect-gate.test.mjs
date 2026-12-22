@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { sandboxEnv } from "../testlib/os-sandbox.mjs";
 import { after, before, outward, shellWritesOut, tracked } from "./effect-gate.mjs";
 
 const ID = "box-me-0123abcd";
@@ -72,8 +73,7 @@ test("설치된 러너로 끝까지: 부르기 전에 세션 자격으로 적고
   const srv = createServer((q, r) => { let b = ""; q.on("data", (d) => (b += d)).on("end", () => { if (q.url.endsWith("/effect")) { seen.push({ url: q.url, auth: q.headers.authorization, session: q.headers["x-lively-session"], body: JSON.parse(b) }); r.setHeader("content-type", "application/json"); r.end(JSON.stringify(answer)); } else { r.statusCode = 404; r.end("{}"); } }); });
   await new Promise((r) => srv.listen(0, "127.0.0.1", r)); t.after(() => { srv.close(); rmSync(home, { recursive: true, force: true }); });
   const run = (event, input, more = {}) => new Promise((ok) => {
-    const { LIVELY_OFF: _o, LIVELY_HOOKS_OFF: _h, LIVELY_MODE: _m, LVLY_TENANT_SLUG: _s, ...env } = process.env;
-    const c = spawn(process.execPath, [fileURLToPath(new URL("./run-custom.mjs", import.meta.url)), event], { env: { ...env, HOME: home, LIVELY_HOME: home, LIVELY_SESSION_ID: ID, LIVELY_TOKEN: "tok-1", LIVELY_GATEWAY_URL: `http://127.0.0.1:${srv.address().port}`, ...more } });
+    const c = spawn(process.execPath, [fileURLToPath(new URL("./run-custom.mjs", import.meta.url)), event], { env: { PATH: process.env.PATH, ...sandboxEnv({ home, tmp: home }), LIVELY_HOST_EFFECTS_TEST_MODE: "sandbox", LIVELY_SESSION_ID: ID, LIVELY_TOKEN: "tok-1", LIVELY_GATEWAY_URL: `http://127.0.0.1:${srv.address().port}`, ...more } });
     let out = ""; c.stdout.on("data", (d) => (out += d)); c.on("close", () => ok(out.trim())); c.stdin.end(JSON.stringify({ hook_event_name: event, cwd: home, ...input }));
   });
   const push = { tool_name: "Bash", tool_input: { command: "git push" }, tool_use_id: "u1" };

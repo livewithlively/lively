@@ -79,6 +79,8 @@ export interface GatewayCapabilities {
     at: (sessionId: string) => Promise<"moving" | { node: string } | null>;
     deliver: (sessionId: string, nodeId: string) => Promise<void>;
     lost: (sessionId: string) => Promise<void>;
+    /** 옮긴 적이 있는 세션의 지금 자리(노드 번호, 중앙이면 빈 글). 옮긴 적이 없으면 null. */
+    movedTo: (sessionId: string) => Promise<string | null>;
   };
   /**
    * 세션 작업 폴더의 공개범위 판정(#4687) — 공유 루트에서 고른 폴더가 안 보이거나 그 **아래**에 그 사람이 못 보는 곳

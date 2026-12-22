@@ -82,6 +82,7 @@ const viewerSeesFor = async (uid: string): Promise<(st: DeadSessionStateLike) =>
 import { nodeSessionsFor, nodeRpc, nodeSupports, nodeHarnessList, nodeCanAttach, nodeOnline, nodeSessionGone, isSelfNode, isSessionHostNode, liveNodes, nodeOfSession, nodeSessionHarness, gatewayDefersHere, listCentralSessions, remoteNodeOfSession, nodePlatform } from "../node/registry.js";
 import type { NodeSessionInfo } from "../node/registry.js";
 import { reportSessionActivity, relayedChange } from "./session-activity-relay.js";   // #2600 T2 d6 — 하네스 활동 보고를 그 세션의 호스트에
+import { placedNode } from "./session-place.js";
 import { relayNodeId, sessionRelayNodeId, sameTmuxCoordinate, isBoxSessionRow } from "../node/self-node.js";   // #2592 — 셀프 노드 좌표는 릴레이 지시가 아니다(중앙 경로로 접는다) · #2636 — 화면이 안 준 좌표는 서버가 되찾는다 · #3745 — 박스 세션엔 세션 호스트 좌표도 같은 tmux 다
 import { cleanEditLabel, sessionEditPath, storedLabelRefusal } from "./session-edit-path.js";   // #4632 — 세션 고치기가 노드 · 기록 · 중앙 중 어디로 가나(순수)
 import type { NodeOp } from "../node/protocol.js";
@@ -1086,7 +1087,7 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
     // 노드 세션(#869) — 마지막 상태 스냅샷에서 가시성 판정 후 라벨 반환(노드 오프라인이어도 표시 가능).
     //  #2592 — 셀프 노드 좌표는 접는다(relayNodeId): 그 세션은 중앙 tmux 에 그대로 있으므로 아래 desired/박스
     //   갈래가 즉답으로 판정한다. 남겨 두면 «노드에 물어보는» 갈래로 새서 3초 스냅샷 지연을 그대로 얻는다.
-    const nodeId = relayNodeId(req.query.node as string | undefined, isSelfNode);
+    const nodeId = await placedNode(req.params.id, relayNodeId(req.query.node as string | undefined, isSelfNode));   // #6704 — 옮긴 세션이면 지금 자리로
     // 🔴 #2108 — 이 메타는 **부팅 게이트(maybeRestoreOnOpen)의 유일한 입력**이다. 여기서 restorable 을 한 번
     //  잘못 내면 화면은 WS 도 안 붙이고 곧장 복원으로 간다 — 그래서 '모름'을 '죽음'으로 접으면 안 된다.
     if (nodeId) {
@@ -1209,7 +1210,7 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
   app.get("/api/ui/terminal/sessions/:id/prompts", auth, wrap(async (req, res) => {
     const uid = idOf(userOf(req));
     //  #2592 — 셀프 노드 좌표는 접는다: 같은 tmux 라 아래 중앙 경로가 같은 답을 즉답으로 준다(relayNodeId 머리말).
-    const nodeId = relayNodeId(req.query.node as string | undefined, isSelfNode);
+    const nodeId = await placedNode(req.params.id, relayNodeId(req.query.node as string | undefined, isSelfNode));   // #6704 — 옮긴 세션이면 지금 자리로
     if (nodeId) { // 노드 세션(#875 ③) — 인가(nodeCanAttach) 후 노드 트랜스크립트 릴레이.
       const v = await nodeCanAttach(nodeId, req.params.id, uid);
       if (!v.ok) throw new HttpError(v.code === 4410 ? 404 : v.code === 4462 ? 503 : 403, v.reason);
@@ -1937,11 +1938,12 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
     res.json({ ok: true, from: id, session });
   }));
   // #6704 — 이 세션이 도는 컴퓨터: 지금 자리 · 고를 수 있는 자리와 못 고르는 까닭 · 진행 중인 이동. 주인만 본다(남의 컴퓨터 이름과 상태가 실린다).
+  const NO_PLACE = "이 세션은 컴퓨터를 바꿀 수 없어요. 대화를 시작한 본인 세션만 바꿀 수 있어요.";
   app.get("/api/ui/terminal/sessions/:id/place", auth, wrap(async (req, res) => {
     res.setHeader("Cache-Control", "no-store");
     const { placeStatus } = await import("../agent-runtime/transfer-control.js");
     const v = await placeStatus(String(req.params.id), idOf(userOf(req)));
-    if (!v) throw new HttpError(404, "이 세션은 다른 컴퓨터로 옮길 수 없습니다. 대화를 시작하지 않았거나 본인 세션이 아닙니다.");
+    if (!v) throw new HttpError(404, NO_PLACE);
     res.json(v);
   }));
   // #6704 — 바깥에 쓰는 도구를 부르기 직전(begin)과 직후(end)의 보고(kit/hooks/effect-gate.mjs). 중앙이 이어받은 뒤 같은 동작이 두 번 나가지 않게 한다.
@@ -1956,39 +1958,39 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
   app.post("/api/ui/terminal/sessions/:id/place", auth, wrap(async (req, res) => {
     const id = String(req.params.id), me = idOf(userOf(req));
     const node = (req.body as { node?: unknown } | undefined)?.node;
-    if (typeof node !== "string" || node.length > 64) throw new HttpError(400, "옮길 컴퓨터를 고르세요");
+    if (typeof node !== "string" || node.length > 64) throw new HttpError(400, "어느 컴퓨터에서 이어갈지 골라 주세요");
     const m = await import("../agent-runtime/transfer-control.js");
     const now = await m.placeStatus(id, me);
-    if (!now) throw new HttpError(404, "이 세션은 다른 컴퓨터로 옮길 수 없습니다. 대화를 시작하지 않았거나 본인 세션이 아닙니다.");
+    if (!now) throw new HttpError(404, NO_PLACE);
     //  지금 컴퓨터가 꺼져 있으면 옮기는 것이 아니라 중앙이 이어받는 것이다. 그 컴퓨터에 물을 수 없으니 마지막 확정 지점에서 잇는다.
     if (!node && now.place.kind === "node" && !nodeOnline(now.place.id)) {
       const got = await (await import("../agent-runtime/execution-watch.js")).promptForLost(id);
       if (got === "started" || got === "soon") { res.json({ ok: true, status: got === "soon" ? "recovering" : "reserved" }); return; }
-      throw new HttpError(409, got === "unconfirmed" ? "이 세션은 중앙에 확정된 지점이 없어 이어갈 수 없습니다. 그 컴퓨터가 켜지면 이어집니다."
-        : "이 세션의 파일은 그 컴퓨터에만 있어 중앙에서 이어갈 수 없습니다. 그 컴퓨터가 켜지면 이어집니다.", { body: { status: got } });
+      throw new HttpError(409, got === "unconfirmed" ? "중앙 컴퓨터에 저장된 내용이 없어 이어갈 수 없어요. 그 컴퓨터가 다시 연결되면 이어져요."
+        : "이 세션의 파일은 그 컴퓨터에만 있어 중앙 컴퓨터에서 이어갈 수 없어요. 그 컴퓨터가 다시 연결되면 이어져요.", { body: { status: got } });
     }
     const pick = now.choices.find((c) => (c.place.kind === "node" ? c.place.id : "") === node);
-    if (!pick) throw new HttpError(404, "고른 컴퓨터를 찾지 못했습니다");
+    if (!pick) throw new HttpError(404, "고른 컴퓨터를 찾지 못했어요");
     const cannot: Record<string, string> = {
-      here: "이미 그 컴퓨터에서 돌고 있습니다", offline: "그 컴퓨터가 꺼져 있습니다", connecting: "그 컴퓨터가 막 연결됐습니다. 잠시 뒤 다시 하세요",
-      update: "그 컴퓨터의 라이블리 앱을 업데이트해야 합니다", harness: "그 컴퓨터에 이 세션의 AI가 없습니다", login: "그 컴퓨터에서 AI에 로그인해야 합니다",
-      "harness-unsupported": "이 AI의 세션은 아직 옮길 수 없습니다", cpus: "그 컴퓨터의 CPU가 부족합니다", memory: "그 컴퓨터의 메모리가 부족합니다",
+      here: "이미 그 컴퓨터에서 돌고 있어요", offline: "그 컴퓨터가 꺼져 있어요", connecting: "그 컴퓨터가 막 연결됐어요. 잠시 뒤 다시 해 주세요",
+      update: "그 컴퓨터의 라이블리 앱을 업데이트해 주세요", harness: "그 컴퓨터에 이 세션의 AI가 없어요", login: "그 컴퓨터에서 AI에 로그인해 주세요",
+      "harness-unsupported": "이 AI의 세션은 아직 컴퓨터를 바꿀 수 없어요", cpus: "그 컴퓨터의 CPU가 부족해요", memory: "그 컴퓨터의 메모리가 부족해요",
     };
-    if (!pick.fit) throw new HttpError(409, cannot[pick.why ?? ""] ?? "그 컴퓨터로는 옮길 수 없습니다", { body: { status: pick.why } });
+    if (!pick.fit) throw new HttpError(409, cannot[pick.why ?? ""] ?? "그 컴퓨터로는 바꿀 수 없어요", { body: { status: pick.why } });
     const r = await m.requestTransfer(id, undefined, me, {
       reason: "사용자가 화면에서 컴퓨터를 골랐다", remaining: "이어서 진행한다", tools: [], chosen: true, destination: pick.place,
     });
     const why: Record<string, string> = {
-      unsupported: "이 서버에서는 세션을 옮길 수 없습니다", unavailable: "지금은 옮길 수 없습니다. 잠시 뒤 다시 하세요",
-      "already-here": "이미 그 컴퓨터에서 돌고 있습니다", "already-planned": "다른 컴퓨터로 옮기는 중입니다. 먼저 취소하세요",
+      unsupported: "이 서버에서는 세션의 컴퓨터를 바꿀 수 없어요", unavailable: "지금은 컴퓨터를 바꿀 수 없어요. 잠시 뒤 다시 해 주세요",
+      "already-here": "이미 그 컴퓨터에서 돌고 있어요", "already-planned": "이미 다른 컴퓨터로 바꾸고 있어요. 먼저 취소해 주세요",
     };
-    if (!("plan" in r)) throw new HttpError(409, why[r.status] ?? "옮길 수 없습니다", { body: { status: r.status } });
+    if (!("plan" in r)) throw new HttpError(409, why[r.status] ?? "컴퓨터를 바꿀 수 없어요", { body: { status: r.status } });
     res.json({ ok: true, ...r });
   }));
   app.delete("/api/ui/terminal/sessions/:id/place", auth, wrap(async (req, res) => {
     const { cancelTransfer } = await import("../agent-runtime/transfer-control.js");
     const v = await cancelTransfer(String(req.params.id), idOf(userOf(req)));
-    if (v === "too-late") throw new HttpError(409, "이미 옮기기 시작해 취소할 수 없습니다. 끝난 뒤 다시 옮기세요");
+    if (v === "too-late") throw new HttpError(409, "이미 바꾸기 시작해 취소할 수 없어요. 끝난 뒤 다시 바꿔 주세요");
     res.json({ ok: v === "cancelled" });
   }));
   // 세션 수정 — 초대 명단은 소유자만, 이름만 고칠 때는 입장 가능한 초대 멤버도 허용한다.
@@ -2004,7 +2006,7 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
     //   중앙으로 가 노드 세션 · 쉬는 세션에서 500 이 났다 — 앱빌더의 세션 이름이 그렇게 조용히 안 박혔다(session-edit-path.ts 머리말).
     const fold = sameTmuxCoordinate({ boxRow: isBoxSessionRow(desired), isSelf: isSelfNode, isSessionHost: isSessionHostNode });
     const relayId = sessionRelayNodeId({
-      query: String(b.node ?? req.query.node ?? ""),
+      query: await placedNode(req.params.id, String(b.node ?? req.query.node ?? "")),
       desired: desired?.node_id,
       snapshot: nodeOfSession(req.params.id),
     }, fold);
@@ -2170,7 +2172,7 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
     //  아래 중앙 경로가 종전 그대로 답한다(소유자만 파괴적 삭제 · 세션 자격 회수 · 노드 생사와 무관).
     const boxRow = isBoxSessionRow(desired);   // 행이 **있고** 노드가 없다 = 이 게이트웨이가 만든 세션
     const nodeId = sessionRelayNodeId({
-      query: req.query.node as string | undefined,
+      query: await placedNode(req.params.id, String(req.query.node ?? "")),
       desired: desired?.node_id,
       snapshot: nodeOfSession(req.params.id),
     }, sameTmuxCoordinate({ boxRow, isSelf: isSelfNode, isSessionHost: isSessionHostNode }));
@@ -2329,7 +2331,7 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
     //   스스로 부르는 복원이 바로 그 틈에 온다. 보통 몇 초면 끝나므로 기다렸다가 옮긴 자리로 답한다.
     const gate = await (await import("../agent-runtime/execution-watch.js")).restoreGate(id);
     if (gate === "here") { res.json({ ok: true, already: true, id }); return; }
-    if (gate === "moving") throw new HttpError(409, "이 세션을 다른 컴퓨터로 옮기고 있습니다. 옮긴 뒤 같은 대화가 이어집니다.", { body: { moving: true } });
+    if (gate === "moving") throw new HttpError(409, "이 세션의 컴퓨터를 바꾸고 있어요. 끝나면 같은 대화가 이어져요.", { body: { moving: true } });
     // #2549 — 그 세션이 속했던 프로젝트가 **완전 삭제**됐으면 프로젝트 없이 되살린다(노드·박스 두 갈래 공통 — 한 곳에서 판정).
     //  그대로 넘기면 createSession 의 DB current 기록이 FK 위반으로 죽어 «프로젝트 소속을 기록하지 못해 세션 생성을
     //  취소했습니다»(503) — 대화가 막다른 길이 된다(실측 2026-09-02 매니지드, 박스 세션).
