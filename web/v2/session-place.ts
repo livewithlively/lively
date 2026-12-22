@@ -48,7 +48,7 @@ export function placeRows(v: SessionPlace, now = '지금 이 세션 자리'): No
   const rank = (c: PlaceChoice): number => (c.here ? 0 : !c.fit ? 3 : c.place.kind === 'central' ? 2 : 1);
   return v.choices.slice().sort((a, b) => rank(a) - rank(b)).map((c) => {
     const id = placeId(c.place), ok = c.fit && !c.here;
-    const tag = c.here ? now + (v.guard?.overdue ? ' · 연결 끊김' : '')
+    const tag = c.here ? now + (v.guard?.overdue ? ' · 연결 끊김' : c.asleep ? ' · 쉬는 중' : '')
       : ok ? (c.asleep ? '쉬는 중 · 고르면 켜져요' : specOf(c) || (id ? '켜짐' : '서버'))
       : WHY.get(String(c.why)) ?? '지금은 고를 수 없음';
     return { v: id, name: (id ? '🖥 ' : '') + nameOf(c.place, c.name), tag, ok, off: !ok };
