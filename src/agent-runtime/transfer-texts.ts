@@ -20,10 +20,10 @@ function asideText(a:Aside,to:string):string {
 
 /** 계획한 이동. 사람이 쉬는 세션을 옮긴 것이면 할 일이 없으므로 말을 넣지 않는다. 겹친 파일을 따로 두었으면 합칠 일이 있다. */
 export function movedText(m:Transfer,p:{from:string;to:string;aside?:Aside|null}):string|null {
-  if (m.request.chosen) return p.aside ? `[라이블리] ${p.from}에서 ${p.to}(으)로 옮겼습니다. 같은 대화입니다.${asideText(p.aside,p.to)}` : null;
+  if (m.request.chosen) return p.aside ? `[라이블리] 실행하는 컴퓨터를 옮겼습니다(${p.from} → ${p.to}). 같은 대화입니다.${asideText(p.aside,p.to)}` : null;
   if (m.request.respec) return `[라이블리] 요청한 사양으로 ${p.to}에서 다시 열었습니다. 같은 대화입니다. 이어서 할 일: ${m.request.remaining}`;
   if (samePlace(m.from.place,m.to.place)) return `[라이블리] ${m.redirected ? "요청한 자리나 사양으로 열지 못해 " : ""}${p.to}에서 원래 사양으로 다시 열었습니다. 같은 대화입니다. 이어서 할 일: ${m.request.remaining}`;
-  return `[라이블리] ${p.from}에서 ${p.to}(으)로 옮겼습니다. 같은 대화이고 작업 폴더의 확정한 변경도 함께 왔습니다. `+
+  return `[라이블리] 실행하는 컴퓨터를 옮겼습니다(${p.from} → ${p.to}). 같은 대화이고 작업 폴더의 확정한 변경도 함께 왔습니다. `+
     `앞 컴퓨터의 절대 경로는 이 컴퓨터에 없을 수 있습니다. 무시 파일(node_modules, .env 등)은 옮기지 않았습니다.${p.aside ? asideText(p.aside,p.to) : ""}\n\n이어서 할 일: ${m.request.remaining}`;
 }
 
