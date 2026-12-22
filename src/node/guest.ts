@@ -9,6 +9,7 @@ import { HttpError } from "../http-error.js";
 import { logger } from "../log.js";
 import { publishNotify } from "../v6/notify-bus.js";
 import { hereSlug } from "../v6/notify-scope.js";
+import { getMember, listTokens, mintToken, revokeToken } from "../org/store.js";
 import { nodeOnline } from "./registry.js";
 import { createNode, getNode, rotateNodeToken, type OrgNode } from "./store.js";
 
@@ -81,6 +82,20 @@ export async function enrollGuest(member: string, b: Record<string, unknown>): P
   const info: GuestInfo = { ...(guestOf(node.guest)?.logins ? { logins: guestOf(node.guest)!.logins } : {}), device, os, state: "preparing", reason: "starting", at: new Date().toISOString() };
   const r = await itemsPool.query(`UPDATE org_node SET guest=$2::jsonb, host_node=$3, updated_at=now() WHERE id=$1 RETURNING *`, [id, JSON.stringify(info), host]);
   return { node: r.rows[0] as OrgNode, token };
+}
+
+const kitLabel = (id: string): string => `guest-box:${id}`;
+/** 그 게스트의 세션이 쓸 구성원 토큰. 중앙 세션의 토큰과 같이 권한은 언제나 그 사람의 지금 권한을 따른다. 앞서 준 것은 회수한다. */
+export async function mintGuestKitToken(node: Pick<OrgNode, "id" | "owner_member">): Promise<string> {
+  const member = await getMember(node.owner_member);
+  if (!member) throw new HttpError(404, "구성원을 찾지 못했습니다");
+  await revokeGuestKitTokens(node.id, node.owner_member);
+  const { token } = await mintToken({ userId: node.owner_member, memberId: node.owner_member, scopes: member.scopes ?? [], label: kitLabel(node.id), followMemberScopes: true }, node.owner_member, "guest-kit");
+  return token;
+}
+/** 연결을 끊거나 지운 컴퓨터에 남은 토큰을 회수한다. */
+export async function revokeGuestKitTokens(id: string, actor?: string): Promise<void> {
+  for (const t of await listTokens()) if (!t.revoked_at && t.label === kitLabel(id)) await revokeToken(t.token_hash, actor, "guest-kit");
 }
 
 type GuestListener = (nodeId: string, guest: GuestInfo) => void;
