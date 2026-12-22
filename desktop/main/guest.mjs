@@ -71,10 +71,10 @@ export const ownAddresses = (all = networkInterfaces()) =>
 
 /**
  * @param {{ dir:string, runner:string, release:object|null, api:(method:string,path:string,body?:object)=>Promise<any>, deviceName:()=>string,
- *   hostNode?:()=>string|null, onChange?:()=>void, onFirstReady?:()=>void, log?:(m:string)=>void, platform?:string, arch?:string, run?:Function, request?:Function, now?:()=>number, idleMs?:number, kernel?:string, addresses?:()=>string[], pause?:(ms:number)=>Promise<void> }} o
+ *   hostNode?:()=>string|null, onChange?:()=>void, onFirstReady?:()=>void, onRestart?:()=>void, log?:(m:string)=>void, platform?:string, arch?:string, run?:Function, request?:Function, now?:()=>number, idleMs?:number, kernel?:string, addresses?:()=>string[], pause?:(ms:number)=>Promise<void> }} o
  */
 export function createGuest(o) {
-  const { dir, runner, release, api, log = () => {}, onChange = () => {}, onFirstReady = () => {}, platform = process.platform, arch = process.arch, run = spawn, request = fetch, now = Date.now, idleMs, kernel = osRelease(), addresses = ownAddresses, pause = (ms) => new Promise((ok) => setTimeout(ok, ms)) } = o;
+  const { dir, runner, release, api, log = () => {}, onChange = () => {}, onFirstReady = () => {}, onRestart = () => {}, platform = process.platform, arch = process.arch, run = spawn, request = fetch, now = Date.now, idleMs, kernel = osRelease(), addresses = ownAddresses, pause = (ms) => new Promise((ok) => setTimeout(ok, ms)) } = o;
   const settingsFile = join(dir, "settings.json"), files = join(dir, "files"), key = `${platform}-${arch === "x64" ? "x64" : arch}`;
   mkdirSync(join(dir, "data"), { recursive: true, mode: 0o700 }); mkdirSync(join(dir, "run"), { recursive: true, mode: 0o700 });
   let settings = {}; try { settings = JSON.parse(readFileSync(settingsFile, "utf8")); } catch { /* 처음이거나 깨졌다. 다시 허락을 받는다 */ }
@@ -267,8 +267,13 @@ export function createGuest(o) {
     job.catch((e) => { e.at ??= "download"; }).finally(() => { fetching = null; }).then(() => { if (phase === "off" && view.state === "idle") return settle(); }).catch((e) => log(`새 판 준비: ${e.message}`));
     return job;
   }
-  /** 운영체제의 승인은 받았고 재시작만 남았다. 그동안 받아 두면 다시 시작한 뒤 곧바로 켠다. 끊겨도 이어받는다. */
-  function getAhead(r) { if (r.state === "needs-reboot" && !fetching) fetchRelease().catch((e) => log(`미리 받기: ${e.message}`)); }
+  /** 운영체제의 승인은 받았고 재시작만 남았다. 한 번 알리고, 그동안 받아 두면 다시 시작한 뒤 곧바로 켠다. 끊겨도 이어받는다. */
+  let toldRestart = false;
+  function getAhead(r) {
+    if (r.state !== "needs-reboot") return;
+    if (!toldRestart) { toldRestart = true; onRestart(); }
+    if (!fetching) fetchRelease().catch((e) => log(`미리 받기: ${e.message}`));
+  }
   const stopFetching = async () => { const f = fetching; f?.stop.abort(Error("stopped")); await f?.job.catch(() => {}); };
   async function halt() {
     const l = link; link = null; phase = "off"; lastStatus = null; current = null; shares = new Map();
