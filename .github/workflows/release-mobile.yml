@@ -85,7 +85,7 @@ jobs:
   ios:
     needs: prepare
     if: github.event_name == 'push' || inputs.platform != 'android'
-    runs-on: macos-latest
+    runs-on: [self-hosted, macOS, ARM64]
     env:
       LIVELY_APP_VERSION: ${{ needs.prepare.outputs.version }}
       LIVELY_BUILD_NUMBER: ${{ needs.prepare.outputs.build }}
@@ -120,7 +120,10 @@ jobs:
         run: |
           #  Capacitor 9 는 Xcode 26 · iOS 26 SDK 로 짓는다(로컬 실측: Xcode 26.2). 러너에 여러 판이 있으면 가장 새 26 을 쓴다.
           X="$(printf '%s\n' /Applications/Xcode_26*.app | grep -v '\*' | sort -V | tail -1 || true)"
-          if [ -n "$X" ]; then sudo xcode-select -s "$X"; fi
+          if [ -n "$X" ]; then
+            export DEVELOPER_DIR="$X/Contents/Developer"
+            echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
+          fi
           xcodebuild -version
 
       - name: 의존성 · 셸 · 동기화
