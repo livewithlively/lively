@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { mkdirSync, symlinkSync } from "node:fs";
-import { jobEventsOf, feedLines, countOpenJobs, heldFiles, deadShells } from "./bg-jobs.mjs";
+import { jobEventsOf, feedLines, countOpenJobs, openWork, heldFiles, deadShells, saidByPerson } from "./bg-jobs.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 //  띄움·끝남 두 칸만 본다(띄우라고 부른 호출의 짝 맞추기는 U1 이 따로 본다).
@@ -240,6 +240,34 @@ t("S5 countOpenJobs — 신고 세션 모양(완료 알림 없이 남은 대기 
     appendFileSync(f, JSON.stringify(result(MONITOR)) + "\n");
     assert.equal(countOpenJobs(f, c, { held: () => new Set() }), 1, "Monitor 는 쥘 파일이 없어 대화 기록 셈 그대로다");
   } finally { rmSync(d, { recursive: true, force: true }); }
+});
+
+// ── 기다리는 작업인가(#6706) — 컴퓨터가 끊겼을 때 중앙이 스스로 이어받을지를 이것으로 정한다 ──
+t("K1 띄워 둔 셸은 사람이 다시 말을 걸면 기다리는 작업이 아니다 · 작업 알림이 연 턴과 하네스가 넣은 줄은 사람의 말이 아니다", () => {
+  const d = realpath(mkdtempSync(join(tmpdir(), "bg-waits-")));
+  try {
+    const f = join(d, "conv.jsonl"), c = join(d, "cache.json"), alive = { held: (p) => new Set(p) };
+    const out = (id) => { const p = join(d, `${id}.output`); writeFileSync(p, ""); return p; };
+    const shell = (id) => JSON.stringify(result(`Command running in background with ID: ${id}. Output is being written to: ${out(id)}. You will be notified when it completes.`)) + "\n";
+    const said = (text, extra = {}) => JSON.stringify({ type: "user", message: { role: "user", content: text }, ...extra }) + "\n";
+    const look = () => { const w = openWork(f, c, alive); return [w.bg, w.waits]; };
+    writeFileSync(f, said("개발 서버 띄워 줘") + shell("dev1"));
+    assert.deepEqual(look(), [1, true], "방금 띄운 셸은 결과를 기다리는 것일 수 있다");
+    assert.deepEqual(look(), [1, true], "새 줄이 없으면 그대로다(입력을 기다린다는 알림이 뒤따라도)");
+    appendFileSync(f, said(notice("zz", "completed")) + said("Stop hook feedback: …", { isMeta: true }) + said("This session is being continued …", { isCompactSummary: true }) + said("<command-name>/model</command-name>"));
+    assert.deepEqual(look(), [1, true], "사람의 말이 아니다");
+    appendFileSync(f, said("화면 색을 바꿔 줘"));
+    assert.deepEqual(look(), [1, false], "그 뒤로 사람이 말을 걸었으면 띄워 둔 채 쓰는 것이다");
+    appendFileSync(f, shell("build1"));
+    assert.deepEqual(look(), [2, true], "이번에 띄운 빌드는 기다린다");
+    appendFileSync(f, said(notice("build1", "completed")));
+    assert.deepEqual(look(), [1, false], "빌드가 끝나면 서버만 남는다");
+    appendFileSync(f, said([{ type: "text", text: "리뷰도 시켜 줘" }]) + JSON.stringify(result(AGENT)) + "\n" + said("다른 이야기"));
+    assert.deepEqual(look(), [2, true], "하위 에이전트는 사람이 말을 걸어도 기다린다");
+    appendFileSync(f, JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", id: "tq", name: "Bash", input: { command: "x", run_in_background: true } }] } }) + "\n" + JSON.stringify({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "tq", content: "Started shell in the background." }] } }) + "\n");
+    assert.deepEqual(look(), [null, null], "띄움을 못 알아보면 모른다");
+  } finally { rmSync(d, { recursive: true, force: true }); }
+  assert.equal(saidByPerson(JSON.stringify(result("x"))), false); assert.equal(saidByPerson('{"type":"user","message":{"content":""}}'), false); assert.equal(saidByPerson('{"type":"user"'), false);
 });
 
 t("W1 work-flag는 Claude가 대기 중일 때 Claude 대화 기록으로 백그라운드 작업을 센다", () => {

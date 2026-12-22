@@ -76,7 +76,8 @@ test("확정하려고 재는 것은 세션을 세우지 않고, 옮기려고 재
   const p=await w.seat.prepareTransfer({...w.ref("a1"),peek:true}); assert.equal(p.ok,true); assert.ok(await w.moving()); assert.equal((await w.record())!.frozen,null);
   const q=await w.seat.prepareTransfer(w.ref("a1")); assert.deepEqual([q.ok,(q.transcript as {sha256:string}).sha256],[true,sha("한 줄\n")]); assert.equal(await w.moving(),false);
   assert.deepEqual(await w.seat.resume(w.ref("a1")),{ok:true}); assert.ok(await w.moving());
-  w.set({jobs:["npm run build"]}); const busy=await w.seat.prepareTransfer(w.ref("a1")); assert.deepEqual([busy.code,busy.jobs],["busy",["npm run build"]]); assert.ok(await w.moving(),"작업이 있으면 세우지 않는다"); w.set({jobs:[]});
+  w.set({jobs:["npm run build"]}); const busy=await w.seat.prepareTransfer(w.ref("a1")); assert.deepEqual([busy.code,busy.jobs],["busy",["npm run build"]]); assert.ok(await w.moving(),"작업이 있으면 세우지 않는다");
+  assert.equal((await w.seat.prepareTransfer({...w.ref("a1"),peek:true})).ok,true,"확정은 작업이 돌아도 한다"); w.set({jobs:[]});
   assert.equal((await w.seat.prepareTransfer(w.ref("a0"))).code,"expired","다른 시도의 이름으로는 재지 못한다");
 });
 
