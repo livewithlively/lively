@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { z } from "zod";
 import { HttpError } from "../http-error.js";
-import { EFFORT_LEVELS } from "../agent-jobs/runner.js";
+import { EFFORT_LEVELS, claudeJobArgv, codexScheduleArgv } from "../agent-jobs/runner.js";
 import { aiRunCapabilities } from "../capabilities/ai-runs.js";
 import { restMounts } from "../capabilities/index.js";
 import { HARNESSES } from "../terminal/catalog.js";
@@ -68,8 +68,19 @@ t("EW2 판 부트 · 사람이 보내는 작업의 이어받기 — 작업 행�
   assert.match(read("agent-jobs/live.ts"), /jobEffort: async \(job\) => \(await import\("\.\/store\.js"\)\)\.agentJobEffort\(job\.id\),/);
   const svc = read("agent-jobs/service.ts");
   assert.match(svc, /effort = await d\.jobEffort\(booted\);/);
-  assert.match(svc, /argv: claudeJobArgv\(\{ model: booted\.model, effort, /);
+  assert.match(svc, /codexScheduleArgv\(booted\.model, effort\)/);
+  assert.match(svc, /claudeJobArgv\(\{ model: booted\.model, effort, /);
   assert.match(svc, /effort = await d\.jobEffort\(prev\);/);
+});
+
+for (const effort of EFFORT_LEVELS) t("EW2a 두 실행기에서 지정한 사고 깊이를 유지한다 " + effort, () => {
+  const claude = claudeJobArgv({ mcp: true, effort });
+  assert.equal(claude[claude.indexOf("--effort") + 1], effort);
+  const codex = codexScheduleArgv("gpt-6.2-sol", effort);
+  assert.equal(codex[codex.indexOf("-c") + 1], "model_reasoning_effort=" + JSON.stringify(effort));
+});
+t("EW2b 깊이를 지정하지 않으면 코덱스의 기본값을 유지한다", () => {
+  assert.ok(!codexScheduleArgv(null, null).some((a) => a.startsWith("model_reasoning_effort=")));
 });
 
 t("EW3 작업 행 — 쓰기는 값이 있을 때 그 칸에, 읽기는 같은 칸(EFFORT_COL)이다 · 마이그레이션이 같은 이름의 칸을 만든다", () => {
