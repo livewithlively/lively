@@ -9,4 +9,7 @@ xcodebuild test-without-building -xctestrun "$RUN" -destination "id=$UDID" \
   -only-testing:"ShareE2E/ShareFlowTests/$NAME" -resultBundlePath "$RUNNER_TEMP/$NAME.xcresult" > "$LOG" 2>&1
 RC=$?
 grep -E "error:|^Test Case .*(passed|failed|skipped)|Test skipped|TEST (EXECUTE )?(SUCCEEDED|FAILED)|Testing failed" "$LOG" | grep -v 'Type ' | sort -u | head -30
+# 실행 첫 화면에도 까닭을 남긴다 — 건너뛴 시험이 초록으로만 보이면 통과로 읽힌다.
+grep -E "error: -\[" "$LOG" | sed -E 's/^.*error: -\[[^]]*\] : //' | sort -u | head -5 | while IFS= read -r L; do echo "::error title=$NAME::$L"; done
+if grep -qE "^Test Case .*skipped" "$LOG"; then echo "::warning title=$NAME::건너뛰었다 — 시험 계정이 없다"; fi
 exit $RC

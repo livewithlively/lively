@@ -22,6 +22,7 @@ final class ShareFlowTests: XCTestCase {
         let who = name.components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty }.last ?? "test"
         if !quiet { shot("fail-\(who)") }
         if let c = current { dump("fail-\(who)", c) }
+        if !quiet { dump("fail-\(who)-springboard", springboard) }
     }
 
     // ── 남기기 ────────────────────────────────────────────────────────────────
@@ -75,12 +76,19 @@ final class ShareFlowTests: XCTestCase {
             return cells.count > 0
         }
         pause(1.5)
-        let all = cells.allElementsBoundByIndex.filter { $0.isHittable }
+        //  사진 격자의 칸은 화면에 보여도 isHittable 이 거짓이다(iOS 26) — 자리로 고르고 자리를 누른다.
+        let seen = photos.frame.insetBy(dx: 0, dy: 100)
+        let all = cells.allElementsBoundByIndex.filter { !$0.frame.isEmpty && seen.contains(CGPoint(x: $0.frame.midX, y: $0.frame.midY)) }
         guard let newest = all.max(by: { ($0.frame.midY, $0.frame.midX) < ($1.frame.midY, $1.frame.midX) }) else { XCTFail("누를 사진이 없다"); return }
-        newest.tap()
-        waitFor(20, "사진의 공유 단추") { hittable(photos, ["공유", "Share"]) != nil }
-        hittable(photos, ["공유", "Share"])?.tap()
+        let spot = photos.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: newest.frame.midX, dy: newest.frame.midY))
+        spot.tap()
+        pause(2)
+        if hittable(photos, shareLabels) == nil && photos.tabBars.firstMatch.exists && photos.tabBars.firstMatch.isHittable { spot.tap() }   // 첫 누름이 먹지 않고 격자에 남아 있으면 한 번 더
+        waitFor(20, "사진의 공유 단추") { hittable(photos, shareLabels) != nil }
+        hittable(photos, shareLabels)?.tap()
     }
+
+    private let shareLabels = ["공유", "Share", "PUOneUpBarButtonItemIdentifierShare", "square.and.arrow.up"]
 
     /// 떠 있는 공유 시트에서 «Lively» 를 고른다 — 앱 줄에 없으면 «더 보기» 에서.
     private func pickLively(_ host: XCUIApplication, sheetShot: String) {
@@ -180,9 +188,9 @@ final class ShareFlowTests: XCTestCase {
         let send = photos.buttons["보내기"].firstMatch
         XCTAssertTrue(send.exists, "보내기 단추")
         XCTAssertTrue(photos.buttons["취소"].firstMatch.exists, "취소 단추")
-        let uploading = photos.staticTexts.matching(NSPredicate(format: "label MATCHES %@", ".* · [0-9]+%")).firstMatch
-        pause(1)
-        waitFor(60, "올리기가 끝남") { !uploading.exists }
+        //  올리는 동안 타일의 ✕ 는 «올리기 취소», 다 올라가면 «첨부 빼기» 다 — 실패하면 타일이 사라져 여기서 걸린다.
+        let uploaded = photos.buttons.matching(NSPredicate(format: "label BEGINSWITH '첨부 빼기'")).firstMatch
+        waitFor(60, "사진이 다 올라감") { uploaded.exists }
         shot("b3-uploaded")
         let input = photos.textViews.firstMatch
         XCTAssertTrue(input.exists, "글 칸")
