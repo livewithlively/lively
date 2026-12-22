@@ -1,44 +1,83 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { resourceOwner, relayResources } from "./session-resources.js";
+import { assertRequest, centralLimits, chosenSeat, resourceSeat, withNextStep, type ResourceHandoff, type SeatDeps } from "./session-resources.js";
 import type { LivelyUser } from "../context.js";
 
-const user: LivelyUser = {userId:"me",email:"me@example.invalid",scopes:["memory"],projects:["*"]};
-const ctx = {session:"box-me-00112233"};
-const version = "c".repeat(32);
-test("세션 헤더만으로 다른 사람·다른 실행·종료된 세션의 자원을 바꿀 수 없다",async()=>{
-  const mine = async () => ({owner:"me"});
-  const local = async () => null;
-  assert.equal(await resourceOwner(user,ctx,mine,undefined,local),ctx.session);
-  for (const row of [null,{owner:"other"},{owner:"me",kind:"task"},{owner:"me",exited_at:"yesterday"},{owner:"me",superseded_by:"next"}]) {
-    await assert.rejects(resourceOwner(user,ctx,async()=>row,undefined,local));
+const prefix = "a".repeat(12), job = "job-1-12341234", box = "box-me-00112233";
+const user: LivelyUser = { userId: "me", email: "me@example.invalid", scopes: ["memory"], projects: ["*"] };
+const deps = (o: Partial<SeatDeps> = {}): SeatDeps => ({ session: async () => ({ owner: "me" }), job: async () => null, managed: async () => null, foreign: async () => null, human: async () => true, ...o });
+const ctx = { session: box };
+
+test("사람 세션과 앱·상시·보조 세션은 주인이 자기 것만 조정한다", async () => {
+  for (const kind of [undefined, null, "human", "task", "auxiliary", "app"]) {
+    assert.deepEqual(await resourceSeat(user, ctx, deps({ session: async () => ({ owner: "me", kind }) })), { session: box, node: null, run: null });
   }
-  assert.equal(await resourceOwner(user,ctx,async()=>({owner:"me",node_id:"win"}),undefined,local),null);
-  await assert.rejects(resourceOwner(user,{...ctx,nested:true},mine));
-  await assert.rejects(resourceOwner({...user,appId:"one"},ctx,mine));
-  await assert.rejects(resourceOwner(user,ctx,mine,undefined,async()=>({note:"nested"})));
+  assert.equal((await resourceSeat(user, ctx, deps({ session: async () => ({ owner: "me", node_id: "win" }) }))).node, "win");
+  // 상시 세션은 장부에 행이 없다. 등록부의 계정이 나일 때만 받는다.
+  assert.equal((await resourceSeat(user, ctx, deps({ session: async () => null, managed: async () => "me" }))).session, box);
+  for (const row of [{ owner: "other" }, { owner: "me", kind: "login" }, { owner: "me", kind: "collect" }, { owner: "me", exited_at: "yesterday" }, { owner: "me", superseded_by: "next" }]) {
+    await assert.rejects(resourceSeat(user, ctx, deps({ session: async () => row })), /자신이/);
+  }
+  await assert.rejects(resourceSeat(user, ctx, deps({ session: async () => null, managed: async () => "other" })));
+  await assert.rejects(resourceSeat(user, { ...ctx, nested: true }, deps()));
+  await assert.rejects(resourceSeat(user, {}, deps()));
+  await assert.rejects(resourceSeat(user, ctx, deps({ foreign: async () => ({ note: "nested" }) })));
 });
-test("실행 토큰은 열린 작업의 세션으로만 연결한다",async()=>{
-  const agent = {...user,run:{ws:"org",run:"r47"},tokenHashPrefix:"a".repeat(12)};
-  assert.equal(await resourceOwner(agent,ctx,undefined,async (id,prefix)=>{
-    assert.equal(id,47);assert.equal(prefix,agent.tokenHashPrefix);
-    return "job-1-12341234";
-  }),"job-1-12341234");
-  await assert.rejects(resourceOwner(agent,ctx,undefined,async()=>null));
-  await assert.rejects(resourceOwner({...agent,run:{...agent.run,grant:"g1"}},ctx));
+
+test("화면에서는 로그인한 사람이 자기가 연 세션만 고른다", async () => {
+  assert.deepEqual(await chosenSeat(box, user, {}, deps({ session: async () => ({ owner: "me", node_id: "mac" }) })), { session: box, node: "mac", run: null });
+  for (const row of [null, { owner: "other" }, { owner: "me", exited_at: "yesterday" }]) await assert.rejects(chosenSeat(box, user, {}, deps({ session: async () => row })), /없습니다/);
+  // 세션 안의 AI가 가진 구성원 토큰으로는 이 길을 쓰지 못한다.
+  await assert.rejects(chosenSeat(box, user, {}, deps({ human: async () => false })), /사람만/);
+  for (const [u, c] of [[user, { nested: true }], [{ ...user, run: { ws: "org", run: "r47" } }, {}]] as const) await assert.rejects(chosenSeat(box, u, c, deps()), /사람만/);
 });
-test("자원 요청은 세션을 만들 수 없으며 기존 중계기 응답을 성공으로 보지 않는다",async()=>{
-  const resize = {action:"resize" as const,memMb:700,version};
-  const result = await relayResources([],ctx.session,resize,1024,async (_argv,req) => {
-    assert.equal(req.noCreate,true);
-    assert.equal(req.sessionId,ctx.session);
-    assert.equal(req.resources?.version,version);
-    return {container:"legacy",created:false};
-  });
-  assert.equal(result.status,"unsupported");
-  const denied = await relayResources([],ctx.session,resize,512,async()=>{throw Error("not called");});
-  assert.equal(denied.status,"limit");
-  await assert.rejects(relayResources([],ctx.session,{...resize,version:undefined},1024));
-  await assert.rejects(relayResources([],ctx.session,{action:"resize",version},1024));
-  await assert.rejects(relayResources([],ctx.session,{action:"release",version,cpus:1},1024));
+
+test("작업의 토큰은 그 작업 하나로만 연결한다", async () => {
+  const asked: unknown[] = [];
+  const mine = deps({ job: async (p, run) => { asked.push([p, run]); return { session: job, node: "mac" }; }, session: async () => { throw Error("세션 머리글을 보지 않는다"); } });
+  const token = { ...user, tokenHashPrefix: prefix };
+  assert.deepEqual(await resourceSeat({ ...token, run: { ws: "org", run: "r47" } }, ctx, mine), { session: job, node: "mac", run: "r47" });
+  // 사람이 맡긴 작업과 앱의 AI 작업에는 실행 번호가 없다.
+  for (const u of [token, { ...token, appId: "notes" }]) assert.deepEqual(await resourceSeat(u, ctx, mine), { session: job, node: "mac", run: null });
+  assert.deepEqual(asked, [[prefix, 47], [prefix, null], [prefix, null]]);
+  // 실행이 끝났으면 같은 사람의 다른 세션으로 넘어가지 않는다.
+  await assert.rejects(resourceSeat({ ...token, run: { ws: "org", run: "r47" } }, ctx, deps()));
+  await assert.rejects(resourceSeat({ ...token, appId: "notes" }, ctx, deps()));
+  await assert.rejects(resourceSeat({ ...user, run: { ws: "org", run: "r47" } }, ctx, mine), /자신이/);
+  await assert.rejects(resourceSeat({ ...token, run: { ws: "org", run: "r47", grant: "g1" } }, ctx, mine));
+  await assert.rejects(resourceSeat({ ...token, appServer: true }, ctx, mine));
+  await assert.rejects(resourceSeat(token, ctx, deps({ job: async () => ({ session: box, node: null }) })), /자신이/, "작업 번호가 아닌 세션을 가리키면 받지 않는다");
+});
+
+test("요청의 짝이 맞지 않으면 실행기에 보내지 않는다", () => {
+  const version = "c".repeat(32);
+  assertRequest({ action: "inspect" }); assertRequest({ action: "release", version }); assertRequest({ action: "resize", version, cpus: 2 });
+  for (const q of [{ action: "resize", memMb: 700 }, { action: "release" }, { action: "resize", version }, { action: "release", version, cpus: 1 }, { action: "inspect", memMb: 1 }] as const) {
+    assert.throws(() => assertRequest(q));
+  }
+});
+
+test("중앙의 최대치는 기본 상한의 두 배다. 정책이 없으면 한도를 보내지 않는다", () => {
+  assert.deepEqual(centralLimits({ per_session_max_mb: 2560, per_session_high_mb: 1920 }), { memMb: 5120, extraMb: 5120 });
+  assert.deepEqual(centralLimits({ per_session_max_mb: 0, per_session_high_mb: 1000 }), { memMb: 2000, extraMb: 2000 });
+  assert.equal(centralLimits({ per_session_max_mb: 0, per_session_high_mb: 0 }), undefined);
+});
+
+test("실행 중에 못 바꾼 요청만 다음 턴이나 다른 자리로 잇는다", async () => {
+  const seat = { session: box, node: null, run: null }, q = { action: "resize" as const, version: "c".repeat(32), memMb: 512 };
+  const needs: unknown[] = [];
+  const h: ResourceHandoff = {
+    respec: async (_s, _u, need) => { needs.push(need); return { status: "reserved", expiresAt: 99 }; },
+    places: async () => [{ place: { kind: "node", id: "mac" }, cpus: 4, memMb: 8192 }],
+  };
+  const r = await withNextStep({ status: "restart-required", reason: "memory-in-use", appliesAt: null }, seat, user, q, h);
+  assert.deepEqual([r.status, r.appliesAt, r.handoff, r.expiresAt], ["restart-required", "next-turn", "reserved", 99]);
+  assert.deepEqual(needs, [{ memMb: 512, reason: "memory-in-use" }]);
+  const full = await withNextStep({ status: "capacity", alternatives: [{ place: { kind: "central" }, cpus: 1, memMb: 512 }] }, seat, user, q, h);
+  assert.equal((full.alternatives as unknown[]).length, 2);
+  for (const status of ["applied", "stale", "observed"]) assert.deepEqual(await withNextStep({ status }, seat, user, q, h), { status });
+  // 인계가 거절되거나 실패해도 사유는 그대로 남고, 적용 시점을 지어내지 않는다.
+  assert.deepEqual(await withNextStep({ status: "restart-required", appliesAt: null }, seat, user, q, { ...h, respec: async () => ({ status: "unavailable" }) }), { status: "restart-required", appliesAt: null, handoff: "unavailable" });
+  assert.deepEqual(await withNextStep({ status: "restart-required" }, seat, user, q, { ...h, respec: async () => { throw Error("x"); } }), { status: "restart-required" });
+  assert.deepEqual(await withNextStep({ status: "limit" }, seat, user, q, null), { status: "limit" });
 });
