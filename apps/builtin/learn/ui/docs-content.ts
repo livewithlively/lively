@@ -1,16 +1,16 @@
 // docs-content.ts. 사용 가이드 원고(#4179, 2026-09-27 전면 개편. 그 전 판은 #1841 의 2026-08-24 원고).
 //  ★ 원고의 집은 이 파일이다(위키가 아니다). 화면이 바뀌면 같은 커밋에서 원고도 고치고 DOC_AS_OF 를 그날로 바꾼다.
-//  그리기: guide/app.ts(앱) → guide/render.ts(본문). `## 제목` 하나가 절 하나이고, 오른쪽 「이 문서에서」 목록이 절을 가리킨다.
+//  그리기: app.ts(앱) → render.ts(본문). `## 제목` 하나가 절 하나이고, 오른쪽 「이 문서에서」 목록이 절을 가리킨다.
 //  문법(web/lib/markdown.ts): [버튼] · 「화면의 이름」 칩 / :::steps · :::step 제목 / :::callout / :::prompt / :::tabs · :::tab 라벨 / :::toggle 제목 /
 //   :::shot src=… (구역줄 'l% | t% | w% | h% | 제목 ~ 설명').
-//  가이드가 더한 문법(guide/render.ts): `## 제목 {#닻}` · 한 줄짜리 `{{fig:이름}}`(guide/figures.ts 의 도식) · 글 안의 `{{ic:이름}}`(lib/icon-paths.ts 의 아이콘).
+//  가이드가 더한 문법(render.ts): `## 제목 {#닻}` · 한 줄짜리 `{{fig:이름}}`(figures.ts 의 도식) · 글 안의 `{{ic:이름}}`(lib/icon-paths.ts 의 아이콘).
 //  집필 규칙:
 //   · 화면에 적힌 이름을 그대로 적는다. 단추는 [ ], 그 밖의 이름은 「 」로 감싼다. [ ] 는 단추 말고 다른 데 쓰지 않는다(전부 칩이 된다).
 //   · 비유를 쓰지 않는다. 긴 줄표를 쓰지 않는다. 설명하는 문장은 어미까지 끝맺는다.
 //   · 「무엇이 보이나」보다 「여기서 무엇을 할 수 있나」를 적는다. 문서 한 장은 화면 하나 또는 일 하나를 다룬다.
 //   · 아직 없는 기능은 적지 않는다. 코드에서 확인한 것만 적는다.
-//  ⚠ 이 파일은 './lib/ctx-names.js' 하나만 import 한다(scripts/ctx-rename.test.mjs 가 이 파일만 떼어 읽는다).
-import { CTX_OLD_NAMES } from './lib/ctx-names.js';   // 옛 앱 이름은 도움말이 한 번 알려 준다
+//  ⚠ 이 파일은 CTX_OLD_NAMES 하나만 import 한다(scripts/ctx-rename.test.mjs 가 이 파일만 떼어 읽는다).
+import { CTX_OLD_NAMES } from '@lively/ui';   // 옛 앱 이름은 도움말이 한 번 알려 준다
 
 export interface DocPage {
   slug: string;

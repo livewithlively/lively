@@ -1,10 +1,12 @@
 // #6759 — 코어가 앱을 부르는 자리: 꺼진 앱 · 설치 기록이 없는 앱 · 실패한 앱 · 겹친 이름. DB 는 org_app.enabled 를 읽는 한 문장만 흉내 낸다.
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
+import pino from "pino";
+import { logger } from "../log.js";
 import { itemsPool } from "../db/client.js";
 import type { BuiltinAppServer } from "./builtin-contract.js";
 import type { CronJob } from "../scheduler/registry.js";
-import { appJob, askApp, assertNoOverlap, emitToApps, loadBuiltinServers, runAppBoot, setBuiltinServersForTest } from "./builtin-servers.js";
+import { appJob, appLog, askApp, assertNoOverlap, emitToApps, loadBuiltinServers, runAppBoot, setBuiltinServersForTest } from "./builtin-servers.js";
 
 let installed: Record<string, boolean> = {};
 (itemsPool as unknown as { query: unknown }).query = async (sql: string, [id]: [string]) => {
@@ -73,4 +75,15 @@ test("부팅: 단계마다 있는 앱만 순서대로 부르고, 꺼진 앱의 �
 test("실제 기본 앱의 서버 코드가 모두 불러와진다", async () => {
   setBuiltinServersForTest(null);
   await loadBuiltinServers();
+});
+
+test("앱이 넘긴 오류의 까닭이 기록에 남는다", () => {
+  const out = (logger as unknown as Record<symbol, { write(line: string): unknown }>)[pino.symbols.streamSym as symbol]!, real = out.write;
+  const lines: Array<{ app: string; err?: { message: string }; detail?: unknown }> = [];
+  out.write = (line) => { lines.push(JSON.parse(line)); return true; };
+  try {
+    const log = appLog("notes");
+    log.warn("실패", new Error("디스크가 찼다")); log.warn("실패", { err: new Error("끊김"), lane: 3 }); log.warn("참고", { lane: 3 }); log.warn("참고");
+  } finally { out.write = real; }
+  assert.deepEqual(lines.map((l) => [l.app, l.err?.message, l.detail]), [["notes", "디스크가 찼다", undefined], ["notes", "끊김", { lane: 3 }], ["notes", undefined, { lane: 3 }], ["notes", undefined, undefined]]);
 });

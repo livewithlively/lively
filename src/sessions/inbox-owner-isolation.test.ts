@@ -50,7 +50,7 @@ const VIEWS = readSrc("web/v2/views.ts");
 const MERGE = readSrc("web/v2/sess-merge.ts");
 const SIDE = readSrc("web/v2/side.ts");
 const MAIN = readSrc("web/v2/main.ts");
-const DOCS = readSrc("web/docs-content.ts");
+const DOCS = readSrc("apps/builtin/learn/ui/docs-content.ts");
 
 /** 소유 술어를 **화면 소스에서 그대로 떼어** 실행한다 — 여기 사본을 두면 그 사본만 맞고 화면은 틀릴 수 있다. */
 function loadIsMine(): (s: Record<string, unknown>, meId: string) => boolean {

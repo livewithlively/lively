@@ -81,19 +81,20 @@ function walkTs(dir) {
   }
   return out;
 }
+const WEB_DIRS = [join(root, "web"), join(root, "apps", "builtin")];   // 화면 소스는 셸과 앱 폴더에 있다
 const tmp = mkdtempSync(join(tmpdir(), "ctx-rename-"));
-async function load(rel) {
-  const src = read(rel);
+async function load(rel, patch = (s) => s) {
+  const src = patch(read(rel));
   if (!src) return null;
   const js = ts.transpileModule(src, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
-  const out = join(tmp, rel.replace(/^web\//, "").replace(/\.ts$/, ".js"));
+  const out = join(tmp, rel.replace(/^web\/|^apps\/builtin\/learn\/ui\//, "").replace(/\.ts$/, ".js"));
   mkdirSync(dirname(out), { recursive: true });
   writeFileSync(out, js);
   try { return await import(pathToFileURL(out).href); } catch (e) { return { __error: String(e) }; }
 }
 const names = await load("web/lib/ctx-names.ts");
 const match = await load("web/lib/app-match.ts");
-const docs = await load("web/docs-content.ts");
+const docs = await load("apps/builtin/learn/ui/docs-content.ts", (s) => s.replace("'@lively/ui'", "'./lib/ctx-names.js'"));
 
 // ── T. 이름 ──────────────────────────────────────────────────────────────────
 ok(!!names && !names.__error, "T0 이름 잣대가 잎 모듈(web/lib/ctx-names.ts)에 있다");
@@ -135,7 +136,7 @@ if (uitext && typeof uitext.uiKeyCls === "function") {
   ok(L12.length === 12 && L13.length === 13 && !solid("수집 · 증류 ▸ 증류기 설정 ▸ 카테고리 붙이기") && solid(L12) && !solid(L13), "C2 12자를 넘는 공백 있는 라벨은 흐른다(경계: 12자 한 덩어리 · 13자 흐름)", [solid(L12), solid(L13)].join(","));
   ok(solid("연결·데이터·자료함·설정값모음") && solid("저장"), "C3 공백 없는 라벨은 길어도 한 덩어리다");
 }
-ok(/replace\(\/\^\\s\*\[—–:-\]\\s\*\//.test(read("web/guide/render.ts")), "C4 도움말의 «**이름**: 설명» 목록이 쌍점도 구분자로 걷는다(#4179 에서 web/guide/render.ts 로 옮겼다)");
+ok(/replace\(\/\^\\s\*\[—–:-\]\\s\*\//.test(read("apps/builtin/learn/ui/render.ts")), "C4 도움말의 «**이름**: 설명» 목록이 쌍점도 구분자로 걷는다(#4179 에서 가이드의 render.ts 로 옮겼다)");
 
 // ── W. 배선(소스) ─────────────────────────────────────────────────────────────
 const appsSrc = read("web/v2/apps.ts"), omniSrc = read("web/v2/omni.ts"), ctxSrc = read("web/context.ts");
@@ -230,7 +231,7 @@ function titlesOf(src, name) {
   const TABS = ["실시간 현황", "수집기 설정", "증류기 설정", "점검 설정", "AI 주입기 설정"];
   //  자리 표기(ctxPath · ctxTrail)를 쓰는 파일의 문자열에 탭 이름이 글자로 또 있으면, 표기 바로 뒤에 같은 말이 되풀이된다.
   const dup = [];
-  for (const f of walkTs(join(root, "web"))) {
+  for (const f of WEB_DIRS.flatMap(walkTs)) {
     const src = readFileSync(f, "utf8");
     if (!/ctxPath\(|ctxTrail\(/.test(src) || /lib\/ctx-names\.ts$/.test(f) || /docs-content\.ts$/.test(f)) continue;
     for (const [line, str] of stringsOf(src, f)) if (TABS.some((t) => str.includes(t))) dup.push(`  ${relative(root, f)}:${line}  ${JSON.stringify(str.slice(0, 80))}`);
@@ -239,7 +240,7 @@ function titlesOf(src, name) {
   const mode = stringsOf(read("web/admin-ui-mode.ts"), "admin-ui-mode.ts").filter(([, str]) => /^새 화면 \(기본\)|^클래식[:：—\s]+상단 탭/.test(str) || /^클래식 — /.test(str));
   ok(mode.length >= 2 && mode.every(([, str]) => !str.includes("—")), "P2 화면 고르기 설명 두 줄에 긴 줄표가 없다", mode.map(([l, str]) => `  ${l}: ${str}`).join("\n"));
   const chips = [];
-  for (const f of walkTs(join(root, "web"))) {
+  for (const f of WEB_DIRS.flatMap(walkTs)) {
     const src = readFileSync(f, "utf8");
     if (!/\[(점검|수집기|증류기|현황|AI 전달)\]/.test(src)) continue;
     for (const [line, str] of stringsOf(src, f)) if (/\[(점검|수집기|증류기|현황|AI 전달)\]/.test(str)) chips.push(`  ${relative(root, f)}:${line}  ${JSON.stringify(str.slice(-70))}`);
@@ -257,8 +258,8 @@ const listOf = (files) => {
   }
   return found;
 };
-const webFiles = walkTs(join(root, "web"));
-ok(webFiles.length > 50, `R0 web/ 의 소스를 찾았다(${webFiles.length}개)`);
+const webFiles = WEB_DIRS.flatMap(walkTs);
+ok(webFiles.length > 50, `R0 화면 소스를 찾았다(${webFiles.length}개)`);
 const webFound = listOf(webFiles);
 ok(webFound.length === 0, `R1 web/ 화면 글에 옛 이름 0건(지금 ${webFound.length}건)`, webFound.join("\n"));
 

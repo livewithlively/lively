@@ -4,7 +4,7 @@
 //   · 워크스페이스 계정의 차례와 빼기는 관리자. 주인은 자기 것을 언제든 뺀다.
 import { itemsPool, q, withTx, type Db } from "../db/client.js";
 import { HttpError } from "../http-error.js";
-import { accountId, providerOf, sameLogin, troubleNow, type Account, type Candidate, type Listed, type PassedCode, type Provider, type Why } from "./choose.js";
+import { accountId, providerOf, sameLogin, troubleShown, type Account, type Candidate, type Listed, type PassedCode, type Provider, type Why } from "./choose.js";
 import { importSharedSubscriptions } from "./legacy.js";
 import { isAdmin, livePicker, ownerOf } from "./live.js";
 import { isLoginTag, logins } from "./logins.js";
@@ -48,7 +48,7 @@ async function describe(list: readonly Listed[], why: Why): Promise<AccountItem[
     q(itemsPool, `SELECT x.kind, x.provider, x.account_id AS id, x.ref, a.key, a.name FROM org_ai_account_agent x JOIN agent a ON a.key = x.agent_key WHERE a.stage <> 'retired' ORDER BY a.name, a.key`, []).catch((e) => { if (store.missingTable(e)) return []; throw e; })]);
   return Promise.all(list.map(async (x): Promise<AccountItem> => {
     const c: Candidate = { account: { kind: x.kind, provider: x.provider, id: x.id }, why, owner: x.owner ?? null, ref: x.ref ?? null };
-    const [s, m] = await Promise.all([picker.state(c).then((v) => troubleNow(v, Date.now()), () => ({ code: "unknown" as const, until: null })), x.owner ? getMember(x.owner) : null]);
+    const [s, m] = await Promise.all([picker.state(c).then((v) => troubleShown(v, Date.now()), () => ({ code: "unknown" as const, until: null })), x.owner ? getMember(x.owner) : null]);
     const row = rows.find((r) => sameLogin(r as unknown as Account, x)), via = why === "requester" && x.kind === "login" && !isLoginTag(x.id) ? await logins.sourceOf(x).catch(() => null) : null;
     //  표지를 모르면(적힌 것이 없거나 지금 읽지 못했거나) 바뀌었다고 하지 않는다 — 고르는 쪽(pick)과 같다.
     const to = given.filter((r) => sameLogin(r as unknown as Account, x)), now = why === "requester" && (row?.shared_ref || to.some((r) => r.ref)) ? await logins.refOf(x).catch(() => null) : null;

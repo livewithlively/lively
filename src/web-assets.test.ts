@@ -35,9 +35,9 @@ t("A2 app/ 은 **재귀** — 하위 디렉터리 모듈도 센다 (#1313 R28: �
   assert.deepEqual(listLocalAssets(d), ["app/lib/y.js", "app/v2/deep/z.mjs", "app/x.js"]);
 });
 
-t("A3 app/ 은 js·mjs 만 — css 는 styles/ 의 몫이다", () => {
-  const d = tree({ "app/x.js": "1", "app/x.css": "2" });
-  assert.deepEqual(listLocalAssets(d), ["app/x.js"]);
+t("A3 app/ 의 앱 스타일도 센다 — 안 세면 앱의 CSS 만 고친 배포가 옛 ?v= 에 박힌다(#6759)", () => {
+  const d = tree({ "app/x.js": "1", "app/apps/learn/ui/main.css": "2", "app/x.json": "3" });
+  assert.deepEqual(listLocalAssets(d), ["app/apps/learn/ui/main.css", "app/x.js"]);
 });
 
 t("A4 styles/ 는 **재귀** css (#1313 R50 — 빠지면 CSS 만 버전 없는 고정 URL 이 된다)", () => {

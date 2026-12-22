@@ -1,6 +1,6 @@
 // AI 계정 고르기 — 순수 규칙 시험(#6745). 설계의 표(knowledge ai-account-and-distill-agent-design-6731 1부)를 행마다 본다.
 import assert from "node:assert/strict";
-import { accountId, candidates, choose, LOGIN_RETRY_MS, providerOf, refusalOf, troubleNow, WORKSPACE_KEY, type Account, type AccountState, type Ask, type Asker, type Candidate, type Listed, type Pools } from "./choose.js";
+import { accountId, candidates, choose, LOGIN_RETRY_MS, providerOf, refusalOf, troubleNow, troubleShown, WORKSPACE_KEY, type Account, type AccountState, type Ask, type Asker, type Candidate, type Listed, type Pools } from "./choose.js";
 
 let n = 0;
 const t = async (name: string, fn: () => void | Promise<void>): Promise<void> => { try { await fn(); n++; console.log(`ok  ${name}`); } catch (e) { console.error(`FAIL ${name}\n${(e as Error).message}`); process.exitCode = 1; } };
@@ -60,6 +60,9 @@ await t("10 · 11 경계 — 한도는 정확히 풀리는 때부터, 로그인 
   const code = (o: Partial<AccountState>): string | null => troubleNow({ ...fine, ...o }, NOW)?.code ?? null;
   assert.deepEqual([code({ limitedUntil: NOW + 1 }), code({ limitedUntil: NOW }), code({ limitedUntil: NOW - 1 })], ["limit", null, null]);
   assert.deepEqual([code({ refusedAt: NOW - LOGIN_RETRY_MS + 1 }), code({ refusedAt: NOW - LOGIN_RETRY_MS })], ["login", null]); assert.equal(LOGIN_RETRY_MS, 600_000);
+  //  화면은 다시 로그인하거나 한 번 잘 돌 때까지(적은 것이 지워질 때까지) 풀렸다고 말한다. 나머지는 고르는 쪽과 같다.
+  const shown = (o: Partial<AccountState>): string | null => troubleShown({ ...fine, ...o }, NOW)?.code ?? null;
+  assert.deepEqual([shown({ refusedAt: NOW - LOGIN_RETRY_MS }), shown({ refusedAt: NOW - 5 * 86_400_000 }), shown({}), shown({ limitedUntil: NOW + 1 }), shown({ limitedUntil: NOW }), shown({ present: false, refusedAt: NOW - 1 })], ["login", "login", null, "limit", null, "none"]);
   assert.deepEqual([code({ present: null }), code({ present: null, limitedUntil: NOW + 1 }), code({ present: false, limitedUntil: NOW + 1 })], ["unknown", "limit", "none"]);
 });
 await t("12 · 14 이 실행에서 이미 실패한 계정은 다시 고르지 않는다 · 차례가 온 계정의 형편만 묻는다", async () => {
