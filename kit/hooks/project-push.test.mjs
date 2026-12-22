@@ -33,6 +33,7 @@ let HEAD_FAIL = 0;        // 0 이 아니면 파일 HEAD 에 이 상태 코드�
 let HEAD_BARE = false;    // true 면 200 에 크기 · 시각 머리를 싣지 않는다(옛 게이트웨이 — «있다» 만 안다)
 let SLOW_MS = 0;          // 모든 응답을 이만큼 지연 — 느린 게이트웨이(데드라인 계약 검증용)
 let puts = [], deletes = [];
+let manifests = 0;        // 받은 목록 요청 수 — «네트워크를 타지 않았나»
 // 케이스 경계 — reset() 마다 증가한다. **데드라인 케이스(SLOW_MS=1500)는 훅이 스스로 끝나면서 in-flight 요청을
 //  남긴다.** 그 요청은 최대 1.5초 뒤에 이 핸들러에서 깨어나는데, 그 사이 다음 케이스가 시작돼 있으면
 //  남의 puts/SERVER 를 오염시켜 **엉뚱한 케이스가 깨진다**(윈도우 러너에서 실측: NFD 케이스가 `a.md` 를
@@ -50,6 +51,7 @@ const server = http.createServer((req, res) => {
       return;
     }
     if (u.pathname === `/api/ui/v6/projects/${PROJECT_ID}/shared/manifest`) {
+      manifests++;
       const files = Object.entries(SERVER).map(([p, v]) => ({ path: p, mtime: v.mtime, size: Buffer.byteLength(v.body) }));
       res.writeHead(200, { "content-type": "application/json" });
       return res.end(JSON.stringify({ files, newest: Math.max(0, ...files.map((f) => f.mtime)), count: files.length, truncated: TRUNCATED }));
@@ -144,7 +146,7 @@ const MIB = 1024 * 1024;
 const INLINE = 25 * MIB;   // 이 크기까지는 훅 안에서, 넘으면 뒤에서 올린다(훅의 INLINE_MAX_BYTES)
 async function mkBig(file, bytes) { await fsp.writeFile(file, ""); await fsp.truncate(file, bytes); }   // 내용 없이 크기만
 const ledgerOf = (dir) => { try { return JSON.parse(fs.readFileSync(path.join(dir, ".lively", "sync-ledger.json"), "utf8")).files; } catch { return null; } };
-const reset = () => { epoch++; puts = []; deletes = []; heads = []; SERVER = {}; HIDDEN = {}; TRUNCATED = false; SLOW_MS = 0; HEAD_FAIL = 0; HEAD_BARE = false; };
+const reset = () => { epoch++; puts = []; deletes = []; heads = []; manifests = 0; SERVER = {}; HIDDEN = {}; TRUNCATED = false; SLOW_MS = 0; HEAD_FAIL = 0; HEAD_BARE = false; };
 // 원장 항목 = '우리가 받은 서버 버전의 신원'. 서버 상태에서 그대로 떠서 만든다.
 const heldFrom = (paths) => Object.fromEntries(paths.map((p) => [p, { mtime: SERVER[p].mtime, size: Buffer.byteLength(SERVER[p].body) }]));
 
@@ -640,6 +642,12 @@ try {
     assert.deepEqual(puts.map((x) => x.path), ["작은문서.md"], "PostToolUse 판이 큰 파일을 올렸다");
     assert.equal(fs.existsSync(path.join(dir, ".lively", "push-bg.json")), false, "PostToolUse 판이 뒤에서 올리는 판을 띄웠다");
     assert.ok(upOf(dir).remaining >= 1, "🔴 안 올린 큰 파일이 «남음» 에 없다 — 다 올라간 것으로 읽힌다");
+    // 그 큰 파일 때문에 다음 PostToolUse 가 매번 게이트웨이를 왕복하면 안 된다(로컬이 그대로면 네트워크 앞에서 끝낸다).
+    //  (올린 직후 한 번은 다시 묻는다 — 올리면서 로컬 mtime 을 서버 값에 맞춰 로컬 도장이 바뀌었기 때문이다. 그 뒤를 잰다.)
+    await runHook(dir, null, { hook_event_name: "PostToolUse" });
+    const before = manifests;
+    await runHook(dir, null, { hook_event_name: "PostToolUse" });
+    assert.equal(manifests, before, "🔴 넘기지 않은 큰 파일 때문에 PostToolUse 판이 도구마다 서버에 물었다");
     // 턴 끝(Stop) — 답에 적지 않았어도 넘긴다. 턴은 기다리지 않는다.
     await fsp.rm(path.join(HOOK_TMP, "lively-hooks"), { recursive: true, force: true });
     const out = await runHook(dir, null, { hook_event_name: "Stop" });

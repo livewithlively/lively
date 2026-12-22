@@ -967,7 +967,10 @@ function blockReason(list, projDir) {
 
   // 11) 선검사 상태 저장(#3787) — **완주했을 때만** pushed_clean 을 세운다. 남은 게 있는데 clean 으로 적으면
   //    다음 PostToolUse·Stop 이 "로컬 무변경" 으로 오판해 밀린 업로드를 영영 안 한다(워터마크 규율과 같은 자).
-  saveState({ pushed_clean: failed === 0 && todo - pushed - deleted === 0 });
+  //    PostToolUse 판이 일부러 넘기지 않은 큰 파일(8-c)은 «남은 것» 으로 치지 않는다 — 치면 그 파일이 올라갈 때까지
+  //    도구를 쓸 때마다 선검사를 못 넘겨 게이트웨이를 왕복한다. 그 파일은 턴 끝(Stop — 선검사를 타지 않는다)이 넘긴다.
+  const bigSkipped = perTool ? bigAll.filter((f) => !putKeys.has(nk(f.path))).length : 0;
+  saveState({ pushed_clean: failed === 0 && todo - pushed - deleted - bigSkipped === 0 });
 
   // 12) 답에 적은 파일이 끝내 서버에 없으면 이 턴을 **한 번** 붙잡는다(머리말 ⑥). 기록 · 상태를 다 남긴 뒤다.
   //    unopenable 은 Stop 판에서만 찬다 — 다른 판의 stdout 은 러너가 맥락으로 싣기 때문에 아무것도 쓰지 않는다.
