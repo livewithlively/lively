@@ -156,7 +156,7 @@ test("준비 ★ 설정이 끝난 다음에만 준비됐다고 알린다 · 토�
   const m = machine(), x = guestOn(m); await x.g.setAccount(KIM); assert.equal(await x.g.enable(["claude"]), true);
   const ops = m.ops(); assert.ok(ops.indexOf("켬") < ops.indexOf("clock") && ops.indexOf("clock") < ops.indexOf("configure"), ops.join());
   assert.equal(x.reports.at(-1), "ready"); assert.ok(x.reports.slice(0, -1).every((r) => r.startsWith("preparing")), x.reports.join());
-  assert.ok(!readFileSync(join(x.dir, "settings.json"), "utf8").includes("비밀")); assert.ok(!JSON.stringify(x.g.state()).includes(x.dir), "화면에 파일 경로를 준다");
+  assert.ok(!readFileSync(join(x.dir, "settings.json"), "utf8").includes("비밀")); assert.ok(!JSON.stringify(x.g.state()).includes(x.dir), "화면에 파일 경로를 준다"); assert.equal(x.g.state().notices, "https://files.test/NOTICES.txt");
   await until(() => m.ops().includes("harness")); const c = m.log.find((l) => l[0] === "configure")[1]; assert.deepEqual([c.member, c.gateway, c.lan, c.image], ["kim", KIM.gateway, false, "0c400d28"]);
 });
 test("설정에 실패하면 준비됐다고 하지 않고 끈다 · 다시 시도하면 된다", async () => {

@@ -11,6 +11,8 @@ export interface GuestState {
   enabled: boolean; lan: boolean; sessions: number; bytes: number;
   size: { cpus: number; memoryGb: number } | null;
   folders: GuestFolder[]; tools: GuestTool[];
+  /** 이 컴퓨터가 받는 묶음의 오픈소스 고지 주소. 앱이 주지 않으면 빈 글. */
+  notices: string;
 }
 
 const obj = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : {});
@@ -26,7 +28,7 @@ export function readGuestState(raw: unknown): GuestState | null {
   const size = obj(o.size), cpus = num(size.cpus), mem = num(size.memoryMb);
   return {
     state, reason: str(o.reason) || null, text: str(o.text), percent: typeof o.percent === 'number' && o.percent >= 0 && o.percent <= 100 ? Math.floor(o.percent) : null,
-    enabled: o.enabled === true, lan: o.lan === true, sessions: num(o.sessions), bytes: num(o.bytes),
+    notices: /^https:\/\//.test(str(o.notices)) ? str(o.notices) : '', enabled: o.enabled === true, lan: o.lan === true, sessions: num(o.sessions), bytes: num(o.bytes),
     size: cpus && mem ? { cpus, memoryGb: Math.round(mem / 1024) } : null,
     folders: list(o.folders).map((f) => ({ id: str(f.id), name: str(f.name) || '폴더', write: f.write === true, ok: f.ok !== false, reason: str(f.reason) || null })),
     tools: list(o.harnesses).map((h) => ({ id: str(h.id), name: str(h.name) || str(h.id), vendor: str(h.vendor), bytes: num(h.bytes), wanted: h.wanted === true, installing: h.installing === true })),

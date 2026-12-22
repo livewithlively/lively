@@ -108,6 +108,7 @@ export function guestSection(moved?: () => void): { node: HTMLElement; usable: (
       if (on) kids.push(...settings(s));
       kids.push(el('div', { class: 'v2mc-acts' }, btn('이 컴퓨터에서 지우기', () => { void run('지우기', () => bridge!.remove(), '격리 실행을 지웠습니다.'); }, 'btn btn-ghost btn-sm', 'remove')));
     }
+    if (s.notices) kids.push(el('p', { class: 'v2mg-foot' }, el('a', { href: s.notices, target: '_blank', rel: 'noopener', text: '오픈소스 고지' })));
     node.replaceChildren(...kids.filter((k): k is HTMLElement => !!k));
   }
   function settings(s: GuestState): HTMLElement[] {

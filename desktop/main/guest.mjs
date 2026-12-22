@@ -406,7 +406,7 @@ export function createGuest(o) {
     state() {
       const a = mine();
       return { state: view.state, reason: view.reason, text: reasonText(view.reason), percent: view.percent ?? null, enabled: !!a?.enabled, lan: !!a?.lan, sessions: lastStatus?.sandboxes ?? 0,
-        bytes: release?.bytes ?? 0, node: a?.node ?? null, size: readiness ? guestSize(readiness) : null,
+        bytes: release?.bytes ?? 0, notices: release ? new URL("NOTICES.txt", release.base).href : null, node: a?.node ?? null, size: readiness ? guestSize(readiness) : null,
         folders: (a?.folders ?? []).map((f) => ({ id: f.id, name: f.name, write: f.write, ok: phase !== "running" || shares.get(f.id)?.ok !== false, reason: shares.get(f.id)?.reason ?? null })),
         harnesses: (release?.harnesses ?? []).map((h) => ({ id: h.id, name: h.name, vendor: h.vendor, bytes: h.bytes, version: h.version, wanted: !!a?.harnesses.includes(h.id), installing: installing.has(h.id) })) };
     },
