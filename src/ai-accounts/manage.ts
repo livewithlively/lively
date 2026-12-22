@@ -63,7 +63,6 @@ export interface AccountsView {
   first: boolean;
 }
 export async function accountsView(me: string): Promise<AccountsView> {
-  await importSharedSubscriptions();
   const [{ pools }, admin] = await Promise.all([picker.pools({ asker: { kind: "person", memberId: me }, agentKey: null }), isAdmin(me)]);
   const [mine, workspace] = await Promise.all([describe(pools.mine, "requester"), describe(pools.workspace, "workspace")]);
   return {

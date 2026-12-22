@@ -20,8 +20,9 @@ type Settable = Partial<Pick<AccountRow, "owner" | "name" | "mineSort" | "worksp
 type Raw = Record<string, any>;
 
 export const missingTable = (e: unknown): boolean => ["42P01", "42703"].includes((e as { code?: string })?.code ?? "");
-const orEmpty = <T>(p: Promise<T[]>): Promise<T[]> => p.catch((e) => { if (missingTable(e)) return []; throw e; });
-const orNull = <T>(p: Promise<T | null>): Promise<T | null> => p.catch((e) => { if (missingTable(e)) return null; throw e; });
+/** 표가 없으면 «없다» 로 읽는다 — 트랜잭션 안에서는 그대로 던진다(이미 깨진 트랜잭션이라 삼키면 까닭이 엉뚱한 오류로 바뀐다). */
+const orEmpty = <T>(db: Db, p: Promise<T[]>): Promise<T[]> => p.catch((e) => { if (db === itemsPool && missingTable(e)) return []; throw e; });
+const orNull = <T>(db: Db, p: Promise<T | null>): Promise<T | null> => p.catch((e) => { if (db === itemsPool && missingTable(e)) return null; throw e; });
 const num = (v: unknown): number | null => (v === null || v === undefined ? null : Number(v));
 const iso = (v: unknown): string | null => (v ? new Date(v as string).toISOString() : null);
 
@@ -45,14 +46,14 @@ const rowOf = (r: Raw): AccountRow => ({
 });
 /** 워크스페이스 계정 — 정한 차례대로. */
 export async function workspaceRows(db: Db = itemsPool): Promise<AccountRow[]> {
-  return (await orEmpty(q(db, `SELECT ${COLS} FROM org_ai_account WHERE workspace_sort IS NOT NULL ORDER BY workspace_sort, created_at, id`, []))).map(rowOf);
+  return (await orEmpty(db, q(db, `SELECT ${COLS} FROM org_ai_account WHERE workspace_sort IS NOT NULL ORDER BY workspace_sort, created_at, id`, []))).map(rowOf);
 }
 /** 그 사람의 계정 가운데 적힌 것이 있는 것 — 정한 차례대로. */
 export async function ownedRows(memberId: string, db: Db = itemsPool): Promise<AccountRow[]> {
-  return (await orEmpty(q(db, `SELECT ${COLS} FROM org_ai_account WHERE owner_member=$1 ORDER BY mine_sort NULLS LAST, created_at, id`, [memberId]))).map(rowOf);
+  return (await orEmpty(db, q(db, `SELECT ${COLS} FROM org_ai_account WHERE owner_member=$1 ORDER BY mine_sort NULLS LAST, created_at, id`, [memberId]))).map(rowOf);
 }
 export async function accountRow(a: Account, db: Db = itemsPool): Promise<AccountRow | null> {
-  const r = await orNull(one(db, `SELECT ${COLS} FROM org_ai_account WHERE kind=$1 AND provider=$2 AND id=$3`, [a.kind, a.provider, a.id]));
+  const r = await orNull(db, one(db, `SELECT ${COLS} FROM org_ai_account WHERE kind=$1 AND provider=$2 AND id=$3`, [a.kind, a.provider, a.id]));
   return r ? rowOf(r) : null;
 }
 const COLUMN: Readonly<Record<keyof Settable, string>> = { owner: "owner_member", name: "name", mineSort: "mine_sort", workspaceSort: "workspace_sort", sharedRef: "shared_ref", sharedBy: "shared_by", sharedAt: "shared_at" };
@@ -78,7 +79,7 @@ export async function orderWorkspace(db: Db, list: readonly Account[]): Promise<
 // ── 할당 ──────────────────────────────────────────────────────────────────────────────────
 /** 에이전트로 찾거나 주인으로 찾는다. 먼저 할당한 것이 앞이다. */
 export async function assignedRows(o: { agentKey?: string; owner?: string }, db: Db = itemsPool): Promise<AssignedRow[]> {
-  const rows = await orEmpty(q(db, `SELECT * FROM org_ai_account_agent WHERE ($1::text IS NULL OR agent_key=$1) AND ($2::text IS NULL OR owner_member=$2) ORDER BY created_at, account_id`, [o.agentKey ?? null, o.owner ?? null]));
+  const rows = await orEmpty(db, q(db, `SELECT * FROM org_ai_account_agent WHERE ($1::text IS NULL OR agent_key=$1) AND ($2::text IS NULL OR owner_member=$2) ORDER BY created_at, account_id`, [o.agentKey ?? null, o.owner ?? null]));
   return rows.map((r: Raw) => ({ agentKey: r.agent_key, kind: r.kind, provider: r.provider, id: r.account_id, owner: r.owner_member, ref: r.ref ?? null, at: iso(r.created_at)! }));
 }
 export async function assignAccount(db: Db, a: Account, o: { agentKey: string; owner: string; ref: string | null }): Promise<void> {
@@ -89,11 +90,11 @@ export async function unassignAccount(db: Db, a: Account, agentKey: string): Pro
 }
 /** 주인이 아닌 사람의 일에도 쓰이는 로그인(할당 · 승격한 것)의 id. */
 export async function lentLoginIds(db: Db = itemsPool): Promise<string[]> {
-  return (await orEmpty(q(db, `SELECT id FROM org_ai_account WHERE kind='login' AND workspace_sort IS NOT NULL UNION SELECT account_id FROM org_ai_account_agent WHERE kind='login'`, []))).map((r: Raw) => String(r.id));
+  return (await orEmpty(db, q(db, `SELECT id FROM org_ai_account WHERE kind='login' AND workspace_sort IS NOT NULL UNION SELECT account_id FROM org_ai_account_agent WHERE kind='login'`, []))).map((r: Raw) => String(r.id));
 }
 /** 이 에이전트가 워크스페이스 API 키를 써도 되는지 관리자가 정한 값. 정하지 않았으면 null. */
 export async function keysSetting(agentKey: string, db: Db = itemsPool): Promise<boolean | null> {
-  const r = await orNull(one(db, `SELECT use_keys FROM org_ai_agent_setting WHERE agent_key=$1`, [agentKey]));
+  const r = await orNull(db, one(db, `SELECT use_keys FROM org_ai_agent_setting WHERE agent_key=$1`, [agentKey]));
   return r ? r.use_keys === true : null;
 }
 export async function setKeys(db: Db, agentKey: string, on: boolean, by: string): Promise<void> {
@@ -103,7 +104,7 @@ export async function setKeys(db: Db, agentKey: string, on: boolean, by: string)
 // ── 막힘 — 사용 한도 · 로그인 끊김. 실행이 그 까닭으로 끝났을 때 적고, 다음 실행을 띄우기 전에 본다. ──
 export interface Block { limitedUntil: number | null; refusedAt: number | null }
 export async function blockOf(a: Account, db: Db = itemsPool): Promise<Block> {
-  const r = await orNull(one(db, `SELECT limited_until, login_failed_at FROM org_model_account_state WHERE account_key=$1`, [accountId(a)]));
+  const r = await orNull(db, one(db, `SELECT limited_until, login_failed_at FROM org_model_account_state WHERE account_key=$1`, [accountId(a)]));
   return { limitedUntil: r?.limited_until ? +new Date(r.limited_until) : null, refusedAt: r?.login_failed_at ? +new Date(r.login_failed_at) : null };
 }
 /** null 이면 막힘을 지운다(잘 돌았거나 다시 로그인했다). */

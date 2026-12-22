@@ -7,6 +7,7 @@ import type { LivelyUser } from "../context.js";
 import { HttpError } from "./rest-util.js";
 import { isHumanSurface } from "./record-identity.js";
 import * as manage from "../ai-accounts/manage.js";
+import { missingTable } from "../ai-accounts/store.js";
 
 const BASE = "/api/ui/ai/accounts";
 type Req = { body?: unknown; params?: unknown };
@@ -16,11 +17,13 @@ async function requireSelf(user: LivelyUser, ctx: CapabilityCtx | undefined): Pr
   if (!user?.userId || user.appId || user.appServer || !(await isHumanSurface(user, ctx))) throw new HttpError(403, "AI 계정은 사람이 화면에서 관리합니다", { body: { code: "human_only" } });
   return user.userId;
 }
+/** 배포 중이라 표가 아직 없다 — 새 판이 먼저 뜨고 표가 뒤에 생긴다. 읽기는 «적힌 것이 없다» 로 되지만 쓰기는 기다려야 한다. */
+const notYet = (e: unknown): never => { throw missingTable(e) ? new HttpError(503, "아직 준비하고 있어요. 잠시 뒤 다시 해 주세요", { body: { code: "not_ready" } }) : e; };
 const id = z.string().max(260).describe("계정의 id — 목록이 준 값 그대로");
 /** 바꾸는 것 하나 — 끝나면 새 목록을 돌려준다. */
 const write = (name: string, title: string, description: string, path: string, input: Capability["input"], run: (i: Record<string, unknown>, me: string) => Promise<unknown>): Capability => ({
   name, title, description: `${description} 사람이 화면에서만 한다.`, scope: "memory", mutates: true, input, expose: { mcp: false, rest: [{ method: "POST", paths: [`${BASE}${path}`], parse: merged }] },
-  handler: async (i: Record<string, unknown>, user: LivelyUser, ctx?: CapabilityCtx) => { const me = await requireSelf(user, ctx); await run(i, me); return manage.accountsView(me); },
+  handler: async (i: Record<string, unknown>, user: LivelyUser, ctx?: CapabilityCtx) => { const me = await requireSelf(user, ctx); await run(i, me).catch(notYet); return manage.accountsView(me); },
 });
 /** 할당 · 해제는 실행 코어의 창구를 지난다 — 그 에이전트가 있는지, 해제할 자격이 있는지를 거기서 본다. */
 async function assign(agent: unknown, account: unknown, me: string, on: boolean): Promise<void> {

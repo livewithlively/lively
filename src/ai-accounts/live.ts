@@ -3,7 +3,7 @@ import { itemsPool, one } from "../db/client.js";
 import { effectiveScopes } from "../auth/permissions.js";
 import type { RunAccountRef } from "../agent-runtime/contract.js";
 import type { Account, Provider } from "./choose.js";
-import { importSharedSubscriptions } from "./legacy.js";
+import { workspaceAccounts } from "./legacy.js";
 import { isLoginTag, logins } from "./logins.js";
 import { createPicker, type AccountPicker, type OldChoice } from "./pick.js";
 import * as store from "./store.js";
@@ -49,7 +49,7 @@ async function seatOn(memberId: string): Promise<boolean> {
 
 /** dailyLimitUntil = 워크스페이스 API 키로 오늘 쓸 수 있는 양을 다 썼으면 풀리는 때(ms). 부르는 쪽(에이전트 · 앱)마다 세는 자가 다르다. */
 export const livePicker = (o: { dailyLimitUntil(): Promise<number | null> }): AccountPicker => createPicker({
-  workspaceRows: async () => { await importSharedSubscriptions(); return store.workspaceRows(); }, ownedRows: (m) => store.ownedRows(m), assignedRows: (agentKey) => store.assignedRows({ agentKey }),
+  workspaceRows: () => workspaceAccounts(), ownedRows: (m) => store.ownedRows(m), assignedRows: (agentKey) => store.assignedRows({ agentKey }),
   oldChoice, keysSetting: (k) => store.keysSetting(k), activeHuman, seatOn, workspaceKey, dailyLimitUntil: o.dailyLimitUntil,
   loggedIn: (a) => logins.loggedIn(a), refOf: (a) => logins.refOf(a), block: (a) => store.blockOf(a), now: () => Date.now(),
 });
