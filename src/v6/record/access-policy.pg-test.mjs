@@ -403,9 +403,9 @@ await policyWorld("access_policy", async ({ D1, P, T1, U1, U1_MATCHED, U2, U3_CO
 
   // ══════════ L 구성원과 같은 기본 도구 — 기본 에이전트는 새로 들어온 구성원의 AI 가 기본으로 쓰는 것을 함께 쓴다(member-tools.ts) ══════════
   const { createProject } = await import(`${D}/v6/project-store.js`), { createProjectList } = await import(`${D}/v6/list-store.js`), { createCategory } = await import(`${D}/v6/category-store.js`);
-  const EVERYDAY = ["session_resources", "project_list_v6", "project_get_v6", "project_create_v6", "task_create_v6", "task_set_status_v6", "knowledge_save", "source_list", "team_list", "org_members", "cron_list", "org_pipeline_overview"];
-  // #6685 자기 실행의 자원 조절만 허용한다. 사람의 작업 세션은 열어 주지 않는다.
-  const PERSON_ONLY = /^(me_|session_(?!resources$)|browser_|vault_|app_|store_|run_|delegate_|broker_|agent_job_|preview_env_|workspace_|bridge_|notify_|slack_)|(_delete|_purge|_trash|_restore|_remove|_upsert)(_v6)?$|^(cron_set|cron_run_now|category_create|category_update|nas_manage|project_set_(members|access)_v6|org_[a-z_]+_set)$/;
+  const EVERYDAY = ["session_resources", "session_move", "project_list_v6", "project_get_v6", "project_create_v6", "task_create_v6", "task_set_status_v6", "knowledge_save", "source_list", "team_list", "org_members", "cron_list", "org_pipeline_overview"];
+  // #6685 자기 실행의 자원 조절과 #6706 자기 실행의 자리 옮기기만 허용한다. 사람의 작업 세션은 열어 주지 않는다.
+  const PERSON_ONLY = /^(me_|session_(?!(?:resources|move)$)|browser_|vault_|app_|store_|run_|delegate_|broker_|agent_job_|preview_env_|workspace_|bridge_|notify_|slack_)|(_delete|_purge|_trash|_restore|_remove|_upsert)(_v6)?$|^(cron_set|cron_run_now|category_create|category_update|nas_manage|project_set_(members|access)_v6|org_[a-z_]+_set)$/;
   const rl1 = await open({ ws: W2, conv: "l1", run: "l1" });
   chk("★ L1 켬이 기본이다 — 아무것도 하지 않은 워크스페이스의 리브가 프로젝트 · 태스크 · 지식 쓰기 · 자료 · 사람 목록 · 설정 보기까지 가진다", EVERYDAY.every((t) => rl1.r.policy.tools.includes(t)) && !["file_url", "knowledge_set_wiki", "knowledge_set_lifecycle", "project_archive_v6"].some((t) => rl1.r.policy.tools.includes(t)), EVERYDAY.filter((t) => !rl1.r.policy?.tools?.includes(t)));
   chk("★ L1 지우기 · 누가 보는지 · 설정 바꾸기 · 본인의 것 · 바깥에 쓰기 · 다른 실행 띄우기는 없다", !rl1.r.policy.tools.some((t) => PERSON_ONLY.test(t)), rl1.r.policy.tools.filter((t) => PERSON_ONLY.test(t)));
@@ -413,7 +413,8 @@ await policyWorld("access_policy", async ({ D1, P, T1, U1, U1_MATCHED, U2, U3_CO
   await own.query(`UPDATE org_member SET role = 'guest', grants = '{}'::jsonb WHERE id = 'visitor'`);   // 이 시험은 구성원 표가 워크스페이스 공용이라 저장 함수가 역할 칸을 못 찾는다
   const peopleTok = (await inW(W1, () => mintToken({ userId: "newbie", memberId: "newbie", scopes: ["items", "context", "memory", "code", "db"], followMemberScopes: true, expiresInSec: 600, label: "새 사람의 세션" }, "pgt"))).token, theirs = await listed(peopleTok);
   await define(W1, { key: "liv", like_member: true, requesters: [{ kind: "all" }, { kind: "external" }] });
-  const rl2 = await open({ conv: "l2" }), tl2 = await token(rl2.id), RUN_ONLY = ["access_request", "conversation_ask", "conversation_agent"], over = rl2.r.policy.tools.filter((t) => !theirs.includes(t) && !RUN_ONLY.includes(t));
+  //  session_move 는 사람의 세션에도 있지만, 옮기는 실행기를 묶지 않은 이 시험에서는 사람의 목록에 실리지 않는다(boot/mcp-transport).
+  const rl2 = await open({ conv: "l2" }), tl2 = await token(rl2.id), RUN_ONLY = ["access_request", "conversation_ask", "conversation_agent", "session_move"], over = rl2.r.policy.tools.filter((t) => !theirs.includes(t) && !RUN_ONLY.includes(t));
   chk("★ L1 새 구성원의 AI 에게 없는 도구는 하나도 갖지 않는다", theirs.length > 300 && over.length === 0, [theirs.length, over]);
   const area = await inW(W1, () => createProjectList({ name: "시험 영역" }, { actor: "boss" })); await inW(W1, () => createCategory({ key: "ltest", name: "시험" }, { actor: "boss" }));
   const listedP = await callIt(tl2, "project_list_v6", {}), madeP = await callIt(tl2, "project_create_v6", { name: "리브가 만든 것", list_id: area.id }), pid = Number(madeP.json?.project?.id), madeT = await callIt(tl2, "task_create_v6", { projectId: pid, name: "할 일 하나" });
