@@ -325,7 +325,8 @@ final class LivelyPhoneChromeController: NSObject, WKScriptMessageHandler, UISea
         item.rightBarButtonItems = [profileItem, menu]
         item.largeTitleDisplayMode = .never
         item.hidesSearchBarWhenScrolling = false
-        item.preferredSearchBarPlacement = .stacked
+        item.preferredSearchBarPlacement = .integratedButton
+        item.searchBarPlacementAllowsToolbarIntegration = false
     }
 
     private func updateHeader(_ header: Header) {
@@ -409,7 +410,7 @@ final class LivelyPhoneChromeController: NSObject, WKScriptMessageHandler, UISea
             self.searchActivationPending = false
             guard self.searchOpen, self.headerWanted, !self.searchDismissing, !self.searchSettlementPending, !self.closingSearch else { return }
             if !self.search.isActive {
-                // A newly attached stacked search row must first enter the bar's
+                // A newly attached integrated search button must first enter the bar's
                 // layout. This initial layout is outside the WebKit reply and
                 // never runs during presentation or dismissal.
                 self.navigation?.view.layoutIfNeeded()
