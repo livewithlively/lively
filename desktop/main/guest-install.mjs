@@ -6,6 +6,8 @@ import { downloadPackage,materialize,signedBundle } from "./guest-download.mjs";
 import { mkdir,readFile,realpath,stat,writeFile,unlink,lstat,open } from "node:fs/promises";
 import { join } from "node:path";
 import { macGuest,provisionWindowsGuest,windowsGuest,mountFingerprint } from "./guest-platforms.mjs";
+import { checkWhpx,whpxPackage } from "./guest-bundle.mjs";
+import { whpxGuest } from "./guest-whpx.mjs";
 import { verifyFolders } from "./guest-host.mjs";
 
 const digestRE=/^[a-f0-9]{64}$/;
@@ -16,6 +18,9 @@ export async function guestPackage({platform=process.platform,arch=process.arch,
   let record,raw;
   try { raw=await manifest(key);record=JSON.parse(raw); }
   catch (e) { if (e.code==="ENOENT") return null; throw e; }
+  if (key==="win32-x64" && record.version===2 && record.backend==="whpx") {
+    return whpxPackage(join(resources,"guest",key),record);
+  }
   if (record.version!==1 || !digestRE.test(record.imageSha256) || !digestRE.test(record.helperSha256)) throw Error("bad-manifest");
   const dir=join(resources,"guest",key);
   const image=join(dir,platform==="darwin"?"linux.img":"linux.vhdx");
@@ -94,6 +99,12 @@ export async function installGuest({pkg,root,folders=[],signal,verify=verifyArti
   // 디렉터리 소유권은 설치할 이미지의 종류와 무관하게 호스트 파일 시스템에서 검사한다.
   if (await realpath(root)!==root || !dir.isDirectory() ||
       (process.platform!=="win32" && (dir.uid!==process.getuid() || (dir.mode&0o077)!==0))) throw Error("unsafe-root");
+  if (pkg.backend==="whpx") {
+    // 전용 자식 프로세스와 휘발성 디스크만 있다. 예전 Hyper-V VM의 회수 기록을 건드리지 않는다.
+    const check=await checkWhpx(pkg,verify,signal);
+    const machine=whpxGuest({dir:pkg.dir,signal});
+    return {...machine,start:async()=>{ await check();return machine.start(); }};
+  }
   const original=pkg;
   pkg=await materialize({pkg,root,signal,request,verify});
   if (pkg.binary===original.binary) await verify(pkg.binary,pkg.helperSha256,signal);
@@ -135,7 +146,7 @@ export async function recoverGuest({root,bundle=guestPackage,verify=verifyArtifa
   catch (err) { if (err.code==="ENOENT") return null;throw err; }
   let pkg=await bundle();
   const record=join(root,"instance.json");
-  if (!pkg || await realpath(root)!==root || await realpath(file)!==file ||
+  if (!pkg || pkg.backend==="whpx" || await realpath(root)!==root || await realpath(file)!==file ||
       await realpath(record)!==record) throw Error("missing-runtime");
   const profile=JSON.parse(await readFile(record,"utf8"));
   if (!/^liv-[a-f0-9]{12}$/.test(profile.name) || claim.name!==profile.name ||
