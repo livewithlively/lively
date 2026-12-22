@@ -223,6 +223,37 @@ func TestLinksCannotLeaveTheFolder(t *testing.T) {
 	}
 }
 
+// 만들 때는 안을 가리키던 링크도 얕은 자리로 옮기면 밖을 가리킬 수 있다. 링크 하나를 옮기든 그 링크가 든 폴더를 옮기든 막는다.
+func TestMovedLinksCannotLeaveTheFolder(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "a", "b"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("x", filepath.Join(dir, "try")); err != nil {
+		t.Skip("이 컴퓨터에서는 링크를 만들 수 없다")
+	}
+	_, root := connect(t, Folder{Tag: "mnt0", Path: dir, Write: true})
+	d, a, b := walk(t, root, "mnt0"), walk(t, root, "mnt0", "a"), walk(t, root, "mnt0", "a", "b")
+	for name, target := range map[string]string{"up": "../../outside", "side": "../c", "near": "c"} {
+		if _, err := b.Symlink(target, name, 0, 0); err != nil {
+			t.Fatal(name, err)
+		}
+	}
+	want(t, b.RenameAt("up", a, "up"), linux.EPERM, "링크를 한 칸 위로")
+	want(t, a.RenameAt("b", d, "b"), linux.EPERM, "링크가 든 폴더를 위로")
+	for _, name := range []string{"side", "near"} {
+		if err := b.RenameAt(name, a, name); err != nil {
+			t.Fatal(name, "안을 가리키는 링크는 옮길 수 있어야 한다", err)
+		}
+	}
+	if err := b.UnlinkAt("up", 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.RenameAt("b", d, "b"); err != nil {
+		t.Fatal("링크가 없는 폴더", err)
+	}
+}
+
 func TestTopLevelShowsOnlyFolders(t *testing.T) {
 	a, b := t.TempDir(), t.TempDir()
 	_, root := connect(t, Folder{Tag: "mnt0", Path: a, Write: true}, Folder{Tag: "mnt7", Path: b, Write: true})

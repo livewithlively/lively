@@ -4,7 +4,7 @@
 
 const PHASES = ['ready', 'idle', 'preparing', 'needs-consent', 'needs-reboot', 'unsupported', 'off'] as const;
 export type GuestPhase = typeof PHASES[number];
-export interface GuestTool { id: string; name: string; vendor: string; bytes: number; wanted: boolean; installing: boolean }
+export interface GuestTool { id: string; name: string; vendor: string; bytes: number; wanted: boolean; installing: boolean; installed: boolean }
 export interface GuestFolder { id: string; name: string; write: boolean; ok: boolean; reason: string | null }
 export interface GuestState {
   state: GuestPhase; reason: string | null; text: string; percent: number | null;
@@ -31,7 +31,7 @@ export function readGuestState(raw: unknown): GuestState | null {
     notices: /^https:\/\//.test(str(o.notices)) ? str(o.notices) : '', enabled: o.enabled === true, lan: o.lan === true, sessions: num(o.sessions), bytes: num(o.bytes),
     size: cpus && mem ? { cpus, memoryGb: Math.round(mem / 1024) } : null,
     folders: list(o.folders).map((f) => ({ id: str(f.id), name: str(f.name) || '폴더', write: f.write === true, ok: f.ok !== false, reason: str(f.reason) || null })),
-    tools: list(o.harnesses).map((h) => ({ id: str(h.id), name: str(h.name) || str(h.id), vendor: str(h.vendor), bytes: num(h.bytes), wanted: h.wanted === true, installing: h.installing === true })),
+    tools: list(o.harnesses).map((h) => ({ id: str(h.id), name: str(h.name) || str(h.id), vendor: str(h.vendor), bytes: num(h.bytes), wanted: h.wanted === true, installing: h.installing === true, installed: h.installed === true })),
   };
 }
 
@@ -65,6 +65,8 @@ export function guestView(s: GuestState): GuestView {
     default: {
       const failed = ['start-failed', 'download-failed', 'server-unreachable'].includes(s.reason ?? '');
       if (failed) return { pill: '문제 있음', tone: 'warn', text: `${s.text} ${CENTRAL}`, action: 'resume', actionText: '다시 시도' };
+      if (s.reason === 'disk-damaged') return { pill: '문제 있음', tone: 'warn', text: `${s.text} ${CENTRAL}`, ...none };
+      if (s.reason === 'elsewhere') return { pill: '다른 워크스페이스에서 사용 중', tone: 'none', text: `${s.text} ${CENTRAL}`, ...none };
       if (s.reason === 'cut') return { pill: '연결 끊음', tone: 'warn', text: `${s.text} ${CENTRAL}`, ...none };
       return { pill: '꺼짐', tone: 'none', text: `${s.text || '꺼져 있습니다.'} ${CENTRAL}`, ...none };
     }

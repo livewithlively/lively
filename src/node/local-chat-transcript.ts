@@ -18,6 +18,7 @@ type Locate = (adapter: NonNullable<ReturnType<typeof harnessIo>>, ctx: LocateCt
 export interface LocalChatTranscriptDeps {
   locate?: Locate;
   readCodex?: typeof readLocalRolloutChunk;
+  readFile?: typeof readFileChunk;
 }
 
 /** 게이트웨이가 저장·인가한 메타만 받는다. 파일 경로 대신 기존 규약으로 대화를 찾는다. */
@@ -61,5 +62,5 @@ export async function readLocalSessionTranscriptChunk(
   if (io.key === "codex") return (deps.readCodex ?? readLocalRolloutChunk)(threadId, offset, len);
   if (!io.pathFor) return NOT_FOUND;
   const found = await (deps.locate ?? locateTranscript)(io, { cwd: session.dir, convId: threadId, owner: session.owner });
-  return found ? readFileChunk(found.file, offset, len) : NOT_FOUND;
+  return found ? (deps.readFile ?? readFileChunk)(found.file, offset, len) : NOT_FOUND;
 }

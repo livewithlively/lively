@@ -61,6 +61,9 @@ t("V4 진행 막대 — 준비 중에만 · 퍼센트를 알면 그만큼 · 모
   assert.equal(G.guestView(st({ state: "preparing" })).progress, null);
   assert.equal(G.guestView(st({ state: "ready" })).progress, undefined);
 });
+t("V2 다른 워크스페이스에서 쓰는 중이면 그렇게 말하고 스위치와 단추를 두지 않는다", () => {
+  const s = st({ state: "off", reason: "elsewhere", enabled: false, text: "다른 워크스페이스의 작업을 하고 있습니다." }), v = G.guestView(s); assert.equal(v.pill, "다른 워크스페이스에서 사용 중"); assert.equal(v.action, null); assert.match(v.text, /중앙 컴퓨터에서/); assert.equal(G.guestSwitch(s), null);
+});
 t("S 스위치 — 허락 전에는 없다 · 껐으면 꺼짐 · 허락했으면 켜짐", () => {
   assert.equal(G.guestSwitch(st({ state: "needs-consent", reason: "not-enabled", enabled: false })), null);
   assert.equal(G.guestSwitch(st({ state: "off", reason: "disabled", enabled: false })), false);
@@ -117,12 +120,13 @@ let pc: any = { tools: [] };
   R.noSwitch = !q('[data-guest-sw=power]');
   let free: any; hold = new Promise((r) => { free = r; }); await mount({ state: 'off', reason: 'start-failed', text: '켜지 못했습니다.' });
   const b = q('[data-guest-act=resume]'); b.click(); await tick(); b.click(); q('[data-guest-act=resume]').click(); R.locked = q('[data-guest-act=resume]').disabled; free(); hold = null; await tick(); R.once = took();
-  await mount({ sessions: 2, folders: [{ id: 'aaaaaaaaaaaa', name: '거래처', write: false, ok: true }, { id: 'bbbbbbbbbbbb', name: 'usb', write: true, ok: false, reason: 'folder-unavailable' }], harnesses: [{ ...TOOLS[0], wanted: true }, TOOLS[1]] });
+  await mount({ sessions: 2, folders: [{ id: 'aaaaaaaaaaaa', name: '거래처', write: false, ok: true }, { id: 'bbbbbbbbbbbb', name: 'usb', write: true, ok: false, reason: 'folder-unavailable' }], harnesses: [{ ...TOOLS[0], wanted: true, installed: true }, TOOLS[1]] });
   q('[data-guest-sw=power]').click(); await tick(); R.askedOff = !!q('.ov-confirm'); q('.ov-confirm .btn-ghost').click(); await tick(300); R.offCancelled = took(); R.stillOn = q('[data-guest-sw=power]').checked;
   q('[data-guest-sw=power]').click(); await tick(); q('.ov-confirm .btn-danger').click(); await tick(300); R.offYes = took();
   R.folderText = [...document.querySelectorAll('[data-guest-folder]')].map((x: any) => x.textContent);
   q('[data-guest-folder=bbbbbbbbbbbb] button').click(); await tick(); R.folderOff = took();
   q('[data-guest-tool=codex] button').click(); await tick(); R.tool = took(); R.noInstalled = !q('[data-guest-tool=claude] button');
+  push({ ...RAW, harnesses: [{ ...TOOLS[0], wanted: true, installed: false }, { ...TOOLS[1], wanted: true, installing: true }] }); await tick(); R.toolText = [...document.querySelectorAll('[data-guest-tool]')].map((x) => x.lastElementChild.textContent); q('[data-guest-tool=claude] button').click(); await tick(); R.toolAgain = took();
   q('[data-guest-sw=lan]').click(); await tick(); R.lan = took();
   document.getElementById('toasts')!.replaceChildren(); answer = { ok: false, cancelled: true }; q('[data-guest-act=folder-add]').click(); await tick(); took(); R.cancelQuiet = said() === '';
   answer = { ok: false, text: '홈 폴더나 드라이브 전체는 연결할 수 없습니다.' }; q('[data-guest-act=folder-add]').click(); await tick(); took(); R.failSaid = /드라이브 전체는/.test(said()); answer = { ok: true };
@@ -151,7 +155,7 @@ function done(v: any) { const pre = document.createElement('pre'); pre.id = 'out
   t("D2 도는 동안 잠기고 한 번만 부른다", () => { assert.equal(R.locked, true); assert.deepEqual(R.once, [["resume"]]); });
   t("D3 ★ 작업이 도는데 끄면 묻는다 · 그만두면 부르지 않고 켜짐 그대로", () => { assert.equal(R.askedOff, true); assert.deepEqual(R.offCancelled, []); assert.equal(R.stillOn, true); assert.deepEqual(R.offYes, [["disable"]]); });
   t("D4 폴더 해제는 그 번호로 · 열리지 않는 폴더는 까닭을 말한다", () => { assert.deepEqual(R.folderOff, [["removeFolder", "bbbbbbbbbbbb"]]); assert.match(R.folderText[0], /읽기만/); assert.match(R.folderText[1], /장치/); });
-  t("D4b 도구 설치 · 사내망", () => { assert.deepEqual(R.tool, [["tool", "codex"]]); assert.equal(R.noInstalled, true); assert.deepEqual(R.lan, [["setLan", true]]); });
+  t("D4b 도구 설치 · 사내망", () => { assert.deepEqual(R.tool, [["tool", "codex"]]); assert.equal(R.noInstalled, true); assert.deepEqual(R.toolText, ["다시 받기", "설치 중"], "받지 못한 도구를 «사용» 으로 보인다"); assert.deepEqual(R.toolAgain, [["tool", "claude"]]); assert.deepEqual(R.lan, [["setLan", true]]); });
   t("D5 그만둔 동작은 조용히 · 실패는 까닭을 말한다", () => { assert.equal(R.cancelQuiet, true); assert.equal(R.failSaid, true); });
   t("D6 앱이 알려 온 변화로 다시 그린다 · 닫힌 창은 구독을 푼다", () => { assert.equal(R.repaint, "preparing"); assert.equal(R.bar, "40%"); assert.deepEqual(R.unsub, [["off"]]); });
   t("D6b 오픈소스 고지를 새 창으로 연다", () => assert.deepEqual(R.notices, ["https://a.test/NOTICES.txt", "_blank"]));

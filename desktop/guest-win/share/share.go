@@ -538,7 +538,34 @@ func (n *node) move(from *node, dir p9.File, name string) error {
 	if err != nil {
 		return err
 	}
+	if n.escapes(from.rel, c.rel) {
+		return linux.EPERM
+	}
 	return errno(n.f.root.Rename(from.rel, c.rel))
+}
+
+// escapes 는 옮긴 다음에 폴더 밖을 가리키게 될 링크가 있는지 본다. 만들 때는 안을 가리켰어도 얕은 자리로 옮기면 밖을 가리킬 수 있다.
+func (n *node) escapes(from, to string) bool {
+	if strings.Count(to, "/") >= strings.Count(from, "/") {
+		return false
+	}
+	out := func(p string) bool {
+		t, err := n.f.root.Readlink(p)
+		t = filepath.ToSlash(t)
+		return err != nil || path.IsAbs(t) || !filepath.IsLocal(path.Join(path.Dir(to+strings.TrimPrefix(p, from)), t))
+	}
+	if fi, err := n.f.root.Lstat(from); err != nil || !fi.IsDir() {
+		return err == nil && fi.Mode()&fs.ModeSymlink != 0 && out(from)
+	}
+	bad := false
+	_ = fs.WalkDir(n.f.root.FS(), from, func(p string, d fs.DirEntry, err error) error {
+		if err == nil && d.Type()&fs.ModeSymlink != 0 && out(p) {
+			bad = true
+			return fs.SkipAll
+		}
+		return nil
+	})
+	return bad
 }
 func (n *node) Rename(dir p9.File, name string) error {
 	if err := n.writable(); err != nil {
