@@ -17,7 +17,7 @@ import {
 } from "./detectors.js";
 import { isApplicableAction } from "./action-whitelist.js";
 import { logger } from "../../log.js";
-import { auditKnowledge } from "../../v6/knowledge-common.js";
+import { moveKnowledgeCategory } from "../../v6/knowledge-store.js";
 import { getRuntimeConfig } from "../store/runtime-config.js";
 
 export interface ManagerRunResult {
@@ -230,11 +230,8 @@ export async function runManager(
 /**
  * 조치 적용 — **되돌릴 수 있는 것만**. 발견에 딸린 적용은 applyFinding(발견 잠금·전환까지 한 트랜잭션)이 이 함수를 부른다.
  *
- *  지금 적용하는 것은 분류 이동(move_category) 하나다. 지식당 분류는 한 행이라(knowledge_category_single_uq)
- *  옛 행을 rejected 로 남겨 둔 채 새 행을 넣을 수 없다 — 그렇게 하면 23505 로 롤백돼 조치가 한 번도 적용되지 않는다.
- *  linkKnowledgeCategory 와 같은 교체(다른 분류 DELETE 뒤 INSERT)를 쓰고, 되돌릴 근거는 감사 행(link_category,
- *  before=옛 분류)에 남긴다. 발견을 만든 뒤 분류가 이미 바뀌었으면(from 불일치·반려된 분류) 또는 옮길 분류가 활성이 아니면
- *  낡은 조치라 적용하지 않는다. 본문 수정·삭제 같은 비가역 조치는 자동으로 하지 않는다(isApplicableAction 화이트리스트).
+ *  지금 적용하는 것은 분류 이동(move_category) 하나다 — 옮기기와 «발견 이후 분류가 바뀌었나» 판정은 moveKnowledgeCategory 가 한다.
+ *  본문 수정·삭제 같은 비가역 조치는 자동으로 하지 않는다(isApplicableAction 화이트리스트).
  */
 /** 호출자 트랜잭션 안의 적용. applied=옮김 · stale=발견 이후 상황이 바뀌어 옮기지 않음 · skipped=기계가 적용할 조치가 아님. 오류는 던진다. */
 async function applyActionIn(client: PoolClient, action: unknown, actor: string): Promise<"applied" | "stale" | "skipped"> {
@@ -242,26 +239,7 @@ async function applyActionIn(client: PoolClient, action: unknown, actor: string)
   const a = action as Record<string, unknown>;
   if (a.op !== "move_category") return "skipped";   // review_knowledge 등 — '읽어 보라'는 표식이지 기계가 적용할 조치가 아니다.
   const name = String(a.name ?? ""), from = Number(a.from_category_id ?? 0), to = Number(a.to_category_id ?? 0);
-  const cur = (await client.query(
-    `SELECT category_id, state, mapped_by FROM knowledge_category WHERE name=$1 ORDER BY category_id LIMIT 1 FOR UPDATE`,
-    [name])).rows[0] as { category_id: number; state: string; mapped_by: string } | undefined;
-  //  비활성 분류로는 옮기지 않는다(#1760) — FOR KEY SHARE 는 비활성 전환의 FOR UPDATE 와 부딪쳐, 전환이 진행 중이면 기다렸다가
-  //   바뀐 state 를 본다. 분류 저장의 다른 경로(linkKnowledgeCategory · 제안 · 수집기)와 같은 잠금이다.
-  const target = (await client.query(`SELECT state FROM category WHERE id=$1 FOR KEY SHARE`, [to])).rows[0] as { state: string } | undefined;
-  if ((from && Number(cur?.category_id) !== from) || cur?.state === "rejected" || target?.state !== "active") {
-    logger.info({ name, from, to, current: cur?.category_id ?? null, target: target?.state ?? null }, "관리기 분류 보정 건너뜀 — 발견 이후 분류가 바뀌었다");
-    return "stale";
-  }
-  await client.query(`DELETE FROM knowledge_category WHERE name=$1 AND category_id<>$2`, [name, to]);
-  await client.query(
-    `INSERT INTO knowledge_category(name, category_id, mapped_by, state, evidence)
-       VALUES($1,$2,'rule','confirmed',$3)
-     ON CONFLICT (name, category_id) DO UPDATE SET state='confirmed', mapped_by='rule', evidence=EXCLUDED.evidence`,
-    [name, to, `관리기 자동 보정(${actor})`]);
-  await auditKnowledge(name, "link_category",
-    cur ? { category_id: Number(cur.category_id), state: cur.state, mapped_by: cur.mapped_by } : null,
-    { category_id: to, state: "confirmed", mapped_by: "rule" }, { actor }, client);
-  return "applied";
+  return moveKnowledgeCategory(client, { name, from, to, actor, evidence: `관리기 자동 보정(${actor})` });
 }
 
 /**

@@ -132,8 +132,7 @@ export async function readDistillJobs(): Promise<DistillJobRow[]> {
  * @returns 무엇을 했는지(로그·요약용). 아무것도 안 했으면 action='none'.
  */
 export async function ensureDistillJob(distillerKey: string, actor?: string | null): Promise<DistillJobPlan> {
-  const { itemsPool } = await import("../../db/client.js");
-  const { insertCronJobIfAbsent } = await import("../cron-store.js");
+  const { insertCronJobIfAbsent, dropCronJobParam } = await import("../cron-store.js");
 
   let jobs: DistillJobRow[] = [];
   try {
@@ -146,9 +145,7 @@ export async function ensureDistillJob(distillerKey: string, actor?: string | nu
   try {
     if (plan.action === "widen") {
       // params 에서 distiller 만 뺀다 — 노드 고정·의뢰자 등 나머지 설정은 보존한다.
-      await itemsPool.query(
-        `UPDATE org_cron SET params = COALESCE(params,'{}'::jsonb) - 'distiller', updated_at=now(), updated_by=$2
-          WHERE id=$1`, [plan.jobId, actor ?? null]);
+      await dropCronJobParam(plan.jobId, "distiller", actor ?? null);
     } else if (plan.action === "create") {
       //  없을 때만 만든다 — 판정과 쓰기 사이에 다른 저장이 같은 id 를 만들었으면 덮지 않는다(upsert 는 사람이 끈 잡을 되살린다).
       const made = await insertCronJobIfAbsent({
