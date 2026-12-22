@@ -84,7 +84,8 @@ test("R1 로그인 없음 + ?slack=ok → 결과 한 장(게이트 · CP 이동 
   assert.equal(doc.byId["v2-root"]!.hidden, false);
   assert.equal(doc.byId["v2-root"]!.className, "v2-relay-landing");
   assert.equal(doc.body.dataset.ui, "v2", "클래식 상단바를 걷는 스위치");
-  assert.deepEqual(texts(doc.byId["v2-root"]!), ["슬랙 연결이 끝났어요", "라이블리 앱으로 돌아가세요"]);
+  assert.deepEqual(texts(doc.byId["v2-root"]!), ["슬랙 연결이 끝났어요", "라이블리 앱으로 돌아가세요", "라이블리 앱 열기"]);
+  assert.equal(all(doc.byId["v2-root"]!).find((e) => e.tag === "a")?.attrs.href, "lively://open", "앱으로 돌아가는 단추(#6748)");
   assert.equal(doc.title, "슬랙 연결이 끝났어요");
 });
 
