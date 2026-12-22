@@ -39,6 +39,12 @@ const rowsOf = (choices, o) => { const r = P.placeRows(at(CENTRAL, "중앙 컴�
   const guest = (id, why) => choice({ kind: "node", id }, "내 맥 (격리)", why ? no(why) : { asleep: true });
   eq(rowsOf([choice(CENTRAL, "중앙 컴퓨터", here), guest("g1"), guest("g2", "preparing"), guest("g3", "needs-consent"), guest("g4", "needs-reboot")]).slice(1).map((r) => [r.v, r.tag, r.ok]),
     [["g1", "쉬는 중 · 고르면 켜져요", true], ["g2", "격리 실행 준비 중", false], ["g3", "격리 실행 준비 전", false], ["g4", "컴퓨터 다시 시작 필요", false]], "A1-2 격리 실행의 상태");
+  //  켜는 동안의 줄 — 가는 쪽이든 떠나는 쪽이든 꺼져 있으면 켜야 한다. 켤 것이 없으면 줄이 없다.
+  const view = (...choices) => ({ choices }), asleep = { asleep: true }, G = { kind: "node", id: "g1" };
+  const wakes = (v, to) => { const l = P.wakeLine(v, to); if (l) said.push(l.head, l.text); return l?.text ?? null; };
+  eq([wakes(view(choice(CENTRAL, "중앙 컴퓨터", here), choice(G, "내 맥 (격리)", asleep)), "g1"), wakes(view(choice(CENTRAL, "중앙 컴퓨터"), choice(G, "내 맥 (격리)", { ...here, ...asleep })), ""),
+    wakes(view(choice(CENTRAL, "중앙 컴퓨터", here), choice(MAC, "맥북"), choice(G, "내 맥 (격리)", asleep)), MAC.id), wakes(null, "")],
+  ["켜지는 대로 내 맥 (격리)에서 이어가요.", "켜지는 대로 중앙 컴퓨터에서 이어가요.", null, null], "A1-2 켜는 동안의 줄");
   eq(rowsOf([choice(CENTRAL, "중앙 컴퓨터", { fit: true, why: null }), choice({ kind: "node", id: "g1" }, "내 맥 (격리)", { ...here, asleep: true })])[0].tag, "지금 이 세션 자리 · 쉬는 중", "A1-2 꺼 둔 것을 끊겼다고 하지 않는다");
 }
 eq(rowsOf([choice(CENTRAL, "중앙 컴퓨터", no("compute")), choice(MAC, "맥북", here)]).at(-1).tag, "이번 주 컴퓨팅 크레딧 소진", "A1-3 새로 열 수 없는 중앙은 까닭을 말한다");
