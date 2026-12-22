@@ -242,9 +242,12 @@ export const NODE_STATE_STALE_MS = STATE_STALE_MS;
 export const NODE_RPC_TIMEOUT_MS = RPC_TIMEOUT_MS;
 
 // 자동화 접수에는 도구 확인(최대 15초)과 터미널 시작이 포함된다. #21099는 26초 뒤 시작했다.
-export function rpcTimeoutMs(op: NodeOp): number {
+//  고객 기기의 격리 실행(#6707)은 느린 컴퓨터의 가상 머신이라 첫 세션이 오래 걸린다. 먼저 포기하면 실패로 답한 뒤에 세션이 생겨 남는다.
+export function rpcTimeoutMs(op: NodeOp, nodeId = ""): number {
+  if (GUEST_NODE_RE.test(nodeId) && GUEST_SLOW_OPS.has(op)) return 90_000;
   return op === "runAction" ? 45_000 : RPC_TIMEOUT_MS;
 }
+const GUEST_NODE_RE = /^guest-[0-9a-f]{16}$/, GUEST_SLOW_OPS: ReadonlySet<NodeOp> = new Set<NodeOp>(["create", "createAppSession", "forkSession"]);
 
 /**
  * 판정 계수 창 — 이 값마다 «어느 테넌트에서, 어떤 사유로, 어느 호출부가» 물었는지 표로 낸다 (#2600 T2 d6).
@@ -787,7 +790,7 @@ export function nodeModelMenus(nodeId: string): ModelMenus | null {
 //   상관없지만, 치기(아웃박스)는 다시 보내면 같은 지시가 두 번 간다. 그래서 «안 갔다» 가 확실한 자리만 false 다:
 //   연결 없음 · 미지원 op · ws.send 가 던짐 = false / 시간 초과 · 응답 전 끊김 · 노드가 실행하다 실패 = true.
 //  ⚠ **메시지는 그대로다** — 호출부(deliver-prompt·routes·rpc-error·task-scheduler)가 문자열로 가른다. 읽는 쪽은 `rpc-error.rpcMaybeSent`.
-export async function nodeRpc<T = unknown>(nodeId: string, op: NodeOp, args?: Record<string, unknown>, timeoutMs = rpcTimeoutMs(op)): Promise<T> {
+export async function nodeRpc<T = unknown>(nodeId: string, op: NodeOp, args?: Record<string, unknown>, timeoutMs = rpcTimeoutMs(op, nodeId)): Promise<T> {
   const c = conns.get(keyOf(nodeId));
   if (!c) throw Object.assign(new Error("node-offline"), { sent: false });
   // 🔴 미지원 노드엔 **보내지 않는다**(#905 C4). 보내면 구 노드가 `unknown op: <op>` 라는 **문자열**을 돌려주고,

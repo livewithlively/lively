@@ -119,6 +119,7 @@ export function guestSection(moved?: () => void): { node: HTMLElement; usable: (
   function settings(s: GuestState): HTMLElement[] {
     const tools = el('div', { class: 'v2mc-tools' }, ...s.tools.map((t) => el('div', { class: 'v2mc-tool', 'data-guest-tool': t.id }, logo(t.id), el('span', { class: 'v2mc-tool-l', text: t.name }),
       t.installing ? el('span', { class: 'pill', text: '설치 중' }) : t.installed ? el('span', { class: 'pill pill-ok', text: '사용' })
+        : t.wanted && !['ready', 'idle'].includes(s.state) ? el('span', { class: 'pill', text: '설치 예정' })   // 한 번도 켜지 않았으면 아직 받을 차례가 아니다
         : btn(t.wanted ? '다시 받기' : '설치', () => { void run(`${t.name} 설치`, () => bridge!.tool(t.id)); }, 'btn btn-ghost btn-sm', 'tool'))));
     const folders = s.folders.map((f) => el('li', { class: 'v2mg-folder' + (f.ok ? '' : ' is-off'), 'data-guest-folder': f.id },
       el('span', { class: 'v2mg-folder-t' }, el('b', { text: f.name }), el('span', { text: folderNote(f) })),

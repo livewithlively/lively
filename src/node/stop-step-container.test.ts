@@ -18,3 +18,4 @@ const { runStopStep } = await import("./stop-step.js");
 test("도는 작업이 있는 세션 · 쉬는 세션 · 물을 수 없는 세션을 가른다", async () => {
   assert.deepEqual(await runStopStep({ step: "jobs", ids: ["box-quiet", "box-busy", "box-gone"] }), { jobs: ["box-busy"], unknown: ["box-gone"] });
 });
+test("컨테이너 안의 화면은 웹이 붙인 것뿐이라 «직접 붙은 사람» 으로 세지 않는다", async () => { assert.deepEqual(await runStopStep({ step: "viewers", ids: ["box-quiet"] }), { local: {} }); });
