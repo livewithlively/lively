@@ -31,10 +31,11 @@ async function run() {
   const dismiss = () => q('.wf-remind button')?.click();
   const base = () => ({ appVersion: 'test', cli: { found: false }, setup: { done: false }, tools: [], node: {}, gatewayUrl: location.origin, busy: 'tool-install' });
   const ready = () => ({ ...base(), cli: { found: true }, setup: { done: true }, node: { id: 'new-mac', running: true, connected: true }, busy: null });
-  let profile = { welcome_film_seen_at: 'seen-on-other-computer' }, profileFail = false, profilePending = null, aiCalls = 0, nodeCalls = 0;
+  let profile = { welcome_film_seen_at: 'seen-on-other-computer' }, profileFail = false, profilePending = null, aiCalls = 0, nodeCalls = 0, team = null;
   window.fetch = async (url, init) => {
     const p = new URL(String(url), location.href).pathname; calls.push({ p, method: init?.method || 'GET' });
     if (p === '/api/ui/me/liv-profile') { if (profilePending && !init?.method) return profilePending; return new Response(JSON.stringify(profileFail ? { error: 'unavailable' } : profile), { status: profileFail ? 500 : 200, headers: { 'content-type': 'application/json' } }); }
+    if (p === '/api/ui/me/team-onboarding' && team) return new Response(JSON.stringify(team), { headers: { 'content-type': 'application/json' } });
     return new Response('{}', { headers: { 'content-type': 'application/json' } });
   };
   localStorage.setItem('lively_ui_token', 'test'); localStorage.setItem('lv:film-remind-seen', '1');
@@ -76,6 +77,17 @@ async function run() {
   check('slow initial status does not lock an existing workspace', !film() && b.changes.size === 0 && b.progress.size === 0);
   b.fail = true; await freshModule().maybeOpenSetupFilm();
   check('initial status failure does not start setup', !film() && b.changes.size === 0);
+  b = bridge(); window.livelyDesktop = { computer: b.api }; location.hash = '#/welcome'; team = { on: true, can_run: true, done: false };
+  await freshModule().maybeOpenSetupFilm(); await sleep();
+  check('team landing skips the installation film and leaves the workspace open', !film() && !document.getElementById('v2-root').inert && b.changes.size === 0);
+  b = bridge(); b.value = ready(); window.livelyDesktop = { computer: b.api }; profile = {};
+  await freshModule().maybeOpenSetupFilm(); await sleep();
+  check('team landing skips the welcome film on a prepared computer', !film());
+  profile = { welcome_film_seen_at: 'seen-on-other-computer' }; team = { on: true, can_run: true, done: true };
+  b = bridge(); window.livelyDesktop = { computer: b.api }; location.hash = '#/';
+  await freshModule().maybeOpenSetupFilm(); await sleep();
+  check('finished team onboarding uses the installation film as before', film() && line().includes('1/3'));
+  q('.wf-modal')?.closest('.wf-back, .modal-back, [role="dialog"]')?.remove(); document.getElementById('v2-root').inert = false; team = null;
   b = bridge(); window.livelyDesktop = { computer: b.api }; location.hash = '#/';
   await freshModule().maybeOpenSetupFilm(); await sleep();
   check('seen account on new computer uses original film over home', film() && !!q('.wf-modal video') && !q('.ds-screen') && line().includes('1/3'));

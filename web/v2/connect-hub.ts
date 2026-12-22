@@ -2425,22 +2425,25 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     if (teamIntroBox.childElementCount) return;   // 같은 그림 — 다시 그리지 않는다(누르려던 단추가 바뀌지 않게)
     const C = HUB_COPY;
     const mark = (): HTMLElement => livFace('cnh-tmark');
+    //  (원준 2026-12-22 «밤티가 너무 심해») 상자를 걷는다 — 그림 하나 · 제목 · 한 줄 · 가는 줄 세 개 · 단추 하나. 왼쪽 알약 셋과 띠는 없앴다.
     const art = el('div', { class: 'cnh-tintro-art', 'aria-hidden': 'true' },
-      el('div', { class: 'cnh-tintro-pills' }, ...C.teamIntroPills.map((t) => el('span', { class: 'cnh-tintro-pill', text: t }))),
       el('div', { class: 'cnh-tintro-sl' },
         el('p', { class: 'cnh-tintro-ch' }, el('b', { text: '# ' + C.teamIntroCh })),
         el('div', { class: 'cnh-tintro-msg' }, el('span', { class: 'cnh-tintro-av', text: C.teamIntroWho.slice(0, 1) }),
           el('p', {}, el('b', { text: C.teamIntroWho }), el('span', {}, el('em', { text: '@' + C.teamIntroName }), ' ' + C.teamIntroAsk))),
         el('div', { class: 'cnh-tintro-msg' }, mark(),
           el('p', {}, el('b', { text: C.teamIntroName }), el('span', { text: C.teamIntroAns }), el('i', { class: 'cnh-tintro-src', text: C.teamIntroSrc })))));
-    teamIntroBox.replaceChildren(
+    const who = (t: string, liv: boolean): HTMLElement => el('span', { class: 'cnh-tintro-who', 'data-liv': String(liv) }, liv ? mark() : null, t) as HTMLElement;
+    teamIntroBox.replaceChildren(el('div', { class: 'cnh-tintro-col' },
       art,
       el('h3', { class: 'cnh-tintro-h', text: C.teamIntroT }),
       el('p', { class: 'cnh-tintro-p' }, ...C.teamIntroS.map((t) => el('span', { text: t }))),
-      el('ol', { class: 'cnh-tintro-cs' }, ...C.teamIntroCards.map(([t, sub], i) => el('li', { class: 'cnh-tintro-c' },
-        el('span', { class: 'cnh-tintro-n' }, el('i', { text: String(i + 1) }), C.teamIntroMe), el('b', { text: t }), el('span', { class: 'cnh-tintro-sub', text: sub })))),
-      el('p', { class: 'cnh-tintro-ai' }, mark(), el('b', { text: C.teamAiIdle }), el('span', { text: C.teamChips.join(', ') })),
-      el('button', { class: 'cnh-tintro-go', type: 'button', onclick: teamIntroGo, text: C.teamIntroGo }));
+      el('ol', { class: 'cnh-tintro-cs' },
+        ...C.teamIntroCards.map(([t, sub], i) => el('li', { class: 'cnh-tintro-c' },
+          el('i', { class: 'cnh-tintro-n', text: String(i + 1) }), el('b', { text: t }), el('span', { class: 'cnh-tintro-sub', text: sub }), who(C.teamIntroMe, false))),
+        el('li', { class: 'cnh-tintro-r' },
+          el('i', { class: 'cnh-tintro-n', text: String(C.teamIntroCards.length + 1) }), el('strong', { text: C.teamChips.join(' · ') }), who(C.teamIntroName, true))),
+      el('button', { class: 'cnh-tintro-go', type: 'button', onclick: teamIntroGo, text: C.teamIntroGo })));
   }
   function paintTeamPick(on: boolean): void {
     teamPickBox.hidden = !on;
