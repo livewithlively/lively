@@ -27,7 +27,7 @@ import { sessWork } from './v2/sess-merge.js';
 import { taskMarkOf, machineOpenedWhy } from './lib/liv-work.js';   // #5579 — AI · 예약 작업이 연 세션의 «열린 까닭» 한 문장
 import { remoteNodeOf } from './lib/node-coord.js';
 import { computerLabel } from './lib/node-platform.js';   // 돌아가는 컴퓨터는 id 가 아니라 컴퓨터 이름으로   // #4904 — 노드 좌표가 «정말 다른 컴퓨터» 인가(세션 호스트는 아니다)
-import { killedText, specChoices, specOutcome, usageText, type SpecReport } from './lib/session-spec.js';   // #6705 — «CPU와 메모리» 줄
+import { creditText, killedText, specChoices, specOutcome, usageText, type SpecReport } from './lib/session-spec.js';   // #6705 — «CPU와 메모리» 줄
 import { openNodePick, pickRunNode } from './v2/node-pick.js';   // #6024 AI 전환 때 «어느 컴퓨터에서 열까요»
 import { canChangePlace, moveInProgress, placeDone, placeElsewhere, placeId, placeLine, placeNote, placeRows, takeoverDue, type PlaceMove, type SessionPlace } from './v2/session-place.js';   // #6706 세션이 도는 컴퓨터
 import { latchAfterRow, stoppedCanRevive } from './lib/stop-latch.js';   // #5620 — 멈춘 세션에 친 첫 말이 묻히지 않게
@@ -1928,7 +1928,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
         if (r.enforced === false) { value.textContent = usageText(r) || '상한 없음'; return; }
         if (!choices.length) { box.remove(); return; }
         value.textContent = usageText(r);
-        const killed = killedText(r, Date.now());
+        const below = [creditText(r), killedText(r, Date.now())].filter(Boolean);
         const sel = el('select', { class: 'v2set-sel', 'aria-label': 'CPU와 메모리 사양' }, ...choices.map((c) => el('option', { value: c.key }, c.label))) as HTMLSelectElement;
         sel.value = current;
         sel.addEventListener('change', async () => {
@@ -1943,7 +1943,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
           void load();
         });
         box.querySelectorAll('select, .v2set-below').forEach((x) => x.remove());
-        box.append(sel, ...(killed ? [el('div', { class: 'v2set-below', text: killed })] : []));
+        box.append(sel, ...below.map((text) => el('div', { class: 'v2set-below', text })));
       };
       const load = async (): Promise<void> => {
         try { const r = await api(url) as SpecReport; if (r.status === 'unavailable' || r.status === 'unsupported') box.remove(); else paint(r); }
