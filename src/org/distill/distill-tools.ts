@@ -10,6 +10,7 @@
 //   ① 라이블리 MCP — 게이트웨이가 그 판의 요청에 도구 상한을 건다(tools/list 에서 감추고 부를 수도 없다).
 //   ② 하네스 기본 도구 — claude 판에 `--disallowedTools` 로 증류와 무관한 것을 닫는다. codex 는 같은 축의 플래그가 없어 ①만 받는다.
 //   ③ 지식 저장 규약 — 근거 자료 필수 · 전체 교체 거절 · 짧은 응답(distill-save.ts).
+import { logger } from "../../log.js";
 import { currentTenant } from "../tenant-context.js";
 import type { TaskRules } from "../../node/task-rules.js";
 
@@ -116,7 +117,8 @@ async function jobActionOf(job: string, d: DistillLookups): Promise<string | nul
 export async function isDistillMarker(marker: unknown, d: DistillLookups = live): Promise<boolean> {
   const job = cronJobOfMarker(marker);
   if (!job) return false;
-  try { return (await jobActionOf(job, d)) === DISTILL_ACTION; } catch { return false; }
+  try { return (await jobActionOf(job, d)) === DISTILL_ACTION; }
+  catch (e) { logger.warn({ job, err: (e as Error)?.message }, "[distill] 위탁의 크론 잡을 못 읽음 — 증류 배치로 보지 않는다"); return false; }
 }
 
 /** 규칙 칸이 빈 위탁의 규칙 — 표식이 증류 배치면 DISTILL_RULES, 아니면 null. 던지지 않는다. */

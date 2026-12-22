@@ -98,6 +98,17 @@ test("R7 — 도구 상한은 5분 담아 둔다 · 워크스페이스가 다르
   assert.equal(calls.task, 3, "5분이 지남");
 });
 
+test("R7b — 세션의 규칙도 워크스페이스마다 따로 담는다", async () => {
+  resetTaskRuleCache();
+  let tenant = "t1";
+  const row = { run_rules: NEW, since: "2026-12-23T00:00:00Z" };
+  const { d } = fake({ tenant: () => tenant });
+  d.sessionTasks = async () => (tenant === "t1" ? [row] : []);
+  assert.ok(await sessionTaskRules("s", d));
+  tenant = "t2";
+  assert.equal(await sessionTaskRules("s", d), null, "앞 워크스페이스의 규칙이 새지 않는다");
+});
+
 test("R8 — 행의 값이 모양과 다르면 그 칸만 없는 것으로 본다", () => {
   for (const v of [null, undefined, "x", 3, [], true]) assert.equal(parseTaskRules(v), null, JSON.stringify(v));
   assert.deepEqual(parseTaskRules({}), {});

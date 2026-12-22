@@ -15,6 +15,7 @@
 //   D6 증류 배치가 아닌 세션 · 기존 지식 · replace → 종전대로 저장 · 응답도 종전대로(E8 — 본문 포함)
 //   D7 세션 머리글 없음 → 종전대로
 //   D8 다른 자동화(카테고리 붙이기 잡)의 위탁 판 → 종전대로
+//   D9 위탁 행에 규약 하나만 적힌 판 → 그 규약만 걸린다(전체 교체 거절 · 짧은 응답이 따로 선다) · 거절 문구는 적힌 이름으로 부른다
 import crypto from "node:crypto";
 const DIST = new URL("../../../dist", import.meta.url).href.replace(/\/$/, "");
 const { itemsPool } = await import(`${DIST}/db/client.js`);
@@ -121,6 +122,20 @@ try {
     const after = await row(kname(key));
     chk(`${n} → replace 종전대로 저장(판 2 · 전문 교체)`, r.ok && after.version === 2 && after.body_md === "통째로 새로 쓴 전문", JSON.stringify({ r: r.ok ? "ok" : r, after }));
     chk(`${n} → 응답도 종전대로(지식 행 전체 · 본문 포함)`, r.ok && r.v.knowledge?.body_md === "통째로 새로 쓴 전문" && "updated_at" in r.v.knowledge, keysOf(r.v?.knowledge));
+  }
+
+  // ── D9 적힌 규약만 걸린다 ──
+  for (const [n, save1, key] of [["noReplace", { noReplace: true }, "k9a"], ["shortReply", { shortReply: true }, "k9b"], ["narrowOwnOnly", { narrowOwnOnly: true }, "k9c"]]) {
+    const session = `box-${TAG}-${key}`;
+    await itemsPool.query(
+      `INSERT INTO org_task(requester, requester_session, prompt, status, session_id, started_at, run_rules) VALUES($1, $2, 'x', 'running', $3, now(), $4)`,
+      [A, `cron:${CJOB}#${key}`, session, JSON.stringify({ save: { label: "시험 배치", ...save1 } })]);
+    await mkKnowledge(kname(key));
+    const r = await save({ name: kname(key), title: "새 제목", body_md: "통째로 새로 쓴 전문" }, session);
+    if (save1.noReplace) chk(`D9 ${n}만 → 전체 교체 거절 · «시험 배치»`, !r.ok && r.status === 400 && r.msg.startsWith("시험 배치에서는") && (await row(kname(key))).version === 1, JSON.stringify(r));
+    else chk(`D9 ${n}만 → 전체 교체는 저장된다`, r.ok && (await row(kname(key))).version === 2, JSON.stringify(r));
+    const a = await save({ name: kname(key), mode: "append", body_md: "덧붙임" }, session);
+    chk(`D9 ${n}만 → 응답은 ${save1.shortReply ? "짧다" : "종전대로"}`, a.ok && (keysOf(a.v.knowledge) === "lifecycle,name,version") === !!save1.shortReply, JSON.stringify(a));
   }
 } catch (e) {
   bad("예외", e?.stack ?? String(e));
