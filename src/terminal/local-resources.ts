@@ -117,13 +117,12 @@ export async function scopeResources(unit: string, q: ResourceRequest, io: Scope
     if (!lower && !release && memMb - now.usedMb > room) return report("capacity", { reason: "node-memory" });
     if (lower && (now.floorMb === null || memMb < now.floorMb)) {
       if (!release) return report("restart-required", { reason: "memory-in-use" });
-      // 정비 루프가 없는 자리라 지금 돌려줄 수 있는 만큼만 돌려주고 사실대로 알린다.
-      memMb = Math.min(now.memMb ?? Infinity, now.floorMb ?? Infinity); partial = true;
-      if (!Number.isFinite(memMb)) memMb = undefined;
+      // 기본보다 많이 쓰는 중이면 CPU만 돌려준다. 지금 쓰는 양에 맞춰 조이면 아직 자라는 프로세스가 곧 죽는다.
+      memMb = undefined; partial = true;
     }
   }
   const cpu = cpus === undefined ? "-" : cpus === 0 ? "infinity" : `${Math.round(cpus * 100)}%`;
-  const high = release && q.policy?.highMb && !partial ? `${q.policy.highMb}M` : "infinity";
+  const high = release && q.policy?.highMb ? `${q.policy.highMb}M` : "infinity";
   try {
     if (memMb && memMb < (now.memMb ?? Infinity)) {
       // 먼저 스로틀선으로 눌러 둔다. 확인하고 상한을 쓰는 사이에 넘치면 죽지 않고 느려진다.

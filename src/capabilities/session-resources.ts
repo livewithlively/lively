@@ -139,7 +139,7 @@ export const sessionResourceCapabilities: Capability[] = [{
     + "순서: ① inspect로 지금 쓰는 양(usedMb), 상한(cpus·memMb), 예약(requestMb), 지금 받을 수 있는 최대치(available)를 본다. ② 모자라면 직전 응답의 version과 목표값으로 resize한다. ③ 일이 끝나면 release로 돌려준다. "
     + "같은 프로세스에 바로 적용되며 세션을 다시 띄우지 않는다. 늘려 놓고 한 시간 쓰지 않거나 세션이 다시 뜨면 기본 사양으로 돌아가므로, 무거운 일을 시작할 때마다 다시 조회한다.\n"
     + "applied=적용함. stale=그사이 바뀌었으니 다시 조회한다. limit=허용된 최대치(ceiling)를 넘음. capacity=지금 여유가 없음. alternatives가 있으면 그 자리로 옮기면 받을 수 있다. "
-    + "restart-required=실행 중에는 못 바꿈. 상한은 그대로다. appliesAt이 next-turn이면 이번 턴이 끝난 뒤 새 사양으로 이어진다. releasing=쓰는 중이라 일부만 돌려줬고 나머지는 사용이 줄면 자동으로 돌려준다. "
+    + "restart-required=실행 중에는 못 바꿈. 상한은 그대로다. appliesAt이 next-turn이면 이번 턴이 끝난 뒤 새 사양으로 이어진다. releasing=CPU는 돌려줬고, 메모리는 아직 많이 쓰는 중이라 그대로 두었다가 사용이 줄면 자동으로 돌려준다. release에 restart-required가 오면 사용이 끝난 뒤 다시 release한다. "
     + "reconcile-required나 통신 오류면 같은 변경을 반복하지 말고 먼저 조회한다.\n"
     + "enforced가 false면 걸린 상한이 없는 실행이다. host에 남은 양을 이미 쓸 수 있으니 늘릴 필요가 없다. "
     + "늘린 뒤에도 프로그램에 보이는 총 메모리는 visibleMemMb 그대로다. 총량으로 크기를 정하는 프로그램에는 직접 알려 준다(예: NODE_OPTIONS=--max-old-space-size=4096).",

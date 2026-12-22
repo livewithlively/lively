@@ -39,7 +39,7 @@ export function usageText(r: SpecReport): string {
 /** 바꾼 결과를 한두 문장으로. ok 가 거짓이면 사양이 요청대로 바뀌지 않은 것이다. */
 export function specOutcome(r: SpecReport): { text: string; ok: boolean } {
   if (r.status === 'applied') return { ok: true, text: `사양을 바꿨습니다. 지금 ${spec(r.memMb, r.cpus)}입니다.` };
-  if (r.status === 'releasing') return { ok: true, text: '쓰는 중인 메모리가 있어 일부만 돌려줬습니다. 사용이 줄면 나머지도 자동으로 돌려줍니다.' };
+  if (r.status === 'releasing') return { ok: true, text: 'CPU를 돌려줬습니다. 메모리는 아직 쓰는 중이라, 사용이 줄면 자동으로 돌려줍니다.' };
   if (r.status === 'restart-required') {
     return r.appliesAt === 'next-turn' ? { ok: true, text: '이번 답이 끝나면 새 사양으로 이어집니다.' }
       : { ok: false, text: r.reason === 'memory-in-use' ? '지금 쓰는 메모리보다 작게 줄일 수 없습니다.' : '이 세션은 다시 열어야 사양을 바꿀 수 있습니다.' };
