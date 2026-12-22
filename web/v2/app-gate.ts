@@ -46,6 +46,8 @@
 //  ⚠ 이 잠금은 «앱을 쓰게 이끄는» 것이지 접근 통제가 아니다. 계정 서버는 웹 입장을 막지 않는다 — 사람은 이미 이 워크스페이스의 구성원이다.
 //  ⚠ 못 읽으면 잠그지 않는다 — 계정 서버가 잠깐 죽었다고 화면이 통째로 막히면 안 된다.
 import { api, el, state, sv, toast } from '../core.js';
+import { AI_LOGO } from '../lib/ai-logos.js';
+import { svcLogo } from '../svc-logos.js';
 import { confirmDialog } from '../ui-primitives.js';
 import { desktopDownloader, desktopOs } from './desktop-download.js';
 import { bgUploadLeaveOnce } from './bg-upload.js';
@@ -344,63 +346,93 @@ function ringNode(): { node: HTMLElement; set(face: DlFace): void } {
 }
 
 /** 받는 동안 넘겨 보는 리브 소개 — 한 장에 한 문장과 그림 하나(원준 2026-12-22). 글은 우리 것이고, 둘째 장(혼자 쓰는 AI 와 견줌)만 짜임을 Viktor 에게서 빌렸다. */
-const TOUR: ReadonlyArray<{ key: string; t: string; s: string }> = [
-  { key: 'slack', t: '리브는 슬랙에서 일하는 AI 팀원이에요', s: '채널에서 @리브를 부르면 그 자리에서 답해요.' },
-  { key: 'multi', t: '다른 AI는 혼자 쓰고, 리브는 팀이 함께 써요', s: '리브 하나를 팀 모두가 불러요. 답은 채널에 남아요.' },
-  { key: 'memory', t: '우리 팀이 나눈 대화를 기억해요', s: '지난주에 정한 것을 물으면 그 대화를 찾아 답해요.' },
-  { key: 'sub', t: '쓰던 Claude나 ChatGPT로 생각해요', s: '이미 있는 구독 계정으로 한 번만 로그인하면 돼요.' },
-  { key: 'setup', t: '설정은 리브가 대신 해요', s: '앱을 열면 리브가 슬랙 연결을 직접 눌러요. 나는 로그인만 해요.' },
+//  t = [앞, 힘준 말, 뒤] — 힘준 말만 민트로 선다.
+const TOUR: ReadonlyArray<{ key: string; t: readonly [string, string, string]; s: string }> = [
+  { key: 'slack', t: ['리브는 슬랙에서 일하는 ', 'AI 팀원', '이에요'], s: '채널에서 @리브를 부르면 그 자리에서 답해요.' },
+  { key: 'multi', t: ['다른 AI는 혼자 쓰고, 리브는 ', '팀이 함께', ' 써요'], s: '리브 하나를 팀 모두가 불러요. 답은 채널에 남아요.' },
+  { key: 'memory', t: ['우리 팀이 나눈 대화를 ', '기억', '해요'], s: '지난주에 정한 것을 물으면 그 대화를 찾아 답해요.' },
+  { key: 'sub', t: ['쓰던 ', 'Claude나 ChatGPT', '로 생각해요'], s: '이미 있는 구독 계정으로 한 번만 로그인하면 돼요.' },
+  { key: 'setup', t: ['설정은 ', '리브가 대신', ' 해요'], s: '앱을 열면 리브가 슬랙 연결을 직접 눌러요. 나는 로그인만 해요.' },
 ];
-const TOUR_EVERY_MS = 5200;
+const TOUR_EVERY_MS = 6000;
+const TOUR_COPY = { go: '계속', again: '처음부터 보기' };
 const tourFace = (cls: string): HTMLElement => el('img', { class: cls, src: 'media/liv-mascot.webp', alt: '', draggable: 'false' }) as HTMLElement;
 const tourAv = (ch: string, tone: string): HTMLElement => el('i', { class: 'apg-tv-av', 'data-tone': tone, text: ch }) as HTMLElement;
-const tourMsg = (who: HTMLElement, name: string, ...body: unknown[]): HTMLElement =>
-  el('div', { class: 'apg-tv-msg' }, who, el('div', { class: 'apg-tv-b' }, el('b', { text: name }), el('p', {}, ...body))) as HTMLElement;
 const tourAt = (): HTMLElement => el('span', { class: 'apg-tv-at', text: '@리브' }) as HTMLElement;
+const tourLogo = (html: string | null, cls: string): HTMLElement => { const n = el('span', { class: cls }) as HTMLElement; if (html) n.innerHTML = html; return n; };   // 정적 문자열(lib/ai-logos.ts)
+const tourSlack = (cls: string): HTMLElement => el('span', { class: cls }, svcLogo('slack')) as HTMLElement;
+const tourMsg = (who: HTMLElement, name: string, time: string, app: boolean, ...body: unknown[]): HTMLElement =>
+  el('div', { class: 'apg-tv-msg' }, who, el('div', { class: 'apg-tv-b' },
+    el('p', { class: 'apg-tv-who' }, el('b', { text: name }), app ? el('em', { text: '앱' }) : null, el('time', { text: time })), ...body)) as HTMLElement;
+/** 가운데에서 바깥으로 흐르는 선 — viewBox 는 무대 칸과 같은 비율로 잡는다. */
+const tourWires = (vb: string, lines: ReadonlyArray<readonly [number, number, number, number]>): SVGElement =>
+  sv('svg', { class: 'apg-tv-wires', viewBox: vb, preserveAspectRatio: 'none', 'aria-hidden': 'true' },
+    ...lines.map(([x1, y1, x2, y2], i) => sv('line', { x1: String(x1), y1: String(y1), x2: String(x2), y2: String(y2), style: `--i:${i}` }))) as SVGElement;
 function tourScene(key: string): HTMLElement {
   const box = (...kids: unknown[]): HTMLElement => el('div', { class: 'apg-tv', 'data-scene': key, 'aria-hidden': 'true' }, ...kids) as HTMLElement;
-  if (key === 'slack') return box(el('div', { class: 'apg-tv-win' }, el('div', { class: 'apg-tv-ch', text: '# 마케팅' }),
-    tourMsg(tourAv('김', 'a'), '김민지', tourAt(), ' 이번 주 캠페인 성과 정리해 줘'),
-    tourMsg(tourFace('apg-tv-av apg-tv-liv'), '리브', '세 가지로 정리했어요. 클릭은 지난주보다 늘었고, 문의는 화요일에 가장 많았어요.')));
+  if (key === 'slack') return box(el('div', { class: 'apg-tv-win apg-tv-slack' },
+    el('aside', { class: 'apg-tv-side' }, el('b', { text: '우리 회사' }),
+      ...['공지', '마케팅', '제품기획', '영업'].map((c, i) => el('span', { class: i === 1 ? 'apg-on' : '', text: '# ' + c })),
+      el('span', { class: 'apg-tv-dm' }, tourFace('apg-tv-av apg-tv-liv'), '리브')),
+    el('div', { class: 'apg-tv-main' },
+      el('p', { class: 'apg-tv-ch' }, el('b', { text: '# 마케팅' }), tourSlack('apg-tv-slogo')),
+      tourMsg(tourAv('김', 'a'), '김민지', '오전 10:12', false, el('p', {}, tourAt(), ' 이번 주 캠페인 성과 정리해 줘')),
+      tourMsg(tourFace('apg-tv-av apg-tv-liv'), '리브', '오전 10:12', true, el('p', { text: '지난주와 견줘 정리했어요.' }),
+        el('div', { class: 'apg-tv-table' }, ...[['클릭', 78, '+18%'], ['문의', 56, '42건'], ['전환', 34, '3.1%']].map(([k, w, v], i) =>
+          el('div', { style: `--i:${i}` }, el('span', { text: String(k) }), el('i', {}, el('u', { style: `width:${w}%` })), el('b', { text: String(v) }))))))));
   if (key === 'multi') return box(
-    el('div', { class: 'apg-tv-card' }, el('span', { class: 'apg-tv-tag', text: '다른 AI · 혼자 써요' }),
-      el('div', { class: 'apg-tv-solo' }, tourAv('나', 'c'), el('i', { class: 'apg-tv-dash' }), el('i', { class: 'apg-tv-ai', text: 'AI' })),
-      el('span', { class: 'apg-tv-only', text: '나만 볼 수 있어요' })),
-    el('div', { class: 'apg-tv-card apg-tv-on' }, el('span', { class: 'apg-tv-tag', text: '리브 · 팀이 함께 써요' }),
-      el('div', { class: 'apg-tv-hub' }, el('i', { class: 'apg-tv-ln', 'data-l': '1' }), el('i', { class: 'apg-tv-ln', 'data-l': '2' }), el('i', { class: 'apg-tv-ln', 'data-l': '3' }),
-        el('span', { class: 'apg-tv-p', 'data-p': '1' }, tourAv('김', 'a')), el('span', { class: 'apg-tv-p', 'data-p': '2' }, tourAv('박', 'b')), el('span', { class: 'apg-tv-p', 'data-p': '3' }, tourAv('이', 'c')),
+    el('div', { class: 'apg-tv-card apg-tv-solo' }, el('span', { class: 'apg-tv-tag', text: '다른 AI · 혼자 써요' }),
+      el('div', { class: 'apg-tv-solo-row' }, tourAv('나', 'x'), el('i', { class: 'apg-tv-dash' }), el('i', { class: 'apg-tv-ai', text: 'AI' })),
+      el('span', { class: 'apg-tv-only' }, el('i', { class: 'apg-tv-lock' }), '나만 볼 수 있어요')),
+    el('div', { class: 'apg-tv-card apg-tv-team' }, el('span', { class: 'apg-tv-tag', text: '리브 · 팀이 함께 써요' }),
+      el('div', { class: 'apg-tv-hub' }, tourWires('0 0 400 150', [[200, 75, 62, 34], [200, 75, 92, 122], [200, 75, 338, 34], [200, 75, 308, 122]]),
+        ...[['김', 'a'], ['박', 'b'], ['이', 'c'], ['최', 'd']].map(([ch, tone], i) => el('span', { class: 'apg-tv-p', 'data-p': String(i + 1) }, tourAv(ch, tone))),
         tourFace('apg-tv-core')),
       el('span', { class: 'apg-tv-chip' }, tourAt(), ' 고객 안내문 초안 써 줘')));
   if (key === 'memory') return box(
-    el('div', { class: 'apg-tv-recs' }, ...[['# 제품기획', '출시는 1월 8일로 해요'], ['# 영업', '가격은 회의에서 정한 대로'], ['# 공지', '안내 메일은 다음 주에']].map(([c, t], i) =>
-      el('div', { class: 'apg-tv-rec', style: `--i:${i}` }, el('b', { text: c }), el('span', { text: t })))),
-    el('div', { class: 'apg-tv-ans' }, tourFace('apg-tv-av apg-tv-liv'), el('div', { class: 'apg-tv-b' }, el('b', { text: '리브' }), el('p', { text: '출시는 1월 8일이에요. 가격과 안내 메일 일정도 같이 정리했어요.' }), el('span', { class: 'apg-tv-src', text: '슬랙 대화 3' }))));
+    el('div', { class: 'apg-tv-recs' }, ...[['# 제품기획', '3주 전', '출시는 1월 8일로 해요'], ['# 영업', '지난주', '가격은 회의에서 정한 대로 가요'], ['# 공지', '그저께', '안내 메일은 다음 주에 보내요']].map(([c, d, t], i) =>
+      el('div', { class: 'apg-tv-rec', style: `--i:${i}` }, el('p', {}, tourSlack('apg-tv-slogo'), el('b', { text: c }), el('time', { text: d })), el('span', { text: t })))),
+    el('i', { class: 'apg-tv-flow' }),
+    el('div', { class: 'apg-tv-ans' }, tourFace('apg-tv-av apg-tv-liv'), el('div', { class: 'apg-tv-b' },
+      el('p', { class: 'apg-tv-who' }, el('b', { text: '리브' }), el('em', { text: '앱' })),
+      el('p', { text: '출시는 1월 8일이에요. 가격과 안내 메일 일정도 같이 정리했어요.' }),
+      el('p', { class: 'apg-tv-srcs' }, ...['# 제품기획', '# 영업', '# 공지'].map((c) => el('span', { class: 'apg-tv-src', text: c }))))));
   if (key === 'sub') return box(el('div', { class: 'apg-tv-subs' },
-    el('span', { class: 'apg-tv-pill', text: 'Claude' }), el('span', { class: 'apg-tv-pill', text: 'ChatGPT' })),
-    el('i', { class: 'apg-tv-down' }), tourFace('apg-tv-core apg-tv-core-lg'), el('span', { class: 'apg-tv-only', text: '내 구독으로 로그인' }));
-  return box(el('div', { class: 'apg-tv-win apg-tv-brow' }, el('div', { class: 'apg-tv-bar' }, el('i', {}), el('i', {}), el('i', {}), el('span', { text: 'slack.com' })),
-    el('ul', { class: 'apg-tv-todo' }, ...['슬랙 앱 만들기', '채널에 들어가기', '첫 인사 올리기'].map((t, i) => el('li', { style: `--i:${i}` }, el('i', {}), t))),
-    el('span', { class: 'apg-tv-by' }, tourFace('apg-tv-av apg-tv-liv'), '리브가 조작 중')));
+    tourWires('0 0 400 240', [[118, 62, 200, 168], [282, 62, 200, 168]]),
+    el('div', { class: 'apg-tv-sub', 'data-ai': 'claude' }, tourLogo(AI_LOGO.claude, 'apg-tv-logo'), el('b', { text: 'Claude' }), el('span', { text: '내 구독' })),
+    el('div', { class: 'apg-tv-sub', 'data-ai': 'codex' }, tourLogo(AI_LOGO.codex, 'apg-tv-logo'), el('b', { text: 'ChatGPT' }), el('span', { text: '내 구독' })),
+    tourFace('apg-tv-core apg-tv-core-lg'), el('span', { class: 'apg-tv-chip apg-tv-chip-on', text: '로그인 한 번' })));
+  return box(el('div', { class: 'apg-tv-win apg-tv-brow' },
+    el('div', { class: 'apg-tv-bar' }, el('i', {}), el('i', {}), el('i', {}), el('span', {}, tourSlack('apg-tv-slogo'), 'api.slack.com/apps')),
+    el('div', { class: 'apg-tv-page' },
+      el('div', { class: 'apg-tv-form' }, el('b', { text: 'Lively 앱을 워크스페이스에 설치' }), el('i', {}), el('i', {}), el('i', { class: 'apg-tv-short' }),
+        el('span', { class: 'apg-tv-allow', text: '허용' })),
+      el('ul', { class: 'apg-tv-todo' }, ...['슬랙 앱 만들기', '채널에 들어가기', '첫 인사 올리기'].map((t, i) => el('li', { style: `--i:${i}` }, el('i', {}), t)))),
+    el('span', { class: 'apg-tv-cur' }, sv('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, sv('path', { d: 'M5 3l14 8-6.2 1.6L10 19z' })), el('em', {}, tourFace('apg-tv-av apg-tv-liv'), '리브'))));
 }
-/** 소개 장면 묶음 — 저절로 넘어가고, 화살표나 점을 누르면 그 장에 선다(그 뒤로는 저절로 넘기지 않는다). alive() 가 거짓이면 스스로 멈춘다. */
+/** 소개 장면 묶음 — 저절로 넘어가고, [계속] 이나 점을 누르면 그 장에 선다(그 뒤로는 저절로 넘기지 않는다). alive() 가 거짓이면 스스로 멈춘다. */
 function tourNode(alive: () => boolean, everyMs: number): HTMLElement {
   let at = 0, auto = true;
   const stage = el('div', { class: 'apg-tour-stage' }, ...TOUR.map((x) => tourScene(x.key))) as HTMLElement;
   const t = el('h3', { class: 'apg-tour-t' }) as HTMLElement;
   const s = el('p', { class: 'apg-tour-s' }) as HTMLElement;
+  const count = el('span', { class: 'apg-tour-n' }) as HTMLElement;
   const dots = TOUR.map((_, i) => el('button', { class: 'apg-tour-dot', type: 'button', 'aria-label': `${i + 1}번째 소개`, 'data-no-autofocus': '', onclick: () => { auto = false; show(i); } }) as HTMLButtonElement);
-  const arrow = (dir: number, label: string): HTMLElement => el('button', { class: 'apg-tour-arw', type: 'button', 'aria-label': label, 'data-dir': dir < 0 ? 'prev' : 'next', 'data-no-autofocus': '',
-    onclick: () => { auto = false; show((at + dir + TOUR.length) % TOUR.length); } }) as HTMLElement;
+  const go = el('button', { class: 'apg-tour-go', type: 'button', 'data-no-autofocus': '', onclick: () => { auto = false; show((at + 1) % TOUR.length); } }) as HTMLButtonElement;
   const show = (i: number): void => {
     at = i;
     Array.from(stage.children).forEach((c, k) => { (c as HTMLElement).classList.toggle('apg-on', k === i); });
-    t.textContent = TOUR[i].t; s.textContent = TOUR[i].s;
-    dots.forEach((d, k) => { d.classList.toggle('apg-on', k === i); });
+    const [a, b, c] = TOUR[i].t;
+    t.replaceChildren(a, el('em', { text: b }), c); s.textContent = TOUR[i].s;
+    dots.forEach((d, k) => { d.classList.toggle('apg-on', k === i); d.classList.toggle('apg-seen', k < i); });
+    count.textContent = `${i + 1} / ${TOUR.length}`;
+    go.textContent = i === TOUR.length - 1 ? TOUR_COPY.again : TOUR_COPY.go;
   };
   show(0);
   const timer = setInterval(() => { if (!alive()) { clearInterval(timer); return; } if (auto) show((at + 1) % TOUR.length); }, everyMs);
-  return el('section', { class: 'apg-tour', 'aria-label': '리브 소개', 'aria-live': 'off' }, stage, el('div', { class: 'apg-tour-say' }, t, s),
-    el('div', { class: 'apg-tour-nav' }, arrow(-1, '앞 소개'), el('div', { class: 'apg-tour-dots' }, ...dots), arrow(1, '다음 소개'))) as HTMLElement;
+  return el('section', { class: 'apg-tour', 'aria-label': '리브 소개', 'aria-live': 'off' }, stage,
+    el('div', { class: 'apg-tour-nav' }, el('div', { class: 'apg-tour-dots' }, ...dots), count),
+    el('div', { class: 'apg-tour-say' }, t, s), go) as HTMLElement;
 }
 
 /** 모달을 세운다. plan.mode 가 none 이면 아무것도 하지 않는다. */
