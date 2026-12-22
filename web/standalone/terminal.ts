@@ -17,7 +17,7 @@ import {                                  // #4406 Claude Code 입력칸 선택 
   boxFingerprint, cmpPos as asCmp, lineEnd, decideAppSelKey, isTypingKey, versionAtLeast, APP_SELECT_MIN, // asCmp — #1155 의 cmpPos({x,y})와 다른 자리 모양({row,col})
 } from './app-select.js';
 import type { Screen as AsScreen, Box as AsBox, Pos as AsPos, Motion as AsMotion } from './app-select.js';
-import { UploadBook, fmtBytes, upPercent, upStatusText } from './upload-queue.js';   // #5361 올리기 진행 표시 — 같은 파일·이름 예약(순수 판정)
+import { EnterHold, UploadBook, clipboardImageName, fmtBytes, isClipboardName, joinUploadPath, upPercent, upStatusText } from './upload-queue.js';   // #5361 올리기 진행 표시 — 같은 파일·이름 예약(순수 판정)
 import { uiPaneLink } from './ui-link.js';   // #5583 우리 화면의 자료 링크(#/f · #/k/)는 새 탭이 아니라 곁칸에서(정본 web/lib/ui-link.ts 의 사본)
 import { pathMatches as pathMatchesPure, pathLinkTarget, isPathLink, knowledgeCandidates, knowledgeMatches } from './path-link.js';   // #5650 경로·지식 이름 판정 — 대화 화면(web/lib/path-link.ts 사본)과 한 규칙
 import type { UpJob } from './upload-queue.js';
@@ -2137,6 +2137,9 @@ function showDropHint() {
 //   바로 위»다(화면 고정 자리면 바를 덮는다). 세션 그리드의 칸(iframe)에서도 그 칸 안에 선다.
 //  끊겨도 반쯤 쓴 파일은 남지 않는다 — 서버는 임시 파일에 받다가 다 받은 뒤에야 이름을 바꾼다(src/terminal/upload-file.ts).
 const upBook = new UploadBook();
+//  경로를 먼저 넣고 올리는 파일들(#6694) — 다 올라갈 때까지 Enter 를 맡아 둔다(판정은 upload-queue.ts EnterHold).
+const enterHold = new EnterHold();
+const placedJobs = new Map<number, UpJob>();
 const upUi = new Map<number, { row: any; nameEl: any; pctEl: any; bar: any; fill: any; sub: any; btn: any; ctl: AbortController | null }>();
 let upqEl: any = null;
 
@@ -2186,7 +2189,7 @@ function dropUpRow(job: UpJob) {
   if (!upUi.size && upqEl) upqEl.remove();
 }
 function upButton(job: UpJob) {
-  if (job.state === 'wait') { job.state = 'cancel'; upBook.release(job); dropUpRow(job); guardUploadUnload(); toast('올리기를 취소했어요 — ' + job.name); return; }
+  if (job.state === 'wait') { job.state = 'cancel'; upBook.release(job); dropUpRow(job); guardUploadUnload(); toast('올리기를 취소했어요 — ' + job.name + unplace(job)); return; }
   if (job.state === 'send') { const u = upUi.get(job.id); if (u && u.ctl) u.ctl.abort(); return; }   // 마무리는 sendUpload 의 catch 가 한다
   dropUpRow(job);   // 다 올렸다·못 올렸다 — 사람이 닫는다
 }
@@ -2279,8 +2282,8 @@ async function sendUpload(job: UpJob, file, rel: string): Promise<any> {
     }, ctl.signal);
     return j || {};
   } catch (e) {
-    if (e && e.name === 'AbortError') { job.state = 'cancel'; dropUpRow(job); toast('올리기를 취소했어요 — ' + job.name); }
-    else { job.state = 'fail'; job.error = (e && e.message) || ''; paintUpload(job); }
+    if (e && e.name === 'AbortError') { job.state = 'cancel'; dropUpRow(job); toast('올리기를 취소했어요 — ' + job.name + unplace(job)); }
+    else { job.state = 'fail'; job.error = (e && e.message) || ''; job.note = unplace(job).trim(); paintUpload(job); }
     return null;
   } finally {
     if (u) u.ctl = null;
@@ -2293,8 +2296,11 @@ async function sendUpload(job: UpJob, file, rel: string): Promise<any> {
 //  왜 타임스탬프(20260729-143022-) 를 안 쓰나: 그 접두어가 통째로 입력창에 꽂혀 경로를 길게 만들고, 사람이 자기 파일을
 //  못 알아본다. 덮어쓰기(서버 PUT 은 그냥 쓴다)는 막아야 하므로 조회로 회피한다 — 목록을 못 읽으면(폴더 없음 등)
 //  이미 있는 이름은 없다고 본다.
+//  붙여넣은 이미지는 묻지 않는다(#6694) — 이름에 붙여넣은 시각이 밀리초까지 들어 있어 목록을 기다릴 까닭이 없고, 기다리면 그 사이 친 글에
+//   경로가 끼어든다. 같은 순간의 이름은 예약(UploadBook)과 이 화면에서 이미 쓴 이름(clipNames)이 막는다.
 //  ★ #5361 — 목록엔 **다 올라간** 파일만 있다. 올리는 중인 파일의 이름도 예약으로 쳐야 함께 놓은 같은 이름이 서로를
 //   덮지 않는다(UploadBook.reserve). 목록을 받은 뒤 고르기·예약은 한 틱 안에 끝난다 — 두 파일이 같은 이름을 집을 틈이 없다.
+const clipNames = new Set<string>();
 async function uniqueUploadName(job: UpJob) {
   const taken = new Set<string>();
   try {
@@ -2310,6 +2316,10 @@ function dropName(file) {
   //  **완성형 음절**(U+AC00~U+D7A3)이라 그 자모가 한 글자도 안 맞고, 이름 전체가 밑줄로 치환됐다
   //  (실측: `경진대회 참가신청서-라이블리-3.html` → `________________________-_________-3.html`).
   //  서버는 이미 NFC 정본으로 쓰므로(#1278b nfcPath) 여기서 미리 합치는 것이 그 규약과 같은 자다.
+  if (isClipboardName(file.name)) {
+    const ext = (/\.([a-z0-9]+)$/i.exec(file.name || '') || [])[1] || String(file.type || '').split('/')[1] || 'png';
+    return clipboardImageName(new Date(), ext.replace(/[^a-z0-9]/gi, '') || 'png');
+  }
   let name = (file.name || 'pasted').normalize('NFC').split(/[/\\]/).pop().replace(/[^\w.\-가-힣]/g, '_');
   if (!/\.[a-z0-9]+$/i.test(name)) name += '.' + (((file.type || '').split('/')[1]) || 'png');
   return name;
@@ -2317,39 +2327,102 @@ function dropName(file) {
 // 이미지/파일을 작업폴더(cwd)의 uploads/ 로 업로드하고 그 경로를 입력창에 꽂는다. 웹 터미널은 이미지 바이트를
 //  텍스트 스트림으로 못 흘리므로(터미널=텍스트), 파일로 올리고 경로를 입력해 안에서 도는 에이전트가 읽게 한다.
 //  자동 전송 안 함 — 사용자가 설명을 덧붙여 Enter. (업로드 PUT 가 상위 폴더를 자동 생성.)
-//  세우기(queueUpload, 동기)와 올리기(runDrop)를 나눈 이유(#5361): 여러 파일을 한 번에 놓으면 모두 먼저 칸에 세워
-//   «차례를 기다리고 있어요» 로 보이게 하고, 그 사이 같은 파일을 다시 놓아도 알아본다.
-async function runDrop(job: UpJob, file) {
+//  세우기(queueUpload, 동기) → 경로 넣기(placePath) → 올리기(runDrop)로 나눈다. 여러 파일을 한 번에 놓으면 모두 먼저 칸에 세워
+//   «차례를 기다리고 있어요» 로 보이게 하고, 그 사이 같은 파일을 다시 놓아도 알아본다(#5361).
+//  ★ #6694 — **경로를 먼저 넣고 그다음에 올린다.** 종전엔 다 올라간 뒤 서버가 준 경로를 넣어, 그동안 치던 글 한가운데로 경로가
+//   끼어들었다(원준 2026-12-22). 이제 붙여넣은 이미지의 경로는 붙여넣기 이벤트 안에서 곧바로 들어간다(아래 두 값을 미리 안다):
+//   · 폴더 — 세션을 열 때 받아 둔 uploads/ 의 절대경로(loadUploadDir).  · 이름 — 시각이 든 이름(dropName).
+//   이름이 있는 파일은 겹치는 이름을 한 번 물은 뒤 넣는다. 폴더를 모르면(옛 노드 · 옛 서버) 종전대로 다 올린 뒤에 넣는다.
+let uploadDir = '';
+let uploadDirAsk: Promise<void> | null = null;
+function loadUploadDir(): Promise<void> {
+  if (uploadDir) return Promise.resolve();
+  if (!uploadDirAsk) {
+    uploadDirAsk = api(sUrl('/upload-root')).then((d) => { uploadDir = (d && typeof d.dir === 'string' && d.dir) || ''; })
+      .catch(() => { /* 모른다 — 다음에 다시 묻는다 */ }).finally(() => { uploadDirAsk = null; });
+  }
+  return uploadDirAsk;
+}
+// 절대경로엔 공백·한글이 흔해(프로젝트 폴더명) 작은따옴표로 감싼다(내부 ' 는 '\'' 로 이스케이프). 앞뒤 공백까지가 넣는 글이다.
+const quotedPath = (abs: string): string => " '" + abs.replace(/'/g, "'\\''") + "' ";
+//  이름을 정하고, 폴더를 알면 경로를 입력창에 넣는다. ⚠ 붙여넣은 이미지는 폴더를 알고 있으면 await 를 한 번도 지나지 않는다 —
+//   그래야 붙여넣은 그 자리에 들어간다(다음 글자보다 먼저).
+async function placePath(job: UpJob, clip: boolean) {
   if (job.state !== 'wait') return;
-  const name = await uniqueUploadName(job);
+  if (clip) { upBook.reserve(job, clipNames); clipNames.add(job.name); }
+  else await uniqueUploadName(job);
+  if (!uploadDir) await loadUploadDir();
   if (job.state !== 'wait') return;   // 이름을 고르는 사이 취소됐다
   paintUpload(job);
-  const rel = 'uploads/' + name;
-  const j = await sendUpload(job, file, rel);
-  if (!j) return;
-  const abs = j.path || rel; // 서버가 준 절대경로 — 클코 cwd 가 세션 루트와 달라도 바로 찾음(안 주면 종전처럼 상대경로)
-  // 절대경로엔 공백·한글이 흔해(프로젝트 폴더명) 작은따옴표로 감싼다(내부 ' 는 '\'' 로 이스케이프). 전송은 사용자가.
-  const quoted = "'" + abs.replace(/'/g, "'\\''") + "'";
+  if (!uploadDir) return;
+  const text = quotedPath(joinUploadPath(uploadDir, job.name));
+  insertPath(text);
+  job.placed = text;
+  placedJobs.set(job.id, job);
+  enterHold.add(job.id);
+}
+//  먼저 넣은 경로의 파일이 끝났다 — 맡아 둔 Enter 를 보내거나(전부 다 올렸다) 버린다(못 올렸다 · 취소했다).
+function settlePlaced(job: UpJob, ok: boolean) {
+  if (!placedJobs.delete(job.id)) return;
+  const r = enterHold.settle(job.id, ok);
+  playInputs(r.send);
+  if (r.act !== 'dropped') return;
+  noteHold(false);
+  toast('파일을 다 올리지 못해 보내지 않았어요. 입력창을 확인해 주세요.', true);
+}
+//  못 올린 파일의 경로를 입력창에서 거둔다. 폰의 글 상자는 우리 것이라 직접 지우고, 터미널 줄은 앱의 것이라 지울 자리를 알 수 없어 말로 알린다.
+//   돌려주는 값 = 알림에 덧붙일 말(없으면 빈 글).
+function unplace(job: UpJob): string {
+  if (!job.placed) return '';
+  const cut = removeFromComposer(job.placed);
+  job.placed = '';
+  settlePlaced(job, false);
+  return cut ? '' : ' 입력창에 넣은 경로는 지워 주세요.';
+}
+//  Enter 를 맡았다는 것을 올리는 줄마다 적는다(알림은 곧 사라지고, 큰 파일은 오래 걸린다).
+function noteHold(on: boolean) {
+  for (const j of placedJobs.values()) { j.note = on ? '다 올리면 바로 보낼게요.' : ''; if (upUi.has(j.id)) paintUpload(j); }
+}
+function insertPath(text: string) {
   // ★ #4229 — 폰(모바일 입력 바가 켜진 상태)에선 경로를 PTY 가 아니라 **입력 바의 글 상자**에 넣는다. 폰의 글은 그 상자에서
   //  완성해 [보내기]로 한 번에 나가므로, 경로만 터미널 줄에 먼저 꽂으면 사람이 쓰는 글과 경로가 두 자리로 갈린다(그리고
   //  터미널 줄은 폰에서 읽기 전용이라 고칠 수도 없다). 데스크톱·바를 끈 폰은 종전대로 sendInput.
-  if (!insertIntoComposer(' ' + quoted + ' ')) sendInput(' ' + quoted + ' '); // 경로를 입력창에 삽입(앞뒤 공백)
-  //  경로가 입력창에 들어간 것이 곧 완료 표시라 진행 줄은 바로 걷는다(#6526 — «다 올렸어요» 줄을 남기지 않는다).
+  if (!insertIntoComposer(text)) sendInput(text);
   //  ⚠ 입력창 표시 자체를 파일명으로 바꿀 수는 없다: sendInput 은 PTY 로 바이트를 흘릴 뿐이고 그 줄을 그리는 건
   //   클로드 코드 TUI 라, 화면에 보이는 문자열이 곧 클로드가 받는 문자열이다(표시만 갈아끼울 층이 없다).
+}
+async function runDrop(job: UpJob, file) {
+  if (job.state !== 'wait') return;
+  const rel = 'uploads/' + job.name;
+  const j = await sendUpload(job, file, rel);
+  if (!j) return;
+  const abs = j.path || (job.placed ? '' : rel);   // 서버가 준 절대경로 — 클코 cwd 가 세션 루트와 달라도 바로 찾음(안 주면 종전처럼 상대경로)
+  if (!job.placed) insertPath(quotedPath(abs));
+  else if (abs && quotedPath(abs) !== job.placed) {
+    //  연 뒤에 세션 폴더가 바뀌었다 — 먼저 넣은 경로에는 파일이 없다. 맞는 경로를 다시 넣고, 맡은 Enter 는 보내지 않는다.
+    uploadDir = '';
+    const more = unplace(job);
+    insertPath(quotedPath(abs));
+    toast('세션 폴더가 바뀌어 새 경로를 넣었어요.' + (more ? ' 앞에 넣은 경로는 지워 주세요.' : ''));
+  }
+  //  올리는 줄은 바로 걷는다(#6526 — «다 올렸어요» 줄을 남기지 않는다).
   upDone(job);
+  settlePlaced(job, true);
   if (explorerLoaded) loadDir(curDir);
 }
 // keyFile — 같은 파일 판정에 쓸 원본(queueUpload 머리말).
 async function dropFileToAgent(file, keyFile?) {
   if (!file) return;
   const job = queueUpload(file, 'uploads', dropName(file), keyFile);
-  if (job) await runDrop(job, file);
+  if (!job) return;
+  await placePath(job, isClipboardName(file.name));
+  await runDrop(job, file);
 }
-// 한 번에 놓은 여러 파일 — 모두 먼저 세우고 하나씩 올린다. 순서대로 — 경로가 놓은 순서로 입력창에 들어간다.
+// 한 번에 놓은 여러 파일 — 모두 먼저 세우고, 경로를 놓은 순서로 전부 넣은 뒤 하나씩 올린다.
 async function dropFilesToAgent(files) {
   const jobs: Array<[UpJob, any]> = [];
   for (const f of files) { if (!f) continue; const job = queueUpload(f, 'uploads', dropName(f)); if (job) jobs.push([job, f]); }
+  for (const [job, f] of jobs) await placePath(job, isClipboardName(f.name));
   for (const [job, f] of jobs) await runDrop(job, f);
 }
 // ── 입력줄 선택·되돌리기 (#3778 · 여러 줄 #3870) ────────────────────────────────────────
@@ -3016,10 +3089,30 @@ let pendingEnter: { timer: any } | null = null;   // 폰 보내기가 화면 확
 function emitInput(d: string): void {
   lastInputAt = Date.now();
   if (pendingEnter) fireEnter('before next input');   // 폰 보내기가 Enter 를 미뤄 둔 사이의 입력 — Enter 가 먼저다(#4990)
+  //  먼저 넣은 경로의 파일이 아직 올라가는 중이면 Enter 를 맡는다(#6694). 저절로 나가는 답 · 화면 넘기기는 맡은 동안에도 그대로 지난다.
+  if (!isAutoReply(d) && !/^\x1b\[[56]~$/.test(d)) {
+    const r = enterHold.offer(d);
+    if (r.act === 'hold') { dlog('hold', 'enter'); noteHold(true); toast('파일을 다 올리면 바로 보낼게요. Esc 를 누르면 보내지 않아요.'); }
+    if (r.act === 'cancel') { dlog('hold', 'cancel'); noteHold(false); toast('보내기를 멈췄어요.'); }
+    if (r.act !== 'pass') { playInputs(r.send); return; }
+  }
   if (opBusy) { opQueue.push(d); return; }
   rawInput(d);
 }
 function rawInput(d: string): void { if (ws && ws.readyState === 1) { try { ws.send(JSON.stringify({ t: 'i', d })); } catch (_) { /* noop */ } } }
+//  맡아 둔 입력을 순서대로 내보낸다(#6694). Enter 앞뒤로는 잠깐 띄운다 — 글과 한 덩어리로 읽히면 제출이 아니라 줄바꿈이 된다(#4990 · #5332).
+//   내보내는 동안 새로 친 글은 op 처럼 뒤에 줄 세운다.
+const PLAY_GAP_MS = 80;
+async function playInputs(list: string[]): Promise<void> {
+  if (!list.length) return;
+  if (opBusy) { opQueue.push(...list); return; }
+  beginOp();
+  for (let i = 0; i < list.length; i++) {
+    if (i && (list[i] === '\r' || list[i - 1] === '\r')) await new Promise((r) => setTimeout(r, PLAY_GAP_MS));
+    rawInput(list[i]);
+  }
+  endOp();
+}
 let opWatchdog: any = null;
 /** op 시작 — 입력을 줄 세운다. 어떤 이유로든 끝이 안 불리면 3초 뒤 스스로 푼다(입력이 영영 막히면 그게 가장 큰 사고다). */
 function beginOp(): void {
@@ -3552,7 +3645,7 @@ function schedulePasteFallback() {
       let textDone = false; // 클립보드가 항목을 여러 개로 쪼개 줘도 텍스트는 한 번만 붙인다(중복 방지)
       for (const it of its) {
         const t = (it.types || []).find((x) => x.startsWith('image/'));
-        if (t) await dropFileToAgent(new File([await it.getType(t)], 'pasted.' + (t.split('/')[1] || 'png'), { type: t }));
+        if (t) void dropFileToAgent(new File([await it.getType(t)], 'pasted.' + (t.split('/')[1] || 'png'), { type: t }));
         else if (!textDone && (it.types || []).includes('text/plain')) { textDone = true; pasteReplacingSel(await (await it.getType('text/plain')).text()); }
       }
     }).catch(() => navigator.clipboard.readText().then((t) => pasteReplacingSel(t)).catch(() => { /* noop */ }));
@@ -4308,18 +4401,37 @@ function insertIntoComposer(text) {
   try { mcompEl.focus(); } catch (_) { /* noop */ }
   return true;
 }
-// 폰에서 고른 사진·파일을 하나씩 올린다(#4229). 끌어놓기와 같은 함수(dropFileToAgent)를 타므로 올라가는 자리(uploads/)·
-//  이름 규칙·경로 삽입·진행 칸(#5361)이 데스크톱과 같다. 순서대로 — 경로가 고른 순서로 글 상자에 들어간다.
+// 입력 바의 글 상자에서 우리가 넣은 글을 찾아 지운다(#6694 — 못 올린 파일의 경로). 못 찾으면(이미 보냈다 · 사람이 고쳤다 · 바가 없다) false.
+function removeFromComposer(text) {
+  if (!mcompEl || !mobileDockOn()) return false;
+  const v = String(mcompEl.value || '');
+  const at = v.indexOf(text);
+  if (at < 0) return false;
+  const st = typeof mcompEl.selectionStart === 'number' ? mcompEl.selectionStart : v.length;
+  mcompEl.value = v.slice(0, at) + v.slice(at + text.length);
+  const caret = st <= at ? st : Math.max(at, st - text.length);
+  try { mcompEl.selectionStart = mcompEl.selectionEnd = caret; } catch (_) { /* noop */ }
+  mobileGrow(); saveDraft(); paintSend();
+  return true;
+}
+// 폰에서 고른 사진·파일을 올린다(#4229). 끌어놓기와 같은 함수를 타므로 올라가는 자리(uploads/)·
+//  이름 규칙·경로 삽입·진행 칸(#5361)이 데스크톱과 같다. 경로를 고른 순서로 글 상자에 모두 넣은 뒤 하나씩 올린다(#6694).
 //  아주 큰 파일(폰이면 대개 동영상)은 한 번 묻는다 — 셀룰러로 몇 분이 걸리고 AI 가 읽지도 못한다.
 //  같은 파일 판정은 사람이 고른 원본(f)으로 한다 — HEIC 를 JPEG 로 바꾼 파일은 고를 때마다 새 파일이다.
 const ATTACH_ASK_BYTES = 50 * 1024 * 1024;
 export async function attachFilesToAgent(files) {
+  const jobs: Array<[UpJob, any]> = [];
   for (const f of [...(files || [])]) {
     if (!f) continue;
     if (f.size > ATTACH_ASK_BYTES && typeof confirm === 'function'
       && !confirm((f.name || '파일') + ' 은 ' + Math.round(f.size / 1048576) + 'MB 예요. 올릴까요? (AI 는 사진·문서만 읽어요)')) continue;
-    await dropFileToAgent(await prepareAttachment(f), f);
+    const file = await prepareAttachment(f);
+    const job = queueUpload(file, 'uploads', dropName(file), f);
+    if (!job) continue;
+    jobs.push([job, file]);
+    await placePath(job, isClipboardName(file.name));
   }
+  for (const [job, file] of jobs) await runDrop(job, file);
 }
 // iOS 사진 보관함은 보통 JPEG 로 바꿔 주지만, 파일 앱에서 고르면 HEIC 가 그대로 온다 — AI 는 HEIC 를 못 읽는다.
 //  브라우저가 HEIC 를 그릴 수 있으면(사파리) 캔버스로 JPEG 로 바꾸고, 못 그리면 그대로 올리고 알린다(막지는 않는다).
@@ -5361,6 +5473,7 @@ export async function boot() {
   // #1820 — 메타는 어차피 제목·프로젝트 링크 때문에 받는다. 그 값으로 **붙기 전에** '되살릴 세션인가'를 판정한다
   //  (아래 connectNow 직전에서 await). 여기서 await 하지 않는 이유: 화면 구성·폰트 로드를 1 RTT 만큼 늦추지 않으려고.
   const metaAtBoot = loadSessionMeta();
+  void loadUploadDir();   // #6694 — 붙여넣은 그 순간 경로를 넣으려면 폴더를 미리 알아야 한다
   if (!EMBED) startSeenStamp();
 
   // 이름 라이브 반영 — 다른 탭(프로젝트/세션 매니저)에서 이름을 바꾸면 같은 브라우저 안에선 즉시 받는다.

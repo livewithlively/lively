@@ -100,7 +100,7 @@ async function exercise() {
   reply(json({ session: { id: "two" } }));
   await tick();
   return { empty, cancelled, pending, returned, repeatLocked, failed, posts, retried: state(), uploads,
-    remaining: host.querySelectorAll(".pn-att-c").length };
+    remaining: host.querySelectorAll(".att-tile").length };
 }
 
 const html = `<!doctype html><meta charset="utf-8"><div id="toasts"></div><div id="home"></div><pre id="out"></pre>
