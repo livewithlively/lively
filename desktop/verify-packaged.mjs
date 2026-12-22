@@ -14,7 +14,7 @@
 //
 // 끝값: 0 = 전부 통과 · 1 = 앱이 안 뜨거나 판정 실패 · 2 = 잴 수 없음(산출물 없음 · Node 가 낮음). 1 과 2 모두 릴리스를 막는다.
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -57,7 +57,7 @@ const FACTS = `(async () => {
   };
 })()`;
 
-const WINDOW_MS = 45_000;   // 창이 뜨기까지 — 맥은 창보다 먼저 로그인 셸의 PATH 를 읽는다(최대 8초)
+const WINDOW_MS = 45_000;   // 창이 뜨기까지 — 맥은 창보다 먼저 로그인 셸의 PATH 를 읽는다(두 번, 각각 최대 8초)
 const FACTS_MS = 15_000;    // 창이 뜬 뒤 화면이 다 그려지기까지
 const LAUNCHES = 3;         // 창이 안 떴거나 화면과 말이 끊겼을 때만 다시 띄운다 — 판정 실패는 다시 하지 않는다
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -121,7 +121,9 @@ async function launchOnce(bin, args, version) {
   }
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+// ⚠ 두 경로를 다 풀어서 견준다 — import.meta.url 은 링크가 풀린 경로이고 argv[1] 은 부른 그대로라, 그냥 견주면 링크 너머로
+//  불렀을 때 아무것도 안 하고 0 으로 끝난다(릴리스에서는 «통과»).
+if (process.argv[1] && realpathSync(fileURLToPath(import.meta.url)) === realpathSync(process.argv[1])) {
   const here = dirname(fileURLToPath(import.meta.url));
   const cannot = (why) => { console.error(`::error::실행 검증을 할 수 없다 — ${why}`); process.exit(2); };
   if (typeof WebSocket !== "function") cannot(`Node 22 이상이어야 한다(지금 ${process.version})`);
@@ -134,7 +136,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
     const t0 = Date.now();
     run = await launchOnce(bin, process.argv.slice(2), version);
     console.log(`띄우기 ${i}/${LAUNCHES} — ${run.facts ? "창이 떴다" : run.error} (${((Date.now() - t0) / 1000).toFixed(1)}초)`);
-    if (run.facts) break;
+    if (run.facts) { if (i > 1) console.log(`::warning::패키지된 앱이 ${i}번째에야 떴다 — 앞의 실패 까닭은 이 스텝의 로그에 있다`); break; }
   }
   const checks = run.facts ? judgePackaged(run.facts, version) : [{ ok: false, label: "앱이 뜬다", got: run.error }];
   for (const c of checks) console.log(`[${c.ok ? "PASS" : "FAIL"}] ${c.label}${c.ok ? "" : `  받은 값: ${JSON.stringify(c.got)}`}`);

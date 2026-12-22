@@ -1857,11 +1857,13 @@ t("V5 업데이트 상태 문구 — reason 마다 다르고, '구조적 불가'
 //  그래서 세 가지를 PR 에서 못박는다 — 판정이 틀린 것을 잡는가 · 판정이 읽는 값을 지금 앱이 주는가 · 릴리스를 실제로 막는가.
 {
   const { judgePackaged, findPackagedApp } = await import("../verify-packaged.mjs");
-  const { mkdirSync, writeFileSync } = await import("node:fs");
+  const { mkdirSync, writeFileSync, symlinkSync } = await import("node:fs");
   const { dirname } = await import("node:path");
+  const { spawnSync } = await import("node:child_process");
   const read = (rel) => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), "utf8").replace(/\r\n/g, "\n");
   const V = "0.1.460";
   const good = () => ({ title: "라이블리", bg: "rgb(255, 255, 255)", preload: "function", signin: { screen: "start", appVersion: V }, ver: `버전 ${V}` });
+  const codeOnly = (s) => s.split("\n").filter((l) => !/^\s*#/.test(l)).join("\n");
   const failed = (facts, v = V) => judgePackaged(facts, v).filter((c) => !c.ok).map((c) => c.id);
 
   t("Z7h1 ★ 판정 — 멀쩡하면 전부 통과, 하나가 깨지면 그 하나를 짚는다", () => {
@@ -1912,15 +1914,34 @@ t("V5 업데이트 상태 문구 — reason 마다 다르고, '구조적 불가'
     const at = (s) => { const i = wf.indexOf(s); assert.ok(i >= 0, `워크플로에 «${s}» 가 없다`); return i; };
     const runAt = at("run: node verify-packaged.mjs");
     assert.ok(at("electron-builder --mac") < runAt && at("electron-builder --win") < runAt && runAt < at("softprops/action-gh-release"), "순서가 빌드 → 실행 검증 → 업로드가 아니다");
-    const step = wf.slice(0, runAt).split("- name:").pop();
-    assert.match(step, /^\s*산출물 실행 검증/);
+    // 스텝은 다음 스텝 앞까지 통째로 본다 — run 줄 **뒤**에 온 설정도 같은 스텝이다. 설명 주석은 뺀다.
+    const step = codeOnly(wf.slice(wf.lastIndexOf("      - name:", runAt)).split(/\n      - /)[0]);
+    assert.match(step, /^      - name: 산출물 실행 검증/);
     assert.ok(!/continue-on-error/.test(step), "실행 검증이 실패를 삼킨다 — 안 뜨는 앱이 초록으로 나간다");
+    assert.match(step, /\n        run: node verify-packaged\.mjs\s*(?:\n|$)/, "run 줄에 다른 것이 붙었다(예: || true) — 끝값이 가려진다");
+    assert.deepEqual(step.match(/^\s+if:.*$/gm).map((l) => l.trim()), ["if: matrix.name != 'linux'"], "맥 · 윈도우에서 도는 조건이 바뀌었다");
     assert.match(step, /timeout-minutes: \d+/, "앱이 멈추면 잡이 6시간 붙잡힌다");
     // 잡은 desktop/ 의 의존성만 깐다. Node 내장만 쓰면 무엇을 깔았는지와 무관하게 돈다.
     const src = read("../verify-packaged.mjs");
     const specs = [...src.matchAll(/(?:from|import)\s*\(?\s*["']([^"']+)["']/g)].map((m) => m[1]);
     assert.ok(specs.length > 0 && specs.every((x) => x.startsWith("node:")), `Node 내장이 아닌 모듈을 쓴다: ${specs.filter((x) => !x.startsWith("node:"))}`);
     assert.ok(!/createRequire|\brequire\(/.test(src), "require 로 모듈을 찾는다");
+  });
+
+  t("Z7h6 ★ 실행하면 정말 판정까지 간다 — 산출물이 없으면 끝값 2, 링크 너머로 불러도 같다", () => {
+    // 진입 가드가 어긋나면 스크립트는 아무 말 없이 0 으로 끝난다 — 릴리스에서는 «통과» 다.
+    const dir = mkdtempSync(join(tmpdir(), "vp-"));
+    try {
+      const real = join(dir, "real"), link = join(dir, "link");
+      mkdirSync(real);
+      for (const f of ["verify-packaged.mjs", "package.json"]) writeFileSync(join(real, f), read(`../${f}`));
+      symlinkSync(real, link, "junction");   // 윈도우에서 관리자 권한 없이 만들 수 있는 링크. 다른 OS 는 이 인자를 보지 않는다
+      for (const at of [real, link]) {
+        const r = spawnSync(process.execPath, [join(at, "verify-packaged.mjs")], { encoding: "utf8", timeout: 20_000 });
+        assert.equal(r.status, 2, `${at === link ? "링크 너머" : "바로"}: 끝값 ${r.status} · ${r.stdout}${r.stderr}`);
+        assert.match(r.stderr, /::error::.*패키지된 앱이 없다/);
+      }
+    } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 }
 
