@@ -14,7 +14,7 @@
 //  일부러 안 보는 것:
 //   · 실행 하네스 자동 선택 — 그 기계의 로그인 상태에 달렸고 headless-harness 시험이 맡는다. 여기 잡은 전부 하네스를 적는다.
 //   · 스케줄러가 격리 실행과 노드 가운데 고르는 분기 — 유닉스 소켓이 있어야 해서 윈도우에서 못 잰다. sandbox-wiring · sandbox-task 시험이 맡는다.
-//   · 셀프호스팅 중앙의 tmux 실행 — 노드와 같은 인자를 같은 함수(spawnTaskSession)가 받는다. tool-allowlist-wiring 시험이 맡는다.
+//   · 받은 실행 인자가 노드 · 셀프호스팅 중앙의 tmux 판 명령에 실리는 것 — 둘 다 spawnTaskSession 이 만든다. task-system-prompt 시험(T8b)이 맡는다.
 //
 //  시나리오를 더할 때:
 //   · 정기 작업 id 하나에는 실행 종류(action) 하나만 쓴다. 게이트웨이가 «이 잡이 증류인가» 를 5분 기억해서, 같은 id 를 다른 종류로 다시 쓰면 앞 시나리오의 답이 남는다.
@@ -46,6 +46,7 @@ await boot.end();
 process.env.ITEMS_DATABASE_URL = dsnFor(DB);
 for (const k of ["LIVELY_APP_DDL_DATABASE_URL", "LIVELY_OWNER_DATABASE_URL", "LIVELY_APP_DB_ROLE", "LIVELY_APP_TABLE_FUSE", "EMBEDDINGS_PROVIDER", "LIVELY_CONTEXT_RUNNER_MEMBER"]) delete process.env[k];
 process.env.LIVELY_CENTRAL_TASK_CAP = "0";    // 이 기계에서 진짜 판을 띄우지 않는다
+process.env.LIVELY_TASK_SANDBOX = "off";      // 격리 실행 소켓이 있는 기계에서도 노드로 간다
 process.env.LIVELY_MEMBER_TASK_CAP = "100";   // 자리 부족으로 갈리지 않게
 
 const D = new URL("../../../dist", import.meta.url).href.replace(/\/$/, "");
@@ -568,6 +569,41 @@ S["카테고리 붙이기 · 상한"] = async () => {
   await finish();
   await classifier("few", { batch_size: 2 });
   return [none, await run("cat")];
+};
+
+S["카테고리 붙이기 · 대상을 고르는 조건"] = async () => {
+  await category(1, "ops");
+  const inside = { updated_at: daysAgo(29.9, "기간 안") }, mirror = (system) => ({ ...inside, provenance: "observed", external_system: system, external_instance: "default", external_id: system });
+  await knowledge("k-yes", inside); await knowledge("k-excluded", inside); await knowledge("k-short", { ...inside, body_md: "짧다" });
+  await knowledge("k-old", { updated_at: daysAgo(30.1, "기간 밖") }); await knowledge("k-notion", mirror("notion")); await knowledge("k-github", mirror("github"));
+  await classifier("written", { priority: 2, match_provenance: "authored", exclude_names: ["k-excluded"], min_chars: 10, lookback_days: 30 });
+  await classifier("mirrored", { priority: 1, match_systems: ["notion"] });
+  await job("cat", {}, { action: "classify_knowledge_headless" });
+  return [await run("cat")];
+};
+
+S["관리기 · 상한"] = async () => {
+  const toward = (...ks) => `[${Array.from({ length: 1024 }, (_, k) => (k === ks[0] ? 1 : ks.includes(k) ? 0.1 : 0)).join(",")}]`;
+  for (let i = 1; i <= 3; i++) {
+    await category(i, `area-${i}`, { should: `${i}번 일을 맡는다.`, updated_at: at(3, i), embedding_vector: toward(i) });
+    await sql(`INSERT INTO category_repo(category_id, repo) VALUES($1,'app')`, [i]);
+  }
+  await insert("repo", { id: 1, name: "app" });
+  for (let i = 1; i <= 3; i++) {
+    await insert("code_unit", { id: i, repo_id: 1, kind: "module", path: `src/part-${i}` });
+    await sql(`INSERT INTO mapping(target_kind, target_id, category_id, status) VALUES('code_unit',$1,$1,'confirmed')`, [i]);
+    const same = `same-${i}`, stale = `stale-${i}`, wrong = `wrong-${i}`;
+    await knowledge(same, { type: "decision", embedding_vector: toward(500, 500 + i), updated_at: at(2, i) });
+    await knowledge(wrong, { type: "concept", embedding_vector: toward(2, 600 + i), updated_at: at(2, 10 + i) });
+    await sql(`INSERT INTO knowledge_category(name, category_id, state) VALUES($1,1,'confirmed')`, [wrong]);
+    await knowledge(stale, { type: "how-to", updated_at: "2025-10-01T00:00:00Z", body_updated_at: `2025-10-0${i}T00:00:00Z` });
+    await source(100 + i, { when: at(28, i) }); await link(stale, 100 + i);
+  }
+  const two = { batch_size: 2 };
+  await manager("clash", "contradiction", { ...two, match_types: ["decision"] }); await manager("old", "outdated", { ...two, match_types: ["how-to"] });
+  await manager("wrong", "mismatch", { ...two, match_types: ["concept"] }); await manager("code", "code_drift", two);
+  await job("manage", {}, { action: "run_managers" });
+  return [await run("manage"), { findings: await sql(`SELECT kind, target_ref, state FROM org_manager_finding ORDER BY id`) }];
 };
 
 S["관리기 · 분류가 어긋난 지식"] = async () => {
