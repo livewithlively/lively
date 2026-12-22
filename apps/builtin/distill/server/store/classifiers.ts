@@ -6,6 +6,7 @@
 //  배타 배정(한 지식은 가장 앞선 분류기 하나에만)을 SQL 한 번으로 풀어야 하고, 그게 아니면 분류기를 둘
 //  만드는 순간 둘이 같은 지식을 동시에 분류해 서로의 제안을 덮는다.
 import { audit, itemsPool, q } from "../core.js";
+import { takeOn } from "../agent/in-charge.js";
 import { bumpCoverageVersion } from "../distill/coverage-version.js";   // #5147 레인 쓰기 → 커버리지 캐시 무효화
 import { isClaimingLane } from "../distill/lanes.js";
 
@@ -316,6 +317,7 @@ export async function upsertClassifier(input: ClassifierUpsertInput, actor?: str
     { key: row.key, enabled: row.enabled, priority: row.priority, target: row.target }, actor, source);
 
   bumpCoverageVersion();
+  await takeOn("org_classifier", id, input);
   return (await getClassifier(id))!;
 }
 
