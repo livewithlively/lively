@@ -338,6 +338,9 @@ ok(seen.size >= 15, `K1 서버가 낸 길·상태 ${seen.size}가지 전부에 �
     const team = V.readSlackOff({ scope: "team", left: null, others: 0 }), mine = V.readSlackOff({ scope: "mine", left: "others", others: 2 }), bot = V.readSlackOff({ scope: "mine", left: "bot", others: 0 });
     const all = (p) => { const c = V.slackOffConfirm(p); return [c.title, c.message, ...c.lines].join("\n"); };
     for (const p of [team, mine, bot]) ok(/자료함에 남아요/.test(all(p)) && /리브와 나누는 대화는 그대로/.test(all(p)), `★ M8 남는 것을 말한다 — ${all(p)}`);
+    for (const p of [team, mine, bot]) ok(!/다시 연결하면 이어서/.test(all(p)) && /다시 연결한 뒤 \[자료 가져오기\]를 켜면 이어서 가져와요/.test(all(p)), `★ M8 다시 연결해도 수집은 저절로 켜지지 않는다 — ${all(p)}`);
+    const det = V.slackOffDetail || (() => "");
+    ok(/슬랙 자료 가져오기가 멈추고/.test(det(team)) && /다른 구성원 2명/.test(det(mine)) && /계속돼요/.test(det(mine)) && /관리자가 연결을 끊어야/.test(det(bot)) && !/자료 가져오기도 함께 멈추고/.test(det(mine) + det(bot)), `★ M8 앱 상세의 말도 범위를 따른다 — ${det(mine)}`);
     ok(/워크스페이스에서 슬랙 자료를 더 가져오지 않고/.test(all(team)) && !/계속돼요/.test(all(team) + V.slackOffToast(team)), "★ M8 모두 끊을 때 계속된다고 하지 않는다");
     ok(/다른 구성원 2명/.test(all(mine)) && /계속돼요/.test(all(mine)) && /다른 구성원 2명/.test(V.slackOffToast(mine)), `★ M8 팀에 남는 것을 확인 창과 결과에서 말한다 — ${V.slackOffToast(mine)}`);
     ok(/관리자가 연결을 끊어야/.test(all(bot)) && /관리자가 연결을 끊어야/.test(V.slackOffToast(bot)), "★ M8 관리자가 아니면 누가 끌 수 있는지 말한다");

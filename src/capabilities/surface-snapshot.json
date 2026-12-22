@@ -4954,7 +4954,7 @@
  },
  {
   "name": "org_slack_disconnect",
-  "scope": "memory",
+  "scope": null,
   "mcp": true,
   "mutates": true,
   "rest": [

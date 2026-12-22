@@ -1907,18 +1907,20 @@ async function PAGE_MAIN() {
 
   /* ── 슬랙 [연결 끊기](#6709) — 내 로그인과 워크스페이스의 봇 연결이 따로다 ── */
   const slackScene = async (off, user, oauth) => {
-    const D = mkDrive(); srv = base(); srv.slackOff = off; srv.oauth = oauth ? [{ server: "slack", connected: true }] : [];
+    const D = mkDrive(), from = calls.length; srv = base(); srv.slackOff = off; srv.oauth = oauth ? [{ server: "slack", connected: true }] : [];
     srv.apps = srv.apps.map((a) => (a.app === "slack" ? APP("slack", "슬랙", "collecting") : a));
     await mount("normal", { drive: D, pane: "slack", userId: user });
     const red = () => Array.from(host.querySelectorAll(".cnh-d-link.cnh-d-red")).find((b) => !b.hidden) || null, note = () => host.querySelector(".cnh-d-offnote")?.textContent ?? null;
     for (let i = 0; i < 40 && !red() && !note(); i++) await sleep(25);
     const r = { drawer: vis(".cnh-page"), link: red() ? red().textContent : null, note: note(), ask: null, cuts: [], disconnects: 0 };
+    for (let i = 0; i < 40 && !host.querySelector(".cn-gone .m"); i++) await sleep(25);
+    r.detail = host.querySelector(".cn-gone .m")?.textContent ?? null;   // 아래 상세의 [연결 지우기] 옆 한 줄
     if (red()) {
       await press(red(), 150);
       const c = document.querySelector(".ov-back:not(.closing) > .ov-confirm");
       if (c) { r.ask = { title: c.querySelector("h3").textContent, msg: c.querySelector(".ov-confirm-msg")?.textContent ?? null, lines: Array.from(c.querySelectorAll(".ov-confirm-line")).map((x) => x.textContent) }; await press(c.querySelector(".ov-confirm-acts button:last-child"), 500); }
     }
-    r.cuts = (srv.slackCuts || []).slice(); r.disconnects = (srv.disconnects || []).length; r.closed = !vis(".cnh-page"); r.tile = snap().tiles["app:slack"] ?? null; r.toast = toasts();
+    r.cuts = (srv.slackCuts || []).slice(); r.disconnects = (srv.disconnects || []).length; r.tools = calls.slice(from).filter((c) => c.post && c.p === "/api/ui/me/connect/tools").map((c) => JSON.parse(c.body)); r.closed = !vis(".cnh-page"); r.tile = snap().tiles["app:slack"] ?? null; r.toast = toasts();
     srv = base(); return r;
   };
   await step("k7", () => slackScene({ scope: "team", left: null, others: 0 }, "u-k7", false));
@@ -4900,6 +4902,7 @@ t("K7 ★ 슬랙 — 내 로그인은 지웠는데 봇 수집이 남은 상태�
   assert.deepEqual({ drawer: r.drawer, link: r.link }, { drawer: true, link: "연결 끊기" }, "★ 끊을 길이 없다 — 슬랙이 «연결됨» 인 채로 갇힌다");
   assert.equal(r.ask.title, "슬랙 연결을 끊을까요?");
   assert.ok(r.ask.lines.some((l) => /자료함에 남아요/.test(l)) && r.ask.lines.some((l) => /리브와 나누는 대화는 그대로/.test(l)), JSON.stringify(r.ask));
+  assert.deepEqual(r.tools, [{ app: "slack", enabled: true }], "★ 꺼 둔 «직접 사용» 이 남는다 — 다시 연결해도 AI 가 슬랙을 못 쓴다");
   assert.deepEqual(r.cuts, [{ scope: "team" }]); assert.equal(r.closed, true); assert.ok(!/연결됨/.test(JSON.stringify(r.tile)), JSON.stringify(r.tile));
 });
 t("K8 ★ 슬랙 — 관리할 수 없는 사람에게는 단추 대신 누가 끊을 수 있는지 말한다", () => {
@@ -4908,6 +4911,7 @@ t("K8 ★ 슬랙 — 관리할 수 없는 사람에게는 단추 대신 누가 �
 });
 t("K9 ★ 슬랙 — 다른 구성원이 연결해 두었으면 내 것만 끊고, 팀 수집이 남는다고 확인 창과 결과에서 말한다", () => {
   const r = got("k9");
+  assert.ok(/다른 구성원 2명/.test(r.detail ?? "") && !/자료 가져오기도 함께 멈추고/.test(r.detail ?? ""), `★ 상세의 말이 범위와 다르다 — ${r.detail}`);
   assert.equal(r.ask.title, "내 슬랙 연결을 끊을까요?"); assert.ok(r.ask.lines.some((l) => /다른 구성원 2명/.test(l) && /계속돼요/.test(l)), JSON.stringify(r.ask));
   assert.deepEqual(r.cuts, [{ scope: "mine" }]); assert.equal(r.disconnects, 0); assert.ok(/계속돼요/.test(JSON.stringify(r.toast)), JSON.stringify(r.toast));
 });

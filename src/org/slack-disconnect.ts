@@ -37,3 +37,7 @@ export function usesSlackBot(c: { preset_key: string; config?: Record<string, st
   const src = String(c.config?.token_source ?? "").trim();
   return c.preset_key === "slack" && (src === "bot" || src.startsWith("bot:"));
 }
+/** 구성원의 로그인으로 도는 슬랙 수집기인가 — token_source 가 «member:<id>». */
+export function usesSlackLogin(c: { preset_key: string; config?: Record<string, string> | null }): boolean {
+  return c.preset_key === "slack" && /^member:./.test(String(c.config?.token_source ?? "").trim());
+}

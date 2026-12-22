@@ -140,9 +140,14 @@ const slackLeft = (p: SlackOff): string => (p.left === 'others' ? `다른 구성
 export function slackOffConfirm(p: SlackOff): { title: string; message: string; lines: string[]; confirmText: string } {
   return {
     title: p.scope === 'team' ? '슬랙 연결을 끊을까요?' : '내 슬랙 연결을 끊을까요?', confirmText: '연결 끊기',
-    message: p.scope === 'team' ? '이 워크스페이스에서 슬랙 자료를 더 가져오지 않고, 저장해 둔 슬랙 연결을 지워요.' : '저장해 둔 내 슬랙 로그인을 지워요. AI가 내 계정으로 슬랙을 쓰지 않아요.',
-    lines: [slackLeft(p), '이미 가져온 자료는 자료함에 남아요. 다시 연결하면 이어서 가져와요.', '슬랙에서 리브와 나누는 대화는 그대로예요.'].filter(Boolean),
+    message: p.scope === 'team' ? '이 워크스페이스에서 슬랙 자료를 더 가져오지 않고, 저장해 둔 슬랙 연결을 지워요.' : '저장해 둔 내 슬랙 로그인을 지워요. AI가 내 계정으로 슬랙을 쓰지 않고, 내 로그인으로 하던 자료 가져오기도 멈춰요.',
+    lines: [slackLeft(p), '이미 가져온 자료는 자료함에 남아요. 다시 연결한 뒤 [자료 가져오기]를 켜면 이어서 가져와요.', '슬랙에서 리브와 나누는 대화는 그대로예요.'].filter(Boolean),
   };
+}
+/** 앱 상세의 [연결 지우기] 옆 한 줄 — 범위마다 멈추는 것이 다르다. */
+export function slackOffDetail(p: SlackOff): string {
+  return p.scope === 'team' ? '연결을 지우면 이 워크스페이스의 슬랙 자료 가져오기가 멈추고, 이미 가져온 자료는 자료함에 남습니다.'
+    : ['연결을 지우면 내 로그인으로 하던 직접 사용과 자료 가져오기가 멈춰요.', slackLeft(p), '이미 가져온 자료는 자료함에 남아요.'].filter(Boolean).join(' ');
 }
 /** 끊은 뒤의 알림 한 줄. */
 export function slackOffToast(p: SlackOff): string {

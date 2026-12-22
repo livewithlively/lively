@@ -7,6 +7,7 @@
 //   D2 team — 수집기 둘을 끄고 봇 칸을 지운다 · 화면 상태가 «연결 전» 이다 · 수집기 행과 설정은 남는다 · 다시 끊을 것이 없다
 //   D3 건드리지 않는 것 — 리브 대화의 봇 칸(slack_bridge_bot) · 토큰을 직접 넣은 수집기 · 슬랙에 아무것도 부르지 않는다
 //   D4 다른 구성원이 연결해 두었으면 mine — 내 로그인만 · 봇 칸과 봇 수집은 그대로   D5 나갔거나 꺼진 사람의 남은 칸은 세지 않는다
+//   D8 앱 · 에이전트의 토큰으로는 보지도 끊지도 못한다   D9 모두 걷을 때 나갔거나 꺼진 구성원의 공개 채널 수집기도 끈다
 //   D6 확인한 범위와 다르면 409 · 모르는 범위는 400 · 보기만 하면 아무것도 바뀌지 않는다   D7 관리 자격이 없으면 team 을 못 한다
 if (!process.env.CONNECTOR_SECRET_KEY?.trim()) process.env.CONNECTOR_SECRET_KEY = "6709".repeat(16);
 for (const k of ["LIVELY_TENANT_HEADER_SECRET", "SLACK_OAUTH_RELAY_URL"]) delete process.env[k];
@@ -18,6 +19,7 @@ const { registry } = await import(`${DIST}/capabilities/index.js`);
 const store = await import(`${DIST}/org/credentials/member-secret-store.js`);
 const { upsertCollector, listCollectors, removeCollector } = await import(`${DIST}/org/store/collectors.js`);
 const { upsertMember } = await import(`${DIST}/org/store/members.js`);
+const { capAllowed, capDenialText } = await import(`${DIST}/capabilities/cap-permission.js`);
 const { appRouteState } = await import(`${DIST}/org/connect-routes.js`);
 const { getMcpServer } = await import(`${DIST}/org/store/mcp-servers.js`);
 
@@ -26,7 +28,8 @@ const J = JSON.stringify, chk = (n, c, why = "") => { if (c) { pass++; console.l
 const A = "pg6709-a", B = "pg6709-b", G = store.GATEWAY_OWNER, TEAM = "TPG6709";
 const user = (id, scopes) => ({ userId: id, email: "", scopes, projects: ["*"], tokenSource: "db" });
 const boss = user(A, ["memory", "admin"]), plain = { ...user(A, ["memory"]), grants: { pipeline: "read" }, role: "viewer" };
-const cap = (n) => registry.get(n), run = (n, i, u) => cap(n).handler(i, u, { source: "pgtest" });
+//  화면 · AI 가 부를 때와 같은 권한 관문을 지난다 — 핸들러를 곧바로 부르면 관문이 막는 사람도 되는 것처럼 보인다.
+const cap = (n) => registry.get(n), run = async (n, i, u) => { const c = cap(n); if (c.scope && !capAllowed(u, c)) throw Object.assign(new Error(capDenialText(u, c, "rest")), { status: 403 }); return c.handler(i, u, { source: "pgtest" }); };
 const err = (p) => p.then(() => null, (e) => e);
 const has = async (o, k, s) => !!(await store.getMemberSecret(o, k, s))?.secret;
 const login = (id) => store.setMemberSecret(store.memberOwner(id), "slack_oauth", "", { secret: J({ access_token: ["xoxp", "pg", id].join("-"), token_type: "bearer" }), meta: { team_id: TEAM } }, "pgt");
@@ -77,6 +80,10 @@ try {
   const left = await run("org_slack_disconnect", {}, boss); chk("D4 끊은 뒤에는 남의 연결이라고 말한다", left.scope === "none" && left.left === "others", left);
   await upsertMember({ id: B, state: "inactive" }, "pgt"); const p5 = await run("org_slack_disconnect", {}, boss); chk("D5 꺼진 구성원의 남은 칸은 세지 않는다", p5.scope === "team" && p5.others === 0, p5);
 
+  c = await setup(); { const gone = await upsertCollector({ preset_key: "slack", instance_key: "lively-search:pg6709-gone", label: "나간 사람", enabled: true, config: { token_source: "member:pg6709-gone" } }, A, "pgtest"); const id = gone?.id ?? (await listCollectors()).find((x) => x.instance_key === "lively-search:pg6709-gone").id; mine.push(id);
+    const r9 = await run("org_slack_disconnect", { scope: "team" }, boss); chk("D9 모두 걷을 때 나간 구성원의 수집기도 끈다 · 토큰을 직접 넣은 것은 그대로", !(await on(id)) && await on(c.own) && r9.stopped.includes(id), r9); }
+  c = await setup(); const e8 = []; for (const x of [{ appId: "x" }, { toolCeiling: [] }, { appServer: true }]) for (const i of [{}, { scope: "team" }]) e8.push((await err(run("org_slack_disconnect", i, { ...boss, ...x })))?.status ?? null);
+  chk("D8 앱 · 에이전트의 토큰은 403", e8.every((s) => s === 403) && await has(G, "slack_bot", TEAM) && await has(store.memberOwner(A), "slack_oauth", ""), e8);
   c = await setup(); const p7 = await run("org_slack_disconnect", {}, plain), e7 = await err(run("org_slack_disconnect", { scope: "team" }, plain)); await run("org_slack_disconnect", { scope: "mine" }, plain);
   chk("D7 관리 자격이 없으면 내 로그인만 — 봇 수집은 그대로", p7.scope === "mine" && p7.left === "bot" && e7?.status === 409 && !(await has(store.memberOwner(A), "slack_oauth", "")) && await on(c.bot) && await has(G, "slack_bot", TEAM), [p7, e7?.message]);
 } catch (e) { fail++; console.error(`FAIL (예외) ${e?.stack ?? e}`); }

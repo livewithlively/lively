@@ -110,7 +110,7 @@ export const CAPABILITY_PERMISSIONS: Readonly<Record<Permission, readonly string
     "feed_target_drain", "feed_target_update", "feed_target_delete", "feed_target_set_categories", "cron_list", "cron_set", "cron_delete",
     "cron_run_now", "cron_run_plan", "collect_claude_run", "collect_claude_run_get", "collect_units", "collect_unit_find", "collect_unit_listing",
     "collect_units_sync", "collect_unit_update", "collect_unit_split", "member_ai_connectors_refresh", "org_slack_collect",
-    "org_slack_collect_set", "org_slack_disconnect", "org_slack_app_manifest", "org_notion_collect", "org_notion_collect_set", "org_notion_collect_connect",
+    "org_slack_collect_set", "org_slack_app_manifest", "org_notion_collect", "org_notion_collect_set", "org_notion_collect_connect",
     "org_notion_workspace_disconnect", "org_github_app_register", "org_app_tools", "org_app_tools_set_write", "org_figma_collect",
     "org_figma_collect_set", "org_clickup_collect", "org_clickup_collect_set", "org_github_collect", "org_github_collect_set", "org_gitlab_collect",
     "org_gitlab_collect_set", "org_linear_collect", "org_linear_collect_set", "org_linear_collect_connect", "org_collect_scope_options",

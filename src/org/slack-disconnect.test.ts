@@ -2,7 +2,7 @@
 //  이게 틀리면: 끊었는데 «연결됨» 으로 남고 단추가 사라지거나(고치기 전), 한 사람이 끊을 때 남의 수집까지 멈춘다.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { slackOffPlan, usesSlackBot } from "./slack-disconnect.js";
+import { slackOffPlan, usesSlackBot, usesSlackLogin } from "./slack-disconnect.js";
 
 test("끊는 범위 — 사실 넷의 모든 조합", () => {
   //  내 로그인 · 다른 연결 수 · 봇 연결 · 관리 자격 → 범위 · 남는 것
@@ -24,4 +24,6 @@ test("봇 연결로 도는 슬랙 수집기만 고른다", () => {
   const c = (preset_key: string, token_source?: string): Parameters<typeof usesSlackBot>[0] => ({ preset_key, config: token_source === undefined ? {} : { token_source } });
   for (const s of ["bot", "bot:T1", " bot "]) assert.equal(usesSlackBot(c("slack", s)), true, s);
   for (const x of [c("slack", "member:a"), c("slack", ""), c("slack"), c("slack", "bots"), c("notion", "bot"), { preset_key: "slack", config: null }]) assert.equal(usesSlackBot(x), false, JSON.stringify(x));
+  assert.equal(usesSlackLogin(c("slack", "member:a")), true);
+  for (const x of [c("slack", "bot"), c("slack", "member:"), c("slack", ""), c("slack"), c("notion", "member:a")]) assert.equal(usesSlackLogin(x), false, JSON.stringify(x));
 });
