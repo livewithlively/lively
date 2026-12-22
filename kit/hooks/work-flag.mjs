@@ -434,9 +434,9 @@ try {
     const gw = creds ? creds.gw : ((process.env.LIVELY_GATEWAY_URL || "").trim() || readCfg("gateway-url") || "http://localhost:8080").replace(/\/$/, "");
     // 최근 N ms 안에 시도했나 — 실패를 영구화하지 않으면서 핫패스 스톨도 막는 쿨다운(플래그 mtime).
     const cooling = (flagPath, ms) => { try { return Date.now() - statSync(flagPath).mtimeMs < ms; } catch { return false; } };
-    const post = async (path, body) => {
+    const post = async (path, body, ms = 1200) => {
       const ctl = new AbortController();
-      const to = setTimeout(() => ctl.abort(), 1200);
+      const to = setTimeout(() => ctl.abort(), ms);
       try {
         const r = await fetch(`${gw}/api/ui/terminal/sessions/${encodeURIComponent(boxId)}${path}`, {
           method: "POST", signal: ctl.signal,
@@ -522,7 +522,9 @@ try {
         mkdirSync(FLAG_DIR, { recursive: true, mode: 0o700 });
         writeFileSync(stateFile, key);
         jobs.push((async () => {
-          await post("/active", report);
+          //  #6706 — 턴의 끝은 먼 서버라도 전한다. 중앙이 그 턴을 확정하는 계기라, 놓치면 컴퓨터가 끊겼을 때 그만큼 되감긴다. 답이 이미 나온 뒤라
+          //   더 기다려도 된다. 서버까지 0.45초 걸리는 곳에서는 연결하다 1.2초가 지나 늘 놓쳤다(2026-12-23 실측). 그 밖은 사람이 기다리는 길이라 짧게 끊는다.
+          await post("/active", report, event === "Stop" ? 5000 : undefined);
           if (phase !== "idle" || HARNESS !== "codex" || !bg) return;
           // A later completion report may have arrived first. Confirm the count again after this report reaches the server.
           // Only a decrease for the same parent turn belongs to this report.

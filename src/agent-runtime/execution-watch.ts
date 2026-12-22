@@ -137,7 +137,9 @@ export function settledTurn(p:Phase):boolean {
   if (p.phase!=="idle") return false;
   return p.harness==="claude" ? p.bg===0 && p.wake===0 && p.cron===0 : !p.bg && !p.wake && !p.cron;
 }
-const confirming=new Set<string>();
+const confirming=new Map<string,Promise<void>>(), endedAgain=new Set<string>();
+/** 방금 끝난 턴을 확정하는 중이면 잠깐 기다린다. 새 턴이 먼저 시작되면 그 턴은 확정되지 않아, 끊겼을 때 한 턴 더 되감긴다. */
+export const settling=(session:string,ms=5_000):Promise<unknown>=>Promise.race([confirming.get(session),new Promise(r=>{ setTimeout(r,ms).unref(); })]);
 /** 훅이 알린 단계. 응답을 보낸 뒤에 부른다. 턴이 끝났으면 예약한 이동을 시작하고, 없으면 중앙에 확정한다. */
 export async function onPhase(session:string,p:Phase):Promise<void> {
   // 평소의 중앙 세션은 여기서 끝난다. 다른 컴퓨터에서 돌거나 떠나기로 한 세션만 자세히 본다.
@@ -151,18 +153,23 @@ export async function onPhase(session:string,p:Phase):Promise<void> {
   if (!settledTurn(p)) return;
   if (lease) await closeTurnEffects(a);
   if (await transferAtBoundary({session})) return;
-  if (!lease || confirming.has(session)) return;
-  confirming.add(session);
-  try {
-    // 하네스는 턴 끝 훅을 부른 다음에도 몇 줄을 더 적는다. 그 줄까지 담아야 원문과 같아진다.
-    let r:Awaited<ReturnType<typeof boxes.confirm>>="skipped";
-    for (const ms of [1_500,4_000,10_000]) {
-      await new Promise(f=>setTimeout(f,ms));
-      r=await boxes.confirm(session);
-      if (typeof r==="string") break;
-    }
-    await noteLease(session,a.attempt,typeof r==="string" ? {confirmHeld:null,...(r==="confirmed"?{confirmedAt:Date.now()}:{})} : {confirmHeld:r});
-  } finally { confirming.delete(session); }
+  if (!lease) return;
+  if (confirming.has(session)) return void endedAgain.add(session); // 확정하는 사이 다음 턴도 끝났다. 끝난 다음 한 번 더 본다.
+  const job=(async()=>{
+    do {
+      endedAgain.delete(session);
+      // 하네스는 턴 끝 훅을 부른 다음에도 몇 줄을 더 적는다. 그 줄까지 담아야 원문과 같아진다.
+      let r:Awaited<ReturnType<typeof boxes.confirm>>="skipped";
+      for (const ms of [1_500,4_000,10_000]) {
+        await new Promise(f=>setTimeout(f,ms));
+        r=await boxes.confirm(session);
+        if (typeof r==="string") break;
+      }
+      await noteLease(session,a.attempt,typeof r==="string" ? {confirmHeld:null,...(r==="confirmed"?{confirmedAt:Date.now()}:{})} : {confirmHeld:r});
+    } while (endedAgain.has(session));
+  })().finally(()=>{ confirming.delete(session); endedAgain.delete(session); });
+  confirming.set(session,job);
+  await job;
 }
 
 /** 지금 쉬고 있나. 하네스가 훅으로 남긴 마지막 보고를 직접 읽는다. 목록은 몇 초 늦어 방금 끝난 턴을 놓친다. */
