@@ -1,12 +1,12 @@
 // 암호 관리(#6211) — 이 컴퓨터의 로그인 중 무엇을 서버 목록에 올릴지 정하는 순수 판정(화면 · DOM 없이 시험한다: scripts/browser-computer.test.mjs).
-//  web/v2/vault-sync.ts 가 쓴다 — 거기 머리말이 «왜» 다(연결 전 컴퓨터에 저장된 로그인이 목록에 영영 안 올라가던 것).
+//  sync.ts 가 쓴다 — 거기 머리말이 «왜» 다(연결 전 컴퓨터에 저장된 로그인이 목록에 영영 안 올라가던 것).
 
 /** 데스크톱 앱이 서명해 준 메타에서 견주기에 쓰는 것(값은 없다 — desktop/main/vault-local.mjs metaOf). */
 export interface MetaLike { id: string; title: string; hosts: string[]; fields: string[]; ai_policy: string }
 /** 서버 칸(/api/ui/vault/state 의 items 한 줄)에서 견주기에 쓰는 것. */
 export interface ServerItemLike { id: string; store?: string; title: string; hosts: string[]; fields: string[]; ai_policy: string }
 
-/** 메타가 서버 칸과 같은가 — 이름 · 사이트 · 칸 종류 · 권한(passwords.ts syncLocal 과 같은 견주기). 서버 칸이 컴퓨터 보관 칸이 아니면 다르다. */
+/** 메타가 서버 칸과 같은가 — 이름 · 사이트 · 칸 종류 · 권한(app.ts syncLocal 과 같은 견주기). 서버 칸이 컴퓨터 보관 칸이 아니면 다르다. */
 export function sameMeta(meta: MetaLike, cur: ServerItemLike | undefined): boolean {
   if (!cur || cur.store !== 'device') return false;
   return `${cur.id}|${cur.title}|${cur.hosts.join(',')}|${cur.fields.join(',')}|${cur.ai_policy}` === `${meta.id}|${meta.title}|${meta.hosts.join(',')}|${meta.fields.join(',')}|${meta.ai_policy}`;
@@ -35,7 +35,7 @@ export interface SyncResult {
   failed: number;
   error?: string;
 }
-/** 다리 · 서버 길(시험은 가짜를 준다 — web/v2/vault-sync.ts 가 진짜를 준다). */
+/** 다리 · 서버 길(시험은 가짜를 준다 — sync.ts 가 진짜를 준다). */
 export interface SyncDeps<T extends { meta: MetaLike; sig: string }> {
   /** 이 컴퓨터의 로그인 목록(메타 + 서명) — 데스크톱 앱 */
   local: () => Promise<{ ok?: boolean; items?: T[]; error?: string } | null | undefined>;
@@ -82,7 +82,7 @@ export async function syncWith<T extends { meta: MetaLike; sig: string }>(
 }
 
 /**
- * (#6211) 토큰으로만 로그인한 데스크톱 앱 — 서버는 그 앱의 [암호 관리] 요청을 사람의 것으로 받지 않는다(src/vault/gate.ts HUMAN_ONLY ·
+ * (#6211) 토큰으로만 로그인한 데스크톱 앱 — 서버는 그 앱의 [암호 관리] 요청을 사람의 것으로 받지 않는다(apps/builtin/passwords/server/gate.ts HUMAN_ONLY ·
  *  REGISTER_NEEDS_SESSION). 새 컴퓨터 연결은 사람이 웹에 로그인한 화면(쿠키 세션)에서만 되고, 토큰 이름표는 사람의 증거가 아니기 때문이다
  *  (AI 가 제 토큰으로 기기 로그인 토큰을 만들 수 있다 — 격리 리뷰 2026-12-05). 맥미니 앱이 바로 이 경우였다(2026-12-14 실측 — 앱 창의
  *  기본 세션에 lively_sess 쿠키가 없고 ~/.lively/token 으로 들어와 있었다). 서버 문구는 AI 를 막는 말이라 사람에게는 할 일을 말한다.

@@ -22,10 +22,13 @@ export interface LoadedServer { readonly id: string; readonly server: BuiltinApp
 const FROM_SOURCE = import.meta.url.endsWith(".ts");
 const BUILT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "builtin-apps");
 
-/** 서버가 있는 기본 앱과 불러올 파일. 원본이 있는데 지은 파일이 없으면 던진다 — 도구와 정기 작업이 조용히 빠진 채 뜨지 않게. */
+/** 서버가 있는 기본 앱과 불러올 파일. 원본과 지은 파일 가운데 하나만 있으면 던진다 — 도구와 정기 작업이 조용히 빠진 채 뜨지 않게. */
 function serverEntries(): Array<{ id: string; file: string }> {
   const root = builtinAppsRoot();
-  if (!existsSync(root)) return [];
+  if (!existsSync(root)) {
+    if (!FROM_SOURCE && existsSync(BUILT_ROOT)) throw new Error(`기본 앱 폴더가 없습니다: ${root}`);
+    return [];
+  }
   return readdirSync(root).sort().flatMap((id) => {
     const source = path.join(root, id, "server", "index.ts");
     if (!existsSync(source)) return [];
@@ -46,7 +49,8 @@ export function appLog(app: string): AppLog {
   return { info: at("info"), warn: at("warn"), error: at("error") };
 }
 
-async function livelyFor(app: string): Promise<BuiltinLively> {
+/** 앱에 건네는 손잡이. 앱의 시험도 이것을 받아 쓴다. */
+export async function livelyFor(app: string): Promise<BuiltinLively> {
   const { coreFeatures } = await import("./core-features.js");   // 코어 기능이 다시 이 파일을 부르므로(사건 · 조회) 늦게 가져온다
   return {
     app, log: appLog(app),

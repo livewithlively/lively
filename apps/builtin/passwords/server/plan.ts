@@ -1,11 +1,10 @@
-// 암호 관리(#5918) — 입력 판정만 한다(DB 없이). 행은 store.ts · 사람 화면 길은 routes.ts · AI 도구는 capabilities/vault.ts.
+// 암호 관리(#5918) — 입력 판정만 한다(DB 없이). 행은 store.ts · 사람 화면 길은 routes.ts · AI 도구는 tools.ts.
 //
 //  한 칸(item) = 사이트 하나의 로그인: 아이디 · 비밀번호 · 일회용 번호 씨앗(OTP) — 셋 다 있어도 되고 하나만 있어도 된다.
-//  · hosts — 이 값을 넣어도 되는 사이트. 앱 자격과 같은 규칙(정확한 호스트 · 앞 점은 그 아래까지 · 공용 접미사 · IP · 내부 이름 거절 — apps/app-credential/plan.ts).
+//  · hosts — 이 값을 넣어도 되는 사이트. 앱 자격과 같은 규칙(정확한 호스트 · 앞 점은 그 아래까지 · 공용 접미사 · IP · 내부 이름 거절 — src/apps/app-credential/plan.ts).
 //  · ai_policy — AI 가 이 칸을 쓸 때: always(바로 넣는다) · ask(넣기 전에 그 기기 화면에서 사람에게 묻는다) · never(AI 는 못 쓴다).
 //  · scope — me(나만 · 내 컴퓨터에) · group:<id>(공유 그룹 사람 모두 · 그들의 AI 도 그들의 기기로 — 사람이 직접 만든 그룹).
-import { HttpError } from "../capabilities/rest-util.js";
-import { normalizeHost, hostAllowed } from "../apps/app-credential/plan.js";
+import { lively } from "./lively.js";
 import { parseOtpSeed } from "./totp.js";
 
 export const AI_POLICIES = ["always", "ask", "never"] as const;
@@ -13,7 +12,7 @@ export type AiPolicy = (typeof AI_POLICIES)[number];
 export const VAULT_FIELDS = ["username", "password", "otp"] as const;
 export type VaultField = (typeof VAULT_FIELDS)[number];
 
-//  화면(web/v2/passwords.ts POLICY_LABEL) · 데스크톱 저장 창과 같은 말.
+//  화면(ui/app.ts POLICY_LABEL) · 데스크톱 저장 창과 같은 말.
 /** 한 사람이 볼 수 있는 칸(내 것 + 공유 그룹 것) 수의 한도 — 서버 길 · 컴퓨터 보관 메타 · AI 저장 부탁이 같이 쓴다. */
 export const MAX_ITEMS = 2000;
 export const AI_POLICY_LABEL: Record<AiPolicy, string> = { always: "바로 넣기", ask: "매번 묻기", never: "쓰지 않음" };
@@ -30,7 +29,7 @@ export interface ItemPatch {
   ai_policy?: AiPolicy;
 }
 
-const bad = (msg: string): HttpError => new HttpError(400, msg);
+const bad = (msg: string): Error => lively.error(400, msg);
 const hasCtl = (s: string): boolean => /[\u0000-\u0008\u000b-\u001f\u007f]/.test(s);
 
 function textOf(v: unknown, field: string, max: number, opts: { allowCtl?: boolean; trim?: boolean } = {}): string | null | undefined {
@@ -47,7 +46,7 @@ function textOf(v: unknown, field: string, max: number, opts: { allowCtl?: boole
 export function normalizeHosts(v: unknown): string[] {
   const arr = Array.isArray(v) ? v : typeof v === "string" ? v.split(/[\s,]+/) : null;
   if (!arr) throw bad("hosts 는 사이트 호스트 목록입니다(예 [\"github.com\", \".google.com\"])");
-  const out = [...new Set(arr.filter((x) => String(x ?? "").trim() !== "").map((x) => normalizeHost(String(x).replace(/^https?:\/\//i, "").replace(/\/.*$/, ""))))];
+  const out = [...new Set(arr.filter((x) => String(x ?? "").trim() !== "").map((x) => lively.normalizeHost(String(x).replace(/^https?:\/\//i, "").replace(/\/.*$/, ""))))];
   if (!out.length) throw bad("이 값을 넣을 사이트(hosts)를 하나 이상 적으세요 — 적은 사이트에서만 넣습니다");
   if (out.length > 20) throw bad("hosts 는 20개까지입니다");
   return out;
@@ -93,7 +92,7 @@ export function ownerOfScope(scope: unknown, memberId: string, groupIds: readonl
   if (/^team:/.test(s)) throw bad("조직 팀으로 공유하는 길은 없어졌습니다 — [공유 그룹 만들기]로 함께 쓸 사람을 고른 그룹을 만들어 거기에 저장하세요");
   const m = /^group:(vg_[0-9a-f-]{36})$/.exec(s);
   if (!m) throw bad("scope 는 me 또는 group:<공유 그룹 id> 입니다");
-  if (!groupIds.includes(m[1])) throw new HttpError(403, "내가 든 공유 그룹에만 저장할 수 있습니다");
+  if (!groupIds.includes(m[1])) throw lively.error(403, "내가 든 공유 그룹에만 저장할 수 있습니다");
   return `group:${m[1]}`;
 }
 
@@ -124,5 +123,5 @@ export function normalizeGroupInput(raw: unknown, me: string, creating: boolean)
 export function urlAllowed(url: string, hosts: readonly string[]): boolean {
   let u: URL;
   try { u = new URL(url); } catch { return false; }
-  return u.protocol === "https:" && u.port === "" && hostAllowed(u.hostname, hosts);   // 다른 포트는 같은 호스트의 다른 서비스다
+  return u.protocol === "https:" && u.port === "" && lively.hostAllowed(u.hostname, hosts);   // 다른 포트는 같은 호스트의 다른 서비스다
 }

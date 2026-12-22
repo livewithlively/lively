@@ -6506,46 +6506,6 @@
   "input_hash": "157dcbc507cd8f0f"
  },
  {
-  "name": "vault_list",
-  "scope": "memory",
-  "mcp": true,
-  "mutates": false,
-  "rest": [
-   "GET /api/ui/vault-ai/list"
-  ],
-  "input_hash": "b2943c4cb678f8b1"
- },
- {
-  "name": "browser_fill_secret",
-  "scope": "memory",
-  "mcp": true,
-  "mutates": true,
-  "rest": [
-   "POST /api/ui/browser/fill_secret"
-  ],
-  "input_hash": "4cf425b169a731d9"
- },
- {
-  "name": "vault_save_ask",
-  "scope": "memory",
-  "mcp": true,
-  "mutates": true,
-  "rest": [
-   "POST /api/ui/vault-ai/save-ask"
-  ],
-  "input_hash": "b28e0afa64838735"
- },
- {
-  "name": "org_vault_set",
-  "scope": "admin",
-  "mcp": false,
-  "mutates": true,
-  "rest": [
-   "POST /api/ui/org/vault"
-  ],
-  "input_hash": "3124a7931e5f17d6"
- },
- {
   "name": "org_agent_record_set",
   "scope": "admin",
   "mcp": false,
@@ -7844,5 +7804,45 @@
    "POST /api/ui/org/managers/remove"
   ],
   "input_hash": "4dc36ab67eecb455"
+ },
+ {
+  "name": "vault_list",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/vault-ai/list"
+  ],
+  "input_hash": "b2943c4cb678f8b1"
+ },
+ {
+  "name": "browser_fill_secret",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/browser/fill_secret"
+  ],
+  "input_hash": "4cf425b169a731d9"
+ },
+ {
+  "name": "vault_save_ask",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/vault-ai/save-ask"
+  ],
+  "input_hash": "b28e0afa64838735"
+ },
+ {
+  "name": "org_vault_set",
+  "scope": "admin",
+  "mcp": false,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/org/vault"
+  ],
+  "input_hash": "3124a7931e5f17d6"
  }
 ]

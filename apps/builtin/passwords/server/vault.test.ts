@@ -1,14 +1,17 @@
-// 암호 관리(#5918) — DB 없이 도는 판정 표. 실행: npm run build && node dist/vault/vault.test.js
-//  P 입력 판정(plan.ts) · T 일회용 번호(RFC 6238 시험 벡터) · G 사람 문(gate.ts — DB 를 타지 않는 갈래) · K 칸 고르기(capabilities/vault.ts)
+// 암호 관리(#5918) — DB 없이 도는 판정 표. 실행: npm run build && node dist/builtin-apps/passwords/server/vault.test.js
+//  P 입력 판정(plan.ts) · T 일회용 번호(RFC 6238 시험 벡터) · G 사람 문(gate.ts — DB 를 타지 않는 갈래) · K 칸 고르기(tools.ts)
 //  이게 틀리면: 사이트 칸이 비거나 IP · 내부 이름이 들어가 엉뚱한 곳에 값이 들어가고, 일회용 번호가 틀리고, AI 토큰이 사람 문을 지난다.
 import assert from "node:assert/strict";
-import type express from "express";
 import { MAX_GROUP_MEMBERS, normalizeGroupInput, normalizeHosts, normalizeItemInput, ownerOfScope, urlAllowed } from "./plan.js";
 import { parseOtpSeed, totpCode } from "./totp.js";
 import { requireVaultHuman, bodyTextOf, HUMAN_ONLY } from "./gate.js";
-import { pickItem } from "../capabilities/vault.js";
+import { useLively } from "./lively.js";
 import type { VaultItem } from "./store.js";
-import type { LivelyUser } from "../context.js";
+import type { LivelyUser } from "../../../../src/context.js";
+
+const { livelyFor } = await import(new URL("../../../../dist/apps/builtin-servers.js", import.meta.url).href) as typeof import("../../../../src/apps/builtin-servers.js");
+useLively(await livelyFor("passwords"));
+const { pickItem } = await import("./tools.js");
 
 let pass = 0;
 const ok = (n: string): void => { pass++; console.log(`ok  ${n}`); };
@@ -86,8 +89,7 @@ ok("P13 탭 주소 — https 이고 칸의 사이트일 때만(이름 끝이 같
 }
 
 // ── G 사람 문 ──
-const req = (headers: Record<string, string> = {}): express.Request =>
-  ({ method: "GET", path: "/api/ui/vault/state", originalUrl: "/api/ui/vault/state", headers, body: undefined } as unknown as express.Request);
+const req = (headers: Record<string, string> = {}) => ({ method: "GET", path: "/state", headers, body: undefined });
 {
   const h = await requireVaultHuman(req(), { userId: "alice", tokenSource: "session" } as LivelyUser);
   assert.deepEqual(h, { member: "alice", via: "session", device: null });
@@ -99,6 +101,9 @@ const req = (headers: Record<string, string> = {}): express.Request =>
   await assert.rejects(requireVaultHuman(req(), { userId: "alice", tokenSource: "session", oauthClientId: "c1" } as LivelyUser), (e: Error) => e.message === HUMAN_ONLY);
   await assert.rejects(requireVaultHuman(req(), undefined), /인증/);
   ok("G3 앱 주체 · OAuth 클라이언트 · 신원 없음은 세션이어도 거절");
+  //  데스크톱 앱의 AI 웹 칸에서 온 웹 세션은 tokenSource 가 surface 다(src/auth/ai-surface.ts).
+  await assert.rejects(requireVaultHuman(req(), { userId: "alice", tokenSource: "surface" } as LivelyUser), (e: Error & { status?: number }) => e.status === 403 && e.message === HUMAN_ONLY);
+  ok("G7 AI 웹 칸의 세션은 사람이 아니다");
   await assert.rejects(requireVaultHuman(req({ "x-lively-vault-sig": "zz.1.x" }), { userId: "alice", tokenSource: "static" } as LivelyUser), (e: Error) => e.message === HUMAN_ONLY);
   ok("G4 모양이 틀린 서명 머리글은 DB 를 보지 않고 버린다");
   //  기기 로그인 토큰(이름표)만으로는 사람이 아니다 — AI 가 device_approve 로 그 이름표의 토큰을 만들 수 있다(격리 리뷰 2026-12-05 1번).
@@ -129,13 +134,13 @@ const req = (headers: Record<string, string> = {}): express.Request =>
   const { readFileSync } = await import("node:fs");
   const { fileURLToPath } = await import("node:url");
   //  주석(// · /* */)은 뺀다 — 함정을 설명하는 주석의 «ON CONFLICT (id)» 는 SQL 이 아니다.
-  const src = (rel: string): string => readFileSync(fileURLToPath(new URL(`../../src/${rel}`, import.meta.url)), "utf8")
+  const src = (rel: string): string => readFileSync(fileURLToPath(new URL(`../../../../${rel}`, import.meta.url)), "utf8")
     .replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/.*$/gm, "$1");
   const bad = (text: string): string[] => [...text.matchAll(/ON\s+CONFLICT\s*\(([^)]*)\)/gi)].map((m) => m[1]).filter((cols) => !/\btenant_id\b/.test(cols));
-  for (const rel of ["vault/store.ts", "org/schema/vault.ts", "vault/routes.ts"]) assert.deepEqual(bad(src(rel)), [], `${rel} 에 tenant_id 없는 ON CONFLICT 대상`);
+  for (const rel of ["store.ts", "schema.ts", "routes.ts", "pair.ts"].map((f) => `apps/builtin/passwords/server/${f}`)) assert.deepEqual(bad(src(rel)), [], `${rel} 에 tenant_id 없는 ON CONFLICT 대상`);
   assert.deepEqual(bad("INSERT … ON CONFLICT (group_id, member_id) DO NOTHING"), ["group_id, member_id"]);
   assert.deepEqual(bad("INSERT … ON CONFLICT (tenant_id, id) DO UPDATE"), []);
-  assert.deepEqual(bad(src("vault/enabled.ts")), []);   // tenant_id 를 적은 대상은 통과(실제 파일)
+  assert.deepEqual(bad(src("src/vault/enabled.ts")), []);   // tenant_id 를 적은 대상은 통과(실제 파일)
   ok("D1 암호 관리 SQL 에 tenant_id 없는 ON CONFLICT 대상이 없다(검사기 자신도 잡고 · 통과시키는지 확인)");
 }
 

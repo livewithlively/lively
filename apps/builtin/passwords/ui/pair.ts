@@ -2,7 +2,7 @@
 //  원준 2026-12-06 «다른 컴퓨터 접근 … 계정은 ㅇㅇ 코드 보고 확인 가능한 방식으로» · «우리 서버에 개인 비번 안오는 방식으로».
 //  이 화면이 다루는 것: 승인 상태 · 두 컴퓨터의 공개 열쇠 · CPace 값(Y · 확인값) · 잠긴 꾸러미 · 잠긴 우편. 번호와 값은 오지 않는다 —
 //   번호는 데스크톱 앱의 창(renderer/vault-pair.html)에만 보이고 · 들어오며, 잠그고 여는 것은 앱의 메인(desktop/main/vault-pair-desk.mjs)이 한다.
-import { localVault, registerLocalMeta, vapi, type LocalMeta } from './vault-api.js';
+import { localVault, registerLocalMeta, vapi, type LocalMeta } from './api.js';
 
 export interface PairDevice { key_id: string; label: string; enc_pub: string; sign_pub: string }
 export type PairState = 'waiting' | 'offered' | 'answered' | 'done' | 'aborted' | 'expired';

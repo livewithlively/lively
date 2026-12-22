@@ -1,7 +1,11 @@
 import { strict as assert } from "node:assert";
 import test from "node:test";
-import { fillPlace } from "./vault.js";
-import type { HostSummary } from "../browser/relay.js";
+import type { HostSummary } from "../../../../src/browser/relay.js";
+import { useLively } from "./lively.js";
+
+const { livelyFor } = await import(new URL("../../../../dist/apps/builtin-servers.js", import.meta.url).href) as typeof import("../../../../src/apps/builtin-servers.js");
+useLively(await livelyFor("passwords"));
+const { fillPlace } = await import("./tools.js");
 
 // ── 암호 관리 — 넣을 컴퓨터 판정(#6211) ─────────────────────────────────────────────────────────
 //  상민 2026-12-14: 맥미니에 저장한 로그인을, 맥북 브라우저를 쓰는 AI 가 넣으려 하면 «그 컴퓨터에 없다» 로 끝나고 어디서 하면 되는지 몰랐다.

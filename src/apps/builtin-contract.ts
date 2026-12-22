@@ -1,5 +1,6 @@
 // 기본 앱 서버의 규약(#6759) — 타입만. 모든 앱이 쓰는 모양은 public/sdk/lively-server.d.mts 에 있고, 여기에는 게이트웨이 안에서 도는 기본 앱만 쓰는 것을 더한다.
 //  앱(apps/builtin/<앱>/server)은 이 파일에서 타입만 가져간다. 실행할 때 쓰는 코어 기능은 lively 손잡이(core-features.ts)로 받는다.
+import type { IncomingHttpHeaders } from "node:http";
 import type { AppRequest, AppRoute, ServerLively } from "../../public/sdk/lively-server.mjs";
 import type { Scope } from "../capabilities/scopes.js";
 import type { Capability } from "../capabilities/types.js";
@@ -41,6 +42,8 @@ export interface AppFunctions {
   "distill.legacyTaskRules": { input: { marker: string }; output: TaskRules | null };
   /** 이 지식을 다시 읽어 보라는 열린 발견. */
   "knowledge.reviewHints": { input: { name: string }; output: Array<{ kind: string; finding_id: number; detected_at: string }> };
+  /** 이 구성원이 암호 관리에서 쓸 수 있는 로그인 가운데 이 https 주소의 것이 있나. 암호 관리를 쓰지 않는 워크스페이스면 null. */
+  loginSavedFor: { input: { member: string; url: string }; output: boolean | null };
 }
 export interface DistillNumbers {
   lanes: { configured: number; draft: number; total: number; enabled: number };
@@ -70,8 +73,17 @@ export interface BuiltinAppServer {
   readonly base?: string;
   /** 라우트를 부를 때 필요한 권한. 없으면 로그인만 본다. */
   readonly scope?: Scope | null;
+  /**
+   * 게이트웨이가 앱에 주지 않는 x-lively-* 머리글 가운데 이 앱이 받을 것(소문자). 앞단이 확인한 값이 아니다 —
+   *  앱이 서명처럼 지어낼 수 없는 것을 스스로 확인할 때만 적는다.
+   */
+  readonly headers?: readonly `x-lively-${string}`[];
+  /** 1MB 를 넘는 JSON 본문을 받는 자리. */
+  readonly bodies?: readonly BigBody[];
   /** 도구와 REST. 종전 능력(Capability) 그대로다. 이름이 이미 있으면 부팅이 멈춘다. */
   readonly tools?: readonly Capability[];
+  /** 이것이 참인 워크스페이스의 세션에만 이 앱의 MCP 도구를 보인다. 부르지 못하게 하는 것은 도구의 처리기다. */
+  readonly toolsOn?: () => Promise<boolean>;
   /** 정기 작업의 종류(org_cron.action) → 처리기. 종류 이름과 화면 글은 scheduler/registry.ts 에 남는다. */
   readonly jobs?: Readonly<Record<string, CronActionRun>>;
   readonly events?: { readonly [K in keyof AppEvents]?: (payload: EventPayload<K>) => Promise<EventAnswer<K>> };
@@ -82,6 +94,15 @@ export interface BuiltinAppServer {
     /** 데이터 옮기기. 스키마가 모두 선 뒤에 돈다. 여러 번 돌아도 같아야 한다. */
     migrate?(): Promise<void>;
   };
+}
+
+export interface BigBody {
+  /** base 뒤의 경로. 그 아래 주소까지 덮는다. */
+  readonly path: string;
+  /** express.json 의 limit 꼴("3mb"). */
+  readonly limit: string;
+  /** 본문을 읽기 전에 거른다 — 로그인을 보기 전이므로, 거르지 않으면 누구나 큰 본문을 읽힐 수 있다. 거절할 까닭을 주면 401 이다. */
+  refuse(req: { method: string; headers: IncomingHttpHeaders }): string | null;
 }
 
 export type CreateBuiltinServer = (lively: BuiltinLively) => BuiltinAppServer | Promise<BuiltinAppServer>;
