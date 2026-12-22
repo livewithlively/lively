@@ -11,7 +11,7 @@ import { computerLabel } from '../lib/node-platform.js';
 import type { NodePickRow } from './node-pick.js';
 
 export type PlaceRef = { kind: 'central' } | { kind: 'node'; id: string };
-export interface PlaceChoice { place: PlaceRef; name: string; here: boolean; fit: boolean; why: string | null; cpus: number; memMb: number }
+export interface PlaceChoice { place: PlaceRef; name: string; here: boolean; fit: boolean; why: string | null; cpus: number; memMb: number; asleep?: boolean }
 export interface PlaceMove { id: string; stage: string; to: PlaceRef; toName: string; lost: boolean; held: { code: string; detail?: unknown } | null; beside?: boolean }
 export interface SessionPlace {
   place: PlaceRef; name: string;
@@ -33,6 +33,7 @@ const nameOf = (p: PlaceRef, name: string): string => computerLabel(placeId(p), 
 const WHY = new Map([
   ['offline', '꺼져 있음'], ['connecting', '연결 중'], ['update', '라이블리 앱 업데이트 필요'], ['harness', '이 AI 가 없음'],
   ['login', 'AI 로그인 필요'], ['compute', '이번 주 컴퓨팅 크레딧 소진'], ['harness-unsupported', '이 AI 는 아직 지원하지 않음'], ['cpus', 'CPU 부족'], ['memory', '메모리 부족'],
+  ['preparing', '격리 실행 준비 중'], ['needs-consent', '격리 실행 준비 전'], ['needs-reboot', '컴퓨터 다시 시작 필요'],
   ['no-seat', '에이전트를 돌릴 수 없음'], ['tools', '필요한 도구가 없음'], ['os', '운영체제가 다름'], ['not-isolated', '분리된 실행 공간이 없음'],
 ]);
 
@@ -47,8 +48,8 @@ export function placeRows(v: SessionPlace, now = '지금 이 세션 자리'): No
   const rank = (c: PlaceChoice): number => (c.here ? 0 : !c.fit ? 3 : c.place.kind === 'central' ? 2 : 1);
   return v.choices.slice().sort((a, b) => rank(a) - rank(b)).map((c) => {
     const id = placeId(c.place), ok = c.fit && !c.here;
-    const tag = c.here ? now + (v.guard?.overdue ? ' · 연결 끊김' : '')
-      : ok ? specOf(c) || (id ? '켜짐' : '서버')
+    const tag = c.here ? now + (v.guard?.overdue ? ' · 연결 끊김' : c.asleep ? ' · 쉬는 중' : '')
+      : ok ? (c.asleep ? '쉬는 중 · 고르면 켜져요' : specOf(c) || (id ? '켜짐' : '서버'))
       : WHY.get(String(c.why)) ?? '지금은 고를 수 없음';
     return { v: id, name: (id ? '🖥 ' : '') + nameOf(c.place, c.name), tag, ok, off: !ok };
   });

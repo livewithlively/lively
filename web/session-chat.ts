@@ -3702,6 +3702,8 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
       rows, pick: rows.find((r) => !r.off)?.v ?? null, note: (pick) => (place ? placeNote(place, pick) : ''),
       live: (paint) => { placeView = () => { if (place) paint(placeRows(place)); }; void askPlace(); return () => { placeView = null; }; },
     });
+    //  쓰지 않아 꺼 둔 격리 실행이면 서버가 켜질 때까지 기다린다(#6707 — 몇 초에서 1분). 눌린 것이 보이게 먼저 말한다.
+    if (to !== null && place?.choices.some((c) => c.asleep && c.place.kind === 'node' && c.place.id === to)) toast('컴퓨터를 켜고 있어요. 잠시 기다려 주세요.');
     if (to !== null) await setPlace(to);
   }
   /** 고른 컴퓨터로 바꾸기를 건다('' = 중앙). 답하는 중이면 서버가 그 턴이 끝날 때까지 기다린다. */

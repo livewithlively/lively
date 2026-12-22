@@ -1,11 +1,11 @@
 // #6704. 등록 에이전트의 실행 이동을 실제 게이트웨이에 잇는다: 작업과 그 실행면, 노드 연결, 에이전트의 책임자와 실행 계정.
 import type { AgentJobDeps } from "../agent-jobs/service.js";
 import { itemsPool, one } from "../db/client.js";
+import { PACK_LOADER, packCode } from "../node/member-files.js";
 import { isSelfNode, liveNodes, nodeHarnessList, nodeOnline, nodeReady, nodeRpc, nodeSupports } from "../node/registry.js";
 import { getNode, listNodes } from "../node/store.js";
 import { runChoiceOf } from "../v6/record/run-setup.js";
 import { capsOf, computeSpent, room } from "./box-live.js";
-import { PACK_LOADER, packCode } from "./central-files.js";
 import { currentWorkspaceId } from "./ports.js";
 import { runDriver } from "./run-driver.js";
 import type { RunSeat } from "./run-place.js";
@@ -31,6 +31,7 @@ async function candidates(s:RunSeat):Promise<Candidate[]> {
   const base={workspace:currentWorkspaceId(),tools:[] as string[],harnesses:["claude"]}, movable=s.tools==="computer" && s.harness==="claude";
   const [ready,spent,here,home,all]=await Promise.all([centralRuns(),computeSpent(),capsOf({kind:"central"}),homeNode(s.agent),listNodes()]), live=new Map(liveNodes().map(n=>[n.id,n]));
   const blocked=!movable ? "harness-unsupported" : !ready ? "no-seat" : spent ? "compute" : undefined;
+  // 게스트에서는 에이전트의 작업이 돌지 않는다(node/guest-files의 NOT_IN_GUEST).
   const nodes=await Promise.all(all.filter(n=>n.enabled && !n.session_host && !n.guest && !isSelfNode(n.id)).map(async (n):Promise<Candidate|null>=>{
     if (await refusedBy(s,n.id)) return null;
     const online=live.get(n.id)?.online ?? false, shut=!movable ? "harness-unsupported" : !online ? "offline" : !nodeReady(n.id) ? "connecting" :
