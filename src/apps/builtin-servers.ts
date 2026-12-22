@@ -86,9 +86,9 @@ export function setBuiltinServersForTest(servers: readonly LoadedServer[] | null
   loading = servers ? Promise.resolve(servers) : null;
 }
 
-/** 지금 워크스페이스에서 이 앱이 켜져 있나. 부를 때마다 읽는다. */
+/** 지금 워크스페이스에서 이 앱이 켜져 있나. 부를 때마다 읽는다. 워크스페이스가 같은 id 로 직접 만든 앱은 이 앱이 아니다. */
 export async function appIsOn(id: string): Promise<boolean> {
-  const r = await itemsPool.query(`SELECT enabled FROM org_app WHERE id=$1`, [id]);
+  const r = await itemsPool.query(`SELECT enabled FROM org_app WHERE id=$1 AND source->>'kind' = 'builtin'`, [id]);
   return r.rows[0]?.enabled !== false;
 }
 
