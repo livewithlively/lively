@@ -5,7 +5,7 @@
 import { itemsPool, q, withTx, type Db } from "../db/client.js";
 import { HttpError } from "../http-error.js";
 import { linkedSource } from "../ai-runs/plan.js";
-import { accountId, BRAND, sameLogin, troubleNow, type Account, type Ask, type Candidate, type Provider } from "../ai-accounts/choose.js";
+import { accountId, BRAND, sameLogin, troubleShown, type Account, type Ask, type Candidate, type Provider } from "../ai-accounts/choose.js";
 import type { AccountNote, AccountPicker, PickAsk } from "../ai-accounts/pick.js";
 import * as store from "../ai-accounts/store.js";
 import type { AccountRef, AgentAccountEntry, AgentAccountPort, AgentAccountView, ExecutionAvailability, Requester, RunAccountRef } from "./contract.js";
@@ -65,7 +65,7 @@ export function createAccounts(d: AccountDeps): AgentAccounts {
   async function view(agentKey: string): Promise<AgentAccountView> {
     const [{ provider }, { pools, keys }, named] = await Promise.all([d.runsOn(agentKey), d.picker.pools({ asker: { kind: "none" }, agentKey }), store.workspaceRows()]);
     const entry = async (c: Candidate, schedulesOnly: boolean): Promise<AgentAccountEntry> => {
-      const s = await d.picker.state(c).then((x) => troubleNow(x, d.now()), () => ({ code: "unknown" as const, until: null }));
+      const s = await d.picker.state(c).then((x) => troubleShown(x, d.now()), () => ({ code: "unknown" as const, until: null }));
       return { account: c.account, owner: c.owner, name: named.find((r) => sameLogin(r, c.account))?.name ?? null, schedulesOnly, state: { code: s?.code ?? "ready", until: s?.until ? new Date(s.until).toISOString() : null } };
     };
     const one = (x: Account & { owner?: string | null; ref?: string | null }, why: Candidate["why"]): Candidate => ({ account: { kind: x.kind, provider: x.provider, id: x.id }, why, owner: x.owner ?? null, ref: x.ref ?? null });

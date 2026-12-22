@@ -95,6 +95,8 @@ export function troubleNow(s: AccountState, now: number): { code: PassedCode; un
   if (s.limitedUntil !== null && now < s.limitedUntil) return { code: "limit", until: s.limitedUntil };
   return s.present === null ? { code: "unknown", until: null } : null;
 }
+/** 화면에 보일 형편 — 고르는 쪽은 10분마다 다시 해 보지만, 사람에게는 다시 로그인하거나 한 번 잘 돌 때까지 로그인이 풀렸다고 보인다(알림을 보고 늦게 들어와도 무엇을 고칠지 안다). */
+export const troubleShown = (s: AccountState, now: number): { code: PassedCode; until: number | null } | null => troubleNow(s.refusedAt === null ? s : { ...s, refusedAt: now }, now);
 
 export interface Choice { use: Candidate | null; passed: Passed[] }
 /** 앞에서부터 보고 지금 쓸 수 있는 첫 계정을 고른다. tried = 이 실행에서 이미 실패한 계정(accountId). 형편은 차례가 온 것만 묻는다. */
