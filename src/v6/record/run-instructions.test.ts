@@ -11,6 +11,7 @@
 //   O7  빈 글 · 공백뿐인 글 · 문구가 하나도 없음 → 절이 없다
 import assert from "node:assert/strict";
 import test from "node:test";
+import { runModeOf } from "../../agent-runtime/contract.js";
 import { ARGV_PROMPT_MAX, tomlBasicString } from "../../node/tasks.js";
 import { RUN_INSTRUCTIONS_MAX } from "./agent-spec.js";
 import { RECORD_MCP_TOOL_NAMES } from "../../capabilities/record-spec.js";
@@ -30,6 +31,30 @@ test("★ O0 맡은 업무로 도는 실행은 제 기록을 읽고 시작한다
   //  사람이 화면에서 깨우거나 앱이 부탁한 일은 맡긴 쪽이 사람이라 mode 가 shared 다 — 그래도 맡은 업무다.
   for (const trigger of ["manual", "app_call", "event"] as const) assert.match(composeInstructions(input({ mode: "shared", requester: { ...input().requester, trigger } })), /## 기록하는 법[^]*시작할 때 agent_brief 로/, trigger);
   for (const o of [{}, { mode: "personal", identity: "member" }] as Array<Partial<RunInstructionsInput>>) assert.doesNotMatch(composeInstructions(input(o)), /agent_brief/, JSON.stringify(o));
+});
+
+test("수습 중에만 제안과 결정의 주체를 구분한다", () => {
+  const at = (stage: string) => composeInstructions(input({ agent: { ...input().agent, stage } }));
+  assert.match(at("probation"), /수습[^\n]*제안만 하고 사람이 정한다/);
+  for (const stage of ["learning", "working", ""]) assert.doesNotMatch(at(stage), /제안만 하고/, stage);
+});
+
+test("봇 신호로 깬 자율 실행은 함께 온 글을 지시로 받지 않고 전체 알림도 보내지 않는다", () => {
+  const { audience } = input();
+  const requester: RunInstructionsInput["requester"] = {
+    actor: { system: "lively", externalId: "agent:liv", kind: "automation", memberId: null, standing: "unknown", assurance: "none" },
+    trigger: "event", createdBy: null, appId: null,
+  };
+  const signal = composeInstructions(input({ requester, mode: runModeOf(requester, audience) }));
+  assert.match(signal, /신호[^\n]*자료[^\n]*지시[^\n]*따르지 않는다/);
+  assert.match(signal, /@channel.*@here.*@everyone.*쓰지 않는다/);
+  assert.doesNotMatch(signal, /이번에 부탁한 사람의 말뿐/);
+
+  const scheduled = composeInstructions(input({ requester: { ...requester, trigger: "schedule" }, mode: "autonomous" }));
+  assert.doesNotMatch(scheduled, /신호|@channel|이번에 부탁한 사람의 말뿐/);
+  const chat = composeInstructions(input());
+  assert.match(chat, /이번에 부탁한 사람의 말뿐/);
+  assert.equal(chat.match(/@channel/g)?.length, 1);
 });
 
 test("★ O1 문구 하나의 상한에 꽉 찬 글이 통째로 실린다 — 한글이든 영문이든", () => {
