@@ -233,7 +233,9 @@ git -C "$CLONE" diff --quiet "$local_sha" HEAD -- web/standalone/ scripts/build-
 #  그 캐시는 build-context.mjs 가 **정적 import 하는 것들에도** 걸린다(지금은 `kit/setup/kit-manifest.mjs`).
 #  그래서 경로를 하나씩 세지 않는다 — import 가 하나 늘 때마다 여기가 조용히 낡기 때문이다.
 #  대신 kit/ 전체를 보고 **테스트 파일만 뺀다**: 과잉 재시작은 몇 초로 무해하지만, 누락은 조용한 버그다.
-git -C "$CLONE" diff --quiet "$local_sha" HEAD -- src/ kit/ ':(exclude)kit/**/*.test.mjs' 2>/dev/null || need="$need restart"
+#
+# `apps/**` · `public/sdk/**`(#6759) — 기본 앱의 서버 코드와 그 실행기다. 게이트웨이가 뜰 때 한 번 불러온다.
+git -C "$CLONE" diff --quiet "$local_sha" HEAD -- src/ kit/ apps/ public/sdk/ ':(exclude)kit/**/*.test.mjs' 2>/dev/null || need="$need restart"
 carried="$(pending_list)"
 [ -n "$carried" ] && say "밀린 단계 이어받음 — $carried"
 pending_add $need
