@@ -1,7 +1,7 @@
-// #6706. 고객 컴퓨터의 격리 실행(게스트)에서 도는 세션도 이동과 이어받기의 대상이다. 실제 Postgres를 쓴다.
+// #6706. 이동과 이어받기에 실제로 쓰는 모듈을 본다. 고객 컴퓨터의 격리 실행(게스트)에서 도는 세션도 그 대상이다. 실제 Postgres를 쓴다.
 import assert from "node:assert/strict";
 if (!process.env.ITEMS_DATABASE_URL) throw Error("ITEMS_DATABASE_URL 필요");
-const D=new URL("../../dist",import.meta.url).href, {itemsPool}=await import(D+"/db/client.js"), {boxRow}=await import(D+"/agent-runtime/box-live.js"), {trackedAt}=await import(D+"/agent-runtime/execution-watch.js"), {grantLease}=await import(D+"/agent-runtime/execution-lease.js"), P="blive-"+process.pid, sql=(s,a=[])=>itemsPool.query(s,a);
+const D=new URL("../../dist",import.meta.url).href, {itemsPool}=await import(D+"/db/client.js"), {boxRow,boxes}=await import(D+"/agent-runtime/box-live.js"), {trackedAt}=await import(D+"/agent-runtime/execution-watch.js"), {grantLease}=await import(D+"/agent-runtime/execution-lease.js"), P="blive-"+process.pid, sql=(s,a=[])=>itemsPool.query(s,a);
 const clean=async()=>{ await sql("DELETE FROM org_execution_lease WHERE run_ref LIKE $1",["box-"+P+"%"]); await sql("DELETE FROM org_session_state WHERE owner=$1",[P]); await sql("DELETE FROM org_node WHERE owner_member=$1",[P]); };
 let failed=0;
 try {
@@ -13,5 +13,15 @@ try {
   for (const [s,n] of [[pc,"-pc"],[guest,"-guest"]]) await grantLease(itemsPool,{run:s,attempt:"a-"+s,place:{kind:"node",id:P+n}}); assert.deepEqual(await trackedAt(pc),{node:P+"-pc"});
   await at("idle"); assert.equal(await trackedAt(guest),null); await at("idle",10*60_000); assert.deepEqual(await trackedAt(guest),{node:P+"-guest"},"앱이 더는 알리지 않으면 꺼진 컴퓨터다"); await at("off"); assert.deepEqual(await trackedAt(guest),{node:P+"-guest"});
   await at("ready"); assert.deepEqual(await trackedAt(guest),{node:P+"-guest"},"켜져 있다는데 닿지 않으면 끊긴 것이다"); console.log("ok 쉬느라 꺼 둔 게스트의 세션에 건 말은 중앙이 가져가지 않는다");
+  // 턴의 끝. 사람의 컴퓨터에서 도는 세션이고 임대가 있다. 그 컴퓨터는 붙어 있지 않아 확정은 첫 물음에서 막힌다.
+  const {onPhase,pendingWork,restingTurn,settledTurn,settling}=await import(D+"/agent-runtime/execution-watch.js"), {leaseOf}=await import(D+"/agent-runtime/execution-lease.js"), {randomUUID}=await import("node:crypto");
+  const idle=(o={})=>({phase:"idle",bg:0,wake:0,cron:0,harness:"claude",...o}), kinds=[idle(),idle({bg:1}),idle({bg:1,waits:false}),idle({wake:9}),idle({bg:null}),{...idle(),phase:"busy"}];
+  assert.deepEqual(kinds.map(k=>[settledTurn(k),restingTurn(k)]),[[true,true],[false,false],[false,true],[false,false],[false,false],[false,false]]);
+  const run="box-"+P+"-4"; await box("-pc",run); await sql("UPDATE org_session_state SET claude_session_id=$2 WHERE id=$1",[run,randomUUID()]); const a=await boxes.resolve(run); assert.ok(a); assert.equal(await grantLease(itemsPool,a),true);
+  const report=async p=>{ const went=onPhase(run,p), t=Date.now(); let l; do l=await leaseOf(run); while ((l.state.phase!==p.phase || l.state.settled!==settledTurn(p) || l.state.resting!==restingTurn(p)) && Date.now()-t<3_000); return {went,pending:await pendingWork(a,l)}; };
+  assert.equal((await report({...idle(),phase:"busy"})).pending,true,"턴이 돌고 있다"); const from=Date.now(), build=await report(idle({bg:1}));
+  assert.equal(build.pending,true,"맡긴 작업의 결과를 기다린다"); await settling(run,300); assert.ok(Date.now()-from>=290,"작업이 남았어도 확정을 시작했다"); await settling(run,8_000); const freed=Date.now()-from; assert.ok(freed<4_500,"곧 풀릴 까닭이 아니면 다음 말을 붙들지 않는다: "+freed);
+  assert.equal((await report(idle({bg:1,waits:false}))).pending,false,"띄워 둔 서버만 남았으면 쉬는 것이다"); const said=await sql("INSERT INTO org_session_outbox(session_id,seq,text,status) VALUES ($1,1,'새 부탁','queued') RETURNING id",[run]); assert.equal(await pendingWork(a,await leaseOf(run)),true,"받은 말이 있으면 할 일이 있다");
+  await sql("DELETE FROM org_session_outbox WHERE id=$1",[said.rows[0].id]); console.log("ok 턴이 끝나면 백그라운드 작업이 남았어도 확정하고, AI가 기다리는 것이 있을 때만 하던 일로 본다");
 } catch (e) { failed++; console.error("not ok",e); } finally { await clean(); await itemsPool.end(); }
 process.exit(failed ? 1 : 0);

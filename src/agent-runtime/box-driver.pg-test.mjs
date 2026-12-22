@@ -40,7 +40,7 @@ class Computer {
     switch (op) {
       case "prepareTransfer":
         if (!s) { const t=this.homes.get(a.session); return t ? {ok:true,rest:true,checkpointId:"ck",conversation:a.conversation,transcript:{bytes:t.length,sha256:sha256(t)},side:{digest:sideDigest([]),files:[]},runningJobs:0,unknownWrites:0,conflicted:false,at} : {ok:false,code:"gone",at}; }
-        if (s.jobs?.length) return {ok:false,code:"busy",reason:"jobs",jobs:s.jobs,at};
+        if (s.jobs?.length && !a.peek) return {ok:false,code:"busy",reason:"jobs",jobs:s.jobs,at};
         if (!a.peek) s.frozen=true;
         return {ok:true,checkpointId:"ck",conversation:a.conversation,transcript:{bytes:s.text.length,sha256:sha256(s.text)},side:{digest:sideDigest(s.side),files:s.side},
           runningJobs:0,unknownWrites:0,conflicted:false,at};
@@ -567,6 +567,13 @@ const lost={
     await sql("UPDATE org_session_outbox SET status='delivered' WHERE session_id=$1",[w.id]); await w.say("맥에서 한 부탁"); w.phases.idle=false; w.mac.type(w.id,line(w.conv,"user","맥에서 한 부탁")); w.mac.disk.set("notes.md","확정 전 수정");
     w.mac.online=false; await w.lease(-60_000); assert.equal(await takeOver(await leaseOf(w.id)),"started"); assert.equal(await w.stage(),"running"); assert.deepEqual(w.central.alive(w.id).text,came,"옮겨 온 지점으로 되감는다"); assert.equal(w.central.disk.get("notes.md"),"첫 판");
     const box=await w.inbox(); assert.deepEqual(box.filter(([s])=>s!=="queued").map(([,t])=>t),["처음 부탁"],"옮기기 전에 처리한 말은 다시 전하지 않는다"); const again=box.filter(([s])=>s==="queued").map(([,t])=>t); assert.ok(again[0].includes("연결이 끊겨")); assert.deepEqual(again.slice(-2),["옮기는 사이 온 말","맥에서 한 부탁"]);
+  },
+  "백그라운드 작업이 도는 세션도 턴마다 확정한다. 띄워 둔 서버만 남았으면 스스로 이어받지 않고, 중앙을 고르면 마지막 턴에서 잇는다":async()=>{
+    const w=await world({at:"mac"}), a=await w.driver.resolve(w.id); await grantLease(itemsPool,a); assert.equal(await w.driver.confirm(w.id),"confirmed"); w.mac.alive(w.id).jobs=["npm run dev"];
+    w.mac.type(w.id,turn(w.conv,"서버를 띄운 뒤 시킨 일","했다")); w.mac.disk.set("notes.md","서버를 띄운 뒤 고침"); assert.equal(await w.driver.confirm(w.id),"confirmed"); const last=w.mac.alive(w.id).text;
+    await noteLease(w.id,a.attempt,{phase:"idle",settled:false,resting:true}); w.mac.online=false; await w.lease(-60_000); assert.equal(await takeOver(await leaseOf(w.id)),"idle"); assert.equal((await leaseOf(w.id)).revoked,false);
+    assert.equal(await takeOver(await leaseOf(w.id),true),"started"); assert.equal(await w.stage(),"running"); assert.deepEqual(w.central.alive(w.id).text,last,"서버를 띄우기 전으로 되감지 않는다"); assert.equal(w.central.disk.get("notes.md"),"서버를 띄운 뒤 고침");
+    assert.match((await w.inbox())[0][1],/백그라운드로 돌리던 작업과 예약도 이어지지 않으니/,"서버가 없어진 것을 AI에게 알린다");
   },
   "확정 뒤에 시작한 바깥 동작은 중앙이 이어받은 다음 확인 없이 되풀이되지 않는다":async()=>{
     const w=await world({at:"mac"}), a=await w.driver.resolve(w.id), d=s=>sha256(s), op=(who,call,what,checked=false)=>beginSessionEffect(who,{call,digest:d(what),label:what,checked});

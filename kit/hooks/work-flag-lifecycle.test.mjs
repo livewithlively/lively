@@ -394,6 +394,15 @@ const states = (r) => r.filter((x) => x.method === "POST" && x.path === `/api/ui
   const r8 = await runHook({ session_id: sid, hook_event_name: "Notification", notification_type: "idle_prompt", message: "Claude is waiting for your input", transcript_path: conv });
   const b8 = bodies(r8);
   b8.length === 1 && b8[0].state === "idle" && b8[0].bg === 1 ? ok("E18 idle_prompt 알림도 bg 를 센다") : bad("E18 idle_prompt", `실제=${JSON.stringify(b8)}`);
+  //  #6706 — 남은 것이 전부터 띄워 둔 셸뿐일 때만 waits:false 를 싣는다. 기다리는 작업이 있으면 싣지 않는다(위의 Monitor).
+  const server = join(SANDBOX, "server.output"), kept = join(SANDBOX, "kept.jsonl"), said = (t) => JSON.stringify({ type: "user", message: { role: "user", content: t } }) + "\n";
+  writeFileSync(server, ""); writeFileSync(kept, res(`Command running in background with ID: dev1. Output is being written to: ${join(SANDBOX, "gone.output")}. …`));
+  fresh();
+  const s2 = `bg${++n}`, w1 = bodies(await runHook({ session_id: s2, hook_event_name: "Stop", stop_hook_active: false, transcript_path: kept }));
+  appendFileSync(kept, said("다음 일을 해 줘"));
+  const w2 = bodies(await runHook({ session_id: s2, hook_event_name: "Stop", stop_hook_active: false, transcript_path: kept }));
+  w1.length === 1 && w1[0].bg === 1 && !("waits" in w1[0]) && w2.length === 1 && w2[0].bg === 1 && w2[0].waits === false && !("waits" in b2[0])
+    ? ok("E18 띄워 둔 셸만 남으면 waits:false 를 싣고, 수가 같아도 스로틀에 안 걸린다") : bad("E18 waits", JSON.stringify([w1, w2, b2]));
   //  못 세면 bg 를 안 싣는다 — 경로 없음 · 없는 파일 · claude 아닌 하네스 · idle 아닌 보고
   fresh();
   const r4 = await runHook({ session_id: `bg${++n}`, hook_event_name: "Stop", stop_hook_active: false });
