@@ -2,7 +2,9 @@
 //  무언가를 내려받거나, 폴더를 열어 주거나, 지우는 일은 여기서 만든 확인 창을 사람이 누른 뒤에만 한다. 페이지가 준 글은 창에 싣지 않는다.
 
 const mb = (n) => `${Math.max(1, Math.round(n / 1_000_000)).toLocaleString("ko-KR")}MB`;
-const spec = (go, message, detail) => ({ type: "question", buttons: [go, "취소"], defaultId: 1, cancelId: 1, noLink: true, message, detail });
+//  title 은 윈도우의 창 제목줄에만 보인다. 비워 두면 앱의 내부 이름(lively-desktop)이 나온다.
+const title = "라이블리";
+const spec = (go, message, detail) => ({ title, type: "question", buttons: [go, "취소"], defaultId: 1, cancelId: 1, noLink: true, message, detail });
 
 /** 페이지가 고른 AI 도구. 배포 명세에 있는 것만 받는다. */
 export function parseHarnesses(arg, known) {
@@ -34,9 +36,9 @@ export const removeSpec = ({ state }) => spec("지우기", "이 컴퓨터의 격
 export const lanSpec = () => spec("허용", "격리 실행에서 사내 네트워크에 접속하게 할까요?",
   "AI가 이 컴퓨터가 닿는 사설망의 서버(사내 저장소, 데이터베이스 등)에 접속할 수 있게 됩니다. 이 컴퓨터 자체에는 여전히 접속할 수 없습니다. 돌고 있는 작업은 멈췄다가 이어서 열 수 있습니다.");
 /** 폴더 연결. 고른 경로는 사람이 방금 운영체제의 창에서 고른 것이라 그대로 보여 준다. 읽기 전용이 앞이다. */
-export const folderSpec = (path) => ({ type: "question", buttons: ["읽기만 허용", "읽기와 쓰기 허용", "취소"], defaultId: 0, cancelId: 2, noLink: true,
+export const folderSpec = (path) => ({ title, type: "question", buttons: ["읽기만 허용", "읽기와 쓰기 허용", "취소"], defaultId: 0, cancelId: 2, noLink: true,
   message: "이 폴더를 AI에게 어떻게 열어 줄까요?", detail: `${path}\n\n하위 폴더도 포함됩니다. 쓰기를 허용하면 AI가 파일을 고치거나 지울 수 있습니다. 이 컴퓨터의 격리 실행에서 도는 내 작업에만 보입니다.` });
-export const quitSpec = (n) => ({ type: "question", buttons: ["계속 실행", "앱 종료"], defaultId: 0, cancelId: 0, noLink: true,
+export const quitSpec = (n) => ({ title, type: "question", buttons: ["계속 실행", "앱 종료"], defaultId: 0, cancelId: 0, noLink: true,
   message: `이 컴퓨터에서 AI 작업 ${n}개가 돌고 있습니다`, detail: "앱을 종료하면 이 작업들이 멈춥니다. 앱을 다시 켜면 이어서 열 수 있습니다." });
 
 const FOLDER_ERROR = {

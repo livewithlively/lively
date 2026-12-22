@@ -4,12 +4,12 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { mkdir, readdir, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
-import { accountKey, folderName, guestSize, readinessOf, readRelease, REASON_TEXT, shouldStop } from "./guest-policy.mjs";
+import { accountKey, failureOf, folderName, guestSize, readinessOf, readRelease, REASON_TEXT, retryDelay, shouldStop } from "./guest-policy.mjs";
 import { doubtRelease, ensureDisk, ensureRelease, haveRelease } from "./guest-files.mjs";
 import { createGuest } from "./guest.mjs";
 import { createGuestApp } from "./guest-app.mjs";
@@ -88,9 +88,10 @@ test("받기 ★ 해시가 다른 파일은 쓰지 않는다 · 없는 파일은
 test("받기 — 명세보다 긴 답은 끊는다 · 멈추라면 멈춘다", async () => {
   const dir = tmp(), r = release(), stop = new AbortController(); stop.abort(Error("stopped"));
   await assert.rejects(ensureRelease({ dir, release: r, request: server(), signal: stop.signal }), /stopped/);
-  let n = 0; const long = async () => { if (++n > 2) stop2.abort(Error("stopped")); return new Response(Buffer.alloc(1000)); }, stop2 = new AbortController();
-  await assert.rejects(ensureRelease({ dir, release: r, request: long, signal: stop2.signal }));
-  assert.equal(existsSync(join(dir, r.version, "vmlinuz")), false);
+  //  끝없이 보내는 서버: 명세의 크기를 넘는 순간 읽기를 그만둔다. 한 번 더 해 보고 같으면 포기하고, 받던 조각도 남기지 않는다
+  let asked = 0, sent = 0; const endless = async () => { asked++; return new Response(new ReadableStream({ pull(c) { if (sent > 50_000_000) return c.close(); sent += 65536; c.enqueue(new Uint8Array(65536)); } })); };
+  await assert.rejects(ensureRelease({ dir, release: r, request: endless }), /oversized/);
+  assert.equal(asked, 2); assert.ok(sent < 5_000_000, `${sent}바이트를 읽었다`); assert.deepEqual(readdirSync(join(dir, r.version)), []);
 });
 test("의심 — 켜지지 않은 판은 상한 파일만 다시 받는다", async () => {
   const dir = tmp(), r = release(), s = server(); await ensureRelease({ dir, release: r, request: s });
@@ -107,7 +108,8 @@ test("데이터 디스크 — 이미 있으면 건드리지 않는다 · 빈 디
 
 // ── 제어 ──
 /** 가짜 실행기. boot(n) 이 false 면 준비되지 못하고 끝난다. log 에 받은 줄이 순서대로 쌓인다. */
-function machine({ boot = () => true, readiness = { state: "ready", cpus: 8, memoryMb: 16_384 }, folder = (p) => ({ ok: true, identity: `id:${p}` }) } = {}) {
+const HOST = { state: "ready", cpus: 8, memoryMb: 16_384 };
+function machine({ boot = () => true, readiness = HOST, folder = (p) => ({ ok: true, identity: `id:${p}` }) } = {}) {
   const m = { log: [], vms: [], sandboxes: 0, boots: 0, shareFails: new Set(), guestFails: new Set() };
   m.run = (_file, args) => {
     const c = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(), kill: () => c.stop(null) });
@@ -134,10 +136,12 @@ function machine({ boot = () => true, readiness = { state: "ready", cpus: 8, mem
   m.ops = () => m.log.map((x) => x[0]); m.take = () => m.log.splice(0);
   return m;
 }
-const until = async (f, what = String(f)) => { for (let i = 0; i < 400; i++) { if (f()) return; await new Promise((r) => setTimeout(r, 5)); } assert.fail(`기다려도 오지 않는다: ${what}`); };
+const until = async (f, what = String(f)) => { for (const end = Date.now() + 30_000; Date.now() < end;) { if (f()) return; await new Promise((r) => setTimeout(r, 5)); } assert.fail(`기다려도 오지 않는다: ${what}`); };
+/** 일어나지 않아야 할 일을 볼 때, 뒤에서 도는 일이 끝날 틈을 준다. */
+const settle = () => new Promise((r) => setTimeout(r, 60));
 function guestOn(m, o = {}) {
   const dir = o.dir ?? tmp(), reports = [], calls = []; let at = 1_000_000;
-  const g = createGuest({ dir, runner: "/runner", release: o.release === undefined ? release() : o.release, ...HERE, run: m.run, request: o.request ?? server(), deviceName: () => "내 맥", pause: async () => {}, now: () => at, idleMs: 600_000, log: (x) => { (m.said ??= []).push(x); },
+  const g = createGuest({ dir, runner: "/runner", release: o.release === undefined ? release() : o.release, ...HERE, run: m.run, request: o.request ?? server(), deviceName: () => "내 맥", pause: async () => {}, now: () => at, idleMs: 600_000, onFirstReady: o.onFirstReady, log: (x) => { (m.said ??= []).push(x); },
     api: async (method, path, body) => { calls.push([method, path, body]); const e = o.fail?.(method, path, body); if (e) throw Object.assign(Error("서버"), { status: e }); if (path === "/api/ui/nodes/guest") return { node: `guest-${calls.length}`.replace(/\d+$/, "1"), token: "비밀", member: "kim", workspace: { id: "w", slug: "acme" } }; if (path.endsWith("/guest")) reports.push(`${body.state}${body.reason ? `/${body.reason}` : ""}`); return {}; } });
   return { g, dir, reports, calls, pass: (ms) => { at += ms; }, settings: () => JSON.parse(readFileSync(join(dir, "settings.json"), "utf8")) };
 }
@@ -164,6 +168,26 @@ test("내려받지 못하면 까닭을 말하고, 다시 시도하면 이어간�
   const m = machine(); let up = false; const s = server(), x = guestOn(m, { request: (u, o) => up ? s(u, o) : Promise.resolve(new Response("", { status: 403 })) });
   await x.g.setAccount(KIM); assert.equal(await x.g.enable(), false); assert.equal(x.g.state().reason, "download-failed"); assert.equal(m.boots, 0);
   up = true; assert.equal(await x.g.enable(), true);
+});
+test("네트워크가 늦게 붙어도 ★ 사람이 누르지 않아도 이어간다 · 간격을 늘리며 다시 한다 · 껐으면 하지 않는다", async () => {
+  const m = machine(); let up = false; const x = guestOn(m, { fail: (_m, path) => (!up && path === "/api/ui/nodes/guest" ? 503 : 0) });
+  await x.g.setAccount(KIM); assert.equal(await x.g.enable(), false); assert.deepEqual([x.g.state().state, x.g.state().reason], ["off", "server-unreachable"]); assert.match(x.g.state().text, /네트워크/);
+  const asked = () => x.calls.filter((c) => c[1] === "/api/ui/nodes/guest").length; assert.equal(asked(), 1);
+  x.pass(29_000); await x.g.tick(); await settle(); assert.equal(asked(), 1, "바로 되풀이한다"); x.pass(1000); await x.g.tick(); await until(() => asked() === 2 && x.g.state().state === "off");
+  x.pass(30_000); await x.g.tick(); await settle(); assert.equal(asked(), 2, "간격이 늘지 않는다");
+  up = true; x.pass(30_000); await x.g.tick(); await until(() => x.g.state().state === "ready");
+  const y = guestOn(machine(), { fail: (_m, path) => (path === "/api/ui/nodes/guest" ? 503 : 0) }); await y.g.setAccount(KIM); await y.g.enable(); await y.g.disable(); y.pass(3_600_000); await y.g.tick(); await settle(); assert.equal(y.g.state().reason, "disabled"); assert.equal(y.calls.filter((c) => c[1] === "/api/ui/nodes/guest").length, 1);
+});
+test("켜지 못한 까닭 — 받기 · 서버 · 그 밖을 가른다", () => {
+  assert.equal(failureOf(Object.assign(Error("fetch failed"), { at: "download" })), "download-failed"); for (const e of ["agent-unavailable", "no-network", "fetch failed"]) assert.equal(failureOf(Error(e)), "server-unreachable", e); assert.equal(failureOf(Object.assign(Error("점검 중입니다"), { status: 503 })), "server-unreachable");
+  for (const e of ["start: no-ready", "실패"]) assert.equal(failureOf(Error(e)), "start-failed", e); assert.equal(failureOf(Object.assign(Error("거절"), { status: 409 })), "start-failed"); assert.deepEqual([0, 1, 2, 9].map(retryDelay), [30_000, 60_000, 120_000, 600_000]);
+});
+test("재시작을 기다리는 동안 미리 받는다 ★ 승인만 남았을 때는 받지 않는다 · 다시 시작한 뒤 이어서 켜고 한 번만 알린다", async () => {
+  const s = server(), dir = tmp(), wait = (state) => guestOn(machine({ readiness: { ...HOST, state } }), { dir, request: s });
+  const a = wait("needs-consent"); await a.g.setAccount(KIM); await a.g.enable(); await a.g.tick(); await settle(); assert.equal(a.g.state().reason, "platform-off"); assert.deepEqual(s.hits, []); await a.g.quit();
+  const b = wait("needs-reboot"); await b.g.setAccount(KIM); await until(() => existsSync(join(dir, "files", "2026.1-1", "release.json"))); assert.equal(b.g.state().state, "needs-reboot"); await b.g.quit(); s.hits.length = 0;
+  let told = 0; const m = machine(), c = guestOn(m, { dir, request: s, onFirstReady: () => { told++; } }); await c.g.setAccount(KIM); if (c.g.state().state !== "ready") await c.g.wake(); assert.equal(c.g.state().state, "ready"); assert.deepEqual(s.hits, [], "받아 둔 것을 또 받는다"); assert.equal(told, 1);
+  c.pass(600_000); await c.g.tick(); await c.g.wake(); assert.equal(told, 1, "켤 때마다 알린다");
 });
 test("앞서 끈 게스트가 디스크를 놓지 않았으면 조금 뒤에 다시 켠다", async () => {
   const m = machine({ boot: (n) => n > 2 }), x = guestOn(m); await x.g.setAccount(KIM); assert.equal(await x.g.enable(), true); assert.equal(m.boots, 3); assert.equal(m.vms.length, 1);

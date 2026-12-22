@@ -146,15 +146,22 @@ const snoozed = (): number | null => { try { const v = localStorage.getItem(SNOO
  * 이 컴퓨터에 AI 도구가 하나도 없으면 격리 실행을 권한다. waitFree 는 다른 창이 닫히기를 기다린다(pc-link-prompt.ts 와 같은 규칙).
  *  돌려주는 값은 시험이 본다.
  */
-export async function maybePromptGuest(o: { waitFree: () => Promise<boolean>; openComputer?: () => void }): Promise<'none' | 'later' | 'started'> {
-  const bridge = guestBridge(), computer = desktop()?.computer;
-  if (!bridge || !(await o.waitFree())) return 'none';
-  const read = async () => {
-    const [g, c] = await Promise.all([bridge.state().catch(() => null), computer?.state?.().catch(() => null)]);
-    return { guest: readGuestState(g), pc: readComputerState(c) };
-  };
-  const { guest, pc } = await read();
-  if (!shouldPromptGuest({ guest, hasTools: !!pc?.tools.some((t) => t.detected), busy: !!pc?.busy, snoozedAt: snoozed(), now: Date.now() })) return 'none';
+export async function maybePromptGuest(o: { waitFree: () => Promise<boolean>; openComputer?: () => void; pollMs?: number; maxWaitMs?: number }): Promise<'none' | 'later' | 'started'> {
+  const bridge = guestBridge(), computer = desktop()?.computer, end = Date.now() + (o.maxWaitMs ?? 30 * 60_000);
+  if (!bridge) return 'none';
+  let guest: GuestState | null = null;
+  //  로그인 직후에는 앱이 이 계정을 아직 따라오지 못해 «꺼짐» 으로 답한다. 앱이 다른 설치를 하는 중일 수도 있다. 그 답으로 «묻지 않는다» 고 정하지 않는다.
+  for (;; await new Promise((r) => setTimeout(r, o.pollMs ?? 2000))) {
+    if (!(await o.waitFree()) || Date.now() > end) return 'none';
+    guest = readGuestState(await bridge.state().catch(() => null));
+    if (!guest) return 'none';
+    if (guest.state === 'off') continue;
+    if (guest.state !== 'needs-consent') return 'none';
+    const pc = readComputerState(await computer?.state?.().catch(() => null));
+    if (pc?.busy) continue;
+    if (!shouldPromptGuest({ guest, hasTools: !!pc?.tools.some((t) => t.detected), busy: false, snoozedAt: snoozed(), now: Date.now() })) return 'none';
+    break;
+  }
   if (!(await o.waitFree())) return 'none';
   const picks = new Set(defaultTools(guest!));
   const yes = await confirmDialog({

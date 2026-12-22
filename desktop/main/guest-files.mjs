@@ -38,7 +38,7 @@ async function fetchFile({ url, to, size, sha256, signal, request, onBytes }) {
         let got = have;
         await pipeline(Readable.fromWeb(res.body), new Transform({ transform(b, _e, next) {
           got += b.length;
-          if (got > size) return next(Error("oversized"));
+          if (got > size) return next(Object.assign(Error("oversized"), { wrong: true }));   // 다른 파일이다. 끝없이 오는 답으로 디스크를 채우지 않는다
           hash.update(b); onBytes(got); next(null, b);
         } }), createWriteStream(part, { flags: have ? "a" : "w", mode: 0o600 }), { signal });
         if (got < size) throw Error("short");
@@ -48,6 +48,7 @@ async function fetchFile({ url, to, size, sha256, signal, request, onBytes }) {
       await renameSoon(part, to, signal);
       return;
     } catch (e) {
+      if (e.wrong) { await rm(part, { force: true }); e.final = attempt > 0; }
       if (signal?.aborted || e.final || attempt + 1 >= TRIES) throw e;
       await wait(Math.min(30_000, 1000 * 2 ** attempt), signal);
     }

@@ -61,7 +61,7 @@ export function guestView(s: GuestState): GuestView {
     case 'idle':
       return { pill: '쉬는 중', tone: 'ok', text: '작업을 시작하면 자동으로 켜집니다. 지금은 메모리를 쓰지 않습니다.', ...none };
     default: {
-      const failed = s.reason === 'start-failed' || s.reason === 'download-failed';
+      const failed = ['start-failed', 'download-failed', 'server-unreachable'].includes(s.reason ?? '');
       if (failed) return { pill: '문제 있음', tone: 'warn', text: `${s.text} ${CENTRAL}`, action: 'resume', actionText: '다시 시도' };
       if (s.reason === 'cut') return { pill: '연결 끊음', tone: 'warn', text: `${s.text} ${CENTRAL}`, ...none };
       return { pill: '꺼짐', tone: 'none', text: `${s.text || '꺼져 있습니다.'} ${CENTRAL}`, ...none };

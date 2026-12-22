@@ -89,7 +89,9 @@ func (s Spec) args() []string {
 	a = append(a, disk("system", s.System, "raw", true)...)
 	a = append(a, disk("data", s.Data, "qcow2", false)...)
 	a = append(a, disk("session", s.Session, "raw", true)...)
-	a = append(a, "-netdev", "user,id=n0,ipv6=off", "-device", "virtio-net-pci,netdev=n0,romfile=", "-device", "virtio-rng-pci", "-device", "virtio-serial-pci")
+	// 게스트가 쓰는 가상 네트워크. QEMU 기본값(10.0.2.0/24)은 회사 망과 겹칠 수 있고, 겹치면 그 주소의 서버 대신 이 컴퓨터로 접속한다.
+	// 192.0.2.0/24 는 문서용으로 정해 둔 대역이라 실제 망에 쓰이지 않는다.
+	a = append(a, "-netdev", "user,id=n0,ipv6=off,net=192.0.2.0/24", "-device", "virtio-net-pci,netdev=n0,romfile=", "-device", "virtio-rng-pci", "-device", "virtio-serial-pci")
 	a = append(a, port("ctl", controlSocket, "io.lvly.guest")...)
 	return append(a, port("files", filesSocket, "io.lvly.files")...)
 }

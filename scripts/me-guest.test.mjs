@@ -52,7 +52,7 @@ t("V3 사람이 할 일이 있는 상태에만 단추가 있고, 하는 일이 �
   assert.equal(act({ state: "needs-consent", reason: "not-enabled", enabled: false }), "enable");
   assert.equal(act({ state: "needs-consent", reason: "platform-off", enabled: false }), "enable", "준비를 허락하기 전에는 Windows 기능부터 켜라고 하지 않는다");
   assert.equal(act({ state: "needs-consent", reason: "platform-off", enabled: true }), "platform");
-  for (const reason of ["start-failed", "download-failed"]) assert.equal(act({ state: "off", reason }), "resume");
+  for (const reason of ["start-failed", "download-failed", "server-unreachable"]) assert.equal(act({ state: "off", reason }), "resume");
   for (const o of [{ state: "ready" }, { state: "idle" }, { state: "preparing", reason: "download" }, { state: "needs-reboot" }, { state: "unsupported", reason: "mac-intel", enabled: false }, { state: "off", reason: "cut" }, { state: "off", reason: "sleeping" }]) assert.equal(act(o), null, JSON.stringify(o));
 });
 t("V4 진행 막대 — 준비 중에만 · 퍼센트를 알면 그만큼 · 모르면 끝을 모르는 막대", () => {
@@ -132,6 +132,10 @@ let pc: any = { tools: [] };
   const w = { waitFree: async () => true }; let p = maybePromptGuest(w); await tick(); q('.ov-confirm .btn-ghost').click(); R.later = await p; R.laterCalls = took(); R.again = await maybePromptGuest(w);
   localStorage.clear(); await tick(300); p = maybePromptGuest(w); await tick(); q('.ov-confirm .btn-primary').click(); R.started = await p; R.startCalls = took();
   localStorage.clear(); pc = { tools: [{ id: 'claude', detected: true, installed: true }] }; R.hasTools = await maybePromptGuest(w);
+  //  로그인 직후: 앱이 아직 계정을 따라오지 못해 «꺼짐» 이다. 앱이 다른 설치를 하는 동안도 기다린다.
+  const quick = { ...w, pollMs: 20 }; pc = { tools: [], busy: 'setup' }; const asking = { ...state }; state = { ...asking, state: 'off', reason: 'signed-out' };
+  p = maybePromptGuest(quick); await tick(120); R.earlyOff = !!q('.ov-confirm'); state = asking; await tick(120); R.earlyBusy = !!q('.ov-confirm'); pc = { tools: [] }; await tick(200); R.asksAfter = !!q('.ov-confirm'); q('.ov-confirm .btn-ghost').click(); await p;
+  localStorage.clear(); await tick(300); state = { ...asking, state: 'off', reason: 'signed-out' }; R.givesUp = await maybePromptGuest({ ...quick, maxWaitMs: 80 }); state = { ...asking, state: 'unsupported', reason: 'mac-intel' }; R.cannot = await maybePromptGuest(quick);
   done(R);
 })().catch((e) => done({ error: String(e && e.stack || e), ...R }));
 function done(v: any) { const pre = document.createElement('pre'); pre.id = 'out'; pre.textContent = JSON.stringify(v) + 'ENDRESULT'; document.body.replaceChildren(pre); }
@@ -152,6 +156,9 @@ function done(v: any) { const pre = document.createElement('pre'); pre.id = 'out
   t("D8 ★ 새 컴퓨터 창 — [나중에] 는 부르지 않고 미룬다 · [준비하기] 는 한 번 · 쓰던 도구가 있으면 안 묻는다", () => {
     assert.deepEqual([R.later, R.laterCalls, R.again], ["later", [], "none"]);
     assert.deepEqual([R.started, R.startCalls], ["started", [["enable", { harnesses: ["claude", "codex"] }]]]); assert.equal(R.hasTools, "none");
+  });
+  t("D9 ★ 로그인 직후의 «꺼짐» 으로 정하지 않는다 · 앱이 바쁘면 기다린다 · 끝내 모르거나 못 쓰는 컴퓨터면 묻지 않는다", () => {
+    assert.deepEqual([R.earlyOff, R.earlyBusy, R.asksAfter], [false, false, true]); assert.deepEqual([R.givesUp, R.cannot], ["none", "none"]);
   });
 } else console.log("skip  D — 크롬이 없다");
 console.log(`\n${pass} passed, ${fail} failed`);

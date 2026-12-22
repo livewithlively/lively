@@ -24,7 +24,7 @@ const readJson = (f) => { try { return JSON.parse(readFileSync(f, "utf8")); } ca
  * @param {{ dir:string, source:string, releaseFile:string, platform:string, arch:string, hostname:()=>string, hostNode:()=>string|null,
  *   currentAuth:()=>Promise<{gw:string,headers:object}|null>, authFor:(gateway:string)=>Promise<object|null>,
  *   confirm:(spec:object)=>Promise<boolean>, ask:(spec:object)=>Promise<number>, pickFolder:()=>Promise<string|null>,
- *   autolaunch:()=>boolean|null, setAutolaunch:(on:boolean)=>Promise<any>, changed:(s:object)=>void, log:(m:string)=>void, request?:Function, run?:Function, kernel?:string }} o
+ *   autolaunch:()=>boolean|null, setAutolaunch:(on:boolean)=>Promise<any>, changed:(s:object)=>void, prepared?:()=>void, log:(m:string)=>void, request?:Function, run?:Function, kernel?:string }} o
  */
 export function createGuestApp(o) {
   const request = o.request ?? fetch, key = `${o.platform}-${o.arch}`;
@@ -39,7 +39,7 @@ export function createGuestApp(o) {
     return j;
   }
   const guest = createGuest({ dir: o.dir, runner: runnerPath({ platform: o.platform, source: o.source, dir: o.dir }), release, api, platform: o.platform, arch: o.arch,
-    deviceName: o.hostname, hostNode: o.hostNode, log: o.log, request, run: o.run, kernel: o.kernel, onChange: () => o.changed(state()) });
+    deviceName: o.hostname, hostNode: o.hostNode, log: o.log, request, run: o.run, kernel: o.kernel, onChange: () => o.changed(state()), onFirstReady: () => o.prepared?.() });
   function state() { return { ...guest.state(), available: !!release && existsSync(o.source) }; }
 
   // ── 로그인 ──
