@@ -170,6 +170,32 @@ const T = {
     const w = world({ agentFolders: true }); w.policy.setup = SETUP; await w.member("u1"); const r = await w.say("해 줘"); const p = await w.boot(r.runId); const { waitId } = await w.rt.askChoice(r.runId, ASK); await w.upload(p); await w.result(p, "물었습니다"); await w.send("choice", { waitId, optionIds: ["a"] }); const js = await w.jobsOf(r.runId), q = await w.boot(r.runId);
     return [js.length === 2 && js.every((j) => j.cwd === "/work/agents/liv" && j.account_kind === "subscription") && q.transcript?.conv === `${SID}1` && q.argv.includes("--resume"), { t: q.transcript?.conv, js: js.map((x) => [x.cwd, x.resume_job_id]) }];
   },
+  async "H-Codex 내 컴퓨터에서 내가 만든 예약만 실행한다. 권한을 거두면 도중에 중단한다"() {
+    const w = world({ agentFolders: true, nodes: { mac: null } });
+    w.policy.setup = { ...SETUP, node: "mac", model: "gpt-6.2-sol", effort: "high" };
+    await w.accounts.port.choose("liv", { kind: "member", provider: "openai", memberId: "u1" }, "u1", { expectedVersion: 0, uses: ["own_schedules"] });
+    const start = async (createdBy) => { const r = await w.rt.startWork(X.work({ workspaceId: SINGLE_TENANT_ID, eventId: "cx" + ++ev, createdBy })); await w.drain(); return r; };
+    const denied = await start("u2");
+    if (w.launched.length) return [false, denied.runId];
+    const access = "demo." + Buffer.from(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 7200 })).toString("base64url") + ".demo";
+    const raw = JSON.stringify({ auth_mode: "chatgpt", tokens: { id_token: "test", access_token: access, account_id: "test", refresh_token: "must-stay-at-gateway" } });
+    for (const rejected of [undefined, "{}", JSON.stringify({ OPENAI_API_KEY: "unused" }), raw]) {
+      let refused = false;
+      try { bridge.codexScheduleEnv(rejected, 8000); } catch { refused = true; }
+      if (!refused) return [false, "missing, key or expiring login"];
+    }
+    w.jobs.jobEnv = async (job) => bridge.codexScheduleEnv(raw, job.timeout_sec);
+    const r = await start("u1");
+    const [j] = await w.jobsOf(r.runId);
+    if (!j || j.harness !== "codex") return [false, { state: r.state, harness: j?.harness }];
+    const pane = await w.boot(r.runId);
+    if (pane.argv[0] !== "codex" || pane.live || !pane.codex || J(pane).includes("must-stay-at-gateway") || !pane.mcp?.mcpServers?.lively) return [false, "boot"];
+    await svc.sweepAgentJobs(w.jobs);
+    if ((await w.jobsOf(r.runId))[0].status !== "running") return [false, "sweep"];
+    await w.accounts.port.revoke("liv", "u1"); await w.drain();
+    const [after] = await w.jobsOf(r.runId);
+    return [after.status === "canceled" || after.cancel_requested, { status: after.status, cancel: after.cancel_requested }];
+  },
   async "H9 이름은 업무의 이름으로 — 작업 목록에서 무슨 일인지 보인다"() { const w = world(); const r = await w.rt.startWork(X.work({ workspaceId: SINGLE_TENANT_ID, eventId: `jw${++ev}` })); await w.drain(); const [j] = await w.jobsOf(r.runId); return [j.label === "리브 · 하루 점검" && j.requester === "lively:agent:liv" && j.timeout_sec === 20 * 60, j]; },
 
   async "J4 같은 구간을 겹쳐 띄워도 작업은 하나"() {

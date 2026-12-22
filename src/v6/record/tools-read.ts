@@ -7,6 +7,7 @@
 //  · *_get · *_find · record_resolve
 //  공개범위: 목적 · 믿음은 자리의 공개범위로, 근거 줄은 가리키는 자료의 공개범위로 거른다(보는 사람 = ctx.member, 관리자는 거르지 않는다).
 // =====================================================================
+import { isSlackTransport } from "../../org/bridge/plan.js";
 import { nodeUsable, runChoiceOf } from "./run-setup.js";
 import { fail, day, num, agentByKey, metricByKey, openVersion, rightFor, judgeOf, canSeeRecord, visSql, srcVisSql, sha256, steeredBy,
   type Q, type RecordCtx, type Row, type Def, type ToolMeta } from "./service.js";
@@ -769,7 +770,8 @@ export function registerReads(def: Def): void {
       //  #5827 2단계 — 바깥 앱: 이 에이전트를 부르는 다리의 경로(읽기 — 관리자가 다리 설정에서 정한다) · 쓰기 범위(관리자가 판정) · 고를 수 있는 슬랙 다리.
       writes: Array.isArray(a.writes) ? a.writes : [],
       routes: await (await import('../../org/bridge/agent.js')).routesOfAgent(String(a.key)),
-      bridges: (await q.all(`SELECT b.id, b.note FROM org_slack_bridge b WHERE COALESCE(to_jsonb(b)->>'transport', 'slack_socket') = 'slack_socket' AND b.enabled ORDER BY b.id`)).map((r: V) => ({ id: r.id, note: r.note ?? null })),
+      bridges: (await q.all(`SELECT b.id, b.note, to_jsonb(b)->>'transport' AS transport FROM org_slack_bridge b WHERE b.enabled ORDER BY b.id`))
+        .filter(b => isSlackTransport(b.transport ?? "slack_socket")).map(b => ({ id: b.id, note: b.note ?? null })),
       //  #5827 4단계 — 지금 이 에이전트가 붙은 대화 세션 수(«대화에서 쓰기» 타일).
       sessions: await (await import('./session-agent.js')).liveSessionCount(String(a.key)) };
     //  보는 사람이 이 에이전트에게 일을 맡길 수 있나(피드백 · 요청) — 화면이 피드백 칸을 보일지 정한다(서버도 같은 판정으로 막는다 — tools-write feedback_add).
