@@ -347,12 +347,21 @@ export function registerTerminal(app: express.Express, server: Server, verifier:
  *   전 노드가 **동시에** 재접속해(실측 2026-09-09: 두 노드 134ms 차) 사실상 핸드셰이크 경주가 기본을 정했다.
  *   registry 가 이미 들고 있는 값이라 조회 비용이 늘지 않는다.
  */
+/** 이 격리 실행이 중앙의 로그인을 쓸 AI — 거기서 직접 로그인한 것은 빼고, 중앙에 로그인해 둔 것. 오래 걸리면(그 사람의 자리에 물어본다) 남겨 둔 값으로 답한다. */
+async function lentHere(me: string, was: Record<string, string> | undefined): Promise<string[]> {
+  const { logins } = await import("../ai-accounts/logins.js"), late = new Promise<null>((r) => { setTimeout(() => r(null), 1500).unref?.(); });
+  const on = await Promise.all(([["claude", "anthropic"], ["codex", "openai"]] as const).map(async ([ai, provider]) =>
+    (was?.[ai] !== "own" && ((await Promise.race([logins.atHome({ kind: "login", provider, id: me }).catch(() => null), late])) ?? was?.[ai] === "lent") ? [ai] : [])));
+  return on.flat();
+}
 async function runNodesFor(me: string, rows?: Awaited<ReturnType<typeof listNodes>>, peers = liveNodes()): Promise<Array<{
   id: string; name: string; kind: string; shared: boolean; mine: boolean;
   online: boolean; connectedAt: number | null; sessions: number; harnesses: string[]; models: ModelMenus | null;
   logins: Record<string, boolean> | null; memberProfile?: boolean; remoteAi: boolean;
   platform: string | null;
   guest?: { state: string; reason: string | null; asleep: boolean; hostNode: string | null };
+  /** 중앙의 로그인을 빌려 쓰는 AI(#6745). */
+  lent?: string[];
 }>> {
   const live = new Map(peers.map((n) => [n.id, n]));
   return Promise.all((rows ?? await listNodes().catch(() => []))
@@ -372,9 +381,12 @@ async function runNodesFor(me: string, rows?: Awaited<ReturnType<typeof listNode
       const guest = guestOf(n.guest);
       const asleep = !peer?.online && guestWakeable(guest);
       if (asleep) { logins = guest?.logins ?? null; remoteAi = n.owner_member === me; }   // 로그인 · 설치도 깨워서 한다(device 라우트)
+      //  #6745 — 격리 실행은 중앙에 해 둔 로그인을 빌려 쓴다. 아직 깨우지 않았거나 빌려주기 전이어도 «로그인 필요» 라고 하지 않는다.
+      const lent = guest && n.owner_member === me ? await lentHere(me, guest.lent) : null;
+      if (lent?.length) logins = { ...logins, ...Object.fromEntries(lent.map((k) => [k, true])) };
       return {
         id: n.id, name: n.name, kind: n.kind, shared: n.shared, mine: n.owner_member === me,
-        ...(guest ? { guest: { state: guest.state, reason: guest.reason, asleep, hostNode: n.host_node ?? null } } : {}),
+        ...(guest ? { guest: { state: guest.state, reason: guest.reason, asleep, hostNode: n.host_node ?? null } } : {}), ...(lent?.length ? { lent } : {}),
         online: (live.get(n.id)?.online ?? false) || asleep, connectedAt: live.get(n.id)?.connectedAt ?? null,
         sessions: live.get(n.id)?.sessions ?? 0,
         harnesses: nodeHarnesses(n.agent_harnesses),
@@ -509,7 +521,7 @@ function registerTicketProfileRoutes(app: express.Express, auth: express.Request
     res.json({ devices: devices.map(d => {
       const fact = byId.get(d.id);
       const remoteAi = fact?.remoteAi === true;
-      return { ...d, remoteAi, logins: fact?.logins ?? null, harnesses: remoteAi ? nodeHarnessList(d.id) ?? d.harnesses : d.harnesses };
+      return { ...d, remoteAi, ...(fact?.lent ? { lent: fact.lent } : {}), logins: fact?.logins ?? null, harnesses: remoteAi ? nodeHarnessList(d.id) ?? d.harnesses : d.harnesses };
     }), accounts: accounts.map((a, i) => {
       const pc = pcLoginOf(a.key, pcNodes);
       return { ...a, installed: installed[i], ...(appLogin.has(a.key) ? { appLogin: true } : {}), ...(pc ? { pc } : {}) };
