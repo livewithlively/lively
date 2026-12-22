@@ -41,6 +41,11 @@ final class ShareFlowTests: XCTestCase {
         try? s.write(to: URL(fileURLWithPath: env("SHOT_DIR")).appendingPathComponent(name + ".txt"), atomically: true, encoding: .utf8)
     }
 
+    private func note(_ name: String, _ s: String) {
+        guard !env("SHOT_DIR").isEmpty else { return }
+        try? s.write(to: URL(fileURLWithPath: env("SHOT_DIR")).appendingPathComponent(name + ".txt"), atomically: true, encoding: .utf8)
+    }
+
     // ── 누르기 ────────────────────────────────────────────────────────────────
 
     /// 이 가운데 지금 누를 수 있는 단추 — 한국어 · 영어 시뮬레이터 모두.
@@ -59,12 +64,17 @@ final class ShareFlowTests: XCTestCase {
     private let slow = 1.0
     #endif
 
-    private func waitFor(_ seconds: TimeInterval, _ what: String, _ check: () -> Bool) {
+    private func appears(_ seconds: TimeInterval, _ check: () -> Bool) -> Bool {
         let end = Date().addingTimeInterval(seconds * slow)
         while Date() < end {
-            if check() { return }
+            if check() { return true }
             RunLoop.current.run(until: Date().addingTimeInterval(0.4))
         }
+        return false
+    }
+
+    private func waitFor(_ seconds: TimeInterval, _ what: String, _ check: () -> Bool) {
+        if appears(seconds, check) { return }
         XCTFail("\(Int(seconds * slow))초 안에 보이지 않았다: \(what)")
     }
 
@@ -157,9 +167,16 @@ final class ShareFlowTests: XCTestCase {
         waitFor(60, "앱 시작 화면") { start.exists && start.isHittable }
         shot("a0-app-start")
         quiet = true
-        start.tap()
         let email = app.textFields.firstMatch
-        waitFor(60, "로그인 화면의 이메일 칸") { email.exists }
+        //  로그인 창(시스템 사파리 부품)이 빈 채로 멈추는 때가 있다(실행 51106571027 · 인텔 맥) — 앱을 다시 켜 새로 연다. 몇 번 만에 열렸는지는 남긴다.
+        for n in 1...3 {
+            start.tap()
+            if appears(60, { email.exists }) { note("login-opens", "\(n)"); break }
+            if n == 3 { XCTFail("세 번 열어도 보이지 않았다: 로그인 화면의 이메일 칸"); return }
+            app.terminate()
+            app.launch()
+            waitFor(60, "앱 시작 화면") { start.exists && start.isHittable }
+        }
         pause(1.5)
         if !focused(email) { email.tap(); pause(1) }
         email.typeText(env("QA_EMAIL"))
@@ -210,7 +227,8 @@ final class ShareFlowTests: XCTestCase {
         let input = photos.textViews.firstMatch
         XCTAssertTrue(input.exists, "글 칸")
         input.tap()
-        input.typeText("공유 시험: 이 사진 설명해 줘")
+        let said = "공유 시험 \(Int(Date().timeIntervalSince1970) % 1_000_000)"   // 앞선 시험이 만든 세션을 이번 것으로 읽지 않게 번호를 붙인다
+        input.typeText("\(said): 이 사진 설명해 줘")
         pause(1)
         shot("b4-typed")
         dump("b4-typed", photos)
@@ -226,7 +244,7 @@ final class ShareFlowTests: XCTestCase {
             waitFor(10, "앱에서 로그인하라는 말") { text(photos, contains: "라이블리 앱을 열어").exists }
             shot("b5-login-told")
             dump("b5-login-told", photos)
-            XCTAssertTrue(((input.value as? String) ?? "").contains("공유 시험"), "쓰던 글이 사라졌다")
+            XCTAssertTrue(((input.value as? String) ?? "").contains(said), "쓰던 글이 사라졌다")
             //  로그인 여부를 서버가 알 수 없는 AI 로 바꾸면 그대로 보낸다(세션이 열리고 첫 지시가 실리는 데까지가 이 시험의 몫이다).
             pickAi("Antigravity")
             send.tap()
@@ -241,7 +259,7 @@ final class ShareFlowTests: XCTestCase {
         pause(6)
         shot("b8-app-after")
         dump("b8-app-after", app)
-        XCTAssertTrue(text(app, contains: "공유 시험").waitForExistence(timeout: 40) || app.links.matching(NSPredicate(format: "label CONTAINS '공유 시험'")).firstMatch.exists, "앱 홈의 최근 세션에 보낸 것이 없다")
+        XCTAssertTrue(text(app, contains: said).waitForExistence(timeout: 40 * slow) || app.links.matching(NSPredicate(format: "label CONTAINS %@", said)).firstMatch.exists, "앱 홈의 최근 세션에 보낸 것이 없다")
         shot("b9-app-session-listed")
     }
 
