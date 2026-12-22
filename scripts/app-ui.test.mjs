@@ -155,12 +155,13 @@ test("본 창이 앱을 받지 못했으면 그 창에 돌아올 때 다시 받�
   assert.equal(T.starts, 2);
 });
 
-test("스타일을 받지 못해도 화면 없이 도는 일은 시작하고 셸의 물음에 답한다", { timeout: 5000 }, async () => {
+test("스타일을 받지 못해도 화면 없이 도는 일은 시작하고 셸의 물음에 답한다", async () => {
   const ui = await loader();
   globalThis.document.querySelector = () => ({ before: (l) => queueMicrotask(l.onerror) });
   await ui.warmAppScreens();
   assert.deepEqual(await ui.askAppUi("vaultComputer"), { ok: true, saves: false });
-  while (T.starts < 2) await new Promise(setImmediate);   // learn · passwords — 스타일이 먼저 실패하면 코드는 조금 뒤에 온다
+  for (let i = 0; i < 1000 && T.starts < 2; i++) await new Promise((ok) => setTimeout(ok, 5));   // 스타일이 먼저 실패하면 코드는 조금 뒤에 온다
+  assert.equal(T.starts, 2);   // learn · passwords
 });
 
 test("셸이 앱에 물으면 아직 받지 않은 앱도 받아서 답을 준다. 답할 것이 없거나 받지 못하면 던진다", async () => {
