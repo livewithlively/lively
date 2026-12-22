@@ -22,7 +22,8 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { buildSync } from "esbuild";
+import { build } from "esbuild";
+import { LIVELY_NAMES } from "./app-ui-load.mjs";
 import { dumpDom, findChrome } from "./headless-chrome.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -33,15 +34,20 @@ if (!chrome) {
   process.exit(0);
 }
 
-// 실제 소스 그대로 — 대역은 fetch 하나뿐.
-const bundle = buildSync({
+// 실제 소스 그대로 — 대역은 fetch, 그리고 셸이 앱에 묻는 길(web/app-ui.ts askAppUi: 지은 앱 파일을 받아 온다)뿐.
+const bundle = (await build({
   stdin: {
-    contents: "export { stageJobCard } from './web/context-stage-job.ts';\nexport { confirmDistillRun } from './web/distill-run-check.ts';\nexport { runNowButtons } from './web/context-map.ts';\n",
+    contents: "export { stageJobCard } from './web/context-stage-job.ts';\nexport { confirmDistillRun } from './apps/builtin/distill/ui/run-check.ts';\nexport { runNowButtons } from './web/context-map.ts';\n",
     resolveDir: ROOT, loader: "ts", sourcefile: "distill-run-check-entry.ts",
   },
   bundle: true, format: "iife", globalName: "DRC", platform: "browser", target: "es2020",
-  write: false, logLevel: "silent",
-}).outputFiles[0].text;
+  write: false, logLevel: "silent", alias: LIVELY_NAMES,
+  plugins: [{ name: "ask-app", setup(b) {
+    b.onResolve({ filter: /\/app-ui\.js$/ }, () => ({ path: "app-ui", namespace: "ask-app" }));
+    b.onLoad({ filter: /./, namespace: "ask-app" }, () => ({ contents: "import { functions } from './apps/builtin/distill/ui/main.ts'; export const askAppUi = async (name, ...a) => functions[name](...a);", resolveDir: ROOT }));
+  } }],
+  loader: { ".css": "empty" },
+})).outputFiles[0].text;
 const work = mkdtempSync(path.join(tmpdir(), "drc-bundle-"));
 const bundlePath = path.join(work, "drc.js");
 writeFileSync(bundlePath, bundle);

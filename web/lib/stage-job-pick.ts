@@ -37,13 +37,3 @@ export function stageOffTargets<T extends StageJob>(found: readonly T[], job: T)
   const on = found.filter((j) => j.enabled === true);
   return on.length ? on : [job];
 }
-
-/**
- * 증류 잡이 한 증류기에 묶이지 않았나 — 켜진 레인 전부를 접수하는 **전체 잡**인가.
- *  서버 판정(apps/builtin/distill/server/distill/ensure-job.ts 의 pinnedTo)과 같다: params.distiller 가 비지 않은 문자열일 때만 묶인 것이다.
- */
-export function isWholeDistillJob(j: StageJob): boolean {
-  const p = j.params;
-  const v = p && typeof p === 'object' ? (p as Record<string, unknown>).distiller : undefined;
-  return !(typeof v === 'string' && v.trim());
-}

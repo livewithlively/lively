@@ -1,11 +1,10 @@
-// context-manage.ts — 관리기 + 발견 큐(#1419 T5). [맥락 관리 ▸ 관리] 화면.
+// 관리기 + 발견 큐(#1419 T5). 지금은 어디에도 서지 않는다 — #4173 에서 점검 탭을 비웠고, 제대로 만든 점검기가 붙을 때 다시 쓴다(#4174).
 //
 //  두 서브탭: '발견'(일감)이 먼저고 '관리기'(설정)가 뒤다 — 여기 오는 사람의 90%는 설정을 바꾸러 오는 게
 //  아니라 **쌓인 것을 처리하러** 온다. 설정 화면을 먼저 보여 주면 매번 한 번 더 눌러야 한다.
-import { api, busy, cardHead, el, fmtNum, personSelect, relTime, toast, uiText } from './core.js';
-import { confirmDialog } from './admin.js';
-import { stageJobCard } from './context-stage-job.js';   // 단계 공용 '언제 도나' 카드(#1618)
-import { runConfig } from './context-run-config.js';    // #4008 제공자·모델·추론강도 공용 선택기
+import { busy, cardHead, confirmDialog, el, fmtNum, relTime, toast, uiText } from '@lively/ui';
+import { api, personSelect, stageJobCard } from '@lively/shell';
+import { runConfig } from './run-config.js';    // #4008 제공자·모델·추론강도 공용 선택기
 
 let editingKey: string | null = null;
 let creating = false;
