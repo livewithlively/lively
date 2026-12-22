@@ -45,7 +45,9 @@ export function guestOf(raw: unknown): GuestInfo | null {
 }
 /** (순수) 지금 깨울 수 있나. 앱이 살아 있고 게스트가 꺼져 있거나 잠깐 끊긴 상태다. */
 export function guestWakeable(g: GuestInfo | null, now: number = Date.now()): boolean {
-  return !!g && (g.state === "idle" || g.state === "ready") && now - Date.parse(g.at) < GUEST_FRESH_MS;
+  //  서버에 붙지 못해 쉬고 있는 앱은 간격을 두고 다시 해 본다(길게는 10분). 이 알림이 왔으면 이제는 붙을 수 있으니, 사람이 부르면 바로 다시 켠다.
+  const able = g?.state === "idle" || g?.state === "ready" || g?.state === "off" && g.reason === "server-unreachable";
+  return !!g && able && now - Date.parse(g.at) < GUEST_FRESH_MS;
 }
 
 /** (순수) 가상 머신이 꺼졌나. 그러면 그 안의 세션도 끝났다. 컴퓨터가 잠든 동안에는 멈춰 있을 뿐이고, 준비 중은 절전에서 돌아오는 길일 수 있어 세지 않는다. */

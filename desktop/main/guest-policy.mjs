@@ -28,7 +28,7 @@ export const REASON_TEXT = Object.freeze({
 });
 export const reasonText = (r) => REASON_TEXT[r] ?? "";
 /** 켜지 못한 까닭. 내려받기와 서버 연결은 네트워크가 돌아오면 풀리므로 앱이 스스로 다시 해 본다(RETRY_REASONS). */
-export const failureOf = (e) => (e?.at === "download" ? "download-failed" : e?.at === "disk" ? "disk-damaged" : e?.status >= 500 || /agent-unavailable|agent-offline|no-network|fetch failed|timeout|aborted due to/i.test(String(e?.message)) ? "server-unreachable" : "start-failed");
+export const failureOf = (e) => (e?.at === "download" ? "download-failed" : e?.at === "disk" ? "disk-damaged" : e?.at === "server" || e?.status >= 500 || /agent-unavailable|agent-offline|no-network|fetch failed|timeout|aborted due to/i.test(String(e?.message)) ? "server-unreachable" : "start-failed");
 export const RETRY_REASONS = ["download-failed", "server-unreachable"];
 export const retryDelay = (tries) => Math.min(10 * 60_000, 30_000 * 2 ** tries);
 

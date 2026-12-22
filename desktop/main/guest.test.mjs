@@ -144,7 +144,7 @@ const settle = () => new Promise((r) => setTimeout(r, 60));
 function guestOn(m, o = {}) {
   const dir = o.dir ?? tmp(), reports = [], calls = []; let at = 1_000_000;
   const g = createGuest({ dir, runner: "/runner", release: o.release === undefined ? release() : o.release, ...HERE, run: m.run, request: o.request ?? server(), deviceName: () => "내 맥", pause: async () => {}, now: () => at, idleMs: 600_000, addresses: () => m.addresses ?? ["192.168.0.7"], onFirstReady: o.onFirstReady, onRestart: o.onRestart, edition: o.edition, log: (x) => { (m.said ??= []).push(x); },
-    api: async (method, path, body) => { calls.push([method, path, body]); const e = o.fail?.(method, path, body); if (e) throw Object.assign(Error("서버"), { status: e }); if (path === "/api/ui/nodes/guest") return { node: `guest-${calls.length}`.replace(/\d+$/, "1"), token: "비밀", member: "kim", workspace: { id: "w", slug: "acme" } }; if (path.endsWith("/guest")) { reports.push(`${body.state}${body.reason ? `/${body.reason}` : ""}`); return { ok: true, ...(o.online ? { online: o.online(reports.length) } : {}) }; } return {}; } });
+    api: async (method, path, body) => { calls.push([method, path, body]); const e = o.fail?.(method, path, body); if (e) throw e instanceof Error ? e : Object.assign(Error("서버"), { status: e }); if (path === "/api/ui/nodes/guest") return { node: `guest-${calls.length}`.replace(/\d+$/, "1"), token: "비밀", member: "kim", workspace: { id: "w", slug: "acme" } }; if (path.endsWith("/guest")) { reports.push(`${body.state}${body.reason ? `/${body.reason}` : ""}`); return { ok: true, ...(o.online ? { online: o.online(reports.length) } : {}) }; } return {}; } });
   return { g, dir, reports, calls, pass: (ms) => { at += ms; }, settings: () => JSON.parse(readFileSync(join(dir, "settings.json"), "utf8")) };
 }
 const KIM = { gateway: "https://acme.test", member: "kim" }, LEE = { gateway: "https://acme.test", member: "lee" };
@@ -212,6 +212,16 @@ test("새 판이 켜지지 않으면 ★ 전에 켜지던 판으로 돌아가고
   await b.g.setAccount(KIM); await until(() => existsSync(join(a.dir, "files", "2026.2-1", "release.json"))); m.take();
   assert.equal(await b.g.wake(), true); assert.match(m.log.filter((l) => l[0] === "켬").at(-1)[1], /2026\.1-1/); assert.equal(b.settings().bad, "2026.2-1"); assert.equal(b.g.state().state, "ready");
   await b.g.disable(); s.hits.length = 0; broken = false; assert.equal(await b.g.enable(), true); await until(() => existsSync(join(a.dir, "files", "2026.2-1", "release.json"))); assert.equal(b.settings().bad, undefined);
+});
+test("서버가 잠깐 답하지 않은 것을 ★ 새 판의 잘못으로 세지 않는다 · 옛 판으로 돌아가지 않고 조금 뒤 새 판으로 다시 켠다", async () => {
+  const next = { ...BODY, vmlinuz: Buffer.from("새 커널") };
+  for (const [why, at] of [["The operation was aborted due to timeout", "/api/ui/nodes/guest"], ["net::ERR_INTERNET_DISCONNECTED", "/api/ui/nodes/guest"], ["fetch failed", "/api/ui/nodes/guest-1/guest"]]) {
+    const m = machine(), a = await ready(m); await a.g.quit(); let down = false; const booted = () => m.log.filter((l) => l[0] === "켬").map((l) => /2026\.\d/.exec(l[1])[0]);
+    const b = guestOn(m, { dir: a.dir, release: release("2026.2-1", next), request: server(next), fail: (_, path, body) => down && path === at && (at.endsWith("guest-1/guest") ? body.state === "preparing" && m.boots > 1 : true) ? (down = false, Error(why)) : 0 });
+    await b.g.setAccount(KIM); await until(() => existsSync(join(a.dir, "files", "2026.2-1", "release.json"))); m.take(); down = true;
+    assert.equal(await b.g.wake(), false, why); assert.deepEqual([b.g.state().state, b.g.state().reason], ["off", "server-unreachable"], why); assert.ok(!booted().includes("2026.1"), `${why}: 옛 판으로 돌아갔다`); assert.equal(m.vms.length, 0);
+    m.take(); b.pass(31_000); await b.g.tick(); await until(() => b.g.state().state === "ready"); assert.deepEqual(booted(), ["2026.2"], why); assert.equal(b.settings().bad, undefined); assert.equal(b.settings().good, "2026.2-1");
+  }
 });
 test("앱만 먼저 새로워져 있던 판이 새 명령을 모르면 ★ 새 판을 다 받은 다음 그것으로 켠다 · 새 판도 모르면 되풀이하지 않는다", async () => {
   const m = machine(), a = await ready(m); await a.g.quit(); m.take(); const next = { ...BODY, vmlinuz: Buffer.from("새 커널") }, s = server(next); let open; const gate = new Promise((ok) => { open = ok; }), slow = async (u, o) => { await gate; return s(u, o); };
