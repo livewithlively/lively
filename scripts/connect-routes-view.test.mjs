@@ -333,6 +333,18 @@ ok(seen.size >= 15, `K1 서버가 낸 길·상태 ${seen.size}가지 전부에 �
   ]) eq(plan(NONE, routes), null, `★ M3 끊을 것이 없는데 단추가 선다 — ${JSON.stringify(routes)}`);
   eq(plan(NONE, undefined), null, "M3 길을 못 읽었다");
   eq(V.disconnectPlan(NONE, { routes: null }), null, "M3 routes=null");
+  // M8 (#6709) 슬랙 — 서버가 정한 범위대로 말한다
+  {
+    const team = V.readSlackOff({ scope: "team", left: null, others: 0 }), mine = V.readSlackOff({ scope: "mine", left: "others", others: 2 }), bot = V.readSlackOff({ scope: "mine", left: "bot", others: 0 });
+    const all = (p) => { const c = V.slackOffConfirm(p); return [c.title, c.message, ...c.lines].join("\n"); };
+    for (const p of [team, mine, bot]) ok(/자료함에 남아요/.test(all(p)) && /리브와 나누는 대화는 그대로/.test(all(p)), `★ M8 남는 것을 말한다 — ${all(p)}`);
+    ok(/워크스페이스에서 슬랙 자료를 더 가져오지 않고/.test(all(team)) && !/계속돼요/.test(all(team) + V.slackOffToast(team)), "★ M8 모두 끊을 때 계속된다고 하지 않는다");
+    ok(/다른 구성원 2명/.test(all(mine)) && /계속돼요/.test(all(mine)) && /다른 구성원 2명/.test(V.slackOffToast(mine)), `★ M8 팀에 남는 것을 확인 창과 결과에서 말한다 — ${V.slackOffToast(mine)}`);
+    ok(/관리자가 연결을 끊어야/.test(all(bot)) && /관리자가 연결을 끊어야/.test(V.slackOffToast(bot)), "★ M8 관리자가 아니면 누가 끌 수 있는지 말한다");
+    eq([V.slackOffNote({ scope: "none", left: "bot", others: 0 }), V.slackOffNote({ scope: "none", left: "others", others: 1 }), V.slackOffNote({ scope: "none", left: null, others: 0 }), V.slackOffNote(team)],
+      ["워크스페이스의 슬랙 수집이 켜져 있어요. 워크스페이스 관리자가 끊을 수 있어요.", "다른 구성원 1명이 연결해 두었어요. 내가 끊을 연결은 없어요.", null, null], "★ M8 단추 자리의 까닭");
+    eq([null, {}, { scope: "x" }, { scope: "none", left: "?", others: -1 }].map(V.readSlackOff), [null, null, null, { scope: "none", left: null, others: 0 }], "M8 옛 서버 · 모르는 꼴");
+  }
   // M4
   eq(plan(NONE, [AI("connected"), GPT("connected")]), { kind: "ai", routes: [AI("connected"), GPT("connected")] }, "M4 두 길 다");
   eq(plan(NONE, [AI("off", { off_reason: "member" }), GPT("connected")]), { kind: "ai", routes: [GPT("connected")] }, "M4 이미 끈 길은 다시 끄지 않는다");

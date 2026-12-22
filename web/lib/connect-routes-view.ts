@@ -123,6 +123,36 @@ export function disconnectPlan(cred: { viaOAuth: boolean; viaToken: boolean }, a
   const routes = (a && Array.isArray(a.routes) ? a.routes : []).filter((r) => aiRouteLinked(r));
   return routes.length ? { kind: 'ai', routes } : null;
 }
+/**
+ * 슬랙 [연결 끊기] 가 어디까지 끊나(#6709) — 서버가 정한다(org_slack_disconnect · src/org/slack-disconnect.ts). 슬랙은 연결이 둘이라(내 로그인 · 워크스페이스의 봇 연결)
+ *  내 로그인만 지우면 봇 수집이 남아 «연결됨» 으로 보이고, 지울 로그인이 없으니 단추도 사라졌다.
+ */
+export interface SlackOff { scope: 'team' | 'mine' | 'none'; left: 'others' | 'bot' | null; others: number }
+/** 서버 답을 읽는다 — 옛 서버 · 모르는 꼴이면 null(종전 해제로 간다). */
+export function readSlackOff(raw: unknown): SlackOff | null {
+  const o = raw && typeof raw === 'object' ? raw as { scope?: unknown; left?: unknown; others?: unknown } : {};
+  if (o.scope !== 'team' && o.scope !== 'mine' && o.scope !== 'none') return null;
+  return { scope: o.scope, left: o.left === 'others' || o.left === 'bot' ? o.left : null, others: typeof o.others === 'number' && o.others > 0 ? Math.floor(o.others) : 0 };
+}
+const slackLeft = (p: SlackOff): string => (p.left === 'others' ? `다른 구성원 ${p.others || 1}명의 연결은 그대로예요. 켜 둔 팀 수집도 계속돼요.`
+  : p.left === 'bot' ? '워크스페이스의 슬랙 수집은 계속돼요. 멈추려면 워크스페이스 관리자가 연결을 끊어야 해요.' : '');
+/** 끊기 전 확인 창의 글 — 무엇이 멈추고 무엇이 남는지. */
+export function slackOffConfirm(p: SlackOff): { title: string; message: string; lines: string[]; confirmText: string } {
+  return {
+    title: p.scope === 'team' ? '슬랙 연결을 끊을까요?' : '내 슬랙 연결을 끊을까요?', confirmText: '연결 끊기',
+    message: p.scope === 'team' ? '이 워크스페이스에서 슬랙 자료를 더 가져오지 않고, 저장해 둔 슬랙 연결을 지워요.' : '저장해 둔 내 슬랙 로그인을 지워요. AI가 내 계정으로 슬랙을 쓰지 않아요.',
+    lines: [slackLeft(p), '이미 가져온 자료는 자료함에 남아요. 다시 연결하면 이어서 가져와요.', '슬랙에서 리브와 나누는 대화는 그대로예요.'].filter(Boolean),
+  };
+}
+/** 끊은 뒤의 알림 한 줄. */
+export function slackOffToast(p: SlackOff): string {
+  return p.scope === 'team' ? '슬랙 연결을 끊었어요. 이미 가져온 자료는 남아 있어요.' : ['내 슬랙 연결을 끊었어요.', slackLeft(p)].filter(Boolean).join(' ');
+}
+/** 끊을 것이 없는데 슬랙이 이어져 있을 때 — 단추 자리에 둘 까닭. 할 말이 없으면 null. */
+export function slackOffNote(p: SlackOff): string | null {
+  return p.scope !== 'none' ? null : p.left === 'others' ? `다른 구성원 ${p.others || 1}명이 연결해 두었어요. 내가 끊을 연결은 없어요.`
+    : p.left === 'bot' ? '워크스페이스의 슬랙 수집이 켜져 있어요. 워크스페이스 관리자가 끊을 수 있어요.' : null;
+}
 /** 여럿을 한국어로 잇는다 — «Claude» · «Claude 와 ChatGPT». */
 function andList(xs: string[]): string {
   return xs.length <= 1 ? (xs[0] || '') : `${xs.slice(0, -1).join(' · ')} 와 ${xs[xs.length - 1]}`;
