@@ -79,11 +79,14 @@ export async function leaseSpent(a:Pick<Attempt,"run"|"attempt">):Promise<boolea
  * 여유 시간까지 지났는데 갱신되지 않은 시도. 아직 아무도 거두지 않았다. 쉬던 세션과 확정한 적 없는 세션은 할 일이 생길 때까지 뺀다.
  * 덮어 두고 간 노트북의 세션이 쌓여 방금 끊긴 것을 가리지 않게 한다.
  */
+/** 중앙에 로그인이 없어 이어받지 못한 세션을 다시 보는 간격. 사람이 화면에서 중앙을 고르면 기다리지 않는다. */
+const LOGIN_LOOK_MS=5*60_000;
 export async function overdueLeases(limit=50):Promise<LeaseRow[]> {
   const rows=await q(itemsPool,`SELECT ${COLS} FROM org_execution_lease l WHERE revoked_at IS NULL
     AND lease_until+make_interval(secs=>$1::double precision/1000)<=clock_timestamp()
-    AND (COALESCE(state->>'waiting','') NOT IN ('idle','unconfirmed') OR state->>'waiting'='idle' AND
-      EXISTS(SELECT 1 FROM org_session_outbox o WHERE o.session_id=l.run_ref AND o.status='queued')) ORDER BY lease_until DESC LIMIT $2`,[LEASE_GRACE_MS,limit]);
+    AND (COALESCE(state->>'waiting','') NOT IN ('idle','unconfirmed','login') OR state->>'waiting'='idle' AND
+      EXISTS(SELECT 1 FROM org_session_outbox o WHERE o.session_id=l.run_ref AND o.status='queued') OR state->>'waiting'='login' AND
+      (state->>'waitingAt')::float8<extract(epoch FROM clock_timestamp())*1000-$3::float8) ORDER BY lease_until DESC LIMIT $2`,[LEASE_GRACE_MS,limit,LOGIN_LOOK_MS]);
   return rows.map(r=>row(r)!);
 }
 

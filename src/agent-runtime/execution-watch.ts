@@ -5,7 +5,7 @@ import { getNode } from "../node/store.js";
 import { listCentralSessions, nodeOnline, nodeRpc, nodeSessionGone, nodeSessionRow, nodeSupports, onNodeLease } from "../node/registry.js";
 import { redactString } from "../org/ingest/redact.js";
 import { currentTenant, withTenant } from "../org/tenant-context.js";
-import { boxes, boxRow, capsOf } from "./box-live.js";
+import { boxes, boxRow, capsOf, centralLogin, grownSpec } from "./box-live.js";
 import type { SessionInfo } from "../terminal/catalog.js";
 import { parseReportedPhase } from "../terminal/phase.js";
 import { getOpt, sessionGoneVerdict } from "../terminal/tmux-exec.js";
@@ -22,7 +22,7 @@ let bound=false;
 export function bindExecution():void {
   if (bound) return;
   bound=true;
-  const backend:TransferBackend={...portableTransferBackend(boxes),idle:isIdle,pendingWork,
+  const backend:TransferBackend={...portableTransferBackend(boxes),idle:isIdle,pendingWork,grown:grownSpec,
     later(run,ms) {
       const tenant=currentTenant();
       const go=()=>void run().catch(e=>logger.warn({err:(e as Error).message},"세션 이동을 정비로 미룬다"));
@@ -95,12 +95,12 @@ async function answerLeases(node:string,seats:{run:string;attempt:string}[]) {
 }
 
 /**
- * 노드에서 도는 세션을 이어받을 수 있는 상태로 만든다. 프로젝트 폴더의 세션만 한다. 다른 폴더의 세션은 파일이 그 컴퓨터에만 있어
- * 중앙이 이어도 할 수 있는 일이 없고, 임대를 걸면 연결이 끊길 때 멈추기만 한다.
+ * 노드에서 도는 세션을 이어받을 수 있는 상태로 만든다. 프로젝트 폴더의 세션이고 그 사람이 중앙에도 AI 로그인을 해 두었을 때만 한다.
+ * 다른 폴더의 파일은 그 컴퓨터에만 있고, 로그인이 없으면 중앙이 답하지 못한다. 그런 세션에 임대를 걸면 연결이 끊길 때 멈추기만 한다.
  */
 async function adopt(a:Attempt,moving=false):Promise<LeaseRow|null> {
   if (a.place.kind!=="node" || !nodeSupports(a.place.id,"exec")) return null;
-  if (!moving && !(await boxRow(a.run))?.folder) return null;
+  if (!moving && (!(await boxRow(a.run))?.folder || await centralLogin(a.identity,a.harness)===false)) return null;
   // 노드는 방금 알려 준 제 시각부터 세고, 중앙은 그 답을 받은 지금부터 센다. 중앙의 임대가 늘 더 늦게 끝난다.
   const ref={session:a.run,run:a.run,attempt:a.attempt};
   const clock=await nodeRpc<{state?:string;at?:number}>(a.place.id,"exec",{op:"observe",...ref}).catch(()=>null);
@@ -190,15 +190,16 @@ async function pendingWork(a:Attempt,l:LeaseRow):Promise<boolean> {
  * 꺼진 컴퓨터의 세션을 중앙에서 잇는다: 그 세션에 말을 걸었거나 사람이 중앙을 골랐다.
  * 그 컴퓨터가 아직 쓰고 있을 수 있는 동안에는 기다린다. 임대가 남았으면 끝나는 때에 맞춰 이어받는다.
  */
-export async function promptForLost(session:string):Promise<"started"|"soon"|"unconfirmed"|"no"> {
+export async function promptForLost(session:string):Promise<"started"|"soon"|"unconfirmed"|"login"|"unavailable"|"no"> {
   const l=await leaseOf(session);
   if (!l || l.revoked || nodeOnline(l.node)) return "no";
   const a=await boxes.resolve(session);
   if (!a || a.attempt!==l.attempt) return "no";
   if (!await lastConfirmed(a)) return "unconfirmed";
+  if (await centralLogin(a.identity,a.harness)===false) { await noteLease(session,l.attempt,{waiting:"login",waitingAt:Date.now()}); return "login"; }
   const left=l.leaseUntil+LEASE_GRACE_MS-Date.now();
-  const go=async()=>{ const now=await leaseOf(session); if (now && !now.revoked && now.expired) await takeOver(now,true); };
-  if (left<=0) { await go(); return "started"; }
+  const go=async()=>{ const now=await leaseOf(session); return now && !now.revoked && now.expired ? takeOver(now,true) : "stale"; };
+  if (left<=0) { const got=await go(); return got==="login" || got==="unavailable" || got==="unconfirmed" ? got : "started"; }
   const tenant=currentTenant();
   setTimeout(()=>{ const run=()=>void go().catch(()=>undefined); tenant ? withTenant(tenant,run) : run(); },left+500).unref();
   return "soon";
