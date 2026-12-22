@@ -194,7 +194,7 @@ export async function liveAgentJobDeps(): Promise<AgentJobDeps> {
       return new Set([...Object.keys(s.service_seats ?? {}).filter((m) => serviceSeatConsented(s, m)), ...(await (await import("../ai-accounts/store.js")).lentLoginIds())]);
     },
     //  #4488 — API 키 실행의 판 환경(프록시 주소 · 실행 토큰 · 빈 설정 폴더). 구독 실행은 빈 객체. #5082 — 프록시 주소는 판이 보는 게이트웨이 아래.
-    //  #6667 — 에이전트에 지정한 개인 · 공용 구독은 접근 토큰만 빌린다(홈 없는 작업). 대화 실행이 공용 키로 돌면 그 구간의 프록시 토큰을 단다.
+    //  #6667 · #6745 — 에이전트의 일과 남의 계정을 쓰는 앱 작업은 접근 토큰만 빌린다(홈 없는 작업). 대화 실행이 공용 키로 돌면 그 구간의 프록시 토큰을 단다.
     jobEnv: async (job, at) => {
       const bridge = await import("../agent-runtime/job-bridge.js");
       const seg = await bridge.segmentOfJob(job.id);

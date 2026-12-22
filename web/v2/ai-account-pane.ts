@@ -57,7 +57,7 @@ export function mountAiAccountPane(host: HTMLElement, o: { tab?: AiAccountTab } 
   let device = '';
   let view: AccountsView | null = null, work: WorkAccounts | null = null;
   let viewErr: unknown = null, sessionsErr: unknown = null, workErr: unknown = null, sessionsRead = false;
-  let open: Open | null = null, menu = '', busy = false;
+  let open: Open | null = null, menu = '', busy = false, autoWork = false;
   let seat: HTMLElement | null = null;
   const mails = new Map<string, string | null>();
   const alive = (): boolean => host.isConnected;
@@ -442,7 +442,8 @@ export function mountAiAccountPane(host: HTMLElement, o: { tab?: AiAccountTab } 
     const off = !w.is_admin;
     const change = (): void => {
       const key = w.mine.using ?? PANE_AIS.find((k) => w.mine.ai[k].state !== 'none');
-      if (!key) { toast('자동 실행 업무에서 먼저 연결해 주세요.', true); return; }
+      //  중앙의 ChatGPT 로그인은 이 일에 빌려 쓰지 않는다 — Claude 가 없는 사람은 아래 칸을 열어 따로 연결한다.
+      if (!key) { autoWork = true; draw('team'); toast('아래 «자동 실행 업무»에서 먼저 연결해 주세요.', true); return; }
       const claim = !w.can_change_runner;   // 관리 권한이 없는 로그인(데스크톱 앱) — 빈 자리를 채우는 것까지만 된다
       ask('team', 'team', `내 ${AI_BRAND[key]}로 ${w.runner.member ? '바꿀까요' : '정할까요'}?`, key === 'claude' ? '개인 요금제는 팀 작업에 쓰면 Claude 약관에 어긋날 수 있습니다.' : '', w.runner.member ? '바꾸기' : '정하기',
         () => api('/api/ui/me/headless/runner' + (claim ? '' : '/replace'), { method: 'POST', body: '{}' }), false);
@@ -506,7 +507,7 @@ export function mountAiAccountPane(host: HTMLElement, o: { tab?: AiAccountTab } 
     return wrap(el('div', { class: 'v2ac-bx' }, el('ul', {}, ...rows, list.length && !foot.length ? null : el('li', {}, on ? null : el('div', { class: 'v2ac-ft' }, list.length ? null : el('b', { text: '워크스페이스 계정 없음' }), ...foot), on ? open!.node : null))));
   }
   function workspaceTab(): HTMLElement {
-    const rest = workErr ? [errorNote(workErr, '자동 실행 업무의 계정을 불러오지 못했습니다')] : work ? [teamSection(work), showsAutoWork(work) ? mineSection(work) : null] : [skeleton('자동 실행 업무의 계정을 불러오는 중')];
+    const rest = workErr ? [errorNote(workErr, '자동 실행 업무의 계정을 불러오지 못했습니다')] : work ? [teamSection(work), autoWork || showsAutoWork(work) ? mineSection(work) : null] : [skeleton('자동 실행 업무의 계정을 불러오는 중')];
     return el('div', {}, workspaceSection(), ...rest);
   }
 

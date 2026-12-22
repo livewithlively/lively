@@ -100,5 +100,5 @@ export interface WorkAccounts {
   runner: { member: string | null; name: string | null; source: 'db' | 'env' | 'default'; is_me: boolean };
   is_admin: boolean; can_change_runner: boolean; session_login_allowed: boolean;
 }
-/** 자동 실행 업무의 칸을 보일 사람 — 그 일을 돌리거나 돌릴 수 있는 사람, 이미 따로 연결해 둔 것이 있는 사람. */
-export const showsAutoWork = (w: WorkAccounts): boolean => w.is_admin || w.runner.is_me || PANE_AIS.some((k) => w.mine.ai[k].state !== 'none' && !w.mine.ai[k].via_login);
+/** 자동 실행 업무의 칸을 보일 사람 — 지금 그 일을 돌리는 사람과, 이미 따로 연결해 둔 것이 있는 사람. 그 밖의 사람은 «내 계정» 하나면 된다(#6744 가 끝나면 이 칸을 없앤다). */
+export const showsAutoWork = (w: WorkAccounts): boolean => w.runner.is_me || PANE_AIS.some((k) => w.mine.ai[k].state !== 'none' && !w.mine.ai[k].via_login);

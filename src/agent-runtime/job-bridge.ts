@@ -26,7 +26,7 @@ export async function assertAccountStillAllowed(job: Job, agentKey: string, acco
 }
 
 /**
- * 개인 · 공용 구독으로 도는 홈 없는 작업의 판 env — 그 사람의 접근 토큰만 빌리고 설정 폴더는 비어 있다. 토큰은 판의 하네스 env 에만 있고 작업 행 · 명령줄 · 로그에 남지 않는다.
+ * 구독으로 도는 홈 없는 작업의 판 env — 그 계정의 접근 토큰만 빌리고 설정 폴더는 비어 있다. 토큰은 판의 하네스 env 에만 있고 작업 행 · 명령줄 · 로그에 남지 않는다.
  *  빌리지 못하면 던진다(그 작업은 돌지 않는다) — 다른 계정이나 공용 키로 바꾸지 않는다.
  */
 export async function leasedEnv(memberId: string, lease: (memberId: string) => Promise<string | null>, until: number | null = null): Promise<Record<string, string>> {

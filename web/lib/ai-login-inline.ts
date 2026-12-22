@@ -112,6 +112,17 @@ export function startInlineAiLogin(
    */
   let wasLoggedIn: boolean | null = null;
 
+  /** 끝까지 하지 않고 떠난다 — 서버의 절차를 멈춘다. */
+  const leave = (): void => { void api(`${base}/cancel`, { method: 'POST', body: JSON.stringify({ harness, ...extra, ...opts.to?.leaving }) }).catch(() => { /* 정리 실패는 사람에게 알릴 일이 아니다 */ }); };
+  /** 시작 요청의 답 — 서버가 준 id 를 적는다. 조회할 것이 없으면 true(그 사이 그만뒀거나, 화면이 토큰을 직접 받는다). */
+  const begun = (r: { mode?: string; id?: string } | null): boolean => {
+    if (opts.to && r?.id) opts.to.at.id = r.id;
+    if (stopped) { if (opts.to) leave(); return true; }
+    if (r?.mode !== 'token' || !view.manual) return false;
+    stopped = true; saidDone = true; view.manual();
+    return true;
+  };
+
   const tick = async (): Promise<void> => {
     if (!alive()) return;
     let st: Record<string, unknown> | null = null;
@@ -164,11 +175,7 @@ export function startInlineAiLogin(
 
   void (async () => {
     try {
-      const r = await api(`${base}/start`, { method: 'POST', body: JSON.stringify({ harness, restart: opts.restart === true, ...extra }) }) as { mode?: string; id?: string } | null;
-      if (opts.to && r?.id) opts.to.at.id = r.id;
-      //  시작하는 사이에 그만뒀다 — id 를 이제야 알았으니 여기서 치운다.
-      if (stopped && opts.to) { void api(`${base}/cancel`, { method: 'POST', body: JSON.stringify({ harness, ...extra, ...opts.to.leaving }) }).catch(() => { /* 정리 실패는 사람에게 알릴 일이 아니다 */ }); return; }
-      if (r?.mode === 'token' && view.manual) { if (!stopped) { stopped = true; saidDone = true; view.manual(); } return; }
+      if (begun(await api(`${base}/start`, { method: 'POST', body: JSON.stringify({ harness, restart: opts.restart === true, ...extra }) }))) return;
     } catch (e) {
       view.failed(`여기서 바로 시작하지 못했어요 — ${(e as Error)?.message || e}`);
       //  헤드리스(#4051)는 시작이 실패하면 조회하지 않는다 — 띄운 것이 없으니 조회는 «시작 중»·«늦네요» 로 방금 보인
@@ -186,8 +193,7 @@ export function startInlineAiLogin(
     settle(): void {
       if (saidDone) return;
       saidDone = true; stopped = true;
-      if (opts.to && !opts.to.at.id) return;   // 아직 id 를 모른다 — 시작 요청이 돌아오면 거기서 치운다
-      void api(`${base}/cancel`, { method: 'POST', body: JSON.stringify({ harness, ...extra, ...opts.to?.leaving }) }).catch(() => { /* 정리 실패는 사람에게 알릴 일이 아니다 */ });
+      if (!opts.to || opts.to.at.id) leave();   // id 를 아직 모르면 시작 요청이 돌아왔을 때 거기서 치운다
     },
   };
 }
