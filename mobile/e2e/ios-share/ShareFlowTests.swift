@@ -113,6 +113,11 @@ final class ShareFlowTests: XCTestCase {
         lively.tap()
     }
 
+    /// 우리 창의 단추 — 뒤에 가린 공유 시트에도 이름이 «닫기» 인 단추(header.closeButton)가 그대로 남아 있어, 이름만으로 고르면 그쪽을 누른다.
+    private func ours(_ host: XCUIApplication, _ label: String) -> XCUIElement {
+        host.buttons.matching(NSPredicate(format: "label == %@ AND identifier != 'header.closeButton'", label)).firstMatch
+    }
+
     private func text(_ host: XCUIApplication, contains s: String) -> XCUIElement {
         host.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", s)).firstMatch
     }
@@ -126,7 +131,7 @@ final class ShareFlowTests: XCTestCase {
         waitFor(30, "로그인 안내") { msg.exists }
         shot("e1-signed-out")
         dump("e1-signed-out", photos)
-        let close = photos.buttons["닫기"].firstMatch
+        let close = ours(photos, "닫기")
         XCTAssertTrue(close.exists)
         close.tap()
         waitFor(10, "공유 창이 닫힘") { !msg.exists }
@@ -157,11 +162,11 @@ final class ShareFlowTests: XCTestCase {
         XCTAssertTrue(focused(pw), "비밀번호 칸에 초점이 가지 않는다")
         pw.typeText(env("QA_PASSWORD") + "\n")
         //  로그인 → (이 계정으로 계속) → 앱으로 돌아와 워크스페이스. 처음 방문의 안내와 알림 허용을 넘긴다.
-        let apps = app.buttons["모든 앱"].firstMatch
+        let apps = app.buttons["모든 앱"].firstMatch, composer = app.textViews.firstMatch   // 폰 개편판에는 맨 윗줄의 [모든 앱] 이 없어 홈의 글 칸도 본다
         waitFor(150, "워크스페이스 홈") {
             if let b = hittable(springboard, ["허용", "Allow", "열기", "Open", "나중에", "지금 안 함", "Not Now"]) { b.tap(); return false }
-            if let b = hittable(app, ["지금 안 함", "Not Now", "계속", "나중에 할게요", "끝내기", "닫기", "브라우저에서 사용"]) { b.tap(); return false }
-            return apps.exists && apps.isHittable
+            if let b = hittable(app, ["지금 안 함", "Not Now", "계속", "건너뛰기", "나중에 할게요", "끝내기", "닫기", "브라우저에서 사용"]) { b.tap(); return false }
+            return (apps.exists && apps.isHittable) || (composer.exists && composer.isHittable)
         }
         quiet = false
         pause(4)
@@ -185,9 +190,9 @@ final class ShareFlowTests: XCTestCase {
         waitFor(60, "작은 홈의 제목") { title.exists }
         shot("b2-mini-home")
         dump("b2-mini-home", photos)
-        let send = photos.buttons["보내기"].firstMatch
+        let send = ours(photos, "보내기")
         XCTAssertTrue(send.exists, "보내기 단추")
-        XCTAssertTrue(photos.buttons["취소"].firstMatch.exists, "취소 단추")
+        XCTAssertTrue(ours(photos, "취소").exists, "취소 단추")
         //  올리는 동안 타일의 ✕ 는 «올리기 취소», 다 올라가면 «첨부 빼기» 다 — 실패하면 타일이 사라져 여기서 걸린다.
         let uploaded = photos.buttons.matching(NSPredicate(format: "label BEGINSWITH '첨부 빼기'")).firstMatch
         waitFor(60, "사진이 다 올라감") { uploaded.exists }
@@ -278,7 +283,7 @@ final class ShareFlowTests: XCTestCase {
         dump("c1-link", safari)
         let input = safari.textViews.firstMatch
         XCTAssertTrue(((input.value as? String) ?? "").contains("example.com"), "글 칸에 주소가 없다: \(input.value ?? "")")
-        safari.buttons["취소"].firstMatch.tap()
+        ours(safari, "취소").tap()
         waitFor(10, "공유 창이 닫힘") { !title.exists }
         shot("c2-cancelled")
     }
