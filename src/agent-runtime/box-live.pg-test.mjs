@@ -20,6 +20,11 @@ try {
   // 끝난 턴에 전한 말은 중앙에 남기지 못했어도 할 일이 아니다. 턴이 끝난 뒤에 전한 말은 시작했다는 보고가 없어도 할 일이다.
   const given=async ago=>{ await sql("UPDATE org_session_outbox SET status='delivered',delivered_at=now()-make_interval(secs=>$2) WHERE id=$1",[said.rows[0].id,ago]); return pendingWork(a,await leaseOf(run)); };
   assert.equal(await given(60),false,"이미 처리한 말이다"); assert.equal(await given(-1),true,"그 뒤에 전한 말이다"); assert.ok(Number((await leaseOf(run)).state.missed)>=1,"남기지 못한 턴을 센다");
+  // 멈춘 턴에 전한 말만 고른다. 앞서 끝낸 턴의 말과, 멈춘 뒤에 이어서 처리하는 말은 다시 전해야 한다.
+  const {stoppedInputs}=await import(D+"/agent-runtime/execution-watch.js"), now=Date.now(), put=async(seq,text,ago)=>Number((await sql("INSERT INTO org_session_outbox(session_id,seq,text,status,delivered_at) VALUES ($1,$2,$3,'delivered',to_timestamp($4::float8/1000)) RETURNING id",[run,seq,text,now-ago])).rows[0].id);
+  const [done,edge,stopped,queued,later]=[await put(11,"표를 만들어 줘",60_000),await put(12,"끝과 함께 전한 말",30_500),await put(13,"지워  줘",20_000),await put(14,"줄 선 말",15_000),await put(15,"멈춘 뒤에 전한 말",-5_000)];
+  const pick=async(asked,after=[])=>(await stoppedInputs(run,now-30_000,now,{asked,after})).sort((a,b)=>a-b); assert.deepEqual(await pick("지워 줘",["줄 선 말"]),[stopped]); assert.deepEqual(await pick("끝과 함께 전한 말",["줄 선 말"]),[edge,stopped]); assert.deepEqual(await pick(null),[stopped,queued]); assert.ok(done && later);
+  await sql("DELETE FROM org_session_outbox WHERE session_id=$1 AND seq>10",[run]);
   // 사람이 끝낸 세션이다. 옮기지도 이어받지도 않는다. 닿지 않는 컴퓨터의 세션을 끝내면 실행권을 거둔다.
   const {endLost}=await import(D+"/agent-runtime/execution-watch.js"); assert.equal(await endLost(run),true); assert.equal((await leaseOf(run)).revoked,true); assert.equal(await endLost(run),false);
   await sql(`UPDATE org_session_state SET end_note='{"v":1,"at":1,"why":"reclaim"}' WHERE id=$1`,[run]); assert.ok(await boxes.resolve(run),"쉬느라 끈 세션은 옮길 수 있다"); await sql(`UPDATE org_session_state SET end_note='{"v":1,"at":1,"why":"stop"}' WHERE id=$1`,[run]); assert.equal(await boxes.resolve(run),null);
