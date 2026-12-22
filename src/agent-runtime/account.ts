@@ -5,7 +5,7 @@
 import { itemsPool, q, withTx, type Db } from "../db/client.js";
 import { HttpError } from "../http-error.js";
 import { linkedSource } from "../ai-runs/plan.js";
-import { accountId, sameLogin, troubleNow, type Account, type Ask, type Candidate, type Provider } from "../ai-accounts/choose.js";
+import { accountId, BRAND, sameLogin, troubleNow, type Account, type Ask, type Candidate, type Provider } from "../ai-accounts/choose.js";
 import type { AccountNote, AccountPicker, PickAsk } from "../ai-accounts/pick.js";
 import * as store from "../ai-accounts/store.js";
 import type { AccountRef, AgentAccountEntry, AgentAccountPort, AgentAccountView, ExecutionAvailability, Requester, RunAccountRef } from "./contract.js";
@@ -94,6 +94,8 @@ export function createAccounts(d: AccountDeps): AgentAccounts {
       await mustManage(owner, agentKey);
       if (account.kind !== "login" || (await d.ownerOf(account)) !== owner) throw new HttpError(403, "계정은 그 주인만 에이전트에 할당할 수 있습니다", { body: { code: "not_owner" } });
       if (!(await d.activeHuman(owner))) throw new HttpError(403, "활동 중인 구성원만 할당할 수 있습니다", { body: { code: "not_active" } });
+      const { provider } = await d.runsOn(agentKey);
+      if (account.provider !== provider) throw new HttpError(400, `이 에이전트의 모델은 ${BRAND[provider]}입니다. ${BRAND[provider]} 계정을 할당해 주세요`, { body: { code: "other_model" } });
       if (!(await d.loggedIn(account))) throw new HttpError(400, "먼저 이 계정에 로그인해 주세요", { body: { code: "login_required" } });
       const ref = await d.refOf(account);
       await withTx(async (c) => {

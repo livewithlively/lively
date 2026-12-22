@@ -1,8 +1,9 @@
 // AI 계정의 로그인 — 있나 · 지금 어느 계정인가 · 실행에 넣을 짧은 토큰(#6745).
 //  로그인은 중앙에 한 번만 해 둔다. 갱신 토큰은 중앙(그 사람의 홈 · 자격 저장소)에만 있고, 실행에는 접근 토큰만 나간다. 갱신은 늘 제공사의 공식 도구가 그 사람의 자리에서 한다.
 //  자격은 두 곳에 있다.
-//   · 자격 저장소(member_secret · 주인 member:<id>) — 자동 실행용으로 따로 연결한 것, 추가로 등록한 로그인, 워크스페이스에 바로 등록한 로그인. 있으면 이것이 먼저다(종전과 같다).
+//   · 자격 저장소(member_secret · 주인 member:<id>) — 자동 실행용으로 따로 연결한 것, 추가로 등록한 로그인, 워크스페이스에 바로 등록한 로그인.
 //   · 그 사람의 중앙 홈 — 세션을 여는 데 쓰는 정식 로그인. 접근 토큰만 읽는다(terminal/direct-collect-login · session-login-lease).
+//  한 사람에게 둘 다 있으면 나중에 로그인한 것이 그 사람의 계정이다 — 화면에서 계정을 바꿨는데 에이전트가 예전 것을 계속 쓰지 않게. 언제 로그인했는지 모르면 저장소의 것이다(종전과 같다).
 //  ⚠ 증류 · 카테고리 붙이기 · 관리기 · 코드 분류는 이 파일을 쓰지 않는다(node/sandbox-credentials — #6744 가 끝난 뒤에 옮긴다).
 import { createHash } from "node:crypto";
 import type { LivelyUser } from "../context.js";
@@ -20,7 +21,10 @@ const mark = (kind: string, v: string): string => `${kind}:${createHash("sha256"
 
 export interface HomeLogin { present: boolean; /** 계정의 표지(되돌릴 수 없는 짧은 값). 모르면 null. */ account: string | null }
 export interface LoginDeps {
-  secret(id: string, kind: string): Promise<{ value: string | null; updatedAt: string | null }>;
+  /** issuedAt = 사람이 로그인한 때(ISO). updatedAt 은 토큰을 갱신해도 바뀐다. */
+  secret(id: string, kind: string): Promise<{ value: string | null; updatedAt: string | null; issuedAt: string | null }>;
+  /** 그 사람이 중앙 컴퓨터에서 마지막으로 로그인을 마친 때(ISO). 모르면 null. */
+  homeLoginAt(memberId: string, provider: Provider): Promise<string | null>;
   /** 그 사람의 중앙 홈에 있는 로그인. 읽지 못하면 던진다. */
   home(memberId: string): Promise<Record<Provider, HomeLogin>>;
   /** 그 사람의 중앙 홈에서 접근 토큰을 빌린다. 로그인이 없거나 갱신되지 않으면 null. */
@@ -46,6 +50,8 @@ const needsLogin = (e: unknown): boolean => ["absent", "unrenewed"].includes(Str
 
 export interface Logins {
   loggedIn(a: Account): Promise<boolean>;
+  /** 지금 쓰는 로그인이 어디 있나 — home 이면 그 사람의 중앙 홈이라 계정의 이메일을 물어볼 수 있다. */
+  sourceOf(a: Account): Promise<"stored" | "home" | null>;
   /** 지금 로그인해 둔 계정의 표지 — 할당 · 승격할 때 적어 두고, 다른 계정으로 바뀌었는지 볼 때 견준다. 알 수 없으면 null. */
   refOf(a: Account): Promise<string | null>;
   /** 이만큼 쓸 수 있는 짧은 토큰을 빌린다. waitMs = 기다리는 시간(기본 LEASE_WAIT_MS). */
@@ -65,7 +71,11 @@ export function createLogins(d: LoginDeps): Logins {
     v.catch(() => { if (facts.get(k)?.v === v) facts.delete(k); });
     return v;
   }
-  const stored = (a: Account): Promise<{ value: string | null; updatedAt: string | null }> => d.secret(a.id, SECRET[a.provider].kind);
+  /** 저장해 둔 자격 — 그 뒤에 중앙 컴퓨터에서 새로 로그인했고 그 로그인이 그대로 있으면 그쪽이 지금 계정이라 없는 것으로 본다. */
+  async function stored(a: Account): Promise<{ value: string | null; updatedAt: string | null }> {
+    const s = await d.secret(a.id, SECRET[a.provider].kind), at = s.value && !isLoginTag(a.id) ? await d.homeLoginAt(a.id, a.provider) : null;
+    return at && at > (s.issuedAt ?? "") && (await homeOf(a.id))[a.provider].present ? { value: null, updatedAt: null } : s;
+  }
 
   async function leaseNow(a: Account, needMs: number): Promise<Lease> {
     const s = await stored(a), env = SECRET[a.provider].env;
@@ -81,6 +91,11 @@ export function createLogins(d: LoginDeps): Logins {
       if (a.kind !== "login") return false;
       if ((await stored(a)).value) return true;
       return isLoginTag(a.id) ? false : (await homeOf(a.id))[a.provider].present;
+    },
+    async sourceOf(a) {
+      if (a.kind !== "login") return null;
+      if ((await stored(a)).value) return "stored";
+      return !isLoginTag(a.id) && (await homeOf(a.id))[a.provider].present ? "home" : null;
     },
     async refOf(a) {
       if (a.kind !== "login") return null;
@@ -137,9 +152,14 @@ const live: LoginDeps = {
   async secret(id, kind) {
     const { getMemberSecret, getMemberSecretPublic, memberOwner } = await import("../org/credentials/member-secret-store.js");
     const pub = await getMemberSecretPublic(memberOwner(id), kind, "");
-    if (!pub?.has_secret) return { value: null, updatedAt: null };
-    const v = (await getMemberSecret(memberOwner(id), kind, ""))?.secret;
-    return { value: typeof v === "string" && v.trim() ? v.trim() : null, updatedAt: pub.updated_at ? new Date(pub.updated_at).toISOString() : null };
+    if (!pub?.has_secret) return { value: null, updatedAt: null, issuedAt: null };
+    const v = (await getMemberSecret(memberOwner(id), kind, ""))?.secret, updatedAt = pub.updated_at ? new Date(pub.updated_at).toISOString() : null, issued = (pub.meta as { issued_at?: unknown } | null)?.issued_at;
+    //  손으로 넣은 Claude 토큰은 갱신되지 않으므로 저장한 때가 곧 로그인한 때다. ChatGPT 는 갱신할 때마다 저장 시각이 바뀌어 쓸 수 없다.
+    return { value: typeof v === "string" && v.trim() ? v.trim() : null, updatedAt, issuedAt: typeof issued === "string" && issued ? issued : kind === SECRET.anthropic.kind ? updatedAt : null };
+  },
+  async homeLoginAt(memberId, provider) {
+    const { centralLoginAt } = await import("../org/credentials/headless-choice.js");
+    return centralLoginAt(memberId, provider === "openai" ? "codex" : "claude");
   },
   async home(memberId) {
     const seat = await seatOf(memberId);

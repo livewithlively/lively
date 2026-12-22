@@ -82,6 +82,28 @@ export async function noteCentralLogin(memberId: string, harness: string): Promi
   await (await import("../../ai-accounts/live.js")).loggedInAgain({ kind: "login", provider: harness === "codex" ? "openai" : "anthropic", id: memberId });
 }
 
+/**
+ * 중앙 컴퓨터의 로그인을 마쳤다(#6745) — 이때보다 먼저 따로 연결해 둔 것이 있어도 이제 이 로그인이 그 사람의 계정이다(ai-accounts/logins).
+ *  polled = 화면이 상태를 물을 때마다 불리는 자리 — 이미 적은 로그인이면 때를 다시 적지 않는다.
+ */
+export async function centralLoginDone(memberId: string, harness: string, polled = false): Promise<void> {
+  if (!memberId || !isHeadlessLoginHarness(harness)) return;
+  if (polled) { const c = await readCell(memberId); if (String(c["done_" + harness] ?? "") >= String(c["login_" + harness] ?? "")) return; }
+  await mergeCell(memberId, { ["done_" + harness]: new Date().toISOString() });
+  await (await import("../../ai-accounts/live.js")).loggedInAgain({ kind: "login", provider: harness === "codex" ? "openai" : "anthropic", id: memberId });
+}
+/** 중앙 컴퓨터에서 로그아웃했다. */
+export async function centralLoggedOut(memberId: string, harness: string): Promise<void> {
+  if (!memberId || !isHeadlessLoginHarness(harness)) return;
+  await mergeCell(memberId, { ["done_" + harness]: null });
+  (await import("../../ai-accounts/logins.js")).logins.forget(memberId);
+}
+/** 중앙 컴퓨터의 로그인을 마지막으로 마친 때(ISO). 모르면 null. */
+export async function centralLoginAt(memberId: string, harness: HeadlessLoginHarness): Promise<string | null> {
+  const v = (await readCell(memberId))["done_" + harness];
+  return typeof v === "string" && v ? v : null;
+}
+
 // ── 한도 ─────────────────────────────────────────────────────────────────────
 
 export interface AiLimit {

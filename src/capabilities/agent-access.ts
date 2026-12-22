@@ -165,13 +165,18 @@ const port = (): NonNullable<ReturnType<typeof agentAccounts>> => {
   if (!p) throw new HttpError(409, "이 판에서는 실행 계정을 정할 수 없습니다. 에이전트는 워크스페이스 API 키로 돕니다", { body: { code: "not_connected" } });
   return p;
 };
+/** 계정 주인의 이름을 붙인다. */
+async function withOwners<T extends { owner: string | null }>(list: readonly T[]): Promise<Array<T & { owner_name: string | null }>> {
+  const { getMember } = await import("../org/store/members.js");
+  return Promise.all(list.map(async (x) => { const m = x.owner ? await getMember(x.owner) : null; return { ...x, owner_name: m ? String((m.use_nickname && m.nickname) || m.display_name || m.id) : null }; }));
+}
 /** 책임자 · 관리자에게는 차례와 상태를 모두, 그 밖의 구성원에게는 자기가 할당한 것만 보인다. */
 async function accountView(user: LivelyUser, me: string, a: { key: string; sponsor: string | null }): Promise<Record<string, unknown>> {
   const availability = await executionAvailability(a.key), p = agentAccounts();
   if (!p) return { agent: a.key, availability, manages: false, connected: false };
   const v = await p.view(a.key), manages = isAdmin(user) || a.sponsor === me;
-  const assigned = v.assigned.filter((x) => manages || x.owner === me).map((x) => ({ ...x, id: `${x.account.kind}:${x.account.provider}:${x.account.id}`, mine: x.owner === me }));
-  return { agent: a.key, availability, connected: true, manages, is_admin: isAdmin(user), provider: v.provider, assigned, ...(manages ? { workspace: v.workspace, keys: v.keys } : {}) };
+  const assigned = await withOwners(v.assigned.filter((x) => manages || x.owner === me).map((x) => ({ ...x, id: `${x.account.kind}:${x.account.provider}:${x.account.id}`, mine: x.owner === me })));
+  return { agent: a.key, availability, connected: true, manages, is_admin: isAdmin(user), provider: v.provider, assigned, ...(manages ? { workspace: await withOwners(v.workspace), keys: v.keys, daily_tokens: await (await import("../ai-accounts/manage.js")).dailyTokens() } : {}) };
 }
 const account: Capability = {
   name: "agent_account",

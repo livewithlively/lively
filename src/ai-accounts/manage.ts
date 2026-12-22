@@ -4,7 +4,7 @@
 //   · 워크스페이스 계정의 차례와 빼기는 관리자. 주인은 자기 것을 언제든 뺀다.
 import { itemsPool, q, withTx, type Db } from "../db/client.js";
 import { HttpError } from "../http-error.js";
-import { accountId, sameLogin, troubleNow, type Account, type Candidate, type Listed, type PassedCode, type Provider, type Why } from "./choose.js";
+import { accountId, providerOf, sameLogin, troubleNow, type Account, type Candidate, type Listed, type PassedCode, type Provider, type Why } from "./choose.js";
 import { importSharedSubscriptions } from "./legacy.js";
 import { isAdmin, livePicker, ownerOf } from "./live.js";
 import { isLoginTag, logins } from "./logins.js";
@@ -21,12 +21,16 @@ export interface AccountItem {
   name: string | null;
   /** 그 사람이 중앙에 해 둔 로그인인가(따로 더한 로그인이 아니다). */
   primary: boolean;
+  /** 내 중앙 로그인 가운데 지금 쓰는 것이 있는 자리 — home 이면 화면이 이메일을 물어볼 수 있다. stored = 자동 실행용으로 따로 연결한 것. */
+  via?: "stored" | "home";
   /** changed = 승격한 뒤 다른 계정으로 로그인했다 — 다시 승격해야 쓰인다. */
   state: "ready" | PassedCode;
   until: string | null;
-  /** 이 계정을 할당해 둔 에이전트. */
-  agents: Array<{ key: string; name: string }>;
+  /** 이 계정을 할당해 둔 에이전트. changed = 할당한 뒤 다른 계정으로 로그인했다 — 다시 할당해야 쓰인다. */
+  agents: Array<{ key: string; name: string; changed?: true }>;
   shared: boolean;
+  /** 승격한 뒤 다른 계정으로 로그인했다 — 다시 승격해야 쓰인다(내 목록에만 싣는다. 워크스페이스 목록에서는 state 가 changed 다). */
+  shared_changed?: true;
 }
 const bad = (message: string, code: string, status = 400): HttpError => new HttpError(status, message, { body: { code } });
 export function parseAccountId(v: unknown): Account {
@@ -40,16 +44,20 @@ const picker = livePicker({ dailyLimitUntil: async () => null });
 async function describe(list: readonly Listed[], why: Why): Promise<AccountItem[]> {
   const { getMember } = await import("../org/store/members.js");
   const [rows, given] = await Promise.all([
-    q(itemsPool, `SELECT kind, provider, id, name, workspace_sort FROM org_ai_account`, []).catch((e) => { if (store.missingTable(e)) return []; throw e; }),
-    q(itemsPool, `SELECT x.kind, x.provider, x.account_id AS id, a.key, a.name FROM org_ai_account_agent x JOIN agent a ON a.key = x.agent_key WHERE a.stage <> 'retired' ORDER BY a.name, a.key`, []).catch((e) => { if (store.missingTable(e)) return []; throw e; })]);
+    q(itemsPool, `SELECT kind, provider, id, name, workspace_sort, shared_ref FROM org_ai_account`, []).catch((e) => { if (store.missingTable(e)) return []; throw e; }),
+    q(itemsPool, `SELECT x.kind, x.provider, x.account_id AS id, x.ref, a.key, a.name FROM org_ai_account_agent x JOIN agent a ON a.key = x.agent_key WHERE a.stage <> 'retired' ORDER BY a.name, a.key`, []).catch((e) => { if (store.missingTable(e)) return []; throw e; })]);
   return Promise.all(list.map(async (x): Promise<AccountItem> => {
     const c: Candidate = { account: { kind: x.kind, provider: x.provider, id: x.id }, why, owner: x.owner ?? null, ref: x.ref ?? null };
     const [s, m] = await Promise.all([picker.state(c).then((v) => troubleNow(v, Date.now()), () => ({ code: "unknown" as const, until: null })), x.owner ? getMember(x.owner) : null]);
-    const row = rows.find((r) => sameLogin(r as unknown as Account, x));
+    const row = rows.find((r) => sameLogin(r as unknown as Account, x)), via = why === "requester" && x.kind === "login" && !isLoginTag(x.id) ? await logins.sourceOf(x).catch(() => null) : null;
+    //  표지를 모르면(적힌 것이 없거나 지금 읽지 못했거나) 바뀌었다고 하지 않는다 — 고르는 쪽(pick)과 같다.
+    const to = given.filter((r) => sameLogin(r as unknown as Account, x)), now = why === "requester" && (row?.shared_ref || to.some((r) => r.ref)) ? await logins.refOf(x).catch(() => null) : null;
+    const moved = (ref: unknown): boolean => !!now && typeof ref === "string" && ref !== now;
     return {
+      ...(via ? { via } : {}), ...(row?.workspace_sort != null && moved(row.shared_ref) ? { shared_changed: true as const } : {}),
       id: accountId(x), kind: x.kind, provider: x.provider, owner: x.owner ?? null, owner_name: m ? String((m.use_nickname && m.nickname) || m.display_name || m.id) : null, name: (row?.name as string | null) ?? null,
       primary: x.kind === "login" && !isLoginTag(x.id), state: s?.code ?? "ready", until: s?.until ? new Date(s.until).toISOString() : null,
-      agents: given.filter((r) => sameLogin(r as unknown as Account, x)).map((r) => ({ key: String(r.key), name: String(r.name) })), shared: row?.workspace_sort != null,
+      agents: to.map((r) => ({ key: String(r.key), name: String(r.name), ...(moved(r.ref) ? { changed: true as const } : {}) })), shared: row?.workspace_sort != null,
     };
   }));
 }
@@ -61,16 +69,27 @@ export interface AccountsView {
   is_admin: boolean;
   /** 워크스페이스 계정이 하나도 없다 — 로그인한 사람에게 승격할지 묻는다. */
   first: boolean;
+  /** 할당할 수 있는 에이전트와, 그 에이전트의 모델이 어느 회사의 것인가. 기본 에이전트가 맨 앞이다. */
+  agents: Array<{ key: string; name: string; provider: Provider }>;
+  /** API 키로 한 앱이 하루에 쓸 수 있는 토큰(에이전트의 일은 모두 합쳐 하나로 센다). 0 이면 한도가 없다. 관리자에게만 있다. */
+  daily_tokens?: number;
 }
+async function agentsToAssign(): Promise<AccountsView["agents"]> {
+  const rows = await q(itemsPool, `SELECT a.key, a.name, a.run_setup FROM agent a WHERE a.stage <> 'retired' ORDER BY (a.id = (SELECT agent_id FROM agent_default WHERE id = 1)) DESC NULLS LAST, a.name, a.key`, []).catch((e) => { if (["42P01", "42703"].includes((e as { code?: string })?.code ?? "")) return []; throw e; });
+  const { runChoiceOf } = await import("../v6/record/run-setup.js");
+  return rows.map((r) => ({ key: String(r.key), name: String(r.name), provider: providerOf(runChoiceOf(r.run_setup).model) }));
+}
+/** API 키로 도는 일의 하루 한도 — 앱마다 하나다(org/policies/ai-run-policy). */
+export async function dailyTokens(): Promise<number> { return (await (await (await import("../ai-runs/live.js")).liveAiRunDeps()).policy()).daily_tokens_per_app; }
 export async function accountsView(me: string): Promise<AccountsView> {
   logins.forget(me);   // 방금 로그인하고 이 화면으로 돌아왔을 수 있다
   const [{ pools }, admin] = await Promise.all([picker.pools({ asker: { kind: "person", memberId: me }, agentKey: null }), isAdmin(me)]);
-  const [mine, workspace] = await Promise.all([describe(pools.mine, "requester"), describe(pools.workspace, "workspace")]);
+  const [mine, workspace, agents, daily] = await Promise.all([describe(pools.mine, "requester"), describe(pools.workspace, "workspace"), agentsToAssign(), admin ? dailyTokens() : null]);
   return {
     //  로그인하지 않은 것은 목록에 없다 — 화면은 [계정 추가] 로 로그인하게 한다. 승격 · 할당해 둔 것이면 남긴다(로그인이 없어 쓰이지 않는다는 것을 알아야 한다).
     mine: mine.filter((x) => x.state !== "none" || x.shared || x.agents.length > 0),
     workspace: admin ? workspace : workspace.map((x) => ({ provider: x.provider, kind: x.kind, owner_name: x.owner_name, name: x.name })),
-    is_admin: admin, first: !workspace.length,
+    is_admin: admin, first: !workspace.length, agents, ...(daily !== null ? { daily_tokens: daily } : {}),
   };
 }
 

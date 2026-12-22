@@ -15,12 +15,12 @@ const login = (id: string, provider: Provider = "anthropic"): Account => ({ kind
 const KEY: Account = { kind: "key", provider: "anthropic", id: "workspace" };
 const jwt = (o: unknown): string => `x.${Buffer.from(JSON.stringify(o)).toString("base64url")}.y`;
 const NOW = Date.UTC(2026, 11, 23, 3), codex = (leftMs: number, acct = "a1"): string => JSON.stringify({ auth_mode: "chatgpt", tokens: { id_token: jwt({ "https://api.openai.com/auth": { chatgpt_account_id: acct } }), access_token: jwt({ exp: Math.floor((NOW + leftMs) / 1000) }), refresh_token: "r" } });
-interface World { secrets: Record<string, { value: string; updatedAt: string }>; home: Record<string, Partial<Record<Provider, HomeLogin>> | Error>; tokens: Record<string, string | null | Error>; now: number; ws: string; asked: string[]; borrowed: Array<[string, Provider, number]>; slow: number }
+interface World { secrets: Record<string, { value: string; updatedAt: string; issuedAt?: string }>; homeAt: Record<string, string>; home: Record<string, Partial<Record<Provider, HomeLogin>> | Error>; tokens: Record<string, string | null | Error>; now: number; ws: string; asked: string[]; borrowed: Array<[string, Provider, number]>; slow: number }
 const world = (o: Partial<World> = {}): World & { l: ReturnType<typeof createLogins> } => {
-  const w: World = { secrets: {}, home: {}, tokens: {}, now: NOW, ws: "w1", asked: [], borrowed: [], slow: 0, ...o };
+  const w: World = { secrets: {}, homeAt: {}, home: {}, tokens: {}, now: NOW, ws: "w1", asked: [], borrowed: [], slow: 0, ...o };
   const none: HomeLogin = { present: false, account: null };
   const d: LoginDeps = {
-    now: () => w.now, workspace: () => w.ws, secret: async (id, kind) => w.secrets[`${id}/${kind}`] ?? { value: null, updatedAt: null },
+    now: () => w.now, workspace: () => w.ws, secret: async (id, kind) => { const s = w.secrets[`${id}/${kind}`]; return { value: s?.value ?? null, updatedAt: s?.updatedAt ?? null, issuedAt: s?.issuedAt ?? null }; }, homeLoginAt: async (m, p) => w.homeAt[`${m}/${p}`] ?? null,
     home: async (m) => { w.asked.push(m); const h = w.home[m]; if (h instanceof Error) throw h; return { anthropic: h?.anthropic ?? none, openai: h?.openai ?? none }; },
     borrow: async (m, p, need) => { w.borrowed.push([m, p, need]); if (w.slow) await new Promise((r) => setTimeout(r, w.slow)); const v = w.tokens[`${m}/${p}`]; if (v instanceof Error) throw v; return v ? { value: v, until: NOW + 9 } : null; },
   };
@@ -75,5 +75,15 @@ await t("8 ★ 홈에서 읽는 스크립트 — 있나와 계정의 표지만 �
     //  깨진 파일은 «없다» 가 아니다 — 확인하지 못한 것이다.
     put(".claude/.credentials.json", '{"claudeAiOauth":{"accessToken":"sk-broken-secret"'); assert.throws(() => execFileSync(process.execPath, ["-e", HOME_FACTS_JS], { input: JSON.stringify({ home }), encoding: "utf8", stdio: ["pipe", "pipe", "pipe"] }), (e: Error & { stderr?: string }) => { assert.ok(!/broken|secret/.test(String(e.stderr) + e.message), String(e.stderr)); return true; });
   } finally { rmSync(home, { recursive: true, force: true }); }
+});
+await t("9 ★ 따로 연결한 것과 중앙 로그인이 둘 다 있으면 나중에 로그인한 것이 그 사람의 계정이다 — 토큰을 갱신해 저장 시각이 바뀌어도 그대로다", async () => {
+  const w = world({ secrets: { "me/codex_auth_json": { value: codex(9e6), updatedAt: "2026-12-20", issuedAt: "2026-12-10" }, "me/claude_setup_token": { value: "tok", updatedAt: "2026-12-10", issuedAt: "2026-12-10" } },
+    home: { me: { openai: { present: true, account: "acct:home" }, anthropic: { present: true, account: "acct:c" } } }, tokens: { "me/openai": "home-auth", "me/anthropic": "home-tok" } });
+  const now = async (p: Provider): Promise<unknown[]> => { const l = await w.l.lease(login("me", p), 1); return [await w.l.sourceOf(login("me", p)), await w.l.refOf(login("me", p)), l.state === "ready" ? Object.values(l.env)[0] : l.state]; };
+  assert.equal((await now("openai"))[0], "stored", "언제 로그인했는지 모르면 종전대로 저장해 둔 것"); assert.deepEqual(w.asked, [], "그때는 홈을 보지도 않는다");
+  w.homeAt = { "me/openai": "2026-12-09", "me/anthropic": "2026-12-09" }; assert.equal((await now("openai"))[0], "stored"); assert.equal((await now("anthropic"))[2], "tok");
+  w.homeAt = { "me/openai": "2026-12-11", "me/anthropic": "2026-12-11" }; assert.deepEqual(await now("openai"), ["home", "acct:home", "home-auth"], "갱신한 때(12-20)가 아니라 로그인한 때(12-10)와 견준다"); assert.deepEqual(await now("anthropic"), ["home", "acct:c", "home-tok"]);
+  w.home.me = {}; w.l.forget("me"); assert.equal((await now("anthropic"))[2], "tok", "중앙에서 로그아웃했으면 저장해 둔 것으로 돌아간다"); assert.equal(await w.l.loggedIn(login("me")), true);
+  const tag = "own-claude-0123456789abcdef"; w.secrets[`${tag}/claude_setup_token`] = { value: "extra", updatedAt: "2026-12-01", issuedAt: "2026-12-01" }; w.homeAt[`${tag}/anthropic`] = "2026-12-30"; assert.equal(await w.l.sourceOf(login(tag)), "stored", "더한 로그인에는 홈이 없다"); assert.equal(await w.l.sourceOf(KEY), null);
 });
 console.log(`\n${n} 통과`);

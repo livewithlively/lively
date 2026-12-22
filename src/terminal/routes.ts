@@ -623,6 +623,7 @@ function registerTicketProfileRoutes(app: express.Express, auth: express.Request
     //  #3894 — 화면이 폴링하는 동안은 사람이 그 자리 앞에 있다. 장치 인증(최대 15분) 도중에 자리가 걷히지 않게 도장을 찍는다.
     await touchHarnessSeat(userOf(req), h);
     const st = parseAiLogin(h, raw);
+    if (st.exited && st.exitCode === 0 && check?.loggedIn) await import("../org/credentials/headless-choice.js").then((m) => m.centralLoginDone(userOf(req).userId, h, true)).catch((e) => logger.warn({ err: (e as Error)?.message }, "로그인한 때 기록 실패"));
     res.setHeader("Cache-Control", "no-store");
     res.json({ ...st, loggedIn: check?.loggedIn ?? null, step: aiLoginStep(st, check?.loggedIn ?? null) });
   }));
@@ -780,6 +781,7 @@ function registerTicketProfileRoutes(app: express.Express, auth: express.Request
     const harness = String(((req.body ?? {}) as Record<string, unknown>).harness ?? "").trim();
     if (!harness) throw new HttpError(400, "harness(AI 키)가 필요합니다");
     await aiAccountLogout(userOf(req), harness);
+    await import("../org/credentials/headless-choice.js").then((m) => m.centralLoggedOut(userOf(req).userId, harness)).catch((e) => logger.warn({ err: (e as Error)?.message }, "로그아웃 기록 실패"));
     res.setHeader("Cache-Control", "no-store");
     res.json({ ok: true, accounts: await aiAccountStatus(userOf(req)) });
   }));
