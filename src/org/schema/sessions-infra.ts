@@ -475,6 +475,10 @@ export async function initSessionsInfra(pool: Pool): Promise<void> {
     -- #6097 — 이 노드에 노드 작업 기본 켬(저장소 자동 정리 · 상민님 D1)을 깐 시각. NULL = 아직. 한 번 깔면 다시 깔지 않는다 —
     --  사람이 끄거나 지운 잡을 hello 마다 되살리지 않게(기본 켬은 부팅 시드가 아니라 이 «한 번» 의 사건이다).
     ALTER TABLE org_node ADD COLUMN IF NOT EXISTS action_defaults_at TIMESTAMPTZ;
+    -- #6707 — 고객 기기의 격리 실행 환경이면 그 상태(node/guest.ts GuestInfo). NULL = 보통 노드.
+    ALTER TABLE org_node ADD COLUMN IF NOT EXISTS guest JSONB;
+    -- #6707 — 같은 기기에서 직접 도는 노드. 화면이 둘을 한 기기로 묶는 근거다. 그 노드가 없으면 NULL.
+    ALTER TABLE org_node ADD COLUMN IF NOT EXISTS host_node TEXT;
 
     -- shared 이관(#1540) — **컬럼을 방금 만든 경우에만** 백필한다.
     --  ⚠ 조건 없이 UPDATE 로 두면, 관리자가 공유를 끈 worker 노드가 게이트웨이 재시작마다 다시 공유로

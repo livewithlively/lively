@@ -42,6 +42,7 @@ import { sessionVisible } from "./write-cap.js";
 import { hiddenProjects } from "../v6/visibility.js";
 import { getSessionState, sessionConvsFor, dirSharedWithOtherSession, convsTakenByOtherSession, nodeSessionMapFor } from "../sessions/session-state.js";
 import { isChatKey, sendKeyToSession, type ChatKey } from "./send-keys.js";
+import type { OutboxStepOutcome } from "./outbox-host-step.js";
 import { nodeOfSession, nodeCanAttach, nodeSupports, nodeRpc, remoteNodeOfSession, nodeSessionHarness, isSelfNode, isSessionHostNode } from "../node/registry.js";
 import { markSessionSeen } from "./phase.js";
 import { markViewing, viewersOf, terminalViewersOf, leaveViewing, pushViewers, sweepPresence } from "./session-presence.js";   // #2116 — "지금 보고 있는 사람"(구글 문서식 얼굴 줄)
@@ -150,19 +151,28 @@ function actionOf(body: Record<string, unknown>): ChatAction | null {
   return null;
 }
 
+/** 사람의 컴퓨터에서 도는 세션에 키를 누른다(#6707). 그 tmux 는 그 컴퓨터만 만질 수 있다. 이 걸음을 모르는 옛 판은 아무것도 누르지 않고 거절한다. */
+async function pressOnNode(nodeId: string, id: string, key: ChatKey): Promise<void> {
+  const r = !nodeSupports(nodeId, "outboxStep") ? null : await nodeRpc<OutboxStepOutcome>(nodeId, "outboxStep", { step: "press", id, key }).catch(() => ({ ok: false as const }));
+  if (r?.ok) return;
+  if (!r || "unsupported" in r) throw new HttpError(409, "그 컴퓨터의 세션에는 아직 키를 보낼 수 없습니다 — 터미널에서 직접 눌러 주세요.");
+  if ("reach" in r && r.reach === "gone") throw new HttpError(404, "끝난 세션이에요.");
+  throw new HttpError(503, "그 컴퓨터가 답하지 않았어요. 눌렸는지 화면을 확인한 뒤 다시 해 주세요.");
+}
+
 /** 세션에 승인 · 거부 · 중단 키를 누른다 — 들어갈 수 있는 사람만. 대화창의 /keys 와 실행 목록의 멈춤(capabilities/runs)이 같이 쓴다. 누른 키를 돌려준다. */
 export async function pressSessionKey(id: string, uid: string, action: ChatAction): Promise<ChatKey> {
   //  ⚠ #2600 T2 d6 — «노드 좌표가 있다» 가 아니라 **«정말 저쪽 기계다»** 로 가른다(gateRead 와 같은 함수). 세션 호스트가
   //   상주하면 매니지드 세션 **전부**에 호스트 좌표가 붙어(스냅샷에서 되찾는다), 종전 `nodeOfSession(id)` 검사는 이
   //   게이트웨이의 세션에도 409 를 냈다 — 대화창의 승인·거부·중단이 전 테넌트 켜기(2026-09-11) 뒤로 전부 막히는 모양이다.
-  if (await remoteNodeOfSession(id, sessionGone)) throw new HttpError(409, "그 컴퓨터의 세션에는 아직 키를 보낼 수 없습니다 — 터미널에서 직접 눌러 주세요.");
-  if (!(await canAttach(id, uid))) throw new HttpError(403, "세션에 접근할 수 없습니다");
+  const nodeId = await remoteNodeOfSession(id, sessionGone), v = nodeId ? await nodeCanAttach(nodeId, id, uid) : { ok: await canAttach(id, uid), code: 0 };
+  if (!v.ok) throw v.code === 4410 ? new HttpError(404, "끝난 세션이에요.") : v.code === 4462 ? new HttpError(503, "그 컴퓨터가 꺼져 있거나 연결이 끊겼어요.") : new HttpError(403, "세션에 접근할 수 없습니다");
   const st = await getSessionState(id);
-  const harness = await harnessOf(id, st?.harness);
+  const harness = await harnessOf(id, st?.harness || (nodeId ? nodeSessionHarness(nodeId, id) : null));
   const io = harnessIo(harness);
   if (!io?.answer) throw new HttpError(409, `${io?.label || harness || "이 하네스"} 는 아직 여기서 승인·중단을 대신 누를 수 없습니다 — 터미널에서 눌러 주세요.`);
   const key: ChatKey = io.answer(action);
-  await sendKeyToSession(id, key);
+  if (nodeId) await pressOnNode(nodeId, id, key); else await sendKeyToSession(id, key);
   return key;
 }
 

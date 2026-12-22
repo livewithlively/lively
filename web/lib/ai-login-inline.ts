@@ -46,7 +46,7 @@ export interface InlineLoginView {
   failed(message: string): void;
   /** 주소가 상한(30초)을 넘도록 안 왔다 — **기다림은 계속된다**(화면을 지우지 말 것). */
   stalled(): void;
-  /** (#6667 공용 구독) 이 서버에는 로그인을 대신 돌릴 자리가 없다 — 화면이 토큰을 직접 받는 칸으로 바꾼다. */
+  /** (#6745 계정 추가) 이 서버에는 로그인을 대신 돌릴 자리가 없다 — 화면이 토큰을 직접 받는 칸으로 바꾼다. */
   manual?(): void;
 }
 
@@ -91,10 +91,10 @@ const TICK_MS = 2_000;
  */
 export function startInlineAiLogin(
   harness: string, view: InlineLoginView,
-  opts: { restart?: boolean; alive?: () => boolean; purpose?: InlineLoginPurpose; /** 내 계정이 아닌 로그인(공용 구독) — 서버 길과, 요청마다 함께 보낼 값. */ to?: { base: string; extra: Record<string, string> } } = {},
+  opts: { restart?: boolean; alive?: () => boolean; purpose?: InlineLoginPurpose; /** (#6745) 계정을 하나 더 두는 로그인 — 서버 길과, 요청마다 함께 보낼 값. 서버가 시작하면서 준 id 를 at 에 적어 그다음 요청에 싣는다. leaving = 그만둘 때만 더 보내는 값. */ to?: { base: string; at: Record<string, string>; leaving?: Record<string, unknown> } } = {},
 ): InlineLoginHandle {
   const purpose: InlineLoginPurpose = opts.purpose === 'headless' ? 'headless' : 'login';
-  const base = opts.to?.base ?? LOGIN_BASE[purpose], extra = opts.to?.extra ?? {};
+  const base = opts.to?.base ?? LOGIN_BASE[purpose], extra = opts.to?.at ?? {};
   let stopped = false;
   const alive = (): boolean => !stopped && (opts.alive ? opts.alive() : true);
   let lastUrl = ''; let lastCode = ''; let saidPaste = false;
@@ -111,6 +111,17 @@ export function startInlineAiLogin(
    *   끝났을 때**(CLI 가 새 자격을 쓰고 종료했다)만 인정한다.
    */
   let wasLoggedIn: boolean | null = null;
+
+  /** 끝까지 하지 않고 떠난다 — 서버의 절차를 멈춘다. */
+  const leave = (): void => { void api(`${base}/cancel`, { method: 'POST', body: JSON.stringify({ harness, ...extra, ...opts.to?.leaving }) }).catch(() => { /* 정리 실패는 사람에게 알릴 일이 아니다 */ }); };
+  /** 시작 요청의 답 — 서버가 준 id 를 적는다. 조회할 것이 없으면 true(그 사이 그만뒀거나, 화면이 토큰을 직접 받는다). */
+  const begun = (r: { mode?: string; id?: string } | null): boolean => {
+    if (opts.to && r?.id) opts.to.at.id = r.id;
+    if (stopped) { if (opts.to) leave(); return true; }
+    if (r?.mode !== 'token' || !view.manual) return false;
+    stopped = true; saidDone = true; view.manual();
+    return true;
+  };
 
   const tick = async (): Promise<void> => {
     if (!alive()) return;
@@ -164,8 +175,7 @@ export function startInlineAiLogin(
 
   void (async () => {
     try {
-      const r = await api(`${base}/start`, { method: 'POST', body: JSON.stringify({ harness, restart: opts.restart === true, ...extra }) }) as { mode?: string } | null;
-      if (r?.mode === 'token' && view.manual) { if (!stopped) { stopped = true; saidDone = true; view.manual(); } return; }
+      if (begun(await api(`${base}/start`, { method: 'POST', body: JSON.stringify({ harness, restart: opts.restart === true, ...extra }) }))) return;
     } catch (e) {
       view.failed(`여기서 바로 시작하지 못했어요 — ${(e as Error)?.message || e}`);
       //  헤드리스(#4051)는 시작이 실패하면 조회하지 않는다 — 띄운 것이 없으니 조회는 «시작 중»·«늦네요» 로 방금 보인
@@ -183,7 +193,7 @@ export function startInlineAiLogin(
     settle(): void {
       if (saidDone) return;
       saidDone = true; stopped = true;
-      void api(`${base}/cancel`, { method: 'POST', body: JSON.stringify({ harness, ...extra }) }).catch(() => { /* 정리 실패는 사람에게 알릴 일이 아니다 */ });
+      if (!opts.to || opts.to.at.id) leave();   // id 를 아직 모르면 시작 요청이 돌아왔을 때 거기서 치운다
     },
   };
 }

@@ -39,7 +39,7 @@
 import { Readable } from "node:stream";
 import path from "node:path";
 import { memberExecConfigured } from "./terminal-isolation.js";
-import { memberSh, memberStat, memberWriteFrom, execAt, type ExecAt } from "./terminal-member-fs.js";
+import { memberSh, memberShOut, memberStat, memberWriteFrom, execAt, type ExecAt } from "./terminal-member-fs.js";
 import { mintCentralBoxToken, userSlug, ownerId } from "./profiles.js";
 import { gatewayCapability } from "../sessions/gateway-capabilities.js";   // #2165 — DB·번들 생성은 게이트웨이 능력이다
 import { MEMBER_HOME_BASE } from "./terminal-transcript.js";
@@ -71,6 +71,8 @@ export interface KitSeedDeps {
   getMember: (id: string) => Promise<{ scopes?: string[] | null } | null>;
   mintToken: (memberId: string, scopes: string[], slug: string) => Promise<string>;
   buildBundle: () => Promise<Buffer>;
+  /** 심어 둔 토큰이 아직 통하나. 있으면 마커만 믿지 않고 한 번 확인한다(게스트 — gateway-capabilities 의 같은 이름). */
+  alive?: (token: string) => Promise<boolean>;
 }
 //  #2165 — `getMember`(DB)·`buildInstallBundle`(설치 번들 생성)은 **게이트웨이 능력**으로 받는다.
 //   종전엔 여기서 정적 import 했는데, 이 모듈은 `terminal/sessions.ts` 를 통해 노드 에이전트 번들에 들어가므로
@@ -89,8 +91,9 @@ function registryDeps(): KitSeedDeps | null {
     //  (2026-08-28 실측: 체크하고 재프로비저닝해도 세션 whoami 의 scopes 에 admin 이 끝내 안 붙었다).
     //  이제 mintCentralBoxToken 이 멤버 추종으로 굽으므로 실을지 말지를 여기서 정하지 않는다 — 그 토큰의
     //  유효권한은 쓰는 시점의 멤버 scope 다.
-    mintToken: (memberId, scopes, slug) => mintCentralBoxToken(memberId, scopes, slug),
+    mintToken: d.mintToken ?? ((memberId, scopes, slug) => mintCentralBoxToken(memberId, scopes, slug)),
     buildBundle: d.buildBundle,
+    alive: d.alive,
   };
 }
 /** 멤버 홈에 배선할 하네스 — 테넌트 이미지가 싣는 바이너리와 같은 집합(lvly-cloud tenant-image/Dockerfile). 없는 하네스를
@@ -131,7 +134,7 @@ export async function ensureMemberKitSeeded(user: LivelyUser, at: ExecAt, inject
   const { osUser } = execAt(at);
   if (!memberExecConfigured() || !osUser) return;
   const deps = injected ?? registryDeps();
-  if (!deps) return;   // 노드 — 게이트웨이 능력이 없다(여기까진 애초에 안 온다)
+  if (!deps) return;   // 노드 — 게이트웨이 능력이 없다(여기까진 애초에 안 온다). 게스트는 node/guest-kit.ts 를 등록해 두어 지나간다.
   const memberId = ownerId(user);
   const key = seedKey(osUser);
   if (!memberId || seeded.has(key)) return;
@@ -141,7 +144,8 @@ export async function ensureMemberKitSeeded(user: LivelyUser, at: ExecAt, inject
       const home = homeOf(osUser);
       // 빠른 경로 — 이미 심겼다(재기동 후 첫 세션도 stat 1회로 끝).
       const mk = await memberStat(osUser, `${home}/${MARKER}`).catch(() => null);
-      if (mk?.file) { seeded.add(key); return; }
+      //  게스트(#6707)는 연결을 끊었다가 다시 허용하면 심어 둔 토큰이 회수돼 있다. 그때는 새로 심는다.
+      if (mk?.file && (!deps.alive || await deps.alive(await memberShOut(osUser, `cat "${home}/.lively/token"`).catch(() => "")))) { seeded.add(key); return; }
       const member = await deps.getMember(memberId);
       if (!member) return; // 에이전트/비멤버 — 키트 대상 아님(로컬 lazy provision 과 같은 판정)
       logger.info({ osUser, tenant: currentTenant()?.slug }, "멤버 홈 키트 시딩 시작(중계 배포 첫 세션)");

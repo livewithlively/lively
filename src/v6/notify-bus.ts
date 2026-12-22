@@ -167,8 +167,22 @@ export interface NotifyPaneEvent {
   ws?: NotifyWorkspace;
 }
 
+/**
+ * 기기 사건(#6707) — 이 사람의 컴퓨터에 있는 라이블리 앱에 부탁한다. wake = 꺼 둔 격리 실행 환경을 켜 달라 · harness = 거기에 AI 도구를 설치해 달라.
+ *  배너 사건이 아니다. 앱은 자기 기기의 노드 번호일 때만 움직인다(desktop/main/guest.mjs).
+ */
+export interface NotifyDeviceEvent {
+  type: "device";
+  kind: "wake" | "harness";
+  node: string;
+  ai?: string;
+  key: string;
+  ts: number;
+  ws?: NotifyWorkspace;
+}
+
 /** 버스가 싣는 사건 — 종류(type)로 가른다. SSE 이벤트 이름도 이 값이다(notify-routes.ts). */
-export type NotifyEvent = NotifySessionEvent | NotifyAppEvent | NotifyPresenceEvent | NotifyBrowserEvent | NotifyAskEvent | NotifyPeopleEvent | NotifyPaneEvent;
+export type NotifyEvent = NotifySessionEvent | NotifyAppEvent | NotifyPresenceEvent | NotifyBrowserEvent | NotifyAskEvent | NotifyPeopleEvent | NotifyPaneEvent | NotifyDeviceEvent;
 
 /**
  * 구독 하나가 받는 자리 — «이 워크스페이스에서 난, 이 조건에 맞는 사건».

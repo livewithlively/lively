@@ -98,13 +98,15 @@ async function agentMemberJob(user: LivelyUser): Promise<{ key: string; stage: s
  * 실행 토큰(#6666)이면 그 실행의 에이전트 — 실행이 끝났으면 던진다(끝난 실행의 토큰으로 기록을 남기지 못하게).
  *  본인과의 1:1 대화에서 그 사람의 권한으로 도는 실행이면 그 사람이 조종하는 것으로 적는다(결정권의 바로 확정을 쓰지 않는다 — steered_by).
  */
-async function runAgentOf(user: LivelyUser): Promise<{ key: string; stage: string; steeredBy: string | null } | null> {
+async function runAgentOf(user: LivelyUser): Promise<{ key: string; stage: string; steeredBy: string | null; asker: string | null } | null> {
   if (!user.run) return null;
   const { loadRun, agentById } = await import("../v6/record/run-store.js");
   const run = await loadRun(user.run.run);
   const a = run && !run.closed ? await agentById(run.agentId) : null;
   if (!run || !a) throw new RecordError("forbidden", "이 실행은 끝났다 — 끝난 실행으로는 기록을 적지 않는다");
-  return { key: String(a.key), stage: String(a.stage), steeredBy: run.identity.kind === "member" ? run.identity.memberId : null };
+  return { key: String(a.key), stage: String(a.stage), steeredBy: run.identity.kind === "member" ? run.identity.memberId : null,
+    //  사람이 말로 맡긴 실행일 때만 — 정기 업무 · 신호 · 앱의 부탁에는 지금 부탁하는 본인이 없다.
+    asker: run.requester.trigger === "message" || run.requester.trigger === "manual" ? run.requesterMember : null };
 }
 
 /** 후보가 여럿이면 입력의 agent 로 고른다. 하나면 그것, 없으면 null. */
@@ -251,7 +253,7 @@ export async function recordCtxOf(user: LivelyUser, ctx: CapabilityCtx | undefin
   const srcAll = member ? (await resolveSourceViewer(member)) === null : false;
   return {
     surface, member, admin: isAdmin(user), agent,
-    session_id: sessionId, agent_job_id: agentJobId, steered_by: steeredBy, src_all: srcAll,
+    session_id: sessionId, agent_job_id: agentJobId, steered_by: steeredBy, asker: inRun ? inRun.asker : own || user.appId ? null : member, src_all: srcAll,
     session_reads: opts.withSessionReads && !user.appId ? await sessionReadsOf(sessionId, member) : [],
   };
 }
