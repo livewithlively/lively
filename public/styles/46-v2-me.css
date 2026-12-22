@@ -384,7 +384,6 @@
 .v2ac-fl a[aria-disabled="true"] { opacity: .5; pointer-events: none; }
 .v2ac-sub .v2ac-say { flex: 1 1 160px; margin: 0; }
 /* 컴퓨터 탭 */
-.v2ac-note { margin: 9px 2px 0; font-size: 13px; line-height: 1.55; color: var(--muted); }
 .v2ac-sub p code { padding: 1px 6px; border-radius: 6px; background: var(--bg-tint-2); font-size: 13px; }
 .v2ac-pcs { display: flex; flex-wrap: wrap; gap: 0 22px; border-bottom: 1px solid var(--line); }
 .v2ac-pcs button { max-width: 100%; margin-bottom: -1px; padding: 9px 1px; border: 0; border-bottom: 2px solid transparent; background: none; font: inherit; font-size: 14.5px; font-weight: 600; color: var(--ink-sub); cursor: pointer; }

@@ -22,7 +22,7 @@ import os from "node:os";
 import path from "node:path";
 import {
   LEASE_MIN_MS, LEASE_WANT_MS, REFRESH_BACKOFF_MS, _resetLeaseStateForTest, _settleLeaseRefreshForTest, claudeSessionAccessToken,
-  claudeSessionLoginPresent, leaseVerdict, parseClaudeLogin, readLoginScript, refreshLoginScript, sessionLeaseRefreshing, sessionLeaseSoon, REFRESHABLE_MS,
+  claudeSessionLoginPresent, leaseVerdict, parseClaudeLogin, readLoginScript, refreshLoginScript, sessionLeaseRefreshing, sessionLeaseSoon, REFRESHABLE_MS, SOON_MS,
 } from "./session-login-lease.js";
 
 const NOW = 1_800_000_000_000;
@@ -174,7 +174,8 @@ test("L10 ★ 갱신될 때가 아니면 돌리지 않고 기다리게 하고, �
     _resetLeaseStateForTest(); let now = NOW, fresh = false; const calls = { refresh: 0 }, key = `t|kim${background}`;
     const d = { now: () => now, read: async () => (fresh ? file("at-new", 9 * 3_600_000) : file("at-old", 20 * 60_000)), refresh: async () => { calls.refresh++; fresh = true; } };
     const ask = async (): Promise<string | null> => { const v = await claudeSessionAccessToken("kim", d, key, { background }); await _settleLeaseRefreshForTest(key); return v; };
-    assert.equal(await ask(), null, "20분 남은 토큰은 판 하나를 못 버틴다"); assert.equal(calls.refresh, 0, "★ 모델만 부르고 갱신되지 않는다"); assert.equal(sessionLeaseSoon(key, now), true, "★ 배차가 «자격 없음» 으로 끝낸다");
+    assert.equal(await ask(), null, "20분 남은 토큰은 판 하나를 못 버틴다"); assert.equal(calls.refresh, 0, "★ 모델만 부르고 갱신되지 않는다"); assert.equal(sessionLeaseSoon(key, now), false, "★ 대기열이 기다리는 10분 안에 생기지 않는다 — 기다리게 하면 알림도 없이 실패한다");
+    now = NOW + 20 * 60_000 - REFRESHABLE_MS - SOON_MS - 1; assert.equal(await ask(), null); assert.equal(sessionLeaseSoon(key, now), false); now += 1; assert.equal(sessionLeaseSoon(key, now), true, "★ 배차가 «자격 없음» 으로 끝낸다");
     now = NOW + 20 * 60_000 - REFRESHABLE_MS - 1000; assert.equal(await ask(), null); assert.equal(calls.refresh, 0);
     now += 1000; const at = await ask(); assert.equal(calls.refresh, 1, "때가 됐는데 갱신하지 않았다"); assert.equal(background ? await ask() : at, "at-new"); assert.equal(sessionLeaseSoon(key, now), false);
   }

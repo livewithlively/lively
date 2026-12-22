@@ -171,8 +171,13 @@ export async function claudeSessionLoginPresent(memberId: string, inject?: Parti
 }
 /** 빌려 주기엔 모자라고 갱신하기엔 이른 토큰 — 갱신할 수 있게 되는 때(ms). */
 const refreshableAt = new Map<string, number>();
+/** 갱신할 수 있게 될 때까지 이만큼은 기다리게 한다 — 대기열은 10분을 기다리고(task-scheduler QUEUE_MAX_MS) 갱신에 2분 반까지 걸린다. 더 멀면 종전처럼 «자격 없음» 으로 끝내고 알린다. */
+export const SOON_MS = 6 * 60_000;
 /** 기다리면 새 토큰이 생기나 — 뒤에서 갱신하는 중이거나, 곧 갱신할 수 있게 된다. 배차 쪽이 «자격 없음» 으로 끝내지 않고 다음 틱을 기다린다. */
-export function sessionLeaseSoon(key: string, now = Date.now()): boolean { return refreshing.has(key) || (refreshableAt.get(key) ?? 0) > now; }
+export function sessionLeaseSoon(key: string, now = Date.now()): boolean {
+  const left = (refreshableAt.get(key) ?? 0) - now;
+  return refreshing.has(key) || (left > 0 && left <= SOON_MS);
+}
 /** 갱신을 시도했는데도 못 빌린 사람은 이 동안 다시 갱신하지 않는다 — 배치마다 자리(컨테이너)를 띄우지 않게. */
 export const REFRESH_BACKOFF_MS = 15 * 60_000;
 const refreshFailedAt = new Map<string, number>();

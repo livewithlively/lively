@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import type { RunAccountRef, Requester } from "./contract.js";
 import { U1, U1_MATCHED, U3_COLLEAGUE, U4_EXTERNAL } from "./examples.js";
+import { LATE_LOGIN } from "../ai-accounts/logins.js";
 import { accountKey, aiAccountOf, askerOf, NO_SURFACE, READY, refused, runRefOf, sameAccount, seatKey, troubleOf, UNSURE } from "./account-plan.js";
 
 let n = 0;
@@ -57,6 +58,6 @@ t("실패 글 — 한도 · 크레딧 · 로그인을 읽고, 그 밖의 실패�
   for (const x of ["AI 연결 필요 — 이 일에 쓸 계정의 로그인을 빌리지 못했습니다", "Not logged in · Please run /login", "OAuth token has expired", "하네스가 오류로 끝났습니다(success): Failed to authenticate. API Error: 401 OAuth access token is invalid.",
     "Failed to authenticate: OAuth token revoked. Log in again.", "Login expired · Run /login to sign in again"]) assert.equal(troubleOf(x, NOW)?.kind, "login", x);
   for (const [x, at] of [["You've hit your 5-hour limit · resets 11pm (UTC)", Date.UTC(2026, 11, 21, 23)], ["You've hit your org's monthly usage limit", NOW + 3600_000]] as const) assert.deepEqual(troubleOf(x, NOW), { kind: "limit", until: at });
-  for (const x of [null, "", "실행 시간 상한을 넘겨 멈췄습니다", "src/pages/login.tsx 를 읽지 못했다", "rate limit 문서를 정리했다", "API Error: 529 Overloaded"]) assert.equal(troubleOf(x, NOW), null, String(x));
+  for (const x of [null, "", "실행 시간 상한을 넘겨 멈췄습니다", "src/pages/login.tsx 를 읽지 못했다", "rate limit 문서를 정리했다", "API Error: 529 Overloaded", `실행 환경을 만들지 못했습니다: ${LATE_LOGIN}`]) assert.equal(troubleOf(x, NOW), null, String(x));
 });
 console.log(`\n${n} 통과`);

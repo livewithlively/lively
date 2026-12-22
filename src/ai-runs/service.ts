@@ -41,16 +41,17 @@ import { CONSENT_REQUIRED } from "../apps/app-consent.js";
 import { describeGrantGap, type GrantGap } from "../apps/grant.js";
 import { isExternalExecutionSessionId } from "../org/auth/agent-identity.js";
 import {
-  DEFAULT_MODEL, JOB_NAME_RE, LABEL_MAX, MODEL_RE, PROMPT_MAX, RESUME_REASON_MAX, SYSTEM_MAX, executorFor, isAppServerOwn, isEndedRun, judgeOutput, overDailyBudget,
+  DEFAULT_MODEL, JOB_NAME_RE, LABEL_MAX, MODEL_RE, PROMPT_MAX, RESUME_REASON_MAX, SYSTEM_MAX, executorFor, isAppServerOwn, isEndedRun, isSharedSubscriptionId, judgeOutput, overDailyBudget,
   resolveAccount, resumeHistory, resumeInputError, resumeLabel, resumeLimitRefusal, resumeRefusal, retryInstruction, runKindOf, runStatusOfJob, schemaInputError, schemaInstruction,
   seatShared, serviceSeatConsented, subscriptionRefusal, waitSecOf,
   type AiAccount, type AiAccountSettings, type ChatTurn, type ResumeLink, type RunKind, type SeatTerms, type SessionTie,
 } from "./plan.js";
 import type { SingleShotInput, SingleShotOutput, Usage } from "./anthropic.js";
 import type { AiRunRow, AiRunSummaryRow, NewAiRun } from "./store.js";
-import { askerOfRun, chooseRunAccount, refusalText, triedIn, type RunAccountNote, type RunSurface } from "./account.js";
+import { askerOfRun, chooseRunAccount, refusalText, triedIn, type ChooseInput, type RunAccountNote, type RunSurface } from "./account.js";
 import type { AccountPicker } from "../ai-accounts/pick.js";
-import { WORKSPACE_KEY, type Account, type Asker } from "../ai-accounts/choose.js";
+import { accountId, WORKSPACE_KEY, type Account, type Asker } from "../ai-accounts/choose.js";
+import { LATE_LOGIN } from "../ai-accounts/logins.js";
 import { troubleOf } from "../agent-runtime/account-plan.js";
 
 type Store = typeof import("./store.js");
@@ -135,6 +136,8 @@ export interface AiRunDeps extends Omit<AgentHandleDeps, "store" | "agentWork"> 
   /** #6745 계정을 고르는 규칙(대화 · 정기 업무와 같은 것) — 워크스페이스 API 키에는 이 앱의 하루 한도를 건다. */
   accounts(appId: string): AccountPicker;
   runSurface(): Promise<RunSurface>;
+  /** 이 사람의 중앙 홈에 Claude 로그인이 있나(ai-runs/account atHome). 읽지 못하면 던진다. */
+  loginAtHome(memberId: string): Promise<boolean>;
   /** 실행이 끝났다 — 계정 탓에 실패했으면 그 계정에 막힘을 적고, 잘 돌았으면 지운다. 계정 탓이 아닌 실패는 적지 않는다. */
   noteAccount(a: Account, o: { ok: boolean; text: string | null }): Promise<void>;
   getApp(appId: string): Promise<OrgApp | null>;
@@ -243,7 +246,7 @@ export interface SubmitInput {
  *  하네스가 실제로 쓴 깊이가 아니다 — 모델이 받지 않는 깊이는 하네스가 낮추거나 빼고, 하네스 기록(stream-json)에는 쓴 깊이 칸이 없어 게이트웨이가 확인할 수 없다. */
 function head(r: AiRunRow | AiRunSummaryRow, effort: string | null, picked: boolean, why: string | null): Record<string, unknown> {
   //  #6745 정한 차례로 고른 남의 계정 — 누구의 계정인지는 싣지 않는다(비용을 내는 사람일 뿐이고, 이 실행을 볼 수도 없다).
-  const lent = picked && r.account_member !== r.requester;
+  const lent = (picked && r.account_member !== r.requester) || isSharedSubscriptionId(r.account_member);
   return {
     id: r.id, status: r.status, app_id: r.app_id, requester: r.requester, requester_kind: r.requester_kind, job: r.job_name, kind: r.kind,
     //  등록 에이전트에게 맡긴 실행의 계정은 그 에이전트의 설정이 정한다 — 앱에게는 그렇다는 것만 말한다.
@@ -675,6 +678,10 @@ async function designated(account: AiAccount, q: AccountAsk, f: { settings: AiAc
   if (account.kind === "api_key" && !f.key) return { refusal: "이 앱의 실행 계정은 워크스페이스 API 키인데 등록된 키가 없습니다", status: 409, sharedSeat };
   return { account, sharedSeat, appServerOwn, lent: false, note: null, refusal: null };
 }
+/** 계정을 고를 때 보는 자리 — 이 배포가 띄울 수 있는 것과, 보낸 사람의 홈에 로그인이 있는지(차례가 와야 묻는다). */
+async function placeOf(who: { member: string }, d: AiRunDeps): Promise<Pick<ChooseInput, "surface" | "atHome">> {
+  return { surface: await d.runSurface(), atHome: () => d.loginAtHome(who.member) };
+}
 /** 이 요청을 시킨 쪽(ai-runs/account.askerOfRun) — 앱 서버의 호출이면 사람이 시키지 않았거나 보지 않는 자리에서 왔는지 함께 본다. 읽지 못하면 사람이 없는 것으로 본다(개인 계정을 열지 않는다). */
 async function askerFor(q: Pick<AccountAsk, "user" | "who">, tie: SessionTie | null, d: AiRunDeps): Promise<Asker> {
   //  앱 화면 · 도구로 온 요청은 로그인한 그 사람이다. 앱 서버가 실은 이름은 앱 서버 자신일 수 있어 구성원인지 본다.
@@ -697,7 +704,7 @@ async function accountFor(q: AccountAsk & { resume: ResumeCtx | null; policy: Ai
   if (first && first.refusal === null) return first;
   if (first && parent) throw new HttpError(first.status, first.refusal, { body: { code: ACCOUNT_UNAVAILABLE } });
   const keys = carry ? (await d.store.aiRunAccountNote(parent!.id))?.keys === true : set?.kind !== "subscription";
-  const got = await chooseRunAccount(d.accounts(q.appId), { asker: await askerFor(q, tie, d), who: q.who, kind: q.kind, projectId: q.projectId, surface: await d.runSurface(), keys, carry });
+  const got = await chooseRunAccount(d.accounts(q.appId), { asker: await askerFor(q, tie, d), who: q.who, kind: q.kind, projectId: q.projectId, ...(await placeOf(q.who, d)), keys, carry });
   if (!("refusal" in got)) return { account: got.account, sharedSeat: false, appServerOwn: false, lent: got.lent, note: got.note };
   if (first) throw new HttpError(first.status, first.refusal, { body: { code: ACCOUNT_UNAVAILABLE } });
   if (key && got.refusal.code === "limit_reached" && overDailyBudget(await d.store.tokensUsedTodayByApp(q.appId), q.policy.daily_tokens_per_app)) throw dailyFull(q.policy);
@@ -857,7 +864,7 @@ export async function syncRun(run: AiRunRow, d: AiRunDeps): Promise<AiRunRow | n
   };
   const toks = { inputTokens: typeof usage?.input_tokens === "number" ? usage.input_tokens : null, outputTokens: typeof usage?.output_tokens === "number" ? usage.output_tokens : null };
   const finish = (f: { status: "done" | "failed" | "canceled"; result: Record<string, unknown> | null; error: string | null }): Promise<AiRunRow | null> =>
-    d.store.finishAiRun(run.id, { ...f, ...toks }).then(async (r) => { if (r?.proxy_token_hash) await d.store.setAiRunProxyToken(r.id, null).catch(() => undefined); return r; });
+    d.store.finishAiRun(run.id, { ...f, ...toks, job: job.id }).then(async (r) => { if (r?.proxy_token_hash) await d.store.setAiRunProxyToken(r.id, null).catch(() => undefined); return r; });
   const good = st === "done" && jr.is_error !== true, why = [jr.is_error === true ? text : "", job.error ?? ""].filter(Boolean).join("\n");
   if (st !== "canceled") await d.noteAccount(accountOf(run), { ok: good, text: why }).catch((e) => logger.warn({ run: run.id, err: (e as Error)?.message }, "[ai-run] 계정의 막힘을 적지 못했다"));
   if (!good) {
@@ -893,12 +900,15 @@ const CARRY_ON = "이어서 한다.";
  */
 async function moveAccount(run: AiRunRow, job: AgentJobRow, why: string, d: AiRunDeps): Promise<{ run: AiRunRow | null; none?: never } | { none: string } | null> {
   const note = await d.store.aiRunAccountNote(run.id);
-  if (!note || !troubleOf(why, d.now())) return null;
+  //  토큰을 새로 받는 것이 늦어 시작하지 못한 것도 다음 계정으로 잇는다 — 그 계정의 막힘으로 적지는 않는다(로그인이 풀린 것이 아니다).
+  if (!note || !(troubleOf(why, d.now()) || why.includes(LATE_LOGIN))) return null;
+  //  다른 쪽이 먼저 옮겼다 — 기록에는 이미 다음 계정이 적혀 있다. 그것까지 «써 봤다» 로 세면 남은 계정이 없다고 끝내 버린다.
+  if (accountId(note.account) !== accountId(accountOf(run))) return { run: await d.store.getAiRun(run.id) };
   const touched = usedTools(job, await d.jobSteps(job.id)), from = touched ? job.id : job.resume_job_id ?? null;
   const target = from === null ? null : await d.resumeTarget(from);
   if (from !== null && !(target?.resumable && target.bundled)) return null;
   const got = await chooseRunAccount(d.accounts(run.app_id), {
-    asker: note.asker, who: { member: run.requester, kind: run.requester_kind }, kind: run.kind, projectId: job.project_id, surface: await d.runSurface(),
+    asker: note.asker, who: { member: run.requester, kind: run.requester_kind }, kind: run.kind, projectId: job.project_id, ...(await placeOf({ member: run.requester }, d)),
     //  단발은 이미 작업 컨테이너에서 돌고 있다 — 프록시로 바꾸지 않는다(키를 쓸 수 있었으면 처음부터 키로 돌았다).
     keys: note.keys && run.kind !== "single", carry: from !== null, tried: triedIn(note),
   });
@@ -1099,7 +1109,7 @@ export async function targetsFor(user: LivelyUser, input: { app_id?: unknown }, 
   const tie = await sessionTieOf(ctx, who, d), ask = (jobName: string | null): AccountAsk => ({ user, who, ctx, appId, jobName, kind: "agent", projectId: null });
   /** 지정이 없거나 이 요청에 쓸 수 없을 때 — 접수와 같은 차례로 고른다. 남의 계정이면 누구 것인지 싣지 않는다. */
   const byOrder = async (jobName: string | null, keys: boolean): Promise<Record<string, unknown>> => {
-    const got = await chooseRunAccount(d.accounts(appId), { asker: await askerFor(ask(jobName), tie, d), who, kind: "agent", projectId: null, surface: await d.runSurface(), keys });
+    const got = await chooseRunAccount(d.accounts(appId), { asker: await askerFor(ask(jobName), tie, d), who, kind: "agent", projectId: null, ...(await placeOf(who, d)), keys });
     if ("refusal" in got) return { kind: null, available: false, reason: refusalText(got.refusal), from: "order" };
     if (got.account.kind === "api_key") return { kind: "api_key", available: true, reason: null, from: "api_key" };
     return { kind: "subscription", ...(got.note.why === "requester" ? { member: who.member } : { shared: true }), shared_seat: false, available: true, logged_in: true, reason: null, from: "order" };

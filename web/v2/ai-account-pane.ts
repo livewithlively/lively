@@ -267,13 +267,14 @@ export function mountAiAccountPane(host: HTMLElement, o: { tab?: AiAccountTab } 
   function signOut(x: AccountItem): void {
     const id = 'a:' + x.id, key = aiOf(x.provider), ai = BRAND[x.provider];
     const used = [x.agents.length ? `${x.agents.map((a) => a.name).join(' · ')}에 할당한 것` : null, x.shared ? '워크스페이스 계정으로 승격한 것' : null].filter(Boolean).join('과 ');
-    const own = x.primary && work?.mine.ai[key].state !== 'none' && !work?.mine.ai[key].via_login;
     ask(id, 'menu:' + id, `${x.name || ai}에서 로그아웃할까요?`, [used ? `${used}도 풀립니다.` : '', x.primary ? '이 계정으로 하던 세션과 자료 정리도 멈춥니다.' : '이 계정으로 하던 일이 멈춥니다.'].filter(Boolean).join(' '), '로그아웃', async () => {
       if (!x.primary) { await change('/remove', { id: x.id }, 'add'); return; }
+      if (!work) await loadWork();   // 따로 연결해 둔 것이 있는지 모른 채 지우지 않는다 — 읽지 못하면 아무것도 바꾸지 않고 알린다
+      const w = work!, kept = w.mine.ai[key].state !== 'none' && !w.mine.ai[key].via_login;
       for (const a of x.agents) await api(ACCOUNTS + '/unassign', { method: 'POST', body: JSON.stringify({ id: x.id, agent: a.key }) });
       if (x.shared) await api(ACCOUNTS + '/unshare', { method: 'POST', body: JSON.stringify({ id: x.id }) });
       if (ownCentral(key) && (accounts.find((a) => a.key === key)?.loggedIn ?? x.via === 'home')) await api('/api/ui/me/ai-accounts/logout', { method: 'POST', body: JSON.stringify({ harness: key }) });
-      if (own) await api('/api/ui/me/credential/delete', { method: 'POST', body: JSON.stringify({ kind: work!.harnesses.find((h) => h.key === key)?.kind, scope_key: '' }) });
+      if (kept) await api('/api/ui/me/credential/delete', { method: 'POST', body: JSON.stringify({ kind: w.harnesses.find((h) => h.key === key)?.kind, scope_key: '' }) });
     });
   }
   function mineRow(x: AccountItem, i: number, n: number, using: boolean): HTMLElement {

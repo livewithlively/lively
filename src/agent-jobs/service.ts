@@ -202,9 +202,11 @@ export interface SubmitInput {
 
 /** 작업 한 줄의 공통 칸 — 목록과 하나 보기가 같은 이름으로 싣는다. */
 function jobHead(r: AgentJobSummaryRow | AgentJobRow): Record<string, unknown> {
+  //  #6745 토큰만 빌린 남의 계정 — 누구의 계정인지는 싣지 않는다(비용을 내는 사람일 뿐이다 · ai-runs/service.head 와 같다).
+  const lent = r.homeless === true && r.account_kind === "subscription" && r.account_member !== r.requester;
   return {
     id: r.id, status: r.status, label: r.label, app_id: r.app_id, project_id: r.project_id, cwd: r.cwd,
-    requester: r.requester, account: r.account_kind === "subscription" ? { kind: "subscription", member: r.account_member } : { kind: r.account_kind },
+    requester: r.requester, account: lent ? { kind: "subscription", shared: true } : r.account_kind === "subscription" ? { kind: "subscription", member: r.account_member } : { kind: r.account_kind },
     harness: r.harness, model: r.model, timeout_sec: r.timeout_sec,
     //  #4891 — 사람 홈 없는 작업 컨테이너에서 돌았나(앱 서버가 보낸 에이전트 작업).
     homeless: r.homeless === true,

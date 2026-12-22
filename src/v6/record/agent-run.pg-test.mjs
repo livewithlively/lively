@@ -183,6 +183,7 @@ try {
   await record.call("agent_define", web, { key: "ar-narrow", name: "좁은", sponsor_member: SPONSOR, charter_md: "시험", reason: "시험", apply: true,
     requesters: [{ kind: "member", id: SPONSOR }] });
   const n4c = await wake("ar-narrow", loginO), narrowRun = (await runRows()).at(-1); const runSeenBy = async (m) => (await (await import(`${D}/agent-runtime/store.js`)).seenRuns(m, { admin: m === OWNER, open: false, limit: 50 })).find((r) => String(r.id) === String(narrowRun.id));
+  chk("N4'' ★ 그래도 깨운 관리자의 AI 계정부터 쓴다(#6745) — 권한은 그 에이전트의 것 그대로다", narrowRun.requester.asker === OWNER && narrowRun.requester.trigger === "schedule", narrowRun.requester);
   chk("N4' 요청 관계 밖 관리자가 깨우면 그 에이전트 자신의 일로 돈다 — 관리자는 내용을 받지 않고 책임자가 본다 · 깨운 사람이 적힌다",
     n4c.status === 200 && narrowRun.requester.actor.externalId === "agent:ar-narrow" && narrowRun.requester.actor.memberId === null && /관리자 .* 깨웠다/.test((await itemsPool.query(`SELECT prompt FROM org_agent_run WHERE id=$1`, [narrowRun.id])).rows[0].prompt) && (await runSeenBy(OWNER))?.mine === false && (await runSeenBy(SPONSOR))?.mine === true, { n4c: [n4c.status, n4c.text], narrowRun });
   await finish(narrowRun.id);

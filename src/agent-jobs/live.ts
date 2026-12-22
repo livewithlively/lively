@@ -62,29 +62,31 @@ let cached: AgentJobDeps | null = null;
  * 빌린 계정으로 도는 앱 작업을 아직 돌려도 되나(#6745) — 앱 폴더에서 도는 앱 작업이고, 보낸 사람이 활성 구성원으로 그 앱을 쓸 수 있고, 그 계정이 보낸 사람의 것이거나 아직 워크스페이스 계정인가.
  *  «안 된다» 는 HttpError 로 던진다 — 배차 직전이면 그 작업의 끝, 도는 중이면 감시가 멈춘다.
  */
-async function assertLentJobAllowed(job: Pick<AgentJobRow, "app_id" | "account_member" | "requester" | "project_id" | "cwd">): Promise<void> {
+async function assertLentJobAllowed(job: Pick<AgentJobRow, "app_id" | "account_member" | "requester" | "project_id" | "cwd">, lending = false): Promise<void> {
   const [{ memberFactsOf }, { livePicker }, { getMember }, { appFolderCwd }] = await Promise.all([import("../ai-runs/live.js"), import("../ai-accounts/live.js"), import("../org/store/members.js"), import("./plan.js")]);
   if (!job.app_id || !job.account_member || job.project_id != null || job.cwd !== appFolderCwd(job.app_id)) throw new HttpError(409, "빌린 AI 계정으로는 앱 폴더에서 도는 앱의 작업만 돕니다");
   if (!(await memberFactsOf(job.requester)).active) throw new HttpError(409, `보낸 사람(${job.requester})이 이 워크스페이스의 활성 구성원이 아닙니다`);
-  const ok = await livePicker({ dailyLimitUntil: async () => null }).entitled({ kind: "login", provider: "anthropic", id: job.account_member }, { asker: { kind: "person", memberId: job.requester }, agentKey: null, provider: "anthropic" });
-  if (!ok) throw new HttpError(409, "이 일에 쓰던 AI 계정의 승격이 해제돼 멈췄어요.");
+  const picker = livePicker({ dailyLimitUntil: async () => null }), a = { kind: "login", provider: "anthropic", id: job.account_member } as const, q = { asker: { kind: "person", memberId: job.requester }, agentKey: null, provider: "anthropic" } as const;
+  if (!(await picker.entitled(a, q))) throw new HttpError(409, "이 일에 쓰던 AI 계정의 승격이 해제돼 멈췄어요.");
+  if (lending && !(await picker.lendable(a, q))) throw new HttpError(409, "이 일에 쓰던 AI 계정이 다른 계정으로 바뀌어 멈췄어요.");
   const r = await getMember(job.requester);
   await assertAppUsableFor({ userId: job.requester, scopes: Array.isArray(r?.scopes) ? r!.scopes : [] } as LivelyUser, job.app_id);
 }
 
 /**
  * 에이전트의 일과 앱의 AI 실행이 빌린 계정의 접근 토큰(#6745) — 띄울 때와 도는 중에 새 토큰을 줄 때 같은 판정을 지난다: 그 계정을 아직 써도 되나 · 그 컴퓨터로 보내도 되나.
- *  «안 된다» 는 HttpError 로, 지금 못 빌리면 그 밖의 오류로 던진다.
+ *  «안 된다» 는 HttpError 로, 지금 못 빌리면 그 밖의 오류로 던진다. waitMs 안에 갱신이 끝나지 않으면 null — 갱신은 뒤에서 이어진다.
  */
-async function leaseForJob(job: AgentJobRow, conversation: boolean): Promise<{ provider: "anthropic" | "openai"; env: Record<string, string>; until: number | null }> {
-  const [store, bridge, { logins, needMsOf, BOOT_WAIT_MS }, { providerOfHarness }] = await Promise.all([import("./store.js"), import("../agent-runtime/job-bridge.js"), import("../ai-accounts/logins.js"), import("../ai-accounts/choose.js")]);
+async function leaseForJob(job: AgentJobRow, conversation: boolean, waitMs: number): Promise<{ provider: "anthropic" | "openai"; env: Record<string, string>; until: number | null } | null> {
+  const [store, bridge, { logins, needMsOf }, { providerOfHarness }] = await Promise.all([import("./store.js"), import("../agent-runtime/job-bridge.js"), import("../ai-accounts/logins.js"), import("../ai-accounts/choose.js")]);
   const agent = await store.agentJobRecordAgent(job.id), node = await store.agentJobNode(job.id);
   if (conversation && (!agent || !job.homeless)) throw new HttpError(403, "이 계정은 에이전트의 작업에만 쓸 수 있습니다");
-  if (agent) await bridge.assertAccountStillAllowed(job, agent, await (await import("../agent-runtime/live.js")).agentAccounts());
-  else await assertLentJobAllowed(job);
+  if (agent) await bridge.assertAccountStillAllowed(job, agent, await (await import("../agent-runtime/live.js")).agentAccounts(), true);
+  else await assertLentJobAllowed(job, true);
   const why = node ? await (await nodeLaunchDeps()).refusal(job, node, agent ?? "") : null;
   if (why) throw new HttpError(403, why);
-  const provider = providerOfHarness(job.harness), lease = await logins.lease({ kind: "login", provider, id: job.account_member! }, needMsOf(provider, job.timeout_sec), BOOT_WAIT_MS);
+  const provider = providerOfHarness(job.harness), lease = await logins.lease({ kind: "login", provider, id: job.account_member! }, needMsOf(provider, job.timeout_sec), waitMs);
+  if (lease.state === "pending") return null;
   if (lease.state !== "ready") throw new Error("AI 연결 필요 — 이 일에 쓸 계정의 로그인을 빌리지 못했습니다");
   return { provider, env: lease.env, until: lease.until };
 }
@@ -201,7 +203,9 @@ export async function liveAgentJobDeps(): Promise<AgentJobDeps> {
       //  #6745 — 에이전트의 일은 정한 차례로 고른 계정의 접근 토큰만 빌린다. 띄우기 직전에 그 계정을 아직 써도 되는지, 그 컴퓨터로 보내도 되는지 다시 본다.
       //   앱의 AI 실행이 빌린 계정도 같다(홈 없는 작업 — 보낸 사람의 홈에서 도는 구독 작업은 그 홈의 로그인을 쓴다).
       if ((seg || job.homeless) && job.account_kind === "subscription" && job.account_member) {
-        const { provider, env, until } = await leaseForJob(job, !!seg);
+        const { BOOT_WAIT_MS, LATE_LOGIN } = await import("../ai-accounts/logins.js"), got = await leaseForJob(job, !!seg, BOOT_WAIT_MS);
+        if (!got) throw new Error(LATE_LOGIN);
+        const { provider, env, until } = got;
         return provider === "openai" ? bridge.codexScheduleEnv(env.CODEX_AUTH_JSON, job.timeout_sec) : bridge.leasedEnv(job.account_member, async () => env.CLAUDE_CODE_OAUTH_TOKEN ?? null, until);
       }
       if (job.harness === "codex") throw new HttpError(403, "ChatGPT 는 에이전트의 작업에만 쓸 수 있습니다");
@@ -212,8 +216,8 @@ export async function liveAgentJobDeps(): Promise<AgentJobDeps> {
     renewToken: async (id) => {
       const job = await store.getAgentJob(id);
       if (!job?.homeless || job.account_kind !== "subscription" || !job.account_member || job.harness === "codex") return null;
-      const { env, until } = await leaseForJob(job, (await store.agentJobRunSegment(job.id)) !== null);
-      return env.CLAUDE_CODE_OAUTH_TOKEN ? { token: env.CLAUDE_CODE_OAUTH_TOKEN, until } : null;
+      const got = await leaseForJob(job, (await store.agentJobRunSegment(job.id)) !== null, (await import("../ai-accounts/logins.js")).TICK_WAIT_MS);
+      return got?.env.CLAUDE_CODE_OAUTH_TOKEN ? { token: got.env.CLAUDE_CODE_OAUTH_TOKEN, until: got.until } : null;
     },
     //  #5082 앱 판 지시 — 작업 행에 실려 있다(앱 AI 실행이 접수 때 부른 사람의 판에서 읽어 함께 적었다 · 판이 뜰 때 다시 고르지 않는다).
     jobSystem: async (job) => (await import("./store.js")).agentJobAppInstructions(job.id),

@@ -48,6 +48,13 @@ try {
     p1.status === "running" && p1.started_at && j1.status === "queued" && j1.started_at === null && j1.prompt === "지시 원문\n둘째 줄" && j1.schema.type === "object",
     JSON.stringify([p1.status, !!p1.started_at, j1.status, j1.started_at]));
 
+  // ── T1b 다음 계정의 작업으로 옮겨 간 실행은 옛 작업의 결과로 끝나지 않는다(#6745) ──
+  {
+    const m = await st.insertAiRun(base({ appId: `${APP}moved`, executor: "job", status: "queued", kind: "agent" })); await st.setAiRunJob(m.id, 990001);
+    const late = await st.finishAiRun(m.id, { status: "failed", result: null, error: "옛 작업", job: 990000 }), mine = await st.finishAiRun(m.id, { status: "done", result: { text: "답" }, error: null, job: 990001 });
+    chk("T1b ★ 가리키는 작업이 다르면 끝내지 않는다", late === null && mine?.status === "done", JSON.stringify([late?.status, mine?.status]));
+  }
+
   // ── T2 한 번만 끝난다 — 두 번째 finish 는 null · 행은 첫 값 그대로 ──
   const f1 = await st.finishAiRun(p1.id, { status: "done", result: { text: "답" }, error: null, inputTokens: 3, outputTokens: 4, retries: 1 });
   const f2 = await st.finishAiRun(p1.id, { status: "failed", result: null, error: "늦은 실패" });

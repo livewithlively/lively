@@ -4,6 +4,7 @@
 //   · 거두기                    화면에서도, 본인의 세션에서도 된다(권한이 줄기만 한다). 앱 · 에이전트의 토큰은 아니다.
 import { z } from "zod";
 import type { Capability, CapabilityCtx } from "./types.js";
+import { notYet } from "./ai-accounts.js";
 import type { LivelyUser } from "../context.js";
 import { HttpError } from "./rest-util.js";
 import { isAdmin } from "./principal.js";
@@ -198,7 +199,7 @@ const accountKeys: Capability = {
     await requireOn();
     const me = await requireHuman(user, ctx, "API 키 사용을 정하는 것"), a = await agentRow(str(input.agent));
     if (!isAdmin(user)) throw new HttpError(403, "API 키를 쓰게 할지는 관리자가 정합니다", { body: { code: "admin_only" } });
-    await port().setKeys(a.key, input.on === true, me);
+    await port().setKeys(a.key, input.on === true, me).catch(notYet);
     return accountView(user, me, a);
   },
 };

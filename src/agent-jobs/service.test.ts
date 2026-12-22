@@ -2211,4 +2211,12 @@ await t("LT2 ★ 도는 작업이 청하면 새 토큰을 준다 — 청하지 �
   await assert.rejects(onTick(id, "틀린 비밀", { live: true, renew: true }, d), httpErr(401)); w.rows.get(id)!.cancel_requested = true; assert.deepEqual(await onTick(id, job.secret, { live: true, renew: true }, d), { cancel: true }); assert.deepEqual(asked, [id]);
 });
 
+await t("LT3 ★ 토큰만 빌린 작업에는 계정 주인의 id 를 싣지 않는다 — 보기 · 목록 · 취소 응답 모두. 본인의 계정이나 그 사람의 홈에서 도는 작업은 종전 그대로다", async () => {
+  const { w, id } = await bootedWith({}); w.usable.add("alice:crm"); const alice = appUser("alice", "crm");
+  const seen = [await getAgentJobFor(id, alice, w.deps), await listAgentJobsFor({}, alice, w.deps), publicJob(w.rows.get(id)!, { own: true }), await cancelAgentJobFor(id, alice, w.deps)];
+  assert.ok(!JSON.stringify(seen).includes("boss"), JSON.stringify(seen)); assert.deepEqual((seen[0] as { account: unknown }).account, { kind: "subscription", shared: true });
+  const mine = await bootedWith({ accountMember: "alice" }).catch(() => null); if (mine) assert.deepEqual(publicJob(mine.w.rows.get(mine.id)!, { own: true }).account, { kind: "subscription", member: "alice" });
+  const seat = await bootedWith({ homeless: false }); assert.deepEqual(publicJob(seat.w.rows.get(seat.id)!, { own: true }).account, { kind: "subscription", member: "boss" });
+});
+
 console.log(`# ${pass} pass`);

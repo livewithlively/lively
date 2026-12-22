@@ -41,6 +41,10 @@ export const FACT_TTL_MS = 60_000;
 export const LEASE_WAIT_MS = 10_000;
 /** 이미 뜬 작업이 토큰을 받을 때는 더 기다린다 — 여기서 못 받으면 그 작업은 실패한다(그 사람의 자리를 새로 띄우고 갱신하는 데 20초쯤 걸릴 수 있다). */
 export const BOOT_WAIT_MS = 40_000;
+/** 도는 작업의 박동이 새 토큰을 기다리는 시간 — 판은 20초 안에 답을 못 받으면 그 답을 버린다(추가 말과 취소도 함께 실린다). 갱신은 뒤에서 이어지고, 판이 20초 뒤 다시 청할 때 받는다. */
+export const TICK_WAIT_MS = 5_000;
+/** 갱신이 늦어 시작하지 못한 작업의 까닭 — 로그인이 풀린 것이 아니다. 계정 탓으로 읽히면 안 된다(agent-runtime/account-plan.troubleOf). */
+export const LATE_LOGIN = "AI 계정의 토큰을 새로 받는 데 시간이 걸려 시작하지 못했습니다. 잠시 뒤 다시 시도해 주세요";
 /** Claude Code 는 남은 시간이 5분쯤 아래로 떨어져야 갱신한다(2.1.353 실측 — 4분은 갱신, 9분은 안 함). 그보다 많이 남은 토큰은 그대로 빌려주고, 도는 중에 끝나가면 새 토큰으로 바꾼다. */
 export const CLAUDE_NEED_MS = 4 * 60_000;
 /** 이 일에 빌릴 토큰에 남아 있어야 하는 시간. Codex 실행은 도중에 바꾸지 않으므로 끝날 때까지 버텨야 한다(갱신은 아무 때나 된다). */
@@ -52,6 +56,8 @@ const needsLogin = (e: unknown): boolean => ["absent", "unrenewed"].includes(Str
 
 export interface Logins {
   loggedIn(a: Account): Promise<boolean>;
+  /** 그 사람의 중앙 홈에 로그인이 있나 — 홈에서 도는 실행은 홈의 로그인만 쓴다(저장해 둔 것은 보지 않는다). */
+  atHome(a: Account): Promise<boolean>;
   /** 지금 쓰는 로그인이 어디 있나 — home 이면 그 사람의 중앙 홈이라 계정의 이메일을 물어볼 수 있다. */
   sourceOf(a: Account): Promise<"stored" | "home" | null>;
   /** 지금 로그인해 둔 계정의 표지 — 할당 · 승격할 때 적어 두고, 다른 계정으로 바뀌었는지 볼 때 견준다. 알 수 없으면 null. */
@@ -93,6 +99,7 @@ export function createLogins(d: LoginDeps): Logins {
       if ((await stored(a)).value) return true;
       return isLoginTag(a.id) ? false : (await homeOf(a.id))[a.provider].present;
     },
+    atHome: async (a) => a.kind === "login" && !isLoginTag(a.id) && (await homeOf(a.id))[a.provider].present,
     async sourceOf(a) {
       if (a.kind !== "login") return null;
       if ((await stored(a)).value) return "stored";

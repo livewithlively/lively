@@ -141,6 +141,11 @@ const T = {
     const off = [await why(seat("u2")), await why(seat("u3")), await why({ kind: "member", provider: "anthropic", memberId: "u1" }, said()), await why({ kind: "workspace_key", provider: "anthropic" })];
     return [on.every((x) => x === null) && off.every((x) => /멈췄어요/.test(x ?? "")) && /API 키/.test(off[3]) && !/API 키/.test(off[0]), { on, off }];
   },
+  async "S1b ★ 도는 사이 주인이 다른 계정으로 바꿔 로그인했으면 새 계정의 토큰을 주지 않는다 — 이미 받은 토큰으로 도는 일은 둔다. 본인의 일이면 준다"() {
+    const w = make({ refs: { u2: "r1", u1: "a" } }); await w.port.assign(AG, login("u2"), "u2"); const seat = { kind: "service_seat", provider: "anthropic", memberId: "u2" }, why = (o = {}) => w.a.stopReason({ agentKey: AG, account: seat, requester: daily(), ...o });
+    const same = await why({ lending: true }); w.refs.u2 = "r2"; const run = await why(), next = await why({ lending: true }); w.refs.u1 = "b"; const own = await why({ lending: true, account: { kind: "member", provider: "anthropic", memberId: "u1" }, requester: said() });
+    return [same === null && run === null && /다른 계정으로 바뀌어/.test(next ?? "") && own === null, { same, run, next, own }];
+  },
   async "S2 한도 · 로그인 끊김은 그 계정에 적히고 다음 계정으로 간다 — 때가 지나거나 잘 돌면 다시 쓴다"() {
     const w = make(); await share("u3", 0); const u1 = (await w.judge()).use; await w.a.note(u1, { ok: false, text: LIMIT }); const limited = await w.judge(); await w.a.note(u1, { ok: true, text: null }); const back = await w.pick(); await w.a.note(u1, { ok: false, text: "Not logged in · Please run /login" }); const out = await w.judge(); w.now += 11 * 60_000;
     return [limited.use.memberId === "u3" && limited.note.passed[0].code === "limit" && limited.note.passed[0].until > w.now - 11 * 60_000 && back === "requester:u1" && out.note.passed[0].code === "login" && (await w.pick()) === "requester:u1", { limited, back, out }];

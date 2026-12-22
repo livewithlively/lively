@@ -19,7 +19,8 @@ async function requireSelf(user: LivelyUser, ctx: CapabilityCtx | undefined): Pr
   return user.userId;
 }
 /** 배포 중이라 표가 아직 없다 — 새 판이 먼저 뜨고 표가 뒤에 생긴다. 읽기는 «적힌 것이 없다» 로 되지만 쓰기는 기다려야 한다. */
-const notYet = (e: unknown): never => { throw missingTable(e) ? new HttpError(503, "아직 준비하고 있어요. 잠시 뒤 다시 해 주세요", { body: { code: "not_ready" } }) : e; };
+/** 배포하는 몇 분은 새 표가 아직 없다 — 쓰는 요청은 잠시 뒤 다시 하라고 한다. */
+export const notYet = (e: unknown): never => { throw missingTable(e) ? new HttpError(503, "아직 준비하고 있어요. 잠시 뒤 다시 해 주세요", { body: { code: "not_ready" } }) : e; };
 const id = z.string().max(260).describe("계정의 id — 목록이 준 값 그대로");
 /** 바꾸는 것 하나 — 끝나면 새 목록을 돌려준다. */
 const write = (name: string, title: string, description: string, path: string, input: Capability["input"], run: (i: Record<string, unknown>, me: string) => Promise<unknown>): Capability => ({

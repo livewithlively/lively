@@ -43,7 +43,7 @@ export interface AgentAccounts {
    */
   judge(q: { agentKey: string | null; requester: Requester | null; not?: readonly string[]; builtin?: boolean }): Promise<Judged>;
   /** 이 계정으로 도는 실행을 멈춰야 하나 — 멈춰야 하면 사람에게 보일 까닭. 할당 · 승격이 풀렸거나 주인이 나갔거나 API 키 사용이 꺼진 것만 본다(한도 · 로그인은 실행이 스스로 실패한다). */
-  stopReason(q: { agentKey: string; account: RunAccountRef; requester: Requester | null }): Promise<string | null>;
+  stopReason(q: { agentKey: string; account: RunAccountRef; requester: Requester | null; /** 그 계정의 토큰을 주기 직전인가 — 할당 · 승격한 뒤 다른 계정으로 바꿔 로그인했는지도 본다. */ lending?: boolean }): Promise<string | null>;
   /** 실행이 끝났다 — 실패 글이 계정 탓이면 적고, 성공이면 적힌 막힘을 지운다. */
   note(account: RunAccountRef, o: { ok: boolean; text: string | null }): Promise<void>;
   /** 구성원이 비활성이 됐다 — 그 사람의 할당 · 승격 · 예전 허락을 지운다(다시 활성이 돼도 되살아나지 않게). 지운 수. */
@@ -141,7 +141,9 @@ export function createAccounts(d: AccountDeps): AgentAccounts {
       if (x.account.kind === "workspace_key") return (await d.picker.pools(ask)).keys ? null : "이 에이전트의 API 키 사용이 꺼져 멈췄어요.";
       if (linkedSource(x.account.memberId)) return null;   // 이 규칙이 생기기 전에 예전 공용 구독의 이름표로 뜬 실행이다 — 끝까지 둔다
       //  그 사이 에이전트의 모델을 다른 회사 것으로 바꿨어도 도는 실행은 끝까지 둔다 — 그 계정을 쓸 자격만 본다.
-      return (await d.picker.entitled(aiAccountOf(x.account), { ...ask, provider: x.account.provider })) ? null : "이 일에 쓰던 AI 계정의 할당이나 승격이 해제돼 멈췄어요.";
+      const a = aiAccountOf(x.account), q = { ...ask, provider: x.account.provider };
+      if (!(await d.picker.entitled(a, q))) return "이 일에 쓰던 AI 계정의 할당이나 승격이 해제돼 멈췄어요.";
+      return !x.lending || (await d.picker.lendable(a, q)) ? null : "이 일에 쓰던 AI 계정이 다른 계정으로 바뀌어 멈췄어요.";
     },
     async note(account, o) {
       const b = blockFrom(o, d.now());

@@ -18,10 +18,10 @@ type HomeFile = NonNullable<RunnerJob["home"]>[number];
 type Job = Pick<AgentJobRow, "id" | "account_kind" | "account_member" | "harness">;
 const accountOf = async (job: Job): Promise<ReturnType<typeof accountOfJob>> => accountOfJob(job, job.account_kind === "subscription" && (await agentJobSharedSeat(job.id)));
 
-/** 이 에이전트 작업을 아직 돌려도 되나 — 그 계정의 할당이나 승격이 풀렸거나 주인이 나갔으면 던진다(배차 직전 · 도는 동안 감시가 부른다). */
-export async function assertAccountStillAllowed(job: Job, agentKey: string, accounts: Pick<AgentAccounts, "stopReason">): Promise<void> {
+/** 이 에이전트 작업을 아직 돌려도 되나 — 그 계정의 할당이나 승격이 풀렸거나 주인이 나갔으면 던진다(배차 직전 · 도는 동안 감시가 부른다). lending = 토큰을 주기 직전. */
+export async function assertAccountStillAllowed(job: Job, agentKey: string, accounts: Pick<AgentAccounts, "stopReason">, lending = false): Promise<void> {
   const seg = await segmentOfJob(job.id), run = seg ? await getRun(itemsPool, inId("r", seg.runId)!) : null;
-  const why = await accounts.stopReason({ agentKey, account: await accountOf(job), requester: run?.requester ?? null });
+  const why = await accounts.stopReason({ agentKey, account: await accountOf(job), requester: run?.requester ?? null, ...(lending ? { lending } : {}) });
   if (why) throw new HttpError(409, why);
 }
 

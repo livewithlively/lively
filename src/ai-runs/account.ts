@@ -1,7 +1,7 @@
 // 앱 AI 실행의 계정 고르기(#6745) — 지정해 둔 실행 계정이 없거나 이 요청에는 쓸 수 없을 때, 대화 · 정기 업무와 같은 규칙(ai-accounts/choose)으로 고른다.
 //  · 앱의 부탁은 앱을 쓴 사람의 일이다: 그 사람의 계정 → 워크스페이스 계정 → API 키. 사람이 시키지 않은 실행(앱 정기 작업 · 사람이 보지 않는 세션)은 워크스페이스 계정부터 쓴다.
 //    누가 시켰는지 모르는 앱 서버의 호출은 구성원이 아닌 사람의 요청으로 본다 — API 키만 쓴다.
-//  · 자리 — 앱 화면을 쓰는 본인의 로그인은 지금처럼 그 사람의 홈에서 돈다. 그 밖의 로그인은 접근 토큰만 빌려 홈 없는 자리에서 돈다(lent). 계정 주인의 홈 · 파일 · 연결한 앱은 붙지 않는다.
+//  · 자리 — 앱 화면을 쓰는 본인의 로그인은 지금처럼 그 사람의 홈에서 돈다. 그 밖의 로그인(본인의 것이라도 홈에 없으면)은 접근 토큰만 빌려 홈 없는 자리에서 돈다(lent). 계정 주인의 홈 · 파일 · 연결한 앱은 붙지 않는다.
 //  · 짧은 호출(단발)은 API 키가 있으면 키를 먼저 쓴다 — 키는 프록시로 1~2초에 답하고, 구독은 작업 컨테이너를 띄워야 한다(KEY_FIRST).
 import { accountId, type Asker, type Listed, type Refusal } from "../ai-accounts/choose.js";
 import type { AccountNote, AccountPicker } from "../ai-accounts/pick.js";
@@ -20,6 +20,8 @@ export interface ChooseInput {
   kind: RunKind;
   projectId: number | null;
   surface: RunSurface;
+  /** 보낸 사람의 중앙 홈에 로그인이 있나 — 자동 실행용으로 저장해 둔 것뿐이면 홈에서는 돌 수 없어 토큰을 빌린다. 차례가 와야 묻는다(그 사람의 자리에서 파일을 읽는다). */
+  atHome(): Promise<boolean>;
   /** API 키로 넘어가도 되나 — 구독을 지정해 둔 앱은 막혀도 키로 넘어가지 않는다. */
   keys: boolean;
   /** 게이트웨이가 보관한 대화를 잇는다 — 본인의 로그인도 홈 없는 자리에서 돈다(그 사람의 홈에는 그 대화가 없다). */
@@ -35,12 +37,13 @@ export function askerOfRun(who: RunWho, f: { active: boolean; alone: boolean; ti
 }
 
 export async function chooseRunAccount(picker: AccountPicker, q: ChooseInput): Promise<ChosenAccount | { refusal: Refusal }> {
-  const own = (x: Pick<Listed, "kind" | "id">): boolean => !q.carry && q.who.kind === "member" && x.kind === "login" && x.id === q.who.member;
-  const lend = q.surface.jobs && q.surface.homeless && q.projectId === null;
-  const usable = (x: Listed): boolean => (x.kind === "key" ? q.keys && (q.kind === "single" ? !q.carry : q.surface.jobs) : q.surface.jobs && (own(x) || lend));
+  const keyOk = q.keys && (q.kind === "single" ? !q.carry : q.surface.jobs), lend = q.surface.jobs && q.surface.homeless && q.projectId === null;
   const ask = { asker: q.asker, agentKey: null, provider: "anthropic" as const, ...(q.tried ? { tried: q.tried } : {}) };
-  const first = q.kind === "single" && q.keys ? await picker.pick({ ...ask, usable: (x) => x.kind === "key" && usable(x) }) : null;
-  const got = first?.use ? first : await picker.pick({ ...ask, usable });
+  const first = q.kind === "single" && keyOk ? await picker.pick({ ...ask, usable: (x) => x.kind === "key" }) : null;
+  //  확인하지 못했으면 홈에 있는 것으로 본다(종전과 같다).
+  const home = !first?.use && !q.carry && q.who.kind === "member" && q.surface.jobs && (await q.atHome().catch(() => true));
+  const own = (x: Pick<Listed, "kind" | "id">): boolean => home && x.kind === "login" && x.id === q.who.member;
+  const got = first?.use ? first : await picker.pick({ ...ask, usable: (x) => (x.kind === "key" ? keyOk : q.surface.jobs && (own(x) || lend)) });
   if (!got.use) return { refusal: got.refusal! };
   const a = got.use.account, note: RunAccountNote = { ...got.note!, asker: q.asker, keys: q.keys };
   return a.kind === "key" ? { account: { kind: "api_key" }, lent: false, note } : { account: { kind: "subscription", member: a.id }, lent: !own(a), note };

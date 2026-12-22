@@ -79,6 +79,7 @@ export async function liveAiRunDeps(): Promise<AiRunDeps> {
       },
     }),
     runSurface: async () => { const j = await (await import("../agent-jobs/live.js")).liveAgentJobDeps(); return { jobs: await j.available(), homeless: j.homeless !== false }; },
+    loginAtHome: async (m) => (await import("../ai-accounts/logins.js")).logins.atHome({ kind: "login", provider: "anthropic", id: m }),
     noteAccount: async (a, o) => { const b = blockFrom(o, Date.now()); if (b !== undefined) await (await import("../ai-accounts/store.js")).setBlock(a, b); },
     apiWorkspaceId: workspaceAnthropicWorkspaceId,
     getApp: async (id) => (await import("../org/store/apps.js")).getApp(id),
@@ -105,6 +106,10 @@ export async function liveAiRunDeps(): Promise<AiRunDeps> {
       }
       const ai = await import("./service.js");
       const row = await svc.enqueueAgentJob(ai.agentJobOfRun(j, { cwd, resumeConversation: resumeConv, timeoutSec: plan.timeoutSecOf(j.timeoutMin ?? undefined, p) }), p, jobs);
+      //  빌린 계정이면 컨테이너가 뜨는 동안 토큰을 미리 받아 둔다 — 갱신할 때가 됐으면 20초쯤 걸린다. 못 받아도 여기서는 말하지 않는다(판이 뜰 때 다시 청한다).
+      if (j.homeless && j.accountKind === "subscription" && j.accountMember) {
+        const { logins, CLAUDE_NEED_MS } = await import("../ai-accounts/logins.js"); void logins.lease({ kind: "login", provider: "anthropic", id: j.accountMember }, CLAUDE_NEED_MS).catch(() => undefined);
+      }
       return { id: row.id };
     },
     getJob: async (id) => (await import("../agent-jobs/store.js")).getAgentJob(id),

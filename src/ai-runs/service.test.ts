@@ -10,7 +10,7 @@ import { DEFAULT_AI_RUN_POLICY, type AiRunPolicy } from "../org/policies/ai-run-
 import type { AiRunRow, AiRunSummaryRow, NewAiRun, NewLlmCall } from "./store.js";
 import type { SingleShotInput, SingleShotOutput } from "./anthropic.js";
 import type { AiAccountSettings, ResumeLink } from "./plan.js";
-import { STEPS_MAX } from "../agent-jobs/plan.js";
+import { STEPS_MAX, appFolderCwd, homelessJobRefusal } from "../agent-jobs/plan.js";
 import type { Viewer } from "../apps/visibility.js";
 import { EFFORT_LEVELS, type Effort } from "../agent-jobs/runner.js";
 import type { WorkRequest, WorkResult } from "../agent-runtime/contract.js";
@@ -18,6 +18,7 @@ import type { WorkLook } from "../agent-runtime/work.js";
 import { blockFrom } from "../agent-runtime/account-plan.js";
 import { onAgentRunEnded } from "./agent-handle.js";
 import { accountId, type Account } from "../ai-accounts/choose.js";
+import { LATE_LOGIN } from "../ai-accounts/logins.js";
 import { createPicker } from "../ai-accounts/pick.js";
 import type { AccountRow } from "../ai-accounts/store.js";
 import type { RunAccountNote } from "./account.js";
@@ -61,7 +62,7 @@ interface World {
    * #6745 정한 차례로 고르기(가짜는 저장소와 로그인뿐 — 고르는 규칙은 진짜다). logins = 중앙에 로그인한 사람(기본은 아무도 없다 → API 키) · team = 워크스페이스 계정(앞에서부터) ·
    *  blocks = 실행이 남긴 막힘 · notes = 실행 행의 account_note · surface = 이 배포의 자리 · dailyFull = 키의 하루 한도를 다 썼나.
    */
-  logins: Set<string>; team: string[]; blocks: Map<string, { limitedUntil: number | null; refusedAt: number | null }>; notes: Map<number, RunAccountNote>; surface: { jobs: boolean; homeless: boolean };
+  logins: Set<string>; /** 자동 실행용으로 저장한 로그인만 있는 사람 — 중앙 홈에는 로그인이 없다. */ storedOnly: Set<string>; team: string[]; blocks: Map<string, { limitedUntil: number | null; refusedAt: number | null }>; notes: Map<number, RunAccountNote>; surface: { jobs: boolean; homeless: boolean };
 }
 const member = (id: string, extra: Partial<LivelyUser> = {}): LivelyUser => ({ userId: id, email: `${id}@x`, scopes: ["context"], projects: ["*"], ...extra });
 const appUser = (id: string, app: string): LivelyUser => member(id, { appId: app });
@@ -76,7 +77,7 @@ function world(o: Partial<World> = {}): { w: World; d: AiRunDeps } {
     llmReply: () => okText("답"), usedToday: 0, inflightCount: 0, members: {}, jobShared: new Map(), runShared: new Map(), agentRuns: new Map(),
     ownTokensToday: 0, agentTokensToday: 0, unattended: false, unattendedAsks: 0,
     resumeLinks: new Map(), jobTranscripts: new Set(), runEfforts: new Map(), jobEfforts: new Map(), jobSteps: new Map(), consentGap: null, consentAsks: [],
-    logins: new Set(), team: [], blocks: new Map(), notes: new Map(), surface: { jobs: true, homeless: true }, ...o,
+    logins: new Set(), storedOnly: new Set(), team: [], blocks: new Map(), notes: new Map(), surface: { jobs: true, homeless: true }, ...o,
   };
   const ended = (s: string): boolean => s === "done" || s === "failed" || s === "canceled";
   const countedResumes = (root: number): number => [...w.resumeLinks.entries()].filter(([id, l]) => {
@@ -117,7 +118,7 @@ function world(o: Partial<World> = {}): { w: World; d: AiRunDeps } {
       async aiRunOfAgentRun(ref) { const id = [...w.agentRuns].find(([, r]) => r === ref)?.[0]; return id === undefined ? null : { ...w.runs.get(id)! }; },
       async setAiRunAgentRun(id, ref, from) { const r = w.runs.get(id)!; if (ended(r.status) || (w.agentRuns.get(id) ?? null) !== from) return false; w.agentRuns.set(id, ref); if (from !== null) r.retries++; return true; },
       async retryAiRun(id, jobId) { const r = w.runs.get(id)!; if (ended(r.status)) return false; r.job_id = jobId; r.retries++; return true; },
-      async finishAiRun(id, f) { const r = w.runs.get(id)!; if (ended(r.status)) return null; Object.assign(r, { status: f.status, result: f.result, error: f.error, ended_at: new Date(), input_tokens: f.inputTokens ?? r.input_tokens, output_tokens: f.outputTokens ?? r.output_tokens, retries: f.retries ?? r.retries }); return { ...r }; },
+      async finishAiRun(id, f) { const r = w.runs.get(id)!; if (ended(r.status) || (f.job !== undefined && r.job_id !== f.job)) return null; Object.assign(r, { status: f.status, result: f.result, error: f.error, ended_at: new Date(), input_tokens: f.inputTokens ?? r.input_tokens, output_tokens: f.outputTokens ?? r.output_tokens, retries: f.retries ?? r.retries }); return { ...r }; },
       async openJobRuns() { return [...w.runs.values()].filter((r) => !ended(r.status) && r.executor !== "proxy"); },
       async staleProxyRuns() { return []; },
       async openRunCountOf(req) { return [...w.runs.values()].filter((r) => r.requester === req && !ended(r.status)).length; },
@@ -144,14 +145,17 @@ function world(o: Partial<World> = {}): { w: World; d: AiRunDeps } {
       workspaceKey: async () => ({ has: !!w.key, since: null }), dailyLimitUntil: async () => (w.usedToday >= w.policy.daily_tokens_per_app && w.policy.daily_tokens_per_app > 0 ? Date.now() + 3600_000 : null),
       loggedIn: async (a) => w.logins.has(a.id), refOf: async () => null, block: async (a) => w.blocks.get(accountId(a)) ?? { limitedUntil: null, refusedAt: null }, now: () => Date.now(),
     }),
-    runSurface: async () => w.surface,
+    runSurface: async () => w.surface, loginAtHome: async (m) => w.logins.has(m) && !w.storedOnly.has(m),
     noteAccount: async (a: Account, o2) => { const b = blockFrom(o2, Date.now()); if (b === null) w.blocks.delete(accountId(a)); else if (b) w.blocks.set(accountId(a), b); },
     policy: async () => w.policy,
     accountSettings: async () => w.settings,
     apiKey: async () => w.key,
     getApp: async (id) => app(id, { ai: { jobs: [{ name: "summarize" }] } }),
     assertAppUsable: async () => undefined,
-    submitJob: async (j) => { if (w.submitThrows) throw w.submitThrows; w.submitted.push(j); const id = ++jseq; w.jobs.set(id, { id, status: "queued", model: j.model, project_id: j.projectId, timeout_sec: 600, conversation_id: null, result: null, error: null, homeless: j.homeless === true, account_kind: j.accountKind, resume_job_id: j.resumeJobId, prompt: j.prompt, label: j.label } as unknown as AgentJobRow); w.jobShared.set(id, j.sharedSeat === true); w.jobEfforts.set(id, j.effort); return { id }; },
+    submitJob: async (j) => { if (w.submitThrows) throw w.submitThrows; w.submitted.push(j);
+      //  띄우기 직전의 진짜 판정(agent-jobs/plan) — 접수가 받은 작업을 실행면이 거절하면 앱은 까닭 모를 실패만 본다.
+      assert.equal(homelessJobRefusal({ homeless: j.homeless, account_kind: j.accountKind, account_member: j.accountMember, app_id: j.appId, project_id: j.projectId, cwd: appFolderCwd(j.appId!) }, null, j.sharedSeat), null, "실행면이 이 작업을 띄우지 않는다");
+      const id = ++jseq; w.jobs.set(id, { id, status: "queued", model: j.model, project_id: j.projectId, timeout_sec: 600, conversation_id: null, result: null, error: null, homeless: j.homeless === true, account_kind: j.accountKind, resume_job_id: j.resumeJobId, prompt: j.prompt, label: j.label } as unknown as AgentJobRow); w.jobShared.set(id, j.sharedSeat === true); w.jobEfforts.set(id, j.effort); return { id }; },
     getJob: async (id) => w.jobs.get(id) ?? null,
     //  live.resumeTargetOf 와 같은 뜻 — 대화 id 가 있어야 · API 키 작업이면 게이트웨이가 보관한 기록까지.
     resumeTarget: async (id) => {
@@ -2434,6 +2438,8 @@ async function resumedEffort(prev: Effort | null, given?: Effort): Promise<{ w: 
     assert.equal(now.status, "queued"); assert.deepEqual(place(w), ["subscription", "boss", true, true, false]); assert.equal(last(w).prompt, w.submitted[0]!.prompt); assert.equal(last(w).resumeJobId, null); assert.equal(now.job_id, 102);
     assert.ok(w.blocks.get("login:anthropic:alice")!.limitedUntil! > Date.now()); assert.deepEqual(w.notes.get(1)!.passed.map((x) => [x.account.id, x.code]), [["alice", "limit"]]); assert.deepEqual(w.notes.get(1)!.jobs, [101]);
     end(w, 102, { ok: true, text: "다 했다" }); assert.equal((await syncRun(run1(w), d))!.status, "done"); assert.equal(w.submitted.length, 2);
+    const slow = world({ logins: new Set(["boss", "dan"]), team: ["boss", "dan"], key: null }); await submitRun(AGENT, alice, ui, slow.d); end(slow.w, 101, { error: `실행 환경을 만들지 못했습니다: ${LATE_LOGIN}` }); await syncRun(run1(slow.w), slow.d);
+    assert.equal(last(slow.w).accountMember, "dan", "토큰을 새로 받는 것이 늦은 것뿐이다"); assert.equal(slow.w.blocks.size, 0, "로그인이 풀렸다고 적었다"); end(slow.w, 102, { error: `실행 환경을 만들지 못했습니다: ${LATE_LOGIN}` }); await syncRun(run1(slow.w), slow.d); assert.match(run1(slow.w).error!, /잠시 뒤 다시/);
     ok("O11 ★ 한도로 막혔는데 도구를 쓰지 않았으면 다음 계정으로 처음부터 다시 한다 — 같은 실행 번호로 답이 온다. 막힌 것은 그 계정에 적힌다"); }
 
   { const home = world({ logins: new Set(["alice", "boss"]), team: ["boss"] }); await submitRun(AGENT, alice, ui, home.d); end(home.w, 101, { text: LIMIT, steps: [{ name: "x" }], conv: "c-1" }); const f = (await syncRun(run1(home.w), home.d))!; assert.equal(f.status, "failed"); assert.equal(home.w.submitted.length, 1);
@@ -2451,6 +2457,11 @@ async function resumedEffort(prev: Effort | null, given?: Effort): Promise<{ w: 
     ok("O13 남은 계정이 없으면 까닭을 말하고 끝낸다 · 계정 탓이 아닌 실패는 옮기지도 적지도 않는다 · 지정해 둔 계정이면 그 계정 하나로 끝난다"); }
 
   { const { w, d } = world({ logins: new Set(["alice", "boss"]), team: ["boss"] }); await submitRun(AGENT, alice, ui, d); end(w, 101, { text: LIMIT }); const row = { ...run1(w) }; await Promise.all([syncRun(row, d), syncRun(row, d), syncRun(row, d)]); assert.equal(w.submitted.length, 2, "셋이 함께 봐도 새 작업은 하나");
+    //  늦게 온 쪽이 옛 행을 쥔 채 새 기록을 읽는다 — 다음 계정까지 «써 봤다» 로 세어 옮긴 실행을 실패로 닫으면 안 된다.
+    const late = world({ logins: new Set(["alice", "boss"]), team: ["boss"], key: null }); await submitRun(AGENT, alice, ui, late.d); end(late.w, 101, { text: LIMIT }); const stale = { ...run1(late.w) }; await syncRun(stale, late.d); const after = await syncRun(stale, late.d);
+    assert.equal(after?.job_id, 102); assert.equal(run1(late.w).status, "queued"); assert.equal(late.w.submitted.length, 2);
+    //  옮기는 사이(가리키는 작업이 잠깐 비었다) 옛 작업의 결과로 끝내지 않는다.
+    const mid = world({ logins: new Set(["alice", "boss"]), team: ["boss"] }); await submitRun(AGENT, alice, ui, mid.d); end(mid.w, 101, { error: "실행 시간 상한을 넘겨 멈췄습니다" }); const held = { ...run1(mid.w) }; mid.w.runs.get(1)!.job_id = null; assert.equal(await syncRun(held, mid.d), null); assert.equal(run1(mid.w).status, "queued");
     const gone = world({ logins: new Set(["alice", "boss"]), team: ["boss"] }); await submitRun(AGENT, alice, ui, gone.d); end(gone.w, 101, { text: LIMIT }); const send = gone.d.submitJob; gone.d.submitJob = async (j, u) => { const r = await send(j, u); await gone.d.store.finishAiRun(1, { status: "canceled", result: null, error: "취소했습니다" }); return r; };
     await syncRun(run1(gone.w), gone.d); assert.equal(run1(gone.w).status, "canceled"); assert.deepEqual(gone.w.canceled, [102]);
     const full = world({ logins: new Set(["alice", "boss"]), team: ["boss"] }); await submitRun(AGENT, alice, ui, full.d); end(full.w, 101, { text: LIMIT }); full.w.submitThrows = new HttpError(429, "대기열이 찼습니다"); await syncRun(run1(full.w), full.d); assert.equal(run1(full.w).status, "failed"); assert.match(run1(full.w).error!, /대기열/);
@@ -2469,6 +2480,18 @@ async function resumedEffort(prev: Effort | null, given?: Effort): Promise<{ w: 
     const a = await at(alice), b = await at(appUser("bob", "crm")); assert.deepEqual([a.kind, a.member, a.available], ["subscription", "alice", true]); assert.deepEqual([b.kind, b.shared, b.available, "member" in b], ["subscription", true, true, false]);
     w.logins.clear(); assert.deepEqual((await at(alice)).kind, "api_key"); w.key = null; const none = await at(alice); assert.equal(none.available, false); assert.match(String(none.reason), /로그인하면/);
     ok("O17 고를 수 있는 대상 보기가 접수와 같은 계정을 말한다 — 남의 계정이면 누구 것인지 싣지 않는다"); }
+}
+
+{
+  const ui = { source: "app-ui" }, AGENT = { prompt: "정리해", agent: true }, alice = appUser("alice", "crm");
+  const { w, d } = world({ logins: new Set(["alice"]), storedOnly: new Set(["alice"]) }); const r = await submitRun(AGENT, alice, ui, d), j = w.submitted.at(-1)!;
+  assert.deepEqual([j.accountKind, j.accountMember, j.homeless, j.sharedSeat], ["subscription", "alice", true, true]); assert.deepEqual(r.account, { kind: "subscription", member: "alice" });
+  await submitRun({ ...AGENT, project_id: 12 }, alice, ui, d); assert.equal(w.submitted.at(-1)!.accountKind, "api_key", "프로젝트 폴더에서는 빌리지 않는다");
+  const unsure = world({ logins: new Set(["alice"]) }); unsure.d.loginAtHome = async () => { throw new Error("자리에 닿지 못했다"); }; await submitRun(AGENT, alice, ui, unsure.d); assert.equal(unsure.w.submitted.at(-1)!.homeless, false, "모르면 지금처럼 홈에서");
+  let asked = 0; const key = world({ logins: new Set(["alice"]) }); key.d.loginAtHome = async () => { asked++; return true; }; await submitRun({ prompt: "짧게" }, alice, ui, key.d); assert.equal(asked, 0, "키로 답하는 짧은 호출은 그 사람의 자리를 읽지 않는다");
+  ok("O18 자동 실행용으로 저장한 로그인만 있는 사람의 일은 그 토큰을 빌려 돈다 — 홈에는 로그인이 없어 홈에서 돌면 실패한다");
+  const old = world({ logins: new Set(["shared-claude-0123abcd"]), team: ["shared-claude-0123abcd"], key: null }); const x = await submitRun(AGENT, alice, ui, old.d); old.w.notes.clear(); assert.ok(!JSON.stringify([x, await getRunFor(1, member("alice"), old.d)]).includes("0123abcd"));
+  ok("O19 기록 칸이 아직 없는 동안에도(배포 중) 예전 공용 구독의 이름표를 싣지 않는다");
 }
 
 console.log(`ai-runs service.test: ${pass} passed`);

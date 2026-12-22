@@ -53,7 +53,7 @@ function PAGE_SETUP() {
     if (post) window.calls.push(p.replace("/api/ui", "") + " " + String(init.body || ""));
     if (p === "/api/ui/me/ai-accounts") return window.srv.down ? J({ error: "x" }, 503) : J({ accounts: window.srv.accounts, devices: window.srv.devices });
     if (p === "/api/ui/me/ai-accounts/identity") return J({ identity: u.searchParams.get("ai") + "@example.test" });
-    if (p === "/api/ui/me/headless") return J(window.srv.work);
+    if (p === "/api/ui/me/headless") return window.srv.workDown ? J({ error: "x" }, 503) : J(window.srv.work);
     //  내 계정 · 워크스페이스 계정(#6745) — 서버(capabilities/ai-accounts)와 같은 길 · 같은 답.
     if (p === AC) return window.srv.aiDown ? J({ error: "x" }, 503) : J(window.srv.ai);
     if (p.startsWith(AC)) {
@@ -131,6 +131,7 @@ async function PAGE_MAIN() {
   await step("promote", async () => { await scene(); await pickMenu("a:" + G, "워크스페이스 계정으로 승격"); const b = box(), before = calls.length; await press("취소"); const kept = calls.length; await pickMenu("a:" + G, "워크스페이스 계정으로 승격"); await press("승격"); const m = await pickMenu("a:" + G, "워크스페이스 계정에서 빼기"), undo = box(); await press("빼기"); return { b, before, kept, m, undo, calls: [...calls] }; });
   await step("logout", async () => { await scene((s) => { s.ai.mine[0].shared = true; }); await pickMenu("a:" + C, "로그아웃"); const b = box(), before = calls.length; await press("로그아웃", 400); return { b, before, calls: [...calls] }; });
   await step("logout2", async () => { await scene(); await pickMenu("a:" + E1, "로그아웃"); const b = box(); await press("로그아웃"); const one = [...calls]; await scene((s) => { s.work.mine.ai.claude = use("none"); s.ai.mine[0].agents = []; }); await pickMenu("a:" + C, "로그아웃"); await press("로그아웃", 400); return { b, one, plain: [...calls] }; });
+  await step("logout3", async () => { await scene((s) => { s.workDown = true; s.ai.mine[0].agents = []; }); await pickMenu("a:" + C, "로그아웃"); await press("로그아웃", 300); const down = [...calls], left = !!box(); window.srv.workDown = false; await press("로그아웃", 500); return { down, left, then: [...calls] }; });
   await step("again", async () => { const go = async (at, k) => { await scene((s) => { s.ai.mine[at].state = "login"; }); const r = rowsOf("내 계정")[at], bl = blue(), m = await pickMenu("a:" + [C, G, E1][at]); document.dispatchEvent(new MouseEvent("mousedown", { bubbles: true })); calls.length = 0; byText("다시 로그인").click(); await sleep(200); const c = [...calls]; await press("취소"); return { r, bl, m, c, end: calls.slice(c.length) }; }; return [await go(0), await go(2)]; });
   await step("moved", async () => { await scene((s) => { Object.assign(s.ai.mine[0], { shared: true, shared_changed: true }); s.ai.mine[1].agents = [{ key: "gpt", name: "지피", changed: true }]; }); const r = rowsOf("내 계정"); byText("다시 할당").click(); await sleep(50); const b = box(); return { r, b }; });
   await step("ws", async () => { await scene(null, "workspace"); const m = [await pickMenu("w:login:anthropic:sm"), await pickMenu("w:key:anthropic:workspace")]; document.dispatchEvent(new MouseEvent("mousedown", { bubbles: true })); await sleep(50); return { rows: rowsOf("워크스페이스 계정"), subs: subs("워크스페이스 계정"), m, foot: $$(".v2ac-ft button", sec("워크스페이스 계정")).map(txt), over: over(), small: small(), blue: blue(), all: sections().map((x) => x.h) }; });
@@ -221,6 +222,9 @@ for (const [i, size] of SIZES.entries()) {
     const o = r.logout; assert.match(o.b.t, /리브에 할당한 것과 워크스페이스 계정으로 승격한 것도 풀립니다\. 이 계정으로 하던 세션과 자료 정리도 멈춥니다/); eq(o.before, 0);
     eq(o.calls, [`${AC}/unassign {"id":"${C}","agent":"liv"}`, `${AC}/unshare {"id":"${C}"}`, '/me/ai-accounts/logout {"harness":"claude"}', '/me/credential/delete {"kind":"claude_oauth","scope_key":""}']);
     eq(r.logout2.one, [`${AC}/remove {"id":"${X}"}`], "더한 계정은 그것만"); eq(r.logout2.plain, ['/me/ai-accounts/logout {"harness":"claude"}'], "따로 연결한 것이 없으면 중앙 로그인만");
+  });
+  T("A13b ★ 따로 연결해 둔 것이 있는지 읽지 못했으면 아무것도 지우지 않는다 — 모른 채 지우면 남은 것으로 계속 돈다. 다시 누르면 모두 지운다", () => {
+    const o = r.logout3; eq(o.down, []); eq(o.left, true); eq(o.then, ['/me/ai-accounts/logout {"harness":"claude"}', '/me/credential/delete {"kind":"claude_oauth","scope_key":""}']);
   });
   T("A14 로그인 만료 — [다시 로그인] · 중앙의 것은 중앙으로, 더한 것은 그 id 로. 그만둬도 있던 계정은 지우지 않는다", () => {
     const [c, x] = r.again; eq(c.r, row("Claude", "로그인 만료", "다시 로그인", "관리")); eq(c.bl, 1); assert.ok(!c.m.includes("에이전트에 할당") && !c.m.includes("워크스페이스 계정으로 승격") && !c.m.includes("계정 바꾸기")); eq(c.c, ['/me/ai-login/start {"harness":"claude","restart":true}']);

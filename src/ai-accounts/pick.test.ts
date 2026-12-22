@@ -107,4 +107,10 @@ await t("11 도는 동안 — 할당 · 승격이 거둬졌거나 주인이 나�
   assert.deepEqual(w.asked, []);
   w.assigned = []; w.rows = []; w.keys["liv"] = false; w.active.delete("me"); assert.deepEqual([await ok(login("other")), await ok(login("boss")), await ok(KEY), await ok(login("me"), { asker: me })], [false, false, false, false]);
 });
+await t("12 ★ 토큰을 주기 직전 — 할당 · 승격한 뒤 주인이 다른 계정으로 바꿔 로그인했으면 주지 않는다. 본인의 일이면 바꿔도 준다. 확인하지 못하면 던진다", async () => {
+  const w = world({ assigned: [given(login("other"), "other", "r-1")], rows: [row(login("boss"), { owner: "boss", workspaceSort: 0, sharedRef: "b-1" })], refs: { other: "r-1", boss: "b-2", me: "m-9" } });
+  const ok = (a: Account, o: Partial<PickAsk> = {}): Promise<boolean> => w.p.lendable(a, q({ asker: none, ...o }));
+  assert.deepEqual([await ok(login("other")), await ok(login("boss")), await ok(login("me"), { asker: me }), await ok(login("stranger")), await ok(KEY)], [true, false, true, false, true]);
+  assert.equal(await w.p.entitled(login("boss"), q({ asker: none })), true, "이미 준 토큰으로 도는 일은 끝까지 둔다"); delete w.refs.other; await assert.rejects(ok(login("other")), /확인하지 못했/);
+});
 console.log(`\n${n} 통과`);

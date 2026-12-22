@@ -52,6 +52,8 @@ export interface AccountPicker {
   pick(q: PickAsk): Promise<Picked>;
   /** 이 계정이 지금도 이 일에 쓸 수 있는 목록에 있나 — 도는 동안 할당 · 승격이 거둬졌는지 볼 때 쓴다. 한도 · 로그인은 보지 않는다(실행이 스스로 실패한다). */
   entitled(a: Account, q: PickAsk): Promise<boolean>;
+  /** 이 계정의 토큰을 지금 이 일에 줘도 되나 — entitled 에 더해, 할당 · 승격한 뒤 다른 계정으로 바꿔 로그인하지 않았는지 본다. 확인하지 못하면 던진다. */
+  lendable(a: Account, q: PickAsk): Promise<boolean>;
 }
 
 /** 구성원이 중앙에 해 둔 로그인 — 적힌 행이 없어도 그 사람의 계정이다. */
@@ -106,6 +108,10 @@ export function createPicker(d: PickDeps): AccountPicker {
   }
 
   const askOf = (q: PickAsk, keys: boolean): Ask => ({ asker: q.asker, provider: q.provider, keys, scheduleBy: q.scheduleBy ?? null, place: q.place ?? null, ...(q.usable ? { usable: q.usable } : {}) });
+  const listedAs = async (a: Account, q: PickAsk): Promise<Candidate | null> => {
+    const { pools: p, keys } = await pools(q);
+    return candidates(p, askOf(q, keys)).find((c) => accountId(c.account) === accountId(a)) ?? null;
+  };
   return {
     pools, state,
     async pick(q) {
@@ -114,9 +120,13 @@ export function createPicker(d: PickDeps): AccountPicker {
       if (!got.use) return { use: null, note: null, refusal: refusalOf(p, a, got.passed) };
       return { use: got.use, note: { account: got.use.account, why: got.use.why, passed: got.passed.map((x) => ({ account: x.account, why: x.why, code: x.code, until: x.until })) }, refusal: null };
     },
-    async entitled(a, q) {
-      const { pools: p, keys } = await pools(q);
-      return candidates(p, askOf(q, keys)).some((c) => accountId(c.account) === accountId(a));
+    entitled: async (a, q) => (await listedAs(a, q)) !== null,
+    async lendable(a, q) {
+      const c = await listedAs(a, q);
+      if (!c || c.ref === null) return !!c;
+      const now = await d.refOf(a);
+      if (now === null) throw new Error("지금 로그인한 계정을 확인하지 못했습니다");
+      return now === c.ref;
     },
   };
 }
