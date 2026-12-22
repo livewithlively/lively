@@ -5,7 +5,7 @@ import type { ExecutionBinding } from "./contract.js";
 import { currentWorkspaceId } from "./ports.js";
 import { samePlace, transfers, unfit, type Attempt, type Candidate, type Location, type MoveRequest, type TransferHost, type Transfer } from "./turn-transfer.js";
 import { HttpError } from "../http-error.js";
-import { attemptCanWrite, extendSeat, finishTransferSource, lastTransfer, moveNote, noteMove, pendingTransfers, replayedEffects, transferFor, transferJournal } from "./turn-transfer-store.js";
+import { attemptCanWrite, extendSeat, finishTransferSource, lastTransfer, moveNote, noteMove, pendingTransfers, replayedEffects, sessionPoint, transferFor, transferJournal } from "./turn-transfer-store.js";
 import { lastConfirmed, leaseOf, noteLease, overdueLeases, revokeLease, type LeaseRow } from "./execution-lease.js";
 import { LEASE_GRACE_MS, LEASE_MS } from "./lease-terms.js";
 import { movedText, recoveredText } from "./transfer-texts.js";
@@ -348,7 +348,7 @@ export async function takeOver(l:LeaseRow,force=false):Promise<"started"|"idle"|
     if (!open.request.respec) leaving=open.request;
   }
   if (!force && !leaving && idle) { await noteLease(l.run,l.attempt,{waiting:"idle"}); return "idle"; }
-  const last=await lastConfirmed(a);
+  const last=await sessionPoint(a);
   if (!last) { await noteLease(l.run,l.attempt,{waiting:"unconfirmed"}); return "unconfirmed"; }
   const plan=(to:Pick<MoveRequest,"destination"|"chosen">)=>transfers(transferJournal(),h).plan(randomUUID(),randomUUID(),a,
     {reason:"node-lost",remaining:"끊긴 턴을 이어서 진행한다",tools:[],...to},
