@@ -94,9 +94,14 @@ export const AG_COPY = {
   getTail: '를 눌러 데스크톱 앱을 설치합니다.',
   //  (#6584 원준 2026-12-21 «디자인팀 시작 저게 뭐야 · 쓸데없는 말 말고 앱을 왜 받아야 하는지 이해시키는 장면») 받기 얼굴의 제목과 까닭 세 가지.
   //  (원준 2026-12-22 «글이 너무 많다 · 책 쓰냐 · 누구 맘대로 ○○ 워크스페이스래») 제목 하나 · 한 줄 · 짧은 낱말 셋. 워크스페이스 이름은 싣지 않는다.
-  getWhyT: '이제 앱에서 이어 가요',
-  getWhyS: '리브가 슬랙 연결을 대신 하려면 앱이 필요해요.',
-  getWhy: [['hand', '화면을 대신 조작'], ['lock', '비밀번호는 못 봄'], ['clock', '무료 시간 절약']] as ReadonlyArray<readonly [string, string]>,
+  getWhyT: '앱에서 리브가 슬랙 연결을 대신 해 드려요',
+  getWhyS: '리브는 웹 브라우저에서는 화면을 움직일 수 없어서 앱이 필요해요.',
+  //  (원준 2026-12-22 «중요한 내용을 저렇게 대충 적어 놓으면 어떡해») 낱말 토막이 아니라 줄마다 온전한 한 문장. 덧붙이는 설명 문단은 두지 않는다.
+  getWhy: [
+    ['hand', '슬랙 설정 화면은 리브가 직접 눌러요.'],
+    ['lock', '로그인은 내가 해요. 비밀번호는 리브도 라이블리도 볼 수 없어요.'],
+    ['clock', '앱에서 하는 작업은 매주 주는 무료 시간에서 빠지지 않아요.'],
+  ] as ReadonlyArray<readonly [string, string]>,
   getNoDevice: 'Mac 또는 Windows 컴퓨터에서 이 주소를 열어 앱을 설치합니다.',
   getHave: '이미 설치했나요? ', getOpen: '앱 열기', getCant: '설치할 수 없나요? ', getWeb: '브라우저에서 사용',
   recvTitle: '앱을 내려받는 중',
@@ -619,7 +624,7 @@ export function startAppGate(o: AppGateOpts): { destroy(): void } | null {
     const face = el('img', { class: 'apg-liv', src: 'media/liv-mascot.webp', alt: '', width: '96', height: '96', draggable: 'false' }) as HTMLImageElement;
     face.onerror = () => { face.replaceWith(tile()); };
     const why = el('ul', { class: 'apg-why' }, ...AG_COPY.getWhy.map(([ic, t]) =>
-      el('li', {}, el('i', { class: 'apg-why-ic', 'data-ic': ic, 'aria-hidden': 'true' }), el('b', { text: t })))) as HTMLElement;
+      el('li', {}, el('i', { class: 'apg-why-ic', 'data-ic': ic, 'aria-hidden': 'true' }), el('span', { text: t })))) as HTMLElement;
     return [face, title(AG_COPY.getWhyT), can ? line('apg-body', AG_COPY.getWhyS) : say, can ? why : null, el('div', { class: 'apg-acts' }, get) as HTMLElement, alt, missLine()].filter(Boolean) as HTMLElement[];
   }
 
