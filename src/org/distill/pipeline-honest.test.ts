@@ -14,7 +14,7 @@ const r = (p: string): string => readFileSync(new URL(p, import.meta.url).pathna
 const ACTION = r("../../scheduler/actions/distill.ts");
 const DISTILLER = r("./distiller.ts");
 const CONNECTOR = r("../../scheduler/actions/connector.ts");
-const PIPELINE = r("../store/pipeline.ts");
+const OVERVIEW = r("./overview.ts");
 const TASK_STORE = r("../../node/task-store.ts");
 const SLACK = r("../../connectors/slack.ts");
 
@@ -98,10 +98,10 @@ test("②-c 방치 배치는 대상을 못박는다 — 기록하는 집합과 �
 });
 
 test("③ 기준이 자리표뿐인 뼈대를 «설정됨» 으로 세지 않는다", () => {
-  assert.match(PIPELINE, /const isDraft = /, "미완성 레인을 가르지 않는다");
-  assert.match(PIPELINE, /configured: distillers\.length - draftCount/, "미완성까지 설정된 것으로 센다");
-  assert.match(PIPELINE, /draft: draftCount/, "미완성 수를 화면에 안 내보낸다");
-  assert.match(r("../liv/lane-skeleton.ts"), /export const PLACEHOLDER_MARK = /,
+  assert.match(OVERVIEW, /const isDraft = /, "미완성 레인을 가르지 않는다");
+  assert.match(OVERVIEW, /configured: distillers\.length - draftCount/, "미완성까지 설정된 것으로 센다");
+  assert.match(OVERVIEW, /draft: draftCount/, "미완성 수를 화면에 안 내보낸다");
+  assert.match(r("./lane-skeleton.ts"), /export const PLACEHOLDER_MARK = /,
     "자리표 표식이 공유 상수가 아니다 — 문구가 갈리면 집계가 조용히 틀린다");
 });
 

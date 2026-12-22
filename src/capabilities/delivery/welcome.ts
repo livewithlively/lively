@@ -323,7 +323,7 @@ export const welcomeCapabilities: Capability[] = [
           .map((n) => ({ key: drawerKey(n), name: n }));
         if (skeletonDrawers.length) {
           try {
-            const { applyLaneSkeleton } = await import("../../org/liv/lane-skeleton.js");
+            const { applyLaneSkeleton } = await import("../../org/distill/lane-skeleton.js");
             await applyLaneSkeleton({ drawers: skeletonDrawers, cadence: s(input.cadence, 20), actor: userId });
           } catch (e) { console.warn(`[welcome] 레인 뼈대를 만들지 못했습니다: ${(e as Error)?.message ?? e}`); }
         }
@@ -552,14 +552,11 @@ export async function welcomeSetup(userId: string, welcome: SetupWelcome | null)
   const { setupStatus } = await import("../../org/liv/setup-status.js");
   if (!welcome?.done_at || !welcome.upload_started_at) return null;
   if (!welcome.distill_at) return setupStatus({ welcome, backlog: null, credentialBlocked: false });
-  const { listDistillers, countDistillerBacklog } = await import("../../org/distill/distiller.js");
+  const { filesBacklog } = await import("../../org/distill/overview.js");
   const { headlessStatusFor } = await import("../../org/credentials/headless-connect.js");
   //  ⚠ 못 읽은 것을 0 으로 접지 않는다 — 0 은 «끝» 이라 띠가 «정리했어요» 를 말하고 감시를 멈춘다(격리 리뷰 2026-10-30). 실패는 던져
   //   라우트가 오류로 답하고, 화면은 그 단계를 그대로 둔 채 다시 묻는다.
-  const [all, hs] = await Promise.all([listDistillers(), headlessStatusFor({ memberId: userId, isAdmin: false })]);
-  //  올린 파일(local_file)을 받는 켜진 정리만 센다 — 담당 종류가 비었으면(catch-all) 받는다. 슬랙 레인이 비었다고 «끝» 이 아니다.
-  const on = all.filter((d) => d.enabled && (!d.match_kinds?.length || d.match_kinds.includes("local_file")));
-  const backlog = on.length ? (await Promise.all(on.map((d) => countDistillerBacklog(d, all)))).reduce((a, b) => a + b, 0) : null;
+  const [backlog, hs] = await Promise.all([filesBacklog(), headlessStatusFor({ memberId: userId, isAdmin: false })]);
   const rows = hs.harnesses;
   const credentialBlocked = rows.some((h) => !!h.failure) && !rows.some((h) => h.connected && !h.failure);
   return setupStatus({ welcome, backlog, credentialBlocked });
