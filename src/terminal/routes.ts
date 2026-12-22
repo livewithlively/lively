@@ -2312,12 +2312,16 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
       //   (실측 약 15초) 스냅샷엔 죽은 세션이 남아 있고, 종전엔 그 틈의 복원이 전부 already:true 로 끝났다 — 화면은 같은 자리에
       //   머물고 보낸 말은 없는 세션에 들어가다 실패했다(«두 번 쳐야 한다»). 그 컴퓨터가 연결돼 있으면 아래에서 직접 묻는다(gone op).
       //   묻지 못하면(오프라인·무응답) 종전대로 스냅샷을 믿는다 — 모르면 같은 세션을 둘로 만들지 않는다(#835).
-      await ensureGuestAwake(await getNode(nodeId));   // #6707 — 꺼 둔 격리 실행 환경의 세션을 다시 열면 먼저 깨운다
+      const home = await getNode(nodeId);
+      await ensureGuestAwake(home);   // #6707 — 꺼 둔 격리 실행 환경의 세션을 다시 열면 먼저 깨운다
       const listed = nodeSessionsFor(me).some((x) => x.node?.id === nodeId && x.id === id);
       if (listed && !nodeOnline(nodeId)) { res.json({ ok: true, already: true, id, node: { id: nodeId } }); return; }
       // #1849 — "연결돼 있지 않습니다"에서 끝내지 않는다: 게이트웨이는 그 노드의 연결 이력을 갖고 있으므로
       //  **왜 그런지(잠자기 추정)와 무엇을 하면 되는지**까지 말할 수 있다. 진단 조회가 실패해도 원래 문구는 나간다.
       if (!nodeOnline(nodeId)) {
+        //  #6707 — 등록이 지워진 컴퓨터는 켜지기를 기다려도 돌아오지 않는다.
+        if (!home) throw new HttpError(409, nodeId.startsWith("guest-") ? "이 세션이 있던 격리 실행이 지워져 이어서 열 수 없습니다."
+          : "이 세션이 있던 컴퓨터의 연결이 지워졌습니다. 그 컴퓨터를 다시 연결하면 이어서 열 수 있습니다.");
         const extra = await nodeOfflineNote(nodeId).catch(() => null);
         throw new HttpError(409, "그 세션이 있던 컴퓨터(노드)가 지금 연결돼 있지 않아 복원할 수 없습니다. 노드가 켜지면 다시 시도하세요."
           + (extra ? `\n\n${extra}` : ""));

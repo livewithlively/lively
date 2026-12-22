@@ -129,7 +129,10 @@ func run() {
 
 	qemu := exec.Command(filepath.Join(spec.Root, filepath.FromSlash(spec.Qemu), "qemu-system-x86_64.exe"), spec.args()...)
 	qemu.Dir = spec.Root
-	qemu.Env = []string{"SystemRoot=" + os.Getenv("SystemRoot"), "TEMP=" + os.Getenv("TEMP"), "TMP=" + os.Getenv("TMP")}
+	//  앱의 환경을 그대로 넘기지 않는다. SystemDrive 가 없으면 Windows 가 «%SystemDrive%» 라는 이름의 폴더를 만든다.
+	for _, k := range []string{"SystemRoot", "SystemDrive", "ProgramData", "TEMP", "TMP"} {
+		qemu.Env = append(qemu.Env, k+"="+os.Getenv(k))
+	}
 	qemu.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: windows.CREATE_NO_WINDOW | windows.BELOW_NORMAL_PRIORITY_CLASS}
 	tail := &lastLines{}
 	qemu.Stderr = tail
