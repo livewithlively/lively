@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { Capability, CapabilityCtx } from "./types.js";
 import type { LivelyUser } from "../context.js";
-import { resourceOwner } from "./session-resources.js";
+import { resourceSeat } from "./session-resources.js";
 import { requestTransfer } from "../agent-runtime/transfer-control.js";
 import { HttpError } from "../http/rest-util.js";
 import type { MoveRequest } from "../agent-runtime/turn-transfer.js";
@@ -28,10 +28,8 @@ export const sessionMoveCapabilities: Capability[]=[{
   description:"기기나 사양이 꼭 필요하고 현재 자원 조절·도구 중계로 해결할 수 없을 때만 턴 이후 이동을 요청한다. reserved 응답을 받으면 남은 일을 반복하지 말고 턴을 마친다. unsupported·unavailable은 예약되지 않은 상태다. 직접 세션을 종료하지 않는다.",
   input,expose:{mcp:true,rest:false},
   handler:async(i:Input,user:LivelyUser,ctx?:CapabilityCtx)=>{
-    // 장부의 소유자 또는 실행 토큰과 열린 작업을 확인한다. 노드는 자원 조절 중계가 없어도 출발할 수 있다.
-    const central=await resourceOwner(user,ctx);
-    const sid=central??ctx?.session;
-    if (!sid) throw new HttpError(403,"실행을 확인할 수 없습니다.");
-    return requestTransfer(sid,user.run?.run,user.userId||user.email,moveRequest(i),user.run?.execution);
+    // 장부의 소유자 또는 실행 토큰과 열린 작업을 확인한다.
+    const {session}=await resourceSeat(user,ctx);
+    return requestTransfer(session,user.run?.run,user.userId||user.email,moveRequest(i),user.run?.execution);
   },
 }];

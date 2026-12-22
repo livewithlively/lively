@@ -27,6 +27,7 @@ import { sessWork } from './v2/sess-merge.js';
 import { taskMarkOf, machineOpenedWhy } from './lib/liv-work.js';   // #5579 — AI · 예약 작업이 연 세션의 «열린 까닭» 한 문장
 import { remoteNodeOf } from './lib/node-coord.js';
 import { computerLabel } from './lib/node-platform.js';   // 돌아가는 컴퓨터는 id 가 아니라 컴퓨터 이름으로   // #4904 — 노드 좌표가 «정말 다른 컴퓨터» 인가(세션 호스트는 아니다)
+import { specChoices, specOutcome, usageText, type SpecReport } from './lib/session-spec.js';   // #6705 — «CPU와 메모리» 줄
 import { openNodePick, pickRunNode } from './v2/node-pick.js';   // #6024 AI 전환 때 «어느 컴퓨터에서 열까요»
 import { canChangePlace, moveInProgress, placeDone, placeElsewhere, placeId, placeLine, placeNote, placeRows, takeoverDue, type PlaceMove, type SessionPlace } from './v2/session-place.js';   // #6706 세션이 도는 컴퓨터
 import { latchAfterRow, stoppedCanRevive } from './lib/stop-latch.js';   // #5620 — 멈춘 세션에 친 첫 말이 묻히지 않게
@@ -1917,6 +1918,40 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
         el('div', { class: 'v2set-t' }, el('span', { class: 'n', text: label })),
         el('span', { class: 'v2set-v', text: value, title: value }), act);
 
+    //  #6705 — 이 세션의 CPU와 메모리. 창을 열 때 한 번 묻고, 답이 온 뒤에 줄을 채운다. 못 물으면 줄을 걷는다(모르는 값을 보이지 않는다).
+    const specRow = (): HTMLElement => {
+      const value = el('span', { class: 'v2set-v', text: '확인 중' });
+      const box = el('div', { class: 'v2set-row' }, el('div', { class: 'v2set-t' }, el('span', { class: 'n', text: 'CPU와 메모리' })), value);
+      const url = `/api/ui/terminal/sessions/${encodeURIComponent(target.id)}/resources`;
+      const paint = (r: SpecReport): void => {
+        const { choices, current } = specChoices(r);
+        if (r.enforced === false) { value.textContent = usageText(r) || '상한 없음'; return; }
+        if (!choices.length) { box.remove(); return; }
+        value.textContent = usageText(r);
+        const sel = el('select', { class: 'v2set-sel', 'aria-label': 'CPU와 메모리 사양' }, ...choices.map((c) => el('option', { value: c.key }, c.label))) as HTMLSelectElement;
+        sel.value = current;
+        sel.addEventListener('change', async () => {
+          const pick = choices.find((c) => c.key === sel.value);
+          if (!pick || pick.key === current) return;
+          sel.disabled = true;
+          try {
+            const next = await api(url, { method: 'POST', body: JSON.stringify(pick.need ? { action: 'resize', version: r.version, ...pick.need } : { action: 'release', version: r.version }) }) as SpecReport;
+            const said = specOutcome(next); toast(said.text, !said.ok);
+          } catch (e) { toast((e as Error)?.message || '사양을 바꾸지 못했습니다.', true); }
+          //  화면의 값은 요청이 아니라 다시 물은 실제 값이다.
+          void load();
+        });
+        box.querySelector('select')?.remove();
+        box.append(sel);
+      };
+      const load = async (): Promise<void> => {
+        try { const r = await api(url) as SpecReport; if (r.status === 'unavailable' || r.status === 'unsupported') box.remove(); else paint(r); }
+        catch { box.remove(); }
+      };
+      void load();
+      return box;
+    };
+
     type Sub = { key: string; label: string; kids: (HTMLElement | null)[] };
     const secs: Array<{ key: string; label: string; icon: string[]; kids: (HTMLElement | null)[]; subs?: Sub[]; danger?: boolean }> = [];
     //  #6706 — 컴퓨터를 바꿀 수 있는 세션이면 «사용하는 컴퓨터» 줄에 [바꾸기] 가 선다. 물어봐야 아는 일이라 창이 떠 있는 동안 답에 맞춘다.
@@ -1938,6 +1973,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
       //  이 세션이 도는 컴퓨터 — 이 사실을 말하는 유일한 자리다(머리줄엔 싣지 않는다 · #5577). 그래서 모든 세션에 선다.
       //   멤버 PC 세션은 그 컴퓨터 이름, 아니면 «중앙 컴퓨터»(web/v2/run-prefs.ts 의 실행 위치 이름 그대로).
       info('사용하는 컴퓨터', computerLabel(target.node, (target.raw?.node as { name?: string } | null | undefined)?.name), placeBtn),
+      isBox() && target.owned && target.live && target.alive ? specRow() : null,
       //  #5579 — 세션 안의 AI(위탁)나 예약 작업이 연 세션에만 선다. 무엇을 맡겼는지는 서버가 주인에게만 싣는다(task-origin.ts).
       ((mk) => (mk ? el('div', { class: 'v2set-row' },
         el('div', { class: 'v2set-t' }, el('span', { class: 'n', text: '열린 까닭' }), el('span', { class: 'm', text: mk }))) : null))(

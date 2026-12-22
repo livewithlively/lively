@@ -19,8 +19,8 @@
 #      ⚠ 여기만 «0 = 스왑 없음» 이다(위 둘의 «0 = 무제한» 과 뜻이 다르다). 생략하면 종전 그대로(스왑 무제한 — 사람 세션).
 #      MemoryMax 만 걸면 넘친 만큼 스왑으로 빠져 상한이 RAM 에만 걸린다(실측 2026-10-29 Ubuntu 24.04 · 스왑 8G: 상한 512MiB 작업이 스왑 1,696MiB).
 #   · <oomPolicy>(선택 · #5082 · <memSwapMax> 뒤에만) = OOMPolicy — "stop"(systemd 기본: 한 프로세스가 OOM-kill 되면 scope 전체를 멈춘다) 또는
-#      "continue"(그 프로세스만 끊기고 나머지는 산다). 앱 AI 작업 판은 continue 다 — 도구 하나가 상한을 넘어도 하네스가 살아 그 실패를 받는다
-#      (매니지드 작업 컨테이너와 같다. 실측 2026-10-29 systemd 255: stop 이면 넘친 python 과 함께 셸 · 하네스까지 끊겨 작업이 «응답 없음» 으로 끝났다).
+#      "continue"(그 프로세스만 끊기고 나머지는 산다). 생략하면 continue 다(#6705) — 도구 하나가 상한을 넘어도 하네스가 살아 그 실패를 받고,
+#      메모리를 늘려 다시 할 수 있다(매니지드 세션과 같다. 실측 2026-10-29 systemd 255 · 2026-12-22: stop 이면 넘친 프로세스와 함께 셸 · 하네스까지 끊긴다).
 #      scope 의 OOMPolicy 는 systemd 253 부터 받는다 — 그보다 낮으면 걸지 않는다(종전 그대로 · systemd-run 이 모르는 속성으로 실패하지 않게).
 #   ⓘ 아래 caps 줄은 게이트웨이가 이 파일을 읽어 «이 래퍼가 무엇을 받나» 를 아는 표지다(agent-jobs/launch-host.ts cgspawnCheck) — 지우지 않는다.
 # lively-cgspawn-caps: swap-max oom-policy
@@ -97,6 +97,8 @@ mem_ok "$memhigh" || die "invalid memHigh: ${memhigh}"
 mem_ok "$memmax"  || die "invalid memMax: ${memmax}"
 [ -z "$memswap" ] || mem_ok "$memswap" || die "invalid memSwapMax: ${memswap}"
 [ -z "$oompolicy" ] || [[ "$oompolicy" =~ ^(stop|continue)$ ]] || die "invalid oomPolicy: ${oompolicy}"
+
+[ -n "$oompolicy" ] || oompolicy=continue
 
 # ── '--' 뒤 명령의 첫 토큰은 반드시 box-spawn(고정 경로). 임의 바이너리 실행 봉쇄. ──
 BOX_SPAWN="${LIVELY_BOX_SPAWN:-/opt/lively/libexec/box-spawn}"

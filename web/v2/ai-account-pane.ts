@@ -283,6 +283,15 @@ export function mountAiAccountPane(host: HTMLElement, o: { tab?: AiAccountTab } 
   const savePref = (patch: Record<string, unknown>, said: string, focus: string): void => {
     void api('/api/ui/me/headless/prefs', { method: 'POST', body: JSON.stringify(patch) }).then(() => { if (said) toast(said); return reload(focus); }, (e) => { toast(errText(e), true); draw(focus); });
   };
+  function canPromote(w: WorkAccounts, key: PaneAi): boolean {
+    const u = w.mine.ai[key];
+    return !!shared && w.is_admin && !u.via_login && (u.state === 'ok' || u.state === 'limit') && !shared.items.some((x) => x.mine && x.source === key);
+  }
+  function promote(key: PaneAi, id: string, focus: string): void {
+    ask(id, focus, `내 ${AI_BRAND[key]} 구독을 팀용으로 승격할까요?`,
+      '공용 구독을 쓰는 에이전트가 팀원 요청과 자동 실행 업무에 내 구독 한도를 씁니다. 개인 연결은 유지됩니다. 제공사가 이 계정의 팀 사용을 허용했는지 확인하세요.',
+      '팀 사용 권한을 확인하고 승격', () => sharedPost('/link', { source: key, confirm: true }), false);
+  }
   function mineSection(w: WorkAccounts): HTMLElement {
     const m = w.mine;
     const connected = PANE_AIS.filter((k) => m.ai[k].state !== 'none');
@@ -295,6 +304,7 @@ export function mountAiAccountPane(host: HTMLElement, o: { tab?: AiAccountTab } 
       if (u.state === 'none' || u.via_login) return row(key, name, null, st, [btn('연결', login, !connected.length && i === 0 && !open ? 'btn-primary' : 'btn-ghost', focus)], id);
       const items: Item[] = [];
       if (key !== m.default) items.push(['기본으로 쓰기', () => savePref({ default: key }, `${name}를 기본으로 씁니다.`, focus)]);
+      if (canPromote(w, key)) items.push(['팀용으로 승격', () => promote(key, id, focus)]);
       if (u.state === 'ok') items.push(['계정 바꾸기', login]);
       items.push(['연결 끊기', () => {
         const last = connected.every((k) => k === key);
@@ -359,7 +369,7 @@ export function mountAiAccountPane(host: HTMLElement, o: { tab?: AiAccountTab } 
     name.onkeydown = (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); save.click(); } };
     openAs(id, el('div', { class: 'v2ac-sub' }, el('div', { class: 'v2ac-fl' }, name, save, cancel(focus))));
   }
-  function sharedSection(s: SharedAccounts | null): HTMLElement | null {
+  function sharedSection(s: SharedAccounts | null, w: WorkAccounts): HTMLElement | null {
     if (sharedErr) return el('section', { class: 'v2ac-sec' }, el('h4', { text: '공용 구독' }), errorNote(sharedErr, '공용 구독을 불러오지 못했습니다'));
     if (!s) return null;
     const using = sharedInUse(s), move = (i: number, by: -1 | 1, focus: string): void => { void sharedPost('/order', { ids: movedIds(s.items, i, by) }).then(() => reload(focus), (e) => { toast(errText(e), true); void reload(focus); }); };
@@ -370,6 +380,11 @@ export function mountAiAccountPane(host: HTMLElement, o: { tab?: AiAccountTab } 
       if (i > 0) items.push(['순서 올리기', () => move(i, -1, focus)]);
       if (i < s.items.length - 1) items.push(['순서 내리기', () => move(i, 1, focus)]);
       items.push(['이름 바꾸기', () => sharedRename(x, i)]);
+      if (x.source) {
+        items.push(['팀용 해제', () => ask(id, focus, `${name}의 팀 사용을 해제할까요?`, '이 구독으로 실행 중인 팀 업무가 멈춥니다. 개인 연결은 유지됩니다.', '팀용 해제', () => sharedPost('/remove', { id: x.id })), 'red']);
+        const linked = x.state === 'expired' ? status('bad', '팀용 해제 후 다시 승격하세요') : st;
+        return row(x.source, name, el('span', { class: 'v2ac-ml', text: `${i + 1}순위 · ${AI_BRAND[x.source]}` }), linked, [manage(id, name, items)], id);
+      }
       if (x.state !== 'expired') items.push(['계정 바꾸기', login]);
       items.push(['연결 끊기', () => ask(id, focus, `${name} 연결을 끊을까요?`, s.agents.length ? '이 구독으로 하던 일이 멈춥니다.' : '', '연결 끊기', () => sharedPost('/remove', { id: x.id })), 'red']);
       return row('claude', name, el('span', { class: 'v2ac-ml', text: `${i + 1}순위` }), st, [x.state === 'expired' ? btn('다시 연결', login) : null, manage(id, name, items)], id);
@@ -382,12 +397,15 @@ export function mountAiAccountPane(host: HTMLElement, o: { tab?: AiAccountTab } 
         .then(() => { toast(`${b.name}의 실행 계정을 공용 구독으로 바꿨습니다.`); return reload(box); }, (e) => { toast(errText(e), true); return reload('s:use'); });
     }, 'btn-ghost', 's:use') : null;
     const said = !s.items.length ? '연결된 구독 없음' : s.agents.length ? `쓰는 에이전트: ${s.agents.map((a) => a.name).join(' · ')}` : '쓰는 에이전트 없음';
-    const foot = el('li', {}, el('div', { class: 'v2ac-ft' }, el('b', { text: said }), ...(on ? [] : [use, btn(s.items.length ? '구독 추가' : '구독 연결', () => sharedLogin(newSharedId(), box, box, true), 'btn-ghost', box)])), on ? open!.node : null);
-    return el('section', { class: 'v2ac-sec' }, el('h4', { text: '공용 구독' }), el('div', { class: 'v2ac-bx' }, el('ul', {}, ...rows, foot)), el('p', { class: 'v2ac-note', text: SHARED_CAUTION }));
+    const buttons = PANE_AIS.filter((key) => canPromote(w, key)).map((key) =>
+      btn(`내 ${AI_BRAND[key]} 승격`, () => promote(key, box, 'promote:' + key), 'btn-ghost', 'promote:' + key));
+    const foot = el('li', {}, el('div', { class: 'v2ac-ft' }, el('b', { text: said }), ...(on ? [] : [use, btn(s.items.length ? '구독 추가' : '구독 연결', () => sharedLogin(newSharedId(), box, box, true), 'btn-ghost', box)])),
+      on ? open!.node : buttons.length ? el('div', { class: 'v2ac-ft' }, ...buttons) : null);
+    return el('section', { class: 'v2ac-sec' }, el('h4', { text: '공용 구독' }), el('div', { class: 'v2ac-bx' }, el('ul', {}, ...rows, foot)), el('p', { class: 'v2ac-note', text: '자동 실행 업무에서 연결한 내 Claude와 ChatGPT를 팀용으로 승격할 수 있습니다. 새로 로그인하는 구독 연결은 Claude만 지원합니다. ' + SHARED_CAUTION }));
   }
   function workView(): HTMLElement {
     if (workErr || !work) return errorNote(workErr, 'AI 계정을 불러오지 못했습니다');
-    return el('div', {}, teamSection(work), sharedSection(shared), mineSection(work));
+    return el('div', {}, teamSection(work), sharedSection(shared, work), mineSection(work));
   }
 
   // ── 그리기 ────────────────────────────────────────────────────────────────

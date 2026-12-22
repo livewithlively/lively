@@ -170,6 +170,14 @@ export async function requestRespec(session:string,run:string|undefined,owner:st
   return "plan" in r ? {status:r.status,plan:r.plan,appliesAt:"next-turn",expiresAt:r.expiresAt} : r;
 }
 
+/** 이 사양을 받을 수 있는 다른 자리(#6705). 에이전트가 스스로 옮길 수 있는 곳만 준다. */
+export async function placesFor(session:string,owner:string,need:{cpus?:number;memMb?:number}) {
+  const h=backend(currentWorkspaceId()), a=h && await h.resolve(session);
+  if (!h || !a || a.identity!==owner) return [];
+  return (await h.seats(a)).filter(c=>!unfit(a,{reason:"capacity",remaining:"capacity",tools:[],...need},c))
+    .map(c=>({place:c.place,cpus:c.availableCpus,memMb:c.maxMb??c.availableMb}));
+}
+
 /** 아직 원본에서 도는 동안만 그만둘 수 있다. 실행권을 거둔 뒤에는 끝까지 옮긴다. */
 export async function cancelTransfer(session:string,owner:string):Promise<"cancelled"|"too-late"|"none"> {
   const h=backend(currentWorkspaceId()), a=h && await h.resolve(session);

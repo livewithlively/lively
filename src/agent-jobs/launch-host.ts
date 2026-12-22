@@ -246,7 +246,8 @@ export function jobMemoryLimit(memoryMaxMb: number): CgroupLimit | undefined {
  */
 export const CGSPAWN_JOB_CAPS_RE = /^# lively-cgspawn-caps:(?=.*\bswap-max\b)(?=.*\boom-policy\b)/m;
 
-async function jobPolicy(): Promise<{ memory_max_mb: number }> {
+/** 이 워크스페이스의 작업 정책. */
+export async function jobPolicy(): Promise<{ memory_max_mb: number }> {
   const pol = await import("../org/policies/agent-job-policy.js");
   const store = await import("./store.js");
   return pol.effectiveAgentJobPolicy(async () => pol.resolveAgentJobPolicy(await store.agentJobPolicyRow()));

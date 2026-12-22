@@ -12,7 +12,8 @@ import { getOpt } from "../terminal/tmux-exec.js";
 import { portableTransferBackend } from "./portable-transfer.js";
 import { grantLease, lastConfirmed, leaseOf, noteLease, renewLeases, type LeaseRow } from "./execution-lease.js";
 import { LEASE_GRACE_MS, LEASE_MS } from "./lease-terms.js";
-import { bindTransferBackend, takeOver, takeOverOverdue, transferAtBoundary, type TransferBackend } from "./transfer-control.js";
+import { bindResourceHandoff } from "../capabilities/session-resources.js";
+import { bindTransferBackend, placesFor, takeOver, takeOverOverdue, transferAtBoundary, type TransferBackend } from "./transfer-control.js";
 import { askedSessionEffect, attemptCanWrite, beginSessionEffect, closeTurnEffects, endSessionEffect, type EffectAnswer } from "./turn-transfer-store.js";
 import type { Attempt } from "./turn-transfer.js";
 
@@ -29,6 +30,11 @@ export function bindExecution():void {
     placeName:async p=>p.kind==="central" ? "중앙 컴퓨터" : (await getNode(p.id).catch(()=>null))?.name || p.id};
   bindTransferBackend(()=>backend);
   onNodeLease(answerLeases);
+  bindResourceHandoff({
+    // 새 사양으로 다시 여는 것은 실행기가 그 사양의 자리를 잡아 줄 때 연다(#6705 자리 예약).
+    respec:async()=>({status:"unsupported"}),
+    places:(seat,user,need)=>placesFor(seat.session,user.userId||user.email||"",need),
+  });
 }
 
 /** 옮기는 사이인가, 임대를 가지고 도는 노드가 있나. 둘 다 아니면(중앙, 이 기능 전에 뜬 노드 세션) null이다. */

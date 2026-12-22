@@ -10,6 +10,7 @@
 import { itemsPool, withTx } from "../../db/client.js";
 import { logger } from "../../log.js";
 import { getMember } from "../../org/store/members.js";
+import { isSlackTransport } from "../../org/bridge/plan.js";
 import { effectiveScopes } from "../../auth/permissions.js";
 import { currentWorkspaceId } from "../../agent-runtime/ports.js";
 import { ASK_DETAIL_MAX, type ActorRef, type ApprovalAsk, type ApprovalChoice, type Audience, type AuthorizeInput, type AuthorizeResult, type DecideResult } from "../../agent-runtime/contract.js";
@@ -216,7 +217,7 @@ async function placeName(bridge: string, channel: string): Promise<string> {
   try {
     const [{ getBridge }, { readSecretOf }, { slackCall, slackOk, liveSlackApi }] = await Promise.all([import("../../org/bridge/store.js"), import("../../org/bridge/manager.js"), import("../../org/bridge/slack/api.js")]);
     const row = await getBridge(bridge);
-    const token = row?.transport === "slack_socket" && row.bot_token_ref ? await readSecretOf(row.bot_token_ref) : null;
+    const token = row && isSlackTransport(row.transport) && row.bot_token_ref ? await readSecretOf(row.bot_token_ref) : null;
     if (token) {
       const res = await slackCall(token, "conversations.info", { channel }, { json: false }, { ...liveSlackApi(), timeoutMs: 2500 });
       const c = res.body?.channel as { name?: unknown; is_private?: unknown; is_channel?: unknown } | undefined;

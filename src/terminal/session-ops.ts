@@ -31,6 +31,7 @@ import { writeSessionTokens, removeSessionTokens } from "./session-token-file.js
 import { sessionGoneOnNode } from "./tmux-exec.js";   // #4917 — 노드의 gone 답
 import { onNode } from "../exec-topology.js";
 import type { LivelyUser } from "../context.js";
+import type { ResourceRequest } from "./local-resources.js";
 
 /**
  * 세션 호스트가 실행하는 op 의 **닫힌 목록**. 노드 프로토콜의 `NODE_OPS` 는 이 집합에 노드 전용
@@ -38,7 +39,7 @@ import type { LivelyUser } from "../context.js";
  */
 export const SESSION_OPS = [
   "list", "create", "createAppSession", "kill", "edit", "gone", "label",
-  "sendKeys", "setProject", "injectFirstPrompt", "markActive", "markSeen", "outboxStep", "sessionTokens", "forkSession", "forkStage",
+  "sendKeys", "setProject", "injectFirstPrompt", "markActive", "markSeen", "outboxStep", "sessionTokens", "forkSession", "forkStage", "resources",
 ] as const;
 
 export type SessionOp = (typeof SESSION_OPS)[number];
@@ -162,6 +163,11 @@ export async function runSessionOp(op: SessionOp, args: Record<string, unknown>)
     }
 
     //  #4917 — 노드는 «tmux 서버가 없다» 를 끝남 확답으로 낸다(sessionGoneOnNode 머리말). 게이트웨이·세션 호스트는 종전 그대로.
+    //  #6705 — 그 세션의 자원. 누가 바꿀 수 있는지는 게이트웨이가 판정했다. 여기는 이 컴퓨터의 실행기에 전하거나 직접 잰다.
+    case "resources": {
+      const { localSessionResources } = await import("./local-resources.js");
+      return localSessionResources(String(args.id ?? ""), args.request as ResourceRequest);
+    }
     case "gone": return onNode() ? sessionGoneOnNode(String(args.id)) : sessionGone(String(args.id));
     case "label": return getSessionLabel(String(args.id));
 
