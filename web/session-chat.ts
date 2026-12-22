@@ -1920,8 +1920,8 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
 
     //  #6705 — 이 세션의 CPU와 메모리. 창을 열 때 한 번 묻고, 답이 온 뒤에 줄을 채운다. 못 물으면 줄을 걷는다(모르는 값을 보이지 않는다).
     const specRow = (): HTMLElement => {
-      const value = el('span', { class: 'v2set-v', text: '확인 중' }), head = el('div', { class: 'v2set-t' }, el('span', { class: 'n', text: 'CPU와 메모리' }));
-      const box = el('div', { class: 'v2set-row' }, head, value);
+      const value = el('span', { class: 'v2set-v', text: '확인 중' });
+      const box = el('div', { class: 'v2set-row' }, el('div', { class: 'v2set-t' }, el('span', { class: 'n', text: 'CPU와 메모리' })), value);
       const url = `/api/ui/terminal/sessions/${encodeURIComponent(target.id)}/resources`;
       const paint = (r: SpecReport): void => {
         const { choices, current } = specChoices(r);
@@ -1929,8 +1929,6 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
         if (!choices.length) { box.remove(); return; }
         value.textContent = usageText(r);
         const killed = killedText(r, Date.now());
-        head.querySelector('.m')?.remove();
-        if (killed) head.append(el('span', { class: 'm', text: killed }));
         const sel = el('select', { class: 'v2set-sel', 'aria-label': 'CPU와 메모리 사양' }, ...choices.map((c) => el('option', { value: c.key }, c.label))) as HTMLSelectElement;
         sel.value = current;
         sel.addEventListener('change', async () => {
@@ -1944,8 +1942,8 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
           //  화면의 값은 요청이 아니라 다시 물은 실제 값이다.
           void load();
         });
-        box.querySelector('select')?.remove();
-        box.append(sel);
+        box.querySelectorAll('select, .v2set-below').forEach((x) => x.remove());
+        box.append(sel, ...(killed ? [el('div', { class: 'v2set-below', text: killed })] : []));
       };
       const load = async (): Promise<void> => {
         try { const r = await api(url) as SpecReport; if (r.status === 'unavailable' || r.status === 'unsupported') box.remove(); else paint(r); }

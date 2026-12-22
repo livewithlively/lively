@@ -1341,6 +1341,59 @@ t("윈도우 코덱스 전체 화면에서 도구 프로세스가 바뀌어도 �
   ]);
 });
 
+// #6739 — 2026-12-22 신고: 윈도우에서 연결이 지연되거나 끊길 때마다 휠이 방향키로 입력된다.
+function claudePane(h: Harness, opts: { harness?: string; cmd?: string; any?: number; tracking?: string; shellLaunch?: number; codexLaunch?: number } = {}): string[] {
+  const { harness = "claude", cmd = "powershell", any = 1, tracking = "any", shellLaunch = 0, codexLaunch = 0 } = opts;
+  h.mod.__injectRefsForTest({ termMeta: { harness, termUi: {} } });
+  h.term.buffer.active.type = "alternate";
+  h.term.modes.mouseTrackingMode = tracking;
+  const writes: string[] = [];
+  h.term.write = (s: string) => { writes.push(s); };
+  h.mod.applyPaneState(h.mod.parsePaneState(
+    `__LTSTATE__ mux=psmux alt=1 any=${any} btn=0 std=0 sgr=${any} cx=0 cy=0 codex_launch=${codexLaunch} shell_launch=${shellLaunch} cmd=${cmd}`));
+  return writes;
+}
+const swipeDown = (h: Harness): void => {
+  h.term.element._fire("touchstart", { touches: [{ clientX: 10, clientY: 60 }], timeStamp: 0 });
+  h.term.element._fire("touchmove", { touches: [{ clientX: 10, clientY: 90 }], timeStamp: 30, preventDefault() {} });
+  h.term.element._fire("touchcancel");
+};
+
+t("윈도우 클로드가 도구를 실행하는 동안 다시 연결돼도 마우스 추적을 끄지 않는다", async () => {
+  const h = await makeCtx();
+  assert.ok(!claudePane(h).some((s) => /\?100[0236]l/.test(s)), "살아있는 앱의 마우스를 끄면 휠이 방향키가 된다");
+  assert.ok(!h.sent.some((m) => m.includes('"mr"')), "살아있는 앱의 창에 마우스 해제를 요청하지 않는다");
+  // 관측 장치 확인 — 셸로 시작한 창에서는 같은 자리에서 끄는 것이 보여야 한다(#1302 보호 유지).
+  assert.ok(claudePane(h, { harness: "shell", shellLaunch: 1 }).some((s) => s.includes("\x1b[?1003l")));
+  assert.ok(h.sent.some((m) => m.includes('"mr"')));
+});
+
+t("윈도우 클로드의 마우스 추적을 브라우저가 잃었으면 상태 응답 한 번에 되살린다", async () => {
+  const h = await makeCtx();
+  const w = claudePane(h, { tracking: "none" }).join("");
+  assert.ok(w.includes("\x1b[?1003h") && w.includes("\x1b[?1006h"), `되살리지 않았다: ${JSON.stringify(w)}`);
+});
+
+t("윈도우 클로드의 마우스 상태를 되찾는 동안 휠과 스와이프를 방향키로 보내지 않는다", async () => {
+  const h = await makeCtx();
+  h.mod.setupWheel(); h.mod.setupTouch();
+  claudePane(h, { tracking: "none" });   // 가짜 xterm 은 모드를 스스로 바꾸지 않는다 = 아직 되찾지 못한 순간
+  assert.equal(h.term._wheelHandler({ deltaY: -1, deltaMode: 1 }), false, "true 면 xterm 이 방향키로 바꾼다");
+  const asked = (): number => h.sent.filter((m) => m === '{"t":"st"}').length;
+  const before = asked();
+  swipeDown(h); swipeDown(h);
+  assert.deepEqual(h.inputs(), []);
+  assert.equal(asked() - before, 1, "스와이프도 상태를 한 번 묻는다(안 물으면 되찾을 길이 없다)");
+  claudePane(h, { tracking: "none", any: 0, cmd: "vim" });
+  assert.equal(h.term._wheelHandler({ deltaY: -1, deltaMode: 1 }), true, "앱이 정말 마우스를 끈 화면은 종전대로");
+  swipeDown(h);
+  assert.ok(h.inputs().length > 0 && h.inputs().every((d) => /^(\x1b\[A)+$/.test(d)), "스와이프도 종전대로 방향키 스크롤");
+  claudePane(h, { harness: "shell", tracking: "none", shellLaunch: 1 });
+  assert.equal(h.term._wheelHandler({ deltaY: -1, deltaMode: 1 }), true, "셸로 시작한 창은 종전대로");
+  claudePane(h, { tracking: "none", codexLaunch: 1 });
+  assert.equal(h.term._wheelHandler({ deltaY: -1, deltaMode: 1 }), true, "상태 답이 추적을 되살리지 않는 창에서 기다리면 휠이 영영 안 먹는다");
+});
+
 t("화면 상태가 없을 때와 일반 화면, 다른 전체 화면 앱은 기존 휠 경로를 쓴다", async () => {
   const h = await makeCtx();
   h.mod.setupWheel();

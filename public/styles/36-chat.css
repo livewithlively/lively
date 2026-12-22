@@ -651,6 +651,9 @@ button.sc-title:focus-visible { outline: 2px solid var(--blue); outline-offset: 
 .v2set-t .n { font-size: 13.5px; font-weight: 600; color: var(--ink); }
 .v2set-t .m { font-size: 12.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
 .v2set-row > .btn { flex: none; }
+/* 줄 아래 한 칸을 다 쓰는 설명. 값과 고르는 칸이 넓어 이름 아래 두면 서너 줄로 꺾이는 줄에 쓴다. */
+.v2set-row:has(> .v2set-below) { flex-wrap: wrap; row-gap: 4px; }
+.v2set-below { flex: 0 0 100%; font-size: 12.5px; color: var(--muted); }
 /*  줄 오른쪽의 지금 값(세션 이름 · 프로젝트 · 컴퓨터) — 단추 왼쪽에 한 줄로. 길면 줄임표. */
 .v2set-v { flex: none; max-width: 240px; font-size: 13px; color: var(--ink-sub); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /*  고르는 칸은 한 칸 안에서 폭이 같다(색상 테마 · 커서 모양 · 글꼴 — 제각각이면 줄이 들쭉날쭉해 보인다 · 원준 2026-12-17). */

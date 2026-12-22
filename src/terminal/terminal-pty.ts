@@ -372,6 +372,7 @@ export function captureCmd(n: number): string {
 //  셸은 마우스 트래킹을 켜는 일이 없다 → foreground 가 셸이면 그 flag 는 죽은 앱의 잔재다(클라가 이걸로 게이팅).
 //  ⚠ cmd 는 반드시 **마지막** 토큰: 프로세스명에 공백이 있어도 앞 항목 파싱을 깨지 않는다.
 export const STATE_MARKER = "__LTSTATE__";
+const SHELL_EXE = String.raw`(?:powershell|pwsh|cmd|wsl|bash|zsh|sh|fish|dash|ksh|tcsh|csh|ash)(?:\.exe)?`;   // 클라 isShellCmd 와 같은 목록 + wsl
 // mux= 는 **우리가 아는 사실**을 그대로 실어 보내는 리터럴이다(멀티플렉서가 그대로 되돌려준다).
 //  왜 필요한가(실측 #1541): psmux 는 alt-screen 팬에 `capture-pane` 을 걸면 **제어 스트림 전체가 멈춘다**
 //  (`%begin` 만 오고 `%end` 도, 그 뒤 어떤 `%output` 도 오지 않는다 — 실측 9초 무응답). 그러면 화면 복원은
@@ -383,7 +384,12 @@ export function stateCmd(psmux = false): string {
   const codexLaunch = psmux
     ? String.raw` codex_launch=#{m/ri:^(?:\x22(?:[^\x22]*[\\/])?codex(?:\.exe)?\x22|(?:[^\s\x22]*[\\/])?codex(?:\.exe)?)(?:\s|$),#{pane_start_command}}`
     : "";
-  return `display-message -p '${STATE_MARKER} mux=${psmux ? "psmux" : "tmux"} alt=#{alternate_on} any=#{mouse_any_flag} btn=#{mouse_button_flag} std=#{mouse_standard_flag} sgr=#{mouse_sgr_flag} cx=#{cursor_x} cy=#{cursor_y}${codexLaunch} cmd=#{pane_current_command}'`;
+  // #6739 — 같은 이유로 클로드도 도구를 실행하는 동안 현재 명령이 powershell 로 보고된다(psmux 3.4.0 실측).
+  // 셸이 시작한 창(1)인지 앱이 직접 시작한 창(0)인지 알려야 클라가 «앱이 죽고 셸만 남았다» 와 가른다. 시작 명령이 비면 기본 셸이다. 한 문자열로 띄운 명령은 psmux 가 따옴표로 한 겹 더 싼다.
+  const shellLaunch = psmux
+    ? String.raw` shell_launch=#{m/ri:^\s*$|^\x22+(?:[^\x22]*[\\/])?${SHELL_EXE}(?:[\s\x22]|$)|^(?:[^\s\x22]*[\\/])?${SHELL_EXE}(?:\s|$),#{pane_start_command}}`
+    : "";
+  return `display-message -p '${STATE_MARKER} mux=${psmux ? "psmux" : "tmux"} alt=#{alternate_on} any=#{mouse_any_flag} btn=#{mouse_button_flag} std=#{mouse_standard_flag} sgr=#{mouse_sgr_flag} cx=#{cursor_x} cy=#{cursor_y}${codexLaunch}${shellLaunch} cmd=#{pane_current_command}'`;
 }
 // stale 마우스모드 복구 — tmux 가 아는 pane 상태 자체를 고친다(클라 게이팅은 이 클라의 garbage 만 막을 뿐,
 //  tmux 의 잘못된 진실은 그대로라 다른 클라·실 터미널 attach 는 계속 flood 를 받는다).

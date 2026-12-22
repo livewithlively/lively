@@ -1,6 +1,9 @@
 // #6704. 세션 행을 읽는 길. 대화를 시작하기 전의 세션과 대화 번호가 노드 표에만 남은 세션은 다른 길을 지난다. 실제 표로 본다.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { itemsPool } from "../../dist/db/client.js";
 import { boxRow } from "../../dist/agent-runtime/box-live.js";
 import { leaving, restoreGate } from "../../dist/agent-runtime/execution-watch.js";
@@ -9,6 +12,8 @@ import { purgeSessionLog } from "../../dist/v6/session-log-store.js";
 import { setNodeSessionMap } from "../../dist/sessions/session-state.js";
 
 if (!process.env.ITEMS_DATABASE_URL) throw Error("ITEMS_DATABASE_URL 필요");
+// 이 컴퓨터에 남은 tmux 서버와 소켓을 보지 않는다. 다른 것이 있으면 «끝났는지 모른다»가 답이 된다.
+delete process.env.TMUX; process.env.TMUX_TMPDIR=mkdtempSync(join(tmpdir(),"box-live-"));
 const id="box-live-"+randomUUID().slice(0,8), conv=randomUUID();
 try {
   await itemsPool.query(`INSERT INTO org_session_state(id,owner,harness,label,dir,root_key,subpath) VALUES($1,'kim','claude','시험','/w','shared','project/1')`,[id]);
@@ -33,7 +38,7 @@ try {
   const add=async(run,days)=>Number((await itemsPool.query(`INSERT INTO org_execution_files(run_ref,attempt,digest,manifest,created_at) VALUES ($1,'a','d','{}',now()-make_interval(days=>$2)) RETURNING id`,[run,days])).rows[0].id);
   const left=async()=>(await itemsPool.query("SELECT run_ref,id FROM org_execution_files WHERE run_ref LIKE $1 ORDER BY id",[id+"%"])).rows.map(r=>Number(r.id));
   const [live,old,base,recent]=[await add(id,30),await add(id+"-gone",30),await add(id+"-gone",30),await add(id+"-gone",3)];
-  await itemsPool.query("UPDATE org_execution_files SET folder=$1,seen=jsonb_build_object('central',id) WHERE id=$2",["project/"+id,base]);
+  await itemsPool.query("UPDATE org_execution_files SET folder=$1,root='central',said=jsonb_build_object('seen',jsonb_build_object('',jsonb_build_object('central',id)),'open','[]'::jsonb) WHERE id=$2",["project/"+id,base]);
   await filesPlaced({folder:"project/"+id,place:"central",files:base}); await forgetOldFiles(); assert.deepEqual(await left(),[live,base,recent],"도는 세션, 폴더의 기준, 최근 것은 남는다"); assert.ok(old);
   console.log("ok 끝난 지 오래된 세션의 파일 판만 지운다");
   await purgeSessionLog("pc-1",conv,"kim"); assert.deepEqual(await left(),[base,recent],"대화를 완전히 지우면 곁 파일의 사본도 지운다");
@@ -45,6 +50,6 @@ try {
 } finally {
   await itemsPool.query("DELETE FROM org_execution_folder WHERE folder=$1",["project/"+id]); await itemsPool.query("DELETE FROM org_execution_files WHERE run_ref LIKE $1",[id+"%"]); await itemsPool.query("DELETE FROM session_purged WHERE session_id=ANY($1)",[[conv,conv+"-2"]]);
   for (const [t,k] of [["org_node_session_map","box_id"],["org_session_conv","box_id"],["org_session_state","id"],["org_execution_transfer","run_ref"]]) await itemsPool.query(`DELETE FROM ${t} WHERE ${k}=$1`,[id]).catch(()=>undefined);
-  await itemsPool.end();
+  await itemsPool.end(); rmSync(process.env.TMUX_TMPDIR,{recursive:true,force:true});
 }
 process.exit(0);
