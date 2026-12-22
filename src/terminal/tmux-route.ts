@@ -152,7 +152,7 @@ export const TMUX_NO_SERVER: TmuxOutcome = { code: 1, stdout: "", stderr: "no se
 export const TMUX_UNOBSERVED: TmuxOutcome = { code: 1, stdout: "", stderr: "세션 목록을 못 봤다(observed:false) — «세션 0» 이 아니다" };
 
 /** runsc exec 이 «그 컨테이너가 없다/안 돈다» 로 실패한 문구 — 브로커 `RUNSC_EXEC_GONE_RE` 와 같다. exec 의 stderr 에 그대로 실려 온다. */
-export const RUNSC_EXEC_GONE_RE = /loading container: file does not exist|container does not exist|cannot exec in a (?:stopped|non-running) container|cannot execute in container .* in state (?:stopped|created|paused)|container .* is not running/i;
+export const RUNSC_EXEC_GONE_RE = /loading container: file does not exist|container does not exist|cannot exec in a (?:stopped|non-running) container|cannot execute in container .* in state (?:stopped|created)|container .* is not running/i;
 
 /** 세션 컨테이너 안 tmux 서버가 **없다** 는 확답 문구(kill-session 뒤·컨테이너 없음) — 병합이 그 세션을 0행으로 접는 근거. 브로커 `TMUX_SERVER_ABSENT_RE` 와 같다. */
 export const TMUX_SERVER_ABSENT_RE = /no server running|error connecting to .+\(No such file or directory\)|Container .+ is not running|No such container/i;

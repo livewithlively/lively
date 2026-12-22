@@ -788,6 +788,8 @@ export interface CreateInput {
   //  실행 모드(readOnly·incognito)는 **직교 축**이니 여기 흡수하지 마라(읽기전용 위탁이 표현 불가해진다).
   kind: SessionKind;
   label: string; rootKey: string; subpath: string; harness: string; flags: Record<string, unknown>; autoApprove: boolean; invites?: unknown; projectId?: number; projectSrc?: "v6" | "org"; loginProfile?: boolean; resume?: string; readOnly?: boolean; incognito?: boolean;
+  /** #6705 · #6706 — 다른 컴퓨터에서 옮겨 오거나 새 사양으로 다시 뜨는 세션의 시도와, 미리 잡아 둔 자리(terminal/local-seats.ts). 게이트웨이의 이동 처리만 싣는다. */
+  seat?: { attempt: string; reservation: string };
   /**
    * #4418 — `label` 의 **원래 출처**. 있던 세션을 잇는 길(복원 · 다른 AI 로 전환)만 싣는다 — 그 길은 저장된 이름을 `label` 로
    *  싣고 오는데, 출처가 없으면 «받아 온 이름 = 사람 것» 으로 읽혀 새 id 로 뜨는 순간 규칙 이름도 사람 이름으로 굳는다.
