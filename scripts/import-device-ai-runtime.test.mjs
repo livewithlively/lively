@@ -171,7 +171,7 @@ async function run() {
   //  #6707 — 도구가 없는 컴퓨터에 격리 실행이 있으면 그것을 먼저 고른다. 보는 사이에 준비가 끝나면 옮겨 가고, 사람이 고른 뒤에는 옮기지 않는다.
   let tools=[{id:'claude',detected:false}];
   window.livelyDesktop={computer:{state:async()=>({tools,node:{id:'pc',connected:true},gatewayUrl:location.origin}),onChange:()=>()=>{}}};
-  const own={id:'pc',name:'W11',online:true,harnesses:[],logins:{}},guest={id:'guest-1',name:'W11 (격리)',online:true,remoteAi:true,harnesses:['claude','codex'],logins:{claude:false,codex:false},guest:{state:'ready',hostNode:'pc'}};
+  const own={id:'pc',name:'W11',online:true,harnesses:[],logins:{}},guest={id:'guest-1',name:'W11 (격리)',online:true,remoteAi:true,harnesses:['claude','codex'],logins:{claude:false,codex:false},hostNode:'pc'};
   const open=async(...rows)=>{devices.splice(0,devices.length,...rows);const l=IMP.mountDeviceAiList(host,selector,{esc:s=>String(s),noneText:'none',alive:()=>true,onRows(){},onEmpty(){}});await l.reload();await sleep(30);return l;};
   const on=()=>active().dataset.device,again=async l=>{await l.reload();await sleep(30);};
   r.guest=[];let l=await open(own,guest);r.guest.push(on(),selector.querySelector('[aria-selected="true"]').textContent.includes('이 컴퓨터 (격리)'),item('claude').querySelector('button').textContent);l.destroy();

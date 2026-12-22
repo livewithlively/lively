@@ -27,7 +27,7 @@ function readRows(raw: any[]): ImportDevice[] {
       harnesses: Array.isArray(n.harnesses) ? n.harnesses.filter((h: unknown): h is string => typeof h === 'string') : null,
       logins: n.logins && typeof n.logins === 'object' ? logins : null,
       ...(typeof n.hardware?.battery === 'boolean' ? { battery: n.hardware.battery } : {}),
-      ...(typeof n.guest?.hostNode === 'string' ? { hostNode: n.guest.hostNode } : {}) }];
+      ...(typeof n.hostNode === 'string' && n.hostNode ? { hostNode: n.hostNode } : {}) }];
   });
 }
 /**

@@ -4,6 +4,7 @@ import { createRequire } from 'node:module';
 const bundle = buildSync({ entryPoints: ['web/lib/import-devices.ts'], bundle: true, platform: 'node', format: 'cjs', write: false }).outputFiles[0].text;
 const mod = { exports: {} }; new Function('module', 'exports', 'require', bundle)(mod, mod.exports, createRequire(import.meta.url));
 const { readImportDevices, visibleImportDevices, deviceLogin, firstImportDevice } = mod.exports;
+const { pcDevicesOf } = await import('../dist/terminal/pc-login.js');
 const pc = (id, more = {}) => ({ id, name: id, online: true, local: false, central: false, harnesses: ['claude'], logins: { claude: false }, ...more });
 assert.deepEqual(readImportDevices(null), []);
 assert.deepEqual(readImportDevices([{id:'@central'}, {}, {id:'a', logins:{claude:'true',codex:true}}])[0].logins, {codex:true});
@@ -22,7 +23,11 @@ assert.equal(deviceLogin(pc('absent',{harnesses:[],logins:{claude:true}}),'claud
 //  #6707 처음 고를 기기 — 이 컴퓨터. 도구가 없고 그 안에 격리 실행이 있으면 그것. 도구가 이미 있거나, 모르거나, 다른 컴퓨터의 격리 실행이면 이 컴퓨터.
 {
   const here = (harnesses) => pc('@this', { local: true, harnesses }), inside = (host, more) => pc('guest-1', { hostNode: host, ...more }), all = (a, b) => [a, b, pc('@central', { central: true })];
-  assert.equal(readImportDevices([{ id: 'g', guest: { state: 'ready', hostNode: 'pc' } }])[0].hostNode, 'pc'); assert.equal('hostNode' in readImportDevices([{ id: 'g', guest: { state: 'ready', hostNode: null } }])[0], false);
+  //  서버가 실제로 보내는 줄을 그대로 읽는다. 화면이 아는 칸을 시험이 지어내면 서버가 싣지 않는 것을 놓친다.
+  const row = (id, more) => ({ id, name: id, owner_member: 'kim', kind: 'member', enabled: true, shared: false, agent_harnesses: [], ...more }), sent = (host, me = 'kim') => JSON.parse(JSON.stringify(pcDevicesOf(me, [row('pc'), row('guest-1', { host_node: host, shared: me !== 'kim' })], [{ id: 'pc', online: true }, { id: 'guest-1', online: true }])));
+  assert.equal(readImportDevices(sent('pc')).find((d) => d.id === 'guest-1').hostNode, 'pc'); assert.equal(readImportDevices(sent('pc')).some((d) => d.id === 'pc' && 'hostNode' in d), false);
+  assert.equal(readImportDevices(sent(null)).some((d) => 'hostNode' in d), false); assert.equal(readImportDevices(sent('pc', 'lee')).some((d) => 'hostNode' in d), false, '남의 컴퓨터를 알려 준다');
+  const real = readImportDevices(sent('pc')); Object.assign(real.find((d) => d.id === 'pc'), { id: '@this', local: true }); assert.equal(firstImportDevice(real, 'pc'), 'guest-1');
   for (const [why, list, node, want] of [['도구가 없다', all(here([]), inside('pc')), 'pc', 'guest-1'], ['셸만 있다', all(here(['shell']), inside('pc')), 'pc', 'guest-1'], ['이미 쓰던 도구가 있다', all(here(['codex']), inside('pc')), 'pc', '@this'],
     ['도구를 모른다', all(here(null), inside('pc')), 'pc', '@this'], ['다른 컴퓨터의 격리 실행', all(here([]), inside('other')), 'pc', '@this'], ['꺼져 있다', all(here([]), inside('pc', { online: false })), 'pc', '@this'],
     ['이 컴퓨터의 노드를 모른다', all(here([]), inside('pc')), undefined, '@this'], ['브라우저', [inside('pc'), pc('@central', { central: true })], undefined, '@central']]) assert.equal(firstImportDevice(list, node), want, why);
