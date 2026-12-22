@@ -48,6 +48,7 @@ import { HOSTING_GROUP, INVITED_GROUP, invitedRowStands } from '../lib/invited-u
 import { appPinnedKeys, applyFavList, bySeen, drawSide as drawSideTree, isAppPinned, sideInvitedUp, loadFavLists, markNav, movePinnedSession, projLandingRoute, projectOrder, reloadSidePrefs, sessText, type SideInstance } from './side.js';
 import { stateText } from './sess-table.js';   // Emil 안 14 — 상태 글자가 바뀐 판에만 이전 글자를 한 겹(곁칸 상태 줄도 같은 부품)
 import { canMoveSess, dotCls, findSessIn, isHostingSess, isInvitedSess, isTrashedSess, mergeSessions, projName, renderHome, renderInbox, renderSession, type HomeDest, type Sess, type V2Data } from './views.js';
+import { renderShareSheet, SHARE_SHEET } from './share-sheet.js';   // #6565 휴대폰 공유 창
 import { sessRowKey } from '../lib/sess-find.js';   // #6123 — 좌측 목록 세션 줄 키를 세션의 정본 id 로 접는다
 import { pickSessFace } from './sess-face.js';   // #2022 — 목록에 없는 세션의 이름·소속 폴백 규칙(순수)
 import { mergeLogRows } from './log-rows.js';     // #2022 후속 — 기록 목록 두 겹(얕은 판 + 깊은 캐시) 합치기(순수)
@@ -598,6 +599,8 @@ export async function bootV2(): Promise<void> {
   if (!root) return;
   //  #6721 셸의 액자(터미널 · 파일 보기)가 사라진 뒤 웹 칸에 글이 안 들어가던 것 — 창 초점 사건을 앱의 다른 코드보다 먼저 받아야 해서 맨 앞에서 건다(팝아웃도).
   if (hasBrowserSurface()) installFrameFocus();
+  //  #6565 휴대폰 공유 창(`?share=1`) — 셸(사이드바 · 탭 · 알림 배너 · 설치 영상)을 세우지 않고 시키는 칸 한 장만 그린다(v2/share-sheet.ts).
+  if (SHARE_SHEET) { renderShareSheet(root); return; }
   // 전환 표식은 설치 영상과 나머지 부팅 경로가 함께 사용한다.
   const wsSwitched = (() => {
     try { const v = sessionStorage.getItem(WS_SWITCH_KEY) === '1'; if (v) sessionStorage.removeItem(WS_SWITCH_KEY); return v; }
