@@ -8,7 +8,7 @@ import { join } from "node:path";
 if (!process.env.ITEMS_DATABASE_URL) throw Error("ITEMS_DATABASE_URL 필요");
 // 이 컴퓨터의 tmux에 묻지 않는다. 설치되지 않았거나 다른 서버가 남아 있으면 «끝났는지 모른다»가 답이 된다. 환경은 불러올 때 읽으므로 먼저 정한다.
 const bin=mkdtempSync(join(tmpdir(),"box-live-")); writeFileSync(join(bin,"tmux"),"#!/bin/sh\necho \"can't find session\" >&2\nexit 1\n",{mode:0o755});
-delete process.env.TMUX; Object.assign(process.env,{PATH:bin+":"+process.env.PATH,TMUX_TMPDIR:bin});
+delete process.env.TMUX; Object.assign(process.env,{TMUX_BIN:join(bin,"tmux"),TMUX_TMPDIR:bin});
 const { itemsPool }=await import("../../dist/db/client.js");
 const { boxRow }=await import("../../dist/agent-runtime/box-live.js");
 const { leaving, restoreGate }=await import("../../dist/agent-runtime/execution-watch.js");
