@@ -67,10 +67,10 @@ export function askRunner(runner, args, input, { ms = 30_000, run = spawn } = {}
 
 /**
  * @param {{ dir:string, runner:string, release:object|null, api:(method:string,path:string,body?:object)=>Promise<any>, deviceName:()=>string,
- *   hostNode?:()=>string|null, onChange?:()=>void, log?:(m:string)=>void, platform?:string, arch?:string, run?:Function, request?:Function, now?:()=>number, idleMs?:number, pause?:(ms:number)=>Promise<void> }} o
+ *   hostNode?:()=>string|null, onChange?:()=>void, log?:(m:string)=>void, platform?:string, arch?:string, run?:Function, request?:Function, now?:()=>number, idleMs?:number, kernel?:string, pause?:(ms:number)=>Promise<void> }} o
  */
 export function createGuest(o) {
-  const { dir, runner, release, api, log = () => {}, onChange = () => {}, platform = process.platform, arch = process.arch, run = spawn, request = fetch, now = Date.now, idleMs, pause = (ms) => new Promise((ok) => setTimeout(ok, ms)) } = o;
+  const { dir, runner, release, api, log = () => {}, onChange = () => {}, platform = process.platform, arch = process.arch, run = spawn, request = fetch, now = Date.now, idleMs, kernel = osRelease(), pause = (ms) => new Promise((ok) => setTimeout(ok, ms)) } = o;
   const settingsFile = join(dir, "settings.json"), files = join(dir, "files"), key = `${platform}-${arch === "x64" ? "x64" : arch}`;
   mkdirSync(join(dir, "data"), { recursive: true, mode: 0o700 }); mkdirSync(join(dir, "run"), { recursive: true, mode: 0o700 });
   let settings = {}; try { settings = JSON.parse(readFileSync(settingsFile, "utf8")); } catch { /* 처음이거나 깨졌다. 다시 허락을 받는다 */ }
@@ -114,7 +114,7 @@ export function createGuest(o) {
     try { raw = await askRunner(runner, ["readiness"], undefined, { run }); } catch (e) { log(`준비 확인: ${e.message}`); }
     const disk = await statfs(dir).then((s) => s.bavail * s.bsize / 2 ** 20, () => undefined);
     const have = release && await haveRelease(files, release.version);
-    readiness = { ...readinessOf(raw, { platform, arch, release: osRelease(), freeDiskMb: have ? undefined : disk }), cpus: raw?.cpus ?? 0, memoryMb: raw?.memoryMb ?? 0 };
+    readiness = { ...readinessOf(raw, { platform, arch, release: kernel, freeDiskMb: have ? undefined : disk }), cpus: raw?.cpus ?? 0, memoryMb: raw?.memoryMb ?? 0 };
     if (readiness.state === "ready" && !release) readiness = { ...readiness, state: "unsupported", reason: "virtualization-unavailable" };
     return readiness;
   }
