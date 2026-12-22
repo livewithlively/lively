@@ -32,6 +32,7 @@ let reqs = [];
 let nextStatus = 200;   // 다음 응답 상태코드(실패 재시도 검증용 — 1회 쓰고 200 으로 복귀)
 let nextMappingReply;
 let holdBackgroundReport;
+let slowMs = 0;         // 답이 이만큼 늦는다(먼 서버)
 const server = http.createServer((req, res) => {
   let body = "";
   req.on("data", (c) => { body += c; });
@@ -46,7 +47,8 @@ const server = http.createServer((req, res) => {
     } else if (req.url.endsWith("/claude-uuid")) {
       res.end(JSON.stringify(nextMappingReply ?? { ok: true }));
       nextMappingReply = undefined;
-    } else res.end("{}");
+    } else if (slowMs) { const x = reqs.at(-1); setTimeout(() => { x.heard = !res.destroyed; res.end("{}"); }, slowMs); }
+    else res.end("{}");
   });
 });
 await new Promise((r) => server.listen(0, "127.0.0.1", r));
@@ -804,6 +806,15 @@ if (process.platform !== "win32") {
     } else bad("E27g 경합 보고", "부모의 진행 보고가 도착하지 않음");
     holdBackgroundReport = null;
   }
+}
+
+// ── E28: 먼 서버라도 턴의 끝은 전한다. 턴의 시작과 도구 사이는 사람이 기다리는 길이라 짧게 끊는다(#6706) ──
+{
+  const heard = async (event, extra = {}) => { const r = await runHook({ session_id: `u${++n}`, hook_event_name: event, ...extra }), x = r.find((y) => y.path.endsWith("/active")); await new Promise((z) => setTimeout(z, slowMs)); return x ? !!x.heard : null; };
+  slowMs = 2_000;
+  const start = await heard("UserPromptSubmit", { prompt: "해 줘" }), end = await heard("Stop");
+  slowMs = 0;
+  end === true && start === false ? ok("E28 답이 2초 늦어도 턴의 끝은 보고된다") : bad("E28 먼 서버", JSON.stringify({ start, end }));
 }
 
 server.close();
