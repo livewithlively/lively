@@ -27,7 +27,7 @@ import {
 import { kitVersion } from "../../org/delivery/publish.js";
 import { DEFAULT_WRITEBACK_NOTICE } from "../../org/delivery/hook-defaults.js";
 import {
-  getRuntimeConfig, updateRuntimeConfig, hostAllowlistRefusal, HOOK_RELAY_DECISIONS, type HookRelayDecision, type OrgRuntimeConfig,
+  getRuntimeConfig, updateRuntimeConfig, hostAllowlistRefusal, sessionMemoryRefusal, HOOK_RELAY_DECISIONS, type HookRelayDecision, type OrgRuntimeConfig,
   type UiNavConfig, type UiAnnouncement, type UiProfile, // #1454 S2~S5 — 매니지드 표면 노브
 } from "../../org/store.js";
 import { listAutoApproveToolIds } from "../../org/delivery/auto-approve.js";
@@ -766,6 +766,8 @@ export const runtimeConfigCapabilities: Capability[] = [
       }
       const refusal = hostAllowlistRefusal(patch);
       if (refusal) throw new HttpError(400, refusal);
+      const memory = sessionMemoryRefusal(patch, user.userId);
+      if (memory) throw new HttpError(403, memory);
       return { runtimeConfig: await updateRuntimeConfig(patch, actorOf(user), ctx?.source ?? "web",
         { tokenHashPrefix: ctx?.tokenHashPrefix ?? null, ip: ctx?.ip ?? null }) };
     }, {
@@ -834,7 +836,7 @@ export const runtimeConfigCapabilities: Capability[] = [
         per_session_high_mb: z.number().int().min(0).max(1_048_576).optional().describe("세션당 MemoryHigh(MB) — 초과 시 강한 회수·스로틀(kill 아님). 0=무제한"),
         per_session_max_mb: z.number().int().min(0).max(1_048_576).optional().describe("세션당 MemoryMax(MB) — 초과 시 그 세션 scope 안에서 OOM-kill. 0=무제한. MemoryHigh 이상이어야"),
         per_session_request_mb: z.number().int().min(0).max(1_048_576).optional().describe("세션당 스케줄링 예약치(MB) — 노드에 자리를 얼마나 차지하는 것으로 칠지. 0=미설정(심사가 MemoryMax 를 그대로 쓴다). 캡은 폭주 상한이라 크게 잡아야 하는데 그 값으로 배치를 심사하면 노드가 놀면서도 새 세션을 거절한다 — 실사용 기준으로 이 값을 따로 둔다(k8s requests/limits 와 같은 분리). MemoryMax 이하여야"),
-      }).optional().describe("per-session cgroup 메모리 격리(#1059 D) — 세션당 MemoryHigh/Max(MB) + 스케줄링 예약치(#2120). 0=무제한(무회귀). 캡을 걸면 세션이 box-cgspawn scope 로 격리돼 폭주 세션만 OOM-kill·박스 생존"),
+      }).optional().describe("per-session cgroup 메모리 격리(#1059 D) — 세션당 MemoryHigh/Max(MB) + 스케줄링 예약치(#2120). 0=무제한(무회귀). 캡을 걸면 세션이 box-cgspawn scope 로 격리돼 폭주 세션만 OOM-kill·박스 생존. 매니지드에서는 라이블리 운영이 정한다(403) — 세션 하나는 session_resources 로 늘린다"),
       session_reclaim_policy: z.object({
         idle_ttl_minutes: z.number().int().min(0).max(43_200).optional().describe("이 분(minute)을 넘게 idle 인 세션을 자동 회수. 0=끔(무회귀). managed 는 항상 제외 · attached 는 attach_idle_minutes, 승인 대기·셸 작업은 busy_idle_minutes 를 켜기 전까지 제외 · 하네스가 말하는 작업 중은 항상 제외"),
         pressure_used_pct: z.number().int().min(RECLAIM_PRESSURE_PCT_MIN).max(RECLAIM_PRESSURE_PCT_MAX).optional().describe("메모리 사용률이 이 %를 넘으면 평시 TTL 을 기다리지 않고 회수(#1220). 0=끔. RSS 큰 세션부터 걷고 임계 밑으로 내려가면 멈춘다. ⚠ 상한이 earlyoom 발동선(94%)보다 낮게 잡혀 있다(#1675 ⑤) — 그 위 값은 earlyoom 이 먼저 죽여 영영 발동하지 못한다"),
