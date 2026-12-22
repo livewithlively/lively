@@ -2905,7 +2905,7 @@
   "rest": [
    "GET /api/ui/sources"
   ],
-  "input_hash": "34cf48d0d28accb9"
+  "input_hash": "726b0eca5e501ef1"
  },
  {
   "name": "source_undistilled",

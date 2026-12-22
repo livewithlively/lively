@@ -23,8 +23,8 @@ try {
  (5,'e','minutes','needle title','needle','authored','fixture','2025-01-01','2025-01-01','{}','active'),
  (6,'f','minutes','Hidden','needle','authored','other','2030-01-01','2030-01-01','{}','active');`);
  await setup.end();
- ({itemsPool:pool}=await import('../db/client.ts'));
- const sourceStore=process.env.LIVELY_SOURCE_STORE_UNDER_TEST || new URL('./source-store.ts',import.meta.url).href;
+ ({itemsPool:pool}=await import('../../dist/db/client.js'));
+ const sourceStore=process.env.LIVELY_SOURCE_STORE_UNDER_TEST || new URL('../../dist/v6/source-store.js',import.meta.url).href;
  const {listSources}=await import(sourceStore);
  const ids=async(f={})=>(await listSources({system:'fixture',...f})).map(r=>r.id);
  assert.deepEqual(await ids(),[3,2,1,5,4]);
@@ -38,7 +38,7 @@ try {
  assert.deepEqual(await ids({q:'needle',sort:'newest'}),[3,2,1,5,4]);
  assert.deepEqual(await ids({q:'needle',sort:'oldest'}),[5,1,2,3,4]);
  assert.deepEqual(await ids({sort:'title DESC; DROP TABLE source; --'}),[3,2,1,5,4]);
- const {sourceCapabilities}=await import('../capabilities/source.ts');
+ const {sourceCapabilities}=await import('../../dist/capabilities/source.js');
  const {z}=await import('zod');
  const capability=sourceCapabilities.find(c=>c.name==='source_list');
  const schema=z.object(capability.input);
