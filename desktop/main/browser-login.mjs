@@ -116,6 +116,7 @@ export function openLoopback({ createServer, state, acceptServer = false }) {
       const got = j.code || j.server;
       //  state 가 맞고 꼴이 맞는 첫 코드 하나만 받는다. 그 코드가 교환에 실패하면 이 판은 끝난다 — state 를 아는 쪽(이 컴퓨터에서
       //  브라우저 실행 인자를 읽을 수 있는 프로그램)은 판을 끝낼 수 있지만, verifier 는 이 프로세스 밖으로 나가지 않으니 남의 세션을 얻지는 못한다.
+      //  acceptServer 면 그쪽이 주소 칸에 엉뚱한 주소를 채울 수도 있다(#6719). 그래서 받은 주소로 저절로 연결하지 않고, 화면이 회사 주소가 맞는지 보라고 말한다.
       if (!got || pending || !waiter) {
         //  받을 수 없거나 · 이미 하나를 받았거나 · 아직 기다리지 않는다 — 기다림은 그대로 둔다.
         res.writeHead(got ? 409 : j.status, PAGE_HEADERS);
