@@ -1,0 +1,55 @@
+// 기본 앱 서버의 규약(#6759) — 타입만. 모든 앱이 쓰는 모양은 public/sdk/lively-server.d.mts 에 있고, 여기에는 게이트웨이 안에서 도는 기본 앱만 쓰는 것을 더한다.
+//  앱(apps/builtin/<앱>/server)은 이 파일에서 타입만 가져간다. 실행할 때 쓰는 코어 기능은 lively 손잡이(core-features.ts)로 받는다.
+import type { AppRequest, AppRoute, ServerLively } from "../../public/sdk/lively-server.mjs";
+import type { Scope } from "../capabilities/scopes.js";
+import type { Capability } from "../capabilities/types.js";
+import type { LivelyUser } from "../context.js";
+import type { CronActionRun } from "../scheduler/registry.js";
+import type { CoreFeatures } from "./core-features.js";
+
+/**
+ * 코어가 앱에 알리고 답을 받는 사건: 이름 → { payload, answer }. 코어는 앱의 이름을 모르고 사건의 이름만 안다.
+ *  새 사건은 여기에 적는다 — 코어가 앱에 무엇을 알리는지 한눈에 보이게.
+ */
+export interface AppEvents {}
+
+/**
+ * 코어가 앱에 묻는 조회: 이름 → { input, output }. 한 이름에 답하는 앱은 하나다.
+ *  앱이 다른 앱을 부르는 기능(app_call)과는 다르다. 그쪽은 동의와 기록을 거치고 agent-runtime/ports.ts 에 등록한다.
+ */
+export interface AppFunctions {}
+
+export type EventPayload<K extends keyof AppEvents> = AppEvents[K] extends { payload: infer P } ? P : never;
+export type EventAnswer<K extends keyof AppEvents> = AppEvents[K] extends { answer: infer A } ? A : never;
+export type FunctionInput<K extends keyof AppFunctions> = AppFunctions[K] extends { input: infer I } ? I : never;
+export type FunctionOutput<K extends keyof AppFunctions> = AppFunctions[K] extends { output: infer O } ? O : never;
+
+export type BuiltinLively = ServerLively & CoreFeatures;
+export interface BuiltinRequest extends AppRequest { readonly user: LivelyUser }
+
+/**
+ * 앱을 끄면(org_app.enabled = false) 사건 · 조회 · 정기 작업이 멈춘다. 라우트와 도구는 막지 않는다 — 앱을 끄는 것은 화면과 자동으로 도는 일을 끄는 것이고,
+ *  코어에 있던 때도 REST 와 도구는 앱의 켜짐을 보지 않았다. 꺼졌을 때 거절해야 하는 앱은 처리기에서 스스로 본다.
+ */
+export interface BuiltinAppServer {
+  /** 상태를 정하지 않고 던진 오류는 모두 500 이다. 코어 라우터(rest-util wrap)처럼 글을 보고 404 · 400 으로 바꾸지 않는다 — lively.error 로 정한다. */
+  readonly routes?: readonly AppRoute<BuiltinRequest>[];
+  /** 라우트가 서는 자리. 없으면 /api/ui/app/<앱 id>. 이미 쓰는 주소를 지켜야 하는 앱만 적는다. */
+  readonly base?: string;
+  /** 라우트를 부를 때 필요한 권한. 없으면 로그인만 본다. */
+  readonly scope?: Scope | null;
+  /** 도구와 REST. 종전 능력(Capability) 그대로다. 이름이 이미 있으면 부팅이 멈춘다. */
+  readonly tools?: readonly Capability[];
+  /** 정기 작업의 종류(org_cron.action) → 처리기. 종류 이름과 화면 글은 scheduler/registry.ts 에 남는다. */
+  readonly jobs?: Readonly<Record<string, CronActionRun>>;
+  readonly events?: { readonly [K in keyof AppEvents]?: (payload: EventPayload<K>) => Promise<EventAnswer<K>> };
+  readonly functions?: { readonly [K in keyof AppFunctions]?: (input: FunctionInput<K>) => Promise<FunctionOutput<K>> };
+  readonly boot?: {
+    /** 표 만들기. 워크스페이스 칸(tenant_id)을 붙이기 전에 돈다 — 여기서 만든 표에 그 칸과 격리가 저절로 붙는다. */
+    schema?(): Promise<void>;
+    /** 데이터 옮기기. 스키마가 모두 선 뒤에 돈다. 여러 번 돌아도 같아야 한다. */
+    migrate?(): Promise<void>;
+  };
+}
+
+export type CreateBuiltinServer = (lively: BuiltinLively) => BuiltinAppServer | Promise<BuiltinAppServer>;

@@ -18,7 +18,8 @@ import { itemsPool } from "./db/client.js";
 import { startGatewayMonitor } from "./ops/gateway-monitor.js";
 import { takePaneStats } from "./terminal/phase.js";
 import { cronConcurrencySnapshot } from "./scheduler/engine.js";
-import { buildToolCandidates, registry } from "./capabilities/index.js";
+import { addAppCapabilities, buildToolCandidates, registry } from "./capabilities/index.js";
+import { loadBuiltinServers } from "./apps/builtin-servers.js";
 import { installTenantBinding } from "./db/tenant-binding-boot.js";
 import { tenantContextMiddleware } from "./org/tenant-middleware.js";
 import { outboxRequestSweepMiddleware } from "./sessions/outbox-request-sweep.js";
@@ -104,6 +105,9 @@ for (const sig of ["SIGTERM", "SIGINT"] as const) {
 // Enterprise(src/ee) 적재 — **툴 표면을 굳히기 전에** 끝나야 한다(EE capability 가 registry 에 합류할 기회).
 //  ee 가 없으면(무료 배포판) 조용히 false 로 지나가고 코어 기능만 뜬다.
 await loadEnterprise();
+// 기본 앱의 서버 코드(#6759) — 도구가 표면에 합류해야 하므로 같은 자리다. 지은 파일이 없거나 이름이 겹치면 여기서 멈춘다.
+const appServers = await loadBuiltinServers();
+addAppCapabilities(appServers.flatMap(({ server }) => server.tools ?? []));
 
 // 부팅 시 MCP 툴 후보 주입 — registry(정적) + db 직접등록. 웹 도구탭(org_tools)·검증(org_tool_upsert)·http_proxy 섀도잉 차단이 참조.
 setToolCandidates(buildToolCandidates());
@@ -376,7 +380,7 @@ app.get("/oauth/callback", async (req, res) => {
 });
 
 // Lively Context 웹 UI — /api/ui/*(REST, 동일 verifier 재사용) + /ui(정적 프론트).
-registerWebUi(app, verifier);
+registerWebUi(app, verifier, appServers);
 // v6(projects2) 상세 — 동일 파일/세션/타임라인 로직, 데이터만 v6 project. folder 비면 lazy 생성(데이터 쓰기, 스키마 불변).
 // (v1 registerProjectRoutes/projects.ts 폐기 2026-06-24 — projects2(v6) 통합, 고아 v1 제거)
 registerProjectV6Routes(app, verifier, {

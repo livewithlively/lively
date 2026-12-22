@@ -1,0 +1,6 @@
+{
+  "id": "notes-fixture",
+  "title": "메모(시험용)",
+  "version": "0.1.0",
+  "web": { "server": { "start": "node lively-server.mjs server/index.js" } }
+}
