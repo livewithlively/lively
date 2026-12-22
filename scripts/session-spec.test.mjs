@@ -28,6 +28,8 @@ test("상한이 없는 실행에는 고를 것을 내지 않고 쓰는 양만 �
 test("바뀌지 않은 결과를 성공으로 말하지 않는다", () => {
   assert.deepEqual(specOutcome(central({ status: "applied", memMb: 5120 })), { ok: true, text: "사양을 바꿨습니다. 지금 5GB · 1.5코어입니다." });
   assert.equal(specOutcome({ status: "restart-required", appliesAt: "next-turn" }).ok, true);
+  assert.match(specOutcome({ status: "releasing", appliesAt: "when-free" }).text, /자동으로 돌려줍니다/);
+  assert.match(specOutcome({ status: "releasing", appliesAt: null }).text, /다시 기본 사양을 골라/);
   for (const r of [{ status: "restart-required", reason: "memory-in-use", appliesAt: null }, { status: "capacity", reason: "node-memory" }, { status: "capacity", reason: "workspace-memory" },
     { status: "limit" }, { status: "stale" }, { status: "reconcile-required" }, { status: "unsupported", reason: "node-update-required" }]) {
     const said = specOutcome(r);

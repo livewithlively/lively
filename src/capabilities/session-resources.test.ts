@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { assertRequest, centralLimits, chosenSeat, resourceSeat, withNextStep, type ResourceHandoff, type SeatDeps } from "./session-resources.js";
+import { assertRequest, centralLimits, chosenSeat, heldByOthers, rememberHeld, resourceSeat, withNextStep, type ResourceHandoff, type SeatDeps } from "./session-resources.js";
 import type { LivelyUser } from "../context.js";
 
 const prefix = "a".repeat(12), job = "job-1-12341234", box = "box-me-00112233";
@@ -34,19 +34,20 @@ test("화면에서는 로그인한 사람이 자기가 연 세션만 고른다",
 
 test("작업의 토큰은 그 작업 하나로만 연결한다", async () => {
   const asked: unknown[] = [];
-  const mine = deps({ job: async (p, run) => { asked.push([p, run]); return { session: job, node: "mac" }; }, session: async () => { throw Error("세션 머리글을 보지 않는다"); } });
+  const mine = deps({ job: async (p, run) => { asked.push([p, run]); return { session: job, node: "mac", live: true }; }, session: async () => { throw Error("세션 머리글을 보지 않는다"); } });
   const token = { ...user, tokenHashPrefix: prefix };
   assert.deepEqual(await resourceSeat({ ...token, run: { ws: "org", run: "r47" } }, ctx, mine), { session: job, node: "mac", run: "r47" });
   // 사람이 맡긴 작업과 앱의 AI 작업에는 실행 번호가 없다.
   for (const u of [token, { ...token, appId: "notes" }]) assert.deepEqual(await resourceSeat(u, ctx, mine), { session: job, node: "mac", run: null });
   assert.deepEqual(asked, [[prefix, 47], [prefix, null], [prefix, null]]);
-  // 실행이 끝났으면 같은 사람의 다른 세션으로 넘어가지 않는다.
+  // 끝났거나 취소 중인 작업의 토큰으로 같은 사람의 다른 세션을 고를 수 없다.
+  await assert.rejects(resourceSeat(token, ctx, deps({ job: async () => ({ session: job, node: null, live: false }) })), /자신이/);
   await assert.rejects(resourceSeat({ ...token, run: { ws: "org", run: "r47" } }, ctx, deps()));
   await assert.rejects(resourceSeat({ ...token, appId: "notes" }, ctx, deps()));
   await assert.rejects(resourceSeat({ ...user, run: { ws: "org", run: "r47" } }, ctx, mine), /자신이/);
   await assert.rejects(resourceSeat({ ...token, run: { ws: "org", run: "r47", grant: "g1" } }, ctx, mine));
   await assert.rejects(resourceSeat({ ...token, appServer: true }, ctx, mine));
-  await assert.rejects(resourceSeat(token, ctx, deps({ job: async () => ({ session: box, node: null }) })), /자신이/, "작업 번호가 아닌 세션을 가리키면 받지 않는다");
+  await assert.rejects(resourceSeat(token, ctx, deps({ job: async () => ({ session: box, node: null, live: true }) })), /자신이/, "작업 번호가 아닌 세션을 가리키면 받지 않는다");
 });
 
 test("요청의 짝이 맞지 않으면 실행기에 보내지 않는다", () => {
@@ -61,6 +62,20 @@ test("중앙의 최대치는 기본 상한의 두 배다. 정책이 없으면 �
   assert.deepEqual(centralLimits({ per_session_max_mb: 2560, per_session_high_mb: 1920 }), { memMb: 5120, extraMb: 5120 });
   assert.deepEqual(centralLimits({ per_session_max_mb: 0, per_session_high_mb: 1000 }), { memMb: 2000, extraMb: 2000 });
   assert.equal(centralLimits({ per_session_max_mb: 0, per_session_high_mb: 0 }), undefined);
+});
+
+test("다른 세션이 방금 더 가져간 몫을 다음 요청에 알린다", () => {
+  const grew = (requestMb: number) => ({ status: "applied", requestMb, base: { cpus: 1, memMb: 1536, requestMb: 768 } });
+  rememberHeld("acme", "box-a", grew(2304), 0);
+  rememberHeld("acme", "box-b", grew(1024), 1000);
+  rememberHeld("other", "box-c", grew(9999), 1000);
+  assert.deepEqual([heldByOthers("acme", "box-b", 2000), heldByOthers("acme", "box-a", 2000), heldByOthers("acme", "box-z", 2000)], [1536, 256, 1792]);
+  rememberHeld("acme", "box-a", { status: "unavailable" }, 2000);
+  assert.equal(heldByOthers("acme", "box-b", 2000), 1536, "모르는 답으로 지우지 않는다");
+  rememberHeld("acme", "box-a", grew(768), 3000);
+  assert.equal(heldByOthers("acme", "box-b", 3000), 0, "돌려준 몫은 세지 않는다");
+  rememberHeld("acme", "box-a", grew(2304), 0);
+  assert.equal(heldByOthers("acme", "box-b", 121_000), 0, "두 분이 지나면 브로커의 박동이 안다");
 });
 
 test("실행 중에 못 바꾼 요청만 다음 턴이나 다른 자리로 잇는다", async () => {
