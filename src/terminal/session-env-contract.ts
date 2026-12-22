@@ -108,6 +108,14 @@ export const SESSION_ENV_GROUPS: readonly SessionEnvGroup[] = [
       "LIVELY_TASK_WS(제 뜻이 따로 있는 값) 스니핑으로 되돌아간다. 라벨일 뿐이라 비밀·권한과 무관.",
   },
   {
+    title: "바깥 동작 기록",
+    names: ["LIVELY_EFFECTS"],
+    keep: "keep",
+    why:
+      "#6704 — 끊긴 컴퓨터에서 중앙이 이어받은 세션이라는 표시(값은 1). 훅이 이미 보낸 메시지나 올린 커밋을 다시 하기 전에 게이트웨이에 묻는다. " +
+      "미보존이면 격리 세션에서만 그 물음이 빠져 같은 동작이 두 번 나갈 수 있다. 라벨일 뿐이라 비밀·권한과 무관.",
+  },
+  {
     title: "세션 이름 출처",
     names: ["LIVELY_SESSION_LABEL_SOURCE"],
     keep: "keep",

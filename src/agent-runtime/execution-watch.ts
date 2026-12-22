@@ -1,0 +1,246 @@
+// #6704. 사람 세션의 이동과 복구를 게이트웨이의 사건에 잇는다: 훅의 턴 단계, 노드의 임대, 정비, 끊긴 세션에 건 말.
+import { itemsPool, one, q } from "../db/client.js";
+import { logger } from "../log.js";
+import { getNode } from "../node/store.js";
+import { listCentralSessions, nodeOnline, nodeRpc, nodeSessionRow, nodeSupports, onNodeLease } from "../node/registry.js";
+import { redactString } from "../org/ingest/redact.js";
+import { currentTenant, withTenant } from "../org/tenant-context.js";
+import { boxes, boxRow, capsOf } from "./box-live.js";
+import type { SessionInfo } from "../terminal/catalog.js";
+import { parseReportedPhase } from "../terminal/phase.js";
+import { getOpt } from "../terminal/tmux-exec.js";
+import { portableTransferBackend } from "./portable-transfer.js";
+import { grantLease, lastConfirmed, leaseOf, noteLease, renewLeases, type LeaseRow } from "./execution-lease.js";
+import { LEASE_GRACE_MS, LEASE_MS } from "./lease-terms.js";
+import { bindResourceHandoff } from "../capabilities/session-resources.js";
+import { bindTransferBackend, placesFor, requestRespec, takeOver, takeOverOverdue, transferAtBoundary, type TransferBackend } from "./transfer-control.js";
+import { askedSessionEffect, attemptCanWrite, beginSessionEffect, closeTurnEffects, endSessionEffect, inputClosed, type EffectAnswer } from "./turn-transfer-store.js";
+import type { Attempt } from "./turn-transfer.js";
+
+let bound=false;
+export function bindExecution():void {
+  if (bound) return;
+  bound=true;
+  const backend:TransferBackend={...portableTransferBackend(boxes),idle:isIdle,pendingWork,
+    later(run,ms) {
+      const tenant=currentTenant();
+      const go=()=>void run().catch(e=>logger.warn({err:(e as Error).message},"세션 이동을 정비로 미룬다"));
+      setTimeout(()=>tenant ? withTenant(tenant,go) : go(),ms).unref();
+    },
+    placeName:async p=>p.kind==="central" ? "중앙 컴퓨터" : (await getNode(p.id).catch(()=>null))?.name || p.id};
+  bindTransferBackend(()=>backend);
+  onNodeLease(answerLeases);
+  bindResourceHandoff({
+    // 상한을 거는 자리에서만 뜻이 있다. 하네스가 바로 뜨는 자리는 이미 컴퓨터의 자원을 다 쓸 수 있다.
+    async respec(seat,user,need) {
+      const a=await boxes.resolve(seat.session), c=a && await capsOf(a.place);
+      if (!c?.features.includes("end")) return {status:"unsupported"};
+      return requestRespec(seat.session,undefined,user.userId||user.email||"",need);
+    },
+    places:(seat,user,need)=>placesFor(seat.session,user.userId||user.email||"",need),
+  });
+}
+
+/** 옮기는 사이인가, 임대를 가지고 도는 노드가 있나. 둘 다 아니면(중앙, 이 기능 전에 뜬 노드 세션) null이다. */
+export async function trackedAt(session:string):Promise<"moving"|{node:string}|null> {
+  if (!session.startsWith("box-")) return null;
+  const [moving,l]=await Promise.all([inputClosed(session),leaseOf(session)]);
+  return moving ? "moving" : l && !l.revoked ? {node:l.node} : null;
+}
+
+/** 옮긴 적이 있는 세션이 지금 도는 노드. 중앙이면 빈 글이고, 옮긴 적이 없으면 null이다. */
+export async function movedTo(session:string):Promise<string|null> {
+  if (!session.startsWith("box-")) return null;
+  const r=await one(itemsPool,`SELECT node_id FROM org_session_state WHERE id=$1 AND EXISTS(SELECT 1 FROM org_execution_transfer WHERE run_ref=$1 AND stage='running')`,[session]);
+  return r ? r.node_id ?? "" : null;
+}
+
+// ── 임대 ──
+const takeovers=new Map<string,ReturnType<typeof setTimeout>>();
+// 정비는 요청이 있을 때 돈다. 아무도 보고 있지 않아도 제때 이어받도록, 갱신할 때마다 만료 직후를 맞춰 둔다.
+function watch(run:string,ms=LEASE_MS+LEASE_GRACE_MS+1_000) {
+  const tenant=currentTenant(), key=(tenant?.id??"")+"\0"+run;
+  clearTimeout(takeovers.get(key));
+  const look=async()=>{
+    const l=await leaseOf(run);
+    if (!l || l.revoked) return;
+    const left=l.leaseUntil+LEASE_GRACE_MS-Date.now();
+    if (left>0) return watch(run,left+1_000);
+    await takeOver(l);
+  };
+  const t=setTimeout(()=>{
+    takeovers.delete(key);
+    const go=()=>void look().catch(e=>logger.warn({session:run,err:(e as Error).message},"끊긴 세션의 이어받기를 정비로 미룬다"));
+    tenant ? withTenant(tenant,go) : go();
+  },ms);
+  t.unref?.();
+  takeovers.set(key,t);
+}
+async function answerLeases(node:string,seats:{run:string;attempt:string}[]) {
+  const ok=await renewLeases(node,seats), gone:string[]=[], free:string[]=[];
+  // 떠나기로 한 시도다. 재려고 멈춘 것을 풀면 원본에서 새 일이 시작되고, 그 일은 옮긴 자리에 없다.
+  const hold=(await q(itemsPool,"SELECT DISTINCT from_attempt FROM org_execution_transfer WHERE from_attempt=ANY($1::text[]) AND stage='reserved'",[seats.map(s=>s.attempt)])).map(r=>String(r.from_attempt));
+  for (const s of seats) {
+    if (ok.has(s.attempt)) { watch(s.run); continue; }
+    const l=await leaseOf(s.run);
+    if (l && (l.revoked || l.attempt!==s.attempt || l.node!==node)) { gone.push(s.attempt); continue; }
+    if (l) continue; // 방금 바뀌었다. 다음 청에 다시 본다.
+    // 임대 없이 옮기려고 멈춘 시도거나, 임대를 붙이다 응답을 잃은 시도다. 장부가 말하는 지금의 시도와 견준다.
+    const a=await boxes.resolve(s.run);
+    if (a && (a.attempt!==s.attempt || a.place.kind!=="node" || a.place.id!==node || !await attemptCanWrite(a))) gone.push(s.attempt);
+    else if (!hold.includes(s.attempt)) free.push(s.attempt);
+  }
+  return {ok:[...ok],gone,free,hold};
+}
+
+/**
+ * 노드에서 도는 세션을 이어받을 수 있는 상태로 만든다. 프로젝트 폴더의 세션만 한다. 다른 폴더의 세션은 파일이 그 컴퓨터에만 있어
+ * 중앙이 이어도 할 수 있는 일이 없고, 임대를 걸면 연결이 끊길 때 멈추기만 한다.
+ */
+async function adopt(a:Attempt,moving=false):Promise<LeaseRow|null> {
+  if (a.place.kind!=="node" || !nodeSupports(a.place.id,"exec")) return null;
+  if (!moving && !(await boxRow(a.run))?.folder) return null;
+  // 노드는 방금 알려 준 제 시각부터 세고, 중앙은 그 답을 받은 지금부터 센다. 중앙의 임대가 늘 더 늦게 끝난다.
+  const ref={session:a.run,run:a.run,attempt:a.attempt};
+  const clock=await nodeRpc<{state?:string;at?:number}>(a.place.id,"exec",{op:"observe",...ref}).catch(()=>null);
+  if (clock?.state!=="running" || !await grantLease(itemsPool,a)) return null;
+  const got=await nodeRpc<{ok?:boolean;code?:string}>(a.place.id,"exec",{op:"adopt",...ref,leased:true,from:clock.at}).catch(()=>null);
+  if (got?.ok!==true) {
+    await itemsPool.query("DELETE FROM org_execution_lease WHERE run_ref=$1 AND attempt=$2 AND revoked_at IS NULL",[a.run,a.attempt]);
+    return null;
+  }
+  watch(a.run);
+  return leaseOf(a.run);
+}
+
+/** 옮기는 동안만 두는 임대. 멈출 수 없는 옛 판이면 두지 못하고, 그때는 그 컴퓨터가 끝났다고 답해야 옮긴다. */
+export async function holdForMove(a:Attempt):Promise<void> {
+  if (a.place.kind!=="node") return;
+  const l=await leaseOf(a.run);
+  if (!l || l.revoked) await adopt(a,true);
+}
+/** 옮기지 않기로 했다. 프로젝트 폴더의 세션은 평소에도 임대를 가진다. 나머지는 거두면 다음 갱신 때 그 컴퓨터가 풀어 준다. */
+export async function letGo(a:Attempt):Promise<void> {
+  if (a.place.kind!=="node" || (await boxRow(a.run))?.folder) return;
+  await itemsPool.query("DELETE FROM org_execution_lease WHERE run_ref=$1 AND attempt=$2 AND revoked_at IS NULL",[a.run,a.attempt]);
+}
+
+// ── 턴 ──
+export interface Phase { phase:string; bg:number|null; wake:number|null; cron:number|null; harness:string }
+/** 턴이 끝났고 뒤에 남은 일이 없나. 클로드는 남은 일의 수를 알려 준다. 알려 주지 않는 하네스는 0으로 본다. */
+export function settledTurn(p:Phase):boolean {
+  if (p.phase!=="idle") return false;
+  return p.harness==="claude" ? p.bg===0 && p.wake===0 && p.cron===0 : !p.bg && !p.wake && !p.cron;
+}
+const confirming=new Set<string>();
+/** 훅이 알린 단계. 응답을 보낸 뒤에 부른다. 턴이 끝났으면 예약한 이동을 시작하고, 없으면 중앙에 확정한다. */
+export async function onPhase(session:string,p:Phase):Promise<void> {
+  // 평소의 중앙 세션은 여기서 끝난다. 다른 컴퓨터에서 돌거나 떠나기로 한 세션만 자세히 본다.
+  if (!await one(itemsPool,`SELECT 1 FROM org_session_state s WHERE id=$1 AND (node_id IS NOT NULL OR
+    EXISTS(SELECT 1 FROM org_execution_transfer WHERE run_ref=$1 AND stage='reserved'))`,[session])) return;
+  const a=await boxes.resolve(session);
+  if (!a) return;
+  const lease=a.place.kind==="node" ? await leaseOf(session) ?? await adopt(a) : null;
+  if (lease && !lease.revoked && lease.attempt===a.attempt) await noteLease(session,a.attempt,{phase:p.phase,settled:settledTurn(p),phaseAt:Date.now(),waiting:null});
+  if (p.phase==="waiting") await askedSessionEffect(a);
+  if (!settledTurn(p)) return;
+  if (lease) await closeTurnEffects(a);
+  if (await transferAtBoundary({session})) return;
+  if (!lease || confirming.has(session)) return;
+  confirming.add(session);
+  try {
+    // 하네스는 턴 끝 훅을 부른 다음에도 몇 줄을 더 적는다. 그 줄까지 담아야 원문과 같아진다.
+    let r:Awaited<ReturnType<typeof boxes.confirm>>="skipped";
+    for (const ms of [1_500,4_000,10_000]) {
+      await new Promise(f=>setTimeout(f,ms));
+      r=await boxes.confirm(session);
+      if (typeof r==="string") break;
+    }
+    await noteLease(session,a.attempt,typeof r==="string" ? {confirmHeld:null,...(r==="confirmed"?{confirmedAt:Date.now()}:{})} : {confirmHeld:r});
+  } finally { confirming.delete(session); }
+}
+
+/** 지금 쉬고 있나. 하네스가 훅으로 남긴 마지막 보고를 직접 읽는다. 목록은 몇 초 늦어 방금 끝난 턴을 놓친다. */
+async function isIdle(a:Attempt):Promise<boolean> {
+  if (!a.run.startsWith("box-")) return false;
+  const settled=(r:{phase:string;bg?:number;wake?:number;cron?:number})=>settledTurn({phase:r.phase,bg:r.bg??null,wake:r.wake??null,cron:r.cron??null,harness:a.harness});
+  const still=(s:SessionInfo|undefined)=>!!s && (s.lastReport ? settled(s.lastReport) : !s.working && !s.awaiting);
+  if (a.place.kind==="node") {
+    const l=await leaseOf(a.run);
+    return l?.attempt===a.attempt && typeof l.state.phase==="string" ? l.state.settled===true : still(nodeSessionRow(a.place.id,a.run));
+  }
+  const said=parseReportedPhase(await getOpt(a.run,"@box_state"));
+  return said ? settled(said) : still((await listCentralSessions().catch(()=>[])).find(x=>x.id===a.run));
+}
+// 끊기던 때 턴이 돌고 있었거나, 마지막 확정 뒤에 받은 말이 있으면 하던 일이 있는 것이다. 보냈는지 모르는 말도 여기에 든다.
+async function pendingWork(a:Attempt,l:LeaseRow):Promise<boolean> {
+  if (typeof l.state.phase==="string" && l.state.settled!==true) return true;
+  const c=(await lastConfirmed(a))?.checkpoint;
+  return !!await one(itemsPool,`SELECT 1 FROM org_session_outbox WHERE session_id=$1 AND (status IN ('queued','sending')
+    OR status IN ('sent','delivered') AND (id>$2 OR id=ANY($3::bigint[]))) LIMIT 1`,[a.run,c?.inputSeq??0,c?.seal?.queued??[]]);
+}
+
+/**
+ * 꺼진 컴퓨터의 세션을 중앙에서 잇는다: 그 세션에 말을 걸었거나 사람이 중앙을 골랐다.
+ * 그 컴퓨터가 아직 쓰고 있을 수 있는 동안에는 기다린다. 임대가 남았으면 끝나는 때에 맞춰 이어받는다.
+ */
+export async function promptForLost(session:string):Promise<"started"|"soon"|"unconfirmed"|"no"> {
+  const l=await leaseOf(session);
+  if (!l || l.revoked || nodeOnline(l.node)) return "no";
+  const a=await boxes.resolve(session);
+  if (!a || a.attempt!==l.attempt) return "no";
+  if (!await lastConfirmed(a)) return "unconfirmed";
+  const left=l.leaseUntil+LEASE_GRACE_MS-Date.now();
+  const go=async()=>{ const now=await leaseOf(session); if (now && !now.revoked && now.expired) await takeOver(now,true); };
+  if (left<=0) { await go(); return "started"; }
+  const tenant=currentTenant();
+  setTimeout(()=>{ const run=()=>void go().catch(()=>undefined); tenant ? withTenant(tenant,run) : run(); },left+500).unref();
+  return "soon";
+}
+
+/** 하네스가 바깥에 쓰는 도구를 부르기 직전과 직후에 알린다. 이어받을 대상이 아닌 세션은 그대로 지나간다. */
+export async function sessionEffect(session:string,b:Record<string,unknown>):Promise<EffectAnswer> {
+  const a=await boxes.resolve(session), call=typeof b.call==="string" ? b.call.slice(0,200) : "";
+  if (!a || !call) return {go:true};
+  if (b.phase==="end") { await endSessionEffect(a,call); return {go:true}; }
+  if (typeof b.digest!=="string" || !/^[0-9a-f]{64}$/.test(b.digest)) return {go:true};
+  const label=redactString(String(b.label??"")).replace(/\s+/g," ").trim().slice(0,160);
+  return beginSessionEffect(a,{call,digest:b.digest,label,checked:b.checked===true});
+}
+
+/** 정비 한 판. 재기동으로 놓친 이동과 만료된 임대를 잇고, 노드로 간 세션에 남은 말을 전한다. */
+export async function sweepExecution():Promise<void> {
+  const {recoverTransfers}=await import("./transfer-control.js");
+  await recoverTransfers();
+  await takeOverOverdue();
+  const {deliverQueued}=await import("./box-live.js");
+  for (const r of await q(itemsPool,`SELECT DISTINCT l.run_ref,l.node_id FROM org_execution_lease l JOIN org_session_outbox o ON o.session_id=l.run_ref AND o.status='queued'
+      WHERE l.revoked_at IS NULL LIMIT 50`)) {
+    if (nodeOnline(String(r.node_id))) await deliverQueued(String(r.run_ref),{kind:"node",id:String(r.node_id)}).catch(()=>undefined);
+  }
+}
+
+const latest=async(session:string)=>one(itemsPool,`SELECT stage,payload->'from'->'place'->>'kind' AS from_kind,extract(epoch FROM clock_timestamp()-updated_at)::float8 AS age
+  FROM org_execution_transfer WHERE run_ref=$1 ORDER BY id DESC LIMIT 1`,[session]);
+const BETWEEN=["fenced","stopped","starting"];
+/**
+ * 떠난 자리의 판이 닫히며 보낸 «끝났다»는 보고인가. 그 보고로 새 자리의 세션을 끝난 것으로 적지 않는다.
+ * 노드의 옛 토큰은 옮길 때 죽어 보고가 거절된다. 중앙의 판은 그 사람의 토큰을 써서 여기서 가려야 한다.
+ */
+export async function leftBehind(session:string):Promise<boolean> {
+  const m=await latest(session).catch(()=>null);
+  return !!m && (BETWEEN.includes(m.stage) || (m.stage==="running" && m.from_kind==="central" && m.age<30));
+}
+
+/**
+ * 되살리기 전의 관문. 옮기는 사이에는 어디에도 떠 있지 않은 것이 정상이다. 여기서 되살리면 같은 대화가 두 곳에서 돈다.
+ * go는 평소대로, here는 옮긴 자리에 이미 떠 있다, moving은 아직 옮기는 중이다.
+ */
+export async function restoreGate(session:string,waitMs=25_000):Promise<"go"|"here"|"moving"> {
+  for (const until=Date.now()+waitMs;;) {
+    const m=await latest(session);
+    if (!m || !BETWEEN.includes(m.stage)) return m?.stage==="running" && m.age<waitMs/1000 ? "here" : "go";
+    if (Date.now()>=until) return "moving";
+    await new Promise(r=>setTimeout(r,400));
+  }
+}

@@ -27,6 +27,7 @@ import { loadStoragePolicy } from "../org/policies/runtime-loaders.js"; // #1313
 import { assertDiskWritable } from "../ops/disk-guard.js";
 import { orgTimezone } from "../org/timezone.js"; // #778 pane TZ = 조직 시간대
 import { SESSION_ID_RE } from "../org/auth/agent-identity.js"; // #852 세션 id 형식 — 게이트웨이 헤더 판정과 같은 자
+import { takeNativeSeat } from "./local-seats.js";   // #6705 — 옮겨 온 세션이 쓰는 자리 예약
 import { wrapAsMember, memberExecConfigured, SCOPE_WITHOUT_CAPS, type CgroupLimit } from "./terminal-isolation.js";
 import { sessionMaxFileEnvArgs } from "./session-file-limit.js";
 import { tmuxInSessionContainer, sessionEnsureArgv, sessionPaneArgv, ensureSessionContainerViaRelay } from "./session-tmux.js";   // #2545 — 새 세션은 자기 세션 컨테이너 안 tmux(3단계)
@@ -54,7 +55,7 @@ import { appPluginArgs, writeAppHome, materializePreparedAppAssets, directFsWrit
 //   미리 발급·추출해 실어 보낸 것(input.appSession)을 쓰므로 이 경로에 오지 않는다.
 import { gatewayUrl } from "../gateway-url.js";
 import { resolveWinLaunchArgv } from "./win-launch.js";
-import { roots, sharedRoot, tenantSlug, HARNESSES, AUTO_MODE_FLAG, PANE_LOCALE, RESUME_ID_RE, modeEnvArgs, themeEnvArgs, harnessSettingsArgv, harnessThemeEnvArgs, harnessStateEnvArgs, harnessLaunchArgv, harnessLoginArgv, paneLaunchArgv, launchReportsEnd, type SessionInfo, type CreateInput, codexAppServerPaneArgv, chatRuntimePaneArgv } from "./catalog.js";
+import { roots, sharedRoot, tenantSlug, HARNESSES, AUTO_MODE_FLAG, PANE_LOCALE, RESUME_ID_RE, modeEnvArgs, themeEnvArgs, harnessSettingsArgv, harnessThemeEnvArgs, harnessStateEnvArgs, harnessLaunchArgv, seatArgv, harnessLoginArgv, paneLaunchArgv, launchReportsEnd, type SessionInfo, type CreateInput, codexAppServerPaneArgv, chatRuntimePaneArgv } from "./catalog.js";
 import { harnessIo, type ScreenRun } from "./harness-io/adapter.js";   // #4135 — 이 하네스의 화면 판정(확인 필요) · #4502 실행 상태
 import { codexChatPhase } from "./harness-io/codex-chat-runtime.js";   // #2055 — app-server 세션의 AI 는 pane 이 아니라 런타임이다
 import { tmux, tmuxQuiet, tmuxBatch, tmuxBatchQuiet, codexPaneScrollbackOption, getOpt, LIST_FMT, getLastBusy, setLastBusy, lastBusyFor, sessionDir, encodeOptJson, decodeOptJson, isSessionGoneError, localServerAbsentVerdict, tmuxViaRelay, isNoTmuxServer, tmuxCliEnv, TMUX_LOCAL_TIMEOUT_MS } from "./tmux-exec.js";
@@ -735,10 +736,10 @@ export async function createSession(user: LivelyUser, input: CreateInput): Promi
     if (input.fork) {
       if (!RESUME_ID_RE.test(input.fork)) throw new HttpError(400, "복제할 대화 id 형식이 잘못되었습니다");
       if (!harness.forkArgv) throw new HttpError(409, `${harness.label} 세션은 아직 복제할 수 없습니다`);
-      cmd.push(...harness.forkArgv(input.fork));
+      cmd.push(...harness.forkArgv(input.fork), ...(harness.hereArgv ?? []));
     } else if (input.resume) {
       if (!RESUME_ID_RE.test(input.resume)) throw new HttpError(400, "resume 세션 id 형식이 잘못되었습니다");
-      const ra = harness.resumeArgv?.(input.resume) ?? [];
+      const ra = [...harness.resumeArgv?.(input.resume) ?? [], ...(harness.hereArgv ?? [])];
       cmd.push(...ra);
       resumeArgc = ra.length;
     } else if (input.resumePick) {
@@ -922,6 +923,12 @@ export async function createSession(user: LivelyUser, input: CreateInput): Promi
   //  #2545 (3단계) — 이 세션이 **자기 세션 컨테이너 안 tmux** 로 뜨나. 격리(osUser)이고, ensure 훅과 슬러그 목록이 이 테넌트를
   //   가리킬 때만이다. 기존 세션은 안 바뀐다(태어날 때 정해진다) — 옛 경로는 아래 else(wrapAsMember) 그대로다.
   const inside = !!osUser && tmuxInSessionContainer(slug);
+  //  #6705 — 바로 뜨는 세션이 미리 잡아 둔 자리를 쓴다. 행 · 홈을 만들기 전에 본다 — 반납했거나 만료된 자리로 늦게 온 기동은 아무것도 남기지 않는다.
+  //   컨테이너로 뜨는 세션(inside)의 자리는 브로커가 확보 때 본다.
+  if (input.seat && !inside) {
+    try { takeNativeSeat(input.seat, id); }
+    catch (e) { throw new HttpError(409, (e as Error).message); }
+  }
   //  #5648 — 세션 컨테이너 안 codex 는 SQLite 를 공유 홈이 아닌 컨테이너 안에 둔다(공유 9p 위 WAL 손상 → 이어 열기 실패). 근거는 catalog.ts.
   args.push(...harnessStateEnvArgs(harness.key, { inSessionContainer: inside }));
   //  #4684 — 붙은 앱 폴더 능력(게이트웨이 전용 — 노드에는 없어 아무것도 안 한다). 새 id 복원이면 옛 세션의 붙은 앱을 이 id 로 넘긴다
@@ -940,6 +947,7 @@ export async function createSession(user: LivelyUser, input: CreateInput): Promi
   //  게이트웨이가 이 세션의 요청에만 모드를 강제한다(readonly=쓰기 툴 소거 · incognito=lively 전체 차단). **per-session env 라 동시 실행 세션 중 이것만, 나머지는 정상**(사용자 요구).
   //  ⚠ pane env 는 exec 시점 고정 → **새 세션부터** 적용(LANG #633·TZ #778·SESSION_ID #852 와 동일 성질).
   //  ⚠ 격리(sudo → box-spawn) 분기는 env_reset 이 털어가므로 sudoers 가 LIVELY_MODE(+전이기 구 LIVELY_READONLY/INCOGNITO)를 명시 보존해야 한다(deploy/linux/sudoers-lively).
+  if (input.trackEffects) args.push("-e", "LIVELY_EFFECTS=1");
   args.push(...modeEnvArgs(input)); // 분기·전이기 dual-env 는 modeEnvArgs(순수·단위테스트됨)에
   // #1780 D3 — 앱 세션이면 LIVELY_HOME=<private app home>·LIVELY_APP_ID=<id>(위 앱 블록에서 조립). 일반 세션은 빈 배열=무변경.
   //  ⚠ LANG·TZ·SESSION_ID 와 같은 세션스코프 -e 성질(exec 시점 고정, 새 세션부터 적용). 격리 분기 env_keep 는 별도 PR3d.
@@ -1026,6 +1034,8 @@ export async function createSession(user: LivelyUser, input: CreateInput): Promi
           ...(reuseId ? { fresh: true } : {}),   // #4694 — 같은 id 복원은 늘 새 자리(SessionEnsureRequest.fresh 머리말)
           //  #4684 — 붙어 있어야 할 앱 폴더(SessionEnsureRequest.apps 머리말). 비었으면 싣지 않는다 — 새 컨테이너엔 뗄 것이 없다.
           ...(folderApps && folderApps.length ? { apps: folderApps } : {}),
+          //  #6705 · #6706 — 옮겨 온 대화는 미리 잡아 둔 자리에서, 제 시도의 이름으로 뜬다.
+          ...(input.seat ? { attempt: input.seat.attempt, seat: { reservation: input.seat.reservation } } : {}),
         });
         //  #4684 — 만들 때 못 붙인 것은 흔적을 남긴다(세션은 뜬다). 그리고 만드는 사이 붙인 앱이 바뀌었으면 한 번 더 맞춘다
         //   (그 사이의 붙이기·떼기는 컨테이너가 없어 «not-running» 이었다).
@@ -1117,7 +1127,8 @@ export async function createSession(user: LivelyUser, input: CreateInput): Promi
     // 대화 안내·설정 같은 공백/따옴표가 셸 문법이나 사용자의 zsh/PowerShell 명령으로 재해석되지 않게 한다.
     // #6137 — Windows 는 첫 칸을 바로 띄울 수 있는 절대 경로로 푼다. psmux 는 맨 이름을 풀 때 확장자 없는 파일
     //  (npm 이 `claude.cmd` 옆에 두는 sh 스크립트)을 먼저 집어 os error 193 으로 세션 생성이 실패했다(win-launch.ts 머리말).
-    const paneArgv = process.platform === "win32" ? resolveWinLaunchArgv(launch, process.env, winLaunchFs) : launch;
+    //  #6704 — 노드의 판은 멈췄다 이을 수 있는 모양으로 띄운다(catalog.seatArgv 머리말).
+    const paneArgv = process.platform === "win32" ? resolveWinLaunchArgv(launch, process.env, winLaunchFs) : onNode() ? seatArgv(launch) : launch;
     args.push(...paneLaunchArgv(paneArgv, process.platform));
   }
   // 웹터미널은 xterm.js 로 렌더된다 — pane TERM 을 xterm-256color 로 통일(색 일관성: 격리 세션은 box-spawn 이
