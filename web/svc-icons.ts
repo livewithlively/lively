@@ -8,7 +8,7 @@
 //
 /* DS-EXCEPTION: 외부 브랜드 자산(서비스 로고) — 팔레트 밖 색 리터럴을 여기서만 허용한다.
    근거: ui-design-system-agent ▸ exception-policy §1 '외부 브랜드 자산(서비스 로고 등)'. 2026-08-10, #1597 */
-import { el } from './core.js';
+import { el } from './lib/dom.js';
 import { svcLogo } from './svc-logos.js';
 
 // 서비스 키 → 브랜드 대표색. 타일 바탕(브랜드색 12% 틴트)에만 쓴다 — 마크의 색은 로고가 스스로 갖고 있다.

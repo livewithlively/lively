@@ -3,10 +3,10 @@
 //  레인을 지정하지 않은 증류 잡은 맡은 증류기가 없는 자료도 기본 기준으로 함께 낸다(#1631 — 반만 켜도 나머지가 굶지 않게 한 의도된 동작).
 //  문제는 그것을 **누른 뒤에야** 알 수 있었다는 것이다. 증류기 하나를 시범으로 돌렸는데 맡은 증류기가 없는 자료 50건이 붙어 나가
 //  손으로 취소한 일이 있었다(고객사 첫 세팅). 그래서 누르기 전에 서버의 실행 계획을 그대로 읽어(cron_run_plan), 기본 기준으로 나갈 자료가 있을 때만 묻는다.
-//  무엇을 물을지는 lib/distill-run-ask.ts(순수 규칙), 여기는 그 답대로 창을 그린다.
-import { api, el, fmtNum } from './core.js';
-import { confirmDialog } from './ui-primitives.js';
-import { distillRunAsk, distillRunBody } from './lib/distill-run-ask.js';
+//  무엇을 물을지는 run-ask.ts(순수 규칙), 여기는 그 답대로 창을 그린다.
+import { confirmDialog, el, fmtNum } from '@lively/ui';
+import { api } from '@lively/shell';
+import { distillRunAsk, distillRunBody } from './run-ask.js';
 
 /**
  * 실행 요청에 얹을 값을 돌려준다 — `{}` 면 그대로 실행, `{ lanes_only: true }` 면 증류기 몫만, null 이면 사람이 멈췄다.

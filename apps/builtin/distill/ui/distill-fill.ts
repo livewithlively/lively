@@ -1,24 +1,22 @@
 // distill-fill.ts — 증류기의 「카테고리 붙이기」(#4194). [수집 · 증류 ▸ 증류기 설정] 화면.
-//  #4135(9/22 회의 ③): 따로 절을 두지 않는다 — 증류기는 목록의 카드(web/distillers.ts), 여기엔 편집기와 접힌 자동 실행만 남았다.
+//  #4135(9/22 회의 ③): 따로 절을 두지 않는다 — 증류기는 목록의 카드(distillers.ts), 여기엔 편집기와 접힌 자동 실행만 남았다.
 //
 //  증류기는 «지식을 완성시킨다»(완성 = 본문·유형·카테고리가 다 있는 상태). 두 종류가 한 탭에 선다:
-//   · 자료 → 지식(web/distillers.ts 위 절) — 쌓인 자료를 읽어 남길 것만 지식으로 쓴다.
+//   · 자료 → 지식(distillers.ts 위 절) — 쌓인 자료를 읽어 남길 것만 지식으로 쓴다.
 //   · 카테고리 붙이기(이 파일) — 카테고리가 없는 지식(미분류 지식)에 알맞은 카테고리를 붙인다. 본문은 안 건드린다.
 //     미분류 지식은 저장 경로(새 지식은 카테고리 필수)를 우회하는 데서만 생긴다 — 노션 같은 «지식 직행» 수집 · 카테고리 삭제 ·
 //     휴지통 복원 · 카테고리 제안 반려.
-//  옛 이름은 「분류기」였고 [카테고리] 탭에 있었다(web/context-classify.ts — 이 파일이 대체). 저장소(org_classifier)·
-//   자동 실행 잡(classify-knowledge-headless)은 그대로다 — 까닭은 apps/builtin/distill/server/distill/lanes.ts 머리말.
+//  옛 이름은 「분류기」였고 [카테고리] 탭에 있었다(이 파일이 대체했다). 저장소(org_classifier)·
+//   자동 실행 잡(classify-knowledge-headless)은 그대로다 — 까닭은 server/distill/lanes.ts 머리말.
 //  화면 말: 단위는 늘 «증류기»(자료 쪽과 같다 — «레인» 은 개발·에이전트 말이다), 대상은 «미분류 지식».
 //
 //  ⚠ 쓰기·미리보기는 **/api/ui/org/classifiers*** 로 한다(#4194 적대검증). 배포 중엔 새 화면이 옛 게이트웨이 프로세스와 잠시
 //   공존한다 — /org/distillers 에 {input:'knowledge'} 를 보내면 옛 코어는 input 을 모른 채 **자료 증류기**를 끄거나 지운다.
 //   이 경로는 옛·새 코어 모두에서 같은 뜻이다. 목록만 증류기 목록 응답(knowledge_lanes)을 쓰고, 그게 없으면(옛 코어)
 //   같은 경로의 GET 으로 떨어진다.
-import { api, el, fmtNum, personSelect, toast, uiText } from './core.js';
-import { confirmDialog } from './ui-primitives.js';
-import { CTX_TAB } from './lib/ctx-names.js';   // #4233 앱 · 탭 이름은 한 곳에서
-import { stageJobCard } from './context-stage-job.js';   // 단계 공용 '언제 도나' 카드(#1618)
-import { runConfig } from './context-run-config.js';    // #4008 제공자·모델·추론강도 공용 선택기
+import { confirmDialog, CTX_TAB, el, fmtNum, overlay, toast, uiText } from '@lively/ui';
+import { api, personSelect, stageJobCard } from '@lively/shell';
+import { runConfig } from './run-config.js';    // #4008 제공자·모델·추론강도 공용 선택기
 
 /** 이 증류기 종류의 이름 — 화면 문구가 전부 이 한 곳을 쓴다. */
 export const FILL_LANE = '카테고리 붙이기';
@@ -38,7 +36,7 @@ type KnowledgeCoverage = { total_unclassified: number; uncovered: number; lanes:
 /**
  * 「카테고리 붙이기 자동 실행」 — 증류기 목록 맨 아래의 **접힌 한 줄**(#4135).
  *  9/22 회의 ③ «분류 현황 · 분류기 만들기 · 자동 실행 다 필요 없다» 에 따라 절(제목 · 미분류 지식 카드 · 만들기 단추)을 없앴다.
- *  증류기는 목록의 카드로 서고(web/distillers.ts fillLaneCard), 만들기는 설정 페이지 3단계 «이 증류기가 하는 일»이 맡는다.
+ *  증류기는 목록의 카드로 서고(distillers.ts fillLaneCard), 만들기는 설정 페이지 3단계 «이 증류기가 하는 일»이 맡는다.
  *  자동 실행만은 남긴다 — 켜진 증류기가 없어도 이 잡은 기본 기준 하나로 돌고 있어서, 끄거나 주기를 바꿀 자리가 화면에 있어야 한다.
  *  res 는 /api/ui/org/distillers 응답 — 그 안에 knowledge_lanes 가 없으면(옛 코어 · 그 부분 실패) 호환 경로에서 받는다(loadLanes).
  */
@@ -82,7 +80,7 @@ export async function renderFillJob(host: HTMLElement, res: any, reload: () => v
 
 /** 폐지된 재분류 모드(target=low_confidence)인가 — 아무 지식도 맡지 않는다(서버 scopeWhere · lanes.ts isActiveLane). */
 const retired = (c: any) => !!c && c.target === 'low_confidence';
-/** 목록(web/distillers.ts)이 같은 판정을 쓴다(#4135). */
+/** 목록(distillers.ts)이 같은 판정을 쓴다(#4135). */
 export const fillLaneRetired = retired;
 /** 편집기 — 증류기 목록의 카드 아래와 설정 페이지(«카테고리만 붙입니다»)가 같이 쓴다(#4135). done 은 저장·닫기 뒤 할 일. */
 export function fillLaneEditor(c: any | null, done: () => void): HTMLElement { return editor(c, done); }
@@ -184,7 +182,6 @@ function editor(c: any | null, reload: () => void) {
 
 /** 맡은 지식 보기 — 이 증류기가 지금 맡은 미분류 지식의 표본(편집기의 단추가 연다). */
 async function openPreview(c: any) {
-  const { overlay } = await import('./ui-primitives.js');
   const box = el('div', {}, el('p', { class: 'admin-hint', text: '확인 중…' }));
   overlay(`맡은 지식 — ${c.label || c.key}`, box);
   try {
