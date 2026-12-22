@@ -170,4 +170,11 @@ export async function initMessenger(pool: pg.Pool): Promise<void> {
     );
   `);
   await pool.query(`CREATE INDEX IF NOT EXISTS org_messenger_link_at_idx ON org_messenger_link(created_at);`);
+  //  #6709 이메일이 다른 사람 — code_* 는 라이블리 화면에 보인 여섯 자리(해시 · 그 화면을 연 구성원 · 틀린 횟수). offer_member 는 «이 슬랙에 설치한 구성원이 본인인가» 를 묻는 단추다(링크로는 쓰지 못한다).
+  await pool.query(`
+    ALTER TABLE org_messenger_link ADD COLUMN IF NOT EXISTS code_hash TEXT;
+    ALTER TABLE org_messenger_link ADD COLUMN IF NOT EXISTS code_member TEXT;
+    ALTER TABLE org_messenger_link ADD COLUMN IF NOT EXISTS code_tries INT NOT NULL DEFAULT 0;
+    ALTER TABLE org_messenger_link ADD COLUMN IF NOT EXISTS offer_member TEXT;
+  `);
 }

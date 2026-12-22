@@ -11,11 +11,11 @@ import { currentWorkspaceId } from "../agent-runtime/ports.js";
 import type { OutPlace } from "./adapter.js";
 import { answerOf, decidePost, NOTHING_RUNNING, runToStop, type Decision } from "./decide.js";
 import type { Installation } from "./installation.js";
-import { confirmText } from "./link.js";
+import { answerInstaller, linkByText, notLinkedText, offerText } from "./link.js";
 import { placeKeyOf } from "./keys.js";
 import type { Signal, SignalPlace } from "./signal.js";
 import * as store from "./store.js";
-import { ALREADY_ANSWERED, NOT_LINKED, NOT_YOURS, PAST_ITEM, PICK_FIRST, READ_THREAD, refusalText, RUN_ENDED, SAY_SOMETHING, SORRY, TASK_BUSY, TASK_SKIPPED, taskMissed } from "./texts.js";
+import { ALREADY_ANSWERED, NOT_YOURS, PAST_ITEM, PICK_FIRST, READ_THREAD, refusalText, RUN_ENDED, SAY_SOMETHING, SORRY, TASK_BUSY, TASK_SKIPPED, taskMissed } from "./texts.js";
 
 type Post = Extract<Signal, { kind: "post" }>;
 /** 조금 뒤 다시 할 일 — 아직 준비되지 않았다(물음을 올리는 중). */
@@ -50,6 +50,11 @@ export async function handleSignal(row: store.InboxRow, inst: Installation, rt: 
   const s = row.inbound.signal;
   const say = (text: string): Promise<void> => inst.adapter.whisper(quietPlace(s.place), s.sender.externalId, text).catch((e) => { inst.problem(`안내를 보내지 못했습니다: ${String((e as Error)?.message ?? e).slice(0, 200)}`); });
   if (s.kind === "press") return press(row, s, inst, rt, say, now);
+  //  계정을 잇는 말(번호 · «계정 연결») — 일을 시키는 말이 아니라서 에이전트에게 넘기지 않는다. 업무를 깨우는 경로보다도 먼저 본다.
+  if (s.kind === "post" && s.called && !s.sender.bot && !row.inbound.byRoute && !s.attachments.length) {
+    const l = await linkByText(inst, s.sender.externalId, await inst.adapter.readable(s.text), rt);
+    if (l) { await say(l.say); await store.forgetUnstarted(row); return done(l.outcome); }
+  }
   if (s.kind === "post" && row.inbound.task && row.inbound.agentKey) return startTask(row, { ...s, text: await inst.adapter.readable(s.text) }, row.inbound.agentKey, row.inbound.task, inst, rt, say);
   const facts = await store.factsOf(row);
   if (s.kind === "stop") {
@@ -92,7 +97,7 @@ function admits(a: ActorRef, inst: Installation, outside: boolean): boolean {
 async function ask(row: store.InboxRow, s: Post, followRun: string | null, inst: Installation, rt: RuntimePort, say: Say): Promise<Handled> {
   const actor = await inst.actor(s.sender.externalId);
   if (!admits(actor, inst, row.inbound.outside)) {
-    if (actor.kind === "person" && !row.inbound.byRoute) await say(NOT_LINKED);
+    if (actor.kind === "person" && !row.inbound.byRoute) await say(await notLinkedText(actor, inst));
     await store.forgetUnstarted(row);
     return done(`filtered:받지 않는 사람(${actor.standing})`);
   }
@@ -119,10 +124,10 @@ async function ask(row: store.InboxRow, s: Post, followRun: string | null, inst:
   if (!started && where.scope === "person" && actor.assurance === "matched" && out.runs.length) await offerConfirm(actor, inst, say);
   return out;
 }
-/** 본인 확인 링크를 본인에게만 보낸다. */
+/** 계정을 잇는 링크를 본인에게만 보낸다. */
 async function offerConfirm(actor: ActorRef, inst: Installation, say: Say): Promise<void> {
-  const url = await inst.confirmUrl(actor.externalId, actor.displayName ?? null).catch(() => null);
-  if (url) await say(confirmText(url));
+  const text = await offerText(actor, inst);
+  if (text) await say(text);
 }
 
 /** 불리기 전부터 있던 스레드의 앞 글 — 누가 쓴 글인지 붙여 자료로 넘긴다. 못 읽으면 그 사실 한 줄. */
@@ -167,7 +172,7 @@ const theBot = (system: string, externalId: string): ActorRef => ({ system, exte
 async function startTask(row: store.InboxRow, s: Post, agentKey: string, task: store.Task, inst: Installation, rt: RuntimePort, say: Say): Promise<Handled> {
   const person = s.sender.bot ? null : await inst.actor(s.sender.externalId);
   if (person && !admits(person, inst, row.inbound.outside)) {
-    if (person.kind === "person" && !row.inbound.byRoute) await say(NOT_LINKED);
+    if (person.kind === "person" && !row.inbound.byRoute) await say(await notLinkedText(person, inst));
     await store.forgetUnstarted(row);
     return done(`filtered:받지 않는 사람(${person.standing})`);
   }
@@ -247,6 +252,14 @@ async function press(row: store.InboxRow, s: Extract<Signal, { kind: "press" }>,
   }
   const p = await store.promptByToken(row.install, s.token);
   if (p?.state === "new") throw new NotYet(1_000);
+  if (!p) {
+    const l = await answerInstaller(inst, s.sender.externalId, s.token, s.selected, rt);
+    if (l) {
+      //  카드 자리에 결과를 적는다 — 단추가 남지 않게. 고치지 못하면 글로 말한다.
+      if (l.say) await inst.adapter.edit({ channel: s.place.channel, thread: s.place.root }, s.place.ts ?? "", { text: l.say, rich: true }).catch(() => say(l.say!));
+      return done(l.outcome);
+    }
+  }
   //  다른 글에 옮겨 붙은 단추는 받지 않는다 — 우리가 올린 바로 그 글이어야 한다.
   if (!p || !p.posts.some((x) => x.channel === s.place.channel && x.ref === s.place.ts)) { await say(PAST_ITEM); return done("stale"); }
   const a = answerOf({ ...p, threadTs: p.thread }, s.selected);
@@ -272,7 +285,7 @@ async function answer(row: store.InboxRow, p: store.PromptRow, a: Extract<Decisi
       //  이 사람이 답할 수 없었을 뿐이다 — 물음은 열어 둔다.
       await store.reopenPrompt(p.id);
       await say(refusalText(res.code, res.message));
-      if (a.do === "approval" && actor.assurance === "matched") await offerConfirm(actor, inst, say);   // 승인은 본인 확인이 된 사람만 할 수 있다
+      if (a.do === "approval") await offerConfirm(actor, inst, say);   // 승인은 본인 확인이 된 사람만 할 수 있다
       return done(`refused:${res.code}`);
     }
     if (res.status === "stale") { await store.closePrompt(p, null); await say(PAST_ITEM); return done("stale", p.runId); }
