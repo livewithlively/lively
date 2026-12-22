@@ -61,6 +61,32 @@ async function computerRun(name: string, o: { mode?: "ok" | "hang"; env?: Record
   } finally { await new Promise<void>((r) => srv.close(() => r())); }
 }
 
+await t("코덱스 정기 업무는 자기 도구로 실행하고 중간 글 대신 마지막 답과 사용량만 반환한다", async () => {
+  const fake = path.join(tmp, "fake-schedule.cjs");
+  fs.writeFileSync(fake, [
+    'const fs = require("fs"), path = require("path"), e = process.env, root = e.CODEX_HOME;',
+    'const cfg = fs.readFileSync(path.join(root, "config.toml"),"utf8");',
+    'const privateFile = (fs.statSync(path.join(root, "auth.json")).mode & 0o777) === 0o600;',
+    'fs.writeFileSync(e.FAKE_RECORD, JSON.stringify({ privateFile, isolated: !e.LVLY_JOB_CODEX_AUTH && !e.OPENAI_API_KEY, mcp: cfg.includes("[mcp_servers.lively]") && cfg.includes("x-lively-workspace"), system: cfg.includes("내 지시") }));',
+    'const emit = (v) => console.log(JSON.stringify(v));',
+    'emit({ type:"item.completed", item:{type:"agent_message",text:"중간"} });',
+    'emit({ type:"item.started", item:{type:"mcp_tool_call",tool:"whoami",id:"x"} });',
+    'emit({ type:"item.completed", item:{type:"mcp_tool_call",tool:"whoami",id:"x"} });',
+    'emit({ type:"item.completed", item:{type:"agent_message",text:"완료"} });',
+    'emit({ type:"turn.completed", usage:{input_tokens:10, output_tokens:2} });',
+  ].join("\n"));
+  const x = await computerRun("codex", {
+    boot: { [JOB_DIR_ENV]: tmp, OPENAI_API_KEY: "unused" },
+    extra: { codex: true, system: "내 지시", argv: [process.execPath, fake, "--model", "gpt-6.2-sol"],
+      env: { FAKE_RECORD: path.join(tmp, "codex.json"), CODEX_HOME: CONFIG_DIR_PLACEHOLDER, LVLY_JOB_CODEX_AUTH: "{}", OPENAI_API_KEY: "" },
+      mcp: { mcpServers: { lively: { url: "https://example.invalid/mcp", headers: { Authorization: "Bearer dummy", "x-lively-workspace": "test" } } } } },
+  });
+  assert.deepEqual(x.rec, { privateFile: true, isolated: true, mcp: true, system: true });
+  assert.equal(x.result.result.text, "완료"); assert.equal(x.result.result.usage.output_tokens, 2);
+  assert.equal(x.result.steps[0].name, "whoami"); assert.ok(x.result.steps[0].ended_at);
+  assert.ok(!JSON.stringify(x.result).includes("dummy"));
+});
+
 await t("컴퓨터 C1 claudeJobArgv — 내장 도구를 줄이지 않고, 사람이 앞에 있는 세션의 도구만 뺀다 · 하네스가 설정 파일을 하나도 읽지 않는다 · 배정된 훅만 돌고, 도는 중에 끄지 못한다", () => {
   const a = claudeJobArgv({ mcp: true, system: true, live: true, skills: true, search: true, computer: { hooks: null } });
   //  ★ 셸이 있는 실행은 설정 파일을 고칠 수 있다 — 앞 실행이 남긴 것이든 도는 중에 적은 것이든, 하나라도 읽으면 모델 요청의 주소가 바뀌어 계정의 토큰이 나간다(claudeJobArgv 머리말의 실측).

@@ -60,10 +60,22 @@ t("공용 구독 — 두 동의가 있어야 하고, 구성원의 요청과 자�
   for (const a of [U3_COLLEAGUE, U4_EXTERNAL]) assert.equal(code({ ...seat, requester: said(a) }), "use_not_allowed");
   assert.equal(code({ ...seat, seatOn: false }), "consent_required"); assert.equal(code({ ...seat, seatOn: null }), "unknown"); assert.equal(code({ ...seat, login: false }), "login_required");
 });
-t("띄울 자리가 없는 배포 · Claude 가 아닌 계정은 계정 사실과 무관하게 막는다", () => {
+t("띄울 자리가 없는 배포와 지원하지 않는 공용 계정은 막는다", () => {
   for (const account of [DEFAULT_ACCOUNT, MINE, SEAT]) assert.equal(code({ account, surface: false }), "executor_off");
-  for (const account of [{ ...DEFAULT_ACCOUNT, provider: "openai" }, { ...MINE, provider: "openai" }] as RunAccountRef[]) assert.equal(code({ account }), "unsupported");
+  for (const account of [{ ...DEFAULT_ACCOUNT, provider: "openai" }, { ...SEAT, provider: "openai" }] as RunAccountRef[]) assert.equal(code({ account }), "unsupported");
   assert.equal(code({ surface: null }), "unknown");
+});
+t("내 ChatGPT — 허락한 내 정기 업무만 실행한다", () => {
+  const account = { ...MINE, provider: "openai" } as RunAccountRef;
+  const mine = { account, requester: timer("u1") };
+  assert.equal(code(mine), "ready");
+  assert.equal(troubleOf("ChatGPT 사용 한도 초과", NOW)?.kind, "limit");
+  assert.equal(troubleOf("AI 연결 필요 — ChatGPT", NOW)?.kind, "login");
+  assert.equal(code({ ...mine, uses: [] }), "consent_required");
+  assert.equal(code({ ...mine, uses: ["own_requests"] }), "use_not_allowed");
+  assert.equal(code({ ...mine, login: false }), "login_required");
+  assert.equal(code({ ...mine, limitedUntil: NOW + 1 }), "limit_reached");
+  for (const requester of [said(), said(U2), timer("u2"), timer(null)]) assert.equal(code({ account, requester }), "use_not_allowed");
 });
 t("쓸 수 있다는 답은 ready 하나뿐이고, 어떤 문장에도 계정 주인의 id 가 없다", () => {
   const owner = "secret-owner-id";

@@ -21,7 +21,7 @@ export interface AccountDeps {
   /** 공용 구독의 id — 관리자가 정한 차례대로. */
   shared(): Promise<string[]>;
   /** 그 사람의 Claude 로그인을 빌릴 수 있나(읽기만). */
-  loggedIn(memberId: string): Promise<boolean>;
+  loggedIn(memberId: string, provider: RunAccountRef["provider"]): Promise<boolean>;
   /** 그 에이전트가 없으면 null, 있으면 이 사람이 책임자 · 관리자인가. */
   manages(memberId: string, agentKey: string): Promise<boolean | null>;
   defaultAgent(): Promise<string | null>;
@@ -77,7 +77,7 @@ export function createAccounts(d: AccountDeps): AgentAccounts {
     const who = account.kind === "workspace_key" ? null : account.memberId;
     const [surface, daily, key, ownerActive, seatOn, login, block] = await Promise.all([
       unknown(d.surface()), who ? null : d.dailyLimitUntil(), who ? null : unknown(d.workspaceKey()), account.kind === "member" ? unknown(d.activeHuman(who!)) : null,
-      account.kind === "service_seat" ? unknown(d.seatOn(who!)) : null, who ? unknown(d.loggedIn(who)) : null, blockOf(account)]);
+      account.kind === "service_seat" ? unknown(d.seatOn(who!)) : null, who ? unknown(d.loggedIn(who, account.provider)) : null, blockOf(account)]);
     const limitedUntil = daily === null ? block.limitedUntil : Math.max(daily, block.limitedUntil ?? 0);
     const replaced = key?.since != null && block.loginFailedAt !== null && key.since > block.loginFailedAt;
     return judgeAccount({ account, uses, requester, surface, key: key?.has ?? null, ownerActive, seatOn, login, loginFailedAt: replaced ? null : block.loginFailedAt, limitedUntil, now: d.now() });
@@ -141,7 +141,10 @@ export function createAccounts(d: AccountDeps): AgentAccounts {
       const cur = await rowOf(agentKey);
       const list: Array<{ account: AccountRef; label: string }> = [{ account: DEFAULT_ACCOUNT, label: "워크스페이스 API 키" }, { account: SHARED_ACCOUNT, label: "공용 구독" }];
       for (const m of await d.seats()) list.push({ account: seatRef(m), label: `${await d.nameOf(m)} 님의 구독(공용으로 지정)` });
-      if (await d.activeHuman(actor)) list.push({ account: { kind: "member", provider: "anthropic", memberId: actor }, label: "내 Claude 계정" });
+      if (await d.activeHuman(actor)) {
+        list.push({ account: { kind: "member", provider: "anthropic", memberId: actor }, label: "내 Claude 계정" });
+        list.push({ account: { kind: "member", provider: "openai", memberId: actor }, label: "내 ChatGPT 계정 · 내 컴퓨터의 정기 업무" });
+      }
       if (cur && !list.some((x) => sameAccount(x.account, cur.account))) {
         const a = cur.account;
         list.push({ account: a, label: a.kind === "workspace_key" ? "워크스페이스 API 키" : a.kind === "shared" ? "공용 구독" : a.kind === "member" ? `개인 계정 · ${await d.nameOf(a.memberId)}` : `${await d.nameOf(a.memberId)} 님의 구독(공용으로 지정)` });
@@ -155,7 +158,9 @@ export function createAccounts(d: AccountDeps): AgentAccounts {
       const bad = accountRefError(account);
       if (bad) throw new HttpError(400, bad);
       await assertManages(actor, agentKey);
+      if (account.provider === "openai" && (account.kind !== "member" || account.memberId !== actor)) throw new HttpError(403, "본인 ChatGPT 계정만 선택할 수 있습니다");
       const uses = o.uses === undefined ? [] : usesOf(o.uses);
+      if (account.provider === "openai" && (uses.length !== 1 || uses[0] !== "own_schedules")) throw new HttpError(400, "내 ChatGPT 계정은 내가 만든 정기 업무에만 쓸 수 있습니다");
       if (uses.length && !(account.kind === "member" && account.memberId === actor)) throw new HttpError(403, "계정을 써도 된다는 허락은 그 계정의 주인만 합니다", { body: { code: "not_owner" } });
       if (account.kind === "member" && !(await d.activeHuman(account.memberId))) throw new HttpError(400, "이 워크스페이스에서 활동 중인 사람의 계정만 지정할 수 있습니다", { body: { code: "not_active" } });
       if (account.kind === "service_seat" && !(await d.seatOn(account.memberId))) throw new HttpError(400, "공용 구독으로 켜진 계정이 아닙니다", { body: { code: "not_a_seat" } });
@@ -176,7 +181,11 @@ export function createAccounts(d: AccountDeps): AgentAccounts {
       const xs = usesOf(uses);
       if (!xs.length) throw new HttpError(400, "허락할 쓰임을 하나 이상 고르세요");
       if (!(await d.activeHuman(owner))) throw new HttpError(403, "활동 중인 구성원만 허락할 수 있습니다", { body: { code: "not_active" } });
-      return change(agentKey, "consent", owner, (cur) => ({ account: mine(cur, owner).account, uses: xs }));
+      return change(agentKey, "consent", owner, (cur) => {
+        const account = mine(cur, owner).account;
+        if (account.provider === "openai" && (xs.length !== 1 || xs[0] !== "own_schedules")) throw new HttpError(400, "내 ChatGPT 계정은 내가 만든 정기 업무에만 쓸 수 있습니다");
+        return { account, uses: xs };
+      });
     },
     async revoke(agentKey, owner) {
       const v = await change(agentKey, "revoke", owner, (cur) => (mine(cur, owner).uses.length ? { account: cur!.account, uses: [] } : null));
