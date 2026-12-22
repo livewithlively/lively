@@ -4237,7 +4237,7 @@
   "name": "session_resources",
   "scope": "memory",
   "mcp": true,
-  "mutates": true,
+  "mutates": false,
   "rest": [],
   "input_hash": "61937c52d8be5aaf"
  },

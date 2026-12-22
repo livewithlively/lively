@@ -88,7 +88,7 @@ export interface CgroupLimit {
   /**
    * #5082 — 판 안의 한 프로세스가 OOM-kill 됐을 때 scope 를 어떻게 하나(systemd OOMPolicy). "continue" = 그 프로세스만 끊기고 나머지는 산다 ·
    *  "stop"(systemd 기본) = scope 전체를 멈춘다. 주면 box-cgspawn 에 다섯 번째 값으로 넘긴다 — 그 자리는 스왑 값 뒤라, 스왑을 안 줬으면
-   *  "infinity"(스왑 무제한 = 종전)를 앞에 채운다. 앱 AI 작업 판만 continue 를 준다(사람 세션은 종전 그대로).
+   *  "infinity"(스왑 무제한 = 종전)를 앞에 채운다. 안 주면 래퍼가 continue 로 띄운다(#6705 — 사람 세션도 넘친 프로세스만 끊긴다).
    */
   oomPolicy?: "stop" | "continue";
 }
