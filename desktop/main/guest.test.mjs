@@ -12,7 +12,7 @@ import { PassThrough } from "node:stream";
 import { accountKey, failureOf, folderName, guestSize, readinessOf, readRelease, REASON_TEXT, retryDelay, shouldStop } from "./guest-policy.mjs";
 import { doubtRelease, ensureDisk, ensureRelease, haveRelease } from "./guest-files.mjs";
 import { createGuest } from "./guest.mjs";
-import { createGuestApp } from "./guest-app.mjs";
+import { createGuestApp, runnerPath } from "./guest-app.mjs";
 import { enableSpec, folderSpec, parseFolderId, parseHarnesses, parseOn } from "./guest-bridge.mjs";
 
 const tmp = () => mkdtempSync(join(tmpdir(), "liv-guest-"));
@@ -276,7 +276,7 @@ test("페이지가 준 값은 꼴을 본다", () => {
 });
 test("확인 창 ★ 무엇을 얼마나 어디서 받는지 다 적는다 · 기본 단추는 [취소] · 폴더는 읽기가 앞", () => {
   const s = { bytes: 950e6, size: { memoryMb: 6144 }, harnesses: [{ id: "claude", name: "Claude Code", vendor: "Anthropic", bytes: 130e6 }, { id: "codex", name: "Codex", vendor: "OpenAI", bytes: 160e6 }] }, c = enableSpec({ state: s, harnesses: ["claude"], platform: "win32", autolaunch: false });
-  assert.match(c.detail, /950MB[\s\S]*Anthropic[\s\S]*130MB[\s\S]*약관[\s\S]*6GB[\s\S]*함께 켭니다/); assert.doesNotMatch(c.detail, /Codex/); assert.equal(c.buttons[c.defaultId], "취소"); assert.equal(folderSpec("/a").buttons[folderSpec("/a").defaultId], "읽기만 허용");
+  assert.match(c.detail, /950MB[\s\S]*Anthropic[\s\S]*130MB[\s\S]*약관[\s\S]*6GB[\s\S]*함께 켭니다/); assert.doesNotMatch(c.detail, /Codex/); assert.equal(c.title, "라이블리"); assert.doesNotMatch(c.detail, /하이퍼바이저/); assert.match(enableSpec({ state: { ...s, reason: "platform-off" }, harnesses: [], platform: "win32", autolaunch: true }).detail, /하이퍼바이저[\s\S]*관리자 승인[\s\S]*다시 시작/); assert.equal(c.buttons[c.defaultId], "취소"); assert.equal(folderSpec("/a").buttons[folderSpec("/a").defaultId], "읽기만 허용");
 });
 function app(m, o = {}) {
   const dir = tmp(), releaseFile = join(dir, "r.json"), source = join(dir, "runner"), asked = []; writeFileSync(releaseFile, JSON.stringify(releaseOf())); writeFileSync(source, "실행기"); const s = { auth: { gw: "https://acme.test", headers: { Cookie: "a=1" } }, member: "kim", yes: true, answer: 0, folder: "/Users/kim/일", auto: false, ...o };
@@ -285,9 +285,21 @@ function app(m, o = {}) {
     request: async (u, q) => { const p = new URL(u).pathname; if (!p.startsWith("/api")) return files(u, q); sent.push([q.method ?? "GET", p]); return Response.json(p.endsWith("whoami") ? { member_id: s.member } : p === "/api/ui/nodes/guest" ? { node: "guest-1", token: "비밀", member: "kim", workspace: { id: "w", slug: "acme" } } : {}); } });
   return { a, s, asked, files, sent };
 }
+test("윈도우 실행기는 앱 밖에 복사해 쓴다 · 승인 창에 보일 이름 · 앞 판은 지운다 · 맥은 앱 안의 것 그대로", () => {
+  const dir = tmp(), source = join(dir, "lively-guest-win.exe"), at = () => runnerPath({ platform: "win32", source, dir }); writeFileSync(source, "하나"); const a = at();
+  assert.match(a, /[\\/]bin[\\/][0-9a-f]{16}[\\/]Lively\.exe$/); assert.equal(readFileSync(a, "utf8"), "하나"); assert.equal(at(), a);
+  writeFileSync(source, "둘"); const b = at(); assert.notEqual(a, b); assert.equal(readFileSync(b, "utf8"), "둘"); assert.equal(readdirSync(join(dir, "bin")).length, 1);
+  assert.equal(runnerPath({ platform: "darwin", source, dir }), source); assert.equal(runnerPath({ platform: "win32", source: join(dir, "없음"), dir }), join(dir, "없음"));
+});
 test("앱 ★ 확인 창에서 그만두면 아무것도 받지 않는다 · 허락하면 준비하고 자동 시작도 켠다", async () => {
   const m = machine(), x = app(m, { yes: false }); await x.a.sync(); const no = await x.a.bridge.enable({ harnesses: ["claude"] }); assert.equal(no.cancelled, true); assert.equal(no.state.enabled, false); assert.deepEqual(x.files.hits, []); assert.equal(x.s.auto, false);
   x.s.yes = true; assert.equal((await x.a.bridge.enable({ harnesses: ["claude"] })).ok, true); assert.equal(x.s.auto, true); await until(() => x.a.state().state === "ready"); assert.equal((await x.a.bridge.enable({ harnesses: ["없는 도구"] })).ok, false);
+});
+test("앱 ★ 윈도우 기능이 꺼져 있으면 허락한 자리에서 바로 승인으로 이어진다 · 거부하면 그대로 두고, 설정에서 다시 할 수 있다", async () => {
+  const readiness = { ...HOST, state: "needs-consent" }, m = machine({ readiness }), x = app(m); await x.a.sync(); m.platform = "declined";
+  assert.equal((await x.a.bridge.enable({ harnesses: [] })).cancelled, true); assert.equal(m.ops().filter((o) => o === "request-platform").length, 1, "승인 창을 띄우지 않았다"); assert.equal(x.asked.length, 1, "창을 두 번 물었다");
+  assert.deepEqual([x.a.state().state, x.a.state().reason, x.a.state().enabled], ["needs-consent", "platform-off", true]);
+  m.platform = readiness.state = "needs-reboot"; assert.equal((await x.a.bridge.platform()).ok, true); assert.equal(x.asked.length, 2); assert.equal(x.a.state().state, "needs-reboot");
 });
 test("앱 — 폴더는 사람이 고르고 정한 대로만 · 그만두면 연결하지 않는다", async () => {
   const m = machine(), x = app(m); await x.a.sync(); assert.equal((await x.a.bridge.addFolder()).ok, false, "준비 전에는 연결하지 않는다"); await x.a.bridge.enable({ harnesses: ["claude"] }); await until(() => x.a.state().state === "ready");

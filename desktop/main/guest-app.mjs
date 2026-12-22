@@ -1,7 +1,7 @@
 // 격리 실행(#6707)을 앱에 잇는다 — 로그인 따라가기, 서버에 말하기, 서버가 부르면 켜기, 설정 칸의 동작, 종료 확인.
 //  Electron 은 쓰지 않는다. 창, 확인 창, 쿠키는 main.mjs 가 함수로 넘긴다.
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { createGuest } from "./guest.mjs";
 import { readRelease } from "./guest-policy.mjs";
@@ -9,14 +9,14 @@ import { enableSpec, folderErrorText, folderSpec, lanSpec, parseFolderId, parseH
 
 const RUNNER = { darwin: "lively-guest-mac", win32: "lively-guest-win.exe" };
 
-/** 윈도우에서는 실행 중인 파일을 갈아 끼울 수 없다. 앱 폴더 밖에 복사해 쓰면 앱 업데이트가 막히지 않는다. */
+/** 윈도우에서는 실행 중인 파일을 갈아 끼울 수 없다. 앱 폴더 밖에 복사해 쓰면 앱 업데이트가 막히지 않는다. 파일 이름은 관리자 승인 창에 그대로 보이므로 사람이 아는 이름으로 둔다. */
 export function runnerPath({ platform, source, dir }) {
   if (platform !== "win32" || !existsSync(source)) return source;
-  const body = readFileSync(source), bin = join(dir, "bin"), name = `${createHash("sha256").update(body).digest("hex").slice(0, 16)}.exe`;
-  mkdirSync(bin, { recursive: true, mode: 0o700 });
-  if (!existsSync(join(bin, name))) copyFileSync(source, join(bin, name));
-  for (const f of readdirSync(bin)) if (f !== name) try { rmSync(join(bin, f)); } catch { /* 앞선 게스트가 아직 쓰고 있다. 다음에 지운다 */ }
-  return join(bin, name);
+  const body = readFileSync(source), bin = join(dir, "bin"), hash = createHash("sha256").update(body).digest("hex").slice(0, 16), file = join(bin, hash, "Lively.exe");
+  mkdirSync(join(bin, hash), { recursive: true, mode: 0o700 });
+  if (!existsSync(file)) { copyFileSync(source, `${file}.new`); renameSync(`${file}.new`, file); }   // 복사하다 끊긴 파일을 쓰지 않는다
+  for (const f of readdirSync(bin)) if (f !== hash) try { rmSync(join(bin, f), { recursive: true }); } catch { /* 앞선 게스트가 아직 쓰고 있다. 다음에 지운다 */ }
+  return file;
 }
 const readJson = (f) => { try { return JSON.parse(readFileSync(f, "utf8")); } catch { return null; } };
 
@@ -86,6 +86,14 @@ export function createGuestApp(o) {
 
   const no = (text) => ({ ok: false, text, state: state() }), cancelled = () => ({ ok: false, cancelled: true, state: state() }), yes = () => ({ ok: true, state: state() });
   const later = (p, what) => { p.catch((e) => o.log(`${what}: ${e.message}`)); };
+  /** 윈도우 기능을 켜는 관리자 승인 창을 띄운다. 거부하면 아무것도 바뀌지 않는다. */
+  async function askPlatform() {
+    const r = await guest.requestPlatform();
+    if (r === "declined") return cancelled();
+    if (r === "failed") return no("Windows 기능을 켜지 못했습니다. 회사에서 관리하는 컴퓨터라면 관리자에게 문의해 주세요.");
+    if (state().enabled && r === "ready") later(guest.enable(), "준비");
+    return yes();
+  }
   const bridge = {
     state: async () => { void sync(); return state(); },
     async enable(arg) {
@@ -95,17 +103,14 @@ export function createGuestApp(o) {
       if (!guest.account()) return no("워크스페이스에 로그인한 뒤 다시 시도해 주세요.");
       if (!(await o.confirm(enableSpec({ state: s, harnesses, platform: o.platform, autolaunch: o.autolaunch() !== false })))) return cancelled();
       if (o.autolaunch() === false) await o.setAutolaunch(true).catch(() => {});
-      later(guest.enable(harnesses), "준비");   // 오래 걸린다. 화면은 상태 알림으로 따라온다
-      return s.reason === "platform-off" ? bridge.platform() : yes();
+      const job = guest.enable(harnesses); later(job, "준비");   // 오래 걸린다. 화면은 상태 알림으로 따라온다
+      if (s.reason !== "platform-off") return yes();
+      await job.catch(() => {});   // 윈도우 기능이 꺼져 있으면 준비는 거기서 바로 멈춘다. 이어서 승인을 받는다(무엇을 켜는지는 방금 창에서 말했다)
+      return askPlatform();
     },
     async platform() {
       if (state().reason !== "platform-off") return yes();
-      if (!(await o.confirm(platformSpec()))) return cancelled();
-      const r = await guest.requestPlatform();
-      if (r === "declined") return cancelled();
-      if (r === "failed") return no("Windows 기능을 켜지 못했습니다. 회사에서 관리하는 컴퓨터라면 관리자에게 문의해 주세요.");
-      if (state().enabled && r === "ready") later(guest.enable(), "준비");
-      return yes();
+      return await o.confirm(platformSpec()) ? askPlatform() : cancelled();
     },
     async tool(arg) { const ids = parseHarnesses(arg, state().harnesses.map((h) => h.id)); if (ids?.length !== 1) return no("요청을 읽지 못했습니다."); return await install(ids[0]) ? yes() : cancelled(); },
     async disable() { await guest.disable(); return yes(); },

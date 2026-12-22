@@ -25,6 +25,7 @@ export function enableSpec({ state, harnesses, platform, autolaunch }) {
     ...tools.map(toolLine),
     `· 켜져 있는 동안 메모리를 최대 ${Math.round((state.size?.memoryMb ?? 0) / 1024)}GB까지 씁니다. 작업이 없으면 10분 뒤에 끕니다.`,
     ...(autolaunch ? [] : ["· 컴퓨터를 켤 때 라이블리 앱을 함께 켭니다. 설정에서 끌 수 있습니다."]),
+    ...(state.reason === "platform-off" ? ["· «Windows 하이퍼바이저 플랫폼» 기능을 켭니다. 다음 창에서 관리자 승인이 필요합니다. 컴퓨터를 다시 시작해야 할 수 있지만 자동으로 다시 시작하지는 않습니다."] : []),
   ];
   return spec("준비하기", "이 컴퓨터에서도 AI가 일하게 할까요?",
     `${lines.join("\n")}\n\nAI는 이 전용 환경 안에서만 일합니다. 이 컴퓨터의 파일은 직접 연결한 폴더만 볼 수 있습니다. ${platform === "win32" ? "쓰고 있는 WSL과 도커" : "쓰고 있는 개발 도구와 도커"} 설정은 바꾸지 않습니다.\n준비하는 동안에도 중앙 컴퓨터에서 계속 일할 수 있습니다.`);

@@ -175,6 +175,7 @@ export async function maybePromptGuest(o: { waitFree: () => Promise<boolean>; op
   if (r.cancelled) return later();
   const action = o.openComputer ? { label: '진행 보기', run: o.openComputer } : undefined;
   if (!r.ok) { toast(r.text || '준비를 시작하지 못했습니다.', { error: true, ...(action ? { action } : {}) }); return 'none'; }
-  toast('이 컴퓨터를 준비하고 있습니다. 그동안 중앙 컴퓨터에서 바로 일할 수 있습니다.', action ? { action } : {});
+  const reboot = readGuestState(await bridge.state().catch(() => null))?.state === 'needs-reboot';
+  toast(`${reboot ? '컴퓨터를 다시 시작하면 준비를 이어갑니다.' : '이 컴퓨터를 준비하고 있습니다.'} 그동안 중앙 컴퓨터에서 바로 일할 수 있습니다.`, action ? { action } : {});
   return 'started';
 }
