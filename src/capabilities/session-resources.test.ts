@@ -65,15 +65,14 @@ test("중앙의 최대치는 기본 상한의 두 배다. 정책이 없으면 �
 });
 
 test("늘린 만큼 크레딧이 빨리 줄어드는 속도를 붙인다 — 계정 서버의 차감과 같은 식", () => {
-  //  lvly-cloud sessionusage.test.ts S22·R1 과 같은 표다. 한쪽만 바뀌면 화면과 실제 차감이 어긋난다.
-  const rate = (memMb: number, cpus: number) => creditRate({ memMb, cpus }, { memMb: 1536, cpus: 1.5 });
+  //  lvly-cloud sessionusage.test.ts S22·S23 과 같은 표다. 한쪽만 바뀌면 화면과 실제 차감이 어긋난다.
+  const rate = (memMb: number, cpus: number | null, base: object = { memMb: 1536, cpus: 1.5 }) => creditRate({ memMb, cpus, base });
   assert.deepEqual([rate(1536, 1.5), rate(3072, 1.5), rate(1536, 1.75), rate(2304, 1.75), rate(768, 0.5), rate(3072, 0.5)], [1, 2, 1.17, 1.5, 1, 2]);
-  assert.equal(creditRate({ memMb: 1536, cpus: null }, { memMb: 1536, cpus: null }), 1);
+  assert.deepEqual([rate(1536, null, { memMb: 1536, cpus: null }), rate(9999, 3, {}), rate(4096, 1.5, { memMb: 4096, cpus: 1.5 })], [1, 1, 1], "기준을 모르거나 그 세션의 기본 그대로면 1");
   const r = { status: "observed", memMb: 5120, cpus: 1.75, base: { cpus: 1.5, memMb: 2560 } };
-  assert.deepEqual(withCredit(r, 2560).credit, { perHour: 2, baseMemMb: 2560 });
-  assert.deepEqual(withCredit({ ...r, memMb: 4096, base: { cpus: 1.5, memMb: 4096 } }, 2560).credit, { perHour: 1.6, baseMemMb: 2560 }, "워크스페이스가 기본을 올려 둔 세션도 그만큼 빨리 쓴다");
-  assert.equal("credit" in withCredit(r, null), false, "크레딧을 쓰지 않는 곳에서는 말하지 않는다");
-  assert.equal("credit" in withCredit({ status: "unavailable" }, 2560), false);
+  assert.deepEqual(withCredit(r, true).credit, { perHour: 2 });
+  assert.equal("credit" in withCredit(r, false), false, "크레딧을 쓰지 않는 곳에서는 말하지 않는다");
+  assert.equal("credit" in withCredit({ status: "unavailable" }, true), false);
 });
 
 test("다른 세션이 방금 더 가져간 몫을 다음 요청에 알린다", () => {

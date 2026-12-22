@@ -10,8 +10,8 @@ export interface SpecReport {
   lastKilled?: { name: string; memMb: number; at: number } | null;
   /** 이 요청을 받을 수 있는 다른 컴퓨터(#6706). */
   alternatives?: unknown[];
-  /** 라이블리 서버의 세션이면 1시간에 쓰는 컴퓨팅 크레딧과, 1배의 기준이 되는 메모리. */
-  credit?: { perHour: number; baseMemMb: number };
+  /** 컴퓨팅 크레딧을 쓰는 라이블리 서버의 세션이면, 지금 사양이 1시간에 쓰는 크레딧. */
+  credit?: { perHour: number };
 }
 export interface SpecChoice { key: string; label: string; need: { cpus?: number; memMb?: number } | null }
 
@@ -25,7 +25,7 @@ const spec = (memMb: number | null | undefined, cpus: number | null | undefined)
 const times = (n: number): string => String(Math.round(n * 10) / 10);
 /** 그 사양이 1시간에 쓰는 크레딧. 서버의 계산(src/capabilities/session-resources.ts creditRate)과 같은 식이다. 크레딧을 쓰지 않는 세션이면 null. */
 function rateOf(r: SpecReport, memMb: number, cpus: number | null | undefined): number | null {
-  return r.credit ? Math.max(1, memMb / r.credit.baseMemMb, cpus && r.base?.cpus ? cpus / r.base.cpus : 1) : null;
+  return r.credit ? Math.max(1, r.base?.memMb ? memMb / r.base.memMb : 1, cpus && r.base?.cpus ? cpus / r.base.cpus : 1) : null;
 }
 
 /** 고를 수 있는 사양. need 가 null 이면 기본으로 돌려주기다. 상한이 없는 실행이면 빈 목록이다. */
@@ -38,9 +38,10 @@ export function specChoices(r: SpecReport): { choices: SpecChoice[]; current: st
     return spec(memMb, cpus) + (rate && !now && times(rate) !== '1' ? ` · 크레딧 ${times(rate)}배` : '');
   };
   const out: SpecChoice[] = [{ key: 'base', label: `기본 ${label(base.memMb, base.cpus)}`, need: null }];
-  const cpus = base.cpus ? Math.max(base.cpus, room.cpus) : undefined;
   for (const [key, by] of [['half', 1.5], ['twice', 2]] as const) {
     const memMb = Math.round((base.memMb * by) / 256) * 256;
+    //  크레딧을 쓰는 세션은 CPU 도 메모리와 같은 배수까지만 함께 늘린다. 크레딧은 더 크게 늘린 쪽을 따르므로, 남는 CPU 를 다 주면 고른 것보다 빨리 준다.
+    const cpus = base.cpus ? Math.max(base.cpus, r.credit ? Math.min(room.cpus, base.cpus * by) : room.cpus) : undefined;
     if (memMb > base.memMb && memMb <= room.memMb) out.push({ key, label: label(memMb, cpus), need: { memMb, ...(cpus ? { cpus } : {}) } });
   }
   const same = (c: SpecChoice): boolean => c.need ? c.need.memMb === r.memMb && (c.need.cpus ?? r.cpus) === r.cpus : r.memMb === base.memMb && r.cpus === base.cpus;

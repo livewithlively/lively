@@ -157,20 +157,19 @@ export async function withNextStep(r: ResourceReport, seat: ResourceSeat, user: 
 
 /**
  * 1시간에 쓰는 컴퓨팅 크레딧(순수). 기본 사양이면 1이고, CPU와 메모리 중 더 크게 늘린 쪽의 배수다. 줄여도 1이다.
- *  실제 차감은 계정 서버가 같은 식으로 한다(lvly-cloud sessionusage.ts creditRate). 바꿀 때는 함께 바꾼다.
+ *  실제 차감은 계정 서버가 같은 식으로 한다(lvly-cloud sessionusage.ts creditRate). 기준(base)도 같은 브로커의 값이다. 바꿀 때는 함께 바꾼다.
  */
-export function creditRate(now: { cpus?: unknown; memMb?: unknown }, base: { cpus?: unknown; memMb: number }): number {
+export function creditRate(r: Record<string, unknown>): number {
+  const base = (r.base ?? {}) as { cpus?: unknown; memMb?: unknown };
   const times = (a: unknown, b: unknown) => typeof a === "number" && typeof b === "number" && b > 0 && a > b ? a / b : 1;
-  return Math.round(Math.max(times(now.memMb, base.memMb), times(now.cpus, base.cpus)) * 100) / 100;
+  return Math.round(Math.max(times(r.memMb, base.memMb), times(r.cpus, base.cpus)) * 100) / 100;
 }
-/** 크레딧을 쓰는 중앙 세션의 답에 차감 속도를 붙인다. baseMemMb 는 1배의 기준이고, 모르면 붙이지 않는다. */
-export function withCredit(r: ResourceReport, baseMemMb: number | null): ResourceReport {
-  if (!baseMemMb || typeof r.memMb !== "number") return r;
-  const cpus = (r.base as { cpus?: unknown } | undefined)?.cpus;
-  return { ...r, credit: { perHour: creditRate({ cpus: r.cpus, memMb: r.memMb }, { cpus, memMb: baseMemMb }), baseMemMb } };
+/** 크레딧을 쓰는 중앙 세션의 답에 차감 속도를 붙인다. 사양을 모르는 답에는 붙이지 않는다. */
+export function withCredit(r: ResourceReport, on: boolean): ResourceReport {
+  return on && typeof r.memMb === "number" && r.base ? { ...r, credit: { perHour: creditRate(r) } } : r;
 }
 const priced = async (r: ResourceReport): Promise<ResourceReport> =>
-  withCredit(r, await import("./delivery/plan-gate.js").then((m) => m.computeCreditBase()).catch(() => null));
+  withCredit(r, await import("./delivery/plan-gate.js").then((m) => m.usesSpecRate()).catch(() => false));
 
 export const sessionResourceCapabilities: Capability[] = [{
   name: "session_resources", title: "현재 실행의 자원 조회와 조절",

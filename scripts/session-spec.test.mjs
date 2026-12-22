@@ -48,14 +48,18 @@ test("메모리가 모자라 종료한 프로그램과, 여유가 있는 다른 
 });
 
 test("라이블리 서버의 세션은 고르기 전에 크레딧이 몇 배로 줄어드는지 보이고, 지금 사양의 속도는 줄 아래에 적는다", () => {
-  const paid = (o = {}) => central({ credit: { perHour: 1, baseMemMb: 2560 }, ...o }), labels = (r) => specChoices(r).choices.map((c) => c.label);
+  const paid = (o = {}) => central({ credit: { perHour: 1 }, ...o }), labels = (r) => specChoices(r).choices.map((c) => c.label);
   assert.deepEqual(labels(paid()), ["기본 2.5GB · 1.5코어", "3.8GB · 1.75코어 · 크레딧 1.5배", "5GB · 1.75코어 · 크레딧 2배"]);
-  const twice = paid({ memMb: 5120, cpus: 1.75, credit: { perHour: 2, baseMemMb: 2560 } });
+  const twice = paid({ memMb: 5120, cpus: 1.75, credit: { perHour: 2 } });
   assert.deepEqual(labels(twice), ["기본 2.5GB · 1.5코어", "3.8GB · 1.75코어 · 크레딧 1.5배", "5GB · 1.75코어"], "고른 칸에는 다시 적지 않는다");
   assert.equal(creditText(twice), "이 사양은 1시간에 컴퓨팅 크레딧이 2씩 줄어듭니다");
-  assert.deepEqual([creditText(paid()), creditText(central()), creditText(paid({ credit: { perHour: 1.04, baseMemMb: 2560 } }))], ["", "", ""], "기본 속도면 말하지 않는다");
+  assert.deepEqual([creditText(paid()), creditText(central()), creditText(paid({ credit: { perHour: 1.04 } }))], ["", "", ""], "기본 속도면 말하지 않는다");
   assert.equal(specOutcome({ ...twice, status: "applied" }).text, "사양을 바꿨습니다. 지금 5GB · 1.75코어입니다. 이 사양은 1시간에 컴퓨팅 크레딧이 2씩 줄어듭니다.");
-  //  워크스페이스가 세션 메모리 정책을 올려 둔 곳 — 기본 사양도 1배보다 빠르다.
-  const raised = paid({ memMb: 6144, cpus: 1.75, base: { cpus: 1.5, memMb: 4096 }, available: { cpus: 1.75, memMb: 8192 }, credit: { perHour: 2.4, baseMemMb: 2560 } });
-  assert.deepEqual(labels(raised), ["기본 4GB · 1.5코어 · 크레딧 1.6배", "6GB · 1.75코어", "8GB · 1.75코어 · 크레딧 3.2배"]);
+});
+
+test("코어가 많이 남아도, 크레딧을 쓰는 세션은 CPU를 고른 배수까지만 함께 늘린다", () => {
+  const wide = { cpus: 1, memMb: 2560, base: { cpus: 1, memMb: 2560 }, available: { cpus: 7.75, memMb: 5120 } }, cpus = (r) => specChoices(r).choices.map((c) => c.need?.cpus ?? null);
+  assert.deepEqual(cpus(central({ ...wide, credit: { perHour: 1 } })), [null, 1.5, 2]);
+  assert.deepEqual(specChoices(central({ ...wide, credit: { perHour: 1 } })).choices.map((c) => c.label), ["기본 2.5GB · 1코어", "3.8GB · 1.5코어 · 크레딧 1.5배", "5GB · 2코어 · 크레딧 2배"]);
+  assert.deepEqual(cpus(central(wide)), [null, 7.75, 7.75], "내 컴퓨터의 세션은 남는 만큼 다 준다");
 });
