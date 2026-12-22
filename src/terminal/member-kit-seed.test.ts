@@ -253,6 +253,20 @@ await t("[K11] ★ 같은 사람이 워크스페이스 B 에서 처음 세션을
   assert.equal(b2.minted.length, 0);
 });
 
+// ── #6707 — 고객 기기의 게스트. 연결을 끊으면 심어 둔 토큰을 서버가 회수한다 ──
+await t("[K12] ★ 마커가 있어도 심어 둔 토큰이 거절되면 새 토큰으로 다시 심는다 · 통하면 건드리지 않는다", async () => {
+  const home = path.join(process.env.LIVELY_MEMBER_HOME_BASE!, "box_u-k12"), file = path.join(home, ".lively", "token");
+  fs.mkdirSync(path.join(home, ".lively"), { recursive: true });
+  fs.writeFileSync(path.join(home, ".lively", ".kit-seeded-v2"), "ok"); fs.writeFileSync(file, "tok-old");
+  const asked: string[] = [], live = okDeps();
+  await ensureMemberKitSeeded(user("u-k12") as never, "box_u-k12", { ...live.deps, alive: async (tk) => { asked.push(tk); return true; } });
+  assert.deepEqual(asked, ["tok-old"]); assert.equal(live.minted.length, 0); assert.equal(fs.readFileSync(file, "utf8"), "tok-old");
+  const { withTenant } = await import("../org/tenant-context.js"), dead = okDeps();   // 다른 워크스페이스로 물어 «이미 심었다» 는 기억을 비켜 간다
+  await withTenant({ id: "t-k12", slug: "ws-k12" }, () => ensureMemberKitSeeded(user("u-k12") as never, "box_u-k12", { ...dead.deps, alive: async () => false }));
+  assert.equal(dead.minted.length, 1); assert.equal(fs.readFileSync(file, "utf8"), dead.minted[0]);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(home, ".claude", "settings.json"), "utf8")).token, dead.minted[0], "설정도 새 토큰으로 다시 만든다");
+});
+
 installTenantSlugResolver(() => null);
 delete process.env.LIVELY_MEMBER_EXEC;
 fs.rmSync(tmp, { recursive: true, force: true });
