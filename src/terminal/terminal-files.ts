@@ -793,8 +793,8 @@ export function registerTerminalFiles(app: express.Express, verifier: BearerVeri
     const nodeId = await nodeFor(req);
     if (nodeId) {
       const me = idOf(userOf(req));
-      const gw = await gatewayUploadForNodeSession(req.params.id, me, UPLOAD_DIR);
-      if (gw) { res.json({ dir: gw.nodeAbs }); return; }
+      const slot = await gatewayUploadForNodeSession(req.params.id, me, UPLOAD_DIR);
+      if (slot) { res.json({ dir: slot.nodeAbs }); return; }
       const d = await nodeRpc<{ root?: string }>(nodeId, "fsLs", { id: req.params.id, sub: "", user: { userId: me } });
       const root = typeof d?.root === "string" ? d.root : "";
       const sep = root.includes("\\") && !root.includes("/") ? "\\" : "/";
