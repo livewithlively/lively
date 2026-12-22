@@ -1851,6 +1851,79 @@ t("V5 업데이트 상태 문구 — reason 마다 다르고, '구조적 불가'
   });
 }
 
+// ── Z7h. 산출물 실행 검증 (#3938 · verify-packaged.mjs) — «만든 앱이 실제로 뜨는가» ──────────────────────────────
+// 이 검증은 도입 뒤 넉 달 동안 릴리스에서 한 번도 돌지 않았다: 잡이 깔지 않는 모듈(루트의 ws)을 찾다 죽었고, 스텝이
+//  continue-on-error 라 초록으로 찍혔다. 안 도는 사이 판정 하나(cliFound)는 앱이 더는 주지 않는 값이 됐다.
+//  그래서 세 가지를 PR 에서 못박는다 — 판정이 틀린 것을 잡는가 · 판정이 읽는 값을 지금 앱이 주는가 · 릴리스를 실제로 막는가.
+{
+  const { judgePackaged, findPackagedApp } = await import("../verify-packaged.mjs");
+  const { mkdirSync, writeFileSync } = await import("node:fs");
+  const { dirname } = await import("node:path");
+  const read = (rel) => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), "utf8").replace(/\r\n/g, "\n");
+  const V = "0.1.460";
+  const good = () => ({ title: "라이블리", bg: "rgb(255, 255, 255)", preload: "function", signin: { screen: "start", appVersion: V }, ver: `버전 ${V}` });
+  const failed = (facts, v = V) => judgePackaged(facts, v).filter((c) => !c.ok).map((c) => c.id);
+
+  t("Z7h1 ★ 판정 — 멀쩡하면 전부 통과, 하나가 깨지면 그 하나를 짚는다", () => {
+    assert.deepEqual(failed(good()), []);
+    assert.deepEqual(failed({ ...good(), title: "" }), ["html"], "렌더러 HTML 이 빠진 앱");
+    assert.deepEqual(failed({ ...good(), bg: "rgba(0, 0, 0, 0)" }), ["css"], "CSS 가 빠진 앱");
+    assert.deepEqual(failed({ ...good(), preload: "undefined" }), ["preload"]);
+    assert.deepEqual(failed({ ...good(), signin: null }), ["ipc"], "메인이 답하지 않는 앱");
+    assert.deepEqual(failed({ ...good(), signin: { screen: "start", appVersion: "0.1.459" } }), ["ipc"], "다른 판을 재고 통과했다");
+    assert.deepEqual(failed({ ...good(), ver: "" }), ["screen"], "렌더러 JS 가 안 돈 앱(화면에 버전이 안 그려진다)");
+    assert.deepEqual(failed({ ...good(), ver: "버전 0.1.4600" }), ["screen"], "버전이 앞부분만 같다");
+  });
+
+  t("Z7h2 ★ 못 읽은 것은 통과가 아니다 — 값이 없거나 빈 판정은 전부 실패다", () => {
+    for (const nothing of [null, undefined, {}]) assert.equal(failed(nothing).length, judgePackaged(good(), V).length, JSON.stringify(nothing));
+    assert.ok(failed({ ...good(), signin: { screen: "start" }, ver: "버전 undefined" }, undefined).includes("ipc"), "견줄 버전이 없는데 통과했다");
+  });
+
+  t("Z7h3 산출물 찾기 — 세 OS 의 폴더 꼴, 없으면 null", () => {
+    const dir = mkdtempSync(join(tmpdir(), "rel-"));
+    const put = (p) => { mkdirSync(dirname(join(dir, p)), { recursive: true }); writeFileSync(join(dir, p), ""); };
+    try {
+      assert.equal(findPackagedApp(join(dir, "없는-폴더")), null);
+      for (const [os, p] of [["mac", "mac-universal/Lively.app/Contents/MacOS/Lively"], ["win", "win-unpacked/Lively.exe"], ["linux", "linux-unpacked/lively-desktop"]]) {
+        const rel = join(dir, os);
+        mkdirSync(rel, { recursive: true }); writeFileSync(join(rel, "latest.yml"), "");
+        assert.equal(findPackagedApp(rel), null, `${os}: 앱이 없는데 찾았다고 한다`);
+        put(`${os}/${p}`);
+        assert.equal(findPackagedApp(rel), join(rel, ...p.split("/")));
+      }
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  t("Z7h4 ★ 판정이 읽는 값을 지금 앱이 준다 — 앱을 바꾸면 릴리스 날이 아니라 여기서 안다", () => {
+    const html = read("../renderer/index.html"), js = read("../renderer/app.js"), main = read("./main.mjs"), pre = read("../preload/preload.cjs");
+    const title = /<title>([^<]*)<\/title>/.exec(html);
+    assert.ok(title && !failed({ ...good(), title: title[1] }).length, "창 제목이 판정과 다르다");
+    assert.match(html, /id="ver"/, "버전 칸(#ver)이 없다");
+    assert.ok(js.includes('$("ver").textContent = view.appVersion ? `버전 ${view.appVersion}` : "";'), "버전을 그리는 줄이 바뀌었다 — verify-packaged.mjs 의 screen 판정도 함께 고칠 것");
+    assert.match(pre, /getState: \(\) => ipcRenderer\.invoke\(IPC\.GET_STATE\)/);
+    assert.match(main, /ipcMain\.handle\(IPC\.GET_STATE, \(\) => \(\{ signin: signinPayload\(\) \}\)\)/, "getState 의 꼴이 바뀌었다 — verify-packaged.mjs 의 ipc 판정도 함께 고칠 것");
+    assert.match(main, /const signinPayload = \(\) => \(\{ \.\.\.signinView, appVersion: safeAppVersion\(\)/);
+    assert.match(main, /let signinView = \{ screen: "start"/);
+  });
+
+  t("Z7h5 ★ 배선 — 빌드 뒤 · 업로드 앞에서 돌고, 실패를 삼키지 않고, 잡이 깔지 않는 모듈을 찾지 않는다", () => {
+    const wf = read("../../.github/workflows/release-desktop.yml");
+    const at = (s) => { const i = wf.indexOf(s); assert.ok(i >= 0, `워크플로에 «${s}» 가 없다`); return i; };
+    const runAt = at("run: node verify-packaged.mjs");
+    assert.ok(at("electron-builder --mac") < runAt && at("electron-builder --win") < runAt && runAt < at("softprops/action-gh-release"), "순서가 빌드 → 실행 검증 → 업로드가 아니다");
+    const step = wf.slice(0, runAt).split("- name:").pop();
+    assert.match(step, /^\s*산출물 실행 검증/);
+    assert.ok(!/continue-on-error/.test(step), "실행 검증이 실패를 삼킨다 — 안 뜨는 앱이 초록으로 나간다");
+    assert.match(step, /timeout-minutes: \d+/, "앱이 멈추면 잡이 6시간 붙잡힌다");
+    // 잡은 desktop/ 의 의존성만 깐다. Node 내장만 쓰면 무엇을 깔았는지와 무관하게 돈다.
+    const src = read("../verify-packaged.mjs");
+    const specs = [...src.matchAll(/(?:from|import)\s*\(?\s*["']([^"']+)["']/g)].map((m) => m[1]);
+    assert.ok(specs.length > 0 && specs.every((x) => x.startsWith("node:")), `Node 내장이 아닌 모듈을 쓴다: ${specs.filter((x) => !x.startsWith("node:"))}`);
+    assert.ok(!/createRequire|\brequire\(/.test(src), "require 로 모듈을 찾는다");
+  });
+}
+
 // ── Z8. 첫 설치 SmartScreen 경고 (#4066) — «서명 없는 DLL 도 서명한다» 와 «첫 설치는 고정된 설치 도우미로 받는다» ──────
 // 버전별 설치 파일은 릴리스마다 바뀌어 SmartScreen 평판이 쌓이지 않는다(서명은 정상이었다). 첫 설치용 도우미는 한 번 만들어
 //  계속 쓰는 파일이고(installer-helper/Program.cs), 받은 설치 파일을 설치된 앱의 자동 업데이트와 **같은 기준**으로 확인한다.
