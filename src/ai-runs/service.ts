@@ -140,6 +140,8 @@ export interface AiRunDeps extends Omit<AgentHandleDeps, "store" | "agentWork"> 
   loginAtHome(memberId: string): Promise<boolean>;
   /** 실행이 끝났다 — 계정 탓에 실패했으면 그 계정에 막힘을 적고, 잘 돌았으면 지운다. 계정 탓이 아닌 실패는 적지 않는다. */
   noteAccount(a: Account, o: { ok: boolean; text: string | null }): Promise<void>;
+  /** 사람이 시키지 않은 앱의 실행이 AI 계정 때문에 멈췄다 — 앱의 책임자와 로그인이 풀린 계정의 주인에게 알린다(ai-accounts/stopped). 기다리지 않는다. */
+  stopped?(x: { appId: string; code: string; message: string; expired: readonly string[] }): void;
   getApp(appId: string): Promise<OrgApp | null>;
   /** 이 사람이 이 앱을 지금 쓸 수 있나(보임 · 켜짐 · 동의) — 안 되면 던진다. */
   assertAppUsable(user: LivelyUser, appId: string): Promise<void>;
@@ -704,8 +706,9 @@ async function accountFor(q: AccountAsk & { resume: ResumeCtx | null; policy: Ai
   if (first && first.refusal === null) return first;
   if (first && parent) throw new HttpError(first.status, first.refusal, { body: { code: ACCOUNT_UNAVAILABLE } });
   const keys = carry ? (await d.store.aiRunAccountNote(parent!.id))?.keys === true : set?.kind !== "subscription";
-  const got = await chooseRunAccount(d.accounts(q.appId), { asker: await askerFor(q, tie, d), who: q.who, kind: q.kind, projectId: q.projectId, ...(await placeOf(q.who, d)), keys, carry });
+  const asker = await askerFor(q, tie, d), got = await chooseRunAccount(d.accounts(q.appId), { asker, who: q.who, kind: q.kind, projectId: q.projectId, ...(await placeOf(q.who, d)), keys, carry });
   if (!("refusal" in got)) return { account: got.account, sharedSeat: false, appServerOwn: false, lent: got.lent, note: got.note };
+  if (asker.kind === "none") d.stopped?.({ appId: q.appId, code: got.refusal.code, message: got.refusal.message, expired: got.expired });
   if (first) throw new HttpError(first.status, first.refusal, { body: { code: ACCOUNT_UNAVAILABLE } });
   if (key && got.refusal.code === "limit_reached" && overDailyBudget(await d.store.tokensUsedTodayByApp(q.appId), q.policy.daily_tokens_per_app)) throw dailyFull(q.policy);
   throw new HttpError(409, refusalText(got.refusal), { body: { code: ACCOUNT_UNAVAILABLE } });
@@ -910,6 +913,7 @@ async function moveAccount(run: AiRunRow, job: AgentJobRow, why: string, d: AiRu
     //  단발은 이미 작업 컨테이너에서 돌고 있다 — 프록시로 바꾸지 않는다(키를 쓸 수 있었으면 처음부터 키로 돌았다).
     keys: note.keys && run.kind !== "single", carry: from !== null, tried: triedIn(note),
   });
+  if ("refusal" in got && note.asker.kind === "none") d.stopped?.({ appId: run.app_id, code: got.refusal.code, message: got.refusal.message, expired: got.expired });
   if ("refusal" in got) return got.refusal.code === "unknown" ? null : { none: refusalText(got.refusal) };
   const same = await sameJob(run, job, d), accountKind = got.account.kind, accountMember = got.account.kind === "subscription" ? got.account.member : null;
   if (!(await d.store.moveAiRunAccount(run.id, job.id, { accountKind, accountMember, sharedSeat: got.lent, note: { ...got.note, jobs: [...(note.jobs ?? []), job.id] } }))) return { run: await d.store.getAiRun(run.id) };

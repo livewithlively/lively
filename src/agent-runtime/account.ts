@@ -33,7 +33,7 @@ export interface AccountDeps {
   now(): number;
 }
 
-export interface Judged { account: AccountRef; use: RunAccountRef | null; note: AccountNote | null; availability: ExecutionAvailability }
+export interface Judged { account: AccountRef; use: RunAccountRef | null; note: AccountNote | null; availability: ExecutionAvailability; /** 로그인이 풀려 넘긴 계정의 주인들 — 알림에만 쓴다. */ expired?: string[] }
 
 export interface AgentAccounts {
   port: AgentAccountPort;
@@ -59,7 +59,7 @@ export function createAccounts(d: AccountDeps): AgentAccounts {
     const surface = await d.surface().catch(() => null);
     if (surface !== true) return none(surface === false ? NO_SURFACE : UNSURE);
     const got = await d.picker.pick({ ...askOf(x.requester), agentKey, provider: at.provider, place: x.builtin === false ? null : at.place, ...(x.not ? { tried: x.not } : {}) });
-    return got.use ? { account, use: runRefOf(got.use), note: got.note, availability: READY } : none(refused(got.refusal!));
+    return got.use ? { account, use: runRefOf(got.use), note: got.note, availability: READY } : { ...none(refused(got.refusal!)), expired: got.expired ?? [] };
   }
 
   async function view(agentKey: string): Promise<AgentAccountView> {

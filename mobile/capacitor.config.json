@@ -2,7 +2,7 @@
   "appId": "io.lvly.app",
   "appName": "Lively",
   "webDir": "www",
-  "appendUserAgent": "LivelyMobile/2.0.0",
+  "appendUserAgent": "LivelyMobile/2.0.1",
   "server": {
     "androidScheme": "https",
     "allowNavigation": [

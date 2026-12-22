@@ -30,7 +30,7 @@ function readRows(raw: any[]): ImportDevice[] {
       logins: n.logins && typeof n.logins === 'object' ? logins : null,
       ...(Array.isArray(n.lent) && n.lent.length ? { lent: n.lent.filter((k: unknown): k is string => typeof k === 'string') } : {}),
       ...(typeof n.hardware?.battery === 'boolean' ? { battery: n.hardware.battery } : {}),
-      ...(typeof n.guest?.hostNode === 'string' ? { hostNode: n.guest.hostNode } : {}) }];
+      ...(typeof n.hostNode === 'string' && n.hostNode ? { hostNode: n.hostNode } : {}) }];
   });
 }
 /**
