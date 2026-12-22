@@ -66,6 +66,8 @@ export const server: BuiltinAppServer = {
     "distill.legacyTaskRules": ({ marker }) => legacyDistillRules(marker),
     "knowledge.reviewHints": ({ name }) => openReviewHints(name),
   },
+  //  꺼진 동안 앱을 연결하거나 파일을 올려도 증류기와 자동 실행은 준비해 둔다. 정기 작업은 멈춰 있으니 배치는 다시 켠 뒤에 나간다.
+  whileOff: ["collect.enabled", "collector.saved", "file.ingested", "welcome.categories", "distill.legacyTaskRules"],
   //  프리셋 레인(내 컴퓨터 · GitHub · 피그마)에 저장된 옛 문구를 글자 그대로 같을 때만 새 문구로 옮긴다(#4824). 사람이 고친 줄은 그대로다.
   boot: { migrate: migrateDistillerPresetTextSafe },
 };

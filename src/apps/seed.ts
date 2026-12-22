@@ -44,8 +44,7 @@ export interface SeedDeps {
 //  · agile(「애자일」 #5975) — 제 스위치(agileEnabled · 기본 꺼짐). 에이전트를 모두에게 켤 때 앞서 쓰던 곳에만 남겼다.
 //  · passwords(「암호 관리」 #5918, #6283) — 암호 관리의 스위치(vault/enabled.ts · 기본 켜짐). 다시 켜는 창구(org_vault_set)가 이 앱만 깐다.
 //  꺼진 워크스페이스에 이미 깔려 있는 것(켰다가 끈 경우 · 스위치가 생기기 전에 깔린 경우)은 건드리지 않는다 — 고치지도 지우지도 않는다. 화면이 그 앱을 세우지 않을 뿐이다.
-//  · distill(「증류」 #6744) — 서버만 앱으로 옮겼다. 화면이 옮겨 오면 뺀다. 깔지 않아도 서버 기능은 돈다(설치 기록이 없으면 켜진 앱).
-const GATED_BUILTIN_APPS: Readonly<Record<string, () => Promise<boolean>>> = { [AGENT_RECORD_APP_ID]: agentRecordEnabled, [AGILE_APP_ID]: agileEnabled, [VAULT_APP_ID]: vaultEnabled, distill: async () => false };
+const GATED_BUILTIN_APPS: Readonly<Record<string, () => Promise<boolean>>> = { [AGENT_RECORD_APP_ID]: agentRecordEnabled, [AGILE_APP_ID]: agileEnabled, [VAULT_APP_ID]: vaultEnabled };
 /** 이 빌트인 앱을 지금 이 워크스페이스에 깔까 — 스위치에 묶이지 않은 앱은 늘 참. 스위치를 읽지 못하면 던진다(부르는 쪽이 이번 시딩에서 건너뛴다). */
 export async function builtinAppOn(id: string): Promise<boolean> {
   const gate = GATED_BUILTIN_APPS[id];
