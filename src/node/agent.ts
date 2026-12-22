@@ -10,7 +10,7 @@ import { codexUpdater } from "./codex-release.js";
 import { selectNodeCodex } from "../terminal/node-codex-bin.js";
 import { pcAiJobs, memberAiJobs, type Provider } from "./pc-ai.js";
 import { guestFiles, guestOps } from "./guest-files.js";
-import { guestMember, guestLogins, launchGuestAi, dropGuestSeat, isGuestSeat, sweepGuestSeats } from "./guest-ai.js";   // #6707 고객 기기의 게스트 — 로그인 CLI 는 세션 컨테이너 안에서 돈다
+import { guestMember, guestLogins, launchGuestAi, dropGuestSeat, isGuestSeat, sweepGuestSeats, warmGuest } from "./guest-ai.js";   // #6707 고객 기기의 게스트 — 로그인 CLI 는 세션 컨테이너 안에서 돈다
 import { guestKitDeps } from "./guest-kit.js";   // #6707 — 게스트의 구성원 홈에 심을 키트
 import { registerGatewayCapabilities } from "../sessions/gateway-capabilities.js";
 import { pcAccountIdentity } from "./ai-account-identity.js";
@@ -409,6 +409,7 @@ async function runOp(op: string, args: Record<string, unknown>, pcAi: ReturnType
   const atGuest = guest?.ops[op as NodeOp];
   if (atGuest) return atGuest(args);
   if (guest && !nodeOps.includes(op as NodeOp)) throw new Error(`unknown op: ${op}`);
+  if (guest && op === "list") return (await listSessionsRaw()).filter((s) => !isGuestSeat(s));   // 로그인에 쓰는 임시 자리는 보고할 때처럼 뺀다
   if (isSessionOp(op)) return runSessionOp(op, args);
   switch (op) {
     case "setKeepAwake": return changeKeepAwake(args.mode);
@@ -857,6 +858,7 @@ function connect(): void {
     lastFullCheck = 0;
     loginNext.clear();
     void recheckHarnesses().then(() => recheckLogins());
+    if (guest) warmGuest();
   };
 
   ws.on("open", () => {

@@ -30,9 +30,9 @@ function hardwareOf(keepAwake: { hardware?: { battery?: unknown; lid?: unknown }
 /** Import exposes accessible computers and measured facts, never node credentials. */
 export function pcDevicesOf(member: string,
   nodes: readonly { id: string; name: string; owner_member: string; shared?: boolean; kind?: string; enabled: boolean; agent_harnesses: string[] | null;
-    keep_awake?: { hardware?: { battery?: unknown; lid?: unknown } | null } | null }[],
+    keep_awake?: { hardware?: { battery?: unknown; lid?: unknown } | null } | null; host_node?: string | null }[],
   live: readonly { id: string; online: boolean; logins?: Record<string, boolean> | null }[],
-): Array<{ id: string; name: string; shared?: boolean; mine?: boolean; memberProfile?: boolean; online: boolean; harnesses: string[] | null; logins: Record<string, boolean> | null; hardware?: PcHardware }> {
+): Array<{ id: string; name: string; shared?: boolean; mine?: boolean; memberProfile?: boolean; online: boolean; harnesses: string[] | null; logins: Record<string, boolean> | null; hardware?: PcHardware; hostNode?: string }> {
   if (!member) return [];
   const byId = new Map(live.map((n) => [n.id, n]));
   return nodes.filter((n) => nodeOpenTo(n, member) && (n.enabled || n.owner_member === member)).map((n) => {
@@ -40,7 +40,8 @@ export function pcDevicesOf(member: string,
     const memberProfile = !nodeHostProfile({ ...n, kind: n.kind ?? "member" }, member);
     const online = n.enabled && byId.get(n.id)?.online === true;
     return { id: n.id, name: n.name, online, ...(n.kind ? { mine, shared: !!n.shared, memberProfile } : {}), harnesses: n.agent_harnesses,
-      logins: online && !memberProfile ? byId.get(n.id)?.logins ?? null : null, ...hardwareOf(n.keep_awake) };
+      logins: online && !memberProfile ? byId.get(n.id)?.logins ?? null : null, ...hardwareOf(n.keep_awake),
+      ...(mine && n.host_node ? { hostNode: n.host_node } : {}) };   // 내 컴퓨터 안의 격리 실행이면 그 컴퓨터(#6707)
   });
 }
 

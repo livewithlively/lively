@@ -1,8 +1,8 @@
-// guide/figures.ts. 사용 가이드의 도식(#4179). 원고의 `{{fig:이름}}` 줄이 여기 그림 하나로 바뀐다.
+// 사용 가이드의 도식(#4179). 원고의 `{{fig:이름}}` 줄이 여기 그림 하나로 바뀐다.
 //  흐름을 그린 세 장(loop · runtime · pipeline)은 서비스 소개서(2026-09, 3쪽 · 5쪽)의 도식을 화면 크기에 맞게 다시 그린 것이다.
-//  색은 전부 토큰(52-guide.css)이라 다크 테마를 따라간다. 글자는 원고와 같은 화면 이름을 쓴다.
+//  색은 전부 토큰(guide.css)이라 다크 테마를 따라간다. 글자는 원고와 같은 화면 이름을 쓴다.
 //  ⚠ 도식 라벨은 명사 한두 어절로 적고, 화살표에는 무엇이 넘어가는지를 적는다.
-import { el, sv } from '../core.js';
+import { el, sv } from '@lively/ui';
 import { guideIcon } from './icon.js';
 
 function figure(name: string, caption: string, ...body: any[]): HTMLElement {

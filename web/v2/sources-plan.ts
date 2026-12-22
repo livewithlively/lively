@@ -11,7 +11,7 @@ export type SrcGroup = 'uploaded' | 'collected' | 'made_ai' | 'made_note';
 export type SrcGroupSel = SrcGroup | 'made';
 export const SRC_GROUP_SELS: readonly SrcGroupSel[] = ['uploaded', 'collected', 'made_ai', 'made_note', 'made'];
 
-export interface SrcSel { group?: SrcGroupSel; system?: string; container?: string; author?: string; linked?: boolean; q?: string }
+export interface SrcSel { group?: SrcGroupSel; system?: string; container?: string; author?: string; linked?: boolean; q?: string; sort?: 'newest' | 'oldest' | 'title' }
 export interface PlanNode { system: string; container: string | null; group?: string; n: number; linked?: number }
 export interface PlanUploader { name: string | null; id: string | null; n: number }
 export interface PlanApp { system: string; n: number; containers: { name: string; n: number }[] }

@@ -60,7 +60,7 @@ export async function haveRelease(dir, version) {
   try { return JSON.parse(await readFile(join(dir, version, "release.json"), "utf8")); } catch { return null; }
 }
 /** 명세의 파일을 모두 갖춘다. 다 갖춘 다음에 release.json 을 쓴다. 이 파일이 있으면 완성본이다. */
-export async function ensureRelease({ dir, release, signal, progress = () => {}, request = fetch, unpack = unpackArchive }) {
+export async function ensureRelease({ dir, release, signal, progress = () => {}, request = fetch, unpack = unpackArchive, firstRun = callOnce }) {
   const at = join(dir, release.version);
   if (await haveRelease(dir, release.version)) return at;
   await mkdir(at, { recursive: true, mode: 0o700 });
@@ -79,7 +79,13 @@ export async function ensureRelease({ dir, release, signal, progress = () => {},
     done += f.size; progress(done / release.bytes);
   }
   await writeFile(join(at, "release.json"), JSON.stringify(release), { mode: 0o600 });
+  await firstRun(at, signal).catch(() => {});
   return at;
+}
+/** 방금 푼 프로그램을 한 번 불러 둔다. 윈도우의 백신은 처음 여는 파일을 검사한다. 미리 해 두지 않으면 세션을 열려고 깨울 때 그 시간을 기다린다(느린 컴퓨터에서 30초를 넘긴다). */
+async function callOnce(at, signal) {
+  if (process.platform !== "win32") return;
+  const cwd = join(at, "qemu"); await promisify(execFile)(join(cwd, "qemu-system-x86_64.exe"), ["--version"], { cwd, signal, windowsHide: true, timeout: 5 * 60_000 });
 }
 /** 해시를 확인한 우리 묶음만 푼다. 운영체제에 들어 있는 tar 를 쓴다. 윈도우의 tar 는 한글 경로를 열지 못할 수 있어 그 폴더로 가서 이름만 넘긴다. */
 async function unpackArchive(file, to, signal) {
@@ -92,7 +98,7 @@ export async function doubtRelease(dir, release) {
   const at = join(dir, release.version);
   await rm(join(at, "release.json"), { force: true });
   for (const f of release.files) {
-    if (f.unpack) await rm(join(at, f.unpack), { recursive: true, force: true });
+    if (f.unpack) await rm(join(at, f.unpack), { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });   // 윈도우는 방금 끝난 프로그램의 파일을 잠시 못 지운다
     else if (await hashOf(join(at, f.name)).catch(() => "") !== f.sha256) await rm(join(at, f.name), { force: true });
   }
 }

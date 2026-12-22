@@ -56,6 +56,8 @@ const pack = (entry, name) => execFileSync(ESBUILD, [path.join(WEB, entry), "--b
 //  사이드바 + 레일 숨기기(사람이 ⌘⇧S 로 숨긴 것과 같은 상태) — side.ts 는 레일의 상태를 직접 읽는다(rail.ts railIsHidden).
 const packSideRail = () => execFileSync(ESBUILD, ["--bundle", "--format=iife", "--global-name=Side", "--platform=browser", "--loader=ts", "--sourcefile=side-rail.ts",
   "--define:import.meta.url=\"file:///x.js\"", "--log-level=error"], { cwd: WEB, input: "export * from './v2/side.ts'; export { toggleRail, railIsHidden } from './v2/rail.ts';", encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }).replace(/<\/script/gi, "<\\/script");
+const packPhone = () => execFileSync(ESBUILD, ["--bundle", "--format=iife", "--global-name=Mob", "--platform=browser", "--loader=ts", "--sourcefile=phone-rail.ts",
+  "--define:import.meta.url=\"file:///x.js\"", "--log-level=error"], { cwd: WEB, input: "export * from './v2/mobile.ts'; export { mountRail } from './v2/rail.ts';", encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }).replace(/<\/script/gi, "<\\/script");
 const css = (...fs) => fs.map((f) => readFileSync(path.join(STYLES, f), "utf8")).join("\n").replace(/<\/style/gi, "<\\/style");
 const FETCH = `<script>window.__calls = [];
 window.fetch = async (u) => {
@@ -126,7 +128,7 @@ const INNER = `<!doctype html><html data-theme="light" lang="ko"><meta charset="
 </style>
 <div id="v2-root" class="rail-mode has-topbar topbar-web"><nav class="v2-side" id="v2-side"><a href="#/x">줄</a></nav><main class="v2-main"></main><aside class="v2-aside" id="v2-aside"></aside></div>
 ${FETCH}
-<script>${pack("v2/mobile.ts", "Mob")}</script>`;
+<script>${packPhone()}</script>`;
 async function PAGE_PHONE(inner) {
   const R = {}; const errors = [];
   window.addEventListener("error", (e) => errors.push(String(e.message || e)));
@@ -141,6 +143,7 @@ async function PAGE_PHONE(inner) {
     if (native) W.webkit = { messageHandlers: { livelyPhoneDock: { postMessage: native } } };
     W.addEventListener("error", (e) => errors.push("in: " + String(e.message || e)));
     const root = D.getElementById("v2-root");
+    W.Mob.mountRail(D.createElement("nav"), {onSection:(sec,opts)=>{if(opts.navigate) W.location.hash=({home:"#/",sess:"#/app/terminal",proj:"#/app/projects2",wiki:"#/app/knowledge"})[sec];}});
     const mc = W.Mob.mountMobileChrome(root, D.getElementById("v2-side"), D.getElementById("v2-aside"));
     //  셸(main.ts)처럼 ☰ 를 창 맨 윗줄로 옮긴다 — 넓은 폭에선 그 자리의 단추가 레일 여닫이다.
     const top = D.createElement("div"); top.className = "v2-topbar v2-topbar--web"; root.prepend(top); top.prepend(mc.menuBtn);
@@ -155,8 +158,7 @@ async function PAGE_PHONE(inner) {
     const resize = async (px) => { f.style.width = px + "px"; void f.offsetWidth; await sleep(60); };
     //  #5820 — 아래 탭 바는 걷혔다. 같은 구역 칸은 맨 윗줄 [모든 앱] 이 여는 앱 찾기의 「바로가기」 줄에 있다.
     const tap = async (sec) => {
-      if (mc.appsBtn) { mc.appsBtn.click(); await sleep(30); }
-      const b = D.querySelector(`.v2-pad-item--hub[data-hub="sec:${sec}"]`); if (b) b.click(); await sleep(30); return !!b;
+      const b = D.querySelector(`.v2-phone-dock-tab[data-page="${sec}"]`); if (b) b.click(); await sleep(30); return !!b;
     };
     //  setSide 가 없는 트리(이 변경 전)에서도 끝까지 돌아 «빨강» 으로 보이게 — 없으면 아무 일도 안 한다.
     const side = (on) => { if (typeof mc.setSide === "function") mc.setSide(on); else R.noSetSide = true; };
@@ -189,8 +191,8 @@ async function PAGE_PHONE(inner) {
   {
     const t = await make(390);
     t.side(false); await sleep(30);
-    const had = await t.tap("wiki");
-    R.p6 = { tab: had, open: t.st() };
+    const had = await t.tap("projects");
+    R.p6 = { tab: had, open: t.st(), route: t.f.contentWindow.location.hash };
     t.side(false); await sleep(30);
     R.p8 = t.st();
     //  #5820 — 다시 닫는 손짓은 탭 재누름이 아니라 [모든 앱] 이다(누르면 서랍을 닫고 앱 찾기를 연다). 앱 찾기는 닫고 잰다.
@@ -285,25 +287,15 @@ async function PAGE_PHONE(inner) {
     const t = await make(640, (state) => messages.push(state));
     const W = t.f.contentWindow, D = t.f.contentDocument;
     const dock = D.querySelector(".v2-phone-dock");
-    const dockState = () => [messages.at(-1)?.visible, messages.at(-1)?.page, W.getComputedStyle(dock).opacity];
-    const tapNative = (detail) => W.dispatchEvent(new W.CustomEvent("lively:native-dock-select", { detail }));
+    const opacity = () => W.getComputedStyle(dock).opacity;
     t.mc.setRoute("#/"); await sleep(100);
-    const home = dockState();
-    tapNative("sources");
+    const home = opacity();
+    W.dispatchEvent(new W.CustomEvent("lively:native-dock-select", {detail:"sources"}));
+    const oldEventIgnored = !W.location.hash;
+    dock.querySelector('[data-page="sources"]').click(); await sleep(60);
     const sourceNavigation = W.location.hash;
     t.mc.setRoute("#/sources"); await sleep(100);
-    const sources = dockState();
-    const cover = D.createElement("div");
-    cover.style.cssText = "position:fixed;inset:0;z-index:9999";
-    D.body.append(cover); await sleep(100);
-    const covered = dockState();
-    tapNative("sessions");
-    const blockedNavigation = W.location.hash;
-    cover.remove(); await sleep(100);
-    const restored = dockState();
-    await t.resize(641);
-    W.dispatchEvent(new W.Event("resize")); await sleep(100);
-    R.p11 = { home, sourceNavigation, sources, covered, blockedNavigation, restored, wide: dockState()[0] };
+    R.p11 = {home, oldEventIgnored, sourceNavigation, sources:opacity(), webFallback:!dock.hidden};
     t.f.remove();
   }
   // P7 — setSide 를 부르지 않은 셸(종전 임베더)
@@ -351,20 +343,19 @@ same(P.p2, { shown: { menu: true, drawer: false, sheet: null }, afterClick: { me
 same(P.p3 && P.p3.menu, true, "P3 넓은 폭(1400) · 사이드바 없는 앱 — 그 자리의 단추(레일 여닫이)는 그대로(경계)");
 same([P.p4n && P.p4n.menu, P.p4w && P.p4w.menu], [false, true], "P4 문턱을 넘나들면 다시 맞춘다 — 좁아지면 ☰ 를 걷고 넓어지면 단추가 돌아온다");
 same(P.p5, no, "P5 ☰ 로 연 서랍이 열린 채 사이드바 없는 앱으로 — 서랍을 닫고 ☰ 를 걷는다");
-same(P.p6, { tab: true, open: { menu: false, drawer: true, sheet: "wiki" } }, "P6 폰(390) · 사이드바 없는 앱에서 탭 「위키」 — 사람이 고른 구역의 목록이 서고 ☰ 는 여전히 없다");
-same(P.p8, { menu: false, drawer: true, sheet: "wiki" }, "P8 탭 바로 연 목록이 열린 채 다시 «사이드바 없음» — 사람이 고른 목록은 그대로");
+same(P.p6, { tab: true, open: no, route: "#/app/projects2" }, "P6 폰(390) · 프로젝트 독은 해당 화면으로 이동하고 없는 사이드바를 열지 않는다");
+same(P.p8, no, "P8 프로젝트로 이동한 뒤에도 없는 사이드바를 열지 않는다");
 same(P.p9, { home: { menu: true, drawer: false, sheet: null }, afterClick: { menu: true, drawer: true, sheet: null }, tabBtns: 5, homeDock: true, drawerDock: true, tabsH: 0 },
   "P9 폰 홈과 왼쪽 목록에 같은 독이 뜨고 별도 받침의 높이는 0");
 same([P.p9SessionLink, P.p9ListDock], ["#/app/sessions", "sessions"], "P9 세션 버튼을 누르면 목록으로 가고 독에 세션이 선택된다");
 same([P.p9ChatDock, P.p9TermDock, P.p9SourceDock, P.p9BackToChatDock], [true, false, "sources", true], "P9 대화와 자료엔 독을 표시하고 활성 터미널에서만 숨긴다");
-same((P.p9hub || []).slice(-1)[0] === "me" && (P.p9hub || []).includes("sec:home") && (P.p9hub || []).includes("sec:wiki"), true, "P9 #5820 폰 [모든 앱] 맨 위 「바로가기」 — 홈 · … · 위키 · 나");
+same(P.p9hub, [], "P9 앱 목록에서 중복 탐색 바로가기와 내 아바타를 제거한다");
 same(P.p9wide, 0, "P9 #5820 넓은 폭 앱 찾기엔 「바로가기」 가 없다(경계)");
 same(P.p9wideMenu, { rightMenu: ["목록에서 빼기"], buttonMenu: ["목록에서 빼기"] }, "P9 데스크톱 앱 타일의 우클릭과 단추는 같은 메뉴를 연다");
 same(P.p10, { clean: true, opens: true, scrollKeepsMenuClosed: true, holdOpensMenu: true, holdDoesNotLaunch: true, dismissStarts: true, reopens: true },
   "P10 모바일 앱 찾기 — 메뉴 표시 억제, 터치 전환, 스크롤과 길게 누르기 구분, 닫는 도중 다시 열기");
-same(P.p11, { home: [true, "home", "0"], sourceNavigation: "#/sources", sources: [true, "sources", "0"],
-  covered: [false, "sources", "1"], blockedNavigation: "#/sources", restored: [true, "sources", "0"], wide: false },
-  "P11 시스템 독 소비자가 있으면 웹 독을 가리고, 팝업 뒤로 물러나며, 넓은 폭에서 꺼진다");
+same(P.p11, {home:"1", oldEventIgnored:true, sourceNavigation:"#/sources", sources:"1", webFallback:true},
+  "P11 신형 네이티브 ACK가 없으면 웹 독을 유지하고 구형 이벤트는 무시한다");
 same(P.p6close, no, "P6 [모든 앱] 을 누르면 그 목록 서랍이 닫힌다(#5820 — 종전: 같은 탭을 다시 누르면 닫힌다)");
 same(P.p7, { before: { menu: true, drawer: false, sheet: null }, after: { menu: true, drawer: true, sheet: null } }, "P7 setSide 를 부르지 않은 셸 — 종전 그대로(☰ 가 서고 서랍이 열린다)");
 same(P.errors, [], "P  페이지 예외 없음");

@@ -135,7 +135,8 @@ function toast(msg: any, opts?: boolean | ToastOpts | null, ms?: number): ToastH
 function infoPop(text) {
   if (!text) return null;
   const btn = el('button', { class: 'hint-i', type: 'button', 'aria-haspopup': 'dialog', 'aria-label': '설명 보기', title: '설명 보기' },
-    el('span', { 'aria-hidden': 'true', text: 'ⓘ' }));
+    sv('svg', { viewBox: '0 0 24 24', width: 20, height: 20, 'aria-hidden': 'true', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.8, 'stroke-linecap': 'round' },
+      sv('circle', { cx: 12, cy: 12, r: 9 }), sv('path', { d: 'M12 11v6M12 7h.01' })));
   let pop: any = null;
   const close = () => {
     if (!pop) return;

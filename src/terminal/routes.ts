@@ -2009,6 +2009,7 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
       preparing: "그 컴퓨터의 격리 실행을 준비하고 있어요. 끝난 뒤 다시 해 주세요", "needs-consent": "그 컴퓨터의 격리 실행을 아직 준비하지 않았어요. 라이블리 앱의 «이 컴퓨터 설정»에서 준비할 수 있어요",
       "needs-reboot": "그 컴퓨터를 다시 시작하면 격리 실행 준비가 이어져요", update: "그 컴퓨터의 라이블리 앱을 업데이트해 주세요", harness: "그 컴퓨터에 이 세션의 AI가 없어요", login: "그 컴퓨터에서 AI에 로그인해 주세요",
       "harness-unsupported": "이 AI의 세션은 아직 컴퓨터를 바꿀 수 없어요", cpus: "그 컴퓨터의 CPU가 부족해요", memory: "그 컴퓨터의 메모리가 부족해요",
+      compute: "이번 주 컴퓨팅 크레딧을 다 써서 중앙 컴퓨터에서 이어갈 수 없어요",
     };
     if (!pick.fit) throw new HttpError(409, !node && pick.why === "login" ? centralLogin : cannot[pick.why ?? ""] ?? "그 컴퓨터로는 바꿀 수 없어요", { body: { status: pick.why } });
     const r = await m.requestTransfer(id, undefined, me, {

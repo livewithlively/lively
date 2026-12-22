@@ -71,14 +71,16 @@ export const ownAddresses = (all = networkInterfaces()) =>
 
 /**
  * @param {{ dir:string, runner:string, release:object|null, api:(method:string,path:string,body?:object)=>Promise<any>, deviceName:()=>string,
- *   hostNode?:()=>string|null, onChange?:()=>void, onFirstReady?:()=>void, log?:(m:string)=>void, platform?:string, arch?:string, run?:Function, request?:Function, now?:()=>number, idleMs?:number, kernel?:string, addresses?:()=>string[], pause?:(ms:number)=>Promise<void> }} o
+ *   hostNode?:()=>string|null, onChange?:()=>void, onFirstReady?:()=>void, onRestart?:()=>void, log?:(m:string)=>void, platform?:string, arch?:string, run?:Function, request?:Function, now?:()=>number, idleMs?:number, kernel?:string, edition?:string, addresses?:()=>string[], pause?:(ms:number)=>Promise<void> }} o
  */
 export function createGuest(o) {
-  const { dir, runner, release, api, log = () => {}, onChange = () => {}, onFirstReady = () => {}, platform = process.platform, arch = process.arch, run = spawn, request = fetch, now = Date.now, idleMs, kernel = osRelease(), addresses = ownAddresses, pause = (ms) => new Promise((ok) => setTimeout(ok, ms)) } = o;
+  const { dir, runner, release, api, log = () => {}, onChange = () => {}, onFirstReady = () => {}, onRestart = () => {}, platform = process.platform, arch = process.arch, run = spawn, request = fetch, now = Date.now, idleMs, kernel = osRelease(), edition = "", addresses = ownAddresses, pause = (ms) => new Promise((ok) => setTimeout(ok, ms)) } = o;
   const settingsFile = join(dir, "settings.json"), files = join(dir, "files"), key = `${platform}-${arch === "x64" ? "x64" : arch}`;
   mkdirSync(join(dir, "data"), { recursive: true, mode: 0o700 }); mkdirSync(join(dir, "run"), { recursive: true, mode: 0o700 });
   let settings = {}; try { settings = JSON.parse(readFileSync(settingsFile, "utf8")); } catch { /* 처음이거나 깨졌다. 다시 허락을 받는다 */ }
   if (!/^[0-9a-f]{32}$/.test(settings.device)) settings = { device: randomBytes(16).toString("hex"), tag: 0, accounts: {} };
+  //  켜지지 않은 판은 앱의 버전과 함께 적는다. 앱이 새로워지면 실행기가 고쳐졌을 수 있으니 그 판을 한 번 더 해 본다.
+  const trial = release && (edition ? `${release.version}@${edition}` : release.version);
   const save = () => { const t = `${settingsFile}.tmp`; writeFileSync(t, JSON.stringify(settings, null, 1), { mode: 0o600 }); renameSync(t, settingsFile); };
 
   let account = null, link = null, starting = null, abort = null, phase = "off";
@@ -139,6 +141,8 @@ export function createGuest(o) {
     }).finally(() => { starting = null; });
     return starting;
   }
+  /** 켜는 길에서 부르는 서버. 답을 받지 못했으면 표시해 둔다. 네트워크나 서버의 일이라 게스트의 판을 탓하지 않는다. */
+  const ask = (method, path, body) => api(method, path, body).catch((e) => { throw e.status ? e : Object.assign(Error(e.message, { cause: e }), { at: "server" }); });
   /** 사람이 준비를 허락했고 끄지 않았다. */
   const wanted = () => { const a = mine(); return !!a?.enabled && !a.off; };
   /** avoid 는 방금 켜지지 않은 새 판이다. 쓰던 판으로 켜 보고, 그것이 켜지면 새 판의 잘못으로 적는다. 둘 다 안 되면 판의 잘못이 아니다. */
@@ -152,20 +156,26 @@ export function createGuest(o) {
     const r = await check(); same();
     if (r.state !== "ready") { phase = "off"; set(r.state, r.reason); getAhead(r); return false; }
     const { at, spec } = await prepare(signal, avoid); same();
-    try { await bring(me, a, r, at, spec, same); }
-    catch (e) {
+    try {
+      await bring(me, a, r, at, spec, same);
+      await syncNetwork(link);   // 켜는 사이에 사람이 허용을 바꿨을 수 있다
+    } catch (e) {
       same();
-      if (e.status || e.at === "disk") throw e;   // 서버가 거절했다. 또는 디스크가 상했다. 어느 판으로 켜도 같다
+      if (e.status || e.at === "server" || e.at === "disk") throw e;   // 서버가 거절했거나 답이 없다. 또는 디스크가 상했다. 어느 판으로 켜도 같다
       await halt();
+      //  앱이 먼저 새로워져, 있던 판이 이 앱의 명령을 모른다. 그 판은 더 쓸 수 없다. 새 판을 다 받을 때까지 기다렸다 켠다.
+      if (e.message === "unknown-op" && spec.version !== release.version && !avoid) {
+        log(`${spec.version} 판이 이 앱의 명령을 모른다. 새 판을 받아 켠다`);
+        delete settings.good; save(); return boot();
+      }
       //  파일이 상했을 수 있으니 다음에는 다시 확인하고 받는다. 서버에 붙지 못한 것은 파일의 잘못이 아니다.
       if (failureOf(e) === "start-failed") await doubtRelease(files, spec).catch((x) => log(`판 확인: ${x.message}`));
       if (spec.version !== release.version || settings.good === release.version || !await haveRelease(files, settings.good ?? "")) throw e;
       log(`${spec.version} 판이 켜지지 않아 ${settings.good} 판으로 해 본다: ${e.message}`);
       return boot(release.version);
     }
-    settings.good = spec.version; if (avoid) settings.bad = avoid; save();
+    settings.good = spec.version; if (avoid) settings.bad = trial; save();
     void pruneReleases(files, [spec.version, release.version]);
-    await syncNetwork(link);   // 켜는 사이에 사람이 허용을 바꿨을 수 있다
     await syncFolders().catch((e) => log(`폴더 연결: ${e.message}`)); same();
     //  AI 도구가 하나도 없으면 할 수 있는 일이 없다. 설치한 다음에만 준비됐다고 한다. 하나라도 되면 나머지는 켜 둔 채로 다시 해 본다(tick).
     const lack = missing();
@@ -182,7 +192,7 @@ export function createGuest(o) {
   async function bring(me, a, r, at, spec, same) {
     const data = join("data", `${me.key}.${platform === "win32" ? "qcow2" : "img"}`);
     await ensureDisk(join(dir, data), platform);
-    const enrolled = await api("POST", "/api/ui/nodes/guest", { device: settings.device, os: platform, name: o.deviceName(), host_node: o.hostNode?.() ?? undefined }); same();
+    const enrolled = await ask("POST", "/api/ui/nodes/guest", { device: settings.device, os: platform, name: o.deviceName(), host_node: o.hostNode?.() ?? undefined }); same();
     a.node = enrolled.node; save();
     set("preparing", "starting");
     const size = guestSize(r), rel = (f) => platform === "win32" ? `files/${spec.version}/${f}` : join(at, f);
@@ -211,7 +221,7 @@ export function createGuest(o) {
   /** 게스트 안의 노드가 서버에 붙을 때까지 기다린다(30초). 파일은 받아도 웹소켓이 막힌 망이 있어, 붙은 것을 서버에 확인한 뒤에만 준비됐다고 한다. online 을 답하지 않는 옛 서버면 지나간다. */
   async function connected(node, same) {
     for (let i = 0; ; i++) {
-      const r = await api("POST", `/api/ui/nodes/${node}/guest`, { state: "preparing", reason: "starting" }); same();
+      const r = await ask("POST", `/api/ui/nodes/${node}/guest`, { state: "preparing", reason: "starting" }); same();
       if (r?.online !== false) return;
       if (i >= 60) throw Error("agent-offline");
       await pause(500); same();
@@ -243,7 +253,7 @@ export function createGuest(o) {
   }
   /** 켤 판을 고른다. 새 판이 있으면 새 판, 없고 예전에 잘 켜진 판이 있으면 그것으로 바로 켜고 새 판은 뒤에서 받는다. 둘 다 없으면 받을 때까지 기다린다. */
   async function prepare(signal, avoid) {
-    const skip = settings.bad === release.version || avoid === release.version;
+    const skip = settings.bad === trial || avoid === release.version;
     const fresh = !skip && await haveRelease(files, release.version);
     const spec = fresh ? release : settings.good ? await haveRelease(files, settings.good) : null;
     if (!fresh && !(spec && skip)) {   // 켜지지 않던 판은 사람이 다시 시도하거나 앱이 새 판을 가져올 때까지 받지 않는다
@@ -267,8 +277,13 @@ export function createGuest(o) {
     job.catch((e) => { e.at ??= "download"; }).finally(() => { fetching = null; }).then(() => { if (phase === "off" && view.state === "idle") return settle(); }).catch((e) => log(`새 판 준비: ${e.message}`));
     return job;
   }
-  /** 운영체제의 승인은 받았고 재시작만 남았다. 그동안 받아 두면 다시 시작한 뒤 곧바로 켠다. 끊겨도 이어받는다. */
-  function getAhead(r) { if (r.state === "needs-reboot" && !fetching) fetchRelease().catch((e) => log(`미리 받기: ${e.message}`)); }
+  /** 운영체제의 승인은 받았고 재시작만 남았다. 한 번 알리고, 그동안 받아 두면 다시 시작한 뒤 곧바로 켠다. 끊겨도 이어받는다. */
+  let toldRestart = false;
+  function getAhead(r) {
+    if (r.state !== "needs-reboot") return;
+    if (!toldRestart) { toldRestart = true; onRestart(); }
+    if (!fetching) fetchRelease().catch((e) => log(`미리 받기: ${e.message}`));
+  }
   const stopFetching = async () => { const f = fetching; f?.stop.abort(Error("stopped")); await f?.job.catch(() => {}); };
   async function halt() {
     const l = link; link = null; phase = "off"; lastStatus = null; current = null; shares = new Map();
@@ -435,11 +450,11 @@ export function createGuest(o) {
     //  파일만 있는 것은 준비된 것이 아니다. 재시작을 기다리는 동안 미리 받아 두기 때문이다.
     if (!mine().node) return void start();
     //  새 판을 받아 두었으면 도구까지 갖춘 다음에 쉰다. 세션을 열 때 비로소 도구를 받기 시작하면 그 세션에는 AI 가 없다.
-    if (settings.bad !== release.version && await haveRelease(files, release.version)) return toolsReady(release) ? set("idle") : void start();
+    if (settings.bad !== trial && await haveRelease(files, release.version)) return toolsReady(release) ? set("idle") : void start();
     const good = settings.good && await haveRelease(files, settings.good);
     if (!good || !toolsReady(good)) return void start();
     set("idle");
-    if (settings.bad !== release.version) fetchRelease().catch((e) => log(`새 판 받기: ${e.message}`));
+    if (settings.bad !== trial) fetchRelease().catch((e) => log(`새 판 받기: ${e.message}`));
   }
 
   return {
@@ -485,7 +500,8 @@ export function createGuest(o) {
     async suspend() { asleep = true; if (phase === "running") await link.call("suspend", {}, 4000).catch((e) => log(`절전: ${e.message}`)); if (mine()?.node && view.state === "ready") { view = { state: "off", reason: "sleeping" }; await report(); } },
     async resume() {
       asleep = false;
-      if (phase !== "running") return account ? settle() : undefined;
+      //  켜는 중이었으면 하던 일이 끝나며 상태를 정한다. 여기서 «쉬는 중» 이라고 알리면 서버가 막 붙은 노드를 끊는다.
+      if (phase !== "running") return account && !starting ? settle() : undefined;
       await syncNetwork(link).catch((e) => log(`네트워크 설정: ${e.message}`));   // 통신을 열기 전에. 잠든 사이 다른 곳으로 옮겼을 수 있다
       try { const r = await link.call("resume", { at: now() }, 40_000); if (r?.network === "closed") set("preparing", "starting"); else if (!starting) set("ready"); }
       catch (e) { log(`복귀: ${e.message}`); await halt(); await start(); }

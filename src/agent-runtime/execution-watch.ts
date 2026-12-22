@@ -95,12 +95,14 @@ async function answerLeases(node:string,seats:{run:string;attempt:string}[]) {
 }
 
 /**
- * 노드에서 도는 세션을 이어받을 수 있는 상태로 만든다. 프로젝트 폴더의 세션이고 그 사람이 중앙에도 AI 로그인을 해 두었을 때만 한다.
- * 다른 폴더의 파일은 그 컴퓨터에만 있고, 로그인이 없으면 중앙이 답하지 못한다. 그런 세션에 임대를 걸면 연결이 끊길 때 멈추기만 한다.
+ * 평소에도 임대를 두는 세션인가. 프로젝트 폴더의 세션이고 그 사람이 중앙에도 AI 로그인을 해 두었을 때다. 다른 폴더의 파일은 그 컴퓨터에만
+ * 있고, 로그인이 없으면 중앙이 답하지 못한다. 그런 세션에 임대를 걸면 연결이 끊길 때 멈추기만 한다.
  */
+const guarded=async(a:Attempt)=>!!(await boxRow(a.run))?.folder && await centralLogin(a.identity,a.harness)!==false;
+/** 노드에서 도는 세션을 이어받을 수 있는 상태로 만든다. */
 async function adopt(a:Attempt,moving=false):Promise<LeaseRow|null> {
   if (a.place.kind!=="node" || !nodeSupports(a.place.id,"exec")) return null;
-  if (!moving && (!(await boxRow(a.run))?.folder || await centralLogin(a.identity,a.harness)===false)) return null;
+  if (!moving && !await guarded(a)) return null;
   // 노드는 방금 알려 준 제 시각부터 세고, 중앙은 그 답을 받은 지금부터 센다. 중앙의 임대가 늘 더 늦게 끝난다.
   const ref={session:a.run,run:a.run,attempt:a.attempt};
   const clock=await nodeRpc<{state?:string;at?:number}>(a.place.id,"exec",{op:"observe",...ref}).catch(()=>null);
@@ -120,9 +122,9 @@ export async function holdForMove(a:Attempt):Promise<void> {
   const l=await leaseOf(a.run);
   if (!l || l.revoked) await adopt(a,true);
 }
-/** 옮기지 않기로 했다. 프로젝트 폴더의 세션은 평소에도 임대를 가진다. 나머지는 거두면 다음 갱신 때 그 컴퓨터가 풀어 준다. */
+/** 옮기기를 마쳤거나 옮기지 않기로 했다. 평소에 임대를 두지 않는 세션이면 거둔다. 다음 갱신 때 그 컴퓨터가 풀어 준다. */
 export async function letGo(a:Attempt):Promise<void> {
-  if (a.place.kind!=="node" || (await boxRow(a.run))?.folder) return;
+  if (a.place.kind!=="node" || await guarded(a)) return;
   await itemsPool.query("DELETE FROM org_execution_lease WHERE run_ref=$1 AND attempt=$2 AND revoked_at IS NULL",[a.run,a.attempt]);
 }
 

@@ -48,3 +48,20 @@ export async function sweepGuestSeats(list: () => Promise<{ id: string; label?: 
 
 /** 로그인에 쓴 컨테이너를 치운다. */
 export const dropGuestSeat = (ai: string): Promise<void> => dropLoginSession(owner(), ai);
+
+let warming: ReturnType<typeof setTimeout> | null = null, warmed = false;
+/**
+ * 첫 세션이 라이블리의 도구와 훅을 심느라 오래 걸리지 않게 미리 심는다. 세션을 만들 때 심으므로(createSession) 임시 자리를 한 번 만들었다 치우면 된다.
+ *  AI 도구가 설치될 때마다 불린다. 이어서 설치되는 도구가 있으면 그것까지 기다렸다가 한 번만 한다. 그사이 세션을 열면 그 세션이 같은 일을 기다린다.
+ */
+export function warmGuest(d = { seat: () => ensureHarnessSeat(owner(), WARM), drop: () => dropLoginSession(owner(), WARM), waitMs: 3000 }): void {
+  if (warmed) return;
+  if (warming) clearTimeout(warming);
+  warming = setTimeout(() => {
+    warming = null; warmed = true;
+    //  자리를 못 만들었으면 다음 설치 때 다시 해 본다. 심다가 실패한 것은 여기까지 알려 오지 않는다(createSession). 그때는 첫 세션이 스스로 심는다.
+    void d.seat().finally(d.drop).catch(() => { warmed = false; });
+  }, d.waitMs);
+  warming.unref();
+}
+const WARM = "준비";

@@ -114,7 +114,7 @@ export function openSessionDefaults(opts: { caps: ApproveCaps }): Promise<boolea
       //  고른 칸을 지금 AI 가 argv 로 말하지 못하면 사실대로 적는다(칸은 잠그지 않는다 — 기본값은 AI 를 바꿔도 남는 설정이다).
       const unsupported = approve === 'bypass' ? !a.hasAutoApprove : approve === 'auto' ? !a.hasAutoMode : !a.hasAskMode;
       okHint.textContent = unsupported
-        ? '지금 고른 AI 는 이 방식을 지원하지 않아, 그 AI 의 기본 설정으로 열려요.'
+        ? '선택한 AI에서는 이 승인 방식을 쓸 수 없어요. 새 세션에는 해당 AI의 기본 승인 방식을 적용해요.'
         : approve === 'bypass' ? '자동 승인은 빠르지만 실수도 그대로 실행돼요. 보통은 「오토모드」를 권해요.'
           : approve === 'auto' ? '나에게 묻지 않고 진행해요. 위험해 보이는 명령은 AI 가 스스로 막아요.'
             : '명령마다 허락을 구해요. 오래 걸리는 일에는 자리를 지켜야 해요.';
@@ -143,10 +143,11 @@ export function openSessionDefaults(opts: { caps: ApproveCaps }): Promise<boolea
 
     const box = el('div', { class: 'ov-box v2-def-box', role: 'dialog', 'aria-modal': 'true', 'aria-label': '새 세션 기본값' },
       el('div', { class: 'ov-head' }, el('h3', { text: '새 세션 기본값' }), close),
-      el('p', { class: 'v2-def-lead', text: '홈과 프로젝트의 [시키기]로 여는 모든 새 세션에 적용돼요. 하나만 다르게 열려면 「새 AI 세션」 폼을 쓰세요.' }),
-      field('라이블리 모드', HELP.mode, modeSeg.el),
-      field('실행 승인', HELP.approve, okSeg.el, okHint),
-      visAxisOn('session_cap') ? field('작업 기록 범위', HELP.vis, visSel, visHint) : null,
+      el('div', { class: 'v2-def-body' },
+        el('p', { class: 'v2-def-lead', text: '새 세션에 기본으로 적용할 실행 방식을 정해요.' }),
+        field('라이블리 모드', HELP.mode, modeSeg.el),
+        field('실행 승인', HELP.approve, okSeg.el, okHint),
+        visAxisOn('session_cap') ? field('작업 기록 범위', HELP.vis, visSel, visHint) : null),
       el('div', { class: 'v2-def-acts' }, cancel, save));
     const back = el('div', { class: 'ov-back ov-confirm-back' }, box);
     back.addEventListener('click', (e) => { if (e.target === back) finish(false); });

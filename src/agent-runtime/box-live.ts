@@ -15,6 +15,7 @@ import { carriedSourceOf } from "../sessions/session-label-source.js";
 import { restoreProjectRef } from "../terminal/restore-project.js";
 import { aiAccountStatus, mintSessionHookToken, mintSessionMcpToken } from "../terminal/profiles.js";
 import { inspectSeat } from "../capabilities/session-resources.js";
+import { assertCloudCompute } from "../capabilities/delivery/plan-gate.js";
 import { forgetMintedTokens } from "../terminal/node-session-token-backfill.js";
 import { getProjectRow } from "../v6/project-store.js";
 import { gatewayUrl } from "../gateway-url.js";
@@ -74,6 +75,8 @@ export async function centralLogin(owner:string,harness:string):Promise<boolean|
   }
   return known.said.then(l=>l.find(x=>x.key===harness)?.loggedIn ?? null,()=>null);
 }
+/** 매니지드에서 이번 주 컴퓨팅 크레딧을 다 썼나. 다 썼으면 새 컨테이너가 거절된다. 도는 세션을 끈 다음에 알면 다시 열 수 없다. */
+const spent=()=>contained() ? assertCloudCompute().then(()=>false,e=>(e as {status?:number}).status===402) : Promise.resolve(false);
 /** 지금 기본보다 늘려 쓰는 사양. 상한이 없는 자리와 답하지 못한 자리는 null이다. */
 export async function grownSpec(a:{run:string;place:Location;identity:string}):Promise<{cpus?:number;memMb?:number}|null> {
   const r=await inspectSeat({session:a.run,node:a.place.kind==="node" ? a.place.id : null,run:null},{userId:a.identity} as LivelyUser);
@@ -121,7 +124,7 @@ async function candidates(a:{identity:string;harness:string;workspace:string}):P
   const movable=MOVABLE_HARNESSES.includes(a.harness);
   const base={workspace:a.workspace,tools:[] as string[]}, live=new Map(liveNodes().map(n=>[n.id,n]));
   const nodes=(await listNodes()).filter(n=>n.enabled && nodeOpenTo(n,a.identity) && !isSelfNode(n.id) && !n.session_host && guestOf(n.guest)?.state!=="unsupported");
-  const [login,here,...there]=await Promise.all([movable ? centralLogin(a.identity,a.harness) : null,capsOf({kind:"central"}),...nodes.map(async (n):Promise<Candidate>=>{
+  const [login,broke,here,...there]=await Promise.all([movable ? centralLogin(a.identity,a.harness) : null,spent(),capsOf({kind:"central"}),...nodes.map(async (n):Promise<Candidate>=>{
     const place={kind:"node" as const,id:n.id}, online=live.get(n.id)?.online ?? false, guest=guestOf(n.guest), asleep=!online && guestWakeable(guest);
     // 꺼 둔 게스트는 마지막으로 알린 것으로 본다.
     const list=(asleep ? nodeHarnesses(n.agent_harnesses) : nodeHarnessList(n.id))??[], can=asleep ? n.agent_caps?.includes("exec") : nodeSupports(n.id,"exec"), login=asleep ? guest!.logins?.[a.harness] : nodeLoginOf(n.id,a.harness);
@@ -130,7 +133,7 @@ async function candidates(a:{identity:string;harness:string;workspace:string}):P
     const c=shut || asleep ? null : await capsOf(place), blocked=shut ?? (full(c) ? "memory" : undefined);
     return {...base,...room(c),place,os:n.platform??"linux",harnesses:list,online:online || asleep,isolated:!!guest || (c?.isolated ?? false),...(asleep?{asleep:true as const}:{}),...(blocked?{blocked}:{})};
   })]);
-  const blocked=!movable ? "harness-unsupported" : login===false ? "login" : full(here) ? "memory" : undefined;
+  const blocked=!movable ? "harness-unsupported" : login===false ? "login" : broke ? "compute" : full(here) ? "memory" : undefined;
   return [{...base,...room(here),place:{kind:"central"},os:process.platform==="darwin"?"darwin":"linux",harnesses:MOVABLE_HARNESSES,online:true,isolated:true,
     ...(blocked?{blocked}:{})},...there];
 }

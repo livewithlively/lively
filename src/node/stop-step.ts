@@ -118,7 +118,7 @@ export async function runStopStep(args: Record<string, unknown>, d: StopStepDeps
     }
     case "viewers": {
       const ids = new Set(idsOf(args.ids));
-      if (!ids.size) return { local: {} };
+      if (!ids.size || sessionExecConfigured()) return { local: {} };   // 컨테이너 안의 tmux 에는 웹 화면만 붙는다. 보는 중인지는 게이트웨이가 안다
       const raw = await d.tmux(["list-clients", "-F", "#{client_pid}\t#{session_name}"]);
       //  물은 세션에 붙은 클라이언트가 없으면 프로세스 표를 안 읽는다(리눅스는 /proc 를 다 걷는다 — 컴퓨터마다 1분에 한 번).
       if (!raw.split("\n").some((line) => clientOf(line, ids))) return { local: {} };
