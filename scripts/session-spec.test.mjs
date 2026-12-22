@@ -1,7 +1,7 @@
 // 세션 정보의 «CPU와 메모리» 줄(#6705) — 서버 응답을 고를 사양과 문장으로 옮기는 규칙. 화면 빌드 산출물로 잰다.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-const { gb, specChoices, specOutcome, usageText } = await import(new URL("../public/app/lib/session-spec.js", import.meta.url).href);
+const { gb, killedText, specChoices, specOutcome, usageText } = await import(new URL("../public/app/lib/session-spec.js", import.meta.url).href);
 
 const central = (o = {}) => ({ status: "observed", cpus: 1.5, memMb: 2560, usedMb: 1229, base: { cpus: 1.5, memMb: 2560 }, available: { cpus: 1.75, memMb: 5120 }, ...o });
 const keys = (r) => specChoices(r).choices.map((c) => c.key);
@@ -34,5 +34,15 @@ test("바뀌지 않은 결과를 성공으로 말하지 않는다", () => {
     { status: "limit" }, { status: "stale" }, { status: "reconcile-required" }, { status: "unsupported", reason: "node-update-required" }]) {
     const said = specOutcome(r);
     assert.equal(said.ok, false, r.status); assert.ok(said.text.endsWith("다.") || said.text.endsWith("요."), said.text);
+  }
+});
+
+test("메모리가 모자라 종료한 프로그램과, 여유가 있는 다른 컴퓨터를 알린다", () => {
+  const now = Date.parse("2026-12-22T09:00:00Z"), at = now - 5 * 60_000;
+  assert.equal(killedText(central({ oomKills: 1, lastKilled: { name: "node", memMb: 2568, at } }), now), "메모리가 모자라 종료한 프로그램: node · 2.5GB · 5분 전");
+  assert.deepEqual([killedText(central(), now), killedText(central({ lastKilled: null }), now)], ["", ""]);
+  const place = [{ place: { kind: "central" }, cpus: 1.75, memMb: 5120 }];
+  for (const r of [{ status: "capacity", reason: "node-memory" }, { status: "capacity", reason: "workspace-memory" }, { status: "limit" }]) {
+    assert.match(specOutcome({ ...r, alternatives: place }).text, /«사용하는 컴퓨터»를 바꾸면/); assert.doesNotMatch(specOutcome({ ...r, alternatives: [] }).text, /사용하는 컴퓨터/);
   }
 });
