@@ -10,12 +10,12 @@ import type { SessionInfo } from "../terminal/catalog.js";
 import { parseReportedPhase } from "../terminal/phase.js";
 import { getOpt, sessionGoneVerdict } from "../terminal/tmux-exec.js";
 import { portableTransferBackend } from "./portable-transfer.js";
-import { grantLease, lastConfirmed, leaseOf, noteLease, renewLeases, type LeaseRow } from "./execution-lease.js";
+import { grantLease, leaseOf, noteLease, renewLeases, type LeaseRow } from "./execution-lease.js";
 import { LEASE_GRACE_MS, LEASE_MS } from "./lease-terms.js";
 import { forgetOldFiles } from "./transfer-files.js";
 import { bindResourceHandoff } from "../capabilities/session-resources.js";
 import { bindTransferBackend, placesFor, requestRespec, takeOver, takeOverOverdue, transferAtBoundary, type TransferBackend } from "./transfer-control.js";
-import { askedSessionEffect, attemptCanWrite, beginSessionEffect, closeTurnEffects, endSessionEffect, inputClosed, type EffectAnswer } from "./turn-transfer-store.js";
+import { askedSessionEffect, attemptCanWrite, beginSessionEffect, closeTurnEffects, endSessionEffect, inputClosed, sessionPoint, type EffectAnswer } from "./turn-transfer-store.js";
 import type { Attempt } from "./turn-transfer.js";
 
 let bound=false;
@@ -183,7 +183,7 @@ export const leaving=async(sessions:string[]):Promise<string[]>=>!sessions.lengt
 // 끊기던 때 턴이 돌고 있었거나, 마지막 확정 뒤에 받은 말이 있으면 하던 일이 있는 것이다. 보냈는지 모르는 말도 여기에 든다.
 async function pendingWork(a:Attempt,l:LeaseRow):Promise<boolean> {
   if (typeof l.state.phase==="string" && l.state.settled!==true) return true;
-  const c=(await lastConfirmed(a))?.checkpoint;
+  const c=(await sessionPoint(a))?.checkpoint;
   return !!await one(itemsPool,`SELECT 1 FROM org_session_outbox WHERE session_id=$1 AND (status IN ('queued','sending')
     OR status IN ('sent','delivered') AND (id>$2 OR id=ANY($3::bigint[]))) LIMIT 1`,[a.run,c?.inputSeq??0,c?.seal?.queued??[]]);
 }
@@ -197,7 +197,7 @@ export async function promptForLost(session:string):Promise<"started"|"soon"|"un
   if (!l || l.revoked || nodeOnline(l.node)) return "no";
   const a=await boxes.resolve(session);
   if (!a || a.attempt!==l.attempt) return "no";
-  if (!await lastConfirmed(a)) return "unconfirmed";
+  if (!await sessionPoint(a)) return "unconfirmed";
   if (await centralLogin(a.identity,a.harness)===false) { await noteLease(session,l.attempt,{waiting:"login",waitingAt:Date.now()}); return "login"; }
   const left=l.leaseUntil+LEASE_GRACE_MS-Date.now();
   const go=async()=>{ const now=await leaseOf(session); return now && !now.revoked && now.expired ? takeOver(now,true) : "stale"; };

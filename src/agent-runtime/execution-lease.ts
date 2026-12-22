@@ -97,12 +97,12 @@ export async function noteLease(run:string,attempt:string,patch:Record<string,un
 
 export interface Confirmed { id:number; attempt:string; checkpoint:Checkpoint; at:number }
 const KEEP=5;
-/** 확정 지점을 적는다. 같은 지점을 다시 적으면 시각만 새로 한다. 오래된 지점은 몇 개만 남긴다. */
-export async function saveConfirmed(db:Db,a:Pick<Attempt,"run"|"attempt">,p:Checkpoint):Promise<void> {
+/** 확정 지점을 적는다. 같은 지점을 다시 적으면 시각만 새로 한다. 오래된 지점은 몇 개만 남긴다. at은 지난 때의 지점을 적을 때만 준다. */
+export async function saveConfirmed(db:Db,a:Pick<Attempt,"run"|"attempt">,p:Checkpoint,at?:number):Promise<void> {
   const same=await one(db,`UPDATE org_execution_confirm SET confirmed_at=now() WHERE id=(SELECT id FROM org_execution_confirm
     WHERE run_ref=$1 ORDER BY id DESC LIMIT 1) AND attempt=$2 AND checkpoint->>'id'=$3 RETURNING id`,[a.run,a.attempt,p.id]);
   if (same) return;
-  await db.query("INSERT INTO org_execution_confirm(run_ref,attempt,checkpoint) VALUES ($1,$2,$3::jsonb)",[a.run,a.attempt,JSON.stringify(p)]);
+  await db.query("INSERT INTO org_execution_confirm(run_ref,attempt,checkpoint,confirmed_at) VALUES ($1,$2,$3::jsonb,COALESCE(to_timestamp($4::double precision/1000),now()))",[a.run,a.attempt,JSON.stringify(p),at??null]);
   await db.query(`DELETE FROM org_execution_confirm WHERE run_ref=$1 AND id<=(SELECT id FROM org_execution_confirm
     WHERE run_ref=$1 ORDER BY id DESC OFFSET $2 LIMIT 1)`,[a.run,KEEP]);
 }

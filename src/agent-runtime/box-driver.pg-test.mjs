@@ -547,6 +547,12 @@ const lost={
     const settled=w.pc.alive(w.id).text; w.phases.idle=false; w.pc.online=false; await w.lease(-60_000);
     assert.equal(await takeOver(await leaseOf(w.id)),"started"); assert.equal(await w.stage(),"running"); assert.deepEqual(w.central.alive(w.id).text,settled);
   },
+  "옮겨 온 컴퓨터가 첫 턴을 마치기 전에 끊겨도 옮겨 온 지점에서 중앙이 잇고, 그 뒤에 받은 말을 다시 전한다":async()=>{
+    const w=await world(); await w.say("처음 부탁"); await w.say("옮기는 사이 온 말","queued"); await w.go(w.mac,{remaining:"표를 마저 고친다"}); await w.until(async()=>await w.stage()==="running","맥에서 재개"); const came=w.mac.alive(w.id).text;
+    await sql("UPDATE org_session_outbox SET status='delivered' WHERE session_id=$1",[w.id]); await w.say("맥에서 한 부탁"); w.phases.idle=false; w.mac.type(w.id,line(w.conv,"user","맥에서 한 부탁")); w.mac.disk.set("notes.md","확정 전 수정");
+    w.mac.online=false; await w.lease(-60_000); assert.equal(await takeOver(await leaseOf(w.id)),"started"); assert.equal(await w.stage(),"running"); assert.deepEqual(w.central.alive(w.id).text,came,"옮겨 온 지점으로 되감는다"); assert.equal(w.central.disk.get("notes.md"),"첫 판");
+    const box=await w.inbox(); assert.deepEqual(box.filter(([s])=>s!=="queued").map(([,t])=>t),["처음 부탁"],"옮기기 전에 처리한 말은 다시 전하지 않는다"); const again=box.filter(([s])=>s==="queued").map(([,t])=>t); assert.ok(again[0].includes("연결이 끊겨")); assert.deepEqual(again.slice(-2),["옮기는 사이 온 말","맥에서 한 부탁"]);
+  },
   "확정 뒤에 시작한 바깥 동작은 중앙이 이어받은 다음 확인 없이 되풀이되지 않는다":async()=>{
     const w=await world({at:"mac"}), a=await w.driver.resolve(w.id), d=s=>sha256(s), op=(who,call,what,checked=false)=>beginSessionEffect(who,{call,digest:d(what),label:what,checked});
     await grantLease(itemsPool,a);
