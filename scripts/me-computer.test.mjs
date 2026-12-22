@@ -362,6 +362,9 @@ t("U0-AI 사용량 — AI 크레딧 칸(#6493): 옛 계정 서버(칸 없음)는
   //  #6705 — 사양을 늘려 더 쓴 몫. 옛 계정 서버(칸 없음)와 0 이면 싣지 않는다.
   assert.equal(MY.readPlan(plan({ compute: m({ extra: 2.5 }) })).compute.extra, 2.5);
   for (const extra of [undefined, 0, -1, "2.5", NaN]) assert.equal("extra" in MY.readPlan(plan({ compute: m({ extra }) })).compute, false, String(extra));
+  assert.equal(MY.readPlan(plan({ compute: m({ saved: 5 }) })).compute.saved, 5);
+  assert.deepEqual(MY.readPlan(plan({ small: { mem_mb: 512, per_hour: 0.5 } })).small, { memMb: 512, perHour: 0.5 });
+  for (const small of [undefined, null, {}, { mem_mb: 512 }, { mem_mb: 512, per_hour: 1 }, { mem_mb: 0, per_hour: 0.5 }, { mem_mb: "512", per_hour: 0.5 }]) assert.equal(MY.readPlan(plan({ small })).small, null, JSON.stringify(small));
 });
 t("앱 로그인으로 현재 팀의 요금표만 연다. 구 서버와 주소가 다른 경우는 브라우저로 보낸다", () => {
   const app = "https://app.lvly.io/plans?ws=acme-1";

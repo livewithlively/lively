@@ -70,9 +70,12 @@ test("늘린 만큼 크레딧이 빨리 줄어드는 속도를 붙인다 — 계
   assert.deepEqual([rate(1536, 1.5), rate(3072, 1.5), rate(1536, 1.75), rate(2304, 1.75), rate(768, 0.5), rate(3072, 0.5)], [1, 2, 1.17, 1.5, 1, 2]);
   assert.deepEqual([rate(1536, null, { memMb: 1536, cpus: null }), rate(9999, 3, {}), rate(4096, 1.5, { memMb: 4096, cpus: 1.5 })], [1, 1, 1], "기준을 모르거나 그 세션의 기본 그대로면 1");
   const r = { status: "observed", memMb: 5120, cpus: 1.75, base: { cpus: 1.5, memMb: 2560 } };
-  assert.deepEqual(withCredit(r, true).credit, { perHour: 2 });
-  assert.equal("credit" in withCredit(r, false), false, "크레딧을 쓰지 않는 곳에서는 말하지 않는다");
-  assert.equal("credit" in withCredit({ status: "unavailable" }, true), false);
+  assert.deepEqual(withCredit(r, { small: 0.5 }).credit, { perHour: 2 });
+  //  작은 사양(브로커가 small 로 알린다). 그 안에서 도는 동안만 덜 쓰고, 늘렸으면 늘린 만큼이다.
+  const small = (now: unknown, o: object = {}, per = 0.5) => (withCredit({ status: "observed", memMb: 2560, cpus: 1.5, base: { memMb: 2560, cpus: 1.5 }, small: { memMb: 512, now }, ...o }, { small: per }).credit as { perHour: number }).perHour;
+  assert.deepEqual([small(true), small(false), small("true"), small(true, { cpus: 1.75 }), small(true, { memMb: 5120 }), small(true, {}, 1)], [0.5, 1, 1, 1.17, 2, 1]);
+  assert.equal("credit" in withCredit(r, null), false, "크레딧을 쓰지 않는 곳에서는 말하지 않는다");
+  assert.equal("credit" in withCredit({ status: "unavailable" }, { small: 0.5 }), false);
 });
 
 test("다른 세션이 방금 더 가져간 몫을 다음 요청에 알린다", () => {
