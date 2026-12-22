@@ -1,4 +1,4 @@
-// 자동 인입 라인 — org_ingest_policy(허용선 정책 #638) · 인입 게이트 관측(#656). 자료 증류기 저장은 org/distill/distiller-store.ts 다.
+// 자동 인입 라인 — org_ingest_policy(허용선 정책 #638) · 인입 게이트 관측(#656). 자료 증류기 저장은 apps/builtin/distill/server/distill/distiller-store.ts 다.
 //  (#1313 R18) 구 org/store.ts 에서 verbatim 분리.
 import { itemsPool } from "../../db/client.js";
 import { invalidateIngestPolicyCache } from "../ingest/ingest-policy-load.js";   // #783 정책 쓰기 → 캐시 즉시 무효화(스위치가 곧바로 먹게)

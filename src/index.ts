@@ -18,8 +18,8 @@ import { itemsPool } from "./db/client.js";
 import { startGatewayMonitor } from "./ops/gateway-monitor.js";
 import { takePaneStats } from "./terminal/phase.js";
 import { cronConcurrencySnapshot } from "./scheduler/engine.js";
-import { addAppCapabilities, buildToolCandidates, registry } from "./capabilities/index.js";
-import { loadBuiltinServers } from "./apps/builtin-servers.js";
+import { buildToolCandidates, registry } from "./capabilities/index.js";
+import { joinAppTools } from "./apps/builtin-tools.js";
 import { installTenantBinding } from "./db/tenant-binding-boot.js";
 import { tenantContextMiddleware } from "./org/tenant-middleware.js";
 import { outboxRequestSweepMiddleware } from "./sessions/outbox-request-sweep.js";
@@ -106,8 +106,7 @@ for (const sig of ["SIGTERM", "SIGINT"] as const) {
 //  ee 가 없으면(무료 배포판) 조용히 false 로 지나가고 코어 기능만 뜬다.
 await loadEnterprise();
 // 기본 앱의 서버 코드(#6759) — 도구가 표면에 합류해야 하므로 같은 자리다. 지은 파일이 없거나 이름이 겹치면 여기서 멈춘다.
-const appServers = await loadBuiltinServers();
-addAppCapabilities(appServers.flatMap(({ server }) => server.tools ?? []));
+const appServers = await joinAppTools();
 
 // 부팅 시 MCP 툴 후보 주입 — registry(정적) + db 직접등록. 웹 도구탭(org_tools)·검증(org_tool_upsert)·http_proxy 섀도잉 차단이 참조.
 setToolCandidates(buildToolCandidates());

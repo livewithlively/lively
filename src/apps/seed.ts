@@ -46,6 +46,7 @@ export interface SeedDeps {
 //  꺼진 워크스페이스에 이미 깔려 있는 것(켰다가 끈 경우 · 스위치가 생기기 전에 깔린 경우)은 건드리지 않는다 — 고치지도 지우지도 않는다. 화면이 그 앱을 세우지 않을 뿐이다.
 const GATED_BUILTIN_APPS: Readonly<Record<string, () => Promise<boolean>>> = {
   [AGENT_RECORD_APP_ID]: agentRecordEnabled, [AGILE_APP_ID]: agileEnabled, [VAULT_APP_ID]: vaultEnabled,
+  distill: async () => false,   // #6744 — 증류는 서버만 앱으로 옮겼다. 화면이 옮겨 오면 이 줄을 지운다. 깔지 않아도 서버 기능은 돈다(설치 기록이 없으면 켜진 앱)
 };
 /** 이 빌트인 앱을 지금 이 워크스페이스에 깔까 — 스위치에 묶이지 않은 앱은 늘 참. 스위치를 읽지 못하면 던진다(부르는 쪽이 이번 시딩에서 건너뛴다). */
 export async function builtinAppOn(id: string): Promise<boolean> {

@@ -14,7 +14,7 @@ const ROOT = path.resolve(import.meta.dirname, '..');
 const { pickStageJob, stageOffTargets, isWholeDistillJob } =
   await import(pathToFileURL(path.join(ROOT, 'public/app/lib/stage-job-pick.js')).href);
 //  서버 판정(전용 잡 = 켜짐 + 비지 않은 묶음)과 화면 판정이 같아야 한다 — 서버 빌드 산출물로 대조한다.
-const { dedicatedDistillerKeys } = await import(pathToFileURL(path.join(ROOT, 'dist/org/distill/ensure-job.js')).href);
+const { dedicatedDistillerKeys } = await import(pathToFileURL(path.join(ROOT, 'dist/builtin-apps/distill/server/distill/ensure-job.js')).href);
 
 const J = (id, enabled, distiller) => ({ id, enabled, params: distiller === undefined ? {} : { distiller } });
 const LOCAL_ON = J('distill-local-files', true, 'local-files');

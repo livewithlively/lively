@@ -13,7 +13,7 @@
 //   · 실행 계정은 잡에 박지 않는다 — 워크스페이스 실행 멤버(context_job_policy.runner_member, #4012 D1)를 따른다.
 //     만든 사람을 그 자리에 앉히는 것은 호출부 몫이다(fillContextJobRunnerIfUnset — 정해진 적 없을 때만).
 //   · **새 워크스페이스에서만** 부른다. 기존 워크스페이스의 켜짐/꺼짐은 바꾸지 않는다(모르는 새 AI 비용을 만들지 않는다).
-//  비용: 할 일이 없으면(자료·미분류 지식 0건) 두 잡은 AI 를 부르지 않고 끝난다(scheduler/actions/distill·classify).
+//  비용: 할 일이 없으면(자료·미분류 지식 0건) 두 잡은 AI 를 부르지 않고 끝난다(apps/builtin/distill/server/jobs).
 import { insertCronJobIfAbsent } from "../cron-store.js";
 
 export interface DefaultContextJob {

@@ -2,8 +2,11 @@
 // 프레임워크 없음: 컴파일된 스크립트로 실행, assert throw = 실패.
 import assert from "node:assert/strict";
 import { registry, capMutates, isReadOnlyBlocked, READONLY_KEEP, registerMcpCapabilities } from "./index.js";
+import { joinAppTools } from "../apps/builtin-tools.js";
 import { readOnlyFromHeaders, incognitoFromHeaders, modeFromHeaders } from "../org/auth/agent-identity.js";
 import type { Capability } from "./types.js";
+
+await joinAppTools();   // 기본 앱의 도구까지 본다
 
 let pass = 0;
 const t = (name: string, fn: () => void): void => { fn(); pass++; console.log(`ok  ${name}`); };
