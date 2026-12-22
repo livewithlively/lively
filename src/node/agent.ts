@@ -514,7 +514,8 @@ async function runOp(op: string, args: Record<string, unknown>, pcAi: ReturnType
       }
       items.sort((a, b) => (a.type === b.type ? a.name.localeCompare(b.name) : a.type === "dir" ? -1 : 1));
       const rel = path.relative(base, abs);
-      return { path: rel, parent: rel ? (path.dirname(rel) === "." ? "" : path.dirname(rel)) : null, items };
+      //  root = 세션 작업폴더의 절대경로(#6694) — 붙여넣은 파일의 경로를 다 올리기 전에 입력창에 넣으려면 게이트웨이가 미리 알아야 한다(upload-root).
+      return { path: rel, parent: rel ? (path.dirname(rel) === "." ? "" : path.dirname(rel)) : null, items, root: base };
     }
     case "fsRead": { // len=0 → stat만(크기 프리체크). 아니면 offset 부터 len 바이트 base64.
       const { abs } = await nodeSessionAbs(String(args.id), String(args.path ?? ""), true);

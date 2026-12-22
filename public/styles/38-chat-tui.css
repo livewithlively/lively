@@ -341,7 +341,7 @@
 /* 첨부 단추(상태 줄 오른쪽) — 터미널엔 없다. 상태 줄 글자처럼 조용히, 높이도 한 줄(키가 크면 상태 줄 전체가 내려앉는다 — 실측 7px). */
 .livc-tui .tui-status-r .v2-launch-att { color: var(--tui-dim); background: none; border: 0; height: var(--tui-lh); min-height: 0; line-height: var(--tui-lh); padding: 0 var(--tui-cw); }
 .livc-tui .tui-status-r .v2-launch-att:hover { color: var(--tui-fg); }
-.livc-tui .pn-att { font: inherit; padding: 0 0 2px; }
+.livc-tui .pn-att { font: inherit; padding: 0 0 8px; }
 /* 안내줄 — 상태 줄과 같은 흐린 글자(라이블리가 덧붙이는 말이라 한국어 그대로) */
 .livc-tui .livc-note:not(:empty) { font: inherit; letter-spacing: inherit; padding: 0 16px 0 calc(4px + var(--tui-cw) * 2); color: var(--tui-dim); line-height: var(--tui-lh); }
 /* 아래로 — Claude Code 전체 화면의 그 한 줄: 맨 아래 가운데 ` Jump to bottom (click) ↓ `(사람 말 띠 바탕 · 글자색) */
