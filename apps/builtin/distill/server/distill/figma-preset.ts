@@ -87,7 +87,7 @@ export function figmaCommentsDistillerDraft(): DistillerUpsertInput {
     name_prefix: null,
     thread_aware: true,          // 부모+답글이 한 논의다(로컬 파일과 다른 지점)
     prefilter_level: 0,          // ⚠ 끔 — 길이·참여자·키워드 축이 전부 디자인 코멘트에 불리하다(짧고, 둘이서 말하고, 결정 단어를 안 쓴다).
-    prefilter_rules: null,       //   실사용처가 생겨 자료가 쌓이면 org_distiller_tune 의 **유실률**로 정한다(감으로 켜지 마라).
+    prefilter_rules: null,       //   실사용처가 생겨 자료가 쌓이면 org_distill_duty_tune 의 **유실률**로 정한다(감으로 켜지 마라).
     batch_size: 10,              // 스레드 10개 — 코멘트 스레드는 짧아 파일(로컬 5)보다 많이 담아도 컨텍스트가 남는다
     batch_max_msgs: 40,
     mode: "headless",

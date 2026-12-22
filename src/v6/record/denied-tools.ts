@@ -3,13 +3,14 @@
 //  그 에이전트의 앱으로 도는 자율 실행(앱 AI 작업)의 도구 상한에서 빠진다 — agent-jobs/service.onBoot 가 작업 토큰을 굽기 직전에 이 목록으로 조인다.
 //  여기서 막는 것은 «자율 실행의 손» 까지다. 사람이 연 대화 세션에서의 도구와, 금지된 유형의 결정을 «기록으로 정하는 것»(decision_record 가 forbidden 으로 거절)은 다른 자리다.
 import { itemsPool, q } from "../../db/client.js";
+import { currentToolName } from "../../mcp/tool-names.js";
 import { agentRecordEnabled } from "./enabled.js";
 
 /** (순수) 결정권의 limits 에서 그 유형에 묶인 도구 이름을 읽는다 — limits.tools 가 배열일 때 그 안의 비지 않은 글만(앞뒤 빈칸은 뗀다 · 겹치면 한 번). 꼴이 다르면 빈 목록. */
 export function toolsOfLimits(limits: unknown): string[] {
   const tools = (limits as { tools?: unknown } | null | undefined)?.tools;
   if (!Array.isArray(tools)) return [];
-  return [...new Set(tools.filter((t): t is string => typeof t === "string").map((t) => t.trim()).filter(Boolean))];
+  return [...new Set(tools.filter((t): t is string => typeof t === "string").map((t) => currentToolName(t.trim())).filter(Boolean))];
 }
 
 /** (순수) limits.tools 를 받아도 되는 꼴인가 — 없거나, 비지 않은 글만 든 배열. 결정권을 제안할 때 본다(틀린 꼴을 조용히 버리면 «묶었다» 고 믿게 된다). */
@@ -29,7 +30,7 @@ export function ceilingWithout(ceiling: readonly string[] | null, denied: readon
   if (!denied.length) return ceiling == null ? null : [...ceiling];
   if (ceiling == null) throw new Error(`이 에이전트에는 금지된 결정 유형에 묶인 도구(${denied.join(", ")})가 있습니다 — 앱이 이 작업에 쓸 도구를 매니페스트 ai.tools 에 적어야 돕니다`);
   const no = new Set(denied);
-  return ceiling.filter((t) => !no.has(t));
+  return ceiling.filter((t) => !no.has(currentToolName(t)));
 }
 
 /**

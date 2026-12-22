@@ -503,7 +503,7 @@ export async function initIngestPolicyAndDistillers(pool: Pool): Promise<void> {
   //  ⚠ LLM 자기보고에 의존하지 않는다 — **서버가 배치를 낸 시점에** 기록한다(안 부르면 새는 툴 계약보다 견고).
   //   대신 배치가 실패하면 그 task_id 의 기록을 되돌려(task-store.markFinished) 자료가 유실되지 않게 한다.
   //  증류에 성공한 자료는 knowledge_source 링크로 이미 빠지므로, 이 테이블의 실질 역할은 **'보고 버린 것'** 이다.
-  //  기준(criteria)을 바꿔 다시 보고 싶으면 org_distiller_upsert 의 reset_seen 으로 비운다.
+  //  기준(criteria)을 바꿔 다시 보고 싶으면 org_distill_duty_upsert 의 reset_seen 으로 비운다.
   await pool.query(`
     CREATE TABLE IF NOT EXISTS org_distiller_seen(
       distiller_id BIGINT NOT NULL REFERENCES org_distiller(id) ON DELETE CASCADE,

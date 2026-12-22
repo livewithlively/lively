@@ -1,12 +1,12 @@
 // delivery ▸ classifiers — 분류기 CRUD·커버리지·미리보기(#1419 T4). 증류기(delivery/ingest-distillers)의 분류판.
 //
 //  ⚠ #4194 — 사람·에이전트에겐 «분류기» 가 없다. 이 레인은 증류기의 **«카테고리 붙이기» 레인**이다(증류 = 지식을 완성시킨다).
-//   그래서 op 이름을 org_distiller_category_* 로 바꿨다. **REST 경로(/api/ui/org/classifiers*)는 그대로 둔다**:
+//   그래서 op 이름을 org_distill_duty_category_* 로 바꿨다. **REST 경로(/api/ui/org/classifiers*)는 그대로 둔다**:
 //    · 컨트롤플레인(lvly-cloud control/src/provisioner.ts)이 새 테넌트마다 POST /api/ui/org/classifiers 로 "default" 를 심는다.
 //      코어·컨트롤플레인 배포는 독립이라 이 경로가 사라지면 그 사이 새 워크스페이스 프로비저닝이 깨진다.
 //    · 배포 중엔 새 화면이 옛 게이트웨이 프로세스와, 롤백 뒤엔 옛 화면이 새 코어와 잠시 공존한다. 같은 경로·같은 의미라야
 //      어느 쪽 조합에서도 옳게 돈다.
-//   ⚠ 자료 레인 op(org_distiller_upsert·remove)에 `input:'knowledge'` 같은 갈래 파라미터를 얹지 **않은** 이유(#4194 적대검증):
+//   ⚠ 자료 레인 op(org_distill_duty_upsert·remove)에 `input:'knowledge'` 같은 갈래 파라미터를 얹지 **않은** 이유(#4194 적대검증):
 //    옛 코어는 모르는 필드를 무시하고(MCP SDK 는 선언 안 된 키를 떨군다) 그 요청을 **자료 레인에** 적용한다 — 같은 id·key 의
 //    자료 증류기를 끄거나 지우거나, 스코프가 빈(=catch-all) 자료 레인을 새로 만든다. 이름이 다르면 옛 코어는 «없는 도구·404» 로
 //    멈춘다. 다른 동작은 다른 이름으로.
@@ -26,7 +26,7 @@ import {
 import { assertLaneFields } from "../distill/lanes.js";
 
 /**
- * 카테고리 붙이기 레인(=옛 분류기) 저장 입력 정규화(#4194) — org_distiller_category_upsert 가 쓴다.
+ * 카테고리 붙이기 레인(=옛 분류기) 저장 입력 정규화(#4194) — org_distill_duty_category_upsert 가 쓴다.
  */
 export function knowledgeLaneInput(input: Record<string, unknown>): ClassifierUpsertInput {
   return {
@@ -89,9 +89,9 @@ export const knowledgeLaneShape = {
 /** 레인을 id 또는 key 로 — 없으면 404. 이 레인의 key 는 자료 레인과 겹칠 수 있어(둘 다 "default") 늘 이 도구 안에서만 찾는다. */
 async function laneOf(input: Record<string, unknown>) {
   const ref = input.id !== undefined && input.id !== null && input.id !== "" ? Number(input.id) : String(input.key ?? "").trim();
-  if (!ref) throw lively.error(400, "카테고리 붙이기 레인의 id 또는 key 가 필요합니다");
+  if (!ref) throw lively.error(400, "카테고리 붙이기 업무의 id 또는 key 가 필요합니다");
   const lane = await getClassifier(ref);
-  if (!lane) throw lively.error(404, `카테고리 붙이기 레인 '${String(ref)}' 없음`);
+  if (!lane) throw lively.error(404, `카테고리 붙이기 업무 '${String(ref)}' 없음`);
   return lane;
 }
 
@@ -101,23 +101,23 @@ async function laneList() {
 }
 
 const categoryLaneOps: Capability[] = [
-  //  목록은 MCP 에 따로 두지 않는다 — org_distiller_list 가 knowledge_lanes·coverage.knowledge 로 함께 준다.
+  //  목록은 MCP 에 따로 두지 않는다 — org_distill_duty_list 가 knowledge_lanes·coverage.knowledge 로 함께 준다.
   //   이 REST 경로는 옛 화면(배포 중·롤백 뒤 열린 탭)과 새 화면의 옛 코어 대비 폴백이 읽는다.
   (() => {
-    const cap = restWork("org_distiller_category_list", "증류기 — 카테고리 붙이기 레인 목록(REST 호환)",
-      "카테고리 붙이기 레인 + 커버리지. MCP 에선 org_distiller_list 의 knowledge_lanes 를 쓴다.",
+    const cap = restWork("org_distill_duty_category_list", "카테고리 붙이기 업무 목록(REST 호환)",
+      "카테고리 붙이기 업무 + 커버리지. MCP 에선 org_distill_duty_list 의 knowledge_lanes 를 쓴다.",
       [{ method: "GET", paths: ["/api/ui/org/classifiers"], parse: () => ({}) }],
       async () => laneList());
     return { ...cap, expose: { ...cap.expose, mcp: false } };
   })(),
 
-  restWork("org_distiller_category_upsert", "증류기 — 카테고리 붙이기 레인 저장",
-    "증류기의 **카테고리 붙이기 레인**을 만들거나 고친다 — 카테고리가 없는 지식(미분류 지식: 노션 같은 지식 직행 수집·카테고리 삭제·" +
-    "휴지통 복원·제안 반려로 생긴다)을 읽고 카테고리를 제안하는 레인이다. 본문은 안 바꾼다. 자료를 읽어 지식을 쓰는 레인은 org_distiller_upsert(자료 레인)다. " +
+  restWork("org_distill_duty_category_upsert", "카테고리 붙이기 업무 저장",
+    "카테고리 붙이기 업무를 만들거나 고친다 — 카테고리가 없는 지식(미분류 지식: 노션 같은 지식 직행 수집·카테고리 삭제·" +
+    "휴지통 복원·제안 반려로 생긴다)을 읽고 카테고리를 제안하는 업무다. 본문은 안 바꾼다. 자료를 읽어 지식을 쓰는 업무는 org_distill_duty_upsert(증류 업무)다. " +
     "스코프: match_types(page-type)·match_provenance(authored|observed)·match_systems(출처 system — notion 등)·exclude_names·min_chars·lookback_days. " +
     "기준: criteria_md · candidate_categories(후보 카테고리 key 제한) · confirm_threshold(이 확신도 이상이면 확정, 미만이면 사람 확인 — 기본 0.8). " +
-    "실행: batch_size(지식 수)·mode·harness·model·effort·requester. id 나 key 로 기존 것을 지정하면 수정, 없으면 생성(key 는 자료 레인과 별개 공간). " +
-    "기준을 바꿔 이미 본 지식을 다시 보려면 reset_seen=true. 자료 레인 전용 필드(include_channels·target_category 등)를 주면 400. " +
+    "실행: batch_size(지식 수)·mode·harness·model·effort·requester. id 나 key 로 기존 것을 지정하면 수정, 없으면 생성(key 는 증류 업무와 별개 공간). " +
+    "기준을 바꿔 이미 본 지식을 다시 보려면 reset_seen=true. 증류 업무 전용 필드(include_channels·target_category 등)를 주면 400. " +
     "target 은 unmapped 만 — 이미 붙은 카테고리를 고치는 재분류 모드(low_confidence·both)와 confidence_below 는 폐지(400).",
     [{ method: "POST", paths: ["/api/ui/org/classifiers"], parse: (req) => req.body ?? {} }],
     async (input: Record<string, unknown>, user: LivelyUser) => {
@@ -127,9 +127,9 @@ const categoryLaneOps: Capability[] = [
       return { lane: { ...lane, input: "knowledge" }, classifier: lane };   // classifier — 옛 호출자(컨트롤플레인·옛 화면) 호환
     }, knowledgeLaneShape),
 
-  restWork("org_distiller_category_preview", "증류기 — 카테고리 붙이기 레인 미리보기",
-    "이 레인이 **지금 맡은 지식**(아직 안 본 미분류 지식) 표본과 잔량을 보여준다(실행하지 않는다). " +
-    "0건이면 스코프가 좁거나, 우선순위 높은 레인이 먼저 가져갔거나, 이미 본 것들이다(reset_seen 으로 되돌릴 수 있다).",
+  restWork("org_distill_duty_category_preview", "카테고리 붙이기 업무 미리보기",
+    "이 업무가 **지금 맡은 지식**(아직 안 본 미분류 지식) 표본과 잔량을 보여준다(실행하지 않는다). " +
+    "0건이면 스코프가 좁거나, 우선순위 높은 업무가 먼저 가져갔거나, 이미 본 것들이다(reset_seen 으로 되돌릴 수 있다).",
     [{ method: "GET", paths: ["/api/ui/org/classifiers/preview"], parse: (req) => ({
       key: req.query?.key ? String(req.query.key) : undefined,
       id: req.query?.id ? Number(req.query.id) : undefined,
@@ -142,21 +142,21 @@ const categoryLaneOps: Capability[] = [
       const cov = (await classifierCoverage()).classifiers.find((x) => x.id === c.id);
       return { lane: { ...c, input: "knowledge" }, classifier: c, sample, backlog: cov?.backlog ?? sample.length, reviewed: cov?.reviewed ?? 0 };
     }, {
-      key: z.string().optional().describe("레인 key"), id: z.number().int().positive().optional().describe("레인 id(key 대신)"),
+      key: z.string().optional().describe("업무 key"), id: z.number().int().positive().optional().describe("업무 id(key 대신)"),
       limit: z.number().int().min(1).max(100).optional(),
     }),
 
-  restWork("org_distiller_category_remove", "증류기 — 카테고리 붙이기 레인 삭제",
-    "카테고리 붙이기 레인을 지운다(id 또는 key). 이미 만들어진 카테고리 제안은 그대로 남는다(지식의 자산이지 레인의 것이 아니다). " +
-    "이 레인이 맡던 지식은 다른 레인으로 넘어가고, 켜진 레인이 하나도 안 남으면 미분류 지식 전부를 기본 기준 하나로 본다.",
+  restWork("org_distill_duty_category_remove", "카테고리 붙이기 업무 삭제",
+    "카테고리 붙이기 업무를 지운다(id 또는 key). 이미 만들어진 카테고리 제안은 그대로 남는다(지식의 자산이지 업무의 것이 아니다). " +
+    "이 업무가 맡던 지식은 다른 업무로 넘어가고, 켜진 업무가 하나도 안 남으면 미분류 지식 전부를 기본 기준 하나로 본다.",
     [{ method: "POST", paths: ["/api/ui/org/classifiers/remove"], parse: (req) => req.body ?? {} }],
     async (input: Record<string, unknown>, user: LivelyUser) => {
       const c = await laneOf(input);
       await removeClassifier(c.id, actorOf(user), "web");
       return { ok: true };
     }, {
-      id: z.number().int().positive().optional().describe("삭제할 레인 id"),
-      key: z.string().optional().describe("삭제할 레인 key(id 대신)"),
+      id: z.number().int().positive().optional().describe("삭제할 업무 id"),
+      key: z.string().optional().describe("삭제할 업무 key(id 대신)"),
     }),
 ];
 
@@ -164,9 +164,9 @@ const categoryLaneOps: Capability[] = [
 //   만 덮는다)을 안 받으므로, 옛 스킬 문장(«org_classifier_list 로 본다»)을 가진 워크스페이스가 이번 릴리스 동안 헛돌지 않게 한다.
 //   쓰기 별칭은 두지 않는다 — 옛 이름으로 쓰는 에이전트는 «없는 도구» 로 멈추는 편이 안전하다.
 const deprecatedListAlias: Capability = {
-  ...restWork("org_classifier_list", "(옛 이름) 분류기 목록 — org_distiller_list 를 쓰라",
-    "⚠ 옛 이름(분류기) — 다음 릴리스에서 사라진다. 분류기는 이제 증류기의 **카테고리 붙이기 레인**이다. " +
-    "새 호출은 org_distiller_list(knowledge_lanes · coverage.knowledge)로 보고 org_distiller_category_upsert/preview/remove 로 다룬다. " +
+  ...restWork("org_classifier_list", "(옛 이름) 분류기 목록 — org_distill_duty_list 를 쓰라",
+    "⚠ 옛 이름(분류기) — 다음 릴리스에서 사라진다. 분류기는 이제 증류 업무의 카테고리 붙이기 업무다. " +
+    "새 호출은 org_distill_duty_list(knowledge_lanes · coverage.knowledge)로 보고 org_distill_duty_category_upsert/preview/remove 로 다룬다. " +
     "응답 모양은 옛것 그대로({classifiers, coverage}).",
     false, async () => laneList()),
   expose: { mcp: true, rest: false },

@@ -204,3 +204,23 @@ export async function upkeep(): Promise<void> {
       text: "담당 에이전트를 적기 전과 뒤에 나갈 배치가 달라 되돌렸습니다. 증류는 전처럼 돕니다. 하루 뒤 다시 시도합니다.", detail: { agent: done.agent, differs: done.differs } });
   }
 }
+
+/** 증류를 이 에이전트에게 넘긴다 — 지금 담당이 맡은 업무까지. 담당이 비어 있던 업무는 정비와 같은 길로 견주며 잇는다. */
+export async function handOverTo(agent: string, by: string | null): Promise<void> {
+  const to = (await itemsPool.query(`SELECT name, stage FROM agent WHERE key = $1`, [agent])).rows[0] as { name: string; stage: string } | undefined;
+  if (!to) throw lively.error(404, `에이전트 '${agent}' 이(가) 없습니다`);
+  if (to.stage === "retired") throw lively.error(409, `${to.name} 은(는) 물러난 에이전트라 맡길 수 없습니다`);
+  if (to.stage === "paused") throw lively.error(409, `${to.name} 은(는) 멈춰 있습니다. 먼저 다시 일하게 한 뒤 맡기세요.`);
+  const moved = await withDistillDispatch(async () => {
+    const was = (await lookClean()).recorded;
+    await withTx(async (c) => {
+      await setAgent(c, agent, null, by);
+      if (was && was !== agent) for (const table of DUTY_TABLES) await c.query(`UPDATE ${table} SET agent_key = $1 WHERE agent_key = $2`, [agent, was]);
+    });
+    return { was };
+  }, { waitMs: 15_000 });
+  if (!moved) throw lively.error(409, "지금 증류할 자료를 고르고 있어 담당을 바꾸지 못했습니다. 잠시 뒤에 다시 하세요.");
+  if (moved.was !== agent) await audit("org_distill_agent", "1", "update", { agent_key: moved.was }, { agent_key: agent }, by ?? undefined, "web");
+  await settleDuties();
+  try { await upkeep(); } catch (err) { lively.log.warn("담당을 바꾼 뒤 남은 업무를 잇지 못했다 — 정비가 다시 잇는다", { err }); }
+}
