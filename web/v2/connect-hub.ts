@@ -431,11 +431,15 @@ export const HUB_COPY = {
   teamBrowserTag: '평소 쓰는 브라우저에서', teamBrowserHost: { claude: 'claude.ai', codex: 'auth.openai.com' } as Record<string, string>,
   teamBrowserT: (l: string, code: boolean): string => code ? `${l} 계정으로 로그인하고 코드를 입력해요` : `${l} 계정으로 로그인하고 허용을 눌러요`,
   teamBrowserNo: '취소', teamBrowserOk: '허용',
-  teamBrowserS: { paste: (l: string): string => `허용하면 ${l}가 코드를 보여 줘요. 그 코드를 복사해 아래에 붙여 넣으면 끝나요.`,
+  //  실제 화면의 글 그대로(영어) — 사람이 브라우저에서 같은 글자를 찾는다. 걸음 꼬리표만 우리말이다.
+  teamBrowserReal: { claude: { title: 'Claude Code would like to connect to your Claude chat account', ok: 'Authorize', codeT: 'Authentication Code', codeS: 'Paste this into Claude Code:', copy: 'Copy Code',
+    tags: ['① 이 단추를 눌러요', '② 코드를 복사해요'] } } as Record<string, { title: string; ok: string; codeT: string; codeS: string; copy: string; tags: readonly [string, string] }>,
+  teamBrowserS: { paste: (l: string): string => `Authorize 를 누르면 ${l}가 코드를 보여 줘요. Copy Code 로 복사해 아래에 붙여 넣으면 끝나요.`,
     code: (): string => '아래 코드를 브라우저에 입력하고 허용하면 여기서 저절로 이어져요.',
     browser: (): string => '브라우저에서 허용하면 여기서 저절로 이어져요.' } as Record<string, (l: string) => string>,
   teamBrowserSafe: (l: string): string => `비밀번호는 ${l}에만 가요. 라이블리도 리브도 볼 수 없어요.`,
   teamAskNowT: '리브가 물어보는 것을 골라 주세요', teamAskNowS: '오른쪽 창에서 골라 주세요. 고르면 리브가 이어서 해요.',
+  teamAskFind: '채널 검색', teamAskAll: '모두', teamAskNone: '찾는 채널이 없어요.', teamAskCount: (n: number): string => `${n}개 선택`,
   teamAskT: '리브가 물어봐요', teamAskSafe: ['고른 것은 언제든 바꿀 수 있어요.', '비공개 채널은 리브를 초대하기 전까지 그대로 비공개예요.'],
   loginNext: '로그인하면 바로 이어서 연결해요.', loginDone: (l: string): string => `${l}에 로그인했어요`,
   loginLater: '로그인하면 이어서 할 수 있어요', loginSkipped: (l: string): string => `${l}에 로그인하면 이어서 할 수 있어요`,
@@ -2015,9 +2019,47 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
    * 서 있는 세션의 물음을 그린다 — 열린 것만 · 새 칸을 맡기는 동안(askHold)은 하나도 · 맡기며 내린 앞 일의 것(askGone)은 빼고.
    *  (2026-12-17 상민) 다른 앱을 맡긴 창 아래에 앞 일의 물음(«이번에 연결할 RDS 는 어느 것인가요?»)이 남지 않게.
    */
+  /**
+   * (#6584 원준 2026-12-22 «채널이 엄청 많은 회사도 있다 — 카드 말고 목록에서 찾게 · 검색도») 팀 차례의 여러 개 고르기 물음을 목록으로 세운다.
+   *  물음 카드(asks/kind-choice)는 그대로 두고 그 위에 검색 칸과 «n개 선택 · 모두» 줄만 얹는다. 모양은 CSS 가 바꾼다(.cnh-ask-rows).
+   *  고르기 · 보내기는 카드의 단추를 그대로 누른다 — 판정이 한 곳에 남는다.
+   */
+  function teamAskList(): void {
+    if (!teamRun()) return;
+    askList.querySelectorAll<HTMLElement>('.liv-pick-card').forEach((card) => {
+      const grid = card.querySelector<HTMLElement>('.liv-pick-grid');
+      if (!grid || card.dataset.rows === '1' || !grid.querySelector('.liv-pick[aria-pressed]')) return;
+      card.dataset.rows = '1';
+      const rows = (): HTMLButtonElement[] => Array.from(grid.querySelectorAll<HTMLButtonElement>('.liv-pick[aria-pressed]:not(.liv-pick-add)'));
+      const shown = (): HTMLButtonElement[] => rows().filter((b) => !b.hidden);
+      const find = el('input', { class: 'cnh-ask-find', type: 'search', placeholder: HUB_COPY.teamAskFind, 'aria-label': HUB_COPY.teamAskFind, autocomplete: 'off' }) as HTMLInputElement;
+      const count = el('b', { class: 'cnh-ask-n', 'aria-live': 'polite' }) as HTMLElement;
+      const all = el('button', { class: 'cnh-ask-all', type: 'button', 'aria-pressed': 'false' }, el('span', { text: HUB_COPY.teamAskAll }), el('i', { 'aria-hidden': 'true' })) as HTMLButtonElement;
+      const none = el('p', { class: 'cnh-ask-none', text: HUB_COPY.teamAskNone, hidden: true }) as HTMLElement;
+      const sync = (): void => {
+        const on = rows().filter((b) => b.classList.contains('on')).length;
+        const vis = shown();
+        count.textContent = HUB_COPY.teamAskCount(on);
+        all.setAttribute('aria-pressed', String(vis.length > 0 && vis.every((b) => b.classList.contains('on'))));
+        all.hidden = !vis.length; none.hidden = vis.length > 0;
+      };
+      find.oninput = () => {
+        const q = find.value.trim().toLowerCase().replace(/^#/, '');
+        for (const b of rows()) b.hidden = !!q && !(b.textContent ?? '').toLowerCase().includes(q);
+        sync();
+      };
+      all.onclick = () => { const vis = shown(); const want = !vis.every((b) => b.classList.contains('on')); for (const b of vis) if (b.classList.contains('on') !== want) b.click(); sync(); };
+      grid.addEventListener('click', () => { setTimeout(sync, 0); });
+      grid.classList.add('cnh-ask-rows');
+      grid.before(el('div', { class: 'cnh-ask-tools' }, find), el('div', { class: 'cnh-ask-sel' }, count, all));
+      grid.after(none);
+      sync();
+    });
+  }
   function applyAsks(sid: string): void {
     asks = askHold ? [] : askRows.filter((a) => a.status === 'open' && !askGone.has(a.id));
     syncAskCards(askList, asks, { refresh: () => refreshAsks(sid) });
+    teamAskList();
     paintSheet(); paintQbar();
     trackQuiet(); void syncClose();
   }
@@ -2469,10 +2511,18 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     const shape = aiLoginShape(it.icon);
     const codeRow = shape === 'code' ? el('span', { class: 'cnh-tbw-code' }, ...[0, 1, 2, 3, 4, 5, 6, 7, 8].map((i) => el(i === 4 ? 'b' : 'i'))) : null;
     const lock = svgNode('cnh-tbw-lock', '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="7" width="9" height="6.5" rx="1.6"/><path d="M5.5 7V5.2a2.5 2.5 0 0 1 5 0V7"/></svg>');
+    //  (원준 2026-12-22 «실제로 브라우저 열기를 누르면 나오는 화면하고 많이 다를 것 같은데») Claude 는 실제 화면의 영어 문구와 두 걸음(Authorize → Copy Code)을 그대로 그린다.
+    const real = HUB_COPY.teamBrowserReal[it.icon];
+    const realBody = real && shape === 'paste' ? el('div', { class: 'cnh-tbw-body cnh-tbw-real' },
+      el('div', { class: 'cnh-tbw-step' }, el('em', { text: real.tags[0] }), aiTile(it.icon), el('b', { text: real.title }), el('span', { class: 'cnh-tbw-lines' }, el('i'), el('i'), el('i')),
+        el('i', { class: 'cnh-tbw-cta', text: real.ok })),
+      el('span', { class: 'cnh-tbw-arrow' }),
+      el('div', { class: 'cnh-tbw-step' }, el('em', { text: real.tags[1] }), aiTile(it.icon), el('b', { text: real.codeT }), el('span', { class: 'cnh-tbw-paste', text: real.codeS }),
+        el('span', { class: 'cnh-tbw-codebox', text: 'x7Kp…#9fQ2' }), el('i', { class: 'cnh-tbw-cta', text: real.copy }))) : null;
     const win = el('div', { class: 'cnh-tbw', 'aria-hidden': 'true' },
       el('div', { class: 'cnh-tbw-bar' }, el('i'), el('i'), el('i'), el('span', { class: 'cnh-tbw-tab' }, aiTile(it.icon), el('span', { text: it.label }))),
       el('div', { class: 'cnh-tbw-addr' }, lock, el('b', { text: HUB_COPY.teamBrowserHost[it.icon] ?? it.label })),
-      el('div', { class: 'cnh-tbw-body' }, aiTile(it.icon),
+      realBody ?? el('div', { class: 'cnh-tbw-body' }, aiTile(it.icon),
         el('b', { class: 'cnh-tbw-t', text: HUB_COPY.teamBrowserT(it.label, shape === 'code') }),
         codeRow,
         el('span', { class: 'cnh-tbw-btns' }, el('i', { text: HUB_COPY.teamBrowserNo }), el('i', { class: 'cnh-tbw-ok', text: HUB_COPY.teamBrowserOk })))) as HTMLElement;

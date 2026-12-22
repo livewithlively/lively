@@ -4279,7 +4279,7 @@
   "rest": [
    "POST /api/ui/me/asks/open/choice"
   ],
-  "input_hash": "8f4b37d57a0ce7dd"
+  "input_hash": "1c0f660eae3ab1cd"
  },
  {
   "name": "me_liv_ask_choice",
@@ -4289,7 +4289,7 @@
   "rest": [
    "POST /api/ui/me/liv-choice-ask"
   ],
-  "input_hash": "8f4b37d57a0ce7dd"
+  "input_hash": "1c0f660eae3ab1cd"
  },
  {
   "name": "session_ask_upload",

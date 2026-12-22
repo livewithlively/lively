@@ -214,6 +214,10 @@ t("[C3] 경계 — 선택지 정확히 2개 허용 · 12개 그대로 · 13개�
   assert.equal(choiceAskPayload({ question: "Q", options: mk(12) }).options.length, 12);
   const p = choiceAskPayload({ question: "Q".repeat(500), why: "w".repeat(500), options: mk(13) });
   assert.equal(p.options.length, 12);
+  //  (#6584) 슬랙 채널 고르기만 400개까지 — 채널이 많은 회사를 목록 · 검색으로 받는다. 다른 key 는 그대로 12개.
+  assert.equal(choiceAskPayload({ key: "team_slack_channels", question: "Q", options: mk(120) }).options.length, 120);
+  assert.equal(choiceAskPayload({ key: "team_slack_channels", question: "Q", options: mk(500) }).options.length, 400);
+  assert.equal(choiceAskPayload({ key: "context_sources", question: "Q", options: mk(120) }).options.length, 12);
   assert.equal(p.question.length, 300);
   assert.equal(p.why?.length, 300);
   assert.equal(p.options[0].label.length, 80);

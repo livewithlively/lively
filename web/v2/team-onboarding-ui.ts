@@ -29,23 +29,27 @@ export const TEAM_UI_COPY = {
   cardBrand: 'Lively', cardName: '리브', cardNameEn: 'Liv', cardRole: 'AI 팀원 · 신입',
   cardRows: ['소속', '입사일', '사번'] as const, cardNo: 'LIV-0001', cardWs: '우리 팀',
   cardGo: '계속',
-  surveyT: '리브를 어디서 알게 되셨나요?', surveyS: '하나만 골라 주세요. 누르면 바로 넘어가요.',
+  surveyT: ['리브를 ', '어디서', ' 알게 되셨나요?'] as const, surveyS: '하나만 골라 주세요. 누르면 바로 넘어가요.',
   surveySkip: '건너뛰기',
   surveyOpts: [
     ['friend', '지인 · 동료 추천'], ['linkedin', '링크드인'], ['x', 'X(트위터)'], ['threads', '스레드'],
     ['youtube', '유튜브'], ['instagram', '인스타그램'], ['search', '검색(구글 · 네이버)'], ['ai', 'AI에게 물어봄'],
     ['community', '커뮤니티 · 오픈채팅'], ['newsletter', '뉴스레터 · 블로그'], ['event', '행사 · 데모데이'], ['other', '기타'],
   ] as ReadonlyArray<readonly [string, string]>,
-  creditKicker: '무료로 시작해요',
-  creditT: '리브는 매주 20시간까지 무료로 일해요',
-  creditS: '카드 등록 없이 팀원 모두 함께 써요.',
+  creditT: ['리브는 매주 ', '20시간', ' 무료로 일해요'] as const,
+  creditS: '카드 등록 없이 시작해요. 다 쓰면 다음 월요일 0시에 다시 차요.',
   creditRows: [
-    ['중앙 컴퓨터', '주 20시간', '리브가 일하는 클라우드 컴퓨터예요. 매주 월요일 0시에 다시 차요.'],
-    ['저장 공간', '5GB', '슬랙 대화와 업무 문서를 모아 두는 자리예요.'],
-    ['생각하는 AI', '내 구독', '연결한 Claude · ChatGPT 구독으로 생각해요. 따로 결제하지 않아요.'],
+    ['중앙 컴퓨터', '주 20시간', '리브가 일하는 클라우드 컴퓨터'],
+    ['저장 공간', '5GB', '슬랙 대화와 문서를 모아 두는 자리'],
+    ['생각하는 AI', '내 구독', '연결한 Claude · ChatGPT'],
   ] as ReadonlyArray<readonly [string, string, string]>,
-  creditNote: '무료 시간을 다 쓰면 새 작업은 다음 월요일에 다시 시작할 수 있어요. 내 컴퓨터의 Lively 앱에서 여는 작업은 이 시간에 들어가지 않아요. 남은 시간은 설정의 사용량에서 볼 수 있어요.',
-  creditGo: '시작하기',
+  creditDays: ['월', '화', '수', '목', '금', '토', '일'] as const, creditRefill: '매주 월요일에 다시 차요',
+  creditNote: '내 컴퓨터의 Lively 앱에서 하는 작업은 이 시간에서 빠지지 않아요.',
+  creditGo: '계속',
+  slackT: ['이제 슬랙에서 ', '@리브', '를 불러 보세요'] as const,
+  slackS: '리브가 첫 인사를 올린 채널에서 바로 말을 걸 수 있어요.',
+  slackCh: '# 우리 팀', slackHi: '안녕하세요, 오늘부터 함께 일하게 된 리브예요. 필요한 일이 있으면 @리브 로 불러 주세요.',
+  slackAsk: '이번 주 회의에서 정한 것 정리해 줘', slackGo: '슬랙 열기', slackDone: '라이블리 둘러보기',
 };
 
 /** 자료를 가져오는 앱과 슬랙에서 답하는 리브는 별개다. 설치 의사를 확인한 뒤에만 슬랙 동의 화면을 연다. */
@@ -95,18 +99,22 @@ export function teamIdCard(o: { ws: string; date: Date }): HTMLElement {
       el('div', { class: 'cnh-idc-foot' }, bars, el('span', { text: '@' + C.cardName })))) as HTMLElement;
 }
 
-export type TeamEndStage = 'card' | 'survey' | 'credit';
+export type TeamEndStage = 'card' | 'survey' | 'credit' | 'slack';
 
 /**
- * 끝 흐름 — 사원증 → 유입 설문 → 무료 제공량. 한 번 만들면 같은 노드를 계속 쓴다(다시 그려도 걸음이 처음으로 돌아가지 않게).
+ * 끝 흐름 — 사원증 → 유입 설문 → 무료 제공량 → 슬랙에서 부르기. 한 번 만들면 같은 노드를 계속 쓴다(다시 그려도 걸음이 처음으로 돌아가지 않게).
  *  설문은 누르면 바로 넘어간다(확인 단추 없음). 저장이 실패해도 넘어간다 — 설문 때문에 사람을 붙잡지 않는다.
  */
 export function teamEndFlow(o: { ws: string; date?: Date; survey(id: string, label: string): void; close(): void; start?: TeamEndStage }): { node: HTMLElement; stage(): TeamEndStage; go(s: TeamEndStage): void } {
   const C = TEAM_UI_COPY;
   let stage: TeamEndStage = o.start ?? 'card';
   const node = el('div', { class: 'cnh-tend' }) as HTMLElement;
+  const col = (...kids: unknown[]): HTMLElement => el('div', { class: 'cnh-tend-col' }, ...kids) as HTMLElement;
+  const art = (kind: string, ...kids: unknown[]): HTMLElement => el('div', { class: 'cnh-tart', 'data-art': kind, 'aria-hidden': 'true' }, ...kids) as HTMLElement;
+  const head = (t: readonly [string, string, string], sub: string): HTMLElement[] => [
+    el('h3', { class: 'cnh-tend-t' }, t[0], el('em', { text: t[1] }), t[2]) as HTMLElement, el('p', { class: 'cnh-tend-s', text: sub }) as HTMLElement];
   const dots = (): HTMLElement => el('ol', { class: 'cnh-tend-dots', 'aria-hidden': 'true' },
-    ...(['card', 'survey', 'credit'] as const).map((s) => el('li', { 'data-on': s === stage ? 'true' : 'false' }))) as HTMLElement;
+    ...(['card', 'survey', 'credit', 'slack'] as const).map((s) => el('li', { 'data-on': s === stage ? 'true' : 'false' }))) as HTMLElement;
   function paint(): void {
     node.dataset.stage = stage;
     if (stage === 'card') {
@@ -118,23 +126,36 @@ export function teamEndFlow(o: { ws: string; date?: Date; survey(id: string, lab
         el('button', { class: 'cnh-tend-go', type: 'button', 'data-act': 'next', text: C.cardGo, onclick: () => go('survey') }),
         dots());
     } else if (stage === 'survey') {
-      node.replaceChildren(
-        el('h3', { class: 'cnh-tend-t', text: C.surveyT }),
-        el('p', { class: 'cnh-tend-s', text: C.surveyS }),
-        el('div', { class: 'cnh-tsv', role: 'group', 'aria-label': C.surveyT }, ...C.surveyOpts.map(([id, label]) =>
+      //  (원준 2026-12-22 «고도화 수준 끔찍 · 앞이랑 통일성도 엉망») 설문 · 제공량 · 슬랙 안내 세 장은 첫 카드와 같은 틀이다: 그림 칸 · 큰 제목 · 한 줄 · 내용 · 단추 하나.
+      node.replaceChildren(col(
+        art('survey', livFace('cnh-liv-xl'), el('span', { class: 'cnh-tart-q', text: '?' }),
+          ...['링크드인', '지인 추천', '검색', '유튜브'].map((t, i) => el('span', { class: 'cnh-tart-chip', 'data-n': String(i), style: `--i:${i}`, text: t }))),
+        head(C.surveyT, C.surveyS),
+        el('div', { class: 'cnh-tsv', role: 'group', 'aria-label': C.surveyT.join('') }, ...C.surveyOpts.map(([id, label]) =>
           el('button', { class: 'cnh-tsv-o', type: 'button', 'data-id': id, onclick: () => { try { o.survey(id, label); } catch (_) { /* 비치명 */ } go('credit'); } },
-            el('i', { 'aria-hidden': 'true', 'data-id': id }), el('span', { text: label })))),
+            el('span', { text: label }), el('i', { 'aria-hidden': 'true' })))),
         el('button', { class: 'cnh-tend-skip', type: 'button', text: C.surveySkip, onclick: () => go('credit') }),
-        dots());
-    } else {
-      node.replaceChildren(
-        el('p', { class: 'cnh-tend-k', text: C.creditKicker }),
-        el('h3', { class: 'cnh-tend-t', text: C.creditT }),
-        el('p', { class: 'cnh-tend-s', text: C.creditS }),
+        dots()));
+    } else if (stage === 'credit') {
+      node.replaceChildren(col(
+        art('credit', el('div', { class: 'cnh-tart-week' },
+          el('p', {}, el('b', { text: '20' }), el('span', { text: '시간' }), el('em', { text: C.creditRefill })),
+          el('ol', {}, ...C.creditDays.map((d, i) => el('li', { style: `--i:${i}` }, el('i', {}), el('span', { text: d })))))),
+        head(C.creditT, C.creditS),
         el('dl', { class: 'cnh-tcr' }, ...C.creditRows.map(([k, v, d]) => el('div', { class: 'cnh-tcr-r' }, el('dt', { text: k }), el('dd', {}, el('b', { text: v }), el('span', { text: d }))))),
         el('p', { class: 'cnh-tcr-n', text: C.creditNote }),
-        el('button', { class: 'cnh-tend-go cnh-plan-fin', type: 'button', 'data-act': 'close', text: C.creditGo, onclick: () => o.close() }),
-        dots());
+        el('button', { class: 'cnh-tend-go', type: 'button', 'data-act': 'next', text: C.creditGo, onclick: () => go('slack') }),
+        dots()));
+    } else {
+      node.replaceChildren(col(
+        art('slack', el('div', { class: 'cnh-tart-sl' },
+          el('p', { class: 'cnh-tart-ch', text: C.slackCh }),
+          el('div', { class: 'cnh-tart-msg' }, livFace('cnh-tmark'), el('p', {}, el('b', {}, C.cardName, el('em', { text: '앱' })), el('span', { text: C.slackHi }))),
+          el('div', { class: 'cnh-tart-in' }, el('em', { text: '@' + C.cardName }), el('span', { text: ' ' + C.slackAsk }), el('i', {})))),
+        head(C.slackT, C.slackS),
+        el('a', { class: 'cnh-tend-go', href: 'slack://open', 'data-act': 'slack', text: C.slackGo }),
+        el('button', { class: 'cnh-tend-skip cnh-plan-fin', type: 'button', 'data-act': 'close', text: C.slackDone, onclick: () => o.close() }),
+        dots()));
     }
   }
   function go(s: TeamEndStage): void { stage = s; paint(); }
