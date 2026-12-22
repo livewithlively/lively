@@ -73,7 +73,7 @@ const contactSet: Capability = {
 
 const link: Capability = {
   name: "me_messenger_link", title: "내 메신저 계정 잇기",
-  description: "메신저에서 받은 한 번짜리 확인 링크를 연 사람이 그 메신저 계정을 자기 라이블리 계정에 잇는다. confirm 없이 부르면 이을 수 있는지만 본다. 메신저가 확인한 이메일과 라이블리 이메일이 같을 때만 이어진다.",
+  description: "메신저에서 받은 한 번짜리 확인 링크를 연 사람이 그 메신저 계정을 자기 라이블리 계정에 잇는다. confirm 없이 부르면 이을 수 있는지만 본다. 메신저가 확인한 이메일과 라이블리 이메일이 같으면 곧바로 이어지고, 다르면 여섯 자리 번호를 준다 — 그 번호를 그 메신저 계정으로 리브에게 보내야 이어진다. 다른 구성원의 메신저 계정은 잇지 않는다.",
   scope: null, input: { token: z.string().max(200), confirm: z.boolean().optional() },
   //  로그인만 있으면 된다 — 자기 계정을 잇는 일이다(핸들러가 사람의 토큰인지 본다). 사람이 브라우저에서 하는 확인이라 AI 가 대신 누르지 않게 MCP 에 올리지 않는다.
   expose: { mcp: false, rest: [{ method: "POST", paths: ["/api/ui/me/messenger-link"], parse: (req) => ({ token: body(req).token, confirm: body(req).confirm === true }) }] },
