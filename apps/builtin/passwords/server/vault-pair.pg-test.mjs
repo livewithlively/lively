@@ -1,9 +1,9 @@
 // 암호 관리(#5918) — 다른 컴퓨터 승인 · 믿는 컴퓨터끼리의 우편의 서버 쪽 PG 통합 테스트. 실제 Postgres 필요(CI pg 잡이 자동 수집).
-//    npm run build && ITEMS_DATABASE_URL=postgres://postgres:test@localhost:5432/lively_test node src/vault/vault-pair.pg-test.mjs
+//    npm run build && ITEMS_DATABASE_URL=postgres://postgres:test@localhost:5432/lively_test node apps/builtin/passwords/server/vault-pair.pg-test.mjs
 //  원준 2026-12-06 «다른 컴퓨터 접근 … 코드 보고 확인 가능한 방식으로». 서버는 나르기만 한다 — 번호 · 값은 오지 않는다.
 //  계산 · 잠그기 규칙은 desktop/main/vault-pair*.test.mjs. 여기는 상태 넘김 · 누가 무엇을 보나 · 끊긴 컴퓨터 · 만료 · 우편함이 SQL 로 그렇게 착지하는지.
 //   P1 새 컴퓨터가 부탁 → 다른 컴퓨터의 /state · /mail 에만 «기다림» 이 보인다(부탁한 컴퓨터 자신에게는 아니다)
-//   P2 부탁한 컴퓨터는 제 요청을 승인하지 못한다 · 원래 컴퓨터만 offer · 새 컴퓨터만 answer · 서명 없는 요청은 403
+//   P2 부탁한 컴퓨터는 제 요청을 승인하지 못한다 · 원래 컴퓨터만 offer · 새 컴퓨터만 answer · 서명 없는 요청은 401(본문을 읽기 전) · 403
 //   P3 누가 무엇을 보나 — B 는 Y_a · 꾸러미 / A 는 Y_b · 확인값 · 꾸러미는 끝난 뒤 B 만 · finish 뒤 서버에 남지 않는다
 //   P4 [아니요](abort) 뒤 · 만료 뒤 · 상대 컴퓨터 연결 끊김 뒤에는 더 나아가지 않는다(410) · 같은 단계를 두 번 못 한다
 //   P5 한 시간 10번까지 부탁(11번째 429) · 새 부탁은 같은 컴퓨터의 열린 요청을 끝낸다
@@ -14,8 +14,6 @@
 import pg from "pg";
 import express from "express";
 import { createHash } from "node:crypto";
-import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 
 const BASE = process.env.ITEMS_DATABASE_URL;
 if (!BASE) { console.error("ITEMS_DATABASE_URL(슈퍼유저 DSN)이 필요합니다"); process.exit(2); }
@@ -30,8 +28,7 @@ delete process.env.LIVELY_OWNER_DATABASE_URL;
 delete process.env.LIVELY_APP_DB_ROLE;
 if (!process.env.CONNECTOR_SECRET_KEY) process.env.CONNECTOR_SECRET_KEY = (await import("node:crypto")).randomBytes(32).toString("hex");
 
-const root = join(fileURLToPath(new URL(".", import.meta.url)), "../..");
-const D = join(root, "dist");
+const ROOT = new URL("../../../../", import.meta.url).href, D = `${ROOT}dist`;
 let pass = 0, fail = 0;
 const ok = (cond, name, detail) => {
   if (cond) { pass++; console.log(`ok    ${name}`); } else { fail++; console.log(`FAIL  ${name}${detail === undefined ? "" : " " + JSON.stringify(detail)}`); }
@@ -42,11 +39,12 @@ try {
   const { initAllSchemas } = await import(`${D}/boot/schemas.js`);
   await initAllSchemas({ quiet: true });
   const { itemsPool } = await import(`${D}/db/client.js`);
-  const S = await import(`${D}/vault/store.js`);
+  const S = await import(`${D}/builtin-apps/passwords/server/store.js`);
   const { setVaultEnabled } = await import(`${D}/vault/enabled.js`);
-  const { registerVaultRoutes } = await import(`${D}/vault/routes.js`);
-  const DV = await import(join(root, "desktop/main/vault-device.mjs"));
-  const VP = await import(join(root, "desktop/main/vault-pair.mjs"));
+  const { mountAppBodies, mountAppRoutes } = await import(`${D}/apps/builtin-routes.js`);
+  const { loadBuiltinServers } = await import(`${D}/apps/builtin-servers.js`);
+  const DV = await import(`${ROOT}desktop/main/vault-device.mjs`);
+  const VP = await import(`${ROOT}desktop/main/vault-pair.mjs`);
   await setVaultEnabled(true, "pg-test", "test");
 
   const memIo = () => { let f = null; return { read: () => f, write: (s) => { f = s; }, encrypt: (s) => Buffer.from(s), decrypt: (b) => b.toString(), available: () => true }; };
@@ -59,8 +57,10 @@ try {
   const X = await computer("bob", "밥 맥북");
 
   const app = express();
-  app.use(express.json({ limit: "3mb" }));
-  registerVaultRoutes(app, [], (req) => (req.headers["x-test-user"] ? { userId: String(req.headers["x-test-user"]), tokenSource: "session" } : undefined));
+  const servers = await loadBuiltinServers();
+  mountAppBodies(app, servers);
+  app.use(express.json({ limit: "1mb" }));   // 게이트웨이의 전역 상한과 같다
+  mountAppRoutes(app, servers, { auth: () => [], user: (req) => (req.headers["x-test-user"] ? { userId: String(req.headers["x-test-user"]), tokenSource: "session" } : undefined) });
   server = await new Promise((r) => { const s = app.listen(0, "127.0.0.1", () => r(s)); });
   const GW = `http://127.0.0.1:${server.address().port}`;
   /** 그 컴퓨터가 서명한 요청(데스크톱 앱 화면이 하는 것과 같다 — web/v2/vault-api.ts vapi). c = null 이면 서명 없이(웹 브라우저). */
@@ -95,7 +95,8 @@ try {
   ok(mA.status === 200 && mA.j.waiting.some((w) => w.id === pid && w.label === "앨리스 사무실") && mA.j.active_keys.includes(B.id.key_id), "P1 /mail 에도 «기다림» 과 연결된 컴퓨터", mA.j);
 
   // ── P2 ──
-  ok((await call(null, "/api/ui/vault/pair/start", {})).status === 403, "P2 서명 없는 요청(웹 브라우저)은 403");
+  ok((await call(null, "/api/ui/vault/pair/start", {})).status === 401, "P2 서명 없는 요청(웹 브라우저)은 큰 본문을 읽기 전에 401");
+  ok((await call(null, `/api/ui/vault/pair/${pid}`)).status === 403, "P2 본문 없는 요청은 서명이 없으면 403");
   ok((await call(B, `/api/ui/vault/pair/${pid}/offer`, { y_a: Y() })).status === 404, "P2 부탁한 컴퓨터는 제 요청을 승인하지 못한다");
   ok((await call(X, `/api/ui/vault/pair/${pid}/offer`, { y_a: Y() })).status === 404, "P2 다른 사람의 컴퓨터는 승인하지 못한다(없는 것과 같다)");
   ok((await call(B, `/api/ui/vault/pair/${pid}/answer`, { y_b: Y(), mac_b: Y() })).status === 410, "P2 승인 전에는 답할 수 없다");
@@ -121,6 +122,7 @@ try {
   ok(ra.j.pair.y_b === cpB.Y && kA.checkMacB(ra.j.pair.mac_b), "P3 원래 컴퓨터는 Y_b · 확인값을 받아 번호가 맞음을 안다", ra.j.pair);
   const box = VP.sealBundle(kA.bundleKey, pid, { v: 1, items: [], tombs: {}, peers: [] });
   ok((await call(A, `/api/ui/vault/pair/${pid}/bundle`, { bundle: { v: 1, iv: "!!", ct: "x", tag: "y" } })).status === 400, "P3 꾸러미 모양");
+  ok((await call(A, `/api/ui/vault/pair/${pid}/bundle`, { bundle: { v: 1, iv: "!!", ct: "x".repeat(1_500_000), tag: "y" } })).status === 400, "P3 1MB 를 넘는 본문도 라우트까지 온다(413 이 아니다)");
   ok((await call(B, `/api/ui/vault/pair/${pid}/bundle`, { bundle: box })).status === 404, "P3 새 컴퓨터는 꾸러미를 올리지 못한다");
   const bd = await call(A, `/api/ui/vault/pair/${pid}/bundle`, { bundle: box });
   ok(bd.status === 200, "P3 원래 컴퓨터가 꾸러미를 올린다", bd);

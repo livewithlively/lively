@@ -46,7 +46,8 @@ export function appLog(app: string): AppLog {
   return { info: at("info"), warn: at("warn"), error: at("error") };
 }
 
-async function livelyFor(app: string): Promise<BuiltinLively> {
+/** 앱에 건네는 손잡이. 앱의 시험도 이것을 받아 쓴다. */
+export async function livelyFor(app: string): Promise<BuiltinLively> {
   const { coreFeatures } = await import("./core-features.js");   // 코어 기능이 다시 이 파일을 부르므로(사건 · 조회) 늦게 가져온다
   return {
     app, log: appLog(app),

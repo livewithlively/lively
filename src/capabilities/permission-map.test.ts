@@ -21,7 +21,9 @@ import type { Capability } from "./types.js";
 import { SCOPES, SAFE_SCOPES, DEFAULT_MEMBER_SCOPES, type Scope } from "../auth/scopes.js";
 import { allows, legacyScopesToGrants, ROLE_GRANTS, PERMISSIONS, type Grants, type Need, type Permission } from "../auth/permissions.js";
 import { CAPABILITY_PERMISSIONS, NARROWED, LEGACY_DEFAULT, needFor, permissionOf, isMapped } from "./permission-map.js";
+import { joinAppTools } from "../apps/builtin-tools.js";
 
+await joinAppTools();   // 기본 앱의 도구까지(#6759)
 const caps: Capability[] = [...registry.values()];
 const scoped = caps.filter((c) => c.scope !== null);
 const need = (c: Capability): Need | null => needFor(c.name, c.scope, capMutates(c));
