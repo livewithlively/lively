@@ -165,10 +165,10 @@ export function publicTrial(r: TrialRow, nowMs = Date.now()): Record<string, unk
 export async function startTrial(input: TrialStartInput, requester: string, viewer: Viewer | undefined): Promise<Record<string, unknown>> {
   //  자격부터 본다 — 키가 없으면 무엇을 넣어도 못 돌린다(대상 확인보다 먼저 알려 준다).
   const apiKey = await workspaceApiKey();
-  if (!apiKey) throw lively.error(409, "가벼운 증류 시험은 워크스페이스 API 키로 모델을 부릅니다 — 관리자가 키를 등록해야 합니다(org_credential_set kind=anthropic_api_key)", { body: { code: "account_unavailable" } });
+  if (!apiKey) throw lively.error(409, "가벼운 증류 시험은 워크스페이스 API 키로 모델을 부릅니다 — 관리자가 키를 등록해야 합니다(org_credential_set kind=anthropic_api_key)", { code: "account_unavailable" });
   const plan = await planOf(input, viewer);
   const active = await countActiveTrials(requester, TRIAL_STALE_MS);
-  if (active >= TRIAL_MAX_ACTIVE) throw lively.error(409, `시험은 한 사람이 동시에 ${TRIAL_MAX_ACTIVE}건까지 돌립니다(지금 ${active}건이 돌고 있습니다) — 끝난 뒤 다시 시작하세요`, { body: { code: "trial_busy" } });
+  if (active >= TRIAL_MAX_ACTIVE) throw lively.error(409, `시험은 한 사람이 동시에 ${TRIAL_MAX_ACTIVE}건까지 돌립니다(지금 ${active}건이 돌고 있습니다) — 끝난 뒤 다시 시작하세요`, { code: "trial_busy" });
   const workspaceId = await workspaceAnthropicWorkspaceId();
   const row = await createTrial(requester, {
     key: plan.distiller.key || null, from: plan.from, source_ids: plan.rows.map((r) => Number(r.id)),

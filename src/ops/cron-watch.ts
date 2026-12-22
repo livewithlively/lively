@@ -97,7 +97,7 @@ let ticking = false;
  *  한 쌍씩 나가고 카나리 경보와도 겹친다.
  *
  * `skipped` 도 관측 없음이다(그 회차는 실행되지 않았다). 실제로 이 값이 저장되는 곳은
- *  scheduler/actions/canary.ts 의 '잡 생성자 없음' 분기뿐이다 — 엔진의 중첩 락 skip 은 기록 자체를 하지
+ *  scheduler/actions/canary.ts 의 '잡 생성자 없음' 분기와 꺼진 앱의 정기 작업(apps/builtin-servers.ts appJob)이다 — 엔진의 중첩 락 skip 은 기록 자체를 하지
  *  않는다(engine.executeAndRecord 가 UPDATE 전에 반환한다). 검증: `grep -rn '"skipped"' src/scheduler`.
  */
 export function cronPhaseOf(

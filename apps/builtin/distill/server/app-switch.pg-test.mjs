@@ -80,6 +80,11 @@ try {
     assert.equal((await batches()).length, 1);
     assert.deepEqual(await sql(`SELECT count(*)::int AS n FROM org_distiller_seen`), seen);
   });
+  await step("한 번만 도는 작업은 꺼진 동안 쓰이지 않고 기다린다", async () => {
+    await sql(`INSERT INTO org_cron(id, label, action, params, run_once, enabled, created_by) VALUES('once','한 번','distill_sources_headless','{"harness":"claude"}',true,true,$1)`, [ME]);
+    assert.equal((await run("once")).last_status, null);
+    assert.deepEqual(await sql(`SELECT enabled FROM org_cron WHERE id='once'`), [{ enabled: true }]);
+  });
   await step("꺼져 있어도 «지금 돌리면 무엇이 나가나» 는 까닭을 말한다", async () => {
     await assert.rejects(call("cron_run_plan", { id: "lanes" }), (e) => e.status === 409 && /증류 앱이 꺼져/.test(e.message));
   });
@@ -112,6 +117,8 @@ try {
     assert.equal((await run("lanes")).last_status, "ok");
     assert.deepEqual(await sent(), [9001, 9002]);
     assert.equal((await call("knowledge_get", { name: "sw-k" })).review_hint?.length, 1);
+    assert.equal((await run("once")).last_status, "ok");
+    assert.deepEqual(await sql(`SELECT enabled FROM org_cron WHERE id='once'`), [{ enabled: false }]);
   });
 
   await step("워크스페이스가 같은 id 로 직접 만든 앱은 증류의 스위치가 아니고, 시더가 덮지도 않는다", async () => {

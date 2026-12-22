@@ -93,7 +93,7 @@ const A = `__${TAG}_admin`;
 const B = `__${TAG}_admin_b`;   // 다른 관리자 — 잠긴 자료 · 지식의 대상이 아니다
 const cap = (name) => ingestDistillersCapabilities.find((c) => c.name === name);
 const START = cap("org_distill_trial_start"), GET = cap("org_distill_trial_get");
-const attempt = async (fn) => { try { return { ok: true, v: await fn() }; } catch (e) { return { ok: false, status: e?.status ?? 500, msg: String(e?.message ?? e) }; } };
+const attempt = async (fn) => { try { return { ok: true, v: await fn() }; } catch (e) { return { ok: false, status: e?.status ?? 500, msg: String(e?.message ?? e), body: e?.body }; } };
 const start = (input) => attempt(() => START.handler(input, { userId: A, scopes: ["admin"] }, { actor: A, source: "mcp", viewer: null }));
 const get = (input) => attempt(() => GET.handler(input, { userId: A, scopes: ["admin"] }, { actor: A, source: "mcp", viewer: null }));
 //  구성원 뷰어로 부른다(viewer = 그 사람) — 위 start · get 은 특권 뷰어(null)라 가시성 술어가 돌지 않는다.
@@ -154,7 +154,7 @@ try {
 
   // ── T1 키 없음 ──
   const t1 = await start({ source_ids: [S1] });
-  chk("T1 키 없음 → 409", !t1.ok && t1.status === 409, () => JSON.stringify(t1));
+  chk("T1 키 없음 → 409 account_unavailable", !t1.ok && t1.status === 409 && t1.body?.code === "account_unavailable", () => JSON.stringify(t1));
   chk("T1 안내가 등록 방법을 말한다", /org_credential_set kind=anthropic_api_key/.test(t1.msg ?? ""), t1.msg);
   const t1b = await start({});
   chk("T1 키가 없으면 입력이 비어도 키 안내가 먼저다(대상 확인보다 앞)", !t1b.ok && t1b.status === 409 && /anthropic_api_key/.test(t1b.msg ?? ""), () => JSON.stringify(t1b));
@@ -374,7 +374,7 @@ try {
   for (let i = 0; i < TRIAL_MAX_ACTIVE; i++) busy.push(Number((await itemsPool.query(`INSERT INTO org_distill_trial(requester, input, status, started_at) VALUES($1,'{}'::jsonb,'running', now() - interval '2 minutes') RETURNING id`, [C])).rows[0].id));
   seen.length = 0;
   const v6 = await startAs(C, { source_ids: [S2], escalate_model: "none" });
-  chk("V6 ★ 이미 상한만큼 돌고 있으면 409", !v6.ok && v6.status === 409 && /동시에/.test(v6.msg) && seen.length === 0, () => JSON.stringify(v6));
+  chk("V6 ★ 이미 상한만큼 돌고 있으면 409 trial_busy", !v6.ok && v6.status === 409 && v6.body?.code === "trial_busy" && /동시에/.test(v6.msg) && seen.length === 0, () => JSON.stringify(v6));
   const v6o = await startAs(B, { source_ids: [S2], escalate_model: "none" });
   chk("V6 다른 사람의 실행은 세지 않는다", v6o.ok, () => JSON.stringify(v6o).slice(0, 200));
   if (v6o.ok) await waitDoneAs(B, v6o.v.id);
