@@ -121,8 +121,9 @@ const lines=t=>(t??"").split("\n").filter(Boolean);
 
 const T={
   "백그라운드로 시킨 바깥 동작은 끝난 것으로 확정하지 않아, 이어받은 다음 확인하기 전에는 되풀이하지 못한다":async()=>{
-    const w=await world("mac"), b=send("b"+w.n), step="실행:sleep 0.3", run=await w.say(["맡겨 줘","실행:뒤에서 "+b,step,step,step,"실행:echo 하나 >> log.txt","실행:sleep $LAG","실행:"+b,"실행:echo 끝 >> log.txt"].join("\n"));
-    await until("보냄",()=>outside.includes("b"+w.n)); const n=(await w.points(run)).length; await until("맡긴 뒤의 저장 지점",async()=>(await w.points(run)).length>=n+2); const p=(await w.points(run)).at(-1).checkpoint; assert.ok(p.seal.bytes>0); assert.equal(p.seal.ops,0,"결과를 모르는 동작의 앞까지만 확정한다");
+    const w=await world("mac"), b=send("b"+w.n), step="실행:sleep 0.3", run=await w.say(["맡겨 줘","실행:뒤에서 "+b,...Array(6).fill(step),"실행:echo 하나 >> log.txt","실행:sleep $LAG","실행:"+b,"실행:echo 끝 >> log.txt"].join("\n"));
+    const later=()=>one(itemsPool,"SELECT checkpoint FROM org_execution_confirm WHERE run_ref=$1 AND confirmed_at>(SELECT MIN(started_at) FROM org_execution_effect WHERE run_ref=$1) ORDER BY id DESC LIMIT 1",[run]);
+    await until("보냄",()=>outside.includes("b"+w.n)); const p=(await until("맡긴 뒤의 저장 지점",later)).checkpoint; assert.ok(p.seal.bytes>0); assert.equal(p.seal.ops,0,"결과를 모르는 동작의 앞까지만 확정한다");
     await until("긴 명령",async()=>lines(w.read("mac","log.txt")).length===1); await sleep(1_000); await w.cut("mac"); await w.expire(run); assert.equal(await takeOver(await leaseOf(run)),"started"); const end=await w.done(run); assert.equal(end.kind,"completed",JSON.stringify(end.payload));
     assert.equal(outside.filter(x=>x==="b"+w.n).length,1,"다시 시켜도 한 번 막는다"); assert.match(w.read("central","막힘.txt")??"",/연결이 끊기/); assert.equal(lines(w.read("central","log.txt")).at(-1),"끝"); await w.close();
   },
