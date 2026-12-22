@@ -1015,9 +1015,11 @@ async function main() {
   //  #6704 — 끊기면 중앙이 이어받는 세션의 바깥 동작은 부르기 전에 중앙에 적는다(effect-gate.mjs). 조직 훅보다 먼저 본다 — 막힌 동작에 조직 훅을 돌리지 않는다.
   if (EVENT === "PreToolUse" || EVENT === "PostToolUse") {
     const at = { env: process.env, lively: LIVELY, post: postEffect };
-    const why = EVENT === "PreToolUse" ? await beforeEffect(input, at) : await afterEffect(input, at);
-    if (why) {
-      process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: why } }) + "\n");
+    const told = EVENT === "PreToolUse" ? await beforeEffect(input, at) : await afterEffect(input, at);
+    //  codex 의 PreToolUse 는 ask 를 받지 않는다 — 그쪽 승인 정책이 같은 동작을 다시 묻는다.
+    const permissionDecision = told?.deny ? "deny" : told?.ask && harness(HARNESS).id === "claude" ? "ask" : "";
+    if (permissionDecision) {
+      process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision, permissionDecisionReason: told[permissionDecision] } }) + "\n");
       return;
     }
   }

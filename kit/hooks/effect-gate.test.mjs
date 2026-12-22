@@ -45,18 +45,23 @@ test("바깥 동작은 부르기 전에 적고, 적지 못하면 부르지 않�
   let up = true; const w = world(t, () => (up ? { go: true } : null));
   assert.equal(await before(w.bash("git push", "c1"), w.o), null); assert.deepEqual([w.sent[0].phase, w.sent[0].call, w.sent[0].label, w.sent[0].checked], ["begin", "c1", "git push", false]);
   await after(w.bash("git push", "c1"), w.o); assert.deepEqual([w.sent[1].phase, w.sent[1].call], ["end", "c1"]);
-  up = false; assert.match(await before(w.bash("git push"), w.o), /연결이 끊겨/); assert.equal(w.sent.length, 5, "잠깐 끊긴 것일 수 있어 몇 번 더 물어본다");
+  up = false; assert.match((await before(w.bash("git push"), w.o)).deny, /연결이 끊겨/); assert.equal(w.sent.length, 5, "잠깐 끊긴 것일 수 있어 몇 번 더 물어본다");
   assert.equal(await before(w.bash("ls"), w.o), null); assert.equal(await before({ tool_name: "Edit", tool_input: {} }, w.o), null); assert.equal(w.sent.length, 5);
   assert.equal(await before(w.bash("git push"), { ...w.o, env: { LIVELY_SESSION_ID: ID } }), null, "대상이 아닌 세션은 막지 않는다");
 });
 test("이어받은 뒤 같은 동작은 한 번 세우고, 다른 도구로 확인한 다음에만 지나간다", async (t) => {
   const w = world(t, (b) => (b.checked ? { go: true } : { go: false, done: false, label: "git push", at: Date.now() }));
-  assert.match(await before(w.bash("git push"), w.o), /끝났는지 알 수 없습니다/);
-  assert.match(await before(w.bash("git push"), w.o), /알 수 없습니다/, "확인하지 않고 곧바로 다시 부르면 또 세운다"); assert.equal(w.sent.at(-1).checked, false);
+  assert.match((await before(w.bash("git push"), w.o)).deny, /끝났는지 알 수 없습니다/);
+  assert.match((await before(w.bash("git push"), w.o)).deny, /알 수 없습니다/, "확인하지 않고 곧바로 다시 부르면 또 세운다"); assert.equal(w.sent.at(-1).checked, false);
   assert.equal(await before(w.bash("git log origin/main -1"), w.o), null);
   assert.equal(await before(w.bash("git push"), w.o), null); assert.equal(w.sent.at(-1).checked, true); assert.equal(existsSync(join(w.lively, "exec", ID + ".held")), false);
-  const d = world(t, () => ({ go: false, done: true, label: "x", at: Date.now() })); assert.match(await before(d.bash("git push"), d.o), /이미 실행했습니다/);
-  const m = world(t, () => ({ go: false, moved: true })); assert.match(await before(m.bash("git push"), m.o), /다른 컴퓨터에서 이어지고/); assert.equal(existsSync(join(m.lively, "exec", ID + ".held")), false);
+  const d = world(t, () => ({ go: false, done: true, label: "x", at: Date.now() })); assert.match((await before(d.bash("git push"), d.o)).deny, /이미 실행했습니다/);
+  const m = world(t, () => ({ go: false, moved: true })); assert.match((await before(m.bash("git push"), m.o)).deny, /다른 컴퓨터에서 이어지고/); assert.equal(existsSync(join(m.lively, "exec", ID + ".held")), false);
+});
+
+test("승인 창에서 멈춰 있던 동작은 막지 않고 까닭을 붙여 사람에게 다시 묻는다", async (t) => {
+  const w = world(t, () => ({ go: true, ask: { at: Date.now() } })), r = await before(w.bash("git push"), w.o);
+  assert.equal(r.deny, undefined); assert.match(r.ask, /승인을 기다리던 동작/); assert.equal(existsSync(join(w.lively, "exec", ID + ".held")), false);
 });
 
 test("설치된 러너로 끝까지: 부르기 전에 세션 자격으로 적고, 막히면 하네스에 거절을 돌려준다", async (t) => {
@@ -66,9 +71,9 @@ test("설치된 러너로 끝까지: 부르기 전에 세션 자격으로 적고
   let answer = { go: true };
   const srv = createServer((q, r) => { let b = ""; q.on("data", (d) => (b += d)).on("end", () => { if (q.url.endsWith("/effect")) { seen.push({ url: q.url, auth: q.headers.authorization, session: q.headers["x-lively-session"], body: JSON.parse(b) }); r.setHeader("content-type", "application/json"); r.end(JSON.stringify(answer)); } else { r.statusCode = 404; r.end("{}"); } }); });
   await new Promise((r) => srv.listen(0, "127.0.0.1", r)); t.after(() => { srv.close(); rmSync(home, { recursive: true, force: true }); });
-  const run = (event, input) => new Promise((ok) => {
+  const run = (event, input, more = {}) => new Promise((ok) => {
     const { LIVELY_OFF: _o, LIVELY_HOOKS_OFF: _h, LIVELY_MODE: _m, LVLY_TENANT_SLUG: _s, ...env } = process.env;
-    const c = spawn(process.execPath, [fileURLToPath(new URL("./run-custom.mjs", import.meta.url)), event], { env: { ...env, HOME: home, LIVELY_HOME: home, LIVELY_SESSION_ID: ID, LIVELY_TOKEN: "tok-1", LIVELY_GATEWAY_URL: `http://127.0.0.1:${srv.address().port}` } });
+    const c = spawn(process.execPath, [fileURLToPath(new URL("./run-custom.mjs", import.meta.url)), event], { env: { ...env, HOME: home, LIVELY_HOME: home, LIVELY_SESSION_ID: ID, LIVELY_TOKEN: "tok-1", LIVELY_GATEWAY_URL: `http://127.0.0.1:${srv.address().port}`, ...more } });
     let out = ""; c.stdout.on("data", (d) => (out += d)); c.on("close", () => ok(out.trim())); c.stdin.end(JSON.stringify({ hook_event_name: event, cwd: home, ...input }));
   });
   const push = { tool_name: "Bash", tool_input: { command: "git push" }, tool_use_id: "u1" };
@@ -76,4 +81,7 @@ test("설치된 러너로 끝까지: 부르기 전에 세션 자격으로 적고
   await run("PostToolUse", push); assert.equal(seen.at(-1).body.phase, "end"); await run("PreToolUse", { ...push, tool_input: { command: "ls" } }); assert.equal(seen.length, 2);
   answer = { go: false, done: false, label: "git push", at: Date.now() };
   const d = JSON.parse(await run("PreToolUse", push)).hookSpecificOutput; assert.equal(d.permissionDecision, "deny"); assert.match(d.permissionDecisionReason, /알 수 없습니다/);
+  answer = { go: true, ask: { at: Date.now() } };
+  const k = JSON.parse(await run("PreToolUse", push)).hookSpecificOutput; assert.equal(k.permissionDecision, "ask"); assert.match(k.permissionDecisionReason, /승인을 기다리던/);
+  assert.equal(await run("PreToolUse", push, { LIVELY_HARNESS: "codex" }), "", "코덱스는 ask 를 받지 않는다");
 });

@@ -6,7 +6,7 @@ import { boxDriver, NO_FILES } from "../../dist/agent-runtime/box-driver.js";
 import { portableTransferBackend } from "../../dist/agent-runtime/portable-transfer.js";
 import { sha256, versionOf } from "../../dist/agent-runtime/transfer-artifacts.js";
 import { bindTransferBackend, cancelTransfer, placeStatus, recoverTransfers, requestTransfer, takeOver, transferAtBoundary } from "../../dist/agent-runtime/transfer-control.js";
-import { attemptCanWrite, beginSessionEffect, closeTurnEffects, departures, endSessionEffect, lastTransfer, movedRuns, replayedEffects, transferJournal } from "../../dist/agent-runtime/turn-transfer-store.js";
+import { attemptCanWrite, askedSessionEffect, beginSessionEffect, closeTurnEffects, departures, endSessionEffect, lastTransfer, movedRuns, replayedEffects, transferJournal } from "../../dist/agent-runtime/turn-transfer-store.js";
 import { grantLease, lastConfirmed, leaseOf, renewLeases } from "../../dist/agent-runtime/execution-lease.js";
 import { blobFor, manifestFor, openTicket, putBlob, saveManifest, TICKET_HEADER } from "../../dist/agent-runtime/transfer-files.js";
 import { currentWorkspaceId } from "../../dist/agent-runtime/ports.js";
@@ -295,13 +295,22 @@ const lost={
     assert.deepEqual(await op(a,"c2","끝낸 동작"),{go:true}); await endSessionEffect(a,"c2"); assert.deepEqual(await op(a,"c3","하던 동작"),{go:true}); assert.deepEqual(await op(a,"c3","하던 동작"),{go:true},"같은 호출의 재보고는 하나다");
     w.phases.idle=false; w.mac.online=false; await w.lease(-60_000); assert.equal(await takeOver(await leaseOf(w.id)),"started"); assert.equal(await w.stage(),"running");
     const b=await w.driver.resolve(w.id), move=(await lastTransfer(w.id)).id;
-    assert.deepEqual(await replayedEffects(move),[{label:"끝낸 동작",done:true},{label:"하던 동작",done:false}],"확정한 턴의 동작은 되감지 않았다");
+    assert.deepEqual(await replayedEffects(move),[{label:"끝낸 동작",done:true,asked:false},{label:"하던 동작",done:false,asked:false}],"확정한 턴의 동작은 되감지 않았다");
     assert.match((await w.inbox()).find(([,t])=>t.startsWith("[라이블리]"))[1],/끝낸 동작 \(끝남\)\n- 하던 동작 \(끝났는지 모름\)/);
     assert.deepEqual(await op(a,"c9","원기기의 늦은 동작"),{go:false,moved:true},"거둔 시도는 새 동작을 시작하지 못한다");
     const held=await op(b,"d1","하던 동작"); assert.deepEqual([held.go,held.done,held.label],[false,false,"하던 동작"]); assert.equal((await op(b,"d2","끝낸 동작")).done,true); assert.equal((await op(b,"d1","하던 동작")).go,false);
     assert.deepEqual(await op(b,"d3","확정 전에 보냄"),{go:true},"확정한 동작을 다시 하는 것은 새 부탁이다");
     assert.deepEqual(await op(b,"d4","하던 동작",true),{go:true}); assert.deepEqual(await op(b,"d5","하던 동작"),{go:true},"확인한 표시는 한 번으로 끝난다");
-    assert.deepEqual(await replayedEffects(move),[{label:"끝낸 동작",done:true}]);
+    assert.deepEqual(await replayedEffects(move),[{label:"끝낸 동작",done:true,asked:false}]);
+  },
+  "승인 창에서 멈춰 있던 동작은 이어받은 자리에서 사람에게 다시 묻는다":async()=>{
+    const w=await world({at:"mac"}), a=await w.driver.resolve(w.id), op=(who,call,what)=>beginSessionEffect(who,{call,digest:sha256(what),label:what,checked:false});
+    await grantLease(itemsPool,a); assert.equal(await w.driver.confirm(w.id),"confirmed");
+    await op(a,"c1","도는 것"); await op(a,"c2","둘째"); await askedSessionEffect(a); assert.equal((await sql("SELECT 1 FROM org_execution_effect WHERE run_ref=$1 AND asked_at IS NOT NULL",[w.id])).rowCount,0,"둘 가운데 어느 것인지 모르면 표시하지 않는다");
+    await endSessionEffect(a,"c1"); await askedSessionEffect(a);
+    w.phases.idle=false; w.mac.online=false; await w.lease(-60_000); assert.equal(await takeOver(await leaseOf(w.id)),"started");
+    const b=await w.driver.resolve(w.id); assert.match((await w.inbox()).find(([,t])=>t.startsWith("[라이블리]"))[1],/- 둘째 \(승인을 기다리던 중\)/);
+    const again=await op(b,"d1","둘째"); assert.equal(again.go,true); assert.ok(again.ask?.at>0); assert.deepEqual(await op(b,"d2","둘째"),{go:true}); assert.equal((await op(b,"d3","도는 것")).done,true);
   },
   "확정하는 사이 새 턴이 시작되면 그 판은 확정하지 않는다":async()=>{
     const w=await world({at:"mac"}), a=await w.driver.resolve(w.id); await grantLease(itemsPool,a);

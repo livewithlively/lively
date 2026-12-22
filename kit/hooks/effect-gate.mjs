@@ -94,8 +94,10 @@ const holdText = (r) => (r.done
   : `[라이블리] 연결이 끊기기 직전에 같은 동작을 시작했는데(${clock(r.at)}) 끝났는지 알 수 없습니다. 이미 반영됐을 수 있습니다.`)
   + " 먼저 결과가 있는지 확인하세요. 있으면 건너뛰세요. 확인한 뒤에도 필요하면 같은 동작을 다시 요청하면 실행합니다. 확인할 방법이 없으면 하지 말고 사용자에게 알려 주세요.";
 
+const askText = (r) => `[라이블리] 연결이 끊길 때(${clock(r.at)}) 앞 컴퓨터에서 승인을 기다리던 동작입니다. 그 컴퓨터에서 이미 승인했다면 결과부터 확인하세요.`;
+
 /**
- * 도구를 부르기 직전. 돌려준 글이 있으면 그 까닭으로 막는다.
+ * 도구를 부르기 직전. deny 면 그 까닭으로 막고, ask 면 그 까닭을 붙여 사람에게 묻는다. null 이면 그대로 지나간다.
  * @param post (body, timeoutMs) => 중앙의 답(JSON) · 닿지 못하면 null
  */
 export async function before(input, { env, lively, post, pause = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
@@ -108,12 +110,12 @@ export async function before(input, { env, lively, post, pause = (ms) => new Pro
   const body = { phase: "begin", call: callOf(input, e.digest), digest: e.digest, label: e.label, checked: held[e.digest] === true };
   let r = null;
   for (const wait of [0, 1_000, 2_500]) { if (wait) await pause(wait); r = await post(body, 2_000); if (r) break; }
-  if (!r) return OFFLINE;
-  if (r.go !== false) { if (e.digest in held) { delete held[e.digest]; writeHeld(lively, file, held); } return null; }
-  if (r.moved) return MOVED;
+  if (!r) return { deny: OFFLINE };
+  if (r.go !== false) { if (e.digest in held) { delete held[e.digest]; writeHeld(lively, file, held); } return r.ask ? { ask: askText(r.ask) } : null; }
+  if (r.moved) return { deny: MOVED };
   held[e.digest] = held[e.digest] === true;
   writeHeld(lively, file, held);
-  return holdText(r);
+  return { deny: holdText(r) };
 }
 /** 도구가 끝난 직후. 적지 못해도 턴이 끝날 때 중앙이 정리한다. */
 export async function after(input, { env, lively, post }) {

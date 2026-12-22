@@ -13,7 +13,7 @@ import { portableTransferBackend } from "./portable-transfer.js";
 import { grantLease, lastConfirmed, leaseOf, noteLease, renewLeases, type LeaseRow } from "./execution-lease.js";
 import { LEASE_GRACE_MS, LEASE_MS } from "./lease-terms.js";
 import { bindTransferBackend, takeOver, takeOverOverdue, transferAtBoundary, type TransferBackend } from "./transfer-control.js";
-import { attemptCanWrite, beginSessionEffect, closeTurnEffects, endSessionEffect, type EffectAnswer } from "./turn-transfer-store.js";
+import { askedSessionEffect, attemptCanWrite, beginSessionEffect, closeTurnEffects, endSessionEffect, type EffectAnswer } from "./turn-transfer-store.js";
 import type { Attempt } from "./turn-transfer.js";
 
 let bound=false;
@@ -109,6 +109,7 @@ export async function onPhase(session:string,p:Phase):Promise<void> {
   if (!a) return;
   const lease=a.place.kind==="node" ? await leaseOf(session) ?? await adopt(a) : null;
   if (lease && !lease.revoked && lease.attempt===a.attempt) await noteLease(session,a.attempt,{phase:p.phase,settled:settledTurn(p),phaseAt:Date.now(),waiting:null});
+  if (p.phase==="waiting") await askedSessionEffect(a);
   if (!settledTurn(p)) return;
   await closeTurnEffects(a);
   if (await transferAtBoundary({session})) return;

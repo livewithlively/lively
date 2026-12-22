@@ -7,6 +7,7 @@ import { samePlace, transfers, unfit, type Attempt, type Candidate, type Locatio
 import { HttpError } from "../http-error.js";
 import { attemptCanWrite, extendSeat, finishTransferSource, lastTransfer, moveNote, noteMove, pendingTransfers, replayedEffects, transferFor, transferJournal } from "./turn-transfer-store.js";
 import { lastConfirmed, leaseOf, noteLease, overdueLeases, revokeLease, type LeaseRow } from "./execution-lease.js";
+import { LEASE_GRACE_MS } from "./lease-terms.js";
 import { movedText, recoveredText } from "./transfer-texts.js";
 import { logger } from "../log.js";
 import { one, itemsPool } from "../db/client.js";
@@ -87,7 +88,7 @@ function drive(h:TransferBackend,id:string):Promise<string> {
   if (now) return now;
   const job=push(h,id).finally(()=>driving.delete(id));
   driving.set(id,job);
-  void job.then(r=>r.startsWith("waiting") || r==="conflict" ? nudge(h,id) : nudges.delete(id),()=>nudge(h,id));
+  void job.then(async r=>r.startsWith("waiting") || r==="conflict" ? nudge(h,id,r==="waiting-stop" ? await spentAt(id).catch(()=>0) : 0) : nudges.delete(id),()=>nudge(h,id));
   return job;
 }
 async function push(h:TransferBackend,id:string):Promise<string> {
@@ -104,16 +105,22 @@ async function push(h:TransferBackend,id:string):Promise<string> {
 }
 // 방금 끝난 턴의 훅, 다시 붙는 노드, 끝나 가는 원본처럼 잠깐이면 풀리는 대기가 많다. 정비는 요청이 있을 때만 돌아 제때 잇지 못한다.
 const nudges=new Map<string,number>(), NUDGE_MS=[700,1_500,3_000,6_000,12_000,20_000,30_000,60_000,60_000];
-function nudge(h:TransferBackend,id:string) {
+function nudge(h:TransferBackend,id:string,spentAt=0) {
   const n=nudges.get(id) ?? 0;
   if (!h.later || n>=NUDGE_MS.length) { nudges.delete(id); return; }
   nudges.set(id,n+1);
+  // 끊긴 원본은 거둔 임대가 지나야 끝난 것으로 본다. 그때를 알면 그때에 맞춰 본다.
+  const left=spentAt-Date.now()+500, wait=left>0 ? Math.min(NUDGE_MS[n]!,left) : NUDGE_MS[n]!;
   h.later(async()=>{
     const m=await transferJournal().load(id);
     if (m && m.stage!=="running" && !(m.stage==="aborted" && !m.releasePending)) await carryOn(h,m);
     else nudges.delete(id);
-  },NUDGE_MS[n]!);
+  },wait);
 }
+const spentAt=async(id:string)=>{
+  const m=await transferJournal().load(id), l=m?.from.place.kind==="node" ? await leaseOf(m.from.run) : null;
+  return l?.revoked && l.attempt===m!.from.attempt ? l.leaseUntil+LEASE_GRACE_MS : 0;
+};
 
 function publicPlan(m:Transfer) {
   return {status:m.stage, plan:m.id, destination:m.to.place, expiresAt:m.seat.expiresAt};

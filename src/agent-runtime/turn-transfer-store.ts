@@ -148,7 +148,7 @@ export async function finishTransferEffect(a: Attempt, operation: number, digest
 }
 
 // ── 사람 세션 ── 하네스가 바깥에 쓰는 도구를 부르기 직전에 번호를 받고, 끝나면 끝을 적는다(kit/hooks/effect-gate.mjs).
-export type EffectAnswer = {go:true} | {go:false; moved:true} | {go:false; done:boolean; label:string|null; at:number};
+export type EffectAnswer = {go:true; ask?:{at:number}} | {go:false; moved:true} | {go:false; done:boolean; label:string|null; at:number};
 /**
  * 중앙이 이어받은 뒤 같은 동작이 다시 오면 멈춰 세운다. 끊기기 전에 이미 했거나, 했는지 알 수 없는 동작이다.
  * checked는 부른 쪽이 그 사이 다른 도구로 결과를 확인했다는 뜻이다. 그때 그 표시를 거두고 새 동작으로 받는다.
@@ -158,26 +158,31 @@ export async function beginSessionEffect(a:Attempt,e:{call:string;digest:string;
   return withTx(async c => {
     await lock(c,a);
     if (!await canWrite(c,a)) return {go:false,moved:true};
-    const old=await one(c,`SELECT id,done_at IS NOT NULL AS done,label,extract(epoch FROM started_at)::float8*1000 AS at FROM org_execution_effect
+    const old=await one(c,`SELECT id,done_at IS NOT NULL AS done,asked_at IS NOT NULL AS asked,label,extract(epoch FROM started_at)::float8*1000 AS at FROM org_execution_effect
       WHERE run_ref=$1 AND intent_hash=$2 AND replay_of IS NOT NULL AND settled_at IS NULL ORDER BY op LIMIT 1`,[a.run,e.digest]);
-    if (old && !e.checked) return {go:false,done:!!old.done,label:old.label??null,at:Math.round(Number(old.at))};
+    // 승인 창에서 멈춰 있던 동작은 실행된 적이 없거나 그 컴퓨터에서 사람이 막 승인한 것이다. 사람이 다시 정한다.
+    const ask=!!old && !e.checked && old.asked && !old.done;
+    if (old && !e.checked && !ask) return {go:false,done:!!old.done,label:old.label??null,at:Math.round(Number(old.at))};
     if (old) await c.query("UPDATE org_execution_effect SET settled_at=now() WHERE id=$1",[old.id]);
     // 중앙에서 도는 시도는 끊기지 않는다. 되풀이만 막고 새 번호는 적지 않는다.
     if (a.place.kind==="node" && !await one(c,"SELECT 1 FROM org_execution_effect WHERE run_ref=$1 AND attempt=$2 AND call_id=$3",[a.run,a.attempt,e.call]))
       await c.query(`INSERT INTO org_execution_effect(run_ref,op,attempt,intent_hash,call_id,label)
         SELECT $1,COALESCE(MAX(op),0)+1,$2,$3,$4,$5 FROM org_execution_effect WHERE run_ref=$1`,[a.run,a.attempt,e.digest,e.call,e.label]);
-    return {go:true};
+    return ask ? {go:true,ask:{at:Math.round(Number(old!.at))}} : {go:true};
   });
 }
 export const endSessionEffect=(a:Attempt,call:string)=>itemsPool.query(
   "UPDATE org_execution_effect SET done_at=now() WHERE run_ref=$1 AND attempt=$2 AND call_id=$3 AND done_at IS NULL",[a.run,a.attempt,call]).then(()=>undefined);
+/** 하네스가 승인 창을 띄웠다. 어느 호출인지는 알려 주지 않는다. 끝나지 않은 동작이 하나뿐일 때만 그것으로 본다. */
+export const askedSessionEffect=(a:Attempt)=>itemsPool.query(`UPDATE org_execution_effect SET asked_at=now() WHERE run_ref=$1 AND attempt=$2 AND call_id IS NOT NULL
+  AND done_at IS NULL AND 1=(SELECT count(*) FROM org_execution_effect WHERE run_ref=$1 AND attempt=$2 AND call_id IS NOT NULL AND done_at IS NULL)`,[a.run,a.attempt]).then(()=>undefined);
 /** 턴이 끝났다. 하네스가 모든 호출의 결과를 받았으므로, 끝을 적지 못한 호출도 결과를 모르는 것이 아니다. */
 export const closeTurnEffects=(a:Attempt)=>itemsPool.query(
   "UPDATE org_execution_effect SET done_at=now() WHERE run_ref=$1 AND attempt=$2 AND call_id IS NOT NULL AND done_at IS NULL",[a.run,a.attempt]).then(()=>undefined);
 /** 이어받으며 되감은 동작. 이어 가는 AI와 사람에게 무엇을 확인해야 하는지 알린다. */
-export const replayedEffects=async (move:string,limit=20):Promise<{label:string;done:boolean}[]>=>(await q(itemsPool,
-  `SELECT COALESCE(label,'이름 없는 동작') AS label,done_at IS NOT NULL AS done FROM org_execution_effect WHERE replay_of=$1 AND settled_at IS NULL ORDER BY op LIMIT $2`,[move,limit]))
-  .map(r=>({label:String(r.label),done:!!r.done}));
+export const replayedEffects=async (move:string,limit=20):Promise<{label:string;done:boolean;asked:boolean}[]>=>(await q(itemsPool,
+  `SELECT COALESCE(label,'이름 없는 동작') AS label,done_at IS NOT NULL AS done,asked_at IS NOT NULL AS asked FROM org_execution_effect WHERE replay_of=$1 AND settled_at IS NULL ORDER BY op LIMIT $2`,[move,limit]))
+  .map(r=>({label:String(r.label),done:!!r.done,asked:!!r.asked}));
 
 async function revokeAttempt(c: Tx, a: Attempt) {
   const run = inId("r",a.run);
