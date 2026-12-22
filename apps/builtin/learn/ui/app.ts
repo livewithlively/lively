@@ -1,20 +1,19 @@
-// guide/app.ts. 「사용 가이드」 앱(#4179, 2026-09-27 전면 개편).
-//  새 셸이 직접 그리는 화면이다(자료 · 분류체계와 같은 방식). 주소가 정본이다.
+// 「사용 가이드」 앱의 화면(#4179, 2026-09-27 전면 개편). 입구는 main.ts 다. 주소가 정본이다.
 //   · `#/learn`                       첫 화면: 처음 읽을 순서와 문서 묶음.
 //   · `#/learn/docs/<문서>`            문서 한 장.
 //   · `#/learn/docs/<문서>?h=<절>`     그 문서의 절 하나로 간다.
 //  화면은 세 칸이다. 왼쪽은 문서 목록, 가운데는 본문, 오른쪽은 「이 문서에서」(절 목록). 좁은 화면에서는 본문만 남고 목록은 단추로 연다.
-//  원고는 docs-content.ts(DOC_PAGES · DOC_GROUPS), 본문 그리기는 guide/render.ts, 도식은 guide/figures.ts, 찾기는 guide/search.ts.
+//  원고는 docs-content.ts(DOC_PAGES · DOC_GROUPS), 본문 그리기는 render.ts, 도식은 figures.ts, 찾기는 search.ts.
 //  클래식 화면(?ui=classic)도 같은 함수를 부른다. 그때는 env.shell=false 라 문서 흐름대로 길게 그린다.
-import { el, replaceKids } from '../core.js';
-import { DOC_AS_OF, DOC_GROUPS, DOC_LEGACY, DOC_PAGES, type DocGroup, type DocPage } from '../docs-content.js';
+import { el, replaceKids } from '@lively/ui';
+import type { ShellHost } from '../../../../web/app-ui.js';
+import { DOC_AS_OF, DOC_GROUPS, DOC_LEGACY, DOC_PAGES, type DocGroup, type DocPage } from './docs-content.js';
 import { guideIcon } from './icon.js';
 import { renderGuideDoc, type GuideSec } from './render.js';
 import { guideSearch, type GuideHit } from './search.js';
-import { FILMS, openWelcomeFilm } from '../v2/welcome-film.js';   // #5550 영상 다시 보기(잎 모듈 — 셸을 물지 않는다)
 
 export interface GuideWhere { slug: string; anchor: string; redirect?: string }
-export interface GuideEnv { shell: boolean }
+export interface GuideEnv { shell: boolean; films?: ShellHost['films'] }
 
 export const GUIDE_TITLE = '사용 가이드';
 
@@ -97,6 +96,13 @@ export function guideOnHash(hash: string): boolean {
 }
 if (typeof window !== 'undefined') window.addEventListener('hashchange', () => { guideOnHash(location.hash); });
 
+/** 이 칸의 가이드를 치운다. */
+export function leaveGuide(host: HTMLElement): void {
+  if (mounted?.host === host) mounted = null;
+  views.get(host)?.stopSpy?.();
+  views.delete(host);
+}
+
 /** 가이드를 그린다. 같은 호스트에 이미 서 있으면 본문과 표시만 바꾼다. */
 export function renderGuideApp(host: HTMLElement, where: GuideWhere, env: GuideEnv): void {
   mounted = { host, env };
@@ -176,7 +182,7 @@ function paintPage(v: GuideView, slug: string): void {
     el('a', { class: 'gd-crumb', href: guideHref('') }, guideIcon('learn', 'gd-crumb-ic'), el('span', { text: GUIDE_TITLE })),
     group ? [el('span', { class: 'gd-sl', text: '/' }), el('span', { class: 'gd-crumb is-mid', text: group.title })] : null,
     page ? [el('span', { class: 'gd-sl', text: '/' }), el('span', { class: 'gd-now', text: page.title })] : null);
-  if (!page) { v.secs = []; replaceKids(v.main, homeArticle()); replaceKids(v.toc); v.root.classList.add('is-home', 'no-toc'); return; }
+  if (!page) { v.secs = []; replaceKids(v.main, homeArticle(v.env.films)); replaceKids(v.toc); v.root.classList.add('is-home', 'no-toc'); return; }
   v.root.classList.remove('is-home');
   const md = page.md.replace(/^#\s+[^\n]*\n/, '');
   const doc = renderGuideDoc(md, { shell: v.env.shell });
@@ -207,16 +213,16 @@ function asOfNote(): HTMLElement {
 }
 
 // 첫 화면. 처음 읽을 순서 셋과 문서 묶음 전부.
-function homeArticle(): HTMLElement {
+function homeArticle(films: GuideEnv['films']): HTMLElement {
   const first = ['overview', 'first-run', 'screen-map'].map(pageOf).filter((p): p is DocPage => !!p);
   return el('article', { class: 'gd-article gd-home' },
     el('h1', { class: 'gd-h1', text: GUIDE_TITLE }),
     el('p', { class: 'gd-lead', text: '라이블리를 처음 여는 분은 아래 세 문서를 순서대로 읽으시면 됩니다. 특정 화면의 사용법은 묶음에서 고르거나 위의 찾기 칸에 화면 이름을 적어 찾습니다.' }),
     //  (#5550) 영상 — 라이블리 둘러보기 · 온보딩 영상(기초) · 사용 가이드(라이블리 동작원리). 여기서 다시 본다.
-    el('div', { class: 'gd-films' }, ...FILMS.map((f) =>
-      el('button', { class: 'gd-film', type: 'button', onclick: () => openWelcomeFilm(f) },
+    films ? el('div', { class: 'gd-films' }, ...films.list.map((f) =>
+      el('button', { class: 'gd-film', type: 'button', onclick: () => films.open(f) },
         el('span', { class: 'gd-film-th' }, el('img', { src: f.poster, alt: '', loading: 'lazy' }), el('i', { class: 'gd-film-play', 'aria-hidden': 'true' })),
-        el('span', { class: 'gd-film-b' }, el('b', { text: f.label }), el('span', { text: f.blurb }))))),
+        el('span', { class: 'gd-film-b' }, el('b', { text: f.label }), el('span', { text: f.blurb }))))) : null,
     el('div', { class: 'gd-path' }, ...first.map((p, i) =>
       el('a', { class: 'gd-path-a', href: guideHref(p.slug) },
         el('i', { class: 'gd-no', text: String(i + 1) }),

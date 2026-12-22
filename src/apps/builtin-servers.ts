@@ -35,8 +35,14 @@ function serverEntries(): Array<{ id: string; file: string }> {
   });
 }
 
+/** 로그 모듈은 맨 위의 err 칸만 오류로 풀어 적는다. 다른 칸에 든 오류는 {} 로 남는다. */
+function logFields(detail: unknown): Record<string, unknown> {
+  if (detail instanceof Error) return { err: detail };
+  const { err, ...rest } = (detail ?? {}) as { err?: unknown };
+  return err instanceof Error ? { err, detail: rest } : { detail };
+}
 export function appLog(app: string): AppLog {
-  const at = (level: "info" | "warn" | "error") => (message: string, detail?: unknown): void => { logger[level]({ app, detail }, message); };
+  const at = (level: "info" | "warn" | "error") => (message: string, detail?: unknown): void => { logger[level]({ app, ...logFields(detail) }, message); };
   return { info: at("info"), warn: at("warn"), error: at("error") };
 }
 
