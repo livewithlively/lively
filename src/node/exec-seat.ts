@@ -19,10 +19,10 @@ export interface Broker {
 }
 export interface SeatHost {
   now():number;
-  /** 이 컴퓨터가 세션을 컨테이너로 띄우면 그 브로커. null이면 판의 프로세스를 여기서 직접 다룬다. */
-  broker():Broker|null;
+  /** 이 컴퓨터가 그 세션을 컨테이너로 띄우면 그 브로커. null이면 판의 프로세스를 여기서 직접 다룬다. */
+  broker(session:string):Broker|null;
   /** 만료된 임대를 멈출 감시가 돌고 있나. 없으면 임대를 맡지 않는다. 끊긴 뒤에도 하네스가 계속 쓰게 된다. */
-  guard():Promise<boolean>;
+  guard(session:string):Promise<boolean>;
   /** 멈췄다 이을 수 있게 뜬 판인가. 이 기능 전에 뜬 판은 아니다. */
   holdable(session:string):Promise<boolean>;
   /** 터미널에 치는 글을 막거나 다시 받는다. */
@@ -58,7 +58,7 @@ const inside=(root:string,file:string)=>{ const r=path.relative(root,file); retu
 async function rootsOf(h:SeatHost,session:string):Promise<ProcRef[]|null> {
   const [pids,mux]=await Promise.all([h.panes(session),h.mux()]);
   // 컨테이너 안의 번호는 이 컴퓨터의 번호가 아니다. 판이 있다는 표시로만 쓴다.
-  if (h.broker()) return pids && pids.map(pid=>({pid,born:null}));
+  if (h.broker(session)) return pids && pids.map(pid=>({pid,born:null}));
   const roots=pids && await Promise.all(pids.map(p=>procRef(p,mux)));
   return roots?.every(r=>r.born) ? roots : null;
 }
@@ -70,6 +70,7 @@ type Answer=Record<string,unknown>;
 export function execSeat(h:SeatHost,dir=execDir()) {
   const at=()=>({at:h.now()});
   const id=(a:Args)=>str(a.session), attemptOf=(a:Args)=>str(a.attempt);
+  const fresh=(session:string,a:Args):ExecRecord=>({...blankRecord(session,str(a.run)||session),...(h.broker(session)?{boxed:true as const}:{})});
   // 첫 임대는 게이트웨이가 마지막으로 들은 이 컴퓨터의 시각(from)부터 센다. 잠든 사이 쌓였다가 늦게 닿은 요청은 이미 끝난 임대가 되어 거절된다.
   const firstLease=(a:Args):number|null=>{
     if (a.leased!==true) return null;
@@ -80,30 +81,30 @@ export function execSeat(h:SeatHost,dir=execDir()) {
 
   // 세우고 잇는 손. 컨테이너로 뜬 판은 브로커가 통째로 멈추고, 아니면 프로세스를 하나씩 멈춘다.
   async function halt(session:string,attempt:string,roots:readonly ProcRef[]) {
-    const b=h.broker();
+    const b=h.broker(session);
     if (b) { const r=await b.hold({session,attempt,on:true}); if (!r?.ok) throw Error("hold-"+(r?.code??"lost")); }
     else if (await h.holdable(session)) await freezeSession(session,roots);
     else await h.input(session,false); // 멈출 수 없는 옛 판은 사람이 치는 글만 막는다. 턴이 끝난 하네스는 그것만으로 새 일을 시작하지 않는다.
   }
   // 무엇으로 세웠든 다시 잇는다. 여러 번 불러도 같다.
   async function release(session:string,attempt:string,roots:readonly ProcRef[]) {
-    const b=h.broker();
+    const b=h.broker(session);
     if (b) { const r=await b.hold({session,attempt,on:false}); if (!r?.ok && r?.code!=="gone") throw Error("hold-"+(r?.code??"lost")); return; }
     await thawSession(session,roots);
     await h.input(session,true).catch(()=>undefined);
   }
   // 브로커에 임대를 적는다. 브로커가 없으면 기록이 곧 임대이고 감시(lease-guard)가 본다.
-  const lend=async(session:string,attempt:string,until:number|null,from:number)=>{ const b=h.broker(); return !b || (await b.lease({session,attempt,until,from}))?.ok===true; };
+  const lend=async(session:string,attempt:string,until:number|null,from:number)=>{ const b=h.broker(session); return !b || (await b.lease({session,attempt,until,from}))?.ok===true; };
 
   // 이미 돌고 있는 세션을 이 시도로 맡는다. 임대를 처음 붙일 때 부른다.
   async function adopt(a:Args) {
     const session=id(a), attempt=attemptOf(a);
     const roots=await rootsOf(h,session);
     if (!attempt || !roots?.length) return {ok:false,code:roots?"gone":"unknown",...at()};
-    if (a.leased===true && !h.broker() && !await h.holdable(session)) return {ok:false,code:"old-launch",...at()};
-    if (a.leased===true && !await h.guard()) return {ok:false,code:"no-guard",...at()};
+    if (a.leased===true && !h.broker(session) && !await h.holdable(session)) return {ok:false,code:"old-launch",...at()};
+    if (a.leased===true && !await h.guard(session)) return {ok:false,code:"no-guard",...at()};
     return withRecord<Answer>(session,async r=>{
-      const base=r??blankRecord(session,str(a.run)||session);
+      const base=r??fresh(session,a);
       if (base.retired.includes(attempt) || (base.attempt && base.attempt!==attempt)) return {value:{ok:false,code:"expired",...at()}};
       const lease=firstLease(a);
       if (late(lease)) return {value:{ok:false,code:"late",...at()}};
@@ -136,7 +137,7 @@ export function execSeat(h:SeatHost,dir=execDir()) {
     };
     const failed=(e:unknown):Answer=>({ok:false,code:"unmeasurable",reason:(e as Error).message.slice(0,80),...at()});
     return withRecord<Answer>(session,async r=>{
-      const base=r??blankRecord(session,str(a.run)||session);
+      const base=r??fresh(session,a);
       if (base.retired.includes(attempt)) return {value:{ok:false,code:"gone",...at()}};
       if (base.attempt && base.attempt!==attempt) return {value:{ok:false,code:"expired",...at()}};
       if (rest) return {value:await measured().catch(failed)};
@@ -182,7 +183,7 @@ export function execSeat(h:SeatHost,dir=execDir()) {
   // 부르는 쪽이 다시 잰다(woke). 잇고 멈추는 것은 기록의 잠금 안에서 한다. 임대 갱신이 그 사이 다시 멈추면 담는 일이 선다.
   const awake=new Set<string>();
   async function files(a:Args):Promise<Answer> {
-    const session=id(a), attempt=attemptOf(a), b=h.broker();
+    const session=id(a), attempt=attemptOf(a), b=h.broker(session);
     const hold=(on:boolean)=>withRecord<boolean>(session,async r=>{
       if (!b || a.action!=="push" || r?.attempt!==attempt || r.frozen!=="move") return {value:false};
       const said=await b.hold({session,attempt,on});
@@ -199,7 +200,7 @@ export function execSeat(h:SeatHost,dir=execDir()) {
     const session=id(a), attempt=attemptOf(a);
     const [roots,mux]=await Promise.all([rootsOf(h,session),h.mux()]);
     return withRecord<{state:"gone"}|{state:"ending";procs:ProcRef[]}>(session,async r=>{
-      const base=r??blankRecord(session,str(a.run)||session);
+      const base=r??fresh(session,a);
       // 다른 시도가 이미 이 자리를 쓰고 있으면 그것은 건드리지 않고, 묻는 시도만 폐기로 적는다.
       const other=!!base.attempt && base.attempt!==attempt;
       const next:ExecRecord={...base,retired:[...base.retired.filter(x=>x!==attempt),attempt],
@@ -210,7 +211,7 @@ export function execSeat(h:SeatHost,dir=execDir()) {
     },dir).then(async (v):Promise<Answer>=>{
       if (v.state==="gone") return {state:"gone"};
       // 보지 못하면 던져져 «모른다»가 된다. 끝내다 만 판은 기록에 남아 다음 갱신 때 마저 끝낸다.
-      const b=h.broker(), dead=await (b ? b.end({session,attempt}).then(r=>r?.state==="gone") : killSessionProcs(session,v.procs,mux)).catch(()=>null);
+      const b=h.broker(session), dead=await (b ? b.end({session,attempt}).then(r=>r?.state==="gone") : killSessionProcs(session,v.procs,mux)).catch(()=>null);
       if (dead===null) return {state:"unknown"};
       if (!b && (roots===null || roots.length)) await h.close(session).catch(()=>undefined);
       if (!dead) return {state:"still"};
@@ -263,9 +264,9 @@ export function execSeat(h:SeatHost,dir=execDir()) {
     const have=main?await (await h.files(str(a.owner))).measure(main).catch(()=>null):null;
     const want=a.transcript as {bytes:number;sha256:string}|undefined;
     if (!attempt || input?.preissued?.id!==session) return {state:"refused",code:"invalid"};
-    if (a.leased===true && !await h.guard()) return {state:"refused",code:"no-guard"};
+    if (a.leased===true && !await h.guard(session)) return {state:"refused",code:"no-guard"};
     return withRecord<Answer>(session,async r=>{
-      const base=r??blankRecord(session,str(a.run)||session);
+      const base=r??fresh(session,a);
       if (base.retired.includes(attempt)) return {value:{state:"refused",code:"retired"}};
       if (base.ended?.includes(attempt)) return {value:{state:"refused",code:"ended"}};
       const up=await h.panes(session), lease=firstLease(a);
@@ -307,7 +308,7 @@ export function execSeat(h:SeatHost,dir=execDir()) {
     if (up===null) return {state:"unknown",...at()};
     if (!up.length) return {state:await h.gone(session)?"gone":"unknown",...at()};
     // 하네스가 끝나고 런처 셸만 남은 판도 떠 있는 것으로 보인다. 자손 수로 가른다. 컨테이너 안은 보이지 않아 말하지 않는다.
-    const harness=h.broker() ? undefined : (await sessionProcs(session,await rootsOf(h,session)??[])).length>up.length;
+    const harness=h.broker(session) ? undefined : (await sessionProcs(session,await rootsOf(h,session)??[])).length>up.length;
     return {state:"running",harness,sealed:r?.frozen==="move",frozen:r?.frozen??null,leaseUntil:r?.leaseUntil??null,...at()};
   }
 
@@ -326,7 +327,7 @@ export function execSeat(h:SeatHost,dir=execDir()) {
   }
   // 폐기했지만 끝내지 못한 판을 마저 끝낸다. 그 사이 같은 번호로 새로 뜬 판이 있으면 그것은 다른 세션이다. 기록만 지운다.
   async function finishStop(r:ExecRecord) {
-    const up=await h.panes(r.session), b=h.broker();
+    const up=await h.panes(r.session), b=h.broker(r.session);
     if (up===null) return;
     if (b) { if ((await b.end({session:r.session,attempt:r.retired.at(-1)!}))?.state==="gone") await cleared(r.session); return; }
     const other=up.some(pid=>!r.procs.some(p=>p.pid===pid));
@@ -353,7 +354,7 @@ export function execSeat(h:SeatHost,dir=execDir()) {
         const thaw=(leaseUntil===null || leaseUntil>h.now()) && (r.frozen==="lease" || (r.frozen==="move" && !hold && h.now()-(r.frozenAt??0)>MOVE_FREEZE_MS));
         if ((r.leaseUntil!==null || r.parked) && !await lend(r.session,seen.attempt!,leaseUntil,from)) return {value:0}; // 늦게 온 답이거나 브로커가 이미 폐기했다.
         if (thaw) await release(r.session,seen.attempt!,r.procs);
-        else if (r.frozen==="move" && !awake.has(r.session)) await h.broker()?.hold({session:r.session,attempt:seen.attempt!,on:true}); // 브로커는 다음 말이 없으면 3분 뒤 스스로 잇는다.
+        else if (r.frozen==="move" && !awake.has(r.session)) await h.broker(r.session)?.hold({session:r.session,attempt:seen.attempt!,on:true}); // 브로커는 다음 말이 없으면 3분 뒤 스스로 잇는다.
         return {next:{...r,leaseUntil,parked:undefined,...(thaw?{frozen:null,frozenAt:null}:{})},value:0};
       },dir).catch(()=>undefined);
       return "";

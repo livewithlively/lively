@@ -19,6 +19,7 @@ import { cardHead, chip, dot, empty, errText, head, lab, meId, sel, send, tile, 
 import { josa } from '../lib/agents-access.js';
 import { handsTile } from './agents-hands.js';
 import { runTile } from './agents-run.js';
+import { runPlace } from './agents-place.js';
 import { gitTile } from './agents-git.js';
 import { accessCard, accountTile, assetsTile, grantList, grantsTile, loadAccess, personalUseTile } from './agents-access.js';
 import {
@@ -349,6 +350,7 @@ function newAgentDrawer(onClose: () => void): HTMLElement {
 const runRow = (r: J): HTMLElement => el('div', { class: 'ag-li' }, dot(runTone(r.status)),
   el('span', {}, el('strong', {}, r.label ?? '실행'), el('small', { class: r.status === 'failed' ? 'bad' : '' },
     [RUN_STATUS[r.status] ?? r.status, whenLabel(r.at), runCost(r), r.status === 'failed' ? r.error : null].filter(Boolean).join(' · ')),
+    r.ref && ['queued', 'running', 'waiting'].includes(r.status) ? runPlace(r.ref) : null,
     //  맡긴 일의 결과 — 책임자와 관리자에게만 서버가 싣는다. 대화의 내용은 오지 않는다.
     r.result ? el('details', { class: 'ag-run-r' }, el('summary', {}, '결과 보기'), el('p', {}, String(r.result))) : null));
 

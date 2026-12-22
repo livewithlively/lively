@@ -57,7 +57,7 @@ export function capsOf(place:Location):Promise<ExecCapabilities|null> {
 }
 /** 하네스 하나가 뜨는 데 필요한 메모리(MiB). 기본 사양을 말하지 않는 자리에서 쓴다(local-seats PLAIN_SEAT_MB와 같다). */
 const PLAIN_MB=1024;
-const room=(c:ExecCapabilities|null)=>c ? {availableCpus:c.available.cpus,availableMb:c.available.memMb,maxMb:c.memMb.maxPerSeat} : {availableCpus:ROOMY.cpus,availableMb:ROOMY.memMb};
+export const room=(c:ExecCapabilities|null)=>c ? {availableCpus:c.available.cpus,availableMb:c.available.memMb,maxMb:c.memMb.maxPerSeat} : {availableCpus:ROOMY.cpus,availableMb:ROOMY.memMb};
 // 상한을 거는 자리만 막는다. 하네스가 바로 뜨는 컴퓨터의 여유는 보여 주기만 한다. 새 세션을 띄울 때도 막지 않는다.
 const full=(c:ExecCapabilities|null)=>!!c?.isolated && c.available.memMb<(c.defaults?.memMb ?? PLAIN_MB);
 
@@ -76,7 +76,7 @@ export async function centralLogin(owner:string,harness:string):Promise<boolean|
   return known.said.then(l=>l.find(x=>x.key===harness)?.loggedIn ?? null,()=>null);
 }
 /** 매니지드에서 이번 주 컴퓨팅 크레딧을 다 썼나. 다 썼으면 새 컨테이너가 거절된다. 도는 세션을 끈 다음에 알면 다시 열 수 없다. */
-const spent=()=>contained() ? assertCloudCompute().then(()=>false,e=>(e as {status?:number}).status===402) : Promise.resolve(false);
+export const computeSpent=()=>contained() ? assertCloudCompute().then(()=>false,e=>(e as {status?:number}).status===402) : Promise.resolve(false);
 /** 지금 기본보다 늘려 쓰는 사양. 상한이 없는 자리와 답하지 못한 자리는 null이다. */
 export async function grownSpec(a:{run:string;place:Location;identity:string}):Promise<{cpus?:number;memMb?:number}|null> {
   const r=await inspectSeat({session:a.run,node:a.place.kind==="node" ? a.place.id : null,run:null},{userId:a.identity} as LivelyUser);
@@ -119,12 +119,12 @@ async function launch(r:BoxRow,to:{place:Location},conversation:string) {
 const isHostProfile=(node:string,owner:string)=>getNode(node).then(n=>!!n && nodeHostProfile(n,owner),()=>false);
 
 /** 게스트를 지금 켤 수 없는 까닭 가운데 화면이 따로 말하는 것. 나머지(끔, 앱이 꺼짐)는 꺼진 컴퓨터와 같다. */
-const GUEST_SHUT:ReadonlySet<string>=new Set(["preparing","needs-consent","needs-reboot"]);
+export const GUEST_SHUT:ReadonlySet<string>=new Set(["preparing","needs-consent","needs-reboot"]);
 async function candidates(a:{identity:string;harness:string;workspace:string}):Promise<Candidate[]> {
   const movable=MOVABLE_HARNESSES.includes(a.harness);
   const base={workspace:a.workspace,tools:[] as string[]}, live=new Map(liveNodes().map(n=>[n.id,n]));
   const nodes=(await listNodes()).filter(n=>n.enabled && nodeOpenTo(n,a.identity) && !isSelfNode(n.id) && !n.session_host && guestOf(n.guest)?.state!=="unsupported");
-  const [login,broke,here,...there]=await Promise.all([movable ? centralLogin(a.identity,a.harness) : null,spent(),capsOf({kind:"central"}),...nodes.map(async (n):Promise<Candidate>=>{
+  const [login,broke,here,...there]=await Promise.all([movable ? centralLogin(a.identity,a.harness) : null,computeSpent(),capsOf({kind:"central"}),...nodes.map(async (n):Promise<Candidate>=>{
     const place={kind:"node" as const,id:n.id}, online=live.get(n.id)?.online ?? false, guest=guestOf(n.guest), asleep=!online && guestWakeable(guest);
     // 꺼 둔 게스트는 마지막으로 알린 것으로 본다.
     const list=(asleep ? nodeHarnesses(n.agent_harnesses) : nodeHarnessList(n.id))??[], can=asleep ? n.agent_caps?.includes("exec") : nodeSupports(n.id,"exec"), login=asleep ? guest!.logins?.[a.harness] : nodeLoginOf(n.id,a.harness);
@@ -173,7 +173,7 @@ const deps:BoxDeps={
   async filesWay(place,ticket) {
     const slug=tenantSlug(), headers={[TICKET_HEADER]:ticket,...(slug?{"x-lively-workspace":slug}:{})};
     const way=(base:string)=>({url:base.replace(/\/+$/,"")+TRANSFER_FILES_PATH,headers});
-    // 중앙은 제 저장소를 바로 쓴다. 그 사람의 계정으로 따로 돌면(central-files) 이 서버의 주소로 온다. 세션 컨테이너 안에서는 브로커가 이어 주는 주소다.
+    // 중앙은 제 저장소를 바로 쓴다. 그 사람의 계정으로 따로 돌면(node/member-files) 이 서버의 주소로 온다. 세션 컨테이너 안에서는 브로커가 이어 주는 주소다.
     if (place.kind==="central") return {api:localFiles(ticket),...way(contained() ? CONTAINER_GATEWAY : `http://127.0.0.1:${process.env.PORT||8080}`)};
     const url=await gatewayUrl();
     if (!url) throw Error("워크스페이스의 바깥 주소를 몰라 그 컴퓨터와 파일을 주고받을 수 없습니다");

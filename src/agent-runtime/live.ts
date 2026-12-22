@@ -5,6 +5,7 @@ import { effectiveScopes } from "../auth/permissions.js";
 import { createAccounts, type AgentAccounts } from "./account.js";
 import { jobExecutor } from "./job-executor.js";
 import { currentWorkspaceId, messengerFor, policyPort } from "./ports.js";
+import { leaving, nextPlace } from "./run-place.js";
 import { createRuntime, type Runtime } from "./runtime.js";
 
 /** 지금 워크스페이스 문맥을 이어 뒤에서 돈다. 던지면 적어 두고, 정비가 다시 본다. */
@@ -117,7 +118,13 @@ export function agentRuntime(): Promise<Runtime> {
           const why = await jobsLive.nodeRefusalNow(id, o);
           if (why) return { why, transient: false };
           const [{ getNode }, { nodeOnline }] = await Promise.all([import("../node/store.js"), import("../node/registry.js")]);
-          return nodeOnline(id) ? null : { why: `이 에이전트가 도는 컴퓨터(${(await getNode(id))?.name || id})가 꺼져 있거나 연결이 끊겼어요. 켜진 뒤 다시 맡겨 주세요.`, transient: true };
+          if (nodeOnline(id)) return null;
+          //  마지막으로 본 때는 1분 간격으로 적는다. 방금 다시 뜬 게이트웨이는 노드가 다시 붙을 틈을 준다.
+          //  쓰지 않아 꺼 둔 게스트면 켠다(#6707 — 몇 초에서 1분).
+          const n = await getNode(id);
+          if (n && await (await import("../node/guest.js")).wakeGuest(n)) return null;
+          const long = process.uptime() > 90 && !!n?.last_seen && Date.now() - new Date(n.last_seen).getTime() > 150_000;
+          return { why: `이 에이전트가 도는 컴퓨터(${n?.name || id})가 꺼져 있거나 연결이 끊겼어요. 켜진 뒤 다시 맡겨 주세요.`, transient: true, ...(long ? { long } : {}) };
         },
         leaseState: async (m, harness) => {
           if ((await import("../ai-runs/plan.js")).linkedSource(m)) {
@@ -129,6 +136,7 @@ export function agentRuntime(): Promise<Runtime> {
       account: (q) => accounts.judge(q),
       isManager: async (db, m, k) => (await manages(db, m, k)) === true,
       later: (fn, ms) => { void later(fn, ms); }, now: () => Date.now(),
+      places: { next: nextPlace, leaving, strand: async (x) => (await import("./execution-watch.js")).runs.strand(x) },
     });
   })().catch((e) => { runtimeOnce = null; throw e; }));
 }

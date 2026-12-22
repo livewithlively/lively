@@ -49,6 +49,10 @@ await new Promise<void>(ok=>server.listen(0,"127.0.0.1",ok)); after(()=>server.c
 const url="http://127.0.0.1:"+(server.address() as AddressInfo).port, ask=(action:string,attempt:string,o={})=>withTenant({id:"00000000-0000-0000-0000-000000000001",slug:"acme"},()=>
   memberFiles({action,rootKey:"shared",subpath:"project/7",cwd:"project/7/app",session:"box-me-1",attempt,owner:"me",user:{userId:"me"},url,headers:{"x-lively-transfer":"ticket"},origins:[],repos:{},...o},"box_me"));
 
+test("세션을 컨테이너로 띄우는 컴퓨터에서도 에이전트의 작업은 브로커가 아니라 이 컴퓨터가 멈추고 잇는다",async()=>{
+  const {nodeSeatHost}=await import("./exec-host.js"); await withTenant({id:"00000000-0000-0000-0000-000000000001",slug:"acme"},async()=>{ assert.ok(contained()); assert.ok(nodeSeatHost.broker("box-me-0a1b2c3d")); assert.equal(nodeSeatHost.broker("job-7-0a1b2c3d"),null); });
+});
+
 test("떠날 때는 그 세션의 컨테이너 안에서 담는다",async()=>{
   withTenant({id:"00000000-0000-0000-0000-000000000001",slug:"acme"},()=>assert.equal(contained(),true));
   mkdirSync(join(shared,"project/7/app"),{recursive:true}); writeFileSync(join(shared,"project/7/app/a.txt"),"내용");

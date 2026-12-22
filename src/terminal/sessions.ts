@@ -1563,7 +1563,7 @@ export async function validateInvites(ids: unknown, ownerUid: string): Promise<s
 }
 
 // #6137 — win-launch.ts 의 파일 읽기 주입(동기 — 세션 생성마다 PATH 폴더 몇 개를 stat 할 뿐이다).
-const winLaunchFs = {
+export const winLaunchFs = {
   isFile: (p: string): boolean => { try { return statSync(p, { throwIfNoEntry: false })?.isFile() ?? false; } catch { return false; } },
   readText: (p: string): string | null => { try { return readFileSync(p, "utf8"); } catch { return null; } },
 };

@@ -46,7 +46,7 @@ export function centralSeat():SeatCall {
     if (r) holds.set(session,setInterval(()=>void hold(session,attempt,true).catch(()=>undefined),HOLD_BEAT_MS).unref());
   }
   const unhold=(session:string)=>{ clearInterval(holds.get(session)); holds.delete(session); };
-  // 작업 폴더를 담고 푼다. 계정이 나뉘지 않은 중앙이면 이 프로세스가, 아니면 그 사람의 계정이 한다(central-files).
+  // 작업 폴더를 담고 푼다. 계정이 나뉘지 않은 중앙이면 이 프로세스가, 아니면 그 사람의 계정이 한다(node/member-files).
   async function files(a:Args):Promise<Args> {
     const osUser=await ensureMemberOsUser((a.user ?? {userId:str(a.owner)}) as LivelyUser);
     if (!osUser) return ownFiles(a);
