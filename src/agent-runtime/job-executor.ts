@@ -9,6 +9,7 @@ import { isEffort, MODEL_RE, type Effort } from "../agent-jobs/runner.js";
 import { enqueueAgentJob, stopAgentJob, type AgentJobDeps } from "../agent-jobs/service.js";
 import type { AgentJobRow } from "../agent-jobs/store.js";
 import { NODE_OFF, NODE_OLD } from "../agent-jobs/launch-node.js";
+import { linkedSource } from "../ai-runs/plan.js";
 import { troubleOf } from "./account-plan.js";
 import { PLAIN_SETUP, type RunAccountRef } from "./contract.js";
 import { SegmentStartError, type SegmentExecutor, type SegmentOutcome, type SegmentStart } from "./executor.js";
@@ -81,8 +82,11 @@ export function jobExecutor(d: JobExecutorDeps): SegmentExecutor {
       const own = s.account.kind === "workspace_key" ? null : s.account.memberId;
       const harness = s.account.provider === "openai" ? "codex" : "claude";
       if (harness === "codex") {
-        if (s.account.kind !== "member" || s.requester.trigger !== "schedule" || s.requester.createdBy !== own || s.policy.agent.sponsor !== own || !s.policy.setup?.builtin || !s.policy.setup.node || s.resumeRef) {
-          throw new SegmentStartError("ChatGPT는 책임자가 자기 컴퓨터에서 새로 시작하는 본인 정기 업무에만 쓸 수 있어요.", false, "executor_off");
+        const team = s.account.kind === "service_seat" && linkedSource(s.account.memberId) === "codex"
+          && (s.requester.trigger === "schedule" || s.requester.trigger === "event" || s.requester.actor.standing === "member");
+        const personal = s.account.kind === "member" && s.requester.trigger === "schedule" && s.requester.createdBy === own && s.policy.agent.sponsor === own && s.policy.setup?.node;
+        if ((!team && !personal) || !s.policy.setup?.builtin || s.resumeRef) {
+          throw new SegmentStartError("ChatGPT는 승격한 팀 구독이나 본인 컴퓨터에서 시작하는 본인 정기 업무에 쓸 수 있어요.", false, "executor_off");
         }
         if (s.policy.setup.model && !s.policy.setup.model.startsWith("gpt-")) throw new SegmentStartError("ChatGPT 계정에 맞는 모델을 고르거나 모델 지정을 해제해 주세요.", false, "start_failed");
       }

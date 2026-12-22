@@ -37,7 +37,7 @@ export async function leasedEnv(memberId: string, lease: (memberId: string) => P
   };
 }
 
-/** 정기 업무 전용. 갱신 자격과 API 키는 내보내지 않는다. 만료 전에 끝낼 수 없는 작업은 시작하지 않는다. */
+/** 코덱스 실행 전용. 갱신 자격과 API 키는 내보내지 않는다. 만료 전에 끝낼 수 없는 작업은 시작하지 않는다. */
 export function codexScheduleEnv(raw: string | undefined, timeoutSec: number, now = Date.now()): Record<string, string> {
   const info = parseCodexAuth(raw);
   const auth = info?.mode === "chatgpt" && raw ? JSON.parse(raw) : null;

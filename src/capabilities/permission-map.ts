@@ -171,7 +171,7 @@ export const CAPABILITY_PERMISSIONS: Readonly<Record<Permission, readonly string
     "org_tokens", "org_token_mint", "org_session_mint", "org_git_credential_get", "org_git_credential_set", "org_git_credential_delete",
     "org_token_revoke", "org_oauth_clients", "org_oauth_client_upsert", "org_oauth_client_disable", "org_credentials", "org_credential_set", "shared_subscriptions", "shared_subscription_login_state",
     "shared_subscription_login_start", "shared_subscription_login_paste", "shared_subscription_login_cancel", "shared_subscription_token", "shared_subscription_order",
-    "shared_subscription_rename", "shared_subscription_remove",
+    "shared_subscription_link", "shared_subscription_rename", "shared_subscription_remove",
     "org_credential_delete", "org_slack_oauth_complete", "org_messenger_install_complete", "org_notion_oauth_complete", "org_github_oauth_complete", "org_linear_oauth_complete",
     "org_outlook_oauth_complete", "org_google_oauth_complete", "app_server_token_mint",
   ],

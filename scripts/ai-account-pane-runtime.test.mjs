@@ -56,6 +56,7 @@ function PAGE_SETUP() {
       if (p === SH + "/login/state") { if (window.srv.stored && !it.some((x) => x.id === u.searchParams.get("id"))) it.push({ id: u.searchParams.get("id"), name: null, state: "ok", until: null }); return J({ step: "browser", url: "https://claude.example.test/authorize", needsPaste: true, stored: window.srv.stored }); }
       if (p === SH + "/login/paste") window.srv.stored = true;
       if (p === SH + "/token") it.push({ id: b.id, name: null, state: "ok", until: null });
+      if (p === SH + "/link") it.push({ id: "linked-" + b.source + "-0000000000000001", source: b.source, mine: true, name: null, state: "ok", until: null });
       if (p === SH + "/order") window.srv.shared.items = b.ids.map((id) => it.find((x) => x.id === id));
       if (p === SH + "/remove") window.srv.shared.items = it.filter((x) => x.id !== b.id);
       if (p === SH + "/rename") it.find((x) => x.id === b.id).name = b.name;
@@ -114,6 +115,19 @@ async function PAGE_MAIN() {
   const two = (o) => (s) => { s.shared = { items: [sub(1, { name: "운영팀 Max" }), sub(2)], agents: [{ key: "liv", name: "리브" }], basic: null, ...o }; };
   const pick = async (n, text) => { sec().querySelectorAll(".v2ac-mb")[n].click(); await sleep(30); const m = $$(".v2ac-mp button").map(txt); if (text) { byText(text, sec()).click(); await sleep(250); } return m; };
   const flowBox = () => { const b = sec().querySelector(".v2ac-sub"); return b && { t: txt(b), inputs: [...b.querySelectorAll("input")].map((x) => x.placeholder) }; };
+  await step("promote", async () => {
+    await scene(null, "work");
+    byText("내 ChatGPT 승격", sec()).click();
+    const before = calls.length, note = flowBox().t;
+    byText("팀 사용 권한을 확인하고 승격", sec()).click(); await sleep(300);
+    const shown = shared().rows[0].n, duplicate = txt(sec()).includes("내 ChatGPT 승격"), menu = await pick(0, "팀용 해제");
+    const undo = flowBox().t;
+    byText("팀용 해제", sec().querySelector(".v2ac-sub")).click(); await sleep(300);
+    const back = txt(sec()).includes("내 ChatGPT 승격");
+    pane().querySelector('[data-f="menu:w:claude"]').click(); byText("팀용으로 승격").click();
+    byText("팀 사용 권한을 확인하고 승격", pane()).click(); await sleep(300);
+    return { before, note, shown, duplicate, menu, undo, back, second: shared().rows[0].n, calls: [...calls], over: over() };
+  });
   await step("shNone", async () => { await scene(null, "work"); return { s: shared(), add: txt(sec().querySelector("li button")), who: txt(sec().querySelector(".v2ac-ft b")), note: txt(sec().querySelector(".v2ac-note")) }; });
   await step("shList", async () => { await scene((s) => { two()(s); s.shared.items[0].state = "limit"; s.shared.items[0].until = new Date(2026, 11, 24, 9).toISOString(); s.shared.items.push(sub(3, { state: "expired" })); }, "work"); const m = [await pick(0), await pick(1), await pick(2)]; document.dispatchEvent(new MouseEvent("mousedown", { bubbles: true })); return { s: shared(), subs: [...sec().querySelectorAll(".v2ac-ml")].map(txt), m, who: txt(sec().querySelector(".v2ac-ft b")), over: over(), small: small(), blue: blue() }; });
   await step("shMove", async () => { await scene(two(), "work"); const before = shared().rows.map((x) => [x.n, x.st]); calls.length = 0; await pick(1, "순서 올리기"); return { before, calls: [...calls], after: shared().rows.map((x) => [x.n, x.st]) }; });
@@ -168,7 +182,7 @@ for (const size of ["390,844", "768,1000", "1440,900"]) {
     eq(r.admin.rows, [{ h: "팀 워크스페이스 관리", rows: [row("원준님의 Claude", "사용 중")] }, { h: "자동 실행 업무", rows: [row("Claude", "사용 중", "관리"), row("ChatGPT", null, "관리")] }]);
     eq(r.admin.sw, "한도 초과 시 ChatGPT 사용"); eq(r.admin.dim, 0);
   });
-  T("P6 기본으로 쓰기 — 기본이 앞줄로 오고 스위치가 다른 AI 를 말한다", () => { eq(r.def.m, ["기본으로 쓰기", "계정 바꾸기", "연결 끊기"]); eq(r.def.calls, ['/me/headless/prefs {"default":"codex"}']); eq(r.def.rows.map((x) => x.n), ["ChatGPT", "Claude"]); eq(r.def.sw, "한도 초과 시 Claude 사용"); });
+  T("P6 기본으로 쓰기 — 기본이 앞줄로 오고 스위치가 다른 AI 를 말한다", () => { eq(r.def.m, ["기본으로 쓰기", "팀용으로 승격", "계정 바꾸기", "연결 끊기"]); eq(r.def.calls, ['/me/headless/prefs {"default":"codex"}']); eq(r.def.rows.map((x) => x.n), ["ChatGPT", "Claude"]); eq(r.def.sw, "한도 초과 시 Claude 사용"); });
   T("P7 스위치", () => { eq(r.fall.calls, ['/me/headless/prefs {"fallback":false}']); eq(r.fall.on, "false"); eq(r.fall.focus, "fall"); });
   T("P8 연결 끊기 — 팀 작업도 멈추면 말하고, 하나뿐이면 스위치가 없다", () => { assert.match(r.cut.ask, /팀 워크스페이스 관리도 멈춥니다/); eq(r.cut.calls, ['/me/credential/delete {"kind":"claude_oauth","scope_key":""}']); eq(r.cut.sw, 0); });
   T("P9 한도 초과 — 풀리는 때와 [계정 바꾸기]", () => { eq(r.limit.rows[1].rows, [row("Claude", "한도 초과 · 12월 24일 오전 9시에 풀림", "계정 바꾸기", "관리"), row("ChatGPT", "사용 중", "관리")]); eq(r.limit.rows[0].rows[0].st, "한도 초과"); });
@@ -184,6 +198,12 @@ for (const size of ["390,844", "768,1000", "1440,900"]) {
   T("P16 Escape 는 메뉴만 닫는다", () => eq(r.keys, { openN: 1, after: 0, modal: true, focus: "menu:w:claude" }));
   T("P17 한쪽을 못 읽어도 다른 쪽은 보인다", () => { assert.match(r.down.a, /불러오지 못했습니다/); eq(r.down.work, 2); });
   T("P18 풀리는 때 글", () => eq(r.time, ["한도 초과", "한도 초과", "한도 초과 · 오늘 오전 12시에 풀림", "한도 초과 · 12월 25일 오후 12시 30분에 풀림"]));
+  T("팀용 승격은 본인 확인 뒤에만 처리하고 해제해도 로그인은 유지한다", () => {
+    const p = r.promote;
+    eq(p.before, 0); assert.match(p.note, /팀원 요청/); eq(p.shown, "내 ChatGPT"); eq(p.duplicate, false);
+    eq(p.menu, ["이름 바꾸기", "팀용 해제"]); assert.match(p.undo, /개인 연결은 유지/); eq(p.back, true); eq(p.second, "내 Claude");
+    eq(p.calls, ['/ai/shared-subscriptions/link {"source":"codex","confirm":true}', '/ai/shared-subscriptions/remove {"id":"linked-codex-0000000000000001"}', '/ai/shared-subscriptions/link {"source":"claude","confirm":true}']);
+  });
   const ID = /shared-claude-[0-9a-f]{8}/;
   T("S1 공용 구독 — 없으면 [구독 연결] 하나 · 유의사항은 늘 작게 보인다", () => { eq(r.shNone.s.rows, [row("연결된 구독 없음", null)]); eq(r.shNone.add, "구독 연결"); eq(r.shNone.who, "연결된 구독 없음"); assert.match(r.shNone.note, /Pro · Max · Ultra .*허용하지 않습니다.*Team · Enterprise/); });
   T("S2 차례 · 상태 · 이름 없는 것은 번호로 — 쓰는 것은 앞에서부터 막히지 않은 첫째", () => {

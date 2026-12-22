@@ -7616,6 +7616,16 @@
   "input_hash": "b086afcfefe8abe9"
  },
  {
+  "name": "shared_subscription_link",
+  "scope": "admin",
+  "mcp": false,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/ai/shared-subscriptions/link"
+  ],
+  "input_hash": "ca64e5fc249e0c0e"
+ },
+ {
   "name": "shared_subscription_login_start",
   "scope": "admin",
   "mcp": false,
