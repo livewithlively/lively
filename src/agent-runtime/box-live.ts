@@ -42,8 +42,9 @@ export async function resting(place:Location):Promise<boolean> {
   const g=guestOf((await getNode(place.id))?.guest);
   return g?.state==="idle" && guestWakeable(g);
 }
+/** 켜고, 무엇을 할 수 있는지 알려 올 때까지 기다린다. 막 붙은 노드는 아직 아무 연산도 받지 못한다. */
 export async function wake(place:Location):Promise<boolean> {
-  if (place.kind==="central" || nodeOnline(place.id)) return true;
+  if (place.kind==="central" || nodeReady(place.id)) return true;
   const n=await getNode(place.id);
   return !!n && !!guestOf(n.guest) && await wakeGuest(n);
 }
