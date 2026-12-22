@@ -79,7 +79,7 @@ export const SOURCE_CATEGORIES_SQL = `COALESCE((
       WHERE ks.source_id = s.id), '[]'::jsonb)`;
 
 // #4824 — 잠긴 자료의 «볼 수 있는 사람» 열쇠(같은 대상이면 같은 값 · 열린 자료는 NULL). 증류 배치를 같은 대상끼리 묶는 데 쓴다
-//  (org/distill/distiller.ts oneAudienceGroup). 's' 별칭 기준.
+//  (apps/builtin/distill/server/distill/distiller.ts oneAudienceGroup). 's' 별칭 기준.
 export const AUD_KEY_SQL = `CASE WHEN s.visibility = 'members' THEN COALESCE((SELECT string_agg(sm.subject_kind || ':' || sm.member_id, ','
     ORDER BY sm.subject_kind, sm.member_id) FROM source_member sm WHERE sm.source_id = s.id), '') END`;
 

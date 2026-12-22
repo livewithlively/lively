@@ -59,7 +59,7 @@
 | `web/lib/` | 프레임워크 없는 **공용층**(dom·net·format·markdown·state·overlay·avatar …). **페이지를 절대 import 하지 않는다**(기계 검증) |
 | `web/v2/` | 새 앱 셸(#1719) — 좌측 레일·사이드바·앱 인스턴스·도킹 칸. 뿌리는 `web/v2/main.ts` |
 | `web/dash/`·`web/projects/`·`web/taskmodal/`·`web/editor/`·`web/terminal/` | 대형 화면을 축을 따라 가른 조각(홈 셸+위젯 / 보드·상세 부품 / 태스크 모달 섹션 / 블록 에디터 / 터미널 부품). 같은 이름의 `web/<x>.ts`(대시보드는 `web/dashboard-home.ts`, 에디터는 `web/block-editor.ts`)가 그 배럴이다 |
-| `web/app-ui.ts`·`web/app-kit.ts` | 앱 폴더의 화면(`apps/builtin/<앱>/ui/main.ts`)을 불러오는 하나뿐인 파일과, 앱이 `@lively/ui` 로 쓰는 부품 묶음(#6759) |
+| `web/app-ui.ts`·`web/app-kit.ts`·`web/app-shell.ts` | 앱 폴더의 화면(`apps/builtin/<앱>/ui/main.ts`)을 불러오고 셸의 물음(`askAppUi`)을 앱에 건네는 하나뿐인 파일, 앱이 `@lively/ui` 로 쓰는 부품 묶음, 기본 앱만 `@lively/shell` 로 쓰는 셸 기능(#6759) |
 | `web/standalone/` | 별도 tsconfig — 클래식 `<script>` 단독 페이지용. **SPA 번들(`public/app`)에 섞이면 안 된다** |
 
 `public/app/`·`dist/`(+ 단독 페이지 번들 `public/terminal.js` 등)는 **빌드 산출물**이다 — 웹 산출물도 `dist/` 처럼 git 밖이고(#2054) `npm run build` 가 만든다. 손으로 고치지 마라.

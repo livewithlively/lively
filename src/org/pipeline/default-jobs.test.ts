@@ -69,8 +69,8 @@ const run = async (): Promise<void> => {
     return { id: m[1], action: m[2], interval: Number(m[3]) };
   };
   const screens: Record<string, { id: string; action: string; interval: number }> = {
-    "distill-sources-headless": spec(read("web/distillers.ts")),
-    "classify-knowledge-headless": spec(read("web/distill-fill.ts")),   // #4194 — 옛 분류기 화면(web/context-classify.ts)이 증류기 탭의 카테고리 붙이기 절로
+    "distill-sources-headless": spec(read("apps/builtin/distill/ui/distillers.ts")),
+    "classify-knowledge-headless": spec(read("apps/builtin/distill/ui/distill-fill.ts")),   // #4194 — 옛 분류기 화면(web/context-classify.ts)이 증류기 탭의 카테고리 붙이기 절로
   };
   for (const j of DEFAULT_CONTEXT_JOBS) {
     const s = screens[j.id];

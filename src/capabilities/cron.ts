@@ -6,7 +6,8 @@ import { HttpError } from "./rest-util.js";
 import type { Capability } from "./types.js";
 import { listCronJobs, getCronJobState, insertCronJob, updateCronJob, deleteCronJob } from "../org/cron-store.js";
 import { runCronById, CRON_ACTIONS, CRON_ACTION_KEYS } from "../scheduler/index.js";
-import { planDistillRun, DISTILL_ACTIONS } from "../scheduler/actions/distill.js";
+import { DISTILL_ACTIONS } from "../scheduler/registry.js";
+import { askApp } from "../apps/builtin-servers.js";
 import { isValidCron, nextCronTime, parseCron } from "../scheduler/cron-expr.js";
 import { orgTimezone } from "../org/timezone.js"; // #778 cron_expr 해석 기준 시간대(폼 힌트용)
 import { isAdmin } from "./principal.js";
@@ -282,7 +283,7 @@ const cronRunNow: Capability = {
 //  (#5235) ⚠ 미리보기를 cron_run_now 의 인자로 얹지 **않는다**. 옛 코어는 모르는 인자를 떨구고 그 요청을 실제 실행으로 처리한다 —
 //   배포·롤백 중 새 화면이 옛 게이트웨이를 만나면 «무엇이 나가는지 보려던» 호출이 곧 배치 접수가 되고, 확인창 없이 기본 기준 배치가 나간다.
 //   안전장치가 그 사고를 일으키는 셈이다. 이름이 다르면 옛 코어는 없는 도구·404 로 멈추고 화면은 실행하지 않는다.
-//   다른 동작은 다른 이름으로(delivery/classifiers.ts 머리말 · #4194).
+//   다른 동작은 다른 이름으로(apps/builtin/distill/server/tools/classifiers.ts 머리말 · #4194).
 const cronRunPlan: Capability = {
   name: "cron_run_plan",
   title: "증류 잡 실행 계획",
@@ -301,7 +302,10 @@ const cronRunPlan: Capability = {
   handler: async (input: any) => {
     const id = parseCronId(input.id);
     const job = await distillJob(id);
-    return { id, action: job.action, plan: await planDistillRun(job.action, { ...(job.params ?? {}), ...(input.lanes_only === true ? { lanes_only: true } : {}) }, job.created_by) };
+    const params = { ...(job.params ?? {}), ...(input.lanes_only === true ? { lanes_only: true } : {}) };
+    const plan = await askApp("distill.runPlan", { action: job.action, params, createdBy: job.created_by });
+    if (!plan) throw new HttpError(409, "증류 앱이 꺼져 있어 이 잡은 아무것도 내지 않습니다 — 앱 목록에서 증류를 켜면 다시 돕니다");
+    return { id, action: job.action, plan };
   },
 };
 

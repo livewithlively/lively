@@ -750,7 +750,8 @@ export async function aiAccountStatus(user: LivelyUser, osSt?: MemberOsStatus,
     }
     if (isolated || relayed) {
       scope = "isolated"; where = relayed ? `내 세션 홈(${osSt.osUser})의 ${rel}` : `내 격리 계정(${osSt.osUser}) 홈의 ${rel}`;
-      loggedIn = osSt.loggedInHarnesses.includes(h.key);   // memberOsStatus 가 같은 표(HARNESS_CRED)로 이미 drop-priv/중계 확인했다
+      // memberOsStatus 가 같은 표(HARNESS_CRED)로 이미 drop-priv/중계 확인했다. 그 확인이 실패했으면(null) 여기서도 모르는 것이다.
+      loggedIn = osSt.loggedIn === null ? null : osSt.loggedInHarnesses.includes(h.key);
     } else if (h.key === "claude" && darwin) {
       // 맥 = 키체인(OS 유저 단위) → 멤버별로 갈릴 수 없다. 공용으로 **정직하게** 표시한다.
       scope = "shared"; where = "이 서버 macOS 키체인(Claude Code-credentials)";

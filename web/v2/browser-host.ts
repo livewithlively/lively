@@ -21,8 +21,7 @@ import {
   DIALOG_ON_LOAD_NOTE, DIALOG_STUCK_HINT, DIALOG_UNSUPPORTED_MSG, DialogBlockedError, NO_DIALOG_MSG, NO_TAB_MSG, PAUSED_MSG, captureFrame, describeDialog,
   activeAtField, dialogAnswer, dialogHeadText, dialogOpenedNote, editKeyCommand, editResultNote, humanTouchAt, isBlankUrl, loadAndWait, loadThroughDialogs, missingTabMsg, scrollPlan, HANDOFF_WAKE_FAIL, HANDOFF_WAKE_MS, type HandoffAnswer, handoffByHuman, handoffReplay, handoffShouldWake, handoffWakeText } from './browser-host-kit.js';
 import { type FocusEl, createFocusGuard, createScrollKeeper } from './browser-focus-guard.js';
-import { localVault, registerLocalMeta, vaultBridge } from './vault-api.js';   // #5918 — AI 가 로그인 저장을 부탁할 때(save_login)
-import { connectThisComputer } from './vault-sync.js';   // #6211 — 사람이 저장 창에서 [저장]한 뒤 이 컴퓨터를 [연결된 컴퓨터]에
+import { askAppUi, type UiFunctions } from '../app-ui.js';   // #5918 — 이 컴퓨터의 열쇠 · AI 가 부탁한 로그인 저장(save_login)은 암호 관리 앱이 답한다
 import { type ComputerMark, COMPUTER_STORE_KEY, computerIdFrom, computerQuery, computerReport, mergeComputer, newComputerId } from './browser-computer.js';   // #6211
 import { featureOn } from '../lib/state.js';
 import { sessionRoute, takeUnheardHandoff } from '../lib/helper-sessions.js';   // #5999 — 도우미 세션의 알림은 가져오기(#/connect)로
@@ -83,7 +82,7 @@ async function learnComputer(): Promise<void> {
     let node: unknown;
     try { node = (await d?.computer?.state?.())?.node?.id; } catch { /* 구 앱 · 설정 다리 없음 */ }
     let vault: { ok?: unknown; key_id?: unknown; label?: unknown } | null = null;
-    if (featureOn('vault')) { try { vault = (await vaultBridge()?.identity()) ?? null; } catch { /* 키체인을 못 씀 — 이름 없이 */ } }
+    if (featureOn('vault')) { try { vault = await askAppUi('vaultComputer'); } catch { /* 키체인을 못 씀 — 이름 없이 */ } }
     if (mergeComputer(computer, { node, vault })) scheduleState();
   } finally { learning = false; }
 }
@@ -341,24 +340,23 @@ async function opFillSecret(t: BTab, a: Record<string, any>): Promise<Record<str
 /**
  * AI 의 «이 로그인 저장할까요?»(vault_save_ask) — 데스크톱 앱이 직접 저장 창을 띄운다. 사람이 값을 그 창에 넣는다 — 이 화면 · 서버 · AI 는 값을 보지 않는다.
  *  사이트는 탭의 실제 주소(메인이 그 탭에서 읽는다 — AI 가 고르지 않는다). 돌아오는 것은 앱이 서명한 메타(값 없음)와 «어디에 저장됐나».
- *  메타는 여기서도 바로 올린다(서버 도구도 같은 것을 올린다 — 같은 서명이라 한 번만 생긴다). AI 쪽이 시간 초과로 끊겨도 목록에 남게.
+ *  여기서는 탭과 되묻기만 맡는다. 창을 띄우고 그 뒤 컴퓨터를 연결하고 목록에 올리는 것은 암호 관리 앱이다(saveLogin).
  */
 //  사람이 [저장 안 함]을 고른 뒤 같은 세션 · 같은 사이트로 다시 묻지 않는다(10분) — AI 가 같은 창을 되풀이해 띄워 앱을 막지 못하게(격리 리뷰 2026-12-06 2번).
 const SAVE_DECLINE_HOLD_MS = 10 * 60_000;
 const saveDeclinedAt = new Map<string, number>();
 async function opSaveLogin(S: string, a: Record<string, any>): Promise<Record<string, unknown>> {
   if (S === SESSIONLESS) throw new Error('vault_save_ask 는 세션 안에서만 부를 수 있습니다.');
-  const v = localVault();
-  if (!v?.save) {
+  let me: Awaited<ReturnType<UiFunctions['vaultComputer']>>;
+  try { me = await askAppUi('vaultComputer'); }
+  catch (e) { return { outcome: 'failed', reason: '암호 관리 화면을 불러오지 못했습니다 — ' + ((e as Error)?.message || String(e)) }; }
+  if (!me?.saves) {
     return { outcome: 'refused', reason: '이 데스크톱 앱은 «이 컴퓨터에 로그인 저장» 이 들어가기 전 판입니다 — 사람에게 앱을 새 버전으로 다시 시작해 달라고 하거나, browser_handoff 로 직접 로그인을 부탁하세요.' };
   }
   //  이 컴퓨터가 [암호 관리]에 연결돼 있어야 서버가 저장 결과(서명 메타)를 받는다(격리 리뷰 2026-12-06 1번).
-  //   (#6211) 연결 전이어도 저장 창은 띄운다 — 그리고 사람이 창에서 [저장]을 누른 **뒤에만** 이 컴퓨터를 연결한다(아래).
-  //   연결은 동의가 있어야 한다: AI 의 부탁만으로는 연결하지 않는다(격리 리뷰 2026-12-14 막음 1번 — 부탁이 오자마자 연결하면
-  //   사람이 아무것도 누르지 않았는데 이 컴퓨터가 [연결된 컴퓨터]에 오른다). 사람이 이 컴퓨터에 로그인을 저장했다는 것이 그 동의다.
+  //   (#6211) 연결 전이어도 저장 창은 띄운다 — 사람이 [저장]한 뒤에 앱이 연결한다.
   const keys: string[] = Array.isArray(a.keys) ? a.keys.map(String) : [];
-  const me = await v.identity().catch(() => null);
-  if (!me?.ok || !me.key_id) return { outcome: 'failed', reason: '이 컴퓨터의 암호 관리 열쇠를 열지 못했습니다 — ' + (me?.error || '키체인을 확인하세요') };
+  if (!me.ok || !me.key_id) return { outcome: 'failed', reason: '이 컴퓨터의 암호 관리 열쇠를 열지 못했습니다 — ' + (me.error || '키체인을 확인하세요') };
   const connected = keys.includes(me.key_id);
   const t = pickTab(S, a.tab, false);
   let site = '';
@@ -375,24 +373,10 @@ async function opSaveLogin(S: string, a: Record<string, any>): Promise<Record<st
   if (!id) return { outcome: 'failed', reason: '탭이 아직 준비되지 않았습니다 — 잠시 뒤 다시 하세요.' };
   const message = String(a.message || '').slice(0, 400);
   notifyHuman(S, message || 'AI 가 이 사이트의 로그인을 저장할지 묻습니다');
-  let r: Awaited<ReturnType<NonNullable<typeof v.save>>>;
-  try { r = await v.save({ id, member: String(a.member || ''), title: String(a.title || '').slice(0, 120), message }); }
-  catch (e) { return { outcome: 'failed', reason: (e as Error)?.message || String(e) }; }
-  if (r?.outcome === 'declined') saveDeclinedAt.set(hold, Date.now());
-  if (r?.outcome !== 'saved' || !r.meta || !r.sig) return { outcome: r?.outcome || 'failed', reason: r?.reason || null };
-  //  사람이 [저장]했다 — 이제(이때만) 연결 전 컴퓨터를 연결한다. 못 하면 값은 이 컴퓨터에 남았고 목록에는 못 올랐다고 그대로 알린다.
-  if (!connected) {
-    try { await connectThisComputer(String(a.member || '')); }
-    catch (e) {
-      const why = (e as Error)?.message || String(e);
-      toast(`이 컴퓨터에 저장했지만 [암호 관리] 목록에는 올리지 못했습니다 — ${why}`, true);
-      return { outcome: 'failed', reason: `사람이 이 컴퓨터에 저장했지만, 이 컴퓨터를 [암호 관리]에 연결하지 못해 목록에 올리지 못했습니다 — ${why} 사람에게 [암호 관리] ▸ [연결된 컴퓨터]에서 이 컴퓨터를 연결해 달라고 하세요(연결하면 저장해 둔 로그인이 목록에 오릅니다). 그 전에는 browser_handoff.` };
-    }
-  }
-  try { await registerLocalMeta(r.meta, r.sig); } catch { /* 서버 도구가 다시 올린다 · 암호 관리 화면을 열면 다시 올린다 */ }
-  toast(r.where ? `저장했습니다 — ${r.where}` : '로그인을 저장했습니다');
-  //  값은 없다 — 메타 · 서명 · 그 컴퓨터 이름만 서버 도구로 돌려보낸다(도구가 서명을 다시 확인한다).
-  return { outcome: 'saved', meta: r.meta, sig: r.sig, label: r.label || null, tab: tabNoOfKey(t.key) };
+  const r = await askAppUi('saveLogin', { id, member: String(a.member || ''), title: String(a.title || '').slice(0, 120), message, connected })
+    .catch((e) => ({ outcome: 'failed', reason: (e as Error)?.message || String(e) }));
+  if (r.outcome === 'declined') saveDeclinedAt.set(hold, Date.now());
+  return r.outcome === 'saved' ? { ...r, tab: tabNoOfKey(t.key) } : { ...r };
 }
 
 /** 이 세션의 탭을 고른다 — tab 을 주면 그 번호, 아니면 AI 가 지금 쓰는 탭 → 사람에게 보이는 탭 → 아무 탭 → 저장된 주소(dormant). */
