@@ -1,9 +1,11 @@
 // 웹 칸 키 입력 하네스 (#6721) — «사람이 웹 칸의 글 칸을 누르고 치면 글이 그 칸에 들어가는가» 를 순서별로 잰다.
 //  셸 창 + <webview> + 실제 초점 지킴이(소스) + 실제 keeper + 실제 게스트 preload. 맥은 탐침(probe.mm)으로 진짜 NSEvent 를 창에 보낸다.
 //  --cells "이름=단계,단계;이름=…" 한 칸마다 새 창. 단계:
-//   hs 셸 입력칸 누름 · ga|gb 게스트 칸 누름 · k<글자> 사람 키 · Aa|Ab AI 누름(지킴 안) · E1 초점 흉내 켬 · Fa|Fb 페이지가 스스로 초점 ·
+//   hs 셸 입력칸 누름 · hb 셸의 빈 곳(글자 · 단추 아닌 곳) 누름 · ga|gb 게스트 칸 누름 · k<글자> 사람 키 · Aa|Ab AI 누름(지킴 안) · E1 초점 흉내 켬 · Fa|Fb 페이지가 스스로 초점 ·
 //   Md|Mw|Mc docked|warm|cold · Vh|Vs|Vr 보임 판정 강제 hidden|shown|실제 · N 다른 출처로 이동 · LN 사람이 링크로 다른 출처 이동 ·
-//   RL 셸 다시 싣기 · RV 웹 칸 다시 세우기 · Hw|Sw 창 숨김|보임 · Bw|Fw 창 초점 잃음|얻음 · w<ms>
+//   RL 셸 다시 싣기 · RV 웹 칸 다시 세우기 · Hw|Sw 창 숨김|보임 · Bw|Fw 창 초점 잃음|얻음 ·
+//   If 셸 안에 iframe(터미널 · 파일 보기 자리) 세움 · hi 사람이 그 안 글 칸 누름 · Ix 그 iframe 없앰 ·
+//   Ih|Iv 그 iframe 가림(display:none)|보임 · Ir 그 iframe 새로고침 · Im 그 iframe 을 다른 부모로 옮김 · Is 다른 프로세스 iframe(sandbox) 세움 · w<ms>
 import { app, BrowserWindow } from 'electron';
 import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import { createRequire, stripTypeScriptTypes } from 'node:module'; import { fileURLToPath, pathToFileURL } from 'node:url';
 const HERE = path.dirname(fileURLToPath(import.meta.url)); const REPO = path.resolve(HERE, '..', '..', '..');
@@ -13,7 +15,7 @@ const STEP = Number(arg('step', '200')); const VERBOSE = arg('verbose', '') === 
 const probe = arg('probe', '') ? createRequire(import.meta.url)(arg('probe', '')) : null;
 const { createFocusKeeper, WEBVIEW_FORCED_PREFS, OCCLUDED_WINDOW_SWITCH } = await import(pathToFileURL(path.join(REPO, 'desktop/main/browser-surface.mjs')).href);
 app.commandLine.appendSwitch(OCCLUDED_WINDOW_SWITCH); app.commandLine.appendSwitch('use-mock-keychain');
-//  지킴이는 소스에서 바로 읽는다(형만 벗긴다) — 웹 빌드 없이 돈다. --guard 로 다른 판을 줄 수 있다(고치기 전후 견주기).
+//  지킴이는 소스에서 바로 읽는다(형만 벗긴다) — 웹 빌드 없이 돈다. --guard 로 다른 판을 줄 수 있고, --ff=0 이면 액자 되맞춤(web/v2/frame-focus.ts)을 끈다(고치기 전후 견주기).
 const guardSrc = arg('guard', path.join(REPO, 'web/v2/browser-focus-guard.ts')); const guardText = fs.readFileSync(guardSrc, 'utf8');
 const guardJs = guardSrc.endsWith('.ts') ? stripTypeScriptTypes(guardText) : guardText;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -21,7 +23,8 @@ setTimeout(() => { console.log('시간 초과'); app.exit(2); }, Number(arg('lim
 app.on('window-all-closed', () => { /* 다음 칸의 새 창까지 산다 */ });
 const srv = http.createServer((q, r) => {
   const u = q.url.split('?')[0]; const h = (b, t = 'text/html') => { r.writeHead(200, { 'content-type': t + '; charset=utf-8' }); r.end(b); };
-  if (u === '/guard.js') h(guardJs, 'text/javascript'); else if (u === '/shell.html') h(fs.readFileSync(path.join(HERE, 'shell.html')));
+  if (u === '/browser-focus-guard.js') h(guardJs, 'text/javascript'); else if (u === '/frame-focus.js') h(stripTypeScriptTypes(fs.readFileSync(path.join(REPO, 'web/v2/frame-focus.ts'), 'utf8')), 'text/javascript'); else if (u === '/shell.html') h(fs.readFileSync(path.join(HERE, 'shell.html')));
+  else if (u === '/frame.html') h('<!doctype html><body style="margin:0"><textarea id="fi" style="width:290px;height:50px"></textarea>');
   else if (u === '/guest.html') h(fs.readFileSync(path.join(HERE, 'guest.html'))); else { r.writeHead(404); r.end(); }
 });
 await new Promise((r) => srv.listen(0, '127.0.0.1', r)); const port = srv.address().port;
@@ -34,7 +37,7 @@ async function runCell({ name, seq }) {
   win.webContents.on('will-attach-webview', (_e, p) => { delete p.preload; delete p.preloadURL; Object.assign(p, WEBVIEW_FORCED_PREFS); p.preload = path.join(REPO, 'desktop/preload/surface-login.cjs'); p.partition = 'key-probe'; });
   win.webContents.on('did-attach-webview', (_e, wc) => { guest = wc; });
   const ready = async () => { for (let i = 0; i < 80; i++) { try { if (guest && !guest.isDestroyed() && !guest.isLoading() && guest.getURL().includes('guest.html')) break; } catch { /* 아직 */ } await sleep(100); } await sleep(300); };
-  await win.loadURL(`http://127.0.0.1:${port}/shell.html?m=docked&g=${encodeURIComponent(`http://localhost:${port}/guest.html`)}`);
+  await win.loadURL(`http://127.0.0.1:${port}/shell.html?m=docked&ff=${arg('ff', '1')}&g=${encodeURIComponent(`http://localhost:${port}/guest.html`)}`);
   win.show(); win.focus(); await ready();
   const sh = (c) => win.webContents.executeJavaScript(c, true); const d = win.webContents.debugger; d.attach('1.3'); const keeper = createFocusKeeper();
   const click = async (x, y) => { if (probe) probe.first(); for (const [type, b] of [['mouseMoved', 'none'], ['mousePressed', 'left'], ['mouseReleased', 'left']]) await d.sendCommand('Input.dispatchMouseEvent', { type, x, y, button: b, clickCount: b === 'left' ? 1 : 0 }); };
@@ -47,10 +50,12 @@ async function runCell({ name, seq }) {
     const s = await sh('__s()'); let g; try { g = await guest.executeJavaScript('__g()', true); } catch (e) { g = { active: 'ERR', a: '', b: '', log: [String(e)] }; }
     const n = probe ? JSON.parse(probe.state()) : null; return { st, s, g, n };
   };
-  const line = (r) => `    ${r.st.padEnd(4)} 셸=${r.s.active}/${r.s.hasFocus}/${r.s.vis} 사람칸=${JSON.stringify(r.s.human)} [${r.s.log}] | 게스트=${r.g.active}/${r.g.hasFocus} a=${JSON.stringify(r.g.a)} b=${JSON.stringify(r.g.b)} [${r.g.log}]${r.n ? ` | 첫응답자=${r.n.first.replace('RenderWidgetHostViewCocoa', 'web')} 종류=${r.n.tit} 입력기=${r.n.ctx} key=${r.n.key} 앱활성=${r.n.active} 가림없음=${r.n.occVisible} ${r.n.src.split('.').pop()}` : ''}`;
+  const line = (r) => `    ${r.st.padEnd(4)} 셸=${r.s.active}/${r.s.hasFocus}/${r.s.vis} 사람칸=${JSON.stringify(r.s.human)} 액자=${JSON.stringify(r.s.frame)}·${r.s.fh} [${r.s.log}] | 게스트=${r.g.active}/${r.g.hasFocus} a=${JSON.stringify(r.g.a)} b=${JSON.stringify(r.g.b)} [${r.g.log}]${r.n ? ` | 첫응답자=${r.n.first.replace('RenderWidgetHostViewCocoa', 'web')} 종류=${r.n.tit} 입력기=${r.n.ctx} key=${r.n.key} 앱활성=${r.n.active} 가림없음=${r.n.occVisible} ${r.n.src.split('.').pop()}` : ''}`;
   const rows = [await snap('처음')]; const bad = []; let at = null;
   for (const st of seq) {
-    if (st === 'hs') { at = 'shell'; await click(100, 40); } else if (/^g[ab]$/.test(st)) { at = st[1]; await click(G[st[1]][0], 100 + G[st[1]][1]); }
+    if (st === 'If') { await sh('__frame(1)'); await sleep(300); } else if (st === 'Ix') await sh('__frame(0)'); else if (st === 'Ih') await sh(`document.getElementById('fr').style.display='none'`); else if (st === 'Iv') await sh(`document.getElementById('fr').style.display=''`); else if (st === 'Ir') { await sh(`document.getElementById('fr').contentWindow.location.reload()`); await sleep(300); } else if (st === 'Im') { await sh(`(()=>{const f=document.getElementById('fr');const d=document.createElement('div');document.body.append(d);d.append(f);})()`); await sleep(300); } else if (st === 'Is') { await sh(`__frame(1,true)`); await sleep(400); } else if (st === 'hi') { at = 'frame'; await click(500, 40); }
+    else if (st === 'hb') { at = null; await click(850, 60); }
+    else if (st === 'hs') { at = 'shell'; await click(100, 40); } else if (/^g[ab]$/.test(st)) { at = st[1]; await click(G[st[1]][0], 100 + G[st[1]][1]); }
     else if (/^A[ab]$/.test(st)) { await sh(`__aiClick(${G[st[1]][0]},${G[st[1]][1]})`); await sleep(400); }
     else if (/^F[ab]$/.test(st)) await guest.executeJavaScript(`document.getElementById('${st[1]}').focus();0`, false);
     else if (st === 'E1') await keeper(guest); else if (/^M[dwc]$/.test(st)) await sh(`__setMode('${{ d: 'docked', w: 'warm', c: 'cold' }[st[1]]}')`);
@@ -62,7 +67,7 @@ async function runCell({ name, seq }) {
     else if (st === 'Bw') { win.blur(); await sleep(200); } else if (st === 'Fw') { win.focus(); await sleep(200); }
     else if (/^k.$/.test(st)) await key(st[1]); else if (/^w\d+$/.test(st)) await sleep(+st.slice(1)); else throw new Error('모르는 단계 ' + st);
     await sleep(STEP); const r = await snap(st); rows.push(r);
-    if (/^k.$/.test(st) && at) { const prev = rows[rows.length - 2]; const [now, was] = at === 'shell' ? [r.s.human, prev.s.human] : [r.g[at], prev.g[at]]; if (now === was) bad.push(`${st}→${at} 안 들어감(셸 칸 ${JSON.stringify(prev.s.human)}→${JSON.stringify(r.s.human)} · 게스트 키 ${r.g.log.filter((x) => x.startsWith('kd:')).length})`); }
+    if (/^k.$/.test(st) && at) { const prev = rows[rows.length - 2]; const [now, was] = at === 'shell' ? [r.s.human, prev.s.human] : at === 'frame' ? [r.s.frame, prev.s.frame] : [r.g[at], prev.g[at]]; if (now === was) bad.push(`${st}→${at} 안 들어감(셸 칸 ${JSON.stringify(prev.s.human)}→${JSON.stringify(r.s.human)} · 게스트 키 ${r.g.log.filter((x) => x.startsWith('kd:')).length})`); }
   }
   console.log(`${bad.length ? 'BAD' : 'ok '} ${name.padEnd(16)} ${seq.join(',')}${bad.length ? '\n    ' + bad.join('\n    ') : ''}`);
   if (bad.length || VERBOSE) for (const r of rows) console.log(line(r));
