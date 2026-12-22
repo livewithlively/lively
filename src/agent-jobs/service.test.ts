@@ -2208,6 +2208,7 @@ await t("LT2 ★ 도는 작업이 청하면 새 토큰을 준다 — 청하지 �
   const asked: number[] = []; const { w, id, job, d } = await bootedWith({}, { renewToken: async (n) => { asked.push(n); return { token: "SEAT-2", until: 5 }; } });
   assert.deepEqual(await onTick(id, job.secret, { live: true, read: [] }, d), { cancel: false }); assert.deepEqual(await onTick(id, job.secret, { live: true, renew: true }, d), { cancel: false, token: "SEAT-2", token_until: 5 }); assert.deepEqual(asked, [id]);
   for (const renewToken of [async () => null, async () => { throw new Error("막힘"); }]) assert.deepEqual(await onTick(id, job.secret, { live: true, renew: true }, { ...d, renewToken }), { cancel: false });
+  assert.deepEqual(await onTick(id, job.secret, { live: true, renew: true }, { ...d, renewToken: async () => { throw new HttpError(409, "승격이 해제돼 멈췄어요."); } }), { cancel: false, token_gone: true }, "기다려도 오지 않는다고 말하지 않았다");
   await assert.rejects(onTick(id, "틀린 비밀", { live: true, renew: true }, d), httpErr(401)); w.rows.get(id)!.cancel_requested = true; assert.deepEqual(await onTick(id, job.secret, { live: true, renew: true }, d), { cancel: true }); assert.deepEqual(asked, [id]);
 });
 

@@ -33,7 +33,7 @@ import type { Viewer } from "../apps/visibility.js";
 import { narrowAllowlist } from "../apps/app-job-tools.js";
 import type { AiRunPolicy } from "../org/policies/ai-run-policy.js";
 import type { AgentJobRow, NewAgentJob } from "../agent-jobs/store.js";
-import { EFFORT_LEVELS, RUNNER_GATEWAY_URL, isEffort, type Effort } from "../agent-jobs/runner.js";
+import { CARRY_ON, EFFORT_LEVELS, RUNNER_GATEWAY_URL, isEffort, type Effort } from "../agent-jobs/runner.js";
 import { STEPS_MAX, usedTools } from "../agent-jobs/plan.js";
 import { askAgent, cancelAgentRun, syncAgentRun, type AgentHandleDeps } from "./agent-handle.js";
 import { RateWindow } from "../apps/app-chat-send.js";
@@ -891,8 +891,6 @@ export async function syncRun(run: AiRunRow, d: AiRunDeps): Promise<AiRunRow | n
 
 const accountOf = (run: Pick<AiRunRow, "account_kind" | "account_member">): Account => run.account_kind === "subscription" && run.account_member
   ? { kind: "login", provider: "anthropic", id: run.account_member } : { kind: "key", provider: "anthropic", id: WORKSPACE_KEY };
-/** 막힌 계정에서 이어 갈 때의 말 — 앞 대화에 부탁이 이미 있다. */
-const CARRY_ON = "이어서 한다.";
 /**
  * 계정이 막혀 끝난 작업 — 정한 차례의 다음 계정으로 같은 실행을 잇는다(#6745). 차례대로 고른 실행만 옮긴다(앱에 지정해 둔 계정이면 그 계정 하나로 끝난다).
  *  도구를 하나도 쓰지 않았으면 처음부터 다시 하고, 썼으면 게이트웨이가 보관한 대화를 이을 수 있을 때만 잇는다 — 처음부터 다시 하면 보낸 글 · 고친 것을 되풀이한다.

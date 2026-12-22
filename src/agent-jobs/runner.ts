@@ -150,6 +150,10 @@ export interface RunnerJob {
 export const TOKEN_UNTIL_ENV = "LVLY_JOB_TOKEN_UNTIL";
 /** 이만큼 남으면 새 토큰을 청한다. Claude Code 는 5분쯤 아래로 남아야 갱신하므로(ai-accounts/logins.CLAUDE_NEED_MS 와 같은 값) 그보다 일찍 청해도 새 토큰이 없다. */
 export const RENEW_BEFORE_MS = 4 * 60_000;
+/** 토큰이 끊겨 턴이 실패했을 때 새 토큰을 기다리는 시간 — 중앙이 갱신하는 데 20초쯤 걸린다. 넘으면 인증 실패로 끝내 다음 계정으로 잇는다. */
+export const REVIVE_MS = 45_000;
+/** 끊긴 대화를 이어 갈 때의 말 — 앞 대화에 부탁이 이미 있다. */
+export const CARRY_ON = "이어서 한다.";
 
 /**
  * ② 본체 — `new Function("job","require", RUNNER_SOURCE)(job, require)` 로 돈다(ES2020 · 노드 내장만).
@@ -405,7 +409,7 @@ const onLine = (line) => {
   if (ev && ev.type === "stream_event") { if (!ev.parent_tool_use_id) onPartial(ev.event); return; }
   if (ev && ev.type === "system" && ev.subtype === "init") { if (typeof ev.session_id === "string") conv = ev.session_id; if (typeof ev.model === "string") model = ev.model; }
   // 모델이 토큰을 거절했다 — 하네스가 다시 해 보는 몇 초 안에 새 토큰을 넣는다. 도는 박동을 기다리지 않는다.
-  if (LIVE && seatToken && ev && ev.type === "system" && ev.error_status === 401 && !refused) { refused = true; beat(1); }
+  if (LIVE && seatToken && ev && ev.type === "system" && ev.error_status === 401) { deniedAt = Date.now(); if (!refused) { refused = true; beat(1); } }
   if (ev && ev.type === "result") { last = ev; if (typeof ev.session_id === "string") conv = ev.session_id; if (LIVE) onTurnEnd(ev); }
   if (LIVE && ev && ev.type === "user" && ev.isReplay === true && said.has(ev.uuid)) {
     readIds.push(said.get(ev.uuid)); said.delete(ev.uuid);
@@ -460,29 +464,49 @@ const say = (text, id) => {
   child.stdin.write(JSON.stringify({ type: "user", uuid: u, message: { role: "user", content: String(text) } }) + "\n");
 };
 const endInput = () => { if (!closing) { closing = true; try { child.stdin.end(); } catch (e) {} } };
-// #6745 빌린 접근 토큰은 몇 시간짜리다 — 끝나기 조금 전이나 모델이 거절한 순간(401)에 게이트웨이에 새 토큰을 청해 하네스의 입력으로 바꿔 넣는다. 하네스는 다음 요청부터 새 토큰을 쓴다.
-//  실측(2026-12-22, claude 2.1.353): 도구가 도는 사이에 바꿔도 이어지고, 첫 401 뒤 1초쯤에 바꿔도 이어진다(하네스가 두 번 다시 해 본다). 토큰은 셸의 env · 파일에 남지 않는다.
-let refused = false, askedAt = 0;
+// #6745 빌린 접근 토큰은 몇 시간짜리다. 중앙이 새로 받으면 앞 토큰은 시간이 남아 있어도 그 자리에서 끊긴다(실측 2026-12-23, 실제 계정 — 남은 시간 4분에서 «OAuth token revoked»).
+//  같은 계정으로 도는 다른 실행이나 그 사람의 세션이 갱신해도 끊기므로, 도는 실행은 언제든 거절당할 수 있다.
+//  · 끝나기 조금 전과 거절당한 순간(401)에 새 토큰을 청해 하네스의 입력으로 바꿔 넣는다. 하네스는 다음 요청부터 그것을 쓴다. 토큰은 셸의 env · 파일에 남지 않는다.
+//  · 하네스는 거절당하면 2초쯤 다시 해 본다(claude 2.1.353). 그 안에 오면 그대로 이어지고, 늦어 턴이 실패했으면 하네스를 닫지 않고 기다렸다가 같은 대화를 잇는다(revive).
+let refused = false, askedAt = 0, deniedAt = 0, nowToken = seatToken, again = 0, gone = false, waiting = false, revived = 0;
 const wantsToken = () => LIVE && !!seatToken && !closing && (refused || (tokenUntil > 0 && Date.now() > tokenUntil - ${RENEW_BEFORE_MS})) && Date.now() - askedAt >= (refused ? 1000 : 20000);
 const beat = async (tries) => {
   const read = readIds.slice(), draft = D && !between ? soFar() : [], renew = wantsToken();
   beating++; beatAt = Date.now(); if (renew) askedAt = Date.now();
   const r = await call("tick", Object.assign({ events, tail: tail.join("\n"), conversation_id: conv, model, steps }, LIVE ? { live: true, read } : {}, draft.length ? { draft } : {}, renew ? { renew: true } : {}), tries);
   beating--;
+  if (renew && r && r.token_gone === true) gone = true;
   if (renew && r && typeof r.token === "string" && r.token && !closing) {
-    child.stdin.write(JSON.stringify({ type: "update_environment_variables", variables: { CLAUDE_CODE_OAUTH_TOKEN: r.token } }) + "\n");
-    tokenUntil = Number(r.token_until) || 0; refused = false;
+    tokenUntil = Number(r.token_until) || 0;
+    if (r.token === nowToken) again++;   // 거절당한 그 토큰이다 — 중앙에도 새것이 아직 없다
+    else {
+      child.stdin.write(JSON.stringify({ type: "update_environment_variables", variables: { CLAUDE_CODE_OAUTH_TOKEN: r.token } }) + "\n");
+      nowToken = r.token; refused = false; again = 0;
+    }
   }
   if (r && !r.status) readIds = readIds.filter((x) => !read.includes(x));
   if (r && (r.cancel === true || r.gone === true)) kill("canceled");
   else if (LIVE && !closing && r && Array.isArray(r.inputs)) for (const x of r.inputs) say(x.text, x.id);
   return r;
 };
+// 토큰이 끊겨 실패한 턴을 이어 갈 수 있나 — 새 토큰이 이미 왔거나 곧 오면 된다. 다른 까닭의 실패 · 줄 토큰이 없다는 답 · 같은 토큰만 되풀이하는 답이면 아니다.
+const revive = async () => {
+  if (!seatToken || closing || stopped || revived >= 5 || Date.now() - deniedAt > 5000) return false;
+  const by = Date.now() + ${REVIVE_MS}; again = 0;
+  while (refused && !closing && !stopped && !gone && again < 4 && Date.now() < by) { await new Promise((ok) => setTimeout(ok, 1000)); if (refused) await beat(1); }
+  if (refused || closing || stopped) return false;
+  revived++; return true;
+};
 // 한 턴이 끝났다 — 넣은 말이 남았으면 하네스가 곧 그 턴을 돈다. 없으면 곧바로 한 번 더 묻고, 더 넣을 말이 없으면 입력을 닫는다.
 const onTurnEnd = async (ev) => {
+  if (ev.is_error === true) {
+    if (waiting) return;   // 기다리는 사이 넣어 둔 말의 턴도 실패했다 — 새 토큰이 오면 함께 잇는다
+    waiting = true; const ok = await revive(); waiting = false;
+    if (!ok) return endInput();
+    cur = ""; out = false; return say(${JSON.stringify(CARRY_ON)});   // 이미 보인 앞 글(kept)은 그대로 둔다 — 같은 턴을 잇는 것이다
+  }
   const quiet = asked, seen = kept;
   cur = ""; out = false; kept = []; asked = false; between = true;
-  if (ev.is_error === true) return endInput();
   const a = seen.concat(!quiet && typeof ev.result === "string" ? [ev.result.trim()] : []).filter(Boolean).join("\n\n");
   if (a) answers.push(a);
   if (said.size) return;

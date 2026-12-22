@@ -75,7 +75,7 @@ async function assertLentJobAllowed(job: Pick<AgentJobRow, "app_id" | "account_m
 
 /**
  * 에이전트의 일과 앱의 AI 실행이 빌린 계정의 접근 토큰(#6745) — 띄울 때와 도는 중에 새 토큰을 줄 때 같은 판정을 지난다: 그 계정을 아직 써도 되나 · 그 컴퓨터로 보내도 되나.
- *  «안 된다» 는 HttpError 로, 지금 못 빌리면 그 밖의 오류로 던진다. waitMs 안에 갱신이 끝나지 않았거나 잠깐 확인하지 못했으면 null — 갱신은 뒤에서 이어진다.
+ *  «안 된다»(써도 되는 계정이 아니다 · 로그인이 없다)는 HttpError 로 던진다. waitMs 안에 갱신이 끝나지 않았거나 잠깐 확인하지 못했으면 null — 갱신은 뒤에서 이어진다.
  */
 async function leaseForJob(job: AgentJobRow, conversation: boolean, waitMs: number): Promise<{ provider: "anthropic" | "openai"; env: Record<string, string>; until: number | null } | null> {
   const [store, bridge, { logins, needMsOf }, { providerOfHarness }] = await Promise.all([import("./store.js"), import("../agent-runtime/job-bridge.js"), import("../ai-accounts/logins.js"), import("../ai-accounts/choose.js")]);
@@ -93,7 +93,7 @@ async function leaseForJob(job: AgentJobRow, conversation: boolean, waitMs: numb
   if (why) throw new HttpError(403, why);
   const provider = providerOfHarness(job.harness), lease = await logins.lease({ kind: "login", provider, id: job.account_member! }, needMsOf(provider, job.timeout_sec), waitMs);
   if (lease.state === "pending") return null;
-  if (lease.state !== "ready") throw new Error("AI 연결 필요 — 이 일에 쓸 계정의 로그인을 빌리지 못했습니다");
+  if (lease.state !== "ready") throw new HttpError(409, "AI 연결 필요 — 이 일에 쓸 계정의 로그인을 빌리지 못했습니다");
   return { provider, env: lease.env, until: lease.until };
 }
 

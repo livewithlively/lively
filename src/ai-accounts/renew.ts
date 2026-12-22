@@ -40,9 +40,9 @@ export async function renewChatgpt(tag: string, owner: string, needMs: number, d
     if ((before.accessExp ?? 0) > d.now() + needMs) return { value: cur, until: before.accessExp! };   // 기다리는 사이 다른 곳이 갱신했다
     const seat = await d.seat(owner);
     if (!seat) return null;
-    const dir = `${seat.home}/.lively-ai-login/${tag}`, file = `${dir}/.codex/auth.json`;
+    const dir = `${seat.home}/.lively-ai-login/${tag}`, codexHome = `${dir}/.codex`, file = `${codexHome}/auth.json`;
     try {
-      await seat.mkdir(`${dir}/.codex`);
+      await seat.mkdir(codexHome);
       await seat.write(file, cur);
       const ran = await seat.run(codexSeatRefreshScript(dir, d.now() + needMs)), text = (await seat.read(file)).trim(), after = parseCodexAuth(text), same = !!after && after.accountId === before.accountId;
       //  바뀌었으면 남은 시간이 모자라도 저장한다 — 앞의 갱신 토큰은 이미 쓰여 다시 통하지 않는다.

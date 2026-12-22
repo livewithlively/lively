@@ -82,7 +82,7 @@ export interface AgentJobDeps {
   /** 하네스에 더 줄 env(#4488 — API 키 실행의 프록시 주소 · 실행 토큰 · 빈 설정 폴더). 없으면 빈 객체. 던지면 그 작업은 돌지 않는다.
    *  at — 판이 보는 게이트웨이 주소와 실을 워크스페이스(#5082 paneView — 프록시도 그 아래 · 그 워크스페이스로). */
   jobEnv?(job: AgentJobRow, at: { gateway: string; workspace: string | null }): Promise<Record<string, string>>;
-  /** #6745 빌린 접근 토큰으로 도는 작업에 줄 새 토큰 — 띄울 때와 같은 판정을 다시 지난다. 지금 줄 것이 없으면 null. until = 그 토큰이 끝나는 때(ms · 모르면 null). */
+  /** #6745 빌린 접근 토큰으로 도는 작업에 줄 새 토큰 — 띄울 때와 같은 판정을 다시 지난다. 아직 없으면 null(조금 뒤 다시 청한다), 기다려도 오지 않으면 HttpError. until = 그 토큰이 끝나는 때(ms · 모르면 null). */
   renewToken?(jobId: number): Promise<{ token: string; until: number | null } | null>;
   /** 하네스의 시스템 지시(#5082 앱 판 지시 — 작업 행에 실린 글 · 앱 AI 실행이 접수 때 부른 사람의 판에서 읽어 함께 적는다). 없으면 null.
    *  던지면 그 작업은 돌지 않는다(실린 지시를 못 읽은 채 돌리지 않는다). */
@@ -608,7 +608,7 @@ export async function onBootFailed(id: number, presented: string, body: unknown,
 const readIdsOf = (v: unknown): number[] => (Array.isArray(v) ? v.filter((x): x is number => Number.isSafeInteger(x) && (x as number) > 0).slice(0, 200) : []);
 
 /** 판의 박동 — 진행 꼬리를 싣고 취소 요청을 돌려준다. 대화 실행의 작업이면(#6667) 더 넣을 말도 돌려준다. */
-export async function onTick(id: number, presented: string, body: unknown, d: AgentJobDeps): Promise<{ cancel: boolean; inputs?: Array<{ id: number; text: string }>; token?: string; token_until?: number | null }> {
+export async function onTick(id: number, presented: string, body: unknown, d: AgentJobDeps): Promise<{ cancel: boolean; inputs?: Array<{ id: number; text: string }>; token?: string; token_until?: number | null; token_gone?: true }> {
   await authed(id, presented, "secret", d);
   const b = (body && typeof body === "object" ? body : {}) as Record<string, unknown>;
   const tail = typeof b.tail === "string" ? noNul(b.tail).slice(-TAIL_MAX) : "";
@@ -616,10 +616,11 @@ export async function onTick(id: number, presented: string, body: unknown, d: Ag
   if (!r) throw new HttpError(410, "끝난 작업입니다");
   const steps = parseSteps(b.steps);
   await saveSteps(id, steps, d);
-  //  #6745 빌린 토큰이 끝나 간다 — 새 토큰을 준다. 못 빌리면 비워 둔다(판이 잠시 뒤 다시 청하고, 끝내 못 받으면 하네스가 인증 실패로 끝나 다음 계정으로 잇는다).
-  const next = b.renew === true && !r.cancel && d.renewToken ? await d.renewToken(id).catch((e) => { logger.warn({ job: id, err: (e as Error)?.message }, "[agent-job] 새 토큰을 빌리지 못했다"); return null; }) : null;
-  if (next) logger.info({ job: id, until: next.until ? new Date(next.until).toISOString() : null }, "[agent-job] 도는 작업의 토큰을 바꾼다");
-  const token = next ? { token: next.token, token_until: next.until } : {};
+  //  #6745 빌린 토큰이 끝나 가거나 끊겼다 — 새 토큰을 준다. 아직 없으면 비워 둔다(판이 잠시 뒤 다시 청한다). 기다려도 오지 않으면(승격이 풀렸다 · 로그인이 없다)
+  //   그렇다고 말한다 — 판이 기다리지 않고 인증 실패로 끝내 다음 계정으로 잇는다.
+  const next = b.renew === true && !r.cancel && d.renewToken ? await d.renewToken(id).catch((e) => { logger.warn({ job: id, err: (e as Error)?.message }, "[agent-job] 새 토큰을 빌리지 못했다"); return e instanceof HttpError ? "gone" as const : null; }) : null;
+  if (next && next !== "gone") logger.info({ job: id, until: next.until ? new Date(next.until).toISOString() : null }, "[agent-job] 도는 작업의 토큰을 바꾼다");
+  const token = next === "gone" ? { token_gone: true as const } : next ? { token: next.token, token_until: next.until } : {};
   if (b.live !== true || !d.conversation) return { ...r, ...token };
   //  말을 못 전해도 박동은 받는다 — 전하지 못한 말은 남아 있다가 다음 박동이나 다음 구간이 싣는다.
   const inputs = await d.conversation.tick(id, { read: readIdsOf(b.read), tool: (steps ?? []).filter((x) => !x.ended_at).at(-1)?.name ?? null, take: !r.cancel, draft: r.cancel ? [] : parseAnswers(b.draft) })
