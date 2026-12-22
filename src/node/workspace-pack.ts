@@ -10,7 +10,7 @@
 // 아무것도 쓰지 않고 목록을 돌려준다. 따로 둘 폴더(aside)를 주면 그런 파일은 새 판을 거기에 두고 나머지를 되살린다.
 import { spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { constants, type BigIntStats } from "node:fs";
+import { constants, existsSync, type BigIntStats } from "node:fs";
 import { chmod, copyFile, lstat, mkdir, mkdtemp, open, readFile, readdir, realpath, rename, rm, rmdir, unlink, utimes, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -46,7 +46,7 @@ export type HashCache = Map<string,{ mtimeNs:string; ctimeNs:string; ino:string;
 /** 저장소를 담을지 고른다. gitDir는 그 작업 폴더만의 관리 폴더다(연결된 워크트리면 <공유>/.git/worktrees/<이름>). */
 export type RepoFilter = (repo:{ path:string; gitDir:string }) => boolean|Promise<boolean>;
 
-export type WorkspacePackCode = "repo-access"|"git-operation"|"changed-while-reading"|"too-many-files"|"too-large"|"unsafe-path"|"git-failed"|"missing-base"|"conflict"|"corrupt-blob";
+export type WorkspacePackCode = "repo-access"|"git-operation"|"changed-while-reading"|"too-many-files"|"too-large"|"unsafe-path"|"git-failed"|"no-git"|"root-repo"|"missing-base"|"conflict"|"corrupt-blob";
 export class WorkspacePackError extends Error {
   /** path는 묶음이 너무 크거나 받을 자격이 없는 저장소다. */
   constructor(readonly code:WorkspacePackCode, detail="", readonly path?:string) {
@@ -189,7 +189,8 @@ function git(args:readonly string[],o:Run):Promise<string> {
     p.stderr.on("data",(b:Buffer)=>{ err=(err+b).slice(-4000); });
     p.stdin.on("error",()=>{ /* 입력을 다 읽지 않고 끝난 git은 종료 코드로 판단한다 */ });
     p.stdin.end(o.stdin??"");
-    p.on("error",e=>broken(e.message));
+    // 폴더는 있는데 띄우지 못했으면 이 컴퓨터에 git이 없다.
+    p.on("error",e=>{ if (codeOf(e)==="ENOENT" && (!o.cwd || existsSync(o.cwd))) { clearTimeout(late); reject(new WorkspacePackError("no-git","이 컴퓨터에 git이 없습니다")); } else broken(e.message); });
     p.on("close",code=>{
       clearTimeout(late);
       if (code!==null && (o.ok??[0]).includes(code)) done(Buffer.concat(out).toString("utf8"));
@@ -655,7 +656,7 @@ async function snapshot(scratch:string,root:string,o:{lim:Limits;cache:HashCache
   const walk=async(rel:string):Promise<void>=>{
     const at=join(root,rel), list=await readdir(at,{withFileTypes:true});
     if (list.some(e=>e.name===".git")) {
-      if (!rel) fail("git-failed","작업 폴더 자체가 git 저장소입니다");
+      if (!rel) fail("root-repo","작업 폴더 자체가 git 저장소입니다");
       if (await o.include({path:rel,gitDir:await gitDirOf(at)})) found.push(rel);
       else skipped.push({path:rel,reason:"other-session"});
       return;
