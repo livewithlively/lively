@@ -1239,6 +1239,25 @@
 @keyframes cnh-tbw-ring { 0%, 100% { box-shadow: 0 0 0 3px #fff, 0 0 0 5px var(--d3-mint); } 50% { box-shadow: 0 0 0 3px #fff, 0 0 0 9px color-mix(in srgb, var(--d3-mint) 35%, transparent); } }
 @keyframes cnh-tbw-tap { 0%, 100% { transform: translate(6px, 6px); } 45%, 60% { transform: none; } }
 @media (prefers-reduced-motion: reduce) { .cnh-tbw-cta, .cnh-tbw-here, .cnh-tbw-step { animation: none !important; } }
+/* (원준 2026-12-23 «화면이 한 페이지에 다 안 들어와 · 코드 붙여넣기까지 한 화면에») 걸음 그림이 있는 로그인(Claude)은 두 칸으로 편다 —
+   왼쪽은 내가 누를 것(브라우저 열기 · 허용 · 코드 붙여넣기), 오른쪽은 그때 브라우저에 뜨는 화면. 위에 큰 안내 한 줄, 아래에 비밀번호 안내.
+   .cnh-tlh 는 상자를 없애(display: contents) 그 안의 문장 · 걸음 단추 · 창 그림이 로그인 칸의 격자에 바로 선다. 좁으면(1280px 미만) 종전 한 줄 세로 배치. */
+@media (min-width: 1280px) {
+  .cnh-sheet[data-team="true"] > .cnh-sh-b > .cnh-login:not([hidden]):has(.cnh-tbw-real) {
+    display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: auto auto auto auto auto; align-content: center; align-items: start;
+    grid-template-areas: "do do" "steps seg" "steps win" "safe safe" "back back"; column-gap: 28px; row-gap: 14px; padding: 24px 32px;
+  }
+  .cnh-sheet[data-team="true"] > .cnh-sh-b > .cnh-login:has(.cnh-tbw-real) > * { max-width: none; }
+  .cnh-login > .cnh-tlh:has(.cnh-tbw-real) { display: contents; }
+  .cnh-login:has(.cnh-tbw-real) .cnh-tlh-do { grid-area: do; margin: 0 0 8px; font-size: 22px; text-align: center; }
+  .cnh-login:has(.cnh-tbw-real) .cnh-tlh-seg { grid-area: seg; justify-self: center; }
+  .cnh-login:has(.cnh-tbw-real) .cnh-tbw { grid-area: win; max-width: none; }
+  .cnh-login:has(.cnh-tbw-real) .cnh-tbw-real { padding: 18px 16px 26px; }
+  .cnh-login:has(.cnh-tbw-real) .cnh-tlh-safe { grid-area: safe; justify-self: center; margin-top: 6px; }
+  .cnh-login:has(.cnh-tbw-real) > #cnhAiList { grid-area: steps; align-self: center; }
+  .cnh-sheet[data-team="true"] > .cnh-sh-b > .cnh-login:has(.cnh-tbw-real) > .cnh-tlh-back { grid-area: back; justify-self: center; margin-top: 2px; }
+  .cnh-login:has(.cnh-tbw-real) > .cnh-seat:empty { display: none; }
+}
 .cnh-sheet[data-team="true"]:has(.cnh-tend-col) > .cnh-sh-b { background: var(--d3-surface); }
 .cnh-sheet[data-team="true"] .cnh-ask .liv-pick-card[data-rows="1"] .liv-pick-count { display: none; }
 .cnh-sheet[data-team="true"] .cnh-ask-rows .liv-pick-nm b { color: var(--d3-ink); }

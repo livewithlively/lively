@@ -2546,8 +2546,9 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
         codeRow,
         el('span', { class: 'cnh-tbw-btns' }, el('i', { text: HUB_COPY.teamBrowserNo }), el('i', { class: 'cnh-tbw-ok', text: HUB_COPY.teamBrowserOk })))) as HTMLElement;
     teamLoginHead.replaceChildren(...([
-      el('span', { class: 'cnh-tlh-tag' }, el('i', { 'aria-hidden': 'true' }), HUB_COPY.teamBrowserTag),
-      seg, doLine,
+      //  (원준 2026-12-23 «평소쓰는 뭐시기 알약 버렸으면 · 코드 붙여넣기까지 한 화면에») 알약은 걸음 그림(realBody)이 있을 때 뺀다 — 그때는 큰 안내 문장이 같은 말을 한다.
+      realBody ? null : el('span', { class: 'cnh-tlh-tag' }, el('i', { 'aria-hidden': 'true' }), HUB_COPY.teamBrowserTag),
+      doLine, seg,
       win,
       realBody ? null : el('p', { class: 'cnh-tlh-s', text: (HUB_COPY.teamBrowserS[shape] ?? HUB_COPY.teamBrowserS.browser)(it.label) }),
       el('p', { class: 'cnh-tlh-safe' }, lock.cloneNode(true), HUB_COPY.teamBrowserSafe(it.label))] as Array<Node | null>).filter((n): n is Node => !!n));
