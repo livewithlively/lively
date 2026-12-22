@@ -102,7 +102,9 @@ export function pcAiJobs(
     j.timeout = setTimeout(discard, 10 * 60_000);
     j.timeout.unref();
     if (started instanceof Promise) {
-      started.then((child) => { if (job === j) follow(j, child); else stop(child); }, () => finish(j, false));
+      //  그사이 취소됐으면 released 는 자리가 뜨기 전에 이미 불렸다. 뒤늦게 뜬 자리가 남지 않게 한 번 더 부른다. 같은 AI 로 다시 시작했으면 그 작업의 자리다.
+      const late = () => { if (!(job?.ai === ai && job.result.state === "running")) released(ai); };
+      started.then((child) => { if (job === j) follow(j, child); else { stop(child); late(); } }, () => { if (job === j) finish(j, false); else late(); });
     } else follow(j, started);
     return j.result;
   }

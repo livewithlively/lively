@@ -375,12 +375,12 @@ const guest = GUEST_ON ? createGuestApp({
   source: (!app.isPackaged && process.env.LIVELY_GUEST_RUNNER) || join(process.resourcesPath || "", "guest", process.platform === "win32" ? "lively-guest-win.exe" : "lively-guest-mac"),
   releaseFile: (!app.isPackaged && process.env.LIVELY_GUEST_RELEASE) || join(dirname(fileURLToPath(import.meta.url)), "guest-release.json"),
   hostname, hostNode: () => state.nodeId || null,
-  currentAuth: () => notifyConnection(), authFor: gatewayAuth,
+  currentAuth: () => notifyConnection(), authFor: gatewayAuth, viewing: () => { const gw = selectedGatewayUrl || state.gatewayUrl || null; return gw === cloudOrNull() ? null : gw; },
   confirm: (spec) => confirmOnApp(spec),
   ask: async (spec) => (await (appWinVisible() ? dialog.showMessageBox(appWin, spec) : dialog.showMessageBox(spec)).catch(() => ({ response: -1 }))).response,
   pickFolder: async () => { const r = await dialog.showOpenDialog(appWin, { title: "AI에게 열어 줄 폴더 선택", properties: ["openDirectory"] }); return r.canceled ? null : r.filePaths[0] || null; },
   autolaunch: () => state.appAutoLaunch, setAutolaunch: async (on) => setAppAutoLaunch(on),
-  changed: (s) => { sendWeb(IPC_WEB.GUEST_CHANGE, s); renderTray(); keepAwakeForGuest(); }, log: guestLog,
+  changed: (s) => { sendWeb(IPC_WEB.GUEST_CHANGE, s); renderTray(); keepAwakeForGuest(); if (updateReady && !autoApplyTimer) scheduleAutoApply(); }, log: guestLog,
   prepared: () => showBanner({ title: "이 컴퓨터의 준비가 끝났습니다", body: "이제 이 컴퓨터에서도 AI가 일할 수 있습니다." }),
 }) : null;
 //  도는 작업이 있으면 이 컴퓨터가 저절로 잠들지 않게 한다. 배터리로 쓰는 중이면 컴퓨터의 절전 설정을 따른다(직접 도는 노드의 기본값과 같다).
@@ -605,6 +605,8 @@ async function applyUpdate() {
     return { ok: false, error: "받아 둔 업데이트가 없습니다." };
   }
   if (running || computerBusy) return { ok: false, error: "작업이 끝난 뒤에 적용합니다." };
+  if (guest && !await guest.mayStop()) return { ok: false, error: "작업을 계속합니다. 끝난 뒤에 다시 적용해 주세요." };   // #6707 앱이 다시 시작하면 격리 실행의 작업이 멈춘다
+  await guest?.detach().catch(() => {});
   try {
     const u = await getUpdater();
     // 창을 보고 있던 사람이 적용을 눌렀으면 재시작 뒤 **창을 다시 연다**(#1541 실측: 트레이에만 떠서 손으로 열었다).
@@ -627,13 +629,13 @@ async function applyUpdate() {
     // 다른 OS 는 종전처럼 quit 플래그를 되돌려 창 닫기 규약을 지킨다.
     const guard = setTimeout(() => {
       if (process.platform === "darwin") app.exit(0);
-      else quitting = false;
+      else { quitting = false; void guest?.sync(); }
     }, process.platform === "darwin" ? 5_000 : 20_000);
     if (guard.unref) guard.unref();
     return { ok: true };
   } catch (e) {
     if (process.platform === "darwin") rmSync(MAC_UPDATE_HANDOFF_FILE, { force: true });
-    quitting = false;
+    quitting = false; void guest?.sync();
     const line = `업데이트 적용 실패: ${String(e?.message || e).slice(0, 200)}`;
     logLine({ stream: "raw", line }); updateNote = line; void refreshState();
     return { ok: false, error: line };
@@ -643,12 +645,14 @@ async function applyUpdate() {
 function scheduleAutoApply() {
   if (autoApplyTimer) { clearTimeout(autoApplyTimer); autoApplyTimer = null; }
   // '보고 있나' 는 두 창 다 본다 — 라이블리 화면을 보는 중에 앱이 스스로 재시작하면 안 된다.
-  const ok = shouldAutoApplyUpdate({ ready: !!updateReady, busy: !!running || !!computerBusy, windowVisible: anyWindowVisible(), promptsPending: promptsOpen });
+  //  #6707 직접 도는 노드는 앱이 다시 시작해도 그대로지만, 격리 실행의 작업은 앱과 함께 멈춘다. 그동안은 스스로 적용하지 않는다.
+  const now = () => shouldAutoApplyUpdate({ ready: !!updateReady, busy: !!running || !!computerBusy || !!guest?.busy(), windowVisible: anyWindowVisible(), promptsPending: promptsOpen });
+  const ok = now();
   if (!ok) return;
   autoApplyTimer = setTimeout(() => {
     autoApplyTimer = null;
     // 예약 뒤 상황이 바뀌었을 수 있다(창을 열었다·작업을 시작했다) — 다시 판정한다.
-    if (shouldAutoApplyUpdate({ ready: !!updateReady, busy: !!running || !!computerBusy, windowVisible: anyWindowVisible(), promptsPending: promptsOpen })) void applyUpdate();
+    if (now()) void applyUpdate();
   }, AUTO_APPLY_DELAY_MS);
 }
 const appWinVisible = () => !!(appWin && !appWin.isDestroyed() && appWin.isVisible());
@@ -1181,9 +1185,18 @@ function resetNotifyBinding() {
   setTimeout(() => void pollNotifications(), 0);
 }
 
+/**
+ * 창이 워크스페이스를 보고 있지 않을 때(컴퓨터를 켜며 숨어서 떴거나 계정 홈을 볼 때) 쓸 연결 (#6707). 지난 워크스페이스에 격리 실행을 준비해 둔 컴퓨터만이다.
+ *  이 연결이 있어야 재시작 뒤 준비를 이어 가고, 서버가 쉬는 게스트를 깨우는 신호를 받는다.
+ */
+async function guestConnection() {
+  const gw = normGateway(readLastWorkspace()?.gateway || "");
+  const headers = gw && guest?.preparedOn(gw) ? await gatewayAuth(gw) : null;
+  return headers ? { gw, headers } : null;
+}
 async function notifyConnection() {
   if (selectedGatewayUrl) {
-    if (selectedGatewayUrl === cloudUrl()) return null;
+    if (selectedGatewayUrl === cloudUrl()) return guestConnection();
     const cookies = await session.defaultSession.cookies.get({ url: selectedGatewayUrl, name: "lively_sess" });
     const sid = cookies.find((c) => c.name === "lively_sess")?.value;
     return sid ? { gw: selectedGatewayUrl, headers: { Cookie: `lively_sess=${sid}` } } : null;

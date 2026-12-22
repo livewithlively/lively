@@ -158,12 +158,18 @@ final class Runner: NSObject, VZVirtualMachineDelegate {
         if let i = self.slots.first(where: { same($0.value, f) })?.key {
           out.append(["tag": f.tag, "ok": true, "identity": identity(f.path) ?? "", "source": "virtiofs:slot\(i)"]); continue
         }
-        let id = identity(f.path)
-        let why = refusal(f.path) ?? (id == nil ? "folder-unavailable" : (f.identity != nil && f.identity != id ? "folder-changed" : nil))
+        // 경로는 한 번만 푼다. 확인한 자리와 여는 자리가 같아야 한다.
+        let real = URL(fileURLWithPath: f.path).resolvingSymlinksInPath().path
+        let id = identity(real)
+        let why = refusal(real) ?? (id == nil ? "folder-unavailable" : (f.identity != nil && f.identity != id ? "folder-changed" : nil))
         let free = (0..<devices.count).filter { self.slots[$0] == nil }.min { self.lastUsed[$0] < self.lastUsed[$1] }
         guard why == nil, let i = free else { out.append(["tag": f.tag, "ok": false, "reason": why ?? "too-many-folders"]); continue }
         self.turn += 1; self.lastUsed[i] = self.turn
-        devices[i].share = VZSingleDirectoryShare(directory: VZSharedDirectory(url: URL(fileURLWithPath: f.path).resolvingSymlinksInPath(), readOnly: !f.write))
+        devices[i].share = VZSingleDirectoryShare(directory: VZSharedDirectory(url: URL(fileURLWithPath: real), readOnly: !f.write))
+        if identity(real) != id || refusal(real) != nil { // 여는 사이에 다른 폴더로 바뀌었다
+          devices[i].share = VZMultipleDirectoryShare(directories: [:])
+          out.append(["tag": f.tag, "ok": false, "reason": "folder-changed"]); continue
+        }
         self.slots[i] = f
         out.append(["tag": f.tag, "ok": true, "identity": id!, "source": "virtiofs:slot\(i)"])
       }

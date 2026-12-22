@@ -70,6 +70,19 @@ func hypervisor() (bool, string) {
 	if r != 0 || present == 0 {
 		return false, "hypervisor-off"
 	}
+	// 새 윈도우에는 기능을 켜지 않아도 이 DLL 이 들어 있고 하이퍼바이저가 있다고도 답한다. 그래서 작은 가상 머신을 실제로 하나 만들어 본다.
+	var partition uintptr
+	if r, _, _ := hvPlatform.NewProc("WHvCreatePartition").Call(uintptr(unsafe.Pointer(&partition))); r != 0 {
+		return false, fmt.Sprintf("partition-create-%08x", uint32(r))
+	}
+	defer hvPlatform.NewProc("WHvDeletePartition").Call(partition)
+	count := uint32(1)
+	if r, _, _ := hvPlatform.NewProc("WHvSetPartitionProperty").Call(partition, 0x1fff, uintptr(unsafe.Pointer(&count)), unsafe.Sizeof(count)); r != 0 { // 가상 CPU 수
+		return false, fmt.Sprintf("partition-cpus-%08x", uint32(r))
+	}
+	if r, _, _ := hvPlatform.NewProc("WHvSetupPartition").Call(partition); r != 0 {
+		return false, fmt.Sprintf("partition-setup-%08x", uint32(r))
+	}
 	return true, ""
 }
 
