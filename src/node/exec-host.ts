@@ -14,32 +14,36 @@ import { endSeat, holdSeat, leaseSeat } from "../terminal/local-seats.js";
 import { tmuxInSessionContainer } from "../terminal/session-tmux.js";
 import { listSessionPanePids, muxServer, sessionGoneOnNode, tmuxQuiet } from "../terminal/tmux-exec.js";
 import { removeSessionTokens } from "../terminal/session-token-file.js";
+import { stopJobPane } from "./job-pane.js";
 import { ensureGuard } from "./lease-guard.js";
 import { readProcTable, sessionJobDetails } from "../sessions/session-rss.js";
 import type { SeatHost } from "./exec-seat.js";
 
 const run=promisify(execFile);
 const contained=()=>tmuxInSessionContainer(tenantSlug());
+// 등록 에이전트의 작업(job-…)도 같은 자리 규약으로 멈추고 잇는다(#6706). 사람 세션과 이름만 다르다.
+const isJob=(session:string)=>session.startsWith("job-"), panePids=(session:string)=>listSessionPanePids(isJob(session) ? "job-" : "box-");
 
 export const nodeSeatHost:SeatHost={
   now:Date.now, broker:()=>contained() ? {hold:q=>holdSeat(q),lease:q=>leaseSeat(q),end:q=>endSeat(q)} : null,
   guard:async()=>contained() || ensureGuard(),
   async holdable(session) {
     if (process.platform==="win32") return true;
-    const pids=(await listSessionPanePids()).panes.get(session)??[];
+    const pids=(await panePids(session)).panes.get(session)??[];
     const args=await Promise.all(pids.map(p=>run("ps",["-ww","-o","args=","-p",String(p)],{timeout:3_000}).then(r=>r.stdout,()=>"")));
     return args.length>0 && args.every(a=>a.includes(SEAT_ARGV0));
   },
   async input(session,on) { await tmuxQuiet(["select-pane",on?"-e":"-d","-t",session]); },
   // 목록을 못 본 것과 그 세션이 없는 것을 가른다. 서버가 아예 없으면 확답 술어에 한 번 더 묻는다.
   async panes(session) {
-    const seen=await listSessionPanePids();
+    const seen=await panePids(session);
     if (seen.ok) return seen.panes.get(session)??[];
     return await sessionGoneOnNode(session).catch(()=>false) ? [] : null;
   },
   mux:muxServer,
   gone:session=>sessionGoneOnNode(session),
   async close(session) {
+    if (isJob(session)) return void await stopJobPane(session);
     await killSession({} as LivelyUser,session,{admin:true});
     await removeSessionTokens(session);
   },
@@ -52,7 +56,7 @@ export const nodeSeatHost:SeatHost={
     // 윈도우는 프로세스 그룹이 없어 하네스의 도우미와 작업을 가를 수 없다. 하네스가 훅으로 알린 작업 수를 게이트웨이가 먼저 본다.
     // 컨테이너 안의 프로세스도 여기서 보이지 않는다.
     if (process.platform==="win32" || contained()) return [];
-    const [seen,table]=await Promise.all([listSessionPanePids(),readProcTable()]);
+    const [seen,table]=await Promise.all([panePids(session),readProcTable()]);
     const roots=seen.panes.get(session);
     if (!seen.ok || !table.size || !roots?.some(pid=>table.has(pid))) return null;
     return sessionJobDetails(table,new Map([[session,roots]])).get(session)??[];

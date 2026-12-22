@@ -76,7 +76,8 @@ const SHARED=/(?:^|\/)(?:gpg-agent|ssh-agent|keyboxd|dirmngr|scdaemon|watchman|a
 // 옮긴 세션은 번호가 같다. 중앙과 노드가 한 컴퓨터에 있으면 새 자리의 프로세스도 같은 번호를 가지므로, 같은 tmux 서버의 것만 이 판의 것으로 본다.
 async function marked(session:string,procs:Table,mux:string|undefined):Promise<number[]> {
   if (!mux) return [];
-  const mark="LIVELY_SESSION_ID="+session, ours=(env:readonly string[])=>env.includes(mark) && muxOf(env)===mux;
+  // 에이전트의 작업은 사람 세션이 아니라 다른 이름으로 표시한다(job-pane.ts).
+  const mark=(session.startsWith("job-") ? "LVLY_JOB_SESSION=" : "LIVELY_SESSION_ID=")+session, ours=(env:readonly string[])=>env.includes(mark) && muxOf(env)===mux;
   const found:number[]=[];
   if (process.platform==="linux") {
     for (const pid of procs.keys()) if (ours((await fsp.readFile(`/proc/${pid}/environ`,"latin1").catch(()=>"")).split("\0"))) found.push(pid);

@@ -28,10 +28,14 @@ export interface TransferBackend extends TransferHost {
   idle?(a:Attempt):Promise<boolean>;
   /** 끊긴 시도에 하던 턴이나 전달하지 못한 말이 남아 있나. */
   pendingWork?(a:Attempt,l:LeaseRow):Promise<boolean>;
+  /** 받는 자리가 아직 준비하는 중인가. 그동안은 늦어도 다른 자리로 돌리지 않는다. */
+  preparing?(m:Transfer):Promise<boolean>;
   /** 잠시 뒤에 같은 워크스페이스에서 이어서 한다. 없으면 정비가 잇는다. */
   later?(run:()=>Promise<void>,ms:number):void;
   /** 화면에 보일 자리의 이름. */
   placeName?(p:Location):Promise<string>;
+  /** 옮긴 적이 있는 실행이면, 이 작업이 지금 그 시도로 도는 것인가. 아니면 토큰을 주지 않는다. */
+  mayRun?(run:string,session:string):Promise<boolean>;
   /** 지금 기본보다 늘려 쓰는 사양. 없거나 모르면 null이다. */
   grown?(a:Attempt):Promise<{cpus?:number;memMb?:number}|null>;
   relayAvailable(a:Attempt,need:MoveRequest):Promise<boolean>;
@@ -54,6 +58,7 @@ export async function executionBinding(run:string, session?:string|null):Promise
   const host=backend(ws);
   const a=session && host?.operation ? await host.resolve(session) : null;
   if (!a) {
+    if (session && await host?.mayRun?.(run,session)) return undefined;
     const prior=await one(itemsPool,`SELECT 1 WHERE EXISTS (
         SELECT 1 FROM org_execution_transfer WHERE run_ref=$1 AND (stage<>'aborted' OR payload ? 'checkpoint'))
       OR EXISTS (SELECT 1 FROM org_execution_effect WHERE run_ref=$1 AND intent_hash IS NOT NULL)`,[run]);
@@ -124,6 +129,10 @@ function nudge(h:TransferBackend,id:string,spentAt=0) {
     else nudges.delete(id);
   },wait);
 }
+/** 새 자리가 준비를 마쳤다. 다음 확인을 기다리지 않고 곧바로 민다. */
+export const pushTransfer=async(id:string):Promise<string>=>{ const h=backend(currentWorkspaceId()); return h ? drive(h,id) : "absent"; };
+/** 저장하지 못한 이동을 접는다. 실행이 아직 이 자리의 것이면 "source"다. */
+export const withdraw=async(a:Attempt,m:Transfer)=>{ const h=backend(currentWorkspaceId()); return h ? finishTransferSource(a,m,h) : "source" as const; };
 const spentAt=async(id:string)=>{
   const m=await transferJournal().load(id), l=m?.from.place.kind==="node" ? await leaseOf(m.from.run) : null;
   return l?.revoked && l.attempt===m!.from.attempt ? l.leaseUntil+LEASE_GRACE_MS : 0;
@@ -141,9 +150,9 @@ export async function requestTransfer(session:string, run:string|undefined, owne
       (a.run!==session || a.identity!==owner || a.conversation!==session))) return {status:"unavailable"};
   // 두 번째 이동부터 시도 번호는 새로 받은 번호다. 실제 열린 작업은 실행 토큰과 장부 양쪽에서 확인한다.
   if (run) {
-    // 이전 판에서 이미 시작한 실행은 외부 쓰기 장부를 쓰지 않으므로 이동시키지 않는다.
-    if (!h.operation || binding?.session!==session || binding.attempt!==a.attempt) return {status:"unavailable"};
-    const job=await one(itemsPool,`SELECT j.id FROM org_agent_job j JOIN org_agent_run_segment s ON j.run_segment=s.id
+    if (h.operation && (binding?.session!==session || binding.attempt!==a.attempt)) return {status:"unavailable"};
+    // 사람이 고른 것은 부르는 쪽이 그 사람의 권한을 이미 보았다. 답을 기다리는 실행처럼 도는 작업이 없을 수도 있다.
+    const job=need.chosen ? {} : await one(itemsPool,`SELECT j.id FROM org_agent_job j JOIN org_agent_run_segment s ON j.run_segment=s.id
       WHERE j.session_id=$1 AND s.run_id=$2 AND s.state='running' AND j.status='running' AND NOT j.cancel_requested`,[session,run.slice(1)]);
     if (!job) return {status:"unavailable"};
   }
@@ -164,7 +173,7 @@ export async function requestTransfer(session:string, run:string|undefined, owne
   const move=await transfers(transferJournal(),h).plan(randomUUID(),randomUUID(),a,{...need,...(grown?.cpus || grown?.memMb ? {grown} : {})});
   if (!move) return {status:"unavailable"};
   // 이미 턴이 끝나 있으면 다음 턴을 기다릴 까닭이 없다.
-  if (!run) void carryOn(h,move).catch(e=>logger.warn({err:(e as Error).message,move:move.id},"세션 이동을 시작하지 못해 다음 정비로 미룬다"));
+  if (!run || await h.idle?.(a)) void carryOn(h,move).catch(e=>logger.warn({err:(e as Error).message,move:move.id},"세션 이동을 시작하지 못해 다음 정비로 미룬다"));
   return publicPlan(move);
 }
 
@@ -188,9 +197,9 @@ export async function placesFor(session:string,owner:string,need:{cpus?:number;m
 }
 
 /** 아직 원본에서 도는 동안만 그만둘 수 있다. 실행권을 거둔 뒤에는 끝까지 옮긴다. */
-export async function cancelTransfer(session:string,owner:string):Promise<"cancelled"|"too-late"|"none"> {
+export async function cancelTransfer(session:string,owner:string|null):Promise<"cancelled"|"too-late"|"none"> {
   const h=backend(currentWorkspaceId()), a=h && await h.resolve(session);
-  if (!h || !a || a.identity!==owner) return "none";
+  if (!h || !a || (owner!==null && a.identity!==owner)) return "none";
   const m=await transferFor(a);
   if (!m || m.from.attempt!==a.attempt || m.stage==="aborted") return "none";
   if (m.stage!=="reserved") return "too-late";
@@ -213,13 +222,13 @@ export async function moveBeside(session:string,owner:string):Promise<boolean> {
 }
 
 export interface PlaceChoice { place:Location; name:string; here:boolean; fit:boolean; why:string|null; os:string; isolated:boolean; cpus:number; memMb:number }
-/** 화면과 에이전트가 보는 현재 자리, 고를 수 있는 자리와 못 고르는 까닭, 진행 중인 이동. */
-export async function placeStatus(session:string,owner:string) {
+/** 화면과 에이전트가 보는 현재 자리, 고를 수 있는 자리와 못 고르는 까닭, 진행 중인 이동. owner가 null이면 볼 수 있는 사람인지 부르는 쪽이 이미 보았다. */
+export async function placeStatus(session:string,owner:string|null) {
   const h=backend(currentWorkspaceId());
   const a=h && await h.resolve(session);
-  if (!h || !a || a.identity!==owner) return null;
+  if (!h || !a || (owner!==null && a.identity!==owner)) return null;
   const name=async (p:Location)=>await h.placeName?.(p) ?? (p.kind==="central"?"중앙 컴퓨터":p.id);
-  const [all,m,lease]=await Promise.all([h.seats(a),lastTransfer(session),a.place.kind==="node" ? leaseOf(session) : null]);
+  const [all,m,lease]=await Promise.all([h.seats(a),lastTransfer(a.run),a.place.kind==="node" ? leaseOf(a.run) : null]);
   const choices:PlaceChoice[]=await Promise.all(all.map(async (c:Candidate)=>{
     const here=samePlace(c.place,a.place);
     const need:MoveRequest={reason:"choice",remaining:"choice",destination:c.place,tools:[],chosen:true};
@@ -232,8 +241,15 @@ export async function placeStatus(session:string,owner:string) {
   const note=m ? await moveNote(m.id) : null;
   return {place:a.place,name:await name(a.place),attempt:a.attempt,choices,
     move:open ? {id:open.id,stage:open.stage,to:open.to.place,toName:await name(open.to.place),lost:!!open.lost,since:open.created,held:note?.held??null,...(note?.beside ? {beside:true} : {})} : null,
+    ...(await failedMove(a.run,name)),
     last:m?.stage==="running" ? {id:m.id,from:m.from.place,fromName:await name(m.from.place),lost:!!m.lost,at:m.created} : null,
-    guard:lease && lease.attempt===a.attempt ? {automatic:!lease.revoked,overdue:lease.expired,waiting:lease.state.waiting??null} : null};
+    guard:lease && lease.attempt===a.attempt && !lease.state.preparing ? {automatic:!lease.revoked,overdue:lease.expired,waiting:lease.state.waiting??null} : null};
+}
+
+/** 마지막으로 고른 것이 작업 폴더를 저장하지 못해 접혔으면 그 까닭(등록 실행). 다시 고르면 사라진다. */
+async function failedMove(run:string,name:(p:Location)=>Promise<string>) {
+  const r=await one(itemsPool,"SELECT payload->'to'->'place' AS place,note->'failed' AS failed FROM org_execution_transfer WHERE id=(SELECT max(id) FROM org_execution_transfer WHERE run_ref=$1) AND stage='aborted' AND note ? 'failed'",[run]);
+  return r ? {failed:{to:r.place as Location,toName:await name(r.place),detail:r.failed as {code:string;path?:string}}} : {};
 }
 
 // 턴 완료 후에만 호출한다. 이동 예약이 없으면 원래 완료 처리를 그대로 진행한다.
@@ -269,9 +285,9 @@ export async function recoverTransfers() {
   for (const m of await pendingTransfers()) await carryOn(h,m)
     .catch(e=>logger.warn({err:(e as Error).message,move:m.id},"세션 이동을 다음 정비로 미룬다"));
 }
-// 예약만 있는 턴은 아직 작업 중일 수 있다. 자리를 붙들어 둔 채 턴이 끝나기를 기다린다.
+// 예약만 있는 턴은 아직 작업 중일 수 있다. 자리를 붙들어 둔 채 턴이 끝나기를 기다린다. 이미 끝난 실행이면 접는다.
 async function carryOn(h:TransferBackend,m:Transfer):Promise<void> {
-  if (m.stage==="reserved" && !m.lost && m.seat.expiresAt>h.now() && !await h.idle?.(m.from)) {
+  if (m.stage==="reserved" && !m.lost && m.seat.expiresAt>h.now() && await h.current(m.from)!=="cancelled" && !await h.idle?.(m.from)) {
     nudge(h,m.id); // 끝났다는 보고와 이 확인이 엇갈릴 수 있다. 잠시 더 보고, 그다음은 보고를 기다린다.
     if (m.seat.expiresAt-h.now()<5*60_000 && h.now()-m.created<WAIT_TURN_MS) {
       const seat=await h.reserve(m.to,m.request);
@@ -288,6 +304,7 @@ async function carryOn(h:TransferBackend,m:Transfer):Promise<void> {
 async function reroute(h:TransferBackend,id:string) {
   const m=await transferJournal().load(id);
   if (!m || (m.stage!=="stopped" && m.stage!=="starting")) return;
+  if (m.stage==="starting" && await h.preparing?.(m)) return;
   const note=await moveNote(id);
   const since=typeof note?.stuckAt==="number" ? note.stuckAt : h.now();
   if (note?.stuckAt===undefined) await noteMove(id,{stuckAt:since});

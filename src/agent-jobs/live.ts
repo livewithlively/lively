@@ -123,6 +123,12 @@ export async function nodeRefusalNow(nodeId: string, o: { sponsor: string | null
   return nodeRunRefusal(n, { ...o, ownerIsAdmin: !!owner && owner.state === "active" && effectiveScopes(owner).includes("admin") });
 }
 
+/** 도는 작업을 이 컴퓨터로 옮겨도 되나(#6704) — 띄우기 직전과 같은 판정이다. 안 되면 까닭. */
+export async function jobNodeRefusal(jobId: number, nodeId: string, agentKey: string): Promise<string | null> {
+  const job = await (await import("./store.js")).getAgentJob(jobId);
+  return job ? (await nodeLaunchDeps()).refusal(job, nodeId, agentKey) : "없는 작업입니다";
+}
+
 const LISTENING_SINCE = Date.now() - Math.round(process.uptime() * 1000);
 
 /** 이 사람이 이 앱을 지금 쓸 수 있나(보임 · 켜짐 · 동의) — 접수 때와 띄우기 직전이 같은 판정을 쓴다. 안 되면 던진다. */
@@ -141,6 +147,7 @@ export async function liveAgentJobDeps(): Promise<AgentJobDeps> {
   //  #5082 — 판을 세우고 걷는 자리(실행면): 매니지드는 브로커(launch.ts), 브로커 없는 박스는 박스 위(launch-host.ts) — surface.ts 가 고른다.
   const { jobSurface } = await import("./surface.js");
   const surface = await jobSurface();
+  const { runSaves } = await import("../agent-runtime/run-live.js");
   const pol = await import("../org/policies/agent-job-policy.js");
   const { currentTenant, withTenant } = await import("../org/tenant-context.js");
   const { tenantSlug } = await import("../terminal/catalog.js");
@@ -252,6 +259,7 @@ export async function liveAgentJobDeps(): Promise<AgentJobDeps> {
       await jobReported(job, await live.agentRuntime(), await live.agentAccounts());
     },
     conversation: {
+      saves: runSaves,
       is: async (id) => (await store.agentJobRunSegment(id)) !== null,
       kit: async (id) => (await import("../agent-runtime/job-bridge.js")).conversationKit(id),
       tick: async (id, t) => { const [{ tickConversation }, live] = await Promise.all([import("../agent-runtime/job-bridge.js"), import("../agent-runtime/live.js")]); return tickConversation(id, t, await live.agentRuntime()); },
