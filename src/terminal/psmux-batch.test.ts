@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import test from "node:test";
-import { deliverPromptToNode } from "./deliver-prompt.js";
+import { createdCodexStamp, deliverPromptToNode } from "./deliver-prompt.js";
 import { sessionMetaCmds, sessionWindowCmds } from "./session-meta-heal.js";
 import { chunkTmuxCommands, tmuxBatchPlan } from "./tmux-exec.js";
 
@@ -23,15 +23,39 @@ for (const runtime of ["terminal", "app-server"]) {
     assert.equal(options.get("@box_dir"), project.dir);
     assert.equal(options.get("@box_label"), project.label);
     const sent: string[] = [];
-    for (let i = 0; i < 2; i++) {
-      await deliverPromptToNode({ harness: options.get("@box_harness")!, stamp: options.get("@box_runtime"), env: {} }, {
+    const first = createdCodexStamp(id, { id, harness: "codex", runtimeRaw: runtime });
+    assert.equal(first, runtime);
+    for (const stamp of [first, options.get("@box_runtime")]) {
+      await deliverPromptToNode({ harness: options.get("@box_harness")!, stamp, env: {} }, {
         inject: async () => { sent.push("terminal"); },
         chatSend: async () => { sent.push("app-server"); return { ok: true }; },
       });
     }
     assert.deepEqual(sent, [runtime, runtime]);
   });
+
+  test("설정 중 소유자에게 보이는 코덱스는 실행 방식과 작업 폴더까지 정해져 있다 (" + runtime + ")", () => {
+    const state = new Map<string, string>();
+    for (const argv of tmuxBatchPlan(sessionMetaCmds(id, { ...project, runtime }), bin)) {
+      state.set(argv[3]!, argv[4]!);
+      if (state.has("@box_owner")) {
+        assert.equal(state.get("@box_harness"), "codex");
+        assert.equal(state.get("@box_runtime"), runtime);
+        assert.equal(state.get("@box_dir"), project.dir);
+      }
+    }
+    assert.equal(state.get("@box_owner"), project.owner);
+  });
 }
+
+test("첫 입력에 다른 세션이나 불명확한 생성 응답을 쓰지 않는다", () => {
+  const session = { id, harness: "codex", runtimeRaw: "terminal" };
+  assert.equal(createdCodexStamp(id), undefined);
+  assert.equal(createdCodexStamp("box-test-abcdef01", session), undefined);
+  assert.equal(createdCodexStamp(id, { ...session, harness: "shell" }), undefined);
+  assert.equal(createdCodexStamp(id, { ...session, runtimeRaw: undefined }), undefined);
+  assert.equal(createdCodexStamp(id, { ...session, runtimeRaw: "chat" }), undefined);
+});
 
 test("코덱스가 목록에 나타나는 순간에는 이미 실행 방식이 정해져 있다", () => {
   const calls = tmuxBatchPlan(sessionMetaCmds(id, { ...project, runtime: "terminal" }), bin);
