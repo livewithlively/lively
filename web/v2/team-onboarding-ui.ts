@@ -41,22 +41,27 @@ export const TEAM_UI_COPY = {
   slackT: ['이제 슬랙에서 ', '@리브', '를 불러 보세요'] as const,
   slackS: '리브가 첫 인사를 올린 채널에서 바로 말을 걸 수 있어요.',
   slackCh: '# 우리 팀', slackHi: '안녕하세요, 오늘부터 함께 일하게 된 리브예요. 필요한 일이 있으면 @리브 로 불러 주세요.',
-  slackTag: '평소 쓰는 브라우저에서', slackAskT: '슬랙에 Lively 앱만 추가하면 돼요', slackWaitT: '브라우저에서 허용을 눌러 주세요',
-  slackAdd: '브라우저에서 앱 추가하기 ↗', slackOpening: '브라우저를 여는 중이에요', slackAgain: '브라우저 다시 열기 ↗', slackRetry: '다시 시도하기 ↗',
-  slackWait: '허용하면 여기서 저절로 다음으로 넘어가요.', slackInApp: '이 앱 안에서 열기', slackHere: '여기를 눌러요',
-  slackSafe: '비밀번호는 슬랙에만 가요. 라이블리도 리브도 볼 수 없어요.',
-  slackNext: '자료 가져오기와 리브 대화 권한을 함께 요청해요. 추가하면 리브가 DM으로 먼저 인사해요.',
+  slackAskT: '슬랙에 Lively를 추가해 주세요', slackWaitT: '브라우저에서 허용을 눌러 주세요',
+  slackAdd: '슬랙에 추가하기', slackOpening: '브라우저를 여는 중이에요', slackAgain: '브라우저 다시 열기', slackRetry: '다시 시도하기',
+  slackInApp: '이 앱 안에서 열기', slackHere: '여기를 눌러요',
+  slackNext: '자료 가져오기와 리브 대화 권한을 함께 요청해요.',
   slackNextSeparate: '팀이 나눈 대화를 라이블리로 가져와요. 다음 단계에서 대화용 리브를 초대해요.',
-  slackUnreviewed: '‘Slack에서 승인하지 않은 앱’이라고 보일 수 있어요. 아직 슬랙 심사를 마치지 않아서 뜨는 문구예요.',
-  //  슬랙 허용 화면의 글 그대로(2026-12-22 캡처).
-  slackWinT: 'Slack에 Lively 액세스 허용', slackWinQ: '어디에서 Lively 앱을 사용하고 싶으세요?', slackWinWs: '우리 팀 워크스페이스',
+  //  슬랙 허용 화면의 글 그대로(2026-12-22 캡처). «승인하지 않은 앱» 은 여기 그림에만 둔다 — 따로 설명하면 오히려 불안하다(원준 2026-12-22).
+  slackWinT: 'Slack에 Lively 액세스 허용', slackWinFlag: 'Slack에서 승인하지 않은 앱', slackWinQ: '어디에서 Lively 앱을 사용하고 싶으세요?', slackWinWs: '우리 팀 워크스페이스',
   slackWinP: 'Lively 앱이 볼 수 있는 정보', slackWinPs: ['나에 관한 콘텐츠와 정보', '채널과 대화에 관한 콘텐츠와 정보', '내 워크스페이스에 관한 콘텐츠와 정보'],
+  slackWinA: 'Lively 앱이 취할 수 있는 작업', slackWinAs: ['내 작업 수행', '채널과 대화에서 작업 수행', '내 워크스페이스에서 작업 수행'],
   slackAsk: '이번 주 회의에서 정한 것 정리해 줘', slackGo: '슬랙 열기', slackDone: '라이블리 둘러보기',
 };
 
 export type SlackGuidePhase = 'ask' | 'opening' | 'wait';
 export interface SlackGuide { node: HTMLElement; paint(s: { phase: SlackGuidePhase; err: string; unified: boolean } | null): void }
 const LOCK_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="7" width="9" height="6.5" rx="1.6"/><path d="M5.5 7V5.2a2.5 2.5 0 0 1 5 0V7"/></svg>';
+/** 슬랙 허용 화면의 권한 줄 아이콘 — 나 · 채널과 대화 · 워크스페이스. */
+const PERM_SVG = [
+  '<svg viewBox="0 0 16 16"><circle cx="8" cy="5.2" r="2.4"/><path d="M3.6 13c.3-2.6 2-3.9 4.4-3.9s4.1 1.3 4.4 3.9z"/></svg>',
+  '<svg viewBox="0 0 16 16"><path d="M8 2.6a5.4 5.4 0 1 0 0 10.8h5.1l-1.3-1.7A5.4 5.4 0 0 0 8 2.6z"/></svg>',
+  '<svg viewBox="0 0 16 16"><path d="M2.8 2.8h4v4h-4zM9.2 2.8h4v4h-4zM2.8 9.2h4v4h-4zM9.2 9.2h4v4h-4z"/></svg>',
+];
 /**
  * (#6748 · 원준 2026-12-22 «우리 모달 말고 클로드나 지피티 설치처럼 가이드 · 외부 기본 브라우저에서 열게») 슬랙에 Lively 앱 추가 안내.
  *  AI 로그인 칸과 같은 짜임(평소 브라우저의 창 그림 · 누를 곳 · 단추 하나)이다. 그림은 슬랙의 실제 허용 화면을 따랐고 누르는 것이 아니다.
@@ -65,40 +70,43 @@ const LOCK_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" str
 export function teamSlackGuide(o: { open(): void; inApp(): void }): SlackGuide {
   const C = TEAM_UI_COPY;
   const icon = (cls: string, svg: string): HTMLElement => { const n = el('span', { class: cls, 'aria-hidden': 'true' }) as HTMLElement; n.innerHTML = svg; return n; };   // 정적 문자열
-  const perm = (t: string): HTMLElement => el('span', { class: 'cnh-sgw-p' }, el('i'), t) as HTMLElement;
+  const perms = (title: string, rows: readonly string[]): HTMLElement => el('div', { class: 'cnh-sgw-ps' }, el('b', { text: title }),
+    ...rows.map((t, i) => el('span', { class: 'cnh-sgw-p' }, icon('', PERM_SVG[i] ?? ''), t, el('i')))) as HTMLElement;
   const win = el('div', { class: 'cnh-tbw cnh-sgw', 'aria-hidden': 'true' },
     el('div', { class: 'cnh-tbw-bar' }, el('i'), el('i'), el('i'), el('span', { class: 'cnh-tbw-tab' }, svcTile('slack', '슬랙', true), el('span', { text: 'Slack' }))),
     el('div', { class: 'cnh-tbw-addr' }, icon('cnh-tbw-lock', LOCK_SVG), el('b', { text: 'slack.com' })),
+    el('div', { class: 'cnh-sgw-logo' }, svcTile('slack', '슬랙', true), el('b', { text: 'slack' })),
     el('div', { class: 'cnh-sgw-body' },
       el('div', { class: 'cnh-sgw-l' }, el('span', { class: 'cnh-sgw-app' }, el('i')), el('b', { class: 'cnh-sgw-t', text: C.slackWinT }),
+        el('span', { class: 'cnh-sgw-flag' }, icon('', '<svg viewBox="0 0 16 16"><path d="M3.5 14V2.8h9l-2 3 2 3h-9"/></svg>'), C.slackWinFlag, el('i', { text: '?' })),
         el('span', { class: 'cnh-sgw-q', text: C.slackWinQ }), el('span', { class: 'cnh-sgw-sel' }, el('i'), C.slackWinWs, el('em'))),
-      el('div', { class: 'cnh-sgw-r' }, el('div', { class: 'cnh-sgw-ps' }, el('b', { text: C.slackWinP }), ...C.slackWinPs.map(perm)),
+      el('div', { class: 'cnh-sgw-r' }, el('div', { class: 'cnh-sgw-box' }, perms(C.slackWinP, C.slackWinPs), perms(C.slackWinA, C.slackWinAs)),
         el('div', { class: 'cnh-sgw-btns' }, el('i', { text: '취소' }),
           el('i', { class: 'cnh-sgw-ok' }, '허용', el('span', { class: 'cnh-tbw-here' }, icon('', '<svg viewBox="0 0 24 24"><path d="M5 3l14 8-6.2 1.6L10 19z"/></svg>'), el('em', { text: C.slackHere }))))))) as HTMLElement;
-  const title = el('h3', { class: 'cnh-tlh-do' }) as HTMLElement;
-  const go = el('button', { class: 'cnh-sg-go', type: 'button', onclick: () => o.open() }) as HTMLButtonElement;
-  const wait = el('p', { class: 'cnh-sg-wait', role: 'status' }, el('i', { 'aria-hidden': 'true' }), el('span', { text: C.slackWait })) as HTMLElement;
+  const title = el('h3', { class: 'cnh-tlh-do', role: 'status' }) as HTMLElement;
   const err = el('p', { class: 'cnh-sg-err', role: 'alert' }) as HTMLElement;
-  const next = el('p', { class: 'cnh-sg-n' }) as HTMLElement;
-  const ack = el('p', { class: 'cnh-sg-n', 'data-slack-ack': '', text: C.slackAck }) as HTMLElement;
+  const next = el('span') as HTMLElement;
+  const ack = el('span', { 'data-slack-ack': '', text: C.slackAck }) as HTMLElement;
+  const notes = el('p', { class: 'cnh-sg-ns' }, next, ' ', ack) as HTMLElement;
+  const goT = el('span') as HTMLElement;
+  const go = el('button', { class: 'cnh-sg-go', type: 'button', onclick: () => o.open() }, svcTile('slack', '슬랙', true), goT) as HTMLButtonElement;
+  const again = el('button', { class: 'cnh-sg-again', type: 'button', text: C.slackAgain, onclick: () => o.open() }) as HTMLButtonElement;
   const inApp = el('button', { class: 'cnh-sg-inapp', type: 'button', text: C.slackInApp, onclick: () => o.inApp() }) as HTMLButtonElement;
-  const notes = el('div', { class: 'cnh-sg-ns' }, next, ack) as HTMLElement;
-  const node = el('div', { class: 'cnh-sg', role: 'group', 'aria-label': C.slackAskT, hidden: true },
-    el('span', { class: 'cnh-tlh-tag' }, el('i', { 'aria-hidden': 'true' }), C.slackTag), title, win, wait, err,
-    //  이 글을 본 사람이 [앱 추가] 를 누르는 것이 바깥 사람 요청의 동의다(따로 묻지 않는다 · 원준 2026-12-22 «슬랙 앱 추가만»). 그래서 단추보다 위다 — 낮은 창에서 못 보고 누르지 않게.
-    notes, go,
-    el('p', { class: 'cnh-tlh-safe' }, icon('cnh-tbw-lock', LOCK_SVG), C.slackSafe),
-    el('p', { class: 'cnh-sg-un', text: C.slackUnreviewed }), inApp) as HTMLElement;
+  const more = el('div', { class: 'cnh-sg-more' }, again, inApp) as HTMLElement;
+  //  notes 를 본 사람이 [추가하기] 를 누르는 것이 바깥 사람 요청의 동의다(따로 묻지 않는다 · 원준 2026-12-22 «슬랙 앱 추가만»). 그래서 단추보다 위다 — 낮은 창에서 못 보고 누르지 않게.
+  const node = el('div', { class: 'cnh-sg', role: 'group', 'aria-label': C.slackAskT, hidden: true }, title, win, err, notes, go, more) as HTMLElement;
   return { node, paint(s) {
     node.hidden = !s;
     if (!s) return;
+    const waiting = s.phase === 'wait';
     node.dataset.phase = s.phase;
-    title.textContent = s.phase === 'wait' ? C.slackWaitT : C.slackAskT;
-    go.textContent = s.phase === 'opening' ? C.slackOpening : s.phase === 'wait' ? C.slackAgain : s.err ? C.slackRetry : C.slackAdd;
-    go.disabled = s.phase === 'opening'; inApp.disabled = go.disabled;
-    wait.hidden = s.phase !== 'wait'; err.hidden = !s.err; err.textContent = s.err;
-    next.textContent = s.unified ? C.slackNext : C.slackNextSeparate;
-    notes.hidden = s.phase === 'wait'; ack.hidden = !s.unified;   // 누르기 전에 읽는 글이다
+    title.textContent = waiting ? C.slackWaitT : C.slackAskT;
+    goT.textContent = s.phase === 'opening' ? C.slackOpening : s.err ? C.slackRetry : C.slackAdd;
+    go.disabled = s.phase === 'opening';
+    go.hidden = notes.hidden = waiting;                 // 누르기 전에 읽고 누르는 것
+    more.hidden = !waiting && !s.err; again.hidden = !waiting;   // 막혔을 때의 길은 한 번 눌러 본 뒤에만
+    err.hidden = !s.err; err.textContent = s.err;
+    next.textContent = s.unified ? C.slackNext : C.slackNextSeparate; ack.hidden = !s.unified;
   } };
 }
 
