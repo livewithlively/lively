@@ -327,7 +327,7 @@ function sessionsPart(ctx: PartCtx): Part {
       el('div', { class: 'pn-launch' },
         el('h1', { class: 'v2-h1', text: '무엇을 할까요?' }),
         el('p', { class: 'v2-home-sub', text: ctx.id > 0 ? '새 세션이 열려요.' : '프로젝트 없이 새 세션이 열려요.' }),
-        el('div', { class: 'v2-launch' }, ta, ...(tasksPick ? [tasksPick.chips, tasksPick.menu] : []), att.chips, mention.chips, mention.menu,
+        el('div', { class: 'v2-launch' }, att.chips, ta, ...(tasksPick ? [tasksPick.chips, tasksPick.menu] : []), mention.chips, mention.menu,
           // 줄 구성은 홈(views.ts)과 같다 — 왼쪽 '무엇으로 열까'(AI·모델·추론), 오른쪽 '행동([⚙]·[＋]·[시키기])'.
           el('div', { class: 'v2-launch-row' },
             el('div', { class: 'v2-launch-ctl' }, runPicker.el),

@@ -46,6 +46,7 @@
 /* 첨부 */
 .pn-con-att { padding: 6px 14px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .pn-con-att .pn-att { margin: 0; }
+.pn-con-att .att-tray { --att: 52px; padding: 0; }
 .pn-con-put { border: 1px solid var(--line-net); background: var(--surface); border-radius: 7px; padding: 2px 9px; font: inherit; font-size: 11.5px; font-weight: 700; color: var(--blue); cursor: pointer; }
 .pn-con-put[hidden] { display: none; }
 /* 요약 두 줄 */

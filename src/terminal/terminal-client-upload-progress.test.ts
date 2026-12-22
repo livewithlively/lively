@@ -9,6 +9,9 @@
 //   다 보낸 뒤 «마무리»(경계 크기·크기-1) · 끝나면 경로 한 번 + 즉시 걷힘 · 본문 없는 응답 폴백 · 같은 파일 다시 놓기 차단 ·
 //   같은 이름 예약(목록 실패 포함) · 취소 · 실패 이유 · 네트워크 · 창 닫기 경고 · 데스크톱 앱 예외 · 여러 파일 · 기다리는 파일
 //   취소 · 끝난 뒤 다시 놓기 · 폰 자리 · 파일 탐색기 · 요청 머리 · 판이 서기 전 붙여넣기 · 진행률 없는 XHR.
+//  U7~U9·N1~N14 (#6694) 경로를 먼저 넣고 올린다: 붙여넣은 이미지의 이름·폴더 잇기·Enter 맡기(순수) · 붙여넣기 이벤트 안에서 곧바로
+//   들어간다 · 다 올라가도 다시 안 넣는다 · 여러 파일 · 폴더를 모르면 종전대로 · 맡은 Enter 의 순서·취소·실패 · 폰 글 상자.
+//   P1~P19 의 서버는 폴더를 모른다고 답한다(옛 노드) — 종전 순서(다 올린 뒤 넣기)가 그대로인지를 지킨다.
 // fail-first: TERMJS_MOD=<고치기 전 산출 모듈(HEAD 의 web/standalone 컴파일본)> UPQ_MOD=<없는 경로> 로 돌리면 P11(데스크톱 앱
 //  예외 — «걸지 않는다» 는 종전에도 참)을 뺀 전부가 빨간불이다.
 // 실행: npm run build && node dist/terminal/terminal-client-upload-progress.test.js
@@ -124,7 +127,7 @@ interface Harness {
   ls: string[];               // uploads/ 목록(이미 있는 이름)
 }
 
-interface CtxOpts { mobile?: boolean; desktopApp?: boolean; token?: string; lsFail?: boolean; noPanes?: boolean; noUploadProp?: boolean }
+interface CtxOpts { dir?: string; mobile?: boolean; desktopApp?: boolean; token?: string; lsFail?: boolean; noPanes?: boolean; noUploadProp?: boolean }
 
 async function makeCtx(opts: CtxOpts = {}): Promise<Harness> {
   const g: any = globalThis;
@@ -170,6 +173,7 @@ async function makeCtx(opts: CtxOpts = {}): Promise<Harness> {
   //  목록(겹치는 이름 확인)은 ls 로 답한다(lsFail 이면 404 — 폴더 없음). 고치기 전 모듈은 PUT 을 fetch 로 보낸다 — 그 길은 세기만 하고 끝내지 않는다.
   def("fetch", (url: unknown, o?: any) => {
     const method = String((o && o.method) || "GET").toUpperCase();
+    if (method === "GET" && /\/upload-root(\?|$)/.test(String(url)) && opts.dir) return Promise.resolve({ ok: true, status: 200, json: async () => ({ dir: opts.dir }) });
     if (method === "GET") {
       lsN++;
       if (opts.lsFail) return Promise.resolve({ ok: false, status: 404, json: async () => ({ error: "디렉터리 없음" }) });
@@ -220,7 +224,7 @@ const panel = (h: Harness): FakeNode | null => panelIn(h.zone);
 const rows = (h: Harness, root: FakeNode = h.zone): FakeNode[] => root.findAll((n) => n.className === "upq-row");
 const part = (row: FakeNode, cls: string): FakeNode => { const n = row.find((x) => x.className === cls); assert.ok(n, `줄에 ${cls} 가 없다`); return n!; };
 const btnOf = (row: FakeNode): FakeNode => part(row, "upq-btn");
-const pathsSent = (h: Harness): string[] => h.sent.filter((d) => /uploads\//.test(d));
+const pathsSent = (h: Harness): string[] => h.sent.filter((d) => /uploads[\\/]/.test(d));
 const guards = (h: Harness): number => (h.winL.get("beforeunload") || []).length;
 
 // ── 미니 async 러너 ──
@@ -317,6 +321,43 @@ t("U6 경계 숫자·문장 — 신고 파일 크기 · 단위 경계 · 다 보
   for (const s of texts) assert.match(s, /(요\.|다\(1GB 초과\))$/, `어미로 끝나지 않은 문장: ${s}`);
   assert.equal(texts[1], "100B 중 40B를 올렸어요.");
   assert.equal(texts[2], "다 보냈어요. 저장을 마치는 중이에요.", "다 보냈으면 서버 저장을 기다린다고 말한다");
+});
+
+t("U7 클립보드 이름 — 브라우저가 붙인 이름만 바꾼다(사람이 지은 이름은 그대로) · 시각이 밀리초까지", async () => {
+  const q = await import(UPQ_URL);
+  for (const n of ["image.png", "IMAGE.JPEG", "pasted.png", "blob", "", undefined]) assert.equal(q.isClipboardName(n), true, String(n));
+  for (const n of ["shot.png", "image-1.png", "my image.png", "pasted-note.txt", "blob.tar.gz"]) assert.equal(q.isClipboardName(n), false, n);
+  assert.equal(q.clipboardImageName(new Date(2026, 11, 2, 3, 4, 5, 6), "png"), "image-20261202-030405-006.png");
+});
+t("U8 폴더 잇기 — 리눅스 · 윈도우 노드(역슬래시) · 끝 구분자 · 섞인 구분자", async () => {
+  const q = await import(UPQ_URL);
+  assert.equal(q.joinUploadPath("/w/uploads", "a.png"), "/w/uploads/a.png");
+  assert.equal(q.joinUploadPath("/w/uploads/", "a.png"), "/w/uploads/a.png");
+  assert.equal(q.joinUploadPath("C:\\w\\uploads", "a.png"), "C:\\w\\uploads\\a.png");
+  assert.equal(q.joinUploadPath("C:/w\\uploads", "a.png"), "C:/w\\uploads/a.png");
+});
+t("U9 Enter 맡기 — 올리는 일이 없으면 안 맡는다 · 둘 다 끝나야 보낸다 · 같은 Enter 는 한 번 · 못 올리면 Enter 만 버린다 · Esc 는 삼키고 Ctrl+C 는 전한다", async () => {
+  const q = await import(UPQ_URL);
+  let h = new q.EnterHold();
+  assert.deepEqual(h.offer("\r"), { act: "pass", send: ["\r"] });
+  h.add(1); h.add(2);
+  assert.equal(h.offer("a").act, "pass", "글은 그대로 나간다");
+  assert.equal(h.offer("\x1b\r").act, "pass", "줄바꿈(Shift+Enter)은 맡지 않는다");
+  assert.deepEqual(h.offer("\r"), { act: "hold", send: [] });
+  assert.equal(h.offer("\r").act, "queue");
+  assert.equal(h.offer("b").act, "queue");
+  assert.equal(h.offer("\r").act, "queue");
+  assert.deepEqual(h.settle(1, true), { act: "none", send: [] });
+  assert.deepEqual(h.settle(1, true), { act: "none", send: [] }, "두 번 끝나도 무해");
+  assert.deepEqual(h.settle(2, true), { act: "sent", send: ["\r", "b", "\r"] });
+  assert.equal(h.holding(), false);
+  h = new q.EnterHold(); h.add(1); h.add(2); h.offer("\r"); h.offer("b"); h.offer("\r");
+  assert.deepEqual(h.settle(1, false), { act: "dropped", send: ["b"] }, "친 글은 잃지 않고 Enter 는 전부 버린다");
+  assert.deepEqual(h.settle(2, true), { act: "none", send: [] });
+  h = new q.EnterHold(); h.add(1); h.offer("\r"); h.offer("b");
+  assert.deepEqual(h.offer("\x1b"), { act: "cancel", send: ["b"] });
+  assert.equal(h.offer("\r").act, "hold", "거둔 뒤에도 아직 올리는 중이면 다시 맡는다");
+  assert.deepEqual(h.offer("\x03"), { act: "cancel", send: ["\x03"] });
 });
 
 // ── P: 동작 ──────────────────────────────────────────────────────────────────
@@ -585,6 +626,188 @@ t("P17 요청 머리 — 본문은 octet-stream(.json 이 전역 json 파서에 
   assert.equal(x.headers["Authorization"], "Bearer tok-5361");
   assert.ok(x.url.startsWith("/api/ui/terminal/sessions/t-5361/file?path=") && x.url.includes(encodeURIComponent("uploads/data.json")), x.url);
 });
+// ── N: 경로를 먼저 넣고 올린다(#6694) ─────────────────────────────────────────
+const DIR = "/work/shared/project/7/uploads";
+const pasteEv = (f: any): any => ({ clipboardData: { items: [{ kind: "file", type: f.type, getAsFile: () => f }], getData: () => "" }, preventDefault() { /* noop */ }, stopImmediatePropagation() { /* noop */ } });
+const clip = (n = 1): any => file("image.png", 12, n, "image/png");
+//  폴더를 이미 받아 둔 화면 — 한 번 올려 폴더를 알게 한 뒤 기록을 비운다(실제로는 boot 이 받아 둔다).
+async function warm(opts: CtxOpts = {}): Promise<Harness> {
+  const h = await makeCtx({ dir: DIR, ...opts });
+  h.mod.setupPaste(); h.mod.setupTermDrop();
+  h.zone.fire("paste", pasteEv(clip(999)));
+  await until(() => h.xhrs.length === 1, "첫 XHR");
+  h.xhrs[0].respond(200, { path: placed(h)[0] });
+  await until(() => !panel(h), "첫 올리기 끝");
+  h.sent.length = 0; h.xhrs.length = 0;
+  return h;
+}
+const placed = (h: Harness): string[] => pathsSent(h).map((s) => s.trim().slice(1, -1));
+const key = (h: Harness, d: string): void => { h.mod.handleTermData(d); };
+const okAll = (h: Harness, i: number): void => { h.xhrs[i].respond(200, { path: DIR + "/" + decodeURIComponent((/path=uploads%2F([^&]+)/.exec(h.xhrs[i].url) || [])[1]) }); };
+
+t("N1 ★신고 — 이미지를 붙여넣으면 그 이벤트 안에서(다음 글자보다 먼저) 경로가 들어간다 · 그 뒤 친 글은 경로 뒤에 온전히 남는다", async () => {
+  const h = await warm();
+  key(h, "가");
+  h.zone.fire("paste", pasteEv(clip()));
+  key(h, "나"); key(h, "다");   // 한 틱도 안 기다렸다
+  assert.equal(h.sent.length, 4, JSON.stringify(h.sent));
+  assert.match(h.sent[1], /^ '\/work\/shared\/project\/7\/uploads\/image-\d{8}-\d{6}-\d{3}\.png' $/);
+  assert.deepEqual([h.sent[0], h.sent[2], h.sent[3]], ["가", "나", "다"]);
+  await until(() => h.xhrs.length === 1, "XHR");
+  assert.ok(h.xhrs[0].url.includes(encodeURIComponent("uploads/" + placed(h)[0].split("/").pop())), "넣은 경로의 그 이름으로 올린다");
+  okAll(h, 0);
+  await until(() => !panel(h), "끝");
+  assert.equal(h.sent.length, 4, "다 올라가도 다시 넣지 않는다");
+});
+t("N2 같은 순간 두 장을 붙여넣어도 이름이 겹치지 않는다", async () => {
+  const h = await warm();
+  h.zone.fire("paste", pasteEv(clip(1))); h.zone.fire("paste", pasteEv(clip(2))); h.zone.fire("paste", pasteEv(clip(3)));
+  assert.equal(new Set(placed(h)).size, 3, JSON.stringify(placed(h)));
+  await until(() => h.xhrs.length === 3, "XHR");
+});
+t("N3 이름이 있는 여러 파일 — 겹치는 이름을 확인한 뒤 경로를 놓은 순서로 전부 먼저 넣고, 하나씩 올린다", async () => {
+  const h = await warm();
+  h.ls.push("a.png");
+  dropOnTerm(h, [file("a.png", 1, 1, "image/png"), file("b.mp4", 2, 2)]);
+  await until(() => h.xhrs.length === 1, "첫 XHR");
+  assert.deepEqual(placed(h), [DIR + "/a-2.png", DIR + "/b.mp4"], "첫 파일이 올라가는 중에 두 경로가 다 있다");
+  okAll(h, 0);
+  await until(() => h.xhrs.length === 2, "둘째 XHR");
+  okAll(h, 1);
+  await until(() => !panel(h), "끝");
+  assert.equal(placed(h).length, 2);
+});
+t("N4 폴더를 모르면(옛 노드 · 옛 서버) 종전대로 — 다 올린 뒤 서버가 준 경로를 한 번 넣는다", async () => {
+  const h = await makeCtx();
+  h.mod.setupPaste();
+  h.zone.fire("paste", pasteEv(clip()));
+  await until(() => h.xhrs.length === 1, "XHR");
+  assert.equal(pathsSent(h).length, 0);
+  h.xhrs[0].respond(200, { path: "/w/uploads/x.png" });
+  await until(() => pathsSent(h).length === 1, "경로");
+  assert.deepEqual(placed(h), ["/w/uploads/x.png"]);
+});
+t("N5 윈도우 노드 — 역슬래시 경로로 들어가고 서버 답과 같으면 다시 넣지 않는다", async () => {
+  const W = "C:\\Users\\me\\work\\uploads";
+  const h = await makeCtx({ dir: W });
+  h.mod.setupTermDrop();
+  dropOnTerm(h, [file("a b.png", 1, 1, "image/png")]);
+  await until(() => h.xhrs.length === 1, "XHR");
+  assert.deepEqual(placed(h), [W + "\\a_b.png"]);
+  h.xhrs[0].respond(200, { path: W + "\\a_b.png" });
+  await until(() => !panel(h), "끝");
+  assert.equal(placed(h).length, 1);
+});
+t("N6 올리는 중 Enter — 맡아 두고 알린다 · 그 뒤 친 글은 줄 선다 · 다 올라가면 Enter 가 먼저, 글이 뒤에 나간다", async () => {
+  const h = await warm();
+  h.zone.fire("paste", pasteEv(clip()));
+  await until(() => h.xhrs.length === 1, "XHR");
+  key(h, "봐줘"); key(h, "\r"); key(h, "다음"); key(h, "\x1b[I");
+  assert.deepEqual(h.sent.slice(1), ["봐줘", "\x1b[I"], "Enter 와 뒤 글은 아직 · 저절로 나가는 초점 보고는 지난다");
+  assert.ok(h.toasts().some((s) => /다 올리면 바로 보낼게요/.test(s)));
+  assert.match(part(rows(h)[0], "upq-sub").textContent, /다 올리면 바로 보낼게요\.$/);
+  okAll(h, 0);
+  await until(() => h.sent.length === 5, "보냄");
+  assert.deepEqual(h.sent.slice(3), ["\r", "다음"]);
+  key(h, "\r");
+  await until(() => h.sent.length === 6, "그다음 Enter");
+  assert.equal(h.sent[5], "\r", "올리는 것이 없으면 바로 나간다");
+});
+t("N7 경계 — 올리기가 끝난 뒤 · 경로를 먼저 넣지 않은 올리기(탐색기) 중의 Enter 는 맡지 않는다", async () => {
+  const h = await warm();
+  h.mod.setupDnd();
+  h.explorer.fire("drop", { dataTransfer: { types: ["Files"], files: [file("doc.pdf", 50, 1, "application/pdf")] }, preventDefault() { /* noop */ } });
+  await until(() => h.xhrs.length === 1, "XHR");
+  key(h, "\r");
+  assert.deepEqual(h.sent, ["\r"]);
+});
+t("N8 두 파일을 올리는 중 Enter — 앞 것만 끝나면 아직 · 둘 다 끝나야 보낸다", async () => {
+  const h = await warm();
+  h.zone.fire("paste", pasteEv(clip(1))); h.zone.fire("paste", pasteEv(clip(2)));
+  await until(() => h.xhrs.length === 2, "XHR");
+  key(h, "\r");
+  okAll(h, 0); await tick(20);
+  assert.equal(h.sent.includes("\r"), false);
+  okAll(h, 1);
+  await until(() => h.sent.includes("\r"), "보냄");
+  assert.equal(h.sent.filter((d) => d === "\r").length, 1);
+});
+t("N9 맡은 동안 못 올렸다 — Enter 를 보내지 않는다 · 친 글은 입력창에 남는다 · 줄과 알림이 경로를 지우라고 말한다", async () => {
+  const h = await warm();
+  h.zone.fire("paste", pasteEv(clip()));
+  await until(() => h.xhrs.length === 1, "XHR");
+  key(h, "\r"); key(h, "글");
+  h.xhrs[0].respond(413, { error: "파일이 너무 큽니다(1GB 초과)" });
+  await until(() => h.sent.includes("글"), "글");
+  await tick(120);
+  assert.equal(h.sent.includes("\r"), false, "없는 파일을 가리키는 글을 보내지 않는다");
+  assert.ok(h.toasts().some((s) => /보내지 않았어요/.test(s)));
+  assert.equal(part(rows(h)[0], "upq-sub").textContent, "올리지 못했어요. 파일이 너무 큽니다(1GB 초과) 입력창에 넣은 경로는 지워 주세요.");
+  key(h, "\r");
+  assert.equal(h.sent.at(-1), "\r", "그 뒤 Enter 는 막지 않는다");
+});
+t("N10 맡은 동안 Esc — 보내기만 거둔다(AI 에게 Esc 가 안 간다) · 올리기는 이어진다", async () => {
+  const h = await warm();
+  h.zone.fire("paste", pasteEv(clip()));
+  await until(() => h.xhrs.length === 1, "XHR");
+  key(h, "\r"); key(h, "\x1b");
+  assert.equal(h.sent.length, 1, JSON.stringify(h.sent));
+  assert.equal(h.xhrs[0].aborted, false);
+  assert.doesNotMatch(part(rows(h)[0], "upq-sub").textContent, /바로 보낼게요/);
+  okAll(h, 0); await until(() => !panel(h), "끝"); await tick(100);
+  assert.equal(h.sent.length, 1, "거둔 Enter 는 나중에도 안 나간다");
+});
+t("N11 [취소] — 터미널 줄에 남은 경로를 지워 달라고 말한다 · 맡은 Enter 는 버린다", async () => {
+  const h = await warm();
+  h.zone.fire("paste", pasteEv(clip()));
+  await until(() => h.xhrs.length === 1, "XHR");
+  key(h, "\r");
+  btnOf(rows(h)[0]).click();
+  await tick(20);
+  assert.equal(h.sent.includes("\r"), false);
+  assert.ok(h.toasts().some((s) => /취소했어요.*경로는 지워 주세요/.test(s)), JSON.stringify(h.toasts()));
+});
+t("N12 폰 — 고른 사진의 경로가 올라가기 전에 글 상자에 들어가고, 못 올리면 그 경로만 지운다(쓰던 글 보존)", async () => {
+  const h = await makeCtx({ mobile: true, dir: DIR });
+  h.mod.setupMobileDock(h.main);
+  const comp = h.main.find((n) => n.tag === "textarea")!;
+  comp.value = "이거"; comp.selectionStart = comp.selectionEnd = 2;
+  void h.mod.attachFilesToAgent([file("1.jpg", 30, 5, "image/jpeg"), file("2.jpg", 30, 6, "image/jpeg")]);
+  await until(() => h.xhrs.length === 1, "XHR");
+  assert.equal(comp.value, "이거 '" + DIR + "/1.jpg'  '" + DIR + "/2.jpg' ");
+  h.xhrs[0].netFail();
+  await until(() => h.xhrs.length === 2, "둘째");
+  assert.equal(comp.value, "이거 '" + DIR + "/2.jpg' ");
+  assert.equal(part(rows(h)[0], "upq-sub").textContent, "올리지 못했어요. 네트워크 연결이 끊겼어요.", "지웠으니 지워 달라고 하지 않는다");
+  assert.equal(pathsSent(h).length, 0);
+});
+t("N13 폰 — 올리는 중 [보내기]: 글은 터미널로 가고 Enter 는 다 올라간 뒤에 나간다", async () => {
+  const h = await makeCtx({ mobile: true, dir: DIR });
+  h.mod.setupMobileDock(h.main);
+  void h.mod.attachFilesToAgent([file("1.jpg", 30, 5, "image/jpeg")]);
+  await until(() => h.xhrs.length === 1, "XHR");
+  h.mod.__injectRefsForTest({ echoWaitMs: 30 });
+  const send = h.main.find((n) => /(^|\s)msend(\s|$)/.test(n.className))!;
+  send.fire("touchstart", { touches: [{ clientX: 9, clientY: 9 }], preventDefault() { /* noop */ } });
+  send.fire("touchend", { changedTouches: [{ clientX: 9, clientY: 9 }], preventDefault() { /* noop */ } });
+  await tick(150);
+  assert.equal(h.sent.join("").includes("1.jpg"), true, JSON.stringify(h.sent));
+  assert.equal(h.sent.includes("\r"), false, "아직");
+  okAll(h, 0);
+  await until(() => h.sent.includes("\r"), "보냄");
+});
+t("N14 연 뒤 세션 폴더가 바뀌었다 — 서버가 다른 경로로 답하면 맞는 경로를 다시 넣고 맡은 Enter 는 버린다", async () => {
+  const h = await warm();
+  h.zone.fire("paste", pasteEv(clip()));
+  await until(() => h.xhrs.length === 1, "XHR");
+  key(h, "\r");
+  h.xhrs[0].respond(200, { path: "/new/uploads/z.png" });
+  await until(() => placed(h).length === 2, "새 경로");
+  await tick(120);
+  assert.equal(placed(h)[1], "/new/uploads/z.png");
+  assert.equal(h.sent.includes("\r"), false);
+});
+
 t("P18 터미널 판이 서기 전(판 없음)에 이미지를 붙여넣어도 칸은 body 에 서고 오류 없이 올라간다", async () => {
   const h = await makeCtx({ noPanes: true });
   h.mod.setupPaste();   // 판이 없으면 body 에서 받는다(종전)
