@@ -177,8 +177,8 @@ export async function deliverPromptForMember(sessionId: string, memberId: string
  *  · desired-state 행이 없다 → deliver(종전 그대로 — 되살릴 좌표가 없는 세션은 이 판정의 대상이 아니다).
  *  · 이미 다른 세션으로 이어졌다(superseded_by) → stopped·moved — 복원 라우트가 이어진 id 를 돌려준다(#2231).
  *  · 스냅샷 좌표가 있다(nodeId) → deliver — 평소 길에 왕복을 더하지 않는다. 넣다가 실패하면 그때 묻는다(stoppedAfterNodeFailure).
- *  · 행의 좌표가 멤버 PC 인데 스냅샷에 없다 → 그 컴퓨터에 **직접** 묻는다: 끝남 확답이면 stopped. 살아 있다는 확답이면 방금 연 세션이다
- *    (이어 열기 직후의 말이 그 컴퓨터의 다음 보고보다 먼저 온다). 목록을 다시 받아 그 컴퓨터에 넣는다. 그 밖에는 unreachable
+ *  · 행의 좌표가 멤버 PC 인데 스냅샷에 없다 → 그 컴퓨터에 **직접** 묻는다: 끝남 확답이면 stopped. 끝나지 않았다고 하면 방금 연
+ *    세션일 수 있다(이어 열기 직후의 말이 그 컴퓨터의 다음 보고보다 먼저 온다). 목록을 다시 받아 거기 있으면 넣는다. 그 밖에는 unreachable
  *    (게이트웨이 큐는 그 컴퓨터에 닿지 않는다 — 넣으면 조용히 사라진다. 차라리 못 넣었다고 말한다).
  *  · 중앙 세션 → 끝난 사유(end_note.why)가 적힌 판만 tmux 에 묻고, 확답(sessionGoneVerdict)이 «없다» 면 stopped. «모른다»(null)·살아 있음은
  *    deliver(#835 — 확답만 믿는다). ⚠ 사유가 없는 판은 묻지 않는다 — 매니지드의 tmux 한 번은 중계 왕복 0.5~1초다(#3537 실측). 사유는 끄는 자리가
@@ -252,7 +252,8 @@ async function promptStopDeps(): Promise<PromptStopDeps> {
   return {
     state: (id) => getSessionState(id),
     memberPcNode: (raw) => { const n = relayNodeId(raw, reg.isSelfNode); return n && !reg.isSessionHostNode(n) ? n : ""; },
-    nodeGone: async (nodeId, id) => (reg.nodeOnline(nodeId) ? reg.nodeRpc<boolean>(nodeId, "gone", { id }).catch(() => null) : null),
+    //  붙어 있으면 스냅샷을 믿지 않고 그 컴퓨터에 직접 묻는다. 끊겨 있으면 «모름» 이고, 꺼졌다고 알려 온 격리 실행만 «끝남» 이다(#6707).
+    nodeGone: async (nodeId, id) => (reg.nodeOnline(nodeId) ? reg.nodeRpc<boolean>(nodeId, "gone", { id }).catch(() => null) : reg.nodeSessionGone(nodeId, id)),
     relist: (nodeId, id) => reg.nodeHasSession(nodeId, id),
     centralGone: (id) => sessionGoneVerdict(id),
   };

@@ -325,6 +325,10 @@ test("절전 ★ 먼저 통신을 막고 알린다 · 자는 동안 깨우지 �
   const m = machine(), x = await ready(m); await x.g.suspend(); assert.deepEqual(m.ops(), ["suspend"]); assert.equal(x.reports.at(-1), "off/sleeping"); assert.equal(await x.g.wake(), false); m.take(); x.pass(9e6); await x.g.tick(); assert.deepEqual(m.ops(), [], "자는 동안 유휴로 끈다");
   await x.g.resume(); assert.equal(m.take()[0][0], "resume"); assert.equal(x.g.state().state, "ready"); await x.g.suspend(); m.guestFails.add("resume"); m.boots = 0; await x.g.resume(); assert.equal(m.boots, 1); assert.equal(x.g.state().state, "ready");
 });
+test("켜는 도중에 잠들었다 깨어나도 ★ «쉬는 중» 이라고 알리지 않는다 · 하던 준비가 그대로 끝난다", async () => {
+  const m = machine(), a = await ready(m); await a.g.quit(); const x = guestOn(m, { dir: a.dir }); await x.g.setAccount(KIM); assert.equal(x.g.state().state, "idle"); let during; m.onBoot = () => { m.onBoot = null; during = (async () => { x.reports.length = 0; await x.g.suspend(); await x.g.resume(); return [...x.reports]; })(); };
+  assert.equal(await x.g.wake(), true); assert.deepEqual((await during).filter((r) => r.startsWith("idle")), [], "켜는 중인데 꺼졌다고 알린다"); assert.equal(x.g.state().state, "ready");
+});
 test("네트워크 ★ 이 컴퓨터의 주소를 켤 때 알리고, 다른 망으로 옮기면 다시 알린다 · 깨어날 때는 통신을 열기 전에", async () => {
   const m = machine(), x = guestOn(m), told = () => m.take().filter((l) => l[0] === "network").map((l) => l[1].hosts.join()); await x.g.setAccount(KIM); await x.g.enable();
   assert.deepEqual(m.log.find((l) => l[0] === "configure")[1].hosts, ["192.168.0.7"]); await x.g.tick(); assert.deepEqual(told(), [], "그대로인 주소를 또 알린다");

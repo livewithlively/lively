@@ -59,7 +59,8 @@ export function warmGuest(d = { seat: () => ensureHarnessSeat(owner(), WARM), dr
   if (warming) clearTimeout(warming);
   warming = setTimeout(() => {
     warming = null; warmed = true;
-    void d.seat().finally(d.drop).catch(() => { warmed = false; });   // 못 심었으면 다음 설치 때 다시 해 본다. 첫 세션도 스스로 심는다
+    //  자리를 못 만들었으면 다음 설치 때 다시 해 본다. 심다가 실패한 것은 여기까지 알려 오지 않는다(createSession). 그때는 첫 세션이 스스로 심는다.
+    void d.seat().finally(d.drop).catch(() => { warmed = false; });
   }, d.waitMs);
   warming.unref();
 }

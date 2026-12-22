@@ -498,7 +498,8 @@ export function createGuest(o) {
     async suspend() { asleep = true; if (phase === "running") await link.call("suspend", {}, 4000).catch((e) => log(`절전: ${e.message}`)); if (mine()?.node && view.state === "ready") { view = { state: "off", reason: "sleeping" }; await report(); } },
     async resume() {
       asleep = false;
-      if (phase !== "running") return account ? settle() : undefined;
+      //  켜는 중이었으면 하던 일이 끝나며 상태를 정한다. 여기서 «쉬는 중» 이라고 알리면 서버가 막 붙은 노드를 끊는다.
+      if (phase !== "running") return account && !starting ? settle() : undefined;
       await syncNetwork(link).catch((e) => log(`네트워크 설정: ${e.message}`));   // 통신을 열기 전에. 잠든 사이 다른 곳으로 옮겼을 수 있다
       try { const r = await link.call("resume", { at: now() }, 40_000); if (r?.network === "closed") set("preparing", "starting"); else if (!starting) set("ready"); }
       catch (e) { log(`복귀: ${e.message}`); await halt(); await start(); }
