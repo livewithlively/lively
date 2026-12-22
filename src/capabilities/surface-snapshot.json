@@ -4953,6 +4953,16 @@
   "input_hash": "0a4c61f36e8ea201"
  },
  {
+  "name": "org_slack_disconnect",
+  "scope": null,
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/org/slack/disconnect"
+  ],
+  "input_hash": "f831270477012e4f"
+ },
+ {
   "name": "org_slack_app_manifest",
   "scope": "memory",
   "mcp": true,

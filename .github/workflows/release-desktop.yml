@@ -240,11 +240,12 @@ jobs:
         run: node verify-update-manifest.mjs
 
       # ★ 산출물이 **실제로 뜨는지** 본다 — electron-builder 는 files 글롭이 틀려 렌더러가 통째로 빠져도
-      #  성공으로 끝난다. 빌드 로그가 아니라 뜬 앱의 DOM 으로 판정한다(desktop/verify-packaged.mjs).
-      #  헤드리스 러너라 리눅스는 xvfb 가 필요하고, 그마저 불안정하면 이 스텝만 실패해도 에셋은 남긴다.
+      #  성공으로 끝난다. 빌드 로그가 아니라 뜬 앱의 DOM 으로 판정한다(desktop/verify-packaged.mjs). 리눅스는 xvfb 가 필요해 뺐다.
+      #  실패하면 그 OS 의 자산을 올리지 않는다(continue-on-error 금지). 종전엔 켜 두어서, 스크립트가 시작도 못 하고 죽는 것이
+      #  넉 달 동안 초록으로 찍혔다(#3938). 창이 안 뜬 것만 스크립트가 세 번까지 다시 띄운다.
       - name: 산출물 실행 검증 (mac/win)
         if: matrix.name != 'linux'
-        continue-on-error: true
+        timeout-minutes: 8
         working-directory: desktop
         run: node verify-packaged.mjs
 

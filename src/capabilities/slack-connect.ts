@@ -17,7 +17,9 @@ import type { Capability } from "./types.js";
 import { HttpError } from "./rest-util.js";
 import { findMemberCollector, listCollectors, unitManagedOnSave, upsertCollector, type CollectorView } from "../org/store/collectors.js";
 import { isAdmin, canManageWorkspace } from "./principal.js";
-import { getMemberSecret, listSecretsByKindPublic, memberOwner, GATEWAY_OWNER } from "../org/credentials/member-secret-store.js";
+import { deleteMemberSecret, getMemberSecret, listSecretsByKindPublic, memberOwner, GATEWAY_OWNER } from "../org/credentials/member-secret-store.js";
+import { slackOffPlan, usesSlackBot, usesSlackLogin, type SlackOffPlan } from "../org/slack-disconnect.js";
+import { getMember } from "../org/store/members.js";
 import { SLACK_BOT_KIND, buildSlackAppManifest, slackAppCreateUrl, slackManifestProblems } from "../org/credentials/slack-oauth.js";
 import { getOrgProfile } from "../org/store.js";
 import { completeSlackInstall, slackAppReady } from "../org/credentials/oauth-broker.js";
@@ -178,6 +180,61 @@ const orgSlackCollectSet: Capability = {
   },
 };
 
+/** 나 말고 슬랙을 연결해 둔 활성 구성원 수 — 나갔거나 꺼진 사람의 남은 칸은 세지 않는다(그 사람을 기다리느라 못 끊지 않게). */
+async function otherSlackMembers(me: string): Promise<number> {
+  let n = 0;
+  for (const r of await listSecretsByKindPublic("slack_oauth")) {
+    if (!r.has_secret || r.scope_key !== "" || !r.owner.startsWith("member:")) continue;
+    const id = r.owner.slice("member:".length);
+    if (id !== me && (await getMember(id))?.state === "active") n++;
+  }
+  return n;
+}
+/** 못 읽으면 던진다 — 모르는 채로 «나뿐» 이라 보면 남의 수집까지 걷는다. */
+async function slackOffOf(me: string, canManage: boolean): Promise<SlackOffPlan & { others: number }> {
+  const [others, own, bots, all] = await Promise.all([
+    otherSlackMembers(me), getMemberSecret(memberOwner(me), "slack_oauth", ""), listSecretsByKindPublic(SLACK_BOT_KIND), listCollectors(),
+  ]);
+  const bot = bots.some((r) => r.owner === GATEWAY_OWNER) || all.some((c) => c.enabled && usesSlackBot(c));
+  return { ...slackOffPlan({ mine: !!own?.secret, others, bot, canManage }), others };
+}
+
+const orgSlackDisconnect: Capability = {
+  name: "org_slack_disconnect", title: "슬랙 연결 끊기",
+  description:
+    "슬랙 자료 연결을 끊는다. scope 없이 부르면 끊지 않고 어디까지 끊기는지만 준다 — scope: team(내 로그인 · 구성원 로그인과 봇으로 돌던 슬랙 수집 · 워크스페이스의 봇 연결을 모두 — 나 말고 연결한 구성원이 없고 워크스페이스를 관리할 수 있을 때) · " +
+    "mine(내 로그인만) · none(끊을 것이 없음), left: 끊은 뒤 남는 것(others 다른 구성원의 연결 · bot 봇 수집). " +
+    "끊으려면 받은 scope 를 그대로 보낸다 — 그사이 바뀌었으면 409. 이미 모은 자료 · 수집기와 읽은 위치 · 슬랙에 설치된 앱 · 리브와의 대화는 그대로다. ⚠ 사람이 확인한 뒤에 부른다. " +
+    "REST 등가: POST /api/ui/org/slack/disconnect {scope?}.",
+  //  로그인만 있으면 된다 — 자기 로그인을 지우는 일이고, 관리할 수 없는 사람도 «누가 끊을 수 있나» 를 들어야 한다. 워크스페이스의 것(team)은 핸들러가 관리 자격으로 가른다.
+  scope: null, mutates: true,
+  input: { scope: z.enum(["team", "mine"]).optional().describe("끊을 범위 — 앞서 받은 scope. 생략하면 보기만 한다") },
+  expose: { mcp: true, rest: [{ method: "POST", paths: ["/api/ui/org/slack/disconnect"], parse: (req) => ({ scope: (req.body as { scope?: unknown } | undefined)?.scope }) }] },
+  handler: async (input, user, ctx) => {
+    if (!user?.userId) throw new HttpError(401, "인증이 필요합니다");
+    if (user.appId || user.appServer || user.toolCeiling != null) throw new HttpError(403, "슬랙 연결은 사람이 직접 끊습니다 — 앱 · 에이전트의 토큰으로는 할 수 없습니다");
+    const me = user.userId, want = (input as { scope?: unknown } | undefined)?.scope;
+    const plan = await slackOffOf(me, canManageWorkspace(user));
+    if (want === undefined) return { ...plan, disconnected: false };
+    if (want !== "team" && want !== "mine") throw new HttpError(400, "scope 는 team · mine 중 하나입니다");
+    if (plan.scope !== want) throw new HttpError(409, "그사이 슬랙 연결 상태가 바뀌었어요. 화면을 새로 열어 다시 확인해 주세요.");
+    const stopped: number[] = [];
+    if (want === "team") {
+      //  수집기를 먼저 끈다 — 칸만 지우고 끄기가 실패하면 수집기가 «연결이 없습니다» 로 도는 채 남는다(노션 끊기와 같은 차례). 도중에 실패하면 다시 눌러 이어서 끊는다.
+      //   구성원의 로그인으로 도는 것은 내 것만이 아니라 모두 끈다 — 여기서는 연결한 활성 구성원이 나뿐이라, 남은 것은 나갔거나 꺼진 사람의 것이다. 토큰을 직접 넣은 수집기는 둔다.
+      for (const c of await listCollectors()) {
+        if (!c.enabled || !(usesSlackBot(c) || usesSlackLogin(c))) continue;
+        await upsertCollector({ id: c.id, enabled: false }, me, ctx?.source ?? "web");
+        stopped.push(c.id);
+      }
+      for (const r of await listSecretsByKindPublic(SLACK_BOT_KIND)) if (r.owner === GATEWAY_OWNER) await deleteMemberSecret(GATEWAY_OWNER, SLACK_BOT_KIND, r.scope_key);
+    }
+    await deleteMemberSecret(memberOwner(me), "slack_oauth", "");   // 내 로그인으로 돌던 수집기는 이 지우기가 끈다(collector-orphans)
+    logger.info({ by: me, scope: want, left: plan.left, stopped }, "슬랙 자료 연결을 끊었다");
+    return { ...plan, disconnected: true, stopped };
+  },
+};
+
 // 셀프호스팅용 — 이 게이트웨이의 콜백이 박힌 Slack 앱 매니페스트 + 한 클릭 생성 링크(#1881 §4). 관리탭 슬랙 셋업이 연다.
 const orgSlackAppManifest: Capability = {
   name: "org_slack_app_manifest", title: "Slack 앱 매니페스트(한 클릭 생성 링크)",
@@ -215,4 +272,4 @@ const orgSlackOauthComplete: Capability = {
   },
 };
 
-export const slackConnectCapabilities: Capability[] = [orgSlackCollect, orgSlackCollectSet, orgSlackAppManifest, orgSlackOauthComplete];
+export const slackConnectCapabilities: Capability[] = [orgSlackCollect, orgSlackCollectSet, orgSlackDisconnect, orgSlackAppManifest, orgSlackOauthComplete];

@@ -449,4 +449,54 @@ await ta("[H5·#6591] 일하는 중·기본 권한 모드(꼬리 안내 감춤)�
   assert.ok(!sfp.claudeInputReady(TRUST_ASK) && !sfp.claudeInputReady(RESUME_ASK) && !sfp.claudeInputReady(""));
 });
 
+// ── #6728 느린 컴퓨터(윈도우 노드 psmux) — 답이 끊긴 것을 «없다» 로 읽어 지시를 버리지 않는다 ─────────────────
+const cutOff = (): Error => Object.assign(new Error("Command failed: psmux.exe has-session -t box-test\n"), { killed: true, signal: "SIGTERM", stderr: "" });
+async function slowInject(o: { peekFails?: number; send: (n: number) => Error | null }) {
+  let now = 0; let peeks = 0; let tries = 0; const typed: string[] = [];
+  const runtime = {
+    peek: async () => { if (peeks++ < (o.peekFails ?? 0)) { now += 5_000; throw cutOff(); } return { pane: CODEX_READY, paneCmd: "codex" }; },
+    sleep: async (ms: number) => { now += ms; }, now: () => now,
+    send: async (_id: string, text: string) => { const e = o.send(++tries); if (e) { now += 5_000; throw e; } typed.push(text); },
+    trustKeys: { down: async () => {}, enter: async () => {} },
+  };
+  const err = await injectFirstPromptWithRuntime("box-test", "codex", "첫 지시", undefined, runtime).then(() => null, (e: Error) => e);
+  return { typed, tries, now, err };
+}
+const { SendKeysNotStarted } = await import("./send-keys.js");
+await ta("[S1·#6728] ★★ 세션 확인이 시간 초과로 끊기면 버리지 않고 다시 넣는다 — 정확히 한 번(2026-12-22 실제 사고)", async () => {
+  const r = await slowInject({ send: (n) => (n <= 3 ? new SendKeysNotStarted(cutOff()) : null) });
+  assert.deepEqual([r.typed, r.tries, r.err], [["첫 지시"], 4, null]);
+});
+await ta("[S2·#6728] ★★ 글자를 싣다 멈춘 실패는 다시 치지 않는다 — 두 번 가면 안 된다", async () => {
+  const r = await slowInject({ send: () => cutOff() });
+  assert.equal(r.tries, 1);
+  assert.ok(r.err);
+});
+await ta("[S3·#6728] ★ 화면 조회가 15초 넘게 끊겨도(느림) 들고 있다가 넣는다", async () => {
+  const r = await slowInject({ peekFails: 8, send: () => null });
+  assert.ok(r.now > sfp.FIRST_PROMPT_PEEK_GRACE_MS);
+  assert.deepEqual(r.typed, ["첫 지시"]);
+});
+await ta("[S4·#6728] 끝없이 붙들지는 않는다 — 상한을 넘기면 실패를 알린다", async () => {
+  const r = await slowInject({ send: () => new SendKeysNotStarted(cutOff()) });
+  assert.ok(r.err instanceof SendKeysNotStarted);
+  assert.ok(r.now > sfp.FIRST_PROMPT_SLOW_GRACE_MS && r.now < sfp.FIRST_PROMPT_SLOW_GRACE_MS * 1.1, `${r.now}ms`);
+});
+await ta("[S5·#6728] ★★ 되살린 세션 — 화면 조회가 끊기면 안 보고 치지 않는다. 입력창이 뜬 뒤 한 번 넣는다(잃는 말 0)", async () => {
+  const w = heldWorld("s5", (ms) => (ms < 5_000 ? "" : EMPTY_BOX));
+  const real = w.runtime.peek; let n = 0;
+  w.runtime.peek = async () => { if (n++ === 0) throw cutOff(); return real(); };
+  assert.equal(await w.send("다시 시작"), "held");
+  await w.settle(() => w.got.length + w.lost.length >= 1);
+  assert.deepEqual([w.got, w.lost], [["다시 시작"], []]);
+});
+await ta("[S6·#6728] ★ 들고 있던 말도 세션 확인이 끊기면 다시 넣는다 — 정확히 한 번", async () => {
+  const w = heldWorld("s6", () => EMPTY_BOX);
+  const real = w.runtime.send; let n = 0;
+  w.runtime.send = async (id: string, text: string) => { if (n++ < 2) throw new SendKeysNotStarted(cutOff()); return real(id, text); };
+  assert.equal(await w.send("말"), "held");
+  await w.settle(() => w.got.length >= 1);
+  assert.deepEqual([w.got, w.lost, n], [["말"], [], 3]);
+});
+
 console.log(`session-first-prompt: ${pass + asyncPass} passed`);
