@@ -980,6 +980,7 @@ export function __injectRefsForTest(refs: Record<string, any>): void {
   if ('explorerEl' in refs) explorerEl = refs.explorerEl;
   if ('mdockEl' in refs) mdockEl = refs.mdockEl;   // #5820 입력칸 접기 시험 — 글 상자가 켜진 폰 화면으로 둔다
   if ('echoWaitMs' in refs) ECHO_WAIT_MS = refs.echoWaitMs;
+  if ('captureLostMs' in refs) CAPTURE_LOST_MS = refs.captureLostMs;
   if ('termMeta' in refs) applyTermUi(refs.termMeta);
 }
 let curDir = '';
@@ -1189,6 +1190,10 @@ function writeCursor(st) { try { term.write('\x1b[' + (st.cy + 1) + ';' + (st.cx
 //  발생하지 않으므로 자동으로 무영향이고, 백엔드 종류를 클라가 알 필요도 없다.
 const BACKFILL_WAIT_MS = 900;   // 상태 블록 뒤 이 시간 안에 백필이 없으면 '캡처 불가'로 본다
 const MAX_NUDGES = 3;           // 연결당 상한 — 회복이 안 될 때 화면이 무한히 깜빡이지 않게
+// psmux 는 캡처에 답하지 않으면 그 제어 스트림이 **통째로 멈춘 것**이다(#5577 실측 — 뒤이은 상태 질의 · 크기 변경도 무응답).
+//  같은 스트림으로 보내는 넛지는 닿지 않으므로 다시 붙는 수밖에 없다. 느린 노드의 늦은 답을 멈춤으로 읽지 않게 더 기다린다.
+let CAPTURE_LOST_MS = 2500;
+let captureStalled = false;     // 이 화면에서 캡처가 스트림을 멈춘 적이 있다 — 다시는 걸지 않는다(안 그러면 붙을 때마다 멈춘다)
 let backfillWatch = null, nudgeTries = 0, needBackfill = false, lastKnownState = null;
 // forceRedraw 가 '백엔드를 몰라' 미뤄둔 재캡처 — 상태블록이 오면 그 사실로 캡처/넛지를 판정한다(아래 state 핸들러).
 let wantRedrawCap = false;
@@ -1227,11 +1232,24 @@ export function captureSafeBackend(st) {
  *  대신 **포그라운드가 셸인지**로 가른다. 이 축은 두 방향 모두에서 맞다:
  *   - 셸 팬은 캡처가 정상이고, 셸은 SIGWINCH 로 다시 그리지 않으므로 **캡처 말고는 복원 수단이 없다**.
  *   - 앱 팬은 캡처가 스트림을 잠그지만, 앱은 리사이즈에 전체를 다시 그리므로 **넛지로 복원된다**.
- *  (같은 축을 paneMouseMode 도 이미 쓴다 — tmux flag 가 stale 인지 가리는 단서.) */
+ *  (같은 축을 paneMouseMode 도 이미 쓴다 — tmux flag 가 stale 인지 가리는 단서.)
+ *
+ *  ⚠⚠ 그런데 psmux 의 `cmd` 는 **앱이 지금 부리는 자식**이다(#5577, 2026-12-22 실측 psmux 3.3.7): Claude 가 도구를 돌리는 동안
+ *   `alt=1 cmd=bash` 로 온다. 이름만 보면 «셸 팬» 이라 캡처가 나갔고, 스트림이 멈춰 «터미널로 보기» 가 빈 화면으로 남았다.
+ *   그래서 psmux 에서는 이름에 두 가지를 더 본다 — 이 세션이 AI 세션인가(paneIsShell) · 전체 화면 앱이 떠 있나(alt).
+ *   alt=0 은 여전히 «앱 없음» 의 근거가 못 된다(위 2026-08-11 실측). alt=1 만 «앱 있음» 으로 읽는다. */
 export function captureAllowed(st) {
   if (!st) return false;                         // 미상이면 걸지 않는다(위 fail-open 함정)
   if (captureSafeBackend(st)) return true;       // tmux — 앱이 돌든 말든 캡처가 정상
-  return isShellCmd(st.cmd);                     // psmux — 포그라운드가 셸일 때만(cmd 미상이면 금지)
+  return paneIsShell(st) && !st.alt;             // psmux — 맨 셸일 때만(cmd 미상이면 금지)
+}
+/** 이 팬을 지금 **맨 셸**이 쥐고 있나 — 순수. st.harness 는 applyPaneState 가 싣는 이 세션의 하네스(모르면 빈 값).
+ *  psmux 의 AI 세션은 포그라운드가 셸로 보여도 셸이 아니다: 윈도우 노드는 AI 실행 파일을 셸 없이 팬에 바로 띄우므로
+ *  (src/terminal/catalog.ts harnessLaunchArgv) AI 가 끝나면 팬도 끝난다 — 보이는 셸은 AI 가 부리는 도구다.
+ *  tmux 의 AI 세션은 런처 셸이 남을 수 있어 종전대로 이름만 본다. */
+export function paneIsShell(st) {
+  if (!st || !isShellCmd(st.cmd)) return false;
+  return captureSafeBackend(st) || !st.harness || st.harness === 'shell';
 }
 // 크기 넛지 실행 — 앱이 리사이즈를 두 번 받아 화면 전체를 다시 그린다.
 function doNudge() {
@@ -1252,32 +1270,44 @@ function doNudge() {
 }
 function armBackfillWatch() {
   clearBackfillWatch();
+  const sock = ws;
+  const canStall = !captureSafeBackend(lastKnownState);
   backfillWatch = setTimeout(() => {
     backfillWatch = null;
+    if (ws !== sock) return;                   // 그 사이 다시 붙었다 — 이 캡처의 연결이 아니다
     const st = pendingPaneState;
     if (!st) return;                           // 캡처가 도착해 소비됐다 — 할 일 없음
     // ⚠ 종전엔 여기서 `|| !st.alt` 로 한 번 더 걸렀는데, psmux 는 alt 를 사실상 항상 0 으로 보고하므로(ConPTY 가
     //  1049h 를 안 흘린다 — captureAllowed 주석의 실측) **이 폴백이 한 번도 발동하지 못했다**. 캡처를 보냈는데
     //  안 돌아왔다는 사실 자체가 이미 이상 신호다 — 팬 상태와 무관하게 재그리기를 시도한다.
     pendingPaneState = null;                   // 이 백필은 오지 않는다 — 커서 복원 대상도 없다
+    if (canStall) {
+      dlog('backfill', '캡처가 제어 스트림을 멈췄다 → 캡처 없이 다시 붙는다 · cmd=' + (st.cmd || '?'));
+      captureStalled = true;
+      reattach();
+      return;
+    }
     dlog('backfill', '보낸 캡처가 안 돌아왔다 → 크기 넛지로 재그리기 유도');
     doNudge();
-  }, BACKFILL_WAIT_MS);
+  }, canStall ? CAPTURE_LOST_MS : BACKFILL_WAIT_MS);
 }
 export function parsePaneState(line) {
   const m: any = {};
   for (const tok of String(line).trim().split(/\s+/)) { const i = tok.indexOf('='); if (i > 0) m[tok.slice(0, i)] = tok.slice(i + 1); }
   const num = (k) => { const n = parseInt(m[k], 10); return Number.isFinite(n) ? n : null; };
   const any = num('any'), btn = num('btn'), std = num('std'), sgr = num('sgr'), cx = num('cx'), cy = num('cy');
+  // psmux 의 any 는 «무엇이든 켜짐» 이다 — 1002 만 켜도 any=1 btn=1(3.4.0 실측). 그대로 쓰면 앱이 청하지 않은 이동 보고(1003)까지 켠다.
+  const any1003 = any === 1 && !(m.mux === 'psmux' && (btn === 1 || std === 1));
   return {
     alt: num('alt') === 1,
     mouseOn: any === 1 || btn === 1 || std === 1,   // 1003/1002/1000 중 하나라도 = tmux flag 상 마우스 리포트 요구
-    any: any === 1, btn: btn === 1, std: std === 1, sgr: sgr === 1,
+    any: any1003, btn: btn === 1, std: std === 1, sgr: sgr === 1,
     mux: m.mux || '',                               // 백엔드(tmux|psmux) — 서버가 알려주면 이게 답
     // 구 노드 번들엔 mux 토큰이 없다 → 지문으로 판별한다: psmux 는 마우스 flag 포맷변수를 구현하지 않아
     //  `any= btn= std= sgr=` 처럼 **전부 빈 값**으로 온다(실측). tmux 는 0/1 을 준다.
     flagsMissing: any === null && btn === null && std === null && sgr === null,
     codexLaunch: num('codex_launch') === 1,          // psmux pane을 Codex 실행 파일이 직접 시작했는지
+    appLaunch: num('shell_launch') === 0,            // psmux pane을 셸이 아닌 앱이 직접 시작했는지 — 값이 없으면(구 노드 번들) 모르는 것이라 false
     cmd: m.cmd || '',                               // foreground 프로세스 — flag 가 stale 인지 가리는 단서(paneMouseMode)
     cx, cy, hasCursor: cx !== null && cy !== null,
   };
@@ -1298,20 +1328,34 @@ export function parsePaneState(line) {
 //  `cmd=claude`) → 종전 판정은 '없음'을 '꺼짐'으로 읽어 'none' → applyPaneState 가 살아있는 앱의 트래킹을 껐다
 //  → alt-screen 에서 xterm 이 휠을 화살표로 폴백. 앱이 다시 그리며(넛지) 1003h 를 재발행할 때까지 몇 초.
 //  psmux 상태블록은 마우스에 관해 **정보가 없다** — 그때의 진실은 xterm 이 스트림에서 스스로 추적한 모드뿐이다.
+//
+// ⚠ #6739 (2026-12-22 신고): "윈도우에서 연결이 지연되거나 끊길 때마다 휠이 ↑/↓ 로 입력된다". 위 두 규칙의 틈이었다.
+//  psmux 는 클로드가 도구를 실행하는 동안 포그라운드를 powershell 로 보고한다 → 다시 붙는 순간의 상태블록 하나에 '셸 = 앱 없음'
+//  으로 읽혀 살아있는 앱의 트래킹이 꺼졌다. psmux 는 다시 붙어도·다시 그려도 모드를 재발행하지 않고, 그 뒤의 상태블록은 'keep'
+//  이라 켜지도 못해 굳었다. 그래서 psmux 에선 ① 앱이 직접 시작한 창(appLaunch — 앱이 끝나면 창도 끝난다)의 셸 이름은 도구로
+//  보고 ② 켜짐은 믿어 되살린다(3.4.0 실측: 앱이 켜고 끄는 대로 따라온다). 꺼짐은 여전히 끄는 근거로 쓰지 않는다 — 3.3.7 의 빈 값과 못 가른다.
 export function paneMouseMode(st) {
   if (!st) return 'none';
   // Codex가 만든 전체 화면에서 psmux가 잠시 셸 도구를 보고해도 앱이 종료된 것은 아니다.
   if (st.mux === 'psmux' && st.alt && st.codexLaunch) return 'keep';
-  if (isShellCmd(st.cmd)) return 'none';              // 셸이 포그라운드 = 앱 없음. flag 유무와 무관(psmux 에서도 성립 — #1302 보호 유지)
-  if (!paneMouseKnown(st)) return 'keep';             // flag 를 못 주는 백엔드 — xterm 자체 추적을 건드리지 않는다
-  if (!(st.any || st.btn || st.std)) return 'none';
+  if (paneIsShell(st) && !appOwnsScreen(st)) return 'none';   // 셸이 포그라운드 = 앱 없음. flag 유무와 무관(psmux 에서도 성립 — #1302 보호 유지)
+  const on = st.any || st.btn || st.std;
+  if (!paneMouseKnown(st) && !(st.mux === 'psmux' && st.alt && on)) return 'keep';   // 말해주지 않은 것 — xterm 자체 추적을 건드리지 않는다
+  if (!on) return 'none';
   return st.any ? 'any' : st.btn ? 'drag' : 'vt200';  // 1003 > 1002 > 1000 (상위모드 우선)
+}
+/** psmux 창을 앱이 직접 시작했고 지금 전체 화면인가 — 그러면 앞쪽 명령이 무엇이든 그 화면은 앱의 것이다. 순수. */
+function appOwnsScreen(st) { return st.mux === 'psmux' && !!st.alt && !!st.appLaunch; }
+/** 앱은 마우스를 켜 뒀다는데 이 브라우저에는 꺼져 있을 때, 휠을 방향키로 바꾸지 말고 상태 답을 기다릴 창인가(#6739). 순수.
+ *  방향키는 클로드의 이전 프롬프트를 불러온다. 답이 오면 추적이 켜지거나(스크롤) 꺼짐으로 확인된다(종전 방향키 스크롤). */
+function wheelAwaitsMouse(st) {
+  const m = paneMouseMode(st);   // 답이 추적을 켤 창에서만 기다린다 — 'keep'(코덱스)에서 기다리면 휠이 영영 안 먹는다
+  return m !== 'none' && m !== 'keep' && appOwnsScreen(st);
 }
 /** 이 상태블록이 마우스 트래킹 모드를 **말해주는가** — 순수(전역 의존 없음).
  *  tmux 는 mouse_*_flag 를 0/1 로 준다 → 안다. psmux(Windows 노드)는 그 포맷변수를 구현하지 않아 **전부 빈 값**으로
- *  온다(실측 psmux 3.3.7: `alt=1 any= btn= std= sgr= cmd=claude`) → 모른다. 서버가 mux=psmux 라고 알려주면 flag 가
- *  0/1 로 와도 믿지 않는다 — ConPTY 가 앱 출력을 정규화하는 뒤에서 psmux 가 모드를 추적한다는 검증이 없고, 틀린 0 을
- *  믿으면 살아있는 앱의 마우스를 끄는 이 버그가 그대로 재발한다(그 검증이 생기면 이 게이트를 좁혀라).
+ *  온다(실측 psmux 3.3.7: `alt=1 any= btn= std= sgr= cmd=claude`) → 모른다. 서버가 mux=psmux 라고 알려주면 0 을 믿지
+ *  않는다 — 틀린 0 을 믿으면 살아있는 앱의 마우스를 끄는 이 버그가 그대로 재발한다. 1 은 paneMouseMode 가 따로 믿는다(#6739).
  *  구 노드 번들(mux 토큰 없음)은 '전부 빈 값' 지문으로 psmux 를 알아본다(captureSafeBackend 와 같은 축). */
 // ── 휠 폴백 래치 끊기 (#1943 후속) ─────────────────────────────────────────────
 // alt-screen 인데 클라 xterm 의 마우스 트래킹이 꺼져 있으면 xterm 은 휠을 ↑/↓ 키로 폴백한다(xterm 의 정상 설계).
@@ -1364,12 +1408,13 @@ export function isAutoReply(d) {
 // 클라 xterm 상태를 tmux pane 실상태에 맞춘다. 모든 쓰기는 '실제 불일치일 때만'(가드) — 일치하면 no-op.
 export function applyPaneState(st) {
   if (!term || !st) return;
+  st.harness = TERM_UI.harness;   // 노드의 보고엔 없다 — 연결 전에 받은 세션 메타가 안다(paneIsShell)
   lastKnownState = st;   // 소비되지 않는 사본 — forceRedraw 가 '캡처를 걸어도 되나'를 판단하는 근거
   //  #4135 — **이 pane 에서 지금 무엇이 도는가**를 부모(세션 화면)에게 알린다. 목록 행의 모드 값은 낡을 수 있고
   //   (노드 스냅샷이 옛 번들이면 «app-server» 라고 말한다), 그 값만 믿으면 멀쩡히 코덱스가 도는 터미널 위에
   //   «여기 친 말은 Codex 에게 가지 않습니다» 라는 **거짓 경고**가 선다(원준님 실측 2026-09-25).
   //   여기서 보는 것은 추측이 아니라 tmux 가 말한 포그라운드 명령이다 — 그것이 목록을 이긴다.
-  try { postPaneCmd(String(st.cmd || '')); } catch (_) { /* 부모가 없다(단독 탭) */ }
+  try { postPaneCmd(String(st.cmd || ''), paneIsShell(st)); } catch (_) { /* 부모가 없다(단독 탭) */ }
   pendingPaneState = st; // 바로 뒤따르는 백필의 커서 복원용
   lastStateAt = Date.now();
   // alt-screen 동기화 — 추측(옛 #252)이 아니라 tmux 실상태로. 앱 alt인데 클라 normal → 진입(#252 재접속 보정),
@@ -1399,7 +1444,7 @@ export function applyPaneState(st) {
       if (xtOn) {
         // **왜** 껐는지를 남긴다(#1943 후속). 이 한 줄이 없어서 "휠이 화살표가 된다"의 트리거를 제보로만
         //  추정해야 했다 — 끈 순간의 근거(셸 오인인지 flag 0 인지)가 진단에 남으면 한 번의 제보로 확정된다.
-        dlog('mouse', 'off ' + xtMode + ' ← ' + (isShellCmd(st.cmd) ? '포그라운드가 셸(cmd=' + st.cmd + ')' : 'tmux flag 전부 0')
+        dlog('mouse', 'off ' + xtMode + ' ← ' + (paneIsShell(st) ? '포그라운드가 셸(cmd=' + st.cmd + ')' : 'tmux flag 전부 0')
           + ' · any=' + (st.any ? 1 : 0) + ' btn=' + (st.btn ? 1 : 0) + ' std=' + (st.std ? 1 : 0)
           + ' alt=' + (st.alt ? 1 : 0) + ' mux=' + (st.mux || '?'));
         term.write('\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1005l\x1b[?1006l\x1b[?1015l'); // 앱 off → 전 모드 해제
@@ -1553,13 +1598,18 @@ function forceRedraw() {
 //  다시 수행해 페이지 새로고침에 준하는 복구를 한다(이미 검증된 자동재연결 경로 재사용, tmux 세션은 영속).
 function softReconnect() {
   if (sessionEnded) return;      // 종료된 세션엔 붙을 곳이 없다(#835) — 마지막 화면을 그대로 둔다
+  focusOnNextOpen = true;        // #6458 — 사람이 누른 복구다. 붙으면 이어 칠 수 있게 초점을 돌려준다(자동 재연결은 안 준다)
+  reattach();
+  try { statusEl.textContent = '복구 중…'; statusEl.className = 'status'; } catch (_) { /* noop */ }
+}
+/** 새 제어 스트림으로 다시 붙어 현재 화면을 처음부터 받는다. 초점은 건드리지 않는다 — 사람이 누른 복구만 준다(softReconnect). */
+function reattach() {
+  if (sessionEnded) return;
   try { if (fit && term) fitTerm(); } catch (_) { /* noop */ }
   didBackfill = false;           // 재연결 시 현재 화면 백필을 다시 받게
-  focusOnNextOpen = true;        // #6458 — 사람이 누른 복구다. 붙으면 이어 칠 수 있게 초점을 돌려준다(자동 재연결은 안 준다)
   reconnectDelay = 250;          // 즉시성 — onclose 자동재연결이 곧바로 붙도록 짧게
   if (ws && ws.readyState <= 1) { try { ws.close(); } catch (_) { /* noop */ } } // onclose → scheduleReconnect → connectNow
   else { connectNow(); }         // 이미 끊겨 있으면 바로 연결
-  try { statusEl.textContent = '복구 중…'; statusEl.className = 'status'; } catch (_) { /* noop */ }
 }
 // 웹폰트(자체호스팅 D2Coding ~1.5MB·Google 라틴 글꼴)를 '명시적으로' 즉시 로드한다 — 새로고침 폰트
 //  미적용의 근본 원인 차단. @font-face 는 '글리프가 실제로 그려질 때' lazy 로드되므로, 첫 진입처럼
@@ -3797,6 +3847,7 @@ export function setupWheel() {
       sendCodexPageScroll(n);
       return false;
     }
+    if (alt && wheelAwaitsMouse(lastKnownState)) return false;   // 상태를 되찾는 중(#6739) — 재질의는 휠 리스너(wheelResyncAction)가 한다
     if (alt) return true;                            // 마우스모드 아닌 alt 앱(옛 pager 등) → xterm 기본
     if (n) term.scrollLines(n);
     return false;
@@ -3840,6 +3891,12 @@ export function setupTouch() {
       sendInput(seq);
     } else if (codexInput === 'page') {
       sendCodexPageScroll(n);
+    } else if (alt && wheelAwaitsMouse(lastKnownState)) {
+      // 휠과 같다 — 마우스 상태를 되찾을 때까지 방향키로 바꾸지 않는다(#6739). 스와이프는 휠 리스너를 안 지나므로 여기서 묻는다.
+      if (Date.now() - lastMouseProbeAt >= WHEEL_RESYNC_GAP_MS && ws && ws.readyState === 1) {
+        lastMouseProbeAt = Date.now();
+        try { ws.send(JSON.stringify({ t: 'st' })); } catch (_) { /* noop */ }
+      }
     } else if (alt) {
       let seq = '';
       for (let i = 0; i < reps; i++) seq += n < 0 ? '\x1b[A' : '\x1b[B';
@@ -4054,7 +4111,7 @@ let questionRows: HTMLElement | null = null;
 let paintedQuestion = '';
 
 function currentQuestion(): CodexQuestion | null {
-  if (TERM_UI.harness !== 'codex' || !term || sessionEnded || ws?.readyState !== 1 || isShellCmd(lastKnownState?.cmd)) return null;
+  if (TERM_UI.harness !== 'codex' || !term || sessionEnded || ws?.readyState !== 1 || paneIsShell(lastKnownState)) return null;
   const b = term.buffer.active;
   if (b.viewportY !== b.baseY) return null;
   return codexQuestion(screenTail(term.rows));
@@ -5197,10 +5254,11 @@ async function loadSessionMeta() {
 //   (호출부마다 손으로 알리면 언젠가 한 군데를 빠뜨린다).
 //  #4135 — 프레임이 마지막으로 본 pane 포그라운드 명령. 부모에게 보내는 상태에 함께 실린다.
 let lastPaneCmd = '';
+let lastPaneShell = false;
 let paneCmdPost: (() => void) | null = null;
-function postPaneCmd(cmd: string): void {
-  if (cmd === lastPaneCmd) return;   // 값이 바뀔 때만 — 상태 마커는 재접속마다 온다
-  lastPaneCmd = cmd;
+function postPaneCmd(cmd: string, shell: boolean): void {
+  if (cmd === lastPaneCmd && shell === lastPaneShell) return;   // 값이 바뀔 때만 — 상태 마커는 재접속마다 온다
+  lastPaneCmd = cmd; lastPaneShell = shell;
   if (paneCmdPost) paneCmdPost();
 }
 
@@ -5267,8 +5325,8 @@ function setupEmbedBridge() {
         cls: String(statusEl.className || '').replace('status', '').trim(),
         //  #4135 — 지금 이 pane 에서 도는 것(빈 문자열 = 모름). 세션 화면이 «여기는 셸이다» 안내를 그릴지 말지를
         //   목록 행이 아니라 **이 값**으로 정한다. 목록은 낡을 수 있고, 이건 tmux 가 방금 말한 사실이다.
-        //  판정도 여기서 한다(isShellCmd 는 이 파일의 지식이다) — 부모가 같은 목록을 다시 짓지 않게.
-        paneCmd: lastPaneCmd, paneShell: lastPaneCmd ? isShellCmd(lastPaneCmd) : null }, location.origin);
+        //  판정도 여기서 한다(paneIsShell 은 이 파일의 지식이다) — 부모가 같은 목록을 다시 짓지 않게.
+        paneCmd: lastPaneCmd, paneShell: lastPaneCmd ? lastPaneShell : null }, location.origin);
     } catch (_) { /* 부모가 없거나 닫혔다 */ }
   };
   paneCmdPost = post;   // applyPaneState 가 값이 바뀔 때 다시 부른다
@@ -6431,7 +6489,7 @@ function resumeAlive() {
   reconnectDelay = 400;
   connectNow();
 }
-async function connectNow() {
+export async function connectNow() {
   if (sessionEnded) return; // 종료 확정 세션 — 어떤 트리거(탭 복귀·포커스)로도 다시 붙지 않는다
   if (connecting) return;
   if (ws && ws.readyState <= 1) return; // 이미 OPEN/CONNECTING
@@ -6462,12 +6520,13 @@ async function connectNow() {
         if (!wantCap) return;
         // 캡처를 걸어도 되는가 — **관측된 백엔드·alt 조합**으로만 판단한다(추측 없음).
         //  psmux + alt-screen 은 캡처가 스트림을 잠그므로 아예 보내지 않고, 앱이 스스로 다시 그리게 넛지한다.
-        if (!captureAllowed(st)) { dlog('backfill', '캡처 불가(psmux + 앱 팬) → 넛지로 재그리기 · cmd=' + (st.cmd || '?')); doNudge(); return; }
+        if (captureStalled || !captureAllowed(st)) { dlog('backfill', '캡처 불가(psmux + 앱 팬) → 넛지로 재그리기 · cmd=' + (st.cmd || '?')); doNudge(); return; }
         try { if (ws && ws.readyState === 1) { ws.send(JSON.stringify({ t: 'cap', n: BACKFILL_LINES, st: 1 })); armBackfillWatch(); } } catch (_) { /* noop */ }
       } catch (_) { /* noop */ }
     },
     // 닫히지 않는 블록을 포기했다 — 백필은 오지 않는다. 앱이 스스로 다시 그리게 넛지한다.
-    blockLost: () => { try { dlog('backfill', '미완결 블록 포기 → 넛지로 재그리기 유도'); doNudge(); } catch (_) { /* noop */ } },
+    //  넛지했으니 캡처 감시도 거둔다 — 스트림은 살아 있어 다시 붙을 일이 아니다.
+    blockLost: () => { try { clearBackfillWatch(); pendingPaneState = null; dlog('backfill', '미완결 블록 포기 → 넛지로 재그리기 유도'); doNudge(); } catch (_) { /* noop */ } },
     // 백필(capture 스냅샷)은 '현재 화면 전체'다 → 쓰기 전 화면+스크롤백을 비워(\e[H\e[2J\e[3J) 첫 연결 중
     //  attach~capture 사이에 먼저 흘러든 라이브 %output 과 겹쳐 줄이 중복되는 것을 막는다. 이후 라이브는 그대로 append.
     backfill: (text) => {
