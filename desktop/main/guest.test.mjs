@@ -192,7 +192,7 @@ test("재시작을 기다리는 동안 미리 받는다 ★ 승인만 남았을 
   const s = server(), dir = tmp(), wait = (state) => guestOn(machine({ readiness: { ...HOST, state } }), { dir, request: s });
   const a = wait("needs-consent"); await a.g.setAccount(KIM); await a.g.enable(); await a.g.tick(); await settle(); assert.equal(a.g.state().reason, "platform-off"); assert.deepEqual(s.hits, []); await a.g.quit();
   const b = wait("needs-reboot"); await b.g.setAccount(KIM); await until(() => existsSync(join(dir, "files", "2026.1-1", "release.json"))); assert.equal(b.g.state().state, "needs-reboot"); await b.g.quit(); s.hits.length = 0;
-  let told = 0; const m = machine(), c = guestOn(m, { dir, request: s, onFirstReady: () => { told++; } }); await c.g.setAccount(KIM); if (c.g.state().state !== "ready") await c.g.wake(); assert.equal(c.g.state().state, "ready"); assert.deepEqual(s.hits, [], "받아 둔 것을 또 받는다"); assert.equal(told, 1);
+  let told = 0; const m = machine(), c = guestOn(m, { dir, request: s, onFirstReady: () => { told++; } }); await c.g.setAccount(KIM); await until(() => c.g.state().state === "ready", "다시 시작한 뒤 스스로 켜지 않는다"); assert.deepEqual(s.hits, [], "받아 둔 것을 또 받는다"); assert.equal(told, 1);
   c.pass(600_000); await c.g.tick(); await c.g.wake(); assert.equal(told, 1, "켤 때마다 알린다");
 });
 test("앞서 끈 게스트가 디스크를 놓지 않았으면 조금 뒤에 다시 켠다", async () => {

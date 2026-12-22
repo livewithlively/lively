@@ -349,7 +349,9 @@ export function createGuest(o) {
     if (r.state === "unsupported") return set(r.state, r.reason);
     if (!mine().enabled) return set("needs-consent", r.state === "needs-consent" ? r.reason : "not-enabled");
     if (r.state !== "ready") { set(r.state, r.reason); return getAhead(r); }
-    //  준비를 허락한 기기다. 필요한 판이 있으면 쉬는 상태로 두고, 없으면 이어서 준비한다(재시작이나 앱 업데이트 뒤가 여기다).
+    //  준비를 허락한 기기다. 한 번 켜 본 적이 있고 필요한 판이 있으면 쉬는 상태로 둔다. 아니면 이어서 준비한다(재시작이나 앱 업데이트 뒤가 여기다).
+    //  파일만 있는 것은 준비된 것이 아니다. 재시작을 기다리는 동안 미리 받아 두기 때문이다.
+    if (!mine().node) return void start();
     if (await haveRelease(files, release.version)) return set("idle");
     if (settings.good && await haveRelease(files, settings.good)) {
       set("idle");
