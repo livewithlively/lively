@@ -3281,6 +3281,18 @@ button.v2-studio-crumb:focus-visible { outline: 2px solid var(--purple, #7B61E0)
 .v2-relay-blocked{margin:12px 0 0; font-size:12.5px; color:var(--ink-sub)}
 .v2-relay-alt{margin-top:16px; font-size:12.5px; color:var(--muted); text-decoration:none}
 .v2-relay-alt:hover{color:var(--ink); text-decoration:underline}
+/* #6709 슬랙 계정 연결 — 같은 카드에 두 계정과 번호를 보인다 */
+.ml-body{width:100%; display:flex; flex-direction:column; align-items:center}
+.ml-pair{width:100%; margin:0 0 20px; border:1px solid var(--line); border-radius:12px; background:var(--bg); text-align:left}
+.ml-row{display:flex; align-items:baseline; gap:12px; padding:12px 14px; font-size:14px}
+.ml-row + .ml-row{border-top:1px solid var(--line-row)}
+.ml-k{flex:0 0 64px; color:var(--ink-sub)}
+.ml-v{flex:1 1 auto; min-width:0; display:flex; flex-direction:column; overflow-wrap:anywhere}
+.ml-mail{font-size:12.5px; color:var(--ink-sub)}
+.ml-code{width:100%; box-sizing:border-box; margin:0 0 16px; padding:16px 0; border:1px solid var(--line); border-radius:12px; background:var(--bg); font-size:34px; font-weight:700; letter-spacing:.06em; font-variant-numeric:tabular-nums; user-select:all}
+.ml-card a.v2-relay-close{display:block; text-align:center; text-decoration:none; box-sizing:border-box}
+.ml-card .ml-second{margin-top:8px}
+.ml-fine{margin:14px 0 0; font-size:12.5px; color:var(--ink-sub)}
 
 /* ── #2247 모아 두기 범위 칸(피그마 파일 링크) ── */
 .cn-scope-row { display: flex; align-items: center; gap: 8px; width: 100%; }

@@ -91,7 +91,7 @@ await flowTest("mr", async ({ chk, slack, rt, bridges, jobs, owner, T1, T2, W1, 
 
   // ── N 사람 ──
   { const n = rt.of(T1).length; await mention("U0000003", "저도 써 볼래요"); await quiet(); await until(() => slack.whispers.at(-1)?.user === "U0000003");
-    chk("N1 연결되지 않은 사람 — 시작하지 않고 본인에게만 알린다", rt.of(T1).length === n && slack.whispers.at(-1).user === "U0000003" && slack.whispers.at(-1).text.includes("계정을 확인하지 못해"), slack.whispers.at(-1));
+    chk("N1 연결되지 않은 사람 — 시작하지 않고 본인에게만 알린다", rt.of(T1).length === n && slack.whispers.at(-1).user === "U0000003" && slack.whispers.at(-1).text.includes("계정과 연결되지 않아"), slack.whispers.at(-1));
     await conv({ conversation: { ...ON, colleagues: true } }); await mention("U0000003", "저도 써 볼래요"); await waitReq(n + 1);
     chk("N1 켜면 신원 없이 넘긴다 — 개인 권한으로 돌 근거가 없다", last().actorRef.standing === "colleague" && last().actorRef.memberId === null && last().actorRef.assurance === "none", last()?.actorRef);
     await mention("U0000004", "손님입니다"); await quiet(); chk("N2 손님 계정은 켜도 넘기지 않는다", rt.of(T1).length === n + 1);
