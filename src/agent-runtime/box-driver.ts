@@ -37,6 +37,8 @@ export interface BoxDeps {
   hostProfile(row:BoxRow,place:Location):Promise<boolean|undefined>;
   /** 세션 행이 새 자리를 가리키게 한다. 여러 번 불러도 같다. */
   arrived(m:Transfer,row:BoxRow,dir:string|null):Promise<void>;
+  /** 이 자리에 곧 뜬다. 띄우기 전에 부른다. 떠난 번호로 남아 있으면 새로 뜬 판이 처음 올리는 목록이 걸러진다. */
+  arriving(place:Location,session:string):void;
   /** 옛 자리에서 떠났다. 옛 목록에 남은 번호를 지운다. */
   departed(place:Location,session:string):void;
   filesUrl(place:Location):Promise<string>;
@@ -223,6 +225,7 @@ export function boxDriver(d:BoxDeps) {
       // 중앙은 그 답을 받은 지금부터 센다. 늘 새 자리보다 늦게 끝난다. 새 자리의 첫 갱신이 이 행을 찾아야 하므로 띄우기 전에 연다.
       const leased=to.place.kind==="node", clock=leased ? await seat("observe",ref(to)) : null;
       if (leased && !await grantLease(itemsPool,to)) return "refused";
+      d.arriving(to.place,to.run);
       const r=await seat("start",{...base,input:made.input,invites:made.invites,leased,from:clock?.at,
         transcript:{bytes:turn.transcript.length,sha256:sha256(turn.transcript)}},90_000);
       if (r.state==="running") {

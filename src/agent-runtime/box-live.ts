@@ -95,7 +95,6 @@ const deps:BoxDeps={
   },
   async arrived(m,r,dir) {
     const node=m.to.place.kind==="node" ? m.to.place.id : null;
-    if (node) arriveNodeSession(node,r.id);
     // 중앙은 createSession이 행을 이미 새로 썼다. 노드에는 DB가 없으므로 여기서 자리와 폴더를 적는다.
     await itemsPool.query(`UPDATE org_session_state SET node_id=$2,dir=COALESCE($3,dir),transcript_path=CASE WHEN $2::text IS NULL THEN transcript_path ELSE NULL END,
       claude_session_id=COALESCE(claude_session_id,$4),end_note=NULL,stop_note=NULL,updated_at=now() WHERE id=$1 AND owner=$5`,[r.id,node,dir,r.conversation,r.owner]);
@@ -104,6 +103,7 @@ const deps:BoxDeps={
     // 화면과 말 배달은 노드가 올린 목록에서 자리를 찾는다. 목록에 오른 다음에 도착으로 친다. 오래 걸리면 기다리지 않는다.
     for (const until=Date.now()+15_000;!nodeSessionRow(node,r.id) && Date.now()<until;) await new Promise(f=>setTimeout(f,150));
   },
+  arriving(place,session) { if (place.kind==="node") arriveNodeSession(place.id,session); },
   departed(place,session) {
     if (place.kind!=="node") return;
     forgetMintedTokens(place.id,session);

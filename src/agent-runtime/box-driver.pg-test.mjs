@@ -99,7 +99,7 @@ async function world(o={}) {
     launch:async(row,to)=>({user:{userId:row.owner},input:{rootKey:row.root_key,subpath:row.subpath,preissued:{id:row.id}},invites:[]}),
     hostProfile:async()=>undefined, repos:async()=>({}), origins:async()=>[], filesUrl:async()=>"test:",
     arrived:async(m,row,dir)=>{ await sql("UPDATE org_session_state SET node_id=$2,dir=$3 WHERE id=$1",[row.id,m.to.place.id??null,dir]); },
-    departed:()=>{}, deliver:(sid,p)=>delivered.push([sid,at(p).name]),
+    arriving:(p,sid)=>{ assert.ok(!at(p).alive(sid),"띄우기 전에 알린다"); }, departed:()=>{}, deliver:(sid,p)=>delivered.push([sid,at(p).name]),
   });
   const backend={...portableTransferBackend(driver),idle:async()=>phases.idle,pendingWork:async()=>!phases.idle,placeName:async p=>at(p).name};
   bindTransferBackend(ws=>ws===currentWorkspaceId()?backend:null);
