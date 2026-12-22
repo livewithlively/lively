@@ -174,7 +174,7 @@ export async function deliverPromptForMember(sessionId: string, memberId: string
   const gate = await promptStop(sessionId, memberId, nodeId, deps);
   if (gate.verdict !== "deliver") throw promptStopError(gate);
   try {
-    return await deliverPrompt(sessionId, text, { owner: memberId, nodeId });
+    return await deliverPrompt(sessionId, text, { owner: memberId, nodeId: gate.nodeId ?? nodeId });
   } catch (e) {
     //  스냅샷엔 있었는데 넣지 못했다 — 세션이 방금 멈췄고 그 컴퓨터의 다음 보고가 아직 안 온 틈일 수 있다. 그때만 그 컴퓨터에 직접 묻는다.
     const after = nodeId ? await stoppedAfterNodeFailure(sessionId, memberId, nodeId, deps) : null;
@@ -197,7 +197,8 @@ export async function deliverPromptForMember(sessionId: string, memberId: string
  *  · desired-state 행이 없다 → deliver(종전 그대로 — 되살릴 좌표가 없는 세션은 이 판정의 대상이 아니다).
  *  · 이미 다른 세션으로 이어졌다(superseded_by) → stopped·moved — 복원 라우트가 이어진 id 를 돌려준다(#2231).
  *  · 스냅샷 좌표가 있다(nodeId) → deliver — 평소 길에 왕복을 더하지 않는다. 넣다가 실패하면 그때 묻는다(stoppedAfterNodeFailure).
- *  · 행의 좌표가 멤버 PC 인데 스냅샷에 없다 → 그 컴퓨터에 **직접** 묻는다: 끝남 확답이면 stopped, 아니면 unreachable
+ *  · 행의 좌표가 멤버 PC 인데 스냅샷에 없다 → 그 컴퓨터에 **직접** 묻는다: 끝남 확답이면 stopped. 살아 있다는 확답이면 방금 연 세션이다
+ *    (이어 열기 직후의 말이 그 컴퓨터의 다음 보고보다 먼저 온다). 목록을 다시 받아 그 컴퓨터에 넣는다. 그 밖에는 unreachable
  *    (게이트웨이 큐는 그 컴퓨터에 닿지 않는다 — 넣으면 조용히 사라진다. 차라리 못 넣었다고 말한다).
  *  · 중앙 세션 → 끝난 사유(end_note.why)가 적힌 판만 tmux 에 묻고, 확답(sessionGoneVerdict)이 «없다» 면 stopped. «모른다»(null)·살아 있음은
  *    deliver(#835 — 확답만 믿는다). ⚠ 사유가 없는 판은 묻지 않는다 — 매니지드의 tmux 한 번은 중계 왕복 0.5~1초다(#3537 실측). 사유는 끄는 자리가
@@ -205,7 +206,7 @@ export async function deliverPromptForMember(sessionId: string, memberId: string
  *  canRevive = 내 세션이고 되살릴 작업 폴더 좌표가 있다(복원 라우트의 판정과 같은 축 — 노드 직접생성 행은 못 되살린다 #2022).
  */
 export type PromptStop =
-  | { verdict: "deliver" }
+  | { verdict: "deliver"; nodeId?: string }
   | { verdict: "stopped"; canRevive: boolean; moved: boolean }
   | { verdict: "unreachable" };
 
@@ -216,6 +217,8 @@ export interface PromptStopDeps {
   memberPcNode: (raw: string | null | undefined) => string;
   /** 그 컴퓨터에 직접 묻는다 — true 끝남 · false 살아 있음 · null 모름(오프라인·무응답). 스냅샷을 믿지 않는다. */
   nodeGone: (nodeId: string, id: string) => Promise<boolean | null>;
+  /** 그 컴퓨터의 목록을 다시 받아 이 세션이 있나 본다. 있으면 스냅샷에도 들어가 보통 길로 넣을 수 있다. */
+  relist: (nodeId: string, id: string) => Promise<boolean>;
   /** 이 게이트웨이 tmux 의 확답 — true 없음 · false 있음 · null 모름(sessionGoneVerdict) */
   centralGone: (id: string) => Promise<boolean | null>;
 }
@@ -235,7 +238,11 @@ export async function promptStop(sessionId: string, memberId: string, snapNodeId
   if (st.superseded_by) return stoppedOf(st, memberId, true);
   if (snapNodeId) return DELIVER;
   const pc = deps.memberPcNode(st.node_id);
-  if (pc) return (await deps.nodeGone(pc, sessionId).catch(() => null)) === true ? stoppedOf(st, memberId, false) : { verdict: "unreachable" };
+  if (pc) {
+    const gone = await deps.nodeGone(pc, sessionId).catch(() => null);
+    if (gone === true) return stoppedOf(st, memberId, false);
+    return gone === false && await deps.relist(pc, sessionId).catch(() => false) ? { verdict: "deliver", nodeId: pc } : { verdict: "unreachable" };
+  }
   if (!st.end_note?.why) return DELIVER;   // 끝난 사유가 없는 판 — 살아 있다(평소 길에 중계 왕복을 더하지 않는다)
   return (await deps.centralGone(sessionId).catch(() => null)) === true ? stoppedOf(st, memberId, false) : DELIVER;
 }
@@ -266,6 +273,7 @@ async function promptStopDeps(): Promise<PromptStopDeps> {
     state: (id) => getSessionState(id),
     memberPcNode: (raw) => { const n = relayNodeId(raw, reg.isSelfNode); return n && !reg.isSessionHostNode(n) ? n : ""; },
     nodeGone: async (nodeId, id) => (reg.nodeOnline(nodeId) ? reg.nodeRpc<boolean>(nodeId, "gone", { id }).catch(() => null) : null),
+    relist: (nodeId, id) => reg.nodeHasSession(nodeId, id),
     centralGone: (id) => sessionGoneVerdict(id),
   };
 }

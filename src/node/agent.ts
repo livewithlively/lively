@@ -407,6 +407,7 @@ async function runOp(op: string, args: Record<string, unknown>, pcAi: ReturnType
   const atGuest = guest?.ops[op as NodeOp];
   if (atGuest) return atGuest(args);
   if (guest && !nodeOps.includes(op as NodeOp)) throw new Error(`unknown op: ${op}`);
+  if (guest && op === "list") return (await listSessionsRaw()).filter((s) => !isGuestSeat(s));   // 로그인에 쓰는 임시 자리는 보고할 때처럼 뺀다
   if (isSessionOp(op)) return runSessionOp(op, args);
   switch (op) {
     case "setKeepAwake": return changeKeepAwake(args.mode);
