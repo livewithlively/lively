@@ -3389,7 +3389,9 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
     const pd = drawn ?? addPending(text);
     pd.posting = true;   // #5835 — 되살리는 동안 Esc 로 거둘 수 있다(아래 beforeRoute 가 그 표식을 보고 넣지 않는다)
     //  #4695 T5 — 하네스 종료 규칙이 끈 세션에 말을 걸면 여기로 온다(컨테이너 → tmux → 하네스 이어 열기 → 전달). 운영 p50 약 5초다.
-    pd.state.textContent = '준비 중이에요 — AI 를 다시 띄워 이 말을 전달합니다(보통 5초 안팎 걸립니다).';
+    //  꺼져 있는 격리 실행(#6707)은 가상 머신부터 켠다.
+    const asleep = target.raw?.node?.online === false && String(target.raw.node.id).startsWith('guest-');
+    pd.state.textContent = asleep ? '그 컴퓨터의 격리 실행을 켜고 있어요. 켜지면 이 말을 전달합니다(보통 30초쯤 걸립니다).' : '준비 중이에요 — AI 를 다시 띄워 이 말을 전달합니다(보통 5초 안팎 걸립니다).';
     view.scrollToBottom();
     let routed = false;
     //  줄 선 말을 넣고, 못 넣은 글은 사람이 보는 입력칸으로 — 이 화면이 이어 가면 여기, 옮겨 가면 그 화면(kept = 이미 그리로 보낸 글).

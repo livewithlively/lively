@@ -89,11 +89,15 @@ func tieChildren() error {
 	return windows.AssignProcessToJobObject(job, windows.CurrentProcess())
 }
 
+// startLimit 은 QEMU 가 떠서 통로에 붙기까지 기다리는 시간이다. 느린 컴퓨터에서는 백신이 새 실행 파일을 검사하느라 30초를 넘긴다.
+// 앱이 켜기 전체를 기다리는 시간(guest.mjs 의 BOOT_MS, 120초)보다 짧아야 QEMU 가 남긴 까닭이 앱까지 간다.
+const startLimit = 110 * time.Second
+
 // accept 는 QEMU 의 연결 하나만 받고 자리를 치운다.
 func accept(l net.Listener, file string) (net.Conn, error) {
 	defer os.Remove(file)
 	defer l.Close()
-	l.(*net.UnixListener).SetDeadline(time.Now().Add(30 * time.Second))
+	l.(*net.UnixListener).SetDeadline(time.Now().Add(startLimit))
 	return l.Accept()
 }
 
@@ -161,7 +165,7 @@ func run() {
 	case ctl = <-ready:
 	case err := <-exited:
 		fail(fmt.Sprintf("start: %v %s", err, tail))
-	case <-time.After(30 * time.Second):
+	case <-time.After(startLimit):
 		qemu.Process.Kill()
 		fail("start: timeout " + tail.String())
 	}
