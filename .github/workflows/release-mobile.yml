@@ -146,7 +146,7 @@ jobs:
           grep -q "BEGIN PRIVATE KEY" "$HOME/private_keys/AuthKey_${APPLE_API_KEY_ID}.p8" \
             || { echo "::error::APPLE_API_KEY 가 .p8 내용(BEGIN/END 줄 포함)이 아니다"; exit 1; }
 
-      - name: 아카이브 · 업로드 (서명)
+      - name: 아카이브 · 배포 서명 · 업로드
         if: steps.cred.outputs.ok == 'true'
         working-directory: mobile
         shell: bash
@@ -170,30 +170,40 @@ jobs:
             -archivePath "$RUNNER_TEMP/App.xcarchive" \
             "${AUTH[@]}" \
             DEVELOPMENT_TEAM="$TEAM" CODE_SIGN_STYLE=Automatic \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
             MARKETING_VERSION="$LIVELY_APP_VERSION" CURRENT_PROJECT_VERSION="$LIVELY_BUILD_NUMBER" \
             > "$RUNNER_TEMP/ios-archive.log" 2>&1
           rc=$?
           set -e
           grep -E "error:|ARCHIVE (SUCCEEDED|FAILED)" "$RUNNER_TEMP/ios-archive.log" | tail -40 || true
           [ "$rc" -eq 0 ] || { echo "::error::아카이브 실패 — 아래 «실패 까닭» 을 본다"; exit 1; }
-          MODE="export"
-          [ "$UPLOAD" = "true" ] && MODE="upload"
-          #  upload = App Store Connect 로 곧장(TestFlight 에 나타난다) · export = .ipa 로만
+          export LIVELY_SIGNING_TEAM="$TEAM"
+          python3 scripts/prepare-cloud-export.py stage
           set +e
           xcodebuild -exportArchive \
             -archivePath "$RUNNER_TEMP/App.xcarchive" \
-            -exportOptionsPlist "ios/export/ExportOptions-$MODE.plist" \
+            -exportOptionsPlist "$RUNNER_TEMP/ios-cloud-export.plist" \
             -exportPath "$RUNNER_TEMP/ios-export" \
             "${AUTH[@]}" \
             > "$RUNNER_TEMP/ios-export.log" 2>&1
           rc=$?
           set -e
-          grep -E "error:|Upload|EXPORT (SUCCEEDED|FAILED)" "$RUNNER_TEMP/ios-export.log" | tail -40 || true
-          [ "$rc" -eq 0 ] || { echo "::error::내보내기($MODE) 실패 — 아래 «실패 까닭» 을 본다"; exit 1; }
-          if [ "$MODE" = upload ]; then
-            echo "- iOS: App Store Connect 로 올렸다 — 판 $LIVELY_APP_VERSION ($LIVELY_BUILD_NUMBER). TestFlight 처리 후 심사 제출은 App Store Connect 에서" >> "$GITHUB_STEP_SUMMARY"
+          grep -E "error:|EXPORT (SUCCEEDED|FAILED)" "$RUNNER_TEMP/ios-export.log" | tail -40 || true
+          [ "$rc" -eq 0 ] || { echo "::error::배포 서명 내보내기 실패"; exit 1; }
+          python3 scripts/prepare-cloud-export.py verify
+          if [ "$UPLOAD" = true ]; then
+            IPA=("$RUNNER_TEMP"/ios-export/*.ipa)
+            set +e
+            xcrun altool --upload-app --type ios -f "${IPA[0]}" \
+              --apiKey "$APPLE_API_KEY_ID" --apiIssuer "$APPLE_API_ISSUER" \
+              > "$RUNNER_TEMP/ios-upload.log" 2>&1
+            rc=$?
+            set -e
+            grep -E "UPLOAD|Upload|No errors|Error|error" "$RUNNER_TEMP/ios-upload.log" | tail -30 || true
+            [ "$rc" -eq 0 ] || { echo "::error::업로드 응답 실패 — 재업로드 전에 Apple API에서 빌드 처리 여부를 조회한다"; exit 1; }
+            echo "- iOS: 서명·푸시 권한을 검증한 판 $LIVELY_APP_VERSION ($LIVELY_BUILD_NUMBER)을 App Store Connect에 올렸다" >> "$GITHUB_STEP_SUMMARY"
           else
-            echo "- iOS: 서명한 .ipa 를 산출물로 남겼다(업로드 안 함)" >> "$GITHUB_STEP_SUMMARY"
+            echo "- iOS: 서명과 푸시 권한을 검증한 .ipa를 산출물로 남겼다" >> "$GITHUB_STEP_SUMMARY"
           fi
 
       - name: 아카이브 (서명 없이)
