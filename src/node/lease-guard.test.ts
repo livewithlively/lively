@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { descendants, freezeSession, joined, killSessionProcs, procBorn, sessionProcs, thawSession } from "./proc-control.js";
 import { blankRecord, readRecord, withRecord, writeRecord } from "./exec-record.js";
-import { enforceLeases, ensureGuard } from "./lease-guard.js";
+import { enforceLeases, ensureGuard, keepGuarded } from "./lease-guard.js";
 import { pidAlive } from "./proc-identity.js";
 
 const wait=(ms:number)=>new Promise<void>(r=>setTimeout(r,ms));
@@ -55,6 +55,13 @@ test("프로세스를 보지 못했거나 아직 뿌리를 모르면 멈췄다�
   assert.deepEqual(await enforceLeases(dir,Date.now,freeze),[]); assert.equal((await readRecord("box-g-1",dir))!.frozen,null);
   blind=false; assert.deepEqual(await enforceLeases(dir,Date.now,freeze),["box-g-1"],"띄우는 중인 판은 뿌리가 생긴 다음에 멈춘다");
   await put("box-g-2",[root]); assert.deepEqual(await enforceLeases(dir,Date.now,freeze),["box-g-2"]);
+});
+
+test("컨테이너로 뜬 세션의 임대는 브로커가 본다. 감시는 끝난 임대를 보아도 건드리지 않고, 그것 때문에 뜨지도 않는다",async t=>{
+  const dir=await mkdtemp(join(tmpdir(),"guard-")); t.after(()=>rm(dir,{recursive:true,force:true})); const froze:string[]=[];
+  for (const [id,o] of [["box-g-1",{boxed:true as const}],["job-1-0a1b2c3d",{}]] as const) await writeRecord({...blankRecord(id),attempt:"a",procs:[{pid:4242,born:null}],leaseUntil:1,...o},dir);
+  assert.deepEqual(await enforceLeases(dir,Date.now,async s=>{ froze.push(s); return [1]; }),["job-1-0a1b2c3d"]); assert.deepEqual(froze,["job-1-0a1b2c3d"]);
+  assert.equal(await keepGuarded(dir),true); await assert.rejects(readFile(join(dir,"guard.pid")),{code:"ENOENT"});
 });
 
 test("잠금을 쥔 채 끝난 프로세스가 있으면 기다리지 않고 이어받고, 산 프로세스의 잠금은 기다린다",async t=>{

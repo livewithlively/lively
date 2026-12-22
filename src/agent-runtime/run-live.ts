@@ -1,11 +1,13 @@
 // #6704. 등록 에이전트의 실행 이동을 실제 게이트웨이에 잇는다: 작업과 그 실행면, 노드 연결, 에이전트의 책임자와 실행 계정.
 import type { AgentJobDeps } from "../agent-jobs/service.js";
 import { itemsPool, one } from "../db/client.js";
+import { guestOf, guestWakeable } from "../node/guest.js";
+import { PACK_LOADER, packCode } from "../node/member-files.js";
+import { nodeHarnesses } from "../node/protocol.js";
 import { isSelfNode, liveNodes, nodeHarnessList, nodeOnline, nodeReady, nodeRpc, nodeSupports } from "../node/registry.js";
 import { getNode, listNodes } from "../node/store.js";
 import { runChoiceOf } from "../v6/record/run-setup.js";
-import { capsOf, computeSpent, room } from "./box-live.js";
-import { PACK_LOADER, packCode } from "./central-files.js";
+import { GUEST_SHUT, capsOf, computeSpent, room, wake } from "./box-live.js";
 import { currentWorkspaceId } from "./ports.js";
 import { runDriver } from "./run-driver.js";
 import type { RunSeat } from "./run-place.js";
@@ -31,17 +33,21 @@ async function candidates(s:RunSeat):Promise<Candidate[]> {
   const base={workspace:currentWorkspaceId(),tools:[] as string[],harnesses:["claude"]}, movable=s.tools==="computer" && s.harness==="claude";
   const [ready,spent,here,home,all]=await Promise.all([centralRuns(),computeSpent(),capsOf({kind:"central"}),homeNode(s.agent),listNodes()]), live=new Map(liveNodes().map(n=>[n.id,n]));
   const blocked=!movable ? "harness-unsupported" : !ready ? "no-seat" : spent ? "compute" : undefined;
-  const nodes=await Promise.all(all.filter(n=>n.enabled && !n.session_host && !n.guest && !isSelfNode(n.id)).map(async (n):Promise<Candidate|null>=>{
+  const nodes=await Promise.all(all.filter(n=>n.enabled && !n.session_host && !isSelfNode(n.id) && guestOf(n.guest)?.state!=="unsupported").map(async (n):Promise<Candidate|null>=>{
     if (await refusedBy(s,n.id)) return null;
-    const online=live.get(n.id)?.online ?? false, shut=!movable ? "harness-unsupported" : !online ? "offline" : !nodeReady(n.id) ? "connecting" :
-      !nodeSupports(n.id,"exec") || !nodeSupports(n.id,"runJob") ? "update" : !(nodeHarnessList(n.id) ?? []).includes("claude") ? "harness" : undefined;
-    return {...base,...room(shut ? null : await capsOf({kind:"node",id:n.id})),place:{kind:"node",id:n.id},os:n.platform ?? "linux",online,isolated:n.id===home,...(shut ? {blocked:shut} : {})};
+    // 꺼 둔 게스트는 마지막으로 알린 것으로 본다(box-live의 후보와 같다).
+    const online=live.get(n.id)?.online ?? false, guest=guestOf(n.guest), asleep=!online && guestWakeable(guest);
+    const can=(cap:"exec"|"runJob")=>asleep ? n.agent_caps?.includes(cap)===true : nodeSupports(n.id,cap), list=(asleep ? nodeHarnesses(n.agent_harnesses) : nodeHarnessList(n.id)) ?? [];
+    const shut=!movable ? "harness-unsupported" : !online && !asleep ? guest && GUEST_SHUT.has(guest.state) ? guest.state : "offline" : online && !nodeReady(n.id) ? "connecting" :
+      !can("exec") || !can("runJob") ? "update" : !list.includes("claude") ? "harness" : undefined;
+    return {...base,...room(shut || asleep ? null : await capsOf({kind:"node",id:n.id})),place:{kind:"node",id:n.id},os:n.platform ?? "linux",online:online || asleep,isolated:n.id===home,
+      ...(asleep ? {asleep:true as const} : {}),...(shut ? {blocked:shut} : {})};
   }));
   return [{...base,...room(here),place:{kind:"central"},os:"linux",online:true,isolated:true,...(blocked ? {blocked} : {})},...nodes.filter(n=>!!n)];
 }
 
 export const runs=runDriver({
-  now:Date.now, online:p=>p.kind==="central" || nodeOnline(p.id), candidates,
+  now:Date.now, online:p=>p.kind==="central" || nodeOnline(p.id), wake, candidates,
   async allowed(s,place,need) {
     if (place.kind==="central") return true;
     const n=await getNode(place.id);

@@ -46,6 +46,7 @@ import {
 } from "./protocol.js";
 import { execSeat } from "./exec-seat.js";   // #6704 — 실행 자리(시도 · 임대 · 이어 열기)
 import { nodeSeatHost } from "./exec-host.js";
+import { dropSeat } from "./member-files.js";
 import { runPack } from "./workspace-jobs.js";
 import { keepGuarded } from "./lease-guard.js";
 import { seatOp } from "../terminal/local-seats.js";
@@ -389,8 +390,9 @@ async function runExec(args: Record<string, unknown>): Promise<unknown> {
     case "commit": return seat.commit(args, user);
     case "start": { const r = await seat.start(args, user); if (r.state === "running") renewSoon?.(); return r; }
     case "observe": { const r = await seat.observe(args); return r.state === "running" ? { ...r, dir: await sessionDir(String(args.session)).catch(() => null) } : r; }
-    case "files": case "filesStatus": return runPack(args.op, args);
-    case "capabilities": case "reserve": case "release": return seatOp(args.op, args);
+    case "files": case "filesStatus": return runPack(args.op, args, seat.files);
+    case "release": await dropSeat(args); return seatOp(args.op, args);
+    case "capabilities": case "reserve": return seatOp(args.op, args);
     default: throw new Error(`exec: 모르는 연산 ${String(args.op)}`);
   }
 }
@@ -1193,9 +1195,8 @@ function applyMux(plan: ReturnType<typeof planNodeMux>): void {
 //   이 프로세스의 PATH 는 런처가 뜬 때의 것이다 — 그 뒤 깔린 claude · codex 의 자리를 여기서 더한다.
 await applyFreshPath("boot").catch(() => false);
 await killEmptyTmuxServer();
-// 임대 감시(#6704) — 연결과 무관하게 본다. 끊긴 채로 다시 뜬 에이전트도, 감시가 죽은 컴퓨터도 맡은 임대가 끝나면 그 세션을 멈춰야 한다.
+// 임대 감시(#6704) — 컨테이너로 뜬 세션의 임대는 브로커가 보므로 기록에서 가른다. 연결과 무관하게 본다. 끊긴 채로 다시 뜬 에이전트도, 감시가 죽은 컴퓨터도 맡은 임대가 끝나면 그 세션을 멈춰야 한다.
 const watchLeases = (): void => {
-  if (nodeSeatHost.broker()) return;   // 컨테이너로 뜬 세션의 임대는 브로커가 본다
   void keepGuarded().then((ok) => { if (!ok) logger.warn("임대 감시를 띄우지 못했다 — 에이전트가 대신 본다"); }).catch(() => undefined);
 };
 watchLeases();

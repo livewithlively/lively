@@ -14,7 +14,7 @@ import { attemptCanWrite, askedSessionEffect, beginSessionEffect, closeTurnEffec
 import { grantLease, lastConfirmed, leaseOf, noteLease, overdueLeases, renewLeases } from "../../dist/agent-runtime/execution-lease.js";
 import { beginFiles, blobFor, filesMerged, filesPlaced, issueTicket, localFiles, manifestFor, openTicket, putBlob, saveManifest } from "../../dist/agent-runtime/transfer-files.js";
 import { currentWorkspaceId } from "../../dist/agent-runtime/ports.js";
-import { sideDigest } from "../../dist/node/exec-seat.js";
+import { sideDigest } from "../../dist/node/seat-files.js";
 import { seatCall } from "../../dist/agent-runtime/execution-target.js";
 
 if (!process.env.ITEMS_DATABASE_URL) throw Error("ITEMS_DATABASE_URL 필요");
@@ -106,10 +106,10 @@ async function world(o={}) {
   if (!o.with) here.disk.set("notes.md","첫 판");
   const delivered=[], phases=o.with?.phases ?? {idle:true}, deny=new Set(), blocked={}, grown={};
   const driver=boxDriver({
-    now:Date.now, seat:p=>seatCall(at(p).call), online:p=>at(p).online, sleep:async()=>{},
+    now:Date.now, seat:p=>seatCall(at(p).call), online:p=>at(p).online, wake:async p=>{ const c=at(p); if (!c.asleep) return c.online; c.woken=(c.woken??0)+1; if (c.asleep!=="stuck") c.online=true; return c.online; }, sleep:async()=>{},
     row:async sid=>{ const r=await one(itemsPool,`SELECT id,owner,harness,node_id,claude_session_id AS conversation,transcript_path,project_id,root_key,subpath,dir,kind,incognito,
       exited_at IS NOT NULL AS exited,superseded_by IS NOT NULL AS superseded FROM org_session_state WHERE id=$1`,[sid]); return r?{...r,project_id:r.project_id===null?null:Number(r.project_id),folder:r.subpath||null}:null; },
-    candidates:async a=>all.map(c=>({workspace:a.workspace,place:c.place,os:"linux",tools:[],harnesses:["claude"],online:c.online,isolated:c===central || c.isolated===true,availableCpus:8,availableMb:8192,...(blocked[c.name]?{blocked:blocked[c.name]}:{})})),
+    candidates:async a=>all.map(c=>({workspace:a.workspace,place:c.place,os:"linux",tools:[],harnesses:["claude"],online:c.online || !!c.asleep,isolated:c===central || c.isolated===true,availableCpus:8,availableMb:8192,...(blocked[c.name]?{blocked:blocked[c.name]}:{})})),
     allowed:async(a,b)=>!deny.has(at(b.place).name),
     launch:async(row,to)=>({user:{userId:row.owner},input:{rootKey:row.root_key,subpath:row.subpath,preissued:{id:row.id}},invites:[]}),
     hostProfile:async()=>undefined, repos:async()=>({}), origins:async()=>[], filesWay:async(_p,ticket)=>({ticket}),
@@ -400,6 +400,12 @@ const cases={
     await requestRespec(v.id,undefined,v.owner,{memMb:2304,reason:"memory-in-use"}); await v.until(async()=>["starting","stopped"].includes(await v.stage()),"기동 실패"); assert.deepEqual(v.where(),[]);
     const id=(await lastTransfer(v.id)).id; await sql("UPDATE org_execution_transfer SET note=note||'{\"stuckAt\":1}' WHERE move_id=$1",[id]); await recoverTransfers(); await v.until(async()=>await v.stage()==="running","원래 사양");
     const m=await lastTransfer(v.id); assert.deepEqual([m.stage,m.to.place.kind,m.redirected,m.request.memMb],["running","central",id,undefined]); assert.deepEqual(v.where(),["central"]);
+  },
+  "쓰지 않아 꺼 둔 컴퓨터를 고르면 켜서 옮기고, 켜지지 않으면 옮기지 않는다":async()=>{
+    const w=await world(); Object.assign(w.mac,{online:false,asleep:true}); assert.equal((await w.go(w.mac)).status,"reserved"); await w.until(async()=>await w.stage()==="running","맥에서 재개"); assert.deepEqual([w.where(),w.mac.woken],[["mac"],1]);
+    // 턴이 끝나기를 기다리는 사이 다시 꺼졌어도, 옮길 때 켠다.
+    const x=await world(); Object.assign(x.pc,{online:false,asleep:true}); x.phases.idle=false; assert.equal((await x.go(x.pc)).status,"reserved"); x.pc.online=false; x.phases.idle=true; await transferAtBoundary({session:x.id}); await x.until(async()=>await x.stage()==="running","윈도우에서 재개"); assert.equal(x.pc.woken,2);
+    const y=await world(); Object.assign(y.mac,{online:false,asleep:"stuck"}); assert.equal((await y.go(y.mac)).status,"unavailable"); assert.deepEqual(y.where(),["central"]);
   },
   "늘려 쓰던 사양은 상한을 거는 자리로 함께 가고, 여유가 없으면 그 자리의 기본 사양으로 연다":async()=>{
     // 원본의 기본값을 그대로 청하면 기본이 더 작은 자리에서는 늘린 세션이 된다. 늘린 몫이 없으면 0으로 청한다.

@@ -37,7 +37,8 @@ const result = await build({
   format: "esm",
   target: "node20",
   outfile,
-  define: { __LEASE_GUARD__: JSON.stringify(await leaseGuardSource(root)) },
+  //  작업 폴더를 담고 푸는 글도 싣는다. 고객 컴퓨터의 게스트에서는 이 글을 세션 컨테이너 안으로 넘겨 그 사람의 계정으로 돌린다(src/node/member-files.ts).
+  define: { __LEASE_GUARD__: JSON.stringify(await leaseGuardSource(root)), __WORKSPACE_PACK__: JSON.stringify(readFileSync(join(root, "dist", "workspace-pack.mjs")).toString("base64")) },
   // node-pty = 네이티브 애드온 → 번들 밖. 실행환경(agent.mjs 옆 node_modules/node-pty)에서 로드.
   external: ["node-pty"],
   // ESM 번들에서 CJS 의존(pg 등)의 require/__dirname 참조가 깨지지 않게.
