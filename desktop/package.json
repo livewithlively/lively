@@ -12,9 +12,10 @@
   "scripts": {
     "start": "electron .",
     "dist": "npm run icon && electron-builder --publish never",
-    "dist:mac": "npm run icon && electron-builder --mac --publish never",
-    "dist:win": "npm run icon && electron-builder --win --publish never",
-    "icon": "node tools-gen-icon.mjs"
+    "dist:mac": "npm run icon && npm run guest && electron-builder --mac --publish never",
+    "dist:win": "npm run icon && npm run guest && electron-builder --win --publish never",
+    "icon": "node tools-gen-icon.mjs",
+    "guest": "node guest-build.mjs"
   },
   "devDependencies": {
     "electron": "^43.10.0",
@@ -59,13 +60,26 @@
         }
       ],
       "hardenedRuntime": true,
-      "gatekeeperAssess": false
+      "gatekeeperAssess": false,
+      "sign": "./sign-mac.cjs",
+      "extraResources": [
+        {
+          "from": "guest-bin/mac",
+          "to": "guest"
+        }
+      ]
     },
     "win": {
       "target": [
         "nsis"
       ],
-      "signtoolOptions": {}
+      "signtoolOptions": {},
+      "extraResources": [
+        {
+          "from": "guest-bin/win",
+          "to": "guest"
+        }
+      ]
     },
     "linux": {
       "target": [

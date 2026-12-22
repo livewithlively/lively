@@ -1132,6 +1132,7 @@ function onNodeControlMsg(c: NodeConn, m: NodeToGwMsg): void {
     const next = nodeLogins(m.logins);
     if (!next) return;
     c.logins = next;
+    if (c.node.guest) void import("./guest.js").then((m) => m.rememberGuestLogins(c.node.id, next)).catch(() => { /* 다음 알림이 다시 남긴다 */ });   // #6707
     logger.info({ node: c.node.id, logins: c.logins }, "이 PC 의 AI 로그인이 바뀌었다(연결 중 알림)");
     return;
   }

@@ -1,0 +1,136 @@
+// 격리 실행(#6707)을 앱에 잇는다 — 로그인 따라가기, 서버에 말하기, 서버가 부르면 켜기, 설정 칸의 동작, 종료 확인.
+//  Electron 은 쓰지 않는다. 창, 확인 창, 쿠키는 main.mjs 가 함수로 넘긴다.
+import { createHash } from "node:crypto";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { createGuest } from "./guest.mjs";
+import { readRelease } from "./guest-policy.mjs";
+import { enableSpec, folderErrorText, folderSpec, lanSpec, parseFolderId, parseHarnesses, parseOn, platformSpec, quitSpec, removeSpec, toolSpec, trayLine } from "./guest-bridge.mjs";
+
+const RUNNER = { darwin: "lively-guest-mac", win32: "lively-guest-win.exe" };
+
+/** 윈도우에서는 실행 중인 파일을 갈아 끼울 수 없다. 앱 폴더 밖에 복사해 쓰면 앱 업데이트가 막히지 않는다. */
+export function runnerPath({ platform, source, dir }) {
+  if (platform !== "win32" || !existsSync(source)) return source;
+  const body = readFileSync(source), bin = join(dir, "bin"), name = `${createHash("sha256").update(body).digest("hex").slice(0, 16)}.exe`;
+  mkdirSync(bin, { recursive: true, mode: 0o700 });
+  if (!existsSync(join(bin, name))) copyFileSync(source, join(bin, name));
+  for (const f of readdirSync(bin)) if (f !== name) try { rmSync(join(bin, f)); } catch { /* 앞선 게스트가 아직 쓰고 있다. 다음에 지운다 */ }
+  return join(bin, name);
+}
+const readJson = (f) => { try { return JSON.parse(readFileSync(f, "utf8")); } catch { return null; } };
+
+/**
+ * @param {{ dir:string, source:string, releaseFile:string, platform:string, arch:string, hostname:()=>string, hostNode:()=>string|null,
+ *   currentAuth:()=>Promise<{gw:string,headers:object}|null>, authFor:(gateway:string)=>Promise<object|null>,
+ *   confirm:(spec:object)=>Promise<boolean>, ask:(spec:object)=>Promise<number>, pickFolder:()=>Promise<string|null>,
+ *   autolaunch:()=>boolean|null, setAutolaunch:(on:boolean)=>Promise<any>, changed:(s:object)=>void, log:(m:string)=>void, request?:Function, run?:Function, kernel?:string }} o
+ */
+export function createGuestApp(o) {
+  const request = o.request ?? fetch, key = `${o.platform}-${o.arch}`;
+  const release = readRelease(readJson(o.releaseFile), key);
+  async function api(method, path, body) {
+    const at = guest.account();
+    const headers = at && await o.authFor(at.gateway);
+    if (!headers) throw Object.assign(Error("signed-out"), { status: 401 });
+    const r = await request(at.gateway + path, { method, headers: { ...headers, "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(20_000) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw Object.assign(Error(j.error || `http ${r.status}`), { status: r.status });
+    return j;
+  }
+  const guest = createGuest({ dir: o.dir, runner: runnerPath({ platform: o.platform, source: o.source, dir: o.dir }), release, api, platform: o.platform, arch: o.arch,
+    deviceName: o.hostname, hostNode: o.hostNode, log: o.log, request, run: o.run, kernel: o.kernel, onChange: () => o.changed(state()) });
+  function state() { return { ...guest.state(), available: !!release && existsSync(o.source) }; }
+
+  // ── 로그인 ──
+  const members = new Map();
+  let syncing = null, again = false;
+  /** 창이 보는 워크스페이스를 따라간다. 매인 곳의 로그인이 풀렸으면 바로 끈다. 겹쳐 부르면 한 번 더 돈다. */
+  function sync() {
+    if (syncing) { again = true; return syncing; }
+    syncing = (async () => {
+      do {
+        again = false;
+        const bound = guest.account();
+        if (bound && !(await o.authFor(bound.gateway))) { members.clear(); await guest.setAccount(null, { force: true }); }
+        const auth = await o.currentAuth();
+        if (!auth) continue;
+        const gateway = auth.gw.replace(/\/+$/, ""), id = createHash("sha256").update(gateway + JSON.stringify(auth.headers)).digest("hex");
+        if (!members.has(id)) {
+          const r = await request(`${gateway}/api/ui/me/whoami`, { headers: auth.headers, signal: AbortSignal.timeout(15_000) });
+          const me = r.ok ? await r.json() : null;
+          if (!me?.member_id) continue;
+          members.set(id, me.member_id);
+        }
+        await guest.setAccount({ gateway, member: members.get(id) });
+      } while (again);
+    })().catch((e) => o.log(`로그인 따라가기: ${e.message}`)).finally(() => { syncing = null; });
+    return syncing;
+  }
+  /** 서버의 알림 스트림에서 온 사건. 이 기기의 것만 본다. */
+  function onEvent(ev) {
+    if (ev?.type !== "device" || !ev.node || ev.node !== guest.node()) return false;
+    o.log(`서버가 부른다: ${ev.kind}${ev.ai ? ` ${ev.ai}` : ""}`);
+    if (ev.kind === "wake") void guest.wake();
+    else if (ev.kind === "harness") void install(ev.ai);
+    return true;
+  }
+  /** 화면에서 AI 도구 설치를 눌렀다. 새 도구를 받는 일이라 이 컴퓨터에서 한 번 더 묻는다. 사람이 그만두면 false. */
+  async function install(id) {
+    const s = state(), h = s.harnesses.find((x) => x.id === id);
+    if (!h || !s.enabled) return false;
+    if (!h.wanted && !(await o.confirm(toolSpec(h)))) return false;
+    guest.installHarness(id).catch((e) => o.log(`${id} 설치: ${e.message}`));
+    return true;
+  }
+
+  const no = (text) => ({ ok: false, text, state: state() }), cancelled = () => ({ ok: false, cancelled: true, state: state() }), yes = () => ({ ok: true, state: state() });
+  const later = (p, what) => { p.catch((e) => o.log(`${what}: ${e.message}`)); };
+  const bridge = {
+    state: async () => { void sync(); return state(); },
+    async enable(arg) {
+      const s = state(), harnesses = parseHarnesses(arg, s.harnesses.map((h) => h.id));
+      if (!harnesses) return no("요청을 읽지 못했습니다.");
+      if (!s.available || s.state === "unsupported") return no(s.text || "이 컴퓨터에서는 쓸 수 없습니다.");
+      if (!guest.account()) return no("워크스페이스에 로그인한 뒤 다시 시도해 주세요.");
+      if (!(await o.confirm(enableSpec({ state: s, harnesses, platform: o.platform, autolaunch: o.autolaunch() !== false })))) return cancelled();
+      if (o.autolaunch() === false) await o.setAutolaunch(true).catch(() => {});
+      later(guest.enable(harnesses), "준비");   // 오래 걸린다. 화면은 상태 알림으로 따라온다
+      return s.reason === "platform-off" ? bridge.platform() : yes();
+    },
+    async platform() {
+      if (state().reason !== "platform-off") return yes();
+      if (!(await o.confirm(platformSpec()))) return cancelled();
+      const r = await guest.requestPlatform();
+      if (r === "declined") return cancelled();
+      if (r === "failed") return no("Windows 기능을 켜지 못했습니다. 회사에서 관리하는 컴퓨터라면 관리자에게 문의해 주세요.");
+      if (state().enabled && r === "ready") later(guest.enable(), "준비");
+      return yes();
+    },
+    async tool(arg) { const ids = parseHarnesses(arg, state().harnesses.map((h) => h.id)); if (ids?.length !== 1) return no("요청을 읽지 못했습니다."); return await install(ids[0]) ? yes() : cancelled(); },
+    async disable() { await guest.disable(); return yes(); },
+    async resume() { if (!state().enabled) return no("먼저 준비해 주세요."); later(guest.enable(), "켜기"); return yes(); },
+    async remove() { if (!(await o.confirm(removeSpec({ state: state() })))) return cancelled(); await guest.remove(); return yes(); },
+    async addFolder() {
+      if (!state().enabled) return no("먼저 준비해 주세요.");
+      const path = await o.pickFolder(); if (!path) return cancelled();
+      const how = await o.ask(folderSpec(path)); if (how !== 0 && how !== 1) return cancelled();
+      try { await guest.addFolder(path, how === 1); return yes(); } catch (e) { o.log(`폴더 연결: ${e.message}`); return no(folderErrorText(e)); }
+    },
+    async removeFolder(arg) { const id = parseFolderId(arg); if (!id) return no("요청을 읽지 못했습니다."); await guest.removeFolder(id); return yes(); },
+    async setLan(arg) {
+      const on = parseOn(arg); if (on === null) return no("요청을 읽지 못했습니다.");
+      if (on && !(await o.confirm(lanSpec()))) return cancelled();
+      later(guest.setLan(on), "네트워크 설정"); return yes();
+    },
+  };
+  return {
+    bridge, sync, onEvent, state, suspend: guest.suspend, resume: guest.resume, tick: guest.tick, trayLine: () => trayLine(state()), sessions: guest.sessions, running: guest.running,
+    /** 앱을 끝내도 되나. 도는 작업이 있으면 한 번 묻는다. quiet 는 컴퓨터를 끄는 중이라 물을 수 없을 때다. */
+    async quit({ quiet = false } = {}) {
+      const n = guest.sessions();
+      if (n && !quiet && (await o.ask(quitSpec(n))) !== 1) return false;
+      await guest.quit(); return true;
+    },
+  };
+}
