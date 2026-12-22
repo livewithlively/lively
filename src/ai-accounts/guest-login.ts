@@ -11,8 +11,9 @@ import type { Provider } from "./choose.js";
 
 export interface GuestLoginDeps {
   /** 그 사람의 중앙 로그인에서 접근 토큰만 든 파일. needMs 보다 적게 남았으면 갱신을 시도한다. 로그인이 없으면 null, 잠깐 읽지 못하면 던진다. */
-  file(memberId: string, provider: Provider, needMs: number): Promise<{ text: string; until: number | null } | null>;
+  file(memberId: string, provider: Provider, needMs: number): Promise<{ text: string; token: string; until: number | null } | null>;
   send(nodeId: string, ai: LentAi, file: string | null): Promise<LentState>;
+  /** 붙어 있고, 로그인을 받을 줄 아는 게스트인가. */
   online(nodeId: string): boolean;
   /** 꺼진 동안에도 화면이 말할 수 있게 남긴다. */
   remember(nodeId: string, lent: Partial<Record<LentAi, LentState>>): Promise<void>;
@@ -40,11 +41,12 @@ export interface GuestLogins {
 
 export function createGuestLogins(d: GuestLoginDeps): GuestLogins {
   const seats = new Map<string, Seat>(), keyOf = (node: string): string => `${d.workspace()}|${node}`;
-  const markOf = (text: string): string => createHash("sha256").update(text).digest("hex").slice(0, 16);
+  //  토큰으로 가른다 — 파일에는 읽은 시각도 들어 있어(ChatGPT), 글 전체로 가르면 볼 때마다 바뀐 것이 된다.
+  const markOf = (token: string): string => createHash("sha256").update(token).digest("hex").slice(0, 16);
 
   /** 바뀐 것만 보낸다. fresh = 게스트에 무엇이 있는지 모른다(막 붙었다 · 세션을 만든다) — 같은 것이라도 보낸다. */
   async function giveOne(s: Seat, ai: LentAi, needMs: number, fresh: boolean): Promise<void> {
-    const f = await d.file(s.member, PROVIDER[ai], needMs), mark = f ? markOf(f.text) : null, was = s.given[ai];
+    const f = await d.file(s.member, PROVIDER[ai], needMs), mark = f ? markOf(f.token) : null, was = s.given[ai];
     if (!fresh && was && was.mark === mark) { was.until = f?.until ?? null; return; }
     const state = await d.send(s.node, ai, f?.text ?? null);
     s.given[ai] = { mark, until: f?.until ?? null, state };
@@ -52,24 +54,21 @@ export function createGuestLogins(d: GuestLoginDeps): GuestLogins {
     if (state === "lent" && mark !== was?.mark) logger.info({ node: s.node, ai, until: f?.until ? new Date(f.until).toISOString() : null }, "[guest-login] 격리 실행에 중앙의 로그인을 빌려줬다");
   }
   /** 하나가 안 돼도 다른 하나는 준다. 잠깐 읽지 못한 것이면 있던 것을 지우지 않는다. */
-  const giveAll = (s: Seat, fresh: boolean): Promise<void> => (s.going ??= Promise.all(LENT_AIS.map((ai) => giveOne(s, ai, fresh ? RENEW_MS[ai] : 0, fresh).catch((e) => {
+  const give = (s: Seat, fresh: boolean, ais: readonly LentAi[] = LENT_AIS): Promise<void> => (s.going ??= Promise.all(ais.map((ai) => giveOne(s, ai, fresh ? RENEW_MS[ai] : 0, fresh).catch((e) => {
     logger.warn({ node: s.node, ai, err: (e as Error)?.message }, "[guest-login] 중앙의 로그인을 격리 실행에 주지 못했다 — 조금 뒤 다시 본다");
   }))).then(() => undefined).finally(() => { s.going = null; }));
 
-  /** 다음에 볼 때까지(ms). 볼 일이 없으면 null — 로그인하면 changed 가, 다시 붙으면 attached 가 부른다. */
-  function nextIn(s: Seat): number | null {
-    const waits = LENT_AIS.flatMap((ai) => {
-      const g = s.given[ai];
-      if (!g) return [RETRY_MS];   // 아직 주지 못했다
-      if (g.state !== "lent" || g.until === null) return [];
-      const left = g.until - RENEW_MS[ai] - WATCH_MS - d.now();
-      return [left > 0 ? left : d.now() < g.until + RETRY_MS ? WATCH_EVERY_MS : RETRY_MS];
-    });
-    return waits.length ? Math.min(...waits) : null;
+  /** 이 로그인을 다음에 볼 때까지(ms). 볼 일이 없으면 null — 로그인하면 changed 가, 다시 붙으면 attached 가 부른다. */
+  function waitOf(s: Seat, ai: LentAi): number | null {
+    const g = s.given[ai];
+    if (!g) return RETRY_MS;   // 아직 주지 못했다
+    if (g.state !== "lent" || g.until === null) return null;
+    const left = g.until - RENEW_MS[ai] - WATCH_MS - d.now();
+    return left > 0 ? left : d.now() < g.until + RETRY_MS ? WATCH_EVERY_MS : RETRY_MS;
   }
   function plan(s: Seat): void {
-    const turn = ++s.turn, ms = nextIn(s);
-    if (ms === null) return;
+    const turn = ++s.turn, waits = LENT_AIS.flatMap((ai) => { const ms = waitOf(s, ai); return ms === null ? [] : [{ ai, at: d.now() + ms }]; });
+    if (!waits.length) return;
     d.later(async () => {
       if (s.turn !== turn || seats.get(keyOf(s.node)) !== s) return;
       if (!d.online(s.node)) { seats.delete(keyOf(s.node)); return; }
@@ -80,26 +79,44 @@ export function createGuestLogins(d: GuestLoginDeps): GuestLogins {
         s.renewing.add(ai);
         void d.file(s.member, PROVIDER[ai], RENEW_MS[ai]).catch(() => undefined).finally(() => { d.later(async () => { s.renewing.delete(ai); }, RETRY_MS); });
       }
-      await giveAll(s, false); plan(s);
-    }, ms);
+      //  때가 된 것만 읽는다 — 읽기 한 번이 그 사람의 자리에서 프로그램을 하나 띄운다.
+      await give(s, false, waits.filter((x) => x.at <= d.now()).map((x) => x.ai)); plan(s);
+    }, Math.min(...waits.map((x) => x.at)) - d.now());
   }
   const start = async (nodeId: string, memberId: string, again: boolean): Promise<void> => {
     const k = keyOf(nodeId), had = seats.get(k), s: Seat = !again && had?.member === memberId ? had : { node: nodeId, member: memberId, given: {}, going: null, turn: 0, renewing: new Set() };
     if (had && had !== s) had.turn++;
-    seats.set(k, s); await giveAll(s, true); plan(s);
+    seats.set(k, s); await s.going; await give(s, true); plan(s);
   };
   return {
     attached: (nodeId, memberId) => start(nodeId, memberId, true),
     async beforeSession(nodeId, memberId) {
+      if (!d.online(nodeId)) return;
       let timer: ReturnType<typeof setTimeout> | undefined;
       try { await Promise.race([start(nodeId, memberId, false), new Promise<void>((r) => { timer = setTimeout(r, 15_000); })]); }
       catch (e) { logger.warn({ node: nodeId, err: (e as Error)?.message }, "[guest-login] 세션을 만들기 전에 로그인을 주지 못했다"); } finally { clearTimeout(timer); }
     },
     async changed(memberId) {
       const w = `${d.workspace()}|`;
-      await Promise.all([...seats].filter(([k, s]) => k.startsWith(w) && s.member === memberId && d.online(s.node)).map(async ([, s]) => { await s.going; await giveAll(s, false); plan(s); }));
+      await Promise.all([...seats].filter(([k, s]) => k.startsWith(w) && s.member === memberId && d.online(s.node)).map(async ([, s]) => { await s.going; await give(s, false); plan(s); }));
     },
   };
+}
+
+/** 그 사람의 자리에 닿지 않으면 이만큼은 다시 묻지 않는다 — 화면이 그릴 때마다 기다리지 않게. */
+const unreached = new Map<string, number>();
+/** 이 격리 실행이 중앙의 로그인으로 도는 AI — 화면이 묻는다. 거기서 직접 로그인한 것은 빼고, 중앙에 로그인해 둔 것이다(아직 깨우지 않았어도). 확인이 늦으면 남겨 둔 값으로 답한다. */
+export async function lentAis(memberId: string, was: Record<string, string> | undefined): Promise<LentAi[]> {
+  const { logins } = await import("./logins.js"), k = `${currentTenant()?.id ?? ""}|${memberId}`;
+  const on = async (ai: LentAi): Promise<boolean> => {
+    if (was?.[ai] === "own") return false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const v = (unreached.get(k) ?? 0) > Date.now() ? null : await Promise.race([logins.atHome({ kind: "login", provider: PROVIDER[ai], id: memberId }).catch(() => null), new Promise<null>((r) => { timer = setTimeout(() => r(null), 1500); })]).finally(() => clearTimeout(timer));
+    if (v === null) unreached.set(k, Math.max(unreached.get(k) ?? 0, Date.now() + 30_000));
+    return v ?? was?.[ai] === "lent";
+  };
+  const got = await Promise.all(LENT_AIS.map(on));
+  return LENT_AIS.filter((_, i) => got[i]);
 }
 
 let once: Promise<GuestLogins> | null = null;

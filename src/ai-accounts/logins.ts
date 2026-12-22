@@ -155,16 +155,17 @@ async function seatOf(memberId: string): Promise<{ osUser: string; home: string;
 }
 
 /** 중앙 홈의 로그인에서 접근 토큰만 든 파일의 글. 로그인이 없으면(다시 로그인해야 하면) 던진다 — needsLogin 이 가른다. */
-async function homeFile(memberId: string, seat: { osUser: string; home: string; managed: boolean }, provider: Provider, needMs: number): Promise<{ text: string; until: number | null }> {
+async function homeFile(memberId: string, seat: { osUser: string; home: string; managed: boolean }, provider: Provider, needMs: number): Promise<{ text: string; token: string; until: number | null }> {
   const { borrowDirectCollectLogin } = await import("../terminal/direct-collect-login.js");
   const file = await borrowDirectCollectLogin(stubUser(memberId), seat, provider === "openai" ? "chatgpt" : "claude", needMs);
   try {
-    const text = file.toString("utf8"), exp = provider === "openai" ? parseCodexAuth(text)?.accessExp : (JSON.parse(text) as { claudeAiOauth?: { expiresAt?: unknown } }).claudeAiOauth?.expiresAt;
-    return { text, until: typeof exp === "number" ? exp : null };
+    const text = file.toString("utf8"), v = JSON.parse(text) as { claudeAiOauth?: { accessToken?: unknown; expiresAt?: unknown }; tokens?: { access_token?: unknown } };
+    const token = provider === "openai" ? v.tokens?.access_token : v.claudeAiOauth?.accessToken, exp = provider === "openai" ? parseCodexAuth(text)?.accessExp : v.claudeAiOauth?.expiresAt;
+    return { text, token: typeof token === "string" ? token : "", until: typeof exp === "number" ? exp : null };
   } finally { file.fill(0); }
 }
 /** 내 컴퓨터의 격리 실행에 줄 로그인 파일(guest-login) — 갱신 토큰은 없다. 중앙에 로그인이 없으면 null, 잠깐 읽지 못하면 던진다. */
-export async function centralLoginFile(memberId: string, provider: Provider, needMs: number): Promise<{ text: string; until: number | null } | null> {
+export async function centralLoginFile(memberId: string, provider: Provider, needMs: number): Promise<{ text: string; token: string; until: number | null } | null> {
   const seat = await seatOf(memberId);
   return seat ? homeFile(memberId, seat, provider, needMs).catch((e) => { if (needsLogin(e)) return null; throw e; }) : null;
 }
@@ -202,9 +203,7 @@ const live: LoginDeps = {
       return v ? { value: v, until: null } : null;
     }
     const f = await homeFile(memberId, seat, provider, needMs);
-    if (provider === "openai") return { value: f.text, until: f.until };
-    const token = (JSON.parse(f.text) as { claudeAiOauth?: { accessToken?: unknown } }).claudeAiOauth?.accessToken;
-    return typeof token === "string" && token ? { value: token, until: f.until } : null;
+    return f.token ? { value: provider === "openai" ? f.text : f.token, until: f.until } : null;
   },
   async renew(tag, needMs) {
     const owner = (await (await import("./store.js")).accountRow({ kind: "login", provider: "openai", id: tag }))?.owner;
