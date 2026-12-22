@@ -253,11 +253,14 @@ test("끄기 ★ 허락과 받은 것은 두고 끈다 · 앱을 다시 켜도 �
 test("세션을 세지 못했으면 ★ 도는 것으로 대한다. 끄거나 계정을 옮기지 않고, 다시 세면 그때부터 잰다", async () => {
   const m = machine(), x = await ready(m); m.sandboxes = 2; await x.g.tick(); m.status = { sandboxes: undefined }; x.pass(3_600_000); await x.g.tick(); await x.g.setAccount(LEE); await x.g.tick();
   assert.deepEqual([x.g.state().state, x.g.sessions(), x.g.account().member], ["ready", 2, "kim"]); m.status = {}; m.sandboxes = 0; await x.g.tick(); assert.equal(x.g.account().member, "lee");
+  const n = machine(), y = await ready(n); n.status = { sandboxes: undefined }; y.pass(3_600_000); await y.g.tick(); n.status = {}; y.pass(1000); await y.g.tick(); assert.equal(y.g.state().state, "ready", "세지 못한 동안을 쉰 것으로 쳤다"); y.pass(600_000); await y.g.tick(); assert.equal(y.g.state().state, "idle");
 });
 test("데이터 디스크가 상했으면 ★ 까닭과 할 일을 말하고, 판을 의심하거나 되풀이해 켜지 않는다. 지우고 다시 준비할 수 있다", async () => {
   const m = machine(), x = await ready(m); await x.g.quit(); m.broken = "disk-damaged"; m.boots = 0; const y = guestOn(m, { dir: x.dir }); await y.g.setAccount(KIM); assert.equal(await y.g.wake(), false);
   assert.deepEqual([y.g.state().state, y.g.state().reason, m.boots, m.vms.length], ["off", "disk-damaged", 1, 0]); assert.match(y.g.state().text, /지우기/); assert.equal(y.settings().good, "2026.1-1"); y.pass(3_600_000); await y.g.tick(); assert.equal(m.boots, 1);
   await y.g.remove(); m.broken = null; assert.equal(await y.g.enable(["claude"]), true);
+  const n = machine(), a = await ready(n); await a.g.quit(); const next = { ...BODY, vmlinuz: Buffer.from("새 커널") }, b = guestOn(n, { dir: a.dir, release: release("2026.2-1", next), request: server(next) }); await b.g.setAccount(KIM); await until(() => existsSync(join(a.dir, "files", "2026.2-1", "release.json"))); n.broken = "disk-damaged"; n.boots = 0;
+  assert.equal(await b.g.wake(), false); assert.deepEqual([n.boots, b.g.state().reason, b.settings().bad], [1, "disk-damaged", undefined], "디스크 탓인데 앞 판으로 다시 켜 본다");
 });
 test("여러 곳에서 깨워도 한 번만 켠다", async () => {
   const m = machine(), x = await ready(m); x.pass(600_000); await x.g.tick(); assert.equal(x.g.state().state, "idle"); m.boots = 0;
