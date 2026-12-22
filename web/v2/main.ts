@@ -63,7 +63,7 @@ import { renderAgileApp } from './agile.js';   // #5975 애자일 앱
 import { renderTaxonomyApp } from './taxonomy.js';   // #4233 분류체계 앱(사이드바 갈래는 side.ts renderTaxonomySection)
 import { builderTabTitleFor, renderBuilderApp } from './builder.js';   // #4632 앱빌더(셸이 직접 그린다 · 앱 만들기 여섯 단계가 이 안에 선다)
 import { isBuilderProjectName, isBuilderSession, isTrySessionRow } from '../lib/builder-flow.js';   // #4632 — 앱빌더 프로젝트 · 앱빌딩 세션 판정(순수)
-import { guideTabTitle, parseGuideRoute, renderGuideApp } from '../guide/app.js';   // #4179 사용 가이드 앱(셸이 직접 그린다)
+import { appScreenTitle, leaveAppScreen, onAppScreenReady, openAppScreen, warmAppScreens } from '../app-ui.js';   // #6759 앱 폴더의 화면
 import { renderWikiMain } from './wiki-main.js';   // #4233 [위키] 본문 목록(사이드 피크 · 우측 사이드바에 고정)
 import { wikiScopeOf } from '../lib/wiki-list.js';
 import { EMPTY_BOOK, closeSlot, closeTabGuests, openGuest, shownSlot, type GuestBook } from '../lib/aside-guests.js';   // #4233 손님 화면 장부(미리보기 = 연 탭 · 고정 문서 = 셸에 하나)
@@ -785,6 +785,7 @@ export async function bootV2(): Promise<void> {
       if ((tab as any).ob) { try { (tab as any).ob.destroy(); } catch (_) { /* 비치명 */ } (tab as any).ob = null; }
       dropTabGuest(tab);   // 그 탭이 연 미리보기는 탭과 함께 걷는다(고정 문서는 어느 탭의 것도 아니라 남는다)
       if (tab.appView) { tab.appView.destroy(); tab.appView = null; }
+      leaveAppScreen(tab.center);
       // 탭 닫기 = AppWindow 연결 해제. AppInstance·세션·worker 생애주기는 별도라 여기서 종료 API를 부르지 않는다.
       dropProjView(tab); shellProject.delete(tab); drawSide();
     },
@@ -1061,6 +1062,7 @@ export async function bootV2(): Promise<void> {
     activateInstance: (id, route) => openSideRow(id, route),
     currentRoute: () => tabsApi?.current()?.route || location.hash,
   });
+  onAppScreenReady(() => { tabsApi?.paint(); drawSide(); });   // 앱을 받기 전에 그 앱의 일반 이름으로 세운 창 이름을 맞춘다
   // 통합검색(⌘K) — 셸이 쥔 목록(세션·프로젝트)은 즉시, 나머지 자원은 REST 팬아웃. 이동은 탭 규칙을 아는 셸이 한다.
   setOmniHooks({
     data: () => data,
@@ -1130,6 +1132,7 @@ export async function bootV2(): Promise<void> {
   if (!EMBEDDED && takeShellSwitch()) openMeModal({ tab: 'look' });
   //  (#5167) 처음 설정에서 올린 파일이 지식이 되기까지 — 이 브라우저가 그 처음 설정을 끝냈으면(표지) 새로고침 뒤에도 구석 띠로 잇는다.
   if (!EMBEDDED) resumeSetupWatch();
+  if (!SOLO && !EMBEDDED) void warmAppScreens();
   if (!EMBEDDED) startAutoFolders();   // #6065 자동으로 가져올 폴더 — 데스크톱 앱에서만(웹이면 아무것도 안 한다)
 }
 
@@ -1680,7 +1683,7 @@ function titleFor(route: string): { title: string; noAside: boolean; state?: str
   if (p === 'agile') return { title: segs[1] === 'scrum' ? '스크럼' : segs[1] === 'retro' ? '회고' : segs[1] === 'backlog' ? '백로그' : '애자일', noAside: true };   // #5975 · #6639
   if (p === 'builder') return { title: builderTabTitleFor(segs, parseRoute(route).params), noAside: true };   // #4632 앱빌더
   //  #4179 사용 가이드. 문서를 보고 있으면 그 문서의 제목이 이름이다(홈 목록에서 무엇을 읽던 창인지 보인다).
-  if (p === 'learn') return { title: guideTabTitle(parseGuideRoute(segs, parseRoute(route).params)), noAside: true };
+  if (p === 'learn') { const name = appScreenTitle('learn', route); return { title: name ?? '사용 가이드', noAside: true, provisional: !name }; }
   if (p === 'archive') return { title: '지난 세션', noAside: false };   // #1851 → #1850 안 A: 곁칸이 '안에 든 것'을 보여 준다
   if (p === 'trash') return { title: '휴지통', noAside: true };
   if (p === 'passwords') return { title: '암호 관리', noAside: true };   // #5918   // #3778 안 D — 네 탭이 「안에 든 것」을 탭 안에서 말한다(곁칸 없음)
@@ -1982,6 +1985,7 @@ async function renderRoute(tab: ShellTab): Promise<void> {
 
   // 한 탭에는 한 AppInstance 화면만 산다. 같은 탭이 다른 route로 이동하면 이전 iframe/브리지를 먼저 정리한다.
   if (tab.appView) { tab.appView.destroy(); tab.appView = null; }
+  leaveAppScreen(tab.center, page);
   if (page !== 's' && page !== 'i') clearTabAppInstance(tab);
 
   // 활성 표시 키는 화면 대장(shell-surfaces)이 정한다 — 새 화면을 만들면 대장을 거치게 되고,
@@ -2096,17 +2100,11 @@ async function renderRoute(tab: ShellTab): Promise<void> {
     } else if (page === 'learn') {
       // #4179 사용 가이드 앱. 셸이 직접 그린다(종전엔 클래식 화면을 액자에 실었다). 주소가 정본이다:
       //  `#/learn` = 첫 화면 · `#/learn/docs/<문서>` = 문서 한 장 · `?h=<절>` = 그 문서의 절.
-      //  옛 주소(#/learn/tour · #/learn/install)는 클래식 화면으로 넘긴다. 그 화면은 아래 CLASSIC_PAGES 갈래가 연다.
-      const where = parseGuideRoute(segs, params);
-      if (where.redirect) {
-        tab.route = where.redirect;
-        if (tabsApi?.current() === tab && location.hash !== where.redirect) { suppressHash++; location.replace(location.pathname + location.search + where.redirect); }
-        tabsApi?.routed(tab); void renderRoute(tab); return;
-      }
+      //  옛 주소(#/learn/tour · #/learn/install)는 위 aliasRoute 가 클래식 화면으로 넘긴다.
       markActive('learn');
       noteAppUse('learn');
       tab.aside.replaceChildren();
-      renderGuideApp(tab.center, where, { shell: true });
+      void openAppScreen(tab.center, 'learn', { route: () => tab.route, classic: false }, () => seq === tab.seq);
       void ensureSingletonAppInstance('learn', '사용 가이드')
         .then((inst) => { if (inst && seq === tab.seq) setTabAppInstance(tab, inst.id, inst.app_id); })
         .catch(() => { /* 앱이 아직 안 깔린 게이트웨이. 화면은 그대로 선다 */ });

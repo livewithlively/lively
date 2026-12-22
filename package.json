@@ -16,7 +16,7 @@
     "start": "node --env-file-if-exists=.env dist/index.js",
     "dev": "tsx watch src/index.ts",
     "typecheck": "node node_modules/typescript-native/bin/tsc --noEmit && npm run typecheck:apps && npm run typecheck:web && npm run typecheck:standalone",
-    "typecheck:apps": "node node_modules/typescript-native/bin/tsc -p apps/tsconfig.json",
+    "typecheck:apps": "node node_modules/typescript-native/bin/tsc -p apps/tsconfig.json && node node_modules/typescript-native/bin/tsc -p apps/tsconfig.ui.json",
     "typecheck:web": "node node_modules/typescript-native/bin/tsc -p web/tsconfig.json --noEmit",
     "typecheck:standalone": "node node_modules/typescript-native/bin/tsc -p web/standalone/tsconfig.json --noEmit",
     "test": "node scripts/run-tests.mjs --build",
