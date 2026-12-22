@@ -17,7 +17,7 @@ export const contained=()=>tmuxInSessionContainer(tenantSlug());
 export const CONTAINER_GATEWAY="http://127.0.0.1:8080";
 
 // 그 자리에는 우리 코드가 없다. 묶음(scripts/build-workspace-pack.mjs)을 표준 입력으로 넘겨 그대로 불러온다.
-const LOADER=`let d="";process.stdin.setEncoding("utf8").on("data",c=>d+=c).on("end",async()=>{const {code,input}=JSON.parse(d);`+
+const LOADER=`process.umask(2);let d="";process.stdin.setEncoding("utf8").on("data",c=>d+=c).on("end",async()=>{const {code,input}=JSON.parse(d);`+
   `const m=await import("data:text/javascript;base64,"+code);process.stdout.write(JSON.stringify(await m.runPackJob(input)))})`;
 let bundle:Promise<string>|undefined;
 const code=()=>bundle ??= readFile(new URL("../workspace-pack.mjs",import.meta.url)).then(b=>b.toString("base64"));
