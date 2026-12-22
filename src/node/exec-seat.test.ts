@@ -80,6 +80,13 @@ test("확정하려고 재는 것은 세션을 세우지 않고, 옮기려고 재
   assert.equal((await w.seat.prepareTransfer(w.ref("a0"))).code,"expired","다른 시도의 이름으로는 재지 못한다");
 });
 
+test("하네스를 꺼 둔 세션은 멈출 것 없이 재고, 끝냈다는 답도 준다. 폐기한 시도면 재지 않는다",posix,async t=>{
+  const w=await world(t), r=await w.seat.prepareTransfer(w.ref("s1"));
+  assert.deepEqual([r.ok,r.rest,(r.transcript as {sha256:string}).sha256],[true,true,sha("한 줄\n")]); assert.equal(await w.record(),null,"멈춘 것이 없으니 적을 것도 없다");
+  assert.deepEqual(await w.seat.read({...w.ref("s1"),part:"transcript",offset:0,len:100}),{size:Buffer.byteLength("한 줄\n"),data:Buffer.from("한 줄\n").toString("base64")});
+  assert.deepEqual(await w.seat.stop(w.ref("s1")),{state:"gone"}); assert.equal((await w.seat.prepareTransfer(w.ref("s1"))).code,"gone");
+});
+
 test("이 기능 전에 뜬 판은 임대를 맡지 않고, 옮길 때는 치는 글만 막는다",posix,async t=>{
   const w=await world(t); w.set({holdable:false}); await w.spawnPane();
   assert.equal((await w.seat.adopt({...w.ref("a1"),leased:true,from:w.now()})).code,"old-launch"); assert.equal(await w.record(),null);

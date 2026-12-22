@@ -6,7 +6,8 @@
 // filter.*는 이름만 읽고 전부 빈 명령으로 덮는다. filter가 걸린 파일은 git에 들어갈 모습을 알 수 없으므로 바뀌었으면 옮기지 않는다.
 // 사용자의 저장소에서 직접 돌리는 쓰기는 워크트리 추가·제거와 가지 이동뿐이고, 그때도 훅은 모두 끈다.
 //
-// 되살릴 때는 양쪽이 마지막으로 합의한 판(base)과 같은 파일만 바꾼다. 다른 것이 하나라도 있으면 아무것도 쓰지 않고 목록을 돌려준다.
+// 되살릴 때는 양쪽이 마지막으로 합의한 판(base)과 같은 파일만 바꾼다. 받는 쪽만 고친 것은 그대로 둔다. 양쪽이 다르게 고친 것이 하나라도 있으면
+// 아무것도 쓰지 않고 목록을 돌려준다. 따로 둘 폴더(aside)를 주면 그런 파일은 새 판을 거기에 두고 나머지를 되살린다.
 import { spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { constants, type BigIntStats } from "node:fs";
@@ -844,7 +845,8 @@ interface RepoPlan { r:PackedRepo; c:Captured|undefined; repo:Repo; alone:boolea
 
 /**
  * 되살린 뒤 폴더 전체를 다시 잰 판(digest)을 돌려준다. conflicts가 있으면 아무것도 바꾸지 않았다.
- * 충돌이 없는데 digest가 m.digest와 다르면, 목록의 것은 놓였고 받는 쪽에만 있는 파일이 더 있는 것이다. 다음 판은 그대로 이어서 받을 수 있다.
+ * digest는 받는 쪽에만 있거나 받는 쪽만 고친 파일 때문에 m.digest와 다를 수 있다. 그런 것을 빼고 모두 놓였으면 placed다.
+ * kept는 합의한 뒤 여기서만 고쳐 그대로 둔 것이고, aside는 양쪽이 고쳐 새 판을 따로 둔 것이다. 다음 판은 그대로 이어서 받을 수 있다.
  */
 export async function applyWorkspace(root:string,m:WorkspaceManifest,o:{
   tmp:string; base:WorkspaceManifest|null;
@@ -855,7 +857,9 @@ export async function applyWorkspace(root:string,m:WorkspaceManifest,o:{
   /** 담을 때와 같은 값을 준다. 파일 하나의 한도만 쓴다. 받는 폴더에 다른 큰 파일이 많다고 되살리기를 막지는 않는다. */
   limits?:Partial<Limits>;
   cache?:HashCache;
-}):Promise<{ digest:string; written:number; removed:number; conflicts:string[] }> {
+  /** 겹친 파일의 새 판을 둘 폴더. root 아래의 새 이름이다. 저장소가 겹치면 이것이 있어도 충돌이다. */
+  aside?:string;
+}):Promise<{ digest:string; written:number; removed:number; conflicts:string[]; kept:string[]; aside:string[]; placed:boolean }> {
   checkManifest(m);
   await mkdir(root,{recursive:true});
   root=await realpath(root);
@@ -880,25 +884,28 @@ export async function applyWorkspace(root:string,m:WorkspaceManifest,o:{
     const have=new Map(cur.manifest.files.map(f=>[f.path,f])), want=new Map(m.files.map(f=>[f.path,f])), folders=new Set(cur.manifest.dirs);
     const versions=new Set([...(base?.files??[]).map(versionKey),...(pending?.files??[])]), known=(f:PackedFile)=>versions.has(versionKey(f));
     const gone=new Set<string>(), put:PackedFile[]=[], mode:PackedFile[]=[];
+    // 저쪽이 합의한 뒤 손대지 않은 파일이면, 여기서 고친 것이 더 새것이다.
+    const agreed=new Set((base?.files??[]).map(versionKey)), kept=new Set<string>(), aside=new Map<string,PackedFile>(), barred=new Set<string>();
+    const clash=(path:string,f?:PackedFile)=>{ if (o.aside===undefined) conflicts.add(path); else if (f) aside.set(f.path,f); else kept.add(path); };
     for (const path of new Set([...versions].map(v=>v.slice(0,v.indexOf("\0"))))) {
       const f=have.get(path);
-      if (f && !want.has(path)) (known(f) ? gone : conflicts).add(path);
+      if (f && !want.has(path)) known(f) ? gone.add(path) : clash(path);
     }
     const closed=new Set([...cur.repos.keys(),...cur.manifest.skipped.filter(s=>s.reason==="other-session").map(s=>s.path)]);
     for (const f of m.files) {
       const c=have.get(f.path);
       if (c?.sha256===f.sha256) { if (c.exec!==f.exec) mode.push(f); }
-      else if (c && !known(c)) conflicts.add(f.path);
+      else if (c && !known(c)) agreed.has(versionKey(f)) ? kept.add(f.path) : clash(f.path,f);
       else {
-        put.push(f);
         const b=c ? null : await blocked(root,f.path,false,gone,closed,seen), v=b===null ? undefined : have.get(b);
         if (v && fold(v.path)===fold(f.path) && (known(v) || v.sha256===f.sha256)) gone.add(v.path);
-        else if (b!==null) conflicts.add(b);
+        else if (b!==null) { clash(b,f); if (o.aside!==undefined) continue; }
+        put.push(f);
       }
     }
     for (const d of m.dirs) if (!folders.has(d)) {
       const b=await blocked(root,d,true,gone,closed,seen);
-      if (b!==null) conflicts.add(b);
+      if (b!==null) { clash(b); barred.add(d); }
     }
 
     // ② 저장소
@@ -911,7 +918,7 @@ export async function applyWorkspace(root:string,m:WorkspaceManifest,o:{
     const planRepo=async(r:PackedRepo):Promise<RepoPlan|null>=>{
       const c=cur.repos.get(r.path), agreedAs=agreedRepos.find(x=>x.path===r.path), dir=at(r.path), same=c!==undefined && state(c)===state(r);
       if (c && !same && !(agreedAs && state(c)===state(agreedAs)) && !await covered(c,pending?.repos.find(x=>x.path===r.path))) {
-        conflicts.add(r.path);
+        (agreedAs && state(r)===state(agreedAs) ? kept : conflicts).add(r.path);
         return null;
       }
       // 일반 클론은 추적 가지와 태그도 맞춘다. 합의한 뒤 여기서 따로 움직인 가지는 두고(이쪽이 놓다 끊긴 것은 잇는다), 태그는 git처럼 없는 것만 더한다.
@@ -989,15 +996,25 @@ export async function applyWorkspace(root:string,m:WorkspaceManifest,o:{
       if (state(c)===state(b) && c.repo.git!==c.repo.common && !c.sole && !await stat(join(c.repo.git,"locked"))) drops.push(c);
       else conflicts.add(b.path);
     }
-    if (conflicts.size) return {digest:cur.manifest.digest,written:0,removed:0,conflicts:[...conflicts].sort(order)};
+    const notes=()=>({kept:[...kept].sort(order),aside:[...aside.keys()].sort(order)});
+    if (conflicts.size) return {digest:cur.manifest.digest,written:0,removed:0,conflicts:[...conflicts].sort(order),...notes(),placed:false};
     if (lacking) throw lacking;
+    // 여기에만 있거나 여기서만 고친 것은 빼고, 목록의 것이 모두 그대로 놓였나.
+    const settled=async(x:typeof cur)=>{
+      const got=new Map(x.manifest.files.map(f=>[f.path,f])), skip=(path:string)=>kept.has(path) || aside.has(path);
+      return m.files.every(f=>skip(f.path) || got.get(f.path)?.sha256===f.sha256 && got.get(f.path)!.exec===f.exec) &&
+        m.repos.every(r=>{ const c=x.repos.get(r.path); return kept.has(r.path) || c!==undefined && state(c)===state(r) && c.branch===r.branch; }) &&
+        (await Promise.all(m.dirs.map(async d=>barred.has(d) || (await stat(at(d)))?.isDirectory()))).every(Boolean);
+    };
+    // 놓을 자리가 겹친 파일은 새 폴더에 원래 경로 그대로 둔다. 이미 있는 이름이면 그 사이 다시 한 것이라 같은 자리에 덮는다.
+    for (const f of aside.values()) put.push({...f,path:o.aside+"/"+f.path});
 
     const sources=new Map<string,string>();
     await pool(new Map(put.map(f=>[f.sha256,f])).values(),4,async f=>{ sources.set(f.sha256,await take(f.sha256,f.size)); });
 
     // ③ 여기부터 쓴다. 언제 끊겨도 파일마다 옛 판이거나 새 판이고, 무엇을 쓰던 중이었는지가 먼저 남아 있다.
     const wanted=new Set(m.dirs), empty=[...new Set([...(base?.dirs??[]),...(pending?.dirs??[])])].filter(d=>!wanted.has(d) && folders.has(d)).sort(order).reverse();
-    const fresh=m.dirs.filter(d=>!folders.has(d));
+    const fresh=m.dirs.filter(d=>!folders.has(d) && !barred.has(d));
     const tidy=async(v:Local)=>{
       for (const {repo} of cur.repos.values()) for (const f of [repo.index,join(repo.common,"shallow")]) await freeLock(f);
       for (const n of await readdir(at(LOCAL)).catch(()=>[])) if (STAGE.test(n)) await rm(at(LOCAL,n),{recursive:true,force:true,maxRetries:5});
@@ -1012,7 +1029,7 @@ export async function applyWorkspace(root:string,m:WorkspaceManifest,o:{
       })};
     if (!put.length && !gone.size && !mode.length && !plans.length && !drops.length && !empty.length && !fresh.length) {
       await tidy({...local,pending:cur.manifest.digest===m.digest ? undefined : record});
-      return {digest:cur.manifest.digest,written:0,removed:0,conflicts:[]};
+      return {digest:cur.manifest.digest,written:0,removed:0,conflicts:[],...notes(),placed:await settled(cur)};
     }
     const guard=async(path:string)=>{
       const st=await stat(path);
@@ -1075,7 +1092,7 @@ export async function applyWorkspace(root:string,m:WorkspaceManifest,o:{
     }
     if (learned.exec.length || learned.repos.length) after=await look(learned);
     await tidy({...learned,pending:after.manifest.digest===m.digest ? undefined : record});
-    return {digest:after.manifest.digest,written,removed,conflicts:[]};
+    return {digest:after.manifest.digest,written,removed,conflicts:[],...notes(),placed:await settled(after)};
   });
 }
 

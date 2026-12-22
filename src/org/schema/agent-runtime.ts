@@ -70,7 +70,8 @@ export async function initAgentRuntime(pool: Pool): Promise<void> {
   await pool.query(`CREATE INDEX IF NOT EXISTS org_execution_confirm_run_idx ON org_execution_confirm(run_ref, id DESC)`);
 
   // #6704. 작업 폴더의 판. 내용은 지문으로 org_app_blob에 두고 여기에는 목록만 둔다. org_execution_blob이 그 지문을 붙들어
-  // 정리(gcBlobs)가 아직 필요한 파일을 지우지 않게 한다. place는 그 자리가 마지막으로 가진 판이다. 돌아올 때 겹쳐 쓴 파일을 가린다.
+  // 정리(gcBlobs)가 아직 필요한 파일을 지우지 않게 한다. folder는 그 자리의 그 작업 폴더가 마지막으로 가진 판이다. 돌아올 때 겹쳐 쓴 파일을 가린다.
+  // 세션이 아니라 폴더로 적는다. 같은 폴더를 여러 세션이 쓰고, 되살린 세션은 번호가 바뀐다.
   await pool.query(`
     CREATE TABLE IF NOT EXISTS org_execution_files (
       id BIGSERIAL PRIMARY KEY,
@@ -87,13 +88,14 @@ export async function initAgentRuntime(pool: Pool): Promise<void> {
       sha256 TEXT NOT NULL,
       UNIQUE (files_id, sha256));
     CREATE INDEX IF NOT EXISTS org_execution_blob_sha_idx ON org_execution_blob(sha256);
-    CREATE TABLE IF NOT EXISTS org_execution_place (
+    CREATE TABLE IF NOT EXISTS org_execution_folder (
       id BIGSERIAL PRIMARY KEY,
-      run_ref TEXT NOT NULL,
+      folder TEXT NOT NULL,
       place TEXT NOT NULL,
       files_id BIGINT NOT NULL REFERENCES org_execution_files(id) ON DELETE CASCADE,
       updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-      UNIQUE (run_ref, place));
+      UNIQUE (folder, place));
+    CREATE INDEX IF NOT EXISTS org_execution_folder_files_idx ON org_execution_folder(files_id);
     CREATE TABLE IF NOT EXISTS org_execution_ticket (
       id BIGSERIAL PRIMARY KEY,
       hash TEXT NOT NULL UNIQUE,
@@ -101,6 +103,7 @@ export async function initAgentRuntime(pool: Pool): Promise<void> {
       attempt TEXT NOT NULL,
       place TEXT NOT NULL,
       mode TEXT NOT NULL CHECK (mode IN ('push','pull')),
+      folder TEXT,
       files_id BIGINT,
       expires_at TIMESTAMPTZ NOT NULL);
   `);

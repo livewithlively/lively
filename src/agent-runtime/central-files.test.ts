@@ -21,6 +21,8 @@ const relay=(at:string,ends:boolean)=>`const [,,slug,who,,...argv]=process.argv;
 Object.assign(process.env,{
   LIVELY_SHARED_DIR:shared, LIVELY_MEMBER_ISOLATION:"1",
   LIVELY_SESSION_ENSURE:program("ensure",`let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{ const q=JSON.parse(d); note({at:"ensure",...q}); const now=Date.now();
+    if (q.seat&&q.seat.op==="capabilities") return console.log(JSON.stringify({container:"none",created:false,seat:{seats:fs.existsSync(${JSON.stringify(join(dir,"left"))}) ? [{session:"box-me-1",attempt:"rest-old"},{session:"box-me-2",attempt:"rest-other"}] : []}}));
+    if (q.seat&&q.seat.op==="end") return console.log(JSON.stringify({container:"none",created:false,seat:{state:"gone"}}));
     if (q.seat&&q.seat.op==="reserve") return console.log(JSON.stringify({container:"none",created:false,seat:fs.existsSync(${JSON.stringify(join(dir,"full"))}) ? {ok:false,at:now,code:"capacity"} : {ok:true,at:now,reservation:{id:"rs.a."+q.seat.attempt,attempt:q.seat.attempt,expiresAt:now+9e5,cpus:0,memMb:1536,requestMb:768}}}));
     console.log(JSON.stringify({container:"c-"+q.sessionId,created:true,...(fs.existsSync(${JSON.stringify(old)})?{}:{attempt:q.attempt})})); });`),
   LIVELY_MEMBER_EXEC:program("member",relay("구성원",true)), LIVELY_SESSION_EXEC:program("session",relay("세션",false)),
@@ -55,6 +57,15 @@ test("올 때는 예약한 자리의 컨테이너를 그 시도로 먼저 열고
   const [asked,made]=said().filter(x=>x.at==="ensure"); assert.deepEqual([asked.seat.op,asked.seat.attempt,asked.noCreate],["reserve","a2",true]);
   assert.deepEqual([made.sessionId,made.attempt,made.seat.reservation,made.osUser,made.cwd,made.tmux],["box-me-1","a2","rs.a.a2","box_me",join(shared,"project/7/app"),"inside"]);
   const steps=said().map(x=>x.at+(x.run==="node"?"*":"")); assert.ok(steps.lastIndexOf("ensure")<steps.indexOf("세션*"),"컨테이너를 연 다음에 푼다");
+});
+
+test("하네스를 꺼 둔 세션은 담는 동안만 컨테이너를 열고, 담다가 실패해도 거둔다",async()=>{
+  const seats=()=>said().filter(x=>x.at==="ensure").map(x=>[x.seat.op??"open",x.seat.attempt??x.attempt]);
+  rmSync(log); writeFileSync(join(dir,"left"),""); const r=await ask("push","a5",{rest:true}); assert.equal(r.ok,true,JSON.stringify(r)); rmSync(join(dir,"left"));
+  const ops=seats(), mine=ops[2]![1] as string; assert.match(mine,/^rest-[0-9a-f-]{36}$/);
+  assert.deepEqual(ops,[["capabilities",undefined],["end","rest-old"],["reserve",mine],["open",mine],["end",mine]],"앞서 남은 것을 치우고, 연 것은 거둔다");
+  const steps=said().map(x=>x.at==="ensure" ? x.seat.op??"open" : x.run==="node" ? x.at : "").filter(Boolean); assert.deepEqual(steps.slice(-3),["open","세션","end"]);
+  rmSync(log); assert.equal((await ask("push","a5",{rest:true,url:"http://127.0.0.1:1"})).ok,false); assert.equal(seats().at(-1)![0],"end");
 });
 
 test("자리가 없거나 예약을 모르는 브로커면 풀지 않고 까닭을 말한다",async()=>{

@@ -57,12 +57,14 @@ export function centralSeat():SeatCall {
   const input=(session:string,on:boolean)=>tmuxQuiet(["select-pane",on?"-e":"-d","-t",session]);
   // 컨테이너로 뜬 판은 브로커가 통째로 멈춘다. 다음 말이 없으면 3분 뒤 스스로 이으므로, 파일을 옮기는 동안 계속 알린다.
   const holds=new Map<string,NodeJS.Timeout>();
+  // 중앙에는 임대가 없다. 쉬던 세션을 담느라 잠깐 연 컨테이너 때문에 브로커가 이 시도를 지난 것으로 적어 두었으면, 지금 떠 있는 것을 그대로 다룬다.
+  const hold=async(session:string,attempt:string,on:boolean)=>{ const r=await holdSeat({session,attempt,on}); return r?.code==="expired" ? holdSeat({session,on}) : r; };
   async function halt(session:string,attempt:string) {
     await input(session,false);
-    const r=await holdSeat({session,attempt,on:true});
+    const r=await hold(session,attempt,true);
     if (r && !r.ok) throw Error("hold-"+(r.code??"lost"));
     clearInterval(holds.get(session));
-    if (r) holds.set(session,setInterval(()=>void holdSeat({session,attempt,on:true}).catch(()=>undefined),HOLD_BEAT_MS).unref());
+    if (r) holds.set(session,setInterval(()=>void hold(session,attempt,true).catch(()=>undefined),HOLD_BEAT_MS).unref());
   }
   const unhold=(session:string)=>{ clearInterval(holds.get(session)); holds.delete(session); };
   // 작업 폴더를 담고 푼다. 계정이 나뉘지 않은 중앙이면 이 프로세스가, 아니면 그 사람의 계정이 한다(central-files).
@@ -74,36 +76,36 @@ export function centralSeat():SeatCall {
     if (a.action!=="push" || !holds.has(session)) return go();
     // 멈춘 컨테이너 안에서는 아무것도 돌지 않는다. 담는 동안만 잇고 다시 멈춘다. 그 사이 원문이 바뀌었는지는 부르는 쪽이 다시 잰다.
     unhold(session);
-    await holdSeat({session,attempt,on:false});
+    await hold(session,attempt,false);
     try { return {...await go(),woke:true}; } finally { await halt(session,attempt); }
   }
   async function release(session:string,attempt:string) {
     unhold(session);
-    const r=await holdSeat({session,attempt,on:false}).catch(()=>null);
+    const r=await hold(session,attempt,false).catch(()=>null);
     await input(session,true);
     return {ok:!r || r.ok || r.code==="gone"};
   }
 
   async function prepareTransfer(a:Args) {
-    const at=Date.now(), session=str(a.session), gone=await sessionGoneVerdict(session);
-    if (gone!==false) return {ok:false,code:gone?"gone":"unmeasurable",reason:gone?null:"no-tmux",at};
-    const jobs=await liveJobVerdicts(new Set([session]));
-    if (jobs.jobs.has(session)) return {ok:false,code:"busy",reason:"jobs",jobs:[],at};
+    // 쉬는 세션은 하네스를 꺼 둔다(session-stop-rule). 도는 것이 없으니 멈출 것도 없고, 원문과 파일은 그 자리에 있다.
+    const at=Date.now(), session=str(a.session), rest=await absent(session);
+    if (rest===null) return {ok:false,code:"unmeasurable",reason:"no-tmux",at};
+    if (!rest && (await liveJobVerdicts(new Set([session]))).jobs.has(session)) return {ok:false,code:"busy",reason:"jobs",jobs:[],at};
     const hit=await find(a);
     if (!hit) return {ok:false,code:"unmeasurable",reason:"no-transcript",at};
     // 사람이 터미널에 치는 글이 재는 사이 새 턴을 열지 못하게 입력을 막는다.
     // 컨테이너로 떴으면 돌던 것까지 통째로 멈춘다.
-    const attempt=str(a.attempt);
+    const attempt=str(a.attempt), seal=!rest && a.peek!==true;
     try {
-      if (a.peek!==true) await halt(session,attempt);
+      if (seal) await halt(session,attempt);
       const data=await bytes(hit.file,hit.osUser);
       const dir=hit.file.replace(/\.jsonl$/,"");
       const files:SideFile[]=dir===hit.file ? [] : hit.osUser ? await memberNodeJson<SideFile[]>(hit.osUser,SIDE_JS,{dir},{timeoutMs:60_000}) : (await sideFiles(hit.file)).files;
       const sha=sha256(data);
       return {ok:true,checkpointId:str(a.attempt)+"."+sha.slice(0,16),conversation:a.conversation,transcript:{bytes:data.length,sha256:sha},
-        name:path.basename(hit.file),side:{digest:sideDigest(files),files},runningJobs:0,unknownWrites:0,conflicted:false,at};
+        name:path.basename(hit.file),side:{digest:sideDigest(files),files},runningJobs:0,unknownWrites:0,conflicted:false,at,...(rest?{rest:true}:{})};
     } catch (e) {
-      if (a.peek!==true) await release(session,attempt);
+      if (seal) await release(session,attempt);
       return {ok:false,code:"unmeasurable",reason:(e as Error).message.slice(0,80),at};
     }
   }

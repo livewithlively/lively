@@ -1,10 +1,11 @@
 // #6704. 구성원마다 계정이 나뉜 중앙에서 작업 폴더를 담고 푼다. 게이트웨이의 계정으로는 그 파일을 고칠 수 없고, git은 저장소의 설정이 시키는
 // 프로그램까지 돌린다. 그래서 그 사람의 계정으로 돌리고, 세션을 컨테이너로 띄우는 중앙(매니지드)이면 그 세션의 컨테이너 안에서 돌린다.
+import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import type { LivelyUser } from "../context.js";
 import { gatewayCapability } from "../sessions/gateway-capabilities.js";
 import { tenantSlug } from "../terminal/catalog.js";
-import { reserveSeat, type SeatLimits } from "../terminal/local-seats.js";
+import { endSeat, reserveSeat, seatCapabilities, type SeatLimits } from "../terminal/local-seats.js";
 import { resolveRootPath } from "../terminal/profiles.js";
 import { ensureSessionContainerViaRelay, sessionEnsureArgv, tmuxInSessionContainer } from "../terminal/session-tmux.js";
 import { memberMkdir, nodeJsonAt } from "../terminal/terminal-member-fs.js";
@@ -35,17 +36,29 @@ async function openSeat(a:Args,osUser:string,cwd:string,o:{limits?:SeatLimits;me
   if (made.attempt!==attempt) throw Object.assign(Error("이 노드의 브로커가 자리 예약을 모르는 옛 판입니다"),{code:"old-broker"});
 }
 
+// 쉬는 세션에는 담을 자리가 없다. 담는 동안만 열었다가 거둔다. 끝난 시도로는 다시 열 수 없어 번호는 매번 새로 받는다.
+const REST="rest-";
+async function openRest(a:Args,osUser:string,cwd:string,o:Parameters<typeof openSeat>[3]):Promise<()=>Promise<void>> {
+  const session=String(a.session), close=async(attempt:string)=>{ await endSeat({session,attempt}).catch(()=>undefined); };
+  // 앞서 담다가 서버가 다시 떴으면 그때 연 것이 남아 있다.
+  for (const s of (await seatCapabilities()).seats) if (s.session===session && s.attempt.startsWith(REST)) await close(s.attempt);
+  const attempt=REST+randomUUID();
+  try { await openSeat({...a,attempt},osUser,cwd,o); } catch (e) { await close(attempt); throw e; }
+  return ()=>close(attempt);
+}
+
 export async function memberFiles(a:Args,osUser:string,o:{limits?:SeatLimits;memMb:number;memRequestMb:number}):Promise<Record<string,unknown>> {
   const user=(a.user ?? {userId:String(a.owner)}) as LivelyUser, session=String(a.session), inside=contained(), pull=a.action==="pull";
   const root=(await resolveRootPath(user,String(a.rootKey),String(a.subpath),osUser)).abs;
   const top=String(a.subpath).replace(/^\/+|\/+$/g,""), at=String(a.cwd??"").replace(/^\/+|\/+$/g,""), cwd=at.startsWith(top+"/") ? at.slice(top.length+1) : "";
+  const place=cwd ? root+"/"+cwd : root, close=!pull && inside && a.rest===true ? await openRest(a,osUser,place,o) : null;
   if (pull) {
-    const place=cwd ? root+"/"+cwd : root;
     await memberMkdir(osUser,place);
     if (inside) await openSeat(a,osUser,place,o);
     // 등록된 저장소는 그 사람의 git 자격으로 받는다. 세션을 만들 때와 같은 준비다.
     await prepareMemberHome(user,{osUser,sessionId:session});
   }
   const input={op:pull?"pull":"push",root,url:a.url,headers:a.headers,session,cwd,...(pull?{clones:a.repos}:{origins:a.origins})};
-  return nodeJsonAt({osUser,sessionId:inside?session:null},LOADER,{code:await code(),input},{timeoutMs:JOB_MS});
+  try { return await nodeJsonAt({osUser,sessionId:inside?session:null},LOADER,{code:await code(),input},{timeoutMs:JOB_MS}); }
+  finally { await close?.(); }
 }

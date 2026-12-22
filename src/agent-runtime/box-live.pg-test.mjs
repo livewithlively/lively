@@ -3,6 +3,9 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { itemsPool } from "../../dist/db/client.js";
 import { boxRow } from "../../dist/agent-runtime/box-live.js";
+import { leaving, restoreGate } from "../../dist/agent-runtime/execution-watch.js";
+import { folderHolds, forgetOldFiles } from "../../dist/agent-runtime/transfer-files.js";
+import { purgeSessionLog } from "../../dist/v6/session-log-store.js";
 import { setNodeSessionMap } from "../../dist/sessions/session-state.js";
 
 if (!process.env.ITEMS_DATABASE_URL) throw Error("ITEMS_DATABASE_URL 필요");
@@ -16,8 +19,26 @@ try {
   assert.equal((await boxRow(id)).conversation,conv);
   console.log("ok 대화 번호가 노드 표에만 있으면 그 번호를 쓴다");
   assert.equal(await boxRow("box-live-none"),null);
+
+  const drop=()=>itemsPool.query("DELETE FROM org_execution_transfer WHERE run_ref=$1",[id]);
+  const set=async(stage,note)=>{ await drop(); await itemsPool.query(`INSERT INTO org_execution_transfer(move_id,run_ref,from_attempt,to_attempt,stage,payload,note) VALUES ($1,$1,'a','b',$2,'{"from":{"place":{"kind":"central"}}}',$3)`,[id,stage,note]); };
+  assert.deepEqual([await restoreGate(id,0),await leaving([id])],["go",[]]);
+  await set("reserved",{}); assert.deepEqual([await restoreGate(id,0),await leaving([id,"box-live-none"])],["go",[id]],"턴을 기다리는 동안은 원래 자리에서 다시 열 수 있다");
+  await set("reserved",{sealed:true}); assert.equal(await restoreGate(id,0),"moving","재기 시작한 뒤에는 열지 않는다");
+  await set("fenced",null); assert.equal(await restoreGate(id,0),"moving"); await set("aborted",{sealed:true}); assert.deepEqual([await restoreGate(id,0),await leaving([id])],["go",[]]);
+  console.log("ok 떠날 자리를 재는 동안에는 되살리지 않고, 옮기기로 한 세션을 알려 준다");
+
+  await drop();
+  const add=async(run,days)=>Number((await itemsPool.query(`INSERT INTO org_execution_files(run_ref,attempt,digest,manifest,created_at) VALUES ($1,'a','d','{}',now()-make_interval(days=>$2)) RETURNING id`,[run,days])).rows[0].id);
+  const left=async()=>(await itemsPool.query("SELECT run_ref,id FROM org_execution_files WHERE run_ref LIKE $1 ORDER BY id",[id+"%"])).rows.map(r=>Number(r.id));
+  const [live,old,base,recent]=[await add(id,30),await add(id+"-gone",30),await add(id+"-gone",30),await add(id+"-gone",3)];
+  await folderHolds("project/"+id,{kind:"central"},base); await forgetOldFiles(); assert.deepEqual(await left(),[live,base,recent],"도는 세션, 폴더의 기준, 최근 것은 남는다"); assert.ok(old);
+  console.log("ok 끝난 지 오래된 세션의 파일 판만 지운다");
+  await purgeSessionLog("pc-1",conv,"kim"); assert.deepEqual(await left(),[base,recent],"대화를 완전히 지우면 곁 파일의 사본도 지운다");
+  console.log("ok 대화를 완전히 지우면 옮기며 둔 사본도 지운다");
 } finally {
-  for (const [t,k] of [["org_node_session_map","box_id"],["org_session_conv","box_id"],["org_session_state","id"]]) await itemsPool.query(`DELETE FROM ${t} WHERE ${k}=$1`,[id]).catch(()=>undefined);
+  await itemsPool.query("DELETE FROM org_execution_files WHERE run_ref LIKE $1",[id+"%"]); await itemsPool.query("DELETE FROM session_purged WHERE session_id=$1",[conv]);
+  for (const [t,k] of [["org_node_session_map","box_id"],["org_session_conv","box_id"],["org_session_state","id"],["org_execution_transfer","run_ref"]]) await itemsPool.query(`DELETE FROM ${t} WHERE ${k}=$1`,[id]).catch(()=>undefined);
   await itemsPool.end();
 }
 process.exit(0);
