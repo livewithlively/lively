@@ -33,6 +33,10 @@ on:
         description: '스토어 테스트 자리(TestFlight · Play 내부 테스트)에 올린다 — 끄면 산출물만'
         type: boolean
         default: false
+      verify_build:
+        description: '조회할 아이폰 빌드 번호'
+        type: string
+        default: '104'
       testflight_104:
         description: '업로드된 아이폰 빌드 2.0.0 (104)의 애플 처리 상태를 조회한다'
         type: boolean
@@ -56,6 +60,7 @@ jobs:
       - name: 애플에 등록된 빌드와 내부 테스트 상태 읽기
         shell: bash
         env:
+          APPLE_BUILD: ${{ inputs.verify_build }}
           APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
           APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
@@ -75,7 +80,7 @@ jobs:
           const url = new URL('https://api.appstoreconnect.apple.com/v1/builds');
           url.search = new URLSearchParams({
             'filter[app]': '6757179315',
-            'filter[version]': '104',
+            'filter[version]': process.env.APPLE_BUILD,
             include: 'buildBetaDetail,betaGroups,preReleaseVersion',
             'fields[builds]': 'version,processingState,expired,buildBetaDetail,betaGroups,preReleaseVersion',
             'fields[buildBetaDetails]': 'internalBuildState,externalBuildState',
@@ -100,7 +105,7 @@ jobs:
             const state = build?.attributes.processingState || 'NOT_LISTED';
             const detail = record(build?.relationships?.buildBetaDetail?.data)?.attributes;
             const groups = (build?.relationships?.betaGroups?.data || []).map(record).filter(Boolean);
-            console.log(JSON.stringify({ version: '2.0.0', build: '104', state,
+            console.log(JSON.stringify({ version: '2.0.0', build: process.env.APPLE_BUILD, state,
               internalState: detail?.internalBuildState,
               internalGroups: groups.filter((item) => item.attributes.isInternalGroup).length }));
             if (state === 'VALID' && detail?.internalBuildState) process.exit(0);
