@@ -69,8 +69,8 @@ export const ingestDistillersCapabilities: Capability[] = [
       //  ⚠ 카테고리 붙이기 쪽 실패가 자료 레인 목록까지 500 으로 만들지 않게 가둔다(#4194 적대검증) — 이 GET 은
       //   컨트롤플레인의 memory 스코프 프로브이기도 해서(provisioner), 500 이면 멀쩡한 테넌트에 bootstrap 을 다시 돌린다.
       //   못 읽었으면 null — 빈 배열([])과 구분해야 화면이 «레인 없음» 이라고 거짓말하지 않는다.
-      const [distillers, cov, lanes] = await Promise.all([
-        listDistillers(), cachedCoverage(), listClassifiers().catch(() => null),
+      const [distillers, cov, lanes, on] = await Promise.all([
+        listDistillers(), cachedCoverage(), listClassifiers().catch(() => null), lively.isOn(),
       ]);
       const kcov = cov.knowledge;
       const knowledge_lanes = lanes && kcov ? lanes.map((c) => ({ ...c, input: "knowledge" })) : null;
@@ -79,6 +79,7 @@ export const ingestDistillersCapabilities: Capability[] = [
         distillers: distillers.map((d) => ({ ...d, input: "source", scope_text: describeScope(d) })),
         knowledge_lanes,
         coverage: { ...cov.source, knowledge },
+        ...(on ? {} : { app_off: true }),
       };
     }),
   restWork("org_distiller_upsert", "증류기 저장(자료 레인)",

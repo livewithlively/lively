@@ -444,8 +444,7 @@ export function openLaunchpad(): void {
     //   만들기 세션이 앱빌더의 새 앱 세션. 그 앱은 앱빌더 「만들던 앱」 에 선다(같은 자 — lib/builder-flow isAppInProgress). 넣거나 공개하면 여기 선다.
     //   보통 AI 세션이 저장한 앱 · 앱빌더에서 고치는 중인 쓰던 앱은 그대로 선다.
     //  #5827 — 같은 문인지는 id 만이 아니라 정본 주소로도 본다(패키지 id 가 표의 키와 다른 앱 — 에이전트). system 이 없는 보통 앱은 id 가 표의 키와 같아도 가리지 않는다(lib/app-gate).
-    const natives = APPS.filter((x) => x.kind === 'native');
-    const session: Tile[] = sApps.filter((a) => a.id !== 'ai-session' && !shadowedByNative(a, natives))
+    const session: Tile[] = sApps.filter((a) => a.id !== 'ai-session' && !shadowedByNative(a, APPS))
       .filter((a) => !isAppInProgress(a, buildingNow(a)))
       .filter((a) => !q || a.title.toLowerCase().includes(q) || a.id.toLowerCase().includes(q))
       .sort((a, b) => rank(a.title) - rank(b.title)).map((a) => {

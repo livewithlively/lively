@@ -107,6 +107,8 @@ export async function distillersPanel(detail) {
       el('p', { class: 'cxc-lead', text: '증류기는 쌓인 자료를 읽고 남길 가치가 있는 것만 지식으로 씁니다. 자료 하나는 증류기 하나만 읽습니다. 위에서부터 조건에 맞는 첫 증류기가 읽고, 어느 것에도 맞지 않는 자료는 맨 아래 「안전망」이 읽습니다.' })),
     el('div', { class: 'cxc-head-acts' }, el('a', { class: 'btn btn-primary', href: pageHref(NEW_KEY), text: '+ 자료 증류기 만들기' }))));
 
+  if (res.app_off) body.append(el('div', { class: 'cxc-issue cxc-issue-block' }, el('b', { text: '증류 앱이 꺼져 있습니다' }),
+    el('span', { text: ' — 켜진 증류기도 자동으로 돌지 않습니다. 자료 수집과 검색은 그대로 됩니다. 앱을 다시 켜면 그동안 쌓인 자료부터 읽습니다.' })));
   body.append(statsStrip(coverage, on.length, distillers.length));
 
   if (!distillers.length) {

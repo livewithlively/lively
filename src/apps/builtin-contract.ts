@@ -59,7 +59,10 @@ export type EventAnswer<K extends keyof AppEvents> = AppEvents[K] extends { answ
 export type FunctionInput<K extends keyof AppFunctions> = AppFunctions[K] extends { input: infer I } ? I : never;
 export type FunctionOutput<K extends keyof AppFunctions> = AppFunctions[K] extends { output: infer O } ? O : never;
 
-export type BuiltinLively = ServerLively & CoreFeatures;
+export type BuiltinLively = ServerLively & CoreFeatures & {
+  /** 지금 워크스페이스에서 이 앱이 켜져 있나. */
+  isOn(): Promise<boolean>;
+};
 export interface BuiltinRequest extends AppRequest { readonly user: LivelyUser }
 
 /**
@@ -88,6 +91,11 @@ export interface BuiltinAppServer {
   readonly jobs?: Readonly<Record<string, CronActionRun>>;
   readonly events?: { readonly [K in keyof AppEvents]?: (payload: EventPayload<K>) => Promise<EventAnswer<K>> };
   readonly functions?: { readonly [K in keyof AppFunctions]?: (input: FunctionInput<K>) => Promise<FunctionOutput<K>> };
+  /**
+   * 꺼져 있어도 받을 사건과 조회의 이름. 다시 켰을 때 이어 가는 데 필요한 준비(설정 행 만들기)와, 앱이 이미 맡긴 일의 안전에 관한 답만 적는다.
+   *  AI 를 부르거나 자료를 읽는 일은 적지 않는다.
+   */
+  readonly whileOff?: ReadonlyArray<keyof AppEvents | keyof AppFunctions>;
   readonly boot?: {
     /** 표 만들기. 워크스페이스 칸(tenant_id)을 붙이기 전에 돈다 — 여기서 만든 표에 그 칸과 격리가 저절로 붙는다. */
     schema?(): Promise<void>;
