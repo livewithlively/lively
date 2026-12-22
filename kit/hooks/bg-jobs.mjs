@@ -31,6 +31,10 @@
 //   · 에이전트·Monitor 는 쥘 파일이 없다(에이전트는 대화 기록을 가리키는 심링크 · Monitor 는 파이프) — 대화 기록 셈 그대로다.
 //     둘 다 완료 알림이 확실히 온다(Monitor 는 시간 제한이 있다).
 //
+//  기다리는 작업인가(#6706 — waits): 컴퓨터가 끊겼을 때 중앙이 스스로 이어받을지를 가른다. 하위 에이전트와 Monitor 는 끝나면 AI 를
+//   깨우니 늘 기다리는 것이다. 셸은 둘이다 — 결과를 기다리는 빌드와, 띄워 둔 채 쓰는 개발 서버. 사람이 마지막으로 말을 건 뒤에 띄운 셸만
+//   기다리는 것으로 본다. 작업 알림이 연 턴은 사람의 말이 아니다(빌드 둘 가운데 하나가 먼저 끝나도 나머지를 계속 기다린다).
+//
 //  증분: 대화 기록은 덧붙이기만 한다(Claude Code 의 jsonl). 읽은 끝(size)과 열린·닫힌 id 를 플래그 디렉터리에 두고 새로 붙은 바이트만
 //   읽는다. 경로가 다르거나 파일이 줄었으면 처음부터 다시 읽는다(같은 경로가 더 큰 다른 내용으로 바뀌는 일은 덧붙이기 규약상 없다고 본다).
 //  알려진 한계(둘 다 «화면을 믿는» 안전한 쪽이다): 상한(MAX_SCAN_BYTES)을 넘는 첫 읽기는 포기한다(null — 훅은 턴 끝의 길목이다).
@@ -74,7 +78,7 @@ const MAX_IDS = 4000;
 const SCHED_HINTS = ['"name":"ScheduleWakeup"', '"name":"CronCreate"', '"name":"CronDelete"', '"scheduledFor"', "scheduled_task_fire"];
 export const CRON_MAX_AGE_MS = 7 * 24 * 60 * 60_000;
 //  캐시 판 — 판이 다르면 처음부터 다시 읽는다(예약 셈이 붙기 전 캐시엔 앞쪽 깨움이 없다 — 그걸 «깨움 없음» 으로 읽으면 루프가 꺼진다).
-const CACHE_V = 2;
+const CACHE_V = 3;   // 3 — 사람의 말 뒤에 띄운 셸(fresh)을 함께 둔다(#6706)
 
 function timeOf(o) {
   const t = Date.parse(String(o?.timestamp ?? ""));
@@ -150,6 +154,15 @@ function textsOf(content) {
   return content.flatMap((b) => (b && typeof b === "object" && typeof b.text === "string" ? [b.text] : []));
 }
 
+/** 사람이 건넨 말이 담긴 줄인가. 도구 결과 · 작업 알림 · 하네스가 넣은 줄(메타 · 압축 요약 · 로컬 명령)은 아니다. */
+export function saidByPerson(line) {
+  if (!line.includes('"type":"user"') || line.includes('"tool_result"')) return false;
+  let o; try { o = JSON.parse(line); } catch { return false; }
+  if (o.type !== "user" || o.isSidechain === true || o.isMeta === true || o.isCompactSummary === true) return false;
+  const text = textsOf(o.message?.content).join("\n").trimStart();
+  return !!text && !text.startsWith(NOTICE) && !/^<(?:local-command|command|bash)-/.test(text);
+}
+
 /**
  * 대화 기록 한 줄(JSON 객체)이 띄운·끝낸 작업 id. 순수 — 표는 bg-jobs.test.mjs.
  *  expects  = 띄우라고 부른 도구 호출 id(Bash·Agent run_in_background:true · Monitor)
@@ -211,11 +224,13 @@ export function jobEventsOf(o) {
 export function feedLines(text, state) {
   const open = new Set(state.open), closed = new Set(state.closed), pending = new Set(state.pending || []);
   const shells = { ...(state.shells || {}) };   // 열린 셸 작업 id → 출력 파일
+  const fresh = new Set(state.fresh || []);     // 그 가운데 사람이 마지막으로 말을 건 뒤에 띄운 것
   //  #4695 — 예약 깨움·반복 예약(위 머리말). 상태를 복사해 쓴다(이 함수는 들어온 상태를 바꾸지 않는다).
   const s0 = state.sched && typeof state.sched === "object" ? state.sched : emptySched();
   const sched = { pend: { ...(s0.pend || {}) }, wake: Number.isFinite(s0.wake) ? s0.wake : null, crons: { ...(s0.crons || {}) }, wakeUnknown: s0.wakeUnknown === true };
   for (const line of text.split("\n")) {
     if (!line) continue;
+    if (fresh.size && saidByPerson(line)) fresh.clear();
     const jobHint = HINTS.some((h) => line.includes(h));
     //  예약 도구의 결과 줄은 고유한 낱말이 없을 수 있다(CronCreate 형식 미실측) — 결과를 기다리는 호출이 있으면 결과 줄을 다 본다.
     const schedHint = SCHED_HINTS.some((h) => line.includes(h)) || (Object.keys(sched.pend).length > 0 && line.includes('"tool_result"'));
@@ -226,12 +241,13 @@ export function feedLines(text, state) {
     const ev = jobEventsOf(o);
     for (const id of ev.expects) pending.add(id);
     for (const id of ev.answered) pending.delete(id);
-    for (const id of ev.launched) if (!closed.has(id)) { open.add(id); if (ev.outputs[id]) shells[id] = ev.outputs[id]; }
+    for (const id of ev.launched) if (!closed.has(id)) { open.add(id); if (ev.outputs[id]) { shells[id] = ev.outputs[id]; fresh.add(id); } }
     for (const id of ev.closed) { open.delete(id); closed.add(id); delete shells[id]; }
   }
   for (const id of Object.keys(shells)) if (!open.has(id)) delete shells[id];
+  for (const id of fresh) if (!open.has(id)) fresh.delete(id);
   //  닫힌 id 는 «끝난 뒤에 띄움 줄이 다시 읽히는» 일(같은 줄 두 벌)을 막는 데만 쓴다 — 오래된 것부터 버린다.
-  return { open: [...open], closed: [...closed].slice(-MAX_IDS), pending: [...pending].slice(-MAX_IDS), shells, sched };
+  return { open: [...open], closed: [...closed].slice(-MAX_IDS), pending: [...pending].slice(-MAX_IDS), shells, fresh: [...fresh], sched };
 }
 
 /**
@@ -302,6 +318,7 @@ export function countOpenJobs(file, cacheFile, deps = {}) {
 /**
  * 이 대화가 **기다리는 일** 전부(#4695 T5) — 못 읽으면 null.
  *  · bg     = 열린 백그라운드 작업 수(countOpenJobs 와 같은 값 — 띄움을 못 알아봤으면 null)
+ *  · waits  = 열린 작업 가운데 AI 가 기다리는 것이 있나(머리말 «기다리는 작업인가») — bg 가 null 이면 null
  *  · wakeMs = 가장 나중 ScheduleWakeup 이 잡은 깨움 시각(ms) — 없으면 null. **지났을 수 있다**(받는 쪽이 지금과 비교한다).
  *  · cron   = 7일 안에 만든 열린 CronCreate 예약 수
  *  · sched  = 예약 셈을 믿을 수 있나 — 결과를 못 알아본 예약 호출이 남으면 false(받는 쪽은 그 세션을 끄지 않는다)
@@ -317,6 +334,7 @@ export function openWork(file, cacheFile, deps = {}) {
     if (st && st.v === CACHE_V && st.file === file && Number.isFinite(st.size) && st.size <= size && Array.isArray(st.open) && Array.isArray(st.closed)) {
       state = {
         open: st.open, closed: st.closed, pending: Array.isArray(st.pending) ? st.pending : [], shells: st.shells && typeof st.shells === "object" ? st.shells : {},
+        fresh: Array.isArray(st.fresh) ? st.fresh : [],
         sched: st.sched && typeof st.sched === "object" ? st.sched : emptySched(),
       };
       from = st.size;
@@ -348,9 +366,10 @@ export function openWork(file, cacheFile, deps = {}) {
     const cron = Object.values(sc.crons || {}).filter((c) => !(c && c.at > 0 && now - c.at > CRON_MAX_AGE_MS)).length;
     const wakeMs = Number.isFinite(sc.wake) && sc.wake > 0 ? sc.wake : null;
     //  띄우라고 부른 호출의 답을 못 알아봤다 — 띄움 문구가 바뀌었을 수 있다. 0 으로 세면 기다리는 세션의 점이 꺼지니 모른다로 둔다.
-    if (state.pending && state.pending.length) return { bg: null, wakeMs, cron, sched };
+    if (state.pending && state.pending.length) return { bg: null, waits: null, wakeMs, cron, sched };
     //  셸 작업은 지금 살아 있는 것만 센다. 끝난 셸을 «닫힘» 으로 저장하지는 않는다 — 한 번 잘못 잰 것이 영구히 남지 않게, 매번 다시 잰다.
     const dead = new Set(deadShells(state.shells, deps));
-    return { bg: state.open.filter((id) => !dead.has(id)).length, wakeMs, cron, sched };
+    const alive = state.open.filter((id) => !dead.has(id));
+    return { bg: alive.length, waits: alive.some((id) => !state.shells?.[id] || (state.fresh || []).includes(id)), wakeMs, cron, sched };
   } catch { return null; }
 }

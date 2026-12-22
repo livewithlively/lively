@@ -139,7 +139,8 @@ export function execSeat(h:SeatHost,dir=execDir()) {
     // 하네스를 꺼 둔 세션이다. 도는 것이 없으니 멈출 것도 없고, 원문과 파일은 이 컴퓨터에 있다.
     const rest=!roots?.length && await h.gone(session);
     if (!roots?.length && !rest) return {ok:false,code:"unmeasurable",reason:"no-tmux",...at()};
-    const jobs=rest ? [] : await h.jobs(session);
+    // 확정만 하는 것이면 도는 작업을 묻지 않는다. 옮기는 것이 아니라 그 작업은 여기서 계속 돌고, 대화는 턴이 끝난 자리라 온전하다.
+    const jobs=rest || a.peek===true ? [] : await h.jobs(session);
     if (!jobs) return {ok:false,code:"unmeasurable",reason:"no-process-table",...at()};
     if (jobs.length) return {ok:false,code:"busy",reason:"jobs",jobs:jobs.slice(0,5),...at()};
     const where:TranscriptWhere={harness:str(a.harness),conversation:str(a.conversation),dir:str(a.dir),owner:str(a.owner),

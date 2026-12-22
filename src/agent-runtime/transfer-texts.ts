@@ -44,7 +44,7 @@ export function movedText(m:Transfer,p:{from:string;to:string;aside?:Aside|null}
 /** 끊긴 자리에서 이어받은 경우. 확정 뒤의 일은 알 수 없으므로 되풀이하기 전에 확인하게 한다. */
 export function recoveredText(p:{from:string;to:string;at:number;replay:number;effects:readonly {label:string;done:boolean;asked?:boolean}[];aside?:Aside|null}):string {
   return `[라이블리] ${p.from}의 연결이 끊겨 ${p.to}에서 이어갑니다. 대화와 파일은 ${at(p.at)}에 확정한 상태입니다. ${SHELL}\n`+
-    `그 뒤에 ${p.from}에서 한 일은 여기에 없습니다.`+
+    `그 뒤에 ${p.from}에서 한 일은 여기에 없습니다. 거기서 백그라운드로 돌리던 작업과 예약도 이어지지 않으니, 필요하면 어디까지 됐는지 확인하고 여기서 다시 시작하세요.`+
     (p.effects.length ? `\n\n끊기기 전에 시작한 바깥 동작입니다. 같은 일을 다시 하기 전에 결과가 이미 있는지 확인하세요. 확인할 방법이 없으면 하지 말고 사용자에게 알려 주세요.\n`+
       p.effects.map(e=>`- ${e.label} (${e.done?"끝남":e.asked?"승인을 기다리던 중":"끝났는지 모름"})`).join("\n") :
       " 보낸 메시지나 올린 커밋처럼 바깥에 이미 반영됐을 수 있는 일은 다시 하기 전에 결과를 확인하세요.")+

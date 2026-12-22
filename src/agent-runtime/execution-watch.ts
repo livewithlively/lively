@@ -130,16 +130,22 @@ export async function letGo(a:Attempt):Promise<void> {
 }
 
 // ── 턴 ──
-export interface Phase { phase:string; bg:number|null; wake:number|null; cron:number|null; harness:string }
+/** waits가 false면 남은 백그라운드 작업이 전부터 띄워 둔 개발 서버 따위뿐이다. AI가 결과를 기다리지 않는다(kit/hooks/bg-jobs.mjs). */
+export interface Phase { phase:string; bg:number|null; wake:number|null; cron:number|null; harness:string; waits?:boolean }
 /** 턴이 끝났고 뒤에 남은 일이 없나. 클로드는 남은 일의 수를 알려 준다. 알려 주지 않는 하네스는 0으로 본다. */
 export function settledTurn(p:Phase):boolean {
   if (p.phase!=="idle") return false;
   return p.harness==="claude" ? p.bg===0 && p.wake===0 && p.cron===0 : !p.bg && !p.wake && !p.cron;
 }
+/** 사람의 말을 기다리기만 하나. 띄워 둔 서버만 남은 세션도 여기에 든다. 끊겨도 스스로 이어받지 않고, 말을 걸면 잇는다. */
+export const restingTurn=(p:Phase):boolean=>settledTurn(p) || (p.phase==="idle" && p.waits===false);
 const confirming=new Map<string,Promise<void>>(), endedAgain=new Set<string>();
 /** 방금 끝난 턴을 확정하는 중이면 잠깐 기다린다. 새 턴이 먼저 시작되면 그 턴은 확정되지 않아, 끊겼을 때 한 턴 더 되감긴다. */
 export const settling=(session:string,ms=5_000):Promise<unknown>=>Promise.race([confirming.get(session),new Promise(r=>{ setTimeout(r,ms).unref(); })]);
-/** 훅이 알린 단계. 응답을 보낸 뒤에 부른다. 턴이 끝났으면 예약한 이동을 시작하고, 없으면 중앙에 확정한다. */
+/**
+ * 훅이 알린 단계. 응답을 보낸 뒤에 부른다. 턴이 끝났으면 예약한 이동을 시작하고, 없으면 중앙에 확정한다. 백그라운드 작업이 남았으면 옮기지는
+ * 않지만 확정은 한다. 확정하지 않으면 개발 서버를 띄워 둔 동안의 턴이 모두 되감긴다.
+ */
 export async function onPhase(session:string,p:Phase):Promise<void> {
   // 평소의 중앙 세션은 여기서 끝난다. 다른 컴퓨터에서 돌거나 떠나기로 한 세션만 자세히 본다.
   if (!await one(itemsPool,`SELECT 1 FROM org_session_state s WHERE id=$1 AND (node_id IS NOT NULL OR
@@ -147,14 +153,16 @@ export async function onPhase(session:string,p:Phase):Promise<void> {
   const a=await boxes.resolve(session);
   if (!a) return;
   const lease=a.place.kind==="node" ? await leaseOf(session) ?? await adopt(a) : null;
-  if (lease && !lease.revoked && lease.attempt===a.attempt) await noteLease(session,a.attempt,{phase:p.phase,settled:settledTurn(p),phaseAt:Date.now(),waiting:null});
+  if (lease && !lease.revoked && lease.attempt===a.attempt) await noteLease(session,a.attempt,{phase:p.phase,settled:settledTurn(p),resting:restingTurn(p),phaseAt:Date.now(),waiting:null});
   if (p.phase==="waiting") await askedSessionEffect(a);
-  if (!settledTurn(p)) return;
-  if (lease) await closeTurnEffects(a);
-  if (await transferAtBoundary({session})) return;
+  if (p.phase!=="idle") return;
+  if (lease && restingTurn(p)) await closeTurnEffects(a); // 아직 도는 하위 에이전트의 바깥 동작은 끝난 것이 아니다.
+  if (settledTurn(p) && await transferAtBoundary({session})) return;
   if (!lease) return;
   if (confirming.has(session)) return void endedAgain.add(session); // 확정하는 사이 다음 턴도 끝났다. 끝난 다음 한 번 더 본다.
-  const job=(async()=>{
+  let free=()=>{};
+  confirming.set(session,new Promise<void>(r=>{ free=r; }));
+  try {
     do {
       endedAgain.delete(session);
       // 하네스는 턴 끝 훅을 부른 다음에도 몇 줄을 더 적는다. 그 줄까지 담아야 원문과 같아진다.
@@ -163,12 +171,11 @@ export async function onPhase(session:string,p:Phase):Promise<void> {
         await new Promise(f=>setTimeout(f,ms));
         r=await boxes.confirm(session);
         if (typeof r==="string") break;
+        if (!["changed","not-settled"].includes(r.code)) free(); // 곧 풀릴 까닭이 아니다. 다음 말을 붙들지 않는다.
       }
       await noteLease(session,a.attempt,typeof r==="string" ? {confirmHeld:null,...(r==="confirmed"?{confirmedAt:Date.now()}:{})} : {confirmHeld:r});
     } while (endedAgain.has(session));
-  })().finally(()=>{ confirming.delete(session); endedAgain.delete(session); });
-  confirming.set(session,job);
-  await job;
+  } finally { confirming.delete(session); endedAgain.delete(session); free(); }
 }
 
 /** 지금 쉬고 있나. 하네스가 훅으로 남긴 마지막 보고를 직접 읽는다. 목록은 몇 초 늦어 방금 끝난 턴을 놓친다. */
@@ -188,9 +195,9 @@ async function isIdle(a:Attempt):Promise<boolean> {
 /** 자리를 옮기기로 한 세션. 옮기는 쪽이 끝내므로, 쉬는 하네스를 끄는 정비는 건드리지 않는다. */
 export const leaving=async(sessions:string[]):Promise<string[]>=>!sessions.length ? [] : (await q(itemsPool,
   "SELECT DISTINCT run_ref FROM org_execution_transfer WHERE run_ref=ANY($1::text[]) AND stage NOT IN ('running','aborted')",[sessions])).map(r=>String(r.run_ref));
-// 끊기던 때 턴이 돌고 있었거나, 마지막 확정 뒤에 받은 말이 있으면 하던 일이 있는 것이다. 보냈는지 모르는 말도 여기에 든다.
-async function pendingWork(a:Attempt,l:LeaseRow):Promise<boolean> {
-  if (typeof l.state.phase==="string" && l.state.settled!==true) return true;
+// 끊기던 때 턴이 돌거나 AI가 맡긴 작업의 결과를 기다리고 있었거나, 마지막 확정 뒤에 받은 말이 있으면 하던 일이 있는 것이다. 보냈는지 모르는 말도 여기에 든다.
+export async function pendingWork(a:Attempt,l:LeaseRow):Promise<boolean> {
+  if (typeof l.state.phase==="string" && l.state.settled!==true && l.state.resting!==true) return true;
   const c=(await sessionPoint(a))?.checkpoint;
   return !!await one(itemsPool,`SELECT 1 FROM org_session_outbox WHERE session_id=$1 AND (status IN ('queued','sending')
     OR status IN ('sent','delivered') AND (id>$2 OR id=ANY($3::bigint[]))) LIMIT 1`,[a.run,c?.inputSeq??0,c?.seal?.queued??[]]);
