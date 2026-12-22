@@ -34,6 +34,7 @@ const rowsOf = (choices, o) => { const r = P.placeRows(at(CENTRAL, "중앙 컴�
     ["n-off", "🖥 옛 노트북", "꺼져 있음", false, true],
   ], "A1 지금 자리 → 바꿀 수 있는 컴퓨터 → 못 고르는 컴퓨터 · 잰 사양만 적는다");
 }
+eq(rowsOf([choice(CENTRAL, "중앙 컴퓨터", no("compute")), choice(MAC, "맥북", here)]).at(-1).tag, "이번 주 컴퓨팅 크레딧 소진", "A1-3 새로 열 수 없는 중앙은 까닭을 말한다");
 eq(rowsOf([choice(CENTRAL, "중앙 컴퓨터"), choice(PC, "사무실 PC"), choice(MAC, "맥북", here)]).map((r) => [r.v, r.tag]),
   [["n-mac", "지금 이 세션 자리"], ["n-pc", "켜짐"], ["", "서버"]], "A2 다른 컴퓨터에서 도는 세션 — 중앙은 다른 컴퓨터 다음");
 eq(rowsOf([choice(MAC, "맥북", here)], { place: MAC, name: "맥북", guard: { automatic: true, overdue: true, waiting: null } })[0].tag,

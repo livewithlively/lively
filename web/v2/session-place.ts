@@ -30,7 +30,7 @@ const nameOf = (p: PlaceRef, name: string): string => computerLabel(placeId(p), 
 // ── 고르는 창의 줄 ───────────────────────────────────────────────────────────
 const WHY = new Map([
   ['offline', '꺼져 있음'], ['connecting', '연결 중'], ['update', '라이블리 앱 업데이트 필요'], ['harness', '이 AI 가 없음'],
-  ['login', 'AI 로그인 필요'], ['harness-unsupported', '이 AI 는 아직 지원하지 않음'], ['cpus', 'CPU 부족'], ['memory', '메모리 부족'],
+  ['login', 'AI 로그인 필요'], ['compute', '이번 주 컴퓨팅 크레딧 소진'], ['harness-unsupported', '이 AI 는 아직 지원하지 않음'], ['cpus', 'CPU 부족'], ['memory', '메모리 부족'],
   ['tools', '필요한 도구가 없음'], ['os', '운영체제가 다름'], ['not-isolated', '분리된 실행 공간이 없음'],
 ]);
 
