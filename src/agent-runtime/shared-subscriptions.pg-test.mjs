@@ -41,6 +41,50 @@ const paneWorld = async (fn) => {
 const PAGE = "Browser didn't open? Use the url below to sign in\nhttps://claude.com/cai/oauth/authorize?code=true&x=1\nPaste code here if prompted >";
 
 const T = {
+  async "P5 ChatGPT 로그인만 승격한다. 계정을 교체하면 새 로그인을 공유하지 않는다"() {
+    const { linkedLease } = await at("agent-runtime/shared-subscriptions.js");
+    const owner = "member:" + boss.userId, kind = "codex_auth_json";
+    const save = (data) => setMemberSecret(owner, kind, "", { secret: J(data) }, "login-job");
+    const attach = () => call("shared_subscription_link", { source: "codex", confirm: true });
+    await itemsPool.query("INSERT INTO org_member(id,kind,display_name,state) VALUES ($1,'human',$1,'active')", [boss.userId]);
+    try {
+      await save({ OPENAI_API_KEY: "unused" });
+      const refused = await errOf(attach());
+      const auth = (account_id) => ({ auth_mode: "chatgpt", tokens: { account_id, id_token: "test", access_token: "demo." + Buffer.from(J({ exp: Math.floor(Date.now()/1000)+7200 })).toString("base64url") + ".demo", refresh_token: "never-shared" } });
+      await save(auth("first"));
+      const r = await attach(), item = r.items[0];
+      const valid = !!(await linkedLease(item.id, "codex")), wrong = !!(await linkedLease(item.id, "claude"));
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      await save(auth("second"));
+      const changed = !!(await linkedLease(item.id, "codex")), state = (await list())[0].state;
+      await call("shared_subscription_remove", { id: item.id });
+      const kept = await getMemberSecretPublic(owner, kind, "");
+      return [refused?.status === 400 && item.source === "codex" && item.mine && valid && !wrong && !changed && state === "expired" && kept?.has_secret && !J(r).includes("never-shared"), { valid, wrong, changed, state }];
+    } finally {
+      await itemsPool.query("DELETE FROM member_secret WHERE owner=$1", [owner]);
+      await itemsPool.query("DELETE FROM org_member WHERE id=$1", [boss.userId]);
+    }
+  },
+  async "P4 관리자 본인의 연결만 등록, 중복 방지, 제거 뒤 개인 연결 보존"() {
+    const input = {source:"claude",confirm:true};
+    const attach = (body=input, user=boss, ctx) => call("shared_subscription_link",body,user,ctx);
+    const denied = await errOf(attach(input,bob)), bot = await errOf(attach(input,boss,{source:"mcp"}));
+    const absent = await errOf(attach());
+    await itemsPool.query("INSERT INTO org_member(id,kind,display_name,state) VALUES ($1,'human',$1,'active')",[boss.userId]);
+    const key = "member:"+boss.userId;
+    await setMemberSecret(key,"claude_setup_token","",{secret:tok(4)},"login-job");
+    try {
+      const x = await attach(), dup = await errOf(attach()), [item] = x.items;
+      const tamper = await errOf(call("shared_subscription_token",{id:item.id,token:tok(5)}));
+      await call("shared_subscription_remove",{id:item.id});
+      const kept = await getMemberSecretPublic(key,"claude_setup_token","");
+      return [denied?.status===403 && bot?.status===403 && absent?.status===400 && item.mine && item.source==="claude" && !J(x).includes(tok(4)) && dup?.status===409 && tamper?.status===400 && !!kept && !(await list()).length, {denied,bot,absent,dup,tamper}];
+    } finally {
+      await itemsPool.query("DELETE FROM member_secret WHERE owner=$1",[key]);
+      await itemsPool.query("DELETE FROM org_member WHERE id=$1",[boss.userId]);
+    }
+  },
+
   async "L1 로그인한 차례대로 뒤에 붙고, 이름을 붙이고, 순서를 바꾼다 — 같은 칸의 다른 설정은 그대로다"() {
     await put(1); await put(2); await put(3); const a = await ids(); await call("shared_subscription_rename", { id: ID(2), name: "  운영팀   Max " }); const o = await call("shared_subscription_order", { ids: [ID(3), ID(1), ID(2)] }); const s = await setting();
     return [a === "123" && (await ids()) === "312" && J(o.items.map((x) => x.name)) === J([null, null, "운영팀 Max"]) && s.default.kind === "api_key" && s.service_seats.carol.admin.by === "boss" && J(await audits()) === J(["add", "add", "add", "rename", "order"].map((x) => `${x}:__shr_boss`)), { a, o, s, au: await audits() }];
@@ -70,7 +114,7 @@ const T = {
     await put(1); await call("shared_subscription_rename", { id: ID(1), name: "비밀 계정" }); const rs = [], ops = [...registry.values()].map((c) => c.name).filter((n) => n.startsWith("shared_subscription"));
     for (const n of ops) for (const [u, c] of [[bob, { source: "web" }], [boss, { source: "mcp" }], [{ ...boss, appId: "x" }, { source: "web" }], [{ ...boss, tokenSource: "db" }, { source: "web" }], [{ ...boss, toolCeiling: [] }, { source: "web" }]]) rs.push((await errOf(call(n, { id: ID(1), name: "바꿈", ids: [ID(1)], token: tok(2) }, u, c)))?.status);
     const open = J(await call("app_ai_account", {}, bob));
-    return [ops.length === 9 && rs.every((x) => x === 403) && ops.every((n) => registry.get(n).expose.mcp === false) && (await list())[0].name === "비밀 계정" && !open.includes("비밀 계정") && !open.includes(ID(1)), { ops, rs, open }];
+    return [ops.length === 10 && rs.every((x) => x === 403) && ops.every((n) => registry.get(n).expose.mcp === false) && (await list())[0].name === "비밀 계정" && !open.includes("비밀 계정") && !open.includes(ID(1)), { ops, rs, open }];
   },
   async "L5 빼면 토큰도 막힘도 지워지고, 다시 열어도 돌아오지 않는다 · 없는 것이 된 구독의 토큰은 빌려 주지 않는다"() {
     await put(1); await put(2); const ref = { kind: "service_seat", provider: "anthropic", memberId: ID(1) }, acc = await agentAccounts(); await acc.note(ref, { ok: false, text: "OAuth token has expired" }); const bad = (await list())[0].state, lent = await sandboxLeaseFor({ requester: ID(1), harness: "claude" });

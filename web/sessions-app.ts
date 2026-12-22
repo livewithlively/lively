@@ -50,7 +50,8 @@ function renderApp(view: HTMLElement): void {
   const params = hashParams();
   let stored: string | null = null;
   try { stored = localStorage.getItem(TAB_STORE); } catch { /* */ }
-  let tab: HistTab = readHistTab(params.get('tab') ?? stored);
+  const phone = matchMedia('(max-width: 640px)');
+  let tab: HistTab = readHistTab(params.get('tab') ?? (phone.matches ? 'list' : stored));
   let findQ = params.get('q') || '';
   const hosts = new Map<HistTab, HTMLElement>();
   const mounted = new Set<HistTab>();
@@ -60,9 +61,17 @@ function renderApp(view: HTMLElement): void {
   const body = el('div', { class: 'shx-body' });
   const tabsEl = el('div', { class: 'shx-tabs', role: 'tablist', 'aria-label': '세션 이력' });
   const btns = new Map<HistTab, HTMLButtonElement>();
+  const mobileTitle = el('h2', { text: '세션' });
+  const mobileBack = el('button', { type: 'button', class: 'shx-btn ghost', text: '세션 목록', hidden: true }) as HTMLButtonElement;
+  const mobileFind = el('button', { type: 'button', class: 'shx-btn ghost', 'aria-label': '대화 내용 검색' }, ico('search'), el('span', { text: '대화 검색' })) as HTMLButtonElement;
+  const mobileMore = el('details', { class: 'shx-mobile-more' }, el('summary', { 'aria-label': '세션 메뉴', text: '···' }),
+    el('button', { type: 'button', text: '작업 일지', onclick: () => { mobileMore.removeAttribute('open'); show('journal', true); } }));
 
   const show = (next: HistTab, write: boolean): void => {
     tab = next;
+    mobileTitle.textContent = next === 'find' ? '대화 검색' : next === 'journal' ? '작업 일지' : '세션';
+    mobileBack.hidden = next === 'list';
+    mobileFind.hidden = next === 'find';
     for (const t of HIST_TABS) {
       const on = t.key === next;
       const b = btns.get(t.key)!;
@@ -86,6 +95,8 @@ function renderApp(view: HTMLElement): void {
       try { localStorage.setItem(TAB_STORE, next); } catch { /* 못 남겨도 이번 화면은 된다 */ }
     }
   };
+  mobileBack.addEventListener('click', () => show('list', true));
+  mobileFind.addEventListener('click', () => { show('find', true); hosts.get('find')?.querySelector<HTMLInputElement>('.shx-input')?.focus(); });
 
   for (const t of HIST_TABS) {
     const host = el('div', { class: 'shx-tabpanel', role: 'tabpanel', id: 'shx-panel-' + t.key, 'aria-labelledby': 'shx-tab-' + t.key, hidden: true }) as HTMLElement;
@@ -124,6 +135,7 @@ function renderApp(view: HTMLElement): void {
   };
   const root = el('div', { class: 'shx' + (EMBEDDED ? ' embedded' : '') + (inShell ? ' inshell' : '') },
     crumb,
+    el('div', { class: 'shx-mobile-head' }, mobileBack, mobileTitle, mobileFind, mobileMore),
     el('div', { class: 'shx-head' }, el('div', { class: 'shx-brand' }, tileOf('sess', 'blue'), el('h2', { text: '세션 이력' })), tabsEl),
     body) as HTMLElement;
   view.replaceChildren(root);

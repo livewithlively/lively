@@ -560,7 +560,8 @@ interface RowOpts {
   /** 압정·× 를 그리나. **목록의 성질**이 정한다(아래 renderSessions 머리말) — 행의 성질이 아니다. */
   pin?: boolean;
   close?: boolean;
-  /** 「고정」 세션 카드: 상태점과 더보기 단추가 같은 칸을 쓴다. */
+  /** 오른쪽 고정 칸 두 개(상태점 · 압정)를 쓴다 — 손을 얹으면 상태점 칸에 압정, 압정 칸에 더보기(완료 · 휴지통)가 선다.
+   *  「고정」 세션 카드(#5577)와 프로젝트별 축의 카드 줄(#6692)이 켠다. 세션별 축의 날짜 카드 줄은 종전 그대로다. */
   pinnedMenu?: boolean;
 }
 let pinnedMenuOutsideBound = false;
@@ -873,13 +874,30 @@ function grpSums(g: ProjGrp): HTMLElement | null {
   return el('span', { class: 'v2-sums' }, w, x, d, b, p);
 }
 
+/** 점 하나로 말하는 차례(#6692) — 확인 필요 · 오류 · 작업 완료(아직 안 봄 · 초록) · 작업 중(파랑). 앞의 것이 있으면 뒤의 것은 안 그린다. */
+const GRP_DOT_ORDER = ['waiting', 'error', 'done', 'busy'] as const;
+/**
+ * 프로젝트별 축 카드 머리의 상태 — **점 하나**(#6692, 원준 2026-12-22 «프로젝트 제목 도트 유지하되 두 상태 겹쳐도 하나만»).
+ *  grpSums 는 상태마다 점을 하나씩 늘어놓아, 완료(초록 · 후광)와 작업 중(파랑)이 함께 있는 카드는 머리에 점 둘이 섰다.
+ *  이제 가장 앞 차례의 상태 하나만 세션 줄의 점(.v2-app-inst-st)과 같은 색 · 같은 크기로 세우고, 나머지 상태와 개수는 툴팁이 말한다.
+ *  자리는 CSS 가 세션 줄의 상태점 칸과 같은 세로선에 둔다(47-v2-rail .v2-pg--rail). 깜빡이지 않는다(#3870 — 깜빡임은 세션 줄의 몫).
+ *  도는 세션이 하나도 없는 카드는 종전처럼 속 빈 고리(#3778)를 같은 자리에 세운다.
+ */
+function grpDot(g: ProjGrp): HTMLElement | null {
+  const has = GRP_DOT_ORDER.filter((k) => g.counts[k]);
+  const tip = has.map((k) => `${SESS_STATES[k] ? SESS_STATES[k].label : k} ${g.counts[k]}`).join(' · ');
+  if (has.length) return el('span', { class: 'v2-pg-st', 'data-st': has[0], title: tip }) as HTMLElement;
+  if (!g.live && g.past) return el('span', { class: 'v2-pg-st', 'data-st': 'past', title: `지난 세션 ${g.past}` }) as HTMLElement;
+  return null;
+}
+
 /**
  * 프로젝트 묶음 머리글.
  *  ⚠ 접기 단추와 ＋ 는 **형제 button** 이다 — 단추 안에 단추를 넣으면 유효하지 않은 마크업이고 클릭이 겹친다.
  *  ⚠ ＋ 는 트리의 것을 그대로 재사용하되 **그리드/플렉스 밖(절대위치)** 에 띄운다 — 자리를 차지하면
  *   상태 점·개수가 오른쪽 끝에 못 붙는다(#1954 ⓑ 가 앱 행에서 이미 밟은 함정, 상민님 2026-08-26 재지적).
  */
-function projGrpHead(g: ProjGrp): HTMLElement {
+function projGrpHead(g: ProjGrp, rail = false): HTMLElement {
   //  ⚠ `pinned` 는 **자리를 비워 두는 표식**이다 — 고정된 카드의 압정은 손을 떼도 서 있어야 하는데(그게 '고정됨'의
   //   유일한 표식이다) 압정도 ＋ 와 같은 절대위치라, 자리를 안 비우면 상태 점·개수 위에 겹쳐 앉는다(CSS .v2-pg-row.pinned).
   //  ★ 도는 세션이 하나도 없는 카드는 **카드 이름이 스스로** 그렇게 말한다(#3778 2판, 원준 2026-09-10).
@@ -906,7 +924,7 @@ function projGrpHead(g: ProjGrp): HTMLElement {
       //  ★접힌 카드에만 얼굴 합집합(#3778) — 펴면 줄이 제 얼굴을 들고 있으므로 여기선 걷는다(grpFaces 머리말).
       //   최대 셋까지 겹쳐 쌓고 그 위는 +N — 넷째부터는 얼굴보다 숫자가 빠르다.
       g.open ? null : grpFacesEl(g),
-      grpSums(g)),
+      rail ? grpDot(g) : grpSums(g)),
       //  #5522(상민 2026-11-16 «오른쪽에 세션 숫자 표시도 빼») — 머리 끝의 세션 수 칩을 걷었다. 수는 머리 툴팁(«세션 N»)에만 남는다.
       //   (종전 #3778 5판 원준 2026-09-12 «개수로라도 보여야» — 줄이 하나도 안 선 카드의 접힘 안 개수 — 도 같이 걷혔다.)
     //  ★고정(#3778) — 카드째 맨 위로. 「프로젝트 없음」 묶음은 고정할 프로젝트가 없으므로 압정도 없다(트리와 같은 규율).
@@ -983,6 +1001,10 @@ function toggleGrp(key: string, wasOpen: boolean, allPast = false): void {
  *  「지금 볼 것」 아래엔 볼 일 있는 줄만 든 조각 카드가 서고, 같은 프로젝트의 나머지는 제 날짜 아래 카드에 남는다(#4551 — projGroups 머리말). */
 function projListKids(shown: SideInstance[], o: RowOpts = {}): HTMLElement[] {
   const kids: HTMLElement[] = [];
+  //  #6692(원준 2026-12-22 «프로젝트로 묶기 전의 사이드바 수정한거랑 똑같이 수정해서 일관되어 보이게») — 이 축의 프로젝트 카드는
+  //   줄마다 세션별 축 「고정」 줄(#5577)과 같은 고정 칸을 쓴다: 제목 | 상태점 | 압정. 카드 머리의 점 · 압정도 같은 두 세로선에 선다.
+  //   초대 층 · 머리 없는 「고정」 카드는 두 축이 같이 쓰는 부품이라 o 그대로 넘긴다(세션별 축 화면은 안 바뀐다).
+  const ro: RowOpts = { ...o, pinnedMenu: true };
   //  ★ «이미 줄로 섰나» 는 **목록 전체**(shown)로 묻는다 — 사유는 아래 standingSess 머리말. 초대 층(#3870)의 줄도 섰다.
   //   그래서 이 집합을 **초대 층을 덜어 내기 전에** 모은다.
   const standingSess = new Set<string>();
@@ -1031,8 +1053,8 @@ function projListKids(shown: SideInstance[], o: RowOpts = {}): HTMLElement[] {
     //  #4233 — 고정한 세션도 **카드 안**에 선다(원준 «V1 의 1안»: 사이드바의 모든 세션 줄이 카드 안에 선다).
     //  #6650 — 그 세션들이 프로젝트마다 조각 카드로 선다. 머리 없는 카드에는 묶을 프로젝트가 없는 줄만 남는다.
     if (pinPlan.loose.length) kids.push(pinCard(pinPlan.loose, o));
-    for (const g of pinSlices) kids.push(projGrpCard(g, o, false, standingSess));
-    for (const g of pinnedGrps) kids.push(projGrpCard(g, o, false, standingSess));
+    for (const g of pinSlices) kids.push(projGrpCard(g, ro, false, standingSess));
+    for (const g of pinnedGrps) kids.push(projGrpCard(g, ro, false, standingSess));
   }
   if (inv.invited.length || inv.hosting.length) { kids.push(...invitedLayer(inv, o)); lastBucket = inv.hosting.length ? HOSTING_GROUP : INVITED_GROUP; }
   //  #5319 어제와 그 앞 날짜의 카드는 「이전 날짜 n」 한 줄 뒤로 접는다(olderFold). n = 접힌 프로젝트 카드 수.
@@ -1047,7 +1069,7 @@ function projListKids(shown: SideInstance[], o: RowOpts = {}): HTMLElement[] {
       into.push(el('div', { class: 'v2-app-group', role: 'presentation', text: g.bucket }) as HTMLElement);
       lastBucket = g.bucket;
     }
-    into.push(projGrpCard(g, o, false, standingSess));
+    into.push(projGrpCard(g, ro, false, standingSess));
   }
   olderFold(kids, older, olderN, `프로젝트 ${olderN}개`);
   return kids;
@@ -1116,8 +1138,10 @@ function projGrpCard(g: ProjGrp, o: RowOpts, searching = false, standingSess?: R
   //  「외 n개」 — 상한을 넘는 만큼은 프로젝트 화면이 받는다(트리의 v2-ss-more 와 같은 규약).
   const over = extra.total - extra.rows.length;
   //  #4233 — 카드 틀은 role=presentation(줄이 목록의 항목으로 남게).
-  return el('div', { class: 'v2-pg' + (g.open ? ' open' : ''), role: 'presentation', 'data-anch': g.key },
-    projGrpHead(g),
+  //  #6692 — 줄이 고정 칸을 쓰는 카드(o.pinnedMenu — 프로젝트별 축)는 머리의 점 · 압정도 그 칸의 세로선에 세운다(.v2-pg--rail).
+  const rail = !!o.pinnedMenu;
+  return el('div', { class: 'v2-pg' + (g.open ? ' open' : '') + (rail ? ' v2-pg--rail' : ''), role: 'presentation', 'data-anch': g.key },
+    projGrpHead(g, rail),
     g.open ? el('div', { class: 'v2-pg-list', role: 'presentation' },
       ...pinIn.map(row),
       ...fold.now.map(row),

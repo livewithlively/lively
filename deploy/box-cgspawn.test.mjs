@@ -66,21 +66,22 @@ function run(args, env = {}) {
 const caps = (...c) => ["box_alice", ...c, "--", BOX_SPAWN, "--cwd", "/srv/lively/apps/a", "node", "x.js"];
 const DROP = ["setpriv", "--reuid=1001", "--regid=1001", "--init-groups", "--", BOX_SPAWN, "--cwd", "/srv/lively/apps/a", "node", "x.js"];
 
-t("C1 세 값(사람 세션 · 옛 코어) — 종전 그대로: MemoryMax 만 · 스왑 · OOMPolicy 없음 · 그 scope 안에서 setpriv 로 내려 box-spawn", () => {
+t("C1 세 값(사람 세션 · 옛 코어) — MemoryMax 만 · 스왑은 그대로 · 넘친 프로세스만 끊는다(#6705) · 그 scope 안에서 setpriv 로 내려 box-spawn", () => {
   const r = run(caps("0", "512M"));
   assert.equal(r.code, 0, r.err);
   assert.equal(r.tool, "systemd-run");
-  assert.deepEqual(r.props, ["MemoryAccounting=yes", "MemoryMax=512M"]);
+  assert.deepEqual(r.props, ["MemoryAccounting=yes", "MemoryMax=512M", "OOMPolicy=continue"]);
   assert.deepEqual(r.cmd, DROP);
   assert.ok(r.argv.includes("--scope") && r.argv.includes("--slice=lively-sessions.slice"), r.argv.join(" "));
-  assert.deepEqual(run(caps("3072M", "4096M")).props, ["MemoryAccounting=yes", "MemoryHigh=3072M", "MemoryMax=4096M"]);
-  assert.deepEqual(run(caps("0", "0")).props, ["MemoryAccounting=yes"], "0 = 그 축 무제한(생략)");
+  assert.deepEqual(run(caps("3072M", "4096M")).props, ["MemoryAccounting=yes", "MemoryHigh=3072M", "MemoryMax=4096M", "OOMPolicy=continue"]);
+  assert.deepEqual(run(caps("0", "0")).props, ["MemoryAccounting=yes", "OOMPolicy=continue"], "0 = 그 축 무제한(생략)");
+  assert.deepEqual(run(caps("0", "512M"), { SDVER: "252" }).props, ["MemoryAccounting=yes", "MemoryMax=512M"], "scope 의 OOMPolicy 를 모르는 옛 systemd 에는 걸지 않는다");
 });
 
 t("C2 네 값 — 스왑 상한: 0 = 스왑 없음(MemorySwapMax=0) · 양수는 그대로 · infinity 는 걸지 않는다(종전)", () => {
-  assert.deepEqual(run(caps("0", "512M", "0")).props, ["MemoryAccounting=yes", "MemoryMax=512M", "MemorySwapMax=0"]);
-  assert.deepEqual(run(caps("0", "512M", "1024M")).props, ["MemoryAccounting=yes", "MemoryMax=512M", "MemorySwapMax=1024M"]);
-  assert.deepEqual(run(caps("0", "512M", "infinity")).props, ["MemoryAccounting=yes", "MemoryMax=512M"]);
+  assert.deepEqual(run(caps("0", "512M", "0")).props, ["MemoryAccounting=yes", "MemoryMax=512M", "MemorySwapMax=0", "OOMPolicy=continue"]);
+  assert.deepEqual(run(caps("0", "512M", "1024M")).props, ["MemoryAccounting=yes", "MemoryMax=512M", "MemorySwapMax=1024M", "OOMPolicy=continue"]);
+  assert.deepEqual(run(caps("0", "512M", "infinity")).props, ["MemoryAccounting=yes", "MemoryMax=512M", "OOMPolicy=continue"]);
   assert.deepEqual(run(caps("0", "512M", "0")).cmd, DROP, "명령은 세 값과 같다");
 });
 

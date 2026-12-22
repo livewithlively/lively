@@ -80,6 +80,19 @@ regexes = [
   '''^user:\$\{M\.password\}$''',
 ]
 
+# 세션 자원 시험(#6685)의 고정 토큰 해시 앞자리 — 순서대로 늘어놓은 12자리 시험값이다.
+# 커밋 e5dd19ebe 의 시험은 옛 브랜치에 남아 있다. 현재 main 의 시험은 해시 앞자리를 조립해 쓴다.
+# main 푸시 전수 스캔에서 이 시험값 하나만 generic-api-key 규칙의 통째 일치로 제외한다.
+[[allowlists]]
+description = "세션 자원 시험의 고정 해시 앞자리"
+targetRules = ["generic-api-key"]
+regexes = ['''^123456789abc$''']
+
+[[allowlists]]
+description = "모바일 검색 헤더의 CSS 클래스명(기존 커밋 78b1d2b의 선택자)"
+targetRules = ["generic-api-key"]
+regexes = ['''^\.v2-omni-head$''']
+
 # ── 벤더링한 서드파티 번들의 압축 코드 (#3537) ────────────────────────────────
 #  머리말의 «파일 단위 제외 금지» 는 **우리 소스**를 향한 규칙이다. 우리가 쓴 파일은 언젠가 진짜 자격증명이
 #  들어올 수 있으니 통째로 빼면 그게 조용히 통과한다. 여기는 성격이 다르다 — `public/vendor/` 는 upstream 이

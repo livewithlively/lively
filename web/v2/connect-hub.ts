@@ -2019,8 +2019,10 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       const first = units[0];
       kv.prepend(el('dt', { text: HUB_COPY.dWhere }), el('dd', { text: first ? `${unitDisplayName(first)}${units.length > 1 ? ` 외 ${(units.length - 1).toLocaleString('ko-KR')}개` : ''}` : HUB_COPY.dNone }));
     }).catch(() => { nums.hidden = !extra.length; });
-    void appDisconnector(t.pane).then((run) => {
-      if (!run || gone || !box.isConnected) return;
+    void appDisconnector(t.pane).then((off) => {
+      if (!off || gone || !box.isConnected) return;
+      const run = off.run;
+      if (!run) { if (off.note) offLink.replaceWith(el('span', { class: 'cnh-d-offnote', text: off.note })); return; }
       offLink.hidden = false;
       offLink.onclick = async () => { if (await run()) { closeDetail(); void reloadTiles(); } };
     }).catch(() => { /* 끊을 길을 못 읽었다 — 링크를 두지 않는다 */ });

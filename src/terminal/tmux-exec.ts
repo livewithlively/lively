@@ -71,10 +71,21 @@ export function tmuxExecArgv(): string[] {
  */
 export const TMUX_LOCAL_TIMEOUT_MS = 5_000;
 export const TMUX_RELAY_TIMEOUT_MS = 22_000;
+/** 윈도우 노드(psmux)의 상한 (#6728) — psmux 는 명령마다 새 프로세스가 등록 폴더를 훑고서야 일을 시작한다. 실측 2026-12-22(hammurabi):
+ *  세션 7개 · CPU 4% 인데 `has-session` 이 0.8~6.2초였다. 5초면 멀쩡한 답을 끊고, 글자를 싣는 도중에 끊기면 입력칸에 반쪽이 남는다. */
+export const TMUX_PSMUX_TIMEOUT_MS = 10_000;
 
 /** (순수) 이 호출의 상한 — 중계면 길게, 로컬이면 종전 그대로. 판정이 한 자리에 있어야 시험이 잰다. */
-export function tmuxTimeoutMs(relay: readonly string[]): number {
-  return relay.length ? TMUX_RELAY_TIMEOUT_MS : TMUX_LOCAL_TIMEOUT_MS;
+export function tmuxTimeoutMs(relay: readonly string[], bin: string = TMUX_BIN): number {
+  if (relay.length) return TMUX_RELAY_TIMEOUT_MS;
+  return isPsmuxBin(bin) ? TMUX_PSMUX_TIMEOUT_MS : TMUX_LOCAL_TIMEOUT_MS;
+}
+
+/** (순수) 이 호출이 **답을 받기 전에 끊겼나**(시간 초과·시그널) — «그런 세션 없음» 과 달리 아무것도 말해 주지 않는다(#6728). */
+export function isTmuxCallCutOff(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const e = err as { killed?: boolean; signal?: string | null };
+  return !!(e.killed || e.signal);
 }
 
 /**

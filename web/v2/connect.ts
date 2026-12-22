@@ -23,7 +23,7 @@ import { LOGIN_SERVICES, partition, slackChannelPolicyCard, type SvcView } from 
 import { NOTION_PICK_TIP, notionCollectedLine, notionCollectedPages } from './notion-pick.js';   // #1968 — 노션 고르기 안내·모은 페이지 수(처음 설정과 한 벌)
 import { outlookAdminConsentBox } from './outlook-admin.js';   // #4211 — 회사 계정 «관리자 허용» 안내(세 화면이 한 벌)
 import { loadConnectStatus, routesAppFor, routeParts, setAiRoutes, type RoutesCtx } from './connect-routes.js';
-import { aiOffConfirm, chatgptWhat, disconnectPlan, isChatgptRoute, memberOffRoute, routeCollects, routeLinked, rowView } from '../lib/connect-routes-view.js';
+import { aiOffConfirm, chatgptWhat, disconnectPlan, isChatgptRoute, memberOffRoute, readSlackOff, routeCollects, routeLinked, rowView, slackOffConfirm, slackOffDetail, slackOffNote, slackOffToast, type SlackOff } from '../lib/connect-routes-view.js';
 import { codePaneTitle } from '../lib/connect-hub-view.js';
 import { openConnectSession, ownAiStepsHtml, wireOwnAiSteps } from './connect-own-ai.js';   // #4970 — [연결 도와줘](처음 설정의 [연결할게요]와 한 벌)
 //  #2556 — 관리탭 [데이터 연결] 묶음을 여기로 걷어 왔다. 화면만 옮겼고 **패널은 그것 그대로 부른다**(사본 0):
@@ -73,10 +73,34 @@ async function removeAppCredential(svc: Svc, cred: any): Promise<void> {
  *  · (#5999 · 2026-12-14 상민 «클로드로 연결돼 있는데 해제 왜 못하냐») 로그인 정보는 없고 **내 AI 계정에 연결해 둔 앱의 길**(`ai` 길)로만
  *    이어져 있으면 그 길을 끈다 — 라이블리에 지울 로그인 정보가 없는 길이라 종전엔 단추가 서지 않았다. 끄면 앞으로 내 그 AI 계정으로
  *    이 앱을 모으지 않는다(서버 me_connect_route_set). AI 계정 안의 연결 · 이미 모은 자료는 그대로다 — 확인 창이 그대로 말한다.
- *  어느 쪽인지는 lib disconnectPlan(순수 — 시험 있음)이 정한다. 돌려준 함수: 잃는 것을 묻고(확인 창) 끊는다. 끊었으면 true, 그만뒀으면 false,
+ *  · (#6709) 슬랙은 서버가 정한 범위로 끊는다(slackDisconnector) — 끊을 내 연결이 없는데 팀 수집이 남아 있으면 run 없이 까닭(note)만 준다.
+ *  어느 쪽인지는 lib disconnectPlan(순수 — 시험 있음)이 정한다. 돌려준 run: 잃는 것을 묻고(확인 창) 끊는다. 끊었으면 true, 그만뒀으면 false,
  *   실패는 알림 뒤 false.
  */
-export async function appDisconnector(key: string): Promise<(() => Promise<boolean>) | null> {
+export async function appDisconnector(key: string): Promise<{ run: (() => Promise<boolean>) | null; note: string | null } | null> {
+  if (key !== 'slack') { const run = await credDisconnector(key); return run && { run, note: null }; }
+  const off = await slackOff();
+  if (off && off.scope !== 'none') return { run: () => cutSlack(off), note: null };
+  const run = await credDisconnector(key), note = off ? slackOffNote(off) : null;   // 토큰을 붙여 넣은 연결 · AI 계정의 연결 · 옛 서버
+  return run || note ? { run, note: run ? null : note } : null;
+}
+
+/** (#6709) 슬랙 연결을 어디까지 끊을 수 있나 — 못 읽으면 null. */
+const slackOff = (): Promise<SlackOff | null> => api('/api/ui/org/slack/disconnect', { method: 'POST', body: '{}' }).then(readSlackOff, () => null);   // scope 없이 — 보기만 한다
+/** 묻고 끊는다. 확인 창이 말한 범위를 그대로 보낸다 — 그사이 바뀌었으면 서버가 거절한다. */
+async function cutSlack(off: SlackOff): Promise<boolean> {
+  if (!await confirmDialog({ ...slackOffConfirm(off), danger: true })) return false;
+  try {
+    const { v } = await load(), svc = findSvc(v, 'slack'), cred = svc?.token ? v.credMap.get(svc.token) : null;
+    await api('/api/ui/org/slack/disconnect', { method: 'POST', body: JSON.stringify({ scope: off.scope }) });
+    //  종전 해제와 같은 뒷정리 — 토큰을 붙여 넣은 연결이 함께 있으면 지우고, 꺼 둔 «직접 사용» 스위치를 기본(켜짐)으로 돌린다.
+    if (svc) await removeAppCredential(svc, cred?.has_secret ? cred : null);
+    toast(slackOffToast(off));
+    return true;
+  } catch (e: any) { toast((e && e.message) || '연결을 끊지 못했습니다', true); return false; }
+}
+
+async function credDisconnector(key: string): Promise<(() => Promise<boolean>) | null> {
   let v: SvcView;
   try { ({ v } = await load()); } catch (_) { return null; }
   const svc = findSvc(v, key);
@@ -531,7 +555,9 @@ export async function renderConnectApp(host: HTMLElement, key: string, opts: { a
     el('span', { text: '이 주소로만 들어올 수 있어요. 등록해 둔 토큰이 있으면 여기서 그대로 교체·해제할 수 있습니다.' })) : null;
 
   // ── 해제 — 두 얼굴을 한 번에. 잃는 것만 말한다(#1582). ──
+  const slackCut = svc.key === 'slack' ? await slackOff() : null;   // (#6709) 슬랙은 서버가 정한 범위로 끊는다 — 내 로그인이 없어도 남은 팀 연결을 끊을 수 있다
   const disconnect = async (): Promise<void> => {
+    if (slackCut && slackCut.scope !== 'none') { await cutSlack(slackCut); reload(); return; }
     if (!await confirmDialog({
       title: svc.label + ' 연결을 해제할까요?', danger: true, confirmText: '연결 해제',
       message: 'AI가 이 앱을 내 계정으로 쓰지 못하게 됩니다.',
@@ -755,8 +781,9 @@ export async function renderConnectApp(host: HTMLElement, key: string, opts: { a
   if (bridgeBox) void paintSlackBridges(bridgeBox);
 
   // ── 연결 지우기 — 잃는 것만 말한다(#1582) ──
-  const gone = st === 'on' ? el('div', { class: 'cn-gone' }, icon('x'),
-    el('span', { class: 'm', text: '연결을 지우면 직접 사용도 자료 가져오기도 함께 멈추고, 이미 가져온 자료는 자료함에 남습니다.' }),
+  const cutNote = st !== 'on' && slackCut ? slackOffNote(slackCut) : null;
+  const gone = cutNote ? el('div', { class: 'cn-gone' }, icon('x'), el('span', { class: 'm', text: cutNote })) : st === 'on' || (slackCut && slackCut.scope !== 'none') ? el('div', { class: 'cn-gone' }, icon('x'),
+    el('span', { class: 'm', text: slackCut && slackCut.scope !== 'none' ? slackOffDetail(slackCut) : '연결을 지우면 직접 사용도 자료 가져오기도 함께 멈추고, 이미 가져온 자료는 자료함에 남습니다.' }),
     el('button', { class: 'btn btn-ghost btn-sm cn-dz-btn', type: 'button', text: svc.label + ' 연결 지우기', onclick: () => void disconnect() })) : null;
 
   //  ★ #4970 — 맨 위 «연결하는 길»: 이 앱을 잇는 길을 권하는 순서대로(서버 org_connect_status). 권하는 길이 지금 할 일 하나를 먼저 보인다.

@@ -14,8 +14,8 @@
 //   사람이 고른 폴더는 그 사람의 판단이라 대신 누르지 않는다(대화창의 '확인 대기' 배너가 Enter 를 대신 눌러 준다).
 import { SHELL_CMDS } from "./phase.js";
 import { harnessIo } from "./harness-io/adapter.js";
-import { tmux } from "./tmux-exec.js";
-import { sendKeysToSession, sendKeyToSession, sendDownToSession, pastesFor, oneLineOf, startsWithKey, type SendKeysOpts } from "./send-keys.js";
+import { tmux, isTmuxCallCutOff } from "./tmux-exec.js";
+import { sendKeysToSession, SendKeysNotStarted, sendKeyToSession, sendDownToSession, pastesFor, oneLineOf, startsWithKey, type SendKeysOpts } from "./send-keys.js";
 import { inputHolds, submitGuard, SUBMIT_POLL_MS } from "./submit-check.js";   // #4818 — 넣은 뒤 입력칸에 우리 글이 남았나
 
 export type FirstPromptStep = "wait" | "accept-trust" | "dismiss-update" | "send" | "give-up";
@@ -80,6 +80,30 @@ const HOLD_POLL_MS = 2_000;
 // 첫 조회 실패를 곧바로 «세션이 사라졌다»로 해석하면, 게이트웨이가 이미 성공 응답을 준 첫 지시가 조용히 유실된다.
 // 연속 조회 실패만 이 창만큼 허용하고, 그 사이 한 번이라도 다시 읽히면 정상 판정 루프로 돌아간다.
 export const FIRST_PROMPT_PEEK_GRACE_MS = 15_000;
+//  #6728 — 조회가 **시간 초과로 끊긴** 것은 «세션이 없다» 가 아니라 «그 컴퓨터가 느리다» 다. 이어서 이만큼 끊길 때까지는 지시를 들고 있는다.
+//   실측 2026-12-22(윈도우 노드): psmux 명령 하나가 0.8~6.2초라 5초 상한에 걸렸고, 그 한 번에 홈의 첫 지시가 버려졌다.
+export const FIRST_PROMPT_SLOW_GRACE_MS = 10 * 60_000;
+//  화면 한 번 보는 데 이보다 오래 걸리면 느린 컴퓨터다 — 부른 쪽(RPC 상한 15초)을 붙잡지 않고 뒤에서 넣는다.
+const SLOW_PEEK_MS = 3_000;
+
+/**
+ * 이어지는 실패를 얼마나 참나 — 끊긴 답(느림)과 그 밖의 실패(세션이 없을 수 있다)를 따로 잰다.
+ *  `miss` 는 아직 참을 만하면 null, 넘겼으면 그동안의 ms. 느림이 한 번 끼면 «없다» 쪽 시계는 처음부터 다시 간다.
+ */
+function patience(now: () => number, goneMs: number): { ok: () => void; miss: (e: unknown) => number | null } {
+  let goneSince: number | null = null;
+  let since: number | null = null;
+  return {
+    ok: () => { goneSince = null; since = null; },
+    miss: (e) => {
+      const t = now();
+      since ??= t;
+      if (isTmuxCallCutOff(e instanceof SendKeysNotStarted ? e.cause : e)) goneSince = null; else goneSince ??= t;
+      if (goneSince !== null && t - goneSince > goneMs) return t - goneSince;
+      return t - since > FIRST_PROMPT_SLOW_GRACE_MS ? t - since : null;
+    },
+  };
+}
 
 // 신뢰 대화상자의 **선택지 줄** — `❯ No, exit` · `  Yes, I trust this folder` · 구판 `❯ 1. Yes, …` 를 함께 잡는다.
 //  줄머리 앵커 + Yes/No 로 시작하는 것만 = 본문이 trust 를 언급하는 것만으로는 안 걸린다(TRUST_DIALOG 와 같은 교리).
@@ -270,7 +294,9 @@ export async function injectFirstPromptWithRuntime(
   const trustOk = opts?.trustOk ?? false;
   const peekGraceMs = opts?.peekGraceMs ?? FIRST_PROMPT_PEEK_GRACE_MS;
   const t0 = runtime.now();
-  let peekFailureSince: number | null = null;
+  const peeks = patience(runtime.now, peekGraceMs);
+  const sends = patience(runtime.now, peekGraceMs);
+  let saidRetry = false;
   let acceptedTrust = false;
   let escPressed = 0;        // #4135 후속 — 업데이트 창에 보낸 Escape 횟수(UPDATE_ESC_MAX 까지)
   let saidHolding = false;
@@ -279,13 +305,11 @@ export async function injectFirstPromptWithRuntime(
     let seen: { pane: string; paneCmd: string };
     try {
       seen = await runtime.peek(id);
-      peekFailureSince = null;
-    } catch {
-      const now = runtime.now();
-      peekFailureSince ??= now;
-      const missingMs = now - peekFailureSince;
+      peeks.ok();
+    } catch (e) {
+      const missingMs = peeks.miss(e);
       // 정확히 경계인 순간에도 한 번 더 읽는다. pane 생성과 이 폴이 같은 시각에 맞물려 첫 지시를 버리지 않기 위해서다.
-      if (missingMs <= peekGraceMs) {
+      if (missingMs === null) {
         await runtime.sleep(pollMs);
         continue;
       }
@@ -325,7 +349,16 @@ export async function injectFirstPromptWithRuntime(
       continue;
     }
     if (step === "send") {
-      await runtime.send(id, text, pastesFor(harness) ? { paste: true } : undefined);
+      try { await runtime.send(id, text, pastesFor(harness) ? { paste: true } : undefined); }
+      catch (e) {
+        //  #6728 — 세션 확인에서 멈췄으면 **한 글자도 안 갔다**(SendKeysNotStarted). 다시 화면부터 보고 넣는다. 종전엔 여기서 지시를 버렸다.
+        //   글자를 싣다 멈춘 실패는 그대로 던진다 — 다시 치면 두 번 간다.
+        if (!(e instanceof SendKeysNotStarted) || sends.miss(e) !== null) throw e;
+        if (!saidRetry) console.warn(`[terminal] 첫 지시를 아직 못 넣었다(${id}) — 세션 확인이 실패해 다시 넣는다: ${e.message.trim()}`);
+        saidRetry = true;
+        await runtime.sleep(booting ? pollMs : HOLD_POLL_MS);
+        continue;
+      }
       if (harness === "claude") await watchSubmit(id, text, runtime);
       return true;
     }
@@ -355,6 +388,7 @@ const holding = new Map<string, Promise<void>>();
  *  · 창에는 대신 답하지 않는다 — 사람이 터미널에서 고르면 그 뒤에 들어간다.
  *  · Claude Code 세션(`paste`)만이다 — 다른 하네스는 입력칸 문법을 모른다. 키로 시작하는 글(설정 명령)도 종전대로(확인창은 #4772 가 본다).
  *  · 화면을 못 읽으면 종전대로 친다 — 세션이 없으면 그 실패가 부른 쪽에 그대로 간다.
+ *    단 **시간 초과로 끊긴** 것이면 안 친다(#6728): 느린 컴퓨터일 뿐이고, 막 되살린 세션이면 입력창 전이라 친 글이 흔적 없이 사라진다. 들고 있는다.
  *  ⚠ 설정 명령은 줄을 서지 않는다 — 들고 있는 말보다 먼저 들어갈 수 있다(종전과 같다).
  *  ⚠ 들고 있는 말은 이 프로세스의 메모리에만 있다 — 그사이 노드 에이전트가 다시 뜨면 잃는다.
  */
@@ -369,12 +403,23 @@ export async function sendWhenInputReady(
   if (!paste || startsWithKey(text)) { await type(); return "sent"; }
   const ahead = holding.get(id);
   if (!ahead) {
-    const seen = await runtime.peek(id).catch(() => null);
+    const t0 = runtime.now();
+    let slow = false;
+    const seen = await runtime.peek(id).catch((e) => { slow = isTmuxCallCutOff(e); return null; });
+    slow ||= runtime.now() - t0 > SLOW_PEEK_MS;
     //  보는 사이에 다른 말이 줄을 섰으면 그 뒤에 선다.
-    if (!holding.has(id) && (!seen || claudeInputReady(seen.pane))) { await type(); return "sent"; }
+    if (!slow && !holding.has(id) && (!seen || claudeInputReady(seen.pane))) {
+      try { await type(); return "sent"; }
+      catch (e) { if (!(e instanceof SendKeysNotStarted && isTmuxCallCutOff(e.cause))) throw e; }   // 한 글자도 안 갔고 느렸을 뿐이다 — 들고 있는다
+    }
   }
   const mine = (holding.get(id) ?? Promise.resolve()).then(async () => {
-    if (await waitInputReady(id, runtime)) await type();
+    const sends = patience(runtime.now, FIRST_PROMPT_PEEK_GRACE_MS);
+    while (await waitInputReady(id, runtime)) {
+      try { await type(); return; }
+      catch (e) { if (!(e instanceof SendKeysNotStarted) || sends.miss(e) !== null) throw e; }   // 한 글자도 안 갔다 — 화면부터 다시 본다(#6728)
+      await runtime.sleep(HOLD_POLL_MS);
+    }
   }).catch((e) => { console.warn(`[terminal] 들고 있던 지시를 넣지 못했다(${id}): ${(e as Error)?.message ?? e}`); });
   holding.set(id, mine);
   void mine.then(() => { if (holding.get(id) === mine) holding.delete(id); });
@@ -385,12 +430,12 @@ export async function sendWhenInputReady(
 async function waitInputReady(id: string, runtime: FirstPromptRuntime): Promise<boolean> {
   const t0 = runtime.now();
   let ready = 0;
-  let missingSince: number | null = null;
+  const peeks = patience(runtime.now, FIRST_PROMPT_PEEK_GRACE_MS);
   for (;;) {
     const now = runtime.now();
-    const seen = await runtime.peek(id).catch(() => null);
-    if (seen) missingSince = null; else missingSince ??= now;
-    if (missingSince !== null && now - missingSince > FIRST_PROMPT_PEEK_GRACE_MS) { console.warn(`[terminal] 들고 있던 지시를 버린다(${id}) — 세션 화면을 읽을 수 없다.`); return false; }
+    let lost = false;
+    const seen = await runtime.peek(id).then((s) => { peeks.ok(); return s; }, (e) => { lost = peeks.miss(e) !== null; return null; });
+    if (lost) { console.warn(`[terminal] 들고 있던 지시를 버린다(${id}) — 세션 화면을 읽을 수 없다.`); return false; }
     ready = seen && claudeInputReady(seen.pane) ? ready + 1 : 0;
     if (ready >= 2) return true;
     if (now - t0 > FIRST_PROMPT_HOLD_MS) { console.warn(`[terminal] 들고 있던 지시를 버린다(${id}) — ${Math.round(FIRST_PROMPT_HOLD_MS / 60_000)}분 동안 입력창이 안 떴다.`); return false; }

@@ -2905,7 +2905,7 @@
   "rest": [
    "GET /api/ui/sources"
   ],
-  "input_hash": "34cf48d0d28accb9"
+  "input_hash": "726b0eca5e501ef1"
  },
  {
   "name": "source_undistilled",
@@ -4237,9 +4237,20 @@
   "name": "session_resources",
   "scope": "memory",
   "mcp": true,
-  "mutates": true,
+  "mutates": false,
   "rest": [],
-  "input_hash": "cf85441f3c094d25"
+  "input_hash": "61937c52d8be5aaf"
+ },
+ {
+  "name": "session_resources_of",
+  "scope": "memory",
+  "mcp": false,
+  "mutates": true,
+  "rest": [
+   "GET /api/ui/terminal/sessions/:id/resources",
+   "POST /api/ui/terminal/sessions/:id/resources"
+  ],
+  "input_hash": "282182e3b2fe9d50"
  },
  {
   "name": "session_task",
@@ -4940,6 +4951,16 @@
    "POST /api/ui/org/slack/collect"
   ],
   "input_hash": "0a4c61f36e8ea201"
+ },
+ {
+  "name": "org_slack_disconnect",
+  "scope": null,
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/org/slack/disconnect"
+  ],
+  "input_hash": "f831270477012e4f"
  },
  {
   "name": "org_slack_app_manifest",
@@ -7603,6 +7624,16 @@
    "GET /api/ui/ai/shared-subscriptions/login/state"
   ],
   "input_hash": "b086afcfefe8abe9"
+ },
+ {
+  "name": "shared_subscription_link",
+  "scope": "admin",
+  "mcp": false,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/ai/shared-subscriptions/link"
+  ],
+  "input_hash": "ca64e5fc249e0c0e"
  },
  {
   "name": "shared_subscription_login_start",

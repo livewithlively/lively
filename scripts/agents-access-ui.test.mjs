@@ -58,6 +58,7 @@ ok(mineOk.ok && /내가 직접 부탁한 일 · 내가 만든 정기 업무/.tes
 const choices = [{ account: KEY, label: "공용 키", needsConsent: false, availability: { available: true } }];
 eq(M.accountOptions({ account: KEY, consent: {} }, choices, nameOf).map((x) => [x.label, x.available]), [["공용 키", true]], "A4 지금 계정이 목록에 있으면 그대로");
 eq(M.accountOptions(wait, choices, nameOf).map((x) => [x.key, x.label, x.needsConsent]), [["member:anthropic:u1", "유하나 님의 개인 계정", true], ["workspace_key:anthropic", "공용 키", false]], "A4 지금 계정이 목록에 없으면 맨 앞에 더한다");
+eq(M.optionNote(M.accountOptions(null, [{ account: {kind:"shared",provider:"anthropic"}, availability:{available:false,code:"no_account"} }], nameOf)[0], ""), " · 연결된 구독 없음", "공용 구독을 쓸 수 없는 이유를 표시한다");
 eq(M.accountOptions(null, null, nameOf), [], "A4 빈 응답");
 ok(new Set([KEY, SHARED, SEAT, ANA, { ...ANA, memberId: "u2" }, { ...KEY, provider: "openai" }].map(M.accountKey)).size === 6, "A4 다른 계정은 열쇠가 다르다");
 

@@ -28,6 +28,19 @@ export function blockMessageOf(raw: unknown): string | null {
   return typeof p.block_message === "string" && p.block_message.trim() ? p.block_message : "이번 주 컴퓨팅 크레딧을 다 썼습니다.";
 }
 
+/** 사양에 따라 컴퓨팅 크레딧을 쓰는 속도(#6705). small 은 작은 사양 안에서 도는 세션이 1시간에 쓰는 크레딧이고, 따로 세지 않는 계정 서버면 1이다. */
+export interface SpecRate { small: number }
+/**
+ * 이 워크스페이스가 사양에 따라 크레딧을 쓰는 속도(순수). 크레딧을 쓰지 않는 워크스페이스(plan 이 null)거나
+ *  그렇게 세지 않는 옛 계정 서버면 null 이다 — 그때는 차감 속도를 말하지 않는다.
+ */
+export function specRateOf(raw: unknown): SpecRate | null {
+  const plan = raw && typeof raw === "object" ? (raw as { plan?: unknown }).plan : null;
+  if (!plan || typeof plan !== "object") return null;
+  const p = plan as { spec_rate?: unknown; small?: { per_hour?: unknown } | null }, small = p.small?.per_hour;
+  return p.spec_rate === true ? { small: typeof small === "number" && small > 0 && small < 1 ? small : 1 } : null;
+}
+
 async function askCp(t: PushRelayTarget): Promise<unknown> {
   const res = await fetch(`${t.base}${PLAN_PATH}`, {
     method: "POST",
@@ -66,6 +79,25 @@ export function createPlanGate(d: PlanGateDeps): () => Promise<void> {
     openUntil.set(t.slug, d.now() + ttl);
   };
 }
+
+/** 위 답을 기억하는 시간. 플랜이 바뀔 때나 달라지는 값이라 자원을 조회할 때마다 묻지 않는다. 못 물은 답은 짧게만 기억한다. */
+export const SPEC_RATE_TTL_MS = 5 * 60_000;
+/** 이 워크스페이스의 차감 속도. 표시용이라 던지지 않는다 — 못 물으면 말하지 않는다(null). */
+export function createSpecRate(d: PlanGateDeps): () => Promise<SpecRate | null> {
+  const known = new Map<string, { rate: SpecRate | null; until: number }>();
+  return async () => {
+    const t = await d.target();
+    if (!t) return null;
+    const hit = known.get(t.slug);
+    if (hit && d.now() < hit.until) return hit.rate;
+    let rate: SpecRate | null = null, ttl = SPEC_RATE_TTL_MS;
+    try { rate = specRateOf(await d.ask(t)); } catch { ttl = PLAN_OPEN_TTL_MS; }
+    if (known.size >= CACHE_MAX) known.clear();
+    known.set(t.slug, { rate, until: d.now() + ttl });
+    return rate;
+  };
+}
+export const specRate = createSpecRate({ target: pushRelayTarget, ask: askCp, now: Date.now });
 
 /** 지금 이 워크스페이스가 새 클라우드 컨테이너를 띄워도 되나 — 안 되면 402 를 던진다. */
 export const assertCloudCompute = createPlanGate({ target: pushRelayTarget, ask: askCp, now: Date.now });

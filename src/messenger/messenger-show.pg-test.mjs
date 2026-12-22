@@ -130,13 +130,15 @@ await flowTest("ms", async ({ chk, slack, rt, owner, T1, W1, U1, U2, BOT, connec
     const c = await ask("칸이 없는 옛 꼴"); await rt.emit(T1, c.id, "completed", done(whole)); await until(() => slack.texts("C1", c.root).length === 1); await quiet(); chk("A1 답 목록이 없으면 종전대로 한 글", J(slack.texts("C1", c.root)) === J([shown.join("\n\n")]), slack.texts("C1", c.root)); }
 
   // ── S 중단 ──
-  { const { root, id, n } = await ask("글로 멈출 일"); await rt.emit(T1, id, "progress", { stage: "running", text: "자료를 찾고 있어요" }); await until(() => slack.texts("C1", root).includes("자료를 찾고 있어요"));
+  { const { root, id, n } = await ask("글로 멈출 일"); await rt.emit(T1, id, "progress", { stage: "running", text: "자료를 찾고 있어요" }); await until(() => slack.sessions.get(`C1|${root}`) === "processing"); await quiet();
+    chk("S3 처리 중 표시가 있으면 진행 글을 올리지 않는다", slack.visible("C1", root).length === 0, slack.texts("C1", root));
     const said = slack.newTs(), seen = slack.reactions.length; await reply("U0000001", "중단", root, { ts: said }); await waitReq(n + 1); await until(() => slack.texts("C1", root).includes("중단하고 있어요."));
     await rt.emit(T1, id, "cancelled", { by: "requester", message: "" }); await until(() => slack.sessions.get(`C1|${root}`) === "active"); await quiet();
     chk("S3 «중단» 이라고 쓴 글에 받았다는 표시를 단다", slack.reactions.length === seen + 1 && slack.reactions.at(-1).ts === said, slack.reactions.at(-1));
     chk("S3 «중단» 이라고 쓴 글 아래에 끝 글이 온다 — 진행 글은 걷는다", J(slack.texts("C1", root)) === J(["작업을 중단했어요."]) && Number(slack.visible("C1", root)[0].ts) > Number(said), slack.visible("C1", root)); }
-  { const { root, id, n } = await ask("단추로 멈출 일"); await rt.emit(T1, id, "progress", { stage: "running", text: "자료를 찾고 있어요" }); await until(() => slack.texts("C1", root).includes("자료를 찾고 있어요")); const note = slack.visible("C1", root)[0].ts;
+  { const { root, id, n } = await ask("단추로 멈출 일"); await until(() => slack.sessions.get(`C1|${root}`) === "processing");
     await event({ type: "agent_session_stopped", channel: "C1", user: "U0000001", thread_ts: root, event_ts: slack.newTs(), streaming_message_ts: [] }); await waitReq(n + 1);
+    await until(() => slack.texts("C1", root).includes("중단하고 있어요.")); const note = slack.visible("C1", root)[0].ts;
     await rt.emit(T1, id, "cancelled", { by: "requester", message: "" }); await until(() => slack.sessions.get(`C1|${root}`) === "active"); await quiet();
     chk("S3 단추로 멈추면 그사이 쓴 글이 없으므로 진행 글 자리에 바꿔 쓴다", J(slack.texts("C1", root)) === J(["작업을 중단했어요."]) && slack.visible("C1", root)[0].ts === note, slack.visible("C1", root)); }
   const nativeStop = (user, root) => event({ type: "agent_session_stopped", channel: "C1", user, thread_ts: root, event_ts: slack.newTs(), streaming_message_ts: slack.pressStop("C1", root) });
