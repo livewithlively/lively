@@ -2557,7 +2557,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
   async function syncOutbox(): Promise<void> {
     //  #4904 — 멤버 PC 세션만 건너뛴다(그 세션의 말은 큐 없이 그 컴퓨터로 곧장 간다). 세션 호스트 좌표가 실린 매니지드 행은
     //   이 게이트웨이의 큐를 쓴다 — 종전엔 그 좌표 때문에 여기서 돌아가, 전달 실패 · 미확인 · 다른 탭에서 보낸 대기 말이 안 그려졌다.
-    if (destroyed || !isBox() || remoteNode()) return;
+    if (destroyed || !isBox() || (remoteNode() && !place?.guard && !moving())) return;   // #6706 — 중앙이 이어받을 수 있는 세션의 말은 다른 컴퓨터에서 돌아도 중앙이 받아 둔다
     let items: any[] = [];
     try { items = ((await api(`/api/ui/terminal/sessions/${encodeURIComponent(target.id)}/outbox`)) as any).items || []; }
     catch { return; }
