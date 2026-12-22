@@ -384,6 +384,12 @@ test("확인 창 ★ 무엇을 얼마나 어디서 받는지 다 적는다 · �
   const s = { bytes: 950e6, size: { memoryMb: 6144 }, harnesses: [{ id: "claude", name: "Claude Code", vendor: "Anthropic", bytes: 130e6 }, { id: "codex", name: "Codex", vendor: "OpenAI", bytes: 160e6 }] }, c = enableSpec({ state: s, harnesses: ["claude"], platform: "win32", autolaunch: false });
   assert.match(c.detail, /950MB[\s\S]*Anthropic[\s\S]*130MB[\s\S]*약관[\s\S]*6GB[\s\S]*함께 켭니다/); assert.doesNotMatch(c.detail, /Codex/); assert.equal(c.title, "라이블리"); assert.doesNotMatch(c.detail, /하이퍼바이저/); assert.match(enableSpec({ state: { ...s, reason: "platform-off" }, harnesses: [], platform: "win32", autolaunch: true }).detail, /하이퍼바이저[\s\S]*관리자 승인[\s\S]*다시 시작/); assert.equal(c.buttons[c.defaultId], "취소"); assert.equal(folderSpec("/a").buttons[folderSpec("/a").defaultId], "읽기만 허용");
 });
+test("준비할 때 받을 크기 ★ 같은 컴퓨터의 다른 계정이 이미 받아 두었으면 또 받는다고 하지 않는다 · 모두 지우면 다시 받는다", async () => {
+  const m = machine(), fresh = guestOn(m); await fresh.g.setAccount(KIM); assert.ok(fresh.g.state().bytes > 0);
+  const x = await ready(m); await x.g.setAccount(LEE); assert.equal(x.g.state().state, "needs-consent"); assert.equal(x.g.state().bytes, 0);
+  const said = (bytes) => enableSpec({ state: { ...x.g.state(), bytes }, harnesses: [], platform: "win32", autolaunch: true }).detail; assert.match(said(0), /이미 받아 둔/); assert.doesNotMatch(said(0), /내려받습니다/); assert.match(said(9e8), /900MB를 내려받습니다/);
+  await x.g.setAccount(KIM); await x.g.remove(); assert.ok(x.g.state().bytes > 0, "지웠는데 받아 두었다고 한다");
+});
 function app(m, o = {}) {
   const dir = tmp(), releaseFile = join(dir, "r.json"), source = join(dir, "runner"), asked = []; writeFileSync(releaseFile, JSON.stringify(releaseOf())); writeFileSync(source, "실행기"); const s = { auth: { gw: "https://acme.test", headers: { Cookie: "a=1" } }, member: "kim", yes: true, answer: 0, folder: "/Users/kim/일", auto: false, ...o };
   const files = server(), sent = []; const a = createGuestApp({ dir: join(dir, "g"), source, releaseFile, ...HERE, hostname: () => "내 맥", hostNode: () => null, viewing: () => s.viewing ?? null, currentAuth: async () => s.auth, authFor: async (gw) => (s.auth?.gw === gw || s.also === gw ? { Cookie: "a=1" } : null),
