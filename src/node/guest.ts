@@ -10,7 +10,7 @@ import { logger } from "../log.js";
 import { publishNotify } from "../v6/notify-bus.js";
 import { hereSlug } from "../v6/notify-scope.js";
 import { getMember, listTokens, mintToken, revokeToken } from "../org/store.js";
-import { nodeOnline } from "./registry.js";
+import { endNodeSessions, nodeOnline } from "./registry.js";
 import { createNode, getNode, rotateNodeToken, type OrgNode } from "./store.js";
 
 export const GUEST_STATES = ["ready", "idle", "preparing", "needs-consent", "needs-reboot", "unsupported", "off"] as const;
@@ -46,6 +46,11 @@ export function guestOf(raw: unknown): GuestInfo | null {
 /** (순수) 지금 깨울 수 있나. 앱이 살아 있고 게스트가 꺼져 있거나 잠깐 끊긴 상태다. */
 export function guestWakeable(g: GuestInfo | null, now: number = Date.now()): boolean {
   return !!g && (g.state === "idle" || g.state === "ready") && now - Date.parse(g.at) < GUEST_FRESH_MS;
+}
+
+/** (순수) 가상 머신이 꺼졌나. 그러면 그 안의 세션도 끝났다. 컴퓨터가 잠든 동안에는 멈춰 있을 뿐이고, 준비 중은 절전에서 돌아오는 길일 수 있어 세지 않는다. */
+export function guestStopped(g: GuestInfo): boolean {
+  return g.state !== "ready" && g.state !== "preparing" && g.reason !== "sleeping";
 }
 
 const REASONS: Record<string, string> = {
@@ -116,6 +121,7 @@ export async function reportGuest(member: string, id: string, b: Record<string, 
   if (!r.rowCount) throw new HttpError(404, "등록하지 않은 기기입니다");
   if (!r.rows[0].enabled) throw new HttpError(403, "연결을 끊은 기기입니다. 설정의 «내 컴퓨터»에서 다시 허용해 주세요");
   const guest = guestOf(r.rows[0].guest);
+  if (guest && guestStopped(guest)) endNodeSessions(id);
   if (guest) for (const cb of listeners) try { cb(id, guest); } catch (err) { logger.warn({ err, node: id }, "기기 상태를 듣는 쪽이 실패했다"); }
 }
 /** 붙어 있는 동안 알린 로그인 표를 남긴다. 꺼진 뒤에도 «로그인 필요» 를 바르게 말하기 위해서다. 자격은 싣지 않는다. */

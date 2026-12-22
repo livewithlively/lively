@@ -76,7 +76,9 @@ interface NodeConn {
 interface NodeState { ts: number; sessions: SessionInfo[]; name: string; kind: string; owner: string; res: NodeResources | null;
   /** #2600 T2 — 선언된 세션 호스트인가. **상태와 함께 다닌다** — 면제가 «지금 연결돼 있나» 에 걸리면
    *  부팅 직후(연결 0) 판정에서 선언이 안 보여 sticky 오분류가 난다(node-state-store 의 같은 주석). */
-  sessionHost: boolean }
+  sessionHost: boolean;
+  /** #6707 — 꺼진 것이 확실해 목록을 비웠다(endNodeSessions). 다시 붙어 목록을 보내면 새 상태가 이 표시를 지운다. */
+  ended?: boolean }
 
 // ── 인메모리 맵의 **테넌트 스코프** (#2044) ─────────────────────────────────
 // 판정(나눠야 하는가·어느 스코프인가)은 순수 모듈 registry-scope.ts 가 소유한다 — 사연·불변식은 거기 머리말.
@@ -508,6 +510,21 @@ export function forgetNode(nodeId: string): void {
   persisted.delete(k);
 }
 
+/**
+ * 그 노드가 꺼진 것이 확실할 때 부른다. 고객 기기의 격리 실행(#6707)은 앱이 «껐다» 고 알린다. 그 안의 세션도 모두 끝났다.
+ *  그대로 두면 마지막으로 본 목록이 남아, 화면이 꺼진 노드에 재연결만 되풀이하고 «이어 열기»(게스트를 깨우는 길)로 가지 못한다.
+ *  보통 노드에는 쓰지 않는다. 연결이 끊긴 것만으로는 세션이 끝났는지 알 수 없다(#835).
+ */
+export function endNodeSessions(nodeId: string): void {
+  const k = keyOf(nodeId);
+  try { conns.get(k)?.ws.terminate(); } catch { /* 이미 닫혔다 */ }   // 가상 머신이 통째로 꺼져 닫힘을 알리지 못한 연결
+  const st = states.get(k);
+  if (!st || st.ended) return;
+  states.set(k, { ...st, sessions: [], ended: true });
+  persisted.delete(k);
+  void saveNodeState(nodeId, [], st.res, st.ts).catch((err) => logger.warn({ err, node: nodeId }, "꺼진 노드의 스냅샷 정리 실패(비치명)"));
+}
+
 // ── 게이트웨이 자신이 노드로도 등록된 경우(#2108) ──
 //
 // `lively node --daemon` 은 self-register 라, **게이트웨이가 도는 그 박스에서** 실행하면 평범한 member 노드로
@@ -801,7 +818,7 @@ export async function nodeRpc<T = unknown>(nodeId: string, op: NodeOp, args?: Re
  * @returns `true` 종료 확답 · `false` 살아 있음 확답 · `null` 판정 불가(노드 오프라인·무응답 — 죽음으로 접지 말 것)
  */
 export async function nodeSessionGone(nodeId: string, sessionId: string): Promise<boolean | null> {
-  if (!conns.has(keyOf(nodeId))) return null;                 // 오프라인 — 물어볼 곳이 없다
+  if (!conns.has(keyOf(nodeId))) return states.get(keyOf(nodeId))?.ended ? true : null;   // 오프라인 — 물어볼 곳이 없다. 꺼졌다고 알려 온 노드만 확답이 있다(#6707)
   const st = states.get(keyOf(nodeId));
   // 신선한 스냅샷에 있으면 그것만으로 살아있음 확답(RPC 아낌). 없을 때만 노드에 직접 묻는다.
   if (st && Date.now() - st.ts <= STATE_STALE_MS && st.sessions.some((s) => s.id === sessionId)) return false;
@@ -812,7 +829,7 @@ export async function nodeSessionGone(nodeId: string, sessionId: string): Promis
 export async function nodeCanAttach(nodeId: string, sessionId: string, viewer: string):
   Promise<{ ok: true } | { ok: false; code: number; reason: string }> {
   const conn = conns.get(keyOf(nodeId));
-  if (!conn) return { ok: false, code: CLOSE_NODE_OFFLINE, reason: "node-offline" };
+  if (!conn) return states.get(keyOf(nodeId))?.ended ? { ok: false, code: 4410, reason: "session-gone" } : { ok: false, code: CLOSE_NODE_OFFLINE, reason: "node-offline" };
   let st = states.get(keyOf(nodeId));
   if (!st || Date.now() - st.ts > STATE_STALE_MS) {
     try {
