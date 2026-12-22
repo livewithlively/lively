@@ -1,4 +1,4 @@
-// 아웃박스의 **한 걸음**을 세션 호스트가 실행한다 — 보기(peek)·누르기(keys)·치기(type) (#2600 T2 d6 · #3773).
+// 아웃박스의 **한 걸음**을 세션 호스트가 실행한다 — 보기(peek)·누르기(keys)·치기(type) (#2600 T2 d6 · #3773). 사람이 화면에서 누른 멈춤 · 승인 · 거부(press)도 여기로 온다(#6707).
 //
 // ── 왜 ──────────────────────────────────────────────────────────────────────────
 // 아웃박스(첫 지시·대화 입력 배달 — `sessions/session-outbox.ts`)는 게이트웨이 tmux 를 직접 친다: 준비 판정의 화면·포그라운드
@@ -23,11 +23,11 @@
 //  온다. 여기서 짓지 않는다.
 import { TMUX_BIN } from "./catalog.js";
 import { tmux, isSessionGoneError } from "./tmux-exec.js";
-import { sendKeysPlan, sendKeyPlan, sendDownPlan, runSendKeysPlan } from "./send-keys.js";
+import { isChatKey, sendKeysPlan, sendKeyPlan, sendDownPlan, runSendKeysPlan, type ChatKey } from "./send-keys.js";
 import { tailOf } from "./session-first-prompt.js";
 
 /** 걸음 이름 — 닫힌 목록이다. 여기 없는 이름은 거절한다(모르는 것을 짐작해 실행하지 않는다). */
-const STEPS = ["peek", "keys", "type"] as const;
+const STEPS = ["peek", "keys", "type", "press"] as const;
 
 /**
  * 누르기 한 걸음의 **아래 칸 상한** (#3773 PR1 후속) — 게이트웨이는 이보다 많이 시키지 않고(`sessions/outbox-exec`), 이 걸음은 넘으면
@@ -43,7 +43,8 @@ export const OUTBOX_PEEK_LINES_MAX = 80;
 export type OutboxStepReq =
   | { step: "peek"; id: string; lines?: number }
   | { step: "keys"; id: string; down: number; enter: boolean }
-  | { step: "type"; id: string; text: string; paste: boolean };
+  | { step: "type"; id: string; text: string; paste: boolean }
+  | { step: "press"; id: string; key: ChatKey };
 
 /** 세션에 닿았나 — `gone` 은 tmux 가 **답해서** 없다고 했을 때뿐이고, 무응답·중계 끊김은 `unknown` 이다(#835·#2154). */
 export type Reach = "gone" | "unknown";
@@ -51,6 +52,8 @@ export type Reach = "gone" | "unknown";
 export type PeekOutcome = { ok: true; pane: string; paneCmd: string } | { ok: false; reach: Reach };
 /** 누르기 — `at` 은 멈춘 자리다. 세션 확인(`check`)에서 멈췄으면 아무 키도 안 갔으므로 닿았나(`reach`)를 함께 준다. */
 export type KeysOutcome = { ok: true } | { ok: false; at: "check"; reach: Reach } | { ok: false; at: "down" | "enter" };
+/** 키 하나 — `check` 에서 멈췄으면 아무것도 안 눌렀다. `key` 에서 멈췄으면 눌렸는지 모른다. */
+export type PressOutcome = { ok: true } | { ok: false; at: "check"; reach: Reach } | { ok: false; at: "key" };
 /** 치기 — `typed` 는 얼마나 쳤나: none(한 글자도 안 갔다) · partial(치다 멈췄다 — 입력칸에 반쪽이 남았을 수 있다) · full. */
 export type TypeOutcome =
   | { ok: true; typed: "full" }
@@ -58,7 +61,7 @@ export type TypeOutcome =
   | { ok: false; typed: "partial"; at: "text" | "enter" };
 /** 거절 — tmux 를 한 번도 부르지 않았다. `reason` 은 사람이 로그에서 읽을 사유다(분기에 쓰지 않는다). */
 export type StepRejected = { ok: false; unsupported: true; reason: string };
-export type OutboxStepOutcome = PeekOutcome | KeysOutcome | TypeOutcome | StepRejected;
+export type OutboxStepOutcome = PeekOutcome | KeysOutcome | TypeOutcome | PressOutcome | StepRejected;
 
 /**
  * 걸음 인자를 읽는다(순수) — 모르면 **거절**한다(`{ unsupported: 사유 }`).
@@ -71,6 +74,7 @@ export type OutboxStepOutcome = PeekOutcome | KeysOutcome | TypeOutcome | StepRe
  *  · type 의 글이 공백뿐이면 거절한다 — `sendKeysToSession` 이 개행을 편 뒤 비면 «주입할 텍스트가 비어 있습니다» 로 던지는 것과 같은 뜻이다.
  *  · type 의 `paste`(#4818 — 붙여넣기로 싣나)는 **없으면** 거짓(종전 치기)이고, 있으면 불리언이어야 한다. 이 칸을 모르는 옛 호스트는
  *    그냥 친다 — 게이트웨이의 제출 확인(submit-check)이 그 판의 «글자 CR» 을 화면으로 보고 Enter 를 더 눌러 받친다.
+ *  · press(#6707)의 키는 화면이 사람 대신 누를 수 있는 두 개(send-keys CHAT_KEYS)뿐이다. 이 걸음을 모르는 옛 호스트는 거절한다.
  */
 export function parseOutboxStep(args: unknown): OutboxStepReq | { unsupported: string } {
   if (!args || typeof args !== "object") return { unsupported: "걸음 인자가 객체가 아니다" };
@@ -94,6 +98,7 @@ export function parseOutboxStep(args: unknown): OutboxStepReq | { unsupported: s
     if (typeof enter !== "boolean") return { unsupported: "keys 의 enter 는 참·거짓이어야 한다" };
     return { step, id, down, enter };
   }
+  if (step === "press") return typeof a.key === "string" && isChatKey(a.key) ? { step, id, key: a.key } : { unsupported: `누를 수 없는 키: ${String(a.key)}` };
   const text = a.text;
   if (typeof text !== "string" || !text.trim()) return { unsupported: "칠 글이 비었다" };
   const paste = a.paste === undefined ? false : a.paste;
@@ -132,6 +137,7 @@ export async function runOutboxStep(args: unknown, deps: Partial<OutboxStepDeps>
   };
   if (req.step === "peek") return peekPane(req.id, d, req.lines);
   if (req.step === "keys") return pressKeys(req, d);
+  if (req.step === "press") return pressOne(req, d);
   return typeText(req, d);
 }
 
@@ -169,6 +175,12 @@ async function pressKeys(r: Extract<OutboxStepReq, { step: "keys" }>, d: OutboxS
   } catch (err) {
     return at === "check" ? { ok: false, at, reach: d.gone(err) ? "gone" : "unknown" } : { ok: false, at };
   }
+}
+
+/** 키 하나 — 세션 확인 → 그 키. 순서와 argv 는 이 게이트웨이의 세션에 누를 때(`sendKeyToSession`)와 같다. */
+async function pressOne(r: Extract<OutboxStepReq, { step: "press" }>, d: OutboxStepDeps): Promise<PressOutcome> {
+  try { await d.tmux(["has-session", "-t", r.id]); } catch (err) { return { ok: false, at: "check", reach: d.gone(err) ? "gone" : "unknown" }; }
+  try { await d.tmux(sendKeyPlan(r.id, r.key, d.bin)); return { ok: true }; } catch { return { ok: false, at: "key" }; }
 }
 
 /**
