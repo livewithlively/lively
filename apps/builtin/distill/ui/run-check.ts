@@ -26,7 +26,7 @@ export async function confirmDistillRun(jobId: string): Promise<{ lanes_only?: t
   if (a.ask === 'default-only') {
     const confirmed = await confirmDialog({
       title: `기본 기준으로 자료 ${fmtNum(a.sources)}건을 지식으로 만듭니다`,
-      message: '맡은 증류기가 없는 자료입니다. 증류기의 기준이 아니라 기본 기준으로 지식이 됩니다.',
+      message: '맡은 증류 업무가 없는 자료입니다. 업무에 적힌 기준이 아니라 기본 기준으로 지식이 됩니다.',
       lines: restLine, confirmText: '실행',
     });
     return distillRunBody(a, { confirmed });
@@ -34,11 +34,11 @@ export async function confirmDistillRun(jobId: string): Promise<{ lanes_only?: t
 
   const withRest = el('input', { type: 'checkbox', id: 'distill-run-unassigned' }) as HTMLInputElement;
   const confirmed = await confirmDialog({
-    title: `맡은 증류기가 없는 자료 ${fmtNum(a.sources)}건이 있습니다`,
-    message: '함께 실행하면 이 자료는 증류기의 기준이 아니라 기본 기준으로 지식이 됩니다.',
-    lines: [`증류기 ${fmtNum(a.laneCount)}개가 자료 ${fmtNum(a.laneSources)}건을 읽습니다.`, ...restLine],
+    title: `맡은 증류 업무가 없는 자료 ${fmtNum(a.sources)}건이 있습니다`,
+    message: '함께 실행하면 이 자료는 업무에 적힌 기준이 아니라 기본 기준으로 지식이 됩니다.',
+    lines: [`증류 업무 ${fmtNum(a.laneCount)}개가 맡은 자료는 ${fmtNum(a.laneSources)}건입니다.`, ...restLine],
     extra: el('label', { class: 'ov-confirm-opt', for: 'distill-run-unassigned' }, withRest,
-      el('span', { class: 'n', text: '맡은 증류기가 없는 자료도 함께 실행합니다' }),
+      el('span', { class: 'n', text: '맡은 증류 업무가 없는 자료도 함께 실행합니다' }),
       //  (#5235) 이번 1회만 뺀다는 것을 말한다 — «뺐다» 고 믿었는데 켜 둔 자동 실행이 다음 주기에 그대로 내보내면 같은 사고다.
       el('span', { class: 'h', text: '끄면 이번 실행에서만 뺍니다. 자동 실행이 켜져 있으면 다음 주기에 나갑니다' })),
     confirmText: '실행',

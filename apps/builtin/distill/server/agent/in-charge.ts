@@ -62,7 +62,7 @@ export const dutiesOf = (agent: string): Promise<AgentDuty[]> => orNone([], asyn
     ORDER BY part, priority DESC, id`, [agent, HELD_BY_AGENT]);
   return (rows as Array<{ key: string; label: string; on: boolean; login: boolean; note: string | null; lane: string | null }>).map((r) => ({
     key: r.key, label: r.label, on: r.on, ...(r.note ? { note: r.note } : {}), ...(r.on && r.login ? { stopped: "실행 계정의 로그인이 끊겨 멈춤" } : {}),
-    href: "#/context/distiller" + (r.key.startsWith("distiller:") ? "/" + encodeURIComponent(r.lane!) : ""),
+    href: "#/context/distill" + (r.key.startsWith("distiller:") ? "/" + encodeURIComponent(r.lane!) : ""),
   }));
 });
 

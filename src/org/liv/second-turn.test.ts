@@ -268,7 +268,7 @@ test("㉚ 시드 liv-distill 의 절차 번호가 1~12 로 이어지고, «N단�
 });
 test("㉗ 요약에 카테고리를 적고, 못 만들었으면 숨기지 않는다", () => {
   const p = buildSecondTurnPrompt(pin());
-  assert.match(p, /만든 것\(카테고리·수집기·증류기·지식/);
+  assert.match(p, /만든 것\(카테고리·수집기·증류 업무·지식/);
   assert.match(p, /카테고리를 만들지 못했다/);
 });
 test("㉘ 시드 liv-distill 도 같은 단계를 갖는다 — 지시문과 스킬이 서로 다른 말을 하지 않는다", async () => {

@@ -112,10 +112,10 @@ async function ensureJobForEnabled(row: Record<string, unknown>, actor?: string)
   try {
     const { ensureDistillJob, laneJobPlan } = await import("./ensure-job.js");
     const plan = await ensureDistillJob(key, actor ?? null);
-    if (plan.action !== "none") console.info(`[distill] 증류기 '${key}' 를 켜며 잡 정비: ${plan.action} — ${plan.reason}`);
+    if (plan.action !== "none") console.info(`[distill] 증류 업무 '${key}' 를 켜며 잡 정비: ${plan.action} — ${plan.reason}`);
     return laneJobPlan(plan);
   } catch (e) {
-    console.warn(`[distill] 증류기 '${key}' 잡 정비 실패: ${(e as Error)?.message ?? e}`);
+    console.warn(`[distill] 증류 업무 '${key}' 잡 정비 실패: ${(e as Error)?.message ?? e}`);
     return null;
   }
 }
@@ -156,7 +156,7 @@ export async function upsertDistiller(input: DistillerUpsertInput, actor?: strin
 /** upsertDistiller + 이 레인을 돌릴 잡(job_plan) — 저장한 사람에게 응답으로 말하는 자리만 쓴다(#5235). 켜진 채 저장했을 때만 있다. */
 export async function saveDistiller(input: DistillerUpsertInput, actor?: string, source?: string, options?: { createOnly: boolean }): Promise<{ row: Record<string, unknown>; job_plan: LaneJobPlan | null }> {
   // 가져오기 기본값은 두 연결이 함께 들어와도 사람이 먼저 저장한 설정을 절대 갱신하지 않는다.
-  if (options?.createOnly && input.id != null) throw new Error("기본 증류기는 key로만 만듭니다.");
+  if (options?.createOnly && input.id != null) throw new Error("기본 증류 업무는 key로만 만듭니다.");
   // 대상 행 — id 우선, 없으면 key(멱등 upsert: 같은 key 로 다시 저장하면 갱신).
   let targetId = input.id ?? null;
   const key = normText(input.key);
@@ -167,7 +167,7 @@ export async function saveDistiller(input: DistillerUpsertInput, actor?: string,
     const r = await itemsPool.query(`SELECT id FROM org_distiller WHERE key=$1`, [key]);
     targetId = r.rows[0]?.id ?? null;
   }
-  if (!targetId && !key) throw new Error("key 가 필요합니다(증류기 식별자).");
+  if (!targetId && !key) throw new Error("key 가 필요합니다(증류 업무 식별자).");
   if (key && !DKEY_RE.test(key)) throw new Error("key 는 소문자 슬러그(a-z0-9._-, 64자 이내)");
 
   //  목적지 검증(#1631) — 없는 축·비활성 축으로는 저장할 수 없다. 판정은 위 순수 함수가 한다.
@@ -210,7 +210,7 @@ export async function saveDistiller(input: DistillerUpsertInput, actor?: string,
       && (!before0 || !!normText(before0.target_category as string | null | undefined)),
   });
   if ("refuse" in settled) {
-    throw lively.error(400, `레인 '${laneKey}' 은(는) key 가 곧 목적지라 카테고리 '${settled.refuse}' 로 정해져 있어 목적지를 비울 수 없습니다 — 다른 카테고리로 옮기려면 그 카테고리를 목적지로 넣고, AI 가 내용으로 고르게 하려면 'liv-' 로 시작하지 않는 key 로 새 증류기를 만드세요.`);
+    throw lively.error(400, `업무 '${laneKey}' 은(는) key 가 곧 목적지라 카테고리 '${settled.refuse}' 로 정해져 있어 목적지를 비울 수 없습니다 — 다른 카테고리로 옮기려면 그 카테고리를 목적지로 넣고, AI 가 내용으로 고르게 하려면 'liv-' 로 시작하지 않는 key 로 새 증류 업무를 만드세요.`);
   }
 
   const mode = pick("mode", input.mode ?? "headless") as string;
@@ -312,7 +312,7 @@ export async function saveDistiller(input: DistillerUpsertInput, actor?: string,
      vals.prompt_sections ? JSON.stringify(vals.prompt_sections) : null, vals.harness, vals.match_visibility]);
   if (options?.createOnly && !r.rows.length) {
     const existing = (await itemsPool.query(`SELECT ${D_SEL} FROM org_distiller WHERE key=$1`, [key])).rows[0];
-    if (!existing) throw new Error("기본 증류기 생성 결과를 확인하지 못했습니다.");
+    if (!existing) throw new Error("기본 증류 업무 생성 결과를 확인하지 못했습니다.");
     return { row: existing, job_plan: null };
   }
   await audit("org_distiller", String(r.rows[0].id), "insert", null, r.rows[0], actor, source);

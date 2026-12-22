@@ -163,7 +163,7 @@ export async function planDistillRun(action: string, params: Record<string, unkn
       ? await (await import("../distill/distiller.js")).countStrandedSources(claiming)
       : await countUndistilledSources();
     unassigned = { sources: fallback.ids.length, total };
-    notice = `맡은 증류기가 없는 자료 ${unassigned.sources}건(앞으로 나갈 전체 ${unassigned.total}건)이 기본 기준으로 나갑니다 — 증류기 몫만 돌리려면 lanes_only=true 로 실행하세요.`;
+    notice = `맡은 증류 업무가 없는 자료 ${unassigned.sources}건(앞으로 나갈 전체 ${unassigned.total}건)이 기본 기준으로 나갑니다 — 증류 업무 몫만 돌리려면 lanes_only=true 로 실행하세요.`;
   }
   return { lanes, unassigned, notice, skipped: pick.skipped ?? null, error: pick.error ?? null, lane_errors: pick.laneErrors ?? [] };
 }
@@ -234,13 +234,13 @@ async function pickDistillerBatch(params: Record<string, unknown>, opt: { one: b
   const ref = typeof params.distiller === "string" ? params.distiller.trim() : "";
   if (ref) {
     const rule = await getDistiller(ref);
-    if (!rule) return { batches: [], considered: all.length, error: `증류기 '${ref}' 없음 — [AI 맥락 ▸ 자료 증류기]에서 확인하세요.` };
+    if (!rule) return { batches: [], considered: all.length, error: `증류 업무 '${ref}' 없음 — [AI 맥락 ▸ 증류 업무]에서 확인하세요.` };
     const d = laneForRun(rule);
-    if (isHeld(d)) return { batches: [], considered: 1, skipped: `증류기 '${ref}': ${HELD_BY_AGENT}` };
+    if (isHeld(d)) return { batches: [], considered: 1, skipped: `업무 '${ref}': ${HELD_BY_AGENT}` };
     //  자격 실패로 자동 정지된 레인은 오류가 아니라 대기다 — error 로 돌려주면 크론 브레이커가 연속 실패로 세어
     //   전용 잡까지 꺼 버리고, 사람이 레인만 다시 켜면 잡은 꺼진 채 남는다.
-    if (isAutoDisabledLane(d)) return { batches: [], considered: 1, skipped: `레인 '${ref}' 이 실행 계정의 자격 실패로 자동 정지됨 — 계정을 다시 연결한 뒤 관리탭에서 레인을 켜세요` };
-    if (!d.enabled) return { batches: [], considered: all.length, error: `증류기 '${ref}' 가 꺼져 있습니다.` };
+    if (isAutoDisabledLane(d)) return { batches: [], considered: 1, skipped: `업무 '${ref}' 이 실행 계정의 자격 실패로 자동 정지됨 — 계정을 다시 연결한 뒤 관리탭에서 업무를 켜세요` };
+    if (!d.enabled) return { batches: [], considered: all.length, error: `증류 업무 '${ref}' 가 꺼져 있습니다.` };
     //  #4824 — 한 배치 = 볼 수 있는 사람이 같은 자료(oneAudienceGroup 머리말). 나머지는 다음 배치로.
     const inbox = oneAudienceGroup(await listDistillerInbox(d, all));
     // 이 스레드에 이미 있는 지식(#1289) — 답글만 혼자 온 배치가 부모 지식을 못 찾아 파편을 만드는 걸 막는다.
@@ -264,7 +264,7 @@ async function pickDistillerBatch(params: Record<string, unknown>, opt: { one: b
   //  담당 에이전트가 멈춰 있으면 맡은 레인이 없는 자료도 기다린다(#6744). 레인은 그때 자동 정지로 꺼져 있다(agent/in-charge.ts).
   const resting = await pausedAgent();
   if (!claiming.length) {
-    if (lanesOnly) return { batches: [], considered: 0, skipped: "켜진 증류기가 없어 낼 자료가 없습니다 — 증류기 몫만 돌리는 실행이라 기본 기준으로도 내지 않았습니다" };
+    if (lanesOnly) return { batches: [], considered: 0, skipped: "켜진 증류 업무가 없어 낼 자료가 없습니다 — 증류 업무 몫만 돌리는 실행이라 기본 기준으로도 내지 않았습니다" };
     if (resting) return { batches: [], considered: 0, skipped: restingNote(resting) };
     // 폴백 — 증류기 미등록/전부 꺼짐: 구 전역 인박스 + 기본 프롬프트(종전 동작 그대로).
     let inbox: Record<string, unknown>[];
@@ -301,12 +301,12 @@ async function pickDistillerBatch(params: Record<string, unknown>, opt: { one: b
   }, {
     one: opt.one,   // 세션 주입판 — 매 틱 하나만.
     onError: opt.record ? async (d, error) => {
-      lively.log.warn(`distill: 레인 '${d.key}' 배치 준비 실패 — 이 레인만 건너뛴다: ${error}`);
+      lively.log.warn(`distill: 업무 '${d.key}' 배치 준비 실패 — 이 업무만 건너뛴다: ${error}`);
       await recordDistillerRunSafe(d.id, "error", { error });
     } : undefined,
   });
   if (allFailed) {
-    return { batches: [], considered: enabled.length, error: "배치를 준비한 증류기 전부 실패 — " + laneErrors.map((x) => `${x.distiller}: ${x.error}`).join(" · "), laneErrors };
+    return { batches: [], considered: enabled.length, error: "배치를 준비한 증류 업무 전부 실패 — " + laneErrors.map((x) => `${x.distiller}: ${x.error}`).join(" · "), laneErrors };
   }
 
   //  ── 아무도 안 집는 자료를 폴백이 받는다(#1631, 원준님 2026-08-31) ──
@@ -339,7 +339,7 @@ async function pickDistillerBatch(params: Record<string, unknown>, opt: { one: b
   }
   //  (#5235) 여기서 idleSummary 로 넘기면 «stranded: 0» 이라고 말하게 된다 — 뺀 것이지 없는 것이 아니다.
   const failed = laneErrors.length ? { laneErrors } : {};
-  if (lanesOnly && !batches.length) return { batches, considered: enabled.length, skipped: laneErrors.length ? `레인 ${laneErrors.length}개 배치 준비 실패 — 나머지 레인 몫에 새로 낼 자료가 없습니다(맡은 증류기가 없는 자료는 이번 실행에서 뺐습니다)` : "켜진 증류기 몫에 새로 낼 자료가 없습니다 — 맡은 증류기가 없는 자료는 이번 실행에서 뺐습니다", ...failed };
+  if (lanesOnly && !batches.length) return { batches, considered: enabled.length, skipped: laneErrors.length ? `업무 ${laneErrors.length}개 배치 준비 실패 — 나머지 업무 몫에 새로 낼 자료가 없습니다(맡은 증류 업무가 없는 자료는 이번 실행에서 뺐습니다)` : "켜진 증류 업무 몫에 새로 낼 자료가 없습니다 — 맡은 증류 업무가 없는 자료는 이번 실행에서 뺐습니다", ...failed };
   if (resting && !batches.length && !laneErrors.length) return { batches, considered: enabled.length, claiming, skipped: restingNote(resting) };
   return { batches, considered: enabled.length, claiming, ...failed };
 }
@@ -363,8 +363,8 @@ async function idleSummary(considered: number, extra: Record<string, unknown>): 
   const failed = Array.isArray(extra.lane_errors) ? extra.lane_errors.length : 0;
   return { status: "ok", summary: {
     skipped: failed
-      ? `레인 ${failed}개 배치 준비 실패 — 나머지 레인은 새로 낼 배치 없음`
-      : "켜진 증류기가 이미 판정함(처리 중) — 새로 낼 배치 없음",
+      ? `업무 ${failed}개 배치 준비 실패 — 나머지 업무는 새로 낼 배치 없음`
+      : "켜진 증류 업무가 이미 판정함(처리 중) — 새로 낼 배치 없음",
     undistilled, stranded: 0, distillers: considered, ...extra } };
 }
 

@@ -30,14 +30,14 @@ export const DEFAULT_CONTEXT_JOBS: readonly DefaultContextJob[] = [
     label: "자료 증류 (수집된 원본→지식, 헤드리스)",
     action: "distill_sources_headless",
     interval_sec: 1800,
-    note: "켜진 증류기별로 미증류 자료 배치를 헤드리스 AI 세션에 접수. 증류기가 없으면 전 자료 공통 기본 증류. 새 워크스페이스는 켠 채로 시작(#4052).",
+    note: "켜진 증류 업무별로 미증류 자료 배치를 헤드리스 AI 세션에 접수. 증류 업무가 없으면 전 자료 공통 기본 증류. 새 워크스페이스는 켠 채로 시작(#4052).",
   },
   {
     id: "classify-knowledge-headless",
     label: "카테고리 붙이기 (미분류 지식→카테고리, 헤드리스)",
     action: "classify_knowledge_headless",
     interval_sec: 3600,
-    note: "켜진 카테고리 붙이기 증류기별로 미분류 지식 배치를 헤드리스 AI 세션에 접수. 켜진 것이 없으면 전 지식 공통 기본 기준. 새 워크스페이스는 켠 채로 시작(#4052).",
+    note: "켜진 카테고리 붙이기 업무별로 미분류 지식 배치를 헤드리스 AI 세션에 접수. 켜진 것이 없으면 전 지식 공통 기본 기준. 새 워크스페이스는 켠 채로 시작(#4052).",
   },
 ];
 

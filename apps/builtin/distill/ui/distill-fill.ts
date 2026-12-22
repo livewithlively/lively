@@ -16,6 +16,7 @@
 //   같은 경로의 GET 으로 떨어진다.
 import { confirmDialog, CTX_TAB, el, fmtNum, overlay, toast, uiText } from '@lively/ui';
 import { api, personSelect, stageJobCard } from '@lively/shell';
+import { isWaiting, saveDuty } from './agent-card.js';
 import { runConfig } from './run-config.js';    // #4008 제공자·모델·추론강도 공용 선택기
 
 /** 이 증류기 종류의 이름 — 화면 문구가 전부 이 한 곳을 쓴다. */
@@ -47,11 +48,11 @@ export async function renderFillJob(host: HTMLElement, res: any, reload: () => v
     el('summary', {},
       el('span', { class: 'cxc-sub' }, el('span', { text: FILL_LANE + ' 자동 실행' })),
       el('span', { class: 'cxc-fold-d', text: '카테고리가 없는 지식 ' + fmtNum(cov.total_unclassified) + '건 · '
-        + (list.some(working) ? '켜진 증류기 ' + list.filter(working).length + '개가 맡습니다' : '기본 기준 하나로 카테고리를 붙입니다') })));
+        + (res?.agent?.stage === 'paused' ? '담당 에이전트가 멈춰 있어 기다립니다' : list.some(working) ? '켜진 업무 ' + list.filter(working).length + '개가 맡습니다' : '기본 기준 하나로 카테고리를 붙입니다') })));
   const body = el('div', { class: 'dfl' });
   if (cov.uncovered > 0 && list.some(working)) {
     body.append(el('p', { class: 'admin-hint ctx-warn-line' },
-      ...uiText(`켜진 증류기 어디에도 안 걸리는 지식이 ${fmtNum(cov.uncovered)}건 있습니다. 이대로 두면 카테고리가 영영 안 붙어 검색에 안 잡힙니다 — 우선순위를 낮춘 넓은 증류기를 하나 두세요.`)));
+      ...uiText(`켜진 업무 어디에도 안 걸리는 지식이 ${fmtNum(cov.uncovered)}건 있습니다. 이대로 두면 카테고리가 영영 안 붙어 검색에 안 잡힙니다 — 우선순위를 낮춘 넓은 업무를 하나 두세요.`)));
   }
   fold.append(body);
   host.replaceChildren(fold);
@@ -66,9 +67,9 @@ export async function renderFillJob(host: HTMLElement, res: any, reload: () => v
     create: {
       id: 'classify-knowledge-headless', label: '카테고리 붙이기 (미분류 지식→카테고리, 헤드리스)',
       action: 'classify_knowledge_headless', params: {}, interval_sec: 3600,
-      note: '켜진 카테고리 붙이기 증류기별로 미분류 지식 배치를 헤드리스 AI 세션에 접수. 켜진 것이 없으면 전 지식 공통 기본 기준.',
+      note: '켜진 카테고리 붙이기 업무별로 미분류 지식 배치를 헤드리스 AI 세션에 접수. 켜진 것이 없으면 전 지식 공통 기본 기준.',
     },
-    missingLine: FILL_LANE + ' 자동 실행이 없습니다 — 증류기를 만들어도 미분류 지식에 카테고리가 붙지 않습니다.',
+    missingLine: FILL_LANE + ' 자동 실행이 없습니다 — 업무를 만들어도 미분류 지식에 카테고리가 붙지 않습니다.',
     // 신규 워크스페이스에 **꺼진 채 시드되는** 구 세션주입판(classify-unmapped-knowledge)이 이 자리에 앉는다.
     //  그건 params.session 이 필수라, 상시 세션을 먼저 등록하지 않고 켜면 매 틱 "타깃 상시 세션 미설정" error 를 낸다.
     unrunnable: (j) => (j.action === 'classify_knowledge' && !(j.params && j.params.session))
@@ -99,7 +100,7 @@ function editor(c: any | null, reload: () => void) {
   const labelIn = el('input', { type: 'text', style: S, value: c?.label ?? '', placeholder: '노션 문서 카테고리 붙이기' }) as HTMLInputElement;
   const prioIn = el('input', { type: 'number', style: S, value: String(c?.priority ?? 0) }) as HTMLInputElement;
   const enabledChk = el('input', { type: 'checkbox' }) as HTMLInputElement;
-  enabledChk.checked = c ? !!c.enabled : true;
+  enabledChk.checked = c ? !!c.enabled || isWaiting(c) : true;
 
   const systemsIn = el('input', { type: 'text', style: S, value: (c?.match_systems || []).join(', '), placeholder: '비우면 전체 (notion, domain-wiki …)' }) as HTMLInputElement;
   const critIn = el('textarea', { style: S + ';min-height:100px;resize:vertical',
@@ -116,13 +117,13 @@ function editor(c: any | null, reload: () => void) {
   const run = runConfig({ harness: c?.harness ?? null, model: c?.model ?? null, effort: c?.effort ?? null }, S);
   const resetChk = el('input', { type: 'checkbox' }) as HTMLInputElement;
 
-  const saveBtn = el('button', { class: 'btn btn-primary', text: isNew ? '증류기 만들기' : '저장' }) as HTMLButtonElement;
+  const saveBtn = el('button', { class: 'btn btn-primary', text: isNew ? '업무 만들기' : '저장' }) as HTMLButtonElement;
   saveBtn.addEventListener('click', async () => {
     const key = keyIn.value.trim();
     if (!key) { toast('식별자를 입력하세요', true); return; }
     saveBtn.disabled = true;
     try {
-      await api('/api/ui/org/classifiers', { method: 'POST', body: JSON.stringify({
+      await saveDuty('/api/ui/org/classifiers', c, {
         ...(c ? { id: c.id } : {}), key,
         label: labelIn.value.trim() || null, enabled: enabledChk.checked,
         priority: Number(prioIn.value) || 0,
@@ -134,8 +135,8 @@ function editor(c: any | null, reload: () => void) {
         requester: reqPick.value() || null,
         ...run.value(),
         reset_seen: resetChk.checked,
-      }) });
-      toast(isNew ? '증류기를 만들었습니다' : '저장했습니다');
+      });
+      toast(isNew ? '업무를 만들었습니다' : '저장했습니다');
       reload();
     } catch (e) { toast('실패 — ' + (e as Error).message, true); saveBtn.disabled = false; }
   });
@@ -143,11 +144,11 @@ function editor(c: any | null, reload: () => void) {
   const prevBtn = isNew ? null : el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: '맡은 지식 보기' });
   if (prevBtn) prevBtn.addEventListener('click', () => { void openPreview(c); });
   //  삭제 — 목록 카드에는 [스위치][설정]만 두고, 지우는 단추는 설정 안에 둔다(자료 증류기와 같은 자리).
-  const delBtn = isNew ? null : el('button', { class: 'btn-text btn-text-danger', type: 'button', text: '이 증류기 삭제' });
+  const delBtn = isNew ? null : el('button', { class: 'btn-text btn-text-danger', type: 'button', text: '이 업무 삭제' });
   if (delBtn) delBtn.addEventListener('click', async () => {
     const ok = await confirmDialog({
-      title: `증류기 ‘${c.label || c.key}’ 를 삭제할까요?`,
-      lines: ['이미 붙은 카테고리와 제안은 그대로 남습니다. 이 증류기가 맡던 지식은 다른 증류기로 넘어가고, 켜진 것이 하나도 안 남으면 기본 기준 하나가 봅니다.'],
+      title: `업무 ‘${c.label || c.key}’ 를 삭제할까요?`,
+      lines: ['이미 붙은 카테고리와 제안은 그대로 남습니다. 이 업무가 맡던 지식은 다른 업무로 넘어가고, 켜진 것이 하나도 안 남으면 기본 기준 하나가 봅니다.'],
       confirmText: '삭제', danger: true,
     });
     if (!ok) return;
@@ -158,23 +159,23 @@ function editor(c: any | null, reload: () => void) {
 
   //  ⚠ 빈 자리(null)를 그대로 붙이면 화면에 «null» 글자가 찍힌다(Element.append 는 null 을 글자로 바꾼다) — 거른 뒤 붙인다.
   const parts: (Node | null | undefined)[] = [
-    el('div', { class: 'ctx-row-head' }, el('span', { class: 'ctx-row-title', text: isNew ? '새 증류기 — ' + FILL_LANE : `설정 — ${c.label || c.key}` })),
-    retired(c) ? el('p', { class: 'admin-hint ctx-warn-line', text: '이 증류기는 없어진 «확신 낮은 분류 재검토» 모드라 지금 아무 지식도 맡지 않습니다. 저장하면 미분류 지식을 맡도록 바뀝니다. 이미 붙은 카테고리가 틀린 것은 「' + CTX_TAB.checks + '」 탭의 점검이 찾거나 사람이 옮깁니다.' }) : null,
+    el('div', { class: 'ctx-row-head' }, el('span', { class: 'ctx-row-title', text: isNew ? '새 업무 — ' + FILL_LANE : `설정 — ${c.label || c.key}` })),
+    retired(c) ? el('p', { class: 'admin-hint ctx-warn-line', text: '이 업무는 없어진 «확신 낮은 분류 재검토» 모드라 지금 아무 지식도 맡지 않습니다. 저장하면 미분류 지식을 맡도록 바뀝니다. 이미 붙은 카테고리가 틀린 것은 「' + CTX_TAB.checks + '」 탭의 점검이 찾거나 사람이 옮깁니다.' }) : null,
     F('식별자', isNew ? '영문·숫자 슬러그. 만든 뒤에는 바꾸지 않습니다.' : '만든 뒤에는 바꾸지 않습니다.', keyIn),
     F('이름', '목록에 보일 이름입니다.', labelIn),
-    F('우선순위', '높을수록 지식을 먼저 가져갑니다. 낮은 값 + 넓은 범위 = 나머지를 받는 기본 증류기.', prioIn),
+    F('우선순위', '높을수록 지식을 먼저 가져갑니다. 낮은 값 + 넓은 범위 = 나머지를 받는 기본 업무.', prioIn),
     F('대상 출처 제한', '이 출처에서 들어온 지식만 봅니다(예: notion). 비우면 전체.', systemsIn),
     F('고르는 기준', '이 팀에서 무엇을 어느 카테고리에 넣을지 그대로 쓰세요. 이 문장이 AI 의 판단 기준이 됩니다.', critIn),
     F('후보 카테고리 제한', '이 카테고리들 중에서만 고르게 합니다. 팀이 자기 카테고리 안에서만 정하게 할 때.', candIn),
     F('확정 기준 확신도', '이 값 이상이면 바로 확정, 미만이면 사람 확인(확인할 것 ▸ 카테고리 제안)으로 보냅니다. 높일수록 사람 손이 늘고 정확해집니다.', thIn),
     F('한 번에 처리할 지식 수', '', batchIn),
     F('실행 계정', '이 사람의 AI 계정으로 돌고, 비용도 그 계정에 붙습니다.', reqPick.el),
-    F('AI 제공자', '이 증류기를 어느 AI 로 돌릴지. 「자동」이면 실행 계정이 로그인한 AI 중에서 고릅니다(클로드 우선).', run.harnessSel),
+    F('AI 제공자', '이 업무를 어느 AI 로 돌릴지. 「자동」이면 실행 계정이 로그인한 AI 중에서 고릅니다(클로드 우선).', run.harnessSel),
     F('모델', '기준이 까다로우면 더 좋은 모델을 권합니다. 정확해지는 만큼 비쌉니다.', run.modelSel),
     F('추론 강도', '높일수록 정확하고 비쌉니다.', run.effortSel),
     run.hint,
     el('label', { class: 'admin-check' }, resetChk, ' 이미 본 지식을 다시 보기 — 기준을 바꿨을 때 켜세요'),
-    el('label', { class: 'admin-check' }, enabledChk, ' 이 증류기 사용'),
+    el('label', { class: 'admin-check' }, enabledChk, isWaiting(c) ? ' 이 업무 사용 (담당 에이전트가 멈춰 있어 기다리는 중입니다)' : ' 이 업무 사용'),
     el('div', { class: 'ctx-actions' }, saveBtn, cancelBtn, prevBtn, delBtn)];
   card.append(...parts.filter((n): n is Node => !!n));
   return card;
@@ -189,8 +190,8 @@ async function openPreview(c: any) {
     const sample: any[] = r.sample || [];
     if (!sample.length) {
       box.replaceChildren(el('p', { class: 'admin-hint', text: retired(c)
-        ? '이 증류기는 없어진 재검토 모드라 아무 지식도 맡지 않습니다 — 설정을 열어 저장하면 미분류 지식을 맡습니다.'
-        : '지금 맡은 지식이 0건입니다 — 범위가 좁거나, 우선순위가 높은 증류기가 먼저 가져갔거나, 이미 본 것들입니다(설정에서 “다시 보기”를 켜면 되돌릴 수 있습니다).' }));
+        ? '이 업무는 없어진 재검토 모드라 아무 지식도 맡지 않습니다 — 설정을 열어 저장하면 미분류 지식을 맡습니다.'
+        : '지금 맡은 지식이 0건입니다 — 범위가 좁거나, 우선순위가 높은 업무가 먼저 가져갔거나, 이미 본 것들입니다(설정에서 “다시 보기”를 켜면 되돌릴 수 있습니다).' }));
       return;
     }
     const list = el('div', { class: 'ctx-preview-list' });

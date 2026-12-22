@@ -116,7 +116,7 @@ export async function ensureGithubIssuesDistiller(opts: EnsureGithubDistillerOpt
       id: GITHUB_DISTILL_JOB_ID, label: "이슈 대화 증류(GitHub·GitLab·Linear)", action: "distill_sources_headless",
       params: JSON.stringify({ distiller: GITHUB_DISTILLER_KEY }),
       interval_sec: GITHUB_DISTILL_INTERVAL_SEC, cron_expr: null, enabled: true,
-      note: "이슈 대화(github_issue·gitlab_issue·linear_issue)를 지식으로 — 증류기 'issue-threads' 전용(#2247).",
+      note: "이슈 대화(github_issue·gitlab_issue·linear_issue)를 지식으로 — 증류 업무 'issue-threads' 전용(#2247).",
       run_once: null, actor: opts.actor ?? null,
     });
     job = { id: String(j.id), enabled: !!j.enabled };

@@ -113,6 +113,13 @@ await policyWorld("distill_agent", async ({ W1, W2, access, ask, callIt, chk, de
     assert.match(r.summary.skipped, /«지식 정리» 가 멈춰 있어/);
     assert.deepEqual((await sent("cat")).out, {});
   });
+  await step("화면은 멈춘 에이전트를 기다리는 업무만 기다린다고 말한다 — 사람이 끈 업무와 로그인이 끊긴 업무는 아니다", async () => {
+    const said = async () => { const l = await call("org_distill_duty_list"); return [l.agent.stage, l.agent.member, [...l.distillers, ...l.knowledge_lanes].filter((d) => d.waiting).map((d) => d.key).sort()]; };
+    assert.deepEqual(await said(), ["paused", "agent-" + KEY, ["a", "cat"]]);
+    const duties = async () => Object.fromEntries((await call("agent_overview", { agent: KEY })).duties.map((d) => [d.key.split(":")[1] ?? d.key, [d.on, d.href]]));
+    const d = await duties();
+    assert.deepEqual([d.a, d.cat, d.off], [[true, "#/context/distill/a"], [true, "#/context/distill"], [false, "#/context/distill/off"]]);
+  });
   await step("멈춘 동안 업무를 켜 저장해도 돌지 않고 기다린다. 정비가 돌아도 그대로다", async () => {
     await call("org_distill_duty_upsert", { key: "fresh", enabled: true });
     await upkeep();
@@ -126,6 +133,9 @@ await policyWorld("distill_agent", async ({ W1, W2, access, ask, callIt, chk, de
     await call("org_distill_duty_upsert", { key: "fresh", enabled: false });
     await call("org_distill_duty_category_upsert", { key: "fresh-cat", enabled: true });
     assert.equal((await lanes())["fresh-cat"].held, true);
+    const { computePipelineOverview } = await import(`${D}/org/store/pipeline.js`);
+    const { distill } = (await inW(W1, () => computePipelineOverview())).stages;
+    assert.deepEqual([distill.held, distill.knowledge.held], [true, true], "현황이 «꺼짐» 이 아니라 «기다린다» 고 말할 수 있게 알린다");
     await call("org_distill_duty_category_upsert", { key: "fresh-cat", enabled: false });
     await define(W1, { key: KEY, stage: "working" });
     const l = await lanes();
@@ -191,8 +201,11 @@ await policyWorld("distill_agent", async ({ W1, W2, access, ask, callIt, chk, de
     assert.deepEqual([(await charge()).agent_key, l.a.agent, l.waits.agent], ["raon", "raon", "raon"]);
     await hand(KEY); await sql(W1, `DELETE FROM org_distiller WHERE key = 'waits'`); await define(W1, { key: "raon", stage: "paused" });
   });
-  await step("담당은 관리자만 바꾼다", async () => {
+  await step("관리자가 아니면 담당을 바꾸지 못하고, 업무 목록을 볼 수 없는 사람에게는 맡은 업무가 보이지 않는다", async () => {
+    const as = (grants, scopes = ["items", "memory"]) => (name, input) => inW(W1, () => registry.get(name).handler(input, { userId: "u1", scopes, grants }, { userId: "u1", actor: "u1", source: "user" }));
     assert.equal(registry.get("org_distill_agent_set").scope, "admin");
+    const seen = async (grants) => (await as(grants)("agent_overview", { agent: KEY })).duties.length;
+    assert.deepEqual([await seen({ content: "read" }), await seen({ content: "read", pipeline: "read" }) > 0], [0, true]);
   });
   await step("멈췄거나 물러났거나 없는 에이전트, 에이전트 기능을 끈 곳에서는 받지 않고 아무것도 바꾸지 않는다", async () => {
     const was = [await charge(), await lanes()];
@@ -204,6 +217,23 @@ await policyWorld("distill_agent", async ({ W1, W2, access, ask, callIt, chk, de
     assert.equal((await call("org_distill_duty_list")).agent, null);
     await inW(W1, () => setAgentRecordEnabled(true, "pgt", "pgt"));
     assert.deepEqual([await charge(), await lanes()], was);
+  });
+
+  await step("우리가 심은 정기 작업의 설명은 새 말로 바꾸고, 사람이 고친 설명은 그대로 둔다", async () => {
+    const { OLD_JOB_NOTES, migrateJobNotes } = await import(`${D}/builtin-apps/distill/server/distill/preset-text-migrate.js`);
+    const { itemsPool } = await import(`${D}/db/client.js`);
+    const mine = OLD_JOB_NOTES[0] + " 월요일에 볼 것";
+    await sql(W1, `UPDATE org_cron SET note = $1, label = '자료 증류 — 켜진 레인 전부' WHERE id = 'all'`, [OLD_JOB_NOTES[0]]); await sql(W1, `UPDATE org_cron SET note = $1 WHERE id = 'cat'`, [mine]);
+    assert.deepEqual([await inW(W1, () => migrateJobNotes(itemsPool)), await inW(W1, () => migrateJobNotes(itemsPool))], [2, 0]);
+    for (const was of OLD_JOB_NOTES) {
+      await sql(W1, `UPDATE org_cron SET note = $1 WHERE id = 'cat'`, [was]);
+      await inW(W1, () => migrateJobNotes(itemsPool));
+      assert.doesNotMatch((await sql(W1, `SELECT note FROM org_cron WHERE id = 'cat'`))[0].note, /증류기/, was);
+    }
+    await sql(W1, `UPDATE org_cron SET note = $1 WHERE id = 'cat'`, [mine]);
+    const rows = await sql(W1, `SELECT id, label, note FROM org_cron`), notes = Object.fromEntries(rows.map((r) => [r.id, r.note]));
+    assert.equal(rows.find((r) => r.id === "all").label, "자료 증류 — 켜진 업무 전부");
+    assert.deepEqual([/증류기/.test(notes.all), notes.all.startsWith("증류 업무를 켤 때 자동 등록"), notes.cat], [false, true, mine]);
   });
 
   // ── 옛 도구 이름 — 관리자의 진짜 토큰으로 /mcp 를 부른다 ──

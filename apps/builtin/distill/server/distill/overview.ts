@@ -1,4 +1,5 @@
 // 파이프라인 현황 가운데 증류가 세는 몫 — 증류기 · 카테고리 붙이기 · 관리기의 수. 전체 현황은 org/store/pipeline.ts 가 이 값을 받아 만든다.
+import { pausedAgent } from "../agent/in-charge.js";
 import { itemsPool, q } from "../core.js";
 import { classifierCoverage, listClassifiers } from "../store/classifiers.js";
 import { managerOverview } from "../store/managers.js";
@@ -23,6 +24,7 @@ export async function distillNumbers() {
   }));
 
   return {
+    ...(await pausedAgent() ? { held: true as const } : {}),
     lanes: {
       //  configured 는 «쓸 수 있는 것» 만 센다 — 기준이 자리표뿐인 뼈대는 켜도 증류를 못 한다.
       //  draft 를 따로 내보내 화면이 «미완성 N» 을 말할 수 있게 한다(#1631).

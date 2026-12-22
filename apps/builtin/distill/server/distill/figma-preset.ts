@@ -134,7 +134,7 @@ export async function ensureFigmaCommentsDistiller(opts: EnsureFigmaDistillerOpt
       id: FIGMA_DISTILL_JOB_ID, label: "피그마 코멘트 증류", action: "distill_sources_headless",
       params: JSON.stringify({ distiller: FIGMA_DISTILLER_KEY }),
       interval_sec: FIGMA_DISTILL_INTERVAL_SEC, cron_expr: null, enabled: true,
-      note: "피그마 코멘트(자료 kind=figma_comment)를 지식으로 — 증류기 'figma-comments' 전용(#1881 F8).",
+      note: "피그마 코멘트(자료 kind=figma_comment)를 지식으로 — 증류 업무 'figma-comments' 전용(#1881 F8).",
       run_once: null, actor: opts.actor ?? null,
     });
     job = { id: String(j.id), enabled: !!j.enabled };

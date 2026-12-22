@@ -54,6 +54,8 @@ export interface AppFunctions {
   loginSavedFor: { input: { member: string; url: string }; output: boolean | null };
 }
 export interface DistillNumbers {
+  /** 증류를 맡은 에이전트가 멈춰 있어 자료가 기다린다. */
+  held?: true;
   lanes: { configured: number; draft: number; total: number; enabled: number };
   fill: { configured: number; enabled: number; backlog: number; uncovered: number };
   manage: {

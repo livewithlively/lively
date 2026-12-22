@@ -833,7 +833,7 @@
   "rest": [
    "POST /api/ui/org/runtime-config"
   ],
-  "input_hash": "8d007fb0cba826c8"
+  "input_hash": "b5676db5d5bcb48d"
  },
  {
   "name": "org_context_job_runner_fill",
@@ -1194,7 +1194,7 @@
   "rest": [
    "POST /api/ui/org/pipeline/run-now"
   ],
-  "input_hash": "d9df0adf5218ea95"
+  "input_hash": "29a042632a68d165"
  },
  {
   "name": "org_collector_discover",
@@ -3853,7 +3853,7 @@
   "rest": [
    "POST /api/ui/cron/:id/run"
   ],
-  "input_hash": "7e3dfb45ed67a0f0"
+  "input_hash": "a726304aa9c5e20c"
  },
  {
   "name": "cron_run_plan",

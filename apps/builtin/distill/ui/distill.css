@@ -294,3 +294,17 @@
 .dst-mode-o > span > b { color: var(--ink); }
 .dst-mode-o input { margin-top: 3px; }
 @media (max-width: 820px) { .dst-mode { grid-template-columns: 1fr; } }
+
+/* 담당 에이전트(#6744) — 업무 목록 위의 카드 한 장, 담당을 바꾸는 창의 고르기 줄. */
+.dsl-ag { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 2px 0 14px; padding: 12px 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--bg); }
+.dsl-ag.is-paused { background: var(--warn-bg); border-color: var(--warn-line); }
+.pava.dsl-ag-face { width: 36px; height: 36px; font-size: 14px; }
+.dsl-ag-main { flex: 1 1 260px; min-width: 0; }
+.dsl-ag-t { display: flex; align-items: center; gap: 8px; margin: 0; }
+.dsl-ag-d { margin: 3px 0 0; font-size: 12.5px; line-height: 1.5; color: var(--ink-sub); word-break: keep-all; }
+.dsl-ag-list { flex: 1; min-width: 0; display: grid; gap: 6px; max-height: 320px; overflow-y: auto; text-align: left; }
+.dsl-ag-opt { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 12px; cursor: pointer; }
+.dsl-ag-opt:has(input:checked) { border-color: var(--mint-deep); background: var(--bg-tint); }
+.dsl-ag-opt.is-off { cursor: default; color: var(--muted); }
+.dsl-ag-opt-t { display: grid; gap: 1px; min-width: 0; }
+.dsl-ag-opt-t small { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

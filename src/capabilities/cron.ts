@@ -255,13 +255,13 @@ const cronRunNow: Capability = {
   name: "cron_run_now",
   title: "스케줄 잡 즉시 실행",
   description: "스케줄 잡을 주기와 무관하게 지금 1회 실행(온디맨드 'refresh now'). 결과 요약 반환. 이미 실행 중이면 skip. " +
-    "⚠ 증류 잡(distill_sources·distill_sources_headless)을 레인 지정 없이 돌리면 켜진 레인뿐 아니라 **맡은 레인이 없는 자료도 기본 기준으로 함께 나간다**. " +
-    "시범 실행이면 먼저 cron_run_plan 으로 무엇이 나가는지 보고, 레인 몫만 돌리려면 lanes_only=true 로 실행한다. " +
+    "⚠ 증류 잡(distill_sources·distill_sources_headless)을 업무 지정 없이 돌리면 켜진 업무뿐 아니라 **맡은 업무가 없는 자료도 기본 기준으로 함께 나간다**. " +
+    "시범 실행이면 먼저 cron_run_plan 으로 무엇이 나가는지 보고, 업무 몫만 돌리려면 lanes_only=true 로 실행한다. " +
     "증류 잡은 다른 증류 잡이 배치를 내는 중이면 최대 1분 기다리고, 그래도 차례가 안 오면 실행하지 않고 status=skipped 로 돌아온다.",
   scope: "memory",
   input: {
     id: z.string(),
-    lanes_only: z.boolean().optional().describe("증류 잡 전용 — 이번 1회는 켜진 레인 몫만 낸다. 맡은 레인이 없는 자료는 빠진다(잡 설정은 안 바뀌고, 켜 둔 자동 실행은 다음 주기에 그 자료를 낸다). 증류가 아닌 잡에 주면 400."),
+    lanes_only: z.boolean().optional().describe("증류 잡 전용 — 이번 1회는 켜진 업무 몫만 낸다. 맡은 업무가 없는 자료는 빠진다(잡 설정은 안 바뀌고, 켜 둔 자동 실행은 다음 주기에 그 자료를 낸다). 증류가 아닌 잡에 주면 400."),
   },
   expose: {
     mcp: true,
@@ -288,7 +288,7 @@ const cronRunPlan: Capability = {
   name: "cron_run_plan",
   title: "증류 잡 실행 계획",
   description: "증류 잡(distill_sources·distill_sources_headless)을 지금 돌리면 무엇이 나갈지만 돌려준다 — 접수하지 않고 AI 도 안 부르며 잡 기록도 안 바뀐다. " +
-    "plan.lanes = 레인별 이번 배치 · plan.unassigned = 맡은 레인이 없어 기본 기준으로 나갈 자료(sources 이번 · total 앞으로 나갈 전체, 없으면 null) · plan.notice · plan.skipped(안 도는 이유) · plan.lane_errors(배치 준비에 실패해 이번에 빠질 레인 — 나머지 레인은 그대로 나간다). " +
+    "plan.lanes = 업무별 이번 배치 · plan.unassigned = 맡은 업무가 없어 기본 기준으로 나갈 자료(sources 이번 · total 앞으로 나갈 전체, 없으면 null) · plan.notice · plan.skipped(안 도는 이유) · plan.lane_errors(배치 준비에 실패해 이번에 빠질 업무 — 나머지 업무는 그대로 나간다). " +
     "판정은 실행과 같은 코드다. 증류가 아닌 잡이면 400, 없는 잡이면 404.",
   scope: "memory",
   input: {

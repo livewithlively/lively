@@ -115,7 +115,7 @@ export async function ensureLocalFilesDistiller(opts: EnsureLocalDistillerOpts =
       id: LOCAL_DISTILL_JOB_ID, label: "내 컴퓨터 자료 증류", action: "distill_sources_headless",
       params: JSON.stringify({ distiller: LOCAL_DISTILLER_KEY }),
       interval_sec: LOCAL_DISTILL_INTERVAL_SEC, cron_expr: null, enabled: true,
-      note: "올린 파일(자료 kind=local_file)을 지식으로 — 증류기 'local-files' 전용. 온보딩 승인 때 등록됨(#1881 L3).",
+      note: "올린 파일(자료 kind=local_file)을 지식으로 — 증류 업무 'local-files' 전용. 온보딩 승인 때 등록됨(#1881 L3).",
       run_once: null, actor: opts.actor ?? null,
     });
     job = { id: String(j.id), enabled: !!j.enabled };
@@ -150,7 +150,7 @@ export function ensureLocalFilesDistillerOnce(actor?: string | null): Promise<vo
   if (!ensuredOnce) {
     ensuredOnce = ensureLocalFilesDistiller({ actor: actor ?? null, enable: false })
       .then(() => undefined)
-      .catch((e) => { ensuredOnce = null; console.warn(`[local-ingest] 증류기 프리셋 준비 실패: ${(e as Error)?.message ?? e}`); });
+      .catch((e) => { ensuredOnce = null; console.warn(`[local-ingest] 증류 업무 프리셋 준비 실패: ${(e as Error)?.message ?? e}`); });
   }
   return ensuredOnce;
 }
