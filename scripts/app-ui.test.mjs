@@ -13,8 +13,8 @@ const tmp = mkdtempSync(path.join(tmpdir(), "app-ui-"));
 after(() => rmSync(tmp, { recursive: true, force: true }));
 
 // ── 불러오기 — 앱 모듈과 화면 요소는 흉내, 규칙은 진짜 파일 ──
+const APP = "globalThis.T.from = import.meta.url; await globalThis.T.gate; if (globalThis.T.fail) throw new Error('끊김'); export const mount = (...a) => globalThis.T.mount(...a), titleOf = (r) => '창 ' + r;";
 const STUB = {
-  "./apps/learn/ui/main.js": "await globalThis.T.gate; if (globalThis.T.fail) throw new Error('끊김'); export const mount = (...a) => globalThis.T.mount(...a), titleOf = (r) => '창 ' + r;",
   "./app-kit.js": "",
   "./lib/widgets.js": "export const errorNote = (e, lead) => lead + ': ' + e.message;",
   "./v2/welcome-film.js": "export const FILMS = ['영상'], openWelcomeFilm = () => {};",
@@ -22,11 +22,13 @@ const STUB = {
 async function loader() {   // 부를 때마다 새 모듈(받아 둔 것이 없는 상태)
   const { outputFiles } = await build({ entryPoints: [path.join(root, "web/app-ui.ts")], bundle: true, format: "esm", write: false, splitting: false, supported: { "dynamic-import": true },
     plugins: [{ name: "stub", setup(b) {
-      b.onResolve({ filter: /./ }, (a) => a.path === "./apps/learn/ui/main.js" ? { path: "./learn.mjs", external: true } : a.path in STUB ? { path: a.path, namespace: "stub" } : undefined);
+      b.onResolve({ filter: /./ }, (a) => a.path in STUB ? { path: a.path, namespace: "stub" } : undefined);
       b.onLoad({ filter: /./, namespace: "stub" }, (a) => ({ contents: STUB[a.path] }));
     } }] });
   const dir = mkdtempSync(path.join(tmp, "l-"));
-  writeFileSync(path.join(dir, "learn.mjs"), STUB["./apps/learn/ui/main.js"]);
+  mkdirSync(path.join(dir, "apps/learn/ui"), { recursive: true });
+  writeFileSync(path.join(dir, "package.json"), '{"type":"module"}');
+  writeFileSync(path.join(dir, "apps/learn/ui/main.js"), APP);
   writeFileSync(path.join(dir, "app-ui.mjs"), outputFiles[0].text);
   return import(pathToFileURL(path.join(dir, "app-ui.mjs")).href + "?v=abc");
 }
@@ -41,7 +43,7 @@ beforeEach(() => {
   globalThis.document = { createElement: () => ({ remove() {} }), querySelector: () => ({ before: (l) => { styles.push(l.href); queueMicrotask(l.onload); } }) };
 });
 
-test("앱을 열면 그 앱의 스타일을 같은 ?v= 로 받고 지금 주소로 그린다", async () => {
+test("앱을 열면 그 앱의 화면과 스타일을 같은 ?v= 로 받고 지금 주소로 그린다", async () => {
   const ui = await loader(), el = rootEl();
   let route = "#/learn";
   const opening = ui.openAppScreen(el, "learn", { route: () => route, classic: false }, () => true);
@@ -49,6 +51,7 @@ test("앱을 열면 그 앱의 스타일을 같은 ?v= 로 받고 지금 주소�
   await opening;
   assert.deepEqual(T.mounts, ["#/learn/docs/wiki"]);
   assert.deepEqual([T.shell.films.list, typeof T.shell.films.open], [["영상"], "function"]);   // 사용 가이드가 다시 보는 문을 세우는 영상
+  assert.match(T.from, /\/apps\/learn\/ui\/main\.js\?v=abc$/);
   assert.match(styles.join(), /\/apps\/learn\/ui\/main\.css\?v=abc$/);
 });
 

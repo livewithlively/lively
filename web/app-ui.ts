@@ -26,15 +26,16 @@ export interface AppUi {
   titleOf(route: string): string;
 }
 
-const LOAD: Record<string, () => Promise<AppUi>> = {
-  learn: () => import('./apps/learn/ui/main.js'),
-};
+/** 화면이 있는 기본 앱. */
+const SCREENS = ['learn'];
+/** 지은 앱 파일의 주소. 이 파일과 같은 ?v= 를 단다. 경로를 import 안에 글자로 적지 않는다 — 셸 코드만 묶어 돌리는 시험에는 지은 앱이 없어 묶기가 멈춘다. */
+const builtFile = (id: string, name: string): string => new URL(`./apps/${id}/ui/${name}${new URL(import.meta.url).search}`, import.meta.url).href;
 
 /** 앱 스타일. 어두운 화면 덮어쓰기(90-dark.css)보다 앞에 놓는다. */
 function loadStyle(id: string): Promise<void> {
   const link = document.createElement('link');
   link.rel = 'stylesheet';
-  link.href = new URL(`./apps/${id}/ui/main.css${new URL(import.meta.url).search}`, import.meta.url).href;   // 이 파일과 같은 ?v=
+  link.href = builtFile(id, 'main.css');
   return new Promise((ok, fail) => {
     link.onload = () => ok();
     link.onerror = () => { link.remove(); fail(new Error('화면 파일을 받지 못했습니다')); };
@@ -50,7 +51,7 @@ const watchers: Array<() => void> = [];
 function load(id: string): Promise<AppUi> {
   let p = coming.get(id);
   if (!p) {
-    p = Promise.all([LOAD[id](), loadStyle(id)]).then(([ui]) => { ready.set(id, ui); if (asked.delete(id)) for (const f of watchers) f(); return ui; });
+    p = Promise.all([import(builtFile(id, 'main.js')) as Promise<AppUi>, loadStyle(id)]).then(([ui]) => { ready.set(id, ui); if (asked.delete(id)) for (const f of watchers) f(); return ui; });
     coming.set(id, p);
     p.catch(() => coming.delete(id));   // 다음에 열 때 다시 받는다
   }
@@ -69,7 +70,7 @@ export function onAppScreenReady(f: () => void): void { watchers.push(f); }
 
 /** 앱 화면을 한가할 때 하나씩 미리 받는다 — 처음 여는 사람이 파일을 기다리지 않게. 셸이 뜬 뒤에 부른다. */
 export async function warmAppScreens(): Promise<void> {
-  for (const id of Object.keys(LOAD)) {
+  for (const id of SCREENS) {
     await new Promise<void>((ok) => { if (typeof requestIdleCallback === 'function') requestIdleCallback(() => ok(), { timeout: 3000 }); else setTimeout(ok, 1000); });   // 사파리엔 앞의 것이 없다
     await load(id).catch(() => { /* 화면을 열 때 다시 받고, 거기서 말한다 */ });
   }

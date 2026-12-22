@@ -187,7 +187,7 @@ const APPS_PAGE_ONLY = new Set(["deck-edit"]);
 /** 빌드된 앱을 불러오는 파일. 게이트웨이에 하나, 화면에 하나다. */
 const SERVER_LOADER = "src/apps/builtin-servers.ts", UI_LOADER = "web/app-ui.ts";
 const BUILT_APPS_RE = /["'`](?:[^"'`\s]*\/)?builtin-apps["'`/]/;
-const uiPath = (id) => `./apps/${id}/ui/main.js`;
+const BUILT_UI_RE = /["'`]\.{1,2}\/(?:[^"'`\s]*\/)?apps\/[^"'`\s]+\/ui\//;
 
 // db/client 는 pg 외 우리 모듈 import 0 (R10 leaf 계약)
 const LEAF_FILES = ["src/db/client.ts", "src/http-error.ts"];
@@ -332,13 +332,14 @@ for (const leaf of LEAF_FILES) {
       const to = rel(path.resolve(path.dirname(f), s));
       if (own ? !to.startsWith(own) : to.startsWith("apps/")) problems.push(`앱 경계 [${own ? "앱은 자기 폴더의 코드만 가져온다 — 코어 기능은 lively 손잡이로" : "코어는 앱 코드를 가져오지 않는다 — 등록부로 부른다"}]: ${from} -> ${to}`);
     }
-    if (!own && ((BUILT_APPS_RE.test(src) && from !== SERVER_LOADER) || (specs.some((s) => /\/apps\/[^/]+\/ui\//.test(s)) && from !== UI_LOADER))) problems.push(`앱 경계 [빌드된 앱을 불러오는 파일은 ${SERVER_LOADER}, ${UI_LOADER} 뿐이다]: ${from}`);
+    if (!own && ((BUILT_APPS_RE.test(src) && from !== SERVER_LOADER) || (BUILT_UI_RE.test(src) && from !== UI_LOADER))) problems.push(`앱 경계 [빌드된 앱을 불러오는 파일은 ${SERVER_LOADER}, ${UI_LOADER} 뿐이다]: ${from}`);
   }
   const builtin = path.join(REPO, "apps", "builtin");
-  const uiLoader = path.join(REPO, UI_LOADER), uiLoads = fileSet.has(uiLoader) ? runtimeSpecs(fs.readFileSync(uiLoader, "utf8")) : [];
+  const uiLoader = path.join(REPO, UI_LOADER), screens = fileSet.has(uiLoader) ? [...(/\bconst SCREENS = \[([^\]]*)\]/.exec(fs.readFileSync(uiLoader, "utf8"))?.[1] ?? "").matchAll(/['"]([^'"]+)['"]/g)].map((m) => m[1]) : [];
+  for (const id of screens) if (!fs.existsSync(path.join(builtin, id, "ui/main.ts"))) problems.push(`${UI_LOADER} 의 SCREENS 에 화면이 없는 앱이 있다: ${id}`);
   for (const id of fs.readdirSync(builtin)) {
     const hasUi = fs.existsSync(path.join(builtin, id, "ui/main.ts")), moved = hasUi || fs.existsSync(path.join(builtin, id, "server/index.ts"));
-    if (hasUi !== uiLoads.includes(uiPath(id))) problems.push(hasUi ? `앱 ${id} 의 화면을 ${UI_LOADER} 가 불러오지 않는다` : `${UI_LOADER} 가 없는 화면을 불러온다: ${uiPath(id)}`);
+    if (hasUi && !screens.includes(id)) problems.push(`앱 ${id} 의 화면이 ${UI_LOADER} 의 SCREENS 에 없다`);
     //  코드가 있는 기본 앱의 ui/ · server/ · shared/ 는 설치할 묶음에 들지 않는다(src/apps/package-hash.ts). 매니페스트가 그 안의 파일을 가리키면 그 묶음을 다시 깔 수 없다.
     const inCode = moved && /"(?:\.\/)?(?:ui|server|shared)\/[^"]*"/.exec(fs.readFileSync(path.join(builtin, id, "lively-app.json"), "utf8"))?.[0];
     if (inCode) problems.push(`앱 ${id} 의 매니페스트가 코드 폴더의 파일을 가리킨다: ${inCode}`);
