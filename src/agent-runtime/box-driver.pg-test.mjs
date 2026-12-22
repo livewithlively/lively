@@ -425,6 +425,8 @@ const cases={
     // 지금 도는 자리의 사양을 바꾸는 것은 로그인 파일이 보이지 않아도 막지 않는다. 이미 거기서 답하고 있다.
     const c=await world(); c.blocked.central="login"; assert.equal((await requestRespec(c.id,undefined,c.owner,{memMb:2048,reason:"시험"})).status,"reserved"); await c.until(async()=>await c.stage()==="running","같은 자리에서 재개");
     const s=await placeStatus(c.id,c.owner); assert.deepEqual(s.choices.map(x=>[x.name,x.why]).sort(),[["central","here"],["mac",null],["pc",null]]);
+    // 새 컨테이너가 거절될 중앙에서는 사양을 바꾸려고 끄지 않는다. 다시 열지 못한다.
+    const e=await world(); e.blocked.central="compute"; assert.equal((await requestRespec(e.id,undefined,e.owner,{memMb:512,reason:"시험"})).status,"unavailable"); assert.deepEqual([e.where(),await e.stage()],[["central"],undefined]);
   },
   "중앙 자리는 자기 서버에 HTTP로 묻지 않고 같은 표와 저장소를 쓴다":async()=>{
     const w=await world(), a=await w.driver.resolve(w.id), dir=await mkdtemp(join(tmpdir(),"local-files-")), body=Buffer.from("내용"+w.id), sha=sha256(body);
