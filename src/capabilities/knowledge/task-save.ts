@@ -10,7 +10,7 @@
  *   프롬프트는 오래 «갈아엎지 말고 덧붙여라» 라고만 말했고 서버는 막지 않았다.
  *  돌려주는 문장은 그대로 오류 메시지가 된다 — 모델이 다음 호출을 바로 고칠 수 있게 방법을 적는다.
  */
-export function distillReplaceRefusal(o: { label: string; name: string; version: number | null; lines: number | null }): string {
+export function replaceRefusal(o: { label: string; name: string; version: number | null; lines: number | null }): string {
   const at = [o.version != null ? `판 ${o.version}` : "", o.lines != null ? `${o.lines}줄` : ""].filter(Boolean).join(" · ");
   return `${o.label}에서는 이미 있는 지식 '${o.name}'${at ? `(${at})` : ""} 을 전체 교체(mode 없이 · mode='replace')로 저장하지 않습니다 — 아무것도 저장하지 않았습니다. `
     + "기존 본문에는 다른 사람이 쓴 절이 있을 수 있어 통째로 다시 쓰지 않습니다. 같은 name 으로 다시 저장하되: "
@@ -39,7 +39,7 @@ const rec = (v: unknown): Record<string, unknown> | null => (v && typeof v === "
 const KEEP_TOP = ["similar", "similar_note", "style", "capped", "gate", "wikilink_warning", "derived", "warning", "visibility", "searchable", "owner_agent"] as const;
 const KEEP_KNOWLEDGE = ["name", "version", "lifecycle"] as const;
 
-export function slimDistillSaveResponse(out: unknown): unknown {
+export function slimSaveResponse(out: unknown): unknown {
   const o = rec(out);
   if (!o) return out;
   const slim: Record<string, unknown> = {};

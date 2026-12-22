@@ -7,7 +7,7 @@
 //
 //  사양·엣지 표: scratchpad/spec-cat4.md 의 ⑧행.
 import assert from "node:assert/strict";
-import { judgeTargetCategory } from "./ingest.js";
+import { judgeTargetCategory } from "./distiller-store.js";
 
 const live = new Map<string, string>([
   ["brewing", "active"],

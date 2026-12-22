@@ -4,7 +4,7 @@
 // 걸러야 한다 — DB 에 `guards: "..."` 가 남으면 관리탭이 그걸 편집 가능한 조각으로 오인해 보여주고,
 // 사람은 "안전 문구를 바꿨다"고 믿는데 실제로는 아무 효과가 없다(조용한 거짓 설정).
 import { strict as assert } from "node:assert";
-import { sanitizePromptSections } from "./ingest.js";
+import { sanitizePromptSections } from "./distiller-store.js";
 
 let pass = 0;
 const t = (n: string, f: () => void): void => { f(); pass++; console.log(`ok  ${n}`); };

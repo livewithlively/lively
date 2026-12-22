@@ -6,8 +6,8 @@
 //  ① **스레드가 곧 사건이다.** 이슈 하나 = 문제 하나, PR 하나 = 변경 하나. 본문 + 댓글 + 리뷰 댓글을 묶어야 결론이 보인다.
 //  ② ★ **닫힘·머지가 있다.** closed/merged 는 결론이 난 것, open 은 진행 중이다(피그마 resolved 와 같은 신호).
 //  ③ **원인·재현·수정이 구조로 온다.** 버그 이슈는 증상→원인→조치, PR 은 왜 바꿨나→어떻게→리뷰에서 무엇이 걸렸나.
-import type { DistillerUpsertInput } from "../store/ingest.js";
-import { upsertDistiller } from "../store/ingest.js";
+import type { DistillerUpsertInput } from "./distiller-store.js";
+import { upsertDistiller } from "./distiller-store.js";
 import { getDistiller } from "./distiller.js";
 import { upsertCronJob } from "../cron-store.js";
 

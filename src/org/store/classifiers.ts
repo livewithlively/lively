@@ -1,4 +1,4 @@
-// org_classifier — 분류기 레지스트리 + **스코프된 인박스**(#1419 T4). 증류기(store/ingest.ts)의 분류판.
+// org_classifier — 분류기 레지스트리 + **스코프된 인박스**(#1419 T4). 증류기(distill/distiller-store.ts)의 분류판.
 //  #4194 — 사람·에이전트에겐 증류기의 **«카테고리 붙이기» 레인**이다(org/distill/lanes.ts). 이름(org_classifier·classifier*)은
 //   저장소·롤백·컨트롤플레인 호환 때문에 그대로 둔다 — 까닭은 org/schema/connectors-ingest.ts 의 테이블 주석.
 //

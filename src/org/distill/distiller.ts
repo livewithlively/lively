@@ -15,7 +15,7 @@ import { BINARY_TRIAGE_RULE } from "./binary-triage.js";
 import { ENTRY_GENERATED } from "../../v6/source-group.js";
 import { buildWritingGuideBlock, ruleLevel, type WritingFormat } from "../policies/writing-format.js";
 import { itemsPool, q } from "../../db/client.js";
-import { normList, normText, sanitizePromptSections } from "../store/ingest.js";   // 저장 경로와 **같은** 입력 정규화(#1557)
+import { normList, normText, sanitizePromptSections } from "./distiller-store.js";   // 저장 경로와 **같은** 입력 정규화(#1557)
 import { sourceVisSql, resolveSourceViewer, S_LIST_SEL, AUD_KEY_SQL } from "../../v6/source-store.js";
 import { PUBLIC_VIEWER } from "../../v6/visibility.js";
 import { isAutoDisabledLane } from "./lanes.js";

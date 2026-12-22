@@ -1,4 +1,4 @@
-import { saveDistiller } from "../store/ingest.js";
+import { saveDistiller } from "./distiller-store.js";
 import { importDraft } from "./import-presets.js";
 
 // 수집 경로마다 같은 기본값을 쓴다. 처음에만 켜며 실행 계정과 주기는 워크스페이스 설정을 따른다.

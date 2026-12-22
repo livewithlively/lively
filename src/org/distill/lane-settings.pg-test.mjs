@@ -10,7 +10,7 @@
 //  ⚠ 이 시험은 격리를 위해 켜진 레인을 모두 끄고 활성 자료를 모두 숨겼다가 되돌린다 — DB 이름이 `_test` 로 끝나지 않으면 시작하지 않는다.
 const DIST = new URL("../../../dist", import.meta.url).href.replace(/\/$/, "");
 const { itemsPool } = await import(`${DIST}/items/store.js`);
-const { upsertDistiller } = await import(`${DIST}/org/store/ingest.js`);
+const { upsertDistiller } = await import(`${DIST}/org/distill/distiller-store.js`);
 const { cronCapabilities } = await import(`${DIST}/capabilities/cron.js`);
 const { DISTILL_ACTIONS } = await import(`${DIST}/scheduler/actions/distill.js`);
 const { CRON_ACTION_KEYS } = await import(`${DIST}/scheduler/registry.js`);

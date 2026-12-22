@@ -2,7 +2,7 @@
 //  실행: npm run build && ITEMS_DATABASE_URL=… node src/org/distill/distill-save.pg-test.mjs
 //
 //  왜 PG 통합인가: «증류 배치 세션인가» 는 세션 → 위탁 행 → 크론 잡 액션을 DB 로 잇는 판정이고(node/task-rules.ts), 거절은 쓰기 **전에**
-//   걸려 행이 그대로여야 한다. 순수 함수 시험(distill-save.test.ts)은 문장과 응답 모양만 본다 — 핸들러가 그 판정을 실제로 부르는지,
+//   걸려 행이 그대로여야 한다. 순수 함수 시험(capabilities/knowledge/task-save.test.ts)은 문장과 응답 모양만 본다 — 핸들러가 그 판정을 실제로 부르는지,
 //   사람 세션 · 다른 자동화가 종전대로인지는 핸들러를 불러 DB 를 되읽어야 보인다.
 //
 //  사양 엣지 표(행마다 단언):

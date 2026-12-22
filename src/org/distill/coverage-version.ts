@@ -1,5 +1,5 @@
 // coverage-version.ts — 증류기 커버리지 캐시(coverage-cache.ts)의 무효화 세대(#5147). 리프 모듈이다 —
-//  레인을 저장·삭제하는 store(ingest.ts · classifiers.ts)가 이것만 물어서, store → 커버리지 계산 → store 의 순환 import 가 생기지 않는다.
+//  레인을 저장·삭제하는 store(distiller-store.ts · classifiers.ts)가 이것만 물어서, store → 커버리지 계산 → store 의 순환 import 가 생기지 않는다.
 let version = 0;
 
 /** 지금 세대 — 캐시는 자기가 센 세대와 이 값이 같을 때만 옛 값을 돌려준다. */

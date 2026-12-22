@@ -8,8 +8,8 @@
 //     지식이 아니다(검색용 자료로 남는다). 그래서 사전필터가 «하이라이트·코멘트»·«노트» 머리가 있는 논문만 LLM 에 넘긴다(비용 0 으로 거른다).
 //  ③ **색에 뜻이 있다.** 연구자마다 색 규칙이 다르다(노랑=핵심, 빨강=반박 …). 규칙이 자료에 없으면 색으로 뜻을 단정하지 않는다.
 //  ④ **같은 논문 = 같은 지식.** 주석이 더 달리면 그 논문의 지식을 고쳐 쓴다(새 지식이 아니다).
-import type { DistillerUpsertInput } from "../store/ingest.js";
-import { upsertDistiller } from "../store/ingest.js";
+import type { DistillerUpsertInput } from "./distiller-store.js";
+import { upsertDistiller } from "./distiller-store.js";
 import { getDistiller } from "./distiller.js";
 import { upsertCronJob } from "../cron-store.js";
 import { ANNOTATION_HEAD, NOTE_HEAD } from "../../connectors/zotero.js";

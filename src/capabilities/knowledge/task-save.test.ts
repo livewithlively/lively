@@ -1,11 +1,11 @@
-// #6112 · #6113 증류 배치 세션의 저장 규약 — 순수 함수(distill-save.ts). 핸들러 · DB 를 지나는 판정은 distill-save.pg-test.mjs.
+// #6112 · #6113 증류 배치 세션의 저장 규약 — 순수 함수(task-save.ts). 핸들러 · DB 를 지나는 판정은 org/distill/distill-save.pg-test.mjs.
 //  행 번호(D · E)는 사양 엣지 표의 행이다.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { distillReplaceRefusal, slimDistillSaveResponse } from "./distill-save.js";
+import { replaceRefusal, slimSaveResponse } from "./task-save.js";
 
 test("D1 · E11 — 거절 문장: 이름 · 판 · 줄과 고치는 길(append · edit · 다른 name)을 담는다 · 모르면 괄호 없이", () => {
-  const m = distillReplaceRefusal({ label: "증류 배치", name: "node-automation-infra-design-6097", version: 3, lines: 120 });
+  const m = replaceRefusal({ label: "증류 배치", name: "node-automation-infra-design-6097", version: 3, lines: 120 });
   assert.match(m, /'node-automation-infra-design-6097'\(판 3 · 120줄\)/);
   assert.match(m, /mode='append'/);
   assert.match(m, /mode='edit'/);
@@ -13,7 +13,7 @@ test("D1 · E11 — 거절 문장: 이름 · 판 · 줄과 고치는 길(append 
   assert.match(m, /아무것도 저장하지 않았습니다/, "모델이 «저장됐나» 를 다시 확인하러 가지 않게");
   assert.match(m, /derived_from/, "다시 저장할 때 연결을 빠뜨리지 않게");
   assert.match(m, /다른 name/, "이름이 우연히 겹친 새 지식이면 다른 이름으로");
-  const bare = distillReplaceRefusal({ label: "증류 배치", name: "x", version: null, lines: null });
+  const bare = replaceRefusal({ label: "증류 배치", name: "x", version: null, lines: null });
   assert.match(bare, /지식 'x' 을/, "E11 판·줄을 모르면 괄호를 비워 두지 않는다");
   assert.ok(!bare.includes("()"));
 });
@@ -42,7 +42,7 @@ const full = {
 };
 
 test("E1 · E2 · E4 · E5 · E9 — 신규 저장 응답: 지식 행은 이름·판·생애주기만 · 다음 행동에 쓰이는 칸은 그대로 · 나머지는 뺀다", () => {
-  const s = slimDistillSaveResponse(full) as Record<string, unknown>;
+  const s = slimSaveResponse(full) as Record<string, unknown>;
   assert.deepEqual(s.knowledge, { name: "deploy-retry-rule", version: 1, lifecycle: "active" }, "E1");
   for (const k of ["wikilink_warning", "derived", "warning", "style", "capped", "similar", "similar_note"] as const) {
     assert.deepEqual(s[k], (full as Record<string, unknown>)[k], `E5 ${k} 는 그대로`);
@@ -56,7 +56,7 @@ test("E1 · E2 · E4 · E5 · E9 — 신규 저장 응답: 지식 행은 이름�
 
 test("E3 — «더 가까운 분류» 경고가 있으면 그 경고만 남긴다(정의 전문 없이)", () => {
   const nearer = { key: "context-distill", name: "증류", margin: 0.12 };
-  const s = slimDistillSaveResponse({ ...full, classification: { ...full.classification, nearer, note: "⚠ 이 지식은 [실행 인프라] 보다 [증류] 의 정의에 더 가깝습니다" } }) as Record<string, unknown>;
+  const s = slimSaveResponse({ ...full, classification: { ...full.classification, nearer, note: "⚠ 이 지식은 [실행 인프라] 보다 [증류] 의 정의에 더 가깝습니다" } }) as Record<string, unknown>;
   assert.deepEqual(s.classification, { nearer, note: "⚠ 이 지식은 [실행 인프라] 보다 [증류] 의 정의에 더 가깝습니다" });
 });
 
@@ -67,31 +67,31 @@ test("E5 — 검토 대기 · 공개범위 · 검색 제외 · 주인 라벨 칸
     searchable: { value: false, changed: true, note: "…" },
     owner_agent: "agile",
   };
-  const s = slimDistillSaveResponse({ ...full, ...extra }) as Record<string, unknown>;
+  const s = slimSaveResponse({ ...full, ...extra }) as Record<string, unknown>;
   for (const [k, v] of Object.entries(extra)) assert.deepEqual(s[k], v, k);
 });
 
 test("E6 — append 응답: 지식은 이름·판·생애주기만 · 증분 안내(appended)는 뺀다", () => {
   const { body_md: _b, ...rest } = knowledgeRow;
   const appendOut = { knowledge: { ...rest, version: 4 }, appended: { added_chars: 120, added_lines: 3, total_chars: 5000, total_lines: 90, version: 4, note: "본문 끝에 덧붙였습니다 …" } };
-  assert.deepEqual(slimDistillSaveResponse(appendOut), { knowledge: { name: "deploy-retry-rule", version: 4, lifecycle: "active" } });
+  assert.deepEqual(slimSaveResponse(appendOut), { knowledge: { name: "deploy-retry-rule", version: 4, lifecycle: "active" } });
 });
 
 test("E7 — 수정 제안(stage) 응답은 knowledge:null 과 gate 를 남긴다", () => {
   const staged = { knowledge: null, gate: { action: "stage", state: "proposed", revision_id: 9, rule_id: 2, note: "수정 제안으로 접수됐습니다" }, seed_warning: "x" };
-  assert.deepEqual(slimDistillSaveResponse(staged), { knowledge: null, gate: staged.gate });
+  assert.deepEqual(slimSaveResponse(staged), { knowledge: null, gate: staged.gate });
 });
 
 test("E10 — 객체가 아닌 응답은 그대로", () => {
-  assert.equal(slimDistillSaveResponse(null), null);
-  assert.equal(slimDistillSaveResponse(undefined), undefined);
-  assert.equal(slimDistillSaveResponse("x"), "x");
+  assert.equal(slimSaveResponse(null), null);
+  assert.equal(slimSaveResponse(undefined), undefined);
+  assert.equal(slimSaveResponse("x"), "x");
   const arr = [1];
-  assert.equal(slimDistillSaveResponse(arr), arr);
+  assert.equal(slimSaveResponse(arr), arr);
 });
 
 test("A4(#6110 후속) — 거절 문장이 근거만 잇는 길(append 출처 한 줄 + derived_from)과 제목(같은 저장 · 제목만이면 set_title)을 알려 준다 · 기존 안내는 그대로", () => {
-  const m = distillReplaceRefusal({ label: "증류 배치", name: "k", version: 3, lines: 120 });
+  const m = replaceRefusal({ label: "증류 배치", name: "k", version: 3, lines: 120 });
   const one = (words: string[]): boolean => m.split(/(?<=[.。])\s+/).some((x) => words.every((w) => x.includes(w)));
   assert.ok(one(["mode='append'", "출처 한 줄", "derived_from"]), "근거만 잇는 길");
   assert.ok(one(["title", "knowledge_set_title"]), "제목");

@@ -1,6 +1,6 @@
 // 가져오기에서 수집을 켰을 때의 기본값. 직접 연결 노션은 지식, 클릭업은 프로젝트로 들어간다.
 // 구성원 AI가 읽은 노션은 mirrorSourceV6를 거치는 자료라 별도 규칙이 필요하다.
-import type { DistillerUpsertInput } from "../store/ingest.js";
+import type { DistillerUpsertInput } from "./distiller-store.js";
 import { githubIssuesDistillerDraft } from "./github-preset.js";
 import { figmaCommentsDistillerDraft } from "./figma-preset.js";
 import { zoteroPapersDistillerDraft } from "./zotero-preset.js";
