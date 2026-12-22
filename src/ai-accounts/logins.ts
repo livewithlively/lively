@@ -29,6 +29,8 @@ export interface LoginDeps {
   home(memberId: string): Promise<Record<Provider, HomeLogin>>;
   /** 그 사람의 중앙 홈에서 접근 토큰을 빌린다. 로그인이 없거나 갱신되지 않으면 null. */
   borrow(memberId: string, provider: Provider, needMs: number): Promise<{ value: string; until: number | null } | null>;
+  /** 저장소에만 있는 더한 ChatGPT 로그인을 갱신한다(ai-accounts/renew). 다시 로그인해야 하면 null, 잠깐 막혔으면 던진다. */
+  renew(tag: string, needMs: number): Promise<{ value: string; until: number } | null>;
   workspace(): string;
   now(): number;
 }
@@ -82,8 +84,7 @@ export function createLogins(d: LoginDeps): Logins {
     //  저장해 둔 ChatGPT 로그인은 접근 토큰이 끝나 갈 수 있다 — 모자라면 그 사람의 홈에서 갱신해 빌린다.
     const exp = s.value && a.provider === "openai" ? parseCodexAuth(s.value)?.accessExp ?? 0 : null;
     if (s.value && (exp === null || exp > d.now() + needMs)) return { state: "ready", env: { [env]: s.value }, until: exp };
-    if (isLoginTag(a.id)) return { state: "none" };
-    const v = await d.borrow(a.id, a.provider, needMs);
+    const v = !isLoginTag(a.id) ? await d.borrow(a.id, a.provider, needMs) : s.value && a.provider === "openai" ? await d.renew(a.id, needMs) : null;
     return v ? { state: "ready", env: { [env]: v.value }, until: v.until } : { state: "none" };
   }
   return {
@@ -186,6 +187,10 @@ const live: LoginDeps = {
       const o = (JSON.parse(text) as { claudeAiOauth?: { accessToken?: unknown; expiresAt?: unknown } }).claudeAiOauth;
       return typeof o?.accessToken === "string" && o.accessToken ? { value: o.accessToken, until: typeof o.expiresAt === "number" ? o.expiresAt : null } : null;
     } finally { file.fill(0); }
+  },
+  async renew(tag, needMs) {
+    const owner = (await (await import("./store.js")).accountRow({ kind: "login", provider: "openai", id: tag }))?.owner;
+    return owner ? (await import("./renew.js")).renewChatgpt(tag, owner, needMs) : null;
   },
 };
 /** 이 프로세스의 로그인 창구. 워크스페이스는 부를 때의 문맥에서 읽는다. */

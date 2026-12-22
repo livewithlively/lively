@@ -270,16 +270,17 @@ async function refreshOwnerLogin(user: LivelyUser, osUser: string, home: string)
   }
 }
 
-async function refreshCodexAtSeat(user: LivelyUser, osUser: string, home: string, minimumExpiry: number): Promise<boolean> {
+/** 그 사람 자리(세션 컨테이너)에서 코덱스 갱신 스크립트를 돌리고 자리를 치운다. key — 겹쳐도 서로의 자리를 치우지 않게 쓰임마다 이름을 가른다. */
+export async function refreshCodexAtSeat(user: LivelyUser, osUser: string, script: string, key: string): Promise<boolean> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return seatRefreshRan(await Promise.race([
-      spawnAtLoginSeat(user, osUser, CODEX_LEASE_SEAT_KEY, codexSeatRefreshScript(home, minimumExpiry)),
+      spawnAtLoginSeat(user, osUser, key, script),
       new Promise<void>((resolve) => { timer = setTimeout(resolve, REFRESH_TIMEOUT_MS); }),
     ]));
   } finally {
     clearTimeout(timer);
-    await dropLoginSession(user, CODEX_LEASE_SEAT_KEY).catch(() => undefined);
+    await dropLoginSession(user, key).catch(() => undefined);
   }
 }
 
@@ -313,7 +314,7 @@ const defaults: DirectCollectLoginDeps = {
     return ![...await workspacePersonIds({ managed })].some((other) => other !== id && memberSlug(other) === slug);
   },
   refresh: refreshOwnerLogin,
-  refreshCodexSeat: refreshCodexAtSeat,
+  refreshCodexSeat: (user, osUser, home, minimumExpiry) => refreshCodexAtSeat(user, osUser, codexSeatRefreshScript(home, minimumExpiry), CODEX_LEASE_SEAT_KEY),
   now: Date.now,
 };
 

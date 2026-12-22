@@ -65,6 +65,10 @@ const T = {
     const off = await make({ surface: async () => false }).judge(), boom = await make({ surface: async () => { throw new Error("막힘"); } }).judge();
     return [off.use === null && off.availability.code === "executor_off" && boom.use === null && boom.availability.code === "unknown", { off, boom }];
   },
+  async "A6 할당은 그 에이전트의 모델에 맞는 계정만 — 맞지 않으면 어느 계정이 필요한지 말하고 아무것도 적지 않는다"() {
+    const w = make({ on: { provider: "openai", place: null } }), e = await errOf(w.port.assign(AG, login("u2"), "u2")), none = await given(); await w.port.assign(AG, login("u2", "openai"), "u2");
+    return [e?.status === 400 && e.body?.code === "other_model" && /ChatGPT 계정을 할당/.test(e.message) && none.length === 0 && J(await given()) === J(["u2"]), { e: e?.message, none }];
+  },
   async "A5 이 실행에서 막힌 계정은 다시 고르지 않는다 — 부르는 쪽이 준 이름은 실행기의 계정에서 온 것과 같다"() {
     const { seatKey } = await import(`${DIST}/agent-runtime/account-plan.js`); const w = make(); await share("u3", 0); const first = await w.judge();
     return [(await w.pick(said(), { not: [seatKey(first.use)] })) === "workspace:u3" && (await w.pick(said(), { not: [seatKey(first.use), "login:anthropic:u3", "key:anthropic:workspace"] })) === "unknown", first];

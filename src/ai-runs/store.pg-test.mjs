@@ -30,6 +30,7 @@ const cleanup = async () => {
 const audits = async (op) => Number((await itemsPool.query(
   `SELECT count(*)::int AS n FROM org_content_audit WHERE entity='org_runtime_config' AND op=$1
       AND (actor LIKE $2 OR before->>'member' LIKE $2 OR after->>'member' LIKE $2)`, [op, `${REQ}%`])).rows[0].n);
+const J17 = JSON.stringify;
 const row = async (id) => (await itemsPool.query(`SELECT * FROM org_app_ai_run WHERE id=$1`, [id])).rows[0];
 const base = (extra = {}) => ({
   appId: APP, requester: `${REQ}a`, requesterKind: "member", source: "app-ui", jobName: null, kind: "single", accountKind: "api_key", accountMember: null,
@@ -489,6 +490,19 @@ try {
     raced?.status === 409 && /그 사이 풀렸습니다/.test(raced?.msg ?? "") && afterRace.default?.kind === "api_key",
     JSON.stringify({ status: raced?.status, msg: raced?.msg, dflt: afterRace.default }));
   await tryIt({ member: SEAT, on: true }, ADM); await tryIt({ member: SEAT, on: true }, SEATU);   // T16 이 쓸 켜진 지정을 되돌린다
+
+  // ── T17 정한 차례로 고른 계정(#6745) — 기록 · 다음 계정으로 옮기기 · 빌린 계정이 오늘 쓴 토큰 ──
+  {
+    const note = (id, o = {}) => ({ account: { kind: "login", provider: "anthropic", id }, why: "workspace", passed: [], asker: { kind: "person", memberId: `${REQ}n` }, keys: true, ...o }), lent = (o = {}) => base({ requester: `${REQ}n`, accountKind: "subscription", accountMember: "boss", executor: "job", status: "queued", kind: "agent", sharedSeat: true, ...o });
+    const r = await st.insertAiRun(lent()), plain = await st.insertAiRun(base({ requester: `${REQ}n` })), was = await st.aiRunAccountNote(r.id); await st.setAiRunAccountNote(r.id, note("boss")); const got = await st.aiRunAccountNote(r.id);
+    await itemsPool.query(`UPDATE org_app_ai_run SET job_id=901, status='running' WHERE id=$1`, [r.id]); const to = { accountKind: "subscription", accountMember: "u3", sharedSeat: true, note: note("u3", { jobs: [901] }) };
+    const twice = await Promise.all([st.moveAiRunAccount(r.id, 901, to), st.moveAiRunAccount(r.id, 901, to)]), late = await st.moveAiRunAccount(r.id, 901, { ...to, accountMember: "u4" }), now = await row(r.id), after = await st.aiRunAccountNote(r.id);
+    chk("T17a ★ 계정의 기록 — 적기 전에는 없고, 옮기기는 그 작업을 가리킬 때 한 번만 된다(두 곳에서 함께 봐도 새 작업은 하나다)", was === null && got.account.id === "boss" && twice.filter(Boolean).length === 1 && late === false && now.job_id === null && now.account_member === "u3" && after.account.id === "u3" && J17(after.jobs) === "[901]", J17({ was, twice, late, job: now.job_id, m: now.account_member }));
+    await itemsPool.query(`UPDATE org_app_ai_run SET status='done', job_id=902 WHERE id=$1`, [r.id]); const ended = await st.moveAiRunAccount(r.id, 902, to); chk("T17b 끝난 실행은 옮기지 않는다", ended === false && (await row(r.id)).job_id !== null);
+    const before = await st.lentTokensToday(r.app_id); await itemsPool.query(`UPDATE org_app_ai_run SET input_tokens=1000, output_tokens=200 WHERE id = ANY($1::bigint[])`, [[r.id, plain.id]]); const old = await st.insertAiRun(lent()); await itemsPool.query(`UPDATE org_app_ai_run SET input_tokens=7, output_tokens=7 WHERE id=$1`, [old.id]);
+    chk("T17c 하루 한도에 세는 것 — 빌린 계정으로 돈 것만. API 키의 것과, 예전 공용 시트의 것(기록이 없다)은 저마다 세는 자가 따로다", (await st.lentTokensToday(r.app_id)) - before === 1200, J17([before, await st.lentTokensToday(r.app_id)]));
+    const list = await st.listAiRuns({ appId: r.app_id, limit: 50 }), pickedOf = (id) => list.find((x) => x.id === id)?.picked; chk("T17d 목록은 정한 차례로 고른 실행인지 안다", pickedOf(r.id) === true && pickedOf(plain.id) === false && pickedOf(old.id) === false, J17(list.slice(0, 4).map((x) => [x.id, x.picked])));
+  }
 
   // ── T16 처리기 단위 원자성 — 설정 칸 쓰기가 실패하면 처리기가 남긴 감사도 없다(감사를 따로 남기면 여기서 늘어난다) ──
   //  쓰기를 일부러 막는다(검사 제약 — 이 시험 동안만). 지정 도구 · 실행 계정 설정 도구 둘 다.

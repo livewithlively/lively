@@ -15,14 +15,15 @@ const login = (id: string, provider: Provider = "anthropic"): Account => ({ kind
 const KEY: Account = { kind: "key", provider: "anthropic", id: "workspace" };
 const jwt = (o: unknown): string => `x.${Buffer.from(JSON.stringify(o)).toString("base64url")}.y`;
 const NOW = Date.UTC(2026, 11, 23, 3), codex = (leftMs: number, acct = "a1"): string => JSON.stringify({ auth_mode: "chatgpt", tokens: { id_token: jwt({ "https://api.openai.com/auth": { chatgpt_account_id: acct } }), access_token: jwt({ exp: Math.floor((NOW + leftMs) / 1000) }), refresh_token: "r" } });
-interface World { secrets: Record<string, { value: string; updatedAt: string; issuedAt?: string }>; homeAt: Record<string, string>; home: Record<string, Partial<Record<Provider, HomeLogin>> | Error>; tokens: Record<string, string | null | Error>; now: number; ws: string; asked: string[]; borrowed: Array<[string, Provider, number]>; slow: number }
+interface World { secrets: Record<string, { value: string; updatedAt: string; issuedAt?: string }>; homeAt: Record<string, string>; home: Record<string, Partial<Record<Provider, HomeLogin>> | Error>; tokens: Record<string, string | null | Error>; now: number; ws: string; asked: string[]; borrowed: Array<[string, Provider, number]>; renewed: Array<[string, number]>; slow: number }
 const world = (o: Partial<World> = {}): World & { l: ReturnType<typeof createLogins> } => {
-  const w: World = { secrets: {}, homeAt: {}, home: {}, tokens: {}, now: NOW, ws: "w1", asked: [], borrowed: [], slow: 0, ...o };
+  const w: World = { secrets: {}, homeAt: {}, home: {}, tokens: {}, now: NOW, ws: "w1", asked: [], borrowed: [], renewed: [], slow: 0, ...o };
   const none: HomeLogin = { present: false, account: null };
   const d: LoginDeps = {
     now: () => w.now, workspace: () => w.ws, secret: async (id, kind) => { const s = w.secrets[`${id}/${kind}`]; return { value: s?.value ?? null, updatedAt: s?.updatedAt ?? null, issuedAt: s?.issuedAt ?? null }; }, homeLoginAt: async (m, p) => w.homeAt[`${m}/${p}`] ?? null,
     home: async (m) => { w.asked.push(m); const h = w.home[m]; if (h instanceof Error) throw h; return { anthropic: h?.anthropic ?? none, openai: h?.openai ?? none }; },
     borrow: async (m, p, need) => { w.borrowed.push([m, p, need]); if (w.slow) await new Promise((r) => setTimeout(r, w.slow)); const v = w.tokens[`${m}/${p}`]; if (v instanceof Error) throw v; return v ? { value: v, until: NOW + 9 } : null; },
+    renew: async (tag, need) => { w.renewed.push([tag, need]); const v = w.tokens[tag]; if (v instanceof Error) throw v; return v ? { value: v, until: NOW + 9 } : null; },
   };
   return Object.assign(w, { l: createLogins(d) });
 };
@@ -85,5 +86,12 @@ await t("9 ★ 따로 연결한 것과 중앙 로그인이 둘 다 있으면 나
   w.homeAt = { "me/openai": "2026-12-11", "me/anthropic": "2026-12-11" }; assert.deepEqual(await now("openai"), ["home", "acct:home", "home-auth"], "갱신한 때(12-20)가 아니라 로그인한 때(12-10)와 견준다"); assert.deepEqual(await now("anthropic"), ["home", "acct:c", "home-tok"]);
   w.home.me = {}; w.l.forget("me"); assert.equal((await now("anthropic"))[2], "tok", "중앙에서 로그아웃했으면 저장해 둔 것으로 돌아간다"); assert.equal(await w.l.loggedIn(login("me")), true);
   const tag = "own-claude-0123456789abcdef"; w.secrets[`${tag}/claude_setup_token`] = { value: "extra", updatedAt: "2026-12-01", issuedAt: "2026-12-01" }; w.homeAt[`${tag}/anthropic`] = "2026-12-30"; assert.equal(await w.l.sourceOf(login(tag)), "stored", "더한 로그인에는 홈이 없다"); assert.equal(await w.l.sourceOf(KEY), null);
+});
+await t("10 더한 ChatGPT 로그인은 모자랄 때만 갱신한다 — 갱신되지 않으면 다시 로그인, 잠깐 막힌 것이면 «곧 된다». 더한 Claude 는 갱신하지 않는다", async () => {
+  const tag = "own-codex-0123456789abcdef", c = "own-claude-0123456789abcdef", at2 = (left: number): World["secrets"] => ({ [`${tag}/codex_auth_json`]: { value: codex(left), updatedAt: "t" }, [`${c}/claude_setup_token`]: { value: "tok", updatedAt: "t" } });
+  const ok = world({ secrets: at2(3600_000), tokens: { [tag]: "new-auth" } }); assert.equal((await ok.l.lease(login(tag, "openai"), 600_000)).state, "ready"); assert.deepEqual(ok.renewed, [], "넉넉하면 갱신하지 않는다");
+  assert.deepEqual(await ok.l.lease(login(tag, "openai"), 7200_000), { state: "ready", env: { CODEX_AUTH_JSON: "new-auth" }, until: NOW + 9 }); assert.deepEqual(ok.renewed, [[tag, 7200_000]]); assert.deepEqual(ok.borrowed, [], "주인의 홈에 있는 다른 로그인을 빌리지 않는다");
+  assert.deepEqual(await world({ secrets: at2(1000) }).l.lease(login(tag, "openai"), 600_000), { state: "none" }); assert.deepEqual(await world({ secrets: at2(1000), tokens: { [tag]: new Error("막힘") } }).l.lease(login(tag, "openai"), 600_000), { state: "pending" });
+  const none = world({ tokens: { [tag]: "new-auth" } }); assert.deepEqual(await none.l.lease(login(tag, "openai"), 1), { state: "none" }); assert.deepEqual(await none.l.lease(login(c), 1), { state: "none" }); assert.deepEqual(none.renewed, [], "로그인한 적이 없으면 갱신할 것도 없다");
 });
 console.log(`\n${n} 통과`);
