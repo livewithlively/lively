@@ -25,6 +25,7 @@ try {
   const [done,edge,stopped,queued,later]=[await put(11,"표를 만들어 줘",60_000),await put(12,"끝과 함께 전한 말",30_500),await put(13,"지워  줘",20_000),await put(14,"줄 선 말",15_000),await put(15,"멈춘 뒤에 전한 말",-5_000)];
   const pick=async(asked,after=[])=>(await stoppedInputs(run,now-30_000,now,{asked,after})).sort((a,b)=>a-b); assert.deepEqual(await pick("지워 줘",["줄 선 말"]),[stopped]); assert.deepEqual(await pick("끝과 함께 전한 말",["줄 선 말"]),[edge,stopped]); assert.deepEqual(await pick(null),[stopped,queued]); assert.ok(done && later);
   const again=await put(16,"지워 줘",1_000); assert.deepEqual(await pick("지워 줘",["줄 선 말","지워 줘"]),[stopped],"같은 말을 줄 세워 두었으면 앞의 것이 멈춘 것이다"); assert.deepEqual(await pick("지워 줘",["줄 선 말"]),[stopped,again]);
+  assert.deepEqual(await pick("지워 줘",["[Image #1] 줄 선 그림","지워 줘"]),[stopped],"원문에 다르게 적혀 짝을 찾지 못한 말은 버리지 않는다"); const resent=await put(17,"지워 줘",-1_000); assert.deepEqual(await pick("지워 줘",["줄 선 말"]),[stopped,again],"멈춘 다음 전한 말은 아직 원문에 없어도 멈춘 턴을 연 말이 아니다"); assert.ok(resent);
   await sql("DELETE FROM org_session_outbox WHERE session_id=$1 AND seq>10",[run]);
   // 사람이 끝낸 세션이다. 옮기지도 이어받지도 않는다. 닿지 않는 컴퓨터의 세션을 끝내면 실행권을 거둔다.
   const {endLost}=await import(D+"/agent-runtime/execution-watch.js"); assert.equal(await endLost(run),true); assert.equal((await leaseOf(run)).revoked,true); assert.equal(await endLost(run),false);

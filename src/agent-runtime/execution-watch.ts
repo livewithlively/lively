@@ -187,14 +187,18 @@ const same=(a:string,b:string)=>a.replace(/\s+/g," ").trim()===b.replace(/\s+/g,
  * 하네스가 바로 이어서 처리한다(클로드 2.1.356 실측). 그 말은 멈춘 것이 아니므로 뺀다.
  */
 export async function stoppedInputs(session:string,ended:number,pressed:number,mark:Pick<StopMark,"asked"|"after">):Promise<number[]> {
-  const rows=await q(itemsPool,`SELECT id,text,COALESCE(delivered_at>to_timestamp($2::float8/1000),false) AS late FROM org_session_outbox
-    WHERE session_id=$1 AND status IN ('delivered','sent') AND delivered_at<=to_timestamp($3::float8/1000) ORDER BY id DESC LIMIT 50`,[session,ended,pressed]);
+  const rows=await q(itemsPool,`SELECT id,text,delivered_at>to_timestamp($2::float8/1000) AS late,delivered_at<=to_timestamp($3::float8/1000) AS before
+    FROM org_session_outbox WHERE session_id=$1 AND status IN ('delivered','sent') AND delivered_at IS NOT NULL ORDER BY id DESC LIMIT 50`,[session,ended,pressed]);
+  const take=(t:string|null,ok:(r:typeof rows[number])=>boolean=()=>true)=>{
+    const i=t===null ? -1 : rows.findIndex(r=>ok(r) && same(String(r.text),t));
+    return i<0 ? null : rows.splice(i,1)[0];
+  };
   // 같은 글을 거듭 보냈을 수 있다. 나중에 처리한 말부터 가장 나중 행과 짝짓는다.
-  const find=(t:string|null)=>t===null ? -1 : rows.findIndex(r=>same(String(r.text),t));
-  for (const t of [...mark.after].reverse()) { const i=find(t); if (i>=0) rows.splice(i,1); }
+  const unknown=[...mark.after].reverse().filter(t=>!take(t)).length;
   // 앞 턴의 끝과 거의 함께 전한 말은 시각으로 가를 수 없다. 멈춘 턴을 연 말과 글이 같은 것 하나를 더한다.
-  const asked=rows[find(mark.asked)];
-  return rows.filter(r=>r===asked || r.late).map(r=>Number(r.id));
+  const asked=take(mark.asked,r=>r.before);
+  // 그림을 붙인 말처럼 원문에 다르게 적히면 짝을 찾지 못한다. 그런 말의 수만큼은 나중에 전한 것부터 버리지 않는다. 지시를 잃느니 한 번 더 전한다.
+  return [...(asked ? [asked] : []),...rows.filter(r=>r.late && r.before).slice(unknown)].map(r=>Number(r.id));
 }
 const looking=new Set<string>();
 /**

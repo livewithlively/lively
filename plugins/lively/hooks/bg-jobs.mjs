@@ -11,6 +11,8 @@
 //  셈: 띄움(도구 결과의 머리) − 끝남(완료 알림 · 중지 결과). 대화 기록에 적힌 문구 그대로다(Claude Code 2.1.289~291 실측).
 //   띄움  · Bash run_in_background   «Command running in background with ID: <id>»
 //         · 시간 초과로 넘어간 Bash   «Command did not complete within its 120s timeout and was moved to the background (ID: <id>)»
+//         · 도는 사이 사람의 말이 와서, 또는 Ctrl+B 로 넘어간 Bash — 문구가 또 다르고, 시간 초과는 그때까지의 출력이 문구 앞에 붙는다.
+//           그래서 문구와 함께 결과 줄의 toolUseResult.backgroundTaskId 도 본다(#6706 — 2.1.356 실측, 세 경우 모두 적힌다)
 //         · 백그라운드 에이전트      «Async agent launched successfully. … agentId: <id>»
 //         · Monitor                 «Monitor started (task <id>, …»
 //   끝남  · 완료 알림 «<task-notification> <task-id><id></task-id> … <status>completed|failed|killed</status>» — 대기열(queue-operation) ·
@@ -57,7 +59,7 @@ const NOTICE = "<task-notification>";
 //  이 낱말이 하나도 없는 줄은 JSON 으로 풀지 않는다(긴 대화 기록에서 Stop 훅을 빠르게 — 거의 모든 줄이 여기서 걸러진다).
 //  뒤의 셋은 «띄우라고 부른 도구» 와 그 오류 결과를 보려는 것이다(띄움 문구를 못 알아본 경우를 «모른다» 로 돌리려고).
 const HINTS = ["in background with ID", "moved to the background", "Async agent launched", "Monitor started", NOTICE, "Successfully stopped task", "Successfully killed shell",
-  '"run_in_background":true', '"name":"Monitor"', '"is_error":true'];
+  '"run_in_background":true', '"name":"Monitor"', '"is_error":true', '"backgroundTaskId":'];
 export const MAX_SCAN_BYTES = 96 * 1024 * 1024;
 const CHUNK = 4 * 1024 * 1024;
 const MAX_IDS = 4000;
@@ -204,6 +206,14 @@ export function jobEventsOf(o) {
           }
           if (stop) closed.push(stop[1]);
         }
+      }
+      const moved = o.toolUseResult?.backgroundTaskId;
+      if (typeof moved === "string" && moved && !launched.includes(moved)) {
+        const said = msg.content.flatMap((b) => (b?.type === "tool_result" ? textsOf(b.content) : [])).join("\n");
+        const out = o.toolUseResult.backgroundOutputPath ?? OUTPUT_FILE.exec(said)?.[1];
+        launched.push(moved);
+        if (typeof out === "string") outputs[moved] = out;
+        answered.push(...msg.content.flatMap((b) => (typeof b?.tool_use_id === "string" ? [b.tool_use_id] : [])));
       }
     }
   }
