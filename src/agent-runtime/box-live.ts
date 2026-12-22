@@ -4,10 +4,10 @@ import { itemsPool, one, q } from "../db/client.js";
 import { logger } from "../log.js";
 import { listNodes, getNode } from "../node/store.js";
 import { nodeHostProfile, nodeOpenTo } from "../node/node-access.js";
-import { arriveNodeSession, departNodeSession, isSelfNode, liveNodes, nodeHarnessList, nodeLoginOf, nodeOnline, nodeReady, nodeRpc, nodeSessionRow, nodeSupports } from "../node/registry.js";
+import { arriveNodeSession, departNodeSession, isSelfNode, isSessionHostNode, liveNodes, nodeHarnessList, nodeLoginOf, nodeOnline, nodeReady, nodeRpc, nodeSessionRow, nodeSupports } from "../node/registry.js";
 import { projectFolderOfCoord, projectIdForSessionCoord } from "../project/folder-bind.js";
 import { resolveRepoInject } from "../project/project-provision.js";
-import { getSessionState, setNodeSessionMap } from "../sessions/session-state.js";
+import { getSessionState, nodeSessionMapFor, setNodeSessionMap } from "../sessions/session-state.js";
 import { normalizeSessionKind } from "../sessions/session-kind.js";
 import { carriedSourceOf } from "../sessions/session-label-source.js";
 import { restoreProjectRef } from "../terminal/restore-project.js";
@@ -51,9 +51,9 @@ export async function boxRow(id:string):Promise<BoxRow|null> {
   const s=await getSessionState(id);
   if (!s) return null;
   // 노드 세션의 대화 번호는 행이 비어도 노드 표에 남는다.
-  const map=s.claude_session_id ? null : await one(itemsPool,"SELECT conv_uuid FROM org_node_session_map WHERE session_id=$1",[id]);
+  const map=s.claude_session_id ? null : (await nodeSessionMapFor([id])).get(id);
   const more=await one(itemsPool,"SELECT exited_at IS NOT NULL AS exited, superseded_by IS NOT NULL AS superseded FROM org_session_state WHERE id=$1",[id]);
-  return {id,owner:s.owner,harness:s.harness,node_id:s.node_id && !isSelfNode(s.node_id) ? s.node_id : null,
+  return {id,owner:s.owner,harness:s.harness,node_id:s.node_id && !isSelfNode(s.node_id) && !isSessionHostNode(s.node_id) ? s.node_id : null,
     conversation:s.claude_session_id ?? map?.conv_uuid ?? null,transcript_path:s.transcript_path ?? null,
     project_id:s.project_id==null?null:Number(s.project_id),root_key:s.root_key,subpath:s.subpath,dir:s.dir,kind:s.kind ?? null,
     folder:await projectIdForSessionCoord(s.root_key,s.subpath,s.owner) ? projectFolderOfCoord(s.root_key,s.subpath) : null,
