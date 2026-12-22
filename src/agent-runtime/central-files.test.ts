@@ -3,7 +3,7 @@ import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -30,7 +30,9 @@ Object.assign(process.env,{
 const {withTenant}=await import("../org/tenant-context.js"), {contained,memberFiles}=await import("./central-files.js");
 (await import("../terminal/catalog.js")).installTenantSlugResolver(()=>"acme");
 const root=fileURLToPath(new URL("../..",import.meta.url));
-if (!existsSync(join(root,"dist/workspace-pack.mjs"))) execFileSync(process.execPath,[join(root,"scripts/build-workspace-pack.mjs")]);
+// 묶음이 없거나 지금 코드보다 오래됐으면 다시 만든다. 옛 묶음으로는 고친 것이 시험되지 않는다.
+const pack=join(root,"dist/workspace-pack.mjs"), born=(f:string)=>existsSync(f) ? statSync(f).mtimeMs : 0;
+if (["workspace-pack","workspace-pack-job"].some(n=>born(join(root,"dist/node",n+".js"))>born(pack))) execFileSync(process.execPath,[join(root,"scripts/build-workspace-pack.mjs")]);
 
 // 중앙의 파일 창구를 메모리로 흉내 낸다.
 const blobs=new Map<string,Buffer>(), calls:string[]=[]; let manifest:any=null, base:any=null, slow=0;
