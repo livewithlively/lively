@@ -71,14 +71,16 @@ export const ownAddresses = (all = networkInterfaces()) =>
 
 /**
  * @param {{ dir:string, runner:string, release:object|null, api:(method:string,path:string,body?:object)=>Promise<any>, deviceName:()=>string,
- *   hostNode?:()=>string|null, onChange?:()=>void, onFirstReady?:()=>void, onRestart?:()=>void, log?:(m:string)=>void, platform?:string, arch?:string, run?:Function, request?:Function, now?:()=>number, idleMs?:number, kernel?:string, addresses?:()=>string[], pause?:(ms:number)=>Promise<void> }} o
+ *   hostNode?:()=>string|null, onChange?:()=>void, onFirstReady?:()=>void, onRestart?:()=>void, log?:(m:string)=>void, platform?:string, arch?:string, run?:Function, request?:Function, now?:()=>number, idleMs?:number, kernel?:string, edition?:string, addresses?:()=>string[], pause?:(ms:number)=>Promise<void> }} o
  */
 export function createGuest(o) {
-  const { dir, runner, release, api, log = () => {}, onChange = () => {}, onFirstReady = () => {}, onRestart = () => {}, platform = process.platform, arch = process.arch, run = spawn, request = fetch, now = Date.now, idleMs, kernel = osRelease(), addresses = ownAddresses, pause = (ms) => new Promise((ok) => setTimeout(ok, ms)) } = o;
+  const { dir, runner, release, api, log = () => {}, onChange = () => {}, onFirstReady = () => {}, onRestart = () => {}, platform = process.platform, arch = process.arch, run = spawn, request = fetch, now = Date.now, idleMs, kernel = osRelease(), edition = "", addresses = ownAddresses, pause = (ms) => new Promise((ok) => setTimeout(ok, ms)) } = o;
   const settingsFile = join(dir, "settings.json"), files = join(dir, "files"), key = `${platform}-${arch === "x64" ? "x64" : arch}`;
   mkdirSync(join(dir, "data"), { recursive: true, mode: 0o700 }); mkdirSync(join(dir, "run"), { recursive: true, mode: 0o700 });
   let settings = {}; try { settings = JSON.parse(readFileSync(settingsFile, "utf8")); } catch { /* 처음이거나 깨졌다. 다시 허락을 받는다 */ }
   if (!/^[0-9a-f]{32}$/.test(settings.device)) settings = { device: randomBytes(16).toString("hex"), tag: 0, accounts: {} };
+  //  켜지지 않은 판은 앱의 버전과 함께 적는다. 앱이 새로워지면 실행기가 고쳐졌을 수 있으니 그 판을 한 번 더 해 본다.
+  const trial = release && (edition ? `${release.version}@${edition}` : release.version);
   const save = () => { const t = `${settingsFile}.tmp`; writeFileSync(t, JSON.stringify(settings, null, 1), { mode: 0o600 }); renameSync(t, settingsFile); };
 
   let account = null, link = null, starting = null, abort = null, phase = "off";
@@ -163,7 +165,7 @@ export function createGuest(o) {
       log(`${spec.version} 판이 켜지지 않아 ${settings.good} 판으로 해 본다: ${e.message}`);
       return boot(release.version);
     }
-    settings.good = spec.version; if (avoid) settings.bad = avoid; save();
+    settings.good = spec.version; if (avoid) settings.bad = trial; save();
     void pruneReleases(files, [spec.version, release.version]);
     await syncNetwork(link);   // 켜는 사이에 사람이 허용을 바꿨을 수 있다
     await syncFolders().catch((e) => log(`폴더 연결: ${e.message}`)); same();
@@ -243,7 +245,7 @@ export function createGuest(o) {
   }
   /** 켤 판을 고른다. 새 판이 있으면 새 판, 없고 예전에 잘 켜진 판이 있으면 그것으로 바로 켜고 새 판은 뒤에서 받는다. 둘 다 없으면 받을 때까지 기다린다. */
   async function prepare(signal, avoid) {
-    const skip = settings.bad === release.version || avoid === release.version;
+    const skip = settings.bad === trial || avoid === release.version;
     const fresh = !skip && await haveRelease(files, release.version);
     const spec = fresh ? release : settings.good ? await haveRelease(files, settings.good) : null;
     if (!fresh && !(spec && skip)) {   // 켜지지 않던 판은 사람이 다시 시도하거나 앱이 새 판을 가져올 때까지 받지 않는다
@@ -440,11 +442,11 @@ export function createGuest(o) {
     //  파일만 있는 것은 준비된 것이 아니다. 재시작을 기다리는 동안 미리 받아 두기 때문이다.
     if (!mine().node) return void start();
     //  새 판을 받아 두었으면 도구까지 갖춘 다음에 쉰다. 세션을 열 때 비로소 도구를 받기 시작하면 그 세션에는 AI 가 없다.
-    if (settings.bad !== release.version && await haveRelease(files, release.version)) return toolsReady(release) ? set("idle") : void start();
+    if (settings.bad !== trial && await haveRelease(files, release.version)) return toolsReady(release) ? set("idle") : void start();
     const good = settings.good && await haveRelease(files, settings.good);
     if (!good || !toolsReady(good)) return void start();
     set("idle");
-    if (settings.bad !== release.version) fetchRelease().catch((e) => log(`새 판 받기: ${e.message}`));
+    if (settings.bad !== trial) fetchRelease().catch((e) => log(`새 판 받기: ${e.message}`));
   }
 
   return {

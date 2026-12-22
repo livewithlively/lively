@@ -374,7 +374,7 @@ const guest = GUEST_ON ? createGuestApp({
   //  실행기는 앱에 들어 있고 앱과 함께 서명된다. 개발 실행에서만 환경 변수로 바꾼다.
   source: (!app.isPackaged && process.env.LIVELY_GUEST_RUNNER) || join(process.resourcesPath || "", "guest", process.platform === "win32" ? "lively-guest-win.exe" : "lively-guest-mac"),
   releaseFile: (!app.isPackaged && process.env.LIVELY_GUEST_RELEASE) || join(dirname(fileURLToPath(import.meta.url)), "guest-release.json"),
-  hostname, hostNode: () => state.nodeId || null,
+  version: app.getVersion(), hostname, hostNode: () => state.nodeId || null,
   currentAuth: () => notifyConnection(), authFor: gatewayAuth, viewing: () => { const gw = selectedGatewayUrl || state.gatewayUrl || null; return gw === cloudOrNull() ? null : gw; },
   confirm: (spec) => confirmOnApp(spec),
   ask: async (spec) => (await (appWinVisible() ? dialog.showMessageBox(appWin, spec) : dialog.showMessageBox(spec)).catch(() => ({ response: -1 }))).response,
