@@ -21,7 +21,7 @@ export const toolSpec = (h) => spec("설치", `이 컴퓨터의 격리 실행에
 export function enableSpec({ state, harnesses, platform, autolaunch }) {
   const tools = state.harnesses.filter((h) => harnesses.includes(h.id));
   const lines = [
-    `· 라이블리의 전용 리눅스 환경 약 ${mb(state.bytes)}를 내려받습니다.`,
+    state.bytes ? `· 라이블리의 전용 리눅스 환경 약 ${mb(state.bytes)}를 내려받습니다.` : "· 라이블리의 전용 리눅스 환경은 이 컴퓨터에 이미 받아 둔 것을 씁니다.",
     ...tools.map(toolLine),
     `· 켜져 있는 동안 메모리를 최대 ${Math.round((state.size?.memoryMb ?? 0) / 1024)}GB까지 씁니다. 작업이 없으면 10분 뒤에 끕니다.`,
     ...(autolaunch ? [] : ["· 컴퓨터를 켤 때 라이블리 앱을 함께 켭니다. 설정에서 끌 수 있습니다."]),

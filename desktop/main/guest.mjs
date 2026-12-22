@@ -116,11 +116,13 @@ export function createGuest(o) {
     view = { state: "off", reason: "cut" }; onChange();
   }
 
+  let kept = false;   // 이 판을 이미 받아 두었다. 같은 컴퓨터의 다른 계정이 먼저 준비했으면 또 받지 않는다
   async function check() {
     let raw = null;
     try { raw = await askRunner(runner, ["readiness"], undefined, { run }); } catch (e) { log(`준비 확인: ${e.message}`); }
     const disk = await statfs(dir).then((s) => s.bavail * s.bsize / 2 ** 20, () => undefined);
-    const have = release && (await haveRelease(files, release.version) || settings.good && await haveRelease(files, settings.good));
+    kept = !!release && !!await haveRelease(files, release.version);
+    const have = kept || release && settings.good && await haveRelease(files, settings.good);
     readiness = { ...readinessOf(raw, { platform, arch, release: kernel, freeDiskMb: have ? undefined : disk }), cpus: raw?.cpus ?? 0, memoryMb: raw?.memoryMb ?? 0 };
     if (readiness.state === "ready" && !release) readiness = { ...readiness, state: "unsupported", reason: "virtualization-unavailable" };
     return readiness;
@@ -481,7 +483,7 @@ export function createGuest(o) {
       //  윈도우는 방금 끝난 게스트의 파일을 잠깐 놓지 않는다.
       await rm(join(dir, "data", `${me.key}.${platform === "win32" ? "qcow2" : "img"}`), { force: true, maxRetries: 20, retryDelay: 250 });
       delete settings.accounts[me.key];
-      if (!Object.values(settings.accounts).some((x) => x.enabled)) { await pruneReleases(files, []); delete settings.good; }
+      if (!Object.values(settings.accounts).some((x) => x.enabled)) { await pruneReleases(files, []); delete settings.good; kept = false; }
       save();
       if (node) await api("DELETE", `/api/ui/nodes/${node}`, undefined, me).catch((e) => log(`노드 지우기: ${e.message}`));
       if (account === me) { set("needs-consent", "not-enabled"); onChange(); }
@@ -515,7 +517,7 @@ export function createGuest(o) {
     state() {
       const a = mine();
       return { state: view.state, reason: view.reason, text: reasonText(view.reason), percent: view.percent ?? null, enabled: wanted(), prepared: !!a?.enabled, lan: !!a?.lan, sessions: lastStatus?.sandboxes ?? 0,
-        bytes: release?.bytes ?? 0, notices: release ? new URL("NOTICES.txt", release.base).href : null, node: a?.node ?? null, size: readiness ? guestSize(readiness) : null,
+        bytes: kept ? 0 : release?.bytes ?? 0, notices: release ? new URL("NOTICES.txt", release.base).href : null, node: a?.node ?? null, size: readiness ? guestSize(readiness) : null,
         folders: (a?.folders ?? []).map((f) => ({ id: f.id, name: f.name, write: f.write, ok: phase !== "running" || shares.get(f.id)?.ok !== false, reason: shares.get(f.id)?.reason ?? null })),
         harnesses: (release?.harnesses ?? []).map((h) => ({ id: h.id, name: h.name, vendor: h.vendor, bytes: h.bytes, version: h.version, wanted: !!a?.harnesses.includes(h.id), installing: installing.has(h.id), installed: phase === "running" ? installed(h.id) : !!a?.tools?.ids.includes(h.id) })) };
     },
