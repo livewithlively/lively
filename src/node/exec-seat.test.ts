@@ -23,8 +23,9 @@ async function world(t:TestContext) {
   const file=join(dir,"home","conv.jsonl"), log=join(dir,"log");
   let now=1_000_000, pid=0, jobs:string[]=[], fail:string|null=null, made=0;
   const spawnPane=async()=>{ const c=spawn("/bin/sh",["-c",'while :; do echo x >> "$0"; sleep 0.05; done',log],{stdio:"ignore",detached:true,env:{...process.env,LIVELY_SESSION_ID:id}}); pid=c.pid!; made++; await wait(60); };
+  let guard=true;
   const host:SeatHost={
-    now:()=>now, panes:async()=>pid && pidAlive(pid) ? [pid] : [], gone:async()=>!(pid && pidAlive(pid)),
+    now:()=>now, guard:async()=>guard, panes:async()=>pid && pidAlive(pid) ? [pid] : [], gone:async()=>!(pid && pidAlive(pid)),
     close:async()=>{ if (pid) await killSessionProcs(id,[{pid,born:await procBorn(pid)}]); },
     async create(_u,input) { if (fail==="before") throw Error("만들지 못함"); await spawnPane(); if (fail==="after") throw Error("답을 잃음"); return {id:(input as {preissued:{id:string}}).preissued.id} as never; },
     jobs:async()=>jobs, transcript:async()=>file, destination:async()=>file,
@@ -34,13 +35,14 @@ async function world(t:TestContext) {
   t.after(async()=>{ await host.close(user,id); await rm(dir,{recursive:true,force:true}); });
   const begin=(attempt:string,o:Record<string,unknown>={})=>seat.start({...ref(attempt),input:{preissued:{id}},leased:true,from:now,transcript:{bytes:Buffer.byteLength("한 줄\n"),sha256:sha("한 줄\n")},...o},user);
   return {seat,ref,id,file,dir,begin,spawnPane,record:()=>readRecord(id,join(dir,"exec")),write:(r:object)=>writeRecord(r as never,join(dir,"exec")),
-    set:(o:{now?:number;jobs?:string[];fail?:typeof fail})=>{ now=o.now??now; jobs=o.jobs??jobs; if ("fail" in o) fail=o.fail??null; }, tick:(ms:number)=>{ now+=ms; },
+    set:(o:{now?:number;jobs?:string[];fail?:typeof fail;guard?:boolean})=>{ guard=o.guard??guard; now=o.now??now; jobs=o.jobs??jobs; if ("fail" in o) fail=o.fail??null; }, tick:(ms:number)=>{ now+=ms; },
     now:()=>now, made:()=>made, alive:()=>!!pid && pidAlive(pid),
     moving:async()=>{ const len=async()=>(await readFile(log,"utf8").catch(()=>"")).length; const a=await len(); await wait(250); return await len()>a; }};
 }
 
 test("임대는 게이트웨이가 마지막으로 들은 이쪽 시각부터 센다. 늦게 닿은 시작은 띄우지 않는다",posix,async t=>{
   const w=await world(t), from=w.now();
+  w.set({guard:false}); assert.deepEqual(await w.begin("a1"),{state:"refused",code:"no-guard"},"만료를 멈출 감시가 없으면 맡지 않는다"); w.set({guard:true});
   w.tick(LEASE_MS+1);
   assert.deepEqual(await w.begin("a1",{from}),{state:"refused",code:"late"}); assert.equal(w.made(),0);
   assert.deepEqual(await w.begin("a1",{from:undefined}),{state:"refused",code:"late"},"시각이 없으면 임대를 지어내지 않는다");
@@ -100,7 +102,7 @@ test("옮기려고 멈춘 채 게이트웨이가 사라졌다 돌아오면, 아�
 
 test("스스로 끝난 세션은 더 청하지 않고, 같은 시도로 다시 뜨지 않는다",posix,async t=>{
   const w=await world(t); await w.begin("a1"); await w.seat.stop({...w.ref("없는시도")}); assert.ok(w.alive());
-  const pids=await sessionProcs(w.id,(await w.record())!.procs); for (const p of pids) process.kill(p,"SIGKILL"); while (w.alive()) await wait(20);
+  const pids=await sessionProcs(w.id,(await w.record())!.procs); for (const p of pids) try { process.kill(p,"SIGKILL"); } catch { /* 짧은 자식은 그 사이 끝난다 */ } while (w.alive()) await wait(20);
   assert.deepEqual(await w.seat.leaseAsk(),[]); const r=(await w.record())!; assert.deepEqual([r.attempt,r.leaseUntil],[null,null]);
   assert.deepEqual(await w.begin("a1"),{state:"refused",code:"retired"});
 });

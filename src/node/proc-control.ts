@@ -3,7 +3,7 @@
 import { execFile } from "node:child_process";
 import fsp from "node:fs/promises";
 import { promisify } from "node:util";
-import { pidAlive, sameProcess } from "./conv-probe.js";
+import { pidAlive, sameProcess } from "./proc-identity.js";
 import { readProcTable, type ProcEntry } from "../sessions/session-rss.js";
 
 const run=promisify(execFile);

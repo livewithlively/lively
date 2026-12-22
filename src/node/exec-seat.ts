@@ -12,6 +12,8 @@ import { freezeSession, killSessionProcs, procBorn, sessionProcs, thawSession, t
 
 export interface SeatHost {
   now():number;
+  /** 만료된 임대를 멈출 감시가 돌고 있나. 없으면 임대를 맡지 않는다. 끊긴 뒤에도 하네스가 계속 쓰게 된다. */
+  guard():Promise<boolean>;
   /** 판의 뿌리 프로세스. null이면 tmux를 보지 못했다(없다는 뜻이 아니다). */
   panes(session:string):Promise<number[]|null>;
   /** 끝났다는 확답만 true. */
@@ -82,6 +84,7 @@ export function execSeat(h:SeatHost,dir=execDir()) {
     const session=id(a), attempt=attemptOf(a);
     const roots=await rootsOf(h,session);
     if (!attempt || !roots?.length) return {ok:false,code:roots?"gone":"unknown",...at()};
+    if (a.leased===true && !await h.guard()) return {ok:false,code:"no-guard",...at()};
     return withRecord<Answer>(session,async r=>{
       const base=r??blankRecord(session,str(a.run)||session);
       if (base.retired.includes(attempt) || (base.attempt && base.attempt!==attempt)) return {value:{ok:false,code:"expired",...at()}};
@@ -222,6 +225,7 @@ export function execSeat(h:SeatHost,dir=execDir()) {
     const have=main?await measureTransferFile(main).catch(()=>null):null;
     const want=a.transcript as {bytes:number;sha256:string}|undefined;
     if (!attempt || input?.preissued?.id!==session) return {state:"refused",code:"invalid"};
+    if (a.leased===true && !await h.guard()) return {state:"refused",code:"no-guard"};
     return withRecord<Answer>(session,async r=>{
       const base=r??blankRecord(session,str(a.run)||session);
       if (base.retired.includes(attempt)) return {value:{state:"refused",code:"retired"}};

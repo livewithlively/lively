@@ -11,6 +11,7 @@
   "dist/node/exec-seat.js",
   "dist/node/lease-guard.js",
   "dist/node/proc-control.js",
+  "dist/node/proc-identity.js",
   "dist/node/workspace-jobs.js",
   "dist/node/workspace-pack-cli.js",
   "dist/node/workspace-pack.js",

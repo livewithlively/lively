@@ -9,7 +9,7 @@ import type { SessionInfo } from "../terminal/catalog.js";
 import { parseReportedPhase } from "../terminal/phase.js";
 import { getOpt } from "../terminal/tmux-exec.js";
 import { portableTransferBackend } from "./portable-transfer.js";
-import { grantLease, leaseOf, noteLease, renewLeases, type LeaseRow } from "./execution-lease.js";
+import { grantLease, lastConfirmed, leaseOf, noteLease, renewLeases, type LeaseRow } from "./execution-lease.js";
 import { LEASE_GRACE_MS, LEASE_MS } from "./lease-terms.js";
 import { bindTransferBackend, takeOver, takeOverOverdue, transferAtBoundary, type TransferBackend } from "./transfer-control.js";
 import { attemptCanWrite } from "./turn-transfer-store.js";
@@ -135,10 +135,12 @@ async function isIdle(a:Attempt):Promise<boolean> {
   const said=parseReportedPhase(await getOpt(a.run,"@box_state"));
   return said ? settled(said) : still((await listCentralSessions().catch(()=>[])).find(x=>x.id===a.run));
 }
-// 끊기던 때 턴이 돌고 있었거나, 중앙에 전하지 못한 말이 남았으면 하던 일이 있는 것이다.
+// 끊기던 때 턴이 돌고 있었거나, 마지막 확정 뒤에 받은 말이 있으면 하던 일이 있는 것이다. 보냈는지 모르는 말도 여기에 든다.
 async function pendingWork(a:Attempt,l:LeaseRow):Promise<boolean> {
   if (typeof l.state.phase==="string" && l.state.settled!==true) return true;
-  return !!await one(itemsPool,"SELECT 1 FROM org_session_outbox WHERE session_id=$1 AND status IN ('queued','sending') LIMIT 1",[a.run]);
+  const c=(await lastConfirmed(a))?.checkpoint;
+  return !!await one(itemsPool,`SELECT 1 FROM org_session_outbox WHERE session_id=$1 AND (status IN ('queued','sending')
+    OR status IN ('sent','delivered') AND (id>$2 OR id=ANY($3::bigint[]))) LIMIT 1`,[a.run,c?.inputSeq??0,c?.seal?.queued??[]]);
 }
 
 /** 꺼진 컴퓨터의 세션에 말을 걸었다. 임대가 끝났으면 곧바로, 아니면 끝나는 대로 중앙이 이어받는다. */

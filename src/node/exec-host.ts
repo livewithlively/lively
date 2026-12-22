@@ -9,11 +9,12 @@ import { findCodexRolloutAt, forkHomes } from "../terminal/session-fork-copy.js"
 import { forkCopyDest } from "../terminal/session-fork.js";
 import { listSessionPanePids, sessionGoneOnNode } from "../terminal/tmux-exec.js";
 import { removeSessionTokens } from "../terminal/session-token-file.js";
+import { ensureGuard } from "./lease-guard.js";
 import { readProcTable, sessionJobDetails } from "../sessions/session-rss.js";
 import type { SeatHost } from "./exec-seat.js";
 
 export const nodeSeatHost:SeatHost={
-  now:Date.now,
+  now:Date.now, guard:()=>ensureGuard(),
   // 목록을 못 본 것과 그 세션이 없는 것을 가른다. 서버가 아예 없으면 확답 술어에 한 번 더 묻는다.
   async panes(session) {
     const seen=await listSessionPanePids();

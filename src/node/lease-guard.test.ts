@@ -2,13 +2,13 @@
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { descendants, freezeSession, killSessionProcs, procBorn, sessionProcs, thawSession } from "./proc-control.js";
 import { blankRecord, readRecord, withRecord, writeRecord } from "./exec-record.js";
 import { enforceLeases, ensureGuard } from "./lease-guard.js";
-import { pidAlive } from "./conv-probe.js";
+import { pidAlive } from "./proc-identity.js";
 
 const wait=(ms:number)=>new Promise<void>(r=>setTimeout(r,ms));
 const until=async(ok:()=>Promise<boolean>|boolean,ms=8000)=>{ for(const end=Date.now()+ms;Date.now()<end;await wait(50)) if(await ok()) return true; return false; };
@@ -92,15 +92,23 @@ test("임대가 끝난 시도만 멈추고, 잡는 사이 갱신됐으면 그대
 test("감시는 에이전트 없이 따로 돌며 만료된 세션을 2초 안에 멈춘다",posix,async t=>{
   const s=await fakePane(t), dir=join(s.dir,"exec");
   await writeRecord({...blankRecord(s.id),attempt:"a",procs:s.roots,leaseUntil:Date.now()+1500},dir);
-  const pid=await ensureGuard(dir);
-  t.after(()=>{ try { process.kill(pid!,"SIGKILL"); } catch { /* 이미 끝났다 */ } });
-  assert.ok(await until(async()=>(await readFile(join(dir,"guard.pid"),"utf8").catch(()=>""))===pid+" dev"));
-  assert.equal(await ensureGuard(dir),pid,"이미 돌고 있으면 하나 더 띄우지 않는다");
+  const running=async()=>Number((await readFile(join(dir,"guard.pid"),"utf8")).split(" ")[0]);
+  assert.equal(await ensureGuard(dir),true,"돌고 있는 것을 확인한 다음에 답한다");
+  const pid=await running(); t.after(()=>{ try { process.kill(pid,"SIGKILL"); } catch { /* 이미 끝났다 */ } });
+  assert.equal(await ensureGuard(dir),true); assert.equal(await running(),pid,"이미 돌고 있으면 하나 더 띄우지 않는다");
   assert.ok(await moving(s.lines),"만료 전에는 멈추지 않는다");
   const due=(await readRecord(s.id,dir))!.leaseUntil!;
   assert.ok(await until(async()=>(await readRecord(s.id,dir))?.frozen==="lease"));
   assert.ok(Date.now()-due<2000,`만료 뒤 ${Date.now()-due}ms`);
   assert.equal(await moving(s.lines),false);
+});
+
+test("감시가 뜨지 못하면 있다고 답하지 않고, 번호만 같은 다른 프로그램도 감시로 읽지 않는다",posix,async t=>{
+  const dir=await mkdtemp(join(tmpdir(),"lease-none-")); t.after(()=>rm(dir,{recursive:true,force:true}));
+  assert.equal(await ensureGuard(dir,"/usr/bin/false"),false);
+  // 재부팅 뒤 같은 번호를 다른 프로그램이 받은 모양. 감시라면 매초 시각을 새로 한다.
+  await writeFile(join(dir,"guard.pid"),process.pid+" dev"); await utimes(join(dir,"guard.pid"),new Date(0),new Date(0));
+  assert.equal(await ensureGuard(dir,"/usr/bin/false"),false);
 });
 
 test("읽을 수 없는 기록은 없는 것으로 치지 않는다",async t=>{

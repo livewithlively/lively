@@ -41,7 +41,7 @@ import {
 import { execSeat } from "./exec-seat.js";   // #6704 — 실행 자리(시도 · 임대 · 이어 열기)
 import { nodeSeatHost } from "./exec-host.js";
 import { runPack } from "./workspace-jobs.js";
-import { ensureGuard } from "./lease-guard.js";
+import { enforceLeases, ensureGuard } from "./lease-guard.js";
 import { RENEW_MS } from "../agent-runtime/lease-terms.js";
 import { statePushKind, pushesStateAfter } from "./state-freshness.js";   // #2600 T2 d6 — «봤는데 그대로» 는 침묵이 아니라 박동 · 아웃박스 걸음은 강제 push 면제(#3773)
 // 위탁 태스크(P2) — 러너/리소스 샘플러는 중앙(게이트웨이 내장 노드)과 공유(node/tasks.ts).
@@ -369,14 +369,14 @@ const seat = execSeat(nodeSeatHost);
 async function runExec(args: Record<string, unknown>): Promise<unknown> {
   const user = (args.user ?? {}) as LivelyUser;
   switch (args.op) {
-    case "adopt": { const r = await seat.adopt(args); void ensureGuard().catch(() => undefined); return r; }
+    case "adopt": return seat.adopt(args);
     case "prepareTransfer": return seat.prepareTransfer(args);
     case "resume": return seat.resume(args);
     case "read": return seat.read(args);
     case "stop": return seat.stop(args);
     case "put": return seat.put(args);
     case "commit": return seat.commit(args, user);
-    case "start": { const r = await seat.start(args, user); void ensureGuard().catch(() => undefined); return r; }
+    case "start": return seat.start(args, user);
     case "observe": { const r = await seat.observe(args); return r.state === "running" ? { ...r, dir: await sessionDir(String(args.session)).catch(() => null) } : r; }
     case "files": case "filesStatus": return runPack(args.op, args);
     default: throw new Error(`exec: 모르는 연산 ${String(args.op)}`);
@@ -982,7 +982,11 @@ function connect(): void {
   const askLeases = async (): Promise<void> => {
     const seats = await seat.leaseAsk();
     if (!seats.length) return;
-    void ensureGuard().catch(() => undefined);
+    //  감시가 죽었으면 다시 띄운다. 띄우지 못하는 동안은 에이전트가 대신 만료를 본다.
+    if (!await ensureGuard().catch(() => false)) {
+      logger.warn("임대 감시를 띄우지 못했다 — 에이전트가 대신 본다");
+      await enforceLeases();
+    }
     if (ws.readyState !== WebSocket.OPEN) return;
     const at = Date.now();
     leaseAsks.add(at);

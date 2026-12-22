@@ -4,7 +4,6 @@ import fs from "node:fs";
 import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { SESSION_ID_RE } from "../org/auth/agent-identity.js";
 import type { ProcRef } from "./proc-control.js";
 
 export interface ExecRecord {
@@ -17,9 +16,11 @@ export interface ExecRecord {
   retired:string[];
 }
 const RETIRED_MAX=50;
+// 세션 번호가 그대로 파일 이름이 된다. 폴더를 벗어날 수 있는 이름은 받지 않는다.
+const FILE_NAME=/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 export const execDir=(home=process.env.LIVELY_HOME||os.homedir())=>path.join(home,".lively","exec");
 const fileOf=(session:string,dir:string)=>{
-  if (!SESSION_ID_RE.test(session)) throw Error("세션 번호 형식이 잘못되었습니다");
+  if (!FILE_NAME.test(session)) throw Error("세션 번호 형식이 잘못되었습니다");
   return path.join(dir,session+".json");
 };
 export const blankRecord=(session:string,run=session):ExecRecord=>

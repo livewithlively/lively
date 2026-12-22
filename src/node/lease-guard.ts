@@ -8,10 +8,10 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { execDir, listRecords, withRecord } from "./exec-record.js";
 import { freezeSession } from "./proc-control.js";
-import { pidAlive } from "./conv-probe.js";
+import { pidAlive } from "./proc-identity.js";
 
 export const GUARD_POLL_MS=1_000;
-const IDLE_EXIT_MS=60_000;
+const IDLE_EXIT_MS=60_000, BEAT_MS=10_000;
 
 /** 만료된 임대를 찾아 멈춘다. 멈춘 세션 번호를 돌려준다. */
 export async function enforceLeases(dir=execDir(),now=Date.now,freeze=freezeSession):Promise<string[]> {
@@ -38,6 +38,8 @@ export async function guardMain(dir:string,version:string):Promise<void> {
   for (;;) {
     const mine=(await fsp.readFile(pidFile,"utf8").catch(()=>"")).trim()===me;
     if (!mine) return; // 새로 뜬 감시가 자리를 넘겨받았다.
+    const now=new Date();
+    await fsp.utimes(pidFile,now,now).catch(()=>undefined);
     if ((await listRecords(dir)).some(r=>r.leaseUntil!==null)) idle=Date.now();
     else if (Date.now()-idle>IDLE_EXIT_MS) { await fsp.rm(pidFile,{force:true}); return; }
     await enforceLeases(dir).catch(()=>undefined);
@@ -48,10 +50,20 @@ export async function guardMain(dir:string,version:string):Promise<void> {
 declare const __LEASE_GUARD__:string|undefined;
 const source=typeof __LEASE_GUARD__==="string" ? __LEASE_GUARD__ : null;
 const version=source ? createHash("sha256").update(source).digest("hex").slice(0,12) : "dev";
-/** 감시가 없거나 옛 판이면 띄운다. 새 감시가 자리를 적으면 옛 감시는 스스로 물러난다. 배포 묶음에서는 본문을 파일로 풀어 띄운다. */
-export async function ensureGuard(dir=execDir(),exe=process.execPath):Promise<number|null> {
-  const [pid,running]=(await fsp.readFile(path.join(dir,"guard.pid"),"utf8").catch(()=>"")).trim().split(" ");
-  if (Number(pid)>1 && running===version && pidAlive(Number(pid))) return Number(pid);
+// 번호만 보면 재부팅 뒤 같은 번호를 받은 다른 프로그램을 감시로 읽는다. 감시가 매번 새로 하는 시각까지 본다.
+async function watching(dir:string):Promise<boolean> {
+  const file=path.join(dir,"guard.pid"), [pid,running]=(await fsp.readFile(file,"utf8").catch(()=>"")).trim().split(" ");
+  const st=await fsp.stat(file).catch(()=>null);
+  return Number(pid)>1 && running===version && !!st && Math.abs(Date.now()-st.mtimeMs)<BEAT_MS && pidAlive(Number(pid));
+}
+let starting:Promise<boolean>|null=null;
+/** 감시가 없거나 옛 판이면 띄우고, 돌고 있는 것을 확인한다. false면 이 컴퓨터는 임대를 맡을 수 없다. */
+export function ensureGuard(dir=execDir(),exe=process.execPath):Promise<boolean> {
+  return starting ??= launch(dir,exe).finally(()=>{ starting=null; });
+}
+// 새 감시가 자리를 적으면 옛 감시는 스스로 물러난다. 배포 묶음에서는 본문을 파일로 풀어 띄운다.
+async function launch(dir:string,exe:string):Promise<boolean> {
+  if (await watching(dir)) return true;
   await fsp.mkdir(dir,{recursive:true,mode:0o700});
   let file=fileURLToPath(new URL("./lease-guard-main.js",import.meta.url));
   if (source) {
@@ -60,7 +72,9 @@ export async function ensureGuard(dir=execDir(),exe=process.execPath):Promise<nu
   }
   const {TMUX:_t,TMUX_PANE:_p,LIVELY_SESSION_ID:_s,...env}=process.env;
   const child=spawn(exe,[file,dir,version],{detached:true,stdio:"ignore",windowsHide:true,env:{...env,ELECTRON_RUN_AS_NODE:"1"}});
-  child.on("error",()=>undefined);
+  let ended=false;
+  child.once("error",()=>{ ended=true; }); child.once("exit",()=>{ ended=true; });
   child.unref();
-  return child.pid??null;
+  for (const end=Date.now()+15_000;!ended && Date.now()<end;await new Promise(r=>setTimeout(r,50))) if (await watching(dir)) return true;
+  return watching(dir);
 }
