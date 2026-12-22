@@ -90,8 +90,13 @@ await flowTest("me", async ({ chk, slack, owner, U1, W1, URL0, connectRuntime, w
       if (v.ok && input.agentKey === "sales") v.policy.agent = { key: "sales", name: "영업팀장", memberId: "agent-sales", sponsor: "u1" };
       return v;
     };
-    await mention("U0000001", "영업팀장한테 이번 주 매출 물어봐", { ts: root });
-    const a = await started(n+1);
+    policy.peers = async () => [{ key: "sales", name: "영업팀장" }];
+    await mention("U0000001", "영업팀장이나와봐 이번 주 매출 알려줘", { ts: root });
+    const first = await started(n+1);
+    chk("E12 일반 문장은 그대로 기본 에이전트가 받는다", first.policy.agent.key === "liv" && first.prompt.includes("영업팀장이나와봐") && first.prompt.includes("conversation_agent"));
+    await inT(() => rt.relay(first.runId, "handoff", "sales"));
+    await end(first, { status: "done", text: "인계", answers: [] });
+    const a = await started(n+2);
     chk("E12 지명한 담당자의 정책과 계정으로 실행", a.policy.agent.key === "sales" && a.requester.actor.memberId === "u1" && asked.at(-1).agentKey === "sales" && a.prompt.includes("이번 주 매출"), a.policy.agent.key);
     await inT(() => rt.segmentTick(a.ref, { draft: ["이번 주 숫자는 123"] }));
     await shown(root, "123");
@@ -111,11 +116,11 @@ await flowTest("me", async ({ chk, slack, owner, U1, W1, URL0, connectRuntime, w
       chk("E12 사진을 내리면 주소도 폐기된다", (await read("w1")).status === 404);
     }
     await reply("U0000001", "전주도 확인해 줘", root);
-    const b = await started(n+2);
+    const b = await started(n+3);
     chk("E12 같은 스레드의 같은 사람은 담당자를 이어 간다", b.policy.agent.key === "sales" && b.prompt.includes("123"), b.policy.agent.key);
     await end(b, { status: "done", text: "지난 주 숫자는 456입니다." }); await shown(root, "456");
     await mention("U0000002", "내 일정 알려줘", { root });
-    const other = await started(n+3);
+    const other = await started(n+4);
     chk("E12 다른 사람에게는 담당자와 그 담당자의 실행 기록을 넘기지 않는다", other.policy.agent.key === "liv" && !other.prompt.includes("456") && !other.prompt.includes("123"), other.policy.agent.key);
     await end(other, { status: "done", text: "확인했어요." }); await shown(root, "확인했어요");
   }

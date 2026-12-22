@@ -2,6 +2,7 @@
 //  에이전트는 이 신원의 권한으로 일한다(책임자 · 요청자의 신원을 빌리지 않는다). 권한(역할 · 팀 · 데이터소스)은 관리자가 구성원처럼 정한다.
 //  «에이전트 구성원» 판정은 kind 가 아니라 agent.member_id 연결이다 — kind 는 관리자가 바꿀 수 있어서다(격리 리뷰 R1 F5).
 //  만들기는 기록 트랜잭션 밖(커밋 뒤)에서 한다: 기록 트랜잭션은 기록 표만 알고, 구성원 저장은 따로 커밋해서 되돌려지면 고아가 남는다(R1 F1).
+import { fillAgentAvatar } from "./agent-avatar.js";
 import { itemsPool } from "../../db/client.js";
 import { getMember, upsertMember } from "../../org/store/members.js";
 import { registryModeActive } from "../../org/tenancy/state.js";
@@ -101,8 +102,10 @@ export async function ensureAgentMember(agent: { id: number | string; key: strin
     const winner = await agentMemberId(agent.id);
     if (!winner) throw new Error(`에이전트 '${agent.key}' 의 구성원을 잇지 못했습니다`);
     if (created && chosen !== winner) await upsertMember({ id: chosen, state: "inactive" }, "system", "agent-record").catch((e) => logger.warn({ err: String(e), member: chosen }, "[agent-member] 진 쪽 구성원을 끄지 못했다"));
+    await fillAgentAvatar(agent.key, winner);
     return winner;
   }
+  await fillAgentAvatar(agent.key, chosen);
   await joinWorkspace(chosen);
   return chosen;
 }
@@ -119,9 +122,11 @@ export async function syncAgentMember(agent: { key: string; name: string; stage:
   if (!m) {
     logger.warn({ agent: agent.key, member: agent.member_id }, "[agent-member] 이어진 구성원이 없어 다시 만든다");
     await upsertMember({ id: agent.member_id, kind: "agent", display_name: agent.name, state: want }, "system", "agent-record");
+    await fillAgentAvatar(agent.key, agent.member_id);
     await joinWorkspace(agent.member_id);
     return;
   }
+  if (m.kind === "agent" && !m.avatar && !m.avatar_char && !m.avatar_color) await fillAgentAvatar(agent.key, agent.member_id);
   const scopes = Array.isArray(m.scopes) ? m.scopes : [];
   const overpowered = m.role === "admin" || m.role === "owner" || scopes.some((x) => x === "admin" || x === "runtime");
   if (!overpowered && m.display_name === agent.name && m.state === want && m.kind === "agent") return;
