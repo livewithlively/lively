@@ -186,7 +186,7 @@ const APPS_NOT_MOVED = new Set(["agent-record", "agile", "ai-session", "archive"
 const APPS_PAGE_ONLY = new Set(["deck-edit"]);
 /** 빌드된 앱을 불러오는 파일. 게이트웨이에 하나다. */
 const APP_LOADERS = new Set(["src/apps/builtin-servers.ts"]);
-const BUILT_APPS_RE = /["'`]builtin-apps["'`/]/;
+const BUILT_APPS_RE = /["'`](?:[^"'`\s]*\/)?builtin-apps["'`/]/;
 
 // db/client 는 pg 외 우리 모듈 import 0 (R10 leaf 계약)
 const LEAF_FILES = ["src/db/client.ts", "src/http-error.ts"];
@@ -319,14 +319,14 @@ for (const leaf of LEAF_FILES) {
 // ── ④ 앱 경계(#6759) ──
 {
   /** 실행 때 가져오는 것 전부 — 정적 + 글자로 적은 import(). */
-  const runtimeSpecs = (src) => [...staticSpecs(src), ...[...src.matchAll(/\bimport\(\s*["'`]([^"'`]+)["'`]/g)].map((m) => m[1])];
+  const runtimeSpecs = (src) => [...staticSpecs(src), ...[...src.matchAll(/(?<!\btypeof\s+)\bimport\(\s*["'`]([^"'`]+)["'`](?!\s*\)\s*\.\s*[A-Z])/g)].map((m) => m[1])];
   for (const f of files) {
     const from = rel(f);
     if (/\.test\.ts$/.test(from)) continue;
     const src = fs.readFileSync(f, "utf8");
     const own = /^apps\/[^/]+\/[^/]+\//.exec(from)?.[0];
     const specs = runtimeSpecs(src);
-    if (own && (specs.includes("pg") || /\bcreateRequire\b/.test(src))) problems.push(`앱 경계 [데이터베이스는 lively.db 로만 쓴다 — 워크스페이스 격리가 거기 있다]: ${from}`);
+    if (own && (specs.some((s) => /^(?:pg(?:$|[-/])|postgres$|drizzle-orm\/(?:node-postgres|postgres-js))/.test(s)) || /\bcreateRequire\b/.test(src))) problems.push(`앱 경계 [데이터베이스는 lively.db 로만 쓴다 — 워크스페이스 격리가 거기 있다]: ${from}`);
     for (const s of specs.filter((x) => x.startsWith("."))) {
       const to = rel(path.resolve(path.dirname(f), s));
       if (own ? !to.startsWith(own) : to.startsWith("apps/")) problems.push(`앱 경계 [${own ? "앱은 자기 폴더의 코드만 가져온다 — 코어 기능은 lively 손잡이로" : "코어는 앱 코드를 가져오지 않는다 — 등록부로 부른다"}]: ${from} -> ${to}`);
@@ -337,7 +337,7 @@ for (const leaf of LEAF_FILES) {
   for (const id of fs.readdirSync(builtin)) {
     const moved = ["ui/main.ts", "server/index.ts"].some((p) => fs.existsSync(path.join(builtin, id, p)));
     //  코드가 있는 기본 앱의 ui/ · server/ · shared/ 는 설치할 묶음에 들지 않는다(src/apps/package-hash.ts). 매니페스트가 그 안의 파일을 가리키면 그 묶음을 다시 깔 수 없다.
-    const inCode = moved && /"(?:ui|server|shared)\/[^"]*"/.exec(fs.readFileSync(path.join(builtin, id, "lively-app.json"), "utf8"))?.[0];
+    const inCode = moved && /"(?:\.\/)?(?:ui|server|shared)\/[^"]*"/.exec(fs.readFileSync(path.join(builtin, id, "lively-app.json"), "utf8"))?.[0];
     if (inCode) problems.push(`앱 ${id} 의 매니페스트가 코드 폴더의 파일을 가리킨다: ${inCode}`);
     if (moved === APPS_NOT_MOVED.has(id) && !APPS_PAGE_ONLY.has(id)) {
       problems.push(moved ? `앱 ${id} 은(는) 이미 옮겼다 — APPS_NOT_MOVED 에서 지운다` : `새 앱 ${id} 에 코드 입구(ui/main.ts 또는 server/index.ts)가 없다`);
