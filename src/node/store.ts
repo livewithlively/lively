@@ -32,6 +32,10 @@ export interface OrgNode {
   stop_rule?: unknown;
   /** #6097 — 노드 작업 기본 켬(저장소 자동 정리)을 깐 시각. null = 아직(scheduler/node-action-defaults). */
   action_defaults_at?: string | null;
+  /** #6707 — 고객 기기의 격리 실행 환경이면 그 상태(guest.ts guestOf 로 읽는다). null = 보통 노드. */
+  guest?: unknown;
+  /** #6707 — 같은 기기에서 직접 도는 노드의 id. */
+  host_node?: string | null;
   last_seen: string | null; created_by: string | null; created_at: string; updated_at: string;
 }
 

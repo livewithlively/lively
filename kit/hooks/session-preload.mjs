@@ -15,7 +15,7 @@
 //        + [라이브 현황 (게이트웨이, 토큰 필요)]. 어느 쪽이든 있으면 주입, 둘 다 없으면 무동작(fail-open).
 //   ※ Codex 는 ~/.codex/AGENTS.md 로 정적 org-context 를 네이티브 로드하므로(어댑터가 발행), 본 훅의
 //     정적 블록은 Claude 와의 동작 패리티/이중 안전망용이다(중복돼도 무해 — 같은 비밀-없는 텍스트).
-import { readFileSync, writeFileSync, mkdirSync, existsSync, copyFileSync, realpathSync, rmSync, chmodSync, statSync } from "node:fs";
+import { readFileSync, writeFileSync, mkdirSync, existsSync, copyFileSync, realpathSync, rmSync, chmodSync, statSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -668,6 +668,24 @@ export function repoStatusNotice(cwd = process.cwd()) {
   } catch { return null; }   // 마커 파손·권한 등 — 통지 실패가 세션을 막지 않는다
 }
 
+// ── 사람이 연결한 폴더(#6707) ───────────────────────────────────────────────
+//  고객의 맥·윈도우 안 격리 환경에서 도는 세션에만 이 자리가 있다(lvly-cloud sessionbroker LINKED_MOUNT). 없는 세션에는 아무 말도 하지 않는다.
+//  이걸 모르는 AI 는 사람의 컴퓨터에 있는 파일을 «없다» 고 하거나, 사람이 쓰는 원본에 결과물을 흩어 놓는다.
+export function linkedFoldersNotice(dir = "/work/linked") {
+  try {
+    if (!existsSync(dir)) return null;
+    const names = readdirSync(dir).filter((n) => !n.startsWith(".")).slice(0, 20);
+    return [
+      "## 이 컴퓨터에서 연결한 폴더 (#6707)",
+      `이 세션은 사람의 컴퓨터 안에 있는 격리 환경에서 돕니다. 그 컴퓨터의 파일은 사람이 연결한 폴더만 \`${dir}/\` 아래에서 볼 수 있습니다.`,
+      names.length ? `지금 연결된 폴더: ${names.map((n) => `\`${dir}/${n}\``).join(", ")}`
+        : "지금 연결된 폴더가 없습니다. 그 컴퓨터의 파일이 필요하면 라이블리 앱의 설정 «내 컴퓨터»에서 폴더를 연결해 달라고 사람에게 말하세요.",
+      "- 사람이 도중에 폴더를 더하거나 끊을 수 있습니다. 없다고 답하기 전에 이 자리를 다시 확인하세요. 읽기만 허용된 폴더에는 쓸 수 없습니다.",
+      "- 여기 있는 파일은 사람이 쓰는 원본입니다. 프로젝트의 결과물은 지금 작업 폴더에 두고, 사람이 부탁했을 때만 여기에 쓰세요.",
+    ].join("\n");
+  } catch { return null; }   // 막 끊긴 폴더 등 — 안내 실패가 세션을 막지 않는다
+}
+
 // 업데이터가 남긴 1회성 안내를 읽고 지운다(다음 세션엔 안 뜬다).
 function takeUpdateNotice() {
   try {
@@ -825,7 +843,7 @@ async function main() {
   }
   if (!route && !SPAWNED && await scopeGate(input).catch(() => true)) { safeExit(0); return; }   // 기록 범위 밖(#5016) · 꺼 둔 세션 — 아래 전부 건너뜀
   // 레포 준비 실패 통지(#1155) — 로컬 마커만 읽으므로 토큰 유무와 무관하게 항상 계산한다(무토큰 세션도 코드는 필요하다).
-  const repoNotice = repoStatusNotice();
+  const repoNotice = [repoStatusNotice(), linkedFoldersNotice()].filter(Boolean).join("\n\n") || null;
   if (!TOKEN) { emitContext(withRo([repoNotice, STATIC].filter(Boolean).join("\n\n"))); process.exit(0); }  // 토큰 없으면 라이브 스킵, 정적 org-context 만 주입(멤버 기본 상태)
   try {
     const sleep = (ms) => new Promise((r) => setTimeout(r, ms, null));
