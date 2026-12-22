@@ -81,6 +81,8 @@ export interface PlaceNode {
   harnesses: readonly string[];
   /** (#6237) 그 컴퓨터의 AI 로그인 표(노드 보고 — 하네스 키 → 참 · 거짓, 없는 키 = 모름). null · 생략 = 구 번들(모름). */
   logins?: Readonly<Record<string, boolean>> | null;
+  /** #6707 — 내 컴퓨터 안의 격리 실행. 직접 도는 컴퓨터가 있으면 그것이 먼저다(화면 run-prefs defaultNodeId 와 같은 규칙). */
+  guest?: unknown;
 }
 
 /** 정한 자리 — nodeId '' 면 중앙. fellBack = 설정값의 컴퓨터를 못 써서 규칙으로 돌아왔다(왜). */
@@ -122,6 +124,7 @@ export function chooseConnectPlace(nodes: readonly PlaceNode[], pref: string, lo
   const local = (n: PlaceNode): number => Number(n.mine && n.id === localNode);
   const best = candidates.slice().sort((a, b) =>
     rank(b) - rank(a)
+    || (a.guest ? 1 : 0) - (b.guest ? 1 : 0)
     || local(b) - local(a)
     || (rank(a) === 1 ? b.sessions - a.sessions : 0)
     || (b.connectedAt ?? 0) - (a.connectedAt ?? 0))[0];

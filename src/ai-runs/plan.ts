@@ -2,7 +2,7 @@
 //
 //  설계(app-framework-v2-general-web-design §3-E · §4 · §5 · §12 ④·⑤-3·⑤-5):
 //   · 입구 하나 `/_lively/ai/runs` — 앱은 작업 단위(프롬프트 · 결과 스키마 · 파일 · 작업 이름)로 보내고 실행 계정을 고르지 않는다.
-//   · 실행 계정은 게이트웨이가 **작업별 > 앱별 > 워크스페이스 기본값** 순으로 고른다(resolveAccount).
+//   · 실행 계정은 게이트웨이가 고른다 — 지정해 둔 것이 **작업별 > 앱별 > 워크스페이스 기본값** 순으로 먼저이고(resolveAccount), 없거나 그 요청에 못 쓰면 요청한 사람 → 워크스페이스 → API 키 차례다(#6745 · account.ts).
 //   · 실행 자리 = 작업 종류 × 실행 계정: 단발 + API 키 → LLM 프록시(컨테이너 없음) · 그 밖(단발+구독 · 에이전트 전부) → 작업 컨테이너(executorFor).
 //   · 구독은 «그 사람 본인(그 세션의 AI 포함) · 그 사람 세션에 초대받아 함께 보는 사람» 의 요청에만(#4423 · 상민 2026-10-19) — subscriptionRefusal.
 //     예외 하나 — 공용 시트(#5081 · 상민 2026-10-28): 관리자가 지정하고 그 계정 본인이 동의한 구독은 워크스페이스 구성원 누구의 요청이든 받는다.
@@ -34,8 +34,10 @@ export interface AiAccountSettings {
   apps?: Record<string, { default?: AiAccount; jobs?: Record<string, AiAccount> }>;
   /** #5081 공용 시트 지정 — 구성원 id → 승인 · 동의. */
   service_seats?: Record<string, ServiceSeat>;
-  /** #6667 공용 구독 — 앞에서부터 쓴다. 관리자가 화면에서 로그인해 더한다(agent-runtime/shared-subscriptions). */
+  /** #6667 예전 공용 구독 — 지금은 워크스페이스 계정(#6745 org_ai_account)이 대신한다. 옛 판으로 되돌릴 때를 위해 읽은 그대로 둔다(ai-accounts/legacy 가 한 번 옮긴다). */
   shared_subscriptions?: SharedSubscription[];
+  /** 위 목록을 워크스페이스 계정으로 옮긴 때(ISO). 있으면 다시 옮기지 않는다. */
+  shared_moved_at?: string;
 }
 /**
  * 공용 구독 하나(#6667). id 는 구성원이 아니라 그 로그인의 이름표다 — 토큰은 자격 저장소의 `member:<id>` 칸에 암호화해 두고, 작업 행의 실행 계정(account_member)에 이 id 를 적는다.
@@ -117,6 +119,7 @@ export function parseAccountSettings(raw: unknown): AiAccountSettings {
     }
     if (list.length) out.shared_subscriptions = list.slice(0, SHARED_SUBSCRIPTIONS_MAX);
   }
+  if (str(o.shared_moved_at)) out.shared_moved_at = String(o.shared_moved_at);
   return out;
 }
 

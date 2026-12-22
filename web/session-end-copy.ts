@@ -50,7 +50,8 @@ export function endedSessPhrase(s: SessLike | null | undefined): string {
     //  사라짐은 원인을 단정하지 않는다 — 아는 것은 «끝낸 자리가 아무것도 안 적었다» 뿐이다(격리 리뷰).
     if (why === 'lost') return '끝난 이유를 알 수 없는 세션';
     if (why === 'harness_crash') return 'AI 가 오류로 끝난 세션';
-    return '메모리가 모자라 멈춘 세션';
+    //  적힌 까닭 없이 일하던 중에 꺼졌다(컴퓨터가 꺼졌거나 앱이 다시 시작했다). 메모리 탓이라고 단정하지 않는다.
+    return s.oomKilled ? '메모리가 모자라 멈춘 세션' : '일하던 중에 끊긴 세션';
   }
   if (k === 'system') {
     const sw = s.stopNote && typeof s.stopNote.why === 'string' ? s.stopNote.why : '';

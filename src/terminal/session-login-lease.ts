@@ -31,6 +31,11 @@ export const LEASE_WANT_MS = 75 * 60_000;
  *  수십 분이라 30분을 바닥으로 둔다(판 상한 1시간을 다 쓰는 판은 드물고, 그 경우는 인증 실패로 끝나 다음 실행이 새 토큰으로 돈다).
  */
 export const LEASE_MIN_MS = 30 * 60_000;
+/**
+ * 이만큼 아래로 남아야 갱신을 시도한다 — Claude Code 는 5분쯤 남았을 때부터 토큰을 갱신한다(실측 2026-12-22 · 2.1.353: 4분이면 갱신하고 9분 · 20분이면 하지 않는다).
+ *  그보다 많이 남았을 때 돌리면 모델만 한 번 부르고 토큰은 그대로다. 게다가 그 «실패» 가 15분을 쉬게 해, 정작 갱신될 때를 놓쳤다(#6745).
+ */
+export const REFRESHABLE_MS = 4.5 * 60_000;
 /** 갱신 한 번의 상한(자리 확보 + claude 한 판). */
 const REFRESH_TIMEOUT_MS = 150_000;
 /** 갱신 자리 이름 — 대화형 로그인(`claude`) · 커넥터 확인(`ac-claude`) · 자료 정리 승인(`hl-claude`) 자리와 섞지 않는다. */
@@ -164,6 +169,15 @@ export async function claudeSessionLoginPresent(memberId: string, inject?: Parti
     return !!parseClaudeLogin((await d.read(memberId)) ?? "");
   } catch { return false; }
 }
+/** 빌려 주기엔 모자라고 갱신하기엔 이른 토큰 — 갱신할 수 있게 되는 때(ms). */
+const refreshableAt = new Map<string, number>();
+/** 갱신할 수 있게 될 때까지 이만큼은 기다리게 한다 — 대기열은 10분을 기다리고(task-scheduler QUEUE_MAX_MS) 갱신에 2분 반까지 걸린다. 더 멀면 종전처럼 «자격 없음» 으로 끝내고 알린다. */
+export const SOON_MS = 6 * 60_000;
+/** 기다리면 새 토큰이 생기나 — 뒤에서 갱신하는 중이거나, 곧 갱신할 수 있게 된다. 배차 쪽이 «자격 없음» 으로 끝내지 않고 다음 틱을 기다린다. */
+export function sessionLeaseSoon(key: string, now = Date.now()): boolean {
+  const left = (refreshableAt.get(key) ?? 0) - now;
+  return refreshing.has(key) || (left > 0 && left <= SOON_MS);
+}
 /** 갱신을 시도했는데도 못 빌린 사람은 이 동안 다시 갱신하지 않는다 — 배치마다 자리(컨테이너)를 띄우지 않게. */
 export const REFRESH_BACKOFF_MS = 15 * 60_000;
 const refreshFailedAt = new Map<string, number>();
@@ -186,6 +200,14 @@ export async function claudeSessionAccessToken(
       const v = leaseVerdict(first, d.now());
       if (v === "none") return null;
       if (v === "ok") return first!.accessToken;
+      //  아직 갱신될 때가 아니다 — 돌려도 토큰은 그대로다. 쓸 만큼 남았으면 빌려 주고, 아니면 갱신할 수 있을 때까지 기다리게 한다.
+      const left = first!.expiresAt === null ? 0 : first!.expiresAt - d.now();
+      if (left > REFRESHABLE_MS) {
+        if (left >= LEASE_MIN_MS) return first!.accessToken;
+        refreshableAt.set(key, first!.expiresAt! - REFRESHABLE_MS);
+        return null;
+      }
+      refreshableAt.delete(key);
       //  모자라다 — 그 사람 자리에서 갱신을 시도한다(최근에 실패했으면 건너뛴다).
       const failed = refreshFailedAt.get(key) ?? 0;
       if (opts.background) {
@@ -218,6 +240,6 @@ export async function claudeSessionAccessToken(
 }
 
 /** (시험용) 겹침 · 쉬는 표를 비운다. */
-export function _resetLeaseStateForTest(): void { inflight.clear(); refreshFailedAt.clear(); refreshing.clear(); }
+export function _resetLeaseStateForTest(): void { inflight.clear(); refreshFailedAt.clear(); refreshing.clear(); refreshableAt.clear(); }
 /** (시험용) 뒤에서 도는 갱신이 끝날 때까지 기다린다. */
 export async function _settleLeaseRefreshForTest(key: string): Promise<void> { await refreshing.get(key); }

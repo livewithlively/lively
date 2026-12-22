@@ -83,11 +83,15 @@ export function mergeNodeStopRuleOverride(
   return { ok: true, value: parseNodeStopRuleOverride(next) };
 }
 
-/** 워크스페이스 기본값 + 컴퓨터별 값 → 이 컴퓨터에 적용되는 값. */
-export function effectiveNodeStopRule(ws: WorkspaceNodeStop, o: NodeStopRuleOverride | null | undefined): NodeStopRuleEffective {
+/**
+ * 워크스페이스 기본값 + 컴퓨터별 값 → 이 컴퓨터에 적용되는 값.
+ *  격리 실행(#6707 고객 기기의 가상 머신)은 기본으로 켠다. 세션이 하나라도 떠 있으면 그 컴퓨터의 메모리를 몇 GB 쥐고 있고, 세션이 모두 끝나야 스스로 꺼져 돌려준다.
+ *  끝낸 세션은 다시 열면 같은 대화로 이어진다.
+ */
+export function effectiveNodeStopRule(ws: WorkspaceNodeStop, o: NodeStopRuleOverride | null | undefined, guest = false): NodeStopRuleEffective {
   const pick = (own: number | null | undefined, base: number): [number, NodeStopRuleSource] =>
     typeof own === "number" ? [own, "node"] : [base, "workspace"];
-  const [enabled, sEnabled]: [boolean, NodeStopRuleSource] = typeof o?.enabled === "boolean" ? [o.enabled, "node"] : [!!ws.node_stop_enabled, "workspace"];
+  const [enabled, sEnabled]: [boolean, NodeStopRuleSource] = typeof o?.enabled === "boolean" ? [o.enabled, "node"] : [guest || !!ws.node_stop_enabled, "workspace"];
   const [doneMin, sDone] = pick(o?.done_minutes, ws.node_stop_done_minutes);
   const [askingMin, sAsking] = pick(o?.asking_minutes, ws.node_stop_asking_minutes);
   const [unknownMin, sUnknown] = pick(o?.unknown_minutes, ws.node_stop_unknown_minutes);
