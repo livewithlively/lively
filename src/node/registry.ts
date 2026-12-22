@@ -843,10 +843,17 @@ export async function nodeSessionGone(nodeId: string, sessionId: string): Promis
   return await nodeRpc<boolean>(nodeId, "gone", { id: sessionId }).catch(() => null);
 }
 
-/** 그 노드에 세션 목록을 지금 다시 받아, 이 세션이 거기 있나 답한다. 방금 만든 세션은 노드의 다음 보고가 오기 전까지 목록에 없다. */
+/**
+ * 그 노드에 세션 목록을 지금 다시 받아, 이 세션이 거기 있나 답한다. 방금 만든 세션은 노드의 다음 보고가 오기 전까지 목록에 없다.
+ *  찾는 세션이 있을 때만 받은 목록을 새 스냅샷으로 삼는다. 노드가 자기 세션을 잠깐 못 보면 빈 목록이 오는데, 그것으로 알던 세션을 지우지 않는다.
+ */
 export async function nodeHasSession(nodeId: string, sessionId: string): Promise<boolean> {
   const conn = conns.get(keyOf(nodeId));
-  return !!conn && applyState(conn, await nodeRpc<SessionInfo[]>(nodeId, "list")).sessions.some((s) => s.id === sessionId);
+  if (!conn) return false;
+  const list = await nodeRpc<SessionInfo[]>(nodeId, "list");
+  if (!list.some((s) => s.id === sessionId)) return false;
+  applyState(conn, list);
+  return true;
 }
 
 // attach 가부 판정(정책 — 게이트웨이 소유). 스냅샷이 신선하면 그걸로, 아니면 노드에 목록을 재조회.
