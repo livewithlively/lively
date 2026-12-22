@@ -2,6 +2,7 @@
 // 노드 에이전트 단일 번들(#869) — dist/node/agent.js + 의존(ws·pg·pino 등 순수 JS)을 esbuild 로 한 파일(agent.mjs)로 묶는다.
 //  node-pty 만 external(네이티브 애드온 — 실행환경 node_modules 에서 해소). 멤버 노드(lively node pull)·워커(baked) 공용.
 //  전제: npm run build(tsc) 로 dist/node/agent.js 가 먼저 있어야 한다.
+import { leaseGuardSource } from "./lease-guard-bundle.mjs";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
@@ -28,6 +29,7 @@ const outfile = join(root, "dist", "node-agent", "agent.mjs");
   }
 }
 
+// #6704 — 임대 감시는 에이전트와 따로 도는 프로세스라 본문을 문자열로 담는다(scripts/lease-guard-bundle.mjs).
 const result = await build({
   entryPoints: [join(root, "dist", "node", "agent.js")],
   bundle: true,
@@ -35,6 +37,7 @@ const result = await build({
   format: "esm",
   target: "node20",
   outfile,
+  define: { __LEASE_GUARD__: JSON.stringify(await leaseGuardSource(root)) },
   // node-pty = 네이티브 애드온 → 번들 밖. 실행환경(agent.mjs 옆 node_modules/node-pty)에서 로드.
   external: ["node-pty"],
   // ESM 번들에서 CJS 의존(pg 등)의 require/__dirname 참조가 깨지지 않게.
