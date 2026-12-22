@@ -25,8 +25,9 @@ concurrency:
 
 jobs:
   ios:
-    runs-on: macos-latest
-    timeout-minutes: 50
+    #  애플 칩 맥(macos-latest)은 2026-12-22 밤에 17분씩 두 번 기다려도 배정되지 않았다 — 줄이 다른 인텔 맥을 쓴다.
+    runs-on: macos-26-intel
+    timeout-minutes: 80
     env:
       SHOTS: ${{ github.workspace }}/share-shots
       LIVELY_TARGET: qa
@@ -54,7 +55,7 @@ jobs:
           npm run sync:qa:ios
           set -o pipefail
           xcodebuild build -project ios/App/App.xcodeproj -scheme App -configuration Debug \
-            -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/dd-app" ARCHS=arm64 \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/dd-app" ARCHS="$(uname -m)" \
             > "$RUNNER_TEMP/app-build.log" 2>&1 || { grep -E 'error:|BUILD' "$RUNNER_TEMP/app-build.log" | head -40; exit 1; }
           grep -E 'BUILD SUCCEEDED' "$RUNNER_TEMP/app-build.log"
           APP="$RUNNER_TEMP/dd-app/Build/Products/Debug-iphonesimulator/App.app"
@@ -68,7 +69,7 @@ jobs:
           command -v xcodegen >/dev/null || HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen >/dev/null
           xcodegen generate
           xcodebuild build-for-testing -project ShareE2E.xcodeproj -scheme ShareE2E \
-            -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/dd-e2e" ARCHS=arm64 \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/dd-e2e" ARCHS="$(uname -m)" \
             > "$RUNNER_TEMP/e2e-build.log" 2>&1 || { grep -E 'error:|BUILD' "$RUNNER_TEMP/e2e-build.log" | head -40; exit 1; }
 
       - name: 시뮬레이터 준비 (한국어 · 시험 사진)
