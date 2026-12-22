@@ -97,18 +97,29 @@ export async function sessionProcs(session:string,roots:readonly ProcRef[],mux=r
 
 const signal=(pid:number,name:NodeJS.Signals)=>{ try { process.kill(pid,name); return true; } catch { return false; } };
 
+/** 정말 멈출 때까지 기다린다. 리눅스는 신호를 받은 프로세스가 차례를 얻어야 멈춘다. 맥은 보내는 순간 멈춘다. */
+async function halted(pid:number,until:number):Promise<void> {
+  if (process.platform!=="linux") return;
+  for (;Date.now()<until;await pause(2)) {
+    const stat=await fsp.readFile(`/proc/${pid}/stat`,"latin1").catch(()=>""), state=stat.slice(stat.lastIndexOf(")")+2)[0];
+    if (!state || "TtZX".includes(state)) return;
+  }
+}
+
 /**
  * 무리를 통째로 멈추고 멈춘 번호를 준다. 이미 멈춘 것을 다시 불러도 같다. 부모를 먼저 멈춰야 런처 셸이 «자식이 멈췄다»를 보고
- * 다음 명령으로 넘어가지 않고, 새 자식도 생기지 않는다. 윈도우에는 멈춤 신호가 없어 프로세스마다 운영체제의 중단 기능을 부른다.
+ * 다음 명령으로 넘어가지 않고, 새 자식도 생기지 않는다. 신호만 차례로 보내면 부모가 아직 서지 않은 틈에 그것을 본다. 그러면 이은 뒤
+ * 하네스가 터미널을 잃어 입력을 받지 못한다(바쁜 리눅스에서 400번 가운데 28번). 윈도우에는 멈춤 신호가 없어 프로세스마다
+ * 운영체제의 중단 기능을 부른다.
  */
 export async function freezeSession(session:string,roots:readonly ProcRef[]):Promise<number[]> {
   // 판의 첫 프로세스는 껍데기다(terminal/catalog.ts seatArgv). 멈추면 tmux가 곧바로 깨워 그 아래까지 흔든다. 윈도우에는 껍데기가 없다.
-  const shells=new Set(WIN ? [] : roots.map(r=>r.pid)), done=new Set<number>();
+  const shells=new Set(WIN ? [] : roots.map(r=>r.pid)), done=new Set<number>(), until=Date.now()+3_000;
   for (let i=0;i<5;i++) {
     const fresh=(await sessionProcs(session,roots)).filter(p=>!done.has(p) && !shells.has(p));
     if (!fresh.length) return [...done];
     if (WIN) await suspend(fresh,true);
-    else for (const pid of fresh) signal(pid,"SIGSTOP");
+    else for (const pid of fresh) if (signal(pid,"SIGSTOP")) await halted(pid,until);
     for (const pid of fresh) done.add(pid);
   }
   return [...done];
