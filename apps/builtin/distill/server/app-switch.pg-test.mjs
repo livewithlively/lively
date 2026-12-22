@@ -91,7 +91,7 @@ try {
   });
   await step("꺼져 있어도 현황 · 지식 읽기 · 검색 · 처음 설정의 단계 조회는 답한다", async () => {
     const o = await call("org_pipeline_overview");
-    assert.ok(o && typeof o === "object");
+    assert.deepEqual([o.stages.distill.job.enabled, o.stages.distill.job.any_enabled], [true, false], "스위치는 켜져 있어도 돌지 않는다");
     await sql(`INSERT INTO knowledge(name, title, body_md, provenance, lifecycle, visibility, type) VALUES('sw-k','스위치 지식','회의에서 정했다.','authored','active','open','reference')`);
     const [m] = await sql(`INSERT INTO org_manager(key, label, kind, enabled) VALUES('sw-m','점검','outdated',true) RETURNING id`);
     await sql(`INSERT INTO org_manager_finding(manager_id, kind, target_kind, target_ref, severity, summary, state, dedup_key) VALUES($1,'outdated','knowledge','sw-k','warn','다시 본다','open','sw')`, [m.id]);
