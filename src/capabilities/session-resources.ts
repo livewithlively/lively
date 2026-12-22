@@ -8,6 +8,7 @@ import { HttpError } from "../http/rest-util.js";
 import { getSessionState } from "../sessions/session-state.js";
 import { normalizeSessionKind } from "../sessions/session-kind.js";
 import { foreignSessionCaller } from "./nested-caller.js";
+import { isHumanSurface } from "./record-identity.js";
 import { effectiveSessionMemoryPolicy, type SessionMemoryPolicy } from "../sessions/session-memory-policy.js";
 import { getRuntimeConfig } from "../org/store/runtime-config.js";
 import { inId } from "../agent-runtime/plan.js";
@@ -50,8 +51,10 @@ export interface SeatDeps {
   job(prefix: string, runId: number | null): Promise<Job | null>;
   managed(id: string): Promise<string | null>;
   foreign: typeof foreignSessionCaller;
+  /** 사람이 로그인한 화면에서 온 요청인가. */
+  human: typeof isHumanSurface;
 }
-const live: SeatDeps = { session: getSessionState, job: activeJob, managed: managedOwner, foreign: foreignSessionCaller };
+const live: SeatDeps = { session: getSessionState, job: activeJob, managed: managedOwner, foreign: foreignSessionCaller, human: isHumanSurface };
 
 /** 부른 쪽 자신의 실행을 찾는다. 남의 실행이나 이미 끝난 실행이면 403이다. */
 export async function resourceSeat(user: LivelyUser, ctx: CapabilityCtx | undefined, d: SeatDeps = live): Promise<ResourceSeat> {
@@ -67,17 +70,30 @@ export async function resourceSeat(user: LivelyUser, ctx: CapabilityCtx | undefi
     return { ...job, run: user.run?.run ?? null };
   }
   if (user.run || user.appId) throw denied();
-  const sid = ctx?.session ?? "", me = user.userId || user.email;
-  if (!me || !/^box-[a-zA-Z0-9_-]{1,60}$/.test(sid)) throw denied();
+  const sid = ctx?.session ?? "";
+  const seat = await ownSession(sid, user, d);
+  if (!seat || await d.foreign(sid, ctx)) throw denied();
+  return seat;
+}
+
+/** 이 사람이 주인이고 아직 도는 세션인가. 아니면 null. */
+async function ownSession(sid: string, user: LivelyUser, d: SeatDeps): Promise<ResourceSeat | null> {
+  const me = user.userId || user.email;
+  if (!me || !/^box-[a-zA-Z0-9_-]{1,60}$/.test(sid)) return null;
   const row = await d.session(sid);
-  if (!row) {
-    if (await d.managed(sid) !== me) throw denied();
-    return { session: sid, node: null, run: null };
-  }
-  if (row.owner !== me || row.exited_at || row.superseded_by || await d.foreign(sid, ctx)) throw denied();
+  if (!row) return await d.managed(sid) === me ? { session: sid, node: null, run: null } : null;
+  if (row.owner !== me || row.exited_at || row.superseded_by) return null;
   // 로그인 창과 수집 실행은 서버가 크기를 정해 한 번 쓰고 끝낸다.
-  if (["login", "collect"].includes(normalizeSessionKind(row.kind))) throw denied();
+  if (["login", "collect"].includes(normalizeSessionKind(row.kind))) return null;
   return { session: sid, node: row.node_id ?? null, run: null };
+}
+
+/** 화면에서 고른 내 세션. 사람이 로그인해 부른 요청만 받는다. 실행 중인 AI는 자기 실행만 다루므로 이 길을 쓰지 않는다. */
+export async function chosenSeat(sessionId: string, user: LivelyUser, ctx: CapabilityCtx | undefined, d: SeatDeps = live): Promise<ResourceSeat> {
+  if (ctx?.nested || user.run || !await d.human(user, ctx)) throw new HttpError(403, "화면에서 로그인한 사람만 쓸 수 있습니다.");
+  const seat = await ownSession(sessionId, user, d);
+  if (!seat) throw new HttpError(404, "내가 연 실행 중인 세션이 없습니다.");
+  return seat;
 }
 
 /**
@@ -128,29 +144,43 @@ export const sessionResourceCapabilities: Capability[] = [{
     + "enforced가 false면 걸린 상한이 없는 실행이다. host에 남은 양을 이미 쓸 수 있으니 늘릴 필요가 없다. "
     + "늘린 뒤에도 프로그램에 보이는 총 메모리는 visibleMemMb 그대로다. 총량으로 크기를 정하는 프로그램에는 직접 알려 준다(예: NODE_OPTIONS=--max-old-space-size=4096).",
   scope: "memory", mutates: true, input, expose: { mcp: true, rest: false },
-  handler: async (q: Request, user: LivelyUser, ctx?: CapabilityCtx) => {
-    const seat = await resourceSeat(user, ctx);
-    assertRequest(q);
-    const ask: ResourceRequest = { action: q.action, version: q.version, cpus: q.cpus, memMb: q.memMb };
-    try {
-      // 매니지드의 세션 호스트는 중앙 세션을 대신 다루는 노드다. 실제 자리는 중앙이므로 브로커로 간다.
-      if (seat.node && !isSessionHostNode(seat.node)) {
-        if (!nodeOnline(seat.node)) return { status: "unavailable", reason: "node-offline" };
-        if (!nodeSupports(seat.node, "resources")) return { status: "unsupported", reason: "node-update-required" };
-        return await withNextStep(await nodeRpc<ResourceReport>(seat.node, "resources", { id: seat.session, request: ask }), seat, user, q);
-      }
-      const policy = await effectiveSessionMemoryPolicy(() => getRuntimeConfig().then((c) => c.session_memory_policy));
-      const managed = tmuxInSessionContainer(tenantSlug());
-      if (managed && q.action === "resize") {
-        // 이번 주 컴퓨팅을 다 썼으면 새 세션처럼 늘리기도 받지 않는다. 조회와 반환은 언제나 된다.
-        const { assertCloudCompute } = await import("./delivery/plan-gate.js");
-        await assertCloudCompute();
-      }
-      return await withNextStep(await localSessionResources(seat.session, managed ? { ...ask, limits: centralLimits(policy) }
-        : { ...ask, policy: { highMb: policy.per_session_high_mb, maxMb: policy.per_session_max_mb } }), seat, user, q);
-    } catch (e) {
-      if (e instanceof HttpError) throw e;
-      throw new HttpError(503, "실행기의 적용 결과를 확인할 수 없습니다. inspect로 다시 조회하세요.");
-    }
-  },
+  handler: async (q: Request, user: LivelyUser, ctx?: CapabilityCtx) => apply(q, await resourceSeat(user, ctx), user),
+}, {
+  name: "session_resources_of", title: "내 세션의 자원 조회와 조절(화면)",
+  description: "로그인한 사람이 자기가 연 세션의 CPU와 메모리를 보고 바꾼다. 응답은 session_resources와 같다.",
+  scope: "memory", mutates: true, input: { ...input, session_id: z.string().max(128) },
+  expose: { mcp: false, rest: [
+    { method: "GET", paths: ["/api/ui/terminal/sessions/:id/resources"], parse: (req) => ({ session_id: String(req.params?.id ?? ""), action: "inspect" }) },
+    { method: "POST", paths: ["/api/ui/terminal/sessions/:id/resources"], parse: (req) => {
+      const parsed = z.object(input).safeParse(req.body ?? {});
+      if (!parsed.success) throw new HttpError(400, "자원 요청 형식이 올바르지 않습니다.");
+      return { ...parsed.data, session_id: String(req.params?.id ?? "") };
+    } },
+  ] },
+  handler: async ({ session_id, ...q }: Request & { session_id: string }, user: LivelyUser, ctx?: CapabilityCtx) => apply(q, await chosenSeat(session_id, user, ctx), user),
 }];
+
+async function apply(q: Request, seat: ResourceSeat, user: LivelyUser): Promise<ResourceReport> {
+  assertRequest(q);
+  const ask: ResourceRequest = { action: q.action, version: q.version, cpus: q.cpus, memMb: q.memMb };
+  try {
+    // 매니지드의 세션 호스트는 중앙 세션을 대신 다루는 노드다. 실제 자리는 중앙이므로 브로커로 간다.
+    if (seat.node && !isSessionHostNode(seat.node)) {
+      if (!nodeOnline(seat.node)) return { status: "unavailable", reason: "node-offline" };
+      if (!nodeSupports(seat.node, "resources")) return { status: "unsupported", reason: "node-update-required" };
+      return await withNextStep(await nodeRpc<ResourceReport>(seat.node, "resources", { id: seat.session, request: ask }), seat, user, q);
+    }
+    const policy = await effectiveSessionMemoryPolicy(() => getRuntimeConfig().then((c) => c.session_memory_policy));
+    const managed = tmuxInSessionContainer(tenantSlug());
+    if (managed && q.action === "resize") {
+      // 이번 주 컴퓨팅을 다 썼으면 새 세션처럼 늘리기도 받지 않는다. 조회와 반환은 언제나 된다.
+      const { assertCloudCompute } = await import("./delivery/plan-gate.js");
+      await assertCloudCompute();
+    }
+    return await withNextStep(await localSessionResources(seat.session, managed ? { ...ask, limits: centralLimits(policy) }
+      : { ...ask, policy: { highMb: policy.per_session_high_mb, maxMb: policy.per_session_max_mb } }), seat, user, q);
+  } catch (e) {
+    if (e instanceof HttpError) throw e;
+    throw new HttpError(503, "실행기의 적용 결과를 확인할 수 없습니다. inspect로 다시 조회하세요.");
+  }
+}

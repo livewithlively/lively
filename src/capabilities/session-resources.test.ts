@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { assertRequest, centralLimits, resourceSeat, withNextStep, type ResourceHandoff, type SeatDeps } from "./session-resources.js";
+import { assertRequest, centralLimits, chosenSeat, resourceSeat, withNextStep, type ResourceHandoff, type SeatDeps } from "./session-resources.js";
 import type { LivelyUser } from "../context.js";
 
 const prefix = "a".repeat(12), job = "job-1-12341234", box = "box-me-00112233";
 const user: LivelyUser = { userId: "me", email: "me@example.invalid", scopes: ["memory"], projects: ["*"] };
-const deps = (o: Partial<SeatDeps> = {}): SeatDeps => ({ session: async () => ({ owner: "me" }), job: async () => null, managed: async () => null, foreign: async () => null, ...o });
+const deps = (o: Partial<SeatDeps> = {}): SeatDeps => ({ session: async () => ({ owner: "me" }), job: async () => null, managed: async () => null, foreign: async () => null, human: async () => true, ...o });
 const ctx = { session: box };
 
 test("사람 세션과 앱·상시·보조 세션은 주인이 자기 것만 조정한다", async () => {
@@ -22,6 +22,14 @@ test("사람 세션과 앱·상시·보조 세션은 주인이 자기 것만 조
   await assert.rejects(resourceSeat(user, { ...ctx, nested: true }, deps()));
   await assert.rejects(resourceSeat(user, {}, deps()));
   await assert.rejects(resourceSeat(user, ctx, deps({ foreign: async () => ({ note: "nested" }) })));
+});
+
+test("화면에서는 로그인한 사람이 자기가 연 세션만 고른다", async () => {
+  assert.deepEqual(await chosenSeat(box, user, {}, deps({ session: async () => ({ owner: "me", node_id: "mac" }) })), { session: box, node: "mac", run: null });
+  for (const row of [null, { owner: "other" }, { owner: "me", exited_at: "yesterday" }]) await assert.rejects(chosenSeat(box, user, {}, deps({ session: async () => row })), /없습니다/);
+  // 세션 안의 AI가 가진 구성원 토큰으로는 이 길을 쓰지 못한다.
+  await assert.rejects(chosenSeat(box, user, {}, deps({ human: async () => false })), /사람만/);
+  for (const [u, c] of [[user, { nested: true }], [{ ...user, run: { ws: "org", run: "r47" } }, {}]] as const) await assert.rejects(chosenSeat(box, u, c, deps()), /사람만/);
 });
 
 test("작업의 토큰은 그 작업 하나로만 연결한다", async () => {
