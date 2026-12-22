@@ -123,7 +123,7 @@ function machine({ boot = () => true, readiness = HOST, folder = (p) => ({ ok: t
     c.stdin.on("end", () => { m.log.push(["끔"]); setImmediate(() => c.stop(0)); });
     c.stdin.on("data", (d) => { buf += d; for (let i; (i = buf.indexOf("\n")) >= 0;) { const q = JSON.parse(buf.slice(0, i)); buf = buf.slice(i + 1); step(q); } });
     const step = (q) => {
-      if (q.kernel) { m.log.push(["켬", q.kernel, q.data]); m.vms.push(c); if (!boot(++m.boots, q)) return setImmediate(() => c.stop(1)); return say(m.broken ? { event: "failed", reason: m.broken } : { event: "ready" }); }
+      if (q.kernel) { m.onBoot?.(); m.log.push(["켬", q.kernel, q.data]); m.vms.push(c); if (!boot(++m.boots, q)) return setImmediate(() => c.stop(1)); return say(m.broken ? { event: "failed", reason: m.broken } : { event: "ready" }); }
       if (q.host === "share") { m.log.push(["호스트 공유", q.shares.map((s) => s.tag)]); return say({ host: { event: "shared", folders: q.shares.map((s) => (m.shareFails.has(s.path) ? { tag: s.tag, ok: false, reason: "folder-unavailable" } : { tag: s.tag, ok: true, source: `virtiofs:${s.tag}` })) } }); }
       m.log.push([q.op, q.args]);
       if (m.guestFails.has(q.op)) return say({ id: q.id, ok: false, error: "실패" });
@@ -301,6 +301,7 @@ test("폴더 — 거절된 폴더와 같은 폴더는 남기지 않는다 · 꺼
 });
 test("폴더 ★ 겹치는 폴더는 받지 않는다 · 이름만 비슷한 폴더는 받는다", async () => {
   const m = machine(), x = await ready(m); await x.g.addFolder("/w/일", true); for (const p of ["/w/일/안쪽", "/w", "/W/일/안쪽"]) await assert.rejects(x.g.addFolder(p, false), /folder-overlaps/, p); await x.g.addFolder("/w/일2", false); assert.equal(x.g.state().folders.length, 2);
+  const n = machine(), y = await ready(n, { platform: "win32", arch: "x64" }); await y.g.addFolder("D:\\일", true); for (const p of ["D:\\일\\안쪽", "d:\\일\\안쪽\\", "D:\\"]) await assert.rejects(y.g.addFolder(p, false), /folder-overlaps/, p); await y.g.addFolder("D:\\일2", false);
 });
 test("절전 ★ 먼저 통신을 막고 알린다 · 자는 동안 깨우지 않는다 · 깨어나면 시각을 넘긴다 · 못 돌아오면 다시 켠다", async () => {
   const m = machine(), x = await ready(m); await x.g.suspend(); assert.deepEqual(m.ops(), ["suspend"]); assert.equal(x.reports.at(-1), "off/sleeping"); assert.equal(await x.g.wake(), false); m.take(); x.pass(9e6); await x.g.tick(); assert.deepEqual(m.ops(), [], "자는 동안 유휴로 끈다");
@@ -386,7 +387,7 @@ test("앱 ★ 다른 워크스페이스의 화면에는 앞 워크스페이스�
   assert.deepEqual([x.asked, m.ops(), m.vms.length], [[], [], 1]); x.s.viewing = "https://acme.test/"; assert.equal((await x.a.bridge.state()).state, "ready");
 });
 test("앱 ★ 도는 작업이 있거나 준비하는 중이면 앱이 스스로 다시 시작하지 않는다 · 사람이 누르면 묻는다", async () => {
-  const m = machine(), x = app(m); await x.a.sync(); const job = x.a.bridge.enable({ harnesses: ["claude"] }); await until(() => x.a.busy()); await job; await until(() => x.a.state().state === "ready"); await until(() => !x.a.busy()); assert.equal(await x.a.mayStop(), true);
+  const m = machine(), x = app(m); await x.a.sync(); const during = []; m.onBoot = () => during.push(x.a.busy()); await x.a.bridge.enable({ harnesses: ["claude"] }); await until(() => x.a.state().state === "ready"); assert.deepEqual(during, [true]); await until(() => !x.a.busy()); assert.equal(await x.a.mayStop(), true);
   m.sandboxes = 1; await x.a.tick(); assert.equal(x.a.busy(), true); x.asked.length = 0; x.s.answer = 0; assert.equal(await x.a.mayStop(), false); x.s.answer = 1; assert.equal(await x.a.mayStop(), true); assert.equal(x.asked.length, 2); await x.a.detach(); assert.equal(m.vms.length, 0); await x.a.sync(); assert.equal(x.a.state().state, "idle", "적용하지 못했으면 다시 쓸 수 있어야 한다");
 });
 test("앱 — 폴더는 사람이 고르고 정한 대로만 · 그만두면 연결하지 않는다", async () => {

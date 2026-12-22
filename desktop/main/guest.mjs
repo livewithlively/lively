@@ -11,7 +11,7 @@ import { randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { realpath, rm, statfs } from "node:fs/promises";
 import { networkInterfaces, release as osRelease } from "node:os";
-import { join, sep } from "node:path";
+import { join } from "node:path";
 import { accountKey, failureOf, folderName, guestSize, readinessOf, reasonText, RETRY_REASONS, retryDelay, shouldStop } from "./guest-policy.mjs";
 import { doubtRelease, ensureDisk, ensureRelease, haveRelease, pruneReleases } from "./guest-files.mjs";
 
@@ -323,7 +323,7 @@ export function createGuest(o) {
     if (!r.ok) throw Error(r.reason || "folder-unavailable");
     if (a.folders.some((f) => f.identity === r.identity)) throw Error("folder-already");
     //  쓰기를 허락한 폴더 안에 다른 연결이 있으면, 게스트가 바깥쪽 연결로 안쪽 폴더의 자리를 바꿔치기할 수 있다. 겹치는 연결은 받지 않는다.
-    const real = async (x) => (await realpath(x).catch(() => x)).normalize("NFC").toLowerCase().replace(/[\\/]+$/, "") + sep, at = await real(path);
+    const real = async (x) => { const r = (await realpath(x).catch(() => x)).normalize("NFC").toLowerCase(); return `${(platform === "win32" ? r.replaceAll("\\", "/") : r).replace(/\/+$/, "")}/`; }, at = await real(path);
     for (const f of a.folders) { const had = await real(f.path); if (at.startsWith(had) || had.startsWith(at)) throw Error("folder-overlaps"); }
     if (a.folders.length >= 8) throw Error("too-many-folders");
     const f = { id: randomBytes(6).toString("hex"), tag: `mnt${++settings.tag}`, name: folderName(path, a.folders.map((x) => x.name)), path, write: write === true, identity: r.identity };
