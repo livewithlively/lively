@@ -84,15 +84,18 @@ export function leaveAppScreen(root: HTMLElement, next?: string): void {
   at.off();
 }
 
+/** 그 앱이 root 에 지금 서 있나. 다른 화면이 그 칸을 썼으면 첫 요소가 달라진다. */
+const isUp = (root: HTMLElement, id: string): boolean => { const at = standing.get(root); return at?.id === id && !!at.first && at.first === root.firstChild; };
+
 /** root 에 앱을 연다. mine — 받는 사이 그 칸이 다른 화면의 것이 되지 않았나. 이미 그 앱이 서 있으면 둔다. */
 export async function openAppScreen(root: HTMLElement, id: string, shell: Pick<ShellHost, 'route' | 'classic'>, mine: () => boolean): Promise<void> {
-  const at = standing.get(root);
-  if (at?.id === id && at.first && at.first === root.firstChild) return;
+  if (isUp(root, id)) return;
   leaveAppScreen(root);
   root.replaceChildren();
-  let ui: AppUi;
-  try { ui = await load(id); } catch (e) { if (mine()) root.replaceChildren(errorNote(e, '화면을 불러오지 못했습니다')); return; }
-  if (!mine()) return;
-  const off = ui.mount(root, { app: id, shell: { ...shell, films: { list: FILMS, open: openWelcomeFilm } } });
-  standing.set(root, { id, first: root.firstChild, off });
+  try {
+    const ui = await load(id);
+    if (!mine() || isUp(root, id)) return;   // 받는 사이 같은 앱을 또 열었으면 먼저 온 쪽이 이미 그렸다
+    const off = ui.mount(root, { app: id, shell: { ...shell, films: { list: FILMS, open: openWelcomeFilm } } });
+    standing.set(root, { id, first: root.firstChild, off });
+  } catch (e) { if (mine()) root.replaceChildren(errorNote(e, '화면을 불러오지 못했습니다. 새로고침해 주세요')); }
 }

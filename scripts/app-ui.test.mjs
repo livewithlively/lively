@@ -35,7 +35,7 @@ const at = (route) => ({ route: () => route, classic: false });
 let T, styles;
 beforeEach(() => {
   T = globalThis.T = { gate: Promise.resolve(), fail: false, mounts: [], offs: 0,
-    mount(el, lively) { T.mounts.push(lively.shell.route()); el.replaceChildren({ app: T.mounts.length }); return () => { T.offs++; }; } };
+    mount(el, lively) { T.shell = lively.shell; T.mounts.push(lively.shell.route()); el.replaceChildren({ app: T.mounts.length }); return () => { T.offs++; }; } };
   styles = [];
   globalThis.requestIdleCallback = (f) => queueMicrotask(f);
   globalThis.document = { createElement: () => ({ remove() {} }), querySelector: () => ({ before: (l) => { styles.push(l.href); queueMicrotask(l.onload); } }) };
@@ -48,6 +48,7 @@ test("앱을 열면 그 앱의 스타일을 같은 ?v= 로 받고 지금 주소�
   route = "#/learn/docs/wiki";   // 받는 사이 주소가 바뀌었다
   await opening;
   assert.deepEqual(T.mounts, ["#/learn/docs/wiki"]);
+  assert.deepEqual([T.shell.films.list, typeof T.shell.films.open], [["영상"], "function"]);   // 사용 가이드가 다시 보는 문을 세우는 영상
   assert.match(styles.join(), /\/apps\/learn\/ui\/main\.css\?v=abc$/);
 });
 
@@ -67,6 +68,25 @@ test("이미 서 있으면 두고, 다른 화면이 그 칸을 썼으면 치우�
   el.replaceChildren("다른 화면");
   await open();
   assert.deepEqual([T.mounts.length, T.offs, el.kids], [2, 1, [{ app: 2 }]]);
+});
+
+test("받는 사이 같은 앱을 또 열어도 한 번만 그리고, 떠나면 남는 것이 없다", async () => {
+  const ui = await loader(), el = rootEl();
+  const open = () => ui.openAppScreen(el, "learn", at("#/learn"), () => true);
+  await Promise.all([open(), open()]);
+  ui.leaveAppScreen(el);
+  assert.deepEqual([T.mounts.length, T.offs], [1, 1]);
+});
+
+test("앱이 그리다 던지면 그 칸에 까닭을 말하고, 다시 열 수 있다", async () => {
+  const ui = await loader(), el = rootEl(), good = T.mount;
+  const open = () => ui.openAppScreen(el, "learn", at("#/learn"), () => true);
+  T.mount = () => { throw new Error("그리다 멈춤"); };
+  await open();
+  assert.match(String(el.kids[0]), /화면을 불러오지 못했습니다.*그리다 멈춤/);
+  T.mount = good;
+  await open();
+  assert.deepEqual([T.mounts.length, el.kids], [1, [{ app: 1 }]]);
 });
 
 test("다른 화면으로 가거나 창을 닫으면 한 번 치우고, 같은 앱으로 가면 둔다", async () => {
