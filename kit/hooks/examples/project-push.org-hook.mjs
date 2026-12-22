@@ -75,7 +75,8 @@ const MAX_SCAN = 200_000;   // 더미를 가려내려고 **이름만** 훑는 �
 //  그 선은 서버의 것이 아니었다(서버 올리기 상한은 1GB — project-routes MAX_UPLOAD, 스트리밍). 이 훅이 턴을 붙잡고 도는
 //  시간(요청 하나 8초 · 훅 전체 15초의 70%) 안에 못 끝낼 크기를 막던 것이다. 그래서 둘로 나눈다:
 //   · INLINE_MAX_BYTES 까지 — 종전대로 훅 안에서 올린다(턴이 그 시간만큼 기다린다).
-//   · 그보다 크고 BIG_MAX_BYTES 까지 — **분리된 프로세스가 뒤에서** 올린다(아래 «큰 파일»). 턴은 기다리지 않는다.
+//   · 그보다 크고 BIG_MAX_BYTES 까지 — **분리된 프로세스가 뒤에서** 올린다(아래 «큰 파일»). 턴은 기다리지 않는다
+//     (답에 적은 큰 파일만, 남은 시간 동안 끝나기를 기다려 본다).
 //  BIG_MAX_BYTES 는 서버 상한과 같다 — 넘으면 서버가 413 으로 거절하므로 보내지 않는다. 서버 상한을 바꾼 설치는
 //  LIVELY_PUSH_BIG_MAX_BYTES 로 맞춘다.
 const INLINE_MAX_BYTES = 25 * 1024 * 1024;
@@ -83,7 +84,12 @@ const BIG_MAX_BYTES = Number(process.env.LIVELY_PUSH_BIG_MAX_BYTES) > 0 ? Number
 const BG_HARD_MS = 30 * 60_000;      // 뒤에서 올리는 판 하나의 수명 — 넘으면 남은 파일은 다음 턴이 다시 넘긴다
 const BG_MIN_BPS = 256 * 1024;       // 파일 하나의 제한 시간 = 60초 + 크기 ÷ 이 속도(1GiB ≈ 69분 → 수명에 먼저 걸린다)
 const BG_HEAD_MS = 15_000;           // 올리기 직전에 서버 상태를 다시 묻는 요청의 제한 시간
-const BG_LOCK = "push-bg.json";      // .lively/ 밑 — 뒤에서 올리는 판의 잠금이자 진행 기록
+const BG_REC = "push-bg.json";       // .lively/ 밑 — 뒤에서 올리는 판의 진행 기록(끝나도 남긴다)
+const BG_LOCK = "push-bg.lock";      // 그 판의 잠금 — 만들기(wx)로만 잡고 끝나면 지운다. 기록과 따로 둔다(기록은 남기 때문에 잠금 노릇을 못 한다)
+const BG_TRIES = "push-bg-tries.json";   // 같은 판(크기:시각)을 몇 번 올리지 못했나 — BG_MAX_TRIES 번이면 그 판은 더 넘기지 않는다
+const BG_MAX_TRIES = 3;
+const BG_WAIT_MAX_BYTES = 256 * 1024 * 1024;   // 답에 적은 큰 파일이 이보다 크면 끝나기를 기다리지 않는다(남은 몇 초 안에 못 끝낸다)
+const BG_START_MS = 3000;            // 띄운 판이 이 안에 기록을 쓰지 않으면 시작하지 못한 것으로 본다
 const BG_SELF_TAG = "lively-push-bg-";
 const mib = (n) => (n / 1048576).toFixed(1) + "MiB";
 const ANSWER_MAX = 20;          // 한 턴의 답에서 챙기는 파일 수 상한(⑥) — 파일마다 서버 왕복이 붙는다
@@ -436,24 +442,43 @@ function answerFiles(reply, projDir, projectId) {
 
 /** 답에 적은 파일이 끝내 서버에 없을 때 AI 에게 돌려줄 말 — 어느 경로가 왜 없는지, 그리고 무엇을 할지. */
 // ── 큰 파일 — 뒤에서 올리는 판 ─────────────────────────────────────────────────
-//  앞 판(이 훅)이 «올려도 안전하다» 고 **판정한** 큰 파일을 넘겨받아 올린다. 스스로 판정하지 않는다 — 대신 올리기 직전에
-//  ① 로컬 파일이 판정 때 그대로인지 ② 서버가 판정 때 그대로인지(HEAD) 다시 보고, 하나라도 다르면 올리지 않는다
-//  (머리말 ② «모르면 안 건드린다» — 판정과 올리기 사이가 벌어진 만큼 남이 고쳤을 수 있다). 그런 파일은 다음 턴이 다시 판정한다.
-//  잠금 파일이 곧 진행 기록이다 — { id, pid, at, files:[키], sigs:{키: "크기:시각"}, done:[키], failed:[{key, why}], ended }. 앞 판은 답에 적은 큰 파일이
-//  남은 시간 안에 끝나는지 이 기록으로 본다. 끝나도 지우지 않는다(ended 로 표시) — 지우면 방금 끝난 결과를 앞 판이 못 읽는다.
-const bgLockPath = (projDir) => path.join(projDir, ".lively", BG_LOCK);
-function readBg(projDir) {
-  try { const o = JSON.parse(fs.readFileSync(bgLockPath(projDir), "utf8")); return o && typeof o === "object" ? o : null; } catch { return null; }
+//  앞 판(이 훅)이 «올려도 안전하다» 고 **판정한** 큰 파일을 넘겨받아 올린다. 스스로 판정하지 않는다.
+//  🔴 큰 파일은 올리는 데 몇 분이 걸린다 — 그사이 남이 그 파일을 고치거나 지울 수 있다(머리말 ②③). 그래서 판정 때 본 서버 상태를
+//   올리기 요청에 싣고(X-Lively-If-State), **서버가 본문을 다 받은 뒤 바꾸기 직전에** 지금 상태와 견줘 다르면 거절한다(412).
+//   서버가 이 머리를 지키지 않으면(목록의 cond_put 없음 — 옛 게이트웨이) 큰 파일을 아예 넘기지 않는다.
+//   올리기 전에도 한 번 묻는다(HEAD) — 이미 바뀌었으면 몇백 MiB 를 보내지 않고 끝낸다.
+//  기록(BG_REC) = { id, pid, at, files:[키], sigs:{키: "크기:시각"}, done:[키], failed:[{key, why}], ended }. 앞 판은 답에 적은
+//   큰 파일이 남은 시간 안에 끝나는지 이 기록으로 본다. 끝나도 지우지 않는다 — 지우면 방금 끝난 결과를 앞 판이 못 읽는다.
+//  잠금(BG_LOCK) = { pid, at }. 만들기(wx)로만 잡는다 — 한 폴더에 한 판만 돈다.
+const bgFile = (projDir, name) => path.join(projDir, ".lively", name);
+const readJson = (file) => { try { const o = JSON.parse(fs.readFileSync(file, "utf8")); return o && typeof o === "object" ? o : null; } catch { return null; } };
+const readBg = (projDir) => readJson(bgFile(projDir, BG_REC));
+function writeJson(file, o) {
+  const body = JSON.stringify(o) + "\n", tmp = `${file}.${process.pid}-${Date.now()}.tmp`;
+  try { fs.writeFileSync(tmp, body); fs.renameSync(tmp, file); }
+  catch { try { fs.unlinkSync(tmp); } catch { /* */ } try { fs.writeFileSync(file, body); } catch { /* 윈도우 — 읽는 쪽이 잡고 있어 바꿔치기가 막히면 그 자리에 쓴다 */ } }
 }
-/** 이 폴더의 큰 파일을 뒤에서 올리는 판이 지금 살아 있나 — 끝났다고 적지 않았고, 수명(+1분) 안이고, 그 pid 가 살아 있다. */
-function bgAlive(o) {
-  if (!o || o.ended || !(Date.now() - Number(o.at || 0) < BG_HARD_MS + 60_000)) return false;
+/** 이 폴더의 큰 파일을 뒤에서 올리는 판이 지금 살아 있나 — 잠금이 수명(+1분) 안이고 그 pid 가 살아 있다. */
+function bgAlive(projDir) {
+  const o = readJson(bgFile(projDir, BG_LOCK));
+  if (!o || !(Date.now() - Number(o.at || 0) < BG_HARD_MS + 60_000)) return false;
   try { process.kill(Number(o.pid), 0); return true; } catch (e) { return !!(e && e.code === "EPERM"); }
 }
-function writeBg(projDir, o) {
-  const file = bgLockPath(projDir), tmp = `${file}.${process.pid}-${Date.now()}.tmp`;
-  try { fs.writeFileSync(tmp, JSON.stringify(o) + "\n"); fs.renameSync(tmp, file); } catch { try { fs.unlinkSync(tmp); } catch { /* */ } }
+/** 잠금을 잡는다 → 잡았나. 죽은 판의 잠금은 지우고 **다시 만들기로** 잡는다(둘이 동시에 넘겨받지 않게). */
+function takeBgLock(projDir) {
+  const file = bgFile(projDir, BG_LOCK), body = JSON.stringify({ pid: process.pid, at: Date.now() }) + "\n";
+  for (let i = 0; i < 2; i++) {
+    try { fs.writeFileSync(file, body, { flag: "wx" }); break; }
+    catch (e) {
+      if (i || !e || e.code !== "EEXIST" || bgAlive(projDir)) return false;
+      try { fs.unlinkSync(file); } catch { /* 다른 판이 먼저 지웠다 — 아래 만들기가 가른다 */ }
+    }
+  }
+  process.on("exit", () => { try { const o = readJson(file); if (o && o.pid === process.pid) fs.unlinkSync(file); } catch { /* 이미 없음 */ } });
+  return true;
 }
+/** 같은 판(크기:시각)을 몇 번 올리지 못했나 — { 키: { sig, n, why } }. */
+const readTries = (projDir) => readJson(bgFile(projDir, BG_TRIES)) || {};
 /** 이 훅의 사본을 분리된 프로세스로 띄운다 → 띄웠나. run-custom 은 이 파일을 우리가 끝나는 즉시 지우므로 사본을 넘긴다
  *  (사본은 자식이 뜨자마자 지운다). 받기 훅의 spawnBackground 와 같은 방식이다. */
 function spawnBigPush(target, token) {
@@ -479,15 +504,13 @@ async function runBigPush() {
   const token = (process.env.LIVELY_TOKEN || "").trim();
   if (!t || !token || typeof t.id !== "string" || typeof t.projDir !== "string" || typeof t.base !== "string" || !Array.isArray(t.files)) return;
   const { projDir, base, projectId } = t;
-  // 잠금 — 살아 있는 다른 판이 있으면 그 판이 올린다(우리 몫은 다음 턴이 다시 넘긴다).
+  if (!takeBgLock(projDir)) return;                                  // 살아 있는 다른 판이 올린다 — 우리 몫은 다음 턴이 다시 넘긴다
   //  sigs = 넘겨받은 판의 신원(크기:시각). 같은 판이 오래 살아 있는 동안 그 파일이 또 바뀌면, 앞 판이 «옛 판을 올린 기록» 을
   //  «지금 내용이 올라갔다» 로 읽지 않게 한다.
-  const state = { id: t.id, pid: process.pid, at: Date.now(), files: t.files.map((f) => f.key), sigs: Object.fromEntries(t.files.map((f) => [f.key, `${f.size}:${f.mtime}`])), done: [], failed: [], ended: false };
-  try { fs.writeFileSync(bgLockPath(projDir), JSON.stringify(state) + "\n", { flag: "wx" }); }
-  catch (e) {
-    if (!e || e.code !== "EEXIST" || bgAlive(readBg(projDir))) return;
-    writeBg(projDir, state);                                         // 끝났거나 죽은 판의 기록 — 넘겨받는다
-  }
+  const sigOf = (f) => `${f.size}:${f.mtime}`;
+  const state = { id: t.id, pid: process.pid, at: Date.now(), files: t.files.map((f) => f.key), sigs: Object.fromEntries(t.files.map((f) => [f.key, sigOf(f)])), done: [], failed: [], ended: false };
+  const recFile = bgFile(projDir, BG_REC);
+  writeJson(recFile, state);
   const hardAt = state.at + BG_HARD_MS;
   const url = (key, q = "") => `${base}/api/ui/v6/projects/${projectId}/file?path=${encodeURIComponent(key)}${q}`;
   const hdrs = { authorization: "Bearer " + token, ...SCOPE_HDRS };
@@ -496,55 +519,69 @@ async function runBigPush() {
     try { return await fn(ctl.signal); } finally { clearTimeout(tm); }
   };
   const num = (v) => (v == null || String(v).trim() === "" ? NaN : Number(v));
+  const RETRY = " — 다음 턴에 다시 올림";
+  const SERVER_MOVED = "서버 쪽이 바뀜(남의 작업일 수 있음) — 올리지 않음";
+  // → 못 올렸으면 까닭(글), 올렸으면 null.
   const one = async (f) => {
     let st0; try { st0 = fs.statSync(f.abs); } catch { return "로컬에서 없어짐"; }
-    if (st0.size !== f.size || Math.floor(st0.mtimeMs) !== f.mtime) return "올리기 전에 파일이 다시 바뀜 — 다음 턴에 다시 올림";
-    // 서버가 판정 때 그대로인가 — 없다고 판정했으면 지금도 없어야 하고, 있었으면 그 크기 · 시각 그대로여야 한다.
+    if (st0.size !== f.size || Math.floor(st0.mtimeMs) !== f.mtime) return "올리기 전에 파일이 다시 바뀜" + RETRY;
+    const cond = f.s ? `${f.s.size}:${f.s.mtime}` : "absent";         // 판정 때 본 서버 상태 — 없다고 봤으면 지금도 없어야 한다
     let status = 0, now = null;
     try {
       const r = await timed(Math.min(BG_HEAD_MS, hardAt - Date.now()), (signal) => fetch(url(f.key, "&download=1"), { method: "HEAD", headers: hdrs, signal }));
       status = r.status === 200 && r.headers.get("x-file-moved-to") ? 404 : r.status;
       if (status === 200) now = { size: num(r.headers.get("x-file-size")), mtime: num(r.headers.get("x-file-mtime")) };
-    } catch { return "서버 상태를 다시 확인하지 못함(통신 실패) — 다음 턴에 다시 올림"; }
+    } catch { return "서버 상태를 다시 확인하지 못함(통신 실패)" + RETRY; }
     const same = f.s ? (status === 200 && now.size === f.s.size && now.mtime === f.s.mtime) : status === 404;
-    if (!same) return status === 200 || status === 404 ? "올리기 직전에 서버 쪽이 바뀜(남의 작업일 수 있음) — 올리지 않음" : `서버 상태를 다시 확인하지 못함(서버 응답 ${status}) — 다음 턴에 다시 올림`;
+    if (!same) return status === 200 || status === 404 ? "올리기 직전에 " + SERVER_MOVED : `서버 상태를 다시 확인하지 못함(서버 응답 ${status})` + RETRY;
     let meta = null;
     try {
       const budget = Math.min(hardAt - Date.now(), 60_000 + Math.ceil(f.size / BG_MIN_BPS) * 1000);
-      if (budget <= 0) return "시간 안에 올리지 못함 — 다음 턴에 다시 올림";
+      if (budget <= 0) return "시간 안에 올리지 못함" + RETRY;
       const r = await timed(budget, (signal) => fetch(url(f.key), {
         method: "PUT", signal, duplex: "half",                       // 흘려 보낸다 — 통째로 읽으면 1GiB 가 메모리에 올라간다
-        headers: { ...hdrs, "content-type": "application/octet-stream", "content-length": String(f.size) },
-        body: Readable.toWeb(fs.createReadStream(f.abs)),
+        headers: { ...hdrs, "content-type": "application/octet-stream", "content-length": String(f.size), "x-lively-if-state": cond },
+        body: Readable.toWeb(fs.createReadStream(f.abs, { start: 0, end: f.size - 1 })),   // 판정한 크기까지만 — 올리는 사이 파일이 자라도 길이가 어긋나지 않는다
       }));
+      if (r.status === 412) return "올리는 사이 " + SERVER_MOVED;
       if (!r.ok) return `서버가 받지 않음(응답 ${r.status})`;
       meta = await r.json().catch(() => ({}));
-    } catch { return "올리다 끊김(통신 실패 또는 시간 초과) — 다음 턴에 다시 올림"; }
+    } catch { return "올리다 끊김(통신 실패 또는 시간 초과)" + RETRY; }
     // 기준선 — putOne 과 같은 불변식(성공적으로 싱크된 파일은 로컬 mtime == 서버 mtime == 기준선 mtime).
-    //  올리는 사이 로컬이 또 바뀌었으면 mtime 은 건드리지 않는다(그 수정분이 다음 턴에 올라가야 한다). 기준선은 그래도 적는다 —
-    //  안 적으면 다음 판정이 «서버도 바뀜(남의 작업)» 으로 읽어 그 수정분을 영영 안 올린다(#4135).
-    if (meta && typeof meta.mtime === "number") {
-      let st1 = null; try { st1 = fs.statSync(f.abs); } catch { /* 없어짐 */ }
-      if (st1 && st1.size === st0.size && st1.mtimeMs === st0.mtimeMs) { try { const sec = (meta.mtime + 0.5) / 1000; fs.utimesSync(f.abs, sec, sec); } catch { /* 다음 pull 이 바로잡는다 */ } }
-      const led = readLedger(projDir);                               // 지금 원장 위에 한 줄만 — 그사이 다른 받기 · 올리기가 쓴 것을 지우지 않는다
-      if (!led.bad) {
-        led.files[f.key] = { mtime: meta.mtime, size: typeof meta.size === "number" ? meta.size : f.size };
-        delete led.tombs[f.key];
-        writeLedger(projDir, led.files, led.tombs);
-      }
+    if (!(meta && typeof meta.mtime === "number")) return null;      // 구 게이트웨이 — 기준선을 모른다(cond_put 이 있으면 오지 않는 자리)
+    let st1 = null; try { st1 = fs.statSync(f.abs); } catch { /* 없어짐 */ }
+    const unchanged = !!st1 && st1.size === st0.size && st1.mtimeMs === st0.mtimeMs;
+    if (unchanged) { try { const sec = (meta.mtime + 0.5) / 1000; fs.utimesSync(f.abs, sec, sec); } catch { /* 다음 pull 이 바로잡는다 */ } }
+    else if (st1 && Math.floor(st1.mtimeMs) <= meta.mtime) {
+      // 올리는 사이 로컬이 또 바뀌었다 — 서버에는 옛(또는 섞인) 내용이 올라갔다. 그 수정 시각은 서버가 받은 시각보다 앞이라,
+      //  그대로 두면 다음 판정이 «로컬이 서버보다 옛것 — 할 일 없음» 으로 읽는다(크기가 같으면 영영). 로컬 시각을 서버보다 뒤로 민다.
+      try { const sec = (meta.mtime + 1000.5) / 1000; fs.utimesSync(f.abs, sec, sec); } catch { /* */ }
     }
-    return null;
+    const led = readLedger(projDir);                                 // 지금 원장 위에 한 줄만 — 그사이 다른 받기 · 올리기가 쓴 것을 지우지 않는다
+    if (!led.bad) {
+      // 로컬이 또 바뀌었어도 기준선은 적는다 — 안 적으면 다음 판정이 «서버도 바뀜(남의 작업)» 으로 읽어 그 수정분을 영영 안 올린다(#4135).
+      led.files[f.key] = { mtime: meta.mtime, size: typeof meta.size === "number" ? meta.size : f.size };
+      delete led.tombs[f.key];
+      writeLedger(projDir, led.files, led.tombs);
+    }
+    return unchanged || !st1 ? null : "올리는 사이 파일이 다시 바뀜" + RETRY;
   };
   for (const f of t.files) {
     if (!f || typeof f.key !== "string" || typeof f.abs !== "string") continue;
     let why;
-    if (Date.now() >= hardAt) why = "시간 안에 올리지 못함 — 다음 턴에 다시 올림";
+    if (Date.now() >= hardAt) why = "시간 안에 올리지 못함" + RETRY;
     else { try { why = await one(f); } catch { why = "올리기 실패"; } }
     if (why) state.failed.push({ key: f.key, why }); else state.done.push(f.key);
-    writeBg(projDir, state);
+    writeJson(recFile, state);
+    // 실패 횟수 — 같은 판을 BG_MAX_TRIES 번 못 올리면 앞 판이 더 넘기지 않는다(안 될 일을 턴마다 처음부터 다시 보내지 않게).
+    //  파일이 바뀌어 못 올린 것(«다시 바뀜»)은 세지 않는다 — 다음 판은 다른 판(크기:시각)이다.
+    const tries = readTries(projDir);
+    if (!why) delete tries[f.key];
+    else if (!/다시 바뀜/.test(why)) { const p = tries[f.key]; tries[f.key] = { sig: sigOf(f), n: (p && p.sig === sigOf(f) ? Number(p.n) || 0 : 0) + 1, why }; }
+    writeJson(bgFile(projDir, BG_TRIES), tries);
   }
   state.ended = true;
-  writeBg(projDir, state);
+  writeJson(recFile, state);
 }
 
 function blockReason(list, projDir) {
@@ -863,32 +900,42 @@ function blockReason(list, projDir) {
   //    · PostToolUse 판은 넘기지 않는다 — 턴 중에 여러 번 고쳐 쓰는 큰 파일(영상 · 묶음)을 도구를 쓸 때마다 다시 올리게 된다.
   //      Stop · UserPromptSubmit · SessionStart 판이 넘긴다(턴에 한두 번).
   //    · 이미 올리는 판이 살아 있으면 새로 띄우지 않는다 — 그 판이 끝난 뒤의 턴이 남은 것을 넘긴다.
-  //    · 답에 적은 큰 파일은 남은 시간 동안 그 판의 기록을 보며 기다린다. 그 안에 끝나면 «올라갔다», 아니면
-  //      «뒤에서 올리는 중» 으로 알린다(사람이 지금 누르면 아직 안 열린다 — 사실대로).
+  //    · 답에 적은 큰 파일만은 남은 시간 동안 그 판의 기록을 보며 기다린다(BG_WAIT_MAX_BYTES 까지). 그 안에 끝나면
+  //      «올라갔다», 아니면 «뒤에서 올리는 중» 으로 알린다(사람이 지금 누르면 아직 안 열린다 — 사실대로).
+  //    · 서버가 조건부 올리기를 지키지 않으면(cond_put 없음) 넘기지 않는다.
   const bigAll = push.filter(isBig);
-  let bgHanded = 0, bgBytes = 0;
+  let bgHanded = 0, bgBytes = 0, bgGaveUp = [];
   if (bigAll.length && !perTool) {
     const bigByKey = new Map(bigAll.map((f) => [nk(f.path), f]));
     const sig = (f) => `${f.size}:${f.mtime}`;
-    let run = readBg(projDir), spawnFailed = false;
-    if (!bgAlive(run)) {
+    const condPut = manifest.cond_put === true;                      // 서버가 조건부 올리기를 지킨다(위 «큰 파일» 🔴)
+    // 같은 판을 BG_MAX_TRIES 번 못 올렸으면 더 넘기지 않는다. 한 번이라도 못 올린 것은 뒤로 보낸다(다른 파일을 굶기지 않게).
+    const tries = readTries(projDir);
+    const triedN = (f) => { const p = tries[nk(f.path)]; return p && p.sig === sig(f) ? Number(p.n) || 0 : 0; };
+    const gaveUp = new Map(bigAll.filter((f) => triedN(f) >= BG_MAX_TRIES).map((f) => [nk(f.path), (tries[nk(f.path)] || {}).why || ""]));
+    bgGaveUp = [...gaveUp].map(([key, why]) => ({ path: bigByKey.get(key).path, why }));
+    const queue = bigAll.filter((f) => !gaveUp.has(nk(f.path))).sort((a, b) => triedN(a) - triedN(b));
+    let run = null, spawnFailed = false, started = 0;
+    if (bgAlive(projDir)) run = readBg(projDir);                     // 살아 있는 판에 얹힌다(그 판이 무엇을 넘겨받았는지는 기록이 말한다)
+    else if (condPut && queue.length) {
       const id = crypto.randomBytes(6).toString("hex");
-      const files = bigAll.slice(0, MAX_PUSH).map((f) => ({ key: nk(f.path), abs: f.abs, size: f.size, mtime: f.mtime, s: judgedS.get(nk(f.path)) || null }));
+      const files = queue.slice(0, MAX_PUSH).map((f) => ({ key: nk(f.path), abs: f.abs, size: f.size, mtime: f.mtime, s: judgedS.get(nk(f.path)) || null }));
       run = spawnBigPush({ id, projectId, projDir, base, files }, token) ? { id, sigs: Object.fromEntries(files.map((f) => [f.key, sig(f)])) } : null;
-      if (run) { bgHanded = files.length; bgBytes = files.reduce((n, f) => n + f.size, 0); } else spawnFailed = true;
+      if (run) { bgHanded = files.length; bgBytes = files.reduce((n, f) => n + f.size, 0); started = Date.now(); } else spawnFailed = true;
     }
     // 그 판이 **지금 이 내용**을 넘겨받았나 — 살아 있던 판에 얹히는 경우, 같은 이름의 옛 판을 넘겨받았을 수 있다.
     const handed = (key) => !!run && !!run.sigs && bigByKey.has(key) && run.sigs[key] === sig(bigByKey.get(key));
-    const waiting = bigMentioned.filter((m) => handed(m.key));
+    // 답에 적은 큰 파일은 남은 시간 동안 그 판의 기록을 보며 기다린다 — 그 안에 끝날 만한 크기일 때만.
+    const waiting = bigMentioned.filter((m) => handed(m.key) && bigByKey.get(m.key).size <= BG_WAIT_MAX_BYTES);
     const WAIT_LEFT_MS = 400;                                        // 기록 · 상태를 쓸 시간은 남긴다
-    let seen = null;
+    let seen = null, neverStarted = false;
     while (waiting.length) {
       const o = readBg(projDir);
       if (o && o.id === run.id) {
         seen = o;
         const settled = new Set([...(o.done || []), ...(o.failed || []).map((x) => x.key)]);
         if (waiting.every((m) => settled.has(m.key)) || o.ended) break;
-      }
+      } else if (started && Date.now() - started > BG_START_MS) { neverStarted = true; break; }   // 띄웠는데 기록이 없다 — 잠금을 못 잡았거나 뜨지 못했다
       if (left() <= WAIT_LEFT_MS) break;
       await new Promise((r) => setTimeout(r, 150));
     }
@@ -898,10 +945,13 @@ function blockReason(list, projDir) {
     for (const m of bigMentioned) {
       if (done.has(m.key)) continue;
       const size = mib((bigByKey.get(m.key) || m).size);
-      if (failedWhy.has(m.key)) unopenable.push({ path: m.path, why: `큰 파일(${size})을 올리지 못함 — ${failedWhy.get(m.key)}` });
-      else if (handed(m.key)) unopenable.push({ path: m.path, why: `큰 파일(${size})이라 뒤에서 올리는 중 — 다 올라간 뒤에 열림` });
-      else if (spawnFailed) unopenable.push({ path: m.path, why: `큰 파일(${size})을 뒤에서 올릴 프로세스를 띄우지 못함 — 다음 턴에 다시 시도` });
-      else unopenable.push({ path: m.path, why: `큰 파일(${size})인데 앞서 넘긴 다른 큰 파일을 아직 올리는 중 — 다음 턴에 올림` });
+      const say = (why) => unopenable.push({ path: m.path, why: `큰 파일(${size}) — ${why}` });
+      if (gaveUp.has(m.key)) say(`${BG_MAX_TRIES}번 올리지 못해 멈춤(${gaveUp.get(m.key)}). 파일을 다시 저장하면 다시 올림`);
+      else if (failedWhy.has(m.key)) say(`올리지 못함: ${failedWhy.get(m.key)}`);
+      else if (!condPut && !run) say("이 서버는 큰 파일 올리기를 아직 받지 않음(게이트웨이를 올려야 함)");
+      else if (spawnFailed || neverStarted) say("뒤에서 올릴 프로세스가 시작되지 않음 — 다음 턴에 다시 시도");
+      else if (handed(m.key)) say("뒤에서 올리는 중 — 다 올라간 뒤에 열림");
+      else say("앞서 넘긴 다른 큰 파일을 아직 올리는 중 — 다음 턴에 올림");
     }
   }
   const pushed = putKeys.size, failed = failedKeys.size + delFailed;
@@ -961,6 +1011,7 @@ function blockReason(list, projDir) {
         truncated: complete ? null : { local: !!local.truncated, server: !!manifest.truncated },   // 무엇을 다 못 봤나
         bulk: local.bulk || [],                                      // 통째로 뺀 더미 폴더 [{ path, files }]
         background: bgHanded ? { files: bgHanded, bytes: bgBytes } : null,   // 이번에 뒤에서 올리도록 넘긴 큰 파일(8-c)
+        background_gave_up: bgGaveUp,                                // 여러 번 올리지 못해 더 넘기지 않는 큰 파일 [{ path, why }] — 파일을 다시 저장하면 풀린다
         unopenable: unopenableKept,                                  // 지난 답에 적었는데 지금 내용이 서버에 없는 파일 [{ path, why }]
       }, null, 2) + "\n");
   } catch { /* 기록 실패는 무해 */ }
