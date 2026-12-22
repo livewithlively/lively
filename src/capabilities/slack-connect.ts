@@ -11,7 +11,7 @@
 //      그 채널을 본 구성원 수집기 하나가 읽는다(org/collect/unit-readers.ts). 옛 단일 수집기(`lively-search`)는 지금 주인의 것으로 남는다.
 //   · `lively-bot`    — 라이블리 앱 봇 토큰으로 봇 초대 채널(비공개 포함) 스윕(token_source=bot). 봇 토큰이 있을 때만 켠다. 워크스페이스에 하나.
 //  끄면 enabled=false 로 남긴다(삭제 아님 — 커서·자료가 남고 다시 켜면 이어받는다).
-import { ensureImportDistiller } from "../org/distill/default-on.js";
+import { announceCollectEnabled } from "../org/collect/announce.js";
 import { z } from "zod";
 import type { Capability } from "./types.js";
 import { HttpError } from "./rest-util.js";
@@ -154,7 +154,7 @@ const orgSlackCollectSet: Capability = {
       ...(interval ? { sync_interval_sec: interval } : {}),
     }, actor, source);
     changed.push(SEARCH_INSTANCE);
-    const distiller = await ensureImportDistiller("slack", actor, source);
+    const distiller = await announceCollectEnabled("slack", actor, source);
 
     if (withBot) {
       const teams = await botTeams();

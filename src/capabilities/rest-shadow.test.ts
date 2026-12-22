@@ -5,7 +5,10 @@
 //  삼키는지를 전부 훑는다.
 import { strict as assert } from "node:assert";
 import test from "node:test";
+import { joinAppTools } from "../apps/builtin-tools.js";
 import { restMounts } from "./index.js";
+
+await joinAppTools();   // 기본 앱의 도구까지 본다
 
 /** Express 식 경로 짝짓기(순수) — `:x` 는 한 칸(슬래시 없는 빈 아닌 문자열)에 맞는다. `*`·정규식 경로는 다루지 않는다. */
 export function pathShadows(pattern: string, literal: string): boolean {

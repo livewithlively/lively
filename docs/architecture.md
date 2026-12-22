@@ -60,7 +60,7 @@ We split files that had grown to thousands of lines from features piled on top o
 | `web/lib/` | Framework-free **shared layer** (dom · net · format · markdown · state · overlay · avatar …). **Never imports a page** (machine-checked) |
 | `web/v2/` | The new app shell (#1719) — left rail · sidebar · app instances · docked panes. Its root is `web/v2/main.ts` |
 | `web/dash/` · `web/projects/` · `web/taskmodal/` · `web/editor/` · `web/terminal/` | Pieces of large screens split along their axes (home shell + widgets / board · detail parts / task modal sections / block editor / terminal parts). The same-named `web/<x>.ts` (for the dashboard, `web/dashboard-home.ts`; for the editor, `web/block-editor.ts`) is the barrel |
-| `web/app-ui.ts` · `web/app-kit.ts` | The only file that loads app-folder screens (`apps/builtin/<app>/ui/main.ts`), and the component kit apps import as `@lively/ui` (#6759) |
+| `web/app-ui.ts` · `web/app-kit.ts` · `web/app-shell.ts` | The only file that loads app-folder screens (`apps/builtin/<app>/ui/main.ts`) and passes shell questions to them (`askAppUi`), the component kit apps import as `@lively/ui`, and the shell functions built-in apps import as `@lively/shell` (#6759) |
 | `web/standalone/` | Separate tsconfig — for classic `<script>` standalone pages. **Must not be mixed into the SPA bundle (`public/app`)** |
 
 `public/app/` · `dist/` (+ standalone page bundles such as `public/terminal.js`) are **build outputs** — web outputs are kept out of git just like `dist/` (#2054), and `npm run build` produces them. Don't edit them by hand.

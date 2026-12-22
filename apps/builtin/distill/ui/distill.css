@@ -1,0 +1,296 @@
+/* 증류 앱의 화면(#6744) — 증류기 목록과 카드 · 카테고리 붙이기 · 지식 확인 · 증류기 설정 페이지.
+ *  수집기 화면과 함께 쓰는 줄 · 배지(.cxc-*)와 자동 실행 카드(.cxr-*), 흐르는 선로(@keyframes cxm-flow)는 셸의 31-context-pipeline.css 에 있다. */
+/* 증류기 설정 페이지 — 좌측 「고급 설정」 묶음 */
+.dst-side-adv { margin-top: 18px; padding-top: 12px; border-top: 1px solid var(--line-row); }
+.dst-side-adv-d { margin: -4px 0 8px; font-size: 12px; color: var(--muted); line-height: 1.45; word-break: keep-all; }
+.dst-sub-t { margin: 22px 0 12px; font-size: 12px; font-weight: 800; color: var(--muted-head); }
+/* 증류기 설정 — 판마다 첫 줄 설명(사람 말) · 반사판 소제목 */
+.dst-intro { margin: 0 0 16px; padding: 10px 14px; border-radius: 10px; background: var(--bg-tint); color: var(--ink-sub); font-size: 13px; line-height: 1.6; word-break: keep-all; }
+.dst-reflect-sub { margin: 14px 0 6px; font-size: 12px; font-weight: 800; color: var(--muted-head); }
+/* ══ 증류기 목록 4차(#3830) — 흐름 카드: [읽는 곳] ══▶ [남길 기준] ══▶ [지식이 가는 곳] ═══════════════
+ *  표지 지도의 문법(흰 역 · 선로 · 켜진 구간만 흐름)을 증류기 한 장 안에 그대로 옮겼다. 증류기가 무엇을 하는 기계인지
+ *  글이 아니라 그림이 먼저 말한다. 색은 상태점·리브 표식·흐르는 선로 셋뿐. */
+.dsl-off { margin-bottom: 12px; word-break: keep-all; }
+.dsl-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin: 2px 0 18px; }
+.dsl-stat { display: flex; flex-direction: column; gap: 2px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg-tint); }
+.dsl-stat-n { font-size: 22px; font-weight: 800; letter-spacing: -.4px; color: var(--ink); line-height: 1.15; }
+.dsl-stat-l { font-size: 12px; font-weight: 600; color: var(--muted-head); }
+.dsl-stat.is-ok .dsl-stat-n { color: var(--mint-deep); }
+.dsl-stat.is-warn { background: var(--warn-bg); border-color: var(--warn-line); }
+.dsl-stat.is-warn .dsl-stat-n { color: var(--warn-ink); }
+.dsl-cards { display: grid; gap: 12px; }
+/* #4194 두 번째 레인 — 「카테고리 붙이기」 절(apps/builtin/distill/ui/distill-fill.ts). 자료 레인 절과 선 하나로 가른다. 절 안의 카드 간격은
+   .ctx-row·.ctx-cov 등이 각자 가진 margin-top 을 그대로 쓴다(옛 분류기 패널과 같은 부품). */
+.dsl-fill { margin-top: 0; padding-top: 0; border-top: 0; }   /* #4135 — 절이 아니라 접힌 한 줄이다(.dfl-job) */
+.dsl-card { padding: 16px 18px 16px; border: 1px solid var(--line); border-radius: 16px; background: var(--bg); transition: border-color 120ms ease; }
+.dsl-card:hover { border-color: var(--line-net-2); }
+.dsl-card.is-off { background: var(--bg-tint); }
+.dsl-card.liv-card, .dsl-card.liv-card.is-off { background: var(--liv-bg); }
+.dsl-head { display: flex; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+.dsl-head .cxc-main { flex: 1 1 260px; }
+.dsl-faces { display: inline-flex; align-items: center; flex: none; margin-top: 1px; }
+.dsl-faces .svc-tile { width: 34px; height: 34px; border-radius: 10px; box-shadow: 0 0 0 2px var(--bg); }
+.dsl-faces .svc-tile svg { width: 19px; height: 19px; }
+.dsl-faces .svc-tile + .svc-tile, .dsl-faces .svc-tile + .dsl-faces-n { margin-left: -9px; }
+.dsl-faces-n { display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 34px; border-radius: 10px; background: var(--bg-tint-2); box-shadow: 0 0 0 2px var(--bg); font-size: 11px; font-weight: 800; color: var(--muted-head); }
+.dsl-card.is-off .dsl-faces .svc-tile, .dsl-card.is-off .dsl-faces-n, .cxc-row.is-off .dsl-faces .svc-tile { box-shadow: 0 0 0 2px var(--bg-tint); }
+
+/* 흐름 — 역 셋 + 선로 둘. */
+.dsl-flow { display: grid; grid-template-columns: minmax(0, 1.15fr) 34px minmax(0, 1.35fr) 34px minmax(0, 0.9fr); align-items: stretch; margin-top: 14px; }
+.dsl-st { display: flex; flex-direction: column; min-height: 108px; padding: 10px 12px 9px; border: 1px solid var(--line-net); border-radius: 12px; background: var(--surface); min-width: 0; }
+.dsl-card.is-off .dsl-st { background: var(--bg); }
+.dsl-st-k { font-size: 11px; font-weight: 800; color: var(--muted-head); margin-bottom: 7px; }
+.dsl-st-b { flex: 1; min-width: 0; font-size: 12.5px; line-height: 1.5; color: var(--ink); }
+.dsl-st-f { margin-top: 8px; padding-top: 7px; border-top: 1px solid var(--line-row); font-size: 11.5px; font-weight: 600; color: var(--muted); }
+.dsl-st-f b { color: var(--ink); font-weight: 800; }
+.dsl-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.dsl-chip { display: inline-flex; align-items: center; max-width: 100%; padding: 2px 8px; border-radius: 999px; background: var(--bg-tint-2); color: var(--ink-sub); font-size: 11.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dsl-chip.is-all { background: var(--bg-punch); color: var(--ink-note); }
+.dsl-chip.is-ex { background: transparent; border: 1px dashed var(--line-net-2); color: var(--muted); }
+.dsl-chip.is-more { background: transparent; color: var(--muted); }
+.dsl-crit { margin: 0; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; word-break: keep-all; }
+.dsl-crit.is-default, .dsl-dest.is-default { color: var(--muted); }
+.dsl-dest { margin: 0; font-size: 13.5px; font-weight: 700; color: var(--ink); word-break: keep-all; }
+.dsl-wire { position: relative; min-width: 0; }
+.dsl-wire::before { content: ''; position: absolute; left: 2px; right: 6px; top: calc(50% - 1px); height: 3px; border-radius: 2px;
+  background: repeating-linear-gradient(90deg, var(--line-net-2) 0 8px, transparent 8px 14px); }
+.dsl-wire.is-flow::before { background: var(--line-net-2); }
+.dsl-wire.is-flow::after { content: ''; position: absolute; left: 2px; right: 6px; top: calc(50% - 1px); height: 3px; border-radius: 2px;
+  background: repeating-linear-gradient(90deg, var(--mint) 0 10px, transparent 10px 22px); opacity: .75; animation: cxm-flow 1.8s linear infinite; }
+.dsl-arr { position: absolute; right: -1px; top: calc(50% - 7px); width: 14px; height: 14px; fill: none; stroke: var(--line-net-2); stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+.dsl-wire.is-flow .dsl-arr { stroke: var(--mint-deep); }
+@media (prefers-reduced-motion: reduce) { .dsl-wire.is-flow::after { animation: none; } }
+@media (max-width: 820px) {
+  .dsl-stats { grid-template-columns: 1fr; }
+  .dsl-flow { grid-template-columns: 1fr; gap: 8px; }
+  .dsl-wire { display: none; }
+}
+
+/* ③ AI가 쓴 지식 확인(구 '지식 검토 정책') — 증류기 탭 아래. 스위치 카드 + 뜻이 붙은 고르기 카드 + 접힌 고급 설정. */
+.rvp { padding-top: 24px; border-top: 1px solid var(--line); }
+.rvp-card { padding: 16px 18px; border: 1px solid var(--line); border-radius: 16px; background: var(--bg); }
+.rvp-head { display: flex; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+.rvp-head .cxc-main { flex: 1 1 280px; }
+.rvp-t { font-size: 14.5px; font-weight: 700; color: var(--ink); }
+.rvp-line { margin: 0; font-size: 13px; line-height: 1.55; color: var(--ink-sub); word-break: keep-all; }
+.rvp-wait { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-top: 12px;
+  padding: 10px 14px; border-radius: 12px; background: var(--warn-bg); border: 1px solid var(--warn-line); color: var(--warn-ink); font-size: 13px; }
+.rvp-wait b { font-weight: 800; margin-right: 2px; }
+.rvp-note { margin: 10px 0 0; font-size: 12.5px; color: var(--muted-head); }
+.rvp-caption { margin: 14px 0 0; font-size: 12.5px; color: var(--muted); }
+.rvp-groups { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line-row); }
+.rvp-group { min-width: 0; }
+.rvp-gt { margin: 0 0 8px; font-size: 12px; font-weight: 800; color: var(--muted-head); }
+.rvp-opts { display: grid; gap: 6px; }
+.rvp-opt { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px;
+  background: var(--bg); cursor: pointer; transition: border-color 120ms ease, background 120ms ease; }
+.rvp-opt:hover { border-color: var(--line-net-2); }
+.rvp-opt:has(input:checked) { border-color: var(--blue); background: var(--bg-sel); }
+.rvp-opt:has(input:focus-visible) { outline: 2px solid var(--blue); outline-offset: 2px; }
+.rvp-opt input { flex: none; margin: 3px 0 0; accent-color: var(--blue); }
+.rvp-opt-x { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.rvp-opt-x b { display: inline-flex; align-items: center; gap: 6px; font-size: 13.5px; font-weight: 700; color: var(--ink); }
+.rvp-opt-x > span { font-size: 12px; line-height: 1.45; color: var(--muted-head); word-break: keep-all; }
+.rvp-rec { padding: 0 6px; border-radius: 999px; background: var(--bg-success); color: var(--ok-ink); font-size: 10.5px; font-weight: 800; }
+.rvp-group.is-off .rvp-opt { opacity: .55; cursor: not-allowed; }
+.rvp-adv { margin-top: 12px; }
+@media (max-width: 820px) { .rvp-groups { grid-template-columns: 1fr; } }
+
+.dfl-job { margin-top: 14px; }
+.dfl-job > summary { margin-bottom: 0; }
+.dfl-job[open] > summary { margin-bottom: 8px; }
+/* 「사람이 확인한 뒤에 쓰기」 — 꺼져 있을 때의 한 줄 */
+.rvp.is-one { margin-top: 14px; padding-top: 0; border-top: 0; }
+.rvp-one { display: flex; align-items: center; gap: 12px; padding: 12px 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--bg); }
+.rvp-one-x { min-width: 0; }
+.rvp-one-t { display: flex; align-items: center; gap: 8px; font-size: 14px; }
+.rvp-one-d { margin: 2px 0 0; font-size: 12.5px; color: var(--muted); }
+.rvp-one-sp { flex: 1; }
+.rvp-sel{width:100%;padding:7px 8px;font:inherit;font-size:13px;box-sizing:border-box;border:1px solid var(--line);border-radius:9px;background:var(--bg)}
+
+/* 증류기 설정 페이지(#1564) — #/context/distill/<key>
+ *
+ *  왜 별도 페이지인가(실측 1440px): 목록 위에 카드를 인라인 확장하던 종전 화면은 폼이 702px 밖에
+ *  못 썼다(main 1200 캡 → .ctx-layout 1160 → 카드 안 2열 = 폼 702 + 반사판 340). 그 안에 필드 20개를
+ *  5단계 가로 탭으로 쪼개 넣고, 6천 자짜리 지시문 전문을 340px 폭 · max-height 300px 안에서 봤다.
+ *  세로는 1840px(2화면) — 파이프라인 네비 + 단계 탭 + 목록이 계속 자리를 먹었다.
+ *
+ *  그래서 이 페이지만 3단 전폭이다:
+ *    좌 184  단계 네비(세로) — 사용 가이드/관리탭의 .docs-side 를 그대로 재사용(#827 과 같은 결)
+ *    중 나머지 폼
+ *    우 340~420 반사판 sticky — 지시문 전문이 접힌 details 가 아니라 남은 높이를 다 쓰는 영역이 된다
+ *
+ *  토큰만 쓴다(리터럴 색·radius 0). radius 스케일 6/9/12/16/999.
+ */
+
+
+/* 전폭이라도 상한은 둔다 — 27인치에서 3단이 무한정 벌어지면 좌(네비)↔우(반사판) 시선 이동이 과해진다.
+   관리탭이 본문에 1160 을 건 것과 같은 이유이고, 여기는 3단 도구 화면이라 더 넉넉하게 잡는다. */
+.dst-page { max-width: 1600px; margin: 0 auto; padding: 0 20px 64px;
+  /* 폭 변수는 이 페이지가 소유한다(미선언 변수 참조 금지 — A15). */
+  --dst-nav-w: 184px;
+  --dst-reflect-w: clamp(340px, 25vw, 420px);
+}
+
+/* ── 머리 ── */
+/* 크럼 = 되돌아갈 자리. 이 페이지엔 좌측 단계 내비(.ctx-side)를 그리지 않으므로(가로 공간 회수)
+   '여기가 어디인지'와 '어떻게 나가는지'를 이 한 줄이 전담한다. */
+.dst-crumb { display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+  margin: 4px 0 10px; font-size: 13px; color: var(--muted-head); }
+.dst-crumb a { color: var(--ink-sub); text-decoration: none; border-radius: 6px; padding: 2px 4px; }
+.dst-crumb a:hover { color: var(--blue); background: var(--bg-tint); }
+.dst-crumb a:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.dst-crumb-sep { color: var(--muted-2); }
+
+.dst-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.dst-head-main { flex: 1 1 340px; min-width: 0; }
+.dst-title { margin: 0; font-size: 24px; font-weight: 800; letter-spacing: -0.4px; color: var(--ink);
+  word-break: keep-all; overflow-wrap: break-word; }
+.dst-sub { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 6px 0 0; font-size: 13.5px; color: var(--ink-sub); }
+/* 저장 줄 — 이 페이지의 핵심 행동 하나(저장)만 primary, 나머지는 ghost/text. */
+.dst-head-acts { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; flex: none; padding-top: 2px; }
+/* '저장 안 된 변경' — 페이지가 되면 뒤로가기·새로고침으로 쉽게 나갈 수 있어, 지금 상태가 저장본과
+   다르다는 사실을 늘 보이는 자리에 둔다(색 아닌 텍스트 배지 — 채운 상태필 금지). */
+.dst-dirty { font-size: 12.5px; font-weight: 700; color: var(--coral-text);
+  padding: 3px 10px; border-radius: 999px; background: var(--bg); border: 1px solid var(--line-note); white-space: nowrap; }
+
+/* ── 3단 ── */
+.dst-grid { display: grid; gap: 24px; align-items: start; margin-top: 18px;
+  grid-template-columns: var(--dst-nav-w) minmax(0, 1fr) var(--dst-reflect-w); }
+
+/* 좌 — .docs-side 를 그대로 재사용하고 이 페이지 사정(폭·상단 여백)만 덧쓴다. */
+.dst-side { flex: none; width: auto; padding-right: 14px; }
+.dst-side .docs-side-title { margin-bottom: 8px; }
+
+/* 중 — 폼. 카드 하나 안에 현재 단계만 그린다(카드 안 카드 중첩 금지). */
+.dst-form { min-width: 0; }
+.dst-step-hint { margin: 0 0 16px; font-size: 13.5px; color: var(--ink-sub); }
+.dst-field { margin: 0 0 18px; }
+.dst-field:last-child { margin-bottom: 0; }
+.dst-field .admin-hint { margin: 2px 0 6px; }
+/* 짧은 입력(숫자·선택)은 두 개씩 나란히 — 이게 없으면 폭 760px 짜리 폼에서 260px 칸이 세로로만 쌓여
+   오른쪽 500px 이 통째로 빈다(실측 ④ 실행: 입력 3개가 세로 447px). 폭을 쓰면 세로가 그만큼 줄어든다. */
+.dst-row2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 24px; align-items: start; }
+.dst-row2 .dst-in { max-width: none; }   /* 칸이 이미 폭을 정한다 */
+/* 접이식(세부 조건) — 폼이 넓어져도 '늘 필요한 건 아닌' 축은 접어 둔다. */
+.dst-fold { margin: 10px 0 0; }
+.dst-fold-body { display: none; margin-top: 12px; padding-left: 12px; border-left: 2px solid var(--line); }
+.dst-fold.open .dst-fold-body { display: block; }
+/* 채널 고르기 — 실재하는 채널을 눌러 담는다(오타 원천 차단). 넓어진 폼에서 두 줄 이상 보이게. */
+.dst-chpick { display: flex; flex-wrap: wrap; gap: 6px; max-height: 168px; overflow: auto;
+  margin-top: 8px; padding: 8px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg-tint); }
+.dst-kinds { display: flex; flex-wrap: wrap; gap: 6px; }
+.dst-callout { margin: 0 0 14px; padding: 10px 12px; border-radius: 12px;
+  background: var(--bg-tint); border: 1px solid var(--line); font-size: 13px; color: var(--ink-sub); }
+/* 지시문 조각 한 벌 */
+.dst-sec { margin: 0 0 16px; }
+.dst-sec:last-child { margin-bottom: 0; }
+.dst-sec-def { white-space: pre-wrap; font-size: 11.5px; line-height: 1.6; max-height: 240px; overflow: auto;
+  margin: 6px 0 0; padding: 10px 12px; border-radius: 9px; background: var(--bg-tint); color: var(--ink-sub); }
+
+/* 우 — 반사판. 화면 높이를 다 쓰는 세로 flex: 숫자·표본은 제 크기, 지시문 전문이 남은 높이를 먹는다.
+   종전엔 이게 max-height:300px 짜리 접힌 details 였다(6천 자를 그 안에서 봐야 했다). */
+.dst-reflect { position: sticky; top: 74px; max-height: calc(100vh - 96px);
+  display: flex; flex-direction: column; gap: 8px; padding: 16px; margin: 0; }
+.dst-reflect-num { margin: 0; font-size: 17px; font-weight: 800; color: var(--ink); }
+.dst-reflect-sample { flex: none; max-height: 190px; overflow: auto; display: grid; gap: 3px; margin-top: 2px; }
+.dst-reflect-prompt-head { display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  margin-top: 4px; padding-top: 10px; border-top: 1px solid var(--line); }
+.dst-reflect-prompt { flex: 1 1 auto; min-height: 96px; overflow: auto; margin: 0;
+  white-space: pre-wrap; font-size: 11.5px; line-height: 1.6; color: var(--ink-sub); }
+
+/* ── 반응형 ──
+   1180 아래: 반사판을 아래로 내려 전폭으로(3단을 우겨넣으면 폼이 오히려 종전보다 좁아진다).
+   내려간 반사판은 sticky 를 풀고 높이 제한도 푼다 — 화면 아래에 붙어 있으면 안 보이고, 잘려 있으면 못 읽는다. */
+@media (max-width: 1180px) {
+  .dst-grid { grid-template-columns: var(--dst-nav-w) minmax(0, 1fr); }
+  .dst-reflect { grid-column: 1 / -1; position: static; max-height: none; }
+  .dst-reflect-prompt { max-height: 420px; }
+}
+/* 820 아래: 세로 스택. 단계 네비가 위로 오고 가로로 흐른다(.docs-side 의 세로 스택 규칙과 같은 결).
+   ⚠ 폭을 명시한다 — grid 라 자동 stretch 지만, 안에 들어가는 표·pre 가 넓어 min-width:0 이 함께 필요하다
+   (#827 이 flex 전환에서 밟은 함정과 같은 부류). */
+@media (max-width: 820px) {
+  .dst-page { padding: 0 14px 48px; }
+  .dst-grid { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  .dst-side { width: 100%; min-width: 0; padding-right: 0; }
+  .dst-title { font-size: 21px; }
+  .dst-head-acts { width: 100%; }
+  .dst-row2 { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* ══ 4차(#3830) — 좌측 목차를 걷고 번호 섹션 세 개 + 오른쪽 미리보기. 고급 설정은 맨 아래 접힘. ═══════════ */
+.dst-grid-2 { grid-template-columns: minmax(0, 1fr) var(--dst-reflect-w); }
+.dsl-sec { margin: 0 0 14px; padding: 22px 24px 22px; }
+.dsl-sec:last-child { margin-bottom: 0; }
+.dsl-sec-h { display: flex; flex-direction: column; gap: 4px; margin-bottom: 16px; }
+.dsl-eyebrow { font-size: 11.5px; font-weight: 800; color: var(--blue); letter-spacing: .3px; }
+.dsl-sec-t { margin: 0; font-size: 17px; font-weight: 800; letter-spacing: -.2px; color: var(--ink); }
+.dsl-sec-d { margin: 2px 0 0; font-size: 13px; line-height: 1.55; color: var(--ink-sub); word-break: keep-all; }
+.dsl-sec .dst-field:last-child { margin-bottom: 0; }
+.dsl-sec-name { padding: 18px 24px; }
+.dsl-name-row { display: flex; align-items: flex-end; gap: 22px; flex-wrap: wrap; }
+.dsl-name-row .dst-field { flex: 1 1 320px; margin: 0; }
+.dsl-on { display: inline-flex; align-items: center; gap: 12px; flex: none; padding: 6px 0; cursor: pointer; }
+.dsl-on > span { display: flex; flex-direction: column; gap: 1px; }
+.dsl-on b { font-size: 13.5px; color: var(--ink); }
+.dsl-on-d { font-size: 12px; color: var(--muted); }
+/* 자료 종류 — 얼굴 있는 선택 칩. 고른 것은 파란 테두리 + 선택 틴트(채움 금지). */
+.dst-kinds { gap: 8px; }
+.dsl-kind { position: relative; display: inline-flex; align-items: center; gap: 7px; height: 32px; padding: 0 12px 0 5px;
+  border: 1px solid var(--line); border-radius: 999px; background: var(--bg); cursor: pointer; font-size: 13px; font-weight: 600; color: var(--ink-sub);
+  transition: border-color 120ms ease, background 120ms ease, color 120ms ease; }
+.dsl-kind input { position: absolute; opacity: 0; width: 1px; height: 1px; pointer-events: none; }
+.dsl-kind:hover { border-color: var(--line-net-2); }
+.dsl-kind:has(input:checked) { border-color: var(--blue); background: var(--bg-sel); color: var(--ink); }
+.dsl-kind:has(input:focus-visible) { outline: 2px solid var(--blue); outline-offset: 2px; }
+.dsl-kind .svc-tile.dsl-kind-f { width: 22px; height: 22px; border-radius: 7px; }
+.dsl-kind .svc-tile.dsl-kind-f svg { width: 13px; height: 13px; }
+.dsl-kind .cxc-tile-ic { width: 13px; height: 13px; }
+/* 고급 설정 — 접힘 카드. */
+.dsl-adv { margin-top: 4px; padding: 14px 24px; border: 1px solid var(--line); border-radius: 16px; background: var(--bg-tint); }
+.dsl-adv > summary { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; cursor: pointer; list-style: none; }
+.dsl-adv > summary::-webkit-details-marker { display: none; }
+.dsl-adv > summary::before { content: "▸"; font-size: 11px; color: var(--muted-2); }
+.dsl-adv[open] > summary::before { content: "▾"; }
+.dsl-adv-t { font-size: 14px; font-weight: 800; color: var(--ink-sub); }
+.dsl-adv-d { font-size: 12.5px; color: var(--muted); }
+.dsl-adv-body { margin-top: 12px; display: grid; gap: 6px; }
+.dsl-adv-body .dst-fold { margin: 0; padding: 10px 14px; border: 1px solid var(--line-row); border-radius: 12px; background: var(--bg); }
+.dsl-adv-body .dst-fold > .btn-text { font-size: 13.5px; font-weight: 700; color: var(--ink); padding: 0; }
+.dsl-adv-body .dst-fold-body { margin-top: 12px; padding-left: 0; border-left: 0; }
+.dsl-adv-body .dst-fold .dst-fold { padding: 0; border: 0; background: transparent; }
+.dsl-adv-body .dst-fold .dst-fold > .btn-text { font-size: 13px; color: var(--ink-sub); }
+/* 미리보기 — 숫자가 주인공. 지시문은 접어 둔다(6천 자가 화면을 점령하지 않게). */
+.dsl-preview { gap: 6px; }
+.dsl-preview .dsl-eyebrow { margin: 0 0 2px; }
+.dsl-preview .dst-reflect-num { font-size: 24px; letter-spacing: -.4px; }
+.dsl-sample { display: flex; align-items: baseline; gap: 7px; min-width: 0; padding: 4px 0; border-top: 1px solid var(--line-row); font-size: 12.5px; }
+.dsl-sample:first-child { border-top: 0; }
+.dsl-sample .dsl-chip { flex: none; max-width: 40%; }
+.dsl-sample-t { flex: 1; min-width: 0; color: var(--ink-sub); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dsl-prompt { margin-top: 8px; padding-top: 10px; border-top: 1px solid var(--line); }
+.dsl-prompt > summary { display: flex; align-items: center; justify-content: space-between; gap: 8px; cursor: pointer; list-style: none; font-size: 12.5px; font-weight: 700; color: var(--ink-sub); }
+.dsl-prompt > summary::-webkit-details-marker { display: none; }
+.dsl-prompt[open] > summary { color: var(--ink); }
+.dsl-prompt .dst-reflect-prompt { margin-top: 8px; max-height: 360px; }
+@media (max-width: 1180px) {
+  .dst-grid-2 { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 820px) {
+  .dsl-sec { padding: 16px; }
+}
+.dsl-sec-tt { display: flex; align-items: center; gap: 10px; }
+.dsl-num { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: 50%; flex: none;
+  background: var(--bg-punch); color: var(--blue); font-size: 12.5px; font-weight: 800; font-variant-numeric: tabular-nums; }
+
+/* #4135 — 3단계 머리의 «이 증류기가 하는 일»(9/22 회의 ③). 카테고리만 붙이는 증류기는 여기서 고른다. */
+.dst-mode { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 8px 0 16px; }
+.dst-mode-o { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border: 1px solid var(--line-net); border-radius: 12px; background: var(--bg); cursor: pointer; }
+.dst-mode-o.is-on { border-color: var(--blue); background: var(--bg-sel); }
+.dst-mode-o.is-dis { cursor: default; opacity: .62; }
+.dst-mode-o > span > b { display: flex; align-items: center; gap: 6px; font-size: 13.5px; }
+.dst-mode-o span { font-size: 12.5px; color: var(--muted); }
+.dst-mode-o > span > b { color: var(--ink); }
+.dst-mode-o input { margin-top: 3px; }
+@media (max-width: 820px) { .dst-mode { grid-template-columns: 1fr; } }

@@ -23,7 +23,7 @@ import { stageHealthLevels } from './context-pipeline.js';
 import { presetSvcKey, svcTile } from './svc-icons.js';
 import { svcLogo } from './svc-logos.js';
 import { appGlassIcon } from './v2/glass-icon.js';   // 리프 모듈(#3830) — 셸 레지스트리를 물지 않는다
-import { confirmDistillRun } from './distill-run-check.js';   // #5235 기본 기준으로 함께 나갈 자료를 누르기 전에
+import { askAppUi } from './app-ui.js';
 import { runsPanel, type RunFilter } from './context-runs.js';   // #4172 지도 아래 「자동 실행」(#4135 3판 — 날짜·기간·자세히 보기)
 import { icon as lineIcon } from './v2/icons.js';
 import { AI_LOGO, AI_BRAND, AI_ORDER } from './lib/ai-logos.js';   // #5147 AI 세션 역의 실물 — 이 계정에 연결된 AI 로고
@@ -303,7 +303,7 @@ export function runNowButtons(collectors: any[], jobs: any[], after: () => void,
   b.addEventListener('click', async () => {
     b.disabled = true; b.textContent = '시작하는 중…';
     try {
-      const opt = distillJobId && ids.includes(String(distillJobId)) ? await confirmDistillRun(String(distillJobId)) : {};
+      const opt = distillJobId && ids.includes(String(distillJobId)) ? await askAppUi('confirmDistillRun', String(distillJobId)) : {};
       if (opt === null) return;   // 사람이 멈췄다 — 단추는 finally 가 되돌린다
       const r: any = await api('/api/ui/org/pipeline/run-now', { method: 'POST', body: JSON.stringify({ collector_ids: collectors.map((c) => Number(c.id)), distill_job_ids: ids, ...opt }) });
       const runs: any[] = (r && r.runs) || [];
