@@ -7,7 +7,7 @@
 
 [한국어](README.ko.md) · [Website](https://lvly.io) · [Managed (app.lvly.io)](https://app.lvly.io) · [Architecture](docs/architecture.md)
 
-Lively has AI collect your team's documents, conversations, code, and decisions, keep only what is still true, and feed as much of it as needed to whichever AI each teammate uses (Claude Code, Codex, and others). On top of that context, agents do the work, and the apps your team builds read from the same context.
+Lively is an open-source company brain you can host yourself. AI collects your team's documents, conversations, code, and decisions, keeps only what is still true, and feeds as much of it as needed to whichever AI each teammate uses (Claude Code, Codex, and others). On top of that context, agents do the work, and the apps your team builds read from the same context.
 
 | In an OS | In Lively |
 |---|---|
@@ -33,7 +33,7 @@ Lively hands that upkeep to AI instead of a person.
 
 ## What's inside
 
-### Context store
+### Context store (the company brain)
 
 - **Collect**: Reads from the tools you connect, read-only. Instead of piling up raw material, it keeps the facts and decisions as knowledge.
 - **Judge**: Merges content that already exists and replaces decisions that have changed with the latest version. Every piece of knowledge carries its source.
