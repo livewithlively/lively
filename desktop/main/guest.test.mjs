@@ -142,7 +142,7 @@ const until = async (f, what = String(f)) => { for (const end = Date.now() + 30_
 const settle = () => new Promise((r) => setTimeout(r, 60));
 function guestOn(m, o = {}) {
   const dir = o.dir ?? tmp(), reports = [], calls = []; let at = 1_000_000;
-  const g = createGuest({ dir, runner: "/runner", release: o.release === undefined ? release() : o.release, ...HERE, run: m.run, request: o.request ?? server(), deviceName: () => "내 맥", pause: async () => {}, now: () => at, idleMs: 600_000, addresses: () => m.addresses ?? ["192.168.0.7"], onFirstReady: o.onFirstReady, log: (x) => { (m.said ??= []).push(x); },
+  const g = createGuest({ dir, runner: "/runner", release: o.release === undefined ? release() : o.release, ...HERE, run: m.run, request: o.request ?? server(), deviceName: () => "내 맥", pause: async () => {}, now: () => at, idleMs: 600_000, addresses: () => m.addresses ?? ["192.168.0.7"], onFirstReady: o.onFirstReady, onRestart: o.onRestart, log: (x) => { (m.said ??= []).push(x); },
     api: async (method, path, body) => { calls.push([method, path, body]); const e = o.fail?.(method, path, body); if (e) throw Object.assign(Error("서버"), { status: e }); if (path === "/api/ui/nodes/guest") return { node: `guest-${calls.length}`.replace(/\d+$/, "1"), token: "비밀", member: "kim", workspace: { id: "w", slug: "acme" } }; if (path.endsWith("/guest")) { reports.push(`${body.state}${body.reason ? `/${body.reason}` : ""}`); return { ok: true, ...(o.online ? { online: o.online(reports.length) } : {}) }; } return {}; } });
   return { g, dir, reports, calls, pass: (ms) => { at += ms; }, settings: () => JSON.parse(readFileSync(join(dir, "settings.json"), "utf8")) };
 }
@@ -338,8 +338,8 @@ test("앱 종료 — 서버에 알리고 표준 입력을 닫는다. 기다리�
   const m = machine(), x = await ready(m), t = Date.now(); await x.g.quit(); assert.equal(x.reports.at(-1), "off/quit"); assert.ok(m.ops().includes("끔")); assert.ok(Date.now() - t < 1500);
 });
 test("윈도우 기능을 켜야 하면 허락을 받아 두고 기다린다 · 켜지면 준비를 이어간다", async () => {
-  const readiness = { state: "needs-consent", cpus: 8, memoryMb: 16_384 }, m = machine({ readiness }), x = guestOn(m); await x.g.setAccount(KIM); assert.equal(await x.g.enable(), false); assert.deepEqual([x.g.state().state, x.g.state().reason, x.g.state().enabled], ["needs-consent", "platform-off", true]); assert.equal(m.boots, 0);
-  m.platform = "needs-reboot"; readiness.state = "needs-reboot"; assert.equal(await x.g.requestPlatform(), "needs-reboot"); assert.equal(x.g.state().state, "needs-reboot"); await x.g.quit(); readiness.state = "ready";
+  let restarts = 0; const readiness = { state: "needs-consent", cpus: 8, memoryMb: 16_384 }, m = machine({ readiness }), x = guestOn(m, { onRestart: () => { restarts++; } }); await x.g.setAccount(KIM); assert.equal(await x.g.enable(), false); assert.deepEqual([x.g.state().state, x.g.state().reason, x.g.state().enabled], ["needs-consent", "platform-off", true]); assert.equal(m.boots, 0);
+  m.platform = "needs-reboot"; readiness.state = "needs-reboot"; assert.equal(restarts, 0, "승인 전에 재시작하라고 한다"); assert.equal(await x.g.requestPlatform(), "needs-reboot"); assert.equal(x.g.state().state, "needs-reboot"); assert.equal(restarts, 1, "재시작하라고 알리지 않는다"); assert.equal(await x.g.enable(), false); assert.equal(restarts, 1, "볼 때마다 알린다"); await x.g.quit(); readiness.state = "ready";
   const y = guestOn(m, { dir: x.dir }); await y.g.setAccount(KIM); await until(() => y.g.state().state === "ready", "재시작한 뒤 묻지 않고 이어서 준비");
 });
 

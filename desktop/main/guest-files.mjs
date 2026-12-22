@@ -92,7 +92,7 @@ export async function doubtRelease(dir, release) {
   const at = join(dir, release.version);
   await rm(join(at, "release.json"), { force: true });
   for (const f of release.files) {
-    if (f.unpack) await rm(join(at, f.unpack), { recursive: true, force: true });
+    if (f.unpack) await rm(join(at, f.unpack), { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });   // 윈도우는 방금 끝난 프로그램의 파일을 잠시 못 지운다
     else if (await hashOf(join(at, f.name)).catch(() => "") !== f.sha256) await rm(join(at, f.name), { force: true });
   }
 }

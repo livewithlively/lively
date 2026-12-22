@@ -27,7 +27,7 @@ const readJson = (f) => { try { return JSON.parse(readFileSync(f, "utf8")); } ca
  * @param {{ dir:string, source:string, releaseFile:string, platform:string, arch:string, hostname:()=>string, hostNode:()=>string|null,
  *   currentAuth:()=>Promise<{gw:string,headers:object}|null>, authFor:(gateway:string)=>Promise<object|null>, viewing?:()=>string|null,
  *   confirm:(spec:object)=>Promise<boolean>, ask:(spec:object)=>Promise<number>, pickFolder:()=>Promise<string|null>,
- *   autolaunch:()=>boolean|null, setAutolaunch:(on:boolean)=>Promise<any>, changed:(s:object)=>void, prepared?:()=>void, log:(m:string)=>void, request?:Function, run?:Function, kernel?:string }} o
+ *   autolaunch:()=>boolean|null, setAutolaunch:(on:boolean)=>Promise<any>, changed:(s:object)=>void, prepared?:()=>void, restart?:()=>void, log:(m:string)=>void, request?:Function, run?:Function, kernel?:string }} o
  */
 export function createGuestApp(o) {
   const request = o.request ?? fetch, key = `${o.platform}-${o.arch}`;
@@ -41,7 +41,7 @@ export function createGuestApp(o) {
     return j;
   }
   const guest = createGuest({ dir: o.dir, runner: runnerPath({ platform: o.platform, source: o.source, dir: o.dir }), release, api, platform: o.platform, arch: o.arch,
-    deviceName: o.hostname, hostNode: o.hostNode, log: o.log, request, run: o.run, kernel: o.kernel, onChange: () => o.changed(view()), onFirstReady: () => o.prepared?.() });
+    deviceName: o.hostname, hostNode: o.hostNode, log: o.log, request, run: o.run, kernel: o.kernel, onChange: () => o.changed(view()), onFirstReady: () => o.prepared?.(), onRestart: () => o.restart?.() });
   function state() { return { ...guest.state(), available: !!release && existsSync(o.source) }; }
   /** 창은 다른 워크스페이스로 옮겨갔는데 게스트는 앞 워크스페이스의 작업을 하고 있다. 작업이 끝나면 따라온다(guest setAccount). */
   function elsewhere() {
