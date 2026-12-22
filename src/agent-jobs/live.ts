@@ -18,7 +18,6 @@
 //   서버 코드다. 키트 · git 자격을 새로 심지 않는다(launch.ts · launch-host.ts). 첫 줄의 한계는 여기도 같다 — 내장 도구가 열린 작업의 AI 는 그 사람의 Claude 로그인 ·
 //   (도커 실행면이 아니면) 홈에 닿는다. 공용 시트의 «기본 권한뿐» 조건도 없다. 앱 화면에서 보낸 구독 실행과 같은 신뢰이고, 근거는 실행 계정에 구독을 거는 것이 그 사람
 //   본인이라는 것이다(ai-runs/plan.accountSetRefusal). 내장 도구를 끄는 ai.mcp_only 는 앱이 고르는 칸이라 사람 쪽 보호가 아니다.
-import { linkedSource } from "../ai-runs/plan.js";
 import crypto from "node:crypto";
 import { HttpError } from "../http-error.js";
 import { logger } from "../log.js";
@@ -74,14 +73,7 @@ async function nodeLaunchDeps(): Promise<import("./launch-node.js").NodeLaunchDe
     refusal: async (job, nodeId, agentKey) => {
       const [{ itemsPool }, { accountOfJob }] = await Promise.all([import("../db/client.js"), import("../agent-runtime/job-executor.js")]);
       const a = (await itemsPool.query(`SELECT sponsor_member FROM agent WHERE key=$1`, [agentKey])).rows[0] as { sponsor_member?: string } | undefined;
-      const linked = job.account_member && linkedSource(job.account_member);
-      if (linked && job.account_member) {
-        const owner = await (await import("../agent-runtime/shared-subscriptions.js")).linkedOwner(job.account_member, linked);
-        const node = await (await import("../node/store.js")).getNode(nodeId);
-        if (!owner || owner !== node?.owner_member || !await sharedSeatJob(job)) return "팀 구독을 승격한 계정 주인의 컴퓨터에서만 실행할 수 있습니다";
-      }
-      if (!linked && job.harness === "codex" && a?.sponsor_member !== job.account_member) return "정기 업무를 맡긴 책임자가 바뀌었습니다";
-      return nodeRefusalNow(nodeId, { sponsor: a?.sponsor_member ?? null, account: accountOfJob(job, await sharedSeatJob(job)) });
+      return nodeRefusalNow(nodeId, { sponsor: a?.sponsor_member ?? null, account: await (await import("../ai-accounts/live.js")).placedAccount(accountOfJob(job, await sharedSeatJob(job))) });
     },
   };
 }
@@ -165,44 +157,28 @@ export async function liveAgentJobDeps(): Promise<AgentJobDeps> {
       const { parseAccountSettings, serviceSeatConsented } = await import("../ai-runs/plan.js");
       const { aiAccountRow } = await import("../ai-runs/store.js");
       const s = parseAccountSettings(await aiAccountRow());
-      //  #6667 공용 구독도 같은 자로 센다(맡긴 사람마다 + 구독 하나로 도는 전체).
-      return new Set([...Object.keys(s.service_seats ?? {}).filter((m) => serviceSeatConsented(s, m)), ...(s.shared_subscriptions ?? []).map((x) => x.id)]);
+      //  #6745 할당 · 승격한 계정도 같은 자로 센다(맡긴 사람마다 + 계정 하나로 도는 전체).
+      return new Set([...Object.keys(s.service_seats ?? {}).filter((m) => serviceSeatConsented(s, m)), ...(await (await import("../ai-accounts/store.js")).lentLoginIds())]);
     },
     //  #4488 — API 키 실행의 판 환경(프록시 주소 · 실행 토큰 · 빈 설정 폴더). 구독 실행은 빈 객체. #5082 — 프록시 주소는 판이 보는 게이트웨이 아래.
     //  #6667 — 에이전트에 지정한 개인 · 공용 구독은 접근 토큰만 빌린다(홈 없는 작업). 대화 실행이 공용 키로 돌면 그 구간의 프록시 토큰을 단다.
     jobEnv: async (job, at) => {
       const bridge = await import("../agent-runtime/job-bridge.js");
       const seg = await bridge.segmentOfJob(job.id);
-      const id = job.account_member, source = id && linkedSource(id);
-      if (id && source) {
-        const agent = await store.agentJobRecordAgent(job.id);
-        if (!seg || !agent || !job.homeless || !await sharedSeatJob(job) || source !== job.harness) throw new HttpError(403, "승격한 구독은 팀 에이전트만 쓸 수 있습니다");
-        const { getRun } = await import("../agent-runtime/store.js"), { inId } = await import("../agent-runtime/plan.js"), { itemsPool } = await import("../db/client.js");
-        const run = await getRun(itemsPool, inId("r", seg.runId)!);
-        if (run?.account?.kind !== "shared" || (run.requester.trigger !== "schedule" && run.requester.trigger !== "event" && run.requester.actor.standing !== "member")) throw new HttpError(403, "팀 구독을 사용할 수 없는 요청입니다");
+      //  #6745 — 에이전트의 일은 정한 차례로 고른 계정의 접근 토큰만 빌린다. 띄우기 직전에 그 계정을 아직 써도 되는지, 그 컴퓨터로 보내도 되는지 다시 본다.
+      if (seg && job.account_kind === "subscription" && job.account_member) {
+        const agent = await store.agentJobRecordAgent(job.id), node = await store.agentJobNode(job.id);
+        if (!agent || !job.homeless) throw new HttpError(403, "이 계정은 에이전트의 작업에만 쓸 수 있습니다");
         await bridge.assertAccountStillAllowed(job, agent, await (await import("../agent-runtime/live.js")).agentAccounts());
-        const node = await store.agentJobNode(job.id);
-        if (node) {
-          const why = await (await nodeLaunchDeps()).refusal(job, node, agent);
-          if (why) throw new HttpError(403, why);
-        }
-        const lease = await (await import("../agent-runtime/shared-subscriptions.js")).linkedLease(id, source);
-        if (source === "codex") return bridge.codexScheduleEnv(lease?.CODEX_AUTH_JSON, job.timeout_sec);
-        return bridge.leasedEnv(id, async () => lease?.CLAUDE_CODE_OAUTH_TOKEN ?? null);
-      }
-      if (job.harness === "codex") {
-        const owner = job.account_member, node = await store.agentJobNode(job.id), agent = await store.agentJobRecordAgent(job.id);
-        if (!seg || !agent || !node || !owner || job.account_kind !== "subscription" || (await sharedSeatJob(job))) throw new HttpError(403, "개인 정기 업무와 실행 컴퓨터를 확인하지 못했습니다");
-        const { getRun } = await import("../agent-runtime/store.js"), { inId } = await import("../agent-runtime/plan.js"), { itemsPool } = await import("../db/client.js");
-        const run = await getRun(itemsPool, inId("r", seg.runId)!);
-        if (run?.requester.trigger !== "schedule" || run.requester.createdBy !== owner) throw new HttpError(403, "내가 만든 정기 업무에만 쓸 수 있습니다");
-        await bridge.assertAccountStillAllowed(job, agent, await (await import("../agent-runtime/live.js")).agentAccounts());
-        const why = await (await nodeLaunchDeps()).refusal(job, node, agent);
+        const why = node ? await (await nodeLaunchDeps()).refusal(job, node, agent) : null;
         if (why) throw new HttpError(403, why);
-        const lease = await (await import("../node/sandbox-credentials.js")).sandboxLeaseFor({ requester: owner, harness: "codex" });
-        return bridge.codexScheduleEnv(lease?.CODEX_AUTH_JSON, job.timeout_sec);
+        const [{ logins, needMsOf }, { providerOfHarness }] = await Promise.all([import("../ai-accounts/logins.js"), import("../ai-accounts/choose.js")]);
+        const provider = providerOfHarness(job.harness), lease = await logins.lease({ kind: "login", provider, id: job.account_member }, needMsOf(provider, job.timeout_sec));
+        if (lease.state !== "ready") throw new Error("AI 연결 필요 — 이 일에 쓸 계정의 로그인을 빌리지 못했습니다");
+        return provider === "openai" ? bridge.codexScheduleEnv(lease.env.CODEX_AUTH_JSON, job.timeout_sec) : bridge.leasedEnv(job.account_member, async () => lease.env.CLAUDE_CODE_OAUTH_TOKEN ?? null);
       }
-      if ((job.homeless || seg) && job.account_kind === "subscription" && job.account_member) {
+      if (job.harness === "codex") throw new HttpError(403, "ChatGPT 는 에이전트의 작업에만 쓸 수 있습니다");
+      if (job.homeless && job.account_kind === "subscription" && job.account_member) {
         const { sandboxLeaseFor } = await import("../node/sandbox-credentials.js");
         return bridge.leasedEnv(job.account_member, async (m) => (await sandboxLeaseFor({ requester: m, harness: "claude" }))?.CLAUDE_CODE_OAUTH_TOKEN ?? null);
       }

@@ -30,7 +30,7 @@ export interface RuntimeDeps {
   messenger(system: string): MessengerPort | null;
   executor: SegmentExecutor;
   /** 그 에이전트에 지정된 계정과, 이 요청에 지금 쓸 수 있나(use = 실제로 로그인할 계정). requester 가 null 이면 준비 여부만. not = 이 실행에서 이미 막힌 공용 구독. */
-  account(q: { agentKey: string | null; requester: Requester | null; not?: readonly string[] }): Promise<Judged>;
+  account(q: { agentKey: string | null; requester: Requester | null; not?: readonly string[]; builtin?: boolean }): Promise<Judged>;
   /** 요청자가 아니어도 이 실행을 멈출 수 있는 사람인가(그 에이전트의 책임자 · 관리자). 잠금을 쥔 연결(db)로 읽는다. */
   isManager(db: Db, memberId: string, agentKey: string | null): Promise<boolean>;
   /** 지금 워크스페이스 문맥을 이어 조금 뒤에 돈다. */
@@ -447,15 +447,14 @@ export function createRuntime(d: RuntimeDeps): Runtime {
   }
 
   /**
-   * 공용 구독이 막혀 끝난 구간 — 다음 구독으로 이어 갈 수 있나(상민 2026-12-21 «하나가 안 되면 그다음 우선순위로»). 넘어가는 것은 관리자가 순서를 정한 공용 구독끼리뿐이고,
-   *  한 실행에서 같은 구독을 두 번 쓰지 않는다. 이미 도구를 썼는데 그 기록을 이을 수 없으면 이어 가지 않는다 — 처음부터 다시 하면 보낸 글 · 고친 것을 되풀이한다.
-   *  go = 이어 간다 · why = 공용 구독이 하나도 남지 않은 까닭(그 구간의 실패 글 대신 말한다).
+   * 계정이 막혀 끝난 구간 — 정한 차례의 다음 계정으로 이어 갈 수 있나(ai-accounts/choose). 한 실행에서 같은 계정을 두 번 쓰지 않는다. 이미 도구를 썼는데 그 기록을 이을 수 없으면
+   *  이어 가지 않는다 — 처음부터 다시 하면 보낸 글 · 고친 것을 되풀이한다. 어느 컴퓨터에서 도는지는 띄울 때 다시 본다.
+   *  go = 이어 간다 · why = 쓸 계정이 하나도 남지 않은 까닭(그 구간의 실패 글 대신 말한다).
    */
   async function nextSeat(run: RunRow, seg: SegmentRow, o: SegmentOutcome): Promise<{ go: boolean; why?: ExecutionAvailability }> {
     if (o.status !== "failed" || !o.seat || run.ended_at || run.cancel_requested_at) return { go: false };
     if (o.touched !== false && !(seg.exec_ref && (await d.executor.resumable(seg.exec_ref)))) return { go: false };
-    const next = await d.account({ agentKey: run.agent?.key ?? run.asked_agent, requester: run.requester, not: [...spentSeats(await st.segmentsOf(itemsPool, run.id)), o.seat] });
-    if (next.account.kind !== "shared") return { go: false };
+    const next = await d.account({ agentKey: run.agent?.key ?? run.asked_agent, requester: run.requester, not: [...spentSeats(await st.segmentsOf(itemsPool, run.id)), o.seat], builtin: false });
     return next.availability.available ? { go: true } : { go: false, why: next.availability };
   }
 
@@ -465,9 +464,10 @@ export function createRuntime(d: RuntimeDeps): Runtime {
     const pr = await d.policy().resolvePolicy(policyInput(run));
     if (!pr.ok) return settle(seg.id, { status: "failed", code: pr.code, message: pr.message });
     const before = (await st.segmentsOf(itemsPool, run.id)).filter((s) => s.id !== seg.id);
-    const acc = await d.account({ agentKey: pr.policy.agent.key, requester: run.requester, not: spentSeats(before) });
-    if (run.account && !sameAccount(run.account, acc.account)) {
-      return settle(seg.id, { status: "failed", code: "account_changed", message: "그 사이 이 에이전트의 실행 계정이 바뀌어 이어 가지 않았어요. 다시 맡겨 주세요." });
+    const acc = await d.account({ agentKey: pr.policy.agent.key, requester: run.requester, not: spentSeats(before), builtin: pr.policy.setup?.builtin === true });
+    //  Claude 와 ChatGPT 사이는 다음 요청부터 바꾼다. 이 규칙이 생기기 전에 시작한 실행(계정 하나를 못 박아 둔 것)은 그대로 이어 간다.
+    if (run.account?.kind === "auto" && !sameAccount(run.account, acc.account)) {
+      return settle(seg.id, { status: "failed", code: "account_changed", message: "그 사이 이 에이전트의 모델이 바뀌어 이어 가지 않았어요. 다시 맡겨 주세요." });
     }
     if (!acc.availability.available || !acc.use) return settle(seg.id, { status: "failed", code: acc.availability.code, message: acc.availability.message });
 
@@ -501,6 +501,7 @@ export function createRuntime(d: RuntimeDeps): Runtime {
     });
     //  띄우는 사이 구간이 끝났다(임대가 지나 다른 쪽이 끝냈다) — 번호가 적히지 않아 아무도 이 작업을 찾지 못한다. 지금 거둔다.
     if (late) return d.executor.abandon(segmentKey(seg));
+    if (acc.note) await st.noteAccount(seg.id, acc.note).catch((e) => logger.warn({ segment: seg.id, err: short(e) }, "[agent-runtime] 고른 계정을 기록하지 못했다"));
     //  정해 둔 업무의 첫 구간이 떴다 — 함께 실은 피드백은 이제 전한 것이다. 뜨지 못한 일의 피드백은 다음 차례에 다시 실린다.
     if (run.work && !prev) { const w = run.work; soon(() => d.policy().workTaken(outId("r", run.id), { title: w.title, text: w.text, timeoutMin: w.timeoutMin, feedbackIds: w.feedbackIds ?? [] })); }
     //  적기 전에 이미 끝났거나 중단을 받았을 수 있다(그때의 알림은 번호를 못 찾아 버려졌다) — 한 번 맞춰 본다.
@@ -529,7 +530,7 @@ export function createRuntime(d: RuntimeDeps): Runtime {
     if (!seg.exec_ref) await d.executor.abandon(segmentKey(seg));
     //  답을 내기 직전의 정책으로 볼 수 있는 범위를 다시 정한다 — 그 사이 권한이 거둬졌으면 답을 내지 않는다.
     const pr = outcome.status === "done" && !before.ended_at && !before.cancel_requested_at ? await d.policy().resolvePolicy(policyInput(before)) : null;
-    const next = await nextSeat(before, seg, outcome).catch((e) => { logger.warn({ run: before.id, segment: seg.id, err: short(e) }, "[agent-runtime] 다음 공용 구독을 고르지 못했다 — 실패로 끝낸다"); return { go: false, why: undefined }; });
+    const next = await nextSeat(before, seg, outcome).catch((e) => { logger.warn({ run: before.id, segment: seg.id, err: short(e) }, "[agent-runtime] 다음 계정을 고르지 못했다 — 실패로 끝낸다"); return { go: false, why: undefined }; });
     await st.withTx(async (c) => {
       await st.lockConversation(c, before.conversation_id);
       if (!(await st.endSegment(c, seg.id, outcome))) return;

@@ -277,6 +277,7 @@ export async function initAgentRuntime(pool: Pool): Promise<void> {
       owner_member TEXT NOT NULL,
       ref TEXT,
       created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
       PRIMARY KEY (agent_key, kind, provider, account_id));
   `);
   //  에이전트마다 관리자가 끄는 것 — keys_off 면 워크스페이스 API 키를 쓰지 않는다. 행이 없으면 켠 것이다.

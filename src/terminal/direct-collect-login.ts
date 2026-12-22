@@ -287,7 +287,7 @@ async function refreshCodexAtSeat(user: LivelyUser, osUser: string, home: string
  * (#6533) 구성원 중계로 node 스크립트를 돌려 JSON 을 받는다 — memberNodeJson 과 같은 계약(입력은 표준 입력 JSON · 출력은 JSON 한 줄).
  *  node 가 없는 자리면 null(빌릴 로그인이 없는 것으로 접힌다 — 파일을 통째로 읽는 길로 물러나지 않는다).
  */
-async function seatNodeJson<T>(osUser: string, js: string, input: unknown, opts: { timeoutMs?: number } = {}): Promise<T> {
+export async function seatNodeJson<T>(osUser: string, js: string, input: unknown, opts: { timeoutMs?: number } = {}): Promise<T> {
   const { runAtLoginSeatSh } = await import("./ai-login-run.js");
   const script = `command -v node >/dev/null 2>&1 || { echo null; exit 0; }\nprintf '%s' ${loginShQuote(JSON.stringify(input))} | node -e ${loginShQuote(js)}`;
   let timer: ReturnType<typeof setTimeout> | undefined;

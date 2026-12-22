@@ -82,7 +82,6 @@ export function codexScheduleArgv(model: string | null, effort: Effort | null): 
 
 export interface RunnerJob {
   codex?: boolean;
-  teamCodex?: boolean;
   id: number;
   /** 콜백 비밀(Bearer) — 판 메모리에만 있다. */
   secret: string;
@@ -265,10 +264,12 @@ let setupError = "";
 if (J.codex) {
   try {
     const servers = J.mcp.mcpServers, live = servers.lively, auth = J.env.LVLY_JOB_CODEX_AUTH;
-    if (!cfgDir || !auth || !live.headers.Authorization || (!process.env.LVLY_JOB_DIR && !J.teamCodex)) throw Error();
+    if (!cfgDir || !auth || !live.headers.Authorization) throw Error();
     const q = JSON.stringify;
     const config = ['cli_auth_credentials_store = "file"', 'forced_login_method = "chatgpt"',
-      'developer_instructions = ' + q(J.system || ""), '[mcp_servers.lively]', 'required = true', 'url = ' + q(live.url),
+      'developer_instructions = ' + q(J.system || ""),
+      //  계정 주인이 ChatGPT 에 연결한 앱을 끈다 — 계정은 빌려도 그 사람의 앱(지메일 · 노션 …)은 이 실행에 보이지 않는다(#6745). 에이전트의 도구는 라이블리가 준 것뿐이다.
+      '[features]', 'apps = false', 'plugins = false', '[mcp_servers.lively]', 'required = true', 'url = ' + q(live.url),
       '[mcp_servers.lively.http_headers]', 'Authorization = ' + q(live.headers.Authorization)];
     if (live.headers["x-lively-workspace"]) config.push('"x-lively-workspace" = ' + q(live.headers["x-lively-workspace"]));
     if (servers.browser) config.push('[mcp_servers.browser]', 'command = ' + q(servers.browser.command), 'args = ' + q(servers.browser.args));

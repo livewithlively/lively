@@ -1,0 +1,159 @@
+// AI 계정의 로그인 — 있나 · 지금 어느 계정인가 · 실행에 넣을 짧은 토큰(#6745).
+//  로그인은 중앙에 한 번만 해 둔다. 갱신 토큰은 중앙(그 사람의 홈 · 자격 저장소)에만 있고, 실행에는 접근 토큰만 나간다. 갱신은 늘 제공사의 공식 도구가 그 사람의 자리에서 한다.
+//  자격은 두 곳에 있다.
+//   · 자격 저장소(member_secret · 주인 member:<id>) — 자동 실행용으로 따로 연결한 것, 추가로 등록한 로그인, 워크스페이스에 바로 등록한 로그인. 있으면 이것이 먼저다(종전과 같다).
+//   · 그 사람의 중앙 홈 — 세션을 여는 데 쓰는 정식 로그인. 접근 토큰만 읽는다(terminal/direct-collect-login · session-login-lease).
+//  ⚠ 증류 · 카테고리 붙이기 · 관리기 · 코드 분류는 이 파일을 쓰지 않는다(node/sandbox-credentials — #6744 가 끝난 뒤에 옮긴다).
+import { createHash } from "node:crypto";
+import type { LivelyUser } from "../context.js";
+import { logger } from "../log.js";
+import { currentTenant } from "../org/tenant-context.js";
+import { BRAND, type Account, type Provider } from "./choose.js";
+
+/** 저장소의 자격 종류와, 게이트웨이 안에서만 쓰는 env 이름(node/sandbox-credentials.SANDBOX_CREDS 와 같은 값). */
+const SECRET: Readonly<Record<Provider, { kind: string; env: string }>> = Object.freeze({ anthropic: { kind: "claude_setup_token", env: "CLAUDE_CODE_OAUTH_TOKEN" }, openai: { kind: "codex_auth_json", env: "CODEX_AUTH_JSON" } });
+/** 구성원 id 가 아니라 로그인 하나의 이름표 — own- = 그 사람이 더한 로그인 · shared- = 워크스페이스에 바로 등록한 로그인. */
+const TAG_RE = /^(?:own-(?:claude|codex)-[0-9a-f]{16}|shared-claude-[0-9a-f]{8})$/;
+export const isLoginTag = (id: string): boolean => TAG_RE.test(id);
+const mark = (kind: string, v: string): string => `${kind}:${createHash("sha256").update(v).digest("hex").slice(0, 16)}`;
+
+export interface HomeLogin { present: boolean; /** 계정의 표지(되돌릴 수 없는 짧은 값). 모르면 null. */ account: string | null }
+export interface LoginDeps {
+  secret(id: string, kind: string): Promise<{ value: string | null; updatedAt: string | null }>;
+  /** 그 사람의 중앙 홈에 있는 로그인. 읽지 못하면 던진다. */
+  home(memberId: string): Promise<Record<Provider, HomeLogin>>;
+  /** 그 사람의 중앙 홈에서 접근 토큰을 빌린다. 로그인이 없거나 갱신되지 않으면 null. */
+  borrow(memberId: string, provider: Provider, needMs: number): Promise<string | null>;
+  workspace(): string;
+  now(): number;
+}
+
+/** 로그인 확인은 그 사람의 자리에서 파일을 읽어 비싸다 — 이만큼 기억한다. 못 읽은 것은 기억하지 않는다. */
+export const FACT_TTL_MS = 60_000;
+/** 토큰을 이만큼 기다린다. 갱신이 더 걸리면 «곧 된다» 로 답하고 뒤에서 마친다. */
+export const LEASE_WAIT_MS = 10_000;
+/** Claude Code 는 남은 시간이 5분쯤 아래로 떨어져야 갱신한다(2.1.353 실측 — 4분은 갱신, 9분은 안 함). 그보다 많이 남은 토큰은 그대로 빌려주고, 도는 중에 끝나가면 새 토큰으로 바꾼다. */
+export const CLAUDE_NEED_MS = 4 * 60_000;
+/** 이 일에 빌릴 토큰에 남아 있어야 하는 시간. Codex 실행은 도중에 바꾸지 않으므로 끝날 때까지 버텨야 한다(갱신은 아무 때나 된다). */
+export const needMsOf = (provider: Provider, timeoutSec: number): number => (provider === "openai" ? (timeoutSec + 120) * 1000 : CLAUDE_NEED_MS);
+export type Lease = { state: "ready"; env: Record<string, string> } | { state: "pending" | "none" };
+
+export interface Logins {
+  loggedIn(a: Account): Promise<boolean>;
+  /** 지금 로그인해 둔 계정의 표지 — 할당 · 승격할 때 적어 두고, 다른 계정으로 바뀌었는지 볼 때 견준다. 이름표가 붙은 로그인은 이름표가 곧 계정이라 null 이다. */
+  refOf(a: Account): Promise<string | null>;
+  /** 이만큼 쓸 수 있는 짧은 토큰을 빌린다. */
+  lease(a: Account, needMs: number): Promise<Lease>;
+  /** 로그인하거나 로그아웃했다 — 기억한 것을 버린다. */
+  forget(memberId: string): void;
+}
+
+export function createLogins(d: LoginDeps): Logins {
+  const facts = new Map<string, { at: number; v: Promise<Record<Provider, HomeLogin>> }>(), going = new Map<string, Promise<Lease>>();
+  const keyOf = (id: string): string => `${d.workspace()}|${id}`;
+  function homeOf(id: string): Promise<Record<Provider, HomeLogin>> {
+    const k = keyOf(id), hit = facts.get(k);
+    if (hit && d.now() - hit.at < FACT_TTL_MS) return hit.v;
+    const v = d.home(id);
+    facts.set(k, { at: d.now(), v });
+    v.catch(() => { if (facts.get(k)?.v === v) facts.delete(k); });
+    return v;
+  }
+  const stored = (a: Account): Promise<{ value: string | null; updatedAt: string | null }> => d.secret(a.id, SECRET[a.provider].kind);
+
+  async function leaseNow(a: Account, needMs: number): Promise<Lease> {
+    const s = await stored(a), env = SECRET[a.provider].env;
+    if (s.value) return { state: "ready", env: { [env]: s.value } };
+    if (isLoginTag(a.id)) return { state: "none" };
+    const v = await d.borrow(a.id, a.provider, needMs);
+    return v ? { state: "ready", env: { [env]: v } } : { state: "none" };
+  }
+  return {
+    async loggedIn(a) {
+      if (a.kind !== "login") return false;
+      if ((await stored(a)).value) return true;
+      return isLoginTag(a.id) ? false : (await homeOf(a.id))[a.provider].present;
+    },
+    async refOf(a) {
+      if (a.kind !== "login" || isLoginTag(a.id)) return null;
+      const s = await stored(a);
+      if (s.value) {
+        //  Claude 의 자동 실행용 토큰에서는 계정을 읽을 수 없다 — 언제 연결한 것인지로 가른다. ChatGPT 는 갱신할 때마다 저장 시각이 바뀌므로 계정으로 가른다.
+        if (a.provider === "anthropic") return s.updatedAt ? `token:${s.updatedAt}` : null;
+        const { parseCodexAuth } = await import("../org/credentials/codex-auth.js");
+        const id = parseCodexAuth(s.value)?.accountId;
+        return id ? mark("acct", id) : null;
+      }
+      return (await homeOf(a.id))[a.provider].account;
+    },
+    async lease(a, needMs) {
+      if (a.kind !== "login") return { state: "none" };
+      const k = `${keyOf(a.id)}|${a.provider}`;
+      let p = going.get(k);
+      if (!p) {
+        p = leaseNow(a, needMs).catch((e): Lease => { logger.warn({ account: a.id, provider: a.provider, err: (e as Error)?.message }, `[ai-accounts] ${BRAND[a.provider]} 토큰을 빌리지 못했다`); return { state: "none" }; }).finally(() => { going.delete(k); });
+        going.set(k, p);
+      }
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const late = new Promise<Lease>((r) => { timer = setTimeout(() => r({ state: "pending" }), LEASE_WAIT_MS); });
+      try { return await Promise.race([p, late]); } finally { clearTimeout(timer); }
+    },
+    forget(memberId) { facts.delete(keyOf(memberId)); },
+  };
+}
+
+/** 그 사람의 홈에서 «있나» 와 계정의 표지만 꺼낸다. 토큰 · 이메일은 그 사람의 자리를 떠나지 않는다. */
+export const HOME_FACTS_JS = `
+const fs=require("fs"),c=require("crypto");let d="";process.stdin.on("data",x=>d+=x).on("end",()=>{const {home}=JSON.parse(d);
+const J=f=>{try{return JSON.parse(fs.readFileSync(home+"/"+f,"utf8"))}catch(e){if(e&&e.code==="ENOENT")return null;throw e}};
+const m=v=>typeof v==="string"&&v?"acct:"+c.createHash("sha256").update(v).digest("hex").slice(0,16):null;
+const o=J(".claude/.credentials.json")?.claudeAiOauth,x=J(".codex/auth.json");let a=null;try{a=J(".claude.json")?.oauthAccount?.accountUuid}catch(e){}
+const on=!!(o&&(o.accessToken||o.refreshToken)),gpt=!!(x&&x.auth_mode==="chatgpt"&&x.tokens&&x.tokens.access_token);let g=x&&x.tokens&&x.tokens.account_id;
+if(gpt)try{g=JSON.parse(Buffer.from(x.tokens.id_token.split(".")[1],"base64url").toString())["https://api.openai.com/auth"].chatgpt_account_id||g}catch(e){}
+process.stdout.write(JSON.stringify({anthropic:{present:on,account:on?m(a):null},openai:{present:gpt,account:gpt?m(g):null}}))});`;
+
+const stubUser = (memberId: string): LivelyUser => ({ userId: memberId, email: "", scopes: [], projects: [] }) as unknown as LivelyUser;
+/** 그 사람의 홈이 따로 있는 배포(격리 박스 · 매니지드)면 그 자리. 없으면 null. */
+async function seatOf(memberId: string): Promise<{ osUser: string; home: string; managed: boolean } | null> {
+  const [{ memberSlug, resolveMemberOsUser }, { loginHomeOf }, { managedDirectCollection }] = await Promise.all([import("../terminal/terminal-isolation.js"), import("../terminal/ai-login-run.js"), import("../terminal/direct-collect-seat.js")]);
+  const osUser = await resolveMemberOsUser(memberSlug(memberId));
+  return osUser ? { osUser, home: loginHomeOf(osUser), managed: managedDirectCollection() } : null;
+}
+
+const live: LoginDeps = {
+  now: () => Date.now(),
+  workspace: () => currentTenant()?.id ?? "",
+  async secret(id, kind) {
+    const { getMemberSecret, getMemberSecretPublic, memberOwner } = await import("../org/credentials/member-secret-store.js");
+    const pub = await getMemberSecretPublic(memberOwner(id), kind, "");
+    if (!pub?.has_secret) return { value: null, updatedAt: null };
+    const v = (await getMemberSecret(memberOwner(id), kind, ""))?.secret;
+    return { value: typeof v === "string" && v.trim() ? v.trim() : null, updatedAt: pub.updated_at ? new Date(pub.updated_at).toISOString() : null };
+  },
+  async home(memberId) {
+    const seat = await seatOf(memberId);
+    if (seat) {
+      const [{ seatNodeJson }, { memberNodeJson }] = await Promise.all([import("../terminal/direct-collect-login.js"), import("../terminal/terminal-member-fs.js")]);
+      return (seat.managed ? seatNodeJson : memberNodeJson)<Record<Provider, HomeLogin>>(seat.osUser, HOME_FACTS_JS, { home: seat.home }, { timeoutMs: seat.managed ? 20_000 : 10_000 });
+    }
+    //  홈이 따로 없는 배포 — Claude 만 그 사람의 설정 폴더에서 읽을 수 있다.
+    const { claudeSessionLoginPresent } = await import("../terminal/session-login-lease.js");
+    return { anthropic: { present: await claudeSessionLoginPresent(memberId), account: null }, openai: { present: false, account: null } };
+  },
+  async borrow(memberId, provider, needMs) {
+    const seat = await seatOf(memberId);
+    if (!seat) {
+      if (provider !== "anthropic") return null;
+      const { claudeSessionAccessToken } = await import("../terminal/session-login-lease.js");
+      return claudeSessionAccessToken(memberId);
+    }
+    const { borrowDirectCollectLogin } = await import("../terminal/direct-collect-login.js");
+    const file = await borrowDirectCollectLogin(stubUser(memberId), seat, provider === "openai" ? "chatgpt" : "claude", needMs);
+    try {
+      const text = file.toString("utf8");
+      return provider === "openai" ? text : String((JSON.parse(text) as { claudeAiOauth?: { accessToken?: unknown } }).claudeAiOauth?.accessToken ?? "") || null;
+    } finally { file.fill(0); }
+  },
+};
+/** 이 프로세스의 로그인 창구. 워크스페이스는 부를 때의 문맥에서 읽는다. */
+export const logins: Logins = createLogins(live);

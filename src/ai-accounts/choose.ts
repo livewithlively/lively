@@ -18,6 +18,8 @@ export const sameLogin = (a: Account | null | undefined, b: Account | null | und
 
 /** 에이전트에 지정한 모델이 어느 회사의 것인가. 지정하지 않았으면 Claude 로 돈다. */
 export const providerOf = (model: string | null | undefined): Provider => (/^gpt-/i.test(model ?? "") ? "openai" : "anthropic");
+/** 실행기(하네스)가 어느 회사의 것인가. */
+export const providerOfHarness = (harness: string | null | undefined): Provider => (harness === "codex" ? "openai" : "anthropic");
 export const BRAND: Readonly<Record<Provider, string>> = Object.freeze({ anthropic: "Claude", openai: "ChatGPT" });
 
 /**

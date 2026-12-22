@@ -34,8 +34,10 @@ export interface AiAccountSettings {
   apps?: Record<string, { default?: AiAccount; jobs?: Record<string, AiAccount> }>;
   /** #5081 공용 시트 지정 — 구성원 id → 승인 · 동의. */
   service_seats?: Record<string, ServiceSeat>;
-  /** #6667 공용 구독 — 앞에서부터 쓴다. 관리자가 화면에서 로그인해 더한다(agent-runtime/shared-subscriptions). */
+  /** #6667 예전 공용 구독 — 지금은 워크스페이스 계정(#6745 org_ai_account)이 대신한다. 옛 판으로 되돌릴 때를 위해 읽은 그대로 둔다(ai-accounts/legacy 가 한 번 옮긴다). */
   shared_subscriptions?: SharedSubscription[];
+  /** 위 목록을 워크스페이스 계정으로 옮긴 때(ISO). 있으면 다시 옮기지 않는다. */
+  shared_moved_at?: string;
 }
 /**
  * 공용 구독 하나(#6667). id 는 구성원이 아니라 그 로그인의 이름표다 — 토큰은 자격 저장소의 `member:<id>` 칸에 암호화해 두고, 작업 행의 실행 계정(account_member)에 이 id 를 적는다.
@@ -117,6 +119,7 @@ export function parseAccountSettings(raw: unknown): AiAccountSettings {
     }
     if (list.length) out.shared_subscriptions = list.slice(0, SHARED_SUBSCRIPTIONS_MAX);
   }
+  if (str(o.shared_moved_at)) out.shared_moved_at = String(o.shared_moved_at);
   return out;
 }
 

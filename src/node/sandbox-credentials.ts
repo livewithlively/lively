@@ -89,8 +89,8 @@ export async function sandboxCredPresent(
   return sessionPresent(t.requester).catch(() => false);
 }
 async function defaultStateOf(id: string): Promise<string | null> {
-  //  #6667 공용 구독 — 구성원이 아니라 관리자가 등록한 로그인이다. 목록에 있는 동안만 빌려 준다.
-  if (isSharedSubscriptionId(id)) return (await (await import("../agent-runtime/shared-subscriptions.js")).sharedSubscriptionIds()).includes(id) ? "active" : null;
+  //  구성원이 아닌 로그인의 이름표(예전 공용 구독)는 이 길로 빌려 주지 않는다 — 에이전트의 일은 ai-accounts/logins 가 빌린다(#6745).
+  if (isSharedSubscriptionId(id)) return null;
   const { getMember } = await import("../org/store/members.js");
   return (await getMember(id))?.state ?? null;
 }
