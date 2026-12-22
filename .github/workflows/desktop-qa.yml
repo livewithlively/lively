@@ -28,6 +28,10 @@ on:
         description: "빌드할 브랜치 · 태그 · 커밋"
         type: string
         default: main
+      publish:
+        description: "사전 릴리스 desktop-qa 를 이 판으로 덮는다. 끄면 이 실행의 아티팩트로만 남긴다(작업 브랜치를 혼자 시험할 때)"
+        type: boolean
+        default: true
   workflow_call:
     inputs:
       ref:
@@ -250,6 +254,7 @@ jobs:
   # 두 OS 가 **다** 나왔을 때만 올린다 — 한쪽만 바꾸면 릴리스 노트의 커밋과 다른 파일이 섞인다.
   publish:
     needs: build
+    if: inputs.publish != false      # 운영 릴리스가 부를 때(workflow_call)는 이 칸이 없다 — 그때는 올린다
     runs-on: ubuntu-latest
     concurrency:
       group: desktop-qa-publish     # 굴러가는 릴리스 하나를 두 실행이 동시에 덮지 않게
