@@ -94,6 +94,10 @@ export function agentRuntime(): Promise<Runtime> {
       }),
       account: (q) => accounts.judge(q),
       isManager: async (db, m, k) => (await manages(db, m, k)) === true,
+      stopped: (x) => void later(async () => {
+        const a = await one(itemsPool, `SELECT name, sponsor_member FROM agent WHERE key=$1`, [x.agentKey]);
+        if (a) await (await import("../ai-accounts/stopped.js")).tellStopped({ ...x, of: { kind: "agent", key: x.agentKey, name: String(a.name) }, sponsor: String(a.sponsor_member) });
+      }, 0),
       later: (fn, ms) => { void later(fn, ms); }, now: () => Date.now(),
     });
   })().catch((e) => { runtimeOnce = null; throw e; }));

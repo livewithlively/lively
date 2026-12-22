@@ -69,7 +69,7 @@ await t("6 할당은 그 에이전트에만 · 새로 할당했으면 예전 지
 await t("7 ★ 할당 · 승격한 뒤 다른 계정으로 바꿔 로그인했으면 쓰지 않는다 · 표지를 못 읽으면 확인하지 못한 것이다 · 표지를 안 남긴 것은 묻지 않는다", async () => {
   const w = world({ key: { has: false, since: null }, assigned: [given(login("other"), "other", "r1")], refs: { other: "r1" } });
   assert.equal(await used(w, { asker: none }), "assigned:other");
-  w.refs["other"] = "r2"; assert.equal((await w.p.pick(q({ asker: none }))).refusal!.code, "login_required");
+  w.refs["other"] = "r2"; const moved = await w.p.pick(q({ asker: none })); assert.equal(moved.refusal!.code, "login_required"); assert.deepEqual(moved.expired, ["other"], "다시 로그인하거나 할당할 사람"); assert.doesNotMatch(JSON.stringify(moved.refusal), /other/);
   delete w.refs["other"]; assert.equal((await w.p.pick(q({ asker: none }))).refusal!.code, "unknown"); w.boom.add("ref:other"); assert.equal((await w.p.pick(q({ asker: none }))).refusal!.code, "unknown");
   w.assigned = [given(login("other"), "other")]; assert.equal(await used(w, { asker: none }), "assigned:other");
   //  주인 본인의 요청에는 할당이 아니라 자기 계정으로 쓴다 — 표지와 상관없다.
