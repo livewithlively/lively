@@ -159,7 +159,7 @@ export async function onPhase(session:string,p:Phase):Promise<void> {
       endedAgain.delete(session);
       // 하네스는 턴 끝 훅을 부른 다음에도 몇 줄을 더 적는다. 그 줄까지 담아야 원문과 같아진다.
       let r:Awaited<ReturnType<typeof boxes.confirm>>="skipped";
-      for (const ms of [1_500,4_000,10_000]) {
+      for (const ms of [1_500,1_500,2_000,4_000,10_000]) {
         await new Promise(f=>setTimeout(f,ms));
         r=await boxes.confirm(session);
         if (typeof r==="string") break;
