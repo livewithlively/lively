@@ -29,6 +29,21 @@ var (
 
 func feature(n uintptr) bool { r, _, _ := isProcessorFeaturePresent.Call(n); return r != 0 }
 
+func cpuid(leaf uint32) (eax, ebx, ecx, edx uint32)
+
+// hyperV 는 이 윈도우가 이미 하이퍼바이저 위에서 주인으로 돌고 있는지 CPU 에 묻는다. 메모리 무결성, WSL2, Hyper-V 를 쓰는 컴퓨터가 그렇다.
+//  가상 머신 안의 윈도우도 하이퍼바이저가 있다고 답하므로, 다른 가상 머신을 만들 권한(CreatePartitions)까지 본다.
+func hyperV() bool {
+	if _, _, ecx, _ := cpuid(1); ecx&(1<<31) == 0 {
+		return false
+	}
+	if _, b, c, d := cpuid(0x40000000); b != 0x7263694d || c != 0x666f736f || d != 0x76482074 { // "Microsoft Hv"
+		return false
+	}
+	_, privileges, _, _ := cpuid(0x40000003)
+	return privileges&1 != 0
+}
+
 type memoryStatus struct {
 	length, load                                                                  uint32
 	total, avail, totalPage, availPage, totalVirtual, availVirtual, availExtended uint64
@@ -82,12 +97,14 @@ func readiness() map[string]any {
 	if on {
 		return set("ready", "")
 	}
-	// 가상화가 이미 돌고 있으면 윈도우는 이 두 값을 감춘다. 그래서 위에서 먼저 확인한다.
-	if !feature(cpuVirtualization) {
-		return set("unsupported", "firmware-virtualization-off")
-	}
-	if !feature(cpuSlat) {
-		return set("unsupported", "cpu-too-old")
+	// 하이퍼바이저가 이미 돌고 있으면 윈도우는 이 두 값을 «없음» 으로 답한다. 그때는 묻지 않는다. 돌고 있다는 것이 곧 된다는 뜻이다.
+	if !hyperV() {
+		if !feature(cpuVirtualization) {
+			return set("unsupported", "firmware-virtualization-off")
+		}
+		if !feature(cpuSlat) {
+			return set("unsupported", "cpu-too-old")
+		}
 	}
 	if rebootPending() {
 		return set("needs-reboot", why)

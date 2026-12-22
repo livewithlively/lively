@@ -32,6 +32,12 @@ const okParams = (v: ReturnType<typeof pinSaveVerdict>) => { assert.equal(v.ok, 
 const status = (v: ReturnType<typeof pinSaveVerdict>) => (v.ok ? 200 : v.status);
 
 test("[B1] 노드 없음 → 400", () => assert.equal(status(save({ node: null })), 400));
+test("[B1b] (#6707) 격리 실행에는 예약 작업을 걸 수 없고, 걸려 있던 것은 돌리지 않고 까닭을 말한다", () => {
+  const guest: PinNode = { ...personal, id: "guest-1", guest: true };
+  const v = save({ node: guest }); assert.equal(status(v), 400); assert.match(v.ok ? "" : v.message, /격리 실행/);
+  const f = pinFireVerdict({ action: "agent_headless", node: guest, online: true, runOnce: false, requester: "o", enabledBy: "o", harness: "claude", harnesses: HS, hasLease: true });
+  assert.equal(f.kind, "error"); assert.match("reason" in f ? f.reason : "", /격리 실행/);
+});
 test("[B2] 하네스 빈 값 → 400", () => assert.equal(status(save({ harness: "" })), 400));
 test("[B3] 노드가 선언하지 않은 하네스 → 400", () => assert.equal(status(save({ harness: "grok" })), 400));
 test("★ [B4] 개인 노드 · 주인 아닌 사람 → 403", () => assert.equal(status(save({ actor: "x" })), 403));
