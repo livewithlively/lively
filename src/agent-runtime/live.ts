@@ -120,10 +120,7 @@ export function agentRuntime(): Promise<Runtime> {
           const [{ getNode }, { nodeOnline }] = await Promise.all([import("../node/store.js"), import("../node/registry.js")]);
           if (nodeOnline(id)) return null;
           //  마지막으로 본 때는 1분 간격으로 적는다. 방금 다시 뜬 게이트웨이는 노드가 다시 붙을 틈을 준다.
-          //  쓰지 않아 꺼 둔 게스트면 켠다(#6707 — 몇 초에서 1분).
-          const n = await getNode(id);
-          if (n && await (await import("../node/guest.js")).wakeGuest(n)) return null;
-          const long = process.uptime() > 90 && !!n?.last_seen && Date.now() - new Date(n.last_seen).getTime() > 150_000;
+          const n = await getNode(id), long = process.uptime() > 90 && !!n?.last_seen && Date.now() - new Date(n.last_seen).getTime() > 150_000;
           return { why: `이 에이전트가 도는 컴퓨터(${n?.name || id})가 꺼져 있거나 연결이 끊겼어요. 켜진 뒤 다시 맡겨 주세요.`, transient: true, ...(long ? { long } : {}) };
         },
         leaseState: async (m, harness) => {

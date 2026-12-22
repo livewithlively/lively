@@ -99,10 +99,8 @@ async function world(home="mac",o={}) {
   w.exec=jobExecutor({jobs:async()=>w.jobs,jobOfSegment:store.agentJobOfSegment,appId:"agent-record",nodeCheck,leaseState:async()=>"ready"});
   w.rt=createRuntime({policy:ports.policyPort,messenger:()=>w.messenger,executor:w.exec,account:async()=>({account:{kind:"workspace_key",provider:"anthropic"},use:{kind:"workspace_key",provider:"anthropic"},availability:{available:true,code:"ready",message:"",fix:null,until:null}}),isManager:async()=>false,later,now:()=>Date.now(),
     places:{next:place.nextPlace,leaving:place.leaving,strand:x=>deps.guard.strand(x)}});
-  // 쓰지 않아 꺼 둔 자리다. 고르면 켠다. stuck이면 켜지지 않는다.
-  w.asleep={}; w.woken=0;
-  w.driver=runDriver({now:Date.now,online:p=>w.online[nameOf(p.id)],wake:async p=>{ const n=nameOf(p.id); if (!w.asleep[n]) return false; w.woken++; return w.asleep[n]!=="stuck" && (w.online[n]=true); },name:async p=>({central:"중앙 컴퓨터",mac:"맥",pc:"윈도우"})[nameOf(p.id)],kill,carry:(run,x)=>w.rt.carry(run,x),next:c=>w.rt.startNext(c),allowed:async(_s,p,need)=>p.kind==="central" || nameOf(p.id)!==w.deny && ( need.chosen===true || p.id===id(home)),
-    candidates:async(_s,a)=>names.map(n=>({workspace:a.workspace,place:w.at(n),os:"linux",tools:[],harnesses:["claude"],online:w.online[n]||!!w.asleep[n],isolated:n==="central"||n===home,availableCpus:8,availableMb:8192})),
+  w.driver=runDriver({now:Date.now,online:p=>w.online[nameOf(p.id)],name:async p=>({central:"중앙 컴퓨터",mac:"맥",pc:"윈도우"})[nameOf(p.id)],kill,carry:(run,x)=>w.rt.carry(run,x),next:c=>w.rt.startNext(c),allowed:async(_s,p,need)=>p.kind==="central" || nameOf(p.id)!==w.deny && ( need.chosen===true || p.id===id(home)),
+    candidates:async(_s,a)=>names.map(n=>({workspace:a.workspace,place:w.at(n),os:"linux",tools:[],harnesses:["claude"],online:w.online[n],isolated:n==="central"||n===home,availableCpus:8,availableMb:8192})),
     stopOnNode:async(node,q)=>{ if (!w.online[nameOf(node)]) return null; await kill(q.session); return "gone"; },
     close:async(job,fresh)=>{ const row=await store.finishAgentJob(job,{status:(await store.getAgentJob(job))?.result?"done":"canceled",from:fresh?["queued","starting"]:["queued","starting","running"]}); if (row) later(()=>svc.reapJob(row,w.jobs),0); return !!row; }});
   let ev=0; w.send=(kind,payload,x={})=>w.rt.receive(X.inbound(kind,payload,{workspaceId:SINGLE_TENANT_ID,installationId:"pgm-"+process.pid+"-"+w.n,eventId:"m"+w.n+"-"+ ++ev,actorRef:who,...x}));
@@ -122,12 +120,6 @@ async function world(home="mac",o={}) {
 const lines=t=>(t??"").split("\n").filter(Boolean);
 
 const T={
-  "쓰지 않아 꺼 둔 컴퓨터를 고르면 켜서 옮기고, 도구가 끝나기를 기다리는 사이 다시 꺼졌어도 켠다. 켜지지 않으면 옮기지 않는다":async()=>{
-    const w=await world("mac"), run=await w.say("정리해 줘\n실행:echo 하나 >> log.txt\n실행:sleep 2; echo 둘 >> log.txt\n실행:echo 셋 >> log.txt"); await until("돎",()=>lines(w.read("mac","log.txt")).length===1);
-    Object.assign(w,{asleep:{pc:"stuck"}}); w.online.pc=false; assert.equal((await w.go(run,"pc")).status,"unavailable"); assert.equal(await w.where(run),"mac");
-    w.asleep.pc=true; assert.equal((await w.go(run,"pc")).status,"reserved"); w.online.pc=false; w.woken=0; await until("윈도우에서 이어짐",async()=>await w.stage(run)==="running" && await w.where(run)==="pc"); assert.ok(w.woken>=1);
-    assert.equal((await w.done(run)).kind,"completed"); assert.deepEqual(lines(w.read("pc","log.txt")),["하나","둘","셋"]); await w.close();
-  },
   "도는 도중 컴퓨터가 끊기면 마지막 저장 지점에서 중앙이 잇는다. 이미 보낸 것은 다시 보내지 않고, 돌아온 컴퓨터는 물러난다":async()=>{
     const w=await world("mac"), run=await w.say(["정리해 줘","실행:echo 하나 >> log.txt","실행:echo 둘 >> log.txt","실행:sleep 1","실행:"+send("a"+w.n)+" && echo 셋 >> log.txt","실행:sleep $LAG; echo 늦음 >> log.txt","실행:echo 끝 >> log.txt"].join("\n"));
     // 첫 지점 뒤로는 저장하지 못한다. 그래서 그다음에 보낸 것은 지점에 없다.

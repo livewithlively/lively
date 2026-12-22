@@ -21,12 +21,11 @@ const run=promisify(execFile);
 // 고객 컴퓨터의 게스트에서는 세션의 파일이 그 사람의 파일 도우미에게만 보인다. 그 밖의 노드는 null이고, 이 프로세스가 직접 다룬다.
 const osUserOf=(user:unknown)=>ensureMemberOsUser(user as LivelyUser);
 // 등록 에이전트의 작업(job-…)도 같은 자리 규약으로 멈추고 잇는다(#6706). 사람 세션과 이름만 다르다.
-// 게스트에서도 컨테이너가 아니라 이 에이전트의 tmux에서 돈다.
-const isJob=(session:string)=>session.startsWith("job-"), boxed=(session:string)=>contained() && !isJob(session), panePids=(session:string)=>listSessionPanePids(isJob(session) ? "job-" : "box-");
+const isJob=(session:string)=>session.startsWith("job-"), panePids=(session:string)=>listSessionPanePids(isJob(session) ? "job-" : "box-");
 
 export const nodeSeatHost:SeatHost={
-  now:Date.now, broker:session=>boxed(session) ? {hold:q=>holdSeat(q),lease:q=>leaseSeat(q),end:q=>endSeat(q)} : null,
-  guard:async session=>boxed(session) || ensureGuard(),
+  now:Date.now, broker:()=>contained() ? {hold:q=>holdSeat(q),lease:q=>leaseSeat(q),end:q=>endSeat(q)} : null,
+  guard:async()=>contained() || ensureGuard(),
   async holdable(session) {
     if (process.platform==="win32") return true;
     const pids=(await panePids(session)).panes.get(session)??[];
@@ -56,7 +55,7 @@ export const nodeSeatHost:SeatHost={
     // 윈도우는 프로세스 그룹이 없어 하네스의 도우미와 작업을 가를 수 없다. 하네스가 훅으로 알린 작업 수를 게이트웨이가 먼저 본다.
     if (process.platform==="win32") return [];
     // 컨테이너 안의 프로세스는 여기서 보이지 않는다. 그 안에 묻는다.
-    if (boxed(session)) {
+    if (contained()) {
       const [pids,inside]=await Promise.all([sessionPanePids(session),probeSessionProcTable(session).catch(()=>new Map())]);
       return pids && inside.size ? sessionJobDetails(inside,new Map([[session,pids]])).get(session)??[] : null;
     }

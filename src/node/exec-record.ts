@@ -9,8 +9,6 @@ import type { ProcRef } from "./proc-control.js";
 export interface ExecRecord {
   v:1; session:string; run:string; attempt:string|null;
   procs:ProcRef[];
-  /** 컨테이너로 뜬 세션이라 임대를 브로커가 본다. 이 컴퓨터의 감시(lease-guard)는 건드리지 않는다. */
-  boxed?:true;
   /** 이 시각이 지나면 멈춘다. 갱신을 청한 순간부터 센다. null이면 임대 없이 도는 세션이다. */
   leaseUntil:number|null;
   /** 멈춰 둔 까닭. lease는 임대가 끝나서, move는 옮기려고 재는 중이라서다. */
@@ -21,8 +19,6 @@ export interface ExecRecord {
   /** 스스로 끝난 시도. 같은 시도로 다시 띄우지 않는 것은 폐기와 같지만, 원문과 파일이 여기 있어 다른 컴퓨터로 옮길 때 잴 수 있다. */
   ended?:string[];
 }
-/** 이 컴퓨터의 감시가 볼 임대가 있나. */
-export const guarded=(r:ExecRecord)=>r.leaseUntil!==null && !r.boxed;
 const RETIRED_MAX=50;
 // 세션 번호가 그대로 파일 이름이 된다. 폴더를 벗어날 수 있는 이름은 받지 않는다.
 const FILE_NAME=/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
