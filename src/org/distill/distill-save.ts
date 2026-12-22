@@ -1,5 +1,5 @@
 //  증류 배치 세션의 지식 저장 규약(#6112 · #6113) — 순수 함수. knowledge_save(capabilities/knowledge/authoring.ts)가 부른다.
-//   «증류 배치 세션인가» 판정은 distill-batch.ts(distillBatchOf)가 한다 — 헤드리스 증류 배치(distill_sources_headless)만이고,
+//   어느 세션에 거는지는 위탁 행에 적힌 규약이 정한다(node/task-rules.ts) — 헤드리스 증류 배치(distill_sources_headless)만이고,
 //   사람 세션 · 상시 세션 주입판 · 다른 자동화(분류 · 관리)는 여기 규약을 받지 않는다.
 
 /**
@@ -10,9 +10,9 @@
  *   프롬프트는 오래 «갈아엎지 말고 덧붙여라» 라고만 말했고 서버는 막지 않았다.
  *  돌려주는 문장은 그대로 오류 메시지가 된다 — 모델이 다음 호출을 바로 고칠 수 있게 방법을 적는다.
  */
-export function distillReplaceRefusal(o: { name: string; version: number | null; lines: number | null }): string {
+export function distillReplaceRefusal(o: { label: string; name: string; version: number | null; lines: number | null }): string {
   const at = [o.version != null ? `판 ${o.version}` : "", o.lines != null ? `${o.lines}줄` : ""].filter(Boolean).join(" · ");
-  return `증류 배치에서는 이미 있는 지식 '${o.name}'${at ? `(${at})` : ""} 을 전체 교체(mode 없이 · mode='replace')로 저장하지 않습니다 — 아무것도 저장하지 않았습니다. `
+  return `${o.label}에서는 이미 있는 지식 '${o.name}'${at ? `(${at})` : ""} 을 전체 교체(mode 없이 · mode='replace')로 저장하지 않습니다 — 아무것도 저장하지 않았습니다. `
     + "기존 본문에는 다른 사람이 쓴 절이 있을 수 있어 통째로 다시 쓰지 않습니다. 같은 name 으로 다시 저장하되: "
     + "내용을 보탤 땐 mode='append'(body_md 는 끝에 덧붙일 조각만), 본문 일부를 고칠 땐 mode='edit' + edits=[{old, new}]"
     + "(old 는 지금 본문 그대로 — knowledge_get 으로 그 부분을 읽어 옮긴다. 여러 곳이면 edits 를 여러 개)로 보낸다. "

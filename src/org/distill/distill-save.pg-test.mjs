@@ -1,7 +1,7 @@
 // #6112 · #6113 증류 배치 세션의 지식 저장 규약 — PG 통합 시험(**실제 Postgres 필요**, 기본 유닛 체인 밖).
 //  실행: npm run build && ITEMS_DATABASE_URL=… node src/org/distill/distill-save.pg-test.mjs
 //
-//  왜 PG 통합인가: «증류 배치 세션인가» 는 세션 → 위탁 행 → 크론 잡 액션을 DB 로 잇는 판정이고(distill-batch.ts), 거절은 쓰기 **전에**
+//  왜 PG 통합인가: «증류 배치 세션인가» 는 세션 → 위탁 행 → 크론 잡 액션을 DB 로 잇는 판정이고(node/task-rules.ts), 거절은 쓰기 **전에**
 //   걸려 행이 그대로여야 한다. 순수 함수 시험(distill-save.test.ts)은 문장과 응답 모양만 본다 — 핸들러가 그 판정을 실제로 부르는지,
 //   사람 세션 · 다른 자동화가 종전대로인지는 핸들러를 불러 DB 를 되읽어야 보인다.
 //
@@ -19,7 +19,7 @@ import crypto from "node:crypto";
 const DIST = new URL("../../../dist", import.meta.url).href.replace(/\/$/, "");
 const { itemsPool } = await import(`${DIST}/db/client.js`);
 const { knowledgeSave } = await import(`${DIST}/capabilities/knowledge/authoring.js`);
-const { invalidateDistillBatchCache } = await import(`${DIST}/org/distill/distill-batch.js`);
+const { resetTaskRuleCache } = await import(`${DIST}/node/task-rules.js`);
 
 let pass = 0, fail = 0;
 const ok = (n) => { pass++; console.log(`ok  ${n}`); };
@@ -58,7 +58,7 @@ async function cleanup() {
   await itemsPool.query(`DELETE FROM org_cron WHERE id = ANY($1::text[])`, [[JOB, CJOB]]);
   await itemsPool.query(`DELETE FROM category WHERE key=$1`, [CAT]);
   await itemsPool.query(`DELETE FROM org_member WHERE id=$1`, [A]);
-  invalidateDistillBatchCache();
+  resetTaskRuleCache();
 }
 
 try {
@@ -75,7 +75,7 @@ try {
       `INSERT INTO org_task(requester, requester_session, prompt, status, session_id, started_at, exec_profile)
        VALUES($1, $2, '대상 자료 id: …', 'running', $3, now() - interval '5 minutes', 'context')`, [A, marker, session]);
   }
-  invalidateDistillBatchCache();
+  resetTaskRuleCache();
 
   // ── D1 · D2 증류 배치의 기존 지식 전체 교체 → 거절 · 행 그대로 ──
   await mkKnowledge(kname("k0"));

@@ -6,14 +6,12 @@
 //   도구 목록 자체도 비용이다 — 판은 왕복마다 시스템 앞부분을 다시 읽는데, 2026-12-11 한 줄 응답 실측(claude 2.1.345 · 같은 계정)에서
 //   앞부분이 기본 도구 26 + 라이블리 618 = 45,911 토큰 → 기본 도구 3 = 20,914 → 기본 도구 3 + 라이블리 14 = 10,891 토큰이었다.
 //
-//  닫는 자리는 둘이다:
-//   ① 라이블리 MCP — 게이트웨이가 그 판의 MCP 요청에 도구 상한을 건다(tools/list 에서 감추고 부를 수도 없다 — server.ts 의 상한).
-//      판이 «나는 위탁 N 이다» 를 머리글(x-lively-task)로 싣고, 게이트웨이가 그 위탁이 증류 잡의 것이고 요청 토큰의 주인이 그 위탁의
-//      실행 계정일 때만 상한을 건다. 머리글은 샌드박스 판(sandbox-task.ts)이 싣는다 — 하네스 설정이 실으므로 모델이 고르는 값이 아니다.
-//      상한은 «좁히기» 뿐이라 남이 이 머리글을 실어도 자기 표면만 좁아진다.
+//  규칙은 배치를 낼 때 작업 행에 적힌다(DISTILL_RULES → org_task.run_rules). 거는 것은 코어(node/task-rules.ts)다:
+//   ① 라이블리 MCP — 게이트웨이가 그 판의 요청에 도구 상한을 건다(tools/list 에서 감추고 부를 수도 없다).
 //   ② 하네스 기본 도구 — claude 판에 `--disallowedTools` 로 증류와 무관한 것을 닫는다. codex 는 같은 축의 플래그가 없어 ①만 받는다.
-//  ⚠ 상한은 «안 닫는 것» 이 기본이다 — 판정을 못 하면(구 스키마 · 조회 실패) 상한을 걸지 않는다(증류가 도는 것을 막지 않는다).
+//   ③ 지식 저장 규약 — 근거 자료 필수 · 전체 교체 거절 · 짧은 응답(distill-save.ts).
 import { currentTenant } from "../tenant-context.js";
+import type { TaskRules } from "../../node/task-rules.js";
 
 /**
  * 증류 판이 쓰는 라이블리 도구. 넣는 기준 = 증류 프롬프트(distiller.ts 조각 · distill.ts 전역 프롬프트 · 바이너리 규칙)와 저장 응답의 안내가
@@ -62,42 +60,26 @@ export function cronJobOfMarker(marker: unknown): string | null {
   return job ? job : null;
 }
 
-/** 하네스 실행 인자 — claude 증류 판이면 기본 도구를 좁힌다. 그 밖의 하네스는 같은 축이 없어 빈 배열(①의 MCP 상한만 받는다).
- *  값은 쉼표로 이은 **한 인자**다 — 셸 명령줄에 그대로 펼쳐지므로 공백 · 따옴표가 없어야 하고, 가변인자 플래그라 뒤에 다른 `--플래그` 가
- *  와야 끊긴다(판 명령은 둘 다 뒤에 `--output-format` · `--mcp-config` 가 온다). */
-export function distillHarnessArgs(harness: unknown): string[] {
-  return harness === "claude" ? ["--disallowedTools", DISTILL_CLAUDE_DENY.join(",")] : [];
-}
-
 /**
- * #6110 후속 — 증류 판에 여는 도구는 상시 로드(anthropic/alwaysLoad)로 싣는다. base(조직의 상시 로드 설정)는 바꾸지 않고 새 Map 을 준다.
- *  왜: 상한(①)을 건 뒤 운영 판을 보니 도구를 쓴 판마다 ToolSearch(불러오기)를 한 번 먼저 불렀다(5건 중 5건 · 그 전엔 7건 중 4건) —
- *   «이미 반영된 자료 → 넘김» 판의 왕복이 3 → 4. 도구가 14개뿐이라 전부 처음부터 실어도 앞부분이 크게 늘지 않고, 불러온 도구 설명이
- *   판마다 새로 쓰이던(캐시 쓰기) 몫이 판들이 함께 읽는 앞부분으로 옮겨 간다. 효과는 재서 확인한다(시험 — 나빠지면 이 줄만 되돌린다).
- *  조직이 어떤 도구를 «상시 로드 끔»으로 둬도 증류 판에서는 켠다 — 그 설정은 사람 세션의 맥락 예산을 위한 것이다.
+ * 증류 배치 하나에 딸린 규칙 — 배치를 낼 때 작업 행에 적는다(scheduler/actions/distill.ts).
+ *  claude 인자는 쉼표로 이은 **한 인자**다. 가변인자 플래그라 뒤에 다른 `--플래그` 가 와야 끊긴다(판 명령은 둘 다 뒤에 `--output-format` ·
+ *  `--mcp-config` 가 온다).
  */
-export function distillAlwaysLoad(base: ReadonlyMap<string, boolean> | undefined, ceiling: readonly string[]): Map<string, boolean> {
-  const m = new Map(base ?? []);
-  for (const name of ceiling) m.set(name, true);
-  return m;
-}
+export const DISTILL_RULES: TaskRules = Object.freeze({
+  mcpTools: DISTILL_MCP_TOOLS,
+  harnessArgs: { claude: ["--disallowedTools", DISTILL_CLAUDE_DENY.join(",")] },
+  save: { label: "증류 배치", requireSource: true, noReplace: true, shortReply: true, narrowOwnOnly: true },
+});
 
-/** 두 상한을 합친다 — 둘 다 있으면 겹치는 것만(더 좁은 쪽), 하나만 있으면 그것, 없으면 null(상한 없음). */
-export function mergeCeilings(a: readonly string[] | null | undefined, b: readonly string[] | null | undefined): readonly string[] | null {
-  if (a == null) return b ?? null;
-  if (b == null) return a;
-  const bs = new Set(b);
-  return a.filter((x) => bs.has(x));
-}
-
-// ── 조회(게이트웨이) ─────────────────────────────────────────────────────────
-//  잡 → 액션 · 위탁 → (표식 · 실행 계정)은 판 하나가 도는 동안 바뀌지 않는다 — 짧게 담아 둔다(MCP 요청마다 DB 를 치지 않게).
+// ── 옛 행 ────────────────────────────────────────────────────────────────
+//  규칙 칸이 생기기 전에 접수된 증류 배치는 표식만 있다. 업데이트할 때 대기 · 실행 중이던 것과, 새 판으로 바뀌는 동안 옛 판이 낸 것이다.
+//   그 행도 전과 같은 규칙을 받게 표식 → 크론 잡 → 액션으로 알아본다. 켜짐은 보지 않는다 — 잡이 나중에 꺼져도 그 판은 증류 배치였다.
+//  잡의 액션은 거의 안 바뀐다 — 짧게 담아 둔다(MCP 요청마다 DB 를 치지 않게).
 //  ⚠ 열쇠에 워크스페이스를 넣는다 — 한 게이트웨이가 여러 워크스페이스를 받고, 잡 id(예: distill-sources-headless)는 워크스페이스마다 같다.
 const TTL_MS = 5 * 60_000;
 const MAX_ENTRIES = 2000;
 type Hit<T> = { v: T; at: number };
 const jobActions = new Map<string, Hit<string | null>>();
-const taskRows = new Map<string, Hit<{ marker: string | null; requester: string | null } | null>>();
 function remember<T>(m: Map<string, Hit<T>>, k: string, v: T, now: number): T {
   if (m.size >= MAX_ENTRIES) m.clear();
   m.set(k, { v, at: now });
@@ -109,23 +91,16 @@ async function lookupJobAction(job: string): Promise<string | null> {
   const r = await itemsPool.query(`SELECT action FROM org_cron WHERE id=$1`, [job]);
   return (r.rows[0] as { action?: string } | undefined)?.action ?? null;
 }
-async function lookupTask(id: string): Promise<{ marker: string | null; requester: string | null } | null> {
-  const { itemsPool } = await import("../../db/client.js");
-  const r = await itemsPool.query(`SELECT requester_session, requester FROM org_task WHERE id=$1`, [id]);
-  const row = r.rows[0] as { requester_session?: string | null; requester?: string | null } | undefined;
-  return row ? { marker: row.requester_session ?? null, requester: row.requester ?? null } : null;
-}
 
 /** 시험이 DB 없이 판정을 잰다(주입). */
 export interface DistillLookups {
   jobAction(job: string): Promise<string | null>;
-  task(id: string): Promise<{ marker: string | null; requester: string | null } | null>;
   now(): number;
   /** 지금 요청의 워크스페이스(담아 둔 판정의 열쇠). */
   tenant(): string;
 }
 const live: DistillLookups = {
-  jobAction: lookupJobAction, task: lookupTask, now: () => Date.now(),
+  jobAction: lookupJobAction, now: () => Date.now(),
   tenant: () => currentTenant()?.id ?? "",
 };
 
@@ -144,23 +119,10 @@ export async function isDistillMarker(marker: unknown, d: DistillLookups = live)
   try { return (await jobActionOf(job, d)) === DISTILL_ACTION; } catch { return false; }
 }
 
-/**
- * MCP 요청의 증류 도구 상한 — `x-lively-task` 머리글이 증류 배치 위탁을 가리키고, 그 위탁의 실행 계정이 요청 토큰의 주인이면 DISTILL_MCP_TOOLS.
- *  아니면(머리글 없음 · 모양 아님 · 다른 사람의 위탁 · 증류 아닌 잡 · 조회 실패) null — 종전 표면 그대로다.
- */
-export async function distillToolCeiling(taskHeader: unknown, userId: string | null | undefined, d: DistillLookups = live): Promise<readonly string[] | null> {
-  const raw = Array.isArray(taskHeader) ? taskHeader[0] : taskHeader;
-  const id = typeof raw === "string" ? raw.trim() : "";
-  if (!/^[1-9]\d{0,17}$/.test(id) || !userId) return null;
-  try {
-    const now = d.now();
-    const key = `${d.tenant()} ${id}`;
-    const hit = taskRows.get(key);
-    const t = hit && now - hit.at < TTL_MS ? hit.v : remember(taskRows, key, await d.task(id), now);
-    if (!t || t.requester !== userId) return null;
-    return (await isDistillMarker(t.marker, d)) ? DISTILL_MCP_TOOLS : null;
-  } catch { return null; }
+/** 규칙 칸이 빈 위탁의 규칙 — 표식이 증류 배치면 DISTILL_RULES, 아니면 null. 던지지 않는다. */
+export async function legacyDistillRules(marker: unknown, d: DistillLookups = live): Promise<TaskRules | null> {
+  return (await isDistillMarker(marker, d)) ? DISTILL_RULES : null;
 }
 
 /** 시험용 — 담아 둔 판정을 비운다. */
-export function resetDistillToolCache(): void { jobActions.clear(); taskRows.clear(); }
+export function resetDistillToolCache(): void { jobActions.clear(); }

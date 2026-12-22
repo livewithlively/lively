@@ -10,6 +10,9 @@
 //   G3 머리글 = 카테고리 붙이기 잡의 위탁 → 종전 표면
 //   G4 머리글 = 남의 증류 위탁 → 종전 표면(좁히기를 남에게 걸지 않는다)
 //   G5 머리글 모양 아님 → 종전 표면
+//   G2~G6 의 위탁은 규칙 칸 없이 심는다 — 이 칸이 생기기 전에 접수된 행이 전과 같이 도는지를 잰다. G7 · G8 이 칸이 적힌 행이다.
+//   G7 칸에 증류 규칙이 적힌 위탁 → G2 와 같은 도구 · 표식이 증류 잡이 아니어도 적힌 대로
+//   G8 칸에 규칙은 있는데 도구 목록이 없음 → 종전 표면(표식이 증류 잡이어도)
 //   G6 닫힌 도구를 부르면 실행되지 않는다(등록되지 않은 도구)
 //   B4 · B5 · B6(#6110 후속) 증류 판이면 증류 도구 전부 상시 로드 표시 · 아니면 종전 · codex 하네스엔 표시 없음
 import crypto from "node:crypto";
@@ -18,7 +21,8 @@ if (!process.env.ITEMS_DATABASE_URL) { console.error("ITEMS_DATABASE_URL 이 필
 const express = (await import("express")).default;
 const { itemsPool } = await import(`${DIST}/db/client.js`);
 const { registerMcpTransport } = await import(`${DIST}/boot/mcp-transport.js`);
-const { DISTILL_MCP_TOOLS, resetDistillToolCache } = await import(`${DIST}/org/distill/distill-tools.js`);
+const { DISTILL_MCP_TOOLS, DISTILL_RULES, resetDistillToolCache } = await import(`${DIST}/org/distill/distill-tools.js`);
+const { resetTaskRuleCache } = await import(`${DIST}/node/task-rules.js`);
 
 let pass = 0, fail = 0;
 const chk = (n, c, why = "") => { if (c) { pass++; console.log(`ok  ${n}`); } else { fail++; console.error(`FAIL ${n} — ${why}`); } };
@@ -51,7 +55,7 @@ const listNames = async (headers) => ((await call("tools/list", {}, headers))?.r
 async function cleanup() {
   await itemsPool.query(`DELETE FROM org_task WHERE requester_session LIKE $1 OR requester_session LIKE $2`, [`cron:${JOB}%`, `cron:${CJOB}%`]);
   await itemsPool.query(`DELETE FROM org_cron WHERE id = ANY($1::text[])`, [[JOB, CJOB]]);
-  resetDistillToolCache();
+  resetDistillToolCache(); resetTaskRuleCache();
 }
 
 try {
@@ -78,6 +82,13 @@ try {
   for (const bad of ["abc", "0", "-1", `${mine}x`]) {
     chk(`G5 머리글 ${JSON.stringify(bad)} → 종전 표면`, (await listNames({ "x-lively-task": bad })).length === plain.length);
   }
+
+  const ruled = async (marker, rules) => Number((await itemsPool.query(
+    `INSERT INTO org_task(requester, requester_session, prompt, status, run_rules) VALUES($1,$2,'p','queued',$3::jsonb) RETURNING id`, [ME, marker, JSON.stringify(rules)])).rows[0].id);
+  const byRow = await listNames({ "x-lively-task": String(await ruled(`cron:${CJOB}#ruled`, DISTILL_RULES)) });
+  chk("G7 규칙이 적힌 위탁 → 옛 행과 같은 도구", byRow.length > 0 && byRow.join() === narrowed.join(), byRow.join(","));
+  const noList = await listNames({ "x-lively-task": String(await ruled(`cron:${JOB}#nolist`, { save: DISTILL_RULES.save })) });
+  chk("G8 도구 목록이 없는 규칙 → 종전 표면", noList.length === plain.length, `도구 ${noList.length}개`);
 
   const r = await call("tools/call", { name: "whoami", arguments: {} }, { "x-lively-task": String(mine) });
   const shut = r?.error != null || r?.result?.isError === true;

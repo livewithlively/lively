@@ -5,9 +5,10 @@ import fs from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import {
-  DISTILL_MCP_TOOLS, DISTILL_CLAUDE_DENY, distillHarnessArgs, mergeCeilings, cronJobOfMarker, isDistillMarker, distillToolCeiling,
-  resetDistillToolCache, distillAlwaysLoad, type DistillLookups,
+  DISTILL_MCP_TOOLS, DISTILL_CLAUDE_DENY, DISTILL_RULES, cronJobOfMarker, isDistillMarker, legacyDistillRules, resetDistillToolCache,
+  type DistillLookups,
 } from "./distill-tools.js";
+import { parseTaskRules } from "../../node/task-rules.js";
 import { buildDistillerPrompt, type DistillerRow } from "./distiller.js";
 import { BINARY_TRIAGE_RULE } from "./binary-triage.js";
 import { LOCAL_CRITERIA_MD, LOCAL_FORMAT_MD } from "./local-preset.js";
@@ -62,7 +63,7 @@ test("T2 — 증류와 무관한 도구는 닫혀 있다(실측에서 증류 판
 });
 
 test("T3 · T4 — claude 판만 기본 도구를 닫는다 · Bash · Read · ToolSearch 는 남긴다 · 셸에 그대로 펼쳐도 되는 한 인자", () => {
-  const a = distillHarnessArgs("claude");
+  const a = [...(DISTILL_RULES.harnessArgs?.claude ?? [])];
   assert.equal(a.length, 2);
   assert.equal(a[0], "--disallowedTools");
   assert.match(a[1]!, /^[A-Za-z]+(,[A-Za-z]+)*$/, "공백 · 따옴표 · 셸 문자가 없어야 한다");
@@ -70,16 +71,11 @@ test("T3 · T4 — claude 판만 기본 도구를 닫는다 · Bash · Read · T
   for (const keep of ["Bash", "Read", "ToolSearch", "Glob", "Grep", "LS"]) assert.ok(!denied.includes(keep), `${keep} 를 닫으면 바이너리 자료를 못 본다`);
   for (const shut of ["Task", "Write", "Edit", "WebSearch", "WebFetch", "Skill", "EnterWorktree"]) assert.ok(denied.includes(shut), shut);
   assert.deepEqual(denied, [...DISTILL_CLAUDE_DENY]);
-  for (const h of ["codex", "cursor", "grok", "antigravity", "", undefined, null]) assert.deepEqual(distillHarnessArgs(h), [], String(h));
+  assert.deepEqual(Object.keys(DISTILL_RULES.harnessArgs ?? {}), ["claude"]);
 });
 
-test("T5 — 상한 합치기: 없음 · 하나 · 둘(겹치는 것만, 앞 상한의 순서)", () => {
-  assert.equal(mergeCeilings(null, null), null);
-  assert.equal(mergeCeilings(undefined, undefined), null);
-  assert.deepEqual(mergeCeilings(["a", "b"], null), ["a", "b"]);
-  assert.deepEqual(mergeCeilings(null, ["c"]), ["c"]);
-  assert.deepEqual(mergeCeilings(["b", "a", "z"], ["a", "b", "c"]), ["b", "a"]);
-  assert.deepEqual(mergeCeilings(["a"], []), [], "빈 상한은 아무것도 열지 않는다");
+test("T5 — 작업 행에 적었다 읽어도 같은 규칙이다(JSON 을 거친다)", () => {
+  assert.deepEqual(parseTaskRules(JSON.parse(JSON.stringify(DISTILL_RULES))), DISTILL_RULES);
 });
 
 test("T6 — 위탁 표식에서 크론 잡", () => {
@@ -88,11 +84,10 @@ test("T6 — 위탁 표식에서 크론 잡", () => {
   for (const bad of ["cron:", "cron:#x", "box-a-1", "", null, undefined, 7]) assert.equal(cronJobOfMarker(bad), null, String(bad));
 });
 
-const fake = (o: { actions?: Record<string, string | null>; tasks?: Record<string, { marker: string | null; requester: string | null } | null>; throwJob?: boolean; throwTask?: boolean; tenant?: () => string; now?: () => number } = {}) => {
-  const calls = { job: 0, task: 0 };
+const fake = (o: { actions?: Record<string, string | null>; throwJob?: boolean; tenant?: () => string; now?: () => number } = {}) => {
+  const calls = { job: 0 };
   const d: DistillLookups = {
     jobAction: async (job) => { calls.job++; if (o.throwJob) throw new Error("db"); return o.actions?.[job] ?? null; },
-    task: async (id) => { calls.task++; if (o.throwTask) throw new Error("db"); return o.tasks?.[id] ?? null; },
     now: o.now ?? (() => 1_000_000),
     tenant: o.tenant ?? (() => "t1"),
   };
@@ -110,44 +105,28 @@ test("T7 — 증류 배치 표식인가: 증류 잡이면 참 · 카테고리 �
   assert.equal(await isDistillMarker("cron:dj", fake({ throwJob: true }).d), false, "판정 실패는 «닫지 않음»");
 });
 
-test("T8 — MCP 상한: 머리글이 증류 위탁 · 토큰 주인이 그 실행 계정일 때만", async () => {
+test("T8 — 규칙 칸이 빈 옛 행: 증류 잡의 표식이면 증류 규칙 · 다른 자동화 · 크론 아님 · 조회 실패면 없음", async () => {
   resetDistillToolCache();
-  const { d } = fake({
-    actions: { dj: "distill_sources_headless", cj: "classify_knowledge_headless" },
-    tasks: { "42": { marker: "cron:dj#lane", requester: "wonjoon" }, "43": { marker: "cron:cj#d", requester: "wonjoon" }, "44": { marker: "delegate", requester: "wonjoon" } },
-  });
-  assert.deepEqual(await distillToolCeiling("42", "wonjoon", d), DISTILL_MCP_TOOLS);
-  assert.deepEqual(await distillToolCeiling(["42"], "wonjoon", d), DISTILL_MCP_TOOLS, "머리글이 배열로 와도 첫 값");
-  assert.deepEqual(await distillToolCeiling(" 42 ", "wonjoon", d), DISTILL_MCP_TOOLS);
-  assert.equal(await distillToolCeiling("42", "sangmin", d), null, "다른 사람의 위탁");
-  assert.equal(await distillToolCeiling("43", "wonjoon", d), null, "다른 자동화의 위탁");
-  assert.equal(await distillToolCeiling("44", "wonjoon", d), null, "크론 위탁 아님");
-  assert.equal(await distillToolCeiling("99", "wonjoon", d), null, "없는 위탁");
-  for (const bad of [undefined, "", "0", "-1", "4a", "1".repeat(19), "4 2", 42]) {
-    assert.equal(await distillToolCeiling(bad, "wonjoon", d), null, `머리글 ${JSON.stringify(bad)}`);
-  }
-  assert.equal(await distillToolCeiling("42", undefined, d), null, "토큰 주인을 모르면 걸지 않는다");
+  const { d } = fake({ actions: { dj: "distill_sources_headless", cj: "classify_knowledge_headless" } });
+  assert.equal(await legacyDistillRules("cron:dj#lane", d), DISTILL_RULES);
+  assert.equal(await legacyDistillRules("cron:dj", d), DISTILL_RULES);
+  for (const m of ["cron:cj#d", "cron:gone", "delegate", null, undefined]) assert.equal(await legacyDistillRules(m, d), null, String(m));
   resetDistillToolCache();
-  assert.equal(await distillToolCeiling("42", "wonjoon", fake({ throwTask: true }).d), null, "조회 실패는 «닫지 않음»");
+  assert.equal(await legacyDistillRules("cron:dj", fake({ throwJob: true }).d), null, "조회 실패는 «걸지 않음»");
 });
 
-test("T9 — 판정은 잠깐 담아 둔다(같은 워크스페이스 · 5분) · 워크스페이스가 다르면 따로 본다", async () => {
+test("T9 — 잡의 액션은 잠깐 담아 둔다(같은 워크스페이스 · 5분) · 워크스페이스가 다르면 따로 본다", async () => {
   resetDistillToolCache();
   let now = 1_000_000;
   let tenant = "t1";
-  const { d, calls } = fake({
-    actions: { dj: "distill_sources_headless" }, tasks: { "42": { marker: "cron:dj#lane", requester: "w" } },
-    now: () => now, tenant: () => tenant,
-  });
-  await distillToolCeiling("42", "w", d);
-  await distillToolCeiling("42", "w", d);
-  assert.deepEqual(calls, { job: 1, task: 1 }, "같은 판의 MCP 요청마다 DB 를 치지 않는다");
-  tenant = "t2";
-  await distillToolCeiling("42", "w", d);
-  assert.deepEqual(calls, { job: 2, task: 2 }, "워크스페이스가 다르면 같은 id 라도 다시 본다");
-  tenant = "t1"; now += 5 * 60_000 + 1;
-  await distillToolCeiling("42", "w", d);
-  assert.deepEqual(calls, { job: 3, task: 3 }, "5분이 지나면 다시 본다");
+  const { d, calls } = fake({ actions: { dj: "distill_sources_headless" }, now: () => now, tenant: () => tenant });
+  await legacyDistillRules("cron:dj#a", d);
+  await legacyDistillRules("cron:dj#b", d);
+  assert.equal(calls.job, 1, "같은 잡은 한 번만 묻는다");
+  tenant = "t2"; await legacyDistillRules("cron:dj#a", d);
+  assert.equal(calls.job, 2, "워크스페이스가 다르면 같은 잡 id 라도 다시 본다");
+  tenant = "t1"; now += 5 * 60_000 + 1; await legacyDistillRules("cron:dj#a", d);
+  assert.equal(calls.job, 3, "5분이 지나면 다시 본다");
 });
 
 // ── #6110 후속 — 앞뒤 비교에서 나온 우회 둘. 행 번호(A · B)는 사양 «#6110 후속» 표의 행이다. ──
@@ -170,16 +149,4 @@ test("A5 — 레인이 절차를 덮어쓰면 덮어쓴 글이 이긴다(기본 
   const t = buildDistillerPrompt({ distiller: lane({ prompt_sections: { procedure: "[내 절차]\n하나만 해라" } } as Partial<DistillerRow>), rows: ROWS, policySummary: "정책" });
   assert.ok(t.includes("하나만 해라"));
   assert.equal(oneSentence(t, LINK_ONLY), false);
-});
-
-test("B1 · B2 · B3 — 상시 로드 표: 증류 도구는 켠다(조직이 끈 것도) · 다른 설정은 둔다 · 원본은 안 바꾼다 · 설정을 못 읽었으면 증류 도구만 · 빈 상한이면 그대로", () => {
-  const base = new Map([["x", true], ["source_get", false]]);
-  const m = distillAlwaysLoad(base, ["source_get", "knowledge_save"]);
-  assert.deepEqual([...m].sort(), [["knowledge_save", true], ["source_get", true], ["x", true]], "B1");
-  assert.deepEqual([...base], [["x", true], ["source_get", false]], "B1 원본이 바뀌었다");
-  assert.deepEqual([...distillAlwaysLoad(undefined, ["a", "b"])], [["a", true], ["b", true]], "B2");
-  const same = distillAlwaysLoad(base, []);
-  assert.deepEqual([...same], [...base], "B3");
-  assert.notEqual(same, base, "B3 새 Map");
-  assert.deepEqual([...distillAlwaysLoad(undefined, DISTILL_MCP_TOOLS)].map(([k]) => k), [...DISTILL_MCP_TOOLS], "증류 도구 전부");
 });

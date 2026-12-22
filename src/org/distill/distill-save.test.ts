@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { distillReplaceRefusal, slimDistillSaveResponse } from "./distill-save.js";
 
 test("D1 · E11 — 거절 문장: 이름 · 판 · 줄과 고치는 길(append · edit · 다른 name)을 담는다 · 모르면 괄호 없이", () => {
-  const m = distillReplaceRefusal({ name: "node-automation-infra-design-6097", version: 3, lines: 120 });
+  const m = distillReplaceRefusal({ label: "증류 배치", name: "node-automation-infra-design-6097", version: 3, lines: 120 });
   assert.match(m, /'node-automation-infra-design-6097'\(판 3 · 120줄\)/);
   assert.match(m, /mode='append'/);
   assert.match(m, /mode='edit'/);
@@ -13,7 +13,7 @@ test("D1 · E11 — 거절 문장: 이름 · 판 · 줄과 고치는 길(append 
   assert.match(m, /아무것도 저장하지 않았습니다/, "모델이 «저장됐나» 를 다시 확인하러 가지 않게");
   assert.match(m, /derived_from/, "다시 저장할 때 연결을 빠뜨리지 않게");
   assert.match(m, /다른 name/, "이름이 우연히 겹친 새 지식이면 다른 이름으로");
-  const bare = distillReplaceRefusal({ name: "x", version: null, lines: null });
+  const bare = distillReplaceRefusal({ label: "증류 배치", name: "x", version: null, lines: null });
   assert.match(bare, /지식 'x' 을/, "E11 판·줄을 모르면 괄호를 비워 두지 않는다");
   assert.ok(!bare.includes("()"));
 });
@@ -91,7 +91,7 @@ test("E10 — 객체가 아닌 응답은 그대로", () => {
 });
 
 test("A4(#6110 후속) — 거절 문장이 근거만 잇는 길(append 출처 한 줄 + derived_from)과 제목(같은 저장 · 제목만이면 set_title)을 알려 준다 · 기존 안내는 그대로", () => {
-  const m = distillReplaceRefusal({ name: "k", version: 3, lines: 120 });
+  const m = distillReplaceRefusal({ label: "증류 배치", name: "k", version: 3, lines: 120 });
   const one = (words: string[]): boolean => m.split(/(?<=[.。])\s+/).some((x) => words.every((w) => x.includes(w)));
   assert.ok(one(["mode='append'", "출처 한 줄", "derived_from"]), "근거만 잇는 길");
   assert.ok(one(["title", "knowledge_set_title"]), "제목");

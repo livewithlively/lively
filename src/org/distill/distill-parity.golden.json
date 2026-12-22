@@ -6759,6 +6759,10 @@
      {
       "marker": "cron:all#claude-lane",
       "requester": "t-lane",
+      "launch_args": [
+       "--disallowedTools",
+       "→94f800d0b2"
+      ],
       "tools": [
        "category_list",
        "knowledge_get",
@@ -6803,6 +6807,7 @@
      {
       "marker": "cron:all#codex-lane",
       "requester": "t-owner",
+      "launch_args": null,
       "tools": [
        "category_list",
        "knowledge_get",
@@ -6847,6 +6852,10 @@
      {
       "marker": "cron:all",
       "requester": "t-owner",
+      "launch_args": [
+       "--disallowedTools",
+       "→94f800d0b2"
+      ],
       "tools": [
        "category_list",
        "knowledge_get",
@@ -6891,6 +6900,7 @@
      {
       "marker": "cron:cat#cat-lane",
       "requester": "t-owner",
+      "launch_args": null,
       "tools": "제한 없음",
       "always_loaded": false,
       "tools_for_other_member": "제한 없음",
@@ -6918,6 +6928,7 @@
      {
       "marker": "cron:manage#clash",
       "requester": "t-owner",
+      "launch_args": null,
       "tools": "제한 없음",
       "always_loaded": false,
       "tools_for_other_member": "제한 없음",
@@ -6945,6 +6956,7 @@
      {
       "marker": null,
       "requester": "t-owner",
+      "launch_args": null,
       "tools": "제한 없음",
       "always_loaded": false,
       "tools_for_other_member": "제한 없음",
@@ -6969,7 +6981,13 @@
        "visibility": "members"
       }
      }
-    ]
+    ],
+    "rules_written_on": [
+     "cron:all#claude-lane",
+     "cron:all#codex-lane",
+     "cron:all"
+    ],
+    "waiting_before_update": "규칙이 적힌 위탁과 같다"
    }
   ]
  }
