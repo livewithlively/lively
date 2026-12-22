@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { accountKey, failureOf, folderName, guestSize, readinessOf, readRelease, REASON_TEXT, retryDelay, shouldStop } from "./guest-policy.mjs";
 import { doubtRelease, ensureDisk, ensureRelease, haveRelease } from "./guest-files.mjs";
-import { createGuest } from "./guest.mjs";
+import { createGuest, ownAddresses } from "./guest.mjs";
 import { createGuestApp, runnerPath } from "./guest-app.mjs";
 import { enableSpec, folderSpec, parseFolderId, parseHarnesses, parseOn } from "./guest-bridge.mjs";
 
@@ -141,7 +141,7 @@ const until = async (f, what = String(f)) => { for (const end = Date.now() + 30_
 const settle = () => new Promise((r) => setTimeout(r, 60));
 function guestOn(m, o = {}) {
   const dir = o.dir ?? tmp(), reports = [], calls = []; let at = 1_000_000;
-  const g = createGuest({ dir, runner: "/runner", release: o.release === undefined ? release() : o.release, ...HERE, run: m.run, request: o.request ?? server(), deviceName: () => "내 맥", pause: async () => {}, now: () => at, idleMs: 600_000, onFirstReady: o.onFirstReady, log: (x) => { (m.said ??= []).push(x); },
+  const g = createGuest({ dir, runner: "/runner", release: o.release === undefined ? release() : o.release, ...HERE, run: m.run, request: o.request ?? server(), deviceName: () => "내 맥", pause: async () => {}, now: () => at, idleMs: 600_000, addresses: () => m.addresses ?? ["192.168.0.7"], onFirstReady: o.onFirstReady, log: (x) => { (m.said ??= []).push(x); },
     api: async (method, path, body) => { calls.push([method, path, body]); const e = o.fail?.(method, path, body); if (e) throw Object.assign(Error("서버"), { status: e }); if (path === "/api/ui/nodes/guest") return { node: `guest-${calls.length}`.replace(/\d+$/, "1"), token: "비밀", member: "kim", workspace: { id: "w", slug: "acme" } }; if (path.endsWith("/guest")) { reports.push(`${body.state}${body.reason ? `/${body.reason}` : ""}`); return { ok: true, ...(o.online ? { online: o.online(reports.length) } : {}) }; } return {}; } });
   return { g, dir, reports, calls, pass: (ms) => { at += ms; }, settings: () => JSON.parse(readFileSync(join(dir, "settings.json"), "utf8")) };
 }
@@ -251,6 +251,21 @@ test("폴더 — 거절된 폴더와 같은 폴더는 남기지 않는다 · 꺼
 test("절전 ★ 먼저 통신을 막고 알린다 · 자는 동안 깨우지 않는다 · 깨어나면 시각을 넘긴다 · 못 돌아오면 다시 켠다", async () => {
   const m = machine(), x = await ready(m); await x.g.suspend(); assert.deepEqual(m.ops(), ["suspend"]); assert.equal(x.reports.at(-1), "off/sleeping"); assert.equal(await x.g.wake(), false); m.take(); x.pass(9e6); await x.g.tick(); assert.deepEqual(m.ops(), [], "자는 동안 유휴로 끈다");
   await x.g.resume(); assert.equal(m.take()[0][0], "resume"); assert.equal(x.g.state().state, "ready"); await x.g.suspend(); m.guestFails.add("resume"); m.boots = 0; await x.g.resume(); assert.equal(m.boots, 1); assert.equal(x.g.state().state, "ready");
+});
+test("네트워크 ★ 이 컴퓨터의 주소를 켤 때 알리고, 다른 망으로 옮기면 다시 알린다 · 깨어날 때는 통신을 열기 전에", async () => {
+  const m = machine(), x = guestOn(m), told = () => m.take().filter((l) => l[0] === "network").map((l) => l[1].hosts.join()); await x.g.setAccount(KIM); await x.g.enable();
+  assert.deepEqual(m.log.find((l) => l[0] === "configure")[1].hosts, ["192.168.0.7"]); await x.g.tick(); assert.deepEqual(told(), [], "그대로인 주소를 또 알린다");
+  m.addresses = ["10.1.0.9", "192.168.0.7"]; await x.g.tick(); await x.g.tick(); assert.deepEqual(told(), ["10.1.0.9,192.168.0.7"]);
+  m.guestFails.add("network"); m.addresses = ["10.1.0.10"]; await x.g.tick(); m.guestFails.clear(); await x.g.tick(); await x.g.tick(); assert.deepEqual(told(), ["10.1.0.10", "10.1.0.10"], "알리지 못했으면 다음 점검에서 다시 알린다");
+  await x.g.suspend(); m.take(); m.addresses = ["172.20.10.2"]; await x.g.resume(); assert.deepEqual(m.ops().slice(0, 2), ["network", "resume"]);
+  const nic = (family, address, internal = false) => ({ family, address, internal });
+  assert.deepEqual(ownAddresses({ lo0: [nic("IPv4", "127.0.0.1", true)], en0: [nic("IPv6", "fe80::1"), nic("IPv4", "192.168.0.7")], utun4: [nic("IPv4", "10.8.0.2")], bridge100: undefined }), ["10.8.0.2", "192.168.0.7"]);
+});
+test("사내 네트워크 ★ 도는 작업을 멈추지 않고 켜고 끈다 · 켜는 중에 바꾸면 다 켠 다음에 맞춘다 · 거두지 못하면 다시 켜서라도 거둔다", async () => {
+  const m = machine(), x = await ready(m), lan = () => m.log.filter((l) => l[0] === "network").map((l) => l[1].lan); m.boots = 0;
+  await x.g.setLan(true); await x.g.setLan(true); assert.deepEqual(lan(), [true]); assert.equal(x.g.state().lan, true); await x.g.setLan(false); assert.deepEqual(lan(), [true, false]); assert.equal(m.boots, 0, "멈추지 않아도 되는 작업을 멈춘다");
+  await x.g.setLan(true); m.take(); m.guestFails.add("network"); await x.g.setLan(false); m.guestFails.clear(); assert.equal(m.boots, 1); assert.equal(m.log.find((l) => l[0] === "configure")[1].lan, false); assert.equal(x.g.state().state, "ready");
+  await x.g.disable(); m.take(); const on = x.g.enable(); await until(() => m.ops().includes("configure")); await x.g.setLan(true); await on; assert.equal(m.log.find((l) => l[0] === "configure")[1].lan, false); assert.deepEqual(lan(), [true]);
 });
 test("연결을 끊은 컴퓨터 ★ 끄고 기다리다가 다시 허용하면 돌아온다", async () => {
   let cut = false; const m = machine(), x = await ready(m, { fail: () => (cut ? 403 : 0) }); cut = true; x.pass(60_000); await x.g.tick(); await until(() => x.g.state().reason === "cut" && m.vms.length === 0);

@@ -33,6 +33,8 @@ export interface RunNode {
   platform?: string | null;
   /** #6707 — 내 맥·윈도우 안의 격리 실행 환경. asleep = 꺼 두었지만 고르면 켜진다(그때 online 은 참이다). hostNode = 같은 기기에서 직접 도는 노드. */
   guest?: { state: string; reason?: string | null; asleep?: boolean; hostNode?: string | null };
+  /** #6707 — 지금 앞에 있는 컴퓨터의 격리 실행인가. 서버가 아니라 데스크톱 앱이 알려 준다(run-picker markHere). 브라우저에서는 없다. */
+  here?: boolean;
 }
 
 /** 내 소유인가 — 구 게이트웨이(mine 미보고)면 '공유가 아니면 내 것'으로 본다(서버가 내 소유 ∪ 공유만 주므로 정확한 폴백). */
@@ -69,6 +71,7 @@ export function defaultNodeId(nodes: RunNode[], want?: RunWant | null): string {
   const best = (pool: RunNode[]): string => pool.slice().sort((a, b) =>
     rank(b) - rank(a)
     || (a.guest ? 1 : 0) - (b.guest ? 1 : 0)   // #6707 — 쓰던 컴퓨터가 있는 사람은 그대로 둔다. 격리 실행은 그것뿐이거나 직접 골랐을 때 쓴다.
+    || (b.here ? 1 : 0) - (a.here ? 1 : 0)     //  격리 실행을 여러 대에 준비한 사람은 지금 앞에 있는 컴퓨터가 먼저다(다른 컴퓨터에 세션이 더 많아도).
     || (rank(a) === 1 ? (b.sessions || 0) - (a.sessions || 0) : 0)
     || (b.connectedAt || 0) - (a.connectedAt || 0))[0]?.id || '';
   if (!want || !want.ai) return best(live);

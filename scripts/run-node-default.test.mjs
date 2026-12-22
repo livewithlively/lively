@@ -356,6 +356,29 @@ for (const [f, why] of [["web/v2/views.ts", "홈"], ["web/v2/panes-parts.ts", "�
     eq(resolveNodeChoice([guest({ state }, { online: false })], "guest-1").id, "", `G7 ${state} 인 자리를 골라 두었어도 중앙에서 열린다`);
   }
   ok(/로그인 필요/.test(optOf(guest({ state: "idle", asleep: true }, { logins: { claude: false } }), { ai: "claude", central: true }).t), "G8 꺼져 있어도 로그인이 없으면 그것을 먼저 말한다");
+  //  격리 실행을 두 대에 준비한 사람 — 앞에 있는 컴퓨터(here)가 먼저다. 실기기에서 옆 컴퓨터가 기본으로 잡혔다.
+  const other = (o = {}) => n("guest-2", { name: "집 PC (격리)", mine: true, online: true, harnesses: ["claude"], sessions: 7, connectedAt: 99, guest: { state: "ready", asleep: false }, ...o });
+  eq(defaultNodeId([other(), guest({ state: "idle", asleep: true }, { here: true })]), "guest-1", "G9 다른 컴퓨터에 세션이 더 많고 이 컴퓨터가 쉬는 중이어도 이 컴퓨터의 격리 실행");
+  eq(defaultNodeId([other(), guest()]), "guest-2", "G10 앞에 있는 컴퓨터를 모르면(브라우저) 종전 규칙대로 세션이 많은 쪽");
+  eq(defaultNodeId([native(), guest({}, { here: true })]), "mac", "G11 직접 도는 컴퓨터가 있으면 이 컴퓨터의 격리 실행보다 그것이 먼저(쓰던 자리를 바꾸지 않는다)");
+  eq(defaultNodeId([other({ logins: { claude: true } }), guest({}, { here: true, logins: { claude: false } })], { ai: "claude", central: false }), "guest-2", "G12 이 컴퓨터에 그 AI 로그인이 없으면 로그인된 내 컴퓨터");
+}
+
+// ── H. 앞에 있는 컴퓨터의 표가 실제 목록에 달리나 — 서버의 답과 앱의 답을 흉내 내어 읽는 길 그대로 지난다(#6707) ──
+{
+  const { refreshNodes, runNodes } = await import(pathToFileURL(join(root, "public/app/v2/run-picker.js")).href);
+  const g = (id, sessions) => ({ id, name: id, mine: true, online: true, harnesses: ["claude"], sessions, connectedAt: sessions, guest: { state: "ready", asleep: false } });
+  const seen = [];
+  globalThis.fetch = async (url) => { seen.push(String(url)); return new Response(JSON.stringify({ harnesses: [], nodes: [g("there", 9), g("here", 0)], members: [] }), { status: 200, headers: { "content-type": "application/json" } }); };
+  let node = null;
+  globalThis.livelyDesktop = { guest: { state: async () => ({ available: true, node }), enable: async () => ({}) } };
+  eq(defaultNodeId(await runNodes()), "there", "H1 아직 준비하지 않은 컴퓨터에는 표가 없다");
+  node = "here";
+  eq(defaultNodeId(await refreshNodes()), "here", "H2 준비를 마치면 다음에 읽을 때 이 컴퓨터가 먼저다");
+  ok(seen.some((u) => u.includes("only=nodes")), "H3 노드만 다시 읽는 길을 지났다");
+  globalThis.livelyDesktop = { guest: { state: async () => { throw new Error("앱이 답하지 않음"); }, enable: async () => ({}) } };
+  eq(defaultNodeId(await refreshNodes()), "there", "H4 앱이 답하지 않아도 목록은 그대로 쓴다");
+  delete globalThis.livelyDesktop;
 }
 
 console.log(`\n${pass} assertions passed`);
