@@ -3,7 +3,7 @@
 import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
 import { createReadStream, createWriteStream } from "node:fs";
-import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -43,6 +43,7 @@ async function fetchFile({ url, to, size, sha256, signal, request, onBytes }) {
         } }), createWriteStream(part, { flags: have ? "a" : "w", mode: 0o600 }), { signal });
         if (got < size) throw Error("short");
       }
+      const h = await open(part, "r+"); try { await h.sync(); } finally { await h.close(); }   // 정전 뒤에 이름만 남고 속이 빈 파일이 되지 않게
       if (hash.digest("hex") !== sha256) { await rm(part, { force: true }); throw Object.assign(Error("checksum"), { final: attempt > 0 }); }
       await renameSoon(part, to, signal);
       return;
@@ -84,6 +85,16 @@ async function unpackArchive(file, to, signal) {
   const tar = process.platform === "win32" ? join(process.env.SystemRoot || "C:\\Windows", "System32", "tar.exe") : "/usr/bin/tar";
   await promisify(execFile)(tar, ["-xzf", basename(file), "-C", basename(to)], { cwd: dirname(file), signal, windowsHide: true, timeout: 10 * 60_000 });
 }
+const hashOf = async (f) => { const h = createHash("sha256"); for await (const b of createReadStream(f)) h.update(b); return h.digest("hex"); };
+/** 켜지지 않은 판을 의심한다. 해시가 틀린 파일과 푼 폴더를 지우고 «완성본» 표시를 뗀다. 다음 준비가 모자란 것만 다시 받는다. */
+export async function doubtRelease(dir, release) {
+  const at = join(dir, release.version);
+  await rm(join(at, "release.json"), { force: true });
+  for (const f of release.files) {
+    if (f.unpack) await rm(join(at, f.unpack), { recursive: true, force: true });
+    else if (await hashOf(join(at, f.name)).catch(() => "") !== f.sha256) await rm(join(at, f.name), { force: true });
+  }
+}
 /** 쓰지 않는 판을 지운다. */
 export async function pruneReleases(dir, keep) {
   for (const name of await readdir(dir).catch(() => [])) if (!keep.includes(name)) await rm(join(dir, name), { recursive: true, force: true }).catch(() => {});
@@ -93,7 +104,6 @@ export async function ensureDisk(file, platform, gib = 64) {
   if (await sizeOf(file)) return false;
   const size = BigInt(gib) * 2n ** 30n;
   if (platform !== "win32") {
-    const { open } = await import("node:fs/promises");
     const h = await open(file, "wx", 0o600); await h.truncate(Number(size)); await h.close();
     return true;
   }

@@ -166,6 +166,18 @@ export const IPC_WEB = {
   //     규약: ai-login-local.mjs 의 «이 PC 에 남기는 AI 로그인».
   COMPUTER_AI_PC_LOGIN: "lively-web:computer:ai-pc-login",
   COMPUTER_AI_PC_LOGOUT: "lively-web:computer:ai-pc-logout",
+  //   GUEST_* (#6707) — 이 컴퓨터의 격리 실행. 답에는 파일 경로와 토큰이 없다. 페이지가 주는 값은 AI 도구 id 목록 · 폴더 번호 · 켬/끔뿐이다.
+  GUEST_STATE: "lively-web:guest:state",
+  GUEST_ENABLE: "lively-web:guest:enable",
+  GUEST_PLATFORM: "lively-web:guest:platform",
+  GUEST_TOOL: "lively-web:guest:tool",
+  GUEST_DISABLE: "lively-web:guest:disable",
+  GUEST_RESUME: "lively-web:guest:resume",
+  GUEST_REMOVE: "lively-web:guest:remove",
+  GUEST_FOLDER_ADD: "lively-web:guest:folder-add",
+  GUEST_FOLDER_REMOVE: "lively-web:guest:folder-remove",
+  GUEST_LAN: "lively-web:guest:lan",
+  GUEST_CHANGE: "lively-web:guest:change",
   COMPUTER_CHANGE: "lively-web:computer:change",
   COMPUTER_PROGRESS: "lively-web:computer:progress",
   OPEN_SETTINGS: "lively-web:open-settings",

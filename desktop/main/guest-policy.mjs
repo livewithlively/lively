@@ -20,6 +20,7 @@ export const REASON_TEXT = Object.freeze({
   "start-failed": "격리 실행을 켜지 못했습니다.",
   "signed-out": "로그인하면 다시 쓸 수 있습니다.",
   disabled: "사용하지 않도록 설정했습니다.",
+  cut: "이 컴퓨터의 연결을 끊었습니다. 위 목록에서 다시 허용하면 쓸 수 있습니다.",
   sleeping: "컴퓨터가 잠자기에 들어갔습니다.",
   quit: "라이블리 앱이 종료됐습니다.",
 });

@@ -6,6 +6,7 @@
 import crypto from "node:crypto";
 import { itemsPool } from "../db/client.js";
 import { HttpError } from "../http-error.js";
+import { logger } from "../log.js";
 import { publishNotify } from "../v6/notify-bus.js";
 import { hereSlug } from "../v6/notify-scope.js";
 import { nodeOnline } from "./registry.js";
@@ -74,7 +75,7 @@ export async function enrollGuest(member: string, b: Record<string, unknown>): P
   const name = String(b.name ?? "").replace(/[\0-\x1f\x7f]/g, " ").trim().slice(0, 80) || (os === "darwin" ? "내 맥" : "내 윈도우");
   const existing = await getNode(id);
   if (existing && existing.owner_member !== member) throw new HttpError(403, "다른 사람의 기기입니다");
-  if (existing && !existing.enabled) throw new HttpError(403, "관리자가 이 기기의 연결을 껐습니다");
+  if (existing && !existing.enabled) throw new HttpError(403, "연결을 끊은 기기입니다. 설정의 «내 컴퓨터»에서 다시 허용해 주세요");
   const { node, token } = existing ? await rotateNodeToken(id, member) : await createNode({ id, name: `${name} (격리)`, kind: "member", owner: member }, member);
   const host = typeof b.host_node === "string" && (await getNode(b.host_node))?.owner_member === member ? b.host_node : null;
   const info: GuestInfo = { ...(guestOf(node.guest)?.logins ? { logins: guestOf(node.guest)!.logins } : {}), device, os, state: "preparing", reason: "starting", at: new Date().toISOString() };
@@ -82,14 +83,22 @@ export async function enrollGuest(member: string, b: Record<string, unknown>): P
   return { node: r.rows[0] as OrgNode, token };
 }
 
+type GuestListener = (nodeId: string, guest: GuestInfo) => void;
+const listeners = new Set<GuestListener>();
+/** 기기 상태가 바뀔 때 듣는다(#6706 — 옮길 자리를 다시 계산하고 화면에 알린다). 돌려준 함수를 부르면 그만 듣는다. */
+export function onGuestReport(cb: GuestListener): () => void { listeners.add(cb); return () => { listeners.delete(cb); }; }
+
 /** 앱의 상태 보고. 주인만 할 수 있다. */
 export async function reportGuest(member: string, id: string, b: Record<string, unknown>): Promise<void> {
   const next = { ...parseGuestReport(b), at: new Date().toISOString() };
   //  percent 는 준비 중일 때만 뜻이 있다. 지난 값을 지우고 새 값을 얹는다.
   const r = await itemsPool.query(
-    `UPDATE org_node SET guest=(guest - 'percent') || $3::jsonb, updated_at=now() WHERE id=$1 AND owner_member=$2 AND guest IS NOT NULL`,
+    `UPDATE org_node SET guest=(guest - 'percent') || $3::jsonb, updated_at=now() WHERE id=$1 AND owner_member=$2 AND guest IS NOT NULL RETURNING guest, enabled`,
     [id, member, JSON.stringify(next)]);
   if (!r.rowCount) throw new HttpError(404, "등록하지 않은 기기입니다");
+  if (!r.rows[0].enabled) throw new HttpError(403, "연결을 끊은 기기입니다. 설정의 «내 컴퓨터»에서 다시 허용해 주세요");
+  const guest = guestOf(r.rows[0].guest);
+  if (guest) for (const cb of listeners) try { cb(id, guest); } catch (err) { logger.warn({ err, node: id }, "기기 상태를 듣는 쪽이 실패했다"); }
 }
 /** 붙어 있는 동안 알린 로그인 표를 남긴다. 꺼진 뒤에도 «로그인 필요» 를 바르게 말하기 위해서다. 자격은 싣지 않는다. */
 export async function rememberGuestLogins(id: string, logins: Record<string, boolean | null>): Promise<void> {

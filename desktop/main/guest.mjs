@@ -13,7 +13,7 @@ import { rm, statfs } from "node:fs/promises";
 import { release as osRelease } from "node:os";
 import { join } from "node:path";
 import { accountKey, folderName, guestSize, readinessOf, reasonText, shouldStop } from "./guest-policy.mjs";
-import { ensureDisk, ensureRelease, haveRelease, pruneReleases } from "./guest-files.mjs";
+import { doubtRelease, ensureDisk, ensureRelease, haveRelease, pruneReleases } from "./guest-files.mjs";
 
 const TICK_MS = 20_000, REPORT_MS = 60_000, BOOT_MS = 120_000;
 
@@ -67,10 +67,10 @@ export function askRunner(runner, args, input, { ms = 30_000, run = spawn } = {}
 
 /**
  * @param {{ dir:string, runner:string, release:object|null, api:(method:string,path:string,body?:object)=>Promise<any>, deviceName:()=>string,
- *   hostNode?:()=>string|null, onChange?:()=>void, log?:(m:string)=>void, platform?:string, arch?:string, run?:Function, request?:Function, now?:()=>number, idleMs?:number }} o
+ *   hostNode?:()=>string|null, onChange?:()=>void, log?:(m:string)=>void, platform?:string, arch?:string, run?:Function, request?:Function, now?:()=>number, idleMs?:number, pause?:(ms:number)=>Promise<void> }} o
  */
 export function createGuest(o) {
-  const { dir, runner, release, api, log = () => {}, onChange = () => {}, platform = process.platform, arch = process.arch, run = spawn, request = fetch, now = Date.now, idleMs } = o;
+  const { dir, runner, release, api, log = () => {}, onChange = () => {}, platform = process.platform, arch = process.arch, run = spawn, request = fetch, now = Date.now, idleMs, pause = (ms) => new Promise((ok) => setTimeout(ok, ms)) } = o;
   const settingsFile = join(dir, "settings.json"), files = join(dir, "files"), key = `${platform}-${arch === "x64" ? "x64" : arch}`;
   mkdirSync(join(dir, "data"), { recursive: true, mode: 0o700 }); mkdirSync(join(dir, "run"), { recursive: true, mode: 0o700 });
   let settings = {}; try { settings = JSON.parse(readFileSync(settingsFile, "utf8")); } catch { /* 처음이거나 깨졌다. 다시 허락을 받는다 */ }
@@ -91,8 +91,22 @@ export function createGuest(o) {
     const a = mine();
     if (!a?.node) return;
     reportedAt = now();
-    try { await api("POST", `/api/ui/nodes/${a.node}/guest`, { state: view.state, reason: view.reason, percent: view.percent }); }
-    catch (e) { reportedAt = 0; if (e.status === 404 && phase === "off") { delete a.node; save(); } }   // 다음 점검 때 다시 알린다
+    try {
+      await api("POST", `/api/ui/nodes/${a.node}/guest`, { state: view.state, reason: view.reason, percent: view.percent });
+      if (view.reason === "cut") void settle();   // 다시 허용됐다
+    }
+    catch (e) {
+      if (e.status === 403) return void cutOff();
+      reportedAt = 0;   // 다음 점검 때 다시 알린다
+      if (e.status === 404 && phase === "off") { delete a.node; save(); }
+    }
+  }
+
+  /** 사람이나 관리자가 이 컴퓨터의 연결을 끊었다. 다시 허용할 때까지 끄고 기다린다(1분마다 다시 묻는다). */
+  async function cutOff() {
+    if (view.reason === "cut") return;
+    abort?.abort(); await halt();
+    view = { state: "off", reason: "cut" }; onChange();
   }
 
   async function check() {
@@ -110,6 +124,7 @@ export function createGuest(o) {
     starting ??= boot().catch(async (e) => {
       log(`켜기 실패: ${e.stack ?? e}`);
       await halt();
+      if (e.status === 403) { await cutOff(); return false; }
       if (account && mine().enabled && !abort?.signal.aborted) set("off", /download|checksum|fetch failed|short|oversized/.test(String(e.message)) ? "download-failed" : "start-failed");
       return false;
     }).finally(() => { starting = null; });
@@ -131,17 +146,24 @@ export function createGuest(o) {
     a.node = enrolled.node; save();
     set("preparing", "starting");
     const size = guestSize(r), rel = (f) => platform === "win32" ? `files/${spec.version}/${f}` : join(at, f);
-    const child = run(runner, [], { cwd: dir, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
-    child.stderr?.on("data", (d) => log(`실행기: ${String(d).trim().slice(0, 300)}`));
-    let ready; const booted = new Promise((ok) => { ready = ok; });
-    const l = runnerLink(child, { onEvent: (e) => { if (e.guest && e.event === "ready") ready(true); else if (e.event === "failed" || e.event === "stopped") log(`실행기 ${e.event}: ${e.reason ?? e.error ?? ""}`); else if (e.guest && e.event === "agent") log(`에이전트 ${e.version}`); } });
-    link = l;
-    void l.exited.then((x) => ended(l, x));
-    l.send({ root: dir, qemu: rel("qemu"), kernel: rel("vmlinuz"), initrd: rel("initrd.img"), system: rel("system.squashfs"), session: rel("session.squashfs"), data: platform === "win32" ? data.replace(/\\/g, "/") : join(dir, data), cpus: size.cpus, memoryMb: size.memoryMb });
-    let timer;
-    const up = await Promise.race([booted, l.exited.then(() => false), new Promise((ok) => { timer = setTimeout(ok, BOOT_MS, false); })]);
-    clearTimeout(timer);
-    if (!up) throw Error("start: no-ready");
+    const boot1 = { root: dir, qemu: rel("qemu"), kernel: rel("vmlinuz"), initrd: rel("initrd.img"), system: rel("system.squashfs"), session: rel("session.squashfs"), data: platform === "win32" ? data.replace(/\\/g, "/") : join(dir, data), cpus: size.cpus, memoryMb: size.memoryMb };
+    let l;
+    for (let i = 0; ; i++) {
+      const t = now();
+      l = await launch(boot1);
+      if (l) break;
+      same();
+      //  곧바로 끝났다면 앞서 끈 게스트가 아직 디스크를 놓지 않은 것일 수 있다(앱을 껐다 바로 켠 때). 조금 기다렸다 다시 한다.
+      if (now() - t <= 15_000 && i < 5) { await pause(4000); same(); continue; }
+      //  이 판이 켜지지 않는다. 파일이 상했을 수 있으니 다음에는 다시 확인하고 받는다. 전에 잘 켜지던 판이 남아 있으면 그것으로 켠다.
+      await doubtRelease(files, spec);
+      if (spec.version === release.version && settings.good !== release.version && await haveRelease(files, settings.good ?? "")) {
+        log(`${spec.version} 판이 켜지지 않아 ${settings.good} 판으로 돌아간다`);
+        settings.bad = release.version; save(); phase = "off";
+        return boot();
+      }
+      throw Error("start: no-ready");
+    }
     same();
     await l.call("clock", { at: now() });
     await l.call("configure", { slug: enrolled.workspace.slug, workspaceId: enrolled.workspace.id, gateway: me.gateway, nodeId: enrolled.node, nodeToken: enrolled.token, member: enrolled.member,
@@ -155,11 +177,27 @@ export function createGuest(o) {
     for (const id of a.harnesses) void installHarness(id).catch((e) => log(`${id} 설치: ${e.message}`));
     return true;
   }
+  /** 실행기를 띄우고 게스트가 준비됐다고 할 때까지 기다린다. 준비되지 못하고 끝나면 null. */
+  async function launch(what) {
+    const child = run(runner, [], { cwd: dir, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
+    child.stderr?.on("data", (d) => log(`실행기: ${String(d).trim().slice(0, 300)}`));
+    let ready; const booted = new Promise((ok) => { ready = ok; });
+    const l = runnerLink(child, { onEvent: (e) => { if (e.guest && e.event === "ready") ready(true); else if (e.event === "failed" || e.event === "stopped") log(`실행기 ${e.event}: ${e.reason ?? e.error ?? ""}`); else if (e.guest && e.event === "agent") log(`에이전트 ${e.version}`); } });
+    link = l;
+    void l.exited.then((x) => ended(l, x));
+    l.send(what);
+    let timer;
+    const up = await Promise.race([booted, l.exited.then(() => false), new Promise((ok) => { timer = setTimeout(ok, BOOT_MS, false); })]);
+    clearTimeout(timer);
+    if (up) return l;
+    if (link === l) { link = null; l.end(); }
+    return null;
+  }
   /** 켤 판을 고른다. 새 판이 있으면 새 판, 없고 예전에 잘 켜진 판이 있으면 그것으로 바로 켜고 새 판은 뒤에서 받는다. 둘 다 없으면 받을 때까지 기다린다. */
   async function prepare(signal) {
-    const fresh = await haveRelease(files, release.version);
+    const fresh = settings.bad !== release.version && await haveRelease(files, release.version);
     const spec = fresh ? release : settings.good ? await haveRelease(files, settings.good) : null;
-    if (!fresh) {
+    if (!fresh && !(spec && settings.bad === release.version)) {   // 켜지지 않던 판은 사람이 다시 시도하거나 앱이 새 판을 가져올 때까지 받지 않는다
       const job = fetchRelease();
       if (spec) job.catch((e) => log(`새 판 받기: ${e.message}`));
       else {
@@ -265,6 +303,7 @@ export function createGuest(o) {
       if (link !== l) return;
       lastStatus = s;
       if (Math.abs(s.at - now()) > 1000) await l.call("clock", { at: now() });
+      if (waiting && !s.sandboxes && !installing.size) { const to = waiting; await setAccount(to); return; }
       if (s.sandboxes > 0 || installing.size) busySince = now();
       else if (shouldStop({ sandboxes: s.sandboxes, busySince, now: now(), idleMs })) { await halt(); set("idle"); return; }
       await syncFolders();
@@ -273,9 +312,13 @@ export function createGuest(o) {
   }
   const timer = setInterval(() => void tick(), TICK_MS); timer.unref?.();
 
-  async function setAccount(next) {
-    const to = next?.gateway && next?.member ? { ...next, key: accountKey(next.gateway, next.member) } : null;
+  /** 창이 보는 워크스페이스를 따라간다. 다른 워크스페이스의 작업이 돌고 있으면 그것이 끝난 다음에 옮긴다. force 는 로그아웃이다(바로 끈다). */
+  let waiting = null;
+  async function setAccount(next, { force = false } = {}) {
+    const to = next?.gateway && next?.member ? { gateway: next.gateway, member: next.member, key: accountKey(next.gateway, next.member) } : null;
+    waiting = null;
     if (to?.key === account?.key) return;
+    if (!force && account && (starting || (lastStatus?.sandboxes ?? 0) > 0)) { waiting = to; return; }
     if (account && mine().node) { view = { state: "off", reason: "signed-out" }; await report(); }
     abort?.abort(); await halt();
     account = to; crashes = [];
@@ -290,7 +333,11 @@ export function createGuest(o) {
     if (r.state !== "ready") return set(r.state, r.reason);
     //  준비를 허락한 기기다. 필요한 판이 있으면 쉬는 상태로 두고, 없으면 이어서 준비한다(재시작이나 앱 업데이트 뒤가 여기다).
     if (await haveRelease(files, release.version)) return set("idle");
-    if (settings.good && await haveRelease(files, settings.good)) { set("idle"); fetchRelease().catch((e) => log(`새 판 받기: ${e.message}`)); return; }
+    if (settings.good && await haveRelease(files, settings.good)) {
+      set("idle");
+      if (settings.bad !== release.version) fetchRelease().catch((e) => log(`새 판 받기: ${e.message}`));
+      return;
+    }
     void start();
   }
 
@@ -300,6 +347,7 @@ export function createGuest(o) {
     check: settle,
     async enable(harnesses = []) {
       const a = mine(); if (!a) throw Error("signed-out");
+      delete settings.bad; crashes = [];   // 사람이 다시 해 보라고 했다
       a.enabled = true; for (const id of harnesses) if (harnessSpec(id) && !a.harnesses.includes(id)) a.harnesses.push(id);
       save(); return start();
     },
@@ -329,7 +377,10 @@ export function createGuest(o) {
       try { await link.call("resume", { at: now() }, 40_000); set("ready"); }
       catch (e) { log(`복귀: ${e.message}`); await halt(); await start(); }
     },
-    async quit() { clearInterval(timer); abort?.abort(); void stopFetching(); const a = mine(); if (a?.node && a.enabled) { view = { state: "off", reason: "quit" }; await report(); } account = null; await halt(); },
+    async quit() { clearInterval(timer); abort?.abort(); void stopFetching(); const a = mine(); if (a?.node && a.enabled) { view = { state: "off", reason: "quit" }; await Promise.race([report(), new Promise((ok) => setTimeout(ok, 1500))]); }
+      account = null; const l = link; link = null; phase = "off"; l?.end();   // 표준 입력이 닫히면 실행기가 게스트를 끄고 스스로 끝난다. 앱은 기다리지 않는다
+      if (l) await Promise.race([l.exited, new Promise((ok) => setTimeout(ok, 1500))]); },
+    account: () => account && { gateway: account.gateway, member: account.member },
     running: () => phase !== "off", sessions: () => lastStatus?.sandboxes ?? 0, node: () => mine()?.node ?? null,
     /** 화면에 보일 값. 파일 경로와 토큰은 넣지 않는다. */
     state() {
