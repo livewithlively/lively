@@ -17,6 +17,7 @@ import { pinHost } from "../db/source-guard.js";
 import { SsrfError } from "./ssrf.js";
 
 export interface SsrfFetchOpts {
+  singlePost?: () => boolean; // 이동 실행의 쓰기만. 연결이 끝난 뒤 POST는 한 번만 허용한다.
   allowedInternalHosts?: string[]; // 운영자 명시 허용(사설/loopback MCP 서버). 비면 사설/메타데이터 전부 차단(fail-closed).
   selfHosts?: string[];            // 게이트웨이 자기자신 host(confused-deputy 차단). 문자열 + 해소 IP 양쪽으로 비교.
   timeoutMs?: number;              // 기본 15s.
@@ -81,6 +82,7 @@ export function makeSsrfFetch(opts: SsrfFetchOpts): FetchLike {
   const selfHosts = (opts.selfHosts ?? []).map(normHost).filter(Boolean);
   const timeoutMs = opts.timeoutMs ?? 15000;
   const maxBytes = opts.maxBytes ?? 8 * 1024 * 1024;
+  let posted = false;
   let selfIpsPromise: Promise<Set<string>> | null = null;
   const selfIps = (): Promise<Set<string>> => (selfIpsPromise ??= resolveSelfIps(selfHosts)); // 1회 해소·캐시
   return async (input: string | URL, init?: RequestInit): Promise<Response> => {
@@ -105,6 +107,10 @@ export function makeSsrfFetch(opts: SsrfFetchOpts): FetchLike {
     const headers = normHeaders(init?.headers);
     headers["host"] = url.host; // 원래 host[:port] — 상류 vhost 라우팅용(연결은 pinnedIp 로).
     const method = (init?.method || "GET").toUpperCase();
+    // 하나의 도구 호출 아래서도 SDK의 인증 갱신이나 403 쿠키 처리가 같은 쓰기를 다시 보낼 수 있다.
+    const once = method === "POST" && opts.singlePost?.();
+    if (once && posted) throw new SsrfError("이미 시도한 외부 쓰기의 자동 재전송을 차단했습니다.");
+    if (once) posted = true;
     const bodyStr = typeof init?.body === "string" ? init.body : (init?.body == null ? undefined : String(init.body));
     const signal = init?.signal as AbortSignal | undefined | null;
 
@@ -127,7 +133,7 @@ export function makeSsrfFetch(opts: SsrfFetchOpts): FetchLike {
     // 세션 쿠키 상류(일부 구글 Workspace MCP: 인증 첫 요청에 403 + Set-Cookie=COMPASS 로 세션 발급) —
     //  쿠키를 실어 1회 재시도한다. 이미 cookie 를 넣었거나(재시도/호출자 지정) 403 이 아니면 재시도 안 함(무한루프·타 상류 무영향).
     const firstSetCookie = nodeRes.headers["set-cookie"];
-    if (nodeRes.statusCode === 403 && firstSetCookie && !headers["cookie"]) {
+    if (!once && nodeRes.statusCode === 403 && firstSetCookie && !headers["cookie"]) {
       const cookie = (Array.isArray(firstSetCookie) ? firstSetCookie : [firstSetCookie])
         .map((c) => String(c).split(";")[0].trim()).filter(Boolean).join("; ");
       if (cookie) { nodeRes.resume(); nodeRes = await doRequest(cookie); } // 첫 응답 본문 버리고 쿠키로 재요청

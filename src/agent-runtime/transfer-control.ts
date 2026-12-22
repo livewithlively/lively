@@ -1,15 +1,23 @@
 // #6686. 중앙이 발급하는 이동 계획. 도구가 원래 세션을 종료할 수 있는 경로는 없다.
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
+import type { ExecutionBinding } from "./contract.js";
 import { currentWorkspaceId } from "./ports.js";
 import { samePlace, transfers, type Attempt, type MoveRequest, type TransferHost, type Transfer } from "./turn-transfer.js";
 import { HttpError } from "../http-error.js";
 import { attemptCanWrite, finishTransferSource, pendingTransfers, transferFor, transferJournal } from "./turn-transfer-store.js";
 import { one, itemsPool } from "../db/client.js";
 
+export interface ProxyRequest {
+  session:string; requestId:string|number; transport?:string; tool:string; digest:string;
+}
+
 export interface TransferBackend extends TransferHost {
   // 인증된 런타임의 로컬 연결만 허용한다. 입력으로부터 계정, 공유 범위, 실행 번호를 받지 않는다.
   resolve(session:string):Promise<Attempt|null>;
+  // 신뢰하는 실행기가 자신의 호출 기록과 대조한 실행 내 동작 번호. MCP의 요청 번호는 조회 단서일 뿐이다.
+  // 재접속·이동 후 재전송이면 같은 번호, 동일 인수라도 새 동작이면 새 번호를 돌려준다. 모르면 null이다.
+  operation?(a:Attempt,request:ProxyRequest):Promise<number|null>;
   relayAvailable(a:Attempt,need:MoveRequest):Promise<boolean>;
   resizeAvailable(a:Attempt,need:MoveRequest):Promise<boolean>;
 }
@@ -23,6 +31,35 @@ export function transferEnabled() {
   try { return backend(currentWorkspaceId()) !== null; } catch { return false; }
 }
 
+// 실행 토큰은 발급 당시의 세션과 시도를 가진다. 이동한 작업을 해석할 수 없다면
+// 제약 없는 옛 토큰을 새로 주지 않는다. 미등록 실행기에서 시작한 일반 작업은 그대로다.
+export async function executionBinding(run:string, session?:string|null):Promise<ExecutionBinding|undefined> {
+  const ws=currentWorkspaceId();
+  const host=backend(ws);
+  const a=session && host?.operation ? await host.resolve(session) : null;
+  if (!a) {
+    const prior=await one(itemsPool,`SELECT 1 WHERE EXISTS (
+        SELECT 1 FROM org_execution_transfer WHERE run_ref=$1 AND (stage<>'aborted' OR payload ? 'checkpoint'))
+      OR EXISTS (SELECT 1 FROM org_execution_effect WHERE run_ref=$1 AND intent_hash IS NOT NULL)`,[run]);
+    if (!prior) return undefined;
+  } else if (session && a.workspace===ws && a.run===run && (a.attempt===session || !a.attempt.startsWith("job-"))) {
+    return {session,attempt:a.attempt};
+  }
+  throw new HttpError(409,"현재 실행 시도를 확인할 수 없어 토큰을 발급하지 않았습니다.");
+}
+
+// 호출을 받은 뒤에 이동이 완료됐을 수도 있다. 여기서는 토큰 바인딩만 확인하며,
+// 쓰기 시작과 인계 사이의 경합은 같은 DB 잠금 아래 장부에서 한 번 더 판정한다.
+export async function resolveBoundOperation(ws:string,run:string,b:ExecutionBinding,request:ProxyRequest) {
+  if (ws!==currentWorkspaceId() || request.session!==b.session) return null;
+  const host=backend(ws);
+  if (!host?.operation) return null;
+  const a=await host.resolve(b.session);
+  if (!a || a.workspace!==ws || a.run!==run || a.attempt!==b.attempt) return null;
+  const operation=await host.operation(a,request);
+  return operation!==null && Number.isSafeInteger(operation) && operation>0 ? {attempt:a,operation} : null;
+}
+
 export async function assessMove(a:Attempt,q:MoveRequest,h:Pick<TransferBackend,"relayAvailable"|"resizeAvailable">) {
   if (q.destination && samePlace(a.place,q.destination)) return "already-here";
   if (!q.destination && q.tools.length && await h.relayAvailable(a,q)) return "use-relay";
@@ -32,7 +69,7 @@ export async function assessMove(a:Attempt,q:MoveRequest,h:Pick<TransferBackend,
 function publicPlan(m:Transfer) {
   return {status:m.stage, plan:m.id, destination:m.to.place, expiresAt:m.seat.expiresAt};
 }
-export async function requestTransfer(session:string, run:string|undefined, owner:string|undefined, need:MoveRequest) {
+export async function requestTransfer(session:string, run:string|undefined, owner:string|undefined, need:MoveRequest, binding?:ExecutionBinding) {
   const workspace=currentWorkspaceId();
   const h=backend(workspace);
   if (!h) return {status:"unsupported"};
@@ -41,6 +78,8 @@ export async function requestTransfer(session:string, run:string|undefined, owne
       (a.run!==session || a.identity!==owner || a.conversation!==session))) return {status:"unavailable"};
   // 두 번째 이동부터 시도 번호는 새로 받은 번호다. 실제 열린 작업은 실행 토큰과 장부 양쪽에서 확인한다.
   if (run) {
+    // 이전 판에서 이미 시작한 실행은 외부 쓰기 장부를 쓰지 않으므로 이동시키지 않는다.
+    if (!h.operation || binding?.session!==session || binding.attempt!==a.attempt) return {status:"unavailable"};
     const job=await one(itemsPool,`SELECT j.id FROM org_agent_job j JOIN org_agent_run_segment s ON j.run_segment=s.id
       WHERE j.session_id=$1 AND s.run_id=$2 AND s.state='running' AND j.status='running' AND NOT j.cancel_requested`,[session,run.slice(1)]);
     if (!job) return {status:"unavailable"};

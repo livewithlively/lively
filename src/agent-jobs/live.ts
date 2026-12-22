@@ -218,7 +218,7 @@ export async function liveAgentJobDeps(): Promise<AgentJobDeps> {
       //  #6667 대화 실행의 작업 — 그 실행에 정한 신원과 지금의 도구 상한으로 신원 모듈이 굽는다(여기 실린 상한은 접수 때의 것이라 쓰지 않는다).
       const bridge = await import("../agent-runtime/job-bridge.js");
       const conv = await bridge.segmentOfJob(job.id);
-      if (conv) return bridge.mintConversationToken(conv.runId, ttlSec);
+      if (conv) return bridge.mintConversationToken(conv.runId, ttlSec, job.session_id);
       //  #5827 1단계 — 에이전트가 박힌 작업(record_agent)은 그 에이전트 구성원의 토큰으로 돈다(앱 토큰이 아니다 — 요청자의 신원 · 앱 동의를 빌리지 않는다).
       //   구성원의 지금 권한을 따르고(followMemberScopes) 도구 상한(기록 도구 ∪ 손발)을 싣는다. 위험 권한은 검증이 뺀다(tokens.verifyDbToken).
       //   이름표 agent-job:<작업> 으로 기록 신원이 그 작업을 찾는다(capabilities/record-identity). 구성원이 아직 없으면(롤 창) 아래 종전 길.
