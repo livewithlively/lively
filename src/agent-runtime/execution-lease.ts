@@ -30,8 +30,9 @@ export async function grantLease(db:Db,a:Pick<Attempt,"run"|"attempt"|"place">,m
 export async function renewLeases(node:string,asked:readonly {run:string;attempt:string}[],ms=LEASE_MS) {
   const list=asked.slice(0,256);
   if (!node || !list.length) return new Set<string>();
+  // 처음 열 때 넉넉히 준 임대도 첫 갱신부터는 제 길이로 줄인다. 그 컴퓨터의 임대는 청을 보낸 시각부터라 늘 이보다 먼저 끝난다.
   const rows=await q(itemsPool,`UPDATE org_execution_lease l SET renewed_at=now(),
-      lease_until=GREATEST(l.lease_until,clock_timestamp()+make_interval(secs=>$4::double precision/1000))
+      lease_until=clock_timestamp()+make_interval(secs=>$4::double precision/1000)
     FROM unnest($2::text[],$3::text[]) AS ask(run_ref,attempt)
     WHERE l.node_id=$1 AND l.run_ref=ask.run_ref AND l.attempt=ask.attempt AND l.revoked_at IS NULL RETURNING l.attempt`,
     [node,list.map(x=>x.run),list.map(x=>x.attempt),ms]);

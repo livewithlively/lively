@@ -268,8 +268,17 @@ export function execSeat(h:SeatHost,dir=execDir()) {
   // ── 임대 ──
   /** 갱신을 청할 시도들. 청한 시각(from)을 함께 보내고, 답이 오면 그 시각부터 센다. 옮기려고 멈춘 시도는 임대가 없어도 묻는다. */
   async function leaseAsk():Promise<{run:string;attempt:string}[]> {
-    return (await listRecords(dir)).filter(r=>r.attempt && (r.leaseUntil!==null || r.frozen==="move")).map(r=>({run:r.run,attempt:r.attempt!}));
+    const out:{run:string;attempt:string}[]=[];
+    for (const r of await listRecords(dir)) {
+      if (!r.attempt || (r.leaseUntil===null && r.frozen!=="move")) continue;
+      // 스스로 끝난 세션(사람이 닫음, 재부팅)의 임대는 더 청하지 않는다. 하던 일이 있었으면 중앙이 이어받는다.
+      if (r.procs.length && await h.gone(r.session).catch(()=>false)) { await retire(r.session,r.attempt); continue; }
+      out.push({run:r.run,attempt:r.attempt});
+    }
+    return out;
   }
+  const retire=(session:string,attempt:string)=>withRecord(session,async r=>({value:0,
+    next:r?.attempt===attempt ? {...r,attempt:null,procs:[],leaseUntil:null,frozen:null,frozenAt:null,retired:[...r.retired.filter(x=>x!==attempt),attempt]} : undefined}),dir);
   /**
    * 게이트웨이의 답. ok는 아직 이 컴퓨터의 시도다: 임대를 늘리고 멈춘 것을 잇는다. gone은 다른 자리가 맡았다: 폐기하고 끝낸다.
    * free는 더는 중앙이 이어받을 세션이 아니다: 임대를 풀고 그대로 둔다. 어디에도 없으면 판정하지 못한 것이라 건드리지 않는다.

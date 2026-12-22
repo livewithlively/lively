@@ -12,7 +12,7 @@ import { portableTransferBackend } from "./portable-transfer.js";
 import { grantLease, leaseOf, noteLease, renewLeases, type LeaseRow } from "./execution-lease.js";
 import { LEASE_GRACE_MS, LEASE_MS } from "./lease-terms.js";
 import { bindTransferBackend, takeOver, takeOverOverdue, transferAtBoundary, type TransferBackend } from "./transfer-control.js";
-import { attemptCanWrite, lastTransfer } from "./turn-transfer-store.js";
+import { attemptCanWrite } from "./turn-transfer-store.js";
 import type { Attempt } from "./turn-transfer.js";
 
 let bound=false;
@@ -39,15 +39,21 @@ export async function trackedNode(session:string):Promise<string|null> {
 // ── 임대 ──
 const takeovers=new Map<string,ReturnType<typeof setTimeout>>();
 // 정비는 요청이 있을 때 돈다. 아무도 보고 있지 않아도 제때 이어받도록, 갱신할 때마다 만료 직후를 맞춰 둔다.
-function watch(run:string) {
+function watch(run:string,ms=LEASE_MS+LEASE_GRACE_MS+1_000) {
   const tenant=currentTenant(), key=(tenant?.id??"")+"\0"+run;
   clearTimeout(takeovers.get(key));
+  const look=async()=>{
+    const l=await leaseOf(run);
+    if (!l || l.revoked) return;
+    const left=l.leaseUntil+LEASE_GRACE_MS-Date.now();
+    if (left>0) return watch(run,left+1_000);
+    await takeOver(l);
+  };
   const t=setTimeout(()=>{
     takeovers.delete(key);
-    const go=()=>void leaseOf(run).then(l=>l && !l.revoked && l.expired && l.leaseUntil+LEASE_GRACE_MS<=Date.now()+5_000 ? takeOver(l) : undefined)
-      .catch(e=>logger.warn({session:run,err:(e as Error).message},"끊긴 세션의 이어받기를 정비로 미룬다"));
+    const go=()=>void look().catch(e=>logger.warn({session:run,err:(e as Error).message},"끊긴 세션의 이어받기를 정비로 미룬다"));
     tenant ? withTenant(tenant,go) : go();
-  },LEASE_MS+LEASE_GRACE_MS+1_000);
+  },ms);
   t.unref?.();
   takeovers.set(key,t);
 }
@@ -157,9 +163,27 @@ export async function sweepExecution():Promise<void> {
   }
 }
 
-/** 옮기는 중이거나 방금 옮긴 세션의 옛 자리에서 온 «끝났다»는 보고인가. 그 보고로 새 자리의 세션을 끝난 것으로 적지 않는다. */
+const latest=async(session:string)=>one(itemsPool,`SELECT stage,payload->'from'->'place'->>'kind' AS from_kind,extract(epoch FROM clock_timestamp()-updated_at)::float8 AS age
+  FROM org_execution_transfer WHERE run_ref=$1 ORDER BY id DESC LIMIT 1`,[session]);
+const BETWEEN=["fenced","stopped","starting"];
+/**
+ * 떠난 자리의 판이 닫히며 보낸 «끝났다»는 보고인가. 그 보고로 새 자리의 세션을 끝난 것으로 적지 않는다.
+ * 노드의 옛 토큰은 옮길 때 죽어 보고가 거절된다. 중앙의 판은 그 사람의 토큰을 써서 여기서 가려야 한다.
+ */
 export async function leftBehind(session:string):Promise<boolean> {
-  const m=await lastTransfer(session).catch(()=>null);
-  if (!m) return false;
-  return !["reserved","running","aborted"].includes(m.stage) || (m.stage==="running" && Date.now()-m.created<10*60_000);
+  const m=await latest(session).catch(()=>null);
+  return !!m && (BETWEEN.includes(m.stage) || (m.stage==="running" && m.from_kind==="central" && m.age<30));
+}
+
+/**
+ * 되살리기 전의 관문. 옮기는 사이에는 어디에도 떠 있지 않은 것이 정상이다. 여기서 되살리면 같은 대화가 두 곳에서 돈다.
+ * go는 평소대로, here는 옮긴 자리에 이미 떠 있다, moving은 아직 옮기는 중이다.
+ */
+export async function restoreGate(session:string,waitMs=25_000):Promise<"go"|"here"|"moving"> {
+  for (const until=Date.now()+waitMs;;) {
+    const m=await latest(session);
+    if (!m || !BETWEEN.includes(m.stage)) return m?.stage==="running" && m.age<waitMs/1000 ? "here" : "go";
+    if (Date.now()>=until) return "moving";
+    await new Promise(r=>setTimeout(r,400));
+  }
 }

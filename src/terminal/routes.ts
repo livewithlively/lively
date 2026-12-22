@@ -2301,6 +2301,11 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
     const u = userOf(req);
     const me = idOf(u);
     if (st.owner !== me && !u.scopes?.includes("admin")) throw new HttpError(403, "이 세션을 복원할 수 없습니다(소유자만 가능).");
+    //  #6704 — 다른 컴퓨터로 옮기는 사이에는 어디에도 떠 있지 않은 것이 정상이다. 여기서 되살리면 같은 대화가 두 곳에서 돈다. 열린 화면이
+    //   스스로 부르는 복원이 바로 그 틈에 온다. 보통 몇 초면 끝나므로 기다렸다가 옮긴 자리로 답한다.
+    const gate = await (await import("../agent-runtime/execution-watch.js")).restoreGate(id);
+    if (gate === "here") { res.json({ ok: true, already: true, id }); return; }
+    if (gate === "moving") throw new HttpError(409, "이 세션을 다른 컴퓨터로 옮기고 있습니다. 옮긴 뒤 같은 대화가 이어집니다.", { body: { moving: true } });
     // #2549 — 그 세션이 속했던 프로젝트가 **완전 삭제**됐으면 프로젝트 없이 되살린다(노드·박스 두 갈래 공통 — 한 곳에서 판정).
     //  그대로 넘기면 createSession 의 DB current 기록이 FK 위반으로 죽어 «프로젝트 소속을 기록하지 못해 세션 생성을
     //  취소했습니다»(503) — 대화가 막다른 길이 된다(실측 2026-09-02 매니지드, 박스 세션).

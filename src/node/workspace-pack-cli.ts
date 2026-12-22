@@ -11,7 +11,7 @@ import { basename, dirname, join } from "node:path";
 import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { setTimeout as sleep } from "node:timers/promises";
-import { applyWorkspace, fetchNeeds, packWorkspace, WorkspacePackError, type HashCache, type Limits, type RepoFilter, type WorkspaceManifest } from "./workspace-pack.js";
+import { applyWorkspace, fetchNeeds, packWorkspace, pool, WorkspacePackError, type HashCache, type Limits, type RepoFilter, type WorkspaceManifest } from "./workspace-pack.js";
 
 const IDLE_MS=30_000, TRIES=3, JSON_MAX=256*2**20;
 
@@ -83,15 +83,6 @@ function client(url:string,headers:Record<string,string>) {
   };
 }
 
-async function each<T>(items:Iterable<T>,width:number,fn:(item:T)=>Promise<unknown>):Promise<void> {
-  const it=items[Symbol.iterator]();
-  let stop=false;
-  const ends=await Promise.allSettled(Array.from({length:width},async()=>{
-    for (let n=it.next();!stop && !n.done;n=it.next()) try { await fn(n.value); } catch (e) { stop=true; throw e; }
-  }));
-  for (const e of ends) if (e.status==="rejected") throw e.reason;
-}
-
 const text=(v:unknown):string=>typeof v==="string" ? v : "";
 function need(v:unknown,name:string):string {
   if (typeof v!=="string" || !v) throw Object.assign(Error(name),{code:"bad-request"});
@@ -150,7 +141,8 @@ async function run(input:Record<string,unknown>):Promise<Record<string,unknown>>
         : {ok:true,digest:r.digest,expected:got.manifest.digest,written:r.written,removed:r.removed,ms:Date.now()-began};
     }
     const cacheFile=text(input.cacheFile), session=text(input.session), cache=cacheFile ? await readCache(cacheFile) : new Map();
-    const {manifest,blobs}=await packWorkspace(root,{tmp,cache,limits,include:session ? sessionRepos(session,text(input.cwd)) : undefined});
+    const origins=Array.isArray(input.origins) ? input.origins.map(text) : undefined;
+    const {manifest,blobs}=await packWorkspace(root,{tmp,cache,limits,origins,include:session ? sessionRepos(session,text(input.cwd)) : undefined});
     if (cacheFile) await writeCache(cacheFile,cache);
     let bytesSent=0;
     if (api) {
@@ -160,7 +152,7 @@ async function run(input:Record<string,unknown>):Promise<Record<string,unknown>>
         if (!Array.isArray(r?.missing)) throw new TransportError("network",undefined,"POST /missing");
         for (const id of r.missing) if (part.includes(id as string)) missing.add(id as string);
       }
-      await each(missing,4,async sha256=>{ const b=blobs.get(sha256)!; await api.upload({...b,sha256}); bytesSent+=b.size; });
+      await pool(missing,4,async sha256=>{ const b=blobs.get(sha256)!; await api.upload({...b,sha256}); bytesSent+=b.size; });
       await api.json("PUT","/manifest",manifest);
     }
     return {ok:true,digest:manifest.digest,files:manifest.files.length,repos:manifest.repos.length,...(api ? {bytesSent} : {}),skipped:manifest.skipped,ms:Date.now()-began};
