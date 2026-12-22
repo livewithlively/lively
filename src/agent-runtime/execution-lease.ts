@@ -101,7 +101,7 @@ const LOGIN_LOOK_MS=5*60_000;
 export async function overdueLeases(limit=50):Promise<LeaseRow[]> {
   const rows=await q(itemsPool,`SELECT ${COLS} FROM org_execution_lease l WHERE revoked_at IS NULL
     AND lease_until+make_interval(secs=>$1::double precision/1000)<=clock_timestamp()
-    AND (COALESCE(state->>'waiting','') NOT IN ('idle','unconfirmed','login') OR state->>'waiting'='idle' AND
+    AND (COALESCE(state->>'waiting','') NOT IN ('idle','unconfirmed','behind','login') OR state->>'waiting'='idle' AND
       EXISTS(SELECT 1 FROM org_session_outbox o WHERE o.session_id=l.run_ref AND o.status='queued') OR state->>'waiting'='login' AND
       (state->>'waitingAt')::float8<extract(epoch FROM clock_timestamp())*1000-$3::float8) ORDER BY lease_until DESC LIMIT $2`,[LEASE_GRACE_MS,limit,LOGIN_LOOK_MS]);
   return rows.map(r=>row(r)!);

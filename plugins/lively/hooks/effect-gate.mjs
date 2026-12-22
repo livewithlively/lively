@@ -148,8 +148,12 @@ export async function before(input, { env, lively, post, pause = (ms) => new Pro
   writeHeld(lively, file, held);
   return { deny: holdText(r) };
 }
-/** 도구가 끝난 직후. 적지 못해도 턴이 끝날 때 중앙이 정리한다. */
+/**
+ * 도구가 끝난 직후. 적지 못해도 턴이 끝날 때 중앙이 정리한다. 백그라운드로 띄운 명령은 이때 막 시작한 것이고, 하위 에이전트가 한 일은 본 대화가
+ *  아직 모른다. 끝났다고 적으면 끊겼을 때 되풀이를 막지 못하므로 적지 않는다. 남은 작업 없이 턴이 끝나면 중앙이 함께 닫는다.
+ */
 export async function after(input, { env, lively, post }) {
   const id = tracked(env, lively), e = id && outward(input);
+  if (e && (input.agent_id || (input.tool_input ?? input.toolInput)?.run_in_background === true)) return;
   if (e) await post({ phase: "end", call: callOf(input, e.digest) }, 1_200);
 }

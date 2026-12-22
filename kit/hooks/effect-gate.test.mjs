@@ -49,6 +49,8 @@ test("바깥 동작은 부르기 전에 적고, 적지 못하면 부르지 않�
   let up = true; const w = world(t, () => (up ? { go: true } : null));
   assert.equal(await before(w.bash("git push", "c1"), w.o), null); assert.deepEqual([w.sent[0].phase, w.sent[0].call, w.sent[0].label, w.sent[0].checked], ["begin", "c1", "git push", false]);
   await after(w.bash("git push", "c1"), w.o); assert.deepEqual([w.sent[1].phase, w.sent[1].call], ["end", "c1"]);
+  // 백그라운드로 띄운 명령은 막 시작했고, 하위 에이전트가 한 일은 본 대화가 아직 모른다. 끝났다고 알리지 않는다(#6706).
+  const later = w.bash("git push", "c8"), n = w.sent.length; await after({ ...later, tool_input: { ...later.tool_input, run_in_background: true } }, w.o); await after({ ...later, agent_id: "a1" }, w.o); assert.equal(w.sent.length, n);
   up = false; assert.match((await before(w.bash("git push"), w.o)).deny, /연결이 끊겨/); assert.equal(w.sent.length, 5, "잠깐 끊긴 것일 수 있어 몇 번 더 물어본다");
   assert.equal(await before(w.bash("ls"), w.o), null); assert.equal(await before({ tool_name: "Edit", tool_input: {} }, w.o), null); assert.equal(w.sent.length, 5);
   assert.equal(await before(w.bash("git push"), { ...w.o, env: { LIVELY_SESSION_ID: ID } }), null, "대상이 아닌 세션은 막지 않는다");

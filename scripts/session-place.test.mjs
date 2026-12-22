@@ -133,6 +133,7 @@ for (const [v, text, act] of [
   [cut(null, false), "다시 연결되면 이어가요.", null],
   [cut("idle"), "다시 연결되면 그대로 이어져요.", "central"],
   [cut("unconfirmed"), "중앙 컴퓨터에 저장된 내용이 없어서, 다시 연결돼야 이어갈 수 있어요.", null],
+  [cut("behind"), "최근에 한 일은 중앙 컴퓨터에 저장되지 않았어요. 다시 연결되면 그대로 이어지고, 지금 이어가면 저장된 곳부터 다시 해요.", "central"],
   [cut("unavailable"), "지금은 중앙 컴퓨터에서 이어갈 수 없어요. 다시 연결되면 그대로 이어져요.", null],
   [cut("login"), "중앙 컴퓨터에 AI 로그인이 없어 이어가지 못해요. 로그인하거나 다시 연결되면 이어져요.", "central"],
   [cut("some-new-wait"), "다시 연결되면 이어가요.", null],

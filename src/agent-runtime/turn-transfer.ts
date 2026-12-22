@@ -37,6 +37,8 @@ export interface Lost {
   confirmed:number;
   /** 끊길 때 하던 턴도 전하지 못한 말도 없었다. 이어 갈 일이 없으므로 새 자리에서 말을 걸지 않는다. */
   idle?:true;
+  /** 사람이 턴을 멈춘 시각(중앙 시계, ms). 그때까지 전한 말은 다시 전하지 않는다. */
+  stopped?:number;
 }
 export interface Checkpoint {
   id:string; attempt:string; transcript:string; files:string; approvals:string; tools:string;

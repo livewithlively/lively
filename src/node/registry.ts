@@ -908,6 +908,7 @@ export function nodeRelayAttach(nodeId: string, sessionId: string, browser: WebS
     let m: Record<string, unknown>;
     try { m = JSON.parse(String(raw)) as Record<string, unknown>; } catch { return; }
     try { c.ws.send(JSON.stringify({ t: "ctl", chan, m } satisfies GwToNodeMsg)); } catch { /* 노드 끊김 — close 에서 정리 */ }
+    if (m.t === "i" && (m.d === "\x1b" || m.d === "\x03")) inTenant(c, () => stopKeyHandler?.(sessionId));
   });
   browser.on("close", () => cleanup(true));
   browser.on("error", () => cleanup(true));
@@ -1026,6 +1027,9 @@ type LeaseHandler = (nodeId: string, seats: Array<{ run: string; attempt: string
 let nodeLeaseHandler: LeaseHandler | null = null;
 /** #6704 — 임대 판정을 맡을 쪽을 건다(execution-watch). */
 export function onNodeLease(cb: LeaseHandler): void { nodeLeaseHandler = cb; }
+let stopKeyHandler: ((sessionId: string) => void) | null = null;
+/** #6706 — 화면의 터미널에서 멈추는 키(Esc · Ctrl-C)를 쳤을 때 부른다. 하네스는 사람이 멈춘 것을 알려 오지 않는다. */
+export function onStopKey(cb: (sessionId: string) => void): void { stopKeyHandler = cb; }
 let nodeHelloHandler: ((nodeId: string) => void | Promise<void>) | null = null;
 export function onNodeHello(cb: (nodeId: string) => void | Promise<void>): void { nodeHelloHandler = cb; }
 // 능력 훅(#6097) — hello 와 capsUpdate 때 그 노드가 선언한 능력으로 부른다. 노드 작업 기본 켬(저장소 자동 정리)이 이걸로 «이 노드가

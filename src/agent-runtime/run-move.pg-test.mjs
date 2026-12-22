@@ -34,14 +34,14 @@ const talk=()=>fs.existsSync(file) ? fs.readFileSync(file,"utf8").split("\\n").f
 const hook=async(event,input)=>{ for (const h of (hooks[event]||[]).flatMap(x=>x.hooks)) { const r=cp.spawnSync("/bin/sh",["-c",h.command],{input:JSON.stringify(input),encoding:"utf8"}); if (r.stderr) fs.appendFileSync(path.join(cfg,"hook.err"),r.stderr);
   try { const d=JSON.parse(r.stdout).hookSpecificOutput; if (d.permissionDecision==="deny") return d.permissionDecisionReason; } catch {} } };
 const tool=async(name,input)=>{ const t="toolu_"+uuid().slice(0,12); put("assistant",[{type:"tool_use",id:t,name,input}]); out({type:"assistant",message:{content:[{type:"tool_use",id:t,name,input}]}}); const base={tool_name:name,tool_input:input,tool_use_id:t};
-  const no=await hook("PreToolUse",base); let text=no, bad=!!no; if (!no && name==="Bash") { const r=await new Promise(ok=>cp.exec(input.command,{cwd:process.cwd()},(e,a,b)=>ok([a+b,!!e]))); [text,bad]=r; await hook("PostToolUse",base); } else if (!no) text="확인함";
+  const no=await hook("PreToolUse",base); let text=no, bad=!!no; if (!no && input.run_in_background) { cp.exec(input.command,{cwd:process.cwd()},()=>{}); text="Command running in background with ID: b1"; await hook("PostToolUse",base); } else if (!no && name==="Bash") { const r=await new Promise(ok=>cp.exec(input.command,{cwd:process.cwd()},(e,a,b)=>ok([a+b,!!e]))); [text,bad]=r; await hook("PostToolUse",base); } else if (!no) text="확인함";
   put("user",[{type:"tool_result",tool_use_id:t,content:text||"(빈 결과)",is_error:bad}]); out({type:"user",message:{content:[{type:"tool_result",tool_use_id:t,content:text,is_error:bad}]}}); return no; };
 const queue=[]; let closed=false,busy=false;
 const pump=async()=>{ if (busy) return; busy=true; while (queue.length) { const m=queue.shift(), said=String(m.message.content); out({type:"user",isReplay:true,uuid:m.uuid,message:m.message}); await nap(1200); put("user",said,m.uuid);
     for (;;) { const all=talk(), asked=all.filter(x=>x.role==="user"&&typeof x.content==="string").flatMap(x=>x.content.split("\\n")).filter(l=>l.includes("실행:")).map(l=>l.slice(l.indexOf("실행:")+3));
-      const done=new Set(all.flatMap(x=>Array.isArray(x.content)?x.content:[]).filter(c=>c.type==="tool_result").map(c=>c.tool_use_id)), ran=all.flatMap(x=>Array.isArray(x.content)?x.content:[]).filter(c=>c.type==="tool_use"&&c.name==="Bash"&&done.has(c.id)).map(c=>c.input.command);
+      const done=new Set(all.flatMap(x=>Array.isArray(x.content)?x.content:[]).filter(c=>c.type==="tool_result").map(c=>c.tool_use_id)), ran=all.flatMap(x=>Array.isArray(x.content)?x.content:[]).filter(c=>c.type==="tool_use"&&c.name==="Bash"&&done.has(c.id)).map(c=>(c.input.run_in_background?"뒤에서 ":"")+c.input.command);
       const next=asked.find(c=>{ const i=ran.indexOf(c); if (i>=0) { ran.splice(i,1); return false; } return true; }); await nap(Number(process.env.FAKE_THINK||500)); if (!next) break;
-      const no=await tool("Bash",{command:next}); if (no) { fs.appendFileSync(path.join(process.cwd(),"막힘.txt"),no.slice(0,60)+"\\n"); } }
+      const no=await tool("Bash",next.startsWith("뒤에서 ") ? {command:next.slice(4),run_in_background:true} : {command:next}); if (no) { fs.appendFileSync(path.join(process.cwd(),"막힘.txt"),no.slice(0,60)+"\\n"); } }
     const n=talk().filter(x=>x.role==="user"&&typeof x.content==="string").length, text="답"+n+"번"; put("assistant",[{type:"text",text}]); out({type:"assistant",message:{content:[{type:"text",text}]}}); out({type:"result",subtype:"success",is_error:false,result:text,session_id:id}); }
   busy=false; if (closed) process.exit(0); };
 out({type:"system",subtype:"init",session_id:id,model:"fake"}); let buf=""; process.stdin.setEncoding("utf8").on("data",d=>{ buf+=d; let i; while ((i=buf.indexOf("\\n"))>=0) { queue.push(JSON.parse(buf.slice(0,i))); buf=buf.slice(i+1); } pump(); }).on("end",()=>{ closed=true; pump(); });
@@ -120,6 +120,12 @@ async function world(home="mac",o={}) {
 const lines=t=>(t??"").split("\n").filter(Boolean);
 
 const T={
+  "백그라운드로 시킨 바깥 동작은 끝난 것으로 확정하지 않아, 이어받은 다음 확인하기 전에는 되풀이하지 못한다":async()=>{
+    const w=await world("mac"), b=send("b"+w.n), step="실행:sleep 0.3", run=await w.say(["맡겨 줘","실행:뒤에서 "+b,step,step,step,"실행:echo 하나 >> log.txt","실행:sleep $LAG","실행:"+b,"실행:echo 끝 >> log.txt"].join("\n"));
+    await until("보냄",()=>outside.includes("b"+w.n)); const n=(await w.points(run)).length; await until("맡긴 뒤의 저장 지점",async()=>(await w.points(run)).length>=n+2); const p=(await w.points(run)).at(-1).checkpoint; assert.ok(p.seal.bytes>0); assert.equal(p.seal.ops,0,"결과를 모르는 동작의 앞까지만 확정한다");
+    await until("긴 명령",async()=>lines(w.read("mac","log.txt")).length===1); await sleep(1_000); await w.cut("mac"); await w.expire(run); assert.equal(await takeOver(await leaseOf(run)),"started"); const end=await w.done(run); assert.equal(end.kind,"completed",JSON.stringify(end.payload));
+    assert.equal(outside.filter(x=>x==="b"+w.n).length,1,"다시 시켜도 한 번 막는다"); assert.match(w.read("central","막힘.txt")??"",/연결이 끊기/); assert.equal(lines(w.read("central","log.txt")).at(-1),"끝"); await w.close();
+  },
   "도는 도중 컴퓨터가 끊기면 마지막 저장 지점에서 중앙이 잇는다. 이미 보낸 것은 다시 보내지 않고, 돌아온 컴퓨터는 물러난다":async()=>{
     const w=await world("mac"), run=await w.say(["정리해 줘","실행:echo 하나 >> log.txt","실행:echo 둘 >> log.txt","실행:sleep 1","실행:"+send("a"+w.n)+" && echo 셋 >> log.txt","실행:sleep $LAG; echo 늦음 >> log.txt","실행:echo 끝 >> log.txt"].join("\n"));
     // 첫 지점 뒤로는 저장하지 못한다. 그래서 그다음에 보낸 것은 지점에 없다.

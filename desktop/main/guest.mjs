@@ -220,10 +220,11 @@ export function createGuest(o) {
     const net = network(); toldNetwork = JSON.stringify(net);
     await l.call("configure", { ...current.config, ...net }, 5 * 60_000);
   }
-  /** 게스트 안의 노드가 서버에 붙을 때까지 기다린다(30초). 파일은 받아도 웹소켓이 막힌 망이 있어, 붙은 것을 서버에 확인한 뒤에만 준비됐다고 한다. online 을 답하지 않는 옛 서버면 지나간다. */
+  /** 게스트 안의 노드가 서버에 붙을 때까지 기다린다(30초). 파일은 받아도 웹소켓이 막힌 망이 있어, 붙은 것을 서버에 확인한 뒤에만 준비됐다고 한다. online 을 답하지 않는 옛 서버면 지나간다.
+   *  게스트는 이미 떠 있다. 묻는 말이 잠깐 막혔다고 끄지 않고 세 번까지 다시 묻는다. */
   async function connected(node, same) {
-    for (let i = 0; ; i++) {
-      const r = await ask("POST", `/api/ui/nodes/${node}/guest`, { state: "preparing", reason: "starting" }); same();
+    for (let i = 0, missed = 0; ; i++) {
+      const r = await ask("POST", `/api/ui/nodes/${node}/guest`, { state: "preparing", reason: "starting" }).catch((e) => { if (e.status && e.status < 500 || ++missed > 3) throw e; return { online: false }; }); same();
       if (r?.online !== false) return;
       if (i >= 60) throw Error("agent-offline");
       await pause(500); same();

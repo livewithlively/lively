@@ -22,6 +22,26 @@ const utf8=(b:Buffer)=>new TextDecoder("utf-8",{fatal:true}).decode(b);
 // 그래서 지난 턴의 짝은 따지지 않고 다음 둘만 엄격히 본다. 마지막 턴이 끝났는가, 가리키는 결과 파일이 모두 있는가.
 const LOCAL_ONLY=/^\s*<(?:local-command-(?:stdout|stderr|caveat)|command-(?:name|message|args)|bash-(?:input|stdout|stderr))>/;
 const INTERRUPTED=/^\[Request interrupted by user/;
+/**
+ * 원문 조각에 사람이 멈춘 자국이 있나. 하네스는 멈췄다고 훅으로 알리지 않는다. at은 조각 안에서 그 줄의 자리, end면 그 뒤로 이어진 말이 없다.
+ * 조각의 첫 줄은 잘려 있을 수 있어 읽지 못하는 줄은 건너뛴다.
+ */
+export function stoppedIn(harness:string,part:Buffer):{at:number;end:boolean}|null {
+  let mark:{at:number;end:boolean}|null=null;
+  for (let at=0,stop;(stop=part.indexOf(10,at))>=0;at=stop+1) {
+    let row:any; try { row=JSON.parse(part.toString("utf8",at,stop)); } catch { continue; }
+    if (harness==="claude") {
+      if (row?.type!=="user" && row?.type!=="assistant" || row.isSidechain===true || row.isMeta===true) continue;
+      const content=row.message?.content, said:string[]=typeof content==="string" ? [content] : Array.isArray(content) ? content.flatMap((x:any)=>x?.type==="text" && typeof x.text==="string" ? [x.text] : []) : [];
+      if (row.type==="user" && said.some(t=>INTERRUPTED.test(t))) mark={at,end:true};
+      else if (mark && (row.type==="assistant" || said.some(t=>t.trim() && !LOCAL_ONLY.test(t)))) mark.end=false;
+    } else if (row?.type==="event_msg") {
+      if (["turn_aborted","task_aborted","turn_cancelled"].includes(row.payload?.type)) mark={at,end:true};
+      else if (mark && row.payload?.type==="task_started") mark.end=false;
+    }
+  }
+  return mark;
+}
 // sideFiles가 null이면 이미 확인한 원문을 다시 보는 것이라 곁 파일의 유무는 묻지 않는다.
 export function inspectSession(harness:string,id:string,raw:Buffer,sideFiles:ReadonlySet<string>|null=new Set()) {
   valid(raw.length>0 && raw.at(-1)===10 && (harness==="claude" || harness==="codex"));
