@@ -22,6 +22,8 @@ final class ShareViewController: UIViewController, WKNavigationDelegate {
     private var uploads: [String: Task<Void, Never>] = [:]
     private var finished = false
     private let spinner = UIActivityIndicatorView(style: .medium)
+    private var panel: UIView?   // 안내 글 + [닫기]
+    private let opened = Date()
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -31,8 +33,14 @@ final class ShareViewController: UIViewController, WKNavigationDelegate {
         NSLayoutConstraint.activate([spinner.centerXAnchor.constraint(equalTo: view.centerXAnchor),
                                      spinner.centerYAnchor.constraint(equalTo: view.centerYAnchor)])
         spinner.startAnimating()
+        //  여는 데 오래 걸리면(큰 동영상을 내려받는 중 · 느린 통신) 빠져나갈 단추를 함께 보인다. 여는 일은 계속한다.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self] in
+            guard let self, !self.finished, self.spinner.isAnimating else { return }
+            self.showPanel("아직 여는 중이에요.", detail: nil, below: self.spinner)
+        }
         Task { @MainActor in
             await collect()
+            trace("받은 것 \(items.count)개 · 글 \(sharedText.isEmpty ? "없음" : "있음")")
             guard let snap = ShareStore.load() else {
                 showMessage("라이블리 앱에서 먼저 로그인해 주세요.", detail: "앱을 한 번 열어 워크스페이스에 들어가면 여기서 바로 보낼 수 있어요.")
                 return
@@ -135,7 +143,6 @@ final class ShareViewController: UIViewController, WKNavigationDelegate {
         cfg.applicationNameForUserAgent = "LivelyMobile/\(version) LivelyShare"
         cfg.userContentController.addUserScript(WKUserScript(source: bootScript(snap), injectionTime: .atDocumentStart, forMainFrameOnly: true))
         cfg.userContentController.add(WeakMessageHandler(self), name: "livelyShare")
-        for c in snap.cookies { await cfg.websiteDataStore.httpCookieStore.setCookie(c) }
 
         let wv = WKWebView(frame: .zero, configuration: cfg)
         wv.translatesAutoresizingMaskIntoConstraints = false
@@ -155,7 +162,30 @@ final class ShareViewController: UIViewController, WKNavigationDelegate {
         comps?.queryItems = [URLQueryItem(name: "share", value: "1")]
         comps?.fragment = nil
         guard let url = comps?.url else { showMessage("워크스페이스 주소가 이상해요.", detail: nil); return }
+        await plant(snap.cookies, in: cfg.websiteDataStore)
+        trace("쿠키 \(snap.cookies.count)개를 심었다")
+        guard !finished else { return }
         wv.load(URLRequest(url: url))
+    }
+
+    /// 로그인 쿠키를 심는다 — **웹뷰를 세운 뒤에** 부른다. 저장소는 쓰는 웹뷰가 생겨야 서는데, 그 전에 setCookie 의 답을 기다리면
+    /// 답이 오지 않아 창이 로딩 표시에 멈춘다(WebKit 185483 · 시험 실행 51116366483 의 사파리 공유). 답이 늦어도 3초 뒤에는 화면을 연다.
+    private func plant(_ cookies: [HTTPCookie], in store: WKWebsiteDataStore) async {
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            let once = Once { cont.resume() }
+            let all = DispatchGroup()
+            for c in cookies {
+                all.enter()
+                store.httpCookieStore.setCookie(c) { all.leave() }
+            }
+            all.notify(queue: .main) { once.fire() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { once.fire() }
+        }
+    }
+
+    /// 어디까지 왔는지 기기 기록에 남긴다 — 개수와 걸린 시간만. 이름 · 주소 · 쿠키는 적지 않는다.
+    private func trace(_ step: String) {
+        NSLog("%@", "[lively-share] \(step) · \(Int(Date().timeIntervalSince(opened) * 1000))ms")
     }
 
     /// 문서 시작 때 넣는다 — 실행 설정(홈과 같은 기본값으로 서게)과 받은 것의 목록. 파일 바이트는 넣지 않는다.
@@ -186,12 +216,23 @@ final class ShareViewController: UIViewController, WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        trace("화면이 열렸다")
         spinner.stopAnimating()
+        panel?.removeFromSuperview()
         UIView.animate(withDuration: 0.18) { webView.alpha = 1 }
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         showMessage("라이블리에 연결하지 못했어요.", detail: error.localizedDescription)
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        showMessage("라이블리에 연결하지 못했어요.", detail: error.localizedDescription)
+    }
+
+    /// 메모리가 모자라면 iOS 가 웹 화면만 먼저 끈다 — 흰 창으로 남기지 않는다.
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        showMessage("화면이 멈췄어요.", detail: "닫고 다시 공유해 주세요.")
     }
 
     // ── 3. 문서와 주고받기 ──────────────────────────────────────────────────────
@@ -276,8 +317,15 @@ final class ShareViewController: UIViewController, WKNavigationDelegate {
 
     /// 웹 화면을 띄울 수 없을 때의 한 장 — 까닭과 [닫기].
     private func showMessage(_ title: String, detail: String?) {
+        trace("안내를 띄웠다")
         spinner.stopAnimating()
         webView?.removeFromSuperview()
+        showPanel(title, detail: detail, below: nil)
+    }
+
+    /// 안내 글과 [닫기] — anchor 가 있으면 그 아래, 없으면 창 가운데.
+    private func showPanel(_ title: String, detail: String?, below anchor: UIView?) {
+        panel?.removeFromSuperview()
         let t = UILabel()
         t.text = title
         t.font = .systemFont(ofSize: 17, weight: .semibold)
@@ -300,12 +348,20 @@ final class ShareViewController: UIViewController, WKNavigationDelegate {
         stack.alignment = .center
         stack.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(stack)
+        panel = stack
         NSLayoutConstraint.activate([
-            stack.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+            anchor.map { stack.topAnchor.constraint(equalTo: $0.bottomAnchor, constant: 20) } ?? stack.centerYAnchor.constraint(equalTo: view.centerYAnchor),
             stack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 28),
             stack.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -28),
         ])
     }
+}
+
+/// 한 번만 부른다 — 답과 시간 한도 가운데 먼저 온 쪽. 주 스레드에서만 쓴다.
+private final class Once: @unchecked Sendable {
+    private var run: (() -> Void)?
+    init(_ run: @escaping () -> Void) { self.run = run }
+    func fire() { let r = run; run = nil; r?() }
 }
 
 /// 올리기 진행 — 보낸 바이트를 0~100 으로. 같은 정수는 다시 알리지 않는다.

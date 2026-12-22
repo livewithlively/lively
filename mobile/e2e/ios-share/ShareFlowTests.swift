@@ -18,7 +18,7 @@ final class ShareFlowTests: XCTestCase {
     override func setUp() { continueAfterFailure = false }
 
     override func tearDown() {
-        guard let run = testRun, !run.hasSucceeded, !run.hasBeenSkipped else { return }
+        guard let run = testRun, run.totalFailureCount > 0 else { return }   // hasSucceeded 는 시험이 끝나야 참이 된다 — 여기서 보면 통과한 시험도 실패로 남는다
         let who = name.components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty }.last ?? "test"
         if !quiet { shot("fail-\(who)") }
         if let c = current { dump("fail-\(who)", c) }
@@ -90,8 +90,10 @@ final class ShareFlowTests: XCTestCase {
             //  처음 켠 사진 앱의 안내를 넘긴다.
             if let b = hittable(photos, ["계속", "Continue", "지금 안 함", "Not Now", "나중에"]) { b.tap(); return false }
             if let b = hittable(springboard, ["허용 안 함", "Don’t Allow", "Don't Allow"]) { b.tap(); return false }
-            return cells.count > 0
+            return cells.count > 0 || hittable(photos, shareLabels) != nil
         }
+        //  사진 앱은 앞서 보던 사진을 편 채로 다시 켜지기도 한다 — 그 사진이 시험이 넣은 가장 최근 것이라 그대로 공유한다.
+        if let b = hittable(photos, shareLabels) { b.tap(); return }
         //  «사진의 새로운 기능» 안내는 목록이 다 보인 뒤에 늦게 덮이기도 한다 — 잠시 두고 한 번 더 넘긴다.
         pause(4 * slow)
         if let b = hittable(photos, ["계속", "Continue"]) { b.tap(); pause(2) }
