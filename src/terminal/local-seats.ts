@@ -43,8 +43,9 @@ async function live(): Promise<SeatDeps> {
   const p = await effectiveSessionMemoryPolicy(() => getRuntimeConfig().then((c) => c.session_memory_policy));
   const base = { osUser: "", cwd: "", tmux: "inside" as const, memMb: p.per_session_max_mb > 0 ? p.per_session_max_mb : p.per_session_high_mb, memRequestMb: p.per_session_request_mb };
   return { ...here, broker: async (sessionId, seat) => {
-    const r = await ensureSessionContainerViaRelay(sessionEnsureArgv(slug), { ...base, sessionId, seat } as SessionEnsureRequest, { timeoutMs: 30_000 });
-    // 자리 요청을 모르는 옛 브로커의 답을 성공으로 읽지 않는다.
+    // noCreate: 자리 요청을 모르는 옛 브로커가 이것을 보통 기동으로 읽고 컨테이너를 만들거나 지우지 못하게 한다.
+    const r = await ensureSessionContainerViaRelay(sessionEnsureArgv(slug), { ...base, sessionId, seat, noCreate: true } as SessionEnsureRequest, { timeoutMs: 30_000 });
+    // 그런 브로커의 답을 성공으로 읽지 않는다.
     if (r.created || !r.seat || typeof r.seat !== "object") throw new Error("이 컴퓨터의 실행기가 자리 예약을 모르는 옛 판입니다");
     return r.seat as Record<string, unknown>;
   } };
@@ -55,7 +56,9 @@ const HOST_RESERVE_MB = 1024;
 /** 사양을 말하지 않은 예약이 차지하는 것으로 치는 양(MiB). 하네스 하나가 쓰는 보통의 양이다. */
 const PLAIN_SEAT_MB = 1024;
 const TTL_MS = 120_000, MAX_TTL_MS = 60 * 60_000;
-interface NativeSeat extends SeatReservation { session: string }
+/** 띄운 뒤에도 이만큼은 자리를 쥐고 있는 것으로 센다. 하네스가 메모리를 쓰기 시작해 컴퓨터의 여유에 드러날 때까지다. */
+const SETTLE_MS = 60_000;
+interface NativeSeat extends SeatReservation { session: string; taken?: boolean }
 const native = new Map<string, NativeSeat>();
 const activeNative = (nowMs: number): NativeSeat[] => {
   for (const [id, s] of native) if (s.expiresAt <= nowMs) native.delete(id);
@@ -76,7 +79,7 @@ export async function seatCapabilities(o: { limits?: SeatLimits } = {}, deps?: S
     v: 1, at: d.now(), state: "ready", reason: null, os: process.platform, isolated: false, features: ["reserve"],
     cpus: { total: d.cores, maxPerSeat: d.cores }, memMb: { total: d.totalMb, budget, reserved: Math.max(0, budget - free), free, maxPerSeat: budget },
     available: { cpus: d.cores, memMb: free },
-    seats: activeNative(d.now()).map((s) => ({ attempt: s.attempt, session: s.session, state: "reserved", cpus: s.cpus, memMb: s.memMb, requestMb: s.requestMb, expiresAt: s.expiresAt })),
+    seats: activeNative(d.now()).filter((s) => !s.taken).map((s) => ({ attempt: s.attempt, session: s.session, state: "reserved", cpus: s.cpus, memMb: s.memMb, requestMb: s.requestMb, expiresAt: s.expiresAt })),
   };
 }
 
@@ -88,7 +91,7 @@ export async function reserveSeat(q: { attempt: string; session: string; need: S
   }
   // 여유를 읽고 기록하는 사이에 다른 요청이 끼지 않게, 읽은 뒤에는 기다리지 않고 바로 적는다.
   const freeRaw = Math.floor(await d.freeMb()), at = d.now(), expiresAt = at + Math.min(q.ttlMs ?? TTL_MS, MAX_TTL_MS);
-  const mine = activeNative(at).find((s) => s.attempt === q.attempt);
+  const mine = activeNative(at).find((s) => s.attempt === q.attempt && !s.taken);
   if (mine) {
     if (mine.session !== q.session || mine.cpus !== cpus || mine.memMb !== memMb) return { ok: false, at, code: "conflict" };
     mine.expiresAt = expiresAt;
@@ -107,30 +110,37 @@ export async function reserveSeat(q: { attempt: string; session: string; need: S
 export async function releaseSeat(q: { attempt: string; reservation: string }, deps?: SeatDeps): Promise<{ ok: true }> {
   const d = deps ?? await live();
   if (d.broker) await d.broker(NO_SESSION, { op: "release", attempt: q.attempt, reservation: q.reservation });
-  else if (native.get(q.reservation)?.attempt === q.attempt) native.delete(q.reservation);
+  else if (native.get(q.reservation)?.attempt === q.attempt && !native.get(q.reservation)?.taken) native.delete(q.reservation);
   return { ok: true };
 }
 
-/** 바로 뜨는 세션이 예약을 쓴다. 반납했거나 만료된 번호로 늦게 온 기동이면 던진다. */
+/** 바로 뜨는 세션이 예약을 쓴다. 한 번만 쓸 수 있고, 반납했거나 만료된 번호로 늦게 온 기동이면 던진다. */
 export function takeNativeSeat(seat: { reservation: string; attempt: string }, session: string, nowMs = Date.now()): void {
   const mine = activeNative(nowMs).find((s) => s.id === seat.reservation);
-  if (!mine || mine.attempt !== seat.attempt || mine.session !== session) throw new Error("예약한 자리가 없습니다. 다시 예약하세요");
-  native.delete(mine.id);
+  if (!mine || mine.taken || mine.attempt !== seat.attempt || mine.session !== session) throw new Error("예약한 자리가 없습니다. 다시 예약하세요");
+  mine.taken = true;
+  mine.expiresAt = nowMs + SETTLE_MS;
 }
 
 // ── 컨테이너로 뜬 세션의 실행권 ── 브로커가 없는 자리면 null이다.
 export type TenureReply = { ok: boolean; code?: string; at?: number; until?: number | null };
-/** 세션 전체를 멈추거나 잇는다. 여러 번 불러도 같다. 임대가 끝나 멈춘 세션은 새 임대만 푼다. */
-export async function holdSeat(q: { session: string; on: boolean }, deps?: SeatDeps): Promise<TenureReply | null> {
+/**
+ * 세션 전체를 멈추거나 잇는다. 여러 번 불러도 같고, 멈춘 채 다시 부르면 기한(3분)을 새로 센다. 기한이 지나면 저절로 잇는다.
+ *  임대가 끝나 멈춘 세션은 새 임대만 푼다. attempt를 주면 그 시도의 것일 때만 따른다.
+ */
+export async function holdSeat(q: { session: string; on: boolean; attempt?: string }, deps?: SeatDeps): Promise<TenureReply | null> {
   const d = deps ?? await live();
-  return d.broker ? await d.broker(q.session, { op: "hold", on: q.on }) as TenureReply : null;
+  return d.broker ? await d.broker(q.session, { op: "hold", on: q.on, ...(q.attempt ? { attempt: q.attempt } : {}) }) as TenureReply : null;
 }
-/** 이 시도가 until(그 컴퓨터의 시각)까지 이어 쓸 수 있게 한다. 지나면 브로커가 스스로 멈춘다. null이면 임대를 없앤다. */
-export async function leaseSeat(q: { session: string; attempt: string; until: number | null }, deps?: SeatDeps): Promise<TenureReply | null> {
+/**
+ * 이 시도가 until(그 컴퓨터의 시각)까지 이어 쓸 수 있게 한다. 지나면 브로커가 스스로 멈춘다. 앞서 받은 더 긴 임대를 줄이지 않는다.
+ *  null이면 임대를 없앤다. from은 이 답을 청한 시각이다. 없앨 때는 꼭 준다 — 늦게 온 해제가 끝난 임대를 풀지 못하게 브로커가 순서를 본다.
+ */
+export async function leaseSeat(q: { session: string; attempt: string } & ({ until: number; from?: number } | { until: null; from: number }), deps?: SeatDeps): Promise<TenureReply | null> {
   const d = deps ?? await live();
-  return d.broker ? await d.broker(q.session, { op: "lease", attempt: q.attempt, until: q.until }) as TenureReply : null;
+  return d.broker ? await d.broker(q.session, { op: "lease", attempt: q.attempt, until: q.until, ...(q.from ? { from: q.from } : {}) }) as TenureReply : null;
 }
-/** 이 시도를 영구 폐기하고 끝낸다. 남은 컨테이너가 없음을 확인했을 때만 gone이다. */
+/** 이 시도를 영구 폐기하고 끝낸다. 어느 컴퓨터에도 남지 않았음을 확인했을 때만 gone이다. still이면 다시 묻는다. */
 export async function endSeat(q: { session: string; attempt: string }, deps?: SeatDeps): Promise<{ state: "gone" | "still" } | null> {
   const d = deps ?? await live();
   if (!d.broker) return null;

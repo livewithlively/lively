@@ -29,10 +29,14 @@ test("반납했거나 만료됐거나 다른 세션의 예약으로는 뜨지 �
   assert.throws(() => takeNativeSeat(one, "box-b", clock), /다시 예약/);
   assert.throws(() => takeNativeSeat({ ...one, attempt: "at-9" }, "box-a", clock), /다시 예약/);
   takeNativeSeat(one, "box-a", clock);
-  assert.throws(() => takeNativeSeat(one, "box-a", clock), /다시 예약/);
+  assert.throws(() => takeNativeSeat(one, "box-a", clock), /다시 예약/, "한 번만 쓴다");
   const two = await take("at-2");
   assert.throws(() => takeNativeSeat(two, "box-a", clock + 5000), /다시 예약/, "만료된 뒤에 늦게 온 기동");
-  assert.equal((await seatCapabilities({}, d)).seats.length, 0);
+  // 하네스가 메모리를 쓰기 시작할 때까지는 자리를 쥐고 있는 것으로 센다. 그 사이 같은 여유를 또 내주지 않는다.
+  clock += 5000;
+  const caps = await seatCapabilities({}, d); assert.deepEqual([caps.available.memMb, caps.seats.length], [9000 - 1024 - 1024, 0]);
+  await releaseSeat({ attempt: "at-1", reservation: one.reservation }, d); assert.equal((await seatCapabilities({}, d)).available.memMb, 6952, "쓴 예약은 반납되지 않는다");
+  clock += 60_000; assert.equal((await seatCapabilities({}, d)).available.memMb, 7976);
 });
 
 test("브로커가 있으면 브로커에 묻고, 시도를 밝히지 않은 세션은 세션 번호로 채운다", async () => {
@@ -43,11 +47,11 @@ test("브로커가 있으면 브로커에 묻고, 시도를 밝히지 않은 세
   assert.deepEqual((await seatCapabilities({ limits: { memMb: 5120 } }, d)).seats[0], { session: "box-old", attempt: "box-old", state: "running", cpus: 0, memMb: 1536, requestMb: 768 });
   await reserveSeat({ attempt: "at-1", session: "box-a", need: { cpus: 2, memMb: 4096 }, limits: { memMb: 5120, extraMb: 5120, heldMb: 10 } }, d);
   await releaseSeat({ attempt: "at-1", reservation: "rs.n.1" }, d);
-  assert.deepEqual([await holdSeat({ session: "box-a", on: true }, d), await leaseSeat({ session: "box-a", attempt: "at-1", until: 5 }, d), await endSeat({ session: "box-a", attempt: "at-1" }, d)], [{ ok: true }, { ok: false, code: "late" }, { state: "still" }]);
+  assert.deepEqual([await holdSeat({ session: "box-a", on: true, attempt: "at-1" }, d), await leaseSeat({ session: "box-a", attempt: "at-1", until: 5, from: 3 }, d), await endSeat({ session: "box-a", attempt: "at-1" }, d)], [{ ok: true }, { ok: false, code: "late" }, { state: "still" }]);
   assert.deepEqual(asked.slice(1), [
     ["box-a", { op: "reserve", attempt: "at-1", session: "box-a", need: { cpus: 2, memMb: 4096 }, limits: { memMb: 5120, extraMb: 5120, heldMb: 10 } }],
     ["box-seat", { op: "release", attempt: "at-1", reservation: "rs.n.1" }],
-    ["box-a", { op: "hold", on: true }], ["box-a", { op: "lease", attempt: "at-1", until: 5 }], ["box-a", { op: "end", attempt: "at-1" }]]);
+    ["box-a", { op: "hold", on: true, attempt: "at-1" }], ["box-a", { op: "lease", attempt: "at-1", until: 5, from: 3 }], ["box-a", { op: "end", attempt: "at-1" }]]);
 });
 
 test("브로커가 없는 자리의 멈춤·임대·끝내기는 하지 않았다고 답한다", async () => {

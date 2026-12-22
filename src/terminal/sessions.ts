@@ -925,8 +925,8 @@ export async function createSession(user: LivelyUser, input: CreateInput): Promi
   const inside = !!osUser && tmuxInSessionContainer(slug);
   //  #6705 — 바로 뜨는 세션이 미리 잡아 둔 자리를 쓴다. 행 · 홈을 만들기 전에 본다 — 반납했거나 만료된 자리로 늦게 온 기동은 아무것도 남기지 않는다.
   //   컨테이너로 뜨는 세션(inside)의 자리는 브로커가 확보 때 본다.
-  if (input.seat?.reservation && !inside) {
-    try { takeNativeSeat({ attempt: input.seat.attempt, reservation: input.seat.reservation }, id); }
+  if (input.seat && !inside) {
+    try { takeNativeSeat(input.seat, id); }
     catch (e) { throw new HttpError(409, (e as Error).message); }
   }
   //  #5648 — 세션 컨테이너 안 codex 는 SQLite 를 공유 홈이 아닌 컨테이너 안에 둔다(공유 9p 위 WAL 손상 → 이어 열기 실패). 근거는 catalog.ts.
@@ -1034,7 +1034,7 @@ export async function createSession(user: LivelyUser, input: CreateInput): Promi
           //  #4684 — 붙어 있어야 할 앱 폴더(SessionEnsureRequest.apps 머리말). 비었으면 싣지 않는다 — 새 컨테이너엔 뗄 것이 없다.
           ...(folderApps && folderApps.length ? { apps: folderApps } : {}),
           //  #6705 · #6706 — 옮겨 온 대화는 미리 잡아 둔 자리에서, 제 시도의 이름으로 뜬다.
-          ...(input.seat ? { attempt: input.seat.attempt, ...(input.seat.reservation ? { seat: { reservation: input.seat.reservation } } : {}) } : {}),
+          ...(input.seat ? { attempt: input.seat.attempt, seat: { reservation: input.seat.reservation } } : {}),
         });
         //  #4684 — 만들 때 못 붙인 것은 흔적을 남긴다(세션은 뜬다). 그리고 만드는 사이 붙인 앱이 바뀌었으면 한 번 더 맞춘다
         //   (그 사이의 붙이기·떼기는 컨테이너가 없어 «not-running» 이었다).
