@@ -34,7 +34,7 @@ test("같은 기기라도 사람이 다르면 다른 노드고, 같은 사람이
 });
 test("못 쓰는 까닭은 상태마다 다르고 언제나 중앙에서 시작할 수 있다고 말한다", () => {
   const texts = (["preparing", "needs-consent", "needs-reboot", "unsupported", "off"] as const).map((state) => guestUnavailableText(g({ state }), NOW));
-  texts.push(guestUnavailableText(g(), NOW));
+  texts.push(guestUnavailableText(g(), NOW), ...["disabled", "disk-damaged"].map((reason) => guestUnavailableText(g({ state: "off", reason }), NOW)));
   assert.equal(new Set(texts).size, texts.length);
   for (const t of texts) assert.match(t, /중앙 컴퓨터에서 시작할 수 있습니다\.$/);
 });

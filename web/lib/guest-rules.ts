@@ -65,6 +65,7 @@ export function guestView(s: GuestState): GuestView {
     default: {
       const failed = ['start-failed', 'download-failed', 'server-unreachable'].includes(s.reason ?? '');
       if (failed) return { pill: '문제 있음', tone: 'warn', text: `${s.text} ${CENTRAL}`, action: 'resume', actionText: '다시 시도' };
+      if (s.reason === 'disk-damaged') return { pill: '문제 있음', tone: 'warn', text: `${s.text} ${CENTRAL}`, ...none };
       if (s.reason === 'elsewhere') return { pill: '다른 워크스페이스에서 사용 중', tone: 'none', text: `${s.text} ${CENTRAL}`, ...none };
       if (s.reason === 'cut') return { pill: '연결 끊음', tone: 'warn', text: `${s.text} ${CENTRAL}`, ...none };
       return { pill: '꺼짐', tone: 'none', text: `${s.text || '꺼져 있습니다.'} ${CENTRAL}`, ...none };

@@ -155,7 +155,7 @@ export function createGuest(o) {
     try { await bring(me, a, r, at, spec, same); }
     catch (e) {
       same();
-      if (e.status) throw e;   // 서버가 거절했다
+      if (e.status || e.at === "disk") throw e;   // 서버가 거절했다. 또는 디스크가 상했다. 어느 판으로 켜도 같다
       await halt();
       //  파일이 상했을 수 있으니 다음에는 다시 확인하고 받는다. 서버에 붙지 못한 것은 파일의 잘못이 아니다.
       if (failureOf(e) === "start-failed") await doubtRelease(files, spec).catch((x) => log(`판 확인: ${x.message}`));
@@ -222,16 +222,17 @@ export function createGuest(o) {
     const child = run(runner, [], { cwd: dir, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
     child.stderr?.on("data", (d) => log(`실행기: ${String(d).trim().slice(0, 300)}`));
     let ready; const booted = new Promise((ok) => { ready = ok; });
-    const l = runnerLink(child, { onEvent: (e) => { if (e.guest && e.event === "ready") ready(true); else if (e.event === "failed" || e.event === "stopped") log(`실행기 ${e.event}: ${e.reason ?? e.error ?? ""}`); else if (e.guest && e.event === "agent") log(`에이전트 ${e.version}`); } });
+    const l = runnerLink(child, { onEvent: (e) => { if (e.guest && e.event === "ready") ready(true); else if (e.guest && e.event === "failed") ready({ failed: e.reason }); else if (e.event === "failed" || e.event === "stopped") log(`실행기 ${e.event}: ${e.reason ?? e.error ?? ""}`); else if (e.guest && e.event === "agent") log(`에이전트 ${e.version}`); } });
     link = l;
     void l.exited.then((x) => ended(l, x));
     l.send(what);
     let timer;
     const up = await Promise.race([booted, l.exited.then(() => false), new Promise((ok) => { timer = setTimeout(ok, BOOT_MS, false); })]);
     clearTimeout(timer);
-    if (up) return l;
+    if (up === true) return l;
     if (link === l) link = null;
     await stop(l);   // 아직 도는 게스트의 파일은 지우거나 바꿀 수 없다. 다 끝난 다음에 돌아간다
+    if (up) throw Object.assign(Error(`guest: ${up.failed}`), { at: "disk" });
     return null;
   }
   /** 표준 입력을 닫으면 실행기가 게스트를 정리하고 끝난다(15초 뒤에는 강제로 끈다). 그래도 끝나지 않으면 죽인다. */
@@ -389,12 +390,13 @@ export function createGuest(o) {
       if (s.configured === false || offline === 3) {
         log(s.configured === false ? "설정을 다시 보낸다" : "노드를 다시 붙인다");
         offline++; shares = new Map(); await configure(l); if (link !== l) return;
-      } else if (offline > 6 && !s.sandboxes) return void await revive("서버에 돌아오지 못한다");
-      lastStatus = s; keepTools();
+      } else if (offline > 6 && s.sandboxes === 0) return void await revive("서버에 돌아오지 못한다");
+      //  게스트가 세션을 세지 못했으면 수를 주지 않는다. 앞서 알던 수를 두고, 도는 작업이 있는 것으로 대한다.
+      lastStatus = { ...s, sandboxes: s.sandboxes ?? lastStatus?.sandboxes ?? 0 }; keepTools();
       if (view.state === "preparing" && view.reason === "starting" && s.network === "open") set("ready");   // 깨어난 뒤 통신이 늦게 열렸다
       if (Math.abs(s.at - now()) > 1000) await l.call("clock", { at: now() });
-      if (waiting && !s.sandboxes && !installing.size) { const to = waiting; await setAccount(to); return; }
-      if (s.sandboxes > 0 || installing.size) busySince = now();
+      if (waiting && s.sandboxes === 0 && !installing.size) { const to = waiting; await setAccount(to); return; }
+      if (s.sandboxes !== 0 || installing.size) busySince = now();
       else if (shouldStop({ sandboxes: s.sandboxes, busySince, now: now(), idleMs })) { await halt(); set("idle"); await settle(); return; }
       //  켜 둔 채로 빠진 도구를 다시 받는다. 몇 번 해도 안 되면 사람이 누를 때까지 둔다.
       for (const id of missing()) {

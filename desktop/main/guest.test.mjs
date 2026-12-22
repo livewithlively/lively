@@ -123,7 +123,7 @@ function machine({ boot = () => true, readiness = HOST, folder = (p) => ({ ok: t
     c.stdin.on("end", () => { m.log.push(["끔"]); setImmediate(() => c.stop(0)); });
     c.stdin.on("data", (d) => { buf += d; for (let i; (i = buf.indexOf("\n")) >= 0;) { const q = JSON.parse(buf.slice(0, i)); buf = buf.slice(i + 1); step(q); } });
     const step = (q) => {
-      if (q.kernel) { m.log.push(["켬", q.kernel, q.data]); m.vms.push(c); if (!boot(++m.boots, q)) return setImmediate(() => c.stop(1)); return say({ event: "ready" }); }
+      if (q.kernel) { m.log.push(["켬", q.kernel, q.data]); m.vms.push(c); if (!boot(++m.boots, q)) return setImmediate(() => c.stop(1)); return say(m.broken ? { event: "failed", reason: m.broken } : { event: "ready" }); }
       if (q.host === "share") { m.log.push(["호스트 공유", q.shares.map((s) => s.tag)]); return say({ host: { event: "shared", folders: q.shares.map((s) => (m.shareFails.has(s.path) ? { tag: s.tag, ok: false, reason: "folder-unavailable" } : { tag: s.tag, ok: true, source: `virtiofs:${s.tag}` })) } }); }
       m.log.push([q.op, q.args]);
       if (m.guestFails.has(q.op)) return say({ id: q.id, ok: false, error: "실패" });
@@ -249,6 +249,15 @@ test("깨어난 뒤 통신이 열릴 때까지 준비됐다고 하지 않는다"
 test("끄기 ★ 허락과 받은 것은 두고 끈다 · 앱을 다시 켜도 꺼진 채 · 서버가 깨우지 못한다 · 다시 켤 수 있다", async () => {
   const m = machine(), x = await ready(m); await x.g.disable(); assert.deepEqual([x.g.state().state, x.g.state().reason, x.g.state().enabled, x.g.state().prepared], ["off", "disabled", false, true]); assert.equal(x.g.preparedOn(KIM.gateway), false); m.boots = 0;
   const y = guestOn(m, { dir: x.dir }); await y.g.setAccount(KIM); assert.deepEqual([y.g.state().state, y.g.state().reason], ["off", "disabled"]); assert.equal(await y.g.wake(), false); assert.equal(m.boots, 0); assert.equal(await y.g.enable(), true); assert.equal(y.g.preparedOn("https://acme.test/ui/"), true); assert.equal(y.g.preparedOn("https://other.test"), false);
+});
+test("세션을 세지 못했으면 ★ 도는 것으로 대한다. 끄거나 계정을 옮기지 않고, 다시 세면 그때부터 잰다", async () => {
+  const m = machine(), x = await ready(m); m.sandboxes = 2; await x.g.tick(); m.status = { sandboxes: undefined }; x.pass(3_600_000); await x.g.tick(); await x.g.setAccount(LEE); await x.g.tick();
+  assert.deepEqual([x.g.state().state, x.g.sessions(), x.g.account().member], ["ready", 2, "kim"]); m.status = {}; m.sandboxes = 0; await x.g.tick(); assert.equal(x.g.account().member, "lee");
+});
+test("데이터 디스크가 상했으면 ★ 까닭과 할 일을 말하고, 판을 의심하거나 되풀이해 켜지 않는다. 지우고 다시 준비할 수 있다", async () => {
+  const m = machine(), x = await ready(m); await x.g.quit(); m.broken = "disk-damaged"; m.boots = 0; const y = guestOn(m, { dir: x.dir }); await y.g.setAccount(KIM); assert.equal(await y.g.wake(), false);
+  assert.deepEqual([y.g.state().state, y.g.state().reason, m.boots, m.vms.length], ["off", "disk-damaged", 1, 0]); assert.match(y.g.state().text, /지우기/); assert.equal(y.settings().good, "2026.1-1"); y.pass(3_600_000); await y.g.tick(); assert.equal(m.boots, 1);
+  await y.g.remove(); m.broken = null; assert.equal(await y.g.enable(["claude"]), true);
 });
 test("여러 곳에서 깨워도 한 번만 켠다", async () => {
   const m = machine(), x = await ready(m); x.pass(600_000); await x.g.tick(); assert.equal(x.g.state().state, "idle"); m.boots = 0;

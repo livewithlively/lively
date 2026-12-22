@@ -19,6 +19,7 @@ export const REASON_TEXT = Object.freeze({
   "download-failed": "필요한 파일을 받지 못했습니다. 인터넷 연결을 확인해 주세요.",
   "server-unreachable": "격리 실행에서 라이블리 서버에 연결하지 못했습니다. 네트워크 연결을 확인해 주세요.",
   "start-failed": "격리 실행을 켜지 못했습니다.",
+  "disk-damaged": "격리 실행의 저장 공간이 손상돼 열 수 없습니다. «이 컴퓨터에서 지우기»로 지운 다음 다시 준비해 주세요. 연결한 폴더의 파일은 그대로 있고, 격리 실행 안에만 둔 파일은 되살릴 수 없습니다.",
   "signed-out": "로그인하면 다시 쓸 수 있습니다.",
   disabled: "사용하지 않도록 설정했습니다.",
   cut: "이 컴퓨터의 연결을 끊었습니다. 위 목록에서 다시 허용하면 쓸 수 있습니다.",
@@ -27,7 +28,7 @@ export const REASON_TEXT = Object.freeze({
 });
 export const reasonText = (r) => REASON_TEXT[r] ?? "";
 /** 켜지 못한 까닭. 내려받기와 서버 연결은 네트워크가 돌아오면 풀리므로 앱이 스스로 다시 해 본다(RETRY_REASONS). */
-export const failureOf = (e) => (e?.at === "download" ? "download-failed" : e?.status >= 500 || /agent-unavailable|agent-offline|no-network|fetch failed|timeout|aborted due to/i.test(String(e?.message)) ? "server-unreachable" : "start-failed");
+export const failureOf = (e) => (e?.at === "download" ? "download-failed" : e?.at === "disk" ? "disk-damaged" : e?.status >= 500 || /agent-unavailable|agent-offline|no-network|fetch failed|timeout|aborted due to/i.test(String(e?.message)) ? "server-unreachable" : "start-failed");
 export const RETRY_REASONS = ["download-failed", "server-unreachable"];
 export const retryDelay = (tries) => Math.min(10 * 60_000, 30_000 * 2 ** tries);
 
