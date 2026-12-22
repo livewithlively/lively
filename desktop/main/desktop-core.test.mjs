@@ -1192,7 +1192,9 @@ t('U18 맥 업데이트 교체 중 옛 앱 재실행을 막고, 성공·기한 �
     // A6 CLI 심 이름·자리가 설치 규약과 같다
     assert.equal(cliShimName('win32'), 'lively.cmd');
     // A7 지우면 안 되는 것 — 이 컴퓨터에만 둔 개인 로그인, 앱 데이터 폴더 통째
-    assert.doesNotMatch(code, /vault-local|RMDir/i, '삭제기가 개인 로그인이나 앱 데이터 폴더를 통째로 지운다');
+    assert.doesNotMatch(code, /vault-local/i, '삭제기가 개인 로그인을 지운다');
+    //  폴더째 지우는 자리는 격리 실행이 쓰던 .lively\guest 하나뿐이다(#6707). $1 은 그 .lively 폴더다.
+    assert.deepEqual(code.match(/^\s*RMDir.*$/gim)?.map((l) => l.trim()), ['RMDir /r "$1\\guest"'], '삭제기가 앱 데이터 폴더를 통째로 지운다');
   });
   t('S3 배선 — 시작 때 감지·트레이 항목, 정리는 사람이 누를 때만', () => {
     const main = readFileSync(fileURLToPath(new URL('./main.mjs', import.meta.url)), 'utf8');

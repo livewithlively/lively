@@ -15,7 +15,7 @@
 //     · 로그인 안 된 사람만 작은 로그인 창(renderer/)을 본다 — 단추 하나(브라우저에서 로그인)와 맨 아래 작은 링크(서버 주소로 연결).
 //     · 이 컴퓨터 설정(설치·노드·점검)은 워크스페이스 화면의 설정 칸이 `livelyDesktop.computer` 다리로 한다(computer-bridge.mjs).
 //     · 가입 · 초대 · 비밀번호는 브라우저의 웹이 한다. 앱은 그 로그인을 넘겨받는다(lively://open?…&code=… → app-first.exchangeCode).
-import { app, BrowserWindow, Tray, powerMonitor, Menu, nativeImage, nativeTheme, shell, ipcMain, dialog, screen, session, clipboard, Notification, webContents, safeStorage, autoUpdater as nativeAutoUpdater } from "electron";
+import { app, BrowserWindow, Tray, powerMonitor, powerSaveBlocker, Menu, nativeImage, nativeTheme, shell, ipcMain, dialog, screen, session, clipboard, Notification, webContents, safeStorage, autoUpdater as nativeAutoUpdater } from "electron";
 import { existsSync, readFileSync, writeFileSync, appendFileSync, mkdirSync, readdirSync, rmSync, renameSync, realpathSync, watch as fsWatch } from "node:fs";
 import { spawnSync, spawn, execFile } from "node:child_process";
 import { join, dirname } from "node:path";
@@ -380,11 +380,19 @@ const guest = GUEST_ON ? createGuestApp({
   ask: async (spec) => (await (appWinVisible() ? dialog.showMessageBox(appWin, spec) : dialog.showMessageBox(spec)).catch(() => ({ response: -1 }))).response,
   pickFolder: async () => { const r = await dialog.showOpenDialog(appWin, { title: "AI에게 열어 줄 폴더 선택", properties: ["openDirectory"] }); return r.canceled ? null : r.filePaths[0] || null; },
   autolaunch: () => state.appAutoLaunch, setAutolaunch: async (on) => setAppAutoLaunch(on),
-  changed: (s) => { sendWeb(IPC_WEB.GUEST_CHANGE, s); renderTray(); }, log: guestLog,
+  changed: (s) => { sendWeb(IPC_WEB.GUEST_CHANGE, s); renderTray(); keepAwakeForGuest(); }, log: guestLog,
 }) : null;
+//  도는 작업이 있으면 이 컴퓨터가 저절로 잠들지 않게 한다. 배터리로 쓰는 중이면 컴퓨터의 절전 설정을 따른다(직접 도는 노드의 기본값과 같다).
+let guestAwake = null;
+function keepAwakeForGuest() {
+  const want = !!guest && guest.sessions() > 0 && !powerMonitor.isOnBatteryPower();
+  if (want && guestAwake === null) guestAwake = powerSaveBlocker.start("prevent-app-suspension");
+  else if (!want && guestAwake !== null) { powerSaveBlocker.stop(guestAwake); guestAwake = null; }
+}
 function watchGuestLogin() {
   if (!guest) return;
   session.defaultSession.cookies.on("changed", (_e, c) => { if (c.name === ACCOUNT_COOKIE || c.name === GATEWAY_SESSION_COOKIE) void guest.sync(); });
+  for (const e of ["on-ac", "on-battery"]) powerMonitor.on(e, keepAwakeForGuest);
   powerMonitor.on("suspend", () => void guest.suspend());
   powerMonitor.on("resume", () => void guest.resume());
   void guest.sync();
