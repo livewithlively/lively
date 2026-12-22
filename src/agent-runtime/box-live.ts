@@ -119,7 +119,7 @@ async function launch(r:BoxRow,to:{place:Location},conversation:string) {
 const isHostProfile=(node:string,owner:string)=>getNode(node).then(n=>!!n && nodeHostProfile(n,owner),()=>false);
 
 /** 게스트를 지금 켤 수 없는 까닭 가운데 화면이 따로 말하는 것. 나머지(끔, 앱이 꺼짐)는 꺼진 컴퓨터와 같다. */
-export const GUEST_SHUT:ReadonlySet<string>=new Set(["preparing","needs-consent","needs-reboot"]);
+const GUEST_SHUT:ReadonlySet<string>=new Set(["preparing","needs-consent","needs-reboot"]);
 async function candidates(a:{identity:string;harness:string;workspace:string}):Promise<Candidate[]> {
   const movable=MOVABLE_HARNESSES.includes(a.harness);
   const base={workspace:a.workspace,tools:[] as string[]}, live=new Map(liveNodes().map(n=>[n.id,n]));

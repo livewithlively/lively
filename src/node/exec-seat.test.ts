@@ -173,7 +173,7 @@ test("컨테이너로 뜬 판은 멈춤·임대·종료를 브로커에 맡기�
     end:async q=>{ said.push("끝"); ended.add(q.attempt); if (no) return {state:"still"}; await w.drop(); return {state:"gone"}; },
   });
   w.set({guard:false}); assert.equal((await w.begin("a0")).code,"no-guard"); w.set({guard:true});
-  assert.equal((await w.begin("a1")).state,"running"); assert.deepEqual(heard(),["임대 "+LEASE_MS],"띄우기 전에 임대부터 적는다"); assert.equal((await w.record())!.boxed,true,"감시가 브로커의 임대를 알아본다"); assert.equal((await w.record())!.leaseUntil,w.now()+LEASE_MS);
+  assert.equal((await w.begin("a1")).state,"running"); assert.deepEqual(heard(),["임대 "+LEASE_MS],"띄우기 전에 임대부터 적는다"); assert.equal((await w.record())!.leaseUntil,w.now()+LEASE_MS);
   const seen:Record<string,unknown>=await w.seat.observe(w.ref("a1")); assert.deepEqual([seen.state,seen.harness],["running",undefined],"컨테이너 안의 하네스는 보이지 않는다고 말한다");
   no=true; assert.deepEqual(await w.seat.prepareTransfer(w.ref("a1")).then(r=>[r.ok,r.reason],e=>[e.message]),["hold-failed"],"멈췄는지 모르면 잰 값을 주지 않는다"); assert.equal((await w.record())!.frozen,"move","기록이 남아 다음 갱신이 다시 잇는다"); no=false; heard();
   assert.equal((await w.seat.prepareTransfer(w.ref("a1"))).ok,true); assert.deepEqual(heard(),["멈춤"]); assert.ok(await w.moving(),"프로세스에는 신호를 보내지 않는다");

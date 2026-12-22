@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import fsp from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { execDir, guarded, listRecords, withRecord, type ExecRecord } from "./exec-record.js";
+import { execDir, listRecords, withRecord, type ExecRecord } from "./exec-record.js";
 import { freezeSession } from "./proc-control.js";
 import { pidAlive } from "./proc-identity.js";
 
@@ -18,7 +18,7 @@ const IDLE_EXIT_MS=60_000, BEAT_MS=10_000;
  * 프로세스를 보지 못했거나 아직 뿌리를 적기 전(띄우는 중)이면 멈췄다고 적지 않는다. 다음 차례에 다시 멈춘다.
  */
 export async function enforceLeases(dir=execDir(),now=Date.now,freeze=freezeSession):Promise<string[]> {
-  const due=(r:ExecRecord|null):r is ExecRecord=>!!r && guarded(r) && r.leaseUntil!<=now() && r.frozen!=="lease";
+  const due=(r:ExecRecord|null):r is ExecRecord=>!!r && r.leaseUntil!==null && r.leaseUntil<=now() && r.frozen!=="lease";
   const stopped=await Promise.all((await listRecords(dir)).filter(due).map(seen=>withRecord(seen.session,async r=>{
     if (!due(r)) return {value:""}; // 기록을 잡는 사이에 갱신됐다.
     const pids=await freeze(r.session,r.procs);
@@ -29,7 +29,7 @@ export async function enforceLeases(dir=execDir(),now=Date.now,freeze=freezeSess
 }
 /** 임대를 맡은 동안 감시가 돌게 한다. 연결이 끊겨 있어도 부른다. 감시를 띄우지 못하면 부른 쪽이 대신 멈춘다. */
 export async function keepGuarded(dir=execDir()):Promise<boolean> {
-  if (!(await listRecords(dir)).some(r=>guarded(r) && r.frozen!=="lease")) return true;
+  if (!(await listRecords(dir)).some(r=>r.leaseUntil!==null && r.frozen!=="lease")) return true;
   if (await ensureGuard(dir).catch(()=>false)) return true;
   await enforceLeases(dir);
   return false;
@@ -46,7 +46,7 @@ export async function guardMain(dir:string,version:string):Promise<void> {
     if (!mine) return; // 새로 뜬 감시가 자리를 넘겨받았다.
     const now=new Date();
     await fsp.utimes(pidFile,now,now).catch(()=>undefined);
-    if ((await listRecords(dir)).some(guarded)) idle=Date.now();
+    if ((await listRecords(dir)).some(r=>r.leaseUntil!==null)) idle=Date.now();
     else if (Date.now()-idle>IDLE_EXIT_MS) { await fsp.rm(pidFile,{force:true}); return; }
     await enforceLeases(dir).catch(()=>undefined);
     await new Promise(r=>setTimeout(r,GUARD_POLL_MS));
