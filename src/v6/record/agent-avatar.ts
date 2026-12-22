@@ -38,10 +38,10 @@ export function agentAvatar(key: string): string {
   return "data:image/png;base64," + PNG.sync.write(png).toString("base64");
 }
 
-// 팀 온보딩과 같은 원본을 쓴다. 이름이나 key가 겹쳐도 agent_default로 지정된 한 명에게만 쓴다.
+// 홈페이지 팀 대화의 프로필 원본(lvly-cloud web/team/index.html의 --liv-face)을 쓴다. 이름이나 key가 겹쳐도 agent_default로 지정된 한 명에게만 쓴다.
 let livFace: string | undefined;
 function homepageAvatar(): string {
-  return livFace ??= "data:image/webp;base64," + readFileSync(new URL("../../../public/media/liv-mascot.webp", import.meta.url), "base64");
+  return livFace ??= "data:image/webp;base64," + readFileSync(new URL("../../../public/media/liv-avatar.webp", import.meta.url), "base64");
 }
 
 // 정기 점검에서는 이미 적용한 워크스페이스마다 사진을 다시 만들고 전송하지 않는다.

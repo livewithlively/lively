@@ -157,7 +157,7 @@ await flowTest("cn", async ({ chk, slack, owner, W1, W2, T1, T2, withTenant, men
       const photos = await inT(async () => (await itemsPool.query(`SELECT a.key, m.avatar FROM agent a JOIN org_member m ON m.id=a.member_id AND m.tenant_id=a.tenant_id WHERE a.key IN ('raon',$1)`, [liv.key])).rows);
       const { raster } = await at("messenger/slack/profile.js");
       const { agentAvatar } = await at("v6/record/agent-avatar.js");
-      const mascot = readFileSync(new URL("../../public/media/liv-mascot.webp", import.meta.url));
+      const mascot = readFileSync(new URL("../../public/media/liv-avatar.webp", import.meta.url));
       chk("I16 대상의 실제 신원과 독립된 프로필", actor === "agent-raon" && next.prompt.includes("라온이나와봐") &&
         photos.length === 2 && raster(photos.find(p => p.key === liv.key)?.avatar)?.bytes.equals(mascot) &&
         photos.find(p => p.key === "raon")?.avatar === agentAvatar("raon"), [actor, photos.map(p => p.avatar?.length)]);

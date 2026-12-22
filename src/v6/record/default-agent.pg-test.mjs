@@ -60,7 +60,7 @@ const { ensureDefaultAgent, readDefaultAgent, sweepDefaultAgent, DEFAULT_AGENT_R
 const { ensureAgentMember } = await import(`${D}/v6/record/agent-member.js`);
 const { agentAvatar } = await import(`${D}/v6/record/agent-avatar.js`);
 const { raster } = await import(`${D}/messenger/slack/profile.js`);
-const face = fs.readFileSync(path.join(REPO, "public/media/liv-mascot.webp"));
+const face = fs.readFileSync(path.join(REPO, "public/media/liv-avatar.webp"));
 const photo = async key => one(`SELECT m.avatar, m.version FROM org_member m JOIN agent a ON m.id=a.member_id WHERE a.key=$1`, [key]);
 const hasFace = async key => raster((await photo(key))?.avatar)?.bytes.equals(face);
 const record = await import(`${D}/v6/record/index.js`);
