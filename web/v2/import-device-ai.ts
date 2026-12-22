@@ -3,7 +3,7 @@ import { api, el } from '../core.js';
 import { aiLoginPanel, type AiLoginPanel } from '../ai-login-panel.js';
 import { AI_BRAND, AI_LOGO, AI_ORDER } from '../lib/ai-logos.js';
 import { boundElsewhere, readComputerState, type ComputerState } from '../lib/computer-rules.js';
-import { CENTRAL_DEVICE, deviceLogin, readImportDevices, visibleImportDevices, type ImportDevice } from '../lib/import-devices.js';
+import { CENTRAL_DEVICE, deviceLogin, firstImportDevice, readImportDevices, visibleImportDevices, type ImportDevice } from '../lib/import-devices.js';
 import { computerKind } from '../lib/computer-kind.js';
 import { computerBridge } from './me-computer.js';
 import { openMeModal } from './me-modal.js';
@@ -31,6 +31,7 @@ export function mountDeviceAiList(host: HTMLElement, selector: HTMLElement, hook
   const central: ImportDevice = { id: CENTRAL_DEVICE, name: '중앙 컴퓨터', online: true, local: false, central: true, harnesses: null, logins: null };
   let devices: ImportDevice[] = [central], selected = CENTRAL_DEVICE, accounts: AiAccountRow[] = [], stopped = false;
   let firstFacts = true;
+  let picked = false, follow: string | null = null;   // 사람이 기기를 고르거나 로그인을 시작하면 picked. 그 뒤로는 기기를 스스로 바꾸지 않는다(#6707)
   type CentralOpts = Parameters<AiList['openCentral']>[1];
   let requestedCentral: { key: string; options: CentralOpts } | null = null;
   let localNodeId: string | undefined;
@@ -166,6 +167,7 @@ export function mountDeviceAiList(host: HTMLElement, selector: HTMLElement, hook
           return guidance(target, a);
         },
         onPanel: (key) => {
+          picked = true;
           const index = AI_ORDER.indexOf(key);
           listHost.style.setProperty('--ai-tail', `${(Math.max(0, index) + .5) * 20}%`);
           addClose();
@@ -210,6 +212,7 @@ export function mountDeviceAiList(host: HTMLElement, selector: HTMLElement, hook
         if (d.id === selected) return;
         const previous = event.detail > 0 ? slider.beforePointerSelection() : undefined;
         if (inMenu) closeMenu();
+        picked = true;
         show(d.id, previous);
         if (inMenu) row.querySelector<HTMLElement>('[aria-selected="true"]')?.focus({ preventScroll: true });
       } },
@@ -336,12 +339,15 @@ export function mountDeviceAiList(host: HTMLElement, selector: HTMLElement, hook
         // Old apps can omit tool probes. Keep the node's measured facts until the app reports tools.
         if (pc.tools.length) local.harnesses = pc.tools.filter((t) => t.detected).map((t) => t.id);
         local.id = '@this'; local.local = true;
+        for (const d of devices) if (localNodeId && d.hostNode === localNodeId) d.name = '이 컴퓨터 (격리)';
       }
       devices.push(central);
       const selectedDevice = current(selected);
       if (!selectedDevice || selectedDevice.memberProfile !== previousDevice?.memberProfile ||
           (previousDevice?.online && !selectedDevice.online) || (selectedDevice.local && localNodeId !== previousLocalNodeId)) drawer?.close();
-      if (firstFacts || !current(selected)) selected = devices.find((d) => d.local)?.id || CENTRAL_DEVICE;
+      const first = firstImportDevice(devices, localNodeId);
+      if (firstFacts || !current(selected)) selected = first;
+      else if (first !== selected) follow = first;   // 보고 있는 사이에 격리 실행의 준비가 끝났다
       firstFacts = false;
     })().finally(() => { facts = null; });
     return facts;
@@ -353,7 +359,9 @@ export function mountDeviceAiList(host: HTMLElement, selector: HTMLElement, hook
       if (!alive()) return;
       loadError.hidden = true;
       for (const entry of lists.values()) await entry.list.reload();
-      show(selected);
+      const to = !picked && follow && current(follow) ? follow : selected;
+      follow = null;
+      show(to);
     })().catch(() => {
       if (!alive()) return;
       closeMenu();
@@ -366,6 +374,7 @@ export function mountDeviceAiList(host: HTMLElement, selector: HTMLElement, hook
     el('button', { type: 'button', class: 'btn btn-sm', text: '다시 시도', onclick: () => { void reload(); } })) as HTMLElement;
   host.append(loadError);
   const openCentral = (key: string, options?: CentralOpts): boolean => {
+    picked = true;
     requestedCentral = { key, options };
     if (accounts.length) {
       show(CENTRAL_DEVICE);
@@ -401,6 +410,7 @@ export function mountDeviceAiList(host: HTMLElement, selector: HTMLElement, hook
     async focusPcLogin(node, ai) {
       const d = pcByNode(node);
       if (!d || d.central) return;
+      picked = true;
       const list = show(d.id);
       await list?.reload();
       if (alive() && selected === d.id) list?.focusAction?.(ai);

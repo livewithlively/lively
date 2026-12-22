@@ -6,6 +6,8 @@ export interface ImportDevice {
   harnesses: string[] | null; logins: Record<string, boolean> | null;
   /** 연결 프로그램이 잰 내장 배터리(#6555) — 없으면 모름. 그림 종류는 lib/computer-kind.ts. */
   battery?: boolean;
+  /** 그 컴퓨터 안의 격리 실행이면, 그 컴퓨터에서 직접 도는 노드의 id(#6707). */
+  hostNode?: string;
 }
 export const CENTRAL_DEVICE = '@central';
 export function readImportDevices(raw: unknown): ImportDevice[] {
@@ -24,8 +26,19 @@ function readRows(raw: any[]): ImportDevice[] {
       ...(n.memberProfile === true ? { memberProfile: true } : {}), ...(n.remoteAi === true ? { remoteAi: true } : {}), id: n.id, name: typeof n.name === 'string' ? n.name : n.id, online: n.online === true, local: false, central: false,
       harnesses: Array.isArray(n.harnesses) ? n.harnesses.filter((h: unknown): h is string => typeof h === 'string') : null,
       logins: n.logins && typeof n.logins === 'object' ? logins : null,
-      ...(typeof n.hardware?.battery === 'boolean' ? { battery: n.hardware.battery } : {}) }];
+      ...(typeof n.hardware?.battery === 'boolean' ? { battery: n.hardware.battery } : {}),
+      ...(typeof n.guest?.hostNode === 'string' ? { hostNode: n.guest.hostNode } : {}) }];
   });
+}
+/**
+ * 사람이 고르기 전에 보여 줄 기기. 이 컴퓨터가 먼저다. 다만 이 컴퓨터에 AI 도구가 없고 그 안에 격리 실행을 준비해 두었으면 그것이 먼저다.
+ *  방금 격리 실행을 준비한 사람에게 이 컴퓨터에 도구를 또 설치하라고 권하지 않는다(#6707). localNode 는 이 컴퓨터에서 직접 도는 노드의 id.
+ */
+export function firstImportDevice(devices: readonly ImportDevice[], localNode?: string): string {
+  const local = devices.find((d) => d.local);
+  const inside = localNode ? devices.find((d) => d.hostNode === localNode && d.online) : undefined;
+  if (local && inside && local.harnesses && !local.harnesses.some((h) => h === 'claude' || h === 'codex')) return inside.id;
+  return local?.id || CENTRAL_DEVICE;
 }
 /** Current computer, at most two online others, central. A hidden selection replaces an other. */
 export function visibleImportDevices(devices: readonly ImportDevice[], selected: string): ImportDevice[] {
