@@ -107,8 +107,10 @@ export function runGuard(d:GuardDeps) {
     strand,
     /** 꺼진 컴퓨터의 실행을 사람이 중앙에서 잇기로 했다. 그 컴퓨터가 아직 쓰고 있을 수 있으면 임대가 끝나는 때에 맞춰 이어받는다. */
     async recover(run:string):Promise<"started"|"soon"|"unconfirmed"|"unavailable"> {
-      const l=await leaseOf(run), s=l && !l.revoked ? await runSeat(run) : null;
-      if (!l || !s || (await runAttempt(run))?.attempt!==l.attempt) return "unconfirmed";
+      const [l,s,a]=await Promise.all([leaseOf(run),runSeat(run),runAttempt(run)]);
+      if (!s || a?.place.kind!=="node") return "unconfirmed";
+      // 답을 기다리는 동안 자리만 옮겼으면 그 자리에는 임대가 없다. 넘겨받은 지점에서 잇는다.
+      if (!l || l.revoked || l.attempt!==a.attempt) return await strand({id:s.id,segment:s.segment,moved:{node:a.place.id,attempt:a.attempt},agent:s.agent}) ? "started" : "unconfirmed";
       if (l.state.preparing===true) return await strand({id:s.id,segment:s.segment,moved:s.moved,agent:s.agent}) ? "started" : "unavailable";
       if (!await lastConfirmed(l)) return "unconfirmed";
       if (!l.expired) { d.watch(run,Math.max(0,l.leaseUntil+LEASE_GRACE_MS-Date.now())+500); return "soon"; }
