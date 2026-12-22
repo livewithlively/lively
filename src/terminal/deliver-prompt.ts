@@ -141,7 +141,7 @@ export async function deliverPromptForMember(sessionId: string, memberId: string
   if (!text.trim()) throw new HttpError(400, "보낼 내용이 없습니다");
   const { remoteNodeOfSession, nodeCanAttach } = await import("../node/registry.js");
   const { canAttach } = await import("./terminal-sessions.js");
-  const nodeId = (await remoteNodeOfSession(sessionId, sessionGone)) ?? "";
+  let nodeId = (await remoteNodeOfSession(sessionId, sessionGone)) ?? "";
   if (nodeId) {
     const v = await nodeCanAttach(nodeId, sessionId, memberId);
     if (!v.ok) throw new HttpError(v.code === 4410 ? 404 : v.code === 4462 ? 503 : 403, v.reason);
@@ -152,8 +152,9 @@ export async function deliverPromptForMember(sessionId: string, memberId: string
   const deps = await promptStopDeps();
   const gate = await promptStop(sessionId, memberId, nodeId, deps);
   if (gate.verdict !== "deliver") throw promptStopError(gate);
+  if (gate.nodeId) nodeId = gate.nodeId;   // 방금 연 세션이라 목록에 없었고, 그 컴퓨터가 살아 있다고 답했다
   try {
-    return await deliverPrompt(sessionId, text, { owner: memberId, nodeId: gate.nodeId ?? nodeId });
+    return await deliverPrompt(sessionId, text, { owner: memberId, nodeId });
   } catch (e) {
     //  스냅샷엔 있었는데 넣지 못했다 — 세션이 방금 멈췄고 그 컴퓨터의 다음 보고가 아직 안 온 틈일 수 있다. 그때만 그 컴퓨터에 직접 묻는다.
     const after = nodeId ? await stoppedAfterNodeFailure(sessionId, memberId, nodeId, deps) : null;
