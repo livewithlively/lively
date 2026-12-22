@@ -1,5 +1,5 @@
 // #6759 — 커스텀 앱의 뼈대(create-lively-app.mjs)와 묶기(pack-lively-app.mjs). 기본 앱의 폴더를 그대로 커스텀 앱으로 설치할 수 있다.
-//  화면은 설치된 앱과 같은 조건(한 장 · 같은 CSP)으로 크롬에서 돌린다. 크롬이 없으면 그 둘만 건너뛴다.
+//  화면은 설치된 앱과 같은 조건(액자에 글로 실은 한 장 · 같은 CSP)으로 크롬에서 돌린다. 크롬이 없으면 그 시험만 건너뛴다.
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -13,12 +13,13 @@ import { packApp } from "./pack-lively-app.mjs";
 const ROOT = path.join(import.meta.dirname, "..");
 const dist = (f) => import(pathToFileURL(path.join(ROOT, "dist", f)).href);
 const { loadAppPackage } = await dist("apps/loader.js");
-const { appPageCsp } = await dist("apps/app-front-page.js");
+const csp = (await dist("apps/app-front-page.js")).appPageCsp().replaceAll("'self'", "'none'");   // 액자에 글로 싣는 화면의 규칙(web/v2/app-ui.ts buildCsp)
 const tmp = mkdtempSync(path.join(tmpdir(), "pack-app-"));
 after(() => rmSync(tmp, { recursive: true, force: true }));
 const chrome = findChrome(), needsChrome = { skip: chrome ? false : "크롬을 못 찾았다(CHROME_BIN)" };
 
 const create = (id, ...more) => { const dir = path.join(tmp, id); execFileSync(process.execPath, [path.join(ROOT, "scripts/create-lively-app.mjs"), id, dir, ...more]); return dir; };
+const tsc = (dir) => execFileSync(process.execPath, [path.join(ROOT, "node_modules/typescript-native/bin/tsc"), "-p", dir], { stdio: ["ignore", "inherit", "inherit"] });
 const edit = (file, f) => writeFileSync(file, f(readFileSync(file, "utf8")));
 /** 기본 앱 폴더를 복사해 id 를 바꾸고 화면 자리를 적는다. */
 const asCustom = (builtin, id) => {
@@ -29,7 +30,7 @@ const asCustom = (builtin, id) => {
 };
 /** 설치된 화면을 라이블리처럼 액자에 글로 실어 연다(web/v2/app-ui.ts srcdocFrame). fake = window.lively 를 만드는 글 · probe = 화면이 선 뒤 재는 함수. */
 async function open(html, fake, probe) {
-  const head = `<meta http-equiv="Content-Security-Policy" content="${appPageCsp()}"><script>window.lively = ${fake}; window.ERR = []; addEventListener("error", (e) => ERR.push(e.message)); addEventListener("unhandledrejection", (e) => ERR.push(String(e.reason)));
+  const head = `<meta http-equiv="Content-Security-Policy" content="${csp}"><script>window.lively = ${fake}; window.ERR = []; addEventListener("error", (e) => ERR.push(e.message)); addEventListener("unhandledrejection", (e) => ERR.push(String(e.reason)));
     addEventListener("load", async () => { let r; try { r = await (${probe})(); } catch (e) { r = { threw: String(e.stack) }; } parent.postMessage(JSON.stringify({ ...r, errors: ERR }), "*"); });</script>`;
   const doc = html.replace(/<!doctype[^>]*>/i, (m) => m + head).replaceAll("&", "&amp;").replaceAll('"', "&quot;");
   const page = `<!doctype html><meta charset="utf-8"><pre id="out">기다리는 중</pre><script>let done = false; addEventListener("message", (e) => { done = true; document.getElementById("out").textContent = e.data + "END" + "RESULT"; });
@@ -51,21 +52,46 @@ test("뼈대는 기본 앱과 같은 모양이고, 만들자마자 설치된다"
 
 test("뼈대의 코드는 함께 넣어 준 타입으로 검사를 지난다", () => {
   const dir = create("todo-types", "--server");
-  execFileSync(process.execPath, [path.join(ROOT, "node_modules/typescript-native/bin/tsc"), "-p", dir], { stdio: ["ignore", "inherit", "inherit"] });
+  tsc(dir);
 });
+
+const TODO = `{ ready: Promise.resolve({}), store: { rows: [{ id: 1, body: "앞의 일", done: true }], async query() { return this.rows; }, async insert(_t, r) { this.rows = [...this.rows, { id: 2, ...r }]; } } }`;
+const useTodo = async () => {
+  const wait = () => new Promise((ok) => setTimeout(ok, 50)), list = () => [...document.querySelectorAll("li span")].map((s) => [s.textContent, s.className]);
+  await wait();
+  const before = list();
+  document.querySelector("input").value = " 새 일 ";
+  document.querySelector("form").requestSubmit();
+  await wait();
+  return { before, after: list() };
+};
+const TODO_OK = { before: [["앞의 일", "done"]], after: [["앞의 일", "done"], ["새 일", ""]], errors: [] };
 
 test("뼈대의 화면이 설치된 조건에서 할 일을 보여 주고 더한다", needsChrome, async () => {
   const [page] = (await loadAppPackage(create("todo-run"))).uiAssets;
-  const r = await open(page.html, `{ ready: Promise.resolve({}), store: { rows: [{ id: 1, body: "앞의 일", done: true }], async query() { return this.rows; }, async insert(_t, r) { this.rows = [...this.rows, { id: 2, ...r }]; } } }`, async () => {
-    const wait = () => new Promise((ok) => setTimeout(ok, 50)), list = () => [...document.querySelectorAll("li span")].map((s) => [s.textContent, s.className]);
-    await wait();
-    const before = list();
-    document.querySelector("input").value = " 새 일 ";
-    document.querySelector("form").requestSubmit();
-    await wait();
-    return { before, after: list() };
+  assert.deepEqual(await open(page.html, TODO, useTodo), TODO_OK);
+});
+
+test("코드에 HTML 글자가 있거나 틀에 주석이 있어도 화면이 뜬다", needsChrome, async () => {
+  const dir = create("todo-html");
+  edit(path.join(dir, "ui/main.ts"), (s) => `${s}\n(window as unknown as { S: unknown }).S = ['<!--<script>', /<!--/u.test('<!--'), '</script>', "$&"];\n`);
+  edit(path.join(dir, "ui/app.css"), (s) => `${s}\nh1::after { content: "</style>"; }\n`);
+  edit(path.join(dir, "ui/index.html"), (s) => s.replace('<div id="root">', `<!-- <script type="module">old()</script> <img src="old.png"> -->\n<div id="root">`).replace('<link rel="stylesheet" href="./main.css">', "<link href='./main.css' rel='stylesheet' />"));
+  await packApp(dir);
+  const r = await open(readFileSync(path.join(dir, "dist/index.html"), "utf8"), TODO, `async () => ({ ...await (${useTodo})(), S, color: getComputedStyle(document.querySelector("form button")).backgroundColor })`);
+  assert.deepEqual(r, { ...TODO_OK, S: ["<!--<script>", true, "</script>", "$&"], color: "rgb(45, 107, 240)" });
+});
+
+test("앱이 스스로 다루는 링크는 앱에 맡기고, target=_self 도 앱 안에서 옮긴다", needsChrome, async () => {
+  const dir = create("todo-links");
+  edit(path.join(dir, "ui/main.ts"), (s) => `${s}\naddEventListener('click', (e) => { if ((e.target as Element).id === 'mine') e.preventDefault(); });\n`);
+  edit(path.join(dir, "ui/index.html"), (s) => s.replace('<div id="root">', '<a id="mine" href="#/mine">가</a><a id="self" target="_self" href="#/self">나</a>\n<div id="root">'));
+  await packApp(dir);
+  const r = await open(readFileSync(path.join(dir, "dist/index.html"), "utf8"), TODO, async () => {
+    const go = async (id) => { document.getElementById(id).click(); await new Promise((ok) => setTimeout(ok, 50)); return location.hash; };
+    return { mine: await go("mine"), self: await go("self") };
   });
-  assert.deepEqual(r, { before: [["앞의 일", "done"]], after: [["앞의 일", "done"], ["새 일", ""]], errors: [] });
+  assert.deepEqual(r, { mine: "", self: "#/self", errors: [] });
 });
 
 test("서버가 있는 뼈대는 한 서버가 화면과 주소를 함께 낸다", async () => {
@@ -99,7 +125,16 @@ test("기본 앱 «사용 가이드» 폴더를 id 만 바꿔 커스텀 앱으�
 });
 
 test("설치 파일에 만든 사람의 폴더 이름이 남지 않는다", async () => {
-  for (const f of ["guide-copy/dist/index.html", "todo-b/dist/index.html", "todo-b/dist/server.mjs"].filter((p) => existsSync(path.join(tmp, p)))) assert.ok(!readFileSync(path.join(tmp, f), "utf8").includes(path.basename(tmp)), f);
+  const dir = create("todo-names", "--server");
+  for (const at of ["ui/main.ts", "server/index.ts"]) {
+    const lib = path.join(dir, path.dirname(at), "lib.cjs");
+    writeFileSync(lib, "module.exports = { one: 1 };\n");
+    edit(path.join(dir, at), (s) => `import lib from './lib.cjs';\n${at === "ui/main.ts" ? "import { el } from '@lively/ui';\nvoid el('p', {});\n" : ""}${s}\nconsole.log(lib.one);\n`);
+  }
+  for (const f of await packApp(dir)) {
+    const made = readFileSync(path.join(dir, "dist", f), "utf8");
+    for (const word of [path.basename(tmp), "todo-names/", path.basename(ROOT) + "/", "web/lib/"]) assert.ok(!made.includes(word), `${f}: ${word}`);
+  }
 });
 
 test("묶을 수 없으면 까닭을 말하고 앞의 dist 를 그대로 둔다", async () => {
@@ -109,5 +144,29 @@ test("묶을 수 없으면 까닭을 말하고 앞의 dist 를 그대로 둔다"
   await refuses(main, (s) => `import { api } from '@lively/shell';\nvoid api;\n${s}`, /기본 앱만 쓸 수 있습니다/);
   await refuses(html, (s) => s.replace("<div", '<script src="./extra.js"></script><div'), /extra\.js/);
   await refuses(html, (s) => s.replace("./main.css", "./other.css"), /main\.css/);
+  await refuses(html, (s) => s.replace("<div", "<img src='logo.png'><div"), /logo\.png/);
+  await refuses(html, (s) => s.replace("</html>", "<script type='module'>import './main.js';</script></html>"), /하나씩/);
   await refuses(manifest, (s) => s.replace("dist/index.html", "ui/index.html"), /dist\/index\.html/);
+  await refuses(manifest, (s) => s.replace('"ui"', '"web": { "server": { "start": "node dist/lively-server.mjs dist/server.mjs" } },\n  "ui"'), /server\/index\.ts/);
+  writeFileSync(path.join(dir, "ui/main.css"), "");
+  await refuses(main, (s) => s, /ui\/main\.css/);
+});
+
+test("서버가 틀리면 화면도 새로 쓰지 않고, 서버를 뺀 앱에는 옛 서버가 남지 않는다", async () => {
+  const dir = create("todo-d", "--server"), page = () => readFileSync(path.join(dir, "dist/index.html"), "utf8"), made = page();
+  edit(path.join(dir, "ui/app.css"), (s) => s + "p { margin: 7px; }\n");
+  edit(path.join(dir, "server/index.ts"), (s) => s + "}");
+  await assert.rejects(packApp(dir));
+  assert.equal(page(), made);
+  rmSync(path.join(dir, "server"), { recursive: true });
+  edit(path.join(dir, "lively-app.json"), (s) => JSON.stringify({ ...JSON.parse(s), web: undefined }));
+  assert.deepEqual(await packApp(dir), ["index.html"]);
+  assert.notEqual(page(), made);
+  assert.deepEqual(["server.mjs", "lively-server.mjs"].filter((f) => existsSync(path.join(dir, "dist", f))), []);
+});
+
+test("만들어진 앱에서 @lively/ui 를 가져와도 타입 검사를 지난다", () => {
+  const dir = create("todo-kit");
+  edit(path.join(dir, "ui/main.ts"), (s) => `import { toast } from '@lively/ui';\n${s}\ntoast('안녕');\n`);
+  tsc(dir);
 });

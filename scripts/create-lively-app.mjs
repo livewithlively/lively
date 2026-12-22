@@ -101,13 +101,15 @@ ul { list-style: none; padding: 0; margin: 0; }
 
 const sdk = (from, to) => copyFileSync(path.join(import.meta.dirname, "..", from), path.join(dir, to));   // 타입만. 화면의 lively 는 라이블리가 넣어 준다
 sdk("apps/sdk/lively-app.d.ts", "lively-app.d.ts");
+w("lively-ui.d.ts", "// 라이블리 부품. 아직 타입을 함께 주지 않아 any 로 읽는다.\ndeclare module '@lively/ui';\n");
 w("tsconfig.json", JSON.stringify({
   compilerOptions: { strict: true, target: "es2022", module: "esnext", moduleResolution: "bundler", lib: ["es2023", "dom", "dom.iterable"], types: [], noEmit: true, skipLibCheck: true, noUncheckedSideEffectImports: false },
-  include: ["ui", "server", "shared"],
+  include: ["ui", "server", "shared", "lively-ui.d.ts"],
 }, null, 2) + "\n");
 
 if (server) {
-  w("server/index.ts", `// 서버 입구. 앱 서버를 만드는 함수 하나를 기본으로 내보낸다. 화면은 fetch('/hello') 로 부른다.
+  w("server/index.ts", `// 서버 입구. 앱 서버를 만드는 함수 하나를 기본으로 내보낸다. '/' 는 화면 자리라 적지 않는다.
+//  앱 주소로 연 화면은 fetch('/hello') 로 부른다. 앱 주소가 없는 라이블리에서는 화면이 서버에 바로 닿지 못한다.
 import type { CreateAppServer } from '../lively-server.mjs';
 
 const createApp: CreateAppServer = () => ({
