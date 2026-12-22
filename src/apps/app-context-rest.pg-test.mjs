@@ -111,8 +111,8 @@ try {
   // 앱 둘 — 범위를 선언한 앱 · 선언하지 않은 앱(무회귀 대조) — 저장 · 공개 · carol 동의
   const TOOLS = ["knowledge_search", "knowledge_grep", "knowledge_get", "source_get", "deleted_list", "content_snapshot", "activity_list", "project_get_v6", "knowledge_projects_v6",
     "content_restore", "content_purge", "content_undo", "knowledge_history", "knowledge_history_entry", "knowledge_revert",
-    "knowledge_revisions", "knowledge_revision_get", "knowledge_revision_review", "my_lively_log", "org_distiller_preview",
-    "trash_counts", "org_distiller_category_preview", "org_distiller_tune", "org_manager_findings", "org_distiller_list",
+    "knowledge_revisions", "knowledge_revision_get", "knowledge_revision_review", "my_lively_log", "org_distill_duty_preview",
+    "trash_counts", "org_distill_duty_category_preview", "org_distill_duty_tune", "org_manager_findings", "org_distill_duty_list",
     "org_manager_finding_report", "org_manager_findings_apply", "org_manager_finding_resolve",
     "knowledge_save", "source_link_knowledge", "knowledge_comment_reaction", "review_queue_summary", "org_token_mint_self", "device_approve",
     "cron_set", "cron_run_now", "me_liv_open", "project_chat_turn", "collect_claude_run", "org_collector_preview"];   // (#6237) me_welcome_analyze 는 걷었다
@@ -142,8 +142,8 @@ try {
   await q(`INSERT INTO knowledge(name,title,body_md,injection,provenance,lifecycle,confidence,source,visibility) VALUES('w-uncat-1','미분류 비밀 문서','미분류 비밀 본문','recalled','authored','active','ai','authored','open')`);
   const adminUser = { ...carolUser, scopes: ["memory", "context", "admin"] };
   const wctx = { source: "web", actor: CAROL, viewer: CAROL };
-  await registry.get("org_distiller_category_upsert").handler({ key: "w-lane", label: "w lane", enabled: true }, adminUser, wctx);
-  await registry.get("org_distiller_upsert").handler({ key: "w-d", label: "w d", enabled: false }, adminUser, wctx);
+  await registry.get("org_distill_duty_category_upsert").handler({ key: "w-lane", label: "w lane", enabled: true }, adminUser, wctx);
+  await registry.get("org_distill_duty_upsert").handler({ key: "w-d", label: "w d", enabled: false }, adminUser, wctx);
   for (let i = 0; i < 7; i++) {
     const sid = Number((await q(`INSERT INTO source(name,kind,title,body_md,lifecycle,occurred_at) VALUES($1,'email','메일','쿼카표지 환불 정책 내용','active',now()) RETURNING id`, [`w-mail-${i}`]))[0].id);
     await q(`INSERT INTO knowledge_source(name,source_id,relation) VALUES('w-in-1',$1,'derived_from')`, [sid]);
@@ -414,8 +414,8 @@ try {
   // ── W9 거절 기록(정확히) ──
   {
     const want = ["knowledge_get", "deleted_list", "content_snapshot", "content_restore", "content_purge", "content_undo", "trash_counts", "knowledge_projects_v6",
-      "knowledge_history", "knowledge_history_entry", "knowledge_revert", "knowledge_history", "knowledge_history", "my_lively_log", "org_distiller_preview",
-      "org_distiller_category_preview", "org_distiller_tune", "org_manager_findings", "org_distiller_list",
+      "knowledge_history", "knowledge_history_entry", "knowledge_revert", "knowledge_history", "knowledge_history", "my_lively_log", "org_distill_duty_preview",
+      "org_distill_duty_category_preview", "org_distill_duty_tune", "org_manager_findings", "org_distill_duty_list",
       "org_manager_finding_report", "org_manager_findings_apply", "org_manager_finding_resolve", "knowledge_get",
       "org_token_mint_self", "device_approve", "cron_set", "cron_run_now", "me_liv_open", "project_chat_turn", "collect_claude_run", "org_collector_preview"]
       .map((t) => `${t}|rest`).concat(["deleted_list|app-ui"]).sort();

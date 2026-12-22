@@ -1,6 +1,7 @@
 // 증류 앱이 코어에 내놓는 것 — 도구, 정기 작업, 코어가 알리는 사건, 코어가 묻는 조회.
 //  증류 = 자료를 지식으로 만들기(증류기) · 지식에 카테고리 붙이기 · 지식 관리(관리기). 앱을 끄면 정기 작업과 사건이 멈추고, 수집과 검색은 그대로 돈다.
 import type { BuiltinAppServer, EventPayload } from "../../../../src/apps/builtin-contract.js";
+import type { Capability } from "../../../../src/capabilities/types.js";
 import { upkeep } from "./agent/convert.js";
 import { dutiesOf, settleDuties } from "./agent/in-charge.js";
 import { lively } from "./core.js";
@@ -17,6 +18,7 @@ import { planDistillRun, runDistillHeadless, runDistillInject } from "./jobs/dis
 import { runManagers } from "./jobs/manage.js";
 import { initDistillAgent } from "./schema.js";
 import { openReviewHints } from "./store/managers.js";
+import { distillAgentCapabilities } from "./tools/agent.js";
 import { classifiersCapabilities } from "./tools/classifiers.js";
 import { ingestDistillersCapabilities } from "./tools/ingest-distillers.js";
 import { managersCapabilities } from "./tools/managers.js";
@@ -38,7 +40,7 @@ async function onCollectorSaved({ preset, actor }: EventPayload<"collector.saved
   const ensure = preset === "figma" ? ensureFigmaCommentsDistiller : preset === "zotero" ? ensureZoteroPapersDistiller : null;
   if (!ensure) return;
   try { await ensure({ actor, source: "collector-upsert" }); }
-  catch (err) { lively.log.warn(`${preset} 증류기 준비 실패(무시) — org_distiller_${preset}_ensure 로 다시 시도할 수 있다`, { err }); }
+  catch (err) { lively.log.warn(`${preset} 증류기 준비 실패(무시) — org_distill_duty_${preset}_ensure 로 다시 시도할 수 있다`, { err }); }
 }
 
 async function onWelcomeCategories({ actor, created, drawers, cadence }: EventPayload<"welcome.categories">): Promise<void> {
@@ -53,8 +55,11 @@ async function onWelcomeCategories({ actor, created, drawers, cadence }: EventPa
   catch (err) { lively.log.warn("처음 설정에서 레인 뼈대를 만들지 못했습니다", { err }); }
 }
 
+/** 업무 도구는 예전에 «증류기» 도구였다. 옛 이름으로 부르는 스킬과, 옛 이름으로 저장된 도구 설정을 계속 받는다(옛 이름은 새 이름으로 읽는다). */
+const withFormerName = (t: Capability): Capability => t.name.startsWith("org_distill_duty_") ? { ...t, formerly: [t.name.replace("org_distill_duty_", "org_distiller_")] } : t;
+
 export const server: BuiltinAppServer = {
-  tools: [...ingestDistillersCapabilities, ...classifiersCapabilities, ...managersCapabilities],
+  tools: [...distillAgentCapabilities, ...ingestDistillersCapabilities, ...classifiersCapabilities, ...managersCapabilities].map(withFormerName),
   jobs: byWorkspaceAi,
   events: {
     "collect.enabled": ({ app, actor, source, via }) => ensureImportDistiller(app, actor, source, via),

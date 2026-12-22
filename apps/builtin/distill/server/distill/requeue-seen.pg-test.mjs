@@ -1,4 +1,4 @@
-// org_distiller_requeue — 고른 «성공한» 배치의 판정 기록만 지우고, 그 자료가 레인 잔량으로 실제로 돌아오는가.
+// org_distill_duty_requeue — 고른 «성공한» 배치의 판정 기록만 지우고, 그 자료가 레인 잔량으로 실제로 돌아오는가.
 //  실제 Postgres 필요(기본 유닛 체인 밖). CI 의 pg-test 잡에서, 또는 로컬에서 수동 실행:
 //    npm run build && ITEMS_DATABASE_URL=... node apps/builtin/distill/server/distill/requeue-seen.pg-test.mjs
 //

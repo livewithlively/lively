@@ -9,6 +9,7 @@
 //   앞 작업 행과 지금 판의 목록이 둘 다 있으면 겹치는 것만 — narrowAllowlist).
 //  앱을 볼 수 없으면 던진다 — 목록을 모른 채 돌리지 않는다(닫힌 쪽). 이름 · 도구가 맞는지는 설치 · 판 저장 때 loader(checkAiTools)가 본다.
 import { HttpError } from "../http-error.js";
+import { namesTool } from "../mcp/tool-names.js";
 import type { OrgApp } from "../org/store/apps.js";
 import { hasPendingDraft, type Viewer } from "./visibility.js";
 
@@ -34,8 +35,7 @@ export function toolsOf(manifest: unknown, job: string | null | undefined): stri
 export function narrowAllowlist(a: readonly string[] | null, b: readonly string[] | null): string[] | null {
   if (a == null) return b == null ? null : [...b];
   if (b == null) return [...a];
-  const keep = new Set(b);
-  return a.filter((t) => keep.has(t));
+  return a.filter((t) => namesTool(b, t));
 }
 
 /** 읽기에 쓰는 바깥 일 — 시험이 바꿔 끼운다. */

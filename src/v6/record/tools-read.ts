@@ -16,6 +16,7 @@ import { agentChangeEffect, effectiveRequesters, normalizeRequesters, normalizeW
 import { audienceOf, exposureOf, workspacePeople } from "./exposure.js";
 import { identitySummary } from "./agent-member.js";
 import { AGENT_RECORD_APP_ID } from "./enabled.js";
+import { currentToolName } from "../../mcp/tool-names.js";
 import { isDefaultAgent } from "./default-agent.js";
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type V = any;   // 입력 · 행에서 꺼낸 값 — 꼴은 도구 정의(spec.ts)와 스키마(v6/schema/record.ts)가 정한다
@@ -759,7 +760,7 @@ export function registerReads(def: Def): void {
     const memberId: string | null = await viewMember(c, a);
     //  #6666 — 기본 에이전트는 일반 구성원의 AI 가 기본으로 쓰는 도구를 함께 쓴다(켜고 끈다). 지금 무엇이 거기 드는지 이름으로 보인다.
     const base = await (await import('./default-agent.js')).readDefaultAgent(), isBase = base?.id === Number(a.id);
-    const spec = { instructions_md: a.instructions_md ?? null, tools: Array.isArray(a.tools) ? a.tools : null,
+    const spec = { instructions_md: a.instructions_md ?? null, tools: Array.isArray(a.tools) ? a.tools.map(currentToolName) : null,
       like_member: isBase ? base!.likeMember : null, member_tools: isBase && memberId ? await (await import('./member-tools.js')).memberToolsView(memberId) : null,
       routines: (Array.isArray(a.routines) ? a.routines : []).map((r: V) => ({ ...r, status: status[r.key] ?? null })),
       requesters: effectiveRequesters(a.requesters ?? null, a.app_id ?? null, AGENT_RECORD_APP_ID), requesters_set: Array.isArray(a.requesters),

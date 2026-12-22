@@ -8098,8 +8098,107 @@
   "부르는 자리 · 도구와 REST 주소": [
    {
     "org_classifier_list": {
-     "tool": "설명 99c0cbe422 · 입력 e70a91efa7",
+     "tool": "설명 7c009111aa · 입력 e70a91efa7",
      "rest": []
+    },
+    "org_distill_agent_set": {
+     "scope": "admin",
+     "tool": "설명 37a39378f9 · 입력 6c4e5f89e5",
+     "rest": [
+      "POST /api/ui/org/distillers/agent"
+     ]
+    },
+    "org_distill_duty_category_list": {
+     "scope": "memory",
+     "tool": "안 보임",
+     "rest": [
+      "GET /api/ui/org/classifiers"
+     ]
+    },
+    "org_distill_duty_category_preview": {
+     "scope": "memory",
+     "tool": "설명 55b0d0dec3 · 입력 f90090a057",
+     "rest": [
+      "GET /api/ui/org/classifiers/preview"
+     ]
+    },
+    "org_distill_duty_category_remove": {
+     "scope": "memory",
+     "tool": "설명 ef4fc924b9 · 입력 55fc6ff1ef",
+     "rest": [
+      "POST /api/ui/org/classifiers/remove"
+     ]
+    },
+    "org_distill_duty_category_upsert": {
+     "scope": "memory",
+     "tool": "설명 8f3c8a697a · 입력 5ab4446c8b",
+     "rest": [
+      "POST /api/ui/org/classifiers"
+     ]
+    },
+    "org_distill_duty_figma_ensure": {
+     "scope": "memory",
+     "tool": "설명 278068372f · 입력 331ca51692",
+     "rest": [
+      "POST /api/ui/org/distillers/figma"
+     ]
+    },
+    "org_distill_duty_list": {
+     "scope": "memory",
+     "tool": "설명 df86c1fcab · 입력 e70a91efa7",
+     "rest": [
+      "GET /api/ui/org/distillers"
+     ]
+    },
+    "org_distill_duty_local_ensure": {
+     "scope": "memory",
+     "tool": "설명 aba7b701e1 · 입력 331ca51692",
+     "rest": [
+      "POST /api/ui/org/distillers/local"
+     ]
+    },
+    "org_distill_duty_preview": {
+     "scope": "memory",
+     "tool": "설명 95643978bd · 입력 11915653f3",
+     "rest": [
+      "GET /api/ui/org/distillers/preview",
+      "POST /api/ui/org/distillers/preview"
+     ]
+    },
+    "org_distill_duty_remove": {
+     "scope": "memory",
+     "tool": "설명 527d438561 · 입력 8280322bfa",
+     "rest": [
+      "POST /api/ui/org/distillers/remove"
+     ]
+    },
+    "org_distill_duty_requeue": {
+     "scope": "memory",
+     "tool": "설명 3a62fb9554 · 입력 2c65e6d915",
+     "rest": [
+      "POST /api/ui/org/distillers/requeue"
+     ]
+    },
+    "org_distill_duty_tune": {
+     "scope": "memory",
+     "tool": "설명 de7b3778d6 · 입력 e3ddfae699",
+     "rest": [
+      "POST /api/ui/org/distillers/tune"
+     ]
+    },
+    "org_distill_duty_upsert": {
+     "scope": "memory",
+     "tool": "설명 3c4317f39c · 입력 de8aa42840",
+     "rest": [
+      "POST /api/ui/org/distillers"
+     ]
+    },
+    "org_distill_duty_zotero_ensure": {
+     "scope": "memory",
+     "tool": "설명 102980bc66 · 입력 331ca51692",
+     "rest": [
+      "POST /api/ui/org/distillers/zotero"
+     ]
     },
     "org_distill_trial_get": {
      "scope": "admin",
@@ -8111,101 +8210,9 @@
     },
     "org_distill_trial_start": {
      "scope": "admin",
-     "tool": "설명 59ab3d3676 · 입력 a551ba9030",
+     "tool": "설명 5032353c79 · 입력 cb2ef26f1f",
      "rest": [
       "POST /api/ui/org/distillers/trial"
-     ]
-    },
-    "org_distiller_category_list": {
-     "scope": "memory",
-     "tool": "안 보임",
-     "rest": [
-      "GET /api/ui/org/classifiers"
-     ]
-    },
-    "org_distiller_category_preview": {
-     "scope": "memory",
-     "tool": "설명 b8cf91a0a0 · 입력 a15dad16e1",
-     "rest": [
-      "GET /api/ui/org/classifiers/preview"
-     ]
-    },
-    "org_distiller_category_remove": {
-     "scope": "memory",
-     "tool": "설명 a72083b6ae · 입력 589d046b4b",
-     "rest": [
-      "POST /api/ui/org/classifiers/remove"
-     ]
-    },
-    "org_distiller_category_upsert": {
-     "scope": "memory",
-     "tool": "설명 e387abfbb2 · 입력 5ab4446c8b",
-     "rest": [
-      "POST /api/ui/org/classifiers"
-     ]
-    },
-    "org_distiller_figma_ensure": {
-     "scope": "memory",
-     "tool": "설명 41d9ff509d · 입력 331ca51692",
-     "rest": [
-      "POST /api/ui/org/distillers/figma"
-     ]
-    },
-    "org_distiller_list": {
-     "scope": "memory",
-     "tool": "설명 5d74b66ba3 · 입력 e70a91efa7",
-     "rest": [
-      "GET /api/ui/org/distillers"
-     ]
-    },
-    "org_distiller_local_ensure": {
-     "scope": "memory",
-     "tool": "설명 f6c352e12c · 입력 331ca51692",
-     "rest": [
-      "POST /api/ui/org/distillers/local"
-     ]
-    },
-    "org_distiller_preview": {
-     "scope": "memory",
-     "tool": "설명 ba6f4d746f · 입력 d459e60576",
-     "rest": [
-      "GET /api/ui/org/distillers/preview",
-      "POST /api/ui/org/distillers/preview"
-     ]
-    },
-    "org_distiller_remove": {
-     "scope": "memory",
-     "tool": "설명 3f6c0d0637 · 입력 8280322bfa",
-     "rest": [
-      "POST /api/ui/org/distillers/remove"
-     ]
-    },
-    "org_distiller_requeue": {
-     "scope": "memory",
-     "tool": "설명 607b88d113 · 입력 6788931395",
-     "rest": [
-      "POST /api/ui/org/distillers/requeue"
-     ]
-    },
-    "org_distiller_tune": {
-     "scope": "memory",
-     "tool": "설명 3f8811d2ef · 입력 bdebee7219",
-     "rest": [
-      "POST /api/ui/org/distillers/tune"
-     ]
-    },
-    "org_distiller_upsert": {
-     "scope": "memory",
-     "tool": "설명 13b2e3674c · 입력 87c86c26dc",
-     "rest": [
-      "POST /api/ui/org/distillers"
-     ]
-    },
-    "org_distiller_zotero_ensure": {
-     "scope": "memory",
-     "tool": "설명 4b82aa1ea3 · 입력 331ca51692",
-     "rest": [
-      "POST /api/ui/org/distillers/zotero"
      ]
     },
     "org_ingest_observability": {
@@ -8308,7 +8315,7 @@
     },
     "org_source_channels": {
      "scope": "memory",
-     "tool": "설명 35251d8c72 · 입력 7d3b26cb0b",
+     "tool": "설명 8976fb7c68 · 입력 7d3b26cb0b",
      "rest": [
       "GET /api/ui/org/source-channels"
      ]

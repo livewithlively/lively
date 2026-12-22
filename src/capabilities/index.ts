@@ -120,6 +120,7 @@ import { agentAccessCapabilities } from "./agent-access.js";   // #6666 에이�
 import type { Capability, RestMount } from "./types.js";
 import { DB_TOOLS } from "../tools/db.js";
 import { builtinAutoApproveDefault, type ToolCandidate } from "../mcp/mcp-surface.js";
+import { addFormerNames, currentToolName } from "../mcp/tool-names.js";
 import { z } from "zod";
 import { zodToJsonSchema } from "zod-to-json-schema";
 
@@ -249,9 +250,10 @@ const all: Capability[] = [
 //  ku/knowledge 가 단일 캐노니컬 표면 — 지식 grep/단건 knowledge_grep·knowledge_get, 활동 activity_list·activity_log. REST 전용: GET /api/ui/learn(kind_registry+data_source ground-truth).
 
 export const registry: Map<string, Capability> = new Map(all.map((c) => [c.name, c]));
+for (const c of all) if (c.formerly) addFormerNames(c.name, c.formerly);
 //  앱 동의 빈칸 판정(apps/grant.ts grantGap)이 «그 사람이 쓸 수 없는 도구» 를 세지 않게 — 도구 이름 → 요구 scope 를 알려 준다(앱 v2 #124).
 //   등록부를 부를 때마다 읽으므로 나중에 합류하는 EE 표면도 따라간다.
-setToolScopeResolver((name) => registry.get(name)?.scope ?? null);
+setToolScopeResolver((name) => registry.get(currentToolName(name))?.scope ?? null);
 
 // Enterprise(src/ee) 표면 합류 — 부팅 시 loadEnterprise() 가 EE 를 적재하면 ee/register.ts 가 이걸 호출한다.
 //  ⚠ 반드시 buildToolCandidates()/restMounts() 가 처음 불리기 **전에** 끝나야 한다(index.ts 최상단에서 await).
@@ -267,9 +269,11 @@ export function addEnterpriseCapabilities(caps: Capability[]): void {
 /** 기본 앱의 서버 코드가 내는 도구(#6759 apps/builtin-servers.ts). 역시 buildToolCandidates()/restMounts() 가 처음 불리기 전에 끝나야 한다. 이름이 겹치면 던진다. */
 export function addAppCapabilities(caps: readonly Capability[]): void {
   for (const c of caps) {
-    if (registry.has(c.name)) throw new Error(`도구 이름이 이미 있습니다: ${c.name}`);
+    const taken = [c.name, ...(c.formerly ?? [])].find((n) => registry.has(currentToolName(n)));
+    if (taken) throw new Error(`도구 이름이 이미 있습니다: ${taken}`);
     all.push(c);
     registry.set(c.name, c);
+    if (c.formerly) addFormerNames(c.name, c.formerly);
   }
 }
 
@@ -412,7 +416,7 @@ export function buildToolCandidates(): ToolCandidate[] {
   for (const cap of registry.values()) {
     if (!cap.expose.mcp) continue;
     out.push({
-      name: cap.name, title: cap.title, description: cap.description,
+      name: cap.name, ...(cap.formerly ? { formerly: cap.formerly } : {}), title: cap.title, description: cap.description,
       defaultExposed: cap.expose.mcp, kind: "capability", inputSchema: toInputSchema(cap.input),
       alwaysLoadDefault: cap.meta?.["anthropic/alwaysLoad"] === true,
       autoApproveDefault: builtinAutoApproveDefault(cap.name),

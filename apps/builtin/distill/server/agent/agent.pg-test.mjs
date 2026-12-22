@@ -8,13 +8,14 @@ process.env.LIVELY_TASK_SANDBOX = "off";
 process.env.LIVELY_MEMBER_TASK_CAP = "100";
 const { D, policyWorld } = await import("../../../../../src/v6/record/test-world.mjs");
 
-await policyWorld("distill_agent", async ({ W1, W2, chk, define, inW, own, setAgentRecordEnabled, sql, upsertMember }) => {
+await policyWorld("distill_agent", async ({ W1, W2, access, ask, callIt, chk, decide, define, inW, lively, mcp, mintToken, open, own, setAgentRecordEnabled, setHarnessRule, sql, upsertMember }) => {
   const { askApp, emitToApps } = await import(`${D}/apps/builtin-servers.js`);
   const { cronCapabilities } = await import(`${D}/capabilities/cron.js`);
   const { joinAppTools } = await import(`${D}/apps/builtin-tools.js`);
   await joinAppTools();
-  const { registry } = await import(`${D}/capabilities/index.js`);
-  const user = { userId: "boss", scopes: ["admin", "items", "context", "memory"] };
+  const { buildToolCandidates, registry } = await import(`${D}/capabilities/index.js`);
+  (await import(`${D}/mcp/mcp-surface.js`)).setToolCandidates(buildToolCandidates());
+  const user = { userId: "boss", scopes: ["admin", "runtime", "items", "context", "memory"] };
   const call = (name, input, ws = W1) => inW(ws, () => registry.get(name).handler(input, user, { userId: "boss", actor: "boss", source: "user" }));
   const step = async (name, fn) => { let why = null; try { await fn(); } catch (e) { why = String(e?.stack ?? e).slice(0, 900); } chk(name, why === null, why); };
 
@@ -90,8 +91,8 @@ await policyWorld("distill_agent", async ({ W1, W2, chk, define, inW, own, setAg
     assert.deepEqual([ids.length, new Set(ids.map((r) => r.ws)).size], [2, 2]);
   });
   await step("★ 새로 저장한 업무에는 바로, 옛 버전이 만든 업무에는 다음 정비가 담당을 적는다", async () => {
-    await call("org_distiller_upsert", { key: "fresh", include_channels: ["마"], enabled: false });
-    await call("org_distiller_category_upsert", { key: "fresh-cat", enabled: false });
+    await call("org_distill_duty_upsert", { key: "fresh", include_channels: ["마"], enabled: false });
+    await call("org_distill_duty_category_upsert", { key: "fresh-cat", enabled: false });
     await lane(W1, "old", { channel: "바", enabled: false });
     let l = await lanes();
     assert.deepEqual([!!l.fresh.agent, !!l["fresh-cat"].agent, l.old.agent], [true, true, null]);
@@ -113,19 +114,19 @@ await policyWorld("distill_agent", async ({ W1, W2, chk, define, inW, own, setAg
     assert.deepEqual((await sent("cat")).out, {});
   });
   await step("멈춘 동안 업무를 켜 저장해도 돌지 않고 기다린다. 정비가 돌아도 그대로다", async () => {
-    await call("org_distiller_upsert", { key: "fresh", enabled: true });
+    await call("org_distill_duty_upsert", { key: "fresh", enabled: true });
     await upkeep();
     const l = await lanes();
     assert.deepEqual([l.fresh.enabled, l.fresh.held], [false, true]);
-    const { distiller: row } = await call("org_distiller_upsert", { key: "fresh", enabled: true, note: "x" });
+    const { distiller: row } = await call("org_distill_duty_upsert", { key: "fresh", enabled: true, note: "x" });
     assert.equal(row.enabled, false, "저장한 답도 쉬는 상태다");
   });
   await step("★ 다시 일하게 하면 쉬던 업무만 켜지고, 멈추기 전과 같은 배치가 나간다", async () => {
-    await call("org_distiller_upsert", { key: "a", enabled: false, priority: 3 });   // 저장 화면은 바꾸지 않은 «꺼짐» 도 보낸다
-    await call("org_distiller_upsert", { key: "fresh", enabled: false });
-    await call("org_distiller_category_upsert", { key: "fresh-cat", enabled: true });
+    await call("org_distill_duty_upsert", { key: "a", enabled: false, priority: 3 });   // 저장 화면은 바꾸지 않은 «꺼짐» 도 보낸다
+    await call("org_distill_duty_upsert", { key: "fresh", enabled: false });
+    await call("org_distill_duty_category_upsert", { key: "fresh-cat", enabled: true });
     assert.equal((await lanes())["fresh-cat"].held, true);
-    await call("org_distiller_category_upsert", { key: "fresh-cat", enabled: false });
+    await call("org_distill_duty_category_upsert", { key: "fresh-cat", enabled: false });
     await define(W1, { key: KEY, stage: "working" });
     const l = await lanes();
     assert.deepEqual([l.a.enabled, l.a.held, l.cat.enabled, l.off.enabled], [true, null, true, false]);
@@ -154,20 +155,133 @@ await policyWorld("distill_agent", async ({ W1, W2, chk, define, inW, own, setAg
     assert.deepEqual((await sent("all")).out, plain.out);
   });
 
+  // ── 담당 바꾸기 ──
+  const hand = (key) => call("org_distill_agent_set", { key });
+  const refused = (key, status, re) => assert.rejects(hand(key), (e) => { assert.deepEqual([e.status, re.test(e.message)], [status, true], e.message); return true; });
+  await step("★ 다른 에이전트에게 넘기면 맡은 업무가 모두 넘어가고 배치는 그대로다. 정비가 되돌리지 않는다", async () => {
+    await define(W1, { key: "raon", name: "라온", sponsor_member: "sp", charter_md: "지식을 돌본다" });
+    const was = await lanes();
+    await lane(W1, "loose", { channel: "사", enabled: false });
+    const out = await hand("raon");
+    assert.deepEqual([out.agent.key, (await call("org_distill_duty_list")).agent.name], ["raon", "라온"]);
+    await upkeep();
+    const now = await lanes();
+    for (const [key, l] of Object.entries(was)) assert.deepEqual(now[key], { ...l, agent: "raon" }, key);
+    assert.deepEqual([now.loose.agent, (await charge()).agent_key, (await agents()).length], ["raon", "raon", 1]);
+    assert.deepEqual((await sent("all")).out, plain.out);
+  });
+  await step("멈춘 에이전트에서 일하는 에이전트로 넘기면 쉬던 업무가 다시 돈다", async () => {
+    await define(W1, { key: "raon", stage: "paused" });
+    assert.deepEqual([(await lanes()).a.enabled, (await sent("all")).out], [false, {}]);
+    await hand(KEY);
+    assert.deepEqual([(await lanes()).a.enabled, (await lanes()).a.agent], [true, KEY]);
+    assert.deepEqual((await sent("all")).out, plain.out);
+  });
+  await step("★ 정비가 차례를 기다리는 사이 사람이 담당을 바꿨으면 그 담당에게 잇는다", async () => {
+    const { withDistillDispatch } = await import(`${D}/builtin-apps/distill/server/distill/dispatch-lock.js`);
+    const soon = () => new Promise((r) => setTimeout(r, 400));
+    await define(W1, { key: "raon", stage: "working" });
+    await lane(W1, "waits", { channel: "아", enabled: false });
+    let free; const busy = inW(W1, () => withDistillDispatch(() => new Promise((r) => { free = r; })));
+    const handed = hand("raon"); await soon();
+    const kept = upkeep(); await soon();
+    assert.equal((await charge()).agent_key, KEY, "배치를 고르는 중에는 바꾸지 않고 차례를 기다린다");
+    free(); await Promise.all([busy, handed, kept]);
+    const l = await lanes();
+    assert.deepEqual([(await charge()).agent_key, l.a.agent, l.waits.agent], ["raon", "raon", "raon"]);
+    await hand(KEY); await sql(W1, `DELETE FROM org_distiller WHERE key = 'waits'`); await define(W1, { key: "raon", stage: "paused" });
+  });
+  await step("담당은 관리자만 바꾼다", async () => {
+    assert.equal(registry.get("org_distill_agent_set").scope, "admin");
+  });
+  await step("멈췄거나 물러났거나 없는 에이전트, 에이전트 기능을 끈 곳에서는 받지 않고 아무것도 바꾸지 않는다", async () => {
+    const was = [await charge(), await lanes()];
+    await refused("raon", 409, /멈춰/); await refused("nobody", 404, /없습니다/); await refused(" ", 400, /key/);
+    await define(W1, { key: "raon", stage: "retired" });
+    await refused("raon", 409, /물러난/);
+    await inW(W1, () => setAgentRecordEnabled(false, "pgt", "pgt"));
+    await refused(KEY, 409, /에이전트 기능/);
+    assert.equal((await call("org_distill_duty_list")).agent, null);
+    await inW(W1, () => setAgentRecordEnabled(true, "pgt", "pgt"));
+    assert.deepEqual([await charge(), await lanes()], was);
+  });
+
+  // ── 옛 도구 이름 — 관리자의 진짜 토큰으로 /mcp 를 부른다 ──
+  const boss = (await inW(W1, () => mintToken({ userId: "boss", memberId: "boss", scopes: ["admin", "runtime", "items", "context", "memory"], label: "device-cli" }, "pgt"))).token;
+  await step("★ 옛 이름으로 불러도 같은 도구가 답하고, 도구 목록에는 새 이름만 있다", async () => {
+    const { tools } = (await mcp(boss, "tools/list", {})).result, names = tools.map((x) => x.name);
+    assert.deepEqual(names.filter((n) => n.startsWith("org_distiller_")), []);
+    assert.ok(names.includes("org_distill_duty_list") && names.includes("org_distill_duty_category_upsert"));
+    for (const [old, now] of [["org_distiller_list", "org_distill_duty_list"], ["org_distiller_preview", "org_distill_duty_preview"]]) {
+      const [a, b] = [await callIt(boss, old, { key: "a" }), await callIt(boss, now, { key: "a" })];
+      assert.ok(a.json && !a.json.error, a.text); assert.deepEqual(Object.keys(a.json), Object.keys(b.json), old);
+    }
+  });
+  await step("★ 옛 이름으로 꺼 두었거나 금지한 도구는 새 이름으로도 꺼져 있다. 새 이름으로 다시 정하면 그것을 따른다", async () => {
+    const seen = async () => (await mcp(boss, "tools/list", {})).result.tools.some((x) => x.name === "org_distill_duty_tune");
+    const works = async (name = "org_distill_duty_tune") => { const r = await callIt(boss, name, { key: "a" }); return !!r.json && !r.json.error; };
+    assert.deepEqual([await seen(), await works(), await works("org_distiller_tune")], [true, true, true]);
+    await sql(W1, `INSERT INTO org_tool(name, kind, enabled, auto_approve) VALUES('org_distiller_tune', 'builtin', false, false)`);
+    assert.deepEqual([await seen(), await works(), await works("org_distiller_tune")], [false, false, false]);
+    const shown = (await call("org_tools")).tools.filter((x) => /_tune$/.test(x.name));
+    assert.deepEqual(shown.map((x) => [x.name, x.enabled]), [["org_distill_duty_tune", false]]);
+    await call("org_tool_upsert", { name: "org_distill_duty_tune", kind: "builtin", enabled: true });
+    assert.deepEqual([await seen(), await works()], [true, true]);
+    assert.equal((await sql(W1, `SELECT auto_approve FROM org_tool WHERE name = 'org_distill_duty_tune'`))[0].auto_approve, false, "함께 정해 둔 값은 이어받는다");
+    await call("org_tool_upsert", { name: "org_distiller_tune", kind: "builtin", enabled: false });
+    assert.deepEqual([await seen(), await works()], [false, false], "옛 이름으로 저장해도 새 이름의 설정이다");
+    await call("org_tool_remove", { name: "org_distill_duty_tune" });
+    assert.deepEqual(await sql(W1, `SELECT name FROM org_tool WHERE name ~ '_tune$'`), [], "기본으로 되돌리면 옛 이름의 설정도 지운다");
+
+    const rule = (id, to) => inW(W1, () => setHarnessRule({ kind: "tool", id, subject: { kind: "all", id: "" } }, to, null, {}));
+    await rule("org_distill_duty_tune", "forbid");
+    await sql(W1, `UPDATE org_harness_rule SET asset_id = 'org_distiller_tune' WHERE asset_id = 'org_distill_duty_tune'`);
+    assert.deepEqual([await seen(), await works(), await works("org_distiller_tune")], [false, false, false]);
+    await rule("org_distiller_tune", null);
+    assert.deepEqual([await seen(), await works()], [true, true]);
+  });
+  await step("에이전트의 손발에 옛 이름이 적혀 있으면 새 도구를 쥔 것이다", async () => {
+    await sql(W1, `UPDATE agent SET tools = '["org_distiller_list"]'::jsonb WHERE key = $1`, [KEY]);
+    const { r } = await open({ agent: KEY, actor: lively("boss", "관리자") });
+    assert.ok(r.ok, JSON.stringify(r));
+    assert.deepEqual(["org_distill_duty_list", "org_distiller_list"].map((n) => r.policy.tools.includes(n)), [true, false]);
+    await sql(W1, `UPDATE agent SET tools = '["knowledge_search"]'::jsonb WHERE key = $1`, [KEY]);
+  });
+
+  await step("★ 이름이 바뀌기 전에 청하고 허락한 권한은 새 이름에도 듣는다", async () => {
+    const me = lively("boss", "관리자"), { id, r } = await open({ agent: KEY, actor: me });
+    assert.ok(r.ok, JSON.stringify(r));
+    const o = { actor: me }, first = await ask(id, "org_distiller_list", "*", o);
+    assert.equal(first.effect, "approval_required", JSON.stringify(first));
+    await own.query(`UPDATE agent_access_request SET capability = 'org_distiller_list' WHERE run_id = $1`, [id]);
+    assert.equal((await ask(id, "org_distill_duty_list", "*", o)).approvalId, first.approvalId, "같은 요청이 두 장이 되지 않는다");
+    assert.equal((await decide(first.approvalId, me, "conversation")).status, "granted");
+    await own.query(`UPDATE agent_access_grant SET capability = 'org_distiller_list' WHERE run_id = $1 OR conversation_id = 'c1'`, [id]);
+    assert.deepEqual([(await ask(id, "org_distill_duty_list", "*", o)).effect, (await ask(id, "org_distiller_list", "*", o)).effect], ["allow", "allow"]);
+    const run = await inW(W1, async () => (await import(`${D}/v6/record/run-store.js`)).loadRun(id));
+    assert.deepEqual([(await inW(W1, () => access.liveGrants(run))).map((g) => g.capability), !!(await inW(W1, () => access.findGrant(run, "org_distill_duty_list", "*")))], [["org_distill_duty_list"], true]);
+    const again = await open({ agent: KEY, actor: me });
+    assert.ok(again.r.policy.tools.includes("org_distill_duty_list"), JSON.stringify(again.r.policy.tools));
+  });
+  await step("앱은 옛 이름으로도 제 도구를 만들지 못한다 — 부르면 새 이름의 도구로 바뀌는 이름이다", async () => {
+    const { assertToolName } = await import(`${D}/org/asset-id.js`);
+    for (const n of ["org_distiller_remove", "org_distill_duty_remove"]) assert.throws(() => assertToolName(n, "app_mcp"), /빌트인 도구와 충돌/, n);
+  });
+
   // ── 물러남 ──
   await step("★ 맡은 일이 켜져 있으면 물러나지 못하고, 무엇이 남았는지 말한다", async () => {
     await assert.rejects(define(W1, { key: KEY, stage: "retired" }), /맡은 일이 \d+개 있다\(.*a.*붙이기/);
     assert.equal((await agents())[0].stage, "working");
   });
   await step("업무를 다 끄고 물러나게 하면 새 에이전트를 세우지 않는다. 업무를 다시 켜면 세워 맡긴다", async () => {
-    await call("org_distiller_upsert", { key: "a", enabled: false }); await call("org_distiller_upsert", { key: "login", enabled: true }); await call("org_distiller_upsert", { key: "login", enabled: false });
-    await call("org_distiller_category_upsert", { key: "cat", enabled: false });
+    await call("org_distill_duty_upsert", { key: "a", enabled: false }); await call("org_distill_duty_upsert", { key: "login", enabled: true }); await call("org_distill_duty_upsert", { key: "login", enabled: false });
+    await call("org_distill_duty_category_upsert", { key: "cat", enabled: false });
     //  카테고리 붙이기 정기 작업은 켜 둔다 — 새 워크스페이스에서 기본으로 켜져 있고, 맡은 업무로 세지 않는다.
     await sql(W1, `UPDATE org_cron SET enabled = false WHERE action <> 'classify_knowledge_headless'`);
     await define(W1, { key: KEY, stage: "retired" });
     await upkeep();
     assert.equal((await agents()).filter((a) => a.stage !== "retired").length, 0);
-    await sql(W1, `UPDATE org_cron SET enabled = true`); await call("org_distiller_upsert", { key: "a", enabled: true });
+    await sql(W1, `UPDATE org_cron SET enabled = true`); await call("org_distill_duty_upsert", { key: "a", enabled: true });
     await upkeep();
     const [next] = (await agents()).filter((a) => a.stage !== "retired");
     assert.notEqual(next.key, KEY);
