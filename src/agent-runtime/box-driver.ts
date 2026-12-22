@@ -240,13 +240,13 @@ export function boxDriver(d:BoxDeps) {
       for (const f of kept?.side??[]) await stage(seat,base,"side/"+f.name,await sideBytes(m,kept!,f));
       // 예약은 한 번 쓰면 사라지고, 그 컴퓨터의 에이전트가 다시 떴어도 사라진다. 띄우기 직전에 다시 받는다.
       const held=await take(to,m.request);
-      if (!held?.ok) throw new Hold(held?.code==="capacity" || held?.code==="limit" ? "no-room" : "unreachable",held?{reason:held.reason}:undefined);
+      if (!held || (!held.ok && !held.soft)) throw new Hold(held?.code==="capacity" || held?.code==="limit" ? "no-room" : "unreachable",held?{reason:held.reason}:undefined);
       // 새 자리는 방금 알려 준 제 시각부터 임대를 센다. 시작 요청이 늦게 닿으면(잠들었다 깬 컴퓨터) 스스로 거절한다.
       // 중앙은 그 답을 받은 지금부터 센다. 늘 새 자리보다 늦게 끝난다. 새 자리의 첫 갱신이 이 행을 찾아야 하므로 띄우기 전에 연다.
       const leased=to.place.kind==="node", clock=leased ? await seat("observe",ref(to)) : null;
       if (leased && !await grantLease(itemsPool,to)) return "refused";
       d.arriving(to.place,to.run);
-      const r=await seat("start",{...base,input:{...made.input,seat:{attempt:to.attempt,reservation:held.reservation.id}},invites:made.invites,leased,from:clock?.at,
+      const r=await seat("start",{...base,input:{...made.input,...(held.ok ? {seat:{attempt:to.attempt,reservation:held.reservation.id}} : {})},invites:made.invites,leased,from:clock?.at,
         transcript:{bytes:turn.transcript.length,sha256:sha256(turn.transcript)}},90_000);
       if (r.state==="running") {
         // 이어 열기에 실패하면 하네스는 곧 끝나고 런처 셸만 남는다. 잠깐 뒤에도 하네스가 있는지 본다.
@@ -294,8 +294,9 @@ export function boxDriver(d:BoxDeps) {
     seats:a=>d.candidates(a),
     relayAvailable:async()=>false, resizeAvailable:async()=>false,
     async reserve(to,need):Promise<Seat|null> {
-      const r=d.online(to.place) ? await take(to,need) : null;
-      return r?.ok ? {id:r.reservation.id,attempt:to.attempt,place:to.place,expiresAt:d.now()+r.reservation.expiresAt-r.at} : null;
+      const r=d.online(to.place) ? await take(to,need) : null, seat={attempt:to.attempt,place:to.place};
+      if (r && !r.ok && r.soft) return {...seat,id:"open-"+to.attempt,expiresAt:d.now()+RESERVE_MS};
+      return r?.ok ? {...seat,id:r.reservation.id,expiresAt:d.now()+r.reservation.expiresAt-r.at} : null;
     },
     valid:async s=>d.online(s.place),
     // 닿지 못하면 그대로 둔다. 쓰지 않은 예약은 기한이 지나면 사라진다.

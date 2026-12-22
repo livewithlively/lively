@@ -44,7 +44,8 @@ export function capsOf(place:Location):Promise<ExecCapabilities|null> {
 /** 하네스 하나가 뜨는 데 필요한 메모리(MiB). 기본 사양을 말하지 않는 자리에서 쓴다(local-seats PLAIN_SEAT_MB와 같다). */
 const PLAIN_MB=1024;
 const room=(c:ExecCapabilities|null)=>c ? {availableCpus:c.available.cpus,availableMb:c.available.memMb,maxMb:c.memMb.maxPerSeat} : {availableCpus:ROOMY.cpus,availableMb:ROOMY.memMb};
-const full=(c:ExecCapabilities|null)=>!!c && c.available.memMb<(c.defaults?.memMb ?? PLAIN_MB);
+// 상한을 거는 자리만 막는다. 하네스가 바로 뜨는 컴퓨터의 여유는 보여 주기만 한다. 새 세션을 띄울 때도 막지 않는다.
+const full=(c:ExecCapabilities|null)=>!!c?.isolated && c.available.memMb<(c.defaults?.memMb ?? PLAIN_MB);
 
 export async function boxRow(id:string):Promise<BoxRow|null> {
   const s=await getSessionState(id);

@@ -53,6 +53,8 @@ const replies = {
     z.object({
       ok: z.literal(false), at, code: z.enum(["capacity", "limit", "not-ready", "retired", "conflict", "unsupported"]), reason: code,
       available: z.object({ cpus: amount, memMb: amount }).optional(),
+      /** 여유가 모자라 보이지만 막을 근거는 아니다. 예약 없이 띄워도 된다. */
+      soft: z.literal(true).optional(),
     }),
   ]),
   release: z.object({ ok: z.literal(true) }),

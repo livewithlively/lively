@@ -52,8 +52,8 @@ class Computer {
       case "start": {
         if (this.retired.has(a.attempt)) return {state:"refused",code:"retired"};
         if (s) return {state:s.attempt===a.attempt?"running":"refused"};
-        if (a.input.seat?.attempt!==a.attempt || this.seats.get(a.attempt)!==a.input.seat.reservation) return {state:"refused",code:"create",reason:"예약한 자리가 없습니다"};
-        this.seats.delete(a.attempt); this.spec=a.input.seat;
+        if (this.full!=="soft" && (a.input.seat?.attempt!==a.attempt || this.seats.get(a.attempt)!==a.input.seat.reservation)) return {state:"refused",code:"create",reason:"예약한 자리가 없습니다"};
+        this.seats.delete(a.attempt);
         const text=this.homes.get(a.session);
         if (!text || sha256(text)!==a.transcript.sha256) return {state:"refused",code:"transcript"};
         const side=[...this.homes].filter(([k])=>k.startsWith(a.session+"/")).map(([k,b])=>[k.slice(a.session.length+1),b]);
@@ -61,7 +61,7 @@ class Computer {
         return {state:"running"};
       }
       // 예약은 한 번 쓰면 사라지고, 에이전트가 다시 떠도 사라진다. 같은 시도로 다시 부르면 같은 번호다.
-      case "reserve": { const id=this.seats.get(a.attempt)??"rs."+randomUUID(); if (this.full) return {ok:false,at,code:"capacity",reason:"node-memory"}; this.seats.set(a.attempt,id);
+      case "reserve": { const id=this.seats.get(a.attempt)??"rs."+randomUUID(); if (this.full) return {ok:false,at,code:"capacity",reason:"node-memory",...(this.full==="soft"?{soft:true}:{})}; this.seats.set(a.attempt,id);
         return {ok:true,at,reservation:{id,attempt:a.attempt,expiresAt:at+a.ttlMs,cpus:a.need.cpus,memMb:a.need.memMb,requestMb:1024}}; }
       case "release": if (this.seats.get(a.attempt)===a.reservation) this.seats.delete(a.attempt); return {ok:true};
       case "observe": return {state:s ? "running" : "gone",harness:s?.harness??true,dir:"/on/"+this.name,at};
@@ -275,6 +275,8 @@ const cases={
     // 원본을 끝낸 다음 자리가 차 있으면 까닭을 남기고 기다린다.
     w.pc.fail.files=async()=>{ delete w.pc.fail.files; w.pc.full=true; }; await w.go(w.pc); await w.until(async()=>(await placeStatus(w.id,w.owner)).move?.held?.code==="no-room","자리 없음"); assert.deepEqual(w.where(),[]);
     w.pc.full=false; await recoverTransfers(); assert.equal(await w.stage(),"running"); assert.deepEqual(w.where(),["pc"]);
+    // 상한을 걸 수 없는 컴퓨터의 «여유 부족»은 짐작이다. 새 세션처럼 막지 않는다.
+    w.mac.full="soft"; assert.equal((await w.go(w.mac)).status,"reserved"); await w.until(async()=>await w.stage()==="running" && w.where()[0]==="mac","예약 없이 재개");
   },
   "사양만 바꾸면 턴이 끝난 뒤 같은 자리에서 새 시도로 다시 열고, 이어 갈 말을 한 번 넣는다":async()=>{
     const w=await world(), before=await w.driver.resolve(w.id), asked=[]; w.central.fail.reserve=async a=>{ asked.push(a.need); }; w.phases.idle=false;
