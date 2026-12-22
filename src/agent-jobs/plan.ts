@@ -36,6 +36,7 @@ export const ANSWERS_MAX = 50;
  *  도구를 불렀어도 열리지 않았으면(오류 · 이미 허용 · 거절) 그 턴의 글은 답이다. 도구가 돌려주는 칸은 capabilities/conversation-ask · agent-access 가 정한다(runner-answers.test 가 견준다).
  */
 export const ASK_MARKS: Readonly<Record<string, string>> = Object.freeze({
+  mcp__lively__conversation_agent: String.raw`"relayed"\s*:\s*true`,
   mcp__lively__conversation_ask: String.raw`"asked"\s*:\s*true`,
   mcp__lively__access_request: String.raw`"effect"\s*:\s*"approval_required"`,
   //  그 밖의 라이블리 도구 — 지우기 · 공개범위 바꾸기처럼 본인 확인을 먼저 받는 도구는 스스로 이 표시를 돌려준다(capabilities/index). 확인받는 도구가 늘어도 여기는 그대로다.
