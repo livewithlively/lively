@@ -100,7 +100,9 @@ export async function carriedPoint(a:Pick<Attempt,"run"|"attempt">):Promise<Chec
   return p;
 }
 async function pointOf(db:Db,s:Ran,p:Point,transcript:string,bytes:number,read:number[]):Promise<Checkpoint> {
-  const ops=Number((await one(db,"SELECT COALESCE(MAX(op),0) AS n FROM org_execution_effect WHERE run_ref=$1",[s.run]))?.n);
+  // 끝을 적지 않은 것은 백그라운드로 띄운 명령이나 하위 에이전트가 한 동작이다. 결과를 이 기록이 아직 모를 수 있어 그 앞까지만 확정한다.
+  const ops=Number((await one(db,`SELECT COALESCE(MIN(op) FILTER (WHERE attempt=$2 AND done_at IS NULL AND replay_of IS NULL)-1,MAX(op),0) AS n
+    FROM org_execution_effect WHERE run_ref=$1`,[s.run,s.attempt]))?.n);
   const seal:Seal={v:1,session:s.session,bytes,project:null,scope:"run",inputs:"run",waiting:[],ops,...(p.conversation ? {talk:p.conversation} : {}),read,...(p.last ? {last:true} : {})};
   const body:Omit<Checkpoint,"id">={seal,attempt:s.attempt,transcript,files:p.files,approvals:"run",tools:"run",inputSeq:0,unknownWrites:0,runningJobs:0,conflicted:false};
   return {...body,id:versionOf([s.run,body])};
@@ -135,8 +137,8 @@ export async function savePoint(session:string,p:Point,gz:Buffer|null,rawBytes:n
     if (gz && p.last && !await one(c,`UPDATE org_agent_job SET transcript=$2,transcript_conv=$3,transcript_bytes=$4,conversation_id=$3,updated_at=now() WHERE id=$1 AND status='running' RETURNING id`,
       [s.job,gz,p.conversation,rawBytes])) return false;
     await markRead(c,s.id,s.segment,p.read);
-    // 도구가 모두 끝난 자리다. 끝을 적지 못한 바깥 동작도 결과를 모르는 것이 아니다.
-    await c.query("UPDATE org_execution_effect SET done_at=now() WHERE run_ref=$1 AND attempt=$2 AND call_id IS NOT NULL AND done_at IS NULL",[s.run,a.attempt]);
+    // 하네스가 끝났으면 끝을 적지 않은 바깥 동작도 더는 돌고 있지 않고, 그 결과는 기록에 있다.
+    if (p.last) await c.query("UPDATE org_execution_effect SET done_at=now() WHERE run_ref=$1 AND attempt=$2 AND call_id IS NOT NULL AND done_at IS NULL",[s.run,a.attempt]);
     const read=gz ? (await q(c,"SELECT id FROM org_agent_run_input WHERE run_id=$1 AND sent_segment=$2 AND read_at IS NOT NULL AND (read_at=sent_at OR id=ANY($3::bigint[])) ORDER BY id",[s.id,s.segment,p.read])).map(r=>Number(r.id)) : [];
     await saveConfirmed(c,a,await pointOf(c,s,p,talk,gz?.length ?? 0,read));
     return true;

@@ -40,7 +40,9 @@ async function openSeat(a:Args,osUser:string,cwd:string,limits?:SeatLimits):Prom
   const p=await effectiveSessionMemoryPolicy(()=>getRuntimeConfig().then(c=>c.session_memory_policy)), memMb=p.per_session_max_mb>0 ? p.per_session_max_mb : p.per_session_high_mb;
   const apps=await gatewayCapability("sessionAppFolders")?.listFor(session).catch(()=>undefined);
   const made=await ensureSessionContainerViaRelay(sessionEnsureArgv(slug),{sessionId:session,osUser,cwd,memMb,memRequestMb:p.per_session_request_mb,tmux:"inside",
-    attempt,seat:{reservation:r.reservation.id},...(apps?.length?{apps}:{})});
+    attempt,seat:{reservation:r.reservation.id},...(apps?.length?{apps}:{})})
+    // 띄우기 전에 오래 비어 있으면 브로커가 거둔다. 끝난 시도의 번호로는 다시 열지 못한다(lvly-cloud sessiontenure).
+    .catch((e:Error)=>{ throw /LVLY_SEAT_GONE/.test(e.message) ? Object.assign(Error("자리가 거둬졌습니다"),{code:"seat-gone"}) : e; });
   if (made.attempt!==attempt) throw Object.assign(Error("이 노드의 브로커가 자리 예약을 모르는 옛 판입니다"),{code:"old-broker"});
   // 앞서 연 컨테이너를 그대로 쓰면 이번 예약은 남는다. 남아 있는 동안 브로커는 아직 띄우지 않은 시도로 보고 임대를 받지 않는다.
   if (!made.created) await releaseSeat({attempt,reservation:r.reservation.id});

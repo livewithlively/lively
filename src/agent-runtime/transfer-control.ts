@@ -23,7 +23,7 @@ export interface TransferBackend extends TransferHost {
   // 재접속·이동 후 재전송이면 같은 번호, 동일 인수라도 새 동작이면 새 번호를 돌려준다. 모르면 null이다.
   operation?(a:Attempt,request:ProxyRequest):Promise<number|null>;
   // 새 자리로 확정된 다음 한 번. 이어 갈 말을 넣고 밀린 입력을 전한다. 여러 번 불려도 한 번만 한다.
-  finished?(m:Transfer,text:(o:{replay:number;queued:number})=>string|null):Promise<void>;
+  finished?(m:Transfer,text:(o:{replay:number;queued:number;dropped:number})=>string|null):Promise<void>;
   /** 지금 턴이 끝나 있나. 모르면 false다. 턴이 끝난 보고를 기다린다. */
   idle?(a:Attempt):Promise<boolean>;
   /** 끊긴 시도에 하던 턴이나 전달하지 못한 말이 남아 있나. */
@@ -113,7 +113,7 @@ async function push(h:TransferBackend,id:string):Promise<string> {
     const confirmed=m.lost ? await lastConfirmed(m.from) : null;
     const effects=m.lost ? await replayedEffects(m.id) : [], aside=(await moveNote(m.id))?.aside ?? null;
     await h.finished(m,o=>!m.lost ? movedText(m,{from,to,aside}) : m.lost.idle && !effects.length && !aside && !o.replay && !o.queued ? null :
-      recoveredText({from,to,at:confirmed?.at??m.lost.at,replay:o.replay,effects,aside}));
+      recoveredText({from,to,at:confirmed?.at??m.lost.at,replay:o.replay,dropped:o.dropped,effects,aside}));
   }
   return result;
 }
@@ -328,11 +328,13 @@ async function reroute(h:TransferBackend,id:string) {
   }
 }
 
+/** 끝난 턴이 둘 이상 중앙에 남지 않았다. 하나까지는 다시 해도 되지만, 그보다 많으면 끝낸 일을 되풀이하지 않고 그 컴퓨터를 기다린다. */
+export const behind=(l:LeaseRow)=>Number(l.state.missed ?? 0)>=2;
 /**
  * 갱신이 끊긴 시도를 중앙이 이어받는다. 하던 일이 있을 때만 한다. 쉬던 세션은 그 컴퓨터가 돌아오면 그대로 이어지므로 표시만 남긴다.
  * force는 사람이 끊긴 세션에 말을 걸었거나 직접 이어받기를 고른 경우다.
  */
-export async function takeOver(l:LeaseRow,force=false):Promise<"started"|"idle"|"unconfirmed"|"login"|"unavailable"|"stale"> {
+export async function takeOver(l:LeaseRow,force=false):Promise<"started"|"idle"|"unconfirmed"|"behind"|"login"|"unavailable"|"stale"> {
   const h=backend(currentWorkspaceId());
   if (!h) return "unavailable";
   const a=await h.resolve(l.run);
@@ -355,9 +357,11 @@ export async function takeOver(l:LeaseRow,force=false):Promise<"started"|"idle"|
   if (!force && !leaving && idle) { await noteLease(l.run,l.attempt,{waiting:"idle"}); return "idle"; }
   const last=await sessionPoint(a);
   if (!last) { await noteLease(l.run,l.attempt,{waiting:"unconfirmed"}); return "unconfirmed"; }
+  if (!force && behind(l)) { await noteLease(l.run,l.attempt,{waiting:"behind"}); return "behind"; }
   const plan=(to:Pick<MoveRequest,"destination"|"chosen">)=>transfers(transferJournal(),h).plan(randomUUID(),randomUUID(),a,
     {reason:"node-lost",remaining:"끊긴 턴을 이어서 진행한다",tools:[],...to},
-    {at:h.now(),leaseUntil:l.leaseUntil,confirmed:last.id,...(idle && l.state.settled!==false?{idle:true as const}:{})}); // 띄워 둔 서버가 있었으면 이어지지 않는다고 알린다
+    {at:h.now(),leaseUntil:l.leaseUntil,confirmed:last.id,...(idle && l.state.settled!==false?{idle:true as const}:{}), // 띄워 둔 서버가 있었으면 이어지지 않는다고 알린다
+      ...(typeof l.state.stopped==="number"?{stopped:l.state.stopped}:{})});
   const m=leaving && await plan({destination:open!.to.place,...(leaving.chosen?{chosen:true as const}:{})}) || await plan({destination:{kind:"central"}});
   if (!m) {
     // 로그인하면 풀리는 것은 가려서 알린다. 로그인은 여기에 알려 오지 않으므로 가끔 다시 본다(overdueLeases).
