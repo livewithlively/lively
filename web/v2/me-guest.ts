@@ -21,6 +21,11 @@ export function guestBridge(): GuestBridge | null {
   return g && typeof g.state === 'function' && typeof g.enable === 'function' ? g : null;
 }
 
+/** 이 컴퓨터의 격리 실행이 쓰는 노드 번호. 앱이 아니거나 아직 준비하지 않았으면 빈 글이다. */
+export async function guestNodeHere(): Promise<string> {
+  try { const s = await guestBridge()?.state() as { node?: unknown } | null | undefined; return typeof s?.node === 'string' ? s.node : ''; } catch (_) { return ''; }
+}
+
 /** 다리의 답을 읽는다. 그만둔 것은 실패가 아니다. */
 async function ask(fn: () => Promise<unknown>): Promise<{ ok: boolean; cancelled: boolean; text: string }> {
   try {
