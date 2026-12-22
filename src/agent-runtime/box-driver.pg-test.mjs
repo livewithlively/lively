@@ -11,6 +11,7 @@ import { grantLease, lastConfirmed, leaseOf, renewLeases } from "../../dist/agen
 import { blobFor, manifestFor, openTicket, putBlob, saveManifest, TICKET_HEADER } from "../../dist/agent-runtime/transfer-files.js";
 import { currentWorkspaceId } from "../../dist/agent-runtime/ports.js";
 import { sideDigest } from "../../dist/node/exec-seat.js";
+import { seatCall } from "../../dist/agent-runtime/execution-target.js";
 
 if (!process.env.ITEMS_DATABASE_URL) throw Error("ITEMS_DATABASE_URL 필요");
 const sql=(s,p=[])=>itemsPool.query(s,p);
@@ -90,9 +91,9 @@ async function world(o={}) {
   here.disk.set("notes.md","첫 판");
   const delivered=[], phases={idle:true}, deny=new Set();
   const driver=boxDriver({
-    now:Date.now, seat:p=>at(p).call, online:p=>at(p).online, sleep:async()=>{},
+    now:Date.now, seat:p=>seatCall(at(p).call), online:p=>at(p).online, sleep:async()=>{},
     row:async sid=>{ const r=await one(itemsPool,`SELECT id,owner,harness,node_id,claude_session_id AS conversation,transcript_path,project_id,root_key,subpath,dir,kind,incognito,
-      exited_at IS NOT NULL AS exited,superseded_by IS NOT NULL AS superseded FROM org_session_state WHERE id=$1`,[sid]); return r?{...r,project_id:r.project_id===null?null:Number(r.project_id)}:null; },
+      exited_at IS NOT NULL AS exited,superseded_by IS NOT NULL AS superseded FROM org_session_state WHERE id=$1`,[sid]); return r?{...r,project_id:r.project_id===null?null:Number(r.project_id),folder:r.subpath||null}:null; },
     candidates:async a=>all.map(c=>({workspace:a.workspace,place:c.place,os:"linux",tools:[],harnesses:["claude"],online:c.online,isolated:c===central,availableCpus:8,availableMb:8192})),
     allowed:async(a,b)=>!deny.has(at(b.place).name),
     launch:async(row,to)=>({user:{userId:row.owner},input:{rootKey:row.root_key,subpath:row.subpath,preissued:{id:row.id}},invites:[]}),

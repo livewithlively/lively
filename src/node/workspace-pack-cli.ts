@@ -3,7 +3,7 @@
 //
 // 토큰은 요청 머리말에만 쓴다. 답과 오류 문구에는 주소, 머리말, 파일 내용을 넣지 않는다.
 import { createHash, randomBytes } from "node:crypto";
-import { createReadStream, createWriteStream } from "node:fs";
+import { createReadStream, createWriteStream, existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import http, { type IncomingMessage } from "node:http";
 import https from "node:https";
@@ -141,7 +141,8 @@ async function run(input:Record<string,unknown>):Promise<Record<string,unknown>>
           return files.get(sha)!;
         },
         baseRepo:async repo=>{
-          const dir=Object.hasOwn(repos,repo.path) ? repos[repo.path] : null;
+          // 이미 있는 저장소에 커밋만 모자란 경우에는 그 자리에서 받는다.
+          const here=join(root,repo.path), dir=Object.hasOwn(repos,repo.path) ? repos[repo.path] : existsSync(join(here,".git")) ? here : null;
           if (dir!==null && !asked.has(repo.path)) { asked.add(repo.path); await fetchNeeds(dir,repo,tmp); }
           return dir;
         }});

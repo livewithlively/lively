@@ -146,7 +146,7 @@ export async function requestTransfer(session:string, run:string|undefined, owne
   const move=await transfers(transferJournal(),h).plan(randomUUID(),randomUUID(),a,need);
   if (!move) return {status:"unavailable"};
   // 이미 턴이 끝나 있으면 다음 턴을 기다릴 까닭이 없다.
-  if (!run && await h.idle?.(a)) void drive(h,move.id).catch(e=>logger.warn({err:(e as Error).message,move:move.id},"세션 이동을 시작하지 못해 다음 정비로 미룬다"));
+  if (!run) void carryOn(h,move).catch(e=>logger.warn({err:(e as Error).message,move:move.id},"세션 이동을 시작하지 못해 다음 정비로 미룬다"));
   return publicPlan(move);
 }
 
@@ -208,6 +208,7 @@ export async function transferAtBoundary(source:{session:string}|{job:number}) {
   if (!a || a.workspace!==currentWorkspaceId()) return false;
   const m=await transferFor(a);
   if (!m || m.from.attempt!==a.attempt) return false;
+  nudges.delete(m.id);
   const result=await drive(h,m.id).catch(e=>{ logger.warn({err:(e as Error).message,move:m.id},"세션 이동이 중간에 멈췄다. 정비가 잇는다"); return "unknown"; });
   if ("job" in source) {
     // 결과 보고는 재시도 기회가 한정되어 있다. 저장 전이면 인계를 철회하고 원래 결과를 기록한다.
@@ -231,7 +232,7 @@ export async function recoverTransfers() {
 // 예약만 있는 턴은 아직 작업 중일 수 있다. 자리를 붙들어 둔 채 턴이 끝나기를 기다린다.
 async function carryOn(h:TransferBackend,m:Transfer):Promise<void> {
   if (m.stage==="reserved" && !m.lost && m.seat.expiresAt>h.now() && !await h.idle?.(m.from)) {
-    nudges.delete(m.id);
+    nudge(h,m.id); // 끝났다는 보고와 이 확인이 엇갈릴 수 있다. 잠시 더 보고, 그다음은 보고를 기다린다.
     if (m.seat.expiresAt-h.now()<5*60_000 && h.now()-m.created<WAIT_TURN_MS) {
       const seat=await h.reserve(m.to,m.request);
       if (seat && !await extendSeat(m,seat)) await h.release(seat);

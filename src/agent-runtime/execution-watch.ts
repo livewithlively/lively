@@ -4,7 +4,10 @@ import { logger } from "../log.js";
 import { getNode } from "../node/store.js";
 import { listCentralSessions, nodeOnline, nodeRpc, nodeSessionRow, nodeSupports, onNodeLease } from "../node/registry.js";
 import { currentTenant, withTenant } from "../org/tenant-context.js";
-import { boxes, portableRoot } from "./box-live.js";
+import { boxes, boxRow } from "./box-live.js";
+import type { SessionInfo } from "../terminal/catalog.js";
+import { parseReportedPhase } from "../terminal/phase.js";
+import { getOpt } from "../terminal/tmux-exec.js";
 import { portableTransferBackend } from "./portable-transfer.js";
 import { grantLease, leaseOf, noteLease, renewLeases, type LeaseRow } from "./execution-lease.js";
 import { LEASE_GRACE_MS, LEASE_MS } from "./lease-terms.js";
@@ -70,9 +73,7 @@ async function answerLeases(node:string,seats:{run:string;attempt:string}[]) {
  */
 async function adopt(a:Attempt):Promise<LeaseRow|null> {
   if (a.place.kind!=="node" || !nodeSupports(a.place.id,"exec")) return null;
-  const r=await itemsPool.query("SELECT project_id,root_key,subpath FROM org_session_state WHERE id=$1",[a.run]);
-  const s=r.rows[0];
-  if (!s || !portableRoot({...s,project_id:s.project_id==null?null:Number(s.project_id)})) return null;
+  if (!(await boxRow(a.run))?.folder) return null;
   // 노드는 방금 알려 준 제 시각부터 센다. 중앙은 그보다 늦게 끝나도록 넉넉히 연다. 첫 갱신부터 제 길이로 센다.
   const ref={session:a.run,run:a.run,attempt:a.attempt};
   const clock=await nodeRpc<{state?:string;at?:number}>(a.place.id,"exec",{op:"observe",...ref}).catch(()=>null);
@@ -99,7 +100,7 @@ export async function onPhase(session:string,p:Phase):Promise<void> {
   const a=await boxes.resolve(session);
   if (!a) return;
   const lease=a.place.kind==="node" ? await leaseOf(session) ?? await adopt(a) : null;
-  if (lease && !lease.revoked && lease.attempt===a.attempt) await noteLease(session,a.attempt,{phase:p.phase,phaseAt:Date.now(),waiting:null});
+  if (lease && !lease.revoked && lease.attempt===a.attempt) await noteLease(session,a.attempt,{phase:p.phase,settled:settledTurn(p),phaseAt:Date.now(),waiting:null});
   if (!settledTurn(p)) return;
   if (await transferAtBoundary({session})) return;
   if (!lease || confirming.has(session)) return;
@@ -116,23 +117,21 @@ export async function onPhase(session:string,p:Phase):Promise<void> {
   } finally { confirming.delete(session); }
 }
 
-const last=async(session:string)=>(await one(itemsPool,"SELECT last_run_state AS s FROM org_session_state WHERE id=$1",[session]))?.s as {run?:string}|null|undefined;
+/** 지금 쉬고 있나. 하네스가 훅으로 남긴 마지막 보고를 직접 읽는다. 목록은 몇 초 늦어 방금 끝난 턴을 놓친다. */
 async function isIdle(a:Attempt):Promise<boolean> {
   if (!a.run.startsWith("box-")) return false;
-  const l=a.place.kind==="node" ? await leaseOf(a.run) : null;
-  if (typeof l?.state.phase==="string") return l.state.phase==="idle";
+  const settled=(r:{phase:string;bg?:number;wake?:number;cron?:number})=>settledTurn({phase:r.phase,bg:r.bg??null,wake:r.wake??null,cron:r.cron??null,harness:a.harness});
+  const still=(s:SessionInfo|undefined)=>!!s && (s.lastReport ? settled(s.lastReport) : !s.working && !s.awaiting);
   if (a.place.kind==="node") {
-    const s=nodeSessionRow(a.place.id,a.run);
-    return !!s && !s.working && !s.awaiting;
+    const l=await leaseOf(a.run);
+    return l?.attempt===a.attempt && typeof l.state.phase==="string" ? l.state.settled===true : still(nodeSessionRow(a.place.id,a.run));
   }
-  const s=await last(a.run);
-  if (s?.run) return s.run==="done";
-  const live=(await listCentralSessions().catch(()=>[])).find(x=>x.id===a.run) as {working?:boolean;awaiting?:unknown}|undefined;
-  return !!live && !live.working && !live.awaiting;
+  const said=parseReportedPhase(await getOpt(a.run,"@box_state"));
+  return said ? settled(said) : still((await listCentralSessions().catch(()=>[])).find(x=>x.id===a.run));
 }
 // 끊기던 때 턴이 돌고 있었거나, 중앙에 전하지 못한 말이 남았으면 하던 일이 있는 것이다.
 async function pendingWork(a:Attempt,l:LeaseRow):Promise<boolean> {
-  if (typeof l.state.phase==="string" && l.state.phase!=="idle") return true;
+  if (typeof l.state.phase==="string" && l.state.settled!==true) return true;
   return !!await one(itemsPool,"SELECT 1 FROM org_session_outbox WHERE session_id=$1 AND status IN ('queued','sending') LIMIT 1",[a.run]);
 }
 

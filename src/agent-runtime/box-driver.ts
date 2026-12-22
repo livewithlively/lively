@@ -11,6 +11,7 @@ import { grantLease, lastConfirmed, leaseOf, leaseSpent, revokeLease, saveConfir
 import { LEASE_MS } from "./lease-terms.js";
 import { blobFor, closeTicket, filesByDigest, issueTicket, latestFiles, missingBlobs, openTicket, placeHolds, putBlob, attachSide,
   TICKET_HEADER, type FilesVersion, type SideEntry } from "./transfer-files.js";
+import type { SeatCall } from "./execution-target.js";
 import type { PortableExecution } from "./portable-transfer.js";
 import { currentWorkspaceId } from "./ports.js";
 import { lastTransfer } from "./turn-transfer-store.js";
@@ -19,11 +20,11 @@ import type { Attempt, Candidate, Location, MoveRequest, Seat, Transfer } from "
 export interface BoxRow {
   id:string; owner:string; harness:string; node_id:string|null; conversation:string|null; transcript_path:string|null;
   project_id:number|null; root_key:string|null; subpath:string|null; dir:string|null; kind:string|null;
+  /** 그 사람이 볼 수 있는 프로젝트의 공유 폴더(project/<이름>)에서 도는 세션이면 그 폴더. 아니면 null이다. */
+  folder:string|null;
   incognito:boolean; exited:boolean; superseded:boolean;
 }
 type Reply=Record<string,any>;
-/** 자리 하나. 닿지 못하면 던진다. 닿았는지 모르는 경우도 같다. */
-export type SeatCall=(op:string,args:Record<string,unknown>,timeoutMs?:number)=>Promise<Reply>;
 export interface Launch { user:LivelyUser; input:CreateInput; invites:string[]; hostProfile?:boolean }
 export interface BoxDeps {
   now():number;
@@ -55,11 +56,7 @@ const CHUNK=512*1024, RESERVE_MS=15*60_000;
 const nodeKey=(p:Location)=>p.kind==="node" ? p.id : "";
 
 /** 옮길 수 있는 작업 폴더. 프로젝트 폴더만이다. 개인 폴더와 그 컴퓨터에서 고른 폴더는 그 자리에 남는다. */
-export function portableRoot(row:Pick<BoxRow,"project_id"|"root_key"|"subpath">) {
-  const base="project/"+row.project_id;
-  const sub=(row.subpath??"").replace(/^\/+|\/+$/g,"");
-  return row.project_id!==null && row.root_key==="shared" && (sub===base || sub.startsWith(base+"/")) ? {rootKey:"shared",subpath:base} : null;
-}
+export const portableRoot=(row:Pick<BoxRow,"folder">)=>row.folder ? {rootKey:"shared",subpath:row.folder} : null;
 
 export interface Held { code:string; detail?:unknown }
 class Hold extends Error { constructor(readonly code:string,readonly detail?:unknown) { super(code); } }
@@ -126,7 +123,7 @@ export function boxDriver(d:BoxDeps) {
     }
   }
   // 오래 걸릴 수 있어 시작만 시키고 결과를 묻는다.
-  async function files(seat:SeatCall,place:Location,args:Record<string,unknown>,ticket:string):Promise<Reply> {
+  async function files(seat:SeatCall,place:Location,args:Record<string,unknown>,ticket:string) {
     const job=sha256(ticket).slice(0,24);
     try {
       let r=await seat("files",{...args,job,url:await d.filesUrl(place),headers:{[TICKET_HEADER]:ticket}},60_000);
@@ -134,8 +131,8 @@ export function boxDriver(d:BoxDeps) {
         if (d.now()>until) throw new Hold("files-timeout");
         await sleep(r.waitMs ?? 300);
       }
-      if (r.state!=="done") throw new Hold("files",{code:r.code??"unknown"});
-      return r.result as Reply;
+      if (r.state!=="done" || !r.result) throw new Hold("files",{code:r.code??"unknown"});
+      return r.result;
     } finally { await closeTicket(ticket).catch(()=>undefined); }
   }
   async function saveFiles(row:BoxRow,a:Attempt,seat:SeatCall,side:SideEntry[]):Promise<string> {

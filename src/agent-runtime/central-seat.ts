@@ -18,7 +18,7 @@ import { killSessionProcs, procBorn, sessionProcs } from "../node/proc-control.j
 import { sideDigest, sideFiles, type SideFile } from "../node/exec-seat.js";
 import { runPack } from "../node/workspace-jobs.js";
 import { sha256 } from "./transfer-artifacts.js";
-import type { SeatCall } from "./box-driver.js";
+import { seatCall, type SeatCall } from "./execution-target.js";
 
 const str=(v:unknown)=>typeof v==="string"?v:"";
 const CHUNK=512*1024, STAGE_TTL_MS=30*60_000;
@@ -147,7 +147,7 @@ export function centralSeat():SeatCall {
     return {state:"running",dir,harness:procs.length>panes.length,at};
   }
 
-  return async (op,args)=>{
+  return seatCall(async (op,args)=>{
     const a=args as Args;
     switch (op) {
       case "prepareTransfer": return prepareTransfer(a);
@@ -161,5 +161,5 @@ export function centralSeat():SeatCall {
       case "files": case "filesStatus": return runPack(op,a);
       default: throw Error("모르는 연산: "+op);
     }
-  };
+  });
 }

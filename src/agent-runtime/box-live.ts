@@ -4,7 +4,8 @@ import { itemsPool, one, q } from "../db/client.js";
 import { logger } from "../log.js";
 import { listNodes, getNode } from "../node/store.js";
 import { nodeHostProfile, nodeOpenTo } from "../node/node-access.js";
-import { arriveNodeSession, departNodeSession, isSelfNode, liveNodes, nodeHarnessList, nodeLoginOf, nodeOnline, nodeRpc, nodeSupports } from "../node/registry.js";
+import { arriveNodeSession, departNodeSession, isSelfNode, liveNodes, nodeHarnessList, nodeLoginOf, nodeOnline, nodeReady, nodeRpc, nodeSupports } from "../node/registry.js";
+import { projectFolderOfCoord, projectIdForSessionCoord } from "../project/folder-bind.js";
 import { resolveRepoInject } from "../project/project-provision.js";
 import { getSessionState, setNodeSessionMap } from "../sessions/session-state.js";
 import { normalizeSessionKind } from "../sessions/session-kind.js";
@@ -12,10 +13,12 @@ import { carriedSourceOf } from "../sessions/session-label-source.js";
 import { restoreProjectRef } from "../terminal/restore-project.js";
 import { mintSessionHookToken, mintSessionMcpToken } from "../terminal/profiles.js";
 import { forgetMintedTokens } from "../terminal/node-session-token-backfill.js";
+import { getProjectRow } from "../v6/project-store.js";
 import { gatewayUrl } from "../gateway-url.js";
 import type { CreateInput } from "../terminal/catalog.js";
-import { boxDriver, portableRoot, type BoxDeps, type BoxRow } from "./box-driver.js";
+import { boxDriver, type BoxDeps, type BoxRow } from "./box-driver.js";
 import { centralSeat } from "./central-seat.js";
+import { seatCall } from "./execution-target.js";
 import { filesByDigest, TICKET_HEADER } from "./transfer-files.js";
 import { TRANSFER_FILES_PATH } from "./transfer-files-routes.js";
 import { currentWorkspaceId } from "./ports.js";
@@ -25,7 +28,7 @@ export const MOVABLE_HARNESSES=["claude","codex"];
 const ROOMY={cpus:1024,memMb:1048576};
 const central=centralSeat();
 
-async function row(id:string):Promise<BoxRow|null> {
+export async function boxRow(id:string):Promise<BoxRow|null> {
   const s=await getSessionState(id);
   if (!s) return null;
   // 노드 세션의 대화 번호는 행이 비어도 노드 표에 남는다.
@@ -34,13 +37,14 @@ async function row(id:string):Promise<BoxRow|null> {
   return {id,owner:s.owner,harness:s.harness,node_id:s.node_id && !isSelfNode(s.node_id) ? s.node_id : null,
     conversation:s.claude_session_id ?? map?.conv_uuid ?? null,transcript_path:s.transcript_path ?? null,
     project_id:s.project_id==null?null:Number(s.project_id),root_key:s.root_key,subpath:s.subpath,dir:s.dir,kind:s.kind ?? null,
+    folder:await projectIdForSessionCoord(s.root_key,s.subpath,s.owner) ? projectFolderOfCoord(s.root_key,s.subpath) : null,
     incognito:s.incognito,exited:!!more?.exited,superseded:!!more?.superseded};
 }
 
 // 새 자리에서 열 때 복원(restore)과 같은 값을 쓴다. 모델·이름·권한은 지금 행의 값이다.
 async function launch(r:BoxRow,to:{place:Location},conversation:string) {
   const s=(await getSessionState(r.id))!;
-  const project=await restoreProjectRef(s,async pid=>!!await one(itemsPool,"SELECT 1 FROM task WHERE id=$1",[pid]));
+  const project=await restoreProjectRef(s,async pid=>!!await getProjectRow(pid));
   const user={userId:r.owner} as LivelyUser;
   const input:CreateInput={
     kind:normalizeSessionKind(s.kind),creationOrigin:s.creation_origin,label:s.label||r.id,labelSource:carriedSourceOf(s.label_source),
@@ -66,7 +70,7 @@ async function candidates(a:{identity:string;harness:string;workspace:string}):P
   for (const n of await listNodes()) {
     if (!n.enabled || !nodeOpenTo(n,a.identity) || isSelfNode(n.id) || n.session_host) continue;
     const online=live.get(n.id)?.online ?? false, list=nodeHarnessList(n.id)??[];
-    const blocked=!movable ? "harness-unsupported" : !online ? "offline" : !nodeSupports(n.id,"exec") ? "update" :
+    const blocked=!movable ? "harness-unsupported" : !online ? "offline" : !nodeReady(n.id) ? "connecting" : !nodeSupports(n.id,"exec") ? "update" :
       !list.includes(a.harness) ? "harness" : nodeLoginOf(n.id,a.harness)===false ? "login" : undefined;
     out.push({...base,place:{kind:"node",id:n.id},os:n.platform??"linux",harnesses:list,online,isolated:false,...(blocked?{blocked}:{})});
   }
@@ -74,12 +78,15 @@ async function candidates(a:{identity:string;harness:string;workspace:string}):P
 }
 
 const deps:BoxDeps={
-  now:Date.now,row,candidates,launch,
-  seat:place=>place.kind==="central" ? central : (op,args,timeout)=>nodeRpc<Record<string,any>>(place.id,"exec",{op,...args},timeout),
+  now:Date.now,row:boxRow,candidates,launch,
+  seat:place=>place.kind==="central" ? central : seatCall((op,args,timeout)=>nodeRpc(place.id,"exec",{op,...args},timeout)),
   online:place=>place.kind==="central" || nodeOnline(place.id),
   hostProfile:async (r,place)=>place.kind==="node" ? isHostProfile(place.id,r.owner) : undefined,
   async allowed(from,to,need) {
     if (from.identity!==to.identity || from.workspace!==currentWorkspaceId()) return false;
+    // 노드의 폴더 좌표는 그 사람이 정한다. 볼 수 없는 프로젝트의 폴더를 중앙에서 열거나, 그 파일을 가져가는 길이 되면 안 된다.
+    const r=await boxRow(from.run);
+    if (!r || (projectFolderOfCoord(r.root_key,r.subpath) && !r.folder)) return false;
     if (to.place.kind==="central") return true;
     const n=await getNode(to.place.id);
     // 격리하지 않은 컴퓨터는 그 사람이 직접 고른 이동만 받는다. 고른 뒤에 공유가 풀렸으면 여기서 멈춘다.
@@ -154,4 +161,3 @@ export async function repoSpecs(run:string,digest:string,owner:string,place:Loca
 const plain=(url:string)=>String(url).trim().replace(/^git@([^:]+):/,"https://$1/").replace(/^(https?:\/\/)[^/@]*@/,"$1").replace(/\.git$/,"").replace(/\/+$/,"").toLowerCase();
 
 export const boxes=boxDriver(deps);
-export { portableRoot };
