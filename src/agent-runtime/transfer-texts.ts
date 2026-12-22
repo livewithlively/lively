@@ -5,13 +5,18 @@ const at=(ms:number)=>new Intl.DateTimeFormat("ko-KR",{timeZone:"Asia/Seoul",mon
 
 /** 겹친 파일을 따로 두는 폴더. 윈도우에서도 쓸 수 있는 이름이다. 같은 이동을 다시 해도 같고, 한꺼번에 이어받는 다른 세션과는 다르다. */
 export const asideFolder=(m:Pick<Transfer,"id"|"created">)=>"이어받은 파일 "+new Date(m.created+9*3600_000).toISOString().slice(0,16).replace("T"," ").replace(":",".")+" "+m.id.slice(0,4);
-export interface Aside { folder:string; count:number; files:string[]; /** 저장소마다 새로 만든 가지 */ branches?:Record<string,string|null>; /** 앞서 따로 둔 자리에 이어서 놓은 것 */ at?:Record<string,string> }
+export interface Aside { folder:string; count:number; files:string[]; /** 저장소마다 새로 만든 가지. 원래 저장소에서 바로 보이는 것만 있다. */ branches?:Record<string,string|null>; /** 앞서 따로 둔 자리에 이어서 놓은 것 */ at?:Record<string,string> }
 
-// 합쳤는지는 그 폴더가 없어졌는지로 안다(folder-versions.ts). 남아 있으면 다음에 옮길 때 다시 겹친 것으로 본다.
-const asideItem=(a:Aside,f:string)=>{ const b=f.endsWith("/") ? a.branches?.[f.slice(0,-1)] : null; const spot=a.at?.[f]; return `- ${f}${spot ? ` → \`${spot}\`` : ""}${f.endsWith("/") ? ` (저장소. 커밋과 고치던 파일이 모두 있습니다${b ? `. 원래 저장소에서 \`${b}\` 가지를 병합할 수 있습니다` : ""})` : ""}`; };
-const asideText=(a:Aside,to:string)=>`\n\n${to}에서도 고친 ${a.count}개는 그곳의 것을 그대로 두었습니다. 이 대화에서 고친 것은 작업 폴더의 \`${a.folder}\`에 같은 경로로 있습니다. `+
-  `견주어 합친 다음 따로 둔 것을 지우고 사용자에게 알려 주세요. 남아 있으면 아직 합치지 않은 것으로 봅니다.\n`+
-  a.files.map(f=>asideItem(a,f)).join("\n")+(a.count>a.files.length ? "\n- …" : "");
+// 합쳤는지는 따로 둔 것이 없어졌는지로 안다(folder-versions.ts). 남아 있으면 다음에 옮길 때 다시 겹친 것으로 본다. 저장소는 가지를 병합해도
+// 커밋하지 않은 수정이 오지 않는다. 그대로 지우면 아무 데도 남지 않으므로, 남은 수정이 있으면 지우지 않는 명령을 알려 준다.
+function asideText(a:Aside,to:string):string {
+  const repo=(f:string)=>f.endsWith("/"), branch=(f:string)=>a.branches?.[f.slice(0,-1)], repos=a.files.filter(repo);
+  const item=(f:string)=>`- ${f} → \`${a.at?.[f] ?? a.folder+"/"+f.replace(/\/$/,"")}\``+(!repo(f) ? "" : branch(f) ? ` (저장소. 커밋은 \`${branch(f)}\` 가지에 있습니다)` : " (저장소. 커밋은 `git fetch <그 폴더>`로 가져옵니다)");
+  return `\n\n${to}에서도 고친 ${a.count}개는 그곳의 것을 그대로 두고, 이 대화에서 고친 것을 따로 두었습니다. 견주어 합친 다음 따로 둔 것을 지우고 사용자에게 알려 주세요. `+
+    `남아 있으면 아직 합치지 않은 것으로 봅니다.\n`+a.files.map(item).join("\n")+(a.count>a.files.length ? "\n- …" : "")+
+    (!repos.length ? "" : `\n저장소의 커밋하지 않은 수정과 새 파일은 따로 둔 폴더에만 있습니다. 가지를 병합해도 오지 않으니 \`git status\`로 확인해 함께 옮기세요. `+
+      `지울 때는 \`git worktree remove <폴더>\`를 쓰세요. 남은 수정이 있으면 지워지지 않습니다.${repos.every(branch) ? "" : " 가지가 적혀 있지 않은 저장소는 이 명령으로 지울 수 없으니, 남은 것이 없는지 확인하고 폴더를 지우세요."}`);
+}
 
 /** 계획한 이동. 사람이 쉬는 세션을 옮긴 것이면 할 일이 없으므로 말을 넣지 않는다. 겹친 파일을 따로 두었으면 합칠 일이 있다. */
 export function movedText(m:Transfer,p:{from:string;to:string;aside?:Aside|null}):string|null {
