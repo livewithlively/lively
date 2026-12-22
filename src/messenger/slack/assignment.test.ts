@@ -12,18 +12,15 @@ const agents = [
 ];
 const pick = (text: string) => namedAgent(text, "UBOT", agents);
 
-test("실제 멘션 뒤 요청, DM, 명시한 식별자와 긴 이름을 구분한다", () => {
-  assert.deepEqual(pick("<@UBOT> 영업팀장한테 이번 주 매출 물어봐"), { key: "sales", text: "이번 주 매출 물어봐" });
-  assert.deepEqual(pick("영업팀장에게 오늘 매출 알려줘"), { key: "sales", text: "오늘 매출 알려줘" });
-  assert.deepEqual(pick("영업팀장 보조, 보고서"), { key: "ops", text: "보고서" });
-  assert.deepEqual(pick("[SaLes] 매출"), { key: "sales", text: "매출" });
-  assert.deepEqual(pick("Liv, 다음 일정"), { key: "liv", text: "다음 일정" });
+test("자연어를 미리 잘라 담당자를 정하지 않는다. 명시적 식별자만 직접 지정한다", () => {
+  for (const text of ["<@UBOT> 라온이나와봐", "raon이 나와바", "라온은 누구야?", "영업팀장한테 이번 주 매출 물어봐", "영업팀장 보조, 보고서", "Liv, 다음 일정"]) assert.equal(pick(text), null);
+  assert.deepEqual(pick("<@UBOT> [SaLes] 매출"), { key: "sales", text: "매출" });
+  assert.ok("problem" in pick("[sales]")!);
 });
 test("사람 멘션, 인용, 링크 이름, 일반 문장으로 담당자를 바꾸지 않는다", () => {
   for (const text of ["<@UOTHER|영업팀장> 안녕", "<@UBOT> <@UOTHER> 안녕", "영업팀장은 누구야", "지난번 영업팀장한테 받은 문서", "> 영업팀장 요청", "<https://example.org|영업팀장> 요청"]) assert.equal(pick(text), null);
 });
-test("동명이인과 없는 명시적 식별자는 묻고 멈춘다", () => {
-  assert.ok("problem" in namedAgent("영업팀장에게 확인", "UBOT", [...agents, { ...agents[1]!, key: "second" }])!);
+test("없는 명시적 식별자는 묻고 멈춘다", () => {
   assert.ok("problem" in pick("[nobody] 확인")!);
 });
 test("담당자는 답변 본문과 분리하고 사진은 제한된 형식만 받는다", () => {
