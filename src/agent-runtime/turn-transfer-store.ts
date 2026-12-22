@@ -3,8 +3,9 @@
 import { isDeepStrictEqual } from "node:util";
 import { itemsPool, one, q, withTx, type Db } from "../db/client.js";
 import { confirmRunPoint, confirmTurnCheckpoint } from "./transfer-checkpoint.js";
-import { revokeLease } from "./execution-lease.js";
+import { lastConfirmed, revokeLease, saveConfirmed, type Confirmed } from "./execution-lease.js";
 import { currentWorkspaceId } from "./ports.js";
+import { versionOf } from "./transfer-artifacts.js";
 import { inId } from "./plan.js";
 import { lockConversation, type Tx } from "./store.js";
 import { effectKey, safeCheckpoint, samePlace, type Attempt, type Transfer, type TransferHost, type TransferJournal } from "./turn-transfer.js";
@@ -80,6 +81,18 @@ async function lock(c: Tx, a: Attempt) {
 /** 그 시도를 연 이동. 도착이 확정된 것만이다. */
 export const arrivedAs = async (a:Pick<Attempt,"run"|"attempt">, db:Db=itemsPool) =>
   extracted(await one(db,`SELECT payload FROM org_execution_transfer WHERE run_ref=$1 AND to_attempt=$2 AND stage='running'`,[a.run,a.attempt]));
+/**
+ * 사람 세션의 마지막 확정 지점. 옮겨 온 뒤 아직 한 턴도 마치지 못했으면 넘겨받은 그대로가 지점이다. 그 뒤에 받은 말은 모두 다시 전한다.
+ * 등록 실행의 지점은 판이 저장한 것뿐이다.
+ */
+export async function sessionPoint(a:Attempt):Promise<Confirmed|null> {
+  const have=await lastConfirmed(a), m=!have && a.run.startsWith("box-") ? await arrivedAs(a) : null;
+  if (!m?.checkpoint?.seal) return have;
+  const {id:_id,...fields}={...m.checkpoint,attempt:a.attempt};
+  const at=(await one(itemsPool,"SELECT (extract(epoch FROM updated_at)*1000)::float8 AS at FROM org_execution_transfer WHERE move_id=$1",[m.id]))?.at;
+  await saveConfirmed(itemsPool,a,{...fields,id:versionOf([a,fields])},Number(at));
+  return lastConfirmed(a);
+}
 async function activeSource(c: Tx, a: Attempt, requireSource: boolean): Promise<boolean> {
   const run = inId("r",a.run), conv = inId("c",a.conversation);
   if (run && conv) {
