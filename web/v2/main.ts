@@ -1809,7 +1809,7 @@ function applyTabChrome(tab: ShellTab): void {
  */
 const ME_AI_ROUTE = /^#\/me\/ai(?:[/?]|$)/;
 /** 그 창을 어느 쪽으로 펼지 — 자동 실행이 멈췄다는 알림은 for=work 를 싣는다(#6657 · 서버 HEADLESS_NOTICE_HREF). */
-const meAiTab = (h: string): AiAccountTab => (/[?&]for=work(?:&|$)/.test(h) ? 'work' : 'sessions');
+const meAiTab = (h: string): AiAccountTab => (/[?&]for=work(?:&|$)/.test(h) ? 'workspace' : 'mine');
 
 async function onHash(): Promise<void> {
   if (!tabsApi) return;
