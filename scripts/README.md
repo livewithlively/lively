@@ -10,7 +10,7 @@
 | ② itest | `scripts/*.itest.mjs` — integration tests that need a real DB (schema init, session-log CAS, etc.) | `npm run test:itest` · single file `node --env-file-if-exists=.env scripts/<x>.itest.mjs` | `ITEMS_DATABASE_URL` (.env) |
 | ③ integration/ | [scripts/integration/](./integration/) — manual e2e against a real PG and a real gateway (each file's header comment says how to run it) | Manual, per file | Varies by file (PG, a running gateway, secret keys) |
 | ④ vis-e2e/ | [scripts/vis-e2e/](./vis-e2e/) — e2e for the visibility axes and UI wiring (has its own README) | See `vis-e2e/README.md` | A running gateway |
-| ⑤ pg-test | `src/**/*.pg-test.mjs` — real-Postgres integration (excluded from the unit collection). The runner **discovers them with `--pg`** — adding one means just creating the file (the per-file steps in test.yml are gone; `scripts/ci-test-jobs.test.mjs` pins that the `pg` job calls the runner) | CI (test.yml `pg` job) runs `node scripts/run-tests.mjs --pg --shard=i/N` against a pgvector service, one fresh database per shard · locally `ITEMS_DATABASE_URL=… node scripts/run-tests.mjs --pg` or a single file with `ITEMS_DATABASE_URL=… node <file>` | A real, disposable PG (pgvector) with the schema initialized |
+| ⑤ pg-test | `{src,apps/builtin}/**/*.pg-test.mjs` — real-Postgres integration (excluded from the unit collection). The runner **discovers them with `--pg`** — adding one means just creating the file (the per-file steps in test.yml are gone; `scripts/ci-test-jobs.test.mjs` pins that the `pg` job calls the runner) | CI (test.yml `pg` job) runs `node scripts/run-tests.mjs --pg --shard=i/N` against a pgvector service, one fresh database per shard · locally `ITEMS_DATABASE_URL=… node scripts/run-tests.mjs --pg` or a single file with `ITEMS_DATABASE_URL=… node <file>` | A real, disposable PG (pgvector) with the schema initialized |
 | ⑥ Hook bash | [kit/hooks/test-hooks.sh](../kit/hooks/test-hooks.sh) — runner for the hooks' shell paths | `kit/hooks/test-hooks.sh` | None |
 
 - ① is the default safety net — adding a test means **just creating the file** (do not register it in package.json; the runner discovers it).
@@ -39,7 +39,7 @@ The old runner was **serial and stopped at the first failure**, so one failure h
 | `--scope=kit,desktop` | Collect only `*.test.mjs` in the given areas (skips the src→dist mapping). **The Windows CI job uses this to run the common runner** — that job does no `npm ci` or build, so collecting dist would make everything "missing output" |
 | `--budget=N` | Per-file limit for unit tests (seconds). Exceeding it **fails even if the file passed**. Off by default — the CI Linux job turns it on with `--budget=45` |
 | `--shard=i/N` | Run only shard `i` of `N`. Calling it `N` times on the same checkout runs **every file exactly once** (pinned by `test-runner-schedule.test.mjs` S7·S8). Files are balanced with `scripts/test-weights.json`; a stale or missing table only skews the balance, it never drops a file |
-| `--pg` | Tier ⑤: collect `src/**/*.pg-test.mjs` and run them serially against `ITEMS_DATABASE_URL` (exits 2 without it) |
+| `--pg` | Tier ⑤: collect `{src,apps/builtin}/**/*.pg-test.mjs` and run them serially against `ITEMS_DATABASE_URL` (exits 2 without it) |
 | `--write-weights` | After a full, all-green run, rewrite `scripts/test-weights.json` with this tier's per-file seconds (files of 2 s or more only). Refused with `--shard` or a filter |
 
 ### Per-file time budget (#2457 — 2026-08-31)
@@ -55,6 +55,7 @@ A unit file that exceeds the limit fails even if it passed. **Exceeding it means
 - `run-tests.mjs` — the unit chain runner (① and ② above). Parallel, run-to-completion, plus `--build` — options are in the [execution policy](#runner-execution-policy-1431--run-to-completion--parallel) above
 - `build-node-agent.mjs` — esbuild bundle of the worker node agent
 - `build-collect-runner.mjs` — esbuild bundle of the model-free connector collect runner (`dist/collect-runner.mjs`)
+- `create-lively-app.mjs` · `pack-lively-app.mjs` — create a custom app skeleton, and pack an edited app folder into an installable `dist/`. The folder layout matches built-in apps (`apps/builtin/<app>`) (#6759)
 - `restart-gateway.sh` — build and restart the gateway on the live box (restarts only if the build succeeds)
 - `restage.sh` — rebuild the `stage` branch (lay main down as the new base and re-merge the branches that were on it). **Don't do it by hand with `reset --hard`** — branches without a PR and commits made directly on stage silently disappear. This script checks for those and blocks, and leaves a backup tag
 - `check-css-drops.mjs` — guard against dropped CSS selectors (#317)

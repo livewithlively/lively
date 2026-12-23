@@ -4,7 +4,7 @@
 //
 //  AS1 표시 판정 — 머리줄이 있으면(값이 비어도) 참 · 없으면 거짓
 //  AS2 세션 신원에 반영 — 표시가 있으면 tokenSource "surface"(원본은 그대로) · 없으면 그대로 "session"
-//  AS3 ★ «사람만» 판정 셋이 surface 를 사람으로 보지 않는다 — 암호 관리 문(vault/gate) · 사람 화면(record-identity) · 구성원 따르는 토큰(grant-util)
+//  AS3 ★ «사람만» 판정이 surface 를 사람으로 보지 않는다 — 사람 화면(record-identity) · 구성원 따르는 토큰(grant-util). 암호 관리 문은 그 앱의 vault.test G7
 //      (대조: 같은 신원이 session 이면 통과한다 — 판정이 살아 있다)
 //  AS4 ★ 배선 — 세션 인증(http-auth)이 표시를 반영한다 · 회사 계정 잇기(시작 · 콜백)가 그 칸의 세션을 받지 않는다
 //  AS5 ★ 외부 앱 연결 승인(OAuth 동의)에 진짜 요청 — 그 칸의 보기 · 로그인 · 승인 · 거부는 무엇을 읽기도 전에 403
@@ -15,7 +15,6 @@ import type { AddressInfo } from "node:net";
 import express from "express";
 import { fromAiSurface, AI_SURFACE_HEADER } from "./ai-surface.js";
 import { surfaceMarked } from "./http-auth.js";
-import { requireVaultHuman, HUMAN_ONLY } from "../vault/gate.js";
 import { isHumanSurface } from "../capabilities/record-identity.js";
 import { WEB_UI_CLIENT } from "../capabilities/writing-style.js";
 import { credentialFollowsMember } from "../org/auth/grant-util.js";
@@ -41,12 +40,8 @@ test("AS2 세션 신원에 표시를 반영 — surface 로 바꾸고 원본은 
 });
 
 const human = (tokenSource: LivelyUser["tokenSource"]): LivelyUser => ({ userId: "alice", email: "a@x", scopes: [], projects: ["*"], tokenSource });
-const reqNoSig = { method: "GET", path: "/api/ui/vault/state", headers: {}, body: undefined } as never;
 
 test("AS3 ★ «사람만» 판정은 AI 웹 칸의 세션(surface)을 사람으로 보지 않는다 — 같은 신원이 session 이면 통과", async () => {
-  //  암호 관리 문 — 새 컴퓨터 등록 · 칸 보기 · 고치기가 모두 이 문을 지난다.
-  await assert.rejects(requireVaultHuman(reqNoSig, human("surface")), (e: { status?: number; message?: string }) => e.status === 403 && e.message === HUMAN_ONLY);
-  assert.equal((await requireVaultHuman(reqNoSig, human("session"))).via, "session", "대조가 죽었다 — session 도 막힌다");
   //  사람 화면 판정(기록 신원 등)
   assert.equal(await isHumanSurface(human("surface"), { source: "web", client: WEB_UI_CLIENT } as never), false);
   assert.equal(await isHumanSurface(human("session"), { source: "web", client: WEB_UI_CLIENT } as never), true);

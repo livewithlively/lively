@@ -22,10 +22,13 @@ export interface LoadedServer { readonly id: string; readonly server: BuiltinApp
 const FROM_SOURCE = import.meta.url.endsWith(".ts");
 const BUILT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "builtin-apps");
 
-/** 서버가 있는 기본 앱과 불러올 파일. 원본이 있는데 지은 파일이 없으면 던진다 — 도구와 정기 작업이 조용히 빠진 채 뜨지 않게. */
+/** 서버가 있는 기본 앱과 불러올 파일. 원본과 지은 파일 가운데 하나만 있으면 던진다 — 도구와 정기 작업이 조용히 빠진 채 뜨지 않게. */
 function serverEntries(): Array<{ id: string; file: string }> {
   const root = builtinAppsRoot();
-  if (!existsSync(root)) return [];
+  if (!existsSync(root)) {
+    if (!FROM_SOURCE && existsSync(BUILT_ROOT)) throw new Error(`기본 앱 폴더가 없습니다: ${root}`);
+    return [];
+  }
   return readdirSync(root).sort().flatMap((id) => {
     const source = path.join(root, id, "server", "index.ts");
     if (!existsSync(source)) return [];
@@ -46,7 +49,8 @@ export function appLog(app: string): AppLog {
   return { info: at("info"), warn: at("warn"), error: at("error") };
 }
 
-async function livelyFor(app: string): Promise<BuiltinLively> {
+/** 앱에 건네는 손잡이. 앱의 시험도 이것을 받아 쓴다. */
+export async function livelyFor(app: string): Promise<BuiltinLively> {
   const { coreFeatures } = await import("./core-features.js");   // 코어 기능이 다시 이 파일을 부르므로(사건 · 조회) 늦게 가져온다
   return {
     app, log: appLog(app),
@@ -86,9 +90,9 @@ export function setBuiltinServersForTest(servers: readonly LoadedServer[] | null
   loading = servers ? Promise.resolve(servers) : null;
 }
 
-/** 지금 워크스페이스에서 이 앱이 켜져 있나. 부를 때마다 읽는다. */
+/** 지금 워크스페이스에서 이 앱이 켜져 있나. 부를 때마다 읽는다. 워크스페이스가 같은 id 로 직접 만든 앱은 이 앱이 아니다. */
 export async function appIsOn(id: string): Promise<boolean> {
-  const r = await itemsPool.query(`SELECT enabled FROM org_app WHERE id=$1`, [id]);
+  const r = await itemsPool.query(`SELECT enabled FROM org_app WHERE id=$1 AND source->>'kind' = 'builtin'`, [id]);
   return r.rows[0]?.enabled !== false;
 }
 
@@ -117,7 +121,8 @@ export async function askApp<K extends keyof AppFunctions>(name: K, input: Funct
 export const appJob = (kind: string): CronActionRun => async (params, job) => {
   const owner = (await loadBuiltinServers()).find(({ server }) => server.jobs?.[kind]);
   if (!owner) throw new Error(`정기 작업 ${kind} 을(를) 맡은 앱이 없습니다`);
-  if (!(await appIsOn(owner.id))) return { status: "skipped", summary: { reason: "앱이 꺼져 있습니다", app: owner.id } };
+  //  한 번만 도는 작업은 미룬다(deferred) — 건너뜀으로 적으면 엔진이 그 작업을 끄고, 앱을 다시 켜도 돌지 않는다.
+  if (!(await appIsOn(owner.id))) return { status: job.run_once ? "deferred" : "skipped", summary: { reason: "앱이 꺼져 있습니다", app: owner.id } };
   return owner.server.jobs![kind]!(params, job);
 };
 

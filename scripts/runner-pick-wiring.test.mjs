@@ -21,9 +21,9 @@ const CARD = code(read('../web/context-stage-job.ts'));
 const WIDGETS = code(read('../web/lib/widgets.ts'));
 const PSEL = code(read('../web/lib/person-select.ts'));
 const CSS = read('../public/styles/03-components.css');
-const A_DISTILL = code(read('../src/scheduler/actions/distill.ts'));
-const A_CLASSIFY = code(read('../src/scheduler/actions/classify.ts'));
-const A_MANAGE = code(read('../src/scheduler/actions/manage.ts'));
+const A_DISTILL = code(read('../apps/builtin/distill/server/jobs/distill.ts'));
+const A_CLASSIFY = code(read('../apps/builtin/distill/server/jobs/classify.ts'));
+const A_MANAGE = code(read('../apps/builtin/distill/server/jobs/manage.ts'));
 const ADMIN = [read('../web/admin-credentials.ts'), read('../web/admin-automation.ts')].map(code).join('\n');
 
 test('배선 · 소스를 실제로 읽었다(vacuous 방지)', () => {
@@ -109,7 +109,7 @@ test('★ B2·B3·B4 분류 — 잡 수준이 비어도 자기 계정을 정한 
   assert.match(body, /if \(!requester && !targets\.some\(\(c\) => explicitRunner\(c\.requester\)\)\) return HEADLESS_REQUESTER_MISSING;/, 'B3 아무도 계정이 없으면 미설정');
   assert.match(body, /const runner = explicitRunner\(c\.requester\) \?\? requester;/, 'B2 분류기 계정이 앞선다');
   assert.match(body, /prompt, requester: runner, jobId,/, 'B2 그 계정으로 접수');
-  const legacyAt = body.indexOf('const { listUnmappedKnowledge } = await import(');
+  const legacyAt = body.lastIndexOf('  let inbox: ');
   assert.ok(legacyAt > 0, '레거시 경로를 찾았다');
   assert.match(body.slice(legacyAt - 80, legacyAt), /if \(!requester\) return HEADLESS_REQUESTER_MISSING;\s*$/, 'B4 분류기 없는 경로는 종전대로 미설정');
 });

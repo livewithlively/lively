@@ -7,7 +7,7 @@
     "noEmit": true,
     "isolatedModules": true,
     "verbatimModuleSyntax": true,
-    "paths": { "@lively/ui": ["../web/app-kit.ts"] },
+    "paths": { "@lively/ui": ["../web/app-kit.ts"], "@lively/shell": ["../web/app-shell.ts"] },
     "tsBuildInfoFile": "../.tsbuildinfo-apps-ui"
   },
   "files": ["../web/app-ui-modules.d.ts"],

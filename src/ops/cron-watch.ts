@@ -92,12 +92,12 @@ let ticking = false;
  *  저쪽은 잡을 끄므로 보수적이어야 하고, 이쪽은 알릴 뿐이다.)
  *
  * `warn` 은 정상으로 본다 — «잡은 돌았고 산출물(관측)에 경고가 있다» 는 뜻이다. 이 낱말을 쓰는 액션은
- *  `grep -rn '"warn"' src/scheduler/actions src/org/manage` 로 찾는다. 카나리의 경고는 카나리가 연속 실패 임계를 두고
+ *  `grep -rn '"warn"' src/scheduler/actions apps/builtin/distill/server` 로 찾는다. 카나리의 경고는 카나리가 연속 실패 임계를 두고
  *  **스스로** 알리고(org/canary/run.ts), 관리기 일부 실패는 아래 delegatedWork 가 항목 error 로 따로 잡는다. 여기서 실패로 읽으면 그 임계를 건너뛰어, 상류가 한 번 흔들릴 때마다 실패·복구 알림이
  *  한 쌍씩 나가고 카나리 경보와도 겹친다.
  *
  * `skipped` 도 관측 없음이다(그 회차는 실행되지 않았다). 실제로 이 값이 저장되는 곳은
- *  scheduler/actions/canary.ts 의 '잡 생성자 없음' 분기뿐이다 — 엔진의 중첩 락 skip 은 기록 자체를 하지
+ *  scheduler/actions/canary.ts 의 '잡 생성자 없음' 분기와 꺼진 앱의 정기 작업(apps/builtin-servers.ts appJob)이다 — 엔진의 중첩 락 skip 은 기록 자체를 하지
  *  않는다(engine.executeAndRecord 가 UPDATE 전에 반환한다). 검증: `grep -rn '"skipped"' src/scheduler`.
  */
 export function cronPhaseOf(
@@ -111,7 +111,7 @@ export function cronPhaseOf(
 }
 
 /**
- * 레인을 나눠 위탁하는 잡의 요약 목록 키 — 증류(scheduler/actions/distill.ts) · 분류(classify.ts) · 관리(manage.ts).
+ * 레인을 나눠 위탁하는 잡의 요약 목록 키 — 증류 앱의 jobs/{distill,classify,manage}.ts.
  *  ⚠ 액션이 요약 모양을 바꾸면 여기가 조용히 못 알아본다 — cron-watch.test 가 세 액션의 소스로 이 키를 못박는다.
  */
 export const DELEGATION_LISTS = ["batches", "classifiers", "managers"] as const;
@@ -133,7 +133,7 @@ const isTaskId = (v: unknown): v is number | string =>
  *  · 레인 목록(`DELEGATION_LISTS`)의 각 항목 — `task_id`, 여러 레포로 갈라 낸 관리기는 `task_ids`.
  *  · 목록에서 id 를 못 찾으면 최상위 `task_id`(단일 위탁 잡의 접수·skip 요약, 또는 되먹임이 덧댄 것).
  *  · 확정된 실패로 따로 세는 것: id 없이 `error` 만 있는 항목(접수 전 실패), 그리고 `partial_error`
- *    (코드 비교 관리기의 레포 몇 개가 태스크조차 못 만들었다 — 남은 위탁이 done 이어도 그 레포는 빠졌다. org/manage/run-manager.ts repoEnqueueFailure).
+ *    (코드 비교 관리기의 레포 몇 개가 태스크조차 못 만들었다 — 남은 위탁이 done 이어도 그 레포는 빠졌다. apps/builtin/distill/server/manage/run-manager.ts repoEnqueueFailure).
  *    id 와 `error` 가 같이 있는 항목은 접수 후 배정 오류(scheduler/actions/_headless.ts 의 배치 오류)라 태스크가 큐에
  *    남아 나중에 돌 수 있다 — 실패로 확정하지 않고 그 id 의 결과로 판정한다.
  */

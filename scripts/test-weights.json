@@ -234,7 +234,7 @@
  "src/org/collect/collect-unit.pg-test.mjs": 4,
  "src/org/collect/unit-find.pg-test.mjs": 3,
  "src/org/delivery/seed-sort-migrate.pg-test.mjs": 2,
- "src/org/distill/lane-jobs.pg-test.mjs": 3,
+ "apps/builtin/distill/server/distill/lane-jobs.pg-test.mjs": 3,
  "src/org/policies/call-log-prune.pg-test.mjs": 2,
  "src/org/tenancy/activate-role-password.pg-test.mjs": 2,
  "src/org/tenancy/primary-workspace-name.pg-test.mjs": 2,

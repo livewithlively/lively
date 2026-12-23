@@ -12,6 +12,7 @@ import path from "node:path";
 import { PassThrough, type Readable } from "node:stream";
 import type { PoolClient } from "pg";
 import { withTx, itemsPool } from "../db/client.js";
+import { logger } from "../log.js";
 import type { RawItem } from "../items/store.js";
 import type { LivelyUser } from "../context.js";
 import { mirrorSourceV6 } from "../v6/mirror/mirror-source.js";
@@ -26,7 +27,7 @@ import { extractHwp } from "../connectors/hwp.js";   // #3778 — 한글 .hwp �
 import { memberReadRange, memberReadTo, memberStat } from "../terminal/terminal-member-fs.js";
 import { resolveRootPath, userSlug } from "../terminal/profiles.js";
 import { resolveMemberOsUser } from "../terminal/terminal-isolation.js";
-import { ensureLocalFilesDistillerOnce } from "../org/distill/local-preset.js";
+import { emitToApps } from "../apps/builtin-servers.js";
 import { keepEntry, entryFields, type UploadEntry } from "./upload-entry.js";   // #4233: 들어온 길(올린 자료 · AI가 만든 파일)   // #1881 L3: 첫 업로드 때 증류기 프리셋(꺼진 채)
 import {
   LOCAL_SYSTEM, LOCAL_INSTANCE, type LocalRoot, type LocalIngestKind,
@@ -220,7 +221,7 @@ export async function ingestLocalUpload(u: LocalUploadInput): Promise<LocalInges
     return row.id;
   });
   // 자료가 생겼으면 그걸 지식으로 만들 증류기가 있어야 한다 — 없으면 꺼진 채로 만들어 둔다(승인 때 켠다). 실패해도 자료 등록엔 무관.
-  void ensureLocalFilesDistillerOnce(u.uploader.id);
+  void emitToApps("file.ingested", { uploader: u.uploader.id }).catch((err) => logger.warn({ err }, "올린 파일을 앱에 알리지 못했습니다"));
   // #5522 — **세션이 만든 파일**이 프로젝트 폴더에 들어왔다 = 그 프로젝트가 산출물을 남겼다 → 초안이면 푼다.
   //  사람이 올린 파일(upload)은 세지 않는다: 첫 지시에 붙인 첨부가 프로젝트 폴더로 옮겨지는 것(attach-relocate)이
   //  세션 첫 턴에 저절로 일어나, 그걸 세면 첨부가 있는 세션의 초안이 생기자마자 풀린다.
