@@ -242,6 +242,7 @@ final class ShareFlowTests: XCTestCase {
         pause(1)
         shot("b4-typed")
         dump("b4-typed", photos)
+        let keyboard = photos.keyboards.firstMatch.exists
         let pushed = titleTop - title.frame.minY   // 키보드가 문서를 밀어 올린 만큼 — 판정은 맨 끝에서(보내기까지의 사진을 먼저 남긴다)
         send.tap()
         let done = text(photos, contains: "보냈어요")
@@ -270,8 +271,20 @@ final class ShareFlowTests: XCTestCase {
         pause(6)
         shot("b8-app-after")
         dump("b8-app-after", app)
-        XCTAssertTrue(text(app, contains: said).waitForExistence(timeout: 40 * slow) || app.links.matching(NSPredicate(format: "label CONTAINS %@", said)).firstMatch.exists, "앱 홈의 최근 세션에 보낸 것이 없다")
+        let link = app.links.matching(NSPredicate(format: "label CONTAINS %@", said)).firstMatch
+        let listed = { self.text(self.app, contains: said).exists || link.exists }
+        if !appears(40, listed) {
+            //  세션이 안 만들어진 것과, 만들어졌는데 홈만 안 맞춰진 것은 다른 고장이다 — [세션] 목록에서 가른다.
+            shot("b9-home-without-it")
+            hittable(app, ["세션"])?.tap()
+            let made = appears(30, listed)
+            shot("b9-session-list")
+            dump("b9-session-list", app)
+            XCTFail(made ? "세션은 만들어졌는데 앱 홈의 최근 세션에 보이지 않는다" : "세션 목록에도 보낸 것이 없다")
+            return
+        }
         shot("b9-app-session-listed")
+        XCTAssertTrue(keyboard, "화면 키보드가 뜨지 않아 밀림을 볼 수 없었다")
         XCTAssertLessThan(abs(pushed), 4, "키보드가 올라오면 공유 창의 제목과 [취소] 가 밀려 잘린다")
     }
 
