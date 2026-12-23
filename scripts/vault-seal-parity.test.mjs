@@ -135,7 +135,7 @@ const fill = main.slice(main.indexOf("ipcMain.handle(IPC_WEB.VAULT_FILL"), main.
 assert.ok(fill.indexOf("did-start-navigation") > 0 && fill.indexOf("moved") < fill.indexOf("await wc.insertText"));
 assert.ok(/if \(!d\.ok \|\| moved \|\| !c\?\.ok\) return/.test(fill) && fill.lastIndexOf("fillUrlDecision") < fill.indexOf("await wc.insertText"));
 ok("W4 메인 — 치기 바로 앞에서 주소 · 칸 · 이동을 다시 본다");
-const pwUi = readFileSync(join(root, "web/v2/passwords.ts"), "utf8");
+const pwUi = readFileSync(join(root, "apps/builtin/passwords/ui/app.ts"), "utf8");
 //  DOM append · replaceChildren 은 null 을 글자 «null» 로 넣는다 — 빌 수 있는 자리가 든 호출은 kids() 로 거른다(화면에 «null» 이 뜨던 것).
 //  2026-12-05 v2 화면: 빌 수 있는 자리는 el() · replaceKids() 의 자식으로만 넣는다(둘 다 null 을 건너뛴다).
 //   DOM 의 append · replaceChildren 을 직접 부를 땐 맨 바깥 인자에 «… ? … : null» · «&& …» 가 없어야 한다(괄호 깊이를 세어 맨 바깥만 본다).

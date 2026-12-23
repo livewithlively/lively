@@ -1,4 +1,4 @@
-// 암호 관리(#5918) — 사람 화면(web/v2/passwords.ts)이 부르는 길. 모든 길이 사람 문(gate.ts requireVaultHuman)을 지난다.
+// 암호 관리(#5918) — 사람 화면(ui/app.ts)이 부르는 길. 모든 길이 사람 문(gate.ts requireVaultHuman)을 지난다.
 //
 //  · GET  /api/ui/vault/state                  내 칸 · 공유 그룹 칸(아이디까지 — 비밀번호 · 씨앗은 없다) · 내 기기 · 든 공유 그룹 · 속한 팀(옛 팀 공유 칸 이름)
 //  · POST /api/ui/vault/items                  칸 만들기 { scope: group:<id>, title, hosts, username?, password?, otp?, note?, ai_policy? } — 개인(me)은 컴퓨터에
