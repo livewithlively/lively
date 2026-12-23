@@ -78,7 +78,7 @@ export interface UiFunctions {
 const ANSWERS: Record<keyof UiFunctions, string> = { vaultComputer: 'passwords', saveLogin: 'passwords', confirmDistillRun: 'distill' };
 
 /** 화면이 있는 기본 앱. */
-const SCREENS = ['learn', 'passwords', 'distill', 'agile', 'archive', 'trash', 'sources', 'taxonomy', 'builder', 'agent-record'];
+const SCREENS = ['learn', 'passwords', 'distill', 'agile', 'archive', 'trash', 'sources', 'taxonomy', 'builder', 'agent-record', 'automation', 'previews'];
 /** 지은 앱 파일의 주소. 이 파일과 같은 ?v= 를 단다. 경로를 import 안에 글자로 적지 않는다 — 셸 코드만 묶어 돌리는 시험에는 지은 앱이 없어 묶기가 멈춘다. */
 const builtFile = (id: string, name: string): string => new URL(`./apps/${id}/ui/${name}${new URL(import.meta.url).search}`, import.meta.url).href;
 

@@ -127,7 +127,9 @@ async function route() {
   //   이 갈림은 정리(투어 · 피크 · 모달 닫기 · body 레이아웃 표지)보다 **앞**이어야 한다 — 보던 화면을 건드리지 않고 그대로 둔다.
   //   처음 실린 주소부터 모르는 주소면(되돌아갈 자리가 없다) 종전대로 아래 폴백이 그린다.
   if (lastClassicHash && inShellFrame()) {
-    const fwd = classicHandoff(location.hash, CLASSIC_PAGES);
+    //  #6702 — 새 셸에서 설정은 창이다. 액자 안에서 설정 링크를 누르면 액자를 옮기지 않고 셸이 그 창을 연다(액자가 처음부터 설정이면 종전대로 그 안에서 오간다).
+    const isSystem = (h: string): boolean => /^#\/system(?:[/?]|$)/.test(h);
+    const fwd = isSystem(location.hash) && !isSystem(lastClassicHash) ? location.hash : classicHandoff(location.hash, CLASSIC_PAGES);
     if (fwd) {
       try { window.parent.postMessage(openRouteMsg(fwd), location.origin); } catch { /* 셸이 없으면 아래 replace 만 */ }
       history.replaceState(null, '', lastClassicHash);

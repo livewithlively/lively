@@ -88,6 +88,8 @@ import { canForkSess } from './ctx-shell.js';   // #4135 — 세션 복제 가�
 import { forkOthers, openForkPopover } from './session-fork.js';
 import { refreshNodes, runNodes, runPrefs } from './run-picker.js';
 import { computerLabel } from '../lib/node-platform.js';   // 곁칸 머리의 «도는 컴퓨터» 도 id 가 아니라 컴퓨터 이름으로
+import { closeSettings, openSettings } from './settings.js';   // #6702 [전체 설정] — 탭이 아니라 화면 전체를 덮는 창
+import { SETTINGS_ROUTE, settingsKeyOf } from '../lib/settings-map.js';
 import { openMeModal, type MeModalOpts } from './me-modal.js';   // #1898 — 클래식에서 올라온 부팅이 [화면] 자리를 되연다
 import type { AiAccountTab } from './ai-account-pane.js';
 import { bindOmniKey, omniOpen, setOmniHooks } from './omni.js';
@@ -848,6 +850,8 @@ export async function bootV2(): Promise<void> {
       //  세션은 홈에서 연다 — 세션 목록의 [세션 열기](paintSessAll onOpen)와 같이 구역을 홈으로 옮긴다.
       //   안 옮기면 프로젝트 탭(구역 «프로젝트»)에서 연 세션 옆에 프로젝트 사이드바가 남는다(#3870).
       if (routeKey(m.href).startsWith('s:')) setRailSection('home', { navigate: false });
+      //  #6702 — 설정 주소는 창이다. 액자 안에서 누른 설정 링크도 셸의 [전체 설정]으로 연다(탭을 만들지 않는다).
+      if (SETTINGS_ROUTE.test(m.href)) { openSettings(settingsKeyOf(m.href)); return; }
       if (m.rememberSource === true && ev.source === window) { tabsApi.openFromCurrent(m.href); return; }
       const hit = tabsApi.find(m.href);
       if (hit) tabsApi.activate(hit); else tabsApi.add(m.href);
@@ -907,6 +911,9 @@ export async function bootV2(): Promise<void> {
   // #5598 — 영상 창 주소(#/film/intro …)로 켰으면 마찬가지로 탭은 평소대로 되살리고 영상 창만 연다.
   const openFilm = boot ? filmOfRoute(boot) : null;
   if (openFilm) boot = null;
+  // #6702 — 설정 주소(#/system · #/system/<키>)로 켰으면 탭은 평소대로 되살리고 [전체 설정] 창만 연다.
+  const openSet = !!boot && SETTINGS_ROUTE.test(boot);
+  if (openSet) boot = null;
   // 처음 설정을 아직 안 끝낸 **처음 오는 사람**만 홈 대신 #/welcome 으로(#1813). 딥링크가 있으면 그쪽이 우선.
   //  ⚠ 판정은 **서버**(me.first_run — src/org/delivery/first-run.ts)다. 종전엔 localStorage 하나로 정해서
   //   몇 달째 쓰던 사람도 새 브라우저·다른 기기·시크릿창이면 홈 대신 처음 설정이 떴다(원준님 신고 2026-08-26,
@@ -1009,6 +1016,11 @@ export async function bootV2(): Promise<void> {
     history.replaceState(null, '', location.pathname + location.search + (back.startsWith('#') ? back : '#' + back));
     openMeModal({ tab: 'aiacct', aiTab: meAiTab(bootHash) });
   }
+  if (openSet) {
+    const back = tabsApi.active().route || '#/';
+    history.replaceState(null, '', location.pathname + location.search + (back.startsWith('#') ? back : '#' + back));
+    openSettings(settingsKeyOf(bootHash));
+  }
   if (openShare) {
     const back = tabsApi.active().route || '#/';
     history.replaceState(null, '', location.pathname + location.search + (back.startsWith('#') ? back : '#' + back));
@@ -1082,7 +1094,7 @@ export async function bootV2(): Promise<void> {
     //  명령 «…로 새 세션 시작»(#4530) — 사이드바 [새 작업]과 같은 문(그 글을 입력칸에 넣어 둔 새 창).
     newSession: (seed) => { const t = tabsApi?.add('#/'); if (t && seed) { t.draft = seed; tabsApi?.save(); void renderRoute(t); } },
     //  «설정» 줄(#4530) — 설정 앱은 숨었고 문은 [나] 창 한 곳이다(#2199).
-    openMe: (tab) => openMeModal({ tab: tab as MeModalOpts['tab'] }),
+    openMe: (tab) => { if (tab === 'all') openSettings(); else openMeModal({ tab: tab as MeModalOpts['tab'] }); },
   });
   bindOmniKey();
   //  화면으로 돌아오면 즉시 최신으로 — 다음 틱을 기다리면 그 몇 초가 '멈춘 화면'으로 보인다.
@@ -1688,6 +1700,8 @@ function titleFor(route: string): { title: string; noAside: boolean; state?: str
   if (p === 'learn') { const name = appScreenTitle('learn', route); return { title: name ?? '사용 가이드', noAside: true, provisional: !name }; }
   if (p === 'archive') return { title: '지난 세션', noAside: false };   // #1851 → #1850 안 A: 곁칸이 '안에 든 것'을 보여 준다
   if (p === 'trash') return { title: '휴지통', noAside: true };
+  if (p === 'automation') return { title: '자동화', noAside: true };   // #6702
+  if (p === 'previews') return { title: '미리보기', noAside: true };   // #6702
   if (p === 'passwords') return { title: '암호 관리', noAside: true };   // #5918   // #3778 안 D — 네 탭이 「안에 든 것」을 탭 안에서 말한다(곁칸 없음)
   if (p === 'connect') return { title: !segs[1] ? '가져오기' : segs[1] === '_git' ? '코드 저장소' : segs[1] === '_db' ? '데이터베이스' : '앱 연결', noAside: true };
   if (p === 'full') return { title: parseRoute(route).params.get('t') || '앱', noAside: true };   // 새 탭으로 연 앱(크게 보기)
@@ -1850,6 +1864,16 @@ async function onHash(): Promise<void> {
   //  #5058 — 처음 설정이 리브 대화에서 이어지는 동안은 그 대화와 외부 앱 연결 화면만 오간다. 그 밖으로 가는 주소는 그 대화로 돌린다.
   { const lockSid = obLockSid();
     if (lockSid && !obLockAllows(hash, lockSid)) { hash = obLockHash(lockSid); suppressHash++; location.replace(location.pathname + location.search + hash); } }
+  // #6702 — 설정 주소(#/system · #/system/<옛 키>)는 화면(탭)이 아니라 창이다. 창을 열고 주소는 지금 탭의 자리로 되돌린다(#4051 과 같은 방식).
+  //  그 밖의 주소로 가면 떠 있던 설정 창을 닫는다: 창 안의 링크를 눌렀는데 창이 새 화면을 가리지 않게.
+  if (SETTINGS_ROUTE.test(hash)) {
+    const back = tabsApi.active().route || '#/';
+    suppressHash++;
+    location.replace(location.pathname + location.search + (back.startsWith('#') ? back : '#' + back));
+    openSettings(settingsKeyOf(hash));
+    return;
+  }
+  closeSettings();
   const pk0 = routeKey(hash);
   // ⚠ ?new=1 은 **새 세션 자리를 달라**는 뜻이라 이 갈아끼우기를 건너뛴다(사이드바 프로젝트 줄의 [＋]·문패 [＋ 세션]).
   //  routeKey 는 쿼리를 버리므로 여기서 원래 주소의 쿼리를 따로 본다 — 안 그러면 [＋]를 눌러도 맨 위 세션이 열린다(실측 2026-08-20).
@@ -2127,6 +2151,15 @@ async function renderRoute(tab: ShellTab): Promise<void> {
           .catch(() => { /* 앱이 아직 안 깔린 게이트웨이. 화면은 그대로 선다 */ });
       }
       void openAppScreen(tab.center, 'passwords', shellFor(tab), () => seq === tab.seq);
+    } else if (page === 'automation' || page === 'previews') {
+      //  자동화 · 미리보기(#6702) — [전체 설정]에서 꺼낸 두 앱. 화면은 관리 패널 그대로다(admin-app.ts).
+      markActive(page);
+      noteAppUse(page);
+      tab.aside.replaceChildren();
+      void openAppScreen(tab.center, page, shellFor(tab), () => seq === tab.seq);
+      void ensureSingletonAppInstance(page, page === 'automation' ? '자동화' : '미리보기')
+        .then((inst) => { if (inst && seq === tab.seq) setTabAppInstance(tab, inst.id, inst.app_id); })
+        .catch(() => { /* 앱이 아직 안 깔린 게이트웨이. 화면은 그대로 선다 */ });
     } else if (page === 'connect') {
       const notice = noticeTarget(params);
       // 웹에서는 도우미의 대화와 요청이 유일한 조작 화면이다. 확인한 도우미만 연다.
@@ -2751,6 +2784,8 @@ function sideRowFace(route: string, draft?: string): Omit<SideInstance, 'id' | '
   else if (page === 'learn') { icon = 'learn'; meta = '화면별 사용법'; }
   else if (page === 'builder') { icon = 'builder'; meta = '내가 만든 앱 · 만들던 앱 · 새 앱'; }
   else if (page === 'connect') { icon = 'import'; meta = '가져오기'; }   // #6559 가져오기 그림 = import(앱 표 · 사이드바와 같은 그림)
+  else if (page === 'automation') { icon = 'clock'; meta = '예약 실행 · 상시 에이전트'; }
+  else if (page === 'previews') { icon = 'preview'; meta = '반영하기 전 화면 띄워 보기'; }
   else if (page === 'passwords') { icon = 'lock'; meta = '사이트 로그인 · AI 가 값을 보지 않고 넣기'; }
   //  치워 둔 곳(#1851)은 클래식 지식 앱으로 접히므로(CLASSIC_PAGES) 여기서 먼저 가른다 — 아니면 '지식 트리…'가 붙는다.
   else if (page === 'archive') { icon = 'archive'; meta = '멈춘 세션 · 치운 세션'; }
@@ -2965,7 +3000,7 @@ function pinnedAt(key: string, group: string, at: number): number {
  *  묶음: 사람이 볼 일 있는 것(작업 중·확인 필요·완료 미확인)이 맨 위, 나머지는 마지막 작업 날짜별로.
  */
 /** 정본 주소를 갖는 단일 인스턴스 빌트인 — 좌측 목록에서 인스턴스 행과 창 행이 한 줄로 접힌다(#2423). */
-const CANON_ROUTE_APP: Record<string, string> = { sources: '#/sources', taxonomy: '#/taxonomy', learn: '#/learn', builder: '#/builder', 'agent-record': '#/agents', agile: '#/agile' };
+const CANON_ROUTE_APP: Record<string, string> = { sources: '#/sources', taxonomy: '#/taxonomy', learn: '#/learn', builder: '#/builder', 'agent-record': '#/agents', agile: '#/agile', automation: '#/automation', previews: '#/previews' };
 
 /**
  * ③(열린 창)이 세우려는 화면을 **서버가 아직 아는가** (#2460).

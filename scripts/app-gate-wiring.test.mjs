@@ -29,7 +29,7 @@
 //  W9b 연결을 세션에 맡기는 길(drive)은 두 모드 모두 셸이 준다 — AI 가 조작할 브라우저가 없는 화면에는 주지 않고, 그 안의 세션 화면은 스스로 주소를 바꾸지 않는다
 //  H3  화면이 연결 화면의 스타일을 싣는다
 //  W7  앱 메뉴 «이 컴퓨터 설정…» → 설정 창의 그 칸(tab:'computer')
-//  M1  설정 목록 — «내 컴퓨터» 는 늘(고급 설정 앞) · «사용량» 은 매니지드에서만(계정 · 보안 뒤) (#5965 2026-12-09)
+//  M1  설정 목록 — «내 컴퓨터» 는 늘(맨 끝) · «사용량» 은 매니지드에서만(계정 · 보안 뒤) (#5965 2026-12-09)
 //  M2  두 칸은 처음 펼 때 묻는다(창을 열 때 묻지 않는다)
 //  M3  창이 이미 떠 있는데 다른 칸을 지목받으면 그 칸으로 옮긴다 · 닫으면 그 손잡이를 놓는다 · 목록에 없는 칸을 지목받으면 프로필
 //  H1  화면이 문 모달의 스타일을 싣는다
@@ -178,7 +178,7 @@ ok(/onOpenComputerSettings\(\(\) => openMeModal\(\{ tab: 'computer' \}\)\);/.tes
 
 // ── 설정 창 ──
 const secFn = (ME.match(/function secList\(\): Sec\[\] \{[\s\S]*?\n\}/) || [""])[0];
-ok(/if \(s\.key === 'advanced'\) out\.push\(COMPUTER_SEC\);/.test(secFn) && !/computerBridge/.test(secFn), "M1 ★ «내 컴퓨터» 는 늘 서고(웹에서도 — 목록 · 이름 · 연결 끊기) 고급 설정 바로 앞에 낀다");
+ok(/\n  \}\n  out\.push\(COMPUTER_SEC\);\n  return out;/.test(secFn) && !/computerBridge/.test(secFn), "M1 ★ «내 컴퓨터» 는 늘 서고(웹에서도 — 목록 · 이름 · 연결 끊기) 목록의 맨 끝이다(#6702 — 뒤에 있던 고급 설정은 발치의 [전체 설정]이 됐다)");
 ok(/if \(s\.key === 'account' && managed\(\)\) out\.push\(USAGE_SEC\);/.test(secFn), "M1 ★ «사용량» 은 매니지드에서만 · 계정 · 보안 바로 뒤");
 ok(/const managed = \(\): boolean => !!\(state\.me[^\n]*\?\.workspace\?\.hub_url;/.test(ME), "M1 매니지드 판정은 hub_url");
 ok(!/key: '(computer|usage)'/.test((ME.match(/const SECS: Sec\[\] = \[[\s\S]*?\n\];/) || [""])[0]) && /const SECS: Sec\[\] = \[/.test(ME), "M1 기본 목록(SECS)에는 둘 다 없다 — secList 가 끼운다");

@@ -346,7 +346,9 @@
                 "trash",
                 "agents",
                 "passwords",
-                "agile"
+                "agile",
+                "automation",
+                "previews"
               ]
             },
             "route": {

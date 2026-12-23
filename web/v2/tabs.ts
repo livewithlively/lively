@@ -96,6 +96,7 @@ export function routeKey(route: string): string {
   if (p === 'learn') return 'learn';
   //  앱빌더(#4632)도 한 창 안에서 목록 · 새 앱 · 이어서 · 고치기를 오간다 — 만들 때마다 창이 새로 서지 않게 접는다.
   if (p === 'builder') return 'builder';
+  if (p === 'automation') return 'automation';   // #6702 #/automation/sessions 도 같은 창
   return 'raw:' + h;
 }
 
@@ -118,7 +119,8 @@ export function routeSticky(route: string): boolean {
   const k = routeKey(route);
   //  messenger-link — #6668 메신저 본인 확인(한 번 쓰는 주소)
   //  ask — #5713 요청 주소(그 세션 화면으로 넘기는 경유지 · 요청이 끝나면 빈 화면이다 — 되살릴 까닭이 없다)
-  return k !== 'raw:welcome' && !/^raw:(app-open|app-grant|full|open|ask|messenger-link)(\/|\?|$)/.test(k);   // open — #4769 설치한 앱의 문(인스턴스로 넘긴다)
+  //  system — #6702 설정은 창이다(v2/settings.ts). 옛 저장본에 남은 설정 탭은 되살리지 않는다
+  return k !== 'raw:welcome' && !/^raw:(app-open|app-grant|full|open|ask|messenger-link|system)(\/|\?|$)/.test(k);   // open — #4769 설치한 앱의 문(인스턴스로 넘긴다)
 }
 
 export interface TabsApi {
