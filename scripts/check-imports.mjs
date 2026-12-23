@@ -8,6 +8,7 @@
 //   ① 순환 0 — ALLOWED_CYCLES(알려진 잔존, 소관 항목 명시)에 없는 새 elementary cycle 발견 시 실패.
 //   ② 금지 엣지 — FORBIDDEN 선언(from→to 프리픽스 + 예외 목록) 위반 시 실패.
 //   ④ 앱 경계 — 앱은 자기 폴더 밖의 코드를 실행 때 가져오지 않고, 코어도 앱 코드를 가져오지 않는다(타입은 된다).
+//      앱이 만든 표는 그 앱의 SQL 만 읽고 쓴다.
 //   ③ 파일 크기 — 500줄 초과 파일이 KNOWN_BIG(로드맵 해체 대상) 밖에서 새로 생기면 **경고**(실패 아님).
 //
 //  실행: node scripts/check-imports.mjs  (러너 편입: scripts/check-imports.test.mjs 래퍼 — CI 자동 게이트)
@@ -321,6 +322,14 @@ for (const leaf of LEAF_FILES) {
 {
   /** 실행 때 가져오는 것 전부 — 정적 + 글자로 적은 import(). */
   const runtimeSpecs = (src) => [...staticSpecs(src), ...[...src.matchAll(/(?<!\btypeof\s+)\bimport\(\s*["'`]([^"'`]+)["'`](?!\s*\)\s*\.\s*[A-Z])/g)].map((m) => m[1])];
+  /** SQL 을 찾을 글 — 주석과 가져오기 줄은 뺀다. */
+  const sqlText = (src) => src.replace(/(^|\s)\/\*[\s\S]*?\*\/|(^|\s)\/\/.*|^\s*(?:import|export|\})[^;`]*?\bfrom\s*["'][^"']*["']/gm, " ");
+  /** 표 → 주인 앱. 표를 만드는 문장이 서버 코드에 있는 앱이 주인이다. */
+  const tables = new Map();
+  for (const f of files) {
+    const id = /^apps\/builtin\/([^/]+)\/server\//.exec(rel(f))?.[1];
+    if (id && !/\.test\.ts$/.test(f)) for (const m of sqlText(fs.readFileSync(f, "utf8")).matchAll(/\bcreate\s+(?:unlogged\s+)?table\s+(?:if\s+not\s+exists\s+)?(?:"?public"?\.)?"?(\w+)/gi)) tables.set(m[1].toLowerCase(), id);
+  }
   for (const f of files) {
     const from = rel(f);
     if (/\.test\.ts$/.test(from)) continue;
@@ -331,6 +340,10 @@ for (const leaf of LEAF_FILES) {
     for (const s of specs.filter((x) => x.startsWith("."))) {
       const to = rel(path.resolve(path.dirname(f), s));
       if (own ? !to.startsWith(own) : to.startsWith("apps/")) problems.push(`앱 경계 [${own ? "앱은 자기 폴더의 코드만 가져온다 — 코어 기능은 lively 손잡이로" : "코어는 앱 코드를 가져오지 않는다 — 등록부로 부른다"}]: ${from} -> ${to}`);
+    }
+    for (const [, t] of sqlText(src).matchAll(/\b(?:from|join|into|update|table|references|copy|on|(?:truncate|lock)(?:\s+table)?)\s+(?:only\s+)?(?:if\s+(?:not\s+)?exists\s+)?(?:"?public"?\.)?"?(\w+)/gi)) {
+      const id = tables.get(t.toLowerCase());
+      if (id && !from.startsWith(`apps/builtin/${id}/`)) problems.push(`앱 경계 [앱 ${id} 의 표 ${t} 은(는) 그 앱만 읽고 쓴다 — 앱의 기능으로 부른다]: ${from}`);
     }
     if (!own && ((BUILT_APPS_RE.test(src) && from !== SERVER_LOADER) || (BUILT_UI_RE.test(src) && from !== UI_LOADER))) problems.push(`앱 경계 [빌드된 앱을 불러오는 파일은 ${SERVER_LOADER}, ${UI_LOADER} 뿐이다]: ${from}`);
   }
