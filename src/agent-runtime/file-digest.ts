@@ -14,7 +14,7 @@ function valid(ok:unknown): asserts ok {
  * 구조체의 칸을 잘못 읽어, 볼륨 번호 대신 파일 번호의 윗부분을 준다. NTFS에서는 늘 0이고 ReFS에서는 다른 값일 수 있다. 연 파일로 잰 번호와 견주면 늘 다르다고
  * 나와 그 컴퓨터의 세션은 하나도 확정되지 않는다. 바뀐 파일은 파일 번호, 크기, 시각으로 가린다.
  */
-export const sameVolume=(a:{dev:bigint},b:{dev:bigint},platform:string=process.platform):boolean=>platform==="win32" || a.dev===b.dev;
+export const sameVolume=(a:{dev:bigint|number},b:{dev:bigint|number},platform:string=process.platform):boolean=>platform==="win32" || a.dev===b.dev;
 
 // 파일명 변경, 읽는 중 내용 변경, 링크를 통한 경계 이탈이 하나라도 있으면 전체를 보류한다.
 export async function measureTransferFile(path:string):Promise<FileDigest> {

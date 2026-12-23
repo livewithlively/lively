@@ -211,5 +211,6 @@
   "dist/node/job-pane.js",
   "dist/node/guest-files.js",
   "dist/node/guest-job.js",
-  "dist/sessions/container-jobs.js"
+  "dist/sessions/container-jobs.js",
+  "dist/util/find-git.js"
 ]
