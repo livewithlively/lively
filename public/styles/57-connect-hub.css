@@ -1308,6 +1308,32 @@
 @media (max-width: 860px) { .cnh .cnh-sheet[data-team="true"][data-slackout="true"] > .cnh-sh-b { grid-template-columns: minmax(0, 1fr); } .cnh-sg { margin: 4px 14px 14px; padding: 20px 16px; } }
 @media (prefers-reduced-motion: reduce) { .cnh-sgw-ok { animation: none !important; } }
 
+/* ── (#6749) 내 Claude · ChatGPT 에 슬랙 연결 — 위 안내(.cnh-sg)와 같은 자리 · 같은 짜임. 창 그림은 그 AI 의 슬랙 화면이다(누르는 것이 아니다 · 늘 밝은 화면). */
+.cnh-al-logo { display: inline-grid; place-items: center; width: 18px; height: 18px; } .cnh-al-logo svg { display: block; width: 100%; height: 100%; }
+.cnh-al .cnh-tbw-tab .cnh-al-logo { width: 16px; height: 16px; }
+.cnh-sgw-app .cnh-al-logo { width: 26px; height: 26px; color: #0d0d0d; }
+.cnh-al[data-ai="claude"] .cnh-sgw-app { background: #d97757; } .cnh-al[data-ai="claude"] .cnh-sgw-app path { fill: #fff; }
+.cnh-sg-go .cnh-al-logo { width: 26px; height: 26px; box-sizing: border-box; padding: 4px; border-radius: 7px; background: #fff; color: #0d0d0d; }
+.cnh-sgw-flag[data-ok="true"] { color: #007a5a; }
+.cnh-alw { max-width: 680px; }
+.cnh-alw-b { padding: 20px 32px 48px; border-top: 1px solid var(--d3-line); background: #fff; color: #1a1915; }
+.cnh-alw-path { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: #5d5c57; } .cnh-alw-path i { font-style: normal; } .cnh-alw-path b { font-weight: 500; color: #1a1915; }
+.cnh-alw-h { display: flex; align-items: center; gap: 16px; margin-top: 12px; }
+.cnh-alw-ic { display: grid; flex: none; place-items: center; width: 48px; height: 48px; box-sizing: border-box; border: 1px solid #e6e5e0; border-radius: 12px; }
+.cnh-alw-ic .svc-tile { width: 28px; height: 28px; }
+.cnh-alw-n { display: flex; flex: 1; flex-direction: column; gap: 2px; min-width: 0; } .cnh-alw-n b { font-size: 19px; line-height: 1.3; font-weight: 600; } .cnh-alw-n span { font-size: 12.5px; color: #6b6a63; }
+.cnh-alw-k { display: block; margin-top: 16px; padding-top: 16px; border-top: 1px solid #e6e5e0; font-size: 13px; font-weight: 600; }
+.cnh-alw-row { display: flex; align-items: center; gap: 10px; margin-top: 10px; padding: 14px 16px; border-radius: 12px; background: #f5f5f4; }
+.cnh-alw-row .svc-tile { width: 20px; height: 20px; } .cnh-alw-row > b { font-size: 14px; font-weight: 600; }
+.cnh-alw-row > em { padding: 2px 8px; border-radius: 6px; background: #e7e6e1; font-size: 11.5px; font-style: normal; color: #6b6a63; }
+.cnh-alw-go { position: relative; flex: none; margin-left: auto; padding: 8px 16px; border-radius: 8px; background: #e4e2dd; box-shadow: 0 0 0 3px #fff, 0 0 0 5px var(--d3-mint); font-size: 13px; font-style: normal; font-weight: 600; white-space: nowrap; }
+.cnh-alw[data-ai="codex"] .cnh-alw-go { border-radius: 999px; background: #0d0d0d; color: #fff; }
+.cnh-alw .cnh-tbw-here { left: auto; right: -12px; top: calc(100% - 8px); flex-direction: row-reverse; z-index: 1; } .cnh-alw .cnh-tbw-here em { margin: 14px 2px 0 0; }
+.cnh-alw-art { display: grid; place-items: center; margin-top: 18px; padding: 34px 20px 28px; border-radius: 14px; background: #d9def6; }
+.cnh-alw-art > span { display: flex; align-items: center; gap: 6px; padding: 10px 16px; border-radius: 12px; background: #f6f7fd; font-size: 12.5px; } .cnh-alw-art .svc-tile { width: 14px; height: 14px; } .cnh-alw-art b { font-weight: 500; color: #611f69; }
+@media (max-height: 780px) { .cnh-alw .cnh-tbw-addr { display: none; } .cnh-alw-b { padding: 14px 24px 44px; } .cnh-alw-art { padding: 28px 16px 18px; } }
+@media (max-width: 1040px) { .cnh-alw-b { padding-inline: 20px; } }
+
 /* ── unslop 손질안 (원준 2026-12-23 «Unslop 스킬 써서 온보딩 화면 수정 · 전후 비교해 고를게») — 원준이 전후 비교를 보고 골랐다(끝 3/3만 종전).
    기준: unslop(Damir Sokolovsky @heydamir, github.com/heydamir/unslop, CC BY 4.0)의 징후 목록과 한글 규칙(cjk.md). 손질 수준은 «가벼움»: 색 · 글꼴(Pretendard) · 배치는 그대로 두고 감사에서 걸린 것만 고친다.
    ① 색 번짐 바탕과 빛 번짐 → 한 톤 · 헤어라인 ② 제목 안의 색 낱말 → 잉크 ③ 제목 위 작은 굵은 라벨 → 뺌 ④ 되풀이 움직임(누를 곳 고리 · 손가락 · 사원증 흔들림 · 맥박 여럿) → 맥박 하나만 남김 ⑤ 굵기 800 → 700 ⑥ 간격 4px 눈금 ⑦ 알약 단추 → 단추 반지름. */

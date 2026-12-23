@@ -273,6 +273,12 @@ t("S13 ★ (#6531) 계정 고르기 칸 · 고른 계정의 칸이 왕복한다 
   const raw = JSON.parse(text(r)); raw.run.plan[1].askVia = "yes";
   assert.equal(back(JSON.stringify(raw)), null, "꼴이 틀린 계정 고르기 표시를 되살렸다");
 });
+t("S13b ★ (#6749) AI 계정에 슬랙 연결 칸(aiLink)과 Lively 앱 칸의 표시(ownRoute)가 왕복한다 · 꼴이 틀리면 버린다", () => {
+  const LINK = { key: "ailink:slack", kind: "app", label: "Claude에 슬랙 연결", icon: "slack", way: "direct", aiLink: true, ai: "claude" };
+  const r = live({ sessionId: null, plan: [{ ...LINK }, { ...SLACK, ownRoute: true }], sent: "ailink:slack" });
+  assert.deepEqual(back(text(r)).run.plan, r.plan);
+  for (const k of ["aiLink", "ownRoute"]) { const raw = JSON.parse(text(r)); raw.run.plan[0][k] = "yes"; assert.equal(back(JSON.stringify(raw)), null, k); }
+});
 t("S14 ★ (#6584) 팀 랜딩 온보딩의 «슬랙 AI 팀원» 칸이 왕복한다 — 페이지를 다시 실어도 차례에서 빠지지 않는다 · 모르는 칸 종류는 여전히 버린다", () => {
   const AGENT = { key: "agent:slack", kind: "agent", label: "슬랙 AI 팀원", icon: "slack" };
   const r = live({ plan: [{ ...LOGIN, pc: false }, { ...SLACK }, { ...AGENT }], done: new Set(["login:claude", "app:slack"]), sent: "agent:slack" });
