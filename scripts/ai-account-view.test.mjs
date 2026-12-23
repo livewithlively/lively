@@ -48,7 +48,7 @@ ok(!/undefined|null/.test(JSON.stringify([c, live])), "L4 빈 값 자국이 없�
 
 // L5 · L6 · L7 — 배선(소스를 읽는다: 잣대만 있고 화면이 안 쓰면 «있다» 가 아니다)
 const ME = readFileSync(join(root, "web/me-ai.ts"), "utf8");
-const HUB = readFileSync(join(root, "web/v2/connect-hub.ts"), "utf8");
+const HUB = readFileSync(join(root, "apps/builtin/connect/ui/app.ts"), "utf8");
 const ROUTES = readFileSync(join(root, "src/terminal/routes.ts"), "utf8");
 ok(ME.length > 2000 && HUB.length > 5000 && ROUTES.length > 5000, "W0 소스를 실제로 읽었다");
 const parts = ME.slice(ME.indexOf("function aiAccountParts("), ME.indexOf("function aiAccountRow("));

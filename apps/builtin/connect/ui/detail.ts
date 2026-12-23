@@ -1,4 +1,4 @@
-// v2/connect.ts — 새 셸 [외부 앱 연결] 화면 (#1719, 원준 2026-08-20).
+// detail.ts — 새 셸 [외부 앱 연결] 화면 (#1719, 원준 2026-08-20).
 //
 // 왜 사이드바 일급 자리인가: 종전에 이 기능은 관리탭 안쪽([설정 ▸ 외부 서비스 관리])에만 있었다. 그런데
 //  "AI가 내 노션·슬랙을 쓸 수 있나"는 **설정이 아니라 능력**이다 — 시키기 전에 알아야 하고, 안 되면 그
@@ -13,31 +13,22 @@
 // 구조: 목록(#/connect) → 앱 상세(#/connect/<key>). 한 화면에 다 펼치지 않는 이유 — 앱마다 설정이 다르고
 //  (슬랙은 대화별 허용, 토큰형은 발급 안내) 그걸 목록에 다 펴면 12개가 스크롤 3배가 된다. 상세는 그 앱에
 //  대한 **모든 것이 있는 한 자리**다: 지금 상태 · 무엇을 허용하는지 · 설정 · 연결/해제.
-import { api, el, errorNote, hasScope, relTime, state, sv, toast, uiText } from '../core.js';
-import { confirmDialog, skeleton } from '../ui-primitives.js';
-import { svcTile } from '../svc-icons.js';
-import { iconPath } from '../lib/icon-paths.js';   // #4233 선 아이콘 한 벌
-import { CRED_KINDS, openGitCredentialManager, svcTokenForm } from '../admin-credentials.js';
-import { LOGIN_SERVICES, partition, slackChannelPolicyCard, type SvcView } from '../me-logins.js';
+import {
+  aiOffConfirm, api, chatgptWhat, CRED_KINDS, dbSourceEditor, disconnectPlan, feedTargetsEditor, hasScope, isChatgptRoute, loadAdmin, LOGIN_SERVICES, markEmbedded, memberOffRoute,
+  openGitCredentialManager, openRepoChoices, outlookAdminConsentBox, ownAiStepsHtml, partition, projectOutboundEditor, readSlackOff, reposPanel, routeCollects, routeLinked,
+  rowView, slackChannelPolicyCard, type SlackOff, slackOffConfirm, slackOffDetail, slackOffNote, slackOffToast, state, svcTokenForm, type SvcView, wireOwnAiSteps,
+} from '@lively/shell';
+import { confirmDialog, el, errorNote, iconPath, overlay, relTime, skeleton, sv, svcTile, toast, uiText } from '@lively/ui';
+import { codePaneTitle } from './hub-model.js';
+import { NOTION_PICK_TIP, notionCollectedLine, notionCollectedPages } from './notion-pick.js';
+import { loadConnectStatus, routeParts, routesAppFor, type RoutesCtx, setAiRoutes } from './routes.js';
+import { openConnectSession } from './run.js';
 //  #3778 — 상세 «연결 두 가지» 의 잣대(순수). 화면은 그리기만 하고 판정은 저기서 한다(그래서 시험된다).
-import { NOTION_PICK_TIP, notionCollectedLine, notionCollectedPages } from './notion-pick.js';   // #1968 — 노션 고르기 안내·모은 페이지 수(처음 설정과 한 벌)
-import { outlookAdminConsentBox } from './outlook-admin.js';   // #4211 — 회사 계정 «관리자 허용» 안내(세 화면이 한 벌)
-import { loadConnectStatus, routesAppFor, routeParts, setAiRoutes, type RoutesCtx } from './connect-routes.js';
-import { aiOffConfirm, chatgptWhat, disconnectPlan, isChatgptRoute, memberOffRoute, readSlackOff, routeCollects, routeLinked, rowView, slackOffConfirm, slackOffDetail, slackOffNote, slackOffToast, type SlackOff } from '../lib/connect-routes-view.js';
-import { codePaneTitle } from '../lib/connect-hub-view.js';
-import { openConnectSession, ownAiStepsHtml, wireOwnAiSteps } from './connect-own-ai.js';   // #4970 — [연결 도와줘](처음 설정의 [연결할게요]와 한 벌)
 //  #2556 — 관리탭 [데이터 연결] 묶음을 여기로 걷어 왔다. 화면만 옮겼고 **패널은 그것 그대로 부른다**(사본 0):
 //   레포·DB 는 아래 [코드와 데이터] 두 화면이, 아웃바운드 둘은 노션·클릭업 **앱 상세의 [내보내기] 칸**이 편다.
 //   그 패널들은 host 에 붙은 표식(markEmbedded)을 보고 자기 제목만 접는다 — 저장 경로·조회 경로는 한 벌.
-import { loadAdmin } from '../admin-rerender.js';
-import { markEmbedded } from '../admin-widgets.js';
-import { openRepoChoices } from '../repository-picker.js';
-import { reposPanel } from '../admin-repos.js';
-import { dbSourceEditor } from '../admin-db-sources.js';
-import { feedTargetsEditor, projectOutboundEditor } from '../admin-outbound.js';
-//  #2243 — 조직 층(connect-admin.ts 의 «조직에 열기» 카드)은 이 화면에서 뺐다. 셀프서브 앱에서 «조직이 열었나»는 사용자의
+//  #2243 — 조직 층(admin.ts 의 «조직에 열기» 카드)은 이 화면에서 뺐다. 셀프서브 앱에서 «조직이 열었나»는 사용자의
 //   세계관이 아니고(원준 2026-08-28), 관리자의 도구 발행·닫기는 관리 ▸ AI 능력 ▸ AI 도구에 그대로 있다.
-import { overlay } from '../ui-primitives.js';
 
 type Svc = (typeof LOGIN_SERVICES)[number];
 
@@ -48,7 +39,7 @@ async function load(): Promise<{ v: SvcView }> {
   return { v: partition(oauth, creds) };
 }
 
-//  (#5999 결정 4) 상세의 «두 축 · 안 쓴다» 결정 줄은 걷었다 — 연결은 한 번이고 그 뒤는 스위치가 곧 상태다. 목록의 셈은 connect-hub 가 한다.
+//  (#5999 결정 4) 상세의 «두 축 · 안 쓴다» 결정 줄은 걷었다 — 연결은 한 번이고 그 뒤는 스위치가 곧 상태다. 목록의 셈은 app.ts 가 한다.
 
 
 //  ⚠ 표(LOGIN_SERVICES)만 뒤지면 안 된다 — 관리자가 등록한 커넥터는 서버에서 와서 v.all 에만 있다.
@@ -154,7 +145,7 @@ function assetTile(ic: string): HTMLElement {
 }
 
 // ══ 목록 (#/connect) ═══════════════════════════════════════════════════════════
-//  #5965(2026-12-08) — 목록은 연결 화면(connect-hub.ts)이 그린다: AI 계정 · 쓰던 앱 · 데이터베이스 · 코드 저장소가 같은 모양의 칸으로 한 화면에 서고,
+//  #5965(2026-12-08) — 목록은 연결 화면(app.ts)이 그린다: AI 계정 · 쓰던 앱 · 데이터베이스 · 코드 저장소가 같은 모양의 칸으로 한 화면에 서고,
 //   칸을 누르면 오른쪽에 아래 상세(renderConnectApp · renderConnectData)가 열린다. 종전 목록(앱마다 한 줄 + 맨 아래 «코드와 데이터» 묶음)은 걷었다.
 
 /** 연결 화면의 앱 칸에 보탤 것 — 내 연결 표(me-logins)의 앱. 관리자가 등록한 «표에 없는 앱»(dynamic)과, 연결 상태를 못 읽었을 때 쓸 기본 앱. 못 읽으면 null. */

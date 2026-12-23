@@ -1,4 +1,4 @@
-// v2/upload-files.ts — 올린 파일 창(#6065, 원준 2026-12-11).
+// upload-files.ts — 올린 파일 창(#6065, 원준 2026-12-11).
 //
 //  원준 «폴더 올리기 하다가 좀 많이 잘못 올려버렸거든? 잘못 누르면 되돌릴 수가 없고 올린 거 여기서 삭제할 수도 없고 너무 어색함.
 //   팝업으로 내가 올린 파일 모달에 띄워서 그거 삭제하거나 조정할 수 있으면 좋겠음».
@@ -6,10 +6,8 @@
 //   파일 칸의 줄(bgUploadFiles)은 이 페이지에서 고른 것뿐이라 새로고침하면 빈다 — 지울 것을 고르는 근거로 쓰지 않는다.
 //  지우기는 자료 화면과 같은 길(DELETE /api/ui/terminal/browse) — 자료로 만든 파일은 휴지통으로 가서 되살릴 수 있다.
 //   지우기 전에 그 자리의 올리기(줄 선 것 · 보내는 중)를 먼저 끊는다 — 잘못 고른 큰 폴더를 지우면 나머지도 더 올리지 않는다.
-import { api, closeOverlay, el, openOverlay, toast } from '../core.js';
-import { confirmDialog } from '../ui-primitives.js';
-import { bgUploadForget, bgUploadOnChange, bgUploadState } from './bg-upload.js';
-import { hubUploadForget } from './hub-upload.js';
+import { api, bgUploadForget, bgUploadOnChange, bgUploadState, hubUploadForget } from '@lively/shell';
+import { closeOverlay, confirmDialog, el, openOverlay, toast } from '@lively/ui';
 
 export const UPF_COPY = {
   title: '올린 파일',

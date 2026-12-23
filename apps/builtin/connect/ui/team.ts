@@ -1,14 +1,13 @@
-// v2/team-onboarding-ui.ts — 팀 랜딩 온보딩(#6584)의 화면 부품: 리브 얼굴 · «리브가 화면을 움직여요» 안내 · 끝 흐름(사원증 → 유입 설문 → 무료 제공량).
+// team.ts — 팀 랜딩 온보딩(#6584)의 화면 부품: 리브 얼굴 · «리브가 화면을 움직여요» 안내 · 끝 흐름(사원증 → 유입 설문 → 무료 제공량).
 //
 //  원준 2026-12-21(Viktor 화면과 나란히 놓고 본 뒤):
 //   · «리브가 해요 의 아이콘이 옛 라이블리 로고다 — 홈페이지의 귀여운 리브를 보여 줘»
 //   · «AI 가 알아서 화면을 조작하는 걸 처음 보는 사람은 당황한다 — 미리 작은 모달로 안내»
 //   · «끝 화면이 빅터에 비해 너무 구리다 — 한국 사원증 디자인을 참고 · 내가 뭘 완료했는지 리스트가 왜 필요한가»
 //   · «유입 설문도 넣어 줘 · 기본 제공 크레딧을 적는 창도 하나»
-//  차례 · 상태 판정은 connect-hub.ts 에 있다. 여기는 그림과 그 안의 걸음(끝 흐름의 세 장)만 안다.
-import { el } from '../core.js';
-import { svcTile } from '../svc-icons.js';
-import { AI_BRAND, AI_LOGO } from '../lib/ai-logos.js';
+//  차례 · 상태 판정은 app.ts 에 있다. 여기는 그림과 그 안의 걸음(끝 흐름의 세 장)만 안다.
+import { AI_BRAND, AI_LOGO } from '@lively/shell';
+import { el, svcTile } from '@lively/ui';
 
 /** 홈페이지(lvly.io/team)의 리브 — public/media/liv-mascot.webp. */
 export const LIV_FACE_SRC = 'media/liv-mascot.webp';
@@ -102,7 +101,7 @@ function slackConsentWin(): HTMLElement {
 /**
  * (#6748 · 원준 2026-12-22 «우리 모달 말고 클로드나 지피티 설치처럼 가이드 · 외부 기본 브라우저에서 열게») 슬랙에 Lively 앱 추가 안내.
  *  AI 로그인 칸과 같은 짜임(평소 브라우저의 창 그림 · 누를 곳 · 단추 하나)이다. 그림은 슬랙의 실제 허용 화면을 따랐고 누르는 것이 아니다.
- *  허용은 평소 브라우저에서 한다. 이미 슬랙에 로그인돼 있을 때가 많다. 끝났는지는 연결 상태를 읽는 쪽(connect-hub)이 안다.
+ *  허용은 평소 브라우저에서 한다. 이미 슬랙에 로그인돼 있을 때가 많다. 끝났는지는 연결 상태를 읽는 쪽(app.ts)이 안다.
  */
 export function teamSlackGuide(o: { open(): void; inApp(): void }): SlackGuide {
   const C = TEAM_UI_COPY;

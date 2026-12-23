@@ -185,7 +185,7 @@ test("W2 · W3 화면 배선", () => {
   const film = readFileSync("web/v2/setup-film.ts", "utf8");
   assert.ok(/livelyDesktop\) return;/.test(film), "브라우저에서도 띄운다");
   assert.ok(/welcome_film_seen: true/.test(film), "닫아도 표식을 남기지 않는다 — 다음에 또 뜬다");
-  const hub = readFileSync("web/v2/connect-hub.ts", "utf8");
+  const hub = readFileSync("apps/builtin/connect/ui/app.ts", "utf8");
   assert.ok(!/openWelcomeFilm|WELCOME_FILM|welcome-film\.js/.test(hub), "★ 처음 설정을 마칠 때 영상을 띄운다");
   assert.ok(!/introFinish|introPhase/.test(readFileSync("web/v2/app-gate.ts", "utf8")), "웹의 앱 받기 화면에 소개 카드 배선이 남았다");
   for (const f of ["web/v2/intro-tour.ts", "web/v2/intro-tour-markup.ts", "web/lib/intro-tour-rules.ts", "public/styles/58-intro-tour.css", "public/styles/59-intro-prep.css"]) assert.ok(!existsSync(f), `남은 파일: ${f}`);

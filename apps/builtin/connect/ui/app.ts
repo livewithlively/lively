@@ -1,4 +1,4 @@
-// v2/connect-hub.ts — 가져오기(#6065 · 2026-12-10 원준 «외부 앱 연결을 격상 · 이름도 바꾸고 · 온보딩 퍼널은 그 페이지와 같게»).
+// app.ts — 가져오기(#6065 · 2026-12-10 원준 «외부 앱 연결을 격상 · 이름도 바꾸고 · 온보딩 퍼널은 그 페이지와 같게»).
 //
 //  한 페이지다. 처음 온 사람도 평소의 사람도 **같은 화면**을 본다 — 처음 온 사람에게는 맨 위에 띠 하나(처음 설정)가 더 설 뿐이다.
 //   · AI 칸 — 쓰는 AI 계정으로 로그인(앱 가져오기와 지식 정리를 이 AI 가 한다). 연결된 AI 가 없으면 «먼저» 표시.
@@ -10,59 +10,42 @@
 //   · 상세(연결된 앱 · 코드 저장소 · 데이터베이스 등록) — 오른쪽에서 **열리는 칸**. 목록은 그대로 뒤에 있다.
 //  상태는 칸마다 산다 — 연결 전(체크칸) · AI 가 하는 중 · 내 차례 · 연결됨 · 손볼 것. 처음 설정 띠의 체크 셋도 이 상태에서 센다(따로 진행 값을 들지 않는다).
 //
-//  연결은 세션이 한다(2026-12-08): 고른 칸을 **하나씩** 같은 연결 세션에 맡긴다(차례 · 자료 정리 승인이 앞선다 — 판정은 lib/connect-hub-view.ts).
+//  연결은 세션이 한다(2026-12-08): 고른 칸을 **하나씩** 같은 연결 세션에 맡긴다(차례 · 자료 정리 승인이 앞선다 — 판정은 hub-model.ts).
 //   세션 · 브라우저를 세우는 일은 셸이 준다(opts.drive). 없으면(브라우저로 연 웹) 고른 칸은 [앱에서 가져오기] 로 데스크톱 앱에 넘긴다 —
 //   lively://open?ws=<워크스페이스>&take=<앱,앱> 이 앱을 열고 #/connect?take=… 로 와서 곧바로 시작한다(opts.take).
 //  여는 것은 새로 만들지 않았다 — 세션 화면 · 웹 칸(drive) · 앱 상세(renderConnectApp) · 코드와 데이터(renderConnectData) · AI 줄(mountAiList)을 그대로 부른다.
 //
 //  ── 지식 만들기(상민) 자리 ──
 //   registerHubAction(fn) — 앱 · 데이터 · 코드 칸마다 불려서 단추(또는 null)를 돌려준다. 돌려준 노드는 그 칸 아래에 붙는다.
-import { api, apiUrl, closeOverlay, el, hasScope, openOverlay, relTime, state, toast, TOKEN_KEY } from '../core.js';
-import { openRepoChoices } from '../repository-picker.js';
-import { confirmDialog } from '../ui-primitives.js';
-import { svcTile } from '../svc-icons.js';
-import { NODE_CENTRAL, prefNode, sessionDefaults } from './run-prefs.js';
-import { AI_BRAND, AI_LOGO } from '../lib/ai-logos.js';
-import { HEADLESS_INLINE } from '../lib/ai-login-inline.js';
-import { rowView } from '../lib/connect-routes-view.js';
-import { laterUpload, readGateUpload, readPrior } from '../lib/app-gate-rules.js';
 import {
-  appOpenUrl, browserAuthorization, connectSayFrom, connectSayResume, connectSayVia, connectWay, dataKindOf, directAnswer, directBackLate, directReturned, directSignedIn, directStale, directStartOf, planNeedsAi, detailHandsOff, slackLoginSwap, SLACK_LOGIN_SWAPS, DATA_GROUP_LABEL, fixWord, halfGraceOver, helperNoteOf, NOTE_SINCE_SLACK_MS, noteFeedEmpty, noteFeedNext, noteFeedQuery, type HelperNote, type NoteFeed, connectionOnlyApp, hubAppIn, hubApps, hubCounts, hubFinishBody, hubPane, hubTiles, needsFix, pickable, planFaces, planItemDone, planSay, planStepInfo, planStepName, stepEndMove, teamLandingPlan, teamLandingSkips, TEAM_AGENT_ITEM_KEY,
-  AI_LINK_URL, aiLinkSeen, resolveAiLink, type AiLinkSeen, runBoard, runNotice, runPlan, seatAtFinish, seatFor, SEAT_SUB, appViaItem, askViaButton, askViaWords, connectorItem, connectorPick, connectorProviders, planWantsSeat, PROVIDER_AI, loginItem, loginNeed, loginNext, loginReason, loginSeat, loginSkips, LOGIN_SUB, RELOGIN_WHY, seatReason, takeKeys, takeToken, tileFace, welcomeFace,
-  connectSaySkipped, skippedDone, splitAppRows, detailTile, codePaneHost,
-  PANE_AI, PANE_DB, PANE_GIT, type AppAiProvider, type HubGroups, type HubTile, type PlanItem, type RunFace, type StepState,
-} from '../lib/connect-hub-view.js';
-import { loadConnectStatus } from './connect-routes.js';
-import { appDisconnector, loadMyApps, renderConnectApp, renderConnectData } from './connect.js';
-import { desktopDownloader, openConnectSession, ownAiStepsHtml, wireOwnAiSteps } from './connect-own-ai.js';
-import { aiRowOn, visibleAiRows, type AiAccountRow } from './onboarding-ai.js';
-import { mountDeviceAiList, type DeviceAiList } from './import-device-ai.js';
-import { openMeModal } from './me-modal.js';
-import { icon } from './icons.js';
-import { requestOpenRoute } from './ctx-registry.js';   // #6237 — 중앙 로그인을 마치고 하던 화면(탭)으로 돌아간다
-import { watchShown, type ShownWatch } from '../lib/shown.js';   // #6324 — 다 마쳤다는 창은 가져오기가 보일 때만
-import { aiObj, backPlace, LOGIN_AUTO, loginDoneCopy, showLoginDone, takeLoginPress, type CentralLogin, type ImportLoginTarget } from './central-login.js';   // #6237 — AI 이름 + 을/를(이름을 낱말로 읽는다 — Grok 을)
-import { AI_LOGIN_PHASE, aiLoginShape, type AiLoginNext, type AiLoginPhaseDetail } from '../ai-login-panel.js';
-import { clearWelcomeDeferred, markWelcomeSeen, OB_DONE_KEY, onboardingDone } from './welcome-state.js';
-import { startSetupWatch } from './setup-watch.js';
-import { hubUploadAdd, hubUploadLine, hubUploadLoad, hubUploadNow, hubUploadOnChange } from './hub-upload.js';
-import { upDirSupported, upDropZone, upFromInput, type UpItem } from '../projects/files-upload.js';
-import { autoFolders, type AutoFolder } from './auto-folders.js';
+  AI_BRAND, AI_LOGIN_PHASE, AI_LOGO, type AiAccountRow, type AiLoginNext, type AiLoginPhaseDetail, aiLoginShape, aiObj, aiRowOn, api, apiUrl, type Ask, type AutoFolder,
+  autoFolders, backPlace, bgUploadFiles, bgUploadLeaveOnce, bgUploadOnChange, bgUploadState, type CentralLogin, clearWelcomeDeferred, desktopDownloader, deviceStore,
+  type HandoffReason, handoffReasonOf, handoffWhyText, hasScope, HEADLESS_INLINE, headlessLoginPanel, hubUploadAdd, hubUploadLine, hubUploadLoad, hubUploadNow, hubUploadOnChange,
+  type ImportLoginTarget, isLoginFlowAi, laterUpload, listAsks, LOGIN_AUTO, loginDoneCopy, markWelcomeSeen, myAiAccountsGrid, NODE_CENTRAL, OB_DONE_KEY, onboardingDone,
+  openMeModal, openRepoChoices, ownAiStepsHtml, prefNode, readGateUpload, readPrior, refreshAsks, relayReturnOf, requestOpenRoute, sessionDefaults,
+  setRailImportBadge, SETUP_OPTIONAL, SETUP_STEPS, showLoginDone, type ShownWatch, skipShareGuideAuto, startSetupWatch, state, syncAskCards, takeLoginPress, TOKEN_KEY, upDirSupported, upDropZone, upFromInput,
+  type UpItem, visibleAiRows, watchAsks, watchShown, wireOwnAiSteps,
+} from '@lively/shell';
+import { closeOverlay, confirmDialog, el, icon, openOverlay, relTime, svcTile, toast } from '@lively/ui';
+import { KIND_LABEL, unitDisplayName, type UnitIn } from './board-model.js';
+import { appDisconnector, loadMyApps, renderConnectApp, renderConnectData } from './detail.js';
+import { type DeviceAiList, mountDeviceAiList } from './device-ai.js';
+import {
+  AI_LINK_URL, aiLinkSeen, type AiLinkSeen, type AppAiProvider, appOpenUrl, appViaItem, askViaButton, askViaWords, browserAuthorization, codePaneHost, connectionOnlyApp,
+  connectorItem, connectorPick, connectorProviders, connectSayFrom, connectSayResume, connectSaySkipped, connectSayVia, connectWay, DATA_GROUP_LABEL, dataKindOf, detailHandsOff,
+  detailTile, directAnswer, directBackLate, directReturned, directSignedIn, directStale, directStartOf, fixWord, halfGraceOver, type HelperNote, helperNoteOf, hubAppIn, hubApps,
+  hubCounts, hubFinishBody, type HubGroups, hubPane, type HubTile, hubTiles, LOGIN_SUB, loginItem, loginNeed, loginNext, loginReason, loginSeat, loginSkips, needsFix,
+  NOTE_SINCE_SLACK_MS, type NoteFeed, noteFeedEmpty, noteFeedNext, noteFeedQuery, PANE_AI, PANE_DB, PANE_GIT, pickable, planFaces, type PlanItem, planItemDone, planNeedsAi,
+  planSay, planStepInfo, planStepName, planWantsSeat, PROVIDER_AI, RELOGIN_WHY, resolveAiLink, runBoard, type RunFace, runNotice, runPlan, SEAT_SUB, seatAtFinish, seatFor,
+  seatReason, skippedDone, SLACK_LOGIN_SWAPS, slackLoginSwap, splitAppRows, stepEndMove, type StepState, takeKeys, takeToken, TEAM_AGENT_ITEM_KEY, teamLandingPlan,
+  teamLandingSkips, tileFace, welcomeFace,
+} from './hub-model.js';
+import { loadConnectStatus } from './routes.js';
+import { HUB_RUN_TOUCH_MS, type HubRunView, packHubRun, unpackHubRun } from './run-store.js';
+import { openConnectSession } from './run.js';
+import { teamAgentProgress, teamPercentCreep, teamPercentShown, teamPercentSpan } from './team-progress.js';
+import { livFace, TEAM_UI_COPY, teamAiLinkGuide, type TeamChannelsSeen, teamEndFlow, teamNoticeCard, teamSlackGuide, type TeamToolGroup } from './team.js';
 import { openUploadFiles } from './upload-files.js';
-import { headlessLoginPanel, isLoginFlowAi, myAiAccountsGrid } from '../me-ai.js';   // AI 계정 페이지 — 내 설정 [AI 계정 연결] 표 그대로(두 로그인)
-import { skipShareGuideAuto } from './share-guide.js';
-import { bgUploadFiles, bgUploadLeaveOnce, bgUploadOnChange, bgUploadState } from './bg-upload.js';
-import { setRailImportBadge } from './rail.js';
-import { KIND_LABEL, unitDisplayName, type UnitIn } from '../lib/connect-board.js';
-import { listAsks, refreshAsks, watchAsks, type Ask } from '../asks/api.js';
-import { syncAskCards } from '../asks/registry.js';
-import { teamAgentProgress, teamPercentCreep, teamPercentShown, teamPercentSpan } from '../lib/team-progress.js';
-import { livFace, teamAiLinkGuide, teamEndFlow, teamNoticeCard, teamSlackGuide, TEAM_UI_COPY, type TeamChannelsSeen, type TeamToolGroup } from './team-onboarding-ui.js';
-import '../asks/kinds.js';   // 요청 카드 종류 등록(고르기 · 값 넣기 · 파일)
-import { relayReturnOf } from '../lib/relay-return.js';
-import { deviceStore } from './shell-prefs.js';
-import { HUB_RUN_TOUCH_MS, packHubRun, unpackHubRun, type HubRunView } from '../lib/hub-run-store.js';   // #6518 — 차례를 이 기기에 적어 두고 페이지가 새로 실린 뒤 되살린다
-import { handoffReasonOf, handoffWhyText, type HandoffReason } from './browser-host-kit.js';   // #6509 [못 해요] 의 까닭(순수)
 
 /** 연결을 세션에 맡기는 데 필요한 것 — 셸이 준다(세션 화면 · 웹 칸은 셸의 부품이다). */
 export interface HubDrive {
@@ -134,8 +117,8 @@ export interface HubOpts {
 
 /**
  * 맡긴 차례 — 화면을 다시 세워도(탭을 오가도) 남는다. (#6518) 페이지가 새로 실려도(앱 업데이트 재시작 · 새로고침) 남는다 —
- *  이 기기 · 이 워크스페이스의 저장소에 적어 두고(saveRun) 새 페이지에서 가져오기가 처음 설 때 한 번 되살린다(restoreRun · lib/hub-run-store).
- *  ★ 칸을 더하면 lib/hub-run-store.ts 의 HUB_RUN_KEPT(적어 둔다) 나 HUB_RUN_NOT_KEPT(적지 않는다 · 까닭)에 넣는다 — 시험(hub-run-store S12)이 지킨다.
+ *  이 기기 · 이 워크스페이스의 저장소에 적어 두고(saveRun) 새 페이지에서 가져오기가 처음 설 때 한 번 되살린다(restoreRun · run-store.ts).
+ *  ★ 칸을 더하면 run-store.ts 의 HUB_RUN_KEPT(적어 둔다) 나 HUB_RUN_NOT_KEPT(적지 않는다 · 까닭)에 넣는다 — 시험(hub-run-store S12)이 지킨다.
  *  plan — 차례 칸  done — 끝난 칸  skipped — 건너뛴 칸  sent — 마지막으로 말을 넣은 칸  note — 칸이 넘어갈 때의 한 줄.
  *  turned — 브라우저가 사람에게 넘어온 적이 있는 칸(로그인을 지났다 — 창 머리의 단계가 «범위 정하기» 로 넘어간다).
  *  ★ 다 끝난 차례 · 사라진 세션의 차례는 새 화면에 가져가지 않는다.
@@ -143,12 +126,12 @@ export interface HubOpts {
 /** 상세 페이지 열쇠 — AI 계정(앱 키와 겹치지 않게 밑줄로 시작). */
 const PAGE_AI = '_ai_accounts';
 /** (#5999) «바로 연결» 칸이 지금 연 허용 화면 — key 칸 · url 주소 · back 허용을 마치고 돌아왔다(확인 중) · err 못 열었거나 허용이 실패했다. */
-/** at — 주소를 받은 때(돌아왔을 때 오래된 주소를 다시 쓰지 않는 근거 — connect-hub-view directStale). */
+/** at — 주소를 받은 때(돌아왔을 때 오래된 주소를 다시 쓰지 않는 근거 — hub-model.ts directStale). */
 /** swaps — (#6494) 슬랙 주소 입력 화면을 로그인 화면으로 바꿔 실은 횟수(없으면 0 · SLACK_LOGIN_SWAPS 까지). */
 interface DirectNow { external?: boolean; awaitingAdd?: boolean; key: string; url: string; back: boolean; err: string; backAt: number; at: number; swaps?: number }
 type LoginFlowRequest = CentralLogin & { addr?: boolean };
 interface ApprovalCheck { item: PlanItem; failed: boolean }
-/** (#6509) 사람이 넘김에 낸 답 — 셸의 브라우저가 준다(connect-browser). [못 해요] 면 고른 까닭과 적은 말이 함께 온다. */
+/** (#6509) 사람이 넘김에 낸 답 — 셸의 브라우저가 준다(browser.ts). [못 해요] 면 고른 까닭과 적은 말이 함께 온다. */
 export interface HandAnswer { done: boolean; reason?: HandoffReason; note?: string }
 /**
  * (#6509 · 상민 2026-12-17 «못해요 눌렀더니 멈춰버림 · 모든 차례 다 끝날 때까지 멈추지 않게») 지금 칸의 넘김에 사람이 [못 해요] 를 눌렀다.
@@ -213,7 +196,7 @@ export function resetHubRun(): void { RUN.sessionId = null; RUN.closed = null; R
 
 /* ── (#6518) 차례를 이 기기에 적어 둔다 — 페이지가 새로 실려도 하던 가져오기가 이어진다 ──
  *  신고(2026-12-17 윤상민): 가져오기에서 연결하다 아직 시작하지 않은 앱이 남았는데, 업데이트 재시작으로 앱이 다시 뜨자 연결 창도 · 창으로 가는 단추
- *   (접힌 띠)도 사라졌다 — 차례가 페이지 메모리에만 있었다. 꼴 · 검사 · 버리는 때는 lib/hub-run-store.ts 머리말.
+ *   (접힌 띠)도 사라졌다 — 차례가 페이지 메모리에만 있었다. 꼴 · 검사 · 버리는 때는 run-store.ts 머리말.
  *  · 적는 때: 가져오기가 띠를 다시 그릴 때마다(paintQbar — 차례가 바뀌는 길은 모두 여기를 지난다) · 화면을 내릴 때 · 페이지가 내려가거나 가려질 때.
  *    같은 값이면 다시 쓰지 않는다(HUB_RUN_TOUCH_MS 마다 적은 때만 새로 한다).
  *  · 되살리는 때: 이 페이지에서 가져오기가 **처음** 설 때 한 번(restoreRun). 그 뒤로는 이 페이지의 메모리가 정본이다 — 메모리에서 비운 차례를
@@ -398,7 +381,7 @@ export const HUB_COPY = {
   mSignDirect: '로그인하고 [허용]을 눌러 주세요', mSignDirectD: '오른쪽 브라우저에서 직접 해 주세요. 끝나면 다음 앱으로 넘어가요.',
   mSign: '로그인은 직접 해 주셔야 해요', mSignD: '브라우저 위쪽에 요청이 뜨면 거기서 로그인해 주세요.',
   //  (#5999) AI 로그인 차례 — 내 AI 계정에 연결한 앱은 라이블리가 그 AI 의 로그인으로 읽는다. 컴퓨터에 이미 로그인한 사람에게는 왜 또인지부터 말한다.
-  //   까닭 한 줄은 lib/connect-hub-view.ts loginReason · seatReason.
+  //   까닭 한 줄은 hub-model.ts loginReason · seatReason.
   mLogin: (l: string): string => `먼저 ${l}에 로그인해 주세요`,
   seatT: (l: string): string => `${l} 자료 정리를 허용해 주세요`,
   seatLater: (l: string): string => `${l} 자료 정리는 나중에 허용해도 돼요`,
@@ -508,7 +491,7 @@ export const HUB_COPY = {
   codePickT: ' 계정을 연결했어요', codePickS: '저장소별로 자료 수집과 코드 작업을 고르면 다음으로 넘어가요.', codePickGo: '저장소 선택하기', codePickLater: '나중에 고르기',
   coverCode: (l: string): string => `${l} 계정을 연결했어요`, coverCodeS: '왼쪽의 [저장소 선택하기]로 가져올 저장소를 골라 주세요.',
   //  (#6531 · 2026-12-17 상민 «선택할 수 있는 상황이더라도 자동 연결 창 안에서 아웃룩 진행할 때 선택하게») 연결 전용 앱의 계정을 그 앱의 차례에 고른다.
-  //   물음 · 까닭 한 줄 · 단추 말은 lib/connect-hub-view.ts askViaWords · askViaButton.
+  //   물음 · 까닭 한 줄 · 단추 말은 hub-model.ts askViaWords · askViaButton.
   askViaTurn: '연결할 계정을 골라 주세요', stepsAskVia: ['계정 고르기', '로그인 · 허용', '연결 확인'],
   askViaNone: (l: string): string => `${l}은 지금 연결할 수 있는 계정이 없어서 건너뛰었어요.`,
   coverAskVia: (l: string): string => `${l} 연결 계정을 고르고 있어요`, coverAskViaS: '왼쪽에서 계정을 고르면 이어서 연결해요.',
@@ -533,7 +516,7 @@ export const HUB_COPY = {
   wBack: '이어서 해 주세요', wBackS: '지난번에 AI 연결까지 했어요. 남은 건 둘 다 선택입니다.',
   wAi: 'AI가 준비됐어요', wAiS: '파일과 쓰던 앱을 가져오면 그 자료까지 AI가 압니다. 지금 안 해도 돼요.',
   wAll: '준비가 끝났어요', wAllS: '언제든 왼쪽 가져오기로 다시 오면 이 화면 그대로예요.',
-  wChecks: ['AI 연결', '파일 올리기', '쓰던 앱 연결'], wOpt: '선택',
+  wChecks: SETUP_STEPS, wOpt: SETUP_OPTIONAL,
   later: '나중에 할게요', home: '홈으로', starting: '준비하고 있어요…',
   //  [나중에 할게요] 확인 — 아직 다 안 끝났고, 끝내면 이 안내로 돌아올 수 없다(원준 2026-12-11). 가져오기 자체는 언제든 된다.
   laterT: '처음 설정을 여기서 끝낼까요?', laterL1: '아직 다 끝나지 않았어요. 지금 끝내면 이 화면에서 가이드의 도움을 받을 수 없어요.',
@@ -1111,7 +1094,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     queueMicrotask(() => { void linkLook(s); });
     return s;
   }
-  /** (#6584) 어디까지 왔나 — 머리의 «전체 n%» 와 지금 할 일 칸의 막대. 값은 lib/team-progress(바닥 + 지난 시간만큼의 흐름 · 내려가지 않는다). */
+  /** (#6584) 어디까지 왔나 — 머리의 «전체 n%» 와 지금 할 일 칸의 막대. 값은 team-progress.ts(바닥 + 지난 시간만큼의 흐름 · 내려가지 않는다). */
   const teamPctEl = el('span', { class: 'cnh-tpct', hidden: true, role: 'status' }) as HTMLElement;
   miniBtn.before(teamPctEl);
   const teamProgBar = el('i', { 'aria-hidden': 'true' }) as HTMLElement;
@@ -1123,7 +1106,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   let teamPctLast = 0;
   let teamPctCreeps = false;
   let teamPctTick: number | undefined;
-  //  리브 칸의 박자 — 사람에게 넘겼다가 돌려받은 횟수 + 답을 받은 물음 수(lib/team-progress teamAgentProgress).
+  //  리브 칸의 박자 — 사람에게 넘겼다가 돌려받은 횟수 + 답을 받은 물음 수(team-progress.ts teamAgentProgress).
   let teamBeats = 0;
   let teamBeatHand = false;
   let teamBeatAsks = 0;
@@ -2273,7 +2256,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   /**
    * (상민 2026-12-17 «여기서 멈출게요 눌렀는데 도우미가 끝나 버림 · 뒤에 앱 많이 남았는데») 도우미가 알린 지금 칸의 끝을 읽는다 —
    *  건너뜀이면 그 칸을 «건너뜀» 으로 두고 다음 칸을 곧바로 맡긴다(사람이 [건너뛰기] 를 누르지 않아도). 끝냄이면 상태를 다시 읽는다.
-   *  종전엔 도우미가 말로만 «멈췄어요» 하고 턴을 끝내 창이 그 칸을 «확인이 필요해요» 로 둔 채 멈췄다. 판정은 lib/connect-hub-view stepEndMove,
+   *  종전엔 도우미가 말로만 «멈췄어요» 하고 턴을 끝내 창이 그 칸을 «확인이 필요해요» 로 둔 채 멈췄다. 판정은 hub-model.ts stepEndMove,
    *  끝을 적는 쪽은 서버(session_connect_step · src/sessions/connect-step.ts). 못 읽으면 그대로 둔다(옛 서버 · 잠깐 끊김 — 사람은 [건너뛰기] 로 넘긴다).
    */
   let stepReading = false;
@@ -2457,7 +2440,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     if (firstRun && !busy) void finish(false);
     else openNextLogin();
   }
-  /* ── (#6584 원준 2026-12-23) 팀 랜딩 끝 흐름의 채널 · 도구 고르기 — 화면은 team-onboarding-ui, 읽고 쓰는 것은 가져오기의 것 그대로다. ── */
+  /* ── (#6584 원준 2026-12-23) 팀 랜딩 끝 흐름의 채널 · 도구 고르기 — 화면은 team.ts, 읽고 쓰는 것은 가져오기의 것 그대로다. ── */
   /** 모을 채널 목록. 이미 채널을 정해 두었으면(AI 가 대화로 물었다 · 다시 열었다) 또 묻지 않는다. */
   async function teamChannelsLoad(): Promise<TeamChannelsSeen> {
     const st: any = await api('/api/ui/org/slack/collect');
@@ -3147,7 +3130,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
         RUN.flow?.back ? el('button', { class: 'btn btn-ghost cnh-plan-fin', type: 'button', 'data-act': 'back', text: HUB_COPY.flowBack, onclick: () => { const to = RUN.flow!.back!; closeFinished(); returnBack(to); } }) : null)
       : null;
     if (!teamRun()) teamEnd = null;
-    //  (#6584) 팀 랜딩 차례가 리브의 첫 인사까지 끝났다 — 한 일의 목록 대신 사원증 → 유입 설문 → 무료 제공량 세 장을 차례로 보인다(team-onboarding-ui).
+    //  (#6584) 팀 랜딩 차례가 리브의 첫 인사까지 끝났다 — 한 일의 목록 대신 사원증 → 유입 설문 → 무료 제공량 세 장을 차례로 보인다(team.ts).
     if (teamOk && b.finished) {
       if (!teamEnd) teamEnd = teamEndFlow({ ws: wsName(), close: (keys) => teamEndClose(keys),
         channels: { load: teamChannelsLoad, save: teamChannelsSave }, tools: teamToolGroups,
@@ -3754,7 +3737,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
 
   /**
    * (#6324 2026-12-20 원준 «가져오기에서 로그인 한 번에 그 팝업에서 다 되게 했는데 일부 경우 그 다음 아예 모달 띄워서 첫번째가 클로드 연결을 한 번 더»)
-   *  AI 카드의 팝업에서 로그인을 마쳤다 — 서버가 이 사람에게 더 필요하다고 하는 것을 같은 팝업이 잇게 정한다(lib/connect-hub-view loginNext).
+   *  AI 카드의 팝업에서 로그인을 마쳤다 — 서버가 이 사람에게 더 필요하다고 하는 것을 같은 팝업이 잇게 정한다(hub-model.ts loginNext).
    *  상태는 지금 새로 읽는다(방금 한 로그인이 바꿨다). 못 읽으면 잇지 않는다(처음 설정 끝의 승인 창이 다시 잰다).
    */
   async function afterLogin(key: string, o: { pc: boolean; peek?: boolean }): Promise<AiLoginNext> {
@@ -4074,7 +4057,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   /* ── (#6584) 팀 랜딩 온보딩 — lvly.io/team 으로 가입한 워크스페이스의 처음 설정 ── */
   /**
    * 그 차례에서 AI 로그인은 하나면 된다 — 하나가 끝나면 남은 로그인 칸을 건너뛰고, 전부 건너뛰었으면(구독이 없다) AI 팀원 칸을 건너뛰고 까닭을 알린다.
-   *  팀 랜딩 차례가 아니면(AI 팀원 칸이 없으면) 아무것도 하지 않는다 — 판정은 lib/connect-hub-view teamLandingSkips.
+   *  팀 랜딩 차례가 아니면(AI 팀원 칸이 없으면) 아무것도 하지 않는다 — 판정은 hub-model.ts teamLandingSkips.
    */
   function syncTeamLanding(): void {
     const link = resolveAiLink(RUN.plan, RUN.done);   // (#6749) 어느 계정에 로그인했는지 정해졌다 — 그 계정의 칸으로 바꾼다
@@ -4319,11 +4302,4 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       aiList?.destroy(); folderDialog?.remove();
     },
   };
-}
-
-/** 부팅 때 한 번 — 레일의 가져오기 배지(손볼 앱 수 · #6065 시안). 가져오기 화면을 열면 화면이 칸을 읽을 때마다 다시 센다. */
-export async function refreshImportBadge(): Promise<void> {
-  const st = await loadConnectStatus().catch(() => null);
-  if (!st) return;
-  setRailImportBadge(st.apps.filter((a) => rowView(a).bucket === 'half').length);
 }

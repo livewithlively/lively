@@ -1,4 +1,4 @@
-// connect-hub-view.ts — 연결 화면(v2/connect-hub.ts)의 **판정**. DOM · 네트워크를 모른다(표로 시험한다).
+// hub-model.ts — 연결 화면(app.ts)의 **판정**. DOM · 네트워크를 모른다(표로 시험한다).
 //
 //  한 줄(2026-12-08 원준 «외부 앱 연결 화면을 완전히 새로 · DB 와 코드 저장소도 그냥 앱을 연결하는 것처럼»):
 //   AI 계정 · 외부 앱 · 코드 저장소 · 데이터베이스가 **같은 모양의 줄** 로 선다 — 줄 하나 = 연결할 것 하나, 오른쪽 끝 = 지금 할 일 또는 상태.
@@ -6,8 +6,9 @@
 //  같은 날 다시(원준 «AI 계정 연결과 외부 앱 연결은 단계가 다른 것처럼 보여야 … 지금은 AI 계정부터»):
 //   처음 설정은 **두 단계** 다 — ① AI 계정 → ② 외부 앱(코드 저장소 · 데이터베이스 포함). 한 번에 한 단계만 보인다. 평상시는 같은 줄을 한 장에 차례로 세운다.
 //  여기는 «무엇을 어떤 줄로 보일까 · 지금 어느 단계의 무엇을 보일까 · 단계 단추가 무엇인가 · 처음 설정을 끝낼 때 무엇을 보낼까» 만 정한다.
-import { aiRouteHarness, directConnect, routeCollects, rowView, type ConnectAppIn, type RouteIn, type RowBucket } from './connect-routes-view.js';
-import { AI_BRAND } from './ai-logos.js';
+import {
+  AI_BRAND, aiRouteHarness, CODE_HOSTS, codeHostOf, type ConnectAppIn, directConnect, routeCollects, type RouteIn, type RowBucket, rowView, TAKE_KEY, teamLandingOn,
+} from '@lively/shell';
 
 /** 칸의 빛깔 — 연결됨 · 하나만 더 · 연결 전 · 먼저 준비 필요 · 못 읽음 · 모름(재 보지 않았다). */
 export type HubTone = 'on' | 'half' | 'off' | 'soon' | 'err' | 'unknown';
@@ -89,7 +90,7 @@ export interface HubIn {
 export interface HubGroups { ai: HubTile[]; apps: HubTile[]; code: HubTile[]; db: HubTile[] }
 
 /**
- * 연결 상태(org_connect_status)의 앱 한 줄 → 칸의 재료(HubAppIn). 가져오기 화면(connect-hub loadAll)과 시험이 **같은 길로** 칸을 세운다 —
+ * 연결 상태(org_connect_status)의 앱 한 줄 → 칸의 재료(HubAppIn). 가져오기 화면(app.ts loadAll)과 시험이 **같은 길로** 칸을 세운다 —
  *  #6531 의 규칙(연결 전인 앱 줄은 길의 생김새와 상관없이 고를 수 있다)을 시험이 서버 길 → 줄 → 칸까지 한 번에 재게.
  *  browser — 세션 없는 브라우저 칸을 쓸 수 있다(깃허브 «바로 연결» 은 그때만 — 저장소 고르기 창이 그 칸에 뜬다).
  */
@@ -203,41 +204,10 @@ const count = (n: number, unit: string): { word: string; tone: HubTone } =>
   (n > 0 ? { word: `${n}${unit} 연결됨`, tone: 'on' } : { word: '연결 전', tone: 'off' });
 
 /**
- * 코드 저장소가 사는 곳 — 줄 하나가 한 곳이다(2026-12-08 원준 «코드 저장소도 지원하는 연결처를 로고로 쫙»).
- *  저장소 등록은 git 주소 하나면 되므로 어느 git 서버든 된다. 목록에서 골라 넣는 길(repo_discover)이 있는 곳이 깃허브 · 깃랩이고,
- *  그 밖은 «다른 Git 저장소» 한 줄이다(주소를 직접 넣는다).
- *  (#6539 · 원준 2026-12-17) 이름을 «다른 Git 서버» 에서 «다른 Git 저장소» 로 — 데이터베이스 묶음의 «다른 데이터베이스» 와 같은 꼴로,
- *   그 묶음의 끝에서 목록에 없는 곳을 받는다. 깃허브 주소의 저장소는 주소로 세므로(codeHostOf) 이 줄이 아니라 깃허브 줄에 선다.
- */
-export const CODE_HOSTS: ReadonlyArray<{ id: string; icon: string; label: string }> = [
-  { id: 'github', icon: 'github', label: '깃허브' },
-  { id: 'gitlab', icon: 'gitlab', label: '깃랩' },
-  { id: 'other', icon: 'git', label: '다른 Git 저장소' },
-];
-/**
  * 코드 저장소 묶음에만 서는 앱 — 깃허브 · 깃랩(2026-12-09 원준 «외부 앱과 코드 저장소에 두 번 나온다»). 앱 연결 상태가 있으면 그 줄은
  *  앱 줄처럼 군다(연결 세션에 맡긴다 · 고를 수 있다 · 상세는 그 앱의 상세). 없으면(상태를 못 읽음) 종전처럼 저장소 등록 줄이다.
  */
 export const CODE_APPS: ReadonlySet<string> = new Set(['github', 'gitlab']);
-/** 저장소 주소 → 어느 줄인가. https · ssh(git@host:…) 둘 다 읽는다. 못 읽으면 other. */
-export function codeHostOf(url: string | null | undefined): string {
-  const s = String(url ?? '').trim().toLowerCase();
-  const m = /^(?:[a-z][a-z0-9+.-]*:\/\/)?(?:[^@/]*@)?([^/:?#]+)/.exec(s);
-  const host = m ? m[1]! : '';
-  if (host === 'github.com' || host.endsWith('.github.com') || /(^|\.)github\./.test(host)) return 'github';
-  if (/(^|[.-])gitlab([.-]|$)/.test(host)) return 'gitlab';
-  return 'other';
-}
-/**
- * (#6539 · 원준 2026-12-17 «우리 저장소도 다른 Git 저장소가 아니라 깃허브 아래로») 등록된 저장소 중 그 줄(host)에 서는 것만 —
- *  첫 화면의 줄별 숫자(hubTiles)와 상세의 목록이 **같은 잣대(codeHostOf)** 로 나뉜다. 깃허브 주소의 저장소는 깃허브 상세에서,
- *  깃랩은 깃랩 상세에서 보고, «다른 Git 저장소» 상세에는 그 밖의 서버와 주소가 아직 없는 저장소만 남는다.
- *  host 가 없으면 나누지 않는다(관리탭의 옛 패널 — 전부). 목록을 못 받았으면(null) 빈 목록이다. 받은 차례는 그대로.
- */
-export function reposAt<T extends { clone_url?: string | null }>(repos: readonly T[] | null | undefined, host?: string | null): T[] {
-  const all = Array.isArray(repos) ? repos.filter((r): r is T => !!r) : [];
-  return host ? all.filter((r) => codeHostOf(r.clone_url) === host) : all;
-}
 /** 코드 저장소 상세(#/connect/_git)를 연 줄 → 그 상세가 보일 곳. 깃허브 · 깃랩 줄이 앱 상태를 못 읽어 이 상세를 열면 그 곳의 저장소를, 그 밖은 «다른 Git 저장소» 다. */
 export function codePaneHost(row: string | null | undefined): string {
   const id = typeof row === 'string' && row.startsWith('code:') ? row.slice(5) : '';
@@ -942,12 +912,6 @@ export const TEAM_AGENT_ITEM_LABEL = '슬랙 AI 팀원';
 export function connectSayTeammate(): string {
   return `라이블리 liv-connect-slack 스킬의 «슬랙에서 답하는 AI 팀원» 절차대로 ${TEAM_AGENT_ITEM_LABEL}을 만들어 줘. ${SAY_HOW} 끝나면 session_connect_step 의 app 에 «${TEAM_AGENT_ITEM_LABEL}» 을 적어 알려 줘.`;
 }
-/** (순수) 서버의 온보딩 상태가 «이 사람이 지금 그 차례를 돌 수 있다» 인가 — on · can_run 이 정확히 true 이고 끝나지 않았을 때만. 모르는 꼴은 거짓. */
-export function teamLandingOn(v: unknown): boolean {
-  if (!v || typeof v !== 'object' || Array.isArray(v)) return false;
-  const o = v as Record<string, unknown>;
-  return o.on === true && o.can_run === true && o.done !== true;
-}
 /**
  * (순수) 팀 랜딩 온보딩의 차례 — AI 로그인(라이블리에 로그인된 AI 가 하나도 없을 때 · Claude 와 ChatGPT 둘 다 세운다: 하나만 하면 된다) →
  *  그 AI 계정에 슬랙 연결(#6749 · 건너뛸 수 있다 — aiLinkItem) → 슬랙 연결(아직 이어지지 않았을 때 · 바로 연결할 수 있으면 그 길) → 슬랙 AI 팀원. 대상이 아니면 빈 차례.
@@ -1070,7 +1034,7 @@ export function planSay(it: Pick<PlanItem, 'kind' | 'label' | 'via'> & Partial<P
 export function planItemDone(it: PlanItem, tiles: ReadonlyArray<Pick<HubTile, 'key' | 'tone' | 'linked'> & Partial<Pick<HubTile, 'word' | 'central' | 'aiRoutes' | 'own'>>>, hl: { needed: boolean; ok: readonly string[] } | null, halfOk = false): boolean {
   if (it.kind === 'seat') return !!hl && (hl.needed !== true || hl.ok.includes(it.icon));
   if (it.kind === 'login') return tiles.find((x) => x.key === 'ai:' + it.icon)?.central === true;
-  //  (#6584) AI 팀원 칸은 줄(칸 목록)로 끝을 재지 않는다 — 도우미가 끝을 알리면 창이 서버의 온보딩 상태(done)를 읽어 끝낸다(connect-hub readStep).
+  //  (#6584) AI 팀원 칸은 줄(칸 목록)로 끝을 재지 않는다 — 도우미가 끝을 알리면 창이 서버의 온보딩 상태(done)를 읽어 끝낸다(app.ts readStep).
   if (it.kind === 'agent') return false;
   if (it.aiLink) return !!it.ai && aiLinked(tiles.find((x) => x.key === 'app:slack'), it.ai);
   const t = tiles.find((x) => x.key === (it.via?.tileKey ?? it.key));
@@ -1304,11 +1268,6 @@ export function planFaces(steps: ReadonlyArray<{ item: PlanItem; state: StepStat
 
 // ── 가져오기(#6065 · 2026-12-10 원준) — 한 페이지 · 칸마다 상태 · 처음 설정 띠 ─────────────────────────────
 
-/**
- * 웹에서 고른 칸을 앱으로 넘기는 열쇠(lively://open?take=… · #/connect?take=…) — 앱 키 꼴만 · 겹치지 않게 · 12개까지.
- *  desktop/main/deep-link.mjs 의 take 와 같은 꼴이다(두 곳이 갈리면 넘긴 칸이 조용히 사라진다).
- */
-export const TAKE_KEY = /^[a-z0-9][a-z0-9_-]{0,39}$/;
 /**
  * 칸 하나의 넘기는 열쇠 — 앱 줄은 앱 키(그 칸의 pane), 데이터베이스 줄은 `db-<종류>`.
  *  데이터베이스 줄은 pane 이 모두 `_db` 라 그 글자로는 어느 줄인지 모르고, 밑줄로 시작해 열쇠 꼴(TAKE_KEY)도 아니다 — 앱이 버린다.

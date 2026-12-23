@@ -1,16 +1,11 @@
-import { devicePanel } from './device-ai-panel.js';
-import { api, el } from '../core.js';
-import { aiLoginPanel, type AiLoginPanel } from '../ai-login-panel.js';
-import { AI_BRAND, AI_LOGO, AI_ORDER } from '../lib/ai-logos.js';
-import { boundElsewhere, readComputerState, type ComputerState } from '../lib/computer-rules.js';
-import { CENTRAL_DEVICE, deviceLogin, firstImportDevice, readImportDevices, visibleImportDevices, type ImportDevice } from '../lib/import-devices.js';
-import { computerKind } from '../lib/computer-kind.js';
-import { computerBridge } from './me-computer.js';
-import { openMeModal } from './me-modal.js';
-import { deviceTabSlider } from './import-device-slider.js';
-import { accountDrawer, type AccountUsage } from './import-account-drawer.js';
-import { showAiLogout } from '../lib/ai-account-view.js';
-import { mountAiList, type AiAccountRow, type AiList, type AiListHooks } from './onboarding-ai.js';
+import {
+  AI_BRAND, AI_LOGO, AI_ORDER, type AiAccountRow, type AiList, type AiListHooks, aiLoginPanel, type AiLoginPanel, api, boundElsewhere, CENTRAL_DEVICE, computerBridge,
+  computerKind, type ComputerState, deviceLogin, devicePanel, firstImportDevice, type ImportDevice, mountAiList, openMeModal, readComputerState, readImportDevices, showAiLogout,
+  visibleImportDevices,
+} from '@lively/shell';
+import { el } from '@lively/ui';
+import { accountDrawer, type AccountUsage } from './account-drawer.js';
+import { deviceTabSlider } from './device-slider.js';
 
 export interface DeviceAiList extends AiList {
   pcStatus(node: string, ai: string): { name: string; online: boolean; loggedIn: boolean | null; selected: boolean } | null | undefined;
@@ -105,7 +100,7 @@ export function mountDeviceAiList(host: HTMLElement, selector: HTMLElement, hook
       const listHost = el('div', { class: 'ob-opt-cards ob-ai cnh-device-cards', id: tabId(id) + '-cards', role: 'tabpanel', 'aria-labelledby': tabId(id), 'data-device': id }) as HTMLElement;
       host.append(listHost);
       let firstPaint = true;
-      //  팝업의 ✕. (#6324) 가져오기의 큰 창 안(.cnh-login)에서는 칸이 창의 한 칸이라 ✕ 를 보이지 않는다(57-connect-hub.css) — 목록이 창과 페이지를
+      //  팝업의 ✕. (#6324) 가져오기의 큰 창 안(.cnh-login)에서는 칸이 창의 한 칸이라 ✕ 를 보이지 않는다(connect.css) — 목록이 창과 페이지를
       //   오가므로 단추는 그대로 두고 보이기만 가른다(창에서 돌아온 팝업에 ✕ 가 없지 않게).
       const addClose = (): void => {
         const panel = listHost.querySelector<HTMLElement>('.ob-ai-open > .aiacct-login');

@@ -1,4 +1,4 @@
-// lib/connect-board.ts — [외부 앱 연결]의 앱 × 구성원 현황판 판정(#4213 T13). DOM 을 모르는 순수 모듈이다(시험: scripts/connect-board.test.mjs).
+// board-model.ts — [외부 앱 연결]의 앱 × 구성원 현황판 판정(#4213 T13). DOM 을 모르는 순수 모듈이다(시험: scripts/connect-board.test.mjs).
 //
 //  무엇을 보여 주나(설계 connect-collect-tobe-claude-connector-4213 §7): 앱 줄마다
 //   · 구성원 칸 — «Claude로 연결됨» / 다시 로그인 필요 / 연결 실패 / «○○님 연결 필요» / 확인 전 / (안 씀)
@@ -7,7 +7,7 @@
 //  판정의 원천은 서버다 — 구성원 Claude 커넥터 기록(member_ai_connectors, T6) · 수집 단위 표(collect_units, T10) · 수집기 목록.
 //   여기서는 그 값을 칸으로 옮길 뿐 새 판정을 만들지 않는다. 고칠 수 있나의 판정은 서버 규칙(unit-plan canEditUnit ·
 //   visibilityChangeError)을 그대로 따라 **버튼을 보일지만** 정한다 — 실제 허락은 서버가 한다(403·409 를 화면이 받는다).
-import { CLAUDE_COLLECT_APP_KEYS, CLAUDE_CONNECTOR_STATUS_LABEL, NOT_WORK_APPS, appKeyOfConnector, appLabel } from './claude-connectors.js';
+import { appKeyOfConnector, appLabel, CLAUDE_COLLECT_APP_KEYS, CLAUDE_CONNECTOR_STATUS_LABEL, NOT_WORK_APPS } from '@lively/shell';
 
 export type Policy = 'allowed' | 'blocked' | 'unknown';
 export type Visibility = 'me' | 'viewers' | 'all';

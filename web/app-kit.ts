@@ -11,7 +11,7 @@ export { appGlyphName, iconPath, ICONS } from './lib/icon-paths.js';
 export { busy } from './lib/inplace.js';
 export { countLiv } from './lib/liv-mark.js';
 export { renderMarkdown, safeHref } from './lib/markdown.js';
-export { toast } from './lib/overlay.js';
+export { closeOverlay, openOverlay, toast } from './lib/overlay.js';
 export { fillSlide, fillWhere } from './lib/slide-mark.js';
 export { uiText } from './lib/uitext.js';
 export { cardHead, errorNote, secretInput, secretRow } from './lib/widgets.js';
