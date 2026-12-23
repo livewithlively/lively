@@ -1,351 +1,101 @@
 name: release-mobile
-# 태그 푸쉬(mobile-vX.Y.Z) → 휴대폰 앱(iOS · 안드로이드)을 짓고 스토어의 테스트 자리(TestFlight · Play 내부 테스트)에 올린다 (#6197).
-#
-# 왜 데스크톱(release-desktop.yml, 태그 v*)과 나눴나 — 휴대폰 앱은 스토어 심사를 거쳐야 사람에게 간다. 데스크톱 · 서버 릴리스는
-#  하루에도 여러 번 나가는데, 그때마다 스토어에 판을 올리면 심사 대기열만 쌓인다. 휴대폰 앱이 바뀔 때만 따로 태그를 민다.
-#  앱은 우리 웹 화면을 그대로 싣으므로(mobile/src/shell/main.mjs 머리말) 화면 · 서버의 변경은 이 릴리스 없이도 휴대폰에 간다.
-#
-# 데스크톱과 같은 계약: **자격(시크릿)이 있을 때만** 서명 · 업로드한다. 없으면 경고를 남기고 서명 없는 산출물만 만든다
-#  (포크 · 커뮤니티 빌드가 막히지 않게). 각 잡 첫머리에 자격 유무를 요약에 적는다.
-#
-# 필요한 시크릿 — 없는 것은 그 단계만 건너뛴다:
-#   iOS    APPLE_API_KEY(.p8 내용) · APPLE_API_KEY_ID · APPLE_API_ISSUER(UUID) — App Store Connect 업로드 키.
-#          IOS_DISTRIBUTION_P12(base64) · IOS_DISTRIBUTION_P12_PASSWORD · IOS_DISTRIBUTION_PROFILE(base64) — 앱스토어 배포 자격.
-#          배포 인증서·프로파일은 작업별 임시 키체인에 설치하고 서명·운영 푸시 권한을 검증한 IPA만 업로드한다.
-#          권한이 모자라면 아카이브 단계가 «Cloud signing permission» 류로 실패하고, 아래 «실패 까닭» 스텝이 그 사실을 적는다.
-#          APPLE_TEAM_ID(없으면 L5WYS6HJC3 — 데스크톱 서명 «Developer ID Application: SANGMIN YOON (L5WYS6HJC3)» 의 팀).
-#          App Store Connect 에 번들 io.lvly.app 의 «앱» 이 먼저 있어야 업로드가 받힌다(앱 만들기는 API 가 못 한다 — 사람이 화면에서 한다).
-#   안드로이드  ANDROID_KEYSTORE_BASE64 · ANDROID_KEYSTORE_PASSWORD · ANDROID_KEY_ALIAS · ANDROID_KEY_PASSWORD(업로드 키) ·
-#          ANDROID_GOOGLE_SERVICES_JSON(파이어베이스 — 없으면 푸시가 안 된다) · PLAY_SERVICE_ACCOUNT_JSON(Play 업로드).
-#          ⚠ Play 는 **첫 묶음을 콘솔에서 손으로** 받아야 API 업로드를 받는다(mobile/scripts/play-upload.mjs 머리말).
-#
-# 판 = 태그(mobile-v1.2.3 → 1.2.3) · 빌드 번호 = 100 + 실행 번호(스토어는 같은 판에서도 빌드 번호가 늘어야 받는다).
+# 일회용(#6565) — 아이폰 공유 확장 io.lvly.app.share 의 식별자와 앱스토어 프로파일을 있는 배포 인증서로 만들고, 올린 빌드의 애플 처리 상태를 읽는다.
+#  인증서를 새로 만들거나 폐기하지 않는다. main 에 넣지 않는다. 앱을 짓거나 올리지 않는다.
 on:
-  push:
-    tags: ['mobile-v*']
-  workflow_dispatch:          # 서명 · 업로드만 따로 확인하거나 QA 판을 뽑을 때
+  workflow_dispatch:
     inputs:
-      platform:
-        description: '빌드할 앱 — all | ios | android'
+      mode:
+        description: 'share_profile | build_state'
         type: choice
-        options: [all, ios, android]
-        default: all
-      target:
-        description: '계정 서버 — prod(운영 app.lvly.io) | qa(qa.lvly.io)'
-        type: choice
-        options: [prod, qa]
-        default: prod
-      upload:
-        description: '스토어 테스트 자리(TestFlight · Play 내부 테스트)에 올린다 — 끄면 산출물만'
-        type: boolean
-        default: false
+        options: [build_state, share_profile]
+        default: build_state
+      version:
+        type: string
+        default: '2.0.1'
+      build:
+        type: string
+        default: ''
 
 permissions:
   contents: read
 
-concurrency:
-  group: release-mobile-${{ github.ref }}
-  cancel-in-progress: false
-
 jobs:
-  prepare:
+  apple:
     runs-on: ubuntu-latest
-    outputs:
-      version: ${{ steps.v.outputs.version }}
-      build: ${{ steps.v.outputs.build }}
-      target: ${{ steps.v.outputs.target }}
-      upload: ${{ steps.v.outputs.upload }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'     # Capacitor 9 CLI 가 node 24 이상을 요구한다(@capacitor/cli engines)
-      - name: 판 · 빌드 번호
-        id: v
-        shell: bash
-        env:
-          IN_TARGET: ${{ inputs.target }}
-          IN_UPLOAD: ${{ inputs.upload }}
-        run: |
-          if [[ "$GITHUB_REF" == refs/tags/mobile-v* ]]; then
-            V="${GITHUB_REF_NAME#mobile-v}"; TARGET=prod; UPLOAD=true
-          else
-            V="$(node -p 'require("./mobile/package.json").version')"; TARGET="${IN_TARGET:-prod}"; UPLOAD="${IN_UPLOAD:-false}"
-          fi
-          [[ "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::판은 1.2.3 꼴이어야 한다(태그 mobile-v1.2.3): $V"; exit 1; }
-          #  QA 판(qa.lvly.io 를 싣는 판)은 스토어에 올리지 않는다 — 번들이 운영과 같아(io.lvly.app) TestFlight 에서 운영 판과 섞인다.
-          if [ "$TARGET" = qa ] && [ "$UPLOAD" = true ]; then echo "::warning::QA 판은 스토어에 올리지 않는다 — 산출물만 남긴다"; UPLOAD=false; fi
-          B=$(( 100 + GITHUB_RUN_NUMBER ))
-          { echo "version=$V"; echo "build=$B"; echo "target=$TARGET"; echo "upload=$UPLOAD"; } >> "$GITHUB_OUTPUT"
-          echo "### 휴대폰 앱 $V (빌드 $B) · 계정 서버 $TARGET · 스토어 업로드 $UPLOAD" >> "$GITHUB_STEP_SUMMARY"
-      # 셸 판정 · 설정 · 네이티브 배선 · 셸을 묶어 가짜 웹뷰에서 돌리는 시험(node 내장 + esbuild) — 깨진 판을 굽지 않는다.
-      - name: 시험
-        working-directory: mobile
-        run: npm ci && npm test
-
-  ios:
-    needs: prepare
-    if: github.event_name == 'push' || inputs.platform != 'android'
-    runs-on: macos-26-intel
-    env:
-      LIVELY_APP_VERSION: ${{ needs.prepare.outputs.version }}
-      LIVELY_BUILD_NUMBER: ${{ needs.prepare.outputs.build }}
-      LIVELY_TARGET: ${{ needs.prepare.outputs.target == 'qa' && 'qa' || 'prod' }}
-      # 앱 스토어 · TestFlight 로 나가는 판은 언제나 운영 APNs 를 쓴다(QA 판이어도). sandbox 는 개발 서명으로 직접 깐 앱뿐이다.
-      LIVELY_PUSH_ENV: production
-    steps:
-      - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-
-      - name: 자격 상태
-        id: cred
+      - name: 애플 API
         shell: bash
         env:
+          MODE: ${{ inputs.mode }}
+          APP_VERSION: ${{ inputs.version }}
+          APP_BUILD: ${{ inputs.build }}
           APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
           APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
-        run: |
-          # ⚠ 없는 시크릿은 unset 이 아니라 빈 글로 온다(release-desktop.yml 머리말의 함정) — 값이 실제로 있는지로 가른다.
-          if [ -n "${APPLE_API_KEY:-}" ] && [ -n "${APPLE_API_KEY_ID:-}" ] && [ -n "${APPLE_API_ISSUER:-}" ]; then
-            echo "ok=true" >> "$GITHUB_OUTPUT"; echo "- iOS: 서명 · 업로드 자격 있음(App Store Connect API 키)" >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo "ok=false" >> "$GITHUB_OUTPUT"
-            echo "::warning::iOS 서명 자격(APPLE_API_KEY · _ID · _ISSUER) 없음 — 서명 없이 아카이브만 만든다(설치 · 업로드 불가)."
-            echo "- iOS: 자격 없음 — 서명 없는 아카이브만" >> "$GITHUB_STEP_SUMMARY"
-          fi
-
-      - name: Xcode 고르기
-        shell: bash
-        run: |
-          #  Capacitor 9 는 Xcode 26 · iOS 26 SDK 로 짓는다(로컬 실측: Xcode 26.2). 러너에 여러 판이 있으면 가장 새 26 을 쓴다.
-          X="$(printf '%s\n' /Applications/Xcode_26*.app | grep -v '\*' | sort -V | tail -1 || true)"
-          if [ -n "$X" ]; then
-            export DEVELOPER_DIR="$X/Contents/Developer"
-            echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
-          fi
-          xcodebuild -version
-
-      - name: 의존성 · 셸 · 동기화
-        working-directory: mobile
-        run: |
-          npm ci
-          npm run build          # LIVELY_TARGET=qa 면 QA 계정 서버 · lively-qa 스킴으로 짓는다(mobile/scripts/app-env.mjs)
-          npx cap sync ios
-
-      - name: API 키 파일
-        if: steps.cred.outputs.ok == 'true'
-        shell: bash
-        env:
-          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
-          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
-        run: |
-          #  xcodebuild 는 키를 **파일 경로**로 받는다. 시크릿엔 .p8 내용이 들어 있다(데스크톱 공증과 같은 값).
-          mkdir -p "$HOME/private_keys"
-          printf '%s' "$APPLE_API_KEY" > "$HOME/private_keys/AuthKey_${APPLE_API_KEY_ID}.p8"
-          grep -q "BEGIN PRIVATE KEY" "$HOME/private_keys/AuthKey_${APPLE_API_KEY_ID}.p8" \
-            || { echo "::error::APPLE_API_KEY 가 .p8 내용(BEGIN/END 줄 포함)이 아니다"; exit 1; }
-
-      - name: 배포 서명 자격 준비
-        if: steps.cred.outputs.ok == 'true'
-        working-directory: mobile
-        shell: bash
-        env:
-          IOS_DISTRIBUTION_P12: ${{ secrets.IOS_DISTRIBUTION_P12 }}
-          IOS_DISTRIBUTION_P12_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_P12_PASSWORD }}
           IOS_DISTRIBUTION_PROFILE: ${{ secrets.IOS_DISTRIBUTION_PROFILE }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-        run: bash scripts/ios-distribution-keychain.sh install
-
-      - name: 아카이브 · 배포 서명 · 업로드
-        if: steps.cred.outputs.ok == 'true'
-        working-directory: mobile
-        shell: bash
-        env:
-          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
-          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          UPLOAD: ${{ needs.prepare.outputs.upload }}
         run: |
-          TEAM="${APPLE_TEAM_ID:-L5WYS6HJC3}"
-          #  개발 인증서 없이 아카이브한 뒤 설치한 배포 인증서와 앱스토어 프로파일로 서명한다.
-          #  로그는 파일로 받고 요지만 보인다 — 실패면 «실패 까닭» 스텝이 그 파일에서 까닭을 찾는다.
-          set +e
-          xcodebuild archive \
-            -project ios/App/App.xcodeproj -scheme App -configuration Release \
-            -destination 'generic/platform=iOS' \
-            -archivePath "$RUNNER_TEMP/App.xcarchive" \
-            DEVELOPMENT_TEAM="$TEAM" CODE_SIGN_STYLE=Automatic \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
-            MARKETING_VERSION="$LIVELY_APP_VERSION" CURRENT_PROJECT_VERSION="$LIVELY_BUILD_NUMBER" \
-            > "$RUNNER_TEMP/ios-archive.log" 2>&1
-          rc=$?
-          set -e
-          grep -E "error:|ARCHIVE (SUCCEEDED|FAILED)" "$RUNNER_TEMP/ios-archive.log" | tail -40 || true
-          [ "$rc" -eq 0 ] || { echo "::error::아카이브 실패 — 아래 «실패 까닭» 을 본다"; exit 1; }
-          export LIVELY_SIGNING_TEAM="$TEAM"
-          python3 scripts/prepare-ios-export.py stage
-          set +e
-          xcodebuild -exportArchive \
-            -archivePath "$RUNNER_TEMP/App.xcarchive" \
-            -exportOptionsPlist "$RUNNER_TEMP/ios-distribution-export.plist" \
-            -exportPath "$RUNNER_TEMP/ios-export" \
-            > "$RUNNER_TEMP/ios-export.log" 2>&1
-          rc=$?
-          set -e
-          grep -E "error:|EXPORT (SUCCEEDED|FAILED)" "$RUNNER_TEMP/ios-export.log" | tail -40 || true
-          [ "$rc" -eq 0 ] || { echo "::error::배포 서명 내보내기 실패"; exit 1; }
-          python3 scripts/prepare-ios-export.py verify
-          if [ "$UPLOAD" = true ]; then
-            IPA=("$RUNNER_TEMP"/ios-export/*.ipa)
-            set +e
-            xcrun altool --upload-app --type ios -f "${IPA[0]}" \
-              --apiKey "$APPLE_API_KEY_ID" --apiIssuer "$APPLE_API_ISSUER" \
-              > "$RUNNER_TEMP/ios-upload.log" 2>&1
-            rc=$?
-            set -e
-            grep -E "UPLOAD|Upload|No errors|Error|error" "$RUNNER_TEMP/ios-upload.log" | tail -30 || true
-            [ "$rc" -eq 0 ] || { echo "::error::업로드 응답 실패 — 재업로드 전에 Apple API에서 빌드 처리 여부를 조회한다"; exit 1; }
-            echo "- iOS: 서명·푸시 권한을 검증한 판 $LIVELY_APP_VERSION ($LIVELY_BUILD_NUMBER)을 App Store Connect에 올렸다" >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo "- iOS: 서명과 푸시 권한을 검증한 .ipa를 산출물로 남겼다" >> "$GITHUB_STEP_SUMMARY"
-          fi
+          node --input-type=module <<'JS'
+          import { sign } from 'node:crypto';
+          import { writeFile } from 'node:fs/promises';
+          import { setTimeout as delay } from 'node:timers/promises';
+          const env = process.env, enc = (o) => Buffer.from(JSON.stringify(o)).toString('base64url'), now = Math.floor(Date.now() / 1000);
+          const unsigned = enc({ alg: 'ES256', kid: env.APPLE_API_KEY_ID, typ: 'JWT' }) + '.' + enc({ iss: env.APPLE_API_ISSUER, iat: now, exp: now + 900, aud: 'appstoreconnect-v1' });
+          const jwt = unsigned + '.' + sign('sha256', Buffer.from(unsigned), { key: env.APPLE_API_KEY, dsaEncoding: 'ieee-p1363' }).toString('base64url');
+          const api = async (path, body) => {
+            const r = await fetch('https://api.appstoreconnect.apple.com/v1/' + path, { method: body ? 'POST' : 'GET', body: body && JSON.stringify(body),
+              headers: { Authorization: 'Bearer ' + jwt, 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(30000) });
+            const j = await r.json().catch(() => ({}));
+            if (!r.ok) throw Error('Apple HTTP ' + r.status + ' ' + path.split('?')[0] + ' ' + (j.errors || []).map((e) => e.code + ': ' + e.title).join(' / '));
+            return j;
+          };
+          const say = (o) => console.log(JSON.stringify(o));
+          const plistOf = (raw) => { const s = raw.toString('latin1'); return s.slice(s.indexOf('<?xml'), s.indexOf('</plist>')); };
+          const list = (xml, key) => [...(xml.split('<key>' + key + '</key>')[1] || '').split('</array>')[0].matchAll(/<(?:string|data)>([\s\S]*?)<\//g)].map((m) => m[1].replace(/\s+/g, ''));
 
-      - name: 아카이브 (서명 없이)
-        if: steps.cred.outputs.ok != 'true'
-        working-directory: mobile
-        run: |
-          xcodebuild archive \
-            -project ios/App/App.xcodeproj -scheme App -configuration Release \
-            -destination 'generic/platform=iOS' \
-            -archivePath "$RUNNER_TEMP/App.xcarchive" \
-            CODE_SIGNING_ALLOWED=NO \
-            MARKETING_VERSION="$LIVELY_APP_VERSION" CURRENT_PROJECT_VERSION="$LIVELY_BUILD_NUMBER"
-
-      # 실패했을 때 흔한 까닭을 사람 말로 — 로그 수천 줄에서 찾지 않게.
-      - name: 실패 까닭 (iOS)
-        if: failure()
-        shell: bash
-        run: |
-          L="$(cat "$RUNNER_TEMP"/ios-*.log 2>/dev/null || true)"
-          grep -qiE "cloud signing permission|not have permission|insufficient|forbidden|FORBIDDEN" <<<"$L" \
-            && echo "::error::App Store Connect API 키의 권한이 모자란다 — 자동 서명 · 업로드에는 Admin(또는 App Manager + 인증서 접근) 키가 필요하다. 새 키를 만들어 APPLE_API_KEY* 시크릿을 바꾼다."
-          grep -qiE "No suitable application records|app record|bundle identifier.*not available" <<<"$L" \
-            && echo "::error::App Store Connect 에 번들 io.lvly.app 의 앱이 없다 — App Store Connect ▸ 앱 ▸ [+] 신규 앱(번들 io.lvly.app)을 사람이 먼저 만든다."
-          grep -qiE "agreement" <<<"$L" \
-            && echo "::error::애플 개발자 약관이 만료됐다 — 계정 소유자가 developer.apple.com 에서 새 약관에 동의한 뒤 이 잡만 다시 돌린다(데스크톱 공증 403 과 같은 벽)."
-          grep -qiE "CFBundleVersion|bundle version.*(already|must be higher)" <<<"$L" \
-            && echo "::error::같은 판에 같은 빌드 번호가 이미 올라가 있다 — 다시 돌리면 실행 번호가 올라 새 빌드 번호가 된다."
-          tail -60 "$RUNNER_TEMP"/ios-*.log 2>/dev/null || true
-
-      - name: 임시 서명 자격 정리
-        if: always()
-        shell: bash
-        run: |
-          if [ -f mobile/scripts/ios-distribution-keychain.sh ]; then
-            bash mobile/scripts/ios-distribution-keychain.sh cleanup
-          fi
-
-      - name: 산출물 (iOS)
-        if: always()
+          if (env.MODE === 'share_profile') {
+            const id = 'io.lvly.app.share', name = 'Lively Share CI Distribution 6565';
+            //  지금 앱 프로파일이 쓰는 바로 그 인증서를 쓴다(시크릿의 p12 와 짝).
+            const app = plistOf(Buffer.from(env.IOS_DISTRIBUTION_PROFILE, 'base64'));
+            say({ appProfileKeychainGroups: list(app, 'keychain-access-groups') });
+            const used = list(app, 'DeveloperCertificates');
+            const cert = (await api('certificates?limit=200')).data.find((c) => used.includes(c.attributes.certificateContent.replace(/\s+/g, '')));
+            if (!cert) throw Error('앱 프로파일의 인증서를 계정에서 찾지 못했다');
+            say({ certificate: cert.id, type: cert.attributes.certificateType, expires: cert.attributes.expirationDate });
+            let bundle = (await api('bundleIds?limit=200&filter[identifier]=' + id)).data.find((b) => b.attributes.identifier === id);
+            const had = !!bundle;
+            bundle ||= (await api('bundleIds', { data: { type: 'bundleIds', attributes: { identifier: id, name: 'Lively Share Extension', platform: 'IOS' } } })).data;
+            say({ bundle: bundle.id, identifier: bundle.attributes.identifier, had });
+            let profile = (await api('profiles?limit=200&filter[name]=' + encodeURIComponent(name))).data.find((p) => p.attributes.name === name && p.attributes.profileState === 'ACTIVE');
+            const hadProfile = !!profile;
+            profile ||= (await api('profiles', { data: { type: 'profiles', attributes: { name, profileType: 'IOS_APP_STORE' }, relationships: {
+              bundleId: { data: { type: 'bundleIds', id: bundle.id } }, certificates: { data: [{ type: 'certificates', id: cert.id }] } } } })).data;
+            const raw = Buffer.from(profile.attributes.profileContent, 'base64'), xml = plistOf(raw);
+            if (profile.attributes.profileType !== 'IOS_APP_STORE' || !xml.includes('<string>L5WYS6HJC3.' + id + '</string>') || !list(xml, 'DeveloperCertificates').some((c) => used.includes(c))) throw Error('프로파일이 기대와 다르다');
+            say({ profile: profile.id, uuid: profile.attributes.uuid, had: hadProfile, expires: profile.attributes.expirationDate, keychainGroups: list(xml, 'keychain-access-groups') });
+            await writeFile(env.RUNNER_TEMP + '/ios-share-distribution.mobileprovision', raw);
+            process.exit(0);
+          }
+          if (!/^\d+$/.test(env.APP_BUILD)) throw Error('빌드 번호가 없다');
+          for (let i = 0; i < 40; i++) {
+            const { data, included = [] } = await api('builds?filter[app]=6757179315&filter[version]=' + env.APP_BUILD + '&include=buildBetaDetail,betaGroups,preReleaseVersion');
+            const rec = (ref) => included.find((x) => x.type === ref?.type && x.id === ref?.id);
+            const b = data.find((x) => { const v = rec(x.relationships?.preReleaseVersion?.data)?.attributes; return v?.version === env.APP_VERSION && v.platform === 'IOS'; });
+            const state = b?.attributes.processingState || 'NOT_LISTED', beta = rec(b?.relationships?.buildBetaDetail?.data)?.attributes?.internalBuildState;
+            say({ version: env.APP_VERSION, build: env.APP_BUILD, state, beta, internalGroups: (b?.relationships?.betaGroups?.data || []).map(rec).filter((g) => g?.attributes.isInternalGroup).length });
+            if (state === 'VALID' && beta === 'IN_BETA_TESTING') process.exit(0);
+            if (state === 'FAILED' || state === 'INVALID') process.exit(1);
+            await delay(20000);
+          }
+          process.exit(2);
+          JS
+      - name: 공개 프로파일
+        if: inputs.mode == 'share_profile'
         uses: actions/upload-artifact@v4
         with:
-          name: lively-mobile-ios-${{ needs.prepare.outputs.version }}-${{ needs.prepare.outputs.build }}
-          path: |
-            ${{ runner.temp }}/ios-export/*.ipa
-            ${{ runner.temp }}/ios-*.log
-          if-no-files-found: ignore
-
-  android:
-    needs: prepare
-    if: github.event_name == 'push' || inputs.platform != 'ios'
-    runs-on: ubuntu-latest
-    env:
-      LIVELY_APP_VERSION: ${{ needs.prepare.outputs.version }}
-      LIVELY_BUILD_NUMBER: ${{ needs.prepare.outputs.build }}
-      LIVELY_TARGET: ${{ needs.prepare.outputs.target == 'qa' && 'qa' || 'prod' }}
-      LIVELY_PUSH_ENV: production
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '21'     # Capacitor 9 안드로이드는 Java 21 로 짓는다(capacitor-android build.gradle sourceCompatibility 21)
-
-      - name: 자격 상태
-        id: cred
-        shell: bash
-        env:
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          ANDROID_GOOGLE_SERVICES_JSON: ${{ secrets.ANDROID_GOOGLE_SERVICES_JSON }}
-          PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
-        run: |
-          if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ]; then echo "sign=true" >> "$GITHUB_OUTPUT"; echo "- 안드로이드: 업로드 키 있음" >> "$GITHUB_STEP_SUMMARY"
-          else echo "sign=false" >> "$GITHUB_OUTPUT"; echo "::warning::안드로이드 업로드 키(ANDROID_KEYSTORE_*) 없음 — 서명 없는 .aab 만 만든다(Play 에 못 올린다)."; echo "- 안드로이드: 업로드 키 없음" >> "$GITHUB_STEP_SUMMARY"; fi
-          if [ -n "${ANDROID_GOOGLE_SERVICES_JSON:-}" ]; then echo "fcm=true" >> "$GITHUB_OUTPUT"; echo "- 안드로이드: 파이어베이스 설정 있음(푸시 됨)" >> "$GITHUB_STEP_SUMMARY"
-          else echo "fcm=false" >> "$GITHUB_OUTPUT"; echo "::warning::ANDROID_GOOGLE_SERVICES_JSON 없음 — 이 판은 푸시를 받지 못한다(화면은 쓴다)."; echo "- 안드로이드: 파이어베이스 설정 없음 — 푸시 안 됨" >> "$GITHUB_STEP_SUMMARY"; fi
-          if [ -n "${PLAY_SERVICE_ACCOUNT_JSON:-}" ]; then echo "play=true" >> "$GITHUB_OUTPUT"; else echo "play=false" >> "$GITHUB_OUTPUT"; fi
-
-      - name: 의존성 · 셸 · 동기화
-        working-directory: mobile
-        run: |
-          npm ci
-          npm run build          # LIVELY_TARGET=qa 면 QA 계정 서버 · lively-qa 스킴으로 짓는다(mobile/scripts/app-env.mjs)
-          npx cap sync android
-
-      - name: 안드로이드 SDK
-        shell: bash
-        run: |
-          #  Capacitor 9 = compileSdk 37 · build-tools 37. 러너에 없으면 받는다(라이선스는 러너가 이미 받아 두었다).
-          #  pipefail 아래에서 `yes |` 는 sdkmanager 가 끝나 파이프가 닫히면 SIGPIPE(141)로 죽어 스텝을 실패시킨다(mobile-v2.0.0 첫 실행 실측).
-          #  yes 의 종료만 삼키고 sdkmanager 의 종료 코드는 그대로 본다.
-          { yes || true; } | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" "build-tools;37.0.0" > /dev/null
-
-      - name: 파이어베이스 설정
-        if: steps.cred.outputs.fcm == 'true'
-        env:
-          ANDROID_GOOGLE_SERVICES_JSON: ${{ secrets.ANDROID_GOOGLE_SERVICES_JSON }}
-        run: printf '%s' "$ANDROID_GOOGLE_SERVICES_JSON" > mobile/android/app/google-services.json
-
-      - name: 업로드 키
-        if: steps.cred.outputs.sign == 'true'
-        shell: bash
-        env:
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-        run: |
-          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/upload.jks"
-          echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/upload.jks" >> "$GITHUB_ENV"
-
-      - name: 묶음 (.aab)
-        working-directory: mobile/android
-        env:
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: ./gradlew bundleRelease --no-daemon
-
-      - name: Play 내부 테스트로 올리기
-        if: needs.prepare.outputs.upload == 'true' && steps.cred.outputs.sign == 'true' && steps.cred.outputs.play == 'true'
-        working-directory: mobile
-        env:
-          PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
-          PLAY_RELEASE_STATUS: ${{ vars.PLAY_RELEASE_STATUS }}
-        run: |
-          node scripts/play-upload.mjs android/app/build/outputs/bundle/release/app-release.aab
-          echo "- 안드로이드: Play 내부 테스트 트랙에 올렸다 — 판 $LIVELY_APP_VERSION ($LIVELY_BUILD_NUMBER)" >> "$GITHUB_STEP_SUMMARY"
-
-      - name: 업로드 건너뜀 까닭
-        if: needs.prepare.outputs.upload == 'true' && (steps.cred.outputs.sign != 'true' || steps.cred.outputs.play != 'true')
-        run: echo "::warning::Play 업로드를 건너뛰었다 — 업로드 키(ANDROID_KEYSTORE_*)와 PLAY_SERVICE_ACCOUNT_JSON 이 둘 다 있어야 한다."
-
-      - name: 산출물 (안드로이드)
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: lively-mobile-android-${{ needs.prepare.outputs.version }}-${{ needs.prepare.outputs.build }}
-          path: mobile/android/app/build/outputs/bundle/release/*.aab
-          if-no-files-found: ignore
+          name: ios-share-profile
+          path: ${{ runner.temp }}/ios-share-distribution.mobileprovision
+          if-no-files-found: error
+          retention-days: 3
