@@ -116,7 +116,7 @@ export async function openForm(c: TaxCategory | null, reload: () => void): Promi
 // ══════════════════════════════ 화면 ══════════════════════════════
 
 //  앱 안 이동(전체 지도 · 손볼 것 · 분류 하나 사이)은 이 앱이 스스로 듣는다. 셸은 탭 키가 같은 주소끼리는 다시 그리지 않는다
-//   (main.ts onHash: routeKey 가 같으면 주소만 갱신, tabs.ts 가 #/taxonomy… 를 한 탭 키로 접는다). 자료 앱(sources.ts)과 같은 규칙이다.
+//   (main.ts onHash: routeKey 가 같으면 주소만 갱신, tabs.ts 가 #/taxonomy… 를 한 탭 키로 접는다). 자료 앱(apps/builtin/sources)과 같은 규칙이다.
 let mounted: { host: HTMLElement; hooks: TaxonomyHooks } | null = null;
 let lastDrawn = '';
 window.addEventListener('hashchange', () => {

@@ -34,10 +34,27 @@ export type UiLively = Pick<LivelyApp, 'app'> & { shell?: ShellHost };
 
 /** root 에 화면을 그리고, 앱이 걸어 둔 것(듣개 · 타이머)을 치우는 함수를 돌려준다. root 는 앱만 쓰는 자리라 통째로 갈아 그려도 된다. */
 export type MountApp = (root: HTMLElement, lively: UiLively) => () => void;
+/** 앱이 사이드바 칸에 내는 것. 틀(맨 위 줄 · 이름 · 발치)과, 줄이 많을 때 칸 높이에 맞춰 나누는 일은 셸이 한다. */
+export interface AppSide {
+  /** 이름 옆의 수. 아직 모르면 null. */
+  count: number | null;
+  /** 이름 줄 오른쪽의 단추. */
+  acts: Array<HTMLElement | null>;
+  /** 이름과 목록 사이에 늘 서는 줄. */
+  top: HTMLElement[];
+  /** 목록의 이름(화면 읽기). */
+  label: string;
+  /** 줄을 나눌 묶음의 차례 · 묶음마다 줄 수 · 고른 줄이 묶음의 몇 번째인가(1부터, 접힌 자리에 있어도 보인다). 나눌 것이 없으면 비운다. */
+  order: string[]; sizes: Record<string, number>; forced: Record<string, number>;
+  /** 묶음마다 보여 줄 줄 수를 받아 목록을 그린다. 높이를 재느라 여러 번 부른다. */
+  build(rows: Record<string, number>): HTMLElement[];
+}
 export interface AppUi {
   mount: MountApp;
   /** 그 주소를 연 창의 이름. 주소마다 이름이 다른 앱만 낸다. */
   titleOf?(route: string): string;
+  /** 제 사이드바가 있는 앱(lib/side-owner.ts)만 낸다. 셸이 사이드바를 그릴 때마다 부른다 — 화면(mount)이 서기 전에도 부른다. redraw — 줄이 바뀌었으니 다시 그리라고 셸에 알린다. */
+  side?(redraw: () => void): AppSide;
   /** 화면을 열지 않아도 도는 일. 셸의 본 창에서 한 번 부른다. */
   start?(): void;
   /** 셸이 이 앱에 묻는 것(askAppUi). */
@@ -57,7 +74,7 @@ export interface UiFunctions {
 const ANSWERS: Record<keyof UiFunctions, string> = { vaultComputer: 'passwords', saveLogin: 'passwords', confirmDistillRun: 'distill' };
 
 /** 화면이 있는 기본 앱. */
-const SCREENS = ['learn', 'passwords', 'distill', 'agile', 'archive', 'trash'];
+const SCREENS = ['learn', 'passwords', 'distill', 'agile', 'archive', 'trash', 'sources'];
 /** 지은 앱 파일의 주소. 이 파일과 같은 ?v= 를 단다. 경로를 import 안에 글자로 적지 않는다 — 셸 코드만 묶어 돌리는 시험에는 지은 앱이 없어 묶기가 멈춘다. */
 const builtFile = (id: string, name: string): string => new URL(`./apps/${id}/ui/${name}${new URL(import.meta.url).search}`, import.meta.url).href;
 
@@ -97,7 +114,17 @@ const loadCode = once(async (id) => {
 });
 const loadStyleOnce = once(loadStyle);
 /** 화면을 그리는 데 필요한 것. 화면 없이 도는 일(start · functions)은 코드만 있으면 된다. */
-const load = async (id: string): Promise<AppUi> => (await Promise.all([loadCode(id), loadStyleOnce(id)]))[0];
+const load = async (id: string): Promise<AppUi> => { const [ui] = await Promise.all([loadCode(id), loadStyleOnce(id)]); drawable.add(id); return ui; };
+const drawable = new Set<string>();   // 코드와 스타일을 다 받은 앱
+
+const sideWaits = new Map<string, () => void>();
+/** 앱의 사이드바. 앱을 아직 받지 않았으면 받기 시작하고 null 을 준다 — 받으면 redraw 를 부른다. */
+export function appScreenSide(id: string, redraw: () => void): AppSide | null {
+  if (drawable.has(id)) return ready.get(id)?.side?.(redraw) ?? null;
+  if (!sideWaits.has(id)) load(id).then(() => sideWaits.get(id)?.(), () => { /* 화면을 열 때 말한다 */ }).finally(() => sideWaits.delete(id));
+  sideWaits.set(id, redraw);
+  return null;
+}
 
 /** 그 주소의 창 이름. 앱을 아직 받지 않았으면 받기 시작하고 null 을 준다 — 받으면 onAppScreenReady 로 알린다. */
 export function appScreenTitle(id: string, route: string): string | null {

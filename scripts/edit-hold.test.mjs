@@ -180,7 +180,7 @@ const firstStmt = (fn) => fn.slice(fn.indexOf("{", fn.indexOf(")")) + 1).trim();
     "W1 ★★ side.ts repaintList 가 목록을 갈기 전에 renaming.skip() 을 먼저 묻는다(last-ask 도착 경로)", firstStmt(rl).slice(0, 80));
   const r = body(SIDE, "render");
   const skipAt = r.indexOf("if (renaming.skip()) return;");
-  check(skipAt > 0 && /if \(renaming\.skip\(\)\) return;\s*renaming\.paid\(\);/.test(r) && skipAt < r.indexOf("renderSourcesSection()"),
+  check(skipAt > 0 && /if \(renaming\.skip\(\)\) return;\s*renaming\.paid\(\);/.test(r) && skipAt < r.indexOf("renderAppSection("),
     "W2 ★ side.ts render() 는 구역을 그리기 전에 묻고 — 건너뛸 땐 빚을 적고, 그릴 땐 paid() 로 지운다");
   const lg = body(SIDE, "renderLegacy");
   check(/if \(renaming\.skip\(\)\) return;\s*renaming\.paid\(\);/.test(lg),
