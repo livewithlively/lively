@@ -15,7 +15,7 @@ import { pushTransfer, transferAtBoundary, withdraw } from "./transfer-control.j
 import { filesByDigest, filesToBring, issueTicket, pinTalk, putTalk, readTalk, TICKET_HEADER } from "./transfer-files.js";
 import { TRANSFER_FILES_PATH } from "./transfer-files-routes.js";
 import { asideFolder, asideSay, stayedText, type Aside } from "./transfer-texts.js";
-import { arrivedAs, attemptWrites, beginSessionEffect, endSessionEffect, lastTransfer, noteMove, type EffectAnswer } from "./turn-transfer-store.js";
+import { arrivedAs, attemptWrites, beginSessionEffect, effectKinds, endSessionEffect, lastTransfer, noteMove, type EffectAnswer } from "./turn-transfer-store.js";
 import type { Attempt, Checkpoint, Seal } from "./turn-transfer.js";
 
 /** 판이 보는 게이트웨이의 주소와, 머리말로 밝힐 워크스페이스. */
@@ -195,5 +195,5 @@ export async function runEffect(session:string,b:Record<string,unknown>):Promise
   if (b.phase==="end") { await endSessionEffect(o.a,call); return {go:true}; }
   if (typeof b.digest!=="string" || !/^[0-9a-f]{64}$/.test(b.digest)) return {go:true};
   const {redactString}=await import("../org/ingest/redact.js");
-  return beginSessionEffect(o.a,{call,digest:b.digest,label:redactString(String(b.label??"")).replace(/\s+/g," ").trim().slice(0,160),kind:String(b.kind??"").slice(0,80),checked:b.checked===true});
+  return beginSessionEffect(o.a,{call,digest:b.digest,label:redactString(String(b.label??"")).replace(/\s+/g," ").trim().slice(0,160),kinds:effectKinds(b.kinds),checked:b.checked===true});
 }

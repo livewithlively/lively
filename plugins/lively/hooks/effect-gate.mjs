@@ -70,11 +70,12 @@ function localStep(words) {
     return !WRITES_OUT.test(goals) && !(name === "cargo" && sub === "run") && !(name === "go" && sub === "run");
   return false;
 }
-// 하위 명령이 하는 일을 정하는 도구. 그 밖에는 이름까지만 본다.
+// 하위 명령이 하는 일을 정하는 도구. 그 밖에는 이름까지만 본다. 하위 명령 앞에 값을 받는 옵션이 올 수 있다(kubectl -n prod apply).
 const BY_SUB = new Set("gh glab npm pnpm yarn bun docker kubectl helm aws gcloud az terraform fly flyctl vercel netlify heroku supabase wrangler make cargo go".split(" "));
+const TAKES = /^(?:-[nRCHf]|--(?:profile|context|namespace|region|repo|prefix|project|cluster|kubeconfig|cwd|dir|directory|filter|host|file|account|subscription|config))$/;
 /** 명령의 이름. 인자가 달라도 같은 일일 수 있는지 견줄 때 쓴다. */
 function kindOf([cmd, ...rest]) {
-  const name = cmd.split("/").pop(), sub = name === "git" ? rest[gitSub(rest)] : BY_SUB.has(name) ? rest.find((w) => !w.startsWith("-")) : "";
+  const name = cmd.split("/").pop(), sub = name === "git" ? rest[gitSub(rest)] : BY_SUB.has(name) ? rest.find((w, i) => !w.startsWith("-") && !TAKES.test(rest[i - 1] ?? "")) : "";
   return (sub ? `${name} ${sub}` : name).slice(0, 80);
 }
 /** 따옴표 안의 글은 Q 로 바꾸고 주석은 지운다. 주석 속의 따옴표가 다음 줄의 명령을 삼키지 않게 한 글자씩 본다. 닫히지 않은 따옴표면 null. */
@@ -93,37 +94,38 @@ function plain(line) {
   }
   return out.replace(/\d*[<>]&\d?-?|&>>?/g, " ");   // 2>&1 같은 돌림은 명령을 나누지 않는다
 }
-export const shellWritesOut = (command) => outStep(command) !== null;
-/** 바깥에 쓰는 첫 명령의 이름. 없으면 null. 읽어 내지 못한 명령은 «쓴다» 로 보고 셸이라고만 한다. */
-export function outStep(command) {
+export const shellWritesOut = (command) => outSteps(command).length > 0;
+/** 바깥에 쓰는 명령들의 이름. 읽어 내지 못한 명령은 «쓴다» 로 보고 셸이라고만 한다. */
+export function outSteps(command) {
   // 여러 줄 입력(<<EOF)의 본문은 명령이 아니다. 명령 치환 안의 명령은 따로 본다. 안쪽부터 하나씩 꺼낸다.
   let line = String(command).replace(/<<-?\s*(['"]?)(\w+)\1([^\n]*)\n[\s\S]*?\n\s*\2(?=\s|$)/g, "$3 ");
   const lines = [];
   for (let m; (m = /\$\(([^()]*)\)|<\(([^()]*)\)|`([^`]*)`/.exec(line)); line = line.slice(0, m.index) + "X" + line.slice(m.index + m[0].length)) lines.push(m[1] ?? m[2] ?? m[3]);
   // 따옴표 안의 글을 명령으로 돌리는 것(bash -c, ssh)은 이름에서 이미 «쓴다» 다.
   const parts = [line, ...lines].map(plain);
-  if (parts.includes(null)) return "shell";
+  if (parts.includes(null)) return ["shell"];
+  const kinds = new Set();
   for (const s of parts.flatMap((l) => l.split(/&&|\|\||[;|\n&]/)).map((x) => x.trim()).filter(Boolean)) {
     const words = s.replace(/^[({\s]+/, "").split(/\s+/);
     while (words.length && (/^\w+=/.test(words[0]) || /^(?:sudo|time|nohup|env|command|exec|then|do|else|!)$/.test(words[0]))) words.shift();
-    if (words.length && !/^[)}]/.test(words[0]) && !localStep(words)) return kindOf(words);
+    if (words.length && !/^[)}]/.test(words[0]) && !localStep(words)) kinds.add(kindOf(words));
   }
-  return null;
+  return [...kinds];
 }
 const shellOf = (input) => { const i = input.tool_input ?? input.toolInput ?? {}; const c = i.command ?? i.cmd; return Array.isArray(c) ? c.join(" ") : typeof c === "string" ? c : ""; };
-/** null = 적을 것 없음. 아니면 그 동작의 지문, 사람이 읽을 이름, 도구나 명령의 이름. */
+/** null = 적을 것 없음. 아니면 그 동작의 지문, 사람이 읽을 이름, 도구나 명령의 이름들. */
 export function outward(input) {
   const tool = String(input.tool_name || input.toolName || "");
   if (!tool || LOCAL_TOOLS.has(tool)) return null;
   const hash = (v) => crypto.createHash("sha256").update(JSON.stringify(v)).digest("hex");
   if (SHELL_TOOLS.has(tool)) {
-    const cmd = shellOf(input).trim(), kind = cmd ? outStep(cmd) : null;
-    return kind === null ? null : { digest: hash(["shell", cmd]), label: cmd.slice(0, 160), kind };
+    const cmd = shellOf(input).trim(), kinds = cmd ? outSteps(cmd) : [];
+    return kinds.length ? { digest: hash(["shell", cmd]), label: cmd.slice(0, 160), kinds } : null;
   }
   const bare = tool.split("__").pop(), name = bare.replace(/([a-z0-9])([A-Z])/g, "$1_$2");
   if (READS.test(name) && !CHANGES.test(name)) return null;
   const sorted = (v) => Array.isArray(v) ? v.map(sorted) : v && typeof v === "object" ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sorted(v[k])])) : v;
-  return { digest: hash([tool, sorted(input.tool_input ?? input.toolInput ?? null)]), label: bare, kind: bare.slice(0, 80) };
+  return { digest: hash([tool, sorted(input.tool_input ?? input.toolInput ?? null)]), label: bare, kinds: [bare] };
 }
 
 // ── 앞뒤에서 부르기 ──
@@ -158,7 +160,7 @@ export async function before(input, { env, lively, post, pause = (ms) => new Pro
   if (others.some((d) => held[d] !== true)) { for (const d of others) held[d] = true; writeHeld(lively, file, held); }
   if (!e) return null;
   const checked = e.digest in held && (held[e.digest] === true || held[e.digest] !== turn);
-  const body = { phase: "begin", call: callOf(input, e.digest), digest: e.digest, label: e.label, kind: e.kind, checked };
+  const body = { phase: "begin", call: callOf(input, e.digest), digest: e.digest, label: e.label, kinds: e.kinds, checked };
   let r = null;
   for (const wait of [0, 1_000, 2_500]) { if (wait) await pause(wait); r = await post(body, 2_000); if (r) break; }
   if (!r) return { deny: OFFLINE };

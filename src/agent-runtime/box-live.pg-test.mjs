@@ -31,7 +31,7 @@ try {
   const pick=async(asked,after=[])=>(await stoppedInputs(run,now-30_000,now,{asked,after})).sort((a,b)=>a-b); assert.deepEqual(await pick("지워 줘",["줄 선 말"]),[stopped]); assert.deepEqual(await pick("끝과 함께 전한 말",["줄 선 말"]),[edge,stopped]); assert.deepEqual(await pick(null),[stopped,queued]); assert.ok(done && later);
   const again=await put(16,"지워 줘",1_000); assert.deepEqual(await pick("지워 줘",["줄 선 말","지워 줘"]),[stopped],"같은 말을 줄 세워 두었으면 앞의 것이 멈춘 것이다"); assert.deepEqual(await pick("지워 줘",["줄 선 말"]),[stopped,again]);
   assert.deepEqual(await pick("지워 줘",["[Image #1] 줄 선 그림","지워 줘"]),[stopped],"원문에 다르게 적혀 짝을 찾지 못한 말은 버리지 않는다"); const resent=await put(17,"지워 줘",-1_000); assert.deepEqual(await pick("지워 줘",["줄 선 말"]),[stopped,again],"멈춘 다음 전한 말은 아직 원문에 없어도 멈춘 턴을 연 말이 아니다"); assert.ok(resent);
-  const old=await put(18,"계속",45_000); assert.deepEqual(await pick("계속"),[stopped,queued,again],"앞서 끝낸 턴에 같은 글이 있어도 그것은 멈춘 턴을 연 말이 아니다"); assert.ok(old);
+  const early=await put(18,"줄을 섰다 돈 말",45_000); assert.deepEqual(await pick("줄을 섰다 돈 말",["줄 선 말","지워 줘"]),[stopped,again,early],"앞 턴이 도는 사이 보내 두었던 말을 멈췄다");
   await sql("DELETE FROM org_session_outbox WHERE session_id=$1 AND seq>10",[run]);
   // 멈추기를 눌렀다. 줄 서 있던 말이 뒤늦게 원문에 적혀도 버리지 않고, 보는 동안 또 누르면 이어서 본다.
   await given(60); const {stopPressed}=await import(D+"/agent-runtime/execution-watch.js"), {noteLease}=await import(D+"/agent-runtime/execution-lease.js"); await noteLease(run,a.attempt,{endedAt:Date.now()-30_000,dropped:null,stopMark:null}); const send=(seq,text,ago)=>put(seq,text,ago-(Date.now()-now)), ended=[], state=async()=>(await leaseOf(run)).state;
