@@ -114,11 +114,14 @@ test("사이드바는 코드와 스타일을 다 받으면 한 번 다시 그리
   const ui = await loader({ sources: null }), drawn = [], rest = () => new Promise((r) => setTimeout(r, 50));
   const draw = () => ui.appScreenSide("sources", () => drawn.push("다시"));
   assert.equal(draw(), null);
-  await rest();   // 못 받았다
+  await rest();   // 못 받았다: 한 번만 알리고, 받을 때까지 실패로 남는다
+  assert.deepEqual([drawn.splice(0), draw()], [["다시"], "failed"]);
+  await rest();
+  assert.deepEqual(drawn, []);
   ui.put("sources", PLAIN + " export const side = (redraw) => { globalThis.T.side.push(redraw); return { count: 3 }; };");
-  assert.deepEqual([draw(), draw()], [null, null]);
+  assert.deepEqual([draw(), draw()], ["failed", "failed"]);
   await rest();   // 코드만 왔다
-  assert.deepEqual([draw(), drawn, T.side.length], [null, [], 0]);
+  assert.deepEqual([draw(), drawn, T.side.length], ["failed", [], 0]);
   styled();
   await rest();
   assert.deepEqual([drawn, draw()], [["다시"], { count: 3 }]);
