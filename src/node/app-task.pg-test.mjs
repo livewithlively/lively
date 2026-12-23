@@ -79,5 +79,18 @@ try {
   await age(lost.id, 6 * 3600 + 5); await age(young.id, 6 * 3600 - 60); await T.closeLostAppTasks();
   assert.deepEqual([(await row(lost.id)).status, (await row(young.id)).status], ["failed", "running"]); assert.match((await row(lost.id)).error, /이어받아/);
   assert.equal((await q(`SELECT 1 FROM org_stranded_seen WHERE source_id=$1`, [src[1]])).length, 0); ok("A10");
+
+  const both = await T.openAppTask({ requester: ME, marker: P + "#both", label: "함께", owner: "p1", also: async (db, id) => { await db.query(`INSERT INTO org_stranded_seen(source_id, task_id) VALUES ($1,$2)`, [src[1], id]); } });
+  assert.equal(Number((await q(`SELECT task_id FROM org_stranded_seen WHERE source_id=$1`, [src[1]]))[0].task_id), both.id);
+  await assert.rejects(T.openAppTask({ requester: ME, marker: P + "#none", label: "안 남음", owner: "p1", also: async () => { throw new Error("앱의 기록이 안 써짐"); } }), /앱의 기록/);
+  assert.equal((await q(`SELECT 1 FROM org_task WHERE requester_session=$1`, [P + "#none"])).length, 0); ok("A11");
+
+  for (let n = 0; n < 10; n++) { await age(both.id, 121); assert.equal(await T.takeAppTask(both.id, `t${n}`), true, `${n + 1}번째`); }
+  await age(both.id, 121); assert.equal(await T.takeAppTask(both.id, "t10"), false, "열 번 이어받고도 안 끝난 행은 더 넘기지 않는다"); await age(both.id, 6 * 3600 + 5); await T.closeLostAppTasks(); assert.equal((await row(both.id)).status, "failed"); ok("A12");
+
+  //  닫는 문장이 행을 기다리는 동안 취소가 먼저 확정된다 — 기다리던 쪽이 취소를 덮으면 안 된다.
+  const race = await open("#cancel-race", "p1"); let closing;
+  await withTx(async (c) => { await c.query(`UPDATE org_task SET status='canceled' WHERE id=$1`, [race.id]); closing = T.closeAppTask(race.id, "p1", true, { credits: 1 }); await new Promise((r) => setTimeout(r, 150)); });
+  assert.equal(await closing, false); assert.deepEqual([(await row(race.id)).status, (await row(race.id)).result], ["canceled", null]); ok("A13");
 } finally { await clean(); }
 console.log(`\n${pass} 통과`); process.exit(0);

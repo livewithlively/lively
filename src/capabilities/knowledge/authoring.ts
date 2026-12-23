@@ -265,7 +265,7 @@ export const knowledgeSave: Capability = {
     //  증류 배치 가드는 축이 켜져 있을 때만 — 꺼진 워크스페이스는 공개범위를 강제하지 않아 «연결 빠뜨림 = 공개로 남음» 이 아니고,
     //   종전 두 번 호출(저장 → source_link_knowledge)도 켤 때 reconcileAllDerived 가 연결을 따라 맞춘다(격리 리뷰 — 레인마다
     //   저장된 옛 기준 문구가 첫 저장마다 400 을 맞지 않게).
-    if (!derivedIds.length && input.is_folder !== true && (enforced || ctx?.batch) && save?.requireSource) {
+    if (!derivedIds.length && input.is_folder !== true && enforced && save?.requireSource) {
       throw new HttpError(400,
         `${save.label}의 지식 저장에는 derived_from(이 지식이 나온 자료 id 목록)이 필수입니다 — knowledge_save(…, derived_from: [자료 id]) 로 `
         + "저장과 원본 연결을 한 번에 하세요(따로 source_link_knowledge 를 부르는 두 번 호출은 연결이 빠지면 잠긴 자료로 만든 지식이 공개로 남습니다). "

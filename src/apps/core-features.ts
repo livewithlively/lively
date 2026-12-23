@@ -5,7 +5,7 @@ import { currentWorkspaceId } from "../agent-runtime/ports.js";
 import { singleShot } from "../ai-runs/anthropic.js";
 import { workspaceAnthropicWorkspaceId, workspaceApiKey } from "../ai-runs/live.js";
 import { actorOf, restOnly, restWork, str } from "../capabilities/delivery/shared.js";
-import { callAccountServer } from "../capabilities/delivery/account-call.js";
+import { callAccountServer, type AccountCallOpts, type AccountPath } from "../capabilities/delivery/account-call.js";
 import { citeFromBatch, saveFromBatch } from "../capabilities/knowledge/batch-save.js";
 import { assertKnowledgeAnnotatable, assertKnowledgeWritable } from "../capabilities/knowledge/shared.js";
 import { ANNOTATION_HEAD, NOTE_HEAD } from "../connectors/zotero.js";
@@ -91,7 +91,7 @@ export const coreFeatures = {
   /** 앱이 게이트웨이 안에서 스스로 돌리는 작업의 행. 본문은 여기 적지 않는다(node/app-task.ts). */
   appTasks: { open: openAppTask, hold: holdAppTask, take: takeAppTask, close: closeAppTask },
   /** 매니지드의 계정 서버를 이 워크스페이스로 부른다. 셀프호스팅이면 null. */
-  accountServer: callAccountServer,
+  accountServer: (path: AccountPath, body: unknown, o: AccountCallOpts) => callAccountServer(path, body, o),
   /** 앱의 이름으로 관리자 모두에게 알린다. 매니페스트에 알림 권한(permissions.notifications)을 선언해야 나간다. */
   notifyAdmins,
   /** 앱의 일을 맡을 에이전트. agentRecordEnabled 는 이 워크스페이스가 에이전트 기능을 쓰나(Safe 는 읽지 못하면 아니라고 답한다). */

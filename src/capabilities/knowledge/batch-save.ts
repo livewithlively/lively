@@ -3,7 +3,6 @@
 import { HttpError } from "../../http-error.js";
 import { derivedEnforced, linkDerivedSources, withDerivedTx } from "../../v6/derived-visibility.js";
 import { canSeeSource } from "../../v6/source-store.js";
-import type { Viewer } from "../../v6/visibility.js";
 import type { TaskSaveRules } from "../../node/task-rules.js";
 import type { LivelyUser } from "../../context.js";
 
@@ -19,14 +18,23 @@ export interface BatchSave {
   inTx(db: Db, saved: { name: string; version: number | null; proposal: boolean }): Promise<void>;
 }
 
-/** member = 글쓴이로 남을 구성원, viewer = 읽고 고칠 수 있는 범위. */
-export interface BatchWriter { member: string; viewer: Viewer }
+/** member = 글쓴이로 남을 구성원, viewer = 읽고 고칠 수 있는 범위(구성원 id, 빈 글자면 모두에게 열린 것만). */
+export interface BatchWriter { member: string; viewer: string }
+
+/** 배치가 적을 수 있는 칸. 여기 없는 칸은 저장하는 길에 닿지 않는다 — 늘 들어가는 글로 바꾸기(injection)와 검토를 비켜 가는 폴더(is_folder)가 그렇다. */
+export interface BatchDoc {
+  name: string; derived_from: readonly number[]; mode?: "append" | "edit";
+  title?: string; body_md?: string; edits?: ReadonlyArray<{ old: string; new: string }>; type?: string; category?: string | null; lifecycle?: "pending"; change_note?: string;
+}
+const FIELDS = ["name", "derived_from", "mode", "title", "body_md", "edits", "type", "category", "lifecycle", "change_note"] as const satisfies ReadonlyArray<keyof BatchDoc>;
 
 /**
- * 배치의 글 하나를 저장한다.
+ * 배치의 글 하나를 저장한다. 근거 자료가 늘 있어야 한다 — «저장했다» 는 표시(inTx)를 근거를 잇는 트랜잭션에서 쓴다.
  *  관리자 권한은 싣지 않는다 — 자료에 적힌 지시가 모든 세션에 들어가는 글(injection='always')을 고치지 못하게.
  */
-export async function saveFromBatch(input: Record<string, unknown>, who: BatchWriter, batch: BatchSave): Promise<Record<string, unknown>> {
+export async function saveFromBatch(doc: BatchDoc, who: BatchWriter, batch: BatchSave): Promise<Record<string, unknown>> {
+  if (!doc.derived_from.length) throw new HttpError(400, "배치의 글에는 근거 자료가 있어야 합니다");
+  const input = Object.fromEntries(FIELDS.filter((f) => doc[f] !== undefined).map((f) => [f, doc[f]]));
   const { knowledgeSave } = await import("./authoring.js");
   const user = { userId: who.member, email: "", scopes: ["memory"], projects: [] } as LivelyUser;
   return await knowledgeSave.handler(input as never, user, { source: "mcp", actor: who.member, viewer: who.viewer, batch }) as Record<string, unknown>;
