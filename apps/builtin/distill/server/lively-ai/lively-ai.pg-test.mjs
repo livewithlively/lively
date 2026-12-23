@@ -70,7 +70,7 @@ await policyWorld("distill_lively", async ({ W1, W2, chk, inW, own, sql }) => {
       [name, o.body ?? `${name} 원래 글`, o.who ? "members" : "open", o.always ? "always" : "recalled", o.mirror ? "observed" : "authored", o.mirror ? "notion" : null]);
     for (const m of o.who ?? []) await sql(ws, `INSERT INTO knowledge_member(name, subject_kind, member_id) VALUES($1, 'member', $2)`, [name, m]);
     await sql(ws, `INSERT INTO knowledge_category(name, category_id, state) SELECT $1, id, 'confirmed' FROM category WHERE key = 'ops'`, [name]);
-    if (o.from) await sql(ws, `INSERT INTO knowledge_source(name, source_id, relation, created_at) VALUES($1, $2, 'derived_from', now() - interval '1 day')`, [name, o.from]);
+    if (o.from) await sql(ws, `INSERT INTO knowledge_source(name, source_id, relation, created_at) SELECT name, $2, 'derived_from', created_at FROM knowledge WHERE name = $1`, [name, o.from]);
     return name;
   };
   const by = (v, ws = W1) => sql(ws, `INSERT INTO org_distill_setting(id, distill_by) VALUES(1, $1) ON CONFLICT (tenant_id, id) DO UPDATE SET distill_by = $1`, [v]);
@@ -290,7 +290,8 @@ await policyWorld("distill_lively", async ({ W1, W2, chk, inW, own, sql }) => {
     server.closeAllConnections(); await new Promise((r) => setTimeout(r, 60)); assert.equal((await task(id)).status, "done", "사라진 줄 알았던 쪽이 돌아와도 바꾸지 못한다"); assert.equal((await text("doc-open")).version, v + 1);
     pace.beatMs = 25; await sql(W1, `UPDATE knowledge SET body_md = '열린 본문' WHERE name = 'doc-open'`);
   });
-  const boom = async (table, when, fn) => { await own.query(`CREATE FUNCTION pgt_boom() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION '꺼짐'; END $$; CREATE TRIGGER pgt_boom BEFORE INSERT OR UPDATE ON ${table} FOR EACH ROW WHEN (${when}) EXECUTE FUNCTION pgt_boom()`); try { await fn(); } finally { await own.query(`DROP FUNCTION pgt_boom() CASCADE`); } };
+  const boom = async (table, when, fn, code = "57014") => {   // 57014 = 시간이 넘어 끊긴 것. 다시 하면 되는 오류다
+     await own.query(`CREATE FUNCTION pgt_boom() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION '꺼짐' USING ERRCODE = '${code}'; END $$; CREATE TRIGGER pgt_boom BEFORE INSERT OR UPDATE ON ${table} FOR EACH ROW WHEN (${when}) EXECUTE FUNCTION pgt_boom()`); try { await fn(); } finally { await own.query(`DROP FUNCTION pgt_boom() CASCADE`); } };
   await step("★ C2 글 하나를 저장하고 꺼져도 나머지만 저장한다 — 같은 글을 두 번 붙이지 않는다", async () => {
     await wipe(); await lane("a", { by: "lively" }); const s = [await source("a"), await source("a")], v = (await text("doc-open")).version;
     play(ask("s", { id: "q", kind: "read", names: ["doc-open"] }), done({ items: [{ op: "append", name: "doc-open", title: null, body: "한 번만", sources: [s[0]], why: null }, create("둘째", [s[1]])] }));
@@ -334,9 +335,13 @@ await policyWorld("distill_lively", async ({ W1, W2, chk, inW, own, sql }) => {
   });
   await step("★ G2 데이터베이스가 받지 않는 글 하나 때문에 나머지를 버리지 않고, 그 글로 끝없이 되풀이하지도 않는다", async () => {
     await wipe(); await lane("a", { by: "lively" }); const [s, bad] = [await source("a"), await source("a")]; play(done({ items: [create("막힌-글", [bad]), create("멀쩡한-글", [s])] }));
-    await boom("knowledge", "NEW.name = '막힌-글'", async () => { await cron(); await until("멈춘다", () => cloud.open === 0 && cloud.seen.length); await new Promise((r) => setTimeout(r, 150)); assert.equal(await text("멀쩡한-글"), undefined, "처음에는 멈췄다 잇는다"); await inTheMiddle((await batches())[0].task); });
+    await boom("knowledge", "NEW.name = '막힌-글'", async () => { await cron(); await until("멈춘다", () => cloud.open === 0 && cloud.seen.length); await new Promise((r) => setTimeout(r, 150)); assert.equal(await text("멀쩡한-글"), undefined, "처음에는 멈췄다 잇는다"); await inTheMiddle((await batches())[0].task); }, "23514");
     const t = (await tasks())[0]; assert.deepEqual([t.status, t.result.create, t.result.unsaved, !!(await text("멀쩡한-글")), cloud.seen.length, await trouble()], ["done", 1, 1, true, 1, {}]); assert.match(t.result.notes.join(), /저장하지 못함 막힌-글/);
     assert.equal((await go()).rows.length, 0, "까닭을 적고 끝낸다");
+    //  잠깐 끊긴 것이면 몇 번째든 글을 버리지 않고 기다렸다 잇는다
+    await wipe(); await lane("a", { by: "lively" }); const w = await source("a"); play(done({ items: [create("기다린-글", [w])] }));
+    await boom("knowledge", "NEW.name = '기다린-글'", async () => { await cron(); await until("멈춘다", async () => (await batches())[0]?.step === 1); await new Promise((r) => setTimeout(r, 150)); await sql(W1, `UPDATE org_task SET attempt = 4`); await tidyUp(); await new Promise((r) => setTimeout(r, 200)); assert.deepEqual([(await tasks())[0].status, (await batches()).length], ["running", 1]); });
+    await tidyUp(); await quiet(); assert.deepEqual([(await tasks())[0].result.create, !!(await text("기다린-글"))], [1, true]);
     //  첫 바퀴는 늘 저장에 실패하고 두 번째는 늘 거절되는 자료 — 세 번이면 넘긴다
     await wipe(); await lane("a", { by: "lively" }); await source("a"); play((b) => (b.run.endsWith("b") ? { next: "error", code: "x", fault: "source", message: "거절" } : done({ items: [create("doc-open", mine(b))] })(b)));
     const ran = []; for (let n = 0; n < 5; n++) ran.push((await go()).rows.length); assert.deepEqual([ran, await trouble()], [[1, 1, 1, 0, 0], {}]);
@@ -394,6 +399,10 @@ await policyWorld("distill_lively", async ({ W1, W2, chk, inW, own, sql }) => {
     await wipe(); await lane("a", { by: "lively" }); const s = await source("a"); await sql(W1, `INSERT INTO knowledge(name, title, body_md, visibility, type) VALUES('방금-글', '방금', '사람이 쓴 말', 'open', 'reference')`);
     play(ask("s", { id: "r", kind: "read", names: ["방금-글"] }), done({ items: [{ op: "cite", name: "방금-글", sources: [s], why: null }, { op: "edit", name: "방금-글", title: null, edits: [{ old: "사람이 쓴", new: "바꾼" }], sources: [s], why: null }] }), done({})); const { rows: [t] } = await go();
     assert.deepEqual([(await text("방금-글")).body_md, t.result.cite, t.result.edit], ["사람이 쓴 말", 1, 0]); assert.deepEqual(await from("방금-글"), [s]);
+    //  그 자료를 다 다루지 못해 다시 보게 해도 마찬가지다
+    await wipe(); await lane("a", { by: "lively" }); const x = await source("a", { age: 60 }); await sql(W1, `INSERT INTO knowledge(name, title, body_md, visibility, type) VALUES('방금-글', '방금', '사람이 쓴 말', 'open', 'reference')`);
+    play(ask("s", { id: "r", kind: "read", names: ["방금-글"] }), done({ items: [{ op: "append", name: "방금-글", title: null, body: "보탬", sources: [x], why: null }, create("doc-open", [x])] }), { status: 503 }); await go();
+    play(ask("s", { id: "r", kind: "read", names: ["방금-글"] }), skipAll); await go(); assert.deepEqual([mine(cloud.seen[0]), cloud.seen[1].answers[0].docs[0].can], [[x], "append"]);
     //  증류가 만든 글은 그 자료가 바뀌면 고칠 수 있다 — 같은 배치의 두 번째 바퀴에서도, 다음 배치에서도
     await wipe(); await lane("a", { by: "lively" }); const m = await source("a"), fix = (was, now) => ({ op: "edit", name: "만든-글", title: null, edits: [{ old: was, new: now }], sources: [m], why: null });
     play(done({ items: [create("만든-글", [m], { body: "화요일에 한다" }), create("doc-open", [m])] }), done({ items: [fix("화요일", "수요일")] })); const { rows: [one] } = await go(); assert.deepEqual([(await text("만든-글")).body_md, one.result.edit], ["수요일에 한다", 1]);

@@ -17,7 +17,7 @@ export async function trialRows(ids: readonly number[]): Promise<Row[]> {
 
 export async function tryBatch(run: string, duty: DistillerRow | null, rows: readonly Row[]): Promise<Record<string, unknown>> {
   const ids = rows.map((r) => r.id), hide = await madeFrom(ids), body = await pack(duty, rows, hide), began = Date.now();
-  const scope: Scope = { ids, member: "system", viewer: duty?.requester?.trim() ?? "", duty: body.duty, began: new Date(began), hide, offered: new Set(body.known.map((k) => k.name)) };
+  const scope: Scope = { ids, member: "system", viewer: duty?.requester?.trim() ?? "", duty: body.duty, hide, offered: new Set(body.known.map((k) => k.name)) };
   const looked: Array<{ kind: string; what: unknown }> = [];
   let steps = 0;
   const end = await talk({ run, purpose: "trial", ...body }, null, {

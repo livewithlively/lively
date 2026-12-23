@@ -313,9 +313,10 @@ function unprocessedSql(d: DistillerRow, p: Params, alias = "s"): string {
   //  종전엔 링크가 있으면 영구 제외라, 원문이 수정돼도 지식이 수정 전 내용으로 굳었다(#1289).
   //  이제 판정(링크 생성 / seen 기록) **이후에** 내용이 바뀌면 다시 올라온다.
   //  수렴 보장: 재판정 배치를 낼 때 markDistillerSeen 이 seen_at 을 now() 로 **갱신**하므로 다음 배치엔 다시 빠진다.
+  //  reopened_at — 글은 이었지만 그 자료를 다 다루지는 못했다는 표시(#6128). 라이블리 AI 배치만 남긴다.
   //  ⚠ 이 술어는 source.updated_at 이 '내용이 바뀐 시각'이라는 전제 위에 선다(mirror-source 가 contentChanged
   //   일 때만 전진시킨다). 그 게이팅이 풀리면 일일 full 스윕마다 전량이 재증류된다.
-  return `NOT EXISTS (SELECT 1 FROM knowledge_source ks WHERE ks.source_id = ${alias}.id AND ks.created_at >= ${alias}.updated_at OFFSET 0)
+  return `NOT EXISTS (SELECT 1 FROM knowledge_source ks WHERE ks.source_id = ${alias}.id AND ks.created_at >= ${alias}.updated_at AND ks.reopened_at IS NULL OFFSET 0)
         AND NOT EXISTS (SELECT 1 FROM org_distiller_seen ds WHERE ds.source_id = ${alias}.id AND ds.distiller_id = ${p.add(d.id)} AND ds.seen_at >= ${alias}.updated_at OFFSET 0)`;
 }
 
@@ -442,7 +443,7 @@ export function strandedWhereSql(enabled: DistillerRow[], p: Params, viewer: str
   //   증류에 성공한 자료는 knowledge_source 가 거르고, **보고 버린 것**은 이 테이블이 거른다.
   //   둘이 합쳐지지 않으면 skip 한 자료가 매 배치 다시 올라온다(왜·실측 = org_stranded_seen DDL 주석).
   return `s.lifecycle='active'
-       AND NOT EXISTS (SELECT 1 FROM knowledge_source ks WHERE ks.source_id = s.id AND ks.created_at >= s.updated_at)
+       AND NOT EXISTS (SELECT 1 FROM knowledge_source ks WHERE ks.source_id = s.id AND ks.created_at >= s.updated_at AND ks.reopened_at IS NULL)
        AND NOT EXISTS (SELECT 1 FROM org_stranded_seen ss WHERE ss.source_id = s.id AND ss.seen_at >= s.updated_at)
        AND ${visWhere}
        AND ${notClaimed}
@@ -486,7 +487,7 @@ export async function countUndistilled(requester?: string | null): Promise<numbe
   if (viewer != null) { p.add(viewer); visWhere = sourceVisSql(p.values.length); }
   const r = await q(itemsPool, `SELECT count(*)::int AS n FROM source s
      WHERE s.lifecycle='active'
-       AND NOT EXISTS (SELECT 1 FROM knowledge_source ks WHERE ks.source_id = s.id AND ks.created_at >= s.updated_at)
+       AND NOT EXISTS (SELECT 1 FROM knowledge_source ks WHERE ks.source_id = s.id AND ks.created_at >= s.updated_at AND ks.reopened_at IS NULL)
        AND ${visWhere}`, p.values);
   return Number((r[0] as Record<string, unknown>)?.n ?? 0);
 }
