@@ -86,6 +86,16 @@ export async function recallStage1(text: string, viewer: Viewer | null, deps: Pi
   const main = headCp(String(text ?? "").trim(), MAIN_QUERY_CHARS);
   if (!main) return null;
   const pieces = splitPieces(text);
+  //  낱말 채널은 벡터를 기다릴 까닭이 없다 — 임베딩 호출 · 조각 검색과 **함께** 띄운다(#6793). 차례로 돌던 때 첫 단계 p50 이 1.9초였다
+  //   (2026-12-23 매니지드 3일 1,337건 — 같은 조각 검색에 낱말 채널이 없는 지금 소환(v1)은 p50 0.69초). 지식 소환은 사람이 지시를 보낸 뒤
+  //   모델이 답을 시작하기 전에 기다리는 자리다. 이 채널이 실패하면 벡터만으로 간다 — 그러나 조용히 넘기지 않는다(실험의 성적은 두 채널을
+  //   전제로 쟀다). 기록 줄의 stage1_note 에 남긴다. 아래에서 일찍 끝나도(임베딩 없음) 이 약속은 스스로 잡혀 있어 새지 않는다.
+  let note: string | null = null;
+  const bmP = bm25Scores(headCp(text, BM25_QUERY_CHARS), { categories, maxTerms: BM25_MAX_TERMS }, viewer).catch((e) => {
+    note = `bm25 실패: ${String((e as Error)?.message ?? e).slice(0, 160)}`;
+    logger.warn({ err: (e as Error)?.message }, "[recall-v2] 낱말 채널 실패 — 벡터만으로");
+    return new Map<string, number>();
+  });
   const vecs = await deps.embed([main, ...pieces]);
   if (!vecs) return null;
 
@@ -111,13 +121,7 @@ export async function recallStage1(text: string, viewer: Viewer | null, deps: Pi
     }
     return out;
   });
-  //  낱말 채널이 실패하면 벡터만으로 간다 — 그러나 조용히 넘기지 않는다(실험의 성적은 두 채널을 전제로 쟀다). 기록 줄의 stage1_note 에 남긴다.
-  let note: string | null = null;
-  const bm = await bm25Scores(headCp(text, BM25_QUERY_CHARS), { categories, maxTerms: BM25_MAX_TERMS }, viewer).catch((e) => {
-    note = `bm25 실패: ${String((e as Error)?.message ?? e).slice(0, 160)}`;
-    logger.warn({ err: (e as Error)?.message }, "[recall-v2] 낱말 채널 실패 — 벡터만으로");
-    return new Map<string, number>();
-  });
+  const bm = await bmP;
 
   const score = (m: Map<string, { sim: number; chunk: number }>) => new Map([...m].map(([n, x]) => [n, x.sim]));
   const fused = fuseStage1(score(perQuery[0]), perQuery.slice(1).map(score), bm).slice(0, STAGE1_K);
