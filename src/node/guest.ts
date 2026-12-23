@@ -102,6 +102,18 @@ export async function enrollGuest(member: string, b: Record<string, unknown>): P
   return { node: r.rows[0] as OrgNode, token };
 }
 
+/**
+ * (순수) 에이전트에 정해 둔 컴퓨터에서 그 작업을 돌릴 자리(상민 2026-12-23 «에이전트가 실행되는 작업 컨테이너는 샌드박스에서»). 격리 실행을 준비한 컴퓨터면 그 안이다.
+ *  지금 꺼져 있어도 그 자리다. 말없이 격리 밖에서 돌리지 않고, 켜질 때까지 기다리게 한다. 처음 준비하는 중이거나 사람이 꺼 두었으면 종전대로 그 컴퓨터에서 돈다.
+ *  격리 실행은 주인의 것이다. 함께 쓰라고 연 컴퓨터를 고른 남의 에이전트는 그 안에 들이지 않는다.
+ */
+export function jobSeatOf(nodes: readonly OrgNode[], id: string, sponsor: string | null): string {
+  const host = nodes.find((n) => n.id === id);
+  if (!host || guestOf(host.guest) || !sponsor || host.owner_member !== sponsor) return id;
+  return nodes.find((n) => n.enabled && n.host_node === id && n.owner_member === sponsor && !!n.last_seen && !!n.agent_caps?.includes("runJob")
+    && !!guestOf(n.guest) && guestOf(n.guest)!.reason !== "disabled")?.id ?? id;
+}
+
 const kitLabel = (id: string): string => `guest-box:${id}`;
 /** 그 게스트의 세션이 쓸 구성원 토큰. 중앙 세션의 토큰과 같이 권한은 언제나 그 사람의 지금 권한을 따른다. 앞서 준 것은 회수한다. */
 export async function mintGuestKitToken(node: Pick<OrgNode, "id" | "owner_member">): Promise<string> {

@@ -206,7 +206,10 @@
   "dist/terminal/win-launch.js",
   "dist/terminal/window-heal.js",
   "dist/agent-jobs/runner.js",
+  "dist/agent-jobs/job-container.js",
+  "dist/agent-jobs/plan.js",
   "dist/node/job-pane.js",
   "dist/node/guest-files.js",
+  "dist/node/guest-job.js",
   "dist/sessions/container-jobs.js"
 ]

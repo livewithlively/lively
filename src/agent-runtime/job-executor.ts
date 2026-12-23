@@ -23,6 +23,8 @@ export interface JobExecutorDeps {
   leaseState(loginId: string, provider: ModelProvider): Promise<"ready" | "pending" | "none">;
   /** 작업을 돌릴 앱 폴더(「에이전트」 앱) — 빈 홈에서 도는 작업의 자리다. */
   appId: string;
+  /** 에이전트 설정이 고른 컴퓨터에서 실제로 돌릴 자리 — 격리 실행을 준비한 컴퓨터면 그 안이다(#6707 node/guest jobSeatOf). */
+  nodeSeat(nodeId: string, sponsor: string | null): Promise<string>;
   /** 에이전트 설정이 고른 컴퓨터(노드)에서 이 구간을 돌릴 수 있나 — 띄울 때마다 다시 본다. why = 못 돌릴 까닭(transient 면 곧 될 수 있고, long 이면 꺼진 지 한참 됐다). */
   nodeCheck(nodeId: string, o: { sponsor: string | null; account: RunAccountRef }): Promise<{ why: string; transient: boolean; long?: boolean } | null>;
 }
@@ -95,8 +97,9 @@ export function jobExecutor(d: JobExecutorDeps): SegmentExecutor {
       //  다른 컴퓨터에서 도는 것은 셸을 쓰는 실행뿐이다 — 라이블리 도구만 쓰는 실행은 어디서 돌아도 같아 이 배포의 자리에서 돈다.
       //  옮긴 실행은 옮긴 자리에서 이어진다. 같은 대화의 다음 실행은 파일이 있는 그 자리를 먼저 찾고, 쓸 수 없으면 정해 둔 자리에서 돈다(#6704).
       const check = (n: string | null) => (n ? d.nodeCheck(n, { sponsor: s.policy.agent.sponsor, account: s.account }) : null), at = setup.builtin && harness === "claude" ? s.at : null;
-      let node = at ? at.node : setup.builtin ? setup.node : null, no = await check(node);
-      if (no && at && !at.attempt) no = await check(node = setup.node);
+      const home = setup.builtin && setup.node ? await d.nodeSeat(setup.node, s.policy.agent.sponsor) : null;
+      let node = at ? at.node : home, no = await check(node);
+      if (no && at && !at.attempt) no = await check(node = home);
       //  한참 꺼져 있던 컴퓨터는 더 두드리지 않는다 — 기다리는 사람이 있다. 정해 둔 업무는 그 시각에 막 깨어나는 컴퓨터가 있어 기다린다.
       const waits = s.requester.trigger === "schedule";
       if (no) throw new SegmentStartError(no.why, no.transient && (waits || !no.long), "executor_off", null, waits ? NODE_WAIT_ATTEMPTS : null);

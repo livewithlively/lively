@@ -483,13 +483,14 @@ async function runOp(op: string, args: Record<string, unknown>, pcAi: ReturnType
     }
     //  #6667 에이전트의 작업 — 게이트웨이가 «이 컴퓨터에서» 라고 정한 실행. 판이 스스로 게이트웨이에 말하므로 여기서 지켜보지 않는다.
     case "runJob": {
-      const { spawnJobPane } = await import("./job-pane.js");
-      return spawnJobPane({ jobId: Number(args.jobId), sessionId: String(args.sessionId ?? ""), boot: String(args.boot ?? ""), gatewayUrl: String(args.gatewayUrl || GW_URL), workspace: typeof args.workspace === "string" ? args.workspace : null,
-        agentKey: String(args.agentKey ?? ""), conversation: typeof args.conversation === "string" ? args.conversation : null });
+      const input = { jobId: Number(args.jobId), sessionId: String(args.sessionId ?? ""), boot: String(args.boot ?? ""), gatewayUrl: String(args.gatewayUrl || GW_URL), workspace: typeof args.workspace === "string" ? args.workspace : null,
+        agentKey: String(args.agentKey ?? ""), conversation: typeof args.conversation === "string" ? args.conversation : null };
+      if (guest) return (await import("./guest-job.js")).spawnGuestJob(input);   // #6707 격리 실행에서는 작업 컨테이너로 돈다
+      return (await import("./job-pane.js")).spawnJobPane(input);
     }
     //  #6704 — 세션을 다른 컴퓨터로 옮기거나 이 컴퓨터가 끊겼을 때 멈추는 연산(exec@1). 판정은 게이트웨이, 여기는 실행만 한다.
     case "exec": return runExec(args);
-    case "stopJob": { const { stopJobPane } = await import("./job-pane.js"); return stopJobPane(String(args.sessionId ?? "")); }
+    case "stopJob": { if (guest) return (await import("./guest-job.js")).stopGuestJob(String(args.sessionId ?? "")); const { stopJobPane } = await import("./job-pane.js"); return stopJobPane(String(args.sessionId ?? "")); }
     case "actionArtifact": return { content: await readActionArtifact(String(args.action ?? ""), Number(args.taskId), String(args.name ?? "")) };
     // 프로젝트 레포 provision(#905 C4) — clone 은 RPC 15s 를 넘기므로 **백그라운드로 시작만 하고 즉답**한다.
     //  게이트웨이가 provisionStatus 로 폴링해 완료를 기다린다. 게이트웨이가 레지스트리 git_url·자격을 spec.inject 로
