@@ -32,7 +32,7 @@
 //    pinIdentityGlobalTenant 가 기본값을 상수로 못박아 **비로소 불활성**이다.
 import crypto from "node:crypto";
 import pg from "pg";
-import { itemsPool } from "../../db/client.js";
+import { connectionSuspect, itemsPool } from "../../db/client.js";
 import { scramSha256Verifier } from "../../db/scram-verifier.js";
 import { IDENTITY_GLOBAL_TABLES, TENANT_COLUMN_EXEMPT, SINGLE_TENANT_ID, ensureTenantColumn } from "../../db/tenant-column.js";
 import { writeTenancyRuntime, readTenancyRuntimeSync, registryModeActive } from "./state.js";
@@ -192,7 +192,7 @@ export async function verifyAppIsolation(appDsn: string): Promise<void> {
     if (n !== 0) throw new Error(`격리 검증 실패 — 남의 테넌트 컨텍스트에서 org_profile ${n}행이 보입니다`);
     let strictOk = false;
     try { await client.query("SELECT count(*) FROM org_profile"); }
-    catch { strictOk = true; } // 컨텍스트 없음 → strict 식이 던져야 정상
+    catch (e) { if (connectionSuspect(e)) throw e; strictOk = true; } // 컨텍스트 없음 → strict 식이 던져야 정상. 연결이 끊긴 것은 거절이 아니다
     if (!strictOk) throw new Error("격리 검증 실패 — 컨텍스트 없는 조회가 오류 없이 통과했습니다(정책이 관대합니다)");
   } finally {
     await client.end().catch(() => {});

@@ -13,6 +13,8 @@
 //   L5 앱 표 DDL 연결 · 워크스페이스 격리 검증 연결(한 번 쓰고 닫는 pg.Client)
 //   L6 끊긴 까닭이 소스 이름과 함께 로그에 남는다
 //   L7 빌렸다 돌려주기를 되풀이해도 연결에 리스너가 쌓이지 않는다
+//   L8 격리 검증의 마지막 조회(거절돼야 통과)에서 끊기면 통과로 보지 않는다
+import crypto from "node:crypto";
 import net from "node:net";
 
 const REAL = process.env.ITEMS_DATABASE_URL;
@@ -35,7 +37,7 @@ const via = new URL(REAL);
 via.hostname = "127.0.0.1";
 via.port = String(relay.address().port);
 
-const SRC = "pgt_conn_loss", PW_ENV = "PGT_CONN_LOSS_PW", ACTOR = "pgt-conn-loss";
+const SRC = "pgt_conn_loss", PW_ENV = "PGT_CONN_LOSS_PW", ACTOR = "pgt-conn-loss", ISO = "pgt_conn_loss_iso";
 process.env.ITEMS_DATABASE_URL = via.toString();
 process.env[PW_ENV] = decodeURIComponent(real.password);
 const ddl = new URL(via);
@@ -119,6 +121,20 @@ try {
   const heard = [];
   for (let i = 0; i < 3; i++) { const c = await pool.connect(); heard.push(c.listenerCount("error")); c.release(); }
   chk("L7 빌릴 때마다 리스너는 하나다", heard.join() === "1,1,1", heard.join());
+
+  // 행 격리가 살아 있는 작은 org_profile — 앱 역할로 붙으면 검증 셋을 모두 지난다.
+  const isoPw = crypto.randomBytes(12).toString("hex");
+  await itemsPool.query(`CREATE SCHEMA ${ISO}`);
+  await itemsPool.query(`CREATE TABLE ${ISO}.org_profile AS SELECT gen_random_uuid() AS tenant_id`);
+  await itemsPool.query(`ALTER TABLE ${ISO}.org_profile ENABLE ROW LEVEL SECURITY`);
+  await itemsPool.query(`CREATE POLICY own ON ${ISO}.org_profile USING (tenant_id = current_setting('app.tenant_id')::uuid)`);
+  await itemsPool.query(`CREATE ROLE ${ISO} LOGIN PASSWORD '${isoPw}'`);
+  await itemsPool.query(`GRANT USAGE ON SCHEMA ${ISO} TO ${ISO}`);
+  await itemsPool.query(`GRANT SELECT ON ${ISO}.org_profile TO ${ISO}`);
+  const iso = new URL(via);
+  iso.username = ISO; iso.password = isoPw;
+  iso.searchParams.set("options", `-c search_path=${ISO}`);
+  await lose("L8 격리 검증의 마지막 조회", "count(*) FROM org_profile", () => verifyAppIsolation(iso.toString()));
 } catch (e) {
   chk("예상 못 한 예외", false, e?.stack ?? String(e));
 } finally {
@@ -126,6 +142,8 @@ try {
   await store.removeDbSource(SRC, ACTOR, "test").catch(() => {});
   await store.updateRuntimeConfig({ allowed_db_hosts: [...rc0.allowed_db_hosts], allowed_db_secret_refs: [...rc0.allowed_db_secret_refs] }, ACTOR, "test").catch(() => {});
   await itemsPool.query(`DELETE FROM org_content_audit WHERE actor=$1`, [ACTOR]).catch(() => {});
+  await itemsPool.query(`DROP SCHEMA IF EXISTS ${ISO} CASCADE`).catch(() => {});
+  await itemsPool.query(`DROP ROLE IF EXISTS ${ISO}`).catch(() => {});
   await closeAppSqlPool();
   await itemsPool.end().catch(() => {});
   relay.close();
