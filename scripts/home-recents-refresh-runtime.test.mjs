@@ -5,6 +5,7 @@
 //  | 없음 → 세션 하나          | «최근 세션» 이 «최근에 연 앱» 바로 위에 선다     |
 //  | 셋 → 더 새것 하나         | 새것이 맨 위 · 여전히 세 줄                      |
 //  | 그대로                    | 있던 줄을 갈지 않는다(누르던 줄이 사라지면 안 된다) |
+//  | 같은 세션 · 글자만 다름   | 시각 · 이름 · 숫자만 고치고 줄 · 초점은 그대로다 |
 //  | 있음 → 없음(휴지통)       | 칸이 사라진다                                    |
 //  | 언제나                    | 쓰던 글 · 초점 · 입력칸이 그대로다               |
 //  | 홈이 아닌 화면            | 아무것도 하지 않는다                             |
@@ -45,6 +46,11 @@ async function exercise() {
   const three = data([sess("a", 10), sess("b", 20), sess("c", 30)]), kept = host.querySelector(".v2-phone-home-session");
   Home.refreshHomeRecents(host, three);
   r.same = kept === host.querySelector(".v2-phone-home-session") && kept.isConnected;
+  //  시간이 흘러 «N분 전» 과 이름만 바뀐 판 — 글자는 새것이고 줄(누르던 곳 · 초점)은 그대로다
+  kept.focus(); const was = kept.querySelector("time").textContent;
+  Home.refreshHomeRecents(host, data([sess("a", 15, { label: "새 이름" }), sess("b", 25), sess("c", 35, { stateKey: "busy" })]));
+  r.later = kept.isConnected && document.activeElement === kept && kept.querySelector("time").textContent !== was && rows()[0] === "새 이름";
+  r.laterBusy = host.querySelector(".v2-phone-home-statuses").textContent; input.focus();
   Home.refreshHomeRecents(host, data([...three.sessions, sess("new", 0, { stateKey: "busy" })]));
   r.added = rows(); r.sections = host.querySelectorAll(".v2-phone-home-recents").length;
   r.busy = host.querySelector(".v2-phone-home-statuses").textContent;
@@ -69,6 +75,8 @@ assert.equal(r.before, 0, "처음엔 세션이 없어 칸도 없다");
 assert.deepEqual(r.one, ["세션 a"]);
 assert.ok(r.nextIsApps, "«최근 세션» 은 «최근에 연 앱» 바로 위에 선다");
 assert.ok(r.same, "바뀐 것이 없으면 줄을 갈지 않는다");
+assert.ok(r.later, "같은 세션들이면 글자만 고치고 줄은 두어야 한다 — 누르는 순간 줄이 갈리면 그 누름이 사라진다");
+assert.match(r.laterBusy, /작업 중\s*1/);
 assert.deepEqual(r.added, ["세션 new", "세션 a", "세션 b"]);
 assert.equal(r.sections, 1);
 assert.match(r.busy, /작업 중\s*1/);

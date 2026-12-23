@@ -154,7 +154,17 @@ export function refreshHomeRecents(host: HTMLElement, data: V2Data): void {
   if (!apps) return;
   const old = host.querySelector('.v2-home-launch > .v2-phone-home-recents');
   const { busy, waiting } = homeCounts(data), next = homePhoneRecents(data, busy, waiting, Date.now());
-  if (old && next && old.isEqualNode(next)) return;
+  if (old && next) {
+    if (old.isEqualNode(next)) return;
+    //  같은 세션들이 같은 차례면 줄은 두고 속만 고친다 — «N분 전» 은 분마다 바뀌는데, 누르는 순간 줄이 갈리면 그 누름과 초점이 사라진다.
+    const rows = (x: Element): HTMLAnchorElement[] => [...x.querySelectorAll<HTMLAnchorElement>('.v2-phone-home-session')];
+    const was = rows(old), now = rows(next);
+    if (was.length === now.length && was.every((r, i) => r.href === now[i].href)) {
+      was.forEach((r, i) => { if (!r.isEqualNode(now[i])) r.replaceChildren(...now[i].childNodes); });
+      old.querySelector('.v2-phone-home-statuses')?.replaceWith(...next.querySelectorAll('.v2-phone-home-statuses'));
+      return;
+    }
+  }
   old?.remove();
   if (next) apps.before(next);
 }
