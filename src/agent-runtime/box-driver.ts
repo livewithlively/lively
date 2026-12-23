@@ -4,6 +4,7 @@ import { itemsPool, one, q, withTx } from "../db/client.js";
 import { logger } from "../log.js";
 import type { LivelyUser } from "../context.js";
 import type { CreateInput } from "../terminal/catalog.js";
+import { carriedClaudeModel } from "../terminal/model-use-observer.js";
 import { TRANSCRIPT_RAW_MAX } from "../agent-jobs/plan.js";
 import { appendSessionLog, moveSessionLogKey, readSessionLog, sessionLogWatermark } from "../v6/session-log-store.js";
 import { captureConfirmed, logPlace, type TurnReceipt, type VerifiedTurn } from "./transfer-checkpoint.js";
@@ -258,6 +259,7 @@ export function boxDriver(d:BoxDeps) {
     if (!row) return "refused";
     try {
       const made=await d.launch(row,to,turn.conversation);
+      const model=row.harness==="claude" ? carriedClaudeModel(turn.transcript) : undefined; // 별칭(opus)은 컴퓨터마다 다른 모델로 풀린다
       const first=row.harness==="codex" ? turn.transcript.subarray(0,64*1024).toString("utf8").split("\n",1)[0] : null;
       const base={...ref(to),user:made.user,harness:row.harness,conversation:turn.conversation,rootKey:made.input.rootKey,subpath:made.input.subpath,
         hostProfile:made.hostProfile,firstLine:first};
@@ -272,7 +274,7 @@ export function boxDriver(d:BoxDeps) {
       const leased=to.place.kind==="node", clock=leased ? await seat("observe",ref(to)) : null;
       if (leased && !await grantLease(itemsPool,to)) return "refused";
       d.arriving(to.place,to.run);
-      const r=await seat("start",{...base,input:{...made.input,...(held.ok ? {seat:{attempt:to.attempt,reservation:held.reservation.id}} : {})},invites:made.invites,leased,from:clock?.at,
+      const r=await seat("start",{...base,input:{...made.input,...(model ? {resumeModel:model} : {}),...(held.ok ? {seat:{attempt:to.attempt,reservation:held.reservation.id}} : {})},invites:made.invites,leased,from:clock?.at,
         transcript:{bytes:turn.transcript.length,sha256:sha256(turn.transcript)}},90_000);
       // 띄우지 못했으면 예약이 남는다. 다시 해 볼 때는 새로 받는다.
       if (held.ok && !open && r.state!=="unknown") await seat("release",{attempt:to.attempt,reservation:held.reservation.id}).catch(()=>undefined);

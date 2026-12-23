@@ -60,7 +60,7 @@ class Computer {
         const text=this.homes.get(a.session);
         if (!text || sha256(text)!==a.transcript.sha256) return {state:"refused",code:"transcript"};
         const side=[...this.homes].filter(([k])=>k.startsWith(a.session+"/")).map(([k,b])=>[k.slice(a.session.length+1),b]);
-        this.sessions.set(a.session,{attempt:a.attempt,text,side:side.map(([name,b])=>({name,size:b.length,sha256:sha256(b)})),sideBytes:new Map(side)});
+        this.sessions.set(a.session,{attempt:a.attempt,text,model:a.input.resumeModel,side:side.map(([name,b])=>({name,size:b.length,sha256:sha256(b)})),sideBytes:new Map(side)});
         return {state:"running"};
       }
       // 예약은 한 번 쓰면 사라지고, 에이전트가 다시 떠도 사라진다. 같은 시도로 다시 부르면 같은 번호다.
@@ -175,6 +175,12 @@ const cases={
     assert.equal((await w.logs())[0][0],"pgt-mac");
     assert.deepEqual((await departures()).filter(d=>d.run===w.id),[{node:"pgt-pc",run:w.id}],"다시 돌아온 맥은 떠난 자리로 치지 않는다");
     assert.deepEqual(await movedRuns([w.id,"box-other-00000000"]),[w.id]);
+  },
+  "옮긴 대화는 세션의 별칭이 아니라 쓰던 모델의 이름으로 잇는다 (#6782)":async()=>{
+    const w=await world(), said=JSON.stringify({type:"assistant",sessionId:w.conv,timestamp:new Date().toISOString(),message:{model:"claude-opus-5-5",content:[{type:"text",text:"네"}]}})+"\n";
+    w.central.type(w.id,Buffer.concat([line(w.conv,"user","안녕"),Buffer.from(said)]));
+    await w.go(w.mac); await w.until(async()=>await w.stage()==="running","맥에서 재개");
+    assert.equal(w.mac.alive(w.id).model,"claude-opus-5-5");
   },
   "턴이 도는 동안에는 자리만 잡아 두고, 끝났다는 보고가 오면 옮긴다":async()=>{
     const w=await world(); w.phases.idle=false;

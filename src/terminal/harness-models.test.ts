@@ -25,6 +25,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import {
   cleanModelMenu, cleanModelMenus, codexModelsCacheFile, effortAllowed, makeMenuMemo, modelAllowed, modelEfforts, parseCodexModelsCache, readModelMenus, withModelMenu,
+  resumeModelArg,
 } from "./harness-models.js";
 
 const ALL = ["low", "medium", "high", "xhigh", "max", "ultra"];
@@ -206,4 +207,20 @@ test("[G1] 배선 — 네 자리가 이 판정·기억을 부른다", () => {
   for (const f of ["sessionModelMenu(", "modelAllowed(", "effortAllowed(", "modelEfforts(", "nodeModelMenus(", "centralModelsFor("]) assert.ok(r.includes(f), `전환·config — ${f}`);
   for (const f of ["readModelMenus(", 't: "models"']) assert.ok(a.includes(f), `노드 — ${f}`);
   assert.equal((g.match(/cleanModelMenus\(m\.models\)/g) || []).length, 2, "게이트웨이 — hello · models 둘 다 거른다");
+});
+
+// ── #6782 옮겨 온 대화의 모델 ──
+test("옮겨 온 클로드 대화는 쓰던 모델로 잇는다 — 이어 여는 것이 아니거나 이름을 믿을 수 없으면 세션의 설정대로다", () => {
+  const ID = "dd17f75c-f920-4883-ad9a-7cbc2000bd50";
+  const arg = (input: { resume?: string; resumeModel?: string }, harness = "claude", env = {}) => resumeModelArg(harness, { resume: ID, ...input }, env);
+  assert.equal(arg({ resumeModel: "claude-opus-5-5" }), "claude-opus-5-5");
+  assert.equal(arg({ resumeModel: "claude-haiku-5-5-20261001" }), "claude-haiku-5-5-20261001");
+  assert.equal(arg({ resumeModel: "sonnet" }), "sonnet");
+  assert.equal(arg({}), "");
+  assert.equal(arg({ resumeModel: "claude-" + "a".repeat(60) }), "claude-" + "a".repeat(60), "가장 긴 이름");
+  assert.equal(arg({ resumeModel: "claude-" + "a".repeat(61) }), "", "한 글자 더 길다");
+  assert.equal(arg({ resumeModel: "claude-opus-5-5", resume: undefined }), "", "새 대화");
+  assert.equal(arg({ resumeModel: "claude-opus-5-5" }, "codex"), "", "다른 하네스");
+  for (const bad of ["--dangerously-skip-permissions", "claude-opus-5-5; rm -rf /", "claude-$(id)", "us.anthropic.claude-opus-5-5", "gpt-6.2-sol", ""]) assert.equal(arg({ resumeModel: bad }), "", bad);
+  for (const via of ["CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX"]) assert.equal(arg({ resumeModel: "claude-opus-5-5" }, "claude", { [via]: "1" }), "", via);
 });

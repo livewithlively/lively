@@ -837,6 +837,9 @@ export interface CreateInput {
   //     그 폴더의 **남의 세션 전부**가 고아로 잡혀 걷혔다 — SessionInfo.managed 주석 참조).
   //  ⚠ boolean 이 아니라 id 다. 종전 `managed?: boolean` 을 바꾼 것 — 참/거짓만으로는 "누구의 것인가"를 못 말한다.
   managed?: string;
+  // #6782 — 이어받는 대화가 실제로 쓰던 모델(claude-opus-5-5 …). 세션 이동만 싣고 실행 인자에만 쓴다(harness-models.ts resumeModelArg). 저장하는
+  //  flags 는 별칭 그대로다. 정확한 이름을 저장하면 그 세션은 다시 열 때마다 옛 모델에 묶인다. 이 칸을 모르는 옛 노드는 종전대로 별칭으로 뜬다.
+  resumeModel?: string;
   // #1059 — claude UUID 를 모를 때 인자 없는 --resume 로 후보 picker 를 띄운다(restorable 복원. resume 과 배타 — resume 우선).
   resumePick?: boolean;
   // #4135 세션 복제 — **이 대화를 아는 새 대화**로 연다(값 = 원래 세션의 하네스 대화 id). resume·resumePick 과 배타(fork 우선).
