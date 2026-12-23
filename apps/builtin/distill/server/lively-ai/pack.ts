@@ -4,7 +4,7 @@
 import { createHash } from "node:crypto";
 import { AUD_KEY_SQL, derivedEnforced, ENTRY_GENERATED, getWritingFormat, itemsPool, knowledgeForAllWhoSee, listCategories, namedSources, orgTimezone } from "../core.js";
 import { audienceGroupKey, describeScope, oneAudienceGroup, orgWritingBlock, sectionOverride, threadChannelSql, threadIdSql, type DistillerRow } from "../distill/distiller.js";
-import { htmlToText, looksLikeHtml } from "../distill/lean/html-text.js";
+import { looksLikeHtml, pageText } from "../distill/lean/html-text.js";
 import { LIMITS, type BatchOut, type DutyOut, type KnownOut, type SourceOut, type WorkspaceOut } from "./contract.js";
 
 export interface Row {
@@ -24,10 +24,10 @@ const SEL = (chars: number): string => `s.id, s.kind, s.title, s.external_system
  *  읽은 양(크레딧)도 본문 길이로 세므로, 뽑지 않으면 고객이 읽지도 못한 코드 값을 낸다.
  */
 async function textOf(r: Row, chars: number): Promise<Row> {
-  if (r.body.startsWith("[BINARY]") || !looksLikeHtml(r.title, r.body)) return r;
+  if (!looksLikeHtml(r.title, r.body)) return r;
   const html = r.body.length > chars ? String((await itemsPool.query(`SELECT body_md FROM source WHERE id = $1`, [r.id])).rows[0]?.body_md ?? "") : r.body;
-  const text = htmlToText(html), only = text.length < 300 && !htmlToText(html.replace(/<title\b[^>]*>[^<]*<\/title\s*>/i, ""));
-  return only ? r : { ...r, body: text.slice(0, chars + 1), fromHtml: true };   // 문서 제목 말고는 글이 스크립트 안에만 있으면 전처럼 원문을 보낸다
+  const text = pageText(html);
+  return text === null ? r : { ...r, body: text.slice(0, chars + 1), fromHtml: true };
 }
 
 /** 준 차례대로 읽는다. 그 사이 지워진 자료는 빠진다. 본문은 상한보다 한 글자 더 읽어 잘렸는지 안다. */

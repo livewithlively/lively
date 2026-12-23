@@ -2,7 +2,7 @@
 import "../../core.test.js";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { htmlToText, looksLikeHtml } from "./html-text.js";
+import { htmlToText, looksLikeHtml, pageText } from "./html-text.js";
 
 test("H1 — style · script · 주석은 통째로 빠지고 글만 남는다", () => {
   const out = htmlToText("<html><head><style>.a{color:red}</style><script>var x = '<p>아님</p>';</script></head><body><!-- 메모 --><h1>제목</h1><p>본문 한 줄</p></body></html>");
@@ -59,4 +59,16 @@ test("H8 — 닫히지 않은 표시 때문에 뒤의 글을 잃지 않는다", 
 
 test("H9 — 16진수로 적은 글자와 겹쳐 적은 글자", () => {
   assert.equal(htmlToText("<p>It&#x27;s &#x1F600; &amp;lt; &#1;</p>"), "It's \u{1F600} &lt; &#1;");
+});
+
+test("H10 — 제목 말고는 글이 없는 웹 문서는 null 이다", () => {
+  for (const html of [
+    "<html><body><div id=\"root\"></div><script>{\"글\":\"본문\"}</script></body></html>",
+    "<!doctype html><html><head><title>흐름지도</title></head><body><div id=\"root\"></div><script>{\"글\":\"본문\"}</script></body></html>",
+    "<html><head><title lang=\"ko\">\n 가 &amp; 나 </title></head><body></body></html>",
+  ]) assert.equal(pageText(html), null, html);
+  assert.equal(pageText("<html><head><title>흐름지도</title></head><body><p>본문</p></body></html>"), "흐름지도\n본문");
+  assert.equal(pageText("<p>제목이 없는 문서</p>"), "제목이 없는 문서");
+  const t = process.hrtime.bigint(); pageText("<html>" + "<title ".repeat(150_000) + ">"); const ms = Number(process.hrtime.bigint() - t) / 1e6;
+  assert.ok(ms < 1_500, `닫지 않은 제목 100만 자에 ${ms.toFixed(0)}ms`);
 });

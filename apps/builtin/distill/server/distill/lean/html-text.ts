@@ -53,3 +53,9 @@ export function htmlToText(html: string): string {
     })
     .replace(/[ \t\u00a0]+/g, " ").split("\n").map((l) => l.trim()).filter((l) => l && l !== "|").join("\n");
 }
+
+/** (순수) 웹 문서의 글. 제목 말고는 글이 없으면 null 이다 — 글이 스크립트 안에만 있는 문서라, 부르는 쪽이 원문을 그대로 쓴다. */
+export function pageText(html: string): string | null {
+  const text = htmlToText(html), title = htmlToText(/<title\b[^<>]{0,200}>([^<]{0,400})/i.exec(html)?.[1] ?? "");
+  return text === title ? null : text;
+}
