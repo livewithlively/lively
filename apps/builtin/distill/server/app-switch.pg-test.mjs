@@ -36,6 +36,7 @@ try {
   const { ingestLocalUpload } = await import(`${D}/ingest/local-file.js`);
   const { welcomeSetup } = await import(`${D}/capabilities/delivery/welcome.js`);
   const { seedBuiltinApps } = await import(`${D}/apps/seed.js`);
+  const { emitToApps } = await import(`${D}/apps/builtin-servers.js`);
 
   const ME = "sw-owner";
   await sql(`INSERT INTO org_member(id, display_name, email, status, role) VALUES($1,'가온','sw@example.com','active','admin') ON CONFLICT DO NOTHING`, [ME])
@@ -90,7 +91,7 @@ try {
   });
   await step("꺼져 있어도 현황 · 지식 읽기 · 검색 · 처음 설정의 단계 조회는 답한다", async () => {
     const o = await call("org_pipeline_overview");
-    assert.ok(o && typeof o === "object");
+    assert.deepEqual([o.stages.distill.job.enabled, o.stages.distill.job.any_enabled], [true, false], "스위치는 켜져 있어도 돌지 않는다");
     await sql(`INSERT INTO knowledge(name, title, body_md, provenance, lifecycle, visibility, type) VALUES('sw-k','스위치 지식','회의에서 정했다.','authored','active','open','reference')`);
     const [m] = await sql(`INSERT INTO org_manager(key, label, kind, enabled) VALUES('sw-m','점검','outdated',true) RETURNING id`);
     await sql(`INSERT INTO org_manager_finding(manager_id, kind, target_kind, target_ref, severity, summary, state, dedup_key) VALUES($1,'outdated','knowledge','sw-k','warn','다시 본다','open','sw')`, [m.id]);
@@ -100,7 +101,7 @@ try {
     const at = new Date(Date.now() - 60_000).toISOString();
     assert.equal(await welcomeSetup(ME, { flow: "files", done_at: at, upload_started_at: at, upload_done_at: at, distill_at: at }), null);
   });
-  await step("꺼져 있어도 파일을 올리면 자료가 된다 — 증류기는 안 생긴다", async () => {
+  await step("꺼져 있어도 파일을 올리면 자료가 되고, 증류기 초안은 꺼진 채로 준비된다", async () => {
     const base = mkdtempSync(path.join(tmpdir(), "lively-switch-"));
     try {
       const abs = path.join(base, "계약서.md");
@@ -108,8 +109,21 @@ try {
       const r = await ingestLocalUpload({ root: { kind: "personal", id: ME }, folder: null, base, abs, osUser: null, uploader: { id: ME, name: "가온" }, channelFallback: "uploads", entry: { name: "계약서.md", rel: "계약서.md" } });
       assert.equal(r.ingested, true, JSON.stringify(r));
       await new Promise((ok) => setTimeout(ok, 300));   // 올린 자리는 앱의 답을 기다리지 않는다
-      assert.deepEqual((await sql(`SELECT key FROM org_distiller`)).map((x) => x.key), ["lane"]);
+      assert.deepEqual(await sql(`SELECT key, enabled FROM org_distiller ORDER BY id`), [{ key: "lane", enabled: true }, { key: "local-files", enabled: false }]);
     } finally { rmSync(base, { recursive: true, force: true }); }
+  });
+
+  await step("꺼진 동안 모으기를 켜도 그 자료를 받을 증류기가 준비되고, 배치는 나가지 않는다", async () => {
+    const [answer] = await emitToApps("collect.enabled", { app: "gdrive", actor: ME, source: "switch", via: "collector" });
+    assert.equal(answer?.enabled, true, JSON.stringify(answer));
+    assert.deepEqual(await sql(`SELECT enabled FROM org_distiller WHERE key=$1`, [answer.key]), [{ enabled: true }]);
+    assert.equal((await batches()).length, 1);
+  });
+  await step("목록은 앱이 꺼져 있음을 말하고, 켜져 있으면 말하지 않는다", async () => {
+    assert.equal((await call("org_distill_duty_list")).app_off, true);
+    await power(true);
+    assert.ok(!("app_off" in await call("org_distill_duty_list")));
+    await power(false);
   });
 
   await step("다시 켜면 꺼진 사이에 모인 자료부터 이어 간다", async () => {

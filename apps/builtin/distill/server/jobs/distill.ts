@@ -1,6 +1,7 @@
 // 크론 액션: 자료 distill(distill_sources·distill_sources_headless, #541/#1289) — R16 원문 이동.
 //  미증류 source(slack/gmail 등 raw)를 LLM 이 지식으로 자동증류 — 증류기(#1289) 스코프·기준·형식 + 배치 선정 로직 포함.
 import { countUndistilledSources, currentTenant, derivedEnforced, enqueueHeadlessTask, explicitRunner, getWritingFormat, HEADLESS_REQUESTER_MISSING, headlessHarness, headlessRun, injectToSession, listIngestPolicies, listLivSecondTurnCandidates, listUndistilledSources, lively, resolveJobRunner, resolveSessionTmux, setupHoldsDistill } from "../core.js";
+import { filledMailOwners, HELD_BY_AGENT, isHeld, pausedAgent } from "../agent/in-charge.js";
 import { BINARY_TRIAGE_RULE } from "../distill/binary-triage.js";
 import { DISTILL_RULES } from "../distill/distill-tools.js";
 import type { DistillerRow } from "../distill/distiller.js";
@@ -71,18 +72,10 @@ async function enqueueBatches(params: Record<string, unknown>, jobId: string, cr
   const jobs = await distillJobIdsSafe();
   const out: unknown[] = [];
   for (const b of pick.batches) {
-    // 실행 계정 우선순위: **증류기 설정 > 잡 params**(#4052 — 분류·관리와 같게) > 워크스페이스 실행 멤버(#4012 T1) > 잡 created_by.
-    //  종전엔 잡 params 가 앞서, 잡에 계정이 박힌 워크스페이스(매니지드 가동 틱이 박는다)에선 증류기의 «실행 계정» 칸이 안 들었다.
-    const requester = await resolveJobRunner(explicitRunner(b.requester, params.requester), createdBy);
+    const { requester, ...run } = await runOf(b, params, createdBy);
     if (!requester) { out.push({ distiller: b.key, ...HEADLESS_REQUESTER_MISSING.summary }); continue; }
-    // 제공자·모델·추론강도(#4008) — **증류기 설정이 먼저**, 없으면 잡 params, 그래도 없으면 그 하네스의
-    //  자동화 기본값(enqueueHeadlessTask 가 하네스 해소 뒤에 대입한다).
-    //  ⚠ 종전엔 잡 params 가 증류기 설정을 이겼다. 레인은 채널마다 성격이 다른데 잡은 하나라서, 잡에 모델을
-    //   한 번 박으면 **모든 레인의 설정이 통째로 무시됐다** — 레인별 설정 화면이 있는데 안 듣는 상태였다.
     const r = await enqueueHeadlessTask({
-      prompt: await applyPromptOverride(params, b), requester, jobId,
-      harness: headlessHarness(params, b),
-      ...headlessRun(b, params),
+      ...run, requester, jobId,
       marker: b.key ? laneMarker(jobId, b.key) : undefined,
       //  (#5235) 한 레인의 배치는 **어느 잡에서든** 한 번에 하나다 — 표식이 잡마다 달라 옛 중첩 가드는 다른 잡의 배치를 못 봤다.
       //   맡은 레인이 없는 배치도 같다. 판정 기록은 접수가 끝나야 남아서(acceptedTaskId) 배정이 실패하는 동안엔 줄만으로 못 막는다 —
@@ -114,6 +107,28 @@ async function enqueueBatches(params: Record<string, unknown>, jobId: string, cr
     out.push({ distiller: b.key, status: r.status, ...(r.summary as Record<string, unknown>) });
   }
   return { status: "ok", summary: { batches: out, ...laneErrors, ...(params.lanes_only === true ? { lanes_only: true } : {}) } };
+}
+
+/** 이 배치를 누가 무엇으로 돌리나. */
+async function runOf(b: DistillBatch, params: Record<string, unknown>, createdBy: string | null):
+  Promise<{ prompt: string; requester: string; harness: string | null; model: string | null; effort: string | null }> {
+  // 실행 계정 우선순위: **증류기 설정 > 잡 params**(#4052 — 분류·관리와 같게) > 워크스페이스 실행 멤버(#4012 T1) > 잡 created_by.
+  //  종전엔 잡 params 가 앞서, 잡에 계정이 박힌 워크스페이스(매니지드 가동 틱이 박는다)에선 증류기의 «실행 계정» 칸이 안 들었다.
+  const requester = await resolveJobRunner(explicitRunner(b.requester, params.requester), createdBy);
+  // 제공자·모델·추론강도(#4008) — **증류기 설정이 먼저**, 없으면 잡 params, 그래도 없으면 그 하네스의
+  //  자동화 기본값(enqueueHeadlessTask 가 하네스 해소 뒤에 대입한다).
+  //  ⚠ 종전엔 잡 params 가 증류기 설정을 이겼다. 레인은 채널마다 성격이 다른데 잡은 하나라서, 잡에 모델을
+  //   한 번 박으면 **모든 레인의 설정이 통째로 무시됐다** — 레인별 설정 화면이 있는데 안 듣는 상태였다.
+  return { prompt: await applyPromptOverride(params, b), requester, harness: headlessHarness(params, b), ...headlessRun(b, params) };
+}
+
+/** 지금 돌리면 나갈 배치 그대로 — 접수하지 않는다. 담당 에이전트를 잇기 전과 뒤를 견주는 데 쓴다(agent/convert.ts). */
+export async function nextDistillBatches(action: string, params: Record<string, unknown>, createdBy: string | null): Promise<unknown[]> {
+  const inherited = action === "distill_sources_headless" ? await resolveJobRunner(params.requester, createdBy) : undefined;
+  const pick = await pickDistillerBatch(params, { one: action === "distill_sources", inherited, record: false });
+  if (pick.error) throw new Error(pick.error);
+  if (pick.laneErrors?.length) throw new Error(pick.laneErrors.map((x) => `${x.distiller}: ${x.error}`).join(" · "));
+  return Promise.all(pick.batches.map(async (b) => ({ lane: b.key, ids: b.ids, ...(await runOf(b, params, createdBy)) })));
 }
 
 /** 이번 실행이 낼 것 — 맡은 레인이 없는 자료(unassigned)를 따로 말한다. 없으면 null. */
@@ -148,7 +163,7 @@ export async function planDistillRun(action: string, params: Record<string, unkn
       ? await (await import("../distill/distiller.js")).countStrandedSources(claiming)
       : await countUndistilledSources();
     unassigned = { sources: fallback.ids.length, total };
-    notice = `맡은 증류기가 없는 자료 ${unassigned.sources}건(앞으로 나갈 전체 ${unassigned.total}건)이 기본 기준으로 나갑니다 — 증류기 몫만 돌리려면 lanes_only=true 로 실행하세요.`;
+    notice = `맡은 증류 업무가 없는 자료 ${unassigned.sources}건(앞으로 나갈 전체 ${unassigned.total}건)이 기본 기준으로 나갑니다 — 증류 업무 몫만 돌리려면 lanes_only=true 로 실행하세요.`;
   }
   return { lanes, unassigned, notice, skipped: pick.skipped ?? null, error: pick.error ?? null, lane_errors: pick.laneErrors ?? [] };
 }
@@ -212,15 +227,20 @@ async function pickDistillerBatch(params: Record<string, unknown>, opt: { one: b
   try { all = await listDistillers(); }
   catch (e) { return { batches: [], considered: 0, error: (e as Error)?.message ?? String(e) }; }
 
+  //  정비가 채운 메일 업무의 맡긴 사람(#6744)은 상시 세션에 넣는 실행(one)에서는 비워 둔 것으로 읽는다 — 채우기 전처럼 열린 자료만 그 세션으로 간다.
+  const filled = opt.one ? await filledMailOwners() : null;
+  const laneForRun = (d: DistillerRow): DistillerRow => (filled && d.requester && filled.get(Number(d.id)) === d.requester ? { ...d, requester: null } : mailLaneForRun(d, opt.inherited));
+
   const ref = typeof params.distiller === "string" ? params.distiller.trim() : "";
   if (ref) {
     const rule = await getDistiller(ref);
-    if (!rule) return { batches: [], considered: all.length, error: `증류기 '${ref}' 없음 — [AI 맥락 ▸ 자료 증류기]에서 확인하세요.` };
-    const d = mailLaneForRun(rule, opt.inherited);
+    if (!rule) return { batches: [], considered: all.length, error: `증류 업무 '${ref}' 없음 — [AI 맥락 ▸ 증류 업무]에서 확인하세요.` };
+    const d = laneForRun(rule);
+    if (isHeld(d)) return { batches: [], considered: 1, skipped: `업무 '${ref}': ${HELD_BY_AGENT}` };
     //  자격 실패로 자동 정지된 레인은 오류가 아니라 대기다 — error 로 돌려주면 크론 브레이커가 연속 실패로 세어
     //   전용 잡까지 꺼 버리고, 사람이 레인만 다시 켜면 잡은 꺼진 채 남는다.
-    if (isAutoDisabledLane(d)) return { batches: [], considered: 1, skipped: `레인 '${ref}' 이 실행 계정의 자격 실패로 자동 정지됨 — 계정을 다시 연결한 뒤 관리탭에서 레인을 켜세요` };
-    if (!d.enabled) return { batches: [], considered: all.length, error: `증류기 '${ref}' 가 꺼져 있습니다.` };
+    if (isAutoDisabledLane(d)) return { batches: [], considered: 1, skipped: `업무 '${ref}' 이 실행 계정의 자격 실패로 자동 정지됨 — 계정을 다시 연결한 뒤 관리탭에서 업무를 켜세요` };
+    if (!d.enabled) return { batches: [], considered: all.length, error: `증류 업무 '${ref}' 가 꺼져 있습니다.` };
     //  #4824 — 한 배치 = 볼 수 있는 사람이 같은 자료(oneAudienceGroup 머리말). 나머지는 다음 배치로.
     const inbox = oneAudienceGroup(await listDistillerInbox(d, all));
     // 이 스레드에 이미 있는 지식(#1289) — 답글만 혼자 온 배치가 부모 지식을 못 찾아 파편을 만드는 걸 막는다.
@@ -241,8 +261,11 @@ async function pickDistillerBatch(params: Record<string, unknown>, opt: { one: b
   const claiming = all.filter((d) => d.enabled || isAutoDisabledLane(d));
   //  (#5235) 사람이 손으로 돌릴 때 고르는 값 — 이번 실행은 켜진 레인 몫만 낸다. 기본 기준 배치(아래 두 곳)를 내지 않는다.
   const lanesOnly = params.lanes_only === true;
+  //  담당 에이전트가 멈춰 있으면 맡은 레인이 없는 자료도 기다린다(#6744). 레인은 그때 자동 정지로 꺼져 있다(agent/in-charge.ts).
+  const resting = await pausedAgent();
   if (!claiming.length) {
-    if (lanesOnly) return { batches: [], considered: 0, skipped: "켜진 증류기가 없어 낼 자료가 없습니다 — 증류기 몫만 돌리는 실행이라 기본 기준으로도 내지 않았습니다" };
+    if (lanesOnly) return { batches: [], considered: 0, skipped: "켜진 증류 업무가 없어 낼 자료가 없습니다 — 증류 업무 몫만 돌리는 실행이라 기본 기준으로도 내지 않았습니다" };
+    if (resting) return { batches: [], considered: 0, skipped: restingNote(resting) };
     // 폴백 — 증류기 미등록/전부 꺼짐: 구 전역 인박스 + 기본 프롬프트(종전 동작 그대로).
     let inbox: Record<string, unknown>[];
     try { inbox = oneAudienceGroup(await listUndistilledSources(50, undefined, true)); }   // #4824 같은 대상끼리
@@ -263,7 +286,7 @@ async function pickDistillerBatch(params: Record<string, unknown>, opt: { one: b
   const serve = servedDistillers(enabled, await dedicatedDistillersSafe());
   const { collectLaneBatches } = await import("../distill/lanes.js");
   const { batches, laneErrors, allFailed } = await collectLaneBatches<DistillerRow, DistillBatch>(serve, (d) => d.key, async (rule) => {
-    const d = mailLaneForRun(rule, opt.inherited);
+    const d = laneForRun(rule);
     const inbox = oneAudienceGroup(await listDistillerInbox(d, all));   // #4824 같은 대상끼리
     // 이 스레드에 이미 있는 지식(#1289) — 답글만 혼자 온 배치가 부모 지식을 못 찾아 파편을 만드는 걸 막는다.
     const threadKn = await listThreadKnowledge(inbox);
@@ -278,12 +301,12 @@ async function pickDistillerBatch(params: Record<string, unknown>, opt: { one: b
   }, {
     one: opt.one,   // 세션 주입판 — 매 틱 하나만.
     onError: opt.record ? async (d, error) => {
-      lively.log.warn(`distill: 레인 '${d.key}' 배치 준비 실패 — 이 레인만 건너뛴다: ${error}`);
+      lively.log.warn(`distill: 업무 '${d.key}' 배치 준비 실패 — 이 업무만 건너뛴다: ${error}`);
       await recordDistillerRunSafe(d.id, "error", { error });
     } : undefined,
   });
   if (allFailed) {
-    return { batches: [], considered: enabled.length, error: "배치를 준비한 증류기 전부 실패 — " + laneErrors.map((x) => `${x.distiller}: ${x.error}`).join(" · "), laneErrors };
+    return { batches: [], considered: enabled.length, error: "배치를 준비한 증류 업무 전부 실패 — " + laneErrors.map((x) => `${x.distiller}: ${x.error}`).join(" · "), laneErrors };
   }
 
   //  ── 아무도 안 집는 자료를 폴백이 받는다(#1631, 원준님 2026-08-31) ──
@@ -292,7 +315,7 @@ async function pickDistillerBatch(params: Record<string, unknown>, opt: { one: b
   //   실측: 자료 12건이 방치된 채 잡은 매번 «정상» 이었다(원준님 매니지드 워크스페이스).
   //  ⚠ «인박스가 비었다» 가 아니라 «어느 켜진 레인의 **스코프에도** 안 든다» 로 재야 한다.
   //   인박스는 이미 판정(seen)한 것을 빼므로, 처리 중인 자료까지 방치로 세면 **두 번 증류**하게 된다.
-  if (!lanesOnly && (!batches.length || !opt.one)) {
+  if (!lanesOnly && !resting && (!batches.length || !opt.one)) {
     //  #4824 — 한 배치 = 볼 수 있는 사람이 같은 자료(oneAudienceGroup · 나머지는 다음 배치로). 기록·대상 지정이 같은 집합을 쓴다.
     const stranded = await listStrandedSources(claiming, 50, null).then(oneAudienceGroup).catch(() => [] as Record<string, unknown>[]);
     if (stranded.length) {
@@ -316,9 +339,11 @@ async function pickDistillerBatch(params: Record<string, unknown>, opt: { one: b
   }
   //  (#5235) 여기서 idleSummary 로 넘기면 «stranded: 0» 이라고 말하게 된다 — 뺀 것이지 없는 것이 아니다.
   const failed = laneErrors.length ? { laneErrors } : {};
-  if (lanesOnly && !batches.length) return { batches, considered: enabled.length, skipped: laneErrors.length ? `레인 ${laneErrors.length}개 배치 준비 실패 — 나머지 레인 몫에 새로 낼 자료가 없습니다(맡은 증류기가 없는 자료는 이번 실행에서 뺐습니다)` : "켜진 증류기 몫에 새로 낼 자료가 없습니다 — 맡은 증류기가 없는 자료는 이번 실행에서 뺐습니다", ...failed };
+  if (lanesOnly && !batches.length) return { batches, considered: enabled.length, skipped: laneErrors.length ? `업무 ${laneErrors.length}개 배치 준비 실패 — 나머지 업무 몫에 새로 낼 자료가 없습니다(맡은 증류 업무가 없는 자료는 이번 실행에서 뺐습니다)` : "켜진 증류 업무 몫에 새로 낼 자료가 없습니다 — 맡은 증류 업무가 없는 자료는 이번 실행에서 뺐습니다", ...failed };
+  if (resting && !batches.length && !laneErrors.length) return { batches, considered: enabled.length, claiming, skipped: restingNote(resting) };
   return { batches, considered: enabled.length, claiming, ...failed };
 }
+const restingNote = (a: { name: string }): string => `증류를 맡은 에이전트 «${a.name}» 가 멈춰 있어 자료가 기다립니다 — 에이전트를 다시 일하게 하면 이어서 정리합니다`;
 
 //  «할 일 없음» 을 말하기 전에 **실제로 센다**(#1631, 원준님 2026-08-31).
 //   종전엔 배치가 안 잡히면 무조건 `ok · "미증류 자료 없음"` 이었다. 그 문장이 아는 것은
@@ -338,8 +363,8 @@ async function idleSummary(considered: number, extra: Record<string, unknown>): 
   const failed = Array.isArray(extra.lane_errors) ? extra.lane_errors.length : 0;
   return { status: "ok", summary: {
     skipped: failed
-      ? `레인 ${failed}개 배치 준비 실패 — 나머지 레인은 새로 낼 배치 없음`
-      : "켜진 증류기가 이미 판정함(처리 중) — 새로 낼 배치 없음",
+      ? `업무 ${failed}개 배치 준비 실패 — 나머지 업무는 새로 낼 배치 없음`
+      : "켜진 증류 업무가 이미 판정함(처리 중) — 새로 낼 배치 없음",
     undistilled, stranded: 0, distillers: considered, ...extra } };
 }
 

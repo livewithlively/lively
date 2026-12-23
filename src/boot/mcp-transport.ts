@@ -13,6 +13,7 @@ import type { LivelyUser } from "../context.js";
 import { sessionedEnabled, newSessionId, getSession, putSession, dropSession } from "../mcp-sessions.js";
 import { logger } from "../log.js";
 import { gatedOffToolNames, withToolsOff } from "../mcp/mcp-surface.js";
+import { useCurrentNames } from "../mcp/tool-names.js";
 import { forbiddenToolsFor } from "../org/store/harness-rules.js";
 import { APP_ONLY_TOOLS, RUN_ONLY_TOOLS } from "../agent-runtime/contract.js";
 import { OFF_UNTIL_CONFIRMED } from "../v6/record/confirm-tools.js";
@@ -74,6 +75,7 @@ async function buildRegisteredServer(req: express.Request): Promise<McpServer> {
 
 export function registerMcpTransport(app: express.Express, auth: express.RequestHandler): void {
   app.post("/mcp", auth, async (req, res) => {
+    useCurrentNames(req.body);   // 옛 이름으로 부른 도구
     // sessioned(#746 T5, 플래그 on) — 세션 유지 + tools/list_changed 라이브 push. 기본 off 면 아래 무상태 경로(무회귀).
     if (sessionedEnabled()) {
       const sid = req.headers["mcp-session-id"] as string | undefined;

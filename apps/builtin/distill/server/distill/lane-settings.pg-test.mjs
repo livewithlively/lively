@@ -307,9 +307,9 @@ try {
     chk("R6 켜진 레인 없음 → 전부 기본 기준 자료", r.plan.lanes.length === 0 && r.plan.unassigned?.sources === 5 && r.plan.unassigned?.total === 5, JSON.stringify(r.plan));
     const lo = await run({ id: JOB, lanes_only: true });
     chk("R7 lanes_only → 접수 0건", (await tasks()).length === 0, JSON.stringify(await tasks()));
-    chk("R7b «미증류 자료 없음» 이라고 거짓말하지 않는다", /켜진 증류기가 없어/.test(String(lo.summary?.skipped)) && !/미증류 자료 없음/.test(String(lo.summary?.skipped)), JSON.stringify(lo.summary));
+    chk("R7b «미증류 자료 없음» 이라고 거짓말하지 않는다", /켜진 증류 업무가 없어/.test(String(lo.summary?.skipped)) && !/미증류 자료 없음/.test(String(lo.summary?.skipped)), JSON.stringify(lo.summary));
     const dry = await plan({ id: JOB, lanes_only: true });
-    chk("R7c 계획도 같은 이유를 말한다", /켜진 증류기가 없어/.test(String(dry.plan.skipped)), JSON.stringify(dry.plan));
+    chk("R7c 계획도 같은 이유를 말한다", /켜진 증류 업무가 없어/.test(String(dry.plan.skipped)), JSON.stringify(dry.plan));
     //  레인이 없는 폴백은 판정 기록을 안 본다 — 한 번 돌린 뒤에도 같은 자료가 다시 나간다. 전체 건수가 이번 건수 아래로 내려가면 거짓이다.
     await run({ id: JOB });
     await clearRuns();
