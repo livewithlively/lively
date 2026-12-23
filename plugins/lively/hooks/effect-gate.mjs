@@ -2,7 +2,8 @@
 //  사람의 컴퓨터가 갑자기 끊기면 대화는 마지막으로 확정한 턴으로 되돌아가고, 중앙이 하던 부탁을 다시 처리한다. 이미 보낸 메시지나 올린 커밋을
 //  또 보내지 않으려면 «무엇을 시작했나» 가 중앙에 있어야 한다. 파일 수정과 읽기는 적지 않는다 — 파일은 대화와 함께 되돌아간다.
 //   · 중앙에 적지 못하면 바깥에 쓰지 않는다. 적지 못한 동작은 나중에 되풀이돼도 막을 수 없다.
-//   · 이어받은 자리에서 같은 동작이 다시 오면 한 번 세운다. 그 사이 다른 도구로 결과를 확인한 다음 다시 부르면 지나간다.
+//   · 이어받은 자리에서 같은 동작이 다시 오면 세운다. 다른 도구로 결과를 확인했거나 사람이 다시 말한 다음에 부르면 지나간다.
+//   · 문구나 옵션이 달라졌어도 같은 도구로 시작한 것이 남아 있으면 처음 한 번은 세우고 그것을 보여 준다. 같은 일인지는 AI 가 가린다.
 //  평소 세션은 아무것도 하지 않는다. 대상인지는 env 하나나 이 컴퓨터의 실행 기록 파일 하나로 안다(src/node/exec-record.ts).
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -35,10 +36,13 @@ const LOCAL_GIT = new Set(("add am annotate apply archive bisect blame branch bu
   + "describe diff diff-files diff-index diff-tree fetch for-each-ref format-patch fsck gc grep hash-object help init log ls-files ls-remote ls-tree maintenance merge merge-base merge-file merge-tree mv "
   + "name-rev notes pack-refs prune pull range-diff read-tree rebase reflog remote repack replace rerere reset restore rev-list rev-parse revert rm shortlog show show-branch show-ref sparse-checkout "
   + "stash status submodule switch symbolic-ref tag update-index update-ref var verify-commit version whatchanged worktree write-tree").split(" "));
-function localGit(rest) {
+function gitSub(rest) {
   let i = 0;
   while (rest[i]?.startsWith("-")) i += /^(?:-C|-c|--git-dir|--work-tree|--namespace|--config-env|--super-prefix)$/.test(rest[i]) ? 2 : 1;   // 하위 명령 앞의 전역 옵션
-  const sub = rest[i] ?? "", more = rest.slice(i + 1).join(" ");
+  return i;
+}
+function localGit(rest) {
+  const i = gitSub(rest), sub = rest[i] ?? "", more = rest.slice(i + 1).join(" ");
   return !sub || LOCAL_GIT.has(sub) && !/(?:^|\s)(?:foreach|run|--exec|-x)(?:\s|=|$)/.test(more);
 }
 const RUNNER = /^(?:npm|pnpm|yarn|bun)$/, WRITES_OUT = /deploy|release|publish|push|migrat|seed|send|upload|sync/i;
@@ -66,6 +70,13 @@ function localStep(words) {
     return !WRITES_OUT.test(goals) && !(name === "cargo" && sub === "run") && !(name === "go" && sub === "run");
   return false;
 }
+// 하위 명령이 하는 일을 정하는 도구. 그 밖에는 이름까지만 본다.
+const BY_SUB = new Set("gh glab npm pnpm yarn bun docker kubectl helm aws gcloud az terraform fly flyctl vercel netlify heroku supabase wrangler make cargo go".split(" "));
+/** 명령의 이름. 인자가 달라도 같은 일일 수 있는지 견줄 때 쓴다. */
+function kindOf([cmd, ...rest]) {
+  const name = cmd.split("/").pop(), sub = name === "git" ? rest[gitSub(rest)] : BY_SUB.has(name) ? rest.find((w) => !w.startsWith("-")) : "";
+  return (sub ? `${name} ${sub}` : name).slice(0, 80);
+}
 /** 따옴표 안의 글은 Q 로 바꾸고 주석은 지운다. 주석 속의 따옴표가 다음 줄의 명령을 삼키지 않게 한 글자씩 본다. 닫히지 않은 따옴표면 null. */
 function plain(line) {
   let out = "";
@@ -82,33 +93,37 @@ function plain(line) {
   }
   return out.replace(/\d*[<>]&\d?-?|&>>?/g, " ");   // 2>&1 같은 돌림은 명령을 나누지 않는다
 }
-export function shellWritesOut(command) {
+export const shellWritesOut = (command) => outStep(command) !== null;
+/** 바깥에 쓰는 첫 명령의 이름. 없으면 null. 읽어 내지 못한 명령은 «쓴다» 로 보고 셸이라고만 한다. */
+export function outStep(command) {
   // 여러 줄 입력(<<EOF)의 본문은 명령이 아니다. 명령 치환 안의 명령은 따로 본다. 안쪽부터 하나씩 꺼낸다.
   let line = String(command).replace(/<<-?\s*(['"]?)(\w+)\1([^\n]*)\n[\s\S]*?\n\s*\2(?=\s|$)/g, "$3 ");
   const lines = [];
   for (let m; (m = /\$\(([^()]*)\)|<\(([^()]*)\)|`([^`]*)`/.exec(line)); line = line.slice(0, m.index) + "X" + line.slice(m.index + m[0].length)) lines.push(m[1] ?? m[2] ?? m[3]);
   // 따옴표 안의 글을 명령으로 돌리는 것(bash -c, ssh)은 이름에서 이미 «쓴다» 다.
   const parts = [line, ...lines].map(plain);
-  return parts.includes(null) || !parts.flatMap((l) => l.split(/&&|\|\||[;|\n&]/)).map((s) => s.trim()).filter(Boolean).every((s) => {
+  if (parts.includes(null)) return "shell";
+  for (const s of parts.flatMap((l) => l.split(/&&|\|\||[;|\n&]/)).map((x) => x.trim()).filter(Boolean)) {
     const words = s.replace(/^[({\s]+/, "").split(/\s+/);
     while (words.length && (/^\w+=/.test(words[0]) || /^(?:sudo|time|nohup|env|command|exec|then|do|else|!)$/.test(words[0]))) words.shift();
-    return !words.length || /^[)}]/.test(words[0]) || localStep(words);
-  });
+    if (words.length && !/^[)}]/.test(words[0]) && !localStep(words)) return kindOf(words);
+  }
+  return null;
 }
 const shellOf = (input) => { const i = input.tool_input ?? input.toolInput ?? {}; const c = i.command ?? i.cmd; return Array.isArray(c) ? c.join(" ") : typeof c === "string" ? c : ""; };
-/** null = 적을 것 없음. 아니면 그 동작의 지문과 사람이 읽을 이름. */
+/** null = 적을 것 없음. 아니면 그 동작의 지문, 사람이 읽을 이름, 도구나 명령의 이름. */
 export function outward(input) {
   const tool = String(input.tool_name || input.toolName || "");
   if (!tool || LOCAL_TOOLS.has(tool)) return null;
   const hash = (v) => crypto.createHash("sha256").update(JSON.stringify(v)).digest("hex");
   if (SHELL_TOOLS.has(tool)) {
-    const cmd = shellOf(input).trim();
-    return cmd && shellWritesOut(cmd) ? { digest: hash(["shell", cmd]), label: cmd.slice(0, 160) } : null;
+    const cmd = shellOf(input).trim(), kind = cmd ? outStep(cmd) : null;
+    return kind === null ? null : { digest: hash(["shell", cmd]), label: cmd.slice(0, 160), kind };
   }
   const bare = tool.split("__").pop(), name = bare.replace(/([a-z0-9])([A-Z])/g, "$1_$2");
   if (READS.test(name) && !CHANGES.test(name)) return null;
   const sorted = (v) => Array.isArray(v) ? v.map(sorted) : v && typeof v === "object" ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sorted(v[k])])) : v;
-  return { digest: hash([tool, sorted(input.tool_input ?? input.toolInput ?? null)]), label: bare };
+  return { digest: hash([tool, sorted(input.tool_input ?? input.toolInput ?? null)]), label: bare, kind: bare.slice(0, 80) };
 }
 
 // ── 앞뒤에서 부르기 ──
@@ -125,6 +140,9 @@ const holdText = (r) => (r.done
   : `[라이블리] 연결이 끊기기 직전에 같은 동작을 시작했는데(${clock(r.at)}) 끝났는지 알 수 없습니다. 이미 반영됐을 수 있습니다.`)
   + " 먼저 결과가 있는지 확인하세요. 있으면 건너뛰세요. 확인한 뒤에도 필요하면 같은 동작을 다시 요청하면 실행합니다. 확인할 방법이 없으면 하지 말고 사용자에게 알려 주세요.";
 
+const alikeText = (list) => `[라이블리] 연결이 끊기기 전에 같은 도구로 시작한 동작이 있습니다.\n${list.map((x) => `- ${x.label} (${clock(x.at)}, ${x.done ? "끝남" : "끝났는지 모름"})`).join("\n")}\n`
+  + "지금 하려는 것이 이 가운데 하나와 같은 일이면 먼저 결과가 있는지 확인하고, 있으면 건너뛰세요. 확인할 방법이 없으면 하지 말고 사용자에게 알려 주세요. 다른 일이면 그대로 다시 요청하면 실행합니다.";
+
 const askText = (r) => `[라이블리] 연결이 끊길 때(${clock(r.at)}) 앞 컴퓨터에서 승인을 기다리던 동작입니다. 그 컴퓨터에서 이미 승인했다면 결과부터 확인하세요.`;
 
 /**
@@ -135,16 +153,19 @@ export async function before(input, { env, lively, post, pause = (ms) => new Pro
   const id = tracked(env, lively);
   if (!id) return null;
   const e = outward(input), file = heldFile(lively, id), held = readHeld(file);
-  const others = Object.keys(held).filter((d) => d !== e?.digest);
-  if (others.some((d) => !held[d])) { for (const d of others) held[d] = true; writeHeld(lively, file, held); }   // 세운 동작 말고 다른 도구를 썼다 — 확인할 틈이 있었다
+  // held 의 값은 true(확인할 틈이 있었다) 또는 세운 때의 턴이다. 다른 도구를 썼거나, 세운 뒤에 사람이 다시 말했으면 확인한 것으로 본다.
+  const others = Object.keys(held).filter((d) => d !== e?.digest), turn = String(input.prompt_id || input.turn_id || "");
+  if (others.some((d) => held[d] !== true)) { for (const d of others) held[d] = true; writeHeld(lively, file, held); }
   if (!e) return null;
-  const body = { phase: "begin", call: callOf(input, e.digest), digest: e.digest, label: e.label, checked: held[e.digest] === true };
+  const checked = e.digest in held && (held[e.digest] === true || held[e.digest] !== turn);
+  const body = { phase: "begin", call: callOf(input, e.digest), digest: e.digest, label: e.label, kind: e.kind, checked };
   let r = null;
   for (const wait of [0, 1_000, 2_500]) { if (wait) await pause(wait); r = await post(body, 2_000); if (r) break; }
   if (!r) return { deny: OFFLINE };
   if (r.go !== false) { if (e.digest in held) { delete held[e.digest]; writeHeld(lively, file, held); } return r.ask ? { ask: askText(r.ask) } : null; }
   if (r.moved) return { deny: MOVED };
-  held[e.digest] = held[e.digest] === true;
+  if (r.alike) return { deny: alikeText(r.alike) };
+  held[e.digest] = turn;
   writeHeld(lively, file, held);
   return { deny: holdText(r) };
 }
