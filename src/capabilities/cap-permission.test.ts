@@ -72,7 +72,7 @@ test("C2 새 주체는 요구를 덮는가로만 판정받는다 — scopes 사�
   for (const [name, ok] of [
     ["knowledge_get", true], ["knowledge_search", true], ["category_list", true], ["project_get_v6", true],
     ["knowledge_save", false], ["task_create_v6", false], ["category_create", false],
-    ["org_distiller_list", false], ["org_member_upsert", false], ["org_hooks", false], ["browser_status", false], ["repo_file", false],
+    ["org_distill_duty_list", false], ["org_member_upsert", false], ["org_hooks", false], ["browser_status", false], ["repo_file", false],
   ] as const) assert.equal(capAllowed(viewer, cap(name)), ok, name);
   // 새 주체에겐 영역이 합쳐진다 — 맥락 고치기 하나로 지식과 분류체계를 둘 다 고친다
   const writer = { scopes: [], grants: { content: "write" } as Grants };
@@ -239,7 +239,7 @@ test("C10 막힘 문구", () => {
   // 역할 구성원 — 화면 이름과 수준으로
   const guest = { userId: "g", scopes: [], grants: ROLE_GRANTS.guest };
   assert.equal(capDenialText(guest, cap("knowledge_save"), "rest"), "forbidden: «맥락» 고치기 권한이 필요합니다 — 관리자에게 요청하세요");
-  assert.equal(capDenialText(guest, cap("org_distiller_list"), "rest"), "forbidden: «수집 · 증류» 보기 권한이 필요합니다 — 관리자에게 요청하세요");
+  assert.equal(capDenialText(guest, cap("org_distill_duty_list"), "rest"), "forbidden: «수집 · 증류» 보기 권한이 필요합니다 — 관리자에게 요청하세요");
   assert.equal(capDenialText(guest, cap("org_hook_upsert"), "mcp"), "Forbidden: «하네스 설정» 고치기 권한이 필요합니다 — 관리자에게 요청하세요 (harness:write)");
   assert.equal(capDenialText(guest, cap("browser_navigate"), "rest"), "forbidden: «세션» 권한이 필요합니다 — 관리자에게 요청하세요", "있다/없다 권한은 수준을 말하지 않는다");
   assert.equal(capDenialText(guest, cap("delegate_status"), "rest"), "forbidden: «원격 실행» 권한이 필요합니다 — 관리자에게 요청하세요");

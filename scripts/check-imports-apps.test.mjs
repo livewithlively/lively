@@ -60,7 +60,7 @@ for (const [name, files, want] of [
   ["목록에 없는 화면", { "web/app-ui.ts": "const SCREENS = [];\n" }, /앱 one 의 화면이 web\/app-ui\.ts 의 SCREENS 에 없다/],
   ["목록에는 있는데 화면이 없는 앱", { "web/app-ui.ts": "const SCREENS = ['one', 'two'];\n" }, /화면이 없는 앱이 있다: two/],
   ["코드 입구가 없는 새 앱", { "apps/builtin/three/lively-app.json": "{}" }, /새 앱 three 에 코드 입구/],
-  ["옮겼는데 예외 목록에 남은 앱", { "apps/builtin/trash/server/index.ts": "export const x = 1;\n", "apps/builtin/trash/lively-app.json": "{}" }, /trash 은\(는\) 이미 옮겼다/],
+  ["옮겼는데 예외 목록에 남은 앱", { "apps/builtin/ai-session/server/index.ts": "export const x = 1;\n", "apps/builtin/ai-session/lively-app.json": "{}" }, /ai-session 은\(는\) 이미 옮겼다/],
 ]) test(`막는다: ${name}`, () => {
   const r = run(files);
   assert.equal(r.ok, false);

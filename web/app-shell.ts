@@ -11,7 +11,7 @@ export { api, currentWorkspace } from './lib/net.js';
 export { PAST_PERIODS, type PastPeriod, type PastScope, type PastSessLike, groupPastByProject, isDismissedSess, pastNames, selectPast, standsInPast } from './lib/past-sess.js';
 export { personSelect } from './lib/person-select.js';
 export { NO_PROJECT_NAME } from './lib/proj-none.js';
-export { featureOn, state } from './lib/state.js';
+export { featureOn, hasScope, state } from './lib/state.js';
 export type { TrashExtraCounts } from './lib/trash-badge.js';
 export {
   confirmSessionPurge, confirmSessionPurgeLocal, confirmSessionPurgeMany, confirmSessionTrash, eulReul, purgedToast, purgeSessionRecord, sessionNames, sessionTrashOp,

@@ -72,7 +72,7 @@ async function renderCategoriesInner(view: any, withHead: boolean) {
     ? pageHead('분류체계',
         '지식과 프로젝트를 어떤 갈래로 나눌지 정합니다. 정의가 오래되면 여기서 먼저 드러납니다.', [], '분류체계')
     : el('p', { class: 'admin-hint' },
-        '지식과 프로젝트를 어떤 칸으로 나눌지 정합니다. 증류기는 여기 적힌 정의(범위·규칙)를 기준으로 칸을 고르므로, 정의가 비면 그 기준도 없습니다.');
+        '지식과 프로젝트를 어떤 칸으로 나눌지 정합니다. 자료를 증류할 때 여기 적힌 정의(범위·규칙)를 기준으로 칸을 고르므로, 정의가 비면 그 기준도 없습니다.');
 
   // ── 정의가 비었거나 내용과 어긋난 것을 상단에 모아 보여준다 — 이 탭이 존재하는 이유라 목록보다 먼저 온다. ──
   const noDef = cats.filter((c) => !(c.should || '').trim());
@@ -81,7 +81,7 @@ async function renderCategoriesInner(view: any, withHead: boolean) {
     summary.append(el('div', { class: 'wikicat-summary-row' },
       el('span', { class: 'pill pill-warn', text: `정의 없음 ${noDef.length}` }),
       el('span', { class: 'wikicat-summary-txt' },
-        ...uiText('정의(범위·규칙)가 빈 분류가 있습니다 — 증류기가 칸을 고를 기준이 없으니 [수정]에서 채워 주세요.'))));
+        ...uiText('정의(범위·규칙)가 빈 분류가 있습니다 — 자료를 증류할 때 칸을 고를 기준이 없으니 [수정]에서 채워 주세요.'))));
   }
 
   //  #1631: 종전엔 사업/제품/시스템 3묶음으로 갈라 그렸다(분류의 층). 그 축이 없어져 평면 한 묶음이 됐고,

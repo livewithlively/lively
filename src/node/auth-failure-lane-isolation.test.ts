@@ -229,7 +229,7 @@ const LANE_CTX = { taskId: 501, requester: "lively1", cronJobId: "distill", lane
   const a = s.alerts[0];
   assert.deepEqual(a.detail.lanes_stopped, ["lane-a"], "알림에 꺼진 레인 목록이 없다 — 무엇을 다시 켤지 모른다");
   assert.equal(a.detail.lane, "lane-a", "알림에 실패한 레인이 없다 — 어느 계정 레인이 죽었는지 모른다");
-  assert.ok(a.text.includes("레인"), "알림 본문이 레인을 다시 켜라는 조치를 말하지 않는다 — 꺼진 레인이 영영 꺼진 채 남는다");
+  assert.ok(a.text.includes("업무"), "알림 본문이 업무를 다시 켜라는 조치를 말하지 않는다 — 꺼진 레인이 영영 꺼진 채 남는다");
 }
 
 // ── C10. 모든 dep 가 throw 해도 handleAuthFailure 는 throw 하지 않는다 ──
@@ -268,7 +268,7 @@ assert.equal(laneKeyFor("org_classifier", "c1"), "c1");
   assert.deepEqual(s.laneStops, [{ table: "org_classifier", lane: "c1", requester: "lively1" }], "분류 레인을 분류 테이블에서 끄지 않았다");
   assert.deepEqual(s.stopped, [], "분류 레인 계정 만료로 분류 크론 전체를 멈췄다");
   assert.deepEqual(out.lanesStopped, ["c1"]);
-  assert.ok(s.alerts[0].text.includes(laneNoun("org_classifier")), "알림이 분류 레인을 «카테고리 붙이기 레인» 으로 부르지 않는다 — 관리탭에서 못 찾는다");
+  assert.ok(s.alerts[0].text.includes(laneNoun("org_classifier")), "알림이 분류 레인을 «카테고리 붙이기 업무» 로 부르지 않는다 — 관리탭에서 못 찾는다");
 }
 
 // ── D4. 관리 잡 — 레포별 마커여도 관리기 key 로 끈다 ──
@@ -355,8 +355,8 @@ assert.equal(particle("크론", "은", "는"), "은");
   const cases: Array<[string, string[], string[]]> = [
     ["org_manager", ["m1"], ["꺼진 관리기를 다시 켜세요"]],
     ["org_manager", [], ["다른 관리기는 계속 돕니다", "꺼진 관리기를 다시 켜세요"]],
-    ["org_distiller", [], ["다른 자료 증류 레인은 계속 돕니다", "꺼진 자료 증류 레인을 다시 켜세요"]],
-    ["org_classifier", ["c1"], ["꺼진 카테고리 붙이기 레인을 다시 켜세요"]],
+    ["org_distiller", [], ["다른 증류 업무는 계속 돕니다", "꺼진 증류 업무를 다시 켜세요"]],
+    ["org_classifier", ["c1"], ["꺼진 카테고리 붙이기 업무를 다시 켜세요"]],
   ];
   for (const [table, stopped, want] of cases) {
     resetAuthAlertCooldown();

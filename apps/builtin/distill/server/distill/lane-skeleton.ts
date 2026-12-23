@@ -38,7 +38,7 @@ export const PLACEHOLDER_MARK = "## 아직 채워지지 않은 초안";
 const PLACEHOLDER_CRITERIA = [
   PLACEHOLDER_MARK,
   "처음 설정에서 만든 카테고리의 자리표다. 기준은 리브가 이 카테고리에 실제로 들어온 자료 표본을 읽은 뒤 쓴다(liv-distill 스킬).",
-  "이 문장이 남아 있는 동안 이 증류기는 켜지 않는다.",
+  "이 문장이 남아 있는 동안 이 증류 업무는 켜지 않는다.",
 ].join("\n");
 const PLACEHOLDER_FORMAT = "리브가 표본을 읽은 뒤 정한다.";
 
@@ -67,7 +67,7 @@ export function planLaneSkeleton(o: { drawers: SkeletonDrawer[]; existingKeys: I
         key: CATCH_ALL_KEY, label: "그 밖의 자료 — 안전망(리브가 켠다)", enabled: false, priority: -100,
         target_category: null, lookback_days: null,
         criteria_md: PLACEHOLDER_CRITERIA, format_md: PLACEHOLDER_FORMAT,
-        note: "어느 레인에도 안 걸린 자료를 받는 마지막 레인. 스코프를 비워 둔다(좁히지 않는다).",
+        note: "어느 업무에도 안 걸린 자료를 받는 마지막 업무. 스코프를 비워 둔다(좁히지 않는다).",
       });
     }
   }

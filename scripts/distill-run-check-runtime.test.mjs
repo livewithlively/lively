@@ -45,7 +45,7 @@ const bundle = (await build({
   write: false, logLevel: "silent", alias: LIVELY_NAMES,
   plugins: [{ name: "ask-app", setup(b) {
     b.onResolve({ filter: /\/app-ui\.js$/ }, () => ({ path: "app-ui", namespace: "ask-app" }));
-    b.onLoad({ filter: /./, namespace: "ask-app" }, () => ({ contents: "import { functions } from './apps/builtin/distill/ui/main.ts'; export const askAppUi = async (name, ...a) => functions[name](...a);", resolveDir: ROOT }));
+    b.onLoad({ filter: /./, namespace: "ask-app" }, () => ({ contents: "export * from './web/app-ui.ts'; import { functions } from './apps/builtin/distill/ui/main.ts'; export const askAppUi = async (name, ...a) => functions[name](...a);", resolveDir: ROOT }));
   } }],
   loader: { ".css": "empty" },
 })).outputFiles[0].text;

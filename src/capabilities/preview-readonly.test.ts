@@ -18,7 +18,7 @@ const get = (n: string) => {
 };
 
 // R1 — 미리보기는 읽기로 분류된다.
-const prev = get("org_distiller_preview");
+const prev = get("org_distill_duty_preview");
 assert.equal(capMutates(prev), false, "미리보기가 쓰기로 분류되면 읽기전용 세션이 확인조차 못 한다");
 assert.equal(isReadOnlyBlocked(prev), false, "읽기전용에서 차단되면 안 된다");
 
@@ -28,15 +28,15 @@ assert.ok(methods.includes("POST"), "draft 를 보낼 POST 경로가 있어야 �
 assert.ok(methods.includes("GET"), "기존 GET 경로도 유지해야 한다(무회귀)");
 
 // R3 — 쓰기 op 은 여전히 쓰기다. 위 예외가 넓게 새면 안 된다.
-for (const n of ["org_distiller_upsert", "org_distiller_remove"]) {
+for (const n of ["org_distill_duty_upsert", "org_distill_duty_remove"]) {
   assert.equal(capMutates(get(n)), true, `${n} 은 쓰기로 남아야 한다 — 읽기전용의 본령이다`);
   assert.equal(isReadOnlyBlocked(get(n)), true);
 }
 
-// R4 — 현 상태 기록: org_distiller_tune 은 SELECT 만 하는데도 POST 라우트 때문에 **쓰기로 분류**된다.
+// R4 — 현 상태 기록: org_distill_duty_tune 은 SELECT 만 하는데도 POST 라우트 때문에 **쓰기로 분류**된다.
 //  즉 읽기전용 세션은 튜닝 재료 조회를 못 한다. 이번 변경 범위가 아니라 손대지 않고 사실만 못박는다 —
 //  나중에 읽기로 바꾸려면 이 단언이 실패하며 "의도한 변경인가"를 묻게 된다.
-assert.equal(capMutates(get("org_distiller_tune")), true,
+assert.equal(capMutates(get("org_distill_duty_tune")), true,
   "지금은 쓰기로 분류된다(POST 파생). 읽기로 바꾸려면 restWork 의 mutates:false 를 달고 이 단언을 뒤집어라");
 
 console.log("preview-readonly.test: ok");
