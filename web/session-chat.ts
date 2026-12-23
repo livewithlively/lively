@@ -29,7 +29,7 @@ import { remoteNodeOf } from './lib/node-coord.js';
 import { computerLabel } from './lib/node-platform.js';   // 돌아가는 컴퓨터는 id 가 아니라 컴퓨터 이름으로   // #4904 — 노드 좌표가 «정말 다른 컴퓨터» 인가(세션 호스트는 아니다)
 import { creditText, killedText, specChoices, specOutcome, usageText, type SpecReport } from './lib/session-spec.js';   // #6705 — «CPU와 메모리» 줄
 import { openNodePick, pickRunNode } from './v2/node-pick.js';   // #6024 AI 전환 때 «어느 컴퓨터에서 열까요»
-import { canChangePlace, failLine, moveInProgress, placeDone, placeElsewhere, placeId, placeLine, placeNote, placeRows, takeoverDue, wakeLine, type PlaceLine, type PlaceMove, type SessionPlace } from './v2/session-place.js';   // #6706 세션이 도는 컴퓨터
+import { canChangePlace, failLine, moveInProgress, placeDone, placeElsewhere, placeId, placeLine, foldedLine, placeNote, placeRows, takeoverDue, wakeLine, type PlaceLine, type PlaceMove, type SessionPlace } from './v2/session-place.js';   // #6706 세션이 도는 컴퓨터
 import { latchAfterRow, stoppedCanRevive } from './lib/stop-latch.js';   // #5620 — 멈춘 세션에 친 첫 말이 묻히지 않게
 import { createChatView, TERM_PREFS_EVENT, termMobile, type ChatTurn, type ChatView } from './chat-view.js';
 import { ccModelName, ctxFeed, ctxNew, ctxTokens, lineNotice, parseTaskNotification, taskNoticeSegs, turnEndOf, type TuiSeg } from './chat-tui.js';   // #4707 tui 환영 상자의 모델 이름 · 보조 에이전트 완료 알림 한 줄
@@ -678,6 +678,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
   let placeSoon = false;                       // 끊긴 컴퓨터 대신 중앙에서 이어가기를 받아 두었다(그 컴퓨터가 손을 뗄 때까지 서버가 기다린다)
   let placeUntil = 0;                          // 이때까지는 곧 달라질 답이다 — 조용해도 되묻는다
   let placeSaid: PlaceLine | null = null;      // 꺼 둔 컴퓨터를 켜는 중이거나 끝내 못 바꾼 까닭 — 서버가 모르는 것이라 화면이 들고 있는다
+  let foldedSeen = '';                         // 떠나지 못하고 접힌 이동 가운데 [닫기] 로 치운 것
   let placeView: (() => void) | null = null;   // 컴퓨터를 보여 주는 창이 떠 있다 — 그동안 되묻고 답마다 부른다
   let placeTimer = 0;
   let placeSeq = 0;
@@ -3678,7 +3679,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
     return true;
   }
   function paintPlace(): void {
-    const l = placeLine(place, placeSoon && Date.now() < placeUntil) ?? placeSaid, now = JSON.stringify(l);
+    const l = placeLine(place, placeSoon && Date.now() < placeUntil) ?? placeSaid ?? (place?.failed?.id && place.failed.id !== foldedSeen ? foldedLine(place) : null), now = JSON.stringify(l);
     if (now === placeShown) return;                       // 되물을 때마다 다시 그리면 누르려던 단추가 바뀐다
     placeShown = now;
     placeBar.hidden = !l;
@@ -3689,7 +3690,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
       return b;
     };
     const acts = [l.beside && act('새 폴더에 담아 바꾸기', besidePlace), l.act === 'cancel' && act('취소', cancelPlace),
-      l.act === 'central' && act('중앙에서 이어가기', () => setPlace('')), l.act === 'close' && act('닫기', async () => sayPlace(null))].filter((b): b is HTMLElement => !!b);
+      l.act === 'central' && act('중앙에서 이어가기', () => setPlace('')), l.act === 'close' && act('닫기', async () => { foldedSeen = place?.failed?.id ?? ''; sayPlace(null); })].filter((b): b is HTMLElement => !!b);
     replaceKids(placeBar,
       el('span', { class: 'v2-dot ' + (place?.move && !place.move.held ? 'busy' : 'wait'), 'aria-hidden': 'true' }),
       el('div', { class: 'sc-wait-t' }, el('b', { text: l.head }), ' ' + l.text),

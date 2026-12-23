@@ -128,6 +128,8 @@ test("실행 중에 못 바꾼 요청만 다음 턴이나 다른 자리로 잇�
   const r = await withNextStep({ status: "restart-required", reason: "memory-in-use", appliesAt: null }, seat, user, q, h);
   assert.deepEqual([r.status, r.appliesAt, r.handoff, r.expiresAt], ["restart-required", "next-turn", "reserved", 99]);
   assert.deepEqual(needs, [{ memMb: 512, reason: "memory-in-use" }]);
+  await withNextStep({ status: "restart-required" }, seat, user, { ...q, chosen: true }, h);
+  assert.deepEqual(needs[1], { memMb: 512, reason: "restart-required", chosen: true }, "사람이 화면에서 고른 것은 가려서 넘긴다");
   const full = await withNextStep({ status: "capacity", alternatives: [{ place: { kind: "central" }, cpus: 1, memMb: 512 }] }, seat, user, q, h);
   assert.equal((full.alternatives as unknown[]).length, 2);
   for (const status of ["applied", "stale", "observed"]) assert.deepEqual(await withNextStep({ status }, seat, user, q, h), { status });

@@ -1425,7 +1425,7 @@ function managedStatusLineSpec(): { type: string; command: string } {
  *  · 그 밖 — statusLine 주입 경로도 끌 커넥터 값도 없어 종전 테마 argv 그대로(무회귀).
  *  blockMemberAiConnectors — 구성원 AI 계정 커넥터를 막은 워크스페이스인가(판정: claude-ai-connectors-policy.memberAiConnectorsBlocked).
  */
-export function harnessSettingsArgv(harnessKey: string, opts: { theme?: unknown; managed?: boolean; platform?: string; blockMemberAiConnectors?: boolean }): string[] {
+export function harnessSettingsArgv(harnessKey: string, opts: { theme?: unknown; managed?: boolean; platform?: string; blockMemberAiConnectors?: boolean; accepted?: boolean }): string[] {
   const key = String(harnessKey || "");
   if (key !== "claude") {
     const theme = harnessThemeArgv(key, opts.theme);
@@ -1439,6 +1439,9 @@ export function harnessSettingsArgv(harnessKey: string, opts: { theme?: unknown;
   if (opts.managed && opts.platform !== "win32") s.statusLine = managedStatusLineSpec();
   //  #4427 — 구성원 AI 계정 커넥터를 막은 워크스페이스: claude.ai 커넥터를 싣지 않는다(claude-ai-connectors-off.ts 머리말 — 실측·경계).
   if (opts.blockMemberAiConnectors) s.env = { ...CLAUDE_AI_CONNECTORS_OFF_ENV };
+  //  #6704 — 옮겨 온 대화다. 앞 컴퓨터에서 이미 자동 승인으로 돌고 있었으므로 이 홈에서 처음이라고 «Bypass Permissions mode» 확인을 다시 받지 않는다.
+  //   받는 동안 이어받은 일이 멈춘다. 이 실행에만 듣고 사람의 설정 파일은 바뀌지 않는다(실측 2026-12-23, claude 2.1.357).
+  if (opts.accepted) s.skipDangerousModePermissionPrompt = true;
   return Object.keys(s).length ? ["--settings", JSON.stringify(s)] : [];
 }
 

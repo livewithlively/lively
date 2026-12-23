@@ -21,8 +21,8 @@ export interface SessionPlace {
   move: PlaceMove | null;
   last: { from: PlaceRef; fromName: string; lost: boolean } | null;
   guard: { automatic: boolean; overdue: boolean; waiting: string | null } | null;
-  /** 마지막으로 고른 것이 폴더를 저장하지 못해 접혔다(등록 에이전트의 실행). */
-  failed?: { to: PlaceRef; toName: string; detail: unknown };
+  /** 마지막으로 고른 컴퓨터나 사양(respec)이 떠나지 못하고 접혔다. */
+  failed?: { id?: string; respec?: boolean; to: PlaceRef; toName: string; detail: unknown };
 }
 
 /** 고르는 창과 세션 행이 쓰는 자리 글자 — '' = 중앙 · 노드 id. */
@@ -182,6 +182,16 @@ export function wakeLine(v: SessionPlace | null, node: string): PlaceLine | null
 }
 /** 기다렸는데 끝내 못 바꿨다 — 알림은 기다리는 사이 지나가 버려 줄에 남긴다. */
 export const failLine = (why: string): PlaceLine => ({ head: '컴퓨터를 바꾸지 못했어요.', text: why, act: 'close' });
+/** 고른 것이 떠나지 못하고 접혔다 — 서버가 남긴 까닭. 지금은 원래 자리에서 그대로 돈다. */
+export function foldedLine(v: SessionPlace | null): PlaceLine | null {
+  if (!v?.failed || v.move) return null;
+  const held = v.failed.detail as PlaceMove['held'], jobs = jobsOf(held?.detail);
+  const head = v.failed.respec ? '사양을 바꾸지 못했어요.' : '컴퓨터를 바꾸지 못했어요.';
+  if (held?.code === 'too-long') return { ...failLine('대화가 너무 길어 저장할 수 없어요.'), head };
+  const why = held?.code === 'jobs' ? `AI가 켜 둔 작업${jobs.length ? `(${some(jobs)})` : ''}이 끝나지 않았어요.`
+    : conflictText(held) || (held?.code === 'files' ? tooMuch(held.detail) || '작업한 파일을 저장하지 못했어요.' : held?.code === 'unreachable' ? '컴퓨터에서 응답이 없었어요.' : '');
+  return { ...failLine(`${why ? why + ' ' : ''}다시 고르면 새로 해 봐요.`), head };
+}
 
 /** 끊긴 컴퓨터의 세션을 중앙이 곧 이어받나 — 아직 못 한 까닭(waiting)이 적혀 있지 않다. */
 export const takeoverDue = (v: SessionPlace | null): boolean =>

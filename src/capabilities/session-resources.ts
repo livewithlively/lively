@@ -26,7 +26,7 @@ const input = {
   cpus: z.number().finite().min(0.01).max(1024).optional().describe("목표 CPU 코어 수. 바꾸지 않으려면 생략한다."),
   memMb: z.number().int().min(1).max(1048576).optional().describe("목표 메모리 상한(MiB). 바꾸지 않으려면 생략한다."),
 };
-type Request = z.infer<z.ZodObject<typeof input>>;
+type Request = z.infer<z.ZodObject<typeof input>> & { /** 사람이 화면에서 골랐다. */ chosen?: true };
 
 /** 자원을 바꿀 실행. node가 있으면 그 컴퓨터에서 돈다. */
 export interface ResourceSeat { session: string; node: string | null; run: string | null }
@@ -138,7 +138,7 @@ export function assertRequest(q: Request): void {
 export type ResourcePlace = { place: { kind: "central" } | { kind: "node"; id: string }; cpus: number; memMb: number };
 /** 실행 중에 바꿀 수 없는 요청을 잇는 길(#6706). 연결되기 전에는 사유만 알린다. */
 export interface ResourceHandoff {
-  respec(seat: ResourceSeat, user: LivelyUser, need: { cpus?: number; memMb?: number; reason: string }): Promise<{ status: string; expiresAt?: number }>;
+  respec(seat: ResourceSeat, user: LivelyUser, need: { cpus?: number; memMb?: number; reason: string; chosen?: true }): Promise<{ status: string; expiresAt?: number }>;
   places(seat: ResourceSeat, user: LivelyUser, need: { cpus?: number; memMb?: number }): Promise<ResourcePlace[]>;
 }
 let handoff: ResourceHandoff | null = null;
@@ -149,7 +149,7 @@ export async function withNextStep(r: ResourceReport, seat: ResourceSeat, user: 
   const need = { ...(q.cpus != null ? { cpus: q.cpus } : {}), ...(q.memMb != null ? { memMb: q.memMb } : {}) };
   if (!h || q.action !== "resize") return r;
   if (r.status === "restart-required") {
-    const plan = await h.respec(seat, user, { ...need, reason: String(r.reason ?? "restart-required") }).catch(() => null);
+    const plan = await h.respec(seat, user, { ...need, reason: String(r.reason ?? "restart-required"), ...(q.chosen ? { chosen: true as const } : {}) }).catch(() => null);
     if (plan?.status !== "reserved") return plan ? { ...r, handoff: plan.status } : r;
     return { ...r, appliesAt: "next-turn", handoff: "reserved", ...(plan.expiresAt ? { expiresAt: plan.expiresAt } : {}) };
   }
@@ -203,7 +203,7 @@ export const sessionResourceCapabilities: Capability[] = [{
       return { ...parsed.data, session_id: String(req.params?.id ?? "") };
     } },
   ] },
-  handler: async ({ session_id, ...q }: Request & { session_id: string }, user: LivelyUser, ctx?: CapabilityCtx) => apply(q, await chosenSeat(session_id, user, ctx), user),
+  handler: async ({ session_id, ...q }: Request & { session_id: string }, user: LivelyUser, ctx?: CapabilityCtx) => apply({ ...q, chosen: true }, await chosenSeat(session_id, user, ctx), user),
 }];
 
 /** 그 자리의 지금 사양. 누가 묻는지는 부르는 쪽(#6706 이동)이 이미 보았다. */
