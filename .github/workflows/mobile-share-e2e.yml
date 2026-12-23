@@ -7,14 +7,16 @@ name: mobile-share-e2e
 #  시험 계정(QA 전용): MOBILE_E2E_QA_EMAIL · MOBILE_E2E_QA_PASSWORD. 없으면 로그인이 필요 없는 1번(로그인 안내)만 돈다.
 #  ⚠ 공개 저장소라 기록과 산출물을 누구나 볼 수 있다 — xcresult 와 xcodebuild 원문 기록은 올리지 않는다(친 글자가 그대로 남는다).
 #
-#  언제 도나: 수동 실행, 그리고 이 시험을 만드는 동안 기능 브랜치에 시험 파일을 밀 때(워크플로가 main 에 없으면 수동 실행을 쓸 수 없다).
+#  언제 도나: 수동 실행, 그리고 이 시험을 만드는 동안 기능 브랜치에 시험 파일이나 앱 코드를 밀 때(워크플로가 main 에 없으면 수동 실행을 쓸 수 없다).
 on:
   workflow_dispatch:
   push:
-    branches: ['feat/6565-ios-share-sheet']
+    branches: ['feat/6565-*']
     paths:
       - '.github/workflows/mobile-share-e2e.yml'
       - 'mobile/e2e/**'
+      - 'mobile/ios/**'
+      - 'mobile/src/**'
 
 permissions:
   contents: read
@@ -25,11 +27,12 @@ concurrency:
 
 jobs:
   ios:
-    #  애플 칩 맥은 빠르지만 배정이 안 되는 때가 있고(2026-12-22 밤 17분씩 두 번), 인텔 맥은 바로 오지만 느리다 — 둘 다 걸어 먼저 끝나는 쪽을 본다.
+    #  애플 칩 맥은 배정이 안 되는 때가 있어(2026-12-22 밤 · 12-23 낮) 두 종류를 함께 걸고 먼저 끝나는 쪽을 본다.
+    #   인텔 맥은 바로 오지만 쓰지 않는다 — 시뮬레이터 안의 통신이 막혀 example.com 도 열리지 않았다(실행 51232481797).
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-26, macos-26-intel]
+        os: [macos-15, macos-26]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 110
     env:
@@ -103,7 +106,8 @@ jobs:
           xcrun simctl addmedia "$UDID" mobile/assets/splash.png
           xcrun simctl install "$UDID" "$APP"
           #  새 시뮬레이터의 첫 웹 화면은 몇 분씩 비어 있기도 한다 — 사파리로 한 번 띄워 웹 부품을 데워 둔다.
-          xcrun simctl openurl "$UDID" https://qa.lvly.io/login || true; sleep 25; xcrun simctl terminate "$UDID" com.apple.mobilesafari || true
+          #   4번 시험이 공유할 주소와 같은 것을 연다 — 사파리는 다시 켜질 때 앞서 보던 탭으로 돌아가기도 한다(실행 51235575723).
+          xcrun simctl openurl "$UDID" https://example.com || true; sleep 25; xcrun simctl terminate "$UDID" com.apple.mobilesafari || true
 
       - name: 1. 로그인 전 — 공유 창이 앱을 먼저 열라고 말한다
         id: t1

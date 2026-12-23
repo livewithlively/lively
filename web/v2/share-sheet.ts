@@ -6,7 +6,7 @@
 //  칸을 새로 그리지 않는 까닭: 홈과 두 벌이 되면 한쪽만 고쳐진다(프로젝트 고르기 규칙 · 선행 잠금 · 첨부 좌표 · 실행 위치 확인).
 //
 //  앱과 주고받는 것(iOS · 안드로이드가 같은 약속):
-//   앱 → 문서  받은 것 { files: [{ id, name, size, type }], text } — iOS 는 문서 시작 때 window.__livelyShare 로 넣고,
+//   앱 → 문서  받은 것 { files: [{ id, name, size, type }], text, missed? } (missed = 앱이 받지 못한 파일 수) — iOS 는 문서 시작 때 window.__livelyShare 로 넣고,
 //              안드로이드는 window.livelyShareAndroid.payload() 가 JSON 글로 돌려준다.
 //              올리기 진행 · 결과는 window 의 'lively:share' 사건 — { id, pct } · { id, ok: true, body } · { id, ok: false, error }.
 //   문서 → 앱  { op: 'upload', id, url } 그 파일을 이 주소로 올려라 · { op: 'cancel-upload', id } · { op: 'sent' } 보냈다(창을 닫는다)
@@ -24,7 +24,7 @@ import type { ComposerAttach, ExternalUpload } from './compose-attach.js';
 export const SHARE_SHEET = new URLSearchParams(location.search).get('share') === '1';
 
 export interface ShareFile { id: string; name: string; size: number; type: string }
-export interface SharePayload { files: ShareFile[]; text: string }
+export interface SharePayload { files: ShareFile[]; text: string; missed: number }
 type ShareMsg =
   | { op: 'upload'; id: string; url: string }
   | { op: 'cancel-upload'; id: string }
@@ -50,7 +50,7 @@ export function readSharePayload(raw: unknown): SharePayload {
   const files = (Array.isArray(r.files) ? r.files : [])
     .filter((f): f is Record<string, unknown> => !!f && typeof f === 'object' && typeof (f as any).id === 'string' && typeof (f as any).name === 'string')
     .map((f) => ({ id: String(f.id), name: String(f.name), size: Math.max(0, Number(f.size) || 0), type: typeof f.type === 'string' ? f.type : '' }));
-  return { files, text: typeof r.text === 'string' ? r.text : '' };
+  return { files, text: typeof r.text === 'string' ? r.text : '', missed: Math.max(0, Math.trunc(Number(r.missed)) || 0) };
 }
 
 function payload(): SharePayload {
@@ -173,6 +173,7 @@ export function renderShareSheet(root: HTMLElement): void {
     comp.card));
   wireUploads(comp.att, p.files);
   wireOpenRoute();
+  if (p.missed) toast(`파일 ${p.missed}개는 받지 못했어요. 파일이 휴대폰에 내려받아져 있는지 확인한 뒤 다시 공유해 주세요.`, true);
   void loadDests().then((rows) => { dests.push(...rows); });
   window.setTimeout(comp.settle, 30);
   post({ op: 'ready' });

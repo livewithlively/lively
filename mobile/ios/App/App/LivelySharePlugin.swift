@@ -16,9 +16,17 @@ public class LivelySharePlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "clear", returnType: CAPPluginReturnPromise),
     ]
 
+    /// 키체인은 앱을 지워도 남는다 — 다시 깐 앱의 첫 실행에 지운다(안 그러면 로그인하기 전의 공유 창이 지우기 전 계정으로 열린다).
+    public override func load() {
+        let seen = "lively.share.installed"
+        guard !UserDefaults.standard.bool(forKey: seen) else { return }
+        ShareStore.clear()
+        UserDefaults.standard.set(true, forKey: seen)
+    }
+
     /// 셸이 넘기는 실행 설정 열쇠의 모양 — 셸(main.mjs SHARE_PREFS)과 같은 규칙. 그 밖의 열쇠는 버린다.
     private static func isPrefsKey(_ k: String) -> Bool {
-        k == "lively_term_create_prefs" || k.hasPrefix("lively_term_create_prefs::")
+        k == "lively_term_create_prefs" || k.hasPrefix("lively_term_create_prefs::") || k.hasPrefix("lively-central-notice-skip:")
     }
 
     @objc func save(_ call: CAPPluginCall) {

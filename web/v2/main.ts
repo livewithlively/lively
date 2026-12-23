@@ -48,7 +48,7 @@ import { readListFavMsg } from '../lib/list-fav.js';   // #3870 — 액자가 �
 import { HOSTING_GROUP, INVITED_GROUP, invitedRowStands } from '../lib/invited-up.js';   // #3870 — 홈 「초대받은 세션」·「초대한 세션」 층
 import { appPinnedKeys, applyFavList, bySeen, drawSide as drawSideTree, isAppPinned, sideInvitedUp, loadFavLists, markNav, movePinnedSession, projLandingRoute, projectOrder, reloadSidePrefs, sessText, type SideInstance } from './side.js';
 import { stateText } from './sess-table.js';   // Emil 안 14 — 상태 글자가 바뀐 판에만 이전 글자를 한 겹(곁칸 상태 줄도 같은 부품)
-import { canMoveSess, dotCls, findSessIn, isHostingSess, isInvitedSess, isTrashedSess, mergeSessions, projName, renderHome, renderInbox, renderSession, type HomeDest, type Sess, type V2Data } from './views.js';
+import { canMoveSess, dotCls, findSessIn, isHostingSess, isInvitedSess, isTrashedSess, mergeSessions, projName, refreshHomeRecents, renderHome, renderInbox, renderSession, type HomeDest, type Sess, type V2Data } from './views.js';
 import { renderShareSheet, SHARE_SHEET } from './share-sheet.js';   // #6565 휴대폰 공유 창
 import { sessRowKey } from '../lib/sess-find.js';   // #6123 — 좌측 목록 세션 줄 키를 세션의 정본 id 로 접는다
 import { pickSessFace } from './sess-face.js';   // #2022 — 목록에 없는 세션의 이름·소속 폴백 규칙(순수)
@@ -1165,6 +1165,7 @@ function applyShell(): void {
   //  「확인할 것」은 이 틱에 안 그린다(#4180) — 세션 목록과 무관한 알림 이력이고, 그 화면은 종의 시계(onUnread)로 따라온다.
   tellAppScreen(at.center);   // 지난 세션 · 휴지통도 같은 결로 따라온다(#1851)
   if (isSessAllRoute(at.route)) paintSessAll(at);   // #4158 [AI 세션] 전체 목록 — 상태 점·치움이 같은 결로 따라온다
+  refreshHomeRecents(at.center, data);   // #6565 홈의 «최근 세션» — 공유 창에서 보내고 돌아온 세션이 바로 보인다(홈이 아니면 아무것도 안 한다)
   for (const t of tabsApi.tabs) {
     if (!t.chat) continue;
     const sid = routeKey(t.route).startsWith('s:') ? routeKey(t.route).slice(2) : '';

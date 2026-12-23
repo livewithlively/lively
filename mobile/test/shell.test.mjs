@@ -260,6 +260,8 @@ test("S15 안드로이드는 넘기지도 지우지도 않는다(같은 웹뷰 �
 test("S16 iOS 로그아웃은 공유 창 몫을 지우고, 시작 화면은 넘기지 않는다 [표 8·10]", async () => {
   const out = await runShell({ href: "https://lvly.io/login", answers: { "Http.post": () => ({ status: 200 }) } });
   assert.equal(shareCalls(out, "clear").length, 1);
+  const order = names(out.fake.calls);
+  assert.ok(order.indexOf("LivelyShare.clear") < order.indexOf("Http.post"), "망을 기다리는 사이 앱이 꺼져도 옛 로그인이 남지 않게 먼저 지운다: " + order);
   const start = await runShell({ href: "capacitor://localhost/", local: { "lively_term_create_prefs": "{}" } });
   assert.equal(shareCalls(start, "save").length, 0);
 });
