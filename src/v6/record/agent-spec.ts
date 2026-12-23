@@ -214,7 +214,7 @@ export function feedbackSection(feedback: readonly FeedbackLine[], room: number)
 }
 
 // ── 판정함 카드의 한 줄 ─────────────────────────────────────────────────────────────────────────
-/** 단계의 짧은 이름 — 화면(web/lib/agents-model.ts STAGE_LABEL)과 같은 말. */
+/** 단계의 짧은 이름 — 화면(apps/builtin/agent-record/ui/model.ts STAGE_LABEL)과 같은 말. */
 export const STAGE_SHORT: Readonly<Record<string, string>> = { learning: "파악하는 중", probation: "수습", working: "일하는 중", paused: "멈춤", retired: "물러남" };
 
 /** 사람 · 앱을 부를 이름 — 부르는 쪽이 DB 에서 읽어 준다(모르면 id 그대로). */

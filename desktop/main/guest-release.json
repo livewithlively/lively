@@ -1,9 +1,9 @@
 {
- "version": "2026.12.23-2",
- "base": "https://github.com/livewithlively/lively/releases/download/guest-2026.12.23-2/",
+ "version": "2026.12.23-3",
+ "base": "https://github.com/livewithlively/lively/releases/download/guest-2026.12.23-3/",
  "platforms": {
   "darwin-arm64": {
-   "session": "659abce5",
+   "session": "a2592629",
    "files": [
     {
      "name": "vmlinuz",
@@ -14,20 +14,20 @@
     {
      "name": "initrd.img",
      "asset": "darwin-arm64-initrd.img",
-     "size": 10646885,
-     "sha256": "75e32028fe551ed03b44586337797e3de37710f9a864d4785135c6a0fe5c2cb8"
+     "size": 10646817,
+     "sha256": "b86152f2c1eca75267241b2f59812c1ae3715aabf76d2eded0343e3ef248360b"
     },
     {
      "name": "system.squashfs",
      "asset": "darwin-arm64-system.squashfs",
      "size": 243056640,
-     "sha256": "15b23ebdb6141b74f16fa26077773c9f81fe5e828f646f5bd7aa9cb04cb69215"
+     "sha256": "2846eba8a58db8ff44990ca2204dd8a3729ad83d45563ebc078b2f8913e3b068"
     },
     {
      "name": "session.squashfs",
      "asset": "darwin-arm64-session.squashfs",
      "size": 430829568,
-     "sha256": "38e4732e5b7f77b2b11ae52f178c1fc9bbc4ab1040b6d2d65c28fdd14103749b"
+     "sha256": "d6da67e4ce9ce9f15e52a50bcdd22a62092743db61d0b251ce58a68e4a8b5c3b"
     }
    ],
    "harnesses": [
@@ -83,7 +83,7 @@
    ]
   },
   "win32-x64": {
-   "session": "659abce5",
+   "session": "a2592629",
    "files": [
     {
      "name": "vmlinuz",
@@ -94,20 +94,20 @@
     {
      "name": "initrd.img",
      "asset": "win32-x64-initrd.img",
-     "size": 11173821,
-     "sha256": "6a8edefafc9ba0cd0f858f0bf60f263d18a2338d3c05450253284ba4e436089e"
+     "size": 11173806,
+     "sha256": "dc23efef8511ad375778de93e5811670d51578d48150f3b7353689b24768b432"
     },
     {
      "name": "system.squashfs",
      "asset": "win32-x64-system.squashfs",
-     "size": 330264576,
-     "sha256": "5eab555a3c2f88cf95f0d47c4a263c3f145744ad7e11f23447d31f9db529f220"
+     "size": 330276864,
+     "sha256": "22fcad51d1497dc7b77c82f45455a754792730472c651aedd2e86cd1fad84570"
     },
     {
      "name": "session.squashfs",
      "asset": "win32-x64-session.squashfs",
      "size": 437784576,
-     "sha256": "608e16a1cc6a4430a771a52a1dade41aef670a13e32c3bb41c074c0d81d96e0d"
+     "sha256": "3c4e9d4572d10aa082ad082d43d6bdaa6cf81dbae25dda0b85cefb6b251e9119"
     },
     {
      "name": "qemu.tar.gz",

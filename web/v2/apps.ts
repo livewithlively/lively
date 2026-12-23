@@ -76,7 +76,7 @@ export const APPS: AppDef[] = [
   { key: 'sources', title: '자료', desc: '출처별 원본(대화 · 파일 · 이슈 · 적어 둔 것)', route: 'sources', tab: null, icon: 'src', kind: 'native' },
   //  분류체계(#4233). 맥락 관리의 카테고리 탭을 앱으로 뺐다(원준 2026-09-26). 분류는 위키만의 것이 아니라 지식과 프로젝트가
   //   함께 붙는 축이라, 위키 · 프로젝트 · 맥락 관리 어느 한 화면 안에 두지 않는다. 자료처럼 셸이 직접 그리는 native 앱이다.
-  //  에이전트(#5827). 사업 목표를 맡은 에이전트의 목적 · 결정 · 성장을 보고 판정하는 자리. 셸이 직접 그리는 native 앱(web/v2/agents.ts).
+  //  에이전트(#5827). 사업 목표를 맡은 에이전트의 목적 · 결정 · 성장을 보고 판정하는 자리. 셸 안에 바로 그리는 기본 앱(apps/builtin/agent-record/ui).
   //   에이전트 기록이 켜진 워크스페이스에서만 선다(needs — 기본 꺼짐). 빌트인 패키지의 id 는 agent-record 다(같은 id 의 워크스페이스 앱과 겹치지 않게 — 앱 찾기는 정본 주소로 같은 문임을 안다).
   { key: 'agents', title: '에이전트', desc: '목표를 맡은 에이전트 · 무엇을 정했고 무엇이 나왔나 · 판정함', route: 'agents', tab: null, icon: 'agent', kind: 'native', needs: 'agent_record', aka: ['에이전트 기록', '판정함', '목표', 'KPI'] },
   //  애자일(#5975, 상민 2026-12-07 «목표와 계획은 코어에, 실행은 프로젝트 · 태스크에»). 주기의 계획 항목 · 스크럼 · 회고. 화면은 apps/builtin/agile/ui.

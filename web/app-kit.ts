@@ -14,7 +14,7 @@ export { renderMarkdown, safeHref } from './lib/markdown.js';
 export { toast } from './lib/overlay.js';
 export { fillSlide, fillWhere } from './lib/slide-mark.js';
 export { uiText } from './lib/uitext.js';
-export { cardHead, errorNote, secretInput } from './lib/widgets.js';
+export { cardHead, errorNote, secretInput, secretRow } from './lib/widgets.js';
 export { LIV_CARD, LIV_ROW, livMark, livSum, madeBy } from './liv-mark.js';
 export { fmtSize } from './projects/files-format.js';
 export { presetSvcKey, svcTile } from './svc-icons.js';
