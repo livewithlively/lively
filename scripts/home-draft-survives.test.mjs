@@ -33,11 +33,11 @@ function slice(src, from, to) {
 }
 
 // ── 표 2·3행: 쓰던 글을 되받고, 고칠 때마다 밖에 알린다 ─────────────────────
-const home = slice(VIEWS, "export function renderHome", "\n// nowList");
+const home = slice(VIEWS, "export function renderHome", "\n// nowList") + "\n" + read("web/v2/launch-composer.ts");
 ok(/renderHome\([^)]*draft\?:\s*\{\s*text:\s*string;\s*onChange\(v:\s*string\):\s*void\s*\}/.test(home),
   "renderHome 은 초안(text·onChange)을 받는다",
   "  → 값을 DOM 안에만 두면 그 탭이 다른 화면으로 바뀌는 순간 함께 사라진다(#2037 원인 ②).");
-//  #6565 — 시키는 칸은 launchComposer 로 떼어 공유 창과 함께 쓴다(같은 구간 안에 있다). 홈은 초안을 그 칸에 넘기고,
+//  #6565 — 시키는 칸은 launchComposer 로 떼어 공유 창과 함께 쓴다(v2/launch-composer.ts). 홈은 초안을 그 칸에 넘기고,
 //  칸은 초안을 **먼저** 되받는다(공유 창이 넘긴 글은 초안이 없을 때만).
 ok(/launchComposer\(host,\s*\{[^}]*\bdraft\b[^}]*\}\)/.test(home), "홈은 초안을 시키는 칸(launchComposer)에 넘긴다");
 ok(/ta\.value\s*=\s*draft\?\.text\s*\|\|/.test(home), "받은 초안을 입력칸에 되돌려 놓는다 (표 2·3행)");

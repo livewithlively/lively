@@ -76,6 +76,7 @@ import { omniKeyHint } from '../lib/omni-chord.js';   // #4530 단축키 이름 
 import { NO_PROJECT_NAME } from '../lib/proj-none.js';
 import { sessionLivelyMode, unassignedSessionCopy, type SessionLivelyMode } from '../lib/session-project-copy.js';
 import { DRAFT_HINT, DRAFT_LABEL, DRAFTS_SHOWN_KEY, draftsShown, isDraftProj } from '../lib/proj-draft.js';
+import { compareProjRows, freshMs } from '../lib/proj-order.js';
 import { projRelation } from '../lib/proj-relation.js';   // #5630 「초대받은」 · 「내가 만든」 줄 — 보드 스코프와 같은 잣대   // #5522 초안 — 「초안」 줄 · 「초안 보기」 토글이 보드와 같은 잣대로 센다
 import { screenLangOn, setScreenLang } from '../lib/screen-lang.js';   // #5141 화면 영어 보기 — «EN» 알약은 #5319 에서 걷었다(켜 둔 채 남은 것만 끈다)
 import { LIV_BUCKET_NAME, isLooseLivWork, isMachineOpened, livWorkName, livWorkNote, sideProjectId } from '../lib/liv-work.js';   // #4551 — 위탁 워커 줄 = 리브가 한 일   // #4551 — 프로젝트에 안 붙은 세션 묶음의 이름 한 자리
@@ -245,15 +246,7 @@ interface Row { key: string; proj: Proj | null; live: Sess[]; past: Sess[]; last
 //  「전체 프로젝트」 접힌 묶음 뒤로 사라져 화면에서 찾을 수가 없었다(신고자는 검색으로 찾아야 했다).
 //  생성 시각을 그 자리에 **잠깐** 세워 둔다: 정렬 앞 + 「진행 중」에 노출. 시간이 지나면 스스로 가라앉는다
 //  (★고정은 사람이 거는 것이므로 자동으로 건드리지 않는다 — 자동 고정은 목록을 영구히 늘린다).
-const FRESH_MS = 2 * 60 * 60 * 1000;
-/** 생성 후 FRESH_MS 안이면 그 생성 시각(ms), 아니면 0. */
-function freshMs(p: Proj | null): number {
-  if (!p || !p.created_at) return 0;
-  const t = Date.parse(String(p.created_at));
-  if (!(t > 0)) return 0;
-  return Date.now() - t < FRESH_MS ? t : 0;
-}
-
+//  규칙은 lib/proj-order.ts 한 벌이다(freshMs · compareProjRows) — 휴대폰 공유 창의 프로젝트 칸도 같은 순서로 세운다.
 function buildRows(data: V2Data): Row[] {
   const me = String((state.me && state.me.userId) || '');
   const byProj = new Map<number, Sess[]>();
@@ -282,9 +275,8 @@ function buildRows(data: V2Data): Row[] {
 // ── 사이드바 정렬을 밖에서도(#1749 상단바 프로젝트 연결 드롭다운) — 트리와 **같은 순서**(마지막 작업 시각 ↓ → updated_at ↓).
 //  완료 프로젝트는 뒤로 보낸다(트리는 기본 숨김이라 "보이는 순서"가 곧 미완료 순서 — 드롭다운은 숨기는 대신 가라앉힌다).
 export function projectOrder(data: V2Data): Array<{ proj: Proj; done: boolean; mine: boolean; lastWork: number }> {
-  const byWork = (a: Row, b: Row) => b.lastWork - a.lastWork || String((b.proj && b.proj.updated_at) || '').localeCompare(String((a.proj && a.proj.updated_at) || ''));
   return buildRows(data).filter((r) => r.proj && !r.archived && !r.trashed)   // 보관·버린 프로젝트는 연결 후보가 아니다(#1851)
-    .sort((a, b) => Number(a.done) - Number(b.done) || byWork(a, b))
+    .sort(compareProjRows)
     .map((r) => ({ proj: r.proj as Proj, done: r.done, mine: r.mine, lastWork: r.lastWork }));
 }
 
