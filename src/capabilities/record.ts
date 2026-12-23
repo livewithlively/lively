@@ -113,10 +113,11 @@ addToolGate([...RECORD_MCP_TOOL_NAMES], agentRecordEnabled);
 
 /**
  * 앱이 제 도구를 기록 도구로 얹는다(#6760) — 정의 · 구현 · 표. 얹은 도구는 기록 도구와 똑같이 돈다: 호출 하나가 트랜잭션 하나, 재시도 열쇠, 멈춘 에이전트의 거절,
- *  모르는 입력의 거절. 돌려준 능력은 앱의 tools 에 싣는다. 세션에 보일지는 앱의 toolsOn 이 정하고, 주소(REST)는 에이전트 기록의 스위치를 따른다.
+ *  모르는 입력의 거절. 돌려준 능력은 앱의 tools 에 싣는다. 세션에는 에이전트 기록이 켜져 있고 앱의 toolsOn 도 참일 때 보인다. 주소(REST)는 에이전트 기록의 스위치를 따른다.
  */
 export function addRecordTools(app: { specs: readonly RecordToolSpec[]; tables: readonly string[]; register(def: Def): void }): Capability[] {
   addRecordSpecs(app.specs);
+  addToolGate(app.specs.filter((x) => x.face === "mcp").map((x) => x.name), agentRecordEnabled);
   addRecordTables(app.tables);
   app.register(def);
   return app.specs.map(capOf);

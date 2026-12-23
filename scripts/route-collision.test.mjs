@@ -54,7 +54,7 @@ function tsFiles(dir) {
   }
   return out;
 }
-const FILES = tsFiles(SRC);
+const FILES = [...tsFiles(SRC), ...tsFiles(path.join(ROOT, "apps/builtin"))];   // 기본 앱의 서버도 같은 주소판에 선다
 
 /** `${prefix}` 로 붙이는 자리(mountProjectRoutes) — 실제로 넘기는 값으로 펼친다. 하나도 못 찾으면 알려진 값으로. */
 function prefixes() {
@@ -69,8 +69,8 @@ function collectRoutes() {
   const PREFIX = prefixes();
   for (const f of FILES) {
     const s = readFileSync(f, "utf8");
-    for (const m of s.matchAll(/method:\s*"(GET|POST|PUT|DELETE|PATCH)"\s*,\s*paths:\s*\[([^\]]*)\]/g)) {
-      for (const q of m[2].match(/"([^"]+)"/g) || []) routes.push({ method: m[1], path: q.slice(1, -1), file: f, kind: "capability", handler: "" });
+    for (const m of s.matchAll(/method:\s*["'](GET|POST|PUT|DELETE|PATCH)["']\s*,\s*paths:\s*\[([^\]]*)\]/g)) {
+      for (const q of m[2].match(/"([^"]+)"|'([^']+)'/g) || []) routes.push({ method: m[1], path: q.slice(1, -1), file: f, kind: "capability", handler: "" });
     }
     for (const m of s.matchAll(/\bapp\.(get|post|put|delete|patch)\(\s*(`[^`]*`|"[^"]*"|'[^']*')\s*,\s*([A-Za-z_$][\w$]*)?/g)) {
       const raw = m[2].slice(1, -1);

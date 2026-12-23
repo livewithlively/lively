@@ -51,7 +51,7 @@ function walk(dir: string): string[] {
 
 const SRC = path.resolve(process.cwd(), "src");
 const violations: string[] = [];
-for (const f of walk(SRC)) {
+for (const f of [...walk(SRC), ...walk(path.resolve(process.cwd(), "apps/builtin"))]) {
   const rel = path.relative(process.cwd(), f).split(path.sep).join("/");
   if (SCAN_SKIP.has(rel)) continue;
   const cwdAllowed = CWD_ALLOW.has(rel);
