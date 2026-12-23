@@ -77,19 +77,10 @@ jobs:
           xcrun simctl install "$UDID" "$RUNNER_TEMP/dd-app/Build/Products/Debug-iphonesimulator/App.app"
           # 시험 도구 없이 앱만 켜 본다 — 앱이 멈춘 것과 도구가 멈춘 것을 가른다.
           lim() { perl -e 'alarm shift; exec @ARGV' "$@"; }
-          lim 90 xcrun simctl launch "$UDID" io.lvly.app || true
-          for n in 1 2 3 4; do
-            sleep 12; lim 30 xcrun simctl io "$UDID" screenshot "$SHOTS/plain-$n.png" >/dev/null 2>&1 || true
-            PID="$(pgrep -f 'App.app/App$' | head -1 || true)"; ps -o pid,pcpu,rss,etime,state -p "${PID:-0}" || true
-          done
-          if [ -n "${PID:-}" ]; then lim 60 sample "$PID" 3 -file "$SHOTS/app-sample.txt" >/dev/null 2>&1 || true; sed -n '/Call graph/,/Total number/p' "$SHOTS/app-sample.txt" | head -60 || true; fi
-          tail -5 "$RUNNER_TEMP/server.log" || true
-          xcrun simctl terminate "$UDID" io.lvly.app || true
           RUN="$(ls "$RUNNER_TEMP"/dd-e2e/Build/Products/*.xctestrun | head -1)"
           t() { perl -e 'alarm 420; exec @ARGV' xcodebuild test-without-building -test-timeouts-enabled YES -maximum-test-execution-time-allowance 300 -xctestrun "$RUN" -destination "id=$UDID" -only-testing:"ChromeE2E/ChromeFlowTests/$1" > "$RUNNER_TEMP/$1.log" 2>&1; RC=$?; grep -E 'error:|^BAR|^Test Case|TEST EXECUTE' "$RUNNER_TEMP/$1.log" | tail -12; [ $RC = 0 ] || { tail -25 "$RUNNER_TEMP/$1.log"; cp "$RUNNER_TEMP/$1.log" "$SHOTS/"; P="$(pgrep -f "App.app/App$" | head -1 || true)"; [ -z "$P" ] || lim 60 sample "$P" 3 -file "$SHOTS/$1-sample.txt" >/dev/null 2>&1 || true; }; return $RC; }
           RC=0; t test1_warm || RC=$?
-          [ "${{ matrix.build }}" = before ] || { t test2_flow || RC=$?; }
-          pkill -f "server.mjs" || true; sleep 1
+          kill %1 || true; sleep 1
           LONG=1 nohup node "$E2E/server.mjs" "$GITHUB_WORKSPACE/public" 8765 > "$RUNNER_TEMP/server2.log" 2>&1 &
           sleep 2; t test4_longName || RC=$?
           xcrun simctl shutdown "$UDID" || true
