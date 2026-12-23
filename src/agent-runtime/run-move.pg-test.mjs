@@ -99,8 +99,8 @@ async function world(home="mac",o={}) {
   w.exec=jobExecutor({jobs:async()=>w.jobs,jobOfSegment:store.agentJobOfSegment,appId:"agent-record",nodeSeat:async node=>node,nodeCheck,leaseState:async()=>"ready"});
   w.rt=createRuntime({policy:ports.policyPort,messenger:()=>w.messenger,executor:w.exec,account:async()=>({account:{kind:"workspace_key",provider:"anthropic"},use:{kind:"workspace_key",provider:"anthropic"},availability:{available:true,code:"ready",message:"",fix:null,until:null}}),isManager:async()=>false,later,now:()=>Date.now(),
     places:{next:place.nextPlace,leaving:place.leaving,strand:x=>deps.guard.strand(x)}});
-  w.driver=runDriver({now:Date.now,online:p=>w.online[nameOf(p.id)],name:async p=>({central:"중앙 컴퓨터",mac:"맥",pc:"윈도우"})[nameOf(p.id)],kill,carry:(run,x)=>w.rt.carry(run,x),next:c=>w.rt.startNext(c),allowed:async(_s,p,need)=>p.kind==="central" || nameOf(p.id)!==w.deny && ( need.chosen===true || p.id===id(home)),
-    candidates:async(_s,a)=>names.map(n=>({workspace:a.workspace,place:w.at(n),os:"linux",tools:[],harnesses:["claude"],online:w.online[n],isolated:n==="central"||n===home,availableCpus:8,availableMb:8192})),
+  w.driver=runDriver({now:Date.now,online:p=>w.online[nameOf(p.id)],wake:async p=>{ const n=nameOf(p.id); w.woken?.push(n); if (w.wakes) w.online[n]=true; return w.online[n]; },name:async p=>({central:"중앙 컴퓨터",mac:"맥",pc:"윈도우"})[nameOf(p.id)],kill,carry:(run,x)=>w.rt.carry(run,x),next:c=>w.rt.startNext(c),allowed:async(_s,p,need)=>p.kind==="central" || nameOf(p.id)!==w.deny && ( need.chosen===true || p.id===id(home)),
+    candidates:async(_s,a)=>names.map(n=>({workspace:a.workspace,place:w.at(n),os:"linux",tools:[],harnesses:["claude"],online:w.online[n] || w.woken!==undefined,isolated:n==="central"||n===home,availableCpus:8,availableMb:8192})),
     stopOnNode:async(node,q)=>{ if (!w.online[nameOf(node)]) return null; await kill(q.session); return "gone"; },
     close:async(job,fresh)=>{ const row=await store.finishAgentJob(job,{status:(await store.getAgentJob(job))?.result?"done":"canceled",from:fresh?["queued","starting"]:["queued","starting","running"]}); if (row) later(()=>svc.reapJob(row,w.jobs),0); return !!row; }});
   let ev=0; w.send=(kind,payload,x={})=>w.rt.receive(X.inbound(kind,payload,{workspaceId:SINGLE_TENANT_ID,installationId:"pgm-"+process.pid+"-"+w.n,eventId:"m"+w.n+"-"+ ++ev,actorRef:who,...x}));
@@ -160,12 +160,14 @@ const T={
     // 같은 대화에 이어서 맡긴 새 일은 파일이 있는 자리에서 한다.
     const next=await w.say("다음 일\n실행:cp path.txt copy.txt"); await w.done(next); assert.equal(await w.where(next),"mac"); assert.equal(lines(w.read("mac","copy.txt")).length,17); await w.close();
   },
-  "고객 컴퓨터의 격리 실행에서 도는 실행은 아직 옮기지 않는다. 거기서 끝까지 돈다(#6707)":async()=>{
-    const w=await world("mac"), run=await w.say("해 줘\n실행:sleep 1.5\n실행:echo 끝 >> path.txt"); await until("뜸",async()=>(await w.seat(run))?.session); const s=await w.seat(run), a=await place.runAttempt(run);
-    assert.equal(place.inGuest(s),false); assert.ok((await w.driver.seats(a)).length>0); assert.equal(await w.driver.allowed(a,{...a,place:w.at("central")},{}),true);
-    await sql("UPDATE org_agent_job SET node_id='guest-0123456789abcdef' WHERE id=$1",[s.job]); const g=await place.runAttempt(run); assert.equal(place.inGuest(await w.seat(run)),true);
-    assert.deepEqual(await w.driver.seats(g),[]); assert.equal(await w.driver.allowed(g,{...g,place:w.at("central")},{}),false); assert.notEqual((await w.go(run,"central")).status,"reserved"); assert.equal(await lastTransfer(run),null);
-    await sql("UPDATE org_agent_job SET node_id=$2 WHERE id=$1",[s.job,s.node]); assert.equal((await w.done(run)).kind,"completed"); assert.equal(w.read("mac","path.txt"),"끝\n"); await w.close();
+  "쓰지 않아 꺼 둔 격리 실행을 고르면 켜서 옮기고, 켜지지 않으면 옮기지 않는다":async()=>{
+    const w=await world("mac"), run=await w.say("해 줘\n실행:echo 맥 >> path.txt\n실행:sleep 1.5\n실행:echo 끝 >> path.txt"); await until("뜸",async()=>(await w.seat(run))?.session && lines(w.read("mac","path.txt")).length===1);
+    // 격리 실행의 번호를 단 노드에서 돌고 있어도 옮길 수 있다.
+    const {job,node}=await w.seat(run); await sql("UPDATE org_agent_job SET node_id='guest-0123456789abcdef' WHERE id=$1",[job]); const g=await place.runAttempt(run); assert.equal(g.place.id,"guest-0123456789abcdef");
+    assert.ok((await w.driver.seats(g)).length>0); assert.equal(await w.driver.allowed(g,{...g,place:w.at("central")},{}),true); await sql("UPDATE org_agent_job SET node_id=$2 WHERE id=$1",[job,node]);
+    await w.cut("pc",false); w.woken=[]; w.wakes=false; assert.equal((await w.go(run,"pc")).status,"unavailable"); assert.equal(await lastTransfer(run),null);
+    w.wakes=true; assert.equal((await w.go(run,"pc")).status,"reserved"); await until("켜서 옮김",async()=>await w.stage(run)==="running" && await w.where(run)==="pc"); assert.deepEqual(w.woken.slice(0,2),["pc","pc"]);
+    assert.equal((await w.done(run)).kind,"completed"); assert.deepEqual(lines(w.read("pc","path.txt")),["맥","끝"]); await w.close();
   },
   "에이전트가 청한 이동이 턴 도중 접히면 남은 일을 지금 자리에서 마친다":async()=>{
     const w=await world("mac"), run=await w.say("해 줘\n실행:echo 하나 >> path.txt\n실행:sleep 2"); await until("돎",()=>lines(w.read("mac","path.txt")).length===1); const s=await w.seat(run);

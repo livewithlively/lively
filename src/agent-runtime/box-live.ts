@@ -2,10 +2,10 @@
 import type { LivelyUser } from "../context.js";
 import { itemsPool, one, q } from "../db/client.js";
 import { logger } from "../log.js";
-import { listNodes, getNode } from "../node/store.js";
+import { listNodes, getNode, type OrgNode } from "../node/store.js";
 import { guestOf, guestWakeable, wakeGuest } from "../node/guest.js";
 import { nodeHostProfile, nodeOpenTo } from "../node/node-access.js";
-import { nodeHarnesses } from "../node/protocol.js";
+import { nodeHarnesses, type NodeOp } from "../node/protocol.js";
 import { arriveNodeSession, departNodeSession, isSelfNode, isSessionHostNode, liveNodes, nodeHarnessList, nodeLoginOf, nodeOnline, nodeReady, nodeRpc, nodeSessionRow, nodeSupports } from "../node/registry.js";
 import { projectFolderOfCoord, projectIdForSessionCoord } from "../project/folder-bind.js";
 import { resolveRepoInject } from "../project/project-provision.js";
@@ -127,16 +127,20 @@ const isHostProfile=(node:string,owner:string)=>getNode(node).then(n=>!!n && nod
 
 /** 게스트를 지금 켤 수 없는 까닭 가운데 화면이 따로 말하는 것. 나머지(끔, 앱이 꺼짐)는 꺼진 컴퓨터와 같다. */
 const GUEST_SHUT:ReadonlySet<string>=new Set(["preparing","needs-consent","needs-reboot"]);
+/** 그 컴퓨터가 지금 이 AI의 일을 받을 수 있나. needs는 그 컴퓨터가 알아야 하는 연산이다. 꺼 둔 게스트는 마지막으로 알린 것으로 본다. */
+export function nodeFit(n:OrgNode,online:boolean,harness:string,needs:readonly NodeOp[]) {
+  const guest=guestOf(n.guest), asleep=!online && guestWakeable(guest), list=(asleep ? nodeHarnesses(n.agent_harnesses) : nodeHarnessList(n.id))??[];
+  const why=!online && !asleep ? guest && GUEST_SHUT.has(guest.state) ? guest.state : "offline" : online && !nodeReady(n.id) ? "connecting" :
+    !needs.every(op=>asleep ? n.agent_caps?.includes(op) : nodeSupports(n.id,op)) ? "update" : !list.includes(harness) ? "harness" : undefined;
+  return {guest,asleep,list,why};
+}
 async function candidates(a:{identity:string;harness:string;workspace:string}):Promise<Candidate[]> {
   const movable=MOVABLE_HARNESSES.includes(a.harness);
   const base={workspace:a.workspace,tools:[] as string[]}, live=new Map(liveNodes().map(n=>[n.id,n]));
   const nodes=(await listNodes()).filter(n=>n.enabled && nodeOpenTo(n,a.identity) && !isSelfNode(n.id) && !n.session_host && guestOf(n.guest)?.state!=="unsupported");
   const [login,broke,here,...there]=await Promise.all([movable ? centralLogin(a.identity,a.harness) : null,computeSpent(),capsOf({kind:"central"}),...nodes.map(async (n):Promise<Candidate>=>{
-    const place={kind:"node" as const,id:n.id}, online=live.get(n.id)?.online ?? false, guest=guestOf(n.guest), asleep=!online && guestWakeable(guest);
-    // 꺼 둔 게스트는 마지막으로 알린 것으로 본다.
-    const list=(asleep ? nodeHarnesses(n.agent_harnesses) : nodeHarnessList(n.id))??[], can=asleep ? n.agent_caps?.includes("exec") : nodeSupports(n.id,"exec"), login=asleep ? guest!.logins?.[a.harness] : nodeLoginOf(n.id,a.harness);
-    const shut=!movable ? "harness-unsupported" : !online && !asleep ? guest && GUEST_SHUT.has(guest.state) ? guest.state : "offline" : online && !nodeReady(n.id) ? "connecting" : !can ? "update" :
-      !list.includes(a.harness) ? "harness" : login===false ? "login" : undefined;
+    const place={kind:"node" as const,id:n.id}, online=live.get(n.id)?.online ?? false, {guest,asleep,list,why}=nodeFit(n,online,a.harness,["exec"]);
+    const login=asleep ? guest!.logins?.[a.harness] : nodeLoginOf(n.id,a.harness), shut=!movable ? "harness-unsupported" : why ?? (login===false ? "login" : undefined);
     const c=shut || asleep ? null : await capsOf(place), blocked=shut ?? (full(c) ? "memory" : undefined);
     return {...base,...room(c),place,os:n.platform??"linux",harnesses:list,online:online || asleep,isolated:!!guest || (c?.isolated ?? false),...(asleep?{asleep:true as const}:{}),...(blocked?{blocked}:{})};
   })]);
