@@ -145,20 +145,21 @@ async function runHook(dir, hookTimeoutMs = null, extra = null, env = null) {
 const stopWith = (reply, more = {}) => ({ hook_event_name: "Stop", last_assistant_message: reply, ...more });
 const blockOf = (out) => { try { const j = JSON.parse(String(out || "").trim()); return j && j.decision === "block" ? j : null; } catch { return null; } };
 const upOf = (dir) => { try { return JSON.parse(fs.readFileSync(path.join(dir, ".lively", "sync-up.json"), "utf8")); } catch { return null; } };
-// 큰 파일을 뒤에서 올리는 판(.lively/push-bg.json)이 끝날 때까지 기다린다 → 그 기록(못 끝내면 null).
-async function waitBg(dir, ms = 20000) {
-  const t0 = Date.now();
-  while (Date.now() - t0 < ms) {
-    try { const o = JSON.parse(fs.readFileSync(path.join(dir, ".lively", "push-bg.json"), "utf8")); if (o.ended) return o; } catch { /* 아직 없음 · 쓰는 중 */ }
-    await new Promise((r) => setTimeout(r, 50));
-  }
-  return null;
-}
-// 앞 판(prevId)과 **다른** 판이 끝날 때까지 기다린다 — 연달아 돌릴 때 앞 판의 끝난 기록을 새 판의 것으로 읽지 않게.
+// 새 판의 결과 기록(ended)과 프로세스 종료 때 걷히는 잠금이 모두 끝나야 다음 시도를 넘길 수 있다.
+// CI 51129085136: ended 직후 다음 턴을 띄우면 아직 살아 있는 앞 판에 얹혀 새 판이 시작되지 않았다.
+const waitBg = (dir, ms = 20000) => waitBgId(dir, undefined, ms);
 async function waitBgId(dir, prevId, ms = 20000) {
+  const record = path.join(dir, ".lively", "push-bg.json");
+  const lock = path.join(dir, ".lively", "push-bg.lock");
   const t0 = Date.now();
   while (Date.now() - t0 < ms) {
-    try { const o = JSON.parse(fs.readFileSync(path.join(dir, ".lively", "push-bg.json"), "utf8")); if (o.ended && o.id !== prevId) return o; } catch { /* 아직 없음 · 쓰는 중 */ }
+    let o = null;
+    try { o = JSON.parse(fs.readFileSync(record, "utf8")); } catch { /* 아직 없음 · 쓰는 중 */ }
+    if (o?.ended && typeof o.id === "string" && o.id && o.id !== prevId) {
+      // 잠금이 정말 사라진 경우만 통과시킨다. 접근 오류도 false로 돌리는 existsSync를 쓰지 않는다.
+      try { fs.lstatSync(lock); }
+      catch (e) { if (e?.code === "ENOENT") return o; throw e; }
+    }
     await new Promise((r) => setTimeout(r, 50));
   }
   return null;
@@ -581,6 +582,8 @@ try {
     assert.deepEqual(ledgerOf(dir)["소개 영상.mp4"], { mtime: sv.mtime, size: INLINE + 1 }, "🔴 뒤에서 올린 파일의 기준선이 원장에 없다 — 다음 수정분이 «남의 작업» 으로 읽힌다");
     assert.equal(Math.floor(fs.statSync(big).mtimeMs), sv.mtime, "🔴 올린 뒤 로컬 mtime 을 서버 결과값에 맞추지 않았다");
     assert.ok(ledgerOf(dir)["작은문서.md"], "🔴 훅 안에서 올린 파일의 기준선이 지워졌다(원장을 서로 덮어씀)");
+    const firstRun = await waitBg(dir);
+    assert.deepEqual(firstRun?.done, ["소개 영상.mp4"], "첫 번째 큰 파일 올리기 판이 끝나지 않았다");
     // 다음 턴 — 이미 같은 판이다. 다시 올리지 않는다.
     puts = [];
     const out2 = await runHook(dir, null, stopWith(`영상은 ${big} 에 있습니다.`));
@@ -591,6 +594,7 @@ try {
     const out3 = await runHook(dir, null, stopWith(`영상은 ${big} 에 있습니다.`));
     assert.equal(Buffer.byteLength(SERVER["소개 영상.mp4"].body), INLINE + 2, `🔴 고친 큰 파일이 올라가지 않았다 — 충돌: ${JSON.stringify(upOf(dir).conflicts)}`);
     assert.equal(out3.trim(), "");
+    assert.deepEqual((await waitBgId(dir, firstRun.id))?.done, ["소개 영상.mp4"], "수정분을 올린 판이 끝나지 않았다");
     ok("25MiB 초과 파일 → 뒤에서 올림(턴을 붙잡지 않음) · 기준선 · mtime 맞춤 · 다음 턴 재전송 없음 · 수정분도 올라감");
   }
 
@@ -645,13 +649,31 @@ try {
     const big = path.join(dir, "소개 영상.mp4");
     await mkBig(big, INLINE + 1);
     // 이 시험 프로세스의 pid 로 «살아 있는 판» 을 흉내 낸다 — 그 판은 크기가 다른 옛 판을 넘겨받아 이미 올렸다.
-    await fsp.writeFile(path.join(dir, ".lively", "push-bg.lock"), JSON.stringify({ pid: process.pid, at: Date.now() }));
-    await fsp.writeFile(path.join(dir, ".lively", "push-bg.json"), JSON.stringify({ id: "old", pid: process.pid, at: Date.now(), files: ["소개 영상.mp4"], sigs: { "소개 영상.mp4": "5:1" }, done: ["소개 영상.mp4"], failed: [], ended: false }));
+    const lock = path.join(dir, ".lively", "push-bg.lock");
+    const record = path.join(dir, ".lively", "push-bg.json");
+    const oldRun = { id: "old", pid: process.pid, at: Date.now(), files: ["소개 영상.mp4"], sigs: { "소개 영상.mp4": "5:1" }, done: ["소개 영상.mp4"], failed: [], ended: false };
+    await fsp.writeFile(lock, JSON.stringify({ pid: process.pid, at: Date.now() }));
+    await fsp.writeFile(record, JSON.stringify(oldRun));
     const out = await runHook(dir, null, stopWith(`영상: ${big}`));
     assert.deepEqual(puts, [], "살아 있는 판이 있는데 새 판을 띄웠다");
     assert.match(blockOf(out)?.reason || "", /다음 턴에 올림/, `🔴 옛 판을 올린 기록을 지금 내용으로 읽었다 — stdout: ${JSON.stringify(out)}`);
     assert.ok((upOf(dir).remaining || 0) >= 1, "아직 안 올라간 큰 파일이 «남음» 에 없다");
     ok("🔴 살아 있는 판의 옛 판 기록 → 지금 내용이 올라갔다고 보지 않음(다음 턴으로)");
+    // 프로세스가 결과를 남긴 직후와 자물쇠를 걷은 뒤는 서로 다른 상태다.
+    await fsp.writeFile(record, JSON.stringify({ ...oldRun, ended: true }));
+    assert.equal(await waitBg(dir, 100), null, "잠금이 남았는데 뒤 작업이 끝났다고 읽었다");
+    await fsp.unlink(lock);
+    assert.equal((await waitBg(dir))?.id, oldRun.id, "잠금을 걷은 결과를 관측하지 못했다");
+    assert.equal(await waitBgId(dir, oldRun.id, 100), null, "앞 판의 기록을 새 판으로 읽었다");
+    const lstat = fs.lstatSync;
+    try {
+      fs.lstatSync = function (file, ...args) {
+        if (file === lock) throw Object.assign(new Error("시험용 잠금 조회 실패"), { code: "EACCES" });
+        return lstat.call(this, file, ...args);
+      };
+      await assert.rejects(waitBg(dir, 100), { code: "EACCES" }, "잠금 조회 실패를 잠금 해제로 읽었다");
+    } finally { fs.lstatSync = lstat; }
+    ok("큰 파일 시험의 완료 판정 — 결과와 잠금 해제 · 새 실행 번호까지 확인");
   }
 
   // ── 🔴 올리는 **사이에** 남이 그 파일을 올렸으면 덮지 않는다(서버가 바꾸기 직전에 조건을 본다 — 412) ──
@@ -708,7 +730,7 @@ try {
     assert.match(run?.failed?.[0]?.why || "", /올리는 사이 파일이 다시 바뀜/, `🔴 올리는 사이 바뀐 것을 «올라갔다» 로 적었다: ${JSON.stringify(run)}`);
     PUT_RACE = null; puts = [];
     await runHook(dir, null, { hook_event_name: "Stop" });
-    await waitBgId(dir, run.id);
+    assert.deepEqual((await waitBgId(dir, run.id))?.done, ["원본.raw"], "수정분을 올린 새 판이 끝나지 않았다");
     assert.equal(puts.filter((x) => x.path === "원본.raw" && !x.refused).length, 1, `🔴 올리는 사이 고친 내용이 다음 턴에 올라가지 않았다 — 충돌: ${JSON.stringify(upOf(dir).conflicts)}`);
     assert.ok(String(SERVER["원본.raw"].body).startsWith("고침"), "서버에 고친 내용이 없다");
     ok("🔴 큰 파일 · 올리는 사이 같은 크기로 고침 → 실패로 적고, 다음 턴에 수정분을 올림");
@@ -722,7 +744,11 @@ try {
     const big = path.join(dir, "소개 영상.mp4");
     await mkBig(big, INLINE + 1);
     let last = null;
-    for (let i = 0; i < 3; i++) { await runHook(dir, null, { hook_event_name: "Stop" }); last = await waitBgId(dir, last?.id); }
+    for (let i = 0; i < 3; i++) {
+      await runHook(dir, null, { hook_event_name: "Stop" });
+      last = await waitBgId(dir, last?.id);
+      assert.ok(last, `${i + 1}번째 큰 파일 올리기 판이 끝나지 않았다`);
+    }
     assert.equal(puts.length, 3, "세 번은 시도해야 한다");
     const out = await runHook(dir, null, stopWith(`영상: ${big}`));
     assert.equal(puts.length, 3, "🔴 세 번 못 올린 판을 또 보냈다");
@@ -734,6 +760,7 @@ try {
     const out2 = await runHook(dir, null, stopWith(`영상: ${big}`));
     assert.equal(out2.trim(), "", `다시 저장한 판을 올리지 않았다 — stdout: ${JSON.stringify(out2)}`);
     assert.equal(Buffer.byteLength(SERVER["소개 영상.mp4"]?.body || ""), INLINE + 2);
+    assert.deepEqual((await waitBgId(dir, last.id))?.done, ["소개 영상.mp4"], "다시 저장한 판의 올리기가 끝나지 않았다");
     ok("큰 파일 · 같은 판을 세 번 못 올림 → 더 넘기지 않고 알림 · 다시 저장하면 다시 올림");
   }
 

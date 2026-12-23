@@ -4,6 +4,8 @@ export interface ImportDevice {
   shared?: boolean; mine?: boolean; memberProfile?: boolean;
   remoteAi?: boolean; id: string; name: string; online: boolean; local: boolean; central: boolean;
   harnesses: string[] | null; logins: Record<string, boolean> | null;
+  /** 중앙에 해 둔 내 로그인을 빌려 쓰는 AI(#6745 — 내 컴퓨터의 격리 실행). */
+  lent?: string[];
   /** 연결 프로그램이 잰 내장 배터리(#6555) — 없으면 모름. 그림 종류는 lib/computer-kind.ts. */
   battery?: boolean;
   /** 그 컴퓨터 안의 격리 실행이면, 그 컴퓨터에서 직접 도는 노드의 id(#6707). */
@@ -26,6 +28,7 @@ function readRows(raw: any[]): ImportDevice[] {
       ...(n.memberProfile === true ? { memberProfile: true } : {}), ...(n.remoteAi === true ? { remoteAi: true } : {}), id: n.id, name: typeof n.name === 'string' ? n.name : n.id, online: n.online === true, local: false, central: false,
       harnesses: Array.isArray(n.harnesses) ? n.harnesses.filter((h: unknown): h is string => typeof h === 'string') : null,
       logins: n.logins && typeof n.logins === 'object' ? logins : null,
+      ...(Array.isArray(n.lent) && n.lent.length ? { lent: n.lent.filter((k: unknown): k is string => typeof k === 'string') } : {}),
       ...(typeof n.hardware?.battery === 'boolean' ? { battery: n.hardware.battery } : {}),
       ...(typeof n.hostNode === 'string' && n.hostNode ? { hostNode: n.hostNode } : {}) }];
   });

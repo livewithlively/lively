@@ -1126,6 +1126,8 @@ function onNodeControlMsg(c: NodeConn, m: NodeToGwMsg): void {
     //  구 노드는 모르는 t 를 무시하므로 안전하다(무회귀).
     try { c.ws.send(JSON.stringify({ t: "helloOk", agentVerLatest: servedAgentVersion() } satisfies GwToNodeMsg)); }
     catch { /* 전송 실패는 비치명 — 다음 재연결에 다시 알린다 */ }
+    if (c.node.guest && c.caps.has("lendLogin")) void import("../ai-accounts/guest-login.js").then(async (m) => (await m.guestLogins()).attached(c.node.id, c.node.owner_member))
+      .catch((err) => logger.warn({ err, node: c.node.id }, "격리 실행에 중앙의 로그인을 주지 못했다(비치명 — 세션을 만들 때 다시 준다)"));   // #6745
     void Promise.resolve(nodeHelloHandler?.(c.node.id)).catch((err) =>
       logger.warn({ err, node: c.node.id }, "노드 hello 후속 처리 실패(비치명 — 다음 재연결이 재시도)"));
     void Promise.resolve(nodeCapsHandler?.(c.node.id, [...c.caps])).catch((err) =>

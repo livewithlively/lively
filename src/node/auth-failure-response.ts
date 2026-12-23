@@ -168,7 +168,7 @@ export function authFailureScope(o: {
 /**
  * 레인 격리가 가능한 잡의 액션 → 레인 테이블. 각 행이 레인이고 «실행 계정»(requester) 칸을 가진다.
  *  여기 없는 액션은 크론 정지로 대응한다(덜 멈추지 않는 쪽). 액션을 넣으려면 꺼진 레인의 몫이 다른 레인·전역 폴백으로
- *  새지 않는지(org/distill/lanes.isAutoDisabledLane 을 읽는 자리)를 먼저 갖춰야 한다 — 관리는 끄면 발견이 안 생길 뿐이라 불필요.
+ *  새지 않는지(apps/builtin/distill/server/distill/lanes 의 isAutoDisabledLane 을 읽는 자리)를 먼저 갖춰야 한다 — 관리는 끄면 발견이 안 생길 뿐이라 불필요.
  *  ⚠ stopLanes 는 이 값을 SQL 식별자로 그대로 쓴다 — 테이블 이름은 이 맵에서만 나와야 한다(입력에서 오면 SQL 인젝션).
  */
 export const LANE_TABLES = {
@@ -186,10 +186,10 @@ export function laneTableFor(action: string | null | undefined): LaneTable | nul
 
 /**
  * 마커의 레인 조각 → 레인 테이블의 key(순수).
- *  관리 잡은 레포별로 마커를 한 번 더 가른다(`cron:<잡>#<관리기 key>@<repo>` — scheduler/actions/manage.ts). 그 `@` 뒤를
+ *  관리 잡은 레포별로 마커를 한 번 더 가른다(`cron:<잡>#<관리기 key>@<repo>` — apps/builtin/distill/server/jobs/manage.ts). 그 `@` 뒤를
  *  떼지 않으면 그런 key 가 없어 stopLanes 가 던지고 크론 전체로 올라간다. 자르는 건 관리 테이블에서만 한다 — 레포 조각을
- *  붙이는 마커는 관리 잡뿐이고, 증류·카테고리 붙이기 마커는 `#<key>` 로 끝난다(scheduler/actions/distill.ts · org/distill/lanes.laneMarker).
- *  key 자체에는 세 표 모두 `@` 가 없다(증류는 store/ingest.DKEY_RE 로 막고, 분류·관리는 저장 때 `[a-z0-9._-]` 만 남긴다).
+ *  붙이는 마커는 관리 잡뿐이고, 증류·카테고리 붙이기 마커는 `#<key>` 로 끝난다(apps/builtin/distill/server/jobs/distill.ts · distill/lanes.laneMarker).
+ *  key 자체에는 세 표 모두 `@` 가 없다(증류는 distill/distiller-store.DKEY_RE 로 막고, 분류·관리는 저장 때 `[a-z0-9._-]` 만 남긴다).
  *  그래서 마커 파서(task-failure.cronLaneFromMarker)는 그대로 두고, 레포 조각이 있는 줄 아는 이 자리에서만 뗀다.
  */
 export function laneKeyFor(table: LaneTable, lane: string): string {
@@ -228,7 +228,7 @@ export interface CronJobRow { action: string; params: Record<string, unknown> | 
 
 /**
  * 잡 행 → 레인 테이블과 잡 실행 계정(레인이 계정을 정하지 않았을 때 쓰는 계정).
- *  분배 경로(scheduler/actions/distill.runDistillHeadless · classify.runClassifyKnowledgeHeadless · manage.runManagers)와
+ *  분배 경로(apps/builtin/distill/server/jobs 의 distill.runDistillHeadless · classify.runClassifyKnowledgeHeadless · manage.runManagers)와
  *  **같은 함수**(resolveJobRunner)로 푼다 — 따로 풀면 잡 계정이 죽었는데도 «레인 계정» 으로 오판해 레인만 하나씩 끄는 일이 생긴다.
  *  ⚠ 단 워크스페이스 실행 멤버는 **여기서 먼저 읽고, 못 읽으면 던진다**(호출부가 크론 정지로 대응한다).
  *   resolveJobRunner 는 설정 조회 실패를 삼키고 created_by 로 내려간다 — 분배 쪽에선 잡을 세우지 않으려는 선택이지만,
@@ -263,7 +263,7 @@ async function stopLanes(table: LaneTable, lane: string, requester: string, reas
   if (!(Object.values(LANE_TABLES) as string[]).includes(table)) throw new Error(`레인 테이블이 아님: ${String(table)}`);
   const r = await itemsPool.query(
     //  last_summary 는 **병합**한다 — 마지막 실행의 진단을 지우지 않는다(stopCron 이 last_summary 를 안 건드리는 이유와 같다).
-    //  auto_disabled 표식은 이 레인이 꺼져 있어도 자기 몫을 계속 맡게 하고(org/distill/lanes.isAutoDisabledLane),
+    //  auto_disabled 표식은 이 레인이 꺼져 있어도 자기 몫을 계속 맡게 하고(apps/builtin/distill/server/distill/lanes 의 isAutoDisabledLane),
     //   «자격 실패로 꺼진 레인» 과 «사람이 끈 레인» 을 가를 재료를 남긴다 — 레인 화면은 아직 이 표식을 읽지 않는다(`grep -rn auto_disabled web/`).
     //  실행 계정은 **앞뒤 공백을 걷고** 비교한다 — 분배는 레인의 계정을 다듬어(explicitRunner) 위탁 requester 로 쓰는데,
     //   카테고리 붙이기·관리 레인은 저장 때 다듬지 않는다(증류 레인은 normText 로 다듬어 저장하므로 btrim 이 아무것도 안 바꾼다).

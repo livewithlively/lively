@@ -31,7 +31,7 @@ async function loader(files = {}) {   // 부를 때마다 새 모듈(받아 둔 
     } }] });
   const dir = mkdtempSync(path.join(tmp, "l-"));
   const put = (id, js) => { mkdirSync(path.join(dir, `apps/${id}/ui`), { recursive: true }); writeFileSync(path.join(dir, `apps/${id}/ui/main.js`), js); };
-  for (const [id, js] of Object.entries({ ...Object.fromEntries(SCREENS.map((id) => [id, PLAIN])), learn: APP, passwords: ASKED, ...files })) if (js) put(id, js);
+  for (const [id, js] of Object.entries({ ...Object.fromEntries(SCREENS.map((id) => [id, PLAIN])), learn: APP, passwords: ASKED, distill: "export const mount = () => () => {}, functions = { confirmDistillRun: async (job) => ({ job }) };", ...files })) if (js) put(id, js);
   writeFileSync(path.join(dir, "package.json"), '{"type":"module"}');
   writeFileSync(path.join(dir, "app-ui.mjs"), outputFiles[0].text);
   return { ...await import(pathToFileURL(path.join(dir, "app-ui.mjs")).href + "?v=abc"), put };
@@ -214,6 +214,7 @@ test("셸이 앱에 물으면 아직 받지 않은 앱도 받아서 답을 준�
   ui.put("passwords", ASKED);
   assert.deepEqual(await ui.askAppUi("vaultComputer"), { ok: true, saves: false });
   await assert.rejects(ui.askAppUi("saveLogin", {}), /답하지 않습니다/);
+  assert.deepEqual(await ui.askAppUi("confirmDistillRun", "distill-lanes"), { job: "distill-lanes" });
 });
 
 // ── 빌드 ──

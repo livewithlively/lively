@@ -40,13 +40,16 @@ try {
   console.log("ok  앱의 표에 워크스페이스 칸이 붙고, 옮기기는 그 뒤에 돈다");
 
   assert.equal(await appIsOn("notes"), true, "설치 기록이 없으면 켜진 것");
-  await itemsPool.query("INSERT INTO org_app(id, title, version, enabled) VALUES('notes','메모','1.0.0',true)");
+  await itemsPool.query(`INSERT INTO org_app(id, title, version, enabled, source) VALUES('notes','메모','1.0.0',true,'{"kind":"builtin"}')`);
   assert.equal(await appIsOn("notes"), true);
   await itemsPool.query("UPDATE org_app SET enabled=false WHERE id='notes'");
   assert.deepEqual([await askApp("count", null), await emitToApps("made", null)], [null, []]);
   await itemsPool.query("UPDATE org_app SET enabled=true WHERE id='notes'");
   assert.deepEqual([await askApp("count", null), await emitToApps("made", null)], [7, ["들었다"]]);
   console.log("ok  켜고 끄면 다시 띄우지 않아도 바로 따른다");
+  await itemsPool.query(`UPDATE org_app SET enabled=false, source='{"kind":"inline"}' WHERE id='notes'`);
+  assert.equal(await appIsOn("notes"), true, "워크스페이스가 같은 id 로 직접 만든 앱을 끈 것이다 — 기본 앱은 켜져 있다");
+  console.log("ok  같은 id 의 다른 앱은 기본 앱의 스위치가 아니다");
 } catch (e) { console.error("FAIL", e); process.exitCode = 1; }
 finally {
   await pool?.end().catch(() => {});

@@ -16,8 +16,6 @@ import { membersReadCapabilities, membersCapabilities } from "./delivery/members
 import { tokensReadCapabilities, tokenMintCapabilities, deviceAuthCapabilities, tokenRevokeCapabilities, oauthClientCapabilities } from "./delivery/tokens-devices.js";
 import { connectorsReadCapabilities, connectorsCapabilities, connectorMembersCapabilities } from "./delivery/connectors.js";
 import { collectorsReadCapabilities, collectorsCapabilities } from "./delivery/collectors.js"; // #1419 T1 — 수집기 n개 축
-import { classifiersCapabilities } from "./delivery/classifiers.js"; // #1419 T4 — 분류기 n개 축
-import { managersCapabilities } from "./delivery/managers.js"; // #1419 T5 — 관리기 4종 + 발견 큐
 import { pipelineCapabilities } from "./delivery/pipeline.js"; // #1419 T6 — 파이프라인 현황 한 번에
 import { livCapabilities } from "./delivery/liv.js"; // #1631 — 리브 홈 현황(모드 + 지금 손볼 것)
 import { livChatCapabilities } from "./delivery/liv-chat.js"; // #1631 · #4032 · #4970 — 리브 세션 찾기 · 리브에게 일 맡기기(입구 하나 — 레일 [리브] · [연결할게요] · [연결 도와줘]) · 물음 접기
@@ -33,7 +31,7 @@ import { boxStatusCapabilities } from "./delivery/box-status.js";
 import { workspaceCapabilities } from "./delivery/workspace.js";
 import { embeddingsCapabilities } from "./delivery/embeddings.js";
 import { mcpServersCapabilities } from "./delivery/mcp-servers.js";
-import { ingestDistillersCapabilities } from "./delivery/ingest-distillers.js";
+import { ingestPolicyCapabilities } from "./delivery/ingest-policies.js";
 import { hooksCapabilities } from "./delivery/hooks.js";
 import { toolsCapabilities } from "./delivery/tools.js";
 import { canaryCapabilities } from "./delivery/canary.js";
@@ -70,9 +68,7 @@ export const deliveryCapabilities: Capability[] = [
   ...mcpServersCapabilities,
   ...connectorsCapabilities,
   ...collectorsCapabilities,
-  ...ingestDistillersCapabilities,
-  ...classifiersCapabilities,
-  ...managersCapabilities,
+  ...ingestPolicyCapabilities,
   ...pipelineCapabilities,
   ...livCapabilities,
   ...livChatCapabilities,

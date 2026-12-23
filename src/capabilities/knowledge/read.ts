@@ -19,7 +19,7 @@ import { logKnowledgeSearch } from "../../v6/knowledge-search-log-store.js";   /
 import { latestQuery, type SqlExec } from "../../v6/latest-query.js";
 import { canSeeKnowledge, type Viewer } from "../../v6/visibility.js";
 import { contradictsWarning } from "../../v6/knowledge-links.js";
-import { openReviewHints } from "../../org/store/managers.js";
+import { askApp } from "../../apps/builtin-servers.js";
 import { isSessionCall, assertKnowledgeVisible, assertKnowledgeInAppContext, categoryArg, CATEGORY_ARG_DESC, knowledgeWritable } from "./shared.js";
 import { isAdmin } from "../principal.js";
 import { logger } from "../../log.js";
@@ -427,7 +427,7 @@ const getDeps = {
   now: (): number => Date.now(),
   //  모순 경고 · 검토 힌트 조회(knowledgeGetFlags) — 핸들러 시험이 DB 없이 돌게 같은 자리에서 갈아 끼운다.
   contradicts: contradictsWarning,
-  reviewHints: openReviewHints,
+  reviewHints: async (name: string) => (await askApp("knowledge.reviewHints", { name })) ?? [],
 };
 
 /** 시험 전용 — 조회를 갈아 끼우고, 되돌리는 함수를 돌려준다. */

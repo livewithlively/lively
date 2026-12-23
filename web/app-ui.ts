@@ -50,12 +50,14 @@ export interface UiFunctions {
   vaultComputer(): Promise<{ ok: boolean; key_id?: string; label?: string; error?: string; saves: boolean } | null>;
   /** AI 가 부탁한 로그인 저장 창을 띄운다. id — 그 사이트를 연 탭 · connected — 이 컴퓨터가 [연결된 컴퓨터]에 있나. 값은 돌아오지 않는다. */
   saveLogin(a: { id: number; member: string; title: string; message: string; connected: boolean }): Promise<{ outcome: string; reason?: string | null; meta?: unknown; sig?: string; label?: string | null }>;
+  /** 증류를 손으로 돌리기 직전의 확인(#5235). 실행 요청에 얹을 값을 주고, 사람이 멈췄으면 null. 무엇이 나갈지 읽지 못하면 던진다. */
+  confirmDistillRun(jobId: string): Promise<{ lanes_only?: true } | null>;
 }
 /** 그 물음에 답하는 앱. */
-const ANSWERS: Record<keyof UiFunctions, string> = { vaultComputer: 'passwords', saveLogin: 'passwords' };
+const ANSWERS: Record<keyof UiFunctions, string> = { vaultComputer: 'passwords', saveLogin: 'passwords', confirmDistillRun: 'distill' };
 
 /** 화면이 있는 기본 앱. */
-const SCREENS = ['learn', 'passwords', 'agile', 'archive', 'trash'];
+const SCREENS = ['learn', 'passwords', 'distill', 'agile', 'archive', 'trash'];
 /** 지은 앱 파일의 주소. 이 파일과 같은 ?v= 를 단다. 경로를 import 안에 글자로 적지 않는다 — 셸 코드만 묶어 돌리는 시험에는 지은 앱이 없어 묶기가 멈춘다. */
 const builtFile = (id: string, name: string): string => new URL(`./apps/${id}/ui/${name}${new URL(import.meta.url).search}`, import.meta.url).href;
 

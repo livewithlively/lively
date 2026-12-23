@@ -92,16 +92,18 @@ export function redactTaskResult<T>(result: T): T {
   return out as T;
 }
 
-/** 밖으로 내보낼 태스크 행 — result·error 를 가린 사본(원본은 안 바꾼다). 가림이 들어가기 전에 쌓인 옛 행도 읽는 순간 가려진다. */
+/** 밖으로 내보낼 태스크 행 — result·error 를 가리고 run_rules(게이트웨이만 쓰는 규칙 — 행마다 1KB 남짓)를 뺀 사본(원본은 안 바꾼다). 가림이 들어가기 전에 쌓인 옛 행도 읽는 순간 가려진다. */
 export function redactTaskRow<T extends { result?: unknown; error?: unknown }>(row: T): T;
 export function redactTaskRow<T extends { result?: unknown; error?: unknown }>(row: T | null | undefined): T | null | undefined;
 export function redactTaskRow<T extends { result?: unknown; error?: unknown }>(row: T | null | undefined): T | null | undefined {
   if (!row) return row;
-  return {
+  const out = {
     ...row,
     result: redactTaskResult(row.result),
     error: typeof row.error === "string" ? redactTaskText(row.error) : row.error,
   };
+  delete (out as { run_rules?: unknown }).run_rules;
+  return out;
 }
 
 //  execFile·spawn 오류가 다는 속성 — 명령줄 전체(cmd·spawnargs)와 자식 출력(stdout·stderr). 로거가 `{ err }` 로 받으면 통째로 찍힌다.

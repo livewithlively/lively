@@ -15,10 +15,13 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { appPrincipalOf } from "./app-tool-call.js";
 import { registry, capAllowed } from "./index.js";
+import { joinAppTools } from "../apps/builtin-tools.js";
 import type { Capability } from "./types.js";
 import type { LivelyUser } from "../context.js";
 import { ROLE_GRANTS } from "../auth/permissions.js";
 import { SCOPES } from "../auth/scopes.js";
+
+await joinAppTools();   // 기본 앱의 도구까지 본다
 
 const SRC_ROOT = new URL("../", import.meta.url).pathname.replace("/dist/", "/src/");
 const code = (rel: string): string => readFileSync(path.join(SRC_ROOT, rel), "utf8").split("\n").filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l)).join("\n");

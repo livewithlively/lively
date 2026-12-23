@@ -3,15 +3,15 @@
 //
 //  왜: 레인을 켜면 자동 실행이 저절로 생기는데 화면에 안 보여, 사람이 레인별 잡을 또 만들었고 첫 틱에 같은 자료가 두 번 나갔다.
 //   반대로 자동 실행을 꺼 둔 채 레인을 켜면 안 도는데 화면은 «켰습니다» 라고만 했다.
-//  ⚠ 재는 대상은 빌드 산출물(public/app/lib/lane-job-note.js) — person-pick.test.mjs 와 같은 관례.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { loadAppModule } from './app-ui-load.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-const { laneJobNote } = await import(pathToFileURL(join(ROOT, 'public/app/lib/lane-job-note.js')).href);
+const { laneJobNote } = await loadAppModule('apps/builtin/distill/ui/lane-job-note.ts');
 const { firstRunNote } = await import(pathToFileURL(join(ROOT, 'public/app/lib/first-run-note.js')).href);
 const src = (p) => readFileSync(join(ROOT, p), 'utf8');
 
@@ -47,7 +47,7 @@ test('N6 심은 잡을 넓혔으면 그렇게 말한다', () => {
 });
 
 test('W1 저장 자리 넷이 다 이 안내를 지난다 — 스위치 두 곳 · 새로 만들기 · 저장', () => {
-  const s = src('web/distillers.ts');
+  const s = src('apps/builtin/distill/ui/distillers.ts');
   assert.match(s, /savedToast\(await api\('\/api\/ui\/org\/distillers', \{ method: 'POST', body: JSON\.stringify\(\{ \.\.\.settable\(d\), enabled: next \}\) \}\), next \? '켰습니다' : '껐습니다'\)/);
   assert.match(s, /savedToast\(await api\('\/api\/ui\/org\/distillers', \{ method: 'POST', body: JSON\.stringify\(\{ \.\.\.settable\(d\), enabled: true \}\) \}\), '켰습니다'\)/);
   assert.match(s, /savedToast\(res, '증류기를 만들었습니다'\)/);
@@ -56,7 +56,7 @@ test('W1 저장 자리 넷이 다 이 안내를 지난다 — 스위치 두 곳 
 });
 
 test('W2 응답의 job_plan 을 읽는다 · 경고면 경고로 띄운다', () => {
-  const s = src('web/distillers.ts');
+  const s = src('apps/builtin/distill/ui/distillers.ts');
   const i = s.indexOf('function savedToast(');
   const body = s.slice(i, s.indexOf('\n}\n', i));
   assert.match(body, /laneJobNote\(res\?\.job_plan\)/);
