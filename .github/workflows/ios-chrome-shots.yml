@@ -1,0 +1,88 @@
+name: ios-chrome-shots
+# #6761 전후 촬영 — 시험 브랜치에서만 돈다(main 에 넣지 않는다). 자료는 전부 지어낸 것이다. 서명 · 업로드 없음.
+on:
+  push:
+    branches: ['test/6761-ios-shots']
+permissions:
+  contents: read
+concurrency:
+  group: ios-chrome-shots
+  cancel-in-progress: true
+jobs:
+  shots:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, macos-26-intel]
+        build: [before, after]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env:
+      SHOTS: ${{ github.workspace }}/shots
+      E2E: ${{ github.workspace }}/mobile/e2e/ios-chrome
+      BASE: ee138c897b4248090e643b8fdc8dbabe9173f309
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-node@v4
+        with: { node-version: '24' }
+      - name: 소스 고르기 · Xcode
+        run: |
+          mkdir -p "$SHOTS"; SRC="$GITHUB_WORKSPACE"
+          if [ "${{ matrix.build }}" = before ]; then SRC="$RUNNER_TEMP/src"; git worktree add --detach "$SRC" "$BASE"; fi
+          echo "SRC=$SRC" >> "$GITHUB_ENV"
+          X="$(printf '%s\n' /Applications/Xcode_26*.app | grep -v '\*' | sort -V | tail -1 || true)"
+          if [ -n "$X" ]; then sudo xcode-select -s "$X"; fi
+          xcodebuild -version
+      - name: 시뮬레이터 켜기
+        run: |
+          RT="$(xcrun simctl list runtimes -j | node -e 'const r=JSON.parse(require("fs").readFileSync(0,"utf8")).runtimes.filter(r=>r.isAvailable&&r.platform==="iOS"&&r.version.startsWith("26")).sort((a,b)=>a.version.localeCompare(b.version,undefined,{numeric:true})).pop();console.error(r.version);console.log(r.identifier)')"
+          UDID="$(xcrun simctl create chrome-e2e 'iPhone 16 Pro' "$RT")"; echo "UDID=$UDID" >> "$GITHUB_ENV"
+          xcrun simctl boot "$UDID"; xcrun simctl bootstatus "$UDID" -b >/dev/null
+          xcrun simctl spawn "$UDID" defaults write -g AppleLanguages -array ko-KR
+          xcrun simctl spawn "$UDID" defaults write -g AppleLocale ko_KR
+          xcrun simctl shutdown "$UDID"; xcrun simctl boot "$UDID"
+      - name: 웹 · 앱 짓기
+        run: |
+          cd "$SRC"; npm ci --no-audit --no-fund >/dev/null
+          node node_modules/typescript-native/bin/tsc -p tsconfig.json; node scripts/build-apps.mjs >/dev/null; node scripts/build-web.mjs | tail -1; node scripts/build-standalone.mjs | tail -1
+          cd mobile; npm ci --no-audit --no-fund >/dev/null; npm run sync:ios >/dev/null; python3 "$E2E/patch.py" "$PWD"
+          xcodebuild build -project ios/App/App.xcodeproj -scheme App -configuration Debug -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/dd-app" ARCHS="$(uname -m)" > "$RUNNER_TEMP/app.log" 2>&1 || { grep -E 'error:|BUILD' "$RUNNER_TEMP/app.log" | head -40; exit 1; }
+      - name: 네이티브 상태 검사
+        if: ${{ matrix.build == 'after' && matrix.os == 'macos-26' }}
+        run: |
+          xcrun simctl bootstatus "$UDID" -b >/dev/null
+          LIVELY_NATIVE_TEST_SIMULATOR="$UDID" LIVELY_NATIVE_TEST_OUTPUT="$RUNNER_TEMP/native" bash mobile/scripts/test-native-chrome.sh 2>&1 | tee "$SHOTS/native-tests.log" | tail -60
+      - name: 시험 짓기
+        if: ${{ !cancelled() && env.UDID != '' }}
+        run: |
+          if ! command -v xcodegen >/dev/null; then
+            curl -fsSL -o "$RUNNER_TEMP/xg.zip" https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip && unzip -q "$RUNNER_TEMP/xg.zip" -d "$RUNNER_TEMP" && export PATH="$RUNNER_TEMP/xcodegen/bin:$PATH"
+          fi
+          cd "$E2E"; xcodegen generate >/dev/null
+          xcodebuild build-for-testing -project ChromeE2E.xcodeproj -scheme ChromeE2E -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/dd-e2e" ARCHS="$(uname -m)" > "$RUNNER_TEMP/e2e.log" 2>&1 || { grep -E 'error:|BUILD' "$RUNNER_TEMP/e2e.log" | head -40; exit 1; }
+      - name: 누르며 찍기
+        if: ${{ !cancelled() && env.UDID != '' }}
+        env:
+          TEST_RUNNER_SHOT_DIR: ${{ github.workspace }}/shots
+        run: |
+          nohup node "$E2E/server.mjs" "$SRC/public" 8765 > "$RUNNER_TEMP/server.log" 2>&1 &
+          xcrun simctl bootstatus "$UDID" -b >/dev/null
+          xcrun simctl status_bar "$UDID" override --time '9:41' --batteryState charged --batteryLevel 100 --wifiBars 3 || true
+          xcrun simctl install "$UDID" "$RUNNER_TEMP/dd-app/Build/Products/Debug-iphonesimulator/App.app"
+          RUN="$(ls "$RUNNER_TEMP"/dd-e2e/Build/Products/*.xctestrun | head -1)"
+          t() { xcodebuild test-without-building -xctestrun "$RUN" -destination "id=$UDID" -only-testing:"ChromeE2E/ChromeFlowTests/$1" > "$RUNNER_TEMP/$1.log" 2>&1; RC=$?; grep -E 'error:|^BAR|^Test Case|TEST EXECUTE' "$RUNNER_TEMP/$1.log" | tail -12; return $RC; }
+          t test1_warm || true
+          xcrun simctl io "$UDID" recordVideo --codec h264 --force "$SHOTS/flow.mp4" >/dev/null 2>&1 & REC=$!
+          RC=0; t test2_flow || RC=$?
+          kill -INT $REC || true; wait $REC || true
+          t test3_dark || RC=$?
+          exit $RC
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: shots-${{ matrix.build }}-${{ matrix.os }}
+          path: shots
+          retention-days: 7
