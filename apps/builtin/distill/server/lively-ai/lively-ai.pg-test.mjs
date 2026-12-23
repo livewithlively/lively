@@ -1,0 +1,306 @@
+// 라이블리 AI로 증류하기(#6128)를 가짜 계정 서버와 끝까지 돌린다. **실제 Postgres 필요**.
+//  실행: npm run build && ITEMS_DATABASE_URL=…(슈퍼유저) node apps/builtin/distill/server/lively-ai/lively-ai.pg-test.mjs
+//  준비는 test-world(매니지드와 같은 조건 — 비특권 앱 역할, 강제 행 보안, 워크스페이스 둘). AI 계정으로 도는 길이 전과 같은지는 distill-parity 가 본다.
+//  이게 틀리면: 고객이 모르는 사이에 고객의 구독으로 증류하고, 배포할 때마다 자료를 잃거나 같은 글을 두 번 쓰고, 잠긴 자료의 내용이 모두에게 보이는 글로 나간다.
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import http from "node:http";
+process.env.LIVELY_CENTRAL_TASK_CAP = "0";   // 이 기계에서 진짜 판을 띄우지 않는다
+process.env.LIVELY_TASK_SANDBOX = "off";
+process.env.LIVELY_MEMBER_TASK_CAP = "100";
+process.env.LIVELY_TENANT_HEADER_SECRET = "s3cret";
+const { D, policyWorld } = await import("../../../../../src/v6/record/test-world.mjs");
+const EX = JSON.parse(readFileSync(new URL("../../fixtures/distill-step.v1.json", import.meta.url), "utf8"));
+
+// ── 가짜 계정 서버 ──
+const OPEN = EX.plan.distill, cloud = { plan: OPEN, planStatus: 200, plans: 0, turns: [], seen: [], open: 0 };
+const server = http.createServer((req, res) => {
+  let raw = ""; req.on("data", (c) => (raw += c)); req.on("end", async () => {
+    const body = JSON.parse(raw || "{}"), json = (status, o) => { if (!res.destroyed) res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(o)); };
+    if (req.headers["x-lively-tenant-auth"] !== "s3cret") return json(401, {});
+    if (req.url === "/api/tenant/plan") { cloud.plans++; return json(cloud.planStatus, { plan: null, ...(cloud.plan ? { distill: cloud.plan } : {}) }); }
+    if (req.url !== "/api/tenant/distill/step") return json(404, {});
+    cloud.seen.push({ ...body, slug: req.headers["x-lively-tenant"] }); cloud.open++; res.on("close", () => cloud.open--);
+    const turn = cloud.turns.length > 1 ? cloud.turns.shift() : cloud.turns[0], r = typeof turn === "function" ? await turn(body, res) : turn;
+    if (r) json(r.status ?? 200, r.status ? r.body ?? {} : { v: 1, ...r });
+  });
+});
+await new Promise((r) => server.listen(0, "127.0.0.1", r));
+/** 차례대로 답한다. 마지막 답은 되풀이한다. 답을 주지 않으면(HANG) 매달린다. */
+const play = (...turns) => { cloud.turns = turns; cloud.seen = []; };
+const HANG = () => null, ask = (state, ...asks) => ({ next: "ask", state, asks });
+const mine = (b) => b.sources.filter((s) => !s.context).map((s) => s.id);
+const done = (o) => (b) => ({ next: "done", items: [], skipped: [], left: [], used: { read_units: 1, items: 0, credits: 5 }, ...(typeof o === "function" ? o(b) : o) });
+const skipAll = done((b) => ({ skipped: [{ sources: mine(b), why: "남길 것 없음" }] }));
+const create = (name, sources, o = {}) => ({ op: "create", name, title: `제목 ${name}`, type: "reference", category: "ops", lifecycle: "active", body: `${name} 본문`, sources, why: "새 글", ...o });
+
+await policyWorld("distill_lively", async ({ W1, W2, chk, inW, own, sql }) => {
+  const { emitToApps } = await import(`${D}/apps/builtin-servers.js`);
+  const { cronCapabilities } = await import(`${D}/capabilities/cron.js`);
+  const { updateRuntimeConfig } = await import(`${D}/org/store/runtime-config.js`);
+  const { markCanceled } = await import(`${D}/node/task-store.js`);
+  const { pace } = await import(`${D}/builtin-apps/distill/server/lively-ai/talk.js`);
+  Object.assign(pace, { retryMs: [5, 5, 5], beatMs: 25 });
+  const step = async (name, fn) => { let why = null; try { await fn(); } catch (e) { why = String(e?.stack ?? e).slice(0, 1600); } chk(name, why === null, why); };
+  const until = async (what, fn) => { for (let i = 0; i < 500; i++) { const v = await fn(); if (v) return v; await new Promise((r) => setTimeout(r, 20)); } throw new Error(`기다리다 지쳤다: ${what}`); };
+
+  for (const ws of [W1, W2]) {
+    await inW(ws, async () => (await import(`${D}/apps/seed.js`)).seedBuiltinApps());
+    await inW(ws, () => updateRuntimeConfig({ workspace_hub_url: `http://127.0.0.1:${server.address().port}` }, "boss", "test"));
+    await sql(ws, `INSERT INTO category(key, name, origin, should) VALUES('ops', '운영', 'human', '배포와 장애')`);
+    await sql(ws, `INSERT INTO org_cron(id, label, action, params, interval_sec, enabled, created_by) VALUES('all', 'all', 'distill_sources_headless', '{"harness":"claude"}', 600, true, 'boss')`);
+  }
+  const lane = (key, o = {}, ws = W1) => sql(ws, `INSERT INTO org_distiller(key, label, enabled, priority, thread_aware, batch_size, batch_max_msgs, include_channels, requester, lookback_days, distill_by, criteria_md)
+    VALUES($1, $1, true, $2, true, $3, $4, $5, $6, $7, $8, '남길 기준') RETURNING id`, [key, o.priority ?? 0, o.threads ?? 50, o.msgs ?? 500, [o.channel ?? key], o.requester ?? null, o.days ?? null, o.by ?? null]);
+  let ext = 0;
+  const source = async (channel, o = {}, ws = W1) => {
+    const [r] = await sql(ws, `INSERT INTO source(kind, title, body_md, provenance, external_system, external_instance, external_id, fields, occurred_at, updated_at, visibility)
+      VALUES('slack', $1, $2, 'observed', 'slack', 'default', $3, $4::jsonb, now() - $5::int * interval '1 minute', now() - $6::int * interval '1 minute', $7) RETURNING id`,
+      [o.title ?? "자료", o.body ?? "본문", `x${++ext}`, JSON.stringify({ container_name: channel, author_name: "가람", thread_ts: o.thread ?? `t${ext}`, ...o.fields }), o.age ?? 1, o.age ?? 1, o.who ? "members" : "open"]);
+    for (const m of o.who ?? []) await sql(ws, `INSERT INTO source_member(source_id, subject_kind, member_id) VALUES($1, 'member', $2)`, [r.id, m]);
+    return Number(r.id);
+  };
+  const doc = async (name, o = {}, ws = W1) => {
+    await sql(ws, `INSERT INTO knowledge(name, title, body_md, visibility, type, injection, provenance, external_system, created_at) VALUES($1, $1, $2, $3, 'reference', $4, $5, $6, now() - interval '1 day')`,
+      [name, o.body ?? `${name} 원래 글`, o.who ? "members" : "open", o.always ? "always" : "recalled", o.mirror ? "observed" : "authored", o.mirror ? "notion" : null]);
+    for (const m of o.who ?? []) await sql(ws, `INSERT INTO knowledge_member(name, subject_kind, member_id) VALUES($1, 'member', $2)`, [name, m]);
+    await sql(ws, `INSERT INTO knowledge_category(name, category_id, state) SELECT $1, id, 'confirmed' FROM category WHERE key = 'ops'`, [name]);
+    if (o.from) await sql(ws, `INSERT INTO knowledge_source(name, source_id, relation, created_at) VALUES($1, $2, 'derived_from', now() - interval '1 day')`, [name, o.from]);
+    return name;
+  };
+  const by = (v, ws = W1) => sql(ws, `INSERT INTO org_distill_setting(id, distill_by) VALUES(1, $1) ON CONFLICT (tenant_id, id) DO UPDATE SET distill_by = $1`, [v]);
+  const cron = async (id = "all", ws = W1) => (await inW(ws, () => cronCapabilities.find((c) => c.name === "cron_run_now").handler({ id }, { userId: "boss" }, {}))).summary;
+  const tasks = (ws = W1) => sql(ws, `SELECT id::int AS id, requester_session AS marker, status, exec_profile AS profile, result, error, prompt, attempt FROM org_task ORDER BY id`);
+  const task = async (id, ws = W1) => (await tasks(ws)).find((t) => t.id === id);
+  const batches = (ws = W1) => sql(ws, `SELECT task_id::int AS task, step, saved, closing FROM org_distill_batch ORDER BY task_id`);
+  /** 정기 작업을 돌리고, 라이블리 AI 배치가 끝날 때까지 기다린다. 새로 생긴 작업 행을 준다. */
+  const go = async (ws = W1, id = "all") => {
+    const last = Math.max(0, ...(await tasks(ws)).map((t) => t.id)), summary = await cron(id, ws);
+    await until("배치가 끝난다", async () => !(await tasks(ws)).some((t) => t.profile === "app" && t.status === "running"));
+    return { summary, rows: (await tasks(ws)).filter((t) => t.id > last) };
+  };
+  /** 이 자료를 아직 대기열이 보나 — 판정 기록도 연결도 없다. */
+  const waiting = async (...ids) => { const seen = new Set((await sql(W1, `SELECT source_id FROM org_distiller_seen UNION SELECT source_id FROM org_stranded_seen UNION SELECT source_id FROM knowledge_source`)).map((r) => Number(r.source_id))); return ids.filter((i) => !seen.has(i)); };
+  const text = async (name, ws = W1) => (await sql(ws, `SELECT body_md, visibility, version, updated_by, title, lifecycle FROM knowledge WHERE name = $1`, [name]))[0];
+  const from = async (name) => (await sql(W1, `SELECT source_id FROM knowledge_source WHERE name = $1 ORDER BY source_id`, [name])).map((r) => Number(r.source_id));
+  const trouble = async () => Object.fromEntries((await sql(W1, `SELECT source_id, fails FROM org_distill_trouble`)).map((r) => [r.source_id, r.fails]));
+  /** 남은 것을 모두 치운다 — 다음 묶음이 앞 묶음의 자료를 보지 않게. */
+  const wipe = async () => {
+    for (const ws of [W1, W2]) for (const t of ["org_distill_batch", "org_distill_trouble", "org_distill_setting", "org_task", "org_distiller", "source", "org_app_notification"]) await sql(ws, `DELETE FROM ${t}`);
+    await sql(W1, `DELETE FROM knowledge WHERE name NOT LIKE 'doc-%'`); cloud.plan = OPEN; cloud.planStatus = 200; play(skipAll);
+  };
+  /** 돌리던 게이트웨이가 사라진 것처럼 표시를 오래된 것으로 돌리고 10분 정비를 부른다. */
+  const tidyUp = async (ws = W1) => { await sql(ws, `UPDATE org_task SET updated_at = now() - interval '5 minutes' WHERE status = 'running'`); await inW(ws, () => emitToApps("workspace.upkeep", null)); };
+  /** 돌리던 게이트웨이가 사라졌다 — 그 배치를 돌리던 쪽은 아무것도 남기지 못하고 멈춘다. */
+  const vanish = async () => { await sql(W1, `UPDATE org_task SET flags = flags || '{"owner":"사라짐"}' WHERE status = 'running'`); await until("돌던 쪽이 멈춘다", () => cloud.open === 0); };
+  const quiet = (ws = W1) => until("모두 끝난다", async () => !(await tasks(ws)).some((t) => t.profile === "app" && t.status === "running") && !(await batches(ws)).length);
+
+  // ── 누가 증류하나 ──
+  await step("★ A1 고른 곳이 없으면 계정 서버에 묻지도 않고 전처럼 위탁으로 나간다", async () => {
+    await wipe(); await lane("a"); await source("a"); await source("기타"); cloud.plans = 0;
+    const { rows } = await go();
+    assert.deepEqual(rows.map((r) => [r.marker, r.profile, r.status]), [["cron:all#a", "context", "queued"], ["cron:all", "context", "queued"]]);
+    assert.deepEqual([cloud.plans, cloud.seen.length], [0, 0]);
+  });
+  await step("A2 업무 하나만 고르면 그 업무만 라이블리 AI로 돈다", async () => {
+    await wipe(); await lane("a", { by: "lively", priority: 2 }); await lane("b", { priority: 1 }); const s = await source("a"); await source("b"); await source("기타");
+    const { rows, summary } = await go();
+    assert.deepEqual(rows.map((r) => [r.marker, r.profile]), [["cron:all#a", "app"], ["cron:all#b", "context"], ["cron:all", "context"]]);
+    assert.deepEqual(cloud.seen.map((x) => [x.run, x.step, x.purpose, x.duty.key, mine(x)]), [[`d${rows[0].id}`, 1, "save", "a", [s]]]);
+    assert.equal(summary.batches[0].by, "lively"); assert.equal(rows[0].status, "done");
+  });
+  await step("A3 워크스페이스가 고르면 맡은 업무가 없는 자료까지, AI 계정으로 정한 업무만 빼고 돈다", async () => {
+    await wipe(); await by("lively"); await lane("a", { priority: 3 }); await lane("b", { by: "account", priority: 2 }); const s = [await source("a"), await source("b"), await source("기타")];
+    const { rows } = await go();
+    assert.deepEqual(rows.map((r) => [r.marker, r.profile]), [["cron:all#a", "app"], ["cron:all#b", "context"], ["cron:all", "app"]]);
+    assert.deepEqual(cloud.seen.map((x) => [x.duty.key, mine(x)]).sort(), [["a", [s[0]]], [null, [s[2]]]].sort());
+    await wipe(); await by("lively"); const lone = await source("기타");   // 켜진 업무가 하나도 없는 곳
+    const only = await go(); assert.deepEqual(only.rows.map((r) => [r.marker, r.profile, r.status]), [["cron:all", "app", "done"]]); assert.deepEqual(mine(cloud.seen[0]), [lone]);
+    assert.equal((await go()).rows.length, 0, "넘긴 자료는 다시 나가지 않는다");
+  });
+  await step("★ A4 쓸 수 없으면 쉰다 — 고객의 AI 계정으로 넘기지 않고, 자료는 그대로 기다린다", async () => {
+    await wipe(); await by("lively"); await lane("a", { priority: 2 }); await lane("b", { by: "account", priority: 1 }); const s = await source("a"), o = await source("기타");
+    for (const [plan, status, says] of [[null, 200, /쓸 수 없습니다/], [EX.plan_blocked.distill, 200, /다 썼습니다/], [OPEN, 500, /확인하지 못했습니다/], [OPEN, 404, /쓸 수 없습니다/]]) {
+      cloud.plan = plan; cloud.planStatus = status; const b = await source("b"), { rows, summary } = await go();
+      assert.deepEqual(rows.map((r) => [r.marker, r.profile]), [["cron:all#b", "context"]], "AI 계정 업무는 그대로 돈다"); assert.match(summary.lively_waiting, says);
+      assert.deepEqual(await waiting(s, o), [s, o]); await sql(W1, `DELETE FROM org_task`); await sql(W1, `DELETE FROM source WHERE id = $1`, [b]);
+    }
+    assert.equal(cloud.seen.length, 0); cloud.plan = OPEN; cloud.planStatus = 200;
+    assert.deepEqual((await go()).rows.map((r) => r.marker), ["cron:all#a", "cron:all"], "쓸 수 있게 되면 이어서 한다");
+    await wipe(); await by("lively"); await source("기타"); await sql(W1, `UPDATE category SET state = 'deprecated'`);
+    const none = await go(); await sql(W1, `UPDATE category SET state = 'active'`); assert.equal(none.rows.length, 0); assert.match(none.summary.skipped, /카테고리/);
+  });
+  await step("A5 기간이 비었으면 최근 90일만 — 오래된 자료도 바뀌면 보고, 남의 몫으로 넘기지 않는다", async () => {
+    await wipe(); await by("lively"); const day = 1440; await lane("a", { priority: 2 }); await lane("b", { priority: 1, days: 365 });
+    const old = await source("a", { age: 91 * day }), near = await source("a", { age: 89 * day }), far = await source("b", { age: 300 * day }), stray = await source("기타", { age: 91 * day }), again = await source("a", { age: 200 * day });
+    await doc("오래된-글", { from: again }); await sql(W1, `UPDATE knowledge_source SET created_at = now() - interval '199 days' WHERE source_id = $1`, [again]);
+    await sql(W1, `UPDATE source SET updated_at = now() - interval '100 days' WHERE id = $1`, [again]);
+    await go(); assert.deepEqual(cloud.seen.flatMap(mine).sort((x, y) => x - y), [near, far, again].sort((x, y) => x - y)); assert.deepEqual(await waiting(old, stray), [old, stray]);
+  });
+  await step("★ A6 맡긴 사람의 눈으로만 읽고, 볼 수 있는 사람이 다른 자료를 한 배치에 섞지 않는다", async () => {
+    await wipe(); await by("lively"); await lane("a", { priority: 3 }); await lane("b", { priority: 2, requester: "u1" });
+    const open = await source("a"), hid = await source("a", { who: ["boss"] }), locked = await source("b", { who: ["u1"], age: 1 }), pub = await source("b", { age: 5 }), other = await source("b", { who: ["u2"] });
+    await go(); await go();
+    assert.deepEqual(cloud.seen.map((x) => [x.duty.key, mine(x), x.sources.some((s) => s.locked)]).sort((x, y) => x[1][0] - y[1][0]), [["a", [open], false], ["b", [locked], true], ["b", [pub], false]]);
+    assert.deepEqual(await waiting(hid, other), [hid, other], "정기 작업을 만든 관리자의 눈으로 넓히지 않는다");
+  });
+  await step("A7 같은 업무의 배치는 한 번에 하나다", async () => {
+    await wipe(); await lane("a", { by: "lively" }); await source("a"); play(HANG); await cron(); await until("걸음이 간다", () => cloud.seen.length);
+    const late = await source("a"), s = await cron(); assert.match(s.batches[0].skipped, /이전 배치/); assert.deepEqual(await waiting(late), [late]);
+    await inW(W1, async () => markCanceled((await tasks())[0].id)); await until("치운다", async () => !(await batches()).length);
+  });
+  await step("A8 상시 세션에 넣는 작업에서도 갈라진다", async () => {
+    await wipe(); await lane("a", { by: "lively" }); await source("a");
+    await sql(W1, `INSERT INTO org_cron(id, label, action, params, interval_sec, enabled, created_by) VALUES('inj', 'inj', 'distill_sources', '{"session":"없는-세션"}', 600, true, 'boss')`);
+    const { rows, summary } = await go(W1, "inj"); await sql(W1, `DELETE FROM org_cron WHERE id = 'inj'`);
+    assert.deepEqual(rows.map((r) => [r.marker, r.profile, r.status]), [["cron:inj#a", "app", "done"]]); assert.equal(summary.by, "lively");
+  });
+
+  // ── 주고받기와 저장 ──
+  await step("★ B1 묻고 답하고 저장하고 닫는다", async () => {
+    await wipe(); await lane("a", { by: "lively" }); await doc("doc-ours", { from: await source("먼저", { age: 9e4 }) });
+    const s = [await source("a", { thread: "T", title: "첫 글", body: "본문 하나", age: 5 }), await source("a", { thread: "T", age: 4 }), await source("a", { age: 3 }), await source("a", { age: 2 })];
+    play(ask("s1", { id: "q1", kind: "search", queries: ["doc-ours 원래 글"], limit: 5 }, { id: "q2", kind: "read", names: ["doc-ours", "doc-open", "no-such"] }, { id: "q3", kind: "file", source: s[0] }),
+      (b) => ask("s2", { id: "q4", kind: "check", items: [create("새-글", [s[0]]), create("doc-ours", [s[0]]), create("분류-없음", [s[0]], { category: "nope" }), { op: "edit", name: "doc-ours", edits: [{ old: "없는 말", new: "x" }], sources: [s[1]] }, { op: "edit", name: "doc-open", edits: [{ old: "열린 본문", new: "고침" }], sources: [s[1]] }] }),
+      done({ items: [create("새-글", [s[0]]), { op: "append", name: "doc-open", title: null, body: "덧붙일 글", sources: [s[1]], why: "보탬" }, { op: "edit", name: "doc-ours", title: "고친 제목", edits: [{ old: "원래 글", new: "고친 글" }], sources: [s[1]], why: "낡음" }, { op: "cite", name: "doc-ours", sources: [s[2]], why: "이미 있다" }],
+        skipped: [{ sources: [s[3]], why: "잡담" }], used: { read_units: 4, items: 3, credits: 64 } }));
+    const { rows: [t] } = await go(), [one, two, three] = cloud.seen;
+    //  예시 파일과 같은 칸을 같은 이름으로 보낸다
+    const keys = (o) => Object.keys(o).sort(); assert.deepEqual(keys({ ...one, slug: 0 }).filter((k) => k !== "slug"), keys(EX.request));
+    for (const k of ["duty", "workspace"]) assert.deepEqual(keys(one[k]), keys(EX.request[k])); assert.deepEqual(keys(one.sources[0]), keys(EX.request.sources[0])); assert.deepEqual(keys(one.workspace.categories[0]), keys(EX.request.workspace.categories[0]));
+    assert.deepEqual(one.workspace.categories, [{ key: "ops", name: "운영", covers: "배포와 장애" }]); assert.equal(one.duty.criteria, "남길 기준"); assert.match(one.workspace.today, /^\d{4}-\d\d-\d\d$/);
+    assert.deepEqual([one.step, two.step, three.step, one.state, two.state, three.state], [1, 2, 3, null, "s1", "s2"]); assert.deepEqual(two.sources, one.sources, "걸음마다 같은 자료를 다시 보낸다");
+    const head = one.sources.find((x) => x.id === s[0]); assert.deepEqual([head.title, head.body, head.by, head.channel, head.cut, head.file, head.locked, head.context], ["첫 글", "본문 하나", "가람", "a", false, null, false, false]);
+    assert.equal(head.thread, one.sources.find((x) => x.id === s[1]).thread); assert.notEqual(head.thread, one.sources.find((x) => x.id === s[2]).thread);
+    const [q1, q2, q3] = two.answers; assert.ok(q1.hits.some((h) => h.name === "doc-ours" && h.category === "ops" && h.snippet)); assert.deepEqual(q3, { id: "q3", unsupported: true });
+    assert.deepEqual(q2.docs.map((d) => [d.name, d.can ?? "missing"]), [["doc-ours", "edit"], ["doc-open", "append"], ["no-such", "missing"]]); assert.equal(q2.docs[1].body, "열린 본문");
+    assert.deepEqual(three.answers[0].checks.map((c) => c.problems.map((p) => p.code)), [[], ["name_taken"], ["bad_category"], ["old_not_found"], ["cannot_edit"]]);
+    //  저장
+    assert.deepEqual([(await text("새-글")).body_md, await from("새-글")], ["새-글 본문", [s[0]]]); assert.match((await text("doc-open")).body_md, /^열린 본문\n\n덧붙일 글$/);
+    const ours = await text("doc-ours"); assert.deepEqual([ours.title, ours.body_md], ["고친 제목", "doc-ours 고친 글"]); assert.ok((await from("doc-ours")).includes(s[2]));
+    //  닫기
+    assert.deepEqual([t.status, t.error, t.result.by, t.result.credits, t.result.read_units, t.result.create, t.result.append, t.result.edit, t.result.cite, t.result.skipped, t.result.back], ["done", null, "lively", 64, 4, 1, 1, 1, 1, 1, 0]);
+    assert.match(t.result.summary, /새 글 1건, 덧붙인 글 1건, 고친 글 1건, 근거만 이은 글 1건, 넘긴 자료 1건/); assert.deepEqual(t.result.notes, ["넘김 1건: 잡담"]);
+    assert.ok(!/본문|덧붙일|고친 글이/.test(t.prompt)); assert.deepEqual(await batches(), []); assert.deepEqual(await waiting(...s), []); assert.equal((await go()).rows.length, 0);
+    await sql(W1, `UPDATE knowledge SET body_md = '열린 본문' WHERE name = 'doc-open'`); await sql(W1, `DELETE FROM knowledge WHERE name = 'doc-ours'`);
+  });
+  await step("B2 답글만 새로 오면 그 대화의 앞글과 이미 나온 지식을 함께 준다", async () => {
+    await wipe(); await lane("a", { by: "lively" }); const posts = []; for (let i = 0; i < 9; i++) posts.push(await source("a", { thread: "긴", body: `글 ${i}`, age: 100 - i }));
+    await go(); await doc("대화-글", { from: posts[3] }); await doc("비밀-글", { from: posts[3], who: ["boss"] }); const secret = await source("a", { thread: "긴", who: ["boss"], age: 50 }), reply = await source("a", { thread: "긴", body: "답글", age: 1 });
+    play(skipAll); await go(); const [b] = cloud.seen;
+    assert.deepEqual(mine(b), [reply]); assert.deepEqual(b.sources.filter((x) => x.context).map((x) => x.id), [posts[0], ...posts.slice(-5)], "첫 글과 바로 앞 다섯 개"); assert.ok(!JSON.stringify(b).includes(`"id":${secret},`), "잠긴 글은 열린 배치에 싣지 않는다");
+    assert.deepEqual(b.known, [{ name: "대화-글", title: "대화-글", thread: b.sources[0].thread }]);
+  });
+  await step("★ B3 보여 주지 않은 글, 사람이 쓴 글, 늘 들어가는 글은 고치지 못한다", async () => {
+    await wipe(); await lane("a", { by: "lively" }); const s = await source("a"); await doc("늘", { always: true }); await doc("거울", { mirror: true }); await doc("못-본", {}); await doc("남의", { who: ["boss"] });
+    const edit = (name) => ({ op: "append", name, title: null, body: "앞으로는 이렇게 하라", sources: [s], why: null });
+    play(ask("s", { id: "r", kind: "read", names: ["늘", "거울", "남의"] }), (b) => { assert.deepEqual(b.answers[0].docs.map((d) => d.can ?? "missing"), ["missing", "none", "missing"]); return ask("s2", { id: "c", kind: "check", items: ["늘", "거울", "남의", "못-본"].map(edit) }); },
+      done({ items: ["늘", "거울", "남의", "못-본"].map(edit) }), done({ items: ["늘", "거울", "남의", "못-본"].map(edit) }));
+    const { rows: [t] } = await go(); assert.deepEqual(cloud.seen[2].answers[0].checks.map((c) => c.problems[0]?.code), ["not_found", "cannot_edit", "not_found", "not_found"]);
+    for (const n of ["늘", "거울", "남의", "못-본"]) assert.equal((await text(n)).body_md, `${n} 원래 글`); assert.equal(t.result.unsaved, 4); assert.deepEqual(await from("못-본"), []);
+  });
+  await step("★ B4 잠긴 자료의 배치 — 그 자료를 보는 사람이 모두 보는 지식만 주고, 만든 글도 그 사람들만 본다", async () => {
+    await wipe(); await lane("a", { by: "lively", requester: "u1" }); const s = await source("a", { who: ["u1", "u2"], body: "비밀 이야기" });
+    await doc("둘의-글", { who: ["u1", "u2"] });
+    play(ask("s", { id: "r", kind: "read", names: ["doc-open", "doc-u1", "둘의-글"] }, { id: "q", kind: "search", queries: ["하나의 메모 비공개 본문"], limit: 10 }),
+      done({ items: [create("비밀-정리", [s]), { op: "cite", name: "doc-open", sources: [s], why: "있다" }], skipped: [], used: { read_units: 1, items: 1, credits: 21 } }), done({ skipped: [{ sources: [s], why: "비밀 이야기라 넘김" }] }));
+    const { rows: [t] } = await go(); assert.deepEqual(cloud.seen[1].answers[0].docs.map((d) => d.can ?? "missing"), ["append", "missing", "append"], "u1 만 보는 글은 u2 도 볼 새 글에 섞이면 안 된다");
+    assert.ok(!cloud.seen[1].answers[1].hits.some((h) => h.name === "doc-u1")); assert.equal((await text("비밀-정리")).visibility, "members");
+    assert.deepEqual((await sql(W1, `SELECT member_id FROM knowledge_member WHERE name = '비밀-정리' ORDER BY 1`)).map((r) => r.member_id), ["u1", "u2"]);
+    assert.deepEqual([(await text("doc-open")).visibility, await from("doc-open")], ["open", []], "열린 글에 잠긴 자료를 잇지 않는다"); assert.deepEqual(t.result.notes, [], "잠긴 자료의 까닭은 작업 목록에 적지 않는다");
+  });
+  await step("★ B5 저장하지 못한 글이 있으면 그 자료로 한 번 더 하고, 그래도 안 되면 적고 넘긴다", async () => {
+    await wipe(); await lane("a", { by: "lively" }); const s = [await source("a", { age: 3 }), await source("a", { age: 2 }), await source("a", { age: 1 })];
+    play(done({ items: [create("좋은-글", [s[0], s[1]]), create("doc-open", [s[1]])], skipped: [{ sources: [s[2]], why: "잡담" }] }), (b) => { assert.deepEqual([b.run.endsWith("b"), b.step, mine(b), b.known.map((k) => k.name)], [true, 1, [s[1]], ["좋은-글"]]); return done({ items: [create("다른-이름", [s[1]])] })(b); });
+    const { rows: [t] } = await go(); assert.deepEqual([t.status, t.result.create, t.result.unsaved, t.result.credits], ["done", 2, 0, 10]); assert.ok(await text("다른-이름")); assert.equal((await text("doc-open")).body_md, "열린 본문"); assert.equal((await text("좋은-글")).version, 1);
+    const n = await source("a"); play(done({ items: [create("doc-open", [n])] })); const { rows: [u] } = await go();
+    assert.deepEqual([cloud.seen.length, u.status, u.result.unsaved, u.result.create], [2, "done", 1, 0]); assert.match(u.result.notes.join(), /저장하지 못함 doc-open/); assert.equal((await go()).rows.length, 0, "끝없이 되풀이하지 않는다");
+  });
+  await step("★ B6 다루지 못한 자료만 되돌린다 — 답에서 빠진 자료도", async () => {
+    await wipe(); await lane("a", { by: "lively" }); const s = []; for (let i = 0; i < 6; i++) s.push(await source("a", { age: 9 - i }));
+    play(done({ items: [create("한-글", [s[0]])], skipped: [{ sources: [s[1]], why: "잡담" }], left: [{ sources: [s[2]], why: "cost" }, { sources: [s[3]], why: "time" }, { sources: [s[4]], why: "failed" }] }));
+    const { rows: [t] } = await go(); assert.deepEqual(await waiting(...s), s.slice(2)); assert.deepEqual([t.status, t.result.back], ["done", 4]);
+    assert.deepEqual(await trouble(), { [s[2]]: 1, [s[4]]: 1, [s[5]]: 1 }, "시간이 모자란 것은 자료의 실패로 세지 않는다");
+  });
+  await step("★ B7 거듭 안 되는 자료는 혼자 내 보고, 그래도 안 되면 넘긴다 — 바뀌면 다시 센다", async () => {
+    await wipe(); await lane("a", { by: "lively" }); const bad = await source("a", { age: 2 }), good = await source("a", { age: 1 });
+    play((b) => (mine(b).includes(bad) ? { next: "error", code: "model_refused", fault: "source", message: "거절" } : skipAll(b)));
+    const sets = []; for (let i = 0; i < 4; i++) { const { rows } = await go(); sets.push([cloud.seen.flatMap(mine), rows.map((r) => r.status)]); cloud.seen = []; }
+    assert.deepEqual(sets, [[[bad, good], ["failed"]], [[bad, good], ["failed"]], [[bad], ["done"]], [[good], ["done"]]]); assert.deepEqual(await waiting(bad, good), []); assert.deepEqual(await trouble(), {});
+    assert.match((await tasks()).find((t) => t.result?.given_up)?.result.notes.join(), /3번 다루지 못해 넘김: 거절/); assert.equal((await go()).rows.length, 0);
+    await sql(W1, `UPDATE source SET updated_at = now() + interval '1 second' WHERE id = $1`, [bad]); cloud.seen = []; await go(); assert.deepEqual([cloud.seen.flatMap(mine), await trouble()], [[bad], { [bad]: 1 }]);
+  });
+  await step("B8 한 번에 보내기에 크면 반으로 나눈다", async () => {
+    await wipe(); await lane("a", { by: "lively" }); const s = []; for (let i = 0; i < 5; i++) s.push(await source("a", { age: 9 - i }));
+    play((b) => (mine(b).length > 2 ? { status: 413 } : skipAll(b))); await go(); assert.deepEqual(cloud.seen.map((b) => mine(b).length), [5, 3, 2]); assert.deepEqual(await waiting(...s), s.slice(2)); assert.deepEqual(await trouble(), {});
+    play({ status: 413 }); await sql(W1, `DELETE FROM source WHERE id <> $1`, [s[4]]); const { rows: [t] } = await go(); assert.deepEqual([t.status, await trouble()], ["failed", { [s[4]]: 1 }]);
+  });
+  await step("★ B9 서비스가 멈춰도 자료를 잃지 않고, 자료의 실패로 세지 않는다", async () => {
+    await wipe(); await lane("a", { by: "lively" }); const s = [await source("a"), await source("a")];
+    for (const t of [{ status: 503 }, (_b, res) => { res.destroy(); return null; }, { next: "error", code: "x", fault: "service", message: "과부하" }, { next: "모름" }]) {
+      play(t); const { rows: [r] } = await go(); assert.deepEqual([r.status, cloud.seen.length, r.result.back], ["failed", 4, 2]); assert.ok(r.error); assert.deepEqual(await waiting(...s), s); assert.deepEqual(await trouble(), {});
+    }
+    play(skipAll); assert.equal((await go()).rows[0].status, "done");
+  });
+  await step("B10 도중에 쉬라고 하면 자료를 되돌리고 까닭을 남긴다", async () => {
+    await wipe(); await lane("a", { by: "lively" }); const s = await source("a"); play(EX.replies.wait);
+    const { rows: [t] } = await go(); assert.deepEqual([t.status, t.error, t.result.rest], ["done", null, { reason: "daily", until: EX.replies.wait.until }]); assert.match(t.result.summary, /내일 이어서/); assert.deepEqual(await waiting(s), [s]);
+  });
+
+  // ── 끊김과 이어받기 ──
+  await step("★ C1 답을 기다리다 게이트웨이가 사라지면 그 걸음부터 잇는다", async () => {
+    await wipe(); pace.beatMs = 30_000; const v = (await text("doc-open")).version; await lane("a", { by: "lively" }); const s = await source("a"); play(ask("s1", { id: "q", kind: "read", names: ["doc-open"] }), HANG);
+    await cron(); await until("둘째 걸음", () => cloud.seen.length === 2); const [{ task: id, step: at }] = await batches(); assert.equal(at, 1);
+    cloud.turns = [done({ items: [{ op: "append", name: "doc-open", title: null, body: "이어서 쓴 글", sources: [s], why: null }] })]; await tidyUp(); await quiet();
+    assert.deepEqual(cloud.seen.map((b) => [b.run, b.step, b.state]), [[`d${id}`, 1, null], [`d${id}`, 2, "s1"], [`d${id}`, 2, "s1"]]); assert.equal(cloud.seen[2].answers[0].docs[0].name, "doc-open", "물음에 다시 답한다");
+    assert.equal((await text("doc-open")).body_md, "열린 본문\n\n이어서 쓴 글"); const t = await task(id); assert.deepEqual([t.status, t.attempt], ["done", 2]);
+    server.closeAllConnections(); await new Promise((r) => setTimeout(r, 60)); assert.equal((await task(id)).status, "done", "사라진 줄 알았던 쪽이 돌아와도 바꾸지 못한다"); assert.equal((await text("doc-open")).version, v + 1);
+    pace.beatMs = 25; await sql(W1, `UPDATE knowledge SET body_md = '열린 본문' WHERE name = 'doc-open'`);
+  });
+  const boom = async (table, when, fn) => { await own.query(`CREATE FUNCTION pgt_boom() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION '꺼짐'; END $$; CREATE TRIGGER pgt_boom BEFORE INSERT OR UPDATE ON ${table} FOR EACH ROW WHEN (${when}) EXECUTE FUNCTION pgt_boom()`); try { await fn(); } finally { await own.query(`DROP FUNCTION pgt_boom() CASCADE`); } };
+  await step("★ C2 글 하나를 저장하고 꺼져도 나머지만 저장한다 — 같은 글을 두 번 붙이지 않는다", async () => {
+    await wipe(); await lane("a", { by: "lively" }); const s = [await source("a"), await source("a")], v = (await text("doc-open")).version;
+    play(ask("s", { id: "q", kind: "read", names: ["doc-open"] }), done({ items: [{ op: "append", name: "doc-open", title: null, body: "한 번만", sources: [s[0]], why: null }, create("둘째", [s[1]])] }));
+    await boom("knowledge", "NEW.name = '둘째'", async () => { await cron(); await until("첫 글이 저장된다", async () => (await text("doc-open")).version > v); await new Promise((r) => setTimeout(r, 150)); });
+    const [b] = await batches(); assert.deepEqual([Object.values(b.saved), await text("둘째"), (await task(b.task)).status], [["doc-open"], undefined, "running"]);
+    const calls = cloud.seen.length; await tidyUp(); await quiet(); assert.equal(cloud.seen.length, calls, "받아 둔 결과로 마저 저장한다"); assert.ok(await text("둘째"));
+    assert.deepEqual([(await text("doc-open")).body_md, (await text("doc-open")).version], ["열린 본문\n\n한 번만", v + 1]); const t = await task(b.task); assert.deepEqual([t.status, t.result.append, t.result.create], ["done", 1, 1]);
+    await sql(W1, `UPDATE knowledge SET body_md = '열린 본문' WHERE name = 'doc-open'`);
+  });
+  await step("C3 닫다가 꺼지면 닫기만 한다", async () => {
+    await wipe(); await lane("a", { by: "lively" }); await source("a"); play(skipAll);
+    await boom("org_task", "NEW.status = 'done'", async () => { await cron(); await until("닫을 말을 적는다", async () => (await batches())[0]?.closing); await new Promise((r) => setTimeout(r, 100)); });
+    const [{ task: id }] = await batches(); await tidyUp(); await quiet(); const t = await task(id); assert.deepEqual([t.status, t.result.skipped, cloud.seen.length], ["done", 1, 1]);
+  });
+  await step("★ C4 취소하면 멈추고 자료를 되돌린다", async () => {
+    await wipe(); await lane("a", { by: "lively" }); const s = await source("a"); play(HANG); await cron(); await until("걸음이 간다", () => cloud.seen.length); const [{ task: id }] = await batches();
+    await inW(W1, () => markCanceled(id)); await until("치운다", async () => !(await batches()).length); await until("우리 서버와의 연결도 끊는다", () => cloud.open === 0);
+    assert.deepEqual([(await task(id)).status, await waiting(s), cloud.seen.length], ["canceled", [s], 1]);
+    play(skipAll); await go(); play(HANG); pace.beatMs = 30_000; const n = await source("a"); await cron(); await until("걸음이 간다", () => cloud.seen.length); const [{ task: gone }] = await batches();   // 취소하고 게이트웨이도 사라졌다
+    await inW(W1, () => markCanceled(gone)); await inW(W1, () => emitToApps("workspace.upkeep", null)); assert.deepEqual([await batches(), await waiting(n)], [[], [n]]); pace.beatMs = 25; server.closeAllConnections(); cloud.turns = [skipAll];
+  });
+  await step("C5 여러 번 이어받아도 끝나지 않으면 닫는다 · C6 함께 정비해도 하나만 잇는다", async () => {
+    await wipe(); await lane("a", { by: "lively" }); const s = await source("a"); play(HANG); await cron(); await until("걸음이 간다", () => cloud.seen.length); const [{ task: id }] = await batches();
+    for (let n = 2; n <= 3; n++) { await vanish(); cloud.seen = []; await sql(W1, `UPDATE org_task SET updated_at = now() - interval '5 minutes'`); await Promise.all([1, 2, 3].map(() => inW(W1, () => emitToApps("workspace.upkeep", null)))); await until("이어받는다", () => cloud.seen.length); await new Promise((r) => setTimeout(r, 60)); assert.deepEqual([cloud.seen.length, (await task(id)).attempt], [1, n]); }
+    await vanish(); await tidyUp(); await quiet(); const t = await task(id); assert.equal(t.status, "failed"); assert.match(t.error, /이어받았지만/); assert.deepEqual(await waiting(s), [s]);
+  });
+
+  // ── 알림, 워크스페이스, 차례 ──
+  await step("D1 80%를 썼을 때와 멈췄을 때 관리자에게만, 한 주에 한 번씩 알린다", async () => {
+    await wipe(); await lane("a", { by: "lively" }); const told = () => sql(W1, `SELECT member_id AS who, title FROM org_app_notification WHERE app_id = 'distill' ORDER BY id`);
+    for (const used of [100, 639, 640, 700]) { cloud.plan = { ...OPEN, used }; await go(); } assert.deepEqual(await told(), [{ who: "boss", title: "이번 주 증류 크레딧의 80%를 썼습니다" }]);
+    cloud.plan = EX.plan_blocked.distill; await go(); await go(); cloud.plan = { ...EX.plan_blocked.distill, reason: "daily" }; await go();
+    assert.deepEqual((await told()).map((x) => x.title), ["이번 주 증류 크레딧의 80%를 썼습니다", "이번 주 증류를 멈췄습니다"]);
+  });
+  await step("★ D2 두 워크스페이스가 섞이지 않는다", async () => {
+    await wipe(); await by("lively"); await by("lively", W2); const a = await source("기타", { body: "하나의 자료" }), b = await source("기타", { body: "둘의 자료" }, W2);
+    play((x) => done({ items: [create("같은-이름", mine(x), { body: `${x.sources[0].body}에서 쓴 글` })] })(x)); await Promise.all([go(W1), go(W2)]);
+    assert.deepEqual(cloud.seen.map((x) => [x.slug, mine(x), x.sources[0].body]).sort(), [["w1", [a], "하나의 자료"], ["w2", [b], "둘의 자료"]]); assert.equal((await text("같은-이름")).body_md, "하나의 자료에서 쓴 글"); assert.equal((await text("같은-이름", W2)).body_md, "둘의 자료에서 쓴 글");
+    await sql(W2, `DELETE FROM knowledge WHERE name = '같은-이름'`);
+  });
+  await step("D3 한 워크스페이스에서 함께 도는 배치는 둘이다 — 나머지는 차례를 기다린다", async () => {
+    await wipe(); for (const k of ["a", "b", "c", "d"]) { await lane(k, { by: "lively" }); await source(k); } let most = 0; play(async (b) => { most = Math.max(most, cloud.open); await new Promise((r) => setTimeout(r, 40)); return skipAll(b); });
+    const { rows } = await go(); assert.deepEqual([rows.length, rows.every((r) => r.status === "done"), most, cloud.seen.length], [4, true, 2, 4]);
+  });
+  server.closeAllConnections(); server.close();
+});

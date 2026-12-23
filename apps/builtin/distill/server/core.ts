@@ -11,10 +11,10 @@ export let {
 } = {} as BuiltinLively["sources"];
 export let {
   knowledgeVisWhere, hybridSearchKnowledge, listUnmappedKnowledge, moveKnowledgeCategory, assertKnowledgeAnnotatable, assertKnowledgeWritable,
-  linkManagerContradiction, dismissManagerContradiction, derivedEnforced, listCategories,
+  linkManagerContradiction, dismissManagerContradiction, derivedEnforced, listCategories, knowledgeForAllWhoSee, saveFromBatch, citeFromBatch,
 } = {} as BuiltinLively["knowledge"];
 export let { getWritingFormat, buildWritingGuideBlock, ruleLevel, isExemptKnowledge, lintWriting } = {} as BuiltinLively["writing"];
-export let { getRuntimeConfig, listIngestPolicies, listLivSecondTurnCandidates, setupHoldsDistill } = {} as BuiltinLively["org"];
+export let { getRuntimeConfig, orgTimezone, listIngestPolicies, listLivSecondTurnCandidates, setupHoldsDistill } = {} as BuiltinLively["org"];
 export let { insertCronJobIfAbsent, upsertCronJob, dropCronJobParam } = {} as BuiltinLively["cron"];
 export let {
   enqueueHeadlessTask, resolveJobRunner, explicitRunner, headlessRun, headlessHarness, HEADLESS_REQUESTER_MISSING, resolveSessionTmux, injectToSession,
@@ -31,10 +31,10 @@ export function connectCore(core: BuiltinLively): void {
   } = core.sources);
   ({
     knowledgeVisWhere, hybridSearchKnowledge, listUnmappedKnowledge, moveKnowledgeCategory, assertKnowledgeAnnotatable, assertKnowledgeWritable,
-    linkManagerContradiction, dismissManagerContradiction, derivedEnforced, listCategories,
+    linkManagerContradiction, dismissManagerContradiction, derivedEnforced, listCategories, knowledgeForAllWhoSee, saveFromBatch, citeFromBatch,
   } = core.knowledge);
   ({ getWritingFormat, buildWritingGuideBlock, ruleLevel, isExemptKnowledge, lintWriting } = core.writing);
-  ({ getRuntimeConfig, listIngestPolicies, listLivSecondTurnCandidates, setupHoldsDistill } = core.org);
+  ({ getRuntimeConfig, orgTimezone, listIngestPolicies, listLivSecondTurnCandidates, setupHoldsDistill } = core.org);
   ({ insertCronJobIfAbsent, upsertCronJob, dropCronJobParam } = core.cron);
   ({
     enqueueHeadlessTask, resolveJobRunner, explicitRunner, headlessRun, headlessHarness, HEADLESS_REQUESTER_MISSING, resolveSessionTmux, injectToSession,

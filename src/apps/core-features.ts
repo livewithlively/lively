@@ -18,6 +18,7 @@ import { audit } from "../org/store/audit.js";
 import { listIngestPolicies } from "../org/store/ingest.js";
 import { listLivSecondTurnCandidates } from "../org/store/members.js";
 import { getRuntimeConfig, getWritingFormat } from "../org/store/runtime-config.js";
+import { orgTimezone } from "../org/timezone.js";
 import { currentTenant, withTenant } from "../org/tenant-context.js";
 import {
   enqueueHeadlessTask, explicitRunner, HEADLESS_REQUESTER_MISSING, headlessHarness, headlessRun, injectToSession, resolveJobRunner, resolveSessionTmux,
@@ -77,7 +78,7 @@ export const coreFeatures = {
   /** 조직의 서술 형식. */
   writing: { getWritingFormat, buildWritingGuideBlock, ruleLevel, isExemptKnowledge, lintWriting },
   /** 조직 설정과 처음 설정의 상태. */
-  org: { getRuntimeConfig, listIngestPolicies, listLivSecondTurnCandidates, setupHoldsDistill },
+  org: { getRuntimeConfig, orgTimezone, listIngestPolicies, listLivSecondTurnCandidates, setupHoldsDistill },
   /** 정기 작업의 등록. 도는 일은 앱 서버의 jobs 에 적는다. */
   cron: { insertCronJobIfAbsent, upsertCronJob, dropCronJobParam },
   /** 사람의 AI 계정으로 도는 작업을 맡긴다. */

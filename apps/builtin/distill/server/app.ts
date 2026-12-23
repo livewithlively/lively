@@ -16,7 +16,8 @@ import { ensureZoteroPapersDistiller } from "./distill/zotero-preset.js";
 import { runClassifyKnowledgeHeadless, runClassifyKnowledgeInject } from "./jobs/classify.js";
 import { planDistillRun, runDistillHeadless, runDistillInject } from "./jobs/distill.js";
 import { runManagers } from "./jobs/manage.js";
-import { initDistillAgent } from "./schema.js";
+import { tidy } from "./lively-ai/batch.js";
+import { initDistillAgent, initLivelyDistill } from "./schema.js";
 import { openReviewHints } from "./store/managers.js";
 import { distillAgentCapabilities } from "./tools/agent.js";
 import { classifiersCapabilities } from "./tools/classifiers.js";
@@ -24,11 +25,11 @@ import { ingestDistillersCapabilities } from "./tools/ingest-distillers.js";
 import { managersCapabilities } from "./tools/managers.js";
 
 /**
- * 누가 증류하나 — 배치를 내는 쪽을 고르는 자리는 여기 하나다. 지금은 워크스페이스에 연결한 AI 계정으로 배치를 내는 방식뿐이다.
- *  우리 API 서버가 증류하는 방식이 생기면 여기에 더하고 워크스페이스마다 고른다.
+ * 정기 작업. 자료를 지식으로 만드는 두 작업은 업무마다 누가 증류하는지 보고 갈라진다(#6128 lively-ai/use.ts) — 연결한 AI 계정으로 배치를 내거나,
+ *  라이블리 AI와 주고받으며 이 게이트웨이 안에서 돌린다. 카테고리 붙이기와 관리기는 아직 AI 계정뿐이다.
  */
-const byWorkspaceAi: NonNullable<BuiltinAppServer["jobs"]> = {
-  distill_sources: runDistillInject,
+const jobs: NonNullable<BuiltinAppServer["jobs"]> = {
+  distill_sources: (params, job) => runDistillInject(params, job.id, job.created_by ?? null),
   distill_sources_headless: (params, job) => runDistillHeadless(params, job.id, job.created_by ?? null),
   classify_knowledge: runClassifyKnowledgeInject,
   classify_knowledge_headless: (params, job) => runClassifyKnowledgeHeadless(params, job.id, job.created_by ?? null),
@@ -60,13 +61,13 @@ const withFormerName = (t: Capability): Capability => t.name.startsWith("org_dis
 
 export const server: BuiltinAppServer = {
   tools: [...distillAgentCapabilities, ...ingestDistillersCapabilities, ...classifiersCapabilities, ...managersCapabilities].map(withFormerName),
-  jobs: byWorkspaceAi,
+  jobs,
   events: {
     "collect.enabled": ({ app, actor, source, via }) => ensureImportDistiller(app, actor, source, via),
     "collector.saved": onCollectorSaved,
     "file.ingested": ({ uploader }) => ensureLocalFilesDistillerOnce(uploader),
     "welcome.categories": onWelcomeCategories,
-    "workspace.upkeep": () => upkeep(),
+    "workspace.upkeep": async () => { await tidy(); await upkeep(); },
     "agent.stage": () => settleDuties(),
     "agent.duties": ({ agent }) => dutiesOf(agent),
   },
@@ -81,5 +82,5 @@ export const server: BuiltinAppServer = {
   //  에이전트를 멈추거나 물러나게 하는 일도 그대로 받는다 — 앱을 다시 켰을 때 쉬어야 할 업무가 돌지 않게.
   whileOff: ["collect.enabled", "collector.saved", "file.ingested", "welcome.categories", "distill.legacyTaskRules", "agent.stage", "agent.duties"],
   //  프리셋 레인(내 컴퓨터 · GitHub · 피그마)에 저장된 옛 문구를 글자 그대로 같을 때만 새 문구로 옮긴다(#4824). 사람이 고친 줄은 그대로다.
-  boot: { schema: initDistillAgent, migrate: migrateDistillerPresetTextSafe },
+  boot: { schema: async () => { await initDistillAgent(); await initLivelyDistill(); }, migrate: migrateDistillerPresetTextSafe },
 };
