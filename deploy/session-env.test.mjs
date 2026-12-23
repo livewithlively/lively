@@ -78,6 +78,33 @@ const HOME = fs.mkdtempSync(path.join(os.tmpdir(), "lvly-env-"));
   ok("② PATH 상속은 표면이 고른다 — 「다르다」가 아니라 「고른다」");
 }
 
+// ── ②b 고정판(#6782) — 이미지가 판을 굳힌 표면에서만 홈보다 앞선다 ─────────
+{
+  const claudeOf = (home, seed) => execFileSync("bash", ["-c", `set -euo pipefail
+. ${JSON.stringify(LIB)}
+lvly_session_env "tester" ${JSON.stringify(home)} --inherit-path
+command -v claude; printf '%s' "\${DISABLE_AUTOUPDATER:-없음}"`], { env: { PATH: "/usr/bin:/bin", HOME: home, ...seed }, encoding: "utf8" }).split("\n");
+  const exe = (dir) => { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, "claude"), "#!/bin/sh\n", { mode: 0o755 }); return path.join(dir, "claude"); };
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "lvly-pin-")), mine = exe(path.join(home, ".local", "bin"));
+  const pinned = path.join(home, "pinned"), fixed = exe(pinned);
+
+  assert.deepEqual(claudeOf(home, { LVLY_PINNED_BIN: pinned }), [fixed, "1"], "고정판이 있는데 홈의 자기 갱신본이 뜬다");
+  ok("②b 고정판이 있으면 홈 설치본보다 앞서고 자기 갱신을 끈다");
+
+  const withPin = envAfter({ home, seed: { LVLY_PINNED_BIN: pinned } }).PATH, without = envAfter({ home, seed: { LVLY_PINNED_BIN: "/none" } }).PATH;
+  assert.equal(withPin, `${pinned}:${without}`, "고정판 자리만 앞에 더해야 한다 — 멤버가 깐 codex 등의 자리는 그대로다");
+  ok("②b 앞에 한 자리만 더한다(멤버 npm 전역 · lively CLI 자리 보존)");
+
+  assert.deepEqual(claudeOf(home, { LVLY_PINNED_BIN: path.join(home, "none") }), [mine, "없음"], "고정판이 없는 박스의 자기 갱신(#1023)이 깨졌다");
+  ok("②b 고정판이 없으면 종전 그대로(셀프호스트 무회귀)");
+
+  //  게스트는 하네스를 나중에 받는다. 그 전에는 표식이 끊긴 링크다.
+  const empty = path.join(home, "empty"); fs.mkdirSync(empty); fs.symlinkSync(path.join(home, "gone"), path.join(empty, "claude"));
+  assert.deepEqual(claudeOf(home, { LVLY_PINNED_BIN: empty }), [mine, "없음"], "끊긴 링크를 고정판으로 보았다");
+  ok("②b 끊긴 링크는 고정판으로 치지 않는다");
+  fs.rmSync(home, { recursive: true, force: true });
+}
+
 // ── ③ 통과 항목 — 설정된 것만 손댄다(미설정이면 종전 동작) ─────────────────
 {
   const bare = envAfter({ home: HOME });
