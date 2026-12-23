@@ -320,6 +320,8 @@ export function mountAiAccountPane(host: HTMLElement, o: { tab?: AiAccountTab } 
     const can = d.central ? !!a && installed : d.local ? typeof pc?.aiPcLogin === 'function' : d.remoteAi === true;
     if (!d.online) return row(key, name, null, status('off', '꺼져 있음'), []);
     const login = (): void => sessionLogin(d, key, id, installed);
+    //  내 컴퓨터의 격리 실행 — 따로 로그인하지 않아도 위의 내 계정으로 돈다. 다른 계정을 쓰고 싶을 때만 여기서 로그인한다.
+    if (installed && d.lent?.includes(key)) return row(key, name, el('span', { class: 'v2ac-ml', text: '내 계정으로 실행합니다' }), null, [can ? manage(id, name, [['다른 계정으로 로그인', login]]) : null], id);
     if (on === true) {
       const mail = el('span', { class: 'v2ac-ml' });
       if (d.central && a?.scope === 'shared') mail.textContent = '이 서버 공용 계정'; else readMail(d, key, mail);
