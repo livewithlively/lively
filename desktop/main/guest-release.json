@@ -1,0 +1,173 @@
+{
+ "version": "2026.12.23-2",
+ "base": "https://github.com/livewithlively/lively/releases/download/guest-2026.12.23-2/",
+ "platforms": {
+  "darwin-arm64": {
+   "session": "659abce5",
+   "files": [
+    {
+     "name": "vmlinuz",
+     "asset": "darwin-arm64-vmlinuz",
+     "size": 30959552,
+     "sha256": "9a2e391bedc400db518c981af74177c59afb6698bb64a9f4e4d6e6e4db0ca87d"
+    },
+    {
+     "name": "initrd.img",
+     "asset": "darwin-arm64-initrd.img",
+     "size": 10646885,
+     "sha256": "75e32028fe551ed03b44586337797e3de37710f9a864d4785135c6a0fe5c2cb8"
+    },
+    {
+     "name": "system.squashfs",
+     "asset": "darwin-arm64-system.squashfs",
+     "size": 243056640,
+     "sha256": "15b23ebdb6141b74f16fa26077773c9f81fe5e828f646f5bd7aa9cb04cb69215"
+    },
+    {
+     "name": "session.squashfs",
+     "asset": "darwin-arm64-session.squashfs",
+     "size": 430829568,
+     "sha256": "38e4732e5b7f77b2b11ae52f178c1fc9bbc4ab1040b6d2d65c28fdd14103749b"
+    }
+   ],
+   "harnesses": [
+    {
+     "id": "claude",
+     "name": "Claude Code",
+     "vendor": "Anthropic",
+     "terms": "https://www.anthropic.com/legal/commercial-terms",
+     "version": "2.1.353",
+     "bytes": 128777490,
+     "files": [
+      {
+       "url": "https://downloads.claude.ai/claude-code-releases/2.1.353/linux-arm64/claude.zst",
+       "sha256": "936c94327bf4a5adfdb073941fd44312425f7456a33b165c7ad8043f5cbe7763",
+       "kind": "zst",
+       "to": "bin/claude"
+      }
+     ],
+     "links": [],
+     "bin": "bin/claude"
+    },
+    {
+     "id": "codex",
+     "name": "Codex",
+     "vendor": "OpenAI",
+     "terms": "https://openai.com/policies/terms-of-use",
+     "version": "0.179.0",
+     "bytes": 164370550,
+     "files": [
+      {
+       "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.179.0.tgz",
+       "sha256": "5d4c949982396e7cdab06646913bd7b45349021d533658bc35adb5c0ab638363",
+       "kind": "tgz",
+       "strip": 1,
+       "to": "lib/node_modules/@openai/codex"
+      },
+      {
+       "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.179.0-linux-arm64.tgz",
+       "sha256": "8a712f8d26f108851f47c6c0ae84d6992b2e885bf5ef7754327824226307c233",
+       "kind": "tgz",
+       "strip": 1,
+       "to": "lib/node_modules/@openai/codex/node_modules/@openai/codex-linux-arm64"
+      }
+     ],
+     "links": [
+      {
+       "at": "bin/codex",
+       "to": "lib/node_modules/@openai/codex/bin/codex.js"
+      }
+     ],
+     "bin": "bin/codex"
+    }
+   ]
+  },
+  "win32-x64": {
+   "session": "659abce5",
+   "files": [
+    {
+     "name": "vmlinuz",
+     "asset": "win32-x64-vmlinuz",
+     "size": 12199872,
+     "sha256": "13ded5fca1b02fa7d147024193ada49840330bbd75383be2559ad0d68a49a04b"
+    },
+    {
+     "name": "initrd.img",
+     "asset": "win32-x64-initrd.img",
+     "size": 11173821,
+     "sha256": "6a8edefafc9ba0cd0f858f0bf60f263d18a2338d3c05450253284ba4e436089e"
+    },
+    {
+     "name": "system.squashfs",
+     "asset": "win32-x64-system.squashfs",
+     "size": 330264576,
+     "sha256": "5eab555a3c2f88cf95f0d47c4a263c3f145744ad7e11f23447d31f9db529f220"
+    },
+    {
+     "name": "session.squashfs",
+     "asset": "win32-x64-session.squashfs",
+     "size": 437784576,
+     "sha256": "608e16a1cc6a4430a771a52a1dade41aef670a13e32c3bb41c074c0d81d96e0d"
+    },
+    {
+     "name": "qemu.tar.gz",
+     "asset": "win32-x64-qemu.tar.gz",
+     "size": 99094933,
+     "sha256": "7536ce3233bd2ef753228cf5d12e3f52be4502013594230b11f3f32dee85dafe",
+     "unpack": "qemu"
+    }
+   ],
+   "harnesses": [
+    {
+     "id": "claude",
+     "name": "Claude Code",
+     "vendor": "Anthropic",
+     "terms": "https://www.anthropic.com/legal/commercial-terms",
+     "version": "2.1.353",
+     "bytes": 129882976,
+     "files": [
+      {
+       "url": "https://downloads.claude.ai/claude-code-releases/2.1.353/linux-x64/claude.zst",
+       "sha256": "95c3acaccb362875218c36a2bb9f8f3019a7b92298f9bedbbcfc1bc4fa561bb2",
+       "kind": "zst",
+       "to": "bin/claude"
+      }
+     ],
+     "links": [],
+     "bin": "bin/claude"
+    },
+    {
+     "id": "codex",
+     "name": "Codex",
+     "vendor": "OpenAI",
+     "terms": "https://openai.com/policies/terms-of-use",
+     "version": "0.179.0",
+     "bytes": 161977538,
+     "files": [
+      {
+       "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.179.0.tgz",
+       "sha256": "5d4c949982396e7cdab06646913bd7b45349021d533658bc35adb5c0ab638363",
+       "kind": "tgz",
+       "strip": 1,
+       "to": "lib/node_modules/@openai/codex"
+      },
+      {
+       "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.179.0-linux-x64.tgz",
+       "sha256": "d30846a4ec4cf6176887936b204af7cf2125c06869958194856a4cc5d08e4810",
+       "kind": "tgz",
+       "strip": 1,
+       "to": "lib/node_modules/@openai/codex/node_modules/@openai/codex-linux-x64"
+      }
+     ],
+     "links": [
+      {
+       "at": "bin/codex",
+       "to": "lib/node_modules/@openai/codex/bin/codex.js"
+      }
+     ],
+     "bin": "bin/codex"
+    }
+   ]
+  }
+ }
+}
