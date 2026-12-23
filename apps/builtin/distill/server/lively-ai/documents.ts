@@ -1,7 +1,7 @@
 // 우리 서버가 돌려준 글을 지식으로 저장한다(#6128). 저장할 수 있는지 미리 묻는 물음(check)에도 여기서 답한다.
 //  «저장할 수 있나» 는 저장과 같은 길을 끝까지 지난 뒤 확정하기 직전에 되돌려서 안다. 검사를 따로 두면 확인은 됐는데 저장이 안 되는 글이 생긴다.
 import type { BatchSave } from "../../../../../src/capabilities/knowledge/batch-save.js";
-import { citeFromBatch, itemsPool, knowledgeForAllWhoSee, saveFromBatch } from "../core.js";
+import { citeFromBatch, itemsPool, knowledgeForAllWhoSee, orgTimezone, saveFromBatch } from "../core.js";
 import { DISTILL_RULES } from "../distill/distill-tools.js";
 import { KNOWLEDGE_TYPES } from "../distill/lean/schema.js";
 import type { Can, DutyOut, Item, Problem } from "./contract.js";
@@ -34,13 +34,13 @@ export async function cards(names: readonly string[], b: Pick<Scope, "ids" | "hi
   //  distilled = 증류가 만든 글인가. 근거 자료와 함께 태어난 지식이다. 사람이 쓴 글에 나중에 근거가 이어진 것은 아니다.
   //   함께 태어났으면 이은 때가 만든 때와 같다(한 트랜잭션이다). 2026-10-17에 저장과 연결이 하나가 됐다(#4824). 그 전에는 저장하고 나서 따로 이었으므로, 배포된 날까지 넉넉히 잡아 그때의 글만 10분까지 본다.
   const { rows } = await itemsPool.query(
-    `SELECT k.name, k.title, k.type, k.version, to_char(k.updated_at, 'YYYY-MM-DD') AS updated, COALESCE(k.body_md, '') AS body,
+    `SELECT k.name, k.title, k.type, k.version, to_char(k.updated_at AT TIME ZONE $2, 'YYYY-MM-DD') AS updated, COALESCE(k.body_md, '') AS body,
             (SELECT c.key FROM knowledge_category kc JOIN category c ON c.id = kc.category_id WHERE kc.name = k.name AND kc.state <> 'rejected' LIMIT 1) AS category,
             (k.lifecycle IN ('active', 'pending') AND k.provenance <> 'observed' AND COALESCE(btrim(k.external_system), '') = '') AS ours,
             EXISTS (SELECT 1 FROM knowledge_revision r WHERE r.name = k.name AND r.status = 'pending' AND r.mode = 'staged') AS reviewing,
             EXISTS (SELECT 1 FROM knowledge_source ks WHERE ks.name = k.name AND ks.relation = 'derived_from' 
               AND (ks.created_at <= k.created_at OR (k.created_at < '2026-10-20' AND ks.created_at <= k.created_at + interval '10 minutes'))) AS distilled
-       FROM knowledge k WHERE k.name = ANY($1::text[]) AND k.injection <> 'always' AND k.is_folder IS NOT TRUE`, [ask]);
+       FROM knowledge k WHERE k.name = ANY($1::text[]) AND k.injection <> 'always' AND k.is_folder IS NOT TRUE`, [ask, await orgTimezone()]);
   const all = rows as Array<Omit<Card, "can"> & { ours: boolean; distilled: boolean }>, seen = await knowledgeForAllWhoSee(all.map((r) => r.name), b.ids);
   return new Map(all.filter((r) => seen.has(r.name)).map(({ ours, distilled, ...r }) => [r.name, { ...r, version: Number(r.version), can: !ours || r.reviewing ? "none" : distilled ? "edit" : "append" }]));
 }
