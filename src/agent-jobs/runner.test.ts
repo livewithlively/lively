@@ -106,7 +106,7 @@ interface Seen {
   /** 시작 실패 보고(#4829 boot-failed) — 비밀 · 본문. */
   failed: Array<{ auth: string | undefined; body: Record<string, unknown> }>;
   /** #5101 대화 기록 보고 — 받은 시각 · 비밀 · 내용 형식 · 대화 id 머리 · 본문(바이트). */
-  transcripts: Array<{ at: number; auth: string | undefined; type: string | undefined; conv: string | string[] | undefined; body: Buffer }>;
+  transcripts: Array<{ at: number; auth: string | undefined; type: string | undefined; conv: string | string[] | undefined; /** 격리 실행의 중계가 떼는 이름으로 보낸 머리 */ cut: string[]; body: Buffer }>;
 }
 
 /** 가짜 게이트웨이 — 시나리오별 응답. */
@@ -158,7 +158,7 @@ async function gateway(o: {
         return json(200, { cancel: o.cancelAfterTicks !== undefined && seen.ticks.length >= o.cancelAfterTicks && fs.existsSync(o.record) });
       }
       if (req.url === "/api/agent-jobs/1/transcript") {
-        seen.transcripts.push({ at: Date.now(), auth: req.headers.authorization, type: req.headers["content-type"], conv: req.headers["x-lvly-conversation"], body: raw });
+        seen.transcripts.push({ at: Date.now(), auth: req.headers.authorization, type: req.headers["content-type"], conv: req.headers["x-lively-conversation"], cut: Object.keys(req.headers).filter((k) => k.startsWith("x-lvly-")), body: raw });
         if (o.transcriptStatus) return json(o.transcriptStatus, { error: "거절" });
         return json(200, { ok: true, stored: !o.transcriptNotStored });
       }
@@ -647,6 +647,7 @@ await t("T1(#5101) API 키 작업 — 끝나면 설정 폴더 projects/ 아래 �
     assert.equal(await runBoot(g.port), 0);
     assert.equal(g.seen.transcripts.length, 1, "한 번");
     const tr = g.seen.transcripts[0]!;
+    assert.deepEqual(tr.cut, [], "고객 컴퓨터의 격리 실행은 x-lvly- 로 시작하는 머리를 모두 뗀다(lvly-cloud guest 의 relay.mjs)");
     assert.equal(tr.auth, "Bearer CALLBACK-SECRET"); assert.equal(tr.type, "application/gzip");
     assert.equal(tr.conv, SID, "하네스가 밝힌 대화 id");
     const h = JSON.parse(fs.readFileSync(record, "utf8"));

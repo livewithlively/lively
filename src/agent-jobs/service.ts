@@ -595,7 +595,7 @@ export async function transcriptGate(id: number, presented: string, d: Pick<Agen
 }
 
 /**
- * 판의 대화 기록 보고(#5101) — API 키 작업의 하네스 대화 파일(gzip 본문 · 머리 x-lvly-conversation 에 대화 id)을 그 작업 행에 보관한다.
+ * 판의 대화 기록 보고(#5101) — API 키 작업의 하네스 대화 파일(gzip 본문 · 머리 x-lively-conversation 에 대화 id)을 그 작업 행에 보관한다.
  *  판은 결과(onResult)보다 **먼저** 올린다 — 결과가 곧바로 형식 재시도(같은 대화를 잇는 작업)를 낳으면 그 작업의 첫 말이 이 기록을 읽는다.
  *  콜백 비밀로 연다(박동 · 결과와 같은 문) · 도는 API 키 작업만 적는다(구독 작업의 대화는 그 사람의 홈에 남는다 — store 조건). #5082 도커 실행면이면
  *  구독 작업도 적는다(그 실행면은 projects/ 를 작업마다 덮어 대화가 홈에 남지 않는다 — subscriptionTranscripts).
@@ -615,7 +615,7 @@ async function bundleOf(body: unknown, conversation: unknown): Promise<{ conv: s
   if (!Buffer.isBuffer(body) || body.length < 2 || body[0] !== 0x1f || body[1] !== 0x8b) throw new HttpError(400, "대화 기록은 gzip 본문이어야 합니다");
   if (body.length > TRANSCRIPT_GZ_MAX) throw new HttpError(413, `대화 기록이 상한(${TRANSCRIPT_GZ_MAX} 바이트)을 넘습니다`);
   const conv = convIdOf(Array.isArray(conversation) ? conversation[0] : conversation);
-  if (!conv) throw new HttpError(400, "대화 id(x-lvly-conversation)가 없습니다");
+  if (!conv) throw new HttpError(400, "대화 id(x-lively-conversation)가 없습니다");
   //  풀린 글은 모으지 않고 세기만 한다 — 64MB 를 통째로 메모리에 풀지 않는다(게이트웨이는 여러 워크스페이스가 함께 쓴다).
   const zlib = await import("node:zlib");
   const raw = await new Promise<number>((resolve, reject) => {
