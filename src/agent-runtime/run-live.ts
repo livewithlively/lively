@@ -8,7 +8,7 @@ import { runChoiceOf } from "../v6/record/run-setup.js";
 import { capsOf, computeSpent, room } from "./box-live.js";
 import { currentWorkspaceId } from "./ports.js";
 import { runDriver } from "./run-driver.js";
-import type { RunSeat } from "./run-place.js";
+import { inGuest, type RunSeat } from "./run-place.js";
 import { leaveAtEnd, leaveNow, openSave, readyAt, runEffect, savePoint, savesFor, startAt, type SaveDeps } from "./run-saves.js";
 import type { TransferBackend } from "./transfer-control.js";
 import type { Candidate, Seat } from "./turn-transfer.js";
@@ -75,7 +75,7 @@ export function eitherBackend(box:TransferBackend,run:TransferBackend):TransferB
 
 // ── 저장 지점 ──
 /** 노드에서 도는 실행이고 중앙이 이을 수 있을 때만 둔다. 이을 수 없는 실행을 연결이 끊겼다고 멈추지 않는다. */
-const guarded=async(s:RunSeat)=>!!s.node && nodeSupports(s.node,"exec") && await centralRuns() && !await computeSpent();
+const guarded=async(s:RunSeat)=>!!s.node && !inGuest(s) && nodeSupports(s.node,"exec") && await centralRuns() && !await computeSpent();
 const watch=async()=>(await import("./execution-watch.js")).runs;
 const deps:SaveDeps={pack:async()=>({loader:PACK_LOADER,code:await packCode()}),guarded,
   guard:{hold:async s=>(await watch()).hold(s),begin:async s=>(await watch()).begin(s),free:async s=>(await watch()).free(s),adopt:async s=>(await watch()).adopt(s)}};

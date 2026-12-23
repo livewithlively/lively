@@ -4,7 +4,7 @@ import { itemsPool, one, withTx } from "../db/client.js";
 import type { Placement } from "./executor.js";
 import { dropSegment, lockConversation } from "./store.js";
 import { banLease, confirmedAt, lastConfirmed, leaseOf, leaseSpent } from "./execution-lease.js";
-import { arrived, jobOfAttempt, leaving, mayRun, nodeOf, runAttempt, runSeat, type RunSeat } from "./run-place.js";
+import { arrived, inGuest, jobOfAttempt, leaving, mayRun, nodeOf, runAttempt, runSeat, type RunSeat } from "./run-place.js";
 import { carriedPoint, restoreTalk } from "./run-saves.js";
 import type { Runtime } from "./runtime.js";
 import type { TransferBackend } from "./transfer-control.js";
@@ -36,8 +36,8 @@ export function runDriver(d:RunDeps):TransferBackend {
   return {
     now:d.now, resolve:runAttempt, mayRun, startsOnAccept:()=>true,
     async current(a) { const s=await runSeat(a.run).catch(()=>undefined); return s===undefined ? "unknown" : s?.live ? "active" : "cancelled"; },
-    async allowed(from,to,need) { const s=await runSeat(from.run); return !!s && from.identity===to.identity && await d.allowed(s,to.place,need); },
-    async seats(a) { const s=await runSeat(a.run); return s ? d.candidates(s,a) : []; },
+    async allowed(from,to,need) { const s=await runSeat(from.run); return !!s && !inGuest(s) && from.identity===to.identity && await d.allowed(s,to.place,need); },
+    async seats(a) { const s=await runSeat(a.run); return s && !inGuest(s) ? d.candidates(s,a) : []; },
     relayAvailable:async()=>false, resizeAvailable:async()=>false,
     // 작업의 메모리는 작업 대기열이 띄울 때 잡는다(agent-jobs/service dispatch). 끝내 못 잡으면 다른 자리로 돌린다.
     reserve:async to=>at(to.place) ? {id:"run-"+to.attempt,attempt:to.attempt,place:to.place,expiresAt:d.now()+HOLD_MS} : null,
