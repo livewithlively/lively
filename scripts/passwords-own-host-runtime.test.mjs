@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// 암호 관리 화면은 **자기 자리에만** 다시 그린다 — 실제 화면 모듈(web/v2/passwords.ts)을 묶어 진짜 DOM 에서 돌린다(#5999).
-//  실행: node scripts/passwords-own-host-runtime.test.mjs   (고치기 전 소스로: SRC_ROOT=<옛 나무> node …)
+// 암호 관리 화면은 **자기 자리에만** 다시 그린다 — 실제 앱 화면(apps/builtin/passwords/ui/)을 묶어 진짜 DOM 에서 돌린다(#5999).
+//  실행: node scripts/passwords-own-host-runtime.test.mjs
 //
 // 왜(운영 실측 · 윤상민 2026-12-15 «전체 화면이 암호 관리로 바뀌었고 … 연결 화면 + 브라우저는 사라져 있음 · 버그 너무 심각»):
 //  셸은 탭마다 가운데 자리 하나에 화면을 갈아 그린다. 암호 관리 모듈은 마지막으로 그린 자리를 쥐고 있었고, «목록이 바뀌었다»
@@ -17,34 +17,35 @@
 //  | 암호 관리(돌아온 뒤)         | 신호                              | 다시 반응한다(가드가 화면을 영영 죽이지 않는다)   | P6 |
 //  | (자리가 문서에서 떨어짐)     | 신호                              | 아무것도 하지 않는다(종전 그대로)                 | P7 |
 //  | 빈 자리(셸이 막 비웠다)      | 신호                              | 그리지 않는다 — 새 판정이 «빈 자리» 를 만나는 행  | P8 |
+//  | 암호 관리(입구 mount 로 섰다) | 같은 창의 주소가 ?item=<id> 로    | 다시 읽고 그 로그인을 연다                        | P9 |
+//  | 암호 관리(입구 mount 로 섰다) | 다른 창의 주소가 바뀜             | 아무것도 하지 않는다                              | P9 |
+//  | 읽는 사이 셸이 치웠다         | 늦은 답                           | 그리지 않는다                                     | P10 |
 //
 // 단언은 부작용으로 한다 — 그 자리의 맨 위 요소가 무엇인가 · 서버(/api/ui/vault/state)를 몇 번 불렀나. 배선: P1 이 «암호 관리가 실제로 섰고
 //  서버를 불렀다» 를 먼저 본다(관측 장치가 죽어 있으면 나머지 행이 빈 채로 통과한다).
 // 크롬이 없는 면에서는 건너뛴다(종료코드 0).
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
 import path from "node:path";
 import { buildSync } from "esbuild";
+import { LIVELY_NAMES } from "./app-ui-load.mjs";
 import { BREATHE_URL, dumpDom, findChrome, readOut } from "./headless-chrome.mjs";
 
-const HERE = path.resolve(import.meta.dirname, "..");
-const ROOT = process.env.SRC_ROOT || HERE;
+const ROOT = path.resolve(import.meta.dirname, "..");
 const chrome = findChrome();
 if (!chrome) { console.log("skip  크롬을 못 찾아 건너뜁니다(CHROME_BIN 으로 지정)"); process.exit(0); }
-if (!existsSync(path.join(ROOT, "web/v2/passwords.ts"))) { console.log("FAIL P0 web/v2/passwords.ts 가 없다\n\n0 passed, 1 failed"); process.exit(1); }
 const bundle = buildSync({
-  stdin: { contents: "import * as P from './web/v2/passwords.ts'; import { state } from './web/lib/state.ts'; export const renderPasswords = P.renderPasswords; export { state };", resolveDir: ROOT, loader: "ts" },
-  bundle: true, format: "iife", globalName: "PW", write: false, platform: "browser", target: "es2020", logLevel: "silent", nodePaths: [path.join(HERE, "node_modules")],
-}).outputFiles[0].text;
+  stdin: { contents: "export { mount } from './apps/builtin/passwords/ui/main.ts'; export { renderPasswords } from './apps/builtin/passwords/ui/app.ts'; export { state } from './web/lib/state.ts';", resolveDir: ROOT, loader: "ts" },
+  bundle: true, format: "iife", globalName: "PW", write: false, platform: "browser", target: "es2020", logLevel: "silent", alias: LIVELY_NAMES, outdir: "out",
+}).outputFiles.find((f) => f.path.endsWith(".js")).text;
 
 async function PAGE_MAIN() {
   const R = {};
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms)).then(() => window.__breathe());
   const srv = { stateCalls: 0, hang: null, fail: false };
   const J = (o, status) => new Response(JSON.stringify(o), { status: status || 200, headers: { "content-type": "application/json" } });
-  const VSTATE = { me: "u1", via: "web", this_device: null, groups: [], legacy_teams: [], items: [], devices: [], tombstones: [], waiting_pairs: [] };
+  const VSTATE = { me: "u1", via: "web", this_device: null, groups: [], legacy_teams: [], items: [{ id: "vi_a", owner: "group:g1", title: "깃허브", hosts: ["github.com"], ai_policy: "ask", note: null, fields: ["password"], username: null, updated_at: null, last_used_at: null, updated_by: null, store: "server" }], devices: [], tombstones: [], waiting_pairs: [] };
   window.fetch = async (url) => {
-    const p = new URL(String(url), location.href).pathname;
+    const p = new URL(String(url), location.href).pathname.replace(/^\/[A-Z]:/, "");   // 윈도우의 file 주소는 드라이브가 앞에 붙는다
     if (p === "/api/ui/vault/state") {
       srv.stateCalls++;
       if (srv.hang) await srv.hang;
@@ -129,6 +130,31 @@ async function PAGE_MAIN() {
     await changed();
     return { stood, calls: srv.stateCalls - before };
   });
+  await step("p9", async () => {
+    const h = mkHost(); let route = "#/passwords";
+    const off = PW.mount(h, { app: "passwords", shell: { route: () => route, classic: false } });
+    await settle(h);
+    const stood = isPw(h); const before = srv.stateCalls;
+    location.hash = "#/connect"; await sleep(80);
+    const otherTab = srv.stateCalls - before;
+    route = "#/passwords?item=vi_a"; location.hash = route; await sleep(80); await settle(h);
+    const r = { stood, otherTab, calls: srv.stateCalls - before, open: h.firstElementChild.classList.contains("has-sel") };
+    off(); route = "#/passwords"; location.hash = route; await sleep(80);
+    r.kids = h.childElementCount; r.afterOff = srv.stateCalls - before - r.calls;
+    h.remove();
+    return r;
+  });
+  await step("p10", async () => {
+    const h = mkHost();
+    let release; srv.hang = new Promise((r) => { release = r; });
+    const off = PW.mount(h, { app: "passwords", shell: { route: () => "#/passwords", classic: false } });
+    const during = isPw(h);
+    off();
+    release(); srv.hang = null; await sleep(120);
+    const r = { during, kids: h.childElementCount };
+    h.remove();
+    return r;
+  });
   document.getElementById("out").textContent = JSON.stringify(R) + "ENDRESULT";
 }
 
@@ -191,6 +217,12 @@ t("P7 자리가 문서에서 떨어져 있으면 신호에 아무것도 하지 �
 t("P8 ★ 셸이 막 비운 자리에는 신호로 그리지 않는다(다른 화면이 서려는 자리다)", () => {
   const r = got("p8");
   assert.deepEqual(r, { kids: 0, calls: 0 }, "★ 빈 자리를 자기 자리로 보고 그렸다");
+});
+t("P9 같은 창의 주소가 ?item= 으로 바뀌면 그 로그인을 열고, 다른 창의 이동과 치운 뒤에는 읽지 않는다", () => {
+  assert.deepEqual(got("p9"), { stood: true, otherTab: 0, calls: 1, open: true, kids: 0, afterOff: 0 });
+});
+t("P10 읽는 사이 셸이 치우면 늦은 답이 와도 그리지 않는다", () => {
+  assert.deepEqual(got("p10"), { during: true, kids: 0 });
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);

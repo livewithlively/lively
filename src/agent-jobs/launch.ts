@@ -136,7 +136,7 @@ export async function launchJobContainer(job: AgentJobRow, bootSecret: string, o
   const sid = job.session_id;
   if (!sid) throw new JobLaunchError("세션 id 가 없는 작업입니다");
   //  #4891 — 홈 없는 작업의 조건(API 키 · 앱 작업 · 앱 폴더 작업 폴더)은 부수효과 앞에서 본다. 어기면 다시 해도 안 된다.
-  const homelessWhy = homelessJobRefusal(job, o.agent ?? null);
+  const homelessWhy = homelessJobRefusal(job, o.agent ?? null, o.sharedSeat === true);
   if (homelessWhy) throw new JobLaunchError(homelessWhy);
   const homeless = job.homeless === true;
   //  자리의 구성원 — 구독이면 실행 계정, API 키(#4488)면 보낸 사람(plan.jobSeatMember). 키는 자리에 들어가지 않는다(판 env 가 프록시를 가리킨다).

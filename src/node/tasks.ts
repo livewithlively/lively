@@ -8,6 +8,7 @@ import { SESSION_KIND_ENV } from "../sessions/session-kind.js";
 import { gatewayCapability } from "../sessions/gateway-capabilities.js";   // #4687 — 작업 폴더 공개범위 판정(게이트웨이에서만 등록)
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { constants as fsConstants } from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
 import { nodeCodexBin } from "../terminal/node-codex-bin.js";
@@ -82,6 +83,12 @@ export async function detectHarnesses(only?: readonly string[]): Promise<string[
   for (const h of HARNESSES) {
     if (only && !only.includes(h.key)) continue;
     if (!h.bin) { out.push(h.key); continue; }   // 셸 — 실행 파일이 필요 없다(어느 PC 에서나 열린다)
+    //  #6707 — 고객 기기의 게스트에서는 세션이 격리 컨테이너 안에서 돈다. 실행 파일은 세션 이미지에 있어 이 프로세스의 PATH 로는 못 찾는다.
+    const imageBin = process.env.LIVELY_HARNESS_BIN_DIR;
+    if (imageBin) {
+      if (await fsp.access(path.join(imageBin, h.bin), fsConstants.X_OK).then(() => true, () => false)) out.push(h.key);
+      continue;
+    }
     try {
       await execFileAsync(h.bin, ["--version"], { timeout: 5000, shell: process.platform === "win32" });
       out.push(h.key);

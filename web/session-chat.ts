@@ -27,7 +27,7 @@ import { sessWork } from './v2/sess-merge.js';
 import { taskMarkOf, machineOpenedWhy } from './lib/liv-work.js';   // #5579 — AI · 예약 작업이 연 세션의 «열린 까닭» 한 문장
 import { remoteNodeOf } from './lib/node-coord.js';
 import { computerLabel } from './lib/node-platform.js';   // 돌아가는 컴퓨터는 id 가 아니라 컴퓨터 이름으로   // #4904 — 노드 좌표가 «정말 다른 컴퓨터» 인가(세션 호스트는 아니다)
-import { killedText, specChoices, specOutcome, usageText, type SpecReport } from './lib/session-spec.js';   // #6705 — «CPU와 메모리» 줄
+import { creditText, killedText, specChoices, specOutcome, usageText, type SpecReport } from './lib/session-spec.js';   // #6705 — «CPU와 메모리» 줄
 import { pickRunNode } from './v2/node-pick.js';   // #6024 AI 전환 때 «어느 컴퓨터에서 열까요»
 import { latchAfterRow, stoppedCanRevive } from './lib/stop-latch.js';   // #5620 — 멈춘 세션에 친 첫 말이 묻히지 않게
 import { createChatView, TERM_PREFS_EVENT, termMobile, type ChatTurn, type ChatView } from './chat-view.js';
@@ -72,7 +72,7 @@ import { watchShown } from './lib/shown.js';   // #5398 — 이 화면이 지금
 //  그 줄의 왼쪽은 프로젝트 이름이라 한 줄이 두 주체를 번갈아 말했다 — 「공유」가 프로젝트 공유로 읽혔다.
 //  세션은 이미 자기 머리줄을 갖고 있다(여기) — 이름·하네스·⋯ 가 다 여기 있으니 공유도 여기가 집이다.
 import { onViewers, viewersOf, viewersFresh, noteActivity, SESSION_VIEW_EVENT, type Viewer } from './v2/presence.js';
-import { PHONE_MQ } from './v2/mobile.js';   // 폰 문턱 하나(50-mobile.css 폰 블록과 같은 값) — ⋯ 의 폰 전용 줄을 가른다(#4229 후속)
+import { PHONE_MQ } from './lib/phone-layout.js';
 import { openSharePopover, shareSessOf } from './v2/share-session.js';
 import { headGrip } from './v2/head-grip.js';   // #5319 — 큰 머리 아랫선 손잡이(곁칸 머리 줄과 같은 높이를 민다)
 
@@ -326,12 +326,12 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
   //   restorable 이 없어(라이브 행이니까) 이 술어가 거짓이 되고, 그러면 멈춘 세션인데 입력창이 막힌 화면이 된다.
   const canRevive = (): boolean => dead() && isBox() && (!!target.raw?.restorable || goneCanRestore) && !!target.owned && !target.raw?.trashedAt;
   const caps = (): { read: boolean; answer: boolean } => (target.raw?.chat && typeof target.raw.chat === 'object') ? { read: target.raw.chat.read !== false, answer: target.raw.chat.answer !== false } : { read: true, answer: true };   // 서버 harness-io 능력(행의 chat) — 없으면(구 서버) 둘 다 있는 것으로
-  //  #4904 — «그 컴퓨터(멤버 PC)» 갈래(키 · 전달 큐 · 문구 · 지켜볼 곳 · 도는 컴퓨터 표시)는 전부 이 값으로 가른다.
+  //  #4904 — «그 컴퓨터(멤버 PC)» 갈래(전달 큐 · 문구 · 지켜볼 곳 · 도는 컴퓨터 표시)는 전부 이 값으로 가른다. 멈춤 · 승인은 그 컴퓨터로도 보낸다(#6707).
   //   살아 있는 매니지드 세션의 행엔 세션 호스트 좌표(`sesshost-…`)가 실리는데, 그건 이 게이트웨이의 세션이다(web/lib/node-coord.ts 머리말).
   //   종전엔 그 좌표만 보고 멈춤 · 승인 단추를 막고 전달 큐를 안 물었다 — 서버는 같은 좌표를 이미 접어 받아 준다(#2600 T2 d6).
   //   ⚠ 좌표 **값** 자체가 필요한 자리(중앙 기록 좌표 logSrc · 서버의 409 `node` 응답)는 그대로 target.node 를 싣는다 — 접는 것은 서버가 한다.
   const remoteNode = (): string | null => remoteNodeOf(target.node);
-  const canKeys = (): boolean => canType() && !remoteNode() && caps().answer;
+  const canKeys = (): boolean => canType() && caps().answer;
 
   // 헤더 — 이 세션의 **한 줄 신원**(지금 하는 일 · 상태 · 프로젝트 · 하네스)과 **이 세션에 하는 모든 일**이 여기 모인다.
   //  #1744 로 터미널 페이지의 상단바(파일 탐색기 · 질문 · 화면 복구 · 환경 설정 · 사용법 · 프로젝트 페이지)를 여기로
@@ -460,11 +460,11 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
   //   뷰어 할 수 있는게 있으면 좋겠는데") — 칸 셸의 머리줄에서 곁칸의 자료 칸을 켠다(폰: 오른쪽 서랍이 열린다). 종전엔 폰에서
   //   자료로 가는 입구가 맨 윗줄의 [타임라인] 단추뿐이었고, 그 이름으론 아무도 자료를 거기서 찾지 않았다.
   //   위 [파일](onToggleFiles)은 팝아웃(우패널) 것이라 둘이 같이 뜨지 않는다.
-  const filesGoBtn = el('button', { class: 'btn-text sc-act sc-act-files', type: 'button', title: '이 세션의 자료를 우측 사이드바에서 봅니다. 세션이 만든 파일을 보고 내려받아요.',
+  const filesGoBtn = el('button', { class: 'btn-text sc-act sc-act-files', type: 'button', title: '이 세션의 자료를 엽니다', 'aria-label': '세션 자료 열기',
     onclick: () => { if (opts.onOpenFiles) opts.onOpenFiles(); } },
     sv('svg', { viewBox: '0 0 24 24', class: 'sc-act-ic', 'aria-hidden': 'true' },
       sv('path', { d: ICONS.folder })),   // #4233 — 우측 사이드바 「자료」 탭과 같은 둥근 폴더(원준 2026-10-04)
-    el('span', { text: opts.filesLabel || '자료' })) as HTMLButtonElement;
+    el('span', { class: 'sc-files-label', text: opts.filesLabel || '자료' })) as HTMLButtonElement;
   //  #4443 [붙은 앱](원준 10-08 «이런 곁칸도 모바일에서 좀 대응되게»). 폰에서 붙은 앱으로 가는 길이 [자료] → 서랍의 탭 하나뿐이었다.
   //   붙은 목록이 오면 그 앱의 아이콘 · 이름으로 선다(여럿이면 «앱 n개»). 넓은 폭에선 CSS 가 숨긴다(36-chat.css .sc-act-app).
   const appDoor = opts.appDoor;
@@ -621,11 +621,12 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
   //  ⚠ fixPair(연결 칩 · 화면 복구)는 **큰 머리일 때만** 여기 — 작은 머리는 headR 에 이미 들어 있고, el() 이 자식을 **옮기므로** 여기 넣으면
   //   붙지 않는 subEl 로 떨어져 칩이 DOM 에서 사라진다(scripts/term-warm-runtime.test.mjs W18 이 잡았다).
   const subEl = el('div', { class: 'sc-sub' }, subLead, subSep, subActs, ...(opts.bigHead ? [fixPair] : []), metaEl);
+  const phoneHeadMq = window.matchMedia('(max-width: 640px)');
   const wideMq = opts.bigHead && typeof window.matchMedia === 'function' ? window.matchMedia('(min-width: 901px)') : null;
   const leadParts = (): HTMLElement[] => [opts.onOpenFiles ? filesGoBtn : null, appGoBtn].filter((n): n is HTMLButtonElement => !!n);
   const sessActs = (): HTMLElement[] => [duoBtn, forkBtn, moveBtn].filter((n): n is HTMLButtonElement => !!n);
   function placeHead(): void {
-    if (!wideMq) return;
+    if (!wideMq) { if (phoneHeadMq.matches) head.append(fixPair); else headR.insertBefore(fixPair, moreBtn); return; }
     if (wideMq.matches) { subLead.append(facesEl, ...leadParts()); subActs.append(...sessActs()); headR.insertBefore(fixPair, moreBtn); }
     else {
       topRow.insertBefore(facesEl, chatBadge);
@@ -633,7 +634,9 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
       for (const b of sessActs()) headR.insertBefore(b, moreBtn);
       subEl.insertBefore(fixPair, metaEl);
     }
+    if (phoneHeadMq.matches) head.append(fixPair);
   }
+  phoneHeadMq.addEventListener('change', placeHead);
   wideMq?.addEventListener('change', placeHead);
   const head = el('div', { class: 'sc-head' + (opts.bigHead ? ' sc-head--big' : ''), 'data-ctx': 'session', 'data-sid': first.id },
     opts.bigHead
@@ -1713,8 +1716,8 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
     if (m && m.type === 'lively-term-composer') { wrap.classList.toggle('sc-kb', !!m.focus); return; }
     if (!m || m.type !== 'lively-term-status') return;
     if (!termReady) { termReady = true; const q = termQueue; termQueue = []; for (const c of q) termSend(c.cmd, c.text); }
-    termStatusEl.textContent = String(m.text || '');
-    termStatusEl.title = termStatusEl.textContent;   // 좁은 칸에선 …로 줄어든다(36-chat.css #5319) — 손을 얹으면 전체 글
+    termStatusEl.textContent = matchMedia('(max-width: 640px)').matches && m.cls === 'err' ? '연결 끊김 · 다시 연결 중' : String(m.text || '');
+    termStatusEl.title = String(m.text || '');   // 좁은 칸에선 …로 줄어든다(36-chat.css #5319) — 손을 얹으면 전체 글
     termStatusEl.className = 'sc-termstat' + (m.cls ? ' ' + String(m.cls).replace(/[^a-z]/g, '') : '');
     const stCls = m.cls ? String(m.cls).replace(/[^a-z]/g, '') : '';
     //  #4794 — 숨겨 붙이는 동안 액자가 «끝났다»(end — 종료 배너)를 말하면 기다리지 않고 터미널로 넘긴다(그 배너를 봐야 한다 · 종전 화면).
@@ -1901,7 +1904,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
         if (r.enforced === false) { value.textContent = usageText(r) || '상한 없음'; return; }
         if (!choices.length) { box.remove(); return; }
         value.textContent = usageText(r);
-        const killed = killedText(r, Date.now());
+        const below = [creditText(r), killedText(r, Date.now())].filter(Boolean);
         const sel = el('select', { class: 'v2set-sel', 'aria-label': 'CPU와 메모리 사양' }, ...choices.map((c) => el('option', { value: c.key }, c.label))) as HTMLSelectElement;
         sel.value = current;
         sel.addEventListener('change', async () => {
@@ -1916,7 +1919,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
           void load();
         });
         box.querySelectorAll('select, .v2set-below').forEach((x) => x.remove());
-        box.append(sel, ...(killed ? [el('div', { class: 'v2set-below', text: killed })] : []));
+        box.append(sel, ...below.map((text) => el('div', { class: 'v2set-below', text })));
       };
       const load = async (): Promise<void> => {
         try { const r = await api(url) as SpecReport; if (r.status === 'unavailable' || r.status === 'unsupported') box.remove(); else paint(r); }
@@ -2063,8 +2066,8 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
     panel.append(
       el('header', { class: 'v2me-h' },
         el('div', { class: 'v2me-h-txt' },
-          el('div', { class: 'v2me-h-name', text: (no > 0 ? '#' + no + ' ' : '') + nm }),
-          target.projectName ? el('div', { class: 'v2me-h-sub', text: target.projectName }) : null),
+          el('div', { class: 'v2me-h-name', text: (no > 0 && !matchMedia('(max-width: 640px)').matches ? '#' + no + ' ' : '') + nm }),
+          target.projectName ? el('div', { class: 'v2me-h-sub sc-settings-sub', text: target.projectName }) : null),
         el('button', { class: 'v2me-x', type: 'button', 'aria-label': '닫기', title: '닫기 (Esc)', onclick: close },
           sv('svg', { viewBox: '0 0 24 24', class: 'v2me-x-ic', 'aria-hidden': 'true' },
             sv('path', { d: 'M6 6l12 12' }), sv('path', { d: 'M18 6 6 18' })))),
@@ -3390,7 +3393,9 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
     const pd = drawn ?? addPending(text);
     pd.posting = true;   // #5835 — 되살리는 동안 Esc 로 거둘 수 있다(아래 beforeRoute 가 그 표식을 보고 넣지 않는다)
     //  #4695 T5 — 하네스 종료 규칙이 끈 세션에 말을 걸면 여기로 온다(컨테이너 → tmux → 하네스 이어 열기 → 전달). 운영 p50 약 5초다.
-    pd.state.textContent = '준비 중이에요 — AI 를 다시 띄워 이 말을 전달합니다(보통 5초 안팎 걸립니다).';
+    //  꺼져 있는 격리 실행(#6707)은 가상 머신부터 켠다.
+    const asleep = target.raw?.node?.online === false && String(target.raw.node.id).startsWith('guest-');
+    pd.state.textContent = asleep ? '그 컴퓨터의 격리 실행을 켜고 있어요. 켜지면 이 말을 전달합니다(보통 30초쯤 걸립니다).' : '준비 중이에요 — AI 를 다시 띄워 이 말을 전달합니다(보통 5초 안팎 걸립니다).';
     view.scrollToBottom();
     let routed = false;
     //  줄 선 말을 넣고, 못 넣은 글은 사람이 보는 입력칸으로 — 이 화면이 이어 가면 여기, 옮겨 가면 그 화면(kept = 이미 그리로 보낸 글).
@@ -3919,7 +3924,8 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
     viewMode() { return viewNow(); },
     reshown() { reshown(); },
     revivedHere() { return !destroyed && revivedAt > 0 && Date.now() - revivedAt < REVIVE_TRUST_MS && !goneByFrame; },
-    destroy() { destroyed = true; if (termHold !== null) clearTimeout(termHold); endTermWarm(false); offSessInput(); if (pollTimer) clearTimeout(pollTimer); olderAuto.destroy(); stopWatchOutbox(); offEvents(); shownWatch.stop(); offViewers(); offAppDoor?.(); wideMq?.removeEventListener('change', placeHead); duoClose?.(); live?.destroy(); tasksDock?.destroy(); window.removeEventListener('message', onTermMsg); window.removeEventListener('resize', syncTermSafeArea); view.destroy(); },
+    destroy() { destroyed = true; if (termHold !== null) clearTimeout(termHold); endTermWarm(false); offSessInput(); if (pollTimer) clearTimeout(pollTimer); olderAuto.destroy(); stopWatchOutbox(); offEvents(); shownWatch.stop(); offViewers(); offAppDoor?.(); wideMq?.removeEventListener('change', placeHead);
+    phoneHeadMq.removeEventListener('change', placeHead); duoClose?.(); live?.destroy(); tasksDock?.destroy(); window.removeEventListener('message', onTermMsg); window.removeEventListener('resize', syncTermSafeArea); view.destroy(); },
   };
 }
 

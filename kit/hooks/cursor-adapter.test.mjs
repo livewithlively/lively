@@ -89,7 +89,9 @@ const SB = mkdtempSync(join(tmpdir(), "cursor-adapter-test-"));
 const HOOKS = join(SB, ".lively", "hooks");
 const CAP = join(SB, "captures");
 const TMP = join(SB, "tmp");
-mkdirSync(CAP, { recursive: true }); mkdirSync(TMP, { recursive: true });
+const BG_DIR = join(SB, ".lively", "cursor-bg");
+const BG_PROCS = join(SB, "deferred-processes");
+mkdirSync(CAP, { recursive: true }); mkdirSync(TMP, { recursive: true }); mkdirSync(BG_PROCS, { recursive: true });
 
 // 스텁 — 이름·argv·stdin·하네스 env 를 캡처 파일에 기록하고 지정 응답을 stdout 에 쓴다(부작용 관측 장치).
 const stub = (name, out = "") => writeFileSync(join(HOOKS, name), `#!/usr/bin/env node
@@ -107,11 +109,23 @@ const envelope = (ev, text) => JSON.stringify({ hookSpecificOutput: { hookEventN
 
 // 실기기에서 어댑터는 Cursor 훅 프로세스로 스폰된다 — CURSOR_VERSION·CURSOR_PROJECT_DIR 가 실려 있고 자식(러너)에게 상속된다.
 //  러너의 이중발화 가드는 LIVELY_HARNESS=cursor 스탬프 덕에 통과해야 한다(R3e 가 그 스탬프를 고정).
-const runAdapter = (event, payload, extraEnv = {}) => spawnSync(process.execPath, [ADAPTER, event], {
-  input: typeof payload === "string" ? payload : JSON.stringify(payload), encoding: "utf8", timeout: 30000,
-  env: { ...process.env, ...offlineLivelyEnv(), LIVELY_HOST_EFFECTS_TEST_MODE: "sandbox", LIVELY_HOME: SB, TMPDIR: TMP, TEMP: TMP, TMP,
-    CURSOR_VERSION: "2026.10.19-test", CURSOR_PROJECT_DIR: "/ws-env", CLAUDECODE: "", ...extraEnv },
-});
+// 제품 번호표가 걷히기 전에 실제 분리 프로세스의 시작을 적고 종료 때 걷는다. 제품이 잠금 없이 실행하는 경우도 관측한다.
+const observeDeferred = `
+if (process.argv[2] === "--deferred") {
+  const { writeFileSync, rmSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const marker = join(${JSON.stringify(BG_PROCS)}, String(process.pid));
+  writeFileSync(marker, "", { flag: "wx" });
+  process.on("exit", () => rmSync(marker, { force: true }));
+}`;
+const runAdapter = (event, payload, extraEnv = {}) => {
+  const env = { ...process.env, ...offlineLivelyEnv(), LIVELY_HOST_EFFECTS_TEST_MODE: "sandbox", LIVELY_HOME: SB, TMPDIR: TMP, TEMP: TMP, TMP,
+    CURSOR_VERSION: "2026.10.19-test", CURSOR_PROJECT_DIR: "/ws-env", CLAUDECODE: "", ...extraEnv };
+  env.NODE_OPTIONS = `${env.NODE_OPTIONS || ""} --import=data:text/javascript,${encodeURIComponent(observeDeferred)}`.trim();
+  return spawnSync(process.execPath, [ADAPTER, event], {
+    input: typeof payload === "string" ? payload : JSON.stringify(payload), encoding: "utf8", timeout: 30000, env,
+  });
+};
 const lines = (r) => String(r.stdout || "").split("\n").filter((l) => l.trim());
 const outOf = (r) => { const ls = lines(r); try { return ls.length === 1 ? JSON.parse(ls[0]) : { __lines: ls.length }; } catch { return { __invalid: ls[0]?.slice(0, 120) }; } };
 const isOneObject = (r) => { const ls = lines(r); try { const v = JSON.parse(ls[0]); return r.status === 0 && ls.length === 1 && !!v && typeof v === "object" && !Array.isArray(v); } catch { return false; } };
@@ -141,15 +155,53 @@ process.stdin.on("end", () => {
   go();
 });
 `);
-// 뒤 작업이 남았나 — 번호표(job.*)·자물쇠(lock.*) 이름들(빈 배열 = 띄운 뒤 작업이 모두 끝났다). 번호표는 뒤 작업이 자물쇠를 잡은 뒤에,
-//  자물쇠는 일을 끝낸 뒤에 걷힌다(cursor-adapter.mjs runDeferred) — 그래서 둘 다 없으면 러너 호출까지 다 끝났다. 상한까지 기다린다.
-const bgBusy = () => { try { return readdirSync(join(SB, ".lively", "cursor-bg")).filter((f) => /^(job|lock)\./.test(f)); } catch { return []; } };
-const waitBgIdle = (ms) => { const end = Date.now() + ms; while (bgBusy().length && Date.now() < end) sleepMs(50); return bgBusy(); };
-const resetCaps = () => { rmSync(CAP, { recursive: true, force: true }); mkdirSync(CAP, { recursive: true }); };
+// 뒤 작업이 남았나 — 번호표(job.*)는 아직 뜨지 않은 프로세스도 덮고, 독립 표지는 잠금을 잡지 못한 프로세스도 종료까지 덮는다.
+//  자물쇠와 번호표, 프로세스 표지가 모두 없어야 실제 러너 호출까지 끝났다고 판정한다.
+const bgBusy = () => {
+  let pending = [];
+  try { pending = readdirSync(BG_DIR).filter((f) => /^(job|lock)\./.test(f)); }
+  catch (e) { if (e?.code !== "ENOENT") throw e; }
+  return [...pending, ...readdirSync(BG_PROCS).map((pid) => `process.${pid}`)];
+};
+const waitBgIdle = (ms = 30000) => {
+  const end = Date.now() + ms;
+  let pending = bgBusy();
+  while (pending.length) {
+    const left = end - Date.now();
+    if (left <= 0) break;
+    sleepMs(Math.min(50, left));
+    pending = bgBusy();
+  }
+  return pending;
+};
+const drainBg = (ms) => {
+  const pending = waitBgIdle(ms);
+  if (pending.length) throw new Error(`뒤 작업이 대기 상한 안에 끝나지 않았습니다 (${pending.join(", ")})`);
+};
+// 캡처를 비우거나 샌드박스를 지우기 전에 뒤 작업이 실제로 끝나야 한다(CI ENOTEMPTY: 49249580455, 51115616057).
+const resetCaps = (ms) => {
+  drainBg(ms);
+  rmSync(CAP, { recursive: true, force: true });
+  mkdirSync(CAP, { recursive: true });
+};
 const RUNNERS = ["run-custom.mjs", "work-flag.mjs", "session-preload.mjs", "sync-harness-assets.mjs", "stop-writeback-gate.mjs"];
 const BASE = { conversation_id: "conv-1", generation_id: "gen-1", model: "m", cursor_version: "2026.10.19", workspace_roots: ["/ws"], transcript_path: "/t/conv-1.jsonl", session_id: "sess-1" };
 
 try {
+  // 완료를 확인할 폴더가 아직 없는 경우와 읽을 수 없는 경우를 구분한다.
+  {
+    resetCaps(0);
+    eq("R0a[E9] 뒤 작업 폴더가 없으면 캡처를 비울 수 있다", [existsSync(BG_DIR), readdirSync(CAP)], [false, []]);
+    const sentinel = join(CAP, "pending-sentinel");
+    writeFileSync(sentinel, "pending");
+    mkdirSync(dirname(BG_DIR), { recursive: true });
+    writeFileSync(BG_DIR, "not a directory");
+    let refused = false;
+    try { resetCaps(0); } catch (e) { refused = !!e?.code && e.code !== "ENOENT"; }
+    finally { rmSync(BG_DIR); }
+    eq("R0b[E9] 뒤 작업 폴더를 읽지 못하면 캡처를 보존한다", [refused, existsSync(sentinel)], [true, true]);
+    resetCaps(0);
+  }
   // [A1] 러너 전무(~/.lively/hooks 자체 없음) → 유효 JSON 한 줄. beforeSubmitPrompt 는 continue:true(프롬프트를 막지 않는다).
   {
     const r = runAdapter("preToolUse", { ...BASE, tool_name: "Shell", tool_input: { command: "ls" } });
@@ -317,7 +369,8 @@ try {
     const s0 = sentOf("run-custom.mjs");
     eq("R40f[E1] 러너 argv·페이로드(prompt·session)", [front?.argv, s0.hook_event_name, s0.prompt, s0.session_id, front?.harness],
       [["UserPromptSubmit", "--harness", "cursor"], "UserPromptSubmit", "한 줄 질문", "sess-1", "cursor"]);
-    eq("R40g[E9] 뒤 작업 입력파일이 남지 않는다", (sleepMs(200), bgFiles()), []);
+    drainBg();
+    eq("R40g[E9] 뒤 작업 입력파일이 남지 않는다", bgFiles(), []);
     stub("run-custom.mjs", envelope("UserPromptSubmit", "가".repeat(12000)));
     const o = outOf(runAdapter("beforeSubmitPrompt", { ...BASE, prompt: "q" }));
     eq("R41[E2] 큰 맥락은 상한(1만 자) 안으로", [o.continue, typeof o.additional_context === "string" && o.additional_context.length < 10000], [true, true]);
@@ -403,6 +456,7 @@ try {
   //   풀어 줄 때까지 붙잡힌다(그 세션의 줄을 쥔 채로). 종전엔 앞 턴의 work-flag 를 2초(→ 0.8초) 늦춰 두고 그 안에 stop 이 돌아오기를
   //   바랐다 — 부하로 stop 응답이 그보다 늦으면 R23a 가 «got 1·2» 였다(run 49011130054 · stop 게이트를 2.5초 늦추는 주입으로 재현).
   {
+    resetCaps();
     const release = (sid) => writeFileSync(join(SB, `release.${sid}`), "");
     writeFileSync(join(HOOKS, "run-custom.mjs"), `#!/usr/bin/env node
 import { appendFileSync, existsSync } from "node:fs";
@@ -429,7 +483,6 @@ process.stdin.on("end", () => {
     mkdirSync(BG, { recursive: true });
     for (const d of decoys) writeFileSync(d, "{}");
     utimesSync(decoys[0], new Date(Date.now() - 60000), new Date(Date.now() - 60000));
-    resetCaps();
     const lateD1 = `if(process.argv.includes("--deferred")&&process.argv.includes("beforeSubmitPrompt"))Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,1000)`;
     runAdapter("beforeSubmitPrompt", { ...BASE, prompt: "q" }, { NODE_OPTIONS: `${process.env.NODE_OPTIONS || ""} --import=data:text/javascript,${encodeURIComponent(lateD1)}`.trim() });
     runAdapter("stop", { ...BASE, status: "completed", loop_count: 0 });
@@ -583,6 +636,7 @@ syncBuiltinESMExports();
     const slowest = Math.max(...times);
     slowest < 10000 ? ok(`R29c[A29] 타임박스대로 끝남(가장 느린 이벤트 ${slowest}ms · 합 ${times.reduce((a, b) => a + b, 0)}ms, 이벤트 ${results.length}개)`)
       : bad("R29c[A29] 타임박스대로 끝남", `가장 느린 이벤트 ${slowest}ms`);
+    drainBg();   // 늦게 뜬 뒤 작업도 hang 스텁을 실행하고 끝난 뒤에 다음 행의 스텁을 심는다.
     for (const f of RUNNERS) stub(f);
   }
 
@@ -596,8 +650,61 @@ syncBuiltinESMExports();
     eq("R30[A30] 큰 맥락 — 유효 JSON 한 줄 · 본문 전부", [isOneObject(r), typeof o.additional_context === "string" && o.additional_context.includes(big), Buffer.byteLength(String(r.stdout)) > 600000], [true, true, true]);
     stub("session-preload.mjs");
   }
+
+  // [E9] 응답과 뒤 작업의 종료는 다르다. 작업이 캡처를 쓸 수 있는 동안은 시험이 그 폴더를 지우면 안 된다.
+  {
+    eq("R49a[E9] 앞 행들의 뒤 작업이 끝난다", waitBgIdle(30000), []);
+    resetCaps();
+    const sid = "cleanup-wait";
+    const sentinel = join(CAP, "pending-sentinel");
+    heldStub("run-custom.mjs", 12000);
+    runAdapter("stop", { ...BASE, session_id: sid, status: "aborted" });
+    writeFileSync(sentinel, "pending");
+    eq("R49b[E9] 실제 뒤 작업은 아직 캡처를 쓰지 않았다",
+      [waitCap("work-flag.mjs", 1), bgBusy().length > 0, capOf("run-custom.mjs").length], [1, true, 0]);
+    let refused = false;
+    try { resetCaps(0); } catch (e) { if (e?.code) throw e; refused = true; }
+    finally { writeFileSync(join(SB, `release.${sid}`), ""); }
+    eq("R49c[E9] 뒤 작업이 남으면 정리하지 않고 실패한다", [refused, existsSync(sentinel)], [true, true]);
+    resetCaps();
+    eq("R49d[E9] 뒤 작업이 끝난 뒤 캡처를 비운다", [bgBusy(), readdirSync(CAP)], [[], []]);
+  }
+  // [E9] 제품은 잠금 자리가 사라져도 뒤 작업을 한다. 번호표와 잠금이 없어도 이 작업이 끝날 때까지 캡처를 보존한다.
+  {
+    const sid = "cleanup-without-lock";
+    const lock = join(BG_DIR, `lock.${sid}`);
+    const noLock = `
+import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
+if (process.argv[2] === "--deferred") {
+  const write = fs.writeFileSync;
+  fs.writeFileSync = function (file, ...args) {
+    if (file === ${JSON.stringify(lock)}) throw Object.assign(new Error("잠금 자리 없음"), { code: "ENOENT" });
+    return write.call(this, file, ...args);
+  };
+  syncBuiltinESMExports();
+}`;
+    resetCaps();
+    heldStub("run-custom.mjs", 12000);
+    runAdapter("stop", { ...BASE, session_id: sid, status: "aborted" }, {
+      NODE_OPTIONS: `${process.env.NODE_OPTIONS || ""} --import=data:text/javascript,${encodeURIComponent(noLock)}`.trim(),
+    });
+    const sentinel = join(CAP, "pending-sentinel");
+    writeFileSync(sentinel, "pending");
+    eq("R50a[E9] 번호표와 잠금 없이 실제 뒤 작업이 실행 중이다",
+      [waitCap("work-flag.mjs", 1), readdirSync(BG_DIR).filter((f) => /^(job|lock)\./.test(f)), readdirSync(BG_PROCS).length, capOf("run-custom.mjs").length], [1, [], 1, 0]);
+    let refused = false;
+    try { resetCaps(0); } catch (e) { if (e?.code) throw e; refused = true; }
+    finally { writeFileSync(join(SB, `release.${sid}`), ""); }
+    eq("R50b[E9] 잠금 없는 뒤 작업도 정리 전에 기다린다", [refused, existsSync(sentinel)], [true, true]);
+    resetCaps();
+    eq("R50c[E9] 잠금 없는 작업의 종료 뒤 캡처를 비운다", [bgBusy(), readdirSync(CAP)], [[], []]);
+  }
 } finally {
-  rmSync(SB, { recursive: true, force: true });
+  try {
+    drainBg();
+    rmSync(SB, { recursive: true, force: true });
+  } catch (e) { bad("E9 시험 폴더 정리", e?.message || String(e)); }
 }
 
 console.log(`\n${fail ? "✗" : "✓"} cursor-adapter: ${pass} passed, ${fail} failed`);

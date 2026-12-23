@@ -23,7 +23,7 @@ const idOf=async(s,p=[])=>Number((await one(itemsPool,s+" RETURNING id",p)).id);
 const work=await mkdtemp(join(tmpdir(),"turn-transfer-"));
 const root=join(work,"source"), target=join(work,"target"), transcriptPath=join(work,"session.jsonl");
 const workspace=currentWorkspaceId(), box="box-"+randomUUID(), conversation=randomUUID(), ask=randomUUID();
-const account={kind:"workspace_key",provider:"anthropic"};
+const account={kind:"auto",provider:"anthropic"}, key={kind:"key",provider:"anthropic",id:"workspace"}, note=x=>({account:x,why:"workspace",passed:[]});
 const audience={scope:"person",memberId:"pgt-human",placeKey:"pgt",hasExternal:false};
 const identity={kind:"agent",memberId:"pgt-agent"};
 const source={workspace,conversation:box,run:box,attempt:box,place:{kind:"central"},identity:"pgt-human",
@@ -163,8 +163,8 @@ try {
   cid=await idOf("INSERT INTO org_agent_conversation(system,installation_id,conversation_key,audience) VALUES ('pgt',$1,$2,$3)",[box,conversation,audience]);
   rid=await idOf(`INSERT INTO org_agent_run(conversation_id,state,requester,requester_key,mode,audience,prompt,identity,policy_version,account)
     VALUES ($1,'running','{}',$2,'personal',$3,'질문',$4,'v1',$5)`,[cid,box,audience,identity,account]);
-  sid=await idOf(`INSERT INTO org_agent_run_segment(run_id,n,why,state,executor,policy_version,identity,tools,proxy_token_hash)
-    VALUES ($1,1,'initial','running','job','v1',$2,'["read"]','fixture')`,[rid,identity]);
+  sid=await idOf(`INSERT INTO org_agent_run_segment(run_id,n,why,state,executor,policy_version,identity,tools,proxy_token_hash,account)
+    VALUES ($1,1,'initial','running','job','v1',$2,'["read"]','fixture',$3)`,[rid,identity,note(key)]);
   const archive=Buffer.from(JSON.stringify({v:1,cfg:"/unused",files:[{p:"-work/"+conversation+".jsonl",d:log.toString("base64")}]}));
   jid=await idOf(`INSERT INTO org_agent_job(status,requester,account_kind,cwd,prompt,timeout_sec,run_segment,transcript,transcript_bytes,transcript_conv,steps)
     VALUES ('running',$1,'api_key','/work','질문',30,$2,$3,$4,$5,$6)`,[box,sid,gzipSync(archive),archive.length,conversation,JSON.stringify([{name:"read",id:"tool1",ended_at:null}])]);
@@ -175,7 +175,7 @@ try {
   const wait=await idOf(`INSERT INTO org_agent_wait(run_id,kind,ask,approval_id,answer_by)
     VALUES ($1,'approval','{}',$2,now()+interval '1 hour')`,[rid,ask]);
   job={...source,run:"r"+rid,conversation:"c"+cid,attempt:session,identity:identity.memberId,
-    audience:versionOf(audience),account:versionOf(account)};
+    audience:versionOf(audience),account:versionOf(key)};
   from=job;
   const bound=async()=>runRefOf({ws:workspace,run:job.run,execution:await executionBinding(job.run,session)});
   bindPortableTransferBackend(()=>null);
@@ -209,9 +209,15 @@ try {
   assert.equal(sends,1);
   assert.equal(await book.replace(before,{...before,stage:"fenced",checkpoint:emptyProof}),false,"전송 전 기록은 무효");
   assert.ok(await save());
-  await sql("UPDATE org_agent_run SET account=$2 WHERE id=$1",[rid,{kind:"member",provider:"anthropic",memberId:"other"}]);
-  assert.equal(await save(),null,"다른 계정");
-  await sql("UPDATE org_agent_run SET account=$2 WHERE id=$1",[rid,account]);
+  // #6745. 계정은 구간에 적힌 것이다 — 적히지 않았거나 작업의 계정과 다르면 옮기지 않는다.
+  for (const [x,why] of [[null,"어느 계정으로 도는지 적히지 않았다"],[note({kind:"login",provider:"anthropic",id:"other"}),"다른 계정"]]) {
+    await sql("UPDATE org_agent_run_segment SET account=$2 WHERE id=$1",[sid,x]); assert.equal(await save(),null,why);
+  }
+  await sql("UPDATE org_agent_job SET account_kind='subscription',account_member='other' WHERE id=$1",[jid]);
+  assert.equal(await save(),null,"구간에 적힌 계정과 작업의 계정은 같지만, 옮기려는 쪽이 아는 계정과 다르다");
+  await sql("UPDATE org_agent_run_segment SET account=$2 WHERE id=$1",[sid,note(key)]);
+  assert.equal(await save(),null,"작업만 다른 계정으로 돈다");
+  await sql("UPDATE org_agent_job SET account_kind='api_key',account_member=NULL WHERE id=$1",[jid]);
   await sql("UPDATE org_agent_run_segment SET policy_version='changed' WHERE id=$1",[sid]);
   assert.equal(await save(),null,"구간과 다른 정책 판");
   await sql("UPDATE org_agent_run_segment SET policy_version='v1' WHERE id=$1",[sid]);

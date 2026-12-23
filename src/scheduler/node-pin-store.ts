@@ -14,7 +14,7 @@ const PIN_ACTIONS = [...NODE_PIN_ACTIONS];
 export const PIN_ONLINE_WINDOW_MS = 150_000;
 
 export function toPinNode(n: OrgNode | null | undefined): PinNode | null {
-  return n ? { id: n.id, owner_member: n.owner_member ?? null, shared: n.shared ?? null, enabled: n.enabled ?? null } : null;
+  return n ? { id: n.id, owner_member: n.owner_member ?? null, shared: n.shared ?? null, enabled: n.enabled ?? null, guest: !!n.guest } : null;
 }
 
 /** 노드가 지금 붙어 있나 — 이 프로세스의 연결 ∨ DB last_seen 이 최근. */

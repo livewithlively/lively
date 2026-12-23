@@ -87,6 +87,7 @@ function selQuery(sel: SrcSel, extra?: Record<string, string>): string {
   if (sel.author) p.set('author', sel.author);
   if (sel.linked !== undefined) p.set('linked', String(sel.linked));
   if (sel.q) p.set('q', sel.q);
+  if (sel.sort) p.set('sort', sel.sort);
   for (const [k, v] of Object.entries(extra || {})) p.set(k, v);
   return p.toString();
 }
@@ -104,6 +105,7 @@ export function selFromParams(params: URLSearchParams): SrcSel {
     group: grp && (SRC_GROUP_SELS as readonly string[]).includes(grp) ? grp as SrcSel['group'] : undefined,
     system: g('system'), container: g('container'), author: g('author'), q: g('q'), root: g('root'),
     linked: l === 'true' || l === 'false' ? l === 'true' : undefined,
+    sort: params.get('sort') === 'oldest' ? 'oldest' : params.get('sort') === 'title' ? 'title' : params.get('sort') === 'newest' ? 'newest' : undefined,
   });
 }
 export const selKey = (sel: SrcSel): string => selQuery(sel);
@@ -139,6 +141,27 @@ function isNoise(r: SrcRow): boolean {
 let mounted: HTMLElement | null = null;   // 본창 그릇(셸 tab.center 안)
 let view: View | null = null;             // 지금 서 있는 열람실(목록 한 벌)
 let lastDrawn = '';
+const phoneSources = matchMedia('(max-width: 640px)');
+
+/** On a phone the route owns the screen: a list or one document, never stacked panes. */
+function paintPhonePage(): void {
+  if (!mounted || !view || !ownsHost(mounted)) return;
+  mounted.querySelector('.v2-src')?.classList.toggle('has-selection', view.selId !== null);
+}
+const phoneSourcesChanged = (): void => {
+  const at = parseHash(location.hash);
+  // A parked tab may still own its DOM; resizing another screen must not select
+  // or fetch a document inside that hidden tab.
+  if (!mounted || !view || !ownsHost(mounted) || mounted.closest('[hidden]') || !at || view.key !== selKey(at.sel)) return;
+  paintPhonePage();
+  // Desktop may open the first document when returning to its reading-room layout.
+  if (!phoneSources.matches && view && !view.selId) {
+    const first = view.listBox.querySelector<HTMLElement>('.v2-srl-row:not([hidden])');
+    if (first) autoSelect(Number(first.dataset.id));
+  }
+};
+if (typeof phoneSources.addEventListener === 'function') phoneSources.addEventListener('change', phoneSourcesChanged);
+else if (typeof phoneSources.addListener === 'function') phoneSources.addListener(phoneSourcesChanged);
 
 function parseHash(hash: string): { sel: SrcSel; id: number | null } | null {
   const h = hash.replace(/^#\/?/, '');
@@ -153,6 +176,8 @@ function parseHash(hash: string): { sel: SrcSel; id: number | null } | null {
 function drawFor(host: HTMLElement, hash: string): void {
   const at = parseHash(hash);
   if (!at) return;                                        // 다른 화면으로 갔다 — 셸의 몫
+  const findFocused = host.contains(document.activeElement) && document.activeElement?.classList.contains('v2-srl-search');
+  const caret = findFocused ? (document.activeElement as HTMLInputElement).selectionStart : null;
   lastDrawn = hash;
   //  같은 자리(목록 조건 동일)면 목록은 그대로 두고 읽는 자료만 바꾼다 — 열람실의 핵심 손맛(↑↓ 훑기)이 여기 산다.
   if (view && view.key === selKey(at.sel) && host.contains(view.listBox)) {
@@ -165,12 +190,19 @@ function drawFor(host: HTMLElement, hash: string): void {
   const moreBox = el('div', { class: 'v2-srl-more' });
   const readHost = el('div', { class: 'v2-srd' });
   const listPane = el('div', { class: 'v2-srl' }, listHead(at.sel), listBox, moreBox);
-  host.replaceChildren(el('div', { class: 'v2-src' }, listPane, readHost));
+  const back = el('a', { class: 'v2-src-back', href: sourcesHref(at.sel), text: '‹ 자료 목록' });
+  host.replaceChildren(el('div', { class: 'v2-src' }, listPane, el('div', { class: 'v2-src-reader' }, back, readHost)));
   view = { key: selKey(at.sel), listBox, readHost, moreBox, selId: at.id, sel: at.sel, noiseN: 0, noiseOpen: false, noiseBtn: null };
+  paintPhonePage();
   void loadList(view, true);
   if (at.id) paintRead(readHost, at.id, at.sel);
   else readHost.replaceChildren(el('div', { class: 'v2-srd-none', text: '왼쪽에서 자료를 고르세요.' }));
   paintSideActive();
+  if (findFocused) {
+    const input = host.querySelector<HTMLInputElement>('.v2-srl-search');
+    input?.focus();
+    try { input?.setSelectionRange(caret, caret); } catch { /* some search inputs do not expose selection */ }
+  }
 }
 
 /** 이 칸에 지금 자료 화면이 서 있나. 화면은 늘 칸의 바로 아래에 `.v2-src` 하나로 선다(drawFor).
@@ -193,7 +225,7 @@ window.addEventListener('keydown', (e) => {
   if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
   if (!mounted || !view || !ownsHost(mounted) || mounted.closest('[hidden]')) return;
   const t = e.target as HTMLElement | null;
-  if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+  if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
   const rows = [...view.listBox.querySelectorAll<HTMLAnchorElement>('.v2-srl-row')].filter((r) => !r.hidden);
   if (!rows.length) return;
   const cur = rows.findIndex((r) => Number(r.dataset.id) === view!.selId);
@@ -217,6 +249,7 @@ export function renderSourceDetail(host: HTMLElement, _id: number): void {
 function setSelected(id: number | null): void {
   if (!view) return;
   view.selId = id;
+  paintPhonePage();
   for (const r of view.listBox.querySelectorAll<HTMLElement>('.v2-srl-row')) {
     const on = Number(r.dataset.id) === id;
     r.classList.toggle('sel', on);
@@ -267,14 +300,20 @@ export function sourcesFindInput(onClose: () => void): HTMLInputElement {
   const input = el('input', { class: 'v2-find-in', type: 'search', 'data-src-q': '1',
     placeholder: '자료에서 찾기', 'aria-label': '자료에서 찾기', value: (at && at.sel.q) || '' }) as HTMLInputElement;
   let t: any = null;
-  input.addEventListener('input', () => {
+  let composing = false;
+  const changed = (): void => {
     clearTimeout(t);
+    if (composing) return;
     t = setTimeout(() => {
+      if (!input.isConnected) return;
       const base = (parseHash(location.hash) || { sel: {} as SrcSel }).sel;
       const q = input.value.trim() || undefined;
       if (q !== base.q) location.hash = sourcesHref({ ...base, q });
     }, 300);
-  });
+  };
+  input.addEventListener('input', changed);
+  input.addEventListener('compositionstart', () => { composing = true; clearTimeout(t); });
+  input.addEventListener('compositionend', () => { composing = false; changed(); });
   input.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape' || (e as KeyboardEvent).isComposing) return;
     e.stopPropagation();
@@ -411,13 +450,25 @@ function listHead(sel: SrcSel): HTMLElement {
   const crumb = el('div', { class: 'v2-srl-crumb' }, ...crumbParts(sel));
   //  사람 이름은 명부 · 나무가 와야 안다: 아직이면 이메일 앞부분으로 섰다가 도착하면 이름으로 고친다.
   if (sel.author && !treeCache) void loadSide().then(() => { if (document.contains(crumb)) crumb.replaceChildren(...crumbParts(sel)); });
-  return el('div', { class: 'v2-srl-hd' },
+  const input = sourcesFindInput(() => { /* the list always keeps its search field */ });
+  input.classList.add('v2-srl-search');
+  const group = el('select', { class: 'v2-src-who', 'aria-label': '자료 구분', onchange: () => {
+    if (group.value === '_current') return;
+    location.hash = sourcesHref({ q: sel.q, sort: sel.sort, linked: sel.linked, group: group.value ? group.value as SrcSel['group'] : undefined });
+  } }, ...[...(sel.system ? [['_current', sel.container || sysLabel(sel.system)]] : []), ['', '모든 자료'], ['uploaded', '올린 자료'], ['collected', '수집한 자료'], ['made', '라이블리에서 만든 자료'], ['made_ai', 'AI가 만든 파일'], ['made_note', '직접 적은 글']].map(([value, text]) => el('option', { value, text }))) as HTMLSelectElement;
+  group.value = sel.system ? '_current' : sel.group || '';
+  const sort = el('select', { class: 'v2-src-who', 'aria-label': '자료 정렬', onchange: () => {
+    location.hash = sourcesHref({ ...sel, sort: sort.value ? sort.value as SrcSel['sort'] : undefined });
+  } }, ...[...(sel.q ? [['', '관련도순']] : []), ['newest', '최신순'], ['oldest', '오래된순'], ['title', '이름순']].map(([value, text]) => el('option', { value, text }))) as HTMLSelectElement;
+  sort.value = sel.sort || (sel.q ? '' : 'newest');
+  const mobileTools = el('div', { class: 'v2-src-phone-tools' }, input, el('div', { class: 'v2-src-phone-filters' }, group, sort));
+  return el('div', { class: 'v2-srl-head' }, el('div', { class: 'v2-srl-hd' },
     crumb,
     el('span', { class: 'sp' }),
     showsUploaderFilter(sel) ? uploaderPick(sel) : null,
     sel.linked === undefined
       ? el('a', { class: 'v2-src-chip', href: sourcesHref({ ...sel, linked: true }), text: '지식이 된 것만' })
-      : el('a', { class: 'v2-src-chip on', href: sourcesHref({ ...sel, linked: undefined }), text: '지식이 된 것만' }));
+      : el('a', { class: 'v2-src-chip on', href: sourcesHref({ ...sel, linked: undefined }), text: '지식이 된 것만' })), mobileTools);
 }
 
 /** 「올린 사람」 거르개(#4233): 모든 자료 · 올린 자료에서만 선다. 칸의 수는 그 사람이 올린 자료 수(나무의 uploaders).
@@ -483,7 +534,7 @@ async function loadList(v: View, reset: boolean, offset = 0): Promise<void> {
       if (v.selId) setSelected(v.selId);
       else {
         const first = entries.find((e) => !isNoise(e)) || entries[0];   // 열람실 첫 장이 봇 알림이면 방이 잘못 읽힌다
-        if (first) autoSelect(first.id);
+        if (first && !phoneSources.matches) autoSelect(first.id);
       }
     }
   } catch (e: any) {

@@ -77,3 +77,9 @@ test("C8 «적용 안 됨» 까닭 — 규칙이 꺼졌으면 없음 · 셀프 �
   assert.equal(why({ platform: "win32", supportsStep: false }), win);
   assert.equal(why({ online: false, supportsStep: false }), null, "끊긴 컴퓨터의 선언은 모른다 — 옛 번들이라 단정하지 않는다");
 });
+
+test("(#6707) 고객 기기의 격리 실행은 워크스페이스가 꺼 두었어도 기본으로 켠다. 그 컴퓨터에서 끈 것은 지키고, 분은 워크스페이스 값을 따른다", () => {
+  const off = { ...WS, node_stop_enabled: false };
+  assert.equal(effectiveNodeStopRule(off, null).enabled, false); const g = effectiveNodeStopRule(off, null, true); assert.equal(g.enabled, true); assert.equal(g.doneMin, off.node_stop_done_minutes); assert.equal(g.source.enabled, "workspace");
+  assert.equal(effectiveNodeStopRule(off, { enabled: false }, true).enabled, false); assert.equal(effectiveNodeStopRule(off, { done_minutes: 5 }, true).doneMin, 5);
+});

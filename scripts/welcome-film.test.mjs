@@ -44,8 +44,8 @@ for (const [name, capMB] of FILM_FILES) t(`S1 자산 ${name} — mp4 · 포스�
   assert.equal(readFileSync(poster).subarray(0, 2).toString("hex"), "ffd8", "포스터가 JPEG 가 아니다");
 });
 t("S2 다시 보는 문 셋 · 프리뷰의 영상 타입 · 원본 도구", () => {
-  const guide = read("web/guide/app.ts");
-  assert.match(guide, /FILMS\.map\(\(f\) =>\s*el\('button', \{ class: 'gd-film'[^\n]*onclick: \(\) => openWelcomeFilm\(f\)/, "★ 사용 가이드 첫 화면이 영상마다 문을 세우지 않는다");
+  const guide = read("apps/builtin/learn/ui/app.ts");
+  assert.match(guide, /films\.list\.map\(\(f\) =>\s*el\('button', \{ class: 'gd-film'[^\n]*onclick: \(\) => films\.open\(f\)/, "★ 사용 가이드 첫 화면이 영상마다 문을 세우지 않는다");
   assert.match(read("src/preview/routes.ts"), /"\.mp4": "video\/mp4"/, "프리뷰가 mp4 를 영상 타입으로 주지 않는다 — 미리 보기에서 영상이 안 뜬다");
   const wf = read("web/v2/welcome-film.ts");
   assert.match(wf, /src: 'media\/welcome-film\.mp4'/, "영상 주소가 문서 기준 상대경로가 아니다 — 프리뷰(/preview/<id>/ui/)에서 깨진다");

@@ -146,7 +146,7 @@ t("M1 평소 글쇠 줄 — Tab·^C(중단)·1·2·3 이 없고 Esc·⏎·↑·�
   assert.ok(dock(h), "입력 줄이 선다");
   const labels = keyLabels(h);
   for (const gone of ["Tab", "^C", "중단", "1", "2", "3"]) assert.ok(!labels.includes(gone), `«${gone}» 는 없어야 한다: ${JSON.stringify(labels)}`);
-  for (const want of ["Esc", "⏎", "↑", "↓", "←", "→", "복사", "붙여넣기"]) assert.ok(labels.includes(want), `«${want}» 가 있어야 한다: ${JSON.stringify(labels)}`);
+  for (const want of ["Esc", "Enter", "위쪽", "아래쪽", "왼쪽", "오른쪽", "화면 글자 고르기·복사", "붙여넣기"]) assert.ok(labels.includes(want), `«${want}» 가 있어야 한다: ${JSON.stringify(labels)}`);
   assert.ok(labels.some((l) => /방식|모드/.test(l)), `모드 단추: ${JSON.stringify(labels)}`);
 });
 t("M2 글쇠는 손을 뗄 때 누른다 — 닿기만 하면 아무것도 안 나가고, 제자리에서 떼면 Esc 가 나간다", async () => {
@@ -277,7 +277,7 @@ t("M13 번호로 묻는 화면 — 번호가 글쇠 줄 맨 앞에 붙고 Esc·�
   assert.equal(row.children[0], picks, "번호는 글쇠 줄 맨 앞이다(따로 한 줄을 더 먹지 않는다)");
   assert.deepEqual(pickLabels(h), ["1", "2", "3"]);
   const labels = keyLabels(h);
-  for (const want of ["Esc", "⏎", "↑", "↓"]) assert.ok(labels.includes(want), `«${want}» 가 남아 있어야 한다: ${JSON.stringify(labels)}`);
+  for (const want of ["Esc", "Enter", "위쪽", "아래쪽"]) assert.ok(labels.includes(want), `«${want}» 가 남아 있어야 한다: ${JSON.stringify(labels)}`);
   press(picks!.children[1]);
   press(keyByLabel(h, "Esc"));
   assert.deepEqual(h.sent, ["2", "\x1b"]);

@@ -7,7 +7,7 @@
 //  그 이름이 **다른 사람의 노드**면 `<호스트 이름>-<구성원 id>` 로 비켜 등록하고, 다음 실행은 그 이름을 잇는다.
 // 실행: node kit/cli/node-id-collision.test.mjs
 import assert from "node:assert/strict";
-import { collisionNodeId, nodeIdTakenByOther, defaultNodeId, nodeDisplayName, nodeOwnedByOther } from "./cmd-node.mjs";
+import { collisionNodeId, nodeIdTakenByOther, defaultNodeId, nodeDisplayName, nodeOwnedByOther, slugHost } from "./cmd-node.mjs";
 import { normGw } from "./lively.mjs";   // 실사용과 같은 정규화로 본다
 
 let pass = 0;
@@ -113,6 +113,14 @@ t("E3 맥이 아니면 호스트 이름(윈도우 컴퓨터 이름이 곧 호스
 t("E4 제어 글자는 빼고 40자로 자른다(기기 관리 이름 칸과 같은 길이)", () => {
   assert.equal(nodeDisplayName({ platform: "darwin", host: "h", computerName: "a\u0007b" + "c".repeat(60) }).length, 40);
   assert.equal(nodeDisplayName({ platform: "darwin", host: "h", computerName: "a\u0007b" }), "ab");
+});
+
+// ── F. 호스트 이름 → 노드 id ─────────────────────────────────────────────────
+t("F1 ★ 어떤 컴퓨터 이름이든 서버가 받는 id 가 된다 — 한글이 빠지고 한 글자만 남아도", () => {
+  for (const [host, id] of [["노트북1", "pc-1"], ["회의실 3", "pc-3"], ["W-", "pc-w"], ["상민-PC", "pc"], ["사무실", "node"], ["", "node"], [".local", "node"]]) { assert.equal(slugHost(host), id, host); assert.match(slugHost(host), ID_RE, host); }
+});
+t("F2 이미 쓰던 이름은 그대로다", () => {
+  for (const [host, id] of [["laibeulliui-Macmini.local", "laibeulliui-macmini"], ["DESKTOP-H5VVTBV", "desktop-h5vvtbv"], ["acme_01", "acme-01"], ["ab", "ab"]]) assert.equal(slugHost(host), id);
 });
 
 console.log(`\n${pass} passed`);

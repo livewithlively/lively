@@ -4,6 +4,7 @@
 // 수집은 **소스 글롭 기준**이다(dist 글롭 금지 — 파일 이동·삭제 뒤 스테일 dist 산출물이
 // 남으면 옛+새 테스트를 이중 실행해 false-green/크래시가 난다):
 //   src/**/*.test.ts                     → dist/**/*.test.js 로 매핑해 실행(없으면 빌드 누락으로 실패)
+//   apps/builtin/**/*.test.ts            → dist/builtin-apps/**/*.test.js (#6759 — scripts/build-apps.mjs 가 짓는다)
 //   kit|scripts|deploy|desktop|mobile/**/*.test.mjs → 그대로 실행(MJS_DIRS) — 어느 면이든 node_modules 안은 수집하지 않는다
 // 제외: *.itest.mjs(수동·실DB) · *.pg-test.mjs(실 PG — CI 는 test.yml 에 파일마다 등록해 돌린다. 로컬은
 //  ITEMS_DATABASE_URL 을 주고 `node <파일>` 로 직접) — scripts/README.md 테스트 계층 참조
@@ -148,7 +149,7 @@ if (opts.build) {
   }
 }
 
-/** src 아래의 pg-test 전부 — collect() 가 유닛 수집에서 빼는 바로 그 파일들이다. */
+/** dir 아래의 pg-test 전부 — collect() 가 유닛 수집에서 빼는 바로 그 파일들이다. */
 function collectPg(dir) {
   return readdirSync(path.join(ROOT, dir), { recursive: true })
     .filter((p) => /\.pg-test\.mjs$/.test(p))
@@ -170,7 +171,7 @@ let files;
 if (opts.pg) {
   // ⑤계층(pg-test) — 실 Postgres 를 요구해 유닛 수집에서 빠지는 파일들. 종전엔 CI 워크플로에 파일마다 스텝으로 손수 적었다
   //  (106 스텝 · 직렬 429초). 이제 여기서 자동으로 모으고 CI 는 조각으로 나눠 돈다 — 등록을 빠뜨릴 자리 자체가 없다.
-  files = collectPg("src");
+  files = [...collectPg("src"), ...collectPg(path.join("apps", "builtin"))];
 } else if (opts.itest) {
   // ②계층(itest) — 실 DB 필요. 기본 수집의 제외 규칙과 대칭이며, .env 를 자동 적용한다.
   files = readdirSync(path.join(ROOT, "scripts"), { recursive: true })
@@ -187,8 +188,10 @@ if (opts.pg) {
   const srcTests = collect("src", /\.test\.ts$/).map((p) =>
     path.join("dist", path.relative("src", p).replace(/\.ts$/, ".js")),
   );
+  const APPS = path.join("apps", "builtin");
+  const appTests = collect(APPS, /\.test\.ts$/).map((p) => path.join("dist", "builtin-apps", path.relative(APPS, p).replace(/\.ts$/, ".js")));
   const mjsTests = MJS_DIRS.flatMap((d) => collect(d, /\.test\.mjs$/));
-  files = [...srcTests, ...mjsTests];
+  files = [...srcTests, ...appTests, ...mjsTests];
 }
 if (filters.length) files = files.filter((f) => filters.some((s) => f.includes(s)));
 // 혼자 도는 시험(`// @lively-test exclusive`, 근거는 test-runner-schedule.mjs) — 맨 뒤로 모아 병렬 묶음이 끝난 뒤 하나씩 돌린다.

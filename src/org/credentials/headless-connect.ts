@@ -198,6 +198,8 @@ export async function storeHeadlessCredential(
     //  암호화 키 미설정 등 — 그 문장은 비밀을 담지 않는다.
     return { ok: false, error: `자격을 저장하지 못했어요 — ${msg.slice(0, 160)}` };
   }
+  //  #6745 앞의 로그인에 난 막힘(한도 · 로그인 끊김)을 새 로그인이 잇지 않게 한다.
+  if (!complete) await import("../../ai-accounts/live.js").then((m) => m.loggedInAgain({ kind: "login", provider: o.harness === "codex" ? "openai" : "anthropic", id: o.memberId })).catch(() => undefined);
   let runner: RunnerFill = "error";
   try {
     const p = await d.policy();

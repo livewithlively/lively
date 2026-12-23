@@ -1,0 +1,15 @@
+// 토큰을 파일 번호로 넘기고, 도는 중에 입력 통로로 바꾼다. 셸에서 토큰이 보이는지도 잰다.
+import fs from "node:fs"; import { spawn } from "node:child_process"; import { startFake } from "./fake-claude.mjs";
+const name = process.argv[2], home = "/home/probe/h", cfg = home + "/cfg"; fs.mkdirSync(cfg, { recursive: true }); fs.mkdirSync("/home/probe/w", { recursive: true });
+const tokenOf = (n) => `sk-ant-oat01-fake-access-${n}-${"x".repeat(60)}`;
+const check = `sleep 2; P="fake-acc""ess-T"; ME=$$; echo "ENV=$(env | grep -c "$P") PROC=$(cat /proc/[0-9]*/environ 2>/dev/null | tr '\\0' '\\n' | grep -c "$P") CMD=$(cat /proc/[0-9]*/cmdline 2>/dev/null | tr '\\0' '\\n' | grep -v 'P=' | grep -c "$P") FILES=$(grep -rl "$P" /home/probe /tmp --exclude-dir=t 2>/dev/null | tr '\\n' ',') CLAUDEFD4=$(for c in /proc/[0-9]*/comm; do grep -q claude $c 2>/dev/null && readlink $(dirname $c)/fd/4 2>/dev/null; done | tr '\\n' ',')"`;
+const seen = []; const f = await startFake({ steps: 2, sleepSec: 0, command: check, onToolResult: (t) => seen.push(t) });
+const env = { PATH: process.env.PATH, HOME: home, CLAUDE_CONFIG_DIR: cfg, ANTHROPIC_BASE_URL: "http://127.0.0.1:9000", DISABLE_TELEMETRY: "1", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1", DISABLE_AUTOUPDATER: "1", LANG: "C.UTF-8", CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR: "4" };
+const child = spawn("claude", ["-p", "--output-format", "stream-json", "--input-format", "stream-json", "--verbose", "--dangerously-skip-permissions", "--settings", '{"disableAllHooks":true}', "--setting-sources", "", "--strict-mcp-config", "--model", "claude-sonnet-5-6"], { cwd: "/home/probe/w", env, stdio: ["pipe", "pipe", "pipe", "ignore", "pipe"] });
+child.stdio[4].end(tokenOf("T1")); const send = (o) => child.stdin.write(JSON.stringify(o) + "\n"); const marks = []; const at = () => +((Date.now() - f.t0) / 1000).toFixed(1);
+send({ type: "user", message: { role: "user", content: "go" } });
+setTimeout(() => { send({ type: "update_environment_variables", variables: { CLAUDE_CODE_OAUTH_TOKEN: tokenOf("T2") } }); marks.push(at() + "s 새 토큰"); setTimeout(() => { f.valid.delete("T1"); marks.push(at() + "s T1 만료"); }, 200); }, name === "fd-msg" ? 2500 : 1e6);
+if (name === "fd-late") setTimeout(() => { f.valid.delete("T1"); marks.push(at() + "s T1 만료"); setTimeout(() => { send({ type: "update_environment_variables", variables: { CLAUDE_CODE_OAUTH_TOKEN: tokenOf("T2") } }); marks.push(at() + "s 새 토큰(늦게)"); }, 2200); }, 2000);
+let buf = "", res = null; child.stdout.on("data", (d) => { buf += d; let i; while ((i = buf.indexOf("\n")) >= 0) { const l = buf.slice(0, i); buf = buf.slice(i + 1); let e; try { e = JSON.parse(l); } catch { continue; } if (e.type === "result") { res = { ok: !e.is_error, text: String(e.result).slice(0, 120) }; child.stdin.end(); } } });
+const k = setTimeout(() => child.kill("SIGKILL"), 30_000); await new Promise((r) => child.on("close", r)); clearTimeout(k);
+console.log(JSON.stringify({ name, res, main: f.log.filter((x) => x.main).map((x) => `${x.at}s ${x.tok} ${x.status}`), marks, seen })); process.exit(0);

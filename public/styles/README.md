@@ -75,7 +75,6 @@ injected into each `<link href>`, and requests whose `?v=` matches the current v
 | 30 | `30-projects-views.css` | #1067 views — table · timeline (Gantt) · hierarchy (#1305) · dependency lines (#1308) |
 | 31 | `31-context-pipeline.css` | [Context management] tab (#1419 T6) — pipeline overview + per-stage management screens · left sidebar layout (#1584) |
 | 32 | `32-file-share.css` | Share links (#1436) — full-page landing (#/f) · copy-link fallback box |
-| 33 | `33-distiller-page.css` | Distiller settings page (#1564, `#/context/distill/<key>`) — three full-width columns |
 | 34 | `34-service-logins.css` | [Settings ▸ External services] service logins (#1597) — two sections, connected / available · service tiles |
 | 35 | `35-liv.css` | Liv (#/liv) — action cards + conversation (#1631) |
 | 36 | `36-chat.css` | Shared chat view additions (web/chat-view.ts) + session conversation screen + desktop variant (#1719) |
@@ -96,6 +95,5 @@ injected into each `<link href>`, and requests whose `?v=` matches the current v
 | 49 | `49-v2-projpane.css` | Side-pane "Project" app (#4135, `web/v2/panes-tasks.ts`) — layered on top of `.pn-tk-*` in `42-v2-panes.css` |
 | 49 | `49-v2-console.css` | Side-pane "Console" part (#4876, `web/v2/panes-console.ts`) — first tab: start checklist (what the session is told), "while you were away", what the session left behind, bottom bar (+ file · phrases · stop) |
 | 50 | `50-mobile.css` | Full phone (≤640px) overhaul (#4088) — bottom tab bar · lists take one full screen · side-pane drawer · tables show only the title column · vertical track for the flow map · ClickUp-mobile-style project board (#4231). Reclaims the narrow-width rules scattered across screen files near the end of the cascade (before 52-guide · 90-dark) |
-| 52 | `52-guide.css` | "User guide" app (#4179, `web/guide/*.ts`) — three panes: doc list · body · on this page · width decided by container query |
 | 53 | `53-session-history.css` | "Session history" app (#4553, `web/sessions-*.ts`) — three top tabs (find in conversations · work journal · session list) + the session transcript (`web/sessions.ts`; its `.sess-*` rules moved here from 05-admin). Follows the project-hub design language of 37 (16px cards · icon tiles · pill chips · ink segments · rail) · full-height app whose panes scroll internally · width decided by container query |
 | 90 | `90-dark.css` | Dark theme (#1683) — full dark redefinition of the light tokens in `01-base.css` (two paths: `data-theme="dark"` · `prefers-color-scheme: dark`) + the '§보정' (fixes) section at the bottom. The very end of the cascade |

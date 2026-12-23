@@ -650,8 +650,8 @@ export async function requestCancelAgentJob(id: number, reason: string | null = 
  *  project_id · cwd 는 도는 동안 재판정(#5081 공용 시트 작업의 모양 — plan.sharedSeatJobRefusal)이 본다.
  */
 export type AgentJobSweepRow = Pick<AgentJobRow, "id" | "harness" | "status" | "reaped" | "session_id" | "mcp_token_hash" | "timeout_sec" | "cancel_requested" | "account_kind" | "requester"
-  | "created_at" | "claimed_at" | "started_at" | "last_tick_at" | "ended_at" | "error" | "app_id" | "account_member" | "project_id" | "cwd">;
-const SWEEP_COLS = `id, harness, status, reaped, session_id, mcp_token_hash, timeout_sec, cancel_requested, account_kind, requester, app_id, account_member, project_id, cwd,
+  | "created_at" | "claimed_at" | "started_at" | "last_tick_at" | "ended_at" | "error" | "app_id" | "account_member" | "project_id" | "cwd" | "homeless">;
+const SWEEP_COLS = `id, harness, status, reaped, session_id, mcp_token_hash, timeout_sec, cancel_requested, account_kind, requester, app_id, account_member, project_id, cwd, homeless,
   created_at, claimed_at, started_at, last_tick_at, ended_at, left(error, 600) AS error`;
 
 /** 감시 대상 — 열린 작업과, 끝났지만 아직 걷지 않은 작업(열린 작업 인덱스의 조건과 같은 꼴). */

@@ -75,11 +75,11 @@ export async function renderRunsPage(host: HTMLElement): Promise<void> {
     st.from = s; st.to = e; st.shown = CHUNK; st.open.clear(); daily = null; dailyErr = false; void refresh();
   } }));
   dKind.btn.addEventListener('click', () => menuPop<RunFilter>(dKind.btn, [
-    { value: 'all', label: '전체' }, { value: 'c', label: '수집기', icon: el('i', { class: 'cxr-dot' }) }, { value: 'd', label: '증류기', icon: el('i', { class: 'cxr-dot is-d' }) },
+    { value: 'all', label: '전체' }, { value: 'c', label: '수집기', icon: el('i', { class: 'cxr-dot' }) }, { value: 'd', label: '증류', icon: el('i', { class: 'cxr-dot is-d' }) },
   ], st.kind, (v) => { st.kind = v; if (st.mach && machines().find((m) => m.id === st.mach)?.kind !== v && v !== 'all') st.mach = null; void topUp(); }));
   dMach.btn.addEventListener('click', () => menuPop<string | null>(dMach.btn, [
     { value: null, label: '모든 기계' },
-    ...machines().filter((m) => st.kind === 'all' || m.kind === st.kind).map((m) => ({ value: m.id, label: m.name, icon: runTile({ svc: m.svc, glyph: m.kind === 'd' ? 'wiki' : 'src' }, true), note: m.kind === 'c' ? '수집기' : '증류기' })),
+    ...machines().filter((m) => st.kind === 'all' || m.kind === st.kind).map((m) => ({ value: m.id, label: m.name, icon: runTile({ svc: m.svc, glyph: m.kind === 'd' ? 'wiki' : 'src' }, true), note: m.kind === 'c' ? '수집기' : '증류' })),
   ], st.mach, (v) => { st.mach = v; void topUp(); }));
   dRes.btn.addEventListener('click', () => menuPop<Result>(dRes.btn, [
     { value: 'all', label: '전체' }, { value: 'changed', label: '바뀐 것만' }, { value: 'fail', label: '실패만' },
@@ -116,7 +116,7 @@ export async function renderRunsPage(host: HTMLElement): Promise<void> {
   function paintTools(): void {
     const span = Math.round((st.to - st.from) / DAY) + 1;
     dRange.v.textContent = span === 1 ? mdw(st.to) + (relDay(st.to) ? ' · ' + relDay(st.to) : '') : md(st.from) + ' – ' + md(st.to) + ` (${span}일)`;
-    dKind.v.textContent = { all: '전체', c: '수집기', d: '증류기' }[st.kind];
+    dKind.v.textContent = { all: '전체', c: '수집기', d: '증류' }[st.kind];
     dMach.v.textContent = st.mach ? (machines().find((m) => m.id === st.mach)?.name.split(' — ')[0] || '고른 기계') : '모든 기계';
     dRes.v.textContent = { all: '전체', changed: '바뀐 것만', fail: '실패만' }[st.result];
     [dKind.btn, dMach.btn, dRes.btn].forEach((b, i) => b.classList.toggle('is-on', [st.kind !== 'all', !!st.mach, st.result !== 'all'][i]));
@@ -210,10 +210,10 @@ export async function renderRunsPage(host: HTMLElement): Promise<void> {
     bodyEl.append(detailHost);
     peek.replaceChildren(el('div', { class: 'cxrp-pk' },
       el('div', { class: 'cxrp-pk-h' }, runTile(r),
-        el('div', { class: 'nm' }, el('b', { text: r.name }), el('span', { text: `${mdw(r.t)} ${hhmm(r.t)} · ${k === 'c' ? '수집기' : '증류기'} · 자동 실행` })),
+        el('div', { class: 'nm' }, el('b', { text: r.name }), el('span', { text: `${mdw(r.t)} ${hhmm(r.t)} · ${k === 'c' ? '수집기' : '증류'} · 자동 실행` })),
         el('div', { class: 'sp' }, ib('이전 줄(↑)', '↑', () => nav(-1)), ib('다음 줄(↓)', '↓', () => nav(1)), ib('닫기(Esc)', '✕', () => { st.sel = null; syncUrl(); paintSel(); }))),
       bodyEl,
-      el('div', { class: 'cxrp-pk-f' }, el('a', { class: 'cxr-btn', href: k === 'c' ? '#/context/sources' : '#/context/distill', text: (k === 'c' ? '수집기' : '증류기') + ' 설정 열기 →' }))));
+      el('div', { class: 'cxrp-pk-f' }, el('a', { class: 'cxr-btn', href: k === 'c' ? '#/context/sources' : '#/context/distill', text: (k === 'c' ? '수집기' : '증류 업무') + ' 설정 열기 →' }))));
     const fill = (d: RunDetail | Error): void => {
       if (st.sel !== r.key) return;
       if (d instanceof Error) { detailHost.replaceChildren(el('p', { class: 'cxr-sub', text: '자세한 내용을 불러오지 못했습니다 — ' + d.message })); return; }
@@ -230,7 +230,7 @@ export async function renderRunsPage(host: HTMLElement): Promise<void> {
       }
       if (k === 'c' && d.log) out.push(el('h5', { text: '로그(끝부분)' }), el('pre', { class: 'cxrp-log', text: d.log.split('\n').slice(-14).join('\n') }));
       if (k === 'd') out.push(el('h5', { text: '그때의 세션 — AI 의 마지막 말' }),
-        d.summary ? el('p', { class: 'cxrp-said', text: d.summary }) : el('p', { class: 'cxr-sub', text: '배치 AI 의 마지막 말은 그 증류기의 실행 계정과 관리자만 봅니다(읽은 자료 내용이 담길 수 있어서).' }));
+        d.summary ? el('p', { class: 'cxrp-said', text: d.summary }) : el('p', { class: 'cxr-sub', text: '배치 AI 의 마지막 말은 그 업무의 실행 계정과 관리자만 봅니다(읽은 자료 내용이 담길 수 있어서).' }));
       detailHost.replaceChildren(...out);
     };
     const hit = detailCache.get(r.key);

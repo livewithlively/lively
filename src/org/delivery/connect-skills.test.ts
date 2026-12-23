@@ -14,6 +14,7 @@ import {
 import { APP_REGISTRATIONS, registrationMarkdown } from "../connect-registration.js";
 import { DEFAULT_SKILLS } from "./default-content.js";
 import { assetContentHash } from "../store/harness-assets.js";
+import { joinAppTools } from "../../apps/builtin-tools.js";
 import { registry } from "../../capabilities/index.js";
 import { CAPTURE_TARGET_NAMES } from "../../capabilities/browser-capture.js";
 
@@ -21,6 +22,7 @@ import { CAPTURE_TARGET_NAMES } from "../../capabilities/browser-capture.js";
 const REPO_ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 const SRC_DIR = path.join(REPO_ROOT, "src", "org", "delivery", "connect-skills");
 
+await joinAppTools();   // 기본 앱의 도구까지(#6759)
 let pass = 0;
 const ok = (name: string) => { pass++; console.log(`ok  ${name}`); };
 
@@ -906,6 +908,11 @@ const ok = (name: string) => { pass++; console.log(`ok  ${name}`); };
   //  (#6584 5판 08 · 원준 2026-12-21) 설치의 [허용] 은 AI 가 누른다 — 어디에 설치할지는 2에서 사람이 골랐다. 누르기 전에 앱 이름과 워크스페이스를 읽어 확인하고,
   //   다른 워크스페이스가 골라져 있거나 · 앱 이름이 다르거나 · 관리자 승인이 필요하면 누르지 않는다.
   assert.match(sec, /2\. \*\*워크스페이스는 사람이 고른다\.\*\*[^\n]*`browser_handoff`[^\n]*설치하는 것까지 제가 이어서 할게요/, "★ S17b 워크스페이스를 고를 때 «설치는 이어서 한다» 를 알리지 않는다");
+  //  (#6584 · 원준 2026-12-22 «슬랙 앱 추가만 하는 걸로») 공용 앱은 채널 고르기 · 초대 · 채널 인사가 없다 — 도구를 채널 없이 부른다. 동의(7)는 그대로다.
+  assert.match(sec, /\*\*라이블리 슬랙 앱\(공용 앱\)은 앱 추가로 끝난다\.\*\* 채널을 고르게 하지 않고, 채널에 초대하지 않고, 채널에 인사를 올리지 않는다\. 8 · 9를 하지 않는다\./, "★ S17c 공용 앱에서도 채널을 고르게 한다");
+  assert.match(sec, /slack_app\.installed`가 true면[^\n]*7을 한 뒤 곧바로 10으로 간다/, "★ S17c 설치 뒤 동의(7)를 건너뛴다");
+  assert.match(sec, /10\. \*\*온보딩 도구를 부른다\.\*\* 공용 앱이면 `org_team_onboarding_run \{ external_ack:true \}` — `channel` 과 `examples` 를 넣지 않는다/, "★ S17c 공용 앱에 채널을 넣는다");
+  assert.match(sec, /8\. \*\*\(개별 앱만\) 채널을 고르고 봇을 초대한다/, "S17c 채널 초대는 개별 앱만");
   const install = sec.slice(sec.indexOf("5. **설치의 [허용] 도 당신이 누른다.**"), sec.indexOf("6. **봇 토큰을 저장한다.**"));
   assert.match(install, /`browser_read` 로 읽어 두 가지를 확인한다: 설치하는 앱의 이름이 «리브» 이고, 설치되는 워크스페이스가 2에서 사람이 고른 그 워크스페이스다/, "★ S17b 누르기 전에 앱 이름 · 워크스페이스를 확인하지 않는다");
   assert.match(install, /\[허용\]\(Allow\)을 `browser_act` 로 누른다/, "S17b 설치 허용을 AI 가 누르지 않는다");

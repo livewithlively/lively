@@ -18,6 +18,7 @@
 //   화면 안은 기계어 그대로라 "뭐하는 곳인지 감이 안 온다"가 반복됐다. #762 가 이를 뒤집는다:
 //   이름은 기계의 정식 명칭으로 되돌리되(수집기·증류기·카테고리), **정의 한 줄 + 실물 예시**가 가르친다.
 //  (구) #1584 — 좌측 사이드바. #1841 에서 가로 머리 3층으로 뒤집혔고, 이번엔 그 3층에서 알약 층을 걷는다.
+import { openAppScreen } from './app-ui.js';
 import { api, el, hasScope, sv } from './core.js';
 import { skeleton } from './ui-primitives.js';
 import { stageHealthDetails } from './context-pipeline.js';
@@ -26,19 +27,12 @@ import { renderRunsPage } from './context-runs-page.js';   // #4135 3판 — 자
 import { renderCollectors } from './context-collectors.js';
 import { renderClaudeRunsScreen } from './context-claude-runs.js';   // #4213 T11 Claude 커넥터 수집 — 지표 + 수집 세션 크기
 import { openTaxonomyApp } from './taxonomy-link.js';   // #4233 카테고리 탭은 분류체계 앱으로 나갔다
-import { distillerPage, distillersPanel } from './distillers.js';
 import { collectorPresetEditor } from './admin-collector-presets.js';  // 새 소스 만들기 — 수집기 화면의 하위 갈래
 import { sourceVisPolicyPanel } from './source-vis-policy.js';         // 자료 공개범위(#1291 v4) — 수집기 ▸ 자료를 볼 사람 (AI 주입기 설정 ▸ 공개범위에도 선다)
-import { ingestPolicyPanel } from './review.js';                       // 지식 검토 정책(#638) — 증류기 화면의 「사람 승인」 절
 import { DELIVER_ALIAS, DELIVER_PAGES, renderDeliver } from './context-deliver.js';   // #5159 AI 주입기 설정 — 왼쪽 목차 + 세부 페이지
-import { loadAdmin } from './admin-rerender.js';
 import { CTX_APP_NAME, CTX_TAB } from './lib/ctx-names.js';   // #4233 앱 · 탭 이름은 한 곳에서
+import { isDistillerDetailPath } from './lib/distiller-path.js';
 import { ICONS } from './lib/icon-paths.js';   // #4233 선 아이콘 한 벌
-
-/** 관리탭 패널이 요구하는 admin 데이터 — 없으면 빈 객체(패널이 자기 API 로 그린다). */
-async function adminData(): Promise<any> {
-  try { return await loadAdmin(); } catch { return {}; }
-}
 
 type CtxItem = {
   key: string;
@@ -73,7 +67,7 @@ const STAGES: CtxStage[] = [
   {
     //  #4135 3판 — 현황 아래 「자동 실행」 패널의 「자세히 보기 →」. 탭이 아니라 현황의 하위 화면(빵부스러기로 돌아간다).
     key: 'runs', label: CTX_TAB.runs, parent: 'home',
-    hint: '수집기·증류기가 자동으로 돈 기록 — 날짜·종류·기계·결과로 거르고, 줄을 누르면 오른쪽에서 봅니다',
+    hint: '수집기·증류 업무가 자동으로 돈 기록 — 날짜·종류·기계·결과로 거르고, 줄을 누르면 오른쪽에서 봅니다',
     items: [{ key: 'runs', label: CTX_TAB.runs, draw: (b) => renderRunsPage(b) }],
   },
   {
@@ -95,7 +89,7 @@ const STAGES: CtxStage[] = [
   {
     key: 'distill', label: CTX_TAB.distill,
     hint: '지식을 완성하는 자동 규칙 — 자료를 읽어 지식으로 쓰고, 미분류 지식에는 카테고리를 붙입니다',
-    items: [{ key: 'distillers', label: '증류기', draw: (b) => distillScreen(b) }],
+    items: [{ key: 'distillers', label: '증류 업무', draw: (b) => openDistill(b) }],
   },
   //  카테고리 탭은 #4233(원준 2026-09-26)에서 「분류체계」 앱으로 나갔다. 옛 주소는 renderContext 초입에서 그 앱으로 보낸다.
   {
@@ -139,13 +133,10 @@ async function presetsScreen(b: HTMLElement): Promise<void> {
   ]);
 }
 
-/** 증류기 — 목록·사각지대(distillersPanel) + 사람 승인 정책(ingestPolicyPanel)이 한 화면에. */
-async function distillScreen(b: HTMLElement): Promise<void> {
-  const data = await adminData();
-  await stack(b, [
-    async (h) => { await distillersPanel(h, data); },
-    async (h) => { await ingestPolicyPanel(h, data); },
-  ]);
+/** 증류기 목록과 설정 페이지는 증류 앱이 그린다(apps/builtin/distill/ui). 앱이 주소를 읽어 둘 가운데 하나를 세운다. */
+async function openDistill(root: HTMLElement): Promise<void> {
+  const at = location.hash;
+  await openAppScreen(root, 'distill', { route: () => location.hash, classic: true }, () => root.isConnected && location.hash === at);
 }
 
 /** 점검 — #4173(원준·상민 2026-09-21): 지금 도는 점검기는 아직 미완성이라 규칙·결과(발견·확인 필요 수)를 **보이지 않는다**.
@@ -166,20 +157,9 @@ const LEGACY_ITEM: Record<string, string> = {
   overview: 'home', 'ingest-policy': 'distillers', classifiers: 'categories', findings: 'inbox',
 };
 
-/**
- * `#/context/distill/<sub2>` 가 **증류기 설정 페이지**를 가리키나(#1564).
- *  화면 키('distillers' · 옛 'ingest-policy')가 아니면 증류기 식별자로 읽는다 — 그 URL 은 이 셸 밖의
- *  전용 페이지라 라우터도 레이아웃(전폭)을 달리 잡아야 해서, 판정을 여기 한 곳에 둔다.
- *  (증류기 key 가 하필 화면 키와 같으면 목록이 뜬다 — 실사용에서 겹칠 이름이 아니고, 겹쳐도 잃는 것은 딥링크 하나뿐.)
- */
-export function isDistillerDetailPath(sub: string | null | undefined, sub2: string | null | undefined): boolean {
-  if ((sub !== 'distill' && sub !== 'knowledge') || !sub2) return false;   // 'knowledge' 는 옛 주소(#1841 시절)
-  return sub2 !== 'distillers' && sub2 !== 'ingest-policy';
-}
-
 export async function renderContext(view: HTMLElement, sub?: string | null, sub2?: string | null): Promise<void> {
   // 증류기 설정(#/context/distill/<key>)은 **이 셸 밖**의 전용 페이지다(#1564).
-  if (isDistillerDetailPath(sub, sub2)) { await distillerPage(view, String(sub2)); return; }
+  if (isDistillerDetailPath(sub, sub2)) { await openDistill(view); return; }
 
   //  #4194 — 옛 「분류기」 자리(#/context/topics/classifiers · classify/classifiers · category/classifiers)는 증류기 탭의
   //   카테고리 붙이기 절로 간다(북마크·알림·문서의 옛 링크). LEGACY_ITEM 이 'categories' 로 보내던 것을 여기서 먼저 가로챈다.

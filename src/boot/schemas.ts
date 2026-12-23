@@ -14,10 +14,10 @@ import { init as initDomainmapSchema } from "../domainmap/core/schema.js";
 import { initActivitySchema } from "../activity/schema.js";
 import { initV6Schema } from "../v6/schema.js";
 import { initConnectorRunSchema } from "../connectors/run-schema.js";
+import { runAppBoot } from "../apps/builtin-servers.js";
 import { itemsPool } from "../db/client.js";
 import { ensureTenantColumn, pinIdentityGlobalTenant, refreshTenantDefault } from "../db/tenant-column.js";
 import { reconcilePersonalUploadVisibilitySafe } from "../v6/vis-personal-unlock.js"; // #4007 — 개인 업로드 자동 잠금 소급 해제(멱등)
-import { migrateDistillerPresetTextSafe } from "../org/distill/preset-text-migrate.js"; // #4824 — 프리셋 레인의 저장된 문구 이관(멱등)
 import { logger } from "../log.js";
 
 // 직렬 체인 — 멱등(부팅마다·단독 CLI 신규 DB 에서도 성립). quiet: run-sync CLI 는 종전대로 무로그(부팅 로그는 유지).
@@ -55,6 +55,7 @@ export async function initAllSchemas(opts?: { quiet?: boolean }): Promise<void> 
   //  ensureTenantColumn **앞**이라 같은 체인에서 tenant_id·격리 정책이 붙는다. 상세 connectors/run-schema.ts.
   await initConnectorRunSchema();
   note("connector_run schema ready");
+  await runAppBoot("schema");   // 기본 앱의 표(#6759) — ensureTenantColumn 앞이라 tenant_id 와 격리가 함께 붙는다
   // #1437 — `tenant_id` 와 복합 UNIQUE 보장. **모든 스키마가 만들어진 뒤**여야 한다(카탈로그를 읽으므로).
   //  단일 테넌트에서는 값이 상수라 동작이 달라지지 않는다 — SQL 방언을 하나로 유지하기 위한 것이다.
   const tc = await ensureTenantColumn();
@@ -92,7 +93,5 @@ export async function initAllSchemas(opts?: { quiet?: boolean }): Promise<void> 
   //  (테넌트별로 정책 유무를 가리므로). 멱등이고, 로컬 대상 정책이 생긴 테넌트에서는 아무것도 하지 않는다.
   //  비치명 — 이 조정이 실패해도 부팅은 계속된다(다음 부팅에 다시 시도).
   await reconcilePersonalUploadVisibilitySafe();
-  //  #4824 — 프리셋 레인(내 컴퓨터·GitHub·피그마)에 저장된 옛 문구(«source_link_knowledge 를 건다» 등)를 글자 그대로 같을 때만
-  //   새 문구로 옮긴다(사람이 고친 줄은 그대로). 멱등 · 비치명.
-  await migrateDistillerPresetTextSafe();
+  await runAppBoot("migrate");   // 기본 앱의 데이터 옮기기(#6759)
 }

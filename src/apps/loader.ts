@@ -40,7 +40,7 @@ const ASSET_DIRS: Array<{ dir: string; kind: "skill" | "subagent" | "command"; l
 ];
 
 /** 스테이지 디렉터리를 읽어 설치 계획을 완성한다. 결정론적(FS 읽기). */
-export async function loadAppPackage(stageDir: string): Promise<LoadedApp> {
+export async function loadAppPackage(stageDir: string, opts: { builtin?: boolean } = {}): Promise<LoadedApp> {
   const root = path.resolve(stageDir);
   const manifestPath = path.join(root, "lively-app.json");
   let manifest: LivelyAppManifest;
@@ -55,7 +55,7 @@ export async function loadAppPackage(stageDir: string): Promise<LoadedApp> {
     throw new HttpError(400, `lively-app.json 파싱 오류: ${(e as Error).message}`);
   }
 
-  const contentHash = (await hashAppPackage(root)).hash;
+  const contentHash = (await hashAppPackage(root, opts)).hash;
 
   // runtime.entry 는 실행 시점이 아니라 설치 시점에 패키지 안의 실제 파일로 확정한다.
   // 스테이지가 사라진 뒤에야 "파일 없음"을 발견하면 active 앱이 실행 불능이 되므로 앞에서 거부한다.

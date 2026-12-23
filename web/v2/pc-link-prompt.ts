@@ -52,6 +52,15 @@ const free = (): boolean => linkPromptRouteOk(location.hash)
   && !Array.from(document.querySelectorAll(BUSY_SEL)).some(shown)
   && !document.querySelector('#v2-root[inert]');
 
+/** 다른 창이 닫힐 때까지 기다린다. 상한을 넘기면 false. 앱이 먼저 묻는 창들이 같은 규칙을 쓴다(#6707 me-guest.ts). */
+export async function waitForFree(pollMs = 1500, deadline = Date.now() + 30 * 60_000): Promise<boolean> {
+  while (!free()) {
+    if (Date.now() > deadline) return false;
+    await new Promise((r) => setTimeout(r, pollMs));
+  }
+  return true;
+}
+
 /**
  * 셸이 선 뒤 한 번 부른다. 끝난 사유를 돌려준다(시험이 그 값을 본다 — 화면은 쓰지 않는다).
  *  o.name — 지금 워크스페이스의 이름(문구에 넣는다) · o.openComputer — 실패 알림의 [내 컴퓨터] 가 여는 곳(설정 «내 컴퓨터»)
@@ -66,13 +75,7 @@ export async function maybePromptPcLink(o: {
   if (!bridge || typeof bridge.workspace !== 'function') return 'no-bridge';
   if (linkPromptSnoozed(readSnooze(), Date.now())) return 'snoozed';
   const pollMs = o.pollMs ?? 1500, deadline = Date.now() + (o.maxWaitMs ?? 30 * 60_000);
-  const waitFree = async (): Promise<boolean> => {
-    while (!free()) {
-      if (Date.now() > deadline) return false;
-      await new Promise((r) => setTimeout(r, pollMs));
-    }
-    return true;
-  };
+  const waitFree = (): Promise<boolean> => waitForFree(pollMs, deadline);
   if (!(await waitFree())) return 'gave-up';
   let s: ComputerState | null;
   try { s = readComputerState(await bridge.state()); } catch (_) { return 'not-needed'; }   // 상태를 못 읽었으면 묻지 않는다

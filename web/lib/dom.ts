@@ -53,6 +53,14 @@ function el(tag: string, attrs?: any, ...children: any[]): any {
     if (c == null) continue;
     n.append((c as any).nodeType ? c : document.createTextNode(String(c)));
   }
+  // Symbol-only close buttons must not depend on the active text/emoji font.
+  if (tag === 'button' && ['✕', '×', '✖'].includes(attrs?.text)
+      && (attrs?.['aria-label'] || attrs?.title)) {
+    if (!n.hasAttribute('aria-label')) n.setAttribute('aria-label', attrs.title);
+    n.replaceChildren(sv('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true',
+      style: 'width:1em;height:1em;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;vertical-align:middle;pointer-events:none' },
+      sv('path', { d: 'M6 6l12 12M18 6 6 18' })));
+  }
   return n;
 }
 

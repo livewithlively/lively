@@ -332,7 +332,7 @@ check(kept(p.b7), "B7 곁칸 체크 상자 초점 → 그대로", p.b7);
 check(!!p.b8 && p.b8.staleKb && p.b8.mtabs !== "none", "B8 서랍이 닫혀 있으면 «쓰는 중» 표시가 남아도 탭 바 그대로", p.b8);
 check(!!p.b9 && p.b9.partHidden && p.b9.staleKb && p.b9.mtabs !== "none" && p.b9.bottom === p.b9.tabsTop, "B9 붙은 앱 부품이 숨으면(다른 탭) 남은 표시를 안 본다", p.b9);
 check(!!p.b10 && p.b10.mtabs !== "none" && p.b10.bottom === p.b10.tabsTop, "B10 숨은 셸 탭에 남은 표시는 지금 탭의 탭 바를 숨기지 않는다", p.b10);
-check(p.f1 === "16px", "F1 폰 곁칸 태스크 추가 입력칸 16px", p.f1);
+check(p.f1 === "17px", "F1 폰 곁칸 태스크 추가 입력칸 17px", p.f1);
 check(pw <= 640 && !!p.big && Js(p.big.box) === Js([0, 0, pw, ph]) && p.big.esc === "absent" && p.big.badge !== "none" && p.big.btn === "닫기", "C1 폰 «크게 보기» = 화면 전체 · «(Esc)» 안내 없음 · «앱 UI» 배지는 남는다", { ...p.big, vp: P.vp });
 const f = F.q || {};
 check(!!f.dock && f.mAside && !f.dock.shown && f.dock.inset === "0px", "A4 눕힌 폰 서랍엔 독이 없다", f.dock);

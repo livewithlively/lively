@@ -27,7 +27,7 @@ import { modelDefault, type LastUsedModels } from '../lib/last-used-model.js';
 //  ── 소비자 ──
 //  홈 입력창(v2/views.ts) · 프로젝트 새 세션 자리(v2/panes-parts.ts) · 프로젝트 '클로드로 실행' 기본값(projects/selection.ts) ·
 //  세션 대화창(session-chat.ts — 헬퍼만).
-import { api, el, toast } from '../core.js';
+import { api, el, sv, toast } from '../core.js';
 import { rememberNodePlatforms } from '../lib/node-platform.js';
 import { isAiHarness, needsLoginAt, nodeAiLogin, nodeHasAi, nodeOptions, nodeWhere, resolveNodeChoice, resolveNodeDefault, runPrefs, saveRunPrefs, sessionDefaults, type RunNode, type RunWant } from './run-prefs.js';
 import { defaultsSummary, openSessionDefaults } from './session-defaults.js';
@@ -38,6 +38,7 @@ import { defaultRunAi, rememberedAi } from '../lib/run-default-ai.js';   // #601
 import { centralLoginsNow, connectedAi, connectedAiNow } from './ai-connected.js';
 import { askImportLogin, openImportLogin } from './central-login.js';
 import { centralNoticeGate } from './central-notice.js';   // #6543 — 중앙 컴퓨터에서 열릴 때 크레딧 · 앱 설치 안내
+import { guestNodeHere } from './me-guest.js';   // #6707 — 이 컴퓨터의 격리 실행
 import { AI_BRAND } from '../lib/ai-logos.js';
 import { watchShown } from '../lib/shown.js';   // #6324 — 다시 보이면 로그인 상태를 다시 잰다
 // 잎 모듈로 옮긴 것들의 재수출 — 종전 import 경로(run-picker)를 그대로 쓰는 소비자를 깨지 않는다.
@@ -78,15 +79,22 @@ export const providerLabel = (h: RunHarness | null | undefined): string =>
 //  하네스·노드·구성원을 같은 응답에서 얻으므로 원문 config 를 캐시하고 셋을 파생한다(runCatalog 시그니처는 그대로).
 interface RunConfig { harnesses: RunHarness[]; nodes: RunNode[]; members: MentionMember[]; central: ModelMenus | null; lastUsedModels: LastUsedModels }
 let cached: RunConfig | null = null;
+/** #6707 — 지금 앞에 있는 컴퓨터의 격리 실행에 표를 단다(자동으로 고를 때 먼저 본다 — run-prefs defaultNodeId). */
+async function markHere(nodes: RunNode[]): Promise<RunNode[]> {
+  const id = await guestNodeHere();
+  for (const n of nodes) if (id && n.id === id) n.here = true;
+  return nodes;
+}
 let inflight: Promise<RunConfig> | null = null;
 function loadConfig(): Promise<RunConfig> {
   if (cached) return Promise.resolve(cached);
   if (!inflight) {
     inflight = api('/api/ui/terminal/config')
-      .then((cfg: any) => {
+      .then(async (cfg: any) => {
+        const nodes = await markHere(Array.isArray(cfg && cfg.nodes) ? cfg.nodes : []);
         cached = {
           harnesses: Array.isArray(cfg && cfg.harnesses) ? cfg.harnesses : [],
-          nodes: Array.isArray(cfg && cfg.nodes) ? cfg.nodes : [],
+          nodes,
           members: Array.isArray(cfg && cfg.members) ? cfg.members : [],
           lastUsedModels: cfg?.lastUsedModels || {},
           //  #5962 중앙에서 열 때의 모델 목록(내 홈의 codex 캐시) — 구 게이트웨이는 안 준다 → 카탈로그.
@@ -117,8 +125,8 @@ export async function refreshNodes(maxAgeMs = 0): Promise<RunNode[]> {
   if (maxAgeMs > 0 && nodesAt && Date.now() - nodesAt < maxAgeMs) return cached.nodes;
   if (!nodesInflight) {
     nodesInflight = api('/api/ui/terminal/config?only=nodes')
-      .then((out: any) => {
-        const ns = Array.isArray(out && out.nodes) ? out.nodes as RunNode[] : null;
+      .then(async (out: any) => {
+        const ns = Array.isArray(out && out.nodes) ? await markHere(out.nodes as RunNode[]) : null;
         if (!ns || !cached) return cached ? cached.nodes : [];
         nodesAt = Date.now();
         nodeReads++;
@@ -191,6 +199,104 @@ export interface RunPicker {
 
 const GEAR_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>';
 
+let closePhoneRunMenu: (() => void) | null = null;
+const runMenuIcon = (path: string): SVGElement => sv('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, sv('path', { d: path }));
+
+/** Keep the existing selects as the value model; phone choices render ordinary HTML text. */
+function phoneRunControls(root: HTMLElement, selects: HTMLSelectElement[], onOpen: (source: HTMLSelectElement) => void): { el: HTMLElement; sync(): void } {
+  const phoneMedia = matchMedia('(max-width: 640px)');
+  const phone = (): boolean => phoneMedia.matches;
+  const phoneLabel = (source: HTMLSelectElement, text: string): string =>
+    source.classList.contains('v2-run-node') ? text.replace(/🖥\uFE0F?\s*/gu, '').trim() : text;
+  const buttons = selects.map((source) => {
+    const label = el('span', { class: 'v2-run-phone-label' });
+    return el('button', {
+      class: 'v2-run-phone-button', type: 'button', 'aria-label': source.getAttribute('aria-label'),
+      'aria-haspopup': 'dialog', 'aria-expanded': 'false', 'data-run-axis': source.className.split(' ').find((name) => name !== 'v2-run-sel'),
+    }, label, runMenuIcon('m8 10 4 4 4-4')) as HTMLButtonElement;
+  });
+  const controls = el('div', { class: 'v2-run-phone' }, ...buttons);
+  let open: { source: HTMLSelectElement; button: HTMLButtonElement; back: HTMLElement; list: HTMLElement; dismiss: HTMLElement; close(restore?: boolean): void } | null = null;
+
+  function paintOptions(): void {
+    if (!open) return;
+    const { source, list, dismiss } = open;
+    const focused = list.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.value : undefined;
+    list.replaceChildren(...[...source.options].map((option) => {
+      const checked = option.value === source.value;
+      return el('button', {
+        class: 'v2-run-phone-option', type: 'button', role: 'menuitemradio', 'aria-checked': String(checked), 'data-value': option.value,
+        disabled: option.disabled || source.disabled,
+        onclick: () => {
+          if (option.disabled || source.disabled) return;
+          source.value = option.value;
+          source.dispatchEvent(new Event('change', { bubbles: true }));
+          open?.close();
+        },
+      }, el('span', { text: phoneLabel(source, option.label || option.textContent || '자동') }), runMenuIcon('m5 12 4 4L19 6'));
+    }));
+    if (focused !== undefined) {
+      const enabled = [...list.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')];
+      (enabled.find((button) => button.dataset.value === focused)
+        || enabled.find((button) => button.getAttribute('aria-checked') === 'true')
+        || enabled[0] || dismiss).focus();
+    }
+  }
+  function show(source: HTMLSelectElement, button: HTMLButtonElement): void {
+    if (!phone() || source.hidden || source.disabled || !source.options.length) return;
+    closePhoneRunMenu?.();
+    const title = source.getAttribute('aria-label') || '실행 설정';
+    const list: HTMLElement = el('div', { class: 'v2-run-phone-options', role: 'menu', 'aria-label': title });
+    const close = (restore = true): void => {
+      if (open?.back !== back) return;
+      open = null; closePhoneRunMenu = null; button.setAttribute('aria-expanded', 'false');
+      window.removeEventListener('resize', onResize); phoneMedia.removeEventListener('change', onResize); detached.disconnect(); back.remove();
+      if (restore && root.isConnected) (phone() ? button : source).focus();
+    };
+    const dismiss = el('button', { class: 'v2-run-phone-close', type: 'button', 'aria-label': '실행 설정 닫기', onclick: () => close() }, runMenuIcon('m6 6 12 12M18 6 6 18'));
+    const panel = el('section', { class: 'v2-run-phone-menu', role: 'dialog', 'aria-modal': 'true', 'aria-label': title },
+      el('div', { class: 'v2-run-phone-heading' }, el('h2', { text: title }), dismiss), list);
+    const back = el('div', { class: 'ov-back v2-run-phone-menu-back', onclick: (event: Event) => { if (event.target === back) close(); } }, panel);
+    const onResize = (): void => { if (!phone()) close(); };
+    const detached = new MutationObserver(() => { if (!root.isConnected) close(false); });
+    open = { source, button, back, list, dismiss, close }; closePhoneRunMenu = close;
+    button.setAttribute('aria-expanded', 'true'); document.body.append(back); paintOptions();
+    const choices = (): HTMLButtonElement[] => [...list.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')];
+    back.addEventListener('keydown', (event: KeyboardEvent) => {
+      if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); return; }
+      const rows = choices(), index = rows.indexOf(document.activeElement as HTMLButtonElement);
+      if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key) && rows.length) {
+        event.preventDefault();
+        const next = event.key === 'Home' ? 0 : event.key === 'End' ? rows.length - 1 : (index + (event.key === 'ArrowUp' ? -1 : 1) + rows.length) % rows.length;
+        rows[next].focus();
+      } else if (event.key === 'Tab') {
+        event.preventDefault();
+        const all = [dismiss, ...rows], at = all.indexOf(document.activeElement as HTMLButtonElement);
+        all[(at + (event.shiftKey ? -1 : 1) + all.length) % all.length].focus();
+      }
+    });
+    (choices().find((row) => row.getAttribute('aria-checked') === 'true') || choices()[0] || dismiss).focus();
+    detached.observe(document.body, { childList: true, subtree: true }); window.addEventListener('resize', onResize); phoneMedia.addEventListener('change', onResize);
+    onOpen(source);
+  }
+  buttons.forEach((button, index) => button.addEventListener('click', () => show(selects[index], button)));
+  // A portalled menu remains part of this picker; the home wrapper must stay open as focus enters it.
+  root.addEventListener('focusout', (event) => { if (open?.back.contains((event as FocusEvent).relatedTarget as Node | null)) event.stopPropagation(); }, true);
+  return {
+    el: controls,
+    sync(): void {
+      selects.forEach((source, index) => {
+        const button = buttons[index], text = phoneLabel(source, source.selectedOptions[0]?.label || source.selectedOptions[0]?.textContent || source.getAttribute('aria-label') || '실행 설정');
+        button.hidden = source.hidden; button.disabled = source.disabled; button.title = source.title;
+        button.setAttribute('aria-label', `${source.getAttribute('aria-label') || '실행 설정'}: ${text}`);
+        const label = button.querySelector('.v2-run-phone-label')!;
+        if (label.textContent !== text) label.textContent = text;
+      });
+      if (open) { if (open.source.hidden || open.source.disabled) open.close(); else paintOptions(); }
+    },
+  };
+}
+
 /**
  * 실행 컴퓨터·제공자·모델·추론강도 칸과 [⚙]를 만든다. 카탈로그는 비동기로 오므로 **먼저 빈 자리를 반환하고** 도착하면 채운다 —
  * 그 사이에 사람이 Enter 를 쳐도 value() 가 저장된 직전 설정을 그대로 돌려주므로 세션은 정상적으로 열린다.
@@ -232,9 +338,13 @@ export function createRunPicker(opts?: { onChange?: (p: RunPick) => void; rememb
   const sep2 = el('span', { class: 'v2-run-sep', 'aria-hidden': 'true' });
   const measure = el('span', { class: 'v2-run-measure', 'aria-hidden': 'true' });
   const root = el('div', { class: 'v2-run' }, nodeSel, sep0, provSel, sep1, modelSel, sep2, effortSel, measure);
+  const phoneControls = phoneRunControls(root, [nodeSel, provSel, modelSel, effortSel], (source) => { if (source === nodeSel) freshenNodes(); });
+  root.append(phoneControls.el);
+  let pickerDisabled = false;
   provSel.replaceChildren(el('option', { value: '' }, '불러오는 중…'));
   provSel.disabled = true; modelSel.hidden = true; effortSel.hidden = true;
   nodeSel.hidden = true;   // 노드가 하나라도 있을 때만 그린다(중앙만 있는 사람에겐 군더더기 — #1744 때와 같은 규칙)
+  phoneControls.sync();
 
   // 실행 컴퓨터 설정 — ''=자동(규칙) · 'central' · 노드 id(run-prefs.ts). 기억하는 피커는 **매번 저장된 값을 읽는다** —
   //  홈과 프로젝트 칸이 같은 값을 보고, 한쪽에서 바꾸면 다른 쪽도 다음에 그릴 때 따라온다.
@@ -274,23 +384,31 @@ export function createRunPicker(opts?: { onChange?: (p: RunPick) => void; rememb
   const refitState = { armed: false };
   /** 칸 폭 = 고른 option 의 글자 폭(머리말 참조). 카드에 붙기 전엔 잴 수 없어 ResizeObserver 가 붙는 순간 다시 잰다. */
   function fit(): void {
+    if (pickerDisabled) { for (const source of [nodeSel, provSel, modelSel, effortSel]) source.disabled = true; }
     for (const s of [nodeSel, provSel, modelSel, effortSel]) {
       if (s.hidden) continue;
       const o = s.selectedOptions && s.selectedOptions[0];
       measure.textContent = o ? (o.textContent || '') : '';
       const w = measure.offsetWidth;
-      if (w > 0) s.style.width = Math.min(w + 30, 240) + 'px';   // 8 왼쪽 + 18 ▾ 자리 + 4 여유
+      const width = Math.min(w + 30, 240) + 'px';
+      if (w > 0 && s.style.width !== width) s.style.width = width;   // 8 왼쪽 + 18 ▾ 자리 + 4 여유
     }
     sep0.hidden = nodeSel.hidden;
     sep1.hidden = modelSel.hidden || provSel.disabled;
     sep2.hidden = effortSel.hidden || modelSel.hidden;
+    phoneControls.sync();
     // 웹폰트(Pretendard)가 그 굵기를 아직 받는 중이면 방금 잰 폭은 **대체 글꼴의 폭**이다 — 다 받은 뒤 한 번 더 잰다.
     //  칸 폭을 style.width 로 박아 두므로 글꼴이 바뀌어도 ResizeObserver 는 안 울린다. 그래서 글꼴이 늦게 온 첫 화면에서
     //  «Anthropic · Claude C…» 처럼 잘린 채 남았다(2026-09-19 헤드리스 실측: 글자는 133px 인데 대체 글꼴로 121px 을 재 박았다).
     //  ⚠ ready 프로미스로 기다리면 iPadOS 17 에서 무한 마이크로태스크가 되어 화면 전체가 멈췄다(#5616, lib/font-refit.ts 머리말).
     refitAfterFonts((document as Document & { fonts?: FontSetLike }).fonts, refitState, fit);
   }
-  if (typeof ResizeObserver !== 'undefined') new ResizeObserver(() => fit()).observe(root);
+  // 관찰 대상의 폭을 같은 ResizeObserver 전달 중에 바꾸지 않는다.
+  let fitFrame = 0;
+  const fitObserver = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => {
+    if (!fitFrame) fitFrame = requestAnimationFrame(() => { fitFrame = 0; fit(); });
+  }) : null;
+  fitObserver?.observe(root);
 
   function paintFlag(box: HTMLSelectElement, name: string, emptyText: string, label: (v: string) => string): void {
     const choices = name === '--effort' ? effortChoices(cur(), modelSel.value) : flagChoices(cur(), name);
@@ -514,7 +632,11 @@ export function createRunPicker(opts?: { onChange?: (p: RunPick) => void; rememb
   return {
     el: root, gear,
     value: pick, resolve,
-    destroy: () => shownWatch.stop(),
-    disable(on: boolean) { nodeSel.disabled = on || !nodes.length; provSel.disabled = on || !harnesses.length; modelSel.disabled = on; effortSel.disabled = on; gear.disabled = on; },
+    destroy: () => { shownWatch.stop(); fitObserver?.disconnect(); cancelAnimationFrame(fitFrame); },
+    disable(on: boolean) {
+      pickerDisabled = on;
+      nodeSel.disabled = on || !nodes.length; provSel.disabled = on || !harnesses.length; modelSel.disabled = on; effortSel.disabled = on; gear.disabled = on;
+      phoneControls.sync();
+    },
   };
 }

@@ -7,6 +7,7 @@
 //  고른 값은 member_shell_pref 의 서버 전용 칸에 둔다(terminal/last-used-model.ts 와 같은 관례) — 브라우저 개인화 허용목록에
 //   없어, 오래된 탭의 설정 동기가 이 값을 덮지 못한다.
 import { itemsPool, q } from "../../db/client.js";
+import { logger } from "../../log.js";
 import { activeQuotaHold, FALLBACK_HOLD_MS } from "../../scheduler/actions/quota-hold.js";
 import { HEADLESS_LOGIN_HARNESSES, HEADLESS_SECRET_KIND, isHeadlessLoginHarness, type HeadlessLoginHarness } from "../../terminal/headless-login-flow.js";
 
@@ -78,6 +79,36 @@ export async function saveHeadlessPref(memberId: string, patch: Partial<Headless
 export async function noteCentralLogin(memberId: string, harness: string): Promise<void> {
   if (!memberId || !isHeadlessLoginHarness(harness)) return;
   await mergeCell(memberId, { ["login_" + harness]: new Date().toISOString() });
+  //  #6745 에이전트와 앱의 실행이 계정에 적어 둔 막힘도 지운다(ai-accounts/store — 위의 것은 정기 작업 넷이 본다).
+  await (await import("../../ai-accounts/live.js")).loggedInAgain({ kind: "login", provider: harness === "codex" ? "openai" : "anthropic", id: memberId });
+}
+
+/**
+ * 중앙 컴퓨터의 로그인을 마쳤다(#6745) — 이때보다 먼저 따로 연결해 둔 것이 있어도 이제 이 로그인이 그 사람의 계정이다(ai-accounts/logins).
+ *  polled = 화면이 상태를 물을 때마다 불리는 자리 — 이미 적은 로그인이면 때를 다시 적지 않는다.
+ */
+export async function centralLoginDone(memberId: string, harness: string, polled = false): Promise<void> {
+  if (!memberId || !isHeadlessLoginHarness(harness)) return;
+  if (polled) { const c = await readCell(memberId); if (String(c["done_" + harness] ?? "") >= String(c["login_" + harness] ?? "")) return; }
+  await mergeCell(memberId, { ["done_" + harness]: new Date().toISOString() });
+  await (await import("../../ai-accounts/live.js")).loggedInAgain({ kind: "login", provider: harness === "codex" ? "openai" : "anthropic", id: memberId });
+  tellGuests(memberId);
+}
+/** 켜져 있는 내 컴퓨터의 격리 실행에도 바뀐 로그인을 준다(ai-accounts/guest-login). 기다리지 않는다 — 못 줘도 세션을 만들 때 다시 준다. */
+function tellGuests(memberId: string): void {
+  void import("../../ai-accounts/guest-login.js").then(async (m) => (await m.guestLogins()).changed(memberId)).catch((e) => logger.warn({ memberId, err: (e as Error)?.message }, "바뀐 로그인을 격리 실행에 알리지 못했다"));
+}
+/** 중앙 컴퓨터에서 로그아웃했다. */
+export async function centralLoggedOut(memberId: string, harness: string): Promise<void> {
+  if (!memberId || !isHeadlessLoginHarness(harness)) return;
+  await mergeCell(memberId, { ["done_" + harness]: null });
+  (await import("../../ai-accounts/logins.js")).logins.forget(memberId);
+  tellGuests(memberId);
+}
+/** 중앙 컴퓨터의 로그인을 마지막으로 마친 때(ISO). 모르면 null. */
+export async function centralLoginAt(memberId: string, harness: HeadlessLoginHarness): Promise<string | null> {
+  const v = (await readCell(memberId))["done_" + harness];
+  return typeof v === "string" && v ? v : null;
 }
 
 // ── 한도 ─────────────────────────────────────────────────────────────────────

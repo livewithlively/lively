@@ -43,6 +43,8 @@ export interface RecordCtx {
   agent_job_id?: number | null;
   /** #5827 4단계 — 사람이 대화(세션)에서 이 에이전트로 일한다(그 사람). 기록은 에이전트의 이름으로 적히지만 결정권의 바로 확정 · 판정은 쓰지 않는다. */
   steered_by?: string | null;
+  /** #6745 지금 이 부탁을 하는 본인 — 화면이나 자기 세션에서 부르면 그 사람, 에이전트의 실행이면 그 실행을 시킨 구성원(본인으로 증명됐을 때만). 앱 · 정기 업무 · 신호면 비운다. */
+  asker?: string | null;
   session_reads?: SessionRead[];
   /**
    * #6584 — 팀 랜딩 온보딩 도구(capabilities/team-onboarding)가 낸 호출이다. 그 도구가 만드는 **새 에이전트 하나**(agent_change 의 create)만
@@ -606,6 +608,11 @@ export async function applyChange(q: Q, c: RecordCtx, cr: Row, by: string, edits
       } else {
         const before = (await q.one(`SELECT * FROM agent WHERE id=$1`, [p.agent_id])) ?? fail("not_found", `에이전트 ${p.agent_id} 없음`);
         if (p.patch?.stage === "retired" && (await (await import("./default-agent.js")).isDefaultAgent(q, before.id))) fail("bad_state", DEFAULT_KEEPS);
+        //  앱의 일을 맡은 채로는 물러나지 못한다(#6744) — 맡을 이가 없어진 일이 말없이 멈추거나 다른 길로 새지 않게.
+        if (p.patch?.stage === "retired") {
+          const held = (await (await import("../../apps/builtin-servers.js")).emitToApps("agent.duties", { agent: String(before.key) })).flat().filter((d) => d.on);
+          if (held.length) fail("bad_state", `맡은 일이 ${held.length}개 있다(${held.slice(0, 5).map((d) => d.label).join(" · ")}${held.length > 5 ? " …" : ""}). 다른 에이전트에게 넘기거나 끈 뒤에 물러나게 한다`);
+        }
         const likeMember = typeof p.patch?.like_member === "boolean" ? { like_member: p.patch.like_member } : null;
         await setBefore({ ...pick(before, Object.keys(p.patch)), ...(likeMember ? pick(await q.one(`SELECT like_member FROM agent_default WHERE id = 1 AND agent_id = $1`, [before.id]), ["like_member"]) : {}) });
         if (likeMember) await q.all(`UPDATE agent_default SET like_member = $1 WHERE id = 1 AND agent_id = $2`, [likeMember.like_member, before.id]);
@@ -638,6 +645,11 @@ export async function applyChange(q: Q, c: RecordCtx, cr: Row, by: string, edits
       if (p.patch?.stage === "retired" && a.member_id) {
         const gone = await q.all(`DELETE FROM git_credential WHERE owner = $1 RETURNING host, kind`, [`member:${a.member_id}`]);
         for (const g of gone) c.after.push(async () => (await import("../../org/store/audit.js")).audit("agent_git_credential", `${a.key}/${g.host}`, "delete", { host: g.host, kind: g.kind }, null, c.member ?? undefined, "agent-record"));
+      }
+      //  단계가 바뀌면 이 에이전트에게 일을 맡긴 앱에 알린다(#6744) — 멈춘 동안 그 일을 쉬게 하고, 다시 일하면 잇는다.
+      if (p.patch?.stage) {
+        const stage = { agent: String(a.key), stage: String(a.stage) };
+        c.after.push(async () => (await import("../../apps/builtin-servers.js")).emitToApps("agent.stage", stage));
       }
       //  에이전트 구성원(#5827 1단계) — 커밋 뒤에 만든다 · 이름 · 단계가 바뀌면 맞춘다. 기록 트랜잭션은 기록 표만 알고, 구성원 저장은 따로 커밋해서
       //   트랜잭션 안에서 만들면 되돌려질 때 고아 구성원이 남는다(격리 리뷰 R1 F1). 실패해도 반영은 그대로다 — 첫 실행 · 보기가 다시 보장한다.

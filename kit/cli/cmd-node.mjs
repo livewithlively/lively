@@ -1632,9 +1632,11 @@ export function nodeDisplayName({ platform = process.platform, host = hostname()
   const name = String(pretty ?? "").replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 40);
   return name || host;
 }
-// 호스트명 → 노드 id 슬러그(소문자·숫자·하이픈).
-function slugHost() {
-  return (hostname().split(".")[0] || "node").toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "node";
+// 호스트명 → 노드 id 슬러그(소문자·숫자·하이픈). 서버는 두 글자부터 받는다(src/node/store.ts ID_RE).
+//  한글은 모두 빠지므로 «노트북1» 에서는 «1» 만 남는다. 그대로 보내면 처음 설정이 400 으로 끝난다(#6707 실기기).
+export function slugHost(host = hostname()) {
+  const s = (host.split(".")[0] || "node").toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40);
+  return s.length > 1 ? s : s ? `pc-${s}` : "node";
 }
 /**
  * (순수 — 테스트 seam) env 파일에 쓸 `LIVELY_MUX_PIN` 줄 — 없으면 빈 문자열.

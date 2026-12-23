@@ -18,6 +18,7 @@ import { createKeyedSerializer } from "../terminal/restore-adopt.js";
 import { tmuxInSessionContainer } from "../terminal/session-tmux.js";
 import { localSessionResources, type ResourceReport, type ResourceRequest } from "../terminal/local-resources.js";
 import { isSessionHostNode, nodeOnline, nodeRpc, nodeSupports } from "../node/registry.js";
+import type { SpecRate } from "./delivery/plan-gate.js";
 
 const input = {
   action: z.enum(["inspect", "resize", "release"]).describe("inspect=조회 · resize=늘리거나 줄이기 · release=기본 사양으로 돌려주기"),
@@ -155,15 +156,34 @@ export async function withNextStep(r: ResourceReport, seat: ResourceSeat, user: 
   return found.length ? { ...r, alternatives: [...(Array.isArray(r.alternatives) ? r.alternatives as ResourcePlace[] : []), ...found] } : r;
 }
 
+/**
+ * 1시간에 쓰는 컴퓨팅 크레딧(순수). 기본 사양이면 1이고, 늘렸으면 CPU와 메모리 중 더 크게 늘린 쪽의 배수다. 늘리지 않고 작은 사양 안에서 돌면 small 이다.
+ *  실제 차감은 계정 서버가 같은 식으로 한다(lvly-cloud sessionusage.ts creditRate). 기준(base)도 같은 브로커의 값이다. 바꿀 때는 함께 바꾼다.
+ */
+export function creditRate(r: Record<string, unknown>, small = 1): number {
+  const base = (r.base ?? {}) as { cpus?: unknown; memMb?: unknown };
+  const times = (a: unknown, b: unknown) => typeof a === "number" && typeof b === "number" && b > 0 && a > b ? a / b : 1;
+  const grown = Math.max(times(r.memMb, base.memMb), times(r.cpus, base.cpus));
+  return grown > 1 ? Math.round(grown * 100) / 100 : (r.small as { now?: unknown } | undefined)?.now === true ? small : 1;
+}
+/** 크레딧을 쓰는 중앙 세션의 답에 차감 속도를 붙인다. 사양을 모르는 답에는 붙이지 않는다. */
+export function withCredit(r: ResourceReport, rate: SpecRate | null): ResourceReport {
+  return rate && typeof r.memMb === "number" && r.base ? { ...r, credit: { perHour: creditRate(r, rate.small) } } : r;
+}
+const priced = async (r: ResourceReport): Promise<ResourceReport> =>
+  withCredit(r, await import("./delivery/plan-gate.js").then((m) => m.specRate()).catch(() => null));
+
 export const sessionResourceCapabilities: Capability[] = [{
   name: "session_resources", title: "현재 실행의 자원 조회와 조절",
   description: "지금 이 실행의 CPU와 메모리를 조회하고 바꾼다. 큰 빌드·시험·데이터 처리를 시작하기 직전이나, 메모리가 모자라 프로세스가 종료됐을 때(코드 137, oomKills 증가. lastKilled에 무엇이 끝났는지 있다) 쓴다.\n"
-    + "순서: ① inspect로 지금 쓰는 양(usedMb), 상한(cpus·memMb), 예약(requestMb), 지금 받을 수 있는 최대치(available)를 본다. ② 모자라면 직전 응답의 version과 목표값으로 resize한다. ③ 일이 끝나면 release로 돌려준다. "
+    + "순서: ① inspect로 지금 쓰는 양(usedMb, 파일 캐시를 빼면 heldMb), 상한(cpus·memMb), 예약(requestMb), 지금 받을 수 있는 최대치(available)를 본다. ② 모자라면 직전 응답의 version과 목표값으로 resize한다. ③ 일이 끝나면 release로 돌려준다. "
     + "같은 프로세스에 바로 적용되며 세션을 다시 띄우지 않는다. 세션이 다시 뜨거나, 중앙에서 늘려 놓고 한 시간 쓰지 않으면 기본 사양으로 돌아가므로, 무거운 일을 시작할 때마다 다시 조회한다.\n"
     + "applied=적용함. stale=그사이 바뀌었으니 다시 조회한다. limit=허용된 최대치(ceiling)를 넘음. capacity=지금 여유가 없음. alternatives가 있으면 그 자리로 옮기면 받을 수 있다. "
     + "restart-required=실행 중에는 못 바꿈. 상한은 그대로다. appliesAt이 next-turn이면 이번 턴이 끝난 뒤 새 사양으로 이어진다. releasing=CPU는 돌려줬고, 메모리는 아직 많이 쓰는 중이라 그대로 두었다. appliesAt이 when-free면 사용이 줄 때 자동으로 돌려주고, null이면 다 쓴 뒤 다시 release한다. "
     + "reconcile-required나 통신 오류면 같은 변경을 반복하지 말고 먼저 조회한다.\n"
     + "enforced가 false면 걸린 상한이 없는 실행이다. host에 남은 양을 이미 쓸 수 있으니 늘릴 필요가 없다. "
+    + "credit이 있으면 라이블리 서버의 실행이다. 늘린 만큼 컴퓨팅 크레딧이 빨리 줄어든다(credit.perHour가 1시간에 쓰는 크레딧, 기본 사양은 1). 필요한 만큼만 늘리고 일이 끝나면 바로 release한다. "
+    + "small이 있으면 작은 사양으로 시작한 실행이다. heldMb가 small.memMb 안이면 크레딧을 덜 쓴다. 더 필요하면 상한(memMb)까지 그대로 쓰면 되고, 그만큼은 resize로 미리 늘리지 않는다. "
     + "늘린 뒤에도 프로그램에 보이는 총 메모리는 visibleMemMb 그대로다. 총량으로 크기를 정하는 프로그램에는 직접 알려 준다(예: NODE_OPTIONS=--max-old-space-size=4096).",
   // 읽기전용은 지식·프로젝트에 적지 않는다는 뜻이다. 자기 실행의 상한은 거기에 들지 않으므로 읽기전용 세션도 쓴다.
   scope: "memory", mutates: false, input, expose: { mcp: true, rest: false },
@@ -201,14 +221,14 @@ async function apply(q: Request, seat: ResourceSeat, user: LivelyUser): Promise<
         : await localSessionResources(seat.session, { ...ask, policy: { highMb: policy.per_session_high_mb, maxMb: policy.per_session_max_mb } });
       return await withNextStep(report, seat, user, q);
     }
-    if (q.action !== "resize") return rememberHeld(tenant!, seat.session, await localSessionResources(seat.session, ask));
+    if (q.action !== "resize") return await priced(rememberHeld(tenant!, seat.session, await localSessionResources(seat.session, ask)));
     // 이번 주 컴퓨팅을 다 썼으면 새 세션처럼 늘리기도 받지 않는다. 조회와 반환은 언제나 된다.
     const { assertCloudCompute } = await import("./delivery/plan-gate.js");
     await assertCloudCompute();
     // 노드가 달라도 워크스페이스 한도를 함께 지키도록, 이 워크스페이스의 변경을 차례로 보내고 앞에서 늘어난 몫을 함께 알린다.
     const report = await growing.run(tenant!, async () => rememberHeld(tenant!, seat.session, await localSessionResources(seat.session,
       { ...ask, limits: { ...centralLimits(policy), heldMb: heldByOthers(tenant!, seat.session) } })));
-    return await withNextStep(report, seat, user, q);
+    return await priced(await withNextStep(report, seat, user, q));
   } catch (e) {
     if (e instanceof HttpError) throw e;
     throw new HttpError(503, "실행기의 적용 결과를 확인할 수 없습니다. inspect로 다시 조회하세요.");

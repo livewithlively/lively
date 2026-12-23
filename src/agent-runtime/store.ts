@@ -8,6 +8,7 @@ import type {
 import { CONTRACT_VERSION, sameAudience } from "./contract.js";
 import { outId, type PastRun } from "./plan.js";
 import type { SegmentOutcome } from "./executor.js";
+import type { AccountNote } from "../ai-accounts/pick.js";
 
 export type Tx = pg.PoolClient;
 export { withTx };
@@ -262,6 +263,10 @@ export async function segmentStarted(c: Tx, id: number, ref: string, p: RunPolic
   return !!(await one(c,
     `UPDATE org_agent_run_segment SET state='running', exec_ref=$2, policy_version=$3, identity=$4::jsonb, resumed_from=$5, tools=$6::jsonb, lease_until=NULL, updated_at=now() WHERE id=$1 AND state='starting' RETURNING id`,
     [id, ref, p.version, J(p.identity), resumedFrom, J(p.tools)]));
+}
+/** 그 구간을 돌린 계정 · 고른 까닭 · 앞에서 넘긴 계정. 칸이 아직 없는 배포 창이면 적지 않는다. */
+export async function noteAccount(id: number, note: AccountNote): Promise<void> {
+  await itemsPool.query(`UPDATE org_agent_run_segment SET account=$2::jsonb WHERE id=$1`, [id, J(note)]).catch((e) => { if (!notMigrated(e)) throw e; });
 }
 /** 구간을 닫는다 — 열려 있을 때 한 번만. */
 export async function endSegment(c: Tx, id: number, outcome: SegmentOutcome): Promise<boolean> {

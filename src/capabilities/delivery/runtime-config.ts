@@ -27,7 +27,7 @@ import {
 import { kitVersion } from "../../org/delivery/publish.js";
 import { DEFAULT_WRITEBACK_NOTICE } from "../../org/delivery/hook-defaults.js";
 import {
-  getRuntimeConfig, updateRuntimeConfig, hostAllowlistRefusal, HOOK_RELAY_DECISIONS, type HookRelayDecision, type OrgRuntimeConfig,
+  getRuntimeConfig, updateRuntimeConfig, hostAllowlistRefusal, sessionMemoryRefusal, HOOK_RELAY_DECISIONS, type HookRelayDecision, type OrgRuntimeConfig,
   type UiNavConfig, type UiAnnouncement, type UiProfile, // #1454 S2~S5 — 매니지드 표면 노브
 } from "../../org/store.js";
 import { listAutoApproveToolIds } from "../../org/delivery/auto-approve.js";
@@ -81,7 +81,7 @@ export function runnerFillRefusal(id: string, m: { state?: string | null; kind?:
 //  200 으로 저장되며 [] 로 접혔다 — 형식을 적용할 표면이 전부 꺼지거나 금지어 목록이 지워진다(2026-10-14 리뷰 F 재현).
 //  두 표면이 다른 검사를 들면 한쪽에서만 막히는 값이 생기므로 정의를 하나로 둔다.
 const WRITING_FORMAT_PATCH = z.object({
-  enabled: z.boolean().optional().describe("켜면 지식·작업기록·프로젝트 저장 응답에 형식 위반 안내(style)가 실리고, reject 로 정한 규칙에 걸린 에이전트 저장은 422 로 거부된다(사람의 웹 편집은 안내만). 증류기 산출도 에이전트 저장이라 거부 대상이다. 기본 꺼짐"),
+  enabled: z.boolean().optional().describe("켜면 지식·작업기록·프로젝트 저장 응답에 형식 위반 안내(style)가 실리고, reject 로 정한 규칙에 걸린 에이전트 저장은 422 로 거부된다(사람의 웹 편집은 안내만). 증류 업무 산출도 에이전트 저장이라 거부 대상이다. 기본 꺼짐"),
   apply_to: z.array(z.enum(WRITING_SURFACES)).optional().describe("형식을 적용할 표면 — knowledge·activity·project(기본 전부). 전체 교체"),
   register: z.enum(["plain", "polite", "any"]).optional().describe("문체 — plain=평서 '~다'체 · polite='~습니다'체 · any=문체 검사 안 함"),
   limits: z.object({
@@ -766,6 +766,8 @@ export const runtimeConfigCapabilities: Capability[] = [
       }
       const refusal = hostAllowlistRefusal(patch);
       if (refusal) throw new HttpError(400, refusal);
+      const memory = sessionMemoryRefusal(patch, user.userId);
+      if (memory) throw new HttpError(403, memory);
       return { runtimeConfig: await updateRuntimeConfig(patch, actorOf(user), ctx?.source ?? "web",
         { tokenHashPrefix: ctx?.tokenHashPrefix ?? null, ip: ctx?.ip ?? null }) };
     }, {
@@ -862,7 +864,7 @@ export const runtimeConfigCapabilities: Capability[] = [
         auth_fail_stop_cron: z.boolean().optional().describe("자격(인증) 실패를 감지하면 그 위탁을 낸 크론을 자동 정지할지(#1675 ③). 기본 켬. 끄면 알림만 가고 크론은 계속 돌아 같은 실패를 반복한다"),
       }).optional().describe("위탁 태스크 정책(#1101) — 무출력 stall 상한. 자격 부재로 claude -p 가 hang 하면 종전엔 timeout(1h)까지 무출력으로 매달렸다. 레포 준비가 느린 박스는 늘리고, 배치 드레인은 줄여 빨리 실패를 본다"),
       context_job_policy: z.object({
-        runner_member: z.string().nullable().optional().describe("「수집 · 증류」의 자동 실행 잡(증류: 자료 → 지식 · 카테고리 붙이기, 그리고 관리 등 LLM 잡)을 **이 멤버의 자격으로** 돌린다(#4012 T1). 멤버 id(또는 이메일). null=해제 → 종전 동작(잡 params.requester > created_by). 사람이 안 보는 자리에서 도는 잡의 과금·귀속이 «누가 마지막으로 그 잡을 저장했나» 로 정해지지 않게 하는 자리다. 레인·잡이 자기 requester 를 명시했으면 그쪽이 이긴다(더 구체적인 지정)"),
+        runner_member: z.string().nullable().optional().describe("「수집 · 증류」의 자동 실행 잡(증류: 자료 → 지식 · 카테고리 붙이기, 그리고 관리 등 LLM 잡)을 **이 멤버의 자격으로** 돌린다(#4012 T1). 멤버 id(또는 이메일). null=해제 → 종전 동작(잡 params.requester > created_by). 사람이 안 보는 자리에서 도는 잡의 과금·귀속이 «누가 마지막으로 그 잡을 저장했나» 로 정해지지 않게 하는 자리다. 업무·잡이 자기 requester 를 명시했으면 그쪽이 이긴다(더 구체적인 지정)"),
       }).optional().describe("「수집 · 증류」 자동 실행 잡의 실행 신원(#4012 T1 · #3994 D1). 워크스페이스가 정한 멤버 한 명의 자격으로 증류·관리를 돌린다. 그 멤버의 Claude/Codex 자격(claude_setup_token)이 등록돼 있어야 실제로 선다"),
       writing_format: WRITING_FORMAT_PATCH.nullable().optional().describe("조직 서술 형식 — AI 가 저장하는 지식의 제목·첫 줄 결론·강조·금지어·문체. 조직이 바꾼 칸만 저장되고 나머지는 제품 기본값을 따른다. null=전부 기본값으로"),
       // #1780 Stage B — 앱 worker 조직 예산. 각 값 0 = 무제한/감시 끔.

@@ -19,6 +19,8 @@ import { startGatewayMonitor } from "./ops/gateway-monitor.js";
 import { takePaneStats } from "./terminal/phase.js";
 import { cronConcurrencySnapshot } from "./scheduler/engine.js";
 import { buildToolCandidates, registry } from "./capabilities/index.js";
+import { mountAppBodies } from "./apps/builtin-routes.js";
+import { joinAppTools } from "./apps/builtin-tools.js";
 import { installTenantBinding } from "./db/tenant-binding-boot.js";
 import { tenantContextMiddleware } from "./org/tenant-middleware.js";
 import { outboxRequestSweepMiddleware } from "./sessions/outbox-request-sweep.js";
@@ -104,6 +106,8 @@ for (const sig of ["SIGTERM", "SIGINT"] as const) {
 // Enterprise(src/ee) 적재 — **툴 표면을 굳히기 전에** 끝나야 한다(EE capability 가 registry 에 합류할 기회).
 //  ee 가 없으면(무료 배포판) 조용히 false 로 지나가고 코어 기능만 뜬다.
 await loadEnterprise();
+// 기본 앱의 서버 코드(#6759) — 도구가 표면에 합류해야 하므로 같은 자리다. 지은 파일이 없거나 이름이 겹치면 여기서 멈춘다.
+const appServers = await joinAppTools();
 
 // 부팅 시 MCP 툴 후보 주입 — registry(정적) + db 직접등록. 웹 도구탭(org_tools)·검증(org_tool_upsert)·http_proxy 섀도잉 차단이 참조.
 setToolCandidates(buildToolCandidates());
@@ -239,11 +243,7 @@ app.use("/api/ui/browser/host/reply",
 app.use("/api/ui/transfer/export",
   (req, res, next) => { if (/^Bearer\s+\S/i.test(String(req.headers.authorization || "")) || req.headers.cookie) next(); else res.status(401).json({ error: "unauthenticated" }); },
   express.json({ limit: "4mb" }));
-//  #5918 다른 컴퓨터 승인 — 원래 컴퓨터가 잠긴 꾸러미(내 로그인 전부)를 올린다(상한 2MB · src/vault/pair.ts MAX_BUNDLE_BYTES).
-//   데스크톱 앱의 서명 머리글(x-lively-vault-sig)이 없는 요청은 **읽기 전에** 돌려보낸다(위 transfer/export 와 같은 문 — 서명 검사는 라우트가 한다).
-app.use("/api/ui/vault/pair",
-  (req, res, next) => { if (req.method !== "POST" || /^[0-9a-f]{24}\.\d+\.[A-Za-z0-9_-]+$/.test(String(req.headers["x-lively-vault-sig"] || ""))) next(); else res.status(401).json({ error: "이 일은 라이블리 데스크톱 앱의 [암호 관리]에서만 합니다" }); },
-  express.json({ limit: "3mb" }));
+mountAppBodies(app, appServers);   // 기본 앱이 받는 큰 본문(#6759)
 app.use(express.json({ limit: "1mb" }));
 
 //  #4488 LLM 프록시 — 실행 토큰 · 앱 서버 토큰(고급 길)으로 Anthropic Messages API 를 흘려 보낸다(ai-runs/routes.ts).
@@ -376,7 +376,7 @@ app.get("/oauth/callback", async (req, res) => {
 });
 
 // Lively Context 웹 UI — /api/ui/*(REST, 동일 verifier 재사용) + /ui(정적 프론트).
-registerWebUi(app, verifier);
+registerWebUi(app, verifier, appServers);
 // v6(projects2) 상세 — 동일 파일/세션/타임라인 로직, 데이터만 v6 project. folder 비면 lazy 생성(데이터 쓰기, 스키마 불변).
 // (v1 registerProjectRoutes/projects.ts 폐기 2026-06-24 — projects2(v6) 통합, 고아 v1 제거)
 registerProjectV6Routes(app, verifier, {

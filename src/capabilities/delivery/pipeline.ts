@@ -21,8 +21,8 @@ export const pipelineCapabilities: Capability[] = [
   restWork("org_pipeline_overview", "맥락 파이프라인 현황",
     `수집 → 증류 → 관리 세 단계의 처리량·잔량·막힘과 카테고리 기준표를 한 번에 반환한다. 「수집 · 증류」 앱(옛 이름 「${CTX_OLD_NAMES[0]}」)의 「실시간 현황」이 읽는다. ` +
     "각 단계는 { 설정된 것 수 · 켜진 것 수 · 산출물 수 · 잔량(아직 다음 단계로 못 간 것) · 자동 실행 잡 }. " +
-    "증류는 지식을 완성시킨다 — stages.distill 은 자료 → 지식(자료 레인), stages.distill.knowledge 는 카테고리 붙이기 " +
-    "(카테고리가 없는 미분류 지식에 카테고리를 붙이는 레인 — 옛 이름 «분류기»). taxonomy = 카테고리 칸 수·정의 빈 칸 수(기준표 — 단계 아님). " +
+    "증류는 지식을 완성시킨다 — stages.distill 은 자료 → 지식(증류 업무), stages.distill.knowledge 는 카테고리 붙이기 " +
+    "(카테고리가 없는 미분류 지식에 카테고리를 붙이는 업무 — 옛 이름 «분류기»). taxonomy = 카테고리 칸 수·정의 빈 칸 수(기준표 — 단계 아님). " +
     "stages.classify 는 옛 모양 별칭이라 다음 릴리스에서 사라진다 — 새 호출은 distill.knowledge·taxonomy 를 읽는다.",
     [{ method: "GET", paths: ["/api/ui/org/pipeline"], parse: () => ({}) }],
     async () => computePipelineOverview()),

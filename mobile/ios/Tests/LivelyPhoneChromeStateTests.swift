@@ -1,0 +1,176 @@
+import XCTest
+import UIKit
+import WebKit
+
+// The actual native controller/container/dock compile into this hostless XCTest
+// bundle. Only Capacitor's app boot and the asynchronous JS reply are substituted.
+final class LivelyBridgeViewController: UIViewController {
+    let webView = WKWebView(frame: .zero)
+    override func loadView() { view = webView }
+}
+
+@available(iOS 26.0, *)
+final class LivelyPhoneChromeStateTests: XCTestCase {
+    private final class Fixture {
+        let url = URL(string: "https://unit.app.lvly.io/ui/")!
+        let bridge = LivelyBridgeViewController()
+        let content: LivelyPhoneContentController
+        let navigation: LivelyPhoneNavigationController
+        let dock = LivelyDockController()
+        let controller: LivelyPhoneChromeController
+        var replies: [(String, (Bool) -> Void)] = []
+        var events: [(String, [String: Any])] = []
+
+        init() {
+            content = LivelyPhoneContentController(bridge: bridge)
+            navigation = LivelyPhoneNavigationController(rootViewController: content)
+            navigation.setNavigationBarHidden(true, animated: false)
+            content.loadViewIfNeeded()
+            controller = LivelyPhoneChromeController(webView: bridge.webView, navigation: navigation, content: content, dock: dock) { url in
+                url.scheme == "https" && url.host == "unit.app.lvly.io" && url.path.hasPrefix("/ui")
+            }
+            controller.testDocumentURL = url
+            controller.testVerifyDocument = { [weak self] id, reply in self?.replies.append((id, reply)) }
+            controller.testEventSink = { [weak self] event, detail in self?.events.append((event, detail)) }
+        }
+
+        func send(_ seq: Int, id: String = "doc-a", terminal: Bool = false, search: Bool = false, theme: String = "light") {
+            let face: [String: Any] = ["text": "L", "background": "#153D33", "foreground": "#FFFFFF"]
+            controller.testReceiveState([
+                "version": 1, "type": "state", "documentId": id, "seq": seq,
+                "theme": theme, "headerVisible": true, "dockVisible": true, "terminal": terminal, "page": "home",
+                "header": ["background": "#D0F5EB", "workspace": ["name": "Lively", "face": face], "profile": ["name": "내 프로필", "face": face], "canSide": true, "canAside": true],
+                "search": ["open": search, "query": "", "placeholder": "검색", "focusSeq": seq, "editSeq": 0],
+            ], sourceURL: url)
+        }
+    }
+
+    func testConsecutiveStatesBeforeFirstDocumentVerificationKeepNewestState() {
+        let f = Fixture()
+        f.send(1)
+        f.send(2, terminal: true)
+        XCTAssertEqual(f.replies.count, 2)
+        f.replies[0].1(true)
+        f.replies[1].1(true)
+        XCTAssertEqual(f.controller.testState.seq, 2)
+        XCTAssertTrue(f.controller.testState.terminal)
+        XCTAssertEqual(f.content.statusStyle, .darkContent)
+        f.send(3, terminal: true, theme: "dark")
+        f.replies[2].1(true)
+        XCTAssertEqual(f.content.statusStyle, .lightContent)
+    }
+
+    func testOutOfOrderVerificationCannotRollBackNewerState() {
+        let f = Fixture()
+        f.send(1)
+        f.send(2, terminal: true)
+        f.replies[1].1(true)
+        f.replies[0].1(true)
+        XCTAssertEqual(f.controller.testState.seq, 2)
+        XCTAssertTrue(f.controller.testState.terminal)
+    }
+
+    func testSameURLReloadRejectsOldPendingCompletionAndAcceptsNewDocument() {
+        let f = Fixture()
+        f.send(9, terminal: true)
+        f.controller.testNavigate() // Same URL, new JS world.
+        f.send(1, id: "doc-b")
+        f.replies[0].1(true) // Even a formerly valid reply is now from an invalidated generation.
+        XCTAssertNil(f.controller.testState.documentId)
+        f.replies[1].1(true)
+        XCTAssertEqual(f.controller.testState.documentId, "doc-b")
+        XCTAssertEqual(f.controller.testState.seq, 1)
+        XCTAssertFalse(f.controller.testState.terminal)
+    }
+
+    func testCurrentJSDocumentMismatchNeverAdoptsState() {
+        let f = Fixture()
+        f.send(1)
+        f.replies[0].1(false)
+        XCTAssertNil(f.controller.testState.documentId)
+        XCTAssertEqual(f.controller.testState.seq, -1)
+    }
+
+    func testNativeSearchCancellationEmitsScopedCloseAndAcceptsConsecutiveCloseState() {
+        let f = Fixture()
+        f.send(1, search: true)
+        f.send(2, search: false)
+        f.replies[0].1(true)
+        XCTAssertTrue(f.controller.testState.searchOpen)
+        f.controller.searchBarCancelButtonClicked(UISearchBar())
+        XCTAssertTrue(f.controller.testState.closing)
+        let close = f.events.last { $0.0 == "lively:native-phone-search" && $0.1["action"] as? String == "close" }
+        XCTAssertEqual(close?.1["documentId"] as? String, "doc-a")
+        f.replies[1].1(true)
+        XCTAssertEqual(f.controller.testState.seq, 2)
+        // The web ACK can arrive while UIKit is still removing its search row.
+        let search = f.controller.testSearchController
+        XCTAssertTrue(f.content.navigationItem.searchController === search)
+        search.isActive = false
+        f.controller.didDismissSearchController(search)
+        XCTAssertTrue(f.content.navigationItem.searchController === search)
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+        XCTAssertNil(f.content.navigationItem.searchController)
+        XCTAssertFalse(f.controller.testState.searchOpen)
+        XCTAssertFalse(f.controller.testState.closing)
+    }
+
+    func testExternalPageUsesHomeInsteadOfLeavingPreviousSystemDockSelection() {
+        let dock = LivelyDockController()
+        dock.update(visible: true, page: "sources", style: .light)
+        XCTAssertEqual(dock.selectedIndex, 3)
+        XCTAssertNotNil(dock.tabBar.selectedItem)
+        dock.update(visible: true, page: nil, style: .light)
+        XCTAssertEqual(dock.selectedIndex, 0)
+        XCTAssertTrue(dock.selectedViewController === dock.viewControllers?.first)
+        XCTAssertTrue(dock.tabBar.selectedItem === dock.viewControllers?.first?.tabBarItem)
+        dock.update(visible: true, page: "home", style: .light)
+        XCTAssertEqual(dock.selectedIndex, 0)
+        XCTAssertNotNil(dock.tabBar.selectedItem)
+    }
+
+    func testCompletedDismissalResetInSameTurnReschedulesSettlementForNewDocument() {
+        let f = Fixture()
+        f.send(1, search: true)
+        f.replies[0].1(true)
+        let search = f.controller.testSearchController
+        search.isActive = false
+        // Keep a real UIWindow association while exercising a completed UIKit
+        // delegate callback. No visible or key window is needed for this race.
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        window.addSubview(search.searchBar)
+        XCTAssertNotNil(search.searchBar.window)
+        f.controller.didDismissSearchController(search)
+        f.controller.testNavigate()
+        f.send(1, id: "doc-b", terminal: true)
+        f.replies[1].1(true)
+        let settled = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            !f.controller.testSearchDismissing && f.controller.testState.documentId == "doc-b" && f.controller.testState.terminal
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [settled], timeout: 2), .completed)
+        XCTAssertFalse(f.controller.testSearchDismissing)
+        XCTAssertEqual(f.controller.testState.documentId, "doc-b")
+        XCTAssertEqual(f.controller.testState.seq, 1)
+        XCTAssertTrue(f.controller.testState.terminal)
+    }
+
+    func testCancelAckThenReopenBeforeDidDismissEmitsOneCloseAndKeepsReopen() {
+        let f = Fixture()
+        f.send(1, search: true)
+        f.replies[0].1(true)
+        let search = f.controller.testSearchController
+        f.controller.searchBarCancelButtonClicked(search.searchBar)
+        f.send(2, search: false)
+        f.replies[1].1(true)
+        f.send(3, search: true)
+        f.replies[2].1(true)
+        search.isActive = false
+        f.controller.didDismissSearchController(search)
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+        XCTAssertEqual(f.events.filter { $0.0 == "lively:native-phone-search" && $0.1["action"] as? String == "close" }.count, 1)
+        XCTAssertEqual(f.controller.testState.seq, 3)
+        XCTAssertTrue(f.controller.testState.searchOpen)
+        XCTAssertTrue(f.content.navigationItem.searchController === search)
+    }
+
+}

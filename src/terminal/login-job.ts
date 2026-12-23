@@ -633,4 +633,5 @@ export async function installLoginCredential(o: {
   });
   if (!r?.ok) throw new Error("멤버 홈 쓰기가 끝나지 않았습니다");
   if (o.account && !r.merged) logger.warn({ member: o.memberId }, "login-job: .claude.json 에 계정 정보를 합치지 않음(링크·형식)");
+  await import("../org/credentials/headless-choice.js").then((m) => m.centralLoginDone(o.memberId, o.harness)).catch((e) => logger.warn({ member: o.memberId, err: (e as Error)?.message }, "login-job: 로그인한 때를 적지 못함"));
 }

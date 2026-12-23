@@ -2,7 +2,7 @@
 //
 //  열쇠 둘: 값 받기(X25519) · 서명(Ed25519). 개인 열쇠는 Electron safeStorage(맥 = 키체인의 «lively-desktop Safe Storage» 열쇠)로 잠가
 //   userData/vault-device.json 에 둔다 — 같은 컴퓨터의 AI 가 파일을 읽어도 키체인 허락 없이는 못 연다.
-//  게이트웨이는 값을 이 기기의 X25519 공개 열쇠로 잠가 보낸다(src/vault/seal.ts) — 같은 규칙으로 연다(scripts/vault-seal-parity.test.mjs).
+//  게이트웨이는 값을 이 기기의 X25519 공개 열쇠로 잠가 보낸다(apps/builtin/passwords/server/seal.ts) — 같은 규칙으로 연다(scripts/vault-seal-parity.test.mjs).
 //  상자 안의 hosts · field · exp 만 믿는다(중계를 지나며 바뀔 수 없다). 넣기 전에 탭의 **실제 주소**(webContents.getURL)를 본다.
 import {
   createDecipheriv, createHash, createPrivateKey, createPublicKey, diffieHellman, generateKeyPairSync, hkdfSync, sign as edSign,

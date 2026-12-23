@@ -122,12 +122,13 @@ t("[P1] 러너의 --pg 가 pg-test 를 모은다 · 유닛 수집은 그것을 �
   assert.match(body("collect"), /pg-test/, "러너의 유닛 수집(collect)이 pg-test 를 더는 빼지 않는다 — 실 DB 없는 유닛 조각에서 돈다");
   assert.match(body("collectPg"), /pg-test/, "러너의 collectPg() 가 pg-test 를 모으지 않는다");
   assert.match(RUNNER, /if \(opts\.pg\) \{[\s\S]{0,600}?collectPg\("src"\)/, "--pg 갈래가 collectPg(\"src\") 를 부르지 않는다");
+  assert.match(RUNNER, /if \(opts\.pg\) \{[\s\S]{0,600}?collectPg\(path\.join\("apps", "builtin"\)\)/, "--pg 갈래가 기본 앱(apps/builtin)의 pg-test 를 모으지 않는다");
 });
 const onDisk = findPgTests(".").map((p) => p.replace(/^\.\//, "")).sort();
-t(`[P2] pg-test 는 전부 src/ 아래에 있다 — 러너가 모으는 자리다 (${onDisk.length}개)`, () => {
+t(`[P2] pg-test 는 전부 src/ 나 apps/builtin/ 아래에 있다 — 러너가 모으는 자리다 (${onDisk.length}개)`, () => {
   assert.ok(onDisk.length > 0, "pg-test 를 하나도 못 찾았다 — findPgTests 가 깨졌는지 확인하라(0건이면 아래가 전부 공허하게 통과한다)");
-  const outside = onDisk.filter((p) => !p.startsWith("src/"));
-  assert.deepEqual(outside, [], `src/ 밖의 pg-test 는 아무도 안 돌린다(--pg 는 src 만 모은다): ${outside.join(" · ")}`);
+  const outside = onDisk.filter((p) => !/^(src|apps\/builtin)\//.test(p));
+  assert.deepEqual(outside, [], `src/ · apps/builtin/ 밖의 pg-test 는 아무도 안 돌린다: ${outside.join(" · ")}`);
 });
 t("[P3] 🔴 pg 잡이 실 DB 주소를 주고 러너를 --pg 로 부른다 · 스키마를 먼저 세운다", () => {
   const job = JOBS.pg ?? "";
@@ -140,7 +141,7 @@ t("[P3] 🔴 pg 잡이 실 DB 주소를 주고 러너를 --pg 로 부른다 · �
   assert.ok(schema !== -1 && schema < at, "스키마 마이그레이션(initAllSchemas)이 러너보다 앞에 없다 — 빈 DB 에서 pg-test 가 돈다");
 });
 t("[P4] 손으로 적은 pg-test 스텝이 남아 있지 않다 — 남으면 그 파일은 두 번 돈다(같은 DB 에서)", () => {
-  const manual = [...WORKFLOW.matchAll(/\bnode\s+(src\/[\w/.-]+\.pg-test\.mjs)\b/g)].map((m) => m[1]);
+  const manual = [...WORKFLOW.matchAll(/\bnode\s+((?:src|apps)\/[\w/.-]+\.pg-test\.mjs)\b/g)].map((m) => m[1]);
   assert.deepEqual(manual, [], `test.yml 이 pg-test 를 직접 실행한다(러너가 이미 모은다): ${manual.join(" · ")}`);
 });
 

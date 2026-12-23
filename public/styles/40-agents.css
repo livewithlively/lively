@@ -114,8 +114,8 @@
 .ag-run-r { margin-top: 4px; }
 .ag-run-r > summary { cursor: pointer; font-size: 12px; color: var(--d3-ink-2, inherit); }
 .ag-run-r > p { margin: 6px 0 0; max-height: 260px; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; line-height: 1.55; }
-button.ag-li { cursor: pointer; }
-button.ag-li:hover { background: var(--d3-sunken); }
+button.ag-li { cursor: pointer; } a.ag-li { text-decoration: none; }
+button.ag-li:hover, a.ag-li:hover { background: var(--d3-sunken); }
 .ag-li > .ag-dot { margin-top: 7px; }
 .ag-li > span { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .ag-li strong { font-size: 14px; font-weight: 600; color: var(--d3-ink); }
@@ -331,10 +331,15 @@ select.ag-in { padding-right: 28px; }
 .ag-asset-g > summary { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; color: var(--d3-ink); cursor: pointer; }
 .ag-asset-g > summary:focus-visible { outline: 2px solid var(--d3-blue); outline-offset: 2px; border-radius: var(--d3-r2); }
 .ag-asset-g > .ag-list { margin-top: 6px; }
-.ag-acct, .ag-acct-c, .ag-acct-o { display: flex; flex-direction: column; gap: 10px; }
-.ag-acct-c, .ag-acct-o { padding-top: 12px; border-top: 1px solid var(--d3-line); }
+.ag-acct, .ag-acct-o { display: flex; flex-direction: column; gap: 10px; }
+.ag-acct-o { padding-top: 14px; border-top: 1px solid var(--d3-line); }
+.ag-acct-o > strong { font-size: 14px; font-weight: 600; color: var(--d3-ink); }
+.ag-acct-o > .ag-in { max-width: 280px; }
+.ag-ord > em { flex: none; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--d3-sunken); font-style: normal; font-size: 12.5px; font-weight: 700; color: var(--d3-ink-2); }
+.ag-ord > span { flex: 1; } .ag-ord > :is(.ag-btn, .ag-sw, small) { flex: none; align-self: center; }
+.ag-ord small { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; } .ag-ord small > .ag-btn { height: 26px; padding: 0 9px; font-size: 12.5px; }
+.ag-rt-a { padding: 0; }
 .ag-acct .ag-li { padding-left: 0; padding-right: 0; }
-.ag-acct .ag-f-row { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); align-items: end; }
 .ag-acct [hidden] { display: none; }
 .ag-grants { margin-top: 28px; }
 .ag-grants > .ag-tile { max-width: 820px; }

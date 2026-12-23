@@ -87,7 +87,7 @@ export const CAPABILITY_PERMISSIONS: Readonly<Record<Permission, readonly string
     "session_agent_attach", "session_agent_detach", "session_agent",
     //  #6666 — 에이전트의 권한 요청(도는 실행만) · 판정과 거두기(사람 — 누가 정할 수 있는지는 요청마다 핸들러가 본다) · 내 권한 쓰게 하기(본인) · 실행 계정(책임자 · 관리자 · 계정 주인).
     "access_request", "agent_access", "agent_access_decide", "agent_access_revoke", "agent_personal_use", "agent_personal_use_set", "agent_assets",
-    "agent_account", "agent_account_set", "agent_account_consent", "agent_account_revoke", "agent_git_credentials", "agent_git_credential_set", "agent_git_credential_delete",
+    "agent_account", "agent_account_keys", "ai_accounts", "ai_account_order", "ai_account_rename", "ai_account_share", "ai_account_unshare", "ai_account_assign", "ai_account_unassign", "ai_account_login_start", "ai_account_login_state", "ai_account_login_paste", "ai_account_login_cancel", "ai_account_login_token", "ai_account_remove", "agent_git_credentials", "agent_git_credential_set", "agent_git_credential_delete",
     //  #6667 — 도는 에이전트가 대화의 사람에게 고르기를 묻는다(실행 토큰만 — 핸들러가 본다).
     "conversation_ask",
     "conversation_agent",
@@ -101,10 +101,10 @@ export const CAPABILITY_PERMISSIONS: Readonly<Record<Permission, readonly string
     "org_connector_upsert", "org_connector_sync_run", "org_connector_runs", "org_connector_run_log", "org_connector_run_cancel",
     "org_connector_discover", "org_connector_remove", "org_collector_upsert", "org_collector_sync_run", "org_pipeline_run_now",
     "org_collector_discover", "org_collector_preset_upsert", "org_collector_preset_remove", "org_collector_preview", "org_collector_remove",
-    "org_wiki_repo_ensure", "org_ingest_policy_upsert", "org_ingest_policy_remove", "org_ingest_observability", "org_distiller_list",
-    "org_distiller_upsert", "org_distiller_remove", "org_distiller_requeue", "org_distiller_preview", "org_distiller_tune",
-    "org_distiller_local_ensure", "org_distiller_figma_ensure", "org_distiller_zotero_ensure", "org_source_channels", "org_distiller_category_list",
-    "org_distiller_category_upsert", "org_distiller_category_preview", "org_distiller_category_remove", "org_classifier_list", "org_manager_list",
+    "org_wiki_repo_ensure", "org_ingest_policy_upsert", "org_ingest_policy_remove", "org_ingest_observability", "org_distill_duty_list",
+    "org_distill_duty_upsert", "org_distill_duty_remove", "org_distill_duty_requeue", "org_distill_duty_preview", "org_distill_duty_tune",
+    "org_distill_duty_local_ensure", "org_distill_duty_figma_ensure", "org_distill_duty_zotero_ensure", "org_source_channels", "org_distill_duty_category_list",
+    "org_distill_duty_category_upsert", "org_distill_duty_category_preview", "org_distill_duty_category_remove", "org_classifier_list", "org_manager_list",
     "org_manager_upsert", "org_manager_run", "org_manager_findings", "org_manager_finding_resolve", "org_manager_findings_apply",
     "org_manager_finding_report", "org_manager_remove", "org_pipeline_overview", "org_connector_members", "feed_target_list", "feed_target_create",
     "feed_target_drain", "feed_target_update", "feed_target_delete", "feed_target_set_categories", "cron_list", "cron_set", "cron_delete",
@@ -147,7 +147,7 @@ export const CAPABILITY_PERMISSIONS: Readonly<Record<Permission, readonly string
   // 구성원 · 팀 · 공개범위 정책 · DB 소스 · 앱 설치 · 런타임 설정 · 감사 · 이관
   admin: [
     //  #6126 가벼운 증류 시험 — 워크스페이스 API 키로 모델을 부른다(조직 돈이 나간다). 증류기 설정(pipeline)과 달리 관리자만.
-    "org_distill_trial_start", "org_distill_trial_get",
+    "org_distill_trial_start", "org_distill_trial_get", "org_distill_agent_set",
     "org_update_section", "org_delete_section", "org_reorder_sections",   // 세션 주입 문구 — 관리자만 바꾼다(#5801)
     "org_db_source_access", "org_db_source_access_set",                  // DB 소스를 조회할 수 있는 사람 · 팀(대상 지정)
     "org_member_role_plan", "org_member_role_apply",                     // 옛 방식 구성원을 역할로 옮기기(미리보기 · 적용)
@@ -169,9 +169,7 @@ export const CAPABILITY_PERMISSIONS: Readonly<Record<Permission, readonly string
   // 토큰 · 서비스 로그인 · OAuth 앱 등록 · 조직 git 자격
   secrets: [
     "org_tokens", "org_token_mint", "org_session_mint", "org_git_credential_get", "org_git_credential_set", "org_git_credential_delete",
-    "org_token_revoke", "org_oauth_clients", "org_oauth_client_upsert", "org_oauth_client_disable", "org_credentials", "org_credential_set", "shared_subscriptions", "shared_subscription_login_state",
-    "shared_subscription_login_start", "shared_subscription_login_paste", "shared_subscription_login_cancel", "shared_subscription_token", "shared_subscription_order",
-    "shared_subscription_link", "shared_subscription_rename", "shared_subscription_remove",
+    "org_token_revoke", "org_oauth_clients", "org_oauth_client_upsert", "org_oauth_client_disable", "org_credentials", "org_credential_set",
     "org_credential_delete", "org_slack_oauth_complete", "org_messenger_install_complete", "org_notion_oauth_complete", "org_github_oauth_complete", "org_linear_oauth_complete",
     "org_outlook_oauth_complete", "org_google_oauth_complete", "app_server_token_mint",
   ],

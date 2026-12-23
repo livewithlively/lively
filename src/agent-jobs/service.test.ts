@@ -2191,4 +2191,38 @@ await t("S5 상한 의존성 둘은 필수 — 빠지면 타입 검사가 잡는
   needsDeps({ ...w.deps, callerCeiling: undefined });
 });
 
+// ── LT 빌린 계정(#6745) — 홈 없이 계정의 접근 토큰만 빌려 도는 작업. 토큰은 몇 시간짜리라 도는 중에 바꿔야 한다. ──
+const lentJob = (o: Partial<NewAgentJob> = {}): NewAgentJob => ({
+  requester: "alice", accountKind: "subscription", accountMember: "boss", appId: "crm", projectId: null, cwd: "/work/apps/crm", harness: "claude",
+  model: null, label: null, prompt: "일", resumeConversation: null, resumeJobId: null, timeoutSec: 600, homeless: true, sharedSeat: true, appServerOwn: false, mcpOnly: false, toolAllowlist: null, effort: null, ...o,
+});
+const bootedWith = async (o: Partial<NewAgentJob>, deps: Partial<AgentJobDeps> = {}): Promise<{ w: World; id: number; job: Awaited<ReturnType<typeof onBoot>>; d: AgentJobDeps }> => {
+  const w = world(); w.usable.add("boss:crm"); w.usable.add("null:crm"); const d = { ...w.deps, ...deps }; const row = await enqueueAgentJob(lentJob(o), w.policy, w.deps); await w.drain(0);
+  return { w, id: row.id, d, job: await onBoot(row.id, w.launched.find((l) => l.id === row.id)!.boot, d) };
+};
+await t("LT1 빌린 계정으로 도는 앱 작업은 입력을 열어 둔다 — 부분 답은 싣지 않는다 · 그 사람의 홈에서 도는 구독 작업과 API 키 작업은 종전 그대로다", async () => {
+  const lent = await bootedWith({}); assert.equal(lent.job.live, true); assert.equal(lent.job.draft, undefined); assert.ok(lent.job.argv.includes("--input-format")); assert.equal(lent.job.computer, undefined, "대화 실행이 아니면 컴퓨터를 열지 않는다");
+  for (const o of [{ homeless: false }, { accountKind: "api_key" as const, accountMember: null }]) { const x = await bootedWith(o); assert.equal(x.job.live, undefined, JSON.stringify(o)); assert.ok(!x.job.argv.includes("--input-format")); }
+});
+await t("LT2 ★ 도는 작업이 청하면 새 토큰을 준다 — 청하지 않았거나 멈추는 중이면 주지 않고, 못 빌리면 박동만 받는다", async () => {
+  const asked: number[] = []; const { w, id, job, d } = await bootedWith({}, { renewToken: async (n) => { asked.push(n); return { token: "SEAT-2", until: 5 }; } });
+  assert.deepEqual(await onTick(id, job.secret, { live: true, read: [] }, d), { cancel: false }); assert.deepEqual(await onTick(id, job.secret, { live: true, renew: true }, d), { cancel: false, token: "SEAT-2", token_until: 5 }); assert.deepEqual(asked, [id]);
+  for (const renewToken of [async () => null, async () => { throw new Error("막힘"); }]) assert.deepEqual(await onTick(id, job.secret, { live: true, renew: true }, { ...d, renewToken }), { cancel: false });
+  assert.deepEqual(await onTick(id, job.secret, { live: true, renew: true }, { ...d, renewToken: async () => { throw new HttpError(409, "승격이 해제돼 멈췄어요."); } }), { cancel: false, token_gone: true }, "기다려도 오지 않는다고 말하지 않았다");
+  await assert.rejects(onTick(id, "틀린 비밀", { live: true, renew: true }, d), httpErr(401)); w.rows.get(id)!.cancel_requested = true; assert.deepEqual(await onTick(id, job.secret, { live: true, renew: true }, d), { cancel: true }); assert.deepEqual(asked, [id]);
+});
+
+await t("LT3 ★ 토큰만 빌린 작업에는 계정 주인의 id 를 싣지 않는다 — 보기 · 목록 · 취소 응답 모두. 본인의 계정이나 그 사람의 홈에서 도는 작업은 종전 그대로다", async () => {
+  const { w, id } = await bootedWith({}); w.usable.add("alice:crm"); const alice = appUser("alice", "crm");
+  const seen = [await getAgentJobFor(id, alice, w.deps), await listAgentJobsFor({}, alice, w.deps), publicJob(w.rows.get(id)!, { own: true }), await cancelAgentJobFor(id, alice, w.deps)];
+  assert.ok(!JSON.stringify(seen).includes("boss"), JSON.stringify(seen)); assert.deepEqual((seen[0] as { account: unknown }).account, { kind: "subscription", shared: true });
+  const mine = await bootedWith({ accountMember: "alice" }).catch(() => null); if (mine) assert.deepEqual(publicJob(mine.w.rows.get(mine.id)!, { own: true }).account, { kind: "subscription", member: "alice" });
+  const seat = await bootedWith({ homeless: false }); assert.deepEqual(publicJob(seat.w.rows.get(seat.id)!, { own: true }).account, { kind: "subscription", member: "boss" });
+});
+
+await t("LT4 ★ 토큰을 기다리는 판에는 새 말을 주지 않는다 — 지금 넣으면 그 말의 턴도 실패한다. 읽은 말은 그대로 받는다", async () => {
+  const asked: Array<{ read: number[]; take: boolean }> = []; const { id, job, d } = await bootedWith({}, { conversation: { is: async () => false, kit: async () => ({ files: [], hooks: null, browser: null }), tick: async (_id, x) => { asked.push({ read: x.read, take: x.take }); return x.take ? [{ id: 9, text: "추가" }] : []; } } });
+  assert.deepEqual(await onTick(id, job.secret, { live: true, read: [3], hold: true }, d), { cancel: false }); assert.deepEqual(await onTick(id, job.secret, { live: true }, d), { cancel: false, inputs: [{ id: 9, text: "추가" }] }); assert.deepEqual(asked, [{ read: [3], take: false }, { read: [], take: true }]);
+});
+
 console.log(`# ${pass} pass`);

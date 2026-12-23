@@ -205,6 +205,8 @@ test("전용 홈의 소유권·자격 파일 경계를 확인하고 링크와 �
   const id = "seat-link";
   await setup(id, async (seat, d) => {
     await rejected(borrowDirectCollectLogin(userOf("other"), seat, "chatgpt", required, d), 403);
+    //  판정을 못 한 것은 «안 된다» 가 아니다 — 로그인이 없다고 읽으면 빌려준 것을 거둔다(#6745).
+    await rejected(borrowDirectCollectLogin(userOf(id), seat, "chatgpt", required, { ...d, mayBorrow: async () => { throw new Error("DB 가 잠깐 막혔다"); } }), 503);
     const target = path.join(seat.home, "linked-target");
     await fs.mkdir(target);
     await codexFile(target, now + 2 * required);

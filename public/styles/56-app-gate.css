@@ -128,83 +128,198 @@
 }
 
 /* ── 받는 중 — 위에는 넘겨 보는 리브 소개, 아래에는 받은 양 직선 막대 하나(원준 2026-12-22). ── */
-.apg-card[data-step="recv"] { width: min(560px, 100%); padding-top: 28px; }
-.apg-tour { text-align: left; }
-.apg-tour-stage { position: relative; height: 296px; border-radius: 22px; overflow: hidden;
-  background: linear-gradient(150deg, color-mix(in srgb, var(--apg-accent) 26%, var(--surface, #fff)), color-mix(in srgb, var(--apg-accent) 7%, var(--surface, #fff)) 62%, color-mix(in srgb, #7aa2ff 10%, var(--surface, #fff))); }
-.apg-tv { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 22px 26px; opacity: 0; transform: translateX(18px); transition: opacity .38s ease, transform .38s ease; pointer-events: none; }
+.apg-card[data-step="recv"] { width: min(540px, 100%); padding-top: 24px; }
+.apg-tour { text-align: left; --tv-ink: #15233b; --tv-line: rgba(18, 24, 38, .07); --tv-shadow: 0 22px 44px -24px rgba(16, 40, 60, .45), 0 2px 6px -2px rgba(16, 40, 60, .08), 0 0 0 1px rgba(18, 24, 38, .05); --tv-accent-ink: color-mix(in srgb, var(--apg-accent) 62%, #06281f); }
+.apg-tour-stage { position: relative; height: 340px; border-radius: 28px; overflow: hidden; isolation: isolate;
+  background:
+    radial-gradient(120% 90% at 8% 0%, color-mix(in srgb, var(--apg-accent) 34%, transparent), transparent 62%),
+    radial-gradient(90% 80% at 100% 100%, rgba(122, 162, 255, .22), transparent 60%),
+    color-mix(in srgb, var(--apg-accent) 8%, #f6f9fb); }
+.apg-tour-stage::before { content: ''; position: absolute; inset: 0; z-index: -1; opacity: .5; background-image: radial-gradient(rgba(18, 24, 38, .09) 1px, transparent 1.4px); background-size: 18px 18px; mask-image: radial-gradient(80% 80% at 50% 50%, #000, transparent); }
+.apg-tv { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 24px; opacity: 0; transform: translateY(10px) scale(.985); transition: opacity .42s ease, transform .5s cubic-bezier(.2, .8, .2, 1); pointer-events: none; color: var(--tv-ink); }
 .apg-tv.apg-on { opacity: 1; transform: none; }
-.apg-tour-say { min-height: 86px; margin-top: 22px; }
-.apg-tour-t { margin: 0; font-size: 23px; line-height: 1.3; font-weight: 800; letter-spacing: -.02em; color: var(--ink); text-wrap: balance; }
-.apg-tour-s { margin: 8px 0 0; font-size: 14.5px; line-height: 1.55; color: var(--muted); }
-.apg-tour-nav { display: flex; align-items: center; justify-content: space-between; margin-top: 6px; }
-.apg-tour-dots { display: flex; gap: 6px; }
-.apg-tour-dot { width: 7px; height: 7px; padding: 0; border: 0; border-radius: 4px; background: var(--bg-tint-2); cursor: pointer; transition: width .25s ease, background-color .25s ease; }
-.apg-tour-dot.apg-on { width: 22px; background: var(--ink); }
-.apg-tour-arw { position: relative; width: 34px; height: 34px; padding: 0; border: 0; border-radius: 50%; background: var(--surface-2, rgba(18, 24, 38, .05)); cursor: pointer; }
-.apg-tour-arw::before { content: ''; position: absolute; left: 50%; top: 50%; width: 8px; height: 8px; border: solid var(--ink); border-width: 2px 2px 0 0; transform: translate(-70%, -50%) rotate(45deg); }
-.apg-tour-arw[data-dir="prev"]::before { transform: translate(-30%, -50%) rotate(-135deg); }
-.apg-tour-arw:hover { background: var(--bg-tint-2); }
-/* 장면의 부품 — 얼굴 동그라미 · 말 · 창 */
-.apg-tv-av { flex: none; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 10px; font-style: normal; font-size: 13.5px; font-weight: 700; color: #fff; background: #3d6df2; object-fit: cover; }
-.apg-tv-av[data-tone="b"] { background: #f2884b; } .apg-tv-av[data-tone="c"] { background: #7a5af8; }
-.apg-tv-liv { border-radius: 50%; background: color-mix(in srgb, var(--apg-accent) 30%, #fff); }
-.apg-tv-win { width: 100%; max-width: 420px; padding: 14px 16px 16px; border-radius: 16px; background: var(--surface, #fff); box-shadow: 0 14px 34px -18px rgba(18, 24, 38, .35), 0 0 0 1px rgba(18, 24, 38, .06); }
-.apg-tv-ch { padding-bottom: 9px; margin-bottom: 11px; border-bottom: 1px solid var(--bg-tint-2); font-size: 13px; font-weight: 700; color: var(--ink); }
-.apg-tv-msg { display: flex; gap: 10px; align-items: flex-start; }
+.apg-tour-nav { display: flex; align-items: center; justify-content: space-between; margin-top: 20px; }
+.apg-tour-dots { display: flex; gap: 5px; }
+.apg-tour-dot { width: 22px; height: 4px; padding: 0; border: 0; border-radius: 2px; background: var(--bg-tint-2); cursor: pointer; transition: background-color .25s ease; }
+.apg-tour-dot.apg-seen { background: color-mix(in srgb, var(--apg-accent) 45%, var(--bg-tint-2)); }
+.apg-tour-dot.apg-on { background: var(--apg-accent); }
+.apg-tour-n { font-size: 12px; font-weight: 600; color: var(--muted); font-variant-numeric: tabular-nums; }
+.apg-tour-say { min-height: 124px; margin-top: 12px; }
+.apg-tour-t { margin: 0; font-size: 28px; line-height: 1.28; font-weight: 800; letter-spacing: -.03em; color: var(--ink); text-wrap: balance; word-break: keep-all; }
+.apg-tour-t em { font-style: normal; color: var(--tv-accent-ink); }
+.apg-tour-s { margin: 10px 0 0; font-size: 15.5px; line-height: 1.55; color: var(--muted); word-break: keep-all; }
+.apg-tour-go { display: block; width: 100%; height: 50px; margin-top: 6px; border: 0; border-radius: 25px; font: inherit; font-size: 15.5px; font-weight: 700; color: #fff; background: #2b2f38; cursor: pointer; transition: background-color .15s ease, transform .1s ease; }
+.apg-tour-go::after { content: ''; display: inline-block; width: 7px; height: 7px; margin-left: 10px; border: solid currentColor; border-width: 2px 2px 0 0; transform: translateY(-1px) rotate(45deg); }
+.apg-tour-go:hover { background: #15181f; } .apg-tour-go:active { transform: scale(.99); }
+/* 장면의 부품 */
+.apg-tv-av { flex: none; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 9px; font-style: normal; font-size: 13px; font-weight: 700; color: #fff; background: linear-gradient(140deg, #5b8cff, #3558e0); object-fit: cover; }
+.apg-tv-av[data-tone="b"] { background: linear-gradient(140deg, #ffa45e, #ee6a3a); } .apg-tv-av[data-tone="c"] { background: linear-gradient(140deg, #9a7bff, #6a46e8); }
+.apg-tv-av[data-tone="d"] { background: linear-gradient(140deg, #ff7fa6, #e0457a); } .apg-tv-av[data-tone="x"] { background: #a3a9b5; }
+.apg-tv-liv { border-radius: 9px; background: color-mix(in srgb, var(--apg-accent) 32%, #fff); }
+.apg-tv-win { width: 100%; border-radius: 16px; background: #fff; box-shadow: var(--tv-shadow); overflow: hidden; text-align: left; }
+.apg-tv-msg { display: flex; gap: 9px; align-items: flex-start; }
 .apg-tv-msg + .apg-tv-msg { margin-top: 12px; }
-.apg-tv-b { min-width: 0; text-align: left; }
-.apg-tv-b b { display: block; font-size: 13px; font-weight: 700; color: var(--ink); }
-.apg-tv-b p { margin: 2px 0 0; font-size: 13.5px; line-height: 1.5; color: var(--ink); }
-.apg-tv-at { padding: 1px 5px; border-radius: 5px; font-weight: 650; color: #1d5fd6; background: rgba(61, 109, 242, .12); }
-.apg-tv.apg-on[data-scene="slack"] .apg-tv-msg:nth-of-type(3) { animation: apg-tv-in .5s .5s backwards; }
-/* 둘째 장 — 혼자 쓰는 AI 와 견줌 */
-.apg-tv[data-scene="multi"] { gap: 8px; padding-block: 12px; }
-.apg-tv-card { position: relative; width: 100%; max-width: 400px; padding: 9px 12px; border-radius: 14px; background: var(--surface, #fff); box-shadow: 0 10px 26px -18px rgba(18, 24, 38, .35), 0 0 0 1px rgba(18, 24, 38, .06); text-align: left; }
-.apg-tv-tag { display: inline-block; padding: 3px 9px; border-radius: 9px; font-size: 11.5px; font-weight: 650; color: var(--muted); background: var(--surface-2, rgba(18, 24, 38, .05)); }
-.apg-tv-on .apg-tv-tag { color: color-mix(in srgb, var(--apg-accent) 55%, #063); background: color-mix(in srgb, var(--apg-accent) 18%, transparent); }
-.apg-tv-solo { display: flex; align-items: center; gap: 10px; margin-top: 6px; }
-.apg-tv-solo .apg-tv-av { width: 26px; height: 26px; border-radius: 50%; font-size: 11px; filter: grayscale(1); opacity: .7; }
-.apg-tv-dash { flex: 1; height: 0; border-top: 1.5px dashed var(--bg-tint-2); }
-.apg-tv-ai { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 8px; font-style: normal; font-size: 10px; font-weight: 700; color: var(--muted); background: var(--surface-2, rgba(18, 24, 38, .06)); }
-.apg-tv-only { display: block; margin-top: 0; text-align: center; font-size: 11.5px; color: var(--muted); }
-.apg-tv-hub { position: relative; height: 84px; margin-top: 0; }
-.apg-tv-core { position: absolute; left: 50%; top: 50%; width: 46px; height: 46px; margin: -23px 0 0 -23px; border-radius: 14px; object-fit: cover; background: color-mix(in srgb, var(--apg-accent) 34%, #fff); box-shadow: 0 8px 18px -8px color-mix(in srgb, var(--apg-accent) 70%, #000); }
-.apg-tv-p { position: absolute; } .apg-tv-p .apg-tv-av { width: 30px; height: 30px; border-radius: 50%; font-size: 12px; }
-.apg-tv-p[data-p="1"] { left: 12%; top: 4px; } .apg-tv-p[data-p="2"] { left: 16%; bottom: 0; } .apg-tv-p[data-p="3"] { right: 12%; top: 10px; }
-.apg-tv-p[data-p="1"] .apg-tv-av { box-shadow: 0 0 0 3px var(--surface, #fff), 0 0 0 5px var(--apg-accent); }
-.apg-tv-ln { position: absolute; left: 50%; top: 50%; height: 0; border-top: 1.5px solid color-mix(in srgb, var(--apg-accent) 45%, transparent); transform-origin: 0 0; }
-.apg-tv-ln[data-l="1"] { width: 34%; transform: rotate(196deg); border-top-style: dashed; border-top-color: var(--apg-accent); }
-.apg-tv-ln[data-l="2"] { width: 31%; transform: rotate(162deg); } .apg-tv-ln[data-l="3"] { width: 34%; transform: rotate(-14deg); }
-.apg-tv-chip { display: block; width: fit-content; margin: 2px auto 0; padding: 5px 11px; border-radius: 12px; font-size: 12px; color: var(--ink); background: var(--surface-2, rgba(18, 24, 38, .05)); }
-/* 셋째 장 — 기록 셋이 차례로 밝아지고 답이 선다 */
-.apg-tv-recs { display: flex; gap: 8px; width: 100%; max-width: 440px; }
-.apg-tv-rec { flex: 1; min-width: 0; padding: 9px 10px; border-radius: 12px; background: var(--surface, #fff); box-shadow: 0 0 0 1px rgba(18, 24, 38, .07); text-align: left; box-shadow: 0 0 0 1.5px var(--apg-accent), 0 8px 18px -12px color-mix(in srgb, var(--apg-accent) 70%, #000); }
-.apg-tv-rec b { display: block; font-size: 11.5px; color: var(--muted); } .apg-tv-rec span { display: block; margin-top: 3px; font-size: 12px; line-height: 1.4; color: var(--ink); }
-.apg-tv.apg-on .apg-tv-rec { animation: apg-tv-lit .45s calc(.25s + var(--i) * .3s) backwards; }
-.apg-tv-ans { display: flex; gap: 10px; width: 100%; max-width: 440px; padding: 12px 14px; border-radius: 14px; background: var(--surface, #fff); box-shadow: 0 14px 34px -18px rgba(18, 24, 38, .35), 0 0 0 1px rgba(18, 24, 38, .06); }
-.apg-tv.apg-on .apg-tv-ans { animation: apg-tv-in .5s 1.25s backwards; }
-.apg-tv-src { display: inline-block; margin-top: 7px; padding: 2px 8px; border-radius: 7px; font-size: 11.5px; color: var(--muted); box-shadow: 0 0 0 1px var(--bg-tint-2); }
-/* 넷째 장 — 구독 둘이 리브로 */
-.apg-tv-subs { display: flex; gap: 10px; }
-.apg-tv-pill { padding: 10px 20px; border-radius: 14px; font-size: 15px; font-weight: 700; color: var(--ink); background: var(--surface, #fff); box-shadow: 0 10px 26px -16px rgba(18, 24, 38, .35), 0 0 0 1px rgba(18, 24, 38, .06); }
-.apg-tv-down { width: 0; height: 26px; border-left: 2px dashed var(--apg-accent); }
-.apg-tv-core-lg { position: static; width: 72px; height: 72px; margin: 0; border-radius: 22px; }
-/* 다섯째 장 — 리브가 브라우저를 대신 누른다 */
-.apg-tv-brow { position: relative; padding-top: 0; overflow: hidden; }
-.apg-tv-bar { display: flex; align-items: center; gap: 5px; margin: 0 -16px 12px; padding: 9px 12px; background: var(--surface-2, rgba(18, 24, 38, .05)); }
-.apg-tv-bar i { width: 8px; height: 8px; border-radius: 50%; background: var(--bg-tint-2); }
-.apg-tv-bar span { margin-left: 8px; font-size: 11.5px; color: var(--muted); }
-.apg-tv-todo { margin: 0; padding: 0; list-style: none; text-align: left; }
-.apg-tv-todo li { display: flex; align-items: center; gap: 9px; padding: 6px 0; font-size: 13.5px; color: var(--ink); }
-.apg-tv-todo li i { position: relative; flex: none; width: 18px; height: 18px; border-radius: 50%; background: var(--apg-accent); }
-.apg-tv.apg-on .apg-tv-todo li i { animation: apg-tv-chk .3s calc(.5s + var(--i) * .7s) backwards; }
-.apg-tv-todo li i::after { content: ''; position: absolute; left: 6px; top: 3.5px; width: 4px; height: 8px; border: solid #fff; border-width: 0 2px 2px 0; transform: rotate(45deg); }
-.apg-tv-by { position: absolute; right: 12px; bottom: 12px; display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px 4px 4px; border-radius: 14px; font-size: 11.5px; font-weight: 650; color: #fff; background: var(--ink); }
-.apg-tv-by .apg-tv-av { width: 20px; height: 20px; }
-@keyframes apg-tv-in { from { opacity: 0; transform: translateY(8px); } }
-@keyframes apg-tv-lit { from { opacity: .55; box-shadow: 0 0 0 1px rgba(18, 24, 38, .07); } }
-@keyframes apg-tv-chk { from { background: transparent; box-shadow: inset 0 0 0 1.5px var(--bg-tint-2); } }
+.apg-tv-b { min-width: 0; flex: 1; text-align: left; }
+.apg-tv-b p { margin: 0; font-size: 12.5px; line-height: 1.5; color: var(--tv-ink); }
+.apg-tv-who { display: flex; align-items: center; gap: 6px; }
+.apg-tv-who b { font-size: 12.5px; font-weight: 800; }
+.apg-tv-who em { padding: 0 4px; border-radius: 3px; font-style: normal; font-size: 9.5px; font-weight: 700; line-height: 14px; color: #5b6170; background: #e9ebef; }
+.apg-tv-who time, .apg-tv-rec time { font-size: 10.5px; color: #8b92a0; }
+.apg-tv-at { padding: 1px 4px; border-radius: 4px; font-weight: 650; color: #1264a3; background: rgba(29, 155, 209, .14); }
+.apg-tv-slogo { flex: none; display: inline-grid; width: 14px; height: 14px; } .apg-tv-slogo svg { width: 100%; height: 100%; }
+/* ── 장면은 보이는 동안 6초 한 바퀴로 되풀이해 돈다(원준 2026-12-22 «정적인 화면 말고 움직이는 애니메이션으로»). data-s = 나타나는 때(%). ── */
+.apg-tour { --tv-loop: 6s; }
+.apg-tv [data-s] { opacity: 0; }
+.apg-tv.apg-on [data-s] { animation-duration: var(--tv-loop); animation-iteration-count: infinite; animation-fill-mode: both; animation-timing-function: cubic-bezier(.2, .8, .2, 1); }
+.apg-tv.apg-on [data-s="05"] { animation-name: apg-s-05; }
+.apg-tv.apg-on [data-s="10"] { animation-name: apg-s-10; }
+.apg-tv.apg-on [data-s="15"] { animation-name: apg-s-15; }
+.apg-tv.apg-on [data-s="20"] { animation-name: apg-s-20; }
+.apg-tv.apg-on [data-s="25"] { animation-name: apg-s-25; }
+.apg-tv.apg-on [data-s="30"] { animation-name: apg-s-30; }
+.apg-tv.apg-on [data-s="35"] { animation-name: apg-s-35; }
+.apg-tv.apg-on [data-s="40"] { animation-name: apg-s-40; }
+.apg-tv.apg-on [data-s="45"] { animation-name: apg-s-45; }
+.apg-tv.apg-on [data-s="50"] { animation-name: apg-s-50; }
+.apg-tv.apg-on [data-s="55"] { animation-name: apg-s-55; }
+.apg-tv.apg-on [data-s="60"] { animation-name: apg-s-60; }
+.apg-tv.apg-on [data-s="65"] { animation-name: apg-s-65; }
+.apg-tv.apg-on [data-s="70"] { animation-name: apg-s-70; }
+.apg-tv.apg-on [data-s="75"] { animation-name: apg-s-75; }
+.apg-tv.apg-on [data-s="80"] { animation-name: apg-s-80; }
+.apg-tv.apg-on [data-s="13"] { animation-name: apg-s-13; }
+.apg-tv.apg-on [data-s="21"] { animation-name: apg-s-21; }
+.apg-tv.apg-on [data-s="29"] { animation-name: apg-s-29; }
+.apg-tv-person { overflow: hidden; } .apg-tv-person svg { width: 100%; height: 100%; fill: rgba(255, 255, 255, .94); }
+/* 1 — 슬랙 창 */
+.apg-tv-slack { display: grid; grid-template-columns: 116px minmax(0, 1fr); height: 284px; }
+.apg-tv-side { display: flex; flex-direction: column; gap: 2px; padding: 14px 8px; background: #3f0e40; }
+.apg-tv-side b { margin: 0 6px 10px; font-size: 13px; font-weight: 800; color: #fff; }
+.apg-tv-side span { display: flex; align-items: center; gap: 6px; padding: 4px 8px; border-radius: 6px; font-size: 12px; color: rgba(255, 255, 255, .68); }
+.apg-tv-side span.apg-on { color: #fff; background: #1164a3; font-weight: 650; }
+.apg-tv-side .apg-tv-dm { margin-top: 8px; color: #fff; } .apg-tv-side .apg-tv-dm .apg-tv-av { width: 16px; height: 16px; border-radius: 4px; }
+.apg-tv-main { padding: 0 14px 14px; }
+.apg-tv-ch { display: flex; align-items: center; justify-content: space-between; height: 40px; margin: 0 -14px 12px; padding: 0 14px; border-bottom: 1px solid var(--tv-line); font-size: 13px; }
+.apg-tv-ch b { font-weight: 800; }
+.apg-tv-reply { position: relative; margin-top: 12px; }
+.apg-tv-typing { position: absolute; left: 0; top: 0; display: flex; align-items: center; gap: 9px; opacity: 0; }
+.apg-tv-typing span { display: flex; gap: 4px; padding: 10px 12px; border-radius: 12px; background: #f1f2f5; }
+.apg-tv-typing span i { width: 6px; height: 6px; border-radius: 50%; background: #9aa1ae; }
+.apg-tv-typing em { font-style: normal; font-size: 11px; color: #8b92a0; }
+.apg-tv.apg-on .apg-tv-typing { animation: apg-tv-typing var(--tv-loop) infinite both; }
+.apg-tv.apg-on .apg-tv-typing span i { animation: apg-tv-dot .9s ease-in-out infinite; } .apg-tv-typing span i:nth-child(2) { animation-delay: .15s !important; } .apg-tv-typing span i:nth-child(3) { animation-delay: .3s !important; }
+/* 성과 — 막대 도표 대신 큰 숫자 세 칸(원준 «도표 너무 짜쳐») */
+.apg-tv-rep { margin-top: 8px; padding: 2px 0 2px 12px; border-left: 3px solid var(--apg-accent); }
+.apg-tv-rep strong { display: block; margin-bottom: 4px; font-size: 12px; font-weight: 700; color: var(--tv-ink); }
+.apg-tv-rep > div { display: grid; grid-template-columns: 52px minmax(0, 1fr) auto; align-items: center; gap: 8px; padding: 5px 0; font-size: 12px; }
+.apg-tv-rep > div + div { border-top: 1px solid rgba(18, 24, 38, .07); }
+.apg-tv-rep span { color: #6b7382; }
+.apg-tv-rep b { font-weight: 700; font-variant-numeric: tabular-nums; color: var(--tv-ink); }
+.apg-tv-rep em { display: inline-flex; align-items: center; gap: 3px; padding: 2px 7px; border-radius: 999px; background: rgba(22, 199, 154, .14); font-style: normal; font-size: 10.5px; font-weight: 700; font-variant-numeric: tabular-nums; color: #0a7f5a; }
+.apg-tv-rep em::before { content: ''; width: 0; height: 0; border: 3.5px solid transparent; border-top: 0; border-bottom: 5px solid currentColor; }
+/* 2 — 혼자 쓰는 AI 와 견줌: 두 칸을 나란히 */
+.apg-tv[data-scene="multi"] { padding: 22px 22px; }
+.apg-tv-vs { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.12fr); gap: 12px; width: 100%; align-items: stretch; }
+.apg-tv-card { position: relative; display: flex; flex-direction: column; padding: 14px 14px 16px; border-radius: 18px; background: #fff; box-shadow: var(--tv-shadow); text-align: left; }
+.apg-tv-tag { align-self: flex-start; padding: 3px 10px; border-radius: 9px; font-size: 11.5px; font-weight: 700; color: #6b7280; background: #f0f1f4; }
+.apg-tv-team .apg-tv-tag { color: var(--tv-accent-ink); background: color-mix(in srgb, var(--apg-accent) 20%, #fff); }
+.apg-tv-solo { background: #fbfbfc; }
+.apg-tv-team { box-shadow: var(--tv-shadow), 0 0 0 1.5px var(--apg-accent); }
+.apg-tv-chat { display: flex; flex-direction: column; justify-content: center; gap: 9px; height: 132px; margin: 8px 0 10px; padding: 12px; border-radius: 13px; background: #f1f2f5; }
+.apg-tv-chat p { display: flex; align-items: center; gap: 7px; margin: 0; }
+.apg-tv-chat .apg-tv-av { width: 22px; height: 22px; border-radius: 50%; }
+.apg-tv-q { justify-content: flex-end; } .apg-tv-q span { padding: 5px 9px; border-radius: 10px 10px 2px 10px; font-size: 11px; color: #fff; background: #8a91a0; white-space: nowrap; }
+.apg-tv-ai { flex: none; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 7px; font-style: normal; font-size: 9.5px; font-weight: 800; color: #6b7280; background: #dfe2e8; }
+.apg-tv-a span { display: flex; flex-direction: column; gap: 4px; flex: 1; padding: 8px 9px; border-radius: 2px 10px 10px 10px; background: #fff; }
+.apg-tv-a span i { height: 5px; border-radius: 3px; background: #dfe2e8; } .apg-tv-a span i:last-child { width: 55%; }
+.apg-tv-only { display: flex; align-items: center; justify-content: center; gap: 6px; font-size: 11px; font-weight: 650; color: #7a8291; }
+.apg-tv-lock { position: relative; width: 9px; height: 7px; margin-top: 3px; border-radius: 2px; background: currentColor; }
+.apg-tv-lock::before { content: ''; position: absolute; left: 1.5px; top: -4.5px; width: 6px; height: 6px; border: 1.5px solid currentColor; border-bottom: 0; border-radius: 3px 3px 0 0; box-sizing: border-box; }
+.apg-tv-cap { font-size: 15px; font-weight: 800; letter-spacing: -.02em; } .apg-tv-solo .apg-tv-cap { color: #5b6170; }
+.apg-tv-caps { margin-top: 2px; font-size: 11.5px; color: #7a8291; word-break: keep-all; }
+.apg-tv-hub { position: relative; height: 132px; margin: 8px 0 10px; }
+.apg-tv-wires { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.apg-tv-wires line { stroke: var(--apg-accent); stroke-width: 1.8; stroke-linecap: round; stroke-dasharray: 3 6; vector-effect: non-scaling-stroke; opacity: .9; }
+.apg-tv.apg-on .apg-tv-wires line { animation: apg-tv-flow 1.1s linear infinite; }
+.apg-tv-core { position: absolute; left: 50%; top: 50%; width: 56px; height: 56px; margin: -28px 0 0 -28px; border-radius: 18px; object-fit: cover; background: color-mix(in srgb, var(--apg-accent) 36%, #fff); box-shadow: 0 0 0 6px color-mix(in srgb, var(--apg-accent) 14%, transparent), 0 14px 26px -12px color-mix(in srgb, var(--apg-accent) 80%, #000); }
+.apg-tv.apg-on .apg-tv-core { animation: apg-tv-pulse 2.4s ease-in-out infinite; }
+.apg-tv-p { position: absolute; margin: -17px 0 0 -17px; } .apg-tv-p .apg-tv-av { width: 34px; height: 34px; border-radius: 50%; box-shadow: 0 0 0 3px #fff, 0 6px 12px -6px rgba(18, 24, 38, .4); }
+.apg-tv-p[data-p="1"] { left: 13.3%; top: 18.3%; } .apg-tv-p[data-p="2"] { left: 86.7%; top: 18.3%; } .apg-tv-p[data-p="3"] { left: 13.3%; top: 81.7%; } .apg-tv-p[data-p="4"] { left: 86.7%; top: 81.7%; }
+.apg-tv-chip { display: block; width: fit-content; margin: 0 auto; padding: 5px 12px; border-radius: 13px; font-size: 12px; color: var(--tv-ink); background: #f3f4f7; }
+.apg-tv-chip-on { font-weight: 700; color: var(--tv-accent-ink); background: #fff; box-shadow: var(--tv-shadow); }
+/* 3 — 네 앱에 흩어진 기록이 점선으로 리브까지 닿고, 답 하나가 된다 */
+.apg-tv[data-scene="memory"] { padding: 24px 30px; }
+.apg-tv-mem { position: relative; width: 400px; max-width: 100%; height: 292px; }
+.apg-tv-rec { position: absolute; width: 150px; padding: 9px 11px 10px; border-radius: 13px; background: #fff; box-shadow: var(--tv-shadow); text-align: left; z-index: 1; }
+.apg-tv-rec[data-r="1"] { left: 0; top: 0; rotate: -4deg; } .apg-tv-rec[data-r="2"] { right: 0; top: 10px; rotate: 3deg; }
+.apg-tv-rec[data-r="3"] { left: -6px; top: 136px; rotate: 3deg; } .apg-tv-rec[data-r="4"] { right: -6px; top: 146px; rotate: -3deg; }
+.apg-tv-rec p { display: flex; align-items: center; gap: 5px; margin: 0; font-size: 11.5px; white-space: nowrap; } .apg-tv-rec p b { font-weight: 800; overflow: hidden; text-overflow: ellipsis; } .apg-tv-rec p time { margin-left: auto; padding-left: 4px; }
+.apg-tv-rec > span { display: block; margin-top: 5px; font-size: 11.5px; line-height: 1.4; color: #4a5263; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.apg-tv-mem .apg-tv-core { top: 138px; z-index: 2; }
+.apg-tv-ans { position: absolute; left: 50%; bottom: 0; width: 330px; margin-left: -165px; padding: 10px 14px 11px; border-radius: 15px; background: #fff; box-shadow: var(--tv-shadow), 0 0 0 1.5px var(--apg-accent); text-align: left; z-index: 2; }
+.apg-tv-ans p { margin: 0; font-size: 12.5px; line-height: 1.5; color: var(--tv-ink); } .apg-tv-ans p b { margin-right: 4px; font-weight: 800; }
+.apg-tv-srcs { display: flex; align-items: center; gap: 5px; margin-top: 6px !important; } .apg-tv-srcs span:last-child { margin-left: 3px; font-size: 11px; font-weight: 650; color: var(--tv-accent-ink); }
+/* 4 — 구독 둘이 리브로 */
+.apg-tv-subs { position: relative; width: 400px; max-width: 100%; height: 280px; }
+.apg-tv-sub { position: absolute; top: 4px; display: flex; flex-direction: column; align-items: center; gap: 3px; width: 116px; padding: 14px 0 12px; border-radius: 18px; background: #fff; box-shadow: var(--tv-shadow); }
+.apg-tv-sub[data-ai="claude"] { left: 15%; } .apg-tv-sub[data-ai="codex"] { right: 15%; }
+.apg-tv-logo { display: grid; width: 34px; height: 34px; color: #111; } .apg-tv-logo svg { width: 100%; height: 100%; }
+.apg-tv-sub b { margin-top: 4px; font-size: 13.5px; font-weight: 800; }
+.apg-tv-sub span { padding: 1px 7px; border-radius: 7px; font-size: 10.5px; font-weight: 650; color: #6b7280; background: #f0f1f4; }
+.apg-tv-subs .apg-tv-core-lg { left: 50%; top: 168px; width: 84px; height: 84px; margin: -42px 0 0 -42px; border-radius: 26px; }
+.apg-tv-subs .apg-tv-chip { position: absolute; left: 50%; bottom: 4px; transform: translateX(-50%); white-space: nowrap; }
+.apg-tv.apg-on .apg-tv-sub { animation: apg-s-05 var(--tv-loop) infinite both; } .apg-tv.apg-on .apg-tv-sub[data-ai="codex"] { animation-name: apg-s-15; }
+.apg-tv-subs .apg-tv-chip[data-s] { translate: none; }
+/* 5 — 리브가 브라우저를 대신 누른다 */
+.apg-tv[data-scene="setup"] { padding: 26px 34px; }
+.apg-tv-brow { position: relative; overflow: visible; }
+.apg-tv-bar { display: flex; align-items: center; gap: 5px; padding: 10px 12px; border-radius: 16px 16px 0 0; background: #f0f1f4; }
+.apg-tv-bar > i { width: 9px; height: 9px; border-radius: 50%; background: #d5d9e0; }
+.apg-tv-bar > span { display: flex; align-items: center; gap: 6px; flex: 1; margin-left: 8px; padding: 4px 10px; border-radius: 8px; font-size: 11.5px; color: #5b6170; background: #fff; }
+.apg-tv-page { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 16px; padding: 18px 18px 20px; }
+.apg-tv-form { display: flex; flex-direction: column; gap: 8px; }
+.apg-tv-form b { font-size: 13px; font-weight: 800; line-height: 1.4; }
+.apg-tv-form i { height: 8px; border-radius: 4px; background: #eceef2; } .apg-tv-form i.apg-tv-short { width: 60%; }
+.apg-tv-allow { align-self: flex-start; margin-top: 8px; padding: 8px 22px; border-radius: 8px; font-size: 12.5px; font-weight: 700; color: #fff; background: #007a5a; }
+.apg-tv.apg-on .apg-tv-allow { animation: apg-tv-press var(--tv-loop) infinite both; }
+.apg-tv-todo { margin: 0; padding: 12px 14px; list-style: none; border-radius: 12px; background: #f6f7f9; text-align: left; align-self: start; }
+.apg-tv-todo li { display: flex; align-items: center; gap: 8px; padding: 5px 0; font-size: 12.5px; color: var(--tv-ink); }
+.apg-tv-todo li i { position: relative; flex: none; width: 17px; height: 17px; border-radius: 50%; background: var(--apg-accent); }
+.apg-tv-todo li i::after { content: ''; position: absolute; left: 5.5px; top: 3px; width: 4px; height: 8px; border: solid #fff; border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.apg-tv.apg-on .apg-tv-todo li:nth-child(1) i { animation: apg-tv-chk1 var(--tv-loop) infinite both; } .apg-tv.apg-on .apg-tv-todo li:nth-child(2) i { animation: apg-tv-chk2 var(--tv-loop) infinite both; } .apg-tv.apg-on .apg-tv-todo li:nth-child(3) i { animation: apg-tv-chk3 var(--tv-loop) infinite both; }
+.apg-tv-cur { position: absolute; left: 21%; top: 71%; display: flex; align-items: flex-start; pointer-events: none; }
+.apg-tv-cur svg { width: 22px; height: 22px; fill: #15233b; stroke: #fff; stroke-width: 1.4; stroke-linejoin: round; filter: drop-shadow(0 3px 4px rgba(18, 24, 38, .3)); }
+.apg-tv-cur em { display: inline-flex; align-items: center; gap: 5px; margin: 14px 0 0 -2px; padding: 3px 9px 3px 3px; border-radius: 12px; font-style: normal; font-size: 11px; font-weight: 700; color: #fff; background: #15233b; }
+.apg-tv-cur em .apg-tv-av { width: 18px; height: 18px; border-radius: 50%; }
+.apg-tv.apg-on .apg-tv-cur { animation: apg-tv-move var(--tv-loop) cubic-bezier(.4, 0, .2, 1) infinite both; }
+@keyframes apg-s-05 { 0%, 5% { opacity: 0; translate: 0 10px; } 11%, 93% { opacity: 1; translate: 0 0; } 100% { opacity: 0; translate: 0 0; } }
+@keyframes apg-s-10 { 0%, 10% { opacity: 0; translate: 0 10px; } 16%, 93% { opacity: 1; translate: 0 0; } 100% { opacity: 0; translate: 0 0; } }
+@keyframes apg-s-15 { 0%, 15% { opacity: 0; translate: 0 10px; } 21%, 93% { opacity: 1; translate: 0 0; } 100% { opacity: 0; translate: 0 0; } }
+@keyframes apg-s-20 { 0%, 20% { opacity: 0; translate: 0 10px; } 26%, 93% { opacity: 1; translate: 0 0; } 100% { opacity: 0; translate: 0 0; } }
+@keyframes apg-s-25 { 0%, 25% { opacity: 0; translate: 0 10px; } 31%, 93% { opacity: 1; translate: 0 0; } 100% { opacity: 0; translate: 0 0; } }
+@keyframes apg-s-30 { 0%, 30% { opacity: 0; translate: 0 10px; } 36%, 93% { opacity: 1; translate: 0 0; } 100% { opacity: 0; translate: 0 0; } }
+@keyframes apg-s-35 { 0%, 35% { opacity: 0; translate: 0 10px; } 41%, 93% { opacity: 1; translate: 0 0; } 100% { opacity: 0; translate: 0 0; } }
+@keyframes apg-s-40 { 0%, 40% { opacity: 0; translate: 0 10px; } 46%, 93% { opacity: 1; translate: 0 0; } 100% { opacity: 0; translate: 0 0; } }
+@keyframes apg-s-45 { 0%, 45% { opacity: 0; translate: 0 10px; } 51%, 93% { opacity: 1; translate: 0 0; } 100% { opacity: 0; translate: 0 0; } }
+@keyframes apg-s-50 { 0%, 50% { opacity: 0; translate: 0 10px; } 56%, 93% { opacity: 1; translate: 0 0; } 100% { opacity: 0; translate: 0 0; } }
+@keyframes apg-s-55 { 0%, 55% { opacity: 0; translate: 0 10px; } 61%, 93% { opacity: 1; translate: 0 0; } 100% { opacity: 0; translate: 0 0; } }
+@keyframes apg-s-60 { 0%, 60% { opacity: 0; translate: 0 10px; } 66%, 93% { opacity: 1; translate: 0 0; } 100% { opacity: 0; translate: 0 0; } }
+@keyframes apg-s-65 { 0%, 65% { opacity: 0; translate: 0 10px; } 71%, 93% { opacity: 1; translate: 0 0; } 100% { opacity: 0; translate: 0 0; } }
+@keyframes apg-s-70 { 0%, 70% { opacity: 0; translate: 0 10px; } 76%, 93% { opacity: 1; translate: 0 0; } 100% { opacity: 0; translate: 0 0; } }
+@keyframes apg-s-75 { 0%, 75% { opacity: 0; translate: 0 10px; } 81%, 93% { opacity: 1; translate: 0 0; } 100% { opacity: 0; translate: 0 0; } }
+@keyframes apg-s-80 { 0%, 80% { opacity: 0; translate: 0 10px; } 86%, 93% { opacity: 1; translate: 0 0; } 100% { opacity: 0; translate: 0 0; } }
+@keyframes apg-s-13 { 0%, 13% { opacity: 0; translate: 0 10px; } 19%, 93% { opacity: 1; translate: 0 0; } 100% { opacity: 0; translate: 0 0; } }
+@keyframes apg-s-21 { 0%, 21% { opacity: 0; translate: 0 10px; } 27%, 93% { opacity: 1; translate: 0 0; } 100% { opacity: 0; translate: 0 0; } }
+@keyframes apg-s-29 { 0%, 29% { opacity: 0; translate: 0 10px; } 35%, 93% { opacity: 1; translate: 0 0; } 100% { opacity: 0; translate: 0 0; } }
+@keyframes apg-tv-typing { 0%, 16% { opacity: 0; } 20%, 36% { opacity: 1; } 40%, 100% { opacity: 0; } }
+@keyframes apg-tv-dot { 0%, 100% { translate: 0 0; opacity: .5; } 40% { translate: 0 -3px; opacity: 1; } }
+@keyframes apg-tv-flow { to { stroke-dashoffset: -18; } }
+@keyframes apg-tv-pulse { 50% { box-shadow: 0 0 0 11px color-mix(in srgb, var(--apg-accent) 10%, transparent), 0 14px 26px -12px color-mix(in srgb, var(--apg-accent) 80%, #000); } }
+@keyframes apg-tv-press { 0%, 30% { scale: 1; filter: none; } 34% { scale: .93; filter: brightness(.88); } 39%, 100% { scale: 1; filter: none; } }
+@keyframes apg-tv-chk1 { 0%, 42% { background: transparent; box-shadow: inset 0 0 0 1.5px #d5d9e0; } 46%, 100% { } }
+@keyframes apg-tv-chk2 { 0%, 54% { background: transparent; box-shadow: inset 0 0 0 1.5px #d5d9e0; } 58%, 100% { } }
+@keyframes apg-tv-chk3 { 0%, 66% { background: transparent; box-shadow: inset 0 0 0 1.5px #d5d9e0; } 70%, 100% { } }
+@keyframes apg-tv-move { 0%, 6% { left: 78%; top: 18%; opacity: 0; } 10% { left: 78%; top: 18%; opacity: 1; } 30%, 93% { left: 21%; top: 71%; opacity: 1; } 100% { left: 21%; top: 71%; opacity: 0; } }
 /* 받은 양 — 맨 아래 직선 막대 */
 .apg-dl { margin-top: 22px; padding-top: 16px; border-top: 1px solid var(--bg-tint-2); text-align: left; }
 .apg-card[data-step="recv"] .apg-dl .apg-title { margin: 0; font-size: 13.5px; font-weight: 650; letter-spacing: 0; color: var(--muted); }
@@ -228,7 +343,7 @@
 @keyframes apg-slide { 0% { left: -28%; } 100% { left: 100%; } }
 @keyframes apg-spin { to { transform: rotate(270deg); } }
 @media (prefers-reduced-motion: reduce) { .apg-bar.apg-spin .apg-bar-fill { animation: none; } .apg-bar-fill, .apg-tv { transition: none; } .apg-tv.apg-on * { animation: none !important; } }
-@media (max-width: 560px) { .apg-tour-stage { height: 296px; } .apg-tour-t { font-size: 20px; } .apg-tv-recs { flex-direction: column; } .apg-tv-rec span { display: none; } }
+@media (max-width: 560px) { .apg-tour-stage { height: 320px; border-radius: 22px; } .apg-tour-t { font-size: 23px; } .apg-tv { padding: 14px; } .apg-tv[data-scene="multi"] { padding: 12px 14px; } .apg-tv-slack { grid-template-columns: 92px minmax(0, 1fr); } .apg-tv-rec { width: 150px; } .apg-tv-page { grid-template-columns: minmax(0, 1fr); } .apg-tv-todo { display: none; } }
 
 .apg-miss { margin-top: 14px; color: var(--ink); font-weight: 600; }
 
@@ -237,13 +352,33 @@
 
 /* (#6584 원준 2026-12-21) 받기 얼굴 — 리브 얼굴 + 앱을 받아야 하는 까닭 세 가지. */
 .apg-liv { display: block; width: 88px; height: 88px; margin: 0 auto 18px; border-radius: 50%; background: color-mix(in srgb, var(--apg-accent) 16%, transparent); object-fit: cover; user-select: none; }
-.apg-why { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin: 18px 0 0; padding: 0; list-style: none; }
-.apg-why li { display: inline-flex; align-items: center; gap: 7px; height: 34px; padding: 0 13px 0 6px; border-radius: 17px; background: var(--surface-2, rgba(18, 24, 38, .05)); }
-.apg-why li b { font-size: 13px; font-weight: 650; color: var(--ink); white-space: nowrap; }
-.apg-why-ic { position: relative; display: block; width: 24px; height: 24px; border-radius: 50%; background: color-mix(in srgb, var(--apg-accent) 22%, var(--surface, #fff)); }
-.apg-why-ic::before { content: ''; position: absolute; inset: 5px; background: var(--ink); -webkit-mask: var(--m) center / contain no-repeat; mask: var(--m) center / contain no-repeat; }
+.apg-why { display: flex; flex-direction: column; gap: 0; margin: 24px 0 0; padding: 4px 20px; list-style: none; border-radius: 18px; background: var(--surface, #fff); box-shadow: 0 0 0 1px var(--bg-tint-2), 0 14px 30px -22px rgba(16, 40, 60, .45); text-align: left; }
+.apg-why li { display: flex; align-items: center; gap: 14px; padding: 15px 0; } .apg-why li + li { border-top: 1px solid var(--bg-tint-2); }
+.apg-why li span { display: flex; flex-direction: column; gap: 2px; min-width: 0; word-break: keep-all; }
+.apg-why li b { font-size: 16px; line-height: 1.4; font-weight: 750; letter-spacing: -.01em; color: var(--ink); }
+.apg-why li small { font-size: 13.5px; line-height: 1.5; color: var(--muted); }
+.apg-why-ic { flex: none; position: relative; display: block; width: 38px; height: 38px; border-radius: 12px; background: color-mix(in srgb, var(--apg-accent) 20%, var(--surface, #fff)); }
+.apg-why-ic::before { content: ''; position: absolute; inset: 9px; background: var(--tv-accent-ink, color-mix(in srgb, var(--apg-accent) 62%, #06281f)); -webkit-mask: var(--m) center / contain no-repeat; mask: var(--m) center / contain no-repeat; }
 .apg-why-ic[data-ic="hand"] { --m: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 3l14 7-6 2-2 6z'/%3E%3Cpath d='M13 12l6 6'/%3E%3C/svg%3E"); }
 .apg-why-ic[data-ic="lock"] { --m: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='5' y='11' width='14' height='9' rx='2'/%3E%3Cpath d='M8 11V8a4 4 0 0 1 8 0v3'/%3E%3C/svg%3E"); }
-.apg-why-ic[data-ic="clock"] { --m: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='8'/%3E%3Cpath d='M12 8v4l3 2'/%3E%3C/svg%3E"); }
+.apg-why-ic[data-ic="app"] { --m: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='3' y='4' width='18' height='13' rx='2.5'/%3E%3Cpath d='M8 21h8M12 17v4'/%3E%3C/svg%3E"); }
 .apg-card[data-step="get"] .apg-body { word-break: keep-all; text-wrap: balance; }
 .apg-card[data-step="get"] { width: min(540px, 100%); }
+
+/* ── unslop 손질안 (원준 2026-12-23 «Unslop 스킬 써서 온보딩 화면 수정 · 전후 비교해 고를게») — 원준이 전후 비교를 보고 골랐다.
+   기준: unslop(Damir Sokolovsky @heydamir, github.com/heydamir/unslop, CC BY 4.0)의 징후 목록과 한글 규칙(cjk.md). 손질 수준은 «가벼움»: 색 · 글꼴 · 배치는 그대로 두고 감사에서 걸린 것만 고친다.
+   ① 색 번짐 바탕(민트에서 파랑으로 가는 그라데이션 둘 + 점 무늬) → 한 톤 ② 아바타 그라데이션 → 단색 ③ 제목 안의 색 낱말 → 잉크 ④ 아이콘 색 타일 → 글자 색 아이콘 ⑤ 되풀이 맥박 → 멈춤 ⑥ 간격 4px 눈금. */
+.apg-tour-stage { border-radius: 24px; background: color-mix(in srgb, var(--apg-accent) 7%, #f3f5f7); }
+.apg-tour-stage::before { content: none; }
+.apg-tv-av, .apg-tv-av[data-tone="b"], .apg-tv-av[data-tone="c"], .apg-tv-av[data-tone="d"] { background: #3f6fd8; }
+.apg-tv-av[data-tone="b"] { background: #d9793f; } .apg-tv-av[data-tone="c"] { background: #7257d6; } .apg-tv-av[data-tone="d"] { background: #cf5680; }
+.apg-tv.apg-on .apg-tv-core { animation: none; }
+.apg-tour-t { font-weight: 700; letter-spacing: -.02em; }
+.apg-tour-t em { color: inherit; }
+.apg-why { padding: 4px 20px; border-radius: 16px; box-shadow: 0 0 0 1px var(--bg-tint-2); }
+.apg-why li { gap: 12px; padding: 16px 0; }
+.apg-why li b { font-weight: 700; letter-spacing: 0; }
+.apg-why li small { font-size: 13px; letter-spacing: 0; }
+.apg-why-ic { width: 20px; height: 20px; border-radius: 0; background: none; align-self: flex-start; margin-top: 2px; }
+.apg-why-ic::before { inset: 0; background: var(--muted); }
+.apg-tv-cur em { padding-left: 9px; }

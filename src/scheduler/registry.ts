@@ -5,13 +5,11 @@
 //  액션 구현(actions/*)의 무거운 의존은 각 파일 안 동적 import 그대로 — 이 모듈 정적 로드는 부팅 비용에 무영향.
 //  param kind: 'session'(상시 세션 피커) · 'repo'/'system'/'text'(텍스트) · 'textarea' · 'select'(choices 드롭다운)
 //   · 'distiller'(#1289 자료 증류기 피커 — [자료 증류기] 섹션에서 등록한 것). 비-필수는 비워도 됨.
+import { appJob } from "../apps/builtin-servers.js"; // 앱이 맡은 액션(#6759) — 구현은 앱 서버의 jobs 에 있다
 import { runRefreshAll, runRefreshRepo, runRefreshBases } from "./actions/repo-refresh.js";
 import { runConnectorSync, runConnectorPush, runWikiPush } from "./actions/connector.js";
 import { runWikilinkSweep, runEvalDomainDebt, runEnsureManagedSessions, runPreviewReconcile, runDeriveActivityTouches } from "./actions/maintenance.js";
-import { runManagers } from "./actions/manage.js"; // #1419 T5 관리기
 import { runMapInject, runMapHeadless, runBootstrapInject } from "./actions/map-bootstrap.js";
-import { runClassifyKnowledgeInject, runClassifyKnowledgeHeadless } from "./actions/classify.js";
-import { runDistillInject, runDistillHeadless } from "./actions/distill.js";
 import { runAgentInject, runAgentHeadless } from "./actions/agent.js";
 import { runCanaryJob } from "./actions/canary.js"; // #1657 상류 회귀 탐지
 import { runProjectGc } from "./actions/project-gc.js";
@@ -44,6 +42,9 @@ export interface CronJob {
 // 실행 시그니처 — runJob(engine.ts)이 (job.params ?? {}, job) 를 넘긴다. 헤드리스판 어댑터가 job.id·created_by 를 뽑아 쓴다.
 export type CronActionRun = (params: Record<string, unknown>, job: CronJob) => Promise<{ status: string; summary: unknown }>;
 
+/** 증류 잡의 액션 — «지금 돌리면 무엇이 나가나»(cron_run_plan)를 물을 수 있는 것. */
+export const DISTILL_ACTIONS: ReadonlySet<string> = new Set(["distill_sources", "distill_sources_headless"]);
+
 // 헤드리스 실행 하네스(#1884) — 비우면 자동: 의뢰자가 로그인한 하네스 ∩ 헤드리스 가능(둘 이상이면 claude 우선) → claude.
 //  종전엔 이 축이 없어 모든 헤드리스 잡이 claude 고정이었고, codex 로만 로그인한 매니지드 테넌트의 파이프라인이 통째로 죽었다.
 //  choices 는 tasks.ts HEADLESS 표(헤드리스 규약을 실측한 하네스)에서 파생 — 표에 없는 하네스는 여기 안 보인다.
@@ -72,7 +73,7 @@ export const CRON_ACTIONS: CronActionDef[] = [
     { name: "manager", label: "관리기 (선택)", kind: "manager", hint: "[수집 · 증류 ▸ 점검 설정]에서 등록한 관리기. 비우면 **켜진 관리기 전부**를 순서대로 실행." },
     { name: "requester", label: "의뢰자 (멤버 id/이메일)", kind: "text", hint: "모순·코드괴리 판정에만 필요(그 멤버의 AI 계정으로 실행·과금). 어긋남·아웃데이티드만 쓰면 비워도 된다." },
     HEADLESS_HARNESS_PARAM, HEADLESS_MODEL_PARAM, HEADLESS_EFFORT_PARAM,
-  ], run: (p, job) => runManagers(p, job.id, job.created_by ?? null) },
+  ], run: appJob("run_managers") },
   // #907 본문 [[위키링크]] → 지식 엣지 수렴. 저장 시 그 문서는 이미 수렴하니 이 잡의 값어치는 **시간이 푸는 것들**이다:
   //  붕 뜬 링크의 대상이 나중에 생기거나(그때 저장을 다시 하지 않는다), 대상이 지워졌다 되살아나거나, 저장 중
   //  best-effort 로 흘린 실패를 되잡는다. 전수 재계산(수렴형)이라 몇 번을 돌려도 같은 결과다.
@@ -91,14 +92,14 @@ export const CRON_ACTIONS: CronActionDef[] = [
   // #982 미분류 지식 분류 — map_unmapped 의 지식판. 카테고리 0건 지식(노션 미러 등)을 상시세션에 주입해 분류. 인박스 있을 때만 주입.
   //  #4194 — 사람에겐 «분류기» 가 아니라 증류기의 **카테고리 붙이기 레인**이다(증류 = 지식을 완성시킨다). 액션 키·잡 id 는
   //   그대로 둔다 — 컨트롤플레인이 새 테넌트마다 이 키로 잡을 심고(lvly-cloud provisioner), 옛 이미지로 롤백해도 행이 유효해야 한다.
-  { key: "classify_knowledge", label: "증류 — 카테고리 붙이기 (세션 주입)", params: [{ name: "session", label: "타깃 상시 세션", kind: "session", hint: "‘상시 세션’ 탭에서 등록한 관리 세션(map_unmapped 와 공용 가능)." }], run: runClassifyKnowledgeInject },
+  { key: "classify_knowledge", label: "증류 — 카테고리 붙이기 (세션 주입)", params: [{ name: "session", label: "타깃 상시 세션", kind: "session", hint: "‘상시 세션’ 탭에서 등록한 관리 세션(map_unmapped 와 공용 가능)." }], run: appJob("classify_knowledge") },
   // #1061 classify_knowledge 의 헤드리스판 — 상시세션 관성(옛 should 로 판단 — classify-knowledge-stale-session-inertia)을 매 배치 fresh 컨텍스트로 근본 회피. 인박스 있을 때만 접수.
   { key: "classify_knowledge_headless", label: "증류 — 카테고리 붙이기 (헤드리스 — 매 배치 새 세션)", params: [
-    { name: "classifier", label: "카테고리 붙이기 증류기 (선택)", kind: "classifier", hint: "[수집 · 증류 ▸ 증류기 설정 ▸ 카테고리 붙이기]에서 만든 증류기. 비우면 **켜진 것 전부**를 각각 접수(병렬). 켜진 것이 하나도 없으면 미분류 지식 전부를 기본 기준 하나로 본다." },
+    { name: "classifier", label: "카테고리 붙이기 업무 (선택)", kind: "classifier", hint: "[수집 · 증류 ▸ 증류 업무 설정 ▸ 카테고리 붙이기]에서 만든 업무. 비우면 **켜진 것 전부**를 각각 접수(병렬). 켜진 것이 하나도 없으면 미분류 지식 전부를 기본 기준 하나로 본다." },
     { name: "requester", label: "의뢰자 (멤버 id/이메일)", kind: "text", hint: "헤드리스 실행 신원·과금 귀속(그 멤버의 클로드 로그인/프로필). 비우면 잡 생성자(created_by)." },
     { name: "prompt", label: "프롬프트 (선택 오버라이드)", kind: "textarea", hint: "비우면 기본 분류 프롬프트(관성 대응 — 매 배치 should 재조회·근거 인용 강제 포함). 인박스 비면 접수 안 함." },
     HEADLESS_HARNESS_PARAM, HEADLESS_MODEL_PARAM, HEADLESS_EFFORT_PARAM,
-  ], run: (p, job) => runClassifyKnowledgeHeadless(p, job.id, job.created_by ?? null) },
+  ], run: appJob("classify_knowledge_headless") },
   // 최초 is 부트스트랩 — 결정론 사실(dm scan)을 파일로 뽑고 runbook-bootstrap-domains 를 세션에 주입(map_unmapped 동형). 유닛 0 인 신규 레포 콜드스타트용.
   { key: "bootstrap_is", label: "레포 is 최초 부트스트랩 (세션 주입)", params: [
     { name: "repo", label: "repo", kind: "repo", hint: "부트스트랩할 레포 — 클론이 있어야 함(먼저 refresh_repo/refresh_all 로 clone)." },
@@ -109,18 +110,18 @@ export const CRON_ACTIONS: CronActionDef[] = [
   //  자동 선택(세션은 한 번에 한 작업이라 N개 동시 주입은 쌓이기만 한다). 증류기가 0개면 구 전역 동작으로 폴백.
   { key: "distill_sources", label: "증류 — 자료 → 지식 (세션 주입)", params: [
     { name: "session", label: "타깃 상시 세션", kind: "session", hint: "distill 을 수행할 관리 세션 — 자료(source)를 읽어 지식으로 증류(knowledge_save+source_link)." },
-    { name: "distiller", label: "자료 증류기 (선택)", kind: "distiller", hint: "[수집 · 증류 ▸ 증류기 설정]에서 만든 자료 → 지식 증류기. 비우면 잔량이 있는 최우선 증류기를 매 틱 하나씩 자동 선택." },
-    { name: "prompt", label: "프롬프트 (선택 오버라이드)", kind: "textarea", hint: "비우면 증류기 설정(기준·형식)으로 조립된 프롬프트. 직접 쓰면 기준·형식 문구만 이걸로 갈리고, 대상 자료 지정(이 증류기 몫의 id 목록)은 서버가 앞에 유지한다 — 커스텀 프롬프트가 스코프 해제가 되지 않게." },
-  ], run: runDistillInject },
+    { name: "distiller", label: "증류 업무 (선택)", kind: "distiller", hint: "[수집 · 증류 ▸ 증류 업무 설정]에서 만든 증류 업무(자료 → 지식). 비우면 잔량이 있는 최우선 증류 업무를 매 틱 하나씩 자동 선택." },
+    { name: "prompt", label: "프롬프트 (선택 오버라이드)", kind: "textarea", hint: "비우면 증류 업무 설정(기준·형식)으로 조립된 프롬프트. 직접 쓰면 기준·형식 문구만 이걸로 갈리고, 대상 자료 지정(이 증류 업무 몫의 id 목록)은 서버가 앞에 유지한다 — 커스텀 프롬프트가 스코프 해제가 되지 않게." },
+  ], run: appJob("distill_sources") },
   // #1289 distill_sources 의 헤드리스판 — 매 배치 새 claude -p(fresh 컨텍스트). 증류기별로 **각각** 접수해 병렬로 돈다
   //  (세션판과 달리 한 세션에 쌓이지 않는다). 프로젝트 #1289 의 기본 운전 모드.
-  { key: "distill_sources_headless", label: "증류 — 자료 → 지식 (헤드리스 — 증류기별 매 배치 새 세션)", params: [
-    { name: "distiller", label: "자료 증류기 (선택)", kind: "distiller", hint: "비우면 **켜진 자료 증류기 전부**를 각각 접수(병렬). 하나만 고르면 그것만." },
+  { key: "distill_sources_headless", label: "증류 — 자료 → 지식 (헤드리스 — 증류 업무별 매 배치 새 세션)", params: [
+    { name: "distiller", label: "증류 업무 (선택)", kind: "distiller", hint: "비우면 **켜진 증류 업무 전부**를 각각 접수(병렬). 하나만 고르면 그것만." },
     { name: "node", label: "실행 노드 (선택)", kind: "text", hint: "비우면 스케줄러가 램 여유가 큰 노드를 고른다(중앙 후순위). 'central' = 게이트웨이 박스에서, 또는 특정 노드 id. 그 노드가 꺼져 있으면 배치가 큐에 대기한다." },
-    { name: "requester", label: "의뢰자 (멤버 id/이메일)", kind: "text", hint: "헤드리스 실행 신원·과금 귀속(그 멤버의 클로드 로그인/프로필). 비우면 증류기 설정값 → 잡 생성자(created_by)." },
-    { name: "prompt", label: "프롬프트 (선택 오버라이드)", kind: "textarea", hint: "비우면 증류기 설정으로 조립. 직접 쓰면 기준·형식만 갈린다 — 대상 자료 지정(스코프)은 서버가 앞에 붙여 유지한다." },
+    { name: "requester", label: "의뢰자 (멤버 id/이메일)", kind: "text", hint: "헤드리스 실행 신원·과금 귀속(그 멤버의 클로드 로그인/프로필). 비우면 증류 업무 설정값 → 잡 생성자(created_by)." },
+    { name: "prompt", label: "프롬프트 (선택 오버라이드)", kind: "textarea", hint: "비우면 증류 업무 설정으로 조립. 직접 쓰면 기준·형식만 갈린다 — 대상 자료 지정(스코프)은 서버가 앞에 붙여 유지한다." },
     HEADLESS_HARNESS_PARAM, HEADLESS_MODEL_PARAM, HEADLESS_EFFORT_PARAM,
-  ], run: (p, job) => runDistillHeadless(p, job.id, job.created_by ?? null) },
+  ], run: appJob("distill_sources_headless") },
   // 일반 에이전트 태스크 — (세션=환경·맥락·계정) × (프롬프트=작업)으로 잡마다 임의 작업. recurring 에이전트 잡을 코드 없이 데이터로.
   { key: "agent_inject", label: "에이전트 태스크 (상시 세션에 프롬프트 주입)", params: [
     { name: "session", label: "타깃 상시 세션", kind: "session", hint: "작업을 수행할 관리 세션 — 그 세션의 워크스페이스 맥락·계정(클로드 로그인)이 작업 환경을 정한다." },

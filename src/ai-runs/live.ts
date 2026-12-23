@@ -6,7 +6,9 @@ import { logger } from "../log.js";
 import type { LivelyUser } from "../context.js";
 import { RateWindow } from "../apps/app-chat-send.js";
 import { PROXY_TOKEN_PREFIX, callerUnattended, type AiRunDeps, type ResumeTarget, type SubmitJobInput } from "./service.js";
-import { parseAccountSettings } from "./plan.js";
+import { overDailyBudget, parseAccountSettings } from "./plan.js";
+import { livePicker } from "../ai-accounts/live.js";
+import { blockFrom } from "../agent-runtime/account-plan.js";
 import { STEPS_MAX } from "../agent-jobs/plan.js";
 
 /** 워크스페이스 Anthropic API 키의 자격 금고 kind(org_credential_set kind=anthropic_api_key · owner=gateway). */
@@ -68,6 +70,24 @@ export async function liveAiRunDeps(): Promise<AiRunDeps> {
     policy: () => pol.effectiveAiRunPolicy(async () => pol.resolveAiRunPolicy(await store.aiRunPolicyRow())),
     accountSettings: async () => parseAccountSettings(await store.aiAccountRow()),
     apiKey: workspaceApiKey,
+    accounts: (appId) => livePicker({
+      dailyLimitUntil: async () => {
+        const p = await pol.effectiveAiRunPolicy(async () => pol.resolveAiRunPolicy(await store.aiRunPolicyRow()));
+        if (!overDailyBudget(await store.tokensUsedTodayByApp(appId), p.daily_tokens_per_app)) return null;
+        const d = new Date();
+        return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1);
+      },
+    }),
+    runSurface: async () => { const j = await (await import("../agent-jobs/live.js")).liveAgentJobDeps(); return { jobs: await j.available(), homeless: j.homeless !== false }; },
+    loginAtHome: async (m) => (await import("../ai-accounts/logins.js")).logins.atHome({ kind: "login", provider: "anthropic", id: m }),
+    noteAccount: async (a, o) => { const b = blockFrom(o, Date.now()); if (b !== undefined) await (await import("../ai-accounts/store.js")).setBlock(a, b); },
+    stopped: (x) => {
+      const t = currentTenant(), run = async (): Promise<void> => {
+        const a = await (await import("../org/store/apps.js")).getApp(x.appId);
+        if (a) await (await import("../ai-accounts/stopped.js")).tellStopped({ ...x, of: { kind: "app", key: x.appId, name: a.title || x.appId }, title: null, fix: "관리자가 워크스페이스 계정을 등록하면 돌 수 있어요.", asker: null, sponsor: a.owner_member });
+      };
+      void Promise.resolve().then(() => (t ? withTenant(t, run) : run())).catch((e) => logger.warn({ app: x.appId, err: (e as Error)?.message }, "[ai-run] 멈춘 실행을 알리지 못했다"));
+    },
     apiWorkspaceId: workspaceAnthropicWorkspaceId,
     getApp: async (id) => (await import("../org/store/apps.js")).getApp(id),
     assertAppUsable: assertAppUsableFor,
@@ -93,6 +113,10 @@ export async function liveAiRunDeps(): Promise<AiRunDeps> {
       }
       const ai = await import("./service.js");
       const row = await svc.enqueueAgentJob(ai.agentJobOfRun(j, { cwd, resumeConversation: resumeConv, timeoutSec: plan.timeoutSecOf(j.timeoutMin ?? undefined, p) }), p, jobs);
+      //  빌린 계정이면 컨테이너가 뜨는 동안 토큰을 미리 받아 둔다 — 갱신할 때가 됐으면 20초쯤 걸린다. 못 받아도 여기서는 말하지 않는다(판이 뜰 때 다시 청한다).
+      if (j.homeless && j.accountKind === "subscription" && j.accountMember) {
+        const { logins, CLAUDE_NEED_MS } = await import("../ai-accounts/logins.js"); void logins.lease({ kind: "login", provider: "anthropic", id: j.accountMember }, CLAUDE_NEED_MS).catch(() => undefined);
+      }
       return { id: row.id };
     },
     getJob: async (id) => (await import("../agent-jobs/store.js")).getAgentJob(id),
@@ -228,11 +252,11 @@ export async function resumeTargetOf(jobId: number, o: { subscriptionTranscripts
   const store = await import("../agent-jobs/store.js");
   const j = await store.getAgentJob(jobId);
   if (!j) return null;
-  const base = { projectId: j.project_id, model: j.model, conversation: j.conversation_id };
-  if (!j.conversation_id) return { ...base, resumable: false, why: "그 작업에 대화가 남지 않았습니다 — 하네스가 대화를 시작하기 전에 끝났습니다" };
   const { bundledTranscript } = await import("../agent-jobs/service.js");
   const subscriptionTranscripts = o.subscriptionTranscripts ?? (j.account_kind === "subscription" && (await (await import("../agent-jobs/surface.js")).jobSurface()).subscriptionTranscripts);
   const bundled = bundledTranscript(j.account_kind, { subscriptionTranscripts }, j.homeless === true);
+  const base = { projectId: j.project_id, model: j.model, conversation: j.conversation_id, bundled, lent: j.homeless === true && j.account_kind === "subscription" };
+  if (!j.conversation_id) return { ...base, resumable: false, why: "그 작업에 대화가 남지 않았습니다 — 하네스가 대화를 시작하기 전에 끝났습니다" };
   if (bundled && (await store.agentJobTranscriptConv(j.id)) !== j.conversation_id) {
     return { ...base, resumable: false, why: "작업의 대화 기록이 없습니다 — 게이트웨이는 끝난 뒤 transcript_keep_days 동안만 두고, 이 기능 전에 끝난 작업 · 기록이 상한을 넘은 작업은 남지 않습니다" };
   }

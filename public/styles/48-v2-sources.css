@@ -149,3 +149,34 @@
 /* 휴지통으로(#3778) — 원문 머리의 문들 맨 끝. 파괴 동사는 코랄 글자(진입점)뿐 — 확정은 확인창이 한다(P1). */
 .v2-src-dacts .v2-srd-trash { margin-left: auto; color: var(--coral-text); }
 .v2-src-dacts .v2-srd-trash:hover { color: var(--coral); }
+
+.v2-src-reader { display: flex; flex: 1; min-width: 0; min-height: 0; }
+.v2-src-back, .v2-src-phone-tools { display: none; }
+.v2-srl-head { flex: none; }
+/* #6213 phone: a full list, followed by a separate document screen. */
+@media (max-width: 640px) {
+  .v2-src > .v2-srl { width: 100%; flex: 1; max-height: none; min-height: 0; border: 0; }
+  .v2-src > .v2-src-reader { display: none; }
+  .v2-src.has-selection > .v2-srl { display: none; }
+  .v2-src.has-selection > .v2-src-reader { display: flex; flex-direction: column; }
+  .v2-src .v2-src-back { display: flex; align-items: center; flex: none; min-height: 44px; padding: 0 16px; color: var(--ink); font-size: 16px; font-weight: 600; text-decoration: none; border-bottom: 1px solid var(--line-row); }
+  .v2-src .v2-srl-hd { min-height: 48px; padding: 8px 16px; flex-wrap: wrap; gap: 8px; }
+  .v2-src .v2-srl-crumb { flex: 1 1 100%; font-size: 18px; line-height: 24px; }
+  .v2-src .v2-srl-hd .sp { display: none; }
+  .v2-src .v2-src-who, .v2-src .v2-src-chip { min-height: 44px; height: auto; font-size: 13px; }
+  .v2-src .v2-src-chip { display: inline-flex; align-items: center; padding: 0 10px; }
+  .v2-src .v2-src-phone-tools { display: flex; flex-direction: column; gap: 10px; padding: 0 16px 12px; border-bottom: 1px solid var(--line-row); }
+  .v2-src .v2-srl-search { width: 100%; min-width: 0; height: 44px; margin: 0; padding: 0 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg-tint); color: var(--ink); font: inherit; font-size: 16px; }
+  .v2-src-phone-filters { display: flex; gap: 8px; }
+  .v2-src-phone-filters .v2-src-who { flex: 1; min-width: 0; max-width: none; }
+  .v2-src .v2-srl-row { display: grid; grid-template-columns: 30px minmax(0, 1fr) auto; grid-template-rows: auto auto; column-gap: 10px; row-gap: 4px; padding: 14px 16px; }
+  .v2-src .v2-srl-row > :first-child { grid-column: 1; grid-row: 1 / 3; }
+  .v2-src .v2-srl-row .tx { grid-column: 2; grid-row: 1; }
+  .v2-src .v2-srl-row .t1 { font-size: 17px; line-height: 24px; }
+  .v2-src .v2-srl-row .t2 { font-size: 15px; line-height: 22px; color: var(--muted); }
+  .v2-src .v2-srl-src { grid-column: 2; grid-row: 2; width: auto; font-size: 15px; }
+  .v2-src .v2-srd-sheet { padding: 20px 16px 32px; }
+  .v2-src .v2-src-h1 { font-size: 22px; font-weight: 700; }
+  .v2-src .v2-src-dmeta { font-size: 13px; line-height: 20px; }
+  .v2-src .v2-srd-body { font-size: 16px; line-height: 1.6; }
+}

@@ -248,7 +248,7 @@ test("W3 배선 — 프로젝트 [공유] 창은 세션 [공유] 와 같은 손�
   assert.match(ui, /\/api\/ui\/v6\/projects\/' \+ p\.id \+ '\/access'/);
   assert.match(ui, /\/api\/ui\/v6\/projects\/' \+ p\.id \+ '\/members'/);
   assert.match(ui, /const canRemove = \(id: string\): boolean => isOwner \|\| !invited\.includes\(id\);/, "남을 빼는 × 는 만든 사람에게만");
-  assert.match(ui, /if \(!isOwner\) \{\s*return fine\(/, "공개 범위 바꾸기는 만든 사람에게만");
+  assert.match(ui, /if \(!isOwner\) \{\s*return null;/, "공개 범위 바꾸기는 만든 사람에게만");
 });
 
 test("W4 배선 — 관리탭이 새 프로젝트 공개 방식을 그린다", () => {

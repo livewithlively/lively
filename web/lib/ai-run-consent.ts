@@ -1,12 +1,12 @@
 // 앱 동의 창 «AI 실행» 줄 — 이 앱의 AI 가 실제로 어느 계정으로 도는지 말한다 — 순수 규칙.
 //
-//  왜: 종전 문구는 하나였다 — «워크스페이스 API 키가 있으면 그 돈으로, 없으면 내 Claude 구독으로 돌아요». 실행 계정은 게이트웨이가
-//   작업별 > 앱별 > 워크스페이스 기본값 > (있으면) API 키 순으로 고르고(src/ai-runs/plan.ts resolveAccount), **묻는 사람의 구독으로 넘어가는 길은 없다.**
-//   그래서 공용 시트로 도는 앱에서도 동의 창이 «내 Claude 구독» 이라고 말했고, Claude 를 잇지 않은 구성원이 «나는 못 쓰나 · 내 돈이 나가나» 하고
-//   멈칫했다(고객사 첫 사용자 배포 준비 · 2026-11-04). 거꾸로 정해진 계정이 없으면 동의해도 AI 실행이 409 로 막히는데 창은 아무 말도 안 했다.
+//  왜: 종전 문구는 하나였다 — «워크스페이스 API 키가 있으면 그 돈으로, 없으면 내 Claude 구독으로 돌아요». 그래서 공용 시트로 도는 앱에서도 동의 창이
+//   «내 Claude 구독» 이라고 말했고, Claude 를 잇지 않은 구성원이 «나는 못 쓰나 · 내 돈이 나가나» 하고 멈칫했다(고객사 첫 사용자 배포 준비 · 2026-11-04).
+//  지금 규칙(#6745 · src/ai-runs/service.ts accountFor): 이 앱에 지정해 둔 계정(작업별 > 앱별 > 워크스페이스 기본값)이 있고 내 요청에 쓸 수 있으면 그것으로 돈다.
+//   지정이 없거나 내 요청에는 쓸 수 없으면 내 구독 → 워크스페이스 계정 → API 키 차례다. 구독을 지정해 둔 자리는 API 키로 넘어가지 않고, 짧은 호출은 키가 있으면 키를 먼저 쓴다.
 //  재료는 app_ai_account(GET /api/ui/ai-account) — 구성원 누구나 읽고 동의 전에도 읽힌다(app_ai_targets 는 동의가 있어야 해서 쓸 수 없다).
 //   못 읽었으면(옛 게이트웨이 · 조회 실패) 어느 계정이라고 단정하지 않는 문구로 접는다.
-//  ⚠ 고르는 순서는 resolveAccount 와 같아야 한다 — 그쪽을 바꾸면 여기도 같이 고친다(시험: scripts/ai-run-consent.test.mjs).
+//  ⚠ 지정을 읽는 순서는 src/ai-runs/plan.ts resolveAccount 와 같아야 한다 — 그쪽을 바꾸면 여기도 같이 고친다(시험: scripts/ai-run-consent.test.mjs).
 
 export type AiRunAccount = { kind: 'api_key' } | { kind: 'subscription'; member: string };
 
@@ -30,7 +30,7 @@ function isAccount(v: unknown): v is AiRunAccount {
   return a.kind === 'api_key' || (a.kind === 'subscription' && typeof a.member === 'string' && a.member.trim() !== '');
 }
 
-/** resolveAccount 와 같은 순서 — 작업별 > 앱별 > 워크스페이스 기본값 > (등록돼 있으면) API 키. 없으면 null. */
+/** 지정해 둔 계정 — 작업별 > 앱별 > 워크스페이스 기본값. 없으면 null(차례대로 고른다). */
 function resolve(s: AiAccountSnapshot, appId: string, job: string | null): AiRunAccount | null {
   const app = s.settings?.apps?.[appId];
   const byJob = job ? app?.jobs?.[job] : undefined;
@@ -38,16 +38,15 @@ function resolve(s: AiAccountSnapshot, appId: string, job: string | null): AiRun
   const byWorkspace = s.settings?.default;
   if (isAccount(byJob)) return byJob;
   if (isAccount(byApp)) return byApp;
-  if (isAccount(byWorkspace)) return byWorkspace;
-  return s.api_key_registered ? { kind: 'api_key' } : null;
+  return isAccount(byWorkspace) ? byWorkspace : null;
 }
 
 //  mine_seat = 내 구독이 켜진 공용 시트다 — 서버는 구성원 누구의 요청이든 이 구독으로 돌린다(plan.ts subscriptionRefusal 의 공용 시트 갈래).
-//  api_key_missing = API 키로 정해 뒀는데 등록된 키가 없다 — 서버는 그 실행을 409 로 막는다(service.ts submitRun «…API 키인데 등록된 키가 없습니다»).
-//   실행 계정 설정(app_ai_account_set kind=api_key)은 키 등록을 보지 않고 받고, 키를 나중에 지워도 이 꼴이 된다. 등록 여부는 위 resolve 의 마지막 단계와 같은 기준(참일 때만).
-type Kind = 'none' | 'api_key' | 'api_key_missing' | 'mine' | 'mine_seat' | 'seat' | 'seat_off' | 'other';
+//  order = 지정이 없다 — 내 구독부터 차례대로 · order_key = 그 맨 뒤에 API 키가 있다.
+//  api_key_missing = API 키로 정해 뒀는데 등록된 키가 없다 — 키를 등록할 때까지 차례대로 고른다. 실행 계정 설정은 키 등록을 보지 않고 받고, 키를 나중에 지워도 이 꼴이 된다.
+type Kind = 'order' | 'order_key' | 'api_key' | 'api_key_missing' | 'mine' | 'mine_seat' | 'seat' | 'seat_off' | 'other';
 function kindOf(a: AiRunAccount | null, s: AiAccountSnapshot, meId: string): Kind {
-  if (!a) return 'none';
+  if (!a) return s.api_key_registered ? 'order_key' : 'order';
   if (a.kind === 'api_key') return s.api_key_registered ? 'api_key' : 'api_key_missing';
   const seat = (s.seats ?? []).find((x) => x && x.member === a.member);
   if (meId && a.member === meId) return seat?.on ? 'mine_seat' : 'mine';
@@ -55,26 +54,28 @@ function kindOf(a: AiRunAccount | null, s: AiAccountSnapshot, meId: string): Kin
   return 'other';
 }
 
+const ORDER = '내 Claude 구독부터 쓰고, 없거나 한도가 차면 워크스페이스 계정을 써요.';
 /** 한 계정만 쓸 때의 문장(LEAD · TAIL 사이). */
 function sentence(k: Kind, member: string): string {
   switch (k) {
-    case 'none': return '지금은 이 앱의 실행 계정이 정해지지 않아 AI 실행이 되지 않아요(관리자가 정합니다).';
+    case 'order': return `내가 부탁한 일은 ${ORDER}`;
+    case 'order_key': return '내가 부탁한 일은 내 Claude 구독부터 쓰고, 없거나 한도가 차면 워크스페이스 계정과 API 키를 차례로 써요. 짧은 호출은 API 키를 먼저 써요.';
     case 'api_key': return '워크스페이스 API 키로 돌아요(워크스페이스가 비용을 내요). 내 Claude 구독은 쓰지 않아요.';
-    case 'api_key_missing': return '이 앱의 실행 계정은 워크스페이스 API 키인데 등록된 키가 없어 지금은 AI 실행이 되지 않아요(관리자가 키를 등록합니다).';
+    case 'api_key_missing': return `이 앱의 실행 계정은 워크스페이스 API 키인데 등록된 키가 없어요. 관리자가 키를 등록할 때까지 ${ORDER}`;
     case 'mine': return `내 Claude 구독으로 돌아요(${MINE_ONLY}).`;
     case 'mine_seat': return '내 Claude 구독으로 돌아요. 이 구독은 워크스페이스 공용 계정으로 지정돼 있어 구성원 누구의 요청이든 이 구독으로 돌아요.';
     case 'seat': return `워크스페이스 공용 계정(${member})의 Claude 구독으로 돌아요. 내 Claude 구독은 쓰지 않아요.`;
-    case 'seat_off': return `${member}님의 Claude 구독으로 돌아요. 공용 계정 지정이 아직 켜지지 않아, ${member}님 본인이나 그분 세션에 초대받은 사람이 보낸 요청만 돌아요.`;
-    case 'other': return `${member}님의 Claude 구독으로 돌아요. ${member}님 본인이나 그분 세션에 초대받은 사람이 보낸 요청만 돌아요.`;
+    case 'seat_off': return `공용 계정 지정이 아직 켜지지 않아, ${member}님 본인이나 그분 세션에 초대받은 사람이 부탁한 일만 ${member}님의 Claude 구독으로 돌아요. 그 밖에 내가 부탁한 일은 ${ORDER}`;
+    case 'other': return `${member}님 본인이나 그분 세션에 초대받은 사람이 부탁한 일은 ${member}님의 Claude 구독으로 돌아요. 그 밖에 내가 부탁한 일은 ${ORDER}`;
   }
 }
 
 /** 작업마다 계정이 다를 때 한 계정의 짧은 이름. */
 function label(k: Kind, member: string): string {
   switch (k) {
-    case 'none': return '정해지지 않음(AI 실행 안 됨)';
+    case 'order': case 'order_key': return '내 Claude 구독부터 차례로';
     case 'api_key': return '워크스페이스 API 키';
-    case 'api_key_missing': return '워크스페이스 API 키(등록된 키 없음 · AI 실행 안 됨)';
+    case 'api_key_missing': return '워크스페이스 API 키(등록된 키 없음 · 내 Claude 구독부터)';
     case 'mine': return '내 Claude 구독';
     case 'mine_seat': return '내 Claude 구독(공용 계정)';
     case 'seat': return `공용 계정(${member})`;
@@ -89,7 +90,7 @@ function label(k: Kind, member: string): string {
  */
 export function aiRunConsentText(snap: AiAccountSnapshot | null | undefined, appId: string, meId: string): string {
   if (!snap || typeof snap !== 'object') {
-    return `${LEAD} 워크스페이스가 정한 실행 계정(워크스페이스 API 키 · 공용 계정 · 구성원의 Claude 구독)으로 돌아요. ${TAIL}`;
+    return `${LEAD} 워크스페이스가 정한 실행 계정(워크스페이스 API 키 · 공용 계정 · 구성원의 Claude 구독)이나 내 Claude 구독으로 돌 수 있어요. ${TAIL}`;
   }
   const jobs = Object.keys(snap.settings?.apps?.[appId]?.jobs ?? {}).sort();
   const seen = new Map<string, { k: Kind; member: string }>();

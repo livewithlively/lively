@@ -442,11 +442,11 @@ function openPopover(anchor: HTMLElement): void {
     //  추가 — 누르면 **바로 만드는 판**이 뜬다(종전엔 옛 메뉴 전체가 떴다 — "저 드롭다운으로 보내는 이유를 모르겠음").
     //  #4122 — 부제가 «무엇이 만들어지고 어떻게 팀이 되나» 를 말한다(종전 «혼자 시작합니다 — 사람을 부르면 팀이 됩니다»).
     //   두 줄이 되는 길이라 이 줄만 접히게 둔다(.wrap).
-    row('plus', '워크스페이스 추가', registryActive() ? '개인 워크스페이스를 만들어요. 사람을 초대하면 팀 워크스페이스가 됩니다.' : '지금은 만들 수 없어요', () => openCreatePanel(anchor), { subWrap: true }),
+    row('plus', '워크스페이스 추가', '', () => openCreatePanel(anchor), { subWrap: true }),
     //  #2188 설정(2026-08-31 장원준: "여기 밑에 설정 버튼 하나, 누르면 모달") — **모두에게** 보인다.
     //   종전 설정 판은 owner 에게만 열려 구성원·비admin 은 구성원 목록조차 볼 문이 없었다. 모달 안에서
     //   저마다 할 수 있는 만큼만 열린다(이름·아바타는 owner, 나머지는 열람).
-    row('gear', '워크스페이스 설정', '이름, 아바타, 구성원, 기능을 설정합니다', () => openCurrentWsSettings(rows as never)),
+    row('gear', '워크스페이스 설정', '', () => openCurrentWsSettings(rows as never)),
     //  「레일 숨기기」 행은 뺐다(원준 2026-08-26 "여기 있어야 할 이유가 없음") — 레일 여닫기는 창 맨 윗줄
     //   패널 단추와 ⌘⇧S 의 일이지 워크스페이스 메뉴의 일이 아니다.
     ) as HTMLElement;
@@ -456,7 +456,7 @@ function openPopover(anchor: HTMLElement): void {
 // ── 팝오버 부품 — 행·제목·구분선. 하위 판(구성원·설정·추가)도 같은 부품으로 그린다(문법이 하나여야 한 메뉴로 읽힌다). ──
 const hr = (): HTMLElement => el('div', { class: 'v2-wspop-hr', role: 'separator' });
 const tt = (b: string, sub: string, wrap?: boolean): HTMLElement =>
-  el('span', { class: 'v2-wspop-tt' }, el('b', { text: b }), el('span', wrap ? { class: 'wrap', text: sub } : { text: sub }));
+  el('span', { class: 'v2-wspop-tt' }, el('b', { text: b }), sub ? el('span', wrap ? { class: 'wrap', text: sub } : { text: sub }) : null);
 /** 워크스페이스 행의 이름 + 부제. 부제 = 종류(개인/팀) + 상태(온라인·오프라인·만드는 중 — 매니지드만). */
 function wsRowText(w: { name: string; kind: string; tenant_state?: string | null }): HTMLElement {
   const st = wsStatus(w.tenant_state);

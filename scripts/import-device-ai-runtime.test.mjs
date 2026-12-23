@@ -167,7 +167,18 @@ async function run() {
   const browserList=IMP.mountDeviceAiList(host,selector,{esc:s=>String(s),noneText:'none',alive:()=>true,onRows(){},onEmpty(){}});
   await browserList.reload();await sleep(30);
   r.browserFallback={device:active().dataset.device,centralListed:!!selector.querySelector('[data-device-id="@central"]'),canConnect:!!active().querySelector('.ob-ai-go')};
-  browserList.destroy();document.getElementById('out').textContent=JSON.stringify(r)+'ENDRESULT';
+  browserList.destroy();
+  //  #6707 — 도구가 없는 컴퓨터에 격리 실행이 있으면 그것을 먼저 고른다. 보는 사이에 준비가 끝나면 옮겨 가고, 사람이 고른 뒤에는 옮기지 않는다.
+  let tools=[{id:'claude',detected:false}];
+  window.livelyDesktop={computer:{state:async()=>({tools,node:{id:'pc',connected:true},gatewayUrl:location.origin}),onChange:()=>()=>{}}};
+  const own={id:'pc',name:'W11',online:true,harnesses:[],logins:{}},guest={id:'guest-1',name:'W11 (격리)',online:true,remoteAi:true,harnesses:['claude','codex'],logins:{claude:false,codex:false},hostNode:'pc'};
+  const open=async(...rows)=>{devices.splice(0,devices.length,...rows);const l=IMP.mountDeviceAiList(host,selector,{esc:s=>String(s),noneText:'none',alive:()=>true,onRows(){},onEmpty(){}});await l.reload();await sleep(30);return l;};
+  const on=()=>active().dataset.device,again=async l=>{await l.reload();await sleep(30);};
+  r.guest=[];let l=await open(own,guest);r.guest.push(on(),selector.querySelector('[aria-selected="true"]').textContent.includes('이 컴퓨터 (격리)'),item('claude').querySelector('button').textContent);l.destroy();
+  l=await open(own);r.guest.push(on());devices.push(guest);await again(l);r.guest.push(on());pick('중앙 컴퓨터');await again(l);r.guest.push(on());l.destroy();
+  l=await open(own);selector.querySelector('[data-device-id="@central"]').click();devices.push(guest);await again(l);r.guest.push(on());l.destroy();
+  tools=[{id:'claude',detected:true}];l=await open(own,guest);r.guest.push(on());l.destroy();
+  document.getElementById('out').textContent=JSON.stringify(r)+'ENDRESULT';
 }
 const page=`<!doctype html><html data-theme="light"><meta charset="utf-8">${css.map(f=>`<link rel="stylesheet" href="${path.basename(f)}">`).join('')}<style>body{margin:0}</style><div class="cnh"><div class="cnh-scroll"><div class="cnh-wrap"><div class="cnh-duo"><section id="panel" data-sec="ai" class="cnh-panel"><div class="cnh-ph"><h2>AI</h2></div><p class="cnh-pd">기기마다 쓰는 AI로 로그인합니다.</p><div id="devices" class="cnh-device-selector"></div><div class="ob-root cnh-ai"><div id="cnhAiList"></div></div></section><section id="files" data-sec="files" class="cnh-panel"><div class="cnh-ph"><h2>파일</h2></div><p class="cnh-pd">파일과 폴더를 가져옵니다.</p><div class="cnh-fcols"><div class="cnh-fcol"><div class="cnh-drop">Files</div></div><div class="cnh-sync">폴더 동기화</div></div></section></div><section class="cnh-gal">Apps</section></div></div></div><pre id="out"></pre><script type="text/plain" id="src">${bundle.replace(/<\/script/gi,'<\\/script')}</script><script>(${run.toString()})().catch(e=>document.getElementById('out').textContent=JSON.stringify({fatal:String(e.stack)})+'ENDRESULT');</script>`;
 const result=readOut(await dumpDom(chrome,{html:page,serve:true,copy:css,prefix:'import-device-',virtualTimeBudget:18000,timeoutMs:30000,args:[`--window-size=${process.env.TEST_WIDTH||1440},1000`]}));
@@ -185,4 +196,5 @@ assert.equal(r.overlay.before.h,r.overlay.after.h);assert.ok(r.overlay.panel.y>=
 assert.ok(r.hiddenDisplays.every(s=>s==='none'));assert.ok(r.office.on);assert.match(r.office.grok,/준비 중/);assert.equal(r.office.login,'로그인');assert.deepEqual(r.remote,{guide:true,starts:0,localCalls:1});
 assert.equal(r.offline.disabled,2);assert.equal(r.offline.buttons,0);assert.ok(r.offline.visible.some(t=>t.includes('Sleeping')));
 assert.ok(r.returnSame);assert.equal(r.returnCalls,1);assert.deepEqual(r.menu,{focused:true,expanded:'true',escape:true,refresh:true});assert.ok(r.narrow&&r.narrowMenu&&r.narrowHit&&r.centralAvailable);assert.equal(r.narrowSelected,'third');assert.deepEqual(r.central,{on:0,cards:5});assert.deepEqual(r.centralRoute,{starts:1,importCalls:0,localCalls:1});assert.deepEqual(r.browserFallback,{device:'@central',centralListed:true,canConnect:true});
+assert.deepEqual(r.guest,['guest-1',true,'로그인','@this','guest-1','@central','@central','@this'],'격리 실행을 준비한 컴퓨터에서 처음 고르는 기기');
 console.log('import-device-ai-runtime: device selection, isolation, progress preservation and overlay geometry passed');

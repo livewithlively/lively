@@ -131,10 +131,10 @@ export function launchComposer(host: HTMLElement, o: LaunchOpts): LaunchComposer
         // 끝난 일에 후속 세션을 여는 경우가 실제로 있다 — 숨기지 않고 **끝났다고 말해 준 뒤** 고르게 한다.
         r.done ? el('span', { class: 'b', text: '완료' }) : null,
         el('span', { class: 'm mono', text: '#' + r.proj.id })));
-      if (ql && !hits.length) kids.push(el('p', { class: 'v2-fine v2-dest-none', text: o.allowNew ? '그 이름·번호의 프로젝트가 없어요 — 아래 줄로 새로 만들 수 있어요.' : '그 이름·번호의 프로젝트가 없어요.' }));
-      // ⚠ 이 줄은 **항상** 남는다. 친 글자가 기존 이름과 비슷할 때 «고른 건가 만든 건가»가 애매해지는데,
-      //  그 애매함은 사람이 한 번의 클릭으로 끝낼 수 있어야 한다.
-      if (o.allowNew) kids.push(el('button', { class: 'v2-dest-row mk', type: 'button', role: 'option',
+      if (ql && !hits.length) kids.push(el('p', { class: 'v2-fine v2-dest-none', text: o.allowNew && !matchMedia('(max-width: 640px)').matches ? '그 이름·번호의 프로젝트가 없어요. 아래에서 새로 만들 수 있어요.' : '일치하는 프로젝트가 없어요.' }));
+      // Desktop keeps explicit project creation here. Phone home only selects existing
+      // projects; new projects remain available in Projects → + 프로젝트.
+      if (o.allowNew && !matchMedia('(max-width: 640px)').matches) kids.push(el('button', { class: 'v2-dest-row mk', type: 'button', role: 'option',
         onclick: () => set(q ? { kind: 'new', name: q } : { kind: 'none' }) },
         el('span', { class: 'n', text: q ? `「${q}」 이름으로 새 프로젝트 만들기` : '＋ 이름 없이 새 프로젝트로 열기' })));
       list.replaceChildren(...kids.filter(Boolean) as HTMLElement[]);

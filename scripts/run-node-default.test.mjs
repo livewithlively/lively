@@ -340,4 +340,45 @@ for (const [f, why] of [["web/v2/launch-composer.ts", "홈 · 휴대폰 공유 �
   eq(needsLoginAt([n("mac", { mine: true, online: true, harnesses: ["codex"], logins: { claude: false } })], "mac", want(false, "claude")), false, "L16d 그 PC 에 그 AI 가 안 깔렸다 → 로그인 문제가 아니다");
 }
 
+// ── G. 격리 실행 환경(#6707) — 같은 컴퓨터 안의 다른 자리 ─────────────────────
+{
+  const native = (o = {}) => n("mac", { mine: true, online: true, harnesses: ["claude", "shell"], connectedAt: 1, ...o });
+  const guest = (g = {}, o = {}) => n("guest-1", { name: "내 맥 (격리)", mine: true, online: true, harnesses: ["claude", "shell"], connectedAt: 9, guest: { state: "ready", asleep: false, ...g }, ...o });
+  const optOf = (node, w) => nodeOptions([node], w).find((o) => o.v === node.id);
+  eq(defaultNodeId([guest(), native()]), "mac", "G1 쓰던 컴퓨터가 있으면 격리 실행이 나중에 붙었어도 기본을 바꾸지 않는다");
+  eq(defaultNodeId([guest()]), "guest-1", "G2 격리 실행뿐이면 그것이 내 컴퓨터다");
+  eq(defaultNodeId([guest(), native({ online: false })]), "guest-1", "G3 쓰던 컴퓨터가 꺼져 있으면 격리 실행");
+  eq(defaultNodeId([guest(), n("box", { shared: true, mine: false, online: true, connectedAt: 99 })]), "guest-1", "G4 남의 공유 컴퓨터보다 내 격리 실행이 먼저");
+  ok(/쉬는 중/.test(optOf(guest({ state: "idle", asleep: true })).t) && optOf(guest({ state: "idle", asleep: true })).off === false, "G5 꺼 둔 격리 실행은 고를 수 있고 그렇다고 말한다");
+  for (const [state, text] of [["preparing", "준비 중"], ["needs-consent", "준비 필요"], ["needs-reboot", "재시작 필요"], ["unsupported", "쓸 수 없음"], ["off", "지금 꺼짐"]]) {
+    const o = optOf(guest({ state }, { online: false }));
+    ok(o.t.includes(text) && o.off === true, `G6 ${state} 는 고를 수 없고 까닭을 말한다`);
+    eq(resolveNodeChoice([guest({ state }, { online: false })], "guest-1").id, "", `G7 ${state} 인 자리를 골라 두었어도 중앙에서 열린다`);
+  }
+  ok(/로그인 필요/.test(optOf(guest({ state: "idle", asleep: true }, { logins: { claude: false } }), { ai: "claude", central: true }).t), "G8 꺼져 있어도 로그인이 없으면 그것을 먼저 말한다");
+  //  격리 실행을 두 대에 준비한 사람 — 앞에 있는 컴퓨터(here)가 먼저다. 실기기에서 옆 컴퓨터가 기본으로 잡혔다.
+  const other = (o = {}) => n("guest-2", { name: "집 PC (격리)", mine: true, online: true, harnesses: ["claude"], sessions: 7, connectedAt: 99, guest: { state: "ready", asleep: false }, ...o });
+  eq(defaultNodeId([other(), guest({ state: "idle", asleep: true }, { here: true })]), "guest-1", "G9 다른 컴퓨터에 세션이 더 많고 이 컴퓨터가 쉬는 중이어도 이 컴퓨터의 격리 실행");
+  eq(defaultNodeId([other(), guest()]), "guest-2", "G10 앞에 있는 컴퓨터를 모르면(브라우저) 종전 규칙대로 세션이 많은 쪽");
+  eq(defaultNodeId([native(), guest({}, { here: true })]), "mac", "G11 직접 도는 컴퓨터가 있으면 이 컴퓨터의 격리 실행보다 그것이 먼저(쓰던 자리를 바꾸지 않는다)");
+  eq(defaultNodeId([other({ logins: { claude: true } }), guest({}, { here: true, logins: { claude: false } })], { ai: "claude", central: false }), "guest-2", "G12 이 컴퓨터에 그 AI 로그인이 없으면 로그인된 내 컴퓨터");
+}
+
+// ── H. 앞에 있는 컴퓨터의 표가 실제 목록에 달리나 — 서버의 답과 앱의 답을 흉내 내어 읽는 길 그대로 지난다(#6707) ──
+{
+  const { refreshNodes, runNodes } = await import(pathToFileURL(join(root, "public/app/v2/run-picker.js")).href);
+  const g = (id, sessions) => ({ id, name: id, mine: true, online: true, harnesses: ["claude"], sessions, connectedAt: sessions, guest: { state: "ready", asleep: false } });
+  const seen = [];
+  globalThis.fetch = async (url) => { seen.push(String(url)); return new Response(JSON.stringify({ harnesses: [], nodes: [g("there", 9), g("here", 0)], members: [] }), { status: 200, headers: { "content-type": "application/json" } }); };
+  let node = null;
+  globalThis.livelyDesktop = { guest: { state: async () => ({ available: true, node }), enable: async () => ({}) } };
+  eq(defaultNodeId(await runNodes()), "there", "H1 아직 준비하지 않은 컴퓨터에는 표가 없다");
+  node = "here";
+  eq(defaultNodeId(await refreshNodes()), "here", "H2 준비를 마치면 다음에 읽을 때 이 컴퓨터가 먼저다");
+  ok(seen.some((u) => u.includes("only=nodes")), "H3 노드만 다시 읽는 길을 지났다");
+  globalThis.livelyDesktop = { guest: { state: async () => { throw new Error("앱이 답하지 않음"); }, enable: async () => ({}) } };
+  eq(defaultNodeId(await refreshNodes()), "there", "H4 앱이 답하지 않아도 목록은 그대로 쓴다");
+  delete globalThis.livelyDesktop;
+}
+
 console.log(`\n${pass} assertions passed`);

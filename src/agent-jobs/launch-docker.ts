@@ -478,7 +478,7 @@ async function launchDockerJobIn(
 ): Promise<{ container: string }> {
   const sid = job.session_id;
   if (!sid || !JOB_SESSION_ID_RE.test(sid)) throw new JobLaunchError("세션 id 가 없는 작업입니다");
-  const homelessWhy = homelessJobRefusal(job, o.agent ?? null);
+  const homelessWhy = homelessJobRefusal(job, o.agent ?? null, o.sharedSeat === true);
   if (homelessWhy) throw new JobLaunchError(homelessWhy);
   const homeless = job.homeless === true;
   const seat = jobSeatMember(job);

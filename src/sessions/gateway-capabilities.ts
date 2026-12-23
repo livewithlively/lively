@@ -12,6 +12,7 @@
 // 계약:
 //  · 노드에서는 **아무도 등록하지 않는다** → 값이 undefined → 호출부는 종전의 '없음' 분기를 탄다
 //    (노드는 원래 그 분기를 타고 있었다. 이 파일은 그 사실을 타입으로 적었을 뿐이다).
+//    예외 하나 — 고객 기기의 게스트(#6707)는 kitSeedDeps 를 등록한다. DB 없이, 같은 재료를 서버에서 받는 구현이다(node/guest-kit.ts).
 //  · 게이트웨이에서 등록이 빠지면 **조용히 기능이 죽는다**(자격이 안 뿌려지고 clone 이 인증 없이 돈다).
 //    그게 이 설계의 유일한 위험이라 두 겹으로 막는다 — ⓐ `gatewayCapability()` 가 게이트웨이에서만 크게 운다
 //    ⓑ `scripts/gateway-capabilities-wired.test.mjs` 가 선언된 능력이 전부 index.ts 에서 등록되는지 소스로 못박는다.
@@ -39,6 +40,10 @@ export interface GatewayCapabilities {
   kitSeedDeps?: {
     getMember: (id: string) => Promise<{ scopes?: string[] | null } | null>;
     buildBundle: () => Promise<Buffer>;
+    /** 게스트만 싣는다. 없으면 중앙 박스의 발급(mintCentralBoxToken)을 쓴다. */
+    mintToken?: (memberId: string, scopes: string[], slug: string) => Promise<string>;
+    /** 게스트만 싣는다. 앞서 심은 토큰이 아직 통하나 — 컴퓨터의 연결을 끊으면 서버가 회수한다. */
+    alive?: (token: string) => Promise<boolean>;
   };
   /** 앱 세션 토큰 발급. DB 를 탄다 → 게이트웨이 전용(노드는 게이트웨이가 발급해 실어 보낸 토큰을 쓴다). */
   mintAppToken?: (memberId: string, appId: string, reason: string) => Promise<{ token: string }>;
@@ -108,7 +113,7 @@ export const GATEWAY_CAPABILITY_NAMES = ["materializeMemberGit", "resolveGitSecr
 
 const caps: GatewayCapabilities = {};
 
-/** 게이트웨이 부팅이 자기 구현을 꽂는다. 노드는 부르지 않는다. */
+/** 게이트웨이 부팅이 자기 구현을 꽂는다. 노드는 부르지 않는다(게스트의 kitSeedDeps 만 예외 — 머리말). */
 export function registerGatewayCapabilities(impl: GatewayCapabilities): void {
   Object.assign(caps, impl);
 }

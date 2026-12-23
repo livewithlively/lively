@@ -69,6 +69,13 @@ export interface Requester {
   createdBy: string | null;
   /** 앱이 맡겼으면 그 앱 id(서버가 확정한 값). */
   appId: string | null;
+  /**
+   * 이 일을 처음 시킨 구성원(서버가 확인한 id) — 예약이면 예약을 부탁한 사람, 앱의 부탁이면 그 앱을 쓴 사람이다. 사람이 시키지 않은 일이면 비운다. AI 계정을 고를 때만 쓴다(개인 권한을 열지 않는다).
+   *  대화와 깨우기는 actor 로 알 수 있어 채우지 않는다.
+   */
+  asker?: string | null;
+  /** 앱의 부탁인데 누가 시켰는지 모르거나 구성원이 아닌 사람이 시켰다. */
+  outside?: boolean;
 }
 
 /**
@@ -405,6 +412,8 @@ export interface PolicyPort {
 // ── 실행 계정(모델에 로그인하거나 비용을 내는 계정) ──────────────────────────────────────────
 
 export type ModelProvider = "anthropic" | "openai";
+/** 계정 하나(ai-accounts/choose 의 Account 와 같은 꼴). */
+export interface AiAccountRef { kind: "login" | "key"; provider: ModelProvider; id: string }
 
 /** 실제로 모델에 로그인하는 계정 하나. */
 export type RunAccountRef =
@@ -412,23 +421,18 @@ export type RunAccountRef =
   | { kind: "service_seat"; provider: ModelProvider; memberId: string }
   | { kind: "member"; provider: ModelProvider; memberId: string };
 /**
- * 에이전트에 지정한 계정(상민 2026-12-21 — 리브를 포함한 모든 에이전트).
- *  workspace_key = 워크스페이스 공용 API 키 · shared = 공용 구독(여럿이면 관리자가 정한 순서대로) · service_seat = 관리자가 승인하고 주인이 동의한 구성원의 구독 · member = 지정한 개인 계정.
- *  지정은 발화자가 바뀌어도 그대로다. 쓸 수 없으면 멈추고 알린다. 넘어가는 것은 공용 구독끼리뿐이다 — API 키나 개인 계정으로는 넘어가지 않는다.
+ * 실행에 굳히는 계정 — auto = 정한 차례대로 고른다(#6745 · 상민 2026-12-22 · ai-accounts/choose). 실제로 돌린 계정은 구간마다 적는다(org_agent_run_segment.account).
+ *  shared 와 하나를 못 박은 값은 이 규칙이 생기기 전에 시작한 실행에만 있다.
  */
-export type AccountRef = RunAccountRef | { kind: "shared"; provider: ModelProvider };
-
-/** 개인 계정 주인이 허락한 쓰임. own_requests = 주인이 직접 시킨 일 · own_schedules = 주인이 만든 정기 업무. 남의 요청은 어느 쪽에도 없다. */
-export type AccountUse = "own_requests" | "own_schedules";
+export type AccountRef = RunAccountRef | { kind: "shared" | "auto"; provider: ModelProvider };
 
 export type AvailabilityCode =
   | "ready"
-  | "no_account"        // 지정한 공용 키 · 공용 구독이 없다
-  | "consent_required"  // 개인 계정 주인이 아직 허락하지 않았다 · 거뒀다
-  | "use_not_allowed"   // 주인은 허락했지만 이 요청에는 쓸 수 없다(제공사가 본인 사용만 허용 · 허락한 쓰임 밖)
-  | "login_required"    // 그 계정의 로그인이 없거나 만료됐다
+  | "no_account"        // 쓸 수 있는 계정이 없다
+  | "use_not_allowed"   // 계정은 있지만 이 요청 · 이 컴퓨터에는 쓸 수 없다
+  | "login_required"    // 계정의 로그인이 풀렸다
   | "limit_reached"     // 사용 한도 · 크레딧이 찼다
-  | "unsupported"       // 이 실행 환경이 그 계정으로 돌지 못한다
+  | "unsupported"       // 이 에이전트의 모델에 맞는 계정이 없다
   | "executor_off"      // 에이전트를 띄울 자리가 없는 배포다
   | "unknown";          // 확인하지 못했다. 있다고도 없다고도 말하지 않는다
 
@@ -444,16 +448,26 @@ export interface ExecutionAvailability {
   until: string | null;
 }
 
+/** 지금 그 계정의 형편 — ready 가 아니면 다음 계정으로 넘어간다. */
+export interface AccountStateView { code: "ready" | "none" | "changed" | "login" | "limit" | "failed" | "unknown"; until: string | null }
+export interface AgentAccountEntry {
+  account: AiAccountRef;
+  /** 로그인한 사람. 워크스페이스에 바로 등록한 로그인과 API 키는 null. */
+  owner: string | null;
+  name: string | null;
+  /** 예전에 지정해 둔 계정 — 주인이 만든 정기 업무에만 쓴다. */
+  schedulesOnly: boolean;
+  state: AccountStateView;
+}
+/** 에이전트가 계정을 쓰는 차례 — 요청한 사람의 계정 → assigned → workspace. */
 export interface AgentAccountView {
   agentKey: string;
-  account: AccountRef;
-  /** 사람이 지정했나. false 면 기본값(워크스페이스 공용 API 키)이다. */
-  chosen: boolean;
-  consent: { required: boolean; granted: boolean; uses: AccountUse[]; at: string | null };
-  /** 지정한 뒤로 바뀔 때마다 커진다. 고치는 쪽이 읽은 판을 함께 보내 덮어쓰기를 막는다. */
-  version: number;
+  provider: ModelProvider;
+  assigned: AgentAccountEntry[];
+  workspace: AgentAccountEntry[];
+  /** 이 에이전트가 워크스페이스 API 키를 써도 되나. */
+  keys: boolean;
 }
-export interface AccountChoice { account: AccountRef; label: string; needsConsent: boolean; availability: ExecutionAvailability }
 
 // ── B 가 내는 것 ───────────────────────────────────────────────────────────────────────────
 
@@ -470,15 +484,15 @@ export interface RuntimePort {
   availability(q: { agentKey: string | null; requester: Requester | null }): Promise<ExecutionAvailability>;
 }
 
-/** 에이전트의 실행 계정(B 가 구현 · A 의 설정 화면이 부른다). actorMemberId 는 서버가 확인한 사람이다. */
+/** 에이전트의 실행 계정(B 가 구현 · A 의 설정 화면이 부른다). actor 는 서버가 확인한 사람이다. */
 export interface AgentAccountPort {
   view(agentKey: string): Promise<AgentAccountView>;
-  choices(agentKey: string, actorMemberId: string): Promise<AccountChoice[]>;
-  /** 책임자 · 관리자가 지정한다. 개인 계정은 주인의 허락(consent)이 따로 있어야 돈다. 주인이 자기 계정을 지정하면 uses 로 함께 허락할 수 있다. */
-  choose(agentKey: string, account: AccountRef, actorMemberId: string, o: { expectedVersion: number; uses?: AccountUse[] }): Promise<AgentAccountView>;
-  /** 계정 주인 본인만. 거두면 그 뒤로 시작하는 구간부터 돌지 않고, 도는 구간은 멈춘다. */
-  consent(agentKey: string, ownerMemberId: string, uses: AccountUse[]): Promise<AgentAccountView>;
-  revoke(agentKey: string, ownerMemberId: string): Promise<AgentAccountView>;
+  /** 할당 — 계정 주인 본인만. 할당하는 순간이 동의다. 같은 주인이 예전에 지정해 둔 것은 이것으로 바뀐다. */
+  assign(agentKey: string, account: AiAccountRef, owner: string): Promise<AgentAccountView>;
+  /** 해제 — 계정 주인이나 그 에이전트의 책임자 · 관리자. 그 계정으로 도는 구간은 멈춘다. */
+  unassign(agentKey: string, account: AiAccountRef, actor: string): Promise<AgentAccountView>;
+  /** 워크스페이스 API 키를 써도 되나 — 관리자만. */
+  setKeys(agentKey: string, on: boolean, actor: string): Promise<AgentAccountView>;
 }
 
 // ── 앱 → 앱 ───────────────────────────────────────────────────────────────────────────────

@@ -66,10 +66,10 @@ const defaultSessionLease: SessionLease = gatedSessionLease(sessionLoginLeaseAll
   const { claudeSessionAccessToken } = await import("../terminal/session-login-lease.js");
   return claudeSessionAccessToken(memberId, undefined, await leaseKey(memberId), { background: true });
 });
-/** 이 구성원의 세션 로그인 토큰을 지금 뒤에서 갱신하는 중인가 — 참이면 «자격 없음» 이 아니라 «곧 생긴다» 다. */
+/** 이 구성원의 세션 로그인 토큰이 곧 새것이 되나(뒤에서 갱신하는 중이거나 몇십 분 안에 갱신할 수 있다) — 참이면 «자격 없음» 이 아니라 «곧 생긴다» 다. */
 export async function sessionLeasePending(memberId: string): Promise<boolean> {
-  const { sessionLeaseRefreshing } = await import("../terminal/session-login-lease.js");
-  return sessionLeaseRefreshing(await leaseKey(memberId));
+  const { sessionLeaseSoon } = await import("../terminal/session-login-lease.js");
+  return sessionLeaseSoon(await leaseKey(memberId));
 }
 /**
  * 이 구성원에게 샌드박스 판이 쓸 자격이 **있나**(읽기만) — 하네스 고르기가 쓴다. 빌려 주기(sandboxLeaseFor)와 달리 갱신을 일으키지 않는다.
@@ -89,8 +89,8 @@ export async function sandboxCredPresent(
   return sessionPresent(t.requester).catch(() => false);
 }
 async function defaultStateOf(id: string): Promise<string | null> {
-  //  #6667 공용 구독 — 구성원이 아니라 관리자가 등록한 로그인이다. 목록에 있는 동안만 빌려 준다.
-  if (isSharedSubscriptionId(id)) return (await (await import("../agent-runtime/shared-subscriptions.js")).sharedSubscriptionIds()).includes(id) ? "active" : null;
+  //  구성원이 아닌 로그인의 이름표(예전 공용 구독)는 이 길로 빌려 주지 않는다 — 에이전트의 일은 ai-accounts/logins 가 빌린다(#6745).
+  if (isSharedSubscriptionId(id)) return null;
   const { getMember } = await import("../org/store/members.js");
   return (await getMember(id))?.state ?? null;
 }

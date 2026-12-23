@@ -36,6 +36,7 @@
 //   화면은 덜 맞는 결과를 날짜 묶음 아래 «덜 맞는 결과» 로 따로 세우고, 줄마다 왜 그런지 한마디를 붙인다. 맨 위 셋·탭 숫자에는 넣지 않는다.
 //   다른 제품(Slack · Outlook · Gmail 모바일 · Yahoo 메일)의 표준이 «시간순 목록 + 맨 위 몇 개», Algolia 가 «층을 나누고 층 안에서 다른 기준» 이다.
 //   무엇을 쳤고 무엇을 열었는지는 한 번의 찾기에 한 줄 남긴다(POST /api/ui/v6/search-log) — 다음 판을 수치로 견주려고.
+import { focusNativePhoneSearch, nativePhoneSearchAvailable, phoneKeyboardInset, phoneSearchState, setPhoneSearchState, parseNativePhoneSearchEvent, type NativePhoneSearchEvent } from './phone-native.js';
 import { api, el, sv, wsKey } from '../core.js';
 import { ICONS, projGlyph } from '../lib/icon-paths.js';   // #4233 선 아이콘 한 벌
 import { searchDelay, typedQuery, wantsSimilar } from '../lib/omni-typing.js';
@@ -310,12 +311,14 @@ let openerFrame: Window | null = null;
 let onHash: (() => void) | null = null;
 let onCloseTimers: (() => void) | null = null;   // 창의 타이머(입력 기다림 · 자리 잡기)를 닫을 때 끊는다
 let onViewport: (() => void) | null = null;
+let nativeSearchEvent: ((detail: NativePhoneSearchEvent) => void) | null = null;
+let nativeInputMode = false;
 let onSheetEsc: (() => boolean) | null = null;   // 폰 — 미리보기 판이 올라와 있으면 Esc 는 판만 내린다
 
 export function omniOpen(seed?: string, opener?: Window | null): void {
   if (box) {
     const i = box.querySelector('.v2-omni-in') as HTMLInputElement | null;
-    if (i) { if (seed) { i.value = seed; i.dispatchEvent(new Event('input')); } i.focus(); i.select(); }
+    if (i) { if (seed) { i.value = seed; i.dispatchEvent(new Event('input')); } if (nativeInputMode) focusNativePhoneSearch(); else { i.focus(); i.select(); } }
     return;
   }
   if (!hooks) return;
@@ -324,16 +327,23 @@ export function omniOpen(seed?: string, opener?: Window | null): void {
   returnFocus = active && active !== document.body ? active : null;
   openerFrame = opener || null;
 
+  nativeInputMode = nativePhoneSearchAvailable();
+  const nativeMode = nativeInputMode;
   const input = el('input', {
     class: 'v2-omni-in', type: 'text', spellcheck: 'false', autocomplete: 'off', enterkeyhint: 'search',
     role: 'combobox', 'aria-expanded': 'true', 'aria-autocomplete': 'list',
     'aria-label': '통합검색', 'aria-controls': 'v2-omni-list',
   }) as HTMLInputElement;
+  const focusInput = (requested = false): void => {
+    if (nativeMode) { if (requested) focusNativePhoneSearch(); }
+    else input.focus();
+  };
+  const syncNativeSearch = (): void => { if (nativeMode) setPhoneSearchState({ open: true, query: input.value, placeholder: input.placeholder }); };
   const list = el('div', { class: 'v2-omni-list', id: 'v2-omni-list', role: 'listbox', 'aria-label': '검색 결과' });
   const bar = el('div', { class: 'v2-omni-bar', 'aria-hidden': 'true' });   // 찾는 중 — 맨 위의 가는 줄(글보다 덜 흔들린다)
   const note = el('div', { class: 'v2-omni-note', role: 'status', 'aria-live': 'polite' });
   //  더 가져온 뒤에도 고른 줄은 그대로다 — 맨 아래에서 ↓ 로 이어 내려가는 중에 선택이 맨 위로 돌아가면 처음부터 다시 내려와야 한다(격리 리뷰).
-  const loadMore = (): void => { const keep = selKey; moreFactor++; input.focus(); run(true); if (keep) { selKey = keep; userMoved = true; } };
+  const loadMore = (): void => { const keep = selKey; moreFactor++; focusInput(); run(true); if (keep) { selKey = keep; userMoved = true; } };
   const moreBtn = el('button', { class: 'v2-omni-more', type: 'button', hidden: true, title: '결과 더 보기 (맨 아래 줄에서 ↓)', onclick: () => loadMore() },
     el('span', { text: '결과 더 보기' })) as HTMLButtonElement;
 
@@ -354,10 +364,12 @@ export function omniOpen(seed?: string, opener?: Window | null): void {
     for (const [k, b] of tabBtns) { const on = k === tab; b.classList.toggle('on', on); b.setAttribute('aria-selected', String(on)); b.tabIndex = on ? 0 : -1; }
     input.placeholder = tab === 'all' ? '세션(대화 내용 포함) · 프로젝트 · 지식 · 화면에서 찾기'
       : tab === 'src' ? '수집한 자료와 올린 파일에서 찾기' : `${OMNI_TABS.find((x) => x.key === tab)!.label}에서 찾기 (Tab 으로 종류를 바꿉니다)`;
+    if (matchMedia('(max-width: 640px)').matches) input.placeholder = tab === 'all' ? '검색' : `${OMNI_TABS.find((x) => x.key === tab)!.label}에서 검색`;
+    syncNativeSearch();
   }
   /** 탭을 바꾼다 — 받아 둔 결과를 그 종류만 다시 세운다(기다림 없음). 자료는 처음 고를 때 **자료만** 서버에 묻는다. */
   function setTab(t: OmniTab): void {
-    input.focus();
+    focusInput();
     if (tab === t) return;
     tab = t;
     paintTabs();
@@ -388,7 +400,7 @@ export function omniOpen(seed?: string, opener?: Window | null): void {
     showCtxMenu(r.left, r.bottom + 4, (['recent', 'rel'] as OmniSort[]).map((m) => ({
       label: SORT_LABEL[m], checked: sortMode === m,
       run: () => { if (sortMode === m) return; sortMode = m; saveSort(m); paintSort(); run(true); },
-    })), { minWidth: 150, onClose: () => { sortBtn.setAttribute('aria-expanded', 'false'); if (box) input.focus(); } });
+    })), { minWidth: 150, onClose: () => { sortBtn.setAttribute('aria-expanded', 'false'); if (box) focusInput(); } });
   }
   const periodBtn = el('button', {
     type: 'button', class: 'v2-omni-opt v2-omni-period', 'aria-haspopup': 'menu', 'aria-expanded': 'false',
@@ -406,7 +418,7 @@ export function omniOpen(seed?: string, opener?: Window | null): void {
     showCtxMenu(r.left, r.bottom + 4, PERIODS.map((p) => ({
       label: p.label, checked: period === p.key,
       run: () => { if (period === p.key) return; period = p.key; paintPeriod(); run(true); },
-    })), { minWidth: 150, onClose: () => { periodBtn.setAttribute('aria-expanded', 'false'); if (box) input.focus(); } });
+    })), { minWidth: 150, onClose: () => { periodBtn.setAttribute('aria-expanded', 'false'); if (box) focusInput(); } });
   }
   const tools = el('span', { class: 'v2-omni-tools', role: 'group', 'aria-label': '기간과 정렬' }, periodBtn, sortBtn);
   const filters = el('div', { class: 'v2-omni-filters' }, tabs, tools);
@@ -437,7 +449,7 @@ export function omniOpen(seed?: string, opener?: Window | null): void {
     el('div', { class: 'v2-omni-foot' }, hints, note)) as HTMLElement;
 
   box = el('div', {
-    class: 'v2-omni', role: 'dialog', 'aria-modal': 'true', 'aria-label': '통합검색',
+    class: 'v2-omni' + (nativeMode ? ' v2-omni--native' : ''), role: 'dialog', 'aria-modal': 'true', 'aria-label': '통합검색',
     onmousedown: (e: MouseEvent) => { if (e.target === box) omniClose(); },
   }, card) as HTMLElement;
 
@@ -575,7 +587,6 @@ export function omniOpen(seed?: string, opener?: Window | null): void {
   grab.addEventListener('touchcancel', endDrag);
   /** 안을 읽을 것이 있는 줄인가(화면·명령·최근 검색은 한두 줄 설명뿐이다 — 폰에선 바로 연다). */
   const hasInside = (h: Hit): boolean => !!h.pv && h.pv.t !== 'text';
-  function openSheet(): void { card.classList.add('sheet'); }
   function closeSheet(): void { card.classList.remove('sheet'); }
 
   // ── 그리기 ──
@@ -603,9 +614,10 @@ export function omniOpen(seed?: string, opener?: Window | null): void {
           //  마우스가 **실제로 움직였을 때만** 고른다 — 목록이 그 아래로 지나가는 것은 고른 것이 아니다.
           onmousemove: (e: MouseEvent) => { if ((e.movementX || e.movementY) && selKey !== h.key) { selKey = h.key; userMoved = true; mark(false); } },
           onclick: (e: MouseEvent) => {
-            //  폰 — 줄을 누르면 미리보기 판이 올라오고 [열기]로 들어간다(안 A). 안을 읽을 것이 없는 줄(화면·명령)은 바로 연다.
+            // Phone search opens the selected item directly, like other phone lists.
+
             const plain = !(e.metaKey || e.ctrlKey || e.altKey);
-            if (isNarrow() && hasInside(h) && plain) { selKey = h.key; userMoved = true; mark(false); pv.show(h); openSheet(); return; }
+            if (isNarrow() && plain) { go(i, 'here'); return; }
             //  태블릿(넓고 손가락) — 마우스를 올려 고를 수 없다. 첫 누름은 고르기(옆 칸에 미리보기), 고른 줄을 다시 누르면 연다.
             if (noHover() && hasInside(h) && plain && selKey !== h.key) { selKey = h.key; userMoved = true; mark(false); return; }
             go(i, e.altKey ? 'aside' : e.metaKey || e.ctrlKey ? 'tab' : 'here');
@@ -1130,6 +1142,7 @@ export function omniOpen(seed?: string, opener?: Window | null): void {
     }, failOf('src', my, signal));
   }
   function run(force = false): void {
+    syncNativeSearch();
     if (box !== mine) return;
     const q = currentQuery();
     if (!force && q === ranQuery) return;
@@ -1238,6 +1251,7 @@ export function omniOpen(seed?: string, opener?: Window | null): void {
   //  크롬은 방향키·클릭으로 조합을 끝내면 뒤따르는 input 을 내지 않는다 — 여기서 다시 걸지 않으면 낱자를 뗀 글의 결과가 남는다.
   input.addEventListener('compositionend', () => { composing = false; if (currentQuery() !== ranQuery) schedule(); });
   input.addEventListener('input', (e) => {
+    syncNativeSearch();
     if ((e as InputEvent).isComposing) composing = true;
     window.clearTimeout(timer);
     typedAt = performance.now(); typedFresh = true;
@@ -1271,13 +1285,29 @@ export function omniOpen(seed?: string, opener?: Window | null): void {
       go(i < 0 ? 0 : i, mode);
     }
   });
+  nativeSearchEvent = (d): void => {
+    if (!nativeMode || box !== mine) return;
+    if (d.action === 'close') { omniClose({ restoreFocus: false }); return; }
+    if (d.action === 'query' || d.action === 'submit') {
+      if (typeof d.query !== 'string' || d.query.length > 4096) return;
+      if (Number.isSafeInteger(d.editSeq)) { if (d.editSeq < phoneSearchState.editSeq) return; setPhoneSearchState({ editSeq: d.editSeq }); }
+      composing = d.composing === true;
+      if (input.value !== d.query) { input.value = d.query; input.dispatchEvent(new InputEvent('input', { isComposing: composing })); }
+      else if (!composing && currentQuery() !== ranQuery) schedule();
+      if (d.action === 'submit' && !composing) { window.clearTimeout(timer); run(); }
+    } else if (d.action === 'key' && !d.composing) {
+      if (!['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Tab','Escape','Enter','n','p'].includes(d.key)) return;
+      const key = new KeyboardEvent('keydown', { key: d.key, bubbles: true, cancelable: true, shiftKey: d.shiftKey === true, altKey: d.altKey === true, ctrlKey: d.ctrlKey === true, metaKey: d.metaKey === true });
+      input.dispatchEvent(key);
+    }
+  };
   //  탭 줄 — ←→ 로 탭 · 기간 · 정렬을 오가고 ↓ 로 입력칸에 돌아온다(맨 위 줄에서 ↑ 로 올라온다, moveSel).
   filters.addEventListener('keydown', (e: KeyboardEvent) => {
     const btns: HTMLElement[] = [...OMNI_TABS.map((t) => tabBtns.get(t.key)!), periodBtn, sortBtn];
     const i = btns.indexOf(document.activeElement as HTMLElement);
     if (i < 0) return;
     if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { e.preventDefault(); btns[(i + (e.key === 'ArrowRight' ? 1 : -1) + btns.length) % btns.length].focus(); }
-    else if (e.key === 'ArrowDown') { e.preventDefault(); input.focus(); }
+    else if (e.key === 'ArrowDown') { e.preventDefault(); focusInput(true); }
   });
   //  Tab 은 창 안에서만 돈다(aria-modal 인데 뒤 화면으로 빠지던 것, #4530). 입력칸의 Tab 은 위에서 종류 넘기기로 받았으므로 여기는
   //   초점이 단추·링크에 있을 때다 — 켜지지 않은 탭(tabindex -1) · 보이지 않는 것(폰의 내려간 판)은 건너뛴다.
@@ -1286,7 +1316,7 @@ export function omniOpen(seed?: string, opener?: Window | null): void {
     //  단추에 초점이 있을 때 글자를 치면 입력칸으로 돌아가 그 글자가 들어간다(탭 줄에 올라갔다가 이어 치는 흐름).
     //   한글 입력기가 켜져 있으면 첫 keydown 의 key 가 글자가 아니라 'Process'(keyCode 229)다 — 그것도 입력칸으로 보낸다.
     const typing = (e.key.length === 1 && e.key !== ' ') || e.key === 'Process' || e.keyCode === 229;
-    if (document.activeElement !== input && typing && !e.ctrlKey && !e.metaKey && !e.altKey) { input.focus(); return; }
+    if (document.activeElement !== input && typing && !e.ctrlKey && !e.metaKey && !e.altKey) { focusInput(true); return; }
     if (e.key !== 'Tab') return;
     const f = [...box.querySelectorAll<HTMLElement>('input, button:not([hidden]), a[href]')]
       .filter((x) => x.tabIndex >= 0 && x.getClientRects().length > 0 && getComputedStyle(x).visibility !== 'hidden');
@@ -1310,10 +1340,11 @@ export function omniOpen(seed?: string, opener?: Window | null): void {
   //  폰 — 키보드가 올라오면 보이는 높이가 줄어든다. 그 높이를 CSS 에 알려 결과 목록이 키보드 아래로 숨지 않게 한다.
   const vv = window.visualViewport;
   if (vv) {
-    onViewport = () => { box?.style.setProperty('--omni-vh', vv.height + 'px'); box?.style.setProperty('--omni-vt', vv.offsetTop + 'px'); };
+    onViewport = () => { const h = nativeMode ? Math.min(vv.height, Math.max(0, innerHeight - phoneKeyboardInset)) : vv.height; box?.style.setProperty('--omni-vh', h + 'px'); box?.style.setProperty('--omni-vt', vv.offsetTop + 'px'); };
     onViewport();
     vv.addEventListener('resize', onViewport);
     vv.addEventListener('scroll', onViewport);
+    window.addEventListener('lively:phone-native-viewport', onViewport);
   }
   paintSort();
   paintPeriod();
@@ -1326,8 +1357,8 @@ export function omniOpen(seed?: string, opener?: Window | null): void {
   });
   const prev = !seed && lastQuery && Date.now() - lastQuery.at < LAST_QUERY_MS ? lastQuery.q : '';
   input.value = seed || prev;
-  input.focus();
-  input.select();
+  syncNativeSearch();
+  if (nativeMode) focusNativePhoneSearch(); else { focusInput(); input.select(); }
   run(true);
 }
 
@@ -1368,10 +1399,12 @@ export function omniClose(opts: { restoreFocus?: boolean } = {}): void {
   onCloseTimers?.(); onCloseTimers = null; onSheetEsc = null;
   closeCtxMenu();
   box.remove(); box = null;
+  nativeSearchEvent = null; nativeInputMode = false;
+  setPhoneSearchState({ open: false });
   document.removeEventListener('keydown', onEsc, true);
   if (onHash) { window.removeEventListener('hashchange', onHash); onHash = null; }
   const vv = window.visualViewport;
-  if (vv && onViewport) { vv.removeEventListener('resize', onViewport); vv.removeEventListener('scroll', onViewport); onViewport = null; }
+  if (vv && onViewport) { vv.removeEventListener('resize', onViewport); vv.removeEventListener('scroll', onViewport); window.removeEventListener('lively:phone-native-viewport', onViewport); onViewport = null; }
   //  초점을 연 자리로 돌려준다(#4530 — 닫고 이어 친 글자가 어디에도 안 들어가던 것). 결과를 열어 화면을 옮긴 때는 돌려주지 않는다.
   const back = returnFocus, frame = openerFrame;
   returnFocus = null; openerFrame = null;
@@ -1392,6 +1425,13 @@ export function omniIsOpen(): boolean { return !!box; }
 export function isOmniChord(e: ChordLike): boolean { return isOmniChordLike(e); }
 /** 어디서든 여는 키 + **자식 프레임이 넘겨 준 요청**. */
 export function bindOmniKey(): void {
+  window.addEventListener('lively:native-phone-search', (event) => {
+    const d = parseNativePhoneSearchEvent((event as CustomEvent<unknown>).detail);
+    if (!d) return;
+    if (d.action === 'open') { omniOpen(); return; }
+    nativeSearchEvent?.(d);
+  });
+
   document.addEventListener('keydown', (e: KeyboardEvent) => {
     if (!isOmniChord(e)) return;
     e.preventDefault();

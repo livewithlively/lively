@@ -1,9 +1,11 @@
 // ui-primitives.ts — 앱 전역 UI 프리미티브(#1313 R27). admin.ts(관리탭)·learn.ts(사용 가이드)에
-//  홈스테드돼 있던 셸 조각들을 **verbatim 으로** 꺼내 한 곳에 모았다. 도메인 로직 0, 의존은 core.js 뿐.
+//  홈스테드돼 있던 셸 조각들을 **verbatim 으로** 꺼내 한 곳에 모았다. 도메인 로직 0, 의존은 lib/ 뿐.
 //  왜: 이 조각들은 관리·가이드 화면의 것이 아니라 **앱 전역의 것**인데 두 페이지 파일이 소유하고 있어서
 //   29개 파일이 페이지 모듈을 역방향으로 import 했고, admin↔learn 상호 import(순환)까지 만들었다.
 //  계약: admin.ts·learn.ts 가 이 심볼들을 **그대로 재수출**한다 — 기존 호출부의 import 문은 무변경.
-import { closeOverlay, el, openOverlay, toast, uiText } from './core.js';
+import { el } from './lib/dom.js';
+import { closeOverlay, openOverlay } from './lib/overlay.js';
+import { uiText } from './lib/uitext.js';
 
 // ── 필드(라벨 + 컨트롤) ──
 export function field(label, control) {
@@ -16,33 +18,8 @@ export function fieldWithHelp(label, control, m) {
     control);
 }
 
-// ── 클립보드 ──
-// 클립보드 복사 — navigator.clipboard 는 보안 컨텍스트(https/localhost)에서만 동작한다.
-// http://localhost:8080 같은 비보안 origin 에선 undefined 이므로, execCommand('copy') 텍스트영역 폴백을 쓴다.
-export async function copyText(text) {
-  if (navigator.clipboard && window.isSecureContext) {
-    try { await navigator.clipboard.writeText(text); return true; } catch { /* 폴백으로 */ }
-  }
-  try {
-    const ta = document.createElement('textarea');
-    ta.value = text;
-    ta.setAttribute('readonly', '');
-    ta.style.position = 'fixed'; ta.style.top = '0'; ta.style.left = '0'; ta.style.opacity = '0';
-    document.body.appendChild(ta);
-    ta.focus(); ta.select(); ta.setSelectionRange(0, ta.value.length);
-    const ok = document.execCommand('copy');
-    document.body.removeChild(ta);
-    return ok;
-  } catch { return false; }
-}
-export function copyButton(getText, label) {
-  const b = el('button', { class: 'btn btn-ghost btn-sm', text: label || '복사' });
-  b.addEventListener('click', async () => {
-    if (await copyText(getText())) toast('복사됨');
-    else toast('복사 실패 — 명령을 직접 선택해 복사하세요', true);
-  });
-  return b;
-}
+// 클립보드 복사는 lib/clipboard.ts 로 내렸다(#6759 — 앱 화면이 core 없이 쓴다). 옛 경로로 가져가던 곳을 위해 그대로 재수출한다.
+export { copyButton, copyText } from './lib/clipboard.js';
 
 // ── 모달 오버레이 ──
 //  구 admin.overlay() 와 구 learn.overlayBox() 는 **닫기 버튼 class 하나만** 다른 같은 셸이었다

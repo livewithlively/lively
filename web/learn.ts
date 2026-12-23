@@ -1,6 +1,5 @@
 // learn.ts — 클래식 안내 표면의 소유 모듈 + 옛 UI 프리미티브 재수출 배럴.
-//  ★ 「사용 가이드」 본체는 여기 없다(#4179, 2026-09-27). 가이드는 새 셸이 직접 그리는 앱이 됐다: 화면 web/guide/app.ts ·
-//   본문 web/guide/render.ts · 도식 web/guide/figures.ts · 원고 web/docs-content.ts.
+//  ★ 「사용 가이드」 본체는 여기 없다(#4179). 가이드는 앱이다: apps/builtin/learn/ui.
 //  이 파일에 남은 화면: 클래식 「시작하기」가 쓰는 문서 셸(docsShell — start.ts) · 둘러보기 랜딩(#/start/tour) ·
 //   설치 모달(renderInstall · openInstallModal) · 온보딩 진행(#/onboarding).
 //  소비자: main.ts(라우팅) · 설치/온보딩 안내를 여는 start.ts·admin 계열.
@@ -18,14 +17,14 @@ import { loadAdmin } from './admin-rerender.js';
 //  가져갔다(admin 과는 상호 import = 순환). 지금은 ui-primitives 소유이고 아래 export 로 그대로 재수출한다.
 import { copyButton, overlayBox, skeleton, skeletonRows } from './ui-primitives.js';
 import { isGuideTourDone, isSectionDone, startGuideTour } from './guide-tour.js'; // Lively 둘러보기(#761) — 크로스탭 스포트라이트 투어
-import { guideIcon } from './guide/icon.js';   // 그림은 표(lib/icon-paths.ts) 한 벌을 읽는다
+import { icon } from './v2/icons.js';   // 그림은 표(lib/icon-paths.ts) 한 벌을 읽는다
 
 // ── 클래식 문서 셸의 머리. 「사용 가이드」로 돌아가는 길 하나만 둔다(문서 목록은 가이드 앱이 그린다). ──
 function legacyHeader(): HTMLElement {
   return el('div', { class: 'pjv-board-header lg-board-header' },
     el('div', { class: 'pjv-crumbbar' },
       el('nav', { class: 'pjv-crumbs', 'aria-label': '현재 위치' },
-        el('a', { class: 'pjv-crumb is-leaf lg-crumb-leaf', href: '#/learn' }, guideIcon('learn', 'pjv-crumb-ic lg-crumb-ic'), el('span', { class: 'pjv-crumb-label', text: '사용 가이드' })),
+        el('a', { class: 'pjv-crumb is-leaf lg-crumb-leaf', href: '#/learn' }, icon('learn', 'pjv-crumb-ic lg-crumb-ic'), el('span', { class: 'pjv-crumb-label', text: '사용 가이드' })),
         el('span', { class: 'lg-crumb-sub', text: '시작하기' }))));
 }
 

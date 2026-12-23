@@ -22,6 +22,9 @@
   "dist/node/chat-on-node.js",
   "dist/node/codex-release.js",
   "dist/node/conv-probe.js",
+  "dist/node/guest-ai.js",
+  "dist/node/guest-kit.js",
+  "dist/node/guest-login.js",
   "dist/node/harness-path.js",
   "dist/node/harness-login.js",
   "dist/node/member-ai.js",
@@ -89,6 +92,7 @@
   "dist/sessions/session-share.js",
   "dist/sessions/session-state.js",
   "dist/sessions/transcript-range.js",
+  "dist/terminal/ai-login-run.js",
   "dist/terminal/broker-client.js",
   "dist/terminal/catalog.js",
   "dist/terminal/node-codex-bin.js",
@@ -188,5 +192,7 @@
   "dist/terminal/win-launch.js",
   "dist/terminal/window-heal.js",
   "dist/agent-jobs/runner.js",
-  "dist/node/job-pane.js"
+  "dist/node/job-pane.js",
+  "dist/node/guest-files.js",
+  "dist/sessions/container-jobs.js"
 ]

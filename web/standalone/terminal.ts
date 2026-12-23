@@ -4400,18 +4400,31 @@ export function setupMobileDock(mainEl) {
   //   종전 도는 화살표는 «새로고침 같다»(원준) — 고르는 칸임을 말하는 아래 꺾쇠로 바꿨다.
   const modeKey = tbtn('', '일하는 방식 고르기', openModeSheet);
   mmodeT = el('b', { class: 'mkey-t', text: '고르기' });
-  modeKey.replaceChildren(el('span', { class: 'mkey-l', text: '모드' }), mmodeT, mIcon('mkey-caret', IC_CARET)); modeKey.classList.add('mkey-mode');
+  modeKey.replaceChildren(mIcon('mkey-arrow', ['M4 7h16M4 17h16M9 4v6M15 14v6']), mmodeT); mmodeT.classList.add('mkey-sr'); modeKey.setAttribute('aria-label', '일하는 방식 고르기'); modeKey.classList.add('mkey-mode');
   mmodeKey = modeKey; paintTermUiDeps();   // #5332 — 권한 모드가 없는 하네스(codex)면 감춘다
   //  Tab 은 뺐다 — 글은 아래 글 상자에서 쓰므로 터미널 자동 완성(Tab)이 닿을 자리가 없다(원준 «왜 필요해?»).
   //  ^C(Ctrl+C)도 뺐다(원준 2026-09-26 «그냥 필요 없을 듯, 빼 버리자») — AI 를 멈추는 건 Esc 이고, 클로드 코드는 Ctrl+C 를 두 번 받으면 꺼진다.
   mpicksEl = el('div', { class: 'mpicks', hidden: '', role: 'group', 'aria-label': '번호로 고르기' });
+  const arrowKey = (letter: string, title: string, path: string): HTMLElement => {
+    const button = key('', () => arrowSeq(letter), title);
+    button.setAttribute('aria-label', title);
+    button.append(mIcon('mkey-arrow', [path]));
+    return button;
+  };
+  const iconKey = (label: string, paths: string[], act: () => void): HTMLElement => {
+    const button = tbtn('', label, act);
+    button.setAttribute('aria-label', label); button.append(mIcon('mkey-arrow', paths));
+    return button;
+  };
   mkeysEl = el('div', { class: 'mkeys' }, mpicksEl,
-    key('Esc', '\x1b', 'Esc — AI 가 하던 일 멈추기'), key('⏎', '\r', 'Enter 만 보내기'),
-    key('↑', () => arrowSeq('A')), key('↓', () => arrowSeq('B')),
+    key('Esc', '\x1b', 'AI 작업 멈추기'), key('Enter', '\r', 'Enter 보내기'),
+    arrowKey('D', '왼쪽', 'M19 12H5M11 6l-6 6 6 6'),
+    arrowKey('A', '위쪽', 'M12 19V5M6 11l6-6 6 6'),
+    arrowKey('B', '아래쪽', 'M12 5v14M6 13l6 6 6-6'),
+    arrowKey('C', '오른쪽', 'M5 12h14M13 6l6 6-6 6'),
     modeKey,
-    key('←', () => arrowSeq('D')), key('→', () => arrowSeq('C')),
-    tbtn('복사', '화면 글자 고르기·복사', openCopySheet),
-    tbtn('붙여넣기', '클립보드 내용을 입력칸에', mobilePasteIn));
+    iconKey('화면 글자 고르기·복사', ['M9 8h11v12H9zM5 16H3V3h12v2'], openCopySheet),
+    iconKey('붙여넣기', ['M9 4H5v17h14V4h-4M9 2h6v5H9z'], mobilePasteIn));
   mcompEl = el('textarea', { class: 'mcomp', rows: '1', placeholder: '여기에 쓰고 보내기',
     autocapitalize: 'off', autocomplete: 'off', autocorrect: 'off', spellcheck: 'false', enterkeyhint: 'enter', 'aria-label': '터미널에 보낼 글' });
   msendEl = tbtn('', '보내기', mobileSend);

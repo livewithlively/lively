@@ -4,10 +4,11 @@
 //  DB 를 읽는 쪽(어느 에이전트 · 어느 리듬 · 아직 전하지 않은 피드백)은 agent-run.ts, 받는 자리는 tools-write.ts agent_define.
 
 import { choiceChange } from "./run-setup.js";
+import { currentToolName } from "../../mcp/tool-names.js";
 
 /** 리듬 한 줄 — 정기 실행 하나. cron 은 조직 시간대(기본 Asia/Seoul)의 벽시계 5칸(분 시 일 월 요일). */
 /** cron 이 빈 글이면 정해 둔 때가 없는 리듬이다 — 바깥 앱 신호(다리의 에이전트 경로) · 지금 깨우기로만 돈다(#5827 2단계 — 슬랙 리마인더가 깨우는 스크럼). */
-export interface Routine { key: string; title: string; cron: string; task_md: string; enabled: boolean; /** 한 번 실행의 시간 상한(분 · 없으면 정책 기본) */ timeout_min?: number }
+export interface Routine { key: string; title: string; cron: string; task_md: string; enabled: boolean; /** 한 번 실행의 시간 상한(분 · 없으면 정책 기본) */ timeout_min?: number; /** 이 예약을 부탁한 구성원 — 그 사람의 AI 계정부터 쓴다(#6745). 없으면 에이전트 자신의 정기 업무다. */ asked_by?: string | null }
 export const ROUTINE_TIMEOUT_MAX = 180;
 
 export const ROUTINES_MAX = 12;
@@ -66,9 +67,29 @@ export function normalizeRoutines(v: unknown, isCron: (expr: string) => boolean)
     //  #5827 2단계 — 한 번 실행의 시간 상한(분). 앱 시절 스크럼 40분 · 측정 90분이었다(격리 리뷰 2단계 R2 F5). 없으면 정책 기본.
     const tmo = r.timeout_min === undefined || r.timeout_min === null || r.timeout_min === "" ? undefined : Number(r.timeout_min);
     if (tmo !== undefined && (!Number.isInteger(tmo) || tmo < 1 || tmo > ROUTINE_TIMEOUT_MAX)) errors.push(`${at}.timeout_min 은 1~${ROUTINE_TIMEOUT_MAX} 분이다`);
-    out.push({ key, title, cron, task_md: task, enabled: r.enabled !== false, ...(tmo !== undefined && Number.isInteger(tmo) && tmo >= 1 && tmo <= ROUTINE_TIMEOUT_MAX ? { timeout_min: tmo } : {}) });
+    out.push({ key, title, cron, task_md: task, enabled: r.enabled !== false, ...(tmo !== undefined && Number.isInteger(tmo) && tmo >= 1 && tmo <= ROUTINE_TIMEOUT_MAX ? { timeout_min: tmo } : {}),
+      ...(r.asked_by === undefined ? {} : { asked_by: typeof r.asked_by === "string" && r.asked_by.trim() ? r.asked_by.trim() : null }) });
+    if (r.asked_by != null && typeof r.asked_by !== "string") errors.push(`${at}.asked_by 는 부탁한 본인의 구성원 id(또는 'me')다`);
   });
   return { routines: out, errors };
+}
+/**
+ * (순수) 예약을 부탁한 사람을 정한다(#6745) — 그 사람의 AI 계정으로 돌게 되므로 본인만 적을 수 있다. asker = 지금 부탁하는 본인(모르면 null).
+ *  · 적지 않았으면 지금 값을 잇는다. 단 본인이 아닌 사람이 할 일이나 때를 바꿨으면 지운다 — 남이 고친 일에 그 사람의 계정이 쓰이지 않게.
+ *  · 남의 이름을 적으면 받지 않는다. 이미 적혀 있던 사람은 할 일과 때가 그대로일 때만 남는다.
+ */
+export function settleAskers(next: readonly Routine[], before: unknown, asker: string | null): { routines: Routine[]; errors: string[] } {
+  const old = new Map(routineList(before).map((r) => [String(r.key), r])), errors: string[] = [];
+  const routines = next.map((r): Routine => {
+    const { asked_by: said, ...rest } = r, was = old.get(r.key), had = typeof was?.asked_by === "string" ? was.asked_by : null;
+    const kept = !!was && String(was.cron ?? "") === r.cron && String(was.task_md ?? "") === r.task_md;
+    const by = said === "me" ? asker : said;
+    if (said === "me" && !asker) errors.push(`리듬 '${r.key}' 의 asked_by — 누가 부탁하는지 확인할 수 없는 자리다. 본인이 화면이나 1:1 대화에서 적는다`);
+    if (by === undefined) return had && (kept || had === asker) ? { ...rest, asked_by: had } : rest;
+    if (by && by !== asker && !(by === had && kept)) { errors.push(`리듬 '${r.key}' 의 asked_by '${by}' — 부탁한 사람은 본인만 적을 수 있다(그 사람의 AI 계정으로 돌게 된다)${by === had ? ". 할 일이나 때를 바꾸려면 asked_by 를 비운다" : ""}`); return rest; }
+    return by ? { ...rest, asked_by: by } : rest;
+  });
+  return { routines, errors };
 }
 
 /**
@@ -213,7 +234,7 @@ const routineName = (r: RoutineLike): string => `«${String(r.title || r.key || 
 function toolsChange(before: unknown, after: unknown, known: boolean): string | null {
   const a = strs(after);
   if (!known) return `손발 ${a && a.length ? someOf(a, ", ") : toolsWord(a)}`;
-  const b = strs(before);
+  const b = strs(before)?.map(currentToolName) ?? null;
   if (a && b && a.length && b.length) {
     const add = a.filter((x) => !b.includes(x)).map((x) => `+${x}`), drop = b.filter((x) => !a.includes(x)).map((x) => `−${x}`);
     if (!add.length && !drop.length) return null;
@@ -233,7 +254,7 @@ function routinesChange(before: unknown, after: unknown, known: boolean): string
     const o = old.get(String(r.key));
     if (!o) { added.push(routineName(r)); continue; }
     old.delete(String(r.key));
-    if (["title", "cron", "task_md"].some((k) => String(o[k] ?? "") !== String(r[k] ?? ""))) changed.push(routineName(r));
+    if (["title", "cron", "task_md", "asked_by"].some((k) => String(o[k] ?? "") !== String(r[k] ?? ""))) changed.push(routineName(r));
     if ((o.enabled !== false) !== (r.enabled !== false)) (r.enabled !== false ? on : off).push(routineName(r));
   }
   const groups: Array<[string, string[]]> = [["더함", added], ["뺌", [...old.values()].map(routineName)], ["고침", changed], ["켬", on], ["끔", off]];

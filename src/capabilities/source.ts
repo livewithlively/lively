@@ -9,7 +9,7 @@ import { listSourcesPage, getSource, upsertSource, deleteSource, listUndistilled
 import { SOURCE_GROUP_FILTERS } from "../v6/source-group.js";
 import { linkKnowledgeSource, unlinkKnowledgeSource } from "../v6/knowledge-store.js";
 import { canSeeKnowledge, type Viewer } from "../v6/visibility.js";
-import { distillBatchOf } from "../org/distill/distill-batch.js";
+import { sessionTaskRules } from "../node/task-rules.js";
 // #1442 소프트캡 — 짧은 메타 필드의 길이 초과가 원문(body_md) 전체를 튕기지 않게 한다.
 import { SOFT_CAPS, applySoftCaps, softCapHint } from "./soft-cap.js";
 import { personalRootMember } from "../ingest/local-file-core.js";   // 순수 — 휴지통 목록의 «내 개인 폴더» 판정(#3778)
@@ -42,6 +42,7 @@ const sourceListInput = {
   kind: z.enum(SOURCE_KINDS).optional(),
   provenance: z.enum(["authored", "observed"]).optional(),
   q: z.string().optional(),
+  sort: z.enum(['newest', 'oldest', 'title']).optional().describe('목록 정렬: 최신순(기본), 오래된순, 이름순'),
   system: z.string().optional().describe("출처(#2423) — external_system('slack'·'github'·'local'·'discord'·'linear'·'figma'…) 또는 'authored'(사람이 직접 적어 둔 것)"),
   container: z.string().optional().describe("그 출처 안의 자리 — 슬랙 채널·깃허브 저장소·내 컴퓨터 최상위 폴더(fields.container_name)"),
   author: z.string().optional().describe("쓴 사람·올린 사람(fields.author_name)"),
@@ -70,6 +71,7 @@ const sourceList: Capability = {
           kind: query.kind ? String(query.kind) : undefined,
           provenance: query.provenance ? String(query.provenance) : undefined,
           q: query.q ? String(query.q) : undefined,
+          sort: query.sort ? String(query.sort) : undefined,
           system: query.system ? String(query.system) : undefined,
           container: query.container ? String(query.container) : undefined,
           author: query.author ? String(query.author) : undefined,
@@ -206,8 +208,8 @@ const sourceLinkKnowledge: Capability = {
     if (input.unlink) { await unlinkKnowledgeSource(input.name, input.source_id, input.relation, writeCtx); return { unlinked: true }; }
     //  #4824 — derived_from 은 연결·판정·맞추기가 한 트랜잭션이다. 단독 연결은 좁힌다(닫히는 쪽) — 증류 배치는 그 판에 쓴
     //   지식만 좁힐 수 있다(아니면 409, HttpError 그대로 나간다). 잠긴 자료로의 cites 는 더 넓은 지식에서 409.
-    const batch = input.relation === "derived_from" ? await distillBatchOf(ctx?.session) : null;
-    const r = await linkKnowledgeSource(input.name, input.source_id, input.relation, writeCtx, { batchSince: batch?.since ?? null, viewer });
+    const batch = input.relation === "derived_from" ? await sessionTaskRules(ctx?.session) : null;
+    const r = await linkKnowledgeSource(input.name, input.source_id, input.relation, writeCtx, { batchSince: batch?.rules.save?.narrowOwnOnly ? batch.since : null, viewer });
     //  #1631 — 이 자료에서 파생된 지식이 이미 있으면 그 사실을 **응답에 실어** 알린다(막지는 않는다).
     //   증류 세션이 그 자리에서 «합칠까 그대로 둘까» 를 정할 수 있어야 중복이 조용히 쌓이지 않는다.
     const visibility = r.derived?.changed

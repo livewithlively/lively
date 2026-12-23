@@ -42,10 +42,11 @@ export const HELLO_LINK = (url: string, minutes: number): string => `안녕하�
 export const LINKED_NOW = (name: string, why: string | null): string => `${LINKED_TO(name)} ${why === null ? HOW_TO_ASK : NOT_READY(why)}`;
 
 const ACCOUNT_DOWN = "지금 AI 실행 계정을 쓸 수 없어 작업을 하지 못했어요. 관리자에게 알려 주세요.";
+const ACCOUNT_LOGIN = "지금 쓸 수 있는 AI 계정이 없어 작업을 하지 못했어요. 라이블리 환경설정의 AI 계정에서 로그인하거나 관리자에게 알려 주세요.";
 const ACCOUNT_LIMIT = "AI 실행 계정의 사용 한도가 찼어요. 잠시 뒤 다시 요청하거나 관리자에게 알려 주세요.";
 const NO_EXECUTOR = "지금 작업을 실행할 수 없는 상태예요. 관리자에게 알려 주세요.";
 const ACCOUNT_TEXT: Readonly<Record<string, string>> = {
-  account_unavailable: ACCOUNT_DOWN, no_account: ACCOUNT_DOWN, consent_required: ACCOUNT_DOWN, use_not_allowed: ACCOUNT_DOWN, login_required: ACCOUNT_DOWN,
+  account_unavailable: ACCOUNT_DOWN, no_account: ACCOUNT_LOGIN, consent_required: ACCOUNT_DOWN, use_not_allowed: ACCOUNT_DOWN, login_required: ACCOUNT_LOGIN,
   unsupported: ACCOUNT_DOWN, limit_reached: ACCOUNT_LIMIT, executor_off: NO_EXECUTOR, unknown: SORRY,
   account_changed: "AI 실행 계정 설정이 바뀌어 작업을 멈췄어요. 다시 요청해 주세요.",
 };

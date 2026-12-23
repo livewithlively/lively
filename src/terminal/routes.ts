@@ -93,6 +93,7 @@ import { getMember } from "../org/store/members.js";
 import { deviceAuthUrl, validPcAction } from "../node/pc-ai.js";
 import { getNode, listNodes } from "../node/store.js";
 import { bindNodeSessionProjectOrKill } from "../node/provision-remote.js";   // #4135 — 복원된 노드 세션도 소속을 DB 에 확정한다(생성 ⑦ 과 같다)
+import { askGuestHarness, ensureGuestAwake, guestOf, guestWakeable } from "../node/guest.js";   // #6707 고객 기기의 격리 실행 환경
 import { nodeOfflineNote } from "../node/offline-note.js";   // #1849 — 오프라인 원인 추정 한 문장
 import { restoreProjectRef } from "./restore-project.js";
 import { sameIdRestoreOn } from "./restore-same-id.js";   // #4694 — 복원을 같은 세션 id 로 하나(판정 한 자리)
@@ -351,6 +352,9 @@ async function runNodesFor(me: string, rows?: Awaited<ReturnType<typeof listNode
   online: boolean; connectedAt: number | null; sessions: number; harnesses: string[]; models: ModelMenus | null;
   logins: Record<string, boolean> | null; memberProfile?: boolean; remoteAi: boolean;
   platform: string | null;
+  guest?: { state: string; reason: string | null; asleep: boolean; hostNode: string | null };
+  /** 중앙의 로그인을 빌려 쓰는 AI(#6745). */
+  lent?: string[];
 }>> {
   const live = new Map(peers.map((n) => [n.id, n]));
   return Promise.all((rows ?? await listNodes().catch(() => []))
@@ -358,7 +362,7 @@ async function runNodesFor(me: string, rows?: Awaited<ReturnType<typeof listNode
     .map(async (n) => {
       const peer = live.get(n.id);
       const op = pcOperation(me, n, peer, isSessionHostNode(n.id));
-      const remoteAi = !!op && nodeSupports(n.id, op);
+      let remoteAi = !!op && nodeSupports(n.id, op);
       const memberProfile = !nodeHostProfile(n, me);
       let logins = op === "pcAi" ? peer?.logins ?? null : null;
       if (op === "pcAiMember" && remoteAi) {
@@ -366,9 +370,17 @@ async function runNodesFor(me: string, rows?: Awaited<ReturnType<typeof listNode
         if (scoped) logins = Object.fromEntries(Object.entries(scoped).filter(([k,v]) =>
           (k === "claude" || k === "codex") && typeof v === "boolean")) as Record<string, boolean>;
       }
+      //  #6707 — 꺼 둔 격리 실행 환경도 깨울 수 있으면 고를 수 있다. 화면은 online 하나로 판정하므로 그 답에 넣고, 잠들어 있다는 것은 따로 알린다.
+      const guest = guestOf(n.guest);
+      const asleep = !peer?.online && guestWakeable(guest);
+      if (asleep) { logins = guest?.logins ?? null; remoteAi = n.owner_member === me; }   // 로그인 · 설치도 깨워서 한다(device 라우트)
+      //  #6745 — 격리 실행은 중앙에 해 둔 로그인을 빌려 쓴다. 아직 깨우지 않았거나 빌려주기 전이어도 «로그인 필요» 라고 하지 않는다.
+      const lent = guest && n.owner_member === me && n.agent_caps?.includes("lendLogin") ? await (await import("../ai-accounts/guest-login.js")).lentAis(me, guest.lent) : [];
+      if (lent.length) logins = { ...logins, ...Object.fromEntries(lent.map((k) => [k, true])) };
       return {
         id: n.id, name: n.name, kind: n.kind, shared: n.shared, mine: n.owner_member === me,
-        online: live.get(n.id)?.online ?? false, connectedAt: live.get(n.id)?.connectedAt ?? null,
+        ...(guest ? { guest: { state: guest.state, reason: guest.reason, asleep, hostNode: n.host_node ?? null } } : {}), ...(lent.length ? { lent } : {}),
+        online: (live.get(n.id)?.online ?? false) || asleep, connectedAt: live.get(n.id)?.connectedAt ?? null,
         sessions: live.get(n.id)?.sessions ?? 0,
         harnesses: nodeHarnesses(n.agent_harnesses),
         //  #5962 — 그 PC 의 AI 가 실제로 고를 수 있는 모델(hello 보고). null 이면 화면은 카탈로그(구 번들 · 꺼진 노드).
@@ -497,11 +509,12 @@ function registerTicketProfileRoutes(app: express.Express, auth: express.Request
     const peers = liveNodes();
     const pcNodes = await runNodesFor(me, rows, peers);
     const byId = new Map(pcNodes.map(n => [n.id, n]));
-    const devices = pcDevicesOf(me, rows, peers);
+    //  #6707 — 꺼 둔 격리 실행도 깨울 수 있으면 켜진 기기다. 로그인하기 전에 쉬기 시작한 기기에서 로그인할 길이 여기뿐이다.
+    const devices = pcDevicesOf(me, rows, [...peers, ...rows.flatMap((n) => { const f = byId.get(n.id); return f?.guest?.asleep ? [{ id: n.id, online: true, logins: f.logins }] : []; })]);
     res.json({ devices: devices.map(d => {
       const fact = byId.get(d.id);
       const remoteAi = fact?.remoteAi === true;
-      return { ...d, remoteAi, logins: fact?.logins ?? null, harnesses: remoteAi ? nodeHarnessList(d.id) ?? d.harnesses : d.harnesses };
+      return { ...d, remoteAi, ...(fact?.lent ? { lent: fact.lent } : {}), logins: fact?.logins ?? null, harnesses: remoteAi ? nodeHarnessList(d.id) ?? d.harnesses : d.harnesses };
     }), accounts: accounts.map((a, i) => {
       const pc = pcLoginOf(a.key, pcNodes);
       return { ...a, installed: installed[i], ...(appLogin.has(a.key) ? { appLogin: true } : {}), ...(pc ? { pc } : {}) };
@@ -623,6 +636,7 @@ function registerTicketProfileRoutes(app: express.Express, auth: express.Request
     //  #3894 — 화면이 폴링하는 동안은 사람이 그 자리 앞에 있다. 장치 인증(최대 15분) 도중에 자리가 걷히지 않게 도장을 찍는다.
     await touchHarnessSeat(userOf(req), h);
     const st = parseAiLogin(h, raw);
+    if (st.exited && st.exitCode === 0 && check?.loggedIn) await import("../org/credentials/headless-choice.js").then((m) => m.centralLoginDone(userOf(req).userId, h, true)).catch((e) => logger.warn({ err: (e as Error)?.message }, "로그인한 때 기록 실패"));
     res.setHeader("Cache-Control", "no-store");
     res.json({ ...st, loggedIn: check?.loggedIn ?? null, step: aiLoginStep(st, check?.loggedIn ?? null) });
   }));
@@ -747,6 +761,7 @@ function registerTicketProfileRoutes(app: express.Express, auth: express.Request
     res.json({ identity: accountIdentity(result?.identity, result?.identity) });
   }));
 
+  const guestInstalls = new Map<string, number>();   // #6707 — 앱에 부탁한 설치(사람 · 노드 · 작업 번호 → 시작 시각)
   // 로그아웃 = 내 자격증명 파일 삭제(재로그인으로 복구 가능). 공유 계정(비격리 codex 등)은 서비스가 409 로 막는다.
   app.post("/api/ui/me/ai-accounts/device", auth, wrap(async (req, res) => {
     res.setHeader("Cache-Control", "no-store");
@@ -758,6 +773,7 @@ function registerTicketProfileRoutes(app: express.Express, auth: express.Request
     // A shared or admin-accessible PC is not the requesting member's personal profile.
     const me = idOf(userOf(req));
     const row = await getNode(node);
+    if (row?.owner_member === me) await ensureGuestAwake(row);   // #6707 — 꺼 둔 격리 실행이면 깨운 다음에 한다
     const peer = liveNodes().find(d => d.id === node && d.online);
     if (!peer) throw new HttpError(409, "이 컴퓨터의 연결을 확인해 주세요.");
     const op = pcOperation(me, row, peer, isSelfNode(node) || isSessionHostNode(node));
@@ -765,6 +781,19 @@ function registerTicketProfileRoutes(app: express.Express, auth: express.Request
     if ((req.body.memberProfile === true) !== (op === "pcAiMember"))
       throw new HttpError(409, "기기 설정이 바뀌었어요. 기기를 다시 선택해 주세요.");
     if (!nodeSupports(node, op)) throw new HttpError(409, "선택한 컴퓨터의 라이블리를 업데이트해 주세요.");
+    //  #6707 — 격리 실행 환경에 AI 도구를 까는 일은 그 기기의 앱이 한다(공급사에서 직접 받고 해시를 확인한다). 깔리면 노드가 하네스 목록을 다시 알린다.
+    if (guestOf(row?.guest) && (action === "install" || (action === "poll" && guestInstalls.has(`${me}:${node}:${id}`)))) {
+      const key = `${me}:${node}:${id}`;
+      if (action === "install") {
+        if (!askGuestHarness(row!, ai)) throw new HttpError(409, "이 컴퓨터에서 라이블리 앱을 켠 뒤 다시 시도해 주세요.");
+        guestInstalls.set(key, Date.now());
+      }
+      const done = (nodeHarnessList(node) ?? []).includes(ai);
+      const expired = Date.now() - (guestInstalls.get(key) ?? 0) > 15 * 60_000;
+      if (done || expired) guestInstalls.delete(key);
+      res.json({ state: done ? "done" : expired ? "failed" : "running" });
+      return;
+    }
     const result = await nodeRpc<{state: string; url?: string; code?: string; paste?: boolean}>(node, op,
       op === "pcAiMember" ? { ...args, member: me } : args)
       .catch(() => { throw new HttpError(409, "선택한 컴퓨터와 연결이 끊겼어요. 다시 확인해 주세요."); });
@@ -780,6 +809,7 @@ function registerTicketProfileRoutes(app: express.Express, auth: express.Request
     const harness = String(((req.body ?? {}) as Record<string, unknown>).harness ?? "").trim();
     if (!harness) throw new HttpError(400, "harness(AI 키)가 필요합니다");
     await aiAccountLogout(userOf(req), harness);
+    await import("../org/credentials/headless-choice.js").then((m) => m.centralLoggedOut(userOf(req).userId, harness)).catch((e) => logger.warn({ err: (e as Error)?.message }, "로그아웃 기록 실패"));
     res.setHeader("Cache-Control", "no-store");
     res.json({ ok: true, accounts: await aiAccountStatus(userOf(req)) });
   }));
@@ -2291,11 +2321,16 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
       //   (실측 약 15초) 스냅샷엔 죽은 세션이 남아 있고, 종전엔 그 틈의 복원이 전부 already:true 로 끝났다 — 화면은 같은 자리에
       //   머물고 보낸 말은 없는 세션에 들어가다 실패했다(«두 번 쳐야 한다»). 그 컴퓨터가 연결돼 있으면 아래에서 직접 묻는다(gone op).
       //   묻지 못하면(오프라인·무응답) 종전대로 스냅샷을 믿는다 — 모르면 같은 세션을 둘로 만들지 않는다(#835).
+      const home = await getNode(nodeId);
+      await ensureGuestAwake(home);   // #6707 — 꺼 둔 격리 실행 환경의 세션을 다시 열면 먼저 깨운다
       const listed = nodeSessionsFor(me).some((x) => x.node?.id === nodeId && x.id === id);
       if (listed && !nodeOnline(nodeId)) { res.json({ ok: true, already: true, id, node: { id: nodeId } }); return; }
       // #1849 — "연결돼 있지 않습니다"에서 끝내지 않는다: 게이트웨이는 그 노드의 연결 이력을 갖고 있으므로
       //  **왜 그런지(잠자기 추정)와 무엇을 하면 되는지**까지 말할 수 있다. 진단 조회가 실패해도 원래 문구는 나간다.
       if (!nodeOnline(nodeId)) {
+        //  #6707 — 등록이 지워진 컴퓨터는 켜지기를 기다려도 돌아오지 않는다.
+        if (!home) throw new HttpError(409, nodeId.startsWith("guest-") ? "이 세션이 있던 격리 실행이 지워져 이어서 열 수 없습니다."
+          : "이 세션이 있던 컴퓨터의 연결이 지워졌습니다. 그 컴퓨터를 다시 연결하면 이어서 열 수 있습니다.");
         const extra = await nodeOfflineNote(nodeId).catch(() => null);
         throw new HttpError(409, "그 세션이 있던 컴퓨터(노드)가 지금 연결돼 있지 않아 복원할 수 없습니다. 노드가 켜지면 다시 시도하세요."
           + (extra ? `\n\n${extra}` : ""));

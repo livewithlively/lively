@@ -11,7 +11,6 @@
 //   이 화면과 AI 온보딩 스킬이 **같은 REST(/api/ui/me/onboarding)** 를 읽는다 → 둘이 어긋나지 않는다.
 //  ⚠ 이 페이지는 **값을 편집하지 않는다.** 케이스별로 관리탭·프로젝트로 보내는 딥링크 / 설치는 모달 런처다.
 import { api, el, renderMarkdown } from './core.js';
-import { DOC_PAGES } from './docs-content.js'; // 블록 ③ 인라인 — '이런 걸 시켜보세요'(examples) 원고 재사용
 import { docsEyebrow, docsShell, openInstallModal } from './learn.js'; // 사용 가이드 셸 + 설치 팝업(모달)
 import { isSectionDone, startGuideTour } from './guide-tour.js'; // '프로젝트 체험' — #/start/tour 와 같은 'projects' 코스
 
@@ -107,18 +106,11 @@ function blockSetup(byKey: Record<string, any>) {
     el('div', { class: 'setup-cards' }, ...cards));
 }
 
-// ── 블록 ③ 이런 걸 시켜보세요 — examples 원고를 이 블록에 인라인(#req). 옛 링크카드 3개(examples·project·tour) 폐지.
-//  '이런 걸 시켜보세요'(#/start/examples) 탭은 nav 에서 숨겼고(learn.ts DOCS_NAV), 본문이 여기로 이사했다. 원고 단일소스(docs-content.ts) 유지.
+// ── 블록 ③ 이런 걸 시켜보세요 — 원고(examples)가 가이드의 「처음 10분」으로 합쳐진 뒤(#4179) 본문이 비어 있다. 제목만 선다.
 function blockMore() {
-  const page = DOC_PAGES.find((p) => p.slug === 'examples');
-  let md = page ? page.md : '';
-  md = md.replace(/^#\s+[^\n]*\r?\n+/, '');             // 맨 위 '# 이런 걸 시켜보세요' 제목 제거 → 블록 head 가 대신
-  md = md.replace(/\r?\n+##\s*다음\s*단계[\s\S]*$/, ''); // '다음 단계' 링크 묶음 제거(#/start 안이라 불필요)
-  md = md.replace(/^>\s?/gm, '');                        // 인트로 인용부호 제거 → 리드 문단
-  md = md.replace(/^##\s/gm, '### ');                    // 하위 제목(##)을 블록 head 아래 소제목(###)으로 강등
   return el('div', { class: 'card docs-card ob-block' },
     el('div', { class: 'card-head ob-block-head' }, el('h2', { text: '③ 이런 걸 시켜보세요' })),
-    el('div', { class: 'md-rendered docs-md' }, renderMarkdown(md)));
+    el('div', { class: 'md-rendered docs-md' }, renderMarkdown('')));
 }
 
 // ── 블록 ④ 다음 — '직접 해보기'의 다음 항목으로 잇는다(#1104). 세션을 열어 본 다음 자연스러운 순서가

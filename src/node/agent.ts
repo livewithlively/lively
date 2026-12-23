@@ -9,6 +9,11 @@ import "./workspace-env.js";   // 세션 모듈이 홈과 소켓을 고정하기
 import { codexUpdater } from "./codex-release.js";
 import { selectNodeCodex } from "../terminal/node-codex-bin.js";
 import { pcAiJobs, memberAiJobs, type Provider } from "./pc-ai.js";
+import { guestFiles, guestOps } from "./guest-files.js";
+import { lendLogin, launchOnGuest } from "./guest-login.js";   // #6745 중앙이 빌려준 로그인
+import { guestMember, guestLogins, dropGuestSeat, isGuestSeat, sweepGuestSeats, warmGuest } from "./guest-ai.js";   // #6707 고객 기기의 게스트 — 로그인 CLI 는 세션 컨테이너 안에서 돈다
+import { guestKitDeps } from "./guest-kit.js";   // #6707 — 게스트의 구성원 홈에 심을 키트
+import { registerGatewayCapabilities } from "../sessions/gateway-capabilities.js";
 import { pcAccountIdentity } from "./ai-account-identity.js";
 import WebSocket from "ws";
 import os from "node:os";
@@ -37,7 +42,7 @@ import { isConfined, probeLocal } from "../terminal/path-jail.js";   // #3668 T1
 import {
   nodeWsUrl, PROTO_VER, NODE_OPS, CLOSE_SELF_NODE, encodeChanFrame, decodeChanFrame, parseMsg,
   selfUpdateBlockedForever, actionCap,
-  type GwToNodeMsg, type NodeToGwMsg, type ReqMsg,
+  type GwToNodeMsg, type NodeToGwMsg, type NodeOp, type ReqMsg,
 } from "./protocol.js";
 import { statePushKind, pushesStateAfter, singleFlightPush } from "./state-freshness.js";   // #2600 T2 d6 — «봤는데 그대로» 는 침묵이 아니라 박동 · 아웃박스 걸음은 강제 push 면제(#3773)
 // 위탁 태스크(P2) — 러너/리소스 샘플러는 중앙(게이트웨이 내장 노드)과 공유(node/tasks.ts).
@@ -366,12 +371,23 @@ async function nodeSessionAbs(id: string, sub: string, requireSub = false): Prom
 //  ★ #2600 T1 — **세션 op 는 여기서 구현하지 않는다.** `terminal/session-ops.ts` 한 곳이 갖고, 이 파일은
 //   봉투를 그대로 넘기는 전송 어댑터다. 아래 남은 case 들은 노드 전용(그 PC 의 파일·위탁 태스크·앱 워커·
 //   provision·대화 런타임)이라 세션 호스트의 몫이 아니다.
+/** #6707 고객 기기의 게스트면 파일과 대화를 그 사람의 파일 도우미로 다룬다. 못 하는 연산은 서버에 알리지 않고, 와도 하지 않는다. */
+const guest = guestMember() ? guestFiles() : null;
+const nodeOps: readonly NodeOp[] = guest ? guestOps(NODE_OPS) : NODE_OPS.filter((o) => o !== "lendLogin");   // 보통 노드는 그 컴퓨터의 로그인을 쓴다
+/** 로그인 파일이 바뀌었다 — 붙어 있으면 곧바로 다시 재서 알린다. */
+let loginsChanged: () => void = () => { /* 붙으면 스스로 잰다 */ };
 async function runOp(op: string, args: Record<string, unknown>, pcAi: ReturnType<typeof pcAiJobs>, memberAi: ReturnType<typeof memberAiJobs>): Promise<unknown> {
+  const atGuest = guest?.ops[op as NodeOp];
+  if (atGuest) return atGuest(args);
+  if (guest && !nodeOps.includes(op as NodeOp)) throw new Error(`unknown op: ${op}`);
+  if (guest && op === "list") return (await listSessionsRaw()).filter((s) => !isGuestSeat(s));   // 로그인에 쓰는 임시 자리는 보고할 때처럼 뺀다
   if (isSessionOp(op)) return runSessionOp(op, args);
   switch (op) {
     case "setKeepAwake": return changeKeepAwake(args.mode);
+    //  #6745 — 중앙에서 빌린 로그인을 둔다. 게스트만 할 줄 안다고 알린다(nodeOps). 보통 노드에 와도 그 컴퓨터의 로그인을 건드리지 않는다.
+    case "lendLogin": { if (!guest) throw new Error(`unknown op: ${op}`); const r = await lendLogin(args); loginsChanged(); return r; }
     case "pcAi": return args.action === "identity" && (args.ai === "claude" || args.ai === "codex")
-      ? { identity: await pcAccountIdentity(args.ai, nodeChildEnv()) } : pcAi.handle(args);
+      ? { identity: guestMember() ? null : await pcAccountIdentity(args.ai, nodeChildEnv()) } : pcAi.handle(args);
     case "pcAiMember": return memberAi.handle(args);
     case "stageWorkerChunk": return workerBundleStages.stage(args);
     case "startWorker": {
@@ -493,6 +509,7 @@ async function runOp(op: string, args: Record<string, unknown>, pcAi: ReturnType
         String(args.threadId ?? ""),
         Number(args.offset) || 0,
         Number(args.len) || 0,
+        guest?.transcripts,
       );
     }
     // 노드 세션 파일 릴레이(#875) — @box_dir 봉쇄(.. 탈출 거부). 노드는 멤버 본인 머신(단일 유저)이라 OS-유저 격리 없이
@@ -544,7 +561,7 @@ async function runOp(op: string, args: Record<string, unknown>, pcAi: ReturnType
       return { ok: true };
     }
     case "prompts": // '내 질문'(#875 ③) — 노드 세션의 tmux 트랜스크립트에서 사용자 프롬프트 추출(노드 로컬 ~/.claude 등).
-      return sessionPrompts(await sessionDir(String(args.id)));
+      return sessionPrompts(await sessionDir(String(args.id)), undefined, guest?.promptFiles);
     default: throw new Error(`unknown op: ${op}`);
   }
 }
@@ -672,7 +689,8 @@ function connect(): void {
       //   서버 부재(«확답으로 없음»)는 strict 여도 빈 배열이라, 세션이 정말 0개인 노드는 종전 그대로다.
       //  ⇒ 못 봤으면 **아무것도 올리지 않는다.** 스냅샷이 낡으면 게이트웨이가 스스로 소유를 되찾는다(fail-closed).
       //   이 레포가 반복해 못박은 «못 봤다 ≠ 없다» 교리(#835·#1251·#2154·#2544)의 이 자리 판이다.
-      const [rawSessions, res] = await Promise.all([listSessionsRaw({ strict: true }), sampleResources(sharedRoot().base)]);
+      const [allSessions, res] = await Promise.all([listSessionsRaw({ strict: true }), sampleResources(sharedRoot().base)]);
+      const rawSessions = guestMember() ? allSessions.filter((s) => !isGuestSeat(s)) : allSessions;
       //  #4135 — 목록 밖의 세션 토큰 파일(~/.lively/session-tokens)은 죽은 세션의 것이다 — 걷는다(best-effort).
       //   ⚠ 빈 목록으로는 걷지 않는다(sweepSessionTokenFiles 머리말 — tmux 가 잠깐 못 받은 판에 전부 지워졌다).
       //  #4931 — tmux 세대가 켜진 노드는 목록이 **세대별로** 빠질 수 있다(한 세대가 잠깐 연결을 거부하면 그 세대 세션만 빠지고 목록은
@@ -747,9 +765,10 @@ function connect(): void {
     } finally { harnessChecking = false; }
   };
 
+  const loginsOf = guestMember() ? guestLogins : detectLogins;
   //  #6237 — 깔린 AI 의 로그인을 잰다. AI 마다 다음에 잴 시각을 정한다(로그인 전: 처음 여덟 번 15초 · 그 뒤 1분 / 로그인됨: 5분).
   const measureLogins = async (keys: readonly string[]): Promise<Record<string, boolean | null>> => {
-    const { logins: got, slow } = await detectLogins(keys);
+    const { logins: got, slow } = await loginsOf(keys);
     const now = Date.now();
     for (const k of keys) {
       const v = Object.hasOwn(got, k) ? got[k] : null;
@@ -796,20 +815,22 @@ function connect(): void {
   const memberAi = memberAiJobs(() => reported, detectLogins, verifyInstalled);
   const pcAi = pcAiJobs(async (ai, action, current) => {
     if (!await verifyInstalled(ai, current, action === "install")) return false;
-    const { logins: got } = await detectLogins([ai]);
+    const { logins: got } = await loginsOf([ai]);
     if (!current() || ws.readyState !== WebSocket.OPEN) return false;
     loginRevision++;
     loginNext.delete(ai);
     loginsReported = mergeLogins(loginsReported, got, reported);
     ws.send(JSON.stringify({ t: "logins", logins: loginsReported } satisfies NodeToGwMsg));
     return action === "install" || got[ai] === (action === "login");
-  });
+  }, guestMember() ? launchOnGuest : undefined, guestMember() ? (ai) => void dropGuestSeat(ai) : undefined);
 
+  loginsChanged = () => { loginNext.clear(); void recheckLogins(); };
   const onLoginPoke = (cur: fs.Stats, prev: fs.Stats): void => {
     if (cur.mtimeMs === prev.mtimeMs) return;
     lastFullCheck = 0;
     loginNext.clear();
     void recheckHarnesses().then(() => recheckLogins());
+    if (guest) warmGuest();
   };
 
   ws.on("open", () => {
@@ -851,7 +872,7 @@ function connect(): void {
         // agentVer = 이 번들의 지문 · caps = **이 빌드가 실제로 구현한 op**(protocol.NODE_OPS — 목록과 타입이 한 출처).
         //  둘 다 없으면 게이트웨이는 "이 노드가 무엇인지·무엇을 하는지" 알 방법이 없어, 미지원을 실패와 구별 못 한다.
         //  #6097 — 노드 작업 능력(`action:<key>@<v>`)도 함께 싣는다(kit 이 아는 것만).
-        ...(AGENT_VER ? { agentVer: AGENT_VER } : {}), caps: [...NODE_OPS, ...actionCaps], harnesses,
+        ...(AGENT_VER ? { agentVer: AGENT_VER } : {}), caps: [...nodeOps, ...actionCaps], harnesses,
         // #1849 — 잠자기 억제 결과. 못 막는 구멍(gaps)까지 보내야 화면이 "왜 아직 끊기나"를 말할 수 있다.
         keepAwake: keepAwake.status,
         ...(models ? { models } : {}),
@@ -878,7 +899,7 @@ function connect(): void {
         void probeActionCaps().then((caps) => {
           if (caps.join("|") === actionCaps.join("|")) return;
           actionCaps = caps;
-          if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ t: "capsUpdate", caps: [...NODE_OPS, ...actionCaps] } satisfies NodeToGwMsg));
+          if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ t: "capsUpdate", caps: [...nodeOps, ...actionCaps] } satisfies NodeToGwMsg));
         });
       }, ACTION_CAPS_RECHECK_MS);
       //  #6218 — 붙은 뒤 새로 깔린 AI 를 알린다(hello 는 연결 때 한 번뿐이다 — 앱의 처음 설정은 노드를 켠 뒤 AI 를 깐다).
@@ -1047,6 +1068,10 @@ for (const sig of ["SIGTERM", "SIGINT"] as const) {
 }
 
 logger.info({ gw: GW_URL, node: NODE_ID || "(token-derived)" }, "노드 에이전트 시작");
+if (guestMember()) {   // #6707 고객 기기의 게스트
+  registerGatewayCapabilities({ kitSeedDeps: guestKitDeps({ gateway: GW_URL, nodeToken: TOKEN, member: guestMember() }) });
+  void sweepGuestSeats(() => listSessionsRaw());
+}
 
 // ── tmux 세대 (#4931) — «새 세션은 어느 tmux 서버에» 를 정한다. ─────────────────────────────────────
 //  **첫 tmux 호출 전에** 정한다(아래 빈 서버 정리부터 세대 규칙을 탄다). 떠 있는 세션은 그 세션이 사는 서버에서 끝까지 다뤄지고

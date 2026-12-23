@@ -152,7 +152,7 @@ await t("H4 띄우기 배선 — 판정은 OS 계정 · 확보 앞 · 확보 뒤
   assert.ok(body.length > 500, "본문을 못 잘랐다(관측 장치 확인)");
   const at = (needle: string): number => { const i = body.indexOf(needle); assert.ok(i > 0, `못 찾았다: ${needle}`); return i; };
   const seq = [
-    "const homelessWhy = homelessJobRefusal(job, o.agent ?? null);",
+    "const homelessWhy = homelessJobRefusal(job, o.agent ?? null, o.sharedSeat === true);",
     "const user = homeless ? null : await accountUser(seat);",
     "await ensureJobSeat(job, (at) => ensureSessionContainerViaRelay(",
     "const skew = homelessEnsureMismatch(homeless, made);",

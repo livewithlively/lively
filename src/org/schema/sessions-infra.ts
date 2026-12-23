@@ -105,7 +105,7 @@ export async function initSessionsInfra(pool: Pool): Promise<void> {
       ('map-unmapped-domains','미매핑 코드유닛 LLM 분류 (상시 세션 주입)','map_unmapped',1800,false,
        '상시 LLM 세션(라이블리 시드, 팀플랜 과금)에 분류 태스크를 tmux send-keys 로 주입 → 세션이 도메인 should+DDD 로 분류(propose+근거→audit). 활성화 전 params.session 에 타깃 세션 id 설정 필요 → 기본 enabled=false.'),
       ('classify-unmapped-knowledge','카테고리 붙이기 (상시 세션 주입, #982)','classify_knowledge',3600,false,
-       '증류기의 카테고리 붙이기(옛 분류) — 카테고리 0건 지식(노션 미러 등 인입분)을 상시 세션에 주입해 카테고리 전체에서 골라 붙인다(propose+근거→proposed). 미분류=recall INNER JOIN 에서 소환 불가라 편입의 핵심. 활성화 전 params.session 설정 필요 → 기본 enabled=false.'),
+       '카테고리 붙이기(옛 분류) — 카테고리 0건 지식(노션 미러 등 인입분)을 상시 세션에 주입해 카테고리 전체에서 골라 붙인다(propose+근거→proposed). 미분류=recall INNER JOIN 에서 소환 불가라 편입의 핵심. 활성화 전 params.session 설정 필요 → 기본 enabled=false.'),
       ('keepalive-managed-sessions','상시 세션 keep-alive','ensure_managed_sessions',120,true,
        'enabled 상시 세션(org_managed_session)의 tmux 세션을 보장 — 죽었으면 격리 워크스페이스에 재생성. 등록된 상시 세션 없으면 no-op.')
     ON CONFLICT DO NOTHING;
@@ -475,6 +475,10 @@ export async function initSessionsInfra(pool: Pool): Promise<void> {
     -- #6097 — 이 노드에 노드 작업 기본 켬(저장소 자동 정리 · 상민님 D1)을 깐 시각. NULL = 아직. 한 번 깔면 다시 깔지 않는다 —
     --  사람이 끄거나 지운 잡을 hello 마다 되살리지 않게(기본 켬은 부팅 시드가 아니라 이 «한 번» 의 사건이다).
     ALTER TABLE org_node ADD COLUMN IF NOT EXISTS action_defaults_at TIMESTAMPTZ;
+    -- #6707 — 고객 기기의 격리 실행 환경이면 그 상태(node/guest.ts GuestInfo). NULL = 보통 노드.
+    ALTER TABLE org_node ADD COLUMN IF NOT EXISTS guest JSONB;
+    -- #6707 — 같은 기기에서 직접 도는 노드. 화면이 둘을 한 기기로 묶는 근거다. 그 노드가 없으면 NULL.
+    ALTER TABLE org_node ADD COLUMN IF NOT EXISTS host_node TEXT;
 
     -- shared 이관(#1540) — **컬럼을 방금 만든 경우에만** 백필한다.
     --  ⚠ 조건 없이 UPDATE 로 두면, 관리자가 공유를 끈 worker 노드가 게이트웨이 재시작마다 다시 공유로
@@ -532,6 +536,9 @@ export async function initSessionsInfra(pool: Pool): Promise<void> {
   //  이 표지가 붙은 태스크만 중앙 샌드박스로 가고, 멤버 PC·워커 노드로 나가지 않는다(상민님 2026-09-16 결정).
   //  NULL = 종전 위탁(사람의 delegate_run 등).
   await pool.query(`ALTER TABLE org_task ADD COLUMN IF NOT EXISTS exec_profile TEXT`);
+  // #6744 — 이 위탁의 판에 거는 규칙(부를 수 있는 도구 · 실행 인자 · 지식 저장 규약). 모양과 읽는 법은 node/task-rules.ts.
+  //  NULL = 규칙 없음, 또는 이 칸이 생기기 전에 접수된 행.
+  await pool.query(`ALTER TABLE org_task ADD COLUMN IF NOT EXISTS run_rules JSONB`);
   // #6097 — 노드 작업(exec_profile='action')은 노드당 동시에 하나. 메모리 카운터·잡당 SELECT→INSERT 가드는 수동 [정리]·자동 잡·
   //  청/녹 이중 발사를 서로 못 보므로 DB 가 지킨다. **tenant_id 를 선두에** — 부팅마다 도는 ensureTenantColumn 이 tenant_id 없는
   //  부분 유니크를 DROP→재생성으로 바꿔 쓰며 org_task 를 잠근다(db/tenant-column.ts). 다만 새 DB 의 첫 부팅엔 tenant_id 가

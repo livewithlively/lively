@@ -1,0 +1,16 @@
+{
+  // 앱 화면 코드의 타입 검사(#6759). 산출물은 scripts/app-ui-build.mjs 가 짓는다.
+  "extends": "../web/tsconfig.json",
+  "compilerOptions": {
+    "rootDir": "..",
+    "outDir": null,
+    "noEmit": true,
+    "isolatedModules": true,
+    "verbatimModuleSyntax": true,
+    "paths": { "@lively/ui": ["../web/app-kit.ts"], "@lively/shell": ["../web/app-shell.ts"] },
+    "tsBuildInfoFile": "../.tsbuildinfo-apps-ui"
+  },
+  "files": ["../web/app-ui-modules.d.ts"],
+  "include": ["./builtin/*/ui/**/*.ts", "./builtin/*/shared/**/*.ts"],
+  "exclude": []
+}

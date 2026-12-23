@@ -6,7 +6,7 @@
 //   «말한 쪽 · 세션 · 언제» 머리 아래 앞 말 – 맞은 말 – 뒤 말이 한 가닥으로 서고, 맞은 말만 가닥 위에 파랗게 선다.
 import { api, el, toast } from './core.js';
 import { mountTranscript, setTranscriptDoor } from './sessions.js';
-import { btnOf, dropMySessions, emptyBox, errBox, ico, leftPanel, loadMySessions, pickOf, searchBox, selectOf, shellHref, skelRows, transcriptHref } from './sessions-kit.js';
+import { btnOf, dropMySessions, emptyBox, errBox, ico, leftPanel, loadMySessions, openRoute, pickOf, searchBox, selectOf, shellHref, skelRows, transcriptHref } from './sessions-kit.js';
 import { markRanges, type HitRef } from './session-history.js';
 import { dropHistRows, histBridgeOn, histLoadFailed, histScope, histScopePending, loadHistRows, PENDING_TEXT, scopedConvs } from './sessions-scope.js';
 import { histScopeOn } from './lib/hist-scope.js';
@@ -24,7 +24,7 @@ interface Picked { sid: string; node: string; name: string; hit: HitRef | null; 
 const HIT_STEP = 30, HIT_MAX = 100, RECENT_STEP = 50;
 type RoleKey = '' | 'user' | 'assistant';
 const ROLES: ReadonlyArray<{ key: RoleKey; label: string }> = [
-  { key: '', label: '누구 말이든' }, { key: 'user', label: '내 지시' }, { key: 'assistant', label: 'AI 답' },
+  { key: '', label: '전체 메시지' }, { key: 'user', label: '사용자 메시지' }, { key: 'assistant', label: 'AI 응답' },
 ];
 //  탭을 떠났다 와도, 대화록 페이지에 다녀와도 찾던 자리가 그대로다(화면이 다시 그려질 때 이 값에서 되살린다).
 const st = { q: '', period: 'all' as OmniPeriod, project: '', role: '' as RoleKey, limit: HIT_STEP, shown: RECENT_STEP, picked: null as Picked | null };
@@ -102,6 +102,12 @@ export function mountFind(host: HTMLElement, opts: { q?: string; onQuery?: (q: s
     a.addEventListener('click', (e: MouseEvent) => {
       if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) { try { sessionStorage.setItem('sessReturn', location.hash || '#/sessions'); } catch { /* */ } return; }
       e.preventDefault();
+      if (matchMedia('(max-width: 640px)').matches) {
+        try { sessionStorage.setItem('sessReturn', location.hash || '#/sessions?tab=find'); } catch { /* */ }
+        const href = transcriptHref(p.sid, p.node);
+        openRoute(href + (href.includes('?') ? '&' : '?') + 'q=' + encodeURIComponent(st.q));
+        return;
+      }
       openPicked(p, true);
     });
     return a;

@@ -1,9 +1,9 @@
 // 슬랙 맞추기(#6081)의 셈 — 화면에서 옮겨 온 슬랙 글 셈이 화면과 같은가, 자료 행을 글로 읽는가, 맞출 날을 주인의 날 밖에서만 고르는가. DB · 슬랙 없이 잰다.
 //  실행: npm run build && node dist/v6/record/scrum-slack.test.js
-//   화면 빌드 산출물(public/app/lib/agile-model.js — npm run build 가 화면까지 만든다)이 있어야 한다. 없으면 빨간불이다(두 벌을 견주는 시험이라 건너뛰지 않는다).
+//   화면 셈의 빌드 산출물(dist/builtin-apps/agile/shared/model.js — npm run build 가 만든다)이 있어야 한다. 없으면 빨간불이다(두 벌을 견주는 시험이라 건너뛰지 않는다).
 //
 //  엣지 표(행 = 단언 하나 이상)
-//   P0  화면에서 옮겨 온 셈(날짜 · 같은 일 알아보기 · 글 읽기 · 빈 날 채우기)의 선언이 화면 소스(web/lib/agile-model.ts)와 글자로 같다 — 주석 · 빈칸만 다를 수 있다.
+//   P0  화면에서 옮겨 온 셈(날짜 · 같은 일 알아보기 · 글 읽기 · 빈 날 채우기)의 선언이 화면 소스(apps/builtin/agile/shared/model.ts)와 글자로 같다 — 주석 · 빈칸만 다를 수 있다.
 //       화면 쪽을 고치고 여기로 옮기지 않으면 빨간불(엣지 표가 못 덮는 차이까지 잡는다).
 //   G1~G16  화면 시험(scripts/agile-app.test.mjs)의 «슬랙에서 가져오기» 엣지 표를 화면 빌드 · 서버 빌드 두 벌에 똑같이 돌린다 — 두 결과가 같고 기대와도 같다
 //       (글 속 사람 · 회사 이름만 중립 낱말로 바꿨다 — 같은 일 알아보기의 결과는 그대로다).
@@ -41,9 +41,9 @@ function declOf(src: string, name: string): string | null {
   return lines.slice(at, end).map((l) => l.replace(/^\s*\/\/.*$/, "").replace(/\s+\/\/\s.*$/, "")).join(" ").replace(/\s+/g, " ").trim();
 }
 {
-  const web = readFileSync(`${ROOT}web/lib/agile-model.ts`, "utf8"), srv = readFileSync(`${ROOT}src/v6/record/scrum-slack.ts`, "utf8");
+  const web = readFileSync(`${ROOT}apps/builtin/agile/shared/model.ts`, "utf8"), srv = readFileSync(`${ROOT}src/v6/record/scrum-slack.ts`, "utf8");
   const drift = PORTED.filter((n) => { const a = declOf(web, n), b = declOf(srv, n); return !a || !b || a !== b; });
-  assert.deepEqual(drift, [], `화면(web/lib/agile-model.ts)과 글자가 다른 선언: ${drift.join(", ")} — 화면 쪽 셈을 src/v6/record/scrum-slack.ts 로 다시 옮긴다`);
+  assert.deepEqual(drift, [], `화면(apps/builtin/agile/shared/model.ts)과 글자가 다른 선언: ${drift.join(", ")} — 화면 쪽 셈을 src/v6/record/scrum-slack.ts 로 다시 옮긴다`);
   //  관측 장치 — 선언을 통째로 읽었나(첫 줄만 읽고 같다고 하지 않게)
   assert.ok((declOf(srv, "slackScrumRows") ?? "").length > 1500 && (declOf(srv, "parseLines") ?? "").includes("headOf(s)") && declOf(srv, "SIM") === "export const SIM = 0.6;",
     "선언을 통째로 읽었다");
@@ -51,7 +51,7 @@ function declOf(src: string, name: string): string | null {
 }
 
 // ───────────────────────── G 화면 시험의 엣지 표를 두 벌에 ─────────────────────────
-const WEB_JS = `${ROOT}public/app/lib/agile-model.js`;
+const WEB_JS = `${ROOT}dist/builtin-apps/agile/shared/model.js`;
 assert.ok(existsSync(WEB_JS), `화면 빌드 산출물이 없다(${WEB_JS}) — npm run build(화면까지)를 먼저 돌린다`);
 const WEB: Any = await import(pathToFileURL(WEB_JS).href);
 assert.ok(typeof WEB.slackScrumRows === "function" && WEB.slackScrumRows !== (S as Any).slackScrumRows, "화면 빌드의 셈을 따로 불렀다");

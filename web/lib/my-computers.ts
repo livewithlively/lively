@@ -90,9 +90,19 @@ export interface MyComputer {
   enabled: boolean;
   online: boolean;
   lastSeen: string | null;
+  /** #6707 이 컴퓨터가 어떤 컴퓨터 안의 격리 실행이면 그 상태. 보통 컴퓨터는 null. */
+  guest: { state: string; os: string | null; at: string | null } | null;
+  /** 격리 실행이 들어 있는 컴퓨터(그 컴퓨터도 직접 연결돼 있을 때만). */
+  hostNode: string | null;
 }
 
 const str = (v: unknown): string | null => (typeof v === 'string' && v ? v : null);
+
+function guestCell(raw: unknown): MyComputer['guest'] {
+  const g = raw && typeof raw === 'object' ? raw as { state?: unknown; os?: unknown; at?: unknown } : null;
+  const state = str(g?.state);
+  return state ? { state, os: str(g?.os), at: str(g?.at) } : null;
+}
 
 /** GET /api/ui/nodes?mine=1 의 답 → 목록. 모양이 아니면 빈 목록. id 없는 줄은 버린다. 이름이 없으면 id 로 부른다. */
 export function readMyComputers(raw: unknown): MyComputer[] {
@@ -107,6 +117,7 @@ export function readMyComputers(raw: unknown): MyComputer[] {
       id, name: str(o.name) ?? id, platform: str(o.platform), awake: awakeSetting(o.keep_awake),
       //  enabled 가 빠진 줄(구 서버)은 끊었다고 말하지 않는다 — 거짓 «연결 끊음» 이 더 나쁘다.
       enabled: o.enabled !== false, online: o.online === true, lastSeen: str(o.last_seen),
+      guest: guestCell(o.guest), hostNode: str(o.host_node),
     });
   }
   return out;
@@ -142,6 +153,7 @@ export interface PcRowView { pill: string; tone: PcTone; meta: string; isThis: b
  */
 export function pcRowView(c: MyComputer, o: { thisId: string | null; thisConnected?: boolean | null; now: number }): PcRowView {
   const isThis = !!o.thisId && c.id === o.thisId;
+  if (c.guest) return guestRowView(c, o.now);
   const on = c.online || (isThis && o.thisConnected === true);
   const [pill, tone]: [string, PcTone] = !c.enabled ? ['연결 끊음', 'cut'] : on ? ['온라인', 'ok'] : ['오프라인', 'off'];
   const ago = tone === 'off' ? agoText(c.lastSeen, o.now) : null;
@@ -149,8 +161,23 @@ export function pcRowView(c: MyComputer, o: { thisId: string | null; thisConnect
   return { pill, tone, meta, isThis };
 }
 
-/** 줄 순서 — 이 PC 가 맨 위, 그다음 연결된 것, 그다음 최근에 본 것. 같으면 이름 순. */
+/** 앱은 1분마다 상태를 알린다. 이만큼 소식이 없으면 앱이 꺼진 것으로 본다(서버 node/guest.ts GUEST_FRESH_MS 와 같은 값). */
+const GUEST_FRESH_MS = 150_000;
+/** 격리 실행 줄. 쉬는 중은 꺼진 것이 아니다. 작업을 시작하면 켜진다. */
+function guestRowView(c: MyComputer, now: number): PcRowView {
+  const g = c.guest!, at = g.at ? Date.parse(g.at) : NaN, fresh = c.online || (Number.isFinite(at) && now - at < GUEST_FRESH_MS);
+  const [pill, tone]: [string, PcTone] = !c.enabled ? ['연결 끊음', 'cut'] : c.online ? ['온라인', 'ok'] : !fresh ? ['오프라인', 'off']
+    : g.state === 'idle' || g.state === 'ready' ? ['쉬는 중', 'ok'] : g.state === 'preparing' ? ['준비 중', 'off'] : g.state === 'unsupported' ? ['쓸 수 없음', 'off'] : g.state === 'off' ? ['꺼짐', 'off'] : ['준비 필요', 'off'];
+  const os = platformLabel(g.os), ago = pill === '오프라인' ? agoText(c.lastSeen, now) : null;
+  return { pill, tone, meta: [`${os ? `${os} 안의 ` : ''}격리 실행`, ago ? `마지막 연결 ${ago}` : null].filter(Boolean).join(' · '), isThis: false };
+}
+
+/** 줄 순서 — 이 PC 가 맨 위, 그다음 연결된 것, 그다음 최근에 본 것. 같으면 이름 순. 격리 실행은 그것이 들어 있는 컴퓨터 바로 아래에 둔다. */
 export function sortMyComputers(list: MyComputer[], thisId: string | null): MyComputer[] {
+  const inside = (c: MyComputer) => !!c.guest && !!c.hostNode && c.hostNode !== c.id && list.some((h) => h.id === c.hostNode && !h.guest);
+  return byRank(list.filter((c) => !inside(c)), thisId).flatMap((c) => [c, ...byRank(list.filter((g) => inside(g) && g.hostNode === c.id), thisId)]);
+}
+function byRank(list: MyComputer[], thisId: string | null): MyComputer[] {
   const rank = (c: MyComputer) => (thisId && c.id === thisId ? 0 : c.enabled && c.online ? 1 : c.enabled ? 2 : 3);
   const seen = (c: MyComputer) => (c.lastSeen ? Date.parse(c.lastSeen) || 0 : 0);
   return [...list].sort((a, b) => rank(a) - rank(b) || seen(b) - seen(a) || a.name.localeCompare(b.name, 'ko'));
@@ -174,7 +201,7 @@ export interface UsageView {
   plansAppUrl: string | null;
 }
 /** 지금 이 워크스페이스의 플랜(#6266). 한도를 걸지도 예고하지도 않은 워크스페이스면 null — 화면은 종전대로 그린다. */
-export interface PlanMeterView { used: number; limit: number | null; over: boolean; warn: boolean }
+export interface PlanMeterView { used: number; limit: number | null; over: boolean; warn: boolean; /** used 중 CPU·메모리를 늘려 더 쓴 크레딧(#6705) */ extra?: number; /** 작은 사양이라 덜 쓴 크레딧 */ saved?: number }
 export interface PlanView {
   label: string;
   /** 한도를 거는 중인가. false 면 startsAt 부터 건다 */
@@ -185,6 +212,8 @@ export interface PlanView {
   resetsAt: string | null;
   compute: PlanMeterView;
   storage: PlanMeterView;
+  /** 작은 사양의 메모리와, 그 안에서 도는 세션이 1시간에 쓰는 크레딧(#6705). 따로 세지 않는 계정 서버면 null */
+  small: { memMb: number; perHour: number } | null;
   blockMessage: string | null;
   /** #6493 — 이번 주 AI 크레딧. 옛 계정 서버(칸 없음)면 null — 칸을 그리지 않는다 */
   ai: PlanMeterView | null;
@@ -196,7 +225,7 @@ const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v)
 function readMeter(raw: unknown): PlanMeterView | null {
   if (!raw || typeof raw !== 'object') return null;
   const m = raw as Record<string, unknown>;
-  return { used: num(m.used), limit: typeof m.limit === 'number' && Number.isFinite(m.limit) ? m.limit : null, over: m.over === true, warn: m.warn === true };
+  return { used: num(m.used), limit: typeof m.limit === 'number' && Number.isFinite(m.limit) ? m.limit : null, over: m.over === true, warn: m.warn === true, ...(num(m.extra) > 0 ? { extra: num(m.extra) } : {}), ...(num(m.saved) > 0 ? { saved: num(m.saved) } : {}) };
 }
 /** 계정 서버의 plan 칸 → 화면 모양. 모양이 아니면 null. */
 export function readPlan(raw: unknown): PlanView | null {
@@ -204,9 +233,10 @@ export function readPlan(raw: unknown): PlanView | null {
   const p = raw as Record<string, unknown>;
   const compute = readMeter(p.compute), storage = readMeter(p.storage), label = str(p.label);
   if (!compute || !storage || !label) return null;
+  const s = (p.small ?? {}) as Record<string, unknown>, memMb = num(s.mem_mb), perHour = num(s.per_hour);
   return {
     label, enforced: p.enforced === true, startsAt: str(p.starts_at) ?? null, paidUntil: str(p.paid_until) ?? null, resetsAt: str(p.resets_at) ?? null,
-    compute, storage, blockMessage: p.block_compute === true ? (str(p.block_message) ?? null) : null,
+    compute, storage, small: memMb > 0 && perHour > 0 && perHour < 1 ? { memMb, perHour } : null, blockMessage: p.block_compute === true ? (str(p.block_message) ?? null) : null,
     ai: readMeter(p.ai), aiMessage: p.block_ai === true ? (str(p.ai_message) ?? null) : null,
   };
 }

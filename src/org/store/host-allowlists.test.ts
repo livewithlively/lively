@@ -11,7 +11,7 @@ import { getSourceConfig, refreshSources, resolvePgPoolSpec } from "../../db/sou
 import { secretRefVerdict } from "../../db/source-guard.js";
 import { runHttpProxyTool } from "../../mcp/dynamic-tools.js";
 import type { OrgTool } from "./tools.js";
-import { getRuntimeConfig, HOST_ALLOWLISTS, hostAllowlistRefusal, updateRuntimeConfig } from "./runtime-config.js";
+import { getRuntimeConfig, HOST_ALLOWLISTS, hostAllowlistRefusal, sessionMemoryRefusal, updateRuntimeConfig } from "./runtime-config.js";
 
 const KEY = "LIVELY_TENANT_HEADER_SECRET", SECRET = "서버만-아는-값", ENV_NAME = "T6677_SERVER_SECRET";
 const saved = process.env[KEY];
@@ -62,10 +62,10 @@ test("F4 ★ 매니지드에서 무관한 설정을 저장해도 적힌 네 목�
   assert.deepEqual(JSON.parse(String(db.writes[0][4])), ["new.example"]);
 });
 
-const save = (body: Record<string, unknown>): Promise<unknown> => {
+const save = (body: Record<string, unknown>, userId = "u"): Promise<unknown> => {
   const cap = runtimeConfigCapabilities.find((c) => c.name === "org_runtime_update");
   assert.ok(cap, "저장 도구를 못 찾았다");
-  return Promise.resolve(cap.handler(body as never, { userId: "u", scopes: ["admin"] } as never));
+  return Promise.resolve(cap.handler(body as never, { userId, scopes: ["admin"] } as never));
 };
 test("F5 ★ 매니지드에서 넷 중 하나라도 채워 저장하면 거절하고 아무것도 쓰지 않는다", async () => {
   mode(true);
@@ -123,4 +123,26 @@ test("F9b 새로 등록할 때도 거절하고, 매니지드에서는 될 수 �
 });
 test("F10 라이블리 금고를 쓰는 DB 연결은 이 판정에 걸리지 않는다", () => {
   assert.deepEqual(secretRefVerdict("s", "lively:s", []), { ok: true, vault: true });
+});
+
+// 세션의 기본 메모리는 매니지드에서 운영이 정한다(#6705) — 컴퓨팅 크레딧 1배의 기준이라, 워크스페이스가 스스로 올리면 큰 사양을 1배로 쓴다.
+const MEM = { session_memory_policy: { per_session_max_mb: 8192, per_session_high_mb: 6144 } };
+test("M1 ★ 매니지드에서 워크스페이스의 관리자는 세션 기본 메모리를 바꾸지 못하고, 함께 보낸 것도 쓰지 않는다", async () => {
+  mode(true);
+  for (const body of [MEM, { session_memory_policy: { per_session_request_mb: 64 } }, { session_memory_policy: {} }, { ...MEM, url_allowlist: ["a.example"] }]) {
+    await assert.rejects(save(body), (e) => e instanceof HttpError && e.status === 403 && /CPU와 메모리/.test(e.message), JSON.stringify(body));
+  }
+  assert.equal(db.writes.length, 0);
+});
+test("M2 계정 서버가 내려보내는 값(운영 계정)과, 이 칸이 없는 저장은 그대로 받는다", async () => {
+  mode(true);
+  await save({ ...MEM, session_reclaim_policy: { idle_ttl_minutes: 60 } }, "admin");
+  await save({ session_reclaim_policy: { idle_ttl_minutes: 60 } });
+  assert.equal(db.writes.length, 2);
+  assert.ok(db.writes[0]!.some((x) => typeof x === "string" && x.includes('"per_session_max_mb":8192')), "운영이 정한 값이 저장된다");
+});
+test("M3 자가호스팅에서는 관리자가 종전대로 정한다", async () => {
+  mode(false);
+  await save(MEM); assert.equal(db.writes.length, 1);
+  assert.deepEqual([sessionMemoryRefusal(MEM, "u", false), sessionMemoryRefusal({}, "u", true), sessionMemoryRefusal(MEM, "admin", true)], [null, null, null]);
 });

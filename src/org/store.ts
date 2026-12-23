@@ -57,7 +57,7 @@ export { mintSessionCode, exchangeSessionCode, exchangeLandingPath, SESSION_MINT
 // ── org_runtime_config(런타임 설정 단일행 + 정책 seam 출처 판정) ──
 export {
   HOOK_RELAY_DECISIONS, DEFAULT_HOOK_RELAY_DECISIONS,
-  getRuntimeConfig, updateRuntimeConfig, hostAllowlistRefusal, getUiSurface,
+  getRuntimeConfig, updateRuntimeConfig, hostAllowlistRefusal, sessionMemoryRefusal, getUiSurface,
   getEmbeddingConfigSource, getStoragePolicySource, getCallLogPolicySource,
   getSessionMemoryPolicySource, getSessionReclaimPolicySource, getDelegatePolicySource, getContextJobPolicySource,
   getOrgRecordScope, setOrgRecordScope,
@@ -88,29 +88,9 @@ export {
 } from "./store/collector-presets.js";
 export type { ResolvedPreset, PresetUpsertInput, PresetDriver } from "./store/collector-presets.js";
 
-// ── org_classifier(분류기 n개 — #1419 T4) ──
-export {
-  listClassifiers, getClassifier, classifierInbox, classifierCoverage,
-  upsertClassifier, removeClassifier, recordClassifierRun, markClassifierSeen,
-} from "./store/classifiers.js";
-export type { ClassifierRow, ClassifierUpsertInput } from "./store/classifiers.js";
-
-// ── org_manager(+finding — 관리기 4종. #1419 T5) ──
-export {
-  listManagers, getManager, upsertManager, removeManager, listFindings, upsertFinding,
-  resolveFinding, recordManagerRun, managerOverview, needsLlm, MANAGER_KIND_LABEL,
-} from "./store/managers.js";
-export type { ManagerRow, ManagerKind, ManagerUpsertInput, FindingRow } from "./store/managers.js";
-
-// ── 자동 인입 라인(org_ingest_policy · org_distiller · 게이트 관측) ──
-export {
-  listIngestPolicies, upsertIngestPolicy, removeIngestPolicy,
-  pickDistillerField, upsertDistiller, saveDistiller, removeDistiller, recordDistillerRun,
-  ingestObservability,
-} from "./store/ingest.js";
-export type {
-  IngestPolicyRow, IngestPolicyUpsertInput, DistillerUpsertInput, IngestObservability,
-} from "./store/ingest.js";
+// ── 자동 인입 라인(org_ingest_policy · 게이트 관측) ──
+export { listIngestPolicies, upsertIngestPolicy, removeIngestPolicy, ingestObservability } from "./store/ingest.js";
+export type { IngestPolicyRow, IngestPolicyUpsertInput, IngestObservability } from "./store/ingest.js";
 
 // ── db_query 접근 계층 5테이블(소스·테이블 정책·컬럼 마스크·subject key·언마스크 grant) ──
 export {

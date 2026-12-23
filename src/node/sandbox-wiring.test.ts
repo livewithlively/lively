@@ -70,9 +70,9 @@ const fn = (s: string, name: string): string => {
 
 // W4 표지 — 기본 제공 맥락 잡이 싣고, 스토어가 쓴다.
 {
-  const distill = src("src/scheduler/actions/distill.ts");
-  const classify = src("src/scheduler/actions/classify.ts");
-  const manage = src("src/scheduler/actions/manage.ts");
+  const distill = src("apps/builtin/distill/server/jobs/distill.ts");
+  const classify = src("apps/builtin/distill/server/jobs/classify.ts");
+  const manage = src("apps/builtin/distill/server/jobs/manage.ts");
   const agent = src("src/scheduler/actions/agent.ts");
   const mapb = src("src/scheduler/actions/map-bootstrap.ts");
   assert.equal((distill.match(/execProfile: "context"/g) ?? []).length, 1, "W4 증류");
@@ -100,6 +100,7 @@ const fn = (s: string, name: string): string => {
   const cand = fn(SCHED, "candidatesFor");
   assert.match(cand, /route\.central === "sandbox" \? await sandboxLeaseFor\(t\) : await leaseEnvFor\(t\)/, "W8 자격 표 가르기");
   assert.ok(cand.indexOf("schedulingRoute(") < cand.indexOf("sandboxLeaseFor("), "W8 경로가 먼저 정해진다");
+  assert.ok(/if \(row\.guest\) continue;/.test(cand) && cand.indexOf("row.guest") < cand.indexOf("nodes.push({\n      id: r.id"), "W8 (#6707) 고객 기기의 격리 실행은 위탁 후보가 아니다");
   const creds = readFileSync(path.join(ROOT, "web/admin-credentials.ts"), "utf8");
   assert.match(creds, /kind: 'codex_auth_json'[^\n]*memberOnly: true/, "W9 등록 화면 종류(개인 전용)");
   const verify = src("src/org/credentials/credential-verify.ts");

@@ -1,16 +1,17 @@
 // v2/agents-access.ts — 「에이전트」 앱의 권한 · 실행 계정 · 받는 자산 칸(#6666). 글과 셈은 lib/agents-access.ts 에 있다.
 //   · 권한 요청 카드     판정함에 선다. 에이전트가 모자란 권한을 청하면 정할 수 있는 사람에게만 보인다 — 서버가 누른 순간의 자격을 다시 본다.
 //   · 열려 있는 허용     빌려준 본인 · 허용한 사람 · 책임자 · 관리자가 보고 거둔다. 거두면 다음 도구 호출부터 막힌다.
-//   · 실행 계정        에이전트를 돌리는 모델 계정. 계정 주인은 비용을 낼 뿐이고 책임자 · 권한과는 상관없다. 남의 개인 계정은 주인이 직접 허락해야 돈다.
+//   · 실행 계정        에이전트를 돌리는 모델 계정을 쓰는 차례(#6745). 계정 주인은 비용을 낼 뿐이고 책임자 · 권한과는 상관없다. 할당은 계정 주인만, API 키는 관리자만 켠다.
 //   · 내 권한으로 읽기   본인이 켜고 끈다. 1:1 대화에서만 쓰인다.
 //   · 받는 것          시작 문구 · 스킬 · 훅 … 의 배정(org_harness_rule). 자산은 한 벌이고 배정만 바꾼다.
 import { api, el, hasScope, replaceKids, toast } from '../core.js';
 import { confirmDialog } from '../ui-primitives.js';
 import {
-  ACCESS_KIND_LABEL, AGENT_RULE_CHOICES, WITH_COMPUTER_NOTE, USE_LABEL,
-  accountKey, accountLabel, accountOptions, assetGroups, assetWhy, availabilityLine, carried, choiceDone, choiceLabel, choicesOf, consentLine, deadlineText, grantLine, optionNote,
+  ACCESS_KIND_LABEL, AGENT_RULE_CHOICES, WITH_COMPUTER_NOTE,
+  accountSteps, assetGroups, assetWhy, availabilityLine, carried, choiceDone, choiceLabel, choicesOf, deadlineText, grantLine,
 } from '../lib/agents-access.js';
-import { cardHead, chip, dot, empty, errText, head, lab, meId, sel, send, tile, who } from './agents-atoms.js';
+import { ACCOUNTS, assignNote, BRAND, type AccountsView, type Provider } from '../lib/ai-account-pane-view.js';
+import { cardHead, chip, dot, empty, errText, head, sel, send, tile } from './agents-atoms.js';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type J = any;
@@ -73,92 +74,51 @@ export function grantsTile(o: J): HTMLElement {
 }
 
 // ── 실행 계정 ───────────────────────────────────────────────────────────────────────────────────
-/** 허락하는 쓰임 — 계정 주인만 고른다. */
-function usesPicker(cur: string[], schedulesOnly = false): { node: HTMLElement; get: () => string[] } {
-  const boxes = Object.entries(USE_LABEL).filter(([value]) => !schedulesOnly || value === "own_schedules").map(([value, label]) => {
-    const b = el('input', { type: 'checkbox', 'aria-label': label }) as HTMLInputElement;
-    b.checked = cur.length ? cur.includes(value) : value === 'own_requests';
-    return { value, b, node: el('label', { class: 'ag-tool' }, b, el('span', {}, el('strong', {}, label))) };
-  });
-  return { node: el('div', { class: 'ag-tools' }, boxes.map((x) => x.node)), get: () => boxes.filter((x) => x.b.checked).map((x) => x.value) };
-}
-const OTHER = 'other-member';
-
-export function accountTile(o: J, people: J[]): HTMLElement {
-  const key = String(o.agent.key);
+export function accountTile(o: J): HTMLElement {
+  const key = String(o.agent.key), name = String(o.agent.name);
   const slot = el('div', { class: 'ag-acct' }, el('p', { class: 'ag-mute' }, '읽는 중이에요.')) as HTMLElement;
+  const button = (text: string, run: (b: HTMLButtonElement) => void, cls = ''): HTMLButtonElement => { const b = el('button', { class: `ag-btn ${cls}`, type: 'button' }, text) as HTMLButtonElement; b.addEventListener('click', () => run(b)); return b; };
   const draw = async (): Promise<void> => {
     let d: J;
     try { d = await api(agentPath(key, 'account')); }
     catch (e) { replaceKids(slot, el('p', { class: 'ag-mute' }, errText(e))); return; }
-    const av = availabilityLine(d.availability), consent = consentLine(d.view, meId(), who);
-    //  주인의 허락을 기다리는 중이면 까닭은 아래 허락 줄이 말한다 — 같은 말을 두 번 하지 않는다.
-    const lines = consent && !consent.ok ? [] : av.lines;
-    const status = el('div', { class: 'ag-li ag-acct-s' }, dot(av.tone), el('span', {}, el('strong', {}, av.head), lines.map((l) => el('small', {}, l))));
-    if (!d.view) {
-      replaceKids(slot, status, el('p', { class: 'ag-mute' }, d.connected === false ? '지금은 워크스페이스 API 키로만 돌아요.' : '어떤 계정으로 도는지는 책임자와 관리자가 봐요.'));
-      return;
-    }
-    const view = d.view;
-    const current = el('p', {}, '지금 계정 — ', el('b', {}, accountLabel(view.account, who, meId())), view.chosen ? null : ' (기본값)');
-    replaceKids(slot, current, status, consent ? el('div', { class: 'ag-li' }, dot(consent.ok ? 'live' : 'watch'), el('span', {}, el('strong', {}, consent.text))) : null,
-      consent?.mine ? ownerBox(view, consent.ok) : null, d.can_choose ? chooser(d) : null);
-  };
-  /** 계정 주인의 칸 — 허락하거나 거둔다. */
-  const ownerBox = (view: J, granted: boolean): HTMLElement => {
-    const uses = usesPicker(view.consent?.uses ?? [], view.account?.provider === 'openai');
-    const ok = el('button', { class: 'ag-btn primary', type: 'button' }, granted ? '허락 바꾸기' : '허락하기') as HTMLButtonElement;
-    ok.addEventListener('click', () => {
-      if (!uses.get().length) { toast('어디에 쓰게 할지 하나 이상 골라 주세요', true); return; }
-      void send(ok, agentPath(key, 'account/consent'), { uses: uses.get() }, '내 계정을 쓰게 허락했어요', () => void draw());
+    const av = availabilityLine(d.availability), box = el('div', {}) as HTMLElement;
+    const status = av.tone === 'live' ? null : el('div', { class: 'ag-li' }, dot(av.tone), el('span', {}, el('strong', {}, av.head), av.lines.map((l) => el('small', {}, l))));
+    if (d.connected === false) { replaceKids(slot, status, el('p', { class: 'ag-mute' }, '지금은 워크스페이스 API 키로만 돌아요.')); return; }
+    const drop = (id: string, text: string) => button('해제', async (b) => {
+      if (await confirmDialog({ title: `${text} 할당을 해제할까요?`, danger: true, confirmText: '해제', cancelText: '취소', message: `이 계정으로 하던 ${name}의 일이 멈춰요.` })) void send(b, `${ACCOUNTS}/unassign`, { id, agent: key }, '할당을 해제했어요', () => void draw());
     });
-    const no = el('button', { class: 'ag-btn', type: 'button' }, granted ? '거두기' : '허락하지 않기') as HTMLButtonElement;
-    no.addEventListener('click', async () => {
-      if (granted && !(await confirmDialog({ title: '내 계정을 거둘까요?', danger: true, confirmText: '거두기', cancelText: '취소', message: '이 계정으로 돌던 일이 멈춰요. 다른 계정으로 넘어가지 않아서, 새 계정을 고를 때까지 에이전트가 답하지 못해요.' }))) return;
-      void send(no, agentPath(key, 'account/revoke'), {}, granted ? '거뒀어요' : '허락하지 않았어요', () => void draw());
-    });
-    return el('div', { class: 'ag-acct-o' }, el('small', { class: 'ag-mute' }, '이 에이전트가 내 계정을 쓸 수 있는 일'), uses.node, el('div', { class: 'ag-judge-f' }, ok, no));
-  };
-  /** 책임자 · 관리자의 칸 — 계정을 고른다. 다른 구성원의 개인 계정은 고른 뒤 그 사람이 허락해야 돈다. */
-  const chooser = (d: J): HTMLElement => {
-    const opts = accountOptions(d.view, d.choices ?? [], who), cur = accountKey(d.view.account);
-    const pick = sel([...opts.map((x) => ({ value: x.key, label: `${x.label}${optionNote(x, cur)}` })), { value: OTHER, label: '다른 구성원의 개인 계정…' }], cur, '실행 계정');
-    const members = people.filter((m) => m?.id && m.id !== meId());
-    const person = sel([{ value: '', label: '구성원 고르기' }, ...members.map((m) => ({ value: String(m.id), label: String(m.display_name || m.id) }))], '', '계정 주인');
-    const uses = usesPicker([]), scheduled = usesPicker([], true);
-    const usesBox = el('div', {}, el('small', { class: 'ag-mute' }, '이 에이전트가 내 계정을 쓸 수 있는 일'), uses.node, scheduled.node) as HTMLElement;
-    const note = el('p', { class: 'ag-mute' }) as HTMLElement;
-    const save = el('button', { class: 'ag-btn primary', type: 'button', disabled: 'true' }, '이 계정으로 바꾸기') as HTMLButtonElement;
-    const chosen = (): J => (pick.value === OTHER ? (person.value ? { kind: 'member', provider: 'anthropic', memberId: person.value } : null) : opts.find((x) => x.key === pick.value)?.account ?? null);
-    const paint = (): void => {
-      const a = chosen(), mine = a?.kind === 'member' && a.memberId === meId();
-      person.hidden = pick.value !== OTHER;
-      usesBox.hidden = !(mine && accountKey(a) !== cur);
-      const codex = a?.provider === 'openai';
-      uses.node.hidden = codex;
-      scheduled.node.hidden = !codex;
-      save.disabled = !a || accountKey(a) === cur;
-      note.textContent = codex ? '내가 책임자인 에이전트가 내 컴퓨터에서 실행하는 정기 업무에만 쓸 수 있어요. 연결이 끊기거나 한도가 차면 실행을 멈춰요.' : pick.value === OTHER || a?.kind === 'member'
-        ? `개인 계정은 계정 주인이 직접 부탁한 일과 직접 만든 정기 업무에만 쓸 수 있어요.${mine ? '' : ' 주인이 허락하기 전에는 돌지 않아요.'} 여럿이 함께 쓰는 에이전트라면 워크스페이스 API 키나 공용 구독을 고르세요.`
-        : a?.kind === 'shared' ? '관리자가 AI 계정에서 팀용으로 등록한 Claude와 ChatGPT 중 실행 환경에 맞는 구독을 순서대로 써요. 한도가 차거나 로그인이 풀리면 다음 구독으로 이어 가고, 모두 안 되면 멈추고 알려요. Pro · Max · Ultra 구독은 Claude 약관상 여러 사람의 일에 쓸 수 없어요.'
-          : '고른 계정을 쓸 수 없게 되면 멈추고 알려요. 다른 계정으로 저절로 넘어가지 않아요.';
+    const act = (k: string): HTMLElement | null => {
+      if (k === 'assigned') return button('내 계정 할당', (b) => void pick(d, box, b));
+      if (k !== 'keys' || !d.is_admin) return k === 'keys' ? el('small', { class: 'ag-mute' }, d.keys ? '켜짐' : '꺼짐') : null;
+      const sw = el('input', { type: 'checkbox', class: 'ag-sw', 'aria-label': `${name}에게 API 키를 쓰게 하기` }) as HTMLInputElement;
+      sw.checked = d.keys === true;
+      sw.addEventListener('change', async () => {
+        sw.disabled = true;
+        try { await post(agentPath(key, 'account/keys'), { on: sw.checked }); toast(sw.checked ? '켰어요. 구독을 쓸 수 없을 때 API 키로 돌아요' : '껐어요. 구독을 쓸 수 없으면 멈추고 알려요'); }
+        catch (e) { toast(errText(e), true); }
+        void draw();
+      });
+      return sw;
     };
-    pick.addEventListener('change', paint); person.addEventListener('change', paint);
-    save.addEventListener('click', () => {
-      const a = chosen();
-      if (!a) return;
-      const mine = a.kind === 'member' && a.memberId === meId();
-      const allowed = a.provider === 'openai' ? scheduled.get() : uses.get();
-      if (mine && !allowed.length) { toast('어디에 쓰게 할지 하나 이상 골라 주세요', true); return; }
-      void send(save, agentPath(key, 'account'), { account: a, expected_version: d.view.version, ...(mine ? { uses: allowed } : {}) },
-        a.kind === 'member' && !mine ? '바꿨어요. 계정 주인이 허락하면 돌기 시작해요' : '바꿨어요', () => void draw());
-    });
-    paint();
-    return el('div', { class: 'ag-acct-c' }, el('div', { class: 'ag-f-row' }, lab('바꿀 계정', pick), lab('', person)), usesBox, note, el('div', { class: 'ag-judge-f' }, save));
+    replaceKids(slot, status, el('div', { class: 'ag-list' }, accountSteps(d).map((x, i) => el('div', { class: 'ag-li ag-ord' }, el('em', {}, String(i + 1)),
+      el('span', {}, el('strong', {}, x.title), x.lines.map((l) => el('small', { class: l.bad ? 'bad' : '' }, l.text, l.id ? drop(l.id, l.text.split(' · ')[0]!) : null))), act(x.key)))), box);
+  };
+  /** 내 계정 할당 — 고르고(하나면 고를 것이 없다), 약관을 한 번 말한 뒤에 부른다. 누르는 순간이 동의다. */
+  const pick = async (d: J, box: HTMLElement, opener: HTMLButtonElement): Promise<void> => {
+    let v: AccountsView;
+    opener.disabled = true;
+    try { v = await api(ACCOUNTS) as AccountsView; } catch (e) { toast(errText(e), true); return; } finally { opener.disabled = false; }
+    const p = d.provider as Provider, has = new Set(((d.assigned ?? []) as J[]).filter((x) => x.state?.code !== 'changed').map((x) => x.id)), list = v.mine.filter((x) => x.provider === p && !has.has(x.id) && x.state !== 'none' && x.state !== 'login');
+    if (!list.length) { toast(v.mine.some((x) => has.has(x.id)) ? '내 계정은 이미 할당했어요' : `먼저 환경설정의 «AI 계정»에서 ${BRAND[p]}에 로그인해 주세요`, true); return; }
+    const which = list.length > 1 ? sel(list.map((x) => ({ value: x.id, label: `내 ${x.name || BRAND[p]}` })), list[0]!.id, '할당할 내 계정') : null;
+    const close = (): void => { replaceKids(box); opener.focus(); };
+    const go = button('할당', (b) => void send(b, `${ACCOUNTS}/assign`, { id: which?.value ?? list[0]!.id, agent: key }, `내 ${BRAND[p]}를 할당했어요`, () => void draw()), 'primary');
+    replaceKids(box, el('div', { class: 'ag-acct-o' }, el('strong', {}, `내 ${BRAND[p]}를 ${name}에 할당할까요?`), which, el('p', { class: 'ag-mute' }, assignNote(p)), el('div', { class: 'ag-judge-f' }, button('취소', close), go)));
+    go.focus();
   };
   void draw();
-  return tile('', head('실행 계정', 'cn-key', ''),
-    el('p', { class: 'ag-mute' }, '이 에이전트를 돌리는 모델 계정이에요. 계정 주인은 비용을 낼 뿐이고, 책임자가 되거나 자기 권한을 빌려주지 않아요.'), slot);
+  return tile('', head('실행 계정', 'cn-key', ''), slot);
 }
 
 // ── 내 권한으로 읽기 ─────────────────────────────────────────────────────────────────────────────

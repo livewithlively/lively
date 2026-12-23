@@ -327,6 +327,12 @@ await t("P1~P7 자동 규칙 — 노드 0 중앙 · 켜진 내 것 · 꺼지면 
   assert.equal(chooseConnectPlace([N("sh", { harnesses: ["shell"] })], "").nodeId, "", "P7 AI 를 못 띄우는 노드는 후보가 아니다");
 });
 
+await t("P7b (#6707) 직접 도는 내 컴퓨터가 있으면 격리 실행은 나중이다 · 격리 실행뿐이면 그것 · 공유 컴퓨터보다는 먼저", () => {
+  const g = N("guest-1", { guest: { state: "ready" }, sessions: 9, connectedAt: 9 });
+  assert.equal(chooseConnectPlace([g, N("mac")], "").nodeId, "mac"); assert.equal(chooseConnectPlace([g, N("mac")], "", "guest-1").nodeId, "mac");
+  assert.equal(chooseConnectPlace([g, N("mac", { online: false })], "").nodeId, "guest-1"); assert.equal(chooseConnectPlace([g, N("box", { mine: false, sessions: 99 })], "").nodeId, "guest-1");
+});
+
 await t("P8~P11b 설정값 — central 은 중앙 · 켜진 설정 노드 우선 · 못 쓰면 규칙으로 돌아오고 까닭(offline · gone · no-ai)", () => {
   assert.equal(chooseConnectPlace([N("mac")], "central").nodeId, "", "P8 늘 중앙을 골랐는데 노드에서 연다");
   assert.equal(chooseConnectPlace([N("mac", { sessions: 50 }), N("shared", { mine: false })], "shared").nodeId, "shared", "P9 설정 노드(1등 아님)를 따르지 않는다");

@@ -3,7 +3,7 @@
 import { parseCodexAuth } from "../org/credentials/codex-auth.js";
 import type { AgentJobRow } from "../agent-jobs/store.js";
 import { agentJobMcpOnly, agentJobNode, agentJobRecordAgent, agentJobRunSegment, agentJobSharedSeat } from "../agent-jobs/store.js";
-import { CONFIG_DIR_PLACEHOLDER, type RunnerJob } from "../agent-jobs/runner.js";
+import { CONFIG_DIR_PLACEHOLDER, TOKEN_UNTIL_ENV, type RunnerJob } from "../agent-jobs/runner.js";
 import { itemsPool } from "../db/client.js";
 import { HttpError } from "../http-error.js";
 import type { AgentAccounts } from "./account.js";
@@ -18,22 +18,25 @@ type HomeFile = NonNullable<RunnerJob["home"]>[number];
 type Job = Pick<AgentJobRow, "id" | "account_kind" | "account_member" | "harness">;
 const accountOf = async (job: Job): Promise<ReturnType<typeof accountOfJob>> => accountOfJob(job, job.account_kind === "subscription" && (await agentJobSharedSeat(job.id)));
 
-/** 이 에이전트 작업을 아직 돌려도 되나 — 실행 계정의 지정이 바뀌었거나 허락이 거둬졌으면 던진다(배차 직전 · 도는 동안 감시가 부른다). */
-export async function assertAccountStillAllowed(job: Job, agentKey: string, accounts: Pick<AgentAccounts, "stopReason">): Promise<void> {
-  const why = await accounts.stopReason(agentKey, await accountOf(job));
+/** 이 에이전트 작업을 아직 돌려도 되나 — 그 계정의 할당이나 승격이 풀렸거나 주인이 나갔으면 던진다(배차 직전 · 도는 동안 감시가 부른다). lending = 토큰을 주기 직전. */
+export async function assertAccountStillAllowed(job: Job, agentKey: string, accounts: Pick<AgentAccounts, "stopReason">, lending = false): Promise<void> {
+  const seg = await segmentOfJob(job.id), run = seg ? await getRun(itemsPool, inId("r", seg.runId)!) : null;
+  const why = await accounts.stopReason({ agentKey, account: await accountOf(job), requester: run?.requester ?? null, ...(lending ? { lending } : {}) });
   if (why) throw new HttpError(409, why);
 }
 
 /**
- * 개인 · 공용 구독으로 도는 홈 없는 작업의 판 env — 그 사람의 접근 토큰만 빌리고 설정 폴더는 비어 있다. 토큰은 판의 하네스 env 에만 있고 작업 행 · 명령줄 · 로그에 남지 않는다.
+ * 구독으로 도는 홈 없는 작업의 판 env — 그 계정의 접근 토큰만 빌리고 설정 폴더는 비어 있다. 토큰은 판의 하네스 env 에만 있고 작업 행 · 명령줄 · 로그에 남지 않는다.
  *  빌리지 못하면 던진다(그 작업은 돌지 않는다) — 다른 계정이나 공용 키로 바꾸지 않는다.
  */
-export async function leasedEnv(memberId: string, lease: (memberId: string) => Promise<string | null>): Promise<Record<string, string>> {
+export async function leasedEnv(memberId: string, lease: (memberId: string) => Promise<string | null>, until: number | null = null): Promise<Record<string, string>> {
   const token = await lease(memberId);
   if (!token) throw new Error("AI 연결 필요 — 지정한 계정의 Claude 로그인을 빌리지 못했습니다");
   return {
     CLAUDE_CODE_OAUTH_TOKEN: token, ANTHROPIC_API_KEY: "", ANTHROPIC_AUTH_TOKEN: "", ANTHROPIC_BASE_URL: "", CLAUDE_CONFIG_DIR: CONFIG_DIR_PLACEHOLDER,
     DISABLE_TELEMETRY: "1", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+    //  몇 시간짜리 토큰이면 끝나는 때를 판에 알린다 — 그 전에 새 토큰을 청한다(runner TOKEN_UNTIL_ENV).
+    ...(until !== null ? { [TOKEN_UNTIL_ENV]: String(until) } : {}),
   };
 }
 

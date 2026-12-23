@@ -135,7 +135,7 @@ let omniIcon = null, binProjIcon = null;
   ok(/glyph\(projGlyph\(12\), 'v2-app-inst-project-ic'\)/.test(app), "Q2 홈 고정 세션의 프로젝트 단추(12px) = 작은 과녁");
   ok(/l\.pid \? glyph\(projGlyph\(16\), 'v2-ptl-ic'\) : glyph\('projNone', 'v2-ptl-ic'\)/.test(cut(SIDE, "function renderSessions(", "\n}\n")), "Q2 세션 목록 사이드바의 프로젝트 줄(16px) = 과녁, 없으면 점선 원");
   ok(/k\.startsWith\('p:'\) \? \[ICONS\.proj\]/.test(TABS) && !/k\.startsWith\('p:'\) \? \[ICONS\.folder\]/.test(TABS), "Q2 탭(15px)의 프로젝트 = 과녁");
-  ok(/guideIcon\('proj', 'gd-node-ic'\), el\('b', \{ text: '프로젝트: 가을 메뉴 출시' \}\)/.test(read("web/guide/figures.ts")), "Q2 가이드 그림의 「프로젝트: 가을 메뉴 출시」(17px) = 과녁");
+  ok(/guideIcon\('proj', 'gd-node-ic'\), el\('b', \{ text: '프로젝트: 가을 메뉴 출시' \}\)/.test(read("apps/builtin/learn/ui/figures.ts")), "Q2 가이드 그림의 「프로젝트: 가을 메뉴 출시」(17px) = 과녁");
 }
 
 // ── Q3 프로젝트 없음 · 기타 ──
@@ -184,7 +184,7 @@ let pjv = null, dash = null;
   {
     const files = [];
     const walk = (dir) => { for (const n of readdirSync(join(root, dir))) { const p = dir + "/" + n; if (statSync(join(root, p)).isDirectory()) walk(p); else if (/\.ts$/.test(n)) files.push(p); } };
-    walk("web");
+    walk("web"); walk("apps/builtin");
     const callers = files.filter((f) => /['"]projtask['"]/.test(read(f)));
     ok(!has("projtask") && callers.length === 0, "Q4 옛 projtask(폴더 안 태스크)는 표에도 부르는 곳에도 없다", callers.join(","));
   }
@@ -228,7 +228,7 @@ let pjv = null, dash = null;
   {
     const files = [];
     const walk = (dir) => { for (const n of readdirSync(join(root, dir))) { const p = dir + "/" + n; if (statSync(join(root, p)).isDirectory()) walk(p); else if (/\.ts$/.test(n)) files.push(p); } };
-    walk("web");
+    walk("web"); walk("apps/builtin");
     const callers = files.filter((f) => /['"]projMove['"]/.test(read(f)));
     ok(!has("projMove") && callers.length === 0, "M1 옛 projMove(작은 과녁과 화살표)는 표에도 부르는 곳에도 없다", callers.join(","));
     ok(has("sessMove") && has("goto") && ICONS.sessMove !== ICONS.goto && /z$/i.test(ICONS.sessMove.trim()), "M2 sessMove 는 닫힌 굵은 화살표이고 얇은 화살표(goto)와 다른 그림이다");

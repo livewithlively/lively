@@ -9,8 +9,9 @@ name: release-mobile
 #  (포크 · 커뮤니티 빌드가 막히지 않게). 각 잡 첫머리에 자격 유무를 요약에 적는다.
 #
 # 필요한 시크릿 — 없는 것은 그 단계만 건너뛴다:
-#   iOS    APPLE_API_KEY(.p8 내용 — BEGIN/END 줄 포함) · APPLE_API_KEY_ID · APPLE_API_ISSUER(UUID) — 데스크톱 공증과 같은 App Store Connect 키.
-#          ⚠ 자동 서명(배포 인증서 · 프로비저닝 생성)과 업로드에는 그 키의 권한이 Admin(또는 App Manager + 인증서 접근)이어야 한다.
+#   iOS    APPLE_API_KEY(.p8 내용) · APPLE_API_KEY_ID · APPLE_API_ISSUER(UUID) — App Store Connect 업로드 키.
+#          IOS_DISTRIBUTION_P12(base64) · IOS_DISTRIBUTION_P12_PASSWORD · IOS_DISTRIBUTION_PROFILE(base64) — 앱스토어 배포 자격.
+#          배포 인증서·프로파일은 작업별 임시 키체인에 설치하고 서명·운영 푸시 권한을 검증한 IPA만 업로드한다.
 #          권한이 모자라면 아카이브 단계가 «Cloud signing permission» 류로 실패하고, 아래 «실패 까닭» 스텝이 그 사실을 적는다.
 #          APPLE_TEAM_ID(없으면 L5WYS6HJC3 — 데스크톱 서명 «Developer ID Application: SANGMIN YOON (L5WYS6HJC3)» 의 팀).
 #          App Store Connect 에 번들 io.lvly.app 의 «앱» 이 먼저 있어야 업로드가 받힌다(앱 만들기는 API 가 못 한다 — 사람이 화면에서 한다).
@@ -24,6 +25,11 @@ on:
     tags: ['mobile-v*']
   workflow_dispatch:          # 서명 · 업로드만 따로 확인하거나 QA 판을 뽑을 때
     inputs:
+      platform:
+        description: '빌드할 앱 — all | ios | android'
+        type: choice
+        options: [all, ios, android]
+        default: all
       target:
         description: '계정 서버 — prod(운영 app.lvly.io) | qa(qa.lvly.io)'
         type: choice
@@ -79,7 +85,8 @@ jobs:
 
   ios:
     needs: prepare
-    runs-on: macos-latest
+    if: github.event_name == 'push' || inputs.platform != 'android'
+    runs-on: macos-26-intel
     env:
       LIVELY_APP_VERSION: ${{ needs.prepare.outputs.version }}
       LIVELY_BUILD_NUMBER: ${{ needs.prepare.outputs.build }}
@@ -114,7 +121,10 @@ jobs:
         run: |
           #  Capacitor 9 는 Xcode 26 · iOS 26 SDK 로 짓는다(로컬 실측: Xcode 26.2). 러너에 여러 판이 있으면 가장 새 26 을 쓴다.
           X="$(printf '%s\n' /Applications/Xcode_26*.app | grep -v '\*' | sort -V | tail -1 || true)"
-          if [ -n "$X" ]; then sudo xcode-select -s "$X"; fi
+          if [ -n "$X" ]; then
+            export DEVELOPER_DIR="$X/Contents/Developer"
+            echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
+          fi
           xcodebuild -version
 
       - name: 의존성 · 셸 · 동기화
@@ -137,7 +147,18 @@ jobs:
           grep -q "BEGIN PRIVATE KEY" "$HOME/private_keys/AuthKey_${APPLE_API_KEY_ID}.p8" \
             || { echo "::error::APPLE_API_KEY 가 .p8 내용(BEGIN/END 줄 포함)이 아니다"; exit 1; }
 
-      - name: 아카이브 · 업로드 (서명)
+      - name: 배포 서명 자격 준비
+        if: steps.cred.outputs.ok == 'true'
+        working-directory: mobile
+        shell: bash
+        env:
+          IOS_DISTRIBUTION_P12: ${{ secrets.IOS_DISTRIBUTION_P12 }}
+          IOS_DISTRIBUTION_P12_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_P12_PASSWORD }}
+          IOS_DISTRIBUTION_PROFILE: ${{ secrets.IOS_DISTRIBUTION_PROFILE }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: bash scripts/ios-distribution-keychain.sh install
+
+      - name: 아카이브 · 배포 서명 · 업로드
         if: steps.cred.outputs.ok == 'true'
         working-directory: mobile
         shell: bash
@@ -148,43 +169,47 @@ jobs:
           UPLOAD: ${{ needs.prepare.outputs.upload }}
         run: |
           TEAM="${APPLE_TEAM_ID:-L5WYS6HJC3}"
-          AUTH=(-allowProvisioningUpdates
-                -authenticationKeyPath "$HOME/private_keys/AuthKey_${APPLE_API_KEY_ID}.p8"
-                -authenticationKeyID "$APPLE_API_KEY_ID"
-                -authenticationKeyIssuerID "$APPLE_API_ISSUER")
-          #  자동 서명 — 키로 배포 인증서 · 프로비저닝(푸시 권한 포함)을 Xcode 가 만들거나 찾는다.
+          #  개발 인증서 없이 아카이브한 뒤 설치한 배포 인증서와 앱스토어 프로파일로 서명한다.
           #  로그는 파일로 받고 요지만 보인다 — 실패면 «실패 까닭» 스텝이 그 파일에서 까닭을 찾는다.
           set +e
           xcodebuild archive \
             -project ios/App/App.xcodeproj -scheme App -configuration Release \
             -destination 'generic/platform=iOS' \
             -archivePath "$RUNNER_TEMP/App.xcarchive" \
-            "${AUTH[@]}" \
             DEVELOPMENT_TEAM="$TEAM" CODE_SIGN_STYLE=Automatic \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
             MARKETING_VERSION="$LIVELY_APP_VERSION" CURRENT_PROJECT_VERSION="$LIVELY_BUILD_NUMBER" \
             > "$RUNNER_TEMP/ios-archive.log" 2>&1
           rc=$?
           set -e
           grep -E "error:|ARCHIVE (SUCCEEDED|FAILED)" "$RUNNER_TEMP/ios-archive.log" | tail -40 || true
           [ "$rc" -eq 0 ] || { echo "::error::아카이브 실패 — 아래 «실패 까닭» 을 본다"; exit 1; }
-          MODE="export"
-          [ "$UPLOAD" = "true" ] && MODE="upload"
-          #  upload = App Store Connect 로 곧장(TestFlight 에 나타난다) · export = .ipa 로만
+          export LIVELY_SIGNING_TEAM="$TEAM"
+          python3 scripts/prepare-ios-export.py stage
           set +e
           xcodebuild -exportArchive \
             -archivePath "$RUNNER_TEMP/App.xcarchive" \
-            -exportOptionsPlist "ios/export/ExportOptions-$MODE.plist" \
+            -exportOptionsPlist "$RUNNER_TEMP/ios-distribution-export.plist" \
             -exportPath "$RUNNER_TEMP/ios-export" \
-            "${AUTH[@]}" \
             > "$RUNNER_TEMP/ios-export.log" 2>&1
           rc=$?
           set -e
-          grep -E "error:|Upload|EXPORT (SUCCEEDED|FAILED)" "$RUNNER_TEMP/ios-export.log" | tail -40 || true
-          [ "$rc" -eq 0 ] || { echo "::error::내보내기($MODE) 실패 — 아래 «실패 까닭» 을 본다"; exit 1; }
-          if [ "$MODE" = upload ]; then
-            echo "- iOS: App Store Connect 로 올렸다 — 판 $LIVELY_APP_VERSION ($LIVELY_BUILD_NUMBER). TestFlight 처리 후 심사 제출은 App Store Connect 에서" >> "$GITHUB_STEP_SUMMARY"
+          grep -E "error:|EXPORT (SUCCEEDED|FAILED)" "$RUNNER_TEMP/ios-export.log" | tail -40 || true
+          [ "$rc" -eq 0 ] || { echo "::error::배포 서명 내보내기 실패"; exit 1; }
+          python3 scripts/prepare-ios-export.py verify
+          if [ "$UPLOAD" = true ]; then
+            IPA=("$RUNNER_TEMP"/ios-export/*.ipa)
+            set +e
+            xcrun altool --upload-app --type ios -f "${IPA[0]}" \
+              --apiKey "$APPLE_API_KEY_ID" --apiIssuer "$APPLE_API_ISSUER" \
+              > "$RUNNER_TEMP/ios-upload.log" 2>&1
+            rc=$?
+            set -e
+            grep -E "UPLOAD|Upload|No errors|Error|error" "$RUNNER_TEMP/ios-upload.log" | tail -30 || true
+            [ "$rc" -eq 0 ] || { echo "::error::업로드 응답 실패 — 재업로드 전에 Apple API에서 빌드 처리 여부를 조회한다"; exit 1; }
+            echo "- iOS: 서명·푸시 권한을 검증한 판 $LIVELY_APP_VERSION ($LIVELY_BUILD_NUMBER)을 App Store Connect에 올렸다" >> "$GITHUB_STEP_SUMMARY"
           else
-            echo "- iOS: 서명한 .ipa 를 산출물로 남겼다(업로드 안 함)" >> "$GITHUB_STEP_SUMMARY"
+            echo "- iOS: 서명과 푸시 권한을 검증한 .ipa를 산출물로 남겼다" >> "$GITHUB_STEP_SUMMARY"
           fi
 
       - name: 아카이브 (서명 없이)
@@ -214,6 +239,14 @@ jobs:
             && echo "::error::같은 판에 같은 빌드 번호가 이미 올라가 있다 — 다시 돌리면 실행 번호가 올라 새 빌드 번호가 된다."
           tail -60 "$RUNNER_TEMP"/ios-*.log 2>/dev/null || true
 
+      - name: 임시 서명 자격 정리
+        if: always()
+        shell: bash
+        run: |
+          if [ -f mobile/scripts/ios-distribution-keychain.sh ]; then
+            bash mobile/scripts/ios-distribution-keychain.sh cleanup
+          fi
+
       - name: 산출물 (iOS)
         if: always()
         uses: actions/upload-artifact@v4
@@ -226,6 +259,7 @@ jobs:
 
   android:
     needs: prepare
+    if: github.event_name == 'push' || inputs.platform != 'ios'
     runs-on: ubuntu-latest
     env:
       LIVELY_APP_VERSION: ${{ needs.prepare.outputs.version }}

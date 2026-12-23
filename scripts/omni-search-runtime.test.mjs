@@ -58,7 +58,7 @@
 //  A17 세션 기록이 서버에 없으면(404) «아직 올라오지 않았다» 고 말하고 기억하지 않는다(다시 고르면 다시 묻는다) · 다른 종류의 404 는 «볼 수 없는 항목»
 //  A19 자료가 오는 동안 누른 Enter 는 버려지지 않는다 — 다 오면 첫 줄을 연다 / «결과 더 보기» 뒤에도 고른 줄은 그대로 · 개수는 다시 묻지 않는다
 //      / ‹ › 는 Tab 길에 없다(누르면 사라져 초점이 샌다 — 키보드는 Shift+↑↓) / 한글 입력기의 첫 키(Process)도 입력칸으로
-//  A18 태블릿(넓고 손가락) — 첫 누름은 고르기(미리보기), 고른 줄을 다시 누르면 연다 / 폰 — 줄을 누르면 판이 올라오고 Esc 는 판만 내린다
+//  A18 태블릿(넓고 손가락) — 첫 누름은 고르기(미리보기), 고른 줄을 다시 누르면 연다 / 폰 — 결과를 한 번 누르면 바로 연다
 // 검색 품질(#4530, 원준 2026-10-05 «결국 세션을 해야함» · «어느정도 이상 되는 애들 찾고 그 다음은 시간순 정렬이 맞지않나»):
 //  Q1  서버가 «덜 맞는다»(weak) 고 한 세션은 맨 위 셋에도 시간 줄에도 끼지 않는다 — 가장 최근 것이어도 날짜 묶음 아래 «덜 맞는 결과» 에
 //  Q2  덜 맞는 줄의 둘째 줄 앞에 왜 그런지 — «‘물소’ 없음» · «‘층 시험’ (으)로 찾음» · «AI 가 잠깐 한 말»
@@ -660,16 +660,10 @@ async function PAGE_MAIN() {
     nT = OPENED.length;
     rowEl("슬랙 검색 설계")?.click();
     await sleep(320);
-    R.sheet = { up: !!$(".v2-omni-card.sheet"), opened: OPENED.length - nT, pv: pvShape()?.t || "" };
-    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
-    await sleep(40);
-    R.sheet.afterEsc = { up: !!$(".v2-omni-card.sheet"), open: OM.omniIsOpen() };
-    rowEl("슬랙 검색 설계")?.click();
-    await sleep(60);
-    $(".v2-omni-grab")?.click();
-    R.sheet.afterGrab = !!$(".v2-omni-card.sheet");
+    R.sheet = { up: !!$(".v2-omni-card.sheet"), opened: OPENED.length - nT, open: OM.omniIsOpen() };
+    await search("슬랙");
     const nNew = NEWSESS.length;
-    rowEl("«슬랙» 로 새 세션 시작")?.click();   // 안을 읽을 것이 없는 줄은 폰에서도 바로 한다
+    rowEl("«슬랙» 로 새 세션 시작")?.click();
     await sleep(40);
     R.sheet.cmd = NEWSESS.length - nNew;
     MQ.narrow = false;
@@ -1026,8 +1020,8 @@ check(/프로젝트.*에는 없고 다른 종류에 있습니다/.test(R.noneGo?
   "A16 이 탭이 비었고 다른 종류에 있으면 «전체에서 N개 보기» 로 건넌다", JSON.stringify(R.noneGo));
 check(!!R.touch?.pick && R.touch.opened1 === 0 && R.touch.sel === R.touch.pick && R.touch.pv === R.touch.pick && R.touch.open === true && R.touch.opened2 === 1,
   "A18 태블릿 — 첫 누름은 고르기(미리보기) · 고른 줄을 다시 누르면 연다", JSON.stringify(R.touch));
-check(R.sheet?.up === true && R.sheet.opened === 0 && R.sheet.pv === "슬랙 검색 설계" && R.sheet.afterEsc.up === false && R.sheet.afterEsc.open === true && R.sheet.afterGrab === false && R.sheet.cmd === 1,
-  "A18 폰 — 줄을 누르면 판이 올라온다(열지 않는다) · Esc·손잡이는 판만 내린다 · 명령 줄은 바로 한다", JSON.stringify(R.sheet));
+check(R.sheet?.up === false && R.sheet.opened === 1 && R.sheet.open === false && R.sheet.cmd === 1,
+  "A18 폰 — 결과를 한 번 누르면 바로 열고 검색을 닫는다 · 명령도 바로 실행한다", JSON.stringify(R.sheet));
 check(R.tabKey?.on === "sess" && R.tabKey.focus === true && JSON.stringify(R.tabKey.badges) === JSON.stringify(["세션"]) && !(R.tabKey.reqs || []).some((l) => /search|similar|sources/.test(l)) && R.tabBack === "all",
   "A8 Tab = 다음 탭(세션) · 다시 묻지 않는다 · 초점은 입력칸 · Shift+Tab = 앞 탭", JSON.stringify({ k: R.tabKey, back: R.tabBack }));
 //  #5568 — 「외부 앱 연결」 이 앱 표의 줄이 되어(설명에 «슬랙») 바로 가기 줄이 하나 늘었다: 분류 하나 + 앱 하나 = 304 → 305.

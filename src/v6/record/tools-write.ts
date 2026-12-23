@@ -11,9 +11,10 @@ import { ONBOARDING_CREATE_NOTE, DEFAULT_KEEPS, fail, missing, pick, num, day, a
 import { isSlackTransport } from "../../org/bridge/plan.js";
 import { limitsToolsValid } from "./denied-tools.js";
 import { choiceDiff, nextChoice, runChoiceOf, type RunChoice } from "./run-setup.js";
-import { normalizeTools, normalizeRoutines, normalizeRequesters, normalizeWrites, effectiveRequesters, personMayRequest, CHARTER_MAX, INSTRUCTIONS_MAX, FEEDBACK_MAX, type Requester, type WriteScope } from "./agent-spec.js";
+import { normalizeTools, normalizeRoutines, settleAskers, normalizeRequesters, normalizeWrites, effectiveRequesters, personMayRequest, CHARTER_MAX, INSTRUCTIONS_MAX, FEEDBACK_MAX, type Requester, type WriteScope } from "./agent-spec.js";
 import { AGENT_RECORD_APP_ID } from "./enabled.js";
 import { isBuiltinToolName } from "../../mcp/mcp-surface.js";
+import { currentToolName } from "../../mcp/tool-names.js";
 import { isValidCron } from "../../scheduler/cron-expr.js";
 import { insertMetricDef, ensureMeasureCron } from "./measure.js";
 import { agentToolNames } from "./agent-run.js";
@@ -175,11 +176,11 @@ export function registerWrites(def: Def): void {
     //  손발은 게이트웨이 도구 전체에서 고른다(#5827 1단계) — 앱 문맥 도구 · 관리자 · 실행 환경 범위 도구 · 기록 도구(늘 켜짐)는 받지 않는다.
     if (i.tools !== undefined) {
       const allowed = await agentToolNames();
-      const r = normalizeTools(i.tools, (n) => isBuiltinToolName(n) && allowed.has(n)); tools = r.tools; bad.push(...r.errors);
+      const r = normalizeTools(Array.isArray(i.tools) ? i.tools.map((n: unknown) => (typeof n === 'string' ? currentToolName(n) : n)) : i.tools, (n) => isBuiltinToolName(n) && allowed.has(n)); tools = r.tools; bad.push(...r.errors);
     }
     if (i.like_member !== undefined && (typeof i.like_member !== 'boolean' || !cur || !(await isDefaultAgent(q, cur.id)))) bad.push('like_member(구성원과 같은 기본 도구)는 기본 에이전트에서만 true · false 로 정한다');
     let routines: unknown[] | undefined;
-    if (i.routines !== undefined) { const r = normalizeRoutines(i.routines, isValidCron); routines = r.routines; bad.push(...r.errors); }
+    if (i.routines !== undefined) { const r = normalizeRoutines(i.routines, isValidCron), s = settleAskers(r.routines, cur?.routines, c.asker ?? null); routines = s.routines; bad.push(...r.errors, ...s.errors); }
     if (typeof i.charter_md === 'string' && i.charter_md.length > CHARTER_MAX) bad.push(`charter_md 는 ${CHARTER_MAX.toLocaleString()}자까지다(${i.charter_md.length.toLocaleString()}자) — 자세한 방법은 instructions_md 에 적는다`);
     if (i.instructions_md !== undefined && typeof i.instructions_md === 'string' && i.instructions_md.length > INSTRUCTIONS_MAX)
       bad.push(`instructions_md 는 ${INSTRUCTIONS_MAX.toLocaleString()}자까지다(${i.instructions_md.length.toLocaleString()}자)`);

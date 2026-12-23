@@ -48,6 +48,23 @@ async function rejectedWithoutTmux(args: unknown, what: string): Promise<void> {
   assert.deepEqual(h.events, [], `${what} 에 tmux 를 불렀다 — 거절은 «아무것도 안 했다» 여야 받는 쪽이 다시 할 수 있다`);
 }
 
+// ── 키 하나(press · #6707) ───────────────────────────────────────────────────
+
+test("★ 키 하나 — 세션을 확인하고 그 키만 누른다. psmux 에는 코드포인트로 준다", async () => {
+  for (const key of ["Escape", "Enter"]) { const h = fakeHost(); assert.deepEqual(await runOutboxStep({ step: "press", id: ID, key }, h.deps), { ok: true }); assert.deepEqual(h.events, ["has-session", `send-keys ${key}`]); }
+  const w = fakeHost(); await runOutboxStep({ step: "press", id: ID, key: "Escape" }, { ...w.deps, bin: "psmux" }); assert.deepEqual(w.events, ["has-session", "send-keys 0x1b"]);
+});
+test("★ 키 하나 — 어디서 멈췄는지 말한다. 끝난 세션과 답이 없는 것을 가르고, 누르다 실패한 것은 «안 눌렀다» 로 말하지 않는다", async () => {
+  const at = async (fail: (a: string[]) => Error | null) => { const h = fakeHost({ fail }); return [await runOutboxStep({ step: "press", id: ID, key: "Escape" }, h.deps), h.events.length]; };
+  assert.deepEqual(await at((a) => (a[0] === "has-session" ? goneErr() : null)), [{ ok: false, at: "check", reach: "gone" }, 1]);
+  assert.deepEqual(await at((a) => (a[0] === "has-session" ? killedErr() : null)), [{ ok: false, at: "check", reach: "unknown" }, 1]);
+  assert.deepEqual(await at((a) => (isKey("Escape")(a) ? goneErr() : null)), [{ ok: false, at: "key" }, 2]);
+});
+test("★ 키 하나 — 정해 둔 두 키가 아니면 아무것도 누르지 않고 거절한다", async () => {
+  for (const key of [undefined, null, "", "escape", "C-c", "Down", "Enter Enter", ["Escape"], { toString: () => "Escape" }]) await rejectedWithoutTmux({ step: "press", id: ID, key }, `키 ${JSON.stringify(key)}`);
+  await rejectedWithoutTmux({ step: "press", id: " ", key: "Escape" }, "빈 세션 id");
+});
+
 // ── 치기(type) ──────────────────────────────────────────────────────────────
 
 test("★ P1 치기 — 세션 확인이 «세션 없음» 이면 none/gone, 글자는 한 번도 안 보낸다", async () => {

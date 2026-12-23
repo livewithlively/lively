@@ -40,7 +40,6 @@ import {
   jobSessionId, noNul, parseAnswers, parseBootFailure, parseRunnerReport, parseSteps, projectFolderCwd, sharedSeatJobRefusal, sweepDecision, timeoutSecOf, APP_ID_RE, JOB_SESSION_ID_RE,
   ASK_MARKS, DRAFT_GAP_MS, DRAFT_MAX, DRAFT_MIN, PRUNE_BATCH, PRUNE_ROUNDS_MAX, TRANSCRIPT_GZ_MAX, TRANSCRIPT_RAW_MAX, type AgentJobStep, agentOfFolder,
 } from "./plan.js";
-import { linkedSource } from "../ai-runs/plan.js";
 import { MODEL_RE, RUNNER_SOURCE, TOOL_SEARCH_MIN, WORK_DIR_PLACEHOLDER, claudeJobArgv, codexScheduleArgv, type Effort, type RunnerJob } from "./runner.js";
 import { BROKER_GATEWAY, type PaneView } from "./surface.js";
 import type { AgentJobAuthRow, AgentJobRow, AgentJobSummaryRow, NewAgentJob } from "./store.js";
@@ -68,7 +67,7 @@ export interface AgentJobDeps {
    * 이 작업을 아직 돌려도 되나 — 실행 계정이 활성 구성원이고, 앱 작업이면 그 사람이 그 앱을 쓸 수 있나(보임 · 켜짐 · 동의).
    *  «안 된다» 는 HttpError 로 던진다(띄우기 직전 · 도는 동안 감시). 그 밖의 던짐은 «판정을 못 했다»(DB 가 잠깐 막힘)다.
    */
-  assertJobAllowed(job: Pick<AgentJobRow, "id" | "harness" | "app_id" | "account_member" | "account_kind" | "requester" | "project_id" | "cwd">): Promise<void>;
+  assertJobAllowed(job: Pick<AgentJobRow, "id" | "harness" | "app_id" | "account_member" | "account_kind" | "requester" | "project_id" | "cwd" | "homeless">): Promise<void>;
   /** 이 게이트웨이가 판의 말을 듣기 시작한 시각(프로세스 시작, ms) — 재기동 직후 무응답 판정을 보류하는 기준. */
   listeningSince(): number;
   /** 작업 AI 의 라이블리 MCP 토큰 — 앱 작업이면 앱 토큰(구성원 권한 ∩ 앱 동의), 아니면 그 멤버 토큰. 만료 = 작업 상한 + 여유.
@@ -83,6 +82,8 @@ export interface AgentJobDeps {
   /** 하네스에 더 줄 env(#4488 — API 키 실행의 프록시 주소 · 실행 토큰 · 빈 설정 폴더). 없으면 빈 객체. 던지면 그 작업은 돌지 않는다.
    *  at — 판이 보는 게이트웨이 주소와 실을 워크스페이스(#5082 paneView — 프록시도 그 아래 · 그 워크스페이스로). */
   jobEnv?(job: AgentJobRow, at: { gateway: string; workspace: string | null }): Promise<Record<string, string>>;
+  /** #6745 빌린 접근 토큰으로 도는 작업에 줄 새 토큰 — 띄울 때와 같은 판정을 다시 지난다. 아직 없으면 null(조금 뒤 다시 청한다), 기다려도 오지 않으면 HttpError. until = 그 토큰이 끝나는 때(ms · 모르면 null). */
+  renewToken?(jobId: number): Promise<{ token: string; until: number | null } | null>;
   /** 하네스의 시스템 지시(#5082 앱 판 지시 — 작업 행에 실린 글 · 앱 AI 실행이 접수 때 부른 사람의 판에서 읽어 함께 적는다). 없으면 null.
    *  던지면 그 작업은 돌지 않는다(실린 지시를 못 읽은 채 돌리지 않는다). */
   jobSystem?(job: AgentJobRow): Promise<string | null>;
@@ -201,9 +202,11 @@ export interface SubmitInput {
 
 /** 작업 한 줄의 공통 칸 — 목록과 하나 보기가 같은 이름으로 싣는다. */
 function jobHead(r: AgentJobSummaryRow | AgentJobRow): Record<string, unknown> {
+  //  #6745 토큰만 빌린 남의 계정 — 누구의 계정인지는 싣지 않는다(비용을 내는 사람일 뿐이다 · ai-runs/service.head 와 같다).
+  const lent = r.homeless === true && r.account_kind === "subscription" && r.account_member !== r.requester;
   return {
     id: r.id, status: r.status, label: r.label, app_id: r.app_id, project_id: r.project_id, cwd: r.cwd,
-    requester: r.requester, account: r.account_kind === "subscription" ? { kind: "subscription", member: r.account_member } : { kind: r.account_kind },
+    requester: r.requester, account: lent ? { kind: "subscription", shared: true } : r.account_kind === "subscription" ? { kind: "subscription", member: r.account_member } : { kind: r.account_kind },
     harness: r.harness, model: r.model, timeout_sec: r.timeout_sec,
     //  #4891 — 사람 홈 없는 작업 컨테이너에서 돌았나(앱 서버가 보낸 에이전트 작업).
     homeless: r.homeless === true,
@@ -504,6 +507,8 @@ export async function onBoot(id: number, presented: string, d: AgentJobDeps): Pr
   }
   const slug = d.workspaceSlug();
   //  #6667 컴퓨터를 쓰는 에이전트 — 내장 도구를 연다. 그 에이전트의 폴더에서 도는 것이 아니면 앱 폴더(다른 작업과 나눠 쓴다)가 아니라 이 작업만의 빈 폴더에서 돈다.
+  //  #6745 계정의 토큰만 빌린 앱 작업도 입력을 열어 둔다 — 도는 중에 토큰이 끝나 가면 새것으로 바꿔 넣는다(runner). 넣을 말은 없어 첫 턴이 끝나면 닫힌다.
+  const streaming = live || (booted.homeless && booted.account_kind === "subscription" && booted.harness === "claude");
   const computer = live && !mcpOnly && !booted.bare, ownTranscript = bundledTranscript(booted.account_kind, d, booted.homeless || live);
   //  단발(bare)은 MCP 도 싣지 않는다 — 도구 없이 글만.
   const mcp: Record<string, unknown> | null = booted.bare ? null : { mcpServers: { lively: { type: "http", url: `${view.gateway}/mcp`,
@@ -511,8 +516,8 @@ export async function onBoot(id: number, presented: string, d: AgentJobDeps): Pr
   logger.info({ job: booted.id, session: booted.session_id, bare: booted.bare, account: booted.account_kind, appInstructions: system ? system.length : 0, files: kit.files.length, computer, mcpOnly, toolCeiling: toolCeiling == null ? null : toolCeiling.length, effort }, "[agent-job] 판이 섰다");
   return {
     id: booted.id, secret: callback.secret, code: RUNNER_SOURCE,
-    argv: booted.harness === "codex" ? codexScheduleArgv(booted.model, effort) : claudeJobArgv({ model: booted.model, effort, resume: booted.resume_conversation, mcp: !booted.bare, bare: booted.bare, system: !!system, mcpOnly, live, computer: computer ? { hooks: kit.hooks } : null, skills: kit.files.length > 0, search: (toolCeiling?.length ?? 0) > TOOL_SEARCH_MIN }),
-    prompt: booted.prompt, ...(booted.harness === "codex" ? { codex: true, teamCodex: linkedSource(booted.account_member ?? "") === "codex" && await d.store.agentJobSharedSeat(booted.id) } : live ? { live: true, draft: { min: DRAFT_MIN, max: DRAFT_MAX, gapMs: DRAFT_GAP_MS, asks: ASK_MARKS } } : {}), mcp, env, cwd: computer && !agentOfFolder(booted.cwd) ? WORK_DIR_PLACEHOLDER : view.cwd, ...(system ? { system } : {}), ...(kit.files.length ? { files: kit.files } : {}),
+    argv: booted.harness === "codex" ? codexScheduleArgv(booted.model, effort) : claudeJobArgv({ model: booted.model, effort, resume: booted.resume_conversation, mcp: !booted.bare, bare: booted.bare, system: !!system, mcpOnly, live: streaming, computer: computer ? { hooks: kit.hooks } : null, skills: kit.files.length > 0, search: (toolCeiling?.length ?? 0) > TOOL_SEARCH_MIN }),
+    prompt: booted.prompt, ...(booted.harness === "codex" ? { codex: true } : streaming ? { live: true, ...(live ? { draft: { min: DRAFT_MIN, max: DRAFT_MAX, gapMs: DRAFT_GAP_MS, asks: ASK_MARKS } } : {}) } : {}), mcp, env, cwd: computer && !agentOfFolder(booted.cwd) ? WORK_DIR_PLACEHOLDER : view.cwd, ...(system ? { system } : {}), ...(kit.files.length ? { files: kit.files } : {}),
     ...(computer ? { computer: kit.browser ? { browser: kit.browser } : {}, ...(kit.home?.length ? { home: kit.home } : {}) } : {}),
     timeoutMs: booted.timeout_sec * 1000, tickMs: live ? LIVE_TICK_MS : TICK_MS, tailMax: TAIL_MAX, resultMax: RESULT_TEXT_MAX, stderrMax: STDERR_TAIL_MAX, stepsMax: STEPS_MAX, stepInputMax: STEP_INPUT_MAX,
     //  #5101 API 키 작업(#5082 도커 실행면이면 구독 작업도)만 — 끝에 대화 기록 묶음을 올린다(빈 설정 폴더 · 덮은 projects/ 가 끝나면 사라진다 ·
@@ -603,7 +608,7 @@ export async function onBootFailed(id: number, presented: string, body: unknown,
 const readIdsOf = (v: unknown): number[] => (Array.isArray(v) ? v.filter((x): x is number => Number.isSafeInteger(x) && (x as number) > 0).slice(0, 200) : []);
 
 /** 판의 박동 — 진행 꼬리를 싣고 취소 요청을 돌려준다. 대화 실행의 작업이면(#6667) 더 넣을 말도 돌려준다. */
-export async function onTick(id: number, presented: string, body: unknown, d: AgentJobDeps): Promise<{ cancel: boolean; inputs?: Array<{ id: number; text: string }> }> {
+export async function onTick(id: number, presented: string, body: unknown, d: AgentJobDeps): Promise<{ cancel: boolean; inputs?: Array<{ id: number; text: string }>; token?: string; token_until?: number | null; token_gone?: true }> {
   await authed(id, presented, "secret", d);
   const b = (body && typeof body === "object" ? body : {}) as Record<string, unknown>;
   const tail = typeof b.tail === "string" ? noNul(b.tail).slice(-TAIL_MAX) : "";
@@ -611,11 +616,17 @@ export async function onTick(id: number, presented: string, body: unknown, d: Ag
   if (!r) throw new HttpError(410, "끝난 작업입니다");
   const steps = parseSteps(b.steps);
   await saveSteps(id, steps, d);
-  if (b.live !== true || !d.conversation) return r;
+  //  #6745 빌린 토큰이 끝나 가거나 끊겼다 — 새 토큰을 준다. 아직 없으면 비워 둔다(판이 잠시 뒤 다시 청한다). 기다려도 오지 않으면(승격이 풀렸다 · 로그인이 없다)
+  //   그렇다고 말한다 — 판이 기다리지 않고 인증 실패로 끝내 다음 계정으로 잇는다.
+  const next = b.renew === true && !r.cancel && d.renewToken ? await d.renewToken(id).catch((e) => { logger.warn({ job: id, err: (e as Error)?.message }, "[agent-job] 새 토큰을 빌리지 못했다"); return e instanceof HttpError ? "gone" as const : null; }) : null;
+  if (next && next !== "gone") logger.info({ job: id, until: next.until ? new Date(next.until).toISOString() : null }, "[agent-job] 도는 작업의 토큰을 바꾼다");
+  const token = next === "gone" ? { token_gone: true as const } : next ? { token: next.token, token_until: next.until } : {};
+  if (b.live !== true || !d.conversation) return { ...r, ...token };
+  //  hold = 토큰이 끊겨 새것을 기다리는 판 — 지금 넣으면 그 말의 턴도 실패한다. 이어진 뒤의 박동에 싣는다(#6745).
   //  말을 못 전해도 박동은 받는다 — 전하지 못한 말은 남아 있다가 다음 박동이나 다음 구간이 싣는다.
-  const inputs = await d.conversation.tick(id, { read: readIdsOf(b.read), tool: (steps ?? []).filter((x) => !x.ended_at).at(-1)?.name ?? null, take: !r.cancel, draft: r.cancel ? [] : parseAnswers(b.draft) })
+  const inputs = await d.conversation.tick(id, { read: readIdsOf(b.read), tool: (steps ?? []).filter((x) => !x.ended_at).at(-1)?.name ?? null, take: !r.cancel && b.hold !== true, draft: r.cancel ? [] : parseAnswers(b.draft) })
     .catch((e) => { logger.warn({ job: id, err: (e as Error)?.message }, "[agent-job] 대화 실행의 말을 전하지 못했다 — 다음 박동에 다시 본다"); return []; });
-  return inputs.length ? { ...r, inputs } : r;
+  return { ...r, ...token, ...(inputs.length ? { inputs } : {}) };
 }
 
 /** 판이 보낸 도구 호출 단계를 적는다 — 곁기록이라 못 적어도 박동 · 결과 보고를 막지 않는다(결과 보고가 실패하면 답이 사라진다). 안 보냈거나(옛 판) 비었으면 그대로 둔다.

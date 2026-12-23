@@ -1,0 +1,14 @@
+{
+  // 앱 서버 코드의 타입 검사(#6759). 산출물은 scripts/build-apps.mjs 가 파일마다 옮겨 짓는다 — 앱은 src/ 의 타입을 보지만 src/ 를 함께 짓지는 않는다.
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "rootDir": "..",
+    "outDir": null,
+    "noEmit": true,
+    "sourceMap": false,
+    "isolatedModules": true,
+    "tsBuildInfoFile": "../.tsbuildinfo-apps"
+  },
+  "include": ["./*/*/server/**/*.ts", "./*/*/shared/**/*.ts"],
+  "exclude": []
+}

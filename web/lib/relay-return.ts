@@ -44,6 +44,13 @@ export function relayLandingCopy(r: RelayReturn): { title: string; sub: string; 
 const MARK_OK = '<svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.2 4.2L19 7"/></svg>';
 const MARK_ERR = '<svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M12 6.5v7"/><path d="M12 17.5v.01"/></svg>';
 
+/** (#6748) 평소 브라우저에서 [허용] 한 사람이 앱으로 돌아가는 단추 — 고정 주소다(앱은 보던 화면 그대로 앞으로 온다). */
+export function appOpenLink(doc: Document, primary = true): HTMLElement {
+  const a = doc.createElement('a');
+  a.className = `btn ${primary ? 'btn-primary ' : ''}v2-relay-close`; a.setAttribute('href', 'lively://open'); a.textContent = '라이블리 앱 열기';
+  return a;
+}
+
 /** 로그인 게이트 대신 결과 한 장을 그린다(새 셸의 결과 화면과 같은 틀 · 40-v2.css .v2-relay-*). */
 export function renderPublicRelayLanding(doc: Document, r: RelayReturn): void {
   const c = relayLandingCopy(r);
@@ -62,6 +69,7 @@ export function renderPublicRelayLanding(doc: Document, r: RelayReturn): void {
   card.setAttribute('role', 'status');
   card.append(mark, node('h1', 'v2-relay-title', c.title), node('p', 'v2-relay-sub', c.sub));
   if (c.err) card.append(node('p', 'v2-relay-err', c.err));
+  card.append(appOpenLink(doc));
   const page = node('div', 'v2-relay-page');
   page.append(card);
   root.className = 'v2-relay-landing';

@@ -213,7 +213,7 @@ async function currentPackageFiles(app: store.OrgApp): Promise<{ files: AppFile[
   if (isBuiltinSource(app.source)) {
     const dir = builtinAppDir(app.id);
     if (await hasPackageDir(dir)) {
-      const folder = await readPackageDir(dir);
+      const folder = await readPackageDir(dir, { builtin: true });
       return isOverrideSource(app.source) ? { files: overlayFiles(folder, stored), from: "folder+db" } : { files: folder, from: "folder" };
     }
   }
@@ -1249,7 +1249,7 @@ const appRevert: Capability = {
         const dir = builtinAppDir(id);
         if (ver.origin === "builtin" && builtinLineage && (await hasPackageDir(dir))) {
           //  원본으로 — 폴더(지금 실린 릴리스)에서 빌트인으로 재설치. 덮어쓰기 표식이 걷힌다.
-          const loaded = await loadAppPackage(dir);
+          const loaded = await loadAppPackage(dir, { builtin: true });
           await installLoadedApp(loaded, { kind: "builtin" }, wctx(user, ctx), { keepTables, protect });
           //  떠 둔 원본 판은 처음 고친 날의 릴리스다. 그 사이 릴리스가 올랐으면 방금 깐 것과 다르다 — 원본 판을 **지금 깐 것**으로 맞춘다
           //   (안 맞추면 판 이력에 «지금» 이 없고, 다음 되돌리기가 원본을 한 벌 더 떠 둔다). 실패해도 되돌리기 자체는 끝났다(로그만).

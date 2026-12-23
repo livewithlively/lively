@@ -244,11 +244,13 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - run: npm ci
+        working-directory: desktop
+      - uses: ./.github/actions/guest-runner
       - name: 설치기 빌드 (서명·게시 없음)
         shell: bash
         working-directory: desktop
         run: |
-          npm ci
           npm run icon
           npx electron-builder --win --x64 --publish never
       - name: 설치 → 업데이트 → 삭제 실물 시험
@@ -268,11 +270,13 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - run: npm ci
+        working-directory: desktop
+      - uses: ./.github/actions/guest-runner
       - name: QA 설치기 빌드 (서명·게시 없음)
         shell: bash
         working-directory: desktop
         run: |
-          npm ci
           npm run icon
           npx electron-builder --win --x64 --publish never --config electron-builder.qa.cjs
       - name: QA 설치 → 업데이트 → 삭제 실물 시험

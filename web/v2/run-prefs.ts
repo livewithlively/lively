@@ -31,6 +31,10 @@ export interface RunNode {
   logins?: Record<string, boolean> | null;
   // #6314 — 실행 OS(process.platform). 세션 제목 Windows pane 제외의 근거. 구 게이트웨이는 생략.
   platform?: string | null;
+  /** #6707 — 내 맥·윈도우 안의 격리 실행 환경. asleep = 꺼 두었지만 고르면 켜진다(그때 online 은 참이다). hostNode = 같은 기기에서 직접 도는 노드. */
+  guest?: { state: string; reason?: string | null; asleep?: boolean; hostNode?: string | null };
+  /** #6707 — 지금 앞에 있는 컴퓨터의 격리 실행인가. 서버가 아니라 데스크톱 앱이 알려 준다(run-picker markHere). 브라우저에서는 없다. */
+  here?: boolean;
 }
 
 /** 내 소유인가 — 구 게이트웨이(mine 미보고)면 '공유가 아니면 내 것'으로 본다(서버가 내 소유 ∪ 공유만 주므로 정확한 폴백). */
@@ -66,6 +70,8 @@ export function defaultNodeId(nodes: RunNode[], want?: RunWant | null): string {
   const rank = (n: RunNode): number => (nodeIsMine(n) ? 1 : 0);
   const best = (pool: RunNode[]): string => pool.slice().sort((a, b) =>
     rank(b) - rank(a)
+    || (a.guest ? 1 : 0) - (b.guest ? 1 : 0)   // #6707 — 쓰던 컴퓨터가 있는 사람은 그대로 둔다. 격리 실행은 그것뿐이거나 직접 골랐을 때 쓴다.
+    || (b.here ? 1 : 0) - (a.here ? 1 : 0)     //  격리 실행을 여러 대에 준비한 사람은 지금 앞에 있는 컴퓨터가 먼저다(다른 컴퓨터에 세션이 더 많아도).
     || (rank(a) === 1 ? (b.sessions || 0) - (a.sessions || 0) : 0)
     || (b.connectedAt || 0) - (a.connectedAt || 0))[0]?.id || '';
   if (!want || !want.ai) return best(live);
@@ -139,6 +145,7 @@ export function needsLoginAt(nodes: RunNode[], id: string, want?: RunWant | null
   return !!n && nodeHasAi(n, want.ai) && nodeAiLogin(n, want.ai) === false;
 }
 const NEED_LOGIN = ' (로그인 필요)';
+const GUEST_OFF: Record<string, string> = { preparing: ' (준비 중)', 'needs-consent': ' (준비 필요)', 'needs-reboot': ' (컴퓨터 재시작 필요)', unsupported: ' (이 컴퓨터에서 쓸 수 없음)' };
 export function nodeOptions(nodes: RunNode[], want?: RunWant | null): NodeOpt[] {
   const auto = defaultNodeId(nodes, want);
   return [
@@ -147,7 +154,7 @@ export function nodeOptions(nodes: RunNode[], want?: RunWant | null): NodeOpt[] 
     { v: NODE_CENTRAL, t: '중앙 컴퓨터' + (needsLoginAt(nodes, '', want) ? NEED_LOGIN : ''), off: false },
     ...nodes.map((n) => ({
       v: n.id,
-      t: nodeName(nodes, n.id) + (n.shared ? ' (공유)' : '') + (!n.online ? ' (지금 꺼짐)' : !nodeCanRunAi(n) ? ' (AI를 못 찾음)' : needsLoginAt(nodes, n.id, want) ? NEED_LOGIN : ''),   // «—» 대신 괄호(점검 7-1)
+      t: nodeName(nodes, n.id) + (n.shared ? ' (공유)' : '') + (!n.online ? (n.guest && GUEST_OFF[n.guest.state]) || ' (지금 꺼짐)' : n.guest?.asleep && nodeCanRunAi(n) && !needsLoginAt(nodes, n.id, want) ? ' (쉬는 중, 고르면 켜져요)' : !nodeCanRunAi(n) ? ' (AI를 못 찾음)' : needsLoginAt(nodes, n.id, want) ? NEED_LOGIN : ''),   // «—» 대신 괄호(점검 7-1)
       off: !nodeUsable(n),
     })),
   ];

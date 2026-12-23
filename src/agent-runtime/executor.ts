@@ -10,7 +10,7 @@ export interface SegmentStart {
   conversationId: string;
   prompt: string;
   policy: RunPolicy;
-  /** 이 구간이 모델에 로그인할 계정 — 공용 구독이면 그중 고른 하나다. */
+  /** 이 구간이 모델에 로그인할 계정 — 정한 차례대로 고른 하나다(#6745). */
   account: RunAccountRef;
   requester: Requester;
   mode: RunMode;

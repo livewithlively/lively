@@ -12,7 +12,7 @@
 //  S3 서랍 꼭대기 = 맨 윗줄 바닥(서랍 첫 줄이 줄 밑에 숨지 않는다)
 //  S4 서랍을 여닫아도 세션 판(.sc-wrap)의 크기·자리가 그대로다(터미널 크기가 안 바뀐다)
 //  S5 ☰ 를 누르면 서랍이 닫히고 맨 윗줄은 다시 걷힌다
-//  S6 탭 바로 연 구역 목록(«AI 세션» 등)도 같은 맨 윗줄이 서고 ☰ 로 닫힌다
+//  S6 독의 홈·세션 목적지로 이동하고 홈의 햄버거를 열고 닫을 수 있다(삭제된 앱 허브에 의존하지 않는다)
 //  N1 세션이 아닌 화면 — 맨 윗줄은 흐름 안(fixed 아님)이고 서랍은 그 밑에서 선다(경계 · 종전 그대로)
 //  N2 열린 세션에서 홈으로 돌아온다 — 숨은 세션이 홈의 상단 줄이나 독을 가리지 않는다(#6213).
 //  E  페이지 예외 없음
@@ -43,8 +43,8 @@ const css = (...fs) => fs.map((f) => readFileSync(path.join(STYLES, f), "utf8"))
 const FETCH = `<script>window.fetch = async () => new Response("{}", { status: 200, headers: { "Content-Type": "application/json" } });</script>`;
 
 //  matchMedia 는 문서의 폭을 본다 — 셸을 390×664(폰의 보이는 높이) iframe 안에 세운다. 세션 판은 셸의 그것과 같은 뼈대(.v2-main 안의 .sc-wrap · 머리줄 ≡).
-const shell = (session) => `<!doctype html><html data-theme="light" lang="ko"><meta charset="utf-8"><style>${css("01-base.css", "40-v2.css", "43-v2-topbar-search.css", "47-v2-rail.css", "50-mobile.css")}
-  html,body{margin:0}
+const shell = (session) => `<!doctype html><html data-theme="light" lang="ko"><meta charset="utf-8"><style>${css("01-base.css", "36-chat.css", "40-v2.css", "43-v2-topbar-search.css", "47-v2-rail.css", "50-mobile.css")}
+  html,body{margin:0} *{transition:none!important;animation:none!important}
 </style>
 <div id="v2-root" class="rail-mode has-topbar topbar-web">
  <nav class="v2-side" id="v2-side"><div class="v2-side-sec">세션</div><a href="#/s/x">다른 세션</a></nav>
@@ -70,10 +70,12 @@ async function PAGE(inners) {
     W.addEventListener("error", (e) => errors.push("in: " + String(e.message || e)));
     const root = D.getElementById("v2-root");
     const mc = W.Mob.mountMobileChrome(root, D.getElementById("v2-side"), D.getElementById("v2-aside"));
-    //  셸(main.ts)처럼 — 창 맨 윗줄을 root 맨 앞에 세우고 ☰ 는 그 맨 왼쪽, [자료] 는 오른쪽 끝. 배경막 · 탭 바는 맨 뒤.
+    // 실제 셸의 워크스페이스·계정 입구를 함께 배치한다. 폰에서 별도 앱 버튼은 보이지 않는다.
     const top = D.createElement("div"); top.className = "v2-topbar v2-topbar--web"; root.prepend(top);
-    top.append(mc.asideBtn); top.prepend(mc.menuBtn);
+    top.append(mc.menuBtn, mc.asideBtn, mc.wsBtn, mc.appsBtn, mc.profileBtn);
     root.append(mc.scrim, mc.tabs);
+    mc.setAside(false);
+    mc.setRoute(D.querySelector('.sc-wrap') ? '#/s/x' : '#/');
     const sc = D.querySelector(".sc-side"); if (sc) sc.addEventListener("click", () => mc.openSide());   // = session-chat.ts 의 ≡ (onOpenSidebar)
     await sleep(40);
     const box = (n) => { if (!n) return null; const r = n.getBoundingClientRect(); return { x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height) }; };
@@ -92,25 +94,33 @@ async function PAGE(inners) {
         contentTop: Math.round(D.querySelector(".v2-tabpane:not([hidden])").getBoundingClientRect().top),
       };
     };
-    return { f, D, mc, st, click: async (n) => { n.click(); await sleep(40); } };
+    return { f, D, W, mc, st, click: async (n) => { if (!n) throw Error('누를 입구가 없습니다'); n.click(); await sleep(40); } };
   };
   {
     const t = await make(inners.session);
     R.s0 = t.st();
     await t.click(t.D.querySelector(".sc-side")); R.s1 = t.st();
     await t.click(t.mc.menuBtn); R.s5 = t.st();
-    //  목록을 여는 구역 탭 아무거나 — 구역 표(railSections)가 바뀌어도 시험이 따라간다. 홈 · 확인할 것(stage 판엔 아직 있다)은 화면으로 가는 탭이라 뺀다.
-    //  #5820 — 아래 탭 바는 걷혔다. 같은 구역 칸은 [모든 앱] 이 여는 앱 찾기 「바로가기」 줄에 있다.
-    if (t.mc.appsBtn) await t.click(t.mc.appsBtn);
-    const b = t.D.querySelector('.v2-pad-item--hub[data-hub^="sec:"]:not([data-hub="sec:home"]):not([data-hub="sec:inbox"])');
-    R.s6tab = !!b;
-    if (b) { await t.click(b); R.s6 = t.st(); await t.click(t.mc.menuBtn); R.s6close = t.st(); }
     const session = t.D.querySelector(".v2-tabpane");
-    session.querySelector(".sc-wrap").classList.add("sc-kb");
+    const dock = (page) => t.D.querySelector(`.v2-phone-dock-tab[data-page="${page}"]`);
+    const homeButton = dock('home'), sessionsButton = dock('sessions');
+    const hit = (n) => { if (!n) return false; const r=n.getBoundingClientRect(), e=t.D.elementFromPoint(r.x+r.width/2,r.y+r.height/2); return r.width>0&&r.height>0&&!!e&&(e===n||n.contains(e)); };
+    R.s6HomeButtonHit = hit(homeButton);
+    await t.click(homeButton); R.s6HomeRoute = t.W.location.hash;
+    // 이 시험의 라우트 호스트는 실제 이동 결과에 맞춰 활성 판을 바꾼다. 컨트롤의 콜백은 바꾸지 않는다.
     session.hidden = true;
     const home = t.D.createElement("div"); home.className = "v2-tabpane"; home.textContent = "홈";
     session.after(home);
-    t.mc.setRoute?.("#/"); await sleep(40); R.n2 = t.st();
+    t.mc.setRoute(t.W.location.hash); await sleep(40);
+    R.s6HomeSelected = homeButton.getAttribute('aria-current');
+    await t.click(t.mc.menuBtn); R.s6 = t.st(); await t.click(t.mc.menuBtn); R.s6close = t.st();
+    R.s6SessionsButtonHit = hit(sessionsButton);
+    await t.click(sessionsButton); R.s6SessionsRoute = t.W.location.hash;
+    home.textContent = '세션 목록'; t.mc.setRoute(t.W.location.hash); await sleep(40);
+    R.s6SessionSelected = sessionsButton.getAttribute('aria-current');
+    await t.click(homeButton); home.textContent='홈'; t.mc.setRoute(t.W.location.hash);
+    session.querySelector(".sc-wrap").classList.add("sc-kb", "sc-mode-term");
+    await sleep(40); R.n2 = t.st();
     t.f.remove();
   }
   {
@@ -141,7 +151,10 @@ const under = (s) => !!s.bar && !!s.barBox && s.barBox.h > 0 && s.sideTop >= s.b
 same(under(s1), true, "S3 서랍 꼭대기 = 맨 윗줄 바닥(밑선 1px 겹침까지)");
 same(s1.wrap, s0.wrap, "S4 서랍을 열어도 세션 판(터미널)의 크기 · 자리가 그대로");
 same([s5.drawer, s5.bar, s5.wrap], [false, false, s0.wrap], "S5 ☰ 를 누르면 서랍이 닫히고 맨 윗줄은 다시 걷힌다");
-same([R.s6tab, s6.drawer, s6.bar, s6.menuHit, R.s6close && R.s6close.drawer], [true, true, true, true, false], "S6 탭 바로 연 구역 목록도 같은 줄이 서고 ☰ 로 닫힌다");
+// 홈은 빈 hash와 #/ 두 주소로 들어올 수 있다. 같은 목적지를 주소 표기 차이로 실패시키지 않는다.
+same([R.s6HomeButtonHit, ['', '#', '#/'].includes(R.s6HomeRoute), R.s6HomeSelected], [true, true, 'page'], "S6a 독의 홈이 눌리고 홈 목적지·선택 상태로 바뀐다");
+same([s6.drawer, s6.bar, s6.menuHit, R.s6close && R.s6close.drawer], [true, true, true, false], "S6b 독으로 돌아온 홈의 햄버거를 열고 같은 버튼으로 닫는다");
+same([R.s6SessionsButtonHit, R.s6SessionsRoute, R.s6SessionSelected], [true, '#/app/sessions', 'page'], "S6c 독의 세션이 눌리고 세션 목록 목적지·선택 상태로 바뀐다");
 same([n1.drawer, n1.bar, n1.pos !== "fixed", under(n1)], [true, true, true, true], "N1 세션이 아닌 화면 — 맨 윗줄은 흐름 안 · 서랍은 그 밑(종전 그대로)");
 const n2 = R.n2 || {};
 same([n2.bar, n2.menuHit, n2.dock, n2.contentTop >= n2.barBox?.h], [true, true, true, true],

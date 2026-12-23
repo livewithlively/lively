@@ -25,12 +25,13 @@
 //   ① 컴파일 전 — 기록(.tsbuildinfo)이 약속한 산출물이 실제로 다 있나. 없으면 기록을 버려 전량 재생성.
 //   ② 컴파일 후 — 소스가 사라진 산출물(고아)을 지운다. 안 지우면 그대로 public/app 으로 실려 간다.
 //   판정은 scripts/tsc-outdir.mjs(순수)가, 파일시스템·tsc 실행은 여기가 쥔다.
-import { spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
 import { cpSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { isDeclaration, missingOutputs, planOrphans } from "./tsc-outdir.mjs";
+import { buildAppUi } from "./app-ui-build.mjs";
 import { buildShareSheet } from "./build-share-sheet.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -92,10 +93,12 @@ if (TSBUILDINFO && existsSync(TSBUILDINFO)) {
   }
 }
 
-const r = spawnSync(process.execPath, [tsc, "-p", "web/tsconfig.json"], { cwd: root, stdio: "inherit" });
-if (r.status !== 0) {
+//  셸을 짓고, 앱 화면(#6759 — apps/)은 타입만 본다. 서로 기다릴 것이 없어 함께 돌린다.
+const tscRun = (project) => new Promise((done) => { spawn(process.execPath, [tsc, "-p", project], { cwd: root, stdio: "inherit" }).on("close", (status) => done(status ?? 1)); });
+const status = Math.max(...await Promise.all([tscRun("web/tsconfig.json"), tscRun("apps/tsconfig.ui.json")]));
+if (status !== 0) {
   console.error("[build:web] 컴파일 실패 — public/app 은 건드리지 않았다(돌아가던 화면 유지).");
-  process.exit(r.status ?? 1);
+  process.exit(status);
 }
 if (!existsSync(OUT)) {
   console.error(`[build:web] 컴파일은 끝났는데 산출물이 없다: ${OUT}`);
@@ -162,6 +165,8 @@ rmSync(NEXT, { recursive: true, force: true });
 rmSync(OLD, { recursive: true, force: true });
 mkdirSync(path.dirname(NEXT), { recursive: true });
 cpSync(OUT, NEXT, { recursive: true });
+const uiApps = await buildAppUi(path.join(root, "apps", "builtin"), path.join(NEXT, "apps"));   // tsc 산출물 자리(OUT)에 두면 위 ②가 고아로 본다
+console.log(`[build:web] 앱 화면 ${uiApps.length}개: ${uiApps.join(", ")}`);
 //  #6565 휴대폰 공유 창의 묶음 — 실패하면 여기서 던져 스왑하지 않는다(돌아가던 화면 유지).
 const share = await buildShareSheet({ root, compiled: OUT, app: NEXT });
 console.log(`[build:web] 공유 창 묶음 app/share (처음 받는 JS ${share.js}개 ${Math.round(share.bytes / 1024)}KB · CSS ${Math.round(share.css / 1024)}KB)`);
