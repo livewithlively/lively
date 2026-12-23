@@ -100,9 +100,11 @@ contextBridge.exposeInMainWorld("livelyDesktop", {
   // 이 컴퓨터의 격리 실행(#6707). 함수 하나가 고정 동작 하나다. 내려받기 · 폴더 열어 주기 · 지우기는 앱이 네이티브 창으로 다시 묻는다.
   guest: {
     state: () => ipcRenderer.invoke("lively-web:guest:state"),
-    enable: (opts) => ipcRenderer.invoke("lively-web:guest:enable", { harnesses: Array.isArray(opts && opts.harnesses) ? opts.harnesses.map(String).slice(0, 8) : [] }),
+    enable: (opts) => ipcRenderer.invoke("lively-web:guest:enable", { harnesses: Array.isArray(opts && opts.harnesses) ? opts.harnesses.map(String).slice(0, 8) : [],
+      accounts: Array.isArray(opts && opts.accounts) ? opts.accounts.map(String).slice(0, 8) : null }),
     platform: () => ipcRenderer.invoke("lively-web:guest:platform"),
     tool: (id) => ipcRenderer.invoke("lively-web:guest:tool", { harnesses: [String(id || "")] }),
+    accounts: (ids) => ipcRenderer.invoke("lively-web:guest:accounts", { accounts: Array.isArray(ids) ? ids.map(String).slice(0, 16) : null }),
     disable: () => ipcRenderer.invoke("lively-web:guest:disable"),
     resume: () => ipcRenderer.invoke("lively-web:guest:resume"),
     remove: () => ipcRenderer.invoke("lively-web:guest:remove"),

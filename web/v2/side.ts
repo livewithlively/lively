@@ -28,7 +28,7 @@
 //  ⚠ #2460 — 그중 **사람이 고른 것**(고정·접힘·묶는 축)은 서버가 정본이고 브라우저는 첫 페인트용
 //   캐시다(shell-prefs.ts). 선언 한 줄이 어느 쪽인지 말한다 — shellPrefStore = 계정 · deviceStore = 이 기기.
 import { LIV_ENTRY_VISIBLE } from '../lib/liv-entry.js';   // #4970 리브 진입점 숨김
-import { api, el, hasScope, loadPeopleAvatars, navOn, personFace, personName, profileAvatar, reducedMotion, relTime, state, sv, toast } from '../core.js';
+import { api, el, loadPeopleAvatars, navOn, personFace, personName, profileAvatar, reducedMotion, relTime, state, sv, toast } from '../core.js';
 import { planWikiCards, allocWikiRows } from './wiki-cards.js';
 import { newItemPlan, newRowSlot, planProjCards, type ProjCard } from './proj-cards.js';   // #4233 안 1 — [프로젝트] 사이드바 카드 계획(순수)
 import { hiddenCardsLabel, planSideCards, projectLines, SESS_GROUP_BYS, settleScope, sideCards, withGroupBy, type SessScope, type SideCardProj } from '../lib/sess-all.js';   // #4158 · #4233 2안 — [AI 세션] 사이드바 카드 · 묶기 기준(순수)
@@ -41,13 +41,10 @@ import { confirmDialog } from '../ui-primitives.js';
 import { SESS_STATES, isDotState, rowDotCls } from '../session-status.js';   // #3778 2판 — 목록 줄의 점은 «나를 기다리는 것» 셋만
 import { lastAsk, watchLastAsk } from './last-ask.js';   // #2016 6차 — 세션 행 둘째 줄 '내 마지막 말'
 import { appIcon, openLaunchpad, visibleApps } from './apps.js';
-import { appLogo, selKey as srcSelKey, sourcesFindInput, sourcesFindShown, sourcesHref, sourcesSideData, sourcesSideCount, sourcesUploadPick, toggleSourcesFind, uploaderLabel } from './sources.js';   // #2423 자료 앱 사이드바 재료(#4233 3판: 조립은 여기)
-import { isChatSys, sysLabel as srcSysLabel, type SrcSel } from './sources-plan.js';
-import { loadTaxonomy, openForm as openTaxForm, openGroupManager, taxonomyData } from './taxonomy.js';   // #4233 분류체계 앱 사이드바 재료
+import type { AppSide } from '../app-ui.js';
 import { sideOwnerOf, type SideOwner } from '../lib/side-owner.js';   // #4632 사이드바는 지금 화면의 앱 것 — 구역 · 앱 제 것 · 없음
 import { builderModelFailed, builderModelNow, memberName, onBuilderModel, refreshBuilderModel } from './builder-model.js';   // #4632 앱빌더 사이드바 재료 — 가운데 목록과 같은 한 벌
 import { installedAppFace } from './glass-icon.js';   // #4769 앱 줄의 그림 = 그 앱의 얼굴
-import { catId as taxCatId, fixList as taxFixList, groupKeyOf as taxGroupKey, isArchived as taxArchived, isEmptyCat as taxEmpty, knowledgeOf as taxKnow } from '../lib/taxonomy-map.js';
 import { sessNameFace, type SessFace } from '../lib/sess-name.js';   // #3870 — 세션 이름 규칙 한 벌(머리줄과 같은 것)
 import { keepSessionLabel } from './sess-merge.js';
 import { SIDE_BOOT_BARS, sideTruthReady } from '../lib/side-boot.js';   // #3870 — 목록 · 숫자 · «없어요» 안내는 정본을 받은 뒤에만 그린다
@@ -60,7 +57,7 @@ import { NOW_CARD, PIN_CARD, pinnedFirst, planNowCards, planPinCards, planSessAx
 import { migratePinKeys } from './pin-migrate.js';   // #2402 — 복원으로 id 가 바뀔 때 핀을 옮기는 규칙(순수·값검증)
 import { makeSplitter, readSplit, writeSplit } from './split.js';   // 경계 끌어 조정(#1719) — 나눔선 원형을 재사용한다
 import { completeSessionTask, confirmProjectArchive, confirmProjectTrash, confirmSessionTrash, confirmSessionTrashLive, sessionNames, sessionTrashOp, eulReul } from '../session-actions.js';   // #1851 휴지통·아카이브
-import { trashBadgeN } from '../lib/trash-tabs.js';
+import { trashBadgeN } from '../lib/trash-badge.js';
 import { trashExtraCounts, watchTrashCounts } from './trash-counts.js';
 import { ctxMenu } from './panes-kit.js';
 import { type CtxRow } from './ctx-menu.js';   // #3784 우클릭 메뉴 행 타입(엔진은 셸 배선이 띄운다)
@@ -318,6 +315,8 @@ export interface SideHooks {
   onOpenProject?: (projectId: number) => void;
   /** 뒤로·앞으로·검색 줄을 사이드바 대신 여기(데스크톱 창 맨 윗줄)에 건다 — null 이면 종전대로 사이드바 맨 위(#1954). */
   navHost?: () => HTMLElement | null;
+  /** 앱이 내는 사이드바(web/app-ui.ts appScreenSide). 앱을 아직 받지 못했으면 null. */
+  appSide?: (id: string, redraw: () => void) => AppSide | 'failed' | null;
   /** 앱 인스턴스 고정이 바뀌었다 — 목록을 다시 계산해야 한다(정렬은 main 이 안다). */
   onPinChanged?: () => void;
   /** #2016 — 레일이 고른 구역(홈 · AI 세션 · 프로젝트 · 위키). 없으면 홈(종전 화면 그대로). [확인할 것] 구역은 #4180 에서 걷었다. */
@@ -1436,15 +1435,15 @@ function render(): void {
   //    사이드바가 갈아엎이면 방금 보던 목록이 사라진다.
   //  #2423 — 자료 앱이 활성인 동안 사이드바 칸은 자료의 것이다(앱 소유 사이드바). 구역이 아니라 주소로
   //   판정한다(자료는 레일의 '갈 곳'이 아니라 앱이다) — 구역 기억(section)은 건드리지 않아서, 자료를 떠나면
-  //   보던 구역이 그대로 돌아온다. 조립은 아래 renderSourcesSection — 구역들과 같은 틀(topBits·secHead)이라
+  //   보던 구역이 그대로 돌아온다. 조립은 아래 renderAppSection — 구역들과 같은 틀(topBits·secHead)이라
   //   레일을 숨겨도 문패·구역 이동이 똑같이 선다. 발치는 앱의 것(appFoot — #4632 구역 도크는 안 선다).
   //  #4632 — 누가 이 사이드바를 갖나는 lib/side-owner 한 자리가 정한다(원준 2026-10-17 «사이드바 내용까지가 하나의 앱이야»). 앱이 제 사이드바를 가지면
   //   그 앱의 것만 선다(발치까지 — appFoot). 사이드바가 없는 앱은 셸이 이 열을 접고(main.ts app-ctx) 좁은 폭에선 ☰ 를 걷는다(mobile.ts setSide) —
   //   그때 여기 그리는 구역 목록은 어디에도 안 보인다. 폰 아래 탭 바로 구역을 고르면 셸이 주인을 «구역» 으로 넘겨 그 구역의 목록으로 다시 그린다.
   const own = ownerNow();
-  if (own === 'sources') { sideRoot?.setAttribute('data-sec', 'sources'); renderSourcesSection(); return; }
+  if (own === 'sources') { sideRoot?.setAttribute('data-sec', 'sources'); renderAppSection('sources', '자료'); return; }
   //  #4233 분류체계 앱도 앱 소유 사이드바다(자료와 같은 판정 · 같은 틀).
-  if (own === 'taxonomy') { sideRoot?.setAttribute('data-sec', 'taxonomy'); renderTaxonomySection(); return; }
+  if (own === 'taxonomy') { sideRoot?.setAttribute('data-sec', 'taxonomy'); renderAppSection('taxonomy', '분류체계'); return; }
   //  #4553 안 A — 세션 이력 앱도 앱 소유 사이드바다. 종전엔 제 것이 없어 직전 구역(홈 등)의 목록이 그대로 남았다.
   //   ⚠ 목록만 다시 그리는 붓(listPaint)을 여기서 비운다 — 직전 구역(홈)의 붓이 남아 있으면 늦게 온 답이 이 목록 자리에 홈의 줄을 그린다.
   if (own === 'sessions') { sideRoot?.setAttribute('data-sec', 'sessions'); listPaint = null; renderHistorySection(); return; }
@@ -1518,250 +1517,26 @@ function footLink(href: string, icon: Parameters<typeof glyph>[0], text: string,
     n != null ? el('span', { class: 'v2-cnt', text: String(n) }) : null);
 }
 
-// ══ [자료] 앱 사이드바 (#2423 → #4233 3판): 구역 사이드바와 같은 틀, 재료는 자료 앱(sources.ts)의 것 ══════════════
-//  원준 2026-09-26: 들어온 길 셋으로 나눈다. 고정 줄 「모든 자료 N」 → 카드 셋(위키 사이드바 3판 부품 .v2-ksp · .v2-kcat · .v2-pg-past):
-//   「올린 자료」 사람 줄 · 「수집한 자료」 앱 줄(그 아래 자리 줄) · 「라이블리에서 만든 자료」 두 줄(AI가 만든 파일 · 직접 적은 글).
-//  줄 수는 위키와 같은 줄 나누기(fitWikiList): 사람 줄이 한 묶음, 앱마다 자리 줄이 한 묶음. 앱 줄과 만든 자료 두 줄은 늘 선다.
-//  카드 머리를 누르면 그 갈래 전체가 가운데 목록에 선다(AI 세션 사이드바의 카드 머리와 같은 쓰임). 켜진 줄 옮기기는 sources.ts paintSideActive.
-const srcMore = new Set<string>();
-//  앱 줄의 그림 = 그 앱의 공식 로고(sources.ts appLogo). 로고 표에 없는 출처(도메인 위키 등)만 선 아이콘으로 떨어진다.
-const SRC_APP_IC: Record<string, string> = { 'domain-wiki': 'doc' };
-const srcAppMark = (system: string): Element => appLogo(system, 'v2-ptl-logo') || icon(SRC_APP_IC[system] || 'link', 'v2-ptl-ic');
-function renderSourcesSection(): void {
+// ══ 앱이 내는 사이드바 (#2423 · #6760) — 알맹이(이름 · 수 · 단추 · 줄)는 앱의 side 가 내고(web/app-ui.ts AppSide), 틀과 줄 나누기는 여기가 한다 ══
+function renderAppSection(id: 'sources' | 'taxonomy', name: string): void {
   if (!last) return;
-  const { host } = last;
-  const navEl = navRow();
-  const navHost = hooks.navHost?.() || null;
-  if (navHost) { navHost.querySelector('.v2-side-nav')?.remove(); navHost.prepend(navEl); }
-  const findOn = sourcesFindShown();
-  const findBtnEl = el('span', { class: 'v2-findbtn-wrap' },
-    el('button', {
-      class: 'v2-findbtn' + (findOn ? ' on' : ''), type: 'button',
-      'aria-label': findOn ? '자료에서 찾기 닫기' : '자료에서 찾기', 'aria-expanded': String(findOn),
-      title: findOn ? '닫기 (Esc)' : '자료에서 찾기 — 제목·원문을 검색합니다',
-      onclick: () => { toggleSourcesFind(); redraw(); } },
-      sv('svg', { viewBox: '0 0 24 24', class: 'v2-findbtn-ic', 'aria-hidden': 'true' },
-        sv('circle', { cx: '11', cy: '11', r: '6.5' }), sv('path', { d: 'M16 16l4.5 4.5' }))));
-
-  const d = sourcesSideData(() => { if (last && last.activeKey() === 'sources') redraw(); });
-  const p = d.plan;
-  const fmtN = (n: number): string => Number(n).toLocaleString('en-US');
-  const isOn = (sel: SrcSel): boolean => d.cur === srcSelKey(sel);
-  const cnt = (n: number): HTMLElement => el('span', { class: 'v2-cnt', text: fmtN(n) });
-  const line = (sel: SrcSel, lead: Element, label: string, n: number, extra: string, tip: string): HTMLElement => {
-    const on = isOn(sel);
-    return el('a', { class: 'v2-wcat v2-ptl v2-kcat' + extra + (n ? '' : ' zero') + (on ? ' on' : ''), href: sourcesHref(sel), 'data-sel': srcSelKey(sel),
-      title: tip, ...(on ? { 'aria-current': 'page' } : {}) }, lead, el('span', { class: 'n', text: label }), cnt(n));
-  };
-  const moreRow = (key: string, hidden: number, full: boolean, what: string): HTMLElement | null => {
-    if (!full && hidden <= 0) return null;
-    return el('button', { class: 'v2-pg-past' + (full ? ' open' : ''), type: 'button', 'aria-expanded': String(full),
-      title: full ? '처음 화면으로 접습니다' : `${what} 전부 보기`,
-      onclick: (ev: Event) => { ev.preventDefault(); if (srcMore.has(key)) srcMore.delete(key); else srcMore.add(key); redraw(); } },
-      el('span', { class: 'v2-car', 'aria-hidden': 'true', text: '\u203a' }),
-      el('span', { class: 'n', text: full ? '접기' : `${hidden}개 더` })) as HTMLElement;
-  };
-  const card = (key: string, sel: SrcSel, ic: string, name: string, n: number, tip: string, kids: HTMLElement[]): HTMLElement => {
-    const on = isOn(sel);
-    return el('section', { class: 'v2-ksp v2-pcard v2-scard v2-srccard open', 'aria-label': name, 'data-grp': key },
-      el('div', { class: 'v2-ksp-h' + (on ? ' on' : ''), 'data-sel': srcSelKey(sel) },
-        el('a', { class: 'v2-ksp-t', href: sourcesHref(sel), title: tip, ...(on ? { 'aria-current': 'page' } : {}) },
-          el('span', { class: 'v2-car', 'aria-hidden': 'true', text: '\u203a' }), icon(ic, 'v2-ksp-ic'), el('span', { class: 'n', text: name })),
-        cnt(n)),
-      el('div', { class: 'v2-ksp-b' }, ...kids));
-  };
-
-  //  줄 나누기 재료: 묶음 키: 'up'(사람 줄) · 'app:<출처>'(그 앱의 자리 줄). 고른 줄은 접힌 자리에 있어도 보인다(forced).
-  const people = p ? p.uploaded.people : [];
-  const apps = p ? p.collected.apps : [];
-  const sizes: Record<string, number> = { up: people.length };
-  const forced: Record<string, number> = {};
-  for (const a of apps) sizes['app:' + a.system] = a.containers.length;
-  if (d.sel.group === 'uploaded' && d.sel.author) { const i = people.findIndex((u) => u.name === d.sel.author); if (i >= 0) forced.up = i + 1; }
-  if (d.sel.system && d.sel.container) {
-    const a = apps.find((x) => x.system === d.sel.system);
-    const i = a ? a.containers.findIndex((c) => c.name === d.sel.container) : -1;
-    if (a && i >= 0) forced['app:' + a.system] = i + 1;
-  }
-  const order = Object.keys(sizes).filter((k) => !srcMore.has(k));
-
-  const build = (alloc: Record<string, number>): HTMLElement[] => {
-    if (!p) return [el('p', { class: 'v2-empty', text: d.error ? '자료를 불러오지 못했어요. 잠시 뒤 다시 열어 주세요.' : '불러오는 중…' })];
-    //  ① 올린 자료: 사람 줄. 올린 사람이 기록되지 않은 파일은 누를 수 없는 끝 줄(「기록 없음」, 거르개가 빈 값을 못 받는다).
-    const upFull = srcMore.has('up');
-    const upShown = upFull ? people : people.slice(0, alloc.up ?? people.length);
-    const upKids: HTMLElement[] = upShown.map((u) => line({ group: 'uploaded', author: String(u.name) },
-      personFace(String(u.id || u.name), 'pava v2-ptl-ava', String(u.name)), uploaderLabel(String(u.name), u.id), u.n, ' v2-ss-who',
-      `${String(u.name)} 님이 올린 자료`));
-    const upHidden = people.length - upShown.length;
-    const upMore = moreRow('up', upHidden, upFull, '올린 사람');
-    if (upMore) upKids.push(upMore);
-    else if (p.uploaded.unnamed) upKids.push(el('span', { class: 'v2-wcat v2-ptl v2-kcat v2-ss-none', title: '올린 사람이 기록되지 않은 파일: 「올린 자료」에서 함께 보입니다' },
-      icon('person', 'v2-ptl-ic'), el('span', { class: 'n', text: '기록 없음' }), cnt(p.uploaded.unnamed)));
-    if (!p.uploaded.n) upKids.push(el('p', { class: 'v2-ksp-empty', text: '아직 올린 파일이 없어요. 머리의 ＋ 로 올리면 여기 모입니다.' }));
-
-    //  ② 수집한 자료: 앱 줄, 그 아래 자리 줄(채널 · 저장소).
-    const colKids: HTMLElement[] = [];
-    for (const a of apps) {
-      colKids.push(line({ system: a.system }, srcAppMark(a.system), srcSysLabel(a.system), a.n, ' v2-ss-app', `${srcSysLabel(a.system)}에서 가져온 자료`));
-      const key = 'app:' + a.system;
-      const full = srcMore.has(key);
-      const shown = full ? a.containers : a.containers.slice(0, alloc[key] ?? a.containers.length);
-      for (const c of shown) {
-        const label = (isChatSys(a.system) ? '#' : '') + c.name;
-        colKids.push(line({ system: a.system, container: c.name }, el('span', { class: 'v2-ss-kidpad', 'aria-hidden': 'true' }), label, c.n, ' v2-ss-kid', `${srcSysLabel(a.system)} · ${label}`));
-      }
-      const more = moreRow(key, a.containers.length - shown.length, full, srcSysLabel(a.system) + '의 자리');
-      if (more) { more.classList.add('v2-ss-kidmore'); colKids.push(more); }
-    }
-    if (!apps.length) colKids.push(el('p', { class: 'v2-ksp-empty', text: '연결한 앱에서 가져온 자료가 아직 없어요.' }));
-
-    //  ③ 라이블리에서 만든 자료: 두 줄.
-    const madeKids = [
-      line({ group: 'made_ai' }, icon('spark', 'v2-ptl-ic'), 'AI가 만든 파일', p.made.ai, '', 'AI 세션이 프로젝트 폴더에 쓴 파일'),
-      line({ group: 'made_note' }, icon('pen', 'v2-ptl-ic'), '직접 적은 글', p.made.note, '', '라이블리에 직접 적은 글(전사록 · 회의록 등)'),
-    ];
-    return [
-      card('up', { group: 'uploaded' }, 'upload', '올린 자료', p.uploaded.n, '올린 자료: 사람이 바깥에서 가져온 파일(자료 앱 · 세션 입력칸 · 프로젝트 폴더 · 태스크 첨부)', upKids),
-      card('col', { group: 'collected' }, 'inbox', '수집한 자료', p.collected.n, '수집한 자료: 연결한 앱(슬랙 · 디스코드 · 깃허브 …)에서 가져온 것', colKids),
-      card('made', { group: 'made' }, 'bolt', '라이블리에서 만든 자료', p.made.n, '라이블리에서 만든 자료: AI가 만든 파일과 직접 적은 글', madeKids),
-    ];
-  };
-
-  const allOn = isOn({});
-  const allRow = el('a', { class: 'v2-wcat v2-ptl v2-kview' + (allOn ? ' on' : ''), href: sourcesHref({}), 'data-sel': '', title: '모든 자료: 들어온 길과 상관없이 최근 순',
-    ...(allOn ? { 'aria-current': 'page' } : {}) },
-    icon('src', 'v2-ptl-ic'), el('span', { class: 'n', text: '모든 자료' }), p ? cnt(p.total) : null);
-  const keep = listBefore();
-  const listEl = el('div', { class: 'v2-app-list v2-kshelf', 'aria-label': '자료 갈래' });
-  appListEl = listEl;
-  host.replaceChildren(
-    ...topBits(navEl, navHost),
-    el('section', { class: 'v2-app-space v2-srcside', 'aria-label': '자료' },
-      secHead('자료', sourcesSideCount(),
-        el('button', { class: 'v2-app-new', type: 'button', 'aria-label': '파일 올리기',
-          title: '파일 올리기 — 올린 순간부터 AI 가 읽을 수 있어요', onclick: () => sourcesUploadPick() },
-          sv('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, sv('path', { d: 'M12 5v14M5 12h14' }))),
-        findBtnEl),
-      ...(findOn ? [el('div', { class: 'v2-find v2-find--apps' }, sourcesFindInput(() => redraw()))] : []),
-      el('nav', { class: 'v2-kviews', 'aria-label': '모든 자료' }, allRow),
-      listEl),
-    appFoot());
-  fitWikiList(listEl, order, sizes, forced, build);
-  listAfter(keep);
-  bindSideKeys();
-}
-
-// ══ [분류체계] 앱 사이드바 (#4233). 위키 사이드바 3판과 같은 부품(고정 두 줄 · 이름표 · 묶음 카드 · 높이에 맞춘 줄 나누기) ══
-//  고정 두 줄 = 「전체 지도 N」(쓰는 중인 분류 수) · 「손볼 것 N」(정의 없음 · 빈 분류 · 제안 대기인 분류 수).
-//  묶음 카드의 줄 = 빈 분류가 아닌 분류(지식 많은 순, 수는 지식 수). 빈 분류는 「N개 더 · 빈 분류 M」 줄 안으로 접힌다.
-//  재료는 taxonomy.ts 가 쥔다(앱 화면과 같은 캐시). 팀 · 담당 개념은 없다(#4233 에서 걷었다).
-const taxClosed = new Set<string>();
-const taxMore = new Set<string>();
-/** 지금 보는 것. 주소에서 읽는다(`#/taxonomy` · `?view=fix` · `/<id>`). */
-function taxActive(): { view: 'map' | 'fix' | 'cat'; id: number } {
-  const h = location.hash.replace(/^#\/?/, '');
-  const [path, q] = h.split('?');
-  const segs = path.split('/').filter(Boolean);
-  if (segs[0] !== 'taxonomy') return { view: 'map', id: 0 };
-  if (segs[1]) return { view: 'cat', id: Number(decodeURIComponent(segs[1])) || 0 };
-  return { view: /(^|&)view=fix(&|$)/.test(q || '') ? 'fix' : 'map', id: 0 };
-}
-function renderTaxonomySection(): void {
-  if (!last) return;
-  const { host } = last;
-  const navEl = navRow();
-  const navHost = hooks.navHost?.() || null;
-  if (navHost) { navHost.querySelector('.v2-side-nav')?.remove(); navHost.prepend(navEl); }
-  loadTaxonomy(() => { if (last && last.activeKey() === 'taxonomy') redraw(); });
   bindWikiResize();
-  const d = taxonomyData();
-  const at = taxActive();
-  const edit = hasScope('context');
-  const fmtN = (n: number): string => Number(n).toLocaleString('en-US');
-  const active = d ? d.cats.filter((c) => !taxArchived(c)) : [];
-  const fixN = d ? taxFixList(d.cats, d.counts).length : null;
-  const reload = (): void => { loadTaxonomy(() => { if (last && last.activeKey() === 'taxonomy') redraw(); }, true); };
-
-  //  묶음(sort 순) + 모르는 묶음 · 묶음 없음은 맨 끝 한 카드(그런 분류가 있을 때만). 전체 지도(planTaxMap)와 같은 규칙.
-  const groups = d ? [...d.groups].sort((a, b) => (Number(a.sort) || 0) - (Number(b.sort) || 0)) : [];
-  const known = new Set(groups.map((g) => g.key));
-  const cards = groups.map((g) => ({ key: g.key, name: g.name, hint: String(g.hint || '') }));
-  if (active.some((c) => !known.has(taxGroupKey(c)))) cards.push({ key: '', name: '묶음 없음', hint: '' });
-  const rank = (a: { name: string }, b: { name: string }, ka: number, kb: number): number => kb - ka || a.name.localeCompare(b.name, 'ko');
-  const parts = cards.map((g) => {
-    const inG = active.filter((c) => (g.key ? taxGroupKey(c) === g.key : !known.has(taxGroupKey(c))));
-    const rows = inG.filter((c) => !taxEmpty(c, d!.counts)).sort((a, b) => rank(a, b, taxKnow(a), taxKnow(b)));
-    const empties = inG.filter((c) => taxEmpty(c, d!.counts)).sort((a, b) => a.name.localeCompare(b.name, 'ko'));
-    const full = taxMore.has(g.key) || empties.some((c) => taxCatId(c) === at.id);
-    const idx = rows.findIndex((c) => taxCatId(c) === at.id);
-    const open = !taxClosed.has(g.key) || rows.some((c) => taxCatId(c) === at.id) || empties.some((c) => taxCatId(c) === at.id);
-    return { g, rows, empties, full, open, forced: idx >= 0 ? idx + 1 : 0, sum: inG.reduce((a, c) => a + taxKnow(c), 0) };
-  });
-  const order = parts.filter((x) => x.open && !x.full).map((x) => x.g.key);
-  const sizes = Object.fromEntries(parts.map((x) => [x.g.key, x.rows.length]));
-  const forced = Object.fromEntries(parts.filter((x) => x.forced).map((x) => [x.g.key, x.forced]));
-
-  const catRow = (c: (typeof active)[number]): HTMLElement => {
-    const on = at.view === 'cat' && at.id === taxCatId(c);
-    const n = taxKnow(c);
-    return el('a', { class: 'v2-wcat v2-ptl v2-kcat' + (on ? ' on' : '') + (n ? '' : ' zero'), href: '#/taxonomy/' + encodeURIComponent(String(taxCatId(c))),
-      title: c.name, ...(on ? { 'aria-current': 'true' } : {}) },
-      icon('list', 'v2-ptl-ic'), el('span', { class: 'n', text: c.name }), el('span', { class: 'v2-cnt', text: fmtN(n) }));
-  };
-  const moreRow = (x: (typeof parts)[number], hidden: number): HTMLElement | null => {
-    const e = x.empties.length;
-    if (!x.full && hidden <= 0 && !e) return null;
-    const label = x.full ? '접기' : hidden > 0 ? `${hidden}개 더${e ? ` · 빈 분류 ${e}` : ''}` : `빈 분류 ${e}`;
-    return el('button', { class: 'v2-pg-past' + (x.full ? ' open' : ''), type: 'button', 'aria-expanded': String(x.full),
-      title: x.full ? '이 묶음 접기' : '이 묶음의 분류 전부 보기',
-      onclick: (ev: Event) => { ev.preventDefault(); if (taxMore.has(x.g.key)) taxMore.delete(x.g.key); else taxMore.add(x.g.key); redraw(); } },
-      el('span', { class: 'v2-car', 'aria-hidden': 'true', text: '\u203a' }), el('span', { class: 'n', text: label })) as HTMLElement;
-  };
-  const card = (x: (typeof parts)[number], n: number): HTMLElement => {
-    const shown = x.full ? [...x.rows, ...x.empties] : x.rows.slice(0, n);
-    const kids: HTMLElement[] = shown.map(catRow);
-    const more = moreRow(x, x.full ? 0 : x.rows.length - shown.length);
-    if (more) kids.push(more);
-    if (!x.rows.length && !x.empties.length) kids.push(el('p', { class: 'v2-ksp-empty', text: '아직 이 묶음에 든 분류가 없어요.' }));
-    return el('section', { class: 'v2-ksp' + (x.open ? ' open' : ''), 'aria-label': x.g.name, 'data-grp': x.g.key },
-      el('div', { class: 'v2-ksp-h' },
-        el('button', { class: 'v2-ksp-t', type: 'button', 'aria-expanded': String(x.open), title: x.g.hint || x.g.name,
-          onclick: () => { if (taxClosed.has(x.g.key)) taxClosed.delete(x.g.key); else taxClosed.add(x.g.key); redraw(); } },
-          el('span', { class: 'v2-car', 'aria-hidden': 'true', text: '\u203a' }), icon('layers', 'v2-ksp-ic'), el('span', { class: 'n', text: x.g.name })),
-        el('span', { class: 'v2-cnt', text: fmtN(x.sum) })),
-      x.open ? el('div', { class: 'v2-ksp-b' }, ...kids) : null);
-  };
-  const build = (alloc: Record<string, number>): HTMLElement[] => {
-    if (!d) return [el('p', { class: 'v2-empty', text: '불러오는 중…' })];
-    if (!d.cats.length) return [el('p', { class: 'v2-empty', text: '아직 분류가 없어요.' })];
-    return [
-      el('div', { class: 'v2-app-group v2-kgroup', role: 'presentation' },
-        el('span', { class: 'n', text: '묶음' }),
-        edit ? el('button', { class: 'v2-kedit', type: 'button', title: '묶음 이름 · 순서 · 새 묶음 · 지우기', onclick: () => openGroupManager(reload) },
-          icon('pen', 'v2-kedit-ic'), el('span', { text: '정리' })) : null),
-      ...parts.map((x) => card(x, alloc[x.g.key] ?? x.rows.length)),
-    ];
-  };
+  const { host } = last;
+  const navEl = navRow();
+  const navHost = hooks.navHost?.() || null;
+  if (navHost) { navHost.querySelector('.v2-side-nav')?.remove(); navHost.prepend(navEl); }
+  //  앱을 아직 받지 못했으면 틀만 세운다. 받으면 셸이 다시 그린다.
+  const got = hooks.appSide?.(id, () => { if (last && last.activeKey() === id) redraw(); });
+  const s: AppSide = got && got !== 'failed' ? got
+    : { count: null, acts: [], top: [], label: name, order: [], sizes: {}, forced: {}, build: () => [el('p', { class: 'v2-empty', text: got ? '불러오지 못했어요. 새로고침해 주세요.' : '불러오는 중…' })] };
   const keep = listBefore();
-  const listEl = el('div', { class: 'v2-app-list v2-kshelf', 'aria-label': '묶음' });
+  const listEl = el('div', { class: 'v2-app-list v2-kshelf', 'aria-label': s.label });
   appListEl = listEl;
-  const fixRow = (href: string, ic: string, label: string, n: number | null, on: boolean, tip: string): HTMLElement =>
-    el('a', { class: 'v2-wcat v2-ptl v2-kview' + (on ? ' on' : ''), href, title: tip, ...(on ? { 'aria-current': 'true' } : {}) },
-      icon(ic, 'v2-ptl-ic'), el('span', { class: 'n', text: label }), n != null ? el('span', { class: 'v2-cnt', text: fmtN(n) }) : null);
   host.replaceChildren(
     ...topBits(navEl, navHost),
-    el('section', { class: 'v2-app-space', 'aria-label': '분류체계' },
-      secHead('분류체계', d ? active.length : null,
-        edit ? el('button', { class: 'v2-app-new', type: 'button', 'aria-label': '새 분류', title: '새 분류를 만듭니다',
-          onclick: () => void openTaxForm(null, reload) },
-          sv('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, sv('path', { d: 'M12 5v14M5 12h14' }))) : null),
-      el('nav', { class: 'v2-kviews', 'aria-label': '분류 모아 보기' },
-        fixRow('#/taxonomy', 'chart', '전체 지도', d ? active.length : null, at.view === 'map', '전체 지도: 묶음마다 분류와 지식 수 · 프로젝트 수'),
-        fixRow('#/taxonomy?view=fix', 'alert', '손볼 것', fixN, at.view === 'fix', '손볼 것: 정의 없음 · 빈 분류 · 제안 대기')),
-      listEl),
+    el('section', { class: 'v2-app-space', 'data-app': id, 'aria-label': name }, secHead(name, s.count, ...s.acts), ...s.top, listEl),
     appFoot());
-  fitWikiList(listEl, order, sizes, forced, build);
+  fitWikiList(listEl, s.order, s.sizes, s.forced, s.build);
   listAfter(keep);
   bindSideKeys();
 }
@@ -1812,7 +1587,7 @@ function renderHomeApps(): void {
 
 // ══ [AI 세션] 구역 (#2016 → #4158) ═══════════════════════════════════════════
 //  홈이 '열린 것'이라면 이 구역은 **세션 전체**다 — 이 브라우저에서 안 열었어도 박스에서 돌면 여기 있다.
-//  ★ #4158(회의 #3977, 2026-09-14) — 그 전체 목록은 이제 **가운데 화면**(bins.ts renderSessAll)이 든다. 사이드바는
+//  ★ #4158(회의 #3977, 2026-09-14) — 그 전체 목록은 이제 **가운데 화면**(sess-all-screen.ts)이 든다. 사이드바는
 //   프로젝트 리스트다(아래 renderSessions 머리말). 아래 sessAsInst 는 [확인할 것] 사이드바가 계속 쓴다.
 /**
  * 세션 하나를 목록의 공용 자료형(SideInstance)으로 옮긴다(#2033).
@@ -1878,7 +1653,7 @@ function sessAsInst(s: Sess, pastRow: boolean, group: string): SideInstance {
  * [AI 세션] 사이드바 (#4158 → #4233 2안).
  *
  *  회의 #3977(2026-09-14) 결정 원문: «AI 세션 탭 = 전체 세션 풀스크린 조회. 중복 세션 사이드바 제거, 사이드바엔 프로젝트
- *   리스트(클릭 → 그 안 세션 필터)». ⇒ 세션 줄은 가운데 전체 목록(bins.ts renderSessAll)이 **홈과 한 자**로 든다. 여기는 그 목록을
+ *   리스트(클릭 → 그 안 세션 필터)». ⇒ 세션 줄은 가운데 전체 목록(sess-all-screen.ts)이 **홈과 한 자**로 든다. 여기는 그 목록을
  *   거르는 자리다(세션 줄을 한 벌 더 그리지 않는다).
  *  #4233 2안(원준 2026-09-25 «AI 세션 사이드바는 시간순으로도 리스트 단위로도 사람 단위로도 묶을 수 있게» → «2안이 좋아»):
  *   · 머리의 [시간별 ⌄] 드롭다운 하나가 묶기 기준을 고른다(시간별 · 리스트별 · 사람별 · 상태별, 구분선 아래 묶지 않음). 본문 도구줄에는 없다.
@@ -2826,9 +2601,9 @@ function renderWiki(): void {
   bindWikiResize();
 
   const activeCat = wikiActiveCat();
-  //  치운 분류(deprecated)는 여기 서지 않는다 — 분류체계 앱 사이드바(taxSideBody)·문서의 분류 고르기와 같은 규칙.
+  //  치운 분류(deprecated)는 여기 서지 않는다 — 분류체계 앱 사이드바·문서의 분류 고르기와 같은 규칙.
   //   지금 보고 있는 분류만은 치운 것이어도 남긴다(주소로 들어온 «지금 여기» 가 사라지면 안 된다).
-  const all = (wikiCats || []).filter((c) => !taxArchived(c) || c.id === activeCat);
+  const all = (wikiCats || []).filter((c) => c.state !== 'deprecated' || c.id === activeCat);
   const total = all.reduce((n, c) => n + (Number(c.knowledge_count) || 0), 0);
   // 순서 = 문서 많은 것 먼저(#4233: «우리 팀이 맡은 것 먼저»는 분류 담당 개념과 함께 걷었다).
   const rank = (a: WikiCat, b: WikiCat): number => (Number(b.knowledge_count) || 0) - (Number(a.knowledge_count) || 0);
@@ -3994,4 +3769,3 @@ async function setArchived(p: Proj, archived: boolean, myLiveN: number): Promise
     if (archived) location.hash = '#/archive';
   } catch (e: any) { toast((e && e.message) || (archived ? '아카이브로 보내지 못했습니다' : '보관을 해제하지 못했습니다'), true); }
 }
-

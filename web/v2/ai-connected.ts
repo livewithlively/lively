@@ -17,6 +17,9 @@ let known: string[] | null = null;
 let central: Record<string, boolean | null> | null = null;
 let at = 0;
 let inflight: Promise<void> | null = null;
+const listeners = new Set<(ids: string[]) => void>();
+/** 연결한 AI 를 처음 읽었을 때와 달라졌을 때 부른다(#6707 — 격리 실행이 그 계정의 도구를 받는다). 이 파일이 읽는 때에만 안다. 스스로 되풀이해 묻지는 않는다. */
+export function onConnectedAi(cb: (ids: string[]) => void): void { listeners.add(cb); if (known) cb(known); }
 
 /** 마지막으로 읽은 값 — 아직 못 읽었으면 null. 기다리지 않는다. */
 export function connectedAiNow(): string[] | null { return known; }
@@ -32,7 +35,13 @@ export function connectedAi(o: { fresh?: boolean } = {}): Promise<string[] | nul
   if (!o.fresh && known && Date.now() - at < (known.length ? FRESH_MS : EMPTY_FRESH_MS)) return Promise.resolve(known);
   if (!inflight) {
     inflight = api('/api/ui/me/ai-accounts')
-      .then((r: unknown) => { const v = connectedOf(r); if (v) { known = v; central = centralLoginsOf(r); at = Date.now(); } })
+      .then((r: unknown) => {
+        const v = connectedOf(r);
+        if (!v) return;
+        const moved = v.join() !== known?.join();
+        known = v; central = centralLoginsOf(r); at = Date.now();
+        if (moved) for (const cb of listeners) cb(v);
+      })
       .catch(() => { /* 못 읽었다 — 마지막 값을 둔다 */ })
       .finally(() => { inflight = null; });
   }

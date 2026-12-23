@@ -354,14 +354,7 @@
 .apg-liv { display: block; width: 88px; height: 88px; margin: 0 auto 18px; border-radius: 50%; background: color-mix(in srgb, var(--apg-accent) 16%, transparent); object-fit: cover; user-select: none; }
 .apg-why { display: flex; flex-direction: column; gap: 0; margin: 24px 0 0; padding: 4px 20px; list-style: none; border-radius: 18px; background: var(--surface, #fff); box-shadow: 0 0 0 1px var(--bg-tint-2), 0 14px 30px -22px rgba(16, 40, 60, .45); text-align: left; }
 .apg-why li { display: flex; align-items: center; gap: 14px; padding: 15px 0; } .apg-why li + li { border-top: 1px solid var(--bg-tint-2); }
-.apg-why li span { display: flex; flex-direction: column; gap: 2px; min-width: 0; word-break: keep-all; }
 .apg-why li b { font-size: 16px; line-height: 1.4; font-weight: 750; letter-spacing: -.01em; color: var(--ink); }
-.apg-why li small { font-size: 13.5px; line-height: 1.5; color: var(--muted); }
-.apg-why-ic { flex: none; position: relative; display: block; width: 38px; height: 38px; border-radius: 12px; background: color-mix(in srgb, var(--apg-accent) 20%, var(--surface, #fff)); }
-.apg-why-ic::before { content: ''; position: absolute; inset: 9px; background: var(--tv-accent-ink, color-mix(in srgb, var(--apg-accent) 62%, #06281f)); -webkit-mask: var(--m) center / contain no-repeat; mask: var(--m) center / contain no-repeat; }
-.apg-why-ic[data-ic="hand"] { --m: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 3l14 7-6 2-2 6z'/%3E%3Cpath d='M13 12l6 6'/%3E%3C/svg%3E"); }
-.apg-why-ic[data-ic="lock"] { --m: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='5' y='11' width='14' height='9' rx='2'/%3E%3Cpath d='M8 11V8a4 4 0 0 1 8 0v3'/%3E%3C/svg%3E"); }
-.apg-why-ic[data-ic="app"] { --m: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='3' y='4' width='18' height='13' rx='2.5'/%3E%3Cpath d='M8 21h8M12 17v4'/%3E%3C/svg%3E"); }
 .apg-card[data-step="get"] .apg-body { word-break: keep-all; text-wrap: balance; }
 .apg-card[data-step="get"] { width: min(540px, 100%); }
 
@@ -378,7 +371,11 @@
 .apg-why { padding: 4px 20px; border-radius: 16px; box-shadow: 0 0 0 1px var(--bg-tint-2); }
 .apg-why li { gap: 12px; padding: 16px 0; }
 .apg-why li b { font-weight: 700; letter-spacing: 0; }
-.apg-why li small { font-size: 13px; letter-spacing: 0; }
-.apg-why-ic { width: 20px; height: 20px; border-radius: 0; background: none; align-self: flex-start; margin-top: 2px; }
-.apg-why-ic::before { inset: 0; background: var(--muted); }
 .apg-tv-cur em { padding-left: 9px; }
+/* (원준 2026-12-23) 앱 받기 — «앱에서 할 일» 두 줄. 줄 앞은 그 서비스의 로고다. */
+.apg-whyb { margin: 24px 0 0; } .apg-whyb .apg-why { margin: 0; }
+.apg-why-t { margin: 0 0 8px 4px; font-size: 13.5px; font-weight: 700; color: var(--ink); text-align: left; }
+.apg-why-ics { flex: none; display: flex; justify-content: flex-end; width: 60px; font-style: normal; }
+.apg-why-lg { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 10px; background: #fff; color: #0d0d0d; box-shadow: 0 0 0 1px var(--bg-tint-2), 0 2px 6px -2px rgba(16, 40, 60, .2); }
+.apg-why-lg + .apg-why-lg { margin-left: -8px; }
+.apg-why-lg svg { display: block; width: 19px; height: 19px; }

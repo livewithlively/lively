@@ -23,7 +23,7 @@ import { nodeOpenTo, visibleCodexVersion, shareChangeVerdict, normalizeNodeName,
 import { liveNodes, nodeCodexVersion, isSelfNode, logNodeAuthDenial, looksLikeGatewayBox, forgetNode, nodeOnline, nodeSupports, nodeDeclaresSessionHost, schedulableRemotes, nodeRpc } from "./registry.js";
 import { selfNodeMessage } from "./self-node.js";   // #2592 — «이 노드는 게이트웨이 자신» 을 말하는 문장의 단일 출처
 import { nodeHarnesses, agentIsLatest } from "./protocol.js";
-import { enrollGuest, guestOf, mintGuestKitToken, reportGuest, revokeGuestKitTokens } from "./guest.js";   // #6707 고객 기기의 격리 실행 환경
+import { enrollGuest, guestOf, mintGuestKitToken, reportGuest, revokeGuestKitTokens, warmGuest } from "./guest.js";   // #6707 고객 기기의 격리 실행 환경
 import { currentTenant } from "../org/tenant-context.js";
 import { PRIMARY_TENANT_ID } from "../org/tenancy/registry.js";
 import { userSlug } from "../terminal/profiles.js";
@@ -210,6 +210,7 @@ export function registerNodeRoutes(app: express.Express, verifier: BearerVerifie
     await reportGuest(person(req), id, (req.body ?? {}) as Record<string, unknown>);
     res.json({ ok: true, online: nodeOnline(id) });   // 앱은 게스트의 노드가 실제로 붙은 것을 보고 나서야 준비됐다고 한다
   }));
+  app.post("/api/ui/nodes/:id/guest/wake", auth, wrap(async (req, res) => { await warmGuest(person(req), String(req.params.id)); res.json({ ok: true }); }));
 
   // 등록 — member=본인, worker=admin. 평문 토큰은 이 응답 1회.
   //  shared(#1540)는 **admin 만** 등록 시점에 켤 수 있다(그 외엔 항상 비공유로 시작 → 등록한 사람 것).

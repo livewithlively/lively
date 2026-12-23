@@ -110,6 +110,7 @@ import { recordSwitchCapabilities } from "./record-switch.js";   // #5827 에이
 import { teamOnboardingCapabilities } from "./team-onboarding.js";   // #6584 팀 랜딩 온보딩 도구(계정 서버의 표시가 켜진 워크스페이스의 관리자 · 한 번)
 import { agileSlackCapabilities } from "./agile-slack.js";   // #5918 「애자일」 스크럼 — 슬랙에서 가져오기(읽기만 · REST)
 import { recordRunCapabilities } from "./record-run.js";
+import { runPlaceCapabilities } from "./run-place.js";   // #6704 에이전트의 실행이 도는 컴퓨터(run_place · run_move)
 import { runsCapabilities } from "./runs.js";   // #6667 어느 길로 맡겼든 실행을 같은 말로 보고 멈춘다(run_list · run_get · run_start · run_say · run_cancel)
 import { appCallCapabilities } from "./app-call.js";   // #6667 앱이 다른 앱의 공개 기능을 부른다(app_call · app_call_get) · 무엇이 열려 있나(app_functions)
 import { conversationAskCapabilities } from "./conversation-ask.js";   // #6667 도는 에이전트가 대화의 사람에게 고르기를 묻는다(실행 토큰만)
@@ -120,6 +121,7 @@ import { agentAccessCapabilities } from "./agent-access.js";   // #6666 에이�
 import type { Capability, RestMount } from "./types.js";
 import { DB_TOOLS } from "../tools/db.js";
 import { builtinAutoApproveDefault, type ToolCandidate } from "../mcp/mcp-surface.js";
+import { addFormerNames, currentToolName } from "../mcp/tool-names.js";
 import { z } from "zod";
 import { zodToJsonSchema } from "zod-to-json-schema";
 
@@ -230,6 +232,7 @@ const all: Capability[] = [
   ...headlessLoginCapabilities,  // #5965 me_headless_login — 자료 정리 승인(사람 없이 도는 AI 작업의 자격). 화면 REST 와 같은 서비스(terminal/headless-login-service.ts).
   ...recordSwitchCapabilities, // #5827 에이전트 기록 켜기/끄기 — 워크스페이스 스위치(기본 꺼짐). scope=admin · REST 만(/api/ui/org/agent-record). 꺼진 워크스페이스에서는 아래 기록 능력이 404 다.
   ...teamOnboardingCapabilities, // #6584 org_team_onboarding_run — 팀 랜딩(lvly.io/team)으로 가입한 워크스페이스에서만: 에이전트 스위치 · 기본 팀 에이전트 · 슬랙 다리 · 첫 인사를 차례로. scope=admin · 표시가 없으면 거절(도구 목록에도 없다).
+  ...runPlaceCapabilities, // #6704 run_place · run_move
   ...runsCapabilities, // #6667 run_list · run_get · run_start · run_say · run_cancel — 길마다 있던 기능을 그 사람의 자격으로 부른다
   ...appCallCapabilities, // #6667 app_call · app_call_get(앱의 자격만) · app_functions
   ...conversationAskCapabilities, // #6667 conversation_ask — 실행 토큰만 · 사람의 세션 목록에는 싣지 않는다(boot/mcp-transport)
@@ -249,9 +252,10 @@ const all: Capability[] = [
 //  ku/knowledge 가 단일 캐노니컬 표면 — 지식 grep/단건 knowledge_grep·knowledge_get, 활동 activity_list·activity_log. REST 전용: GET /api/ui/learn(kind_registry+data_source ground-truth).
 
 export const registry: Map<string, Capability> = new Map(all.map((c) => [c.name, c]));
+for (const c of all) if (c.formerly) addFormerNames(c.name, c.formerly);
 //  앱 동의 빈칸 판정(apps/grant.ts grantGap)이 «그 사람이 쓸 수 없는 도구» 를 세지 않게 — 도구 이름 → 요구 scope 를 알려 준다(앱 v2 #124).
 //   등록부를 부를 때마다 읽으므로 나중에 합류하는 EE 표면도 따라간다.
-setToolScopeResolver((name) => registry.get(name)?.scope ?? null);
+setToolScopeResolver((name) => registry.get(currentToolName(name))?.scope ?? null);
 
 // Enterprise(src/ee) 표면 합류 — 부팅 시 loadEnterprise() 가 EE 를 적재하면 ee/register.ts 가 이걸 호출한다.
 //  ⚠ 반드시 buildToolCandidates()/restMounts() 가 처음 불리기 **전에** 끝나야 한다(index.ts 최상단에서 await).
@@ -267,9 +271,11 @@ export function addEnterpriseCapabilities(caps: Capability[]): void {
 /** 기본 앱의 서버 코드가 내는 도구(#6759 apps/builtin-servers.ts). 역시 buildToolCandidates()/restMounts() 가 처음 불리기 전에 끝나야 한다. 이름이 겹치면 던진다. */
 export function addAppCapabilities(caps: readonly Capability[]): void {
   for (const c of caps) {
-    if (registry.has(c.name)) throw new Error(`도구 이름이 이미 있습니다: ${c.name}`);
+    const taken = [c.name, ...(c.formerly ?? [])].find((n) => registry.has(currentToolName(n)));
+    if (taken) throw new Error(`도구 이름이 이미 있습니다: ${taken}`);
     all.push(c);
     registry.set(c.name, c);
+    if (c.formerly) addFormerNames(c.name, c.formerly);
   }
 }
 
@@ -412,7 +418,7 @@ export function buildToolCandidates(): ToolCandidate[] {
   for (const cap of registry.values()) {
     if (!cap.expose.mcp) continue;
     out.push({
-      name: cap.name, title: cap.title, description: cap.description,
+      name: cap.name, ...(cap.formerly ? { formerly: cap.formerly } : {}), title: cap.title, description: cap.description,
       defaultExposed: cap.expose.mcp, kind: "capability", inputSchema: toInputSchema(cap.input),
       alwaysLoadDefault: cap.meta?.["anthropic/alwaysLoad"] === true,
       autoApproveDefault: builtinAutoApproveDefault(cap.name),

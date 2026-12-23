@@ -1,6 +1,6 @@
 import { agileSlackPublishCapabilities } from './agile-slack-publish.js';
 // 「애자일」 스크럼 — 슬랙에서 가져오기(#5918). 슬랙 채널의 스크럼 글을 **부른 사람의 슬랙 자격으로** 읽어 그대로 돌려준다.
-//  읽기만 한다 — 글을 줄로 나누고 끝냄 · 넘겨 온 날 · 계획 밖에 한 일을 맞추는 것은 화면(web/lib/agile-model.ts slackScrumRows)이,
+//  읽기만 한다 — 글을 줄로 나누고 끝냄 · 넘겨 온 날 · 계획 밖에 한 일을 맞추는 것은 화면(apps/builtin/agile/shared/model.ts slackScrumRows)이,
 //  적는 것은 옮겨 적기(plan_import · replace 없이 — 이미 적힌 날은 서버가 건너뛴다)가 한다. 슬랙을 부르는 동안 기록의 트랜잭션을 쥐지 않으려고 기록 도구 밖에 둔다.
 //  슬랙은 조직 도구(slack_read_channel · slack_read_thread · slack_search_channels)를 그대로 탄다 — 그 사람의 슬랙 연결 · 채널별 열람 설정(#1226)이 똑같이 걸린다.
 import { z } from "zod";

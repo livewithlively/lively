@@ -16,8 +16,8 @@ as-is, and in several places a later file actually overrides rules from an earli
 - The numeric file-name prefixes (`01-` … `90-`) make that order visible, and are meant to make name order = cascade order
   (the concatenation in `scripts/check-css-drops.mjs` also joins files in name order).
 - **Don't reorder.** Moving files or changing prefixes silently breaks screens.
-- When several files share a number, **their order among themselves is set by the list in index.html** — it can differ from name order. The `49-v2-*`
-  trio loads as ctx → taxonomy → projpane (name order is ctx·projpane·taxonomy); the taxonomy-app and task-pane tests lock that order.
+- When several files share a number, **their order among themselves is set by the list in index.html** — it can differ from name order. The task-pane test
+  locks `49-v2-ctx.css` right before `49-v2-projpane.css`.
   (#4501 — renaming them to 49a·49b·49c was reverted: a test on another branch pointed at the old name right away and broke. Renaming a
   file breaks every branch in flight, so pick a number nobody else uses when you create a new file.)
 
@@ -27,6 +27,7 @@ as-is, and in several places a later file actually overrides rules from an earli
 2. If a specificity fight means it has to be "at the very end", append it to the end of the last file.
 3. If you create a new file, you **must** add it to the `<link>` list in `public/index.html` at the matching position.
    (Otherwise the file is never loaded at all — the server does scan the directory, but only to compute the cache version.)
+4. A style only one built-in app uses goes in that app's folder (`apps/builtin/<app>/ui/*.css`), not here. The shell loads it after these files and before `90-dark.css`.
 
 ## Serving / cache
 
@@ -75,7 +76,6 @@ injected into each `<link href>`, and requests whose `?v=` matches the current v
 | 30 | `30-projects-views.css` | #1067 views — table · timeline (Gantt) · hierarchy (#1305) · dependency lines (#1308) |
 | 31 | `31-context-pipeline.css` | [Context management] tab (#1419 T6) — pipeline overview + per-stage management screens · left sidebar layout (#1584) |
 | 32 | `32-file-share.css` | Share links (#1436) — full-page landing (#/f) · copy-link fallback box |
-| 33 | `33-distiller-page.css` | Distiller settings page (#1564, `#/context/distill/<key>`) — three full-width columns |
 | 34 | `34-service-logins.css` | [Settings ▸ External services] service logins (#1597) — two sections, connected / available · service tiles |
 | 35 | `35-liv.css` | Liv (#/liv) — action cards + conversation (#1631) |
 | 36 | `36-chat.css` | Shared chat view additions (web/chat-view.ts) + session conversation screen + desktop variant (#1719) |
@@ -90,9 +90,7 @@ injected into each `<link href>`, and requests whose `?v=` matches the current v
 | 45 | `45-v2-side-swap.css` | When the side pane passes half the width, the main pane moves to the center (#1819) — paired with `web/v2/side-swap.ts` |
 | 46 | `46-v2-me.css` | New shell [My profile · Preferences] window (#1843) — a two-column overlay opened by the bottom-left [Me] row |
 | 47 | `47-v2-rail.css` | New shell **far-left rail** (#2016) — workspace nameplate · four areas · recent apps · [Apps]/[Me] + per-area sidebar parts |
-| 48 | `48-v2-sources.css` | Sources app (#2423) reading room — list + original in two panes · app-owned sidebar |
 | 49 | `49-v2-ctx.css` | Context menu (#3784) — only what the engine (`web/v2/ctx-menu.ts`) adds (the skeleton is in `42-v2-panes.css`) |
-| 49 | `49-v2-taxonomy.css` | "Taxonomy" app (#4233) · full map · things to fix · category detail (link diagram) · group cleanup window. In name order, after `49-v2-ctx.css` and before `50-mobile.css` |
 | 49 | `49-v2-projpane.css` | Side-pane "Project" app (#4135, `web/v2/panes-tasks.ts`) — layered on top of `.pn-tk-*` in `42-v2-panes.css` |
 | 49 | `49-v2-console.css` | Side-pane "Console" part (#4876, `web/v2/panes-console.ts`) — first tab: start checklist (what the session is told), "while you were away", what the session left behind, bottom bar (+ file · phrases · stop) |
 | 50 | `50-mobile.css` | Full phone (≤640px) overhaul (#4088) — bottom tab bar · lists take one full screen · side-pane drawer · tables show only the title column · vertical track for the flow map · ClickUp-mobile-style project board (#4231). Reclaims the narrow-width rules scattered across screen files near the end of the cascade (before 52-guide · 90-dark) |

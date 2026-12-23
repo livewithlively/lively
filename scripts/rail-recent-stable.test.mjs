@@ -82,7 +82,7 @@ check(/setTimeout\(releasePress,/.test(fnBody("onHostPress")),
 //  자료(#/sources) → 곧바로 사용 가이드를 누르면, 목록이 늦게 와서 첫 줄을 열며 주소를 #/sources/<id> 로 바꿔 썼다 —
 //  화면은 사용 가이드인데 주소는 자료라 새로고침·뒤로가기가 자료로 떨어졌다.
 {
-  const src = code(readFileSync(path.join(root, "web/v2/sources.ts"), "utf8"));
+  const src = code(readFileSync(path.join(root, "apps/builtin/sources/ui/app.ts"), "utf8"));
   const i = src.indexOf("function autoSelect(");
   const body = i < 0 ? "" : src.slice(i, src.indexOf("\n}\n", i));
   const guard = body.indexOf("if (parseHash(location.hash))");

@@ -123,7 +123,7 @@ export function iGa(name: string): string {
 //  원준 2026-08-23: "휴지통으로 보낸다는 내용이 떠야" — 종전 '지울까요?'(완전 삭제) 창과 반드시 달라야 한다.
 //  원준 2026-08-24: "처음에는 팝업을 띄우되 [다시 보지 않기]를 체크하면 다음부턴 버튼만 눌러 바로 보내게" — 잃는 것이 없는
 //  동작이라 매번 묻는 게 마찰이다. 체크는 **[휴지통으로]를 눌러 확정했을 때만** 기억한다(취소하면 안 남는다 — 웹터미널
-//  첫 진입 안내의 '다시 보지 않기'와 같은 규칙). 되돌리는 문은 휴지통 화면 머리의 [다시 묻기](bins.ts).
+//  첫 진입 안내의 '다시 보지 않기'와 같은 규칙). 되돌리는 문은 휴지통 화면 머리의 [다시 묻기](apps/builtin/trash).
 const TRASH_SKIP_KEY = 'lively.v2.trash.skipConfirm';   // '1' = 묻지 않고 바로 휴지통으로. 브라우저 로컬(기기별).
 export function trashConfirmSkipped(): boolean {
   try { return localStorage.getItem(TRASH_SKIP_KEY) === '1'; } catch (_) { return false; }   // 스토리지 차단 — 그냥 묻는다
