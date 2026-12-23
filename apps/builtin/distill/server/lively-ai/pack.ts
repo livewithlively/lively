@@ -4,11 +4,14 @@
 import { createHash } from "node:crypto";
 import { AUD_KEY_SQL, derivedEnforced, ENTRY_GENERATED, getWritingFormat, itemsPool, knowledgeForAllWhoSee, listCategories, namedSources, orgTimezone } from "../core.js";
 import { audienceGroupKey, describeScope, oneAudienceGroup, orgWritingBlock, sectionOverride, threadChannelSql, threadIdSql, type DistillerRow } from "../distill/distiller.js";
+import { htmlToText, looksLikeHtml } from "../distill/lean/html-text.js";
 import { LIMITS, type BatchOut, type DutyOut, type KnownOut, type SourceOut, type WorkspaceOut } from "./contract.js";
 
 export interface Row {
   id: number; kind: string; title: string | null; external_system: string | null; parent_external_id: string | null; fields: Record<string, unknown> | null;
   at: Date; visibility: string; aud_key: string | null; ch: string; tid: string; body: string;
+  /** 본문이 웹 문서에서 뽑은 글이다. */
+  fromHtml?: boolean;
 }
 /** 앞글로 싣는 것 — 대화의 첫 글과 바로 앞 다섯 개. 읽기만 하므로 길면 자른다. */
 const BEFORE = 5, CONTEXT_CHARS = 8_000, KNOWN_MAX = 100;
@@ -16,12 +19,23 @@ const BEFORE = 5, CONTEXT_CHARS = 8_000, KNOWN_MAX = 100;
 const SEL = (chars: number): string => `s.id, s.kind, s.title, s.external_system, s.parent_external_id, s.fields, COALESCE(s.occurred_at, s.updated_at) AS at, s.visibility,
   ${AUD_KEY_SQL} AS aud_key, ${threadChannelSql("s")} AS ch, ${threadIdSql("s")} AS tid, left(COALESCE(s.body_md, ''), ${chars + 1}) AS body`;
 
+/**
+ * 웹 문서는 글만 뽑는다(#6131). 원문 그대로 자르면 앞을 채운 글꼴과 꾸밈 코드만 남고 글은 빠진다 — 1MB 문서 다섯 개가 그래서 모두 버려졌다.
+ *  읽은 양(크레딧)도 본문 길이로 세므로, 뽑지 않으면 고객이 읽지도 못한 코드 값을 낸다.
+ */
+async function textOf(r: Row, chars: number): Promise<Row> {
+  if (r.body.startsWith("[BINARY]") || !looksLikeHtml(r.title, r.body)) return r;
+  const html = r.body.length > chars ? String((await itemsPool.query(`SELECT body_md FROM source WHERE id = $1`, [r.id])).rows[0]?.body_md ?? "") : r.body;
+  return { ...r, body: htmlToText(html).slice(0, chars + 1), fromHtml: true };
+}
+
 /** 준 차례대로 읽는다. 그 사이 지워진 자료는 빠진다. 본문은 상한보다 한 글자 더 읽어 잘렸는지 안다. */
 export async function readSources(ids: readonly number[], chars: number = LIMITS.sourceChars): Promise<Row[]> {
   if (!ids.length) return [];
   const { rows } = await itemsPool.query(
     `SELECT ${SEL(chars)} FROM unnest($1::int[]) WITH ORDINALITY AS o(id, n) JOIN source s ON s.id = o.id WHERE s.lifecycle = 'active' ORDER BY o.n`, [ids]);
-  return (rows as Row[]).map((r) => ({ ...r, id: Number(r.id) }));
+  const out: Row[] = []; for (const r of rows as Row[]) out.push(await textOf({ ...r, id: Number(r.id) }, chars));   // 큰 웹 문서를 한꺼번에 메모리에 올리지 않게 하나씩
+  return out;
 }
 
 /** 이 자료들을 볼 수 있는 사람의 묶음. 자료마다 다르면 null. */
@@ -86,7 +100,7 @@ function sourceOut(r: Row, o: { context: boolean; chars: number; timeZone: strin
   const f = r.fields ?? {}, stub = STUB.exec(r.body), body = stub ? "[BINARY]" : r.body.slice(0, o.chars);
   return {
     id: r.id, kind: r.kind, system: r.external_system, title: r.title, at: localTime(r.at, o.timeZone), by: s(f.author_name) || null, channel: s(f.container_name) || null,
-    thread: threadName(keyOf(r)), marks: [...(f.entry === ENTRY_GENERATED ? ["ai_made"] : []), ...(f.root === "personal" ? ["personal"] : [])], meta: metaOf(r),
+    thread: threadName(keyOf(r)), marks: [...(f.entry === ENTRY_GENERATED ? ["ai_made"] : []), ...(f.root === "personal" ? ["personal"] : []), ...(r.fromHtml ? ["html_text"] : [])], meta: metaOf(r),
     locked: r.visibility === "members", context: o.context, body, cut: !stub && r.body.length > o.chars,
     file: stub ? fileOut(stub[1], stub[2], Number(stub[3] ?? 0)) : null,
   };

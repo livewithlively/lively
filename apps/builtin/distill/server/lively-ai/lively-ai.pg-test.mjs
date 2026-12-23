@@ -421,6 +421,16 @@ await policyWorld("distill_lively", async ({ W1, W2, chk, inW, own, sql }) => {
     await sql(W1, `UPDATE source SET body_md = '목요일로 바뀌었다', updated_at = now() WHERE id = $1`, [m]); play(ask("s", { id: "r", kind: "read", names: ["만든-글"] }), done({ items: [fix("수요일", "목요일")] })); await go(); assert.deepEqual([cloud.seen[1].answers[0].docs[0].can, (await text("만든-글")).body_md], ["edit", "목요일에 한다"]);
   });
 
+  await step("G12 웹 문서는 글만 뽑아 보낸다 — 앞을 채운 꾸밈 코드에 밀려 글이 빠지지 않는다", async () => {
+    await wipe(); await lane("a", { by: "lively" }); const junk = "a{src:url(data:font/woff2;base64," + "QUJD".repeat(70_000) + ")}", put = (id, title, body) => sql(W1, `UPDATE source SET title = $2, body_md = $3 WHERE id = $1`, [id, title, body]);
+    const big = await source("a"), head = await source("a"), md = await source("a"), stub = await source("a");
+    await put(big, "흐름지도.html", `<!doctype html><html><head><style>${junk}</style></head><body><h1>흐름지도</h1><p>화면은 113개다. 값은 1 &lt; 2 다.</p></body></html>`); await put(head, "이름 없는 문서", "<html><body><p>결정: 월요일에 연다</p></body></html>");
+    await put(md, "메모.md", "표시 <b> 는 그대로 둔다"); await put(stub, "받지못함.html", "[BINARY] filename=받지못함.html mime=text/html size=10 url=#/f?root=shared&path=x");
+    play(skipAll); await go(); const got = Object.fromEntries(cloud.seen[0].sources.map((x) => [x.id, x]));
+    assert.match(got[big].body, /흐름지도[\s\S]*화면은 113개다\. 값은 1 < 2 다\./); assert.ok(got[big].body.length < 200, `꾸밈 코드가 남았다: ${got[big].body.length}자`); assert.deepEqual([got[big].cut, got[big].marks.includes("html_text")], [false, true]);
+    assert.deepEqual([got[head].body.trim(), got[head].marks.includes("html_text")], ["결정: 월요일에 연다", true]); assert.deepEqual([got[md].body, got[md].marks.includes("html_text")], ["표시 <b> 는 그대로 둔다", false]); assert.deepEqual([got[stub].body, got[stub].marks.includes("html_text"), got[stub].file.name], ["[BINARY]", false, "받지못함.html"]);
+  });
+
   // ── 알림, 워크스페이스, 차례 ──
   await step("D1 80%를 썼을 때와 멈췄을 때 관리자에게만, 한 주에 한 번씩 알린다", async () => {
     await wipe(); await lane("a", { by: "lively" }); const told = () => sql(W1, `SELECT member_id AS who, title FROM org_app_notification WHERE app_id = 'distill' ORDER BY created_at`);
