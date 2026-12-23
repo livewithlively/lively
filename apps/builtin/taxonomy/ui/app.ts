@@ -122,9 +122,13 @@ export function onSide(redraw: () => void): void { redrawSide = redraw; }
 /** 칸에 분류체계를 세운다. route — 이 칸의 주소 · projects — 셸이 들고 있는 프로젝트(상세의 프로젝트 목록 · 상태 수). */
 export function openTaxonomy(host: HTMLElement, route: () => string, projects: () => Proj[]): { again(): void; close(): void } {
   const here = (): string => (location.hash.startsWith('#/taxonomy') ? location.hash : route());
-  const open = (): void => { mounted = { host, projects }; drawFor(here()); };
-  window.addEventListener('hashchange', hashChanged);   // 같은 함수라 두 번 걸리지 않는다
-  document.addEventListener('keydown', escape);
+  //  듣개는 다시 열 때도 건다 — 같은 앱의 다른 창이 닫히며 뗐을 수 있다. 같은 함수라 두 번 걸리지 않는다.
+  const open = (): void => {
+    window.addEventListener('hashchange', hashChanged);
+    document.addEventListener('keydown', escape);
+    mounted = { host, projects };
+    drawFor(here());
+  };
   open();
   return {
     again: () => { if (mounted?.host !== host || lastDrawn !== here()) open(); },

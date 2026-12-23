@@ -176,6 +176,33 @@ ok(/openTaxonomyApp\(cat && cat\.id\)/.test(read("web/wiki-category.ts")), "W2 �
   ok(/if \(!ownsHost\(mounted\.host\)\) return;/.test(hc), "T3 주소 변화는 칸의 주인일 때만 스스로 그린다(아니면 셸에 맡긴다)");
 }
 
+// ───────────────────────── O. 열고 닫기 — 앱의 화면 모듈을 가짜 칸에서 실제로 돌린다 ─────────────────────────
+{
+  const on = new Set();   // 지금 걸린 듣개
+  const box = () => ({ addEventListener: (n, f) => on.add(f), removeEventListener: (n, f) => on.delete(f) });
+  const heard = () => [...on].forEach((f) => f({ key: "" }));
+  Object.assign(globalThis, { window: box(), document: { ...box(), querySelector: () => null }, location: { hash: "#/home" }, __draws: [] });
+  const { openTaxonomy } = await loadAppModule("apps/builtin/taxonomy/ui/app.ts", {
+    "@lively/shell": "module.exports = { api: () => new Promise(() => {}), hasScope: () => true };",
+    "@lively/ui": "module.exports = { el: () => ({}), icon: () => ({}), sv: () => ({}), replaceKids: (host) => globalThis.__draws.push(host.id) };",
+  });
+  const host = (id) => ({ id, isConnected: true, dataset: {}, querySelector: () => ({}) });
+  const drew = () => globalThis.__draws.splice(0).join("");
+  let route = "#/taxonomy";
+  const a = openTaxonomy(host("a"), () => route, () => []);
+  ok(drew() === "a" && on.size === 2, "O1 열면 한 번 그리고 주소와 키를 듣는다");
+  a.again(); heard();
+  ok(drew() === "", "O2 셸이 새 판을 알려도 주소가 그대로면 다시 그리지 않는다(적던 글이 지워지지 않는다)");
+  route = location.hash = "#/taxonomy/3"; heard();
+  ok(drew() === "a", "O3 앱 안에서 주소가 바뀌면 스스로 다시 그린다");
+  const b = openTaxonomy(host("b"), () => "#/taxonomy", () => []);
+  b.close(); drew();
+  a.again();
+  ok(drew() === "a" && on.size === 2, "O4 다른 창의 분류체계를 닫고 돌아오면 다시 그리고 다시 듣는다");
+  a.close(); location.hash = "#/taxonomy"; heard();
+  ok(drew() === "" && on.size === 0, "O5 닫으면 더 듣지 않는다");
+}
+
 // ───────────────────────── X. 치운 분류는 위키 사이드바에 서지 않는다 · 「더 보기」 단추가 보인다 (#5594) ─────────────────────────
 {
   const SIDE = code(read("web/v2/side.ts"));
