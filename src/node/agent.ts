@@ -412,11 +412,12 @@ async function runOp(op: string, args: Record<string, unknown>, pcAi: ReturnType
   const atGuest = guest?.ops[op as NodeOp];
   if (atGuest) return atGuest(args);
   if (guest && !nodeOps.includes(op as NodeOp)) throw new Error(`unknown op: ${op}`);
-  if (guest && op === "lendLogin") { const r = await lendLogin(args); loginsChanged(); return r; }   // #6745
   if (guest && op === "list") return (await listSessionsRaw()).filter((s) => !isGuestSeat(s));   // 로그인에 쓰는 임시 자리는 보고할 때처럼 뺀다
   if (isSessionOp(op)) return runSessionOp(op, args);
   switch (op) {
     case "setKeepAwake": return changeKeepAwake(args.mode);
+    //  #6745 — 중앙에서 빌린 로그인을 둔다. 게스트만 할 줄 안다고 알린다(nodeOps). 보통 노드에 와도 그 컴퓨터의 로그인을 건드리지 않는다.
+    case "lendLogin": { if (!guest) throw new Error(`unknown op: ${op}`); const r = await lendLogin(args); loginsChanged(); return r; }
     case "pcAi": return args.action === "identity" && (args.ai === "claude" || args.ai === "codex")
       ? { identity: guestMember() ? null : await pcAccountIdentity(args.ai, nodeChildEnv()) } : pcAi.handle(args);
     case "pcAiMember": return memberAi.handle(args);

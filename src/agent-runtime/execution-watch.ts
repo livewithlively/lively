@@ -189,38 +189,51 @@ const same=(a:string,b:string)=>a.replace(/\s+/g," ").trim()===b.replace(/\s+/g,
  * 하네스가 바로 이어서 처리한다(클로드 2.1.356 실측). 그 말은 멈춘 것이 아니므로 뺀다.
  */
 export async function stoppedInputs(session:string,ended:number,pressed:number,mark:Pick<StopMark,"asked"|"after">):Promise<number[]> {
-  const rows=await q(itemsPool,`SELECT id,text,COALESCE(delivered_at>to_timestamp($2::float8/1000),false) AS late FROM org_session_outbox
-    WHERE session_id=$1 AND status IN ('delivered','sent') AND delivered_at<=to_timestamp($3::float8/1000) ORDER BY id DESC LIMIT 50`,[session,ended,pressed]);
+  const rows=await q(itemsPool,`SELECT id,text,delivered_at>to_timestamp($2::float8/1000) AS late,delivered_at<=to_timestamp($3::float8/1000) AS before,
+      delivered_at>to_timestamp($2::float8/1000)-interval '10 seconds' AS near FROM org_session_outbox
+    WHERE session_id=$1 AND status IN ('delivered','sent') AND delivered_at IS NOT NULL ORDER BY id DESC LIMIT 50`,[session,ended,pressed]);
+  const take=(t:string|null,ok:(r:typeof rows[number])=>boolean=()=>true)=>{
+    const i=t===null ? -1 : rows.findIndex(r=>ok(r) && same(String(r.text),t));
+    return i<0 ? null : rows.splice(i,1)[0];
+  };
   // 같은 글을 거듭 보냈을 수 있다. 나중에 처리한 말부터 가장 나중 행과 짝짓는다.
-  const find=(t:string|null)=>t===null ? -1 : rows.findIndex(r=>same(String(r.text),t));
-  for (const t of [...mark.after].reverse()) { const i=find(t); if (i>=0) rows.splice(i,1); }
+  const unknown=[...mark.after].reverse().filter(t=>!take(t)).length;
   // 앞 턴의 끝과 거의 함께 전한 말은 시각으로 가를 수 없다. 멈춘 턴을 연 말과 글이 같은 것 하나를 더한다.
-  const asked=rows[find(mark.asked)];
-  return rows.filter(r=>r===asked || r.late).map(r=>Number(r.id));
+  const asked=take(mark.asked,r=>r.near && r.before);
+  // 그림을 붙인 말처럼 원문에 다르게 적히면 짝을 찾지 못한다. 그런 말의 수만큼은 나중에 전한 것부터 버리지 않는다. 지시를 잃느니 한 번 더 전한다.
+  return [...(asked ? [asked] : []),...rows.filter(r=>r.late && r.before).slice(unknown)].map(r=>Number(r.id));
 }
-const looking=new Set<string>();
+const looking=new Map<string,number>(); // 보는 동안 또 누른 시각. 아직 없으면 0이다.
 /**
  * 사람이 화면에서 멈추기를 누르거나 터미널에 멈추는 키를 쳤다. 다른 뜻으로 친 키일 수 있어 대화 원문에서 확인한다. 멈췄으면 그 턴을 끝난 것으로 적고
  * 확정한다. 그러지 않으면 곧 끊겼을 때 멈춘 지시를 하던 일로 보고 중앙이 다시 실행한다.
  */
-export async function stopPressed(session:string):Promise<void> {
-  const pressed=Date.now();
-  if (looking.has(session) || !session.startsWith("box-")) return;
-  looking.add(session);
+export async function stopPressed(session:string,pressed=Date.now(),d={stopped:boxes.stopped,ended:onPhase}):Promise<void> {
+  if (!session.startsWith("box-")) return;
+  if (looking.has(session)) { looking.set(session,pressed); return; }
+  looking.set(session,0);
+  const look=async(ms:number)=>{ await new Promise(f=>setTimeout(f,ms)); return d.stopped(session).catch(()=>null); };
+  let a:Attempt|null=null, again=0;
   try {
     for (const ms of [600,1_200,2_500]) {
       const l=await leaseOf(session);
-      if (!l || l.revoked) return;
-      await new Promise(f=>setTimeout(f,ms));
-      const mark=await boxes.stopped(session).catch(()=>null);
+      if (!l || l.revoked) break;
+      let mark=await look(ms);
       if (!mark || mark.at===l.state.stopMark) continue;
       const old=Array.isArray(l.state.dropped) ? l.state.dropped.map(Number) : [];
-      await noteLease(session,l.attempt,{stopMark:mark.at,dropped:[...new Set([...old,...await stoppedInputs(session,Number(l.state.endedAt ?? 0),pressed,mark)])].slice(-200)});
-      const a=mark.end ? await boxes.resolve(session) : null; // 그새 다른 말을 걸었으면 그 턴은 계속 돈다.
-      if (a) await onPhase(session,{phase:"idle",bg:null,wake:null,cron:null,harness:a.harness,waits:false,stopped:true});
-      return;
+      const note=async(m:StopMark)=>noteLease(session,l.attempt,{stopMark:m.at,
+        dropped:[...new Set([...old,...await stoppedInputs(session,Number(l.state.endedAt ?? 0),pressed,m)])].slice(-200)});
+      await note(mark);
+      if (mark.end) { // 줄 서 있던 말은 입력 훅을 거친 다음에야 원문에 적힐 수 있다. 한 번 더 본다.
+        const later=await look(1_500);
+        if (later?.at===mark.at && !later.end) await note(mark=later);
+      }
+      if (mark.end) a=await boxes.resolve(session); // 그새 다른 말을 걸었으면 그 턴은 계속 돈다.
+      break;
     }
-  } finally { looking.delete(session); }
+  } finally { again=looking.get(session) ?? 0; looking.delete(session); }
+  // 확정은 여러 번 다시 하느라 오래 걸릴 수 있다. 그동안 또 멈추는 것을 놓치지 않는다.
+  await Promise.all([a && d.ended(session,{phase:"idle",bg:null,wake:null,cron:null,harness:a.harness,waits:false,stopped:true}),again && stopPressed(session,again,d)]);
 }
 /** 끊긴 컴퓨터의 세션을 사람이 끝냈다. 그 컴퓨터에는 닿지 않으므로 실행권만 거둔다. 돌아오면 스스로 끝내고, 중앙은 이어받지 않는다. */
 export async function endLost(session:string):Promise<boolean> {
@@ -283,7 +296,7 @@ export async function sessionEffect(session:string,b:Record<string,unknown>):Pro
   if (b.phase==="end") { await endSessionEffect(a,call); return {go:true}; }
   if (typeof b.digest!=="string" || !/^[0-9a-f]{64}$/.test(b.digest)) return {go:true};
   const label=redactString(String(b.label??"")).replace(/\s+/g," ").trim().slice(0,160);
-  return beginSessionEffect(a,{call,digest:b.digest,label,checked:b.checked===true});
+  return beginSessionEffect(a,{call,digest:b.digest,label,kind:String(b.kind??"").slice(0,80),checked:b.checked===true});
 }
 
 const TIDY_MS=6*60*60_000, tidied=new Map<string,number>();

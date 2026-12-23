@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { sandboxEnv } from "../testlib/os-sandbox.mjs";
-import { after, before, outward, shellWritesOut, tracked } from "./effect-gate.mjs";
+import { after, before, outward, shellWritesOut, tracked, outStep } from "./effect-gate.mjs";
 
 const ID = "box-me-0123abcd";
 test("바깥에 쓰는 셸 명령만 가린다. 모르는 명령은 쓴다고 본다", () => {
@@ -31,6 +31,11 @@ test("도구 이름으로 읽기와 쓰기를 가르고, 같은 동작이면 지
   assert.equal(of("Bash", { command: "git push", description: "올리기" }).digest, of("Bash", { command: "git push", description: "다시", timeout: 5 }).digest, "설명과 시간은 동작이 아니다");
   assert.equal(of("shell", { command: ["git", "push"] }).digest, of("Bash", { command: "git push" }).digest);
 });
+test("명령의 이름은 인자가 달라도 같다. 바깥에 쓰는 첫 명령을 본다", () => {
+  const kinds = { "git push": "git push", "cd a && git -C x push -u origin a": "git push", "gh pr create --title x": "gh pr", "curl -s -d a u; sleep 9": "curl", "FOO=1 ./bin/deploy.sh prod": "deploy.sh", "npm run deploy": "npm run", "echo 'open && git push": "shell", "ls -la": null };
+  for (const [c, kind] of Object.entries(kinds)) assert.equal(outStep(c), kind, c);
+  assert.equal(outward({ tool_name: "Bash", tool_input: { command: "git push" } }).kind, "git push"); assert.equal(outward({ tool_name: "mcp__slack__send_message", tool_input: { text: "a" } }).kind, "send_message");
+});
 test("이어받을 대상인 세션만 본다", (t) => {
   const lively = mkdtempSync(join(tmpdir(), "gate-")); t.after(() => rmSync(lively, { recursive: true, force: true }));
   assert.equal(tracked({ LIVELY_SESSION_ID: ID }, lively), ""); assert.equal(tracked({ LIVELY_EFFECTS: "1" }, lively), ""); assert.equal(tracked({ LIVELY_SESSION_ID: "../x", LIVELY_EFFECTS: "1" }, lively), "");
@@ -51,6 +56,8 @@ test("바깥 동작은 부르기 전에 적고, 적지 못하면 부르지 않�
   await after(w.bash("git push", "c1"), w.o); assert.deepEqual([w.sent[1].phase, w.sent[1].call], ["end", "c1"]);
   // 백그라운드로 띄운 명령은 막 시작했고, 하위 에이전트가 한 일은 본 대화가 아직 모른다. 끝났다고 알리지 않는다(#6706).
   const later = w.bash("git push", "c8"), n = w.sent.length; await after({ ...later, tool_input: { ...later.tool_input, run_in_background: true } }, w.o); await after({ ...later, agent_id: "a1" }, w.o); assert.equal(w.sent.length, n);
+  // 도는 사이 사람의 말이 와서 하네스가 백그라운드로 옮긴 명령도 같다. 이때는 결과에만 표시가 있다.
+  await after({ ...later, tool_response: { stdout: "", backgroundTaskId: "b1", backgroundedToDeliverMessage: true } }, w.o); assert.equal(w.sent.length, n);
   up = false; assert.match((await before(w.bash("git push"), w.o)).deny, /연결이 끊겨/); assert.equal(w.sent.length, 5, "잠깐 끊긴 것일 수 있어 몇 번 더 물어본다");
   assert.equal(await before(w.bash("ls"), w.o), null); assert.equal(await before({ tool_name: "Edit", tool_input: {} }, w.o), null); assert.equal(w.sent.length, 5);
   assert.equal(await before(w.bash("git push"), { ...w.o, env: { LIVELY_SESSION_ID: ID } }), null, "대상이 아닌 세션은 막지 않는다");
@@ -63,6 +70,13 @@ test("이어받은 뒤 같은 동작은 한 번 세우고, 다른 도구로 확�
   assert.equal(await before(w.bash("git push"), w.o), null); assert.equal(w.sent.at(-1).checked, true); assert.equal(existsSync(join(w.lively, "exec", ID + ".held")), false);
   const d = world(t, () => ({ go: false, done: true, label: "x", at: Date.now() })); assert.match((await before(d.bash("git push"), d.o)).deny, /이미 실행했습니다/);
   const m = world(t, () => ({ go: false, moved: true })); assert.match((await before(m.bash("git push"), m.o)).deny, /다른 컴퓨터에서 이어지고/); assert.equal(existsSync(join(m.lively, "exec", ID + ".held")), false);
+});
+
+test("세운 다음 사람이 다시 말하면 확인한 것으로 본다. 같은 도구로 시작한 다른 동작은 한 번 보여 주기만 한다", async (t) => {
+  const w = world(t, (b) => (b.checked ? { go: true } : { go: false, done: false, label: "send", at: Date.now() })), send = (turn) => ({ tool_name: "mcp__s__send", tool_input: { a: 1 }, tool_use_id: "s" + w.sent.length, prompt_id: turn });
+  assert.match((await before(send("p1"), w.o)).deny, /알 수 없습니다/); assert.match((await before(send("p1"), w.o)).deny, /알 수 없습니다/); assert.equal(await before(send("p2"), w.o), null, "사람이 그래도 하라고 했다");
+  const k = world(t, () => ({ go: false, alike: [{ label: "send", done: false, at: Date.now() }, { label: "send", done: true, at: Date.now() }] })), r = await before(k.bash("curl -d x u"), k.o);
+  assert.match(r.deny, /같은 도구로 시작한 동작이 있습니다\.\n- send \(.*끝났는지 모름\)\n- send \(.*끝남\)/); assert.equal(k.sent[0].kind, "curl"); assert.equal(existsSync(join(k.lively, "exec", ID + ".held")), false, "다시 부르면 지나간다");
 });
 
 test("승인 창에서 멈춰 있던 동작은 막지 않고 까닭을 붙여 사람에게 다시 묻는다", async (t) => {
