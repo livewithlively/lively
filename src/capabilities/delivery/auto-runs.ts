@@ -39,6 +39,8 @@ type AutoRunRow = {
   duration_sec: number | null;
   /** #6111 증류 배치의 실행 기록 요약 — 기록 없음(옛 판 · 끝나지 않음 · 시간 상한으로 닫힘)이면 null. 수집 줄엔 칸이 없다. */
   usage?: RunUsage | null;
+  /** #6128 라이블리 AI로 돈 배치가 쓴 크레딧. 연결한 AI 계정으로 돈 배치에는 칸이 없다. */
+  credits?: number;
 };
 /** 실행 기록(#6111)의 줄 요약 — 토큰 네 종류 · 비용 · 왕복 · 도구 호출. 도구별 내역은 org_auto_run_detail 에서. */
 type RunUsage = {
@@ -116,13 +118,15 @@ async function collectorRuns(since: Date, until: Date, limit = MAX_COLLECT): Pro
 async function distillRuns(since: Date, until: Date): Promise<AutoRunRow[]> {
   return (await distillRunsWithMetrics(since, until)).rows;
 }
+/** 배치들($1 = 작업 번호)이 읽은 자료 — 업무의 배치와, 맡은 업무가 없는 자료의 배치. */
+const READ_BY = `(SELECT task_id, source_id FROM org_distiller_seen WHERE task_id = ANY($1::bigint[]) UNION ALL SELECT task_id, source_id FROM org_stranded_seen WHERE task_id = ANY($1::bigint[]))`;
 /** distillRuns + 줄마다 실행 기록 전체(도구별 내역 포함 — 날짜별 합계가 레인별 도구 합을 낸다). 목록 줄에는 요약(usage)만 싣는다. */
 async function distillRunsWithMetrics(since: Date, until: Date): Promise<{ rows: AutoRunRow[]; metrics: Map<number, RunMetrics> }> {
   const metrics = new Map<number, RunMetrics>();
   const t = await itemsPool.query(
-    `SELECT id, requester_session, status, created_at, started_at, finished_at, error, result->'metrics' AS metrics
+    `SELECT id, requester_session, status, created_at, started_at, finished_at, error, result->'metrics' AS metrics, exec_profile = 'app' AS by_lively, result->>'credits' AS credits
        FROM org_task
-      WHERE created_at >= $1 AND created_at < $2 AND requester_session LIKE 'cron:%#%'
+      WHERE created_at >= $1 AND created_at < $2 AND (requester_session LIKE 'cron:%#%' OR (exec_profile = 'app' AND requester_session LIKE 'cron:%'))
       ORDER BY created_at DESC LIMIT ${MAX_TASKS}`, [since, until]);
   if (!t.rows.length) return { rows: [], metrics };
   const [ds, cs] = await Promise.all([
@@ -136,26 +140,26 @@ async function distillRunsWithMetrics(since: Date, until: Date): Promise<{ rows:
     const marker = String(row.requester_session || "");
     const hash = marker.indexOf("#");
     const job = marker.slice(5, hash), key = marker.slice(hash + 1);
-    const isCat = CLASSIFY_JOB_RE.test(job);
-    const m = isCat ? cByKey.get(key) : dByKey.get(key);
+    const isCat = hash >= 0 && CLASSIFY_JOB_RE.test(job);
+    //  맡은 업무가 없는 자료를 기본 기준으로 돌린 배치에는 업무 이름이 없다(라이블리 AI로 돈 것만 — 연결한 AI 계정의 것은 다른 정기 작업과 가릴 표시가 없다).
+    const m = hash < 0 ? { id: 0, label: "맡은 업무가 없는 자료" } : isCat ? cByKey.get(key) : dByKey.get(key);
     if (m) tasks.push({ row, lane: isCat ? "category" : "source", m });
   }
   if (!tasks.length) return { rows: [], metrics };
   const srcIds = tasks.filter((x) => x.lane === "source").map((x) => Number(x.row.id));
   const catIds = tasks.filter((x) => x.lane === "category").map((x) => Number(x.row.id));
   const [srcRead, srcMade, catRead, catMade] = await Promise.all([
-    srcIds.length ? itemsPool.query(`SELECT task_id, count(*)::int AS n FROM org_distiller_seen WHERE task_id = ANY($1::bigint[]) GROUP BY task_id`, [srcIds]) : null,
+    srcIds.length ? itemsPool.query(`SELECT task_id, count(*)::int AS n FROM ${READ_BY} ds GROUP BY task_id`, [srcIds]) : null,
     //  그 배치가 읽은 자료에서 **그 배치 구간에** 이어진 지식 — 새로 생긴 것(knowledge.created_at 이 구간 안)과 고친 것(그 전부터 있던 것).
     srcIds.length ? itemsPool.query(
       `SELECT ds.task_id,
               count(DISTINCT ks.name) FILTER (WHERE k.created_at >= COALESCE(t.started_at, t.created_at))::int AS inserted,
               count(DISTINCT ks.name) FILTER (WHERE k.created_at <  COALESCE(t.started_at, t.created_at))::int AS updated
-         FROM org_distiller_seen ds
+         FROM ${READ_BY} ds
          JOIN org_task t ON t.id = ds.task_id
          JOIN knowledge_source ks ON ks.source_id = ds.source_id AND ks.relation = 'derived_from'
           AND ks.created_at >= COALESCE(t.started_at, t.created_at) AND ks.created_at <= COALESCE(t.finished_at, now()) + interval '2 minutes'
          JOIN knowledge k ON k.name = ks.name
-        WHERE ds.task_id = ANY($1::bigint[])
         GROUP BY ds.task_id`, [srcIds]) : null,
     catIds.length ? itemsPool.query(`SELECT task_id, count(*)::int AS n FROM org_classifier_seen WHERE task_id = ANY($1::bigint[]) GROUP BY task_id`, [catIds]) : null,
     catIds.length ? itemsPool.query(
@@ -189,6 +193,7 @@ async function distillRunsWithMetrics(since: Date, until: Date): Promise<{ rows:
       read: Number((lane === "category" ? cRead : sRead).get(id) || 0),
       duration_sec: durSec(row.started_at, row.finished_at),
       usage: usageOf(mt),
+      ...(row.by_lively ? { credits: Number(row.credits) || 0 } : {}),
     };
   });
   return { rows, metrics };
@@ -261,11 +266,11 @@ async function runDetail(kind: string, id: number, user: LivelyUser): Promise<Ru
          JOIN knowledge k ON k.name = kc.name
         WHERE cs.task_id = $1 AND ${vis} LIMIT 60`
     : `SELECT DISTINCT k.name, k.title, (k.created_at >= COALESCE(t.started_at, t.created_at)) AS is_new, NULL AS where_
-         FROM org_distiller_seen ds JOIN org_task t ON t.id = ds.task_id
+         FROM (SELECT task_id, source_id FROM org_distiller_seen WHERE task_id = $1 UNION ALL SELECT task_id, source_id FROM org_stranded_seen WHERE task_id = $1) ds JOIN org_task t ON t.id = ds.task_id
          JOIN knowledge_source ks ON ks.source_id = ds.source_id AND ks.relation = 'derived_from'
           AND ks.created_at >= COALESCE(t.started_at, t.created_at) AND ks.created_at <= COALESCE(t.finished_at, now()) + interval '2 minutes'
          JOIN knowledge k ON k.name = ks.name
-        WHERE ds.task_id = $1 AND ${vis} LIMIT 60`;
+        WHERE ${vis} LIMIT 60`;
   const r = await itemsPool.query(q, p);
   for (const x of r.rows as any[]) {
     items.push({ tag: x.is_new ? "new" : "mod", title: String(x.title || x.name), where: x.where_ ? String(x.where_) : null, href: knowledgeHref(x.name) });
@@ -421,7 +426,7 @@ export const autoRunsCapabilities: Capability[] = [
   restWork("org_auto_runs", "자동 실행 기록(수집·증류)",
     "since~until(ISO, 기본 최근 24시간 · 창은 최대 3일 · 최근 31일 안) 의 자동 실행 — 수집기 실행(connector_run)과 증류 업무·카테고리 붙이기 배치(org_task) 한 줄씩. " +
     "줄마다 inserted(수집: 새로 들어온 자료·지식 / 증류: 새 지식) · updated(수집: 내용이 바뀐 것 / 증류: 고친 지식 · 카테고리 붙인 수) · read(증류가 읽은 수) · duration_sec. " +
-    "증류 줄의 usage = 그 배치의 실행 기록(토큰 input·output·cache_write·cache_read · cost_usd · api_calls(모델 왕복) · turns · tool_calls · tool_errors · model) — 기록이 없는 배치(옛 판 · 끝나지 않음 · 시간 상한)는 null. " +
+    "증류 줄의 usage = 그 배치의 실행 기록(토큰 input·output·cache_write·cache_read · cost_usd · api_calls(모델 왕복) · turns · tool_calls · tool_errors · model) — 기록이 없는 배치(옛 판 · 끝나지 않음 · 시간 상한 · 라이블리 AI로 돈 배치)는 null. credits = 라이블리 AI로 돈 배치가 쓴 크레딧(연결한 AI 계정으로 돈 배치에는 칸이 없다). " +
     "제목·도구별 내역은 org_auto_run_detail, 7일·30일 합계는 org_auto_runs_daily.",
     [{ method: "GET", paths: ["/api/ui/org/auto-runs"], parse: (req) => ({
       since: req.query?.since ? String(req.query.since) : undefined, until: req.query?.until ? String(req.query.until) : undefined,

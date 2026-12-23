@@ -21,7 +21,6 @@
 //  시나리오를 더할 때:
 //   · 정기 작업 id 하나에는 실행 종류(action) 하나만 쓴다. 게이트웨이가 «이 잡이 증류인가» 를 5분 기억해서, 같은 id 를 다른 종류로 다시 쓰면 앞 시나리오의 답이 남는다.
 //   · 자료 시각의 기본값은 번호를 60 으로 나눈 나머지(분)다. 60 이상 차이 나는 번호를 함께 쓰면 시각이 같아질 수 있으니 when 을 적는다.
-process.env.TZ = "UTC";   // 지시문 머리줄의 시각이 기계 시간대를 탄다
 import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -166,12 +165,12 @@ async function reset() {
 // ── 뜨기 ──
 let tasks = new Map();   // 위탁 id → 이 시나리오에서의 번호(1부터)
 const label = (id) => { const k = String(id); if (!tasks.has(k)) tasks.set(k, tasks.size + 1); return `위탁 ${tasks.get(k)}`; };
-/** 오늘을 기준으로 잡은 시각은 날마다 달라진다 — 지시문에 찍히는 꼴을 이름표로 바꾼다. */
+/** 오늘을 기준으로 잡은 시각은 날마다 달라진다 — 지시문 머리줄에 찍히는 꼴(워크스페이스 시간대)을 이름표로 바꾼다. */
 let masks = [];
 function daysAgo(days, name) {
-  const iso = new Date(Date.now() - days * 86_400_000).toISOString();
-  for (const shown of [iso, String(new Date(iso))]) masks.push([shown.slice(0, 19).replace("T", " "), `<${name}>`]);   // 지시문 머리줄과 같은 꼴로 자른다
-  return iso;
+  const at = Date.now() - days * 86_400_000;
+  masks.push([`${new Date(at + 9 * 3_600_000).toISOString().slice(0, 16).replace("T", " ")} (Asia/Seoul)`, `<${name}>`]);
+  return new Date(at).toISOString();
 }
 const masked = (text) => masks.reduce((t, [from, to]) => t.replaceAll(from, to), text);
 const filled = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== null && v !== undefined));
@@ -477,7 +476,7 @@ S["상한 · 자료 본문의 길이"] = async () => {
   for (let i = 0; i < 7; i++) await source(101 + i, { when: at(20 - i), body: long });
   const short = "짧은 자료는 앞의 것이 빠져도 남은 자리에 들어간다.";
   //  109 가 남은 자리를 거의 채워, 앞서 들어간 것만큼 짧은 110 도 안 들어간다 — 상한이 조금만 바뀌어도 여기서 드러난다.
-  await source(108, { when: at(10), body: short }); await source(109, { when: at(9), body: long.slice(0, 3200) }); await source(110, { when: at(8), body: short });
+  await source(108, { when: at(10), body: short }); await source(109, { when: at(9), body: long.slice(0, 3170) }); await source(110, { when: at(8), body: short });
   await lane("docs", { batch_size: 20 });
   await job("all");
   return [await run("all")];

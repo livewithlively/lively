@@ -380,6 +380,10 @@ t("앱 로그인으로 현재 팀의 요금표만 연다. 구 서버와 주소�
   }
 });
 t("U1 ★ 사용량 읽기 — available 아님 · 모양 아님 → null(탭이 «한도 없음» 을 말한다)", () => {
+  //  #6128 라이블리 AI 증류의 크레딧 — 칸이 없거나 모양이 아니면 그리지 않는다
+  assert.deepEqual(MY.readUsage(UBASE({ distill: { blocked: false, used: 120.5, limit: 800, priced: true } })).distill, { used: 120.5, limit: 800, priced: true });
+  assert.deepEqual(MY.readUsage(UBASE({ distill: { used: 0, limit: null } })).distill, { used: 0, limit: null, priced: false });
+  for (const bad of [undefined, null, "x", {}, { used: "3" }]) assert.equal(MY.readUsage(UBASE({ distill: bad })).distill, null, JSON.stringify(bad));
   for (const bad of [null, {}, { available: false }, { available: true, rows: "x" }]) assert.equal(MY.readUsage(bad), null, JSON.stringify(bad));
   const u = MY.readUsage(UBASE({ workspaces: [{ name: "A", folder_bytes: 5 }, { folder_bytes: 1 }] }));
   assert.equal(u.status, "ok"); assert.deepEqual(u.workspaces, [{ name: "A", folderBytes: 5 }]);

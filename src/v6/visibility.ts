@@ -107,6 +107,13 @@ export async function visibleListIds(viewer: Viewer): Promise<Set<number> | null
   const bg = await activeBreakGlass(viewer);
   if (bg.some((b) => !b.kind)) return null;
   const bgListIds = bg.filter((b) => b.kind === "project_list" && b.id).map((b) => Number(b.id));
+  const ids = await unlockedListIds(viewer);
+  for (const id of bgListIds) if (Number.isFinite(id)) ids.add(id);   // 스코프 긴급열람으로 연 리스트
+  return ids;
+}
+
+/** 잠금(리스트 · 조상 폴더의 members)만 본 리스트 집합 — 축이 켜졌는지는 부르는 쪽이 정한다. */
+async function unlockedListIds(viewer: string): Promise<Set<number>> {
   const rows = await q(itemsPool, `
     ${BLOCKED_FOLDERS_CTE},
     chain AS (
@@ -123,9 +130,7 @@ export async function visibleListIds(viewer: Viewer): Promise<Set<number> | null
      WHERE (pl.visibility IS DISTINCT FROM 'members' OR ${LIST_GRANT_SQL})
        AND NOT EXISTS(SELECT 1 FROM chain c WHERE c.list_id = pl.id AND c.folder_id IN (SELECT id FROM blocked))`,
     [viewer]);
-  const ids = new Set(rows.map((r) => Number(r.id)));
-  for (const id of bgListIds) if (Number.isFinite(id)) ids.add(id);   // 스코프 긴급열람으로 연 리스트
-  return ids;
+  return new Set(rows.map((r) => Number(r.id)));
 }
 
 /** 이 뷰어에게 보이는 폴더 id 집합(자기 자신 또는 조상이 닫혀 있으면 제외). 특권이면 null. */
@@ -205,6 +210,15 @@ export async function projectVisFor(viewer: Viewer): Promise<ProjectVis> {
   const bg = await activeBreakGlass(viewer);
   if (bg.some((b) => !b.kind)) return PROJECT_VIS_ALL;
   return { lists: await visibleListIds(viewer), privateViewer: viewer };
+}
+
+/**
+ * 화면 **밖으로** 내보내는 자리(슬랙 카드)의 판정 재료 — 프로젝트 축을 꺼도 잠금 · 초안 · 초대제를 지킨다.
+ *  축을 끄는 것은 «라이블리 구성원에게 다 보인다» 는 뜻이지 구성원이 아닌 사람에게 보여도 된다는 뜻이 아니다.
+ */
+export async function projectVisOutside(): Promise<ProjectVis> {
+  await ensureInviteOnlyColumn();
+  return { lists: await unlockedListIds(""), privateViewer: "" };
 }
 
 /** «이 뿌리 프로젝트가 비공개(초안 · 초대제)면 viewer 가 만든 사람이거나 팀원이다» — rootIdCol 은 **뿌리 프로젝트 id** 를 가리키는 SQL 식.

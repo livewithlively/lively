@@ -15,9 +15,11 @@ import { setupHoldsDistill } from "../org/liv/setup-status.js";
 import { buildWritingGuideBlock, isExemptKnowledge, ruleLevel } from "../org/policies/writing-format.js";
 import { closeAppTask, holdAppTask, openAppTask, takeAppTask } from "../node/app-task.js";
 import { audit } from "../org/store/audit.js";
+import { readSourceFile } from "../v6/source-artifact.js";
 import { listIngestPolicies } from "../org/store/ingest.js";
 import { listLivSecondTurnCandidates } from "../org/store/members.js";
 import { getRuntimeConfig, getWritingFormat } from "../org/store/runtime-config.js";
+import { orgTimezone } from "../org/timezone.js";
 import { currentTenant, withTenant } from "../org/tenant-context.js";
 import {
   enqueueHeadlessTask, explicitRunner, HEADLESS_REQUESTER_MISSING, headlessHarness, headlessRun, injectToSession, resolveJobRunner, resolveSessionTmux,
@@ -33,6 +35,7 @@ import { hybridSearchKnowledge } from "../v6/knowledge-search.js";
 import { listUnmappedKnowledge, moveKnowledgeCategory } from "../v6/knowledge-store.js";
 import { sourceKindOf } from "../v6/mirror/mirror-source.js";
 import { distillableSql, ENTRY_GENERATED } from "../v6/source-group.js";
+import { namedSources, readableSources } from "../v6/source-reading.js";
 import {
   AUD_KEY_SQL, countUndistilledSources, listUndistilledSources, resolveSourceViewer, S_LIST_SEL, sourceVisSql, sourceVisWhere,
 } from "../v6/source-store.js";
@@ -60,10 +63,12 @@ export const coreFeatures = {
   audit,
   /** 도구와 REST 를 적는 틀, 부른 사람. */
   toolkit: { actorOf, restOnly, restWork, str },
-  /** 자료. sourceVisSql · sourceVisWhere 는 볼 수 있는 것만, distillableSql 은 증류에 보낼 것만 거르는 조건이고, ANNOTATION_HEAD · NOTE_HEAD 는 Zotero 자료 본문의 주석과 노트 머리글이다. */
+  /** 자료. sourceVisSql · sourceVisWhere 는 볼 수 있는 것만, distillableSql 은 증류에 보낼 것만 거르는 조건이고, readableSources 는 AI 에 줄 자료의 시각과 멘션을 읽을 수 있게 풀고 namedSources 는 멘션만 푼다. ANNOTATION_HEAD · NOTE_HEAD 는 Zotero 자료 본문의 주석과 노트 머리글이다. */
   sources: {
     ENTRY_GENERATED, sourceKindOf, S_LIST_SEL, AUD_KEY_SQL, sourceVisSql, sourceVisWhere, resolveSourceViewer, PUBLIC_VIEWER,
-    distillableSql, listUndistilledSources, countUndistilledSources, ANNOTATION_HEAD, NOTE_HEAD,
+    distillableSql, listUndistilledSources, countUndistilledSources, readableSources, namedSources, ANNOTATION_HEAD, NOTE_HEAD,
+    /** 자료의 원본을 바이트로. 볼 수 있는 자료인지는 부르는 쪽이 확인한다. */
+    readSourceFile,
   },
   /** 지식과 분류. */
   knowledge: {
@@ -79,7 +84,7 @@ export const coreFeatures = {
   /** 조직의 서술 형식. */
   writing: { getWritingFormat, buildWritingGuideBlock, ruleLevel, isExemptKnowledge, lintWriting },
   /** 조직 설정과 처음 설정의 상태. */
-  org: { getRuntimeConfig, listIngestPolicies, listLivSecondTurnCandidates, setupHoldsDistill },
+  org: { getRuntimeConfig, orgTimezone, listIngestPolicies, listLivSecondTurnCandidates, setupHoldsDistill },
   /** 정기 작업의 등록. 도는 일은 앱 서버의 jobs 에 적는다. */
   cron: { insertCronJobIfAbsent, upsertCronJob, dropCronJobParam },
   /** 사람의 AI 계정으로 도는 작업을 맡긴다. */

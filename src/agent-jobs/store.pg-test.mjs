@@ -610,7 +610,7 @@ try {
       const fin = (v) => { if (!done) { done = true; clearTimeout(timer); resolve(v); } };
       const req = http.request({ host: "127.0.0.1", port: o.port ?? port, method: "POST", path: `/api/agent-jobs/${id}/transcript`, headers: {
         ...(o.secret ? { authorization: `Bearer ${o.secret}` } : {}), "content-type": o.type ?? "application/gzip",
-        ...(o.conv ? { "x-lvly-conversation": o.conv } : {}), "content-length": String(o.declare ?? body.length) } }, (res) => {
+        ...(o.conv ? { "x-lively-conversation": o.conv } : {}), "content-length": String(o.declare ?? body.length) } }, (res) => {
         let b = ""; res.setEncoding("utf8"); res.on("data", (c) => { b += c; });
         res.on("end", () => { req.destroy(); let j = null; try { j = JSON.parse(b); } catch { /* 글 */ } fin({ status: res.statusCode, json: j }); });
       });
