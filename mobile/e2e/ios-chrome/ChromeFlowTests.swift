@@ -45,6 +45,7 @@ final class ChromeFlowTests: XCTestCase {
         let width = Int(app.frame.width)
         shot("9-long-\(width)")
         print("BAR " + app.navigationBars.buttons.allElementsBoundByIndex.map { "\($0.label) \($0.frame)" }.joined(separator: " | "))
+        XCTAssertTrue(app.navigationBars.buttons.allElementsBoundByIndex.contains { $0.label.contains("이름이 아주 긴") }, "the long name never reached the bar")
         let avatar = app.navigationBars.buttons["내 프로필과 설정"]
         XCTAssertTrue(avatar.exists, "avatar folded at \(width)")
         guard avatar.exists else { return }

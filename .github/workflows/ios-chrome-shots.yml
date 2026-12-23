@@ -14,7 +14,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [macos-26, macos-26-intel]
-        build: [before, after]
+        build: [after]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     env:
@@ -52,6 +52,7 @@ jobs:
       - name: 네이티브 상태 검사
         if: ${{ !cancelled() && env.UDID != '' }}
         run: |
+          set -o pipefail
           xcrun simctl bootstatus "$UDID" -b >/dev/null
           sed -i "" "s/arm64-apple-ios/$(uname -m)-apple-ios/" mobile/scripts/test-native-chrome.sh   # 이 러너의 사본만
           if [ "${{ matrix.build }}" = before ]; then export LIVELY_NATIVE_TEST_CHROME_SOURCE="$SRC/mobile/ios/App/App/LivelyPhoneChromeController.swift"; fi
