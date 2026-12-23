@@ -19,8 +19,8 @@ async function page(mode) {
   const root = document.getElementById('v2-root'), workspace = document.getElementById('workspace'), profile = document.getElementById('profile');
   const dock = P.phoneDock((key) => selected.push(key));
   root.append(dock.el); dock.sync('home');
-  P.mountPhoneChrome(root, dock.el, { workspace, profile, menu: document.getElementById('menu'), apps: document.getElementById('apps'), aside: document.getElementById('aside') }, (key) => selected.push(key), { closeSheets: () => { closedSheets++; document.querySelector('.v2-wspop')?.remove(); document.documentElement.classList.remove('v2-wspop-open'); root.classList.remove('m-sheet'); }, closePad: () => {} });
-  let closedSheets = 0, workspaceClicks = 0; workspace.addEventListener('click', () => workspaceClicks++);
+  P.mountPhoneChrome(root, dock.el, { workspace, profile, menu: document.getElementById('menu'), apps: document.getElementById('apps'), aside: document.getElementById('aside') }, (key) => selected.push(key), { closeSheets: () => { closedSheets++; document.querySelector('.v2-wspop')?.remove(); document.documentElement.classList.remove('v2-wspop-open'); root.classList.remove('m-me'); }, closePad: () => {}, profileMenu: () => ({ title: '준', subtitle: '', run: () => picks.push('me'), items: [{ action: 'settings', title: '내 설정', symbol: 'gearshape', icon: 'gear', run: () => picks.push('settings') }] }) });
+  let picks = [], closedSheets = 0, workspaceClicks = 0; workspace.addEventListener('click', () => workspaceClicks++);
   const emit = (name, detail) => window.dispatchEvent(new CustomEvent(name, { detail }));
   const id = P.phoneDocumentId;
   P.setOmniHooks({ data: () => ({ projects: [], lists: [], folders: [], loadedAt: Date.now(), sessions: [{ id: 'test-session', label: '민트 화면 검토', projectId: null, node: null, live: true, alive: true, owned: true, stateKey: 'idle', stateLabel: '대기', lastSeen: Date.now(), raw: {} }] }), open: () => {} });
@@ -74,6 +74,12 @@ async function page(mode) {
     check(!webDockPainted(), 'web dock never shows while the system dock is away');
     emit('lively:native-phone-action', { documentId: id, action: 'workspace' }); await sleep(40);
     check(closedSheets === 1 && workspaceClicks === 0 && last().workspaceOpen === false && last().dockVisible === true, 'second tap closes the sheet instead of reopening it');
+    check(last().header.profile.menu?.items.map((x) => x.action).join() === 'settings', 'profile menu entries travel to the system menu');
+    document.documentElement.classList.add('v2-wspop-open');
+    emit('lively:native-phone-action', { documentId: id, action: 'settings' }); emit('lively:native-phone-action', { documentId: id, action: 'profile-open' }); await sleep(20);
+    check(picks.join() === 'settings,me' && !document.documentElement.classList.contains('v2-wspop-open'), 'a system menu pick closes the sheet and still runs');
+    const before = selected.length; dock.el.querySelector('[data-page="projects"]').click();
+    check(selected.length === before, 'the invisible web dock cannot be tapped');
     //  화면 끝의 잔상이 독을 잠깐 가리면(내려가는 판) DOM 은 더 바뀌지 않는다 — 스스로 다시 보고 독을 되돌린다(영상 4.17 ~ 4.90s).
     const ghost = document.createElement('div'); ghost.style.cssText = 'position:fixed;left:0;right:0;bottom:0;height:200px;z-index:80'; document.body.append(ghost); await sleep(40);
     check(last().dockVisible === false && !webDockPainted(), 'a covered dock does not fall back to the web dock');

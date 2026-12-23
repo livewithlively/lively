@@ -92,6 +92,8 @@ export function mountPhoneChrome(root: HTMLElement, dock: HTMLElement, controls:
     if (webDockGone) dock.setAttribute('aria-hidden', 'true'); else dock.removeAttribute('aria-hidden');
     buttons.forEach((button) => { button.tabIndex = webDockGone ? -1 : 0; });
   }
+  // The hidden web dock stays in the layout to be hit-tested, but only the system dock may act.
+  for (const type of ['pointerdown', 'click']) dock.addEventListener(type, (e) => { if (dock.classList.contains('is-native')) { e.stopPropagation(); e.preventDefault(); } }, true);
   const schedule = (): void => { rechecks = 0; if (!pending) { pending = true; queueMicrotask(update); } };
   new MutationObserver(schedule).observe(document.documentElement, { subtree: true, childList: true, attributes: true, attributeFilter: ['class', 'aria-current', 'data-theme', 'hidden', 'open', 'src'] });
   window.addEventListener('lively:native-phone-ready', (event) => {
@@ -111,7 +113,10 @@ export function mountPhoneChrome(root: HTMLElement, dock: HTMLElement, controls:
     if (d?.documentId !== phoneDocumentId || !phone.matches) return;
     // The bar stays above sheets and dialogs. A tap there puts a sheet away, as tapping its backdrop does; a dialog keeps its own close button.
     if ([...document.querySelectorAll<HTMLElement>(DIALOGS)].some(onScreen)) return;
-    if (document.documentElement.classList.contains('v2-wspop-open') || root.classList.contains('m-me')) { overlays?.closeSheets(); return; }
+    if (document.documentElement.classList.contains('v2-wspop-open') || root.classList.contains('m-me')) {
+      overlays?.closeSheets();
+      if (d.action === 'workspace' || d.action === 'profile') return;   // the same button again — an entry picked from a system menu still runs
+    }
     if (d.action === 'dismiss') return;
     overlays?.closePad();
     //  시스템 메뉴에서 고른 것 — 'profile-open' 은 맨 위 내 얼굴 줄이다. 'profile' 은 메뉴를 모르는 구형 앱이 보내는 것이라 아래 단추 표로 간다.

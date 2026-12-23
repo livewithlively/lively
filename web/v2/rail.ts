@@ -361,7 +361,11 @@ function place(pop: HTMLElement, anchor: HTMLElement, below: boolean): void {
   pop.style.top = Math.round(below ? r.bottom + 6 : Math.max(8, r.top)) + 'px';
   document.body.append(pop);
   popEl = pop;
-  if (!wsSheet(pop)) popIn(pop);   // #5869 안 05 — 누른 자리에서 자라난다(키보드로 열면 그대로 선다). 폰의 아래 판은 CSS @starting-style 이 올린다
+  if (wsSheet(pop)) {
+    //  판 안에서 다른 칸으로 넘어갈 때(추가 · 뒤로)는 같은 판의 내용만 바뀐 것이다 — 내려가던 앞 판을 바로 떼고 새 판을 그 자리에 세운다.
+    const old = document.querySelector<HTMLElement>('.v2-wspop.pop-out');
+    if (old && old !== pop) { old.remove(); pop.style.transition = 'none'; requestAnimationFrame(() => requestAnimationFrame(() => { pop.style.transition = ''; })); }
+  } else popIn(pop);   // #5869 안 05 — 누른 자리에서 자라난다(키보드로 열면 그대로 선다). 폰의 아래 판은 CSS @starting-style 이 올린다
   if (pop.classList.contains('v2-wspop')) document.documentElement.classList.add('v2-wspop-open');   // 폰 배경막 · 아이폰 앱 상단 바의 펼침 표시
   window.setTimeout(() => {
     document.addEventListener('mousedown', onDocDown, true); document.addEventListener('keydown', onDocKey, true);

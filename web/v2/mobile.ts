@@ -26,7 +26,7 @@
 //   JS 짝은 이 파일, CSS 짝은 public/styles/50-mobile.css(≤640 블록). 문턱은 PHONE_MQ 하나다.
 import { onPeopleChanged, personAvatarFields } from '../lib/avatar.js';
 import { installSelectionMotion } from '../lib/selection-motion.js';
-import { el, personName, profileAvatar, state, sv } from '../core.js';
+import { el, focusMovedIntoFrame, personName, profileAvatar, state, sv } from '../core.js';
 import { ICONS, icon } from './icons.js';
 import { appByKey, appHref, closeLaunchpad, openLaunchpad, setLaunchpadHub } from './apps.js';
 import { openMeModal } from './me-modal.js';
@@ -184,7 +184,11 @@ export function mountMobileChrome(root: HTMLElement, side: HTMLElement, aside: H
     open = null; meOpen = false; sheetSec = null; paint(returnFocus);
     if (hadSheet) for (const f of sheetEndFns) { try { f(); } catch (_) { /* 다시 그리기가 깨져도 닫기는 끝난다 */ } }
     //  내 얼굴 메뉴도 같은 규칙 — Esc 로 닫았으면 초점을 연 단추로 돌려준다(메뉴가 hidden 이 되면 초점이 body 로 떨어진다).
-    if (!was) { if (wasMe && returnFocus) profileBtn.focus({ preventScroll: true }); return; }
+    if (!was) {
+      if (wasMe && returnFocus) profileBtn.focus({ preventScroll: true });
+      else if (mePop.contains(document.activeElement)) (document.activeElement as HTMLElement).blur();
+      return;
+    }
     const panel = was === 'side' ? side : (asideTarget || aside);
     if (returnFocus) { (was === 'side' ? menuBtn : asideBtn).focus({ preventScroll: true }); }
     else if (panel.contains(document.activeElement)) (document.activeElement as HTMLElement).blur();
@@ -334,12 +338,18 @@ export function mountMobileChrome(root: HTMLElement, side: HTMLElement, aside: H
         el('span', { class: 'v2-mepop-tt' }, el('b', { text: m.title }), m.subtitle ? el('span', { text: m.subtitle }) : null)),
       ...m.items.map((it) => el('button', { class: 'v2-mepop-row', type: 'button', role: 'menuitem', onclick: pick(it.run) }, icon(it.icon, 'v2-ic v2-mepop-ic'), el('span', { text: it.title }))));
     open = null; meOpen = true; paint();
+    mePop.querySelector<HTMLElement>('button')?.focus({ preventScroll: true });   // 키보드 · 화면 읽기는 단추에서 메뉴로 바로 들어간다
   }
   //  바깥을 누르면 닫는다. 연 단추 자신은 그 click 이 닫으므로 비켜 준다(안 그러면 닫혔다 다시 열린다).
+  //   닫는 그 누름은 뒤의 것을 누르지 않는다(iOS 메뉴와 같다) — 메뉴를 물리려다 세션이나 링크가 열리면 안 된다.
+  let eatClick = false;
   document.addEventListener('pointerdown', (e: PointerEvent) => {
     const t = e.target as Node | null;
-    if (meOpen && t && !mePop.contains(t) && !profileBtn.contains(t)) closeAll();
+    eatClick = meOpen && !!t && !mePop.contains(t) && !profileBtn.contains(t);
+    if (eatClick) closeAll();
   }, true);
+  document.addEventListener('click', (e: MouseEvent) => { if (eatClick) { eatClick = false; e.stopPropagation(); e.preventDefault(); } }, true);
+  window.addEventListener('blur', () => { if (meOpen && focusMovedIntoFrame()) closeAll(); });   // 액자(앱 화면) 안을 눌렀다 — 그 누름은 이 문서에 오지 않는다
   function paintTabs(): void {
     const on = isPhone() && dockReady && open !== 'aside';
     dock.el.hidden = !on;
