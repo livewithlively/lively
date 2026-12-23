@@ -158,10 +158,11 @@ await (async () => {
   console.log("ok  #5012 업로드 첨부 — 받기·재사용·실패·상한·429·진행 신호·디스크 하한·수집기 상한");
 })();
 
-t("닫히지 않은 '[' 가 이어진 본문에서 멈추지 않고, 뒤의 업로드 링크는 찾는다(#6788)", () => {
+t("닫히지 않은 링크가 이어진 본문에서 멈추지 않고, 뒤의 업로드 링크는 찾는다(#6788)", () => {
   assert.deepEqual(linearUploadLinks(`[쓰다 만 줄에 [캡처.png](${UP("a")})`), [{ url: UP("a"), text: "캡처.png" }]);
-  for (const seed of ["[", "!["]) {
-    const body = seed.repeat(200_000 / seed.length);
+  assert.deepEqual(linearUploadLinks(`[쓰다 만](${UP("a")}[캡처.png](${UP("b")})`), [{ url: UP("b"), text: "캡처.png" }]);
+  for (const [seed, size] of [["[", 200_000], ["![", 200_000], ["[a](https://uploads.linear.app/x", 400_000]] as const) {
+    const body = seed.repeat(size / seed.length);
     const from = process.cpuUsage();      // 벽시계가 아니라 CPU 시간 — 함께 도는 시험에 흔들리지 않는다
     linearUploadLinks(body);
     const used = process.cpuUsage(from), ms = (used.user + used.system) / 1000;
