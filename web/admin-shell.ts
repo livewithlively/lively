@@ -248,13 +248,14 @@ const SECTION_REMAP = {
   // #837 병합 — ⚠ 'member-add' 는 #1085 에서 **다시 독립 섹션**이 됐으므로 여기서 뺀다(리맵이 남아 있으면
   //  새 섹션이 영영 [구성원]으로 튕긴다). 구 URL 'tokens'·'profiles' 는 이제 [구성원 권한 관리]로 보낸다.
   'tokens': 'member-access', 'profiles': 'member-access', 'teams': 'members',
-  'mcp': 'tools',
+  'mcp': 'tools', 'tools-proxy': 'tools', 'tools-builtin': 'tools',
   'custom-hooks': 'agent-assets', 'harness-assets': 'agent-assets',
   'cron': 'automation', 'managed-sessions': 'automation',
   'tool-usage': 'audit', 'org-audit': 'audit', 'db-audit': 'audit',
   // 과거 흡수분(2026-06-26)
   'hooks-group': 'injection-map', 'hooks-preview': 'injection-map', 'runtime': 'injection-map',
   'safety': 'tools', 'org-defaults': 'injection-map', 'context-ontology-guide': 'injection-map',
+  'record-scope': 'agent-assets', 'ai-connectors': 'member-access',   // #6702 탭 하나를 짚는 주소(새 셸은 lib/settings-map 이 그 탭까지 편다)
 };
 // 구 [검토 큐]는 관리탭을 떠나 WIKI 탭으로 갔다(#837) — 섹션 리맵이 아니라 탭 밖 리다이렉트라 따로 둔다.
 //  #1153 에서 [카테고리(분류 체계)]도 관리탭을 떠나 [분류체계] 탭이 됐다 — 같은 이유로 여기 둔다.
@@ -293,7 +294,6 @@ const MIXED_SECTIONS = { tools: ['admin', 'runtime'], 'preview-envs': ['code', '
 // 사이드바 권한 배지 — '권한 없으면 목록에 아예 안 보이는' 항목에 붙인다(숨김 규칙 sectionHidden 과 같은 표에서 파생).
 //  ⚠ 문구는 **'관리자' 하나로 통일**한다(#1085 사용자 지정) — runtime·code 같은 내부 scope 이름을 배지에 노출하면
 //   보는 사람에겐 무슨 말인지 모를 뿐이고, 실제로 그 항목들을 열 수 있는 사람은 관리 권한을 받은 사람이다.
-function sectionGated(key) { return ADMIN_ONLY.includes(key) || RUNTIME_ONLY.includes(key) || !!MIXED_SECTIONS[key]; }
 // «관리자» 배지는 걷었다(원준 2026-09-28 — 관리자만 보는 기능을 화면에 드러내지 않는다). 권한 판정(sectionHidden)은 그대로다.
 function navPermBadge(_key) {
   return null;
@@ -375,22 +375,9 @@ function sectionHidden(key, data) {
   return false;
 }
 
-// ── 정보구조를 **밖에서** 읽는 창구(#2199) ──────────────────────────────────────
-//  새 셸 [나] 창 ▸ [고급 설정](v2/me-modal.ts)이 이 표로 목차를 그린다 — 런치패드의 [설정] 앱이 빠지면서 그 창이
-//  설정 화면의 문이 됐다. **같은 표 · 같은 숨김 판정(sectionHidden) · 같은 권한 판정(sectionGated)** 을 쓰므로
-//  여기 화면이 늘거나 권한이 바뀌면 그쪽 목차도 같이 바뀐다(사본 없음). 그쪽이 따로 갖는 건 한 줄 설명뿐이다
-//  (이 사이드바는 설명을 안 그린다). data = loadAdmin() 의 그것(canEdit · canRuntime).
-export interface AdminDirItem { key: string; label: string; gated: boolean }
-export interface AdminDirGroup { key: string; label: string; items: AdminDirItem[] }
-export function adminDirectory(data): AdminDirGroup[] {
-  const out: AdminDirGroup[] = [];
-  for (const g of ADMIN_GROUPS) {
-    const items = ADMIN_SECTIONS.filter((s) => s.group === g.key && !sectionHidden(s.key, data))
-      .map((s) => ({ key: s.key, label: s.label, gated: sectionGated(s.key) }));
-    if (items.length) out.push({ key: g.key, label: g.label, items });   // 항목 0 인 그룹은 저쪽 사이드바처럼 통째로 숨는다
-  }
-  return out;
-}
+// ── 새 셸 [전체 설정](v2/settings.ts, #6702)이 읽는 것 ──────────────────────────────
+//  그 창은 자기 목차(lib/settings-map)를 갖지만 **보이느냐는 여기 sectionHidden 하나로 정한다**(권한 · 매니지드 숨김 · 새 셸에서 옮긴 화면).
+//   옛 주소를 새 자리로 넘기는 표(SECTION_EXIT · SECTION_REMAP · V2_MOVED)도 사본을 두지 않고 내보낸다. 파일 끝 export.
 
 // System 탭 진입점(#/system) — 기존 관리(전달) 화면을 그대로 흡수 + 지식 종류 레지스트리.
 async function renderSystem(view, sub) {
@@ -532,6 +519,10 @@ registerPanel('db-audit', (detail, data) => void dbAuditEditor(detail, data));
 registerPanel('cron', (detail, data) => void cronPanel(detail, data));
 registerPanel('managed-sessions', (detail, data) => void managedSessionsPanel(detail, data));
 registerPanel('preview-envs', (detail, data) => void previewEnvsPanel(detail, data));
+//  #6702 — 종전엔 병합 섹션의 탭 안에서만 부르던 셋. 새 셸 [전체 설정]이 조각마다 제 키로 부른다.
+registerPanel('record-scope', (detail) => void recordScopeEditor(detail));
+registerPanel('ai-connectors', (detail, data) => void memberAiConnectorsPanel(detail, data));
+registerPanel('tools-builtin', (detail) => detail.replaceChildren(builtinMovedNote()));
 
 
 // ── [구성원] — 구 [구성원 관리]+[구성원 추가]+[구성원 토큰 관리]+[중앙박스 계정] 4탭을 하나로. ──
@@ -556,7 +547,7 @@ function memberAddSection(detail, data) {
     const blank = { id: '', kind: 'human', display_name: '', email: '', identities: [], body_md: '', state: 'active', role: MEMBER_DEFAULT_ROLE, grants: {} };
     memberForm(formBox, blank, data, detail, true, {
       saveLabel: '구성원 등록', showCancel: false, showRemove: false,
-      onSaved: () => { toast('구성원이 등록됐습니다 — 임시 비밀번호를 전달하세요'); draw(); },
+      onSaved: () => { toast('구성원이 등록됐습니다 — 임시 비밀번호를 전달하세요'); draw(); window.dispatchEvent(new Event('lively:members-changed')); },   // #6702 — 새 셸은 이 폼을 명부 위 창으로 띄운다. 뒤의 명부가 새 사람을 보이게
     });
   };
   draw();
@@ -593,6 +584,7 @@ function movedNote(what: string, hash: string) {
     el('p', { class: 'admin-hint' }, ...uiText(what + '은 [수집·증류 ▸ AI 주입기 설정 ▸ MCP 도구]로 옮겼습니다 — 세션에 무엇이 들어가는지와 한자리에서 봅니다.')),
     el('div', { class: 'admin-actions' }, el('a', { class: 'btn btn-ghost btn-sm', href: hash, text: '그 화면으로 →' })));
 }
+const builtinMovedNote = () => movedNote('기본 제공 도구의 목록 · 켜고 끄기 · 주입 방식', '#/context/deliver/builtin');
 function toolsSection(detail, data) {
   const rt = !!state.admin.canRuntime, admin = !!state.admin.canEdit;
   detail.replaceChildren(
@@ -600,7 +592,7 @@ function toolsSection(detail, data) {
     segTabs('tools', [
       { key: 'proxy', label: '사내 API 도구', show: rt, render: (h) => toolsEditor(h, data) },
       //  #5159 후속 — 목록·켜고 끄기·주입 방식은 [수집·증류 ▸ AI 주입기 설정 ▸ MCP 도구]로 옮겼다(같은 API). 두 곳에 같은 목록을 두지 않는다.
-      { key: 'builtin', label: '기본 제공 도구', show: rt, render: (h) => h.append(movedNote('기본 제공 도구의 목록 · 켜고 끄기 · 주입 방식', '#/context/deliver/builtin')) },
+      { key: 'builtin', label: '기본 제공 도구', show: rt, render: (h) => h.append(builtinMovedNote()) },
       // 외부 도구 서버 = 구 [MCP 서버]. 기본 프리셋(mcp-server-presets)이 실제로 채우는 게 바로 이것이다.
       { key: 'mcp', label: '외부 도구 서버 (MCP)', show: admin, render: (h) => mcpEditor(h, data) },
     ]));
@@ -652,4 +644,5 @@ function auditSection(detail, data) {
 
 export {
   renderSystem,
+  SECTION_EXIT, SECTION_REMAP, V2_MOVED, sectionHidden,
 };
