@@ -57,7 +57,13 @@ await flowTest("ms", async ({ chk, slack, rt, owner, T1, W1, U1, U2, BOT, connec
     await rt.emit(T1, id, "choice_required", choice()); await until(() => slack.visible("C1", root).some((m) => slack.buttons(m).length === 2)); await quiet();
     const q = slack.visible("C1", root).find((m) => slack.buttons(m).length === 2), [b1, b2] = slack.buttons(q);
     chk("C1 물음 — 단추와 번호가 함께 · 기다리는 표시", q.text.includes("1. 이번 주") && slack.sessions.get(`C1|${root}`) === "suspended", q);
-    chk("C1 단추에는 무엇을 고르는지 싣지 않는다", !J(q.blocks).includes("this") && !J(q.blocks).includes(id));
+    const token = (await owner("SELECT token FROM org_messenger_prompt WHERE tenant_id=$1 AND run_id=$2 AND wait_id=$3", [W1, id, "w1"]))[0]?.token;
+    const opaque = typeof token === "string" && /^[A-Za-z0-9_-]{20,64}$/.test(token);
+    // 무작위 값에는 짧은 실행·선택지 ID가 우연히 섞일 수 있다. 두 단추가 저장된 값을 쓰는지 확인하고 그 값만 검사에서 뺀다.
+    const publicBlocks = J(q.blocks, (key, value) => key === "value" && opaque && value === token ? "" : value);
+    chk("C1 단추에는 무엇을 고르는지 싣지 않는다", opaque && b1.value === token && b2.value === token
+      && J([b1.action_id, b2.action_id]) === J(["lvm:pick:0", "lvm:pick:1"])
+      && ["this", "next", id].every((key) => !publicBlocks.includes(key)));
     await press("U0000002", q, b1); await quiet(); chk("C1 맡기지 않은 사람의 누름 — 실행 코어에 넘기지 않고 본인에게만 알린다", rt.of(T1).length === n && slack.whispers.at(-1)?.user === "U0000002" && slack.whispers.at(-1).text.includes("아니에요"), slack.whispers.at(-1));
     await press("U0000001", q, b2, { ts: "1.1" }); await quiet(); chk("C1 다른 글에 옮겨 붙은 단추는 받지 않는다", rt.of(T1).length === n);
     await press("U0000001", q, { ...b1, value: "A".repeat(32) }); await quiet(); chk("C1 지어낸 단추 값은 지난 항목", rt.of(T1).length === n);

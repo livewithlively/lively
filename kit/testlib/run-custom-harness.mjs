@@ -1,6 +1,6 @@
-// run-custom 러너 시험 하네스 — kit/hooks/run-custom.test.mjs 와 run-custom-cost.test.mjs 가 함께 쓴다(테스트 전용).
+// run-custom 러너 시험 하네스 — kit/hooks/run-custom*.test.mjs 가 함께 쓴다(테스트 전용).
 //  #5034 에서 run-custom.test.mjs 에서 그대로 옮겼다: 시험이 늘어 한 파일이 CI 의 유닛 파일 예산(scripts/run-tests.mjs
-//   --budget=45)을 넘어서 파일을 나눴고, 두 파일이 같은 하네스를 써야 같은 계약을 본다.
+//   --budget=45)을 넘어서 파일을 나눴고, 각 사양 묶음이 같은 하네스를 써야 같은 계약을 본다.
 //  오프라인·fs-only: 샌드박스 HOME/LIVELY_HOME 의 로컬 캐시(custom-hooks-<Event>.json)에 훅을 심고
 //  러너를 실제 프로세스로 띄운다(토큰 부재 → 게이트웨이 미도달 → 캐시 폴백). 실제 ~/.lively 무접촉.
 //  모듈 상태(샌드박스·통과/실패 수)는 시험 파일 프로세스마다 하나다 — run-tests 가 파일마다 프로세스를 띄운다.
@@ -94,6 +94,16 @@ export function answer(r) {
 // 러너가 하네스에 실제로 넘긴 결정값. 출력 없음·결정 없음·파싱 불가 모두 undefined(= 하네스는 아무 결정도 못 본다).
 export const decisionOf = (r) => answer(r)?.permissionDecision;
 export const dbg = (r) => `status=${r.status} signal=${r.signal} stdout=${JSON.stringify(r.stdout)} stderr=${JSON.stringify(r.stderr.slice(0, 400))}`;
+
+// P0 — 각 사양 시험이 의도한 실행 경로를 실제로 탔는지 먼저 확인한다.
+// 직접 만든 훅은 기본으로 프로세스, RUN_CUSTOM_TEST_HOOK_RUNTIME=worker 이면 스레드다.
+export function checkExecutionPath() {
+  const want = process.env.RUN_CUSTOM_TEST_HOOK_RUNTIME === "worker" ? "false" : "true";
+  const r = run("UserPromptSubmit", [{ id: "p0-where", src: 'process.stdout.write("P0:" + require("node:worker_threads").isMainThread);\n' }], { payload: { session_id: "s1", prompt: "p0" } });
+  r.status === 0 && r.stdout.includes(`P0:${want}`)
+    ? ok(`P0 이 묶음은 ${want === "false" ? "스레드" : "프로세스"} 경로로 돈다`)
+    : bad("P0 실행 경로 배선", dbg(r));
+}
 
 // 하네스 계약(외부 규격) 그대로의 JSON 한 덩어리를 stdout 에 쓰는 최소 훅. CJS/ESM 어느 쪽으로 실행돼도 동작한다.
 export function decide({ decision, reason, ctx }) {
