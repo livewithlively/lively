@@ -69,6 +69,10 @@ export async function listTasks(opts: { requester?: string; status?: DelegateSta
 /** 끝나지 않은 위탁의 상태 — 그 밖(done·failed·canceled)은 종결이다(org_task.status CHECK). */
 export const OPEN_TASK_STATUSES: readonly DelegateStatus[] = ["queued", "running"];
 
+/** #6128 앱이 게이트웨이 안에서 스스로 돌리는 작업의 실행 프로필(app-task.ts). 배정하거나 지켜볼 것이 없어 아래 조회들이 뺀다. */
+export const APP_PROFILE = "app";
+const NOT_APP = `COALESCE(exec_profile,'') <> '${APP_PROFILE}'`;
+
 /**
  * 그 위탁 행 + 끝나지 않은 위탁 행 전부 — 위탁 워크트리 회수가 «같은 작업 폴더를 쓰는 끝나지 않은 다른 위탁» 을
  *  가르는 재료다(task-worktree-reclaim.openTaskSharingWorkspace). 판정은 호출부가 한다 — 여기서 경로를 비교하지 않는다.
@@ -77,17 +81,17 @@ export const OPEN_TASK_STATUSES: readonly DelegateStatus[] = ["queued", "running
  */
 export async function workspaceTaskRows(selfId: number | string): Promise<Array<{ id: string; status: DelegateStatus; subpath: string; task_dir: string | null }>> {
   const r = await itemsPool.query(
-    `SELECT id::text AS id, status, subpath, task_dir FROM org_task WHERE id = $1 OR status = ANY($2::text[])`,
+    `SELECT id::text AS id, status, subpath, task_dir FROM org_task WHERE id = $1 OR (status = ANY($2::text[]) AND ${NOT_APP})`,
     [String(selfId), [...OPEN_TASK_STATUSES]]);
   return r.rows as Array<{ id: string; status: DelegateStatus; subpath: string; task_dir: string | null }>;
 }
 
 export async function queuedTasks(): Promise<DelegateTask[]> {
-  const r = await itemsPool.query(`SELECT * FROM org_task WHERE status='queued' ORDER BY id LIMIT 20`);
+  const r = await itemsPool.query(`SELECT * FROM org_task WHERE status='queued' AND ${NOT_APP} ORDER BY id LIMIT 20`);
   return r.rows as DelegateTask[];
 }
 export async function runningTasks(): Promise<DelegateTask[]> {
-  const r = await itemsPool.query(`SELECT * FROM org_task WHERE status='running' ORDER BY id`);
+  const r = await itemsPool.query(`SELECT * FROM org_task WHERE status='running' AND ${NOT_APP} ORDER BY id`);
   return r.rows as DelegateTask[];
 }
 // 노드별 점유 슬롯(스케줄 시 용량 계산) — running + 이번 tick 에 막 배정된 것 포함(호출부 인메모리 가산).
@@ -95,7 +99,7 @@ export async function runningTasks(): Promise<DelegateTask[]> {
 //   디스크가 찰 때(대개 LLM 위탁이 돌고 있다) 정리가 10분 대기 뒤 실패하고, 반대로 정리가 위탁을 막는다. 노드 작업의 상한(노드당 1)은
 //   DB 부분 유니크 인덱스가 지킨다(org_task_action_node_uniq).
 export async function runningCountByNode(): Promise<Map<string, number>> {
-  const r = await itemsPool.query(`SELECT node_id, count(*)::int AS n FROM org_task WHERE status='running' AND COALESCE(exec_profile,'') <> 'action' GROUP BY node_id`);
+  const r = await itemsPool.query(`SELECT node_id, count(*)::int AS n FROM org_task WHERE status='running' AND COALESCE(exec_profile,'') <> 'action' AND ${NOT_APP} GROUP BY node_id`);
   return new Map((r.rows as Array<{ node_id: string; n: number }>).map((x) => [x.node_id, x.n]));
 }
 
