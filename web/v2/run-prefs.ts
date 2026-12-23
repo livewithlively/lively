@@ -111,8 +111,11 @@ export function nodeAiLogin(n: RunNode, ai: string): boolean | null {
 
 /** 그 격리 실행이 들어 있는, 직접 도는 내 컴퓨터. */
 const hostOf = (nodes: RunNode[], g: RunNode): RunNode | undefined => nodes.find((n) => !n.guest && !!g.guest?.hostNode && n.id === g.guest.hostNode);
-/** 이 컴퓨터 안의 격리 실행. 지금 쓸 수 있는지는 묻지 않는다(이름을 붙일 때 쓴다). */
-const guestIn = (nodes: RunNode[], n: RunNode): RunNode | undefined => (n.guest || !nodeIsMine(n) ? undefined : nodes.find((g) => nodeIsMine(g) && g.guest?.hostNode === n.id));
+/** 이 컴퓨터 안의 격리 실행. 지금 쓸 수 있는지는 묻지 않는다(이름을 붙일 때 쓴다). 앱의 자료를 지우고 다시 설치한 컴퓨터에는 옛것이 남아 있을 수 있어, 켜져 있는 것을 먼저 본다. */
+const guestIn = (nodes: RunNode[], n: RunNode): RunNode | undefined => {
+  const inside = n.guest || !nodeIsMine(n) ? [] : nodes.filter((g) => nodeIsMine(g) && g.guest?.hostNode === n.id);
+  return inside.find((g) => g.online) ?? inside[0];
+};
 /**
  * 이 컴퓨터에서 여는 세션을 맡을 격리 실행(#6707). 있으면 직접 실행은 사람이 고를 때만 쓴다.
  *  처음 준비하는 중이거나, 사람이 꺼 두었거나, 그 AI 를 거기서 띄울 수 없으면 없다. 그때는 쓰던 대로 직접 실행이다.

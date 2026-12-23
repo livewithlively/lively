@@ -609,6 +609,8 @@ export function createRunPicker(opts?: { onChange?: (p: RunPick) => void; rememb
       if (choice === 'login') openImportLogin(ai, location.hash || '#/', ch.id);
       return null;
     }
+    //  (#6707) 쉬던 격리 실행은 켜고 나서 연다. 단추만 돌고 있으면 왜 기다리는지 알 수 없다.
+    if (nodes.find((n) => n.id === ch.id)?.guest?.asleep) toast('쉬던 격리 실행을 켜고 있어요. 켜지면 바로 시작해요.');
     return { ...pick(), node: ch.id };
   };
 

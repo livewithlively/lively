@@ -384,6 +384,9 @@ for (const [f, why] of [["web/v2/launch-composer.ts", "홈 · 휴대폰 공유 �
   eq(["", "central", "mac", "direct:mac", "guest-1", "gone"].map((x) => prefOption(both, x)).join("|"), "|central|guest-1|direct:mac|guest-1|", "G4 ★ 골라 둔 값이 칸에 그대로 보인다(값과 선택지가 갈라지지 않는다)");
   eq(prefOption([native(), away("off", "disabled")], "mac"), "direct:mac", "G4b 꺼 두었으면 직접 실행이 보인다");
   eq(prefOption([native()], "mac"), "mac", "G4c 격리 실행이 없는 컴퓨터는 종전 그대로");
+  //  앱의 자료를 지우고 다시 설치하면 같은 컴퓨터에 옛 격리 실행이 하나 더 남는다(2026-12-23 QA 실기기).
+  const stale = n("guest-0", { name: "내 맥 (격리)", mine: true, online: false, harnesses: ["claude", "shell"], guest: { state: "idle", asleep: false, hostNode: "mac", used: true } });
+  for (const list of [[stale, native(), guest()], [guest(), native(), stale]]) { eq(resolveNodeChoice(list, "mac").id, "guest-1", "G4d ★ 옛것이 남아 있어도 켜져 있는 격리 실행을 고른다"); eq(defaultNodeId(list), "guest-1", "G4d 자동도 같다"); }
   const opts = nodeOptions(both).map((o) => [o.v, o.t]);
   eq(JSON.stringify(opts), JSON.stringify([["", "자동 · 🖥 맥북 (격리 실행)"], ["central", "중앙 컴퓨터"], ["guest-1", "🖥 맥북 (격리 실행)"], ["direct:mac", "🖥 맥북 (직접 실행)"]]), "G5 ★ 두 자리를 나란히, 같은 이름으로, 격리 실행을 앞에");
   eq(nodeOptions([native()]).map((o) => o.t).join("|"), "자동 · 🖥 맥북|중앙 컴퓨터|🖥 맥북", "G5b 격리 실행이 없으면 «직접 실행» 이라는 말도 없다");

@@ -66,7 +66,8 @@ test("★ 이미 켜지는 중이면 켜질 때까지 기다린다. 잇달아 �
 });
 test("★ 미리 켜기 — 주인의 격리 실행만 부르고 기다리지 않는다", async () => {
   const id = "guest-warm-1", t = Date.now(); calls = 0; const a = app(id, async () => { hello(await join(id)); }); said.set(id, guest(id)); said.set("mac", { ...guest("mac"), guest: null } as unknown as OrgNode); said.set("cut", { ...guest("cut"), enabled: false } as unknown as OrgNode);
-  await warmGuest("kim", id); assert.ok(Date.now() - t < 100, "켜질 때까지 붙잡았다"); for (let i = 0; !nodeOnline(id) && i < 100; i++) await pause(10); assert.equal(calls, 1); a.close();
+  await warmGuest("kim", id); assert.ok(Date.now() - t < 100, "켜질 때까지 붙잡았다"); for (let i = 0; !nodeSupports(id, "injectFirstPrompt") && i < 200; i++) await pause(10); assert.equal(calls, 1); a.close();
+  await pause(400);   // 뒤에서 도는 깨우기가 이것을 보고 끝난다. 소켓을 먼저 닫으면 60초를 채운다
   for (const [who, node] of [["lee", id], ["kim", "mac"], ["kim", "cut"], ["kim", "없음"]]) await assert.rejects(warmGuest(who!, node!), (e: { status?: number }) => e.status === 404, `${who} ${node}`);
 });
 test("깨울 수 없는 상태면 부르지 않고 바로 까닭을 말한다", async () => {
