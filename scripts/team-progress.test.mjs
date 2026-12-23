@@ -11,6 +11,7 @@
 //  C3  아주 오래 지남                           → 다음 바닥에 닿지 않는다
 //  S1  보이는 값은 내려가지 않는다
 //  S2  끝나기 전에는 99 를 넘지 않는다 · 끝나면 100
+//  T1  고른 도구 셋 중 하나 끝                → 바닥 33 · 다음 바닥 66 · 다 끝나도 99(설문이 남았다) · 도구 0 · 범위 밖은 자른다
 //  A1  서버 걸음 없음 · 박자 0                  → 진행 0 · 첫 칩
 //  A2  박자가 늘면 진행이 늘고 칩이 넘어간다 · 서버 걸음 없이 0.72 를 넘지 않는다
 //  A3  서버 걸음 agent → 둘째 칩 넘어 셋째 · bridge → 0.85 · greeting(또는 인사 올림) → 1 · 칩 3
@@ -26,7 +27,7 @@ const out = mkdtempSync(path.join(tmpdir(), "team-progress-"));
 execFileSync(path.join(path.resolve(import.meta.dirname, ".."), "node_modules/typescript/bin/tsc"),
   [path.join(root, "apps/builtin/connect/ui/team-progress.ts"), "--outDir", out, "--module", "esnext", "--target", "es2022", "--skipLibCheck", "--strict"],
   { stdio: "inherit" });
-const { TEAM_SHARE, teamPercentSpan, teamPercentCreep, teamPercentShown, teamAgentProgress } = await import(path.join(out, "team-progress.js"));
+const { TEAM_SHARE, teamToolSpan, teamPercentSpan, teamPercentCreep, teamPercentShown, teamAgentProgress } = await import(path.join(out, "team-progress.js"));
 
 test("P 바닥과 다음 바닥", () => {
   assert.equal(TEAM_SHARE.reduce((a, b) => a + b, 0), 100, "세 칸의 몫은 합 100");
@@ -52,6 +53,14 @@ test("S 보이는 값", () => {
   assert.equal(teamPercentShown(47, 51.9, false), 51);
   assert.equal(teamPercentShown(0, 120, false), 99, "S2");
   assert.equal(teamPercentShown(12, 12, true), 100, "S2 끝");
+});
+
+test("T 고른 도구를 이어서 연결하는 동안", () => {
+  const near = (o) => [Math.round(o.floor), Math.round(o.ceil)];
+  assert.deepEqual(near(teamToolSpan(0, 3)), [0, 33]);
+  assert.deepEqual(near(teamToolSpan(1, 3)), [33, 67]);
+  assert.deepEqual(near(teamToolSpan(3, 3)), [99, 99], "다 끝나도 100 이라 하지 않는다 — 설문이 남았다");
+  assert.deepEqual(near(teamToolSpan(0, 0)), [0, 99]); assert.deepEqual(near(teamToolSpan(-2, 2)), [0, 50]); assert.deepEqual(near(teamToolSpan(9, 2)), [99, 99]);
 });
 
 test("A 리브 칸", () => {

@@ -853,34 +853,16 @@ export function directAnswer(r: unknown): { url: string } | { authorized: true }
   const u = typeof o.authorization_url === 'string' ? o.authorization_url : typeof o.url === 'string' ? o.url : '';
   try { return u && new URL(u).protocol === 'https:' ? { url: u } : null; } catch { return null; }
 }
-/** (#6494) 한 번의 연결 시도에서 슬랙 주소 입력 화면을 로그인 화면으로 바꿔 싣는 횟수의 상한 — 슬랙이 로그인 화면을 다시 주소 입력으로 돌려도 돌고 돌지 않게. */
-export const SLACK_LOGIN_SWAPS = 2;
 /**
- * (#6494) 바로 연결의 슬랙 칸이 «워크스페이스의 Slack URL» 화면에 섰을 때 대신 실을 이메일 로그인 주소 — 아니면 null.
- *  로그인 안 된 브라우저에서 허용 화면(oauth/v2/authorize)을 열면 슬랙은 `slack.com/workspace-signin?redir=/oauth?…` 로 돌린다
- *  («워크스페이스에 로그인 · 워크스페이스의 Slack URL을 입력하세요»). 그 주소를 아는 사람은 드물다(상민 2026-12-17 «워크스페이스 주소 아는 사람이
- *  얼마나되겠니 · 슬랙 계정으로 로그인한 후 워크스페이스 선택하는 플로우로»). 같은 redir(로그인 뒤 갈 허용 화면)을 단 이메일 로그인 화면
- *  (`slack.com/signin` — 이메일 · Google · Apple)을 대신 연다 — 로그인하면 슬랙이 그 계정의 워크스페이스를 고르게 하고 허용 화면으로 간다.
- *  실측(2026-12-17, 로그인 안 된 크롬): 그 로그인 화면의 단추들이 같은 redir 을 싣는다(entry_point=redirect_flow).
- *  이미 로그인한 사람은 이 화면을 만나지 않는다 — 슬랙이 허용 화면을 바로 열고, 거기 오른쪽 위에서 워크스페이스를 고른다.
- *  #6205 는 허용 주소가 slack.com 일 때 로그인 화면을 **먼저** 열었다. 매니지드의 허용 주소는 계정 서버 중계(app.lvly.io/oauth/slack/start)라
- *  그 길이 한 번도 걸리지 않았다 — 그래서 주소가 아니라 슬랙이 돌린 화면을 보고 바꾼다(중계 · 직결 어느 쪽이든 같다).
- *  redir 이 없거나 허용 화면으로 가는 길이 아니면 그대로 둔다 — 사람이 로그인 화면의 «워크스페이스 URL을 입력해 보세요» 를 고른 것이다.
+ * (순수) 슬랙의 허용 주소를 이메일 로그인 화면부터 열게 바꾼다 — 로그인하면(이미 로그인했으면 목록의 [열기]) 슬랙이 그 허용 화면으로 데려간다.
+ *  로그인 안 된 브라우저에서 허용 주소를 바로 열면 슬랙은 «워크스페이스의 Slack URL» 을 묻는다. 그 주소를 아는 사람은 드물다(#6494 · 원준 2026-12-23).
+ *  매니지드의 허용 주소는 계정 서버의 시작 주소라 그대로 둔다 — 같은 일을 그 서버가 한다(어느 쪽이든 두 번 싸지 않는다).
  */
-export function slackLoginSwap(app: string, url: string): string | null {
-  if (app !== 'slack') return null;
+export function slackSignInFirst(address: string): string {
   try {
-    const u = new URL(url);
-    if (u.protocol !== 'https:' || u.hostname !== 'slack.com' || !/^(?:\/intl\/[a-z]{2}(?:-[a-z]{2})?)?\/workspace-signin\/?$/i.test(u.pathname)) return null;
-    const redir = u.searchParams.get('redir') ?? '';
-    if (!/^\/oauth(?:[/?]|$)/.test(redir)) return null;
-    return 'https://slack.com/signin?redir=' + encodeURIComponent(redir);
-  } catch { return null; }
-}
-/** (#6205) 로그인 화면으로 바꿔 실은 칸(slackLoginSwap)에서 «로그인은 끝났는데 허용 화면이 아닌 곳» 에 섰나 — 슬랙 앱 화면(app.slack.com/client). 서면 허용 주소로 보낸다. */
-export function directSignedIn(app: string, url: string): boolean {
-  if (app !== 'slack') return false;
-  try { const u = new URL(url); return u.hostname === 'app.slack.com' && u.pathname.startsWith('/client'); } catch { return false; }
+    const u = new URL(address);
+    return u.origin + u.pathname === AUTHORIZATION_PAGES.get('slack') ? 'https://slack.com/signin?redir=' + encodeURIComponent(u.pathname + u.search) : address;
+  } catch { return address; }
 }
 /**
  * 브라우저 칸의 주소가 «허용을 마치고 돌아온 화면» 인가 — 매니지드 중계의 결과 표지(`?<앱>=ok` · `?<앱>_error=`)나 직결 콜백(`/oauth/callback`).
@@ -943,6 +925,14 @@ export function teamLandingPlan(view: unknown,
   return plan;
 }
 /**
+ * (순수) 이 칸은 끝 흐름에서 고른 도구의 칸인가 — 차례에서 리브 칸 **뒤에** 선 칸이면 그렇다(앱 · 데이터베이스 · 저장소와 그 앞의 로그인 · 승인).
+ *  팀 차례의 «AI 계정 · 슬랙» 판정(하나만 로그인 · 고르기 · 목록의 줄)은 리브 칸 앞의 칸만 센다.
+ */
+export function teamToolItem(plan: ReadonlyArray<Pick<PlanItem, 'key' | 'kind'>>, key: string): boolean {
+  const at = plan.findIndex((x) => x.kind === 'agent' && x.key === TEAM_AGENT_ITEM_KEY);
+  return at >= 0 && plan.findIndex((x) => x.key === key) > at;
+}
+/**
  * (순수) 팀 랜딩 차례에서 로그인 칸에 따라 덩달아 건너뛸 칸 — AI 로그인은 하나면 된다:
  *  · 로그인 칸 하나가 끝났으면 남은 로그인 칸은 건너뛴다(다른 AI 에 또 로그인하라고 하지 않는다).
  *  · 로그인 칸이 전부 건너뛰어졌으면(구독이 없다) AI 팀원 칸도 건너뛴다 — AI 없이 그 칸을 맡길 수 없다. 이때 blocked 가 참이다. 이을 계정이 없으니 AI 계정에 슬랙을 잇는 칸도 건너뛴다.
@@ -950,7 +940,7 @@ export function teamLandingPlan(view: unknown,
  */
 export function teamLandingSkips(plan: ReadonlyArray<Pick<PlanItem, 'key' | 'kind'>>, done: ReadonlySet<string>, skipped: ReadonlySet<string>): { skip: string[]; blocked: boolean } {
   const agent = plan.find((x) => x.kind === 'agent' && x.key === TEAM_AGENT_ITEM_KEY);
-  const logins = plan.filter((x) => x.kind === 'login');
+  const logins = plan.filter((x) => x.kind === 'login' && !teamToolItem(plan, x.key));
   if (!agent || !logins.length) return { skip: [], blocked: false };
   const open = (k: string): boolean => !done.has(k) && !skipped.has(k);
   if (logins.some((l) => done.has(l.key))) return { skip: logins.filter((l) => open(l.key)).map((l) => l.key), blocked: false };
