@@ -8,6 +8,7 @@ import Security
 /// 셋을 한 덩이로 키체인에 둔다 — 두 타깃의 권한 파일이 가리키는 함께 쓰는 묶음(keychain-access-groups)이라 이 앱과 그 확장만 읽는다.
 /// 묶음 이름을 여기 적지 않는다: 적지 않으면 권한 파일의 맨 앞 묶음에 넣고, 읽을 때는 볼 수 있는 묶음을 모두 찾는다(이름 앞의 팀 표지가 서명마다 달라 코드에 못 박을 수 없다).
 /// 이 기기에서만 · 잠금이 처음 풀린 뒤부터 읽힌다. 로그아웃하면(셸 → clear) 지운다. 앱을 지웠다 다시 깔면 첫 실행이 지운다(LivelySharePlugin.load).
+/// ⚠ 다시 깔고 앱을 한 번도 열지 않은 채 공유하면 지우기 전 로그인이 보인다 — 확장은 앱이 열렸는지 알 길이 없다.
 enum ShareStore {
     private static let service = "io.lvly.app.share"
     private static let account = "workspace"

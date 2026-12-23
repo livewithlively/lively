@@ -7,7 +7,7 @@ name: mobile-share-e2e
 #  시험 계정(QA 전용): MOBILE_E2E_QA_EMAIL · MOBILE_E2E_QA_PASSWORD. 없으면 로그인이 필요 없는 1번(로그인 안내)만 돈다.
 #  ⚠ 공개 저장소라 기록과 산출물을 누구나 볼 수 있다 — xcresult 와 xcodebuild 원문 기록은 올리지 않는다(친 글자가 그대로 남는다).
 #
-#  언제 도나: 수동 실행, 그리고 이 시험을 만드는 동안 기능 브랜치에 시험 파일을 밀 때(워크플로가 main 에 없으면 수동 실행을 쓸 수 없다).
+#  언제 도나: 수동 실행, 그리고 이 시험을 만드는 동안 기능 브랜치에 시험 파일이나 앱 코드를 밀 때(워크플로가 main 에 없으면 수동 실행을 쓸 수 없다).
 on:
   workflow_dispatch:
   push:
@@ -15,6 +15,8 @@ on:
     paths:
       - '.github/workflows/mobile-share-e2e.yml'
       - 'mobile/e2e/**'
+      - 'mobile/ios/**'
+      - 'mobile/src/**'
 
 permissions:
   contents: read

@@ -48,7 +48,7 @@ const PROBE = `<pre id="out">PENDING</pre><script>(async () => {
 })();</script>`;
 
 /** 한 번 연다 — me 는 /api/ui/me 의 답(상태 · 몸). lost(파일, 몇 번째 여는 것) 가 참인 파일은 404 로 답한다. 받은 파일과 화면에 보인 것을 돌려준다. */
-async function open(me, lost = () => false) {
+async function open(me, lost = () => false, first = "") {
   const got = []; let opens = 0;
   const srv = http.createServer((q, s) => {
     const u = new URL(q.url, "http://x");
@@ -64,7 +64,7 @@ async function open(me, lost = () => false) {
     if (lost(rel, opens)) { s.writeHead(404); s.end(); return; }
     let body = readFileSync(f);
     got.push({ rel, gz: gzipSync(body).length });
-    if (rel.endsWith(".html")) body = body.toString("utf8").replace(/<link[^>]+https:\/\/[^>]+>/g, "").replace("<head>", "<head>" + BRIDGE).replace("</body>", PROBE + "</body>");
+    if (rel.endsWith(".html")) body = body.toString("utf8").replace(/<link[^>]+https:\/\/[^>]+>/g, "").replace("<head>", "<head>" + BRIDGE + first).replace("</body>", PROBE + "</body>");
     s.writeHead(200, { "content-type": TYPES[path.extname(f)] || "application/octet-stream" }); s.end(body);
   });
   await new Promise((r) => srv.listen(0, "127.0.0.1", r));
@@ -77,13 +77,17 @@ async function open(me, lost = () => false) {
 }
 
 const isCode = (rel) => rel === "app/share/share-entry.js";
-const [ok, out, down, flick, gone, bare] = await Promise.all([
+//  신원의 답이 매달린다 — 서버에서 늦추면 가상 시계가 그 요청을 기다리며 멈추므로 문서 안에서 매단다. 20초 한도는 0.3초로 당긴다.
+const HANG = `<script>{ const st = window.setTimeout, ft = window.fetch; window.setTimeout = (f, ms, ...a) => st(f, ms === 20000 ? 300 : ms, ...a);
+window.fetch = (u, o) => new URL(u, location.href).pathname === "/api/ui/me" ? new Promise(() => {}) : ft(u, o); }</script>`;
+const [ok, out, down, flick, gone, bare, slow] = await Promise.all([
   open({ status: 200, body: { userId: "m-1", scopes: [] } }),
   open({ status: 401, body: { error: "unauthorized" } }),
   open({ status: 503, body: { error: "down" } }),
   open({ status: 200, body: { userId: "m-1", scopes: [] } }, (rel, n) => isCode(rel) && n === 1),
   open({ status: 200, body: { userId: "m-1", scopes: [] } }, isCode),
   open({ status: 200, body: { userId: "m-1", scopes: [] } }, (rel) => rel.endsWith(".css")),
+  open({ status: 200, body: { userId: "m-1", scopes: [] } }, () => false, HANG),
 ]);
 
 // R1 — 작은 홈이 서고, 앱에 «그렸다» 고 말하고, 받은 글이 실려 있다
@@ -104,6 +108,8 @@ assert.ok(out.ops.includes("ready"));
 assert.equal(down.notice?.seen, true, "R4 " + JSON.stringify(down));
 assert.match(down.notice.text, /연결하지 못했어요/);
 assert.ok(down.ops.includes("ready"));
+// R8 — 답이 매달리면 «여는 중» 에 머물지 않고 까닭을 말한다
+assert.match(slow.notice?.text || "", /연결하지 못했어요/, "R8 " + JSON.stringify(slow));
 // R5 — 코드를 한 번 못 받으면 스스로 다시 열어 선다. R6 — 계속 못 받으면 되풀이하지 않고 까닭과 [닫기] 를 보인다. R7 — 스타일만 못 받으면 칸은 선다
 assert.equal(ok.wait, null, "R1 «여는 중» 이 걷히지 않았다");
 assert.deepEqual([ok.opens, flick.opens, gone.opens, bare.opens], [1, 2, 2, 2], "R5 여는 횟수");

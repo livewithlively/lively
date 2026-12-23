@@ -26,7 +26,7 @@ public class LivelySharePlugin: CAPPlugin, CAPBridgedPlugin {
 
     /// 셸이 넘기는 실행 설정 열쇠의 모양 — 셸(main.mjs SHARE_PREFS)과 같은 규칙. 그 밖의 열쇠는 버린다.
     private static func isPrefsKey(_ k: String) -> Bool {
-        k == "lively_term_create_prefs" || k.hasPrefix("lively_term_create_prefs::")
+        k == "lively_term_create_prefs" || k.hasPrefix("lively_term_create_prefs::") || k.hasPrefix("lively-central-notice-skip:")
     }
 
     @objc func save(_ call: CAPPluginCall) {

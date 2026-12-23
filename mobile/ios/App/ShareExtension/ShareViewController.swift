@@ -16,6 +16,7 @@ final class ShareViewController: UIViewController, WKNavigationDelegate {
 
     private var items: [Item] = []
     private var sharedText = ""
+    private var missed = 0   // 받지 못한 것(iCloud 에서 못 내려받음 · 폴더) — 말없이 빠지지 않게 화면이 말한다
     private var snapshot: ShareStore.Snapshot?
     private var webView: WKWebView?
     private var tmpDir: URL?
@@ -70,7 +71,7 @@ final class ShareViewController: UIViewController, WKNavigationDelegate {
                 texts.append(s)
                 continue
             }
-            if let f = await copyFile(p, into: dir) { items.append(f) }
+            if let f = await copyFile(p, into: dir) { items.append(f) } else { missed += 1 }
         }
         sharedText = texts.joined(separator: "\n")
     }
@@ -195,6 +196,7 @@ final class ShareViewController: UIViewController, WKNavigationDelegate {
         let payload: [String: Any] = [
             "files": items.map { ["id": $0.id, "name": $0.name, "size": $0.size, "type": $0.type] },
             "text": sharedText,
+            "missed": missed,
         ]
         let json = Self.json(payload) ?? "{\"files\":[],\"text\":\"\"}"
         let prefs = Self.json(snap.prefs) ?? "{}"
@@ -217,6 +219,13 @@ final class ShareViewController: UIViewController, WKNavigationDelegate {
         if url.scheme == "about" || (url.scheme == "https" && url.host?.lowercased() == host) { decisionHandler(.allow) } else { decisionHandler(.cancel) }
     }
 
+    /// 서버가 오류로 답하면(502 · 404) 그 문서를 드러내지 않는다 — 우리 문서가 아니라 [닫기] 도 없다.
+    func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse) async -> WKNavigationResponsePolicy {
+        guard navigationResponse.isForMainFrame, let status = (navigationResponse.response as? HTTPURLResponse)?.statusCode, status >= 400 else { return .allow }
+        showMessage("라이블리에 연결하지 못했어요.", detail: "서버가 제대로 답하지 않았어요(\(status)). 잠시 뒤 다시 공유해 주세요.")
+        return .cancel
+    }
+
     /// 문서를 다 받았다 — 칸이 서는 것은 신원을 물은 뒤라 조금 늦다. 잠깐 «그렸다» 를 기다리고, 그래도 없으면 그대로 드러낸다(문서에 «여는 중» 과 [닫기] 가 있다).
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.reveal() }
@@ -232,6 +241,7 @@ final class ShareViewController: UIViewController, WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        guard webView.superview != nil else { return }   // 이미 까닭을 말하고 걷었다(위의 오류 답 — 막은 것도 실패로 온다)
         showMessage("라이블리에 연결하지 못했어요.", detail: error.localizedDescription)
     }
 
