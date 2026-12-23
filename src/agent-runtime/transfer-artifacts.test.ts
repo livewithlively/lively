@@ -1,127 +1,59 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { gzipSync } from "node:zlib";
-import { join } from "node:path";
-import { tmpdir } from "node:os";
-import { mkdtemp, mkdir, writeFile, rm, link, symlink, rename, utimes } from "node:fs/promises";
-import { inspectTranscript, measureTransferFile, projectRevision, readJobArchive, runnerTranscript, sha256, stoppedIn } from "./transfer-artifacts.js";
-
-test("실제 마운트의 바이트, 빈 폴더, 경로를 검사하고 링크와 자격 파일은 거부한다",async t=>{
-  const dir=await mkdtemp(join(tmpdir(),"turn-tree-"));
-  t.after(()=>rm(dir,{recursive:true,force:true}));
-  const a=join(dir,"src"),b=join(dir,"dest");
-  for (const root of [a,b]) {
-    await mkdir(root);
-    await writeFile(join(root,"파일"),"source");
-    await mkdir(join(root,"empty"));
-  }
-  const source=await projectRevision(a);
-  assert.equal(source,await projectRevision(b));
-  const file=join(b,"파일");
-  assert.deepEqual(await measureTransferFile(file),{bytes:6,sha256:sha256("source")});
-  await writeFile(file,"target"); await utimes(file,100,100);
-  assert.notEqual(source,await projectRevision(b));
-  await writeFile(file,"source"); await utimes(file,100,100);
-  assert.equal(source,await projectRevision(b));
-  await rename(join(b,"empty"),join(b,"other"));
-  assert.notEqual(source,await projectRevision(b));
-  await symlink(join(a,"파일"),join(b,"alias"));
-  await assert.rejects(projectRevision(b));
-  await link(file,join(a,"hardlink"));
-  await assert.rejects(projectRevision(a));
-  const unsafe=join(dir,"unsafe");
-  await mkdir(unsafe); await writeFile(join(unsafe,"auth.json"),"{}");
-  await assert.rejects(projectRevision(unsafe));
-});
+import { inspectSession, stoppedIn, versionOf } from "./transfer-artifacts.js";
 
 const id=randomUUID();
-const lines=(rows:unknown[])=>Buffer.from(rows.map(row=>JSON.stringify(row)).join("\n")+"\n");
-const user={sessionId:id,type:"user",message:{content:"작업"}};
-const call={sessionId:id,type:"assistant",message:{content:[{type:"tool_use",id:"t",name:"read",input:{}}]}};
-const result={sessionId:id,type:"user",message:{content:[{type:"tool_result",tool_use_id:"t",content:"완료"}]}};
+const lines=(rows:unknown[])=>Buffer.from(rows.map(x=>JSON.stringify(x)+"\n").join(""));
+const whole=(rows:unknown[],files?:ReadonlySet<string>|null,harness="claude")=>{ try { return !!inspectSession(harness,id,Array.isArray(rows) ? lines(rows) : rows,files); } catch { return false; } };
+
+// ── 클로드 ──
+const user=(content:unknown,o={})=>({sessionId:id,type:"user",message:{content},...o});
+const call=(tool:string,o={})=>({sessionId:id,type:"assistant",message:{content:[{type:"tool_use",id:tool,name:"Read",input:{}}]},...o});
+const result=(tool:string,content:unknown="완료")=>user([{type:"tool_result",tool_use_id:tool,content}]);
 const answer={sessionId:id,type:"assistant",message:{content:[{type:"text",text:"결과"}]}};
-const text=lines([user,call,result,answer]);
-test("대화 전체와 도구의 요청·결과를 대조한다",()=>{
-  assert.equal(inspectTranscript("claude",id,text).calls.get("t"),"read");
-  for (const broken of [text.subarray(0,-1),lines([user,call,answer]),lines([user,result,answer]),
-    lines([user,call,result,result,answer]),lines([user,call,result]),lines([user,{...answer,sessionId:randomUUID()}]),
-    Buffer.from('{"type":"user"\n'),Buffer.from([0xff,10])]) {
-    assert.throws(()=>inspectTranscript("claude",id,broken));
-  }
-  assert.throws(()=>inspectTranscript("unknown",id,text));
+
+test("클로드: 마지막 턴의 답까지 적힌 대화만 온전하다",()=>{
+  assert.ok(whole([user("작업"),call("t"),result("t"),answer]));
+  assert.ok(!whole([user("작업")]),"답이 없다");
+  assert.ok(!whole([user("작업"),call("t"),answer]),"끝나지 않은 도구가 있다");
+  assert.ok(!whole([user("작업"),call("t"),result("t")]),"도구의 결과에서 끊겼다");
+  assert.ok(!whole([user("작업"),answer,user("하나 더")]),"새 턴의 답이 없다");
+  assert.ok(!whole([answer]),"부탁한 말이 없다");
 });
-test("코덱스의 대화 번호와 함수·사용자 도구 쌍을 확인한다",()=>{
-  const meta={type:"session_meta",payload:{id}};
-  const item=(payload:unknown)=>({type:"response_item",payload});
-  const start=item({type:"message",role:"user",content:[{type:"input_text",text:"요청"}]});
-  const event=(type:string,turn_id="01a01491")=>({type:"event_msg",payload:{type,turn_id}});
-  const begin=event("task_started"),complete=event("task_complete");
-  const message=(phase:string)=>item({type:"message",role:"assistant",phase,content:[{type:"output_text",text:"답"}]});
-  const end=message("final_answer"),progress=message("commentary");
-  const prefix=[meta,begin,start];
-  for(const tail of [[progress],[progress,complete],[end],[end,event("turn_aborted")],
-    [end,event("turn_aborted"),complete],[end,complete,event("turn_aborted")],
-    [end,event("task_complete","different")],[end,complete,event("task_started","next"),progress]]) {
-    assert.throws(()=>inspectTranscript("codex",id,lines([...prefix,...tail])));
-  }
-  assert.doesNotThrow(()=>inspectTranscript("codex",id,lines([...prefix,progress,end,complete])));
-  for (const type of ["function_call","custom_tool_call"]) {
-    const request=item({type,name:"read",call_id:"c"});
-    const output=item({type:type+"_output",call_id:"c",output:"읽음"});
-    const full=lines([...prefix,request,output,end,complete]);
-    assert.equal(inspectTranscript("codex",id,full).calls.get("c"),"read");
-    assert.throws(()=>inspectTranscript("codex",randomUUID(),full));
-    assert.throws(()=>inspectTranscript("codex",id,lines([...prefix,request,end,complete])));
-  }
+test("클로드: 마지막 줄이 잘렸거나 다른 대화가 섞였거나 비밀이 든 원본은 거부한다",()=>{
+  const ok=lines([user("작업"),answer]);
+  for (const broken of [ok.subarray(0,-1),Buffer.from(""),Buffer.from('{"type":"user"\n'),Buffer.concat([Buffer.from([0xff]),ok])]) assert.throws(()=>inspectSession("claude",id,broken));
+  assert.ok(!whole([user("작업"),{...answer,sessionId:randomUUID()}]));
+  assert.ok(!whole([user("작업"),{type:"meta",credentials:{}},answer]));
+  assert.throws(()=>inspectSession("unknown",id,ok));
 });
-test("등록 실행 묶음에서 다른 대화·하네스 설정·비정상 경로·불완전한 바이트를 거부한다",async()=>{
-  const main={p:"-work/"+id+".jsonl",d:text.toString("base64")};
-  const unpack=(files:unknown[],v=1,delta=0)=>{
-    const data=Buffer.from(JSON.stringify({v,cfg:"/unused",files}));
-    return readJobArchive(gzipSync(data),data.length+delta,id);
-  };
-  assert.deepEqual((await unpack([main])).transcript,text);
-  for (const p of ["../"+id+".jsonl","-work/auth.json","-work/"+randomUUID()+".jsonl","-work/"+id+"/tool-results/../escape.txt"]) {
-    await assert.rejects(unpack([main,{p,d:""}]));
-  }
-  await assert.rejects(unpack([main,main]));
-  await assert.rejects(unpack([{...main,d:main.d+"!"}]));
-  await assert.rejects(unpack([main],2));
-  await assert.rejects(unpack([main],1,1));
+test("클로드: 오래 쓴 대화에 섞이는 중단, 화면 전용 명령, 하위 에이전트의 줄은 온전함을 깨지 않는다",()=>{
+  assert.ok(whole([user("작업"),call("t"),user("[Request interrupted by user for tool use]")]),"사람이 멈춘 턴도 끝난 턴이다");
+  assert.ok(whole([user("작업"),call("t"),user("다시"),answer]),"지난 턴의 짝은 따지지 않는다");
+  assert.ok(whole([user("작업"),answer,user("<command-name>/cost</command-name>"),user("<local-command-stdout>0</local-command-stdout>")]));
+  assert.ok(whole([user("작업"),answer,call("s",{isSidechain:true})]));
+  assert.ok(whole([{type:"queue-operation"},user("작업"),{type:"last-prompt"},answer]));
 });
-test("큰 도구 결과를 안내문만 남긴 채로 재개하거나 관계없는 파일을 싣지 않는다",()=>{
-  const withFile=(filename:string)=>lines([user,call,{...result,message:{content:[
-    {...result.message.content[0],content:"Output has been saved to /work/"+id+"/tool-results/"+filename+".\n"}
-  ]}},answer]);
-  const files=new Map([["r.txt",Buffer.from("긴 결과")]]);
-  assert.equal(inspectTranscript("claude",id,withFile("r.txt"),files).calls.size,1);
-  assert.throws(()=>inspectTranscript("claude",id,withFile("r.txt")));
-  assert.throws(()=>inspectTranscript("claude",id,withFile("r.zip")));
-  assert.throws(()=>inspectTranscript("claude",id,text,files));
-  assert.throws(()=>inspectTranscript("claude",id,lines([user,{type:"meta",credentials:{}},answer])));
+test("클로드: 대화가 가리키는 큰 결과 파일이 없으면 거부한다. 다시 볼 때는 묻지 않는다",()=>{
+  const big=[user("작업"),call("t"),result("t","Output has been saved to /work/"+id+"/tool-results/r.txt."),answer];
+  assert.ok(whole(big,new Set(["tool-results/r.txt"]))); assert.ok(!whole(big,new Set(["tool-results/다른.txt"]))); assert.ok(!whole(big)); assert.ok(whole(big,null));
 });
-test("기존 실행기가 읽는 형식으로 복원하며 이전 설정 폴더와 묶음 메타데이터는 전달하지 않는다",async()=>{
-  const cfg="/private/source-home";
-  const path="-work/"+id+"/tool-results/r.txt";
-  const artifact=Buffer.from("긴 결과");
-  const raw=lines([user,call,{...result,message:{content:[
-    {...result.message.content[0],content:"Output has been saved to "+cfg+"/projects/"+path+".\n"}
-  ]}},answer]);
-  const source=Buffer.from(JSON.stringify({v:1,cfg,ignore:"drop",files:[
-    {p:"-work/"+id+".jsonl",d:raw.toString("base64")},{p:path,d:artifact.toString("base64")}
-  ]}));
-  const saved=await readJobArchive(gzipSync(source),source.length,id);
-  inspectTranscript("claude",id,saved.transcript,saved.toolFiles);
-  const packed=await runnerTranscript(saved.layout,id,saved.transcript,saved.toolFiles);
-  const {gunzipSync}=await import("node:zlib");
-  const restored=gunzipSync(Buffer.from(packed.gz,"base64"));
-  const target=await readJobArchive(Buffer.from(packed.gz,"base64"),restored.length,id);
-  assert.equal(JSON.parse(restored.toString()).ignore,undefined);
-  assert.equal(target.transcript.includes(cfg),false);
-  assert.ok(target.transcript.includes(target.layout.cfg+"/projects/"+path));
-  assert.deepEqual(target.toolFiles.get("r.txt"),artifact);
-  inspectTranscript("claude",id,target.transcript,target.toolFiles);
+
+// ── 코덱스 ──
+const meta={type:"session_meta",payload:{id}}, event=(type:string,turn_id="t1")=>({type:"event_msg",payload:{type,turn_id}}), item=(payload:unknown)=>({type:"response_item",payload});
+const ask=item({type:"message",role:"user",content:[{type:"input_text",text:"요청"}]});
+test("코덱스: 턴의 시작과 끝이 맞고 도구가 모두 끝난 대화만 온전하다",()=>{
+  const codex=(rows:unknown[])=>whole(rows,undefined,"codex"), fn=item({type:"function_call",call_id:"c",name:"shell"}), out=item({type:"function_call_output",call_id:"c",output:"끝"});
+  assert.ok(codex([meta,event("task_started"),ask,fn,out,event("task_complete")]));
+  assert.ok(codex([meta,event("task_started"),ask,fn,event("turn_aborted")]),"사람이 멈춘 턴도 끝난 턴이다");
+  assert.ok(codex([meta,{type:"session_meta",payload:{id:randomUUID()}},event("task_started"),ask,event("task_complete")]),"이어받은 앞 대화의 머리표는 지나간다");
+  assert.ok(!codex([meta,event("task_started"),ask])); assert.ok(!codex([meta,event("task_started"),ask,event("task_complete","t2")])); assert.ok(!codex([meta,event("task_started"),ask,event("task_complete"),fn]));
+  assert.ok(!codex([{type:"session_meta",payload:{id:randomUUID()}},event("task_started"),ask,event("task_complete")]),"다른 대화다");
+});
+
+test("값의 판은 속성의 순서를 가리지 않고 값의 차이는 가린다",()=>{
+  assert.equal(versionOf({a:1,b:{c:2,d:[1,2]}}),versionOf({b:{d:[1,2],c:2},a:1})); assert.notEqual(versionOf({a:[1,2]}),versionOf({a:[2,1]}));
 });
 
 test("사람이 멈춘 자국은 원문에서 찾고, 그 뒤로 이어진 말이 있는지 가른다",()=>{

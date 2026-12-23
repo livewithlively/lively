@@ -146,6 +146,18 @@ const err = (status, body) => Object.assign(new Error("x"), { status, body });
 eq([err(409, { moving: true }), err(409, { moving: "true" }), err(409, {}), err(500, { moving: true }), err(409, null), new Error("x"), null, "409"].map(P.moveInProgress),
   [true, false, false, false, false, false, false, false], "F6 «바꾸는 중» 은 서버가 참으로 말한 409 만이다");
 
+// ── R. 등록 에이전트의 실행 ─────────────────────────────────────────────────
+const runLine = (v) => { const l = P.runPlaceLine(v); said.push(l.text); return l; };
+const going = (o = {}) => ({ id: "m1", stage: "reserved", to: CENTRAL, toName: "중앙 컴퓨터", lost: false, held: null, ...o });
+eq(runLine(at(MAC, "맥북")), { text: "도는 컴퓨터: 맥북", act: null }, "R1 옮기는 일이 없어도 지금 자리를 말한다");
+eq(runLine(at(MAC, "맥북", { failed: { to: CENTRAL, toName: "중앙 컴퓨터", detail: { code: "root-repo" } } })).text, "도는 컴퓨터: 맥북 · 작업 폴더 자체가 git 저장소라 컴퓨터를 바꿀 수 없어요.", "R1b 접힌 까닭을 말한다");
+eq(runLine(at(MAC, "맥북", { failed: { to: CENTRAL, toName: "중앙 컴퓨터", detail: { code: "처음 보는 코드" } } })).text, "도는 컴퓨터: 맥북 · 작업 폴더를 저장하지 못해 컴퓨터를 바꾸지 못했어요.", "R1c 모르는 코드는 그대로 내보내지 않는다");
+eq(runLine(at(MAC, "맥북", { move: going() })), { text: "하던 도구가 끝나면 중앙 컴퓨터에서 이어서 해요.", act: "cancel" }, "R2 떠나기 전에는 취소할 수 있다");
+eq(runLine(at(MAC, "맥북", { move: going({ held: { code: "unsaved" } }) })).text, "답을 받으면 중앙 컴퓨터에서 이어서 해요.", "R3 답을 기다리는 실행은 답이 온 다음이다");
+eq(runLine(at(MAC, "맥북", { move: going({ stage: "starting" }) })).act, null, "R4 떠난 다음에는 취소할 수 없다");
+ok(/^맥북 연결이 끊겼어요\. 중앙 컴퓨터/.test(runLine(at(MAC, "맥북", { move: going({ stage: "starting", lost: true }) })).text), "R5 끊겨서 이어받는 중이면 까닭을 먼저 말한다");
+eq(P.placeRows(at(MAC, "맥북", { choices: [choice(MAC, "맥북", here), choice(CENTRAL, "중앙 컴퓨터", no("no-seat"))] }), "지금 도는 자리").map((r) => r.tag), ["지금 도는 자리", "에이전트를 돌릴 수 없음"], "R6 고르는 창은 세션과 같다");
+
 // ── G. 말 ─────────────────────────────────────────────────────────────────
 const raw = said.filter((s) => /(^|[^\w.])(offline|connecting|update|harness|login|cpus|memory|tools|os|isolated|jobs|changed|settled|files|conflict|unreachable|start|exited|transcript|idle|unconfirmed|unavailable|mismatch|missing|new|network|timeout|pgid)([^\w.]|$)/.test(s));
 eq(raw, [], "G1 서버의 코드가 화면 글에 없다(모르는 코드도)");
