@@ -600,3 +600,91 @@
 .v2mg-folder-t span { font-size: 12.5px; line-height: 1.5; color: var(--ink-sub); }
 .v2mg-folder.is-off .v2mg-folder-t span { color: var(--warn-ink); }
 .v2mg-folder > .btn { flex: none; }
+
+/* ════════════════════════════════════════════════════════════════════════════
+   [전체 설정] (#6702, 원준 2026-12-23) — 화면 전체를 덮는 설정 창(web/v2/settings.ts). 왼쪽 목록 열셋, 오른쪽에 고른 화면.
+    · 왼쪽 목록은 **스크롤 없이 한 화면**이다: 줄 높이(--rh)를 창 높이에서 나눠 정한다. 묶음 셋은 상자가 아니라 굵은 이름 · 가는 선 · 여백으로 가른다.
+    · 안쪽 화면은 관리 화면의 패널 그대로라, 그쪽 글자 규칙(.admin-body)을 함께 받고 바깥 여백만 여기서 정한다.
+    · 층 65: [나] 창 · 워크스페이스 창(70)과 확인창(.ov-back)보다 아래, 레일과 사이드바보다 위. 데스크톱 앱의 창 맨 윗줄은 비운다.
+   ════════════════════════════════════════════════════════════════════════════ */
+.v2fs { position: fixed; inset: 0; z-index: 65; box-sizing: border-box; padding-top: var(--v2-desk-tb, 0px); display: grid; grid-template-columns: 248px minmax(0, 1fr);
+  background: var(--bg); color: var(--ink); --rh: clamp(22px, calc((100dvh - var(--v2-desk-tb, 0px) - 206px) / 13), 32px); }
+.v2fs button { font-family: inherit; }
+.v2fs-ic { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+.v2fs-side { display: flex; flex-direction: column; gap: 8px; min-height: 0; padding: 10px; box-sizing: border-box; background: var(--gray-bg-2); border-right: 1px solid var(--line); overflow: hidden; }
+.v2fs-top { display: flex; align-items: center; gap: 4px; height: 36px; flex: none; }
+.v2fs-back { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; height: 36px; padding: 0 8px; border: 0; border-radius: 9px; background: none; color: var(--ink); font-size: 16px; font-weight: 700; letter-spacing: -.01em; text-align: left; cursor: pointer; }
+.v2fs-fb, .v2fs-x, .v2fs-fx { display: grid; place-items: center; width: 36px; height: 36px; flex: none; padding: 0; border: 0; border-radius: 9px; background: none; color: var(--ink-sub); cursor: pointer; }
+.v2fs-back:hover, .v2fs-fb:hover, .v2fs-x:hover { background: var(--line); color: var(--ink); }
+.v2fs-find { position: relative; flex: 1; min-width: 0; }
+.v2fs-find > .v2fs-ic { position: absolute; left: 9px; top: 9px; color: var(--muted); pointer-events: none; }
+.v2fs-find input { width: 100%; height: 36px; box-sizing: border-box; padding: 0 34px; border: 1px solid var(--line-net-2); border-radius: 9px; background: var(--surface); color: var(--ink); font: inherit; font-size: 14px; }
+.v2fs-find .v2fs-fx { position: absolute; right: 1px; top: 1px; width: 34px; height: 34px; }
+.v2fs-find .v2fs-fx .v2fs-ic { width: 15px; height: 15px; }
+.v2fs-nav { min-height: 0; }
+.v2fs-g + .v2fs-g { border-top: 1px solid var(--line-net-2); margin-top: 14px; padding-top: 12px; }
+.v2fs-g h3 { display: flex; align-items: center; height: 28px; margin: 0; padding: 0 9px; font-size: 15px; font-weight: 700; letter-spacing: -.01em; color: var(--ink); }
+.v2fs-b { display: flex; align-items: center; gap: 10px; width: 100%; height: var(--rh); padding: 0 9px; border: 0; border-radius: 8px; background: none; color: var(--ink-sub); font-size: 14px; font-weight: 500; line-height: 1.2; white-space: nowrap; text-align: left; cursor: pointer; }
+.v2fs-b:hover { background: var(--line); color: var(--ink); }
+.v2fs-b.on { background: var(--bg-sel); color: var(--ink); font-weight: 600; }
+.v2fs :is(.v2fs-back, .v2fs-fb, .v2fs-x, .v2fs-fx, .v2fs-b, .v2fs-hit):focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
+.v2fs-main { position: relative; min-width: 0; min-height: 0; overflow-y: auto; outline: none; }
+.v2fs-in, .v2fs-in.admin-body { width: 100%; max-width: 940px; margin: 0 auto; padding: 34px 40px 90px; box-sizing: border-box; }
+.v2fs-in[hidden] { display: none; }
+.v2fs-x { position: fixed; top: calc(14px + var(--v2-desk-tb, 0px)); right: 18px; z-index: 2; background: var(--bg); }
+.v2fs-h { margin: 0 0 18px; padding-right: 40px; }
+.v2fs-h h2 { margin: 0; font-size: 22px; font-weight: 800; letter-spacing: -.01em; color: var(--ink); }
+.v2fs-h p { margin: 5px 0 0; font-size: 14px; line-height: 1.55; color: var(--ink-sub); word-break: keep-all; }
+/* 안쪽 패널이 제 이름을 한 번 더 그리는 자리 — 창이 이미 그 이름을 말했다. 여러 칸을 쌓는 화면(stack)에서는 그 이름이 칸 제목이라 남긴다. */
+.v2fs-one > :not(.v2fs-h) .admin-sechead, .admin-body.v2fs-one > .admin-sechead { display: none; }
+.v2fs-tabs > :not(.v2fs-h) .admin-sechead .section-title { display: none; }
+.v2fs-tabs .seg-tabs { gap: 20px; margin: 0 0 18px; }
+.v2fs-tabs .seg-tabs button { padding: 9px 1px; margin-bottom: -1px; border-bottom-width: 2px; font-size: 14px; font-weight: 600; }
+.v2fs-tabs .seg-tabs button.on { font-weight: 700; border-bottom-color: var(--ink); }
+.v2fs-part + .v2fs-part { margin-top: 38px; }
+.v2fs-part:empty { display: none; }
+.v2fs-part .section-title h2 { font-size: 17px; }
+.v2fs-part .v2wss-sec { padding: 0; border: 0; }
+.v2fs-part .v2wss-sec-t { font-size: 17px; font-weight: 700; color: var(--ink); letter-spacing: -.01em; }
+/* 단추가 여럿인 줄(컴퓨터 목록 등) — 관리 화면보다 폭이 좁다. 이름이 한 글자씩 꺾이지 않게 단추를 아랫줄로 내린다. */
+.v2fs-in :is(select, input, textarea) { max-width: 100%; }
+.v2fs-in .builtin-row { flex-wrap: wrap; }
+.v2fs-in .builtin-row > .builtin-name { flex: 1 1 200px; }
+.v2fs-in .wikicat-row { flex-wrap: wrap; }
+.v2fs-in .wikicat-row-main { flex: 1 1 260px; }
+.v2fs-in .wikicat-row-acts { flex-wrap: wrap; flex-shrink: 1; opacity: 1; }
+.v2fs-hitlist { display: flex; flex-direction: column; border-top: 1px solid var(--line); }
+.v2fs-hit { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; padding: 13px 8px; border: 0; border-bottom: 1px solid var(--line); background: none; color: var(--ink); font-size: 14px; text-align: left; cursor: pointer; }
+.v2fs-hit:hover { background: var(--gray-bg-2); }
+.v2fs-hit b { font-weight: 600; }
+.v2fs-hit span { font-size: 13px; color: var(--ink-sub); }
+/* 자동화 · 미리보기 앱(#6702) — 같은 패널을 앱 화면으로. 탭 칸을 채우고 그 안에서 굴러간다. */
+.v2fs-app { height: 100%; overflow-y: auto; }
+@media (max-width: 860px) {
+  .v2fs { grid-template-columns: 212px minmax(0, 1fr); }
+  .v2fs-in, .v2fs-in.admin-body { padding: 28px 20px 90px; }
+}
+/* 낮은 창(가로로 든 폰 · 작은 창) — 목록을 두 줄로 세워 스크롤 없이 */
+@media (max-height: 500px) and (min-width: 641px) {
+  .v2fs { grid-template-columns: 316px minmax(0, 1fr); --rh: clamp(22px, calc((100dvh - var(--v2-desk-tb, 0px) - 150px) / 8), 32px); }
+  .v2fs-nav { display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: auto 1fr; column-gap: 8px; }
+  .v2fs-g { min-width: 0; grid-column: 1; }
+  .v2fs-g.v2fs-g-admin { grid-column: 2; grid-row: 1 / span 2; border-top: 0; margin-top: 0; padding-top: 0; }
+  .v2fs-b { padding: 0 6px; gap: 8px; }
+}
+/* 폰 — 목록이 위에 흐르고 그 아래로 화면이 이어진다 */
+@media (max-width: 640px) {
+  .v2fs { display: block; overflow-y: auto; padding-top: max(var(--v2-desk-tb, 0px), env(safe-area-inset-top, 0px)); }
+  .v2fs-side { padding: 8px 12px 12px; border-right: 0; border-bottom: 1px solid var(--line); overflow: visible; }
+  .v2fs-top { height: 44px; padding-right: 44px; }
+  .v2fs-back, .v2fs-fb, .v2fs-x { height: 44px; }
+  .v2fs-g + .v2fs-g { margin-top: 8px; padding-top: 6px; }
+  .v2fs-g { display: flex; flex-wrap: wrap; gap: 0 2px; }
+  .v2fs-g h3 { width: 100%; height: 30px; font-size: 14px; }
+  .v2fs-b { width: auto; height: 40px; }
+  .v2fs-main { overflow: visible; }
+  .v2fs-in, .v2fs-in.admin-body { padding: 22px 16px calc(80px + env(safe-area-inset-bottom, 0px)); }
+  .v2fs-tabs .seg-tabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .v2fs-tabs .seg-tabs button { flex: none; margin-bottom: 0; }
+  .v2fs-x { top: max(8px, env(safe-area-inset-top, 0px)); right: 10px; background: none; }
+}

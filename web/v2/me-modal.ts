@@ -5,8 +5,8 @@
 //   프로필/환경설정을 오버레이로 두는 이유가 이것이고, 우리 발치의 [나] 행도 같은 문법을 따른다.
 //
 //  구조(슬랙 환경설정 문법): [좌 목록 | 우 내용] 2단. 왼쪽은 **주제**(프로필 · 계정 · 보안 · 화면 · 알림 |
-//   AI 계정 · AI 개인화 · AI 주입 문구 | 고급 설정)이고, 오른쪽만 갈아 끼운다. 발치에는 로그아웃 — 슬랙과
-//   같은 자리다(계정을 떠나는 일은 목록 맨 아래). 순서의 근거는 SECS 위 주석.
+//   AI 계정 · AI 개인화 · 내 컴퓨터)이고, 오른쪽만 갈아 끼운다. 발치에는 [전체 설정]과 로그아웃 — 슬랙과
+//   같은 자리다(이 창을 떠나는 일은 목록 맨 아래). 순서의 근거는 SECS 위 주석.
 //
 //  ── #1898 — 내보내던 링크를 창 안으로 ────────────────────────────────────────────────
 //  [AI 계정]은 종전에 이 창이 관리탭으로 **내보내던 링크**였다([계정 · 보안 ▸ 더 자세한 설정]). 개인
@@ -16,10 +16,11 @@
 //   관리탭 쪽 입구는 새 셸에서 감춘다(admin-shell sectionHidden) — 클래식엔 이 창이 없어 그쪽엔 남긴다.
 //  [외부 서비스]도 같은 이유로 함께 들였다가 **2026-09-03 에 뺐다** — 아래 그 자리의 주석에 이유가 있다.
 //
-//  ── #2199 — 설정 화면의 문이 이 창으로 ────────────────────────────────────────────
-//  런치패드의 [설정] 앱을 뺐다(apps.ts hidden). 조직 · AI 능력 · 데이터 연결 · 운영 화면으로 가는 문은 이제 이 창의
-//   맨 끝 [고급 설정] 하나다 — 목차는 설정 화면의 정보구조(admin-shell adminDirectory)를 그대로 읽고, 고르면 창이
-//   닫히며 그 화면이 가운데 액자로 뜬다. [계정 · 보안]에 있던 [내 스킬 · 훅] 링크도 그 목차로 옮겼다(문은 하나).
+//  ── #2199 → #6702 — 설정 화면의 문이 이 창으로 ─────────────────────────────────────
+//  런치패드의 [설정] 앱을 뺐다(apps.ts hidden). 워크스페이스 · 관리 설정으로 가는 문은 이 창 발치의 [전체 설정] 하나다(원준 2026-12-23).
+//   누르면 이 창이 닫히고 화면 전체를 덮는 설정(v2/settings.ts)이 선다. 종전엔 [고급 설정] 탭에 목차를 한 번 더 그렸다 —
+//   목차를 두 번 거쳤고, 고른 화면은 액자로 떠서 하던 화면으로 돌아오지 못했다.
+//   같이 옮긴 것: [AI 주입 문구](모두에게 적용) → 전체 설정 · 자동 업데이트(모두에게 적용) → 전체 설정 [일반] · 로그인 정보 직접 넣기 → 이 창 [AI 계정] 아래.
 //
 //  ── #6657 — 이 창의 디자인 규칙 ────────────────────────────────────────────────
 //  이름 · 상태 · 단추만 둔다. 설명 문장을 붙이지 않는다(원준 2026-12-21 «저 모달로 뜨는 설정 수정할 때 이 방식을 꼭 써라»).
@@ -28,7 +29,7 @@
 //  ⚠ 저장 규약: 서버(POST /api/ui/me/profile)는 **미전송 필드를 보존**하는 patch 다. 그래서 [프로필]은
 //   body_md 를 안 보내고 [AI 개인화]는 이름·아바타를 안 보낸다 — 한 창에 둘이 같이 있어도 서로를 지우지 않는다.
 //  ⚠ 칸에 적던 것이 탭을 옮기면 사라지면 안 된다 → 화면을 **한 번 만들어 두고 보이기만 토글**한다(다시 짓지 않는다).
-//  ⚠ 단 서버를 더 부르는 화면([AI 계정]·[AI 주입 문구]·[고급 설정])은 **처음 펼 때** 그린다 — 열 때마다
+//  ⚠ 단 서버를 더 부르는 화면([AI 계정]·[내 컴퓨터]·[사용량])은 **처음 펼 때** 그린다 — 열 때마다
 //   ai-accounts·sessions 까지 부르면 안 볼 수도 있는 화면 때문에 창이 늦게 뜨고, 그러면 '잠깐 들르는 창'이
 //   아니게 된다.
 import { LIV_ENTRY_VISIBLE } from '../lib/liv-entry.js';   // #4970 리브 진입점 숨김
@@ -43,10 +44,6 @@ import { THEME_ORDER, applyToOpenTabs, harnessThemeSync, pushThemeToOpenTabs, se
 //  #1898 — 관리탭 화면의 본체를 그대로 부른다(소유는 그쪽 — 여기서 다시 만들지 않는다).
 import { headlessLoginPanel } from '../me-ai.js';
 import { aiAccountAdvanced, mountAiAccountPane, type AiAccountTab } from './ai-account-pane.js';   // #6657 [AI 계정]
-import { autoPane } from './me-auto.js';   // #1898 [자동으로 하는 일] — 세션 주입 화면과 같은 행을 본다(사본 없음)
-//  #2199 — [고급 설정]은 설정 화면의 정보구조(그룹 · 섹션 · 권한 숨김)를 **그쪽 표 그대로** 읽는다(사본 없음).
-import { adminDirectory, type AdminDirGroup } from '../admin-shell.js';
-import { loadAdmin } from '../admin-rerender.js';
 import { computerPane } from './me-computer.js';   // #5965 «내 컴퓨터» — 내 컴퓨터 목록(웹 · 앱) + 이 PC 설정(앱)
 import { planOver } from '../lib/my-computers.js';
 import { fetchUsage, usagePane } from './me-usage.js';   // #5965 «사용량» — app.lvly.io/usage 를 설정 창으로
@@ -60,16 +57,14 @@ export interface MeModalOpts {
   aiTab?: AiAccountTab;
 }
 
-type SecKey = 'profile' | 'account' | 'usage' | 'look' | 'notify' | 'aiacct' | 'ai' | 'auto' | 'computer' | 'advanced';
+type SecKey = 'profile' | 'account' | 'usage' | 'look' | 'notify' | 'aiacct' | 'ai' | 'computer';
 interface Sec { key: SecKey; label: string; icon: string[] }
 
-// 좌 목록 — 순서가 곧 위계다. **나**에 관한 것을 먼저 다 보고, 그다음 **내 AI**, 마지막이 그 너머로 가는 문이다
-//  (원준 2026-09-03 — 이 순서·이 이름으로 정했다).
+// 좌 목록 — 순서가 곧 위계다. **나**에 관한 것을 먼저 다 보고, 그다음 **내 AI**, 마지막이 내 컴퓨터다
+//  (원준 2026-09-03 — 이 순서·이 이름으로 정했다. 모두에게 적용되는 것은 2026-12-23 에 [전체 설정]으로 뺐다 #6702).
 //  ① 나 — 나를 가리키는 것(프로필) → 내가 들어오는 법(계정 · 보안) → 내가 보는 것(화면) → 나를 부르는 법(알림)
-//  ② 내 AI — 무엇으로 도나(AI 계정) → 나를 어떻게 대하나(AI 개인화) → 매 대화에 늘 실리는 것(AI 주입 문구)
-//  ③ 고급 설정 — 그 너머(조직 · AI 능력 · 데이터 · 운영)로 가는 문
-//  ⚠ AI 묶음 안의 순서는 **닿는 순서**다: 계정이 안 이어져 있으면 개인화도 주입 문구도 실릴 데가 없다.
-//   그래서 [AI 계정]이 먼저고, 그다음이 '어떻게 일하나'(개인화) · '무엇을 늘 읽나'(주입 문구)다.
+//  ② 내 AI — 무엇으로 도나(AI 계정) → 나를 어떻게 대하나(AI 개인화)
+//  ⚠ AI 묶음 안의 순서는 **닿는 순서**다: 계정이 안 이어져 있으면 개인화가 실릴 데가 없다. 그래서 [AI 계정]이 먼저다.
 //  ⚠ 알림이 AI 묶음 **앞**으로 온 것은 종전 판단(2026-08-26 — AI 묶음 뒤·화면 앞)을 뒤집은 것이다. 알림·화면은
 //   'AI 를 어떻게 세팅하나'가 아니라 **내가 무엇을 언제 받고 무엇을 보나** 라서, AI 가 아니라 '나' 묶음에 붙는다.
 //  ⚠ '무엇에 닿나'(외부 서비스)는 여기 없다 — 사이드바 발치 [외부 앱 연결]이 그 자리다(2026-09-03).
@@ -83,15 +78,13 @@ const SECS: Sec[] = [
   // 열쇠 — 이 화면이 하는 일은 '로그인' 하나다(상태 확인 + 다시 로그인). 위 방패(계정 · 보안)와 겹치지 않는 붓.
   { key: 'aiacct', label: 'AI 계정', icon: ['M16 4.9a3.6 3.6 0 1 0 0 7.2 3.6 3.6 0 0 0 0-7.2', 'M13.5 11 5 19.5', 'M7 17.5l2 2', 'M9.5 15l2 2'] },
   { key: 'ai', label: 'AI 개인화', icon: ['M12 3.4l1.9 5.7 5.7 1.9-5.7 1.9L12 18.6l-1.9-5.7-5.7-1.9 5.7-1.9z', 'M18.5 16.5l.7 2.1 2.1.7-2.1.7-.7 2.1-.7-2.1-2.1-.7 2.1-.7z'] },
-  // 시계 — 이 화면은 '언제 무슨 일이 자동으로 일어나나'를 다룬다(#1898). 개인화(위)가 '무엇을'이면 이건 '언제'.
-  { key: 'auto', label: 'AI 주입 문구', icon: ['M12 4.6a7.4 7.4 0 1 0 0 14.8 7.4 7.4 0 0 0 0-14.8', 'M12 8.2V12l2.6 1.6'] },
-  // 슬라이더 — 여기서 고치는 게 아니라 **더 깊은 자리로 가는 문**(#2199). 톱니는 [나] 행이 이미 쓰는 표식이라 겹치지 않게.
-  //  맨 끝인 이유: 위 일곱은 '나'의 것이고 이건 그 너머(조직 · AI 능력 · 데이터 · 운영)다 — 슬랙 환경설정의 [고급] 자리.
-  { key: 'advanced', label: '고급 설정', icon: ['M20.5 5h-6', 'M10.5 5h-7', 'M20.5 12h-8', 'M8.5 12h-5', 'M20.5 19h-4', 'M12.5 19h-9', 'M14.5 3v4', 'M8.5 10v4', 'M16.5 17v4'] },
 ];
+// 슬라이더 — 여기서 고치는 게 아니라 **더 깊은 자리로 가는 문**(#2199 → #6702). 톱니는 [나] 행이 이미 쓰는 표식이라 겹치지 않게.
+//  목록이 아니라 발치에 둔다: 위 항목은 이 창에서 고치는 것이고 이건 이 창을 닫고 가는 곳이다.
+const ALL_ICON = ['M20.5 5h-6', 'M10.5 5h-7', 'M20.5 12h-8', 'M8.5 12h-5', 'M20.5 19h-4', 'M12.5 19h-9', 'M14.5 3v4', 'M8.5 10v4', 'M16.5 17v4'];
 
 //  ④ 내 컴퓨터(#5965) — 이 계정으로 연결한 컴퓨터 목록(웹에서도 — 원준 2026-12-09 «가능해도 되지 않을까») + 앱 안에서는 이 PC 설정.
-//   '나' 도 '내 AI' 도 아닌 **기기**의 것이라 그 둘 뒤, 고급 설정(그 너머로 가는 문) 앞에 둔다. 종전 이름은 «이 컴퓨터»(앱에서만).
+//   '나' 도 '내 AI' 도 아닌 **기기**의 것이라 그 둘 뒤, 목록 끝에 둔다. 종전 이름은 «이 컴퓨터»(앱에서만).
 const COMPUTER_SEC: Sec = { key: 'computer', label: '내 컴퓨터', icon: ['M20 16V7a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v9m16 0H4m16 0 1.28 2.55a1 1 0 0 1-.9 1.45H3.62a1 1 0 0 1-.9-1.45L4 16'] };
 //  ⑤ 사용량(#5965) — 계정 한도. 계정 · 보안 바로 아래(내 계정에 걸린 것). 매니지드에서만(셀프호스트는 계정 서버가 없다).
 const USAGE_SEC: Sec = { key: 'usage', label: '사용량', icon: ['M3.5 3.5v17h17', 'M7.5 15l4-4 3 3 5-6'] };
@@ -100,10 +93,10 @@ const managed = (): boolean => !!(state.me as { workspace?: { hub_url?: string |
 function secList(): Sec[] {
   const out: Sec[] = [];
   for (const s of SECS) {
-    if (s.key === 'advanced') out.push(COMPUTER_SEC);
     out.push(s);
     if (s.key === 'account' && managed()) out.push(USAGE_SEC);
   }
+  out.push(COMPUTER_SEC);
   return out;
 }
 
@@ -187,6 +180,9 @@ export function openMeModal(opts: MeModalOpts = {}): void {
     navEl.append(b);
   });
   navEl.append(el('div', { class: 'v2me-nav-sp' }),
+    //  주소로 연다(#/system). 라우터가 탭 대신 창으로 받는다(v2/main.ts onHash) — 이 파일이 설정 화면을 물지 않게.
+    el('button', { class: 'v2me-nav-b', type: 'button', onclick: () => { close(); location.hash = '#/system'; } },
+      ic(ALL_ICON, 'v2me-nav-ic'), el('span', { text: '전체 설정' })),
     el('button', { class: 'v2me-nav-b v2me-nav-out', type: 'button', onclick: () => { close(); void logout(); } },
       ic(['M14.5 8V5.5a1.5 1.5 0 0 0-1.5-1.5H6a1.5 1.5 0 0 0-1.5 1.5v13A1.5 1.5 0 0 0 6 20h7a1.5 1.5 0 0 0 1.5-1.5V16', 'M10 12h10', 'M17.2 9.2 20 12l-2.8 2.8'], 'v2me-nav-ic'),
       el('span', { text: '로그아웃' })));
@@ -220,10 +216,8 @@ export function openMeModal(opts: MeModalOpts = {}): void {
     panes.set('notify', notifyPane());
     const acct = aiAccountPane(opts.aiTab);  panes.set('aiacct', acct.node); lazy.set('aiacct', acct.init);
     panes.set('ai', aiPane(data, liv));
-    const auto = autoPane({ close, pane });  panes.set('auto', auto.node); lazy.set('auto', auto.init);
     { const pc = computerPane(pane); panes.set('computer', pc.node); lazy.set('computer', pc.init); }   // #5965 — 목록 · 앱 상태를 묻는 일은 처음 펼 때
     if (secs.includes(USAGE_SEC)) { const us = usagePane(pane); panes.set('usage', us.node); lazy.set('usage', us.init); }
-    const adv = advancedPane(close); panes.set('advanced', adv.node); lazy.set('advanced', adv.init);   // #2199 — 권한 데이터를 더 부르므로 처음 펼 때
     contEl.replaceChildren(...panes.values());
     show(cur);
     showOpen = (k) => { if (panes.has(k)) show(k); };
@@ -416,11 +410,15 @@ function aiPane(data: any, liv: any): HTMLElement {
 // ── ③ AI 계정 — 내 세션과 자동 실행 업무가 누구 계정으로 도나. 본체는 ai-account-pane.ts(#6657). ──
 function aiAccountPane(first?: AiAccountTab): { node: HTMLElement; init: () => void } {
   const host = el('div');
-  const node = pane('AI 계정', '', host);
+  const more = el('div');   // 자주 쓰지 않는 둘 — 로그인 정보 직접 넣기 · 중앙 컴퓨터 로그인 빌려 쓰기(#6702 — 종전 [고급 설정] 맨 위)
+  const node = pane('AI 계정', '', host, more);
   node.classList.add('v2me-pane-wide');
   let tab = first;
   showAiTab = (t) => { tab = t; };
-  return { node, init: () => { const p = mountAiAccountPane(host, { tab }); showAiTab = p.show; } };
+  return { node, init: () => {
+    const p = mountAiAccountPane(host, { tab }); showAiTab = p.show;
+    more.replaceChildren(aiAccountAdvanced((h) => headlessLoginPanel(h, () => { /* 이 칸은 상태를 보이지 않는다 */ }).pasteToken()));
+  } };
 }
 
 // ── 외부 서비스 — 이 창에서 **뺐다**(2026-09-03, 원준). ──────────────────────────────
@@ -519,11 +517,11 @@ function accountPane(data: any, logins: any, close: () => void): HTMLElement {
   //   암호 관리가 켜진 워크스페이스에서만 선다(featureOn('vault') — 기본 켜짐).
   if (featureOn('vault')) kids.push(el('div', { class: 'v2me-more-k', text: '사이트 로그인' }),
     moreLink('#/passwords', '암호 관리', 'AI 가 값을 보지 않고 넣는 사이트 로그인(아이디 · 비밀번호 · 2단계 인증) · 이 컴퓨터 연결', close));
-  kids.push(selfUpdateField());
   //  [AI 계정]은 이 창의 화면이 됐다(#1898) — 더는 밖으로 내보내지 않는다.
   //  [내 스킬 · 훅]으로 건너가던 '더 자세한 설정' 줄도 뺐다(원준 지시 2026-08-27): 이 칸은
   //  '어떻게 들어오는가'인데 그 줄만 축이 달랐고, 관리탭에 같은 자리가 이미 있다.
-  //  남아 있던 [내 스킬 · 훅] 링크는 [고급 설정] ▸ 내 설정으로 옮겼다(#2199) — 설정 화면으로 가는 문은 그 탭 하나다.
+  //  남아 있던 [내 스킬 · 훅] 링크는 [전체 설정] 으로 옮겼다(#2199 → #6702) — 설정 화면으로 가는 문은 발치의 그 단추 하나다.
+  //  자동 업데이트 스위치도 그리로 갔다(#6702 — 워크스페이스 전체에 걸리는 값이라 [전체 설정 / 일반]).
 
   // ── 회원 탈퇴(#1876) — **이 창 안에서 끝난다.**
   //  종전엔 app.lvly.io 로 새 탭을 띄웠는데, 로그인해서 쓰고 있는 사람이 탈퇴하려면 밖에서 다시
@@ -543,37 +541,6 @@ function accountPane(data: any, logins: any, close: () => void): HTMLElement {
       el('span', { class: 'v2me-more-d', text: '라이블리 계정을 삭제합니다. 탈퇴하기 전에 삭제되는 데이터와 남는 데이터를 확인할 수 있습니다.' }),
       ic(['M9 6l6 6-6 6'], 'v2me-more-ic')));
   return pane('계정 · 보안', '로그인 정보와 계정 보안을 관리합니다.', ...kids);
-}
-
-// ── 라이블리 자동 업데이트 — [AI 주입 문구] 발치에서 옮겨 왔다(원준 2026-09-28). ──
-//  ⚠ 값은 **워크스페이스 전체** 설정이다(org_runtime_config.hooks.self_update). 개인 탭에 서지만 한 사람이 끄면
-//   팀 전체가 꺼지므로 «워크스페이스 전체 적용» 표지를 붙인다. 정본은 [AI 주입 문구]와 같은 행(사본 없음).
-function selfUpdateField(): HTMLElement {
-  const b = el('button', { class: 'v2a-sw', type: 'button', 'aria-label': '켜짐', disabled: true }) as HTMLButtonElement;
-  let hooks: any = {};
-  void api('/api/ui/org').then((data: any) => {
-    hooks = (data && data.runtimeConfig && data.runtimeConfig.hooks) || {};
-    const on = hooks.self_update !== false;
-    b.classList.toggle('off', !on); b.setAttribute('aria-label', on ? '켜짐' : '꺼짐'); b.disabled = false;
-  }).catch(() => { b.title = '설정을 불러오지 못했습니다'; });
-  b.addEventListener('click', async () => {
-    const next = b.classList.contains('off');
-    b.disabled = true;
-    try {
-      await api('/api/ui/org/runtime-config', { method: 'POST', body: JSON.stringify({ hooks: { ...hooks, self_update: next } }) });
-      hooks = { ...hooks, self_update: next };
-      b.classList.toggle('off', !next); b.setAttribute('aria-label', next ? '켜짐' : '꺼짐');
-      toast(next ? '라이블리 자동 업데이트를 켰습니다.' : '라이블리 자동 업데이트를 껐습니다.');
-    } catch (e: any) { toast((e && e.message) || '저장하지 못했습니다', true); }
-    b.disabled = false;
-  });
-  return el('div', { class: 'field' },
-    el('label', { class: 'field-label' }, '라이블리 자동 업데이트', el('span', { class: 'v2me-scope', text: '워크스페이스 전체 적용' })),
-    el('div', { class: 'v2me-swr' },
-      el('span', { class: 'v2me-swr-t' },
-        el('span', { class: 'v2me-swr-l', text: '자동으로 최신 버전 사용' }),
-        el('span', { class: 'v2me-swr-d', text: '라이블리의 새 버전을 확인하고, 다음 AI 세션부터 새 버전을 사용합니다.' })),
-      b));
 }
 
 // ── ③ 화면 — 이 브라우저에서 내가 보는 모습. 서버에 저장되지 않는다(기기별 취향). ──
@@ -679,72 +646,6 @@ function notifyPane(): HTMLElement {
     })
     .catch((e) => list.replaceChildren(errorNote(e, '알림 설정을 불러오지 못했습니다')));
   return body;
-}
-
-// ── ⑨ 고급 설정(#2199) — 조직 전체에 걸친 설정·운영 화면으로 가는 **문**. ──
-//  종전엔 런치패드의 [설정] 앱이 이 문이었다(원준 2026-08-27: "앱에 설정을 없애고 그 설정 창이 뜨는 걸 … 모달 사이드바에
-//   고급설정 하나 만들어서 그걸 통해서 들어가는 과정"). 설정은 앱(할 일이 있는 화면)이 아니라 **환경을 손보는 자리**다 —
-//   나에 관한 것은 이 창의 다른 탭이 맡고, 그 너머(조직 · AI 능력 · 데이터 연결 · 운영)는 이 탭이 가리킨다. 슬랙도
-//   환경설정 창 맨 끝 [고급]에서 워크스페이스 설정으로 건너간다. 앱 목록에 [설정]이 남아 있으면 같은 문이 둘이라
-//   어느 쪽이 진짜인지 화면이 말하지 못한다(apps.ts `hidden`).
-//  목차는 **설정 화면의 정보구조 그대로**(admin-shell adminDirectory) — 그룹 · 순서 · 권한 숨김 · '관리자' 배지가 저쪽
-//   사이드바와 같은 표 · 같은 판정에서 나온다. 여기서 목록을 따로 적으면 저쪽에 화면이 늘거나 권한이 바뀔 때 한쪽만
-//   고쳐진다. 이 파일이 갖는 건 **한 줄 설명**뿐이다(저쪽 사이드바는 설명을 안 그린다). 표에 없는 키는 이름만 선다.
-//  항목을 고르면 이 창이 닫히고 그 설정 화면이 가운데 액자로 뜬다(#/system/<key> — main.ts 클래식 분기, #1843 이
-//   [내 스킬 · 훅] 링크로 이미 쓰던 길). 이 창은 '잠깐 들르는 창'이라 설정 화면을 여기 안 그린다 — 그 화면은 자기
-//   사이드바가 있는 전폭 화면이다(880×620 안에 액자로 넣으면 두 사이드바가 겹친다).
-//  권한 데이터(GET /api/ui/org)를 더 부르므로 **처음 펼 때** 그린다(머리말 ⚠ 규칙). 관리탭을 다녀왔으면 캐시를 쓴다.
-const ADV_DESC: Record<string, string> = {
-  'me-assets': '내 AI 세션이 사용하는 스킬과 훅을 켜고 끕니다.',
-  'me-nodes': '내 노트북이나 서버를 라이블리에 연결하고, 그 컴퓨터에서 AI 세션을 엽니다.',
-  'profile': '조직 이름, 게이트웨이 주소 등 기본 정보를 확인합니다.',
-  'ui': '구성원에게 기본으로 표시할 화면(새 화면 또는 클래식 화면)을 정합니다.',
-  'members': '조직 구성원을 확인하고 수정하며, 구성원을 팀으로 묶습니다.',
-  'member-add': '새 구성원을 조직에 등록합니다.',
-  'member-access': '구성원의 로그인 방법과, 구성원의 AI 세션이 실행되는 AI 계정, 그 계정에 연결한 Claude 커넥터를 쓸지 관리합니다.',
-  'login-idp': '구성원이 회사 Google 계정이나 SSO 계정으로 로그인할 수 있게 설정합니다.',
-  'tools': 'AI가 호출할 수 있는 도구를 관리합니다. 사내 API, 기본 제공 도구, 외부 도구 서버(MCP)가 포함됩니다.',
-  'credentials': 'AI가 외부 서비스를 조직 공용 계정으로 사용할 수 있도록 로그인 정보를 저장합니다.',
-  'agent-assets': '구성원의 AI 세션에 배포할 스킬, 서브에이전트, 커맨드, 훅을 관리합니다.',
-  'automation': '정해진 시각에 자동으로 실행되는 작업과 상시 실행되는 에이전트를 관리합니다.',
-  'preview-envs': '아직 배포하지 않은 화면을 운영 화면과 별도 주소로 열어 확인합니다.',
-  'session-share': '구성원의 AI 세션 기록을 서버에 모아 다른 컴퓨터에서 이어 볼 수 있게 할지 정합니다.',
-  'feed-targets': '위키 지식을 노션 같은 외부 도구로 내보냅니다.',
-  'project-outbound': '프로젝트와 태스크의 변경 내용을 외부 협업 도구로 내보냅니다.',
-  'db-sources': 'AI가 조회할 데이터베이스를 등록하고, 조회할 수 있는 테이블 범위를 정합니다.',
-  'repos': '코드 레포(git)를 등록합니다. 도메인맵과 코드 작업은 이 레포를 기준으로 합니다.',
-  'audit': '누가 언제 무엇을 했는지 확인합니다. 관리 설정 변경, DB 조회, AI 도구 호출 기록이 포함됩니다.',
-  'storage': '메모리, PTY, 디스크 사용량을 확인하고, 사용량 알림 기준을 정합니다.',
-  'logs': '게이트웨이 로그의 최대 보관 용량을 정합니다.',
-  'app-archives': '앱이 더는 쓰지 않는 표와 앱 폴더를 옮겨 둔 보관을 보고 비우거나 되돌립니다.',
-  'sessions': '이 서버에서 실행 중인 모든 AI 세션을 확인하고, 오래 사용하지 않은 AI 세션을 종료합니다.',
-  'nodes': '조직에 연결된 모든 컴퓨터를 확인하고, 구성원이 함께 쓸 컴퓨터를 지정합니다.',
-};
-function advancedPane(close: () => void): { node: HTMLElement; init: () => void } {
-  const host = el('div', { class: 'v2me-dir' }, skeleton('설정 목록을 불러오는 중'));
-  const ai = el('div', { class: 'v2me-dir' });
-  const node = pane('고급 설정',
-    '조직 전체에 적용되는 설정과 운영 화면입니다. 항목을 선택하면 이 창이 닫히고 해당 설정 화면이 열립니다.',
-    ai, host);
-  node.classList.add('v2me-pane-wide');   // 행이 [이름 · 배지 · 설명 · ›] 한 줄이라 520px 에선 설명이 다 잘린다
-  const paint = (groups: AdminDirGroup[]): void => {
-    if (!groups.length) { host.replaceChildren(el('p', { class: 'prof-hint', text: '지금 권한으로 열 수 있는 설정 화면이 없습니다.' })); return; }
-    const kids: HTMLElement[] = [];
-    for (const g of groups) {
-      kids.push(el('div', { class: 'v2me-more-k', text: g.label }));
-      for (const s of g.items) {
-        kids.push(moreLink('#/system/' + s.key, s.label, ADV_DESC[s.key] || '', close));
-      }
-    }
-    host.replaceChildren(...kids);
-  };
-  const init = (): void => {
-    ai.replaceChildren(aiAccountAdvanced((h) => headlessLoginPanel(h, () => { /* 이 칸은 상태를 보이지 않는다 */ }).pasteToken()));
-    void loadAdmin()
-      .then((data: any) => paint(adminDirectory(data)))
-      .catch((e: any) => host.replaceChildren(errorNote(e, '설정 목록을 불러오지 못했습니다')));
-  };
-  return { node, init };
 }
 
 // ── 회원 탈퇴(#1876) — 이 창 안에서 끝난다 ──────────────────────────────────────
