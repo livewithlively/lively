@@ -11,7 +11,7 @@
 //   G5 only — 그 id 의 앱만 본다(다른 앱은 스토어도 안 읽는다) · 은퇴한 앱 회수를 하지 않는다
 //   G6 only 가 없으면 종전대로 은퇴한 앱을 회수한다
 //   G7 only 에 적힌 앱이 꺼져 있으면 only 여도 깔지 않는다
-//   G8 실제 판정 — agent-record · passwords(#5918 암호 관리) 만 스위치에 묶여 있다(다른 실제 빌트인 id 는 묶이지 않았다). 증류(#6744)는 화면이 옮겨 올 때까지 깔지 않는다
+//   G8 실제 판정 — agent-record · passwords(#5918 암호 관리) 만 스위치에 묶여 있다(다른 실제 빌트인 id 는 묶이지 않았다)
 import { strict as assert } from "node:assert";
 import test from "node:test";
 import { mkdtempSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
@@ -108,5 +108,5 @@ test("[G8] 실제 판정 — 스위치에 묶인 빌트인은 agent-record · ag
   const gated = [AGENT_RECORD_APP_ID, AGILE_APP_ID, VAULT_APP_ID];   // agile(#5975)은 제 스위치가 따로 있다
   assert.ok(gated.every((g) => ids.includes(g)) && ids.length >= 10, ids.join(","));
   //  묶이지 않은 앱은 DB 를 읽지 않고 참이다 — 이 시험에는 DB 가 없으므로, 묶인 앱이 하나 더 생기면 여기서 연결 오류로 드러난다.
-  for (const id of ids.filter((x) => !gated.includes(x))) assert.equal(await builtinAppOn(id), id !== "distill", id);
+  for (const id of ids.filter((x) => !gated.includes(x))) assert.equal(await builtinAppOn(id), true, id);
 });

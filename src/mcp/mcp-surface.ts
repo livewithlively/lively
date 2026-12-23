@@ -10,6 +10,7 @@ import type { Need } from "../auth/permissions.js";
 
 export interface ToolCandidate {
   name: string;
+  formerly?: readonly string[];   // 바뀌기 전의 이름(tool-names.ts)
   title: string;
   description: string;     // MCP description — 하네스(에이전트)가 tools/list 에서 보는 설명(언제 이 도구를 쓸지 판단하는 근거).
   defaultExposed: boolean; // 코드 기본값(expose.mcp). 운영자 override(org_tool)가 최종 결정.
@@ -86,6 +87,7 @@ export async function liveToolCandidates(): Promise<ToolCandidate[]> {
 
 // 이 이름이 게이트웨이 빌트인 MCP 툴인가 — http_proxy 섀도잉 차단 + builtin 토글 대상 검증.
 //  스위치와 무관하게 전체 후보로 본다 — 꺼진 워크스페이스에서도 그 이름은 빌트인의 것이다(같은 이름의 조직 도구를 만들지 못한다).
+//  이름이 바뀐 도구의 옛 이름도 빌트인의 것이다 — 다른 도구가 그 이름을 쓰면, 부를 때 새 이름의 빌트인으로 바뀐다(tool-names.ts).
 export function isBuiltinToolName(name: string): boolean {
-  return _candidates.some((c) => c.name === name);
+  return _candidates.some((c) => c.name === name || c.formerly?.includes(name));
 }

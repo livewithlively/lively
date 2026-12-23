@@ -25,7 +25,15 @@ export interface AppEvents {
   "file.ingested": { payload: { uploader: string | null }; answer: void };
   /** 처음 설정에서 카테고리를 정했다. created = 이번에 새로 만든 카테고리가 있다. */
   "welcome.categories": { payload: { actor: string; created: boolean; drawers: Array<{ key: string; name: string }>; cadence: string | null }; answer: void };
+  /** 10분마다 워크스페이스를 정비한다. 할 일이 없으면 조회 한두 번으로 끝내야 한다. */
+  "workspace.upkeep": { payload: null; answer: void };
+  /** 에이전트의 단계가 바뀌었다(일하는 중 · 멈춤 · 물러남 …). */
+  "agent.stage": { payload: { agent: string; stage: string }; answer: void };
+  /** 이 에이전트가 앱에서 맡은 일. 켜진 일(on)이 있으면 물러나지 못한다. */
+  "agent.duties": { payload: { agent: string }; answer: AgentDuty[] };
 }
+/** 에이전트가 앱에서 맡은 일 하나. on = 지금 돌거나 에이전트가 다시 일하면 돌 일. href = 고치는 화면. */
+export interface AgentDuty { key: string; label: string; on: boolean; note?: string; /** 켜져 있지만 멈춰 선 까닭 */ stopped?: string; href?: string }
 
 /**
  * 코어가 앱에 묻는 조회: 이름 → { input, output }. 한 이름에 답하는 앱은 하나다.
@@ -46,6 +54,8 @@ export interface AppFunctions {
   loginSavedFor: { input: { member: string; url: string }; output: boolean | null };
 }
 export interface DistillNumbers {
+  /** 증류를 맡은 에이전트가 멈춰 있어 자료가 기다린다. */
+  held?: true;
   lanes: { configured: number; draft: number; total: number; enabled: number };
   fill: { configured: number; enabled: number; backlog: number; uncovered: number };
   manage: {
@@ -59,7 +69,10 @@ export type EventAnswer<K extends keyof AppEvents> = AppEvents[K] extends { answ
 export type FunctionInput<K extends keyof AppFunctions> = AppFunctions[K] extends { input: infer I } ? I : never;
 export type FunctionOutput<K extends keyof AppFunctions> = AppFunctions[K] extends { output: infer O } ? O : never;
 
-export type BuiltinLively = ServerLively & CoreFeatures;
+export type BuiltinLively = ServerLively & CoreFeatures & {
+  /** 지금 워크스페이스에서 이 앱이 켜져 있나. */
+  isOn(): Promise<boolean>;
+};
 export interface BuiltinRequest extends AppRequest { readonly user: LivelyUser }
 
 /**
@@ -88,6 +101,11 @@ export interface BuiltinAppServer {
   readonly jobs?: Readonly<Record<string, CronActionRun>>;
   readonly events?: { readonly [K in keyof AppEvents]?: (payload: EventPayload<K>) => Promise<EventAnswer<K>> };
   readonly functions?: { readonly [K in keyof AppFunctions]?: (input: FunctionInput<K>) => Promise<FunctionOutput<K>> };
+  /**
+   * 꺼져 있어도 받을 사건과 조회의 이름. 다시 켰을 때 이어 가는 데 필요한 준비(설정 행 만들기)와, 앱이 이미 맡긴 일의 안전에 관한 답만 적는다.
+   *  AI 를 부르거나 자료를 읽는 일은 적지 않는다.
+   */
+  readonly whileOff?: ReadonlyArray<keyof AppEvents | keyof AppFunctions>;
   readonly boot?: {
     /** 표 만들기. 워크스페이스 칸(tenant_id)을 붙이기 전에 돈다 — 여기서 만든 표에 그 칸과 격리가 저절로 붙는다. */
     schema?(): Promise<void>;

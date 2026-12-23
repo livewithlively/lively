@@ -626,7 +626,7 @@ export function buildRequeueTaskWhere(sel: RequeueSelection, p: Params): string 
   return c.join(" AND ");
 }
 
-/** org_distiller_requeue 입력(REST 본문·MCP 인자)을 고르기 조건으로 바꾼다. 틀린 값은 RangeError(호출부가 400).
+/** org_distill_duty_requeue 입력(REST 본문·MCP 인자)을 고르기 조건으로 바꾼다. 틀린 값은 RangeError(호출부가 400).
  *  REST 는 zod 를 거치지 않는다 — 여기서 엄격히 보지 않으면 틀린 값이 «없는 값» 으로 떨어져 대상이 넓어진다:
  *   · task_ids 에 숫자가 아닌 원소(`["12a"]`)만 있으면 id 고르기가 빠지고 requester+since 기간 전체가 대상이 된다.
  *   · until 이 문자열이 아니면 무시돼 since 이후 전부가 대상이 된다.
@@ -684,7 +684,7 @@ export async function requeueDistillerSeen(sel: RequeueSelection, dryRun: boolea
     const b = await itemsPool.query(
       `DELETE FROM org_stranded_seen x WHERE x.task_id = ANY($1::bigint[]) AND ${noKnowledge} RETURNING x.task_id`, [taskIds]);
     //  판정 기록을 지우면 잔량이 되살아난다 — clearDistillerSeen 과 같이 커버리지 캐시의 옛 숫자를 버린다(#5147).
-    //   안 하면 «requeued: N» 을 받고도 org_distiller_list 의 잔량이 캐시가 풀릴 때까지 옛 숫자로 남아 되돌림이 안 먹은 것처럼 보인다.
+    //   안 하면 «requeued: N» 을 받고도 org_distill_duty_list 의 잔량이 캐시가 풀릴 때까지 옛 숫자로 남아 되돌림이 안 먹은 것처럼 보인다.
     if ((a.rowCount ?? 0) + (b.rowCount ?? 0) > 0) bumpCoverageVersion();
     const count = new Map<number, number>();
     for (const r of [...a.rows, ...b.rows]) count.set(Number(r.task_id), (count.get(Number(r.task_id)) ?? 0) + 1);
