@@ -950,7 +950,6 @@
 .cnh-tbw-btns { display: flex; gap: 8px; }
 .cnh-tbw-btns i { min-width: 92px; padding: 8px 0; border: 1px solid var(--d3-line-2); border-radius: 8px; background: var(--d3-surface); font-size: 13px; font-style: normal; font-weight: 600; text-align: center; color: var(--d3-ink-2); }
 .cnh-tbw-btns .cnh-tbw-ok { border-color: var(--d3-primary); background: var(--d3-primary); color: var(--d3-on-primary); }
-.cnh-tlh-s { margin: 4px 0 0; font-size: 14px; line-height: 1.6; color: var(--d3-ink-2); text-wrap: balance; }
 .cnh-tlh-safe { display: inline-flex; align-items: center; gap: 6px; margin: 0; font-size: 12.5px; color: var(--d3-ink-4); }
 .cnh-tlh-back[hidden] { display: none; }
 .cnh-sheet[data-team="true"] > .cnh-sh-b > .cnh-login > .cnh-tlh-back { order: 9; width: auto; margin-top: 16px; }
@@ -1235,24 +1234,87 @@
 @keyframes cnh-tbw-ring { 0%, 100% { box-shadow: 0 0 0 3px #fff, 0 0 0 5px var(--d3-mint); } 50% { box-shadow: 0 0 0 3px #fff, 0 0 0 9px color-mix(in srgb, var(--d3-mint) 35%, transparent); } }
 @keyframes cnh-tbw-tap { 0%, 100% { transform: translate(6px, 6px); } 45%, 60% { transform: none; } }
 @media (prefers-reduced-motion: reduce) { .cnh-tbw-cta, .cnh-tbw-here, .cnh-tbw-step { animation: none !important; } }
-/* (원준 2026-12-23 «화면이 한 페이지에 다 안 들어와 · 코드 붙여넣기까지 한 화면에») 걸음 그림이 있는 로그인(Claude)은 두 칸으로 편다 —
-   왼쪽은 내가 누를 것(브라우저 열기 · 허용 · 코드 붙여넣기), 오른쪽은 그때 브라우저에 뜨는 화면. 위에 큰 안내 한 줄, 아래에 비밀번호 안내.
-   .cnh-tlh 는 상자를 없애(display: contents) 그 안의 문장 · 창 그림이 로그인 칸의 격자에 바로 선다. 좁으면(1280px 미만) 종전 한 줄 세로 배치. */
-@media (min-width: 1280px) {
-  .cnh-sheet[data-team="true"] > .cnh-sh-b > .cnh-login:not([hidden]):has(.cnh-tbw-real) {
-    display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: auto auto auto auto; align-content: center; align-items: start;
-    grid-template-areas: "do do" "steps win" "safe safe" "back back"; column-gap: 28px; row-gap: 14px; padding: 24px 32px;
-  }
-  .cnh-sheet[data-team="true"] > .cnh-sh-b > .cnh-login:has(.cnh-tbw-real) > * { max-width: none; }
-  .cnh-login > .cnh-tlh:has(.cnh-tbw-real) { display: contents; }
-  .cnh-login:has(.cnh-tbw-real) .cnh-tlh-do { grid-area: do; margin: 0 0 8px; font-size: 22px; text-align: center; }
-  .cnh-login:has(.cnh-tbw-real)   .cnh-login:has(.cnh-tbw-real) .cnh-tbw { grid-area: win; max-width: none; }
-  .cnh-login:has(.cnh-tbw-real) .cnh-tbw-real { padding: 18px 16px 26px; }
-  .cnh-login:has(.cnh-tbw-real) .cnh-tlh-safe { grid-area: safe; justify-self: center; margin-top: 6px; }
-  .cnh-login:has(.cnh-tbw-real) > #cnhAiList { grid-area: steps; align-self: center; }
-  .cnh-sheet[data-team="true"] > .cnh-sh-b > .cnh-login:has(.cnh-tbw-real) > .cnh-tlh-back { grid-area: back; justify-self: center; margin-top: 2px; }
-  .cnh-login:has(.cnh-tbw-real) > .cnh-seat:empty { display: none; }
+/* (원준 2026-12-23 «상단에 브라우저 목업을 두고 아래에 1·2·3 을 쪼개서») 로그인 칸 — 큰 한 줄 · 브라우저 그림 · 걸음 카드 셋(가로) · 비밀번호 한 줄. Claude · ChatGPT 가 같은 짜임이고 한 화면에 다 든다.
+   .cnh-tlh 는 상자를 없애(display: contents) 비밀번호 한 줄이 걸음 카드 아래로 간다. */
+.cnh-sheet[data-team="true"] > .cnh-sh-b > .cnh-login:not([hidden]):has(> .cnh-tlh:not([hidden])) { display: flex; flex-direction: column; align-items: center; gap: 0; padding: 24px 28px; }
+.cnh-login > .cnh-tlh:not([hidden]) { display: contents; }
+.cnh-login > .cnh-tlh > * { flex: none; }
+.cnh-login > .cnh-tlh > .cnh-tlh-do { order: 1; margin: auto 0 18px; font-size: 24px; line-height: 1.35; text-align: center; word-break: keep-all; }
+.cnh-login > .cnh-tlh > .cnh-tbw { order: 2; max-width: 620px; }
+.cnh-login > .cnh-tlh > .cnh-tlh-safe { order: 4; margin-top: 16px; }
+.cnh-sheet[data-team="true"] > .cnh-sh-b > .cnh-login:has(> .cnh-tlh:not([hidden])) > #cnhAiList { order: 3; flex: none; width: 100%; max-width: 820px; margin-top: 18px; }
+.cnh-sheet[data-team="true"] > .cnh-sh-b > .cnh-login:has(> .cnh-tlh:not([hidden])) > .cnh-tlh-back { order: 5; margin: 10px 0 auto; }
+.cnh-sheet[data-team="true"] > .cnh-sh-b > .cnh-login:has(> .cnh-tlh:not([hidden])) > .cnh-tlh-back[hidden] { display: none; }
+.cnh-login:has(> .cnh-tlh:not([hidden])) > .cnh-seat:empty { display: none; }
+.cnh-login > .cnh-tlh .cnh-tbw-body { min-height: 226px; justify-content: center; }
+.cnh-sheet[data-team="true"] > .cnh-sh-b > .cnh-login:has(> .cnh-tlh:not([hidden])) .aiacct-login { border: 0; border-radius: 0; background: none; box-shadow: none; overflow: visible; }
+.cnh-login:has(> .cnh-tlh:not([hidden])) .ob-guide-steps + * { padding-inline: 0; }
+.cnh-login:has(> .cnh-tlh:not([hidden])) .ob-opt-cards { max-width: none; }
+.cnh-login:has(> .cnh-tlh:not([hidden])) .ob-guide-steps, .cnh-ts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; width: 100%; margin: 0; padding: 0; list-style: none; text-align: left; }
+.cnh-login:has(> .cnh-tlh:not([hidden])) .ob-guide-steps:has(.ob-gs-paste) { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.55fr); }
+.cnh-login:has(> .cnh-tlh:not([hidden])) .ob-gs, .cnh-ts-c { display: grid; grid-template-columns: 24px minmax(0, 1fr); grid-template-rows: auto 1fr; align-items: start; gap: 12px 10px; padding: 16px; border: 1px solid var(--d3-line); border-radius: 12px; background: var(--d3-surface); }
+.cnh-login:has(> .cnh-tlh:not([hidden])) .ob-gs-b { display: contents; }
+.cnh-login:has(> .cnh-tlh:not([hidden])) .ob-gs-n, .cnh-ts-n { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--d3-primary); color: var(--d3-on-primary); font-size: 12.5px; font-style: normal; font-weight: 700; }
+.cnh-login:has(> .cnh-tlh:not([hidden])) .ob-gs-t, .cnh-ts-c > b { align-self: center; min-width: 0; font-size: 14.5px; line-height: 1.4; font-weight: 700; color: var(--d3-ink); word-break: keep-all; }
+.cnh-login:has(> .cnh-tlh:not([hidden])) .ob-gs-b > :not(.ob-gs-t), .cnh-ts-c > .cnh-ts-b { grid-column: 1 / -1; align-self: end; }
+.cnh-login:has(> .cnh-tlh:not([hidden])) .ob-gs-open { display: flex; align-items: center; justify-content: center; width: 100%; height: 40px; box-sizing: border-box; border-color: var(--d3-primary); background: var(--d3-primary); color: var(--d3-on-primary); font-size: 14px; }
+.cnh-login:has(> .cnh-tlh:not([hidden])) .ob-gs-row { width: 100%; }
+.cnh-login:has(> .cnh-tlh:not([hidden])) .ob-gs-paste .ob-gs-in, .cnh-login:has(> .cnh-tlh:not([hidden])) .ob-gs-paste .btn { height: 40px; }
+.cnh-ts-c .cnh-ts-b { display: inline-flex; align-items: center; justify-content: center; gap: 8px; width: 100%; min-width: 0; height: 40px; margin: 0; padding: 0 12px; border-radius: 8px; font: inherit; font-size: 14px; font-weight: 700; cursor: pointer; }
+.cnh-ts-c .cnh-sg-again { border: 1px solid var(--d3-line-2); background: var(--d3-surface); color: var(--d3-ink-2); }
+.cnh-ts-c[data-state="done"] .cnh-ts-n { background: var(--d3-fill); color: var(--d3-ink-3); }
+.cnh-al > .cnh-ts { max-width: 760px; margin-top: 18px; }
+.cnh-al > .cnh-tbw { max-width: 680px; }
+.cnh-al > .cnh-sg-ns { margin-top: 16px; }
+/* 낮은 창 — 그림을 줄여 걸음 카드까지 한 화면에 든다. */
+@media (max-height: 820px) {
+  .cnh-login > .cnh-tlh > .cnh-tlh-do { margin-bottom: 12px; font-size: 21px; }
+  .cnh-login > .cnh-tlh .cnh-tbw-addr { display: none; }
+  .cnh-login > .cnh-tlh .cnh-tbw-body { min-height: 0; padding-block: 12px 32px; }
+  .cnh-login > .cnh-tlh .cnh-tbw-step { padding: 12px 18px 14px; }
+  .cnh-sheet[data-team="true"] > .cnh-sh-b > .cnh-login:not([hidden]):has(> .cnh-tlh:not([hidden])) { padding: 16px 24px; }
+  .cnh-login:has(> .cnh-tlh:not([hidden])) .ob-gs, .cnh-ts-c { padding: 12px; gap: 10px; }
 }
+@media (max-width: 1100px) {
+  .cnh-login:has(> .cnh-tlh:not([hidden])) .ob-guide-steps, .cnh-login:has(> .cnh-tlh:not([hidden])) .ob-guide-steps:has(.ob-gs-paste), .cnh-ts { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* ── (원준 2026-12-23) 끝 흐름의 채널 · 도구 고르기 — 사원증 다음의 두 장. 다른 끝 화면과 같은 틀(큰 제목 · 한 줄 · 내용 · 단추 하나). ── */
+.cnh-tend[data-stage="channels"] .cnh-tend-col, .cnh-tend[data-stage="tools"] .cnh-tend-col { padding-top: 0; }
+.cnh-tend[data-stage="channels"] .cnh-tend-col .cnh-tend-t, .cnh-tend[data-stage="tools"] .cnh-tend-col .cnh-tend-t { margin-top: 0; }
+.cnh-tend[data-stage="channels"] .cnh-tend-col .cnh-tend-s, .cnh-tend[data-stage="tools"] .cnh-tend-col .cnh-tend-s { margin-bottom: 16px; }
+.cnh-tend .cnh-tend-col[data-wide="true"] { max-width: 880px; }
+.cnh .cnh-sheet[data-team="true"][data-fin="true"]:has(.cnh-tend-col[data-wide="true"]) > .cnh-sh-b > * { max-width: 920px; width: 100%; }
+.cnh-tend-go:disabled { opacity: .45; cursor: default; }
+.cnh-tend-col input.cnh-tpk-find { width: 100%; height: 44px; padding: 0 14px 0 40px; box-sizing: border-box; border: 1px solid var(--d3-line-2); border-radius: 10px; background: var(--d3-surface) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238a919e' stroke-width='2' stroke-linecap='round'%3E%3Ccircle cx='11' cy='11' r='6'/%3E%3Cpath d='M20 20l-4.6-4.6'/%3E%3C/svg%3E") 14px 50% / 17px no-repeat; font: inherit; font-size: 14px; color: var(--d3-ink); }
+.cnh-tend-col input.cnh-tpk-find:focus { outline: none; border-color: var(--d3-mint); box-shadow: 0 0 0 3px color-mix(in srgb, var(--d3-mint) 22%, transparent); }
+.cnh-tpk { margin: 12px 0 16px; border: 1px solid var(--d3-line); border-radius: 12px; overflow: hidden; background: var(--d3-surface); }
+.cnh-tpk-h { display: flex; align-items: center; justify-content: space-between; height: 44px; padding: 0 14px; border-bottom: 1px solid var(--d3-line); font-size: 13.5px; color: var(--d3-ink); }
+.cnh-tpk-l { height: min(352px, 38vh); overflow-y: auto; padding: 4px; }
+.cnh-tpk-r, .cnh-tpk-all { display: flex; align-items: center; gap: 10px; border: 0; background: none; font: inherit; color: var(--d3-ink); cursor: pointer; }
+.cnh-tpk-r { width: 100%; min-height: 40px; padding: 0 10px; border-radius: 8px; text-align: left; } .cnh-tpk-r:hover { background: var(--d3-fill); }
+.cnh-tpk-r > b { font-size: 14.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .cnh-tpk-r > span:not(.cnh-tpk-box) { flex: 1; font-size: 12.5px; color: var(--d3-ink-3); }
+.cnh-tpk-r[hidden], .cnh-tpk-all[hidden], .cnh-tpk-none[hidden], .cnh-tpk-err[hidden], .cnh-ttl-c[hidden], .cnh-ttl-g[hidden], .cnh-tend-skip[hidden] { display: none; }
+.cnh-tpk-all { padding: 0 6px 0 0; font-size: 13px; font-weight: 600; color: var(--d3-ink-2); }
+.cnh-tpk-box { flex: none; display: grid; place-items: center; width: 20px; height: 20px; border: 1.5px solid var(--d3-line-2); border-radius: 6px; background: var(--d3-surface); box-sizing: border-box; }
+.cnh-tpk-box svg { width: 14px; height: 14px; fill: none; stroke: transparent; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+[aria-checked="true"] > .cnh-tpk-box { border-color: var(--d3-mint); background: var(--d3-mint); } [aria-checked="true"] > .cnh-tpk-box svg { stroke: #fff; }
+.cnh-tpk-none, .cnh-tpk-say { margin: 0; padding: 24px 12px; font-size: 14px; color: var(--d3-ink-3); text-align: center; }
+.cnh-tpk-say[data-bad="true"] { color: var(--d3-ink); }
+.cnh-tpk-err { margin: 0 0 12px; font-size: 14px; font-weight: 600; color: var(--danger); }
+.cnh-ttl-g { margin-top: 16px; } .cnh-ttl-t { margin: 0 0 8px; font-size: 13px; font-weight: 700; color: var(--d3-ink-2); }
+.cnh-ttl { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.cnh-ttl-c { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; column-gap: 10px; align-items: center; min-height: 54px; padding: 8px 12px; border: 0; border-radius: 10px; background: var(--d3-surface); box-shadow: inset 0 0 0 1px var(--d3-line); font: inherit; color: var(--d3-ink); text-align: left; cursor: pointer; }
+.cnh-ttl-c > .svc-tile { grid-row: 1 / span 2; width: 24px; height: 24px; padding: 0; border-radius: 0; background: none; box-shadow: none; } .cnh-ttl-c > .svc-tile svg, .cnh-ttl-c > .svc-tile img { width: 22px; height: 22px; }
+.cnh-ttl-c > b { align-self: end; font-size: 14px; font-weight: 700; } .cnh-ttl-c > span:not(.svc-tile):not(.cnh-tpk-box) { grid-column: 2; align-self: start; font-size: 12px; color: var(--d3-ink-3); }
+.cnh-ttl-c > b, .cnh-ttl-c > span:not(.svc-tile):not(.cnh-tpk-box) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cnh-ttl-c > .cnh-tpk-box { grid-column: 3; grid-row: 1 / span 2; }
+.cnh-ttl-c:not(:disabled):hover { box-shadow: inset 0 0 0 1px var(--d3-line-2); } .cnh-ttl-c[aria-checked="true"] { box-shadow: inset 0 0 0 1.5px var(--d3-mint); background: color-mix(in srgb, var(--d3-mint) 6%, var(--d3-surface)); }
+.cnh-ttl-c:disabled { cursor: default; } .cnh-ttl-c[data-state="on"] { background: var(--d3-fill); } .cnh-ttl-c[data-state="off"] { opacity: .55; }
+.cnh-ttl-f { display: flex; align-items: center; gap: 16px; margin-top: 20px; }
+.cnh-ttl-n { flex: 1; min-width: 0; margin: 0; font-size: 13.5px; font-weight: 600; color: var(--d3-ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cnh-tend-col .cnh-ttl-f .cnh-tend-skip { align-self: auto; margin: 0; } .cnh-tend-col .cnh-ttl-f .cnh-tend-go { width: 160px; }
+@media (max-width: 860px) { .cnh-ttl { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .cnh-sheet[data-team="true"]:has(.cnh-tend-col) > .cnh-sh-b { background: var(--d3-surface); }
 .cnh-sheet[data-team="true"] .cnh-ask .liv-pick-card[data-rows="1"] .liv-pick-count { display: none; }
 .cnh-sheet[data-team="true"] .cnh-ask-rows .liv-pick-nm b { color: var(--d3-ink); }
@@ -1314,7 +1376,6 @@
 .cnh-sgw-app .cnh-al-logo { width: 26px; height: 26px; color: #0d0d0d; }
 .cnh-al[data-ai="claude"] .cnh-sgw-app { background: #d97757; } .cnh-al[data-ai="claude"] .cnh-sgw-app path { fill: #fff; }
 .cnh-sg-go .cnh-al-logo { width: 26px; height: 26px; box-sizing: border-box; padding: 4px; border-radius: 7px; background: #fff; color: #0d0d0d; }
-.cnh-sgw-flag[data-ok="true"] { color: #007a5a; }
 .cnh-alw { max-width: 680px; }
 .cnh-alw-b { padding: 20px 32px 48px; border-top: 1px solid var(--d3-line); background: #fff; color: #1a1915; }
 .cnh-alw-path { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: #5d5c57; } .cnh-alw-path i { font-style: normal; } .cnh-alw-path b { font-weight: 500; color: #1a1915; }
@@ -1363,6 +1424,3 @@
 .cnh-sheet[data-team="true"] > .cnh-sh-b > .cnh-login:not([hidden]) { padding: 24px 28px; }
 .cnh-tlh { gap: 12px; margin-bottom: 16px; }
 .cnh-tlh-do { font-weight: 700; }
-@media (min-width: 1280px) {
-  .cnh-sheet[data-team="true"] > .cnh-sh-b > .cnh-login:not([hidden]):has(.cnh-tbw-real) { row-gap: 16px; }
-}
