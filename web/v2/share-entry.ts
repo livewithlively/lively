@@ -16,9 +16,12 @@ setUnauthorizedHandler(() => { state.me = null; renderShareSignedOut(); });
 applyTheme();
 watchTheme();
 
+/** 신원을 기다리는 한도 — api() 에는 시간 한도가 없어, 답이 매달리면 «여는 중» 에서 끝나지 않는다. */
+const ME_WAIT_MS = 20_000;
+
 async function boot(): Promise<void> {
   try {
-    state.me = await api('/api/ui/me');
+    state.me = await Promise.race([api('/api/ui/me'), new Promise<never>((_, no) => { window.setTimeout(() => no(new Error('timeout')), ME_WAIT_MS); })]);
   } catch (e: any) {
     if (e && e.status === 401) return;   // 위 처리기가 이미 그렸다
     renderShareOffline();

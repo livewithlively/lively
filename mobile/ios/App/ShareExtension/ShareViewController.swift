@@ -217,9 +217,12 @@ final class ShareViewController: UIViewController, WKNavigationDelegate {
         if url.scheme == "about" || (url.scheme == "https" && url.host?.lowercased() == host) { decisionHandler(.allow) } else { decisionHandler(.cancel) }
     }
 
-    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { reveal() }
+    /// 문서를 다 받았다 — 칸이 서는 것은 신원을 물은 뒤라 조금 늦다. 잠깐 «그렸다» 를 기다리고, 그래도 없으면 그대로 드러낸다(문서에 «여는 중» 과 [닫기] 가 있다).
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.reveal() }
+    }
 
-    /// 웹 화면을 드러낸다 — 문서가 «그렸다»(ready)고 할 때. 그 말을 모르는 옛 워크스페이스는 다 받았을 때(didFinish).
+    /// 웹 화면을 드러낸다 — 문서가 «그렸다»(ready)고 할 때, 또는 다 받고도 그 말이 없을 때.
     private func reveal() {
         guard let wv = webView, wv.superview != nil, wv.alpha == 0 else { return }
         trace("화면이 열렸다")

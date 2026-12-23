@@ -139,6 +139,14 @@ final class ShareFlowTests: XCTestCase {
         host.buttons.matching(NSPredicate(format: "label == %@ AND identifier != 'header.closeButton'", label)).firstMatch
     }
 
+    /// «Lively» 를 누른 뒤 작은 홈이 보일 때까지 — 걸린 초를 남긴다. 공유 창은 열 때마다 화면을 새로 받아, 느려지면 여기서 먼저 드러난다.
+    private func waitMiniHome(_ host: XCUIApplication, timeNote: String) -> XCUIElement {
+        let title = text(host, contains: "라이블리에 보내기"), from = Date()
+        waitFor(60, "작은 홈의 제목") { title.exists }
+        note(timeNote, String(format: "%.1f", Date().timeIntervalSince(from)))
+        return title
+    }
+
     private func text(_ host: XCUIApplication, contains s: String) -> XCUIElement {
         host.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", s)).firstMatch
     }
@@ -215,8 +223,7 @@ final class ShareFlowTests: XCTestCase {
         try XCTSkipIf(env("QA_EMAIL").isEmpty, "시험 계정이 없다")
         sharePhoto()
         pickLively(photos, sheetShot: "b1-share-sheet")
-        let title = text(photos, contains: "라이블리에 보내기")
-        waitFor(60, "작은 홈의 제목") { title.exists }
+        let title = waitMiniHome(photos, timeNote: "b2-open-seconds")
         shot("b2-mini-home")
         dump("b2-mini-home", photos)
         let send = ours(photos, "보내기")
@@ -306,8 +313,7 @@ final class ShareFlowTests: XCTestCase {
         if hittable(safari, ["공유", "Share", "ShareButton"]) == nil { hittable(safari, ["더 보기", "More", "MoreMenuButton"])?.tap(); pause(1) }
         hittable(safari, ["공유", "Share", "ShareButton"])?.tap()
         pickLively(safari, sheetShot: "c0-share-sheet")
-        let title = text(safari, contains: "라이블리에 보내기")
-        waitFor(60, "작은 홈의 제목") { title.exists }
+        let title = waitMiniHome(safari, timeNote: "c1-open-seconds")
         pause(1.5)
         shot("c1-link")
         dump("c1-link", safari)
