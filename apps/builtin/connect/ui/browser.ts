@@ -1,7 +1,6 @@
 // 가져오기 브라우저 — 연결 탭은 고정하고, 메일과 인증 링크는 같은 브라우저의 임시 탭에서 연다.
-import { el } from '../core.js';
-import { type HandoffReply, blankTab, destroyTab, ensureTab, forgetUrl, getTab, onTabEvent, sessionOfKey, storedUrls, tabsOfSession } from './browser-tabs.js';
-import { liveWebPart, type Part } from './panes-parts.js';
+import { blankTab, destroyTab, ensureTab, forgetUrl, getTab, type HandoffReply, liveWebPart, onTabEvent, type Part, sessionOfKey, storedUrls, tabsOfSession } from '@lively/shell';
+import { el } from '@lively/ui';
 
 let extraSeq = 0;
 

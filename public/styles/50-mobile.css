@@ -399,10 +399,6 @@
   .v2-noti-row .v2-noti-dot { margin-top: 6px; }
   /* 외부 앱 연결 — 통계 셋은 한 줄로 흐르고, 찾기 칸은 그 아래 전폭. */
   .cn-top { flex-direction: column; align-items: stretch; gap: 10px; }
-  .cn-sum { flex-wrap: wrap; gap: 8px 16px; }
-  .cn-sum-i { white-space: nowrap; }
-  .cn-find { width: 100%; }
-  .cn-head { align-items: flex-start; gap: 10px; }
   /* 지난 세션·휴지통 — 표 줄은 이름이 꺾이고 부제는 아래로. */
   .v2-bin-row { flex-wrap: wrap; row-gap: 2px; }
   .v2-bin-row .tw { flex: 1 1 200px; flex-wrap: wrap; }

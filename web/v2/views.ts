@@ -4,7 +4,6 @@
 //  클래식 모듈을 **복제하지 않는다** — 대화·세션 목록·프로젝트 상세는 이미 있는 것을 가져다 붙인다.
 import { el, personName, state, sv, toast } from '../core.js';
 import { launchComposer, type HomeDest } from './launch-composer.js';   // #6565 — 홈의 시키는 칸(휴대폰 공유 창과 같은 칸)
-import { welcomeResumeRow } from './welcome-card.js';
 import { takeFirstPrompt, takeJustSpawned, takeUnsentDraft } from './quick-session.js';
 import { mountSessionChat, type SessAppDoor, type SessionChatHandle, type SessionChatTarget } from '../session-chat.js';
 import type { TrailWidget } from '../session-trail.js';
@@ -169,7 +168,7 @@ export function refreshHomeRecents(host: HTMLElement, data: V2Data): void {
   if (next) apps.before(next);
 }
 
-export function renderHome(host: HTMLElement, data: V2Data, draft?: { text: string; onChange(v: string): void }, dests?: HomeDest[]): void {
+export function renderHome(host: HTMLElement, data: V2Data, draft?: { text: string; onChange(v: string): void }, dests?: HomeDest[], resume?: HTMLElement | null): void {
   const me = state.me || {};
   const name = personName(me);   // 이름 판정은 한 곳(#1813)
   const { busy, waiting } = homeCounts(data);
@@ -195,7 +194,7 @@ export function renderHome(host: HTMLElement, data: V2Data, draft?: { text: stri
       // 처음 설정을 **보여는 줬는데 안 끝낸** 사람에게만(#2171 — me.welcome_pending, 판정은 서버).
       //  ★ 자동 진입을 평생 한 번으로 줄인 것의 짝이다. 끌고 가지 않는 대신 버리지도 않는다 —
       //   길은 여기 남겨 두고, 갈지 말지는 사람이 정한다. 끝내면(onboarded_at) 이 줄은 사라진다.
-      welcomeResumeRow(),
+      resume,
       homePhoneRecents(data, busy, waiting, d.getTime()),
       // 시키는 칸 아래 한 줄 = **최근에 연 앱**(#1954). 전부 깔지 않는다 — 다 깔면 고르는 화면이 되어
       //  '무엇이든 시키세요'라는 이 화면의 첫 문장과 다툰다. 전체는 [모든 앱]이 런치패드로 연다.

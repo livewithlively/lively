@@ -67,7 +67,7 @@ const ASK_PANE = code(read("web/v2/session-ask-pane.ts"));
 const MAIN_SRC = code(read("web/v2/main.ts"));   // 아래 배선 절의 MAIN 과 같은 글 — 그 선언보다 앞에서 쓰려고 따로 읽는다
 const BOARD = code(read("web/liv.ts"));
 const OPEN = code(read("web/v2/liv-open.ts"));
-const OWN = code(read("web/v2/connect-own-ai.ts"));
+const OWN = code(read("apps/builtin/connect/ui/run.ts"));
 const SESSIN = code(read("web/v2/sess-input.ts"));
 const SW = read("web/lib/liv-entry.ts");
 

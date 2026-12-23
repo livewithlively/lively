@@ -1,4 +1,4 @@
-import { el } from '../core.js';
+import { el } from '@lively/ui';
 
 export function deviceTabSlider(row: HTMLElement) {
   const plate = el('span', { class: 'cnh-device-plate', 'aria-hidden': 'true', hidden: '' }) as HTMLElement;
