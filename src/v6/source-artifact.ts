@@ -7,6 +7,7 @@ import { mkdir, readFile, readdir, stat, unlink, writeFile } from "node:fs/promi
 import { pipeline } from "node:stream/promises";
 import { Readable } from "node:stream";
 import path from "node:path";
+import { logger } from "../log.js";
 import { getSource } from "./source-store.js";
 import { connectors } from "../connectors/index.js";
 import { stateDir } from "../ops/state-dir.js";
@@ -156,4 +157,20 @@ export async function materializeSourceArtifact(sourceId: number, opts: { previe
   const bytes = await writeCapped(art.stream, outPath, MAX_ARTIFACT_BYTES);
 
   return readableArtifact({ path: outPath, mime: art.mime, bytes, expires_at: new Date(Date.now() + TTL_MS).toISOString() }, opts);
+}
+
+/**
+ * 자료의 원본을 바이트로 읽는다(#6128) — 모델에 그대로 실어 보낼 때. HEIC 와 max.image 를 넘는 사진은 읽을 수 있는 크기의 JPEG 로 바꾼다.
+ *  원본이 사라졌거나 받을 수 없거나 max.bytes 를 넘으면 null 이다. 볼 수 있는 자료인지는 부르는 쪽이 확인한다.
+ */
+export async function readSourceFile(sourceId: number, max: { bytes: number; image: number }): Promise<{ mime: string; data: Buffer } | null> {
+  try {
+    const a = await materializeSourceArtifact(sourceId), raw = await readFile(a.path), format = imageFormatOf(a.mime);
+    const out = format && raw.length > max.image
+      ? { mime: "image/jpeg", data: Buffer.from((await renderImage(raw, format, HEIC_READ_MAX_EDGE)).bytes) } : { mime: a.mime.toLowerCase().split(";")[0].trim(), data: raw };
+    return out.data.length <= max.bytes ? out : null;
+  } catch (e) {
+    logger.warn({ source: sourceId, err: (e as Error)?.message }, "자료의 원본을 읽지 못했다");
+    return null;
+  }
 }
