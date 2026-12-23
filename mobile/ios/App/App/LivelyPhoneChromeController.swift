@@ -557,7 +557,9 @@ final class LivelyPhoneChromeController: NSObject, WKScriptMessageHandler, UISea
 
     func geometryDidChange() {
         if let width = navigation?.view.bounds.width {
-            workspace.maximumWidth = max(140, width - 156)
+            // Room for the menu and avatar capsule plus both margins. With less, the bar folds
+            // the avatar into its own overflow button, so a long name must give way first.
+            workspace.maximumWidth = max(120, width - 184)
         }
         reportReady()
     }
