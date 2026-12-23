@@ -257,9 +257,16 @@ export function chunkTmuxCommands(cmds: readonly TmuxCmd[], maxArgv = TMUX_BATCH
   return out;
 }
 
+// psmux 3.3.7은 여러 설정을 ; 로 이으면 중간 명령을 건너뛰고도 성공을 반환한다.
+// @box_runtime이 빠지면 터미널에 떠 있는 코덱스와 별도로 대화 서버가 시작된다.
+export function tmuxBatchPlan(cmds: readonly TmuxCmd[], bin = TMUX_BIN): string[][] {
+  if (isPsmuxBin(bin)) return cmds.filter(cmd => cmd.length > 0).map(cmd => [...cmd]);
+  return chunkTmuxCommands(cmds);
+}
+
 /** 묶어 보낸다 — 실패는 던진다(순차 `tmux()` 여러 번과 같은 의미). */
 export async function tmuxBatch(cmds: readonly TmuxCmd[]): Promise<void> {
-  for (const argv of chunkTmuxCommands(cmds)) await tmux(argv);
+  for (const argv of tmuxBatchPlan(cmds)) await tmux(argv);
 }
 /**
  * 묶어 보내되 실패는 삼킨다(`tmuxQuiet` 여러 번의 자리).
@@ -267,7 +274,7 @@ export async function tmuxBatch(cmds: readonly TmuxCmd[]): Promise<void> {
  *   여기 싣는 것은 창 표시 옵션(mouse·window-size 류)뿐이라, 그중 하나가 실패하는 판은 나머지도 의미가 없다.
  */
 export async function tmuxBatchQuiet(cmds: readonly TmuxCmd[]): Promise<void> {
-  for (const argv of chunkTmuxCommands(cmds)) await tmuxQuiet(argv);
+  for (const argv of tmuxBatchPlan(cmds)) await tmuxQuiet(argv);
 }
 export async function getOpt(name: string, opt: string): Promise<string> {
   try { return (await tmux(["show-options", "-t", name, "-v", opt])).trim(); } catch { return ""; }
