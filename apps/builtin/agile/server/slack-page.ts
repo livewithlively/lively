@@ -1,4 +1,4 @@
-﻿// Runs in the chosen user's Slack web tab. It never reads Slack tokens or passwords.
+// Runs in the chosen user's Slack web tab. It never reads Slack tokens or passwords.
 // Keep the send branch synchronous and fail closed unless account, thread and draft still match.
 export const SLACK_SCRUM_PAGE = String.raw`(input) => {
   const normal = s => String(s || '').replace(/[\s\u00a0]+/g, ' ').trim();

@@ -14,7 +14,7 @@ import { audit } from "../../org/store/audit.js";
 export const AGENT_RECORD_APP_ID = "agent-record";
 /** 「애자일」 앱의 빌트인 패키지 id(apps/builtin/agile · #5975) — 제 스위치(agileEnabled)가 따로 있다. 기본은 꺼짐이다. */
 export const AGILE_APP_ID = "agile";
-/** 「애자일」 의 AI 도구 — 계획 · 스크럼 · 회고. 이 앱을 쓰는 워크스페이스의 도구 목록에만 싣는다(capabilities/record). */
+/** 「애자일」 의 AI 도구 — 계획 · 스크럼 · 회고. 이 앱을 쓰는 워크스페이스의 도구 목록에만 싣는다(정의는 apps/builtin/agile/server/specs.ts). */
 export const isAgileTool = (name: string): boolean => /^(plan|scrum|retro)_/.test(name);
 
 /** Postgres: 없는 칸(42703) · 없는 표(42P01) — 이 기능이 올라오기 전의 DB. */

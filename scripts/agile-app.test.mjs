@@ -339,10 +339,10 @@ if (M) {
   const loose = sels.flatMap((x) => x.replace(/\([^()]*\)/g, "").split(",")).map((x) => x.trim()).filter((x) => !/\.aj-/.test(x) && !/^:root/.test(x));
   ok(sels.length > 200 && !loose.length, "S7 모든 선택자가 aj- 이름을 품는다(셸 이름과 부딪치지 않는다)", loose.slice(0, 5));
 
-  //  화면이 부르는 주소가 서버의 도구 정의(record-spec)에 같은 방법으로 있다 — 주소 이름을 한쪽만 바꾸면 여기서 빨간불.
+  //  화면이 부르는 주소가 서버의 도구 정의(record-spec · 앱의 server/specs)에 같은 방법으로 있다 — 주소 이름을 한쪽만 바꾸면 여기서 빨간불.
   const norm = (p) => p.replace(/\$\{[^}]*\?[^}]*\}/g, "").replace(/\?.*$/, "").replace(/\$\{[^}]*\}/g, ":x").replace(/:[a-z_]+/g, ":x");
-  const routes = new Set([...read("src/capabilities/record-spec.ts").matchAll(/rest: \{ method: "(GET|POST)", path: "([^"]+)" \}/g)].map((m) => `${m[1]} ${norm(m[2])}`)
-    .concat([...read("src/capabilities/agile-slack.ts").matchAll(/method: "(GET|POST)", paths: \["([^"]+)"\]/g)].map((m) => `${m[1]} ${norm(m[2])}`)));
+  const routes = new Set([...(read("src/capabilities/record-spec.ts") + read("apps/builtin/agile/server/specs.ts")).matchAll(/rest: \{ method: "(GET|POST)", path: "([^"]+)" \}/g)].map((m) => `${m[1]} ${norm(m[2])}`)
+    .concat([...read("apps/builtin/agile/server/slack-read.ts").matchAll(/method: "(GET|POST)", paths: \["([^"]+)"\]/g)].map((m) => `${m[1]} ${norm(m[2])}`)));
   const calls = [];
   for (const m of UI.matchAll(/\bapi\((`|')(\/api\/ui\/record\/[^`']*)\1/g)) calls.push(`GET ${norm(m[2])}`);
   for (const m of UI.matchAll(/\bpost\((`|')(\/api\/ui\/record\/[^`']*)\1/g)) calls.push(`POST ${norm(m[2])}`);
@@ -743,7 +743,7 @@ if (M) {
   ok(/\.aj-md-(title|props|detail|more|band|menu|foot|fr|dirty)\b/.test(mdCss) && ["aj-md-title", "aj-md-props", "aj-md-detail", "aj-md-more", "aj-md-band", "aj-md-menu", "aj-md-foot", "aj-md-dirty", "aj-md-with", "aj-md-nav", "aj-md-ask", "aj-md-askback", "aj-md-askf", "aj-md-askr", "aj-md-del", "aj-md-err", "aj-md-menuw"].every((c) => new RegExp(`\\.${c}\\b`).test(mdCss) && new RegExp(`\\b${c}\\b`).test(PL)),
     "MD22 새 부품은 aj-md-* 이름으로 agile.css 에 있고 화면이 그 이름을 쓴다");
   ok(!/aj-md|itemModalFor|openNewItem/.test(SR), "MD23 스크럼 · 회고(scrum-retro.ts)는 모달을 모른다(손대지 않았다)");
-  const srv = read("src/v6/record/tools-plan.ts");
+  const srv = read("apps/builtin/agile/server/plan.ts");
   ok(/created_by: r\.created_by, created_at: r\.created_at, updated_at: r\.updated_at,/.test(fnOf(srv, "itemViews")), "BL23 서버의 계획 항목 응답이 created_by 곁에 created_at 을 싣는다");
   ok(!/—/.test([...PL.slice(PL.indexOf("async function renderBacklog")).matchAll(/'[^'\n]*'|`[^`\n]*`/g)].map((m) => m[0]).join("\n")), "BL24 백로그 화면의 문구에 줄표(—)를 쓰지 않는다");
 }

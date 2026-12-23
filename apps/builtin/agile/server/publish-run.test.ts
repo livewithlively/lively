@@ -1,6 +1,6 @@
-﻿import assert from 'node:assert/strict';
+import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { runSlackScrumPost, type SlackRunDeps } from './agile-slack-publish-run.js';
+import { runSlackScrumPost, type SlackRunDeps } from './publish-run.js';
 const input = { users: ['U0TEST0001'], target: { channel: 'C0TEST0001', ts: '1797375625.680249', team: null, url: 'https://example.slack.com/archives/C0TEST0001/p1797375625680249' }, message: { text: '본문', html: '<div>본문</div>', editor_text: '본문', hash: 'digest' }, operation: 'operation-1' };
 function fixture(overrides: Partial<SlackRunDeps> = {}) {
   const calls: string[] = [];

@@ -1,8 +1,12 @@
-﻿import assert from 'node:assert/strict';
+import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import type {LivelyUser} from '../context.js';
-import {assertScrumSlackAccess,agileSlackPublishCapabilities} from './agile-slack-publish.js';
-import {permissionOf} from './permission-map.js';
+import type {LivelyUser} from '../../../../src/context.js';
+import {useLively} from './lively.js';
+import {assertScrumSlackAccess,agileSlackPublishCapabilities} from './publish.js';
+const fromCore=(file:string)=>import(new URL('../../../../dist/'+file,import.meta.url).href);
+const {livelyFor}=await fromCore('apps/builtin-servers.js') as typeof import('../../../../src/apps/builtin-servers.js');
+const {permissionOf}=await fromCore('capabilities/permission-map.js') as typeof import('../../../../src/capabilities/permission-map.js');
+useLively(await livelyFor('agile'));
 const member:LivelyUser={userId:'my-member',email:'me@example.test',projects:['*'],scopes:['memory'],grants:{content:'read',session:'write'}};
 test('내 스크럼을 읽고 브라우저를 쓸 권한을 함께 요구하며 조회만으로 게시하지 못한다',()=>{
  for(const cap of agileSlackPublishCapabilities)assert.equal(permissionOf(cap.name,cap.scope),'session');

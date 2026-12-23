@@ -74,6 +74,7 @@ const { seedBuiltinApps } = await import(`${D}/apps/seed.js`);
 const { setBuiltinAppsRootForTest } = await import(`${D}/apps/builtin-root.js`);
 const { withTenant, currentTenant } = await import(`${D}/org/tenant-context.js`);
 const record = await import(`${D}/v6/record/index.js`);
+await (await import(`${D}/apps/builtin-tools.js`)).joinAppTools();   // 애자일의 도구는 앱이 얹는다
 setToolCandidates(buildToolCandidates());   // 부팅(index.ts)이 하는 주입 — 관리 화면의 도구 목록이 이것을 읽는다
 
 let pass = 0, fail = 0;
