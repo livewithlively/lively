@@ -122,8 +122,8 @@ t("S3 ★ 허용 화면 주소는 적지 않는다 — 되살리면 주소 '' ·
   const raw = text({ ...base, direct: { key: "app:linear", url, back: false, err: "", backAt: 0, at: NOW - 1000 } });
   assert.ok(!raw.includes("slack.com/oauth") && !raw.includes("ONE-TIME-STATE"), "★ 일회용 허용 주소(state)를 저장소에 적었다");
   assert.deepEqual(back(raw).run.direct, { key: "app:linear", url: "", back: false, err: "", backAt: 0, at: 0 }, "주소 없는 자리로 되살리지 않았다(그 칸을 새로 시작할 수 없다)");
-  const backed = back(text({ ...base, direct: { key: "app:linear", url, back: true, err: "", backAt: NOW - 2000, at: NOW - 9000, external: true, swaps: 2 } })).run.direct;
-  assert.deepEqual(backed, { key: "app:linear", url: "", back: true, err: "", backAt: NOW - 2000, at: 0, external: true, swaps: 2 }, "돌아옴 · 돌아온 때 · 바깥 브라우저 · 바꿔 실은 수를 잃었다");
+  const backed = back(text({ ...base, direct: { key: "app:linear", url, back: true, err: "", backAt: NOW - 2000, at: NOW - 9000, external: true } })).run.direct;
+  assert.deepEqual(backed, { key: "app:linear", url: "", back: true, err: "", backAt: NOW - 2000, at: 0, external: true }, "돌아옴 · 돌아온 때 · 바깥 브라우저를 잃었다");
   assert.equal(back(text({ ...base, direct: { key: "app:linear", url, back: false, err: "막혔어요", backAt: 0, at: NOW } })).run.direct.err, "막혔어요");
 });
 
