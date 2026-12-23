@@ -138,14 +138,31 @@ function homePhoneRecents(data: V2Data, busy: number, waiting: number, now: numb
     })));
 }
 
+/** 지금 도는 세션 수. '답 기다림' 은 **나를** 기다린다는 말이라 내 것만 센다(#1875) — '작업 중' 은 "무엇이 돌고 있나" 라
+ *  소유를 안 본다(할 일이 아니라 현황이다). 두 숫자의 뜻이 다르므로 필터도 다르다. */
+function homeCounts(data: V2Data): { busy: number; waiting: number } {
+  const live = data.sessions.filter((s) => s.live && s.alive);
+  return { busy: live.filter((s) => s.stateKey === 'busy').length, waiting: live.filter((s) => isMineSess(s) && s.stateKey === 'waiting').length };
+}
+
+/**
+ * 떠 있는 홈의 «최근 세션» 만 새 목록에 맞춘다(#6565) — 공유 창에서 보내고 앱으로 돌아오면 그 세션이 바로 보여야 한다.
+ *  홈을 통째로 다시 그리면 쓰던 글 · 첨부 · 초점이 흩어지므로 이 칸만 갈고, 바뀐 것이 없으면 두어 누르던 줄을 지킨다. 홈이 아니면 아무것도 안 한다.
+ */
+export function refreshHomeRecents(host: HTMLElement, data: V2Data): void {
+  const apps = host.querySelector('.v2-home-launch > .v2-home-apps');
+  if (!apps) return;
+  const old = host.querySelector('.v2-home-launch > .v2-phone-home-recents');
+  const { busy, waiting } = homeCounts(data), next = homePhoneRecents(data, busy, waiting, Date.now());
+  if (old && next && old.isEqualNode(next)) return;
+  old?.remove();
+  if (next) apps.before(next);
+}
+
 export function renderHome(host: HTMLElement, data: V2Data, draft?: { text: string; onChange(v: string): void }, dests?: HomeDest[]): void {
   const me = state.me || {};
   const name = personName(me);   // 이름 판정은 한 곳(#1813)
-  const live = data.sessions.filter((s) => s.live && s.alive);
-  const busy = live.filter((s) => s.stateKey === 'busy').length;
-  //  '답 기다림' 은 **나를** 기다린다는 말이라 내 것만 센다(#1875) — '작업 중' 은 "무엇이 돌고 있나" 라
-  //   소유를 안 본다(할 일이 아니라 현황이다). 두 숫자의 뜻이 다르므로 필터도 다르다.
-  const waiting = live.filter((s) => isMineSess(s) && s.stateKey === 'waiting').length;
+  const { busy, waiting } = homeCounts(data);
   const h = new Date().getHours(); const tod = h < 12 ? '좋은 아침이에요' : h < 18 ? '좋은 오후예요' : '좋은 저녁이에요';
   const d = new Date(); const KO_DAY = ['일', '월', '화', '수', '목', '금', '토'];
   const { destWrap, card, settle } = launchComposer(host, { dests, draft });

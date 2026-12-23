@@ -154,7 +154,9 @@ final class ShareViewController: UIViewController, WKNavigationDelegate {
             wv.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
             wv.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             wv.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            wv.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor),
+            //  키보드 위에서 끝난다 — 화면이 키보드 뒤까지 뻗어 있으면 글 칸을 누를 때 웹킷이 문서를 밀어 올려 [취소] 와 제목이 잘린다.
+            //   키보드가 없을 때는 안전 영역의 아래 끝과 같다.
+            wv.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
         ])
         webView = wv
         var comps = URLComponents(url: snap.workspace, resolvingAgainstBaseURL: false)
