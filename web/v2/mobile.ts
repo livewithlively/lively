@@ -282,7 +282,7 @@ export function mountMobileChrome(root: HTMLElement, side: HTMLElement, aside: H
   //   구역 칸을 누르면 종전 탭과 똑같이 움직인다: 홈은 화면으로 가고, 세션 목록 · 프로젝트 · 위키는 그 구역의 목록(사이드바)을 화면 한 장으로 연다.
   //  ⚠ .v2-mtabs 는 남는다 — 하단 독을 얹는 높이 0 의 받침이다(50-mobile.css). main.ts 잠금(#5058)도 이 이름을 읽는다.
   const tabs = el('div', { class: 'v2-mtabs' }) as HTMLElement;
-  const mePop = el('div', { class: 'v2-mepop', hidden: true, role: 'menu', 'aria-label': '내 메뉴' }) as HTMLElement;
+  const mePop = el('div', { class: 'v2-mepop', tabindex: '-1', hidden: true, role: 'menu', 'aria-label': '내 메뉴' }) as HTMLElement;
   let dockPage: DockPage | null = null;
   let dockReady = false;
   const selectDock = (page: DockPage): void => {
@@ -338,7 +338,7 @@ export function mountMobileChrome(root: HTMLElement, side: HTMLElement, aside: H
         el('span', { class: 'v2-mepop-tt' }, el('b', { text: m.title }), m.subtitle ? el('span', { text: m.subtitle }) : null)),
       ...m.items.map((it) => el('button', { class: 'v2-mepop-row', type: 'button', role: 'menuitem', onclick: pick(it.run) }, icon(it.icon, 'v2-ic v2-mepop-ic'), el('span', { text: it.title }))));
     open = null; meOpen = true; paint();
-    mePop.querySelector<HTMLElement>('button')?.focus({ preventScroll: true });   // 키보드 · 화면 읽기는 단추에서 메뉴로 바로 들어간다
+    mePop.focus({ preventScroll: true });   // 키보드 · 화면 읽기는 메뉴로 바로 들어간다. 항목이 아니라 메뉴에 둔다 — 앱 상단 바에서 열면 첫 항목에 초점 테두리가 생겼다
   }
   //  바깥을 누르면 닫는다. 연 단추 자신은 그 click 이 닫으므로 비켜 준다(안 그러면 닫혔다 다시 열린다).
   //   닫는 그 누름은 뒤의 것을 누르지 않는다(iOS 메뉴와 같다) — 메뉴를 물리려다 세션이나 링크가 열리면 안 된다.

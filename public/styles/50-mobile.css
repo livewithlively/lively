@@ -287,6 +287,7 @@
 
   /* ── 4. 내 얼굴 메뉴(#6761) — 맨 윗줄 오른쪽에서 그 자리에 펼쳐진다(슬랙 · iOS 26 메뉴). 아이폰 앱(iOS 26)은 시스템 메뉴가 대신한다. ── */
   .v2-mepop, .v2-mepop[hidden] { display: flex !important; flex-direction: column; }
+  .v2-mepop:focus { outline: none; }
   .v2-mepop { position: fixed; z-index: 80; right: 12px; top: max(8px, calc(var(--v2-tb-h, 48px) + env(safe-area-inset-top, 0px) - 4px)); width: min(264px, calc(100vw - 24px));
     box-sizing: border-box; padding: 8px; border-radius: 28px; color: var(--ink); border: 1px solid color-mix(in srgb, var(--ink) 13%, transparent);
     background: color-mix(in srgb, var(--bg) 78%, transparent); -webkit-backdrop-filter: blur(24px) saturate(180%); backdrop-filter: blur(24px) saturate(180%);
