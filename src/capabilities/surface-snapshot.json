@@ -1384,7 +1384,7 @@
   "rest": [
    "POST /api/ui/me/connect/open"
   ],
-  "input_hash": "1d1028694781b58c"
+  "input_hash": "a149a91e1e7e5aed"
  },
  {
   "name": "session_connect_step",
