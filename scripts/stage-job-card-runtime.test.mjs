@@ -36,7 +36,7 @@ if (!chrome) {
 // 실제 소스 그대로 — 카드와 증류 명세가 넘기는 판정 함수. 대역은 fetch 하나뿐.
 const bundle = buildSync({
   stdin: {
-    contents: "export { stageJobCard } from './web/context-stage-job.ts';\nexport { isWholeDistillJob } from './web/lib/stage-job-pick.ts';\n",
+    contents: "export { stageJobCard } from './web/context-stage-job.ts';\nexport { isWholeDistillJob } from './apps/builtin/distill/ui/whole-job.ts';\n",
     resolveDir: ROOT, loader: "ts", sourcefile: "stage-job-card-entry.ts",
   },
   bundle: true, format: "iife", globalName: "SJC", platform: "browser", target: "es2020",

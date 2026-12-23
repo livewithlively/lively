@@ -20,22 +20,16 @@
 //   · **사각지대를 맨 위에** — "증류기를 켰는데 왜 안 줄지?"의 답이 목록보다 먼저 보인다.
 //   · **채널은 고르는 것** — 실재하는 채널 목록(건수·잔량 포함)에서 눌러 담는다(오타 원천 차단).
 //   · **반사판은 늘 곁에** — 설정을 만지는 내내 "지금 이게 무엇을 집는가"가 오른쪽에 붙어 있다.
-import { api, busy, el, personSelect, relTime, replaceKids, sv, toast } from './core.js';
-import { svcTile } from './svc-icons.js';
-import { ICONS } from './lib/icon-paths.js';   // #4233 선 아이콘 한 벌
-import { svcLogo } from './svc-logos.js';
-import { icon as lineIcon } from './v2/icons.js';
-import { confirmDialog, skeleton } from './ui-primitives.js';
-import { stageJobCard } from './context-stage-job.js';   // 단계 공용 '언제 도나' 카드(#1618)
-import { isWholeDistillJob } from './lib/stage-job-pick.js';
-import { confirmDistillRun } from './distill-run-check.js';   // #5235 기본 기준으로 함께 나갈 자료를 누르기 전에
-import { runConfig } from './context-run-config.js';    // #4008 제공자·모델·추론강도 공용 선택기
-import { LIV_CARD, LIV_ROW, livMark, livSum, madeBy } from './liv-mark.js';   // #4135 «리브가 세팅한 것» 공통 표시
-import { countLiv } from './lib/liv-mark.js';
-import { laneJobNote } from './lib/lane-job-note.js';   // #5235 레인을 돌릴 자동 실행이 생겼는지 · 없는지
+import {
+  busy, confirmDialog, countLiv, CTX_APP_NAME, CTX_TAB, el, icon as lineIcon, ICONS, LIV_CARD, LIV_ROW, livMark, livSum, madeBy, relTime, replaceKids, skeleton, sv,
+  svcLogo, svcTile, toast,
+} from '@lively/ui';
+import { api, type AutoRun, distillerToday, fetchRecentRuns, machineRuns, machineSum, personSelect, recentLine, type RunsByMachine, stageJobCard } from '@lively/shell';
 import { fillLaneEditor, fillLaneRetired, renderFillJob } from './distill-fill.js';    // #4194 카테고리 붙이기(옛 「분류기」) — #4135 부터 따로 절을 두지 않고 같은 목록의 카드다
-import { type RunsByMachine, distillerToday, fetchRecentRuns, machineRuns, machineSum, recentLine } from './context-machine-runs.js';   // #4135 카드 안의 최근 실행
-import { CTX_APP_NAME, CTX_TAB } from './lib/ctx-names.js';   // #4233 앱 · 탭 이름은 한 곳에서
+import { laneJobNote } from './lane-job-note.js';   // #5235 레인을 돌릴 자동 실행이 생겼는지 · 없는지
+import { confirmDistillRun } from './run-check.js';   // #5235 기본 기준으로 함께 나갈 자료를 누르기 전에
+import { runConfig } from './run-config.js';    // #4008 제공자·모델·추론강도 공용 선택기
+import { isWholeDistillJob } from './whole-job.js';
 
 //  저장 알림 — 레인을 돌릴 자동 실행이 새로 생겼거나 없으면 함께 말한다(#5235). 길어서 평소보다 오래 띄운다.
 function savedToast(res: any, done: string): void {
@@ -61,20 +55,21 @@ const NEW_KEY = 'new';
 //   브라우저 뒤로가기까지 막으려면 라우터 계약(main.ts route())을 건드려야 해 이번 범위 밖으로 뒀고,
 //   대신 '저장 안 된 변경' 배지를 머리에 상시 노출해 상태를 늘 보이게 했다.
 let dirtyGuard: (() => boolean) | null = null;
-window.addEventListener('beforeunload', (ev) => {
+function warnUnsaved(ev: BeforeUnloadEvent): void {
   if (!dirtyGuard || !dirtyGuard()) return;
   ev.preventDefault();
   ev.returnValue = '';
-});
-window.addEventListener('hashchange', () => {
-  // 설정 페이지를 벗어나면 가드를 놓는다 — 라우터는 view 를 갈아치울 뿐 정리 훅을 주지 않는다.
-  if (!location.hash.startsWith(LIST_HREF + '/')) dirtyGuard = null;
-});
+}
+/** 설정 페이지를 벗어났다 — 다음 화면에서 가드가 남아 새로고침을 막지 않게 놓는다. */
+export function leaveDistillerPage(): void {
+  dirtyGuard = null;
+  window.removeEventListener('beforeunload', warnUnsaved);
+}
 
 // ══════════════════════════════════════════════════════════════════════════
 //  목록 — #/context/knowledge
 // ══════════════════════════════════════════════════════════════════════════
-export async function distillersPanel(detail, data) {
+export async function distillersPanel(detail) {
   //  #3830 4차(2026-09-10 원준): "0부터 다시 재설계 · 디자인 고도화 · 수집기 탭 이상 수준으로".
   //   증류기 하나 = **레인**이다: [읽는 곳] → [남길 기준] → [지식이 가는 곳]. 그래서 목록의 한 장은 글 한 줄이 아니라
   //   그 흐름을 **그림**으로 보여 준다(표지 지도의 역·선로 문법을 그대로 — 켜진 레인은 선로가 흐른다).
@@ -89,7 +84,7 @@ export async function distillersPanel(detail, data) {
   const distillers = res.distillers || [];
   const coverage = res.coverage || { total_undistilled: 0, uncovered: 0, uncovered_reviewed: 0, distillers: [], uncovered_channels: [] };
   const stat = (id) => coverage.distillers.find((x) => x.id === id) || {};
-  const rerender = () => { void distillersPanel(detail, data); };
+  const rerender = () => { void distillersPanel(detail); };
 
   const body = el('div', { class: 'cxc dsl' });
   const on = distillers.filter((d) => d.enabled).sort((a, b) => Number(b.priority || 0) - Number(a.priority || 0));
@@ -112,6 +107,8 @@ export async function distillersPanel(detail, data) {
       el('p', { class: 'cxc-lead', text: '증류기는 쌓인 자료를 읽고 남길 가치가 있는 것만 지식으로 씁니다. 자료 하나는 증류기 하나만 읽습니다. 위에서부터 조건에 맞는 첫 증류기가 읽고, 어느 것에도 맞지 않는 자료는 맨 아래 「안전망」이 읽습니다.' })),
     el('div', { class: 'cxc-head-acts' }, el('a', { class: 'btn btn-primary', href: pageHref(NEW_KEY), text: '+ 자료 증류기 만들기' }))));
 
+  if (res.app_off) body.append(el('div', { class: 'cxc-issue cxc-issue-block dsl-off' }, el('b', { text: '증류 앱이 꺼져 있습니다' }),
+    el('span', { text: ' — 켜진 증류기도 자동으로 돌지 않습니다. 자료 수집과 검색은 그대로 됩니다. 앱을 다시 켜면 그동안 쌓인 자료부터 읽습니다.' })));
   body.append(statsStrip(coverage, on.length, distillers.length));
 
   if (!distillers.length) {
@@ -140,7 +137,7 @@ export async function distillersPanel(detail, data) {
   }
 
   body.append(await runJobCard(rerender));
-  //  카테고리 붙이기 자동 실행 — 접힌 한 줄(web/distill-fill.ts). 자기 자리만 다시 그린다.
+  //  카테고리 붙이기 자동 실행 — 접힌 한 줄(distill-fill.ts). 자기 자리만 다시 그린다.
   const fillJob = el('div', { class: 'dsl-fill' });
   body.append(fillJob);
   detail.replaceChildren(body);
@@ -241,7 +238,7 @@ function criteriaExcerpt(md: string | null | undefined): string {
 const listOf = (x): string[] => Array.isArray(x) ? x.filter(Boolean).map(String) : String(x || '').split('\n').map((s) => s.trim()).filter(Boolean);
 
 // ── 흐름 카드 — [읽는 곳] ══▶ [남길 기준] ══▶ [지식이 가는 곳] ──
-function distillerCard(d, st, catName, rerender, runs: import('./context-runs.js').AutoRun[] = []) {
+function distillerCard(d, st, catName, rerender, runs: AutoRun[] = []) {
   const liv = isLivMadeDistiller(d);
   const catchAll = Number(d.priority) <= -100 || /catch-all$/.test(String(d.key || ''));
   const card = el('article', { class: 'dsl-card' + (liv ? ' ' + LIV_CARD : '') + (d.enabled ? '' : ' is-off') });
@@ -312,7 +309,7 @@ function distillerCard(d, st, catName, rerender, runs: import('./context-runs.js
 
 // ── 카테고리만 붙이는 증류기 — 같은 흐름 카드, 배지 하나(#4135 회의 ③). 설정은 카드 아래에서 연다. ──
 let laneEditing: string | null = null;
-function fillLaneCard(c, st, rerender, runs: import('./context-runs.js').AutoRun[] = []): HTMLElement[] {
+function fillLaneCard(c, st, rerender, runs: AutoRun[] = []): HTMLElement[] {
   const retired = fillLaneRetired(c);
   const on = !!c.enabled && !retired;
   const card = el('article', { class: 'dsl-card is-lane' + (on ? '' : ' is-off') });
@@ -457,7 +454,7 @@ function pageShell(...kids: any[]) {
 export async function distillerPage(view: HTMLElement, rawKey: string): Promise<void> {
   const key = decodeURIComponent(rawKey || '');
   const isNew = key === NEW_KEY;
-  dirtyGuard = null;   // 이전 페이지의 가드를 물려받지 않는다
+  window.addEventListener('beforeunload', warnUnsaved);
   view.replaceChildren(pageShell(el('div', { class: 'card' }, skeleton('증류기 설정 불러오는 중'))));
 
   let d: any = null;

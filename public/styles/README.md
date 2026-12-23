@@ -75,7 +75,6 @@ injected into each `<link href>`, and requests whose `?v=` matches the current v
 | 30 | `30-projects-views.css` | #1067 views — table · timeline (Gantt) · hierarchy (#1305) · dependency lines (#1308) |
 | 31 | `31-context-pipeline.css` | [Context management] tab (#1419 T6) — pipeline overview + per-stage management screens · left sidebar layout (#1584) |
 | 32 | `32-file-share.css` | Share links (#1436) — full-page landing (#/f) · copy-link fallback box |
-| 33 | `33-distiller-page.css` | Distiller settings page (#1564, `#/context/distill/<key>`) — three full-width columns |
 | 34 | `34-service-logins.css` | [Settings ▸ External services] service logins (#1597) — two sections, connected / available · service tiles |
 | 35 | `35-liv.css` | Liv (#/liv) — action cards + conversation (#1631) |
 | 36 | `36-chat.css` | Shared chat view additions (web/chat-view.ts) + session conversation screen + desktop variant (#1719) |

@@ -69,7 +69,8 @@ export async function computePipelineOverview(): Promise<PipelineOverview> {
         `SELECT count(*)::int AS n FROM source s
           WHERE NOT EXISTS (SELECT 1 FROM knowledge_source ks WHERE ks.source_id = s.id)`);
       //  증류기 · 카테고리 붙이기 · 관리기가 저마다 세는 수 — 증류 앱이 센다. 앱이 꺼져 있으면 0 이다.
-      const own = (await askApp("distill.numbers", null)) ?? NO_DISTILL;
+      const counted = await askApp("distill.numbers", null);
+      const own = counted ?? NO_DISTILL;
 
       // ── ②-b 증류 · 카테고리 붙이기 레인 — 레인의 수는 own.fill ──
       const knowledgeTotal = await count(`SELECT count(*)::int AS n FROM knowledge WHERE lifecycle='active'`);
@@ -88,7 +89,7 @@ export async function computePipelineOverview(): Promise<PipelineOverview> {
       const jobs = await q(itemsPool,
         `SELECT id, action, enabled, interval_sec, last_run_at, last_status FROM org_cron`)
         .catch(() => [] as Array<Record<string, unknown>>);
-      const jobFor = (actions: string[]) => {
+      const jobFor = (actions: string[], runs = true) => {
         const found = jobs.filter((j) => actions.includes(String(j.action)));
         if (!found.length) return null;
         const on = found.find((j) => j.enabled === true) ?? found[0];
@@ -97,14 +98,17 @@ export async function computePipelineOverview(): Promise<PipelineOverview> {
           interval_sec: Number(on.interval_sec ?? 0),
           last_run_at: on.last_run_at ? String(on.last_run_at) : null,
           last_status: on.last_status ? String(on.last_status) : null,
-          any_enabled: found.some((j) => j.enabled === true),
+          any_enabled: runs && found.some((j) => j.enabled === true),
         };
       };
+
+      //  증류 앱이 꺼져 있으면 스위치가 켜진 잡도 돌지 않는다.
+      const distillJob = (actions: string[]) => jobFor(actions, counted !== null);
 
       const fill = {
         ...own.fill,
         pending_review: proposed,
-        job: jobFor(["classify_knowledge_headless", "classify_knowledge"]),
+        job: distillJob(["classify_knowledge_headless", "classify_knowledge"]),
       };
 
       return {
@@ -120,12 +124,12 @@ export async function computePipelineOverview(): Promise<PipelineOverview> {
             ...own.lanes,
             output: knowledgeTotal,
             backlog: undistilled,
-            job: jobFor(["distill_sources_headless", "distill_sources"]),
+            job: distillJob(["distill_sources_headless", "distill_sources"]),
             knowledge: fill,
           },
           manage: {
             ...own.manage,
-            job: jobFor(["run_managers"]),
+            job: distillJob(["run_managers"]),
           },
           classify: { ...fill, categories, no_definition: noDefinition },   // ⚠ 옛 모양 별칭 — 타입 주석 참조
         },

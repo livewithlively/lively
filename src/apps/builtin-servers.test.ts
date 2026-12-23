@@ -36,6 +36,14 @@ test("설치 기록이 없으면 켜진 것으로 본다. 끈 기록이 있을 �
   assert.equal((await appJob("sweep")({}, { ...job, run_once: true })).status, "deferred", "한 번만 도는 작업은 다시 켤 때까지 기다린다");
 });
 
+test("whileOff 에 적은 사건과 조회는 꺼진 앱도 받는다. 적지 않은 것과 정기 작업은 멈춘다", async () => {
+  const on = async (): Promise<string> => "a";
+  use({ a: { events: { ready: on, made: on }, functions: { rules: on, count: on }, jobs: { sweep: async () => ({ status: "ok", summary: 1 }) }, whileOff: ["ready", "rules"] } });
+  installed = { a: false };
+  assert.deepEqual([await emit("ready", 0), await emit("made", 0), await ask("rules", 0), await ask("count", 0)], [["a"], [], "a", null]);
+  assert.equal((await appJob("sweep")({}, job)).status, "skipped");
+});
+
 test("사건: 한 앱이 실패해도 다른 앱의 답은 온다. 듣는 앱이 없으면 빈 답이다", async () => {
   use({ a: { events: { e: async () => { throw new Error("x"); } } }, b: { events: { e: async () => "b" } }, c: {} });
   assert.deepEqual(await emit("e", null), ["b"]);

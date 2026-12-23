@@ -196,13 +196,14 @@ function titlesOf(src, name) {
   return out;
 }
 {
-  const col = titlesOf(read("web/context-collectors.ts"), "context-collectors.ts"), dis = titlesOf(read("web/distillers.ts"), "distillers.ts");
+  const col = titlesOf(read("web/context-collectors.ts"), "context-collectors.ts"), dis = titlesOf(read("apps/builtin/distill/ui/distillers.ts"), "distillers.ts");
   ok(col.length === 1 && col[0].title === "CTX_TAB.sources" && dis.length === 1 && dis[0].title === "CTX_TAB.distill",
     "H1 수집기 설정 · 증류기 설정 화면 제목이 탭 이름을 읽는다", `수집기 화면: ${col.map((t) => t.title).join(", ")} / 증류기 화면: ${dis.map((t) => t.title).join(", ")}`);
   const OLD_TABS = ["현황", "수집기", "증류기", "점검", "AI 전달"];
   const bad = [];
-  for (const f of readdirSync(join(root, "web")).filter((n) => /^(context.*|distill.*|admin-injection|review)\.ts$/.test(n))) {
-    for (const t of titlesOf(read("web/" + f), f)) if (t.literal != null && OLD_TABS.includes(t.literal.trim())) bad.push(`  web/${f}:${t.line}  ${JSON.stringify(t.literal)}`);
+  const screens = [...readdirSync(join(root, "web")).filter((n) => /^(context.*|admin-injection|review)\.ts$/.test(n)).map((n) => "web/" + n), ...readdirSync(join(root, "apps/builtin/distill/ui/")).filter((n) => n.endsWith(".ts")).map((n) => "apps/builtin/distill/ui/" + n)];
+  for (const f of screens) {
+    for (const t of titlesOf(read(f), f)) if (t.literal != null && OLD_TABS.includes(t.literal.trim())) bad.push(`  ${f}:${t.line}  ${JSON.stringify(t.literal)}`);
   }
   ok(bad.length === 0, "H2 어느 화면 제목도 옛 탭 이름을 글자로 적지 않는다", bad.join("\n"));
   ok(/수집기 /.test(col[0]?.count || "") && /개/.test(col[0]?.count || "") && /증류기 /.test(dis[0]?.count || "") && /개/.test(dis[0]?.count || ""),
