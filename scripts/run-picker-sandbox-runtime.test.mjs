@@ -46,7 +46,8 @@ async function page(inner) {
     const type = async (id) => { const t = D.getElementById(id); t.value += "가"; t.dispatchEvent(new W.InputEvent("input", { bubbles: true })); await sleep(30); };
     Object.assign(out, await act({ send, type, posts, routes, picker, D, W, sleep })); picker.destroy(); frame.remove(); return out;
   }
-  R.a = await scene([mac, box()], {}, async (x) => ({ sent: await x.send() }));
+  R.a = await scene([mac, box()], {}, async (x) => ({ sent: await x.send(), toast: x.D.getElementById("toasts").textContent }));
+  R.asleep = await scene([mac, box({}, { state: "idle", asleep: true })], {}, async (x) => ({ sent: await x.send(), toast: x.D.getElementById("toasts").textContent }));
   R.old = await scene([mac, box()], { nodeDefault: "mac" }, async (x) => ({ sent: await x.send() }));
   const out = { logins: { claude: false } };
   R.login = await scene([mac, box(out)], {}, async (x) => ({ sent: await x.send("login"), routes: x.routes }));
@@ -66,6 +67,7 @@ assert.ok(res.text, `결과가 없다 — ${res.out}`); const R = JSON.parse(res
 let pass = 0; const t = (name, fn) => { fn(); pass++; console.log(`ok  ${name}`); };
 
 t("A1 ★ 기본은 격리 실행 — 칸이 그렇게 말하고, 묻지 않고 거기서 연다", () => { assert.match(R.a.shown, /자동 · 🖥 맥북 \(격리 실행\)/); assert.deepEqual([R.a.sent.node, R.a.sent.said], ["guest-1", null]); });
+t("A1b 쉬던 격리 실행이면 왜 기다리는지 말한다 · 켜져 있으면 말하지 않는다", () => { assert.equal(R.asleep.sent.node, "guest-1"); assert.match(R.asleep.toast, /켜고 있어요/); assert.equal(R.a.toast, ""); });
 t("A2 ★ 전에 골라 둔 컴퓨터도 그 안의 격리 실행 — 칸과 열리는 곳이 같다", () => { assert.deepEqual([R.old.value, R.old.shown, R.old.sent.node], ["guest-1", "🖥 맥북 (격리 실행)", "guest-1"]); });
 t("B1 ★ 로그인이 없으면 보내기 전에 묻는다 · [로그인] 은 중앙 로그인을 열고 보내지 않는다", () => {
   assert.match(R.login.sent.said.title, /로그인이 한 번 필요/); assert.equal(R.login.sent.said.alt, "이 컴퓨터에서 직접 실행"); assert.equal(R.login.sent.node, null); assert.equal(R.login.sent.pref, null, "고르지 않은 것을 기억한다");
