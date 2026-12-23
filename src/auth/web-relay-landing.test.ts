@@ -5,7 +5,7 @@
 //  화면엔 «로그인하라» 가 남았다.
 //
 // 사양·엣지 표(spec-failfirst):
-//  R1 로그인 없음 + `?slack=ok` → 결과 한 장(«슬랙 연결이 끝났어요» · «라이블리 앱으로 돌아가세요»), 게이트 · CP 이동 없음
+//  R1 로그인 없음 + `?slack=ok` → 결과 한 장(«슬랙 연결을 마쳤어요» · [앱으로 돌아가기]), 게이트 · CP 이동 없음
 //  R2 로그인 없음 + 표지 없음 → 종전 게이트(showGate — CP 로그인으로 가는 길) 그대로, 같은 문구로
 //  R3 여섯 앱(slack · notion · outlook · google · github · linear) 의 `=ok` 와 `_error=` 를 읽는다
 //  R4 좁은 예외 — `slack=okay` · `slack=` · 모르는 앱 · `embed=1` · 원형 이름(`__proto__=ok`) 은 표지가 아니다
@@ -88,9 +88,9 @@ test("R1 로그인 없음 + ?slack=ok → 결과 한 장(게이트 · CP 이동 
   assert.equal(doc.byId["v2-root"]!.hidden, false);
   assert.equal(doc.byId["v2-root"]!.className, "v2-relay-landing");
   assert.equal(doc.body.dataset.ui, "v2", "클래식 상단바를 걷는 스위치");
-  assert.deepEqual(texts(doc.byId["v2-root"]!), ["슬랙 연결이 끝났어요", "라이블리 앱으로 돌아가세요", "라이블리 앱 열기"]);
+  assert.deepEqual(texts(doc.byId["v2-root"]!), ["슬랙 연결을 마쳤어요", "앱으로 돌아가면 다음 단계로 이어져요.", "앱으로 돌아가기"]);
   assert.equal(all(doc.byId["v2-root"]!).find((e) => e.tag === "a")?.attrs.href, "lively://open", "앱으로 돌아가는 단추(#6748)");
-  assert.equal(doc.title, "슬랙 연결이 끝났어요");
+  assert.equal(doc.title, "슬랙 연결을 마쳤어요");
 });
 
 test("R2 로그인 없음 + 표지 없음 → 종전 게이트(같은 문구)", async () => {
@@ -119,7 +119,7 @@ test("R3 여섯 앱의 성공 · 실패 표지", async () => {
     assert.deepEqual(relayReturnOf(`?${app}=ok`), { app, label, ok: true, err: "" }, `${app}=ok`);
     const bad = relayReturnOf(`?${app}_error=access_denied`);
     assert.deepEqual(bad, { app, label, ok: false, err: "access_denied" }, `${app}_error`);
-    assert.deepEqual(relayLandingCopy(bad!), { title: `${label} 연결을 마치지 못했어요`, sub: "라이블리 앱으로 돌아가세요", err: "access_denied" });
+    assert.deepEqual(relayLandingCopy(bad!), { title: `${label} 연결을 마치지 못했어요`, sub: "앱으로 돌아가 다시 시도해 주세요.", err: "access_denied" });
   }
   const out = relayReturnOf("?outlook_error=AADSTS65001&outlook_admin=1");
   assert.equal(out?.ok, false, "아웃룩 관리자 허용 실패도 결과 화면");
