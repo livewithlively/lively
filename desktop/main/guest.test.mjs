@@ -160,6 +160,17 @@ test("서버가 이 컴퓨터 안에만 있으면 ★ 받기 전에 쓸 수 없�
   for (const g of ["http://localhost:8080", "http://127.0.0.1:8080", "http://[::1]:8080", "http://a.localhost"]) assert.deepEqual(await at(g), ["unsupported", "server-here"], g);
   for (const g of ["https://localhost.example.com", "http://192.168.0.7:8080", "https://lively.corp.internal"]) assert.deepEqual(await at(g), ["needs-consent", "not-enabled"], g);
 });
+test("꺼 둔 것은 ★ 로그아웃하거나 워크스페이스를 옮겨도 꺼 둔 것으로 남는다 · 켜 둔 것은 로그아웃을 알린다", async () => {
+  const last = (x) => x.calls.filter((c) => /\/guest$/.test(c[1]) && c[1] !== "/api/ui/nodes/guest").at(-1)[2];
+  const a = await ready(machine()); await a.g.disable(); await a.g.setAccount(null, { force: true }); assert.deepEqual([last(a).state, last(a).reason], ["off", "disabled"]);
+  const b = await ready(machine()); await b.g.setAccount(null, { force: true }); assert.deepEqual([last(b).state, last(b).reason], ["off", "signed-out"]);
+});
+test("«나중에» 는 이 컴퓨터가 기억한다 ★ 다른 워크스페이스에서도 같다 · 지운 사람에게도 바로 다시 묻지 않는다", async () => {
+  const { g, dir } = guestOn(machine()); await g.setAccount(KIM); assert.equal(g.state().laterAt, null); g.later(); assert.equal(g.state().laterAt, 1_000_000);
+  await g.setAccount({ gateway: "https://other.test", member: "kim2" }); assert.equal(g.state().laterAt, 1_000_000); await g.quit();
+  const again = guestOn(machine(), { dir }); await again.g.setAccount(KIM); assert.equal(again.g.state().laterAt, 1_000_000, "앱을 다시 켜면 잊는다");
+  const x = await ready(machine()); assert.equal(x.g.state().laterAt, null); await x.g.remove(); assert.deepEqual([x.g.state().state, x.g.state().laterAt], ["needs-consent", 1_000_000]);
+});
 test("허락하기 전에는 받지도 켜지도 않는다", async () => {
   const m = machine(), s = server(), { g, calls } = guestOn(m, { request: s }); await g.setAccount(KIM); await g.tick(); assert.equal(await g.wake(), false);
   assert.deepEqual([g.state().state, g.state().reason], ["needs-consent", "not-enabled"]); assert.equal(m.boots, 0); assert.deepEqual(s.hits, []); assert.deepEqual(calls, []);
@@ -421,7 +432,7 @@ test("준비할 때 받을 크기 ★ 같은 컴퓨터의 다른 계정이 이�
 function app(m, o = {}) {
   const dir = tmp(), releaseFile = join(dir, "r.json"), source = join(dir, "runner"), asked = []; writeFileSync(releaseFile, JSON.stringify(releaseOf())); writeFileSync(source, "실행기"); const s = { auth: { gw: "https://acme.test", headers: { Cookie: "a=1" } }, member: "kim", yes: true, answer: 0, folder: "/Users/kim/일", auto: false, ...o };
   const files = server(), sent = []; const a = createGuestApp({ dir: join(dir, "g"), source, releaseFile, ...HERE, hostname: () => "내 맥", hostNode: () => null, viewing: () => s.viewing ?? null, currentAuth: async () => s.auth, authFor: async (gw) => (s.auth?.gw === gw || s.also === gw ? { Cookie: "a=1" } : null),
-    confirm: async (c) => { asked.push(c.message); return s.yes; }, ask: async (c) => { asked.push(c.message); return s.answer; }, pickFolder: async () => s.folder, autolaunch: () => s.auto, setAutolaunch: async (on) => { s.auto = on; }, changed: () => {}, log: () => {}, run: m.run,
+    confirm: async (c) => { asked.push(c.message); if (s.reads) await new Promise((r) => setTimeout(r, s.reads)); return s.yes; }, ask: async (c) => { asked.push(c.message); return s.answer; }, pickFolder: async () => s.folder, autolaunch: () => s.auto, setAutolaunch: async (on) => { s.auto = on; }, changed: () => {}, log: () => {}, run: m.run,
     request: async (u, q) => { const p = new URL(u).pathname; if (!p.startsWith("/api")) return files(u, q); sent.push([q.method ?? "GET", p]); return Response.json(p.endsWith("whoami") ? { member_id: s.member } : p === "/api/ui/nodes/guest" ? { node: "guest-1", token: "비밀", member: "kim", workspace: { id: "w", slug: "acme" } } : {}); } });
   return { a, s, asked, files, sent };
 }
@@ -435,6 +446,10 @@ test("윈도우 실행기는 앱 밖에 복사해 쓴다 · 승인 창에 보일
 test("앱 ★ 확인 창에서 그만두면 아무것도 받지 않는다 · 허락하면 준비하고 자동 시작도 켠다", async () => {
   const m = machine(), x = app(m, { yes: false }); await x.a.sync(); const no = await x.a.bridge.enable({ harnesses: ["claude"] }); assert.equal(no.cancelled, true); assert.equal(no.state.enabled, false); assert.deepEqual(x.files.hits, []); assert.equal(x.s.auto, false);
   x.s.yes = true; assert.equal((await x.a.bridge.enable({ harnesses: ["claude"] })).ok, true); assert.equal(x.s.auto, true); await until(() => x.a.state().state === "ready"); assert.equal((await x.a.bridge.enable({ harnesses: ["없는 도구"] })).ok, false);
+});
+test("앱 — 읽고 [나중에] 를 눌렀으면 기억한다 · 눈 깜짝할 사이에 닫힌 창은 답이 아니다", async () => {
+  const answer = async (reads) => { const x = app(machine(), { yes: false, reads }); await x.a.sync(); await x.a.bridge.enable({ harnesses: ["claude"] }); return (await x.a.bridge.state()).laterAt; };
+  const [glance, read] = await Promise.all([answer(0), answer(750)]); assert.equal(glance, null); assert.ok(Math.abs(Date.now() - read) < 5000, String(read));
 });
 test("앱 ★ 준비한 뒤에 연결한 계정의 도구를 묻지 않고 받는다 · 사람이 뺀 도구와, 끈 컴퓨터와, 말하지 않고 준비한 컴퓨터는 받지 않는다", async () => {
   const got = (m) => m.log.filter((l) => l[0] === "harness").map((l) => l[1].id), both = { accounts: ["claude", "codex"] };

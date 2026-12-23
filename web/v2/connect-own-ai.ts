@@ -67,6 +67,8 @@ export async function openConnectRun(o: { text?: string | null; sessionId?: stri
     if (r.created) {
       rememberHelperSession(id);
       if (r.initialPrompt) rememberFirstPrompt(id, String(r.initialPrompt));
+      //  #6707 — 이 컴퓨터의 격리 실행을 지금 못 쓴다(앱을 껐다 등). 다른 데서 열린 까닭을 말한다.
+      if (r.node_fell_back?.why === 'resting') toast(`«${r.node_fell_back.name}»을 지금 쓸 수 없어 «${r.node ? r.node.name || r.node.id : '중앙 컴퓨터'}»에서 엽니다.`);
     }
   } catch (_) { /* 비치명 — 화면은 목록이 오면 그린다 */ }
   return { ai: true, sessionId: id, href: String(r.href || `#/s/${encodeURIComponent(id)}`), created: !!r.created, replaced: r.replaced ? String(r.replaced) : null,

@@ -346,7 +346,7 @@ for (const [f, why] of [["web/v2/views.ts", "홈"], ["web/v2/panes-parts.ts", "�
 //   · 아직 없는 것으로 치는 때(직접 실행 그대로) — 처음 준비하는 중 · 사람이 꺼 두었다 · 그 AI 가 거기 없다 · 로그인 전인데 물을 자리가 아니다
 //   · 직접 실행 — 사람이 고른 것만(설정값 direct:<id>). 준비하기 전에 고른 컴퓨터(<id>)는 «그 컴퓨터에서» 라서 격리 실행
 {
-  const { prefNode, prefOption } = await import(pathToFileURL(join(root, "public/app/v2/run-prefs.js")).href);
+  const { prefNode, prefOption, quietWant } = await import(pathToFileURL(join(root, "public/app/v2/run-prefs.js")).href);
   const native = (o = {}) => n("mac", { name: "맥북", mine: true, online: true, harnesses: ["claude", "grok", "shell"], connectedAt: 1, ...o });
   const guest = (g = {}, o = {}) => n("guest-1", { name: "내 맥 (격리)", mine: true, online: true, harnesses: ["claude", "shell"], connectedAt: 9, guest: { state: "ready", asleep: false, hostNode: "mac", used: true, ...g }, ...o });
   const away = (state, reason = null, used = true) => guest({ state, reason, used }, { online: false });
@@ -361,6 +361,10 @@ for (const [f, why] of [["web/v2/views.ts", "홈"], ["web/v2/panes-parts.ts", "�
     ["사람이 꺼 두었으면 직접 실행", [native(), away("off", "disabled")], "mac"],
     ["★ 준비한 뒤에 앱을 껐으면 중앙 — 직접 실행으로 바꾸지 않는다", [native(), away("off", "quit")], ""],
     ["켜지지 않는 것도 중앙", [native(), away("off", "start-failed")], ""],
+    ["★ 그때 공유 컴퓨터로 새지 않는다", [native(), away("off", "quit"), n("box", { shared: true, mine: false, online: true, sessions: 99 })], ""],
+    ["★ 쓸 AI 를 알아도 같다(중앙 로그인을 모르는 화면)", [native({ logins: { claude: true } }), away("off", "quit"), n("box", { shared: true, mine: false, online: true, harnesses: ["claude"] })], "", quiet()],
+    ["내 다른 컴퓨터가 켜져 있으면 거기", [native(), away("off", "quit"), n("pc", { mine: true, online: true, harnesses: ["claude"] })], "pc"],
+    ["컴퓨터가 꺼져 있으면 종전 규칙(공유 컴퓨터)", [native({ online: false }), away("off", "quit"), n("box", { shared: true, mine: false, online: true })], "box"],
     ["그 AI 가 격리 실행에 없으면 직접 실행", [native(), guest()], "mac", ask("grok")],
     ["★ 로그인 전이라도 묻는 자리면 격리 실행", [native({ logins: { claude: true } }), guest({}, { logins: { claude: false } })], "guest-1", ask()],
     ["★ 묻지 않는 자리면 로그인된 직접 실행", [native({ logins: { claude: true } }), guest({}, { logins: { claude: false } })], "mac", quiet()],
@@ -380,6 +384,21 @@ for (const [f, why] of [["web/v2/views.ts", "홈"], ["web/v2/panes-parts.ts", "�
     ["사람이 꺼 두었다 → 직접 실행", [native(), away("off", "disabled")], "mac", "mac", null],
     ["목록에 없다", both, "direct:gone", "guest-1", "gone"],
   ]) { const r = resolveNodeChoice(list, pref); eq(r.id, id, `G2 ${name}`); eq(r.fellBack?.name ?? null, fell, `G2 ${name} — 알림`); }
+  //  자동도 말한다 — 격리 실행을 쓸 수 있었으면 거기서 열렸을 때만
+  const pc = n("pc", { mine: true, online: true, harnesses: ["claude"], sessions: 1 });
+  for (const [name, list, id, fell] of [
+    ["★ 앱을 껐다 → 중앙, 까닭을 말한다", [native({ sessions: 3 }), away("off", "quit")], "", "맥북 (격리 실행)/resting"],
+    ["내 다른 컴퓨터로 갔을 때도 말한다", [native({ sessions: 3 }), away("off", "quit"), pc], "pc", "맥북 (격리 실행)/resting"],
+    ["앞에 있는 다른 컴퓨터에서 여는 사람에게는 말하지 않는다", [native({ sessions: 3 }), away("off", "quit"), { ...pc, here: true }], "pc", null],
+    ["처음 준비하는 동안에는 말하지 않는다", [native(), away("preparing", "download", false)], "mac", null],
+    ["켜져 있으면 말하지 않는다", both, "guest-1", null],
+  ]) { const r = resolveNodeChoice(list, ""); eq(r.id, id, `G2b ${name}`); eq(r.fellBack ? `${r.fellBack.name}/${r.fellBack.why}` : null, fell, `G2b ${name} — 알림`); }
+  ok(/pc 에서 열려요\(🖥 맥북 \(격리 실행\)을 지금 쓸 수 없어요\)/.test(nodeWhere([native({ sessions: 3 }), away("off", "quit"), pc], "")), "G2c 다른 컴퓨터로 간 까닭도 칸이 말한다");
+  {
+    const out = guest({}, { logins: { claude: false } }), list = [native({ logins: { claude: true } }), out], want = quietWant(list, "guest-1", "claude");
+    eq(resolveNodeChoice(list, "", want).id, "mac", "G2d ★ 로그인을 묻지 않는 화면은 로그인된 직접 실행으로 다시 고른다");
+    eq([quietWant(both, "guest-1", "claude"), quietWant(list, "mac", "claude"), quietWant(list, "", "claude"), quietWant(list, "guest-1", "codex")].join("|"), "|||", "G2e 로그인을 모르거나, 격리 실행이 아니거나, 다른 AI 면 그대로다");
+  }
   eq(["", "central", "mac", "direct:mac"].map(prefNode).join(), ",central,mac,mac", "G3 서버에는 노드 번호만 보낸다");
   eq(["", "central", "mac", "direct:mac", "guest-1", "gone"].map((x) => prefOption(both, x)).join("|"), "|central|guest-1|direct:mac|guest-1|", "G4 ★ 골라 둔 값이 칸에 그대로 보인다(값과 선택지가 갈라지지 않는다)");
   eq(prefOption([native(), away("off", "disabled")], "mac"), "direct:mac", "G4b 꺼 두었으면 직접 실행이 보인다");
