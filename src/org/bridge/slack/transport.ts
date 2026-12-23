@@ -32,6 +32,9 @@ import {
 import { botAuthTest, openSocketUrl, slackCall, slackError, slackOk, type SlackApiDeps } from "./api.js";
 import { clearSlackPersonCaches, memberBySlackEmail, memberBySlackLogin, type SlackPersonCtx } from "./person.js";
 import { SlackSocket, type SocketState } from "./socket.js";
+import { answersLinks, isLinkShared, unfurlPlan } from "./unfurl-plan.js";
+import { postUnfurls } from "./unfurl.js";
+import { gatewayUrl } from "../../../gateway-url.js";
 import { drain } from "../../../messenger/engine.js";
 import { conversationOn, receiveSlack, type Received } from "../../../messenger/slack/receive.js";
 import { slackBotOf } from "../../../messenger/slack/installation.js";
@@ -177,6 +180,7 @@ async function slackPost(r: Receiver, channel: string, threadTs: string | null, 
 function onEnvelope(r: Receiver, env: SocketEnvelope): void {
   countReceived(r);
   rememberChannelType(r, env);
+  if (answersLinks(r.bridge) && isLinkShared(env)) { void unfurlLinks(r, env); return; }
   if (!conversationOn(r.bridge)) { forwardEnvelope(r, env); return; }
   const s = slackOf(r);
   s.tail = s.tail.then(() => inTenant(r, async () => {
@@ -197,6 +201,21 @@ async function receiveKept(r: Receiver, s: SlackExt, env: SocketEnvelope): Promi
       await new Promise<void>((ok) => { setTimeout(ok, KEEP_RETRY_MS[n]!); });
     }
   }
+}
+/** 라이블리 링크에 미리보기 카드를 단다. 던지지 않는다 — 카드가 없어도 글은 그대로이고, 까닭은 다리 상태에 남는다. */
+export async function unfurlLinks(r: Receiver, env: SocketEnvelope): Promise<void> {
+  try {
+    const s = slackOf(r);
+    await inTenant(r, async () => {
+      const gateway = await gatewayUrl();
+      if (!gateway) { filtered(r, "게이트웨이 주소가 정해지지 않아 링크를 알아볼 수 없습니다"); return; }
+      const plan = unfurlPlan(env, r.bridge, s.bot, gateway);
+      if ("skip" in plan) { filtered(r, plan.skip); return; }
+      if (!(await postUnfurls(plan, s.botToken, s.deps.api))) { filtered(r, "전원 공개가 아니거나 없는 것의 링크"); return; }
+      r.status.forwarded = (r.status.forwarded ?? 0) + 1;
+      scheduleFlush(r);
+    });
+  } catch (e) { setError(r, `링크 미리보기를 달지 못했습니다: ${shortError(e)}`); }
 }
 /** 종전 경로 — 거르고, 넘기면 처리 줄에 넣는다(열쇠는 줄에서 쥔다). */
 function forwardEnvelope(r: Receiver, env: SocketEnvelope): void {
