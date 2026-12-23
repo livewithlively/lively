@@ -98,6 +98,31 @@ t("xlsx: sharedStrings 인덱스 해소·숫자 리터럴·행/셀 구분", () =
   assert.equal(text, "항목\t투자금액\n고객사 AAI\t500000000");
 });
 
+const sheetZip = (rows: string, sst = ""): Buffer => makeZip([
+  { name: "xl/sharedStrings.xml", data: `<sst>${sst}</sst>` },
+  { name: "xl/worksheets/sheet1.xml", data: `<worksheet><cols><col min="1"/></cols><sheetData>${rows}</sheetData></worksheet>` },
+]);
+
+t("xlsx: 빈 셀(<c …/>)·빈 행(<row …/>)이 뒤 셀의 값을 삼키지 않고, 뒤쪽 빈 셀은 버린다", () => {
+  const zip = sheetZip(`<row r="1"/><row r="2"><c r="A2" s="3"/><c r="B2" s="3"><v>7</v></c><c r="C2" s="3"/><c r="D2"><v>9</v></c><c r="E2" s="3"/></row>`);
+  assert.equal(extractOoxml("xlsx", zip), "\t7\t\t9");
+});
+
+t("xlsx: 한 문자열이 서식 때문에 여러 <t> 로 나뉘어도 sharedStrings 인덱스가 밀리지 않는다", () => {
+  const zip = sheetZip(`<row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c></row>`,
+    `<si><r><t>매각</t></r><r><t xml:space="preserve"> 대상</t></r></si><si><t>금액</t></si>`);
+  assert.equal(extractOoxml("xlsx", zip), "매각 대상\t금액");
+});
+
+t("xlsx: 서식만 있는 빈 셀이 행마다 16,000개여도 이벤트 루프를 오래 막지 않는다", () => {
+  const empty = Array.from({ length: 16_000 }, (_, i) => `<c r="X${i}" s="12"/>`).join("");
+  const zip = sheetZip(Array.from({ length: 30 }, (_, i) => `<row r="${i}"><c r="A${i}"><v>${i}</v></c>${empty}</row>`).join(""));
+  const started = performance.now();
+  const text = extractOoxml("xlsx", zip);
+  assert.ok(performance.now() - started < 2_000, "빈 셀 수의 제곱으로 느려졌다");
+  assert.equal(text.split("\n").length, 30);
+});
+
 // ── zip-bomb 노출 축소: 실제 읽는 문서 파트만 압축해제, 그 외 엔트리(미디어/폰트/임베딩)는 손대지 않음. ──
 //  (엔트리별 maxOutputLength=128MB 캡은 코드로 보장 — 128MB 폭탄 실제 생성은 유닛테스트에 과해 스코핑만 검증.)
 t("zip-bomb 방어: 비문서 엔트리(미디어 등)는 압축해제 대상 아님(스코핑)", () => {

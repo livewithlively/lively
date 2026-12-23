@@ -4,10 +4,11 @@
 //  · self 소스 열람 가드(requireSelfSourceAllowed)는 **db/self/ 로 내려갔다**(#1313 R48) — 여기선 재수출만.
 //    이 파이프라인 자체는 self 를 특별취급하지 않고, 따라서 v6(온톨로지)를 직접 import 하지 않는다.
 //  tools/db.ts 는 MCP registerTool 배선만 담고 여기를 호출한다(방화벽 스택은 src/db/ 에 모인다).
-import type pg from "pg";
+import pg from "pg";
 import { listTableNames, listColumnsMeta } from "./catalog.js";
 import { isSystemDeniedTable } from "./firewall.js";
 import { getSourcePolicy } from "./policy.js";
+import { CappedRows } from "./result-cap.js";
 import { suggestSimilarNames, formatUnknownTable, extractUnknownColumn, annotateUnknownColumn } from "./schema-hint.js";
 
 // self 특화 가드(#1291)의 배럴 — 소비자(tools/db.ts)의 import 경로를 그대로 두기 위한 재수출(#1313 R48).
@@ -28,6 +29,21 @@ export interface DbQueryResult {
   fields: PgFieldMeta[]; // 마스킹(게이트2)용 출처 메타(name/tableID/columnID) — 응답엔 미노출
 }
 
+/** 행을 하나씩 capped 에 담고 필드 메타를 돌려준다. 상한에 닿으면 남은 행을 기다리지 않고 끝낸다. */
+function readCapped(client: Pick<pg.PoolClient, "query">, sql: string, capped: CappedRows): Promise<pg.FieldDef[]> {
+  return new Promise((resolve, reject) => {
+    // 끝과 오류는 이벤트가 아니라 콜백으로 받는다 — 풀에 query_timeout 이 있으면 pg 가 조회에 콜백을 심고, 그 뒤로는 error 이벤트를 내지 않는다.
+    const q = new pg.Query({ text: sql, rowMode: "array" } as pg.QueryArrayConfig, (err, result) => {
+      if (err) reject(err);
+      else resolve(result.fields);
+    });
+    q.on("row", (row: unknown[], result) => { if (!capped.add(row)) resolve(result!.fields); });
+    client.query(q);
+  });
+}
+
+// ⚠ 결과가 truncated 면 남은 행이 아직 오는 중이라 ROLLBACK 하지 않는다 — 연결을 버려야 한다(runPgReadQuery).
+//  커서(DECLARE·FETCH)로 나눠 읽지 않는다 — Postgres 는 커서 조회에 병렬 계획을 쓰지 않아 큰 집계가 느려진다.
 // 읽기 전용 트랜잭션 한 사이클: BEGIN READ ONLY → statement_timeout → (소스가 RLS 면) set_config 주입
 //  → 사용자 SELECT → ROLLBACK. pg.PoolClient.query 만 의존하므로 목 클라이언트로 호출 순서·바인딩을
 //  단위테스트할 수 있다(src/tools/db.test.ts).
@@ -46,18 +62,56 @@ export async function execReadQuery(
   //  정책이 있어도 아무 소용이 없다. SET LOCAL 이라 ROLLBACK 과 함께 원복돼 풀 재사용이 안전하다(실측).
   //  ⚠ 사용자 SQL 보다 **먼저** 내려가야 한다 — 순서가 뒤집히면 그 SQL 이 소유자 권한으로 돈다.
   if (cfg.asRole) await client.query(`SET LOCAL ROLE ${cfg.asRole}`);
-  const result = await client.query({ text: sql, rowMode: "array" });
-  const allRows = result.rows;
-  const rows = allRows.slice(0, cfg.maxRows);
-  const truncated = allRows.length > cfg.maxRows;
-  await client.query("ROLLBACK"); // 읽기 전용 → 항상 롤백
+  const capped = new CappedRows(cfg.maxRows);
+  const fields = await readCapped(client, sql, capped);
+  const { rows, truncated } = capped;
+  if (!truncated) await client.query("ROLLBACK"); // 읽기 전용 → 항상 롤백
   return {
-    columns: result.fields.map((f) => f.name),
+    columns: fields.map((f) => f.name),
     rows,
     rowCount: rows.length,
     truncated,
-    fields: result.fields.map((f) => ({ name: f.name, tableID: f.tableID, columnID: f.columnID })),
+    fields: fields.map((f) => ({ name: f.name, tableID: f.tableID, columnID: f.columnID })),
   };
+}
+
+/** 행 단위 공개범위(self 소스, #1291 v3) — 백엔드 pid 에 뷰어의 스코프를 심고, 그 스코프로 거르는 비특권 롤로 내려가 조회한다. */
+export interface ReadScope {
+  role: string;
+  /** 트랜잭션 **밖에서** 부른다 — 읽기전용 안에선 INSERT 가 막힌다. */
+  plant(client: pg.PoolClient): Promise<void>;
+  clear(db: Pick<pg.Pool, "query">, pid: number): Promise<void>;
+}
+
+/**
+ * 연결을 빌려 조회 하나를 돌리고 정리한다 — 잘린 결과면 남은 행이 아직 오는 연결이라 버린다.
+ */
+export async function runPgReadQuery(
+  pool: pg.Pool,
+  cfg: { rls: string | null; timeoutMs: number; maxRows: number },
+  userId: string,
+  sql: string,
+  scope: ReadScope | null,
+): Promise<DbQueryResult> {
+  const client = await pool.connect();
+  let pid: number | null = null;
+  let truncated = false;
+  try {
+    if (scope) {
+      pid = (await client.query<{ pid: number }>("SELECT pg_backend_pid() AS pid")).rows[0]!.pid;
+      await scope.plant(client);
+    }
+    const r = await execReadQuery(client, scope ? { ...cfg, asRole: scope.role } : cfg, userId, sql);
+    truncated = r.truncated;
+    return r;
+  } catch (e) {
+    await client.query("ROLLBACK").catch(() => { /* 이미 실패 — 정리 시도만 */ });
+    throw e;
+  } finally {
+    if (truncated) client.release(true);
+    if (scope && pid !== null) await scope.clear(truncated ? pool : client, pid);
+    if (!truncated) client.release();
+  }
 }
 
 // ── 스키마 발견 실패 보강(#1259) — '없는 이름'을 '권한 없음'으로 오진하지 않게 한다. ──
