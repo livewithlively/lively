@@ -58,7 +58,6 @@ import { renderSessAll } from './sess-all-screen.js';   // #4158 [AI 세션] 전
 import { renderFileView } from '../filepage.js';   // #4672 자료 보기 — 파일 링크(#/f?root=&path=) 하나를 자료 앱의 한 화면으로(클래식과 같은 코드)
 import { shareRootLabel } from '../lib/sharelink.js';
 import { renderAgentsApp } from './agents.js';   // #5827 에이전트 앱
-import { renderTaxonomyApp } from './taxonomy.js';   // #4233 분류체계 앱(사이드바 갈래는 side.ts renderTaxonomySection)
 import { builderTabTitleFor, renderBuilderApp } from './builder.js';   // #4632 앱빌더(셸이 직접 그린다 · 앱 만들기 여섯 단계가 이 안에 선다)
 import { isBuilderProjectName, isBuilderSession, isTrySessionRow } from '../lib/builder-flow.js';   // #4632 — 앱빌더 프로젝트 · 앱빌딩 세션 판정(순수)
 import { appScreenSide, appScreenTitle, leaveAppScreen, onAppScreenReady, openAppScreen, tellAppScreen, warmAppScreens, type ShellGives } from '../app-ui.js';   // #6759 앱 폴더의 화면
@@ -2055,7 +2054,7 @@ async function renderRoute(tab: ShellTab): Promise<void> {
       noteAppUse('taxonomy');
       drawSide();              // 앱 소유 사이드바. 들어온 즉시 사이드바 칸이 분류체계의 것으로 바뀐다
       tab.aside.replaceChildren();
-      renderTaxonomyApp(tab.center, segs[1] ? decodeURIComponent(segs[1]) : '', params, { projects: () => data.projects, redrawSide: () => drawSide() });
+      void openAppScreen(tab.center, 'taxonomy', shellFor(tab), () => seq === tab.seq);
       void ensureSingletonAppInstance('taxonomy', '분류체계')
         .then((inst) => { if (inst && seq === tab.seq) setTabAppInstance(tab, inst.id, inst.app_id); })
         .catch(() => { /* 앱이 아직 안 깔린 게이트웨이. 무회귀 */ });
