@@ -63,6 +63,8 @@ export interface Transfer {
   stage:"reserved"|"fenced"|"stopped"|"starting"|"running"|"aborted";
   checkpoint?:Checkpoint; created:number;
   stopping?:true; releasePending?:true;
+  /** stopping이 고른 자리만 버리고 다른 자리로 돌리는 중이라는 뜻이다. 이동을 접는 것이 아니다. */
+  rerouting?:true;
   lost?:Lost;
   /** 목적지를 쓸 수 없어 다른 자리로 돌린 이동이면 앞선 이동의 번호. */
   redirected?:string;
@@ -230,9 +232,11 @@ export function transfers(journal:TransferJournal, host:TransferHost) {
       };
       if (m.stage==="running") return "running";
       if (m.stage==="aborted") return release(m);
-      if (m.stopping) return abort();
+      if (m.stopping && !m.rerouting) return abort();
       const state=await host.current(m.from);
       if (state==="unknown") return "waiting";
+      // 원본은 이미 멈췄다. 여기서 접으면 아무 데서도 잇지 못한다. 돌리던 쪽이 끝내거나, 그쪽이 꺼졌으면 정비가 이어서 돌린다.
+      if (m.stopping) return state==="cancelled" ? abort() : "waiting-destination";
       if (m.stage==="reserved") {
         if (state==="cancelled" || !(await permitted(m)) || (m.lost && await host.returned?.(m))) {
           return abort();
@@ -307,7 +311,7 @@ export function transfers(journal:TransferJournal, host:TransferHost) {
     if (m.stage==="starting") {
       // 늦게 뜬 목적지가 running으로 확정되지 않게 먼저 표시하고, 끝났다는 확답을 받는다.
       if (!m.stopping) {
-        const marked:Transfer={...m,stopping:true};
+        const marked:Transfer={...m,stopping:true,rerouting:true};
         if (!await journal.replace(m,marked)) return "conflict";
         m=marked;
       }

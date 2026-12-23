@@ -303,6 +303,21 @@ test("이미 시작했을 수 있는 목적지는 끝난 것을 확인하기 전
   assert.equal(typeof await s.svc.redirect("key","next","dst2",cloud),"object");
   assert.equal(s.log.includes("redirect"),true);
 });
+test("다른 자리로 돌리는 사이 다른 확인이 들어와도 이동을 접지 않는다. 표시만 하고 서버가 꺼졌어도 이어서 돌린다",async()=>{
+  const begin=async()=>{ const s=rerouting();await s.plan();s.host.start=async()=>"unknown";s.host.status=async()=>"unknown";assert.equal(await s.svc.advance("key"),"waiting-start");return s; };
+  const s=await begin();let seen="";
+  s.host.stop=async()=>{ if(!seen) { seen="…";seen=await s.svc.advance("key"); } return "gone"; };
+  const next=await s.svc.redirect("key","next","dst2",cloud);
+  assert.deepEqual([seen,next && typeof next==="object" ? next.stage : next],["waiting-destination","stopped"],"원본은 이미 멈췄다. 접으면 아무 데서도 잇지 못한다");
+  const t=await begin();t.host.stop=async()=>"unknown";
+  assert.equal(await t.svc.redirect("key","next","dst2",cloud),"waiting-stop");
+  assert.equal(await t.svc.advance("key"),"waiting-destination");t.host.stop=async()=>"gone";
+  assert.equal(await t.svc.advance("key"),"waiting-destination");
+  assert.equal(typeof await t.svc.redirect("key","next","dst2",cloud),"object");
+  const u=await begin();u.host.stop=async()=>"unknown";await u.svc.redirect("key","next","dst2",cloud);
+  u.host.stop=async()=>"gone";u.host.current=async()=>"cancelled";
+  assert.equal(await u.svc.advance("key"),"aborted","취소한 실행이면 끝까지 접는다");
+});
 test("원본이 아직 살아 있거나 취소한 이동은 다른 자리로 돌리지 않는다",async()=>{
   const s=rerouting();await s.plan();
   assert.equal(await s.svc.redirect("key","next","dst2",cloud),null,"예약만 한 상태");
