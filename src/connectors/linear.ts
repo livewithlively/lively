@@ -112,7 +112,9 @@ export function documentItem(instance: string, d: LDocument): RawItem {
 export const LINEAR_ASSET_ROUTE = "/api/ui/linear-assets/";
 /** 기본 첨부 크기 상한 — 수집기 설정 «첨부 크기 상한(MB)» 이 비었을 때(#5012 asset-limits). */
 export const MAX_ASSET_BYTES = assetMaxBytes(undefined);
-const UPLOAD_RE = /(!?\[([^\]]*)\])\((https:\/\/uploads\.linear\.app\/[^)\s]+)\)/g;
+//  라벨에서 '[' 를 빼고, 주소가 닫히기 전에 다음 링크가 열리면 그만둔다 — 아니면 닫히지 않은 것마다 뒤를 다시 훑어,
+//  그런 글을 수집하는 동안 게이트웨이가 멈춘다(#6788).
+const UPLOAD_RE = /(!?\[([^[\]]*)\])\((?![^)\s]*?\]\()(https:\/\/uploads\.linear\.app\/[^)\s]+)\)/g;
 const EXT_BY_TYPE: Readonly<Record<string, string>> = {
   "image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp", "image/avif": "avif", "image/bmp": "bmp",
   "video/mp4": "mp4", "video/webm": "webm", "video/quicktime": "mov", "audio/mpeg": "mp3", "application/pdf": "pdf",
