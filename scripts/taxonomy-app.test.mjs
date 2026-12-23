@@ -170,6 +170,8 @@ ok(/openTaxonomyApp\(cat && cat\.id\)/.test(read("web/wiki-category.ts")), "W2 �
   const ro = cut(APP3, "new ResizeObserver(", "}) };");
   ok(/if \(!ownsHost\(host\) \|\| host\.dataset\.txView !== 'map'\) return;/.test(ro), "T3 폭 변화는 칸의 주인일 때만 다시 그린다");
   ok(/const repaint = \(\): void => \{ if \(ownsHost\(host\) && host\.dataset\.txView === 'map'\) renderMap\(/.test(APP3), "T3 지도 다시 그리기는 칸의 주인일 때만 한다");
+  ok(!/host\.(clientWidth|offsetWidth|getBoundingClientRect)/.test(APP3) && /ro\.observe\(paneOf\(host\)\)/.test(APP3) && /mapRO\.get\(host\)\?\.ro\.disconnect\(\)/.test(APP3),
+    "T4 폭은 앱의 자리(크기 없는 상자)가 아니라 그것을 담은 칸에서 재고, 닫으면 그만 잰다");
   const hc = cut(APP3, "const hashChanged = ", "\n};");
   ok(/if \(!ownsHost\(mounted\.host\)\) return;/.test(hc), "T3 주소 변화는 칸의 주인일 때만 스스로 그린다(아니면 셸에 맡긴다)");
 }

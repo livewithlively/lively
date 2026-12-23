@@ -124,13 +124,17 @@ export function openTaxonomy(host: HTMLElement, route: () => string, projects: (
   const here = (): string => (location.hash.startsWith('#/taxonomy') ? location.hash : route());
   const open = (): void => { mounted = { host, projects }; drawFor(here()); };
   window.addEventListener('hashchange', hashChanged);   // 같은 함수라 두 번 걸리지 않는다
+  document.addEventListener('keydown', escape);
   open();
   return {
     again: () => { if (mounted?.host !== host || lastDrawn !== here()) open(); },
     close: () => {
+      mapRO.get(host)?.ro.disconnect();
+      mapRO.delete(host);
       if (mounted && mounted.host !== host) return;
       mounted = null;
       window.removeEventListener('hashchange', hashChanged);
+      document.removeEventListener('keydown', escape);
     },
   };
 }
@@ -214,11 +218,13 @@ const reviewRule = (key: string): Policy | undefined => (side?.policies || []).f
   && String(p.match_category || '') === key && !p.match_system && !p.match_channel && !p.match_provenance && !p.match_sensitive && !p.match_agent && !p.match_type);
 
 let mapPaint: (() => void) | null = null;
+/** 폭을 재는 것. 앱의 자리(host)는 크기가 없는 상자라 그것을 담은 칸을 잰다. */
+const paneOf = (host: HTMLElement): HTMLElement => host.parentElement ?? host;
 const mapRO = new WeakMap<HTMLElement, { ro: ResizeObserver; cols: number }>();
-document.addEventListener('keydown', (ev) => {
+const escape = (ev: KeyboardEvent): void => {
   if (ev.key !== 'Escape' || !mapPaint || document.querySelector('.ov-confirm')) return;
   if (map.sel !== null || map.confirm) { map.sel = null; map.confirm = null; mapPaint(); }
-});
+};
 const slugKey = (): string => 'c-' + Math.random().toString(16).slice(2, 12).padEnd(10, '0');
 
 function renderMap(host: HTMLElement, d: TaxonomyData, reload: () => void): void {
@@ -234,7 +240,7 @@ function renderMap(host: HTMLElement, d: TaxonomyData, reload: () => void): void
   const maxP = Math.max(0, ...active.map(projOf));
   const totalK = active.reduce((a, c) => a + knowledgeOf(c), 0);
   const totalP = [...d.counts.values()].reduce((a, x) => a + x.projects, 0);
-  const w = host.clientWidth || 1100;
+  const w = paneOf(host).clientWidth || 1100;
   const rightW = w >= 760 ? w - MAP_LEFT : w;
   const cols = Math.max(1, Math.min(3, Math.floor((rightW + 24) / (MAP_COL_MIN + 24))));
   //  폭이 바뀌어 단 수가 달라질 때만 다시 그린다(서랍에서 치던 글자를 지우지 않게 단 수가 같으면 그대로 둔다).
@@ -243,11 +249,11 @@ function renderMap(host: HTMLElement, d: TaxonomyData, reload: () => void): void
     const h = { cols, ro: new ResizeObserver(() => {
       //  칸이 다른 화면의 것이 됐으면 폭이 바뀌어도 그리지 않는다(사이드바를 접는 화면으로 가면 칸 폭이 바뀐다).
       if (!ownsHost(host) || host.dataset.txView !== 'map') return;
-      const ww = host.clientWidth || 1100; const rw = ww >= 760 ? ww - MAP_LEFT : ww;
+      const ww = paneOf(host).clientWidth || 1100; const rw = ww >= 760 ? ww - MAP_LEFT : ww;
       const n = Math.max(1, Math.min(3, Math.floor((rw + 24) / (MAP_COL_MIN + 24))));
       if (n !== h.cols && mapPaint) mapPaint();
     }) };
-    h.ro.observe(host); mapRO.set(host, h); hold = h;
+    h.ro.observe(paneOf(host)); mapRO.set(host, h); hold = h;
   }
   if (hold) hold.cols = cols;
 
