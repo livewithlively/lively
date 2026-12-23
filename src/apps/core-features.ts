@@ -5,16 +5,21 @@ import { currentWorkspaceId } from "../agent-runtime/ports.js";
 import { singleShot } from "../ai-runs/anthropic.js";
 import { workspaceAnthropicWorkspaceId, workspaceApiKey } from "../ai-runs/live.js";
 import { actorOf, restOnly, restWork, str } from "../capabilities/delivery/shared.js";
+import { callAccountServer, type AccountCallOpts, type AccountPath } from "../capabilities/delivery/account-call.js";
+import { citeFromBatch, reopenSources, saveFromBatch } from "../capabilities/knowledge/batch-save.js";
 import { assertKnowledgeAnnotatable, assertKnowledgeWritable } from "../capabilities/knowledge/shared.js";
 import { ANNOTATION_HEAD, NOTE_HEAD } from "../connectors/zotero.js";
 import { itemsPool, one, q, withTx } from "../db/client.js";
 import { dropCronJobParam, insertCronJobIfAbsent, upsertCronJob } from "../org/cron-store.js";
 import { setupHoldsDistill } from "../org/liv/setup-status.js";
 import { buildWritingGuideBlock, isExemptKnowledge, ruleLevel } from "../org/policies/writing-format.js";
+import { closeAppTask, holdAppTask, openAppTask, takeAppTask } from "../node/app-task.js";
 import { audit } from "../org/store/audit.js";
+import { readSourceFile } from "../v6/source-artifact.js";
 import { listIngestPolicies } from "../org/store/ingest.js";
 import { listLivSecondTurnCandidates } from "../org/store/members.js";
 import { getRuntimeConfig, getWritingFormat } from "../org/store/runtime-config.js";
+import { orgTimezone } from "../org/timezone.js";
 import { currentTenant, withTenant } from "../org/tenant-context.js";
 import {
   enqueueHeadlessTask, explicitRunner, HEADLESS_REQUESTER_MISSING, headlessHarness, headlessRun, injectToSession, resolveJobRunner, resolveSessionTmux,
@@ -23,7 +28,7 @@ import { sendBoxAlert } from "../ops/alerts.js";
 import { listCategories } from "../v6/category-store.js";
 import { ensureAppAgent } from "../v6/record/app-agent.js";
 import { agentRecordEnabled, agentRecordEnabledSafe } from "../v6/record/enabled.js";
-import { derivedEnforced } from "../v6/derived-visibility.js";
+import { derivedEnforced, knowledgeForAllWhoSee } from "../v6/derived-visibility.js";
 import { knowledgeVisWhere } from "../v6/knowledge-common.js";
 import { dismissManagerContradiction, linkManagerContradiction } from "../v6/knowledge-links.js";
 import { hybridSearchKnowledge } from "../v6/knowledge-search.js";
@@ -42,6 +47,7 @@ import { encryptSecret, tryDecryptSecret } from "../org/credentials/secret-box.j
 import { getTeam, memberTeams } from "../v6/team-store.js";
 import { setVaultEnabled, vaultEnabled } from "../vault/enabled.js";
 import { hostAllowed, normalizeHost } from "./app-credential/plan.js";
+import { notifyAdmins } from "./notify.js";
 
 const browserKey = (member: string): string => relayKey(currentTenant()?.slug, member);
 
@@ -60,22 +66,36 @@ export const coreFeatures = {
   sources: {
     ENTRY_GENERATED, sourceKindOf, S_LIST_SEL, AUD_KEY_SQL, sourceVisSql, sourceVisWhere, resolveSourceViewer, PUBLIC_VIEWER,
     distillableSql, listUndistilledSources, countUndistilledSources, ANNOTATION_HEAD, NOTE_HEAD,
+    /** 자료의 원본을 바이트로. 볼 수 있는 자료인지는 부르는 쪽이 확인한다. */
+    readSourceFile,
   },
   /** 지식과 분류. */
   knowledge: {
     knowledgeVisWhere, hybridSearchKnowledge, listUnmappedKnowledge, moveKnowledgeCategory, assertKnowledgeAnnotatable, assertKnowledgeWritable,
     linkManagerContradiction, dismissManagerContradiction, derivedEnforced, listCategories,
+    /** 배치의 글 하나를 knowledge_save 와 같은 길로 저장한다. 근거만 이을 때는 citeFromBatch. */
+    saveFromBatch, citeFromBatch,
+    /** 글을 일부만 저장한 자료를 증류의 대기열이 다시 보게 한다. */
+    reopenSources,
+    /** 이 자료들을 볼 수 있는 사람이 모두 볼 수 있는 지식만. */
+    knowledgeForAllWhoSee,
   },
   /** 조직의 서술 형식. */
   writing: { getWritingFormat, buildWritingGuideBlock, ruleLevel, isExemptKnowledge, lintWriting },
   /** 조직 설정과 처음 설정의 상태. */
-  org: { getRuntimeConfig, listIngestPolicies, listLivSecondTurnCandidates, setupHoldsDistill },
+  org: { getRuntimeConfig, orgTimezone, listIngestPolicies, listLivSecondTurnCandidates, setupHoldsDistill },
   /** 정기 작업의 등록. 도는 일은 앱 서버의 jobs 에 적는다. */
   cron: { insertCronJobIfAbsent, upsertCronJob, dropCronJobParam },
   /** 사람의 AI 계정으로 도는 작업을 맡긴다. */
   tasks: {
     enqueueHeadlessTask, resolveJobRunner, explicitRunner, headlessRun, headlessHarness, HEADLESS_REQUESTER_MISSING, resolveSessionTmux, injectToSession,
   },
+  /** 앱이 게이트웨이 안에서 스스로 돌리는 작업의 행. 본문은 여기 적지 않는다(node/app-task.ts). */
+  appTasks: { open: openAppTask, hold: holdAppTask, take: takeAppTask, close: closeAppTask },
+  /** 매니지드의 계정 서버를 이 워크스페이스로 부른다. 셀프호스팅이면 null. */
+  accountServer: (path: AccountPath, body: unknown, o: AccountCallOpts) => callAccountServer(path, body, o),
+  /** 앱의 이름으로 관리자 모두에게 알린다. 매니페스트에 알림 권한(permissions.notifications)을 선언해야 나간다. */
+  notifyAdmins,
   /** 앱의 일을 맡을 에이전트. agentRecordEnabled 는 이 워크스페이스가 에이전트 기능을 쓰나(Safe 는 읽지 못하면 아니라고 답한다). */
   agents: { agentRecordEnabled, agentRecordEnabledSafe, ensureAppAgent },
   /** 서버 관리자가 받는 경보. 사람이 봐야 하는 어긋남에만 쓴다. */

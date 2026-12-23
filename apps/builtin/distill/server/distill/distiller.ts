@@ -320,6 +320,20 @@ function unprocessedSql(d: DistillerRow, p: Params, alias = "s"): string {
         AND NOT EXISTS (SELECT 1 FROM org_distiller_seen ds WHERE ds.source_id = ${alias}.id AND ds.distiller_id = ${p.add(d.id)} AND ds.seen_at >= ${alias}.updated_at OFFSET 0)`;
 }
 
+/**
+ * (#6128) 최근 며칠의 자료만 — 라이블리 AI로 도는 업무에 기간이 비어 있을 때. 앱을 처음 연결하면 몇 년 치가 한꺼번에 들어오기 때문이다.
+ *  전에 판정했거나 지식에 이어진 자료가 바뀐 것은 기간을 보지 않는다.
+ *  고르는 업무에만 건다. 다른 업무의 몫을 가르는 술어(distillerScopeSql)에 걸면 오래된 자료가 다른 업무의 몫으로 넘어간다.
+ */
+function recentSql(days: number | undefined, p: Params): string {
+  if (!days) return "";
+  return `
+          AND (COALESCE(s.occurred_at, s.updated_at) >= now() - (${p.add(String(days))} || ' days')::interval
+            OR EXISTS (SELECT 1 FROM knowledge_source ks WHERE ks.source_id = s.id)
+            OR EXISTS (SELECT 1 FROM org_distiller_seen ds WHERE ds.source_id = s.id)
+            OR EXISTS (SELECT 1 FROM org_stranded_seen ss WHERE ss.source_id = s.id))`;
+}
+
 // 인박스 쿼리 조립(순수 — 테스트 seam). 실행은 listDistillerInbox.
 //
 // ⚠ **스레드 단위로 자른다**(메시지 단위 LIMIT 아님). 이 증류기의 판단 단위가 스레드이기 때문이다:
@@ -333,7 +347,7 @@ function unprocessedSql(d: DistillerRow, p: Params, alias = "s"): string {
 //   · 상한은 둘이다 — batch_size(스레드 수)와 batch_max_msgs(메시지 수). 최근순으로 누적하다 먼저 걸리는 데서 멈춘다.
 //     ⚠ **첫 스레드만은 메시지 상한을 넘어도 통째로 담는다** — 스레드를 자르면 대화가 끊겨 증류 자체가 불가능하다.
 //     171메시지짜리 스레드는 그 하나만 처리하고 나머지는 다음 배치로 간다.
-export function buildInboxQuery(d: DistillerRow, all: DistillerRow[], limitThreads?: number, viewer?: string | null): { sql: string; values: unknown[] } {
+export function buildInboxQuery(d: DistillerRow, all: DistillerRow[], limitThreads?: number, viewer?: string | null, recentDays?: number): { sql: string; values: unknown[] } {
   const p = new Params();
   // 공개범위(#1291 v4) — **인박스는 요청자가 볼 수 있는 자료만** 담는다.
   //  이 쿼리의 결과는 그대로 프롬프트 본문이 되고(buildDistillerPrompt), 그 프롬프트는 requester 신원으로 도는
@@ -356,7 +370,7 @@ export function buildInboxQuery(d: DistillerRow, all: DistillerRow[], limitThrea
         WHERE s.lifecycle='active'
           AND ${unprocessedSql(d, p)}
           AND ${visWhere}
-          AND ${where}`;
+          AND ${where}${recentSql(recentDays, p)}`;
   // 스레드를 최근 활동순으로 누적하다 스레드 상한·메시지 상한 중 먼저 걸리는 데서 멈춘다.
   //  `rn = 1` 예외가 핵심 — 첫 스레드는 메시지 상한을 넘어도 담는다(스레드를 자르면 대화가 끊겨 증류가 안 된다).
   //  사전필터는 후보를 스레드로 묶은 뒤, 그 스레드 목록과 source 의 조인으로 한 번에 판정한다(왜 = prefilterSql 머리말).
@@ -402,7 +416,7 @@ export function buildInboxQuery(d: DistillerRow, all: DistillerRow[], limitThrea
  *  ⚠ 갈라 두면 화면이 "사각지대 N건"이라 말하는 집합과 폴백이 실제로 집는 집합이 달라진다. 그러면
  *   사각지대를 줄이는 판단 자체가 불가능해진다(2026-09-04 실측: 담당 축만 보게 고친 뒤에도 coverage 가
  *   옛 전체 술어를 다시 조립해 두 값이 갈렸다). 단일 출처로 둔다. */
-export function strandedWhereSql(enabled: DistillerRow[], p: Params, viewer: string | null): string {
+export function strandedWhereSql(enabled: DistillerRow[], p: Params, viewer: string | null, recentDays?: number): string {
   let visWhere = "TRUE";
   if (viewer != null) { p.add(viewer); visWhere = sourceVisSql(p.values.length); }
   //  켜진 레인 각각의 **담당** 스코프 — 하나라도 참이면 그 레인이 언젠가 가져간다(방치가 아니다).
@@ -434,13 +448,13 @@ export function strandedWhereSql(enabled: DistillerRow[], p: Params, viewer: str
        AND NOT EXISTS (SELECT 1 FROM org_stranded_seen ss WHERE ss.source_id = s.id AND ss.seen_at >= s.updated_at)
        AND ${visWhere}
        AND ${notClaimed}
-       AND ${notOptedOut}`;
+       AND ${notOptedOut}${recentSql(recentDays, p)}`;
 }
 
 /** 아무 켜진 레인도 담당하지 않는 미증류 자료(배치용 — 정렬·상한 포함). 판정부는 strandedWhereSql 이 단일 출처. */
-export function buildStrandedQuery(enabled: DistillerRow[], viewer: string | null, limit: number): { sql: string; values: unknown[] } {
+export function buildStrandedQuery(enabled: DistillerRow[], viewer: string | null, limit: number, recentDays?: number): { sql: string; values: unknown[] } {
   const p = new Params();
-  const where = strandedWhereSql(enabled, p, viewer);
+  const where = strandedWhereSql(enabled, p, viewer, recentDays);
   const lim = p.add(Math.min(limit, 500));
   return {
     sql: `SELECT ${S_LIST_SEL}, ${AUD_KEY_SQL} AS aud_key FROM source s
@@ -451,17 +465,17 @@ export function buildStrandedQuery(enabled: DistillerRow[], viewer: string | nul
 }
 
 /** 아무 켜진 증류기도 안 가져가는 미증류 자료. 켜진 게 없으면 전부(= 종전 폴백과 같은 집합). */
-export async function listStrandedSources(enabled: DistillerRow[], limit = 50, requester?: string | null): Promise<Record<string, unknown>[]> {
+export async function listStrandedSources(enabled: DistillerRow[], limit = 50, requester?: string | null, recentDays?: number): Promise<Record<string, unknown>[]> {
   const viewer = await resolveSourceViewer(requester || PUBLIC_VIEWER);
-  const { sql, values } = buildStrandedQuery(enabled, viewer, limit);
+  const { sql, values } = buildStrandedQuery(enabled, viewer, limit, recentDays);
   return q(itemsPool, sql, values);
 }
 
 /** 기본 기준 배치가 앞으로 집을 자료 수 — listStrandedSources 와 같은 술어·같은 신원을 상한 없이 센다(#5235 실행 전 안내). */
-export async function countStrandedSources(enabled: DistillerRow[], requester?: string | null): Promise<number> {
+export async function countStrandedSources(enabled: DistillerRow[], requester?: string | null, recentDays?: number): Promise<number> {
   const viewer = await resolveSourceViewer(requester || PUBLIC_VIEWER);
   const p = new Params();
-  const where = strandedWhereSql(enabled, p, viewer);
+  const where = strandedWhereSql(enabled, p, viewer, recentDays);
   const rows = await q(itemsPool, `SELECT count(*)::int AS n FROM source s WHERE ${where}`, p.values);
   return Number(rows[0]?.n ?? 0);
 }
@@ -480,10 +494,10 @@ export async function countUndistilled(requester?: string | null): Promise<numbe
   return Number((r[0] as Record<string, unknown>)?.n ?? 0);
 }
 
-export async function listDistillerInbox(d: DistillerRow, all: DistillerRow[], limitThreads?: number): Promise<Record<string, unknown>[]> {
+export async function listDistillerInbox(d: DistillerRow, all: DistillerRow[], limitThreads?: number, recentDays?: number): Promise<Record<string, unknown>[]> {
   //  요청자 신원으로 필터한다 — 판정(축·긴급열람)은 async 라 여기서 하고, 빌더는 순수하게 둔다.
   const viewer = await resolveSourceViewer(d.requester || PUBLIC_VIEWER);
-  const { sql, values } = buildInboxQuery(d, all, limitThreads, viewer);
+  const { sql, values } = buildInboxQuery(d, all, limitThreads, viewer, recentDays);
   return q(itemsPool, sql, values);
 }
 
@@ -535,11 +549,11 @@ export async function listThreadKnowledge(rows: Record<string, unknown>[]): Prom
 // 배치에 낸 자료를 '판정함'으로 기록 — 다음 배치에서 빠진다. 배치 접수 직후 호출(스케줄러).
 //  skip 한 자료도 여기서 함께 기록된다 — 프롬프트 ⑤ 가 «다시 올라오지 않는다» 고 말하는 근거가 이 호출이다.
 //  같은 자료를 두 번 기록해도 안전하다(ON CONFLICT 는 판정 시각을 전진시킨다 — 아래 SQL 주석).
-export async function markDistillerSeen(distillerId: number, sourceIds: number[], taskId: number | string | null): Promise<number> {
+export async function markDistillerSeen(distillerId: number, sourceIds: number[], taskId: number | string | null, db: Pick<typeof itemsPool, "query"> = itemsPool): Promise<number> {
   const ids = sourceIds.filter((n) => Number.isFinite(n));
   if (!distillerId || !ids.length) return 0;
   const tid = taskId === null || taskId === undefined ? null : Number(taskId);
-  const r = await itemsPool.query(
+  const r = await db.query(
     `INSERT INTO org_distiller_seen(distiller_id, source_id, task_id)
        SELECT $1, unnest($2::int[]), $3
      ON CONFLICT (distiller_id, source_id)
@@ -553,7 +567,7 @@ export async function markDistillerSeen(distillerId: number, sourceIds: number[]
 /** 방치(어느 레인 스코프에도 안 드는) 자료를 '판정함' 으로 기록한다 — markDistillerSeen 의 레인 없는 짝.
  *  레인이 없어 org_distiller_seen(FK distiller_id)에 쓸 수 없으므로 org_stranded_seen 에 남긴다.
  *  수렴 규약은 같다 — ON CONFLICT 에서 seen_at 을 now() 로 전진시켜 재판정이 다음 배치엔 빠지게 한다. */
-export async function markStrandedSeen(sourceIds: number[], taskId: number | string | null): Promise<number> {
+export async function markStrandedSeen(sourceIds: number[], taskId: number | string | null, db: Pick<typeof itemsPool, "query"> = itemsPool): Promise<number> {
   const ids = sourceIds.filter((n) => Number.isFinite(n));
   if (!ids.length) return 0;
   const tid = taskId === null || taskId === undefined ? null : Number(taskId);
@@ -565,7 +579,7 @@ export async function markStrandedSeen(sourceIds: number[], taskId: number | str
   //   단일 테넌트·멀티 테넌트 양쪽에서 같은 문장이 선다.
   //   자매 표(org_distiller_seen·org_classifier_seen)가 컬럼 추론으로 사는 것은 그 PK 가 각각
   //   distiller_id·classifier_id 를 품어 이미 테넌트로 유일하다고 판정돼 재작성을 건너뛰기 때문이다.
-  const r = await itemsPool.query(
+  const r = await db.query(
     `INSERT INTO org_stranded_seen(source_id, task_id)
        SELECT unnest($1::int[]), $2
      ON CONFLICT ON CONSTRAINT org_stranded_seen_pkey
@@ -701,14 +715,14 @@ export async function requeueDistillerSeen(sel: RequeueSelection, dryRun: boolea
 //  — '누가 이 지식을 만들었나'는 LLM 이 knowledge_save 를 직접 부르는 구조라 서버가 알 수 없어(자기보고는 신뢰 못함)
 //    산출 귀속 대신 **잔량 감소**를 진실원천으로 삼는다.
 // 잔량 쿼리 조립(순수 — 테스트 seam). ⚠ 인박스와 **같은 기준**이어야 한다 — 다르면 "잔량은 있는데 집히는 게 없다"가 된다.
-export function buildBacklogQuery(d: DistillerRow, all: DistillerRow[], withPrefilter = true): { sql: string; values: unknown[] } {
+export function buildBacklogQuery(d: DistillerRow, all: DistillerRow[], withPrefilter = true, recentDays?: number): { sql: string; values: unknown[] } {
   const p = new Params();
   const where = distillerExclusiveSql(d, higherThan(d, all), p);
   const pre = withPrefilter ? prefilterSql(d, p, "g") : null;
   const base = `FROM source s
       WHERE s.lifecycle='active'
         AND ${unprocessedSql(d, p)}
-        AND ${where}`;
+        AND ${where}${recentSql(recentDays, p)}`;
   //  사전필터는 인박스와 같이 스레드로 묶은 뒤 건다(왜 = prefilterSql 머리말 · MATERIALIZED = buildInboxQuery 주석).
   const sql = pre
     ? `WITH g AS MATERIALIZED (
@@ -720,8 +734,8 @@ export function buildBacklogQuery(d: DistillerRow, all: DistillerRow[], withPref
   return { sql, values: p.values };
 }
 
-export async function countDistillerBacklog(d: DistillerRow, all: DistillerRow[]): Promise<number> {
-  const { sql, values } = buildBacklogQuery(d, all);
+export async function countDistillerBacklog(d: DistillerRow, all: DistillerRow[], recentDays?: number): Promise<number> {
+  const { sql, values } = buildBacklogQuery(d, all, true, recentDays);
   const r = await q(itemsPool, sql, values);
   return Number(r[0]?.n ?? 0);
 }
@@ -1307,7 +1321,7 @@ export const PROMPT_SECTIONS = ["intro", "criteria", "format", "thread", "proced
 export type PromptSectionId = (typeof PROMPT_SECTIONS)[number];
 
 // 미지정(undefined)과 비움("")은 다르다 — 전자는 기본값, 후자는 그 조각을 빼는 것.
-function sectionOverride(d: DistillerRow, id: PromptSectionId): string | undefined {
+export function sectionOverride(d: DistillerRow, id: PromptSectionId): string | undefined {
   const raw = d.prompt_sections;
   if (!raw || typeof raw !== "object") return undefined;
   const v = (raw as Record<string, unknown>)[id];

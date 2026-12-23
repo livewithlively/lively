@@ -1,0 +1,157 @@
+// 배치에 실을 것을 모은다(#6128) — 자료, 같은 대화의 앞글, 그 대화에서 이미 나온 지식, 업무와 워크스페이스의 설명.
+//  한 배치의 자료는 볼 수 있는 사람이 같다(oneAudienceGroup). 앞글과 지식도 그 사람들이 모두 볼 수 있는 것만 싣는다.
+//   읽은 내용이 새 글에 섞여 나가므로, 맡긴 사람이 볼 수 있다는 것만으로는 싣지 않는다.
+import { createHash } from "node:crypto";
+import { AUD_KEY_SQL, derivedEnforced, ENTRY_GENERATED, getWritingFormat, itemsPool, knowledgeForAllWhoSee, listCategories, orgTimezone } from "../core.js";
+import { audienceGroupKey, describeScope, oneAudienceGroup, orgWritingBlock, sectionOverride, threadChannelSql, threadIdSql, type DistillerRow } from "../distill/distiller.js";
+import { LIMITS, type BatchOut, type DutyOut, type KnownOut, type SourceOut, type WorkspaceOut } from "./contract.js";
+
+export interface Row {
+  id: number; kind: string; title: string | null; external_system: string | null; parent_external_id: string | null; fields: Record<string, unknown> | null;
+  at: Date; visibility: string; aud_key: string | null; ch: string; tid: string; body: string;
+}
+/** 앞글로 싣는 것 — 대화의 첫 글과 바로 앞 다섯 개. 읽기만 하므로 길면 자른다. */
+const BEFORE = 5, CONTEXT_CHARS = 8_000, KNOWN_MAX = 100;
+
+const SEL = (chars: number): string => `s.id, s.kind, s.title, s.external_system, s.parent_external_id, s.fields, COALESCE(s.occurred_at, s.updated_at) AS at, s.visibility,
+  ${AUD_KEY_SQL} AS aud_key, ${threadChannelSql("s")} AS ch, ${threadIdSql("s")} AS tid, left(COALESCE(s.body_md, ''), ${chars + 1}) AS body`;
+
+/** 준 차례대로 읽는다. 그 사이 지워진 자료는 빠진다. 본문은 상한보다 한 글자 더 읽어 잘렸는지 안다. */
+export async function readSources(ids: readonly number[], chars: number = LIMITS.sourceChars): Promise<Row[]> {
+  if (!ids.length) return [];
+  const { rows } = await itemsPool.query(
+    `SELECT ${SEL(chars)} FROM unnest($1::int[]) WITH ORDINALITY AS o(id, n) JOIN source s ON s.id = o.id WHERE s.lifecycle = 'active' ORDER BY o.n`, [ids]);
+  return (rows as Row[]).map((r) => ({ ...r, id: Number(r.id) }));
+}
+
+/** 이 자료들을 볼 수 있는 사람의 묶음. 자료마다 다르면 null. */
+export function audienceOf(rows: readonly Row[]): string | null {
+  const keys = new Set(rows.map((r) => audienceGroupKey({ ...r })));
+  return keys.size === 1 ? [...keys][0] : null;
+}
+/** 첫 자료와 볼 수 있는 사람이 같은 것만. */
+export const sameAudience = (rows: readonly Row[]): Row[] => oneAudienceGroup(rows as unknown as Record<string, unknown>[]) as unknown as Row[];
+
+const keyOf = (r: { ch: string; tid: string }): string => `${r.ch}\u0000${r.tid}`;
+/** 대화 열쇠에는 주소나 메일함 번호가 들어 있어 그대로 내보내지 않는다. */
+const threadName = (key: string): string => "t-" + createHash("sha256").update(key).digest("hex").slice(0, 12);
+
+/**
+ * 상한 안에서 앞에서부터 담는다. 대화는 통째로 담고, 첫 대화가 상한보다 길면 앞부분만 담는다(나머지는 다음 배치가 이어 읽는다).
+ *  다 담지 못하는 대화를 만나면 거기서 멈춘다. 뒤의 짧은 대화부터 담으면 긴 대화가 계속 밀린다.
+ */
+export function fit<T extends { ch: string; tid: string; at: Date; body: string }>(rows: readonly T[], max: { sources: number; chars: number } = LIMITS): T[] {
+  const threads = new Map<string, T[]>();
+  for (const r of rows) threads.set(keyOf(r), [...(threads.get(keyOf(r)) ?? []), r]);
+  const out: T[] = []; let chars = 0;
+  for (const thread of threads.values()) {
+    thread.sort((a, b) => a.at.getTime() - b.at.getTime());
+    const first = !out.length;
+    if (!first && (out.length + thread.length > max.sources || chars + thread.reduce((n, r) => n + r.body.length, 0) > max.chars)) break;
+    for (const r of thread) {
+      if (out.length && (out.length >= max.sources || chars + r.body.length > max.chars)) return out;
+      out.push(r); chars += r.body.length;
+    }
+  }
+  return out;
+}
+
+const s = (v: unknown): string => (typeof v === "string" || typeof v === "number" ? String(v).trim() : "");
+const META = ["kind", "number", "state", "state_type", "project", "milestone", "labels", "priority", "assignee", "path"];
+/** 판단에 쓰는 짧은 값만 골라 싣는다. fields 를 통째로 보내지 않는다. */
+function metaOf(r: Row): Record<string, string> {
+  const f = r.fields ?? {}, out: Record<string, string> = {};
+  for (const k of META) { const v = Array.isArray(f[k]) ? (f[k] as unknown[]).map(s).filter(Boolean).join(", ") : s(f[k]); if (v) out[k] = v.slice(0, 200); }
+  if (s(r.parent_external_id)) out.parent = s(r.parent_external_id).slice(0, 200);
+  return out;
+}
+/** 원본 파일의 이름, 종류, 크기. 사진은 보낼 때의 모양으로 적는다 — HEIC 와 큰 사진은 JPEG 로 줄여 보낸다(core readSourceFile). */
+function fileOut(name: string, mime: string, bytes: number): SourceOut["file"] {
+  const kind = mime.toLowerCase(), heic = /^image\/hei[cf]$/.test(kind), big = /^image\/(png|jpe?g)$/.test(kind) && bytes > LIMITS.image;
+  return heic || big ? { name, mime: "image/jpeg", bytes: Math.min(bytes, LIMITS.image) } : { name, mime: kind, bytes };
+}
+const STUB = /^\[BINARY\] filename=(.*?) mime=(\S+)(?: size=(\d+))? url=\S+[^\n]*/;
+
+function sourceOut(r: Row, o: { context: boolean; chars: number }): SourceOut {
+  const f = r.fields ?? {}, stub = STUB.exec(r.body), body = stub ? "[BINARY]" : r.body.slice(0, o.chars);
+  return {
+    id: r.id, kind: r.kind, system: r.external_system, title: r.title, at: r.at.toISOString(), by: s(f.author_name) || null, channel: s(f.container_name) || null,
+    thread: threadName(keyOf(r)), marks: [...(f.entry === ENTRY_GENERATED ? ["ai_made"] : []), ...(f.root === "personal" ? ["personal"] : [])], meta: metaOf(r),
+    locked: r.visibility === "members", context: o.context, body, cut: !stub && r.body.length > o.chars,
+    file: stub ? fileOut(stub[1], stub[2], Number(stub[3] ?? 0)) : null,
+  };
+}
+
+interface Mate { id: number; ch: string; tid: string; at: Date; visibility: string; aud_key: string | null }
+/** 같은 대화의 다른 자료. 혼자인 자료(파일, 문서)의 대화 열쇠는 src: 로 시작한다. */
+async function matesOf(rows: readonly Row[]): Promise<Mate[]> {
+  const threads = [...new Map(rows.filter((r) => !r.tid.startsWith("src:")).map((r) => [keyOf(r), r])).values()];
+  if (!threads.length) return [];
+  //  채널로 먼저 좁힌다 — 대화 열쇠는 색인이 없는 식이다. 메일은 받은편지함과 보낸편지함이 한 대화라 채널로 좁히지 못한다.
+  const { rows: found } = await itemsPool.query(
+    `SELECT s.id, t.ch, t.tid, COALESCE(s.occurred_at, s.updated_at) AS at, s.visibility, ${AUD_KEY_SQL} AS aud_key
+       FROM source s JOIN unnest($1::text[], $2::text[]) AS t(ch, tid) ON ${threadChannelSql("s")} = t.ch AND ${threadIdSql("s")} = t.tid
+      WHERE s.lifecycle = 'active' AND s.id <> ALL($3::int[]) AND s.external_system = ANY($4::text[])
+        AND (s.external_system IN ('gmail', 'outlook') OR s.fields->>'container_name' = ANY($1::text[]) OR s.fields->>'container_name' IS NULL)`,
+    [threads.map((r) => r.ch), threads.map((r) => r.tid), rows.map((r) => r.id), [...new Set(threads.map((r) => r.external_system).filter(Boolean))]]);
+  return (found as Mate[]).map((m) => ({ ...m, id: Number(m.id) }));
+}
+
+/** 이 자료들과 같은 대화의 앞글, 그리고 거기서 이미 나온 지식. */
+async function around(rows: readonly Row[], hide: ReadonlySet<string>): Promise<{ context: SourceOut[]; known: KnownOut[] }> {
+  const mates = await matesOf(rows), group = audienceGroupKey({ ...rows[0] });
+  const starts = new Map<string, number>();
+  for (const r of rows) starts.set(keyOf(r), Math.min(starts.get(keyOf(r)) ?? Infinity, r.at.getTime()));
+  let room = LIMITS.sources - rows.length, chars = LIMITS.chars - rows.reduce((n, r) => n + Math.min(r.body.length, LIMITS.sourceChars), 0);
+  const picked: number[] = [];
+  for (const [key, start] of starts) {
+    const before = mates.filter((m) => keyOf(m) === key && m.at.getTime() <= start && (m.visibility !== "members" || audienceGroupKey({ ...m }) === group)).sort((a, b) => a.at.getTime() - b.at.getTime());
+    picked.push(...new Set([...before.slice(0, 1), ...before.slice(-BEFORE)].map((m) => m.id)));
+  }
+  const context: SourceOut[] = [];
+  for (const r of await readSources(picked.slice(0, Math.max(0, room)), CONTEXT_CHARS)) {
+    const out = sourceOut(r, { context: true, chars: CONTEXT_CHARS });
+    if (room < 1 || out.body.length > chars) break;
+    context.push(out); room--; chars -= out.body.length;
+  }
+  const threadOf = new Map([...rows, ...mates].map((r) => [r.id, keyOf(r)]));
+  const { rows: from } = await itemsPool.query(
+    `SELECT ks.name, k.title, ks.source_id FROM knowledge_source ks JOIN knowledge k ON k.name = ks.name
+      WHERE ks.source_id = ANY($1::int[]) AND ks.relation = 'derived_from' AND k.lifecycle IN ('active', 'pending') AND k.injection <> 'always' AND k.is_folder IS NOT TRUE
+      ORDER BY k.updated_at DESC, ks.name, ks.source_id`, [[...threadOf.keys()]]);
+  const links = (from as Array<{ name: string; title: string | null; source_id: number }>).filter((l) => !hide.has(l.name));
+  const seen = await knowledgeForAllWhoSee([...new Set(links.map((l) => l.name))], rows.map((r) => r.id));
+  const known = new Map<string, KnownOut>();
+  for (const l of links) { const thread = threadName(threadOf.get(Number(l.source_id))!); if (seen.has(l.name)) known.set(`${l.name} ${thread}`, { name: l.name, title: l.title, thread }); }
+  return { context, known: [...known.values()].slice(0, KNOWN_MAX) };
+}
+
+/** 이 자료들에서 이미 나온 지식 — 시험에서 감춘다. 안 그러면 지난번에 만든 지식을 찾아 «이미 있다» 고만 답한다. */
+export async function madeFrom(ids: readonly number[]): Promise<Set<string>> {
+  const { rows } = await itemsPool.query(`SELECT DISTINCT name FROM knowledge_source WHERE source_id = ANY($1::int[]) AND relation = 'derived_from'`, [ids]);
+  return new Set((rows as Array<{ name: string }>).map((r) => r.name));
+}
+
+/** d = null 이면 맡은 업무가 없는 자료를 기본 기준으로 돌린다. 사람이 고친 조각(기준, 형식)이 있으면 그 글을 보낸다. */
+function dutyOut(d: DistillerRow | null): DutyOut {
+  if (!d) return { key: null, label: null, scope: null, criteria: null, format: null, target_category: null, default_type: null, name_prefix: null, by_thread: true };
+  return {
+    key: d.key, label: d.label, scope: describeScope(d), criteria: sectionOverride(d, "criteria") ?? d.criteria_md, format: sectionOverride(d, "format") ?? d.format_md,
+    target_category: d.target_category, default_type: d.default_type, name_prefix: d.name_prefix, by_thread: d.thread_aware !== false,
+  };
+}
+
+async function workspaceOut(policy: string): Promise<WorkspaceOut> {
+  const [timeZone, format, locks, categories] = await Promise.all([orgTimezone(), getWritingFormat(), derivedEnforced(), listCategories(undefined, { light: true })]);
+  return {
+    today: new Intl.DateTimeFormat("en-CA", { timeZone }).format(new Date()), policy, writing: orgWritingBlock(format), locks,
+    categories: categories.filter((c) => c.state === "active").map((c) => ({ key: String(c.key), name: s(c.name) || null, covers: (s(c.should) || s(c.description)).slice(0, 1_200) || null })),
+  };
+}
+
+/** 우리 서버에 보낼 것 한 벌. rows = 이번에 다룰 자료 · hide = 시험에서 감출 지식(이 자료에서 이미 나온 것). */
+export async function pack(d: DistillerRow | null, rows: readonly Row[], hide: ReadonlySet<string> = new Set()): Promise<Omit<BatchOut, "run" | "purpose">> {
+  const { buildDistillPolicySummary } = await import("../jobs/distill.js");
+  const { context, known } = await around(rows, hide);
+  return { duty: dutyOut(d), workspace: await workspaceOut(await buildDistillPolicySummary()), known, sources: [...context, ...rows.map((r) => sourceOut(r, { context: false, chars: LIMITS.sourceChars }))] };
+}
