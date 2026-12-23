@@ -237,10 +237,9 @@ const release = (task: number): Promise<void> => withTx(async (db) => {
 export async function tidy(): Promise<void> {
   const { rows } = await itemsPool.query(`SELECT b.task_id, t.status FROM org_distill_batch b JOIN org_task t ON t.id = b.task_id`);
   if (!rows.length) return;
-  const stale = new Set((await lively.appTasks.stale()).map((t) => t.id));
   for (const r of rows as Array<{ task_id: unknown; status: string }>) {
     const task = Number(r.task_id), owner = randomUUID();
     if (r.status !== "running") await release(task);
-    else if (stale.has(task) && await lively.appTasks.take(task, owner)) later(() => run(task, owner));
+    else if (await lively.appTasks.take(task, owner)) later(() => run(task, owner));
   }
 }

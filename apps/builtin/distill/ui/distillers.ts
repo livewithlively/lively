@@ -632,8 +632,8 @@ function editorPage(d, isNew: boolean, by: ByView | null): HTMLElement {
   for (const sel of [harnessSel, modelSel, effortSel]) sel.className = 'dst-in dst-in-sm';
   //  실행 계정(#4052) — 종전엔 «구성원 id» 를 치는 글자칸이었다(그 id 를 볼 화면이 없었다). 이름으로 찾아 고른다.
   const byF = byField(by, d ? d.id : null);   // #6128 누가 증류하나. 고를 것이 없는 워크스페이스면 null
-  const reqOpts = { value: v('requester'), emptyText: '', label: '실행 계정' };   // 빈칸의 말은 누가 증류하나에 따라 바뀐다(paintBy)
-  const reqPick = personSelect(reqOpts);
+  const emptyWho = (): string => (byF?.now() === 'lively' ? '비워 두면 모두에게 열린 자료만 읽습니다' : '비워 두면 자동 실행에 정한 계정으로 돕니다');
+  const reqPick = personSelect({ value: v('requester'), get emptyText() { return emptyWho(); }, label: '실행 계정' });
 
   const collect = () => {
     const kw = rKw.value.split('\n').map((s) => s.trim()).filter(Boolean);
@@ -892,8 +892,7 @@ function editorPage(d, isNew: boolean, by: ByView | null): HTMLElement {
     (reflect.querySelector('.dsl-prompt') as HTMLElement).hidden = lively;   // 연결한 AI 계정에 보내는 지시문이라 여기서는 사실이 아니다
     (accountOnly as HTMLElement).hidden = lively;
     reqField.querySelector('.admin-hint')!.textContent = lively ? '이 사람이 볼 수 있는 자료만 읽습니다. 비우면 모두에게 열린 자료만 읽습니다. 이 사람의 AI 계정은 쓰지 않습니다.' : '이 사람의 AI 계정으로 돌고, 비용도 그 계정에 붙습니다.';
-    reqOpts.emptyText = lively ? '비워 두면 모두에게 열린 자료만 읽습니다' : '비워 두면 자동 실행에 정한 계정으로 돕니다';
-    (reqPick.el.querySelector('.psel-in') as HTMLInputElement).placeholder = reqOpts.emptyText;
+    (reqPick.el.querySelector('.psel-in') as HTMLInputElement).placeholder = emptyWho();
     lookField.querySelector('.admin-hint')!.textContent = lively ? '최근 며칠치만 읽습니다. 비우면 최근 90일치를 읽습니다.' : '최근 며칠치만 읽습니다. 비우면 과거 전체를 읽습니다.';
   };
   byF?.sel.addEventListener('change', paintBy);

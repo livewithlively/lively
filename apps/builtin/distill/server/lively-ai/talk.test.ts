@@ -94,6 +94,7 @@ test("T13 걸음과 시간의 상한", async () => {
 test("T14 내 것이 아니게 되면 멈춘다", async () => {
   const gone = new Error("내 것이 아니다");
   const inSend = await play([({ stop }) => { stop.abort(gone); return cut; }, fin]); assert.equal(inSend.threw, gone); assert.equal(inSend.sent.length, 1);
+  const last = await play([cut, cut, cut, ({ stop }) => { stop.abort(gone); return cut; }]); assert.equal(last.threw, gone, "마지막 시도에서 멈춰도 실패로 끝내지 않는다");
   const inSleep = await play([cut, fin], null, { onSleep: (s) => s.abort(gone) }); assert.equal(inSleep.threw, gone); assert.equal(inSleep.sent.length, 1);
   const inKeep = await play([ask("s"), fin], null, { keepFails: gone }); assert.equal(inKeep.threw, gone); assert.equal(inKeep.sent.length, 1);
 });
