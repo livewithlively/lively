@@ -52,6 +52,10 @@ export function guestWakeable(g: GuestInfo | null, now: number = Date.now()): bo
   return !!g && able && now - Date.parse(g.at) < GUEST_FRESH_MS;
 }
 
+/** (순수) 쉬던 것이 지금 켜지는 중인가. 세션을 열면 켜질 때까지 기다린다(wakeGuest). 파일을 내려받는 중은 아니다. 그것은 몇 분이 걸린다. */
+export const guestStarting = (g: GuestInfo | null, now: number = Date.now()): boolean =>
+  g?.state === "preparing" && g.reason === "starting" && now - Date.parse(g.at) < GUEST_FRESH_MS;
+
 /** (순수) 가상 머신이 꺼졌나. 그러면 그 안의 세션도 끝났다. 컴퓨터가 잠든 동안에는 멈춰 있을 뿐이고, 준비 중은 절전에서 돌아오는 길일 수 있어 세지 않는다. */
 export function guestStopped(g: GuestInfo): boolean {
   return g.state !== "ready" && g.state !== "preparing" && g.reason !== "sleeping";
@@ -158,7 +162,8 @@ export function wakeGuest(node: OrgNode, timeoutMs: number = GUEST_WAKE_MS, agai
   if (had) return had;
   const job = (async () => {
     if (nodeReady(node.id)) return true;
-    if (!nodeOnline(node.id) && !guestWakeable(guestOf(node.guest))) return false;
+    const said = guestOf(node.guest);
+    if (!nodeOnline(node.id) && !guestWakeable(said) && !guestStarting(said)) return false;
     const from = Date.now(); let heard = false, next = from;
     while (Date.now() - from < timeoutMs) {
       if (!nodeOnline(node.id) && Date.now() >= next) {
@@ -175,6 +180,15 @@ export function wakeGuest(node: OrgNode, timeoutMs: number = GUEST_WAKE_MS, agai
   })().finally(() => waking.delete(key));
   waking.set(key, job);
   return job;
+}
+/**
+ * 곧 세션을 열 것 같으니 미리 켜 둔다(사람이 새 세션에 글을 쓰기 시작했다). 기다리지 않고, 켜지 못해도 말하지 않는다. 세션을 열 때 다시 켜고 그때 까닭을 말한다.
+ *  쓰지 않으면 앱이 10분 뒤에 도로 끈다.
+ */
+export async function warmGuest(member: string, id: string): Promise<void> {
+  const n = await getNode(id);
+  if (!n?.enabled || n.owner_member !== member || !guestOf(n.guest)) throw new HttpError(404, "등록하지 않은 기기입니다");
+  void wakeGuest(n).catch((err) => logger.warn({ err, node: id }, "격리 실행을 미리 켜지 못했다"));
 }
 /** 꺼 둔 게스트면 깨운다. 깨우지 못하면 까닭과 «중앙에서 시작할 수 있다» 를 함께 던진다. 게스트가 아니면 아무것도 하지 않는다. */
 export async function ensureGuestAwake(node: OrgNode | null | undefined): Promise<boolean> {

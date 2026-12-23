@@ -5,7 +5,7 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
 import WebSocket from "ws";
-import { ensureGuestAwake, wakeGuest } from "./guest.js";
+import { ensureGuestAwake, wakeGuest, warmGuest } from "./guest.js";
 import { nodeOnline, nodeSupports, setupNodeUpgrade } from "./registry.js";
 import { NODE_WS_PATH, PROTO_VER } from "./protocol.js";
 import type { OrgNode } from "./store.js";
@@ -59,6 +59,15 @@ test("★ 앱이 켤 수 없다고 알려 오면 더 기다리지 않고 그 까
   const id = "guest-wake-6", t = Date.now(), a = app(id, async () => { said.set(id, guest(id, "preparing", "starting")); setTimeout(() => said.set(id, guest(id, "needs-reboot")), 600); });
   assert.equal(await wakeGuest(guest(id), 8000, 400), false); a.close(); assert.ok(Date.now() - t < 3000, "끝까지 기다렸다"); assert.ok(Date.now() - t > 600, "켜는 중인데 그만두었다");
   said.set("guest-wake-7", guest("guest-wake-7", "off", "quit")); await assert.rejects(ensureGuestAwake(guest("guest-wake-7", "off", "sleeping")), (e: { status?: number; body?: { reason?: string } }) => e.status === 409 && e.body?.reason === "quit");
+});
+test("★ 이미 켜지는 중이면 켜질 때까지 기다린다. 잇달아 연 두 번째 세션이 거절되지 않는다", async () => {
+  const id = "guest-wake-9", starting = guest(id, "preparing", "starting"), a = app(id, async () => {}); said.set(id, starting); setTimeout(() => { void join(id).then(hello); }, 500);
+  assert.equal(await ensureGuestAwake(starting), true); a.close();
+});
+test("★ 미리 켜기 — 주인의 격리 실행만 부르고 기다리지 않는다", async () => {
+  const id = "guest-warm-1", t = Date.now(); calls = 0; const a = app(id, async () => { hello(await join(id)); }); said.set(id, guest(id)); said.set("mac", { ...guest("mac"), guest: null } as unknown as OrgNode); said.set("cut", { ...guest("cut"), enabled: false } as unknown as OrgNode);
+  await warmGuest("kim", id); assert.ok(Date.now() - t < 100, "켜질 때까지 붙잡았다"); for (let i = 0; !nodeOnline(id) && i < 100; i++) await pause(10); assert.equal(calls, 1); a.close();
+  for (const [who, node] of [["lee", id], ["kim", "mac"], ["kim", "cut"], ["kim", "없음"]]) await assert.rejects(warmGuest(who!, node!), (e: { status?: number }) => e.status === 404, `${who} ${node}`);
 });
 test("깨울 수 없는 상태면 부르지 않고 바로 까닭을 말한다", async () => {
   const id = "guest-wake-8", t = Date.now(); calls = 0; const a = app(id, async () => {}); for (const [state, reason] of [["off", "sleeping"], ["needs-consent", null], ["preparing", "download"]] as const) assert.equal(await wakeGuest(guest(id, state, reason)), false);

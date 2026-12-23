@@ -171,6 +171,7 @@ export const IPC_WEB = {
   GUEST_ENABLE: "lively-web:guest:enable",
   GUEST_PLATFORM: "lively-web:guest:platform",
   GUEST_TOOL: "lively-web:guest:tool",
+  GUEST_ACCOUNTS: "lively-web:guest:accounts",
   GUEST_DISABLE: "lively-web:guest:disable",
   GUEST_RESUME: "lively-web:guest:resume",
   GUEST_REMOVE: "lively-web:guest:remove",
