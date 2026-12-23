@@ -160,6 +160,20 @@ export function buildSlackBridgeManifest(o: { name?: string; botName?: string; d
   };
 }
 /**
+ * 라이블리 링크의 미리보기 카드만 다는 슬랙 앱 — 글을 읽는 권한이 없다(슬랙은 등록한 도메인의 링크만 알려 준다). domain 은 게이트웨이 호스트.
+ */
+export function buildSlackUnfurlManifest(domain: string): Record<string, unknown> {
+  return {
+    display_information: { name: "Lively Links", description: "라이블리 링크에 미리보기 카드를 답니다.", background_color: "#1f2937" },
+    features: { bot_user: { display_name: "lively-links", always_online: true }, unfurl_domains: [domain] },
+    oauth_config: { scopes: { bot: ["links:read", "links:write"] } },
+    settings: {
+      event_subscriptions: { bot_events: ["link_shared"] },
+      org_deploy_enabled: false, socket_mode_enabled: true, token_rotation_enabled: false,
+    },
+  };
+}
+/**
  * 슬랙이 매니페스트에 거는 규칙 중 우리가 채우는 칸의 것(docs.slack.dev/reference/app-manifest). 길이는 **UTF-8 바이트**로 잰다 —
  *  문서는 «characters» 라 적지만 실측은 바이트였다(한글 한 글자 = 3). 어긴 칸마다 한 줄, 없으면 빈 배열.
  */

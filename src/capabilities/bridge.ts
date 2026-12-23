@@ -18,7 +18,8 @@ import type { LivelyUser } from "../context.js";
 import { getApp, getActiveGrant } from "../org/store/apps.js";
 import { getMember } from "../org/store/members.js";
 import { serverDeclOf } from "../apps/app-server-config.js";
-import { buildSlackBridgeManifest, slackAppCreateUrl, slackManifestProblems } from "../org/credentials/slack-oauth.js";
+import { answersLinks, LINK_SHARED } from "../org/bridge/slack/unfurl-plan.js";
+import { buildSlackBridgeManifest, buildSlackUnfurlManifest, slackAppCreateUrl, slackManifestProblems } from "../org/credentials/slack-oauth.js";
 import { buildSlackAgentManifest } from "../org/credentials/slack-agent-app.js";
 import {
   BRIDGE_BOT_IDS_MAX, BRIDGE_EVENTS_MAX, BRIDGE_ID_RE, BRIDGE_PLACES_MAX, BRIDGE_TRANSPORTS, isSlackTransport, refLabel, sameRef, shortError,
@@ -98,6 +99,12 @@ const SETUP_SLACK_HTTP = [
   "4) 응답의 request_url 을 슬랙 앱의 Event Subscriptions 와 Interactivity 양쪽 Request URL 에 적는다(공개 주소가 있는 배포만).",
   "5) 대화 켜기 — org_bridge_set { id, conversation: { enabled: true } }. 끄면 곧바로 종전 경로로 돌아간다.",
   "6) 봇 이름 — 부를 때 쓰는 이름은 처음에 영문이고, 앱 설정의 App Home 에서 바꾸고 다시 설치해도 그대로다. 슬랙의 앱 관리(https://<워크스페이스>.slack.com/apps/<슬랙 앱 id>) ▸ 구성 ▸ 봇 사용자 ▸ 편집에서 바꾼다(한글 가능 · 관리자).",
+];
+const SETUP_SLACK_UNFURL = [
+  "슬랙에 붙은 라이블리 지식 · 프로젝트 · 태스크 링크에 미리보기 카드를 단다. 전원 공개인 것만, 다른 회사와 함께 쓰지 않는 채널에서만 단다. 슬랙 게스트와 라이블리에 가입하지 않은 사람도 그 채널에 있으면 카드를 본다 — 꺼리면 places 로 채널을 고른다. 게이트웨이 주소(관리 ▸ 게이트웨이 주소)가 먼저 정해져 있어야 한다.",
+  "1) 슬랙 앱 만들기 — slack_unfurl.create_url 을 열어 [Create] 한 뒤 Install to Workspace(봇 토큰 xoxb-). 앱 수준 토큰(xapp-)은 Basic Information ▸ App-Level Tokens 에서 권한 connections:write 로 만든다.",
+  "2) 금고에 넣기 — org_credential_set { kind: \"slack_bridge_app\", scope_key: \"<다리 id>\", secret: \"xapp-…\" } · { kind: \"slack_bridge_bot\", scope_key: \"<다리 id>\", secret: \"xoxb-…\" }.",
+  "3) 다리 만들기 — org_bridge_set { id, transport: \"slack_socket\", agent_only: true, events: [\"link_shared\"], app_token_ref: \"slack_bridge_app:<id>\", bot_token_ref: \"slack_bridge_bot:<id>\" }. app_id 가 있는 다리는 카드를 달지 않고 link_shared 를 그 앱으로 넘긴다.",
 ];
 const SETUP_WEBHOOK = [
   "1) 검증 비밀을 금고에 넣기 — 그 서비스가 주는 토큰 · 서명 비밀(채널톡: 웹훅 설정의 토큰 · 깃허브: Webhook secret) → org_credential_set { kind: \"bridge_webhook\", scope_key: \"<다리 id>\", secret }.",
@@ -268,6 +275,8 @@ export async function saveBridge(raw: Record<string, unknown>, user: LivelyUser)
     if (b.app_id && !(await getActiveGrant(b.app_id, m.id))) warnings.push(`run_as 구성원 '${b.run_as}' 이 앱 '${b.app_id}' 에 동의하지 않았습니다 — 그 사람이 앱을 한 번 열어 동의해야 run_as 작업이 시작됩니다`);
   }
   if (isSlackTransport(b.transport)) {
+    if (answersLinks(b)) warnings.push(`링크 카드는 ${b.places.length ? "고른 채널" : "봇이 닿는 모든 채널"}의 사람 모두가 봅니다 — 슬랙 게스트와 라이블리에 가입하지 않은 사람도 전원 공개 지식 · 프로젝트의 제목과 첫 문단을 봅니다${b.places.length ? "" : ". 꺼리면 places 로 채널을 고르세요"}`);
+    else if (b.events.includes(LINK_SHARED)) warnings.push(`app_id('${b.app_id}')가 있는 다리는 링크 카드를 달지 않습니다 — ${b.agent_only ? "에이전트만 받는 다리라 앱으로도 넘기지 않습니다" : "link_shared 를 그 앱으로 넘깁니다"}. 카드를 달려면 앱 없는 다리를 따로 만드세요`);
     if (b.run_as) {
       if (b.bot_events && !b.bot_ids.length) warnings.push("bot_ids 를 비워 두면 채널의 모든 봇 · 워크플로 글이 run_as 이름으로 돕니다 — 받을 워크플로의 bot_id 를 적으세요");
       if (!b.run_as_human && b.bot_events) warnings.push("run_as 작업은 자동화로 표시돼 AI 실행에 개인 구독은 못 쓰고 공용 시트나 워크스페이스 API 키를 씁니다 — 사람이 양식을 내고 답을 기다리는 워크플로만 bot_ids 로 골랐다면 run_as_human 을 켜면 사람의 질문으로 봅니다");
@@ -353,12 +362,15 @@ const orgBridges: Capability = {
     const manifest = buildSlackBridgeManifest();
     const problems = slackManifestProblems(manifest);
     const agent = buildSlackAgentManifest();
+    const gw = await gatewayUrl().catch(() => null);
+    const unfurl = gw ? buildSlackUnfurlManifest(new URL(gw).hostname) : null;
     return {
       bridges, count: bridges.length, transports: [...BRIDGE_TRANSPORTS],
-      setup: { slack_socket: SETUP_SLACK, slack_http: SETUP_SLACK_HTTP, webhook: SETUP_WEBHOOK },
+      setup: { slack_socket: SETUP_SLACK, slack_http: SETUP_SLACK_HTTP, slack_unfurl: SETUP_SLACK_UNFURL, webhook: SETUP_WEBHOOK },
       //  대화 방식에 맞춘 슬랙 앱(처리 중 표시 · 중단 단추 · 그룹 DM 까지) — 이미 쓰는 앱을 바꾸지 말고 새로 만든다.
       slack_agent: { manifest: agent, create_url: slackAppCreateUrl(agent) },
       slack: { manifest, create_url: problems.length ? null : slackAppCreateUrl(manifest), ...(problems.length ? { manifest_problems: problems } : {}), event_examples: [...BRIDGE_EVENT_EXAMPLES] },
+      slack_unfurl: unfurl ? { manifest: unfurl, create_url: slackAppCreateUrl(unfurl) } : null,
       webhook: { verify_kinds: [...WEBHOOK_VERIFY_KINDS], path: "/hooks/bridge/<id>" },
     };
   },

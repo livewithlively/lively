@@ -7,7 +7,7 @@ export let { db: itemsPool, q, one, withTx, audit, currentTenant, withTenant } =
 export let { actorOf, restOnly, restWork, str } = {} as BuiltinLively["toolkit"];
 export let {
   ENTRY_GENERATED, sourceKindOf, S_LIST_SEL, AUD_KEY_SQL, sourceVisSql, sourceVisWhere, resolveSourceViewer, PUBLIC_VIEWER,
-  distillableSql, listUndistilledSources, countUndistilledSources, ANNOTATION_HEAD, NOTE_HEAD, readSourceFile,
+  distillableSql, listUndistilledSources, countUndistilledSources, readableSources, namedSources, ANNOTATION_HEAD, NOTE_HEAD, readSourceFile,
 } = {} as BuiltinLively["sources"];
 export let {
   knowledgeVisWhere, hybridSearchKnowledge, listUnmappedKnowledge, moveKnowledgeCategory, assertKnowledgeAnnotatable, assertKnowledgeWritable,
@@ -27,7 +27,7 @@ export function connectCore(core: BuiltinLively): void {
   ({ actorOf, restOnly, restWork, str } = core.toolkit);
   ({
     ENTRY_GENERATED, sourceKindOf, S_LIST_SEL, AUD_KEY_SQL, sourceVisSql, sourceVisWhere, resolveSourceViewer, PUBLIC_VIEWER,
-    distillableSql, listUndistilledSources, countUndistilledSources, ANNOTATION_HEAD, NOTE_HEAD, readSourceFile,
+    distillableSql, listUndistilledSources, countUndistilledSources, readableSources, namedSources, ANNOTATION_HEAD, NOTE_HEAD, readSourceFile,
   } = core.sources);
   ({
     knowledgeVisWhere, hybridSearchKnowledge, listUnmappedKnowledge, moveKnowledgeCategory, assertKnowledgeAnnotatable, assertKnowledgeWritable,
