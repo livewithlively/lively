@@ -8224,7 +8224,7 @@
     },
     "org_distill_trial_start": {
      "scope": "admin",
-     "tool": "설명 dde871244e · 입력 14b3afc40e",
+     "tool": "설명 cd2daed547 · 입력 14b3afc40e",
      "rest": [
       "POST /api/ui/org/distillers/trial"
      ]
