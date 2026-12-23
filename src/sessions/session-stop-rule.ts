@@ -48,6 +48,7 @@ import type { ReportedState } from "../terminal/phase.js";
 import { listAllSessionStates, getSessionState, setSessionStopNote, markSessionLastRunState, type SessionState, type SessionStopNote, type StopQuestion, type SessionLastRunState } from "./session-state.js";
 import { listManagedSessions } from "./managed-sessions.js";
 import { getRuntimeConfig } from "../org/store.js";
+import { gatewayCapability } from "./gateway-capabilities.js";
 import { effectiveSessionReclaimPolicy, normalizeSessionReclaimPolicy, type SessionReclaimPolicy } from "./session-reclaim-policy.js";
 import { liveJobVerdicts, type JobVerdicts } from "./session-reaper.js";
 import { readQuotaWait } from "./session-quota-wait.js";
@@ -99,7 +100,7 @@ export type KeepWhy =
   | "stale-clock";
 /** 판정은 끄라는데 집행이 멈춘 이유(stopOne · 집행 상한 · 작업 판별 · 한도 자동 이어감 대기). */
 export type HoldWhy =
-  | "jobs" | "jobs-unknown" | "turn-now" | "answered" | "asking-now" | "viewing-now" | "capped" | "failed" | "busy-sweep"
+  | "jobs" | "jobs-unknown" | "turn-now" | "answered" | "asking-now" | "viewing-now" | "capped" | "failed" | "busy-sweep" | "moving"
   | "limit-wait" | "limit-unknown"
   | "reminded" | "remind-wait" | "remind-failed" | "remind-off" | "remind-screen";
 /** stop 의 `net` = #5043 상태 모름 안전망이 끈다(StopMinutes.unknownMin) — 그 밖의 끄기에는 이 칸이 아예 없다. */
@@ -346,6 +347,8 @@ export interface StopRuleDeps {
   remind?: (id: string, text: string, why: StaleWhy) => Promise<void>;
   sleep: (ms: number) => Promise<void>;
   now: () => number;
+  /** #6704 — 이 가운데 컴퓨터를 옮기기로 한 세션. 이동 장부가 없는 자리면 빈 목록이다. */
+  leaving: (ids: string[]) => Promise<string[]>;
   /** 다음 마감에 이 테넌트를 다시 판정하도록 깨움을 건다(시험은 끈다) */
   arm: (dueAtSec: number) => void;
   /**
@@ -507,6 +510,7 @@ function defaultDeps(): StopRuleDeps {
     remind: (id, text) => remindCentralSession(id, text),
     sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
     now: () => Date.now(),
+    leaving: async (ids) => (await gatewayCapability("trackedSession")?.leaving(ids)) ?? [],
     arm: (dueAtSec) => armStopTimer(dueAtSec),
   };
 }
@@ -558,6 +562,10 @@ export async function sweepSessionStopRule(over: Partial<StopRuleDeps> = {}): Pr
       due.push({ s, state: v.state, since: v.since, net: v.net === true, ...(v.stale ? { stale: v.stale } : {}) });
     }
     if (runWrites.length) await Promise.allSettled(runWrites);   // best-effort — 실행 상태 기록이 집행을 막지 않는다
+    //  #6704 — 컴퓨터를 옮기기로 한 세션은 옮기는 쪽이 끝낸다. 파일을 담는 사이 여기서 끄면 그 이동이 처음부터 다시 돈다.
+    const moving = new Set(await d.leaving(due.map((x) => x.s.id)).catch(() => []));
+    for (const x of due) if (moving.has(x.s.id)) { count("moving"); noteOldest("moving", x.s.id, nowSec - x.since); }
+    if (moving.size) due.splice(0, due.length, ...due.filter((x) => !moving.has(x.s.id)));
     //  ⑥ 하네스가 띄운 작업(셸·빌드)이 살아 있으면 끄지 않는다 — 회수기와 같은 판별자(#2652). 판정 자체가 실패하면 **이번 판은 아무것도 안 끈다**
     //   (회수기는 «방어를 멈추지 않으려고» 종전대로 진행하지만, 이 규칙은 메모리 압박 방어가 아니라 «끝난 것을 치우는» 일이라 한 판 미뤄도 된다).
     //   세션 하나를 판정하지 못했으면(프로브 실패·타임아웃·빈 표) **그 세션만** 이번 판에 안 끈다(jobs-unknown — 격리 리뷰: 회수기처럼 «작업 없음» 으로

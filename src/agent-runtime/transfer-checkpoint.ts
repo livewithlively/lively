@@ -2,7 +2,8 @@
 // 원본이 삭제·변경되면 재개를 보류한다. 저장 시점은 이전 실행권을 거두는 장부의 단일 UPDATE다.
 import { isDeepStrictEqual, promisify } from "node:util";
 import { zstdDecompress } from "node:zlib";
-import { one, q, withTx, type Db } from "../db/client.js";
+import { itemsPool, one, q, withTx, type Db } from "../db/client.js";
+import { logger } from "../log.js";
 import type { RunnerJob } from "../agent-jobs/runner.js";
 import { TRANSCRIPT_RAW_MAX } from "../agent-jobs/plan.js";
 import { currentWorkspaceId } from "./ports.js";
@@ -11,13 +12,15 @@ import { seatKey } from "./account-plan.js";
 import { accountId } from "../ai-accounts/choose.js";
 import { lockConversation, type Tx } from "./store.js";
 import { approvalAnswerText, choiceAnswerError, choiceAnswerText, inId } from "./plan.js";
-import type { Checkpoint, Transfer } from "./turn-transfer.js";
-import { inspectTranscript, isDigest, readJobArchive, runnerTranscript, sha256, versionOf, type FileDigest } from "./transfer-artifacts.js";
+import type { Attempt, Checkpoint, Seal, Transfer } from "./turn-transfer.js";
+import { inspectSession, inspectTranscript, isDigest, readJobArchive, runnerTranscript, sha256, versionOf, type FileDigest } from "./transfer-artifacts.js";
 
 export interface ProjectVersion { project:number|null; digest:string }
 export interface TurnReceipt {
   session:string; transcript:FileDigest; files:ProjectVersion;
   unknownWrites:number; runningJobs:number; conflicted:boolean;
+  /** 대화 곁에 따로 저장된 파일(긴 도구 결과, 하위 에이전트 기록). 내용은 확정 저장소에 있고 여기서는 판과 이름만 본다. */
+  side?:{digest:string; names?:string[]};
 }
 
 export interface VerifiedTurn {
@@ -30,6 +33,8 @@ export interface VerifiedTurn {
   inputSeq:number;
   pendingInputIds:readonly number[];
   openWaitIds:readonly string[];
+  /** 끊긴 턴에 전달했지만 결과를 확정하지 못한 입력. 순서대로 다시 전달한다. */
+  replayInputIds:readonly number[];
 }
 
 function check(ok:unknown):asserts ok {
@@ -38,42 +43,50 @@ function check(ok:unknown):asserts ok {
 
 // session_log 의 원본 바이트 길이, 각 조각의 연속성, 최종 파일 지문을 모두 맞춘다.
 // 화면용 session_msg나 최근 N줄만 담는 꼬리로 대신하지 않는다.
-async function boxLog(db:Db,m:Transfer,receipt:TurnReceipt) {
-  const a=m.from;
+// lost면 확정한 길이까지만 읽는다. 그 뒤에 올라온 줄은 끝나지 않은 턴이라 되감는다.
+async function boxLog(db:Db,a:Attempt,receipt:TurnReceipt,lost:boolean) {
   check(a.run===a.conversation && a.run.startsWith("box-") && receipt.session===a.run);
-  const node=a.place.kind==="node" ? a.place.id : "";
-  const box=await one(db,`SELECT b.claude_session_id AS conversation, b.project_id, b.auto_approve,
-      b.invites, b.read_only, b.flags, l.bytes
-    FROM org_session_state b JOIN session s ON s.session_id=b.claude_session_id
-      AND s.node_id=$2 AND s.owner=b.owner AND s.harness=b.harness AND s.parent_session_id IS NULL
+  // 원문이 어느 자리의 이름으로 있는지는 정해져 있지 않다. 새 자리로 옮겨 적다 멈췄을 수도, 옮겨 온 지점이라 앞자리에 있을 수도 있고, 전에 들른
+  // 자리에는 그때까지의 짧은 원문이 남아 있다. 이 세션이 다닌 자리에서 찾아 길이와 지문이 맞는 것만 쓴다.
+  const node=a.place.kind==="node" ? a.place.id : "", want=receipt.transcript.bytes;
+  for (const {bytes:_bytes,node_id:at,...scope} of await q(db,`SELECT b.claude_session_id AS conversation, b.project_id, l.bytes, l.node_id
+    FROM org_session_state b JOIN session s ON s.session_id=b.claude_session_id AND s.owner=b.owner AND s.harness=b.harness AND s.parent_session_id IS NULL
     JOIN session_log l ON l.node_id=s.node_id AND l.session_id=s.session_id
     WHERE b.id=$1 AND b.owner=$3 AND b.harness=$4 AND NOT b.incognito AND b.exited_at IS NULL
+      AND (s.node_id=$2 OR s.node_id IN (SELECT COALESCE(payload->e->'place'->>'id','') FROM org_execution_transfer, unnest(ARRAY['from','to']) e WHERE run_ref=$1))
+      AND (l.bytes=$5 OR $6 AND l.bytes>$5)
       AND b.superseded_by IS NULL AND NOT EXISTS (
         SELECT 1 FROM session_purged p WHERE p.node_id=s.node_id AND p.session_id=s.session_id)
-      AND NOT EXISTS (SELECT 1 FROM session child WHERE child.node_id=s.node_id AND child.parent_session_id=s.session_id)
-    FOR SHARE OF b,s,l`,[a.run,node,a.identity,a.harness]);
-  check(box && Number(box.bytes)===receipt.transcript.bytes);
+    ORDER BY s.node_id=$2 DESC, l.bytes=$5 DESC, l.bytes DESC LIMIT 8 FOR SHARE OF b,s,l`,[a.run,node,a.identity,a.harness,want,lost])) {
+    const transcript=await logHead(db,at,scope.conversation,want,lost).catch(()=>null);
+    // 초대·승인 방식·모델은 그 사이 바뀔 수 있고, 새 자리는 지금 값으로 연다. 대화와 프로젝트가 같은지만 고정한다.
+    if (transcript && sha256(transcript)===receipt.transcript.sha256) return {scope,transcript,at:String(at),toolFiles:new Map<string,Buffer>(),steps:null,layout:null};
+  }
+  throw Error("incomplete-transfer-checkpoint");
+}
+async function logHead(db:Db,node:string,conversation:string,want:number,lost:boolean):Promise<Buffer> {
   const chunks=await q(db,`SELECT at_offset, data, codec, COALESCE(raw_len,octet_length(data)) AS size
-    FROM session_log_chunk WHERE node_id=$1 AND session_id=$2 ORDER BY at_offset FOR SHARE`,[node,box.conversation]);
-  const transcript=Buffer.alloc(receipt.transcript.bytes);
+    FROM session_log_chunk WHERE node_id=$1 AND session_id=$2 AND at_offset<$3 ORDER BY at_offset FOR SHARE`,[node,conversation,want]);
+  const transcript=Buffer.alloc(want);
   let offset=0;
   for (const row of chunks) {
     const size=Number(row.size);
     check(Number(row.at_offset)===offset && Number.isSafeInteger(size) && size>0 &&
-      offset+size<=transcript.length && (row.codec===null || row.codec==="zstd"));
+      (offset+size<=want || lost) && (row.codec===null || row.codec==="zstd"));
     const data=Buffer.from(row.data);
     const buf=row.codec==="zstd" ? await promisify(zstdDecompress)(data,{maxOutputLength:size}) : data;
     check(buf.length===size);
     buf.copy(transcript,offset);
-    offset+=size;
+    offset=Math.min(want,offset+size);
   }
-  check(offset===transcript.length);
-  return {scope:box,transcript,toolFiles:new Map<string,Buffer>(),steps:null,layout:null};
+  check(offset===want);
+  return transcript;
 }
+/** 확정한 원문이 지금 어느 자리의 이름으로 있나. 노드의 번호이고 중앙이면 빈 글이다. 없으면 null. */
+export const logPlace=(m:Transfer):Promise<string|null>=>m.checkpoint?.seal ? boxLog(itemsPool,m.from,receiptOf(m.checkpoint),!!m.lost).then(x=>x.at,()=>null) : Promise.resolve(null);
 
 // #6667. 계정과 공개 범위는 실행기가 선택할 수 없다. 코어가 정한 각각의 판을 시도와 대조한다.
-async function jobLog(db:Db,m:Transfer,receipt:TurnReceipt,run:number) {
-  const a=m.from;
+async function jobLog(db:Db,a:Attempt,receipt:TurnReceipt,run:number) {
   check(!a.attempt.startsWith("job-") || receipt.session===a.attempt);
   const rows=await q(db,`SELECT j.transcript, j.transcript_bytes, j.transcript_conv AS conversation, j.steps,
       j.project_id, j.account_kind, j.account_member, j.shared_seat, j.id AS job_id, s.id AS segment, s.tools, s.account AS picked,
@@ -147,52 +160,95 @@ function approvalVersion(waits:Record<string,any>[],job:boolean,prior:number[]|u
   return {waiting,granted,approvals:versionOf(pinned)};
 }
 
-async function snapshot(db:Db,m:Transfer,receipt:TurnReceipt,through?:number) {
-  const a=m.from, run=inId("r",a.run);
-  check(a.workspace===currentWorkspaceId() && isDeepStrictEqual({...a,attempt:m.to.attempt,place:m.to.place},m.to));
+// pinned를 주면 그 지점이 고정한 입력·질문·동작만 견준다. 그 뒤에 생긴 것은 새 자리나 되감기가 다룬다.
+type Pin = {seal:Seal; inputSeq:number; approvals:string};
+const pinOf=(p:Checkpoint):Pin=>({seal:p.seal!,inputSeq:p.inputSeq,approvals:p.approvals});
+async function snapshot(db:Db,a:Attempt,receipt:TurnReceipt,o:{lost:boolean;pinned?:Pin;running?:boolean}) {
+  const run=inId("r",a.run), pin=o.pinned;
+  check(a.workspace===currentWorkspaceId());
   check(receipt.runningJobs===0 && receipt.unknownWrites===0 && receipt.conflicted===false &&
     Number.isSafeInteger(receipt.transcript.bytes) && receipt.transcript.bytes>0 &&
-    receipt.transcript.bytes<=TRANSCRIPT_RAW_MAX && isDigest(receipt.transcript.sha256) && isDigest(receipt.files.digest));
-  const {scope,transcript,toolFiles,steps,layout}=run ? await jobLog(db,m,receipt,run) : await boxLog(db,m,receipt);
+    receipt.transcript.bytes<=TRANSCRIPT_RAW_MAX && isDigest(receipt.transcript.sha256) && isDigest(receipt.files.digest) &&
+    (!receipt.side || isDigest(receipt.side.digest)));
+  const {scope,transcript,toolFiles,steps,layout}=run ? await jobLog(db,a,receipt,run) : await boxLog(db,a,receipt,o.lost);
   check((scope.project_id==null?null:Number(scope.project_id))===receipt.files.project);
   check(sha256(transcript)===receipt.transcript.sha256);
-  const {calls,tools}=inspectTranscript(a.harness,scope.conversation,transcript,toolFiles);
-  if (steps) check(steps.every(s=>calls.get(s.id)===s.name));
-  const recorded=await q(db,`SELECT op,attempt,done_at,intent_hash FROM org_execution_effect WHERE run_ref=$1 ORDER BY op FOR SHARE`,[a.run]);
+  let tools:string;
+  if (run) {
+    const seen=inspectTranscript(a.harness,scope.conversation,transcript,toolFiles);
+    if (steps) check(steps.every(s=>seen.calls.get(s.id)===s.name));
+    tools=seen.tools;
+  } else {
+    // 가리키는 파일이 모두 있는지는 처음 잴 때 본다. 다시 볼 때는 원문과 곁 파일의 지문이 같으면 된다.
+    const names=receipt.side?.names ?? (pin || receipt.side ? null : []);
+    tools=versionOf([inspectSession(a.harness,scope.conversation,transcript,names && new Set(names)).tools,receipt.side?.digest??null]);
+  }
+  // 앞선 복구가 되감은 동작(replay_of)은 이 시도의 일이 아니다. 끝을 알 수 없는 채로 남으므로 세지 않는다. 지금 복구가 새로 표시한 것은 번호로 갈린다.
+  // 백그라운드 작업이 남은 채 확정하면(running) 결과를 아직 모르는 동작의 바로 앞까지만 확정한다. 그 뒤의 동작은 끊겼을 때 확인하기 전에 되풀이하지 못한다.
+  const sure=o.running ? await one(db,"SELECT MIN(op)-1 AS op FROM org_execution_effect WHERE run_ref=$1 AND replay_of IS NULL AND done_at IS NULL",[a.run]) : null;
+  const recorded=await q(db,`SELECT op,attempt,done_at,intent_hash FROM org_execution_effect
+    WHERE run_ref=$1 AND ($2::bigint IS NULL OR op<=$2) AND replay_of IS NULL ORDER BY op FOR SHARE`,[a.run,o.lost?pin?.seal.ops??0:sure?.op??null]);
   // 도구 지문을 추가하기 전 저장한 체크포인트도 같은 판으로 계산한다.
   const effects=recorded.map(({intent_hash,...receipt})=>intent_hash===null ? receipt : {...receipt,intent_hash});
   check(effects.every(e=>e.done_at));
 
-  // 입력은 전체 순서와 읽음 상태를 함께 확인한다. 전송 중 끊긴 건을 임의로 미전송으로 바꾸지 않는다.
-  const inputs=run ? await q(db,`SELECT id,kind,text,attachments,sent_segment,sent_at,read_at FROM org_agent_run_input
-      WHERE run_id=$1 ORDER BY id FOR SHARE`,[run]) :
-    await q(db,`SELECT id,seq,kind,text,status,trust_ok FROM org_session_outbox WHERE session_id=$1 ORDER BY id FOR SHARE`,[a.run]);
-  check(inputs.every(x=>Number.isSafeInteger(Number(x.id)) && (run ? x.read_at || !x.sent_at :
-    ["delivered","queued","failed"].includes(x.status))));
-  const waits=run ? await q(db,`SELECT id,kind,state,ask,approval_id,answer,answered_by,answer_by,created_at,
-      (state='open' AND answer_by<=clock_timestamp()) AS expired
-    FROM org_agent_wait WHERE run_id=$1 ORDER BY id FOR SHARE`,[run]) :
-    await q(db,`SELECT id,kind,status AS state,slot,payload,created_at,resolved_at,
-       CASE WHEN status='done' THEN COALESCE(result,'{}'::jsonb)-'told' ELSE result END AS result
-      FROM org_session_ask
-      WHERE session_id=$1 AND member_id=$2 ORDER BY id FOR SHARE`,[a.run,a.identity]);
-  const prior=through===undefined ? undefined : m.checkpoint?.seal?.waiting;
-  const {waiting,granted,approvals}=approvalVersion(waits,!!run,prior,inputs.filter(x=>Number(x.id)>(through??Infinity)));
-  // 실행의 승인 횟수는 승인된 새 답 수만큼만 늘 수 있다. 비교용 지문만 계산한다.
-  const originalScope=run ? {...scope,approvals:scope.approvals-granted} : scope;
-  const cut=through===undefined ? inputs : inputs.filter(x=>Number(x.id)<=through);
-  const inputSeq=Number(cut.at(-1)?.id ?? 0);
-  const seal={v:1 as const,session:receipt.session,bytes:transcript.length,project:receipt.files.project,
-    scope:versionOf([originalScope,layout]),inputs:versionOf(cut),waiting};
+  const state=run ? await runState(db,run,scope,pin) : await boxState(db,a,o.lost,pin);
+  const {originalScope,granted:_granted,verified:rest,...pinned}=state;
+  const seal:Seal={v:1,session:receipt.session,bytes:transcript.length,project:receipt.files.project,
+    scope:versionOf([originalScope??scope,layout]),...pinned.seal,ops:Number(recorded.at(-1)?.op ?? 0),
+    ...(receipt.side?{side:receipt.side.digest}:{})};
   const fields={seal,attempt:a.attempt,transcript:receipt.transcript.sha256,files:receipt.files.digest,
-    approvals,tools:versionOf([tools,steps,effects,[...toolFiles].map(([name,b])=>[name,sha256(b)])]),
-    inputSeq,unknownWrites:0,runningJobs:0,conflicted:false};
-  const checkpoint:Checkpoint={...fields,id:versionOf([m.id,m.from,m.to,fields])};
-  const verified:VerifiedTurn={conversation:scope.conversation,transcript,toolFiles,inputSeq,
-    pendingInputIds:cut.filter(x=>run?!x.read_at:x.status==="queued")
-      .sort((x,y)=>run ? Number(x.id)-Number(y.id) : x.seq-y.seq || Number(x.id)-Number(y.id)).map(x=>Number(x.id)),
-    openWaitIds:waits.filter(w=>w.state==="open").map(w=>String(w.id))};
+    approvals:pinned.approvals,tools:versionOf([tools,steps,effects,[...toolFiles].map(([name,b])=>[name,sha256(b)])]),
+    inputSeq:pinned.inputSeq,unknownWrites:0,runningJobs:0,conflicted:false};
+  // 확정 지점은 원본 시도에만 묶인다. 목적지를 바꾸거나 단절 뒤에 이을 때도 같은 지점을 가리킨다.
+  const checkpoint:Checkpoint={...fields,id:versionOf([a,fields])};
+  const verified:VerifiedTurn={conversation:scope.conversation,transcript,toolFiles,inputSeq:pinned.inputSeq,...rest};
   return {checkpoint,verified,layout};
+}
+
+const ids=(rows:Record<string,any>[])=>rows.map(x=>Number(x.id));
+
+// 등록 실행. 입력은 전체 순서와 읽음 상태를 함께 확인한다. 전송 중 끊긴 건을 임의로 미전송으로 바꾸지 않는다.
+async function runState(db:Db,run:number,scope:Record<string,any>,pin?:Pin) {
+  const inputs=await q(db,`SELECT id,kind,text,attachments,sent_segment,sent_at,read_at FROM org_agent_run_input
+    WHERE run_id=$1 ORDER BY id FOR SHARE`,[run]);
+  check(inputs.every(x=>Number.isSafeInteger(Number(x.id)) && (x.read_at || !x.sent_at)));
+  const waits=await q(db,`SELECT id,kind,state,ask,approval_id,answer,answered_by,answer_by,created_at,
+      (state='open' AND answer_by<=clock_timestamp()) AS expired
+    FROM org_agent_wait WHERE run_id=$1 ORDER BY id FOR SHARE`,[run]);
+  const {waiting,granted,approvals}=approvalVersion(waits,true,pin?.seal.waiting,inputs.filter(x=>Number(x.id)>(pin?.inputSeq??Infinity)));
+  const cut=pin ? inputs.filter(x=>Number(x.id)<=pin.inputSeq) : inputs;
+  return {
+    // 실행의 승인 횟수는 승인된 새 답 수만큼만 늘 수 있다. 비교용 지문만 계산한다.
+    originalScope:{...scope,approvals:scope.approvals-granted},granted,approvals,
+    inputSeq:Number(cut.at(-1)?.id ?? 0),seal:{inputs:versionOf(cut),waiting},
+    verified:{pendingInputIds:ids(cut.filter(x=>!x.read_at)),replayInputIds:[] as number[],
+      openWaitIds:waits.filter(w=>w.state==="open").map(w=>String(w.id))},
+  };
+}
+
+// 사람 세션. 전달한 말은 대화 원문에 있고, 질문의 답은 중앙의 표에서 바로 읽는다. 둘 다 오래되면 정리되는 표라
+// 확정한 뒤에는 다시 견주지 않는다. 실행권을 넘기는 순간에만 잰 뒤로 달라진 것이 없는지 본다.
+// 아직 전달하지 않은 말은 새 자리가 입력함에서 그때의 값으로 읽는다.
+async function boxState(db:Db,a:Attempt,lost:boolean,pin?:Pin) {
+  const inputs=await q(db,`SELECT id,seq,kind,text,status FROM org_session_outbox WHERE session_id=$1 ORDER BY id FOR SHARE`,[a.run]);
+  check(lost || !inputs.some(x=>x.status==="sending"));
+  const given=(x:Record<string,any>)=>["delivered","sent","sending"].includes(x.status);
+  const order=(rows:Record<string,any>[])=>ids(rows.sort((x,y)=>x.seq-y.seq || Number(x.id)-Number(y.id)));
+  const queued=order(inputs.filter(x=>x.status==="queued"));
+  const waits=await q(db,`SELECT id,kind,status AS state,slot,payload,created_at,resolved_at,
+      CASE WHEN status='done' THEN COALESCE(result,'{}'::jsonb)-'told' ELSE result END AS result
+    FROM org_session_ask WHERE session_id=$1 AND member_id=$2 ORDER BY id FOR SHARE`,[a.run,a.identity]);
+  const verified={pendingInputIds:queued.filter(id=>!pin || id<=pin.inputSeq),openWaitIds:waits.filter(w=>w.state==="open").map(w=>String(w.id)),
+    replayInputIds:lost && pin ? order(inputs.filter(x=>given(x) && (Number(x.id)>pin.inputSeq || (pin.seal.queued??[]).includes(Number(x.id))))) : []};
+  if (pin) {
+    const {inputs:i,waiting,queued:was,queue}=pin.seal;
+    return {originalScope:undefined,granted:0,approvals:pin.approvals,inputSeq:pin.inputSeq,seal:{inputs:i,waiting,queued:was,queue},verified};
+  }
+  const {waiting,approvals}=approvalVersion(waits,false,undefined,[]);
+  return {originalScope:undefined,granted:0,approvals,inputSeq:Math.max(0,...ids(inputs)),verified,
+    seal:{inputs:versionOf(inputs.filter(given).map(x=>[Number(x.id),x.text])),waiting,queued,
+      queue:versionOf(inputs.filter(x=>x.status==="queued").map(x=>[Number(x.id),x.seq,x.kind,x.text]))}};
 }
 
 async function live(db:Db,m:Transfer,lock=true) {
@@ -209,11 +265,11 @@ async function beginRead(db:Tx,m:Transfer) {
 }
 
 export async function captureTurnCheckpoint(m:Transfer,receipt:TurnReceipt):Promise<Checkpoint|null> {
-  if (m.stage!=="reserved") return null;
+  if (m.stage!=="reserved" || !moved(m)) return null;
   try {
     const candidate=await withTx(async db=>{
       await beginRead(db,m);
-      const saved=await snapshot(db,m,receipt);
+      const saved=await snapshot(db,m.from,receipt,{lost:false});
       return await live(db,m)?saved:null;
     });
     if (!candidate) return null;
@@ -227,25 +283,37 @@ export async function captureTurnCheckpoint(m:Transfer,receipt:TurnReceipt):Prom
 function receiptOf(p:Checkpoint):TurnReceipt {
   check(p.seal?.v===1);
   return {session:p.seal.session,transcript:{bytes:p.seal.bytes,sha256:p.transcript},
-    files:{project:p.seal.project,digest:p.files},unknownWrites:p.unknownWrites,runningJobs:p.runningJobs,conflicted:p.conflicted};
+    files:{project:p.seal.project,digest:p.files},unknownWrites:p.unknownWrites,runningJobs:p.runningJobs,conflicted:p.conflicted,
+    ...(p.seal.side?{side:{digest:p.seal.side}}:{})};
+}
+
+// 턴이 끝난 자리에서 잰 값을 중앙 원본과 대조해 확정 지점으로 만든다. 이동이 없어도 턴마다 부른다(#6704).
+// 끊긴 뒤에는 이 지점만 근거가 된다. 중앙이 다 받지 못했거나 그 사이 새 입력이 나갔으면 만들지 않는다.
+export async function captureConfirmed(db:Db,a:Attempt,receipt:TurnReceipt):Promise<Checkpoint|null> {
+  try { return (await snapshot(db,a,receipt,{lost:false,running:true})).checkpoint; } catch { return null; }
 }
 
 // 이전 토큰을 거두기 직전에 같은 트랜잭션에서 다시 확인한다. 준비 후 들어온 입력도 이때는 충돌이다.
 export async function confirmTurnCheckpoint(db:Db,m:Transfer,p:Checkpoint) {
   try {
-    const saved=await snapshot(db,m,receiptOf(p));
+    const saved=await snapshot(db,m.from,receiptOf(p),m.lost ? {lost:true,pinned:pinOf(p)} : {lost:false});
     return isDeepStrictEqual(saved.checkpoint,p);
-  } catch { return false; }
+  } catch (e) {
+    logger.warn({move:m.id,session:m.from.run,err:(e as Error).message},"세션 이동: 확정한 내용을 중앙의 기록과 맞추지 못했다");
+    return false;
+  }
 }
+
+const moved=(m:Transfer)=>isDeepStrictEqual({...m.from,attempt:m.to.attempt,place:m.to.place},m.to);
 
 // 재기동에서도 장부 외에 프로세스 내 상태를 필요로 하지 않는다. 인계 뒤 추가된 입력은 원래 입력함에 남긴다.
 export async function restoreTurnCheckpoint(m:Transfer,files:ProjectVersion):Promise<VerifiedTurn|null> {
   const p=m.checkpoint;
-  if (!p || m.stage!=="starting" || m.stopping || !p.seal || p.files!==files.digest || p.seal.project!==files.project) return null;
+  if (!p || m.stage!=="starting" || m.stopping || !moved(m) || !p.seal || p.files!==files.digest || p.seal.project!==files.project) return null;
   try {
     const saved=await withTx(async db=>{
       await beginRead(db,m);
-      const candidate=await snapshot(db,m,receiptOf(p),p.inputSeq);
+      const candidate=await snapshot(db,m.from,receiptOf(p),{lost:!!m.lost,pinned:pinOf(p)});
       return isDeepStrictEqual(candidate.checkpoint,p) && await live(db,m) ? candidate : null;
     });
     if (!saved) return null;

@@ -280,6 +280,9 @@ export async function getOpt(name: string, opt: string): Promise<string> {
   try { return (await tmux(["show-options", "-t", name, "-v", opt])).trim(); } catch { return ""; }
 }
 
+/** #6704 — 이 프로세스가 말을 거는 tmux 서버(`소켓,서버 번호`). 판 안 프로세스의 TMUX 값과 앞부분이 같다. 서버가 없으면 undefined. */
+export const muxServer = (): Promise<string | undefined> => tmux(["display-message", "-p", "#{socket_path},#{pid}"]).then((o) => o.trim() || undefined, () => undefined);
+
 /**
  * #5332 — «안 적혔다» 와 «못 읽었다» 를 가른다. getOpt 는 둘 다 "" 로 접는데, codex 모드 표식(@box_runtime)에선 그 둘의 뜻이 반대다:
  *  안 적힘 = 표식 이전에 태어난 세션(그때 기본 app-server) · 못 읽음 = 세션이 없거나 중계가 잠깐 끊김(모른다).
