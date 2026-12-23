@@ -106,6 +106,6 @@ test("W3 배정과 같은 술어 — 스케줄러도 sandboxAvailable·isContext
   assert.match(code(read("src/node/task-scheduler.ts")), /const sandboxJob = sandboxAvailable\(\) && isContextJob\(t\);/);
 });
 test("W4 증류·분류·관리 액션이 맥락 잡 표지를 싣는다(안 실으면 위 갈래를 못 탄다)", () => {
-  for (const f of ["distill", "classify"]) assert.match(code(read(`src/scheduler/actions/${f}.ts`)), /execProfile: "context"/, f);
-  assert.match(code(read("src/scheduler/actions/manage.ts")), /execProfile: o\.repo \? null : "context"/);
+  for (const f of ["distill", "classify"]) assert.match(code(read(`apps/builtin/distill/server/jobs/${f}.ts`)), /execProfile: "context"/, f);
+  assert.match(code(read("apps/builtin/distill/server/jobs/manage.ts")), /execProfile: o\.repo \? null : "context"/);
 });

@@ -26,6 +26,7 @@ const memberCaps = await import(`${DIST}/capabilities/delivery/members.js`);
 const { createSession, userFromSession } = await import(`${DIST}/auth/sessions.js`);
 const { verifyDbToken } = await import(`${DIST}/org/store/tokens.js`);
 const { registry, capAllowed } = await import(`${DIST}/capabilities/index.js`);
+await (await import(`${DIST}/apps/builtin-tools.js`)).joinAppTools();   // 기본 앱의 도구까지 본다
 const { canAccessDbSource, hasAnyDbAccess } = await import(`${DIST}/context.js`);
 const { ROLE_GRANTS } = await import(`${DIST}/auth/permissions.js`);
 const upsertCap = memberCaps.membersCapabilities.find((c) => c.name === "org_member_upsert");
@@ -82,8 +83,8 @@ try {
   const s3 = await session(g);
   chk("G3a 게스트의 웹 세션 — 맥락 보기만 실린다", !!s3 && sameObj(s3.grants, { content: "read" }) && sameSet(s3.scopes, []), J(s3));
   chk("G3b 게스트 — 조회는 열리고(지식 · 분류체계) 변경 · 세션 · 코드 · 수집 · 증류는 닫힌다",
-    can(s3, "knowledge_get") && can(s3, "category_list") && !can(s3, "knowledge_save") && !can(s3, "browser_status") && !can(s3, "repo_file") && !can(s3, "org_distiller_list"),
-    J(["knowledge_get", "category_list", "knowledge_save", "browser_status", "repo_file", "org_distiller_list"].map((n) => [n, can(s3, n)])));
+    can(s3, "knowledge_get") && can(s3, "category_list") && !can(s3, "knowledge_save") && !can(s3, "browser_status") && !can(s3, "repo_file") && !can(s3, "org_distill_duty_list"),
+    J(["knowledge_get", "category_list", "knowledge_save", "browser_status", "repo_file", "org_distill_duty_list"].map((n) => [n, can(s3, n)])));
 
   // ── G4 구성원 역할 + 개별 권한 ──
   const m = `${P}member`;

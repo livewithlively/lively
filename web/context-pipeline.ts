@@ -60,10 +60,11 @@ function sourceLaneHealth(s: any): Health {
   const j = jobHealth(s.job, '지식으로 바꾸는');
   // 잡이 꺼졌는데 밀린 자료가 있으면 그게 가장 급한 사실이다 — 문구에 함께 싣는다.
   if (j) return { ...j, line: j.line + (s.backlog ? ` 들어온 자료 ${fmtNum(s.backlog)}건이 지식이 못 된 채 쌓여 있습니다.` : '') };
+  if (s.held) return { level: 'off', line: '증류를 맡은 에이전트가 멈춰 있어 자료가 기다립니다. 다시 일하게 하면 쌓인 자료부터 읽습니다.' };
   if (!s.configured) return { level: 'note', line: '무엇을 지식으로 남길지 정해 둔 기준이 없어, 전 자료를 한 기준으로 봅니다. 채널·팀마다 다르게 하려면 기준을 만드세요.' };
   //  전부 꺼 둔 것은 «멈춤» 이 아니다 — 켜진 증류기가 없으면 크론이 전 자료를 기본 기준 하나로 본다(distill.ts 폴백).
   //   종전 «모두 꺼져 있습니다»(off)는 사실과 반대로 읽혔다(#4194 적대검증). 멈추려면 자동 실행을 끈다.
-  if (!s.enabled) return { level: 'note', line: `켜 둔 증류기가 없어 전 자료를 기본 기준 하나로 봅니다(만든 것 ${s.configured}개는 꺼짐). 채널·팀마다 다르게 하려면 켜세요 — 아예 멈추려면 자동 실행을 끄세요.` };
+  if (!s.enabled) return { level: 'note', line: `켜 둔 증류 업무가 없어 전 자료를 기본 기준 하나로 봅니다(만든 것 ${s.configured}개는 꺼짐). 채널·팀마다 다르게 하려면 켜세요 — 아예 멈추려면 자동 실행을 끄세요.` };
   if (s.backlog > 1000) return { level: 'warn', line: `자료 ${fmtNum(s.backlog)}건이 아직 지식이 되지 못했습니다.` };
   if (s.backlog) return { level: 'note', line: `자료 ${fmtNum(s.backlog)}건이 지식이 되기를 기다립니다.` };
   return { level: 'ok', line: '밀린 자료가 없습니다.' };
@@ -92,18 +93,19 @@ function fillLaneHealth(s: any): Health {
   const rest = ` 미분류 지식 ${fmtNum(n)}건은 검색에도 안 잡힙니다.`;
   const j = jobHealth(s.job, '카테고리를 붙이는');
   if (j) return { ...j, line: j.line + rest };
+  if (s.held) return { level: 'off', line: `증류를 맡은 에이전트가 멈춰 있어 미분류 지식 ${fmtNum(n)}건이 기다립니다.` };
   // ⚠ 증류기 대수를 여기서 말해야 한다 — 종전 화면은 첫 화면에 "1시간마다 · 23분 전", 설정 화면에 "아직 분류기가 없습니다"가 동시에 떠
   //  둘 다 사실인데 합쳐 읽으면 모순이었다(어니스트 실박스 지적). 켜진 것 0개는 고장이 아니라 설계된 폴백(기본 기준 하나)이다 —
   //  **전부 꺼 둔 것도 같다**(classify.ts: 일하는 레인이 없으면 레거시 전역 경로). 종전 «모두 꺼져 있습니다 · 그대로 남습니다»(off)는 거짓이었다.
-  if (!s.enabled) return { level: 'note', line: `미분류 지식 ${fmtNum(n)}건에 기본 기준 하나로 카테고리를 붙이고 있습니다 — 출처·팀마다 기준을 나누려면 카테고리 붙이기 증류기를 만들거나 켜세요.` };
-  if (s.uncovered) return { level: 'warn', line: `켜진 카테고리 붙이기 증류기 어디에도 안 걸리는 지식이 ${fmtNum(s.uncovered)}건 있습니다 — 이대로면 영영 카테고리가 안 붙습니다.` };
+  if (!s.enabled) return { level: 'note', line: `미분류 지식 ${fmtNum(n)}건에 기본 기준 하나로 카테고리를 붙이고 있습니다 — 출처·팀마다 기준을 나누려면 카테고리 붙이기 업무를 만들거나 켜세요.` };
+  if (s.uncovered) return { level: 'warn', line: `켜진 카테고리 붙이기 업무 어디에도 안 걸리는 지식이 ${fmtNum(s.uncovered)}건 있습니다 — 이대로면 영영 카테고리가 안 붙습니다.` };
   return { level: 'note', line: `미분류 지식 ${fmtNum(n)}건에 카테고리가 붙기를 기다립니다.` };
 }
 
 /** 카테고리(기준표) — 단계가 아니라 증류가 고를 칸이자 점검의 잣대. 칸이 없으면 새 지식을 아예 저장할 수 없다(카테고리 필수). */
 function taxonomyHealth(t: any): Health {
   if (t && Number(t.categories) === 0) {
-    return { level: 'warn', line: '카테고리가 하나도 없습니다 — 새 지식은 카테고리가 있어야 저장되므로, 증류기도 AI 도 지식을 남길 수 없습니다.' };
+    return { level: 'warn', line: '카테고리가 하나도 없습니다 — 새 지식은 카테고리가 있어야 저장되므로, 증류도 AI 도 지식을 남길 수 없습니다.' };
   }
   if (t && t.no_definition) {
     return { level: 'warn', line: `카테고리 ${t.no_definition}개에 "무엇을 담는 칸인지"가 비어 있습니다 — 설명이 없으면 AI 도 어디에 넣을지 알 수 없습니다.` };

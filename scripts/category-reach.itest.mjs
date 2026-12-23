@@ -193,7 +193,8 @@ try {
 
   // ── C. 레인 목적지 — 저장 경로에서 실제로 막히나(순수 판정은 단위테스트가 본다) ──
   await step("⑧ 레인 목적지 — 없는 축·비활성 축은 저장 거절, 미지정은 검사 안 함", async () => {
-    const { upsertDistiller } = await import("../dist/org/store/ingest.js");
+    await (await import("../dist/apps/builtin-servers.js")).loadBuiltinServers();
+    const { upsertDistiller } = await import("../dist/builtin-apps/distill/server/distill/distiller-store.js");
     await upsertDistiller({ key: "lane-ok", target_category: "partners" }, "itest", "web");
     await upsertDistiller({ key: "lane-catchall", target_category: null }, "itest", "web");
     //  ★ 상태코드까지 본다. 평범한 Error 로 던지면 rest-util 이 500 «internal_error» 로 뭉개서

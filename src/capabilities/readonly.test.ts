@@ -2,8 +2,11 @@
 // 프레임워크 없음: 컴파일된 스크립트로 실행, assert throw = 실패.
 import assert from "node:assert/strict";
 import { registry, capMutates, isReadOnlyBlocked, READONLY_KEEP, registerMcpCapabilities } from "./index.js";
+import { joinAppTools } from "../apps/builtin-tools.js";
 import { readOnlyFromHeaders, incognitoFromHeaders, modeFromHeaders } from "../org/auth/agent-identity.js";
 import type { Capability } from "./types.js";
+
+await joinAppTools();   // 기본 앱의 도구까지 본다
 
 let pass = 0;
 const t = (name: string, fn: () => void): void => { fn(); pass++; console.log(`ok  ${name}`); };
@@ -30,7 +33,7 @@ const WRITES = [
   "category_update", "source_save",
 ];
 const READS = ["knowledge_get", "knowledge_list", "knowledge_grep"];
-const POST_BUT_READ = ["recall_route", "knowledge_recall", "knowledge_recall_result", "project_find_by_origin_v6", "repo_discover", "repo_check", "org_guide_preview", "org_distiller_preview", "session_project_context_applied", "file_url", "link_preview", "transfer_export_preview", "me_git_credential_lease"];
+const POST_BUT_READ = ["recall_route", "knowledge_recall", "knowledge_recall_result", "project_find_by_origin_v6", "repo_discover", "repo_check", "org_guide_preview", "org_distill_duty_preview", "session_project_context_applied", "file_url", "link_preview", "transfer_export_preview", "me_git_credential_lease"];
 const MCP_ONLY_READ = ["context_overview", "debt_list", "source_artifact"];
 const KEEP = ["broker_run", "delegate_run", "delegate_cancel"];
 
@@ -205,7 +208,7 @@ t("불변식: POST 마운트인데 읽기전용에서 안 막히는 집합 == �
     .sort();
   // ⚠ 이 목록이 늘어나는 건 **의도적 결정**이어야 한다 — POST 인데 읽기로 여는 건 예외이고,
   //  실수로 새면 쓰기 op 이 읽기전용 세션에서 조용히 통과한다. 늘릴 때는 "왜 읽기인가"를 여기 남긴다.
-  //  · org_guide_preview / org_distiller_preview — 본문이 커서(수천 자 draft·가이드 원문) GET 쿼리로
+  //  · org_guide_preview / org_distill_duty_preview — 본문이 커서(수천 자 draft·가이드 원문) GET 쿼리로
   //    못 보내는 **미리보기**. DB 를 안 건드리고 조립 결과만 돌려준다(#1419-B).
   //  · session_project_context_applied — 동적 주입 훅이 "이 revision 의 프로젝트 문맥을 stdout 에 실었다"고 알리는
   //    **전달 확인(ACK)**(#1867). 사용자 데이터가 아니라 진단값(applied_revision, 단조 증가)만 바뀌고, 읽기전용 세션에도
@@ -225,7 +228,7 @@ t("불변식: POST 마운트인데 읽기전용에서 안 막히는 집합 == �
   //    (browser_navigate·act·fill·eval·tabs·handoff)은 쓰기로 남아 읽기전용 세션에서 소거된다 — 사람이 열어 둔 탭을 볼 수만 있다.
   assert.deepEqual(notBlockedPost, [
     "broker_run", "browser_console", "browser_read", "browser_screenshot", "browser_status", "browser_text",
-    "delegate_cancel", "delegate_run", "file_url", "knowledge_recall", "knowledge_recall_result", "link_preview", "me_git_credential_lease", "org_distiller_preview", "org_guide_preview",
+    "delegate_cancel", "delegate_run", "file_url", "knowledge_recall", "knowledge_recall_result", "link_preview", "me_git_credential_lease", "org_distill_duty_preview", "org_guide_preview",
     "project_find_by_origin_v6", "recall_route", "repo_check", "repo_discover", "session_project_context_applied",
     "transfer_export_preview",
   ]);

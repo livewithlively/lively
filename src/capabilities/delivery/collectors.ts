@@ -21,8 +21,7 @@ import { discoverConnectorScope } from "../../connectors/discover.js";
 import { runAutoBackfillSweep } from "../../v6/embedding-backfill.js";
 import { itemsPool } from "../../db/client.js";
 import { ensureWikiRepoCollector } from "../../org/wiki-repo.js";
-import { ensureFigmaCommentsDistiller } from "../../org/distill/figma-preset.js";
-import { ensureZoteroPapersDistiller } from "../../org/distill/zotero-preset.js";
+import { emitToApps } from "../../apps/builtin-servers.js";
 import { managedMode } from "../../org/tenancy/state.js";
 import { privateNetworkRefusal } from "../../connectors/generic/url-guard.js";
 import { logger } from "../../log.js";
@@ -102,18 +101,9 @@ export const collectorsCapabilities: Capability[] = [
       // 인프로세스 해소 캐시 무효화 — 아래 discover·멤버 조회가 새 토큰을 즉시 쓰게(캐시는 원래 짧게 사는
       //  싱크 서브프로세스 전제라, 장수 게이트웨이에선 쓰기 시점에 리셋한다).
       resetConnectorConfigCache();
-      // #1881 F8 — 피그마 수집기를 만들면 그 자료를 지식으로 바꿀 증류기를 **꺼진 채로** 함께 준비한다.
-      //  왜 여기인가: 자료만 쌓이고 증류기가 0개면 수집은 성공하는데 지식이 한 줄도 안 는다(로컬 L3 와 같은 갭).
-      //  셀프서브 사용자는 '증류기'라는 단어를 모르므로 만들어 두기만 하고, 켜는 것은 표본을 본 사람이 한다.
-      //  best-effort — 증류기 준비 실패가 수집기 저장을 되돌리면 안 된다(수집이 본체다).
-      if (String((collector as { preset_key?: unknown }).preset_key ?? "") === "figma") {
-        try { await ensureFigmaCommentsDistiller({ actor: actorOf(user), source: "collector-upsert" }); }
-        catch (e) { logger.warn({ err: e }, "피그마 증류기 준비 실패(무시) — org_distiller_figma_ensure 로 다시 시도할 수 있다"); }
-      }
-      if (String((collector as { preset_key?: unknown }).preset_key ?? "") === "zotero") {
-        try { await ensureZoteroPapersDistiller({ actor: actorOf(user), source: "collector-upsert" }); }
-        catch (e) { logger.warn({ err: e }, "Zotero 증류기 준비 실패(무시) — org_distiller_zotero_ensure 로 다시 시도할 수 있다"); }
-      }
+      // #1881 F8 — 수집기를 만들면 그 자료를 지식으로 바꿀 준비도 함께 한다(증류 앱). 준비가 실패해도 수집기 저장은 되돌리지 않는다 — 수집이 본체다.
+      await emitToApps("collector.saved", { preset: String((collector as { preset_key?: unknown }).preset_key ?? ""), actor: actorOf(user) })
+        .catch((e) => logger.warn({ err: e }, "수집기 저장을 앱에 알리지 못했다(무시)"));
       return { collector };
     }, {
       id: z.number().int().positive().optional().describe("수정할 수집기 id(없으면 생성)"),
@@ -190,7 +180,7 @@ export const collectorsCapabilities: Capability[] = [
     }, {
       collector_ids: z.array(z.number().int().positive()).max(100).describe("지금 수집할 수집기 id"),
       distill_job_ids: z.array(z.string()).max(10).optional().describe("수집이 모두 끝난 뒤 돌릴 증류 자동 실행(org_cron id). 꺼진 잡은 건너뛴다"),
-      lanes_only: z.boolean().optional().describe("true 면 이번 증류는 켜진 증류기 몫만 낸다 — 맡은 증류기가 없는 자료는 뺀다(cron_run_now 의 lanes_only 와 같다)"),
+      lanes_only: z.boolean().optional().describe("true 면 이번 증류는 켜진 증류 업무 몫만 낸다 — 맡은 증류 업무가 없는 자료는 뺀다(cron_run_now 의 lanes_only 와 같다)"),
     }),
 
   restWork("org_collector_discover", "수집기 스코프 목록 조회",

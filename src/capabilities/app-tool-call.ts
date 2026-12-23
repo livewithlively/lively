@@ -15,6 +15,7 @@ import type { LivelyUser } from "../context.js";
 import { capAllowed } from "./cap-permission.js";
 import { cappedGrantsField } from "../auth/permissions.js";
 import { viewerOf } from "./principal.js";
+import { currentToolName } from "../mcp/tool-names.js";
 import { requireAppTool } from "../apps/principal.js";
 import {
   grantableOf, grantGap, needsRegrant, regrantMessage, regrantScopePhrase, regrantToolPhrase, scopeNeedsRegrant,
@@ -81,9 +82,10 @@ export { CONSENT_REQUIRED };
  *  앱 주소의 `/_lively/*`(apps/app-front-api.ts, #4482)가 **같은 판정**을 탄다. 결과는 그 도구의 결과 그대로.
  *  opts.address — 앱 주소로 들어온 호출이면 그 주소의 판(pub|draft): 선언(도구 · 표)을 사람이 아니라 주소의 판에서 읽는다(Viewer.address).
  */
-export async function runAppTool(member: LivelyUser, appId: string, name: string, rawArgs: unknown,
+export async function runAppTool(member: LivelyUser, appId: string, asked: string, rawArgs: unknown,
   opts: { source: AppScreenSource; address?: "pub" | "draft"; sessionId?: string }): Promise<unknown> {
   if (!member?.userId) throw new HttpError(401, "인증이 필요합니다");
+  const name = currentToolName(asked);   // 옛 이름으로 불러도 아래의 모든 판정은 지금 이름으로 한다
   if (BRIDGE_DENY.test(name)) throw new HttpError(403, `이 도구는 앱 UI 에서 호출할 수 없습니다: ${name}`);
   //  앱을 보는 사람(앱 공개범위 판정용) — 아래 핸들러 ctx 의 viewer(데이터 공개범위 · 문자열)와 다르다.
   const appViewer = { userId: member.userId, scopes: member.scopes ?? [], ...(opts.address ? { address: opts.address } : {}) };

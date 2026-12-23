@@ -1,4 +1,4 @@
-// 암호 관리(#5918) — 서버가 잠그고(src/vault/seal.ts) 데스크톱 메인이 연다(desktop/main/vault-device.mjs). 두 쪽이 같은 규칙인가.
+// 암호 관리(#5918) — 서버가 잠그고(apps/builtin/passwords/server/seal.ts) 데스크톱 메인이 연다(desktop/main/vault-device.mjs). 두 쪽이 같은 규칙인가.
 //  실행: npm run build && node scripts/vault-seal-parity.test.mjs   (dist 가 없으면 건너뛴다)
 //  S1 잠근 값을 그 기기만 연다 · S2 다른 기기 앞 상자 · 바꿔 낀 상자 · 만료는 못 연다 · S3 서명(요청 · 등록)을 서버가 확인한다
 //  S4 열쇠 파일 — 다시 읽어도 같은 열쇠 · 키체인 없으면 만들지 않음 · 못 열면 갈아엎지 않음 · 깨진 파일은 알린다
@@ -12,9 +12,9 @@ import { fileURLToPath } from "node:url";
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 let pass = 0;
 const ok = (n) => { pass++; console.log(`ok  ${n}`); };
-if (!existsSync(join(root, "dist/vault/seal.js"))) { console.log("vault-seal-parity: dist 없음 — 건너뜀(빌드 뒤 돈다)"); process.exit(0); }
-const S = await import(join(root, "dist/vault/seal.js"));
-const D = await import(join(root, "desktop/main/vault-device.mjs"));
+if (!existsSync(join(root, "dist/builtin-apps/passwords/server/seal.js"))) { console.log("vault-seal-parity: dist 없음 — 건너뜀(빌드 뒤 돈다)"); process.exit(0); }
+const S = await import(new URL("../dist/builtin-apps/passwords/server/seal.js", import.meta.url).href);
+const D = await import(new URL("../desktop/main/vault-device.mjs", import.meta.url).href);
 
 const memIo = (opts = {}) => {
   let file = opts.file ?? null;
@@ -125,17 +125,17 @@ assert.match(host, /t\.aiEvalAt \|\| \(origin && evalOrigins\.has\(origin\)\)/);
 assert.match(host, /case 'screenshot': return withTab\(S, a, false, \(t\) => \{\n[^\n]*\n\s+if \(t\.secretAt\) throw new Error\(SECRET_LOCK_MSG\);/);
 assert.match(host, /sessionStorage\.setItem\(EVAL_ORIGINS_KEY/);
 ok("W2 화면 — 넣은 탭의 eval · 화면 찍기 막기 · eval 한 탭 · 출처(새로고침 뒤에도)에는 넣지 않기");
-const gate = readFileSync(join(root, "src/vault/gate.ts"), "utf8");
-const routes = readFileSync(join(root, "src/vault/routes.ts"), "utf8");
+const gate = readFileSync(join(root, "apps/builtin/passwords/server/gate.ts"), "utf8");
+const routes = readFileSync(join(root, "apps/builtin/passwords/server/routes.ts"), "utf8");
 assert.ok(!/firstDevice|first-device/.test(gate + routes), "첫 기기 예외가 없다");
-assert.match(routes, /if \(h\.via !== "session"\) throw new HttpError\(403, REGISTER_NEEDS_SESSION\);/);
+assert.match(routes, /if \(h\.via !== "session"\) throw lively\.error\(403, REGISTER_NEEDS_SESSION\);/);
 ok("W3 새 열쇠 등록은 웹 로그인 세션에서만(토큰 이름표 · 기기 서명으로는 새 열쇠를 못 올린다)");
 const main = readFileSync(join(root, "desktop/main/main.mjs"), "utf8");
 const fill = main.slice(main.indexOf("ipcMain.handle(IPC_WEB.VAULT_FILL"), main.indexOf("// 웹 칸 페이지 대화상자(#5883) — 게이트웨이 화면만"));
 assert.ok(fill.indexOf("did-start-navigation") > 0 && fill.indexOf("moved") < fill.indexOf("await wc.insertText"));
 assert.ok(/if \(!d\.ok \|\| moved \|\| !c\?\.ok\) return/.test(fill) && fill.lastIndexOf("fillUrlDecision") < fill.indexOf("await wc.insertText"));
 ok("W4 메인 — 치기 바로 앞에서 주소 · 칸 · 이동을 다시 본다");
-const pwUi = readFileSync(join(root, "web/v2/passwords.ts"), "utf8");
+const pwUi = readFileSync(join(root, "apps/builtin/passwords/ui/app.ts"), "utf8");
 //  DOM append · replaceChildren 은 null 을 글자 «null» 로 넣는다 — 빌 수 있는 자리가 든 호출은 kids() 로 거른다(화면에 «null» 이 뜨던 것).
 //  2026-12-05 v2 화면: 빌 수 있는 자리는 el() · replaceKids() 의 자식으로만 넣는다(둘 다 null 을 건너뛴다).
 //   DOM 의 append · replaceChildren 을 직접 부를 땐 맨 바깥 인자에 «… ? … : null» · «&& …» 가 없어야 한다(괄호 깊이를 세어 맨 바깥만 본다).

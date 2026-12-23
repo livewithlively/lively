@@ -52,17 +52,18 @@ export interface SessionMetaValues {
 
 /**
  * (순수) 세션 표식 목록 — 한 묶음으로 보낼 set-option 들. **전부 같은 세션을 지목한다**(묶음 라우팅 불변식, tmux-exec.ts #3668).
- *  순서·값은 #3537 이 createSession 에 인라인으로 두던 목록 그대로다(값 표현은 encodeOptJson — #1541).
+ *  psmux는 하나씩 저장한다. 실행 방식을 먼저 기록하고 입력 경로와 폴더가 정해진 뒤 소유자에게 노출한다.
  */
 export function sessionMetaCmds(id: string, v: SessionMetaValues): TmuxCmd[] {
+  const owner: TmuxCmd = ["set-option", "-t", id, "@box_owner", v.owner];
   return [
-    ["set-option", "-t", id, "@box_owner", v.owner],
+    ...(!v.runtime ? [owner] : []),
+    ...(v.runtime ? [["set-option", "-t", id, "@box_runtime", v.runtime] as TmuxCmd] : []),
     ["set-option", "-t", id, "@box_label", v.label],
     ["set-option", "-t", id, "@box_harness", v.harness],
-    //  ★ #2439 — 이 세션이 **어느 모드로 떴나**. 배달·화면이 같은 값을 봐야 판정이 갈리지 않는다.
-    ...(v.runtime ? [["set-option", "-t", id, "@box_runtime", v.runtime] as TmuxCmd] : []),
     ["set-option", "-t", id, "@box_kind", v.kind],   // #2162 — 종류(@box_* 와 같은 자리·같은 규약)
     ...(v.dir ? [["set-option", "-t", id, "@box_dir", v.dir] as TmuxCmd] : []),
+    ...(v.runtime ? [owner] : []),
     ["set-option", "-t", id, "@box_auto", v.autoApprove ? "1" : "0"],
     ["set-option", "-t", id, "@box_flags", encodeOptJson(v.flags)],
     ["set-option", "-t", id, "@box_invites", encodeOptJson(v.invites)],
@@ -129,7 +130,7 @@ export function needsMetaHeal(i: { harnessRaw: string; row: { owner?: string | n
  *   비어 있으니 게이트웨이 가시성 판정(`nodeSessionVisible`: 소유자·초대)에서 **주인에게도 안 보인다.** 그 사이 DB 행은
  *   «중단됨» 으로 떠서 사람은 «살아 있는 세션이 회수됐다» 로 겪는다(실측 2026-09-11 box-sangmin-yoon-d78e541c).
  *  그래서 스냅샷 쪽에서는 tmux 원시 하네스 대신 **행의 소유자 칸**을 표지로 쓴다 — 노드엔 DB 가 없어 그 칸이 곧
- *   tmux `@box_owner` 이고, 모든 생성 경로가 표식 묶음의 **첫** 명령으로 박는 값이다.
+ *   tmux `@box_owner` 이고, 이 값이 없으면 소유자가 세션을 볼 수 없다.
  *  ① DB 행 있음 · 소유자 있음 ② 그 행이 **박스 세션**이다(`node_id` 없음 — 멤버 PC 노드 세션의 tmux 는 게이트웨이가
  *   칠 수 없다) ③ 스냅샷 행의 소유자가 비었다 ④ 상시세션이 아니다.
  */

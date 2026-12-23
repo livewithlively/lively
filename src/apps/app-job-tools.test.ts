@@ -3,6 +3,7 @@
 //  행 번호는 사양 T3~T10(도구 허용 목록 사양). 이게 틀리면: 공개 판을 보는 사람의 작업이 초안의 목록으로(또는 그 반대로) 도구를 얻거나,
 //  손상된 매니페스트가 «좁히지 않음» 으로 읽혀 앱 동의 전체(store_sql 등)가 에이전트에게 열리거나, 이어받기가 앞 대화보다 넓은 도구로 잇는다.
 import assert from "node:assert/strict";
+import { addFormerNames } from "../mcp/tool-names.js";
 import { narrowAllowlist, resolveJobTools, toolsOf, type JobToolsDeps } from "./app-job-tools.js";
 import { appViewFor, type Viewer } from "./visibility.js";
 import { asPublished } from "./app-view.js";
@@ -123,6 +124,8 @@ await t("T10 둘 다 있으면 겹치는 것만 — 첫째 목록의 순서", ()
 
 await t("T10 빈 목록과 합치면 빈 목록 — 어느 쪽이 비어도", () => {
   assert.deepEqual(narrowAllowlist([], ["store_sql"]), []);
+  addFormerNames("duty_list", ["maker_list"]);
+  assert.deepEqual([narrowAllowlist(["maker_list"], ["duty_list"]), narrowAllowlist(["duty_list"], ["maker_list"])], [["maker_list"], ["duty_list"]], "이름이 바뀐 도구는 어느 이름으로 적혔든 겹친다");
   assert.deepEqual(narrowAllowlist(["store_sql"], []), []);
   assert.deepEqual(narrowAllowlist([], null), []);
   assert.deepEqual(narrowAllowlist(null, []), []);

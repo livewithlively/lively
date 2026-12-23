@@ -381,8 +381,8 @@ function renderMap(host: HTMLElement, d: TaxonomyData, reload: () => void): void
     grpSel.value = groupsSorted.some((g) => g.key === groupKey) ? groupKey : '';
     const shouldIn = el('textarea', { id: 'txd-sh', rows: '6', maxlength: '8000', placeholder: '이 분류가 무엇을 담고, 무엇은 옆 분류로 가는지' }) as HTMLTextAreaElement;
     shouldIn.value = c ? String(c.should || '') : '';
-    const count = el('div', { class: 'sub', text: `증류기가 이 글로 판정합니다 · 400~600자 권장 · 지금 ${shouldIn.value.length}자` });
-    shouldIn.addEventListener('input', () => { count.textContent = `증류기가 이 글로 판정합니다 · 400~600자 권장 · 지금 ${shouldIn.value.length}자`; });
+    const count = el('div', { class: 'sub', text: `증류할 때 이 글로 판정합니다 · 400~600자 권장 · 지금 ${shouldIn.value.length}자` });
+    shouldIn.addEventListener('input', () => { count.textContent = `증류할 때 이 글로 판정합니다 · 400~600자 권장 · 지금 ${shouldIn.value.length}자`; });
     const descIn = el('input', { id: 'txd-ds', type: 'text', maxlength: '2000', value: c ? String(c.description || '') : '', placeholder: '목록에 보일 짧은 설명' }) as HTMLInputElement;
     const linked = new Set((c && Array.isArray(c.repos) ? c.repos : []) as string[]);
     const repoNames = [...new Set([...(side?.repos || []), ...linked])];
@@ -504,7 +504,7 @@ function renderMap(host: HTMLElement, d: TaxonomyData, reload: () => void): void
     el('div', { class: 'v2-tx-body' },
       !d.cats.length ? el('div', { class: 'v2-tx-empty' },
         el('b', { text: '아직 분류가 없어요' }),
-        el('p', { text: '분류는 지식과 프로젝트가 붙는 칸입니다. 분류마다 정의를 적어 두면 증류기가 그 기준으로 지식을 보냅니다.' })) : null,
+        el('p', { text: '분류는 지식과 프로젝트가 붙는 칸입니다. 분류마다 정의를 적어 두면 자료를 증류할 때 그 기준으로 지식을 나눕니다.' })) : null,
       edit ? el('p', { class: 'v2-tx-edit-hint', text: '구조 편집 중 · 묶음 이름과 뜻은 왼쪽 칸에서 바로 고치고, 분류는 끌어서 다른 묶음에 놓거나 눌러서 설정을 엽니다.' }) : null,
       el('div', { class: 'v2-tx-lanes' }, ...laneEls),
       edit ? el('div', { class: 'v2-tx-addg' }, el('button', { class: 'v2-tx-btn', type: 'button', text: '＋ 묶음 추가', onclick: addGroup })) : null)));
@@ -606,7 +606,7 @@ function renderDetail(host: HTMLElement, d: TaxonomyData, id: number, hooks: Tax
       should ? el('button', { class: 'lnk', type: 'button', text: dOpen ? '접기' : '펼치기', onclick: () => { if (dOpen) defOpen.delete(id); else defOpen.add(id); repaint(); } }) : null),
     //  여백은 바깥 칸이, 세 줄 자르기는 안쪽 글이 맡는다(한 칸이 둘 다 하면 넷째 줄이 여백 자리에 반쯤 보인다).
     should ? el('div', { class: 'txt' }, el('p', { class: dOpen ? '' : 'clamp', text: should }))
-      : el('div', { class: 'txt none' }, el('p', { text: '정의가 없어요. 증류기가 이 분류로 지식을 보낼 기준이 없습니다.' })));
+      : el('div', { class: 'txt none' }, el('p', { text: '정의가 없어요. 자료를 증류할 때 이 분류로 보낼 기준이 없습니다.' })));
 
   // 연결 그림
   const tcs = kn && kn.rows ? typeCounts(kn.rows) : null;

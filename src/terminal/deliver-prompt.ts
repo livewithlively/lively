@@ -9,7 +9,8 @@
 import { gatewayCapability } from "../sessions/gateway-capabilities.js";
 import { HttpError } from "../http/rest-util.js";
 import { logger } from "../log.js";
-import { codexChatMode } from "./codex-chat-mode.js";
+import { codexChatMode, CODEX_STAMP_APP_SERVER, CODEX_STAMP_TMUX } from "./codex-chat-mode.js";
+import type { SessionInfo } from "./catalog.js";
 import { sessionRuntimeMode } from "./session-runtime-mode.js";
 
 /**
@@ -280,8 +281,19 @@ async function promptStopDeps(): Promise<PromptStopDeps> {
   };
 }
 
+type CreatedNodeSession = Pick<SessionInfo, "id" | "harness" | "runtimeRaw">;
+
+// 노드가 설정을 기록하는 도중 보낸 목록에는 하네스가 아직 shell로 보일 수 있다.
+// 보류한 첫 입력에만, 방금 만든 바로 그 세션의 생성 응답으로 경로를 확정한다.
+export function createdCodexStamp(sessionId: string, created?: CreatedNodeSession): string | undefined {
+  if (created?.id !== sessionId || created.harness !== "codex") return undefined;
+  const stamp = created.runtimeRaw;
+  return stamp === CODEX_STAMP_TMUX || stamp === CODEX_STAMP_APP_SERVER ? stamp : undefined;
+}
+
 export async function deliverPrompt(sessionId: string, text: string, opts?: {
   owner?: string | null; nodeId?: string | null; firstPromptTrustOk?: boolean;
+  createdNodeSession?: CreatedNodeSession;
 }): Promise<DeliverResult> {
   if (!text.trim()) throw new HttpError(400, "보낼 내용이 없습니다");
   const owner = opts?.owner ?? null;
@@ -299,7 +311,8 @@ export async function deliverPrompt(sessionId: string, text: string, opts?: {
   // 로컬은 살아 있는 tmux 옵션이 정본이고, 원격 노드는 노드 스냅샷이 정본이다. 종전에는 원격 세션에도 로컬
   // tmux 옵션만 물어 빈 하네스를 얻었고, Codex app-server 분기를 건너뛰어 아래 send-keys 가 셸에 프롬프트를 쳤다.
   // 노드 스냅샷에 값이 있으면 DB를 읽지 않는다 — 원격 전달은 DB 장애 때도 기존처럼 동작해야 한다.
-  const observedHarness = nodeId
+  const createdStamp = nodeId ? createdCodexStamp(sessionId, opts?.createdNodeSession) : undefined;
+  const observedHarness = createdStamp ? "codex" : nodeId
     ? (await import("../node/registry.js")).nodeSessionHarness(nodeId, sessionId)
     : await sessionHarnessKey(sessionId);
   const harnessKey = observedHarness || (await loadState())?.harness || "";
@@ -418,16 +431,16 @@ export async function deliverPrompt(sessionId: string, text: string, opts?: {
   }
   const kept = opts?.firstPromptTrustOk === undefined ? await queueTracked(sessionId, text) : null;
   if (kept) return kept;
-  return sendToNode(nodeId, sessionId, text, { owner, harnessKey, firstPromptTrustOk: opts?.firstPromptTrustOk });
+  return sendToNode(nodeId, sessionId, text, { owner, harnessKey, createdStamp, firstPromptTrustOk: opts?.firstPromptTrustOk });
 }
 
 /** 노드 세션에 말을 보낸다 — 대화 런타임과 PTY 중 어느 쪽인지 위 헬퍼(deliverPromptToNode) 한 곳에서 가른다. */
-export async function sendToNode(nodeId: string, sessionId: string, text: string, opts: { owner?: string | null; harnessKey?: string; firstPromptTrustOk?: boolean } = {}): Promise<DeliverResult> {
+export async function sendToNode(nodeId: string, sessionId: string, text: string, opts: { owner?: string | null; harnessKey?: string; createdStamp?: string; firstPromptTrustOk?: boolean } = {}): Promise<DeliverResult> {
   const { nodeRpc, nodeSessionHarness } = await import("../node/registry.js");
   const harnessKey = opts.harnessKey ?? (nodeSessionHarness(nodeId, sessionId) || (await getSessionState(sessionId))?.harness || "");
   const owner = opts.owner ?? null;
   const { injectPrompt } = await import("../node/session-inject.js");
-  return deliverPromptToNode({ harness: harnessKey, stamp: await nodeSessionStamp(nodeId, sessionId) }, {
+  return deliverPromptToNode({ harness: harnessKey, stamp: opts.createdStamp ?? await nodeSessionStamp(nodeId, sessionId) }, {
     chatSend: () => nodeRpc(nodeId, "chatSend", { id: sessionId, text, harness: harnessKey }),
     inject: opts.firstPromptTrustOk === undefined
       ? () => injectPrompt(sessionId, text, { harness: harnessKey, nodeId })

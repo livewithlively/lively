@@ -23,7 +23,7 @@ import { stageHealthLevels } from './context-pipeline.js';
 import { presetSvcKey, svcTile } from './svc-icons.js';
 import { svcLogo } from './svc-logos.js';
 import { appGlassIcon } from './v2/glass-icon.js';   // 리프 모듈(#3830) — 셸 레지스트리를 물지 않는다
-import { confirmDistillRun } from './distill-run-check.js';   // #5235 기본 기준으로 함께 나갈 자료를 누르기 전에
+import { askAppUi } from './app-ui.js';
 import { runsPanel, type RunFilter } from './context-runs.js';   // #4172 지도 아래 「자동 실행」(#4135 3판 — 날짜·기간·자세히 보기)
 import { icon as lineIcon } from './v2/icons.js';
 import { AI_LOGO, AI_BRAND, AI_ORDER } from './lib/ai-logos.js';   // #5147 AI 세션 역의 실물 — 이 계정에 연결된 AI 로고
@@ -206,11 +206,15 @@ export async function renderContextMap(box: HTMLElement, blind?: Promise<HTMLEle
   const mcCollect = machine({ href: mcCollectHref, name: '수집기', s: fmt(st.collect?.configured) + ' · 켜짐 ' + fmt(st.collect?.enabled),
     pill: collectOn ? '켜짐' : '꺼짐', k: collectOn ? 'ok' : 'dn', live: collectOn, sched: jobLine(st.collect?.job), filter: 'c' });
   const distillOn = Number(st.distill?.enabled || 0) > 0 && !!st.distill?.job?.any_enabled;
-  const mcDistill = machine({ href: mcDistillHref, name: '증류기', s: fmt(st.distill?.configured) + ' · 켜짐 ' + fmt(st.distill?.enabled),
-    pill: pending ? '승인 ' + fmt(pending) + ' 대기' : (distillOn ? '켜짐' : '꺼짐'), k: pending ? 'warn' : (distillOn ? 'ok' : 'dn'), live: distillOn, sched: jobLine(st.distill?.job),
+  const held = st.distill?.held === true;   // 증류를 맡은 에이전트가 멈춰 있다
+  const mcDistill = machine({ href: mcDistillHref, name: '증류', s: fmt(st.distill?.configured) + (held ? ' · 기다리는 중' : ' · 켜짐 ' + fmt(st.distill?.enabled)),
+    pill: pending ? '승인 ' + fmt(pending) + ' 대기' : (distillOn ? '켜짐' : held ? '멈춤' : '꺼짐'), k: pending ? 'warn' : (distillOn ? 'ok' : 'dn'), live: distillOn, sched: held ? '담당 에이전트가 멈춤' : jobLine(st.distill?.job),
     filter: 'd' });
   //  사각지대 배지는 다 읽히면 제자리(안내 문구 앞)에 선다 — 그 수를 세는 데 시간이 걸려도 지도는 먼저 선다(#5147).
-  void blind?.then((b) => { if (b && mcDistill.isConnected) mcDistill.insertBefore(b, mcDistill.querySelector('.cxm-mc-hint')); });
+  void blind?.then((b) => {
+    if (b && held) b.title = '맡은 증류 업무가 없는 자료입니다 — 담당 에이전트가 다시 일하면 기본 기준으로 지식이 됩니다';
+    if (b && mcDistill.isConnected) mcDistill.insertBefore(b, mcDistill.querySelector('.cxm-mc-hint'));
+  });
   const mcInject = machine({ href: '#/context/deliver', name: 'AI 주입기', s: (startDocs !== null ? '시작 문서 ' + fmt(startDocs) + ' · ' : '') + '검색', pill: '켜짐', k: 'ok', live: true, sched: '세션 시작마다' });
 
   // ── 관(선로) — 기계가 도는 구간만 흐른다 ──
@@ -273,7 +277,7 @@ async function loadBlindspot(): Promise<HTMLElement | null> {
     const r: any = await api('/api/ui/org/distillers');
     const n = Number(r?.coverage?.uncovered || 0);
     //  (#5235) 종전 설명은 «이대로 두면 영영 지식이 되지 않습니다» 였는데 #1631 뒤로 사실이 아니다 — 기본 기준으로 나간다.
-    return n > 0 ? el('span', { class: 'cxm-mc-x', title: '맡은 증류기가 없는 자료입니다 — 자동 실행이 돌 때마다 증류기의 기준이 아니라 기본 기준으로 지식이 됩니다', text: '사각지대 ' + fmtNum(n) }) : null;
+    return n > 0 ? el('span', { class: 'cxm-mc-x', title: '맡은 증류 업무가 없는 자료입니다 — 자동 실행이 돌 때마다 업무에 적힌 기준이 아니라 기본 기준으로 지식이 됩니다', text: '사각지대 ' + fmtNum(n) }) : null;
   } catch { return null; }
 }
 // 셸은 이 이름 하나만 부른다.
@@ -297,13 +301,13 @@ export function runNowButtons(collectors: any[], jobs: any[], after: () => void,
   const label = nc && nd ? '지금 수집·증류' : nc ? '지금 수집' : '지금 증류';
   const b = el('button', { type: 'button', class: 'btn btn-ghost btn-sm', text: label }) as HTMLButtonElement;
   if (!nc && !nd) { b.disabled = true; b.title = '연결된 수집기도, 켜진 증류 자동 실행도 없습니다'; }
-  else b.title = nc && nd ? '연결된 수집기 ' + nc + '개가 지금 가져오고, 모두 끝나면 증류가 이어서 한 번 돕니다. 맡은 증류기가 없는 자료는 기본 기준으로 함께 나갑니다'
+  else b.title = nc && nd ? '연결된 수집기 ' + nc + '개가 지금 가져오고, 모두 끝나면 증류가 이어서 한 번 돕니다. 맡은 증류 업무가 없는 자료는 기본 기준으로 함께 나갑니다'
     : nc ? '연결된 수집기 ' + nc + '개가 지금 한 번 가져옵니다(증류 자동 실행이 꺼져 있어 증류는 하지 않습니다)'
     : '연결된 수집기가 없어 증류만 지금 한 번 돌립니다';
   b.addEventListener('click', async () => {
     b.disabled = true; b.textContent = '시작하는 중…';
     try {
-      const opt = distillJobId && ids.includes(String(distillJobId)) ? await confirmDistillRun(String(distillJobId)) : {};
+      const opt = distillJobId && ids.includes(String(distillJobId)) ? await askAppUi('confirmDistillRun', String(distillJobId)) : {};
       if (opt === null) return;   // 사람이 멈췄다 — 단추는 finally 가 되돌린다
       const r: any = await api('/api/ui/org/pipeline/run-now', { method: 'POST', body: JSON.stringify({ collector_ids: collectors.map((c) => Number(c.id)), distill_job_ids: ids, ...opt }) });
       const runs: any[] = (r && r.runs) || [];
@@ -356,7 +360,7 @@ export async function renderContextInbox(box: HTMLElement): Promise<void> {
       el('a', { class: 'btn btn-sm ' + (level === 'warn' ? 'btn-primary' : 'btn-ghost'), href, text: goLabel }));
 
   const tops: HTMLElement[] = [];
-  if (pending) tops.push(card('warn', '증류기가 만든 지식 ' + fmtNum(pending) + '건 — 승인 대기',
+  if (pending) tops.push(card('warn', '증류로 만든 지식 ' + fmtNum(pending) + '건 — 승인 대기',
     'AI 가 쓴 지식이 승인 전이라 검색·세션 전달에서 빠져 있습니다. 승인해야 팀 전체 AI 가 씁니다.', '#/knowledge/review', '승인하기'));
   if (proposed) tops.push(card('note', '카테고리 제안 ' + fmtNum(proposed) + '건',
     'AI 가 카테고리를 제안했지만 확신이 낮아 사람 확인을 기다립니다.', '#/knowledge/classifications', '확인하기'));

@@ -1,5 +1,5 @@
 // 관리기 발견 멱등·반려영속 통합검증(#1419 T5) — 버릴 pg 컨테이너에 실제 테이블 올려 진짜 ON CONFLICT 를 때린다.
-//  ⚠ **수동 실행**(docker 필요) — npm test CI 체인엔 DB 가 없다. 순수 판정은 dist/org/manage/manager-pure.test.js 가 본다.
+//  ⚠ **수동 실행**(docker 필요) — npm test CI 체인엔 DB 가 없다. 순수 판정은 dist/builtin-apps/distill/server/manage/manager-pure.test.js 가 본다.
 //  실행:  cd <repo> && npm run build && node scripts/manager-finding.itest.mjs   (docker 데몬 필요, 라이브 DB 무접촉)
 //
 //  왜 실 DB 여야 하나: 이 태스크에서 가장 중요한 두 불변식이 **SQL 안에** 있다 —
@@ -35,7 +35,8 @@ try {
   process.env.ITEMS_DATABASE_URL = url;
   const { itemsPool } = await import("../dist/db/client.js");
   const { initManagerRegistry } = await import("../dist/org/schema/connectors-ingest.js");
-  const store = await import("../dist/org/store/managers.js");
+  await (await import("../dist/apps/builtin-servers.js")).loadBuiltinServers();   // 증류 앱의 모듈은 앱이 뜬 뒤에 쓸 수 있다
+  const store = await import("../dist/builtin-apps/distill/server/store/managers.js");
 
   // 감사 테이블 — upsertManager 가 변경을 남긴다(org_content_audit). 이 테스트의 관심사는 아니지만
   //  없으면 저장 자체가 실패하므로 최소 형태로 세운다(실제 스키마는 initOrgCore 가 만든다).
@@ -159,7 +160,7 @@ try {
   await itemsPool.query(
     `INSERT INTO knowledge_category(name, category_id, state) VALUES('k-이동',$1,'confirmed')`, [oldId]);
 
-  const { applyAction } = await import("../dist/org/manage/run-manager.js");
+  const { applyAction } = await import("../dist/builtin-apps/distill/server/manage/run-manager.js");
   const applied = await applyAction(
     { op: "move_category", name: "k-이동", from_category_id: oldId, to_category_id: newId }, "itest");
   assert.equal(applied, true, "분류 이동이 적용되지 않았다");
