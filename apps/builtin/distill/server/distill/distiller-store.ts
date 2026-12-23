@@ -1,5 +1,6 @@
 // 자료 증류기 저장 — org_distiller 의 입력 정규화 · 저장 · 삭제 · 실행 결과 기록(#1289). org/store/ingest.ts 에서 가른 것이다(#6744 — 내용은 그대로).
 import { audit, itemsPool, lively } from "../core.js";
+import { takeOn } from "../agent/in-charge.js";
 import { bumpCoverageVersion } from "./coverage-version.js";   // #5147 레인 쓰기 → 커버리지 캐시 무효화
 import { drawerOfLane, settleDrawerTarget } from "./lane-skeleton.js";   // #1631 · #5235 — 서랍 레인의 목적지
 import type { LaneJobPlan } from "./ensure-job.js";
@@ -75,6 +76,7 @@ const D_SEL = `id, key, label, enabled, priority,
   prefilter_level, prefilter_rules, prompt_sections,
   batch_size, batch_max_msgs, mode, session_ref, harness, model, effort, requester,
   last_run_at, last_status, last_summary, note, updated_at`;
+const distillerRow = async (id: number) => (await itemsPool.query(`SELECT ${D_SEL} FROM org_distiller WHERE id=$1`, [id])).rows[0];
 
 // 부분 갱신의 병합 규칙(순수 — 테스트 seam). 이 결함의 전부가 이 한 줄의 판정이다:
 //  · 입력에 그 키가 있고 undefined 가 아니면 → 보낸 값을 쓴다(명시적 null 은 '지우기'라 그대로 반영).
@@ -110,10 +112,10 @@ async function ensureJobForEnabled(row: Record<string, unknown>, actor?: string)
   try {
     const { ensureDistillJob, laneJobPlan } = await import("./ensure-job.js");
     const plan = await ensureDistillJob(key, actor ?? null);
-    if (plan.action !== "none") console.info(`[distill] 증류기 '${key}' 를 켜며 잡 정비: ${plan.action} — ${plan.reason}`);
+    if (plan.action !== "none") console.info(`[distill] 증류 업무 '${key}' 를 켜며 잡 정비: ${plan.action} — ${plan.reason}`);
     return laneJobPlan(plan);
   } catch (e) {
-    console.warn(`[distill] 증류기 '${key}' 잡 정비 실패: ${(e as Error)?.message ?? e}`);
+    console.warn(`[distill] 증류 업무 '${key}' 잡 정비 실패: ${(e as Error)?.message ?? e}`);
     return null;
   }
 }
@@ -154,7 +156,7 @@ export async function upsertDistiller(input: DistillerUpsertInput, actor?: strin
 /** upsertDistiller + 이 레인을 돌릴 잡(job_plan) — 저장한 사람에게 응답으로 말하는 자리만 쓴다(#5235). 켜진 채 저장했을 때만 있다. */
 export async function saveDistiller(input: DistillerUpsertInput, actor?: string, source?: string, options?: { createOnly: boolean }): Promise<{ row: Record<string, unknown>; job_plan: LaneJobPlan | null }> {
   // 가져오기 기본값은 두 연결이 함께 들어와도 사람이 먼저 저장한 설정을 절대 갱신하지 않는다.
-  if (options?.createOnly && input.id != null) throw new Error("기본 증류기는 key로만 만듭니다.");
+  if (options?.createOnly && input.id != null) throw new Error("기본 증류 업무는 key로만 만듭니다.");
   // 대상 행 — id 우선, 없으면 key(멱등 upsert: 같은 key 로 다시 저장하면 갱신).
   let targetId = input.id ?? null;
   const key = normText(input.key);
@@ -165,7 +167,7 @@ export async function saveDistiller(input: DistillerUpsertInput, actor?: string,
     const r = await itemsPool.query(`SELECT id FROM org_distiller WHERE key=$1`, [key]);
     targetId = r.rows[0]?.id ?? null;
   }
-  if (!targetId && !key) throw new Error("key 가 필요합니다(증류기 식별자).");
+  if (!targetId && !key) throw new Error("key 가 필요합니다(증류 업무 식별자).");
   if (key && !DKEY_RE.test(key)) throw new Error("key 는 소문자 슬러그(a-z0-9._-, 64자 이내)");
 
   //  목적지 검증(#1631) — 없는 축·비활성 축으로는 저장할 수 없다. 판정은 위 순수 함수가 한다.
@@ -191,7 +193,7 @@ export async function saveDistiller(input: DistillerUpsertInput, actor?: string,
   //  갱신"이라 부분 갱신을 약속하는데 동작은 전체 치환이었다. 모든 필드가 optional 인 스키마도 같은 약속이다.
   //  ⚠ 없음(undefined)과 비움(null)은 다르다 — 명시적 null 은 그 필드를 지우는 뜻이므로 그대로 반영한다.
   const before0 = targetId
-    ? (await itemsPool.query(`SELECT ${D_SEL} FROM org_distiller WHERE id=$1`, [targetId])).rows[0] as Record<string, unknown> | undefined
+    ? await distillerRow(targetId) as Record<string, unknown> | undefined
     : undefined;
   if (targetId && !before0) throw new Error(`org_distiller #${targetId} 없음`);
   const pick = <T>(k: keyof DistillerUpsertInput, next: T): T =>
@@ -208,7 +210,7 @@ export async function saveDistiller(input: DistillerUpsertInput, actor?: string,
       && (!before0 || !!normText(before0.target_category as string | null | undefined)),
   });
   if ("refuse" in settled) {
-    throw lively.error(400, `레인 '${laneKey}' 은(는) key 가 곧 목적지라 카테고리 '${settled.refuse}' 로 정해져 있어 목적지를 비울 수 없습니다 — 다른 카테고리로 옮기려면 그 카테고리를 목적지로 넣고, AI 가 내용으로 고르게 하려면 'liv-' 로 시작하지 않는 key 로 새 증류기를 만드세요.`);
+    throw lively.error(400, `업무 '${laneKey}' 은(는) key 가 곧 목적지라 카테고리 '${settled.refuse}' 로 정해져 있어 목적지를 비울 수 없습니다 — 다른 카테고리로 옮기려면 그 카테고리를 목적지로 넣고, AI 가 내용으로 고르게 하려면 'liv-' 로 시작하지 않는 key 로 새 증류 업무를 만드세요.`);
   }
 
   const mode = pick("mode", input.mode ?? "headless") as string;
@@ -287,7 +289,8 @@ export async function saveDistiller(input: DistillerUpsertInput, actor?: string,
        input.enabled !== undefined && Boolean(input.enabled) !== Boolean(before.enabled), vals.match_visibility]);
     await audit("org_distiller", String(targetId), "update", before, r.rows[0], actor, source);
     bumpCoverageVersion();
-    return { row: r.rows[0], job_plan: await ensureJobForEnabled(r.rows[0], actor) };
+    await takeOn("org_distiller", targetId, input);
+    return { row: await distillerRow(targetId), job_plan: await ensureJobForEnabled(r.rows[0], actor) };
   }
 
   const r = await itemsPool.query(
@@ -309,12 +312,13 @@ export async function saveDistiller(input: DistillerUpsertInput, actor?: string,
      vals.prompt_sections ? JSON.stringify(vals.prompt_sections) : null, vals.harness, vals.match_visibility]);
   if (options?.createOnly && !r.rows.length) {
     const existing = (await itemsPool.query(`SELECT ${D_SEL} FROM org_distiller WHERE key=$1`, [key])).rows[0];
-    if (!existing) throw new Error("기본 증류기 생성 결과를 확인하지 못했습니다.");
+    if (!existing) throw new Error("기본 증류 업무 생성 결과를 확인하지 못했습니다.");
     return { row: existing, job_plan: null };
   }
   await audit("org_distiller", String(r.rows[0].id), "insert", null, r.rows[0], actor, source);
   bumpCoverageVersion();
-  return { row: r.rows[0], job_plan: await ensureJobForEnabled(r.rows[0], actor) };
+  await takeOn("org_distiller", Number(r.rows[0].id), input);
+  return { row: await distillerRow(Number(r.rows[0].id)), job_plan: await ensureJobForEnabled(r.rows[0], actor) };
 }
 
 export async function removeDistiller(idOrKey: number | string, actor?: string, source?: string): Promise<void> {

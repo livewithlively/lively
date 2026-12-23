@@ -9,7 +9,7 @@ export { loadPeopleAvatars, onPeopleChanged, peopleFaces, personDisplayName, per
 export { isDistillerDetailPath } from './lib/distiller-path.js';
 export { api, currentWorkspace } from './lib/net.js';
 export { personSelect } from './lib/person-select.js';
-export { featureOn, state } from './lib/state.js';
+export { featureOn, hasScope, state } from './lib/state.js';
 export { runAi } from './v2/ai-connected.js';
 export { pickRunNode } from './v2/node-pick.js';
 export { spawnSession } from './v2/quick-session.js';

@@ -6,6 +6,7 @@
 //  배타 배정(한 지식은 가장 앞선 분류기 하나에만)을 SQL 한 번으로 풀어야 하고, 그게 아니면 분류기를 둘
 //  만드는 순간 둘이 같은 지식을 동시에 분류해 서로의 제안을 덮는다.
 import { audit, itemsPool, q } from "../core.js";
+import { takeOn } from "../agent/in-charge.js";
 import { bumpCoverageVersion } from "../distill/coverage-version.js";   // #5147 레인 쓰기 → 커버리지 캐시 무효화
 import { isClaimingLane } from "../distill/lanes.js";
 
@@ -244,10 +245,10 @@ function toList(v: unknown): string[] | null {
 
 export async function upsertClassifier(input: ClassifierUpsertInput, actor?: string, source?: string): Promise<ClassifierRow> {
   const cur = input.id ? await getClassifier(input.id) : (input.key ? await getClassifier(input.key) : null);
-  if (input.id && !cur) throw new Error(`카테고리 붙이기 레인을 찾을 수 없습니다: id=${input.id}`);
+  if (input.id && !cur) throw new Error(`카테고리 붙이기 업무를 찾을 수 없습니다: id=${input.id}`);
   const key = String(input.key ?? cur?.key ?? "").trim().toLowerCase()
     .replace(/[^a-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 64);
-  if (!key) throw new Error("카테고리 붙이기 레인 식별자(key)가 필요합니다");
+  if (!key) throw new Error("카테고리 붙이기 업무 식별자(key)가 필요합니다");
 
   const pick = <T>(v: T | undefined, prev: T): T => (v === undefined ? prev : v);
   const row = {
@@ -316,6 +317,7 @@ export async function upsertClassifier(input: ClassifierUpsertInput, actor?: str
     { key: row.key, enabled: row.enabled, priority: row.priority, target: row.target }, actor, source);
 
   bumpCoverageVersion();
+  await takeOn("org_classifier", id, input);
   return (await getClassifier(id))!;
 }
 

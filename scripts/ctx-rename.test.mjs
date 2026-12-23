@@ -1,5 +1,5 @@
 // #4233 앱 「맥락 관리」 의 새 이름(원준 2026-09-27, 고르기 검토판 결과).
-//  앱 「수집 · 증류」 · 첫 탭 「실시간 현황」 · 탭 「수집기 설정」「증류기 설정」「점검 설정」「AI 주입기 설정」 · 「자동 실행 기록」은 그대로.
+//  앱 「수집 · 증류」 · 첫 탭 「실시간 현황」 · 탭 「수집기 설정」「증류 업무 설정」「점검 설정」「AI 주입기 설정」 · 「자동 실행 기록」은 그대로.
 //  주소(#/context/…) · 키 · 식별자 · 주석은 안 바꾼다. 바뀌는 것은 사람에게 보이는 글이다.
 //
 //  사양 · 엣지 표(spec-failfirst):
@@ -28,7 +28,7 @@
 //   C4 도움말 피처 카드가 «**제목**: 설명» 의 쌍점을 구분자로 걷는다
 //   D1 도움말: context 쪽의 제목이 새 이름이고, 본문이 탭 다섯 개를 새 이름으로 적는다
 //   D2 도움말 어디에도 옛 탭 자리 표기(«▸ 전달» · «▸ 증류 ▸» · «▸ 수집]» · «▸ 가져오는 곳»)가 없다
-//   H1 화면 제목(h3.cxc-title)이 탭 이름과 같다: 수집기 설정 화면은 CTX_TAB.sources, 증류기 설정 화면은 CTX_TAB.distill 을 읽는다
+//   H1 화면 제목(h3.cxc-title)이 탭 이름과 같다: 수집기 설정 화면은 CTX_TAB.sources, 증류 업무 설정 화면은 CTX_TAB.distill 을 읽는다
 //   H2 어느 화면 제목도 옛 탭 이름(현황 · 수집기 · 증류기 · 점검 · AI 전달)을 글자로 적지 않는다(수집 · 증류의 화면 파일 전부)
 //   H3 제목 옆 수는 무엇의 수인지 적는다(«수집기 8개»). 제목이 «… 설정» 이라 수만 있으면 무엇을 센 것인지 모른다
 //   H4 제목이 없는 화면(점검 설정 · AI 주입기 설정)은 탭 설명 한 줄이 제목 자리에 선다. 그 글에 긴 줄표가 없다
@@ -101,10 +101,10 @@ ok(!!names && !names.__error, "T0 이름 잣대가 잎 모듈(web/lib/ctx-names.
 if (names && !names.__error) {
   const { CTX_APP_NAME, CTX_TAB, CTX_OLD_NAMES, ctxPath, ctxTrail } = names;
   ok(CTX_APP_NAME === "수집 · 증류", "T1 앱 이름 = «수집 · 증류»", String(CTX_APP_NAME));
-  const want = { home: "실시간 현황", runs: "자동 실행 기록", inbox: "확인할 것", sources: "수집기 설정", distill: "증류기 설정", checks: "점검 설정", deliver: "AI 주입기 설정" };
+  const want = { home: "실시간 현황", runs: "자동 실행 기록", inbox: "확인할 것", sources: "수집기 설정", distill: "증류 업무 설정", checks: "점검 설정", deliver: "AI 주입기 설정" };
   ok(JSON.stringify(CTX_TAB) === JSON.stringify(want), "T2 탭 이름 일곱 개가 고른 그대로다", JSON.stringify(CTX_TAB));
   ok(ctxPath("sources") === "[수집 · 증류 ▸ 수집기 설정]" && ctxPath() === "[수집 · 증류]"
-    && ctxPath("distill", "카테고리 붙이기") === "[수집 · 증류 ▸ 증류기 설정 ▸ 카테고리 붙이기]" && ctxTrail("distill") === "수집 · 증류 ▸ 증류기 설정",
+    && ctxPath("distill", "카테고리 붙이기") === "[수집 · 증류 ▸ 증류 업무 설정 ▸ 카테고리 붙이기]" && ctxTrail("distill") === "수집 · 증류 ▸ 증류 업무 설정",
     "T3 자리 표기", [ctxPath("sources"), ctxPath(), ctxPath("distill", "카테고리 붙이기"), ctxTrail("distill")].join(" / "));
   ok(ctxPath(undefined) === "[수집 · 증류]" && ctxPath("checks", ...[]) === "[수집 · 증류 ▸ 점검 설정]" && ctxTrail() === "수집 · 증류",
     "T4 새 값 비었음: 뒤 칸이 없으면 «▸» 가 끝에 안 남는다", [ctxPath(undefined), ctxPath("checks", ...[]), ctxTrail()].join(" / "));
@@ -133,7 +133,7 @@ if (uitext && typeof uitext.uiKeyCls === "function") {
   const solid = (label) => uitext.uiKeyCls("md-uikey-opt", label).split(" ").includes("md-uikey-solid");
   ok(solid("수집 · 증류") && solid("AI 주입기 설정") && solid(" 실시간 현황 "), "C1 공백이 있어도 짧은 이름은 한 덩어리다");
   const L12 = "가나 다라 마바 사아자", L13 = "가나 다라 마바 사아자차";
-  ok(L12.length === 12 && L13.length === 13 && !solid("수집 · 증류 ▸ 증류기 설정 ▸ 카테고리 붙이기") && solid(L12) && !solid(L13), "C2 12자를 넘는 공백 있는 라벨은 흐른다(경계: 12자 한 덩어리 · 13자 흐름)", [solid(L12), solid(L13)].join(","));
+  ok(L12.length === 12 && L13.length === 13 && !solid("수집 · 증류 ▸ 증류 업무 설정 ▸ 카테고리 붙이기") && solid(L12) && !solid(L13), "C2 12자를 넘는 공백 있는 라벨은 흐른다(경계: 12자 한 덩어리 · 13자 흐름)", [solid(L12), solid(L13)].join(","));
   ok(solid("연결·데이터·자료함·설정값모음") && solid("저장"), "C3 공백 없는 라벨은 길어도 한 덩어리다");
 }
 ok(/replace\(\/\^\\s\*\[—–:-\]\\s\*\//.test(read("apps/builtin/learn/ui/render.ts")), "C4 도움말의 «**이름**: 설명» 목록이 쌍점도 구분자로 걷는다(#4179 에서 가이드의 render.ts 로 옮겼다)");
@@ -198,16 +198,16 @@ function titlesOf(src, name) {
 {
   const col = titlesOf(read("web/context-collectors.ts"), "context-collectors.ts"), dis = titlesOf(read("apps/builtin/distill/ui/distillers.ts"), "distillers.ts");
   ok(col.length === 1 && col[0].title === "CTX_TAB.sources" && dis.length === 1 && dis[0].title === "CTX_TAB.distill",
-    "H1 수집기 설정 · 증류기 설정 화면 제목이 탭 이름을 읽는다", `수집기 화면: ${col.map((t) => t.title).join(", ")} / 증류기 화면: ${dis.map((t) => t.title).join(", ")}`);
-  const OLD_TABS = ["현황", "수집기", "증류기", "점검", "AI 전달"];
+    "H1 수집기 설정 · 증류 업무 설정 화면 제목이 탭 이름을 읽는다", `수집기 화면: ${col.map((t) => t.title).join(", ")} / 증류 업무 화면: ${dis.map((t) => t.title).join(", ")}`);
+  const OLD_TABS = ["현황", "수집기", "증류기", "증류기 설정", "증류 업무", "점검", "AI 전달"];
   const bad = [];
   const screens = [...readdirSync(join(root, "web")).filter((n) => /^(context.*|admin-injection|review)\.ts$/.test(n)).map((n) => "web/" + n), ...readdirSync(join(root, "apps/builtin/distill/ui/")).filter((n) => n.endsWith(".ts")).map((n) => "apps/builtin/distill/ui/" + n)];
   for (const f of screens) {
     for (const t of titlesOf(read(f), f)) if (t.literal != null && OLD_TABS.includes(t.literal.trim())) bad.push(`  ${f}:${t.line}  ${JSON.stringify(t.literal)}`);
   }
   ok(bad.length === 0, "H2 어느 화면 제목도 옛 탭 이름을 글자로 적지 않는다", bad.join("\n"));
-  ok(/수집기 /.test(col[0]?.count || "") && /개/.test(col[0]?.count || "") && /증류기 /.test(dis[0]?.count || "") && /개/.test(dis[0]?.count || ""),
-    "H3 제목 옆 수는 무엇의 수인지 적는다", `수집기 화면: ${col[0]?.count} / 증류기 화면: ${dis[0]?.count}`);
+  ok(/수집기 /.test(col[0]?.count || "") && /개/.test(col[0]?.count || "") && /증류 업무 /.test(dis[0]?.count || "") && /개/.test(dis[0]?.count || ""),
+    "H3 제목 옆 수는 무엇의 수인지 적는다", `수집기 화면: ${col[0]?.count} / 증류 업무 화면: ${dis[0]?.count}`);
   //  탭 설명(STAGES 의 hint) 가운데 화면에 서는 둘. 파서로 key 와 hint 를 짝지어 읽는다.
   const sf = ts.createSourceFile("context.ts", ctxSrc, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
   const hints = {};
@@ -229,7 +229,7 @@ function titlesOf(src, name) {
 
 // ── P. 안내문 ────────────────────────────────────────────────────────────────
 {
-  const TABS = ["실시간 현황", "수집기 설정", "증류기 설정", "점검 설정", "AI 주입기 설정"];
+  const TABS = ["실시간 현황", "수집기 설정", "증류 업무 설정", "점검 설정", "AI 주입기 설정"];
   //  자리 표기(ctxPath · ctxTrail)를 쓰는 파일의 문자열에 탭 이름이 글자로 또 있으면, 표기 바로 뒤에 같은 말이 되풀이된다.
   const dup = [];
   for (const f of WEB_DIRS.flatMap(walkTs)) {
@@ -243,8 +243,8 @@ function titlesOf(src, name) {
   const chips = [];
   for (const f of WEB_DIRS.flatMap(walkTs)) {
     const src = readFileSync(f, "utf8");
-    if (!/\[(점검|수집기|증류기|현황|AI 전달)\]/.test(src)) continue;
-    for (const [line, str] of stringsOf(src, f)) if (/\[(점검|수집기|증류기|현황|AI 전달)\]/.test(str)) chips.push(`  ${relative(root, f)}:${line}  ${JSON.stringify(str.slice(-70))}`);
+    if (!/\[(점검|수집기|증류기|증류기 설정|현황|AI 전달)\]/.test(src)) continue;
+    for (const [line, str] of stringsOf(src, f)) if (/\[(점검|수집기|증류기|증류기 설정|현황|AI 전달)\]/.test(str)) chips.push(`  ${relative(root, f)}:${line}  ${JSON.stringify(str.slice(-70))}`);
   }
   ok(chips.length === 0, "P3 화면 글이 탭을 옛 이름 칩으로 가리키지 않는다", chips.join("\n"));
 }
@@ -274,7 +274,7 @@ ok(srvFound.length === 0, `R2 사람에게 닿는 서버 글에 옛 이름 0건(
 ok(!!docs && !docs.__error && Array.isArray(docs.DOC_PAGES), "D0 도움말 원고를 읽었다", docs && docs.__error ? docs.__error : "");
 if (docs && Array.isArray(docs.DOC_PAGES)) {
   const page = docs.DOC_PAGES.find((p) => p.slug === "context");
-  const tabs = ["실시간 현황", "수집기 설정", "증류기 설정", "점검 설정", "AI 주입기 설정"];
+  const tabs = ["실시간 현황", "수집기 설정", "증류 업무 설정", "점검 설정", "AI 주입기 설정"];
   ok(!!page && page.title === "수집 · 증류" && page.md.startsWith("# 수집 · 증류") && tabs.every((t) => page.md.includes(t)),
     "D1 도움말 context 쪽: 제목이 새 이름이고 탭 다섯 개를 새 이름으로 적는다", page ? page.title + " / 빠진 탭: " + tabs.filter((t) => !page.md.includes(t)).join(", ") : "쪽 없음");
   const stale = [];
