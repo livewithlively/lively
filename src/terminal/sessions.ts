@@ -793,7 +793,7 @@ export async function createSession(user: LivelyUser, input: CreateInput): Promi
     //   이 cmd 를 지나고, 설정 인자는 이어 열기·복제 서브커맨드 뒤에 붙는다(codex 는 그 자리의 `-c` 를 받는다).
     //   판정은 대화 런타임과 한 벌이다(claude-ai-connectors-policy — 못 읽으면 막음 · 노드는 안내문만).
     const blockMemberAiConnectors = await memberAiConnectorsBlocked(harness.key);
-    cmd.push(...harnessSettingsArgv(harness.key, { theme: input.theme, managed: !!input.managed, platform: process.platform, blockMemberAiConnectors }));
+    cmd.push(...harnessSettingsArgv(harness.key, { theme: input.theme, managed: !!input.managed, platform: process.platform, blockMemberAiConnectors, accepted: !!input.trackEffects && !!input.autoApprove }));
   }
   // pane 이 실제로 실행할 argv(#1516). 세 갈래:
   //  · 로그인 세션(loginFor) — 하네스 TUI 대신 그 하네스의 **로그인 명령**을 셸에서 돌린다(만료 자격으로는
@@ -1163,7 +1163,7 @@ export async function createSession(user: LivelyUser, input: CreateInput): Promi
   //  ⚠ 로그인 상태는 쓰지 않는다(#2232 에서 보류된 판단 그대로).
   //  비치명 — 못 심어도 세션은 뜬다(종전대로 프롬프트가 뜰 뿐). 같은 부류의 선례: ensureGitSafeDirectory(#522).
   //  신뢰 자동화의 판정은 **한 자리에서만** 낸다(#1867) — 루트 그 자체이거나 그 프로젝트의 canonical 폴더.
-  const trustOk = autoTrustWorkspace({ projectId: input.projectId, subpath: subpathUsed, rootKey: rootKeyUsed, kind: input.kind });
+  const trustOk = autoTrustWorkspace({ projectId: input.projectId, subpath: subpathUsed, rootKey: rootKeyUsed, kind: input.kind, moved: !!input.trackEffects });
   //  ⚠ 하네스마다 **자리도 형식도 다르다**(#2478) — 표에 있는 하네스만 다룬다(모르는 하네스엔 짐작해 쓰지 않는다).
   if (TRUST_PLANS[harness.key]) {
     //  설정 파일은 그 세션이 **실제로 쓸** 자리다.
