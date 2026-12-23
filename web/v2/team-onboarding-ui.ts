@@ -8,6 +8,7 @@
 //  차례 · 상태 판정은 connect-hub.ts 에 있다. 여기는 그림과 그 안의 걸음(끝 흐름의 세 장)만 안다.
 import { el } from '../core.js';
 import { svcTile } from '../svc-icons.js';
+import { AI_BRAND, AI_LOGO } from '../lib/ai-logos.js';
 
 /** 홈페이지(lvly.io/team)의 리브 — public/media/liv-mascot.webp. */
 export const LIV_FACE_SRC = 'media/liv-mascot.webp';
@@ -50,6 +51,12 @@ export const TEAM_UI_COPY = {
   slackWinT: 'Slack에 Lively 액세스 허용', slackWinFlag: 'Slack에서 승인하지 않은 앱', slackWinQ: '어디에서 Lively 앱을 사용하고 싶으세요?', slackWinWs: '우리 팀 워크스페이스',
   slackWinP: 'Lively 앱이 볼 수 있는 정보', slackWinPs: ['나에 관한 콘텐츠와 정보', '채널과 대화에 관한 콘텐츠와 정보', '내 워크스페이스에 관한 콘텐츠와 정보'],
   slackWinA: 'Lively 앱이 취할 수 있는 작업', slackWinAs: ['내 작업 수행', '채널과 대화에서 작업 수행', '내 워크스페이스에서 작업 수행'],
+  //  (#6749) 내 Claude · ChatGPT 에 슬랙 연결. 창 그림의 글은 그 화면의 글 그대로다(2026-12-22 캡처).
+  linkAskT: (l: string): string => `${l}에 슬랙을 연결해 주세요`, linkWaitT: '브라우저에서 허용을 눌러 주세요',
+  linkNote: (l: string): string => `라이블리에 로그인한 ${l} 계정으로 연결해 주세요. 연결하면 ${l}가 내 슬랙 대화를 읽고 메시지도 보낼 수 있어요.`,
+  linkGo: (l: string): string => `${l} 열고 연결하기`, linkDone: '연결했어요, 다음',
+  linkBusy: '연결됐는지 확인하고 있어요', linkAuto: '연결되면 다음 단계로 저절로 넘어가요.', linkHand: '허용을 마쳤으면 다음으로 넘어가 주세요.',
+  linkFlag: 'Slack에서 승인한 앱',
   slackAsk: '이번 주 회의에서 정한 것 정리해 줘', slackGo: '슬랙 열기', slackDone: '라이블리 둘러보기',
 };
 
@@ -62,6 +69,31 @@ const PERM_SVG = [
   '<svg viewBox="0 0 16 16"><path d="M8 2.6a5.4 5.4 0 1 0 0 10.8h5.1l-1.3-1.7A5.4 5.4 0 0 0 8 2.6z"/></svg>',
   '<svg viewBox="0 0 16 16"><path d="M2.8 2.8h4v4h-4zM9.2 2.8h4v4h-4zM2.8 9.2h4v4h-4zM9.2 9.2h4v4h-4z"/></svg>',
 ];
+const svgIcon = (cls: string, svg: string): HTMLElement => { const n = el('span', { class: cls, 'aria-hidden': 'true' }) as HTMLElement; n.innerHTML = svg; return n; };   // 정적 문자열
+/** 누를 곳 표시 — 손가락과 «여기를 눌러요». */
+const hereMark = (): HTMLElement => el('span', { class: 'cnh-tbw-here' }, svgIcon('', '<svg viewBox="0 0 24 24"><path d="M5 3l14 8-6.2 1.6L10 19z"/></svg>'), el('em', { text: TEAM_UI_COPY.slackHere })) as HTMLElement;
+/** 브라우저 창 그림의 머리 — 탭과 주소. */
+const winHead = (logo: HTMLElement, tab: string, host: string): HTMLElement[] => [
+  el('div', { class: 'cnh-tbw-bar' }, el('i'), el('i'), el('i'), el('span', { class: 'cnh-tbw-tab' }, logo, el('span', { text: tab }))) as HTMLElement,
+  el('div', { class: 'cnh-tbw-addr' }, svgIcon('cnh-tbw-lock', LOCK_SVG), el('b', { text: host })) as HTMLElement];
+/** 슬랙의 실제 허용 화면 그림 — 허용을 청하는 앱(Lively · Claude · ChatGPT)만 다르다. */
+function slackConsentWin(o: { app: string; logo: HTMLElement | null; approved: boolean }): HTMLElement {
+  const C = TEAM_UI_COPY;
+  const by = (t: string): string => t.replace('Lively', o.app);
+  const perms = (title: string, rows: readonly string[]): HTMLElement => el('div', { class: 'cnh-sgw-ps' }, el('b', { text: by(title) }),
+    ...rows.map((t, i) => el('span', { class: 'cnh-sgw-p' }, svgIcon('', PERM_SVG[i] ?? ''), t, el('i')))) as HTMLElement;
+  return el('div', { class: 'cnh-tbw cnh-sgw', 'aria-hidden': 'true' },
+    ...winHead(svcTile('slack', '슬랙', true) as HTMLElement, 'Slack', 'slack.com'),
+    el('div', { class: 'cnh-sgw-logo' }, svcTile('slack', '슬랙', true), el('b', { text: 'slack' })),
+    el('div', { class: 'cnh-sgw-body' },
+      el('div', { class: 'cnh-sgw-l' }, el('span', { class: 'cnh-sgw-app' }, o.logo ?? el('i')), el('b', { class: 'cnh-sgw-t', text: by(C.slackWinT) }),
+        o.approved
+          ? el('span', { class: 'cnh-sgw-flag', 'data-ok': 'true' }, svgIcon('', '<svg viewBox="0 0 16 16"><path d="M3 8.6l3.3 3.3L13 4.6"/></svg>'), C.linkFlag, el('i', { text: '?' }))
+          : el('span', { class: 'cnh-sgw-flag' }, svgIcon('', '<svg viewBox="0 0 16 16"><path d="M3.5 14V2.8h9l-2 3 2 3h-9"/></svg>'), C.slackWinFlag, el('i', { text: '?' })),
+        el('span', { class: 'cnh-sgw-q', text: by(C.slackWinQ) }), el('span', { class: 'cnh-sgw-sel' }, el('i'), C.slackWinWs, el('em'))),
+      el('div', { class: 'cnh-sgw-r' }, el('div', { class: 'cnh-sgw-box' }, perms(C.slackWinP, C.slackWinPs), perms(C.slackWinA, C.slackWinAs)),
+        el('div', { class: 'cnh-sgw-btns' }, el('i', { text: '취소' }), el('i', { class: 'cnh-sgw-ok' }, '허용', hereMark()))))) as HTMLElement;
+}
 /**
  * (#6748 · 원준 2026-12-22 «우리 모달 말고 클로드나 지피티 설치처럼 가이드 · 외부 기본 브라우저에서 열게») 슬랙에 Lively 앱 추가 안내.
  *  AI 로그인 칸과 같은 짜임(평소 브라우저의 창 그림 · 누를 곳 · 단추 하나)이다. 그림은 슬랙의 실제 허용 화면을 따랐고 누르는 것이 아니다.
@@ -69,20 +101,7 @@ const PERM_SVG = [
  */
 export function teamSlackGuide(o: { open(): void; inApp(): void }): SlackGuide {
   const C = TEAM_UI_COPY;
-  const icon = (cls: string, svg: string): HTMLElement => { const n = el('span', { class: cls, 'aria-hidden': 'true' }) as HTMLElement; n.innerHTML = svg; return n; };   // 정적 문자열
-  const perms = (title: string, rows: readonly string[]): HTMLElement => el('div', { class: 'cnh-sgw-ps' }, el('b', { text: title }),
-    ...rows.map((t, i) => el('span', { class: 'cnh-sgw-p' }, icon('', PERM_SVG[i] ?? ''), t, el('i')))) as HTMLElement;
-  const win = el('div', { class: 'cnh-tbw cnh-sgw', 'aria-hidden': 'true' },
-    el('div', { class: 'cnh-tbw-bar' }, el('i'), el('i'), el('i'), el('span', { class: 'cnh-tbw-tab' }, svcTile('slack', '슬랙', true), el('span', { text: 'Slack' }))),
-    el('div', { class: 'cnh-tbw-addr' }, icon('cnh-tbw-lock', LOCK_SVG), el('b', { text: 'slack.com' })),
-    el('div', { class: 'cnh-sgw-logo' }, svcTile('slack', '슬랙', true), el('b', { text: 'slack' })),
-    el('div', { class: 'cnh-sgw-body' },
-      el('div', { class: 'cnh-sgw-l' }, el('span', { class: 'cnh-sgw-app' }, el('i')), el('b', { class: 'cnh-sgw-t', text: C.slackWinT }),
-        el('span', { class: 'cnh-sgw-flag' }, icon('', '<svg viewBox="0 0 16 16"><path d="M3.5 14V2.8h9l-2 3 2 3h-9"/></svg>'), C.slackWinFlag, el('i', { text: '?' })),
-        el('span', { class: 'cnh-sgw-q', text: C.slackWinQ }), el('span', { class: 'cnh-sgw-sel' }, el('i'), C.slackWinWs, el('em'))),
-      el('div', { class: 'cnh-sgw-r' }, el('div', { class: 'cnh-sgw-box' }, perms(C.slackWinP, C.slackWinPs), perms(C.slackWinA, C.slackWinAs)),
-        el('div', { class: 'cnh-sgw-btns' }, el('i', { text: '취소' }),
-          el('i', { class: 'cnh-sgw-ok' }, '허용', el('span', { class: 'cnh-tbw-here' }, icon('', '<svg viewBox="0 0 24 24"><path d="M5 3l14 8-6.2 1.6L10 19z"/></svg>'), el('em', { text: C.slackHere }))))))) as HTMLElement;
+  const win = slackConsentWin({ app: 'Lively', logo: null, approved: false });
   const title = el('h3', { class: 'cnh-tlh-do', role: 'status' }) as HTMLElement;
   const err = el('p', { class: 'cnh-sg-err', role: 'alert' }) as HTMLElement;
   const next = el('span') as HTMLElement;
@@ -107,6 +126,64 @@ export function teamSlackGuide(o: { open(): void; inApp(): void }): SlackGuide {
     more.hidden = !waiting && !s.err; again.hidden = !waiting;   // 막혔을 때의 길은 한 번 눌러 본 뒤에만
     err.hidden = !s.err; err.textContent = s.err;
     next.textContent = s.unified ? C.slackNext : C.slackNextSeparate; ack.hidden = !s.unified;
+  } };
+}
+
+/** Claude · ChatGPT 의 슬랙 화면 그림 — 거기서 누를 단추([연결] · [+ 연결])가 어디인지 보인다. */
+function aiSlackPageWin(ai: string, logo: () => HTMLElement): HTMLElement {
+  const slack = (): HTMLElement => svcTile('slack', '슬랙', true) as HTMLElement;
+  const go = (t: string): HTMLElement => el('i', { class: 'cnh-alw-go' }, t, hereMark()) as HTMLElement;
+  const head = (by: string, btn: HTMLElement | null): HTMLElement => el('div', { class: 'cnh-alw-h' }, el('span', { class: 'cnh-alw-ic' }, slack()),
+    el('span', { class: 'cnh-alw-n' }, el('b', { text: 'Slack' }), el('span', { text: by })), btn) as HTMLElement;
+  const gpt = ai === 'codex';
+  return el('div', { class: 'cnh-tbw cnh-alw', 'data-ai': ai, 'aria-hidden': 'true' },
+    ...winHead(logo(), AI_BRAND[ai] ?? '', gpt ? 'chatgpt.com' : 'claude.ai'),
+    gpt ? el('div', { class: 'cnh-alw-b' },
+      el('span', { class: 'cnh-alw-path' }, '플러그인', el('i', { text: '›' }), el('b', { text: 'Slack' })),
+      head('Slack 제공 · Read and manage Slack', go('+ 연결')),
+      el('div', { class: 'cnh-alw-art' }, el('span', {}, slack(), el('b', { text: 'Slack' }), 'Summarize what mattered most in [channel]')))
+      : el('div', { class: 'cnh-alw-b' },
+        el('span', { class: 'cnh-alw-path' }, '← 플러그인'),
+        head('제작: Slack · Send messages, create canvases, and fetch Slack data', null),
+        el('b', { class: 'cnh-alw-k', text: '커넥터' }),
+        el('div', { class: 'cnh-alw-row' }, slack(), el('b', { text: 'Slack' }), el('em', { text: '연결되지 않음' }), go('연결')))) as HTMLElement;
+}
+export interface AiLinkGuide { node: HTMLElement; paint(s: { ai: string; wait: boolean; hand: boolean; busy: boolean } | null): void }
+/**
+ * (#6749) 내 AI 계정에 슬랙 연결 안내 — 슬랙 앱 추가(teamSlackGuide)와 같은 짜임이다. 여는 것 하나만 누르게 하고, 그림은 지금 볼 화면으로 저절로 바뀐다:
+ *  열기 전에는 그 AI 의 슬랙 화면(누를 곳), 연 뒤에는 슬랙의 허용 화면. hand — 이 화면이 연결을 확인할 수 없거나 아직 못 봤다: 사람이 [연결했어요, 다음] 으로 넘긴다.
+ */
+export function teamAiLinkGuide(o: { open(): void; done(): void }): AiLinkGuide {
+  const C = TEAM_UI_COPY;
+  const node = el('div', { class: 'cnh-sg cnh-al', role: 'group', hidden: true }) as HTMLElement;
+  let drawn = '';
+  let act: { again: HTMLElement; done: HTMLElement; say: HTMLElement } | null = null;
+  const draw = (ai: string, wait: boolean): void => {
+    const label = AI_BRAND[ai] ?? '';
+    const logo = (): HTMLElement => svgIcon('cnh-al-logo', AI_LOGO[ai] ?? '');
+    node.dataset.phase = wait ? 'wait' : 'ask';
+    node.dataset.ai = ai;
+    node.setAttribute('aria-label', C.linkAskT(label));
+    const title = el('h3', { class: 'cnh-tlh-do', role: 'status', text: wait ? C.linkWaitT : C.linkAskT(label) });
+    if (!wait) {
+      act = null;
+      node.replaceChildren(title, aiSlackPageWin(ai, logo), el('p', { class: 'cnh-sg-ns', text: C.linkNote(label) }),
+        el('button', { class: 'cnh-sg-go', type: 'button', onclick: () => o.open() }, logo(), el('span', { text: C.linkGo(label) })));
+      return;
+    }
+    act = { say: el('p', { class: 'cnh-sg-ns', role: 'status' }) as HTMLElement,
+      done: el('button', { class: 'cnh-sg-go cnh-al-done', type: 'button', text: C.linkDone, onclick: () => o.done() }) as HTMLElement,
+      again: el('button', { class: 'cnh-sg-again', type: 'button', text: C.slackAgain, onclick: () => o.open() }) as HTMLElement };
+    node.replaceChildren(title, slackConsentWin({ app: label, logo: logo(), approved: true }), act.say, act.done, el('div', { class: 'cnh-sg-more' }, act.again));
+  };
+  return { node, paint(s) {
+    node.hidden = !s;
+    if (!s) return;
+    const key = `${s.ai}:${s.wait}`;
+    if (key !== drawn) { drawn = key; draw(s.ai, s.wait); }   // 같은 그림은 다시 그리지 않는다(누르려던 단추가 바뀌지 않게)
+    if (!act) return;
+    act.done.hidden = !s.hand;
+    act.say.textContent = s.busy ? C.linkBusy : s.hand ? C.linkHand : C.linkAuto;
   } };
 }
 
