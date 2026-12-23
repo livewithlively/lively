@@ -12,6 +12,7 @@
 import { distillerCoverage, type DistillerCoverage } from "./distiller.js";
 import { classifierCoverage } from "../store/classifiers.js";
 import { coverageVersion } from "./coverage-version.js";
+import { currentTenant } from "../core.js";
 
 const FRESH_MS = 30_000;
 const STALE_MS = 10 * 60_000;
@@ -25,8 +26,15 @@ export interface CoverageSnapshot {
 
 //  gen = 그 값을 셀 때의 무효화 세대. 읽을 때 지금 세대와 다르면 버린다 — 계산 도중에 레인이 바뀐 결과도 여기서 걸러진다
 //   (옛 레인 기준 숫자가 새 값 행세를 하지 않게).
-let cached: { at: number; gen: number; value: CoverageSnapshot } | null = null;
-let inflight: { gen: number; p: Promise<CoverageSnapshot> } | null = null;
+//  ⚠ 워크스페이스마다 따로 담는다 — 매니지드는 게이트웨이 하나가 모든 워크스페이스를 처리한다.
+interface Slot { cached: { at: number; gen: number; value: CoverageSnapshot } | null; inflight: { gen: number; p: Promise<CoverageSnapshot> } | null }
+const slots = new Map<string, Slot>();
+function slot(): Slot {
+  const id = currentTenant()?.id ?? "";
+  let s = slots.get(id);
+  if (!s) slots.set(id, s = { cached: null, inflight: null });
+  return s;
+}
 
 async function compute(): Promise<CoverageSnapshot> {
   const [source, knowledge] = await Promise.all([
@@ -36,28 +44,29 @@ async function compute(): Promise<CoverageSnapshot> {
   return { source, knowledge };
 }
 
-function refresh(): Promise<CoverageSnapshot> {
+function refresh(s: Slot): Promise<CoverageSnapshot> {
   const myGen = coverageVersion();
-  if (inflight && inflight.gen === myGen) return inflight.p;
+  if (s.inflight && s.inflight.gen === myGen) return s.inflight.p;
   const p = compute().then((value) => {
-    cached = { at: Date.now(), gen: myGen, value };
+    s.cached = { at: Date.now(), gen: myGen, value };
     return value;
-  }).finally(() => { if (inflight?.p === p) inflight = null; });
-  inflight = { gen: myGen, p };
+  }).finally(() => { if (s.inflight?.p === p) s.inflight = null; });
+  s.inflight = { gen: myGen, p };
   return p;
 }
 
 export async function cachedCoverage(): Promise<CoverageSnapshot> {
   const now = Date.now();
-  if (cached && cached.gen === coverageVersion()) {
-    const age = now - cached.at;
-    if (age < FRESH_MS) return cached.value;
-    if (age < STALE_MS) { void refresh().catch(() => { /* 다음 요청이 다시 센다 */ }); return cached.value; }
+  const s = slot();
+  if (s.cached && s.cached.gen === coverageVersion()) {
+    const { at, value } = s.cached;
+    if (now - at < FRESH_MS) return value;
+    if (now - at < STALE_MS) { void refresh(s).catch(() => { /* 다음 요청이 다시 센다 */ }); return value; }
   }
-  return refresh();
+  return refresh(s);
 }
 
 /** 테스트 전용 — 모듈 상태 초기화. */
 export function _resetCoverageCacheForTest(): void {
-  cached = null; inflight = null;
+  slots.clear();
 }
