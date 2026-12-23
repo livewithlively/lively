@@ -4,7 +4,7 @@
 //  중앙에 띄운다 — 클래식 코드를 한 줄도 옮기지 않고 새 셸 안에서 그대로 쓴다. 나중에 화면이 새 셸로 이식되면
 //  이 표의 항목이 `native` 로 바뀌거나 빠진다(표가 곧 '아직 안 옮긴 것' 목록이다).
 //  ⚠ 노출은 클래식과 같은 규칙(navOn — ui_nav 로 끈 탭은 여기서도 안 보인다).
-import { el, featureOn, navOn, sv } from '../core.js';
+import { el, featureOn, hasScope, navOn, state, sv } from '../core.js';
 import { appShownBy, shadowedByNative, unlistedInstalled } from '../lib/app-gate.js';   // #5827 — 줄이 설 수 있나 · 깔린 앱이 표의 줄과 같은 문인가(순수 판정)
 import { shellPrefStore, shellPrefsPush } from './shell-prefs.js';   // #2460 — 최근 줄의 정본은 서버
 import { ICONS } from './icons.js';
@@ -31,7 +31,7 @@ export interface AppDef {
   desc: string;       // 한 줄
   route: string;      // 클래식 해시(#/ 뒤) — iframe 에 실릴 경로
   tab: string | null; // navOn 게이팅에 쓸 클래식 탭 키(없으면 항상 노출)
-  icon: 'home' | 'term' | 'chat' | 'proj' | 'wiki' | 'ctx' | 'sys' | 'learn' | 'liv' | 'sess' | 'web' | 'src' | 'tags' | 'builder' | 'link' | 'import' | 'archive' | 'trash' | 'agent' | 'lock' | 'agile';
+  icon: 'home' | 'term' | 'chat' | 'proj' | 'wiki' | 'ctx' | 'sys' | 'learn' | 'liv' | 'sess' | 'web' | 'src' | 'tags' | 'builder' | 'link' | 'import' | 'archive' | 'trash' | 'agent' | 'lock' | 'agile' | 'clock' | 'preview';
   // 무엇으로 그리는가. 없으면 'classic'(같은 index.html 을 ?embed=1 로 iframe).
   //  'browser' = 브라우저 서피스(#1829) — 우리 화면이 아니라 **남의 웹**이라 iframe 이 아니라 `<webview>` 로 띄운다
   //   (사이트가 X-Frame-Options 로 프레임 삽입을 막기 때문 — web/v2/browser-surface.ts 머리말).
@@ -41,12 +41,14 @@ export interface AppDef {
   kind?: 'classic' | 'browser' | 'native';
   home?: string;      // kind='browser' 의 첫 주소
   // #2199 — 런치패드·최근 앱·독·통합검색에 **안 나온다**. 주소(#/system/… · #/app/system)로는 그대로 열린다 —
-  //  문이 다른 곳에 있는 앱이다(설정 = [나] 창 ▸ [고급 설정], v2/me-modal.ts). 표에서 지우지 않는 이유: 라우터·탭 제목·
+  //  문이 다른 곳에 있는 앱이다(설정 = [나] 창 발치 [전체 설정], v2/settings.ts). 표에서 지우지 않는 이유: 라우터·탭 제목·
   //  액자 판정(appByKey)이 이 줄을 읽고, shell-surfaces CLASSIC_BACKLOG(앱화 대장)와 같은 집합이어야 한다.
   hidden?: boolean;
   /** 워크스페이스 스위치(#5827) — 그 스위치가 켜진 워크스페이스에서만 선다(lib/state featureOn — 내 정보의 그 이름 칸이 true 일 때).
    *  꺼진 워크스페이스에서는 앱 찾기 · 최근 · 고정 · 통합검색 어디에도 서지 않는다. 주소로 들어오면 그 화면이 «켜져 있지 않다» 고 말한다. */
   needs?: 'agent_record' | 'agile' | 'vault';
+  /** 권한으로 가르는 앱(#6702 미리보기) — 거짓이면 그 사람에게는 서지 않는다. 관리 화면의 숨김 규칙(admin-shell MIXED_SECTIONS · PERSONAL_HIDDEN)과 같은 판정이다. */
+  allow?: () => boolean;
   /** 화면에 안 보이는 검색어(#4233). 이름을 바꾼 앱이 옛 이름으로도 찾히게 한다(lib/app-match.ts). */
   aka?: readonly string[];
   /** 앱 찾기에서 서는 묶음(#4554). 없으면 'base'(기본 앱) — 아래 PAD_GROUPS. */
@@ -92,8 +94,8 @@ export const APPS: AppDef[] = [
   //  세션 이력(#4553, 원준 2026-10-04). 한 장짜리 목록이던 것을 가로탭 셋으로 갈랐다(web/sessions-app.ts).
   { key: 'sessions', title: '세션 이력', desc: '지난 대화에서 말 찾기 · 한 일 일지 · 세션 목록', route: 'sessions', tab: 'terminal', icon: 'sess', aka: ['대화 찾기', '작업 일지', '대화 기록'] },
   // 설정 — 앱 목록에서 **뺐다**(#2199, 원준 2026-08-27 "앱에 설정을 없애고 … 모달 사이드바에 고급설정 하나 만들어서").
-  //  설정은 할 일이 있는 화면이 아니라 환경을 손보는 자리라, 문은 [나] 창 ▸ [고급 설정] 하나다(같은 문이 둘이면 어느 쪽이
-  //  진짜인지 화면이 말하지 못한다). 줄은 남긴다 — 위 hidden 주석.
+  //  설정은 할 일이 있는 화면이 아니라 환경을 손보는 자리라, 문은 [나] 창 발치의 [전체 설정] 하나다(#6702. 같은 문이 둘이면 어느 쪽이
+  //  진짜인지 화면이 말하지 못한다). 줄은 남긴다 — 위 hidden 주석. 주소(#/system…)는 탭이 아니라 창으로 열린다(v2/main.ts onHash).
   { key: 'system', title: '설정', desc: '조직 · 구성원 · AI 능력 · 데이터 연결 · 운영', route: 'system', tab: 'system', icon: 'sys', hidden: true },
   //  사용 가이드(#4179). 셸이 직접 그리는 native 앱이다(apps/builtin/learn). 클래식 화면(#/start · #/onboarding)은 아래 CLASSIC_PAGES 가 종전대로 액자에 싣는다.
   { key: 'learn', title: '사용 가이드', desc: '처음 시작하는 방법 · 화면별 사용법 · 용어', route: 'learn', tab: null, icon: 'learn', kind: 'native', aka: ['도움말', '설명서', '매뉴얼'] },
@@ -109,6 +111,9 @@ export const APPS: AppDef[] = [
   //  암호 관리(#5918, 원준 2026-12-04 «만들어 앱 이름은 암호 관리») — Aside Vault 처럼 AI 가 이름으로만 로그인 값을 넣게. 화면은 앱 폴더에 있다(apps/builtin/passwords/ui).
   //   기본 앱으로 표시한다. 관리자가 스위치를 끈 워크스페이스에서는 숨긴다(needs · vault/enabled.ts).
   { key: 'passwords', title: '암호 관리', desc: '사이트 로그인(아이디 · 비밀번호 · 2단계 인증)을 저장해 두고 AI 가 값을 보지 않고 넣게', route: 'passwords', tab: null, icon: 'lock', kind: 'native', needs: 'vault', aka: ['비밀번호', '패스워드', '금고', '로그인 정보', 'vault'] },
+  //  자동화 · 미리보기(#6702, 원준 2026-12-23) — [고급 설정] 안에 있던 두 화면. 한 번 정해 두는 값이 아니라 만들고 돌리고 결과를 보는 자리라 앱으로 꺼냈다.
+  { key: 'automation', title: '자동화', desc: '정해진 시각이나 간격에 맞춰 저절로 실행되는 작업', route: 'automation', tab: null, icon: 'clock', kind: 'native', aka: ['스케줄', '예약 실행', '크론', '상시 에이전트', '상시 세션'] },
+  { key: 'previews', title: '미리보기', desc: '아직 반영하지 않은 화면을 시험용으로 띄워 보기', route: 'previews', tab: null, icon: 'preview', kind: 'native', aka: ['미리보기 환경', '프리뷰', '스테이지'], allow: () => (hasScope('code') || hasScope('admin')) && (state.me as { ui_profile?: string } | null)?.ui_profile !== 'personal' },
   //  대시보드(#4554, 원준 2026-10-04). 이름을 「홈(클래식)」에서 바꿨고 기본 앱에서 뺐다 — 앱 찾기의 「워크스페이스 앱」 묶음에 선다.
   //   표의 맨 끝에 둔다: 최근 연 앱이 모자랄 때 채우는 순서가 표 순서라(recentApps · 레일), 맨 앞에 두면 처음 온 사람의
   //   최근 줄 첫 칸이 기본 앱이 아닌 이 앱이 된다. 옛 이름은 검색어(aka)로만 남는다. 키 · 주소(#/app/dashboard)는 그대로다.
@@ -291,6 +296,7 @@ const ICON_PATHS: Record<AppDef['icon'], string> = {
   agent: ICONS.agent,   // #5827 에이전트
   lock: ICONS.lock,     // #5918 암호 관리
   agile: ICONS.agile,   // #5975 애자일
+  clock: ICONS.clock, preview: ICONS.preview,   // #6702 자동화 · 미리보기
 };
 /** 옛 주소 → 새 셸의 정본 주소(#4233). 분류체계는 맥락 관리의 탭(`#/categories` · 그 전의 `#/domainmap`)이었다가 앱이 됐다.
  *  클래식 액자로 싣지 않고 셸이 바로 넘긴다(액자를 싣고 그 안에서 다시 넘기면 한 박자 빈 화면이 선다). */

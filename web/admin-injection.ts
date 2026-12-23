@@ -36,6 +36,7 @@ const jump = (label, hash, tab?) => el('button', { class: 'btn btn-ghost btn-sm'
   if (tab) { state.admin.tab = state.admin.tab || {}; state.admin.tab[tab.section] = tab.key; }
   location.hash = hash;
 } });
+//  #6702 — 주소도 그 탭의 키로 적는다: 새 셸은 주소만 보고 창의 그 탭을 편다(lib/settings-map). 클래식은 주소를 합친 화면으로 접고 아래 tab 으로 편다.
 const HOOKS_TAB = { section: 'agent-assets', key: 'hooks' };
 const RECORD_SCOPE_TAB = { section: 'agent-assets', key: 'record-scope' };
 
@@ -195,7 +196,7 @@ function injectionMap(detail, data, opts: { only?: InjectionMoment; onChange?: (
             el('span', { text: EVENT_LABEL[g.ev] || g.ev }), el('code', { class: 'dlv-ev', text: g.ev }), el('span', { class: 'dlv-n', text: String(g.hs.length) })) : null,
           ...g.hs.map((h) => hookRow(h, locked))]))
         : el('p', { class: 'dlv-empty', text: '이 시점의 커스텀 훅은 없습니다.' }),
-      el('div', { class: 'dlv-box-acts' }, jump(list.length ? '훅 편집 →' : '+ 훅 추가', '#/system/agent-assets', HOOKS_TAB)));
+      el('div', { class: 'dlv-box-acts' }, jump(list.length ? '훅 편집 →' : '+ 훅 추가', '#/system/custom-hooks', HOOKS_TAB)));
   }
 
   // 저장 버튼 줄 — 상태 글자 + [저장]. canEdit 가 아니면 안 그린다.
@@ -436,7 +437,7 @@ function injectionMap(detail, data, opts: { only?: InjectionMoment; onChange?: (
           //  작업 폴더(work-roots)는 이제 조직 기록 범위의 허용 목록이다 — 방식·제외 목록과 함께 [스킬 · 훅 ▸ 기록 범위] 한 곳에서 고친다(두 곳에 같은 목록을 두지 않는다).
           canEdit && isAdmin ? dlvBox('작업 폴더 (work-roots)', '이 폴더에서 켠 세션을 라이블리 작업으로 봅니다. 조직 기록 범위의 허용 목록과 같은 목록이라, 방식(작업 폴더에서만 | 어디서나)·제외 목록과 함께 한 곳에서 고칩니다.',
             el('p', { class: 'admin-hint', text: (rc.work_roots || []).length ? (rc.work_roots || []).join(' · ') : '(비어 있음)' }),
-            el('div', { class: 'dlv-box-acts' }, jump('기록 범위에서 고치기 →', '#/system/agent-assets', RECORD_SCOPE_TAB))) : null,
+            el('div', { class: 'dlv-box-acts' }, jump('기록 범위에서 고치기 →', '#/system/record-scope', RECORD_SCOPE_TAB))) : null,
           canEdit ? listEditor('기록으로 치는 툴 (write_tools)', '이 lively 툴을 쓴 세션에는 종료 때 기록을 권하지 않습니다. 비우면 기본 목록을 씁니다.', rc.write_tools, 'write_tools', 'knowledge_save') : null,
           pullToolsEditor()),
         hookBox(WORK_EVENTS))),
@@ -477,7 +478,7 @@ function injectionMap(detail, data, opts: { only?: InjectionMoment; onChange?: (
         .slice().sort((a, b) => String(a.event).localeCompare(String(b.event)) || String(a.id).localeCompare(String(b.id)));
       return el('div', { class: 'dlv-page' },
         dlvHead('기타 이벤트', 'SubagentStop · Notification 처럼 세 시점 밖에서 도는, 코드로 정의한 훅입니다.', {
-          right: jump(orgHooks.length ? '커스텀 훅 관리 →' : '+ 커스텀 훅 정의', '#/system/agent-assets', HOOKS_TAB),
+          right: jump(orgHooks.length ? '커스텀 훅 관리 →' : '+ 커스텀 훅 정의', '#/system/custom-hooks', HOOKS_TAB),
         }),
         other.length
           ? el('div', { class: 'dlv-box dlv-hooks' }, ...other.map((h) => hookRow(h, locked, true)))

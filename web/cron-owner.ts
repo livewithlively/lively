@@ -69,7 +69,7 @@ const OWNERS: Record<string, CronOwner> = {
     why: '어떤 카테고리를 어디로 내보낼지(발행 게이트)가 거기 있습니다 — 매핑이 없으면 이 잡은 아무 일도 하지 않습니다.',
   },
   preview_reconcile: {
-    label: 'AI 능력 ▸ 미리보기', href: '#/system/preview-envs',
+    label: '미리보기', href: '#/system/preview-envs',
     why: '회수 대상인 미리보기 환경 목록을 함께 볼 수 있습니다.',
   },
   // 상시 세션 keep-alive — 주인은 이 화면의 다른 서브탭이다. 링크 대신 자리만 알려준다.

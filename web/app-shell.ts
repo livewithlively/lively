@@ -65,6 +65,7 @@ export {
   setTrashConfirmSkipped, trashConfirmSkipped, trashProjectsFlow,
 } from './session-actions.js';
 export type { SessionChatHandle } from './session-chat.js';
+export { mountAdminPanel } from './v2/admin-app.js';   // #6702 관리 패널 하나를 앱 화면으로(자동화 · 미리보기)
 export { runAi } from './v2/ai-connected.js';
 export { type DismissedSession, getAppInstance, listDismissedSessions, restoreDismissedSessions } from './v2/app-instance.js';
 export { appStateOf } from './v2/app-session.js';

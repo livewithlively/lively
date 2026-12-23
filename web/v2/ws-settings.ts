@@ -23,12 +23,12 @@ import { api, el, state, toast } from '../core.js';
 import { icon } from './icons.js';
 import {
   activeWorkspaceSlug, managedWorkspaces, saveWorkspaceSettings, workspaceFace, type WsFace,
-  linkTeam, linkedTeams, pendingPromotions, resolvePromotion, setAutoPromote, unlinkTeam,
+  linkTeam, linkedTeams, pendingPromotions, resolvePromotion, setAutoPromote, unlinkTeam, workspaceInfo,
 } from './switcher.js';
 import { openMemberModal, peopleSection } from './ws-people.js';
 import { openTransfer } from './transfer.js';
 
-interface WsRowLike {
+export interface WsRowLike {
   slug: string; name: string; kind: string; is_primary?: boolean;
   role?: string | null; face?: WsFace | null; kind_effective?: string;
 }
@@ -45,20 +45,15 @@ const registryReallyActive = (): boolean =>
 
 let openBack: HTMLElement | null = null;
 
-export function openWsSettings(w: WsRowLike): void {
-  if (openBack) return;
-  const primary = !!w.is_primary || w.slug === 'primary';
+const isPrimary = (w: WsRowLike): boolean => !!w.is_primary || w.slug === 'primary';
+
+/** 아바타 · 이름 칸 하나. 이 창과 [전체 설정 / 일반](v2/settings.ts, #6702)이 같은 것을 쓴다. onSaved 는 새로고침하기 직전에 불린다. */
+export function workspaceProfileSec(w: WsRowLike, onSaved: () => void = () => {}): { node: HTMLElement; focus: () => void } {
+  const primary = isPrimary(w);
   const owner = primary ? isAdmin() : w.role === 'owner';
   //  primary 아바타의 저장소는 gw_workspace 행 — registry 가 없으면 저장할 자리가 없다.
   //   그때는 편집기를 그리지 않는다(눌렀더니 400 나는 문을 그리지 않는다).
   const canFace = primary ? (owner && registryReallyActive()) : owner;
-
-  const close = (): void => { openBack?.remove(); openBack = null; document.removeEventListener('keydown', onKey, true); };
-  const onKey = (e: KeyboardEvent): void => {
-    //  위에 다른 창(확인창·구성원 모달·⋯ 메뉴)이 떠 있으면 Esc 는 그쪽 몫이다.
-    if (e.key !== 'Escape' || document.querySelector('.ov-back, .pn-ctx, .v2mem-back')) return;
-    e.stopPropagation(); close();
-  };
 
   // ── 프로필(아바타 + 이름) — 미리보기가 입력을 따라간다 ────────────────────
   const cur: WsFace = { ...(w.face || {}) };
@@ -116,7 +111,7 @@ export function openWsSettings(w: WsRowLike): void {
         });
       }
       toast('저장했어요.');
-      close();
+      onSaved();
       //  얼굴·이름은 문패·레일·사이드바 여러 자리에 그려진다 — 자리마다 다시 그리게 쫓아다니는 대신
       //   통째로 새로 연다(종전 이름 바꾸기와 같은 선택).
       location.reload();
@@ -138,7 +133,40 @@ export function openWsSettings(w: WsRowLike): void {
           //  #4122 — 종전 «만든 분이 바꿉니다» 는 거짓이었다(공동 관리자도 된다). 지금 왜 잠겨 있는지도 함께 말한다.
           : '이름과 아바타는 만든 사람과 공동 관리자가 바꿀 수 있어요. 지금은 구성원이라 볼 수만 있어요.' }),
     primary && owner ? el('p', { class: 'v2-wspop-hint', text: '이 워크스페이스의 이름은 조직 이름이기도 해요. 바꾸면 모두에게 그 이름으로 보입니다.' }) : null,
-    primary && owner && !canFace ? el('p', { class: 'v2-wspop-hint', text: '아바타 저장은 다중 워크스페이스가 켜진 뒤에 쓸 수 있어요.' }) : null);
+    primary && owner && !canFace ? el('p', { class: 'v2-wspop-hint', text: '아바타 저장은 다중 워크스페이스가 켜진 뒤에 쓸 수 있어요.' }) : null) as HTMLElement;
+  paintSwatches(); paintPreview();
+  return { node: profileSec, focus: () => nameIn.focus() };
+}
+
+/** 워크스페이스 간 옮기기(#5458) 칸. 관리자만(서버도 admin 을 요구한다). before = 옮기기 창을 열기 전에 부른 쪽을 닫는다. */
+export function workspaceTransferSec(before: () => void = () => {}): HTMLElement | null {
+  //  이 워크스페이스의 지식을 파일로 내보내고, 다른 워크스페이스에서 받은 파일을 미리 본 뒤 들인다. 창은 v2/transfer.ts 가 따로 연다(설정 창 안에 두기엔 크다).
+  return isAdmin() ? el('section', { class: 'v2wss-sec' },
+    el('h3', { class: 'v2wss-sec-t', text: '워크스페이스 간 옮기기' }),
+    el('button', { class: 'v2-wspop-row', type: 'button', onclick: () => { before(); openTransfer('export'); } },
+      el('span', { class: 'v2-wspop-ic' }, icon('download')),
+      el('span', { class: 'v2-wspop-tt' }, el('b', { text: '지식 내보내기' }), el('span', { text: '분류나 문서를 골라 파일로 받습니다' }))),
+    el('button', { class: 'v2-wspop-row', type: 'button', onclick: () => { before(); openTransfer('import'); } },
+      el('span', { class: 'v2-wspop-ic' }, icon('upload')),
+      el('span', { class: 'v2-wspop-tt' }, el('b', { text: '지식 가져오기' }), el('span', { text: '다른 워크스페이스에서 받은 파일을 미리 보고 들입니다' })))) as HTMLElement : null;
+}
+
+/** 연결한 팀 · 팀으로 올릴 것 칸(셀프호스트, #1750 승격 경로). 매니지드엔 이 축이 없다(워크스페이스 간 승격은 CP 밖 게이트웨이 연결 개념이라). */
+export function workspaceLinksSec(w: WsRowLike): HTMLElement | null {
+  return (!managedWorkspaces() && !isPrimary(w)) ? buildTeamsSec() : null;
+}
+
+export function openWsSettings(w: WsRowLike): void {
+  if (openBack) return;
+  const primary = isPrimary(w);
+
+  const close = (): void => { openBack?.remove(); openBack = null; document.removeEventListener('keydown', onKey, true); };
+  const onKey = (e: KeyboardEvent): void => {
+    //  위에 다른 창(확인창·구성원 모달·⋯ 메뉴)이 떠 있으면 Esc 는 그쪽 몫이다.
+    if (e.key !== 'Escape' || document.querySelector('.ov-back, .pn-ctx, .v2mem-back')) return;
+    e.stopPropagation(); close();
+  };
+  const profile = workspaceProfileSec(w, close);
 
   // ── 구성원·초대 ────────────────────────────────────────────────────────────
   //  일반 워크스페이스는 명부 덩어리(peopleSection — 초대 폼 포함, 스스로 갱신)를 그대로 심는다.
@@ -152,34 +180,18 @@ export function openWsSettings(w: WsRowLike): void {
           el('span', { class: 'v2-wspop-tt' }, el('b', { text: '구성원 관리' }), el('span', { text: '박스 계정 전원이에요 — 부르기 = 계정 만들기' })))
       : peopleSection(w.slug));
 
-  // ── 연결한 팀 · 팀으로 올릴 것 (셀프호스트, #1750 승격 경로) ─────────────────
-  //  종전 「워크스페이스 설정」 판에서 그대로 옮겨 왔다. 매니지드엔 이 축이 없다(워크스페이스 간 승격은
-  //   CP 밖 게이트웨이 연결 개념이라).
-  const teamsSec = (!managedWorkspaces() && !primary) ? buildTeamsSec() : null;
-
-  // ── 기능 설정 — 관리탭이 이미 워크스페이스(테넌트)마다 따로 저장된다 ────────
-  //  수집기·증류기·연결·알림 같은 «기능» 설정판을 여기 복제하면 같은 화면이 두 벌이 된다.
-  //  이 모달은 입구만 잇는다 — 관리탭의 저장은 전부 지금 워크스페이스에만 적힌다.
+  // ── 기능 설정 — [전체 설정](#6702)이 이미 워크스페이스(테넌트)마다 따로 저장된다 ────────
+  //  AI 도구 · 스킬 · 사용 기록 같은 «기능» 설정판을 여기 복제하면 같은 화면이 두 벌이 된다.
+  //  이 모달은 입구만 잇는다 — 그쪽의 저장은 전부 지금 워크스페이스에만 적힌다.
   const advSec = el('section', { class: 'v2wss-sec' },
     el('h3', { class: 'v2wss-sec-t', text: '기능 설정' }),
     //  #1898 — 섹션을 **찍지 않는다**(종전 '#/system/profile'). 그 섹션은 매니지드에서 숨으므로
     //   (admin-shell PERSONAL_HIDDEN) 찍어 두면 어디로 떨어질지 모르는 링크가 된다. 섹션 없는 '#/system' 은
-    //   renderAdmin 이 **그 사람에게 보이는 첫 섹션**으로 연다 — 권한·프로필이 무엇이든 자기 자리로 간다.
+    //   **그 사람에게 보이는 첫 메뉴**로 연다 — 권한·프로필이 무엇이든 자기 자리로 간다.
     el('button', { class: 'v2-wspop-row', type: 'button', onclick: () => { close(); location.hash = '#/system'; } },
       el('span', { class: 'v2-wspop-ic' }, icon('sliders')),
-      el('span', { class: 'v2-wspop-tt' }, el('b', { text: '관리탭 열기' }),
-        el('span', { text: '수집·증류·연결·알림… 전부 이 워크스페이스에만 저장돼요' }))));
-
-  // ── 워크스페이스 간 옮기기(#5458) — 관리자만(서버도 admin 을 요구한다). 이 워크스페이스의 지식을 파일로 내보내고,
-  //  다른 워크스페이스에서 받은 파일을 미리 본 뒤 들인다. 창은 v2/transfer.ts 가 따로 연다(설정 창 안에 두기엔 크다).
-  const transferSec = isAdmin() ? el('section', { class: 'v2wss-sec' },
-    el('h3', { class: 'v2wss-sec-t', text: '워크스페이스 간 옮기기' }),
-    el('button', { class: 'v2-wspop-row', type: 'button', onclick: () => { close(); openTransfer('export'); } },
-      el('span', { class: 'v2-wspop-ic' }, icon('download')),
-      el('span', { class: 'v2-wspop-tt' }, el('b', { text: '지식 내보내기' }), el('span', { text: '분류나 문서를 골라 파일로 받습니다' }))),
-    el('button', { class: 'v2-wspop-row', type: 'button', onclick: () => { close(); openTransfer('import'); } },
-      el('span', { class: 'v2-wspop-ic' }, icon('upload')),
-      el('span', { class: 'v2-wspop-tt' }, el('b', { text: '지식 가져오기' }), el('span', { text: '다른 워크스페이스에서 받은 파일을 미리 보고 들입니다' })))) : null;
+      el('span', { class: 'v2-wspop-tt' }, el('b', { text: '전체 설정 열기' }),
+        el('span', { text: '권한, AI 도구, 스킬, 사용 기록 등 나머지 설정이 모두 있습니다' }))));
 
   const head = el('header', { class: 'v2wss-h' },
     el('span', { class: 'v2wss-h-face' }, workspaceFace(w, 'v2-wscard-big')),
@@ -189,21 +201,26 @@ export function openWsSettings(w: WsRowLike): void {
     el('button', { class: 'v2mem-x', type: 'button', 'aria-label': '닫기', title: '닫기 (Esc)', onclick: close }, icon('x')));
 
   const box = el('div', { class: 'v2wss', role: 'dialog', 'aria-modal': 'true', 'aria-label': `${w.name} 설정` },
-    head, el('div', { class: 'v2wss-b' }, profileSec, peopleSec, teamsSec, transferSec, advSec));
+    head, el('div', { class: 'v2wss-b' }, profile.node, peopleSec, workspaceLinksSec(w), workspaceTransferSec(close), advSec));
   const back = el('div', { class: 'v2wss-back' }, box) as HTMLElement;
   back.addEventListener('mousedown', (e) => { if (e.target === back) close(); });
   document.addEventListener('keydown', onKey, true);
   document.body.append(back);
   openBack = back;
-  paintSwatches(); paintPreview();
-  nameIn.focus();
+  profile.focus();
 }
 
 /** 지금 워크스페이스의 행 재료로 모달을 연다 — 레일 팝오버의 「워크스페이스 설정」 줄이 부른다. */
 export function openCurrentWsSettings(rows: WsRowLike[]): void {
+  openWsSettings(currentWsRow(rows));
+}
+
+/** 목록에서 지금 워크스페이스의 행. 매니지드는 서버가 준 is_current, 셀프호스트는 브라우저가 고른 slug 가 답이다(rail wsMenuRows 와 같은 판정). */
+export function currentWsRow(rows: readonly WsRowLike[]): WsRowLike {
   const slug = activeWorkspaceSlug();
-  const me = rows.find((r) => (r as { active?: boolean }).active) || rows.find((r) => r.slug === slug);
-  openWsSettings(me || { slug: 'primary', name: '워크스페이스', kind: 'team', is_primary: true });
+  const flag = (r: WsRowLike): boolean => !!(r as { active?: boolean }).active || (r as { is_current?: boolean }).is_current === true;
+  return rows.find(flag) || rows.find((r) => r.slug === slug)
+    || { slug: 'primary', name: workspaceInfo().name || '워크스페이스', kind: 'team', is_primary: true };
 }
 
 // ── 연결한 팀 · 승격 승인 — 종전 rail.openSettingsPanel 에서 이관(#1750) ──────

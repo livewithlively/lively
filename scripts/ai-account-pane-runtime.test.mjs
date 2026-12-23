@@ -176,7 +176,7 @@ if (process.env.SHOT) {
     first: 'scene(s=>{s.ai.mine=[];s.accounts[0].loggedIn=false;s.ai.first=true;s.ai.workspace=[];s.central={n:0,done(){s.ai.mine=[acc("anthropic","me")]}}}).then(async()=>{byText("로그인",sec("내 계정")).click();await sleep(5000)})',
     ws: 'scene(null,"workspace")', wsNone: 'scene(s=>{s.ai.workspace=[]},"workspace")',
     member: `scene(s=>{const w=s.work;${sm}w.is_admin=false;w.can_change_runner=false;w.mine.ai={claude:use("ok",null,true),codex:use("none")};s.ai.is_admin=false;s.ai.workspace=s.ai.workspace.map(({kind,provider,owner_name,name})=>({kind,provider,owner_name,name}))},"workspace")`,
-    adv: 'scene().then(()=>AI.openMeModal({tab:"advanced"}))',
+    adv: 'scene().then(()=>AI.openMeModal({tab:"aiacct"}))',   // #6702 — 자주 쓰지 않는 둘은 이 칸 맨 아래에 선다
   };
   for (const [k, js] of Object.entries(S)) writeFileSync(path.join(process.env.SHOT, k + ".html"), html(js));
 }
