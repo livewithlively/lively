@@ -31,6 +31,10 @@ await t("T24 · T25 빈 상한([])은 아무것도 — 세션 배관 면제(whoa
   for (const name of ["whoami", "knowledge_search", "store_sql"]) assert.equal(await appToolAllowed(u, name), false, name);
 });
 
+await t("자기 실행의 사양을 바꾸는 도구도 앱이 작업에 준 목록(ai.tools)에 없으면 쓰지 못한다 (#6705)", async () => {
+  for (const ceiling of [[], ["knowledge_search"]]) assert.equal(await appToolAllowed(user({ toolCeiling: ceiling }), "session_resources"), false, JSON.stringify(ceiling));
+});
+
 await t("T26 상한이 없는 일반 세션은 종전대로 통과(DB 없이)", async () => {
   assert.equal(await appToolAllowed({ userId: "m1", email: "", scopes: [], projects: ["*"] }, "store_sql"), true);
 });
