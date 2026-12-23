@@ -109,8 +109,8 @@ if (findChrome()) {
   writeFileSync(entry, `
 import { followAccounts, guestSection, maybePromptGuest } from ${JSON.stringify(path.join(HERE, "web/v2/me-guest.ts"))};
 import { connectedAi } from ${JSON.stringify(path.join(HERE, "web/v2/ai-connected.ts"))};
-let accounts: string[] = [], slow: any = null; const asked: string[] = [];
-(window as any).fetch = async (u: any) => { asked.push(String(u)); if (slow) await slow; return new Response(JSON.stringify({ accounts: ['claude', 'codex', 'grok'].map((key) => ({ key, loggedIn: accounts.includes(key) })) }), { headers: { 'content-type': 'application/json' } }); };
+let accounts: string[] = [], slow: any = null, broken = true; const asked: string[] = [];
+(window as any).fetch = async (u: any) => { asked.push(String(u)); if (broken) throw new Error('못 읽음'); if (slow) await slow; return new Response(JSON.stringify({ accounts: ['claude', 'codex', 'grok'].map((key) => ({ key, loggedIn: accounts.includes(key) })) }), { headers: { 'content-type': 'application/json' } }); };
 const RAW = ${JSON.stringify(raw())}, TOOLS = ${JSON.stringify(TOOLS)}; const R: any = {}; const calls: any[] = []; let state: any = {}, push: any = null, answer: any = { ok: true }, hold: any = null;
 const call = (m: string) => async (...a: any[]) => { calls.push([m, ...a]); if (hold) await hold; return answer; };
 const guest: any = { state: async () => state, onChange: (cb: any) => { push = cb; return () => { push = null; calls.push(['off']); }; } };
@@ -120,6 +120,7 @@ const tick = (ms = 30) => new Promise((r) => setTimeout(r, ms)); const q = (s: s
 async function mount(s: any) { wipe(); (window as any).livelyDesktop = { guest, computer: { state: async () => pc } }; state = { ...RAW, ...s }; const sec = guestSection(); document.body.append(sec.node); sec.init(); await tick(); return sec.node; }
 let pc: any = { tools: [] };
 (async () => {
+  await mount({ state: 'needs-consent', reason: 'not-enabled', enabled: false }); R.unread = [q('[data-guest-pick=claude]').checked, q('[data-guest-pick=codex]').checked]; q('[data-guest-pick=codex]').click(); q('[data-guest-act=enable]').click(); await tick(); R.enableUnread = took(); broken = false;
   let answerNow: any; slow = new Promise((r) => { answerNow = r; }); await mount({ state: 'needs-consent', reason: 'not-enabled', enabled: false }); R.waits = [!!q('[data-guest-pill]'), !!q('[data-guest-act=enable]')]; slow = null; answerNow(); await tick();
   q('[data-guest-pick=codex]').click(); push({ ...state, percent: null }); await tick(); R.keptPick = [q('[data-guest-pick=claude]').checked, q('[data-guest-pick=codex]').checked];
   q('[data-guest-act=enable]').click(); await tick(); R.enable = took();
@@ -185,6 +186,7 @@ function done(v: any) { const pre = document.createElement('pre'); pre.id = 'out
     assert.deepEqual(R.waits, [true, false]); assert.deepEqual(R.byAccount, [true, false]);
     const once = [["enable", { harnesses: ["claude"], accounts: ["claude"] }]]; assert.deepEqual([R.enableBy, R.promptBy], [once, once]);
   });
+  t("D10b ★ 계정을 읽지 못했으면 전부 골라 두고, 앱에 «없다» 가 아니라 «모른다» 고 넘긴다", () => { assert.deepEqual(R.unread, [true, true]); assert.deepEqual(R.enableUnread, [["enable", { harnesses: ["claude"], accounts: null }]]); });
   t("D11 ★ 준비한 컴퓨터의 앱에 연결한 계정을 알린다 · 앱이 계정을 따라오기 전에는 말하지 않고 기다린다 · 달라졌을 때만 · 옛 앱에는 부르지 않는다", () => {
     assert.deepEqual([R.oldApp, R.beforeReady], [[], []]); assert.deepEqual(R.follow, [["accounts", ["claude"]]]); assert.deepEqual(R.followMore, [["accounts", ["claude", "codex"]]]); assert.deepEqual(R.followSame, []);
   });

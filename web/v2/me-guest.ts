@@ -10,7 +10,7 @@ import { connectedAi, onConnectedAi } from './ai-connected.js';
 
 interface GuestBridge {
   state(): Promise<unknown>;
-  enable(o: { harnesses: string[]; accounts: string[] }): Promise<unknown>; platform(): Promise<unknown>; tool(id: string): Promise<unknown>;
+  enable(o: { harnesses: string[]; accounts: string[] | null }): Promise<unknown>; platform(): Promise<unknown>; tool(id: string): Promise<unknown>;
   accounts?(ids: string[]): Promise<unknown>;   // 옛 앱에는 없다
   disable(): Promise<unknown>; resume(): Promise<unknown>; remove(): Promise<unknown>;
   addFolder(): Promise<unknown>; removeFolder(id: string): Promise<unknown>; setLan(on: boolean): Promise<unknown>;
@@ -27,6 +27,9 @@ export function guestBridge(): GuestBridge | null {
 export async function guestNodeHere(): Promise<string> {
   try { const s = await guestBridge()?.state() as { node?: unknown } | null | undefined; return typeof s?.node === 'string' ? s.node : ''; } catch (_) { return ''; }
 }
+
+/** 준비할 때 앱에 넘길, 연결한 계정. 읽지 못했으면 null 이다. 없다고 하면 앱이 사람이 뺀 도구를 나중에 받는다. */
+const accountsOf = (s: GuestState, connected: string[] | null | undefined): string[] | null => (connected ? toolsOf(s, connected) : null);
 
 /** 다리의 답을 읽는다. 그만둔 것은 실패가 아니다. */
 async function ask(fn: () => Promise<unknown>): Promise<{ ok: boolean; cancelled: boolean; text: string }> {
@@ -78,7 +81,7 @@ export function guestSection(moved?: () => void): { node: HTMLElement; usable: (
     if (a === 'enable') {
       const harnesses = [...(picks ?? [])];
       if (!harnesses.length) { toast('준비할 AI 도구를 하나 이상 골라 주세요.', true); return; }
-      void run('준비', () => bridge!.enable({ harnesses, accounts: toolsOf(cur!, connected ?? null) }));
+      void run('준비', () => bridge!.enable({ harnesses, accounts: accountsOf(cur!, connected) }));
     } else if (a === 'platform') void run('Windows 기능 켜기', () => bridge!.platform());
     else void run('켜기', () => bridge!.resume());
   };
@@ -185,7 +188,7 @@ export async function maybePromptGuest(o: { waitFree: () => Promise<boolean>; op
   });
   const later = (): 'later' => { try { localStorage.setItem(SNOOZE_KEY, String(Date.now())); } catch (_) { /* 다음에 또 묻는다 */ } return 'later'; };
   if (!yes || !picks.size) return later();
-  const r = await ask(() => bridge.enable({ harnesses: [...picks], accounts: toolsOf(guest!, connected) }));
+  const r = await ask(() => bridge.enable({ harnesses: [...picks], accounts: accountsOf(guest!, connected) }));
   if (r.cancelled) return later();
   const action = o.openComputer ? { label: '진행 보기', run: o.openComputer } : undefined;
   if (!r.ok) { toast(r.text || '준비를 시작하지 못했습니다.', { error: true, ...(action ? { action } : {}) }); return 'none'; }
