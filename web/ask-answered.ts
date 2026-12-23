@@ -27,10 +27,17 @@ export function noteAsk(id: string, next: AskSeen | null): void {
   try { window.dispatchEvent(new CustomEvent(ASK_EVENT, { detail: { id, state: next?.state } })); } catch { /* 창이 없는 시험 */ }
 }
 
-/** 이 세션의 액자가 마지막으로 한 말(없거나 유효 시간이 지났으면 undefined). */
+/** 이 세션의 액자가 마지막으로 한 말(없거나 유효 시간이 지났으면 undefined).
+ *  유효 시간은 «없다» 에만 있다 — «떠 있다» 는 답할 때까지 화면이 안 바뀌어 다시 말할 일이 없고, 혼자서는 아무것도 켜지 않는다(askOpen). */
 export function askSaid(id: string): AskSeen | undefined {
   const s = seen.get(id);
-  return s && Date.now() - s.at < ASK_HOLD_MS ? s : undefined;
+  return s && (s.state === 'open' || Date.now() - s.at < ASK_HOLD_MS) ? s : undefined;
+}
+
+/** 지금 사람에게 묻고 있나 — 액자도 «떠 있다» 고 하고 목록도 기다린다고 할 때만. 그때는 대화 기록의 «턴이 도는 중» 보다 이것이 먼저다:
+ *  승인 물음은 AI 가 일하던 중에 떠서 기록은 늘 도는 중으로 남아 있다. */
+export function askOpen(row: AskRow | null | undefined, id: string): boolean {
+  return !!row && (!!row.awaiting || row.agentState === 'waiting') && askSaid(id)?.state === 'open';
 }
 
 interface AskRow { id?: unknown; awaiting?: boolean; agentState?: string; working?: boolean }
