@@ -1,4 +1,4 @@
-// [외부 앱 연결] 목록의 «두 축» 잣대(web/lib/connect-axes.ts) — 값으로 지킨다 (#3778, 원준 2026-09-20).
+// [외부 앱 연결] 목록의 «두 축» 잣대(apps/builtin/connect/ui/axes.ts) — 값으로 지킨다 (#3778, 원준 2026-09-20).
 //
 //  신고: «여기 페이지에서 노션~클릭업 등 외부 앱들 연결이 2종류인데 연결 됐는지 여부를 어떻게 표시할지
 //   고민한 적 있지 않았나?» — 화면은 머리말에서 «연결이 두 가지» 라고 말해 놓고 카드는 한 축만 봤다.
@@ -18,14 +18,15 @@
 import { strict as assert } from "node:assert";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { loadAppModule } from "./app-ui-load.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 let pass = 0;
 const ok = (cond, what) => { assert.ok(cond, what); pass++; };
 const eq = (got, want, what) => { assert.deepEqual(got, want, what); pass++; };
 
-const { COLLECT_APPS, COLLECT_PRESET_APP, appAxes, collectTally, pendingAxes, skipKey, catalogSoon } =
-  await import(join(root, "public/app/lib/connect-axes.js"));
+const { COLLECT_APPS, COLLECT_PRESET_APP, appAxes, collectTally, pendingAxes, skipKey } = await loadAppModule("apps/builtin/connect/ui/axes.ts");
+const { catalogSoon } = await import(join(root, "public/app/lib/connect-shared.js"));
 
 const on = (preset) => ({ preset_key: preset, enabled: true });
 const off = (preset) => ({ preset_key: preset, enabled: false });

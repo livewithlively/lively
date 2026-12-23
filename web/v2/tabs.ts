@@ -37,6 +37,7 @@ export interface ShellTab {
   appId: string | null;
   appView: { destroy(): void } | null; // generic 앱 iframe 등 탭별 정리 핸들
   seq: number;                 // 이 탭의 렌더 순번(늦게 온 비동기 렌더 무시)
+  setupLock?: boolean;         // 가져오기의 처음 설정이 서 있다 — 이 탭이 앞에 있는 동안 셸의 다른 곳을 잠근다(main.ts setObImport)
   //  아직 안 보낸 지시(#2037) — 홈([새 작업])의 입력칸에 쳐 두고 아직 [시키기]를 안 누른 글.
   //  DOM 이 곧 상태라는 이 모듈의 원칙에는 구멍이 하나 있다: **그 탭이 다른 화면으로 바뀌면 DOM 째로 사라진다**
   //  (홈 탭은 '거쳐 가는 빈 탭'이라 그 위에 다른 화면이 덮인다 — main.ts onHash ⓪). 그래서 이 한 값만은

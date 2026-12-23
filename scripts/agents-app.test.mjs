@@ -249,7 +249,7 @@ if (M) {
   ok(/ensureSingletonAppInstance\('agent-record'/.test(branch) && /openAppScreen\(tab\.center, 'agent-record', shellFor\(tab\)/.test(branch) && /markActive\('agents'\)/.test(branch), "S5 라우터 — #/agents 갈래가 인스턴스를 확보하고 화면을 그린다", branch.slice(0, 80));
   ok(/'agent-record': '#\/agents'/.test(MAIN), "S5 앱 인스턴스의 정본 주소가 #/agents");
   ok(/s0 === 'agents'/.test(code(read("web/lib/side-owner.ts"))), "S6 사이드바의 주인 판정이 #/agents 를 안다");
-  ok(/leaveAppScreen\(tab\.center, page === 'agents' \? 'agent-record' : page\)/.test(MAIN), "S7 같은 앱 안의 이동에서는 화면을 치우지 않는다(주소의 이름과 앱 id 가 다르다)");
+  ok(/leaveAppScreen\(tab\.center, page === 'agents' \? 'agent-record' : page === 'welcome' \? 'connect' : page\)/.test(MAIN), "S7 같은 앱 안의 이동에서는 화면을 치우지 않는다(주소의 이름과 앱 id 가 다르다)");
   const CSS = read("apps/builtin/agent-record/ui/agents.css");
   ok(CSS.length > 2000 && !/#[0-9a-fA-F]{6}\b/.test(CSS.replace(/\/\*[\s\S]*?\*\//g, "")), "S7 화면 스타일은 색을 직접 적지 않고 토큰만 쓴다", (CSS.replace(/\/\*[\s\S]*?\*\//g, "").match(/#[0-9a-fA-F]{6}\b/g) || []).slice(0, 5));
 

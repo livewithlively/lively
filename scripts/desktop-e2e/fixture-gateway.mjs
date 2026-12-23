@@ -4,7 +4,7 @@
 //   · /cli · /cli.ps1 · /cli/lively.mjs — **이 커밋의** 부트스트랩과 CLI(src/web.ts 의 같은 라우트 · 굽기는 src/bootstrap-asset.ts 의 그 함수를 묶어 쓴다).
 //     앱의 «명령어 설치»(desktop/main/bootstrap.mjs runBootstrap)가 진짜로 받아 진짜로 돈다.
 //   · /install — 키트 번들(kit/generator/build-context.mjs buildKitBundle). kit/cli/lively.test.mjs 의 픽스처와 같은 조립이다.
-//   · /ui/ — 가져오기 화면(web/v2/connect-hub.ts)을 띄우고 스스로 누르는 시험 페이지(page.mjs). 앱이 이 출처를 워크스페이스로 본다.
+//   · /ui/ — 가져오기 화면(apps/builtin/connect/ui/app.ts)을 띄우고 스스로 누르는 시험 페이지(page.mjs). 앱이 이 출처를 워크스페이스로 본다.
 //  무엇을 흉내 내나
 //   · 화면이 묻는 /api/ui/* (AI 계정 · 서버 로그인 준비 · 시작 · 상태 …) — scripts/app-ai-login.test.mjs 의 가짜 응답과 같은 꼴.
 //     Claude 서버 로그인은 «코드 붙여넣기» 걸음까지 간다(진짜 로그인은 하지 않는다).

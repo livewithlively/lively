@@ -687,12 +687,16 @@ export const toolMeta = (name: string): ToolMeta | undefined => TOOLS.get(name);
 export const toolSource = (name: string): string | undefined => TOOLS.get(name)?.fn.toString();
 
 let colTypesP: Promise<ColTypes> | null = null;
+const TABLES = new Set<string>(RECORD_TABLES);
+/** 도구가 쓰는 표 — 기록의 표와 앱이 얹은 표. */
+export const recordTables = (): string[] => [...TABLES];
+export function addRecordTables(names: readonly string[]): void { for (const n of names) TABLES.add(n); colTypesP = null; }
 /** 칸의 자료형 — 스키마는 부팅 때만 바뀌므로 프로세스에서 한 번 읽는다. */
 function loadColTypes(): Promise<ColTypes> {
   colTypesP ??= (async () => {
     const rows = (await itemsPool.query(
       `SELECT table_name, column_name, udt_name FROM information_schema.columns WHERE table_schema='public' AND table_name = ANY($1)`,
-      [[...RECORD_TABLES]])).rows as Array<{ table_name: string; column_name: string; udt_name: string }>;
+      [recordTables()])).rows as Array<{ table_name: string; column_name: string; udt_name: string }>;
     const out: ColTypes = {};
     for (const r of rows) (out[r.table_name] ??= {})[r.column_name] = r.udt_name;
     return out;

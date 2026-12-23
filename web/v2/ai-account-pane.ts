@@ -74,7 +74,7 @@ export function mountAiAccountPane(host: HTMLElement, o: { tab?: AiAccountTab } 
     try { pc = readComputerState(await computerBridge()?.state()); } catch (_) { /* 브라우저 · 옛 앱 */ }
     const list = readImportDevices(data.devices);
     localNode = undefined;
-    //  이 앱이 이 워크스페이스에 붙어 있을 때만 «이 컴퓨터» 다(가져오기의 기기 목록과 같은 판정 — import-device-ai loadFacts).
+    //  이 앱이 이 워크스페이스에 붙어 있을 때만 «이 컴퓨터» 다(가져오기의 기기 목록과 같은 판정 — apps/builtin/connect/ui/device-ai.ts loadFacts).
     const allowed = !pc?.node.id || !Array.isArray(data.devices) || list.some((d) => d.id === pc!.node.id && !d.memberProfile && d.mine !== false);
     if (pc && allowed && !boundElsewhere(pc.gatewayUrl, location.origin)) {
       localNode = pc.node.id || undefined;

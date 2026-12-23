@@ -108,7 +108,6 @@ import { transferCapabilities } from "./transfer.js";
 import { recordCapabilities } from "./record.js";   // #5827 에이전트 기록 — 목적 · 지표 · 결정 · 믿음 · 원칙 · 검토
 import { recordSwitchCapabilities } from "./record-switch.js";   // #5827 에이전트 기록의 워크스페이스 스위치(관리자 · REST 만)
 import { teamOnboardingCapabilities } from "./team-onboarding.js";   // #6584 팀 랜딩 온보딩 도구(계정 서버의 표시가 켜진 워크스페이스의 관리자 · 한 번)
-import { agileSlackCapabilities } from "./agile-slack.js";   // #5918 「애자일」 스크럼 — 슬랙에서 가져오기(읽기만 · REST)
 import { recordRunCapabilities } from "./record-run.js";
 import { runPlaceCapabilities } from "./run-place.js";   // #6704 에이전트의 실행이 도는 컴퓨터(run_place · run_move)
 import { runsCapabilities } from "./runs.js";   // #6667 어느 길로 맡겼든 실행을 같은 말로 보고 멈춘다(run_list · run_get · run_start · run_say · run_cancel)
@@ -239,7 +238,6 @@ const all: Capability[] = [
   ...sessionAgentCapabilities, // #5827 4단계 — 세션에 에이전트를 붙이면 그 세션의 기록은 그 에이전트로 · 맥락 글을 돌려준다(도구 권한은 사람의 것)
   ...recordRunCapabilities, // #5827 에이전트 지금 깨우기 — 사람이 화면에서(REST 만 · /api/ui/record/agents/:agent/run). 실행은 ai-runs 의 에이전트 갈래.
   ...recordCapabilities, // #5827 에이전트 기록 — 목적 · 지표 · 결정 · 믿음 · 원칙 · 검토를 읽고 쓰는 도구(scope=memory). 세션용은 MCP+REST(/api/ui/record/*), 사람의 판정 · 확정 · 화면용 읽기는 REST 만. 정의 record-spec.ts · 구현 v6/record · 신원 record-identity.ts.
-  ...agileSlackCapabilities, // #5918 「애자일」 스크럼의 «슬랙에서 가져오기» — 부른 사람의 슬랙 자격으로 채널 글을 읽기만 한다(REST GET /api/ui/record/scrum/slack). 적는 것은 plan_import.
   ...messengerCapabilities, // #6668 메신저 대화: 라이블리 슬랙 앱 설치 · 주소록(admin) · 내 메신저 계정 잇기. 대화 방식 켜기는 org_bridge_set.
   ...aiAccountCapabilities, // #6745 AI 계정의 목록 · 순서 · 승격 · 할당(사람의 화면 · REST)
   ...agentGitCapabilities,

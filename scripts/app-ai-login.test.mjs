@@ -55,6 +55,7 @@ import { existsSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { buildSync } from "esbuild";
+import { CONNECT_CSS, livelyNames } from "./app-ui-load.mjs";
 import { dumpDom, findChrome, readOut } from "./headless-chrome.mjs";
 
 const HERE = path.resolve(import.meta.dirname, "..");
@@ -326,10 +327,10 @@ const chrome = findChrome();
 if (!chrome) {
   console.log("skip  크롬을 못 찾아 화면 행(D)을 건너뜁니다(CHROME_BIN 으로 지정)");
 } else {
-  const CSS = ["01-base.css", "03-components.css", "06-learn.css", "41-onboarding.css", "57-connect-hub.css"].map((f) => path.join(ROOT, "public/styles", f)).filter(existsSync);
+  const CSS = ["01-base.css", "03-components.css", "06-learn.css", "41-onboarding.css", CONNECT_CSS].map((f) => path.join(ROOT, "public/styles", f)).filter(existsSync);
   const bundle = buildSync({
-    stdin: { contents: "import * as H from './web/v2/connect-hub.ts'; export { mountAiList } from './web/v2/onboarding-ai.ts'; export const renderConnectHub = H.renderConnectHub, resetHubRun = H.resetHubRun; export { state } from './web/core.ts';", resolveDir: ROOT, loader: "ts" },
-    bundle: true, format: "iife", globalName: "HUB", write: false, platform: "browser", target: "es2020", logLevel: "silent",
+    stdin: { contents: "import * as H from './apps/builtin/connect/ui/app.ts'; export { mountAiList } from './web/v2/onboarding-ai.ts'; export const renderConnectHub = H.renderConnectHub, resetHubRun = H.resetHubRun; export { state } from './web/core.ts';", resolveDir: ROOT, loader: "ts" },
+    bundle: true, format: "iife", globalName: "HUB", alias: livelyNames(ROOT), write: false, platform: "browser", target: "es2020", logLevel: "silent",
   }).outputFiles[0].text;
 
   async function PAGE_MAIN() {

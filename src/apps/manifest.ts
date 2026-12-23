@@ -377,6 +377,8 @@ export const appManifestSchema = z.object({
   web: z.object({
     root: z.string().min(1).max(512).optional(),
     devices: z.array(z.enum(APP_DEVICES)).max(APP_DEVICES.length).optional(),
+    //  제 머리줄이 있는 기본 앱(#6760) — 크게 보기에서 셸의 머리줄을 접어 달라는 말(lively.ui.chrome)을 셸이 받는다. 읽는 곳은 apps/builtin-decl.ts ownHeaderOf.
+    own_header: z.boolean().optional().describe("기본 앱만 — 제 머리줄이 있어 크게 보기에서 라이블리의 머리줄을 접을 수 있다. 구성원이 만든 앱에 적으면 무시한다"),
   }).passthrough().optional(),
   // 실행 인스턴스 정책. 기존 v1 앱은 optional+multiple 로 해석해 무회귀.
   instances: instancesSchema,
