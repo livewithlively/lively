@@ -1,17 +1,16 @@
-// v2/agents-access.ts — 「에이전트」 앱의 권한 · 실행 계정 · 받는 자산 칸(#6666). 글과 셈은 lib/agents-access.ts 에 있다.
+// access.ts — 「에이전트」 앱의 권한 · 실행 계정 · 받는 자산 칸(#6666). 글과 셈은 access-model.ts 에 있다.
 //   · 권한 요청 카드     판정함에 선다. 에이전트가 모자란 권한을 청하면 정할 수 있는 사람에게만 보인다 — 서버가 누른 순간의 자격을 다시 본다.
 //   · 열려 있는 허용     빌려준 본인 · 허용한 사람 · 책임자 · 관리자가 보고 거둔다. 거두면 다음 도구 호출부터 막힌다.
 //   · 실행 계정        에이전트를 돌리는 모델 계정을 쓰는 차례(#6745). 계정 주인은 비용을 낼 뿐이고 책임자 · 권한과는 상관없다. 할당은 계정 주인만, API 키는 관리자만 켠다.
 //   · 내 권한으로 읽기   본인이 켜고 끈다. 1:1 대화에서만 쓰인다.
 //   · 받는 것          시작 문구 · 스킬 · 훅 … 의 배정(org_harness_rule). 자산은 한 벌이고 배정만 바꾼다.
-import { api, el, hasScope, replaceKids, toast } from '../core.js';
-import { confirmDialog } from '../ui-primitives.js';
+import { ACCOUNTS, type AccountsView, api, assignNote, BRAND, hasScope, type Provider } from '@lively/shell';
+import { confirmDialog, el, replaceKids, toast } from '@lively/ui';
 import {
   ACCESS_KIND_LABEL, AGENT_RULE_CHOICES, WITH_COMPUTER_NOTE,
   accountSteps, assetGroups, assetWhy, availabilityLine, carried, choiceDone, choiceLabel, choicesOf, deadlineText, grantLine,
-} from '../lib/agents-access.js';
-import { ACCOUNTS, assignNote, BRAND, type AccountsView, type Provider } from '../lib/ai-account-pane-view.js';
-import { cardHead, chip, dot, empty, errText, head, sel, send, tile } from './agents-atoms.js';
+} from './access-model.js';
+import { cardHead, chip, dot, empty, errText, head, sel, send, tile } from './atoms.js';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type J = any;

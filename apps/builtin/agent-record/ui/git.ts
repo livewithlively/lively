@@ -1,11 +1,11 @@
-// v2/agents-git.ts — 「에이전트」 설정의 «코드 저장소 자격» 칸(#6666). 이 에이전트가 레포를 받고 올릴 때 쓰는 자격을 책임자와 관리자가 넣고 지운다.
+// git.ts — 「에이전트」 설정의 «코드 저장소 자격» 칸(#6666). 이 에이전트가 레포를 받고 올릴 때 쓰는 자격을 책임자와 관리자가 넣고 지운다.
 //  에이전트는 셸을 쓰므로, 여기 넣은 자격은 이 에이전트에게 일을 맡길 수 있는 사람이 간접으로 쓰는 것과 같다. 그래서 내 토큰 대신 그 레포에만 되는 것을 넣게 안내한다.
 //  토큰은 다시 보여 주지 않는다. 볼 수 없는 사람(403)과 이 기능이 없는 서버(404)에서는 칸을 숨긴다.
-import { api, el, replaceKids, secretInput, secretRow, toast } from '../core.js';
-import { confirmDialog, copyButton } from '../ui-primitives.js';
-import { deployKeyHow, GIT_KIND_LABEL, gitAskError, gitHostOf, nodeGitNote, replaceNote, tokenHow, type GitCred, type GitKind } from '../lib/agents-git.js';
-import { dayLabel } from '../lib/agents-model.js';
-import { empty, errText, head, lab, sel, send, tile, who } from './agents-atoms.js';
+import { api } from '@lively/shell';
+import { confirmDialog, copyButton, el, replaceKids, secretInput, secretRow, toast } from '@lively/ui';
+import { deployKeyHow, GIT_KIND_LABEL, gitAskError, gitHostOf, nodeGitNote, replaceNote, tokenHow, type GitCred, type GitKind } from './git-model.js';
+import { dayLabel } from './model.js';
+import { empty, errText, head, lab, sel, send, tile, who } from './atoms.js';
 
 export function gitTile(key: string, run?: Parameters<typeof nodeGitNote>[0]): HTMLElement {
   const base = `/api/ui/record/agents/${encodeURIComponent(key)}/git-credential`, slot = el('div', {}, el('p', { class: 'ag-mute' }, '읽는 중이에요.')) as HTMLElement;
