@@ -93,6 +93,26 @@ t("[[27,13]] 같은 코드 조각도 펜스 밖이면 대상으로 나온다(해
   assert.deepEqual(extractWikiLinkTargets("[[27,13]]"), ["27,13"]);
 });
 
+t("닫히기 전에 또 열린 [[ 는 링크가 아니다 — 뒤의 온전한 링크를 삼키지 않는다(#6788)", () => {
+  assert.deepEqual(extractWikiLinkTargets("[[alpha 를 쓰다 만 줄에 [[beta]]"), ["beta"]);
+  assert.deepEqual(extractWikiLinkTargets("[[alpha|이름 [[beta|딴이름]]"), ["beta"]);
+  assert.deepEqual(extractWikiLinkTargets("[[alpha [[beta"), []);
+});
+
+t("이름·표시글 속 '[' 하나는 링크를 깨지 않는다", () => {
+  assert.deepEqual(extractWikiLinkTargets("[[런북 [초안]]] · [[alpha|제목 [1]]]"), ["런북 [초안", "alpha"]);
+});
+
+t("닫히지 않은 괄호로 본문 상한(20만 자)을 채워도 멈추지 않는다(#6788)", () => {
+  for (const seed of ["[[", "[[a", "[[a|", "["]) {
+    const body = seed.repeat(200_000 / seed.length);
+    const from = process.cpuUsage();      // 벽시계가 아니라 CPU 시간 — 함께 도는 시험에 흔들리지 않는다
+    extractWikiLinkTargets(body);
+    const used = process.cpuUsage(from), ms = (used.user + used.system) / 1000;
+    assert.ok(ms < 1000, `«${seed}» 가 이어진 ${body.length}자에 ${Math.round(ms)}ms`);
+  }
+});
+
 t("mapProseSegments: 펜스·인라인코드는 원형, 산문만 변환", () => {
   const md = "prose\n```\ncode\n```\n`inline` prose2";
   assert.equal(mapProseSegments(md, (s) => s.toUpperCase()), "PROSE\n```\ncode\n```\n`inline` PROSE2");

@@ -349,11 +349,13 @@ const TOUR: ReadonlyArray<{ key: string; t: readonly [string, string, string]; s
   { key: 'multi', t: ['다른 AI는 혼자 쓰고, 리브는 ', '팀이 함께', ' 써요'], s: '리브 하나를 팀 모두가 불러요. 답은 채널에 남아요.' },
   { key: 'memory', t: ['우리 팀이 나눈 대화를 ', '다 알아', '요'], s: '지난주에 정한 것을 물으면 그 대화를 찾아 답해요.' },
   { key: 'sub', t: ['쓰던 ', 'Claude나 ChatGPT', '로 생각해요'], s: '이미 있는 구독 계정으로 한 번만 로그인하면 돼요.' },
-  { key: 'setup', t: ['슬랙에 ', 'Lively 앱을 추가', '하면 시작해요'], s: '추가하면 리브가 DM으로 먼저 인사해요.' },
+  { key: 'setup', t: ['슬랙에 ', 'Lively 앱을 추가', '하면 시작해요'], s: '' },
 ];
 const TOUR_EVERY_MS = 6000;
 const TOUR_COPY = { go: '계속', again: '처음부터 보기' };
 const tourFace = (cls: string): HTMLElement => el('img', { class: cls, src: 'media/liv-mascot.webp', alt: '', draggable: 'false' }) as HTMLElement;
+/** 사진이 있는 사람 — 첫 장의 김민지(원준 2026-12-23 «얼굴 좀 넣자»). 팀 페이지가 쓰는 가상 인물 얼굴이다. 계정 서버의 같은 그림(lvly-cloud getapptour.ts photo)과 맞춘다. */
+const tourPhoto = (): HTMLElement => el('img', { class: 'apg-tv-av', src: 'media/minji-face.jpg', alt: '', draggable: 'false' }) as HTMLElement;
 /** 사람 아바타 — 성씨 한 글자 대신 사람 그림(원준 2026-12-22 «아바타가 김 이 박 최가 실화냐»). */
 const tourPerson = (tone: string): HTMLElement => el('i', { class: 'apg-tv-av apg-tv-person', 'data-tone': tone },
   sv('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, sv('circle', { cx: '12', cy: '9.2', r: '4.1' }), sv('path', { d: 'M3.6 23c.5-5 4-7.6 8.4-7.6s7.9 2.6 8.4 7.6z' }))) as HTMLElement;
@@ -378,7 +380,7 @@ function tourScene(key: string): HTMLElement {
       el('span', { class: 'apg-tv-dm' }, tourFace('apg-tv-av apg-tv-liv'), '리브')),
     el('div', { class: 'apg-tv-main' },
       el('p', { class: 'apg-tv-ch' }, el('b', { text: '# 마케팅' }), tourSlack('apg-tv-slogo')),
-      tourStep(tourMsg(tourPerson('a'), '김민지', '오전 10:12', false, el('p', {}, tourAt(), ' 이번 주 캠페인 성과 정리해 줘')), '05'),
+      tourStep(tourMsg(tourPhoto(), '김민지', '오전 10:12', false, el('p', {}, tourAt(), ' 이번 주 캠페인 성과 정리해 줘')), '05'),
       el('div', { class: 'apg-tv-reply' },
         el('div', { class: 'apg-tv-typing' }, tourFace('apg-tv-av apg-tv-liv'), el('span', {}, el('i', {}), el('i', {}), el('i', {})), el('em', { text: '리브가 쓰는 중' })),
         tourStep(tourMsg(tourFace('apg-tv-av apg-tv-liv'), '리브', '오전 10:12', true,
@@ -433,7 +435,7 @@ function tourNode(alive: () => boolean, everyMs: number): HTMLElement {
     at = i;
     Array.from(stage.children).forEach((c, k) => { (c as HTMLElement).classList.toggle('apg-on', k === i); });
     const [a, b, c] = TOUR[i].t;
-    t.replaceChildren(a, el('em', { text: b }), c); s.textContent = TOUR[i].s;
+    t.replaceChildren(a, el('em', { text: b }), c); s.textContent = TOUR[i].s; s.hidden = !TOUR[i].s;
     dots.forEach((d, k) => { d.classList.toggle('apg-on', k === i); d.classList.toggle('apg-seen', k < i); });
     count.textContent = `${i + 1} / ${TOUR.length}`;
     go.textContent = i === TOUR.length - 1 ? TOUR_COPY.again : TOUR_COPY.go;

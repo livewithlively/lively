@@ -9,7 +9,7 @@
 //  · 교차 불변식: 어떤 하네스도 대화상자·인증 화면을 'ready' 로 판정하면 안 된다 — 그 순간 프롬프트가 삼켜진다(실측 사고 2건:
 //    antigravity 신뢰 대화상자에 첫 지시 주입 · 인증 검증 중 프롬프트 거부 유실).
 import assert from "node:assert/strict";
-import { HARNESS_IO, harnessIo, chatIoCaps, CHAT_ACTIONS, termUiWire } from "./adapter.js";
+import { HARNESS_IO, harnessIo, chatIoCaps, CHAT_ACTIONS, termUiWire, askOnScreen } from "./adapter.js";
 
 let pass = 0;
 const t = (name: string, fn: () => void): void => { fn(); pass++; console.log(`ok  ${name}`); };
@@ -168,6 +168,23 @@ t("[5d] #5332 미실측 하네스는 ^C 를 복사로 보내지 않고, 셸은 �
   assert.deepEqual(
     (({ copyBridge, copySelectionKey, pasteBurst, permModes }) => ({ copyBridge, copySelectionKey, pasteBurst, permModes }))(termUiWire(harnessIo("codex")!.term)),
     { copyBridge: false, copySelectionKey: "ctrl-insert", pasteBurst: true, permModes: false });
+});
+
+// [표 5e] #6787 «묻는 창이 떠 있나» — 실측 대화상자는 none 이 아니고, 준비 · 작업 중 화면은 none 이다. 규칙이 없는 하네스는 모른다(null).
+t("[5e] askOnScreen — claude·codex 의 실측 화면 표, 나머지는 null", () => {
+  let checked = 0;
+  for (const [key, fx] of Object.entries(FIXTURES)) {
+    const rule = harnessIo(key)!.term.ask;
+    if (!rule) { for (const v of Object.values(fx)) for (const p of panes(v)) assert.equal(askOnScreen(p.split("\n"), rule), null, key); continue; }
+    assert.ok(["claude", "codex"].includes(key), `${key} — 실측을 더했으면 이 표에도 더한다`);
+    assert.equal(rule.open.flags, "im"); assert.equal(rule.none.flags, "im");   // 웹은 source 만 받아 im 으로 다시 짓는다
+    for (const p of panes(fx.dialog)) { assert.notEqual(askOnScreen(p.split("\n"), rule), "none", `${key}: 대화상자를 «없다» 로 — ${p.slice(0, 40)}`); checked++; }
+    for (const p of [...panes(fx.ready), ...panes(fx.busy)]) { assert.equal(askOnScreen(p.split("\n"), rule), "none", `${key}: 입력칸이 살아 있는 화면 — ${p.slice(0, 40)}`); checked++; }
+    const wire = termUiWire(harnessIo(key)!.term).ask!;
+    assert.deepEqual(wire, { open: rule.open.source, none: rule.none.source });
+  }
+  assert.ok(checked >= 6, `표가 비었다(배선 단언) — 검사 ${checked}건`);
+  assert.equal(termUiWire(harnessIo("grok")!.term).ask, null);
 });
 
 // [표 6] pathFor 인젝션 방어 — convId 가 경로 조각이 될 수 있으면 만들지 않는다.

@@ -18,7 +18,7 @@
    모달은 한 겹이다: 안에 자기 테두리 · 그림자를 가진 상자를 또 세우지 않는다. */
 .apg-tile { display: flex; align-items: center; justify-content: center; width: 56px; height: 56px; margin: 0 auto 22px; border-radius: 14px;
   background: var(--ink-sub); color: var(--surface); font-size: 26px; line-height: 1; font-weight: 800; }
-.apg-title { margin: 0; font-size: 28px; line-height: 1.3; font-weight: 800; color: var(--ink); letter-spacing: -.02em; overflow-wrap: anywhere; text-wrap: balance; }
+.apg-title { margin: 0; font-size: 28px; line-height: 1.3; font-weight: 800; color: var(--ink); letter-spacing: -.02em; word-break: keep-all; overflow-wrap: anywhere; text-wrap: balance; }
 .apg-body { margin: 12px 0 0; font-size: 15.5px; line-height: 1.6; color: var(--ink-sub); }
 .apg-body b { font-weight: 700; color: var(--ink); }
 .apg-sub { margin: 16px 0 0; font-size: 13.5px; line-height: 1.6; color: var(--muted); text-wrap: balance; }
@@ -155,7 +155,7 @@
 .apg-tv-av { flex: none; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 9px; font-style: normal; font-size: 13px; font-weight: 700; color: #fff; background: linear-gradient(140deg, #5b8cff, #3558e0); object-fit: cover; }
 .apg-tv-av[data-tone="b"] { background: linear-gradient(140deg, #ffa45e, #ee6a3a); } .apg-tv-av[data-tone="c"] { background: linear-gradient(140deg, #9a7bff, #6a46e8); }
 .apg-tv-av[data-tone="d"] { background: linear-gradient(140deg, #ff7fa6, #e0457a); } .apg-tv-av[data-tone="x"] { background: #a3a9b5; }
-.apg-tv-liv { border-radius: 9px; background: color-mix(in srgb, var(--apg-accent) 32%, #fff); }
+.apg-tv-av.apg-tv-liv { border-radius: 9px; background: #e0f5ee; }   /* 사람 아바타의 바탕색(파랑)이 리브 뒤로 비치지 않게 한 단 세게 적는다(원준 2026-12-23) */
 .apg-tv-win { width: 100%; border-radius: 16px; background: #fff; box-shadow: var(--tv-shadow); overflow: hidden; text-align: left; }
 .apg-tv-msg { display: flex; gap: 9px; align-items: flex-start; }
 .apg-tv-msg + .apg-tv-msg { margin-top: 12px; }
@@ -265,7 +265,7 @@
 .apg-tv-sub[data-ai="claude"] { left: 15%; } .apg-tv-sub[data-ai="codex"] { right: 15%; }
 .apg-tv-logo { display: grid; width: 34px; height: 34px; color: #111; } .apg-tv-logo svg { width: 100%; height: 100%; }
 .apg-tv-sub b { margin-top: 4px; font-size: 13.5px; font-weight: 800; }
-.apg-tv-sub span { padding: 1px 7px; border-radius: 7px; font-size: 10.5px; font-weight: 650; color: #6b7280; background: #f0f1f4; }
+.apg-tv-sub > span:last-child { padding: 1px 7px; border-radius: 7px; font-size: 10.5px; font-weight: 650; color: #6b7280; background: #f0f1f4; }
 .apg-tv-subs .apg-tv-core-lg { left: 50%; top: 168px; width: 84px; height: 84px; margin: -42px 0 0 -42px; border-radius: 26px; }
 .apg-tv-subs .apg-tv-chip { position: absolute; left: 50%; bottom: 4px; transform: translateX(-50%); white-space: nowrap; }
 .apg-tv.apg-on .apg-tv-sub { animation: apg-s-05 var(--tv-loop) infinite both; } .apg-tv.apg-on .apg-tv-sub[data-ai="codex"] { animation-name: apg-s-15; }
@@ -352,9 +352,6 @@
 
 /* (#6584 원준 2026-12-21) 받기 얼굴 — 리브 얼굴 + 앱을 받아야 하는 까닭 세 가지. */
 .apg-liv { display: block; width: 88px; height: 88px; margin: 0 auto 18px; border-radius: 50%; background: color-mix(in srgb, var(--apg-accent) 16%, transparent); object-fit: cover; user-select: none; }
-.apg-why { display: flex; flex-direction: column; gap: 0; margin: 24px 0 0; padding: 4px 20px; list-style: none; border-radius: 18px; background: var(--surface, #fff); box-shadow: 0 0 0 1px var(--bg-tint-2), 0 14px 30px -22px rgba(16, 40, 60, .45); text-align: left; }
-.apg-why li { display: flex; align-items: center; gap: 14px; padding: 15px 0; } .apg-why li + li { border-top: 1px solid var(--bg-tint-2); }
-.apg-why li b { font-size: 16px; line-height: 1.4; font-weight: 750; letter-spacing: -.01em; color: var(--ink); }
 .apg-card[data-step="get"] .apg-body { word-break: keep-all; text-wrap: balance; }
 .apg-card[data-step="get"] { width: min(540px, 100%); }
 
@@ -368,14 +365,14 @@
 .apg-tv.apg-on .apg-tv-core { animation: none; }
 .apg-tour-t { font-weight: 700; letter-spacing: -.02em; }
 .apg-tour-t em { color: inherit; }
-.apg-why { padding: 4px 20px; border-radius: 16px; box-shadow: 0 0 0 1px var(--bg-tint-2); }
-.apg-why li { gap: 12px; padding: 16px 0; }
-.apg-why li b { font-weight: 700; letter-spacing: 0; }
 .apg-tv-cur em { padding-left: 9px; }
-/* (원준 2026-12-23) 앱 받기 — «앱에서 할 일» 두 줄. 줄 앞은 그 서비스의 로고다. */
-.apg-whyb { margin: 24px 0 0; } .apg-whyb .apg-why { margin: 0; }
-.apg-why-t { margin: 0 0 8px 4px; font-size: 13.5px; font-weight: 700; color: var(--ink); text-align: left; }
-.apg-why-ics { flex: none; display: flex; justify-content: flex-end; width: 60px; font-style: normal; }
-.apg-why-lg { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 10px; background: #fff; color: #0d0d0d; box-shadow: 0 0 0 1px var(--bg-tint-2), 0 2px 6px -2px rgba(16, 40, 60, .2); }
-.apg-why-lg + .apg-why-lg { margin-left: -8px; }
-.apg-why-lg svg { display: block; width: 19px; height: 19px; }
+/* (원준 2026-12-23 «로고 가로 세로 안 맞아 · 둥근 카드 두 줄이 별로다») 앱 받기 — «앱에서 할 일» 두 칸. 로고를 크게, 글은 그 아래.
+   계정 서버의 앱 받기 화면(lvly-cloud getapptour.ts .ga-todo)과 같은 모양이다. 로고 칸은 정사각형이고 로고는 그 한가운데 선다. */
+.apg-whyb { margin: 24px 0 0; }
+.apg-why-t { margin: 0; font-size: 14px; font-weight: 600; line-height: 1.5; color: var(--muted); text-align: center; }
+.apg-why { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); margin: 14px 0 0; padding: 0; list-style: none; }
+.apg-why li { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 0 8px; } .apg-why li + li { border-left: 1px solid var(--bg-tint-2); }
+.apg-why li b { max-width: 8.2em; font-size: 15.5px; line-height: 1.45; font-weight: 700; letter-spacing: -.02em; color: var(--ink); text-align: center; word-break: keep-all; text-wrap: balance; }
+.apg-why-ics { display: flex; justify-content: center; gap: 8px; font-style: normal; }
+.apg-why-lg { display: grid; place-items: center; flex: none; width: 54px; height: 54px; border-radius: 16px; background: #fff; color: #0d0d0d; box-shadow: 0 0 0 1px rgba(21, 35, 59, .07), 0 8px 20px -8px rgba(21, 35, 59, .28); }
+.apg-why-lg svg { display: block; width: 30px; height: 30px; }

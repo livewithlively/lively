@@ -36,7 +36,7 @@ await withTenant(alice, async () => {
   at = 2500;
   await reader.read("id0");
   assert.equal(calls.length, 43);
-  assert.deepEqual(await reader.read("fail"), { waiting: false, run: null });
+  assert.deepEqual(await reader.read("fail"), { waiting: false, run: null, answered: false });
   at += 2500;
   await reader.read("fail");
   assert.equal(reader.takeStats().failed, 2);

@@ -404,8 +404,15 @@ await policyWorld("distill_lively", async ({ W1, W2, chk, inW, own, sql }) => {
   await step("★ G9 라이블리 AI 배치를 열지 못해도 다른 업무는 돌고, 반쯤 열린 것이 남지 않는다", async () => {
     await wipe(); await by("lively"); await lane("a", { priority: 2 }); await lane("b", { by: "account", priority: 1 }); const s = await source("a"); await source("b"); await source("기타");
     await boom("org_distill_batch", "true", async () => { const { rows, summary } = await go(); assert.deepEqual(rows.map((r) => r.marker), ["cron:all#b"]); assert.deepEqual(summary.batches.filter((b) => b.by === "lively").map((b) => [b.distiller, b.status]), [["a", "error"], [null, "error"]]); }); assert.deepEqual([await waiting(s), await batches()], [[s], []]);
-    await sql(W1, `DELETE FROM org_task`); await own.query(`ALTER TABLE org_stranded_seen RENAME TO org_stranded_seen_away`);
-    try { const { rows, summary } = await go(); assert.deepEqual(rows.map((r) => r.marker), ["cron:all#b"], "고르다 실패한 것은 라이블리 AI가 맡은 쪽뿐이다"); assert.deepEqual(summary.lane_errors.map((e) => e.distiller), ["a", "맡은 업무가 없는 자료"]); } finally { await own.query(`ALTER TABLE org_stranded_seen_away RENAME TO org_stranded_seen`); }
+    await sql(W1, `DELETE FROM org_task`); await own.query(`ALTER TABLE org_distill_trouble RENAME TO org_distill_trouble_away`);
+    try { const { rows, summary } = await go(); assert.deepEqual(rows.map((r) => r.marker), ["cron:all#b"], "고르다 실패한 것은 라이블리 AI가 맡은 쪽뿐이다"); assert.deepEqual(summary.lane_errors.map((e) => e.distiller), ["a", "맡은 업무가 없는 자료"]); } finally { await own.query(`ALTER TABLE org_distill_trouble_away RENAME TO org_distill_trouble`); }
+  });
+  await step("G11 고치는 중인 파일은 라이블리 AI로 돌 때도 기다린다", async () => {
+    await wipe(); await lane("a", { by: "lively" }); const f = await source("a"); await sql(W1, `UPDATE source SET external_system = 'local', updated_at = now() - interval '2 hours' WHERE id = $1`, [f]);
+    play(skipAll); await go(); assert.equal(cloud.seen.length > 0, true, "처음 보는 파일은 낸다");
+    await sql(W1, `UPDATE org_distiller_seen SET seen_at = now() - interval '90 minutes' WHERE source_id = $1`, [f]); await sql(W1, `UPDATE source SET updated_at = now() - interval '10 minutes' WHERE id = $1`, [f]);
+    play(skipAll); assert.deepEqual([(await go()).rows.length, cloud.seen.length], [0, 0], "10분 전에 고친 파일");
+    await sql(W1, `UPDATE source SET updated_at = now() - interval '61 minutes' WHERE id = $1`, [f]); play(skipAll); assert.equal((await go()).rows.length, 1, "한 시간이 지난 파일");
   });
   await step("G10 사람이 방금 쓴 글에 근거를 이었다고 그 글을 고칠 수 있게 되지는 않는다", async () => {
     await wipe(); await lane("a", { by: "lively" }); const s = await source("a"); await sql(W1, `INSERT INTO knowledge(name, title, body_md, visibility, type) VALUES('방금-글', '방금', '사람이 쓴 말', 'open', 'reference')`);

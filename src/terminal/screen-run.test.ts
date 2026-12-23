@@ -15,7 +15,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { claudeRun } from "./harness-io/claude.js";
 import { harnessIo } from "./harness-io/adapter.js";
-import { detectRun, readScreen, screenRunEffects, resolveAgentPhase, screenReadPlan, STOPPED_SETTLE_SEC, PHASE_TTL_SEC, parseReportedPhase, formatReportedPhase, backgroundHolds } from "./phase.js";
+import { detectRun, readScreen, screenRunEffects, resolveAgentPhase, screenReadPlan, STOPPED_SETTLE_SEC, WAITING_SETTLE_SEC, PHASE_TTL_SEC, parseReportedPhase, formatReportedPhase, backgroundHolds } from "./phase.js";
 import { RUN_FROM_SCREEN_LINES } from "./harness-io/screen-run.js";
 import { projectNodeSession } from "../node/protocol.js";
 
@@ -175,9 +175,67 @@ t("A3 ★ 다른 하네스는 맨 아래 몇 줄의 표시만 믿는다 — 본�
 t("S1 ★ 사람이 답할 화면이면 실행 상태를 내지 않는다 — 스피너 줄과 승인 대화상자가 함께 보여도(지어낸 화면: 격리 리뷰 재현 모양)", () => {
   const pane = ["✽ Architecting… (6m 28s · ↓ 17.8k tokens)", RULE, " Do you want to create hello.txt?", " ❯ 1. Yes", "   2. No", RULE, " Esc to cancel · Tab to amend"].join("\n");
   assert.equal(claudeRun(lines(pane)), "turn", "배선: 실행 판정기만 보면 이 화면은 turn 이다");
-  assert.deepEqual(readScreen(pane, harnessIo("claude")), { waiting: true, run: null });
-  assert.deepEqual(readScreen(BACKGROUND, harnessIo("claude")), { waiting: false, run: "background" });
-  assert.deepEqual(readScreen(TURN, null), { waiting: false, run: null }, "하네스를 모르면 실행 상태도 모른다");
+  assert.deepEqual(readScreen(pane, harnessIo("claude")), { waiting: true, run: null, answered: false });
+  assert.deepEqual(readScreen(BACKGROUND, harnessIo("claude")), { waiting: false, run: "background", answered: true });
+  assert.deepEqual(readScreen(TURN, null), { waiting: false, run: null, answered: false }, "하네스를 모르면 실행 상태도 · 답했는지도 모른다");
+});
+
+// ── #6787 답을 고른 뒤 — 화면이 «묻는 창이 없다» 를 확실히 말하나(readScreen answered) ──
+//  실측 2026-12-23(Claude Code 2.1.357, 격리 tmux 118x40): 승인 창 → «1» → 1초 뒤 · 도구가 도는 중에 글을 침 · 질문 창 → «1» → 0.7초 뒤.
+const RULE_ASK = "─".repeat(118);
+const ASK_APPROVE = [
+  "⏺ Sleeping 25 seconds, redirecting output to out.txt",
+  "  ⎿  $ python3 -c \"import time;time.sleep(25)\" > out.txt",
+  RULE_ASK, " Bash command", " Sleep 25 seconds, redirecting output to out.txt", "╌".repeat(118),
+  " python3 -c \"import time;time.sleep(25)\" > out.txt", "╌".repeat(118),
+  " Do you want to proceed?", " ❯ 1. Yes",
+  "   2. Yes, and always allow access to /tmp/probe from this project",
+  "   3. Yes, and switch to auto mode · auto mode handles these prompts for you",
+  "   4. No", " tab to amend · ctrl+x r to report unwanted prompt · esc to cancel",
+].join("\n");
+const ASK_QUESTION = [
+  "❯ Use the AskUserQuestion tool now", RULE_ASK, "  Ask · Color", "  Which color?", "  ❯ 1. Red", "       Choose red", "    2. Blue", "       Choose blue",
+  "    3. Type something else", "  ↑/↓ to navigate · enter to select · esc to cancel",
+].join("\n");
+const ASK_TRUST = [
+  RULE_ASK, " Trust this folder?", " /tmp/probe", " Files here can run code without asking. Learn more", " ❯ No, exit", "   Yes, I trust this folder", " enter to confirm · esc to cancel",
+].join("\n");
+const ANSWERED_RUNNING = [
+  "  Sleeping 25 seconds, redirecting output to out.txt", "  ⎿  $ python3 -c \"import time;time.sleep(25)\" > out.txt", "✳ Precipitating… (2s · ↓ 110 tokens)",
+  RULE_ASK, "❯ ", RULE_ASK, "  ⏸ manual mode on · esc to interrupt",
+].join("\n");
+const ANSWERED_TYPED = ANSWERED_RUNNING.replace("❯ ", "❯ 1. hello typed").replace(" · esc to interrupt", "");
+const ANSWERED_DONE = [
+  "⏺ Answered Claude's questions:", "  ⎿  · Which color? → Red", "⏺ Red", "✻ Baked for 2s · done 6:21 PM", RULE_ASK, "❯ ", RULE_ASK, "  ⏸ manual mode on · ? for shortcuts",
+].join("\n");
+//  신고 화면(원준님 2026-12-23, 윈도 PowerShell 승인 뒤) — 푸터 원문.
+const ANSWERED_AUTO = ANSWERED_RUNNING.replace("  ⏸ manual mode on · esc to interrupt", "  ▶▶ auto mode on (shift+tab to cycle) · esc to interrupt");
+const claudeScreen = (pane: string): ReturnType<typeof readScreen> => readScreen(pane, harnessIo("claude"));
+t("K1 ★ 묻는 창 셋(승인 · 질문 · 폴더 신뢰)이 떠 있으면 waiting — 답했다고 말하지 않는다", () => {
+  for (const [name, pane] of Object.entries({ ASK_APPROVE, ASK_QUESTION, ASK_TRUST })) assert.deepEqual(claudeScreen(pane), { waiting: true, run: null, answered: false }, name);
+});
+t("K2 ★ 답을 고른 화면 → answered(도구가 도는 중이면 turn 까지) — 신고 화면의 푸터도", () => {
+  assert.deepEqual(claudeScreen(ANSWERED_RUNNING), { waiting: false, run: "turn", answered: true });
+  assert.deepEqual(claudeScreen(ANSWERED_AUTO), { waiting: false, run: "turn", answered: true });
+  assert.deepEqual(claudeScreen(ANSWERED_DONE), { waiting: false, run: null, answered: true });
+});
+t("K3 입력칸에 번호로 시작하는 글을 쳐 두어도 묻는 창으로 읽지 않는다", () => {
+  assert.equal(claudeScreen(ANSWERED_TYPED).answered, true);
+});
+t("K4 ★ 승인할 명령 글에 입력칸 푸터 문구가 들어 있어도 answered 가 아니다(맨 아래 안내가 이긴다 · 지어낸 화면)", () => {
+  const pane = ASK_APPROVE.replace("   2. Yes, and always allow access to /tmp/probe from this project", "   2. Yes, and don't ask again for: grep 'auto mode on (shift+tab to cycle)'");
+  assert.equal(claudeScreen(pane).answered, false);
+});
+t("K5 모르는 화면(빈 화면 · 부팅 · 다른 하네스)은 answered 가 아니다", () => {
+  assert.equal(claudeScreen("").answered, false);
+  assert.equal(claudeScreen("Loading…").answered, false);
+  for (const key of ["grok", "opencode", "antigravity", "cursor", "shell"]) assert.equal(readScreen(ANSWERED_AUTO, harnessIo(key)).answered, false, `${key} — 묻는 창 규칙 미실측`);
+});
+t("K6 codex — 승인 창이면 아니고, 컴포저가 돌아오면 answered", () => {
+  const ask = "  Would you like to run the following command?\n  $ touch /tmp/probe\n› 1. Yes, proceed (y)\n  2. Yes, and don't ask again (p)\n  3. No, and tell Codex what to do differently (esc)\n  Press enter to confirm or esc to cancel";
+  const back = "• Working (2s • esc to interrupt)\n› Explain this codebase\n  gpt-5.6-terra medium · ~/box/yoon";
+  assert.deepEqual(readScreen(ask, harnessIo("codex")), { waiting: true, run: null, answered: false });
+  assert.deepEqual(readScreen(back, harnessIo("codex")), { waiting: false, run: "turn", answered: true });
 });
 
 // ── 화면 실행 상태가 행에 주는 것(phase.screenRunEffects) ──
@@ -211,6 +269,16 @@ t("E4 stopped → 표식 하나(낡은 busy 보고를 누르는 재료) · 작�
   t("P3 신선한 waiting 보고 · 화면 대기는 화면 turn 보다 위(사람이 답할 일을 먼저)", () => {
     assert.equal(phase({ reported: { phase: "waiting", at: T - 5 }, scrapedTurn: true }), "waiting");
     assert.equal(phase({ scrapedWaiting: true, scrapedTurn: true }), "waiting");
+  });
+  //  #6787 — 답을 고른 뒤. 다음 훅이 올 때까지 waiting 보고가 남는다(원준 2026-12-23).
+  t("P9 ★ 신선한 waiting 보고 + 화면이 «답했다» → 보고를 버린다: 턴이 돌면 busy · 멈췄으면 idle", () => {
+    assert.equal(phase({ reported: { phase: "waiting", at: T - 5 }, scrapedAnswered: true, scrapedTurn: true }), "busy");
+    assert.equal(phase({ reported: { phase: "waiting", at: T - 5 }, scrapedAnswered: true }), "idle");
+    assert.equal(phase({ reported: { phase: "waiting", at: T - 5 }, scrapedAnswered: true, scrapedStopped: true }), "idle", "거절해서 멈춘 턴");
+  });
+  t("P10 화면이 모르면(false · 안 줌) waiting 보고는 종전대로 이긴다 · answered 는 busy 보고를 건드리지 않는다", () => {
+    assert.equal(phase({ reported: { phase: "waiting", at: T - 5 }, scrapedAnswered: false, scrapedTurn: true }), "waiting");
+    assert.equal(phase({ reported: { phase: "busy", at: T - 5 }, scrapedAnswered: true }), "busy");
   });
   //  #3870 — 사람이 끊은 턴. Stop 훅이 안 떠 마지막 보고가 busy 로 남는다(원준 2026-10-05 «중단도 안 되는 것 같고 깜빡이는 불도 이상»).
   t("P5 ★ 신선한 busy 보고 + 화면 stopped → idle(끊긴 턴의 보고는 끝난 턴의 것이다)", () => {
@@ -254,8 +322,14 @@ t("E4 stopped → 표식 하나(낡은 busy 보고를 누르는 재료) · 작�
     assert.equal(plan({ reported: { phase: "busy", at: T - STOPPED_SETTLE_SEC + 1 } }), "none");
     assert.equal(plan({ reported: { phase: "busy", at: T - STOPPED_SETTLE_SEC } }), "stopped");
   });
-  t("Q4 waiting 보고 · 꺼진 세션 · 스피너가 도는 세션 → none", () => {
-    assert.equal(plan({ reported: { phase: "waiting", at: T - 60 } }), "none");
+  t("Q5 ★ 신선한 waiting 보고 → answered(답했나를 읽는다) — 방금 온 보고는 안 읽고, 만료되면 full(#6787)", () => {
+    assert.equal(plan({ reported: { phase: "waiting", at: T - 60 } }), "answered");
+    assert.equal(plan({ reported: { phase: "waiting", at: T - WAITING_SETTLE_SEC } }), "answered");
+    assert.equal(plan({ reported: { phase: "waiting", at: T - WAITING_SETTLE_SEC + 1 } }), "none", "codex 의 승인 훅은 창을 그리기 전에 뜬다");
+    assert.equal(plan({ reported: { phase: "waiting", at: T - PHASE_TTL_SEC - 1 } }), "full");
+  });
+  t("Q4 꺼진 세션 · 스피너가 도는 세션 → none", () => {
+    assert.equal(plan({ offline: true, reported: { phase: "waiting", at: T - 60 } }), "none");
     assert.equal(plan({ offline: true }), "none");
     assert.equal(plan({ offline: true, reported: { phase: "busy", at: T - 60 } }), "none");
     assert.equal(plan({ spinning: true, reported: { phase: "busy", at: T - 60 } }), "none");
@@ -320,7 +394,9 @@ t("W1 화면 판정이 대기 판정과 같은 캡처에서 나와 screenRunEffe
   assert.match(src, /const v = await scrapePane\(r\.name, harnessIo\(r\.harness\), `\$\{r\.created\}:\$\{r\.harness\}`\);[\s\S]{0,260}if \(v\.run\) screenRuns\.set\(r\.name, v\.run\);/, "캡처 한 번에서 run 을 모은다");
   //  #3870 — 읽을 행은 screenReadPlan 이 고른다(busy 보고가 있는 행도 든다). 그 행에선 stopped 만 받고 대기 판정은 안 받는다(#853 오탐).
   assert.match(src, /plan: screenReadPlan\(\{ offline: r\.offline, spinning: r\.busy, reported: r\.reportedFresh, nowSec \}\) \}\)\)\.filter\(\(x\) => x\.plan !== "none"\)/, "읽을 행은 screenReadPlan 이 고른다");
-  assert.match(src, /if \(plan === "stopped"\) \{ if \(v\.run === "stopped"\) screenRuns\.set\(r\.name, v\.run\); return; \}\s*if \(v\.waiting\) waitingIds\.add\(r\.name\);/, "busy 보고 행에선 stopped 만 — 대기 · turn · background 는 안 받는다");
+  assert.match(src, /if \(plan === "stopped"\) \{ if \(v\.run === "stopped"\) screenRuns\.set\(r\.name, v\.run\); return; \}\s*if \(plan === "answered"\) \{ if \(!v\.answered\) return; answeredIds\.add\(r\.name\); \}\s*if \(v\.waiting\) waitingIds\.add\(r\.name\);/, "busy 보고 행에선 stopped 만 · waiting 보고 행에선 «답했다» 가 확실할 때만(#6787)");
+  assert.match(src, /awaiting: appServer \? asPhase === "waiting" : !!\(\(r\.reportedFresh\?\.phase === "waiting" && !answered\) \|\| waitingIds\.has\(r\.name\)\)/, "#6787 확인 필요 — 답한 질문의 보고는 세지 않는다");
+  assert.match(src, /scrapedAnswered: answered,/, "#6787 단계 판정에도 같은 답이 간다");
   assert.ok(!/const needScrape = rows\.filter\(/.test(src), "busy 보고 행을 통째로 빼던 옛 고르기가 남아 있지 않다");
   assert.match(src, /const screen = screenRunEffects\(screenRuns\.get\(r\.name\) \?\? null, appServer\);/, "행에 주는 것은 screenRunEffects 가 정한다");
   assert.match(src, /resolveAgentPhase\(\{[^}]*scrapedTurn: screen\.turn, scrapedStopped: screen\.stopped \}\)/, "단계 판정(agentState)엔 turn 과 stopped");
