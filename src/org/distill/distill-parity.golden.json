@@ -8108,6 +8108,20 @@
       "POST /api/ui/org/distillers/agent"
      ]
     },
+    "org_distill_by_get": {
+     "scope": "memory",
+     "tool": "설명 43fe642643 · 입력 e70a91efa7",
+     "rest": [
+      "GET /api/ui/org/distillers/by"
+     ]
+    },
+    "org_distill_by_set": {
+     "scope": "admin",
+     "tool": "설명 64c742e174 · 입력 eb848f7b23",
+     "rest": [
+      "POST /api/ui/org/distillers/by"
+     ]
+    },
     "org_distill_duty_category_list": {
      "scope": "memory",
      "tool": "안 보임",
@@ -8145,7 +8159,7 @@
     },
     "org_distill_duty_list": {
      "scope": "memory",
-     "tool": "설명 a0d784af85 · 입력 e70a91efa7",
+     "tool": "설명 3df1b2d10f · 입력 e70a91efa7",
      "rest": [
       "GET /api/ui/org/distillers"
      ]
@@ -8210,7 +8224,7 @@
     },
     "org_distill_trial_start": {
      "scope": "admin",
-     "tool": "설명 5032353c79 · 입력 cb2ef26f1f",
+     "tool": "설명 dde871244e · 입력 14b3afc40e",
      "rest": [
       "POST /api/ui/org/distillers/trial"
      ]
