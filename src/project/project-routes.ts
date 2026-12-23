@@ -22,7 +22,7 @@ import { SESSION_STARTING_GRACE_MS } from "../terminal/sessions.js";   // #4065 
 import { dropTrashedRows, mergeSessionViews } from "../sessions/session-merge.js"; // #1716 — 출처가 겹쳐도 세션 카드는 1장
 import { trashMapFor } from "../sessions/session-trash.js";
 import { projectSessionBelongs } from "./project-session-scope.js";   // #4135 — 프로젝트 세션 판정 한 자리(projectId 우선)   // #3778 — 휴지통에 있는 세션은 이 목록에 서지 않는다
-import { ensureAgentsMd, readProjectAgentsMd } from "../v6/agents-md.js";
+import { ensureAgentsMd, forgetAgentsMd, readProjectAgentsMd } from "../v6/agents-md.js";
 import { provisionProjectRepos } from "./project-provision.js";
 import { startProjectProvision, projectProvisionStatus } from "./project-provision-jobs.js";
 import { provisionProjectOnNode, provisionStatusOnNode, nodeProjectSessions } from "../node/provision-remote.js";
@@ -240,6 +240,15 @@ export async function planProjectZip(store: ProjectStorage, rels: readonly strin
 function mountProjectRoutes(app: express.Express, auth: express.RequestHandler, deps: ProjectDeps): void {
   const { prefix } = deps;
   const isV6 = prefix.includes("/v6/");  // AGENTS.md 생성·규칙 엔드포인트는 v6 전용(getProject 가 v6).
+  //  #6793 — 이 프로젝트의 파일·규칙을 바꾸는 요청이면 «AGENTS.md 를 맞춰 둔 자리» 기억을 지운다(agents-md.ts ensureAgentsMd).
+  //   매니페스트가 바뀐 것 없는 호출에서 저장소를 건드리지 않게 된 대신, 게이트웨이로 들어온 변경 뒤에는 바로 다음 호출이 끝까지 간다.
+  //   읽기(GET·HEAD)는 기억을 건드리지 않는다. 막는 것이 없다 — 판정·권한은 아래 각 라우트가 종전대로 한다.
+  if (isV6) {
+    app.use(`${prefix}/:id`, (req, _res, next) => {
+      if (req.method !== "GET" && req.method !== "HEAD") forgetAgentsMd(Number(req.params.id));
+      next();
+    });
+  }
 
   // 프로젝트 + 폴더 절대경로(검증됨). v6 는 folder 비면 ensureFolder 로 생성.
   //  #452: 프로젝트 리소스(파일·세션·규칙·provision·타임라인)는 어사이니/멤버십 무관 **로그인 전원** 접근.

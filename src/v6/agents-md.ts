@@ -5,6 +5,7 @@
 //  저장소(store)를 주면 그대로 쓰고, 안 주면 프로젝트 folder 를 해결(없으면 물리 폴더 생성)해 만든 사람 권한으로 연다.
 //  ★ #4064 — AGENTS.md·CLAUDE.md 는 **일반 파일과 같은 자리**에 산다(project-storage). 매니지드에선 그 자리가 세션이
 //   일하는 멤버 저장소라, 세션이 직접 만든 AGENTS.md·CLAUDE.md 를 만날 수 있다 — 사람이 쓴 내용은 덮지 않는다(readRules·CLAUDE.md 절).
+import crypto from "node:crypto";
 import fsp from "node:fs/promises";
 import path from "node:path";
 import {
@@ -13,6 +14,7 @@ import {
 } from "./project-store.js";
 import { createProjectFolder, grantSharedGroupWrite } from "../project/project-fs.js";
 import { projectStorage, ownsAgentsMd, type ProjectStorage } from "../project/project-storage.js";
+import { tenantSlug } from "../terminal/catalog.js";
 import {
   RULES_MARK, RULES_PLACEHOLDER, pickRules, nextClaudeMd, agentsMdHeader, type RulesSource,
 } from "./agents-md-rules.js";
@@ -121,7 +123,15 @@ function buildProjectDigest(p: any): string {
  *  쓰인 시각에 쓰던 이름의 머리) — 게이트웨이 로컬 폴더는 워크스페이스로 안 갈린다. 판정이 실패하면 쓰지 않는다.
  */
 async function readRules(store: ProjectStorage): Promise<{ rules: string; from: RulesSource }> {
-  const agents = await store.readText(path.join(store.base, "AGENTS.md"));
+  //  두 파일을 함께 읽는다 — 매니지드에선 읽기 하나가 구성원 경계 중계로 node 를 하나 띄운다(아래 «바뀐 것이 없으면»).
+  const [agents, claude] = await Promise.all([
+    store.readText(path.join(store.base, "AGENTS.md")), store.readText(path.join(store.base, "CLAUDE.md")),
+  ]);
+  return rulesFrom(store, agents, claude);
+}
+
+/** 이미 읽은 AGENTS.md · CLAUDE.md 로 규칙을 고른다 — ensureAgentsMd 가 같은 파일을 두 번 읽지 않게(#6793). */
+async function rulesFrom(store: ProjectStorage, agents: string | null, claude: string | null): Promise<{ rules: string; from: RulesSource }> {
   const localAgents = path.join(store.localBase, "AGENTS.md");
   const raw = agents == null && store.localBase !== store.base
     ? await fsp.readFile(localAgents, "utf8").catch(() => null)
@@ -129,7 +139,6 @@ async function readRules(store: ProjectStorage): Promise<{ rules: string; from: 
   const project = store.project;
   const writtenAt = raw != null ? await fsp.stat(localAgents).then((st) => Math.floor(st.mtimeMs), () => 0) : 0;
   const original = raw != null && project && (await ownsAgentsMd(raw, project, writtenAt).catch(() => false)) ? raw : null;
-  const claude = await store.readText(path.join(store.base, "CLAUDE.md"));
   return pickRules({ agents, original, claude });
 }
 
@@ -178,25 +187,83 @@ export async function agentsMdStorage(p: { id: number; name?: string | null; fol
   return projectStorage(folder, p.created_by ? { memberId: String(p.created_by) } : null, { id: p.id, name: p.name ?? null });
 }
 
+// ── 바뀐 것이 없으면 저장소를 건드리지 않는다 (#6793) ─────────────────────────────────────────────
+//  이 함수는 매니페스트(동기화 훅이 이벤트마다 부른다)·주입 문맥·규칙 화면이 **매번** 부른다. 매니지드에선 저장소 op 하나가
+//   구성원 경계 중계로 node 를 새로 띄운다(op 하나 0.1~0.25초). 종전엔 바뀐 것이 없어도 한 번에 다섯 번을 차례로 띄웠다
+//   (규칙 읽기 둘 · 폴더 만들기 · 같은 두 파일 다시 읽기). 2026-12-23 격리 실행 세션 실측: 파일 2개짜리 프로젝트의
+//   매니페스트가 0.91~1.24초(13회)였고, 동기화 훅이 지시 한 번에 그것을 두 번 · 세션 시작에 두 번 · 턴 끝에 한 번 불렀다.
+//  그래서 ① 읽기를 한 번씩만, 함께 한다 ② 직전에 이 자리를 같은 digest 로 맞춰 둔 지 ENSURE_FRESH_MS 안이면 통째로 건너뛴다.
+//   digest 는 DB 에서 매번 새로 만든다 — 태스크·상태·팀원 같은 프로젝트 변화는 바로 다음 호출에 반영된다.
+//   건너뛰는 동안 놓치는 것은 «누가 파일을 직접 지우거나 자동 영역을 손으로 고친 것» 의 복구뿐이고, 그것은 ENSURE_FRESH_MS
+//   안에 다음 호출이 고친다. 사람 규칙 저장(manualOverride)은 늘 끝까지 간다.
+//   게이트웨이를 거쳐 그 프로젝트의 파일을 바꾸는 요청(올리기 · 지우기 · 옮기기 · 규칙 저장)은 forgetAgentsMd 로 기억을 지운다
+//   (project-routes 의 v6 마운트) — 세션이 올려 보낸 AGENTS.md 의 자동 영역이 낡았으면 바로 다음 호출이 고친다.
+const ENSURE_FRESH_MS = 60_000;
+const ENSURE_MEMO_MAX = 2_000;
+const ensured = new Map<string, { digest: string; at: number; projectId: number }>();
+const ensuring = new Map<string, Promise<void>>();
+
+/** 시험 전용 — 이 프로세스의 «맞춰 둔 자리» 기억을 비운다 */
+export function resetAgentsMdMemo(): void { ensured.clear(); ensuring.clear(); }
+
+/** 그 프로젝트의 «맞춰 둔 자리» 기억을 지운다 — 다음 ensureAgentsMd 는 끝까지 간다. 워크스페이스는 가리지 않는다(더 지울 뿐이다). */
+export function forgetAgentsMd(projectId: number): void {
+  if (!Number.isSafeInteger(projectId) || projectId <= 0) return;
+  for (const [k, v] of ensured) if (v.projectId === projectId) ensured.delete(k);
+}
+
+//  열쇠 — 매니지드 게이트웨이 하나가 여러 워크스페이스를 서빙하고 프로젝트 id 는 워크스페이스끼리 겹친다(project-storage «이관»).
+//   그래서 워크스페이스 · 저장소 자리 · 그 자리를 만지는 계정까지 묶는다.
+const ensureKey = (projectId: number, st: ProjectStorage): string =>
+  JSON.stringify([tenantSlug() ?? "", projectId, st.base, st.osUser ?? "", st.localBase]);
+const sha = (s: string): string => crypto.createHash("sha256").update(s).digest("hex");
+
+//  시험 자리 — DB 없이 «건너뛰기 · 함께 읽기» 를 잰다(agents-md.test.ts). 기본은 실제 프로젝트 조회 · 폴더 바인딩 기록.
+const liveDeps = { getProject: (id: number) => getProjectV6(id), upsertBinding: upsertProjectFolderBinding };
+let deps: typeof liveDeps = liveDeps;
+/** 시험 전용 — 프로젝트 조회 · 폴더 바인딩 기록을 갈아 끼운다(null = 기본) */
+export function setAgentsMdDeps(d: Partial<typeof liveDeps> | null): void { deps = d ? { ...liveDeps, ...d } : liveDeps; }
+
 // AGENTS.md(+ CLAUDE.md @import) 를 현재 프로젝트 상태로 재생성(write-if-changed). 비치명적으로 호출(.catch).
 //  store 를 주면 그대로(엔드포인트는 요청자 권한으로 이미 연 저장소 보유), 안 주면 만든 사람 권한으로 연다(캐퍼빌리티 호출용).
 export async function ensureAgentsMd(projectId: number, store?: ProjectStorage, manualOverride?: string): Promise<void> {
-  const p = await getProjectV6(projectId).catch(() => null);
+  const p = await deps.getProject(projectId).catch(() => null);
   if (!p) return;
   const st = store ?? (await agentsMdStorage(p));
-  const found = manualOverride !== undefined ? { rules: manualOverride, from: "none" as RulesSource } : await readRules(st);
-  const content = `${buildProjectDigest(p)}\n\n${RULES_MARK}\n## 규칙\n${(found.rules && found.rules.trim()) || RULES_PLACEHOLDER}\n`;
-  await st.mkdirp(st.base);
+  const digest = buildProjectDigest(p);
+  const key = ensureKey(p.id, st);
+  const digestHash = sha(digest);
+  if (manualOverride === undefined) {
+    const memo = ensured.get(key);
+    if (memo && memo.digest === digestHash && Date.now() - memo.at < ENSURE_FRESH_MS) return;
+    //  같은 자리를 지금 다른 요청이 맞추는 중이면(동기화 훅 둘 · 화면이 동시에) 그 결과를 기다린다 — 같은 일을 두 벌 하지 않는다.
+    //  그 요청이 실패했으면 이 요청이 스스로 한 번 더 간다(기억이 안 생겼다).
+    const running = ensuring.get(key);
+    if (running) { await running.catch(() => { /* 아래에서 다시 간다 */ }); if (ensured.get(key)?.digest === digestHash) return; }
+  }
+  const run = writeAgentsMd(p, st, digest, manualOverride).then(() => {
+    if (ensured.size >= ENSURE_MEMO_MAX) ensured.clear();
+    ensured.set(key, { digest: digestHash, at: Date.now(), projectId: p.id });
+  });
+  if (manualOverride === undefined) ensuring.set(key, run);
+  try { await run; }
+  finally { if (ensuring.get(key) === run) ensuring.delete(key); }
+}
+
+async function writeAgentsMd(p: any, st: ProjectStorage, digest: string, manualOverride?: string): Promise<void> {
   const file = path.join(st.base, "AGENTS.md");
-  const prev = (await st.readText(file)) ?? "";
-  if (content !== prev) await st.writeText(file, content);
+  const claude = path.join(st.base, "CLAUDE.md");
+  //  폴더 만들기와 두 파일 읽기를 함께 — 폴더가 아직 없으면 읽기는 null(없음)로 끝나고, 쓰기는 부모 폴더를 스스로 만든다.
+  const [, agentsPrev, claudePrev] = await Promise.all([st.mkdirp(st.base), st.readText(file), st.readText(claude)]);
+  const found = manualOverride !== undefined ? { rules: manualOverride, from: "none" as RulesSource } : await rulesFrom(st, agentsPrev, claudePrev);
+  const content = `${digest}\n\n${RULES_MARK}\n## 규칙\n${(found.rules && found.rules.trim()) || RULES_PLACEHOLDER}\n`;
+  if (content !== (agentsPrev ?? "")) await st.writeText(file, content);
   // 게이트웨이가 만든 파일(644)은 box_ 격리 세션이 못 고친다 — 그룹 rw 로(매 호출 재적용 = 구 파일도 지나가며 치유, #1246).
   await st.grantGroup(file, "file");
   // Claude Code 는 CLAUDE.md 를 로드하므로 한 줄 import 로 AGENTS.md 를 끌어온다(Codex 는 AGENTS.md 네이티브).
   //  ★ 사람이 쓴 CLAUDE.md 는 덮지 않는다 — import 줄만 맨 위에 보탠다. import 한 줄로 정리하는 건 ①없을 때
   //   ②규칙을 방금 CLAUDE.md 에서 옮겨 왔을 때(내용은 이제 AGENTS.md 규칙에 있다) ③구 자동블록 형식일 때뿐이다.
-  const claude = path.join(st.base, "CLAUDE.md");
-  const nextC = nextClaudeMd(await st.readText(claude), found.from);
+  const nextC = nextClaudeMd(claudePrev, found.from);
   if (nextC != null) await st.writeText(claude, nextC);
   await st.grantGroup(claude, "file");
   // .lively/project.json 마커도 같이 보장 — **게이트웨이 쪽 자리**에 둔다(호스트 로컬 마커). 멤버 저장소에 심으면
@@ -205,7 +272,7 @@ export async function ensureAgentsMd(projectId: number, store?: ProjectStorage, 
   // 폴더 바인딩 등록(#905 P1-①) — "이 프로젝트가 어느 환경 어디에 사는가" 인벤토리에 박스 폴더를 올린다.
   //  (project.folder 는 경로해석용 정본 컬럼으로 그대로 두고, 이 테이블은 멤버 노트북·워커노드까지 아우르는
   //   N:M 인벤토리다 — 설계가 세는 폴더 3개 중 하나가 이 박스 폴더다.) 실패해도 비치명(호출부가 .catch).
-  await upsertProjectFolderBinding({
+  await deps.upsertBinding({
     projectId: p.id, memberId: SHARED_BINDING_MEMBER, nodeId: CENTRAL_NODE,
     absPath: st.localBase, sync: "pull",
   }).catch(() => { /* 인벤토리 실패가 AGENTS.md 생성을 막지 않는다 */ });
