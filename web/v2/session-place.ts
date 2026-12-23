@@ -106,7 +106,8 @@ function tooMuch(detail: unknown): string {
 function waitingText(m: PlaceMove, from: string, to: string): string {
   const jobs = jobsOf(m.held?.detail);
   switch (m.held?.code) {
-    case undefined: case 'changed': case 'not-settled': return `AI가 답을 마치면 ${to}에서 이어가요.`;
+    case undefined: case 'changed': return `AI가 답을 마치면 ${to}에서 이어가요.`;
+    case 'not-settled': return ((m.held?.detail as { code?: unknown } | null | undefined)?.code === 'effects' ? '끝났는지 확인하지 못한 작업이 있어요. AI가 답을 한 번 마치면' : 'AI가 답을 마치면') + ` ${to}에서 이어가요.`;
     case 'jobs': return `AI가 켜 둔 작업${jobs.length ? `(${some(jobs)})` : ''}이 끝나면 ${to}에서 이어가요.`;
     case 'unreachable': return `지금은 ${from}에서 응답이 없어요.`;
     case 'too-long': return '대화가 너무 길어 컴퓨터를 바꿀 수 없어요.';
