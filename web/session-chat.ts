@@ -1973,6 +1973,8 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
         ? row('프로젝트', '', target.projectId ? '바꾸기' : '연결', () => opts.onPickProject!(moreBtn), false,
             target.projectId ? (target.projectName || '이름 없는 프로젝트') : '없음')
         : null,
+      //  #6761 — 폰 머리줄에는 [복제] 단추가 없다(50-mobile.css). 같은 입구를 여기 둔다.
+      opts.onFork && phoneHeadMq.matches && opts.canFork?.(target) ? row('세션 복제', '', '복제', () => opts.onFork!(moreBtn)) : null,
       //  세션 카드(#3870) 상태에서는 머리줄이 좁아 [자료] 단추를 숨긴다(45-v2-side-swap.css). 같은 입구를 여기 둔다.
       opts.onOpenFiles && wrap.closest('.pn-body.cm') ? row(opts.filesLabel || '자료', '', '열기', () => opts.onOpenFiles!()) : null,
       el('div', { class: 'v2set-row' }, el('div', { class: 'v2set-t' }, el('span', { class: 'n', text: '사용하는 AI' })), runHost),

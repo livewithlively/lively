@@ -734,10 +734,9 @@
   .sc-phone-home-ic { width: 22px; height: 22px; fill: currentColor; }
   .sc-side-ic { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; }
   .sc-wrap .sc-head-r .sc-act { height: 36px; min-width: 40px; padding: 0 10px; font-size: 14.5px; }
-  /* #4443 [붙은 앱] 이름은 5글자 남짓에서 자른다. 연결 상태와 [화면 복구]가 함께 뜰 때는 단추를 걷는다: 그때 오른쪽 단추가 300px 를 넘어
-     아이콘 하나(40px)만 더해도 왼쪽 [≡ 세션 이름]을 덮는다(402px 실측). 앱은 [자료] 로 연 서랍의 탭으로 그대로 닿는다. */
-  .sc-wrap .sc-head-r .sc-act-app-t { max-width: 5.5em; }
-  .sc-wrap .sc-head:is([data-term="wait"], [data-term="err"], [data-term="end"]) .sc-act-app { display: none; }
+  /* #6761 — 폰의 오른쪽 위는 [자료] 와 [⋯] 둘뿐이다(원준 2026-12-23). 칸이 44px 라 «프로젝트에 붙이기» 같은 글자 단추는 옆 단추를 덮었다.
+     붙은 앱은 [자료] 로 연 서랍의 탭에, 프로젝트 연결과 세션 복제는 [⋯ ▸ 세션 정보] 에 있다(session-chat.ts openMore). */
+  .sc-wrap .sc-head-r > :is(.sc-act-app, .sc-act-duo, .sc-act-fork, .sc-act-move) { display: none; }
 }
 
 /* ── hover 가 없는 기기(손가락) — 손을 얹어야 보이던 단추를 늘 보인다(#4088 후속). 폭이 아니라 포인터로 가른다. ── */
@@ -965,6 +964,9 @@
   .sc-wrap .sc-head .sc-sub { display: contents; }
   .sc-wrap .sc-head :is(.sc-sub-lead,.sc-sub-acts,.sc-sub-sep) { display: none; }
   .sc-wrap button.sc-title, .sc-wrap .sc-title, .sc-wrap .sc-title-in { min-height: 44px; font-size: 17px; line-height: 22px; }
+  /* 이름을 바꿀 수 없는 세션의 제목은 단추가 아니라 글자라 44px 칸의 위에 붙었다. 두 알약의 높이도 같게 둔다(#6761). */
+  .sc-wrap .sc-title:not(button) { line-height: 44px; }
+  .sc-wrap > .sc-head > .sc-head-r { padding: 0 3px; }
   .sc-side, .sc-phone-home { width: 44px; height: 44px; }
   .sc-wrap .sc-head-r .sc-act { width: 44px; min-width: 44px; height: 44px; padding: 0; font-size: 17px; justify-content: center; }
   .sc-wrap .sc-head .sc-act-ic { width: 22px; height: 22px; }

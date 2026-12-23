@@ -117,9 +117,12 @@ t("xlsx: 한 문자열이 서식 때문에 여러 <t> 로 나뉘어도 sharedStr
 t("xlsx: 서식만 있는 빈 셀이 행마다 16,000개여도 이벤트 루프를 오래 막지 않는다", () => {
   const empty = Array.from({ length: 16_000 }, (_, i) => `<c r="X${i}" s="12"/>`).join("");
   const zip = sheetZip(Array.from({ length: 30 }, (_, i) => `<row r="${i}"><c r="A${i}"><v>${i}</v></c>${empty}</row>`).join(""));
-  const started = performance.now();
+  //  벽시계가 아니라 CPU 시간으로 잰다 — 시험 여럿이 함께 돌아 순서를 기다린 시간까지 세면 멀쩡한 코드도 상한을 넘긴다.
+  //   같은 기계에서 지금 코드는 0.4~0.8초, 빈 셀 수의 제곱으로 느려지던 코드는 33초였다.
+  const before = process.cpuUsage();
   const text = extractOoxml("xlsx", zip);
-  assert.ok(performance.now() - started < 2_000, "빈 셀 수의 제곱으로 느려졌다");
+  const used = process.cpuUsage(before);
+  assert.ok((used.user + used.system) / 1000 < 5_000, "빈 셀 수의 제곱으로 느려졌다");
   assert.equal(text.split("\n").length, 30);
 });
 
