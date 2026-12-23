@@ -10,9 +10,12 @@ import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import path from 'node:path';
 
+import { loadAppModule } from './app-ui-load.mjs';
+
 const ROOT = path.resolve(import.meta.dirname, '..');
-const { pickStageJob, stageOffTargets, isWholeDistillJob } =
+const { pickStageJob, stageOffTargets } =
   await import(pathToFileURL(path.join(ROOT, 'public/app/lib/stage-job-pick.js')).href);
+const { isWholeDistillJob } = await loadAppModule('apps/builtin/distill/ui/whole-job.ts');
 //  서버 판정(전용 잡 = 켜짐 + 비지 않은 묶음)과 화면 판정이 같아야 한다 — 서버 빌드 산출물로 대조한다.
 const { dedicatedDistillerKeys } = await import(pathToFileURL(path.join(ROOT, 'dist/builtin-apps/distill/server/distill/ensure-job.js')).href);
 
@@ -144,9 +147,9 @@ test('B2 ★ 스위치 — 끌 때는 켜진 잡 전부, 켤 때는 대표 하�
   assert.ok(!/await patch\(job\.id, \{ enabled: next \}\)/.test(c), '대표 하나만 끄던 옛 호출이 남지 않는다');
 });
 test('B3 ★ 증류 카드가 전체 잡을 대표로 고르게 넘긴다', () => {
-  const d = code('web/distillers.ts');
+  const d = code('apps/builtin/distill/ui/distillers.ts');
   const i = d.indexOf('async function runJobCard(');
   const body = d.slice(i, d.indexOf('\n}\n', i));
   assert.match(body, /prefer: isWholeDistillJob,/);
-  assert.match(d, /import \{ isWholeDistillJob \} from '\.\/lib\/stage-job-pick\.js';/);
+  assert.match(d, /import \{ isWholeDistillJob \} from '\.\/whole-job\.js';/);
 });

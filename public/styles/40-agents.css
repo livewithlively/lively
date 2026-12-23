@@ -114,8 +114,8 @@
 .ag-run-r { margin-top: 4px; }
 .ag-run-r > summary { cursor: pointer; font-size: 12px; color: var(--d3-ink-2, inherit); }
 .ag-run-r > p { margin: 6px 0 0; max-height: 260px; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; line-height: 1.55; }
-button.ag-li { cursor: pointer; }
-button.ag-li:hover { background: var(--d3-sunken); }
+button.ag-li { cursor: pointer; } a.ag-li { text-decoration: none; }
+button.ag-li:hover, a.ag-li:hover { background: var(--d3-sunken); }
 .ag-li > .ag-dot { margin-top: 7px; }
 .ag-li > span { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .ag-li strong { font-size: 14px; font-weight: 600; color: var(--d3-ink); }

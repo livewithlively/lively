@@ -10,6 +10,7 @@ import { itemsPool } from "../db/client.js";
 import { logger } from "../log.js";
 import { currentTenant } from "../org/tenant-context.js";
 import { askApp } from "../apps/builtin-servers.js";
+import { currentToolName, namesTool } from "../mcp/tool-names.js";
 
 /** 이 판이 지식을 저장할 때 지킬 것. 거절 문구는 label 로 부른다(«증류 배치에서는 …»). */
 export interface TaskSaveRules {
@@ -161,7 +162,7 @@ export function resetTaskRuleCache(): void { taskRows.clear(); sessions.clear();
  */
 export function ceilingAlwaysLoad(base: ReadonlyMap<string, boolean> | undefined, ceiling: readonly string[]): Map<string, boolean> {
   const m = new Map(base ?? []);
-  for (const name of ceiling) m.set(name, true);
+  for (const name of ceiling) m.set(currentToolName(name), true);
   return m;
 }
 
@@ -169,6 +170,5 @@ export function ceilingAlwaysLoad(base: ReadonlyMap<string, boolean> | undefined
 export function mergeCeilings(a: readonly string[] | null | undefined, b: readonly string[] | null | undefined): readonly string[] | null {
   if (a == null) return b ?? null;
   if (b == null) return a;
-  const bs = new Set(b);
-  return a.filter((x) => bs.has(x));
+  return a.filter((x) => namesTool(b, x));
 }

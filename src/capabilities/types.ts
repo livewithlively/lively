@@ -45,6 +45,8 @@ export type McpContent =
 
 export interface Capability {
   name: string;
+  /** 바꾸기 전 이름들 — 목록에는 나오지 않지만, 그 이름으로 부르거나 적어 둔 설정도 이 도구의 것으로 듣는다(mcp/tool-names.ts). */
+  formerly?: readonly string[];
   title: string;
   description: string;
   // 요청 principal 에게 요구하는 스코프. null = bearer 인증만(예: me).

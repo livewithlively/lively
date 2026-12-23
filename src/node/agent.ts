@@ -44,6 +44,12 @@ import {
   selfUpdateBlockedForever, actionCap,
   type GwToNodeMsg, type NodeToGwMsg, type NodeOp, type ReqMsg,
 } from "./protocol.js";
+import { execSeat } from "./exec-seat.js";   // #6704 — 실행 자리(시도 · 임대 · 이어 열기)
+import { nodeSeatHost } from "./exec-host.js";
+import { runPack } from "./workspace-jobs.js";
+import { keepGuarded } from "./lease-guard.js";
+import { seatOp } from "../terminal/local-seats.js";
+import { RENEW_MS } from "../agent-runtime/lease-terms.js";
 import { statePushKind, pushesStateAfter, singleFlightPush } from "./state-freshness.js";   // #2600 T2 d6 — «봤는데 그대로» 는 침묵이 아니라 박동 · 아웃박스 걸음은 강제 push 면제(#3773)
 // 위탁 태스크(P2) — 러너/리소스 샘플러는 중앙(게이트웨이 내장 노드)과 공유(node/tasks.ts).
 import { readModelMenus, codexModelsCacheFile } from "../terminal/harness-models.js";   // #5962 — 이 PC 의 codex 가 받아 둔 모델 목록(손으로 적는 카탈로그 대신)
@@ -365,6 +371,30 @@ async function nodeSessionAbs(id: string, sub: string, requireSub = false): Prom
   return { base, abs };
 }
 
+// ── #6704 실행 자리 — 시도 · 임대 · 멈춤 · 이어 열기(exec-seat 머리말) ──
+const seat = execSeat(nodeSeatHost);
+/** 새로 맡은 시도의 첫 갱신을 다음 주기까지 미루지 않는다. 지금 붙어 있는 연결이 건다. */
+let renewSoon: (() => void) | null = null;
+/** 임대를 맡은 세션이 있나. 있으면 끊긴 뒤에 다시 붙기를 서두른다. */
+let holding = false;
+async function runExec(args: Record<string, unknown>): Promise<unknown> {
+  const user = (args.user ?? {}) as LivelyUser;
+  switch (args.op) {
+    case "adopt": { const r = await seat.adopt(args); if (r.ok) renewSoon?.(); return r; }
+    case "prepareTransfer": return seat.prepareTransfer(args);
+    case "resume": return seat.resume(args);
+    case "read": return seat.read(args);
+    case "stop": return seat.stop(args);
+    case "put": return seat.put(args);
+    case "commit": return seat.commit(args, user);
+    case "start": { const r = await seat.start(args, user); if (r.state === "running") renewSoon?.(); return r; }
+    case "observe": { const r = await seat.observe(args); return r.state === "running" ? { ...r, dir: await sessionDir(String(args.session)).catch(() => null) } : r; }
+    case "files": case "filesStatus": return runPack(args.op, args);
+    case "capabilities": case "reserve": case "release": return seatOp(args.op, args);
+    default: throw new Error(`exec: 모르는 연산 ${String(args.op)}`);
+  }
+}
+
 // ── ops 디스패치 — 게이트웨이가 이미 정책(소유·초대 검증)을 끝냈다는 전제의 기계적 실행. ──
 //  user 는 게이트웨이가 넘긴 신원 그대로 tmux 메타(@box_owner)·소유자 확인(assertManage)에 쓰인다.
 //
@@ -455,6 +485,8 @@ async function runOp(op: string, args: Record<string, unknown>, pcAi: ReturnType
       return spawnJobPane({ jobId: Number(args.jobId), sessionId: String(args.sessionId ?? ""), boot: String(args.boot ?? ""), gatewayUrl: String(args.gatewayUrl || GW_URL), workspace: typeof args.workspace === "string" ? args.workspace : null,
         agentKey: String(args.agentKey ?? ""), conversation: typeof args.conversation === "string" ? args.conversation : null });
     }
+    //  #6704 — 세션을 다른 컴퓨터로 옮기거나 이 컴퓨터가 끊겼을 때 멈추는 연산(exec@1). 판정은 게이트웨이, 여기는 실행만 한다.
+    case "exec": return runExec(args);
     case "stopJob": { const { stopJobPane } = await import("./job-pane.js"); return stopJobPane(String(args.sessionId ?? "")); }
     case "actionArtifact": return { content: await readActionArtifact(String(args.action ?? ""), Number(args.taskId), String(args.name ?? "")) };
     // 프로젝트 레포 provision(#905 C4) — clone 은 RPC 15s 를 넘기므로 **백그라운드로 시작만 하고 즉답**한다.
@@ -913,6 +945,11 @@ function connect(): void {
       if (!loginPokeOn && ws.readyState === WebSocket.OPEN) { fs.watchFile(loginPokeFile, { interval: 2000, persistent: false }, onLoginPoke); loginPokeOn = true; }
       await pushState(true);
       pusher = setInterval(() => { void pushState(); }, STATE_PUSH_MS);
+      void askLeases().catch(() => undefined);
+      if (leaseTimer) clearInterval(leaseTimer);
+      renewSoon = soon;
+      soon();   // 다시 붙었다 — 끊긴 사이 다른 자리가 맡았는지 바로 묻는다
+      if (ws.readyState === WebSocket.OPEN) leaseTimer = setInterval(() => { void askLeases().catch(() => undefined); }, RENEW_MS);
     })();
   });
 
@@ -924,6 +961,7 @@ function connect(): void {
     // #1713 — 게이트웨이가 알려준 서빙 지문. 내가 낡았으면 스스로 받아 교체하고 종료한다(런처가 되살린다).
     if (m.t === "helloOk") {
       connected = true;
+      if (m.lease !== true) void seat.park().catch(() => undefined);   // #6704 — 임대를 모르는 옛 서버다(protocol HelloOkMsg)
       void maybeSelfUpdate(m.agentVerLatest);
       if (!selfUpdating) void checkNodeCodex(reported.includes("codex"), true);
       return;
@@ -933,8 +971,17 @@ function connect(): void {
       //  성공한 RPC 뒤엔 상태를 곧바로 전량 보낸다 — 단 아웃박스 걸음과 AI 상태 조회는 뺀다(#3773 · `pushesStateAfter` 머리말). 그 걸음은
       //   준비 판정의 폴 단위(500ms)로 오는데, 강제 push 한 번이 strict 세션 목록 + 자원 표본이다.
       void runOp(req.op, req.args ?? {}, pcAi, memberAi)
-        .then((data) => { ws.send(JSON.stringify({ t: "res", id: req.id, ok: true, data } satisfies NodeToGwMsg)); if (pushesStateAfter(req.op)) void pushState(true); })
+        .then((data) => { ws.send(JSON.stringify({ t: "res", id: req.id, ok: true, data } satisfies NodeToGwMsg)); if (pushesStateAfter(req.op)) void pushState(true); else if (req.op === "exec" && (req.args?.op === "start" || req.args?.op === "stop")) void pushState(true); })
         .catch((e) => { try { ws.send(JSON.stringify({ t: "res", id: req.id, ok: false, error: (e as Error)?.message ?? String(e) } satisfies NodeToGwMsg)); } catch { /* noop */ } });
+      return;
+    }
+    //  #6704 — 임대 갱신의 답. 이 연결에서 방금 청한 것만 받는다 — 잠든 사이 쌓인 답이나 두 번 온 답으로 임대를 늘리지 않는다.
+    if (m.t === "leased") {
+      if (!leaseAsks.delete(m.at)) return;
+      void (async () => {
+        const ended = await seat.leaseAnswer(m.at, m);
+        if (ended.length) { logger.info({ sessions: ended }, "다른 자리가 맡은 세션을 이 컴퓨터에서 끝냈다"); void pushState(true); }
+      })().catch((e) => logger.warn({ err: (e as Error)?.message ?? String(e) }, "임대 답 처리 실패 — 다음 갱신이 다시 한다"));
       return;
     }
     if (m.t === "open") {
@@ -961,7 +1008,25 @@ function connect(): void {
     if (m.t === "close") { chans.get(m.chan)?.feedClose(); return; }
   });
 
+  //  #6704 — 임대 갱신을 청한다. 맡은 시도가 없으면 아무것도 보내지 않는다.
+  const leaseAsks = new Set<number>();
+  const askLeases = async (): Promise<void> => {
+    const seats = await seat.leaseAsk();
+    holding = seats.length > 0;
+    if (!holding) return;
+    if (ws.readyState !== WebSocket.OPEN) return;
+    const at = Date.now();
+    leaseAsks.add(at);
+    for (const old of leaseAsks) if (leaseAsks.size > 4) leaseAsks.delete(old);
+    ws.send(JSON.stringify({ t: "lease", at, seats } satisfies NodeToGwMsg));
+  };
+  let leaseTimer: ReturnType<typeof setInterval> | null = null;
+  const soon = (): void => { setTimeout(() => void askLeases().catch(() => undefined), 1_000).unref(); };
+
   const teardown = (code?: number, reason?: string): void => {
+    if (leaseTimer) { clearInterval(leaseTimer); leaseTimer = null; }
+    if (renewSoon === soon) renewSoon = null;
+    leaseAsks.clear();
     pcAi.discard();
     memberAi.discard();
     if (workerStateSocket === ws) workerStateSocket = null;
@@ -990,7 +1055,7 @@ function connect(): void {
       try { keepAwake.stop(); } catch { /* noop */ }
       process.exit(0);
     }
-    const delay = reconnectDelayMs(attempt++);
+    const delay = reconnectDelayMs(attempt++, undefined, holding);
     logger.warn({ delay }, "게이트웨이 연결 끊김 — 재연결 예약");
     // ⚠ unref 금지(#1541 실기기 로그로 확정): teardown 뒤엔 이 타이머가 이벤트 루프를 지탱하는 유일한 핸들이라,
     //  unref 면 **재연결이 실행되기 전에 프로세스가 끝난다**. hammurabi 로그의 모든 "연결 끊김 — 재연결 예약" 뒤에
@@ -1129,6 +1194,14 @@ function applyMux(plan: ReturnType<typeof planNodeMux>): void {
 //   이 프로세스의 PATH 는 런처가 뜬 때의 것이다 — 그 뒤 깔린 claude · codex 의 자리를 여기서 더한다.
 await applyFreshPath("boot").catch(() => false);
 await killEmptyTmuxServer();
+// 임대 감시(#6704) — 연결과 무관하게 본다. 끊긴 채로 다시 뜬 에이전트도, 감시가 죽은 컴퓨터도 맡은 임대가 끝나면 그 세션을 멈춰야 한다.
+const watchLeases = (): void => {
+  if (nodeSeatHost.broker()) return;   // 컨테이너로 뜬 세션의 임대는 브로커가 본다
+  void keepGuarded().then((ok) => { if (!ok) logger.warn("임대 감시를 띄우지 못했다 — 에이전트가 대신 본다"); }).catch(() => undefined);
+};
+watchLeases();
+setInterval(watchLeases, 10_000).unref();
+
 //  #6728 — 윈도우(psmux): 끝난 세션이 남긴 등록 파일을 부팅과 한 시간마다 걷는다. 쌓이면 모든 psmux 명령이 그만큼 느려진다.
 if (process.platform === "win32" && isPsmuxBin(TMUX_BIN)) {
   const sweep = (): void => { void sweepPsmuxRegistry().then((n) => { if (n) logger.info({ removed: n }, "끝난 세션이 남긴 psmux 등록 파일을 걷었다"); }); };

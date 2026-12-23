@@ -21,6 +21,9 @@ export async function initAgentRuntime(pool: Pool): Promise<void> {
   await pool.query(`CREATE INDEX IF NOT EXISTS org_execution_transfer_run_idx ON org_execution_transfer(run_ref, id DESC)`);
   await pool.query(`CREATE INDEX IF NOT EXISTS org_execution_transfer_pending_idx ON org_execution_transfer(updated_at) WHERE stage NOT IN ('running','aborted')`);
 
+  // #6704. 왜 기다리는지, 어디까지 알렸는지. 화면과 안내에만 쓰고 단계 판정에는 쓰지 않는다.
+  await pool.query(`ALTER TABLE org_execution_transfer ADD COLUMN IF NOT EXISTS note JSONB`);
+
   // 전송·쓰기 시작 전에 번호를 점유한다. 결과가 불명확한 채 프로세스가 죽으면 재시도하지 않고 보류한다.
   await pool.query(`
     CREATE TABLE IF NOT EXISTS org_execution_effect (
@@ -32,6 +35,87 @@ export async function initAgentRuntime(pool: Pool): Promise<void> {
       UNIQUE (run_ref, op));
   `);
   await pool.query(`ALTER TABLE org_execution_effect ADD COLUMN IF NOT EXISTS intent_hash TEXT`);
+  // #6704. 끊긴 시도에서 마지막 확정 지점 뒤에 시작한 동작. 되감은 대화가 같은 동작을 다시 시키면 이 표시로 막는다.
+  await pool.query(`ALTER TABLE org_execution_effect ADD COLUMN IF NOT EXISTS replay_of TEXT`);
+  // 사람 세션의 도구 호출 번호와 사람이 읽을 이름. settled_at은 되풀이하기 전에 결과를 확인했다는 표시다.
+  await pool.query(`ALTER TABLE org_execution_effect ADD COLUMN IF NOT EXISTS call_id TEXT, ADD COLUMN IF NOT EXISTS label TEXT,
+    ADD COLUMN IF NOT EXISTS started_at TIMESTAMPTZ NOT NULL DEFAULT now(), ADD COLUMN IF NOT EXISTS settled_at TIMESTAMPTZ`);
+  // 부르기 직전 승인 창이 떠 있던 동작. 아직 실행하지 않은 것이라 이어받은 자리에서 사람에게 다시 묻는다.
+  await pool.query(`ALTER TABLE org_execution_effect ADD COLUMN IF NOT EXISTS asked_at TIMESTAMPTZ`);
+  // 도구나 명령의 이름들. 이어받은 AI는 같은 일을 조금 다른 인자로 다시 시키곤 한다. warned는 그때 이 동작을 보여 주며 세운 때와 세운 호출이다.
+  await pool.query(`ALTER TABLE org_execution_effect ADD COLUMN IF NOT EXISTS kinds TEXT[], ADD COLUMN IF NOT EXISTS warned_at TIMESTAMPTZ,
+    ADD COLUMN IF NOT EXISTS warned_call TEXT`);
+
+  // #6704. 사람의 컴퓨터에서 도는 시도 하나의 임대. 그 컴퓨터가 스스로 갱신을 청한다.
+  // 끝난 임대를 중앙이 거두면(revoked_at) 같은 시도는 다시 받지 못한다. 거두기와 갱신은 이 행 하나에서 순서가 정해진다.
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS org_execution_lease (
+      id BIGSERIAL PRIMARY KEY,
+      run_ref TEXT NOT NULL UNIQUE,
+      attempt TEXT NOT NULL,
+      node_id TEXT NOT NULL,
+      lease_until TIMESTAMPTZ NOT NULL,
+      renewed_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      revoked_at TIMESTAMPTZ,
+      state JSONB NOT NULL DEFAULT '{}'::jsonb);
+  `);
+  await pool.query(`CREATE INDEX IF NOT EXISTS org_execution_lease_due_idx ON org_execution_lease(lease_until) WHERE revoked_at IS NULL`);
+
+  // #6704. 턴이 끝날 때마다 중앙 원본과 대조해 확정한 지점. 대화·파일 원문은 담지 않고 판의 지문과 위치만 둔다.
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS org_execution_confirm (
+      id BIGSERIAL PRIMARY KEY,
+      run_ref TEXT NOT NULL,
+      attempt TEXT NOT NULL,
+      checkpoint JSONB NOT NULL,
+      confirmed_at TIMESTAMPTZ NOT NULL DEFAULT now());
+  `);
+  await pool.query(`CREATE INDEX IF NOT EXISTS org_execution_confirm_run_idx ON org_execution_confirm(run_ref, id DESC)`);
+
+  // #6704. 작업 폴더의 판. 내용은 지문으로 org_app_blob에 두고 여기에는 목록만 둔다. org_execution_blob이 그 지문을 붙들어
+  // 정리(gcBlobs)가 아직 필요한 파일을 지우지 않게 한다. 번호(id)는 재기 시작할 때 받는다. root는 잰 폴더의 표식, said는 그 판이 이어받은
+  // 것이고, org_execution_folder.held는 자리마다 그 폴더가 지금까지 담아 본 것이다(agent-runtime/folder-versions.ts). 같은 폴더를 여러
+  // 세션이 쓰고 되살린 세션은 번호가 바뀌므로 세션이 아니라 폴더로 적는다.
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS org_execution_files (
+      id BIGSERIAL PRIMARY KEY,
+      run_ref TEXT NOT NULL,
+      attempt TEXT NOT NULL,
+      folder TEXT,
+      root TEXT,
+      said JSONB,
+      digest TEXT NOT NULL,
+      manifest JSONB NOT NULL,
+      side JSONB,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now());
+    CREATE INDEX IF NOT EXISTS org_execution_files_run_idx ON org_execution_files(run_ref, id DESC);
+    CREATE INDEX IF NOT EXISTS org_execution_files_root_idx ON org_execution_files(folder, id DESC);
+    CREATE TABLE IF NOT EXISTS org_execution_blob (
+      id BIGSERIAL PRIMARY KEY,
+      files_id BIGINT NOT NULL REFERENCES org_execution_files(id) ON DELETE CASCADE,
+      sha256 TEXT NOT NULL,
+      UNIQUE (files_id, sha256));
+    CREATE INDEX IF NOT EXISTS org_execution_blob_sha_idx ON org_execution_blob(sha256);
+    CREATE TABLE IF NOT EXISTS org_execution_folder (
+      id BIGSERIAL PRIMARY KEY,
+      folder TEXT NOT NULL,
+      place TEXT NOT NULL,
+      root TEXT NOT NULL,
+      held JSONB NOT NULL,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      UNIQUE (folder, place));
+    CREATE TABLE IF NOT EXISTS org_execution_ticket (
+      id BIGSERIAL PRIMARY KEY,
+      hash TEXT NOT NULL UNIQUE,
+      run_ref TEXT NOT NULL,
+      attempt TEXT NOT NULL,
+      place TEXT NOT NULL,
+      mode TEXT NOT NULL CHECK (mode IN ('push','pull')),
+      folder TEXT,
+      files_id BIGINT,
+      began JSONB,
+      expires_at TIMESTAMPTZ NOT NULL);
+  `);
 
   // ── 대화 — 메신저의 자리 하나(DM · 스레드)와 내부 번호를 잇는다. 이 행의 잠금이 그 대화의 모든 상태 바꾸기를 한 줄로 세운다.
   //  installation_id · conversation_key 는 메신저 모듈이 정한 글이고 여기서는 뜻을 풀지 않는다.

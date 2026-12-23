@@ -28,6 +28,9 @@
 //   M17 줄 폭                                    → 줄과 구분선이 칸 오른쪽 여백까지 꽉 찬다(종전 560px 상한으로 오른쪽이 비었다)
 //   M18 창 폭                                    → 넓은 화면에서 680px 이하(이름과 단추 사이가 멀지 않게) · 어느 칸의 줄도 내용이 넘치지 않는다
 //   M16 삭제 확정 · 꺼진 컴퓨터                   → stop_live 로 한 번 요청 · 서버가 거절한 이유를 그대로 알린다
+//   M19 #6706 컴퓨터를 바꿀 수 있는 세션          → 줄은 M2 그대로 · «사용하는 컴퓨터» 줄에만 [바꾸기] 가 선다(줄 높이 그대로) · 누르면 이 창이 닫히고
+//                                                  «컴퓨터 바꾸기» 창이 뜬다 · 그만두면 아무 요청도 안 나간다
+//   M20 #6706 바꿀 수 없는 세션(404) · 다른 컴퓨터가 없는 세션 → [바꾸기] 없음(종전 그대로 이름만)
 //   W   (배선) 창이 열렸다 · 페이지 오류 없음
 //
 //  fail-first: `SRC_ROOT=<옛 트리>` 로 옛 코드를 물린다. 크롬이 없으면 건너뛴다(종료코드 0).
@@ -48,7 +51,10 @@ const sc = buildSync({
 }).outputFiles[0].text;
 
 async function PAGE_MAIN() {
-  const R = { trashCalls: 0 };
+  const R = { trashCalls: 0, placePosts: 0 };
+  //  #6706 — 세션이 도는 컴퓨터. 여기 없는 세션은 404(바꿀 수 없는 세션)다.
+  const seat = (id, name, o) => ({ place: id ? { kind: "node", id } : { kind: "central" }, name, here: false, fit: true, why: null, os: "darwin", isolated: false, cpus: 1024, memMb: 1048576, ...o });
+  const PLACE = { "box-modal-d": [seat("", "중앙 컴퓨터", { here: true, fit: false, why: "here" }), seat("n-mac", "맥북")], "box-modal-e": [seat("", "중앙 컴퓨터", { here: true, fit: false, why: "here" })] };
   const pageErrors = [];
   window.addEventListener("error", (e) => pageErrors.push(String(e.message || e)));
   window.addEventListener("unhandledrejection", (e) => pageErrors.push("rej: " + String(e.reason && e.reason.message || e.reason)));
@@ -66,6 +72,11 @@ async function PAGE_MAIN() {
       return J({ done: [], skipped: [{ id: R.trashBody.ids && R.trashBody.ids[0], why: "그 컴퓨터가 꺼져 있어 멈출 수 없습니다" }] });
     }
     if (/\/outbox$/.test(u.pathname)) return J({ items: [] });
+    const pl = /\/sessions\/([^/]+)\/place$/.exec(u.pathname);
+    if (pl && PLACE[pl[1]]) {
+      if (init && init.method && init.method !== "GET") R.placePosts++;
+      return J({ place: { kind: "central" }, name: "중앙 컴퓨터", attempt: "a1", choices: PLACE[pl[1]], move: null, last: null, guard: null });
+    }
     if (/\/transcript$/.test(u.pathname)) return J({ error: "대화 기록 파일을 찾지 못했습니다" }, 404);
     return J({ error: "no" }, 404);
   };
@@ -93,7 +104,7 @@ async function PAGE_MAIN() {
       rows: rows.map((r) => txt(r.querySelector(".n"))),
       vals: rows.map((r) => txt(r.querySelector(".v2set-v"))),
       descs: rows.map((r) => txt(r.querySelector(".m"))),
-      btns: rows.map((r) => txt(r.querySelector("button"))),
+      btns: rows.map((r) => txt([...r.querySelectorAll("button")].find(vis))),
       plainH: rows.filter((r) => !r.querySelector(".m")).map((r) => Math.round(r.getBoundingClientRect().height)),
       steps: rows.map((r) => !!r.querySelector(".v2set-step")),
       modalW: Math.round(p.getBoundingClientRect().width),
@@ -192,6 +203,30 @@ async function PAGE_MAIN() {
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     await sleep(200);
     C.h.destroy && C.h.destroy(); C.box.remove();
+
+    // ── D. 컴퓨터를 바꿀 수 있는 세션(#6706) ──
+    const D = mount(live("box-modal-d"), { terminalSrc: () => null, onRename: async () => {}, onPickProject: () => {} });
+    await sleep(1200);
+    await openMore(D.box);
+    R.viewD = snap();
+    const pc = [...panel().querySelectorAll(".v2set-row")].find((r) => txt(r.querySelector(".n")) === "사용하는 컴퓨터");
+    const change = [...pc.querySelectorAll("button")].find(vis);
+    if (change) change.click();
+    await sleep(300);
+    const pick = document.querySelector(".nkp-pop");
+    R.pickD = { modal: !!panel(), title: pick ? pick.getAttribute("aria-label") : "", names: pick ? [...pick.querySelectorAll(".nkp-name")].map(txt) : [] };
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await sleep(300);
+    R.pickD.closed = !document.querySelector(".nkp-pop");
+    D.h.destroy && D.h.destroy(); D.box.remove();
+
+    const E = mount(live("box-modal-e"), { terminalSrc: () => null, onRename: async () => {}, onPickProject: () => {} });
+    await sleep(1200);
+    await openMore(E.box);
+    R.viewE = snap();
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await sleep(200);
+    E.h.destroy && E.h.destroy(); E.box.remove();
   } catch (e) { R.err = String(e && e.stack || e); }
   R.pageErrors = pageErrors;
   document.getElementById("out").textContent = JSON.stringify(R) + "ENDRESULT";
@@ -252,6 +287,14 @@ const vb = R.viewB || {};
 check(R.openedB && eq(vb.subs, ["창", "글자와 색"]) && eq(vb.rows, ["새 창으로 열기"]), "M14 터미널 없는 세션 → 하위 분류 [창, 글자와 색] · 창 칸엔 새 창으로 열기뿐(화면 복구 없음)", { subs: vb.subs, rows: vb.rows });
 const vc = R.viewC || {};
 check(R.openedC && eq(vc.subs, []) && vc.onTab === "화면" && (vc.rows || [])[0] === "색상 테마", "M15 하위 분류가 하나뿐이면 펼치지 않는다 · 화면 탭이 그 줄을 바로 보인다", { subs: vc.subs, on: vc.onTab, rows: vc.rows });
+const ROWS = ["세션 이름", "프로젝트", "사용하는 AI", "사용하는 컴퓨터", "질문 목록", "링크 복사"];
+const vd = R.viewD || {}, pd = R.pickD || {}, ve = R.viewE || {};
+check(eq(vd.rows, ROWS) && (vd.btns || [])[3] === "바꾸기" && (vd.vals || [])[3] === "중앙 컴퓨터" && flat(vd.plainH) && (vd.overflow || [1]).length === 0,
+  "M19 바꿀 수 있는 세션 → 줄은 그대로 · «사용하는 컴퓨터» 줄에 [바꾸기] · 줄 높이와 폭도 그대로", { rows: vd.rows, btns: vd.btns, vals: vd.vals, h: vd.plainH, over: vd.overflow });
+check(pd.modal === false && pd.title === "컴퓨터 바꾸기" && eq(pd.names, ["중앙 컴퓨터", "🖥 맥북"]) && pd.closed === true && R.placePosts === 0,
+  "M19 [바꾸기] → 설정 창이 닫히고 «컴퓨터 바꾸기» 창이 뜬다 · Esc 로 그만두면 요청이 없다", { pick: pd, posts: R.placePosts });
+check((f.btns || [1])[3] === "" && eq(ve.rows, ROWS) && (ve.btns || [1])[3] === "" && (ve.vals || [])[3] === "중앙 컴퓨터",
+  "M20 바꿀 수 없는 세션(404) · 다른 컴퓨터가 없는 세션 → 이름만 있고 [바꾸기] 없음", { a: f.btns, e: ve.btns });
 check(!(R.pageErrors || []).length && !R.err && !R.fatal, "W 페이지 오류 없음", R.pageErrors || R.err || R.fatal);
 console.log(`\n${pass} passed, ${fail} failed — 세션 설정 창(#5577)`);
 process.exit(fail ? 1 : 0);

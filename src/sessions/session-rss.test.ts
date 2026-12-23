@@ -348,3 +348,16 @@ console.log("session-rss: all passed");
   ]);
   assert.equal(sessionJobDetails(t, new Map([["box-j", [10]]])).size, 0);
 }
+// I4 — #6704: 노드의 판은 껍데기(10) → 런처(11) → 하네스(12) 로 뜬다. 우분투 dash 의 set -m 은 런처를 새 그룹에 둔다(2026-12-22 실측). 길목은 작업이 아니다.
+{
+  const t = new Map<number, ProcEntry>([
+    [10, { ppid: 1, rssKb: 900, name: "sh", pgid: 10, tpgid: 12 }],
+    [11, { ppid: 10, rssKb: 900, name: "sh", pgid: 11, tpgid: 12 }],
+    [12, { ppid: 11, rssKb: 300_000, name: "claude", pgid: 12, tpgid: 12 }],
+  ]);
+  assert.equal(sessionJobDetails(t, new Map([["box-k", [10]]])).size, 0, "껍데기와 하네스 사이의 런처는 작업이 아니다");
+  t.set(40, { ppid: 12, rssKb: 1_000, name: "node dev.js", pgid: 40, tpgid: 0 });
+  assert.deepEqual(sessionJobDetails(t, new Map([["box-k", [10]]])).get("box-k"), ["node dev.js(pgid 40)"]);
+  t.set(12, { ppid: 11, rssKb: 900, name: "sleep", pgid: 12, tpgid: 13 }).set(13, { ppid: 99, rssKb: 1, name: "x", pgid: 13, tpgid: 13 });
+  assert.ok(sessionJobDetails(t, new Map([["box-k", [10]]])).get("box-k")?.length, "pane 까지 이어지지 않는 사슬로는 아무것도 빼지 않는다");
+}

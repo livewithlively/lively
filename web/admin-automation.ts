@@ -137,7 +137,7 @@ async function openCronForm(job, actions, reload, tz) {
         // #1289 자료 레인 피커 — [맥락 관리 ▸ 증류기]의 자료 레인. 비우면 액션이 스스로 고른다.
         //  (#4194 — 같은 응답의 knowledge_lanes 는 카테고리 붙이기 레인이라 여기 싣지 않는다: 이 잡은 자료 레인만 돈다.)
         inp = el('select', { style: psInputStyle });
-        inp.append(el('option', { value: '', text: '(비움 — 켜진 자료 증류기 전체)' }));
+        inp.append(el('option', { value: '', text: '(비움 — 켜진 증류 업무 전체)' }));
         if (distillers == null) { try { const r = await api('/api/ui/org/distillers'); distillers = (r && r.distillers) || []; } catch { distillers = []; } }
         for (const d of (distillers || [])) inp.append(el('option', { value: d.key, text: (d.label || d.key) + (d.enabled ? '' : ' (꺼짐)') }));
         // 잡이 가리키던 증류기가 지워졌으면 조용히 '전체'로 바뀌지 않게 — 없어졌다고 말해 준다(저장 시 의도치 않은 확대 방지).
@@ -149,7 +149,7 @@ async function openCronForm(job, actions, reload, tz) {
         // #1419 T4 → #4194 카테고리 붙이기 레인 피커 — [맥락 관리 ▸ 증류기 ▸ 카테고리 붙이기]의 레인(옛 「분류기」).
         //  증류기와 같은 입구에서 knowledge_lanes 로 받는다. 파라미터 이름(classifier)은 기존 잡 행 호환 때문에 그대로다.
         inp = el('select', { style: psInputStyle });
-        inp.append(el('option', { value: '', text: '(비움 — 켜진 카테고리 붙이기 증류기 전체)' }));
+        inp.append(el('option', { value: '', text: '(비움 — 켜진 카테고리 붙이기 업무 전체)' }));
         //  호환 경로(/org/classifiers)에서 받는다 — 옛·새 코어 모두 같은 뜻이다(배포 중 새 화면 + 옛 게이트웨이 조합 대비).
         if (classifiers == null) { try { const r = await api('/api/ui/org/classifiers'); classifiers = (r && r.classifiers) || []; } catch { classifiers = []; } }
         for (const c of (classifiers || [])) inp.append(el('option', { value: c.key, text: (c.label || c.key) + (c.enabled ? '' : ' (꺼짐)') }));

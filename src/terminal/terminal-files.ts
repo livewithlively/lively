@@ -41,6 +41,7 @@ import { canSeeSource, deleteSource } from "../v6/source-store.js";   // #3778 �
 import { purgeDeleted } from "../v6/trash-store.js";
 import { auditOrgContent } from "../v6/content-audit.js";
 import { nodeCanAttach, nodeRpc, isSelfNode, isSessionHostNode } from "../node/registry.js";
+import { placedNode } from "./session-place.js";
 import { relayNodeId, sameTmuxCoordinate, isBoxSessionRow } from "../node/self-node.js";   // #2592 — 셀프 노드 좌표는 릴레이 지시가 아니다(중앙 경로로 접는다) · #3745/#3870 — 박스 세션엔 세션 호스트 좌표도 같은 tmux 다
 import { getSessionState } from "../sessions/session-state.js";
 import { folderVariants, grantSharedGroupWrite } from "../project/project-fs.js";
@@ -257,8 +258,8 @@ async function nodeFor(req: express.Request): Promise<string | null> {
   //   이 변경의 밖이다 — 그 파일은 정말 그 컴퓨터에만 있으므로 릴레이가 유일한 길이다.
   const desired = await getSessionState(req.params.id).catch(() => undefined);
   const boxRow = isBoxSessionRow(desired);   // 행이 **있고** 노드가 없다 = 이 게이트웨이가 만든 세션
-  const nodeId = relayNodeId(req.query.node as string | undefined,
-    sameTmuxCoordinate({ boxRow, isSelf: isSelfNode, isSessionHost: isSessionHostNode }));
+  const nodeId = await placedNode(req.params.id, relayNodeId(req.query.node as string | undefined,   // #6704 — 옮긴 세션이면 지금 자리로
+    sameTmuxCoordinate({ boxRow, isSelf: isSelfNode, isSessionHost: isSessionHostNode })));
   if (!nodeId) return null;
   const v = await nodeCanAttach(nodeId, req.params.id, idOf(userOf(req)));
   if (!v.ok) throw new HttpError(v.code === 4410 ? 404 : v.code === 4462 ? 503 : 403, v.reason);

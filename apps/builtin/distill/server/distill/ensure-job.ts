@@ -1,7 +1,7 @@
 // 증류기를 켜면 **그것을 실제로 돌릴 잡**이 반드시 있게 한다 (#2415).
 //
 //  ── 왜 필요한가 (실측 2026-08-30) ──
-//  증류 잡을 자동 등록하는 것은 프리셋 셋뿐이고(local·github·figma), `org_distiller_upsert` 로 만든 증류기는
+//  증류 잡을 자동 등록하는 것은 프리셋 셋뿐이고(local·github·figma), `org_distill_duty_upsert` 로 만든 증류기는
 //  **잡을 갖지 않는다.** 게다가 처음 설정이 심는 잡은 `params.distiller='local-files'` 로 **한 증류기에 묶여 있어**
 //  나중에 켠 것을 접수하지 않는다. 그 결과가 이것이다 — 레인 8개 켜짐 · 미증류 자료 20건 그대로 · 화면은 전부 초록불.
 //  `local-preset.ts` 의 주석이 이 상태를 정확히 예고해 뒀다: "잡이 없으면 초록불인데 아무것도 안 도는 상태가 된다."
@@ -56,7 +56,7 @@ function covers(row: DistillJobRow, distillerKey: string): boolean {
  */
 export function planDistillJob(jobs: readonly DistillJobRow[], distillerKey: string): DistillJobPlan {
   const key = String(distillerKey ?? "").trim();
-  if (!key) return { action: "none", reason: "증류기 key 가 없어 판정하지 않았다" };
+  if (!key) return { action: "none", reason: "증류 업무 key 가 없어 판정하지 않았다" };
 
   const covering = jobs.find((j) => covers(j, key));
   if (covering) return { action: "none", jobId: covering.id, reason: `잡 '${covering.id}' 가 이미 접수한다` };
@@ -76,13 +76,13 @@ export function planDistillJob(jobs: readonly DistillJobRow[], distillerKey: str
   const taken = jobs.find((j) => j.id === ALL_LANES_JOB_ID);
   if (taken) {
     const state = taken.enabled ? `'${pinnedTo(taken)}' 에 묶여` : "꺼져";
-    return { action: "none", jobId: taken.id, uncovered: true, reason: `'${taken.id}' 가 ${state} 있어 이 증류기를 돌릴 잡이 없다 — 사람이 정한 잡을 되살리거나 고치지 않는다` };
+    return { action: "none", jobId: taken.id, uncovered: true, reason: `'${taken.id}' 가 ${state} 있어 이 증류 업무를 돌릴 잡이 없다 — 사람이 정한 잡을 되살리거나 고치지 않는다` };
   }
 
   // 심은 잡이 없고 운영자 잡만 있는데 그중 접수하는 것이 없다 → 남의 잡을 건드리지 않고 하나 만든다.
   //  단 **전부 꺼져 있다면** 사람이 증류를 통째로 꺼 둔 것이므로 되살리지 않는다.
-  if (jobs.some((j) => j.enabled)) return { action: "create", jobId: ALL_LANES_JOB_ID, reason: "켜진 잡이 이 증류기를 접수하지 않아 전체 접수 잡을 만든다" };
-  return { action: "none", uncovered: true, reason: "증류 잡이 전부 꺼져 있어 이 증류기를 돌릴 잡이 없다 — 사람이 끈 것을 되살리지 않는다" };
+  if (jobs.some((j) => j.enabled)) return { action: "create", jobId: ALL_LANES_JOB_ID, reason: "켜진 잡이 이 증류 업무를 접수하지 않아 전체 접수 잡을 만든다" };
+  return { action: "none", uncovered: true, reason: "증류 잡이 전부 꺼져 있어 이 증류 업무를 돌릴 잡이 없다 — 사람이 끈 것을 되살리지 않는다" };
 }
 
 /**
@@ -148,9 +148,9 @@ export async function ensureDistillJob(distillerKey: string, actor?: string | nu
     } else if (plan.action === "create") {
       //  없을 때만 만든다 — 판정과 쓰기 사이에 다른 저장이 같은 id 를 만들었으면 덮지 않는다(upsert 는 사람이 끈 잡을 되살린다).
       const made = await insertCronJobIfAbsent({
-        id: plan.jobId, label: "자료 증류 — 켜진 레인 전부", action: "distill_sources_headless",
+        id: plan.jobId, label: "자료 증류 — 켜진 업무 전부", action: "distill_sources_headless",
         params: JSON.stringify({}), interval_sec: LOCAL_DISTILL_INTERVAL_SEC, cron_expr: null, enabled: true,
-        note: "증류기를 켤 때 자동 등록(#2415). distiller 를 비워 켜진 증류기 전부를 각각 배치로 접수한다 — 레인마다 잡을 만들지 않는다.",
+        note: "증류 업무를 켤 때 자동 등록(#2415). distiller 를 비워 켜진 증류 업무 전부를 각각 배치로 접수한다 — 업무마다 잡을 만들지 않는다.",
         run_once: null, actor: actor ?? null,
       });
       //  다른 저장이 먼저 만들었다 — 그 잡이 꺼진 채일 수도 있으니 지금 행으로 다시 판정한다.

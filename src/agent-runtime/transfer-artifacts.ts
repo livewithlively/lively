@@ -1,15 +1,15 @@
 // #6686. 실행기가 이미 격리한, 읽기 전용으로 고정된 프로젝트 사본과 마지막 턴의 대화 파일만 잰다.
 // 경로는 실행기 전용이다. 모델의 요청이나 저장 장부에서 로컬 경로를 받지 않는다.
 import { createHash } from "node:crypto";
-import { constants } from "node:fs";
-import { lstat, open, readdir, realpath } from "node:fs/promises";
+import { lstat, readdir, realpath } from "node:fs/promises";
 import { isAbsolute, join, parse, resolve } from "node:path";
 import { promisify } from "node:util";
 import { gzip, gunzip } from "node:zlib";
+import { measureTransferFile } from "./file-digest.js";
 import type { RunnerJob } from "../agent-jobs/runner.js";
 import { TRANSCRIPT_GZ_MAX, TRANSCRIPT_RAW_MAX } from "../agent-jobs/plan.js";
 
-export interface FileDigest { bytes:number; sha256:string }
+export { measureTransferFile, type FileDigest } from "./file-digest.js";
 export const sha256 = (data:Buffer|string) => createHash("sha256").update(data).digest("hex");
 export const isDigest = (v:unknown):v is string => typeof v==="string" && /^[a-f0-9]{64}$/.test(v);
 
@@ -21,27 +21,6 @@ export function versionOf(x:unknown):string {
 
 function valid(ok:unknown): asserts ok {
   if (!ok) throw Error("incomplete-transfer-artifact");
-}
-
-// 파일명 변경, 읽는 중 내용 변경, 링크를 통한 경계 이탈이 하나라도 있으면 전체를 보류한다.
-export async function measureTransferFile(path:string):Promise<FileDigest> {
-  const before=await lstat(path,{bigint:true});
-  valid(before.isFile() && before.nlink===1n && before.size<=BigInt(Number.MAX_SAFE_INTEGER));
-  const file=await open(path,constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-  try {
-    const same=(s:typeof before)=>s.isFile() && before.dev===s.dev && before.ino===s.ino &&
-      before.size===s.size && before.ctimeNs===s.ctimeNs && before.mtimeNs===s.mtimeNs;
-    valid(same(await file.stat({bigint:true})));
-    const hash=createHash("sha256");
-    let bytes=0;
-    for await (const b of file.createReadStream({autoClose:false})) {
-      bytes+=b.length;
-      valid(bytes<=Number(before.size));
-      hash.update(b);
-    }
-    valid(bytes===Number(before.size) && same(await file.stat({bigint:true})) && same(await lstat(path,{bigint:true})));
-    return {bytes,sha256:hash.digest("hex")};
-  } finally { await file.close(); }
 }
 
 // 전체 장착 트리를 대상으로 한다. 자료 목록의 검색 상한, 숨김 파일 생략, 크기·시각 비교로 대체하지 않는다.
@@ -233,4 +212,115 @@ export function inspectTranscript(harness:string,id:string,raw:Buffer,toolFiles:
   if (harness==="codex") valid(completed);
   valid(identified && user && final && !pending.size && toolFiles.size===references.size);
   return {calls,tools:tools.digest("hex")};
+}
+
+// 사람이 쓰는 세션의 대화 원본이 «턴이 끝난 온전한 한 벌»인지 본다(#6704). 등록 실행의 묶음과 달리 오래 쓴 원본에는
+// 중단한 도구 호출, 이어받은 앞 대화의 머리표, 대화가 직접 가리키지 않는 훅 출력이 정상적으로 섞여 있다.
+// 그래서 지난 턴의 짝은 따지지 않고 다음 둘만 엄격히 본다. 마지막 턴이 끝났는가, 가리키는 결과 파일이 모두 있는가.
+const LOCAL_ONLY=/^\s*<(?:local-command-(?:stdout|stderr|caveat)|command-(?:name|message|args)|bash-(?:input|stdout|stderr))>/;
+const INTERRUPTED=/^\[Request interrupted by user/;
+/** 원문에 남은 글을 사람이 친 글로 되돌린다. 명령은 «<command-name>/이름</command-name>…» 꼴로 남는다. 사람의 말이 아니면 빈 글이다. */
+function typed(text:string):string {
+  const name=/<command-name>([^<]+)<\/command-name>/.exec(text);
+  if (LOCAL_ONLY.test(text)) return name ? `${name[1]} ${/<command-args>([\s\S]*)<\/command-args>/.exec(text)?.[1]??""}`.trim() : "";
+  return /^\s*<task-notification>/.test(text) ? "" : text;
+}
+/**
+ * 원문 조각에 사람이 멈춘 자국이 있나. 하네스는 멈췄다고 훅으로 알리지 않는다. at은 조각 안에서 그 줄의 자리, end면 그 뒤로 이어진 말이 없다.
+ * asked는 멈춘 턴을 연 말이고 after는 멈춘 뒤에 이어진 말이다. 하네스가 스스로 연 턴이면 asked가 없다. 조각의 첫 줄은 잘려 있을 수 있어 읽지
+ * 못하는 줄은 건너뛴다.
+ */
+export interface StopMark { at:number; end:boolean; asked:string|null; after:string[] }
+export function stoppedIn(harness:string,part:Buffer):StopMark|null {
+  let mark:StopMark|null=null, asked:string|null=null;
+  for (let at=0,stop;(stop=part.indexOf(10,at))>=0;at=stop+1) {
+    let row:any; try { row=JSON.parse(part.toString("utf8",at,stop)); } catch { continue; }
+    if (harness==="claude") {
+      if (row?.isSidechain!==true && row?.type==="system" && ["stop_hook_summary","turn_duration"].includes(row.subtype)) asked=null; // 턴이 끝났다
+      if (row?.type!=="user" && row?.type!=="assistant" || row.isSidechain===true || row.isMeta===true) continue;
+      const content=row.message?.content, said:string[]=typeof content==="string" ? [content] : Array.isArray(content) ? content.flatMap((x:any)=>x?.type==="text" && typeof x.text==="string" ? [x.text] : []) : [];
+      if (row.type==="user" && said.some(t=>INTERRUPTED.test(t))) { mark={at,end:true,asked,after:[]}; asked=null; continue; }
+      if (mark && (row.type==="assistant" || said.some(t=>t.trim() && !LOCAL_ONLY.test(t)))) mark.end=false;
+      const text=row.type==="user" ? said.map(typed).filter(t=>t.trim()).join("\n") : "";
+      if (text) { asked=text; mark?.after.push(text); }
+    } else if (row?.type==="event_msg") {
+      if (["turn_aborted","task_aborted","turn_cancelled"].includes(row.payload?.type)) { mark={at,end:true,asked,after:[]}; asked=null; }
+      else if (row.payload?.type==="task_complete") asked=null;
+      else if (mark && row.payload?.type==="task_started") mark.end=false;
+      else if (row.payload?.type==="user_message" && typeof row.payload.message==="string") { asked=row.payload.message; mark?.after.push(row.payload.message); }
+    }
+  }
+  return mark;
+}
+// sideFiles가 null이면 이미 확인한 원문을 다시 보는 것이라 곁 파일의 유무는 묻지 않는다.
+export function inspectSession(harness:string,id:string,raw:Buffer,sideFiles:ReadonlySet<string>|null=new Set()) {
+  valid(raw.length>0 && raw.at(-1)===10 && (harness==="claude" || harness==="codex"));
+  const pending=new Map<string,string>();
+  const tools=createHash("sha256");
+  let identified=false,asked=false,settled=false,turn:string|null=null;
+  const begin=(item:{type:string},key:unknown)=>{
+    valid(typeof key==="string" && key.length>0);
+    pending.set(key,item.type); settled=false;
+    tools.update(JSON.stringify(item)+"\n");
+  };
+  const end=(item:object,key:unknown)=>{
+    valid(typeof key==="string");
+    pending.delete(key); settled=false;
+    tools.update(JSON.stringify(item)+"\n");
+  };
+  for (let offset=0;offset<raw.length;) {
+    const stop=raw.indexOf(10,offset);
+    const line=utf8(raw.subarray(offset,stop));
+    offset=stop+1;
+    if (!line.trim()) continue;
+    const row=JSON.parse(line);
+    valid(typeof row?.type==="string" &&
+      !Object.keys(row).some(k=>/^(?:auth(?:orization)?|credentials|access_token|refresh_token|api_key)$/i.test(k)));
+    if (harness==="claude") {
+      if (row.type!=="user" && row.type!=="assistant") continue;
+      valid(row.sessionId===id);
+      identified=true;
+      // 하위 에이전트의 줄은 본 대화의 턴을 바꾸지 않는다.
+      if (row.isSidechain===true) continue;
+      const content=row.message?.content;
+      valid(typeof content==="string" || Array.isArray(content));
+      const items=typeof content==="string" ? [{type:"text",text:content}] : content;
+      for (const item of items) {
+        valid(typeof item?.type==="string");
+        if (item.type==="tool_use") begin(item,item.id);
+        else if (item.type==="tool_result") {
+          end(item,item.tool_use_id);
+          const parts=JSON.stringify(item).split("/"+id+"/tool-results/");
+          for (let i=1;i<parts.length;i++) {
+            const name=/^([a-z0-9_-][a-z0-9._-]{0,195}?\.[a-z0-9]{1,8})(?=\.?(?:[\s"\\)]|$))/i.exec(parts[i])?.[1];
+            if (name && sideFiles) valid(sideFiles.has("tool-results/"+name));
+          }
+        } else if (item.type==="text" && item.text?.trim()) {
+          if (row.type==="assistant") settled=true;
+          else {
+            asked=true; pending.clear();
+            settled=LOCAL_ONLY.test(item.text) || INTERRUPTED.test(item.text);
+          }
+        }
+      }
+      continue;
+    }
+    const item=row.payload;
+    // 이어받은 대화는 앞 대화의 머리표를 뒤에 다시 담는다. 이 파일의 번호는 첫 머리표가 정한다.
+    if (row.type==="session_meta" && !identified) { valid(item?.id===id); identified=true; }
+    else if (row.type==="event_msg") {
+      if (item?.type==="task_started") { turn=String(item.turn_id??""); asked=true; settled=false; pending.clear(); }
+      else if (item?.type==="user_message") asked=true;
+      else if (["task_complete","turn_aborted","task_aborted","turn_cancelled"].includes(item?.type)) {
+        if (item.type==="task_complete" && item.turn_id!==undefined && turn!==null) valid(String(item.turn_id)===turn);
+        turn=null; settled=true; pending.clear();
+      }
+    } else if (row.type==="response_item" && typeof item?.type==="string") {
+      if (item.type==="message" && item.role==="user") asked=true;
+      else if (/_call$/.test(item.type) && item.call_id) begin(item,item.call_id);
+      else if (/_call_output$/.test(item.type)) end(item,item.call_id);
+    }
+  }
+  valid(identified && asked && settled && turn===null && !pending.size);
+  return {tools:tools.digest("hex")};
 }
