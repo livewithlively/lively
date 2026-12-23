@@ -5,7 +5,10 @@
 .ag-page { flex: none; min-height: 100%; background: var(--d3-canvas); color: var(--d3-ink); font-size: 14px; line-height: 1.5; }
 .ag-wrap { max-width: 1180px; margin: 0 auto; padding: 32px 40px 72px; }
 .ag-page h1, .ag-page h2, .ag-page h3, .ag-page h4, .ag-page p { margin: 0; }
-.ag-page small { font-size: 12.5px; font-weight: 500; color: var(--d3-ink-3); }
+.ag-page small { font-weight: 500; color: var(--d3-ink-3); }
+/* 폰의 「지금」 띠 숫자 옆 글자는 셸(50-mobile.css .h3-num > small)이 키운다 — 그 폭만 뺀다. */
+.ag-page small:where(:not(.h3-num > *)) { font-size: 12.5px; }
+@media (min-width: 640.02px) { .ag-page small { font-size: 12.5px; } }
 
 /* 머리 */
 .ag-top { display: flex; align-items: center; gap: 14px; margin-bottom: 22px; }
@@ -79,7 +82,8 @@
 .ag-spark circle.last { fill: var(--d3-mint); stroke: var(--d3-surface); stroke-width: 2; vector-effect: non-scaling-stroke; }
 
 /* «지금» 띠 — 39-ds3.css 의 판을 그대로 쓰고 칸 수만 넷으로 */
-.ag-now { grid-template-columns: repeat(4, minmax(0, 1fr)); margin-bottom: 18px; }
+/* 폰(640px 이하)의 「지금」 띠는 셸(50-mobile.css .h3-now)이 놓는다. 앱의 스타일은 셸보다 뒤에 실리므로 여기서 폰을 뺀다. */
+@media (min-width: 640.02px) { .ag-now { grid-template-columns: repeat(4, minmax(0, 1fr)); margin-bottom: 18px; } }
 .ag-ring { flex: none; width: 40px; height: 40px; }
 
 /* 탭 */
@@ -298,13 +302,13 @@ select.ag-in { padding-right: 28px; }
 @media (max-width: 1180px) {
   .ag-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .ag-tile.w2, .ag-tile.w3 { grid-column: 1 / -1; }
-  .ag-now { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+@media (min-width: 640.02px) and (max-width: 1180px) { .ag-now { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (min-width: 640.02px) and (max-width: 900px) { .ag-now { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 900px) {
   .ag-wrap { padding: 20px 16px 56px; }
   .ag-grid { grid-template-columns: minmax(0, 1fr); }
   .ag-tile.h1, .ag-tile.h2, .ag-tile.h3 { height: auto; max-height: 520px; }
-  .ag-now { grid-template-columns: minmax(0, 1fr); }
   .ag-row { grid-template-columns: 8px minmax(0, 1fr) 44px; }
   .ag-row-p, .ag-row-o { display: none !important; }
   .ag-tile.stats { flex-direction: column; gap: 14px; }
