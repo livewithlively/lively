@@ -40,13 +40,15 @@ let dismissedCache: DismissedSession[] = [];
 let dismissedAt = 0;
 let dismissedLoading = false;
 /** 치운 세션 재료(#3857) — 전용 창구 하나. 이 화면이 20초마다 다시 그려져도 15초 안엔 다시 부르지 않는다. */
+let repaintDismissed: () => void = () => {};   // 받는 사이 화면을 떠났다 돌아오면 자리가 바뀌므로, 끝났을 때 마지막에 그린 화면을 고친다
 function ensureDismissed(repaint: () => void): void {
+  repaintDismissed = repaint;
   if (dismissedLoading || Date.now() - dismissedAt <= 15_000) return;
   dismissedLoading = true;
   void listDismissedSessions()
     .then((rows) => { dismissedCache = rows; dismissedAt = Date.now(); })
     .catch(() => { /* 못 받았으면 직전 판을 그대로 둔다 */ })
-    .finally(() => { dismissedLoading = false; repaint(); });
+    .finally(() => { dismissedLoading = false; repaintDismissed(); });
 }
 
 /** 한 줄이 들고 있는 것 — 세션 행(내 세션)과, 세션 목록엔 없고 치움 기록만 남은 행을 같은 모양으로 만든다. */

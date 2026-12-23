@@ -41,7 +41,9 @@ let filesFailed = false;
 //  ⚠ 주기 = 60초. 이 목록은 감사 표를 훑는 조회라 셸의 20초 결마다 부르지 않는다(#1851 2차 때의 규율). 되돌리기·완전 삭제 뒤에는
 //   refresh() 가 시각을 0 으로 돌려 바로 다시 받는다. 실패도 같은 주기를 탄다 — 안 그러면 «실패 → 다시 그림 → 곧바로 재시도» 가 쉬지 않고 돈다.
 const EXTRAS_TTL_MS = 60_000;
+let repaintExtras: () => void = () => {};   // 받는 사이 화면을 떠났다 돌아오면 자리가 바뀌므로, 끝났을 때 마지막에 그린 화면을 고친다
 function ensureExtras(repaint: () => void): void {
+  repaintExtras = repaint;
   if (extrasLoading || ((extras || extrasFailed) && Date.now() - extrasAt <= EXTRAS_TTL_MS)) return;
   extrasLoading = true;
   //  ★ 받은 것을 그 종류로 **다시 거른다** — entity 필터를 모르는 옛 서버(배포가 도는 동안의 API · dev)는 그 인자를 말없이 무시하고
@@ -59,7 +61,7 @@ function ensureExtras(repaint: () => void): void {
       if (!filesFailed) setTrashCounts(extraCountsOf(extras.deleted, extras.files));
     })
     .catch(() => { extrasFailed = true; extrasAt = Date.now(); })
-    .finally(() => { extrasLoading = false; repaint(); });
+    .finally(() => { extrasLoading = false; repaintExtras(); });
 }
 //  지식 읽기 칸의 본문 — 한 번 읽은 것은 다시 안 부른다. null = 못 읽음(지워졌거나 권한 없음).
 const previewCache = new Map<string, { title: string; body_md: string; truncated: boolean } | null>();

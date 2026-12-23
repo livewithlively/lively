@@ -129,6 +129,26 @@ test("새 판이 오면 선 앱에 알리고, 치운 앱과 다른 칸에는 알
   assert.equal(T.shell.desk, undefined);
 });
 
+test("셸은 새 판을 받을 때와 다시 읽은 뒤에 알리고, 지난 세션과 휴지통은 그때마다 다시 그린다", async () => {
+  const main = readFileSync(path.join(root, "web/v2/main.ts"), "utf8");
+  for (const from of ["function applyShell(): void {", "const relist = (): void => {"]) {
+    const body = main.slice(main.indexOf(from)); assert.match(body.slice(0, body.indexOf("\n}")), /tellAppScreen\(at\.center\)/, from);
+  }
+  for (const [id, draw] of [["archive", "renderPast"], ["trash", "renderTrash"]]) {
+    const { outputFiles } = await build({ entryPoints: [path.join(root, `apps/builtin/${id}/ui/main.ts`)], bundle: true, format: "esm", write: false,
+      plugins: [{ name: "stub", setup(b) {
+        b.onResolve({ filter: /^\.\/(app\.js|.*\.css)$/ }, (a) => ({ path: a.path, namespace: "stub" }));
+        b.onLoad({ filter: /./, namespace: "stub" }, (a) => ({ contents: a.path === "./app.js" ? `export const ${draw} = (host, data) => { globalThis.T.drawn.push(data); };` : "", loader: "js" }));
+      } }] });
+    const { mount } = await import("data:text/javascript;base64," + Buffer.from(outputFiles[0].contents).toString("base64"));
+    let now = "첫 판"; const hear = new Set(); T.drawn = [];
+    const off = mount({}, { app: id, shell: { desk: { data: () => now, onData: (f) => { hear.add(f); return () => hear.delete(f); }, refresh() {}, aside: {} } } });
+    now = "다음 판"; for (const f of hear) f();
+    assert.deepEqual(T.drawn, ["첫 판", "다음 판"], id);
+    off(); assert.equal(hear.size, 0, id);
+  }
+});
+
 test("받지 못하면 그 칸에 까닭을 말하고, 스타일만 실패했으면 다시 열 때 다시 받는다", async () => {
   const ui = await loader(), el = rootEl();
   const good = globalThis.document.querySelector;
