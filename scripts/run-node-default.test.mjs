@@ -232,7 +232,7 @@ ok(/const freshenNodes = \(maxAgeMs = 5000\): void => \{\s*void refreshNodes\(/.
 ok(/const resolve = async \(\): Promise<RunPick(?: \| null)?> => \{[\s\S]{0,320}await refreshNodes\(/.test(codeOnly),
   "N4 [시키기] 직전에도 다시 읽는다");
 ok(/toast\(/.test(codeOnly) && /fellBack/.test(codeOnly), "N5 폴백이 났으면 화면이 그 사실을 말한다");
-for (const [f, why] of [["web/v2/views.ts", "홈"], ["web/v2/panes-parts.ts", "프로젝트"]]) {
+for (const [f, why] of [["web/v2/launch-composer.ts", "홈 · 휴대폰 공유 창"], ["web/v2/panes-parts.ts", "프로젝트"]]) {
   ok(/await runPicker\??\.resolve\(\)|runPicker \? await runPicker\.resolve\(\)/.test(strip(read(f))),
     `N6 ${why} 컴포저가 value() 가 아니라 resolve() 로 연다 (${f})`);
 }

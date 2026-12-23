@@ -1136,3 +1136,20 @@
   .v2-inbox .v2-now-h > .v2-k { font-family: inherit; font-size: 15px; line-height: 21px; letter-spacing: 0; text-transform: none; }
   .hlayer-head > .hint-i { width: 44px; height: 44px; }
 }
+/* ── #6565 휴대폰 공유 창(/ui/?share=1 · web/v2/share-sheet.ts) ─────────────────────────────────────────────
+   아이폰 공유 확장 · 안드로이드 공유 받기가 띄우는 한 장 — 홈의 시키는 칸만 담는다. 셸 그리드(레일 · 사이드바 · 곁칸)를 쓰지 않는다.
+   칸의 모양(프로젝트 · 선행 두 칸 · 카드 · 펄스 점)은 폰 홈 규칙(.v2-home-launch)을 그대로 받고, 여기서는 자리만 잡는다:
+   위에 [취소] · 제목 한 줄, 그 아래 칸이 **위에서부터** 선다(홈은 화면 가운데 — 공유 창은 키보드가 아래를 덮는다). */
+#v2-root.v2-share-root { display: block; grid-template-columns: none; height: auto; min-height: 100vh; min-height: 100dvh; background: var(--bg); color: var(--ink); }
+.v2-share { display: flex; flex-direction: column; box-sizing: border-box; min-height: 100vh; min-height: 100dvh; max-width: 560px; margin: 0 auto;
+  padding: env(safe-area-inset-top, 0px) 0 env(safe-area-inset-bottom, 0px); }
+.v2-share .v2-share-body { flex: 0 0 auto; justify-content: flex-start; padding-top: 4px; }
+.v2-share-head { display: flex; align-items: center; gap: 8px; min-height: 44px; }
+.v2-share-cancel { flex: none; width: 64px; height: 38px; padding: 0 4px; border: 0; border-radius: 10px; background: none; color: var(--ink-sub);
+  font: inherit; font-size: 15px; font-weight: 600; text-align: left; cursor: pointer; }
+.v2-share-cancel:active { background: var(--bg-tint); }
+.v2-share-t { flex: 1; min-width: 0; margin: 0; text-align: center; font-size: 16px; font-weight: 750; color: var(--ink);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.v2-share-sp { flex: none; width: 64px; }
+.v2-share .v2-dest-grid { margin-top: 8px; }
+.v2-share-notice { min-height: 100vh; min-height: 100dvh; }

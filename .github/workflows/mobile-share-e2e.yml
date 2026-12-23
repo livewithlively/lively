@@ -1,0 +1,167 @@
+name: mobile-share-e2e
+# 아이폰 공유 창(#6565)을 GitHub 이 준 맥의 시뮬레이터에서 눌러 본다 — 사진 앱 · 사파리의 공유 시트 → «Lively» → 작은 홈 → 보내기.
+#
+#  앱은 이 커밋을 QA 판(계정 서버 qa.lvly.io)으로 지어 시뮬레이터에 깐다. 서명 · 스토어 업로드는 없다(그 일은 release-mobile.yml).
+#  공유 창 안의 화면은 QA 워크스페이스가 내는 웹이다 — QA 에 이 기능이 든 판이 올라가 있어야 2~4 번 시험이 통과한다.
+#
+#  시험 계정(QA 전용): MOBILE_E2E_QA_EMAIL · MOBILE_E2E_QA_PASSWORD. 없으면 로그인이 필요 없는 1번(로그인 안내)만 돈다.
+#  ⚠ 공개 저장소라 기록과 산출물을 누구나 볼 수 있다 — xcresult 와 xcodebuild 원문 기록은 올리지 않는다(친 글자가 그대로 남는다).
+#
+#  언제 도나: 수동 실행, 그리고 이 시험을 만드는 동안 기능 브랜치에 시험 파일이나 앱 코드를 밀 때(워크플로가 main 에 없으면 수동 실행을 쓸 수 없다).
+on:
+  workflow_dispatch:
+  push:
+    branches: ['feat/6565-*']
+    paths:
+      - '.github/workflows/mobile-share-e2e.yml'
+      - 'mobile/e2e/**'
+      - 'mobile/ios/**'
+      - 'mobile/src/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mobile-share-e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ios:
+    #  애플 칩 맥은 배정이 안 되는 때가 있어(2026-12-22 밤 · 12-23 낮) 두 종류를 함께 걸고 먼저 끝나는 쪽을 본다.
+    #   인텔 맥은 바로 오지만 쓰지 않는다 — 시뮬레이터 안의 통신이 막혀 example.com 도 열리지 않았다(실행 51232481797).
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 110
+    env:
+      SHOTS: ${{ github.workspace }}/share-shots
+      LIVELY_TARGET: qa
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Xcode 고르기
+        shell: bash
+        run: |
+          #  release-mobile.yml 과 같은 고르기 — 가장 새 26.
+          X="$(printf '%s\n' /Applications/Xcode_26*.app | grep -v '\*' | sort -V | tail -1 || true)"
+          if [ -n "$X" ]; then sudo xcode-select -s "$X"; fi
+          xcodebuild -version
+          xcrun simctl list runtimes
+          mkdir -p "$SHOTS"
+
+      - name: 앱 짓기 (QA 판 · 시뮬레이터)
+        shell: bash
+        working-directory: mobile
+        run: |
+          npm ci
+          npm run sync:qa:ios
+          set -o pipefail
+          xcodebuild build -project ios/App/App.xcodeproj -scheme App -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/dd-app" ARCHS="$(uname -m)" \
+            > "$RUNNER_TEMP/app-build.log" 2>&1 || { grep -E 'error:|BUILD' "$RUNNER_TEMP/app-build.log" | head -40; exit 1; }
+          grep -E 'BUILD SUCCEEDED' "$RUNNER_TEMP/app-build.log"
+          APP="$RUNNER_TEMP/dd-app/Build/Products/Debug-iphonesimulator/App.app"
+          test -d "$APP/PlugIns/ShareExtension.appex"
+          echo "APP=$APP" >> "$GITHUB_ENV"
+
+      - name: 시험 짓기
+        shell: bash
+        working-directory: mobile/e2e/ios-share
+        run: |
+          #  인텔 맥에는 brew 의 지어 둔 판이 없어 소스부터 짓느라 10분쯤 걸린다 — 만든 곳이 올린 실행 파일을 먼저 쓴다.
+          if ! command -v xcodegen >/dev/null; then
+            curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip && unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP" && export PATH="$RUNNER_TEMP/xcodegen/bin:$PATH" || true
+            xcodegen --version || HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen >/dev/null
+          fi
+          xcodegen generate
+          xcodebuild build-for-testing -project ShareE2E.xcodeproj -scheme ShareE2E \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/dd-e2e" ARCHS="$(uname -m)" \
+            > "$RUNNER_TEMP/e2e-build.log" 2>&1 || { grep -E 'error:|BUILD' "$RUNNER_TEMP/e2e-build.log" | head -40; exit 1; }
+
+      - name: 시뮬레이터 준비 (한국어 · 시험 사진)
+        shell: bash
+        run: |
+          SDK="$(xcrun --sdk iphonesimulator --show-sdk-version)"
+          RT="$(xcrun simctl list runtimes -j | SDK="$SDK" node -e '
+            const rs = JSON.parse(require("fs").readFileSync(0, "utf8")).runtimes.filter((r) => r.isAvailable && r.platform === "iOS");
+            const major = process.env.SDK.split(".")[0];
+            const same = rs.filter((r) => r.version.split(".")[0] === major);
+            const pick = (same.length ? same : rs).sort((a, b) => a.version.localeCompare(b.version, undefined, { numeric: true })).pop();
+            if (!pick) { console.error("iOS 런타임이 없다"); process.exit(1); }
+            console.error("SDK " + process.env.SDK + " / iOS " + pick.version); console.log(pick.identifier);')"
+          defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
+          UDID="$(xcrun simctl create share-e2e 'iPhone 16 Pro' "$RT")"
+          echo "UDID=$UDID" >> "$GITHUB_ENV"
+          xcrun simctl boot "$UDID"; xcrun simctl bootstatus "$UDID" -b >/dev/null
+          xcrun simctl spawn "$UDID" defaults write -g AppleLanguages -array ko-KR
+          xcrun simctl spawn "$UDID" defaults write -g AppleLocale ko_KR
+          xcrun simctl spawn "$UDID" defaults write com.apple.Preferences DidShowContinuousPathIntroduction -bool true
+          xcrun simctl shutdown "$UDID"; xcrun simctl boot "$UDID"; xcrun simctl bootstatus "$UDID" -b >/dev/null
+          xcrun simctl status_bar "$UDID" override --time '9:41' --batteryState charged --batteryLevel 100 --wifiBars 3 || true
+          xcrun simctl addmedia "$UDID" mobile/assets/splash.png
+          xcrun simctl install "$UDID" "$APP"
+          #  새 시뮬레이터의 첫 웹 화면은 몇 분씩 비어 있기도 한다 — 사파리로 한 번 띄워 웹 부품을 데워 둔다.
+          #   4번 시험이 공유할 주소와 같은 것을 연다 — 사파리는 다시 켜질 때 앞서 보던 탭으로 돌아가기도 한다(실행 51235575723).
+          xcrun simctl openurl "$UDID" https://example.com || true; sleep 25; xcrun simctl terminate "$UDID" com.apple.mobilesafari || true
+
+      - name: 1. 로그인 전 — 공유 창이 앱을 먼저 열라고 말한다
+        id: t1
+        if: ${{ !cancelled() && env.UDID != '' }}
+        shell: bash
+        env:
+          TEST_RUNNER_SHOT_DIR: ${{ env.SHOTS }}
+        run: bash mobile/e2e/ios-share/run-test.sh test1_signedOutSheetSaysOpenTheApp
+
+      - name: 2. 앱 로그인
+        id: t2
+        if: ${{ !cancelled() && env.UDID != '' }}
+        shell: bash
+        env:
+          TEST_RUNNER_SHOT_DIR: ${{ env.SHOTS }}
+          TEST_RUNNER_QA_EMAIL: ${{ secrets.MOBILE_E2E_QA_EMAIL }}
+          TEST_RUNNER_QA_PASSWORD: ${{ secrets.MOBILE_E2E_QA_PASSWORD }}
+        run: bash mobile/e2e/ios-share/run-test.sh test2_signInToTheApp
+
+      - name: 3. 사진 공유 → 작은 홈 → 보내기
+        if: ${{ !cancelled() && steps.t2.outcome == 'success' }}
+        shell: bash
+        env:
+          TEST_RUNNER_SHOT_DIR: ${{ env.SHOTS }}
+          TEST_RUNNER_QA_EMAIL: ${{ secrets.MOBILE_E2E_QA_EMAIL }}
+        run: |
+          #  로그인은 앞 단계에서 끝났다 — 이 구간만 영상으로 남긴다.
+          if [ -n "$TEST_RUNNER_QA_EMAIL" ]; then xcrun simctl io "$UDID" recordVideo --codec h264 "$SHOTS/b-photo-to-lively.mp4" >/dev/null 2>&1 & REC=$!; fi
+          RC=0; bash mobile/e2e/ios-share/run-test.sh test3_photoToMiniHomeAndSend || RC=$?
+          if [ -n "${REC:-}" ]; then kill -INT "$REC" || true; wait "$REC" || true; fi
+          exit $RC
+
+      - name: 4. 사파리 주소 공유
+        if: ${{ !cancelled() && steps.t2.outcome == 'success' }}
+        shell: bash
+        env:
+          TEST_RUNNER_SHOT_DIR: ${{ env.SHOTS }}
+          TEST_RUNNER_QA_EMAIL: ${{ secrets.MOBILE_E2E_QA_EMAIL }}
+        run: |
+          xcrun simctl openurl "$UDID" https://example.com; sleep 4
+          bash mobile/e2e/ios-share/run-test.sh test4_safariLinkFillsTheText
+
+      - name: 기록 (키체인 상태 번호 · 확장 충돌)
+        if: ${{ !cancelled() && env.UDID != '' }}
+        shell: bash
+        run: |
+          xcrun simctl spawn "$UDID" log show --last 40m --style compact --predicate 'eventMessage CONTAINS "lively-share"' > "$SHOTS/lively-share.log" 2>&1 || true
+          tail -20 "$SHOTS/lively-share.log"
+          ls ~/Library/Logs/DiagnosticReports 2>/dev/null | grep -iE 'ShareExtension|^App' || echo '충돌 기록 없음'
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: share-shots-${{ matrix.os }}
+          path: share-shots
+          if-no-files-found: warn
+          retention-days: 7
