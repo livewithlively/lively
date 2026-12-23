@@ -389,6 +389,12 @@
 .livc-tui .cxl-ask-btn:disabled { opacity: .45; }
 .livc-tui .cxl-ask-said { font: inherit; color: var(--tui-dim); }
 .livc-tui .sc-wait .v2-dot { display: none; }
+/* #6787 — 답을 기다린다는 안내는 입력칸 바로 위 한 줄이다. 번호 붙은 고르는 줄로 그리지 않는다(고를 것은 터미널에 있다).
+   단추는 inline-block 이다 — .btn 의 flex 안에서는 글자 격자(한글 한 자 한 칸)의 띄어쓰기가 사라진다(실측 «질문보기»). */
+.livc-tui .sc-ask { font: inherit; letter-spacing: inherit; border: 0; gap: calc(var(--tui-cw) * 2); padding: 0 calc(var(--tui-cw) * 2); margin: 0 0 calc(var(--tui-lh) / 2); }
+.livc-tui .sc-ask-t { flex: 0 1 auto; font: inherit; color: var(--tui-fg); }
+.livc-tui .sc-ask .btn { display: inline-block; font: inherit; letter-spacing: inherit; border: 0; border-radius: 0; background: none; box-shadow: none; padding: 0; height: auto; min-height: var(--tui-lh);
+  color: var(--phone-chat-ink, var(--tui-perm)); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 .livc-tui .sc-wait-t { font: inherit; color: var(--tui-fg); }
 .livc-tui .sc-wait-t b { color: var(--phone-chat-ink, var(--tui-perm)); }
 /* #4695 T5 — 끄기 전에 남긴 «답을 기다리던 질문» 카드도 Claude Code 질문 창 문법으로 — 선택지는 번호 붙은 세로 목록, 고른 것엔 ❯ */

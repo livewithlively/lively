@@ -67,6 +67,8 @@ t("B5 #4217 배선이 플러그인에도 있다 — Bash 편집 매처 · Agent|
   assert.ok(has("PostToolUse", (e) => (e.matcher ?? "").split("|").includes("Bash")), "PostToolUse 편집 매처에 Bash 가 없다");
   assert.ok(has("PostToolUse", (e) => e.matcher === "Agent|Task"), "PostToolUse Agent|Task work-flag 가 없다");
   assert.ok(has("SubagentStop", () => true), "SubagentStop work-flag 가 없다");
+  //  #6787 — 사람에게 묻는 나머지 도구. 기존 매처를 넓히지 않고 따로 선다(넓히면 옛 항목이 회수되지 않고 두 벌이 된다).
+  assert.ok(has("PostToolUse", (e) => e.matcher === "PowerShell|AskUserQuestion|ExitPlanMode|WebFetch"), "PostToolUse PowerShell·질문 창 work-flag 가 없다");
 });
 t("B5b #4821 StopFailure work-flag 가 플러그인에도 있다 — API 오류로 끝난 턴의 «턴 종료» 보고", () => {
   const hooks = JSON.parse(fs.readFileSync(path.join(PLUGIN, "hooks", "hooks.json"), "utf8")).hooks;

@@ -257,6 +257,11 @@ button.sc-title:focus-visible { outline: 2px solid var(--blue); outline-offset: 
 .sc-beta[hidden] { display: none; }
 .sc-act .sc-beta { margin-left: 2px; }
 
+/* #6787 — 답을 기다린다는 안내. 한 줄 글과 단추 하나뿐이라 띠(배경 · 점)를 두르지 않는다. 터미널을 볼 때는 뜨지 않는다. */
+.sc-ask { display: flex; align-items: center; gap: 12px; padding: 7px 16px; border-bottom: 1px solid var(--line); flex: none; }
+.sc-ask[hidden] { display: none; }
+.sc-ask-t { flex: 1; min-width: 0; font-size: 13px; line-height: 1.5; color: var(--ink-sub); }
+.sc-ask .btn { flex: none; }
 .sc-wait { display: flex; align-items: center; gap: 12px; padding: 9px 16px; border-bottom: 1px solid var(--line); background: var(--bg-note); flex: none; }
 .sc-wait[hidden] { display: none; }
 .sc-wait-t { font-size: 13px; color: var(--ink); line-height: 1.5; min-width: 0; flex: 1; }
@@ -408,6 +413,8 @@ button.sc-title:focus-visible { outline: 2px solid var(--blue); outline-offset: 
   .sc-meta, .sc-head > .sc-run-top { display: none; }
   .sc-head-r { flex: 0 0 auto; justify-content: flex-end; gap: 2px; }
   .sc-act { font-size: 13px; padding: 7px 9px; min-height: 36px; }
+  .sc-ask { padding: 7px 12px; }
+  .sc-ask .btn { min-height: 38px; }
   .sc-wait { flex-wrap: wrap; padding: 9px 12px; }
   .sc-wait-t { flex: 1 1 100%; }
   .sc-wait-acts { justify-content: flex-start; }
