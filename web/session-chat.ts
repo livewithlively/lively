@@ -3679,7 +3679,8 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
     return true;
   }
   function paintPlace(): void {
-    const l = placeLine(place, placeSoon && Date.now() < placeUntil) ?? placeSaid ?? (place?.failed?.id && place.failed.id !== foldedSeen ? foldedLine(place) : null), now = JSON.stringify(l);
+    const said = placeLine(place, placeSoon && Date.now() < placeUntil) ?? placeSaid, folded = !said && place?.failed?.id !== foldedSeen ? place?.failed?.id : undefined;
+    const l = said ?? (folded ? foldedLine(place) : null), now = JSON.stringify(l);
     if (now === placeShown) return;                       // 되물을 때마다 다시 그리면 누르려던 단추가 바뀐다
     placeShown = now;
     placeBar.hidden = !l;
@@ -3690,7 +3691,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
       return b;
     };
     const acts = [l.beside && act('새 폴더에 담아 바꾸기', besidePlace), l.act === 'cancel' && act('취소', cancelPlace),
-      l.act === 'central' && act('중앙에서 이어가기', () => setPlace('')), l.act === 'close' && act('닫기', async () => { foldedSeen = place?.failed?.id ?? ''; sayPlace(null); })].filter((b): b is HTMLElement => !!b);
+      l.act === 'central' && act('중앙에서 이어가기', () => setPlace('')), l.act === 'close' && act('닫기', async () => { if (folded) foldedSeen = folded; sayPlace(null); })].filter((b): b is HTMLElement => !!b);
     replaceKids(placeBar,
       el('span', { class: 'v2-dot ' + (place?.move && !place.move.held ? 'busy' : 'wait'), 'aria-hidden': 'true' }),
       el('div', { class: 'sc-wait-t' }, el('b', { text: l.head }), ' ' + l.text),

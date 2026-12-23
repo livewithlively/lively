@@ -24,7 +24,8 @@ test("프로젝트 세션의 canonical 폴더(+하위 워크트리) → 자동 �
 test("옮겨 온 세션은 소속이 없어도 프로젝트 폴더면 묻지 않는다. 다른 폴더는 그대로 사람이 답한다(#6704)", () => {
   const at = (subpath: string, rootKey = "shared", moved = true): boolean => autoTrustWorkspace({ subpath, rootKey, kind: "auxiliary", moved });
   assert.deepEqual([at("project/12"), at("project/12/lively"), at("legacy-project/12"), at("project\\12")], [true, true, true, true]);
-  assert.deepEqual([at("project/12", "shared", false), at("project/12", "personal"), at("notes"), at("project"), at("project/abc")], [false, false, false, false, false]);
+  assert.deepEqual([at("project/12", "shared", false), at("project/12", "personal"), at("notes"), at("project"), at("project/abc"), at("project/12/../notes")], [false, false, false, false, false, false]);
+  assert.equal(autoTrustWorkspace({ projectId: 12, subpath: "project/12/../notes" }), false, "소속이 있어도 그 폴더를 벗어나면 사람의 폴더다");
 });
 
 // ── #4032: 리브 세션 — 서버가 개인 루트의 liv 에 task 종류로 여는 세션(리브 탭·처음 설정 킥오프) ──────────

@@ -43,6 +43,7 @@ export function autoTrustWorkspace(input: {
   if (input.kind === "task" && (input.rootKey || "personal") === "personal" && sub === LIV_SUBPATH) return true;
   // 경계: `project/12` 와 `project/123` 을 접두로 헷갈리지 않게 세그먼트로 끊는다.
   const seg = sub.split("/");
+  if (seg.includes("..")) return false;                    // `project/12/../notes` 는 그 프로젝트의 폴더가 아니다
   const base = seg[0], id = seg[1];
   const ours = base === "project" || base === "legacy-project";
   if (input.moved && ours && input.rootKey === "shared" && /^[1-9]\d*$/.test(id ?? "")) return true;
