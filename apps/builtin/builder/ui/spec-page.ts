@@ -1,12 +1,12 @@
-// v2/app-spec-page.ts — 앱 「개발 정보」(#4632, 원준 2026-10-26 «앱의 코드를 SSOT로 해서 코드 내용을 자연어로 번역해준 시트 … 회의록 앱에서
+// 앱 「개발 정보」(#4632, 원준 2026-10-26 «앱의 코드를 SSOT로 해서 코드 내용을 자연어로 번역해준 시트 … 회의록 앱에서
 //  전사하기 위해 무슨 api를 쓰는지 … 다른 세션을 시켜서 바꿔도 자동으로 그 페이지의 명세가 바뀌도록»). 앱빌더 안 #/builder/spec/<앱>.
-//  서버(GET /api/ui/apps/:id/spec · capabilities/apps.ts app_spec)가 보는 사람의 판 코드로 두 층을 준다 — 규칙은 lib/app-spec-view.
+//  서버(GET /api/ui/apps/:id/spec · capabilities/apps.ts app_spec)가 보는 사람의 판 코드로 두 층을 준다 — 규칙은 spec-view.ts.
 //   · 위: AI 가 쓴 쉬운 말 설명(한눈에 · 달라진 점 · 바깥 서비스와 API · 기능 · 화면 · 저장하는 정보 · 권한 · 한계)
 //   · 아래: 코드에서 바로 읽은 것(호출과 그 자리 · 표와 칸 · 권한 · 파일) — 열 때마다 코드에서 읽으니 늘 맞다.
 //  설명을 쓰는 중이면 6초마다 다시 묻는다(창이 붙어 있는 동안만).
-import { api, el, spin12, toast } from '../core.js';
-import { icon } from './icons.js';
-import { callKindLabel, isCurrentSpec, mergeTables, regenToast, sizeText, specShouldPoll, specStateLine, whereText, type SpecResponse } from '../lib/app-spec-view.js';
+import { api } from '@lively/shell';
+import { el, icon, spin12, toast } from '@lively/ui';
+import { callKindLabel, isCurrentSpec, mergeTables, regenToast, sizeText, type SpecResponse, specShouldPoll, specStateLine, whereText } from './spec-view.js';
 
 const POLL_MS = 6000;
 const POLL_MAX = 100;   // 10분

@@ -1,32 +1,32 @@
-// v2/builder.ts — **앱빌더**(#4632, 원준 2026-10-14 «앱빌더라는 앱을 하나 새로 만들자 … 앱을 만드는 과정 자체도 앱빌더 안에서»).
+// **앱빌더**(#4632, 원준 2026-10-14 «앱빌더라는 앱을 하나 새로 만들자 … 앱을 만드는 과정 자체도 앱빌더 안에서»).
 //
-//  셸이 직접 그리는 빌트인 앱(apps/builtin/builder · system.renderer 'builder' · `#/builder`). 앱 찾기 「기본 앱」 묶음의 타일이 문이다.
+//  기본 앱(apps/builtin/builder · system.renderer 'builder' · `#/builder`). 앱 찾기 「기본 앱」 묶음의 타일이 문이다.
 //   · 목록: 만들던 앱(이어서) · 내가 만든 앱(고치기 · 배포 설정) · 팀원이 만든 앱(사본 · 원본 고치기) · [+ 새 앱]
-//   · 만들기: 「+ 새 앱」 · 「이어서」 · 「고치기」 는 **이 창 안에** 앱 만들기 여섯 단계(app-studio.ts)를 세운다 — 머리줄에 「앱빌더 ›」.
+//   · 만들기: 「+ 새 앱」 · 「이어서」 · 「고치기」 는 **이 창 안에** 앱 만들기 여섯 단계(studio.ts)를 세운다 — 머리줄에 「앱빌더 ›」.
 //     닫으면 목록으로 돌아온다. 주소가 정본: #/builder/new · #/builder/s/<세션> · #/builder/app/<앱>?how=edit|copy (lib/builder-flow.ts)
 //   · 배포 설정: 카드를 누르면 오른쪽에(원준 2026-10-14 «카드만 눌러도 배포 설정이 뜨게») — 누가 쓰나(#4667 공개 · 나만 — 서버의 공개 상태) ·
 //     쓰는 자리(매니페스트 studio.place) · 켜 둠(/apps/:id/enabled) · 앱 찾기에 보이기(pad-hidden) · 판 되돌리기 · 지우기 · 만든 사람 · 책임자.
-//  「만들던 앱」 은 이 브라우저의 기록(app-studio STUDIO_KEY) · 서버가 아는 내 만들기(#4667 나만 보는 앱의 build_session) · **내** 앱빌딩 세션(이름 꼴 · 앱빌더 프로젝트)으로 모은다 —
+//  「만들던 앱」 은 이 브라우저의 기록(studio.ts STUDIO_KEY) · 서버가 아는 내 만들기(#4667 나만 보는 앱의 build_session) · **내** 앱빌딩 세션(이름 꼴 · 앱빌더 프로젝트)으로 모은다 —
 //   내가 다른 컴퓨터에서 만들던 것도 세션으로는 보이고, 누르면 세션 이름 · 앱으로 되살려 이어 간다. 남이 만들던 것은 안 보인다(원준: «다른 사람이 만들고 있는 앱을
 //   내가 들어가서 멋대로 이어서 만들면 안 되잖아»). 만들던 앱 카드를 누르면 오른쪽에서 이어서 · **지우기**(앱 + 세션 + 기록 전부).
 //   「목록에서 빼기」 는 없앴다(원준 2026-10-26 «만들다가 만게 있으면 그 목록이랑 사이드바에는 항상 전부 보여야 · 안 보이게 하려면 삭제») — 안 보이게 하는 길은 지우기 하나.
 //   지우기는 카드에도 있다(원준 2026-10-26 «클릭해서 우측 사이드바로 옮기지 않아도 삭제할 수 있는 버튼을 그 카드에도») — 같은 일 · 두 번 눌러야 지운다.
-import { api, el, hasScope, toast } from '../core.js';
-import { icon } from './icons.js';
-import { appGlassIcon, installedAppFace } from './glass-icon.js';
-import { fetchAppVersions, revertApp } from './app-versions.js';
-import { builderModelFailed, builderModelNow, deletedSids, isDoneApp, listAllApps, memberName, recVerdict, refreshBuilderModel, type BApp, type BuilderEnv, type Draft } from './builder-model.js';   // 목록 재료 — 앱빌더 사이드바와 같은 한 벌
-import { confirmPublish } from './publish-preview.js';   // #4732 공개 전에 표에 할 일을 보여 주고 확인
-import { closeAppStudio, dropStudioRec, ensureAppServer, openAppStudio, openAppStudioFor, patchManifest, studioRecBuildingFor, studioRecs, studioUiOnly } from './app-studio.js';
-import { readPadHidden, togglePadHidden } from './apps.js';
-import { padTileId } from '../lib/pad-hidden.js';
-import { PLACE, verJ, verName, versionNote, type StudioPlace } from '../lib/studio-flow.js';
-import { builderRoute, builderSeeRoute, builderTabTitle, builderSessionName, builderSessionWhat, draftStageText, isBuilderSession, isBuildingSession, isEditSessionLabel, parseBuilderHash, parseBuilderRoute, type BuilderWhere } from '../lib/builder-flow.js';
-import { renderAppSpec } from './app-spec-page.js';   // #4632 앱 「개발 정보」
-import { purgeSessionRecord, sessionTrashOp } from '../session-actions.js';   // #4632 앱빌딩 세션은 완전 삭제(지난 세션 · 휴지통에 두면 다시 「만들던 앱」 에 선다)
-import { FOLDER_LIMIT_MAX_GB, folderLine, folderSavedText, parseFolderInput } from '../lib/app-folder-text.js';   // #4785 앱 폴더 줄
+import {
+  api, builderRoute, builderSeeRoute, builderSessionName, builderSessionWhat, type BuilderWhere, draftStageText, fetchAppVersions, hasScope, installedAppFace,
+  isBuilderSession, isBuildingSession, isEditSessionLabel, padTileId, parseBuilderHash, parseBuilderRoute, purgeSessionRecord, readPadHidden, revertApp,
+  sessionTrashOp, studioRecBuildingFor, togglePadHidden, verJ, verName, versionNote,
+} from '@lively/shell';
+import { appGlassIcon, el, icon, toast } from '@lively/ui';
+import { PLACE, type StudioPlace } from './flow.js';
+import { FOLDER_LIMIT_MAX_GB, folderLine, folderSavedText, parseFolderInput } from './folder.js';
+import {
+  type BApp, type BuilderEnv, builderModelFailed, builderModelNow, deletedSids, type Draft, isDoneApp, listAllApps, memberName, recVerdict,
+  refreshBuilderModel,
+} from './model.js';
+import { confirmPublish } from './publish-preview.js';
+import { renderAppSpec } from './spec-page.js';
+import { closeAppStudio, dropStudioRec, ensureAppServer, openAppStudio, openAppStudioFor, patchManifest, studioRecs, studioUiOnly } from './studio.js';
 
-export type { BuilderEnv } from './builder-model.js';
 const placeOf = (s: BApp['studio']): StudioPlace | '' => (s && (s.place === 'side' || s.place === 'full' || s.place === 'both') ? s.place : '');
 const when = (ms: number): string => {
   if (!ms) return ''; const d = new Date(ms); const now = new Date();
@@ -34,7 +34,7 @@ const when = (ms: number): string => {
   return d.toDateString() === now.toDateString() ? '오늘 ' + hm : (d.getMonth() + 1) + '월 ' + d.getDate() + '일';
 };
 
-interface View { root: HTMLElement; top: HTMLElement; body: HTMLElement; list: HTMLElement; panel: HTMLElement; stage: HTMLElement; spec: HTMLElement; specKey: string; specStop: (() => void) | null; sel: string; studioKey: string; watch: number; teamOpen: boolean; seq: number;
+interface View { root: HTMLElement; top: HTMLElement; body: HTMLElement; list: HTMLElement; panel: HTMLElement; stage: HTMLElement; spec: HTMLElement; specKey: string; specStop: (() => void) | null; sel: string; studioKey: string; closed: boolean; teamOpen: boolean; seq: number;
   /** 좁은 화면에서 카드를 골라 쌓은 뒤로 가기 칸의 주소(점검 5-1) — 「‹ 목록」 은 지금 주소가 바로 그것일 때만 그 칸을 되돌린다.
    *  만들기 · 개발 정보를 다녀오거나 사이드바로 다른 카드에 왔으면 그 칸은 이미 지난 것이라 되돌리지 않는다(되돌리면 만들기 화면이 다시 열렸다 · 격리 리뷰). */
   pushedHash: string; repaint: () => void }
@@ -60,19 +60,33 @@ function armedDelete(cls: string, label: string, armed: string, title: string, g
 //  같은 창 안의 이동(#/builder ↔ #/builder/new …)은 셸이 다시 그리지 않는다(routeKey 가 같다 — tabs.ts) — 가이드 · 자료 · 분류체계처럼 여기서 hashchange 를 듣는다.
 let mounted: { host: HTMLElement; env: BuilderEnv } | null = null;
 let lastDrawn = '';
-/** 주소가 바뀌었을 때 앱빌더가 할 일. 그렸으면 true. */
-export function builderOnHash(hash: string): boolean {
-  if (!mounted) return false;
-  if (!mounted.host.isConnected) { mounted = null; return false; }
-  if (hash === lastDrawn) return false;
-  const h = String(hash || '').replace(/^#\/?/, '');
-  const q = h.indexOf('?'); const segs = (q >= 0 ? h.slice(0, q) : h).split('/').filter(Boolean);
-  if (segs[0] !== 'builder') return false;   // 앱빌더를 떠나는 이동은 셸이 그린다
-  const v = views.get(mounted.host); if (!v || !mounted.host.contains(v.root)) { mounted = null; return false; }
-  renderBuilderApp(mounted.host, segs, new URLSearchParams(q >= 0 ? h.slice(q + 1) : ''), mounted.env);
-  return true;
+/** 주소(#/builder/…) 하나를 그린다. */
+function draw(host: HTMLElement, hash: string, env: BuilderEnv): void {
+  const h = hash.replace(/^#\/?/, ''), q = h.indexOf('?');
+  renderBuilderApp(host, (q >= 0 ? h.slice(0, q) : h).split('/').filter(Boolean), new URLSearchParams(q >= 0 ? h.slice(q + 1) : ''), env);
+  lastDrawn = hash;
 }
-if (typeof window !== 'undefined') window.addEventListener('hashchange', () => { builderOnHash(location.hash); });
+const hashChanged = (): void => {
+  const h = location.hash;
+  if (!mounted?.host.isConnected || h === lastDrawn || !parseBuilderHash(h)) return;   // 앱빌더를 떠나는 이동은 셸이 그린다
+  draw(mounted.host, h, mounted.env);
+};
+/** 칸에 앱빌더를 세운다. route — 이 칸의 주소. */
+export function openBuilder(host: HTMLElement, route: () => string, env: BuilderEnv): { again(): void; close(): void } {
+  const here = (): string => (parseBuilderHash(location.hash) ? location.hash : route());
+  draw(host, here(), env);
+  return {
+    again: () => { if (mounted?.host !== host || lastDrawn !== here()) draw(host, here(), env); },
+    close: () => {
+      const v = views.get(host);
+      //  앱 만들기(폴링 · 대화)를 거둔다. 나가는 길이라 «목록으로 돌아가기»(onClose) · 주소 고치기(onSee)는 하지 않는다 — 탭을 닫을 땐 주소가 아직 여기다.
+      if (v) { views.delete(host); v.closed = true; v.seq++; closeSpec(v); if (v.studioKey) { v.studioKey = ''; closeAppStudio(); } }
+      if (mounted && mounted.host !== host) return;
+      mounted = null;
+      window.removeEventListener('hashchange', hashChanged);
+    },
+  };
+}
 
 /** 앱빌더 안에서 주소만 바꾼다(hashchange 없이 · 뒤로 가기에 남기지 않게). 뒤로/앞으로 순번(history.state)은 그대로 두고,
  *  셸 탭의 주소(탭을 다시 켤 때 이 주소로 돌아온다)와 사이드바의 켜진 줄도 맞춘다. */
@@ -89,20 +103,14 @@ function setSel(v: View, key: string): void {
   replaceRoute(builderRoute('list', key));
 }
 
-export function builderTabTitleFor(segs: readonly string[], params: { get(k: string): string | null }): string {
-  return builderTabTitle(parseBuilderRoute(segs, params));
-}
-
 /** 앱빌더를 그린다 — 주소가 정본. 목록이면 목록을 다시 읽고, 만들기 주소면 그 자리에 앱 만들기 화면을 세운다. */
 export function renderBuilderApp(host: HTMLElement, segs: readonly string[], params: { get(k: string): string | null }, env: BuilderEnv): void {
   const where = parseBuilderRoute(segs, params);
-  mounted = { host, env }; lastDrawn = typeof location !== 'undefined' ? location.hash : '';
+  mounted = { host, env };
+  window.addEventListener('hashchange', hashChanged);   // 그릴 때마다 건다 — 다른 창의 앱빌더가 닫히며 뗐을 수 있다. 같은 함수라 두 번 걸리지 않는다
   let v = views.get(host) || null;
   if (!v || !host.contains(v.root)) {
-    v = build(env); views.set(host, v); host.replaceChildren(v.root);
-    //  창이 닫혀 뿌리가 떨어지면 앱 만들기(폴링 · 대화)를 거둔다 — 안 거두면 떨어진 화면이 계속 서버를 두드린다.
-    const vv = v;
-    vv.watch = window.setInterval(() => { if (!vv.root.isConnected) { window.clearInterval(vv.watch); if (vv.studioKey) { vv.studioKey = ''; closeAppStudio(); } } }, 2000);
+    v = build(); views.set(host, v); host.replaceChildren(v.root);
   }
   if (where.view === 'spec') {
     //  개발 정보 — 「‹ 앱빌더」 는 그 앱 카드를 고른 목록으로 돌아간다. 같은 앱을 다시 그리는 것(해시 재적용)이면 그대로 둔다.
@@ -138,17 +146,16 @@ function closeSpec(v: View): void {
   v.specStop?.(); v.specStop = null; v.specKey = ''; v.spec.hidden = true; v.spec.replaceChildren();
 }
 
-function build(env: BuilderEnv): View {
+function build(): View {
   const top = el('div', { class: 'v2-bld-top' });
   const list = el('div', { class: 'v2-bld-list' });
   const panel = el('div', { class: 'v2-bld-panel' });
   const body = el('div', { class: 'v2-bld-body' }, list, panel);
   const stage = el('div', { class: 'v2-bld-stage', hidden: true });
-  //  #4632 「개발 정보」(코드 기준 명세 · v2/app-spec-page.ts)는 만들기 화면과 다른 자리에 선다 — 오가도 만들던 화면을 건드리지 않게.
+  //  #4632 「개발 정보」(코드 기준 명세 · spec-page.ts)는 만들기 화면과 다른 자리에 선다 — 오가도 만들던 화면을 건드리지 않게.
   const spec = el('div', { class: 'v2-bld-stage', hidden: true });
   const root = el('div', { class: 'v2-bld' }, top, body, stage, spec);
-  const v: View = { root, top, body, list, panel, stage, spec, specKey: '', specStop: null, sel: '', studioKey: '', watch: 0, teamOpen: false, seq: 0, pushedHash: '', repaint: () => {} };
-  void env;
+  const v: View = { root, top, body, list, panel, stage, spec, specKey: '', specStop: null, sel: '', studioKey: '', closed: false, teamOpen: false, seq: 0, pushedHash: '', repaint: () => {} };
   return v;
 }
 
@@ -211,6 +218,7 @@ function openStudio(v: View, where: BuilderWhere, env: BuilderEnv): void {
   if (v.studioKey === key && v.stage.querySelector('.v2-studio')) return;   // 같은 자리를 다시 그리는 것(해시 재적용) — 만들던 화면을 그대로 둔다
   v.studioKey = key;
   const opts = { host: v.stage, onClose: () => {
+    if (v.closed) return;
     v.studioKey = '';
     //  닫기 = 목록으로 — 열기 전에 골라 둔 카드 그대로. 이미 다른 데로 갔으면(창 닫힘 · 다른 주소) 건드리지 않는다.
     if (/^#\/builder\/(new|s|app)(\/|\?|$)/.test(location.hash)) location.hash = builderRoute('list', v.sel);
@@ -220,6 +228,7 @@ function openStudio(v: View, where: BuilderWhere, env: BuilderEnv): void {
     v.studioKey = 'resume:' + sid + ':edit';
     replaceRoute(to);   // 사이드바에도 새 앱이 「만들던 앱」 에 켜진 채로 선다 · 탭을 다시 켜도 이 자리로
   }, onSee: (sid: string, see: 'widget' | 'app' | null) => {
+    if (v.closed) return;
     //  ③ 실제 화면으로 써 보는 중 — 주소에 적어(#/builder/s/<세션>?see=…) 셸이 앱빌더 사이드바를 접게 한다(lib/side-owner · 원준 2026-10-19 «안그렇게 해줘»).
     //   지금 주소가 그 세션을 이어 만드는 주소일 때만 주소창을 고친다 — 이미 다른 데로 갔으면(앱 화면 #/i · 다른 탭) 주소창은 그대로.
     //   ⚠ 걷을 때(null)는 그래도 **이 탭의 주소**는 고친다 — 안 그러면 탭을 다시 켤 때 낡은 ?see= 가 주소로 되살아나 허브에서 사이드바가 접힌 채 선다(격리 리뷰).
@@ -253,7 +262,7 @@ function openStudio(v: View, where: BuilderWhere, env: BuilderEnv): void {
       if (!what && !a && !builderModelNow(env)?.drafts.some((x) => x.sid === where.id && !!x.appId)) { toast('그 세션의 기록을 찾을 수 없어 새로 만들어요'); location.hash = builderRoute('new'); return; }
       //  이름은 사람이 정한 것 — 세션 이름 «"이름" 앱 제작» 에 박혀 있다(다른 브라우저에서 이어도 같은 이름 · 원준 2026-10-15). 없으면 첫 판의 앱 이름.
       const named = s ? builderSessionName(s.label) : '';
-      //  서버 칸이 다른 세션을 가리켜도 목록이 세션의 마지막 글로 앱을 찾았으면(builder-model) 그 앱으로 잇는다 — 세션 기록을 못 읽어도 ② 로 떨어지지 않게.
+      //  서버 칸이 다른 세션을 가리켜도 목록이 세션의 마지막 글로 앱을 찾았으면(model.ts) 그 앱으로 잇는다 — 세션 기록을 못 읽어도 ② 로 떨어지지 않게.
       const dm = a ? null : (builderModelNow(env)?.drafts.find((x) => x.sid === where.id && !!x.appId) || null);
       const ta = dm ? apps.find((x) => x.id === dm.appId) || null : null;
       openAppStudio({ sid: where.id, what: what || (a ? a.title : ta ? ta.title : ''), appId: a && !a.empty ? a.id : ta ? ta.id : '', title: named || (a && !a.empty ? a.title : ta ? ta.title : '') }, opts);
@@ -277,7 +286,7 @@ async function paintList(v: View, env: BuilderEnv, soft = false, fetch = !soft):
   if (!soft || !v.list.querySelector('.v2-bld-sec')) v.list.replaceChildren(el('p', { class: 'v2-bld-empty', text: '불러오는 중…' }));
   await refreshBuilderModel(fetch);   // fetch = 앱 목록을 새로 받는다(soft 여도 · 고른 것을 풀고 목록으로 돌아올 때)
   //  셸이 세션 목록을 아직 못 받았으면 받을 때까지(15초까지) 기다린다 — 받기 전엔 이 브라우저의 기록이 지운 만들기인지 모른다
-  //   (builder-model goneRec). 가운데 목록은 셸이 세션을 새로 받아도 다시 그려지지 않으니, 먼저 그리면 지운 카드가 그대로 남는다.
+  //   (model.ts goneRec). 가운데 목록은 셸이 세션을 새로 받아도 다시 그려지지 않으니, 먼저 그리면 지운 카드가 그대로 남는다.
   for (let t = 0; env.sessionsReady && !env.sessionsReady() && t < 50 && seq === v.seq; t++) await new Promise((r) => setTimeout(r, 300));
   const M = builderModelNow(env);
   if (seq !== v.seq || !v.root.isConnected) return;
@@ -381,7 +390,7 @@ async function paintList(v: View, env: BuilderEnv, soft = false, fetch = !soft):
       refresh();
       return false;
     }
-    //  ③ 시험 세션(목록엔 안 서는 «"이름" 앱 시험» — app-try-session.ts)도 함께 지운다. 이 브라우저가 띄운 것만 안다 — 없으면 건너뛴다.
+    //  ③ 시험 세션(목록엔 안 서는 «"이름" 앱 시험» — try-session.ts)도 함께 지운다. 이 브라우저가 띄운 것만 안다 — 없으면 건너뛴다.
     const trySid = (studioRecs().find((r) => r.sid === d.sid) || { trySid: '' }).trySid;
     if (trySid) { try { await purge(trySid); } catch (_) { /* 이미 없으면 그만 */ } }
     deletedSids.add(d.sid); dropStudioRec(d.sid); if (v.sel === draftKey(d)) setSel(v, '');

@@ -68,14 +68,14 @@ const calls = [
   ["web/v2/panes-tasks.ts", "D2 세션 화면 태스크 «새 세션 열기»"],
   ["apps/builtin/agile/ui/app.ts", "D3 계획 항목 «이 항목으로 세션 열기»"],
   ["web/v2/app-session.ts", "D4 앱 세션 열기"],
-  ["web/v2/app-try-session.ts", "D5 앱 «써 보기» 시험 세션"],
-  ["web/v2/app-studio.ts", "D6 앱 고치기 · 사본"],
+  ["apps/builtin/builder/ui/try-session.ts", "D5 앱 «써 보기» 시험 세션"],
+  ["apps/builtin/builder/ui/studio.ts", "D6 앱 고치기 · 사본"],
   ["web/projects/selection.ts", "D7 다중 선택 «클로드로 실행» 컴퓨터 칩"],
   ["web/session-chat.ts", "D8 AI 전환(이어 열기)"],
   ["web/taskmodal/shell.ts", "D9 태스크 모달 «세션 열기 →»(창을 닫기 전에 묻는다)"],
 ];
 for (const [file, name] of calls) ok(/pickRunNode\(|pjvPickTaskNode\(/.test(read(file)), name);
-const studio = read("web/v2/app-studio.ts");
+const studio = read("apps/builtin/builder/ui/studio.ts");
 ok(/node: nodeId, mode: 'normal'/.test(studio) && !/node: '', mode: 'normal'/.test(studio), "D10 앱 고치기가 더는 중앙에 못박지 않는다");
 const form = read("web/projects/project-form.ts");
 ok(/np-node-row/.test(form) && /sbody\.node = resolveNodeChoice\(/.test(form), "D11 새 프로젝트 «실행 컴퓨터» 줄이 세션 요청에 실린다");

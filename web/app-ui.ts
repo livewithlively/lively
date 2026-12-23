@@ -24,6 +24,8 @@ export interface ShellHost {
     onData(f: () => void): () => void;
     /** 세션이나 프로젝트를 바꾼 뒤 부른다. 셸이 서버를 다시 읽어 사이드바와 이 화면에 새 판을 준다. */
     refresh(): void;
+    /** 앱이 주소를 hashchange 없이(history.replaceState) 바꿨을 때 부른다. 창의 주소와 셸의 모양(사이드바 열)을 맞춘다. */
+    setRoute(route: string): void;
     aside: HTMLElement;
   };
 }
@@ -48,13 +50,15 @@ export interface AppSide {
   order: string[]; sizes: Record<string, number>; forced: Record<string, number>;
   /** 묶음마다 보여 줄 줄 수를 받아 목록을 그린다. 높이를 재느라 여러 번 부른다. */
   build(rows: Record<string, number>): HTMLElement[];
+  /** 발치에 「앱 찾기」 줄을 세운다. 값은 그 줄의 설명. 레일을 숨겨 같은 단추가 발치에 이미 있으면 셸이 세우지 않는다. */
+  findApps?: string;
 }
 export interface AppUi {
   mount: MountApp;
   /** 그 주소를 연 창의 이름. 주소마다 이름이 다른 앱만 낸다. */
   titleOf?(route: string): string;
   /** 제 사이드바가 있는 앱(lib/side-owner.ts)만 낸다. 셸이 사이드바를 그릴 때마다 부른다 — 화면(mount)이 서기 전에도 부른다. redraw — 줄이 바뀌었으니 다시 그리라고 셸에 알린다. */
-  side?(redraw: () => void): AppSide;
+  side?(redraw: () => void, data: V2Data): AppSide;
   /** 화면을 열지 않아도 도는 일. 셸의 본 창에서 한 번 부른다. */
   start?(): void;
   /** 셸이 이 앱에 묻는 것(askAppUi). */
@@ -74,7 +78,7 @@ export interface UiFunctions {
 const ANSWERS: Record<keyof UiFunctions, string> = { vaultComputer: 'passwords', saveLogin: 'passwords', confirmDistillRun: 'distill' };
 
 /** 화면이 있는 기본 앱. */
-const SCREENS = ['learn', 'passwords', 'distill', 'agile', 'archive', 'trash', 'sources', 'taxonomy'];
+const SCREENS = ['learn', 'passwords', 'distill', 'agile', 'archive', 'trash', 'sources', 'taxonomy', 'builder'];
 /** 지은 앱 파일의 주소. 이 파일과 같은 ?v= 를 단다. 경로를 import 안에 글자로 적지 않는다 — 셸 코드만 묶어 돌리는 시험에는 지은 앱이 없어 묶기가 멈춘다. */
 const builtFile = (id: string, name: string): string => new URL(`./apps/${id}/ui/${name}${new URL(import.meta.url).search}`, import.meta.url).href;
 
@@ -120,8 +124,8 @@ const drawable = new Set<string>();   // 코드와 스타일을 다 받은 앱
 const sideWaits = new Map<string, () => void>();
 const sideFailed = new Set<string>();
 /** 앱의 사이드바. 앱을 아직 받지 않았으면 받기 시작하고 null 을, 받지 못했으면 'failed' 를 준다. 받거나 처음 실패하면 redraw 를 부른다. */
-export function appScreenSide(id: string, redraw: () => void): AppSide | 'failed' | null {
-  if (drawable.has(id)) return ready.get(id)?.side?.(redraw) ?? null;
+export function appScreenSide(id: string, redraw: () => void, data: V2Data): AppSide | 'failed' | null {
+  if (drawable.has(id)) return ready.get(id)?.side?.(redraw, data) ?? null;
   const again = (): void => sideWaits.get(id)?.();
   if (!sideWaits.has(id)) {
     load(id).then(again, () => { if (!sideFailed.has(id)) { sideFailed.add(id); again(); } }).finally(() => sideWaits.delete(id));

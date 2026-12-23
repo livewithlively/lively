@@ -1,4 +1,4 @@
-// v2/publish-preview.ts — 「공개하기」 전에 «이번 공개가 표에 무엇을 하는지» 보여 주고 확인을 받는다(#4732).
+// 「공개하기」 전에 «이번 공개가 표에 무엇을 하는지» 보여 주고 확인을 받는다(#4732).
 //
 //  공개한 앱의 초안은 표를 더하는 일만 저장 때 하고, 칸 지우기 · 이름 · 종류 바꾸기 · 조이기는 공개할 때 한다(#4724). 그 목록이 지금까지는
 //  저장한 사람의 저장 응답에만 왔다 — 책임자 · 관리자가 남의 초안을 공개할 때나 나중에 화면에서 공개할 때는 볼 길이 없었다.
@@ -7,9 +7,8 @@
 //   · 이대로면 공개가 멈추면(빈 행 · 겹친 값 · 가리킬 행 없음) 그 까닭을 보여 주고 false.
 //   · 미리 보기가 서버 고장 · 연결 문제로 안 되면 그래도 공개할지 묻는다 — 공개는 어긋나면 아무것도 바꾸지 않고 멈추므로 안전하다.
 //     권한 · 없는 앱(4xx)이면 공개도 같은 까닭으로 안 되니 묻지 않고 알린다.
-import { api, toast } from '../core.js';
-import { confirmDialog } from '../ui-primitives.js';
-import { josa, verJ } from '../lib/studio-flow.js';   // #4632 판 번호는 버전 이름으로(초안 · V2 …)
+import { api, josa, verJ } from '@lively/shell';
+import { confirmDialog, toast } from '@lively/ui';
 
 interface PublishPreview {
   changes?: string[]; notes?: string[]; blocked?: string[]; incomplete?: string | null;
