@@ -97,6 +97,8 @@ export async function enrollGuest(member: string, b: Record<string, unknown>): P
   const host = typeof b.host_node === "string" && (await getNode(b.host_node))?.owner_member === member ? b.host_node : null;
   const info: GuestInfo = { ...(guestOf(node.guest)?.logins ? { logins: guestOf(node.guest)!.logins } : {}), device, os, state: "preparing", reason: "starting", at: new Date().toISOString() };
   const r = await itemsPool.query(`UPDATE org_node SET guest=$2::jsonb, host_node=$3, updated_at=now() WHERE id=$1 RETURNING *`, [id, JSON.stringify(info), host]);
+  //  한 컴퓨터의 격리 실행은 하나다. 앱의 자료를 지우고 다시 설치하면 기기 번호가 새로 생겨 옛 노드가 남는데, 그것을 이 컴퓨터의 것으로 보면 꺼진 자리를 고르게 된다.
+  if (host) await itemsPool.query(`UPDATE org_node SET host_node=NULL, updated_at=now() WHERE host_node=$1 AND id<>$2 AND owner_member=$3 AND guest IS NOT NULL`, [host, id, member]);
   return { node: r.rows[0] as OrgNode, token };
 }
 
