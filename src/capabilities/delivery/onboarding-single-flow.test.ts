@@ -282,7 +282,12 @@ await t("P6 못 읽음 ≠ 끝 — 서버는 0 으로 접지 않고, 화면은 �
   const setupFn = WELCOME.slice(WELCOME.indexOf("export async function welcomeSetup("));
   assert.ok(setupFn.length > 200, "welcomeSetup 을 못 찾았다 — 검사가 헛돈다");
   assert.doesNotMatch(setupFn.slice(0, 1500), /\.catch\(\(\) => (0|null)\)/, "★ 남은 수·자격 조회 실패를 0·null 로 접는다 — 띠가 «정리했어요» 를 말하고 감시를 멈춘다");
-  assert.match(setupFn, /d\.match_kinds\.includes\("local_file"\)/, "올린 파일을 안 받는 정리(슬랙 등)가 비었다고 «끝» 이라 한다");
+  assert.match(setupFn, /filesBacklog\(\)/, "남은 수를 증류 쪽 한 자리(filesBacklog)에서 안 센다");
+  const OVERVIEW = code(readFileSync(new URL("../../org/distill/overview.js", import.meta.url).pathname.replace("/dist/", "/src/").replace(/\.js$/, ".ts"), "utf8"));
+  const leftFn = OVERVIEW.slice(OVERVIEW.indexOf("export async function filesBacklog("));
+  assert.ok(leftFn.length > 200 && leftFn.length < 1500, "filesBacklog 을 못 찾았다 — 검사가 헛돈다");
+  assert.doesNotMatch(leftFn, /catch/, "★ 남은 수를 못 센 것을 삼킨다 — 0 은 «끝» 이라는 뜻이다");
+  assert.match(leftFn, /d\.match_kinds\.includes\("local_file"\)/, "올린 파일을 안 받는 정리(슬랙 등)가 비었다고 «끝» 이라 한다");
   assert.match(WELCOME, /paths: \["\/api\/ui\/me\/welcome\/setup"\]/, "가벼운 단계 조회 라우트가 없다 — 띠가 무거운 현황 조회를 몇 시간 폴링한다");
   const SW = code(SW_RAW);
   const tick = SW.slice(SW.indexOf("async function tick("), SW.indexOf("const poke ="));

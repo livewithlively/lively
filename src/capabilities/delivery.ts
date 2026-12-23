@@ -34,6 +34,7 @@ import { workspaceCapabilities } from "./delivery/workspace.js";
 import { embeddingsCapabilities } from "./delivery/embeddings.js";
 import { mcpServersCapabilities } from "./delivery/mcp-servers.js";
 import { ingestDistillersCapabilities } from "./delivery/ingest-distillers.js";
+import { ingestPolicyCapabilities } from "./delivery/ingest-policies.js";
 import { hooksCapabilities } from "./delivery/hooks.js";
 import { toolsCapabilities } from "./delivery/tools.js";
 import { canaryCapabilities } from "./delivery/canary.js";
@@ -70,6 +71,7 @@ export const deliveryCapabilities: Capability[] = [
   ...mcpServersCapabilities,
   ...connectorsCapabilities,
   ...collectorsCapabilities,
+  ...ingestPolicyCapabilities,
   ...ingestDistillersCapabilities,
   ...classifiersCapabilities,
   ...managersCapabilities,

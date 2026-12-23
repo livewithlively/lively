@@ -3,7 +3,7 @@ import { itemsPool } from "../../db/client.js";
 import { HttpError } from "../../http-error.js";
 import { audit } from "../store/audit.js";
 import { bumpCoverageVersion } from "./coverage-version.js";   // #5147 레인 쓰기 → 커버리지 캐시 무효화
-import { drawerOfLane, settleDrawerTarget } from "../liv/lane-skeleton.js";   // #1631 · #5235 — 서랍 레인의 목적지
+import { drawerOfLane, settleDrawerTarget } from "./lane-skeleton.js";   // #1631 · #5235 — 서랍 레인의 목적지
 import type { LaneJobPlan } from "./ensure-job.js";
 
 // ════════ 자료 증류기 — org_distiller (프로젝트 #1289) ════════
