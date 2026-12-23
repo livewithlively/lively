@@ -131,15 +131,15 @@ async function PAGE_MAIN() {
     return { stood, calls: srv.stateCalls - before };
   });
   await step("p9", async () => {
-    const h = mkHost(); let route = "#/passwords";
-    const off = PW.mount(h, { app: "passwords", shell: { route: () => route, classic: false } });
+    const h = mkHost(); let route = "#/passwords"; const hear = new Set();
+    const off = PW.mount(h, { app: "passwords", shell: { route: () => route, classic: false, desk: { onData: (f) => { hear.add(f); return () => hear.delete(f); } } } });
     await settle(h);
     const stood = isPw(h); const before = srv.stateCalls;
-    location.hash = "#/connect"; await sleep(80);
+    location.hash = "#/connect"; for (const f of hear) f(false); await sleep(80);
     const otherTab = srv.stateCalls - before;
-    route = "#/passwords?item=vi_a"; location.hash = route; await sleep(80); await settle(h);
+    route = "#/passwords?item=vi_a"; location.hash = route; for (const f of hear) f(true); await sleep(80); await settle(h);
     const r = { stood, otherTab, calls: srv.stateCalls - before, open: h.firstElementChild.classList.contains("has-sel") };
-    off(); route = "#/passwords"; location.hash = route; await sleep(80);
+    off(); route = "#/passwords"; location.hash = route; for (const f of hear) f(true); await sleep(80);
     r.kids = h.childElementCount; r.afterOff = srv.stateCalls - before - r.calls;
     h.remove();
     return r;
