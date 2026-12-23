@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 const dir=mkdtempSync(join(tmpdir(),"seat-files-")), mute=join(dir,"mute"), relay=join(dir,"member.cjs");
 after(()=>rmSync(dir,{recursive:true,force:true}));
@@ -45,4 +45,13 @@ test("세션 안에서 기록을 껐거나 읽기전용으로 바꾼 대화를 �
   assert.equal(await mutedHere(member,claude,"c-1"),true); assert.deepEqual(member.homes(),[]); const locked=join(dir,"잠긴 홈"); mkdirSync(join(locked,".lively"),{recursive:true}); chmodSync(join(locked,".lively"),0);
   try { await apart(locked,async()=>{ if (process.getuid?.()!==0) await assert.rejects(here(far)); assert.equal(await mutedHere(member,far,"c-1"),false); }); } finally { chmodSync(join(locked,".lively"),0o700); }
   await assert.rejects(mutedHere({homes:()=>[],measure:async()=>{ throw Object.assign(Error("거절"),{code:"EACCES"}); }},claude,"c-2"));
+});
+
+test("남의 컴퓨터에서 연 클로드 세션은 그 사람 몫으로 따로 둔 폴더에서 찾는다. 다른 사람의 것은 찾지 않는다",async()=>{
+  const {transcriptAt}=await import("./seat-files.js"), {memberHomes}=await import("./member-ai.js"), set={LIVELY_PROFILES_ROOT:join(dir,"profiles"),LIVELY_NODE_TOKEN:"x",LIVELY_GATEWAY_URL:"https://gw.example"}, was=Object.keys(set).map(k=>[k,process.env[k]] as const); Object.assign(process.env,set);
+  try {
+    const id="6f1c2d3e-0000-4000-8000-000000000001", cwd=join(dir,"work"), file=join(memberHomes("me").claudeRoot,"projects",cwd.replace(/[^a-zA-Z0-9]/g,"-"),id+".jsonl"), q={harness:"claude",conversation:id,dir:cwd,owner:"me",hostProfile:false}; mkdirSync(dirname(file),{recursive:true}); writeFileSync(file,"{}\n");
+    assert.equal(await transcriptAt(q,null),file); assert.equal(await transcriptAt({...q,dir:"",reported:file},null),file,"훅이 보고한 경로"); assert.equal(await transcriptAt({...q,owner:"other",reported:file},null),null,"남의 것");
+    assert.equal(await transcriptAt({...q,reported:file,hostProfile:true},null),null,"자기 컴퓨터에서 연 세션은 그 컴퓨터의 홈에서 돈다");
+  } finally { for (const [k,v] of was) if (v===undefined) delete process.env[k]; else process.env[k]=v; }
 });
