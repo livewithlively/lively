@@ -212,8 +212,26 @@ const SCENARIOS = {
     fx.srv[fx.today].push({ id: 51, body: '또 다른 곳의 줄' });
     leave(c); await open(AgileA, c, 'scrum', 'd=' + fx.today);
     ok(await until(() => texts(c).includes('또 다른 곳의 줄'), 2000), 'coming back to the app did not refresh');
-    const n = scrumGets(); leave(c); c.hidden = true; await sleep(300); c.hidden = false; await sleep(1000);
+    let stopped = 0; const stop = MutationObserver.prototype.disconnect;
+    MutationObserver.prototype.disconnect = function () { stopped++; return stop.call(this); };
+    const n = scrumGets(); leave(c); MutationObserver.prototype.disconnect = stop;
+    ok(stopped > 0, 'leaving the app did not stop watching its pane');
+    c.hidden = true; await sleep(300); c.hidden = false; await sleep(1000);
     ok(scrumGets() === n, 'a pane given to another screen still refreshed: ' + (scrumGets() - n));
+  },
+  // N: moving inside the standing app (another tab, another day) is drawn by the app itself — the shell only moves the address.
+  async 'N moving inside the app'(ok) {
+    const c = pane('c1'), seen = (sel) => !!c.querySelector(sel)?.offsetParent;
+    fx.srv['2026-12-02'] = [{ id: 60, body: '지난날의 줄' }];
+    await open(AgileA, c, 'scrum', 'd=' + fx.today);
+    if (!(await until(() => texts(c).length >= 2, 3000))) throw new Error('scrum editor did not mount');
+    ok(seen('#aj-scrumView') && !seen('#aj-planView'), 'the scrum tab is not on screen');
+    await open(AgileA, c, 'plan', '');
+    ok(await until(() => seen('#aj-planView') && !seen('#aj-scrumView'), 3000), 'the address moved to the plan but the screen stayed on the scrum');
+    const n = scrumGets();
+    await open(AgileA, c, 'scrum', 'd=2026-12-02');
+    const shown = () => c.innerText + [...c.querySelectorAll('textarea')].map((t) => t.value).join(' ');
+    ok(await until(() => seen('#aj-scrumView') && shown().includes('지난날의 줄'), 3000), 'the address moved to another day but the screen did not follow: ' + (scrumGets() - n) + ' reads, ' + shown().slice(0, 300));
   },
   // E: unsaved text stays on the device until the server confirms it, and comes back (and is saved) after a restart.
   async 'E unsaved text survives restart'(ok) {
