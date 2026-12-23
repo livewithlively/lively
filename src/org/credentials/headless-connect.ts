@@ -642,12 +642,12 @@ export function sessionFailingOf(failure: { at?: string | null } | null | undefi
   return !(Number.isFinite(ok) && ok > at);
 }
 /** 이 구성원 이름으로 돈 작업이 마지막으로 성공한 때(없거나 못 읽으면 null).
- *  #6097 노드 작업(exec_profile='action' — 저장소 정리 등)은 하네스 로그인을 안 쓰므로 세지 않는다. 세면 30분마다 도는 정리의
+ *  #6097 노드 작업(exec_profile='action' — 저장소 정리 등)과 #6128 앱이 스스로 돌리는 작업('app')은 하네스 로그인을 안 쓰므로 세지 않는다. 세면 30분마다 도는 정리의
  *  성공이 «로그인이 살아 있다» 로 읽혀 자격 실패 경고를 덮는다. */
-async function lastSuccessAt(memberId: string): Promise<string | null> {
+export async function lastSuccessAt(memberId: string): Promise<string | null> {
   try {
     const { itemsPool } = await import("../../db/client.js");
-    const r = await itemsPool.query(`SELECT max(finished_at) AS at FROM org_task WHERE requester = $1 AND status = 'done' AND COALESCE(exec_profile,'') <> 'action' AND finished_at > now() - interval '30 days'`, [memberId]);
+    const r = await itemsPool.query(`SELECT max(finished_at) AS at FROM org_task WHERE requester = $1 AND status = 'done' AND COALESCE(exec_profile,'') NOT IN ('action','app') AND finished_at > now() - interval '30 days'`, [memberId]);
     const v = r.rows[0]?.at;
     return v ? new Date(v as string).toISOString() : null;
   } catch { return null; }
