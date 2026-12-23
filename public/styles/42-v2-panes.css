@@ -463,7 +463,9 @@ html.pn-tab-dragging .pn-tabwrap:hover:not(.dragging) { background: none; }
 .att-open:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
 .att-img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .att-open:hover .att-img { filter: brightness(.93); }
-.att-file { display: flex; align-items: center; gap: 10px; box-sizing: border-box; width: 220px; max-width: 100%; height: 100%; padding: 0 30px 0 10px; }
+.att-file { display: flex; align-items: center; gap: 10px; box-sizing: border-box; width: 220px; max-width: 100%; height: 100%; padding: 0 30px 0 10px; border: 0; border-radius: inherit; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.att-file:hover { background: var(--bg-tint-2); }
+.att-file:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
 .att-ic { flex: none; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 9px; background: var(--bg-punch); color: var(--muted); }
 .att-tx { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .att-n { font-size: 13px; font-weight: 600; line-height: 1.35; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -488,6 +490,17 @@ html.pn-tab-dragging .pn-tabwrap:hover:not(.dragging) { background: none; }
 .imgv-name { flex: 1; min-width: 0; font-size: 13.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .imgv-stage { flex: 1; min-height: 0; display: grid; place-items: center; grid-template: minmax(0, 1fr) / minmax(0, 1fr); padding: 6px 64px 32px; }
 .imgv-img { max-width: 100%; max-height: 100%; border-radius: 6px; object-fit: contain; }
+/* 이미지가 아닌 첨부 — 어두운 바탕 위의 종이 한 장. 안은 공용 미리보기(.fp-*, 32-file-share.css)가 그린다 */
+.imgv-doc { box-sizing: border-box; width: min(960px, 100%); max-height: 100%; overflow: auto; padding: 20px; border-radius: 10px; background: var(--bg); color: var(--ink); }
+.imgv-doc:focus { outline: none; }
+.imgv-doc.full { display: flex; height: 100%; padding: 0; overflow: hidden; }
+.imgv-doc.full > .fp-wrap { height: 100%; overflow: auto; }
+.imgv-doc.full iframe { height: 100%; box-sizing: border-box; border: 0; border-radius: 0; }
+.imgv-doc .fp-video { max-height: calc(100vh - 170px); }
+.imgv-tools { flex: none; display: flex; gap: 6px; max-width: 55%; overflow-x: auto; }
+.imgv-tool { flex: none; height: 30px; padding: 0 12px; border: 0; border-radius: 999px; background: rgba(255, 255, 255, .14); color: #fff; font: inherit; font-size: 12.5px; cursor: pointer; }
+.imgv-tool:hover, .imgv-tool.on { background: rgba(255, 255, 255, .3); }
+.imgv-tool:focus-visible { outline: 2px solid #fff; outline-offset: -2px; }
 .imgv-btn { flex: none; width: 36px; height: 36px; padding: 0; border: 0; border-radius: 50%; background: rgba(255, 255, 255, .14); color: #fff; font-size: 15px; line-height: 1; cursor: pointer; }
 .imgv-btn:hover { background: rgba(255, 255, 255, .26); }
 .imgv-btn:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
