@@ -155,6 +155,11 @@ test("디스크가 모자라면 준비하지 않는다 · 이미 받아 두었�
   assert.deepEqual(await says(11_999), ["unsupported", "disk-low"]); for (const mb of [12_000, undefined]) assert.deepEqual(await says(mb), ["needs-consent", "not-enabled"]);
   const x = await ready(machine()); await x.g.quit(); assert.equal((await says(100, x.dir))[0], "idle");
 });
+test("서버가 이 컴퓨터 안에만 있으면 ★ 받기 전에 쓸 수 없다고 한다", async () => {
+  const at = async (gateway) => { const s = server(), m = machine(), { g } = guestOn(m, { request: s }); await g.setAccount({ gateway, member: "kim" }); const first = [g.state().state, g.state().reason]; if (first[0] === "unsupported") { assert.equal(await g.enable(), false); assert.match(g.state().text, /이 컴퓨터에서 돌고/); } assert.deepEqual(s.hits, []); assert.equal(m.boots, 0); return first; };
+  for (const g of ["http://localhost:8080", "http://127.0.0.1:8080", "http://[::1]:8080", "http://a.localhost"]) assert.deepEqual(await at(g), ["unsupported", "server-here"], g);
+  for (const g of ["https://localhost.example.com", "http://192.168.0.7:8080", "https://lively.corp.internal"]) assert.deepEqual(await at(g), ["needs-consent", "not-enabled"], g);
+});
 test("허락하기 전에는 받지도 켜지도 않는다", async () => {
   const m = machine(), s = server(), { g, calls } = guestOn(m, { request: s }); await g.setAccount(KIM); await g.tick(); assert.equal(await g.wake(), false);
   assert.deepEqual([g.state().state, g.state().reason], ["needs-consent", "not-enabled"]); assert.equal(m.boots, 0); assert.deepEqual(s.hits, []); assert.deepEqual(calls, []);
