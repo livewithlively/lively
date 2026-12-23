@@ -293,7 +293,7 @@ export function transferJournal(): TransferJournal {
       if (!edges[prev.stage]?.includes(next.stage) && !cancelling) return false;
       if (prev.stopping && next.stage!=="aborted") return false;
       const expected = {...prev,stage:next.stage,...(next.stage==="fenced"?{checkpoint:next.checkpoint}:{}),
-        ...(cancelling?{stopping:true}:{}),...(next.stage==="aborted" && next.releasePending?{releasePending:true}:{})};
+        ...(cancelling?{stopping:true,...(next.rerouting?{rerouting:true}:{})}:{}),...(next.stage==="aborted" && next.releasePending?{releasePending:true}:{})};
       if (!isDeepStrictEqual(expected,JSON.parse(JSON.stringify(next)))) return false;
       if (!isDeepStrictEqual(await load(c,prev.id),JSON.parse(JSON.stringify(prev)))) return false;
       if (next.stage==="fenced") {
