@@ -27,7 +27,9 @@ assert.ok(refs.length >= 3, "B5 배선 — 문서가 싣는 것: " + refs);
 for (const f of refs) assert.ok(has(f), "B5 없는 파일을 싣는다: " + f);
 const styles = styleList(readFileSync(path.join(pub, "index.html"), "utf8"));
 assert.ok(styles.length > 50, "B6 전체 화면의 스타일 목록을 못 읽었다: " + styles.length);
-const css = readFileSync(path.join(pub, "app/share/share.css"), "utf8");
+const sheet = refs.find((f) => /^app\/share\/share-[0-9a-f]{8}\.css$/.test(f));
+assert.ok(sheet, "B6 스타일 이름에 지문이 없다: " + refs);
+const css = readFileSync(path.join(pub, sheet), "utf8");
 for (const m of css.matchAll(/url\(["']?((?!data:|#|https?:)[^"')]+)/g)) assert.ok(existsSync(path.join(pub, "app/share", m[1])), "B7 스타일이 없는 파일을 가리킨다: " + m[1]);
 
 const chrome = findChrome();
@@ -42,12 +44,12 @@ const PROBE = `<pre id="out">PENDING</pre><script>(async () => {
   for (let i = 0; i < 200 && !window.__ops.includes("ready"); i++) { await fetch("/tick"); await new Promise((r) => setTimeout(r, 20)); }
   const see = (q) => { const e = document.querySelector(q); if (!e) return null; const b = e.getBoundingClientRect(); return { text: e.value || e.textContent, seen: b.width > 0 && b.height > 0 }; };
   document.getElementById("out").textContent = JSON.stringify({ ops: window.__ops, head: see(".v2-share-t"), text: see(".v2-launch-in"), send: see(".v2-launch-send"),
-    notice: see(".v2-relay-title"), stray: document.body.firstChild && document.body.firstChild.nodeType === 3 ? document.body.firstChild.data.trim() : "" }) + "ENDRESULT";
+    notice: see(".v2-relay-title"), wait: see("#share-wait-t"), waitClose: see("#share-wait-x"), closed: (document.getElementById("share-wait-x")?.click(), window.__ops.includes("close")), stray: document.body.firstChild && document.body.firstChild.nodeType === 3 ? document.body.firstChild.data.trim() : "" }) + "ENDRESULT";
 })();</script>`;
 
-/** 한 번 연다 — me 는 /api/ui/me 의 답(상태 · 몸). 받은 파일과 화면에 보인 것을 돌려준다. */
-async function open(me) {
-  const got = [];
+/** 한 번 연다 — me 는 /api/ui/me 의 답(상태 · 몸). lost(파일, 몇 번째 여는 것) 가 참인 파일은 404 로 답한다. 받은 파일과 화면에 보인 것을 돌려준다. */
+async function open(me, lost = () => false) {
+  const got = []; let opens = 0;
   const srv = http.createServer((q, s) => {
     const u = new URL(q.url, "http://x");
     if (u.pathname === "/tick") { setTimeout(() => s.end("ok"), 5); return; }
@@ -58,6 +60,8 @@ async function open(me) {
     const rel = decodeURIComponent(u.pathname).replace(/^\/ui\//, "") || entryPage(u.searchParams.get("share"), has);
     const f = path.join(pub, rel);
     if (!f.startsWith(pub + path.sep) || !existsSync(f)) { s.writeHead(404); s.end(); return; }
+    if (rel.endsWith(".html")) opens++;
+    if (lost(rel, opens)) { s.writeHead(404); s.end(); return; }
     let body = readFileSync(f);
     got.push({ rel, gz: gzipSync(body).length });
     if (rel.endsWith(".html")) body = body.toString("utf8").replace(/<link[^>]+https:\/\/[^>]+>/g, "").replace("<head>", "<head>" + BRIDGE).replace("</body>", PROBE + "</body>");
@@ -68,14 +72,18 @@ async function open(me) {
     const dom = await dumpDom(chrome, { html: `<script>location.replace("http://127.0.0.1:${srv.address().port}/ui/?share=1")</script>`, serve: true, prefix: "share-bundle-" });
     const out = readOut(dom);
     assert.ok(out.text, "결과가 없다: " + out.out + " · 받은 것 " + got.map((g) => g.rel));
-    return { got, ...JSON.parse(out.text) };
+    return { got, opens, ...JSON.parse(out.text) };
   } finally { srv.closeAllConnections(); srv.close(); }
 }
 
-const [ok, out, down] = await Promise.all([
+const isCode = (rel) => rel === "app/share/share-entry.js";
+const [ok, out, down, flick, gone, bare] = await Promise.all([
   open({ status: 200, body: { userId: "m-1", scopes: [] } }),
   open({ status: 401, body: { error: "unauthorized" } }),
   open({ status: 503, body: { error: "down" } }),
+  open({ status: 200, body: { userId: "m-1", scopes: [] } }, (rel, n) => isCode(rel) && n === 1),
+  open({ status: 200, body: { userId: "m-1", scopes: [] } }, isCode),
+  open({ status: 200, body: { userId: "m-1", scopes: [] } }, (rel) => rel.endsWith(".css")),
 ]);
 
 // R1 — 작은 홈이 서고, 앱에 «그렸다» 고 말하고, 받은 글이 실려 있다
@@ -96,4 +104,13 @@ assert.ok(out.ops.includes("ready"));
 assert.equal(down.notice?.seen, true, "R4 " + JSON.stringify(down));
 assert.match(down.notice.text, /연결하지 못했어요/);
 assert.ok(down.ops.includes("ready"));
-console.log(`ok  공유 창 묶음 — 파일 ${ok.got.length}개 · 압축 ${kb}KB · 로그인 풀림 · 서버 무응답`);
+// R5 — 코드를 한 번 못 받으면 스스로 다시 열어 선다. R6 — 계속 못 받으면 되풀이하지 않고 까닭과 [닫기] 를 보인다. R7 — 스타일만 못 받으면 칸은 선다
+assert.equal(ok.wait, null, "R1 «여는 중» 이 걷히지 않았다");
+assert.deepEqual([ok.opens, flick.opens, gone.opens, bare.opens], [1, 2, 2, 2], "R5 여는 횟수");
+assert.equal(flick.head?.seen, true, "R5 " + JSON.stringify(flick));
+assert.equal(gone.wait?.seen, true, "R6 " + JSON.stringify(gone));
+assert.match(gone.wait.text, /열지 못했어요/);
+assert.equal(gone.waitClose?.seen, true);
+assert.equal(gone.closed, true, "R6 [닫기] 가 앱에 닿지 않는다");
+assert.equal(bare.head?.text, "라이블리에 보내기", "R7 " + JSON.stringify(bare));
+console.log(`ok  공유 창 묶음 — 파일 ${ok.got.length}개 · 압축 ${kb}KB · 로그인 풀림 · 서버 무응답 · 파일을 못 받음`);

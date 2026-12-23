@@ -62,7 +62,8 @@ function payload(): SharePayload {
   return readSharePayload(raw);
 }
 
-/** 프로젝트 칸의 후보 — 홈과 같은 정렬(lib/proj-order.ts: 안 끝난 것 먼저 · 최근 것 먼저, 보관 · 버린 것 제외). 세션 목록은 받지 않는다(공유 창은 짧게 산다). */
+/** 프로젝트 칸의 후보 — 홈과 같은 비교 규칙(lib/proj-order.ts: 안 끝난 것 먼저 · 최근 것 먼저, 보관 · 버린 것 제외). 세션 목록은 받지 않아(공유 창은 짧게 산다)
+ *  «최근» 은 프로젝트를 고친 때로만 잰다 — 방금 세션만 돌린 프로젝트는 홈보다 아래에 설 수 있다. */
 async function loadDests(): Promise<HomeDest[]> {
   try {
     const d: any = await api('/api/ui/v6/projects?slim=1');

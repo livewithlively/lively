@@ -1,7 +1,8 @@
 // 휴대폰 공유 창의 묶음 (#6565) — web/v2/share-entry.ts 에서 닿는 것만 public/app/share/ 에 담는다.
-//  share-entry.js + 조각들 · share.css · index.html. 왜 묶나는 share-entry.ts 머리말.
+//  share-entry.js + 조각들 · share-<지문>.css · index.html. 왜 묶나는 share-entry.ts 머리말.
 //  build-web.mjs 가 스왑 **직전**의 폴더에 부른다 — 모듈과 묶음이 늘 같은 세대로 함께 바뀐다(#1760).
 import { build, transform } from "esbuild";
+import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
@@ -41,11 +42,14 @@ export async function buildShareSheet({ root, compiled, app }) {
     .map((f) => readFileSync(path.join(pub, f), "utf8")).join("\n")
     .replace(/url\((['"]?)\.\.\/fonts\//g, "url($1../../fonts/");   // styles/ → app/share/ 로 한 칸 깊어졌다
   const min = await transform(css, { loader: "css", minify: true, target: ["safari16", "chrome111"], logLevel: "silent" });
-  writeFileSync(path.join(out, "share.css"), min.code);
+  //  이름에 내용의 지문을 넣는다 — 자산 세대(src/web-assets.ts)는 app/ 의 css 를 세지 않아, 묶는 법만 바뀐 판에서는 ?v= 가 그대로다(안드로이드 웹뷰는 1년 쥔다).
+  const sheet = `share-${createHash("sha256").update(min.code).digest("hex").slice(0, 8)}.css`;
+  writeFileSync(path.join(out, sheet), min.code);
 
   const html = readFileSync(path.join(root, "web", "share-sheet.html"), "utf8");
   if (!html.includes("<!--PRELOAD-->\n")) throw new Error("web/share-sheet.html 에 <!--PRELOAD--> 줄이 없다");
+  if (!html.includes('href="./app/share/share.css"')) throw new Error("web/share-sheet.html 에 share.css 를 싣는 줄이 없다");
   const links = [...first].map((k) => `<link rel="modulepreload" href="./app/share/${path.posix.basename(k)}">\n`).join("");
-  writeFileSync(path.join(out, "index.html"), html.replace("<!--PRELOAD-->\n", links));
+  writeFileSync(path.join(out, "index.html"), html.replace("<!--PRELOAD-->\n", links).replace("./app/share/share.css", "./app/share/" + sheet));
   return { js: 1 + first.size, bytes: [entry, ...first].reduce((n, k) => n + outputs[k].bytes, 0), css: Buffer.byteLength(min.code) };
 }
