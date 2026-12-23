@@ -2690,7 +2690,7 @@ button.v2-studio-crumb:focus-visible { outline: 2px solid var(--purple, #7B61E0)
 /* 끄는 동안 — 전환을 끄고 손가락을 그대로 따른다(mobile.ts bindDrag 가 transform 을 직접 쓴다). */
 #v2-root [data-dragging] { transition: none !important; -webkit-user-select: none; user-select: none; cursor: grabbing; }
 /* 키보드(Esc)로 닫을 때는 움직이지 않는다 */
-#v2-root.m-key > .v2-scrim, #v2-root.m-key .v2-side, #v2-root.m-key .v2-aside, #v2-root.m-key .v2-main .pn-pane[data-zone="side"], #v2-root.m-key .v2-msheet { transition: none; }
+#v2-root.m-key > .v2-scrim, #v2-root.m-key .v2-side, #v2-root.m-key .v2-aside, #v2-root.m-key .v2-main .pn-pane[data-zone="side"], #v2-root.m-key .v2-mepop { transition: none; }
 /* 터치 화면(호버 없음) — 탭 닫기 ×·세션 행의 가는 길은 호버 없이도 보인다(태블릿 가로도 여기 든다). */
 @media (hover: none) {
   .v2-tab .x { visibility: visible; }

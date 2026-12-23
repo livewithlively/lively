@@ -19,7 +19,8 @@ async function page(mode) {
   const root = document.getElementById('v2-root'), workspace = document.getElementById('workspace'), profile = document.getElementById('profile');
   const dock = P.phoneDock((key) => selected.push(key));
   root.append(dock.el); dock.sync('home');
-  P.mountPhoneChrome(root, dock.el, { workspace, profile, menu: document.getElementById('menu'), apps: document.getElementById('apps'), aside: document.getElementById('aside') }, (key) => selected.push(key));
+  P.mountPhoneChrome(root, dock.el, { workspace, profile, menu: document.getElementById('menu'), apps: document.getElementById('apps'), aside: document.getElementById('aside') }, (key) => selected.push(key), { closeSheets: () => { closedSheets++; document.querySelector('.v2-wspop')?.remove(); document.documentElement.classList.remove('v2-wspop-open'); root.classList.remove('m-sheet'); }, closePad: () => {} });
+  let closedSheets = 0, workspaceClicks = 0; workspace.addEventListener('click', () => workspaceClicks++);
   const emit = (name, detail) => window.dispatchEvent(new CustomEvent(name, { detail }));
   const id = P.phoneDocumentId;
   P.setOmniHooks({ data: () => ({ projects: [], lists: [], folders: [], loadedAt: Date.now(), sessions: [{ id: 'test-session', label: '민트 화면 검토', projectId: null, node: null, live: true, alive: true, owned: true, stateKey: 'idle', stateLabel: '대기', lastSeen: Date.now(), raw: {} }] }), open: () => {} });
@@ -62,6 +63,35 @@ async function page(mode) {
     check(!document.activeElement.matches('.v2-omni-in') && /프로젝트/.test(P.phoneSearchState.placeholder), 'filter updates native placeholder without web focus');
     emit('lively:native-phone-search', { documentId: id, action: 'close' }); await sleep(60);
     check(!P.omniIsOpen() && P.phoneSearchState.open === false, 'native cancel closes both states');
+    //  #6761 — 워크스페이스 판 · 창이 떠도 시스템 상단 바는 그 자리에 있다(영상 2.30s · 4.10s: 바가 사라지고 웹 줄이 겹쳐 그려졌다).
+    const last = () => messages.filter((x) => x.type === 'state').pop();
+    const webDockPainted = () => getComputedStyle(dock.el).opacity !== '0';
+    check(last().dockVisible && !webDockPainted(), 'system dock replaces the web dock');
+    const pop = document.createElement('div'); pop.className = 'v2-wspop'; pop.style.cssText = 'position:fixed;left:0;right:0;bottom:0;height:600px;background:white;z-index:80';
+    document.body.append(pop); document.documentElement.classList.add('v2-wspop-open'); await sleep(40);
+    check(last().headerVisible === true && root.classList.contains('v2-native-header'), 'workspace sheet keeps the system header');
+    check(last().workspaceOpen === true && last().dockVisible === false, 'workspace sheet covers only the dock');
+    check(!webDockPainted(), 'web dock never shows while the system dock is away');
+    emit('lively:native-phone-action', { documentId: id, action: 'workspace' }); await sleep(40);
+    check(closedSheets === 1 && workspaceClicks === 0 && last().workspaceOpen === false && last().dockVisible === true, 'second tap closes the sheet instead of reopening it');
+    //  화면 끝의 잔상이 독을 잠깐 가리면(내려가는 판) DOM 은 더 바뀌지 않는다 — 스스로 다시 보고 독을 되돌린다(영상 4.17 ~ 4.90s).
+    const ghost = document.createElement('div'); ghost.style.cssText = 'position:fixed;left:0;right:0;bottom:0;height:200px;z-index:80'; document.body.append(ghost); await sleep(40);
+    check(last().dockVisible === false && !webDockPainted(), 'a covered dock does not fall back to the web dock');
+    ghost.style.height = '0'; await sleep(400);
+    check(last().dockVisible === true, 'dock returns by itself once nothing covers it');
+    ghost.remove();
+    const modal = document.createElement('div'); modal.className = 'ov-back'; modal.style.cssText = 'position:fixed;inset:0;background:rgba(10,20,30,.4)'; document.body.append(modal); await sleep(40);
+    check(last().headerVisible === true && last().dim?.color === '#0a141e' && Math.abs(last().dim.alpha - .4) < .01, 'dialog dims the system header with its own scrim');
+    emit('lively:native-phone-action', { documentId: id, action: 'workspace' }); await sleep(20);
+    check(workspaceClicks === 0 && document.contains(modal), 'header taps do nothing behind a dialog');
+    modal.remove(); await sleep(40);
+    check(last().dim === null, 'dim leaves with the dialog');
+    root.querySelector('.v2-tabpane').innerHTML = '<div class="sc-wrap sc-mode-term"></div>'; await sleep(20);
+    emit('lively:native-phone-ready', { version: 1, documentId: id, headerVisible: false, terminal: true, safeAreaTop: 62 });
+    root.querySelector('.v2-tabpane').innerHTML = ''; await sleep(20);
+    check(last().terminal === false && root.classList.contains('v2-native-header'), 'leaving the terminal does not flash the web header');
+    emit('lively:native-phone-ready', { version: 1, documentId: id, headerVisible: false, terminal: true, safeAreaTop: 62 });
+    check(root.classList.contains('v2-native-header'), 'a late terminal ACK does not bring the web header back');
     root.querySelector('.v2-tabpane').innerHTML = '<div class="sc-wrap sc-mode-term"></div>';
     P.omniOpen();
     check(!document.querySelector('.v2-omni--native') && document.activeElement.matches('.v2-omni-in'), 'terminal shortcut keeps the web search input');

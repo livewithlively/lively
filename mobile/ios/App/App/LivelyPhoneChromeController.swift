@@ -47,8 +47,17 @@ final class LivelyPhoneContentController: UIViewController {
         bridge.didMove(toParent: self)
     }
 
-    func setTerminal(_ terminal: Bool, headerVisible: Bool) {
+    func setTerminal(_ terminal: Bool, headerVisible: Bool, animated: Bool = false) {
         loadViewIfNeeded()
+        let moves = fullBleed != terminal
+        defer {
+            // The page slides with the bar instead of jumping to its new top edge.
+            // Only this container is laid out; UIKit keeps ownership of the bar.
+            if moves && animated {
+                UIView.animate(withDuration: UINavigationController.hideShowBarDuration, delay: 0,
+                               options: [.curveEaseInOut, .beginFromCurrentState, .allowUserInteraction]) { self.view.layoutIfNeeded() }
+            }
+        }
         if fullBleed != terminal {
             protectedTop.isActive = false
             terminalTop.isActive = false
@@ -78,6 +87,7 @@ final class LivelyPhoneChromeController: NSObject, WKScriptMessageHandler, UISea
     private var headerWanted = false
     private var terminal = false
     private var applyingState = false
+    private var hasAppliedState = false
     private var applyingSearch = false
     private var searchOpen = false
     private var closingSearch = false
@@ -92,12 +102,11 @@ final class LivelyPhoneChromeController: NSObject, WKScriptMessageHandler, UISea
     private var keyboardFrame: CGRect = .null
     private var readySignature = ""
     private var lastHeader: Header?
+    private var shownDim: Dim?
     private let faceImages = NSCache<NSString, UIImage>()
-    private let workspaceFace = UIButton(configuration: .glass())
-    private let workspaceName = UIButton(type: .system)
-    private let profile = UIButton(type: .system)
-    private let workspaceGroup = UIStackView()
-    private var workspaceWidth: NSLayoutConstraint?
+    private let workspace = LivelyWorkspaceButton()
+    private var profileItem: UIBarButtonItem?
+    private let dimView = UIControl()
     private var menuItem: UIBarButtonItem?
 #if DEBUG
     // A headless native harness supplies only the asynchronous JS boundary. State
@@ -226,6 +235,8 @@ final class LivelyPhoneChromeController: NSObject, WKScriptMessageHandler, UISea
         }
         applyingState = true
         terminal = state.terminal
+        let animated = hasAppliedState && navigation.view.window != nil && !UIAccessibility.isReduceMotionEnabled
+        hasAppliedState = true
         headerWanted = state.headerVisible && !terminal
         let style: UIUserInterfaceStyle = state.theme == "dark" ? .dark : .light
         navigation.overrideUserInterfaceStyle = style
@@ -235,12 +246,14 @@ final class LivelyPhoneChromeController: NSObject, WKScriptMessageHandler, UISea
             updateHeader(state.header)
             lastHeader = state.header
         }
-        content.setTerminal(terminal, headerVisible: headerWanted)
+        workspace.setOpen(state.workspaceOpen, animated: animated)
+        setDim(headerWanted ? state.dim : nil, animated: animated)
+        content.setTerminal(terminal, headerVisible: headerWanted, animated: animated)
         // An active UISearchController hides/restores the title row itself.
         if !search.isActive, navigation.isNavigationBarHidden != !headerWanted {
-            navigation.setNavigationBarHidden(!headerWanted, animated: false)
+            navigation.setNavigationBarHidden(!headerWanted, animated: animated)
         }
-        dock.update(visible: state.dockVisible, page: state.page, style: style)
+        dock.update(visible: state.dockVisible, page: state.page, style: style, animated: animated)
         applySearch(state.search)
         // Never force synchronous UINavigationBar layout from a WebKit reply:
         // search cancellation can be in the middle of updating the same bar.
@@ -258,6 +271,7 @@ final class LivelyPhoneChromeController: NSObject, WKScriptMessageHandler, UISea
         latestState = nil
         searchSettlementPending = false
         documentId = nil
+        hasAppliedState = false
         lastSeq = -1
         lastFocusSeq = -1
         lastNativeEditSeq = 0
@@ -276,7 +290,9 @@ final class LivelyPhoneChromeController: NSObject, WKScriptMessageHandler, UISea
         } else if content?.navigationItem.searchController != nil {
             content?.navigationItem.searchController = nil
         }
-        dock?.view.isHidden = true
+        dock?.setShown(false, animated: false)
+        workspace.setOpen(false, animated: false)
+        setDim(nil, animated: false)
         if !searchDismissing { navigation?.setNavigationBarHidden(true, animated: false) }
         content?.setTerminal(false, headerVisible: false)
         content?.view.backgroundColor = .systemBackground
@@ -287,37 +303,20 @@ final class LivelyPhoneChromeController: NSObject, WKScriptMessageHandler, UISea
 
     private func configureHeader() {
         guard let item = content?.navigationItem else { return }
-        workspaceGroup.axis = .horizontal
-        workspaceGroup.alignment = .center
-        workspaceGroup.spacing = 8
-        workspaceGroup.addArrangedSubview(workspaceFace)
-        workspaceGroup.addArrangedSubview(workspaceName)
-        workspaceFace.widthAnchor.constraint(equalToConstant: 44).isActive = true
-        workspaceFace.heightAnchor.constraint(equalToConstant: 44).isActive = true
-        workspaceFace.configuration?.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 6, bottom: 6, trailing: 6)
-        workspaceFace.addTarget(self, action: #selector(openWorkspace), for: .touchUpInside)
-        var nameConfiguration = UIButton.Configuration.plain()
-        nameConfiguration.image = UIImage(systemName: "chevron.down", withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .semibold))
-        nameConfiguration.imagePlacement = .trailing
-        nameConfiguration.imagePadding = 6
-        nameConfiguration.contentInsets = .zero
-        workspaceName.configuration = nameConfiguration
-        workspaceName.titleLabel?.lineBreakMode = .byTruncatingTail
-        workspaceName.titleLabel?.adjustsFontForContentSizeCategory = true
-        workspaceName.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        workspaceName.addTarget(self, action: #selector(openWorkspace), for: .touchUpInside)
-        workspaceWidth = workspaceGroup.widthAnchor.constraint(lessThanOrEqualToConstant: 220)
-        workspaceWidth?.isActive = true
-        let workspaceItem = UIBarButtonItem(customView: workspaceGroup)
-        workspaceItem.hidesSharedBackground = true
-        item.leftBarButtonItem = workspaceItem
+        // One system glass capsule holds the round face, the name and the chevron.
+        // The bar draws it, exactly as it draws the capsule around the menu and avatar.
+        workspace.addTarget(self, action: #selector(openWorkspace), for: .touchUpInside)
+        item.leftBarButtonItem = UIBarButtonItem(customView: workspace)
+        dimView.alpha = 0
+        dimView.isHidden = true
+        dimView.accessibilityElementsHidden = true
+        dimView.addTarget(self, action: #selector(dismissOverlay), for: .touchUpInside)
 
-        profile.frame = CGRect(x: 0, y: 0, width: 44, height: 44)
-        profile.widthAnchor.constraint(equalToConstant: 44).isActive = true
-        profile.heightAnchor.constraint(equalToConstant: 44).isActive = true
-        profile.addTarget(self, action: #selector(openProfile), for: .touchUpInside)
-        let profileItem = UIBarButtonItem(customView: profile)
+        // A plain bar item, not a custom view: only then does the system grow the glass
+        // capsule itself into the menu and shrink it back.
+        let profileItem = UIBarButtonItem(image: UIImage(), style: .plain, target: self, action: #selector(openProfile))
         profileItem.sharesBackground = true
+        self.profileItem = profileItem
         let menu = UIBarButtonItem(image: UIImage(systemName: "ellipsis"), menu: UIMenu())
         menu.accessibilityLabel = "탐색과 앱 메뉴"
         menu.sharesBackground = true
@@ -331,16 +330,11 @@ final class LivelyPhoneChromeController: NSObject, WKScriptMessageHandler, UISea
 
     private func updateHeader(_ header: Header) {
         guard let navigation, let content else { return }
-        workspaceFace.configuration?.image = image(for: header.workspace.face, circular: false)
-        workspaceFace.accessibilityLabel = "\(header.workspace.name) 워크스페이스 전환"
-        var title = AttributedString(header.workspace.name)
-        title.font = UIFont.preferredFont(forTextStyle: .headline)
-        workspaceName.configuration?.attributedTitle = title
-        workspaceName.accessibilityLabel = "\(header.workspace.name) 워크스페이스 전환"
-        profile.setImage(image(for: header.profile.face, circular: true), for: .normal)
-        profile.accessibilityLabel = header.profile.name
+        workspace.set(face: image(for: header.workspace.face), name: header.workspace.name)
+        workspace.accessibilityLabel = "\(header.workspace.name) 워크스페이스 전환"
+        updateProfile(header.profile)
         let tint = navigation.overrideUserInterfaceStyle == .dark ? UIColor.white : UIColor(red: 0.06, green: 0.19, blue: 0.15, alpha: 1)
-        workspaceName.tintColor = tint
+        workspace.tintColor = tint
         navigation.navigationBar.tintColor = tint
         var actions: [UIMenuElement] = []
         if header.canSide { actions.append(menuAction("탐색 열기", symbol: "line.3.horizontal", action: "menu")) }
@@ -361,11 +355,59 @@ final class LivelyPhoneChromeController: NSObject, WKScriptMessageHandler, UISea
         navigation.parent?.view.backgroundColor = color
     }
 
+    /// The web page owns the entries. Pages from before the menu existed send none, and
+    /// the avatar then stays a plain button that opens the page's own panel.
+    private func updateProfile(_ profile: Identity) {
+        guard let item = profileItem else { return }
+        let avatar = image(for: profile.face)
+        item.image = avatar
+        item.accessibilityLabel = profile.name
+        guard let menu = profile.menu else {
+            item.menu = nil
+            item.target = self
+            item.action = #selector(openProfile)
+            return
+        }
+        item.target = nil
+        item.action = nil
+        let me = UIAction(title: menu.title, subtitle: menu.subtitle.isEmpty ? nil : menu.subtitle, image: avatar) { [weak self] _ in self?.emitAction("profile-open") }
+        item.menu = UIMenu(children: [
+            UIMenu(options: .displayInline, children: [me]),
+            UIMenu(options: .displayInline, children: menu.items.map { menuAction($0.title, symbol: $0.symbol, action: $0.action) }),
+        ])
+    }
+
     private func menuAction(_ title: String, symbol: String, action: String) -> UIAction {
         UIAction(title: title, image: UIImage(systemName: symbol)) { [weak self] _ in self?.emitAction(action) }
     }
     @objc private func openWorkspace() { emitAction("workspace") }
     @objc private func openProfile() { emitAction("profile") }
+    @objc private func dismissOverlay() { emitAction("dismiss") }
+
+    /// A web dialog dims the page only as far as the web view reaches. Continue the
+    /// same colour over the bar and status area so neither has to be taken away.
+    private func setDim(_ dim: Dim?, animated: Bool) {
+        guard dim != shownDim else { return }
+        shownDim = dim
+        if dimView.superview == nil, let navigationView = navigation?.view, let host = navigationView.superview, let page = content?.bridge.view {
+            dimView.translatesAutoresizingMaskIntoConstraints = false
+            host.insertSubview(dimView, aboveSubview: navigationView)
+            NSLayoutConstraint.activate([
+                dimView.topAnchor.constraint(equalTo: host.topAnchor),
+                dimView.leadingAnchor.constraint(equalTo: host.leadingAnchor),
+                dimView.trailingAnchor.constraint(equalTo: host.trailingAnchor),
+                dimView.bottomAnchor.constraint(equalTo: page.topAnchor),
+            ])
+        }
+        if let dim {
+            dimView.backgroundColor = dim.color.withAlphaComponent(dim.alpha)
+            dimView.isHidden = false
+        }
+        let changes = { self.dimView.alpha = dim == nil ? 0 : 1 }
+        let finish: (Bool) -> Void = { _ in if self.shownDim == nil { self.dimView.isHidden = true } }
+        guard animated else { changes(); finish(true); return }
+        UIView.animate(withDuration: 0.2, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction], animations: changes, completion: finish)
+    }
     private func emitAction(_ action: String) {
         guard actualHeaderVisible else { return }
         emit("lively:native-phone-action", detail: ["action": action])
@@ -515,8 +557,7 @@ final class LivelyPhoneChromeController: NSObject, WKScriptMessageHandler, UISea
 
     func geometryDidChange() {
         if let width = navigation?.view.bounds.width {
-            let wanted = max(100, min(260, width - 164))
-            if workspaceWidth?.constant != wanted { workspaceWidth?.constant = wanted }
+            workspace.maximumWidth = max(140, width - 156)
         }
         reportReady()
     }
@@ -557,8 +598,9 @@ final class LivelyPhoneChromeController: NSObject, WKScriptMessageHandler, UISea
         return parts
     }
 
-    private func image(for face: Face, circular: Bool) -> UIImage {
-        let key = "\(circular)|\(face.text)|\(face.background)|\(face.foreground)|\(face.image ?? "")" as NSString
+    /// Faces are always round in the bar, concentric with the capsule around them.
+    private func image(for face: Face) -> UIImage {
+        let key = "\(face.text)|\(face.background)|\(face.foreground)|\(face.image ?? "")" as NSString
         if let cached = faceImages.object(forKey: key) { return cached }
         var photo: UIImage?
         if let source = face.image, let comma = source.firstIndex(of: ","),
@@ -570,23 +612,23 @@ final class LivelyPhoneChromeController: NSObject, WKScriptMessageHandler, UISea
            let thumbnail = CGImageSourceCreateThumbnailAtIndex(imageSource, 0, [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: 96,
+            kCGImageSourceThumbnailMaxPixelSize: 108,
            ] as CFDictionary) { photo = UIImage(cgImage: thumbnail) }
-        let size = CGSize(width: 32, height: 32)
+        let size = CGSize(width: 34, height: 34)
         let result = UIGraphicsImageRenderer(size: size).image { _ in
             let bounds = CGRect(origin: .zero, size: size)
-            UIBezierPath(roundedRect: bounds, cornerRadius: circular ? 16 : 9).addClip()
+            UIBezierPath(ovalIn: bounds).addClip()
             (Self.color(face.background) ?? .darkGray).setFill()
             UIRectFill(bounds)
             if let photo {
                 let scale = max(size.width / photo.size.width, size.height / photo.size.height)
                 let imageSize = CGSize(width: photo.size.width * scale, height: photo.size.height * scale)
-                photo.draw(in: CGRect(x: (32 - imageSize.width) / 2, y: (32 - imageSize.height) / 2, width: imageSize.width, height: imageSize.height))
+                photo.draw(in: CGRect(x: (size.width - imageSize.width) / 2, y: (size.height - imageSize.height) / 2, width: imageSize.width, height: imageSize.height))
             } else {
                 let text = face.text as NSString
                 let attrs: [NSAttributedString.Key: Any] = [.font: UIFont.systemFont(ofSize: face.text.count > 1 ? 13 : 18, weight: .semibold), .foregroundColor: Self.color(face.foreground) ?? UIColor.white]
                 let measured = text.size(withAttributes: attrs)
-                text.draw(at: CGPoint(x: (32 - measured.width) / 2, y: (32 - measured.height) / 2), withAttributes: attrs)
+                text.draw(at: CGPoint(x: (size.width - measured.width) / 2, y: (size.height - measured.height) / 2), withAttributes: attrs)
             }
         }.withRenderingMode(.alwaysOriginal)
         faceImages.setObject(result, forKey: key)
@@ -615,13 +657,33 @@ final class LivelyPhoneChromeController: NSObject, WKScriptMessageHandler, UISea
             self.text = text; self.background = background; self.foreground = foreground
         }
     }
+    private struct Menu: Equatable {
+        struct Item: Equatable { let action: String; let title: String; let symbol: String }
+        let title: String
+        let subtitle: String
+        let items: [Item]
+        init?(_ raw: Any?) {
+            guard let d = raw as? [String: Any], let title = d["title"] as? String, !title.isEmpty, title.count <= 256,
+                  let subtitle = d["subtitle"] as? String, subtitle.count <= 256,
+                  let rows = d["items"] as? [[String: Any]], rows.count <= 8 else { return nil }
+            var items: [Item] = []
+            for row in rows {
+                guard let action = row["action"] as? String, action.range(of: "^[a-z-]{1,32}$", options: .regularExpression) != nil,
+                      let title = row["title"] as? String, !title.isEmpty, title.count <= 64,
+                      let symbol = row["symbol"] as? String, symbol.count <= 64 else { return nil }
+                items.append(Item(action: action, title: title, symbol: symbol))
+            }
+            self.title = title; self.subtitle = subtitle; self.items = items
+        }
+    }
     private struct Identity: Equatable {
         let name: String
         let face: Face
+        let menu: Menu?
         init?(_ raw: Any?) {
             guard let d = raw as? [String: Any], let name = d["name"] as? String, !name.isEmpty, name.count <= 256,
                   let face = Face(d["face"]) else { return nil }
-            self.name = name; self.face = face
+            self.name = name; self.face = face; self.menu = Menu(d["menu"])
         }
     }
     private struct Header: Equatable {
@@ -636,6 +698,15 @@ final class LivelyPhoneChromeController: NSObject, WKScriptMessageHandler, UISea
                   let canSide = d["canSide"] as? Bool, let canAside = d["canAside"] as? Bool else { return nil }
             self.background = background; self.workspace = workspace; self.profile = profile
             self.canSide = canSide; self.canAside = canAside
+        }
+    }
+    private struct Dim: Equatable {
+        let color: UIColor
+        let alpha: CGFloat
+        init?(_ raw: Any?) {
+            guard let d = raw as? [String: Any], let value = d["color"] as? String, let color = LivelyPhoneChromeController.color(value),
+                  let alpha = (d["alpha"] as? NSNumber)?.doubleValue, alpha > 0, alpha <= 1 else { return nil }
+            self.color = color; self.alpha = alpha
         }
     }
     private struct SearchState {
@@ -661,6 +732,8 @@ final class LivelyPhoneChromeController: NSObject, WKScriptMessageHandler, UISea
         let headerVisible: Bool
         let dockVisible: Bool
         let terminal: Bool
+        let workspaceOpen: Bool
+        let dim: Dim?
         let page: String?
         let header: Header
         let search: SearchState
@@ -674,8 +747,82 @@ final class LivelyPhoneChromeController: NSObject, WKScriptMessageHandler, UISea
             self.documentId = documentId; self.seq = seq; self.theme = theme
             self.headerVisible = headerVisible; self.dockVisible = dockVisible; self.terminal = terminal
             self.header = header; self.search = search
+            // Added after version 1 shipped; an older page simply omits them.
+            self.workspaceOpen = d["workspaceOpen"] as? Bool ?? false
+            self.dim = Dim(d["dim"])
             self.page = (d["page"] as? String).flatMap { p in LivelyDockController.pages.contains(where: { $0.0 == p }) ? p : nil }
         }
+    }
+}
+
+/// Round face, name and chevron in one control. It has no background of its own:
+/// the navigation bar supplies the system glass capsule.
+@available(iOS 26.0, *)
+final class LivelyWorkspaceButton: UIControl {
+    let face = UIImageView()
+    let name = UILabel()
+    private let chevron = UIImageView(image: UIImage(systemName: "chevron.down", withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .semibold)))
+    private lazy var widthLimit = widthAnchor.constraint(lessThanOrEqualToConstant: 240)
+    private var isOpen = false
+    var maximumWidth: CGFloat {
+        get { widthLimit.constant }
+        set { if widthLimit.constant != newValue { widthLimit.constant = newValue } }
+    }
+
+    init() {
+        super.init(frame: .zero)
+        isAccessibilityElement = true
+        accessibilityTraits = .button
+        // The bar has a fixed height, so the name grows with Dynamic Type only as far as it fits.
+        name.font = UIFontMetrics(forTextStyle: .title2).scaledFont(for: .systemFont(ofSize: 22, weight: .bold), maximumPointSize: 26)
+        name.adjustsFontForContentSizeCategory = true
+        name.lineBreakMode = .byTruncatingTail
+        name.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        chevron.setContentCompressionResistancePriority(.required, for: .horizontal)
+        chevron.setContentHuggingPriority(.required, for: .horizontal)
+        let row = UIStackView(arrangedSubviews: [face, name, chevron])
+        row.alignment = .center
+        row.spacing = 8
+        row.setCustomSpacing(6, after: name)
+        row.isUserInteractionEnabled = false
+        row.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(row)
+        NSLayoutConstraint.activate([
+            face.widthAnchor.constraint(equalToConstant: 34),
+            face.heightAnchor.constraint(equalToConstant: 34),
+            heightAnchor.constraint(equalToConstant: 44),
+            row.centerYAnchor.constraint(equalTo: centerYAnchor),
+            row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 5),
+            row.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
+            widthLimit,
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override var isHighlighted: Bool {
+        didSet { alpha = isHighlighted ? 0.6 : 1 }
+    }
+
+    override func tintColorDidChange() {
+        super.tintColorDidChange()
+        name.textColor = tintColor
+        chevron.tintColor = tintColor
+    }
+
+    func set(face image: UIImage, name text: String) {
+        face.image = image
+        name.text = text
+    }
+
+    func setOpen(_ open: Bool, animated: Bool) {
+        guard open != isOpen else { return }
+        isOpen = open
+        accessibilityValue = open ? "펼쳐짐" : nil
+        // Just short of a half turn both ways, so opening and closing retrace the same path.
+        let turn = { self.chevron.transform = open ? CGAffineTransform(rotationAngle: -.pi + 0.001) : .identity }
+        guard animated else { turn(); return }
+        UIView.animate(withDuration: 0.3, delay: 0, options: [.beginFromCurrentState, .curveEaseInOut], animations: turn)
     }
 }
 

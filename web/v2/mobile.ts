@@ -19,26 +19,24 @@
 //      폰에선 종을 누르면 「확인할 것」 화면(#/inbox)이 열린다. 종은 #5615 부터 폰 맨 윗줄 오른쪽에 늘 선다 — 어느 화면에서든.)
 //   · 구역 탭을 누르면 그 구역의 **목록이 화면 한 장**으로 선다(사이드바 서랍을 전폭으로) — 슬랙의 「홈」탭이 채널 목록인 것과
 //     같다. 목록에서 하나를 고르면 본문이 전폭으로 열리고, 같은 탭을 다시 누르면 목록으로 돌아온다.
-//   · [나] = 슬랙의 [You] — 내 카드 · 워크스페이스(바꾸기 · 설정) · 확인할 것 · 모든 앱 · 사용 가이드가 아래 판(.v2-msheet)으로.
+//   · [나] = 맨 윗줄 오른쪽 내 얼굴 — 누르면 그 자리에서 작은 메뉴가 펼쳐진다(#6761 — 종전엔 아래에서 올라오는 판). 프로필 · 내 설정 · 사용 가이드 셋뿐이다.
 //   · 맨 윗줄은 [워크스페이스] [☰?] [검색] [종] [타임라인?] 한 줄(#5615) — 슬랙 모바일 홈 머리의 «워크스페이스 아이콘 + 찾기».
 //     ☰ 는 그 화면(앱)에 제 사이드바가 있을 때만. 홈에서도 선다(#5820 — 탭 바를 걷었으니 홈의 세션 목록 사이드바로 가는 문이 ☰ 하나다). 뒤로·앞으로는 브라우저 몫.
 //   · 맨 윗줄 오른쪽에 [모든 앱](⊞, #5820) — 어느 화면에서든 앱 찾기를 연다. 탭 바가 하던 «다른 데로 가는 길» 이 이 단추다.
 //   JS 짝은 이 파일, CSS 짝은 public/styles/50-mobile.css(≤640 블록). 문턱은 PHONE_MQ 하나다.
-import { onPeopleChanged } from '../lib/avatar.js';
+import { onPeopleChanged, personAvatarFields } from '../lib/avatar.js';
 import { installSelectionMotion } from '../lib/selection-motion.js';
-import { LIV_ENTRY_VISIBLE } from '../lib/liv-entry.js';   // #4970 리브 진입점 숨김
 import { el, personName, profileAvatar, state, sv } from '../core.js';
 import { ICONS, icon } from './icons.js';
-import { appByKey, appHref, openLaunchpad, setLaunchpadHub } from './apps.js';
+import { appByKey, appHref, closeLaunchpad, openLaunchpad, setLaunchpadHub } from './apps.js';
 import { openMeModal } from './me-modal.js';
 import { notifyBell } from './notify-bell.js';
-import { unreadCount } from './notifications.js';
 import { omniOpen } from './omni.js';
-import { mountPhoneChrome } from './phone-chrome.js';
+import { mountPhoneChrome, type PhoneMenu } from './phone-chrome.js';
 import { phoneDock, type DockPage } from './phone-dock.js';
 import { routeKey } from './tabs.js';
 import { openWorkspaceMenu, workspaceFace, workspaceInfo } from './switcher.js';
-import { openWorkspaceSettingsNow, setRailSection, type RailSection } from './rail.js';
+import { closeWorkspacePopover, setRailSection, type RailSection } from './rail.js';
 
 export const MOBILE_MQ = '(max-width: 900px)';   // = 40-v2.css 모바일 블록의 문턱(종전 우패널 숨김 문턱과 같다 — 태블릿 세로 포함)
 import { PHONE_MQ } from '../lib/phone-layout.js';
@@ -136,14 +134,19 @@ export function mountMobileChrome(root: HTMLElement, side: HTMLElement, aside: H
   const appsBtn = el('button', { class: 'v2-mbar-btn v2-mbar-apps', type: 'button', 'aria-label': '모든 앱', title: '모든 앱 · 홈 · 세션 목록 · 프로젝트 · 위키 · 나', 'aria-haspopup': 'dialog' },
     icon('apps', 'v2-mbar-ic')) as HTMLButtonElement;
   appsBtn.addEventListener('click', (e: Event) => { e.stopPropagation(); closeAll(); openLaunchpad(); });
-  const profileBtn = el('button', { class: 'v2-mbar-btn v2-mbar-profile', type: 'button', 'aria-label': '내 프로필과 설정', 'aria-haspopup': 'dialog' }) as HTMLButtonElement;
+  const profileBtn = el('button', { class: 'v2-mbar-btn v2-mbar-profile', type: 'button', 'aria-label': '내 프로필과 설정', 'aria-haspopup': 'menu' }) as HTMLButtonElement;
   const paintProfile = (): void => {
     const me: any = state.me || {};
     profileBtn.replaceChildren(profileAvatar(me.avatar, personName(me) || '나', me.userId, 'v2-mbar-avatar', { char: me.avatar_char, color: me.avatar_color }));
   };
   paintProfile();
-  onPeopleChanged(() => { paintProfile(); paintWs(); });
-  profileBtn.addEventListener('click', (e: Event) => { e.stopPropagation(); toggleSheet(); });
+  //  내 얼굴을 다른 기기(컴퓨터)에서 바꾸면 명부만 새로 온다 — 상단 바가 읽는 state.me 도 같은 값으로 맞춘다(#6761).
+  onPeopleChanged(() => {
+    const mine = state.me && personAvatarFields((state.me as any).userId);
+    if (mine) Object.assign(state.me as any, mine);
+    paintProfile(); paintWs();
+  });
+  profileBtn.addEventListener('click', (e: Event) => { e.stopPropagation(); toggleMe(); });
 
   let asideTarget: HTMLElement | null = null;
   const bar = el('div', { class: 'v2-mbar' }, menuBtn, slot, asideBtn) as HTMLElement;
@@ -155,7 +158,7 @@ export function mountMobileChrome(root: HTMLElement, side: HTMLElement, aside: H
 
   type Which = 'side' | 'aside';
   let open: Which | null = null;
-  let sheetOpen = false;
+  let meOpen = false;   // 내 얼굴 메뉴(#6761)
   let sheetSec: RailSection | null = null;   // 탭 바로 연 구역 목록 — 서랍을 닫거나 ☰ 로 열면 지운다
   let sideOn = true;   // 지금 화면(앱)에 사이드바가 있나(setSide) — 없으면 좁은 폭의 ☰ 를 걷는다
   const sheetEndFns = new Set<() => void>();
@@ -163,8 +166,10 @@ export function mountMobileChrome(root: HTMLElement, side: HTMLElement, aside: H
     root.classList.toggle('m-key', byKey);   // Esc 로 닫았을 때만 — 그때는 전환 없이 닫는다(안 12)
     root.classList.toggle('m-side', open === 'side');
     root.classList.toggle('m-aside', open === 'aside');
-    root.classList.toggle('m-sheet', sheetOpen);
-    scrim.hidden = !open && !sheetOpen;
+    root.classList.toggle('m-me', meOpen);
+    profileBtn.setAttribute('aria-expanded', String(meOpen));
+    mePop.hidden = !meOpen;
+    scrim.hidden = !open;
     menuBtn.setAttribute('aria-expanded', String(open === 'side'));
     asideBtn.setAttribute('aria-expanded', String(open === 'aside'));
     paintTabs();
@@ -172,21 +177,21 @@ export function mountMobileChrome(root: HTMLElement, side: HTMLElement, aside: H
   // returnFocus — 키보드(Esc)로 닫았을 때만 연 버튼으로 초점을 돌려준다(서랍이 닫혔는데 초점이 보이지 않는 곳에 남으면 키보드·
   //  스크린리더 사용자가 길을 잃는다). 손가락으로 닫았을 땐 초점을 흘려보낸다 — 버튼에 초점을 주면 브라우저가 포커스 링을 그린다.
   const closeAll = (returnFocus = false): void => {
-    if (!open && !sheetOpen) return;
+    if (!open && !meOpen) return;
     const was = open;
-    const wasSheet = sheetOpen;
+    const wasMe = meOpen;
     const hadSheet = !!sheetSec;
-    open = null; sheetOpen = false; sheetSec = null; paint(returnFocus);
+    open = null; meOpen = false; sheetSec = null; paint(returnFocus);
     if (hadSheet) for (const f of sheetEndFns) { try { f(); } catch (_) { /* 다시 그리기가 깨져도 닫기는 끝난다 */ } }
-    //  [나] 판도 같은 규칙 — Esc 로 닫았으면 초점을 연 단추([나])로 돌려준다(판이 hidden 이 되면 초점이 body 로 떨어진다).
-    if (!was) { if (wasSheet && returnFocus) appsBtn.focus({ preventScroll: true }); return; }
+    //  내 얼굴 메뉴도 같은 규칙 — Esc 로 닫았으면 초점을 연 단추로 돌려준다(메뉴가 hidden 이 되면 초점이 body 로 떨어진다).
+    if (!was) { if (wasMe && returnFocus) profileBtn.focus({ preventScroll: true }); return; }
     const panel = was === 'side' ? side : (asideTarget || aside);
     if (returnFocus) { (was === 'side' ? menuBtn : asideBtn).focus({ preventScroll: true }); }
     else if (panel.contains(document.activeElement)) (document.activeElement as HTMLElement).blur();
   };
   const openOne = (w: Which): void => {
     if (!isMobile()) return;
-    open = w; sheetOpen = false; paint();
+    open = w; meOpen = false; paint();
     const panel = w === 'side' ? side : (asideTarget || aside);
     panel.focus({ preventScroll: true });
     // 사이드바 트리는 수백 행 — 지금 보는 행이 보이게 살짝 굴린다(열린 뒤라야 굴릴 스크롤 상자가 화면 안에 있다).
@@ -202,12 +207,12 @@ export function mountMobileChrome(root: HTMLElement, side: HTMLElement, aside: H
   });
   asideBtn.addEventListener('click', () => (open === 'aside' ? closeAll() : openOne('aside')));
   scrim.addEventListener('click', () => closeAll());
-  document.addEventListener('keydown', (e: KeyboardEvent) => { if (e.key === 'Escape' && (open || sheetOpen)) { e.stopPropagation(); closeAll(true); } }, true);
+  document.addEventListener('keydown', (e: KeyboardEvent) => { if (e.key === 'Escape' && (open || meOpen)) { e.stopPropagation(); closeAll(true); } }, true);
 
   // ── 끌어서 닫기(Emil 레퍼런스 안 12) — 판정은 Vaul(emilkowalski/vaul src/constants.ts · index.tsx) 그대로 ──
   //  속도 > 0.4px/ms 또는 끈 거리 ≥ 크기의 25% 면 닫는다 · 여는 쪽으로는 로그 감쇠 · 스크롤 뒤 100ms 잠금.
   //  끄는 동안에는 CSS 변수가 아니라 transform 을 직접 쓴다(변수는 자식 전부의 스타일을 다시 계산시킨다).
-  //  여닫는 상태(open · sheetOpen)는 건드리지 않는다 — 닫힘 판정이 서면 closeAll() 을 부를 뿐이다.
+  //  여닫는 상태(open)는 건드리지 않는다 — 닫힘 판정이 서면 closeAll() 을 부를 뿐이다.
   const VELOCITY_THRESHOLD = 0.4, CLOSE_THRESHOLD = 0.25, SCROLL_LOCK_TIMEOUT = 100, DRAG_SLOP = 6;
   const dampen = (v: number): number => 8 * (Math.log(v + 1) - 2);
   const dragBound = new WeakSet<HTMLElement>();
@@ -271,9 +276,9 @@ export function mountMobileChrome(root: HTMLElement, side: HTMLElement, aside: H
   //  원준 2026-11-27 «하단바 홈 세션목록 프로젝트 위키 — 싹 없애고 모든 앱 보는 버튼 안으로. 하단바 공간 아까워 항상».
   //   그래서 아래 탭 바는 서지 않는다. 같은 다섯 칸(레일과 같은 표 railSections + [나])이 앱 찾기 맨 위에 선다 — 폰에서만.
   //   구역 칸을 누르면 종전 탭과 똑같이 움직인다: 홈은 화면으로 가고, 세션 목록 · 프로젝트 · 위키는 그 구역의 목록(사이드바)을 화면 한 장으로 연다.
-  //  ⚠ .v2-mtabs 는 남는다 — [나] 판을 얹는 높이 0 의 받침이다(50-mobile.css). main.ts 잠금(#5058)도 이 이름을 읽는다.
+  //  ⚠ .v2-mtabs 는 남는다 — 하단 독을 얹는 높이 0 의 받침이다(50-mobile.css). main.ts 잠금(#5058)도 이 이름을 읽는다.
   const tabs = el('div', { class: 'v2-mtabs' }) as HTMLElement;
-  const sheet = el('div', { class: 'v2-msheet', hidden: true, role: 'dialog', 'aria-label': '나' }) as HTMLElement;
+  const mePop = el('div', { class: 'v2-mepop', hidden: true, role: 'menu', 'aria-label': '내 메뉴' }) as HTMLElement;
   let dockPage: DockPage | null = null;
   let dockReady = false;
   const selectDock = (page: DockPage): void => {
@@ -287,76 +292,56 @@ export function mountMobileChrome(root: HTMLElement, side: HTMLElement, aside: H
     }
   };
   const dock = phoneDock(selectDock);
-  mountPhoneChrome(root, dock.el, { workspace: wsBtn, profile: profileBtn, menu: menuBtn, apps: appsBtn, aside: asideBtn }, selectDock);
-  bindDrag(sheet, 'y', 1, () => sheet.querySelector('.v2-msheet-list'), () => sheetOpen);
-  tabs.append(dock.el, sheet);
+  mountPhoneChrome(root, dock.el, { workspace: wsBtn, profile: profileBtn, menu: menuBtn, apps: appsBtn, aside: asideBtn }, selectDock,
+    { profileMenu: () => meMenu(), closeSheets: () => { closeWorkspacePopover(); closeAll(); }, closePad: () => closeLaunchpad() });
+  tabs.append(dock.el);
+  root.append(mePop);   // 받침(.v2-mtabs)이 아니라 셸에 — 맨 윗줄에 붙어 서는 메뉴다
   function onSectionTap(sec: RailSection): void {
     if (!isPhone()) return;
     //  홈은 **화면**이다(목록이 아니라) — 그 화면으로 간다. 이미 그 구역이면 setRailSection 이 changed=false 라
     //   navigate 를 명시해야 주소가 옮겨진다.
     if (sec === 'home') { closeAll(); setRailSection(sec, { navigate: true }); return; }
     //  세션 목록 · 프로젝트 · 위키는 **목록**이다 — 사이드바(그 구역의 목록)를 화면 한 장으로 연다.
-    sheetOpen = false;
+    meOpen = false;
     sheetSec = sec;   // 먼저 적는다 — setRailSection 이 사이드바를 다시 그리는데, 그때 이 구역의 목록이 서야 한다(앱 화면 · 구역과 같은 문 위에서도)
     setRailSection(sec, { navigate: false });
     openOne('side');
   }
-  //  ── [나] 판(#5615, 원준 2026-11-19 «폰 화면을 처음부터 다시 — 슬랙 참고») ─────────────────────────────
-  //   종전 [더보기] 판은 앱 아홉 줄 + 프로필 한 줄을 늘어놓은 잡동사니였고, **워크스페이스로 가는 줄이 없었다** — 레일에만 있던
-  //   워크스페이스 메뉴(설정 · 전환 · 추가 · 받은 초대)가 폰에서 통째로 사라졌다(레일을 걷으며 옮겨 두지 않았다).
-  //   슬랙 모바일의 [You] 탭과 같은 자리로 다시 짠다: 맨 위 내 카드 → 워크스페이스 묶음 → 나머지 문 몇 개.
-  //   앱은 여기 늘어놓지 않는다 — 홈의 「최근에 연 앱」과 [모든 앱](런치패드)이 맡는다(같은 목록을 두 자리에 두지 않는다).
-  //   #5820 — 이 판은 이제 앱 찾기의 「바로가기」 [나] 칸이 연다(아래 탭 바가 없다). 화면 맨 아래에서 올라온다.
-  function buildSheet(): void {
-    const chev = (): SVGElement => sv('svg', { viewBox: '0 0 24 24', class: 'v2-msheet-go', 'aria-hidden': 'true' }, sv('path', { d: 'M9 6l6 6-6 6' }));
-    const row = (ic: Element, label: string, attrs: Record<string, unknown>, tag: 'a' | 'button' = 'button', sub?: string, tail?: Element | null): HTMLElement =>
-      el(tag, { class: 'v2-msheet-row', ...(tag === 'button' ? { type: 'button' } : {}), ...attrs }, ic,
-        el('span', { class: 'v2-msheet-tt' }, el('span', { class: 'v2-msheet-t', text: label }), sub ? el('span', { class: 'v2-msheet-sub', text: sub }) : null),
-        tail || null, chev()) as HTMLElement;
-    const group = (title: string | null, ...rows: Array<HTMLElement | null>): HTMLElement =>
-      el('div', { class: 'v2-msheet-grp' }, title ? el('div', { class: 'v2-msheet-gt', text: title }) : null, ...rows);
+  //  ── 내 얼굴 메뉴(#6761, 원준 2026-12-23 «아래에서 목록 튀어나오는 거 하지 말고 슬랙처럼») ─────────────────
+  //   종전 [나] 판은 화면 아래에서 올라왔고 워크스페이스 · 모든 앱 · 확인할 것 · 리브까지 늘어놓았다 — 전부 다른 자리에 문이 있다
+  //   (워크스페이스는 왼쪽 위 단추 · 모든 앱과 알림은 홈). 그래서 **나에 관한 것만** 남긴다: 내 얼굴(프로필) · 내 설정 · 사용 가이드.
+  //   아이폰 앱(iOS 26)에서는 이 항목을 상단 바의 시스템 메뉴가 그대로 받아 그린다(phone-chrome.ts profile.menu) — 여기 그림은 브라우저 · 안드로이드 · 구형 앱 몫이다.
+  function meMenu(): PhoneMenu {
     const me: any = state.me || {};
-    const myName = personName(me) || '나';
-    const w = workspaceInfo();
-    const n = unreadCount();
     const guide = appByKey('learn');
-    const wsRow = row(workspaceFace(w as never, 'v2-msheet-wsface'), w.name, {
-      'aria-haspopup': 'menu',
-      //  메뉴는 레일과 같은 하나(rail.openWorkspacePopover) — 폰에선 화면 아래에서 올라오는 판으로 선다(50-mobile.css .v2-wspop).
-      onclick: (e: Event) => { e.stopPropagation(); closeAll(); openWorkspaceMenu(wsRow); },
-    }, 'button', '워크스페이스 바꾸기 · 추가 · 받은 초대');
-    sheet.replaceChildren(
-      el('div', { class: 'v2-msheet-h' }, el('span', { class: 'v2-msheet-ht', text: '나' }),
-        el('button', { class: 'v2-msheet-x', type: 'button', 'aria-label': '닫기', onclick: () => closeAll() }, icon('x', 'v2-mtab-ic'))),
-      el('div', { class: 'v2-msheet-list' },
-        //  내 카드 — 누르면 [나] 창(프로필 · 계정 · 화면 · 알림 · AI 계정 · 고급 설정 · 로그아웃).
-        el('button', { class: 'v2-msheet-me', type: 'button', onclick: () => { closeAll(); openMeModal({}); } },
-          profileAvatar(me.avatar, myName, me.userId, 'v2-msheet-ava', { char: me.avatar_char, color: me.avatar_color }),
-          el('span', { class: 'v2-msheet-tt' }, el('b', { text: myName }), el('span', { class: 'v2-msheet-sub', text: me.email || '내 프로필 · 환경설정' })),
-          chev()),
-        group('워크스페이스', wsRow,
-          row(icon('gear', 'v2-mtab-ic'), '워크스페이스 설정', { onclick: () => { closeAll(); openWorkspaceSettingsNow(); } }, 'button', '이름 · 구성원 · 기능')),
-        group(null,
-          //  #6578 — 「확인할 것」은 앱이 아니라 종이 여는 페이지다. 문을 종 하나로 두려 했으나 폰 세션 화면은 맨 윗줄(종)을 걷는다
-          //   (50-mobile.css .sc-wrap) — 그 화면에서도 닿는 이 줄(곁칸 독 → 앱 찾기 → [나])은 남긴다. 세션 화면에 종이 서면 뺀다.
-          row(icon('apps', 'v2-mtab-ic'), '모든 앱', { onclick: () => { closeAll(); openLaunchpad(); } }),
-          row(icon('bell', 'v2-mtab-ic'), '확인할 것', { href: '#/inbox' }, 'a', undefined,
-            n > 0 ? el('span', { class: 'v2-msheet-bd', text: n > 99 ? '99+' : String(n) }) : null),
-          LIV_ENTRY_VISIBLE ? row(icon('liv', 'v2-mtab-ic'), '리브', { href: '#/liv' }, 'a') : null,   // #4970 — 리브 진입점 숨김(lib/liv-entry.ts)
-          guide ? row(icon('learn', 'v2-mtab-ic'), guide.title, { href: appHref(guide) }, 'a') : null)));
+    return {
+      title: personName(me) || '나', subtitle: String(me.email || ''),
+      items: [
+        { action: 'settings', title: '내 설정', symbol: 'gearshape', icon: 'gear', run: () => openMeModal({ tab: 'account' }) },
+        ...(guide ? [{ action: 'guide', title: guide.title, symbol: 'book', icon: 'learn', run: () => { location.hash = appHref(guide); } }] : []),
+      ],
+      run: () => openMeModal({ tab: 'profile' }),
+    };
   }
-  function toggleSheet(): void {
+  function toggleMe(): void {
     if (!isPhone()) return;
-    if (sheetOpen) { closeAll(); return; }
-    open = null; sheetOpen = true; buildSheet(); paint();
+    if (meOpen) { closeAll(); return; }
+    const m = meMenu(), me: any = state.me || {};
+    const pick = (run: () => void) => (): void => { closeAll(); run(); };
+    mePop.replaceChildren(
+      el('button', { class: 'v2-mepop-me', type: 'button', role: 'menuitem', onclick: pick(m.run) },
+        profileAvatar(me.avatar, m.title, me.userId, 'v2-mepop-ava', { char: me.avatar_char, color: me.avatar_color }),
+        el('span', { class: 'v2-mepop-tt' }, el('b', { text: m.title }), m.subtitle ? el('span', { text: m.subtitle }) : null)),
+      ...m.items.map((it) => el('button', { class: 'v2-mepop-row', type: 'button', role: 'menuitem', onclick: pick(it.run) }, icon(it.icon, 'v2-ic v2-mepop-ic'), el('span', { text: it.title }))));
+    open = null; meOpen = true; paint();
   }
-  sheet.addEventListener('click', (e: Event) => {
-    const t = e.target as HTMLElement | null;
-    if (t && t.closest && t.closest('a[href]')) closeAll();
-  });
+  //  바깥을 누르면 닫는다. 연 단추 자신은 그 click 이 닫으므로 비켜 준다(안 그러면 닫혔다 다시 열린다).
+  document.addEventListener('pointerdown', (e: PointerEvent) => {
+    const t = e.target as Node | null;
+    if (meOpen && t && !mePop.contains(t) && !profileBtn.contains(t)) closeAll();
+  }, true);
   function paintTabs(): void {
-    sheet.hidden = !sheetOpen;
-    const on = isPhone() && dockReady && open !== 'aside' && !sheetOpen;
+    const on = isPhone() && dockReady && open !== 'aside';
     dock.el.hidden = !on;
     root.classList.toggle('phone-has-dock', on);
     if (on) dock.sync(dockPage);
@@ -376,8 +361,8 @@ export function mountMobileChrome(root: HTMLElement, side: HTMLElement, aside: H
   const changeFns = new Set<() => void>();
   const onMq = (): void => { if (!mq.matches) closeAll(); placeStrip(); for (const fn of [...changeFns]) { try { fn(); } catch (_) { /* 한 구독이 넘어져도 나머지는 간다 */ } } };
   if (typeof mq.addEventListener === 'function') mq.addEventListener('change', onMq); else (mq as any).addListener(onMq);
-  //  폰 문턱을 벗어나면 [나] 판도 접는다 — 탭 바가 사라지는데 판만 떠 있으면 닫을 길이 없다.
-  const onPmq = (): void => { if (!pmq.matches && sheetOpen) closeAll(); else paintTabs(); };
+  //  폰 문턱을 벗어나면 내 얼굴 메뉴도 접는다 — 단추가 사라지는데 메뉴만 떠 있으면 안 된다.
+  const onPmq = (): void => { if (!pmq.matches && meOpen) closeAll(); else paintTabs(); };
   if (typeof pmq.addEventListener === 'function') pmq.addEventListener('change', onPmq); else (pmq as any).addListener(onPmq);
 
   return {
