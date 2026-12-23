@@ -3,7 +3,7 @@
 //   매니지드는 계정 서버의 [Lively 앱 열기], 셀프호스팅은 그 회사 서버의 넘겨받기(브라우저에서 [계속] 한 번).
 //  받은 뒤 앱이 창을 사람 로그인으로 다시 싣는다 — 이 화면은 그 사이 «브라우저에서 로그인을 마치세요» 와 [취소]만 보인다.
 //  ⚠ 다리가 없으면(구 앱 · 브라우저에서 연 웹) 단추를 그리지 않는다 — 부른 쪽이 안내 글을 보인다.
-import { el, toast } from '../core.js';
+import { el, toast } from '@lively/ui';
 
 export interface LoginBridge {
   state(): Promise<{ mode?: string; upgrade?: string | null } | null>;

@@ -9,7 +9,7 @@
 //   W0  화면의 스위치 읽기: me 없음 · vault 빠짐 · "true" · 1 · null(참 같은 값의 경계) → 꺼짐, true 만 켜짐
 //   W1  앱 표: 암호 관리 줄이 vault 에 묶임 · 꺼지면 그 줄이 서지 않는다
 //   W2  꺼진 채 #/passwords → 최근 기록 · 앱 인스턴스 없음 · W3 칸을 부르기 전에 «켜져 있지 않다» · W4 [나] 창 줄은 켜졌을 때만
-//   W5  사람이 웹 칸에서 직접 로그인할 때 앱이 묻는 것(web/v2/vault-autosave.ts) — 화면은 스위치가 켜졌을 때만 앱에 «켜짐» 을 알린다(꺼지면 앱은 묻지 않는다)
+//   W5  사람이 웹 칸에서 직접 로그인할 때 앱이 묻는 것(apps/builtin/passwords/ui/autosave.ts) — 화면은 스위치가 켜졌을 때만 앱에 «켜짐» 을 알린다(꺼지면 앱은 묻지 않는다)
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -30,7 +30,7 @@ const WHO = code(read("src/capabilities/whoami.ts"));
 const SEED = code(read("src/apps/seed.ts"));
 const APPS = code(read("web/v2/apps.ts"));
 const MAIN = code(read("web/v2/main.ts"));
-const PW = code(read("web/v2/passwords.ts"));
+const PW = code(read("apps/builtin/passwords/ui/app.ts"));
 const ME = code(read("web/v2/me-modal.ts"));
 const PKG = (() => { try { return JSON.parse(read("apps/builtin/passwords/lively-app.json")); } catch { return {}; } })();
 
@@ -92,11 +92,11 @@ ok(pwOff > 0 && firstLoad > pwOff && /return;/.test(pwOffBlk) && /켜져 있지 
 ok(/if \(featureOn\('vault'\)\) kids\.push\([^\n]*\n\s*moreLink\('#\/passwords'/.test(ME) && (ME.match(/moreLink\('#\/passwords'/g) || []).length === 1, "W4 [나] 창의 사이트 로그인 줄은 켜졌을 때만 선다");
 
 // W5
-const AS = code(read("web/v2/vault-autosave.ts"));
-const ctxFn = (code(read("web/v2/vault-context.ts")).match(/export function autosaveContext[\s\S]*?\n\}/) || [""])[0];
+const AS = code(read("apps/builtin/passwords/ui/autosave.ts"));
+const ctxFn = (code(read("apps/builtin/passwords/ui/context.ts")).match(/export function autosaveContext[\s\S]*?\n\}/) || [""])[0];
 ok(/return vaultOn && member \? \{ on: true, member, ws \} : \{ on: false, member: '', ws: '' \};/.test(ctxFn), "W5 스위치가 꺼졌거나 누구인지 모르면 앱에 on:false", ctxFn.slice(0, 200));
 ok(/autosaveContext\([^\n]*featureOn\('vault'\)/.test(AS), "W5 화면이 앱에 알리는 값은 스위치(vault)를 본다");
-ok(/startVaultAutosave\(\);/.test(MAIN) && /hasBrowserSurface\(\)\) startVaultAutosave\(\)/.test(MAIN), "W5 웹 칸이 있는 앱 창에서만 시작한다");
+ok(/if \(!SOLO && !EMBEDDED\) void warmAppScreens\(\);/.test(MAIN) && /export const start: AppUi\['start'\] = startVaultAutosave;/.test(read("apps/builtin/passwords/ui/main.ts")) && /if \(started \|\| !v \|\| typeof v\.context !== 'function'\) return;/.test(AS), "W5 셸의 본 창에서, 묻는 다리가 있는 앱에서만 시작한다");
 
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail) process.exit(1);
