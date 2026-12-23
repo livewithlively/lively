@@ -1,51 +1,46 @@
-// v2/app-studio.ts — **앱 만들기**(#4592, 원준 2026-10-10 «누구나 편하게 앱을 만드는 UX» · 2026-10-11 «정형화된 흐름 · 처음 안내 · 팀과 끝까지»).
+// **앱 만들기**(#4592, 원준 2026-10-10 «누구나 편하게 앱을 만드는 UX» · 2026-10-11 «정형화된 흐름 · 처음 안내 · 팀과 끝까지»).
 //
 //  들어오는 길: 앱 찾기(런치패드) 「워크스페이스 앱」 끝의 「+ 새 앱」 → 런치패드가 닫히고 이 화면이 창 전체에 선다.
 //  빈 대화 칸 대신 **다섯 단계**가 머리줄 아래 늘 서고, 그 아래 「지금 할 일」 한 문장 + 주 단추 하나. 대화는 곁이다.
 //   ① 무엇을(이름 · 설명 · 어디서 쓰나)  ② 내용 — AI 가 먼저 기획 카드를 쓰고 사람은 틀린 줄만 고친다
 //   ③ 시안 확인 · 고치기 — 걸음 넷을 지나 진짜 앱이 생기면 **실제 화면 그대로**(세션 위젯 = 시험 세션 · 앱 화면 = #/i) 가서 써 보고 그 위에 코멘트(고르기 · 핀 · 영역)를 남겨 「수정하기」 → 새 판
-//     (원준 2026-10-14 «생성된 시안과 고치기는 하나의 과정 · 목업 말고 진짜 리얼 뷰 · 사이드바 그대로 · 그 위에 코멘트만» — app-review.ts)
+//     (원준 2026-10-14 «생성된 시안과 고치기는 하나의 과정 · 목업 말고 진짜 리얼 뷰 · 사이드바 그대로 · 그 위에 코멘트만» — review.ts)
 //   ④ 확인 — AI 가 기획 카드와 대조 · 이름 · 자리  ⑤ 넣기 — 이렇게 만들었어요 · 써 보기 · 팀에 알리기(지식 「앱 소개」 + 슬랙)
 //   ⑧ 남이 만든 앱을 내게 맞게 — 앱빌더 ⋯ 「내 사본 떠서 고치기」 · 「원본을 고치기」 → ③부터 짧게.
 //  처음 한 번: 세 장 안내 · 단계마다 첫 번에만 뜨는 말풍선 · 「예시로 둘러보기」. 본 것은 이 브라우저에 남는다(SEEN_KEY).
 //  자리(세션 옆 · 화면 전체 · 둘 다)에 따라 미리 보는 폭과 테두리, AI 에게 하는 말, 써 보는 길이 다르다.
 //
 //  새 배관은 없다 — 있는 부품을 엮는다:
-//   · 대화 = 일반 세션 하나(spawnSession · 「앱 만들기」 프로젝트 아래)를 대화 보기(renderSession chatHome · 순환을 피해 늦게 들여온다)로 끼운다.
-//   · 단계마다 보낼 글은 단추가 보낸다(POST …/prompt). AI 답은 세션 기록(…/transcript ndjson)을 읽어 표식([[기획카드]] · [[걸음 n/4]] · [[점검]])으로 가른다 — lib/studio-flow.ts.
+//   · 대화 = 일반 세션 하나(spawnSession · 「앱 만들기」 프로젝트 아래)를 대화 보기(renderSession chatHome)로 끼운다.
+//   · 단계마다 보낼 글은 단추가 보낸다(POST …/prompt). AI 답은 세션 기록(…/transcript ndjson)을 읽어 표식([[기획카드]] · [[걸음 n/4]] · [[점검]])으로 가른다 — flow.ts.
 //   · 앱 = 「만들기 시작」 때 서버가 나만 보는 빈 앱을 예약하고(#4667 app_build_start — 만든 사람 · 만들기 세션을 서버가 찍는다), 그 세션의 AI 가
 //     그 id 로 app_save 하면 첫 판이 선다(폴링 · 'updated' 사건). 예약 없이 시작한 옛 기록만 시작 때의 앱 목록과 견줘 새로 생긴 내 앱을 찾는다.
 //   · 공개 상태(#4667) — 새 앱은 나만 보는 초안, ④ 「누가 쓰나」 → 「이대로 넣기」 가 공개한다. 공개한 앱을 고친 판은 고친 사람의 초안(머리줄 「공개하기」).
-//   · 찍어서 의견 = 실제 화면의 앱 프레임(app-ui 가 검토 중인 앱의 문서에 탐침을 넣는다)에게 비율 좌표의 요소(태그 · 글)를 묻는다 — app-review.ts.
+//   · 찍어서 의견 = 실제 화면의 앱 프레임(app-ui 가 검토 중인 앱의 문서에 탐침을 넣는다)에게 비율 좌표의 요소(태그 · 글)를 묻는다 — review.ts.
 //   · 사본 = /apps/:id/pull → id · 이름을 바꿔 /apps/save {origin_app_id} — 원본 · 만든 사람은 서버 기록(#4667). 판 = fetchAppVersions · revertApp.
-import { api, apiUrl, el, spin12, toast, TOKEN_KEY } from '../core.js';
-import { isCreatingQuickSession, spawnSession } from './quick-session.js';
-import { memberName } from './member-names.js';   // ⑤ 「이렇게 시작했어요」 의 만든 사람 — 계정 아이디가 아니라 표시 이름(점검 6-5 · 명부는 앱빌더 목록이 받아 둔다)
-import { takeCreated } from './created-cache.js';
-import { reloadAppFrames } from './app-ui.js';
-import { growText } from './grow-text.js';   // 코멘트 칸 — 글이 길면 세로로 늘어난다
-import { onAppEvent } from './live-sync.js';
-import { fetchAppVersions, revertApp } from './app-versions.js';
-import { confirmPublish } from './publish-preview.js';   // #4732 공개 전에 표에 할 일을 보여 주고 확인
-import { attachAppToSession } from './session-app-pane.js';   // ⑤ 「지금 써 보기」 — 보고 있던 (다른) 세션에 붙인다
-import { markReviewOpen, readReviewOpen } from './review-resume.js';   // ③ 실제 화면을 보던 중 새로고침 → 같은 화면 · 막대로
-import { ensureTrySession, mountTrySession, type TrySession } from './app-try-session.js';   // ③ 세션 위젯 = 시험 세션(앱을 만드는 세션과 다른 진짜 AI 세션 · 목록엔 안 선다)
-import { closeReview, openReview, type ReviewApi } from './app-review.js';   // ③ 진짜 화면 위 코멘트 층
-import { getAppInstance } from './app-instance.js';   // ③ 「앱 화면으로 보기」 — 한 번 연 인스턴스 탭(#/i/<id>)을 다시 쓴다
-import { effortChoices, effortKo, findHarness, flagChoices, prettyModel, refreshNodes, runCatalog, runNodes, type RunPick } from './run-picker.js';
-import { nodeOptions, nodeWhere, prefOption, resolveNodeChoice, sessionDefaults, type RunNode } from './run-prefs.js';
-import { pickRunNode } from './node-pick.js';   // #6023 고치기 · 사본도 «어느 컴퓨터에서 열까요»
-import { pickStudioAi, studioAiFlags, studioAiInputs, type StudioLogins } from '../lib/studio-ai.js';
-import { BUILDER_PROJECT_NAME, builderRoute, builderSessionLabel } from '../lib/builder-flow.js';
-import type { SessionChatHandle } from '../session-chat.js';
-import type { WireBoard } from './wire-board.js';   // 형만 — 보드는 열 때 늦게 들여온다(openWireframe)
-import { restorePath } from '../lib/restore-force.js';
-import { CARD_ROWS, DRAFT_STEPS, ICON_COLORS, ICON_GLYPHS, PLACE, STAGES, WIREFRAME_PATH, verArrived, verJ, verName, assistantTexts, cardText, checkBrief, sessionTraceChunked, parseNotify, plainNote, versionNote, josa, systemNote, verPlan, talkBrief, unsent, copyBrief, copyId, nextCopyId, draftBrief, editBrief, emptyCard, fixBrief, freshApps, iconBrief, iconSpec, nextStageOpen, notifyBrief, parseCard, parseCheck, parseIcon, parseLimit, parseStep, planBrief, reachedOf, refView, resumeBrief, runStall, splitList, stageIndex, stageTabs, STALL_MS, type CardExtra, type RunStall, type StudioCard, type StudioIcon, type StudioPin, type StudioPlace, type StudioStage } from '../lib/studio-flow.js';
-import { REC_MAX, mergeRec, trimRecs } from '../lib/studio-rec.js';   // 기록 한도 · 두 탭 합치기(감사 1-8 · 1-9)
-import { appGlassIcon, builtinAppIcon, registerAppIcon } from './glass-icon.js';   // ④ 아이콘 — 고르는 그림을 사이드바 · 세션 위젯 · 앱 찾기 꼴로 미리 그린다
-import { icon } from './icons.js';
-import { appGlyphName, iconPath } from '../lib/icon-paths.js';
-import { darkPair, hexToHsv, hsvToHex, normHex, tooLight, type Hsv } from '../lib/icon-color.js';   // ④ 「다른 색」 팔레트
+import {
+  api, apiUrl, attachAppToSession, BUILDER_PROJECT_NAME, builderRoute, builderSessionLabel, effortChoices, effortKo, fetchAppVersions, findHarness,
+  flagChoices, getAppInstance, isCreatingQuickSession, josa, markReviewOpen, mergeSessions, nodeOptions, nodeWhere, onAppEvent, openAppById, pickRunNode, prefOption,
+  plainNote, prettyModel, readReviewOpen, refreshNodes, registerAppIcon, reloadAppFrames, renderSession, resolveNodeChoice, restorePath, revertApp, runCatalog,
+  type RunNode, runNodes, type RunPick, type SessionChatHandle, sessionDefaults, spawnSession, STUDIO_KEY, systemNote, takeCreated, TOKEN_KEY, verJ, verName,
+  versionNote,
+} from '@lively/shell';
+import {
+  appGlassIcon, appGlyphName, builtinAppIcon, darkPair, el, growText, hexToHsv, type Hsv, hsvToHex, icon, iconPath, normHex, spin12, toast, tooLight,
+} from '@lively/ui';
+import {
+  assistantTexts, CARD_ROWS, type CardExtra, cardText, checkBrief, copyBrief, copyId, DRAFT_STEPS, draftBrief, editBrief, emptyCard, fixBrief, freshApps,
+  ICON_COLORS, ICON_GLYPHS, iconBrief, iconSpec, nextCopyId, nextStageOpen, notifyBrief, parseCard, parseCheck, parseIcon, parseLimit, parseNotify, parseStep,
+  PLACE, planBrief, reachedOf, refView, resumeBrief, runStall, type RunStall, sessionTraceChunked, splitList, stageIndex, STAGES, stageTabs, STALL_MS,
+  type StudioCard, type StudioIcon, type StudioPin, type StudioPlace, type StudioStage, talkBrief, unsent, verArrived, verPlan, WIREFRAME_PATH,
+} from './flow.js';
+import { memberName } from './names.js';
+import { confirmPublish } from './publish-preview.js';
+import { mergeRec, REC_MAX, trimRecs } from './rec.js';
+import { closeReview, openReview, type ReviewApi } from './review.js';
+import { pickStudioAi, studioAiFlags, studioAiInputs, type StudioLogins } from './studio-ai.js';
+import { ensureTrySession, mountTrySession, type TrySession } from './try-session.js';
+import { openWireBoard, type WireBoard } from './wire-board.js';
 
 export type { StudioPlace };
 export interface StudioRec {
@@ -53,7 +48,7 @@ export interface StudioRec {
   stage: StudioStage; card: StudioCard | null; round: number; from: number;
   mode: 'new' | 'copy' | 'edit'; origin?: { id: string; title: string; by: string }; title?: string; done?: boolean; notified?: boolean;
   view?: 'widget' | 'app';   // ③ 에서 마지막으로 본 실제 화면 — 세션 위젯 · 앱 화면
-  /** ③ 세션 위젯의 시험 세션(app-try-session.ts — 앱을 만드는 세션과 다른 진짜 AI 세션 · 목록엔 안 선다). 다시 열면 그 세션으로. */
+  /** ③ 세션 위젯의 시험 세션(try-session.ts — 앱을 만드는 세션과 다른 진짜 AI 세션 · 목록엔 안 선다). 다시 열면 그 세션으로. */
   trySid?: string;
   /** ③ 「앱 화면으로 보기」 가 앱 찾기와 같은 길(apps.openAppById)로 연 앱 인스턴스(#/i/<id>) — 다시 열 때 같은 탭으로.
    *  옛 칸 instId 는 그 길을 안 거치고 만든 인스턴스라 다시 쓰지 않는다(원준 2026-10-28 «앱 찾기에서 누른 것과 똑같은 게»). */
@@ -67,7 +62,7 @@ export interface StudioRec {
   named?: boolean;
   /** #4667 「만들기 시작」 때 서버가 예약한 앱 id — AI 가 이 id 로 저장하면 그게 이 만들기의 앱이다(appId 는 첫 판이 생긴 뒤에 선다). */
   draftId?: string;
-  /** 와 본 가장 뒤 단계(0~4, lib/studio-flow reachedOf) — 단계 바에서 앞으로도 간다(원준 2026-10-19). 그 뒤 내용이 낡으면 당긴다(기획을 다시 받으면 1 · 새 버전이 나오면 2). */
+  /** 와 본 가장 뒤 단계(0~4, flow.ts reachedOf) — 단계 바에서 앞으로도 간다(원준 2026-10-19). 그 뒤 내용이 낡으면 당긴다(기획을 다시 받으면 1 · 새 버전이 나오면 2). */
   reached?: number;
   /** 초안(또는 다시 만들기)을 청할 때의 기획 카드 글 — ②에서 카드를 그 뒤에 고쳤는지 본다(안 고쳤으면 「다음 →」 는 그냥 ③ 으로 간다 · 고쳤으면 「바꾼 기획대로 다시 만들기」). */
   cardSent?: string;
@@ -93,7 +88,6 @@ export interface StudioRec {
   /** ⑤ 「팀에 알리기」 를 보낸 때 — AI 가 [[알림]] 으로 답하기 전(다시 누를 수 있다 · 점검 2-9). 답이 오면 notified 로 굳는다. */
   notifySent?: number;
 }
-const STUDIO_KEY = 'lively_v2_app_studio';
 const SEEN_KEY = 'lively_v2_app_studio_seen';
 const WIN_KEY = 'lively_v2_app_studio_chatwin';
 export const PROJECT_NAME = BUILDER_PROJECT_NAME;   // #4632 — 앱빌더가 여는 세션은 전부 이 프로젝트. 사람에게는 프로젝트가 아니라 앱빌더가 그 문이다(lib/builder-flow)
@@ -102,7 +96,7 @@ const EXAMPLE: { what: string; card: StudioCard } = { what: '주간 회의 안�
 // ① 설명칸 — 예시는 칸 안 안내글 하나로만(원준 2026-10-14 «예시로 채우기 · 적어 두면 좋은 것 다 빼»).
 const DESC_PH = '예: 회의 음성 파일을 올리면 글로 받아 적고 내용을 요약해서 정리해 주면 좋겠어요. 회의록을 정리하는 형식을 사용자가 개인화할 수 있으면 좋겠어요. 앱 화면에서는 이전의 회의록이 날짜별로 정리되어 있으면 좋겠고, 해당 날짜의 회의록을 누르면 정리본이 나오면 좋겠어요. AI 세션의 사이드바에서는 기존의 회의록을 찾고 그 회의록 정리본을 제가 참고하거나, AI 세션에 한 번에 집어넣을 수 있도록 하고 싶어요.';
 const firstLine = (s: string): string => String(s || '').split('\n')[0].trim();
-// 앱 만들기 세션의 AI · 모델 · 생각 깊이 — 사람이 고르지 않고 여기서 정한다(원준 2026-10-14). 하네스마다의 값과 고르는 순서는 lib/studio-ai 가 정본이다(#4632 2026-10-26 —
+// 앱 만들기 세션의 AI · 모델 · 생각 깊이 — 사람이 고르지 않고 여기서 정한다(원준 2026-10-14). 하네스마다의 값과 고르는 순서는 studio-ai.ts 가 정본이다(#4632 2026-10-26 —
 //  Codex 나 다른 AI 하나만 연결한 사람도 그 AI 의 «claude opus · 높음» 급으로 연다). 카탈로그에 없는 값이면 그 축은 안 넘긴다(AI 설정 그대로).
 interface StudioAi { harness: string; flags: Record<string, string>; chip: string }
 /** 시간 안에 안 오면 null — 이 답들은 «만들기 시작» 앞에 서 있다. 늦으면 모름으로 치고 간다(→ 종전처럼 claude). */
@@ -110,7 +104,7 @@ const within = <T,>(p: Promise<T>, ms: number): Promise<T | null> => Promise.rac
 /** 자격이 파일로 안 남는 AI(Antigravity)를 따로 물은 답 — 이 화면을 연 동안 한 번만 묻는다(CLI 에게 묻는 데 몇 초 걸린다). */
 const probed = new Map<string, Promise<boolean | null>>();
 /**
- * 내 AI 로그인(lib/studio-ai StudioLogins). 못 받으면 빈 목록(→ 종전처럼 claude).
+ * 내 AI 로그인(studio-ai.ts StudioLogins). 못 받으면 빈 목록(→ 종전처럼 claude).
  *  ① 화면은 칩을 그리며 두세 번 연달아 묻는다 — 잠깐(30초) 같은 답을 쓰고, 앱빌더를 새로 열 때 비운다(forgetAiLogins).
  *  확인된 AI 가 하나도 없을 때만 목록이 «모름» 으로 준 AI 를 따로 묻는다 — 그래야 Antigravity 하나만 연결한 사람도 그걸로 열린다.
  */
@@ -136,7 +130,7 @@ function aiLogins(): Promise<StudioLogins> {
   loginsMemo = { at: Date.now(), p };
   return p;
 }
-/** 이 컴퓨터(nodeId — '' 는 중앙)에서 앱 만들기를 무엇으로 열까. 고르는 규칙은 lib/studio-ai(studioAiInputs · pickStudioAi). */
+/** 이 컴퓨터(nodeId — '' 는 중앙)에서 앱 만들기를 무엇으로 열까. 고르는 규칙은 studio-ai.ts(studioAiInputs · pickStudioAi). */
 async function studioAi(nodes: RunNode[], nodeId: string): Promise<StudioAi> {
   const [hs, lg] = await Promise.all([runCatalog().catch(() => []), aiLogins()]);
   const harness = pickStudioAi(studioAiInputs(hs.map((h) => h.key), nodes, nodeId, lg));
@@ -148,7 +142,7 @@ async function studioAi(nodes: RunNode[], nodeId: string): Promise<StudioAi> {
 }
 
 // ── 기록(이 브라우저) ─────────────────────────────────────────────────────────────────────
-//  읽어 낸 기록 하나하나가 읽을 때 어땠는지 — 저장할 때 «이 탭이 바꾼 칸» 만 골라 합친다(같은 앱을 두 탭에서 열어 둔 때 · 감사 1-9 · lib/studio-rec mergeRec).
+//  읽어 낸 기록 하나하나가 읽을 때 어땠는지 — 저장할 때 «이 탭이 바꾼 칸» 만 골라 합친다(같은 앱을 두 탭에서 열어 둔 때 · 감사 1-9 · rec.ts mergeRec).
 //   읽을 때는 그때 읽은 저장 글 한 벌만 가리켜 둔다(기록마다 깊은 복사를 하지 않는다 · 리뷰 N4). 저장할 때 그 글에서 이 기록의 그때 꼴을 꺼낸다.
 const REC_SRC = new WeakMap<StudioRec, string>();
 const REC_BASE = new WeakMap<StudioRec, Record<string, unknown>>();
@@ -184,10 +178,6 @@ function saveRec(r: StudioRec): void {
 export function studioRecs(): StudioRec[] { return readRecs(); }
 /** 만들던 기록 하나를 지운다(세션 · 앱은 그대로). */
 export function dropStudioRec(sid: string): void { writeRecs(readRecs().filter((x) => x.sid !== sid)); }
-export function studioRecForApp(appId: string): { sid: string } | null { const r = readRecs().filter((x) => x.appId === appId).pop(); return r ? { sid: r.sid } : null; }
-/** 이 브라우저에서 이 앱을 **새로** 만드는 중인가(⑤ 「이대로 넣기」 전 · 고치기 · 사본은 아니다) — 앱 찾기 · 앱빌더가 만드는 중인 앱을 가른다(builder-flow isAppInProgress · 원준 2026-10-15). */
-//  사본도 넣는다 — 사본은 새로 만드는 내 앱이라 ⑤ 넣기 전엔 앱 찾기 · 레일에 다 된 앱으로 서지 않는다(감사 6-7). 원본 고치기(edit)는 쓰던 앱이라 아니다.
-export function studioRecBuildingFor(appId: string): boolean { return !!appId && readRecs().some((x) => x.appId === appId && !x.done && (x.mode === 'new' || x.mode === 'copy')); }
 interface Seen { intro?: 1; coach?: Record<string, 1> }
 function readSeen(): Seen { try { const s = JSON.parse(localStorage.getItem(SEEN_KEY) || '{}'); return s && typeof s === 'object' ? s : {}; } catch (_) { return {}; } }
 function markSeen(patch: (s: Seen) => void): void { const s = readSeen(); patch(s); try { localStorage.setItem(SEEN_KEY, JSON.stringify(s)); } catch (_) { /* noop */ } }
@@ -377,14 +367,14 @@ export function openAppStudio(resume?: StudioResume | null, opts?: StudioMountOp
       const rows: any[] = await api('/api/ui/apps?session=' + encodeURIComponent(resume.sid)).then((d: any) => (Array.isArray(d?.apps) ? d.apps : [])).catch(() => []);
       const a = rows[0] || null;
       if (!root) return;
-      //  세션 기록을 처음부터 읽어 만들기 상태를 되짓는다(lib/studio-flow sessionTrace) — 마지막 기획 카드 · 초안을 청했나 · 이 세션이 받고 저장한 앱 · 보낸 고침 차례.
+      //  세션 기록을 처음부터 읽어 만들기 상태를 되짓는다(flow.ts sessionTrace) — 마지막 기획 카드 · 초안을 청했나 · 이 세션이 받고 저장한 앱 · 보낸 고침 차례.
       //   서버의 만들기 세션 칸이 다른 세션을 가리키면(위 역조회가 빈다) 이미 앱을 만들어 ③ 에서 고치던 세션도 «② 쓰는 중» 으로 열렸다(원준 2026-10-29 실제 화면).
       const log = await rawLog(resume.sid, 'from=0');
       const tr = log ? await sessionTraceChunked(log.text) : { card: null, asked: false, appId: '', round: 0 };   // 긴 기록은 조금씩(화면이 멈추지 않게)
       if (!root) return;
       //  역조회가 비었고 이어 받을 앱 id 도 없으면 — 기록이 가리킨 앱이 아직 있는지(빈 예약이 아닌지) · **내 앱인지** 서버에 묻는다.
       //   내가 만들었거나 책임자인 앱만 잇는다 — 남의 앱을 이 만들기의 앱으로 붙이지 않게(격리 리뷰 #1591 B1). 그 앱의 만들기 세션이 다른 세션이어도 잇되,
-      //   앱빌더 「지우기」 는 그 앱을 지우지 않는다(builder.ts madeHere · builder-model keepApp).
+      //   앱빌더 「지우기」 는 그 앱을 지우지 않는다(app.ts madeHere · model.ts keepApp).
       let traced: StudioVis | null = null;
       if (!a && !resume.appId && tr.appId) {
         const [tv, me0] = await Promise.all([readVis(tr.appId), me()]); if (!root) return;
@@ -679,7 +669,7 @@ function cardView(c: StudioCard, onEdit: ((c: StudioCard) => void) | null): HTML
 }
 
 // ── 단계 바 — 지금 · 돌아가기 · 다시 가기(와 본 곳) · 아직 ─────────────────────────────────────────────
-//  원준 2026-10-19 «상단 탭을 클릭하는 방향으로도 적절히 원하는 위치로 이동할 수 있어야» — 지난 단계뿐 아니라 와 본 앞 단계도 눌러서 간다(lib/studio-flow stageTabs).
+//  원준 2026-10-19 «상단 탭을 클릭하는 방향으로도 적절히 원하는 위치로 이동할 수 있어야» — 지난 단계뿐 아니라 와 본 앞 단계도 눌러서 간다(flow.ts stageTabs).
 const CIRC = '① ② ③ ④ ⑤ ⑥'.split(' ');
 //  busy — AI 가 고치는 중(③ 수정하기를 보냈다). 그동안 앞 단계로는 못 간다 — ④ 대조를 고침 한가운데 청하게 되고, 고침이 끝난 것을 ③ 이 못 받는다(격리 리뷰).
 function paintStageBar(bar: HTMLElement, cur: number, reached: number, mode: 'new' | 'copy' | 'edit', labelOf: (i: number, label: string) => string, onGo: (k: 'what' | StudioStage) => void, busy = false): void {
@@ -887,7 +877,7 @@ function placePic(k: StudioPlace): HTMLElement {
 
 // ── ②~⑤ 만드는 화면 — 머리줄 · 단계 바 · 지금 할 일 · 가운데(기획 카드 · 시안 허브 · 점검표 · 마무리) · AI 세션(접힘 → 떠 있는 창 → 오른쪽에 붙임) ──
 //  ③ 시안 확인 · 고치기(원준 2026-10-14 «생성된 시안과 고치기는 하나의 과정 · 대충 구현한 앱 화면/세션 위젯 말고 진짜 리얼 뷰 · 사이드바 그대로 · 그 위에 코멘트만»):
-//   여기엔 앱을 띄우지 않는다. 가운데 단추가 실제 화면으로 보내고 그 위에 코멘트 층(app-review.ts)이 선다 — 세션 위젯 = **시험 세션**(app-try-session.ts:
+//   여기엔 앱을 띄우지 않는다. 가운데 단추가 실제 화면으로 보내고 그 위에 코멘트 층(review.ts)이 선다 — 세션 위젯 = **시험 세션**(try-session.ts:
 //   앱을 만드는 세션과 다른 진짜 AI 세션 · 진짜 세션 화면 · 우측 사이드바에 앱 · 사람이 쳐서 써 본다), 앱 화면 = #/i/<앱>.
 //   앱을 앱빌딩 세션에 붙이지 않는다(원준 2026-10-15 «시연 중이잖아 · 앱을 수정하는 세션이 들어가면 안 되지» — 붙여 두면 앱이 보낸 글이 만드는 대화에 섞였다).
 /** opts.rebuilt — 이 브라우저에 기록이 없어 세션 기록에서 되지었다(openAppStudio). 카드를 못 되짓고 AI 가 안 돌면 «쓰는 중» 대신 «카드를 쓰지 않았어요». 이 화면에서만 산다. */
@@ -896,7 +886,7 @@ async function build(rec: StudioRec, opts?: { rebuilt?: boolean }): Promise<void
   if (teardown) { teardown(); teardown = null; }
   //  title — 정한 이름(① · 기획 카드)이 없고 아직 앱도 없으면 비워 둔다(머리줄은 「새 앱」). 설명 전체가 이름처럼 뜨던 것(점검 6-11).
   //   앱이 있으면 서버 이름이 덮는다(아래 readVis) — 못 읽었을 때만 설명으로 남는다.
-  //   baseVer — 지금 판의 «내용 판»(마무리 판이면 그 아래 AI 판 · lib/studio-flow verPlan) · verOk 판 이력을 이번에 읽었나 · sending ② 에서 보내는 중(두 번 안 가게)
+  //   baseVer — 지금 판의 «내용 판»(마무리 판이면 그 아래 AI 판 · flow.ts verPlan) · verOk 판 이력을 이번에 읽었나 · sending ② 에서 보내는 중(두 번 안 가게)
   const S = { dead: false, chat: null as SessionChatHandle | null, title: rec.title || (rec.card && rec.card.name) || (rec.appId ? rec.what : ''), putting: false, checkReading: false, fromUnknown: false, curVer: 0, prevVer: 0, baseVer: 0, verOk: false, sending: false, pollT: 0, logT: 0,
     pins: (rec.pins || []) as StudioPin[], general: rec.general || '', step: rec.step || 0, check: null as { have: string[]; missing: string[] } | null, checkWait: false,
     waiting: !!rec.fixing, waitT0: rec.fixing ? rec.fixing.at : 0, topVer: 0, tick: 0, checkFor: null as { ver: number; card: string } | null, chatMode: 'off' as 'off' | 'float' | 'dock', review: null as ReviewApi | null, tryS: null as TrySession | null, lastNote: '', vis: null as StudioVis | null, board: null as { close(): void } | null,
@@ -1239,7 +1229,6 @@ async function build(rec: StudioRec, opts?: { rebuilt?: boolean }): Promise<void
       if (inst) route = '#/i/' + encodeURIComponent(inst.id);
       else {
         let got = '';
-        const { openAppById } = await import('./apps.js');   // 정적으로 들여오면 apps → app-studio → apps 순환(check-imports)
         let failed = '';
         const found = await openAppById(rec.appId, (h) => { got = h; }, (why) => { failed = why; });
         if (!found) { toast('앱 찾기에 「' + S.title + '」 앱이 아직 안 보여요. 잠시 후 다시 시도해주세요.', true); return; }
@@ -1313,8 +1302,8 @@ async function build(rec: StudioRec, opts?: { rebuilt?: boolean }): Promise<void
     }
   };
   // ③ 허브 — 판 · 가운데 단추(실제 화면으로) · 보낼 의견
-  // ── 와이어프레임(화면 흐름) 보기 — 화면 전체 보드(v2/wire-board.ts · 원준 2026-10-16 «전체화면 · 피그마 보드처럼 · 여기서도 선택 · 핀 · 영역»).
-  //   AI 가 앱과 함께 저장한 그림(lib/studio-flow WIREFRAME_PATH)을 놓는다. 그림이 아직 없는 앱은 앱 화면 그대로를 한 장으로(«한 장만 나와도 그냥 있는 거지») —
+  // ── 와이어프레임(화면 흐름) 보기 — 화면 전체 보드(wire-board.ts · 원준 2026-10-16 «전체화면 · 피그마 보드처럼 · 여기서도 선택 · 핀 · 영역»).
+  //   AI 가 앱과 함께 저장한 그림(flow.ts WIREFRAME_PATH)을 놓는다. 그림이 아직 없는 앱은 앱 화면 그대로를 한 장으로(«한 장만 나와도 그냥 있는 거지») —
   //   「그려 달라기」 단추는 걷었다. 다음 「수정하기」 가 그 그림을 함께 그리게 한다(fixBrief). 보드에서 단 코멘트는 on:'wire' 로 같은 목록에 모인다.
   //  보드가 열린 채 목록이 밖에서 바뀌면(새 판이 와 보낸 코멘트가 빠짐 · 허브에서 지움) 보드에도 알린다 — 번호 · 열린 칸을 맞춘다(점검 3-5).
   let boardApi: WireBoard | null = null;
@@ -1327,8 +1316,6 @@ async function build(rec: StudioRec, opts?: { rebuilt?: boolean }): Promise<void
       const f = (Array.isArray(d && d.files) ? d.files : []).find((x: any) => x && x.path === WIREFRAME_PATH);
       html = f && typeof f.content === 'string' ? f.content : '';
     } catch (e: any) { toast('와이어프레임을 읽지 못했어요. ' + (e && e.message ? e.message : e), true); return; }
-    if (S.dead) return;
-    const { openWireBoard } = await import('./wire-board.js');
     if (S.dead) return;
     S.board = boardApi = openWireBoard({ appId: rec.appId, title: S.title, version: verName(S.curVer), place: rec.place, html, focus,
       pins: () => S.pins,
@@ -1838,7 +1825,6 @@ async function build(rec: StudioRec, opts?: { rebuilt?: boolean }): Promise<void
       if (rec.place === 'side') { tryBtn.disabled = false; tryNote.hidden = false; tryNote.textContent = '세션 위젯 앱은 AI 세션에 붙여 써요. 쓰고 싶은 세션을 열고, 세션 오른쪽 위 +에서 「' + title + '」 앱을 고르면 붙어요.'; return; }
       closeAppStudio();
       //  앱 찾기에서 그 앱을 누른 것과 같은 길(원준 2026-10-28) — 옛 「앱 UI」 덮개 창(openAppUi)은 레일 · 사이드바가 빠진 다른 화면이었다.
-      const { openAppById } = await import('./apps.js');
       if (!(await openAppById(rec.appId))) toast('앱 찾기(왼쪽 「앱」)에서 「' + title + '」 앱을 열어 보세요.');
     };
     h.replaceChildren(el('div', { class: 'v2-studio-fin' },
@@ -2056,7 +2042,6 @@ async function build(rec: StudioRec, opts?: { rebuilt?: boolean }): Promise<void
       api('/api/ui/v6/sessions?limit=40').then((d: any) => (d && d.sessions) || []).catch(() => [] as any[]),
     ]);
     if (S.dead) return;
-    const { mergeSessions, renderSession } = await import('./views.js');   // 정적으로 들여오면 views → apps → app-studio → views 순환(check-imports)
     const made = takeCreated(rec.sid);
     const rows = made ? [made, ...(live as any[])] : (live as any[]);
     //  세션 이름 되맞추기 — 정한 앱 이름이 있는데 세션 이름이 «"이름" 앱 제작» 꼴이 아니면(옛 머리말 · AI 가 지은 이름) 한 번 바로잡는다(원준 2026-10-15).

@@ -3,10 +3,11 @@
 //  화면 부품만 낸다. 셸 · 로그인이 있어야 도는 것은 app-shell.ts(`@lively/shell`)다. 앱을 옮기며 필요한 것을 한 줄씩 늘린다.
 export { copyButton, copyText } from './lib/clipboard.js';
 export { CTX_APP_NAME, CTX_OLD_NAMES, CTX_TAB } from './lib/ctx-names.js';   // 화면 이름
-export { el, replaceKids, sv } from './lib/dom.js';
+export { el, replaceKids, spin12, sv } from './lib/dom.js';
 export { fmtNum, relTime } from './lib/format.js';
 export { holdButton } from './lib/hold-run.js';
-export { ICONS, iconPath } from './lib/icon-paths.js';
+export { darkPair, hexToHsv, type Hsv, hsvToHex, normHex, tooLight } from './lib/icon-color.js';
+export { appGlyphName, iconPath, ICONS } from './lib/icon-paths.js';
 export { busy } from './lib/inplace.js';
 export { countLiv } from './lib/liv-mark.js';
 export { renderMarkdown, safeHref } from './lib/markdown.js';
@@ -21,4 +22,6 @@ export { svcLogo } from './svc-logos.js';
 export { confirmDialog, overlay, overlayBox, skeleton } from './ui-primitives.js';
 export { guard, projIcon, rowCheck, sessDot, sessIcon, when, whenCell, whenMs } from './v2/bin-rows.js';
 export { showCtxMenu } from './v2/ctx-menu.js';
+export { appGlassIcon, builtinAppIcon } from './v2/glass-icon.js';
+export { fitGrow, growText } from './v2/grow-text.js';
 export { icon } from './v2/icons.js';

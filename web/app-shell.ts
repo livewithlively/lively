@@ -6,27 +6,50 @@ export { distillerToday, fetchRecentRuns, machineRuns, machineSum, recentLine, t
 export type { AutoRun } from './context-runs.js';
 export { stageJobCard } from './context-stage-job.js';   // 단계 공용 「언제 도나」 카드(#1618)
 export { applyDesktopUpdate, desktopUpdateState } from './desktop-update.js';
+export { declaresServer } from './lib/app-screen.js';
 export { loadPeopleAvatars, onPeopleChanged, peopleFaces, personDisplayName, personFace } from './lib/avatar.js';
+export {
+  BUILDER_PROJECT_NAME, builderRoute, builderSeeRoute, builderSessionLabel, builderSessionName, builderSessionWhat, builderSideKey, builderTabTitle, type BuilderWhere, draftStageShort,
+  draftStageText, draftTitle, findTrySession, isAppInProgress, isBuilderSession, isBuildingSession, isEditSessionLabel, parseBuilderHash, parseBuilderRoute, trySessionLabel,
+} from './lib/builder-flow.js';
 export { isDistillerDetailPath } from './lib/distiller-path.js';
 export { buildFilePreview } from './lib/file-preview.js';   // 파일 원문 — 자료 보기(#/f) · 홈 모달과 같은 코드
 export { api, apiUrl, currentWorkspace, TOKEN_KEY } from './lib/net.js';
+export { padTileId } from './lib/pad-hidden.js';
 export { PAST_PERIODS, type PastPeriod, type PastScope, type PastSessLike, groupPastByProject, isDismissedSess, pastNames, selectPast, standsInPast } from './lib/past-sess.js';
 export { personSelect } from './lib/person-select.js';
 export { NO_PROJECT_NAME } from './lib/proj-none.js';
+export { restorePath } from './lib/restore-force.js';
 export { fileLinkHash } from './lib/sharelink.js';
 export { featureOn, hasScope, state } from './lib/state.js';
+export { isWrapNote, josa, plainNote, PROBE_JS, systemNote, verJ, verName, versionNote } from './lib/studio-flow.js';
+export { STUDIO_KEY, studioRecBuildingFor } from './lib/studio-rec.js';
 export type { TrashExtraCounts } from './lib/trash-badge.js';
 export { authDownload, authUploadProgress } from './projects/files-upload.js';
 export {
   confirmSessionPurge, confirmSessionPurgeLocal, confirmSessionPurgeMany, confirmSessionTrash, eulReul, purgedToast, purgeSessionRecord, sessionNames, sessionTrashOp,
   setTrashConfirmSkipped, trashConfirmSkipped, trashProjectsFlow,
 } from './session-actions.js';
+export type { SessionChatHandle } from './session-chat.js';
 export { runAi } from './v2/ai-connected.js';
-export { listDismissedSessions, restoreDismissedSessions, type DismissedSession } from './v2/app-instance.js';
+export { type DismissedSession, getAppInstance, listDismissedSessions, restoreDismissedSessions } from './v2/app-instance.js';
+export { appStateOf } from './v2/app-session.js';
+export { type AppUiFrame, ensureReviewProbe, markReviewProbe, mountAppUiFrame, reloadAppFrames } from './v2/app-ui.js';
+export { fetchAppVersions, revertApp } from './v2/app-versions.js';
+export { openAppById, readPadHidden, togglePadHidden } from './v2/apps.js';
+export { takeCreated } from './v2/created-cache.js';
+export { type AppIconSpec, appIconSpecOf, installedAppFace, registerAppIcon } from './v2/glass-icon.js';
+export { onAppEvent } from './v2/live-sync.js';
 export { pickRunNode } from './v2/node-pick.js';
-export { spawnSession } from './v2/quick-session.js';
-export { runPrefs } from './v2/run-prefs.js';
+export { mountPanes } from './v2/panes.js';
+export { isCreatingQuickSession, spawnSession } from './v2/quick-session.js';
+export { markReviewOpen, readReviewOpen } from './v2/review-resume.js';
+export { effortChoices, effortKo, findHarness, flagChoices, prettyModel, refreshNodes, runCatalog, runNodes, type RunPick } from './v2/run-picker.js';
+export { nodeOptions, nodeWhere, prefOption, resolveNodeChoice, type RunNode, runPrefs, sessionDefaults } from './v2/run-prefs.js';
+export { attachAppToSession, preferSessAppTab, refreshSessionApps, SHOW_SESSAPP_EVT } from './v2/session-app-pane.js';
 export { deviceStore } from './v2/shell-prefs.js';
 export { sessText } from './v2/side.js';
 export { invalidateTrashCounts, setTrashCounts } from './v2/trash-counts.js';
-export { isArchivedProj, isLiveSess, isLooseTrashedSess, isTrashedProj, isTrashedSess, projName, type Proj, type Sess, type V2Data } from './v2/views.js';
+export {
+  isArchivedProj, isLiveSess, isLooseTrashedSess, isTrashedProj, isTrashedSess, mergeSessions, type Proj, projName, renderSession, type Sess, type V2Data,
+} from './v2/views.js';

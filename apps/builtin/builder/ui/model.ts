@@ -1,17 +1,16 @@
-// v2/builder-model.ts — 앱빌더의 **목록 재료**(#4632). 가운데 목록(builder.ts)과 앱빌더 사이드바(side.ts renderBuilderSection)가 같은 한 벌을 읽는다.
+// 앱빌더의 **목록 재료**(#4632). 가운데 목록(app.ts)과 앱빌더 사이드바(side.ts builderSide)가 같은 한 벌을 읽는다.
 //
 //  원준 2026-10-17 «앱 빌더의 사이드바도 기획해줘 … 사이드바 내용까지가 하나의 앱이야». 사이드바가 가운데와 다른 잣대로 「만들던 앱」 을 세우면
 //   한쪽에만 보이는 앱이 생긴다. 그래서 판정(만들던 앱 · 내가 만든 앱 · 팀원이 만든 앱)은 여기 한 자리에만 두고, 둘은 그리기만 한다.
 //  서버에서 받는 것(앱 목록 · 나)은 한 번 받아 두고 30초 안에는 다시 받지 않는다. 이 브라우저의 만들기 기록 · 셸의 세션 목록은 그릴 때마다 새로 읽는다.
-import { api } from '../core.js';
-import { ensureMemberNames } from './member-names.js';   // 카드 · 배포 설정의 표시 이름(감사 6-5)
-import { studioMe, studioRecBuildingFor, studioRecs } from './app-studio.js';
-import { appStateOf } from './app-session.js';
-import { declaresServer } from '../lib/app-screen.js';   // #4485 후속 — 서버가 화면을 만드는 앱도 화면 앱
-import { appIconSpecOf, type AppIconSpec } from './glass-icon.js';   // #4769 구성원 앱의 아이콘 선언
-import { folderView, type FolderView } from '../lib/app-folder-text.js';   // #4785 앱 폴더 줄
-import { promptAppId } from '../lib/studio-flow.js';   // 세션이 마지막으로 받은 글에 적힌 앱 id(기록 없이 이어 열 때와 같은 자)
-import { builderSessionName, draftTitle, isAppInProgress, isBuilderSession, isBuildingSession, isEditSessionLabel } from '../lib/builder-flow.js';
+import {
+  api, type AppIconSpec, appIconSpecOf, appStateOf, builderSessionName, declaresServer, draftTitle, isAppInProgress, isBuilderSession, isBuildingSession,
+  isEditSessionLabel, studioRecBuildingFor,
+} from '@lively/shell';
+import { promptAppId } from './flow.js';
+import { type FolderView, folderView } from './folder.js';
+import { ensureMemberNames } from './names.js';
+import { studioMe, studioRecs } from './studio.js';
 
 export interface BuilderEnv {
   projects: () => ReadonlyArray<{ id: number; name: string }>;
@@ -161,8 +160,8 @@ export function buildModel(apps: BApp[], m: { id: string; name: string }, env: P
   return { apps, me: m, drafts, mine, team, goneRecs, askRecs };
 }
 
-// ── 사람 이름 ── 명부는 잎 모듈(member-names)이 들고 있다 — 만들기 화면(app-studio)도 같은 것을 읽는다(이 모듈과 서로 들이지 않게).
-export { memberName } from './member-names.js';
+// ── 사람 이름 ── 명부는 잎 모듈(names.ts)이 들고 있다 — 만들기 화면(studio.ts)도 같은 것을 읽는다(이 모듈과 서로 들이지 않게).
+export { memberName } from './names.js';
 
 // ── 받아 둔 것 ──
 const FRESH_MS = 30_000;

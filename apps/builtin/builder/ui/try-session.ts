@@ -1,27 +1,23 @@
-// v2/app-try-session.ts — 앱빌더 ③ 「세션 위젯으로 보기」 의 **시험 세션**(#4632, 원준 2026-10-15
+// 앱빌더 ③ 「세션 위젯으로 보기」 의 **시험 세션**(#4632, 원준 2026-10-15
 //  «칠 수 있어야지 실제로 어떻게 동작하는지 쳐볼 수 있어야 해 · 수정을 위한 AI 세션이 아니어야 · 회의록 위젯을 가지고 세션과 상호작용 ·
 //  세션에서 회의록 위젯을 검색해 보고 싶을 거고 · 다른 사이드바나 이런 곳에 노출하지는 말고»).
 //
 //  앱을 만드는 세션과 다른 **진짜 AI 세션** 하나를 따로 띄운다 — 이름 «"이름" 앱 시험»(사람이 지은 이름으로 박혀 표식이 되고, 셸의 세션 목록
 //   어디에도 서지 않는다: lib/builder-flow isTrySession). 그 세션에 앱을 붙이고 **진짜 세션 화면**(panes.ts mountPanes — 문패 · 세션 · 우측 사이드바 ·
 //   탭 줄의 [+] 앱 찾기 전부 그대로)을 앱빌더 자리에 세운다. 우측 사이드바는 붙은 앱 탭으로 연다.
-//  코멘트 막대(app-review.ts)는 맨 위 **문패 줄 위에 얹힌다**(dock) — 세션과 사이드바의 자리 · 크기는 진짜와 같다(«윗부분을 차지하면 사실과 다르다»).
+//  코멘트 막대(review.ts)는 맨 위 **문패 줄 위에 얹힌다**(dock) — 세션과 사이드바의 자리 · 크기는 진짜와 같다(«윗부분을 차지하면 사실과 다르다»).
 //  숨긴 세션이라 사람은 목록에서 못 찾는다 — 그래서 띄운 순간 기록하고(onSpawned), 기록을 잃었으면 이름으로 다시 찾는다(findTrySession).
 //  셸이 제 탭에 해 주는 일(20초 상태 갱신 · 되살린 뒤 새 id 로 옮기기)은 여기서 한다 — 셸 목록엔 이 세션이 없다.
-import { api, el } from '../core.js';
-import { spawnSession } from './quick-session.js';
-import { pickRunNode } from './node-pick.js';   // #6023 새로 띄울 때만 «어느 컴퓨터에서 열까요»
-import { runPrefs } from './run-prefs.js';
-import { runAi } from './ai-connected.js';   // #6015 후속 — 고른 적 없으면 연결한 AI
-import { attachAppToSession, preferSessAppTab, refreshSessionApps, SHOW_SESSAPP_EVT } from './session-app-pane.js';
-import { takeCreated } from './created-cache.js';
-import { findTrySession, trySessionLabel } from '../lib/builder-flow.js';
-import { tryBrief } from '../lib/studio-flow.js';
-import type { SessionChatHandle } from '../session-chat.js';
+import {
+  api, attachAppToSession, findTrySession, mergeSessions, mountPanes, pickRunNode, preferSessAppTab, refreshSessionApps, renderSession, runAi, runPrefs,
+  type SessionChatHandle, SHOW_SESSAPP_EVT, spawnSession, takeCreated, trySessionLabel,
+} from '@lively/shell';
+import { el } from '@lively/ui';
+import { tryBrief } from './flow.js';
 
 export interface TrySession {
   root: HTMLElement;
-  /** 코멘트 막대가 얹히는 자리 — 문패 줄 위(app-review 의 dock). */
+  /** 코멘트 막대가 얹히는 자리 — 문패 줄 위(review.ts 의 dock). */
   dock: HTMLElement;
   destroy(): void;
 }
@@ -69,7 +65,6 @@ export function mountTrySession(host: HTMLElement, o: { appId: string; sid: stri
   const fill = async (): Promise<void> => {
     const [live, logs] = await Promise.all([liveRows().catch(() => null), logRows().catch(() => [] as any[])]);
     if (!live) return;   // 못 읽은 틱은 직전 것을 그대로 둔다(셸과 같다 — 빈 목록이면 «세션을 찾을 수 없어요» 가 선다)
-    const { mergeSessions } = await import('./views.js');
     //  생성 · 복원 응답(created-cache)은 목록이 아직 모르거나 «중단됨»(restorable) 으로 들고 있을 때만 이긴다 — 같은 id 로 되살린 세션(main.ts seedCreated 와 같은 규칙).
     const made: any = takeCreated(sid);
     const row = live.find((x: any) => x && x.id === sid);
@@ -81,8 +76,7 @@ export function mountTrySession(host: HTMLElement, o: { appId: string; sid: stri
   const mountShell = async (): Promise<void> => {
     const mine = ++seq;
     preferSessAppTab(sid);   // 우측 사이드바가 늘 서던 「자료」 대신 붙은 앱 탭으로 열린다
-    //  정적으로 들여오면 views/panes → apps → app-studio → 이 모듈로 순환한다(check-imports) — 화면을 세울 때 늦게.
-    const [{ renderSession }, { mountPanes }] = await Promise.all([import('./views.js'), import('./panes.js'), fill()]);
+    await fill();
     if (dead || mine !== seq) return;
     handle?.destroy(); handle = null; chat = null;
     shell.replaceChildren();

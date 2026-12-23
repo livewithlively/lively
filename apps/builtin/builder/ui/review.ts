@@ -1,7 +1,7 @@
-// v2/app-review.ts — 앱빌더 「③ 시안 확인 · 고치기」 의 **진짜 화면 위 코멘트 층**(#4632, 원준 2026-10-14 «대충 구현한 앱 화면이랑 세션 위젯을 보여주지 말고
+// 앱빌더 「③ 시안 확인 · 고치기」 의 **진짜 화면 위 코멘트 층**(#4632, 원준 2026-10-14 «대충 구현한 앱 화면이랑 세션 위젯을 보여주지 말고
 //  … 실제로 이게 들어간 라이블리 화면에서 활용되는 진짜 리얼 뷰 · 사이드바 그대로 있고, 대신 그 위에 코멘트 남기는 거만 기능으로»).
 //
-//  앱빌더(app-studio.ts ③)가 가운데 단추로 보낸다 — 세션 위젯 = **시험 세션**(app-try-session.ts — 앱을 만드는 세션과 다른 진짜 AI 세션의 진짜 화면, 우측 사이드바에 앱 ·
+//  앱빌더(studio.ts ③)가 가운데 단추로 보낸다 — 세션 위젯 = **시험 세션**(try-session.ts — 앱을 만드는 세션과 다른 진짜 AI 세션의 진짜 화면, 우측 사이드바에 앱 ·
 //   앱을 만드는 세션은 들이지 않는다 · 원준 2026-10-15), 앱 화면 = 앱 찾기에서 연 것과 같은 #/i/<앱>(셸이 평소대로 그린다). 이 층이 그 위에 뜬다:
 //   · 막대 — 「‹ 앱빌더」 · 앱 이름 · 버전 · 도구(써 보기 · 선택 · 핀 · 영역) · 「의견 n건」 · 「수정하기」 · 「완료 · 다음 단계로」.
 //     자리(dock)를 주면 그 안에 들어앉고(시험 세션의 문패 줄 위 — 세션의 입력칸을 가리지 않게), 없으면 아래 가운데 떠 있다(↑ 로 위로).
@@ -12,10 +12,9 @@
 //   · 고르기 · 핀은 프레임 안 탐침(PROBE_JS)에게 그 자리의 요소(태그 · 글 · 테두리)를 묻는다 — app-ui 가 검토 중인 앱(markReviewProbe)의 문서에만 넣는다.
 //  상태(짚은 곳 · 앱 전체 의견 · 판 · 기다림)는 부르는 쪽(앱빌더 만들기 화면)이 쥔다 — 이 층은 보여 주고 받아 적고(onChange) 단추를 전할 뿐(onSend · onLike · onBack).
 //  떠나면(다른 주소로 · 「‹ 앱빌더」 · 부르는 쪽이 close) 층과 막대를 걷는다. 한 번에 하나만 뜬다.
-import { el } from '../core.js';
-import { ensureReviewProbe, markReviewProbe } from './app-ui.js';
-import { fitGrow, growText } from './grow-text.js';
-import { readHitRes, scrollPx, unsent, verName, whereText, type HitRes, type StudioPin } from '../lib/studio-flow.js';
+import { ensureReviewProbe, markReviewProbe, verName } from '@lively/shell';
+import { el, fitGrow, growText } from '@lively/ui';
+import { type HitRes, readHitRes, scrollPx, type StudioPin, unsent, whereText } from './flow.js';
 
 export type ReviewTool = 'try' | 'pick' | 'pin' | 'box';
 export interface ReviewHost {

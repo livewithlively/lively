@@ -1,16 +1,10 @@
-// 앱빌더 «배포 설정» 앱 폴더 줄(#4785)의 순수 규칙(web/lib/app-folder-text.ts) — 서버 칸 읽기 · 상태 조합별 문장 · 입력 검사 · 저장 알림 글.
-//  컴파일된 모듈(public/app/lib/app-folder-text.js)을 돌린다 — 빌드가 없으면 건너뛰고 그 사실을 적는다(CI 의 run-tests --build 가 돈다).
+// 앱빌더 «배포 설정» 앱 폴더 줄(#4785)의 순수 규칙(apps/builtin/builder/ui/folder.ts) — 서버 칸 읽기 · 상태 조합별 문장 · 입력 검사 · 저장 알림 글.
 //  이게 틀리면: 셀프호스트에서 걸리지도 않는 상한을 걸 수 있는 것처럼 보이거나, 정비가 멎은 날 낡은 쓰는 양 · «5분 안에 적용» 을
 //   지금 일처럼 말하거나, 상한을 낮춘 직후(아직 쓸 수 있는데) «가득 찼다» 고 말한다.
 import { strict as assert } from "node:assert";
-import { existsSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { loadAppModule } from "./app-ui-load.mjs";
 
-const root = join(dirname(fileURLToPath(import.meta.url)), "..");
-const mod = join(root, "public/app/lib/app-folder-text.js");
-if (!existsSync(mod)) { console.log("app-folder-text: 빌드 없음(public/app/lib/app-folder-text.js) — 건너뜀"); process.exit(0); }
-const T = await import(mod);
+const T = await loadAppModule("apps/builtin/builder/ui/folder.ts");
 
 let pass = 0, fail = 0;
 const check = (ok, name) => { if (ok) { pass++; console.log("ok  " + name); } else { fail++; console.error("FAIL  " + name); } };

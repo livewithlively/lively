@@ -1,5 +1,5 @@
 // 앱빌더 «배포 설정» 의 앱 폴더 줄(#4785 앱 v2-20) — 순수 규칙: 서버 칸 읽기 · 줄 문장 · 입력 검사 · 저장 알림 글.
-//  화면(web/v2/builder.ts folderRow)이 그리고, scripts/app-folder-text.test.mjs 가 상태 조합을 본다.
+//  화면(app.ts folderRow)이 그리고, scripts/app-folder-text.test.mjs 가 상태 조합을 본다.
 //  서버 칸은 apps/app-folder-quota.folderFields — 원하는 상한 · 걸린 상한 · 쓰는 양 · 잰 때 · 낡았나 · 단계 · 바꿀 수 있나 · 거나.
 
 /** 앱 폴더 상한의 최댓값(GiB) — 서버 apps/app-folder-quota.APP_FOLDER_LIMIT_MAX_GB · CP appfolderquota 와 같은 자. */

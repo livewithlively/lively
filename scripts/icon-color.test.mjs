@@ -13,12 +13,13 @@
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { loadAppModule } from "./app-ui-load.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const mod = process.env.ICON_COLOR_JS || join(root, "public/app/lib/icon-color.js");
 if (!existsSync(mod)) { console.log("icon-color: 빌드 없음(public/app/lib/icon-color.js) — 건너뜀"); process.exit(0); }
 const C = await import(mod);
-const SF = existsSync(join(root, "public/app/lib/studio-flow.js")) ? await import(join(root, "public/app/lib/studio-flow.js")) : null;
+const SF = await loadAppModule("apps/builtin/builder/ui/flow.ts");
 let pass = 0, fail = 0;
 const check = (ok, what, extra) => { if (ok) pass++; else { fail++; console.log("FAIL ", what, extra == null ? "" : JSON.stringify(extra)); } };
 const N = C.normHex || (() => "없음"), H = C.hsvToHex || (() => "없음"), V = C.hexToHsv || (() => "없음"), K = C.contrast || (() => 0), D = C.darkPair || (() => "없음"), L = C.tooLight || (() => "없음");
