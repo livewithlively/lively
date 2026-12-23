@@ -110,7 +110,7 @@ try {
   //  사용 기록 — 그 사람이 범위 밖 문서를 연 호출
   logToolCall({ tool: "knowledge_get", harness: "claude-code", actor: CAROL, args: { name: "swpx-hid" }, ok: true, durationMs: 5 });
   //  맥락 파이프라인 — 카테고리 붙이기 레인(미분류 지식을 본다) · 관리기 발견(있는 범위 밖 문서 · 지운 문서)
-  await registry.get("org_distiller_category_upsert").handler({ key: "swp-lane", label: "swp lane", enabled: true }, adminUser, wctx);
+  await registry.get("org_distill_duty_category_upsert").handler({ key: "swp-lane", label: "swp lane", enabled: true }, adminUser, wctx);
   const mgrId = Number((await q(`INSERT INTO org_manager(key,label,kind,enabled) VALUES('swp-mgr','swp','contradiction',true) RETURNING id`))[0].id);
   const fId = Number((await q(`INSERT INTO org_manager_finding(manager_id,kind,target_kind,target_ref,dedup_key,severity,summary,evidence) VALUES
     ($1,'contradiction','knowledge','swpx-hid','f1','warn','SWPX-FINDING-SUMMARY','SWPX-FINDING-EVIDENCE'),

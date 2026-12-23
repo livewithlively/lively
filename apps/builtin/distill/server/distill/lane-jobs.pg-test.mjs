@@ -34,7 +34,7 @@ const SYS = `${T}-sys`, SYS2 = `${T}-sys2`, SYS_FREE = `${T}-sys-free`;
 const JOB_A = `${T}-a`, JOB_B = `${T}-b`, JOB_PIN = `${T}-pin`, JOB_CLASSIFY = `${T}-classify`;
 const runner = { requester: `${T}-runner` };
 
-const upsertLane = ingestDistillersCapabilities.find((c) => c.name === "org_distiller_upsert");
+const upsertLane = ingestDistillersCapabilities.find((c) => c.name === "org_distill_duty_upsert");
 const cronRunNow = cronCapabilities.find((c) => c.name === "cron_run_now");
 const cronSet = cronCapabilities.find((c) => c.name === "cron_set");
 const run = (id) => cronRunNow.handler({ id });

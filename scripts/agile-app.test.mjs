@@ -1,11 +1,11 @@
-// 「애자일」 앱(#5975) — 화면이 보여 주는 묶음 · 날짜 · 줄 다듬기 · 같은 일 알아보기 · 붙여 넣은 글 읽기 · 슬랙 글(web/lib/agile-model.ts)을 값으로, 셸 배선을 소스로 잰다.
-//  화면은 두 파일이다 — web/v2/agile.ts(들머리 · 계획) · web/v2/agile-sr.ts(틀 · 스크럼 · 회고, 원준의 «스크럼 · 회고» 앱에서 옮김 #5918).
+// 「애자일」 앱(#5975) — 화면이 보여 주는 묶음 · 날짜 · 줄 다듬기 · 같은 일 알아보기 · 붙여 넣은 글 읽기 · 슬랙 글(apps/builtin/agile/shared/model.ts)을 값으로, 셸 배선을 소스로 잰다.
+//  화면은 두 파일이다 — apps/builtin/agile/ui/app.ts(들머리 · 계획) · apps/builtin/agile/ui/scrum-retro.ts(틀 · 스크럼 · 회고, 원준의 «스크럼 · 회고» 앱에서 옮김 #5918).
 //  실행: npm run build:web && node scripts/agile-app.test.mjs
 //
 //  V: 사양 엣지 표 한 행 = 단언 하나 이상(행 이름이 단언 이름 앞에 붙는다).
-//  W: 배선 — 시험이 빌드 산출물의 그 모듈을 실제로 불렀나 · 화면이 이 셈을 모듈에서 가져다 쓰나(화면에 사본이 없나).
+//  W: 배선 — 시험이 그 모듈을 실제로 불렀나 · 화면이 이 셈을 모듈에서 가져다 쓰나(화면에 사본이 없나).
 //  S: 셸 배선 — 앱 표 · 빌트인 패키지 · 렌더러 목록 · 셸 대장 · 라우터 · 사이드바 · 스위치 · CSS 링크 · 화면이 부르는 주소가 서버 정의에 있나.
-//  ⚠ 단언을 하나씩 끝까지 센다(첫 실패에서 멈추지 않는다). 변이(빌드 산출물의 셈을 일부러 망가뜨린 판)로 빨간불을 먼저 봤다 —
+//  ⚠ 단언을 하나씩 끝까지 센다(첫 실패에서 멈추지 않는다). 변이(셈을 일부러 망가뜨린 판)로 빨간불을 먼저 봤다 —
 //   월요일 셈 · 월요일의 직전 영업일 · 사람별 차례 · 맨 앞 세부 항목 · 넘길 후보의 끝낸 줄 · 세부 항목을 센 비율 · 렌더러 목록에서 뺀 판.
 //   #6639(우선순위 알약 · 백로그): 보통 알약 시험(Q0 · Q4)은 고치기 전 코드에서 빨간불을 먼저 봤고, 새 셈은 변이 13개로 봤다 —
 //   보통 알약을 뺀 판 · 높음 색조 · 묶음 안 차례 · 모르는 우선순위 · 함께 하는 쪽 거르기 · 낱말 하나만 맞는 글 찾기 · 높음을 안 센 수 ·
@@ -22,6 +22,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { inspect, isDeepStrictEqual } from "node:util";
+import { loadAppModule } from "./app-ui-load.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const read = (p) => { try { return readFileSync(join(root, p), "utf8"); } catch { return ""; } };
@@ -34,20 +35,20 @@ const eq = (got, want, name) => ok(isDeepStrictEqual(got, want), name, got);
 
 // ───────────────────────── W. 배선 ─────────────────────────
 let M = null, loadErr = "";
-//  빌드 산출물을 부른다(AGILE_MODEL_JS 는 변이 시험이 망가뜨린 사본을 가리킬 때만 준다).
-try { M = await import(pathToFileURL(process.env.AGILE_MODEL_JS || join(root, "public/app/lib/agile-model.js")).href); } catch (e) { loadErr = String(e && e.message); }
-ok(!!M, "W0 셈이 잎 모듈(lib/agile-model.ts)에 있고 빌드 산출물로 불린다", loadErr);
-const SRC = read("web/lib/agile-model.ts"), UI = code(read("web/v2/agile.ts") + "\n" + read("web/v2/agile-sr.ts"));
+//  소스를 묶어 부른다(AGILE_MODEL_JS 는 변이 시험이 망가뜨린 사본을 가리킬 때만 준다).
+try { M = process.env.AGILE_MODEL_JS ? await import(pathToFileURL(process.env.AGILE_MODEL_JS).href) : await loadAppModule("apps/builtin/agile/shared/model.ts"); } catch (e) { loadErr = String(e && e.message); }
+ok(!!M, "W0 셈이 화면 없는 모듈(shared/model.ts)에 있고 혼자 불린다", loadErr);
+const SRC = read("apps/builtin/agile/shared/model.ts"), UI = code(read("apps/builtin/agile/ui/app.ts") + "\n" + read("apps/builtin/agile/ui/scrum-retro.ts"));
 if (M) {
   const exported = [...SRC.matchAll(/^export (?:async )?(?:function|const) ([A-Za-z_0-9]+)/gm)].map((m) => m[1]);
-  ok(exported.length >= 20 && exported.every((n) => n in M), "W0 소스가 내보내는 이름이 빌드 산출물에 전부 있다(낡은 빌드가 아니다)", exported.filter((n) => !(n in M)));
+  ok(exported.length >= 20 && exported.every((n) => n in M), "W0 소스가 내보내는 이름을 전부 불렀다", exported.filter((n) => !(n in M)));
   const used = ["boardGroups", "peopleGroups", "goalGroups", "progressText", "cycleProgress", "prevBusinessDay", "weekDays", "mondayOf", "addDays", "statusTone", "sessionPromptFor", "slackScrumRows",
     "itemOfLine", "linesOfItems", "simText", "bizBetween", "parseLines", "scrumParts", "scrumSlackText", "scrumSlackHtml", "retroSlackText", "retroSlackHtml", "KPT_SECS", "SIM", "C_SIM", "reopenPlan", "nextCycleOf",
     "priorityPill", "backlogFilter", "backlogCounts", "backlogMove", "openCycles", "pickTargetCycle",
     "backlogStackers", "stackerOf", "backlogUseLanes", "backlogAge", "stackedDay", "backlogSumKey", "mmdd",
     "itemDraftOf", "blankDraft", "draftChanges", "draftProblem", "draftBody", "newItemBody", "putInBody", "removeItemBody", "restoreItemBody", "closeVerdict", "stepItems", "planOrder", "itemStale", "rebaseDraft",
     "statusChoices", "itemHasMore", "ownerToken", "DRAFT_LABEL", "askSpec", "askDest"];
-  const imp = [...UI.matchAll(/import \{([\s\S]*?)\} from '\.\.\/lib\/agile-model\.js'/g)].map((m) => m[1]).join(",");
+  const imp = [...UI.matchAll(/import \{([\s\S]*?)\} from '\.\.\/shared\/model\.js'/g)].map((m) => m[1]).join(",");
   ok(used.every((n) => new RegExp(`\\b${n}\\b`).test(imp)), "W0 화면이 셈을 모듈에서 가져온다", used.filter((n) => !new RegExp(`\\b${n}\\b`).test(imp)));
   const copies = [...used, "coreText", "cleanSlack", "itemGroups", "listText", "listHtml", "escHtml", "cleanLines", "ownerArg"];
   ok(!copies.some((n) => new RegExp(`(?:function|const|let|var) ${n}\\b`).test(UI)), "W0 화면에 같은 이름의 사본이 없다(옮겨 온 앱의 셈도 모듈로 갔다)", copies.filter((n) => new RegExp(`(?:function|const|let|var) ${n}\\b`).test(UI)));
@@ -190,7 +191,7 @@ if (M) {
   eq(M.parseLines(M.retroSlackText(kpt)).map((x) => [x.head, x.l]), [["keep", 0], [null, 1], [null, 1], ["problem", 0], ["try", 0], [null, 1]], "K4 복사한 회고 글을 다시 붙여 넣으면 칸 제목과 단을 그대로 알아본다");
   ok(M.retroSlackHtml(kpt).includes("<li><b>Problem — 아쉬웠거나 막혔던 것</b></li>") && M.retroSlackHtml(kpt).includes("<ul><li>가<ul><li>세부</li></ul></li></ul>"), "K5 회고 서식 글 — 빈 칸은 제목만 · 세부는 안쪽 목록", M.retroSlackHtml(kpt));
   // ───────── #6639 우선순위 알약 · 백로그 (사양 엣지 표 — 한 행 = 단언 하나 이상) ─────────
-  //  새 셈이 빌드 산출물에 없으면(고치기 전 코드) 여기서 빨간불이 나고 아래 값 단언은 건너뛴다.
+  //  새 셈이 모듈에 없으면(고치기 전 코드) 여기서 빨간불이 나고 아래 값 단언은 건너뛴다.
   const NEW = ["priorityPill", "backlogFilter", "backlogCounts", "backlogMove", "openCycles", "pickTargetCycle", "backlogStackers", "stackerOf", "backlogUseLanes", "backlogAge", "stackedDay", "backlogSumKey", "mmdd"];
   ok(NEW.every((n) => typeof M[n] === "function"), "Q0 우선순위 알약 · 백로그의 셈이 모듈에 있다", NEW.filter((n) => typeof M[n] !== "function"));
   if (NEW.every((n) => typeof M[n] === "function")) {
@@ -323,21 +324,19 @@ if (M) {
   ok(/agile: \{ kind: "app", appId: "agile"/.test(code(read("web/v2/shell-surfaces.ts"))), "S4 셸 대장 — #/agile 은 앱 agile 의 화면");
   const MAIN = code(read("web/v2/main.ts"));
   const branch = (MAIN.match(/else if \(page === 'agile'\) \{[\s\S]*?\n {4}\} else if/) || [""])[0];
-  ok(/ensureSingletonAppInstance\('agile'/.test(branch) && /await renderAgileApp\(tab\.center, segs, params\)/.test(branch) && /markActive\('agile'\)/.test(branch) && /featureOn\('agile'\)/.test(branch) && !/agent_record/.test(branch),
+  ok(/ensureSingletonAppInstance\('agile'/.test(branch) && /void openAppScreen\(tab\.center, 'agile',/.test(branch) && /markActive\('agile'\)/.test(branch) && /featureOn\('agile'\)/.test(branch) && !/agent_record/.test(branch),
     "S5 라우터 — #/agile 갈래가 스위치를 보고 인스턴스를 확보하고 화면을 그린다", branch.slice(0, 80));
   ok(/agile: '#\/agile'/.test(MAIN), "S5 앱 인스턴스의 정본 주소가 #/agile");
   ok(/s0 === 'agile'/.test(code(read("web/lib/side-owner.ts"))), "S6 사이드바의 주인 판정이 #/agile 을 안다");
   const SEED = code(read("src/apps/seed.ts")), SWITCH = code(read("src/capabilities/record-switch.ts"));
   ok(/\[AGILE_APP_ID\]: agileEnabled/.test(SEED) && /only: \[AGENT_RECORD_APP_ID, AGILE_APP_ID\]/.test(SWITCH), "S6 빌트인 패키지는 제 스위치에 묶이고(#6666 — 에이전트를 모두에게 켜도 이 앱은 쓰기로 한 곳에만), 켜는 그 자리에서 함께 깔린다");
-  const AGILE_UI = code(read("web/v2/agile.ts"));
+  const AGILE_UI = code(read("apps/builtin/agile/ui/app.ts"));
   ok(/if \(!featureOn\('agile'\)\) \{/.test(AGILE_UI) && !/featureOn\('agent_record'\)/.test(AGILE_UI), "S7 주소로 곧장 들어와도 제 스위치를 본다");
-  const HTML = read("public/index.html");
-  ok(HTML.indexOf("styles/41-agile.css") > HTML.indexOf("styles/39-ds3.css") && HTML.indexOf("styles/39-ds3.css") > 0, "S7 스타일이 3판 토큰 뒤에 걸린다");
-  const CSS = read("public/styles/41-agile.css").replace(/\/\*[\s\S]*?\*\//g, "");
+  const CSS = read("apps/builtin/agile/ui/agile.css").replace(/\/\*[\s\S]*?\*\//g, "");
   ok(CSS.length > 2000 && !/#[0-9a-fA-F]{3,8}\b/.test(CSS) && !/rgba?\(|hsla?\(/.test(CSS), "S7 화면 스타일은 색을 직접 적지 않고 토큰만 쓴다", (CSS.match(/#[0-9a-fA-F]{3,8}\b|(?:rgb|hsl)a?\([^)]*\)/g) || []).slice(0, 5));
   //  이름이 셸과 부딪치지 않게 — 화면의 모든 규칙이 aj- 이름 아래에 있다(옮겨 온 앱의 .card · .chip · .seg 가 셸 것을 덮지 않는다).
   const sels = [...CSS.replace(/@(?:container|media|supports)[^{]*\{/g, "").matchAll(/(^|\})\s*([^{}@]+)\{/g)].map((m) => m[2].trim()).filter((x) => x && !/^(from|to|\d+%)/.test(x));
-  const loose = sels.flatMap((x) => x.split(",")).map((x) => x.trim()).filter((x) => !/\.aj-/.test(x) && !/^:root/.test(x));
+  const loose = sels.flatMap((x) => x.replace(/\([^()]*\)/g, "").split(",")).map((x) => x.trim()).filter((x) => !/\.aj-/.test(x) && !/^:root/.test(x));
   ok(sels.length > 200 && !loose.length, "S7 모든 선택자가 aj- 이름을 품는다(셸 이름과 부딪치지 않는다)", loose.slice(0, 5));
 
   //  화면이 부르는 주소가 서버의 도구 정의(record-spec)에 같은 방법으로 있다 — 주소 이름을 한쪽만 바꾸면 여기서 빨간불.
@@ -356,7 +355,7 @@ if (M) {
   ok(!!pkg && planTools.every((t) => pkg.permissions?.tools?.includes(t)), "S9 빌트인 패키지의 도구 목록에 계획 도구 열이 다 있다", pkg && planTools.filter((t) => !pkg.permissions?.tools?.includes(t)));
   //  계획 항목에서 세션 열기 — 세션은 홈 입력창과 같은 길(spawnSession)로 열고, 그 프로젝트를 «이 항목에서 연 세션» 으로 잇는다.
   const sess = (UI.match(/async function openItemSession[\s\S]*?\n\}/) || [""])[0];
-  ok(/import \{[^}]*\bspawnSession\b[^}]*\} from '\.\/quick-session\.js'/.test(UI) && /spawnSession\(sessionPromptFor\(x\), \{ projectName: x\.statement, \.\.\.\(typeof node === 'string' \? \{ node \} : \{\}\) \}\)/.test(sess)
+  ok(/import \{[^}]*\bspawnSession\b[^}]*\} from '@lively\/shell'/.test(UI) && /spawnSession\(sessionPromptFor\(x\), \{ projectName: x\.statement, \.\.\.\(typeof node === 'string' \? \{ node \} : \{\}\) \}\)/.test(sess)
     && /pickRunNode\(b, /.test(sess) && /if \(node === null/.test(sess)
     && /\/links`, \{ add_project_ids: \[pid\], via: 'session' \}/.test(sess) && /location\.hash = '#\/s\/'/.test(sess) && /openItemSession\(/.test(UI.replace(sess, "")),
     "S10 서랍의 «이 항목으로 세션 열기» — 홈과 같은 길로 세션을 열고(항목 이름의 프로젝트 · #6023 먼저 실행 컴퓨터를 묻고 그만두면 멈춘다) 그 프로젝트를 via session 으로 이은 뒤 그 세션으로 간다", sess.slice(0, 200));
@@ -487,14 +486,14 @@ if (M) {
       "HM2 목적 · 실행 · 스크럼 줄 · 몇 주기째 · 복사해 온 항목 가운데 하나라도 있으면 펼친 채 연다");
   });
 
-  const SR = code(read("web/v2/agile-sr.ts"));
+  const SR = code(read("apps/builtin/agile/ui/scrum-retro.ts"));
   const bare = [...SR.matchAll(/(?:\$|querySelector(?:All)?)\(\s*'([^']*)'/g)].map((m) => m[1]).filter((q) => /[#.][A-Za-z]/.test(q) && /[#.](?!aj-)[A-Za-z]/.test(q.replace(/\[[^\]]*\]/g, "")));
   ok(SR.length > 10000 && !bare.length, "S12 옮겨 온 화면이 찾는 이름(#id · .class)은 모두 aj- 를 단다", bare.slice(0, 8));
 
   ok(!/importedMark|importedLink|옮겨 옴/.test(UI) && !/\.aj-imp\b/.test(CSS) && /imported_from/.test(UI), "S11(E18) «옮겨 옴» 칩이 어디에도 없다(원준 2026-12-09) — 옮겨 온 표는 자료로만 읽는다",
     [UI.match(/importedMark|importedLink|옮겨 옴/g), CSS.match(/\.aj-imp\b/g)]);
   //  E17 — 팀 보기 동그라미: 내 줄만 버튼(눌러서 끝냄), 남의 줄은 그림. 요일별 칸 · 고른 날 칸 둘 다.
-  const SRC_SR = code(read("web/v2/agile-sr.ts"));
+  const SRC_SR = code(read("apps/builtin/agile/ui/scrum-retro.ts"));
   const tg = (SRC_SR.match(/function ownToggle[\s\S]*?\n\}/) || [""])[0];
   ok(/return isMe\(m\) \? function \(n: number\) \{ toggleScrumItem\(m, day, 'plan', n\); \} : null;/.test(tg)
     && (SRC_SR.match(/mark: 'status', fold: true(?:, flow: flow)?, toggle: ownToggle\(m, d\)/g) || []).length === 2,
@@ -536,7 +535,7 @@ if (M) {
   eq(M.nextCycleOf(me, [me, cy(9, "2026-12-14", "2026-12-20", "closed")])?.id, 9, "B7 닫힌 뒤 주기도 고른다(서버가 거절하고 그 까닭을 보인다)");
 
   //  배선 — 화면이 위 셈을 실제로 쓰고, 닫기는 서랍 한 곳에서만 한다
-  const PL = code(read("web/v2/agile.ts"));
+  const PL = code(read("apps/builtin/agile/ui/app.ts"));
   const fnOf = (src, name) => (src.match(new RegExp(`(?:async )?function ${name}\\([\\s\\S]*?\\n\\}`)) || [""])[0];
   const closeD = fnOf(PL, "closeModal"), reopenD = fnOf(PL, "reopenModal"), reopen = fnOf(PL, "reopenCycle");
   const closePosts = [...PL.matchAll(/status: 'closed'/g)].length;
@@ -554,7 +553,7 @@ if (M) {
   const ord = [at(/class: 'aj-bar' \}, cycleNav\(/), at(/aj-pl-focus/), at(/aj-pl-sum/), at(/aj-pl-viewbar/), at(/tableView\(items\)/)];
   ok(ord.every((v, k) => v < Infinity && (k === 0 || ord[k - 1] < v)), "P5 계획 칸 차례: 주기 줄 → 집중할 것 → 한눈에 → 보기 고르기 → 보기", ord);
   //  보드 칸에 색을 칠하지 않는다(스크럼 팀 보기와 같은 종이)
-  const plCss = (read("public/styles/41-agile.css").match(/\.aj-pl-col[^{]*\{[^}]*\}/g) || []).join("\n");
+  const plCss = (read("apps/builtin/agile/ui/agile.css").match(/\.aj-pl-col[^{]*\{[^}]*\}/g) || []).join("\n");
   ok(plCss.length > 50 && !/border-top-color|border-top-width/.test(plCss), "P6 보드 칸에 윗선 색을 칠하지 않는다", plCss.match(/[^\n]*border-top[^\n]*/)?.[0]);
   //  회고 — 한 쪽(내 회고 · 곁 · 팀 회고). 팀 회고는 스크럼 팀 보기의 판, 내 회고는 «오늘 스크럼» 판의 칸
   //  원준 2026-12-11 «회고도 스크럼이랑 똑같이 팀 보기랑 내 회고 쓰기 이렇게 두 개로» — 예전 R4(가르지 않는다)를 뒤집는다
@@ -575,7 +574,7 @@ if (M) {
     "BL1 탭 차례: 계획 · 스크럼 · 회고 · 백로그(백로그가 회고보다도 오른쪽)");
   ok(/function navTab\(t: string\): void \{ location\.hash = '#\/agile' \+ \(t === 'plan' \? '' : '\/' \+ t\); \}/.test(SR), "BL1 #/agile 의 기본 화면은 계획 · 백로그는 #/agile/backlog");
   const app = fnOf(PL, "renderAgileApp"), show = fnOf(SR, "showAgile");
-  ok(/seg1 === 'backlog' \? 'backlog'/.test(app) && /renderBacklog: async \(host, p\) =>/.test(app), "BL2 들머리가 backlog 탭을 고르고 백로그 그리기를 틀에 넘긴다", app.match(/const tab[^\n]*/)?.[0]);
+  ok(/const tab = tabOf\(segs\);/.test(app) && /t === 'backlog'/.test(fnOf(PL, "tabOf")) && /renderBacklog: async \(host, p\) =>/.test(app), "BL2 들머리가 backlog 탭을 고르고 백로그 그리기를 틀에 넘긴다", app.match(/const tab[^\n]*/)?.[0]);
   ok(/if \(tab === 'backlog'\) \{ await hooks\.renderBacklog\(\$\('#aj-backlogView'\), params\);/.test(show) && /if \(tab === 'plan'\) \{ await hooks\.renderPlan\(\$\('#aj-planView'\), params\);/.test(show),
     "BL2 틀이 backlog 일 때 백로그 칸에, plan 일 때 계획 칸에 그린다", show.slice(-400));
   ok(/\$\('#aj-backlogView'\)\.hidden = !backlog;/.test(ra) && /\$\('#aj-retroView'\)\.hidden = scrum \|\| own \|\| !S\.loaded;/.test(ra) && /if \(own \|\| !S\.loaded\)/.test(ra), "BL3 백로그 칸은 백로그 탭에서만 보이고 스크럼 · 회고 칸은 그때 숨는다", ra.slice(0, 200));
@@ -607,9 +606,9 @@ if (M) {
   const up = fnOf(SR, "raiseToBacklog");
   ok(/post\('\/api\/ui\/record\/plan\/items', \{ statement: statement, owner: \{ none: true \}, detail_md: from \}\)/.test(up) && !/cycle_id/.test(up) && !/S\.me/.test(up) && /toast\('백로그에 올렸어요', '백로그에서 보기', function \(\) \{ navTab\('backlog'\); \}\)/.test(up),
     "BL11 «백로그에 올리기» 는 주기 없는 계획 항목을 맡은 쪽 없이 적고(쌓은 사람 = 누른 사람 · 서버가 적는다) 알림에 [백로그에서 보기]", up.slice(0, 240));
-  const blCss = read("public/styles/41-agile.css");
+  const blCss = read("apps/builtin/agile/ui/agile.css");
   ok(/\.aj-page #aj-backlogView \{/.test(blCss) && /\.aj-bl-pickbar/.test(blCss) && /\.aj-bl-card/.test(blCss) && /\.aj-bl-lane \{/.test(blCss) && /\.aj-bl-lanel > \.aj-bl-card \{ flex: 0 0 262px; width: 262px;/.test(blCss) && /\.aj-bl-lane \{ display: grid; grid-template-columns: 228px minmax\(0, 1fr\);/.test(blCss),
-    "BL12 백로그의 새 부품은 aj-bl-* 이름으로 41-agile.css 에 있다(사람별 줄: 머리 228px · 카드 262px 고정)");
+    "BL12 백로그의 새 부품은 aj-bl-* 이름으로 agile.css 에 있다(사람별 줄: 머리 228px · 카드 262px 고정)");
   ok(!/\.aj-bl-(group|groups|gh|rows|row|grip|body|drophint|add|none)\b/.test(blCss), "BL12 더는 안 쓰는 우선순위 묶음의 규칙(aj-bl-group · gh · rows · row · grip …)은 지웠다", blCss.match(/[^\n]*\.aj-bl-(group|groups|gh|rows|row|grip|body|drophint|add|none)\b[^\n]*/)?.[0]);
   // ───────── #6639 고친 안(2026-12-21) — 쌓은 사람별 칸 · 한눈에 보기 스위치 · 서랍 ─────────
   ok(!/backlogGroups|backlogOwners|NO_OWNER|맡은 쪽으로 거르기|맡은 쪽 모두|aj-bl-group|aj-bl-grip|aj-bl-row\b/.test(PL), "BL13 우선순위 묶음과 맡은 쪽 거르기는 화면에서 뺐다", PL.match(/[^\n]*(backlogGroups|backlogOwners|NO_OWNER|맡은 쪽으로 거르기|aj-bl-group|aj-bl-grip)[^\n]*/)?.[0]?.slice(0, 160));
@@ -641,7 +640,7 @@ if (M) {
   ok(/if \(mine !== blSeq\) return;\n\s*lastBlSig = sig;/.test(rb) && (rb.match(/lastBlSig = sig;/g) || []).length === 1, "BL25 읽은 서명은 그린 판만 남긴다(뒤 판에 밀려 못 그린 판이 남기면 조용한 다시 읽기가 건너뛴다)");
   ok(/if \(tab !== 'backlog'\) \{ blWatch\?\.disconnect\(\); blWatch = null; \}/.test(app) && /blWatch\?\.disconnect\(\);\s*blWatch = null;\s*if \(onResize\)/.test(rb), "BL26 폭 지켜보기(ResizeObserver)는 다시 그릴 때와 백로그를 떠날 때 놓는다");
   // ───────── #6639 항목 모달 — 서랍 → 가운데 모달 · 고치고 저장(배선) ─────────
-  const mdCss = read("public/styles/41-agile.css");
+  const mdCss = read("apps/builtin/agile/ui/agile.css");
   const mp = fnOf(PL, "modalPanel"), mb = fnOf(PL, "modalBack"), imf = fnOf(PL, "itemModalFor"), sd = fnOf(PL, "sendDraft"), sk = fnOf(PL, "swapKids");
   ok(!/aj-pl-(drawer|back|dh|db|df|ds|dsub|title-in|stline|acts|withbox)\b/.test(PL + mdCss) && !/function (drawer|itemDrawer|cycleDrawer|copyDrawer|closeDrawer|reopenDrawer)\b/.test(PL), "MD1 오른쪽 서랍과 그 규칙(aj-pl-drawer · back · dh · db · df · ds …)은 지웠다",
     (PL + mdCss).match(/[^\n]*aj-pl-(drawer|back|dh|db|df|ds|dsub|title-in|stline|acts|withbox)\b[^\n]*/)?.[0]?.slice(0, 160));
@@ -742,8 +741,8 @@ if (M) {
   const mdText = [...PL.slice(PL.indexOf("function trapTab"), PL.indexOf("let planSeq = 0")).matchAll(/'[^'\n]*'|`[^`\n]*`|"[^"\n]*"/g)].map((m) => m[0]).join("\n");
   ok(mdText.length > 2000 && !/—/.test(mdText), "MD21 모달의 문구에 줄표(—)를 쓰지 않는다", mdText.match(/[^\n]*—[^\n]*/)?.[0]?.slice(0, 120));
   ok(/\.aj-md-(title|props|detail|more|band|menu|foot|fr|dirty)\b/.test(mdCss) && ["aj-md-title", "aj-md-props", "aj-md-detail", "aj-md-more", "aj-md-band", "aj-md-menu", "aj-md-foot", "aj-md-dirty", "aj-md-with", "aj-md-nav", "aj-md-ask", "aj-md-askback", "aj-md-askf", "aj-md-askr", "aj-md-del", "aj-md-err", "aj-md-menuw"].every((c) => new RegExp(`\\.${c}\\b`).test(mdCss) && new RegExp(`\\b${c}\\b`).test(PL)),
-    "MD22 새 부품은 aj-md-* 이름으로 41-agile.css 에 있고 화면이 그 이름을 쓴다");
-  ok(!/aj-md|itemModalFor|openNewItem/.test(SR), "MD23 스크럼 · 회고(agile-sr.ts)는 모달을 모른다(손대지 않았다)");
+    "MD22 새 부품은 aj-md-* 이름으로 agile.css 에 있고 화면이 그 이름을 쓴다");
+  ok(!/aj-md|itemModalFor|openNewItem/.test(SR), "MD23 스크럼 · 회고(scrum-retro.ts)는 모달을 모른다(손대지 않았다)");
   const srv = read("src/v6/record/tools-plan.ts");
   ok(/created_by: r\.created_by, created_at: r\.created_at, updated_at: r\.updated_at,/.test(fnOf(srv, "itemViews")), "BL23 서버의 계획 항목 응답이 created_by 곁에 created_at 을 싣는다");
   ok(!/—/.test([...PL.slice(PL.indexOf("async function renderBacklog")).matchAll(/'[^'\n]*'|`[^`\n]*`/g)].map((m) => m[0]).join("\n")), "BL24 백로그 화면의 문구에 줄표(—)를 쓰지 않는다");

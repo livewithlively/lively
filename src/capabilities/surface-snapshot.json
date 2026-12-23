@@ -833,7 +833,7 @@
   "rest": [
    "POST /api/ui/org/runtime-config"
   ],
-  "input_hash": "8d007fb0cba826c8"
+  "input_hash": "b5676db5d5bcb48d"
  },
  {
   "name": "org_context_job_runner_fill",
@@ -1194,7 +1194,7 @@
   "rest": [
    "POST /api/ui/org/pipeline/run-now"
   ],
-  "input_hash": "d9df0adf5218ea95"
+  "input_hash": "29a042632a68d165"
  },
  {
   "name": "org_collector_discover",
@@ -1384,7 +1384,7 @@
   "rest": [
    "POST /api/ui/me/connect/open"
   ],
-  "input_hash": "1d1028694781b58c"
+  "input_hash": "a149a91e1e7e5aed"
  },
  {
   "name": "session_connect_step",
@@ -3853,7 +3853,7 @@
   "rest": [
    "POST /api/ui/cron/:id/run"
   ],
-  "input_hash": "7e3dfb45ed67a0f0"
+  "input_hash": "a726304aa9c5e20c"
  },
  {
   "name": "cron_run_plan",
@@ -3981,7 +3981,7 @@
   "mcp": true,
   "mutates": true,
   "rest": [],
-  "input_hash": "d25f2100849469c1"
+  "input_hash": "0e90d9f581850e4f"
  },
  {
   "name": "session_resources",
@@ -6556,6 +6556,26 @@
   "input_hash": "71e7ede6ba6d5af4"
  },
  {
+  "name": "run_place",
+  "scope": null,
+  "mcp": true,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/runs/:ref/place"
+  ],
+  "input_hash": "038578c6cde40178"
+ },
+ {
+  "name": "run_move",
+  "scope": null,
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/runs/:ref/place"
+  ],
+  "input_hash": "7ebe47347ad9faa1"
+ },
+ {
   "name": "run_list",
   "scope": null,
   "mcp": true,
@@ -7566,7 +7586,17 @@
   "input_hash": "b2b9eb17cd2ae550"
  },
  {
-  "name": "org_distiller_list",
+  "name": "org_distill_agent_set",
+  "scope": "admin",
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/org/distillers/agent"
+  ],
+  "input_hash": "6c4e5f89e55ad8ab"
+ },
+ {
+  "name": "org_distill_duty_list",
   "scope": "memory",
   "mcp": true,
   "mutates": false,
@@ -7576,17 +7606,17 @@
   "input_hash": "6c9f16e97bc4049d"
  },
  {
-  "name": "org_distiller_upsert",
+  "name": "org_distill_duty_upsert",
   "scope": "memory",
   "mcp": true,
   "mutates": true,
   "rest": [
    "POST /api/ui/org/distillers"
   ],
-  "input_hash": "87c86c26dc67641f"
+  "input_hash": "de8aa4284004cc8b"
  },
  {
-  "name": "org_distiller_remove",
+  "name": "org_distill_duty_remove",
   "scope": "memory",
   "mcp": true,
   "mutates": true,
@@ -7596,17 +7626,17 @@
   "input_hash": "8280322bfa676096"
  },
  {
-  "name": "org_distiller_requeue",
+  "name": "org_distill_duty_requeue",
   "scope": "memory",
   "mcp": true,
   "mutates": true,
   "rest": [
    "POST /api/ui/org/distillers/requeue"
   ],
-  "input_hash": "6788931395cccc4b"
+  "input_hash": "2c65e6d9152d8d6e"
  },
  {
-  "name": "org_distiller_preview",
+  "name": "org_distill_duty_preview",
   "scope": "memory",
   "mcp": true,
   "mutates": false,
@@ -7614,20 +7644,20 @@
    "GET /api/ui/org/distillers/preview",
    "POST /api/ui/org/distillers/preview"
   ],
-  "input_hash": "d459e6057624b71e"
+  "input_hash": "11915653f3d0c6c1"
  },
  {
-  "name": "org_distiller_tune",
+  "name": "org_distill_duty_tune",
   "scope": "memory",
   "mcp": true,
   "mutates": true,
   "rest": [
    "POST /api/ui/org/distillers/tune"
   ],
-  "input_hash": "bdebee72196a940a"
+  "input_hash": "e3ddfae699cfd244"
  },
  {
-  "name": "org_distiller_local_ensure",
+  "name": "org_distill_duty_local_ensure",
   "scope": "memory",
   "mcp": true,
   "mutates": true,
@@ -7637,7 +7667,7 @@
   "input_hash": "331ca51692372057"
  },
  {
-  "name": "org_distiller_figma_ensure",
+  "name": "org_distill_duty_figma_ensure",
   "scope": "memory",
   "mcp": true,
   "mutates": true,
@@ -7647,7 +7677,7 @@
   "input_hash": "331ca51692372057"
  },
  {
-  "name": "org_distiller_zotero_ensure",
+  "name": "org_distill_duty_zotero_ensure",
   "scope": "memory",
   "mcp": true,
   "mutates": true,
@@ -7674,7 +7704,7 @@
   "rest": [
    "POST /api/ui/org/distillers/trial"
   ],
-  "input_hash": "a551ba9030920e84"
+  "input_hash": "cb2ef26f1f8d1cf6"
  },
  {
   "name": "org_distill_trial_get",
@@ -7688,7 +7718,7 @@
   "input_hash": "6c857610b96eeebe"
  },
  {
-  "name": "org_distiller_category_list",
+  "name": "org_distill_duty_category_list",
   "scope": "memory",
   "mcp": false,
   "mutates": false,
@@ -7698,7 +7728,7 @@
   "input_hash": "6c9f16e97bc4049d"
  },
  {
-  "name": "org_distiller_category_upsert",
+  "name": "org_distill_duty_category_upsert",
   "scope": "memory",
   "mcp": true,
   "mutates": true,
@@ -7708,24 +7738,24 @@
   "input_hash": "5ab4446c8bac7bc6"
  },
  {
-  "name": "org_distiller_category_preview",
+  "name": "org_distill_duty_category_preview",
   "scope": "memory",
   "mcp": true,
   "mutates": false,
   "rest": [
    "GET /api/ui/org/classifiers/preview"
   ],
-  "input_hash": "a15dad16e11f968e"
+  "input_hash": "f90090a057fc2321"
  },
  {
-  "name": "org_distiller_category_remove",
+  "name": "org_distill_duty_category_remove",
   "scope": "memory",
   "mcp": true,
   "mutates": true,
   "rest": [
    "POST /api/ui/org/classifiers/remove"
   ],
-  "input_hash": "589d046b4b89dee1"
+  "input_hash": "55fc6ff1ef7f4758"
  },
  {
   "name": "org_classifier_list",

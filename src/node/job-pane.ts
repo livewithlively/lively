@@ -6,9 +6,11 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { BOOT_SOURCE, JOB_BOOT_ENV, JOB_DIR_ENV, JOB_ID_ENV, JOB_PORT_ENV, JOB_WS_ENV } from "../agent-jobs/runner.js";
+import { BOOT_SOURCE, JOB_BOOT_ENV, JOB_DIR_ENV, JOB_HARNESS_ENV, JOB_ID_ENV, JOB_PORT_ENV, JOB_WS_ENV } from "../agent-jobs/runner.js";
 import { tmux } from "../terminal/tmux-exec.js";
-import { PANE_LOCALE } from "../terminal/catalog.js";
+import { PANE_LOCALE, seatArgv } from "../terminal/catalog.js";
+import { winLaunchFs } from "../terminal/sessions.js";
+import { resolveWinLaunchArgv } from "../terminal/win-launch.js";
 import { SESSION_KIND_ENV } from "../sessions/session-kind.js";
 
 export interface JobPaneInput {
@@ -38,13 +40,20 @@ const srv = http.createServer((q, r) => {
 });
 srv.listen(0, "127.0.0.1", () => {
   // 이 판 프로세스의 환경이다(노드 에이전트의 것이 아니다) — 부트가 읽고 지운다. 명령줄 · 처음 환경에 없으니 프로세스 목록에도 보이지 않는다.
-  for (const [k, v] of [["${JOB_ID_ENV}", String(C.jobId)], ["${JOB_BOOT_ENV}", C.boot], ["${JOB_PORT_ENV}", String(srv.address().port)], ["${JOB_DIR_ENV}", C.dir], ["${JOB_WS_ENV}", C.workspace]]) if (v) process.env[k] = v;
+  for (const [k, v] of [["${JOB_ID_ENV}", String(C.jobId)], ["${JOB_BOOT_ENV}", C.boot], ["${JOB_PORT_ENV}", String(srv.address().port)], ["${JOB_DIR_ENV}", C.dir], ["${JOB_WS_ENV}", C.workspace], ["${JOB_HARNESS_ENV}", C.harness && JSON.stringify(C.harness)]]) if (v) process.env[k] = v;
   new Function("require", C.source)(require);
 });
 `;
 
-export interface JobPaneDeps { tmux(args: string[]): Promise<unknown>; home: string; node: string; now(): number }
-const live = (): JobPaneDeps => ({ tmux, home: os.homedir(), node: process.execPath, now: () => Date.now() });
+export interface JobPaneDeps {
+  tmux(args: string[]): Promise<unknown>; home: string; node: string; now(): number; platform?: string;
+  /** 하네스의 실행 파일 — 윈도우는 이름만으로 띄울 수 없어(npm 이 깐 것은 .cmd 껍데기다) 사람 세션과 같은 자로 찾는다. */
+  harness?(): string[] | null;
+}
+const live = (): JobPaneDeps => ({ tmux, home: os.homedir(), node: process.execPath, now: () => Date.now(),
+  harness: () => (process.platform === "win32" ? resolveWinLaunchArgv(["claude"], process.env, winLaunchFs) : null) });
+/** 이 판에서 갈라져 나간 프로그램까지 함께 멈추고 끝낼 표식(proc-control marked). */
+export const JOB_SESSION_ENV = "LVLY_JOB_SESSION";
 
 export async function spawnJobPane(i: JobPaneInput, d: JobPaneDeps = live()): Promise<{ sessionId: string; dir: string }> {
   const m = SESSION_RE.exec(String(i.sessionId));
@@ -60,11 +69,13 @@ export async function spawnJobPane(i: JobPaneInput, d: JobPaneDeps = live()): Pr
   if (conversation) { const t = new Date(d.now()); await fs.utimes(dir, t, t); void pruneIdle(path.dirname(dir), d.now()); }
   const program = path.join(run, "pane.cjs"), conf = path.join(run, `${i.sessionId}.json`);
   await fs.writeFile(program, JOB_PANE_SOURCE, { mode: 0o600 });
-  await fs.writeFile(conf, JSON.stringify({ jobId: i.jobId, boot: i.boot, gateway, dir, workspace: i.workspace ?? null, source: BOOT_SOURCE }), { mode: 0o600 });
+  await fs.writeFile(conf, JSON.stringify({ jobId: i.jobId, boot: i.boot, gateway, dir, workspace: i.workspace ?? null, harness: d.harness?.() ?? null, source: BOOT_SOURCE }), { mode: 0o600 });
   const q = (v: string): string => `'${v.replaceAll("'", "'\"'\"'")}'`;
   const args = ["new-session", "-d", "-s", i.sessionId, "-x", "200", "-y", "50", "-e", `LANG=${PANE_LOCALE}`, "-e", `LC_CTYPE=${PANE_LOCALE}`, "-e", `LC_ALL=${PANE_LOCALE}`,
     //  사람의 작업 세션이 아니다 — 사람 세션만 보는 훅 · 이름 짓기가 스스로 비켜선다(모르는 값은 사람으로 읽히므로 있는 값만 쓴다 — sessions/session-kind).
-    "-e", `${SESSION_KIND_ENV}=task`, "-c", dir, "sh", "-lc", `exec ${q(d.node)} ${q(program)} ${q(conf)}`];
+    "-e", `${SESSION_KIND_ENV}=task`, "-e", `${JOB_SESSION_ENV}=${i.sessionId}`, "-c", dir,
+    //  #6704 — 연결이 끊기면 통째로 멈췄다 이을 수 있는 모양으로 띄운다(catalog.seatArgv). 윈도우에는 sh 가 없다.
+    ...((d.platform ?? process.platform) === "win32" ? [d.node, program, conf] : seatArgv(["sh", "-lc", `exec ${q(d.node)} ${q(program)} ${q(conf)}`]))];
   try { await d.tmux(args); } catch (e) { await fs.rm(conf, { force: true }).catch(() => undefined); throw e; }
   return { sessionId: i.sessionId, dir };
 }

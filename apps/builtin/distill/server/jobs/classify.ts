@@ -5,6 +5,7 @@
 //   · params.classifier 지정 → 그 분류기 하나 · 미지정 → 켜진 분류기 전부(병렬 접수, 증류 잡과 동형)
 //   · 분류기가 하나도 없으면 **종전 전역 동작 그대로**(무중단 — listUnmappedKnowledge(50) + 기존 프롬프트)
 import { enqueueHeadlessTask, explicitRunner, HEADLESS_REQUESTER_MISSING, headlessHarness, headlessRun, injectToSession, listUnmappedKnowledge, resolveJobRunner, resolveSessionTmux } from "../core.js";
+import { isHeld, pausedAgent } from "../agent/in-charge.js";
 import { listClassifiers, getClassifier, classifierInbox, markClassifierSeen, recordClassifierRun, type ClassifierRow } from "../store/classifiers.js";
 import { isActiveLane, isAutoDisabledLane, isClaimingLane, laneMarker } from "../distill/lanes.js";
 
@@ -14,6 +15,7 @@ import { isActiveLane, isAutoDisabledLane, isClaimingLane, laneMarker } from "..
 export async function runClassifyKnowledgeInject(params: Record<string, unknown>): Promise<{ status: string; summary: unknown }> {
   const sessionRef = params.session ? String(params.session) : "";
   if (!sessionRef) return { status: "error", summary: { error: "타깃 상시 세션 미설정 — 관리탭 스케줄러에서 상시 세션을 선택하세요." } };
+  if (await pausedAgent()) return AGENT_PAUSED;
   let inbox: Array<{ name: string }>;
   try { inbox = await listUnmappedKnowledge(50); }
   catch (e) { return { status: "error", summary: { error: (e as Error)?.message ?? String(e) } }; }
@@ -46,12 +48,13 @@ export async function runClassifyKnowledgeHeadless(params: Record<string, unknow
   try {
     if (params.classifier) {
       const one = await getClassifier(String(params.classifier));
+      if (one && isHeld(one)) return AGENT_PAUSED;
       //  자동 정지 레인은 오류가 아니라 대기다(증류 전용 잡과 같은 규칙 — scheduler/actions/distill.ts).
-      if (one && isAutoDisabledLane(one)) return { status: "ok", summary: { skipped: `카테고리 붙이기 레인 '${String(params.classifier)}' 이 실행 계정의 자격 실패로 자동 정지됨 — 계정을 다시 연결한 뒤 관리탭에서 레인을 켜세요` } };
+      if (one && isAutoDisabledLane(one)) return { status: "ok", summary: { skipped: `카테고리 붙이기 업무 '${String(params.classifier)}' 이 실행 계정의 자격 실패로 자동 정지됨 — 계정을 다시 연결한 뒤 관리탭에서 업무를 켜세요` } };
       // 지정한 분류기가 꺼졌거나 사라졌으면 조용히 no-op — 잡이 헛돌지 않게(수집기 잡과 같은 규칙).
       //  #4194 — 폐지된 재분류 모드 레인도 같다(인박스가 빈다 — lanes.ts isActiveLane).
       if (one && isActiveLane(one)) targets = [one];
-      else return { status: "ok", summary: { skipped: `카테고리 붙이기 증류기 '${String(params.classifier)}' 가 없거나 꺼져 있음(또는 폐지된 재분류 모드)` } };
+      else return { status: "ok", summary: { skipped: `카테고리 붙이기 업무 '${String(params.classifier)}' 가 없거나 꺼져 있음(또는 폐지된 재분류 모드)` } };
     } else {
       //  #4194 — «켜진» 이 아니라 «일하는» 레인만(isActiveLane). 폐지된 재분류 레인을 세면 그 레인만 켜진 조직에서
       //   아래 기본 기준 폴백이 영영 안 돌고, 계정이 없으면 할 일도 없는 잡이 REQUESTER_MISSING 으로 차단기를 올린다.
@@ -62,7 +65,8 @@ export async function runClassifyKnowledgeHeadless(params: Record<string, unknow
   } catch { /* org_classifier 부재(구 배포) → 레거시 경로 */ }
 
   if (!targets.length && claiming) {
-    return { status: "ok", summary: { skipped: "일하는 카테고리 붙이기 레인이 없고, 실행 계정의 자격 실패로 자동 정지된 레인이 그 몫을 맡고 있어 기본 기준 폴백을 돌리지 않음 — 계정을 다시 연결한 뒤 관리탭에서 레인을 켜세요" } };
+    if (await pausedAgent()) return AGENT_PAUSED;
+    return { status: "ok", summary: { skipped: "일하는 카테고리 붙이기 업무가 없고, 실행 계정의 자격 실패로 자동 정지된 업무가 그 몫을 맡고 있어 기본 기준 폴백을 돌리지 않음 — 계정을 다시 연결한 뒤 관리탭에서 업무를 켜세요" } };
   }
 
   if (targets.length) {
@@ -75,16 +79,10 @@ export async function runClassifyKnowledgeHeadless(params: Record<string, unknow
         if (!runner) { out.push({ classifier: c.key, ...HEADLESS_REQUESTER_MISSING.summary }); continue; }
         const inbox = await classifierInbox(c);
         if (!inbox.length) { out.push({ classifier: c.key, skipped: "인박스 비었음" }); continue; }
-        const prompt = (typeof params.prompt === "string" && params.prompt.trim())
-          ? params.prompt.trim()
-          : buildClassifierPrompt(c, inbox);
         const r = await enqueueHeadlessTask({
-          prompt, requester: runner, jobId,
+          ...laneRun(c, inbox, params), requester: runner, jobId,
           //  레인마다 중첩 방지 표식을 가른다(#4194) — 하나로 두면 앞 레인이 도는 동안 뒤 레인이 «진행 중» 으로 건너뛴다.
           marker: laneMarker(jobId, c.key),
-          // 제공자·모델·추론강도(#4008) — 분류기 설정 우선, 없으면 잡 params, 그래도 없으면 그 하네스의 자동화 기본값.
-          harness: headlessHarness(params, c),
-          ...headlessRun(c, params),
           extra: { classifier: c.key, unmapped: inbox.length },
           execProfile: "context",   // #4012 T3 — 기본 제공 맥락 잡: 매니지드에선 중앙 샌드박스로만 간다
         });
@@ -111,6 +109,7 @@ export async function runClassifyKnowledgeHeadless(params: Record<string, unknow
   }
 
   // ── 레거시 전역 경로 — 분류기가 하나도 없는 배포. 종전과 정확히 같다. ──
+  if (await pausedAgent()) return AGENT_PAUSED;
   if (!requester) return HEADLESS_REQUESTER_MISSING;
   let inbox: Array<{ name: string }>;
   try { inbox = await listUnmappedKnowledge(50); }
@@ -118,6 +117,25 @@ export async function runClassifyKnowledgeHeadless(params: Record<string, unknow
   if (!inbox.length) return { status: "ok", summary: { skipped: "미분류 지식 없음", unmapped: 0 } };
   const prompt = (typeof params.prompt === "string" && params.prompt.trim()) ? params.prompt.trim() : buildClassifyKnowledgePrompt(inbox.length);
   return enqueueHeadlessTask({ prompt, requester, jobId, harness: headlessHarness(params), ...headlessRun({}, params), extra: { unmapped: inbox.length }, execProfile: "context" });
+}
+
+/** 담당 에이전트가 멈춰 있으면 카테고리를 붙이는 일도 기다린다(#6744 — agent/in-charge.ts). */
+const AGENT_PAUSED = { status: "ok", summary: { skipped: "증류를 맡은 에이전트가 멈춰 있어 카테고리를 붙이지 않고 기다립니다" } };
+
+/** 이 레인의 배치에 실을 지시문과 제공자·모델·추론강도(#4008) — 분류기 설정 우선, 없으면 잡 params, 그래도 없으면 그 하네스의 자동화 기본값. */
+const laneRun = (c: ClassifierRow, inbox: Awaited<ReturnType<typeof classifierInbox>>, params: Record<string, unknown>) => ({
+  prompt: (typeof params.prompt === "string" && params.prompt.trim()) ? params.prompt.trim() : buildClassifierPrompt(c, inbox),
+  harness: headlessHarness(params, c), ...headlessRun(c, params),
+});
+
+/** 지금 돌리면 레인마다 나갈 배치 그대로 — 접수하지 않는다(담당 에이전트를 잇기 전과 뒤의 비교 — agent/convert.ts). */
+export async function nextCategoryBatches(params: Record<string, unknown>, createdBy: string | null): Promise<unknown[]> {
+  const requester = await resolveJobRunner(params.requester, createdBy);
+  const lanes = (await listClassifiers()).filter((c) => (params.classifier ? [c.key, String(c.id)].includes(String(params.classifier)) : true) && isActiveLane(c));
+  return Promise.all(lanes.map(async (c) => {
+    const inbox = await classifierInbox(c);
+    return { lane: c.key, names: inbox.map((x) => x.name), requester: explicitRunner(c.requester) ?? requester, ...laneRun(c, inbox, params) };
+  }));
 }
 
 /**

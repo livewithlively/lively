@@ -65,16 +65,17 @@ export function askRunner(runner, args, input, { ms = 30_000, run = spawn } = {}
   });
 }
 
+const freeDiskMb = (dir) => statfs(dir).then((s) => s.bavail * s.bsize / 2 ** 20, () => undefined);
 /** 이 컴퓨터가 지금 쓰는 IPv4 주소. 게스트가 이 주소들을 늘 막는다. 사내 네트워크를 허용해도 AI가 이 컴퓨터 자체에는 접속하지 못한다. */
 export const ownAddresses = (all = networkInterfaces()) =>
   [...new Set(Object.values(all).flat().filter((x) => x && !x.internal && (x.family === "IPv4" || x.family === 4)).map((x) => x.address))].sort().slice(0, 64);
 
 /**
  * @param {{ dir:string, runner:string, release:object|null, api:(method:string,path:string,body?:object)=>Promise<any>, deviceName:()=>string,
- *   hostNode?:()=>string|null, onChange?:()=>void, onFirstReady?:()=>void, onRestart?:()=>void, log?:(m:string)=>void, platform?:string, arch?:string, run?:Function, request?:Function, now?:()=>number, idleMs?:number, kernel?:string, edition?:string, addresses?:()=>string[], pause?:(ms:number)=>Promise<void> }} o
+ *   hostNode?:()=>string|null, onChange?:()=>void, onFirstReady?:()=>void, onRestart?:()=>void, log?:(m:string)=>void, platform?:string, arch?:string, run?:Function, request?:Function, now?:()=>number, diskFree?:(dir:string)=>Promise<number|undefined>, idleMs?:number, kernel?:string, edition?:string, addresses?:()=>string[], pause?:(ms:number)=>Promise<void> }} o
  */
 export function createGuest(o) {
-  const { dir, runner, release, api, log = () => {}, onChange = () => {}, onFirstReady = () => {}, onRestart = () => {}, platform = process.platform, arch = process.arch, run = spawn, request = fetch, now = Date.now, idleMs, kernel = osRelease(), edition = "", addresses = ownAddresses, pause = (ms) => new Promise((ok) => setTimeout(ok, ms)) } = o;
+  const { dir, runner, release, api, log = () => {}, onChange = () => {}, onFirstReady = () => {}, onRestart = () => {}, platform = process.platform, arch = process.arch, run = spawn, request = fetch, now = Date.now, idleMs, kernel = osRelease(), diskFree = freeDiskMb, edition = "", addresses = ownAddresses, pause = (ms) => new Promise((ok) => setTimeout(ok, ms)) } = o;
   const settingsFile = join(dir, "settings.json"), files = join(dir, "files"), key = `${platform}-${arch === "x64" ? "x64" : arch}`;
   mkdirSync(join(dir, "data"), { recursive: true, mode: 0o700 }); mkdirSync(join(dir, "run"), { recursive: true, mode: 0o700 });
   let settings = {}; try { settings = JSON.parse(readFileSync(settingsFile, "utf8")); } catch { /* 처음이거나 깨졌다. 다시 허락을 받는다 */ }
@@ -120,7 +121,7 @@ export function createGuest(o) {
   async function check() {
     let raw = null;
     try { raw = await askRunner(runner, ["readiness"], undefined, { run }); } catch (e) { log(`준비 확인: ${e.message}`); }
-    const disk = await statfs(dir).then((s) => s.bavail * s.bsize / 2 ** 20, () => undefined);
+    const disk = await diskFree(dir);
     kept = !!release && !!await haveRelease(files, release.version);
     const have = kept || release && settings.good && await haveRelease(files, settings.good);
     readiness = { ...readinessOf(raw, { platform, arch, release: kernel, freeDiskMb: have ? undefined : disk }), cpus: raw?.cpus ?? 0, memoryMb: raw?.memoryMb ?? 0 };
@@ -468,11 +469,19 @@ export function createGuest(o) {
     busy: () => !!starting || (lastStatus?.sandboxes ?? 0) > 0,
     wake: () => (asleep ? Promise.resolve(false) : (busySince = now(), start())),
     check: settle,
-    async enable(harnesses = []) {
+    /** accounts 는 지금 연결한 AI 계정이다. 계정이 있는데 고르지 않은 도구는 사람이 뺀 것이라 적어 두고, 나중에 따라 받지 않는다(follow). */
+    async enable(harnesses = [], accounts = null) {
       const a = mine(); if (!a) throw Error("signed-out");
       delete settings.bad; crashes = [];   // 사람이 다시 해 보라고 했다
       a.enabled = true; delete a.off; a.gateway = account.gateway; for (const id of harnesses) if (harnessSpec(id) && !a.harnesses.includes(id)) a.harnesses.push(id);
+      if (accounts) a.skip = accounts.filter((id) => !harnesses.includes(id));
       save(); return start();
+    },
+    /** 연결한 AI 계정에 맞는 도구 가운데 없는 것을 받는다. 켜 둔 때만 부른다. 준비할 때 이렇게 받는다고 말하지 않았으면(skip 이 없다) 받지 않는다. */
+    follow(accounts) {
+      const a = mine();
+      if (!a?.skip) return;
+      for (const id of accounts) if (harnessSpec(id) && !a.harnesses.includes(id) && !a.skip.includes(id)) installHarness(id).catch((e) => log(`${id} 설치: ${e.message}`));
     },
     /** 사람이 껐다. 허락과 받은 것은 그대로 두어 다시 켤 수 있다. */
     async disable() { const a = mine(); if (!a) return; a.off = true; save(); abort?.abort(); await stopFetching(); await halt(); set("off", "disabled"); },

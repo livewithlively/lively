@@ -200,10 +200,10 @@ export function laneKeyFor(table: LaneTable, lane: string): string {
 
 /** 알림 문구의 레인 이름(순수) — 관리탭에서 사람이 찾아갈 화면의 이름과 맞춘다. 테이블을 모르면 일반명. */
 export function laneNoun(table: LaneTable | null): string {
-  return table === "org_distiller" ? "자료 증류 레인"
-    : table === "org_classifier" ? "카테고리 붙이기 레인"
+  return table === "org_distiller" ? "증류 업무"
+    : table === "org_classifier" ? "카테고리 붙이기 업무"
     : table === "org_manager" ? "관리기"
-    : "레인";
+    : "업무";
 }
 
 /**
@@ -260,7 +260,7 @@ async function loadJobRunner(jobId: string): Promise<JobRunnerInfo | null> {
  */
 async function stopLanes(table: LaneTable, lane: string, requester: string, reason: string): Promise<string[]> {
   //  테스트 seam·호출부 실수로 맵 밖 문자열이 와도 식별자로 쓰지 않는다.
-  if (!(Object.values(LANE_TABLES) as string[]).includes(table)) throw new Error(`레인 테이블이 아님: ${String(table)}`);
+  if (!(Object.values(LANE_TABLES) as string[]).includes(table)) throw new Error(`업무 테이블이 아님: ${String(table)}`);
   const r = await itemsPool.query(
     //  last_summary 는 **병합**한다 — 마지막 실행의 진단을 지우지 않는다(stopCron 이 last_summary 를 안 건드리는 이유와 같다).
     //  auto_disabled 표식은 이 레인이 꺼져 있어도 자기 몫을 계속 맡게 하고(apps/builtin/distill/server/distill/lanes 의 isAutoDisabledLane),
@@ -278,7 +278,7 @@ async function stopLanes(table: LaneTable, lane: string, requester: string, reas
   //   던져서 호출부가 크론 정지로 올리게 한다 — 조용히 넘어가면 다음 주기에 같은 401 이 반복된다.
   if (!keys.length) {
     const e = await itemsPool.query(`SELECT 1 FROM ${table} WHERE key=$1`, [lane]);
-    if (!e.rowCount) throw new Error(`레인 '${lane}' 이 ${table} 에 없음`);
+    if (!e.rowCount) throw new Error(`업무 '${lane}' 이 ${table} 에 없음`);
   }
   return keys;
 }
@@ -289,7 +289,7 @@ async function cancelQueuedForRequester(jobId: string, requester: string): Promi
     `UPDATE org_task SET status='canceled', finished_at=now(), updated_at=now(),
             error=COALESCE(error,'') || $3
       WHERE status='queued' AND split_part(requester_session, '#', 1) = $1 AND requester = $2 RETURNING id`,
-    [`cron:${jobId}`, requester, "자격(인증) 실패로 그 계정의 레인이 정지되어 취소됨"]);
+    [`cron:${jobId}`, requester, "자격(인증) 실패로 그 계정의 업무가 정지되어 취소됨"]);
   await releaseSeen((r.rows as Array<{ id: number | string }>).map((x) => Number(x.id)));
   return r.rowCount ?? 0;
 }
@@ -337,7 +337,7 @@ export async function handleAuthFailure(
   if (scope === "lanes" && lane && table) {
     //  레인 정지가 실패하면 크론으로 올린다 — 아무것도 안 멈춘 채로 끝나면 다음 주기에 같은 401 이 반복된다.
     try { out.lanesStopped = await (deps?.stopLanes ?? stopLanes)(table, laneKeyFor(table, lane), ctx.requester, reason); }
-    catch (e) { logger.warn({ err: (e as Error)?.message, lane }, "자격 실패 — 레인 정지 실패, 크론 정지로 대응"); scope = "cron"; }
+    catch (e) { logger.warn({ err: (e as Error)?.message, lane }, "자격 실패 — 업무 정지 실패, 크론 정지로 대응"); scope = "cron"; }
   }
   if (scope === "lanes" && ctx.cronJobId) {
     try { out.queuedCanceled = await (deps?.cancelQueuedFor ?? cancelQueuedForRequester)(ctx.cronJobId, ctx.requester); }

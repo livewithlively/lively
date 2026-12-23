@@ -2,7 +2,7 @@
 //  DB · 슬랙 없이 잰다(scrum-slack.test.ts). 자료를 읽고 적는 것은 슬랙 맞추기(tools-slack-sync.ts)가 한다.
 //
 //  ── 화면과 같은 셈 ──
-//   글 읽기 · 같은 일 알아보기 · 끝냄 · 넘겨 온 날의 셈은 화면(web/lib/agile-model.ts)의 «슬랙에서 가져오기» 와 같아야 한다 — 같은 글을 화면으로
+//   글 읽기 · 같은 일 알아보기 · 끝냄 · 넘겨 온 날의 셈은 화면(apps/builtin/agile/shared/model.ts)의 «슬랙에서 가져오기» 와 같아야 한다 — 같은 글을 화면으로
 //   가져오면 이렇게, 정기 작업으로 맞추면 저렇게 적히면 안 된다. 서버 빌드(rootDir src)는 web/ 을 부르지 못하므로 그 셈을 **글자 그대로** 옮겨 왔다.
 //   아래 «화면에서 옮겨 온 셈» 구획은 여기서 고치지 않는다 — 화면 쪽을 고치고 여기로 다시 옮긴다(scrum-slack.test.ts 가 두 벌의 글자와
 //   G1~G16 엣지 표의 결과가 같은지 잰다).
@@ -13,7 +13,7 @@
 //   · 맞출 날(slackSyncPlan) — 빈 날만 채우는 화면과 달리 같은 채널에서 옮겨 온 날도 다시 센다. 주인이 이 앱에서 적었거나 손댄 날과
 //     다른 곳에서 옮겨 온 날은 세지 않고 건너뛴다(그 날의 줄은 다음 날의 «넘겨 온 날» 을 셀 때만 읽는다).
 
-// ═══ 화면에서 옮겨 온 셈(web/lib/agile-model.ts — 여기서 고치지 않는다) ═══════════════════════════════════════
+// ═══ 화면에서 옮겨 온 셈(apps/builtin/agile/shared/model.ts — 여기서 고치지 않는다) ═══════════════════════════════════════
 
 export interface Line { id?: number; body: string; depth?: number; done?: boolean; first_day?: string | null; plan_item_id?: number | null; carried_from_id?: number | null }
 

@@ -106,11 +106,11 @@ ok(/kind === 'tasks'/.test(cut(code(read("web/projects/icons.ts")), "function pj
 
 // ── S: 2판(2026-10-19 원준 «세션목록 앱 참고해서 제대로») — 표는 [세션 목록] 앱과 같은 함수 하나 ──
 const slSrc = code(read("web/projects/session-list.ts"));
-const binsSrc = code(read("web/v2/bins.ts"));
+const allSrc = code(read("web/v2/sess-all-screen.ts"));
 ok(/from '\.\.\/v2\/sess-table\.js'/.test(slSrc) && /sessTable\(\{/.test(slSrc), "S9 리스트 뷰는 v2/sess-table.ts 의 sessTable 로 그린다");
-ok(/from '\.\/sess-table\.js'/.test(binsSrc) && /sessTable\(\{/.test(binsSrc), "S10 [세션 목록] 앱도 같은 sessTable 로 그린다");
+ok(/from '\.\/sess-table\.js'/.test(allSrc) && /sessTable\(\{/.test(allSrc), "S10 [세션 목록] 앱도 같은 sessTable 로 그린다");
 ok(!/pjvProjStatusDot|statusDot/.test(slSrc) && !/pjv-tgroup-head/.test(slSrc), "S11 리스트 뷰 묶음 머리에 프로젝트 상태 동그라미가 없다");
-ok(/sessFilterPicks\(/.test(slSrc) && /sessFilterPicks\(/.test(binsSrc), "S12 거르개 줄(기간 · 사람 · 상태)도 한 벌");
+ok(/sessFilterPicks\(/.test(slSrc) && /sessFilterPicks\(/.test(allSrc), "S12 거르개 줄(기간 · 사람 · 상태)도 한 벌");
 //  #5630(원준 2026-11-22) — 프로젝트가 기본 초대제가 된 뒤 리스트 뷰의 기본 묶기는 «관계»(초대받은 · 내가 만든 · 그 밖)다. «시간» 은 고를 수 있다.
 ok(/return 'rel';/.test(cut(slSrc, "function loadGroupBy", "\n}")) && /\{ key: 'day'/.test(slSrc), "S13 리스트 뷰 기본 묶기 = «관계»(시간은 고를 수 있다)");
 //  «그 밖» 은 처음에 접혀 있되, 그 묶음이 화면의 유일한 묶음이면 펴서 그린다(머리 한 줄만 선 빈 화면 방지). 사람이 머리를 누른 뒤로는 그 선택만 따른다.

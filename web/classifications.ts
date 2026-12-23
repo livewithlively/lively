@@ -145,7 +145,7 @@ async function classificationPanel(detail: HTMLElement): Promise<void> {
   };
 
   const card = el('div', { class: 'card' },
-    cardHead('분류 검토 대기', '증류기(카테고리 붙이기)가 제안한 카테고리를 확정·재분류·반려합니다. 신뢰도 낮은순(가장 의심스러운 것 먼저)으로 정렬돼 있습니다.'),
+    cardHead('분류 검토 대기', '카테고리 붙이기 업무가 제안한 카테고리를 확정·재분류·반려합니다. 신뢰도 낮은순(가장 의심스러운 것 먼저)으로 정렬돼 있습니다.'),
     countEl,
     el('div', { class: 'rq-bar' }, chips, catSel,
       el('span', { class: 'rq-kbd' },
@@ -165,7 +165,7 @@ async function classificationPanel(detail: HTMLElement): Promise<void> {
 function renderList(vis: ClsItem[], paint: () => void, drop: (k: string) => void): any {
   const rows = el('div', { class: 'rq-rows' });
   if (!vis.length) {
-    rows.append(el('div', { class: 'rq-empty', text: '검토할 제안 분류가 없습니다 — 증류기가 제안한 것이 모두 처리됐습니다.' }));
+    rows.append(el('div', { class: 'rq-empty', text: '검토할 제안 분류가 없습니다 — 제안한 것이 모두 처리됐습니다.' }));
     return rows;
   }
   vis.forEach((it, idx) => rows.append(renderRow(it, idx, paint, drop)));

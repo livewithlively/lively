@@ -14,25 +14,25 @@
 //  · 편집란의 **값은 사람이 소유한다** — 최초 1회만 서버 override 로 채우고, 이후 응답은 건드리지 않는다.
 //  · 설정 변화를 반영해야 하는 것은 **[기본값 보기] 본문뿐**이다(자료 건수·스레드 묶기 여부 등으로 바뀐다).
 //
-// 러너는 web/ 을 수집하지 않으므로(src/**/*.test.ts 와 kit|scripts|deploy/**/*.test.mjs 만) 브라우저가 실제로
-// 싣는 컴파일 산출물 public/app/distillers.js 에서 renderSections 원문을 꺼내 vm 에서 **두 번 호출**한다
+// 화면 소스(apps/builtin/distill/ui/distillers.ts)에서 타입만 걷고 renderSections 원문을 꺼내 vm 에서 **두 번 호출**한다
 // (pjv-taskrow-monkeypatch.test.mjs 동형 — 주변 의존은 최소 스텁으로 세운다).
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createContext, runInContext } from "node:vm";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
+import { transformSync } from "esbuild";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
-const JS = readFileSync(join(root, "public/app/distillers.js"), "utf8");
+const JS = transformSync(readFileSync(join(root, "apps/builtin/distill/ui/distillers.ts"), "utf8"), { loader: "ts", target: "es2022", charset: "utf8" }).code;
 
 let pass = 0;
 const ok = (n) => { pass++; console.log(`ok  ${n}`); };
 
-// ── 산출물에서 함수 원문 꺼내기(중괄호 균형) ────────────────────────────────────
+// ── 소스에서 함수 원문 꺼내기(중괄호 균형) ────────────────────────────────────
 function extract(src, head) {
   const start = src.indexOf(head);
-  assert.ok(start >= 0, `산출물에서 '${head}' 를 못 찾았다 — 이름이 바뀌었으면 이 테스트도 함께 고쳐라`);
+  assert.ok(start >= 0, `소스에서 '${head}' 를 못 찾았다 — 이름이 바뀌었으면 이 테스트도 함께 고쳐라`);
   let i = src.indexOf("{", start), depth = 0;
   for (let j = i; j < src.length; j++) {
     if (src[j] === "{") depth++;

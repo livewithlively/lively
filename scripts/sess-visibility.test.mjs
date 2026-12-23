@@ -106,7 +106,7 @@ ok(V({ lastSeen: DAY - 1 }) === "cut",
 {
   const MAIN = read("web/v2/main.ts");
   const SIDE = read("web/v2/side.ts");
-  const BINS = read("web/v2/bins.ts");
+  const PAST = read("apps/builtin/archive/ui/app.ts");
   const ROUTES = read("src/terminal/routes.ts");
   const INST = read("web/v2/app-instance.ts");
   const side = MAIN.slice(MAIN.indexOf("function sideInstances(): SideInstance[] {"), MAIN.indexOf("async function closeSideRow(key: string)"));
@@ -153,7 +153,7 @@ ok(V({ lastSeen: DAY - 1 }) === "cut",
     "W9 치운 세션 id 는 성공한 판에서만 갈아 끼운다 — 실패 판에 빈 집합으로 덮으면 한 틱에 전부 되살아난다");
   //  #3778(2026-09-19) — 「아카이브 ▸ 치운 세션」 표는 「지난 세션」 화면의 **한 표**로 합쳐졌다.
   //   치운 것은 그 표에 「치움」 꼬리표를 달고 서고, 칩 하나로 그것만 골라 볼 수 있다.
-  ok(/scope === 'dismissed'/.test(BINS) && /'치운 것'/.test(BINS) && /restoreDismissedSessions\(ids\)/.test(BINS),
+  ok(/scope === 'dismissed'/.test(PAST) && /'치운 것'/.test(PAST) && /restoreDismissedSessions\(ids\)/.test(PAST),
     "W10 「지난 세션」 화면이 치운 것을 골라 보고 되돌릴 자리를 준다");
 
   //  W11 — 치움과 #3856 자물쇠(hold-rules.ts)의 맞물림. 「지금 볼 것」에 붙들린 세션을 치우면 그 행은 목록을 떠나고,

@@ -25,9 +25,15 @@ jobs:
           git worktree add --detach "$RUNNER_TEMP/before" ee138c897b4248090e643b8fdc8dbabe9173f309 >/dev/null
           RT="$(xcrun simctl list runtimes -j | node -e 'const r=JSON.parse(require("fs").readFileSync(0,"utf8")).runtimes.filter(r=>r.isAvailable&&r.platform==="iOS"&&r.version.startsWith("26")).pop();console.log(r.identifier)')"
           UDID="$(xcrun simctl create native 'iPhone 16 Pro' "$RT")"; xcrun simctl boot "$UDID"; xcrun simctl bootstatus "$UDID" -b >/dev/null
-          for n in 1 2 3 4; do for b in before after; do
-            D="$GITHUB_WORKSPACE"; [ $b = after ] || D="$RUNNER_TEMP/before"
+          T=mobile/ios/Tests/LivelyPhoneChromeStateTests.swift
+          git worktree add --detach "$RUNNER_TEMP/before-wait" ee138c897b4248090e643b8fdc8dbabe9173f309 >/dev/null
+          git worktree add --detach "$RUNNER_TEMP/after-same-tests" fff621891 >/dev/null
+          perl -pi -e 's/^\s*RunLoop\.main\.run\(until: Date\(timeIntervalSinceNow: 0\.05\)\)/        for _ in 0..<60 where f.controller.testSearchDismissing { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05)) }/' "$RUNNER_TEMP/before-wait/$T"
+          perl -pi -e 's/func test(WorkspaceSheetKeeps|WorkspaceCapsule|AvatarUses)/func skip$1/' "$RUNNER_TEMP/after-same-tests/$T"
+          grep -c "for _ in 0" "$RUNNER_TEMP/before-wait/$T"; grep -c "func skip" "$RUNNER_TEMP/after-same-tests/$T"
+          for n in 1 2 3 4; do for b in before before-wait after-same-tests now; do
+            D="$RUNNER_TEMP/$b"; [ $b != now ] || D="$GITHUB_WORKSPACE"
             sed -i "" "s/arm64-apple-ios/$(uname -m)-apple-ios/" "$D/mobile/scripts/test-native-chrome.sh"
             LIVELY_NATIVE_TEST_SIMULATOR="$UDID" LIVELY_NATIVE_TEST_OUTPUT="$RUNNER_TEMP/n-$b" perl -e 'alarm 400; exec @ARGV' bash "$D/mobile/scripts/test-native-chrome.sh" > "$RUNNER_TEMP/o.log" 2>&1 || true
-            echo "RESULT $n $b | $(grep -m1 Executed "$RUNNER_TEMP/o.log") | $(grep -oE "StateTests.swift:[0-9]+: error: -\[[^]]*\]" "$RUNNER_TEMP/o.log" | sed 's/error: -\[LivelyPhoneChromeStateTests.LivelyPhoneChromeStateTests//' | tr '\n' ' ')"
+            echo "RESULT $n $b | $(grep -m1 Executed "$RUNNER_TEMP/o.log" || tail -3 "$RUNNER_TEMP/o.log" | tr '\n' ' ') | $(grep -oE "StateTests.swift:[0-9]+: error: -\[[^]]*\]" "$RUNNER_TEMP/o.log" | sed 's/error: -\[LivelyPhoneChromeStateTests.LivelyPhoneChromeStateTests//' | tr '\n' ' ')"
           done; done

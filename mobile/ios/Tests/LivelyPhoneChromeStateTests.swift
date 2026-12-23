@@ -51,6 +51,14 @@ final class LivelyPhoneChromeStateTests: XCTestCase {
         }
     }
 
+    /// The controller finishes a dismissal on a later main-queue turn. One slow turn can use up
+    /// a fixed delay before that work runs, so wait for the work itself, with a limit.
+    private func settle(_ f: Fixture, file: StaticString = #filePath, line: UInt = #line) {
+        let limit = Date(timeIntervalSinceNow: 3)
+        while f.controller.testSearchDismissing, Date() < limit { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05)) }
+        XCTAssertFalse(f.controller.testSearchDismissing, "dismissal never settled", file: file, line: line)
+    }
+
     func testConsecutiveStatesBeforeFirstDocumentVerificationKeepNewestState() {
         let f = Fixture()
         f.send(1)
@@ -115,7 +123,7 @@ final class LivelyPhoneChromeStateTests: XCTestCase {
         search.isActive = false
         f.controller.didDismissSearchController(search)
         XCTAssertTrue(f.content.navigationItem.searchController === search)
-        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+        settle(f)
         XCTAssertNil(f.content.navigationItem.searchController)
         XCTAssertFalse(f.controller.testState.searchOpen)
         XCTAssertFalse(f.controller.testState.closing)
@@ -217,7 +225,7 @@ final class LivelyPhoneChromeStateTests: XCTestCase {
         f.replies[2].1(true)
         search.isActive = false
         f.controller.didDismissSearchController(search)
-        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+        settle(f)
         XCTAssertEqual(f.events.filter { $0.0 == "lively:native-phone-search" && $0.1["action"] as? String == "close" }.count, 1)
         XCTAssertEqual(f.controller.testState.seq, 3)
         XCTAssertTrue(f.controller.testState.searchOpen)

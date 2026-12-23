@@ -298,7 +298,7 @@ try {
 
     //  삭제 도구가 실제로 지우는지(#5235 — 위 T11 을 쓰다 드러났다). id 는 BIGSERIAL 이라 런타임에 문자열이고, 그걸 그대로 넘기면
     //   key 로 찾다 못 찾아 아무것도 안 지운 채 { ok: true } 를 돌려줬다. 화면엔 «삭제했습니다» 가 떴다. 행으로 잰다.
-    const removeOp = classifiersCapabilities.find((c) => c.name === "org_distiller_category_remove");
+    const removeOp = classifiersCapabilities.find((c) => c.name === "org_distill_duty_category_remove");
     const rows = async (key) => Number((await itemsPool.query(`SELECT count(*)::int AS n FROM org_classifier WHERE key=$1`, [key])).rows[0].n);
     await mkLane("rm-by-key", 0.5);
     await removeOp.handler({ key: n("rm-by-key") }, { userId: "test" }, {});
@@ -310,7 +310,7 @@ try {
     //  같은 뿌리 — 수정 저장이 고친 레인을 돌려준다. 종전엔 문자열 id 로 다시 찾다 null 이 되어 응답의 레인이 비었다.
     const edited = await cls.upsertClassifier({ key: n("th-low"), label: "이름 고침" }, "test", "test");
     chk("⑥-수정 저장소가 고친 행을 돌려준다", edited?.label === "이름 고침" && typeof edited?.id === "number", JSON.stringify(edited));
-    const upsertOp = classifiersCapabilities.find((c) => c.name === "org_distiller_category_upsert");
+    const upsertOp = classifiersCapabilities.find((c) => c.name === "org_distill_duty_category_upsert");
     const viaTool = await upsertOp.handler({ key: n("th-low"), label: "한 번 더" }, { userId: "test" }, {});
     chk("⑥-수정 도구 응답에 레인이 있다", viaTool?.classifier?.label === "한 번 더" && viaTool?.lane?.key === n("th-low"), JSON.stringify(viaTool).slice(0, 160));
     chk("⑥-id 목록의 id 도 숫자다", (await cls.listClassifiers()).every((c) => typeof c.id === "number"), "");

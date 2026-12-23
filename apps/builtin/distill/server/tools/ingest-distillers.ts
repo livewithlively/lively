@@ -12,9 +12,10 @@ import {
   requeueDistillerSeen, requeueInputFromRest, REQUEUE_MAX_TASKS
 } from "../distill/distiller.js";
 import { ensureLocalFilesDistiller, LOCAL_DISTILLER_KEY } from "../distill/local-preset.js";
-// #4194 — 증류기의 두 번째 레인(카테고리 붙이기). 목록만 여기서 함께 준다 — 쓰기는 org_distiller_category_*(delivery/classifiers.ts).
+// #4194 — 증류기의 두 번째 레인(카테고리 붙이기). 목록만 여기서 함께 준다 — 쓰기는 org_distill_duty_category_*(delivery/classifiers.ts).
 import { assertLaneFields } from "../distill/lanes.js";
 import { listClassifiers, getClassifier } from "../store/classifiers.js";
+import { agentInCharge, isHeld } from "../agent/in-charge.js";
 import { cachedCoverage } from "../distill/coverage-cache.js";   // #5147 커버리지 짧은 캐시
 import { ensureFigmaCommentsDistiller, FIGMA_DISTILLER_KEY } from "../distill/figma-preset.js";   // #1881 L3
 import { ensureZoteroPapersDistiller, ZOTERO_DISTILLER_KEY } from "../distill/zotero-preset.js";
@@ -34,15 +35,15 @@ async function refuseCategoryLaneRef(input: Record<string, unknown>, sourceExist
   if (!lane) return;
   //  튜닝은 자료 레인의 사전 필터를 고르는 일이라 카테고리 붙이기엔 짝이 없다 — 없는 도구를 대지 않는다(#4194 리뷰).
   const next = op === "tune"
-    ? "카테고리 붙이기엔 사전 필터가 없어 튜닝할 것이 없습니다(대상 미리보기는 org_distiller_category_preview)"
-    : `org_distiller_category_${op} 를 쓰세요`;
+    ? "카테고리 붙이기엔 사전 필터가 없어 튜닝할 것이 없습니다(대상 미리보기는 org_distill_duty_category_preview)"
+    : `org_distill_duty_category_${op} 를 쓰세요`;
   throw lively.error(op === "upsert" ? 400 : 404,
-    `'${String(ref)}' 는 자료 레인이 아니라 카테고리 붙이기 레인입니다 — ${next}(두 레인은 id·key 공간이 따로입니다).`);
+    `'${String(ref)}' 는 증류 업무가 아니라 카테고리 붙이기 업무입니다 — ${next}(두 업무는 id·key 공간이 따로입니다).`);
 }
 /** 자료 레인 op 에 카테고리 붙이기 전용 필드가 **REST 본문으로** 왔으면 400(MCP 는 스키마에 없는 키를 이미 떨궜다). */
 function refuseForeignFields(input: Record<string, unknown>): void {
   try { assertLaneFields(input, "source"); }
-  catch (e) { throw lively.error(400, (e as Error).message + " — 카테고리 붙이기 레인은 org_distiller_category_upsert 로 다룹니다."); }
+  catch (e) { throw lively.error(400, (e as Error).message + " — 카테고리 붙이기 업무는 org_distill_duty_category_upsert 로 다룹니다."); }
 }
 
 export const ingestDistillersCapabilities: Capability[] = [
@@ -53,15 +54,16 @@ export const ingestDistillersCapabilities: Capability[] = [
   //  #4194 — 증류기 = «지식을 완성시킨다». 레인 두 종류를 한 입구로 준다. distillers[] 는 **자료 레인만** 그대로 두고
   //   (기존 소비자 — 화면·컨트롤플레인·스킬 — 가 그 배열을 자료 레인으로 읽는다) 카테고리 붙이기 레인은 knowledge_lanes[] 로
   //   따로 싣는다. 한 배열에 섞으면 자료 필드(match_kinds·target_category…)를 가정하는 소비자가 조용히 틀린다.
-  restWork("org_distiller_list", "증류기 목록(자료 레인 · 카테고리 붙이기 레인)",
-    "증류기는 지식을 완성시킨다(완성 = 본문·유형·카테고리가 다 있는 상태). 레인이 두 종류다 — " +
-    "① 자료 레인 distillers[]: 수집된 자료를 읽어 남길 것만 지식으로 쓴다. " +
-    "② 카테고리 붙이기 레인 knowledge_lanes[]: 카테고리가 없는 지식(미분류 지식 — 노션 같은 지식 직행 수집·카테고리 삭제·휴지통 복원·제안 반려로 생긴다)을 읽고 카테고리를 제안한다 — 본문은 안 바꾼다. knowledge_lanes 가 null 이면 그 쪽을 못 읽은 것이다(0개와 다르다). " +
-    "각 항목의 input 이 종류(source|knowledge). 두 종류는 저장소가 따로라 id·key 공간이 겹친다(예: 둘 다 default) — 자료 레인은 org_distiller_upsert·remove·preview 로, 카테고리 붙이기 레인은 org_distiller_category_upsert·remove·preview 로 다룬다(섞어 부르면 400·404). " +
-    "coverage = 자료 레인 커버리지(레인별 잔량 · 어느 레인에도 안 걸리는 자료와 그 채널) + coverage.knowledge(미분류 지식 수 · 켜진 레인 어디에도 안 걸리는 수 · 레인별 잔량). " +
-    "배정은 종류마다 priority 내림차순 — 한 자료·지식은 가장 앞선 레인 하나에만 간다. 켜진 자료 레인이 없으면 전 자료 공통 기본 증류, 켜진 카테고리 붙이기 레인이 없으면 미분류 지식 전부를 기본 기준 하나로 본다. " +
-    "켜진 자료 레인이 있어도 coverage.uncovered(맡은 레인이 없는 자료)는 버려지지 않는다 — 레인을 지정하지 않은 증류 잡이 돌 때 기본 기준으로 함께 나간다(cron_run_plan 으로 미리 본다). " +
-    "이미 붙은 카테고리가 틀린 것(재분류)은 증류기가 아니라 점검(관리기 «분류 어긋남 보정»)이 한다.",
+  restWork("org_distill_duty_list", "증류를 맡은 에이전트의 담당 업무 목록",
+    "담당 업무는 지식을 완성시킨다(완성 = 본문·유형·카테고리가 다 있는 상태). 업무가 두 종류다 — " +
+    "① 증류 업무 distillers[]: 수집된 자료를 읽어 남길 것만 지식으로 쓴다. " +
+    "② 카테고리 붙이기 업무 knowledge_lanes[]: 카테고리가 없는 지식(미분류 지식 — 노션 같은 지식 직행 수집·카테고리 삭제·휴지통 복원·제안 반려로 생긴다)을 읽고 카테고리를 제안한다 — 본문은 안 바꾼다. knowledge_lanes 가 null 이면 그 쪽을 못 읽은 것이다(0개와 다르다). " +
+    "각 항목의 input 이 종류(source|knowledge). 두 종류는 저장소가 따로라 id·key 공간이 겹친다(예: 둘 다 default) — 증류 업무는 org_distill_duty_upsert·remove·preview 로, 카테고리 붙이기 업무는 org_distill_duty_category_upsert·remove·preview 로 다룬다(섞어 부르면 400·404). " +
+    "coverage = 증류 업무 커버리지(업무별 잔량 · 어느 업무에도 안 걸리는 자료와 그 채널) + coverage.knowledge(미분류 지식 수 · 켜진 업무 어디에도 안 걸리는 수 · 업무별 잔량). " +
+    "배정은 종류마다 priority 내림차순 — 한 자료·지식은 가장 앞선 업무 하나에만 간다. 켜진 증류 업무가 없으면 전 자료 공통 기본 증류, 켜진 카테고리 붙이기 업무가 없으면 미분류 지식 전부를 기본 기준 하나로 본다. " +
+    "켜진 증류 업무가 있어도 coverage.uncovered(맡은 업무가 없는 자료)는 버려지지 않는다 — 업무를 지정하지 않은 증류 잡이 돌 때 기본 기준으로 함께 나간다(cron_run_plan 으로 미리 본다). " +
+    "agent = 이 업무들을 맡은 에이전트(없으면 null — 그래도 증류는 돈다 · 바꾸기는 org_distill_agent_set). 업무의 waiting=true 는 그 에이전트가 멈춰 기다리는 중이라는 뜻이다(사람이 끈 업무가 아니다). " +
+    "이미 붙은 카테고리가 틀린 것(재분류)은 증류 업무가 아니라 점검(관리기 «분류 어긋남 보정»)이 한다.",
     [{ method: "GET", paths: ["/api/ui/org/distillers"], parse: () => ({}) }],
     async () => {
       //  #5147 — 커버리지(잔량·사각지대)는 짧은 캐시에서 온다(coverage-cache.ts: 30초 안이면 그대로, 10분 안이면 옛 값 + 뒤에서 다시 셈).
@@ -69,26 +71,29 @@ export const ingestDistillersCapabilities: Capability[] = [
       //  ⚠ 카테고리 붙이기 쪽 실패가 자료 레인 목록까지 500 으로 만들지 않게 가둔다(#4194 적대검증) — 이 GET 은
       //   컨트롤플레인의 memory 스코프 프로브이기도 해서(provisioner), 500 이면 멀쩡한 테넌트에 bootstrap 을 다시 돌린다.
       //   못 읽었으면 null — 빈 배열([])과 구분해야 화면이 «레인 없음» 이라고 거짓말하지 않는다.
-      const [distillers, cov, lanes] = await Promise.all([
-        listDistillers(), cachedCoverage(), listClassifiers().catch(() => null),
+      const [distillers, cov, lanes, on, agent] = await Promise.all([
+        listDistillers(), cachedCoverage(), listClassifiers().catch(() => null), lively.isOn(),
+        lively.agents.agentRecordEnabledSafe().then((yes) => (yes ? agentInCharge() : null)).catch(() => null),
       ]);
       const kcov = cov.knowledge;
-      const knowledge_lanes = lanes && kcov ? lanes.map((c) => ({ ...c, input: "knowledge" })) : null;
+      const knowledge_lanes = lanes && kcov ? lanes.map((c) => ({ ...c, input: "knowledge", ...(isHeld(c) ? { waiting: true } : {}) })) : null;
       const knowledge = lanes && kcov ? { total_unclassified: kcov.total_unclassified, uncovered: kcov.uncovered, lanes: kcov.classifiers } : null;
       return {
-        distillers: distillers.map((d) => ({ ...d, input: "source", scope_text: describeScope(d) })),
+        distillers: distillers.map((d) => ({ ...d, input: "source", scope_text: describeScope(d), ...(isHeld(d) ? { waiting: true } : {}) })),
         knowledge_lanes,
         coverage: { ...cov.source, knowledge },
+        agent,
+        ...(on ? {} : { app_off: true }),
       };
     }),
-  restWork("org_distiller_upsert", "증류기 저장(자료 레인)",
-    "증류기의 **자료 레인** 저장 — 수집된 자료를 읽어 지식을 쓰는 레인(id 또는 key 로 멱등 upsert). 카테고리가 없는 지식에 카테고리를 붙이는 레인은 org_distiller_category_upsert 다" +
-    "(그 레인의 id·key 를 여기 주면 400 — 두 레인은 id·key 공간이 따로다). " +
+  restWork("org_distill_duty_upsert", "증류 업무 저장",
+    "증류 업무 저장 — 수집된 자료를 읽어 지식을 쓰는 업무(id 또는 key 로 멱등 upsert). 카테고리가 없는 지식에 카테고리를 붙이는 업무는 org_distill_duty_category_upsert 다" +
+    "(그 업무의 id·key 를 여기 주면 400 — 두 업무는 id·key 공간이 따로다). " +
     "스코프: match_kinds(slack·email…)·match_system·include/exclude_channels·include/exclude_authors·exclude_bots·min_chars·lookback_days. " +
     "기준: criteria_md(무엇을 지식화하나 — 팀마다 다른 자유서술). " +
     "형식: format_md(결과 문서 모양)·target_category(분류 고정)·default_type(page-type)·name_prefix·thread_aware(스레드를 한 지식으로). " +
     "실행: batch_size·mode(headless|session)·session_ref·harness(AI 제공자)·model·effort·requester. priority 높을수록 자료를 먼저 가져간다. " +
-    "켜진 채 저장하면 응답 job_plan 이 이 레인을 돌릴 잡을 말한다 — action=create 면 레인을 맡을 잡이 없어 전체 잡(distill-lanes)을 새로 만든 것이고(맡은 레인이 없는 자료도 기본 기준으로 함께 나간다), " +
+    "켜진 채 저장하면 응답 job_plan 이 이 업무를 돌릴 잡을 말한다 — action=create 면 업무를 맡을 잡이 없어 전체 잡(distill-lanes)을 새로 만든 것이고(맡은 업무가 없는 자료도 기본 기준으로 함께 나간다), " +
     "uncovered=true 면 돌릴 잡이 없다(꺼진 잡을 되살리지 않는다 — cron_set 으로 켠다).",
     [{ method: "POST", paths: ["/api/ui/org/distillers"], parse: (req) => req.body ?? {} }],
     async (input: Record<string, unknown>, user: LivelyUser) => {
@@ -104,10 +109,10 @@ export const ingestDistillersCapabilities: Capability[] = [
       return { distiller, ...(job_plan ? { job_plan } : {}), ...(input.reset_seen === true ? { reset_seen: reset } : {}) };
     }, {
       id: z.number().optional(),
-      key: z.string().optional().describe("증류기 식별자(소문자 슬러그). 같은 key 로 다시 저장하면 갱신."),
+      key: z.string().optional().describe("증류 업무 식별자(소문자 슬러그). 같은 key 로 다시 저장하면 갱신."),
       label: z.string().nullable().optional(),
       enabled: z.boolean().optional(),
-      priority: z.number().optional().describe("높을수록 자료를 먼저 가져간다. 낮은 값 + 넓은 스코프 = catch-all 레인."),
+      priority: z.number().optional().describe("높을수록 자료를 먼저 가져간다. 낮은 값 + 넓은 스코프 = catch-all 업무."),
       match_kinds: z.union([z.array(z.string()), z.string()]).nullable().optional().describe("자료 종류(slack·email·drive_file…). 비우면 전체."),
       match_system: z.string().nullable().optional().describe("커넥터 system(slack·gmail·notion…). 비우면 전체."),
       include_channels: z.union([z.array(z.string()), z.string()]).nullable().optional().describe("대상 채널명(줄바꿈/쉼표 구분도 허용). 비우면 채널 무관."),
@@ -116,11 +121,11 @@ export const ingestDistillersCapabilities: Capability[] = [
       exclude_authors: z.union([z.array(z.string()), z.string()]).nullable().optional(),
       exclude_bots: z.boolean().optional().describe("봇 메시지 제외(기본 true)."),
       min_chars: z.number().optional().describe("본문 최소 길이 — 한 줄 잡담 컷."),
-      match_visibility: z.enum(["open", "members"]).nullable().optional().describe("자료의 공개범위로 거른다 — open = 모두에게 열린 자료만 · members = 잠긴 자료만(볼 수 있는 사람이 정해진 자료) · null = 가리지 않음(기본). 잠긴 자료는 실행 계정(requester)이 볼 수 있는 것만 읽힌다 — 개인 메일함·좁힌 저장소를 증류하려면 그 자료를 볼 수 있는 사람을 requester 로 정한 레인을 따로 둔다."),
+      match_visibility: z.enum(["open", "members"]).nullable().optional().describe("자료의 공개범위로 거른다 — open = 모두에게 열린 자료만 · members = 잠긴 자료만(볼 수 있는 사람이 정해진 자료) · null = 가리지 않음(기본). 잠긴 자료는 실행 계정(requester)이 볼 수 있는 것만 읽힌다 — 개인 메일함·좁힌 저장소를 증류하려면 그 자료를 볼 수 있는 사람을 requester 로 정한 업무를 따로 둔다."),
       lookback_days: z.number().nullable().optional().describe("최근 N일만. 비우면 전체(백필)."),
       criteria_md: z.string().nullable().optional(),
       format_md: z.string().nullable().optional(),
-      target_category: z.string().nullable().optional().describe("이 레인의 지식이 갈 카테고리 key(이미 있는 활성 카테고리만). 비우면 배치가 내용으로 고른다. ⚠ key 가 liv-<카테고리key> 인 레인은 key 가 곧 목적지다 — 그 카테고리가 있으면 비울 수 없고(400) 안 주면 key 에서 채운다. 그 카테고리가 없으면 비워진다."),
+      target_category: z.string().nullable().optional().describe("이 업무의 지식이 갈 카테고리 key(이미 있는 활성 카테고리만). 비우면 배치가 내용으로 고른다. ⚠ key 가 liv-<카테고리key> 인 업무는 key 가 곧 목적지다 — 그 카테고리가 있으면 비울 수 없고(400) 안 주면 key 에서 채운다. 그 카테고리가 없으면 비워진다."),
       default_type: z.string().nullable().optional(),
       name_prefix: z.string().nullable().optional(),
       thread_aware: z.boolean().optional().describe("스레드(부모·답글)를 묶어 하나의 지식으로(기본 true)."),
@@ -137,11 +142,11 @@ export const ingestDistillersCapabilities: Capability[] = [
       effort: z.string().nullable().optional().describe("추론강도. 비우면 그 하네스의 자동화 기본값(claude=low · codex=medium · antigravity=high · grok=medium)."),
       requester: z.string().nullable().optional(),
       note: z.string().nullable().optional(),
-      reset_seen: z.boolean().optional().describe("판정 이력 초기화 — 이 증류기가 '보고 버린' 자료를 다시 인박스에 올린다(기준을 바꿔 재검토할 때). 이미 증류된 자료는 그대로 제외되므로 중복 증류는 없다. 특정 배치만 되돌리려면 org_distiller_requeue."),
+      reset_seen: z.boolean().optional().describe("판정 이력 초기화 — 이 증류 업무가 '보고 버린' 자료를 다시 인박스에 올린다(기준을 바꿔 재검토할 때). 이미 증류된 자료는 그대로 제외되므로 중복 증류는 없다. 특정 배치만 되돌리려면 org_distill_duty_requeue."),
     }),
-  restWork("org_distiller_remove", "증류기 삭제(자료 레인)",
-    "자료 레인 1개 삭제(id 또는 key). 이미 증류된 지식은 그대로 남는다(증류기는 생산 설비지 지식의 소유자가 아니다). " +
-    "카테고리 붙이기 레인은 org_distiller_category_remove 로 지운다 — 그 id·key 를 여기 주면 404(두 레인은 id·key 공간이 따로다).",
+  restWork("org_distill_duty_remove", "증류 업무 삭제",
+    "증류 업무 1개 삭제(id 또는 key). 이미 증류된 지식은 그대로 남는다(지식은 업무의 것이 아니다). " +
+    "카테고리 붙이기 업무는 org_distill_duty_category_remove 로 지운다 — 그 id·key 를 여기 주면 404(두 업무는 id·key 공간이 따로다).",
     [{ method: "POST", paths: ["/api/ui/org/distillers/remove"], parse: (req) => req.body ?? {} }],
     async (input: Record<string, unknown>, user: LivelyUser) => {
       {
@@ -157,8 +162,8 @@ export const ingestDistillersCapabilities: Capability[] = [
       id: z.number().int().positive().optional(),
       key: z.string().optional(),
     }),
-  restWork("org_distiller_requeue", "증류 배치 다시 처리(배치 단위)",
-    "고른 증류 배치가 «판정함» 으로 남긴 자료를 인박스에 되돌린다 — 레인 전체를 비우는 reset_seen 대신 그 배치만. " +
+  restWork("org_distill_duty_requeue", "증류 배치 다시 처리(배치 단위)",
+    "고른 증류 배치가 «판정함» 으로 남긴 자료를 인박스에 되돌린다 — 업무 전체를 비우는 reset_seen 대신 그 배치만. " +
     "배치가 일을 못 하고도 성공으로 끝난 경우(판 안에 도구가 없었다·인증이 깨졌다 등)에 쓴다 — 실패로 끝난 배치는 서버가 이미 되돌린다. " +
     "고르기: task_ids(배치 id 목록) 또는 requester+since(+until·distiller). 둘 다 없거나 시각이 ISO 8601 이 아니면 400 — " +
     "task_ids 에 양의 정수가 아닌 값이 섞였거나 빈 배열이어도 400 이다(틀린 id 를 빼고 기간 전체로 넓히지 않는다). 성공(done)으로 끝난 배치만 대상이다. " +
@@ -179,15 +184,15 @@ export const ingestDistillersCapabilities: Capability[] = [
       requester: z.string().optional().describe("이 의뢰자(구성원 id)의 배치만 — since 와 함께"),
       since: z.string().optional().describe("이 시각 이후 접수된 배치(ISO 8601)"),
       until: z.string().optional().describe("이 시각 전에 접수된 배치(ISO 8601)"),
-      distiller: z.string().optional().describe("이 레인 key 의 배치만"),
+      distiller: z.string().optional().describe("이 업무 key 의 배치만"),
       dry_run: z.boolean().optional().describe("기본 true — 셈만 한다. false 면 지운다"),
     }),
-  restWork("org_distiller_preview", "증류기 미리보기(자료 레인)",
-    "(자료 레인 전용 — 카테고리 붙이기 레인은 org_distiller_category_preview.) " +
-    "이 증류기가 **지금 무엇을 집는지**를 저장·실행 전에 확인한다 — 배타 배정된 인박스 표본 + 남은 잔량 + 실제로 나갈 프롬프트 " +
+  restWork("org_distill_duty_preview", "증류 업무 미리보기",
+    "(카테고리 붙이기 업무는 org_distill_duty_category_preview.) " +
+    "이 증류 업무가 **지금 무엇을 집는지**를 저장·실행 전에 확인한다 — 배타 배정된 인박스 표본 + 남은 잔량 + 실제로 나갈 프롬프트 " +
     "+ 사전필터 효과(통과율과 **유실률**). 스코프 오타(채널명 하나 틀림)로 0건을 집는 사고를 켜기 전에 잡는 자리.\n" +
     "⚠ draft 를 주면 **저장하지 않고** 그 값으로 미리 본다 — 화면이 입력을 바꾸는 즉시 결과를 보여주기 위한 경로다. " +
-    "key 없이 draft 만 주면 아직 저장 안 한 새 증류기도 미리 볼 수 있다(배타 배정은 저장된 증류기들 기준).",
+    "key 없이 draft 만 주면 아직 저장 안 한 새 증류 업무도 미리 볼 수 있다(배타 배정은 저장된 증류 업무들 기준).",
     [{ method: "GET", paths: ["/api/ui/org/distillers/preview"], parse: (req) => ({ key: req.query?.key, limit: req.query?.limit ? Number(req.query.limit) : 10 }) },
      // ⚠ POST 지만 **읽기 전용**이다(draft 본문이 커서 GET 쿼리로는 못 보낸다 — criteria_md 가 수천 자다).
      //  capMutates 는 POST 를 쓰기로 파생하므로 여기서 mutates:false 를 명시한다. 안 그러면 읽기전용 세션이
@@ -198,7 +203,7 @@ export const ingestDistillersCapabilities: Capability[] = [
       const draft = (input.draft && typeof input.draft === "object" ? input.draft : null) as Record<string, unknown> | null;
       if (!ref && !draft) throw lively.error(400, "key 또는 draft 필요");
       const saved = ref ? await getDistiller(ref) : undefined;
-      if (ref && !saved) { await refuseCategoryLaneRef({ key: ref }, false, "preview"); throw lively.error(404, `증류기 '${ref}' 없음`); }
+      if (ref && !saved) { await refuseCategoryLaneRef({ key: ref }, false, "preview"); throw lively.error(404, `증류 업무 '${ref}' 없음`); }
       const d = mergeDraftDistiller(saved, draft);
       const all = await listDistillers();
 
@@ -230,14 +235,14 @@ export const ingestDistillersCapabilities: Capability[] = [
         sections: distillerSectionViews(d, { count: sample.length, policySummary: "(실행 시점의 인입 허용선 정책이 여기 들어갑니다)", lockEnforced }),
       };
     }, {
-      key: z.string().optional().describe("증류기 key. draft 만 줄 땐 생략 가능(새 증류기 미리보기)"),
+      key: z.string().optional().describe("증류 업무 key. draft 만 줄 땐 생략 가능(새 증류 업무 미리보기)"),
       draft: z.record(z.any()).optional().describe("저장 전 값 — 저장된 행 위에 얹어 미리 본다(DB 미변경). 입력 변경 즉시 결과를 보여주는 경로."),
       limit: z.number().int().positive().optional().describe("표본 개수(기본 10, 최대 50)"),
     }, /* mutates */ false),
-  restWork("org_distiller_tune", "자료 증류기 튜닝 재료",
+  restWork("org_distill_duty_tune", "증류 업무 튜닝 재료",
     "사전 필터의 최적값을 **감이 아니라 실측으로** 정하기 위한 재료를 준다. AI 가 이걸 읽고 rules 를 정해 " +
-    "org_distiller_upsert 로 설정하는 게 표준 플로우다(사람이 임계값을 감으로 찍지 않는다).\n" +
-    "① baseline — 이 증류기 채널의 스레드·자료·'지식이 된 스레드' 수.\n" +
+    "org_distill_duty_upsert 로 설정하는 게 표준 플로우다(사람이 임계값을 감으로 찍지 않는다).\n" +
+    "① baseline — 이 증류 업무 채널의 스레드·자료·'지식이 된 스레드' 수.\n" +
     "② keyword_candidates — 지식이 된 스레드에 많고 나머지엔 드문 단어를 lift 순으로(최대 60). " +
     "⚠ 실측상 판별력은 일반어('결정·장애')가 아니라 **도메인 용어**('할인일시납·플랫폼이용료·가상계좌')에 있다. " +
     "사람 이름·영어 조각 같은 노이즈가 섞이니 **네가 골라서** rules.keywords 에 넣어라(많이 넣을수록 좋다).\n" +
@@ -249,7 +254,7 @@ export const ingestDistillersCapabilities: Capability[] = [
       const ref = String(input.key ?? "").trim();
       if (!ref) throw lively.error(400, "key 필요");
       const d = await getDistiller(ref);
-      if (!d) { await refuseCategoryLaneRef({ key: ref }, false, "tune"); throw lively.error(404, `증류기 '${ref}' 없음`); }
+      if (!d) { await refuseCategoryLaneRef({ key: ref }, false, "tune"); throw lively.error(404, `증류 업무 '${ref}' 없음`); }
       const cands = Array.isArray(input.candidates)
         ? (input.candidates as Array<{ label?: string; rules?: Record<string, unknown> }>)
             .filter((c) => c && typeof c === "object" && c.rules)
@@ -257,7 +262,7 @@ export const ingestDistillersCapabilities: Capability[] = [
         : undefined;
       return await tuneDistiller(d, cands);
     }, {
-      key: z.string().describe("증류기 key"),
+      key: z.string().describe("증류 업무 key"),
       candidates: z.array(z.object({
         label: z.string().optional(),
         rules: z.record(z.any()).describe("{min_msgs,min_authors,min_chars,min_decisive,keywords[],match:'all'|'any'}"),
@@ -265,10 +270,10 @@ export const ingestDistillersCapabilities: Capability[] = [
     }),
   // #1881 L3 — 내 컴퓨터(로컬 업로드) 자료 증류기. 첫 업로드가 꺼진 채로 만들어 두고, 온보딩 W6 "이렇게 나눴는데 맞나요?"
   //  승인이 enable=true 로 켠다(+ 전용 헤드리스 크론 잡). 셀프서브 사용자에게 '증류기'라는 단어가 화면에 나오지 않게 하는 자리.
-  restWork("org_distiller_local_ensure", "내 컴퓨터 자료 증류기 준비",
-    "내 컴퓨터에서 올린 파일(자료 kind=local_file)을 지식으로 만드는 catch-all 증류기 'local-files' 를 준비한다 — 없으면 프리셋으로 만든다(기본은 **꺼진 채**). " +
+  restWork("org_distill_duty_local_ensure", "내 컴퓨터 증류 업무 준비",
+    "내 컴퓨터에서 올린 파일(자료 kind=local_file)을 지식으로 만드는 catch-all 증류 업무 'local-files' 를 준비한다 — 없으면 프리셋으로 만든다(기본은 **꺼진 채**). " +
     "enable=true 면 켜고(의뢰자=requester, 없으면 호출자) 전용 헤드리스 잡(distill-local-files, 10분)까지 등록한다 — 온보딩의 표본 승인 단계가 이걸 부른다. " +
-    "이미 켜져 있으면 no-op. 기준·형식은 org_distiller_upsert 로 언제든 손볼 수 있다(여긴 건드리지 않는다).",
+    "이미 켜져 있으면 no-op. 기준·형식은 org_distill_duty_upsert 로 언제든 손볼 수 있다(여긴 건드리지 않는다).",
     [{ method: "POST", paths: ["/api/ui/org/distillers/local"], parse: (req) => req.body ?? {} }],
     async (input: Record<string, unknown>, user: LivelyUser) => {
       const r = await ensureLocalFilesDistiller({
@@ -283,11 +288,11 @@ export const ingestDistillersCapabilities: Capability[] = [
   // #1881 F8 — 피그마 코멘트 증류기. 로컬(L3)과 같은 규약: 첫 수집기를 만들 때 꺼진 채로 준비하고, 사람이 표본을 보고 켠다.
   //  왜 별도 증류기인가: 디자인 코멘트는 **맥락이 본문에 없고**(캔버스의 한 점에 붙어 "여기·이거"로 말한다),
   //  **짧고**, **결정 단어를 거의 안 쓴다**. 대신 슬랙엔 없는 `resolved` 신호가 있다 — 기준이 다를 수밖에 없다.
-  restWork("org_distiller_figma_ensure", "피그마 코멘트 증류기 준비",
-    "피그마 디자인 파일의 코멘트(자료 kind=figma_comment)를 지식으로 만드는 증류기 'figma-comments' 를 준비한다 — 없으면 프리셋으로 만든다(기본은 **꺼진 채**). " +
+  restWork("org_distill_duty_figma_ensure", "피그마 코멘트 증류 업무 준비",
+    "피그마 디자인 파일의 코멘트(자료 kind=figma_comment)를 지식으로 만드는 증류 업무 'figma-comments' 를 준비한다 — 없으면 프리셋으로 만든다(기본은 **꺼진 채**). " +
     "enable=true 면 켜고(의뢰자=requester, 없으면 호출자) 전용 헤드리스 잡(distill-figma-comments, 15분)까지 등록한다. " +
-    "이미 켜져 있으면 no-op. 기준·형식은 org_distiller_upsert 로 언제든 손볼 수 있다(여긴 건드리지 않는다). " +
-    "⚠ 사전필터는 꺼진 채로 출하한다 — 디자인 코멘트는 짧고 둘이서 오가며 결정 단어를 안 써서 길이·참여자·키워드 축이 전부 불리하다. 자료가 쌓인 뒤 org_distiller_tune 의 유실률로 정하라.",
+    "이미 켜져 있으면 no-op. 기준·형식은 org_distill_duty_upsert 로 언제든 손볼 수 있다(여긴 건드리지 않는다). " +
+    "⚠ 사전필터는 꺼진 채로 출하한다 — 디자인 코멘트는 짧고 둘이서 오가며 결정 단어를 안 써서 길이·참여자·키워드 축이 전부 불리하다. 자료가 쌓인 뒤 org_distill_duty_tune 의 유실률로 정하라.",
     [{ method: "POST", paths: ["/api/ui/org/distillers/figma"], parse: (req) => req.body ?? {} }],
     async (input: Record<string, unknown>, user: LivelyUser) => {
       const r = await ensureFigmaCommentsDistiller({
@@ -302,10 +307,10 @@ export const ingestDistillersCapabilities: Capability[] = [
   // Zotero 논문 증류기 — 피그마와 같은 규약: 첫 수집기를 켤 때 꺼진 채로 준비하고, 사람이 표본을 보고 켠다.
   //  왜 별도 증류기인가: 자료 한 건이 이미 논문 한 편이고(스레드가 없다), 연구자의 생각은 주석·노트에만 있다 —
   //  서지만 있는 논문은 사전필터(«하이라이트·코멘트»·«노트» 머리)가 비용 0 으로 거른다.
-  restWork("org_distiller_zotero_ensure", "Zotero 논문 증류기 준비",
-    "Zotero 논문(자료 kind=zotero_item — 서지 + 주석 + 노트)을 지식으로 만드는 증류기 'zotero-papers' 를 준비한다 — 없으면 프리셋으로 만든다(기본은 **꺼진 채**). " +
+  restWork("org_distill_duty_zotero_ensure", "Zotero 논문 증류 업무 준비",
+    "Zotero 논문(자료 kind=zotero_item — 서지 + 주석 + 노트)을 지식으로 만드는 증류 업무 'zotero-papers' 를 준비한다 — 없으면 프리셋으로 만든다(기본은 **꺼진 채**). " +
     "enable=true 면 켜고(의뢰자=requester, 없으면 호출자) 전용 헤드리스 잡(distill-zotero-papers, 30분)까지 등록한다. " +
-    "이미 켜져 있으면 no-op. 기준·형식은 org_distiller_upsert 로 언제든 손볼 수 있다(여긴 건드리지 않는다). " +
+    "이미 켜져 있으면 no-op. 기준·형식은 org_distill_duty_upsert 로 언제든 손볼 수 있다(여긴 건드리지 않는다). " +
     "사전필터는 주석·노트가 있는 논문만 지나게 해 둔다(서지만 있는 논문은 검색용 자료로 남는다).",
     [{ method: "POST", paths: ["/api/ui/org/distillers/zotero"], parse: (req) => req.body ?? {} }],
     async (input: Record<string, unknown>, user: LivelyUser) => {
@@ -319,8 +324,8 @@ export const ingestDistillersCapabilities: Capability[] = [
       requester: z.string().optional().describe("헤드리스 실행 신원(멤버 id/이메일) — 켤 때만. 없으면 호출자."),
     }),
   restWork("org_source_channels", "자료 채널 목록",
-    "수집된 자료에 실제로 존재하는 채널(fields.container_name)별 총건수·미증류 건수 — 증류기 스코프를 실재하는 채널로만 짜게 하는 재료. " +
-    "'어느 채널이 얼마나 밀렸나'를 보고 증류기를 어디에 세울지 정하는 자리이기도 하다.",
+    "수집된 자료에 실제로 존재하는 채널(fields.container_name)별 총건수·미증류 건수 — 증류 업무 스코프를 실재하는 채널로만 짜게 하는 재료. " +
+    "'어느 채널이 얼마나 밀렸나'를 보고 증류 업무를 어디에 세울지 정하는 자리이기도 하다.",
     [{ method: "GET", paths: ["/api/ui/org/source-channels"], parse: (req) => ({ limit: req.query?.limit ? Number(req.query.limit) : 200 }) }],
     async (input: Record<string, unknown>) => ({ channels: await listSourceChannels(Number(input.limit) || 200) }), {
       limit: z.number().int().positive().optional().describe("최대 채널 수(기본 200)"),
@@ -331,7 +336,7 @@ export const ingestDistillersCapabilities: Capability[] = [
     "**아무것도 저장하지 않는다** — 지식 · 자료 연결 · 판정 기록 없음. 결과는 org_distill_trial_get 으로 본다(뒤에서 돌고, 자료 수에 따라 1~5분).\n" +
     "단계: ① 1단계(판정 — 단위마다 skip · write · need_view 와 검색어) ② 서버가 그 검색어로 기존 지식 후보를 찾음 " +
     "③ 2단계(쓰기 — create · append · edit · link_only · skip, 여러 건) ④ 서버 검증(갱신 대상이 후보에 있나 · edit 가 본문에 맞나 · 이름 겹침 · 서술 형식).\n" +
-    "대상: key 만 주면 그 증류기의 **지금 인박스**(미증류분 · limit 스레드), source_ids 를 주면 그 자료(이미 증류된 자료도 된다 — 이때 key 는 기준 · 형식을 빌릴 증류기). " +
+    "대상: key 만 주면 그 증류 업무의 **지금 인박스**(미증류분 · limit 스레드), source_ids 를 주면 그 자료(이미 증류된 자료도 된다 — 이때 key 는 기준 · 형식을 빌릴 증류 업무). " +
     "source_ids 로 돌리면 그 자료에서 나온 지식은 후보에서 뺀다(exclude_derived 기본 true — 자기가 만든 지식을 보고 «이미 있다» 고 하지 않게. 단 그 지식이 고쳐 놓은 **다른** 지식의 본문은 지금 판이다).\n" +
     "모델: 기본 claude-haiku-5-5. 작은 모델이 확신 없이 버린 단위 · 2단계에서 전부 skip 으로 뒤집은 단위만 escalate_model(기본 claude-sonnet-5-5)이 다시 본다. " +
     "모델 호출은 워크스페이스 API 키(org_credential_set kind=anthropic_api_key)로 나간다 — 없으면 409.",
@@ -340,7 +345,7 @@ export const ingestDistillersCapabilities: Capability[] = [
       const { startTrial } = await import("../distill/lean/live.js");
       return await startTrial(input, actorOf(user), ctx?.viewer ?? undefined);
     }, {
-      key: z.string().optional().describe("증류기 key — 이 증류기의 기준 · 형식으로 돌린다. source_ids 없이 주면 그 인박스에서 집는다"),
+      key: z.string().optional().describe("증류 업무 key — 이 증류 업무의 기준 · 형식으로 돌린다. source_ids 없이 주면 그 인박스에서 집는다"),
       source_ids: z.array(z.number().int().positive().max(2147483647)).optional().describe("자료 id 목록(최대 40) — 주면 인박스 대신 이 자료를 돌린다"),
       limit: z.number().int().positive().optional().describe("인박스에서 집을 스레드 수(기본 3, 최대 10). source_ids 를 주면 무시"),
       model: z.string().optional().describe("기본 모델 id(기본 claude-haiku-5-5)"),
