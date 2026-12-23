@@ -350,6 +350,9 @@ await policyWorld("distill_lively", async ({ W1, W2, chk, inW, own, sql }) => {
     await wipe(); await lane("a", { by: "lively" }); const s = await source("a");
     play(done({ items: [create("된-글", [s]), create("doc-open", [s])] }), { status: 503 }); const { rows: [t] } = await go(); assert.deepEqual([t.status, t.result.create, t.result.unsaved, t.result.back, await from("된-글")], ["done", 1, 1, 1, [s]]);
     play(done({ items: [create("남은-글", [s])] })); await go(); assert.deepEqual(cloud.seen.map((b) => [mine(b), b.known.map((k) => k.name)]), [[[s], ["된-글"]]]); assert.ok(await text("남은-글")); assert.equal((await go()).rows.length, 0, "다 다루면 다시 나오지 않는다");
+    //  다 다룬 뒤에는 판정 이력을 비워도 다시 나오지 않는다 — 두 번째에는 새 글 없이 덧붙이기만 했다
+    await wipe(); await lane("a", { by: "lively" }); const r = await source("a"); play(done({ items: [create("된-글", [r]), create("doc-open", [r])] }), { status: 503 }); await go(); play(done({ items: [{ op: "append", name: "된-글", title: null, body: "보탬", sources: [r], why: null }] })); await go();
+    await sql(W1, `DELETE FROM org_distiller_seen`); assert.equal((await go()).rows.length, 0);
     //  AI 계정으로 바꿔도 그 자료를 본다
     await wipe(); await lane("a", { by: "lively" }); const o = await source("a"); play(done({ items: [create("된-글", [o]), create("doc-open", [o])] }), { status: 503 }); await go(); await sql(W1, `UPDATE org_distiller SET distill_by = 'account'`); const { rows: [acc] } = await go(); assert.equal(acc.profile, "context"); assert.match(acc.prompt, new RegExp(`\\b${o}\\b`));
     //  저장하다 취소해도 같다
@@ -370,6 +373,7 @@ await policyWorld("distill_lively", async ({ W1, W2, chk, inW, own, sql }) => {
     await wipe(); await lane("a", { by: "lively" }); const s = await source("a"), off = (min) => ({ next: "wait", reason: "off", until: min === null ? null : new Date(Date.now() + min * 60_000).toISOString(), message: "잠시 쉽니다." });
     play(off(30)); await go(); assert.deepEqual(await waiting(s), [s]); cloud.seen = []; const rest = await go(); assert.deepEqual([rest.rows.length, cloud.seen.length], [0, 0]); assert.match(rest.summary.skipped, /잠시 쉽니다\. 다른/); assert.deepEqual([(await tool("org_distill_by_get")).use.state, (await tool("org_distill_by_get")).workspace], ["blocked", null]);
     await tool("org_distill_by_set", { by: "lively" }); await go(); assert.equal(cloud.seen.length, 1, "사람이 다시 고르면 곧바로 해 본다"); assert.equal((await go()).rows.length, 0);
+    await tool("org_distill_by_set", { by: "account" }); assert.equal((await go()).rows.length, 0, "AI 계정으로 바꾸는 것은 쉼을 풀지 않는다"); await tool("org_distill_by_set", { by: "lively", duty: "a" }); await go(); assert.equal(cloud.seen.length, 2, "업무 하나를 다시 골라도 같다");
     await sql(W1, `UPDATE org_distill_setting SET distill_by = NULL, rest_until = now() - interval '1 second'`); play(off(600)); await go(); assert.equal(cloud.seen.length, 1, "그 시각이 지나면 다시 낸다"); assert.equal((await sql(W1, `SELECT 1 FROM org_distill_setting WHERE rest_until < now() + interval '61 minutes'`)).length, 1, "길어도 한 시간이다");
     await sql(W1, `DELETE FROM org_distill_setting`); play(off(null)); await go(); await go(); assert.equal(cloud.seen.length, 2, "시각이 없으면 창구 1의 답만 본다");
   });

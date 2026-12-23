@@ -4,7 +4,7 @@ import type { LivelyUser } from "../../../../../src/context.js";
 import { z } from "zod";
 import { actorOf, audit, itemsPool, lively, restOnly, restWork } from "../core.js";
 import { getDistiller, listDistillers } from "../distill/distiller.js";
-import { asBy, askUse, BY, byOf, choice, setWorkspaceBy, useNow } from "../lively-ai/use.js";
+import { asBy, askUse, BY, byOf, choice, forgetRest, setWorkspaceBy, useNow } from "../lively-ai/use.js";
 
 async function view(): Promise<Record<string, unknown>> {
   const [c, use, duties] = await Promise.all([choice(), useNow(), listDistillers()]);
@@ -43,6 +43,7 @@ export const livelyAiCapabilities: Capability[] = [
         await itemsPool.query(`UPDATE org_distiller SET distill_by = $2, updated_at = now() WHERE id = $1`, [d.id, by]);
         await audit("org_distiller", String(d.id), "update", { distill_by: before.duties.get(Number(d.id)) ?? null }, { distill_by: by }, who, "web");
       }
+      if (by === "lively") await forgetRest();
       return view();
     }, {
       by: z.enum(BY).nullable().describe("lively = 라이블리 AI · account = 연결한 AI 계정 · null = 정한 값 지우기"),

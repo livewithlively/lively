@@ -32,7 +32,7 @@ export async function cards(names: readonly string[], b: Pick<Scope, "ids" | "hi
   const ask = names.filter((n) => !b.hide.has(n));
   if (!ask.length) return new Map();
   //  distilled = 증류가 만든 글인가. 근거 자료와 함께 태어난 지식이다. 사람이 쓴 글에 나중에 근거가 이어진 것은 아니다.
-  //   함께 태어났으면 이은 때가 만든 때와 같다(한 트랜잭션이다). 2026-10-17 전의 증류는 저장하고 나서 따로 이었으므로, 그때의 글만 10분까지 본다.
+  //   함께 태어났으면 이은 때가 만든 때와 같다(한 트랜잭션이다). 2026-10-17에 저장과 연결이 하나가 됐다(#4824). 그 전에는 저장하고 나서 따로 이었으므로, 배포된 날까지 넉넉히 잡아 그때의 글만 10분까지 본다.
   const { rows } = await itemsPool.query(
     `SELECT k.name, k.title, k.type, k.version, to_char(k.updated_at, 'YYYY-MM-DD') AS updated, COALESCE(k.body_md, '') AS body,
             (SELECT c.key FROM knowledge_category kc JOIN category c ON c.id = kc.category_id WHERE kc.name = k.name AND kc.state <> 'rejected' LIMIT 1) AS category,
