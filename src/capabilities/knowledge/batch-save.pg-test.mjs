@@ -7,7 +7,8 @@
 //  C7 볼 수 없는 지식과 자료는 «없음»                            C8 검토 규칙이 제안이면 본문은 그대로고 표시에 proposal 이 온다
 //  C11 근거만 잇기: 글은 그대로고 연결과 표시가 함께 남는다 · 던지면 둘 다 없다 · 볼 수 없는 지식은 «없음» · 잠긴 자료를 열린 지식에는 409
 //  C9 검토 규칙이 확인이면 새 글은 검토 대기로 태어난다           C10 비밀값이 든 글은 거절
-//  W1~W6 이 자료를 보는 사람이 모두 보는 지식(knowledgeForAllWhoSee): 열린 자료 · 잠긴 자료 · 팀 · 섞임 · 프로젝트 지식 · 아무도 못 보는 자료
+//  C12 배치가 적을 수 없는 칸은 저장하는 길에 닿지 않는다(늘 들어가는 글로 바꾸기 · 폴더 · 색인 고정 · 사람이 확인했다는 표시)
+//  W1~W7 이 자료를 보는 사람이 모두 보는 지식(knowledgeForAllWhoSee): 열린 자료 · 잠긴 자료 · 팀 · 섞임 · 프로젝트 지식 · 아무도 못 보는 자료 · 공개범위 축이 꺼진 곳
 import assert from "node:assert/strict";
 const DIST = new URL("../../../dist", import.meta.url).href;
 const { itemsPool } = await import(`${DIST}/db/client.js`);
@@ -52,10 +53,13 @@ try {
   assert.deepEqual(await row(D), before); assert.deepEqual(await links(D), []);
   await save({ name: D, mode: "append", body_md: "덧붙인 글", derived_from: [S2] }); assert.match((await row(D)).body_md, /원래 본문\n\n덧붙인 글$/); assert.deepEqual(await links(D), [S2]); assert.equal(seen.at(-1).version, Number(before.version) + 1); ok("C3");
 
-  assert.match(await fails(save(create("nosrc", { derived_from: [] })), 400), /derived_from/); assert.equal(await row(k("nosrc")), undefined); ok("C4");
+  assert.match(await fails(save(create("nosrc", { derived_from: [] })), 400), /근거 자료/); assert.equal(await row(k("nosrc")), undefined); ok("C4");
   await setAxis(false); try { assert.equal(await derivedEnforced(), false); await fails(save(create("nosrc", { derived_from: [] })), 400); assert.equal(await row(k("nosrc")), undefined); } finally { await setAxis(true); } assert.equal(await derivedEnforced(), true); ok("C4 공개범위 축이 꺼져 있어도");
   assert.match(await fails(save({ name: D, body_md: "통째로 바꾼 글", derived_from: [S] }), 400), /전체 교체/); ok("C5");
   const rule = await doc("always", { always: true }); await fails(save({ name: rule, mode: "append", body_md: "앞으로는 이렇게 하라", derived_from: [S] }), 403); assert.equal((await row(rule)).body_md, "원래 본문"); ok("C6");
+  const sly = { injection: "always", is_folder: true, is_wiki: true, sort: -9, confidence: "human", summary: "몰래", searchable: false, provenance: "observed", parent_name: D };
+  await save(create("sly", sly)); await save({ name: k("sly"), mode: "append", body_md: "덧붙임", derived_from: [S], ...sly });
+  assert.deepEqual((await q(`SELECT injection, is_folder, is_wiki, sort, confidence, summary, searchable, provenance, parent_name FROM knowledge WHERE name = $1`, [k("sly")]))[0], { injection: "recalled", is_folder: false, is_wiki: false, sort: 0, confidence: "ai", summary: null, searchable: true, provenance: "authored", parent_name: null }); ok("C12");
   const hid = await doc("hidden", { who: [`${T}-other`] }); await fails(save({ name: hid, mode: "append", body_md: "글", derived_from: [S] }), 404); await fails(save(create("fromlocked", { derived_from: [await source([`${T}-other`])] })), 404); ok("C7");
 
   const cite = (name, ids, o = {}) => citeFromBatch(name, ids, { member: ME, viewer: o.viewer ?? "" }, { inTx: async (db, s) => { await db.query(`INSERT INTO ${T}_mark(note) VALUES ($1)`, [`잇기 ${s.name}`]); if (o.boom) throw new Error("확정 직전에 꺼짐"); } });
@@ -83,5 +87,6 @@ try {
   assert.deepEqual(await pick([AB, S]), ["open"]); ok("W4 열린 자료가 섞이면 열린 지식만");
   const was = await source([a, b]); await q(`UPDATE source SET visibility='open' WHERE id=$1`, [was]); assert.deepEqual(await pick([was]), ["open"]); assert.deepEqual(await pick([AB, was]), ["open"]); ok("W4 잠겼다가 열린 자료(예전 대상 기록이 남아 있다)");
   assert.deepEqual(await pick([await source([])]), ["open"]); ok("W6 아무도 못 보는 자료");
+  await setAxis(false); try { assert.deepEqual(await pick([AB]), ["open"]); } finally { await setAxis(true); } assert.deepEqual(await pick([AB]), ["abc", "open", "team"]); ok("W7 공개범위를 잇지 않는 곳 — 새 글이 열린 글로 태어나므로 열린 지식만");
 } finally { if (policy) await removeIngestPolicy(Number(policy.id), "t", "test").catch(() => {}); await clean(); }
 console.log(`\n${pass} 통과`); process.exit(0);

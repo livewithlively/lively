@@ -493,7 +493,8 @@ export async function knowledgeForAllWhoSee(names: readonly string[], sourceIds:
   const ks = await loadKnowledge(db, names, false);
   const open = [...ks].filter(([, k]) => k.open).map(([n]) => n);
   const closed = [...ks].filter(([, k]) => !k.open && !k.lists.length);
-  if (!closed.length) return new Set(open);
+  //  공개범위를 잇지 않는 워크스페이스에서는 잠긴 자료에서 나온 새 글도 열린 글로 태어난다. 그러니 닫힌 지식은 누구의 배치에도 주지 않는다.
+  if (!closed.length || !(await derivedEnforced())) return new Set(open);
   const src = await db.query(`SELECT s.id, s.visibility, m.subject_kind, m.member_id FROM source s LEFT JOIN source_member m ON m.source_id = s.id WHERE s.id = ANY($1::int[])`, [[...sourceIds]]);
   const rows = src.rows as Array<{ id: number; visibility: string; subject_kind: string | null; member_id: string | null }>;
   if (!rows.length || rows.some((r) => r.visibility !== "members")) return new Set(open);

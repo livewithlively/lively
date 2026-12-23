@@ -1,6 +1,7 @@
 // 계정 서버 부르기(#6128) — 오래 걸리는 답을 끝까지 받고, 끊긴 것은 빨리 알아챈다. 진짜 HTTP 서버를 띄워 잰다.
 //  B1 셀프호스팅이면 부르지 않는다(null) · B2 앞에 온 빈 줄은 무시한다 · B3 거절은 상태와 본문을 그대로 준다 · B4 본문이 JSON 이 아닌 거절도 상태는 준다
 //  B5 빈 줄이 이어지면 idleMs 보다 오래 걸려도 받는다 · B6 조용하면 idleMs 뒤 던진다 · B7 도중에 끊기면 던진다 · B8 전체 상한 · B9 200 인데 JSON 이 아니면 던진다
+//  B12 못 읽은 답의 글을 오류에 싣지 않는다 · B13 답의 크기에 끝이 있다
 //  B10 인증 머리글과 본문 · B11 부른 쪽이 그만두면 계정 서버 쪽 연결도 닫힌다(모델 호출을 멈출 수 있게)
 import assert from "node:assert/strict";
 import http from "node:http";
@@ -44,6 +45,10 @@ test("B7 답하다가 끊긴다", () => withServer((_q, res) => { ok(res); res.w
 test("B8 빈 줄이 와도 전체 상한에서 끊는다", () => withServer((_q, res) => { ok(res); const t = setInterval(() => res.write("\n"), 20); res.on("close", () => clearInterval(t)); },
   (call) => assert.rejects(call({ timeoutMs: 200, idleMs: 100 }), AccountCallError)));
 test("B9 200 인데 JSON 이 아니면 받은 것으로 치지 않는다", () => withServer((_q, res) => { ok(res); res.end("\n\n"); }, (call) => assert.rejects(call(), AccountCallError)));
+test("B12 못 읽은 답의 글을 오류에 싣지 않는다 — 이 글은 기록에 남는다", () => withServer((_q, res) => { ok(res); res.end("잠긴 자료의 본문이 섞인 답"); },
+  (call) => assert.rejects(call(), (e: Error) => e instanceof AccountCallError && !/잠긴|본문/.test(e.message + String((e.cause as Error)?.message)) && /JSON 이 아니다/.test(e.message))));
+test("B13 끝없이 오는 답은 32MB 에서 끊는다", () => withServer((_q, res) => { ok(res); const part = Buffer.alloc(4 * 1024 * 1024, 32), more = (): void => { while (!res.destroyed && res.write(part)); if (!res.destroyed) res.once("drain", more); }; more(); },
+  (call) => assert.rejects(call({ timeoutMs: 20_000, idleMs: 5_000 }), lost(/너무 크다/))));
 test("B10 이 워크스페이스의 이름과 비밀로 부른다", async () => {
   let seen: { h: http.IncomingHttpHeaders; body: string; url?: string } | null = null;
   await withServer((q, res, body) => { seen = { h: q.headers, body, url: q.url }; ok(res); res.end("{}"); }, async (call) => { await call(); });

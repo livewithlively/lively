@@ -21,14 +21,18 @@ const CENTRAL = "central";
 /** 앱이 꺼졌거나 이어받지 못한 행을 실패로 닫기까지의 시간(closeLostAppTasks). 이 종류를 모르는 옛 게이트웨이도 이 값(timeout_sec)에 닫는다. */
 const LOST_SEC = 6 * 3600;
 
+/** 이만큼 이어받고도 끝나지 않은 행은 더 넘기지 않는다. 표시가 끊긴 채로 남아 closeLostAppTasks 가 닫는다. 앱이 스스로 두는 상한보다 넉넉하다. */
+const MAX_TAKES = 10;
+
 type Db = { query(sql: string, params?: unknown[]): Promise<{ rows: any[] }> };
 const MINE = `id = $1 AND status = 'running' AND exec_profile = '${APP_PROFILE}' AND flags->>'owner' = $2`;
 
 /**
  * 새 행을 연다. 같은 표식의 일이 대기하거나 돌고 있으면 열지 않고 그 번호를 준다(busy).
  *  busyMarkers = 같은 일을 다른 정기 작업이 낼 때의 표식들. 묻고 넣는 사이에 다른 프로세스가 끼지 않게 워크스페이스마다 한 줄로 선다.
+ *  also = 이 행과 함께 확정할 앱의 기록. 던지면 행도 남지 않는다. 따로 쓰면 그 사이에 게이트웨이가 꺼졌을 때 돌릴 것이 없는 행이 남아 같은 일을 몇 시간 막는다.
  */
-export async function openAppTask(o: { requester: string; marker: string; busyMarkers?: readonly string[]; label: string; owner: string }): Promise<{ id: number } | { busy: number }> {
+export async function openAppTask(o: { requester: string; marker: string; busyMarkers?: readonly string[]; label: string; owner: string; also?: (db: Db, id: number) => Promise<void> }): Promise<{ id: number } | { busy: number }> {
   return withTx(async (db) => {
     await db.query(`SELECT pg_advisory_xact_lock(hashtext('app-task'), hashtext($1))`, [currentTenant()?.id ?? ""]);
     const busy = await db.query(`SELECT id FROM org_task WHERE requester_session = ANY($1::text[]) AND status IN ('queued','running') ORDER BY id DESC LIMIT 1`,
@@ -38,7 +42,9 @@ export async function openAppTask(o: { requester: string; marker: string; busyMa
       `INSERT INTO org_task(requester, requester_session, prompt, harness, exec_profile, flags, node_id, status, started_at, attempt, max_attempts, timeout_sec)
        VALUES ($1, $2, $3, '${APP_PROFILE}', '${APP_PROFILE}', jsonb_build_object('owner', $4::text), $5, 'running', now(), 1, 1, $6) RETURNING id`,
       [o.requester, o.marker, o.label, o.owner, CENTRAL, LOST_SEC]);
-    return { id: Number(r.rows[0].id) };
+    const id = Number(r.rows[0].id);
+    await o.also?.(db, id);
+    return { id };
   });
 }
 
@@ -55,26 +61,24 @@ export async function staleAppTasks(staleMs: number = APP_TASK_STALE_MS): Promis
   return (r.rows as Array<{ id: unknown; marker: string; requester: string }>).map((x) => ({ ...x, id: Number(x.id) }));
 }
 
-/** 사라진 프로세스의 행을 이어받는다. 그 사이 되살아났거나 남이 먼저 받았으면 false. */
-export async function takeAppTask(id: number, owner: string, staleMs: number = APP_TASK_STALE_MS): Promise<boolean> {
+/** 사라진 프로세스의 행을 이어받는다. 그 사이 되살아났거나 남이 먼저 받았거나, 너무 여러 번 이어받은 행이면 false. */
+export async function takeAppTask(id: number, owner: string, staleMs: number = APP_TASK_STALE_MS, maxTakes: number | null = MAX_TAKES): Promise<boolean> {
   const r = await itemsPool.query(
     `UPDATE org_task SET flags = flags || jsonb_build_object('owner', $2::text), attempt = attempt + 1, updated_at = now()
-      WHERE id = $1 AND exec_profile = '${APP_PROFILE}' AND status = 'running' AND updated_at < now() - $3::int * interval '1 millisecond' RETURNING id`, [id, owner, staleMs]);
+      WHERE id = $1 AND exec_profile = '${APP_PROFILE}' AND status = 'running' AND ($4::int IS NULL OR attempt <= $4) AND updated_at < now() - $3::int * interval '1 millisecond' RETURNING id`, [id, owner, staleMs, maxTakes]);
   return r.rows.length > 0;
 }
 
 /** 행을 닫는다. 내 것이 아니면 손대지 않고 false. 실패로 닫으면 그 배치의 판정 기록이 지워져 자료가 대기열로 돌아간다(markFinished). */
 export async function closeAppTask(id: number, owner: string, ok: boolean, result: Record<string, unknown>, error?: string | null): Promise<boolean> {
-  if (!(await holdAppTask(id, owner))) return false;
-  await markFinished(id, ok, result, error ?? null);
-  return true;
+  return markFinished(id, ok, result, error ?? null, owner);
 }
 
 /** 아무도 이어받지 않은 채 오래된 행을 실패로 닫는다. 앱이 꺼져 있으면 이어받을 쪽이 없어 «도는 중» 으로 남기 때문이다. 10분 정비가 부른다. */
 export async function closeLostAppTasks(lostMs: number = LOST_SEC * 1000): Promise<number> {
   let closed = 0;
   for (const t of await staleAppTasks(lostMs)) {
-    if (await takeAppTask(t.id, "core", lostMs) && await closeAppTask(t.id, "core", false, {}, "이어받아 돌릴 앱이 없어 닫았습니다")) closed++;
+    if (await takeAppTask(t.id, "core", lostMs, null) && await closeAppTask(t.id, "core", false, {}, "이어받아 돌릴 앱이 없어 닫았습니다")) closed++;
   }
   return closed;
 }
