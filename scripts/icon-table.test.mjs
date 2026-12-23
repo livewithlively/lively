@@ -246,7 +246,7 @@ ok(!/const ICON_PATH\b/.test(CONNECT) && /from '\.\.\/lib\/icon-paths\.js'/.test
   // 「정리」 절은 그 창이 있는 가지에만 있다. 있으면 표의 그림이어야 한다.
   { const SC = srcOf["web/session-chat.ts"] || ""; ok(!/key: 'tidy'/.test(SC) || /key: 'tidy', label: '정리', icon: \[ICONS\.trash\]/.test(SC), "H4 세션 설정 창 「정리」가 있으면 표의 trash"); }
   ok(((srcOf["web/projects/icons.ts"] || "").match(/d: ICONS\.trash\b/g) || []).length >= 2 && /d: ICONS\.trash\b/.test(srcOf["web/projects/selection.ts"] || "") && /d: ICONS\.trash\b/.test(srcOf["web/dash/icons.ts"] || ""), "H4 프로젝트(셋) · 대시보드의 휴지통 = 표의 trash");
-  ok(/d: ICONS\.ctx\b/.test(fn(srcOf["web/distillers.ts"] || "", "allSourcesIcon")) && !/funnelIcon/.test(srcOf["web/distillers.ts"] || ""), "H5 증류기 카드의 「모든 자료」 그림 = 표의 ctx");
+  ok(/d: ICONS\.ctx\b/.test(fn(srcOf["apps/builtin/distill/ui/distillers.ts"] || "", "allSourcesIcon")) && !/funnelIcon/.test(srcOf["apps/builtin/distill/ui/distillers.ts"] || ""), "H5 증류기 카드의 「모든 자료」 그림 = 표의 ctx");
   ok(/d: ICONS\.sess\b/.test(fn(srcOf["web/terminal/routes.ts"] || "", "tsessHistoryIcon")), "H5 클래식 AI 세션의 「세션 기록」 단추 = 표의 sess");
   {
     // 가이드(앱 · 도식 · 본문 · 클래식 문서 셸)에 제 그림 표가 없고, 부르는 이름은 전부 한 벌의 표에 있다

@@ -43,7 +43,7 @@ test("A2 · A5 소유자의 권한이 앱으로 새지 않는다", () => {
   assert.deepEqual(u.grants, { content: "write", pipeline: "write", session: "write" });
   assert.deepEqual(u.scopes, ["memory"]);
   for (const [name, ok] of [
-    ["knowledge_save", true], ["knowledge_get", true], ["org_distiller_list", true],
+    ["knowledge_save", true], ["knowledge_get", true], ["org_distill_duty_list", true],
     ["org_member_upsert", false], ["org_credentials", false], ["org_hook_upsert", false], ["repo_file", false], ["delegate_run", false],
   ] as const) assert.equal(capAllowed(u, cap(name)), ok, name);
   // 원본 주체는 바뀌지 않는다

@@ -73,7 +73,7 @@ t("C6 범위를 못 지키는 도구 목록 — 실제 도구를 가리키고 ·
   for (const name of APP_CONTEXT_UNSAFE_TOOLS.keys()) assert.ok(known.has(name), `없는 도구 이름: ${name}`);
   for (const f of APP_CONTEXT_UNSAFE_FAMILIES) assert.ok([...known].some((n) => f.match.test(n)), `아무 도구도 안 가리키는 묶음: ${f.label} ${f.match}`);
   const mustDeny = ["deleted_list", "content_snapshot", "content_restore", "content_purge", "trash_counts", "content_undo", "my_lively_log",
-    "org_distiller_preview", "org_distiller_category_preview", "org_distiller_tune", "org_distiller_list",
+    "org_distill_duty_preview", "org_distill_duty_category_preview", "org_distill_duty_tune", "org_distill_duty_list",
     "org_manager_findings", "org_manager_finding_report", "org_manager_finding_resolve", "org_manager_findings_apply", "org_classifier_list",
     "org_token_mint_self", "org_token_mint", "device_approve", "app_server_token_mint", "broker_run", "delegate_run", "delegate_logs", "delegate_status",
     "cron_set", "cron_run_now", "cron_list", "me_liv_open", "project_chat_turn", "project_chat_get",

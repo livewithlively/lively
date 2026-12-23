@@ -53,7 +53,7 @@ export function appLog(app: string): AppLog {
 export async function livelyFor(app: string): Promise<BuiltinLively> {
   const { coreFeatures } = await import("./core-features.js");   // 코어 기능이 다시 이 파일을 부르므로(사건 · 조회) 늦게 가져온다
   return {
-    app, log: appLog(app),
+    app, log: appLog(app), isOn: () => appIsOn(app),
     error: (status, message, body) => new HttpError(status, message, { body }),
     ...coreFeatures,
   };
@@ -96,12 +96,16 @@ export async function appIsOn(id: string): Promise<boolean> {
   return r.rows[0]?.enabled !== false;
 }
 
+/** 이 앱이 이 사건이나 조회를 지금 받나. */
+const takes = async ({ id, server }: LoadedServer, name: keyof AppEvents | keyof AppFunctions): Promise<boolean> => !!server.whileOff?.includes(name) || appIsOn(id);
+
 /** 사건을 알리고 켜진 앱들의 답을 모은다. 한 앱이 실패해도 나머지와 부른 쪽은 그대로 돈다(기록만 남긴다). */
 export async function emitToApps<K extends keyof AppEvents>(name: K, payload: EventPayload<K>): Promise<Array<EventAnswer<K>>> {
   const answers: Array<EventAnswer<K>> = [];
-  for (const { id, server } of await loadBuiltinServers()) {
+  for (const app of await loadBuiltinServers()) {
+    const { id, server } = app;
     const handle = server.events?.[name] as ((p: EventPayload<K>) => Promise<EventAnswer<K>>) | undefined;
-    if (!handle || !(await appIsOn(id))) continue;
+    if (!handle || !(await takes(app, name))) continue;
     try { answers.push(await handle(payload)); }
     catch (err) { logger.warn({ err, app: id, event: name }, "앱이 사건을 처리하지 못했습니다"); }
   }
@@ -110,9 +114,9 @@ export async function emitToApps<K extends keyof AppEvents>(name: K, payload: Ev
 
 /** 이름 붙은 것을 앱에 묻는다. 답할 앱이 없거나 꺼져 있으면 null. 앱이 던진 오류는 그대로 던진다. */
 export async function askApp<K extends keyof AppFunctions>(name: K, input: FunctionInput<K>): Promise<FunctionOutput<K> | null> {
-  for (const { id, server } of await loadBuiltinServers()) {
-    const handle = server.functions?.[name] as ((i: FunctionInput<K>) => Promise<FunctionOutput<K>>) | undefined;
-    if (handle) return (await appIsOn(id)) ? handle(input) : null;
+  for (const app of await loadBuiltinServers()) {
+    const handle = app.server.functions?.[name] as ((i: FunctionInput<K>) => Promise<FunctionOutput<K>>) | undefined;
+    if (handle) return (await takes(app, name)) ? handle(input) : null;
   }
   return null;
 }
