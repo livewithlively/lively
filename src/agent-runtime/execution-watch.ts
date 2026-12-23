@@ -143,13 +143,22 @@ export function settledTurn(p:Phase):boolean {
 /** 사람의 말을 기다리기만 하나. 띄워 둔 서버만 남은 세션도 여기에 든다. 끊겨도 스스로 이어받지 않고, 말을 걸면 잇는다. */
 export const restingTurn=(p:Phase):boolean=>settledTurn(p) || (p.phase==="idle" && p.waits===false);
 const confirming=new Map<string,Promise<void>>(), endedAgain=new Set<string>();
+const ending=new Map<string,Promise<void>>(); // 턴이 끝났다는 보고를 받고 확정을 시작하기까지. 그 사이에도 몇 번 묻느라 시간이 든다.
 /** 방금 끝난 턴을 확정하는 중이면 잠깐 기다린다. 새 턴이 먼저 시작되면 그 턴은 확정되지 않아, 끊겼을 때 한 턴 더 되감긴다. */
-export const settling=(session:string,ms=5_000):Promise<unknown>=>Promise.race([confirming.get(session),new Promise(r=>{ setTimeout(r,ms).unref(); })]);
+export const settling=(session:string,ms=5_000):Promise<unknown>=>Promise.race([
+  (async()=>{ await ending.get(session); await confirming.get(session); })(),new Promise(r=>{ setTimeout(r,ms).unref(); })]);
 /**
  * 훅이 알린 단계. 응답을 보낸 뒤에 부른다. 턴이 끝났으면 예약한 이동을 시작하고, 없으면 중앙에 확정한다. 백그라운드 작업이 남았으면 옮기지는
  * 않지만 확정은 한다. 확정하지 않으면 개발 서버를 띄워 둔 동안의 턴이 모두 되감긴다.
  */
 export async function onPhase(session:string,p:Phase):Promise<void> {
+  if (p.phase!=="idle") return follow(session,p,()=>undefined);
+  let begun=()=>{};
+  const hold=new Promise<void>(r=>{ begun=()=>{ if (ending.get(session)===hold) ending.delete(session); r(); }; });
+  ending.set(session,hold);
+  try { await follow(session,p,begun); } finally { begun(); }
+}
+async function follow(session:string,p:Phase,begun:()=>void):Promise<void> {
   // 평소의 중앙 세션은 여기서 끝난다. 다른 컴퓨터에서 돌거나 떠나기로 한 세션만 자세히 본다.
   if (!await one(itemsPool,`SELECT 1 FROM org_session_state s WHERE id=$1 AND (node_id IS NOT NULL OR
     EXISTS(SELECT 1 FROM org_execution_transfer WHERE run_ref=$1 AND stage='reserved'))`,[session])) return;
@@ -160,11 +169,12 @@ export async function onPhase(session:string,p:Phase):Promise<void> {
   if (p.phase==="waiting") await askedSessionEffect(a);
   if (p.phase!=="idle") return;
   if (lease && (settledTurn(p) || p.bg===0)) await closeTurnEffects(a); // 백그라운드 작업이 남았으면 그 작업이 한 바깥 동작의 결과는 아직 모른다.
-  if (settledTurn(p) && await transferAtBoundary({session})) return;
+  if (settledTurn(p) && await leavesNow(session,begun)) return;
   if (!lease) return;
   if (confirming.has(session)) return void endedAgain.add(session); // 확정하는 사이 다음 턴도 끝났다. 끝난 다음 한 번 더 본다.
   let free=()=>{};
   confirming.set(session,new Promise<void>(r=>{ free=r; }));
+  begun();
   try {
     do {
       endedAgain.delete(session);
@@ -181,6 +191,12 @@ export async function onPhase(session:string,p:Phase):Promise<void> {
       if (typeof r==="string") await noteLease(session,a.attempt,{confirmHeld:null,...(r==="confirmed"?{confirmedAt:Date.now(),missed:0,dropped:null}:{})});
     } while (endedAgain.has(session));
   } finally { confirming.delete(session); endedAgain.delete(session); free(); }
+}
+
+/** 옮기기로 한 세션이면 지금 떠난다. 떠나는 동안의 말은 옮기는 쪽이 막고 새 자리에서 전하므로, 확정을 기다리게 하지 않는다. */
+async function leavesNow(session:string,begun:()=>void):Promise<boolean> {
+  if (await one(itemsPool,"SELECT 1 FROM org_execution_transfer WHERE run_ref=$1 AND stage NOT IN ('running','aborted') LIMIT 1",[session])) begun();
+  return transferAtBoundary({session});
 }
 
 const same=(a:string,b:string)=>a.replace(/\s+/g," ").trim()===b.replace(/\s+/g," ").trim();

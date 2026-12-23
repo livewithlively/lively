@@ -107,11 +107,11 @@ const setAgent = (c: Pick<typeof itemsPool, "query">, agent: string | null, join
    ON CONFLICT (tenant_id, id) DO UPDATE SET agent_key = $1, set_by = $3, set_at = now(), joined = $2::jsonb`, [agent, joined && JSON.stringify(joined), by]);
 /** 업무에 담당을 적는다. 아직 견주지 못했다는 것(doing)을 함께 남긴다. */
 const assign = (agent: string, duties: Duty[], was: string | null, at: string): Promise<void> => withTx(async (c) => {
+  await setAgent(c, agent, { ok: false, at, duties: duties.length, doing: { duties, was } });   // 먼저 — 되돌리기 · 넘기기와 같은 순서로 잠가야 서로 기다리지 않는다
   for (const d of duties) {
     await c.query(`UPDATE ${d.table} SET agent_key = $2 WHERE id = $1`, [d.id, agent]);
     if (d.requester) await c.query(`UPDATE org_distiller SET requester = $2, mail_owner = $2 WHERE id = $1 AND COALESCE(btrim(requester), '') = ''`, [d.id, d.requester]);
   }
-  await setAgent(c, agent, { ok: false, at, duties: duties.length, doing: { duties, was } });
 });
 /** at 에 시작한 잇기가 아직 견주는 중인가 — 줄의 임대가 끝났거나 게이트웨이가 바뀌는 동안에는 다른 쪽이 이미 되돌렸을 수 있다. */
 const stillDoing = async (c: Pick<typeof itemsPool, "query">, at: string): Promise<boolean> =>
