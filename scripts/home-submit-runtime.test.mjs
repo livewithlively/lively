@@ -99,7 +99,7 @@ async function exercise(breatheUrl) {
   type("테스트", host.querySelector(".v2-dest-in"));
   host.querySelector(".v2-dest-row").click();
   paste("next.txt");
-  await until("첨부 올리기 끝남", () => [...host.querySelectorAll(".pn-att-c .n")].some(n => n.textContent === "next.txt"));
+  await until("첨부 올리기 끝남", () => [...host.querySelectorAll(".att-tile")].some(t => t.querySelector(".att-n")?.textContent === "next.txt" && t.querySelector(".att-ring").hidden));
   type("다음 지시");
   enter();
   enter();
