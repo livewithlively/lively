@@ -1,0 +1,38 @@
+/* 지난 세션 — 폰에서 표를 카드로 편다(#6213). 줄과 표의 기본 모양은 셸의 .v2-bin-* 이다(public/styles/40-v2.css). */
+.v2-past-row-menu summary::-webkit-details-marker { display: none; }
+.v2-past-row-menu { display: none; }
+@media (max-width: 640px) {
+  .v2-past-page.v2-binpage { padding: 16px 12px 24px; }
+  .v2-past-page .v2-bin-top .v2-title { font-size: 24px; font-weight: 700; }
+  .v2-past-page .v2-bin-top .v2-desc { margin-top: 6px; font-size: 14px; line-height: 1.5; }
+  .v2-past-page .v2-bin-sec { margin-top: 18px; }
+  .v2-past-page .v2-bin-tools { gap: 10px; padding: 0 0 12px; }
+  .v2-past-page .v2-bin-chips { flex: 1 1 100%; overflow-x: auto; min-width: 0; }
+  .v2-past-page .v2-bin-chip { flex: none; min-height: 44px; padding: 0 12px; font-size: 13px; white-space: nowrap; }
+  .v2-past-page .v2-bin-pick, .v2-past-page .v2-bin-sort { min-height: 44px; font-size: 14px; }
+  .v2-past-page .v2-bin-tools > .sp { display: none; }
+  .v2-past-page .v2-bin-search { order: -1; flex: 1 1 100%; width: 100%; min-width: 0; min-height: 44px; border-radius: 10px; font-size: 16px; }
+  .v2-past-page .v2-bin-selbar { min-height: 44px; flex-wrap: wrap; padding: 6px 0; font-size: 13px; }
+  .v2-past-page .v2-bin-tblwrap { overflow: visible; }
+  .v2-past-page .v2-bin-tbl.past, .v2-past-page .v2-bin-tbl.past tbody { display: block; width: 100%; min-width: 0; }
+  .v2-past-page .v2-bin-tbl.past thead { display: none; }
+  .v2-past-page .v2-bin-tbl.past tr { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; column-gap: 6px; row-gap: 4px; padding: 12px 0; border-bottom: 1px solid var(--line-row); }
+  .v2-past-page .v2-bin-tbl.past td { display: flex; align-items: center; gap: 6px; min-width: 0; width: auto; max-width: none; padding: 0; border: 0; }
+  .v2-past-page .v2-bin-tbl.past .c-cb { grid-column: 1; grid-row: 1 / 3; justify-content: center; }
+  .v2-past-page .v2-bin-tbl.past .c-cb input { width: 20px; height: 20px; }
+  .v2-past-page .v2-bin-tbl.past .c-name { grid-column: 2; grid-row: 1; }
+  .v2-past-page .v2-bin-tbl.past .c-name > svg { display: none; }
+  .v2-past-page .v2-bin-tbl.past .c-name a { min-width: 0; font-size: 17px; font-weight: 600; line-height: 23px; white-space: normal; overflow-wrap: anywhere; }
+  .v2-past-page .v2-bin-tbl.past .c-kind { grid-column: 2; grid-row: 2; font-size: 15px; color: var(--muted); }
+  .v2-past-page .v2-bin-tbl.past .c-when { grid-column: 3; grid-row: 2; justify-content: flex-end; font-size: 12px; white-space: nowrap; }
+  .v2-past-page .v2-bin-tbl.past .c-in { grid-column: 2; grid-row: 3; font-size: 13px; }
+  .v2-past-page .v2-bin-tbl.past .c-acts { grid-column: 3; grid-row: 1; justify-content: flex-end; overflow: visible; }
+  .v2-past-page .v2-bin-tbl.past .c-acts > .acts { display: none; }
+  .v2-past-page .v2-bin-tbl.past tr.g { background: var(--bg-tint); margin-top: 12px; padding: 8px 0; }
+  .v2-past-page .v2-bin-tbl.past tr.g td:not(.c-cb) { grid-column: 2 / 4; grid-row: 1; flex-wrap: wrap; font-size: 14px; }
+  .v2-past-page .v2-bin-tbl.past tr.g .v2-bin-gt { min-height: 44px; max-width: 100%; font-size: 14px; }
+  .v2-past-page .v2-past-row-menu { display: block; position: relative; }
+  .v2-past-row-menu summary { display: grid; place-items: center; width: 44px; height: 44px; list-style: none; font-size: 20px; cursor: pointer; }
+  .v2-past-row-menu > .acts { position: absolute; top: 42px; right: 0; z-index: 5; flex-direction: column; align-items: stretch; min-width: 140px; padding: 4px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); box-shadow: 0 8px 24px rgba(var(--shadow-ink), .15); }
+  .v2-past-row-menu > .acts .btn-text { min-height: 44px; padding: 10px 12px; font-size: 14px; text-align: left; }
+}

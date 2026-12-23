@@ -5,9 +5,13 @@ export { copyButton, copyText } from './lib/clipboard.js';
 export { CTX_OLD_NAMES } from './lib/ctx-names.js';   // 화면 이름 — 도움말이 읽는다
 export { el, replaceKids, sv } from './lib/dom.js';
 export { relTime } from './lib/format.js';
+export { holdButton } from './lib/hold-run.js';
 export { iconPath } from './lib/icon-paths.js';
 export { renderMarkdown } from './lib/markdown.js';
 export { toast } from './lib/overlay.js';
+export { fillSlide, fillWhere } from './lib/slide-mark.js';
 export { errorNote, secretInput } from './lib/widgets.js';
+export { fmtSize } from './projects/files-format.js';
 export { confirmDialog } from './ui-primitives.js';
+export { guard, projIcon, rowCheck, sessDot, sessIcon, when, whenCell, whenMs } from './v2/bin-rows.js';
 export { icon } from './v2/icons.js';

@@ -3,12 +3,12 @@
 //  그래서 표를 bins.ts 에서 떼어 여기 두고 두 화면이 이 함수 하나를 부른다(클래스 · 열 · 정렬 · 접기 · 더 보기가 한 자).
 //  ⚠ 이 모듈은 액자(클래식 ?embed=1) 문서에도 실린다 — 셸 화면 전체를 끄는 views.ts · side.ts 를 들이지 마라(sess-merge.ts 만).
 //  ⚠ 거르기 · 묶기 · 정렬의 잣대는 lib/sess-all.ts(순수). 여기는 그리기만 한다.
-import { el, personFace, relTime, sv } from '../core.js';
-import { ICONS, projGlyph } from '../lib/icon-paths.js';   // #4233 — 프로젝트 = 과녁
+import { el, personFace, sv } from '../core.js';
 import { PAST_PERIODS, type PastPeriod } from '../lib/past-sess.js';
 import { groupAllSess, nextSessSort, sortAllSess, type AllSessLike, type SessGroupBy, type SessSort, type SessSortKey } from '../lib/sess-all.js';
 import { NO_PROJECT_NAME } from '../lib/proj-none.js';
 import { SESS_STATES } from '../session-status.js';
+import { projIcon, sessDot, sessIcon, whenMs } from './bin-rows.js';
 import { showCtxMenu, type CtxRow } from './ctx-menu.js';
 import { dotCls, type Sess } from './sess-merge.js';
 
@@ -29,11 +29,6 @@ export interface SessTableUi { shown: number; closed: Set<string>; openUntitled:
   softClosed?: Set<string> }
 export const SESS_TABLE_PAGE = 50;
 
-const BIN_PROJ_PX = 15;
-export const projIcon = (has = true): SVGElement => sv('svg', { viewBox: '0 0 24 24', class: 'v2-bin-fold sm', 'aria-hidden': 'true' }, sv('path', { d: has ? ICONS[projGlyph(BIN_PROJ_PX)] : ICONS.projNone }));
-export const sessIcon = (): SVGElement => sv('svg', { viewBox: '0 0 24 24', class: 'v2-bin-fold sm', 'aria-hidden': 'true' }, sv('path', { d: 'M4 5h16v11H8l-4 4z' }));
-export const whenMs = (ms: number): string => (ms ? relTime(new Date(ms).toISOString()) : '');
-const dot = (k: string): HTMLElement => el('span', { class: 'v2-dot ' + dotCls(k), 'aria-hidden': 'true' });
 
 const HARNESS_NAME: Record<string, string> = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini', cursor: 'Cursor', grok: 'Grok', opencode: 'OpenCode', antigravity: 'Antigravity', shell: '셸' };
 export const harnessName = (s: Sess): string => {
@@ -56,8 +51,8 @@ export function stateText(label: string, was: { k: string; label: string } | nul
   return el('span', { class: 'v2-st' + (was ? ' chg' : '') }, ghost, el('span', { class: 'in', text: label }));
 }
 function stateFace(k: string, label: string, was: { k: string; label: string } | null = null): HTMLElement {
-  if (k === 'waiting' || k === 'done' || k === 'busy') return el('span', { class: 'v2-sa-st ' + dotCls(k) }, dot(k), stateText(label, was));
-  return el('span', { class: 'v2-sa-st quiet' }, dot(k), stateText(label, was));
+  if (k === 'waiting' || k === 'done' || k === 'busy') return el('span', { class: 'v2-sa-st ' + dotCls(k) }, sessDot(k), stateText(label, was));
+  return el('span', { class: 'v2-sa-st quiet' }, sessDot(k), stateText(label, was));
 }
 /** 「만든 때」 칸 — 오늘 것은 시:분, 그 밖은 월/일 시:분. **마지막 활동(상대 표기)과 눈으로 갈리게** 절대 시각으로 적는다
  *  (#4233, 원준 2026-09-26 «기존의 시각은 구분되게 이름 변경»). 모르면 빈 칸으로 둔다 — 「방금」 으로 꾸미지 않는다. */

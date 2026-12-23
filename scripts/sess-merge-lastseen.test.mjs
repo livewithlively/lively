@@ -80,10 +80,10 @@ ok(status.sessIsDead(deadBox()) === true && status.sessIsDead(aliveBox()) === fa
   const gone = vis.sessRowVerdict({ ids: [s.id, s.logId || ""], live: false, lastSeen: s.lastSeen, dayStart: at(9, 0), kept: new Set(), dismissed: new Set(["conv-a"]) });
   ok(gone === "dismissed", "H1 치운 세션은 시각이 올라도 치운 채다(되살리지 않는다)", gone); }
 
-//  배선 — 두 목록이 이 lastSeen 을 그대로 쓴다([AI 세션] 표는 side.ts · bins.ts 가 넘기고, 홈 날짜 묶음은 main.ts 가 그 시각으로 가른다)
-{ const SIDE = read("web/v2/side.ts"), BINS = read("web/v2/bins.ts");
+//  배선 — 두 목록이 이 lastSeen 을 그대로 쓴다([AI 세션] 표는 side.ts · apps/builtin/archive 가 넘기고, 홈 날짜 묶음은 main.ts 가 그 시각으로 가른다)
+{ const SIDE = read("web/v2/side.ts"), PAST = read("apps/builtin/archive/ui/app.ts");
   const MAIN = read("web/v2/main.ts");
-  ok(/lastSeen: s\.lastSeen, stateKey: s\.stateKey/.test(SIDE) && /trashedAt: s\.trashedAt \|\| null, lastSeen: s\.lastSeen/.test(BINS)
+  ok(/lastSeen: s\.lastSeen, stateKey: s\.stateKey/.test(SIDE) && /trashedAt: s\.trashedAt \|\| null, lastSeen: s\.lastSeen/.test(PAST)
     && /put\(key, '#\/s\/' \+ encodeURIComponent\(s\.id\), s\.lastSeen \|\| 0, s\.stateKey\);/.test(MAIN),
     "배선 — [AI 세션] 목록 · 홈 목록이 세션 행의 lastSeen 으로 묶는다"); }
 
