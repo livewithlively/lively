@@ -281,7 +281,7 @@ let pjv = null, dash = null;
   ok(/n\.append\(sv\('path', \{ d: ICONS\.list \}\)\)/.test(cut(read("web/projects/sidebar.ts"), "function pjvListGlyph(", "\n}\n")), "Q12 클래식 사이드바 리스트 = 점과 줄 셋");
   ok(/if \(kind === 'list'\) return svg\(sv\('path', \{ d: ICONS\.list \}\)\)/.test(read("web/projects/selection.ts")), "Q12 클래식 일괄 바의 리스트 = 점과 줄 셋");
   ok(/list: `<path d="\$\{ICONS\.list\}"\/>`/.test(read("web/projects/detail-meta.ts")), "Q12 프로젝트 화면 사실 칩의 리스트 = 점과 줄 셋");
-  ok(/icon\('list', 'v2-tx-ic'\)/.test(read("web/v2/taxonomy.ts")) && !/icon\('folder', 'v2-tx-ic'\)/.test(read("web/v2/taxonomy.ts")), "Q12 분류체계 리스트 카드 머리 = 점과 줄 셋");
+  ok(/icon\('list', 'v2-tx-ic'\)/.test(read("apps/builtin/taxonomy/ui/app.ts")) && !/icon\('folder', 'v2-tx-ic'\)/.test(read("apps/builtin/taxonomy/ui/app.ts")), "Q12 분류체계 리스트 카드 머리 = 점과 줄 셋");
 }
 
 // ── Q13 즐겨찾기 ──

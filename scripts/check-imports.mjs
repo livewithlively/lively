@@ -182,7 +182,7 @@ const FORBIDDEN = [
 
 // ── 앱 경계(#6759) ──
 /** 아직 코드가 앱 폴더로 오지 않은 기본 앱. 옮기면 지운다 — 새 앱은 여기에 적지 않고 처음부터 앱 폴더에 만든다. */
-const APPS_NOT_MOVED = new Set(["agent-record", "ai-session", "browser", "builder", "connect", "taxonomy"]);
+const APPS_NOT_MOVED = new Set(["agent-record", "ai-session", "browser", "builder", "connect"]);
 /** 코드 입구 없이 화면 파일(ui/index.html)만으로 도는 앱 — 코어에 남은 코드가 없다. */
 const APPS_PAGE_ONLY = new Set(["deck-edit"]);
 /** 빌드된 앱을 불러오는 파일. 게이트웨이에 하나, 화면에 하나다. */

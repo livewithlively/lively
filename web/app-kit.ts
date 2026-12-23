@@ -20,4 +20,5 @@ export { presetSvcKey, svcTile } from './svc-icons.js';
 export { svcLogo } from './svc-logos.js';
 export { confirmDialog, overlay, overlayBox, skeleton } from './ui-primitives.js';
 export { guard, projIcon, rowCheck, sessDot, sessIcon, when, whenCell, whenMs } from './v2/bin-rows.js';
+export { showCtxMenu } from './v2/ctx-menu.js';
 export { icon } from './v2/icons.js';
