@@ -10,6 +10,8 @@
 //   V6 액자가 «모른다» 고 한다(연결 끊김)       → 목록 값 그대로(주황)
 //   V7 다른 세션 id 로 온 말                  → 무시한다
 //   V8 화면을 닫는다                         → 액자의 말을 버린다(다시 열면 목록 값 그대로)
+//   V9 AI 가 일하던 중에(대화 기록이 «도는 중») 물음이 떴다 → 점은 주황 · 시간이 지나도 주황 · 답하면 작업 중
+//   V10 액자는 «떴다» 는데 목록은 기다림이 아니다(굳은 액자) → 목록을 따른다
 //   터미널이 없는 화면의 단추 둘은 chat-node-coord-runtime.test.mjs H3 · P3 이 잰다.
 //
 //  서버와 터미널 액자만 가짜다. fail-first: `SRC_ROOT=<옛 트리>`. 크롬이 없는 면에서는 건너뛴다(종료코드 0).
@@ -43,7 +45,18 @@ async function PAGE_MAIN() {
   window.addEventListener("error", (e) => pageErrors.push(String(e.message || e)));
   window.addEventListener("unhandledrejection", (e) => pageErrors.push("rej: " + String((e.reason && e.reason.stack) || e.reason)));
   const sleep = (ms) => new Promise((z) => setTimeout(z, ms));
-  window.fetch = async () => new Response(JSON.stringify({ error: "no" }), { status: 404, headers: { "content-type": "application/json" } });
+  //  v9 · v10 은 도구를 부른 채 멈춘 대화 기록을 갖고 있다 — 승인 물음은 늘 이 모양에서 뜬다.
+  const at = new Date().toISOString();
+  const LINES = [{ type: "user", uuid: "a1", timestamp: at, message: { role: "user", content: "폴더를 봐 줘" } },
+    { type: "assistant", uuid: "a2", timestamp: at, message: { role: "assistant", content: [{ type: "tool_use", id: "t1", name: "Bash", input: { command: "ls" } }] } }].map((o) => JSON.stringify(o) + "\n").join("");
+  window.fetch = async (u) => {
+    const q = new URL(String(u), location.href), size = LINES.length;
+    if (/\/sessions\/v(9|10)\/transcript/.test(q.pathname)) {
+      const from = Math.min(Number(q.searchParams.get("from") || 0) || 0, size);
+      return new Response(LINES.slice(from), { status: 200, headers: { "X-Log-Bytes": String(size), "X-Log-From": String(from), "X-Log-To": String(size), "X-Session-Uuid": "u-v9" } });
+    }
+    return new Response(JSON.stringify({ error: "no" }), { status: 404, headers: { "content-type": "application/json" } });
+  };
   localStorage.setItem("lively_ui_token", "t");
   const SC = (new Function(document.getElementById("src").textContent + "\n;return SC;"))();
   const row = (id, o = {}) => ({ id, label: "세션", live: true, alive: true, node: null, owned: true, stateKey: "waiting", stateLabel: "확인 필요", projectId: null, projectName: "",
@@ -91,6 +104,16 @@ async function PAGE_MAIN() {
     await v.ask("none", true); v.done();
     const w = mount("v4"); await sleep(300); r.again = w.look(); w.done(); return r;
   });
+  await scene("v9", async () => {
+    const v = mount("v9"), r = {}; await sleep(2500); r.before = v.look();
+    await v.ask("open"); r.open = v.look();
+    await sleep(25_000); r.later = v.look();
+    await v.ask("none", true); r.answered = v.look(); v.done(); return r;
+  });
+  await scene("v10", async () => {
+    const v = mount("v10", { ...row("v10", { agentState: "busy", awaiting: false }), stateKey: "busy", stateLabel: "작업 중" }); await sleep(2500);
+    await v.ask("open"); const r = v.look(); v.done(); return r;
+  });
   R.pageErrors = pageErrors;
   document.getElementById("out").textContent = JSON.stringify(R) + "ENDRESULT";
 }
@@ -116,7 +139,7 @@ const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const amber = (l) => !!l && / wait\b/.test(l.dot);
 const off = (l) => !!l && !amber(l) && eq(l.bars, []);
 if (R.fatal) check(false, "페이지가 끝까지 돌았다", R.fatal);
-const { v1 = {}, v2 = {}, v3 = {}, v4 = {} } = R;
+const { v1 = {}, v2 = {}, v3 = {}, v4 = {}, v9 = {}, v10 = {} } = R;
 const ASK = { text: "AI가 답을 기다리고 있습니다.", btns: ["질문 보기"] };
 check(v1.term && eq(v1.bars, []) && amber(v1), "V1 터미널을 보고 있으면 안내 줄이 없고 점만 주황이다", v1);
 check(v2.term && eq(v2.bars, [{ text: "아래 질문에 답하면 첫 지시가 전달됩니다.", btns: [] }]) && amber(v2), "V2 시작하지 못한 세션은 단추 없는 한 줄로 말한다", v2);
@@ -128,6 +151,11 @@ check(off(v4.stale), "V4 낡은 목록 행이 다시 와도 켜지지 않는다"
 check(off(v4.idle) && v4.picked && !v4.chat.term && off(v4.chat), "V4 턴이 끝났어도 꺼진 채이고 대화 보기에도 줄이 없다", { idle: v4.idle, chat: v4.chat });
 check(amber(v4.open) && eq(v4.open.bars, [ASK]), "V5 새 물음이 뜨면 다시 켜진다", v4.open);
 check(off(v4.shut) && amber(v4.unknown) && eq(v4.unknown.bars, [ASK]), "V6 연결이 끊기면 목록 값으로 돌아간다", { shut: v4.shut, unknown: v4.unknown });
+check(/ busy\b/.test(v9.before?.dot || ""), "V9 (전제) 대화 기록이 «도는 중» 이면 액자의 말이 없는 동안은 작업 중이다", v9.before);
+check(amber(v9.open) && eq(v9.open.bars, []), "V9 일하던 중에 물음이 뜨면 점이 주황이다", v9.open);
+check(amber(v9.later), "V9 답하지 않고 25초가 지나도 주황이다", v9.later);
+check(off(v9.answered) && v9.answered.label === "작업 중", "V9 답을 고르면 작업 중으로 돌아간다", v9.answered);
+check(off(v10) && v10.label === "작업 중", "V10 목록이 기다림이 아니라고 하면 액자의 «떴다» 만으로 켜지 않는다", v10);
 check(amber(v4.again), "V8 화면을 닫으면 액자의 말을 버린다", v4.again);
 check(eq(R.pageErrors, []), "페이지 오류 없음", R.pageErrors);
 console.log(`\n${pass} passed, ${fail} failed`);

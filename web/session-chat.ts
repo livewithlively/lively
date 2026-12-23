@@ -73,7 +73,7 @@ import { watchShown } from './lib/shown.js';   // #5398 — 이 화면이 지금
 // #3778 — 「지금 보고 있는 사람」·[공유] 는 **세션의 머리줄**에 산다. 종전엔 셸 문패(v2/panes.ts)에 있었는데,
 //  그 줄의 왼쪽은 프로젝트 이름이라 한 줄이 두 주체를 번갈아 말했다 — 「공유」가 프로젝트 공유로 읽혔다.
 //  세션은 이미 자기 머리줄을 갖고 있다(여기) — 이름·하네스·⋯ 가 다 여기 있으니 공유도 여기가 집이다.
-import { askSaid, noteAsk, settleAsk } from './ask-answered.js';   // #6787 답을 고른 순간 «확인 필요» 를 끈다
+import { askOpen, askSaid, noteAsk, settleAsk } from './ask-answered.js';   // #6787 답을 고른 순간 «확인 필요» 를 끈다
 import { onViewers, viewersOf, viewersFresh, noteActivity, SESSION_VIEW_EVENT, type Viewer } from './v2/presence.js';
 import { PHONE_MQ } from './lib/phone-layout.js';
 import { openSharePopover, shareSessOf } from './v2/share-session.js';
@@ -1098,7 +1098,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
    */
   const paintWait = (): void => {
     const row = settleAsk(target.raw, askSaid(target.id));
-    const waiting = !dead() && !running && (!!row?.awaiting || row?.agentState === 'waiting');
+    const waiting = !dead() && (!running || askOpen(target.raw, target.id)) && (!!row?.awaiting || row?.agentState === 'waiting');
     const notStarted = !target.raw?.lastActive;
     const kind = !waiting ? '' : mode === 'term' ? (notStarted ? 'start-term' : '') : hasTerm() ? (notStarted ? 'start' : 'ask') : canKeys() ? 'keys' : 'plain';
     waitBar.hidden = !kind;
@@ -1120,7 +1120,8 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
   const paintState = (): void => {
     // ★ 승인 대기가 무엇보다 먼저다 — 그게 있으면 세션은 **사람을 기다리는 중**이고, 그걸 모르면 아무것도 안 도는
     //  화면을 '작업 중'으로 읽게 된다(그 상태로 몇 분을 기다린 것이 #2055 의 출발점이다).
-    const asking = liveWaiting > 0 && !dead();
+    //  터미널 세션은 액자가 «묻는 창이 떠 있다» 고 할 때가 그렇다(#6787 askOpen) — 기록만 보면 일하던 중이라 «작업 중» 으로 읽힌다.
+    const asking = !dead() && (liveWaiting > 0 || askOpen(target.raw, target.id));
     //  #6787 — 터미널 액자가 «묻는 창이 없다» 고 말하면 목록의 «확인 필요» 보다 그 말이 먼저다(ask-answered.ts).
     const row = settleAsk(target.raw, askSaid(target.id));
     const settled = target.stateKey === 'waiting' && row !== target.raw;
