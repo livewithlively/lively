@@ -78,6 +78,7 @@ const { knowledgeCapabilities } = await import(`${D}/capabilities/knowledge.js`)
 const { filterVisibleByName } = await import(`${D}/capabilities/knowledge/shared.js`);
 const { runAppTool } = await import(`${D}/capabilities/app-tool-call.js`);
 const { registry } = await import(`${D}/capabilities/index.js`);
+await (await import(`${D}/apps/builtin-tools.js`)).joinAppTools();   // 기본 앱의 도구까지 본다
 const rs = await import(`${D}/v6/read-scope.js`);
 const { slug } = await import(`${D}/terminal/profiles.js`);
 

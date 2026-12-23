@@ -524,14 +524,14 @@ export async function getAgentJob(id: number): Promise<AgentJobRow | null> {
 
 /** 판 콜백의 대조에 필요한 것만 — 비밀이 맞는지 모르는 요청에 프롬프트·결과(행당 수백 KB)를 읽지 않는다. */
 /** account_kind — #5101 대화 기록 보고(API 키 작업만 받는다)를 본문을 읽기 전에 거른다(오래된 칸이라 롤 창에도 있다). */
-export interface AgentJobAuthRow { id: number; status: AgentJobStatus; boot_hash: string | null; fail_hash: string | null; secret_hash: string | null; account_kind: "subscription" | "api_key"; homeless?: boolean }
+export interface AgentJobAuthRow { id: number; status: AgentJobStatus; boot_hash: string | null; fail_hash: string | null; secret_hash: string | null; account_kind: "subscription" | "api_key"; homeless?: boolean; session_id?: string | null }
 export async function getAgentJobAuth(id: number): Promise<AgentJobAuthRow | null> {
   if (!Number.isSafeInteger(id) || id < 1) return null;
-  const r = (await q(itemsPool, `SELECT id, status, boot_hash, fail_hash, secret_hash, account_kind, homeless FROM org_agent_job WHERE id=$1`, [id]))[0];
+  const r = (await q(itemsPool, `SELECT id, status, boot_hash, fail_hash, secret_hash, account_kind, homeless, session_id FROM org_agent_job WHERE id=$1`, [id]))[0];
   return r ? {
     id: Number(r.id), status: r.status as AgentJobStatus, boot_hash: (r.boot_hash as string | null) ?? null,
     fail_hash: (r.fail_hash as string | null) ?? null, secret_hash: (r.secret_hash as string | null) ?? null,
-    account_kind: r.account_kind === "api_key" ? "api_key" : "subscription", homeless: r.homeless === true,
+    account_kind: r.account_kind === "api_key" ? "api_key" : "subscription", homeless: r.homeless === true, session_id: (r.session_id as string | null) ?? null,
   } : null;
 }
 

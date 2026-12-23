@@ -7,13 +7,13 @@
 //
 //  규율:
 //   · **없을 때만** 만든다(insertCronJobIfAbsent). 사람이 꺼 둔 잡·주기를 바꾼 잡을 되살리거나 덮지 않는다.
-//   · id·action·주기는 화면(맥락 관리 ▸ 증류기 탭의 두 [자동 실행 켜기] — 자료 레인 web/distillers.ts · 카테고리 붙이기
-//     레인 web/distill-fill.ts)과
+//   · id·action·주기는 화면(맥락 관리 ▸ 증류기 탭의 두 [자동 실행 켜기] — 자료 레인 apps/builtin/distill/ui/distillers.ts · 카테고리 붙이기
+//     레인 apps/builtin/distill/ui/distill-fill.ts)과
 //     **같다**. id 가 갈리면 같은 일을 하는 잡이 둘 생겨 한 단계가 두 번 돈다(CP 도 같은 id 를 쓴다).
 //   · 실행 계정은 잡에 박지 않는다 — 워크스페이스 실행 멤버(context_job_policy.runner_member, #4012 D1)를 따른다.
 //     만든 사람을 그 자리에 앉히는 것은 호출부 몫이다(fillContextJobRunnerIfUnset — 정해진 적 없을 때만).
 //   · **새 워크스페이스에서만** 부른다. 기존 워크스페이스의 켜짐/꺼짐은 바꾸지 않는다(모르는 새 AI 비용을 만들지 않는다).
-//  비용: 할 일이 없으면(자료·미분류 지식 0건) 두 잡은 AI 를 부르지 않고 끝난다(scheduler/actions/distill·classify).
+//  비용: 할 일이 없으면(자료·미분류 지식 0건) 두 잡은 AI 를 부르지 않고 끝난다(apps/builtin/distill/server/jobs).
 import { insertCronJobIfAbsent } from "../cron-store.js";
 
 export interface DefaultContextJob {

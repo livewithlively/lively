@@ -50,6 +50,7 @@ const { registerWebUi } = await import(`${D}/web.js`);
 const { registerTerminalFiles } = await import(`${D}/terminal/terminal-files.js`);
 const { knowledgeCapabilities } = await import(`${D}/capabilities/knowledge.js`);
 const { restMounts, capMutates, registry } = await import(`${D}/capabilities/index.js`);
+await (await import(`${D}/apps/builtin-tools.js`)).joinAppTools();   // 기본 앱의 도구까지 본다
 const { slug } = await import(`${D}/terminal/profiles.js`);
 const { logToolCall } = await import(`${D}/org/policies/tool-log.js`);
 

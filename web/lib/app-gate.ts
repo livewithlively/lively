@@ -21,6 +21,7 @@ export function appShownBy(a: GateApp, navOn: (tab: string) => boolean, featureO
 
 /**
  * 깔린 앱이 앱 표의 셸 앱과 같은 문인가 — 같으면 앱 찾기는 표의 줄만 세운다(같은 앱이 두 번 서지 않게 · 그림 · 설명 · 최근 · 고정이 그 줄에 달려 있다).
+ *  표의 줄이 셸의 화면이든 액자로 싣는 화면이든 같다(증류 앱의 정본 주소는 액자 줄 「수집 · 증류」 다, #6744).
  *  셸이 직접 그리는 앱의 패키지(매니페스트에 system 이 있는 앱)만 본다: id 가 그 줄의 키와 같거나, 정본 주소(system.route)가 그 줄의 주소(#/<route>)와 같을 때.
  *  system 이 없는 앱(세션이 만들었거나 설치한 보통 앱)은 id 가 셸 앱의 키와 같아도 다른 앱이다 — 가리지 않는다.
  *   종전엔 id 만 견줘서, 셸 앱의 키와 같은 id 로 만든 워크스페이스 앱이 앱 찾기에서 사라졌다.
@@ -29,4 +30,16 @@ export function shadowedByNative(a: { id: string; system?: { route?: string | nu
   if (!a.system) return false;
   const route = a.system.route || '';
   return natives.some((n) => n.key === a.id || (!!route && route === '#/' + n.route));
+}
+
+/**
+ * 깔린 앱이지만 앱 목록(앱 찾기 · 최근 줄 · 레일 최근 칸 · 곁칸 앱 칸)에는 세우지 않는 앱인가(#6690).
+ *  - ai-session: 새 작업 · 세션 목록이 이미 그 문이다.
+ *  - 웹 브라우저(셸이 system.renderer 'browser' 로 그리는 앱): 웹은 세션 곁칸의 [웹] 에서만 연다
+ *    (원준 2026-12-22 «빼버려 걍 곁칸에만 둬도 될듯»).
+ *  목록에서만 빠진다 — 열어 둔 탭(#/i/<인스턴스>)과 옛 주소(#/app/web · #/open/browser)는 그대로 열린다.
+ *  system 은 제품에 실린 앱에서만 채워지므로(v2/app-session), 워크스페이스가 만든 앱은 id 가 browser 여도 빠지지 않는다.
+ */
+export function unlistedInstalled(a: { id: string; system?: { renderer?: string } | null }): boolean {
+  return a.id === 'ai-session' || a.system?.renderer === 'browser';
 }

@@ -893,8 +893,8 @@ const APP_DISTILLER: Readonly<Record<string, AppDistiller[]>> = {
 async function paintDistillRow(host: HTMLElement, app: string, label: string, canManage: boolean, current: () => boolean): Promise<void> {
   const specs = APP_DISTILLER[app];
   if (!specs) return;
-  let rules;
-  try { rules = (await api('/api/ui/org/distillers')).distillers; } catch { return; }
+  let rules, appOff = false;
+  try { const r = await api('/api/ui/org/distillers'); rules = r.distillers; appOff = r.app_off === true; } catch { return; }
   if (!current() || !Array.isArray(rules)) return;
   const rows: HTMLElement[] = [];
   for (const spec of specs) {
@@ -909,7 +909,8 @@ async function paintDistillRow(host: HTMLElement, app: string, label: string, ca
       sw.disabled = true;
       try {
         const result = await api('/api/ui/org/distillers', { method: 'POST', body: JSON.stringify({ key: spec.key, enabled: sw.checked }) });
-        if (sw.checked && result?.job_plan?.uncovered) toast('규칙을 켰지만 실행 예약이 없어요. 수집 · 증류에서 예약을 확인해 주세요.');
+        if (sw.checked && appOff) toast('규칙을 켰어요. 증류 앱이 꺼져 있어서 앱을 켜면 정리를 시작해요.');
+        else if (sw.checked && result?.job_plan?.uncovered) toast('규칙을 켰지만 실행 예약이 없어요. 수집 · 증류에서 예약을 확인해 주세요.');
         else toast(sw.checked ? '워크스페이스의 정리 규칙을 켰어요' : '이 정리 규칙만 껐어요. 자료는 계속 가져와요.');
       } catch (e: any) { sw.checked = on; toast(e?.message || '바꾸지 못했습니다', true); }
       sw.disabled = !canManage;
@@ -918,9 +919,9 @@ async function paintDistillRow(host: HTMLElement, app: string, label: string, ca
     rows.push(actRow({
       kind: 'collect', verb,
       detail: uiText((spec.note ? spec.note + ' ' : (spec.verb ? '' : label + '에서 가져온 자료에 적용해요. ')) +
-        '워크스페이스 전체에 적용되는 규칙이에요.' + (canManage ? '' : ' 관리 권한이 있어야 바꿀 수 있어요.')),
+        '워크스페이스 전체에 적용되는 규칙이에요.' + (on && appOff ? ' 증류 앱이 꺼져 있어 지금은 정리하지 않아요.' : '') + (canManage ? '' : ' 관리 권한이 있어야 바꿀 수 있어요.')),
       on, sw,
-      pill: on ? { text: '켜짐', cls: 'cn-pill-team', ic: 'team' } : { text: '꺼짐', cls: 'cn-pill-off' },
+      pill: on && appOff ? { text: '앱 꺼짐', cls: 'cn-pill-off' } : on ? { text: '켜짐', cls: 'cn-pill-team', ic: 'team' } : { text: '꺼짐', cls: 'cn-pill-off' },
     }));
   }
   host.replaceChildren(...rows);

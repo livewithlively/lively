@@ -106,12 +106,12 @@ const st = (o: Record<string, string>): Map<string, BatchTaskState> => new Map(O
 // ── 레인 목록 키가 실제 액션의 요약 키와 같다(배선) — 액션이 모양을 바꾸면 감시가 조용히 못 알아본다 ──
 {
   const src = (p: string): string => readFileSync(new URL(p, import.meta.url).pathname.replace("/dist/", "/src/"), "utf8");
-  assert.match(src("../scheduler/actions/distill.ts"), /summary: \{ batches: out\b/, "증류 레인 요약 키");
-  assert.match(src("../scheduler/actions/classify.ts"), /summary: \{ classifiers: out \}/, "분류 레인 요약 키");
-  assert.match(src("../scheduler/actions/manage.ts"), /summary: \{ managers: out \}/, "관리 요약 키");
+  assert.match(src("../../apps/builtin/distill/server/jobs/distill.ts"), /summary: \{ batches: out\b/, "증류 레인 요약 키");
+  assert.match(src("../../apps/builtin/distill/server/jobs/classify.ts"), /summary: \{ classifiers: out \}/, "분류 레인 요약 키");
+  assert.match(src("../../apps/builtin/distill/server/jobs/manage.ts"), /summary: \{ managers: out \}/, "관리 요약 키");
   assert.deepEqual([...DELEGATION_LISTS].sort(), ["batches", "classifiers", "managers"]);
   //  관리기는 접수한 위탁 id 를 반환값(= 잡 요약의 managers[i])에 실어야 한다 — 안 실으면 접수 ok 만 보인다.
-  const rm = src("../org/manage/run-manager.ts");
+  const rm = src("../../apps/builtin/distill/server/manage/run-manager.ts");
   assert.match(rm, /enqueued: true, \.\.\.\(taskId \? \{ task_id: taskId \} : \{\}\)/, "모순 탐지 관리기가 task_id 를 싣는다");
   assert.match(rm, /\.\.\.\(taskIds\.length \? \{ enqueued: true, task_ids: taskIds \} : \{\}\)/, "코드 비교 관리기가 task_ids 를 싣는다");
 }

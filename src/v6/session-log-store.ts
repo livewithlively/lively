@@ -802,6 +802,11 @@ export async function purgeSessionLog(nodeId: string, sessionId: string, purgedB
     //  화면의 사슬에 이름으로 남는다(내용은 이미 없지만, '있었다'는 사실 자체가 지우기로 한 것이다).
     // #5201 — 그 대화를 돌린 박스의 지식 찾기 기록(검색어)도. 그 표의 세션 칸은 대화가 아니라 박스라, 박스의 줄을 통째로 지운다(박스의 다른 대화 몫까지 지워져도 기록일 뿐이다).
     await client.query(`DELETE FROM knowledge_search_log WHERE session_id IN (SELECT box_id FROM org_session_conv WHERE conv_uuid = ANY($1))`, [ids]);
+    // #6704 — 컴퓨터를 옮기거나 끊김에 대비해 둔 사본도. 대화 곁의 긴 도구 결과와 확정 지점이고, 파일 내용은 더 붙드는 것이 없으면 정리(gcBlobs)가 지운다.
+    //  원문과 달라 따로 둔 옛 기록(box-driver syncLog 의 replaced:)도 같은 대화의 사본이다.
+    //  배포 직후 이관이 끝나기 전에는 표가 없다 — 없는 표를 건드리면 이 삭제 전체가 되돌아간다.
+    for (const t of ["org_execution_files", "org_execution_confirm"]) if ((await client.query("SELECT to_regclass($1) AS t", [t])).rows[0]?.t) await client.query(`DELETE FROM ${t} WHERE run_ref IN (SELECT box_id FROM org_session_conv WHERE conv_uuid = ANY($1))`, [ids]);
+    for (const t of ["session_log_chunk", "session_log"]) await client.query(`DELETE FROM ${t} WHERE node_id LIKE 'replaced:%' AND session_id = ANY($1)`, [ids]);
     await client.query(`DELETE FROM org_session_conv WHERE conv_uuid = ANY($1)`, [ids]);
     // 묘비 — 이 좌표는 다시 받지 않는다. 없으면 워터마크가 0으로 돌아간 자리에 캡처 훅이 전문을 다시 올려
     //  지운 것이 부활한다(세션이 아직 살아 있을 때 특히). 서브에이전트 좌표도 각각 세운다(각자 append 대상이다).

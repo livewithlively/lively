@@ -20,5 +20,5 @@ export function runTile(spec: J, now: SpecLike, dirty: () => void): HTMLElement 
       lab('모델', pick('model', withNow(RUN_MODELS, String(now.model ?? '')), '모델')),
       lab('생각 깊이', pick('effort', withNow(RUN_EFFORTS, String(now.effort ?? '')), '생각 깊이')),
       lab('도는 컴퓨터', pick('node', withNow(nodes, String(now.node ?? ''), '(지금은 고를 수 없는 컴퓨터)'), '도는 컴퓨터'))),
-    el('p', { class: 'ag-mute' }, '컴퓨터를 고르면 이 에이전트가 그 컴퓨터의 셸과 파일을 써요. 그래서 관리자가 확정해야 바뀌어요. 그 컴퓨터가 꺼져 있으면 다른 곳에서 돌지 않고 멈춘 채 알려요.'));
+    el('p', { class: 'ag-mute' }, '컴퓨터를 고르면 이 에이전트가 그 컴퓨터의 셸과 파일을 써요. 그래서 관리자가 확정해야 바뀌어요. 그 컴퓨터가 꺼지거나 연결이 끊기면 중앙 컴퓨터에서 이어서 하고, 그 컴퓨터에만 있는 것이 필요한 일은 남겨 두고 알려요.'));
 }

@@ -37,6 +37,7 @@
 //  관련: session-first-prompt.ts(준비 판정의 원조 — 홈 첫 지시도 이제 이 큐를 탄다) · harness-io/locate.ts(에코 확인의
 //  파일 찾기) · terminal/routes.ts(웹 보내기 → enqueue · 복원의 큐 승계) · web/session-chat.ts(대기·실패 상태 렌더) ·
 //  outbox-exec.ts(한 걸음 — 보기·누르기·치기 — 을 어디서 실행하나: 그 세션의 호스트 또는 게이트웨이, #3773).
+import { gatewayCapability } from "./gateway-capabilities.js";
 import path from "node:path";
 import { itemsPool } from "../db/client.js";
 import { firstPromptStep, acceptTrustDialog, dismissUpdatePrompt, UPDATE_ESC_MAX } from "../terminal/session-first-prompt.js";   // #3949 — 신뢰 대화상자는 읽고 누른다(첫 지시와 같은 함수) · #4135 후속 — codex 업데이트 창은 Escape
@@ -407,6 +408,14 @@ export function healDue(sessionId: string, nowMs: number, seen: Map<string, numb
 }
 
 async function deliverLoop(sessionId: string): Promise<void> {
+  //  #6704 — 사람의 컴퓨터로 옮긴 세션의 말은 이쪽 tmux 에 넣을 수 없다. 여기서 «세션이 없다» 로 읽어 버리지 않고 그 컴퓨터로 보낸다.
+  //   옮기는 사이면 그대로 둔다 — 도착하면 이동이 이 줄을 다시 깨운다.
+  const tracked = gatewayCapability("trackedSession");
+  const at = await tracked?.at(sessionId).catch(() => null);
+  if (at === "moving") return;
+  //  맡겨 두지 않은 세션(at 이 null)도 옮긴 적이 있으면 그 컴퓨터에 있다 — 옮기는 사이 쌓인 말을 그리로 전한다.
+  const node = at ? at.node : await tracked?.movedTo(sessionId).catch(() => null);
+  if (tracked && node) return tracked.deliver(sessionId, node);
   // 돌기 전에 **내 세션의** 죽은 잔재부터 되살린다(#2244) — 매니지드에는 전역 스윕이 없다(recoverStaleSending 머리말).
   //  실패는 삼킨다: 회수가 안 돼도 아래 queued 처리는 계속돼야 한다(회수는 보조 축이지 전제가 아니다).
   await recoverStaleSending(sessionId).catch((e) => logger.warn({ err: e, sessionId }, "outbox: 잔재 회수 실패(비치명)"));
@@ -452,6 +461,9 @@ async function deliverLoop(sessionId: string): Promise<void> {
     };
 
     await mark(row.id, "sending");
+    //  #6704 — 옮기려고 입력을 막은 판에 치면 글이 사라진다. 옮기는 쪽은 표시를 먼저 하고 «보내는 중» 인 행이 있나 보고, 여기는 행을 먼저 잡고 표시를 본다 —
+    //   둘 중 하나는 반드시 상대를 본다. 되돌린 행은 도착하거나 그만둔 이동이 다시 깨운다.
+    if (await tracked?.at(sessionId).catch(() => null) === "moving") { await mark(row.id, "queued"); return; }
 
     // ── 전송수단 갈림(#2169) — codex app-server 는 화면이 아니라 **프로토콜**로 받는다. ──
     //  왜 여기서 갈리나: 그 세션의 pane 은 **codex TUI 가 아니다**(#2055 — TUI 와 app-server 가 같은 대화를

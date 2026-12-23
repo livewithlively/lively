@@ -9,7 +9,7 @@
 //   Gmail 은 제한범위라 CASA(연 $540~1,800) 또는 미검증 100명 한도를 끌고 오고, 드라이브·캘린더는 그렇지 않다.
 //   그래서 "드라이브만 모으기"가 1급 선택지여야 한다 — 안 쓰는 Gmail 을 기본으로 끼우면 되돌릴 수 없는
 //   100 한 칸을 태운다(그 카운트는 프로젝트 수명 누적이고 리셋 불가다).
-import { ensureImportDistiller } from "../org/distill/default-on.js";
+import { announceCollectEnabled } from "../org/collect/announce.js";
 import { z } from "zod";
 import type { Capability } from "./types.js";
 import { HttpError } from "./rest-util.js";
@@ -258,7 +258,7 @@ const orgGoogleCollectSet: Capability = {
         note: inst?.note ?? "[자료 가져오기] 토글로 만들어진 수집기 — 켠 사람의 Google 연결로 돕니다(#1881). Client ID/Secret/Refresh Token 칸은 비워 두세요.",
       }, actor, source);
       changed.push(c.instance);
-      distillers.push(await ensureImportDistiller(c.preset, actor, source));
+      distillers.push(await announceCollectEnabled(c.preset, actor, source));
     }
     return { ok: true, enabled: changed.length > 0, changed, skipped, distillers, state: await googleCollectState(actor) };
   },

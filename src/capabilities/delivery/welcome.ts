@@ -15,6 +15,7 @@ import crypto from "node:crypto";
 import { z } from "zod";
 import type { Capability } from "../types.js";
 import { HttpError } from "../rest-util.js";
+import { askApp, emitToApps } from "../../apps/builtin-servers.js";
 import type { LivelyUser } from "../../context.js";
 import { restRead } from "./shared.js";
 import type { SetupWelcome } from "../../org/liv/setup-status.js";
@@ -303,29 +304,15 @@ export const welcomeCapabilities: Capability[] = [
           } catch { skipped.push(name); }   // 권한이 없거나 경합 — 온보딩을 멈추지 않는다
         }
 
-        // ── 올린 자료가 **지식이 되게** 켠다 ── 갈래(=위키 분류)만 만들면 빈 서랍이다.
-        //  로컬 자료 증류기는 첫 업로드 때 **꺼진 채로** 만들어져 있다(#1881 L3 local-preset 머리말):
-        //   셀프서브 사용자는 '증류기' 를 모르니 여기 «이렇게 나눴는데 맞나요» 승인이 그 스위치라고 설계돼 있었는데,
-        //   정작 그 자리에서 켜는 코드가 없었다(실측 2026-08-27) — 그래서 승인해도 자료가 자료로만 남았다.
-        //  ⚠ 갈래를 하나도 안 만든 사람(전부 건너뛴 경우)에게는 켜지 않는다 — 승인한 적이 없기 때문이다.
+        // ── 정한 카테고리를 앱에 알린다 ── 증류 앱이 올린 자료를 지식으로 만들게 켜고(카테고리를 새로 만든 사람만) 카테고리마다 레인 뼈대를 세운다.
         //  ⚠ 실패해도 온보딩은 끝난다(비치명) — 증류는 나중에 관리 화면에서도 켤 수 있다.
-        if (created.length) {
-          try {
-            const { ensureLocalFilesDistiller } = await import("../../org/distill/local-preset.js");
-            await ensureLocalFilesDistiller({ enable: true, actor: userId, requester: userId, source: "welcome" });
-          } catch (e) { console.warn(`[welcome] 로컬 증류기를 켜지 못했습니다: ${(e as Error)?.message ?? e}`); }
-        }
-        // ── 레인 뼈대(#1631) ── 서랍(만든 것 + 이미 있던 것)마다 꺼진 증류기 초안 + catch-all. 리브(2턴)가 표본을 읽고
-        //  이 초안을 채운다 — 서버는 답만으로 정해지는 뼈대를 즉시 만들어 AI 없이도 "정리 자리"가 보이게 한다. 멱등·비치명.
-        const skeletonDrawers = wanted
+        const drawers = wanted
           .map((d) => s(typeof d === "string" ? d : (d as Record<string, unknown>)?.name, 60))
           .filter((n): n is string => !!n && !isSourceDrawer(n))
           .map((n) => ({ key: drawerKey(n), name: n }));
-        if (skeletonDrawers.length) {
-          try {
-            const { applyLaneSkeleton } = await import("../../org/liv/lane-skeleton.js");
-            await applyLaneSkeleton({ drawers: skeletonDrawers, cadence: s(input.cadence, 20), actor: userId });
-          } catch (e) { console.warn(`[welcome] 레인 뼈대를 만들지 못했습니다: ${(e as Error)?.message ?? e}`); }
+        if (drawers.length) {
+          await emitToApps("welcome.categories", { actor: userId, created: created.length > 0, drawers, cadence: s(input.cadence, 20) })
+            .catch((e) => console.warn(`[welcome] 정한 카테고리를 앱에 알리지 못했습니다: ${(e as Error)?.message ?? e}`));
         }
         // ── 묶음 시드(#1631) ── 갈래(카테고리)는 금세 열 개를 넘는다. 그때 화면이 한 줄로 늘어서면 «내 일» 이 안 보인다.
         //  그래서 그 사람의 무대·직무에서 나온 세 칸 묶음을 미리 넣어 둔다(v6/category-groups.ts — 세 갈래의 분할이라
@@ -552,15 +539,12 @@ export async function welcomeSetup(userId: string, welcome: SetupWelcome | null)
   const { setupStatus } = await import("../../org/liv/setup-status.js");
   if (!welcome?.done_at || !welcome.upload_started_at) return null;
   if (!welcome.distill_at) return setupStatus({ welcome, backlog: null, credentialBlocked: false });
-  const { listDistillers, countDistillerBacklog } = await import("../../org/distill/distiller.js");
   const { headlessStatusFor } = await import("../../org/credentials/headless-connect.js");
   //  ⚠ 못 읽은 것을 0 으로 접지 않는다 — 0 은 «끝» 이라 띠가 «정리했어요» 를 말하고 감시를 멈춘다(격리 리뷰 2026-10-30). 실패는 던져
   //   라우트가 오류로 답하고, 화면은 그 단계를 그대로 둔 채 다시 묻는다.
-  const [all, hs] = await Promise.all([listDistillers(), headlessStatusFor({ memberId: userId, isAdmin: false })]);
-  //  올린 파일(local_file)을 받는 켜진 정리만 센다 — 담당 종류가 비었으면(catch-all) 받는다. 슬랙 레인이 비었다고 «끝» 이 아니다.
-  const on = all.filter((d) => d.enabled && (!d.match_kinds?.length || d.match_kinds.includes("local_file")));
-  const backlog = on.length ? (await Promise.all(on.map((d) => countDistillerBacklog(d, all)))).reduce((a, b) => a + b, 0) : null;
+  const [files, hs] = await Promise.all([askApp("distill.filesBacklog", null), headlessStatusFor({ memberId: userId, isAdmin: false })]);
+  if (!files) return null;   // 증류 앱이 꺼져 있다 — 정리가 돌지 않으니 화면이 말할 단계가 없다
   const rows = hs.harnesses;
   const credentialBlocked = rows.some((h) => !!h.failure) && !rows.some((h) => h.connected && !h.failure);
-  return setupStatus({ welcome, backlog, credentialBlocked });
+  return setupStatus({ welcome, backlog: files.left, credentialBlocked });
 }
