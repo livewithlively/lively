@@ -39,6 +39,9 @@ const VIEWABLE = /^image\/(png|jpe?g|gif|webp|avif|bmp|svg\+xml)$/i;
 //  pct = 올린 비율(null = 다 올렸다) · url = 썸네일 주소(그릴 수 있는 이미지일 때만 — 뺄 때 놓아 준다).
 interface Att { name: string; ref: string; abs: string; pct: number | null; ctl: AbortController | null; url: string; tile: HTMLElement; paint(): void }
 
+// 붙이는 것 — 이 문서가 쥔 File, 또는 앱이 쥐고 있어 이름 · 크기만 아는 것(#6565 휴대폰 공유 시트 · 파일 카드로 보인다).
+type Picked = File | { size: number; type?: string };
+
 export interface ComposerAttach {
   /** 첨부 타일 줄 — 입력칸 위에 넣는다(비면 숨김). 자식 하나가 첨부 하나다. */
   chips: HTMLElement;
@@ -56,7 +59,17 @@ export interface ComposerAttach {
   tail(): string;
   /** 전송 후 초기화(올리는 중이던 것은 취소). */
   clear(): void;
+  /**
+   * 바이트를 **밖에서** 올리는 파일 하나(#6565 휴대폰 공유 시트) — 공유받은 파일은 앱(iOS 공유 확장 · 안드로이드)이 쥐고 있어
+   *  이 문서가 File 로 받을 수 없다. 이름과 올릴 주소는 여기서 정하고(붙여넣기와 같은 규칙 — 칩 이름 겹침 피하기 · 프로젝트면 그 자료함),
+   *  io.start(주소) 로 올리기를 맡긴다. 진행 · 결과는 돌려받은 손잡이로 넣는다. 칩의 ✕ 는 io.cancel 을 부른다.
+   *  null — 받지 않았다(너무 큼 · 보내는 중).
+   */
+  external(f: { name: string; size: number; type?: string }, io: { start(url: string): void; cancel(): void }): ExternalUpload | null;
 }
+
+/** 밖에서 올리는 파일의 손잡이 — 진행률(0~100) · 끝(서버 PUT 응답) · 실패(사람에게 보일 까닭). */
+export interface ExternalUpload { progress(pct: number): void; done(j: any): void; fail(msg: string): void }
 
 /** projectId() > 0 이면 그 프로젝트 공유 폴더로, 아니면 내 개인 폴더로 올린다. onChanged 는 성공 뒤(자료 칸 갱신용). */
 export function composerAttach(opts: { projectId: () => number; onChanged?: () => void; dead?: () => boolean }): ComposerAttach {
@@ -78,7 +91,7 @@ export function composerAttach(opts: { projectId: () => number; onChanged?: () =
     openImages(shown.map((x) => ({ src: x.url, name: x.name })), shown.indexOf(a), opener);
   }
 
-  function fileCard(f: File, name: string): HTMLElement {
+  function fileCard(f: Picked, name: string): HTMLElement {
     const ext = (/\.([^.]{1,8})$/.exec(name) || [])[1];
     return el('span', { class: 'att-file' },
       el('span', { class: 'att-ic' }, pnIcon('doc', 'pn-i')),
@@ -87,12 +100,12 @@ export function composerAttach(opts: { projectId: () => number; onChanged?: () =
         el('span', { class: 'att-m', text: (ext ? ext.toUpperCase() + ' · ' : '') + fmtSize(f.size) })));
   }
 
-  function add(f: File, name: string): Att {
+  function add(f: Picked, name: string): Att {
     const ring = el('span', { class: 'att-ring', role: 'progressbar', 'aria-label': name + ' 올리는 중', 'aria-valuemin': '0', 'aria-valuemax': '100' });
     const x = el('button', { class: 'att-x', type: 'button', text: '✕' });
     const tile = el('span', { class: 'att-tile' }, ring, x);
     const a: Att = {
-      name, ref: '', abs: '', pct: 0, ctl: new AbortController(), url: VIEWABLE.test(f.type) ? URL.createObjectURL(f) : '', tile,
+      name, ref: '', abs: '', pct: 0, ctl: new AbortController(), url: f instanceof Blob && VIEWABLE.test(f.type) ? URL.createObjectURL(f) : '', tile,
       paint() {
         const busy = a.pct != null;
         const pct = String(Math.floor(a.pct || 0));
@@ -208,5 +221,29 @@ export function composerAttach(opts: { projectId: () => number; onChanged?: () =
       return '\n\n첨부한 자료:\n' + done.map(line).join('\n');
     },
     clear() { for (const a of [...items]) { a.ctl?.abort(); drop(a); } },
+    external(f, io) {
+      if (btn.inert) return null;
+      if (f.size > MAX_ATTACH) { toast(`${f.name || '파일'} — 파일이 너무 커요(상한 1GB). 나눠서 올려주세요.`, true); return null; }
+      const a = add(f, attachName({ name: f.name, type: f.type || '' }, items.map((x) => x.name)));
+      a.ctl?.signal.addEventListener('abort', () => io.cancel(), { once: true });
+      io.start(urlFor(a.name));
+      const live = (): boolean => items.indexOf(a) >= 0 && a.pct != null;   // ✕ 로 이미 뺐거나 끝난 것은 건드리지 않는다
+      return {
+        progress(pct) { if (live()) { a.pct = Math.max(0, Math.min(100, pct)); a.paint(); } },
+        done(j) {
+          if (!live()) return;
+          a.pct = null; a.ctl = null;
+          a.abs = (j && j.path) || a.name;
+          a.ref = (j && j.ref) || '';   // 좌표는 서버가 준 것만(#3787 — attachFiles 와 같은 규칙)
+          a.paint();
+          opts.onChanged?.();
+        },
+        fail(msg) {
+          if (!live()) return;
+          drop(a);
+          toast(a.name + ' 올리기 실패 — ' + msg, true);
+        },
+      };
+    },
   };
 }

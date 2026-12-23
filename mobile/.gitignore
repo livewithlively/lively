@@ -10,3 +10,5 @@ www/manifest.json
 *.keystore
 android/app/google-services.json
 ios/App/App/GoogleService-Info.plist
+# 공유 창 화면 시험의 Xcode 프로젝트 — xcodegen 이 project.yml 로 매번 짓는다(e2e/ios-share).
+e2e/ios-share/ShareE2E.xcodeproj/

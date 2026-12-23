@@ -3,6 +3,7 @@
 import { itemsPool } from "../../db/client.js";
 import { audit, type WriteCtx } from "./audit.js";
 import { builtinAutoApproveDefault } from "../../mcp/mcp-surface.js";
+import { allNamesOf, byCurrentName, currentToolName } from "../../mcp/tool-names.js";
 
 // ════════ 조직 정의 MCP 툴 — org_tool ════════
 export type ToolKind = "http_proxy" | "builtin" | "prompt";
@@ -62,9 +63,12 @@ function mapTool(row: Record<string, unknown>): OrgTool {
 
 const TOOL_COLS = "name, kind, enabled, title, description, scope, input_schema, method, url, auth_env, auto_approve, always_load, level, auth_kind, auth_scope_key, pii_scrub, log_args, note, sort, version, updated_at, updated_by";
 
+/** 옛 이름으로 저장한 도구 설정을 지금 이름으로 읽는다(mcp/tool-names.ts). */
+const renamed = <R extends { name: string }>(rows: readonly R[]): R[] => byCurrentName(rows, (r) => r.name, (r, name) => ({ ...r, name }));
+
 export async function listTools(): Promise<OrgTool[]> {
   const r = await itemsPool.query(`SELECT ${TOOL_COLS} FROM org_tool ORDER BY sort, name`);
-  return r.rows.map(mapTool);
+  return renamed(r.rows as Array<{ name: string }>).map(mapTool);
 }
 
 // /mcp 동적 등록용 — enabled 인 http_proxy 툴만.
@@ -76,15 +80,14 @@ export async function listEnabledProxyTools(): Promise<OrgTool[]> {
 
 // (A) 빌트인 게이팅 — 비활성화된 빌트인 툴 이름 집합(buildServer 가 등록 제외).
 export async function listDisabledBuiltins(): Promise<Set<string>> {
-  const r = await itemsPool.query(`SELECT name FROM org_tool WHERE kind='builtin' AND enabled=false`);
-  return new Set(r.rows.map((row) => (row as { name: string }).name));
+  return new Set([...(await listBuiltinOverrides())].filter(([, on]) => !on).map(([name]) => name));
 }
 
 // (A') 빌트인 노출 override — kind='builtin' 행 전체(name→enabled). 운영자가 웹에서 설정한 양방향 재정의.
 //  행이 있으면 그 enabled 가 코드 기본값(expose.mcp)을 덮어쓴다(미노출→켜기, 노출→끄기 둘 다). 행 없으면 기본값 유지.
 export async function listBuiltinOverrides(): Promise<Map<string, boolean>> {
   const r = await itemsPool.query(`SELECT name, enabled FROM org_tool WHERE kind='builtin'`);
-  return new Map(r.rows.map((row) => {
+  return new Map(renamed(r.rows as Array<{ name: string }>).map((row) => {
     const rr = row as { name: string; enabled: boolean };
     return [rr.name, rr.enabled !== false] as [string, boolean];
   }));
@@ -94,24 +97,22 @@ export async function listBuiltinOverrides(): Promise<Map<string, boolean>> {
 //  null(미설정)은 코드 기본값(cap.meta 의 anthropic/alwaysLoad)을 그대로 두므로 여기 담지 않는다(map.has 로 override 유무 판정).
 //  resolveToolMeta 가 이 map 으로 Claude Code _meta(anthropic/alwaysLoad)를 하네스별 emit/생략한다.
 export async function listBuiltinAlwaysLoad(): Promise<Map<string, boolean>> {
-  const r = await itemsPool.query(`SELECT name, always_load FROM org_tool WHERE kind='builtin' AND always_load IS NOT NULL`);
-  return new Map(r.rows.map((row) => {
-    const rr = row as { name: string; always_load: boolean };
-    return [rr.name, rr.always_load === true] as [string, boolean];
-  }));
+  const r = await itemsPool.query(`SELECT name, always_load FROM org_tool WHERE kind='builtin'`);
+  return new Map(renamed(r.rows as Array<{ name: string; always_load: boolean | null }>).filter((row) => row.always_load != null).map((row) => [row.name, row.always_load === true] as [string, boolean]));
 }
 
 // 설치 번들용 — auto_approve 가 켜진(그리고 enabled) 툴 이름. 멤버 settings 의 무확인 실행 허용목록에 들어간다.
 export async function listAutoApproveTools(): Promise<{ name: string; kind: ToolKind }[]> {
   const r = await itemsPool.query(
     // P2(#746): L2(집행) 툴은 auto_approve 가 켜져 있어도 무확인 실행 목록에서 강제 제외 — 하네스 인터랙티브 컨펌 강제.
-    `SELECT name, kind FROM org_tool WHERE auto_approve=true AND enabled=true AND (level IS NULL OR level <> 'L2') ORDER BY name`);
-  return r.rows.map((row) => ({ name: (row as { name: string }).name, kind: (row as { kind: ToolKind }).kind }));
+    `SELECT name, kind, (auto_approve AND enabled AND (level IS NULL OR level <> 'L2')) AS yes FROM org_tool ORDER BY name`);
+  return renamed(r.rows as Array<{ name: string; kind: ToolKind; yes: boolean }>).filter((row) => row.yes).map(({ name, kind }) => ({ name, kind }));
 }
 
 export async function getTool(name: string): Promise<OrgTool | null> {
-  const r = await itemsPool.query(`SELECT ${TOOL_COLS} FROM org_tool WHERE name=$1`, [name]);
-  return r.rows[0] ? mapTool(r.rows[0]) : null;
+  const r = await itemsPool.query(`SELECT ${TOOL_COLS} FROM org_tool WHERE name = ANY($1)`, [[...allNamesOf(name)]]);
+  const [row] = renamed(r.rows as Array<{ name: string }>);
+  return row ? mapTool(row) : null;
 }
 
 export interface OrgToolInput {
@@ -136,7 +137,8 @@ export interface OrgToolInput {
   sort?: number;
 }
 
-export async function upsertTool(t: OrgToolInput, ctx: WriteCtx = {}): Promise<OrgTool> {
+export async function upsertTool(input: OrgToolInput, ctx: WriteCtx = {}): Promise<OrgTool> {
+  const t = { ...input, name: currentToolName(input.name) };
   const before = await getTool(t.name);
   const kind = t.kind ?? before?.kind ?? "http_proxy";
   const isProxy = kind === "http_proxy";
@@ -180,6 +182,6 @@ export async function upsertTool(t: OrgToolInput, ctx: WriteCtx = {}): Promise<O
 export async function removeTool(name: string, ctx: WriteCtx = {}): Promise<void> {
   const before = await getTool(name);
   if (!before) return;
-  await itemsPool.query(`DELETE FROM org_tool WHERE name=$1`, [name]);
+  await itemsPool.query(`DELETE FROM org_tool WHERE name = ANY($1)`, [[...allNamesOf(name)]]);
   await audit("org_tool", name, "delete", before, null, ctx.actor, ctx.source, ctx);
 }

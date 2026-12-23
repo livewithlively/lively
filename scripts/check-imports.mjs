@@ -187,7 +187,7 @@ const APPS_PAGE_ONLY = new Set(["deck-edit"]);
 /** 빌드된 앱을 불러오는 파일. 게이트웨이에 하나, 화면에 하나다. */
 const SERVER_LOADER = "src/apps/builtin-servers.ts", UI_LOADER = "web/app-ui.ts";
 const BUILT_APPS_RE = /["'`](?:[^"'`\s]*\/)?builtin-apps["'`/]/;
-const BUILT_UI_RE = /["'`]\.{1,2}\/(?:[^"'`\s]*\/)?apps\/[^"'`\s]+\/ui\//;
+const BUILT_UI_RE = /["'`](?:\.{1,2}\/(?:[^"'`\s]*\/)?|\/(?:[^"'`\s]*\/)?app\/)apps\/[^"'`\s]+\/ui\//;
 
 // db/client 는 pg 외 우리 모듈 import 0 (R10 leaf 계약)
 const LEAF_FILES = ["src/db/client.ts", "src/http-error.ts"];
@@ -335,7 +335,7 @@ for (const leaf of LEAF_FILES) {
     if (!own && ((BUILT_APPS_RE.test(src) && from !== SERVER_LOADER) || (BUILT_UI_RE.test(src) && from !== UI_LOADER))) problems.push(`앱 경계 [빌드된 앱을 불러오는 파일은 ${SERVER_LOADER}, ${UI_LOADER} 뿐이다]: ${from}`);
   }
   const builtin = path.join(REPO, "apps", "builtin");
-  const uiLoader = path.join(REPO, UI_LOADER), screens = fileSet.has(uiLoader) ? [...(/\bconst SCREENS = \[([^\]]*)\]/.exec(fs.readFileSync(uiLoader, "utf8"))?.[1] ?? "").matchAll(/['"]([^'"]+)['"]/g)].map((m) => m[1]) : [];
+  const uiLoader = path.join(REPO, UI_LOADER), screens = fileSet.has(uiLoader) ? [...(/\bconst SCREENS = \[([^\]]*)\]/.exec(fs.readFileSync(uiLoader, "utf8"))?.[1] ?? "").replace(/\/\/.*|\/\*[\s\S]*?\*\//g, "").matchAll(/['"]([^'"]+)['"]/g)].map((m) => m[1]) : [];
   for (const id of screens) if (!fs.existsSync(path.join(builtin, id, "ui/main.ts"))) problems.push(`${UI_LOADER} 의 SCREENS 에 화면이 없는 앱이 있다: ${id}`);
   for (const id of fs.readdirSync(builtin)) {
     const hasUi = fs.existsSync(path.join(builtin, id, "ui/main.ts")), moved = hasUi || fs.existsSync(path.join(builtin, id, "server/index.ts"));

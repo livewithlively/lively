@@ -70,3 +70,15 @@ test("[O3] 설치돼 있지 않으면 새로 깐다 · 은퇴 회수 경로는 �
     assert.ok(!d.calls.includes("remove"));
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
+
+test("[O4] 워크스페이스가 같은 id 로 직접 만든 앱은 덮지 않는다(#6744) — 판 번호도 적지 않는다", async () => {
+  const root = fixtureRoot("1.2.0");
+  try {
+    for (const source of [{ kind: "inline" }, { kind: "git", url: "x" }, {}]) {
+      const d = fake(row({ source }));
+      const r = await seedBuiltinApps(root, d);
+      assert.deepEqual([r.skipped, r.updated, r.seeded], [["x1"], [], []], JSON.stringify(source));
+      assert.ok(!d.calls.some((c) => /^(install|builtin_version|persist)/.test(c)), d.calls.join(" · "));
+    }
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});

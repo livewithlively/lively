@@ -9,7 +9,8 @@
 import { itemsPool } from "../db/client.js";
 import { logger } from "../log.js";
 import { currentTenant } from "../org/tenant-context.js";
-import { legacyDistillRules } from "../org/distill/distill-tools.js";
+import { askApp } from "../apps/builtin-servers.js";
+import { currentToolName, namesTool } from "../mcp/tool-names.js";
 
 /** 이 판이 지식을 저장할 때 지킬 것. 거절 문구는 label 로 부른다(«증류 배치에서는 …»). */
 export interface TaskSaveRules {
@@ -102,7 +103,8 @@ const live: Lookups = {
   sessionTasks: async (sid) => (await itemsPool.query(
     `SELECT requester_session, run_rules, COALESCE(started_at, created_at) AS since FROM org_task
       WHERE session_id = $1 AND (run_rules IS NOT NULL OR requester_session LIKE 'cron:%') ORDER BY id DESC LIMIT 5`, [sid])).rows,
-  legacy: legacyDistillRules,
+  //  크론 잡이 낸 위탁만 표식이 cron: 으로 시작한다. 그 밖의 위탁은 묻지 않는다.
+  legacy: async (marker) => (typeof marker === "string" && marker.startsWith("cron:") ? askApp("distill.legacyTaskRules", { marker }) : null),
   now: () => Date.now(),
   tenant: () => currentTenant()?.id ?? "",
 };
@@ -160,7 +162,7 @@ export function resetTaskRuleCache(): void { taskRows.clear(); sessions.clear();
  */
 export function ceilingAlwaysLoad(base: ReadonlyMap<string, boolean> | undefined, ceiling: readonly string[]): Map<string, boolean> {
   const m = new Map(base ?? []);
-  for (const name of ceiling) m.set(name, true);
+  for (const name of ceiling) m.set(currentToolName(name), true);
   return m;
 }
 
@@ -168,6 +170,5 @@ export function ceilingAlwaysLoad(base: ReadonlyMap<string, boolean> | undefined
 export function mergeCeilings(a: readonly string[] | null | undefined, b: readonly string[] | null | undefined): readonly string[] | null {
   if (a == null) return b ?? null;
   if (b == null) return a;
-  const bs = new Set(b);
-  return a.filter((x) => bs.has(x));
+  return a.filter((x) => namesTool(b, x));
 }

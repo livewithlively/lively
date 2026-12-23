@@ -53,7 +53,7 @@ export function appLog(app: string): AppLog {
 export async function livelyFor(app: string): Promise<BuiltinLively> {
   const { coreFeatures } = await import("./core-features.js");   // 코어 기능이 다시 이 파일을 부르므로(사건 · 조회) 늦게 가져온다
   return {
-    app, log: appLog(app),
+    app, log: appLog(app), isOn: () => appIsOn(app),
     error: (status, message, body) => new HttpError(status, message, { body }),
     ...coreFeatures,
   };
@@ -90,18 +90,22 @@ export function setBuiltinServersForTest(servers: readonly LoadedServer[] | null
   loading = servers ? Promise.resolve(servers) : null;
 }
 
-/** 지금 워크스페이스에서 이 앱이 켜져 있나. 부를 때마다 읽는다. */
+/** 지금 워크스페이스에서 이 앱이 켜져 있나. 부를 때마다 읽는다. 워크스페이스가 같은 id 로 직접 만든 앱은 이 앱이 아니다. */
 export async function appIsOn(id: string): Promise<boolean> {
-  const r = await itemsPool.query(`SELECT enabled FROM org_app WHERE id=$1`, [id]);
+  const r = await itemsPool.query(`SELECT enabled FROM org_app WHERE id=$1 AND source->>'kind' = 'builtin'`, [id]);
   return r.rows[0]?.enabled !== false;
 }
+
+/** 이 앱이 이 사건이나 조회를 지금 받나. */
+const takes = async ({ id, server }: LoadedServer, name: keyof AppEvents | keyof AppFunctions): Promise<boolean> => !!server.whileOff?.includes(name) || appIsOn(id);
 
 /** 사건을 알리고 켜진 앱들의 답을 모은다. 한 앱이 실패해도 나머지와 부른 쪽은 그대로 돈다(기록만 남긴다). */
 export async function emitToApps<K extends keyof AppEvents>(name: K, payload: EventPayload<K>): Promise<Array<EventAnswer<K>>> {
   const answers: Array<EventAnswer<K>> = [];
-  for (const { id, server } of await loadBuiltinServers()) {
+  for (const app of await loadBuiltinServers()) {
+    const { id, server } = app;
     const handle = server.events?.[name] as ((p: EventPayload<K>) => Promise<EventAnswer<K>>) | undefined;
-    if (!handle || !(await appIsOn(id))) continue;
+    if (!handle || !(await takes(app, name))) continue;
     try { answers.push(await handle(payload)); }
     catch (err) { logger.warn({ err, app: id, event: name }, "앱이 사건을 처리하지 못했습니다"); }
   }
@@ -110,9 +114,9 @@ export async function emitToApps<K extends keyof AppEvents>(name: K, payload: Ev
 
 /** 이름 붙은 것을 앱에 묻는다. 답할 앱이 없거나 꺼져 있으면 null. 앱이 던진 오류는 그대로 던진다. */
 export async function askApp<K extends keyof AppFunctions>(name: K, input: FunctionInput<K>): Promise<FunctionOutput<K> | null> {
-  for (const { id, server } of await loadBuiltinServers()) {
-    const handle = server.functions?.[name] as ((i: FunctionInput<K>) => Promise<FunctionOutput<K>>) | undefined;
-    if (handle) return (await appIsOn(id)) ? handle(input) : null;
+  for (const app of await loadBuiltinServers()) {
+    const handle = app.server.functions?.[name] as ((i: FunctionInput<K>) => Promise<FunctionOutput<K>>) | undefined;
+    if (handle) return (await takes(app, name)) ? handle(input) : null;
   }
   return null;
 }
@@ -121,7 +125,8 @@ export async function askApp<K extends keyof AppFunctions>(name: K, input: Funct
 export const appJob = (kind: string): CronActionRun => async (params, job) => {
   const owner = (await loadBuiltinServers()).find(({ server }) => server.jobs?.[kind]);
   if (!owner) throw new Error(`정기 작업 ${kind} 을(를) 맡은 앱이 없습니다`);
-  if (!(await appIsOn(owner.id))) return { status: "skipped", summary: { reason: "앱이 꺼져 있습니다", app: owner.id } };
+  //  한 번만 도는 작업은 미룬다(deferred) — 건너뜀으로 적으면 엔진이 그 작업을 끄고, 앱을 다시 켜도 돌지 않는다.
+  if (!(await appIsOn(owner.id))) return { status: job.run_once ? "deferred" : "skipped", summary: { reason: "앱이 꺼져 있습니다", app: owner.id } };
   return owner.server.jobs![kind]!(params, job);
 };
 

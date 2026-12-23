@@ -16,6 +16,7 @@ import { agentChangeEffect, effectiveRequesters, normalizeRequesters, normalizeW
 import { audienceOf, exposureOf, workspacePeople } from "./exposure.js";
 import { identitySummary } from "./agent-member.js";
 import { AGENT_RECORD_APP_ID } from "./enabled.js";
+import { currentToolName } from "../../mcp/tool-names.js";
 import { isDefaultAgent } from "./default-agent.js";
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type V = any;   // 입력 · 행에서 꺼낸 값 — 꼴은 도구 정의(spec.ts)와 스키마(v6/schema/record.ts)가 정한다
@@ -759,7 +760,7 @@ export function registerReads(def: Def): void {
     const memberId: string | null = await viewMember(c, a);
     //  #6666 — 기본 에이전트는 일반 구성원의 AI 가 기본으로 쓰는 도구를 함께 쓴다(켜고 끈다). 지금 무엇이 거기 드는지 이름으로 보인다.
     const base = await (await import('./default-agent.js')).readDefaultAgent(), isBase = base?.id === Number(a.id);
-    const spec = { instructions_md: a.instructions_md ?? null, tools: Array.isArray(a.tools) ? a.tools : null,
+    const spec = { instructions_md: a.instructions_md ?? null, tools: Array.isArray(a.tools) ? a.tools.map(currentToolName) : null,
       like_member: isBase ? base!.likeMember : null, member_tools: isBase && memberId ? await (await import('./member-tools.js')).memberToolsView(memberId) : null,
       routines: (Array.isArray(a.routines) ? a.routines : []).map((r: V) => ({ ...r, status: status[r.key] ?? null })),
       requesters: effectiveRequesters(a.requesters ?? null, a.app_id ?? null, AGENT_RECORD_APP_ID), requesters_set: Array.isArray(a.requesters),
@@ -777,8 +778,10 @@ export function registerReads(def: Def): void {
     //  보는 사람이 이 에이전트에게 일을 맡길 수 있나(피드백 · 요청) — 화면이 피드백 칸을 보일지 정한다(서버도 같은 판정으로 막는다 — tools-write feedback_add).
     const viewerTeams = c.member ? (await q.all(`SELECT tm.team_id::text AS id FROM team_member tm JOIN team t ON t.id = tm.team_id WHERE tm.member_id = $1 AND t.state <> 'archived'`, [c.member])).map((r: V) => String(r.id)) : [];
     const viewerMayRequest = personMayRequest(spec.requesters, c.member ?? null, viewerTeams, String(a.sponsor_member));
+    //  #6744 — 앱에서 맡은 일(증류 업무 …). 앱이 답하지 못하면 빈 목록이다(화면의 나머지는 그대로 보인다).
+    const duties = (await (await import('../../apps/builtin-servers.js')).emitToApps('agent.duties', { agent: String(a.key) })).flat();
     return { agent: { key: a.key, name: a.name, default: await isDefaultAgent(q, a.id), stage: a.stage, sponsor: a.sponsor_member, charter_md: a.charter_md, created: day(a.created_at) }, as_of: day(c.now),
-      goals, waiting, questions, decisions, beliefs, beliefs_hidden: Math.max(0, hiddenBeliefs), principles, boundaries, rights, reviews, changes, stages, summary, due: await dueForAgent(q, c, a),
+      goals, waiting, duties, questions, decisions, beliefs, beliefs_hidden: Math.max(0, hiddenBeliefs), principles, boundaries, rights, reviews, changes, stages, summary, due: await dueForAgent(q, c, a),
       spec, runs: await runsOfAgent(q, a, 20, { member: c.member, admin: c.admin }), feedback: await feedbackOf(q, Number(a.id), 30), viewer_may_request: viewerMayRequest };
   });
 }

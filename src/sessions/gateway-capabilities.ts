@@ -75,6 +75,21 @@ export interface GatewayCapabilities {
     defersHere: () => boolean;
   };
   /**
+   * 옮길 수 있는 세션이 지금 어디에 있나(#6704) — `{node}` = 중앙이 이어받을 수 있게 맡겨 둔 그 컴퓨터 · `"moving"` = 옮기는 사이(어디에도 떠 있지 않다) ·
+   *  null = 종전 경로(중앙이거나 이 기능 밖의 세션). deliver 는 입력함의 말을 그 노드로, lost 는 꺼진 노드의 세션에 말을 걸었을 때다.
+   *  이동 장부와 임대(DB)를 탄다 → 게이트웨이 전용. 입력함과 말 배달 모듈이 노드 번들에 실려 있어 직접 import 하면 이동 코드가 통째로 따라온다.
+   *  등록이 없으면(노드) 그런 세션이 없는 것이고, 호출부는 종전 경로를 탄다.
+   */
+  trackedSession?: {
+    at: (sessionId: string) => Promise<"moving" | { node: string } | null>;
+    deliver: (sessionId: string, nodeId: string) => Promise<void>;
+    lost: (sessionId: string) => Promise<void>;
+    /** 옮긴 적이 있는 세션의 지금 자리(노드 번호, 중앙이면 빈 글). 옮긴 적이 없으면 null. */
+    movedTo: (sessionId: string) => Promise<string | null>;
+    /** 이 가운데 자리를 옮기기로 한 세션. 옮기는 쪽이 끝내므로 쉬는 하네스를 끄는 정비는 건드리지 않는다. */
+    leaving: (sessionIds: string[]) => Promise<string[]>;
+  };
+  /**
    * 세션 작업 폴더의 공개범위 판정(#4687) — 공유 루트에서 고른 폴더가 안 보이거나 그 **아래**에 그 사람이 못 보는 곳
    *  (잠긴 프로젝트 폴더·잠긴 공유 폴더)이 있으면 던진다(404·403). DB 를 탄다 → 게이트웨이 전용.
    *  노드 에이전트에는 등록이 없어 undefined 이고 호출부(createSession)는 판정 없이 지나간다 — 노드 세션의 subpath 는

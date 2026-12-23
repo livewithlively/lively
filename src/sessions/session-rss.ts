@@ -255,6 +255,13 @@ export function sessionJobDetails(table: Map<number, ProcEntry>, panePids: Map<s
       if (e.pgid && e.pgid > 0) { spine.add(e.pgid); paneGroups.add(e.pgid); }
       if (e.tpgid && e.tpgid > 0) { spine.add(e.tpgid); harnessKnown = true; paneTtyFg.add(e.tpgid); }   // pane tty 의 포그라운드(실커널)
       if (e.sid && e.sid > 0) paneSids.add(e.sid);
+      //  #6704 — pane 의 첫 프로세스와 하네스 사이에 낀 것(껍데기 → 런처, catalog.seatArgv)은 제 그룹을 따로 가질 수 있다(우분투 dash 의 set -m 은
+      //   런처를 새 그룹에 둔다). 하네스로 내려가는 길목이지 작업이 아니다. pane 까지 이어지는 것을 확인한 사슬만 뺀다.
+      const path: number[] = [];
+      for (let p = table.get(e.tpgid ?? 0)?.ppid, n = 0; p && n < 8; p = table.get(p)?.ppid, n++) {
+        if (p === r) { for (const g of path) spine.add(g); break; }
+        path.push(table.get(p)?.pgid ?? 0);
+      }
     }
     // ── 하네스 그룹을 찾는다 — **tpgid 가 없어도** ────────────────────────────────────────────
     //  gVisor 는 procfs 에 tty 를 안 채운다(실측 2026-09-04 매니지드 세션 컨테이너: pane 프로세스도

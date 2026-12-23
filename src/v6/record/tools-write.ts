@@ -14,6 +14,7 @@ import { choiceDiff, nextChoice, runChoiceOf, type RunChoice } from "./run-setup
 import { normalizeTools, normalizeRoutines, settleAskers, normalizeRequesters, normalizeWrites, effectiveRequesters, personMayRequest, CHARTER_MAX, INSTRUCTIONS_MAX, FEEDBACK_MAX, type Requester, type WriteScope } from "./agent-spec.js";
 import { AGENT_RECORD_APP_ID } from "./enabled.js";
 import { isBuiltinToolName } from "../../mcp/mcp-surface.js";
+import { currentToolName } from "../../mcp/tool-names.js";
 import { isValidCron } from "../../scheduler/cron-expr.js";
 import { insertMetricDef, ensureMeasureCron } from "./measure.js";
 import { agentToolNames } from "./agent-run.js";
@@ -175,7 +176,7 @@ export function registerWrites(def: Def): void {
     //  손발은 게이트웨이 도구 전체에서 고른다(#5827 1단계) — 앱 문맥 도구 · 관리자 · 실행 환경 범위 도구 · 기록 도구(늘 켜짐)는 받지 않는다.
     if (i.tools !== undefined) {
       const allowed = await agentToolNames();
-      const r = normalizeTools(i.tools, (n) => isBuiltinToolName(n) && allowed.has(n)); tools = r.tools; bad.push(...r.errors);
+      const r = normalizeTools(Array.isArray(i.tools) ? i.tools.map((n: unknown) => (typeof n === 'string' ? currentToolName(n) : n)) : i.tools, (n) => isBuiltinToolName(n) && allowed.has(n)); tools = r.tools; bad.push(...r.errors);
     }
     if (i.like_member !== undefined && (typeof i.like_member !== 'boolean' || !cur || !(await isDefaultAgent(q, cur.id)))) bad.push('like_member(구성원과 같은 기본 도구)는 기본 에이전트에서만 true · false 로 정한다');
     let routines: unknown[] | undefined;

@@ -231,7 +231,8 @@ export async function gcBlobs(opts: { limit?: number; graceHours?: number } = {}
   //   한 바퀴에 볼 수(limit)를 그 파일들이 다 먹어 아무것도 못 지운다(격리 리뷰 B3). 지문 집합을 한 번 만들어 반조인한다.
   const cand = await itemsPool.query(
     `WITH refs AS (SELECT DISTINCT e->>'h' AS h FROM org_app_version v CROSS JOIN LATERAL jsonb_array_elements(COALESCE(v.bundle->'files', '[]'::jsonb)) e
-                    WHERE v.bundle IS NOT NULL)
+                    WHERE v.bundle IS NOT NULL
+                  UNION SELECT sha256 FROM org_execution_blob)   -- #6704 세션 이동 · 복구가 붙든 작업 폴더의 파일
      SELECT b.sha256, b.store FROM org_app_blob b LEFT JOIN refs r ON r.h = b.sha256
       WHERE r.h IS NULL AND b.last_used_at < now() - make_interval(hours => $1)
       ORDER BY b.last_used_at ASC LIMIT $2`,
@@ -260,7 +261,8 @@ export async function gcBlobs(opts: { limit?: number; graceHours?: number } = {}
       const still = lock.rows[0];
       //  잠근 뒤 한 번 더 — 후보를 고른 뒤 들어온 판이 이 파일을 가리키면 건너뛴다(그 저장은 장부를 먼저 찍으므로 위 조건에서 이미 빠지지만 한 겹 더).
       const ref = still ? await client.query(
-        `SELECT 1 FROM org_app_version v CROSS JOIN LATERAL jsonb_array_elements(COALESCE(v.bundle->'files', '[]'::jsonb)) e WHERE v.bundle IS NOT NULL AND e->>'h' = $1 LIMIT 1`, [h]) : null;
+        `SELECT 1 FROM org_app_version v CROSS JOIN LATERAL jsonb_array_elements(COALESCE(v.bundle->'files', '[]'::jsonb)) e WHERE v.bundle IS NOT NULL AND e->>'h' = $1
+         UNION ALL SELECT 1 FROM org_execution_blob WHERE sha256 = $1 LIMIT 1`, [h]) : null;
       if (!still || (ref && ref.rows.length)) { await client.query("ROLLBACK"); continue; }
       if (kind === "s3" && still.stored === true) {
         //  설정 없음(s3OrThrow)도 S3 실패로 센다 — 버킷 설정이 빠진 채 후보마다 실패를 되풀이하지 않게.

@@ -222,7 +222,7 @@ const WORKSPACE_READ_RE = /^(org|cron|collect|feed_target)_|^(shared_folder_acl_
 const WORKSPACE_READ_SKIP: ReadonlySet<string> = new Set(["org_app_ui", "org_slack_app_manifest", "org_outlook_admin_consent", "org_connect_registration", "org_collect_scope_options", "org_github_connect_status",
   "org_liv_answers", "org_mcp_server_presets", "org_http_tool_presets", "org_asset_prefs", "collect_claude_run_get", "collect_unit_find", "org_app_activity", "org_classifier_list",
   //   상태와 목록이 아니라 담긴 내용이 나온다(실행 로그 · 자료 표본 · 채널 이름 · 사람의 외부 계정) — 에이전트의 답은 그 채널에 있는 사람이 모두 본다.
-  "org_connector_run_log", "org_auto_run_detail", "org_distiller_preview", "org_distiller_category_preview", "org_source_channels", "org_manager_findings", "org_connector_members"]);
+  "org_connector_run_log", "org_auto_run_detail", "org_distill_duty_preview", "org_distill_duty_category_preview", "org_source_channels", "org_manager_findings", "org_connector_members"]);
 /** reads 는 읽기만 하는 도구인가(mcp-surface 의 mutates === false). 모르면 넘기지 않는다 — 워크스페이스 설정 묶음은 읽기로 확인된 것만 연다. */
 export function agentToolAllowed(name: string, reads = false): boolean {
   if (isAppContextTool(name)) return false;

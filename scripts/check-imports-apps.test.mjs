@@ -40,6 +40,8 @@ for (const [name, files, want] of [
   ["빌드된 앱을 다른 파일이 불러온다", { "src/core.ts": 'export const a = ["builtin-apps", "one"];\n' }, /불러오는 파일은 src\/apps\/builtin-servers\.ts, .* 뿐.*src\/core\.ts/],
   ["지은 화면을 다른 파일이 불러온다", { "web/shell.ts": 'export const b = () => import("./apps/one/ui/main.js");\n' }, /불러오는 파일은 .*web\/app-ui\.ts 뿐.*web\/shell\.ts/],
   ["지은 화면을 다른 파일이 계산한 주소로 불러온다", { "web/shell.ts": "export const b = (id: string) => import(`./apps/${id}/ui/main.js`);\n" }, /불러오는 파일은 .*web\/app-ui\.ts 뿐.*web\/shell\.ts/],
+  ["지은 화면을 다른 파일이 절대 경로로 불러온다", { "web/shell.ts": 'export const b = "/ui/app/apps/one/ui/main.js";\n' }, /불러오는 파일은 .*web\/app-ui\.ts 뿐.*web\/shell\.ts/],
+  ["목록에서 주석으로 뺀 화면", { "web/app-ui.ts": "const SCREENS = [/* 'one', */\n  // 'one',\n];\n" }, /앱 one 의 화면이 web\/app-ui\.ts 의 SCREENS 에 없다/],
   ["목록에 없는 화면", { "web/app-ui.ts": "const SCREENS = [];\n" }, /앱 one 의 화면이 web\/app-ui\.ts 의 SCREENS 에 없다/],
   ["목록에는 있는데 화면이 없는 앱", { "web/app-ui.ts": "const SCREENS = ['one', 'two'];\n" }, /화면이 없는 앱이 있다: two/],
   ["코드 입구가 없는 새 앱", { "apps/builtin/three/lively-app.json": "{}" }, /새 앱 three 에 코드 입구/],

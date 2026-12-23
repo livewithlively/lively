@@ -15,10 +15,13 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { appPrincipalOf } from "./app-tool-call.js";
 import { registry, capAllowed } from "./index.js";
+import { joinAppTools } from "../apps/builtin-tools.js";
 import type { Capability } from "./types.js";
 import type { LivelyUser } from "../context.js";
 import { ROLE_GRANTS } from "../auth/permissions.js";
 import { SCOPES } from "../auth/scopes.js";
+
+await joinAppTools();   // 기본 앱의 도구까지 본다
 
 const SRC_ROOT = new URL("../", import.meta.url).pathname.replace("/dist/", "/src/");
 const code = (rel: string): string => readFileSync(path.join(SRC_ROOT, rel), "utf8").split("\n").filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l)).join("\n");
@@ -40,7 +43,7 @@ test("A2 · A5 소유자의 권한이 앱으로 새지 않는다", () => {
   assert.deepEqual(u.grants, { content: "write", pipeline: "write", session: "write" });
   assert.deepEqual(u.scopes, ["memory"]);
   for (const [name, ok] of [
-    ["knowledge_save", true], ["knowledge_get", true], ["org_distiller_list", true],
+    ["knowledge_save", true], ["knowledge_get", true], ["org_distill_duty_list", true],
     ["org_member_upsert", false], ["org_credentials", false], ["org_hook_upsert", false], ["repo_file", false], ["delegate_run", false],
   ] as const) assert.equal(capAllowed(u, cap(name)), ok, name);
   // 원본 주체는 바뀌지 않는다

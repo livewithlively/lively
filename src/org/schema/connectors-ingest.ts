@@ -215,8 +215,8 @@ export async function initClassifierRegistry(pool: Pool): Promise<void> {
   //   ⚠ 그래도 테이블은 **합치지 않는다**: org_distiller 에 넣으면 이 컬럼을 모르는 옛 이미지(롤백)가 그 행을 스코프가 빈
   //    자료 레인 = catch-all 로 읽어 모든 자료를 가로챈다. 게다가 컨트롤플레인이 새 테넌트마다 POST /api/ui/org/classifiers 로
   //    "default" 를 심는데, 같은 테넌트에 자료 레인 "default" 도 있다(키 공간이 겹친다). 사람·에이전트가 보는 표면(화면·MCP·
-  //    파이프라인 API)만 증류기 하나로 합친다 — org/distill/lanes.ts.
-  //  ⚠ 재분류(target=low_confidence·both 의 절반)는 폐지 — 인박스가 빈다(store/classifiers.ts scopeWhere). CHECK 는 롤백 안전을 위해 둔다.
+  //    파이프라인 API)만 증류기 하나로 합친다 — apps/builtin/distill/server/distill/lanes.ts.
+  //  ⚠ 재분류(target=low_confidence·both 의 절반)는 폐지 — 인박스가 빈다(apps/builtin/distill/server/store/classifiers.ts scopeWhere). CHECK 는 롤백 안전을 위해 둔다.
   //  ⚠ 산출 경로는 바꾸지 않는다 — 분류기가 만드는 것은 여전히 knowledge_propose_category 의 제안이고,
   //   사람 확정은 기존 [분류 검토 대기] 화면이 받는다. 새 진실 출처를 만들지 않는다(#837 불변식).
   //
@@ -503,7 +503,7 @@ export async function initIngestPolicyAndDistillers(pool: Pool): Promise<void> {
   //  ⚠ LLM 자기보고에 의존하지 않는다 — **서버가 배치를 낸 시점에** 기록한다(안 부르면 새는 툴 계약보다 견고).
   //   대신 배치가 실패하면 그 task_id 의 기록을 되돌려(task-store.markFinished) 자료가 유실되지 않게 한다.
   //  증류에 성공한 자료는 knowledge_source 링크로 이미 빠지므로, 이 테이블의 실질 역할은 **'보고 버린 것'** 이다.
-  //  기준(criteria)을 바꿔 다시 보고 싶으면 org_distiller_upsert 의 reset_seen 으로 비운다.
+  //  기준(criteria)을 바꿔 다시 보고 싶으면 org_distill_duty_upsert 의 reset_seen 으로 비운다.
   await pool.query(`
     CREATE TABLE IF NOT EXISTS org_distiller_seen(
       distiller_id BIGINT NOT NULL REFERENCES org_distiller(id) ON DELETE CASCADE,

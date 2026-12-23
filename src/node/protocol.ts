@@ -104,6 +104,10 @@ export interface StateMsg { t: "state"; sessions: SessionInfo[]; res?: NodeResou
  * ⚠ **못 봤을 때는 보내지 않는다.** 박동은 관측의 결과이지 «살아 있다» 의 표시가 아니다(그건 WS ping 의 몫).
  */
 export interface BeatMsg { t: "beat" }
+/** #6704 — 이 PC 가 맡은 시도의 임대 갱신을 청한다. at = 청을 보낸 이 PC 의 시각. 답이 오면 그 시각부터 센다 — 잠든 사이 쌓인 답이 새 임대를 주지 못하게. */
+export interface LeaseMsg { t: "lease"; at: number; seats: Array<{ run: string; attempt: string }> }
+/** #6704 — ok = 이어졌다 · gone = 다른 자리가 맡았다(끝낸다) · free = 중앙이 이어받을 세션이 아니다(임대를 풀고 그대로 둔다) · hold = 옮기는 중이다(재려고 멈춘 것을 풀지 않는다). 어디에도 없으면 판정하지 못한 것이다. */
+export interface LeasedMsg { t: "leased"; at: number; ok: string[]; gone: string[]; free?: string[]; hold?: string[] }
 export interface ResMsg { t: "res"; id: number; ok: boolean; data?: unknown; error?: string }
 export interface OpenedMsg { t: "opened"; chan: number }
 export interface OpenFailMsg { t: "openfail"; chan: number; code: number; reason: string }
@@ -142,7 +146,8 @@ export interface CloseChanMsg { t: "close"; chan: number }
 //  노드는 자기 AGENT_VER 와 비교해 다르면 스스로 새 번들을 받아 교체하고 종료한다(런처가 되살린다).
 //  ⚠ 이게 없으면 노드는 자기가 낡았다는 걸 알 방법이 없다 — 실측(#1713): launchd 는 `lively node` CLI 가 아니라
 //   받아 둔 agent.mjs 를 **직접** 실행하므로 재시작해도 pull 이 일어나지 않아, 노드가 영원히 옛 번들로 돈다.
-export interface HelloOkMsg { t: "helloOk"; agentVerLatest?: string | null }
+//  lease(#6704) = 이 서버는 임대를 갱신해 준다. 없으면 옛 서버다(되돌린 배포) — 노드는 맡은 임대를 내려놓는다. 그대로 두면 60초 뒤 세션이 멈추고 풀 쪽이 없다.
+export interface HelloOkMsg { t: "helloOk"; agentVerLatest?: string | null; lease?: true }
 
 // runTask = 위탁 태스크 실행(P2) · watchTask = 노드 재연결 시 진행중 태스크 감시 재장전(에이전트 재시작 복구)
 //  · tailTask = 진행 로그(stream.jsonl) 오프셋 tail 릴레이(§11 CLI 미러링).
@@ -208,7 +213,7 @@ const NODE_OPS_V1 = ["list", "create", "kill", "edit", "gone", "label", "runTask
 //  lendLogin(#6745) = 중앙의 AI 로그인에서 빌린 접근 토큰을 그 사람의 홈에 둔다(node/guest-login). 격리 실행 환경(게스트)만 선언한다 — 보통 노드는 그 컴퓨터의 로그인을 쓴다.
 //  resources(#6705) = 그 세션의 CPU·메모리를 조회하고 바꾼다(terminal/local-resources). 선언하지 않은 옛 번들엔 보내지 않는다 —
 //   게이트웨이가 «그 컴퓨터의 라이블리를 갱신해야 한다» 고 답한다.
-const NODE_OPS_NEW = ["provision", "provisionStatus", "markActive", "markSeen", "sendKeys", "setProject", "createAppSession", "stageWorkerChunk", "startWorker", "workerStatus", "stopWorker", "injectFirstPrompt", "chatSend", "chatAnswer", "chatTranscript", "chatTranscriptStored", "outboxStep", "sessionTokens", "forkSession", "stopStep", "forkStage", "convProbe", "runAction", "actionArtifact", "runJob", "stopJob", "pcAi", "pcAiMember", "setKeepAwake", "resources", "lendLogin"] as const;
+const NODE_OPS_NEW = ["provision", "provisionStatus", "markActive", "markSeen", "sendKeys", "setProject", "createAppSession", "stageWorkerChunk", "startWorker", "workerStatus", "stopWorker", "injectFirstPrompt", "chatSend", "chatAnswer", "chatTranscript", "chatTranscriptStored", "outboxStep", "sessionTokens", "forkSession", "stopStep", "forkStage", "convProbe", "runAction", "actionArtifact", "runJob", "stopJob", "pcAi", "pcAiMember", "setKeepAwake", "resources", "exec", "lendLogin"] as const;
 
 // 이 빌드가 아는 op 전량. **타입이 이 배열에서 파생**되므로 목록과 타입이 어긋날 수 없다.
 export const NODE_OPS = [...NODE_OPS_V1, ...NODE_OPS_NEW] as const;
@@ -305,7 +310,7 @@ export function selfUpdateBlockedForever(code: string | null | undefined): boole
   return code === "EACCES" || code === "EPERM" || code === "EROFS";
 }
 
-export type NodeToGwMsg = { t: "keepAwake"; status: KeepAwakeStatus } | HelloMsg | ModelsMsg | StateMsg | BeatMsg | ResMsg | OpenedMsg | OpenFailMsg | CloseChanMsg | TaskDoneMsg | WorkerStateMsg | ChatEventMsg | CapsUpdateMsg | HarnessesMsg | LoginsMsg;
+export type NodeToGwMsg = LeaseMsg | { t: "keepAwake"; status: KeepAwakeStatus } | HelloMsg | ModelsMsg | StateMsg | BeatMsg | ResMsg | OpenedMsg | OpenFailMsg | CloseChanMsg | TaskDoneMsg | WorkerStateMsg | ChatEventMsg | CapsUpdateMsg | HarnessesMsg | LoginsMsg;
 
 // ── 노드 작업 능력(#6097) — caps 의 `action:<key>@<계약버전>`. 게이트웨이가 아는 버전과 교집합이 있고 runAction 을 선언했을 때만 보낸다.
 //  계약 버전이 다르면 보내지 않는다 — 새 안전 인자가 옛 러너에서 조용히 무시되지 않게.
@@ -319,7 +324,7 @@ export function nodeSupportsAction(caps: Iterable<string> | null | undefined, ke
   if (!set.has("runAction")) return false;
   return versions.some((v) => set.has(actionCap(key, v)));
 }
-export type GwToNodeMsg = ReqMsg | OpenMsg | CtlMsg | CloseChanMsg | HelloOkMsg;
+export type GwToNodeMsg = ReqMsg | OpenMsg | CtlMsg | CloseChanMsg | HelloOkMsg | LeasedMsg;
 
 export function parseMsg<T>(raw: unknown): T | null {
   try {

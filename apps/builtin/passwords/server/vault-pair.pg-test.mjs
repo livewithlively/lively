@@ -63,7 +63,7 @@ try {
   mountAppRoutes(app, servers, { auth: () => [], user: (req) => (req.headers["x-test-user"] ? { userId: String(req.headers["x-test-user"]), tokenSource: "session" } : undefined) });
   server = await new Promise((r) => { const s = app.listen(0, "127.0.0.1", () => r(s)); });
   const GW = `http://127.0.0.1:${server.address().port}`;
-  /** 그 컴퓨터가 서명한 요청(데스크톱 앱 화면이 하는 것과 같다 — web/v2/vault-api.ts vapi). c = null 이면 서명 없이(웹 브라우저). */
+  /** 그 컴퓨터가 서명한 요청(데스크톱 앱 화면이 하는 것과 같다 — ui/api.ts vapi). c = null 이면 서명 없이(웹 브라우저). */
   const call = async (c, path, body, user) => {
     const method = body === undefined ? "GET" : "POST";
     const text = method === "GET" ? "" : JSON.stringify(body);

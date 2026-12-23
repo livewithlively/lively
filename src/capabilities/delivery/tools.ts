@@ -13,6 +13,7 @@ import { HTTP_TOOL_PRESETS } from "../../org/delivery/http-tool-presets.js";
 import { applyHttpToolPresetGroup, findHttpToolPresetGroup } from "../../org/delivery/http-tool-preset-apply.js";
 import { restRuntime, str, wctx } from "./shared.js";
 import { takenMcpToolNames } from "../../apps/app-mcp-store.js";
+import { currentToolName } from "../../mcp/tool-names.js";
 
 const TOOL_SCOPES = new Set(["items", "context", "db", "memory", "code"]); // http_proxy 호출 권한(admin·null 불가)
 const TOOL_METHODS = new Set(["GET", "POST", "PUT", "PATCH", "DELETE"]);
@@ -36,7 +37,7 @@ export const toolsCapabilities: Capability[] = [
     async (input: Record<string, unknown>, user: LivelyUser, ctx?: CapabilityCtx) => {
       const kind = input.kind === undefined ? "http_proxy" : str(input.kind, "kind", 12);
       if (kind !== "http_proxy" && kind !== "builtin") throw new HttpError(400, "kind 는 http_proxy|builtin 만 허용됩니다(prompt 미지원)");
-      const rawName = str(input.name, "name", 64).trim().toLowerCase();
+      const rawName = currentToolName(str(input.name, "name", 64).trim().toLowerCase());
       if (!/^[a-z0-9][a-z0-9_-]{0,63}$/.test(rawName)) throw new HttpError(400, "name 은 소문자 영숫자/_/- 1~64자(소문자·숫자로 시작)여야 합니다");
       if (kind === "http_proxy" && isBuiltinToolName(rawName)) throw new HttpError(400, `name '${rawName}' 는 빌트인 도구와 충돌합니다`);
       if (kind === "builtin" && !isBuiltinToolName(rawName)) throw new HttpError(400, `'${rawName}' 는 빌트인 도구가 아닙니다(kind=builtin 은 빌트인 토글 전용)`);

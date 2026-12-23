@@ -5,7 +5,7 @@ import {
   type ActorRef, type ApprovalAsk, type ApprovalChoice, type Audience, type AuthorizeInput, type AuthorizeResult, type DecideResult, type DeliveryTarget, type InboundKind, type InboundPayloads,
   type InboundRequest, type MessengerPort, type OutboundEvent, type PolicyInput, type PolicyPort, type PolicyResult, type RunSetup, type RunSkill, type WorkBrief, type WorkBriefResult, type WorkRequest, type WorkTrigger,
 } from "./contract.js";
-import type { SegmentExecutor, SegmentLook, SegmentOutcome, SegmentStart, SegmentStartError } from "./executor.js";
+import type { SegmentExecutor, SegmentEnd, SegmentLook, SegmentStart, SegmentStartError } from "./executor.js";
 
 export const W1 = "00000000-0000-4000-8000-0000000000a1";
 export const W2 = "00000000-0000-4000-8000-0000000000a2";
@@ -158,7 +158,7 @@ export class FakeExecutor implements SegmentExecutor {
   async look(ref: string): Promise<SegmentLook> { return this.state.get(ref) ?? { state: "gone" }; }
   async cancel(ref: string): Promise<void> { this.cancelled.push(ref); }
   async abandon(key: string): Promise<void> { this.abandoned.push(key); }
-  end(ref: string, outcome: SegmentOutcome): void { this.state.set(ref, { state: "ended", outcome }); }
+  end(ref: string, outcome: SegmentEnd): void { this.state.set(ref, { state: "ended", outcome }); }
   /** 노드가 사라졌다 — 그 작업을 아무도 모른다. */
   lose(ref: string): void { this.state.delete(ref); }
   /** 그 실행이 띄운 것(차례대로). */

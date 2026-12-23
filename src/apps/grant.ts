@@ -4,6 +4,7 @@
 // 불변식(design D3): grant 는 매니페스트 선언의 **부분집합**만 가능(사람이 좁힐 수는 있어도 넓힐 수는 없다).
 //  admin·runtime scope 는 매니페스트 파서가 이미 거부하므로 여기 도달하지 않는다.
 import { HttpError } from "../http-error.js";
+import { allNamesOf } from "../mcp/tool-names.js";
 import { parseAppManifest, type LivelyAppManifest } from "./manifest.js";
 
 /**
@@ -23,7 +24,7 @@ function escapeRe(s: string): string { return s.replace(/[.*+?^${}()|[\]\\]/g, "
 
 /** name 이 allowlist(리터럴 또는 글롭들) 중 하나에 매치되나. */
 export function toolAllowed(allowlist: readonly string[], name: string): boolean {
-  return allowlist.some((p) => toolMatchesGlob(p, name));
+  return allNamesOf(name).some((n) => allowlist.some((p) => toolMatchesGlob(p, n)));
 }
 
 /**

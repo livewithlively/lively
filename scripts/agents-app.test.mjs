@@ -5,7 +5,7 @@
 //  W: 배선 — 시험이 빌드 산출물의 그 모듈을 실제로 불렀나 · 화면이 이 셈을 모듈에서 가져다 쓰나(화면에 사본이 없나).
 //  S: 셸 배선 — 앱 표 · 빌트인 패키지 · 렌더러 목록 · 셸 대장 · 라우터 · 사이드바 · 아이콘 · CSS 링크 · 화면이 부르는 주소가 서버 정의에 있나.
 //  ⚠ 단언을 하나씩 끝까지 센다(첫 실패에서 멈추지 않는다). 변이(구현을 일부러 망가뜨린 판)로 빨간불을 먼저 봤다 — 행마다 그 변이에서 실패하는 단언이 있다.
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { inspect, isDeepStrictEqual } from "node:util";
@@ -316,7 +316,12 @@ if (M) {
   //  #5918 — 암호 관리(vault)도 스위치에 묶였다(scripts/vault-switch.test.mjs). 그 밖의 줄은 종전 그대로다.
   ok(isDeepStrictEqual((APPS.match(/needs: '[a-z_]+'/g) || []), ["needs: 'agent_record'", "needs: 'agile'", "needs: 'vault'"]), "A6 스위치에 묶인 줄은 에이전트 · 애자일(#5975 — 제 스위치) · 암호 관리 셋이다(다른 줄은 종전 그대로)", (APPS.match(/needs: '[a-z_]+'/g) || []));
   ok(/export function appShown\(a: AppDef\): boolean \{ return appShownBy\(a, navOn, featureOn\); \}/.test(APPS) && /export function visibleApps\(\): AppDef\[\] \{ return APPS\.filter\(appShown\); \}/.test(APPS), "A1 앱 찾기 · 통합검색 · 최근 줄이 읽는 목록(visibleApps)이 이 판정을 쓴다");
-  ok(/!shadowedByNative\(a, natives\)/.test(APPS) && /const natives = APPS\.filter\(\(x\) => x\.kind === 'native'\)/.test(APPS) && !/x\.kind === 'native' && x\.key === a\.id/.test(APPS), "A4 앱 찾기의 깔린 앱 줄이 같은 문 판정을 쓴다(id 만 견주던 사본이 없다)");
+  ok(/!shadowedByNative\(a, APPS\)/.test(APPS) && !/x\.kind === 'native' && x\.key === a\.id/.test(APPS), "A4 앱 찾기의 깔린 앱 줄이 같은 문 판정을 쓴다(id 만 견주던 사본이 없다)");
+  {
+    const rows = [...APPS.matchAll(/\{ key: '([a-z0-9]+)',[^\n]*? route: '([a-z0-9]+)'/g)].map(([, key, route]) => ({ key, route }));
+    const twice = readdirSync(join(root, "apps/builtin")).map((d) => JSON.parse(read(`apps/builtin/${d}/lively-app.json`) || "{}")).filter((a) => a.system?.route?.startsWith("#/") && !a.system.route.includes("{") && !G.shadowedByNative(a, rows));
+    ok(rows.length > 10 && !twice.length, "A8 주소가 앱 표에 있는 기본 앱은 앱 찾기에 두 번 서지 않는다(액자로 그리는 줄도)", twice.map((a) => a.id));
+  }
   ok((RAIL.match(/appShown\(a\)/g) || []).length === 2 && !/!a\.hidden && \(!a\.tab \|\| navOn\(a\.tab\)\)/.test(RAIL) && !/!a\.hidden && !order\.includes\(a\.key\) && \(!a\.tab/.test(RAIL), "A1 레일의 최근 칸 · 고정 칸이 같은 판정을 쓴다(조건의 사본이 없다)", (RAIL.match(/appShown\(a\)/g) || []).length);
   ok(/return !!state\.me && \(state\.me as any\)\[name\] === true;/.test(STATE), "A1 화면의 스위치 읽기는 true 일 때만 참이다(값을 못 받으면 꺼짐)");
   const branch = (MAIN.match(/else if \(page === 'agents'\) \{[\s\S]*?\n {4}\} else if/) || [""])[0];

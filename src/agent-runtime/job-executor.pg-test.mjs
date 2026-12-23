@@ -172,6 +172,11 @@ const T = {
     return [j.node_id === "mac" && j.cwd === "/work/agents/liv" && p.cwd === JOB_DIR_PLACEHOLDER && p.computer.browser.keep === true && p.mcp.mcpServers.lively.url === "https://acme.example.com/mcp" && J(w.nodeAsked[0]) === J(["mac", "u1", "workspace_key"]), { j, asked: w.nodeAsked, cwd: p.cwd }];
   },
   async "N2 쓸 수 없는 컴퓨터면 까닭을 말하고 끝낸다 — 다른 곳에서 돌리지 않는다"() { const w = world({ agentFolders: true, nodes: { mac: { why: "그 컴퓨터는 못 써요", transient: false } } }); w.policy.setup = { ...SETUP, node: "mac" }; const r = await w.say("해 줘"); const e = w.last(r.runId); return [e.kind === "failed" && e.payload.message === "그 컴퓨터는 못 써요" && (await w.jobsOf(r.runId)).length === 0, e]; },
+  async "N3a 한참 꺼져 있던 컴퓨터면 사람이 맡긴 일은 두드려 보지 않고 곧바로 끝을 정하고, 정해 둔 업무는 그대로 기다린다"() {
+    const off = { why: "컴퓨터가 꺼져 있어요", transient: true, long: true }, w = world({ agentFolders: true, nodes: { mac: off } }); w.policy.setup = { ...SETUP, node: "mac" }; const a = await w.say("해 줘"), e = w.last(a.runId);
+    const v = world({ agentFolders: true, nodes: { mac: off } }); v.policy.setup = { ...SETUP, node: "mac" }; const b = await v.rt.startWork(X.work({ workspaceId: SINGLE_TENANT_ID, eventId: `jn${++ev}` })); await v.drain();
+    const open = !(await rows(`SELECT ended_at FROM org_agent_run WHERE id=$1`, [b.runId.slice(1)]))[0].ended_at; return [e?.kind === "failed" && w.nodeAsked.length === 1 && open, { e, asked: w.nodeAsked.length, open }];
+  },
   async "N3 꺼져 있으면 사람이 맡긴 일은 곧 알리고, 정해 둔 업무는 더 기다렸다 켜지면 돈다"() {
     const off = { why: "컴퓨터가 꺼져 있어요", transient: true }, tries = async (w, id) => { let n = 0; for (; n < 30; n++) { await itemsPool.query(`UPDATE org_agent_run_segment SET lease_until = now() - interval '1 second' WHERE run_id=$1`, [id.slice(1)]); await w.rt.sweep(); await w.drain(); if ((await rows(`SELECT ended_at FROM org_agent_run WHERE id=$1`, [id.slice(1)]))[0].ended_at) break; } return n; };
     const w = world({ agentFolders: true, nodes: { mac: off } }); w.policy.setup = { ...SETUP, node: "mac" }; const a = await w.say("해 줘"), quick = await tries(w, a.runId), e = w.last(a.runId);
