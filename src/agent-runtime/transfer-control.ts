@@ -310,8 +310,8 @@ async function reroute(h:TransferBackend,id:string) {
   if (note?.stuckAt===undefined) await noteMove(id,{stuckAt:since});
   const tried=Number((await one(itemsPool,"SELECT count(*) AS n FROM org_execution_transfer WHERE run_ref=$1 AND from_attempt=$2 AND payload ? 'checkpoint'",[m.from.run,m.from.attempt]))?.n ?? 1);
   if (h.now()-since<REDIRECT_MS*2**Math.min(5,Math.max(0,tried-2))) return;
-  // 사양을 바꾸려던 것이면 먼저 그 자리에서 원래 사양으로 연다. 그 밖에는 방금 실패한 자리를 맨 뒤로 미룬다.
-  const order:Location[]=m.request.respec ? [m.from.place,{kind:"central"}] : [{kind:"central"},m.from.place];
+  // 사양을 바꾸려던 것이면 먼저 그 자리에서 원래 사양으로 연다. 그 밖에는 방금 실패한 자리를 맨 뒤로 미룬다. 둘 다 안 될 때 그 자리가 돌아왔을 수 있다.
+  const order:Location[]=[...(m.request.respec ? [m.from.place,{kind:"central" as const}] : [{kind:"central" as const},m.from.place]),m.to.place];
   const unique=order.filter((p,i)=>order.findIndex(x=>samePlace(x,p))===i), last=(p:Location)=>!m.request.respec && samePlace(p,m.to.place);
   const targets=[...unique.filter(p=>!last(p)),...unique.filter(last)];
   for (const place of targets) {
