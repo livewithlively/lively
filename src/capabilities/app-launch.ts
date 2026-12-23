@@ -26,6 +26,7 @@ import type { OrgMember } from "../org/store/members.js";
 import { currentTenant } from "../org/tenant-context.js";
 import { managedMode } from "../org/tenancy/state.js";
 import { webDevicesOf } from "../apps/manifest.js";
+import { ownHeaderOf } from "../apps/builtin-decl.js";
 import { appServerEnv, serverDeclOf } from "../apps/app-server-config.js";
 import { logger } from "../log.js";
 
@@ -152,6 +153,7 @@ export async function launchAppFor(input: Record<string, unknown>, user: LivelyU
     app_id: appId, title: app.title || appId, page_key: pageKey, variant, mode,
     //  #4482 그 판이 선언한 장치 권한 — 화면이 iframe 의 allow 에 이것만 위임한다(manifest.ts web.devices).
     devices: webDevicesOf(pub ? pub.manifest : app.manifest),
+    own_header: ownHeaderOf(app),   // #6760 — 크게 보기가 머리줄을 접어 달라는 말을 받을까
     //  #4485 후속 — 앱 주소 문서가 인사하지 않을 때 바꿔 띄울 종전 화면(화면 파일)이 있나. false 면 라이블리 화면은 바꾸지 않는다.
     fallback: pages.length > 0,
   };
