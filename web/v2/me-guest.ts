@@ -5,7 +5,7 @@ import { el, toast } from '../core.js';
 import { confirmDialog } from '../ui-primitives.js';
 import { TOOL_LOGO } from '../lib/ai-logos.js';
 import { readComputerState } from '../lib/computer-rules.js';
-import { defaultTools, folderNote, guestSwitch, guestView, quietText, readGuestState, shouldPromptGuest, shouldPromptPlatform, toolsOf, type GuestAction, type GuestState } from '../lib/guest-rules.js';
+import { defaultTools, folderNote, followText, guestSwitch, guestView, quietStarted, quietText, readGuestState, shouldPromptGuest, shouldPromptPlatform, toolsOf, type GuestAction, type GuestState } from '../lib/guest-rules.js';
 import { connectedAi, onConnectedAi } from './ai-connected.js';
 
 interface GuestBridge {
@@ -182,23 +182,24 @@ export async function maybePromptGuest(o: { waitFree: () => Promise<boolean>; op
     toast('나중에 설정의 「내 컴퓨터」에서 격리 실행을 준비할 수 있습니다.');
     return 'later';
   };
-  let glances = 0;
+  let glances = 0, said = false;
   for (;; await new Promise((r) => setTimeout(r, o.pollMs ?? 2000))) {
-    if (!(await o.waitFree()) || Date.now() > end) return 'none';
+    if (!(await o.waitFree()) || Date.now() > end) return said ? 'told' : 'none';
     const guest = readGuestState(await bridge.state().catch(() => null));
-    if (!guest) return 'none';
+    if (!guest) return said ? 'told' : 'none';
     //  로그인 직후에는 앱이 이 계정을 아직 따라오지 못해 «꺼짐» 으로 답한다. 앱이 다른 설치를 하는 중일 수도 있다. 그 답으로 «묻지 않는다» 고 정하지 않는다.
     if (guest.state === 'off') continue;
-    const facts = { guest, snoozedAt: snoozed(), now: Date.now() }, platform = shouldPromptPlatform(facts), tell = guest.quiet && guest.state === 'preparing' && !told();
-    if (!platform && !tell && !shouldPromptGuest(facts)) return 'none';
+    const facts = { guest, snoozedAt: snoozed(), now: Date.now() }, platform = shouldPromptPlatform(facts), tell = quietStarted(guest) && !told();
+    //  묻지 않고 시작한 준비는 Windows 의 승인이 필요한지 드러날 때까지 지켜본다. 앱은 그것을 확인하기 전에도 «준비 중» 이라고 답한다.
+    if (!platform && !tell && !shouldPromptGuest(facts)) { if (guest.quiet && guest.state === 'preparing') continue; return said ? 'told' : 'none'; }
     if (readComputerState(await computer?.state?.().catch(() => null))?.busy) continue;
     const connected = platform || tell ? null : await connectedAi();
     if (!(await o.waitFree()) || !watching()) continue;
     const action = o.openComputer ? { label: '진행 보기', run: o.openComputer } : undefined;
     if (tell) {
       try { localStorage.setItem(TOLD_KEY, '1'); } catch (_) { /* 다음에 또 알린다 */ }
-      toast(quietText(guest), action ? { action } : {});
-      return 'told';
+      toast(quietText(guest), action ? { action } : {}); said = true;
+      continue;
     }
     const asked = Date.now(), r = await ask(() => (platform ? bridge.platform() : bridge.enable({ harnesses: defaultTools(guest, connected), accounts: accountsOf(guest, connected) })));
     if (r.cancelled) { if (Date.now() - asked >= GLANCE_MS || ++glances > 2) return later(); continue; }
@@ -219,7 +220,11 @@ export function followAccounts(): void {
   let ids: string[] | null = null, guest: GuestState | null = null, told = '';
   const tell = (): void => {
     const mine = guest?.enabled ? toolsOf(guest, ids).join() : '';
-    if (mine && mine !== told) void ask(() => bridge.accounts!(mine.split(',')));
+    if (mine && mine !== told) {
+      const say = followText(guest!, mine.split(','));
+      void ask(() => bridge.accounts!(mine.split(',')));
+      if (say) toast(say);
+    }
     told = mine;
   };
   const saw = (raw: unknown): void => { guest = readGuestState(raw); tell(); };

@@ -25,6 +25,7 @@ import { randomBytes, createHash } from "node:crypto";
 import { locateCli, cliMissingHelp, cliLaunchSpec } from "./cli-locate.mjs";
 import { runBootstrap, bootstrapPreview, bootstrapManualHint } from "./bootstrap.mjs";
 import { runCli, cliContractVerdict } from "./cli-runner.mjs";
+import { preparedBanner } from "./guest-bridge.mjs";
 import { createGuestApp } from "./guest-app.mjs";   // #6707 이 컴퓨터의 격리 실행(판단 · 순서는 거기, 여기는 창과 쿠키만 넘긴다)
 import { trayMenuModel } from "./tray-menu.mjs";
 import { createPasskeyChooser, siteHome } from "./browser-auth.mjs";
@@ -47,7 +48,7 @@ import {
   cliPromptSpec, promptFallback, progressOfCliEvent, progressOfRow, progressOfLog, progressOfError, logTailOf, setupResultOf, repairSetupKit, doctorReport, kitUpdateReport, updateCheckStatus,
   computerHandler, computerSenderOk, accountSwitchConfirmSpec, openSettingsPlan, SETTINGS_COMPUTER, COMPUTER_BUSY, aiToolInstallConfirmSpec,
 } from "./computer-bridge.mjs";   // #5965 «창은 하나» — 워크스페이스 화면의 «이 컴퓨터 설정» 다리(판단은 거기, 여기는 배선)
-import { asklessFor, createAutoTool, firstRunRows } from "./auto-tool.mjs";   // #6015 새 PC 에서 라이블리 도구 설치를 먼저 권한다(판단 · 순서는 거기)
+import { asklessFor, createAutoTool, firstRunRows, quietGuestOk } from "./auto-tool.mjs";   // #6015 새 PC 에서 라이블리 도구 설치를 먼저 권한다(판단 · 순서는 거기)
 import { pcLinkLive, cliLoginPlan, runCliLoginSync, cliLoginNote, cliLoginTo } from "./cli-login.mjs";   // #6535 이 PC 의 라이블리 도구 로그인은 앱의 로그인을 따른다(판단 · 순서는 거기)
 import { AI_SURFACE_HEADER, surfaceMarkTarget, learnedHostOf, BROWSER_SURFACE_VERSION, BROWSER_SURFACE_PARTITION, WEBVIEW_FORCED_PREFS, WEBVIEW_DROPPED_PREFS, OCCLUDED_WINDOW_SWITCH, surfaceNavTarget, surfaceWindowOpenTarget, surfaceTabRequest, surfacePopupWindowSpec, surfacePopupWebPreferences, createOpenLedger, surfacePopupTitle, restoreSurfacePopupOwner, webviewAttachDecision, surfacePermissionAllowed, focusKeepRequest, createFocusKeeper, SURFACE_DIALOG_CANCEL_EVENT, installDialogInterceptor, createDialogBroker } from "./browser-surface.mjs";
 import { EXTENSIONS_DIRNAME, INSTALLED_FILE, RULESET_SHIM_PAGE, RULESET_SHIM_HTML, enableRulesetsScript, manifestRulesets, parseInstalled, serializeInstalled, crxZipOffset, readZipEntries, readZipEntryData, safeExtensionId } from "./browser-extensions.mjs";
@@ -381,7 +382,7 @@ const guest = GUEST_ON ? createGuestApp({
   pickFolder: async () => { const r = await dialog.showOpenDialog(appWin, { title: "AI에게 열어 줄 폴더 선택", properties: ["openDirectory"] }); return r.canceled ? null : r.filePaths[0] || null; },
   autolaunch: () => state.appAutoLaunch, setAutolaunch: async (on) => setAppAutoLaunch(on),
   changed: (s) => { sendWeb(IPC_WEB.GUEST_CHANGE, s); renderTray(); keepAwakeForGuest(); if (updateReady && !autoApplyTimer) scheduleAutoApply(); }, log: guestLog,
-  prepared: () => showBanner({ title: "격리 실행 준비가 끝났습니다", body: `이제 이 컴퓨터에 여는 AI 세션은 전용 공간에서 실행되고, 직접 연결한 폴더만 볼 수 있습니다.${state.appAutoLaunch ? " 컴퓨터를 켤 때 라이블리 앱도 함께 켜집니다." : ""}` }),
+  prepared: (tools) => showBanner(preparedBanner({ tools, autolaunch: state.appAutoLaunch === true })),
   restart: () => showBanner({ title: "컴퓨터를 다시 시작해 주세요", body: "다시 시작하고 로그인하면 이 컴퓨터의 준비를 이어갑니다. 그동안 중앙 컴퓨터에서 일할 수 있습니다." }),
 }) : null;
 //  도는 작업이 있으면 이 컴퓨터가 저절로 잠들지 않게 한다. 배터리로 쓰는 중이면 컴퓨터의 절전 설정을 따른다(직접 도는 노드의 기본값과 같다).
@@ -2829,9 +2830,14 @@ const autoTool = createAutoTool({
   askless: (target) => asklessFor({ accountByApp, appLoginGateway, target }),
   confirm: () => dialog.showMessageBox(appWin, autoToolConfirmSpec({ canCancel: true })).then((r) => r.response, () => null),
   declined: () => markSetupLater(),
-  apply: (target) => applySetup({ tools: [], target, rows: firstRunRows({ workRoot: tildePath(WORK_ROOT) }), still: () => sameLoginTarget(target, aiLoginTargetNow()) })
-    //  새 컴퓨터면 격리 실행도 이어서 뒤에서 준비한다(#6707, 상민 2026-12-23 — 따로 묻지 않는다). 위 설정이 실패했어도 한다. 서로 기대지 않는다. «작업 중» 을 놓기 전에 시작해야 화면이 준비하겠느냐고 묻지 않는다.
-    .finally(() => guest?.begin(target.gateway)),
+  apply: async (target, { fresh }) => {
+    const before = accountEmail, still = () => sameLoginTarget(target, aiLoginTargetNow());
+    const r = await applySetup({ tools: [], target, rows: firstRunRows({ workRoot: tildePath(WORK_ROOT) }), still });
+    //  처음 설치하는 컴퓨터면 격리 실행도 이어서 뒤에서 준비한다(#6707, 상민 2026-12-23 — 따로 묻지 않는다). 위 설정이 실패했어도 한다. 서로 기대지 않는다.
+    //   «작업 중» 을 놓기 전에 시작해야 화면이 준비하겠느냐고 묻지 않는다.
+    if (quietGuestOk({ fresh, before, now: accountEmail, sameTarget: still() })) await guest?.begin(target.gateway);
+    return r;
+  },
   release: async () => {
     if (computerBusy === "tool-install") computerBusy = null;
     await refreshState({ deep: true }).catch(() => { /* 다음 폴링이 되읽는다 */ });

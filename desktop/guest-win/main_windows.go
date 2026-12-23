@@ -95,6 +95,7 @@ func warm(in io.Reader) map[string]any {
 	if json.Unmarshal(line, &ask) != nil || !filepath.IsAbs(ask.Dir) {
 		return map[string]any{"event": "warm", "ok": false, "reason": "bad-path"}
 	}
+	_ = tieChildren() // 앱이 도중에 멈추면(끄기, 지우기) 부른 프로그램도 함께 끝난다. 남으면 그 폴더를 지우지 못한다
 	c := exec.Command(sandboxIn(ask.Dir, ask.Sandbox), "--version")
 	c.Dir, c.Env, c.SysProcAttr = ask.Dir, childEnv(), &syscall.SysProcAttr{HideWindow: true, CreationFlags: windows.CREATE_NO_WINDOW}
 	if err := c.Run(); err != nil {
