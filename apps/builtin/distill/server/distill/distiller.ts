@@ -464,7 +464,7 @@ export function strandedWhereSql(enabled: DistillerRow[], p: Params, viewer: str
   //  ⚠ 판정 기록(org_stranded_seen)을 빼야 인박스가 전진한다 — 레인 인박스의 unprocessedSql 과 같은 이유다.
   //   증류에 성공한 자료는 knowledge_source 가 거르고, **보고 버린 것**은 이 테이블이 거른다.
   //   둘이 합쳐지지 않으면 skip 한 자료가 매 배치 다시 올라온다(왜·실측 = org_stranded_seen DDL 주석).
-  //  기다릴 파일(settlingSql)은 짝 찾기로 뺀다 — 행마다 재는 꼴이면 어림 비용이 크게 뛰어 이 조회가 몇 배 느려진다(자료 30만 건에서 94ms → 585ms, 짝 찾기는 78ms).
+  //  기다릴 파일(settlingSql)은 짝 찾기로 뺀다 — 행마다 재는 꼴이면 어림 비용이 크게 뛰어 JIT 까지 켜진다(자료 30만 건 · 방금 바뀐 파일 200개에서 94ms → 585ms, 짝 찾기는 78ms). 아직 안 읽은 자료가 많으면 짝 찾기도 그 수만큼 더 든다(15만 건에 200ms 안팎).
   return `s.lifecycle='active'
        AND ${distillableSql()}
        AND NOT EXISTS (SELECT 1 FROM source r WHERE r.id = s.id AND ${settlingSql("r")})
