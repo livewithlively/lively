@@ -106,7 +106,7 @@ test("W1 ★ 게이트웨이 배선 — hello · logins 알림을 연결에 넣�
   assert.match(routes, /op === "pcAi" \? peer\?\.logins \?\? null : null/, "소유자에게만 호스트 로그인 표를 준다");
   assert.match(routes, /op === "pcAiMember" && remoteAi[\s\S]*?member: me, action: "status"/, "공유받은 컴퓨터는 요청자의 로그인 표를 조회한다");
   assert.match(routes, /logins, memberProfile, remoteAi,/, "새 세션 칸의 컴퓨터 목록에 프로필별 로그인 표가 없다");
-  assert.match(code("src/capabilities/delivery/connect-run.ts"), /logins: !guest \? lv\?\.logins \?\? null : \{ \.\.\.\(asleep \? guest\.logins : lv\?\.logins\)/, "연결 도우미의 컴퓨터 목록에 로그인 표가 없다(쉬는 격리 실행은 마지막으로 알린 표 #6707)");
+  assert.match(code("src/capabilities/delivery/connect-run.ts"), /logins: !guest \? lv\?\.logins \?\? null : \{ \.\.\.\(lv\?\.online \? lv\.logins : guest\.logins\)/, "연결 도우미의 컴퓨터 목록에 로그인 표가 없다(지금 붙어 있지 않은 격리 실행은 마지막으로 알린 표 #6707)");
 });
 
 // ── 실물 — 번들을 띄워 본다 ───────────────────────────────────────────────────────
