@@ -14,7 +14,7 @@ export const titleOf: AppUi['titleOf'] = (route) => (parse(route).segs[1] === 'i
 export const mount: MountApp = (root, { shell }) => {
   const draw = (): void => { const { segs, params } = parse(shell?.route() ?? '#/agents'); void renderAgentsApp(root, segs, params); };
   draw();
-  //  같은 창에서 탭 · 에이전트 · 서랍를 옮기거나 같은 주소로 다시 열면 셸이 알린다(asked). 세션의 새 판만 온 것이면 그대로 둔다.
+  //  같은 창에서 탭 · 에이전트 · 서랍을 옮기거나 같은 주소로 다시 열면 셸이 알린다(asked). 세션의 새 판만 온 것이면 그대로 둔다.
   const stop = shell?.desk?.onData((asked) => { if (asked) draw(); });
   return () => { stop?.(); leaveAgents(root); };
 };

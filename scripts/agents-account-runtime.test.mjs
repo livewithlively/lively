@@ -11,7 +11,7 @@ import { dumpDom, findChrome, readOut } from "./headless-chrome.mjs";
 const ROOT = path.resolve(import.meta.dirname, ".."), chrome = findChrome();
 if (!chrome) { console.log("skip  크롬을 못 찾아 건너뜁니다(CHROME_BIN 으로 지정)"); process.exit(0); }
 const CSS = ["01-base.css", "03-components.css", "39-ds3.css", "40-v2.css", "../../apps/builtin/agent-record/ui/agents.css", "90-dark.css"].map((f) => path.join(ROOT, "public/styles", f));
-const bundle = buildSync({ stdin: { contents: "import { renderAgentsApp } from './apps/builtin/agent-record/ui/app.ts'; import { state } from './web/core.ts'; export { renderAgentsApp, state };", resolveDir: ROOT, loader: "ts" }, bundle: true, alias: LIVELY_NAMES, format: "iife", globalName: "AG", write: false, platform: "browser", target: "es2020", logLevel: "silent" }).outputFiles[0].text;
+const bundle = buildSync({ stdin: { contents: "import { renderAgentsApp } from './apps/builtin/agent-record/ui/app.ts'; import { mount } from './apps/builtin/agent-record/ui/main.ts'; import { state } from './web/core.ts'; export { mount, renderAgentsApp, state };", resolveDir: ROOT, loader: "ts" }, bundle: true, loader: { ".css": "empty" }, alias: LIVELY_NAMES, format: "iife", globalName: "AG", write: false, platform: "browser", target: "es2020", logLevel: "silent" }).outputFiles[0].text;
 
 function PAGE_SETUP() {
   window.J = (o, status) => new Response(JSON.stringify(o), { status: status || 200, headers: { "content-type": "application/json" } });
@@ -73,6 +73,14 @@ async function PAGE_MAIN() {
   await step("asker", async () => { await scene(); const first = rt(), off = byText("저장").disabled; const task = $$(".ag-rt")[0].querySelector("textarea"); type(task, "다른 일"); const lost = rt()[0]; type(task, "어제 전환을 잰다"); const back = [rt()[0], byText("저장").disabled]; type(task, "다른 일"); return { first, off, lost, back, saved: await saved() }; });
   await step("askMe", async () => { await scene(); $$(".ag-rt")[1].querySelector(".ag-rt-a input").click(); const on = rt()[1], s = await saved(); await scene(); const box = $$(".ag-rt")[1].querySelector(".ag-rt-a input"); box.click(); box.click(); return { on, s, quiet: byText("저장").disabled }; });
   await step("unask", async () => { await scene(); $$(".ag-rt")[0].querySelector(".ag-rt-a input").click(); return { r: rt()[0], s: await saved() }; });
+  await step("mount", async () => {
+    window.srv = window.base(); const app = document.getElementById("app"); app.replaceChildren();
+    let route = "#/agents/liv?tab=settings"; const hear = new Set(), seen = () => [!!tile("실행 계정"), !!tile("실행")];
+    const leave = AG.mount(app, { app: "agent-record", shell: { route: () => route, desk: { onData: (f) => { hear.add(f); return () => hear.delete(f); } } } });
+    const tell = async (asked) => { for (const f of [...hear]) f(asked); await sleep(250); };
+    await sleep(400); const first = seen(); route = "#/agents/liv?tab=work"; await tell(false); const fresh = seen(); await tell(true); const moved = seen();
+    leave(); route = "#/agents/liv?tab=settings"; await tell(true); return { first, fresh, moved, left: seen(), hear: hear.size };
+  });
   document.getElementById("out").textContent = JSON.stringify(R) + "ENDRESULT";
 }
 const links = CSS.map((f) => `<link rel="stylesheet" href="${path.basename(f)}">`).join("");
@@ -110,6 +118,7 @@ for (const [i, size] of SIZES.entries()) {
     eq(r.asker.saved.map((x) => x.asked_by), [null, undefined], "고친 줄은 지우고, 적힌 적이 없는 줄은 보내지 않는다");
   });
   T("B11 ★ 내가 부탁한 일 — 켜면 내 id 를 보낸다 · 켰다 끄면 바뀐 것이 없다 · 남의 것도 풀 수 있다", () => { eq(r.askMe.on, [true, "내가 부탁한 일", "내 AI 계정부터 써요"]); eq(r.askMe.s.map((x) => x.asked_by), ["sm", "me"]); eq(r.askMe.quiet, true); eq(r.unask.r[0], false); eq(r.unask.s.map((x) => x.asked_by), [null, undefined]); });
+  T("B12 ★ 셸이 다시 연 것(asked)이면 지금 주소로 그린다 — 새 판만 온 것이면 그대로 두고, 떠난 뒤에는 듣지 않는다", () => { eq(r.mount, { first: [true, false], fresh: [true, false], moved: [false, true], left: [false, true], hear: 0 }); });
 }
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

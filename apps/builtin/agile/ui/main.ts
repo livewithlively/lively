@@ -16,7 +16,7 @@ export const titleOf: AppUi['titleOf'] = (route) => NAMES[tabOf(parse(route).seg
 export const mount: MountApp = (root, { shell }) => {
   const draw = (): void => { const { segs, params } = parse(shell?.route() ?? '#/agile'); void renderAgileApp(root, segs, params); };
   draw();
-  //  같은 창에서 탭 · 주기 · 항목를 옮기거나 같은 주소로 다시 열면 셸이 알린다(asked). 세션의 새 판만 온 것이면 그대로 둔다.
+  //  같은 창에서 탭 · 주기 · 항목을 옮기거나 같은 주소로 다시 열면 셸이 알린다(asked). 세션의 새 판만 온 것이면 그대로 둔다.
   const stop = shell?.desk?.onData((asked) => { if (asked) draw(); });
   return () => { stop?.(); leaveAgile(root); };
 };
