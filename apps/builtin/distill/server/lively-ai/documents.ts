@@ -15,8 +15,6 @@ export interface Scope {
   /** 업무를 맡긴 사람. 없으면 빈 글자(모두에게 열린 것만). */
   viewer: string;
   duty: DutyOut;
-  /** 배치를 연 때. */
-  began: Date;
   /** 시험에서 감출 지식 — 이 자료에서 이미 나온 것. */
   hide: ReadonlySet<string>;
   /** 이 배치에 보여 준 지식. 고치고 잇는 것은 여기 든 지식에만 된다. 보지 않은 글을 이름만 알고 고치지 못하게. */
@@ -30,20 +28,19 @@ const BODY_MAX = 200_000;
 const NAME = /^[a-z0-9가-힣]+(?:-[a-z0-9가-힣]+)*$/;
 
 /** 이 배치에 보여도 되는 지식을 읽는다. 없는 것과 볼 수 없는 것은 똑같이 빠진다. */
-export async function cards(names: readonly string[], b: Pick<Scope, "ids" | "hide" | "began">): Promise<Map<string, Card>> {
+export async function cards(names: readonly string[], b: Pick<Scope, "ids" | "hide">): Promise<Map<string, Card>> {
   const ask = names.filter((n) => !b.hide.has(n));
   if (!ask.length) return new Map();
   //  distilled = 증류가 만든 글인가. 근거 자료와 함께 태어난 지식이다. 사람이 쓴 글에 나중에 근거가 이어진 것은 아니다.
-  //   함께 태어났으면 이은 때가 만든 때와 같다. 예전 증류는 저장하고 나서 따로 이었으므로 10분까지 보되, 이 배치가 이은 것은 빼고 본다 —
-  //   사람이 방금 쓴 글에 이 배치가 근거를 이으면 증류가 만든 글로 보이기 때문이다.
+  //   함께 태어났으면 이은 때가 만든 때와 같다(한 트랜잭션이다). 2026-10-17 전의 증류는 저장하고 나서 따로 이었으므로, 그때의 글만 10분까지 본다.
   const { rows } = await itemsPool.query(
     `SELECT k.name, k.title, k.type, k.version, to_char(k.updated_at, 'YYYY-MM-DD') AS updated, COALESCE(k.body_md, '') AS body,
             (SELECT c.key FROM knowledge_category kc JOIN category c ON c.id = kc.category_id WHERE kc.name = k.name AND kc.state <> 'rejected' LIMIT 1) AS category,
             (k.lifecycle IN ('active', 'pending') AND k.provenance <> 'observed' AND COALESCE(btrim(k.external_system), '') = '') AS ours,
             EXISTS (SELECT 1 FROM knowledge_revision r WHERE r.name = k.name AND r.status = 'pending' AND r.mode = 'staged') AS reviewing,
             EXISTS (SELECT 1 FROM knowledge_source ks WHERE ks.name = k.name AND ks.relation = 'derived_from' 
-              AND (ks.created_at <= k.created_at OR (ks.created_at <= k.created_at + interval '10 minutes' AND ks.created_at < $2))) AS distilled
-       FROM knowledge k WHERE k.name = ANY($1::text[]) AND k.injection <> 'always' AND k.is_folder IS NOT TRUE`, [ask, b.began]);
+              AND (ks.created_at <= k.created_at OR (k.created_at < '2026-10-20' AND ks.created_at <= k.created_at + interval '10 minutes'))) AS distilled
+       FROM knowledge k WHERE k.name = ANY($1::text[]) AND k.injection <> 'always' AND k.is_folder IS NOT TRUE`, [ask]);
   const all = rows as Array<Omit<Card, "can"> & { ours: boolean; distilled: boolean }>, seen = await knowledgeForAllWhoSee(all.map((r) => r.name), b.ids);
   return new Map(all.filter((r) => seen.has(r.name)).map(({ ours, distilled, ...r }) => [r.name, { ...r, version: Number(r.version), can: !ours || r.reviewing ? "none" : distilled ? "edit" : "append" }]));
 }
@@ -88,6 +85,9 @@ function late(e: unknown): Problem {
 
 /** 저장하는 길이 이 글을 받지 않은 것인가. 나머지는 데이터베이스나 연결의 오류다 — 글의 문제로 보면 멀쩡한 글을 버리게 된다. */
 export const refused = (e: unknown): boolean => { const s = (e as { status?: unknown } | null)?.status; return typeof s === "number" && ((s >= 400 && s < 500) || s === 503); };
+
+/** 데이터베이스가 이 글의 값을 받지 않은 것인가(값 · 제약 · 크기 · 방아쇠의 거절). 몇 번을 다시 해도 같다. 연결이 끊기거나 시간이 넘은 것은 아니다. */
+export const rejected = (e: unknown): boolean => { const c = (e as { code?: unknown } | null)?.code; return typeof c === "string" && /^(22|23|54)...$|^P0001$/.test(c); };
 
 /** 이 배치는 더는 내 것이 아니다 — 취소됐거나 다른 게이트웨이가 이어받았다. */
 export class Lost extends Error {}

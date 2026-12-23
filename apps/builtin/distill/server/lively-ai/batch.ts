@@ -10,7 +10,7 @@ import { bumpCoverageVersion } from "../distill/coverage-version.js";
 import { getDistiller, markDistillerSeen, markStrandedSeen, type DistillerRow } from "../distill/distiller.js";
 import { answer } from "./answer.js";
 import { clean, LIMITS, type Item } from "./contract.js";
-import { Lost, NotSaved, save, type Scope } from "./documents.js";
+import { Lost, NotSaved, rejected, save, type Scope } from "./documents.js";
 import { audienceOf, fit, pack, readSources, sameAudience, type Row } from "./pack.js";
 import { pace, talk, type Done, type End, type Kept, type TalkDeps } from "./talk.js";
 
@@ -21,7 +21,7 @@ interface Closing { ok: boolean; note: string | null; rest?: { reason: string; u
 interface Batch {
   task: number; member: string; attempt: number; distiller_id: number | null; ids: number[]; again: boolean;
   /** 고를 때 이 자료들을 볼 수 있던 사람의 묶음(pack.ts audienceOf). */
-  audience: string; began: Date;
+  audience: string;
   kept: Kept | null; offered: string[]; saved: Record<string, string>; tally: Tally; closing: Closing | null;
 }
 
@@ -91,9 +91,9 @@ export async function run(task: number, owner: string): Promise<void> {
 
 async function load(task: number, db: pg.PoolClient | typeof itemsPool = itemsPool): Promise<Batch | null> {
   const { rows: [r] } = await db.query(
-    `SELECT t.requester AS member, t.attempt, t.started_at AS began, b.* FROM org_distill_batch b JOIN org_task t ON t.id = b.task_id WHERE b.task_id = $1`, [task]);
+    `SELECT t.requester AS member, t.attempt, b.* FROM org_distill_batch b JOIN org_task t ON t.id = b.task_id WHERE b.task_id = $1`, [task]);
   return r ? {
-    task, member: r.member, attempt: Number(r.attempt), distiller_id: r.distiller_id, ids: r.source_ids.map(Number), again: r.again, audience: r.audience, began: r.began, kept: r.reply ? { step: r.step, reply: r.reply } : null,
+    task, member: r.member, attempt: Number(r.attempt), distiller_id: r.distiller_id, ids: r.source_ids.map(Number), again: r.again, audience: r.audience, kept: r.reply ? { step: r.step, reply: r.reply } : null,
     offered: r.offered, saved: r.saved, tally: { ...NOTHING, ...r.tally }, closing: r.closing,
   } : null;
 }
@@ -123,7 +123,7 @@ async function work(task: number, owner: string, signal: AbortSignal): Promise<v
     if (audienceOf(rows) !== b.audience) { await stop(MOVED); continue; }
     if (last && b.kept?.reply.next !== "done") { await stop({ end: "bad", message: `${TAKES}번 이어받았지만 끝내지 못했습니다` }); continue; }
     const body = await pack(duty, rows);
-    const scope: Scope = { ids: rows.map((r) => r.id), member: b.member, viewer: duty?.requester?.trim() ?? "", duty: body.duty, began: b.began, hide: new Set(), offered: new Set([...b.offered, ...body.known.map((k) => k.name)]) };
+    const scope: Scope = { ids: rows.map((r) => r.id), member: b.member, viewer: duty?.requester?.trim() ?? "", duty: body.duty, hide: new Set(), offered: new Set([...b.offered, ...body.known.map((k) => k.name)]) };
     const end = await talk({ run: `d${b.task}${b.again ? "b" : ""}`, purpose: "save", ...body }, b.kept, {
       ...wire(signal), answer: (asks) => answer(asks, scope),
       keep: (k) => change(b, owner, async (db) => { await db.query(`UPDATE org_distill_batch SET step = $2, reply = $3::jsonb, offered = $4 WHERE task_id = $1`, [b.task, k.step, JSON.stringify(k.reply), [...scope.offered]]); }),
@@ -178,7 +178,7 @@ async function saveAll(b: Batch, owner: string, reply: Done, scope: Scope, last:
       });
       if (proposal) await mark(itemsPool);
     } catch (e) {
-      if (!(e instanceof NotSaved) && !last) throw e;
+      if (!(e instanceof NotSaved) && !(last && rejected(e))) throw e;
       failed.push({ item, name: item.name, sources: item.sources, why: e instanceof NotSaved ? e.message : "데이터베이스가 이 글을 받지 않았다" });
     }
   }
