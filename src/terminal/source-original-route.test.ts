@@ -13,7 +13,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 const TF = readFileSync("src/terminal/terminal-files.ts", "utf8");
-const SRC = readFileSync("web/v2/sources.ts", "utf8");
+const SRC = readFileSync("apps/builtin/sources/ui/app.ts", "utf8");
 
 /** registerTerminalFiles 안의 라우트 하나(다음 `  app.` 전까지). */
 function routeBody(head: string): string {

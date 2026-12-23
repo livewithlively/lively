@@ -61,7 +61,7 @@ export const CAPABILITY_PERMISSIONS: Readonly<Record<Permission, readonly string
     "task_tag_delete_v6", "task_time_v6", "task_checklist_v6", "task_links_v6", "task_link_targets_v6", "task_comment_v6", "task_comment_reaction_v6",
     "project_comments_v6", "notify_feed", "notify_prefs", "notify_prefs_set", "task_field_create_v6", "task_field_update_v6", "task_field_delete_v6",
     "task_field_value_set_v6", "task_field_catalog_v6", "deleted_list", "trash_counts", "content_restore", "content_snapshot", "content_purge",
-    "project_access_get", "content_undo", "list_unmapped", "map_code_unit", "session_move", "session_resources", "session_resources_of", "session_task", "recall_route", "knowledge_recall", "knowledge_recall_result", "knowledge_recall_quality", "nas_find",
+    "project_access_get", "content_undo", "list_unmapped", "map_code_unit", "session_move", "session_resources_of", "session_task", "recall_route", "knowledge_recall", "knowledge_recall_result", "knowledge_recall_quality", "nas_find",
     "nas_list", "nas_manage",
     //  팀 편집 넷 — 종전 scope(context) 그대로 «맥락» 이다. 팀이 권한을 받는 단위가 된 조직(팀 대상 공개범위 · DB 지정 · 팀이 주는 권한이 하나라도 있음)에서는
     //   핸들러(teams.ts requireTeamWrite)가 관리자만 받는다 — 종전과 같은 조건부 규칙이다. 표에서 «관리» 로 올리면 그런 것이 없는 조직의 구성원이 팀 편집을 잃는다

@@ -296,7 +296,8 @@ html.pn-tab-dragging .pn-tabwrap:hover:not(.dragging) { background: none; }
 .nkp-opt { display: flex; align-items: center; gap: 9px; padding: 8px 10px; border-radius: 9px; border: 1px solid var(--line); font-size: 13px; color: var(--ink); cursor: pointer; min-width: 0; }
 .nkp-opt:hover { border-color: color-mix(in srgb, var(--blue) 45%, var(--line)); }
 .nkp-opt.on { border-color: var(--blue); background: color-mix(in srgb, var(--phone-mint-pigment, var(--blue)) 10%, transparent); }
-.nkp-opt.off { opacity: .45; cursor: default; }
+.nkp-opt.off { cursor: default; }
+.nkp-opt.off > :not(.nkp-tag) { opacity: .45; }  /* 까닭(꼬리표)은 읽혀야 한다 */
 .nkp-opt.off:hover { border-color: var(--line); }
 .nkp-radio { margin: 0; flex: none; accent-color: var(--blue); }
 .nkp-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -755,7 +756,7 @@ html.pn-tab-dragging .pn-tabwrap:hover:not(.dragging) { background: none; }
 
 /* ══ 프로젝트 설정 창 ═══════════════════════════════════════════════════════ */
 .pn-modal-back { position: fixed; inset: 0; z-index: 60; background: rgba(var(--shadow-ink), .34); }
-/* 오른쪽 시트는 창 맨 윗줄까지 올라가 닫기 X 가 윈도우 창 단추(닫기) 밑에 깔렸다 — 안쪽 위를 비운다(40-v2.css .v2-studio 설명 · #4480) */
+/* 오른쪽 시트는 창 맨 윗줄까지 올라가 닫기 X 가 윈도우 창 단추(닫기) 밑에 깔렸다 — 안쪽 위를 비운다(40-v2.css .v2-appui-ov 설명 · #4480) */
 .pn-modal { position: fixed; z-index: 61; top: 0; right: 0; bottom: 0; padding-top: var(--v2-desk-tb, 0px); width: min(520px, 94vw); display: flex; flex-direction: column;
   background: var(--bg); box-shadow: -18px 0 48px rgba(var(--shadow-ink), .20); }
 .pn-modal-h { flex: none; display: flex; align-items: center; gap: 10px; padding: 16px 18px 13px; border-bottom: 1px solid var(--line); }

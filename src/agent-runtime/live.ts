@@ -6,6 +6,7 @@ import { providerOf } from "../ai-accounts/choose.js";
 import { createAccounts, type AgentAccounts } from "./account.js";
 import { jobExecutor } from "./job-executor.js";
 import { messengerFor, policyPort } from "./ports.js";
+import { leaving, nextPlace } from "./run-place.js";
 import { createRuntime, type Runtime } from "./runtime.js";
 
 /** 지금 워크스페이스 문맥을 이어 뒤에서 돈다. 던지면 적어 두고, 정비가 다시 본다. */
@@ -84,11 +85,18 @@ export function agentRuntime(): Promise<Runtime> {
       policy: policyPort, messenger: messengerFor,
       executor: jobExecutor({
         jobs: () => jobsLive.liveAgentJobDeps(), jobOfSegment: jobStore.agentJobOfSegment, appId: AGENT_RECORD_APP_ID,
+        nodeSeat: async (id, sponsor) => (await import("../node/guest.js")).jobSeatOf(await (await import("../node/store.js")).listNodes(), id, sponsor),
         nodeCheck: async (id, o) => {
           const why = await jobsLive.nodeRefusalNow(id, { sponsor: o.sponsor, account: await (await import("../ai-accounts/live.js")).placedAccount(o.account) });
           if (why) return { why, transient: false };
-          const [{ getNode }, { nodeOnline }] = await Promise.all([import("../node/store.js"), import("../node/registry.js")]);
-          return nodeOnline(id) ? null : { why: `이 에이전트가 도는 컴퓨터(${(await getNode(id))?.name || id})가 꺼져 있거나 연결이 끊겼어요. 켜진 뒤 다시 맡겨 주세요.`, transient: true };
+          const [{ getNode }, { nodeOnline }, { guestOf, guestStarting, guestWakeable }] = await Promise.all([import("../node/store.js"), import("../node/registry.js"), import("../node/guest.js")]);
+          if (nodeOnline(id)) return null;
+          //  #6707 — 쉬는 격리 실행은 띄울 때 켠다. 앱이 꺼져 있으면 켤 수 없다.
+          const n = await getNode(id), g = guestOf(n?.guest);
+          if (guestWakeable(g) || guestStarting(g)) return null;
+          //  마지막으로 본 때는 1분 간격으로 적는다. 방금 다시 뜬 게이트웨이는 노드가 다시 붙을 틈을 준다.
+          const long = process.uptime() > 90 && !!n?.last_seen && Date.now() - new Date(n.last_seen).getTime() > 150_000;
+          return { why: g ? `이 에이전트가 도는 컴퓨터(${n?.name || id})의 라이블리 앱이 꺼져 있어요. 앱을 켠 뒤 다시 맡겨 주세요.` : `이 에이전트가 도는 컴퓨터(${n?.name || id})가 꺼져 있거나 연결이 끊겼어요. 켜진 뒤 다시 맡겨 주세요.`, transient: true, ...(long ? { long } : {}) };
         },
         leaseState: async (id, provider) => (await logins.lease({ kind: "login", provider, id }, CLAUDE_NEED_MS)).state,
       }),
@@ -99,6 +107,7 @@ export function agentRuntime(): Promise<Runtime> {
         if (a) await (await import("../ai-accounts/stopped.js")).tellStopped({ ...x, of: { kind: "agent", key: x.agentKey, name: String(a.name) }, sponsor: String(a.sponsor_member) });
       }, 0),
       later: (fn, ms) => { void later(fn, ms); }, now: () => Date.now(),
+      places: { next: nextPlace, leaving, strand: async (x) => (await import("./execution-watch.js")).runs.strand(x) },
     });
   })().catch((e) => { runtimeOnce = null; throw e; }));
 }

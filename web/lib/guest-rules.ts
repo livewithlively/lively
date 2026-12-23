@@ -11,6 +11,8 @@ export interface GuestState {
   enabled: boolean; lan: boolean; sessions: number; bytes: number;
   size: { cpus: number; memoryGb: number } | null;
   folders: GuestFolder[]; tools: GuestTool[];
+  /** 이 컴퓨터에서 «나중에» 라고 답한 때(ms). 어느 워크스페이스에서 답했든 같다. 앱이 주지 않으면 null. */
+  laterAt: number | null;
   /** 이 컴퓨터가 받는 묶음의 오픈소스 고지 주소. 앱이 주지 않으면 빈 글. */
   notices: string;
 }
@@ -28,7 +30,7 @@ export function readGuestState(raw: unknown): GuestState | null {
   const size = obj(o.size), cpus = num(size.cpus), mem = num(size.memoryMb);
   return {
     state, reason: str(o.reason) || null, text: str(o.text), percent: typeof o.percent === 'number' && o.percent >= 0 && o.percent <= 100 ? Math.floor(o.percent) : null,
-    notices: /^https:\/\//.test(str(o.notices)) ? str(o.notices) : '', enabled: o.enabled === true, lan: o.lan === true, sessions: num(o.sessions), bytes: num(o.bytes),
+    laterAt: num(o.laterAt) || null, notices: /^https:\/\//.test(str(o.notices)) ? str(o.notices) : '', enabled: o.enabled === true, lan: o.lan === true, sessions: num(o.sessions), bytes: num(o.bytes),
     size: cpus && mem ? { cpus, memoryGb: Math.round(mem / 1024) } : null,
     folders: list(o.folders).map((f) => ({ id: str(f.id), name: str(f.name) || '폴더', write: f.write === true, ok: f.ok !== false, reason: str(f.reason) || null })),
     tools: list(o.harnesses).map((h) => ({ id: str(h.id), name: str(h.name) || str(h.id), vendor: str(h.vendor), bytes: num(h.bytes), wanted: h.wanted === true, installing: h.installing === true, installed: h.installed === true })),
@@ -82,20 +84,23 @@ export function guestSwitch(s: GuestState): boolean | null {
 export const folderNote = (f: GuestFolder): string => (f.ok ? (f.write ? '읽기와 쓰기' : '읽기만')
   : f.reason === 'folder-changed' ? '다른 폴더로 바뀌어 열지 않았습니다' : '지금 열 수 없습니다. 장치가 연결되어 있는지 확인해 주세요');
 
-/** 준비할 때 미리 골라 둘 AI 도구. 이미 고른 것이 있으면 그대로, 없으면 전부. */
-export function defaultTools(s: GuestState): string[] {
-  const chosen = s.tools.filter((t) => t.wanted).map((t) => t.id);
-  return chosen.length ? chosen : s.tools.map((t) => t.id);
+/**
+ * 준비할 때 미리 골라 둘 AI 도구. 이미 고른 것이 있으면 그대로, 없으면 연결한 AI 계정에 맞는 것이다.
+ *  맞는 계정이 없거나 읽지 못했으면(null) 전부 골라 두고 사람이 뺀다.
+ */
+export function defaultTools(s: GuestState, connected: readonly string[] | null): string[] {
+  const chosen = s.tools.filter((t) => t.wanted).map((t) => t.id), mine = toolsOf(s, connected);
+  return chosen.length ? chosen : mine.length ? mine : s.tools.map((t) => t.id);
 }
+/** 연결한 AI 계정 가운데 격리 실행에서 쓸 수 있는 도구의 것. */
+export const toolsOf = (s: GuestState, connected: readonly string[] | null): string[] => s.tools.map((t) => t.id).filter((id) => connected?.includes(id));
 
 /** [나중에] 뒤에 이만큼은 먼저 묻지 않는다. 설정 «내 컴퓨터» 에서는 언제든 준비할 수 있다. */
 export const GUEST_PROMPT_SNOOZE_MS = 30 * 24 * 60 * 60 * 1000;
 /**
- * 앱에 들어왔을 때 먼저 물을까. 이 컴퓨터에 라이블리와 이어진 AI 도구가 하나도 없을 때만 묻는다.
- *  쓰던 AI 도구가 있는 컴퓨터는 이미 그것으로 일하고 있으니 끼어들지 않는다.
+ * 앱에 들어왔을 때 먼저 물을까. 앱과 웹에서 여는 세션은 격리 실행이 기본이라(상민 2026-12-23), 쓸 수 있는 컴퓨터면 모두 한 번 묻는다.
  */
-export function shouldPromptGuest(o: { guest: GuestState | null; hasTools: boolean; busy: boolean; snoozedAt: unknown; now: number }): boolean {
-  if (!o.guest || o.guest.state !== 'needs-consent' || o.guest.enabled || o.hasTools || o.busy) return false;
-  const at = o.snoozedAt;
-  return !(typeof at === 'number' && Number.isFinite(at) && at <= o.now && o.now - at < GUEST_PROMPT_SNOOZE_MS);
+export function shouldPromptGuest(o: { guest: GuestState | null; snoozedAt: unknown; now: number }): boolean {
+  if (!o.guest || o.guest.state !== 'needs-consent' || o.guest.enabled) return false;
+  return ![o.snoozedAt, o.guest.laterAt].some((at) => typeof at === 'number' && Number.isFinite(at) && at <= o.now && o.now - at < GUEST_PROMPT_SNOOZE_MS);
 }

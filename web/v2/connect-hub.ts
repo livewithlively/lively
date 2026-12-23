@@ -21,7 +21,7 @@ import { api, apiUrl, closeOverlay, el, hasScope, openOverlay, relTime, state, t
 import { openRepoChoices } from '../repository-picker.js';
 import { confirmDialog } from '../ui-primitives.js';
 import { svcTile } from '../svc-icons.js';
-import { NODE_CENTRAL, sessionDefaults } from './run-prefs.js';
+import { NODE_CENTRAL, prefNode, sessionDefaults } from './run-prefs.js';
 import { AI_BRAND, AI_LOGO } from '../lib/ai-logos.js';
 import { HEADLESS_INLINE } from '../lib/ai-login-inline.js';
 import { rowView } from '../lib/connect-routes-view.js';
@@ -57,7 +57,7 @@ import { KIND_LABEL, unitDisplayName, type UnitIn } from '../lib/connect-board.j
 import { listAsks, refreshAsks, watchAsks, type Ask } from '../asks/api.js';
 import { syncAskCards } from '../asks/registry.js';
 import { teamAgentProgress, teamPercentCreep, teamPercentShown, teamPercentSpan } from '../lib/team-progress.js';
-import { livFace, teamAiLinkGuide, teamEndFlow, teamNoticeCard, teamSlackGuide, TEAM_UI_COPY } from './team-onboarding-ui.js';
+import { livFace, teamAiLinkGuide, teamEndFlow, teamNoticeCard, teamSlackGuide, TEAM_UI_COPY, type TeamChannelsSeen, type TeamToolGroup } from './team-onboarding-ui.js';
 import '../asks/kinds.js';   // 요청 카드 종류 등록(고르기 · 값 넣기 · 파일)
 import { relayReturnOf } from '../lib/relay-return.js';
 import { deviceStore } from './shell-prefs.js';
@@ -420,7 +420,7 @@ export const HUB_COPY = {
   //  (#6749) 내 AI 계정에 슬랙 연결 — 건너뛸 수 있는 칸. 이 칸이 차례에 있을 때만 첫 카드와 로그인 안내가 이 말을 쓴다.
   teamLinkCard: ['AI 계정에 슬랙 연결', '건너뛸 수 있어요'] as readonly [string, string],
   teamLoginLinkS: '로그인하면 다음은 그 계정에 슬랙을 연결할 차례예요. 건너뛸 수 있어요.',
-  teamLinkS: '평소 쓰는 브라우저에서 두 번 눌러요.', teamLinked: (l: string): string => `${l}에 슬랙이 연결됐어요`,
+  teamLinkS: '평소 쓰는 브라우저가 열려요.', teamLinked: (l: string): string => `${l}에 슬랙이 연결됐어요`,
   //  (#6584 5판) AI 계정 고르기 · 평소 브라우저 로그인 — 팀 랜딩 차례의 첫 칸.
   teamPickT: '리브가 쓸 AI 계정을 골라 주세요', teamPickS: '리브가 생각하고 답할 때 쓰는 계정이에요. 지금 쓰는 구독 계정이면 됩니다.',
   teamPickH: '어느 AI 계정으로 일할까요?', teamPickP: '고르면 평소 쓰는 브라우저에 로그인 창이 열려요. 이미 로그인돼 있으면 허용만 누르면 돼요.',
@@ -438,10 +438,10 @@ export const HUB_COPY = {
   teamBrowserNo: '취소', teamBrowserOk: '허용',
   //  실제 화면의 글 그대로(영어) — 사람이 브라우저에서 같은 글자를 찾는다. 걸음 꼬리표만 우리말이다.
   teamBrowserReal: { claude: { title: 'Claude Code would like to connect to your Claude chat account', ok: 'Authorize', codeT: 'Authentication Code', codeS: 'Paste this into Claude Code:', copy: 'Copy Code',
-    dos: ['브라우저에 이 화면이 뜨면 Authorize 를 눌러요', 'Copy Code 를 누르고 아래 칸에 붙여 넣어요'], here: '여기를 눌러요' } } as Record<string, { title: string; ok: string; codeT: string; codeS: string; copy: string; dos: readonly [string, string]; here: string }>,
+    dos: ['브라우저에 이 화면이 뜨면 Authorize 를 눌러요', 'Copy Code 를 누르고 아래 칸에 붙여 넣어요'] } } as Record<string, { title: string; ok: string; codeT: string; codeS: string; copy: string; dos: readonly [string, string] }>,
   teamBrowserS: { paste: (l: string): string => `Authorize 를 누르면 ${l}가 코드를 보여 줘요. Copy Code 로 복사해 아래에 붙여 넣으면 끝나요.`,
-    code: (): string => '아래 코드를 브라우저에 입력하고 허용하면 여기서 저절로 이어져요.',
-    browser: (): string => '브라우저에서 허용하면 여기서 저절로 이어져요.' } as Record<string, (l: string) => string>,
+    code: (): string => '브라우저에 아래 코드를 넣고 허용을 눌러요',
+    browser: (): string => '브라우저에서 허용을 눌러요' } as Record<string, (l: string) => string>,
   teamBrowserSafe: (l: string): string => `비밀번호는 ${l}에만 가요. 라이블리도 리브도 볼 수 없어요.`,
   teamAskNowT: '리브가 물어보는 것을 골라 주세요', teamAskNowS: '오른쪽 창에서 골라 주세요. 고르면 리브가 이어서 해요.',
   teamAskFind: '채널 검색', teamAskAll: '모두', teamAskNone: '찾는 채널이 없어요.', teamAskCount: (n: number): string => `${n}개 선택`,
@@ -1284,7 +1284,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   function codexRetryLabel(it: PlanItem | null): string | null {
     if (!it || it.kind !== 'app' || it.way === 'direct' || it.key !== RUN.sent || !RUN.sessionId ||
         RUN.turned.has(it.key) || !waitingNow() || note?.retryWith !== 'codex') return null;
-    const pref = sessionDefaults().nodeDefault;
+    const pref = prefNode(sessionDefaults().nodeDefault);
     const codex = groups?.ai.find((a) => a.icon === 'codex');
     if (pref && pref !== NODE_CENTRAL) {
       const pc = aiList?.pcStatus(pref, 'codex');
@@ -1354,7 +1354,8 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   //  (#6173) 첫 말을 맡기는 중(booting)이면 세션이 아직 없어도 창을 세운다.
   //  (#6531) 계정을 차례에서 고르는 칸(askVia)도 세션 없이 창을 세운다 — 아웃룩만 고른 사람도 그 물음을 볼 수 있어야 한다. 고른 뒤(asked)에도
   //   도우미가 뜨기까지 몇 초 동안 창이 사라졌다 다시 서지 않게 그 칸을 센다(로그인 · 바로 연결 칸이 차례에 남아 창을 지키는 것과 같다).
-  const runOn = (): boolean => !!RUN.sessionId || booting || RUN.flow?.done === true || RUN.plan.some((i) => i.way === 'direct' || i.kind === 'login' || i.kind === 'seat' || i.askVia === true || RUN.asked.has(i.key));
+  const runOn = (): boolean => !!RUN.sessionId || booting || RUN.flow?.done === true || RUN.plan.some((i) => i.way === 'direct' || i.kind === 'login' || i.kind === 'seat' || i.askVia === true || RUN.asked.has(i.key)
+    || (i.key === TEAM_AGENT_ITEM_KEY && RUN.done.has(i.key)));   // (#6584) 리브 칸을 세션 없이 서버가 마쳤다 — 끝 화면이 설 창이 있어야 한다
   /** (#5999) 차례 칸 없이 말만 맡긴 연결이 열려 있나([ChatGPT 로 연결] · [AI에게 부탁하기] · 이 화면이 이어받은 도우미). */
   const talkRun = (): boolean => RUN.talk && RUN.plan.length === 0;
   /**
@@ -2419,7 +2420,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   }
   miniBtn.onclick = () => {
     if (RUN.flow?.done) { flowClose(); return; }
-    if (planOver()) { closeFinished(); return; }
+    if (planOver()) { if (teamEnd && teamRun()) teamEndClose(teamEnd.picks(), true); else closeFinished(); return; }
     if (planLive()) { sheet = 'mini'; help = false; RUN.talk = false; paint(); return; }
     shutTalk();
   };
@@ -2455,6 +2456,39 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     sheet = null; help = false; RUN.talk = false; RUN.say = null; RUN.what = ''; RUN.said = null; RUN.flow = null; paint();
     if (firstRun && !busy) void finish(false);
     else openNextLogin();
+  }
+  /* ── (#6584 원준 2026-12-23) 팀 랜딩 끝 흐름의 채널 · 도구 고르기 — 화면은 team-onboarding-ui, 읽고 쓰는 것은 가져오기의 것 그대로다. ── */
+  /** 모을 채널 목록. 이미 채널을 정해 두었으면(AI 가 대화로 물었다 · 다시 열었다) 또 묻지 않는다. */
+  async function teamChannelsLoad(): Promise<TeamChannelsSeen> {
+    const st: any = await api('/api/ui/org/slack/collect');
+    if (!st || st.me_connected !== true || String(st.channels ?? '').trim()) return 'skip';
+    const r: any = await api('/api/ui/org/slack/collect/options');
+    if (!r || r.freeform === true || !Array.isArray(r.options)) return 'fail';
+    return { list: r.options.filter((x: any) => typeof x?.id === 'string' && x.id).map((x: any) => ({ id: x.id, label: String(x.label ?? x.id), hint: typeof x.hint === 'string' ? x.hint : undefined })) };
+  }
+  async function teamChannelsSave(ids: string[] | null): Promise<void> {
+    const r: any = await api('/api/ui/org/slack/collect', { method: 'POST', body: JSON.stringify({ enabled: true, channels: ids ? ids.join(' ') : '' }) });
+    if (!r || r.ok !== true) throw new Error('save');
+    void reloadTiles();
+  }
+  /** 쓸 도구 — 가져오기 화면의 줄과 묶음 그대로(고를 수 있나 · 이미 연결됐나도 그 판정). */
+  function teamToolGroups(): TeamToolGroup[] {
+    if (!groups) return [];
+    const item = (t: HubTile): TeamToolGroup['items'][number] => {
+      const f = tileFace(t, { run: null, picked: false });
+      const on = f.state === 'ok';
+      return { key: t.key, label: t.label, sub: on ? '연결됨' : f.sub, state: on ? 'on' : f.mark === 'check' ? 'pick' : 'off', icon: tileIcon(t) };
+    };
+    return [{ title: HUB_COPY.sApps, items: groups.apps.map(item) }, { title: HUB_COPY.sCode, items: groups.code.map(item) }, { title: HUB_COPY.sDb, items: groups.db.map(item) }];
+  }
+  /** 끝 흐름을 닫는다 — 고른 도구가 있으면 그 연결을 이어서 시작한다(mini: 접은 채로). 없으면 처음 설정을 끝낸다. */
+  function teamEndClose(keys: string[], mini = false): void {
+    picked.clear();
+    for (const k of keys) picked.add(k);
+    if (!pickedTiles().length) { picked.clear(); closeFinished(); return; }
+    teamEnd = null;
+    if (mini) sheet = 'mini';
+    void selGoNow({ ask: false });
   }
   sheetScrim.onclick = () => miniBtn.click();
   troubleBtn.onclick = () => { help = true; chatOff = false; paintSheet(); };
@@ -2607,7 +2641,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     const lock = svgNode('cnh-tbw-lock', '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="7" width="9" height="6.5" rx="1.6"/><path d="M5.5 7V5.2a2.5 2.5 0 0 1 5 0V7"/></svg>');
     //  (원준 2026-12-22 «실제로 브라우저 열기를 누르면 나오는 화면하고 많이 다를 것 같은데») Claude 는 실제 화면의 영어 문구와 두 걸음(Authorize → Copy Code)을 그대로 그린다.
     const real = HUB_COPY.teamBrowserReal[it.icon];
-    const here = (): HTMLElement => el('span', { class: 'cnh-tbw-here' }, svgNode('', '<svg viewBox="0 0 24 24"><path d="M5 3l14 8-6.2 1.6L10 19z"/></svg>'), el('em', { text: real?.here ?? '' })) as HTMLElement;
+    const here = (): HTMLElement => el('span', { class: 'cnh-tbw-here' }, svgNode('', '<svg viewBox="0 0 24 24"><path d="M5 3l14 8-6.2 1.6L10 19z"/></svg>'), el('em', { text: TEAM_UI_COPY.slackHere })) as HTMLElement;
     const realBody = real && shape === 'paste' ? el('div', { class: 'cnh-tbw-body cnh-tbw-real', 'data-step': 'auth' },
       el('div', { class: 'cnh-tbw-step', 'data-k': 'auth' }, aiTile(it.icon), el('b', { text: real.title }), el('span', { class: 'cnh-tbw-lines' }, el('i'), el('i'), el('i')),
         el('i', { class: 'cnh-tbw-cta' }, real.ok, here())),
@@ -2615,11 +2649,12 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
         el('span', { class: 'cnh-tbw-codebox', text: 'x7Kp…#9fQ2' }), el('i', { class: 'cnh-tbw-cta' }, real.copy, here()))) as HTMLElement : null;
     //  (원준 2026-12-22 «누른 버튼에 따라 위의 창 모습이 달라지게 · 뭐 해야 하는지 명확히») 창에는 지금 걸음 하나만 그린다.
     //  (원준 2026-12-23 «상단 알약 슬라이더 다 빼 · 상황마다 맞는 거 그냥 보여주면 되지») 걸음을 고르는 단추는 없다 — 그림은 사람이 한 일을 따라 저절로 바뀐다(teamHeadFollow).
-    const doLine = realBody && real ? el('p', { class: 'cnh-tlh-do', text: real.dos[0] }) as HTMLElement : null;
+    //  (원준 2026-12-23 «상단에 브라우저 목업 · 아래에 1·2·3») 어느 AI 든 큰 한 줄 · 브라우저 그림 · 걸음 카드 셋이다. 그림 아래의 덧붙임 글은 두지 않는다.
+    const doLine = el('p', { class: 'cnh-tlh-do', text: real && realBody ? real.dos[0] : (HUB_COPY.teamBrowserS[shape] ?? HUB_COPY.teamBrowserS.browser)(it.label) }) as HTMLElement;
     teamHeadStep = (k: 'auth' | 'code'): void => {
       if (!realBody || !real || realBody.dataset.step === k) return;
       realBody.dataset.step = k;
-      if (doLine) doLine.textContent = real.dos[k === 'code' ? 1 : 0];
+      doLine.textContent = real.dos[k === 'code' ? 1 : 0];
     };
     const win = el('div', { class: 'cnh-tbw', 'aria-hidden': 'true' },
       el('div', { class: 'cnh-tbw-bar' }, el('i'), el('i'), el('i'), el('span', { class: 'cnh-tbw-tab' }, aiTile(it.icon), el('span', { text: it.label }))),
@@ -2627,12 +2662,11 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       realBody ?? el('div', { class: 'cnh-tbw-body' }, aiTile(it.icon),
         el('b', { class: 'cnh-tbw-t', text: HUB_COPY.teamBrowserT(it.label, shape === 'code') }),
         codeRow,
-        el('span', { class: 'cnh-tbw-btns' }, el('i', { text: HUB_COPY.teamBrowserNo }), el('i', { class: 'cnh-tbw-ok', text: HUB_COPY.teamBrowserOk })))) as HTMLElement;
+        el('span', { class: 'cnh-tbw-btns' }, el('i', { text: HUB_COPY.teamBrowserNo }), el('i', { class: 'cnh-tbw-ok' }, HUB_COPY.teamBrowserOk, here())))) as HTMLElement;
     teamLoginHead.replaceChildren(...([
       //  (원준 2026-12-23 «평소쓰는 뭐시기 알약 버렸으면 · 상단 알약 다 빼») «평소 쓰는 브라우저에서» 알약은 Claude · ChatGPT 어느 로그인에도 두지 않는다.
       doLine,
       win,
-      realBody ? null : el('p', { class: 'cnh-tlh-s', text: (HUB_COPY.teamBrowserS[shape] ?? HUB_COPY.teamBrowserS.browser)(it.label) }),
       el('p', { class: 'cnh-tlh-safe' }, lock.cloneNode(true), HUB_COPY.teamBrowserSafe(it.label))] as Array<Node | null>).filter((n): n is Node => !!n));
   }
   const TEAM_KINDS: ReadonlyArray<(x: PlanItem) => boolean> = [(x) => x.kind === 'login' || x.kind === 'seat' || x.aiLink === true, (x) => x.kind === 'app' && !x.aiLink, (x) => x.kind === 'agent'];
@@ -2944,7 +2978,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       : lg ? [it.label + HUB_COPY.nowMe, RUN.flow ? loginReason(it.label, { why: RUN.flow.why ?? null, ends: RUN.flow.ends ?? null, pc: it.pc === true, ai: it.icon, connectionOnly: it.connectionOnly })
         : `${loginReason(it.label, { why: 'app', pc: it.pc === true, ai: it.icon, connectionOnly: it.connectionOnly })} ${HUB_COPY.loginNext}`]
       : codeNow ? [it.label + HUB_COPY.codePickT, HUB_COPY.codePickS]
-      : lnk ? (lnk.wait ? [TEAM_UI_COPY.linkWaitT, lnk.hand ? TEAM_UI_COPY.linkHand : TEAM_UI_COPY.linkAuto] : [TEAM_UI_COPY.linkAskT(AI_BRAND[lnk.ai] ?? ''), HUB_COPY.teamLinkS])
+      : lnk ? (lnk.wait ? [TEAM_UI_COPY.linkWaitT(AI_BRAND[lnk.ai] ?? '', TEAM_UI_COPY.linkBtn[lnk.ai] ?? TEAM_UI_COPY.linkBtn.claude), lnk.hand ? TEAM_UI_COPY.linkHand : TEAM_UI_COPY.linkAuto] : [TEAM_UI_COPY.linkAskT(AI_BRAND[lnk.ai] ?? ''), HUB_COPY.teamLinkS])
       : slackOut && !dnow!.err ? (dnow!.external ? ['브라우저에서 허용을 눌러 주세요', '허용하면 다음 단계로 저절로 넘어가요.'] : ['슬랙에 Lively 앱을 추가해 주세요', '평소 쓰는 브라우저가 열려요. 허용만 누르면 끝나요.'])
       : dir ? (dnow && dnow.err ? [it.label + HUB_COPY.nowDirectErr, `${dnow.err} ${HUB_COPY.directSkipHint}`]
         : dnow?.external ? [it.label + ' 연결을 기다리고 있어요', '기본 브라우저에서 로그인하고 허용하면 다음 단계로 넘어가요.']
@@ -3115,7 +3149,8 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     if (!teamRun()) teamEnd = null;
     //  (#6584) 팀 랜딩 차례가 리브의 첫 인사까지 끝났다 — 한 일의 목록 대신 사원증 → 유입 설문 → 무료 제공량 세 장을 차례로 보인다(team-onboarding-ui).
     if (teamOk && b.finished) {
-      if (!teamEnd) teamEnd = teamEndFlow({ ws: wsName(), close: () => closeFinished(),
+      if (!teamEnd) teamEnd = teamEndFlow({ ws: wsName(), close: (keys) => teamEndClose(keys),
+        channels: { load: teamChannelsLoad, save: teamChannelsSave }, tools: teamToolGroups,
         survey: (id) => { void api('/api/ui/me/team-onboarding/survey', { method: 'POST', body: JSON.stringify({ choice: id }) }).catch(() => null); } });
       if (planHost.firstElementChild !== teamEnd.node || planHost.childElementCount !== 1) planHost.replaceChildren(teamEnd.node);
       return;
@@ -3267,6 +3302,9 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       if (curItem() !== it || RUN.done.has(it.key) || RUN.skipped.has(it.key)) { sending = false; void advance(); return; }
       if (ok) {
         sending = false;
+        //  이 칸이 차례의 첫 칸이었으면(앱 추가까지 하고 화면을 새로 연 사람) 창이 아직 안 섰다 — 세워야 끝 화면이 보인다.
+        for (const x of RUN.plan) picked.delete(x.key);
+        if (first) { reserved = picked.size > 0 && reserved; help = false; if (!sheet) sheet = 'open'; }
         RUN.done.add(it.key);
         toast(HUB_COPY.teamAgentDone);
         void advance();

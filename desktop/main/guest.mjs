@@ -12,7 +12,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { realpath, rm, statfs } from "node:fs/promises";
 import { networkInterfaces, release as osRelease } from "node:os";
 import { join } from "node:path";
-import { accountKey, failureOf, folderName, guestSize, readinessOf, reasonText, RETRY_REASONS, retryDelay, shouldStop } from "./guest-policy.mjs";
+import { accountKey, failureOf, folderName, guestSize, readinessOf, reasonText, RETRY_REASONS, retryDelay, serverHere, shouldStop } from "./guest-policy.mjs";
 import { doubtRelease, ensureDisk, ensureRelease, haveRelease, pruneReleases } from "./guest-files.mjs";
 
 const TICK_MS = 20_000, REPORT_MS = 60_000, BOOT_MS = 120_000;
@@ -65,16 +65,17 @@ export function askRunner(runner, args, input, { ms = 30_000, run = spawn } = {}
   });
 }
 
+const freeDiskMb = (dir) => statfs(dir).then((s) => s.bavail * s.bsize / 2 ** 20, () => undefined);
 /** 이 컴퓨터가 지금 쓰는 IPv4 주소. 게스트가 이 주소들을 늘 막는다. 사내 네트워크를 허용해도 AI가 이 컴퓨터 자체에는 접속하지 못한다. */
 export const ownAddresses = (all = networkInterfaces()) =>
   [...new Set(Object.values(all).flat().filter((x) => x && !x.internal && (x.family === "IPv4" || x.family === 4)).map((x) => x.address))].sort().slice(0, 64);
 
 /**
  * @param {{ dir:string, runner:string, release:object|null, api:(method:string,path:string,body?:object)=>Promise<any>, deviceName:()=>string,
- *   hostNode?:()=>string|null, onChange?:()=>void, onFirstReady?:()=>void, onRestart?:()=>void, log?:(m:string)=>void, platform?:string, arch?:string, run?:Function, request?:Function, now?:()=>number, idleMs?:number, kernel?:string, edition?:string, addresses?:()=>string[], pause?:(ms:number)=>Promise<void> }} o
+ *   hostNode?:()=>string|null, onChange?:()=>void, onFirstReady?:()=>void, onRestart?:()=>void, log?:(m:string)=>void, platform?:string, arch?:string, run?:Function, request?:Function, now?:()=>number, diskFree?:(dir:string)=>Promise<number|undefined>, idleMs?:number, kernel?:string, edition?:string, addresses?:()=>string[], pause?:(ms:number)=>Promise<void> }} o
  */
 export function createGuest(o) {
-  const { dir, runner, release, api, log = () => {}, onChange = () => {}, onFirstReady = () => {}, onRestart = () => {}, platform = process.platform, arch = process.arch, run = spawn, request = fetch, now = Date.now, idleMs, kernel = osRelease(), edition = "", addresses = ownAddresses, pause = (ms) => new Promise((ok) => setTimeout(ok, ms)) } = o;
+  const { dir, runner, release, api, log = () => {}, onChange = () => {}, onFirstReady = () => {}, onRestart = () => {}, platform = process.platform, arch = process.arch, run = spawn, request = fetch, now = Date.now, idleMs, kernel = osRelease(), diskFree = freeDiskMb, edition = "", addresses = ownAddresses, pause = (ms) => new Promise((ok) => setTimeout(ok, ms)) } = o;
   const settingsFile = join(dir, "settings.json"), files = join(dir, "files"), key = `${platform}-${arch === "x64" ? "x64" : arch}`;
   mkdirSync(join(dir, "data"), { recursive: true, mode: 0o700 }); mkdirSync(join(dir, "run"), { recursive: true, mode: 0o700 });
   let settings = {}; try { settings = JSON.parse(readFileSync(settingsFile, "utf8")); } catch { /* 처음이거나 깨졌다. 다시 허락을 받는다 */ }
@@ -120,11 +121,12 @@ export function createGuest(o) {
   async function check() {
     let raw = null;
     try { raw = await askRunner(runner, ["readiness"], undefined, { run }); } catch (e) { log(`준비 확인: ${e.message}`); }
-    const disk = await statfs(dir).then((s) => s.bavail * s.bsize / 2 ** 20, () => undefined);
+    const disk = await diskFree(dir);
     kept = !!release && !!await haveRelease(files, release.version);
     const have = kept || release && settings.good && await haveRelease(files, settings.good);
     readiness = { ...readinessOf(raw, { platform, arch, release: kernel, freeDiskMb: have ? undefined : disk }), cpus: raw?.cpus ?? 0, memoryMb: raw?.memoryMb ?? 0 };
     if (readiness.state === "ready" && !release) readiness = { ...readiness, state: "unsupported", reason: "virtualization-unavailable" };
+    if (readiness.state !== "unsupported" && serverHere(account?.gateway)) readiness = { ...readiness, state: "unsupported", reason: "server-here" };
     return readiness;
   }
 
@@ -435,7 +437,7 @@ export function createGuest(o) {
     waiting = null;
     if (to?.key === account?.key) return;
     if (!force && account && (starting || (lastStatus?.sandboxes ?? 0) > 0)) { waiting = to; return; }
-    if (account && mine().node) { view = { state: "off", reason: "signed-out" }; await report(); }
+    if (account && mine().node && !mine().off) { view = { state: "off", reason: "signed-out" }; await report(); }   // 사람이 꺼 둔 것은 그대로 둔다. 잠깐 못 쓰는 것으로 바꿔 적으면 웹이 세션을 중앙으로 보낸다
     abort?.abort(); await halt();
     account = to; crashes = [];
     if (!account) return set("off", "signed-out");
@@ -462,17 +464,27 @@ export function createGuest(o) {
 
   return {
     setAccount, tick, addFolder, removeFolder, installHarness,
+    /** 준비하겠느냐는 창에 «나중에» 라고 답했다. 웹은 주소마다 기억이 따로라, 워크스페이스를 옮길 때마다 또 묻지 않게 이 컴퓨터가 기억한다. */
+    later() { settings.laterAt = now(); save(); onChange(); },
     /** 그 워크스페이스의 누군가가 이 컴퓨터를 준비해 두었나. 로그인을 확인하기 전에 묻는다. */
     preparedOn: (gateway) => Object.values(settings.accounts).some((x) => x.enabled && !x.off && x.gateway && new URL(x.gateway).origin === new URL(gateway).origin),
     /** 지금 끄면 안 되는 일을 하고 있나. */
     busy: () => !!starting || (lastStatus?.sandboxes ?? 0) > 0,
     wake: () => (asleep ? Promise.resolve(false) : (busySince = now(), start())),
     check: settle,
-    async enable(harnesses = []) {
+    /** accounts 는 지금 연결한 AI 계정이다. 계정이 있는데 고르지 않은 도구는 사람이 뺀 것이라 적어 두고, 나중에 따라 받지 않는다(follow). */
+    async enable(harnesses = [], accounts = null) {
       const a = mine(); if (!a) throw Error("signed-out");
       delete settings.bad; crashes = [];   // 사람이 다시 해 보라고 했다
       a.enabled = true; delete a.off; a.gateway = account.gateway; for (const id of harnesses) if (harnessSpec(id) && !a.harnesses.includes(id)) a.harnesses.push(id);
+      if (accounts) a.skip = accounts.filter((id) => !harnesses.includes(id));
       save(); return start();
+    },
+    /** 연결한 AI 계정에 맞는 도구 가운데 없는 것을 받는다. 켜 둔 때만 부른다. 준비할 때 이렇게 받는다고 말하지 않았으면(skip 이 없다) 받지 않는다. */
+    follow(accounts) {
+      const a = mine();
+      if (!a?.skip) return;
+      for (const id of accounts) if (harnessSpec(id) && !a.harnesses.includes(id) && !a.skip.includes(id)) installHarness(id).catch((e) => log(`${id} 설치: ${e.message}`));
     },
     /** 사람이 껐다. 허락과 받은 것은 그대로 두어 다시 켤 수 있다. */
     async disable() { const a = mine(); if (!a) return; a.off = true; save(); abort?.abort(); await stopFetching(); await halt(); set("off", "disabled"); },
@@ -483,7 +495,7 @@ export function createGuest(o) {
       abort?.abort(); await stopFetching(); await halt();
       //  윈도우는 방금 끝난 게스트의 파일을 잠깐 놓지 않는다.
       await rm(join(dir, "data", `${me.key}.${platform === "win32" ? "qcow2" : "img"}`), { force: true, maxRetries: 20, retryDelay: 250 });
-      delete settings.accounts[me.key];
+      delete settings.accounts[me.key]; settings.laterAt = now();   // 방금 지운 사람에게 다시 준비하겠느냐고 묻지 않는다
       if (!Object.values(settings.accounts).some((x) => x.enabled)) { await pruneReleases(files, []); delete settings.good; kept = false; }
       save();
       if (node) await api("DELETE", `/api/ui/nodes/${node}`, undefined, me).catch((e) => log(`노드 지우기: ${e.message}`));
@@ -517,7 +529,7 @@ export function createGuest(o) {
     /** 화면에 보일 값. 파일 경로와 토큰은 넣지 않는다. */
     state() {
       const a = mine();
-      return { state: view.state, reason: view.reason, text: reasonText(view.reason), percent: view.percent ?? null, enabled: wanted(), prepared: !!a?.enabled, lan: !!a?.lan, sessions: lastStatus?.sandboxes ?? 0,
+      return { laterAt: settings.laterAt ?? null, state: view.state, reason: view.reason, text: reasonText(view.reason), percent: view.percent ?? null, enabled: wanted(), prepared: !!a?.enabled, lan: !!a?.lan, sessions: lastStatus?.sandboxes ?? 0,
         bytes: kept ? 0 : release?.bytes ?? 0, notices: release ? new URL("NOTICES.txt", release.base).href : null, node: a?.node ?? null, size: readiness ? guestSize(readiness) : null,
         folders: (a?.folders ?? []).map((f) => ({ id: f.id, name: f.name, write: f.write, ok: phase !== "running" || shares.get(f.id)?.ok !== false, reason: shares.get(f.id)?.reason ?? null })),
         harnesses: (release?.harnesses ?? []).map((h) => ({ id: h.id, name: h.name, vendor: h.vendor, bytes: h.bytes, version: h.version, wanted: !!a?.harnesses.includes(h.id), installing: installing.has(h.id), installed: phase === "running" ? installed(h.id) : !!a?.tools?.ids.includes(h.id) })) };

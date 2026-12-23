@@ -261,7 +261,7 @@ export const knowledgeSave: Capability = {
     //  축 상태는 트랜잭션(잠금) **전에** 읽어 넘긴다 — 잠금을 쥔 채 풀을 기다리지 않게(derived-visibility.ts 머리말). 30초 캐시.
     //   폴더도 같은 값을 쓴다 — derived_from 을 실은 폴더가 잠긴 자료에서 나왔으면 그 대상으로 태어나야 한다(가드만 폴더를 뺀다).
     const enforced = await derivedEnforced();
-    const save = (await sessionTaskRules(ctx?.session))?.rules.save;   // 이 판이 위탁이면 그 위탁에 적힌 저장 규약(없으면 undefined)
+    const save = ctx?.batch?.rules ?? (await sessionTaskRules(ctx?.session))?.rules.save;   // 이 판이 위탁이면 그 위탁에 적힌 저장 규약(없으면 undefined)
     //  증류 배치 가드는 축이 켜져 있을 때만 — 꺼진 워크스페이스는 공개범위를 강제하지 않아 «연결 빠뜨림 = 공개로 남음» 이 아니고,
     //   종전 두 번 호출(저장 → source_link_knowledge)도 켤 때 reconcileAllDerived 가 연결을 따라 맞춘다(격리 리뷰 — 레인마다
     //   저장된 옛 기준 문구가 첫 저장마다 400 을 맞지 않게).
@@ -491,6 +491,7 @@ export const knowledgeSave: Capability = {
             const row = await upsertKnowledge({ ...saveInput, lifecycle }, writeCtx,
               { db: client, insertOnly: true, deferPost: true, visibility: planned.plan.next.open ? "open" : "members", nameResolved: true });
             await writeNewDerivedKnowledge(client, row.name, planned, writeCtx);
+            await ctx?.batch?.inTx(client, { name: row.name, version: Number(row.version), proposal: false });
             return { row, planned };
           });
         } catch (e) {
@@ -566,6 +567,7 @@ export const knowledgeSave: Capability = {
         }
         const row = gate.update === "stage" ? null
           : await upsertKnowledge(saveInput, writeCtx, { db: c, deferPost: true, nameResolved: true, expectedVersion: input.expected_version });
+        await ctx?.batch?.inTx(c, { name: before.name, version: row ? Number(row.version) : null, proposal: !row });
         return { link, row };
       }).catch(rethrowVersionConflict);
       derivedLink = res.link;

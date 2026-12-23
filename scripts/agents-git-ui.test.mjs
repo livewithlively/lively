@@ -1,4 +1,4 @@
-// 「에이전트」 설정의 «코드 저장소 자격»(#6666) — 셈과 글(web/lib/agents-git.ts)을 값으로, 배선을 소스로 잰다.
+// 「에이전트」 설정의 «코드 저장소 자격»(#6666) — 셈과 글(apps/builtin/agent-record/ui/git-model.ts)을 값으로, 배선을 소스로 잰다.
 //  실행: npm run build:web && node scripts/agents-git-ui.test.mjs
 //  이게 틀리면: 붙여 넣은 주소에 든 토큰이 저장소 주소로 저장되어 화면에 보이거나, 볼 수 없는 사람에게 칸이 보인다. 또는 있던 자격이 묻지 않고 바뀐다.
 //
@@ -12,13 +12,14 @@
 //   W  칸은 볼 수 있다고 확인된 뒤에만 보인다(403 · 404 는 숨김) · 지우기와 바꾸기는 묻는다 · 토큰은 비밀 입력칸이다 · 설정에 칸이 서 있다
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import { inspect, isDeepStrictEqual } from "node:util";
+import { loadAppModule } from "./app-ui-load.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), ".."), read = (p) => readFileSync(join(root, p), "utf8"), code = (s) => s.split("\n").filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l)).join("\n");
 let pass = 0, fail = 0;
 const ok = (c, n, got) => { if (c) { pass++; console.log(`ok  ${n}`); } else { fail++; console.error(`FAIL  ${n}${got === undefined ? "" : ` (got ${inspect(got, { depth: 4, breakLength: 160 })})`}`); } }, eq = (got, want, n) => ok(isDeepStrictEqual(got, want), n, got);
-const M = await import(pathToFileURL(join(root, "public/app/lib/agents-git.js")).href);
+const M = await loadAppModule("apps/builtin/agent-record/ui/git-model.ts");
 
 eq(["https://github.com/org/repo.git", "git@github.com:org/repo.git", "ssh://git@git.example.com:2222/org/repo", "GitLab.Example.COM/group", "github.com.", "github.com?tab=1"].map(M.gitHostOf), ["github.com", "github.com", "git.example.com", "gitlab.example.com", "github.com", "github.com"], "H1 레포 주소를 통째로 넣어도 호스트만 남는다");
 eq(["", "   ", null, undefined].map(M.gitHostOf), Array(4).fill("github.com"), "H2 비어 있으면 github.com");
@@ -32,7 +33,7 @@ eq(["ssh", "https"].map(M.replaceNote), ["지금 있는 SSH 키는 지워지고 
 const NODES = [{ id: "mac-1", name: "회의실 맥" }, { id: "mac-2", name: "" }];
 ok(/«회의실 맥» 컴퓨터에서/.test(M.nodeGitNote({ node: "mac-1", nodes: NODES })) && /그 컴퓨터에 있는 자격을 써요/.test(M.nodeGitNote({ node: "mac-1", nodes: NODES })) && /«mac-2»/.test(M.nodeGitNote({ node: "mac-2", nodes: NODES })) && /«gone»/.test(M.nodeGitNote({ node: "gone" })), "N1 사람이 연결한 컴퓨터에서 돌면 여기 넣은 자격이 쓰이지 않는다고 말한다");
 eq([null, undefined, {}, { node: null, nodes: NODES }, { node: "" }].map(M.nodeGitNote), Array(5).fill(null), "N1 워크스페이스의 실행 자리에서 돌면 그 말이 없다");
-const V = code(read("web/v2/agents-git.ts")), S = code(read("web/v2/agents.ts"));
+const V = code(read("apps/builtin/agent-record/ui/git.ts")), S = code(read("apps/builtin/agent-record/ui/app.ts"));
 ok(/box\.hidden = true;\s+void draw\(\);/.test(V.replace(/\/\/[^\n]*/g, "")) && /\[403, 404\]\.includes\(Number\([^\n]*\)\) box\.hidden = true/.test(V), "★ W 볼 수 있는 사람인지 알기 전에는 칸이 없고, 볼 수 없으면 그대로 숨는다");
 ok((V.match(/await confirmDialog\(/g) ?? []).length === 2 && /if \(old && !\(await confirmDialog/.test(V), "W 지우기와 바꾸기는 묻는다"); ok(/token = secretInput\(/.test(V) && !/type: 'password'/.test(V), "W 토큰은 비밀 입력칸이다(로그인 칸으로 보이지 않는다)");
 ok(/gitTile\(String\(a\.key\), spec\.run\)/.test(S) && /앱이 부탁한 일에는 쓰이지 않아요/.test(V) && V.includes("/git-credential`") && V.includes("${base}/delete"), "W 설정에 칸이 서 있고 약속한 주소를 부른다");

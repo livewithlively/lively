@@ -8,12 +8,15 @@ import { permits } from "../auth/permissions.js";
 import { APP_PRINCIPAL_REFUSAL, browserRelay, isAppPrincipal, relayKey } from "../browser/relay.js";
 import { computerField, run as runBrowser } from "../capabilities/browser.js";
 import { actorOf, restOnly, restWork, str } from "../capabilities/delivery/shared.js";
+import { callAccountServer, type AccountCallOpts, type AccountPath } from "../capabilities/delivery/account-call.js";
+import { citeFromBatch, closeSources, reopenSources, saveFromBatch } from "../capabilities/knowledge/batch-save.js";
 import { assertKnowledgeAnnotatable, assertKnowledgeWritable } from "../capabilities/knowledge/shared.js";
 import { addRecordTools } from "../capabilities/record.js";
 import { isPersonalLoginToken } from "../capabilities/record-identity.js";
 import { ANNOTATION_HEAD, NOTE_HEAD } from "../connectors/zotero.js";
 import { itemsPool, one, q, withTx } from "../db/client.js";
 import { runHttpProxyTool } from "../mcp/dynamic-tools.js";
+import { closeAppTask, holdAppTask, openAppTask, takeAppTask } from "../node/app-task.js";
 import { sendBoxAlert } from "../ops/alerts.js";
 import { encryptSecret, tryDecryptSecret } from "../org/credentials/secret-box.js";
 import { dropCronJobParam, insertCronJobIfAbsent, upsertCronJob } from "../org/cron-store.js";
@@ -31,7 +34,7 @@ import {
   enqueueHeadlessTask, explicitRunner, HEADLESS_REQUESTER_MISSING, headlessHarness, headlessRun, injectToSession, resolveJobRunner, resolveSessionTmux,
 } from "../scheduler/actions/_headless.js";
 import { listCategories } from "../v6/category-store.js";
-import { derivedEnforced } from "../v6/derived-visibility.js";
+import { derivedEnforced, knowledgeForAllWhoSee } from "../v6/derived-visibility.js";
 import { knowledgeVisWhere } from "../v6/knowledge-common.js";
 import { dismissManagerContradiction, linkManagerContradiction } from "../v6/knowledge-links.js";
 import { hybridSearchKnowledge } from "../v6/knowledge-search.js";
@@ -41,7 +44,7 @@ import { ensureAppAgent } from "../v6/record/app-agent.js";
 import { agentRecordEnabled, agentRecordEnabledSafe, agileEnabled } from "../v6/record/enabled.js";
 import { call } from "../v6/record/index.js";
 import * as records from "../v6/record/service.js";
-import { ENTRY_GENERATED } from "../v6/source-group.js";
+import { distillableSql, ENTRY_GENERATED } from "../v6/source-group.js";
 import {
   AUD_KEY_SQL, countUndistilledSources, listUndistilledSources, resolveSourceViewer, S_LIST_SEL, sourceVisSql, sourceVisWhere,
 } from "../v6/source-store.js";
@@ -50,6 +53,7 @@ import { canSeeProjectRowVis, projectVisFor, projectVisPredicate, PUBLIC_VIEWER 
 import { lintWriting } from "../v6/writing-lint.js";
 import { setVaultEnabled, vaultEnabled } from "../vault/enabled.js";
 import { hostAllowed, normalizeHost } from "./app-credential/plan.js";
+import { notifyAdmins } from "./notify.js";
 
 const browserKey = (member: string): string => relayKey(currentTenant()?.slug, member);
 
@@ -64,15 +68,21 @@ export const coreFeatures = {
   audit,
   /** 도구와 REST 를 적는 틀, 부른 사람. */
   toolkit: { actorOf, restOnly, restWork, str },
-  /** 자료. sourceVisSql · sourceVisWhere 는 볼 수 있는 것만 거르는 조건이고, ANNOTATION_HEAD · NOTE_HEAD 는 Zotero 자료 본문의 주석과 노트 머리글이다. */
+  /** 자료. sourceVisSql · sourceVisWhere 는 볼 수 있는 것만, distillableSql 은 증류에 보낼 것만 거르는 조건이고, ANNOTATION_HEAD · NOTE_HEAD 는 Zotero 자료 본문의 주석과 노트 머리글이다. */
   sources: {
     ENTRY_GENERATED, sourceKindOf, S_LIST_SEL, AUD_KEY_SQL, sourceVisSql, sourceVisWhere, resolveSourceViewer, PUBLIC_VIEWER,
-    listUndistilledSources, countUndistilledSources, ANNOTATION_HEAD, NOTE_HEAD,
+    distillableSql, listUndistilledSources, countUndistilledSources, ANNOTATION_HEAD, NOTE_HEAD,
   },
   /** 지식과 분류. */
   knowledge: {
     knowledgeVisWhere, hybridSearchKnowledge, listUnmappedKnowledge, moveKnowledgeCategory, assertKnowledgeAnnotatable, assertKnowledgeWritable,
     linkManagerContradiction, dismissManagerContradiction, derivedEnforced, listCategories,
+    /** 배치의 글 하나를 knowledge_save 와 같은 길로 저장한다. 근거만 이을 때는 citeFromBatch. */
+    saveFromBatch, citeFromBatch,
+    /** 글을 일부만 저장한 자료를 증류의 대기열이 다시 보게 하고(reopen), 다 다루면 그 표시를 지운다(close). */
+    reopenSources, closeSources,
+    /** 이 자료들을 볼 수 있는 사람이 모두 볼 수 있는 지식만. */
+    knowledgeForAllWhoSee,
   },
   /** 프로젝트 · 태스크를 볼 수 있나: projectVisFor 로 사람의 범위를 읽고, projectVisPredicate 로 조건을 만들거나 canSeeProjectRowVis 로 하나를 본다. */
   projects: { projectVisFor, projectVisPredicate, canSeeProjectRowVis },
@@ -86,6 +96,12 @@ export const coreFeatures = {
   tasks: {
     enqueueHeadlessTask, resolveJobRunner, explicitRunner, headlessRun, headlessHarness, HEADLESS_REQUESTER_MISSING, resolveSessionTmux, injectToSession,
   },
+  /** 앱이 게이트웨이 안에서 스스로 돌리는 작업의 행. 본문은 여기 적지 않는다(node/app-task.ts). */
+  appTasks: { open: openAppTask, hold: holdAppTask, take: takeAppTask, close: closeAppTask },
+  /** 매니지드의 계정 서버를 이 워크스페이스로 부른다. 셀프호스팅이면 null. */
+  accountServer: (path: AccountPath, body: unknown, o: AccountCallOpts) => callAccountServer(path, body, o),
+  /** 앱의 이름으로 관리자 모두에게 알린다. 매니페스트에 알림 권한(permissions.notifications)을 선언해야 나간다. */
+  notifyAdmins,
   /** 앱의 일을 맡을 에이전트. agentRecordEnabled 는 이 워크스페이스가 에이전트 기능을 쓰나(Safe 는 읽지 못하면 아니라고 답한다). */
   agents: { agentRecordEnabled, agentRecordEnabledSafe, ensureAppAgent },
   /** 서버 관리자가 받는 경보. 사람이 봐야 하는 어긋남에만 쓴다. */

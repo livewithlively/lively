@@ -33,6 +33,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { dumpDom, findChrome, readOut } from "./headless-chrome.mjs";
+import { BUILDER_CSS } from "./app-ui-load.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SRC_ROOT = process.env.SRC_ROOT ? path.resolve(process.env.SRC_ROOT) : ROOT;
@@ -60,7 +61,7 @@ if (!chrome) {
   process.exit(fail ? 1 : 0);
 }
 const STYLES = path.join(SRC_ROOT, "public/styles");
-const CSS = ["01-base.css", "03-components.css", "40-v2.css", "42-v2-panes.css", "43-v2-topbar-search.css", "50-mobile.css"].map((f) => path.join(STYLES, f));
+const CSS = ["01-base.css", "03-components.css", "40-v2.css", "42-v2-panes.css", "43-v2-topbar-search.css", "50-mobile.css", BUILDER_CSS].map((f) => path.join(STYLES, f));
 for (const f of CSS) if (!existsSync(f)) { console.error(`FAIL  스타일시트 없음: ${f}`); process.exit(1); }
 
 //  titlebar.ts 는 core.js 의 el 하나만 쓴다 — 셸 전체를 끌어오지 않게 그 자리만 dom.ts 로 갈아 끼운다. `export *` 라 고치기 전 소스

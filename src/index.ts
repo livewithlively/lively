@@ -66,6 +66,7 @@ import { shutdownAttachWorkers } from "./terminal/attach-worker-host.js"; // #22
 import { freezeExecTopology } from "./exec-topology.js";   // #2599 T2 — 실행 토폴로지를 부팅 때 한 번 확정
 import { hostCredentialPresent } from "./browser/routes.js";   // #5470 — 브라우저 답 앞단과 routes.ts 가 같은 판정을 쓴다
 import { askSessionForToken, handleAuthedAsk } from "./terminal/harness-io/ask-bridge.js";
+import { registerTransferFiles } from "./agent-runtime/transfer-files-routes.js";   // #6704
 
 // ★ 실행 토폴로지 확정(#2599 T2) — 「이 세션이 어디서 도나」를 여기서 **한 번** 정하고, 그 뒤 어느 코드도
 //  env 를 직접 읽지 않는다. ⚠ 자리는 여기여야 한다: 위 `boot/tenancy-env.js` 가 부팅 중에
@@ -145,7 +146,15 @@ console.log(`[boot] ${installTenantBinding()}`);
   const { memberAiConnectorsPolicy } = await import("./org/store/member-ai-connectors.js");
   //  #6266 — 플랜의 주간 컴퓨팅 크레딧(매니지드 · 계정 서버 판정).
   const { assertCloudCompute } = await import("./capabilities/delivery/plan-gate.js");
-  registerGatewayCapabilities({ materializeMemberGit, resolveGitSecret, leaseGitSecretForNode, memberAiConnectorsPolicy, assertCloudCompute,
+  //  #6704 — 쓰는 순간에 싣는다. 부팅 초반의 이 자리에서 이동 모듈을 미리 끌어오지 않는다.
+  const trackedSession = {
+    at: async (id: string) => (await import("./agent-runtime/execution-watch.js")).trackedAt(id),
+    movedTo: async (id: string) => (await import("./agent-runtime/execution-watch.js")).movedTo(id),
+    deliver: async (id: string, node: string) => (await import("./agent-runtime/box-live.js")).deliverQueued(id, { kind: "node", id: node }),
+    lost: async (id: string) => void await (await import("./agent-runtime/execution-watch.js")).promptForLost(id),
+    leaving: async (ids: string[]) => (await import("./agent-runtime/execution-watch.js")).leaving(ids),
+  };
+  registerGatewayCapabilities({ trackedSession, materializeMemberGit, resolveGitSecret, leaseGitSecretForNode, memberAiConnectorsPolicy, assertCloudCompute,
     mintAppToken, materializeAppAssets: materializeAppAssets as never,
     harnessSeat: { ensure: ensureHarnessSeat, drop: dropProbeSeat },
     outboxHost: { pick: sessionHostTargetFor, rpc: nodeRpc, defersHere: gatewayDefersHere },
@@ -209,6 +218,9 @@ app.get(photoRoute, agentPhoto);
 //  앱이 `Content-Type: application/json` 으로 JSON 파일을 올리면 전역 파서가 먼저 본문을 먹어 빈 파일이 된다(다른 업로드 입구는
 //  octet-stream 으로만 와서 이 일이 없었다). 인증 미들웨어 밖이다 — 토큰 서명이 자격이고, 판정은 쓰는 순간 다시 탄다(files/signed-routes).
 app.use("/api/files/s", fileUrlRouter(liveSignedRouteDeps));
+
+// 세션을 옮길 때의 작업 폴더(#6704 — /api/ui/transfer/files). 역시 전역 express.json() **이전**: PUT 본문이 그대로 파일 바이트다. 인증은 이동마다 새로 주는 표로 한다.
+registerTransferFiles(app);
 
 // 앱 서버의 쓰기 요청(#4485 앱 v2-6 — POST·PUT·PATCH·DELETE /api/app-front/server?path=…). 역시 전역 express.json() **이전**: 앱이 받는 본문은
 //  보낸 바이트 그대로여야 한다(JSON 이면 전역 파서가 먼저 먹는다). 문은 앞단 기계 헤더(x-lvly-app-front) — 사람 로그인을 타지 않는다(apps/app-front-routes.ts).
@@ -445,6 +457,8 @@ registerPreviewRoutes(app, verifier);
 //  «없는 칸» 으로 실패한다. 없으면 초대제 없이 돌다가 칸이 생기는 대로 스스로 켜진다. DB 가 느려도 부팅을 붙잡지 않는다(3초 상한).
 await Promise.race([ensureInviteOnlyColumn(), new Promise((r) => setTimeout(r, 3_000).unref?.())]).catch(() => undefined);
 
+// #6704 세션의 컴퓨터 옮기기 · 끊긴 컴퓨터 이어받기. 노드가 붙기 전에 이어야 첫 임대 갱신에 답한다.
+await import("./agent-runtime/execution-watch.js").then((m) => m.bindExecution()).catch((err) => logger.error({ err }, "[execution] 세션 이동을 잇지 못했다 — 옮기기와 이어받기는 닫혀 있다"));
 // #6667 메신저 대화 · 실행 — 신원 · 메신저 · 실행 코어를 잇는다. 요청을 받기 전에 한다(agent-runtime/connect.ts 머리말). 잇지 못해도 부팅은 간다 — 대화 방식만 닫혀 있고 종전 경로는 그대로다.
 await import("./agent-runtime/connect.js").then((m) => m.connectAgentRuntime()).catch((err) => logger.error({ err }, "[agent-runtime] 대화 · 실행을 잇지 못했다 — 대화 방식은 닫혀 있다"));
 

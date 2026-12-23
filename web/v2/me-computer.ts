@@ -422,8 +422,8 @@ export function computerPane(pane: (title: string, hint: string, ...kids: unknow
         btn('기록 보기', () => { void run('기록 보기', () => bridge!.logTail().then((t) => ({ ok: true, text: typeof t === 'string' ? t : '' })), (r) => show(r.text || '남은 기록이 없습니다.')); })),
       report);
 
-    //  AI 도구가 하나도 없는 컴퓨터에서는 따로 갖출 것이 없는 격리 실행을 먼저 보인다. 쓰던 도구가 있으면 그 연결이 먼저다.
-    const guestFirst = guest.usable() && !s.tools.some((t) => t.detected);
+    //  앱과 웹에서 여는 세션의 기본 자리라, 쓸 수 있는 컴퓨터면 격리 실행을 먼저 보인다.
+    const guestFirst = guest.usable();
     return [el('div', { class: 'v2mc-grp' }, el('div', { class: 'v2mc-grp-l', text: '이 PC 설정' }), ...(guestFirst ? [guest.node] : []), ...(head ? [head] : []),
       ...(s.workspaceLink === 'available' || boundElsewhere(s.gatewayUrl, location.origin)
         ? [] : [toolsSec, nodeSec, ...(controls ? [controls] : [])]), ...(guestFirst ? [] : [guest.node]), fixSec)];

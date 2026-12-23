@@ -1,6 +1,7 @@
 // 앱 알림 발송(#1891) — 판정(notify-policy, 순수)과 저장(org/store/app-notifications) 사이의 배선.
 //
 // 여기가 유일한 발송 관문이다. 앱이 직접 스토어를 부르지 않고 이 함수를 지나야 권한·정규화·중복 억제가 걸린다.
+import { logger } from "../log.js";
 import { getActiveGrant, getApp } from "../org/store/apps.js";
 import * as store from "../org/store/app-notifications.js";
 import { parseAppManifest } from "./manifest.js";
@@ -80,6 +81,16 @@ export async function notifyMember(input: {
   return sendNormalized(input.appId, input.memberId, norm.value, {
     kind: normalizeKind(input.kind), actor: normalizeActor(input.actor), now: input.now, cooldownMs: input.cooldownMs,
   });
+}
+
+/** 앱의 이름으로 이 워크스페이스의 관리자 모두에게 알린다(#6128). 한 사람에게 보내지 못해도 나머지에게는 보낸다. 던지지 않는다. */
+export async function notifyAdmins(input: { appId: string; title: string; body?: string; href?: string; dedupe_key: string; cooldownMs: number }): Promise<void> {
+  try {
+    const { listActiveAdminIds } = await import("../org/store/members.js");
+    for (const memberId of await listActiveAdminIds()) {
+      await notifyMember({ ...input, memberId }).catch((err) => logger.warn({ app: input.appId, err: (err as Error)?.message }, "[notify] 관리자 한 사람에게 알리지 못했다"));
+    }
+  } catch (err) { logger.warn({ app: input.appId, err: (err as Error)?.message }, "[notify] 관리자에게 알리지 못했다"); }
 }
 
 /**

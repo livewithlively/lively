@@ -29,7 +29,7 @@ const keep = (o) => { const c = cp.spawn(process.execPath, ["-e", "setInterval((
 const shell = cp.spawnSync("/bin/sh", ["-c", '"$0" -e "setInterval(() => {}, 1000)" > /dev/null 2>&1 & echo $!', process.execPath], { encoding: "utf8" }), left = keep({}), away = keep({ detached: true }), orphan = Number(shell.stdout);
 fs.writeFileSync(path.join(process.cwd(), "made-by-agent.txt"), "x");
 fs.writeFileSync(process.env.FAKE_RECORD, JSON.stringify({ token: process.env.CLAUDE_CODE_OAUTH_TOKEN ?? null, fd: fd ?? null, viaFd: fd ? fs.readFileSync(Number(fd), "utf8") : null, all: JSON.stringify(process.env).includes("SEAT-TOKEN"), childEnv: cp.execFileSync(process.execPath, ["-e", "console.log(JSON.stringify(process.env))"], { encoding: "utf8" }).includes("SEAT-TOKEN"),
-  cwd: process.cwd(), cfg, files: cfg ? walk(cfg) : [], plugin: pi > 0 ? walk(process.argv[pi + 1]) : [], pluginDir: pi > 0 ? process.argv[pi + 1] : "/없음", home: String(process.env.HOME).includes("lvly-job-test-") ? walk(process.env.HOME) : [], mcp: mi > 0 ? JSON.parse(fs.readFileSync(process.argv[mi + 1], "utf8")).mcpServers : null, left: [left, away, orphan], me: process.pid }));
+  cwd: process.cwd(), cfg, files: cfg ? walk(cfg) : [], talk: cfg ? walk(cfg).filter((f) => f.endsWith(".jsonl")).map((f) => fs.readFileSync(path.join(cfg, f), "utf8")).join("") : "", plugin: pi > 0 ? walk(process.argv[pi + 1]) : [], pluginDir: pi > 0 ? process.argv[pi + 1] : "/없음", home: String(process.env.HOME).includes("lvly-job-test-") ? walk(process.env.HOME) : [], mcp: mi > 0 ? JSON.parse(fs.readFileSync(process.argv[mi + 1], "utf8")).mcpServers : null, left: [left, away, orphan], me: process.pid }));
 const out = (o) => process.stdout.write(JSON.stringify(o) + "\\n");
 out({ type: "system", subtype: "init", session_id: "0a1b2c3d-0000-4000-8000-000000000001", model: "fake-model" });
 if (process.env.FAKE_MODE === "hang") setInterval(() => {}, 1000);
@@ -132,6 +132,15 @@ await t("컴퓨터 C6 앞 구간과 작업 폴더가 다르면 대화 기록을 
   const { rec } = await computerRun("c6", { extra }), now = rec.cwd.replace(/[^a-zA-Z0-9]/g, "-"); assert.deepEqual(rec.files.sort(), [`projects/${now}/${conv}.jsonl`, `projects/${now}/${conv}/tool-results/a.txt`].sort());
   const { rec: old } = await computerRun("c6b", { extra: { ...extra, computer: undefined, cwd: tmp } }); assert.ok(old.files.every((f: string) => f.startsWith("projects/-home-box-liv-box/")), JSON.stringify(old.files)); fs.rmSync(path.join(tmp, "made-by-agent.txt"), { force: true });
   for (const p of old.left as number[]) try { process.kill(p, "SIGKILL"); } catch { /* 이미 끝났다 */ }   // 컴퓨터를 쓰지 않는 작업은 남은 것을 거두지 않는다(종전 그대로) — 시험이 치운다
+});
+
+await t("컴퓨터 C6b 윈도우에서 하던 대화를 이어 열면 그 안의 경로도 이 컴퓨터의 것이 된다 — 폴더 이름과 구분자가 함께 바뀌고, 그 밖의 글은 그대로다 (#6706)", async () => {
+  const conv = "0a1b2c3d-0000-4000-8000-0000000000ab", cfg = "C:\\Users\\일 하나\\Temp\\lvly-job-old\\cfg", was = "C--work-agents-liv", saved = `${cfg}\\projects\\${was}\\${conv}\\tool-results\\a.txt`;
+  const talk = [{ type: "user", message: { role: "user", content: `C:\\work\\보고서.txt 를 고쳐 줘` } }, { type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "t", content: `Output has been saved to ${saved}.\n` }] } }].map((x) => JSON.stringify(x)).join("\n") + "\n";
+  const gz = zlib.gzipSync(Buffer.from(JSON.stringify({ v: 1, cfg, files: [{ p: `${was}/${conv}.jsonl`, d: Buffer.from(talk).toString("base64") }, { p: `${was}/${conv}/tool-results/a.txt`, d: Buffer.from("결과").toString("base64") }] }))).toString("base64");
+  const { rec } = await computerRun("c6win", { extra: { transcriptRawMax: 1_000_000, transcript: { conv, gz } } }), now = rec.cwd.replace(/[^a-zA-Z0-9]/g, "-"), rows = String(rec.talk).trim().split("\n").map((l) => JSON.parse(l));
+  assert.deepEqual(rec.files.sort(), [`projects/${now}/${conv}.jsonl`, `projects/${now}/${conv}/tool-results/a.txt`].sort());
+  assert.equal(rows[1].message.content[0].content, `Output has been saved to ${rec.cfg}/projects/${now}/${conv}/tool-results/a.txt.\n`); assert.equal(rows[0].message.content, "C:\\work\\보고서.txt 를 고쳐 줘");
 });
 
 await t("컴퓨터 C7 브라우저 — 이 컴퓨터에 있을 때만 붙고, 로그인은 그 에이전트의 폴더에 남는다 · 그 자리를 다른 작업이 쓰는 중이면 빈 자리로 연다 · 없으면 없이 돈다", async () => {

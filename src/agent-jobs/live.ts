@@ -106,9 +106,16 @@ async function agentJobMember(job: { id: number }): Promise<string | null> {
 
 /** 노드에 판을 띄우고 걷는 길 — 노드와의 연결은 이 게이트웨이 프로세스가 쥐고 있다(node/registry). */
 async function nodeLaunchDeps(): Promise<import("./launch-node.js").NodeLaunchDeps> {
-  const [{ nodeRpc }, { gatewayUrl }, { tenantSlug }] = await Promise.all([import("../node/registry.js"), import("../gateway-url.js"), import("../terminal/catalog.js")]);
+  const [{ nodeRpc, nodeOnline }, { gatewayUrl }, { tenantSlug }, { getNode }, guests] = await Promise.all([import("../node/registry.js"), import("../gateway-url.js"), import("../terminal/catalog.js"), import("../node/store.js"), import("../node/guest.js")]);
   return {
-    rpc: (n, op, args) => nodeRpc(n, op, args), gatewayUrl, workspace: () => tenantSlug(),
+    rpc: async (id, op, args) => {
+      const n = await getNode(id), g = guests.guestOf(n?.guest);
+      if (!g) return nodeRpc(id, op, args);
+      //  #6707 — 격리 실행은 쉬면 꺼져 있다. 띄울 때는 켜고, 걷을 때 꺼져 있으면 그 안의 작업도 이미 끝난 것이다. 컨테이너를 만드는 시간이 있어 더 기다린다.
+      if (op === "runJob") await guests.ensureGuestAwake(n);
+      else if (!nodeOnline(id) && guests.guestStopped(g)) return { ok: true };
+      return nodeRpc(id, op, args, 60_000);
+    }, gatewayUrl, workspace: () => tenantSlug(),
     refusal: async (job, nodeId, agentKey) => {
       const [{ itemsPool }, { accountOfJob }] = await Promise.all([import("../db/client.js"), import("../agent-runtime/job-executor.js")]);
       const a = (await itemsPool.query(`SELECT sponsor_member FROM agent WHERE key=$1`, [agentKey])).rows[0] as { sponsor_member?: string } | undefined;
@@ -116,11 +123,22 @@ async function nodeLaunchDeps(): Promise<import("./launch-node.js").NodeLaunchDe
     },
   };
 }
+/** 그 노드가 격리 실행이면 거기서 쓰는 에이전트의 폴더(node/guest-job 이 붙이는 자리와 같은 자로 구한다). 보통 노드면 null. */
+async function insideFolder(nodeId: string, job: { cwd: string }, agentKey: string): Promise<string | null> {
+  const [{ getNode }, { guestOf }, { agentFolder, agentOfFolder }] = await Promise.all([import("../node/store.js"), import("../node/guest.js"), import("./plan.js")]);
+  return guestOf((await getNode(nodeId))?.guest) ? agentFolder(agentKey, agentOfFolder(job.cwd)?.conversation ?? null) : null;
+}
 /** 이 에이전트의 일을 그 컴퓨터에서 돌려도 되나(launch-node.nodeRunRefusal 에 지금의 사실을 잇는다) — 접수할 때(agent-runtime)와 띄우기 직전이 같은 판정을 쓴다. */
 export async function nodeRefusalNow(nodeId: string, o: { sponsor: string | null; account: { kind: string; memberId?: string | null } }): Promise<string | null> {
   const [{ getNode }, { nodeRunRefusal }, { getMember }, { effectiveScopes }] = await Promise.all([import("../node/store.js"), import("./launch-node.js"), import("../org/store/members.js"), import("../auth/permissions.js")]);
   const n = (await getNode(nodeId)) ?? null, owner = n?.owner_member ? await getMember(n.owner_member) : null;
   return nodeRunRefusal(n, { ...o, ownerIsAdmin: !!owner && owner.state === "active" && effectiveScopes(owner).includes("admin") });
+}
+
+/** 도는 작업을 이 컴퓨터로 옮겨도 되나(#6704) — 띄우기 직전과 같은 판정이다. 안 되면 까닭. */
+export async function jobNodeRefusal(jobId: number, nodeId: string, agentKey: string): Promise<string | null> {
+  const job = await (await import("./store.js")).getAgentJob(jobId);
+  return job ? (await nodeLaunchDeps()).refusal(job, nodeId, agentKey) : "없는 작업입니다";
 }
 
 const LISTENING_SINCE = Date.now() - Math.round(process.uptime() * 1000);
@@ -141,6 +159,7 @@ export async function liveAgentJobDeps(): Promise<AgentJobDeps> {
   //  #5082 — 판을 세우고 걷는 자리(실행면): 매니지드는 브로커(launch.ts), 브로커 없는 박스는 박스 위(launch-host.ts) — surface.ts 가 고른다.
   const { jobSurface } = await import("./surface.js");
   const surface = await jobSurface();
+  const { runSaves } = await import("../agent-runtime/run-live.js");
   const pol = await import("../org/policies/agent-job-policy.js");
   const { currentTenant, withTenant } = await import("../org/tenant-context.js");
   const { tenantSlug } = await import("../terminal/catalog.js");
@@ -162,7 +181,11 @@ export async function liveAgentJobDeps(): Promise<AgentJobDeps> {
       const nodeId = await store.agentJobNode(Number(/^job-([0-9]+)-/.exec(sid)?.[1] ?? NaN));
       return nodeId ? (await import("./launch-node.js")).killNodeJob(sid, nodeId, await nodeLaunchDeps()) : surface.kill(sid);
     },
-    paneView: async (job) => ((await store.agentJobNode(job.id)) ? (await import("./launch-node.js")).nodePaneView(await nodeLaunchDeps()) : surface.paneView(job)),
+    paneView: async (job) => {
+      const nodeId = await store.agentJobNode(job.id);
+      if (!nodeId) return surface.paneView(job);
+      return (await import("./launch-node.js")).nodePaneView(await nodeLaunchDeps(), await insideFolder(nodeId, job, (await store.agentJobRecordAgent(job.id)) ?? ""));
+    },
     //  #5082 — 구독 작업의 기록 자리를 작업마다 덮는 실행면(도커)이면 그 대화를 묶음으로 잇는다(surface.subscriptionTranscripts).
     subscriptionTranscripts: surface.subscriptionTranscripts,
     assertJobAllowed: async (job) => {
@@ -252,6 +275,7 @@ export async function liveAgentJobDeps(): Promise<AgentJobDeps> {
       await jobReported(job, await live.agentRuntime(), await live.agentAccounts());
     },
     conversation: {
+      saves: runSaves,
       is: async (id) => (await store.agentJobRunSegment(id)) !== null,
       kit: async (id) => (await import("../agent-runtime/job-bridge.js")).conversationKit(id),
       tick: async (id, t) => { const [{ tickConversation }, live] = await Promise.all([import("../agent-runtime/job-bridge.js"), import("../agent-runtime/live.js")]); return tickConversation(id, t, await live.agentRuntime()); },

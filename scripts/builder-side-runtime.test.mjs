@@ -23,6 +23,7 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { dumpDom, findChrome } from "./headless-chrome.mjs";
+import { BUILDER_CSS, livelyAlias } from "./app-ui-load.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SRC_ROOT = process.env.SRC_ROOT ? path.resolve(process.env.SRC_ROOT) : ROOT;
@@ -32,8 +33,9 @@ const chrome = findChrome();
 if (!chrome) { console.log("skip  크롬을 못 찾아 건너뜁니다(CHROME_BIN 으로 지정) — 앱빌더 사이드바 런타임 검증 미실행"); process.exit(0); }
 const ESBUILD = path.join(ROOT, "node_modules/.bin/esbuild");
 if (!existsSync(ESBUILD)) { console.error("FAIL  esbuild 가 없다(node_modules/.bin/esbuild)"); process.exit(1); }
-const pack = (entry, name) => execFileSync(ESBUILD, [path.join(WEB, entry), "--bundle", "--format=iife", "--global-name=" + name, "--platform=browser",
-  "--define:import.meta.url=\"file:///x.js\"", "--log-level=error"], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }).replace(/<\/script/gi, "<\\/script");
+//  셸의 사이드바 틀(side.ts)에 앱빌더가 주는 줄(앱의 ui/side.ts)을 셸과 같은 길(hooks.appSide)로 물린다.
+const pack = (name) => execFileSync(ESBUILD, ["--bundle", "--format=iife", "--global-name=" + name, "--platform=browser", "--loader=ts", "--sourcefile=side-entry.ts",
+  "--define:import.meta.url=\"file:///x.js\"", "--log-level=error", ...livelyAlias(SRC_ROOT)], { cwd: WEB, input: "export * from './v2/side.ts'; export { builderSide } from '../apps/builtin/builder/ui/side.ts';", encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }).replace(/<\/script/gi, "<\\/script");
 const css = (...fs) => fs.map((f) => readFileSync(path.join(STYLES, f), "utf8")).join("\n").replace(/<\/style/gi, "<\\/style");
 
 async function PAGE_MAIN() {
@@ -63,7 +65,7 @@ async function PAGE_MAIN() {
   };
   let active = "builder";
   let owner = null;
-  const hooks = { section: () => "home", instances: () => [], navHost: () => null, railHidden: () => false };
+  const hooks = { section: () => "home", instances: () => [], navHost: () => null, railHidden: () => false, appSide: (id, redraw, d) => (id === "builder" ? Side.builderSide(redraw, d) : null) };
   const draw = async () => { Side.drawSide(host, data, () => active, owner ? { ...hooks, owner: () => owner } : hooks); await sleep(40); };
   const fixed = () => $$(".v2-kviews .v2-kview").map((a) => ({ n: txt($(".n", a)), cnt: txt($(".v2-cnt", a)), on: a.classList.contains("on"), href: a.getAttribute("href") }));
   const cards = () => $$(".v2-ksp").map((c) => ({ name: txt($(".v2-ksp-t .n", c)), n: txt($(".v2-ksp-h > .v2-cnt", c)), open: c.classList.contains("open"),
@@ -128,13 +130,13 @@ window.fetch = async (u) => {
   if (url.includes("/api/ui/me/whoami")) return j({ member_id: "${ME}", display_name: "원준" });
   return j({});
 };</script>`;
-const PAGE = `<!doctype html><html data-theme="light" lang="ko"><meta charset="utf-8"><style>${css("01-base.css", "40-v2.css", "47-v2-rail.css", "49-v2-ctx.css")}
+const PAGE = `<!doctype html><html data-theme="light" lang="ko"><meta charset="utf-8"><style>${css("01-base.css", "40-v2.css", "47-v2-rail.css", "49-v2-ctx.css", BUILDER_CSS)}
   html,body{margin:0} #v2-root{display:block} .v2-side{width:316px;height:800px}
 </style>
 <div id="v2-root"><nav class="v2-side stu-side" id="v2-side"><div class="stu-panel"><div class="stu-panel-tree" id="host"></div></div></nav></div>
 <pre id="out">PENDING</pre>
 ${FETCH}
-<script>${pack("v2/side.ts", "Side")}</script>
+<script>${pack("Side")}</script>
 <script>(${PAGE_MAIN.toString()})();</script>`;
 
 //  D9 — 앱 목록 요청이 처음엔 실패하고(500) 그다음엔 된다. 받아 둔 것이 없는 새 페이지여야 한다(모듈의 받아 둔 것은 페이지 수명).
@@ -146,7 +148,7 @@ async function PAGE_FAIL() {
   const host = document.getElementById("host");
   const txt = (n) => (n ? n.textContent.replace(/\s+/g, " ").trim() : null);
   const data = { projects: [], sessions: [], lists: [], folders: [], loadedAt: Date.now() };
-  const hooks = { section: () => "home", instances: () => [], navHost: () => null, railHidden: () => false };
+  const hooks = { section: () => "home", instances: () => [], navHost: () => null, railHidden: () => false, appSide: (id, redraw, d) => (id === "builder" ? Side.builderSide(redraw, d) : null) };
   history.replaceState(null, "", "#/builder");
   const draw = async () => { Side.drawSide(host, data, () => "builder", hooks); await sleep(80); };
   await draw(); await sleep(80);

@@ -6,7 +6,6 @@
 //  소비 파일은 종전대로 './core.js' 에서 받는다(core 의 배럴 재수출).
 import { el } from './dom.js';
 import { api } from './net.js';
-import { hexToHsv } from './icon-color.js';
 
 // ── 아바타(프로필 원형) — 셀프 업로드 이미지가 있으면 그걸, 없으면 이름 이니셜+결정적 색상. ──
 //  구 projects 계열의 동명 헬퍼(web/projects/files.ts)와 **바이트 동일한 사본**이었다 → R29b 에서 이 한 벌로
@@ -29,14 +28,10 @@ function avatarHue(seed: string): number {
 function avatarColor(seed: string): string {
   return 'hsl(' + avatarHue(seed) + ', 50%, 60%)';
 }
+//  얼굴 색은 그 사람의 것이다 — 폭 · 기기와 무관하게 같다(#6761). 폰의 민트 강조색(50-mobile.css)은 조작부에만 쓴다.
+//   종전엔 폰에서 파란 계열 얼굴을 민트로 바꿔 칠해, 같은 사람이 컴퓨터와 휴대폰에서 다른 색으로 보였다.
 function paintAvatarColor(wrap: HTMLElement, seed: string, custom: unknown): void {
-  const chosen = typeof custom === 'string' && /^#[0-9a-fA-F]{6}$/.test(custom) ? custom : null;
-  const hue = avatarHue(seed);
-  const tint = chosen ? hexToHsv(chosen) : { h: hue, s: .5 };
-  const blue = !!tint && tint.h >= 183 && tint.h <= 251 && tint.s >= .26;
-  const color = chosen ?? 'hsl(' + hue + ', 50%, 60%)';
-  wrap.classList.toggle('pava-mint-on-phone', blue);
-  wrap.style.background = blue ? 'var(--phone-mint-pigment, ' + color + ')' : color;
+  wrap.style.background = typeof custom === 'string' && /^#[0-9a-fA-F]{6}$/.test(custom) ? custom : avatarColor(seed);
 }
 // 원형 아바타 element. avatar(data URL)면 <img>, 없으면 색상+글자. cls 로 크기 변형(topbar-ava 등).
 //  opts.char/opts.color — 프로필 설정의 커스텀 글자·배경색(이미지 없을 때만). 없으면 이름 이니셜 + id 해시색 폴백.
@@ -66,13 +61,18 @@ function loadPeopleAvatars() {
 }
 // 프로필 저장 등으로 한 사람 아바타가 바뀌면 즉시 맵 갱신(다음 렌더부터 반영).
 function setPersonAvatar(id, m) { if (id) _peopleAvatars[String(id)] = Object.assign({}, _peopleAvatars[String(id)], m || {}); }
+/** 명부가 아는 얼굴 필드(사진 · 글자 · 색) — 명부에 없으면 null. 내 프로필을 다른 기기에서 바꿨을 때 state.me 를 맞추는 데 쓴다(#6761). */
+function personAvatarFields(id: string): { avatar: string | null; avatar_char: string | null; avatar_color: string | null } | null {
+  const m = _peopleAvatars[String(id)];
+  return m ? { avatar: m.avatar ?? null, avatar_char: m.avatar_char ?? null, avatar_color: m.avatar_color ?? null } : null;
+}
 function paintFace(wrap, id, name) {
   const m = _peopleAvatars[String(id)] || {};
   const nm = m.display_name || name || id || '';
   wrap.title = nm;
   // 얼굴 내용(텍스트·이미지)만 교체하고 뱃지 등 다른 자식(요소)은 보존 — self-heal 재칠 시 뱃지 안 지워지게.
   Array.from(wrap.childNodes).forEach((n: any) => { if (n.nodeType === 3 || (n.nodeType === 1 && n.tagName === 'IMG')) wrap.removeChild(n); });
-  if (m.avatar) { wrap.style.background = ''; wrap.classList.remove('pava-mint-on-phone'); wrap.insertBefore(el('img', { src: m.avatar, alt: '' }), wrap.firstChild); }
+  if (m.avatar) { wrap.style.background = ''; wrap.insertBefore(el('img', { src: m.avatar, alt: '' }), wrap.firstChild); }
   else {
     const ch = m.avatar_char != null ? String(m.avatar_char).trim() : '';
     paintAvatarColor(wrap, id || nm, m.avatar_color);
@@ -147,6 +147,7 @@ export {
   loadPeopleAvatars,
   onPeopleChanged,
   peopleFaces,
+  personAvatarFields,
   refreshPeopleAvatars,
   personDisplayName,
   personFace,

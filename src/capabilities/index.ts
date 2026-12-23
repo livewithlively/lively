@@ -109,6 +109,7 @@ import { recordCapabilities } from "./record.js";   // #5827 에이전트 기록
 import { recordSwitchCapabilities } from "./record-switch.js";   // #5827 에이전트 기록의 워크스페이스 스위치(관리자 · REST 만)
 import { teamOnboardingCapabilities } from "./team-onboarding.js";   // #6584 팀 랜딩 온보딩 도구(계정 서버의 표시가 켜진 워크스페이스의 관리자 · 한 번)
 import { recordRunCapabilities } from "./record-run.js";
+import { runPlaceCapabilities } from "./run-place.js";   // #6704 에이전트의 실행이 도는 컴퓨터(run_place · run_move)
 import { runsCapabilities } from "./runs.js";   // #6667 어느 길로 맡겼든 실행을 같은 말로 보고 멈춘다(run_list · run_get · run_start · run_say · run_cancel)
 import { appCallCapabilities } from "./app-call.js";   // #6667 앱이 다른 앱의 공개 기능을 부른다(app_call · app_call_get) · 무엇이 열려 있나(app_functions)
 import { conversationAskCapabilities } from "./conversation-ask.js";   // #6667 도는 에이전트가 대화의 사람에게 고르기를 묻는다(실행 토큰만)
@@ -230,6 +231,7 @@ const all: Capability[] = [
   ...headlessLoginCapabilities,  // #5965 me_headless_login — 자료 정리 승인(사람 없이 도는 AI 작업의 자격). 화면 REST 와 같은 서비스(terminal/headless-login-service.ts).
   ...recordSwitchCapabilities, // #5827 에이전트 기록 켜기/끄기 — 워크스페이스 스위치(기본 꺼짐). scope=admin · REST 만(/api/ui/org/agent-record). 꺼진 워크스페이스에서는 아래 기록 능력이 404 다.
   ...teamOnboardingCapabilities, // #6584 org_team_onboarding_run — 팀 랜딩(lvly.io/team)으로 가입한 워크스페이스에서만: 에이전트 스위치 · 기본 팀 에이전트 · 슬랙 다리 · 첫 인사를 차례로. scope=admin · 표시가 없으면 거절(도구 목록에도 없다).
+  ...runPlaceCapabilities, // #6704 run_place · run_move
   ...runsCapabilities, // #6667 run_list · run_get · run_start · run_say · run_cancel — 길마다 있던 기능을 그 사람의 자격으로 부른다
   ...appCallCapabilities, // #6667 app_call · app_call_get(앱의 자격만) · app_functions
   ...conversationAskCapabilities, // #6667 conversation_ask — 실행 토큰만 · 사람의 세션 목록에는 싣지 않는다(boot/mcp-transport)

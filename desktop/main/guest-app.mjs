@@ -5,7 +5,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameS
 import { join } from "node:path";
 import { createGuest } from "./guest.mjs";
 import { readRelease } from "./guest-policy.mjs";
-import { enableSpec, folderErrorText, folderSpec, lanSpec, parseFolderId, parseHarnesses, parseOn, platformSpec, quitSpec, removeSpec, toolSpec, trayLine } from "./guest-bridge.mjs";
+import { enableSpec, folderErrorText, folderSpec, lanSpec, parseFolderId, parseAccounts, parseHarnesses, parseOn, platformSpec, quitSpec, removeSpec, toolSpec, trayLine } from "./guest-bridge.mjs";
 
 const RUNNER = { darwin: "lively-guest-mac", win32: "lively-guest-win.exe" };
 
@@ -21,6 +21,8 @@ export function runnerPath({ platform, source, dir }) {
   } catch { return source; }   // 백신이 새 파일을 잡고 있는 때가 있다. 앱이 뜨는 길이라 여기서 멈추지 않고, 이번에는 앱 폴더의 것을 쓴다
 }
 const ELSEWHERE = "이 컴퓨터의 격리 실행이 다른 워크스페이스의 작업을 하고 있습니다. 그 작업이 끝나면 이 워크스페이스에서 쓸 수 있습니다.";
+/** 준비하겠느냐는 창이 이보다 빨리 닫혔으면 사람이 읽고 답한 것이 아니다(창이 숨어 있었거나, 쓰던 글의 엔터가 눌렀다). 웹(me-guest)과 같은 값이다. */
+const GLANCE_MS = 700;
 const readJson = (f) => { try { return JSON.parse(readFileSync(f, "utf8")); } catch { return null; } };
 
 /**
@@ -40,7 +42,7 @@ export function createGuestApp(o) {
     if (!r.ok) throw Object.assign(Error(j.error || `http ${r.status}`), { status: r.status });
     return j;
   }
-  const guest = createGuest({ dir: o.dir, runner: runnerPath({ platform: o.platform, source: o.source, dir: o.dir }), release, api, platform: o.platform, arch: o.arch,
+  const guest = createGuest({ dir: o.dir, runner: runnerPath({ platform: o.platform, source: o.source, dir: o.dir }), release, api, platform: o.platform, arch: o.arch, diskFree: o.diskFree,
     deviceName: o.hostname, hostNode: o.hostNode, log: o.log, request, run: o.run, kernel: o.kernel, edition: o.version, onChange: () => o.changed(view()), onFirstReady: () => o.prepared?.(), onRestart: () => o.restart?.() });
   function state() { return { ...guest.state(), available: !!release && existsSync(o.source) }; }
   /** 창은 다른 워크스페이스로 옮겨갔는데 게스트는 앞 워크스페이스의 작업을 하고 있다. 작업이 끝나면 따라온다(guest setAccount). */
@@ -108,13 +110,17 @@ export function createGuestApp(o) {
   }
   const actions = {
     async enable(arg) {
-      const s = state(), harnesses = parseHarnesses(arg, s.harnesses.map((h) => h.id));
+      const s = state(), known = s.harnesses.map((h) => h.id), harnesses = parseHarnesses(arg, known), accounts = parseAccounts(arg, known);
       if (!harnesses) return no("요청을 읽지 못했습니다.");
       if (!s.available || s.state === "unsupported") return no(s.text || "이 컴퓨터에서는 쓸 수 없습니다.");
       if (!guest.account()) return no("워크스페이스에 로그인한 뒤 다시 시도해 주세요.");
-      if (!(await o.confirm(enableSpec({ state: s, harnesses, platform: o.platform, autolaunch: o.autolaunch() !== false })))) return cancelled();
+      const asked = Date.now();
+      if (!(await o.confirm(enableSpec({ state: s, harnesses, accounts, platform: o.platform, autolaunch: o.autolaunch() !== false, direct: !!o.hostNode?.() })))) {
+        if (Date.now() - asked >= GLANCE_MS) guest.later();
+        return cancelled();
+      }
       if (o.autolaunch() === false) await o.setAutolaunch(true).catch(() => {});
-      const job = guest.enable(harnesses); later(job, "준비");   // 오래 걸린다. 화면은 상태 알림으로 따라온다
+      const job = guest.enable(harnesses, accounts); later(job, "준비");   // 오래 걸린다. 화면은 상태 알림으로 따라온다
       if (s.reason !== "platform-off") return yes();
       await job.catch(() => {});   // 윈도우 기능이 꺼져 있으면 준비는 거기서 바로 멈춘다. 이어서 승인을 받는다(무엇을 켜는지는 방금 창에서 말했다)
       return askPlatform();
@@ -124,6 +130,8 @@ export function createGuestApp(o) {
       return await o.confirm(platformSpec()) ? askPlatform() : cancelled();
     },
     async tool(arg) { const ids = parseHarnesses(arg, state().harnesses.map((h) => h.id)); if (ids?.length !== 1) return no("요청을 읽지 못했습니다."); return await install(ids[0]) ? yes() : cancelled(); },
+    /** 화면이 알려 온, 사람이 연결한 AI 계정. 준비한 뒤에 연결한 계정의 도구를 받는다. 받는다는 말은 준비하기 창에서 했다. */
+    async accounts(arg) { const s = state(); if (s.enabled) guest.follow(parseAccounts(arg, s.harnesses.map((h) => h.id)) ?? []); return yes(); },
     async disable() { await guest.disable(); return yes(); },
     async resume() { if (!state().prepared) return no("먼저 준비해 주세요."); later(guest.enable(), "켜기"); return yes(); },
     async remove() {

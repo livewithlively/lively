@@ -5,7 +5,7 @@ import type { AgentJobRow } from "./store.js";
 import type { PaneView } from "./surface.js";
 import { JobLaunchError } from "./launch.js";
 import { JOB_SESSION_ID_RE, agentOfFolder } from "./plan.js";
-import { JOB_DIR_PLACEHOLDER } from "./runner.js";
+import { JOB_DIR_PLACEHOLDER, RUNNER_GATEWAY_URL } from "./runner.js";
 import { nodeOpenTo, type NodeAccessFacts } from "../node/node-access.js";
 
 export interface NodeLaunchDeps {
@@ -38,7 +38,9 @@ export async function launchNodeJob(job: AgentJobRow, bootSecret: string, o: { n
   return { container: `${o.nodeId}:${sid}` };
 }
 export const killNodeJob = async (sessionId: string, nodeId: string, d: Pick<NodeLaunchDeps, "rpc">): Promise<void> => { await d.rpc(nodeId, "stopJob", { sessionId }); };
-export async function nodePaneView(d: Pick<NodeLaunchDeps, "gatewayUrl">): Promise<PaneView> {
+/** 판이 보는 자리. inside(내 컴퓨터의 격리 실행 #6707)면 중앙의 작업 컨테이너와 같다: 에이전트의 폴더에서, 컨테이너 안의 주소로 말한다. */
+export async function nodePaneView(d: Pick<NodeLaunchDeps, "gatewayUrl">, inside: string | null = null): Promise<PaneView> {
+  if (inside) return { cwd: inside, gateway: RUNNER_GATEWAY_URL, workspace: null };
   const gateway = await d.gatewayUrl();
   if (!gateway) throw new Error("게이트웨이의 바깥 주소를 모릅니다");
   return { cwd: JOB_DIR_PLACEHOLDER, gateway: gateway.replace(/\/+$/, ""), workspace: null };
