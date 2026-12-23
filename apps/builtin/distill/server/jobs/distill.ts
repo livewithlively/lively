@@ -402,13 +402,14 @@ const restingNote = (a: { name: string }): string => `증류를 맡은 에이전
 //   자료 12건이 방치된 채 초록불이 켜져 있었다(실측). 0 이 «없다» 인지 «못 봤다» 인지 구분되지 않으면
 //   그건 상태 표시가 아니다.
 async function idleSummary(considered: number, extra: Record<string, unknown>): Promise<{ status: string; summary: unknown }> {
-  let undistilled = 0;
+  let undistilled = 0, settling = 0;
   try { const { countUndistilled } = await import("../distill/distiller.js"); undistilled = await countUndistilled(null); }
   catch { /* 못 세면 아래에서 -1 로 «못 셌다» 를 말한다 */ undistilled = -1; }
   if (undistilled === 0) return { status: "ok", summary: { skipped: "미증류 자료 없음", undistilled: 0, distillers: considered, ...extra } };
   if (undistilled < 0) {
     return { status: "error", summary: { error: "미증류 자료 수를 세지 못했습니다 — «없음» 인지 «못 봄» 인지 구분할 수 없어 정상으로 보고하지 않습니다.", distillers: considered, ...extra } };
   }
+  settling = await (await import("../distill/distiller.js")).countSettling(null).catch(() => 0);   // 못 세면 까닭을 덜 말할 뿐이다
   //  남아 있는데 배치가 안 나왔다 = 켜진 레인들이 이미 판정했고 처리 중이라는 뜻이다(방치는 위에서 폴백이 가져간다).
   //  «없음» 이라고 말하지 않는다 — 몇 건이 어디에 있는지 그대로 적는다.
   const failed = Array.isArray(extra.lane_errors) ? extra.lane_errors.length : 0;
@@ -416,8 +417,8 @@ async function idleSummary(considered: number, extra: Record<string, unknown>): 
     skipped: failed
       ? `업무 ${failed}개 배치 준비 실패 — 나머지 업무는 새로 낼 배치 없음`
       : typeof extra.lively_waiting === "string" ? `라이블리 AI가 맡은 업무는 쉬는 중 — ${extra.lively_waiting.replace(/\.$/, "")}. 다른 업무는 새로 낼 배치 없음`   // 판정한 것이 아니라 기다리는 것이다(#6128)
-      : "켜진 증류 업무가 이미 판정함(처리 중) — 새로 낼 배치 없음",
-    undistilled, stranded: 0, distillers: considered, ...extra } };
+      : `켜진 증류 업무가 이미 판정함(처리 중) — 새로 낼 배치 없음${settling ? `. 고친 지 한 시간이 안 된 파일 ${settling}건은 아직 고르지 않음` : ""}`,   // #6131
+    undistilled, ...(settling ? { settling } : {}), stranded: 0, distillers: considered, ...extra } };
 }
 
 // 증류 잡 id 전부(꺼진 잡 포함 — 꺼도 이미 나간 배치는 돈다). 못 읽으면 빈 목록 — 자기 표식만 보는 종전 가드로 돌아간다.
