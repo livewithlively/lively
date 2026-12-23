@@ -54,7 +54,7 @@ eq(rowsOf([choice(MAC, "맥북", here)], { place: MAC, name: "맥북", guard: { 
   "지금 이 세션 자리 · 연결 끊김", "A3 지금 컴퓨터가 끊겼으면 그 사실도 적는다");
 for (const [why, tag] of [
   ["offline", "꺼져 있음"], ["connecting", "연결 중"], ["update", "라이블리 앱 업데이트 필요"], ["harness", "이 AI 가 없음"], ["login", "AI 로그인 필요"],
-  ["harness-unsupported", "이 AI 는 아직 지원하지 않음"], ["cpus", "CPU 부족"], ["memory", "메모리 부족"], ["tools", "필요한 도구가 없음"],
+  ["harness-unsupported", "이 AI 는 아직 지원하지 않음"], ["too-long", "대화가 너무 김"], ["cpus", "CPU 부족"], ["memory", "메모리 부족"], ["tools", "필요한 도구가 없음"],
   ["os", "운영체제가 다름"], ["not-isolated", "분리된 실행 공간이 없음"],
   ["brand-new-reason", "지금은 고를 수 없음"], ["constructor", "지금은 고를 수 없음"], [null, "지금은 고를 수 없음"],
 ]) {
@@ -90,6 +90,7 @@ for (const [held, text] of [
   [{ code: "jobs", detail: { jobs: [] } }, "AI가 켜 둔 작업이 끝나면 맥북에서 이어가요."],
   [{ code: "jobs" }, "AI가 켜 둔 작업이 끝나면 맥북에서 이어가요."],
   [{ code: "unreachable" }, "지금은 중앙 컴퓨터에서 응답이 없어요."],
+  [{ code: "too-long" }, "대화가 너무 길어 컴퓨터를 바꿀 수 없어요."],
   [{ code: "files", detail: { code: "network" } }, "작업한 파일을 저장하지 못해 다시 시도하고 있어요."],
   [{ code: "files", detail: { code: "too-large", path: "모델/data" } }, "모델/data 저장소가 너무 커서 컴퓨터를 바꿀 수 없어요."],
   [{ code: "files", detail: { code: "too-large" } }, "프로젝트 폴더가 너무 커서 컴퓨터를 바꿀 수 없어요."],
