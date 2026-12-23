@@ -6,11 +6,13 @@
 //   ③ 개인·공유 폴더의 파일도 프로젝트 파일과 같은 규칙으로 보관된다 — 되살리는 길은 그 폴더의 것.
 //   ④ 사이드바 「휴지통 N」 = 휴지통 화면 네 탭의 합.
 //   ⑤ 주입 섹션 삭제는 지식 휴지통에 선다(«휴지통에서 되살릴 수 있어요» 가 참이 된다).
-//  잣대(값)는 web/lib/trash-tabs.ts, 배선(W*)은 «그 잣대를 화면·서버가 실제로 쓴다» 를 소스로 확인한다.
+//  잣대(값)는 web/lib/trash-badge.ts 와 apps/builtin/trash/ui/tabs.ts, 배선(W*)은 «그 잣대를 화면·서버가 실제로 쓴다» 를 소스로 확인한다.
 import { strict as assert } from "node:assert";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { NO_PROJECT_NAME } from "../public/app/lib/proj-none.js";
+import { loadAppModule } from "./app-ui-load.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const read = (p) => readFileSync(join(root, p), "utf8");
@@ -18,9 +20,9 @@ let pass = 0;
 const ok = (cond, what) => { assert.ok(cond, what); pass++; };
 const eq = (got, want, what) => { assert.deepEqual(got, want, what); pass++; };
 
-const {
-  trashBadgeN, extraCountsOf, fileTrashRootOf, fileTrashUrl, srcItems, knowItems, auditProjItems,
-} = await import(join(root, "public/app/lib/trash-tabs.js"));
+const { trashBadgeN } = await import(new URL("../public/app/lib/trash-badge.js", import.meta.url));
+const { extraCountsOf, fileTrashRootOf, fileTrashUrl, srcItems, knowItems, auditProjItems } =
+  await loadAppModule("apps/builtin/trash/ui/tabs.ts", { "@lively/shell": `export const NO_PROJECT_NAME = ${JSON.stringify(NO_PROJECT_NAME)}` });
 
 // ── 배지 (B1~B5) ───────────────────────────────────────────────────────────
 eq(trashBadgeN(3, null), 3, "B1 서버 몫을 아직 모르면 아는 절반만 — 배지를 비우지도, 모르는 것을 더하지도 않는다");
@@ -64,7 +66,7 @@ const walk = (dir) => readdirSync(join(root, dir)).flatMap((n) => {
   const p = dir + "/" + n;
   return statSync(join(root, p)).isDirectory() ? walk(p) : p.endsWith(".ts") ? [p] : [];
 });
-const webFiles = walk("web");
+const webFiles = [...walk("web"), ...walk("apps/builtin")];
 ok(webFiles.length > 200, "W0 웹 소스를 실제로 훑었다(경로가 죽으면 아래 단언이 빈손으로 통과한다)");
 
 //  W1 — 세션 DELETE 는 전부 reclaim. 같은 줄에 없으면 앞 10줄 안의 쿼리 조립(q = '?reclaim=1' + …)을 본다.
@@ -81,11 +83,11 @@ ok(webFiles.length > 200, "W0 웹 소스를 실제로 훑었다(경로가 죽으
   ok(seen >= 4, `W1a 세션 DELETE 호출을 실제로 찾았다(${seen}건) — 찾는 눈이 살아 있다`);
   eq(bare, [], "W1 ★세션 DELETE 는 전부 reclaim=1 — 되살리기 좌표까지 그 자리에서 지우는 호출이 없다");
 }
-//  W2 — 세션 기록 완전 삭제는 휴지통 화면에서만. 예외 하나 — 앱빌더 「지우기」(web/v2/builder.ts)는 두 번 눌러 확인받고 앱빌딩 세션을 완전 삭제한다
+//  W2 — 세션 기록 완전 삭제는 휴지통 화면에서만. 예외 하나 — 앱빌더 「지우기」(apps/builtin/builder/ui/app.ts)는 두 번 눌러 확인받고 앱빌딩 세션을 완전 삭제한다
 //   (원준 2026-10-28 «지우기를 누르면 휴지통으로 옮기는게 아니라 실제로 어디에서도 이게 다 지워지게» — 지난 세션 · 휴지통에 두면 「만들던 앱」 에 다시 섰다, #4632).
 {
   const users = webFiles.filter((f) => f !== "web/session-actions.ts" && /\b(purgeSessionRecord|confirmSessionPurge|confirmSessionPurgeMany|confirmSessionPurgeLocal)\(/.test(read(f)));
-  eq(users.sort(), ["web/v2/bins.ts", "web/v2/builder.ts"], "W2 ★세션 완전 삭제를 부르는 화면은 휴지통과 앱빌더 「지우기」 둘 — [⋯] 창·세션 이력 앱은 휴지통으로 보낸다");
+  eq(users.sort(), ["apps/builtin/builder/ui/app.ts", "apps/builtin/trash/ui/app.ts"], "W2 ★세션 완전 삭제를 부르는 화면은 휴지통과 앱빌더 「지우기」 둘 — [⋯] 창·세션 이력 앱은 휴지통으로 보낸다");
   const sess = read("web/sessions.ts"), chat = read("web/session-chat.ts");
   ok(/sessionTrashOp\('trash', \[s\.session_id\]\)/.test(sess) && /sessionTrashOp\('trash', \[sid\]\)/.test(sess) && /sessionTrashOp\('trash', sessionNames\(/.test(chat), "W2b 그 두 화면은 휴지통 표식만 붙인다");
   ok(!/api\([^)]*\/api\/ui\/v6\/sessions\/[^)]*method: 'DELETE'/.test(sess + chat), "W2c 세션 기록 DELETE 를 직접 쏘지도 않는다");
@@ -94,7 +96,7 @@ ok(webFiles.length > 200, "W0 웹 소스를 실제로 훑었다(경로가 죽으
 {
   const hard = webFiles.filter((f) => /\/api\/ui\/v6\/projects\/'\s*\+[^;\n]*\+\s*'\/delete'/.test(read(f)));
   eq(hard, [], "W3 ★웹 어디서도 프로젝트 하드 삭제(/projects/:id/delete)를 부르지 않는다");
-  const callers = ["web/projects/rows.ts", "web/projects/selection.ts", "web/projects/detail-sections.ts", "web/dash/widget-projects.ts", "web/v2/proj-settings.ts", "web/v2/bins.ts"];
+  const callers = ["web/projects/rows.ts", "web/projects/selection.ts", "web/projects/detail-sections.ts", "web/dash/widget-projects.ts", "web/v2/proj-settings.ts", "apps/builtin/archive/ui/app.ts"];
   eq(callers.filter((f) => !/trashProjectFlow\(|trashProjectsFlow\(/.test(read(f))), [], "W3b 프로젝트를 지우던 여섯 입구가 전부 공용 휴지통 흐름을 탄다");
   ok(/fetchProjectTrashPreview\(/.test(read("web/session-actions.ts")) && !/liveN: 0, othersLive: 0/.test(read("web/v2/proj-settings.ts")), "W3c 확인창은 서버가 센 세션 수로 말한다 — 0 을 박아 두지 않는다");
   //  주석을 걷고 본다 — 이 파일은 «종전엔 deleteProject 였다» 고 이력을 적어 둔다(주석에 남은 이름에 걸리면 거짓 빨강이다).
@@ -155,8 +157,8 @@ ok(webFiles.length > 200, "W0 웹 소스를 실제로 훑었다(경로가 죽으
   //  #5568 — 발치 도크는 걷었다(휴지통은 앱이 됐다). 숫자를 그리는 자리는 트리 행 하나다.
   ok((side.match(/trashBadgeN\(/g) || []).length === 1 && (side.match(/, trashExtraCounts\(\)\)/g) || []).length === 1, "W10 ★트리 행이 네 탭의 합을 그린다(발치 도크는 #5568 에서 걷었다)");
   ok(/watchTrashCounts\(redraw\)/.test(side), "W10b 서버 몫이 도착하면 다시 그린다");
-  const bins = read("web/v2/bins.ts");
-  ok(/if \(!filesFailed\) setTrashCounts\(extraCountsOf\(extras\.deleted, extras\.files\)\)/.test(bins) && /invalidateTrashCounts\(\)/.test(bins), "W10c 휴지통 화면이 제 목록으로 센 값을 배지에 준다 — 파일 목록을 못 받았으면 주지 않는다");
+  const trash = read("apps/builtin/trash/ui/app.ts");
+  ok(/if \(!filesFailed\) setTrashCounts\(extraCountsOf\(extras\.deleted, extras\.files\)\)/.test(trash) && /invalidateTrashCounts\(\)/.test(trash), "W10c 휴지통 화면이 제 목록으로 센 값을 배지에 준다 — 파일 목록을 못 받았으면 주지 않는다");
 }
 //  W12 — 클래식 다섯 화면이 공용 흐름을 탄다.
 {

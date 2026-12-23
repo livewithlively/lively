@@ -35,7 +35,7 @@
      (.v2-aside — 칸 셸은 맥락을 곁칸에 두므로 늘 비어 있다)은 서랍으로 서지 않는다(안 그러면 빈 흰 판이 곁칸을 덮는다). */
   /* 닫힌 동안에도 제자리(화면 오른쪽 밖)에 서 있다가 밀려 들어온다(안 12) — 종전엔 display:none ↔ flex 라 전환을 걸 수 없었다.
      자리(top · width …)는 닫힌 상태 선택자에 둔다: .m-aside 에만 두면 닫히는 도중에 크기가 바뀐다.
-     시험 세션(.v2-try — 곁칸을 세션 아래에 쌓아 늘 보인다, 40-v2.css)은 서랍이 아니라서 뺀다(:where 라 특이도는 그대로). */
+     시험 세션(.v2-try — 곁칸을 세션 아래에 쌓아 늘 보인다, 앱빌더의 builder.css)은 서랍이 아니라서 뺀다(:where 라 특이도는 그대로). */
   #v2-root .v2-main .pn-pane[data-zone="side"]:not(:where(.v2-try *)) { display: flex; position: fixed; top: 0; right: 0; bottom: 0; z-index: 40;
     width: min(92vw, 420px); border-left: 1px solid var(--line); background: var(--bg);
     transform: translateX(100%); visibility: hidden; transition: transform var(--dur-4) var(--ease-sheet), visibility 0s linear var(--dur-4); touch-action: pan-y; }
@@ -99,16 +99,11 @@
   }
   /* iOS 기본 단추 글자색과 CSS 변수를 쓰는 단추가 같은 민트 축을 따른다. */
   :where(button.btn, a[href]:not([class])) { color: var(--phone-mint-ink); }
-  .shx-tab.on .shx-ic,
-  .v2-srl-src.ai .v2-srl-sic { color: var(--phone-mint-pigment); }
-  .v2-srl-row.sel::before { background: var(--phone-mint-stroke); }
-  .v2-sa-gh.rel-invited .pill,
-  .v2-srl-ext.img,
-  .v2-srl-more .btn {
+  .shx-tab.on .shx-ic { color: var(--phone-mint-pigment); }
+  .v2-sa-gh.rel-invited .pill {
     background: var(--phone-mint-badge);
     color: var(--ink);
   }
-  .v2-srl-more .btn:hover { background: var(--phone-mint-soft); }
   .pava-mint-on-phone { color: var(--phone-mint-on-fill); }
   .livc-tui { --phone-chat-ink: var(--phone-mint-light-ink); }
   .livc-tui[data-tui-scheme="dark"] { --phone-chat-ink: var(--phone-mint-dark-ink); }
@@ -422,8 +417,6 @@
   .v2-bin-row .p { max-width: 100%; }
   .v2-bin-tbl { overflow-x: hidden; }
   .v2-bin-tools { flex-wrap: wrap; }
-  /* 자료 — 목록 위·원문 아래(48-v2-sources.css)는 그대로, 목록 높이만 조금 더. */
-  .v2-srl { max-height: 46%; }
 
   /* ── 6. 프로젝트·세션 화면(칸 셸) ─────────────────────────────────────── */
   /* 문패 — 한 줄에 이름(줄임) · 오른쪽에 [＋][ⓘ] 아이콘. 좌표·상태는 이름 아래 한 줄. */
@@ -737,6 +730,7 @@
   .sc-wrap > .sc-head > .sc-head-r { flex: none; gap: 2px; padding: 1px 3px; }
   /* 떠 있는 단추가 가리는 자리 — 이어서 여는 중 같은 안내 줄은 그 아래로 내린다. */
   .sc-wrap > .sc-wait { margin-top: calc(56px + env(safe-area-inset-top, 0px)); }
+  .sc-wrap > .sc-wait:not([hidden]) ~ .sc-wait { margin-top: 0; }  /* 줄이 둘이면 위의 것만 머리줄을 비켜난다 */
   /* #4940 — 터미널을 볼 때 머리줄 아래로 옮긴 리브 물음 카드도 같은 이유로 내린다(바로 위 안내 줄이 보이면 그 줄이 이미 내려 준다). */
   .sc-wrap > .sc-wait[hidden] + .sc-liv-askdock:not(:empty) { margin-top: calc(56px + env(safe-area-inset-top, 0px)); }
   .sc-wrap .sc-titlebox { min-width: 0; flex: 0 1 auto; }
@@ -1152,7 +1146,6 @@
   .pn-ctx-i .pn-ctx-chev { grid-column: 3; grid-row: 1; }
   .v2-inbox .v2-now-h > .v2-k { font-family: inherit; font-size: 15px; line-height: 21px; letter-spacing: 0; text-transform: none; }
   .hlayer-head > .hint-i { width: 44px; height: 44px; }
-  :root[data-theme="light"] .v2-trash-seg.lv-selection-motion > .v2-trash-segb.on { color: var(--ink); }
 }
 /* ── #6565 휴대폰 공유 창(/ui/?share=1 · web/v2/share-sheet.ts) ─────────────────────────────────────────────
    아이폰 공유 확장 · 안드로이드 공유 받기가 띄우는 한 장 — 홈의 시키는 칸만 담는다. 셸 그리드(레일 · 사이드바 · 곁칸)를 쓰지 않는다.

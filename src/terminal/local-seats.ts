@@ -17,7 +17,9 @@ export interface SeatLimits { memMb?: number; extraMb?: number; heldMb?: number 
 export interface SeatReservation { id: string; attempt: string; expiresAt: number; cpus: number; memMb: number; requestMb: number }
 export type ReserveReply =
   | { ok: true; at: number; reservation: SeatReservation }
-  | { ok: false; at: number; code: "capacity" | "limit" | "conflict"; reason?: string; available?: { cpus: number; memMb: number } };
+  | { ok: false; at: number; code: "capacity" | "limit" | "conflict"; reason?: string; available?: { cpus: number; memMb: number };
+      /** 상한을 걸 수 없는 자리의 «여유 부족»은 짐작이다. 새 세션을 띄울 때도 막지 않으므로, 메모리를 따로 청하지 않았으면 예약 없이 띄워도 된다. */
+      soft?: true };
 /** 그 자리가 지금 받을 수 있는 양. 하네스와 도구, 바깥 운영체제는 부르는 쪽이 안다. */
 export interface SeatCapabilities {
   v: 1; at: number; state: "ready"; reason: null; os: NodeJS.Platform; isolated: boolean; features: string[];
@@ -100,7 +102,7 @@ export async function reserveSeat(q: { attempt: string; session: string; need: S
   const free = Math.max(0, freeRaw - HOST_RESERVE_MB - activeNative(at).reduce((n, s) => n + s.requestMb, 0)), requestMb = memMb || PLAIN_SEAT_MB;
   const available = { cpus: d.cores, memMb: free };
   if (cpus > d.cores || memMb > d.totalMb - HOST_RESERVE_MB) return { ok: false, at, code: "limit", available };
-  if (requestMb > free) return { ok: false, at, code: "capacity", reason: "node-memory", available };
+  if (requestMb > free) return { ok: false, at, code: "capacity", reason: "node-memory", available, ...(memMb ? {} : { soft: true as const }) };
   const id = `rs.native.${randomUUID().replaceAll("-", "")}`;
   native.set(id, { id, attempt: q.attempt, session: q.session, expiresAt, cpus, memMb, requestMb });
   return { ok: true, at, reservation: { id, attempt: q.attempt, expiresAt, cpus, memMb, requestMb } };
@@ -120,6 +122,14 @@ export function takeNativeSeat(seat: { reservation: string; attempt: string }, s
   if (!mine || mine.taken || mine.attempt !== seat.attempt || mine.session !== session) throw new Error("예약한 자리가 없습니다. 다시 예약하세요");
   mine.taken = true;
   mine.expiresAt = nowMs + SETTLE_MS;
+}
+
+/** exec@1의 자원 연산. 노드 에이전트와 중앙 자리가 같은 자리에서 부른다. */
+export function seatOp(op: "capabilities" | "reserve" | "release", a: Record<string, unknown>): Promise<unknown> {
+  const limits = a.limits as SeatLimits | undefined;
+  if (op === "capabilities") return seatCapabilities({ limits });
+  if (op === "release") return releaseSeat({ attempt: String(a.attempt), reservation: String(a.reservation) });
+  return reserveSeat({ attempt: String(a.attempt), session: String(a.session), need: (a.need ?? {}) as SeatNeed, ttlMs: Number(a.ttlMs) || undefined, limits });
 }
 
 // ── 컨테이너로 뜬 세션의 실행권 ── 브로커가 없는 자리면 null이다.

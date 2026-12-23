@@ -459,7 +459,7 @@ button.v2-wspop-row { padding: 8px; gap: 12px; }
 .v2-ptl-lock { width: 12px; height: 12px; flex: none; fill: none; stroke: var(--muted-2); stroke-width: 2; stroke-linejoin: round; }
 .v2-ptl--none { color: var(--muted); }
 
-/* ── [AI 세션] 구역 — 프로젝트 리스트 + 가운데 전체 목록 (#4158, web/v2/side.ts renderSessions · bins.ts renderSessAll) ──
+/* ── [AI 세션] 구역 — 프로젝트 리스트 + 가운데 전체 목록 (#4158, web/v2/side.ts renderSessions · sess-all-screen.ts) ──
    사이드바 줄은 [프로젝트] 구역의 리스트 줄(.v2-wcat.v2-ptl)을 그대로 입는다 — 다만 주소를 바꾸지 않는 **거르개**라 단추라서
    단추 기본 모양만 걷는다. 가운데 표는 「지난 세션」 원장 표(.v2-bin-tbl, 40-v2.css) 그대로이고, 줄 전체가 누르는 자리다. */
 .v2-sproj { width: 100%; border: 0; background: none; font-family: inherit; text-align: left; cursor: pointer; }
@@ -765,14 +765,6 @@ button.v2-wspop-row { padding: 8px; gap: 12px; }
 /* 빈 묶음 한 줄 · «묶음을 정해 주세요» 카드는 이름을 한 단계 흐리게(#1631 그대로). */
 .v2-ksp-empty { margin: 0; padding: 4px 8px 6px; font-size: 11.5px; color: var(--muted); white-space: normal; }
 .v2-ksp-fix .v2-ksp-t .n { color: var(--muted); }
-/* #4632 [앱빌더] 사이드바(side.ts renderBuilderSection) — 위키 · 분류체계와 같은 부품. 「새 앱 만들기」 줄만 앱빌더 색(보라)으로 한 단계 세운다(앱빌더의 첫 단추와 같은 색).
-   만들던 앱 줄의 수 자리에는 짧은 단계(「③ 시안」)가 선다 — 숫자 붓(고정폭)이 아니라 글 붓으로. */
-.v2-kview.v2-bld-new { color: var(--purple-text, #5B3FD0); font-weight: 700; }
-.v2-kview.v2-bld-new .v2-ptl-ic { stroke: var(--purple, #7B61E0); }
-.v2-kview.v2-bld-new:hover, .v2-kview.v2-bld-new.on { background: color-mix(in srgb, var(--purple, #7B61E0) 9%, transparent); }
-.v2-kcat .v2-bld-st { font-family: inherit; font-size: 11.5px; color: var(--muted); white-space: nowrap; }
-.v2-kcat.on .v2-bld-st { color: var(--ink); }
-.v2-bld-shelf .v2-kcat .n { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .v2-app-foot { gap: 2px; }
 /* 앱 사이드바의 발치(side.ts appFoot, #4632) — 그 앱의 문 · 업데이트 알림 · 레일을 숨겼을 때의 [앱] · [나] 만 선다. 다 숨었거나 없으면 줄(위 선 · 여백)도 안 선다. */
 .v2-app-foot:not(:has(> :not([hidden]))) { display: none; }
@@ -1167,3 +1159,16 @@ button.v2-kedit { border: 0; background: none; font-family: inherit; line-height
   font-family: var(--mono, ui-monospace, monospace); font-size: 11px; font-weight: 500; line-height: 16px; letter-spacing: .02em; }
 .v2-tip-d { font-weight: 400; opacity: .78; white-space: normal; line-height: 1.4; }
 @media (prefers-reduced-motion: reduce) { .v2-tip { transition: none; transform: none; } }
+
+/* ── 나무 행(#2423) — 자료 앱의 첫 판이 정한 값. 지금은 프로젝트 나무의 세션 줄(40-v2.css .v2-ss-row)이 이 값으로 선다 ── */
+/*  .v2-ss 는 .v2-app-list(구역 목록과 같은 스크롤 그릇)에 얹히는 부가 클래스다 — 배경·패딩·스크롤은 그릇 소관. */
+.v2-ss-sec { padding: 12px 0 3px 8px; font-size: 11px; font-weight: 700; color: var(--muted-head); }
+.v2-ss .v2-ss-sec:first-child { padding-top: 4px; }
+.v2-ss-row { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 0 8px; border-radius: 8px; font-size: 13px; color: var(--ink); text-decoration: none; }
+.v2-ss-row:hover { background: var(--bg); }
+.v2-ss-row .ic { display: grid; place-items: center; width: 16px; color: var(--muted-head); flex: none; }
+.v2-ss-row .nm { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.v2-ss-row .n { margin-left: auto; font-size: 11.5px; color: var(--muted-3); font-variant-numeric: tabular-nums; flex: none; }
+.v2-ss-row.on { background: var(--surface); box-shadow: inset 0 0 0 1px var(--line-net); font-weight: 600; }
+.v2-ss-row.on .ic { color: var(--blue); }
+.v2-ss-row.child { min-height: 28px; margin-left: 24px; font-size: 12.5px; color: var(--ink-sub); }

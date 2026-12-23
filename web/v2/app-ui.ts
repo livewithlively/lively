@@ -150,7 +150,7 @@ export interface AppUiMountOpts {
   /** #4592 앱 만들기 — 띄우는 쪽이 앱 문서에 함께 넣는 스크립트(찍어서 의견의 탐침). 셸 코드만 넘긴다(앱이 주는 것이 아니다). */
   extraScript?: string;
 }
-// ── #4632 앱빌더 「③ 시안 확인 · 고치기」 가 **진짜 화면**(세션 곁칸 · 앱 화면) 위에 코멘트 층을 띄운다(app-review.ts) — 그 층이 이 프레임을 찾고(data-app-id),
+// ── #4632 앱빌더 「③ 시안 확인 · 고치기」 가 **진짜 화면**(세션 곁칸 · 앱 화면) 위에 코멘트 층을 띄운다(apps/builtin/builder/ui/review.ts) — 그 층이 이 프레임을 찾고(data-app-id),
 //   찍은 자리의 요소를 묻고(탐침 PROBE_JS — 검토 중인 앱의 문서에만 넣는다), 새 판이 오면 다시 띄운다(reloadAppFrames). 셸 코드만 넘긴다(앱이 주는 것이 아니다).
 const reviewProbe = new Set<string>();
 const liveFrames = new Map<string, Set<AppUiFrame>>();

@@ -41,7 +41,7 @@ const work = (text, deps = {}) => {
 
 test("R1 예약이 없으면 wake 없음 · cron 0 · 셈을 믿는다", () => {
   const w = work(call("tu0", "Read", { file_path: "/x" }) + res("tu0", "내용"));
-  assert.deepEqual(w, { bg: 0, wakeMs: null, cron: 0, sched: true });
+  assert.deepEqual(w, { bg: 0, waits: false, wakeMs: null, cron: 0, sched: true });
 });
 test("R2 깨움 하나 — 결과의 scheduledFor 가 다음 깨움", () => {
   assert.equal(work(wake("tw1", 1200, T0 + 1_200_000)).wakeMs, T0 + 1_200_000);

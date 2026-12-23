@@ -11,7 +11,7 @@
 import { anchoredPopover, api, el, toast } from '../core.js';
 import { icon } from './icons.js';
 import { rememberCreated } from './created-cache.js';
-import { nodeUsable, resolveNodeDefault, type RunNode } from './run-prefs.js';
+import { nodeLabel, nodesInOrder, nodeUsable, resolveNodeDefault, type RunNode } from './run-prefs.js';
 
 /** 복제 수단이 실증된 AI(서버 catalog 의 Harness.forkArgv 와 같은 목록 — 서버가 최종 판정한다). */
 const FORKABLE = new Set(['claude', 'codex']);
@@ -50,7 +50,7 @@ export function forkNodeUsable(n: RunNode, harness: string): boolean {
  */
 export function forkPlaceDefault(f: { nodes: RunNode[]; source: string; mine: boolean; pref: string; harness: string }): string {
   if (f.mine && (f.source === '' || f.nodes.some((n) => n.id === f.source && forkNodeUsable(n, f.harness)))) return f.source;
-  const d = resolveNodeDefault(f.nodes, f.pref);
+  const d = resolveNodeDefault(f.nodes, f.pref, { ai: f.harness, central: null });
   const n = d ? f.nodes.find((x) => x.id === d) : null;
   return n && forkNodeUsable(n, f.harness) ? d : '';
 }
@@ -61,9 +61,9 @@ export function forkPlaceOptions(nodes: RunNode[], harness: string, source: stri
   const here = (id: string) => (id === source ? ' · 원래 자리' : '');
   return [
     { v: '', t: '중앙 컴퓨터' + here(''), off: false },
-    ...nodes.map((n) => ({
+    ...nodesInOrder(nodes).map((n) => ({
       v: n.id,
-      t: '🖥 ' + (n.name || n.id) + (n.shared ? ' (공유)' : '') + here(n.id)
+      t: '🖥 ' + nodeLabel(nodes, n) + (n.shared ? ' (공유)' : '') + here(n.id)
         + (!n.online ? ' (지금 꺼짐)' : !forkNodeUsable(n, harness) ? ' (이 AI 를 못 찾음)' : ''),
       off: !forkNodeUsable(n, harness),
     })),

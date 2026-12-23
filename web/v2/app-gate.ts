@@ -97,14 +97,10 @@ export const AG_COPY = {
   //  (#6584 원준 2026-12-21 «디자인팀 시작 저게 뭐야 · 쓸데없는 말 말고 앱을 왜 받아야 하는지 이해시키는 장면») 받기 얼굴의 제목과 까닭 세 가지.
   //  (원준 2026-12-22 «글이 너무 많다 · 책 쓰냐 · 누구 맘대로 ○○ 워크스페이스래») 제목 하나 · 한 줄 · 짧은 낱말 셋. 워크스페이스 이름은 싣지 않는다.
   //  (원준 2026-12-23 «전체적으로 슬랙을 리브가 조작하는 것처럼 나와 있다 · 슬랙은 우리가 직접 기본 브라우저 열어서 한다») 리브가 대신 누른다는 말을 걷는다. 사람이 평소 브라우저에서 두 번 허용한다.
-  getWhyT: '앱에서 리브를 슬랙에 초대해요',
-  getWhyS: '앱을 받아 열면 바로 이어서 진행해요.',
-  //  (원준 2026-12-22 «중요한 내용을 저렇게 대충 적어 놓으면 어떡해») 낱말 토막이 아니라 줄마다 온전한 한 문장. 덧붙이는 설명 문단은 두지 않는다.
-  getWhy: [
-    ['hand', '내가 누를 것은 허용 두 번이에요', 'AI 계정과 슬랙을 평소 쓰는 브라우저에서 허용해요.'],
-    ['lock', '비밀번호는 내 브라우저에만 넣어요', '리브도 라이블리도 볼 수 없어요.'],
-    ['app', '처음 연결은 앱에서만 할 수 있어요', '앱이 브라우저를 열어 주고, 허용하면 이어서 진행해요.'],
-  ] as ReadonlyArray<readonly [string, string, string]>,
+  //  (원준 2026-12-23 «말이 너무 많다 · 뭘 원하는지 요청이 명확하게 · 뭘 허용하는지 적어라») 부탁 하나와 앱에서 할 일 두 가지만. 회색 설명은 없다. 계정 서버의 앱 받기 화면(lvly-cloud getapptour.ts WHY)과 같은 글이다.
+  getWhyT: '리브를 슬랙에 초대하려면 앱을 설치해 주세요',
+  getWhyRowsT: '앱에서 할 일',
+  getWhy: [[['claude', 'codex'], 'Claude나 ChatGPT에 로그인'], [['slack'], '슬랙에 Lively 앱 추가']] as ReadonlyArray<readonly [readonly string[], string]>,
   getNoDevice: 'Mac 또는 Windows 컴퓨터에서 이 주소를 열어 앱을 설치합니다.',
   getHave: '이미 설치했나요? ', getOpen: '앱 열기', getCant: '설치할 수 없나요? ', getWeb: '브라우저에서 사용',
   recvTitle: '앱을 내려받는 중',
@@ -353,7 +349,7 @@ const TOUR: ReadonlyArray<{ key: string; t: readonly [string, string, string]; s
   { key: 'multi', t: ['다른 AI는 혼자 쓰고, 리브는 ', '팀이 함께', ' 써요'], s: '리브 하나를 팀 모두가 불러요. 답은 채널에 남아요.' },
   { key: 'memory', t: ['우리 팀이 나눈 대화를 ', '다 알아', '요'], s: '지난주에 정한 것을 물으면 그 대화를 찾아 답해요.' },
   { key: 'sub', t: ['쓰던 ', 'Claude나 ChatGPT', '로 생각해요'], s: '이미 있는 구독 계정으로 한 번만 로그인하면 돼요.' },
-  { key: 'setup', t: ['설정은 ', '허용 두 번', '이면 끝나요'], s: '평소 쓰는 브라우저에서 AI 계정과 슬랙을 허용해요. 첫 인사는 리브가 해요.' },
+  { key: 'setup', t: ['슬랙에 ', 'Lively 앱을 추가', '하면 시작해요'], s: '추가하면 리브가 DM으로 먼저 인사해요.' },
 ];
 const TOUR_EVERY_MS = 6000;
 const TOUR_COPY = { go: '계속', again: '처음부터 보기' };
@@ -669,9 +665,10 @@ export function startAppGate(o: AppGateOpts): { destroy(): void } | null {
     //  (#6584) 워크스페이스 이름 타일 + «○○ 시작» 대신 리브 얼굴과 앱을 받아야 하는 까닭 세 가지를 보인다. 받을 수 없는 기기에서는 종전 한 줄(getNoDevice)을 그대로 둔다.
     const face = el('img', { class: 'apg-liv', src: 'media/liv-mascot.webp', alt: '', width: '96', height: '96', draggable: 'false' }) as HTMLImageElement;
     face.onerror = () => { face.replaceWith(tile()); };
-    const why = el('ul', { class: 'apg-why' }, ...AG_COPY.getWhy.map(([ic, t, sub]) =>
-      el('li', {}, el('i', { class: 'apg-why-ic', 'data-ic': ic, 'aria-hidden': 'true' }), el('span', {}, el('b', { text: t }), el('small', { text: sub }))))) as HTMLElement;
-    return [face, title(AG_COPY.getWhyT), can ? line('apg-body', AG_COPY.getWhyS) : say, can ? why : null, el('div', { class: 'apg-acts' }, get) as HTMLElement, alt, missLine()].filter(Boolean) as HTMLElement[];
+    const logo = (k: string): HTMLElement => { const n = el('span', { class: 'apg-why-lg' }) as HTMLElement; if (k === 'slack') n.append(svcLogo('slack') as Node); else n.innerHTML = AI_LOGO[k] ?? ''; return n; };
+    const why = el('div', { class: 'apg-whyb' }, el('p', { class: 'apg-why-t', text: AG_COPY.getWhyRowsT }), el('ul', { class: 'apg-why' }, ...AG_COPY.getWhy.map(([ics, t]) =>
+      el('li', {}, el('i', { class: 'apg-why-ics', 'aria-hidden': 'true' }, ...ics.map(logo)), el('b', { text: t }))))) as HTMLElement;
+    return [face, title(AG_COPY.getWhyT), can ? null : say, can ? why : null, el('div', { class: 'apg-acts' }, get) as HTMLElement, alt, missLine()].filter(Boolean) as HTMLElement[];
   }
 
   /* ── 받는 중 ── */
