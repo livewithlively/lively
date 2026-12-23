@@ -52,7 +52,7 @@ test("★ privateVisibleSql 은 별칭 없는 뿌리 id 를 거절한다", () =>
 });
 
 test("소스 어디에도 projectVisPredicate 에 맨 컬럼 이름을 넘기는 자리가 없다", () => {
-  const bad = server().filter((p) => /projectVisPredicate\((\s*"[a-z_]+"\s*,|[^,]+,\s*"[a-z_]+"\s*,)/.test(readFileSync(p, "utf8")));
+  const bad = server().filter((p) => /projectVisPredicate\((\s*["'][a-z_]+["']\s*,|[^,]+,\s*["'][a-z_]+["']\s*,)/.test(readFileSync(p, "utf8")));
   assert.deepEqual(bad, []);
 });
 
