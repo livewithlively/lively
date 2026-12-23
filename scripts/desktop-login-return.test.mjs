@@ -36,7 +36,7 @@ if (typeof R.desktopLoginPending === "function") {
 }
 
 const P = await load("public/app/lib/vault-sync-plan.js");
-const gate = read("src/vault/gate.ts");
+const gate = read("apps/builtin/passwords/server/gate.ts");
 const human = /export const HUMAN_ONLY =\s*"([^"]+)"/.exec(gate)?.[1] ?? "";
 const reg = /export const REGISTER_NEEDS_SESSION =\s*"([^"]+)"/.exec(gate)?.[1] ?? "";
 ok(!!human && !!reg && typeof P.friendlyVaultError === "function", "W3 전제 — 서버 문구 둘 · 판정 모듈", P.__err);

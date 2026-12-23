@@ -82,7 +82,7 @@ export async function syncWith<T extends { meta: MetaLike; sig: string }>(
 }
 
 /**
- * (#6211) 토큰으로만 로그인한 데스크톱 앱 — 서버는 그 앱의 [암호 관리] 요청을 사람의 것으로 받지 않는다(src/vault/gate.ts HUMAN_ONLY ·
+ * (#6211) 토큰으로만 로그인한 데스크톱 앱 — 서버는 그 앱의 [암호 관리] 요청을 사람의 것으로 받지 않는다(apps/builtin/passwords/server/gate.ts HUMAN_ONLY ·
  *  REGISTER_NEEDS_SESSION). 새 컴퓨터 연결은 사람이 웹에 로그인한 화면(쿠키 세션)에서만 되고, 토큰 이름표는 사람의 증거가 아니기 때문이다
  *  (AI 가 제 토큰으로 기기 로그인 토큰을 만들 수 있다 — 격리 리뷰 2026-12-05). 맥미니 앱이 바로 이 경우였다(2026-12-14 실측 — 앱 창의
  *  기본 세션에 lively_sess 쿠키가 없고 ~/.lively/token 으로 들어와 있었다). 서버 문구는 AI 를 막는 말이라 사람에게는 할 일을 말한다.

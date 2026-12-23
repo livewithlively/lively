@@ -14,7 +14,7 @@
 //   오른쪽 = 고른 로그인(읽기) — 로그인 정보 카드 · AI 사용 권한(Aside Vault 처럼 로그인마다) · 최근 AI 사용 · 메모.
 //            [고치기] · [새 로그인] 은 같은 자리에서 양식으로 바뀐다(창을 띄우지 않는다).
 //  말: 칸 → 로그인 · 일회용 번호 씨앗 → 2단계 인증 키 · 기기 → 연결된 컴퓨터 · AI 규칙 → AI 사용 권한.
-//  ⚠ 모든 요청은 사람 문(src/vault/gate.ts)을 지난다 — 웹 로그인 세션이거나, 등록된 이 컴퓨터의 서명(x-lively-vault-sig)이 실린 것만.
+//  ⚠ 모든 요청은 사람 문(apps/builtin/passwords/server/gate.ts)을 지난다 — 웹 로그인 세션이거나, 등록된 이 컴퓨터의 서명(x-lively-vault-sig)이 실린 것만.
 //   데스크톱 앱이면 화면이 메인에 서명을 받아 싣는다(vapi). 서명 열쇠는 메인 밖으로 나오지 않는다.
 import { api, el, featureOn, loadPeopleAvatars, personDisplayName, personFace, relTime, replaceKids, secretInput, toast } from '../core.js';
 import { confirmDialog, copyText } from '../ui-primitives.js';
@@ -52,7 +52,7 @@ const POLICY_HELP: Record<Policy, string> = {
 const FIELD_LABEL: Record<Field, string> = { username: '아이디', password: '비밀번호', otp: '2단계 인증 번호' };
 const OUTCOME_LABEL: Record<string, string> = { sent: '보냄', filled: '넣음', declined: '거절함', refused: '막힘', failed: '실패' };
 const OUTCOME_TONE: Record<string, string> = { sent: 'wait', filled: 'ok', declined: 'bad', refused: 'bad', failed: 'bad' };
-/** 서버가 기록에 남기는 이유 코드(src/capabilities/vault.ts) — 데스크톱 앱이 남기는 이유는 이미 문장이다. */
+/** 서버가 기록에 남기는 이유 코드(apps/builtin/passwords/server/tools.ts) — 데스크톱 앱이 남기는 이유는 이미 문장이다. */
 const REASON_LABEL: Record<string, string> = { policy_never: '«쓰지 않음» 으로 막아 둔 로그인입니다.', no_device: '연결된 컴퓨터가 없어 넣지 못했습니다.' };
 
 /** 이 화면이 라이블리 데스크톱 앱 안인가 — 다리 객체가 있으면 앱이다(판이 낡아 browserVault 가 없어도). */

@@ -1,5 +1,5 @@
 // 암호 관리(#5918) — **개인 로그인은 이 컴퓨터에만**의 서버 쪽 PG 통합 테스트. 실제 Postgres 필요(기본 npm test 체인 밖 — CI pg 잡이 자동 수집).
-//    npm run build && ITEMS_DATABASE_URL=postgres://postgres:test@localhost:5432/lively_test node src/vault/vault-local.pg-test.mjs
+//    npm run build && ITEMS_DATABASE_URL=postgres://postgres:test@localhost:5432/lively_test node apps/builtin/passwords/server/vault-local.pg-test.mjs
 //
 //  순수 규칙(서명 · 모양 · 사이트 · 넣기 판정 · 컴퓨터 파일)은 scripts/vault-local.test.mjs. 여기는 SQL 이 실제로 그렇게 착지하는지.
 //   E5 이미 있는 id — 같은 사람 · 같은 컴퓨터는 고침 / 다른 사람 · 서버 보관 · 다른 컴퓨터는 충돌 / 무덤표는 충돌 · 동시에 두 번 올려도 하나
@@ -9,8 +9,6 @@
 //   I4 메타는 그 사람의 끊기지 않은 그 컴퓨터 서명일 때만(/local-items 403) · I8 지운 칸은 /local-items 로 되살아나지 않는다
 import pg from "pg";
 import express from "express";
-import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 
 const BASE = process.env.ITEMS_DATABASE_URL;
 if (!BASE) { console.error("ITEMS_DATABASE_URL(슈퍼유저 DSN)이 필요합니다"); process.exit(2); }
@@ -26,8 +24,7 @@ delete process.env.LIVELY_APP_DB_ROLE;
 //  팀 공용(서버 보관) 칸을 하나 만들어 비교한다 — CI 의 pg 잡에는 시크릿 키가 없으니 이 시험만의 키를 둔다.
 if (!process.env.CONNECTOR_SECRET_KEY) process.env.CONNECTOR_SECRET_KEY = (await import("node:crypto")).randomBytes(32).toString("hex");
 
-const root = join(fileURLToPath(new URL(".", import.meta.url)), "../..");
-const D = join(root, "dist");
+const ROOT = new URL("../../../../", import.meta.url).href, D = `${ROOT}dist`;
 let pass = 0, fail = 0;
 const ok = (cond, name, detail) => {
   if (cond) { pass++; console.log(`ok    ${name}`); } else { fail++; console.log(`FAIL  ${name}${detail === undefined ? "" : " " + JSON.stringify(detail)}`); }
@@ -38,11 +35,12 @@ try {
   const { initAllSchemas } = await import(`${D}/boot/schemas.js`);
   await initAllSchemas({ quiet: true });
   const { itemsPool } = await import(`${D}/db/client.js`);
-  const S = await import(`${D}/vault/store.js`);
+  const S = await import(`${D}/builtin-apps/passwords/server/store.js`);
   const { setVaultEnabled } = await import(`${D}/vault/enabled.js`);
-  const { registerVaultRoutes } = await import(`${D}/vault/routes.js`);
-  const L = await import(join(root, "desktop/main/vault-local.mjs"));
-  const DV = await import(join(root, "desktop/main/vault-device.mjs"));
+  const { mountAppBodies, mountAppRoutes } = await import(`${D}/apps/builtin-routes.js`);
+  const { askApp, loadBuiltinServers } = await import(`${D}/apps/builtin-servers.js`);
+  const L = await import(`${ROOT}desktop/main/vault-local.mjs`);
+  const DV = await import(`${ROOT}desktop/main/vault-device.mjs`);
   await setVaultEnabled(true, "pg-test", "test");
 
   const memIo = () => { let f = null; return { read: () => f, write: (s) => { f = s; }, encrypt: (s) => Buffer.from(s), decrypt: (b) => b.toString(), available: () => true }; };
@@ -104,8 +102,10 @@ try {
 
   // ── E8 · I4 routes ──
   const app = express();
-  app.use(express.json({ limit: "1mb" }));
-  registerVaultRoutes(app, [], (req) => (req.headers["x-test-user"] ? { userId: String(req.headers["x-test-user"]), tokenSource: "session" } : undefined));
+  const servers = await loadBuiltinServers();
+  mountAppBodies(app, servers);
+  app.use(express.json({ limit: "1mb" }));   // 게이트웨이의 전역 상한과 같다
+  mountAppRoutes(app, servers, { auth: () => [], user: (req) => (req.headers["x-test-user"] ? { userId: String(req.headers["x-test-user"]), tokenSource: "session" } : undefined) });
   server = await new Promise((r) => { const s = app.listen(0, "127.0.0.1", () => r(s)); });
   const GW = `http://127.0.0.1:${server.address().port}`;
   const call = async (path, body, user = "alice") => {
@@ -161,6 +161,14 @@ try {
   await S.revokeDevice("alice", (await S.deviceByKey("alice", idB.key_id)).id, "alice");
   const fromRevoked = await call("/api/ui/vault/local-items", signed(meta(uuid(), { key_id: idB.key_id }), keysB));
   ok(fromRevoked.status === 403, "I4 연결을 끊은 컴퓨터의 메타는 403", fromRevoked);
+
+  // ── 다른 자리가 묻는 것: 이 주소의 로그인이 있나(사람에게 화면을 넘긴 뒤의 저장 안내) ──
+  const savedFor = (member, url) => askApp("loginSavedFor", { member, url });
+  ok((await savedFor("alice", "https://github.com/login")) === true, "Q1 컴퓨터에만 둔 로그인도 «있다»");
+  ok((await savedFor("alice", "https://github.com.evil.io/")) === false && (await savedFor("alice", "https://gitlab.com/")) === false, "Q1 다른 사이트는 «없다»");
+  ok((await savedFor("bob", "https://github.com/login")) === false, "Q1 남의 로그인은 세지 않는다");
+  await setVaultEnabled(false, "pg-test", "test");
+  ok((await savedFor("alice", "https://github.com/login")) === null, "Q1 끈 워크스페이스는 모름(null)");
 } catch (e) {
   fail++;
   console.log("FAIL  (예외)", e?.stack || e);

@@ -1,8 +1,8 @@
 // 암호 관리(#5918) — **공유 그룹**의 서버 쪽 PG 통합 테스트. 실제 Postgres 필요(기본 npm test 체인 밖 — CI pg 잡이 자동 수집).
-//    npm run build && ITEMS_DATABASE_URL=postgres://postgres:test@localhost:5432/lively_test node src/vault/vault-groups.pg-test.mjs
+//    npm run build && ITEMS_DATABASE_URL=postgres://postgres:test@localhost:5432/lively_test node apps/builtin/passwords/server/vault-groups.pg-test.mjs
 //
 //  원준 2026-12-06 «누구 맘대로 근로팀 금고라고 돼있어?» — 공유는 사람이 직접 만든 그룹으로만. 조직 팀에서 저절로 생기지 않는다.
-//  순수 판정(이름 · 사람 목록 · scope)은 src/vault/vault.test.ts P11–P13. 여기는 SQL · 길이 실제로 그렇게 착지하는지.
+//  순수 판정(이름 · 사람 목록 · scope)은 vault.test.ts P11–P13. 여기는 SQL · 길이 실제로 그렇게 착지하는지.
 //   G1 만들기 — 만든 사람은 늘 든다 · 없는 사람 · AI 구성원 · 비활성 구성원은 400
 //   G2 보이기 — 든 사람의 /state 에만 그룹이 있다
 //   G3 그룹 칸 — 든 사람은 보고 값을 열고, 안 든 사람에게는 없는 것(404)
@@ -13,8 +13,6 @@
 //   G9 옛 팀 공유 칸 → 공유 그룹으로 옮기기(그 팀 사람만 · /state 의 legacy_teams · 옮길 것이 없으면 409 이고 그룹도 안 생긴다)
 import pg from "pg";
 import express from "express";
-import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 
 const BASE = process.env.ITEMS_DATABASE_URL;
 if (!BASE) { console.error("ITEMS_DATABASE_URL(슈퍼유저 DSN)이 필요합니다"); process.exit(2); }
@@ -30,8 +28,7 @@ delete process.env.LIVELY_APP_DB_ROLE;
 //  그룹 칸은 서버 보관(secret-box) — CI 의 pg 잡에는 시크릿 키가 없으니 이 시험만의 키를 둔다.
 if (!process.env.CONNECTOR_SECRET_KEY) process.env.CONNECTOR_SECRET_KEY = (await import("node:crypto")).randomBytes(32).toString("hex");
 
-const root = join(fileURLToPath(new URL(".", import.meta.url)), "../..");
-const D = join(root, "dist");
+const ROOT = new URL("../../../../", import.meta.url).href, D = `${ROOT}dist`;
 let pass = 0, fail = 0;
 const ok = (cond, name, detail) => {
   if (cond) { pass++; console.log(`ok    ${name}`); } else { fail++; console.log(`FAIL  ${name}${detail === undefined ? "" : " " + JSON.stringify(detail)}`); }
@@ -42,9 +39,10 @@ try {
   const { initAllSchemas } = await import(`${D}/boot/schemas.js`);
   await initAllSchemas({ quiet: true });
   const { itemsPool } = await import(`${D}/db/client.js`);
-  const S = await import(`${D}/vault/store.js`);
+  const S = await import(`${D}/builtin-apps/passwords/server/store.js`);
   const { setVaultEnabled } = await import(`${D}/vault/enabled.js`);
-  const { registerVaultRoutes } = await import(`${D}/vault/routes.js`);
+  const { mountAppBodies, mountAppRoutes } = await import(`${D}/apps/builtin-routes.js`);
+  const { loadBuiltinServers } = await import(`${D}/apps/builtin-servers.js`);
   await setVaultEnabled(true, "pg-test", "test");
 
   //  구성원 — 사람 넷 · AI 하나 · 비활성 하나
@@ -53,8 +51,10 @@ try {
   }
 
   const app = express();
-  app.use(express.json({ limit: "1mb" }));
-  registerVaultRoutes(app, [], (req) => (req.headers["x-test-user"] ? { userId: String(req.headers["x-test-user"]), tokenSource: "session" } : undefined));
+  const servers = await loadBuiltinServers();
+  mountAppBodies(app, servers);
+  app.use(express.json({ limit: "1mb" }));   // 게이트웨이의 전역 상한과 같다
+  mountAppRoutes(app, servers, { auth: () => [], user: (req) => (req.headers["x-test-user"] ? { userId: String(req.headers["x-test-user"]), tokenSource: "session" } : undefined) });
   server = await new Promise((r) => { const s = app.listen(0, "127.0.0.1", () => r(s)); });
   const GW = `http://127.0.0.1:${server.address().port}`;
   const call = async (path, body, user = "alice") => {

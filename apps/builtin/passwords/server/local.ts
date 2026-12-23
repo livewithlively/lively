@@ -8,7 +8,7 @@
 //   등록된(끊기지 않은) 그 사람의 기기 서명일 때만 메타를 만들고 고친다 — AI 토큰 · 웹 화면은 메타를 꾸며 내지 못한다(서명 열쇠가 없다).
 //   ts 는 ±5분 안이어야 한다(오래된 서명 글을 되풀이해 지운 칸을 되살리지 못하게 — 무덤표도 따로 막는다).
 import { createHash } from "node:crypto";
-import { HttpError } from "../capabilities/rest-util.js";
+import { lively } from "./lively.js";
 import { normalizeHosts, AI_POLICIES, VAULT_FIELDS, type AiPolicy, type VaultField } from "./plan.js";
 import { verifySig } from "./seal.js";
 
@@ -37,7 +37,7 @@ export function localMetaMessage(m: Pick<LocalMeta, "op" | "id" | "member" | "ke
   return [LOCAL_META_INFO, String(m.op), String(m.id), String(m.member), String(m.key_id), String(m.ts), sha].join("\n");
 }
 
-const bad = (msg: string): HttpError => new HttpError(400, msg);
+const bad = (msg: string): Error => lively.error(400, msg);
 
 /** 받은 메타의 모양을 본다(서명은 아직) — 모양이 맞지 않으면 400. 사이트는 사람이 넣을 때와 같은 규칙(normalizeHosts)이고, 바뀌면 안 받는다. */
 export function parseLocalMeta(raw: unknown): LocalMeta {
