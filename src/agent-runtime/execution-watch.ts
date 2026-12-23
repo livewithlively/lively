@@ -223,7 +223,8 @@ async function follow(session:string,p:Phase,begun:()=>void):Promise<void> {
   await mark();
   if (p.phase==="waiting") await askedSessionEffect(a);
   if (p.phase!=="idle") return;
-  if (lease && (settledTurn(p) || p.bg===0)) await closeTurnEffects(a); // 백그라운드 작업이 남았으면 그 작업이 한 바깥 동작의 결과는 아직 모른다.
+  // 백그라운드 작업이 남았으면 그 작업이 한 바깥 동작의 결과는 아직 모른다. 맡아 두지 않은 세션도 닫는다. 하나라도 열려 있으면 떠날 수 없다.
+  if (settledTurn(p) || p.bg===0) await closeTurnEffects(a);
   if ((settledTurn(p) || (p.stopped && await halted(a))) && await leavesNow(session,begun)) return;
   if (!lease && a.place.kind==="node" && (lease=await adoptFirst(a,begun))) await mark();
   if (!lease) return;

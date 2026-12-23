@@ -124,6 +124,10 @@ try {
       const s=await box(c.id); await watch.onPhase(s.id,busy()); for (const id of ["bg","fg"]) assert.equal((await watch.sessionEffect(s.id,{phase:"begin",call:id,digest:sha(id),label:id})).go,true); await choose(s); await until("떠나려고 잼",()=>left(s),4_000);
       assert.deepEqual((await sql("SELECT call_id,done_at IS NOT NULL AS done FROM org_execution_effect WHERE run_ref=$1 ORDER BY call_id",[s.id])).rows.map(r=>[r.call_id,r.done]),[["bg",false],["fg",true]]);
     }),
+    test("맡아 두지 않은 세션도 턴이 끝나면 끝을 알리지 못한 바깥 동작을 닫는다. 남으면 그 세션은 옮길 수 없다",async()=>{
+      const s=await box(pc.id); await row(s.id,"subpath","다른 폴더"); await watch.onPhase(s.id,busy()); assert.equal(await leaseOf(s.id),null); assert.equal((await watch.sessionEffect(s.id,{phase:"begin",call:"c1",digest:sha("c1"),label:"c1"})).go,true);
+      const open=async()=>Number((await sql("SELECT count(*) AS n FROM org_execution_effect WHERE run_ref=$1 AND done_at IS NULL",[s.id])).rows[0].n); assert.equal(await open(),1); await watch.onPhase(s.id,idle({bg:1})); assert.equal(await open(),1,"맡긴 작업이 남아 있으면 모른다"); await watch.onPhase(s.id,idle()); assert.equal(await open(),0);
+    }),
     test("중앙에서 할 수 없는 세션은 맡기지 않는다",async()=>{
       const s=await box(pc.id); await row(s.id,"subpath","다른 폴더"); await watch.onPhase(s.id,busy()); assert.equal(await leaseOf(s.id),null); await row(s.id,"subpath",folder); await watch.onPhase(s.id,busy()); assert.ok(await leaseOf(s.id));
       // 옮기고 난 자리의 임대는 평소에도 두는 세션이면 남긴다. 기록은 대화와 함께 새 자리의 것이 되어 있다.

@@ -10,10 +10,11 @@ function valid(ok:unknown): asserts ok {
 }
 
 /**
- * 두 번 잰 것이 같은 볼륨인가. 윈도우 11 24H2부터 일부 Node(libuv 1.49~1.50, 예: 22.12~22.17, 24.0)는 경로로 잰 볼륨 번호를 0으로 준다. 연 파일로 잰
- * 번호와 견주면 늘 다르다고 나와 그 컴퓨터의 세션은 하나도 확정되지 않는다. 0이면 모르는 것으로 보고 파일 번호, 크기, 시각으로 가린다.
+ * 두 번 잰 것이 같은 볼륨인가. 윈도우에서는 견주지 않는다. libuv 1.49~1.50(Node 22.12~22.17, 23, 24.0)은 윈도우 11 24H2부터 있는 빠른 길로 경로를 잴 때
+ * 구조체의 칸을 잘못 읽어, 볼륨 번호 대신 파일 번호의 윗부분을 준다. NTFS에서는 늘 0이고 ReFS에서는 다른 값일 수 있다. 연 파일로 잰 번호와 견주면 늘 다르다고
+ * 나와 그 컴퓨터의 세션은 하나도 확정되지 않는다. 바뀐 파일은 파일 번호, 크기, 시각으로 가린다.
  */
-export const sameVolume=(a:{dev:bigint},b:{dev:bigint}):boolean=>a.dev===b.dev || a.dev===0n || b.dev===0n;
+export const sameVolume=(a:{dev:bigint},b:{dev:bigint},platform:string=process.platform):boolean=>platform==="win32" || a.dev===b.dev;
 
 // 파일명 변경, 읽는 중 내용 변경, 링크를 통한 경계 이탈이 하나라도 있으면 전체를 보류한다.
 export async function measureTransferFile(path:string):Promise<FileDigest> {
