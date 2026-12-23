@@ -26,7 +26,7 @@
 //   **데이터로** 옮겨 두고 sv() 로 요소를 만든다. 그래서 아래는 마크업이 아니라 표다.
 /* DS-EXCEPTION: 외부 브랜드 자산(서비스 로고) — 팔레트 밖 색 리터럴을 여기서만 허용한다.
    근거: ui-design-system-agent ▸ exception-policy §1 '외부 브랜드 자산(서비스 로고 등)'. */
-import { sv } from './core.js';
+import { sv } from './lib/dom.js';
 
 type Logo = { vb: string; p: Record<string, string>[] };
 

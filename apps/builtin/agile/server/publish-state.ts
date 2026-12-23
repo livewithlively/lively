@@ -19,7 +19,7 @@ function expired(post: ScrumPostState | null): ScrumPostState | null {
   return { ...post, status: post.phase === 'sending' ? 'unknown' : 'failed', code: 'interrupted', message: post.phase === 'sending' ? '슬랙에서 게시 결과를 확인해 주세요. 같은 글을 다시 보내지 않았습니다.' : '기기의 응답이 끊겼습니다. 기기 연결을 확인하고 다시 눌러 주세요.' };
 }
 async function mutate(member: string, fn: (pref: Pref) => Pref): Promise<Pref> {
-  const saved = await lively.memberPref.update(APP, member, current => {
+  const saved = await lively.updateMemberPref(APP, member, current => {
     const before = read(current); before.post = expired(before.post);
     const pref = fn(before), prefs = { ...current, [KEY]: pref };
     return { prefs, json: JSON.stringify(prefs) };
@@ -27,7 +27,7 @@ async function mutate(member: string, fn: (pref: Pref) => Pref): Promise<Pref> {
   return read(saved);
 }
 export async function scrumSlackPreference(member: string): Promise<Pref> {
-  const pref = read(await lively.memberPref.get(APP, member));
+  const pref = read(await lively.getMemberPref(APP, member));
   const post = expired(pref.post);
   if (post !== pref.post) return mutate(member, p => p);
   return pref;

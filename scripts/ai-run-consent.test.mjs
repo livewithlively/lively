@@ -4,7 +4,7 @@
 //  왜: 종전 «AI 실행» 줄은 «워크스페이스 API 키가 있으면 그 돈으로, 없으면 내 Claude 구독으로 돌아요» 라는 고정 문구라,
 //   공용 계정(공용 시트)으로 도는 앱에서도 «내 구독» 이라고 잘못 말했다. 구성원은 그 말을 보고 동의한다.
 //  기준: 사양(지정 = 작업별 > 앱별 > 워크스페이스 기본 · 지정이 없거나 내 요청에 못 쓰면 내 구독 > 워크스페이스 계정 > API 키 — #6745)만 보고 쓴 시험이다.
-//  ⚠ 재는 대상은 빌드 산출물(public/app/lib/ai-run-consent.js) — lane-job-note.test.mjs 와 같은 관례.
+//  ⚠ 재는 대상은 빌드 산출물(public/app/lib/ai-run-consent.js) — person-pick.test.mjs 와 같은 관례.
 //  ⚠ 배선 시험(W*)은 소스 글을 실패 메시지에 싣지 않는다(assert.ok + 메시지만) — 화면 코드가 출력에 쏟아지지 않게.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

@@ -1,10 +1,15 @@
 // app-shell.ts — 기본 앱이 쓰는 셸 기능(#6759). 앱은 `@lively/shell` 이라는 이름으로만 가져온다.
 //  로그인한 사람의 요청 · 켜진 기능 · 지금 워크스페이스처럼 셸 안에 있어야 뜻이 있는 것이다. 커스텀 앱은 액자 안에서 돌아 이 이름을 쓰지 못한다(window.lively 를 쓴다).
 //  화면 부품은 여기가 아니라 app-kit.ts(`@lively/ui`)에 둔다. 앱을 옮기며 필요한 것을 한 줄씩 늘린다.
+export { distillerToday, fetchRecentRuns, machineRuns, machineSum, recentLine, type RunsByMachine } from './context-machine-runs.js';   // 카드 안의 최근 실행
+export type { AutoRun } from './context-runs.js';
+export { stageJobCard } from './context-stage-job.js';   // 단계 공용 「언제 도나」 카드(#1618)
 export { applyDesktopUpdate, desktopUpdateState } from './desktop-update.js';
 export { loadPeopleAvatars, onPeopleChanged, peopleFaces, personDisplayName, personFace } from './lib/avatar.js';
+export { isDistillerDetailPath } from './lib/distiller-path.js';
 export { api, currentWorkspace } from './lib/net.js';
-export { featureOn, state } from './lib/state.js';
+export { personSelect } from './lib/person-select.js';
+export { featureOn, hasScope, state } from './lib/state.js';
 export { runAi } from './v2/ai-connected.js';
 export { pickRunNode } from './v2/node-pick.js';
 export { spawnSession } from './v2/quick-session.js';

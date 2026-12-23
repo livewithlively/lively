@@ -25,7 +25,7 @@
 //
 //  ⚠ 이 파일의 쿼리는 전부 받은 `db`(트랜잭션 클라이언트)로 낸다 — 풀(itemsPool)로 내면 트랜잭션 밖에서 읽어
 //   이 트랜잭션이 막 좁힌 대상을 못 보고(옛 대상으로 계산 = 유출), 잡은 행을 풀이 기다리면 스스로를 기다린다.
-//   예외: 축 설정(derivedEnforced — 잠그기 **전에** 읽어 넘긴다). 증류 배치 판정은 org/distill/distill-batch.ts(잠그기 전에 부른다).
+//   예외: 축 설정(derivedEnforced — 잠그기 **전에** 읽어 넘긴다). 증류 배치 판정은 node/task-rules.ts(잠그기 전에 부른다).
 import type pg from "pg";
 import { itemsPool, withTx } from "../db/client.js";
 import { HttpError } from "../http-error.js";

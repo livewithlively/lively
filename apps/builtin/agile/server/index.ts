@@ -12,7 +12,7 @@ import { AGILE_TOOL_SPECS } from "./specs.js";
 
 const createServer: CreateBuiltinServer = (lively) => {
   useLively(lively);
-  const records = lively.record.addTools({ specs: AGILE_TOOL_SPECS, tables: AGILE_TABLES, register: (def) => { registerPlan(def); registerSlackSync(def); } });
+  const records = lively.record.addRecordTools({ specs: AGILE_TOOL_SPECS, tables: AGILE_TABLES, register: (def) => { registerPlan(def); registerSlackSync(def); } });
   return {
     tools: [...records, scrumSlackRead, ...agileSlackPublishCapabilities],
     toolsOn: lively.agileEnabled,

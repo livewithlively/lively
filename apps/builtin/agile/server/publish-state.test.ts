@@ -5,11 +5,11 @@ import {useLively} from './lively.js';
 import * as state from './publish-state.js';
 type Prefs=Record<string,unknown>;
 let saved:Prefs={};   // 설정 표 대신 — 읽은 값을 고쳐도 저장한 것이 바뀌지 않게 베껴 준다
-const memberPref={
- get:async()=>structuredClone(saved),
- update:async(_app:string,_member:string,merge:(current:Prefs)=>{prefs:Prefs})=>{saved=merge(structuredClone(saved)).prefs;return structuredClone(saved);},
+const prefs={
+ getMemberPref:async()=>structuredClone(saved),
+ updateMemberPref:async(_app:string,_member:string,merge:(current:Prefs)=>{prefs:Prefs})=>{saved=merge(structuredClone(saved)).prefs;return structuredClone(saved);},
 };
-useLively({record:{},memberPref} as unknown as BuiltinLively);
+useLively({record:{},...prefs} as unknown as BuiltinLively);
 const operation='00000000-0000-4000-8000-000000000001';
 function seed(status='unknown',now=Date.now()) {
  saved={slack_publish:{config:{computer:'my-device',vault_item:null,channel:'C0TEST0001'},post:{operation,day:'2026-12-16',hash:'body-hash',status,phase:'sending',started_at:new Date(now).toISOString(),updated_at:new Date(now).toISOString(),retry_after:new Date(now+12000).toISOString()}}};

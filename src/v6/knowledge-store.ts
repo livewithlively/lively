@@ -3,9 +3,11 @@
 //  knowledge_category(n:n)로 카테고리 매핑. 감사 org_content_audit(entity='knowledge'). 갱신 시 version+1.
 //  검색(grep·하이브리드)은 knowledge-search.ts, 유사·추천은 knowledge-similar.ts, 링크·위키링크·그래프는 knowledge-links.ts 로 분리(#1313 R21).
 //  둘 다 아래에서 **재수출**한다 — 이 모듈이 지식 표면의 배럴이라 기존 호출부(40+)는 무수정이다.
+import type pg from "pg";
 import { itemsPool } from "../db/client.js";
 import { q, one, withTx, type Db } from "../db/client.js";
 import { HttpError } from "../http-error.js";
+import { logger } from "../log.js";
 import { isJsonObject, jsonEqual, mergeFieldsPatch } from "./knowledge-fields.js";
 import { restoreSnapshot, type WriteCtx } from "./content-audit.js";
 import { embeddingInputText } from "./embedding-provider.js";
@@ -968,6 +970,36 @@ export async function linkKnowledgeCategory(name: string, categoryId: number, st
   await auditKnowledge(name, "link_category",
     prev ? { category_id: Number(prev.category_id), state: prev.state, mapped_by: prev.mapped_by } : null,
     { category_id: categoryId, state }, ctx, db);
+}
+
+/**
+ * 지식 하나의 분류를 from 에서 to 로 옮긴다 — 호출자의 트랜잭션 안에서. applied=옮김 · stale=그 사이 상황이 바뀌어 옮기지 않음. 오류는 던진다.
+ *  지식당 분류는 한 행이라(knowledge_category_single_uq) 옛 행을 rejected 로 남겨 둔 채 새 행을 넣을 수 없다 — 그렇게 하면 23505 로
+ *  롤백돼 한 번도 옮겨지지 않는다. linkKnowledgeCategory 와 같은 교체(다른 분류 DELETE 뒤 INSERT)를 쓰고, 되돌릴 근거는 감사 행(link_category,
+ *  before=옛 분류)에 남긴다. 지금 분류가 from 이 아니거나 반려됐거나 옮길 분류가 활성이 아니면 stale 이다. from 이 0 이면 지금 분류를 따지지 않는다.
+ */
+export async function moveKnowledgeCategory(client: pg.PoolClient, m: { name: string; from: number; to: number; actor: string; evidence: string }): Promise<"applied" | "stale"> {
+  const { name, from, to, actor, evidence } = m;
+  const cur = (await client.query(
+    `SELECT category_id, state, mapped_by FROM knowledge_category WHERE name=$1 ORDER BY category_id LIMIT 1 FOR UPDATE`,
+    [name])).rows[0] as { category_id: number; state: string; mapped_by: string } | undefined;
+  //  비활성 분류로는 옮기지 않는다(#1760) — FOR KEY SHARE 는 비활성 전환의 FOR UPDATE 와 부딪쳐, 전환이 진행 중이면 기다렸다가
+  //   바뀐 state 를 본다. 분류 저장의 다른 경로(linkKnowledgeCategory · 제안 · 수집기)와 같은 잠금이다.
+  const target = (await client.query(`SELECT state FROM category WHERE id=$1 FOR KEY SHARE`, [to])).rows[0] as { state: string } | undefined;
+  if ((from && Number(cur?.category_id) !== from) || cur?.state === "rejected" || target?.state !== "active") {
+    logger.info({ name, from, to, current: cur?.category_id ?? null, target: target?.state ?? null }, "분류 옮기기 건너뜀 — 그 사이 분류가 바뀌었다");
+    return "stale";
+  }
+  await client.query(`DELETE FROM knowledge_category WHERE name=$1 AND category_id<>$2`, [name, to]);
+  await client.query(
+    `INSERT INTO knowledge_category(name, category_id, mapped_by, state, evidence)
+       VALUES($1,$2,'rule','confirmed',$3)
+     ON CONFLICT (name, category_id) DO UPDATE SET state='confirmed', mapped_by='rule', evidence=EXCLUDED.evidence`,
+    [name, to, evidence]);
+  await auditKnowledge(name, "link_category",
+    cur ? { category_id: Number(cur.category_id), state: cur.state, mapped_by: cur.mapped_by } : null,
+    { category_id: to, state: "confirmed", mapped_by: "rule" }, { actor }, client);
+  return "applied";
 }
 
 export async function unlinkKnowledgeCategory(name: string, categoryId: number, ctx?: WriteCtx): Promise<void> {

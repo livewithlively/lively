@@ -48,7 +48,7 @@ export function registerSlackSync(def: Def): void {
     const from: string = i.from ?? businessDaysBack(to, DEFAULT_BIZ_DAYS);
     if (to < from) fail('invalid', `from(${from}) 이 to(${to}) 보다 뒤다`);
     if (addDays(from, RANGE_MAX_DAYS) <= to) fail('invalid', `한 번에 ${RANGE_MAX_DAYS}일까지 맞춘다(${from} ~ ${to}) — 나눠서 부른다`);
-    const tz = await lively.orgTimezone();
+    const tz = await lively.org.orgTimezone();
     const readTo = nextBusinessDay(to);
 
     //  읽기 — 시간대를 몰라도 그 날들을 다 품게 앞뒤로 14시간씩 넉넉히 읽고, 날은 글마다(스레드를 연 글의 날로) 다시 가른다.
@@ -56,13 +56,13 @@ export function registerSlackSync(def: Def): void {
     const lo = new Date(Date.parse(`${from}T00:00:00Z`) - 14 * 3600e3).toISOString(), hi = new Date(Date.parse(`${addDays(readTo, 1)}T00:00:00Z`) + 14 * 3600e3).toISOString();
     const COLS = 's.id, s.external_id, s.parent_external_id, s.body_md, s.raw, s.fields';
     const p1: unknown[] = [`${channel}:`, lo, hi];
-    const vis1 = await lively.sourceVisWhere(viewer, p1);
+    const vis1 = await lively.sources.sourceVisWhere(viewer, p1);
     const top: Row[] = await q.all(`SELECT ${COLS} FROM source s
        WHERE s.external_system = 'slack' AND s.kind = 'slack' AND starts_with(s.external_id, $1) AND s.occurred_at >= $2::timestamptz AND s.occurred_at < $3::timestamptz AND ${vis1}
        ORDER BY s.occurred_at, s.id LIMIT ${SOURCE_MAX + 1}`, p1);
     const roots = top.filter((r) => !r.parent_external_id).map((r) => String(r.external_id));
     const p2: unknown[] = [roots, hi];
-    const vis2 = await lively.sourceVisWhere(viewer, p2);
+    const vis2 = await lively.sources.sourceVisWhere(viewer, p2);
     const late: Row[] = roots.length ? await q.all(`SELECT ${COLS} FROM source s
        WHERE s.external_system = 'slack' AND s.kind = 'slack' AND s.parent_external_id = ANY($1::text[]) AND s.occurred_at >= $2::timestamptz AND ${vis2}
        ORDER BY s.occurred_at, s.id LIMIT ${SOURCE_MAX + 1}`, p2) : [];

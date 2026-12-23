@@ -12,7 +12,7 @@
 //   ③ 자격이 없으면 켜지 않고 needs_connect 로 말한다(400 이 아니라 200 — 화면이 «먼저 토큰을 저장하세요» 로 안내한다).
 //   ④ 범위가 필요한 앱(피그마: 파일 링크/팀 id)은 범위 없이는 켜지 않고 needs_scope 로 말한다 — 안 그러면 크론이 붙어
 //      매 주기 «수집할 파일이 없습니다» 실패 로그만 쌓인다(노션 needs_connect 와 같은 모양의 «아직 못 켬» 응답).
-import { ensureImportDistiller } from "../org/distill/default-on.js";
+import { announceCollectEnabled } from "../org/collect/announce.js";
 import { z } from "zod";
 import type { Capability } from "./types.js";
 import { canManageWorkspace } from "./principal.js";
@@ -279,7 +279,7 @@ export function makeMemberTokenCollect(spec: MemberCollectSpec): Capability[] {
         ...unitManagedOnSave(inst, !!spec.unitManaged),
       }, actor, source);
       resetConnectorConfigCache();
-      const distiller = await ensureImportDistiller(spec.preset, actor, source);
+      const distiller = await announceCollectEnabled(spec.preset, actor, source);
       return { ok: true, enabled: true, distiller, state: await stateOf(actor) };
     },
   };

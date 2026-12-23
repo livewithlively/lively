@@ -56,7 +56,7 @@ const mondayOf = (d: string): string => addDays(d, -((new Date(`${d}T00:00:00Z`)
 const md = (d: string): string => `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}`;
 /** 워크스페이스 시간대의 오늘 — «오늘 스크럼» 이 서버 시간대(UTC)의 어제로 적히지 않게. */
 async function todayOf(c: RecordCtx): Promise<string> {
-  const tz = await lively.orgTimezone();
+  const tz = await lively.org.orgTimezone();
   return new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(c.now));
 }
 
@@ -138,10 +138,10 @@ async function overlapping(q: Q, start: string, end: string, exceptId: unknown):
 async function itemViews(q: Q, c: RecordCtx, rows: Row[], faces: Faces): Promise<Row[]> {
   if (!rows.length) return [];
   const ids = rows.map((r) => Number(r.id));
-  const vis = await lively.projectVis.of(c.member);
+  const vis = await lively.projects.projectVisFor(c.member);
   const links = await q.all(
     `SELECT l.plan_item_id, l.project_id, l.linked_by, l.linked_via, l.note, p.level, p.name, p.status_category, p.parent_id, par.name AS parent_name,
-            (${lively.projectVis.sql('COALESCE(pr.list_id, p.list_id)', 'COALESCE(pr.id, p.id)', vis)}) AS visible
+            (${lively.projects.projectVisPredicate('COALESCE(pr.list_id, p.list_id)', 'COALESCE(pr.id, p.id)', vis)}) AS visible
        FROM plan_item_project l
        JOIN project p ON p.id = l.project_id
        LEFT JOIN project par ON par.id = p.parent_id
@@ -284,11 +284,11 @@ export function registerPlan(def: Def): void {
     const from = i.from ?? (cy ? day(cy.period_start) : mondayOf(today));
     const to = i.to ?? (cy ? day(cy.period_end) : addDays(mondayOf(today), 6));
     if (!isDay(from) || !isDay(to) || to < from) fail('invalid', 'from · to 는 YYYY-MM-DD 이고 to 가 from 보다 앞서지 않는다');
-    const vis = await lively.projectVis.of(c.member);
+    const vis = await lively.projects.projectVisFor(c.member);
     if (i.limit != null && !Number.isInteger(Number(i.limit))) fail('invalid', 'limit 은 정수다(1~300)');
     const limit = Math.min(Math.max(Number(i.limit ?? 100), 1), 300);
     const who = whoFilter(c, i.owner);
-    const tz = await lively.orgTimezone();
+    const tz = await lively.org.orgTimezone();
     const rows = await q.all(
       `SELECT p.id, p.level, p.name, p.parent_id, par.name AS parent_name, p.created_by, p.assignee, p.created_at, p.status_category, to_jsonb(p)->>'name_source' AS name_source
          FROM project p
@@ -298,7 +298,7 @@ export function registerPlan(def: Def): void {
           AND (p.created_at AT TIME ZONE $3)::date BETWEEN $1::date AND $2::date
           AND NOT EXISTS (SELECT 1 FROM plan_item_project l WHERE l.project_id = p.id OR l.project_id = p.parent_id)
           AND ($4::text IS NULL OR p.created_by = $4 OR p.assignee = $4)
-          AND ${lively.projectVis.sql('COALESCE(pr.list_id, p.list_id)', 'COALESCE(pr.id, p.id)', vis)}
+          AND ${lively.projects.projectVisPredicate('COALESCE(pr.list_id, p.list_id)', 'COALESCE(pr.id, p.id)', vis)}
         ORDER BY p.created_at DESC, p.id DESC LIMIT ${limit + 1}`, [from, to, tz, who]);
     const faces: Faces = new Map();
     const candidates = cy ? (await q.all(`SELECT id, statement, owner, status FROM plan_item WHERE cycle_id = $1 AND status = ANY($2::text[]) ORDER BY sort, id`, [cy.id, [...ITEM_LIVE, 'done']])) : [];
@@ -542,11 +542,11 @@ export function registerPlan(def: Def): void {
     if (i.via !== undefined) m.req(i.via === 'session', 'via', 'session(계획 항목에서 연 세션이 이었다) — 그 밖에는 주지 않는다');
     m.stop('실행을 이으려면');
     const me = actorOf(c), agent = !!c.agent;
-    const vis = await lively.projectVis.of(c.member);
+    const vis = await lively.projects.projectVisFor(c.member);
     const added: number[] = [], removed: number[] = [];
     for (const pid of add) {
       const p = await q.one(`SELECT id, trashed_at FROM project WHERE id=$1`, [pid]);
-      if (!p || p.trashed_at || !(await lively.projectVis.canSee(pid, vis))) fail('not_found', `프로젝트 · 태스크 ${pid} 없음`);
+      if (!p || p.trashed_at || !(await lively.projects.canSeeProjectRowVis(pid, vis))) fail('not_found', `프로젝트 · 태스크 ${pid} 없음`);
       if (await q.one(`SELECT 1 AS x FROM plan_item_project WHERE plan_item_id=$1 AND project_id=$2`, [it.id, pid])) continue;
       await q.ins('plan_item_project', { plan_item_id: it.id, project_id: pid, linked_by: me, linked_via: agent ? 'agent' : i.via === 'session' ? 'session' : 'human', note: i.note, created_at: c.now });
       added.push(pid);

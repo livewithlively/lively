@@ -26,7 +26,7 @@ const SOURCES = `<div class="ctx-stacked"><div class="cxc">
 </div></div>`;
 
 // ════════════════════════════════════════════════════════════════════════════
-//  증류기 설정(web/distillers.ts 가 세우는 DOM)
+//  증류기 설정(apps/builtin/distill/ui/distillers.ts 가 세우는 DOM)
 // ════════════════════════════════════════════════════════════════════════════
 const ARR = '<svg class="dsl-arr" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"></path></svg>';
 const chips = (xs) => `<div class="dsl-chips">${xs.map(([t, c]) => `<span class="dsl-chip${c ? ' ' + c : ''}">${t}</span>`).join('')}</div>`;

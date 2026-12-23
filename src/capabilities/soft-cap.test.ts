@@ -10,6 +10,9 @@ import assert from "node:assert/strict";
 import { z } from "zod";
 import { applySoftCaps, softCapHint, SOFT_CAPS, HARD_CAP_OK, HEAVY_PAYLOAD_CHARS, type SoftCapSpec } from "./soft-cap.js";
 import { registry } from "./index.js";
+import { joinAppTools } from "../apps/builtin-tools.js";
+
+await joinAppTools();   // 기본 앱의 도구까지 본다
 
 let pass = 0;
 const t = (name: string, fn: () => void | Promise<void>): Promise<void> =>

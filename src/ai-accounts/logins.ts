@@ -154,6 +154,22 @@ async function seatOf(memberId: string): Promise<{ osUser: string; home: string;
   return osUser ? { osUser, home: loginHomeOf(osUser), managed: managedDirectCollection() } : null;
 }
 
+/** 중앙 홈의 로그인에서 접근 토큰만 든 파일의 글. 로그인이 없으면(다시 로그인해야 하면) 던진다 — needsLogin 이 가른다. */
+async function homeFile(memberId: string, seat: { osUser: string; home: string; managed: boolean }, provider: Provider, needMs: number): Promise<{ text: string; token: string; until: number | null }> {
+  const { borrowDirectCollectLogin } = await import("../terminal/direct-collect-login.js");
+  const file = await borrowDirectCollectLogin(stubUser(memberId), seat, provider === "openai" ? "chatgpt" : "claude", needMs);
+  try {
+    const text = file.toString("utf8"), v = JSON.parse(text) as { claudeAiOauth?: { accessToken?: unknown; expiresAt?: unknown }; tokens?: { access_token?: unknown } };
+    const token = provider === "openai" ? v.tokens?.access_token : v.claudeAiOauth?.accessToken, exp = provider === "openai" ? parseCodexAuth(text)?.accessExp : v.claudeAiOauth?.expiresAt;
+    return { text, token: typeof token === "string" ? token : "", until: typeof exp === "number" ? exp : null };
+  } finally { file.fill(0); }
+}
+/** 내 컴퓨터의 격리 실행에 줄 로그인 파일(guest-login) — 갱신 토큰은 없다. 중앙에 로그인이 없으면 null, 잠깐 읽지 못하면 던진다. */
+export async function centralLoginFile(memberId: string, provider: Provider, needMs: number): Promise<{ text: string; token: string; until: number | null } | null> {
+  const seat = await seatOf(memberId);
+  return seat ? homeFile(memberId, seat, provider, needMs).catch((e) => { if (needsLogin(e)) return null; throw e; }) : null;
+}
+
 const live: LoginDeps = {
   now: () => Date.now(),
   workspace: () => currentTenant()?.id ?? "",
@@ -186,14 +202,8 @@ const live: LoginDeps = {
       const { claudeSessionAccessToken } = await import("../terminal/session-login-lease.js"), v = await claudeSessionAccessToken(memberId);
       return v ? { value: v, until: null } : null;
     }
-    const { borrowDirectCollectLogin } = await import("../terminal/direct-collect-login.js");
-    const file = await borrowDirectCollectLogin(stubUser(memberId), seat, provider === "openai" ? "chatgpt" : "claude", needMs);
-    try {
-      const text = file.toString("utf8");
-      if (provider === "openai") return { value: text, until: parseCodexAuth(text)?.accessExp ?? null };
-      const o = (JSON.parse(text) as { claudeAiOauth?: { accessToken?: unknown; expiresAt?: unknown } }).claudeAiOauth;
-      return typeof o?.accessToken === "string" && o.accessToken ? { value: o.accessToken, until: typeof o.expiresAt === "number" ? o.expiresAt : null } : null;
-    } finally { file.fill(0); }
+    const f = await homeFile(memberId, seat, provider, needMs);
+    return f.token ? { value: provider === "openai" ? f.text : f.token, until: f.until } : null;
   },
   async renew(tag, needMs) {
     const owner = (await (await import("./store.js")).accountRow({ kind: "login", provider: "openai", id: tag }))?.owner;

@@ -14,7 +14,7 @@ const postInput = { day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), dry_run: z.boo
 interface VaultChoice { id: string; title: string; ai: string; hosts: string[]; on_computers?: Array<{ computer: string; connected: boolean }> }
 /** 암호 관리 앱의 도구를 이 사람의 이름으로 부른다. */
 async function useVault(tool: 'vault_list' | 'browser_fill_secret', input: ObjectValue, user: LivelyUser): Promise<unknown> {
-  const cap = await lively.toolNamed(tool);
+  const cap = await lively.tools.named(tool);
   if (!cap) throw lively.error(404, '암호 관리 앱이 이 게이트웨이에 없습니다.');
   return cap.handler(input, user);
 }
@@ -49,7 +49,7 @@ function computers(user: LivelyUser) {
   return [...out.values()];
 }
 async function channels(user: LivelyUser) {
-  const args: unknown[] = [], visible = await lively.sourceVisWhere(user.userId, args);
+  const args: unknown[] = [], visible = await lively.sources.sourceVisWhere(user.userId, args);
   const r = await lively.db.query(`SELECT external_id, fields FROM source s WHERE s.external_system='slack' AND s.kind='slack' AND ${visible} ORDER BY s.occurred_at DESC LIMIT 1000`, args);
   const out = new Map<string, { id: string; name: string }>();
   for (const row of r.rows) {
@@ -61,7 +61,7 @@ async function channels(user: LivelyUser) {
 async function targetFor(user: LivelyUser, channel: string, day: string, tz: string) {
   const lo = new Date(Date.parse(day + 'T00:00:00Z') - 14 * 3600e3).toISOString();
   const hi = new Date(Date.parse(day + 'T00:00:00Z') + 38 * 3600e3).toISOString();
-  const args: unknown[] = [channel + ':', lo, hi], visible = await lively.sourceVisWhere(user.userId, args);
+  const args: unknown[] = [channel + ':', lo, hi], visible = await lively.sources.sourceVisWhere(user.userId, args);
   const r = await lively.db.query(`SELECT external_id, external_url, body_md, raw, fields FROM source s WHERE s.external_system='slack' AND s.kind='slack' AND s.parent_external_id IS NULL AND starts_with(s.external_id,$1) AND s.occurred_at >= $2::timestamptz AND s.occurred_at < $3::timestamptz AND ${visible} ORDER BY s.occurred_at DESC LIMIT 200`, args);
   return reminderTarget(r.rows as ReminderRow[], channel, day, tz);
 }
@@ -102,7 +102,7 @@ async function login(user: LivelyUser, config: PublishConfig, tab: string, item:
 async function execute(user: LivelyUser, config: PublishConfig, day: string, operation: string, existingTab: string | undefined, dryRun: boolean, message: ScrumMessage): Promise<void> {
   let mayHaveSent = false;
   try {
-    const tz = await lively.orgTimezone(), users = await ids(user), target = await targetFor(user, config.channel, day, tz);
+    const tz = await lively.org.orgTimezone(), users = await ids(user), target = await targetFor(user, config.channel, day, tz);
     const knownClients = new Set<string>();
     const result = await runSlackScrumPost({ users, target, message, operation, tab: existingTab, vault_item: config.vault_item, dry_run: dryRun }, {
       active: async () => { await active(user, true); checkPublishDay(day, new Date(), tz); },
@@ -170,7 +170,7 @@ const setSettings: Capability = {
 const publish: Capability = {
   ...base, name: 'agile_slack_publish', title: '내 스크럼 Slack 게시', description: '내 오늘 스크럼을 개인 계정으로 당일 리마인더의 답글에 올린다.', mutates: true, input: postInput, expose: { mcp: false, rest: [{ method: 'POST', paths: ['/api/ui/record/scrum/slack/publish'], parse: req => req.body ?? {} }] },
   handler: async (input: unknown, user: LivelyUser, _ctx?: CapabilityCtx) => mapped(async () => {
-    await active(user, true); const i = z.object(postInput).strict().parse(input), tz = await lively.orgTimezone(); checkPublishDay(i.day, new Date(), tz);
+    await active(user, true); const i = z.object(postInput).strict().parse(input), tz = await lively.org.orgTimezone(); checkPublishDay(i.day, new Date(), tz);
     const pref = await scrumSlackPreference(user.userId); if (!pref.config) throw new ScrumPublishError('not_configured', '슬랙 설정에서 계정과 기기를 먼저 연결해 주세요.');
     pref.config = checkedConfig(pref.config); await ids(user); if (pref.config.vault_item) { const item = (await vaultChoices(user)).find(v => v.id === pref.config!.vault_item); if (!item || item.ai === 'never') throw new ScrumPublishError('login_unavailable', '암호 관리의 로그인 사용 설정을 확인해 주세요.'); }
     const message = await currentMessage(user, i.day), started = await beginScrumSlackPost(user.userId, i.day, message.hash);

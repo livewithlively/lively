@@ -7,6 +7,7 @@ import type express from "express";
 import type { ZodTypeAny } from "zod";
 import type { Capability, CapabilityCtx, RestMount } from "./types.js";
 import type { LivelyUser } from "../context.js";
+import { permits } from "../auth/permissions.js";
 import { HttpError } from "./rest-util.js";
 import { addRecordSpecs, RECORD_MCP_TOOL_NAMES, RECORD_TOOL_SPECS, type RecordToolSpec } from "./record-spec.js";
 import { addToolGate } from "../mcp/mcp-surface.js";
@@ -94,11 +95,13 @@ function capOf(spec: RecordToolSpec): Capability {
     handler: Object.keys(spec.input).length
       ? async (input: Record<string, unknown>, user: LivelyUser, ctx?: CapabilityCtx) => {
         await requireAgentRecord();
-        return call(
+        const out = await call(
           spec.tool,
           await recordCtxOf(user, ctx, { askedAgent: input?.agent, withSessionReads: spec.tool === "decision_record" && input?.state === "final" }),
           input ?? {},
         );
+        //  맡은 업무의 이름에는 채널 이름이 들어 있다 — 그 업무의 목록을 볼 수 없는 사람(게스트)에게는 싣지 않는다(#6744).
+        return spec.tool === "agent_overview" && !permits(user, "memory", { perm: "pipeline", level: "read" }) ? { ...(out as object), duties: [] } : out;
       }
       //  입력이 없는 도구(agent_list) — 입력을 읽지 않는 핸들러를 따로 둔다(빈 스키마의 도구가 입력을 쓰면 mcp-input-schema.test 의 R1 이 «전 필드가 버려진다» 로 읽는다).
       : async (_input: Record<string, unknown>, user: LivelyUser, ctx?: CapabilityCtx) => { await requireAgentRecord(); return call(spec.tool, await recordCtxOf(user, ctx), {}); },

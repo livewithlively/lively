@@ -10,4 +10,4 @@
 - `server/slack-sync.ts` 모아 둔 슬랙 글로 스크럼 맞추기, `server/slack-read.ts` 슬랙에서 가져오기, `server/slack-messages.ts` 슬랙 글에서 스크럼을 읽는 셈
 - `server/publish.ts` 내 스크럼을 슬랙에 올리기: `publish-message.ts` 올릴 글과 리마인더 찾기, `publish-run.ts` 올리는 순서, `publish-state.ts` 진행 상태, `slack-page.ts` 슬랙 화면에서 도는 코드
 
-도구는 에이전트 기록의 도구로 얹습니다(`lively.record.addTools`). 호출 하나가 트랜잭션 하나이고, 신원과 재시도 열쇠도 기록 도구와 같습니다. 주소도 `/api/ui/record/…` 를 그대로 씁니다. 켜고 끄는 값은 코어 설정 표에 있습니다(`src/v6/record/enabled.ts`).
+도구는 에이전트 기록의 도구로 얹습니다(`lively.record.addRecordTools`). 호출 하나가 트랜잭션 하나이고, 신원과 재시도 열쇠도 기록 도구와 같습니다. 주소도 `/api/ui/record/…` 를 그대로 씁니다. 켜고 끄는 값은 코어 설정 표에 있습니다(`src/v6/record/enabled.ts`).

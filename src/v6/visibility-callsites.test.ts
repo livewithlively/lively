@@ -51,9 +51,8 @@ test("★ privateVisibleSql 은 별칭 없는 뿌리 id 를 거절한다", () =>
   assert.doesNotThrow(() => privateVisibleSql("COALESCE(root.id, p.id)", "u1"));
 });
 
-test("소스 어디에도 projectVisPredicate(앱에서는 projectVis.sql)에 맨 컬럼 이름을 넘기는 자리가 없다", () => {
-  //  앱은 같은 함수를 lively.projectVis.sql 이라는 이름으로 부른다(apps/core-features.ts).
-  const bad = server().filter((p) => /(projectVisPredicate|projectVis\.sql)\((\s*"[a-z_]+"\s*,|[^,]+,\s*"[a-z_]+"\s*,)/.test(readFileSync(p, "utf8")));
+test("소스 어디에도 projectVisPredicate 에 맨 컬럼 이름을 넘기는 자리가 없다", () => {
+  const bad = server().filter((p) => /projectVisPredicate\((\s*"[a-z_]+"\s*,|[^,]+,\s*"[a-z_]+"\s*,)/.test(readFileSync(p, "utf8")));
   assert.deepEqual(bad, []);
 });
 

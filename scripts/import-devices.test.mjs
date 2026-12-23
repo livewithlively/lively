@@ -8,6 +8,8 @@ const { pcDevicesOf } = await import('../dist/terminal/pc-login.js');
 const pc = (id, more = {}) => ({ id, name: id, online: true, local: false, central: false, harnesses: ['claude'], logins: { claude: false }, ...more });
 assert.deepEqual(readImportDevices(null), []);
 assert.deepEqual(readImportDevices([{id:'@central'}, {}, {id:'a', logins:{claude:'true',codex:true}}])[0].logins, {codex:true});
+//  #6745 중앙의 로그인을 빌려 쓰는 AI — 글자만 받는다. 없으면 칸이 없다.
+assert.deepEqual(readImportDevices([{id:'a', lent:['claude', 3]}, {id:'b', lent:[]}, {id:'c'}]).map((d) => d.lent), [['claude'], undefined, undefined]);
 const ds = [pc('this',{local:true}), pc('a'),pc('b'),pc('off',{online:false}),pc('c'),pc('@central',{central:true})];
 assert.deepEqual(visibleImportDevices(ds, 'this').map(d=>d.id), ['this','a','b','@central']);
 assert.deepEqual(visibleImportDevices(ds, 'off').map(d=>d.id), ['this','a','off','@central']);

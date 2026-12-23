@@ -48,10 +48,10 @@ const slackReadInput = {
 type SlackReadInput = { channel?: string; from?: string; to?: string };
 
 async function slack(toolName: string, args: Record<string, unknown>, user: LivelyUser): Promise<SlackBody> {
-  const tool = await lively.httpTool.get(toolName);
+  const tool = await lively.tools.getTool(toolName);
   if (!tool || !tool.enabled) throw lively.error(409, `슬랙 도구(${toolName})가 없거나 꺼져 있습니다 — 관리 ▸ 외부 서비스 관리 ▸ Slack 에서 슬랙을 연결하세요`);
   let r;
-  try { r = await lively.httpTool.run(tool, args, user.userId); }
+  try { r = await lively.tools.runHttpProxyTool(tool, args, user.userId); }
   catch (e) { throw lively.error(409, (e as Error).message || "슬랙을 읽지 못했습니다"); }
   let body: SlackBody;
   try { body = JSON.parse(r.body) as SlackBody; }
@@ -84,7 +84,7 @@ export const scrumSlackRead: Capability = {
     const { from, to } = input;
     if (!isDay(from) || !isDay(to) || to < from) throw lively.error(400, "from · to 는 YYYY-MM-DD 이고 from ≤ to 여야 합니다");
     if (addDays(from, RANGE_MAX_DAYS) <= to) throw lively.error(400, `한 번에 ${RANGE_MAX_DAYS}일까지 읽습니다`);
-    const tz = await lively.orgTimezone();
+    const tz = await lively.org.orgTimezone();
     //  시간대를 몰라도 그 날들을 다 품게 앞뒤로 14시간씩 넉넉히 읽고, 날은 글마다 시간대로 다시 가른다.
     const oldest = String(Date.parse(`${from}T00:00:00Z`) / 1000 - 14 * 3600), latest = String(Date.parse(`${addDays(to, 1)}T00:00:00Z`) / 1000 + 14 * 3600);
     const top: SlackBody[] = [];
