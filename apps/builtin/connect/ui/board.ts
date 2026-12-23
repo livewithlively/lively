@@ -1,19 +1,18 @@
-// v2/connect-board.ts — [외부 앱 연결] 상세의 «Claude 커넥터» 길 칸(#4970 — 종전 #4213 T13 목록 맨 위 «앱 × 구성원» 현황판).
+// board.ts — [외부 앱 연결] 상세의 «Claude 커넥터» 길 칸(#4970 — 종전 #4213 T13 목록 맨 위 «앱 × 구성원» 현황판).
 //
 //  구성원 Claude 커넥터는 앱마다 있는 여러 길 중 하나다(#4970, 상민님 2026-10-23 — 이미 연결된 길 → 라이블리 앱 → Claude 커넥터 → 토큰 …).
 //   그래서 «누가 이 앱을 Claude 로 이어 뒀고 그 길로 어디를 모으나» 는 목록이 아니라 그 앱 상세의 Claude 길 칸에서 답한다.
 //   칸 = 구성원(«Claude로 연결됨» · 다시 로그인 필요 …) · 모으는 곳(수집 단위)마다 공개범위 · 모으는 사람 · 마지막으로 읽은 때 · 설명.
 //  고치는 것은 둘뿐이다 — 공개범위(나만 · 볼 수 있는 사람만 · 모두)와 모을지(모으기 · 빼기). 설명·메타데이터는 리브가 쓴다(사람 편집 화면 없음, 설계 §3).
 //   이 둘은 «수집 전 검토» 자리다(T10 댓글 #451) — 처음 연결 대화에서 리브가 제안한 것을 사람이 여기서 다시 볼 수 있다.
-//  판정은 lib/connect-board.ts(순수 — 시험 있음), 말은 lib/claude-connectors.ts(처음 설정·관리 탭과 한 벌).
+//  판정은 board-model.ts(순수 — 시험 있음), 말은 lib/claude-connectors.ts(처음 설정·관리 탭과 한 벌).
 //  ⚠ 서버가 허락의 정본이다 — 버튼을 보일지는 서버 규칙을 따라 미리 가리지만, 실제 거절(403·404·409)은 서버 말 그대로 보여 준다.
-import { api, el, hasScope, loadPeopleAvatars, relTime, state, toast } from '../core.js';
-import { confirmDialog } from '../ui-primitives.js';
-import { scanErrorText } from '../lib/claude-connectors.js';
+import { api, hasScope, loadPeopleAvatars, scanErrorText, state } from '@lively/shell';
+import { confirmDialog, el, relTime, toast } from '@lively/ui';
 import {
-  KIND_LABEL, STATE_LABEL, VIS_LABEL, assigneeText, boardPeople, buildBoard, canEditUnit, unitDisplayName, unitReadText, visibilityChoices, widens,
-  type Board, type BoardCell, type UnitIn, type Visibility,
-} from '../lib/connect-board.js';
+  assigneeText, type Board, type BoardCell, boardPeople, buildBoard, canEditUnit, KIND_LABEL, STATE_LABEL, unitDisplayName, type UnitIn, unitReadText, VIS_LABEL, type Visibility,
+  visibilityChoices, widens,
+} from './board-model.js';
 
 interface BoardData {
   board: Board;
@@ -71,7 +70,7 @@ const LINKED_CELLS: ReadonlySet<BoardCell['state']> = new Set<BoardCell['state']
 /**
  * (#4970) 상세 «Claude 커넥터» 길 칸 — 이 앱을 Claude 로 이어 둔 구성원과, 이 길로 모으는 곳(공개범위 · 모을지).
  *  목록 맨 위에 있던 «앱 × 구성원» 표(T13)를 앱마다 그 앱 상세로 옮겼다(상민님 2026-10-23 — 목록은 앱마다 «어떤 길로 연결됐나»,
- *  구성원 목록은 그 앱의 Claude 길에서). 판정·말은 그대로 lib/connect-board.ts 다.
+ *  구성원 목록은 그 앱의 Claude 길에서). 판정·말은 그대로 board-model.ts 다.
  *  aiApp 은 커넥터의 앱 키다(구글 = gmail).
  */
 export async function renderAppClaude(host: HTMLElement, aiApp: string, opts: { onChanged?: () => void } = {}): Promise<void> {

@@ -29,13 +29,14 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { buildSync } from "esbuild";
+import { CONNECT_CSS } from "./app-ui-load.mjs";
 import { dumpDom, findChrome, readOut } from "./headless-chrome.mjs";
 
 const ROOT = process.env.SRC_ROOT || path.resolve(import.meta.dirname, "..");
 const chrome = findChrome();
 if (!chrome) { console.log("skip  크롬을 못 찾아 건너뜁니다(CHROME_BIN 으로 지정) — 처음 설정 AI 장면 준비 흐름 런타임 검증 미실행"); process.exit(0); }
 
-const CSS = ["01-base.css", "03-components.css", "06-learn.css", "41-onboarding.css", "57-connect-hub.css"].map((f) => path.join(ROOT, "public/styles", f)).filter(existsSync);
+const CSS = ["01-base.css", "03-components.css", "06-learn.css", "41-onboarding.css", CONNECT_CSS].map((f) => path.join(ROOT, "public/styles", f)).filter(existsSync);
 const bundle = buildSync({
   stdin: { contents: "export { mountAiList } from './web/v2/onboarding-ai.ts';", resolveDir: ROOT, loader: "ts" },
   bundle: true, format: "iife", globalName: "OB", write: false, platform: "browser", target: "es2020", logLevel: "silent",

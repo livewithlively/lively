@@ -1,18 +1,18 @@
-// hub-run-store.ts — 가져오기의 «맡긴 차례» 를 이 기기에 적어 두는 꼴과, 되살릴 때의 검사(#6518). DOM · 저장소를 모른다(표로 시험한다).
+// run-store.ts — 가져오기의 «맡긴 차례» 를 이 기기에 적어 두는 꼴과, 되살릴 때의 검사(#6518). DOM · 저장소를 모른다(표로 시험한다).
 //
 //  신고(2026-12-17 윤상민): «가져오기에서 연결하다가 아직 연결 시작 안 한 앱이 남았는데 앱 새로고침 및 업데이트됐다고 재시작하기 떠서
 //   재시작되니까 가져오기에 연결 화면도 닫히고 눌러서 연결 화면으로 가는 버튼도 사라져 있음».
-//  원인: 차례(v2/connect-hub.ts 의 RUN — 남은 앱 · 끝난 앱 · 맡겨 둔 도우미 · 창이 열려 있었나)는 **페이지 메모리에만** 있었다.
+//  원인: 차례(app.ts 의 RUN — 남은 앱 · 끝난 앱 · 맡겨 둔 도우미 · 창이 열려 있었나)는 **페이지 메모리에만** 있었다.
 //   화면을 다시 세우는 데(탭을 오감 · 다른 화면에 갔다 옴)는 남지만, 페이지가 새로 실리면(업데이트 재시작 · 새로고침 · 낡은 화면 자가복구 gen-watch)
 //   통째로 사라졌다. 그래서 연결 창도, 접힌 띠([열기] — 창으로 가는 단추)도, 남은 앱을 이어서 맡기는 일도 함께 없어졌다.
 //  고침: 차례를 이 기기 · 이 워크스페이스의 저장소(deviceStore)에 적어 두고, 페이지가 새로 실린 뒤 가져오기가 처음 설 때 **한 번** 되살린다.
 //   되살린 뒤의 일은 종전 길이 그대로 맡는다 — 도우미가 살아 있으면 그 세션으로 잇고, 닫혔으면 «도우미가 쉬고 있어요» 와 [이어서 하기],
-//   지금 칸이 끝나면 남은 앱을 하나씩 맡긴다(connect-hub 의 마운트 머리 · lookStopped · advance).
+//   지금 칸이 끝나면 남은 앱을 하나씩 맡긴다(app.ts 의 마운트 머리 · lookStopped · advance).
 //  ★ 적지 않는 것:
 //   · 허용 화면 주소(DirectNow.url — 일회용 state 가 든다). 주소 없이 되살린 «바로 연결» 칸은 directStale 이 그 칸을 새로 시작한다.
 //   · 로그인만 하러 온 흐름(RUN.flow · loginQueue) — 주소(#/connect/_ai?login=…)가 새로 실릴 때 다시 세운다(종전 FL9).
 //   · 지금 하는 중의 표시(다시 맡기는 중 RUN.resuming · 그 실패 까닭 restErr) — 페이지와 함께 끝난 일이다.
-import type { AppAiProvider, HelperNote, PlanItem } from './connect-hub-view.js';
+import type { AppAiProvider, HelperNote, PlanItem } from './hub-model.js';
 
 /** 적어 둔 꼴의 판 — 꼴이 바뀌면 올린다(옛 판의 값은 되살리지 않는다). */
 export const HUB_RUN_V = 1;
@@ -24,7 +24,7 @@ export const HUB_RUN_TOUCH_MS = 60_000;
 export type HubRunView = 'open' | 'mini' | null;
 
 /**
- * RUN(v2/connect-hub.ts)의 칸 가운데 적어 두는 것 — packHubRun 이 쓰는 칸이다(승인 확인 approvalCheck 는 차례 칸의 열쇠 check 로 적는다).
+ * RUN(app.ts)의 칸 가운데 적어 두는 것 — packHubRun 이 쓰는 칸이다(승인 확인 approvalCheck 는 차례 칸의 열쇠 check 로 적는다).
  *  ★ RUN 에 칸을 더하면 이 목록이나 HUB_RUN_NOT_KEPT 에 넣는다 — «페이지가 새로 실려도 남아야 하나» 를 정하는 자리다(hub-run-store.test S12 가 지킨다).
  *   남아야 하면 여기 · HubRunLive · packHubRun · unpackHubRun 에 함께 더한다.
  */
@@ -47,7 +47,7 @@ export const HUB_RUN_NOT_KEPT: Readonly<Record<string, string>> = {
   //   첫 말로 다시 맡겨지고(아래 unpackHubRun 이 sent 를 되돌린다) 첫 말이 창을 스스로 세운다.
   asked: '(#6531) 계정을 고른 직후 도우미가 뜨는 동안 창을 지키는 표시 — 되살리면 지금 칸이 첫 말로 다시 맡겨져 창이 스스로 선다',
 };
-/** 화면이 든 차례 — connect-hub 의 RUN 가운데 적어 두는 칸만(구조가 같으면 RUN 을 그대로 넘긴다). */
+/** 화면이 든 차례 — app.ts 의 RUN 가운데 적어 두는 칸만(구조가 같으면 RUN 을 그대로 넘긴다). */
 export interface HubRunLive {
   sessionId: string | null; plan: PlanItem[]; done: Set<string>; skipped: Set<string>; sent: string | null; sentAt: number; note: string;
   turned: Set<string>; halfAt: Map<string, number>;

@@ -199,7 +199,7 @@ export interface AppGateView {
   can_invite: boolean;
   /**
    * (#6074) 이 계정 서버의 데스크톱 앱을 여는 스킴 — 운영은 `lively`, QA 서버(qa.lvly.io)는 `lively-qa`(시험용 번들).
-   *  웹이 계정 서버를 거치지 않고 앱을 직접 여는 자리(가져오기의 [앱에서 가져오기] · web/v2/connect-hub.ts)가 쓴다.
+   *  웹이 계정 서버를 거치지 않고 앱을 직접 여는 자리(가져오기의 [앱에서 가져오기] · apps/builtin/connect/ui/app.ts)가 쓴다.
    *  옛 계정 서버(칸 없음) · 꼴이 어긋난 값은 null — 화면은 `lively` 로 연다. 문 상태와 상관없이 준다.
    */
   scheme: string | null;

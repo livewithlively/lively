@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// #5965 연결 화면 — 판정(web/lib/connect-hub-view.ts). 순수 함수라 표로 돈다.
+// #5965 연결 화면 — 판정(apps/builtin/connect/ui/hub-model.ts). 순수 함수라 표로 돈다.
 //
 //  AI 계정 · 외부 앱 · 코드 저장소 · 데이터베이스가 같은 모양의 줄로 서고(묶음 넷), 연결은 세션이 한다(2026-12-08 원준
 //  «외부 앱 연결 화면을 완전히 새로» · «AI 계정부터» · «터미널 세션을 띄워서 걔가 브라우저를 조작하면서» · «카테고리가 외부 앱 / 코드 저장소 /
@@ -49,7 +49,7 @@
 //  RN  알림 한 줄 · RH 머리 한 줄
 //  AO  (#6074) 웹에서 앱을 여는 주소 — AO1 스킴 없음 = 종전 lively:// 그대로  AO2 ★ 계정 서버가 준 lively-qa 면 그 스킴  AO3 ★ 앱 스킴 꼴이 아니면 lively
 //      AO4 워크스페이스 · 열쇠가 없으면 질의 없이  AO5 열쇠는 takeKeys 를 지난 것만(꼴 · 겹침 · 12개)
-//      AO6 ★ 배선 — 화면(web/v2/connect-hub.ts)은 계정 서버가 준 스킴(app-gate 의 scheme)으로 이 함수를 부르고, lively:// 를 손으로 짓지 않는다
+//      AO6 ★ 배선 — 화면(apps/builtin/connect/ui/app.ts)은 계정 서버가 준 스킴(app-gate 의 scheme)으로 이 함수를 부르고, lively:// 를 손으로 짓지 않는다
 //  LN  (#5999 · 2026-12-15 상민) AI 로그인 차례 — LN1 ★ 로그인이 먼저인가: 중앙 없음(내 컴퓨터 있음 · 없음) · 중앙 있음 · 모름 · AI 를 못 읽음 · 새 칸이 없음(옛 값)
 //      LN2 ★ 차례 — 같은 AI 둘 → 하나 · AI 가 섞이면 하나씩 · 바로 연결 → 로그인 → 승인 → 앱 · AI 길이 아닌 앱만 → 없음  LN3 끝 — 중앙 로그인으로만  LN4 건너뛰기는 그 AI 의 앱만
 //      LN5 ★ 승인 걸음(loginSeat) — 필요 · 필요 없음 · 이미 있음 · 모름 · 화면에서 못 하는 AI · 다른 AI 가 승인돼 있음(짚어 왔나에 따라)  LN6 까닭 한 줄 — 까닭마다 · 날짜 있음/없음 · 모르는 까닭 · 어려운 말 0 · ★ ChatGPT 는 «모은다» 고 하지 않는다
@@ -68,24 +68,20 @@
 //  RULE1 ★ 규칙 — 연결 전인 앱 줄은 길이 어떻게 생겼든(서버 길 → 목록 줄 → 칸 → 얼굴을 화면과 같은 길로) 체크칸이고, 고르면 그 앱의 차례 칸이 선다.
 //      연결 전용 앱은 고를 것이 하나면 묻지 않는다. 새 앱 · 새 길이 «연결 방법 선택» 같은 칸으로 고르기에서 빠지면 이 행이 빨갛게 떨어진다.
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync } from "node:fs";
 import path from "node:path";
+import { loadAppModule } from "./app-ui-load.mjs";
 
 const root = process.env.SRC_ROOT || path.resolve(import.meta.dirname, "..");
-const out = mkdtempSync(path.join(tmpdir(), "connect-hub-view-"));
 let M = null;
 try {
-  execFileSync(path.join(path.resolve(import.meta.dirname, ".."), "node_modules/typescript/bin/tsc"),
-    [path.join(root, "web/lib/connect-hub-view.ts"), "--outDir", out, "--module", "esnext", "--target", "es2022", "--skipLibCheck", "--strict"],
-    { stdio: "pipe" });
-  M = await import(path.join(out, "connect-hub-view.js"));
+  const names = ["ai-logos", "connect-routes-view", "connect-shared"].map((f) => `export * from "./web/lib/${f}.ts";`).join("\n");
+  M = { ...await loadAppModule("web/lib/connect-shared.ts"), ...await loadAppModule("apps/builtin/connect/ui/hub-model.ts", { "@lively/shell": names }) };   // 셸과 함께 쓰는 판정(connect-shared)까지 한 표로 본다
 } catch (_) { /* 고치기 전 코드에는 이 모듈이 없다 — 아래 행마다 빨갛게 떨어진다 */ }
-const need = () => { assert.ok(M, "web/lib/connect-hub-view.ts 가 없다 — 연결 화면의 판정이 없다"); return M; };
-//  목록 줄 판정(connect-routes-view) — 칸 판정이 끌어다 쓰는 모듈이라 같은 자리에 함께 컴파일된다(K2b 가 «목록 줄 → 칸» 을 한 줄로 본다).
+const need = () => { assert.ok(M, "apps/builtin/connect/ui/hub-model.ts 가 없다 — 연결 화면의 판정이 없다"); return M; };
+//  목록 줄 판정(web/lib/connect-routes-view) — 칸 판정이 끌어다 쓰는 모듈이다(K2b 가 «목록 줄 → 칸» 을 한 줄로 본다).
 let RV = null;
-try { RV = await import(path.join(out, "connect-routes-view.js")); } catch (_) { /* K2b 가 빨갛게 떨어진다 */ }
+try { RV = await loadAppModule("web/lib/connect-routes-view.ts"); } catch (_) { /* K2b 가 빨갛게 떨어진다 */ }
 
 let pass = 0, fail = 0;
 const t = (name, fn) => {
@@ -224,8 +220,8 @@ t("RH9 저장소 상세의 제목 — 곳마다", () => {
 });
 t("RH10 ★ 배선 — 저장소 패널이 곳으로 거르고, 깃허브 · 깃랩 상세와 다른 Git 저장소 상세가 곳을 넘기며, 연결 화면이 누른 줄의 곳을 건넨다", () => {
   const repos = readFileSync(path.join(root, "web/admin-repos.ts"), "utf8");
-  const conn = readFileSync(path.join(root, "web/v2/connect.ts"), "utf8");
-  const hub = readFileSync(path.join(root, "web/v2/connect-hub.ts"), "utf8");
+  const conn = readFileSync(path.join(root, "apps/builtin/connect/ui/detail.ts"), "utf8");
+  const hub = readFileSync(path.join(root, "apps/builtin/connect/ui/app.ts"), "utf8");
   assert.match(repos, /reposAt\(all, host\)/, "저장소 패널이 곳으로 거르지 않는다");
   assert.match(conn, /reposPanel\(panel, data, \{ host: codeHost \}\)/, "저장소 상세가 곳을 넘기지 않는다");
   assert.doesNotMatch(conn, /reposPanel\(panel, data\)/, "곳 없이 전부를 그리는 자리가 남았다");
@@ -909,7 +905,7 @@ t("HN ★ 도우미의 말 — 마지막 사람 말 뒤의 말만 · 턴 끝 표
   assert.equal(long.length, M); assert.ok(long.endsWith("…"));
   assert.equal(V.trimHelperNote("가".repeat(M)).length, M, "정확히 최대 길이를 잘랐다");
   //  N8 배선 — 창이 화면 시계로 조용함을 재고 · 접어도 읽고 · 새 앱을 보낼 때 지난 말을 지운다
-  const hub = readFileSync(path.join(root, "web/v2/connect-hub.ts"), "utf8");
+  const hub = readFileSync(path.join(root, "apps/builtin/connect/ui/app.ts"), "utf8");
   assert.match(hub, /\{ sinceMs: RUN\.sentAt \? RUN\.sentAt - NOTE_SINCE_SLACK_MS : 0, quietMs: Date\.now\(\) - noteGrewAt \}/, "창이 조용함을 화면 시계로 재지 않는다");
   //  (상민 2026-12-17) 같은 박자에 도우미가 알린 칸의 끝도 읽는다 — 접어 둔 동안에도 건너뜀이면 다음 칸으로 간다.
   assert.match(hub, /noteTimer = window\.setInterval\(\(\) => \{ if \(sheet\) \{ void readNote\(sid\); void readStep\(sid\); \} \}, NOTE_POLL_MS\);/, "접어 둔 동안 도우미 말 · 칸의 끝을 안 읽는다(띠가 «기다려요» 를 못 말하고, 건너뜀을 알려도 다음 칸으로 안 간다)");
@@ -1038,7 +1034,7 @@ t("DR11 ★ 이 워크스페이스가 아닌 곳의 콜백 — 바로 실패(1�
   }
   assert.deepEqual(need().directReturned(other, relay), { ok: true, err: "" }, "콜백 주소를 넘기지 않는 옛 부름이 막힌다");
   //  배선 — 화면은 연결 상태에서 읽은 이 워크스페이스의 콜백 주소를 넘기고, 남의 콜백이면 그 까닭의 문구를 쓴다
-  const hub = readFileSync(path.join(root, "web/v2/connect-hub.ts"), "utf8");
+  const hub = readFileSync(path.join(root, "apps/builtin/connect/ui/app.ts"), "utf8");
   assert.match(hub, /directReturned\(url, relayReturnOf, hubCallback\(\)\)/, "★ 화면이 콜백 주소를 넘기지 않는다(판정이 늘 종전대로 돈다)");
   assert.match(hub, /prereq\.callback_url/, "화면이 연결 상태의 콜백 주소를 읽지 않는다");
   assert.match(hub, /back\.elsewhere \? HUB_COPY\.directElsewhere/, "남의 콜백인데 일반 실패 문구를 쓴다");
@@ -1307,7 +1303,7 @@ t("AO1~AO5 ★ 웹에서 앱을 여는 주소 — 스킴은 계정 서버가 정
 });
 
 t("AO6 ★ 배선 — 화면은 계정 서버의 스킴으로 appOpenUrl 을 부르고, 앱 주소를 손으로 짓지 않는다", () => {
-  const src = readFileSync(path.join(root, "web/v2/connect-hub.ts"), "utf8");
+  const src = readFileSync(path.join(root, "apps/builtin/connect/ui/app.ts"), "utf8");
   assert.match(src, /appOpenUrl\(g\?\.scheme, ws, keys\)/, "앱을 여는 자리가 계정 서버의 스킴을 넘기지 않는다");
   assert.doesNotMatch(src, /['"`]lively:\/\//, "화면이 lively:// 를 손으로 짓는다 — QA 서버에서 운영 앱이 열린다");
 });
@@ -1468,7 +1464,7 @@ t("MS5 묻는 말 · 단추 — 을/를 · 둘 다 연결이면 그 사실 · �
 });
 //  ★ 규칙(#6531) — 서버 길(routes) → 목록 줄(rowView) → 칸(hubAppIn · hubTiles) → 얼굴(tileFace) → 차례(runPlan)를 화면과 같은 길로 지난다.
 //   길의 생김새 × 연결된 AI × 서버가 권할 수 있는 «연결» 길마다 — 연결 전인 앱 줄은 체크칸이고, 고르면 그 앱의 차례 칸이 선다.
-//   새 앱이나 새 길이 «연결 방법 선택» 같은 칸으로 고르기에서 빠지면 여기서 빨갛게 떨어진다(규칙 문장은 connect-hub-view.ts pickable 머리말).
+//   새 앱이나 새 길이 «연결 방법 선택» 같은 칸으로 고르기에서 빠지면 여기서 빨갛게 떨어진다(규칙 문장은 apps/builtin/connect/ui/hub-model.ts pickable 머리말).
 t("RULE1 ★ 연결 전인 앱 줄은 길이 어떻게 생겼든 모두 함께 고를 수 있다 — 연결 전용 앱은 고를 것이 하나면 묻지 않는다", () => {
   const v = need();
   const CL = (state, o) => ({ kind: "ai", state, ai_app: "x", ...o });
@@ -1640,7 +1636,7 @@ t("SE7 끝냄 → 상태 다시 읽기(턴과 무관)", () => {
   assert.equal(MV({ ended: END({ outcome: "done" }), turnOver: false }), "recheck");
 });
 t("SE9 배선 — 칸을 맡길 때 · 이어 하기 때 지금 칸을 보내고, 칸의 끝을 서버에서 읽어 건너뜀이면 그 칸을 건너뛰고 다음 칸을 맡긴다", () => {
-  const hub = readFileSync(path.join(root, "web/v2/connect-hub.ts"), "utf8");
+  const hub = readFileSync(path.join(root, "apps/builtin/connect/ui/app.ts"), "utf8");
   assert.match(hub, /drive!\.start\(connectSaySkipped\([\s\S]{0,200}?planSay\(it\)\), \{ fromWelcome: firstRun, sessionId: RUN\.sessionId,(?: clearAsks: true,)? step: stepOf\(it\) \}\)/, "★ 칸을 맡길 때 지금 칸을 안 보낸다 — 서버가 붙들 칸 · 끝을 묶을 칸이 없다");
   assert.match(hub, /RUN\.skipped\.add\(it\.key\);\n\s+RUN\.told\.add\(it\.key\);[^\n]*\n[\s\S]{0,120}?void advance\(\);/, "★ 도우미가 스스로 건너뛴 칸에 «사용자가 [건너뛰기]를 눌렀어» 머리를 붙인다");
   assert.match(hub, /drive\.start\(text, \{ fromWelcome: firstRun, sessionId: old, retryWith, \.\.\.\(cur \? \{ step: stepOf\(cur\) \} : \{\}\) \}\)/, "이어 하기로 새 도우미를 열 때 지금 칸을 안 보낸다");
@@ -1648,7 +1644,7 @@ t("SE9 배선 — 칸을 맡길 때 · 이어 하기 때 지금 칸을 보내고
   assert.match(hub, /stepEndMove\(\{ ended: e, cur: planStepName\(it\),/, "지금 칸의 이름으로 끝을 대어 보지 않는다(다른 칸의 끝으로 건너뛴다)");
   assert.match(hub, /if \(move === 'recheck'\) \{ void reloadTiles\(\); return; \}\n\s+RUN\.skipped\.add\(it\.key\);[\s\S]{0,200}?void advance\(\);/, "★ 건너뜀을 받고도 그 칸을 건너뛰고 다음 칸을 맡기지 않는다");
   assert.match(hub, /stepEndSeen = null;[^\n]*\n\s+RUN\.sent = it\.key; RUN\.sentAt = Date\.now\(\); sending = true;/, "새 칸을 맡길 때 앞 칸의 끝 기억을 안 지운다");
-  const own = readFileSync(path.join(root, "web/v2/connect-own-ai.ts"), "utf8");
+  const own = readFileSync(path.join(root, "apps/builtin/connect/ui/run.ts"), "utf8");
   assert.match(own, /if \(o\.step\) body\.step = o\.step;/, "가져오기 문에 지금 칸을 싣지 않는다");
   //  창이 칸을 끝냈을 때(연결됨을 봤다 · 사람이 [건너뛰기]) 서버의 지금 칸도 끝낸다 — 안 끝내면 그 뒤 다른 일(정리 지시)의 턴을 훅이 지난 칸으로 붙든다.
   assert.match(hub, /RUN\.done\.add\(it\.key\);\n\s+closeStep\(it, 'done'\);/, "★ 연결됨을 보고 넘긴 칸을 서버에 끝내지 않는다");
@@ -1740,7 +1736,7 @@ t("TL6 지시문 · 칸 이름 · 끝 판정", () => {
   assert.equal(TV().planItemDone(it, [{ key: "app:slack", tone: "on", linked: true }], null, true), false, "★ 줄(칸 목록)만 보고 AI 팀원 칸을 끝냈다");
   assert.equal(TV().TEAM_AGENT_ITEM_KEY, "agent:slack");
   //  창 본체 — 처음 설정 · 데스크톱 앱에서만 묻고, 못 읽으면 그대로 둔다.
-  const hub = readFileSync(path.join(root, "web/v2/connect-hub.ts"), "utf8");
+  const hub = readFileSync(path.join(root, "apps/builtin/connect/ui/app.ts"), "utf8");
   assert.match(hub, /if \(onb && firstRun && drive && !picked\.size\) void teamLandingStart\(\);/, "첫 화면의 문");
   assert.match(hub, /try \{ view = await api\('\/api\/ui\/me\/team-onboarding'\); \} catch \(_\) \{ return; \}/, "못 읽으면 종전 화면 그대로");
 });

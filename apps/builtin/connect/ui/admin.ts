@@ -1,4 +1,4 @@
-// v2/connect-admin.ts — [외부 앱 연결] 화면의 **관리자 쪽 절반**(#1719, 원준 2026-08-21).
+// admin.ts — [외부 앱 연결] 화면의 **관리자 쪽 절반**(#1719, 원준 2026-08-21).
 //
 // 왜 여기 있나: 이 화면이 답해야 하는 질문은 하나다 — "AI가 이 앱을 내 계정으로 쓸 수 있나".
 //  그런데 그게 되려면 **두 가지**가 다 서 있어야 한다.
@@ -11,8 +11,8 @@
 //  여기 있는 건 **프리셋 한 줄로 끝나는 흔한 길**뿐이다 — 값은 전부 서버 프리셋(mcp-server-presets.ts)에서 오고
 //  내가 지어내는 값은 없다. 프리셋 밖(직접 등록·세부 조정)은 관리탭으로 보낸다. 입구를 둘로 만들되 **깊이는
 //  하나만** 갖는다 — 같은 폼을 두 벌 만들면 조용히 어긋난다(구 CRED_KINDS 교훈).
-import { api, el, hasScope, toast, uiText } from '../core.js';
-import { confirmDialog } from '../ui-primitives.js';
+import { api, hasScope } from '@lively/shell';
+import { confirmDialog, el, toast, uiText } from '@lively/ui';
 
 export type OrgMcp = {
   admin: boolean;

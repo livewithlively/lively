@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import path from "node:path";
 import { buildSync } from "esbuild";
+import { CONNECT_CSS, livelyNames } from "./app-ui-load.mjs";
 import { dumpDom, findChrome, readOut } from "./headless-chrome.mjs";
 
 const chrome = findChrome();
@@ -9,10 +10,10 @@ if (!chrome) { console.log("skip  가져오기 브라우저 탭 시험에 크롬
 const root = path.resolve(import.meta.dirname, "..");
 const bundle = buildSync({
   //  (#6509) 까닭 고르기의 이름은 이름공간으로 읽는다 — 고치기 전 나무(그 이름이 없다)에서도 묶기가 죽지 않고 WB 행이 빨갛게 떨어지게.
-  stdin: { contents: 'export * from "./web/v2/connect-browser.ts"; export * from "./web/v2/browser-tabs.ts"; export { liveWebPart } from "./web/v2/panes-parts.ts"; import * as K from "./web/v2/browser-host-kit.ts"; export const HANDOFF_WHY_ASK = K.HANDOFF_WHY_ASK, HANDOFF_REASONS = K.HANDOFF_REASONS || [];', resolveDir: root },
-  bundle: true, format: "iife", logLevel: "error", globalName: "B", write: false, platform: "browser", target: "es2020",
+  stdin: { contents: 'export * from "./apps/builtin/connect/ui/browser.ts"; export * from "./web/v2/browser-tabs.ts"; export { liveWebPart } from "./web/v2/panes-parts.ts"; import * as K from "./web/v2/browser-host-kit.ts"; export const HANDOFF_WHY_ASK = K.HANDOFF_WHY_ASK, HANDOFF_REASONS = K.HANDOFF_REASONS || [];', resolveDir: root },
+  bundle: true, format: "iife", logLevel: "error", globalName: "B", alias: livelyNames(root), write: false, platform: "browser", target: "es2020",
 }).outputFiles[0].text.replace(/<\/script/g, "<\\/script");
-const copy = ["01-base.css", "03-components.css", "42-v2-panes.css", "57-connect-hub.css"].map(f => path.join(root, "public/styles", f));
+const copy = ["01-base.css", "03-components.css", "42-v2-panes.css", CONNECT_CSS].map(f => path.join(root, "public/styles", f));
 
 function check() {
   const q = s => document.querySelector(s);

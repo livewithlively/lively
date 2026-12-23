@@ -1,5 +1,5 @@
 // lib/claude-connectors.ts — 구성원 Claude 커넥터(claude.ai 커넥터)를 화면에서 말하는 한 벌(#4213 T13).
-//  DOM 을 모르는 순수 모듈이다 — [외부 앱 연결] 현황판(v2/connect-board.ts) ·
+//  DOM 을 모르는 순수 모듈이다 — [외부 앱 연결] 현황판(apps/builtin/connect/ui/board.ts) ·
 //  [구성원 권한 관리 ▸ Claude 커넥터](admin-ai-connectors.ts)가 같은 말·같은 매핑을 쓴다. 표가 두 벌이 되면 조용히 어긋난다.
 //
 //  이름 공간 셋(조사 2026-10-16):

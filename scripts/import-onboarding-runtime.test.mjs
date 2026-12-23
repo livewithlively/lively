@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
 import path from 'node:path';
 import { build } from 'esbuild';
+import { CONNECT_CSS, livelyNames } from "./app-ui-load.mjs";
 import { dumpDom, findChrome, readOut } from './headless-chrome.mjs';
 const root = process.env.SRC_ROOT || process.cwd();
 const oldRoot = process.env.IMPORT_FLOW_BASELINE;
@@ -10,8 +11,8 @@ const plugins = oldRoot ? [{ name: 'baseline', setup(b) { b.onLoad({ filter: /\.
   const p = path.join(oldRoot, path.relative(root, a.path));
   return existsSync(p) ? { contents: readFileSync(p, 'utf8'), loader: 'ts' } : undefined;
 }); } }] : [];
-const bundle = (await build({ stdin: { contents: "export {mountDeviceAiList} from './web/v2/import-device-ai.ts'; export {renderConnectHub} from './web/v2/connect-hub.ts'; export {state} from './web/core.ts';", resolveDir: root, loader: 'ts' }, bundle: true, format: 'iife', globalName: 'APP', write: false, plugins, logOverride: { 'empty-import-meta': 'silent' } })).outputFiles[0].text;
-const css = ['01-base.css', '03-components.css', '34-service-logins.css', '41-onboarding.css', '57-connect-hub.css', '90-dark.css'].map((f) => {
+const bundle = (await build({ stdin: { contents: "export {mountDeviceAiList} from './apps/builtin/connect/ui/device-ai.ts'; export {renderConnectHub} from './apps/builtin/connect/ui/app.ts'; export {state} from './web/core.ts';", resolveDir: root, loader: 'ts' }, bundle: true, format: 'iife', globalName: 'APP', write: false, alias: livelyNames(root), plugins, logOverride: { 'empty-import-meta': 'silent' } })).outputFiles[0].text;
+const css = ['01-base.css', '03-components.css', '34-service-logins.css', '41-onboarding.css', CONNECT_CSS, '90-dark.css'].map((f) => {
   const p = path.join('public/styles', f); return readFileSync(oldRoot && existsSync(path.join(oldRoot, p)) ? path.join(oldRoot, p) : path.join(root, p), 'utf8');
 }).join('\n');
 async function run() {

@@ -1,4 +1,4 @@
-// v2/connect-routes.ts — [외부 앱 연결]의 «연결 길» (#4970, 상민님 2026-10-23).
+// routes.ts — [외부 앱 연결]의 «연결 길» (#4970, 상민님 2026-10-23).
 //
 //  목록은 앱마다 한 줄이다 — 어떤 길로 연결돼 있나 · 내가 할 다음 걸음 하나. 상세는 그 앱의 길을 우선순위대로 쌓는다 —
 //   권하는 길은 펼쳐 두고, 나머지는 «다른 길» 아래에 접는다. 셀프호스트의 앱 등록도 여기서 끝까지 한다(걸음 · 붙여 넣을 값 ·
@@ -9,17 +9,13 @@
 //  (#4991) 등록한 뒤에도 같은 칸에서 «앱 등록 보기 · 바꾸기 · 지우기» 를 한다 — 종전엔 등록 칸이 등록 전에만 보여 Client ID 를
 //   다른 앱으로 바꾸거나 지울 길이 화면에 없었다(위시스트 2026-10-25). 보일지는 서버가 정하고(can_edit_registration — 매니지드는
 //   라이블리가 앱을 쥐어 늘 false), 바꾸거나 지우면 무엇이 끊기는지도 서버가 말한다(org_connect_registration impact — 스킬과 같은 문장).
-import { api, el, toast } from '../core.js';
-import { confirmDialog } from '../ui-primitives.js';
-import { svcTile } from '../svc-icons.js';
-import { CLAUDE_CONNECTORS_URL, scanErrorText } from '../lib/claude-connectors.js';
-import { chatgptWhat,
-  aiBrand, aiOffConfirm, aiOffToast, aiRouteProvider, chatgptScanErrorText, chatgptSkipText, connectHeadWord, isChatgptRoute, looksLikePrivateKey, looksLoopbackAddress, memberOffRoute, regValues, routeBlurb, routeChoiceView, routeCollects, routeLinked, routeName, routeOrder, routeSoonNote, routeStateText, rowSummary, rowView, withLoginFirst,
-  type ConnectAppIn, type RegistrationIn, type RouteIn, type RowBucket,
-} from '../lib/connect-routes-view.js';
-import { secretInput, secretRow } from '../lib/widgets.js';   // #1250 — 비밀 칸(가림 · 자동 채움 막기 · [보기])
-import { openMeModal } from './me-modal.js';
-import { renderAppClaude, renderChatgptUnits } from './connect-board.js';
+import {
+  aiBrand, aiOffConfirm, aiOffToast, aiRouteProvider, api, chatgptScanErrorText, chatgptSkipText, chatgptWhat, CLAUDE_CONNECTORS_URL, type ConnectAppIn, connectHeadWord,
+  isChatgptRoute, looksLikePrivateKey, looksLoopbackAddress, memberOffRoute, openMeModal, type RegistrationIn, regValues, routeBlurb, routeChoiceView, routeCollects, type RouteIn,
+  routeLinked, routeName, routeOrder, routeSoonNote, routeStateText, type RowBucket, rowSummary, rowView, scanErrorText, withLoginFirst,
+} from '@lively/shell';
+import { confirmDialog, el, secretInput, secretRow, svcTile, toast } from '@lively/ui';
+import { renderAppClaude, renderChatgptUnits } from './board.js';
 
 export interface ConnectAppStatus extends ConnectAppIn {
   can_register: boolean;
@@ -231,7 +227,7 @@ function routeChoiceRow(a: ConnectAppStatus, ctx: RoutesCtx): HTMLElement | null
 }
 
 /**
- * (#5999 결정 4) 상세 화면의 길 칸들을 **자리별로** 내준다 — 화면은 «연결 한 번 → 켜고 끄기» 로 선다(v2/connect.ts).
+ * (#5999 결정 4) 상세 화면의 길 칸들을 **자리별로** 내준다 — 화면은 «연결 한 번 → 켜고 끄기» 로 선다(detail.ts).
  *  · connect — 구성원 토큰 길 하나(서버가 이미 하나로 추렸다). 이 앱을 잇는 유일한 «연결» 칸이다. 없으면 null.
  *  · claude  — 내 Claude 계정으로 모으는 길. 연결이 아니라 켜고 끄는 것 쪽이라 화면이 «더 보기» 아래에 둔다. 없으면 null.
  *  · chatgpt — (#5999) 내 ChatGPT 계정에 연결해 두는 길(켜진 워크스페이스의 그 앱에만 온다). Claude 길 아래에 둔다. 없으면 null.
@@ -307,7 +303,7 @@ const MEMBER_OFF_BLURB = '다시 켜면 그때부터 이어서 모아요. 이미
 
 /**
  * (#5999 · 2026-12-14) 이 앱의 그 `ai` 길을 나에게만 켜고 끈다(서버 me_connect_route_set). 성공하면 true — 알림은 여기서 낸다.
- *  끄기 전 확인은 부르는 쪽이 한다(v2/connect.ts appDisconnector) — 켜기는 묻지 않는다(잃는 것이 없다).
+ *  끄기 전 확인은 부르는 쪽이 한다(detail.ts appDisconnector) — 켜기는 묻지 않는다(잃는 것이 없다).
  */
 export async function setAiRoutes(a: Pick<ConnectAppIn, 'app' | 'label'>, routes: ReadonlyArray<Pick<RouteIn, 'kind' | 'provider'>>, on: boolean): Promise<boolean> {
   let done = 0;

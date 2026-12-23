@@ -4,7 +4,6 @@
 //  클래식 모듈을 **복제하지 않는다** — 대화·세션 목록·프로젝트 상세는 이미 있는 것을 가져다 붙인다.
 import { el, personName, spin12, state, sv, toast } from '../core.js';
 import { composerAttach } from './compose-attach.js';
-import { welcomeResumeRow } from './welcome-card.js';
 import { touchOnly } from '../lib/touch-only.js';   // #6197 — 손가락 기기는 자동 커서를 두지 않는다(앱 웹뷰가 키보드를 올려 머리줄을 가린다)
 import { projMatches } from '../lib/proj-match.js';
 import { popIn, popOut } from '../lib/pop-motion.js';   // #5869 안 05 — 프로젝트 고르기 목록의 등장 · 퇴장
@@ -173,7 +172,7 @@ function homeRunControl(run: HTMLElement): { el: HTMLElement; disable(on: boolea
 
 /** (#6324) 탭(홈을 그린 자리)마다 지금 칸 — 다시 그릴 때 앞 칸을 destroy 한다. */
 const homePickers = new WeakMap<HTMLElement, ReturnType<typeof createRunPicker>>();
-export function renderHome(host: HTMLElement, data: V2Data, draft?: { text: string; onChange(v: string): void }, dests?: HomeDest[]): void {
+export function renderHome(host: HTMLElement, data: V2Data, draft?: { text: string; onChange(v: string): void }, dests?: HomeDest[], resume?: HTMLElement | null): void {
   const me = state.me || {};
   const name = personName(me);   // 이름 판정은 한 곳(#1813)
   const live = data.sessions.filter((s) => s.live && s.alive);
@@ -412,7 +411,7 @@ export function renderHome(host: HTMLElement, data: V2Data, draft?: { text: stri
       // 처음 설정을 **보여는 줬는데 안 끝낸** 사람에게만(#2171 — me.welcome_pending, 판정은 서버).
       //  ★ 자동 진입을 평생 한 번으로 줄인 것의 짝이다. 끌고 가지 않는 대신 버리지도 않는다 —
       //   길은 여기 남겨 두고, 갈지 말지는 사람이 정한다. 끝내면(onboarded_at) 이 줄은 사라진다.
-      welcomeResumeRow(),
+      resume,
       homePhoneRecents(data, busy, waiting, d.getTime()),
       // 시키는 칸 아래 한 줄 = **최근에 연 앱**(#1954). 전부 깔지 않는다 — 다 깔면 고르는 화면이 되어
       //  '무엇이든 시키세요'라는 이 화면의 첫 문장과 다툰다. 전체는 [모든 앱]이 런치패드로 연다.

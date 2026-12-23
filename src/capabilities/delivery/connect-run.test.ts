@@ -544,7 +544,7 @@ await t("C28 배선 — 실제 의존이 openLivSession 에 nodeId 를, openLivS
 });
 
 await t("C29 화면 — 가져오기 문을 부를 때 «실행 컴퓨터» 설정값을 node 로 보낸다(비어 있으면 안 보낸다)", () => {
-  const web = readFileSync(new URL("../../../web/v2/connect-own-ai.ts", import.meta.url), "utf8");
+  const web = readFileSync(new URL("../../../apps/builtin/connect/ui/run.ts", import.meta.url), "utf8");
   const body = web.slice(web.indexOf("export async function openConnectRun("), web.indexOf("export async function openConnectSession("));
   assert.match(body, /const pref = sessionDefaults\(\)\.nodeDefault; if \(pref\) \{ body\.node = prefNode\(pref\); if \(pref !== body\.node\) body\.direct = true; \}/, "설정값(노드 번호 · 직접 실행을 골랐는지)을 보내지 않는다");
   assert.ok(body.indexOf("body.node = prefNode(pref)") < body.indexOf("/api/ui/me/connect/open"), "보낸 뒤에 실었다");
@@ -795,11 +795,11 @@ await t("X8 배선 — 문의 주소 · 실제 닫기는 내 도우미만 · 앱
   assert.doesNotMatch(run, /killSession|reapCentralSession|deleteSessionState/, "문이 세션을 직접 끈다 — 기록 대조를 건너뛸 수 있다");
   const ctx = readFileSync(new URL("../../../src/apps/app-context.ts", import.meta.url), "utf8");
   assert.match(ctx, /\["me_connect_close", NEW_TOKEN_OR_RUN_WHY\]/, "앱 맥락에서 구성원의 세션을 끌 수 있다");
-  const hub = readFileSync(new URL("../../../web/v2/connect-hub.ts", import.meta.url), "utf8");
+  const hub = readFileSync(new URL("../../../apps/builtin/connect/ui/app.ts", import.meta.url), "utf8");
   assert.match(hub, /api\('\/api\/ui\/me\/connect\/close', \{ method: 'POST', body: JSON\.stringify\(\{ session_id: sid \}\) \}\)/, "화면이 닫기 문을 부르지 않는다");
-  //  화면의 «일하는 중» 은 세션 목록의 행 그대로다(턴 · 질문 · 띄운 작업) — 셸이 준다(main.ts hubDrive).
-  const main = readFileSync(new URL("../../../web/v2/main.ts", import.meta.url), "utf8");
-  assert.match(main, /busy: \(sid\) => \{[\s\S]{0,400}?return !!\(r\.working \|\| r\.harnessWorking \|\| r\.awaiting \|\| r\.background\);/, "셸이 화면에 «일하는 중» 을 주지 않는다");
+  //  화면의 «일하는 중» 은 세션 목록의 행 그대로다(턴 · 질문 · 띄운 작업) — 가져오기의 drive.ts 가 셸의 목록에서 읽는다.
+  const drive = readFileSync(new URL("../../../apps/builtin/connect/ui/drive.ts", import.meta.url), "utf8");
+  assert.match(drive, /busy: \(sid\) => \{[\s\S]{0,400}?return !!\(r\.working \|\| r\.harnessWorking \|\| r\.awaiting \|\| r\.background\);/, "화면이 «일하는 중» 을 모른다");
 });
 
 //  앞 일의 물음 내리기(2026-12-17 상민 «앱이 바뀌면 상태가 그대로 유지되면 안 되는 거 아닌가») — RDS 를 하던 도우미에 조테로를 맡겼더니
@@ -847,9 +847,9 @@ await t("C40 배선 — 실제 내리기는 세션 요청 표면과 같은 길(c
   const run = readFileSync(new URL("../../../src/capabilities/delivery/connect-run.ts", import.meta.url), "utf8");
   assert.match(run, /cancelOpenAsks\(userId, sessionId\);[\s\S]{0,200}?publishAsk\(userId, \{ kind: "canceled", id, session: sessionId/, "★ 내린 물음을 화면에 알리지 않는다 — 카드가 다음 되묻기(15초)까지 남는다");
   assert.match(run, /clear_asks: z\.boolean\(\)\.optional\(\)/, "문의 입력에 clear_asks 가 없다");
-  const own = readFileSync(new URL("../../../web/v2/connect-own-ai.ts", import.meta.url), "utf8");
+  const own = readFileSync(new URL("../../../apps/builtin/connect/ui/run.ts", import.meta.url), "utf8");
   assert.match(own, /if \(o\.clearAsks\) body\.clear_asks = true;/, "화면 → 문 배선이 clear_asks 를 싣지 않는다");
-  const hub = readFileSync(new URL("../../../web/v2/connect-hub.ts", import.meta.url), "utf8");
+  const hub = readFileSync(new URL("../../../apps/builtin/connect/ui/app.ts", import.meta.url), "utf8");
   assert.match(hub, /drive!\.start\([^;]*planSay\(it\)\), \{ fromWelcome: firstRun, sessionId: RUN\.sessionId, clearAsks: true(?:, step: stepOf\(it\))? \}\)/, "★ 새 칸을 맡길 때 앞 일의 물음을 내려 달라고 하지 않는다");
 });
 

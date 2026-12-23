@@ -153,7 +153,7 @@ test("새 판이 오면 선 앱에 알리고, 치운 앱과 다른 칸에는 알
 
 test("셸은 새 판을 받을 때와 다시 읽은 뒤에 알리고, 지난 세션과 휴지통은 그때마다 다시 그린다", async () => {
   const main = readFileSync(path.join(root, "web/v2/main.ts"), "utf8");
-  for (const from of ["function applyShell(): void {", "const relist = (): void => {"]) {
+  for (const from of ["function applyShell(): void {", "const relist = async ("]) {
     const body = main.slice(main.indexOf(from)); assert.match(body.slice(0, body.indexOf("\n}")), /tellAppScreen\(at\.center\)/, from);
   }
   for (const [id, draw] of [["archive", "renderPast"], ["trash", "renderTrash"]]) {

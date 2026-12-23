@@ -1,10 +1,5 @@
-import { logoutOnDevice } from './device-ai-panel.js';
-import { api, el, toast } from '../core.js';
-import { confirmDialog } from '../ui-primitives.js';
-import { AI_BRAND, AI_LOGO } from '../lib/ai-logos.js';
-import { aiLogoutConfirm, showAiLogout } from '../lib/ai-account-view.js';
-import type { ImportDevice } from '../lib/import-devices.js';
-import type { AiAccountRow } from './onboarding-ai.js';
+import { AI_BRAND, AI_LOGO, type AiAccountRow, aiLogoutConfirm, api, type ImportDevice, logoutOnDevice, showAiLogout } from '@lively/shell';
+import { confirmDialog, el, toast } from '@lively/ui';
 
 type Result = { ok: boolean; cancelled?: boolean; error?: string };
 type PcActions = {

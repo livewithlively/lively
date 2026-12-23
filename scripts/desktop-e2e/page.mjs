@@ -1,6 +1,6 @@
 // 데스크톱 앱 e2e 의 시험 페이지 — 앱 창이 워크스페이스 화면(/ui/)으로 싣는다.
 //
-//  진짜 가져오기 화면(web/v2/connect-hub.ts)을 이 커밋 소스로 묶어 띄우고, 사람 대신 Claude [연결] 을 누른 뒤 그 칸의 모습을
+//  진짜 가져오기 화면(apps/builtin/connect/ui/app.ts)을 이 커밋 소스로 묶어 띄우고, 사람 대신 Claude [연결] 을 누른 뒤 그 칸의 모습을
 //  바뀔 때마다 시험용 게이트웨이(/e2e/report)로 보낸다. scripts/app-ai-login.test.mjs 와 같은 화면 · 같은 선택자다 —
 //  다른 점은 하나: **앱 다리(window.livelyDesktop)가 가짜가 아니다.** 앱의 preload 가 준 진짜 다리를 그대로 부른다.
 //  (#6237) 앱 안의 [연결] 은 이 PC 에 로그인한다(aiPcLogin — 없으면 설치 → 브라우저 로그인). 칸의 단계는 칸이 올리는
@@ -9,8 +9,9 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { buildSync } from "esbuild";
+import { CONNECT_CSS, livelyNames } from "../app-ui-load.mjs";
 
-const CSS_FILES = ["01-base.css", "03-components.css", "06-learn.css", "41-onboarding.css", "57-connect-hub.css"];
+const CSS_FILES = ["01-base.css", "03-components.css", "06-learn.css", "41-onboarding.css", CONNECT_CSS];
 
 /**
  * 페이지 안에서 도는 몰이꾼 — 문자열로 실린다(바깥 변수를 쓰지 않는다).
@@ -133,10 +134,10 @@ export function buildPage({ root, plan }) {
   const css = CSS_FILES.map((f) => join(root, "public", "styles", f)).filter(existsSync);
   const bundle = buildSync({
     stdin: {
-      contents: "import * as H from './web/v2/connect-hub.ts'; export const renderConnectHub = H.renderConnectHub, resetHubRun = H.resetHubRun; export { state } from './web/core.ts';",
+      contents: "import * as H from './apps/builtin/connect/ui/app.ts'; export const renderConnectHub = H.renderConnectHub, resetHubRun = H.resetHubRun; export { state } from './web/core.ts';",
       resolveDir: root, loader: "ts",
     },
-    bundle: true, format: "iife", globalName: "HUB", write: false, platform: "browser", target: "es2020", logLevel: "silent",
+    bundle: true, format: "iife", globalName: "HUB", alias: livelyNames(root), write: false, platform: "browser", target: "es2020", logLevel: "silent",
   }).outputFiles[0].text;
   const html = `<!doctype html><html data-theme="light"><head><meta charset="utf-8"><title>Lively e2e</title>
 ${css.map((f) => `<link rel="stylesheet" href="/ui/${f.split(/[\\/]/).pop()}">`).join("\n")}

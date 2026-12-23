@@ -18,16 +18,15 @@
 //  ── 처음 설정 = 가져오기 셸(2026-12-11 원준 실가입 신고 «[레일][사이드바][가져오기 창] · 레일은 홈 · 쓸데없는 사이드바 · 다른 곳 못 건드리게») ──
 //  G1  ★ 그 화면이 서 있는 동안 처음 설정 주소의 활성 키는 가져오기(connect) — 레일이 가져오기에 켜진다. 다른 주소는 그대로
 //  G2  ★ 같은 동안 처음 설정 주소의 사이드바 주인은 없음 — 셸이 사이드바 주인을 묻는 세 자리(탭 크롬 · 레일 · 폰 서랍)가 모두 같은 함수에 묻는다
-//  G3  ★ 처음 설정 가지는 탭에 가져오기 셸 표식(importShell)을 달고, 그 탭이 앞이면 탭 크롬 · 레일을 다시 칠한다 · 떠날 때 끈다
+//  G3  ★ 처음 설정 가지는 탭에 잠금(setupLock)을 적고, 그 탭이 앞이면 탭 크롬 · 레일을 다시 칠한다 · 화면을 받지 못했으면 푼다
 //  G5  ★ 잠금은 지금 탭의 것 — 탭 크롬이 그 탭의 표식 · 주소로 켜고 끈다(다른 탭을 켜면 풀리고 돌아오면 다시 · 사이드바 주인을 묻기 전에)
 //      (격리 리뷰 2026-12-11: 그린 쪽만 끄면 알림 · 딥링크로 다른 탭을 켰을 때 레일 · 탭 줄이 잠긴 채 남았다)
 //  G6  ★ 탭을 닫으면 그 탭의 처음 설정 화면도 걷는다(가져오기 처음 설정이면 잠금도 풀린다)
 //  G4  ★ 켜진 동안 레일 · 맨윗줄 · 탭 줄 · 폰 아래 탭 · 손잡이를 inert 로 잠그고 흐린다 · 처음 설정 유령 잠금을 푸는 길(setObGhost(false))이 이 잠금까지 풀지 않는다
 //  H4  ★ 앱 문 화면은 뒤가 비치지 않는 전체 화면이다(덮개가 불투명 · 카드에 그림자 · 테두리 없음 — 2026-12-11 원준 «홈 위에 뒤 비치는 모달은 없앤다»)
-//  W9  [가져오기](#/connect · #/connect/<칸>) — 가져오기 화면 하나가 그린다. 칸만 바꾸는 이동은 화면을 새로 짜지 않고, 다른 화면으로 가면 걷는다.
+//  W9  [가져오기](#/connect · #/connect/<칸>) — 가져오기 화면 하나가 그린다. 다른 화면으로 가면 걷는다. 칸만 바꾸는 이동 · 처음 설정 모드는 scripts/connect-entry.test.mjs 가 본다.
 //      웹에서 넘어온 칸(?take=)은 한 번만 쓴다 — 주소에서 걷고 화면을 새로 세워 곧바로 시작한다
-//  W9b 연결을 세션에 맡기는 길(drive)은 두 모드 모두 셸이 준다 — AI 가 조작할 브라우저가 없는 화면에는 주지 않고, 그 안의 세션 화면은 스스로 주소를 바꾸지 않는다
-//  H3  화면이 연결 화면의 스타일을 싣는다
+//  W9b AI 가 조작할 브라우저가 있는 화면인지 셸이 앱에 알린다(연결을 세션에 맡기는 길은 앱의 ui/drive.ts)
 //  W7  앱 메뉴 «이 컴퓨터 설정…» → 설정 창의 그 칸(tab:'computer')
 //  M1  설정 목록 — «내 컴퓨터» 는 늘(고급 설정 앞) · «사용량» 은 매니지드에서만(계정 · 보안 뒤) (#5965 2026-12-09)
 //  M2  두 칸은 처음 펼 때 묻는다(창을 열 때 묻지 않는다)
@@ -108,17 +107,16 @@ ok(!/onAppIntroDone/.test(MAIN), "W6 ★ 앱에는 모달이 없다 — 앱 소�
 // ── 처음 설정 = 가져오기 셸 ──
 {
   const chrome = (MAIN.match(/function applyTabChrome\(tab: ShellTab\): void \{[\s\S]*?\n\}/) || [""])[0];
-  const iWant = chrome.indexOf("const wantImport = (!!(tab as any).ob?.importShell && isWelcomeRoute(tab.route))");
-  //  원준 2026-12-11 — 평소 주소(#/connect)라도 처음 설정 띠가 서 있으면 같은 잠금(Hub.firstRun).
-  ok(/\|\| \(\/\^#\\\/connect\(\?:\[\/\?\]\|\$\)\/\.test\(tab\.route\) && !!hubNow && hubNow\.alive\(\) && hubNow\.firstRun\(\)\);/.test(chrome),
-    "G5b ★ 가져오기 주소에 처음 설정 띠가 서 있어도 잠근다");
+  //  잠글 때와 풀 때는 가져오기 앱이 정한다(desk.lock — scripts/connect-entry.test.mjs). 평소 주소(#/connect)라도 처음 설정이 남았으면 앱이 같은 잠금을 건다(원준 2026-12-11).
+  const iWant = chrome.indexOf("const wantImport = !!tab.setupLock && (isWelcomeRoute(tab.route) || /^#\\/connect(?:[/?]|$)/.test(tab.route));");
   const iSet = chrome.indexOf("if (wantImport || obImport) setObImport(wantImport);");
   const iSide = chrome.indexOf("sideOwnerOfShell(tab.route)");
   ok(chrome.length > 500 && iWant > 0 && iSet > iWant && iSide > iSet,
     "G5 ★ 탭 크롬이 지금 탭의 표식 · 주소로 잠금을 켜고 끈다 — 사이드바 주인을 묻기 전에", [iWant, iSet, iSide]);
   const close = (MAIN.match(/onClose: \(tab\) => \{[\s\S]*?\n    \},/) || [""])[0];
-  ok(/if \(\(tab as any\)\.ob\) \{ try \{ \(tab as any\)\.ob\.destroy\(\); \} catch \(_\) \{[^}]*\} \(tab as any\)\.ob = null; \}/.test(close),
-    "G6 ★ 탭을 닫으면 그 탭의 처음 설정 화면을 걷는다(잠금도 풀린다)");
+  ok(/leaveAppScreen\(tab\.center\);/.test(close), "G6 ★ 탭을 닫으면 그 탭의 앱 화면을 걷는다(가져오기 처음 설정이면 앱이 잠금도 푼다)");
+  ok(/lock: \(on\) => \{ if \(!!tab\.setupLock === on\) return; tab\.setupLock = on; if \(tabsApi\?\.current\(\) === tab\) \{ applyTabChrome\(tab\); drawRail\(\); \} \},/.test(MAIN),
+    "G5b ★ 앱이 잠금을 바꾸면 그 탭이 앞일 때 탭 크롬 · 레일을 다시 칠한다");
 }
 ok(/function activeKeyOf\(route: string\): string \{ return obImport && isWelcomeRoute\(route\) \? 'connect' : activeKeyOfRoute\(route\); \}/.test(MAIN)
   && /const isWelcomeRoute = \(route: string\): boolean => routeKey\(route\) === 'raw:welcome';/.test(MAIN),
@@ -145,34 +143,22 @@ ok(/function activeKeyOf\(route: string\): string \{ return obImport && isWelcom
 {
   const wel = (MAIN.match(/\} else if \(page === 'welcome'\) \{[\s\S]*?\n    \} else if \(page === /) || [""])[0];
   ok(wel.length > 200, "W8 처음 설정 가지를 읽었다(빈 글에 대고 통과하지 않는다)", wel.length);
-  const iDone = wel.indexOf("welcome_done === true"), iHub = wel.indexOf("renderConnectHub(hubHost, { mode: 'onboarding'");
+  const iDone = wel.indexOf("welcome_done === true"), iHub = wel.indexOf("openAppScreen(tab.center, 'connect', desk,");
   ok(iDone > 0 && iHub > iDone && /welcome_done === true\) \{\s*\n\s*tab\.route = '#\/';[\s\S]*?location\.replace\([\s\S]*?return;/.test(wel),
     "W8 ★ 끝낸 사람은 홈으로 보내고 처음 설정을 세우지 않는다(#6207)", `done@${iDone} hub@${iHub}`);
   ok(!/appGateOnce|renderOnboarding|gate\.state/.test(wel), "W8 ★ 문 상태로 화면을 가르지 않는다 — 처음 설정은 가져오기 화면 하나다(#6207)");
-  ok(!/ob-bare/.test(wel) && /markActive\('connect'\);/.test(wel.slice(iHub)) && /\(tab as any\)\.ob = \{ importShell: true, destroy: \(\) => \{ obHub\.destroy\(\); setObImport\(false\); drawRail\(\); \} \};/.test(wel),
-    "W8 ★ 셸 안에 선다(민낯으로 만들지 않는다) · 떠날 때 걷고 가져오기 셸을 푼다");
-  //  G3 — 켜는 자리: 표식을 단 뒤 그 탭이 앞이면 탭 크롬 · 레일을 다시 칠한다(이 탭은 이미 «모르는 화면» 으로 칠해진 뒤다). 직접 켜는 자리는 없다(G5 가 켠다).
-  { const seg = wel.slice(wel.indexOf("(tab as any).ob = { importShell: true"));
-    ok(/\(tab as any\)\.ob = \{ importShell: true,[^\n]*\n\s*markActive\('connect'\);\s*\n\s*if \(tabsApi\?\.current\(\) === tab\) \{ applyTabChrome\(tab\); drawRail\(\); \}\s*\n/.test(seg)
-      && !/setObImport\(true\)/.test(MAIN),
-      "G3 ★ 처음 설정 가지는 표식을 달고, 그 탭이 앞이면 탭 크롬 · 레일을 다시 칠한다(잠금을 직접 켜지 않는다)"); }
-  ok(/renderConnectHub\(hubHost, \{ mode: 'onboarding', drive: hubDrive\(\), onDone: /.test(wel),
-    "W8b ★ 처음 설정 주소도 같은 가져오기 화면을 부른다");
+  ok(!/ob-bare/.test(wel), "W8 ★ 셸 안에 선다(민낯으로 만들지 않는다)");
+  //  G3 — 앱 파일을 받기 전부터 잠근다(사이드바가 잠깐 서지 않게). 직접 켜는 자리는 없다(G5 가 켠다). 화면을 받지 못했으면 푼다.
+  ok(/tab\.setupLock = true;\s*markActive\('connect'\);\s*if \(tabsApi\?\.current\(\) === tab\) \{ applyTabChrome\(tab\); drawRail\(\); \}\s*\n/.test(wel) && !/setObImport\(true\)/.test(MAIN),
+    "G3 ★ 처음 설정 가지는 잠금을 적고, 그 탭이 앞이면 탭 크롬 · 레일을 다시 칠한다(잠금을 직접 켜지 않는다)");
+  ok(/if \(seq === tab\.seq && !appScreenUp\(tab\.center, 'connect'\)\) desk\.desk\?\.lock\(false\);/.test(wel), "G3b ★ 화면을 받지 못했으면 잠금을 푼다(나갈 길이 없어지지 않게)");
   const con = (MAIN.match(/\} else if \(page === 'connect'\) \{[\s\S]*?\n    \} else if \(page === /) || [""])[0];
-  //  (#6237) 칸만 바꾸는 이동은 그대로 select — 기기 또는 중앙 로그인 요청을 같은 화면에 반영한다.
-  ok(/if \(hub && hub\.alive\(\) && !take\) \{\s*hub\.select\(seg1 \|\| null\); hub\.showLogin\(login\);\s*if \(notice\) hub\.revealHelper\(notice\);\s*\}\s*\n\s*else \{\s*\n\s*hub\?\.destroy\(\);\s*\n\s*\(tab as any\)\.hub = renderConnectHub\(tab\.center, \{ mode: 'normal', pane: seg1 \|\| null, drive: hubDrive\(\), take: take \? take\.split\(','\) : null,/.test(con)
-    && /onFirstRun: \(\) => \{ if \(tabsApi\?\.current\(\) === tab\) \{ applyTabChrome\(tab\); drawRail\(\); \} \}/.test(con)
-    && /const take = params\.get\('take'\);/.test(con) && /location\.replace\(location\.pathname \+ location\.search \+ to\)/.test(con),
-    "W9 ★ [연결] 은 연결 화면(평상시 모드)이 그린다 — 칸만 바꾸는 이동은 화면을 새로 짜지 않는다");
-  ok(/const login = readCentralLogin\(params\);/.test(con) && /take: take \? take\.split\(','\) : null, noticeSid: take \? '' : notice, login, returnToSource: \(\) => tabsApi\?\.returnToSource\(tab\) \?\? false, onDone:/.test(con),
-    "W9c (#6237) 중앙과 기기 로그인 자리 — 주소의 login · pc · back 을 읽어(꼴 검사는 central-login.ts) 새로 세우는 가져오기 화면에 넘긴다");
+  //  칸 이동 · take · login · helper 는 앱이 주소에서 읽는다(scripts/connect-entry.test.mjs).
+  ok(/openAppScreen\(tab\.center, 'connect', shellFor\(tab\), \(\) => seq === tab\.seq\);/.test(con), "W9 ★ 가져오기는 앱 화면이 그린다");
   ok(!/renderConnect\(|renderConnectApp\(|renderConnectData\(/.test(MAIN), "W9 셸이 옛 목록 · 상세를 직접 그리지 않는다(연결 화면이 부른다)");
-  //  W9b — 연결을 세션에 맡기는 길(세션 화면 · AI 가 조작하는 브라우저)은 셸이 준다. 그 브라우저가 없는 화면(브라우저로 연 웹 · 한 화면 모드)에는 주지 않는다.
-  ok(/function canShowHelperBrowser\(\): boolean \{ return !SOLO && !EMBEDDED && hasBrowserSurface\(\); \}/.test(MAIN)
-    && /function hubDrive\(\): HubDrive \| null \{\s*if \(!canShowHelperBrowser\(\)\) return null;/.test(MAIN),
-    "W9b ★ AI 가 조작할 브라우저가 없는 화면에는 세션에 맡기는 길을 주지 않는다(그 화면의 [연결] 은 직접 연결 상세를 연다)");
-  ok(/onResumed: \(nid\) => moved\(nid\)/.test(MAIN), "W9b ★ 연결 화면 안의 세션 화면은 되살아나도 스스로 주소를 바꾸지 않는다(처음 설정이 끊기지 않게 — 새 id 를 연결 화면에 알린다)");
-  ok(/if \(\(tab as any\)\.hub && [^\n]*!== 'connect'\) \{ \(\(tab as any\)\.hub as Hub\)\.destroy\(\); \(tab as any\)\.hub = null; \}/.test(MAIN), "W9 다른 화면으로 가면 연결 화면을 걷는다");
+  ok(/function canShowHelperBrowser\(\): boolean \{ return !SOLO && !EMBEDDED && hasBrowserSurface\(\); \}/.test(MAIN) && /helperBrowser: canShowHelperBrowser\(\),/.test(MAIN),
+    "W9b ★ AI 가 조작할 브라우저가 있는 화면인지 앱에 알린다(없으면 앱이 세션에 맡기지 않는다)");
+  ok(/leaveAppScreen\(tab\.center, page === 'agents' \? 'agent-record' : page === 'welcome' \? 'connect' : page\);/.test(MAIN), "W9 다른 화면으로 가면 연결 화면을 걷는다(처음 설정과 가져오기는 같은 앱이다)");
 }
 ok(/onOpenComputerSettings\(\(\) => openMeModal\(\{ tab: 'computer' \}\)\);/.test(MAIN), "W7 ★ 앱 메뉴 «이 컴퓨터 설정…» → 설정 창의 그 칸");
 
@@ -194,7 +180,6 @@ ok(/secs\.some\(\(x\) => x\.key === opts\.tab\) \? opts\.tab : 'profile'|secs\.f
 
 // ── 화면 ──
 ok(/<link rel="stylesheet" href="\.\/styles\/56-app-gate\.css">/.test(HTML), "H1 화면이 문 모달의 스타일을 싣는다");
-ok(/<link rel="stylesheet" href="\.\/styles\/57-connect-hub\.css">/.test(HTML), "H3 화면이 연결 화면의 스타일을 싣는다");
 {
   const G = read("public/styles/56-app-gate.css").replace(/\/\*[\s\S]*?\*\//g, "");
   const back = (G.match(/^\.apg-back \{[^}]*\}/m) || [""])[0], card = (G.match(/^\.apg-card \{[^}]*\}/m) || [""])[0];
