@@ -119,3 +119,11 @@ export {
   replaceKids,
   sv,
 };
+
+/** 12막대 스피너(.spin12 — 03-components.css, Emil 안 15). 크기는 px, 색은 놓인 자리의 글자색.
+ *  cls — 자리 표시용 클래스(그 자리의 여백 · 멈춤 규칙과 시험이 이 이름으로 찾는다). */
+export function spin12(size?: number, cls?: string): HTMLElement {
+  const s: HTMLElement = el('span', { class: 'spin12' + (cls ? ' ' + cls : ''), 'aria-hidden': 'true', style: size ? `--size:${size}px` : null });
+  for (let i = 0; i < 12; i++) s.append(el('i'));
+  return s;
+}

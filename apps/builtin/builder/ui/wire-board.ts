@@ -1,16 +1,16 @@
-// v2/wire-board.ts — 앱빌더 ③ 「와이어프레임(화면 흐름) 보기」 보드(#4632, 원준 2026-10-16 묶음 #8
+// 앱빌더 ③ 「와이어프레임(화면 흐름) 보기」 보드(#4632, 원준 2026-10-16 묶음 #8
 //  «와이어프레임 이거 전체화면으로 보여줘 · 클로드 아티팩트 화면 따와서 비슷하게 · 여기서도 수정 가능하게 — 선택 · 핀 · 구역 다 있게 ·
 //   피그마 보드처럼 화면 한눈에 보거나 cmd+스크롤로 확대축소 · 얇고 버튼 하나하나마다 어디로 가는지» · «한 장만 나와도 와이어프레임은 그냥 있는 거지»).
 //
 //  화면 전체를 덮는 창 하나: 머리줄(이름 · 버전 · 도구 · 확대 · 코멘트 · 닫기) + 점 박힌 보드. 보드 위에 AI 가 앱과 함께 저장한 그림
-//   (lib/studio-flow WIREFRAME_PATH)을 원래 크기로 놓고 옮기고 · 키운다(⌘/Ctrl + 스크롤 · 핀치 = 확대축소, 스크롤 · 끌기 = 이동).
+//   (flow.ts WIREFRAME_PATH)을 원래 크기로 놓고 옮기고 · 키운다(⌘/Ctrl + 스크롤 · 핀치 = 확대축소, 스크롤 · 끌기 = 이동).
 //  그 그림이 아직 없는 앱(그림을 그리라는 말이 생기기 전에 만든 앱)은 **앱 화면 그대로**를 한 장으로 놓는다 — 빈 칸 · 「그려 달라기」 는 없다.
 //   다음 「수정하기」 가 그 그림을 함께 그리라고 한다(fixBrief).
-//  짚기(선택 · 핀 · 영역)는 앱 화면 위 코멘트 층(app-review.ts)과 같은 꼴의 코멘트를 만든다 — on:'wire' 로 표시해 같은 목록(허브 「코멘트」 칸)에 모이고
+//  짚기(선택 · 핀 · 영역)는 앱 화면 위 코멘트 층(review.ts)과 같은 꼴의 코멘트를 만든다 — on:'wire' 로 표시해 같은 목록(허브 「코멘트」 칸)에 모이고
 //   「수정하기」 가 「와이어프레임의 … 자리」 로 AI 에게 보낸다. 앱 화면 위엔 그리지 않는다.
-import { el, toast } from '../core.js';
-import { PROBE_JS, WIREFRAME_PATH, readHitRes, whereText, type HitRes, type StudioPin, type StudioPlace } from '../lib/studio-flow.js';
-import { mountAppUiFrame, type AppUiFrame } from './app-ui.js';
+import { type AppUiFrame, mountAppUiFrame, PROBE_JS } from '@lively/shell';
+import { el, toast } from '@lively/ui';
+import { type HitRes, readHitRes, type StudioPin, type StudioPlace, whereText, WIREFRAME_PATH } from './flow.js';
 
 type Tool = 'move' | 'pick' | 'pin' | 'box';
 export interface WireBoardOpts {
@@ -198,7 +198,7 @@ export function openWireBoard(o: WireBoardOpts): WireBoard {
         marks.append(b);
       }
       //  번호는 화면 크기 그대로(확대해도 같은 크기) — 보드 배율의 역수로 되돌린다.
-      //  보낸 코멘트(반영 중)는 흐리게 · 눌러도 칸을 열지 않는다 — 실제 화면 막대(app-review)와 같은 규칙.
+      //  보낸 코멘트(반영 중)는 흐리게 · 눌러도 칸을 열지 않는다 — 실제 화면 막대(review.ts)와 같은 규칙.
       const n = el('button', { type: 'button', class: 'v2-wb-mk-n' + (p.kind === 'pick' || p.kind === 'box' ? '' : ' pin') + (hot ? ' hot' : '') + (p.sent ? ' sent' : ''),
         title: p.sent ? 'AI가 반영하고 있어요. ' + (p.note || p.where || '') : p.note || p.where || '', 'aria-label': (i + 1) + (p.sent ? '번 코멘트, 반영 중' : '번 코멘트 열기'),
         onclick: (e: MouseEvent) => { e.stopPropagation(); if (!p.sent) openPop(i); } }, el('span', { text: String(i + 1) }));
