@@ -968,6 +968,9 @@
   .sc-wrap .sc-head .sc-sub { display: contents; }
   .sc-wrap .sc-head :is(.sc-sub-lead,.sc-sub-acts,.sc-sub-sep) { display: none; }
   .sc-wrap button.sc-title, .sc-wrap .sc-title, .sc-wrap .sc-title-in { min-height: 44px; font-size: 17px; line-height: 22px; }
+  /* 이름을 바꿀 수 없는 세션의 제목은 단추가 아니라 글자라 44px 칸의 위에 붙었다. 두 알약의 높이도 같게 둔다(#6761). */
+  .sc-wrap .sc-title:not(button) { line-height: 44px; }
+  .sc-wrap > .sc-head > .sc-head-r { padding: 0 3px; }
   .sc-side, .sc-phone-home { width: 44px; height: 44px; }
   .sc-wrap .sc-head-r .sc-act { width: 44px; min-width: 44px; height: 44px; padding: 0; font-size: 17px; justify-content: center; }
   .sc-wrap .sc-head .sc-act-ic { width: 22px; height: 22px; }
