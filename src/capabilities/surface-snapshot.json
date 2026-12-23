@@ -3985,7 +3985,7 @@
  },
  {
   "name": "session_resources",
-  "scope": "memory",
+  "scope": null,
   "mcp": true,
   "mutates": false,
   "rest": [],

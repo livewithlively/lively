@@ -47,7 +47,7 @@ async function managedOwner(session: string): Promise<string | null> {
   return row ? managedAccount({ account: typeof row.account === "string" ? row.account : null }) : null;
 }
 
-type Row = { owner: string; kind?: string | null; node_id?: string | null; exited_at?: string | null; superseded_by?: string | null };
+type Row = { owner: string; kind?: string | null; node_id?: string | null; app_id?: string | null; exited_at?: string | null; superseded_by?: string | null };
 export interface SeatDeps {
   session(id: string): Promise<Row | null | undefined>;
   job(prefix: string, runId: number | null): Promise<Job | null>;
@@ -61,7 +61,7 @@ const live: SeatDeps = { session: getSessionState, job: tokenJob, managed: manag
 /** 부른 쪽 자신의 실행을 찾는다. 남의 실행이나 이미 끝난 실행이면 403이다. */
 export async function resourceSeat(user: LivelyUser, ctx: CapabilityCtx | undefined, d: SeatDeps = live): Promise<ResourceSeat> {
   const denied = () => new HttpError(403, "자신이 실행 중인 세션에서만 자원을 조정할 수 있습니다.");
-  if (ctx?.nested || user.run?.grant || user.appServer) throw denied();
+  if (ctx?.nested || user.run?.grant) throw denied();
   const prefix = /^[a-f0-9]{12}$/.test(user.tokenHashPrefix ?? "") ? user.tokenHashPrefix! : null;
   const runId = user.run ? inId("r", user.run.run) : null;
   if (user.run && (!runId || !prefix)) throw denied();
@@ -72,18 +72,20 @@ export async function resourceSeat(user: LivelyUser, ctx: CapabilityCtx | undefi
     if (!job.live || !/^job-[0-9]+-[0-9a-f]{8}$/.test(job.session)) throw denied();
     return { session: job.session, node: job.node, run: user.run?.run ?? null };
   }
-  if (user.run || user.appId) throw denied();
+  // 앱의 서버와 화면, OAuth로 붙은 바깥 AI에는 자기 실행이 없다. 앱의 토큰은 그 앱으로 연 세션의 AI가 부른 것만 받는다.
+  if (user.run || user.appServer || user.oauthClientId || (user.appId && ctx?.source !== "mcp")) throw denied();
   const sid = ctx?.session ?? "";
   const seat = await ownSession(sid, user, d);
   if (!seat || await d.foreign(sid, ctx)) throw denied();
   return seat;
 }
 
-/** 이 사람이 주인이고 아직 도는 세션인가. 아니면 null. */
+/** 이 사람이 주인이고 아직 도는 세션인가. 앱의 토큰이면 그 앱으로 연 세션이어야 한다. 아니면 null. */
 async function ownSession(sid: string, user: LivelyUser, d: SeatDeps): Promise<ResourceSeat | null> {
   const me = user.userId || user.email;
   if (!me || !/^box-[a-zA-Z0-9_-]{1,60}$/.test(sid)) return null;
   const row = await d.session(sid);
+  if (user.appId && row?.app_id !== user.appId) return null;
   if (!row) return await d.managed(sid) === me ? { session: sid, node: null, run: null } : null;
   if (row.owner !== me || row.exited_at || row.superseded_by) return null;
   // 로그인 창과 수집 실행은 서버가 크기를 정해 한 번 쓰고 끝낸다.
@@ -186,7 +188,8 @@ export const sessionResourceCapabilities: Capability[] = [{
     + "small이 있으면 작은 사양으로 시작한 실행이다. heldMb가 small.memMb 안이면 크레딧을 덜 쓴다. 더 필요하면 상한(memMb)까지 그대로 쓰면 되고, 그만큼은 resize로 미리 늘리지 않는다. "
     + "늘린 뒤에도 프로그램에 보이는 총 메모리는 visibleMemMb 그대로다. 총량으로 크기를 정하는 프로그램에는 직접 알려 준다(예: NODE_OPTIONS=--max-old-space-size=4096).",
   // 읽기전용은 지식·프로젝트에 적지 않는다는 뜻이다. 자기 실행의 상한은 거기에 들지 않으므로 읽기전용 세션도 쓴다.
-  scope: "memory", mutates: false, input, expose: { mcp: true, rest: false },
+  // 같은 까닭으로 맥락 권한도 묻지 않는다. 그 권한이 없는 앱과 구성원의 실행도 쓰고, 누구의 실행인지는 resourceSeat이 가린다.
+  scope: null, mutates: false, input, expose: { mcp: true, rest: false },
   handler: async (q: Request, user: LivelyUser, ctx?: CapabilityCtx) => apply(q, await resourceSeat(user, ctx), user),
 }, {
   name: "session_resources_of", title: "내 세션의 자원 조회와 조절(화면)",

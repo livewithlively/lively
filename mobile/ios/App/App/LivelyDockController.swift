@@ -11,6 +11,7 @@ final class LivelyDockController: UITabBarController, UITabBarControllerDelegate
         ("search", "검색", "magnifyingglass"),
     ]
     var onSelect: ((String) -> Void)?
+    private(set) var isShown = false
 
     init() {
         super.init(nibName: nil, bundle: nil)
@@ -30,9 +31,23 @@ final class LivelyDockController: UITabBarController, UITabBarControllerDelegate
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    func update(visible: Bool, page: String?, style: UIUserInterfaceStyle) {
+    /// The system slides its own bar; the overlay leaves only after that animation.
+    func setShown(_ shown: Bool, animated: Bool) {
+        guard shown != isShown || (!animated && view.isHidden == shown) else { return }
+        isShown = shown
+        if shown { view.isHidden = false }
+        setTabBarHidden(!shown, animated: animated)
+        guard !shown else { return }
+        guard animated else { view.isHidden = true; return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+            guard let self, !self.isShown else { return }
+            self.view.isHidden = true
+        }
+    }
+
+    func update(visible: Bool, page: String?, style: UIUserInterfaceStyle, animated: Bool = false) {
         overrideUserInterfaceStyle = style
-        view.isHidden = !visible
+        setShown(visible, animated: animated)
         if let page, let index = Self.pages.firstIndex(where: { $0.0 == page }) {
             if selectedViewController !== viewControllers?[index] { selectedIndex = index }
         } else {
@@ -43,7 +58,7 @@ final class LivelyDockController: UITabBarController, UITabBarControllerDelegate
     }
 
     func tabBarController(_ tabBarController: UITabBarController, didSelect viewController: UIViewController) {
-        guard !view.isHidden, Self.pages.indices.contains(selectedIndex) else { return }
+        guard isShown, Self.pages.indices.contains(selectedIndex) else { return }
         onSelect?(Self.pages[selectedIndex].0)
     }
 }
