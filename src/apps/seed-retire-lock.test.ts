@@ -40,8 +40,8 @@ function fake(answers: Array<OrgApp | null | Error>) {
 /** 빈 패키지 폴더 — 은퇴 루프만 돈다(present 가 비어 hello 는 «폴더에 없음»). */
 function emptyRoot(): string { return mkdtempSync(path.join(tmpdir(), "seed-retire-lock-")); }
 
-test("[전제] 은퇴 목록은 hello · inbox(#6578) 다 — 아래 표의 가짜 세계는 hello 를 먼저 묻고(답 차례), inbox 는 답이 떨어져 «없음» 으로 본다", () => {
-  assert.deepEqual([...RETIRED_BUILTIN_APPS], ["hello", "inbox"]);
+test("[전제] 은퇴 목록은 hello · inbox(#6578) · browser(#6690) 다 — 아래 표의 가짜 세계는 hello 를 먼저 묻고(답 차례), 나머지는 답이 떨어져 «없음» 으로 본다", () => {
+  assert.deepEqual([...RETIRED_BUILTIN_APPS], ["hello", "inbox", "browser"]);
 });
 
 test("[B1] 은퇴 앱이 설치돼 있지 않으면 락을 잡지 않는다", async () => {

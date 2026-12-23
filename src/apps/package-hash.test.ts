@@ -76,7 +76,7 @@ test("기본 앱의 코드는 해시에 들지 않고, 커스텀 앱의 코드�
   await rm(bare, { recursive: true }); await rm(full, { recursive: true });
 });
 
-test("코드 입구가 없는 기본 앱은 화면 파일과 README 까지 해시에 든다(장표 수정 · 웹 브라우저)", async () => {
+test("코드 입구가 없는 기본 앱은 화면 파일과 README 까지 해시에 든다(장표 수정)", async () => {
   const dir = await stage({ "lively-app.json": "{}", "ui/index.html": "<p>", "README.md": "r" });
   assert.equal((await hashAppPackage(dir, { builtin: true })).files, 3);
   await rm(dir, { recursive: true });

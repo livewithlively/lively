@@ -17,7 +17,7 @@ test("[R1] 은퇴 목록에 있고 · 패키지 폴더에 없고 · builtin 으�
 
 test("[R2] 은퇴 목록에 없는 빌트인 앱은 패키지 폴더에 없어도 회수하지 않는다", () => {
   //  폴더가 통째로 빠진 배포(seed-shipped.test.ts 가 막는 사고)에서 빌트인 앱 전부를 지우면 안 된다.
-  for (const id of ["taxonomy", "sources", "browser", "ai-session"]) assert.equal(shouldRetireBuiltin(id, none, builtin), false, id);
+  for (const id of ["taxonomy", "sources", "learn", "ai-session"]) assert.equal(shouldRetireBuiltin(id, none, builtin), false, id);
 });
 
 test("[R3] 패키지 폴더에 아직 있는 앱은 은퇴 목록에 있어도 회수하지 않는다", () => {
@@ -65,4 +65,11 @@ test("[W1] 은퇴 목록에 hello 가 있고, 은퇴한 앱의 패키지는 제�
 test("[W2] #6578 「확인할 것」(inbox)은 앱이 아니다 — 은퇴 목록에 있고 제품 폴더에 패키지가 없다", () => {
   assert.ok(RETIRED_BUILTIN_APPS.includes("inbox"), "inbox 가 은퇴 목록에 없다 — 이미 깔린 워크스페이스에서 회수되지 않는다");
   assert.ok(!existsSync("apps/builtin/inbox"), "apps/builtin/inbox 가 남아 있다 — 시더가 다시 심는다");
+});
+
+test("[W3] #6690 「웹 브라우저」(browser)는 앱이 아니다 — 이미 깔린 것은 회수하고, 워크스페이스가 같은 id 로 만든 앱은 남긴다", () => {
+  assert.ok(RETIRED_BUILTIN_APPS.includes("browser"), "browser 가 은퇴 목록에 없다 — 이미 깔린 워크스페이스에서 회수되지 않는다");
+  assert.ok(!existsSync("apps/builtin/browser"), "apps/builtin/browser 가 남아 있다 — 시더가 다시 심는다");
+  assert.equal(shouldRetireBuiltin("browser", none, builtin), true);
+  assert.equal(shouldRetireBuiltin("browser", none, { source: { kind: "inline" } }), false);
 });

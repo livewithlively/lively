@@ -188,8 +188,7 @@ export async function openInstalledApp(app: {
     const execution = app.runtime ? await chooseAppExecution(app.title, app.runtime) : undefined;
     if (app.runtime && !execution) return false;
     const page = app.pages && app.pages[0] ? app.pages[0].key : undefined;
-    const state = app.system?.renderer === 'browser' ? { url: app.system.home || 'https://www.google.com/' } : extra?.state;
-    let instance = await createAppInstance(app.id, { projectId: projectId ?? null, page, title: app.title, state, execution: execution ?? undefined });
+    let instance = await createAppInstance(app.id, { projectId: projectId ?? null, page, title: app.title, state: extra?.state, execution: execution ?? undefined });
     //  #4769 멱등 재열기(single · subject)는 옛 state 를 지킬 수 있다 — 이번에 줄 값이 있으면 그 값으로 덮는다(없으면 앱은 그냥 열린다).
     if (extra?.state && JSON.stringify(instance.state ?? {}) !== JSON.stringify(extra.state)) {
       try { instance = await updateAppInstance(instance.id, { state: extra.state }); } catch (_) { /* 값 없이도 앱은 열린다 */ }

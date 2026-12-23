@@ -165,7 +165,6 @@ t("F6 웹은 **기능 감지**로 능력을 본다 — 플랫폼·UA 추측 금�
   assert.match(WEBSURF, /browserSurface/, "웹이 능력 키를 안 본다");
   assert.ok(!/navigator\.userAgent/.test(WEBSURF), "★ 웹이 UA 로 데스크톱을 추측한다 — 구 앱 + 새 웹 조합에서 어긋난다");
   assert.ok(!/livelyDesktop\.platform\s*===/.test(WEBSURF), "★ 플랫폼으로 능력을 추측한다");
-  assert.match(WEBSURF, /'webview'/, "폴백만 있고 실제 서피스를 안 만든다");
 });
 
 t("F7 ★ 세션 곁칸 '웹' 도 능력이 있으면 서피스로 그린다 — 원래 신고가 난 자리다", () => {
