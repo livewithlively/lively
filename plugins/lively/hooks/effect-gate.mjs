@@ -151,7 +151,7 @@ const askText = (r) => `[라이블리] 연결이 끊길 때(${clock(r.at)}) 앞 
  * 도구를 부르기 직전. deny 면 그 까닭으로 막고, ask 면 그 까닭을 붙여 사람에게 묻는다. null 이면 그대로 지나간다.
  * @param post (body, timeoutMs) => 중앙의 답(JSON) · 닿지 못하면 null
  */
-export async function before(input, { env, lively, post, pause = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
+export async function before(input, { env, lively, post, quiet = false, pause = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
   const id = tracked(env, lively);
   if (!id) return null;
   const e = outward(input), file = heldFile(lively, id), held = readHeld(file);
@@ -160,7 +160,7 @@ export async function before(input, { env, lively, post, pause = (ms) => new Pro
   if (others.some((d) => held[d] !== true)) { for (const d of others) held[d] = true; writeHeld(lively, file, held); }
   if (!e) return null;
   const checked = e.digest in held && (held[e.digest] === true || held[e.digest] !== turn);
-  const body = { phase: "begin", call: callOf(input, e.digest), digest: e.digest, label: e.label, kinds: e.kinds, checked };
+  const body = { phase: "begin", call: callOf(input, e.digest), digest: e.digest, label: quiet ? "" : e.label, kinds: e.kinds, checked, ...(quiet ? { quiet: true } : {}) };
   let r = null;
   for (const wait of [0, 1_000, 2_500]) { if (wait) await pause(wait); r = await post(body, 2_000); if (r) break; }
   if (!r) return { deny: OFFLINE };

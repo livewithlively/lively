@@ -99,6 +99,8 @@ test("설치된 러너로 끝까지: 부르기 전에 세션 자격으로 적고
   const push = { tool_name: "Bash", tool_input: { command: "git push" }, tool_use_id: "u1" };
   assert.equal(await run("PreToolUse", push), ""); assert.deepEqual(seen.map((x) => [x.url, x.auth, x.session, x.body.phase, x.body.call]), [[`/api/ui/terminal/sessions/${ID}/effect`, "Bearer tok-1", ID, "begin", "u1"]]);
   await run("PostToolUse", push); assert.equal(seen.at(-1).body.phase, "end"); await run("PreToolUse", { ...push, tool_input: { command: "ls" } }); assert.equal(seen.length, 2);
+  // 읽기전용 세션은 명령의 글을 싣지 않고 그렇다고 알린다. 중앙은 적지 않되, 이어받은 뒤라면 끊기기 전에 한 일의 되풀이는 막는다.
+  for (const env of [{ LIVELY_MODE: "readonly" }, { LIVELY_READONLY: "1" }]) { seen.length = 0; await run("PreToolUse", push, env); await run("PostToolUse", push, env); const [b, e] = seen.map((x) => x.body); assert.deepEqual([b.phase, b.quiet, b.label, /^[0-9a-f]{64}$/.test(b.digest), e.phase], ["begin", true, "", true, "end"]); assert.ok(!JSON.stringify([b.label, e]).includes("git"), "명령의 글이 나갔다"); }
   answer = { go: false, done: false, label: "git push", at: Date.now() };
   const d = JSON.parse(await run("PreToolUse", push)).hookSpecificOutput; assert.equal(d.permissionDecision, "deny"); assert.match(d.permissionDecisionReason, /알 수 없습니다/);
   answer = { go: true, ask: { at: Date.now() } };

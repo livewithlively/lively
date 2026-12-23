@@ -2,7 +2,7 @@
 import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -12,7 +12,7 @@ writeFileSync(relay,`const fs=require("fs"),cp=require("child_process"),[,,slug,
   if(who!=="box_me")process.exit(9); const c=cp.spawn(argv[0],argv.slice(1),{stdio:"inherit"}); c.on("close",x=>process.exit(x??1));`);
 Object.assign(process.env,{LIVELY_MEMBER_EXEC:process.execPath+" "+relay+" {slug}",LIVELY_SHARED_DIR:join(dir,"shared"),LIVELY_MEMBER_ISOLATION:"1"});
 (await import("../terminal/catalog.js")).installTenantSlugResolver(()=>"acme");
-const {seatFiles,sideDigest}=await import("./seat-files.js"), posix={skip:process.platform==="win32"?"게스트와 중앙은 리눅스다":false};
+const {mutedHere,seatFiles,sideDigest}=await import("./seat-files.js"), posix={skip:process.platform==="win32"?"게스트와 중앙은 리눅스다":false};
 const sha=(s:string|Buffer)=>createHash("sha256").update(s).digest("hex"), big=Buffer.alloc(3_000_000,"가나다\n");
 
 test("재고 읽은 값이 직접 다룰 때와 같다. 링크와 특수 파일은 세지 않는다",posix,async()=>{
@@ -31,4 +31,18 @@ test("놓을 때는 온전한 파일로 바꾼다. 도우미가 답하지 않으
   await member.place(to,src(big),true); assert.equal(sha(readFileSync(to)),sha(big)); assert.equal(statSync(to).mode&0o077,0,"그 사람만 읽는다");
   await own.place(to,src(Buffer.from("새 판")),true); assert.equal(readFileSync(to,"utf8"),"새 판"); assert.equal(sha(readFileSync(to+".before-move")),sha(big)); await own.place(join(dir,"곁"),src(Buffer.from("x")),false); assert.ok(!existsSync(join(dir,"곁.before-move")));
   writeFileSync(mute,""); await assert.rejects(member.measure(to)); await assert.rejects(member.side(to)); rmSync(mute);
+});
+
+test("세션 안에서 기록을 껐거나 읽기전용으로 바꾼 대화를 그 컴퓨터의 표식으로 안다(#6706)",posix,async()=>{
+  const home=join(dir,"표식 집"), lively=join(home,".lively"), at=(rel:string)=>join(home,rel), hand=await seatFiles(null), here=(file:string,conv="c-1")=>mutedHere(hand,file,conv);
+  const claude=at(".claude/projects/-w/c-1.jsonl"), codex=at(".codex/sessions/2026/12/23/rollout-c-1.jsonl"); for (const d of ["session-off","session-mode"]) mkdirSync(join(lively,d),{recursive:true});
+  assert.deepEqual([await here(claude),await here(codex)],[false,false]);
+  for (const [d,text] of [["session-off","2026"],["session-mode","readonly\n"],["session-mode",""]]) { const f=join(lively,d,"c-1"); writeFileSync(f,text); assert.deepEqual([await here(claude),await here(codex),await here(claude,"c-2")],[true,true,false],d); rmSync(f); }
+  // 하네스 설정 폴더를 따로 둔 자리면 원문의 경로로는 홈을 모른다. 이 컴퓨터의 홈을 함께 본다. 읽지 못하면 «껐다»도 «아니다»도 아니다.
+  writeFileSync(join(lively,"session-off","c-1"),""); const far=join(dir,"다른 자리/c-1.jsonl"), member=seatFiles("box_me"), apart=async(at:string|undefined,f:()=>Promise<void>)=>{ const was=process.env.LIVELY_HOME; if (at) process.env.LIVELY_HOME=at; try { await f(); } finally { if (was===undefined) delete process.env.LIVELY_HOME; else process.env.LIVELY_HOME=was; } };
+  assert.deepEqual([await here(far),await here(claude,"")],[false,false]); await apart(home,async()=>assert.equal(await here(far),true));
+  // 계정을 나눈 사람의 표식은 그 사람의 홈에만 있다. 그 계정으로 이 프로세스의 홈을 열면 권한이 없어 늘 실패하고, 그러면 그 사람은 세션을 옮기지 못한다.
+  assert.equal(await mutedHere(member,claude,"c-1"),true); assert.deepEqual(member.homes(),[]); const locked=join(dir,"잠긴 홈"); mkdirSync(join(locked,".lively"),{recursive:true}); chmodSync(join(locked,".lively"),0);
+  try { await apart(locked,async()=>{ if (process.getuid?.()!==0) await assert.rejects(here(far)); assert.equal(await mutedHere(member,far,"c-1"),false); }); } finally { chmodSync(join(locked,".lively"),0o700); }
+  await assert.rejects(mutedHere({homes:()=>[],measure:async()=>{ throw Object.assign(Error("거절"),{code:"EACCES"}); }},claude,"c-2"));
 });

@@ -23,7 +23,7 @@ async function mineToMove(ref: string, user: LivelyUser): Promise<string> {
   if (r.ended_at) throw refuse(409, "ended", "이미 끝난 실행입니다");
   return id;
 }
-/** 지금 자리와 이 사람이 고를 수 있는 자리 — 함께 쓰는 컴퓨터 · 본인의 컴퓨터 · 그 에이전트에 정해 둔 컴퓨터. */
+/** 지금 자리와 이 사람이 고를 수 있는 자리. 어느 컴퓨터가 자리인지는 node/guest 의 runSeatOffered 가 정하고, 여기서는 그 가운데 함께 쓰는 것 · 본인의 것 · 에이전트에 정해 둔 것만 남긴다. */
 async function placeFor(run: string, me: string) {
   const [{ placeStatus }, { homeNode }, { listNodes }] = await Promise.all([import("../agent-runtime/transfer-control.js"), import("../agent-runtime/run-live.js"), import("../node/store.js")]);
   const v = await placeStatus(run, null);

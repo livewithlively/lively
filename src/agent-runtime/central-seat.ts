@@ -13,7 +13,7 @@ import { getRuntimeConfig } from "../org/store/runtime-config.js";
 import { effectiveSessionMemoryPolicy } from "../sessions/session-memory-policy.js";
 import { liveJobVerdicts } from "../sessions/session-reaper.js";
 import { killSessionProcs, procRef, sessionProcs } from "../node/proc-control.js";
-import { seatFiles, sideDigest, sideDir, transcriptAt, transcriptHome, type Placing } from "../node/seat-files.js";
+import { mutedHere, seatFiles, sideDigest, sideDir, transcriptAt, transcriptHome, type Placing } from "../node/seat-files.js";
 import { ownFiles, runPack } from "../node/workspace-jobs.js";
 import { sha256 } from "./transfer-artifacts.js";
 import { seatCall, type SeatCall } from "./execution-target.js";
@@ -71,6 +71,8 @@ export function centralSeat():SeatCall {
     if (!rest && (await liveJobVerdicts(new Set([session]))).jobs.has(session)) return {ok:false,code:"busy",reason:"jobs",jobs:[],at};
     const hit=await find(a);
     if (!hit) return {ok:false,code:"unmeasurable",reason:"no-transcript",at};
+    const off=await mutedHere(hit.hand,hit.file,str(a.conversation)).catch(()=>null);
+    if (off!==false) return {ok:false,code:"unmeasurable",reason:off ? "not-kept" : "marks",at};
     // 사람이 터미널에 치는 글이 재는 사이 새 턴을 열지 못하게 입력을 막는다.
     // 컨테이너로 떴으면 돌던 것까지 통째로 멈춘다.
     const attempt=str(a.attempt), seal=!rest && a.peek!==true;

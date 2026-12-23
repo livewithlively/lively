@@ -4,16 +4,16 @@ import { itemsPool, one } from "../db/client.js";
 import { logger } from "../log.js";
 import { PACK_LOADER, packCode } from "../node/member-files.js";
 import { isSelfNode, liveNodes, nodeOnline, nodeRpc, nodeSupports } from "../node/registry.js";
-import { guestOf, jobSeatOf } from "../node/guest.js";
-import { getNode, listNodes, type OrgNode } from "../node/store.js";
+import { jobSeatOf, runSeatOffered } from "../node/guest.js";
+import { getNode, listNodes } from "../node/store.js";
 import { runChoiceOf } from "../v6/record/run-setup.js";
 import { capsOf, computeSpent, nodeFit, room, wake } from "./box-live.js";
 import { currentWorkspaceId } from "./ports.js";
 import { runDriver } from "./run-driver.js";
-import type { RunSeat } from "./run-place.js";
+import { nodeOf, type RunSeat } from "./run-place.js";
 import { leaveAtEnd, leaveNow, openSave, readyAt, runEffect, savePoint, savesFor, startAt, type SaveDeps } from "./run-saves.js";
 import type { TransferBackend } from "./transfer-control.js";
-import type { Candidate, Seat } from "./turn-transfer.js";
+import type { Attempt, Candidate, Seat } from "./turn-transfer.js";
 
 const jobs=async()=>(await import("../agent-jobs/live.js")).liveAgentJobDeps();
 /** 이 배포의 중앙이 사람 홈 없는 작업을 띄우고 그 대화를 보관하나. 아니면 중앙은 이 실행을 이을 수 없다. */
@@ -23,19 +23,19 @@ export async function centralRuns():Promise<boolean> {
 }
 /** 그 컴퓨터에서 이 실행을 돌리면 안 되는 까닭. 띄우기 직전과 같은 판정이다. */
 const refusedBy=async(s:RunSeat,node:string)=>(await import("../agent-jobs/live.js")).jobNodeRefusal(s.job,node,s.agent ?? "");
+const agentRow=async(agent:string|null)=>agent ? await one(itemsPool,"SELECT run_setup,sponsor_member FROM agent WHERE key=$1",[agent]) : null;
 /** 책임자가 그 에이전트의 자리로 정해 둔 컴퓨터. 격리 실행을 준비한 컴퓨터면 그 안이다. 에이전트가 스스로 골라도 되는 유일한 노드다. */
 export async function homeNode(agent:string|null):Promise<string|null> {
-  const r=agent ? await one(itemsPool,"SELECT run_setup,sponsor_member FROM agent WHERE key=$1",[agent]) : null, node=runChoiceOf(r?.run_setup).node;
+  const r=await agentRow(agent), node=runChoiceOf(r?.run_setup).node;
   return node && jobSeatOf(await listNodes(),node,r?.sponsor_member ?? null);
 }
 
-async function candidates(s:RunSeat):Promise<Candidate[]> {
+async function candidates(s:RunSeat,a:Attempt):Promise<Candidate[]> {
   const base={workspace:currentWorkspaceId(),tools:[] as string[],harnesses:["claude"]}, movable=s.tools==="computer" && s.harness==="claude";
   const [ready,spent,here,home,all]=await Promise.all([centralRuns(),computeSpent(),capsOf({kind:"central"}),homeNode(s.agent),listNodes()]), live=new Map(liveNodes().map(n=>[n.id,n]));
   const blocked=!movable ? "harness-unsupported" : !ready ? "no-seat" : spent ? "compute" : undefined;
-  // 고객 컴퓨터에서는 격리 실행 안에서 돌린다(#6707). 격리 실행이 아닌 컴퓨터는 책임자가 정해 두었거나 지금 도는 곳일 때만 보인다.
-  const open=(n:OrgNode)=>{ const g=guestOf(n.guest); return g ? g.state!=="unsupported" : n.id===home || n.id===s.node; };
-  const nodes=await Promise.all(all.filter(n=>n.enabled && !n.session_host && !isSelfNode(n.id) && open(n)).map(async (n):Promise<Candidate|null>=>{
+  const sponsor=(await agentRow(s.agent))?.sponsor_member ?? null, seen=all.filter(n=>!isSelfNode(n.id) && runSeatOffered(n,{sponsor,home,at:[s.node,nodeOf(a.place)]}));
+  const nodes=await Promise.all(seen.map(async (n):Promise<Candidate|null>=>{
     if (await refusedBy(s,n.id)) return null;
     const online=live.get(n.id)?.online ?? false, {asleep,why}=nodeFit(n,online,"claude",["exec","runJob"]), shut=!movable ? "harness-unsupported" : why;
     return {...base,...room(shut || asleep ? null : await capsOf({kind:"node",id:n.id})),place:{kind:"node",id:n.id},os:n.platform ?? "linux",online:online || asleep,isolated:n.id===home,
@@ -72,7 +72,7 @@ export function eitherBackend(box:TransferBackend,run:TransferBackend):TransferB
     relayAvailable:(a,q)=>by(a.run).relayAvailable(a,q),resizeAvailable:(a,q)=>by(a.run).resizeAvailable(a,q),
     reserve:(a,q)=>by(a.run).reserve(a,q),valid:s=>held(s).valid(s),release:s=>held(s).release(s),checkpoint:(a,m)=>by(a.run).checkpoint(a,m),stop:a=>by(a.run).stop(a),
     start:(m,p)=>by(m.from.run).start(m,p),status:a=>by(a.run).status(a),returned:async m=>await by(m.from.run).returned?.(m) ?? false,
-    settle:async m=>by(m.from.run).settle?.(m),startsOnAccept:m=>by(m.from.run).startsOnAccept?.(m) ?? false,unseal:async m=>by(m.from.run).unseal?.(m),folded:async m=>by(m.from.run).folded?.(m).catch(e=>logger.warn({err:(e as Error).message,move:m.id,run:m.from.run},"접힌 이동을 알리지 못했다")),finished:async (m,text)=>by(m.from.run).finished?.(m,text),
+    settle:async m=>by(m.from.run).settle?.(m),startsOnAccept:m=>by(m.from.run).startsOnAccept?.(m) ?? false,unseal:async m=>by(m.from.run).unseal?.(m),unkept:async r=>await by(r).unkept?.(r) ?? false,folded:async m=>by(m.from.run).folded?.(m).catch(e=>logger.warn({err:(e as Error).message,move:m.id,run:m.from.run},"접힌 이동을 알리지 못했다")),finished:async (m,text)=>by(m.from.run).finished?.(m,text),
     idle:async a=>await by(a.run).idle?.(a) ?? false,pendingWork:async (a,l)=>await by(a.run).pendingWork?.(a,l) ?? false,grown:async a=>await by(a.run).grown?.(a) ?? null,preparing:async m=>await by(m.from.run).preparing?.(m) ?? false};
 }
 

@@ -162,6 +162,9 @@ const T={
   },
   "쓰지 않아 꺼 둔 격리 실행을 고르면 켜서 옮기고, 켜지지 않으면 옮기지 않는다":async()=>{
     const w=await world("mac"), run=await w.say("해 줘\n실행:echo 맥 >> path.txt\n실행:sleep 1.5\n실행:echo 끝 >> path.txt"); await until("뜸",async()=>(await w.seat(run))?.session && lines(w.read("mac","path.txt")).length===1);
+    // 격리 실행의 번호를 단 노드에서 돌고 있어도 옮길 수 있다.
+    const {job,node}=await w.seat(run); await sql("UPDATE org_agent_job SET node_id='guest-0123456789abcdef' WHERE id=$1",[job]); const g=await place.runAttempt(run); assert.equal(g.place.id,"guest-0123456789abcdef");
+    assert.ok((await w.driver.seats(g)).length>0); assert.equal(await w.driver.allowed(g,{...g,place:w.at("central")},{}),true); await sql("UPDATE org_agent_job SET node_id=$2 WHERE id=$1",[job,node]);
     await w.cut("pc",false); w.woken=[]; w.wakes=false; assert.equal((await w.go(run,"pc")).status,"unavailable"); assert.equal(await lastTransfer(run),null);
     w.wakes=true; assert.equal((await w.go(run,"pc")).status,"reserved"); await until("켜서 옮김",async()=>await w.stage(run)==="running" && await w.where(run)==="pc"); assert.deepEqual(w.woken.slice(0,2),["pc","pc"]);
     assert.equal((await w.done(run)).kind,"completed"); assert.deepEqual(lines(w.read("pc","path.txt")),["맥","끝"]); await w.close();

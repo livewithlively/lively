@@ -11,6 +11,7 @@ import { projectFolderOfCoord, projectIdForSessionCoord } from "../project/folde
 import { resolveRepoInject } from "../project/project-provision.js";
 import { getSessionState, nodeSessionMapFor, setNodeSessionMap } from "../sessions/session-state.js";
 import { normalizeSessionKind } from "../sessions/session-kind.js";
+import { mayKeepLog } from "../sessions/session-log-gate.js";
 import { carriedSourceOf } from "../sessions/session-label-source.js";
 import { restoreProjectRef } from "../terminal/restore-project.js";
 import { aiAccountStatus, mintSessionHookToken, mintSessionMcpToken } from "../terminal/profiles.js";
@@ -102,7 +103,7 @@ export async function boxRow(id:string):Promise<BoxRow|null> {
     conversation:s.claude_session_id ?? map?.conv_uuid ?? null,transcript_path:s.transcript_path ?? null,
     project_id:s.project_id==null?null:Number(s.project_id),root_key:s.root_key,subpath:s.subpath,dir:s.dir,kind:s.kind ?? null,
     folder:await projectIdForSessionCoord(s.root_key,s.subpath,s.owner) ? projectFolderOfCoord(s.root_key,s.subpath) : null,
-    incognito:s.incognito,exited:!!more?.exited,superseded:!!more?.superseded};
+    incognito:s.incognito,read_only:s.read_only,exited:!!more?.exited,superseded:!!more?.superseded};
 }
 
 // 새 자리에서 열 때 복원(restore)과 같은 값을 쓴다. 모델·이름·권한은 지금 행의 값이다.
@@ -149,8 +150,13 @@ async function candidates(a:{identity:string;harness:string;workspace:string}):P
     ...(blocked?{blocked}:{})},...there];
 }
 
+/**
+ * 훅이 읽기전용이라고 알린 세션. 그 컴퓨터에서 하네스를 읽기전용으로 다시 연 것이면 표식도 없어 이 말뿐이다. 단계를 알릴 때마다 다시 듣는다.
+ */
+export const quieted=new Set<string>();
 const deps:BoxDeps={
   now:Date.now,row:boxRow,candidates,launch,wake,
+  keeps:async r=>!quieted.has(r.id) && await mayKeepLog({nodeId:r.node_id??"",conversation:r.conversation??"",harness:r.harness,owner:r.owner,read_only:r.read_only,incognito:r.incognito}),
   seat:seatAt,
   online:place=>place.kind==="central" || nodeOnline(place.id),
   hostProfile:async (r,place)=>place.kind==="node" ? isHostProfile(place.id,r.owner) : undefined,

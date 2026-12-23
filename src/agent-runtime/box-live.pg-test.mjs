@@ -3,9 +3,10 @@ import assert from "node:assert/strict";
 if (!process.env.ITEMS_DATABASE_URL) throw Error("ITEMS_DATABASE_URL 필요");
 const D=new URL("../../dist",import.meta.url).href, {itemsPool}=await import(D+"/db/client.js"), {boxRow,boxes}=await import(D+"/agent-runtime/box-live.js"), {trackedAt}=await import(D+"/agent-runtime/execution-watch.js"), {grantLease}=await import(D+"/agent-runtime/execution-lease.js"), P="blive-"+process.pid, sql=(s,a=[])=>itemsPool.query(s,a);
 const clean=async()=>{ await sql("DELETE FROM org_execution_lease WHERE run_ref LIKE $1",["box-"+P+"%"]); await sql("DELETE FROM org_session_state WHERE owner=$1",[P]); await sql("DELETE FROM org_node WHERE owner_member=$1",[P]); };
-let failed=0;
+let failed=0, mine=false; // 기록 훅은 제품이 까는 것이라 시험 DB에 없을 수 있다. 여기서 넣었으면 지운다.
 try {
-  await clean(); const node=(id,guest)=>sql("INSERT INTO org_node(id,name,owner_member,guest) VALUES ($1,$1,$2,$3::jsonb)",[P+id,P,guest ? JSON.stringify(guest) : null]), box=async(n,id)=>{ await sql("INSERT INTO org_session_state(id,owner,harness,node_id) VALUES ($1,$2,'claude',$3)",[id,P,n && P+n]); return id; };
+  await clean(); mine=(await sql("INSERT INTO org_hook(id,label,event,harness,source_code,content_hash,enabled) VALUES ('session-log-capture','기록','Stop','all','x','x',true) ON CONFLICT DO NOTHING RETURNING id")).rowCount>0;
+  const node=(id,guest)=>sql("INSERT INTO org_node(id,name,owner_member,guest) VALUES ($1,$1,$2,$3::jsonb)",[P+id,P,guest ? JSON.stringify(guest) : null]), box=async(n,id)=>{ await sql("INSERT INTO org_session_state(id,owner,harness,node_id) VALUES ($1,$2,'claude',$3)",[id,P,n && P+n]); return id; };
   await node("-pc"); await node("-guest",{state:"ready",base:P+"-pc"}); const [pc,guest,central]=[await box("-pc","box-"+P+"-1"),await box("-guest","box-"+P+"-2"),await box(null,"box-"+P+"-3")];
   assert.equal((await boxRow(pc))?.node_id,P+"-pc"); assert.equal((await boxRow(central))?.node_id,null); assert.equal((await boxRow(guest))?.node_id,P+"-guest"); console.log("ok 게스트의 세션도 이동과 이어받기의 대상이다");
   // 꺼진 컴퓨터의 세션에 건 말은 중앙이 이어받는 계기다. 쉬느라 꺼 둔 게스트는 그 자리를 켜서 되살려야 하므로 그 길로 보내지 않는다.
@@ -39,9 +40,27 @@ try {
   await stopPressed(run,Date.now(),marks({at:10,end:true,asked:"첫 일",after:[]},{at:10,end:false,asked:"첫 일",after:["줄 선 일"]})); assert.deepEqual([(await state()).dropped,ended.length],[[first],0],"줄 서 있던 말이 이어서 돈다"); assert.ok(waiting);
   const both=marks({at:20,end:true,asked:"줄 선 일",after:[]},{at:20,end:true,asked:"줄 선 일",after:[]},{at:30,end:true,asked:null,after:[]}), one=stopPressed(run,Date.now(),both), third=await send(23,"셋째 일",-100); await new Promise(f=>setTimeout(f,300)); await stopPressed(run,Date.now(),both); await one;
   assert.deepEqual([(await state()).dropped.sort((x,y)=>x-y),(await state()).stopMark,ended.length],[[first,waiting,third],30,2],"보는 동안 또 누른 것도 본다"); await sql("DELETE FROM org_session_outbox WHERE session_id=$1 AND seq>10",[run]);
+  // 세션과 등록 실행의 상대를 가르는 자리에서 빠지면 이어받기가 임대를 회수해 돌아온 컴퓨터의 세션을 끈다.
+  const {forgetCaptures:forget}=await import(D+"/sessions/session-log-gate.js"), {eitherBackend}=await import(D+"/agent-runtime/run-live.js"), asked=[], half=n=>new Proxy({},{get:(_,k)=>async()=>{ asked.push(n+" "+String(k)); return true; }}), whole=eitherBackend(half("세션"),half("실행")); assert.deepEqual([await whole.unkept("box-1"),await whole.unkept("r1"),asked],[true,true,["세션 unkept","실행 unkept"]]);
+  // 기록을 남기지 않기로 한 세션은 중앙에 확정할 수 없으므로 옮기지도 이어받지도 않는다. 평소의 기록이 받지 않는 까닭 하나하나가 여기서도 같다.
+  const conv=(await boxRow(run)).conversation, share=async v=>{ await sql("INSERT INTO org_runtime_config(id) VALUES (1) ON CONFLICT DO NOTHING"); await sql("UPDATE org_runtime_config SET session_share=$1::jsonb WHERE id=1",[JSON.stringify(v)]); }, was=(await sql("SELECT session_share FROM org_runtime_config WHERE id=1")).rows[0]?.session_share ?? {};
+  const mode=(k,v)=>sql(`UPDATE org_session_state SET ${k}=$2 WHERE id=$1`,[run,v]), tomb=on=>on ? sql("INSERT INTO session_purged(node_id,session_id,purged_by) VALUES ('다른 이름',$1,$2) ON CONFLICT DO NOTHING",[conv,P]) : sql("DELETE FROM session_purged WHERE session_id=$1",[conv]);
+  // 훅을 켜고 끈 것은 30초 기억한다. 시험은 기억을 비우고 본다.
+  const capture=async(on,members=null)=>{ await sql("UPDATE org_hook SET enabled=$1,target_members=$2::jsonb WHERE id='session-log-capture'",[on,members && JSON.stringify(members)]); forget(); };
+  const others=on=>on ? sql("INSERT INTO session(node_id,session_id,harness,owner) VALUES ($1,$2,'claude','남')",[P+"-pc",conv]) : sql("DELETE FROM session WHERE session_id=$1",[conv]);
+  try {
+    for (const [why,on,off] of [["읽기전용",()=>mode("read_only",true),()=>mode("read_only",false)],["인코그니토",()=>mode("incognito",true),()=>mode("incognito",false)],["세션 공유를 끔",()=>share({...was,enabled:false}),()=>share(was)],
+      ["받지 않기로 한 하네스",()=>share({...was,enabled:true,harnesses:["codex"]}),()=>share(was)],["완전 삭제한 대화",()=>tomb(true),()=>tomb(false)],["남의 기록",()=>others(true),()=>others(false)],
+      ["기록 훅을 끔",()=>capture(false),()=>capture(true)],["기록 훅의 대상이 아님",()=>capture(true,["다른 사람"]),()=>capture(true)]]) {
+      assert.ok(await boxes.resolve(run),why+" 전"); await on(); assert.equal(await boxes.resolve(run),null,why); assert.equal(await boxes.unkept(run),true,why); await off(); assert.ok(await boxes.resolve(run),why+" 뒤");
+    }
+    // 도는 도중에 바뀌었으면 임대를 없앤다. 회수하면 돌아온 컴퓨터가 그 세션을 끈다.
+    assert.equal((await leaseOf(run)).revoked,false); await mode("read_only",true); await onPhase(run,idle()); assert.equal(await leaseOf(run),null); await mode("read_only",false); assert.equal(await grantLease(itemsPool,a),true);
+  } finally { await share(was); await tomb(false); await others(false); }
+  console.log("ok 기록을 남기지 않기로 한 세션은 옮기지도 이어받지도 않는다");
   // 사람이 끝낸 세션이다. 옮기지도 이어받지도 않는다. 닿지 않는 컴퓨터의 세션을 끝내면 실행권을 거둔다.
   const {endLost}=await import(D+"/agent-runtime/execution-watch.js"); assert.equal(await endLost(run),true); assert.equal((await leaseOf(run)).revoked,true); assert.equal(await endLost(run),false);
   await sql(`UPDATE org_session_state SET end_note='{"v":1,"at":1,"why":"reclaim"}' WHERE id=$1`,[run]); assert.ok(await boxes.resolve(run),"쉬느라 끈 세션은 옮길 수 있다"); await sql(`UPDATE org_session_state SET end_note='{"v":1,"at":1,"why":"stop"}' WHERE id=$1`,[run]); assert.equal(await boxes.resolve(run),null);
   await sql("DELETE FROM org_session_outbox WHERE id=$1",[said.rows[0].id]); console.log("ok 턴이 끝나면 백그라운드 작업이 남았어도 확정하고, AI가 기다리는 것이 있을 때만 하던 일로 본다");
-} catch (e) { failed++; console.error("not ok",e); } finally { await clean(); await itemsPool.end(); }
+} catch (e) { failed++; console.error("not ok",e); } finally { await clean(); if (mine) await sql("DELETE FROM org_hook WHERE id='session-log-capture'"); await itemsPool.end(); }
 process.exit(failed ? 1 : 0);
