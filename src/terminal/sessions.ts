@@ -42,7 +42,7 @@ import path from "node:path";
 import { MEMBER_HOME_BASE } from "./terminal-transcript.js";
 import { ensureFolderTrusted, ensureClaudeOnboarded, TRUST_PLANS, type TrustIo } from "./harness-trust.js";
 import { ensureCodexUpdateCheckOff } from "./codex-update-check.js";   // #4135 후속 — 시작 «Update available» 창이 codex 를 죽이던 것
-import { MENU_HARNESSES, effortAllowed, modelAllowed, modelEfforts as effortsFor } from "./harness-models.js";   // #5962 — 이 컴퓨터의 codex 모델 목록
+import { MENU_HARNESSES, effortAllowed, modelAllowed, modelEfforts as effortsFor, resumeModelArg } from "./harness-models.js";   // #5962 — 이 컴퓨터의 codex 모델 목록
 import { memberModelMenus } from "./member-model-menus.js";
 import { ensureCodexHooksTrusted } from "./codex-hook-trust-apply.js";   // #4135 후속 — «Hooks need review» 를 미리 지운다   // #1631·#2478 — 첫 실행 «폴더 신뢰» 물음이 첫 지시를 삼키던 것
 import { autoTrustWorkspace } from "./session-create-guards.js";
@@ -750,6 +750,8 @@ export async function createSession(user: LivelyUser, input: CreateInput): Promi
     //  터미널 화면 전용 인자는 서브커맨드(resume·fork) 뒤에 둔다.
     //   셸 pane 으로 뜨는 길(app-server·대화 런타임·로그인)은 이 cmd 를 실행하지 않으므로 거기엔 영향이 없다.
     if (harness.tuiArgv?.length) cmd.push(...harness.tuiArgv);
+    const resumeModel = resumeModelArg(harness.key, input);   // #6782 — 옮겨 온 대화는 별칭 대신 쓰던 모델로 잇는다
+    if (resumeModel) cmd.push("--model", resumeModel);
     for (const def of harness.flags) {
       const raw = input.flags?.[def.name];
       if (raw === undefined || raw === null || raw === "") continue;
@@ -764,7 +766,7 @@ export async function createSession(user: LivelyUser, input: CreateInput): Promi
         // `--config key=value` 경로로 바꾸되, 화면·저장 상태는 다른 하네스와 같은
         // --effort 키를 유지한다. 따라서 생성폼/상단 제어가 하네스별 argv 문법을 알 필요가 없다.
         if (harness.key === "codex" && def.name === "--effort") cmd.push("--config", `model_reasoning_effort=${v}`);
-        else cmd.push(def.name, v);
+        else if (def.name !== "--model" || !resumeModel) cmd.push(def.name, v);
         appliedFlags[def.name] = v;
         continue;
       }
