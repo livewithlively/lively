@@ -11,7 +11,7 @@ name: mobile-share-e2e
 on:
   workflow_dispatch:
   push:
-    branches: ['feat/6565-ios-share-sheet']
+    branches: ['feat/6565-*']
     paths:
       - '.github/workflows/mobile-share-e2e.yml'
       - 'mobile/e2e/**'

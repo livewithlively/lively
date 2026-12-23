@@ -58,12 +58,14 @@ test("F6 앱 주소 스킴 — 빌드가 받는 스킴(APP_SCHEMES)이 iOS · �
   }
 });
 
-test("F8 공유 창(#6565) — 앱 그룹 · 다리 이름 · 사건 이름 · 공유 화면 주소가 iOS · 안드로이드 · 웹에서 같다", () => {
-  const group = /<string>(group\.[^<]+)<\/string>/;
-  const appGroup = read("ios/App/App/App.entitlements").match(group)?.[1];
-  assert.ok(appGroup, "App.entitlements 에 앱 그룹");
-  assert.equal(read("ios/App/ShareExtension/ShareExtension.entitlements").match(group)?.[1], appGroup, "확장도 같은 앱 그룹");
-  assert.match(read("ios/App/App/ShareStore.swift"), new RegExp(`appGroup = "${appGroup.replace(/\./g, "\\.")}"`), "ShareStore 가 그 그룹의 키체인 · 저장소를 쓴다");
+test("F8 공유 창(#6565) — 키체인 묶음 · 다리 이름 · 사건 이름 · 공유 화면 주소가 iOS · 안드로이드 · 웹에서 같다", () => {
+  const groups = (f) => read(f).match(/<key>keychain-access-groups<\/key>\s*<array>([\s\S]*?)<\/array>/)?.[1].match(/<string>[^<]+<\/string>/g);
+  const own = groups("ios/App/App/App.entitlements");
+  assert.deepEqual(own, ["<string>$(AppIdentifierPrefix)io.lvly.app.shared</string>"], "App.entitlements 의 함께 쓰는 키체인 묶음(맨 앞이 새 항목의 자리다)");
+  assert.deepEqual(groups("ios/App/ShareExtension/ShareExtension.entitlements"), own, "확장도 같은 묶음");
+  const store = read("ios/App/App/ShareStore.swift");
+  assert.ok(!/kSecAttrAccessGroup|UserDefaults/.test(store), "묶음 이름을 코드에 적지 않고, 확장이 못 보는 자리에 두지 않는다");
+  for (const f of ["ios/App/App/App.entitlements", "ios/App/ShareExtension/ShareExtension.entitlements"]) assert.ok(!read(f).includes("<key>com.apple.security.application-groups</key>"), "앱 그룹은 프로파일에 없다 — 넣으면 배포 서명이 깨진다: " + f);
 
   const ext = read("ios/App/ShareExtension/ShareViewController.swift");
   const activity = read("android/app/src/main/java/io/lvly/app/ShareActivity.java");
