@@ -284,6 +284,11 @@ final class ShareFlowTests: XCTestCase {
             return
         }
         shot("b9-app-session-listed")
+        //  눌러서 연다 — 보낸 글과 사진이 그 세션에 실렸는지 눈으로 본다(시험 계정엔 AI 로그인이 없어 답까지는 못 본다).
+        if link.exists && link.isHittable { link.tap() } else { text(app, contains: said).tap() }
+        pause(20)
+        shot("b10-session-opened")
+        dump("b10-session-opened", app)
         XCTAssertTrue(keyboard, "화면 키보드가 뜨지 않아 밀림을 볼 수 없었다")
         XCTAssertLessThan(abs(pushed), 4, "키보드가 올라오면 공유 창의 제목과 [취소] 가 밀려 잘린다")
     }
