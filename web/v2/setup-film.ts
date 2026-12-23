@@ -2,7 +2,7 @@
 // Its footer has exactly the original three steps; AI installation stays in the import page.
 import { api } from '../core.js';
 import { readComputerState, type ComputerState } from '../lib/computer-rules.js';
-import { teamLandingOn } from '../lib/connect-hub-view.js';
+import { teamLandingOn } from '../lib/connect-shared.js';
 import { openFilmNotice, openWelcomeFilm, WELCOME_FILM } from './welcome-film.js';
 import { filmCloseGate, filmDue, needsSetupFilm, prepReady, prepText, prepView, readFailShown, readPrepProgress, FILM_WAIT, PREP_CHECK_MAX_MS, PREP_GATE_MAX_MS, PREP_STALL_MS, type PrepView, type RowStatus } from '../lib/setup-film-rules.js';
 

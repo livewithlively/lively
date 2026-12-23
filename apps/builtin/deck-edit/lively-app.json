@@ -2,7 +2,15 @@
   "$schema": "https://dev.lvly.io/ui/lively-app.schema.json",
   "id": "deck-edit",
   "title": "장표 수정",
-  "version": "2.2.4",
+  "version": "2.2.5",
+  "icon": {
+    "path": "M6.5 4.5V4A1.5 1.5 0 0 1 8 2.5h11.5A1.5 1.5 0 0 1 21 4v6 M11 18H4.5A1.5 1.5 0 0 1 3 16.5V8A1.5 1.5 0 0 1 4.5 6.5h12A1.5 1.5 0 0 1 18 8v2.5 M6.5 10.5h6.5 M21.4 14.1a1.45 1.45 0 0 1 0 2.05L16.3 21.3l-2.9.75.75-2.9 5.2-5.05a1.45 1.45 0 0 1 2.05 0z",
+    "color": "#B0323F",
+    "color_dark": "#E8737F"
+  },
+  "web": {
+    "own_header": true
+  },
   "publisher": {
     "name": "Lively"
   },

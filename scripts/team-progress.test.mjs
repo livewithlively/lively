@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// #6584 팀 랜딩 온보딩의 «어디까지 왔나» 퍼센트(web/lib/team-progress.ts). 순수 함수라 표로 돈다.
+// #6584 팀 랜딩 온보딩의 «어디까지 왔나» 퍼센트(apps/builtin/connect/ui/team-progress.ts). 순수 함수라 표로 돈다.
 //
 // ── 엣지 표 (행마다 단언 하나 이상) ──────────────────────────────────────────────
 //  P1  아무것도 안 끝남 · 첫 칸이 지금          → 바닥 0 · 다음 바닥은 첫 칸의 한 걸음 몫
@@ -25,7 +25,7 @@ import test from "node:test";
 const root = process.env.SRC_ROOT || path.resolve(import.meta.dirname, "..");
 const out = mkdtempSync(path.join(tmpdir(), "team-progress-"));
 execFileSync(path.join(path.resolve(import.meta.dirname, ".."), "node_modules/typescript/bin/tsc"),
-  [path.join(root, "web/lib/team-progress.ts"), "--outDir", out, "--module", "esnext", "--target", "es2022", "--skipLibCheck", "--strict"],
+  [path.join(root, "apps/builtin/connect/ui/team-progress.ts"), "--outDir", out, "--module", "esnext", "--target", "es2022", "--skipLibCheck", "--strict"],
   { stdio: "inherit" });
 const { TEAM_SHARE, teamToolSpan, teamPercentSpan, teamPercentCreep, teamPercentShown, teamAgentProgress } = await import(path.join(out, "team-progress.js"));
 

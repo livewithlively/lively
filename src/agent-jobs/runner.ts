@@ -402,7 +402,7 @@ const saveTranscript = async (point, talk) => {
   } catch (e) { return skipTranscript(String(e && e.message)); }
   if (gz.length > J.transcriptMax) return skipTranscript("압축 " + gz.length + " > " + J.transcriptMax);
   const r = await call(point ? "point" : "transcript", null, 3, { buf: gz, type: "application/gzip",
-    headers: Object.assign({ "x-lvly-conversation": conv }, point ? { "x-lvly-point": Buffer.from(JSON.stringify(point)).toString("base64") } : {}) });
+    headers: Object.assign({ "x-lively-conversation": conv }, point ? { "x-lively-point": Buffer.from(JSON.stringify(point)).toString("base64") } : {}) });
   if (!r || r.status) tNote += "transcript upload: " + (r ? r.status : "연결 실패") + "\n";
   else if (r.stored === false) tNote += "transcript upload: 새로 받지 않았다(이미 받았거나 받을 일이 없다고 답함)\n";
   return !!r && !r.status && r.stored !== false;

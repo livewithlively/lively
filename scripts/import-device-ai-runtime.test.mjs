@@ -2,12 +2,13 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { buildSync } from 'esbuild';
+import { CONNECT_CSS, livelyNames } from "./app-ui-load.mjs";
 import { dumpDom, findChrome, readOut } from './headless-chrome.mjs';
 const chrome = findChrome();
 assert.ok(chrome, 'Chrome required for device-first Import verification');
 const ROOT = process.env.SRC_ROOT || path.resolve(import.meta.dirname, '..');
-const css = ['01-base.css','03-components.css','41-onboarding.css','57-connect-hub.css'].map(f=>path.join(ROOT,'public/styles',f));
-const bundle = buildSync({stdin:{contents:"export {mountDeviceAiList} from './web/v2/import-device-ai.ts';",resolveDir:ROOT,loader:'ts'},bundle:true,format:'iife',globalName:'IMP',write:false,platform:'browser',logLevel:'silent'}).outputFiles[0].text;
+const css = ['01-base.css','03-components.css','41-onboarding.css',CONNECT_CSS].map(f=>path.join(ROOT,'public/styles',f));
+const bundle = buildSync({stdin:{contents:"export {mountDeviceAiList} from './apps/builtin/connect/ui/device-ai.ts';",resolveDir:ROOT,loader:'ts'},bundle:true,format:'iife',globalName:'IMP',alias:livelyNames(ROOT),write:false,platform:'browser',logLevel:'silent'}).outputFiles[0].text;
 async function run() {
   const r={errors:[]}; window.addEventListener('error',e=>r.errors.push(e.message)); window.addEventListener('unhandledrejection',e=>r.errors.push(String(e.reason)));
   const sleep=ms=>new Promise(z=>setTimeout(z,ms));

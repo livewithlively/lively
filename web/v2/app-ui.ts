@@ -103,7 +103,9 @@ function markAddrBlocked(): void { try { localStorage.setItem(ADDR_BLOCK_KEY, JS
 export function appAddressOn(): boolean { return !!(state.me && state.me.app_domain) && !addrBlockedHere(); }
 interface AppLaunch { url: string; origin: string; page_key?: string | null; title?: string; variant?: 'pub' | 'draft'; devices?: string[];
   /** #4485 후속 — 인사가 없을 때 바꿔 띄울 종전 화면(화면 파일)이 있나. false = 서버가 화면을 만드는 앱(화면 파일 없음) · 없으면(옛 게이트웨이) 있다고 본다. */
-  fallback?: boolean }
+  fallback?: boolean;
+  /** 제 머리줄이 있는 기본 앱인가(매니페스트 web.own_header). */
+  own_header?: boolean }
 
 function launchEmbed(appId: string, next: string): Promise<AppLaunch> {
   return api('/api/ui/apps/' + encodeURIComponent(appId) + '/launch', { method: 'POST', body: JSON.stringify({ mode: 'embed', next }) }) as Promise<AppLaunch>;
@@ -111,7 +113,7 @@ function launchEmbed(appId: string, next: string): Promise<AppLaunch> {
 
 interface AppUiData { html: string; title?: string; page_key?: string; app_id?: string; pages?: Array<{ key: string; title: string }>; csp?: AppCsp;
   /** #4482 이 사람이 보는 판의 앱 주소(새 탭에서 열기) — 앱 주소가 꺼졌거나 못 만드는 이름이면 없다. */
-  app_url?: string | null }
+  app_url?: string | null; own_header?: boolean }
 export interface AppUiFrame {
   root: HTMLElement;
   destroy(): void;
@@ -140,6 +142,8 @@ export interface AppUiMountOpts {
   state?: Record<string, unknown> | null;
   /** 앱이 호스트의 머리줄을 접거나 펴 달라고 했다(lively.ui.chrome). init = 새 문서가 막 인사했다(아직 아무것도 청하지 않았다). 없으면 그 능력이 없는 자리다. */
   onChrome?: (c: { head: boolean; init?: boolean }) => void;
+  /** 제 머리줄이 있다고 선언한 앱(own_header)의 말만 onChrome 으로 받는다 — 크게 보기. */
+  chromeIfOwnHeader?: boolean;
   /** 앱이 호스트 메뉴를 열어 달라고 했다(lively.ui.openMenu). 없으면 못 여는 자리(인사의 capabilities.menu = false · 부르면 -32601). */
   onMenu?: (req: AppMenuRequest) => Promise<string | null>;
   /** 앱이 저를 화면 가득 띄워 달라고 했다(lively.ui.expand — #4629 «단추 하나로 그것만»). 없으면 못 하는 자리(capabilities.expand = false · 부르면 -32601). */
@@ -208,6 +212,7 @@ export async function mountAppUiFrame(appId: string, opts?: AppUiMountOpts): Pro
   };
   const first = launch ? null : await loadData();
   const meta = { title: launch?.title || first?.title, page_key: launch?.page_key ?? first?.page_key ?? null };
+  const onChrome = opts?.chromeIfOwnHeader && (launch ?? first)?.own_header !== true ? undefined : opts?.onChrome;
   //  #4482 새 탭으로 열 맨 앱 주소 — 앱 주소로 띄웠으면 그 출처, srcdoc 이면 서버가 알려 준 주소(쿠키가 막힌 브라우저도 새 탭은 된다).
   const pagePath = embedNext(opts?.page, false);
   const addrUrl: string | null = launch ? launch.origin + pagePath : (first?.app_url ? String(first.app_url) : null);
@@ -339,8 +344,8 @@ export async function mountAppUiFrame(appId: string, opts?: AppUiMountOpts): Pro
     if (msg.method === 'ui/initialize') {
       relaunches = 0;   // 앱 문서가 제대로 떴다 — 다음에 쿠키가 만료돼 로그인 신호가 오면 다시 한 번 새 코드로 띄울 수 있다
       greeted = true; clearHello();   // 인사 감시 끝 — 이 문서는 살아 있다
-      reply({ jsonrpc: '2.0', id: msg.id ?? null, result: { host: 'lively', app: appId, instance: opts?.instanceId ?? null, state: opts?.state ?? null, page: meta.page_key ?? null, session: opts?.sessionId ?? null, capabilities: { tools: true, menu: !!opts?.onMenu, chrome: !!opts?.onChrome, expand: !!opts?.onExpand, files_all: !!opts?.sessionId, chat: !!opts?.sessionId, me: true, people: true, grant: true, standalone: false } } });
-      opts?.onChrome?.({ head: true, init: true });   // 새 문서 — 머리줄을 접어 달라는 말은 이 문서가 다시 해야 한다
+      reply({ jsonrpc: '2.0', id: msg.id ?? null, result: { host: 'lively', app: appId, instance: opts?.instanceId ?? null, state: opts?.state ?? null, page: meta.page_key ?? null, session: opts?.sessionId ?? null, capabilities: { tools: true, menu: !!opts?.onMenu, chrome: !!onChrome, expand: !!opts?.onExpand, files_all: !!opts?.sessionId, chat: !!opts?.sessionId, me: true, people: true, grant: true, standalone: false } } });
+      onChrome?.({ head: true, init: true });   // 새 문서 — 머리줄을 접어 달라는 말은 이 문서가 다시 해야 한다
       opts?.onTyping?.(false);                        // 새 문서엔 초점 든 글 상자가 없다(옛 문서가 쓰던 중이었어도)
       //  새 문서(처음 · 다시 불러옴)는 가려진 폭을 모른다 — 인사 뒤에 한 번 알린다(가리는 것이 없으면 보내지 않는다).
       if (insets.top || insets.right || insets.bottom || insets.left) sendInsets();
@@ -395,8 +400,8 @@ export async function mountAppUiFrame(appId: string, opts?: AppUiMountOpts): Pro
     } else if (msg.method === 'ui/chrome') {
       // #4592 — 제 머리줄이 있는 앱이 호스트의 앱 머리줄(이름 · 판 · ⋯)을 접어 달라고 한다. 그 줄을 그리는 쪽(세션의 앱 칸)만 받는다.
       const headOn = (msg.params as { head?: unknown } | undefined)?.head !== false;
-      if (opts?.onChrome) opts.onChrome({ head: headOn });
-      reply({ jsonrpc: '2.0', id: msg.id ?? null, result: { ok: !!opts?.onChrome } });
+      onChrome?.({ head: headOn });
+      reply({ jsonrpc: '2.0', id: msg.id ?? null, result: { ok: !!onChrome } });
     } else if (msg.method === 'ui/expand') {
       // #4629 — 앱의 단추 하나가 그 앱을 화면 가득(사이드바 없이) 띄운다. 띄울 수 있는 쪽(세션의 앱 칸)만 받는다.
       if (!opts?.onExpand) { reply({ jsonrpc: '2.0', id: msg.id ?? null, error: { code: -32601, message: '이 화면에서는 화면 가득 띄울 수 없습니다' } }); return; }
@@ -554,10 +559,9 @@ export function openAppBig(appId: string, opts?: { page?: string; title?: string
   void openAppUi(appId, opts);
 }
 
-//  #6669 제 머리줄과 «본문만» 모드가 있는 앱 — 크게 보기(덮개 · #/full 탭)에서도 바깥 머리줄(이름 · 새 탭에서 열기 · 닫기)을 접어 달라는 말
+//  #6669 제 머리줄과 «본문만» 모드가 있는 앱(매니페스트 web.own_header) — 크게 보기(덮개 · #/full 탭)에서도 바깥 머리줄(이름 · 새 탭에서 열기 · 닫기)을 접어 달라는 말
 //   (lively.ui.chrome)을 받는다. 그 밖의 앱은 종전대로 받을 쪽이 없다(capabilities.chrome = false · ui/chrome 은 {ok:false}).
 //   호스트 메뉴 · 화면 가득(menu · expand)은 어느 앱에도 이 자리에 없다.
-const HEADLESS_OK = new Set(['deck-edit']);
 const HEADLESS_CLASS = 'v2-appui--headless';
 
 export async function openAppUi(appId: string, opts?: { page?: string; title?: string; sessionId?: string; full?: boolean; onClose?: () => void }): Promise<boolean> {
@@ -574,7 +578,7 @@ export async function openAppUi(appId: string, opts?: { page?: string; title?: s
       if (c.init) { if (b.classList.contains(HEADLESS_CLASS)) headT = window.setTimeout(() => { headT = 0; b.classList.remove(HEADLESS_CLASS); }, 700); return; }
       b.classList.toggle(HEADLESS_CLASS, !c.head);
     };
-    const f = await mountAppUiFrame(appId, HEADLESS_OK.has(appId) ? { ...opts, onChrome } : opts);
+    const f = await mountAppUiFrame(appId, { ...opts, onChrome, chromeIfOwnHeader: true });
     //  앞의 덮개는 조용히 걷는다 — 그 덮개의 닫기 뒷일(onClose: 창 닫기·되돌아가기)을 새 덮개를 여는 자리에서 돌리지 않는다(#4480).
     dismissAppUi();
     openFrame = f;

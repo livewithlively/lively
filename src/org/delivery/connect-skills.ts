@@ -110,7 +110,7 @@ export const CONNECT_SKILL_SPECS: readonly ConnectSkillSpec[] = [
     description: "Zotero 를 라이블리에 연결한다 — 개인 API 키 저장, 모을 라이브러리·컬렉션과 종류(주석·노트·전문) 정하기, 첫 수집. 트리거 «조테로 연결» / «Zotero 연결» / «논문 주석 모아 줘».",
   },
   // (#5999) 앱이 아닌 묶음 — 코드 저장소(열쇠 · 등록). 연결 화면의 그 줄 [연결] 이 이 스킬을 이름으로 부른다
-  //  (web/lib/connect-hub-view.ts connectSayData). 데이터베이스(liv-connect-db)는 비밀번호를 금고에 받는 길이 선 뒤에 더한다.
+  //  (apps/builtin/connect/ui/hub-model.ts connectSayData). 데이터베이스(liv-connect-db)는 비밀번호를 금고에 받는 길이 선 뒤에 더한다.
   {
     id: "liv-connect-git", source: "git", label: "코드 저장소 연결",
     summary: "코드를 받아올 열쇠를 만들어 등록하고, 받아올 저장소를 찾습니다.",

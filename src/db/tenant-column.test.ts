@@ -132,13 +132,12 @@ test("★★ 스키마 초기화 시드가 tenant_id 를 중재자로 쓰지 않
   const { readdirSync, readFileSync } = await import("node:fs");
   const { join } = await import("node:path");
   const bad: string[] = [];
-  for (const dir of ["src/org/schema", "src/v6/schema"]) {
-    for (const f of readdirSync(dir)) {
-      if (!f.endsWith(".ts") || f.endsWith(".test.ts")) continue;
-      const src = readFileSync(join(dir, f), "utf8");
-      if (/ON CONFLICT\s*\(\s*tenant_id/i.test(src)) bad.push(`${dir}/${f}`);
-    }
-  }
+  const { existsSync } = await import("node:fs");
+  const schemas = ["src/org/schema", "src/v6/schema"].flatMap((dir) => readdirSync(dir).filter((f) => f.endsWith(".ts") && !f.endsWith(".test.ts")).map((f) => join(dir, f)));
+  //  기본 앱의 표도 같은 때에 선다(boot.schema) — 표를 만드는 곳은 앱마다 server/schema.ts 다.
+  const apps = readdirSync("apps/builtin").map((id) => join("apps/builtin", id, "server/schema.ts")).filter((f) => existsSync(f));
+  assert.ok(apps.length > 0, "앱의 스키마를 찾지 못했다");
+  for (const f of [...schemas, ...apps]) if (/ON CONFLICT\s*\(\s*tenant_id/i.test(readFileSync(f, "utf8"))) bad.push(f);
   assert.deepEqual(bad, [], `중재자 없는 DO NOTHING 이나 ON CONSTRAINT <이름> 을 쓸 것: ${bad.join(", ")}`);
 });
 
@@ -162,7 +161,7 @@ test("★★ 재작성 제외 테이블(project_member 등)에 tenant_id 중재�
       else if (e.name.endsWith(".ts") && !e.name.endsWith(".test.ts")) files.push(p);
     }
   };
-  walk("src");
+  walk("src"); walk("apps/builtin");
   // ⚠ 정규식을 쓰지 않는다 — 이스케이프가 한 번 어긋나면 이런 스캔 테스트는 **조용히 통과**한다
   //  (이 테스트 자체가 처음에 그렇게 깨졌다). 앵커부터 400자 창을 떠서 문자열 포함만 본다.
   const TABLES = ["project_member", "task_assignee", "task_comment_reaction"];

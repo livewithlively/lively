@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// #6518 가져오기의 «맡긴 차례» 를 이 기기에 적고 되살리는 꼴 — web/lib/hub-run-store.ts 의 판정 표. 화면에서 실제로 되살아나는지는 connect-hub-runtime RS0~RS9.
+// #6518 가져오기의 «맡긴 차례» 를 이 기기에 적고 되살리는 꼴 — apps/builtin/connect/ui/run-store.ts 의 판정 표. 화면에서 실제로 되살아나는지는 connect-hub-runtime RS0~RS9.
 //
 //  신고(2026-12-17 윤상민): 가져오기에서 연결하다 아직 시작하지 않은 앱이 남았는데, 업데이트 재시작으로 앱이 다시 뜨자 연결 창도 · 창으로 가는 단추도 사라졌다.
 //  사양: 페이지가 새로 실려도 차례(남은 앱 · 끝난 앱 · 맡겨 둔 도우미 · 창 모양)는 그대로 되살아난다. 다만 —
@@ -31,7 +31,7 @@ import path from "node:path";
 import { buildSync } from "esbuild";
 
 const ROOT = process.env.SRC_ROOT || path.resolve(import.meta.dirname, "..");
-const FILE = path.join(ROOT, "web/lib/hub-run-store.ts");
+const FILE = path.join(ROOT, "apps/builtin/connect/ui/run-store.ts");
 let M = null;
 if (existsSync(FILE)) {
   const code = buildSync({ entryPoints: [FILE], bundle: true, format: "esm", write: false, platform: "neutral", logLevel: "silent" }).outputFiles[0].text;
@@ -40,7 +40,7 @@ if (existsSync(FILE)) {
 
 let pass = 0, fail = 0;
 const t = (name, fn) => {
-  try { assert.ok(M, "web/lib/hub-run-store.ts 가 없다 — 차례를 적어 두는 자리가 없다(페이지가 새로 실리면 차례가 사라진다)"); fn(); pass++; console.log(`ok  ${name}`); }
+  try { assert.ok(M, "apps/builtin/connect/ui/run-store.ts 가 없다 — 차례를 적어 두는 자리가 없다(페이지가 새로 실리면 차례가 사라진다)"); fn(); pass++; console.log(`ok  ${name}`); }
   catch (e) { fail++; console.log(`FAIL ${name}\n     ${String(e.message).split("\n").slice(0, 4).join("\n     ")}`); }
 };
 
@@ -56,7 +56,7 @@ const SEAT = { key: "seat:claude", kind: "seat", label: "Claude", icon: "claude"
 const DIRECT = { key: "app:linear", kind: "app", label: "리니어", icon: "linear", way: "direct" };
 const DB = { key: "db:postgres", kind: "db", label: "PostgreSQL", icon: "postgres" };
 const GIT = { key: "code:github", kind: "git", label: "깃허브", icon: "github" };
-/** 화면이 든 차례 — connect-hub 의 RUN 과 같은 꼴(적어 두는 칸 + 적지 않는 칸). */
+/** 화면이 든 차례 — apps/builtin/connect/ui/app.ts 의 RUN 과 같은 꼴(적어 두는 칸 + 적지 않는 칸). */
 const live = (o = {}) => ({
   sessionId: "box-1", plan: [{ ...SLACK }, { ...NOTION }, { ...CLICKUP }], done: new Set(), skipped: new Set(), sent: "app:slack", sentAt: NOW - 30_000, note: "",
   turned: new Set(), halfAt: new Map(), direct: null, closed: null, talk: false, say: null, what: "", own: false, said: null, seen: null, from: null, shut: null,
@@ -225,7 +225,7 @@ t("S11 차례 칸 수(경계) — 64 칸은 되살리고 65 칸은 버린다", (
   assert.equal(back(text(live({ plan: many(65), sent: "app:a0" }))), null, "65 칸 차례를 되살렸다");
 });
 
-/** connect-hub.ts 의 `const RUN: { … } =` 형의 맨 위 칸 이름 — 주석을 걷고, 괄호 깊이 0 의 «이름:» 만(속 칸 · 화살표 형은 건너뛴다). */
+/** apps/builtin/connect/ui/app.ts 의 `const RUN: { … } =` 형의 맨 위 칸 이름 — 주석을 걷고, 괄호 깊이 0 의 «이름:» 만(속 칸 · 화살표 형은 건너뛴다). */
 function runKeysOf(src) {
   const head = "const RUN: {", at = src.indexOf(head);
   if (at < 0) return [];
@@ -244,11 +244,11 @@ function runKeysOf(src) {
   return keys;
 }
 t("S12 ★ RUN 의 칸은 모두 적어 둔다/적지 않는다로 갈려 있다 · 적어 둔다는 칸은 RUN 에 있고 packHubRun 이 쓴다", () => {
-  const keys = runKeysOf(readFileSync(path.join(ROOT, "web/v2/connect-hub.ts"), "utf8"));
+  const keys = runKeysOf(readFileSync(path.join(ROOT, "apps/builtin/connect/ui/app.ts"), "utf8"));
   assert.ok(keys.length >= 25 && keys.includes("plan") && keys.includes("sessionId") && keys.includes("approvalCheck"), `시험 전제 — RUN 의 칸을 읽지 못했다(${keys.join(",")})`);
   const kept = new Set(M.HUB_RUN_KEPT), notKept = new Set(Object.keys(M.HUB_RUN_NOT_KEPT));
   const loose = keys.filter((k) => !kept.has(k) && !notKept.has(k));
-  assert.deepEqual(loose, [], `★ RUN 에 새 칸 ${loose.join(" · ")} 이 생겼는데 페이지가 새로 실려도 남아야 하는지 정하지 않았다 — web/lib/hub-run-store.ts 의 HUB_RUN_KEPT(그리고 HubRunLive · packHubRun · unpackHubRun) 나 HUB_RUN_NOT_KEPT(까닭)에 넣어라`);
+  assert.deepEqual(loose, [], `★ RUN 에 새 칸 ${loose.join(" · ")} 이 생겼는데 페이지가 새로 실려도 남아야 하는지 정하지 않았다 — apps/builtin/connect/ui/run-store.ts 의 HUB_RUN_KEPT(그리고 HubRunLive · packHubRun · unpackHubRun) 나 HUB_RUN_NOT_KEPT(까닭)에 넣어라`);
   assert.deepEqual([...kept].filter((k) => notKept.has(k)), [], "한 칸이 두 목록에 다 있다");
   assert.deepEqual([...kept].filter((k) => !keys.includes(k)), [], "적어 둔다는 칸이 RUN 에 없다(이름이 바뀌었다)");
   for (const [k, why] of Object.entries(M.HUB_RUN_NOT_KEPT)) assert.ok(typeof why === "string" && why.length > 5, `${k} — 적지 않는 까닭이 비었다`);

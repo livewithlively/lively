@@ -178,6 +178,15 @@ const status = async (p: Promise<unknown>): Promise<{ status: number; code?: str
   ok("F8 장치 권한 — 그 판의 선언만");
 }
 
+// ── F8b #6760 제 머리줄(web.own_header) — 기본 앱의 릴리스가 선언한 것만. 고쳐 쓰는 판에도 실리고, 구성원이 만든 앱의 선언은 무시한다 ──
+{
+  const over = { source: { kind: "builtin", overrides_builtin: true, builtin_id: "deck-edit" } };
+  const { d } = deps({ getApp: async (id) => (id === "deck-edit" ? app("deck-edit", over) : app(id, { source: { kind: "inline" }, manifest: { web: { own_header: true } } })) });
+  assert.equal((await launchAppFor({ app_id: "deck-edit" }, user(), d)).own_header, true, "고친 판에는 선언이 없어도 릴리스의 선언이 실린다");
+  assert.equal((await launchAppFor({ app_id: "memo" }, user(), d)).own_header, false, "구성원이 만든 앱");
+  ok("F8b 제 머리줄 — 기본 앱의 선언만");
+}
+
 // ── F9 #4482 맨 앱 주소(새 탭에서 열기) — 꺼짐이면 null · 보는 판의 주소 · 화면 키 ──
 {
   const t = { id: "t-1", slug: "lively-46e3" } as never;
