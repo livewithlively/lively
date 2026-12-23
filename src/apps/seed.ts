@@ -44,7 +44,8 @@ export interface SeedDeps {
 //  · agile(「애자일」 #5975) — 제 스위치(agileEnabled · 기본 꺼짐). 에이전트를 모두에게 켤 때 앞서 쓰던 곳에만 남겼다.
 //  · passwords(「암호 관리」 #5918, #6283) — 암호 관리의 스위치(vault/enabled.ts · 기본 켜짐). 다시 켜는 창구(org_vault_set)가 이 앱만 깐다.
 //  꺼진 워크스페이스에 이미 깔려 있는 것(켰다가 끈 경우 · 스위치가 생기기 전에 깔린 경우)은 건드리지 않는다 — 고치지도 지우지도 않는다. 화면이 그 앱을 세우지 않을 뿐이다.
-const GATED_BUILTIN_APPS: Readonly<Record<string, () => Promise<boolean>>> = { [AGENT_RECORD_APP_ID]: agentRecordEnabled, [AGILE_APP_ID]: agileEnabled, [VAULT_APP_ID]: vaultEnabled };
+//  · distill(「증류」 #6744) — 서버만 앱으로 옮겼다. 화면이 옮겨 오면 뺀다. 깔지 않아도 서버 기능은 돈다(설치 기록이 없으면 켜진 앱).
+const GATED_BUILTIN_APPS: Readonly<Record<string, () => Promise<boolean>>> = { [AGENT_RECORD_APP_ID]: agentRecordEnabled, [AGILE_APP_ID]: agileEnabled, [VAULT_APP_ID]: vaultEnabled, distill: async () => false };
 /** 이 빌트인 앱을 지금 이 워크스페이스에 깔까 — 스위치에 묶이지 않은 앱은 늘 참. 스위치를 읽지 못하면 던진다(부르는 쪽이 이번 시딩에서 건너뛴다). */
 export async function builtinAppOn(id: string): Promise<boolean> {
   const gate = GATED_BUILTIN_APPS[id];
@@ -117,6 +118,12 @@ export async function seedBuiltinApps(root: string = builtinAppsRoot(), deps: Se
     try { on = await (deps.builtinAppOn ?? builtinAppOn)(id); } catch (err) { logger.warn({ err, id }, "빌트인 앱의 워크스페이스 스위치 읽기 실패(이번 시딩은 건너뜀)"); }
     if (!on) { res.skipped.push(id); continue; }
     const existing = await deps.getApp(id);
+    // #6744 — 워크스페이스가 같은 id 로 직접 만든 앱이다. 덮으면 그 앱과 판 이력이 기본 앱으로 바뀐다. 기본 앱은 깔지 않는다(서버 기능은 설치 기록 없이도 돈다).
+    if (existing && !isBuiltinSource(existing.source)) {
+      logger.warn({ id, source: existing.source }, "같은 id 의 앱을 워크스페이스가 직접 만들어 두었다 — 기본 앱을 깔지 않는다");
+      res.skipped.push(id);
+      continue;
+    }
     // #4600 — 워크스페이스가 이 빌트인을 덮어썼다(app_save). 부팅 시딩이 덮으면 사람이 고친 판이 릴리스 원본으로 조용히 돌아간다.
     //  설치는 건너뛰고 폴더의 릴리스 판 번호만 적어 둔다 — 화면이 「원본에 새 판이 있다」 를 알리는 재료. 되돌아가는 길은 app_revert(원본 판).
     if (seedShouldSkipOverride(existing)) {

@@ -11,7 +11,8 @@
 //   파이프라인 화면 "3단계 확인 필요"). 그래서 계산은 스토어에 두고, 표면(capability)은 내려와서 부른다.
 import { itemsPool, q } from "../../db/client.js";
 import { listCollectors } from "./collectors.js";
-import { distillNumbers } from "../distill/overview.js";
+import { askApp } from "../../apps/builtin-servers.js";
+import type { DistillNumbers } from "../../apps/builtin-contract.js";
 
 /** 한 숫자를 세는 작은 헬퍼 — 테이블이 없는 배포(구 스키마)에서도 0 으로 떨어진다. */
 async function count(sql: string, params: unknown[] = []): Promise<number> {
@@ -43,6 +44,12 @@ export interface PipelineOverview {
   gates: { knowledge_pending: number; classification_proposed: number };
 }
 
+const NO_DISTILL: DistillNumbers = {
+  lanes: { configured: 0, draft: 0, total: 0, enabled: 0 },
+  fill: { configured: 0, enabled: 0, backlog: 0, uncovered: 0 },
+  manage: { configured: 0, enabled: 0, open: { total: 0, high: 0, warn: 0, note: 0 }, by_kind: [] },
+};
+
 /**
  * 4단계 현황 계산 — 이 파일이 그 **단일 출처**다.
  *
@@ -61,8 +68,8 @@ export async function computePipelineOverview(): Promise<PipelineOverview> {
       const undistilled = await count(
         `SELECT count(*)::int AS n FROM source s
           WHERE NOT EXISTS (SELECT 1 FROM knowledge_source ks WHERE ks.source_id = s.id)`);
-      //  증류기 · 카테고리 붙이기 · 관리기가 저마다 세는 수 — org/distill/overview.ts
-      const own = await distillNumbers();
+      //  증류기 · 카테고리 붙이기 · 관리기가 저마다 세는 수 — 증류 앱이 센다. 앱이 꺼져 있으면 0 이다.
+      const own = (await askApp("distill.numbers", null)) ?? NO_DISTILL;
 
       // ── ②-b 증류 · 카테고리 붙이기 레인 — 레인의 수는 own.fill ──
       const knowledgeTotal = await count(`SELECT count(*)::int AS n FROM knowledge WHERE lifecycle='active'`);

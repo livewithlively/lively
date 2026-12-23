@@ -33,6 +33,7 @@ test("설치 기록이 없으면 켜진 것으로 본다. 끈 기록이 있을 �
   assert.deepEqual(await emit("x.made", 1), []);
   assert.equal(await ask("x.count", null), null);
   assert.deepEqual(await appJob("sweep")({}, job), { status: "skipped", summary: { reason: "앱이 꺼져 있습니다", app: "a" } });
+  assert.equal((await appJob("sweep")({}, { ...job, run_once: true })).status, "deferred", "한 번만 도는 작업은 다시 켤 때까지 기다린다");
 });
 
 test("사건: 한 앱이 실패해도 다른 앱의 답은 온다. 듣는 앱이 없으면 빈 답이다", async () => {

@@ -5,6 +5,7 @@ import type { AppRequest, AppRoute, ServerLively } from "../../public/sdk/lively
 import type { Scope } from "../capabilities/scopes.js";
 import type { Capability } from "../capabilities/types.js";
 import type { LivelyUser } from "../context.js";
+import type { TaskRules } from "../node/task-rules.js";
 import type { CronActionRun } from "../scheduler/registry.js";
 import type { CoreFeatures } from "./core-features.js";
 
@@ -12,15 +13,45 @@ import type { CoreFeatures } from "./core-features.js";
  * 코어가 앱에 알리고 답을 받는 사건: 이름 → { payload, answer }. 코어는 앱의 이름을 모르고 사건의 이름만 안다.
  *  새 사건은 여기에 적는다 — 코어가 앱에 무엇을 알리는지 한눈에 보이게.
  */
-export interface AppEvents {}
+export interface AppEvents {
+  /** 외부 앱에서 자료를 모으기 시작했다. via = 수집기로 모으나, 구성원의 AI 로 모으나. 답은 그 자료를 받을 준비를 한 결과이고 수집을 켠 응답에 실린다. */
+  "collect.enabled": {
+    payload: { app: string; actor: string; source: string; via: "collector" | "member_ai" };
+    answer: { key: string | undefined; enabled: boolean; job_plan: object | null } | { key: string | undefined; error: "setup_failed" } | null;
+  };
+  /** 관리 화면이나 도구로 수집기를 저장했다. */
+  "collector.saved": { payload: { preset: string; actor: string }; answer: void };
+  /** 올린 파일이 자료가 되었다. */
+  "file.ingested": { payload: { uploader: string | null }; answer: void };
+  /** 처음 설정에서 카테고리를 정했다. created = 이번에 새로 만든 카테고리가 있다. */
+  "welcome.categories": { payload: { actor: string; created: boolean; drawers: Array<{ key: string; name: string }>; cadence: string | null }; answer: void };
+}
 
 /**
  * 코어가 앱에 묻는 조회: 이름 → { input, output }. 한 이름에 답하는 앱은 하나다.
  *  앱이 다른 앱을 부르는 기능(app_call)과는 다르다. 그쪽은 동의와 기록을 거치고 agent-runtime/ports.ts 에 등록한다.
  */
 export interface AppFunctions {
+  /** 파이프라인 현황(org/store/pipeline.ts)에서 증류가 세는 몫. */
+  "distill.numbers": { input: null; output: DistillNumbers };
+  /** 올린 파일을 받는 켜진 정리에 남은 자료 수(left). 그런 정리가 없으면 left 가 null. */
+  "distill.filesBacklog": { input: null; output: { left: number | null } };
+  /** 증류 잡을 지금 돌리면 무엇이 나가나. 실행하지 않는다. */
+  "distill.runPlan": { input: { action: string; params: Record<string, unknown>; createdBy: string | null }; output: object };
+  /** 규칙 칸(org_task.run_rules)이 생기기 전에 접수된 위탁의 규칙 — 표식으로 알아본다. */
+  "distill.legacyTaskRules": { input: { marker: string }; output: TaskRules | null };
+  /** 이 지식을 다시 읽어 보라는 열린 발견. */
+  "knowledge.reviewHints": { input: { name: string }; output: Array<{ kind: string; finding_id: number; detected_at: string }> };
   /** 이 구성원이 암호 관리에서 쓸 수 있는 로그인 가운데 이 https 주소의 것이 있나. 암호 관리를 쓰지 않는 워크스페이스면 null. */
   loginSavedFor: { input: { member: string; url: string }; output: boolean | null };
+}
+export interface DistillNumbers {
+  lanes: { configured: number; draft: number; total: number; enabled: number };
+  fill: { configured: number; enabled: number; backlog: number; uncovered: number };
+  manage: {
+    configured: number; enabled: number; open: { total: number; high: number; warn: number; note: number };
+    by_kind: Array<{ kind: string; label: string; enabled: boolean; open: number }>;
+  };
 }
 
 export type EventPayload<K extends keyof AppEvents> = AppEvents[K] extends { payload: infer P } ? P : never;

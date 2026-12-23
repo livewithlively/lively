@@ -16,7 +16,7 @@ import { logger } from "../../log.js";
 import { getMember } from "../../org/store/members.js";
 import { listEnabledProxyTools } from "../../org/store/tools.js";
 import { currentWorkspaceId } from "../../agent-runtime/ports.js";
-import { runModeOf, type ApprovalAsk, type Audience, type AuthorizeInput, type PolicyInput, type PolicyPort, type PolicyResult, type RefusalCode, type Requester, type RunKit, RunSkill } from "../../agent-runtime/contract.js";
+import { runModeOf, type ApprovalAsk, type Audience, type AuthorizeInput, type PolicyInput, type PolicyPort, type PolicyResult, type RefusalCode, type Requester, type RunKit, type RunSkill } from "../../agent-runtime/contract.js";
 import { DANGEROUS_SCOPES } from "../../auth/scopes.js";
 import { effectiveScopes } from "../../auth/permissions.js";
 import { resolveAsk, type ToolName } from "./ask-names.js";

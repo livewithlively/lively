@@ -26,7 +26,10 @@ const DIST = new URL("../../dist", import.meta.url).href.replace(/\/$/, "");
 const { itemsPool } = await import(`${DIST}/db/client.js`);
 const { updateCategory } = await import(`${DIST}/v6/category-store.js`);
 const { upsertKnowledge, linkKnowledgeCategory, proposeKnowledgeCategory } = await import(`${DIST}/v6/knowledge-store.js`);
-const { applyAction } = await import(`${DIST}/org/manage/run-manager.js`);
+const { loadBuiltinServers } = await import(`${DIST}/apps/builtin-servers.js`);
+await loadBuiltinServers();   // 증류 앱의 모듈은 앱이 뜬 뒤에 쓸 수 있다
+const APP = `${DIST}/builtin-apps/distill/server`;
+const { applyAction } = await import(`${APP}/manage/run-manager.js`);
 
 let pass = 0, fail = 0;
 const ok = (n) => { pass++; console.log(`ok  ${n}`); };

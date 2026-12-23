@@ -90,9 +90,9 @@ export function setBuiltinServersForTest(servers: readonly LoadedServer[] | null
   loading = servers ? Promise.resolve(servers) : null;
 }
 
-/** 지금 워크스페이스에서 이 앱이 켜져 있나. 부를 때마다 읽는다. */
+/** 지금 워크스페이스에서 이 앱이 켜져 있나. 부를 때마다 읽는다. 워크스페이스가 같은 id 로 직접 만든 앱은 이 앱이 아니다. */
 export async function appIsOn(id: string): Promise<boolean> {
-  const r = await itemsPool.query(`SELECT enabled FROM org_app WHERE id=$1`, [id]);
+  const r = await itemsPool.query(`SELECT enabled FROM org_app WHERE id=$1 AND source->>'kind' = 'builtin'`, [id]);
   return r.rows[0]?.enabled !== false;
 }
 
@@ -121,7 +121,8 @@ export async function askApp<K extends keyof AppFunctions>(name: K, input: Funct
 export const appJob = (kind: string): CronActionRun => async (params, job) => {
   const owner = (await loadBuiltinServers()).find(({ server }) => server.jobs?.[kind]);
   if (!owner) throw new Error(`정기 작업 ${kind} 을(를) 맡은 앱이 없습니다`);
-  if (!(await appIsOn(owner.id))) return { status: "skipped", summary: { reason: "앱이 꺼져 있습니다", app: owner.id } };
+  //  한 번만 도는 작업은 미룬다(deferred) — 건너뜀으로 적으면 엔진이 그 작업을 끄고, 앱을 다시 켜도 돌지 않는다.
+  if (!(await appIsOn(owner.id))) return { status: job.run_once ? "deferred" : "skipped", summary: { reason: "앱이 꺼져 있습니다", app: owner.id } };
   return owner.server.jobs![kind]!(params, job);
 };
 

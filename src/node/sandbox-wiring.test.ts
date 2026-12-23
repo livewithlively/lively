@@ -70,9 +70,9 @@ const fn = (s: string, name: string): string => {
 
 // W4 표지 — 기본 제공 맥락 잡이 싣고, 스토어가 쓴다.
 {
-  const distill = src("src/scheduler/actions/distill.ts");
-  const classify = src("src/scheduler/actions/classify.ts");
-  const manage = src("src/scheduler/actions/manage.ts");
+  const distill = src("apps/builtin/distill/server/jobs/distill.ts");
+  const classify = src("apps/builtin/distill/server/jobs/classify.ts");
+  const manage = src("apps/builtin/distill/server/jobs/manage.ts");
   const agent = src("src/scheduler/actions/agent.ts");
   const mapb = src("src/scheduler/actions/map-bootstrap.ts");
   assert.equal((distill.match(/execProfile: "context"/g) ?? []).length, 1, "W4 증류");

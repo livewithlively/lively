@@ -26,6 +26,7 @@ const memberCaps = await import(`${DIST}/capabilities/delivery/members.js`);
 const { createSession, userFromSession } = await import(`${DIST}/auth/sessions.js`);
 const { verifyDbToken } = await import(`${DIST}/org/store/tokens.js`);
 const { registry, capAllowed } = await import(`${DIST}/capabilities/index.js`);
+await (await import(`${DIST}/apps/builtin-tools.js`)).joinAppTools();   // 기본 앱의 도구까지 본다
 const { canAccessDbSource, hasAnyDbAccess } = await import(`${DIST}/context.js`);
 const { ROLE_GRANTS } = await import(`${DIST}/auth/permissions.js`);
 const upsertCap = memberCaps.membersCapabilities.find((c) => c.name === "org_member_upsert");

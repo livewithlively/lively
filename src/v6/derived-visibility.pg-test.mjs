@@ -69,7 +69,10 @@ const store = await import(`${DIST}/org/collect/unit-store.js`);
 const { sourceVisPolicyCapabilities } = await import(`${DIST}/ee/capabilities/source-vis-policy.js`);
 const { mirrorExternalToV6 } = await import(`${DIST}/v6/connector-mirror.js`);
 const { withCollector } = await import(`${DIST}/connectors/config.js`);
-const { migrateDistillerPresetText, PRESET_TEXT_MIGRATIONS } = await import(`${DIST}/org/distill/preset-text-migrate.js`);
+const { loadBuiltinServers } = await import(`${DIST}/apps/builtin-servers.js`);
+await loadBuiltinServers();   // 증류 앱의 모듈은 앱이 뜬 뒤에 쓸 수 있다
+const DISTILL = `${DIST}/builtin-apps/distill/server`;
+const { migrateDistillerPresetText, PRESET_TEXT_MIGRATIONS } = await import(`${DISTILL}/distill/preset-text-migrate.js`);
 
 let pass = 0, fail = 0;
 const ok = (n) => { pass++; console.log(`ok  ${n}`); };

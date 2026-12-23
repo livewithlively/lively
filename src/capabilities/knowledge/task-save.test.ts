@@ -1,4 +1,4 @@
-// #6112 · #6113 증류 배치 세션의 저장 규약 — 순수 함수(task-save.ts). 핸들러 · DB 를 지나는 판정은 org/distill/distill-save.pg-test.mjs.
+// #6112 · #6113 증류 배치 세션의 저장 규약 — 순수 함수(task-save.ts). 핸들러 · DB 를 지나는 판정은 apps/builtin/distill/server/distill/distill-save.pg-test.mjs.
 //  행 번호(D · E)는 사양 엣지 표의 행이다.
 import test from "node:test";
 import assert from "node:assert/strict";
