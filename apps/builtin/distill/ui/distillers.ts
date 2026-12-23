@@ -632,7 +632,8 @@ function editorPage(d, isNew: boolean, by: ByView | null): HTMLElement {
   for (const sel of [harnessSel, modelSel, effortSel]) sel.className = 'dst-in dst-in-sm';
   //  실행 계정(#4052) — 종전엔 «구성원 id» 를 치는 글자칸이었다(그 id 를 볼 화면이 없었다). 이름으로 찾아 고른다.
   const byF = byField(by, d ? d.id : null);   // #6128 누가 증류하나. 고를 것이 없는 워크스페이스면 null
-  const reqPick = personSelect({ value: v('requester'), emptyText: byF?.now() === 'lively' ? '비워 두면 모두에게 열린 자료만 읽습니다' : '비워 두면 자동 실행에 정한 계정으로 돕니다', label: '실행 계정' });
+  const reqOpts = { value: v('requester'), emptyText: '', label: '실행 계정' };   // 빈칸의 말은 누가 증류하나에 따라 바뀐다(paintBy)
+  const reqPick = personSelect(reqOpts);
 
   const collect = () => {
     const kw = rKw.value.split('\n').map((s) => s.trim()).filter(Boolean);
@@ -884,10 +885,15 @@ function editorPage(d, isNew: boolean, by: ByView | null): HTMLElement {
       F('모델', '남길 기준이 까다로우면 더 좋은 모델을 권합니다. 정확해지는 만큼 비쌉니다.', modelSel),
       F('추론 강도', '높일수록 정확하고 비쌉니다.', effortSel)),
     run.hint);
+  const promptNote = el('p', { class: 'dst-callout', hidden: true, text: '라이블리 AI로 돌 때는 지시문을 라이블리가 만듭니다. 아래에서는 «무엇을 지식화하나»와 «결과 문서 형식»만 쓰입니다.' });
   const paintBy = (): void => {
     const lively = byF?.now() === 'lively';
+    (promptNote as HTMLElement).hidden = !lively;
+    (reflect.querySelector('.dsl-prompt') as HTMLElement).hidden = lively;   // 연결한 AI 계정에 보내는 지시문이라 여기서는 사실이 아니다
     (accountOnly as HTMLElement).hidden = lively;
     reqField.querySelector('.admin-hint')!.textContent = lively ? '이 사람이 볼 수 있는 자료만 읽습니다. 비우면 모두에게 열린 자료만 읽습니다. 이 사람의 AI 계정은 쓰지 않습니다.' : '이 사람의 AI 계정으로 돌고, 비용도 그 계정에 붙습니다.';
+    reqOpts.emptyText = lively ? '비워 두면 모두에게 열린 자료만 읽습니다' : '비워 두면 자동 실행에 정한 계정으로 돕니다';
+    (reqPick.el.querySelector('.psel-in') as HTMLInputElement).placeholder = reqOpts.emptyText;
     lookField.querySelector('.admin-hint')!.textContent = lively ? '최근 며칠치만 읽습니다. 비우면 최근 90일치를 읽습니다.' : '최근 며칠치만 읽습니다. 비우면 과거 전체를 읽습니다.';
   };
   byF?.sel.addEventListener('change', paintBy);
@@ -920,13 +926,13 @@ function editorPage(d, isNew: boolean, by: ByView | null): HTMLElement {
     fold('지식 이름 규칙',
       F('지식 이름 앞말', '만들어진 지식의 이름을 이 말로 시작하게 합니다. 비우면 없음.', prefixIn)),
     fold('AI 실행 방식 — 한 번에 얼마나 · 누구 계정으로 · 어떤 모델로',
+      byF ? F('누가 증류하나', '라이블리 AI는 라이블리가 모델을 골라 돌리고 AI 크레딧을 씁니다. 연결한 AI 계정은 그 계정의 구독이나 키를 씁니다.', byF.sel) : null,
       row2(
         F('한 번에 읽을 대화 수', 'AI가 한 번에 읽는 대화 묶음 수입니다(자료 건수가 아닙니다). 2~3을 권합니다.', batchIn),
         F('한 번에 담을 메시지 상한', '대화를 담다가 이 수를 넘으면 멈춥니다. 첫 대화는 예외로 통째로 담습니다. 20~40을 권합니다.', batchMsgIn)),
-      byF ? F('누가 증류하나', '라이블리 AI는 라이블리가 모델을 골라 돌리고 AI 크레딧을 씁니다. 연결한 AI 계정은 그 계정의 구독이나 키를 씁니다.', byF.sel) : null,
       reqField, accountOnly),
     fold('AI 지시문 — 실제로 보내는 문장',
-      intro('AI에게 실제로 보내는 문장을 조각별로 손봅니다. 비워 두면 기본 문장이 나가고, 제품이 좋아지면 자동으로 따라옵니다.'),
+      intro('AI에게 실제로 보내는 문장을 조각별로 손봅니다. 비워 두면 기본 문장이 나가고, 제품이 좋아지면 자동으로 따라옵니다.'), promptNote,
       sectionsHost));
   adv.append(advBody);
   const showStep = (_k: string) => { adv.open = true; };   // 저장 검증이 고급 칸(식별자)을 가리킬 때 펼친다

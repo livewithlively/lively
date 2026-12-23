@@ -52,7 +52,7 @@ export function byCard(v: ByView | null, rerender: () => void): HTMLElement | nu
     el('div', { class: 'dsl-ag-main' },
       el('p', { class: 'dsl-ag-t' }, el('span', { class: 'cxc-name', text: '증류하는 AI' }), rest ? el('span', { class: 'cxc-tag', text: '쉬는 중' }) : null),
       el('p', { class: 'dsl-ag-d', text: rest ? `${use.message}. 라이블리 AI가 맡은 업무는 그동안 쉬고, 모은 자료는 그대로 기다립니다.`.replace(/\.\./g, '.')
-        : v.workspace === 'lively' ? '라이블리가 알맞은 모델을 골라 돌립니다. 쓴 만큼 AI 크레딧에서 빠집니다.' : '워크스페이스에 연결한 AI 계정으로 돌립니다. 라이블리 AI를 고르면 계정을 연결하지 않아도 됩니다.' }),
+        : v.workspace === 'lively' ? '라이블리가 알맞은 모델을 골라 돌립니다.' + (use.priced ? ' 쓴 만큼 AI 크레딧에서 빠집니다.' : '') : '워크스페이스에 연결한 AI 계정으로 돌립니다. 라이블리 AI를 고르면 계정을 연결하지 않아도 됩니다.' }),
       own ? el('p', { class: 'dsl-ag-d', text: `업무 ${own}개는 따로 정했습니다. 업무의 고급 설정에서 바꿉니다.` }) : null,
       used),
     el('div', { class: 'cxc-acts' }, pick));
@@ -64,7 +64,7 @@ export function byField(v: ByView | null, dutyId: number | null): ByField | null
   if (!hasChoice(v)) return null;
   let chosen: By | null = v.duties.find((d) => d.id === Number(dutyId))?.chosen ?? null;
   const base = v.workspace ?? 'account', off = v.use.state === 'none' || v.use.state === 'unknown';
-  const sel = el('select', { class: 'dst-in dst-in-sm', ...(hasScope('admin') ? {} : { disabled: true }) },
+  const sel = el('select', { class: 'dst-in', ...(hasScope('admin') ? {} : { disabled: true }) },
     el('option', { value: '', text: `워크스페이스 설정 따르기 — 지금은 ${BY_LABEL[base]}` }),
     el('option', { value: 'lively', text: BY_LABEL.lively, ...(off && chosen !== 'lively' ? { disabled: true } : {}) }), el('option', { value: 'account', text: BY_LABEL.account })) as HTMLSelectElement;
   sel.value = chosen ?? '';
