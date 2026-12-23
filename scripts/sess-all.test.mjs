@@ -82,7 +82,7 @@ if (lib) {
 // ───────────────────────── S. 배선 — 사이드바 · 가운데 · 셸 ─────────────────────────
 const SIDE = read("web/v2/side.ts");
 const MAIN = read("web/v2/main.ts");
-const BINS = read("web/v2/bins.ts");
+const SCREEN = read("web/v2/sess-all-screen.ts");
 
 // S1 — 사이드바는 프로젝트 리스트다(세션 줄을 한 벌 더 그리지 않는다).
 const rs = code(cut(SIDE, "function renderSessions(): void {", "\n// ══ [확인할 것] 구역"));
@@ -106,7 +106,7 @@ ok(/if \(isSessAllRoute\(tab\.route\)\) \{\s*paintSessAll\(tab\);/.test(render),
 ok(/const isSessAllRoute = \(route: string\): boolean => routeKey\(route\) === 'app:terminal';/.test(MAIN)
   && /sec === 'sess' \? '#\/app\/terminal'/.test(MAIN),
   "S6 구역 착지 주소(sectionRoute)가 바로 그 화면이다");
-ok(/else if \(isSessAllRoute\(at\.route\)\) paintSessAll\(at\);/.test(cut(MAIN, "async function syncShell", "\nlet sideSoon")),
+ok(/\n  if \(isSessAllRoute\(at\.route\)\) paintSessAll\(at\);/.test(cut(MAIN, "async function syncShell", "\nlet sideSoon")),
   "S7 8초 결(syncShell)이 그 화면을 같은 값으로 다시 그린다 — 상태 점·치움이 따라온다");
 
 // S8 — 홈과 한 자: 판정 재료·판정 함수가 홈 사이드바(sideInstances ①)와 같다.
@@ -135,7 +135,7 @@ ok(/onSessProject: showSessAll,/.test(MAIN) && /paintSessAll\(hit\)/.test(show) 
 // S13 — 가운데 목록 자신.
 //  #4865 — 표(열 머리 · 묶음 머리 · 행 · 접기 · 거르개)는 v2/sess-table.ts 로 옮겨 프로젝트 보드 「리스트」 뷰와 같이 쓴다 — 둘을 함께 본다.
 const TABLE = read("web/v2/sess-table.ts");
-const all = code(cut(BINS, "export function renderSessAll(") + "\n" + TABLE);
+const all = code(cut(SCREEN, "export function renderSessAll(") + "\n" + TABLE);
 ok(/selectAllSess\(items, q\)/.test(all) && /ownerCounts\(items, q\)/.test(all),
   "S13 가운데 목록은 잎 모듈의 잣대로 거른다(프로젝트 · 기간 · 사람)");
 ok(/PAST_PERIODS\.map/.test(all) && /'data-pick': 'period'/.test(all) && /'data-pick': 'owner'/.test(all),
@@ -296,18 +296,18 @@ if (lib) {
 }
 {
   //  W1 — 배선: 목록 · 피크 · 셸.
-  const all2 = code(cut(BINS, "export function renderSessAll(") + "\n" + TABLE);
+  const all2 = code(cut(SCREEN, "export function renderSessAll(") + "\n" + TABLE);
   ok(/const sc = sessScope\(\);/.test(all2) && /const mby = mainGroupBy\(sc\);/.test(all2) && /sessTable\(\{\s*vis, by: mby,/.test(all2) && /groupAllSess\(vis, by, o\.now, stateRank\)/.test(all2)
     && /group: sc\.group !== null \? \{ by: sc\.by, key: sc\.group \} : null/.test(all2),
     "W1a ★본문은 사이드바가 고른 기준 · 카드로 거르고 묶는다(mainGroupBy)");
   ok(/chip\('waiting', '확인 필요'/.test(all2) && /chip\('busy', '작업 중'/.test(all2) && /state: ui\.state/.test(all2), "W1b 상태 칩이 상태 거르개를 건다");
   //  ★ #4233 3판(원준 2026-09-27) — 「지금 볼 것」 카드 줄은 걷었다(이 탭의 취지는 실행 상태가 아니라 «기존 세션을 찾고 그리로 가는 것»).
-  ok(!/pickNowCards/.test(BINS) && !/'지금 볼 것'/.test(BINS) && !/v2-sess-card/.test(BINS), "W1c ★「지금 볼 것」 카드 줄은 없다");
+  ok(!/pickNowCards/.test(SCREEN) && !/'지금 볼 것'/.test(SCREEN) && !/v2-sess-card/.test(SCREEN), "W1c ★「지금 볼 것」 카드 줄은 없다");
   ok(/const unnamed = rows\.filter\(\(it\) => it\.untitled\)/.test(all2) && /이름 없는 세션 \$\{unnamed\.length\}개/.test(all2), "W1d 이름 없는 세션은 묶음마다 한 줄로 접힌다");
   //  ★ #4233(원준 2026-09-26 «사이드 피크 개념 그냥 없애자») — 한 번 누르면 곧바로 그 세션을 홈에서 연다.
   ok(/row\.addEventListener\('click'[^\n]*open\(s\);/.test(all2) && !/openPeek/.test(all2) && !/addEventListener\('dblclick'/.test(all2),
     "W1e ★행을 한 번 누르면 홈에서 그 세션을 연다(hooks.onOpen) — 사이드 피크는 없다");
-  ok(!/renderPeek/.test(BINS.slice(BINS.indexOf("export function renderSessAll("))) && !/peek: ''/.test(all2) && !/v2-sa-peek/.test(all2),
+  ok(!/renderPeek/.test(SCREEN.slice(SCREEN.indexOf("export function renderSessAll("))) && !/peek: ''/.test(all2) && !/v2-sa-peek/.test(all2),
     "W1f ★[AI 세션] 목록에 피크 코드가 남아 있지 않다(상태 · 조립 · 보내기 전부)");
   ok(/ui\.sort = nextSessSort\(ui\.sort, key\)/.test(all2) && /const ordered = \(rs: readonly T\[\]\): T\[\] => sortAllSess\(rs, ui\.sort, sortFields\)/.test(all2)
     && /const rows = ordered\(g\.rows\);/.test(all2) && !/sortAllSess\(vis/.test(all2),

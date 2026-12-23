@@ -8,12 +8,13 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import WebSocket from 'ws';
 import { readFileSync } from 'node:fs';
+import { LIVELY_NAMES } from './app-ui-load.mjs';
 import { findChrome } from './headless-chrome.mjs';
 const chromePath=findChrome();
 if(!chromePath){console.log('skip Chrome unavailable — phone runtime not executed');process.exit(0);}
 const root = new URL('../', import.meta.url).pathname;
-const bundle = buildSync({ stdin: { contents: `export {renderSessions} from './web/sessions-app.ts'; export {renderSourcesApp} from './web/v2/sources.ts'; export {renderPast,renderSessAll} from './web/v2/bins.ts'; export {state} from './web/core.ts';`, resolveDir: root }, bundle: true, format: 'iife', globalName: 'APP', write: false, define: { 'import.meta.url': JSON.stringify('file:///app.js') }, logLevel: 'error' }).outputFiles[0].text;
-const css = ['01-base.css', '03-components.css', '40-v2.css', '48-v2-sources.css', '50-mobile.css', '53-session-history.css'].map(f => readFileSync(new URL('../public/styles/' + f, import.meta.url), 'utf8')).join('\n');
+const bundle = buildSync({ stdin: { contents: `export {renderSessions} from './web/sessions-app.ts'; export {renderSourcesApp} from './web/v2/sources.ts'; export {renderPast} from './apps/builtin/archive/ui/app.ts'; export {renderSessAll} from './web/v2/sess-all-screen.ts'; export {state} from './web/core.ts';`, resolveDir: root }, alias: LIVELY_NAMES, bundle: true, format: 'iife', globalName: 'APP', write: false, define: { 'import.meta.url': JSON.stringify('file:///app.js') }, logLevel: 'error' }).outputFiles[0].text;
+const css = ['01-base.css', '03-components.css', '40-v2.css', '48-v2-sources.css', '50-mobile.css', '53-session-history.css'].map(f => 'public/styles/' + f).concat('apps/builtin/archive/ui/archive.css').map(f => readFileSync(new URL('../' + f, import.meta.url), 'utf8')).join('\n');
 async function page() {
  const R = {}, errors = [], reqs = [];
  addEventListener('error', e => errors.push(e.message));
@@ -92,7 +93,7 @@ async function page() {
    {id:'past-review',label:'검토할 아이폰 화면과 매우 긴 세션 이름',owned:true,projectId:null,stateKey:'off',stateLabel:'멈춤',live:false,alive:false,lastSeen:Date.now(),raw:{owner:'me',harness:'codex',labelSource:'human'}},
    {id:'past-old',label:'지난 운영 안내',owned:true,projectId:null,stateKey:'off',stateLabel:'멈춤',live:false,alive:false,lastSeen:Date.now()-45*86400000,raw:{owner:'me',harness:'codex',labelSource:'human'}}
   ],lists:[],folders:[],loadedAt:Date.now()};
-  location.hash='#/archive';APP.renderPast(host,data);await pause(80);await wait(()=>$$('.v2-bin-tbl.past .c-name').length===2);
+  location.hash='#/archive';APP.renderPast(host,data,()=>{},document.createElement('aside'));await pause(80);await wait(()=>$$('.v2-bin-tbl.past .c-name').length===2);
   R.pastNoOverflow = host.scrollWidth<=host.clientWidth && getComputedStyle($('.v2-bin-tbl.past .c-name a')).fontSize==='17px';
   let pastSearch=$('.v2-bin-search');pastSearch.focus();pastSearch.value='검토';pastSearch.dispatchEvent(new Event('input'));
   R.pastSearch = $$('.v2-bin-tbl.past .c-name').length===1 && document.activeElement===pastSearch;

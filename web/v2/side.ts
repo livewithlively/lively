@@ -60,7 +60,7 @@ import { NOW_CARD, PIN_CARD, pinnedFirst, planNowCards, planPinCards, planSessAx
 import { migratePinKeys } from './pin-migrate.js';   // #2402 — 복원으로 id 가 바뀔 때 핀을 옮기는 규칙(순수·값검증)
 import { makeSplitter, readSplit, writeSplit } from './split.js';   // 경계 끌어 조정(#1719) — 나눔선 원형을 재사용한다
 import { completeSessionTask, confirmProjectArchive, confirmProjectTrash, confirmSessionTrash, confirmSessionTrashLive, sessionNames, sessionTrashOp, eulReul } from '../session-actions.js';   // #1851 휴지통·아카이브
-import { trashBadgeN } from '../lib/trash-tabs.js';
+import { trashBadgeN } from '../lib/trash-badge.js';
 import { trashExtraCounts, watchTrashCounts } from './trash-counts.js';
 import { ctxMenu } from './panes-kit.js';
 import { type CtxRow } from './ctx-menu.js';   // #3784 우클릭 메뉴 행 타입(엔진은 셸 배선이 띄운다)
@@ -1812,7 +1812,7 @@ function renderHomeApps(): void {
 
 // ══ [AI 세션] 구역 (#2016 → #4158) ═══════════════════════════════════════════
 //  홈이 '열린 것'이라면 이 구역은 **세션 전체**다 — 이 브라우저에서 안 열었어도 박스에서 돌면 여기 있다.
-//  ★ #4158(회의 #3977, 2026-09-14) — 그 전체 목록은 이제 **가운데 화면**(bins.ts renderSessAll)이 든다. 사이드바는
+//  ★ #4158(회의 #3977, 2026-09-14) — 그 전체 목록은 이제 **가운데 화면**(sess-all-screen.ts)이 든다. 사이드바는
 //   프로젝트 리스트다(아래 renderSessions 머리말). 아래 sessAsInst 는 [확인할 것] 사이드바가 계속 쓴다.
 /**
  * 세션 하나를 목록의 공용 자료형(SideInstance)으로 옮긴다(#2033).
@@ -1878,7 +1878,7 @@ function sessAsInst(s: Sess, pastRow: boolean, group: string): SideInstance {
  * [AI 세션] 사이드바 (#4158 → #4233 2안).
  *
  *  회의 #3977(2026-09-14) 결정 원문: «AI 세션 탭 = 전체 세션 풀스크린 조회. 중복 세션 사이드바 제거, 사이드바엔 프로젝트
- *   리스트(클릭 → 그 안 세션 필터)». ⇒ 세션 줄은 가운데 전체 목록(bins.ts renderSessAll)이 **홈과 한 자**로 든다. 여기는 그 목록을
+ *   리스트(클릭 → 그 안 세션 필터)». ⇒ 세션 줄은 가운데 전체 목록(sess-all-screen.ts)이 **홈과 한 자**로 든다. 여기는 그 목록을
  *   거르는 자리다(세션 줄을 한 벌 더 그리지 않는다).
  *  #4233 2안(원준 2026-09-25 «AI 세션 사이드바는 시간순으로도 리스트 단위로도 사람 단위로도 묶을 수 있게» → «2안이 좋아»):
  *   · 머리의 [시간별 ⌄] 드롭다운 하나가 묶기 기준을 고른다(시간별 · 리스트별 · 사람별 · 상태별, 구분선 아래 묶지 않음). 본문 도구줄에는 없다.
@@ -3994,4 +3994,3 @@ async function setArchived(p: Proj, archived: boolean, myLiveN: number): Promise
     if (archived) location.hash = '#/archive';
   } catch (e: any) { toast((e && e.message) || (archived ? '아카이브로 보내지 못했습니다' : '보관을 해제하지 못했습니다'), true); }
 }
-

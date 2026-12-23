@@ -94,7 +94,7 @@ eq(groupPastByProject(selectPast(all, base)).map((g) => [g.id, g.rows.map((r) =>
 ok(groupPastByProject([]).length === 0, "E20 줄이 없으면 묶음도 없다");
 
 // ── 배선 — 화면이 이 잣대를 실제로 쓰는가 (W1~W8) ────────────────────────────
-const BINS = read("web/v2/bins.ts");
+const BINS = read("apps/builtin/archive/ui/app.ts");
 const SIDE = read("web/v2/side.ts");
 const MAIN = read("web/v2/main.ts");
 ok(/export function renderPast\(/.test(BINS) && /standsInPast\(s, dism\)/.test(BINS)
@@ -110,7 +110,7 @@ ok(!/dock\('archive'/.test(SIDE) && /key: 'archive', title: '지난 세션'/.tes
   "W4 두 입구(앱 표 · 트리 발치)가 같은 이름을 쓴다 — 사이드바 발치 도크는 없다");
 ok(!/아카이브 ▸ 치운 세션/.test(SIDE) && /\[지난 세션\] 화면에서 다시 열거나 되돌릴 수 있어요/.test(SIDE),
   "W5 ★× 툴팁이 가리키는 곳이 「지난 세션」이다 — 이 신고의 본문");
-ok(/if \(p === 'archive'\) return \{ title: '지난 세션'/.test(MAIN) && /renderPast\(/.test(MAIN)
+ok(/if \(p === 'archive'\) return \{ title: '지난 세션'/.test(MAIN) && /openAppScreen\(tab\.center, page, shellFor\(tab\)/.test(MAIN) && /renderPast\(root, data\(\)/.test(read("apps/builtin/archive/ui/main.ts"))
   && !/renderArchive/.test(MAIN),
   "W6 주소(#/archive)는 그대로 두고 이름·내용만 바꾼다 — 열어 둔 탭이 빈 화면이 되지 않게");
 ok(/'홈 목록으로'/.test(BINS) && /restoreDismissedSessions\(ids\)/.test(BINS),

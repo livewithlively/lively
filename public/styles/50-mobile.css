@@ -1152,5 +1152,4 @@
   .pn-ctx-i .pn-ctx-chev { grid-column: 3; grid-row: 1; }
   .v2-inbox .v2-now-h > .v2-k { font-family: inherit; font-size: 15px; line-height: 21px; letter-spacing: 0; text-transform: none; }
   .hlayer-head > .hint-i { width: 44px; height: 44px; }
-  :root[data-theme="light"] .v2-trash-seg.lv-selection-motion > .v2-trash-segb.on { color: var(--ink); }
 }

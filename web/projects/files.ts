@@ -7,7 +7,7 @@ import { avatarColor, initials } from '../lib/avatar.js'; // R29b: 구 로컬 �
 import { overlayBox, skeletonRows } from '../learn.js';
 import { fileSortApply, fileSortBtn, fileSortLoad, fileSortSave } from './files-format.js';
 import { fileExt } from './files-icons.js';
-import { UP_CONFIRM, UpItem, upControl, upDropZone, upPrecheckOverwrite, upProgress, upSend, upToast } from './files-upload.js';
+import { UP_CONFIRM, type UpItem, upControl, upDropZone, upPrecheckOverwrite, upProgress, upSend, upToast } from './files-upload.js';
 import { projFileRowEl } from './files-cards.js';
 
 // 팀원 선택 위젯 — 이름 검색으로 하나씩 추가(클릭), 선택된 사람은 칩으로(× 제거). 생성·수정 공용.
