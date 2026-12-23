@@ -19,9 +19,10 @@ export async function choice(): Promise<Choice> {
     throw e;
   }
 }
-/** 사람이 다시 고르면 쉬라던 시각(rest_until)을 기다리지 않고 곧바로 해 본다. */
+/** 사람이 다시 고르면 쉬라던 시각을 기다리지 않고 곧바로 해 본다. 업무 하나를 고를 때도 같다. */
+export async function forgetRest(): Promise<void> { await itemsPool.query(`UPDATE org_distill_setting SET rest_until = NULL, rest_why = NULL WHERE rest_until IS NOT NULL`); }
 export async function setWorkspaceBy(by: By | null, who: string | null): Promise<void> {
-  await itemsPool.query(`INSERT INTO org_distill_setting(id, distill_by, set_by) VALUES (1, $1, $2) ON CONFLICT ON CONSTRAINT org_distill_setting_pkey DO UPDATE SET distill_by = $1, set_by = $2, set_at = now(), rest_until = NULL, rest_why = NULL`, [by, who]);
+  await itemsPool.query(`INSERT INTO org_distill_setting(id, distill_by, set_by) VALUES (1, $1, $2) ON CONFLICT ON CONSTRAINT org_distill_setting_pkey DO UPDATE SET distill_by = $1, set_by = $2, set_at = now()`, [by, who]);
 }
 /** 이 업무를 누가 증류하나. duty = null 은 맡은 업무가 없는 자료다. 업무 번호는 데이터베이스에서 글자로 오기도 한다. */
 export const byOf = (c: Choice, duty: number | string | null): By => (duty === null ? undefined : c.duties.get(Number(duty))) ?? c.workspace ?? "account";

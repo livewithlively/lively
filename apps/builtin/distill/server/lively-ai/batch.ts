@@ -226,7 +226,9 @@ async function settle(b: Batch, owner: string, rows: readonly Row[], end: End, f
       await db.query(`INSERT INTO org_distill_trouble(source_id, fails, why) VALUES ($1, $2, $3) ON CONFLICT ON CONSTRAINT org_distill_trouble_pkey DO UPDATE SET fails = $2, why = $3, at = now()`, [id, n, clean(why.slice(0, 300))]);
     }
     //  한 번 더 하는 자료의 실패한 수는 두고 간다. 지우면 첫 바퀴마다 0이 되어, 두 번째에서 늘 막히는 자료가 끝없이 나간다.
-    await db.query(`DELETE FROM org_distill_trouble WHERE source_id = ANY($1::int[])`, [own.filter((id) => !back.has(id) && !retry.includes(id))]);
+    const settled = own.filter((id) => !back.has(id) && !retry.includes(id));
+    await db.query(`DELETE FROM org_distill_trouble WHERE source_id = ANY($1::int[])`, [settled]);
+    await lively.knowledge.closeSources(settled, db);
     await giveBack(db, b.task, [...back.keys()]);
     t.back += back.size;
     if (end.end === "rest" && end.reason === "off") await restUntil(db, end);
