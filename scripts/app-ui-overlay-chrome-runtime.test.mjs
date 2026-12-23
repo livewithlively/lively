@@ -4,7 +4,7 @@
 // 신고(원준 2026-12-22): 장표 수정 앱을 크게 띄워도 본문이 화면을 다 쓰지 못한다 — 바깥 머리줄(«장표 수정 · 앱 UI · 새 탭에서 열기 · 닫기»)이
 //  한 줄을 차지한 채 남는다. 세션의 앱 칸은 lively.ui.chrome({head:false}) 를 받지만(session-app-pane.ts), 크게 보기(openAppUi)는 받을 쪽이
 //  없어 인사의 capabilities.chrome 이 false 였고 ui/chrome 은 {ok:false} 로 버려졌다.
-// 고친 것: openAppUi 가 장표 수정 앱(deck-edit)에만 onChrome 을 건다 — 인사의 chrome 은 true, menu · expand 는 종전대로 false.
+// 고친 것: openAppUi 가 제 머리줄이 있다고 선언한 기본 앱(web.own_header — 지금은 장표 수정)의 말만 받는다 — 인사의 chrome 은 true, menu · expand 는 종전대로 false.
 //  접은 머리줄은 자리를 내놓고(본문이 화면을 다 쓴다) 위쪽 가장자리에 마우스를 대거나 키보드 초점이 들 때만 본문 위에 뜬다(40-v2.css).
 //
 // 앱과의 약속(이 시험의 가짜 앱이 그대로 한다 — 워크스페이스의 진짜 앱 판은 건드리지 않는다):
@@ -91,7 +91,7 @@ const srv = http.createServer((q, r) => {
   const json = (o) => { r.writeHead(200, { "content-type": "application/json" }); r.end(JSON.stringify(o)); };
   if (u.pathname === "/p.html") { r.writeHead(200, { "content-type": "text/html; charset=utf-8" }); return r.end(PAGE); }
   const m = /^\/api\/ui\/apps\/([^/]+)\/(ui|prefs)$/.exec(u.pathname);
-  if (m && m[2] === "ui") return json({ html: APP_HTML, title: m[1], page_key: "main" });
+  if (m && m[2] === "ui") return json({ html: APP_HTML, title: m[1], page_key: "main", own_header: m[1] === "deck-edit" });   // 서버가 실어 주는 매니페스트의 선언(web.own_header)
   if (m && m[2] === "prefs") return json({ prefs: PREFS[m[1]] || {} });
   r.writeHead(404, { "content-type": "application/json" }); r.end("{}");
 });

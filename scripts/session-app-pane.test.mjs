@@ -131,13 +131,15 @@ globalThis.location = { origin: "http://x", pathname: "/ui/", search: "", hash: 
   eq([sessAppTabTitle([{ title: "메모" }]), sessAppTabTitle([{ title: "a" }, { title: "b" }])], ["메모", "앱 2개"], "S9-6 탭 이름 — 하나면 그 앱 이름, 여럿이면 «앱 n개»(탭을 한 번도 안 켜도)");
   //  #4592 탭 · 독의 얼굴 — 원준 2026-10-07 "지금 <앱>이랑 아이콘 똑같은 네모4갠데 장표수정과 관계가 없잖아 … 탭이랑 Dock에 그렇게 보여".
   const { sessAppTabFace, sessAppFace } = await import(join(root, "public/app/v2/session-app-pane.js"));
-  const { builtinAppIcon, APP_ICON_NAMES } = await import(join(root, "public/app/v2/glass-icon.js"));
-  eq(sessAppTabFace([{ app_id: "deck-edit", has_ui: true }]), "deck", "S9-7 ★ 붙은 앱이 하나면 탭의 얼굴은 그 앱의 아이콘(장표 수정 = deck) — 네모 넷(apps)이 아니다");
+  const { installedAppFace, appGlyphPath } = await import(join(root, "public/app/v2/glass-icon.js"));
+  const { iconPath } = await import(join(root, "public/app/lib/icon-paths.js"));
+  const deck = { app_id: "deck-edit", has_ui: true, icon: JSON.parse(readFileSync(join(root, "apps/builtin/deck-edit/lively-app.json"), "utf8")).icon };
+  eq(sessAppTabFace([deck]), "app-deck-edit", "S9-7 ★ 붙은 앱이 하나면 탭의 얼굴은 그 앱이 매니페스트에 선언한 아이콘 — 네모 넷(apps)이 아니다");
   eq([sessAppTabFace([{ app_id: "memo", has_ui: true }]), sessAppTabFace([{ app_id: "helper", has_ui: false }])], ["liv", "term"],
     "S9-8 그림을 정하지 않은 앱은 앱 찾기와 같은 기본 그림(화면 앱 liv · 세션 앱 term)");
-  eq(sessAppTabFace([{ app_id: "deck-edit", has_ui: true }, { app_id: "memo", has_ui: true }]), null, "S9-9 여럿이면 얼굴 없음(«앱 n개» 는 어느 한 앱이 아니다 → 종류의 기본 그림)");
+  eq(sessAppTabFace([deck, { app_id: "memo", has_ui: true }]), null, "S9-9 여럿이면 얼굴 없음(«앱 n개» 는 어느 한 앱이 아니다 → 종류의 기본 그림)");
   eq(sessAppTabFace([]), null, "S9-10 빈 목록 — 얼굴 없음");
-  ok(sessAppFace({ app_id: "deck-edit", has_ui: true }) === builtinAppIcon("deck-edit", true) && APP_ICON_NAMES.includes("deck"),
+  ok(sessAppFace(deck) === installedAppFace({ id: "deck-edit", hasUi: true, icon: deck.icon }) && appGlyphPath(sessAppFace(deck)) === iconPath("deck"),
     "S9-11 얼굴은 앱 찾기 · [이 세션에 붙이기] 목록과 같은 함수에서 온다(같은 앱이 자리마다 다른 그림으로 서지 않는다)");
 }
 

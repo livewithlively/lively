@@ -95,7 +95,7 @@ export async function fetchSessionApps(): Promise<SessionApp[]> {
           workspaceFiles: Array.isArray(perm.workspace_files) ? perm.workspace_files.map(String) : [],   // #4629
           projectFiles: Array.isArray(perm.project_files) ? perm.project_files.map(String) : [],   // #4592
           appFolder: perm.app_folder === true,   // #4673
-          icon: appIconSpecOf(a.manifest) };   // #4769
+          icon: appIconSpecOf(a.icon) };   // #4769 — 서버가 고른 그림(apps/builtin-decl.ts appIconOf)
       });
   }
 }
