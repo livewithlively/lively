@@ -31,7 +31,7 @@ if (which === "mac") {
   const brand = (body, name, strings) => {
     const pe = NtExecutable.from(bare(body)), res = NtExecutableResource.from(pe), info = Resource.VersionInfo.createEmpty(), ICON = 3, ICON_GROUP = 14, VERSION = 16;
     res.entries = res.entries.filter((e) => ![ICON, ICON_GROUP, VERSION].includes(e.type));   // 만든 곳의 아이콘과 판 정보가 남으면 그쪽이 먼저 보인다
-    info.setFileVersion(version); info.setProductVersion(version);
+    info.setFileVersion(version, lang); info.setProductVersion(version, lang);   // 언어를 빼면 «언어 중립» 칸이 먼저 생기고, 윈도우는 그 칸만 읽어 아래 이름을 보이지 않는다
     info.setStringValues({ lang, codepage }, { ProductName: "라이블리", CompanyName: "라이블리", OriginalFilename: name, FileVersion: version, ProductVersion: version, ...strings });
     info.outputToResourceEntries(res.entries);
     Resource.IconGroupEntry.replaceIconsForResource(res.entries, 1, lang, icons);

@@ -3,6 +3,7 @@ import { confirmDialog } from '../ui-primitives.js';
 import type { ImportDevice } from '../lib/import-devices.js';
 import { AI_GUIDE_STEPS, aiLoginCodeRow, type AiLoginPanel } from '../ai-login-panel.js';
 import { AI_BRAND } from '../lib/ai-logos.js';
+import { askGuestTool } from './me-guest.js';
 
 type Reply = { state: 'running' | 'busy' | 'expired' | 'failed' | 'done'; url?: string; code?: string; paste?: boolean };
 type Operation = 'install' | 'login' | 'logout';
@@ -140,8 +141,9 @@ export function devicePanel(d: ImportDevice, ai: string, install: boolean, close
     note('');
   }
   async function start() {
-    const mine = ++attempt;
-    if (install && !await confirmDialog({ title: d.name + '에 ' + label + '를 설치할까요?',
+    const mine = ++attempt, app = install ? await askGuestTool(d.id, ai) : null;
+    if (app === 'cancelled') { close(); return; }
+    if (install && !app && !await confirmDialog({ title: d.name + '에 ' + label + '를 설치할까요?',
       message: '선택한 컴퓨터에만 설치해요. 설치가 끝나면 여기서 로그인할 수 있어요.', confirmText: '설치' })) { close(); return; }
     if (!install && d.memberProfile && !await confirmDialog({ title: d.name + '에서 ' + label + '에 로그인할까요?',
       message: '이 공유 기기에 내 로그인 정보가 저장돼요. 기기 관리자나 같은 컴퓨터 계정을 쓰는 사람이 접근할 수 있으니 신뢰하는 기기에서만 로그인해 주세요.', confirmText: '로그인' })) { close(); return; }

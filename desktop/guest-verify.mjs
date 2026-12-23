@@ -42,6 +42,11 @@ if (!mac) {
     //  이름이 다르면 받은 원본으로 켰다는 뜻이다. 고객에게는 돌지만 보안 프로그램이 낯선 이름으로 묻는다.
     if (!said?.ok || said.program !== "LivelySandbox.exe") fail(`앱에 넣은 가상 머신 프로그램이 돌지 않는다: ${JSON.stringify(said)}`);
   } finally { rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 }); }
+  //  윈도우가 이 이름을 읽지 못하면 관리자 승인 창과 작업 관리자, 보안 프로그램에 파일 이름만 나온다. 파일에 글이 있는 것만으로는 알 수 없다.
+  for (const [file, name] of [[sandbox, "라이블리 격리 실행"], [resolve(runner), "라이블리"]]) {
+    const r = spawnSync("powershell", ["-NoProfile", "-Command", "[Console]::OutputEncoding=[Text.Encoding]::UTF8; $v=(Get-Item -LiteralPath $env:FILE).VersionInfo; \"$($v.FileDescription)|$($v.CompanyName)|$($v.ProductName)\""], { encoding: "utf8", env: { ...process.env, FILE: file }, timeout: 60_000 });
+    if (r.stdout?.trim() !== `${name}|라이블리|라이블리`) fail(`윈도우가 프로그램의 이름을 읽지 못한다: ${file} «${r.stdout?.trim()}» ${r.stderr ?? ""}`);
+  }
   console.log(`✓ 가상 머신 프로그램: ${sandbox}`);
 }
 console.log(`✓ 격리 실행기: ${runner}\n  이 러너의 답: ${JSON.stringify(host)}`);

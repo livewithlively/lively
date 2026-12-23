@@ -39,6 +39,17 @@ async function ask(fn: () => Promise<unknown>): Promise<{ ok: boolean; cancelled
   } catch (e) { return { ok: false, cancelled: false, text: String((e as { message?: string })?.message || e) }; }
 }
 
+/**
+ * 이 컴퓨터의 격리 실행에 AI 도구를 받을지 앱의 창으로 묻는다. 무엇을 어디서 얼마나 받는지와 약관은 그 창이 말하므로, 화면이 먼저 묻지 않는다(확인은 한 번, 상민 2026-12-23).
+ *  다른 컴퓨터거나 앱 안이 아니거나 앱이 답하지 못했으면 null 이다. 그때는 부르는 쪽이 묻는다.
+ */
+export async function askGuestTool(node: string, id: string): Promise<'ok' | 'cancelled' | null> {
+  const bridge = guestBridge();
+  if (!bridge || !node || await guestNodeHere() !== node) return null;
+  const r = await ask(() => bridge.tool(id));
+  return r.cancelled ? 'cancelled' : r.ok ? 'ok' : null;
+}
+
 const logo = (id: string): HTMLElement => { const s = el('span', { class: 'v2mc-logo' }) as HTMLElement; s.innerHTML = TOOL_LOGO[id] || ''; return s; };
 /** 준비할 AI 도구 고르기. 고른 값은 picks 에 담는다. */
 function toolPicks(s: GuestState, picks: Set<string>): HTMLElement {
