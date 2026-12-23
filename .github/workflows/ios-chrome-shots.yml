@@ -14,13 +14,13 @@ jobs:
       fail-fast: false
       matrix:
         os: [macos-26, macos-26-intel]
-        build: [after]
+        build: [before, after]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     env:
       SHOTS: ${{ github.workspace }}/shots
       E2E: ${{ github.workspace }}/mobile/e2e/ios-chrome
-      BASE: ee138c897b4248090e643b8fdc8dbabe9173f309
+      BASE: 9fd738cca3c418e14fcc2b1ec15b9aa5b1f3f530
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
@@ -29,7 +29,7 @@ jobs:
       - name: 소스 고르기 · Xcode
         run: |
           mkdir -p "$SHOTS"; SRC="$GITHUB_WORKSPACE"
-          if [ "${{ matrix.build }}" = oldapp-newweb ]; then SRC="$RUNNER_TEMP/src"; git worktree add --detach "$SRC" "$BASE"; fi
+          if [ "${{ matrix.build }}" = before ]; then SRC="$RUNNER_TEMP/src"; git worktree add --detach "$SRC" "$BASE"; fi
           echo "SRC=$SRC" >> "$GITHUB_ENV"
           X="$(printf '%s\n' /Applications/Xcode_26*.app | grep -v '\*' | sort -V | tail -1 || true)"
           if [ -n "$X" ]; then sudo xcode-select -s "$X"; fi
@@ -50,10 +50,11 @@ jobs:
           xcodebuild build -project ios/App/App.xcodeproj -scheme App -configuration Debug -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath "$RUNNER_TEMP/dd-app" ARCHS="$(uname -m)" > "$RUNNER_TEMP/app.log" 2>&1 || { grep -E 'error:|BUILD' "$RUNNER_TEMP/app.log" | head -40; exit 1; }
       - name: 네이티브 상태 검사
-        if: ${{ matrix.build == 'after' }}
+        if: ${{ !cancelled() && env.UDID != '' }}
         run: |
           xcrun simctl bootstatus "$UDID" -b >/dev/null
           sed -i "" "s/arm64-apple-ios/$(uname -m)-apple-ios/" mobile/scripts/test-native-chrome.sh   # 이 러너의 사본만
+          if [ "${{ matrix.build }}" = before ]; then export LIVELY_NATIVE_TEST_CHROME_SOURCE="$SRC/mobile/ios/App/App/LivelyPhoneChromeController.swift"; fi
           LIVELY_NATIVE_TEST_SIMULATOR="$UDID" LIVELY_NATIVE_TEST_OUTPUT="$RUNNER_TEMP/native" perl -e 'alarm 600; exec @ARGV' bash mobile/scripts/test-native-chrome.sh 2>&1 | tee "$SHOTS/native-tests.log" | tail -60
       - name: 시험 짓기
         if: ${{ !cancelled() && env.UDID != '' }}
@@ -85,14 +86,20 @@ jobs:
           xcrun simctl terminate "$UDID" io.lvly.app || true
           RUN="$(ls "$RUNNER_TEMP"/dd-e2e/Build/Products/*.xctestrun | head -1)"
           t() { perl -e 'alarm 420; exec @ARGV' xcodebuild test-without-building -test-timeouts-enabled YES -maximum-test-execution-time-allowance 300 -xctestrun "$RUN" -destination "id=$UDID" -only-testing:"ChromeE2E/ChromeFlowTests/$1" > "$RUNNER_TEMP/$1.log" 2>&1; RC=$?; grep -E 'error:|^BAR|^Test Case|TEST EXECUTE' "$RUNNER_TEMP/$1.log" | tail -12; [ $RC = 0 ] || { tail -25 "$RUNNER_TEMP/$1.log"; cp "$RUNNER_TEMP/$1.log" "$SHOTS/"; P="$(pgrep -f "App.app/App$" | head -1 || true)"; [ -z "$P" ] || lim 60 sample "$P" 3 -file "$SHOTS/$1-sample.txt" >/dev/null 2>&1 || true; }; return $RC; }
-          t test1_warm || true
-          xcrun simctl io "$UDID" recordVideo --codec h264 --force "$SHOTS/flow.mp4" >/dev/null 2>&1 & REC=$!
-          RC=0; t test2_flow || RC=$?
-          kill -INT $REC || true; wait $REC || true
-          xcrun simctl ui "$UDID" appearance dark; sleep 2
-          xcrun simctl io "$UDID" recordVideo --codec h264 --force "$SHOTS/dark.mp4" >/dev/null 2>&1 & REC=$!
-          t test3_dark || RC=$?
-          kill -INT $REC || true; wait $REC || true
+          RC=0; t test1_warm || RC=$?
+          [ "${{ matrix.build }}" = before ] || { t test2_flow || RC=$?; }
+          pkill -f "server.mjs" || true; sleep 1
+          LONG=1 nohup node "$E2E/server.mjs" "$GITHUB_WORKSPACE/public" 8765 > "$RUNNER_TEMP/server2.log" 2>&1 &
+          sleep 2; t test4_longName || RC=$?
+          xcrun simctl shutdown "$UDID" || true
+          RT="$(xcrun simctl list runtimes -j | node -e 'const r=JSON.parse(require("fs").readFileSync(0,"utf8")).runtimes.filter(r=>r.isAvailable&&r.platform==="iOS"&&r.version.startsWith("26")).sort((a,b)=>a.version.localeCompare(b.version,undefined,{numeric:true})).pop();console.log(r.identifier)')"
+          for D in 'iPhone SE (3rd generation)' 'iPhone 16 Pro Max'; do
+            UDID="$(xcrun simctl create "w-$RANDOM" "$D" "$RT")" || { echo "없는 기기: $D"; RC=1; continue; }
+            xcrun simctl boot "$UDID"; xcrun simctl bootstatus "$UDID" -b >/dev/null
+            xcrun simctl install "$UDID" "$RUNNER_TEMP/dd-app/Build/Products/Debug-iphonesimulator/App.app"
+            echo "== $D"; t test4_longName || RC=$?
+            xcrun simctl shutdown "$UDID" || true
+          done
           exit $RC
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}

@@ -39,4 +39,16 @@ final class ChromeFlowTests: XCTestCase {
         ready(); shot("7-dark-home")
         tap(app.frame.width - 38, 90); rest(1.6); shot("8-dark-avatar")
     }
+
+    func test4_longName() {
+        ready()
+        let width = Int(app.frame.width)
+        shot("9-long-\(width)")
+        print("BAR " + app.navigationBars.buttons.allElementsBoundByIndex.map { "\($0.label) \($0.frame)" }.joined(separator: " | "))
+        let avatar = app.navigationBars.buttons["내 프로필과 설정"]
+        XCTAssertTrue(avatar.exists, "avatar folded at \(width)")
+        guard avatar.exists else { return }
+        avatar.tap(); rest(4); shot("9-long-\(width)-menu")
+        XCTAssertTrue(app.buttons["내 설정"].firstMatch.exists, "menu did not open at \(width)")
+    }
 }
