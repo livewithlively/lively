@@ -305,6 +305,25 @@ export function oneAudienceGroup<T extends Record<string, unknown>>(rows: T[]): 
   return rows.filter((r) => audienceGroupKey(r) === k);
 }
 
+/** 읽은 파일이 또 바뀌면, 마지막으로 바뀐 지 이만큼 지난 뒤에 다시 읽는다(분). */
+export const SETTLE_MIN = 60;
+
+/** 어느 업무도 이 자료를 읽은 적이 없나. 다 다루지 못해 다시 내는 것(reopened_at)은 이어서 할 일이라 읽은 것으로 치지 않는다. */
+const neverReadSql = (alias: string): string => `NOT EXISTS (SELECT 1 FROM knowledge_source ks WHERE ks.source_id = ${alias}.id AND ks.reopened_at IS NULL OFFSET 0)
+          AND NOT EXISTS (SELECT 1 FROM org_distiller_seen ds WHERE ds.source_id = ${alias}.id OFFSET 0)
+          AND NOT EXISTS (SELECT 1 FROM org_stranded_seen ss WHERE ss.source_id = ${alias}.id OFFSET 0)`;
+
+/**
+ * 고치는 중인 파일은 잠잠해질 때까지 기다린다(#6131). 처음 보는 파일은 바로 읽는다.
+ *  왜: 저장할 때마다 다시 읽었다(2026-12-23 우리 워크스페이스: 하루에 서로 다른 파일 205개를 331번, 한 문서는 16번).
+ *  파일(external_system='local')만 본다. 연결한 앱의 자료와 직접 적은 글은 전과 같다.
+ *  배치를 고르는 두 자리(unprocessedSql, strandedWhereSql)가 함께 쓴다. 남은 수도 이 둘로 세므로 화면의 수와 실제로 나가는 자료가 어긋나지 않는다.
+ *  OFFSET 0 은 울타리다. 없으면 플래너가 판정 기록을 통째로 읽어 견줄 수 있다. 이 조건까지 오는 행은 방금 바뀐 파일뿐이라 하나씩 찾는 편이 싸다.
+ */
+const settledSql = (alias = "s"): string =>
+  `(${alias}.external_system IS DISTINCT FROM 'local' OR ${alias}.updated_at <= now() - interval '${SETTLE_MIN} minutes'
+          OR (${neverReadSql(alias)}))`;
+
 // 이 증류기가 **아직 판정하지 않은** 자료만 남기는 술어 — 증류에 보내지 않는 것(distillableSql), 증류됨(knowledge_source), 이미 봄(org_distiller_seen)을 제외.
 //  ⚠ 'seen' 이 없으면 skip 한 자료가 매 배치 다시 올라온다(실측 64% 재독, 전량 skip 시 진행 0). 증류 성공분은
 //   knowledge_source 가 거르고, **보고 버린 것**은 이 테이블이 거른다 — 둘이 합쳐져야 인박스가 실제로 전진한다.
@@ -317,6 +336,7 @@ function unprocessedSql(d: DistillerRow, p: Params, alias = "s"): string {
   //  ⚠ 이 술어는 source.updated_at 이 '내용이 바뀐 시각'이라는 전제 위에 선다(mirror-source 가 contentChanged
   //   일 때만 전진시킨다). 그 게이팅이 풀리면 일일 full 스윕마다 전량이 재증류된다.
   return `${distillableSql(alias)}
+        AND ${settledSql(alias)}
         AND NOT EXISTS (SELECT 1 FROM knowledge_source ks WHERE ks.source_id = ${alias}.id AND ks.created_at >= ${alias}.updated_at AND ks.reopened_at IS NULL OFFSET 0)
         AND NOT EXISTS (SELECT 1 FROM org_distiller_seen ds WHERE ds.source_id = ${alias}.id AND ds.distiller_id = ${p.add(d.id)} AND ds.seen_at >= ${alias}.updated_at OFFSET 0)`;
 }
@@ -445,6 +465,7 @@ export function strandedWhereSql(enabled: DistillerRow[], p: Params, viewer: str
   //   둘이 합쳐지지 않으면 skip 한 자료가 매 배치 다시 올라온다(왜·실측 = org_stranded_seen DDL 주석).
   return `s.lifecycle='active'
        AND ${distillableSql()}
+       AND ${settledSql()}
        AND NOT EXISTS (SELECT 1 FROM knowledge_source ks WHERE ks.source_id = s.id AND ks.created_at >= s.updated_at AND ks.reopened_at IS NULL)
        AND NOT EXISTS (SELECT 1 FROM org_stranded_seen ss WHERE ss.source_id = s.id AND ss.seen_at >= s.updated_at)
        AND ${visWhere}
@@ -493,6 +514,19 @@ export async function countUndistilled(requester?: string | null): Promise<numbe
        AND NOT EXISTS (SELECT 1 FROM knowledge_source ks WHERE ks.source_id = s.id AND ks.created_at >= s.updated_at AND ks.reopened_at IS NULL)
        AND ${visWhere}`, p.values);
   return Number((r[0] as Record<string, unknown>)?.n ?? 0);
+}
+
+/** 고친 뒤 아직 잠잠해지지 않아 기다리는 파일 수 — 낼 배치가 없을 때 까닭을 말하려고 센다. 바뀐 뒤에 이미 다시 읽은 것은 세지 않는다. */
+export async function countSettling(requester?: string | null): Promise<number> {
+  const viewer = await resolveSourceViewer(requester || PUBLIC_VIEWER), p = new Params();
+  let visWhere = "TRUE";
+  if (viewer != null) { p.add(viewer); visWhere = sourceVisSql(p.values.length); }
+  const after = (table: string, at: string): string => `NOT EXISTS (SELECT 1 FROM ${table} x WHERE x.source_id = s.id AND x.${at} >= s.updated_at)`;
+  const r = await q(itemsPool, `SELECT count(*)::int AS n FROM source s
+     WHERE s.lifecycle='active' AND ${distillableSql()} AND NOT ${settledSql()}
+       AND ${after("knowledge_source", "created_at")} AND ${after("org_distiller_seen", "seen_at")} AND ${after("org_stranded_seen", "seen_at")}
+       AND ${visWhere}`, p.values);
+  return Number(r[0]?.n ?? 0);
 }
 
 export async function listDistillerInbox(d: DistillerRow, all: DistillerRow[], limitThreads?: number, recentDays?: number): Promise<Record<string, unknown>[]> {
