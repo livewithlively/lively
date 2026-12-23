@@ -34,6 +34,8 @@ export interface TransferBackend extends TransferHost {
   later?(run:()=>Promise<void>,ms:number):void;
   /** 화면에 보일 자리의 이름. */
   placeName?(p:Location):Promise<string>;
+  /** 쓰지 않아 꺼 둔 자리인가(게스트). 끊긴 것과 다르다. */
+  resting?(p:Location):Promise<boolean>;
   /** 옮긴 적이 있는 실행이면, 이 작업이 지금 그 시도로 도는 것인가. 아니면 토큰을 주지 않는다. */
   mayRun?(run:string,session:string):Promise<boolean>;
   /** 지금 기본보다 늘려 쓰는 사양. 없거나 모르면 null이다. */
@@ -192,7 +194,8 @@ export async function requestRespec(session:string,run:string|undefined,owner:st
 export async function placesFor(session:string,owner:string,need:{cpus?:number;memMb?:number}) {
   const h=backend(currentWorkspaceId()), a=h && await h.resolve(session);
   if (!h || !a || a.identity!==owner) return [];
-  return (await h.seats(a)).filter(c=>!unfit(a,{reason:"capacity",remaining:"capacity",tools:[],...need},c))
+  // 꺼 둔 자리의 여유는 켜 봐야 안다.
+  return (await h.seats(a)).filter(c=>!c.asleep && !unfit(a,{reason:"capacity",remaining:"capacity",tools:[],...need},c))
     .map(c=>({place:c.place,cpus:c.availableCpus,memMb:c.maxMb??c.availableMb}));
 }
 
@@ -221,7 +224,7 @@ export async function moveBeside(session:string,owner:string):Promise<boolean> {
   return true;
 }
 
-export interface PlaceChoice { place:Location; name:string; here:boolean; fit:boolean; why:string|null; os:string; isolated:boolean; cpus:number; memMb:number }
+export interface PlaceChoice { place:Location; name:string; here:boolean; fit:boolean; why:string|null; os:string; isolated:boolean; cpus:number; memMb:number; asleep?:true }
 /** 화면과 에이전트가 보는 현재 자리, 고를 수 있는 자리와 못 고르는 까닭, 진행 중인 이동. owner가 null이면 볼 수 있는 사람인지 부르는 쪽이 이미 보았다. */
 export async function placeStatus(session:string,owner:string|null) {
   const h=backend(currentWorkspaceId());
@@ -233,7 +236,7 @@ export async function placeStatus(session:string,owner:string|null) {
     const here=samePlace(c.place,a.place);
     const need:MoveRequest={reason:"choice",remaining:"choice",destination:c.place,tools:[],chosen:true};
     const why=here ? "here" : c.blocked ?? unfit(a,need,c);
-    return {place:c.place,name:await name(c.place),here,fit:!why,why,os:c.os,isolated:c.isolated,cpus:c.availableCpus,memMb:c.maxMb??c.availableMb};
+    return {place:c.place,name:await name(c.place),here,fit:!why,why,os:c.os,isolated:c.isolated,cpus:c.availableCpus,memMb:c.maxMb??c.availableMb,...(c.asleep ? {asleep:c.asleep} : {})};
   }));
   const open=m && !["running","aborted"].includes(m.stage) ? m : null;
   // 옮기는 도중 서버가 다시 떴다. 화면이 묻고 있으면 다음 정비(1분)까지 기다리지 않는다.
@@ -243,7 +246,7 @@ export async function placeStatus(session:string,owner:string|null) {
     move:open ? {id:open.id,stage:open.stage,to:open.to.place,toName:await name(open.to.place),lost:!!open.lost,since:open.created,held:note?.held??null,...(note?.beside ? {beside:true} : {})} : null,
     ...(await failedMove(a.run,name)),
     last:m?.stage==="running" ? {id:m.id,from:m.from.place,fromName:await name(m.from.place),lost:!!m.lost,at:m.created} : null,
-    guard:lease && lease.attempt===a.attempt && !lease.state.preparing ? {automatic:!lease.revoked,overdue:lease.expired,waiting:lease.state.waiting??null} : null};
+    guard:lease && lease.attempt===a.attempt && !lease.state.preparing ? {automatic:!lease.revoked,overdue:lease.expired && !await h.resting?.(a.place),waiting:lease.state.waiting??null} : null};
 }
 
 /** 마지막으로 고른 것이 작업 폴더를 저장하지 못해 접혔으면 그 까닭(등록 실행). 다시 고르면 사라진다. */
@@ -341,6 +344,8 @@ export async function takeOver(l:LeaseRow,force=false):Promise<"started"|"idle"|
     if (!m || m.to.attempt!==l.attempt || m.stage==="aborted") await revokeLease(itemsPool,{run:l.run,attempt:l.attempt,place:{kind:"node",id:l.node}});
     return "stale";
   }
+  // 쓰지 않아 꺼 둔 자리는 끊긴 것이 아니다. 할 일이 생기면 그 자리를 켠다. 사람이 중앙을 골랐으면 잇는다.
+  if (!force && await h.resting?.(a.place)) { await noteLease(l.run,l.attempt,{waiting:"idle"}); return "idle"; }
   const open=await transferFor(a), idle=!await h.pendingWork?.(a,l);
   let leaving:MoveRequest|null=null;
   if (open && open.from.attempt===a.attempt && !["running","aborted"].includes(open.stage)) {

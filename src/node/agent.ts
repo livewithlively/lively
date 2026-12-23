@@ -46,6 +46,7 @@ import {
 } from "./protocol.js";
 import { execSeat } from "./exec-seat.js";   // #6704 — 실행 자리(시도 · 임대 · 이어 열기)
 import { nodeSeatHost } from "./exec-host.js";
+import { dropSeat } from "./member-files.js";
 import { runPack } from "./workspace-jobs.js";
 import { keepGuarded } from "./lease-guard.js";
 import { seatOp } from "../terminal/local-seats.js";
@@ -389,8 +390,9 @@ async function runExec(args: Record<string, unknown>): Promise<unknown> {
     case "commit": return seat.commit(args, user);
     case "start": { const r = await seat.start(args, user); if (r.state === "running") renewSoon?.(); return r; }
     case "observe": { const r = await seat.observe(args); return r.state === "running" ? { ...r, dir: await sessionDir(String(args.session)).catch(() => null) } : r; }
-    case "files": case "filesStatus": return runPack(args.op, args);
-    case "capabilities": case "reserve": case "release": return seatOp(args.op, args);
+    case "files": case "filesStatus": return runPack(args.op, args, seat.files);
+    case "release": await dropSeat(args); return seatOp(args.op, args);
+    case "capabilities": case "reserve": return seatOp(args.op, args);
     default: throw new Error(`exec: 모르는 연산 ${String(args.op)}`);
   }
 }
