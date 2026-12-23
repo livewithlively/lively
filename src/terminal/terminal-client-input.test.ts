@@ -1341,6 +1341,68 @@ t("윈도우 코덱스 전체 화면에서 도구 프로세스가 바뀌어도 �
   ]);
 });
 
+// #6768 — psmux 3.3.7 은 마우스 값도 시작 명령도 주지 않는다. 아래 한 줄은 그 판의 실측 그대로다(2026-12-23, 코덱스 0.179.0):
+//  시작 명령이 비어 codex_launch=0 shell_launch=1 이 되고, cmd 는 코덱스가 부리는 프로세스(node·git·cmd)를 따라 바뀐다.
+function oldPsmuxCodex(h: Harness, cmd: string, opts: { harness?: string; alt?: boolean } = {}): void {
+  const { harness = "codex", alt = true } = opts;
+  h.mod.__injectRefsForTest({ termMeta: { harness, termUi: {} } });
+  h.term.buffer.active.type = alt ? "alternate" : "normal";
+  h.term.modes.mouseTrackingMode = "none";   // 새로고침·재연결 뒤 — 코덱스는 마우스 모드를 다시 보내지 않는다
+  h.mod.applyPaneState(h.mod.parsePaneState(
+    `__LTSTATE__ mux=psmux alt=${Number(alt)} any= btn= std= sgr= cx=2 cy=27 codex_launch=0 shell_launch=1 cmd=${cmd}`));
+}
+
+t("시작 명령을 주지 않는 psmux 에서도 코덱스 휠은 방향키가 아니라 대화를 스크롤한다", async () => {
+  const h = await makeCtx();
+  h.mod.setupWheel();
+  for (const cmd of ["node", "git", "cmd", "powershell", "codex-code-mode-host", "codex"]) {
+    oldPsmuxCodex(h, cmd);
+    assert.equal(h.term._wheelHandler({ deltaY: -1, deltaMode: 1 }), false, `${cmd}: true 면 xterm 이 방향키로 바꾼다`);
+    assert.equal(h.term._wheelHandler({ deltaY: 1, deltaMode: 1 }), false, cmd);
+    assert.deepEqual(h.inputs().slice(-2), ["\x1b[<64;1;1M", "\x1b[<65;1;1M"], cmd);
+  }
+});
+
+t("시작 명령을 주지 않는 psmux 에서도 코덱스 스와이프는 방향키가 아니라 대화를 스크롤한다", async () => {
+  const h = await makeCtx();
+  h.mod.setupTouch();
+  oldPsmuxCodex(h, "node");
+  swipeDown(h);
+  assert.ok(h.inputs().length > 0 && h.inputs().every((d) => /^(\x1b\[<64;\d+;\d+M)+$/.test(d)), JSON.stringify(h.inputs()));
+});
+
+t("시작 명령을 주지 않는 psmux 에서 다른 앱과 코덱스가 연 편집기는 종전 휠을 쓴다", async () => {
+  const h = await makeCtx();
+  h.mod.setupWheel();
+  const up = { deltaY: -1, deltaMode: 1 };
+  for (const cmd of ["vim", "nvim.exe", "less", "edit.exe"]) {
+    oldPsmuxCodex(h, cmd);
+    assert.equal(h.term._wheelHandler(up), true, `${cmd}: 마우스를 켜지 않은 편집기는 휠 보고를 명령으로 읽는다`);
+  }
+  oldPsmuxCodex(h, "node", { harness: "claude" });
+  assert.equal(h.term._wheelHandler(up), true, "코덱스 세션이 아니다");
+  oldPsmuxCodex(h, "node", { harness: "shell" });
+  assert.equal(h.term._wheelHandler(up), true, "셸 세션에서 띄운 앱");
+  assert.deepEqual(h.inputs(), []);
+  oldPsmuxCodex(h, "node", { alt: false });
+  assert.equal(h.term._wheelHandler(up), false, "일반 화면은 로컬 스크롤을 쓴다");
+  assert.deepEqual(h.inputs(), []);
+});
+
+t("다시 붙어 첫 상태 답이 오기 전에도 코덱스 휠은 방향키가 되지 않는다", async () => {
+  const h = await makeCtx();
+  h.mod.setupWheel(); h.mod.setupTouch();
+  h.mod.__injectRefsForTest({ termMeta: { harness: "codex", termUi: {} } });
+  h.term.buffer.active.type = "alternate";
+  h.term.modes.mouseTrackingMode = "none";
+  assert.equal(h.term._wheelHandler({ deltaY: -1, deltaMode: 1 }), false, "true 면 이전 프롬프트가 입력칸에 들어간다");
+  swipeDown(h);
+  assert.deepEqual(h.inputs(), []);
+  oldPsmuxCodex(h, "node");
+  assert.equal(h.term._wheelHandler({ deltaY: -1, deltaMode: 1 }), false);
+  assert.deepEqual(h.inputs(), ["\x1b[<64;1;1M"], "답이 오면 바로 스크롤한다");
+});
+
 // #6739 — 2026-12-22 신고: 윈도우에서 연결이 지연되거나 끊길 때마다 휠이 방향키로 입력된다.
 function claudePane(h: Harness, opts: { harness?: string; cmd?: string; any?: number; tracking?: string; shellLaunch?: number; codexLaunch?: number } = {}): string[] {
   const { harness = "claude", cmd = "powershell", any = 1, tracking = "any", shellLaunch = 0, codexLaunch = 0 } = opts;
