@@ -193,6 +193,12 @@ await policyWorld("distill_lively", async ({ W1, W2, chk, inW, own, sql }) => {
     assert.ok(!/본문|덧붙일|고친 글이/.test(t.prompt)); assert.deepEqual(await batches(), []); assert.deepEqual(await waiting(...s), []); assert.equal((await go()).rows.length, 0);
     await sql(W1, `UPDATE knowledge SET body_md = '열린 본문' WHERE name = 'doc-open'`); await sql(W1, `DELETE FROM knowledge WHERE name = 'doc-ours'`);
   });
+  await step("★ B1-1 슬랙 글이 부른 사람은 이름으로 바꿔 보낸다 — 앞글도 같고, 모르는 사람은 모른다고 적는다", async () => {
+    await wipe(); await lane("a", { by: "lively" }); const who = (author_external_id, author_name) => ({ author_external_id, author_name });
+    await source("a", { fields: who("U1", "가람") }); await source("a", { thread: "T", title: "<@U1> 확인", body: "<@U1> 확인 부탁", age: 9, fields: who("U2", "나래") }); await go();
+    await source("a", { thread: "T", body: "<@U2> 했습니다. <@U9> 에게도", fields: who("U1", "가람") }); play(skipAll); await go();
+    assert.deepEqual(cloud.seen[0].sources.map((x) => [x.context, x.title, x.body]), [[true, "@가람 확인", "@가람 확인 부탁"], [false, "자료", "@나래 했습니다. @멘션된 사람(이름 모름 · U9) 에게도"]]);
+  });
   await step("B2 답글만 새로 오면 그 대화의 앞글과 이미 나온 지식을 함께 준다", async () => {
     await wipe(); await lane("a", { by: "lively" }); const posts = []; for (let i = 0; i < 9; i++) posts.push(await source("a", { thread: "긴", body: `글 ${i}`, age: 100 - i }));
     await go(); await doc("대화-글", { from: posts[3] }); await doc("비밀-글", { from: posts[3], who: ["boss"] }); await doc("늘-글", { from: posts[3], always: true }); const secret = await source("a", { thread: "긴", who: ["boss"], age: 50 }), reply = await source("a", { thread: "긴", body: "답글", age: 1 });

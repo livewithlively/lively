@@ -24,23 +24,26 @@ async function readAuthors(): Promise<ReadonlyMap<string, string>> {
   }
 }
 
-const isSlack = (r: Row): boolean => r.external_system === "slack";
+const isSlack = (r: Row): boolean => r.kind === "slack";
 const withLocal = (r: Row, tz: string): Row => ({ ...r, occurred_at_local: zonedStamp(r.occurred_at, tz) || null });
 
 /** 이 자료들이 부른 사람의 이름. 모르는 사람은 null 이다. */
-async function namesIn(rows: Row[]): Promise<Record<string, string | null>> {
-  const text = rows.filter(isSlack).map((r) => `${r.title ?? ""}\n${r.body_md ?? ""}`).join("\n");
+async function namesIn(rows: readonly Row[], body = "body_md"): Promise<Record<string, string | null>> {
+  const text = rows.filter(isSlack).map((r) => `${r.title ?? ""}\n${r[body] ?? ""}`).join("\n");
   return mentionedIds(text).length ? mentionedNames(text, await authors.get(readAuthors)) : {};
+}
+
+/** 슬랙 글의 제목과 본문에서 부른 사람을 이름으로 바꾼다. body 는 본문이 든 칸이다. */
+export async function namedSources<T extends object>(sources: readonly T[], body = "body_md"): Promise<T[]> {
+  const rows = sources as readonly Row[], names = await namesIn(rows, body);
+  const named = (v: unknown): unknown => (typeof v === "string" ? nameMentions(v, names) : v);
+  return rows.map((r) => (isSlack(r) ? { ...r, title: named(r.title), [body]: named(r[body]) } : r)) as T[];
 }
 
 /** 증류 지시문에 실을 자료 — 멘션을 이름으로 바꾸고 when(머리줄에 적을 시각)을 더한다. 일어난 시각이 없으면 고친 시각이다. */
 export async function readableSources(rows: Row[]): Promise<Row[]> {
-  const tz = await orgTimezone(), names = await namesIn(rows);
-  const named = (v: unknown): unknown => (typeof v === "string" ? nameMentions(v, names) : v);
-  return rows.map((r) => ({
-    ...r, when: zonedStamp(r.occurred_at ?? r.updated_at, tz),
-    ...(isSlack(r) ? { title: named(r.title), body_md: named(r.body_md) } : {}),
-  }));
+  const tz = await orgTimezone();
+  return (await namedSources(rows)).map((r) => ({ ...r, when: zonedStamp(r.occurred_at ?? r.updated_at, tz) }));
 }
 
 /** 자료 목록에 현지 시각을 더한다. */

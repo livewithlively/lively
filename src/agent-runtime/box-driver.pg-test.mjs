@@ -448,6 +448,17 @@ const cases={
     await v.until(async()=>{ const m=await lastTransfer(v.id); if (m.stage==="running") return true; await sql("UPDATE org_execution_transfer SET note=COALESCE(note,'{}'::jsonb)||'{\"stuckAt\":1}' WHERE move_id=$1",[m.id]); await recoverTransfers(); },"중앙에서 재개");
     assert.deepEqual([v.where(),v.central.disk.get("notes.md")],[["central"],"맥에서 고친 판"]);
   },
+  "세션을 컨테이너로 띄우는 컴퓨터에서도 사양만 바꿔 같은 자리에서 다시 연다. 작업 폴더는 풀지 않고 중앙에 담아만 둔다":async()=>{
+    const guest=async()=>{ const w=await world({at:"mac"}), acts=[]; Object.assign(w.mac,{isolated:true,opened:new Map()}); w.mac.fail.files=a=>{ acts.push(a.action); }; w.mac.disk.set("notes.md","맥에서 고친 판"); return {w,acts}; };
+    const {w,acts}=await guest(), before=await w.driver.resolve(w.id); w.phases.idle=false;
+    assert.equal((await requestRespec(w.id,undefined,w.owner,{memMb:600,reason:"memory-in-use"})).status,"reserved");
+    w.phases.idle=true; await transferAtBoundary({session:w.id}); assert.equal(await w.stage(),"running",JSON.stringify((await lastTransfer(w.id)).note)); assert.deepEqual(w.where(),["mac"]);
+    assert.notEqual((await w.driver.resolve(w.id)).attempt,before.attempt); assert.equal(await attemptCanWrite(before),false); assert.deepEqual([w.mac.disk.get("notes.md"),[...new Set(acts)]],["맥에서 고친 판",["push"]]);
+    // 그 컴퓨터에서 끝내 열리지 않으면 담아 둔 폴더로 중앙에서 잇는다.
+    const {w:v}=await guest(); v.mac.fail.start=()=>({state:"refused",code:"create"}); await requestRespec(v.id,undefined,v.owner,{memMb:600,reason:"memory-in-use"});
+    await v.until(async()=>{ const m=await lastTransfer(v.id); if (m.stage==="running") return true; await sql("UPDATE org_execution_transfer SET note=COALESCE(note,'{}'::jsonb)||'{\"stuckAt\":1}' WHERE move_id=$1",[m.id]); await recoverTransfers(); },"중앙에서 재개");
+    assert.deepEqual([v.where(),v.central.disk.get("notes.md")],[["central"],"맥에서 고친 판"]);
+  },
   "쓰지 않아 꺼 둔 컴퓨터를 고르면 켜서 옮기고, 켜지지 않으면 옮기지 않는다":async()=>{
     const w=await world(); Object.assign(w.mac,{online:false,asleep:true}); assert.equal((await w.go(w.mac)).status,"reserved"); await w.until(async()=>await w.stage()==="running","맥에서 재개"); assert.deepEqual([w.where(),w.mac.woken],[["mac"],1]);
     // 턴이 끝나기를 기다리는 사이 다시 꺼졌어도, 옮길 때 켠다.
