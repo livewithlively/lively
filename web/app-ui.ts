@@ -118,12 +118,16 @@ const load = async (id: string): Promise<AppUi> => { const [ui] = await Promise.
 const drawable = new Set<string>();   // 코드와 스타일을 다 받은 앱
 
 const sideWaits = new Map<string, () => void>();
-/** 앱의 사이드바. 앱을 아직 받지 않았으면 받기 시작하고 null 을 준다 — 받으면 redraw 를 부른다. */
-export function appScreenSide(id: string, redraw: () => void): AppSide | null {
+const sideFailed = new Set<string>();
+/** 앱의 사이드바. 앱을 아직 받지 않았으면 받기 시작하고 null 을, 받지 못했으면 'failed' 를 준다. 받거나 처음 실패하면 redraw 를 부른다. */
+export function appScreenSide(id: string, redraw: () => void): AppSide | 'failed' | null {
   if (drawable.has(id)) return ready.get(id)?.side?.(redraw) ?? null;
-  if (!sideWaits.has(id)) load(id).then(() => sideWaits.get(id)?.(), () => { /* 화면을 열 때 말한다 */ }).finally(() => sideWaits.delete(id));
+  const again = (): void => sideWaits.get(id)?.();
+  if (!sideWaits.has(id)) {
+    load(id).then(again, () => { if (!sideFailed.has(id)) { sideFailed.add(id); again(); } }).finally(() => sideWaits.delete(id));
+  }
   sideWaits.set(id, redraw);
-  return null;
+  return sideFailed.has(id) ? 'failed' : null;
 }
 
 /** 그 주소의 창 이름. 앱을 아직 받지 않았으면 받기 시작하고 null 을 준다 — 받으면 onAppScreenReady 로 알린다. */

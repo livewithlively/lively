@@ -318,7 +318,7 @@ export interface SideHooks {
   /** 뒤로·앞으로·검색 줄을 사이드바 대신 여기(데스크톱 창 맨 윗줄)에 건다 — null 이면 종전대로 사이드바 맨 위(#1954). */
   navHost?: () => HTMLElement | null;
   /** 앱이 내는 사이드바(web/app-ui.ts appScreenSide). 앱을 아직 받지 못했으면 null. */
-  appSide?: (id: string, redraw: () => void) => AppSide | null;
+  appSide?: (id: string, redraw: () => void) => AppSide | 'failed' | null;
   /** 앱 인스턴스 고정이 바뀌었다 — 목록을 다시 계산해야 한다(정렬은 main 이 안다). */
   onPinChanged?: () => void;
   /** #2016 — 레일이 고른 구역(홈 · AI 세션 · 프로젝트 · 위키). 없으면 홈(종전 화면 그대로). [확인할 것] 구역은 #4180 에서 걷었다. */
@@ -1527,8 +1527,9 @@ function renderAppSection(id: 'sources', name: string): void {
   const navHost = hooks.navHost?.() || null;
   if (navHost) { navHost.querySelector('.v2-side-nav')?.remove(); navHost.prepend(navEl); }
   //  앱을 아직 받지 못했으면 틀만 세운다. 받으면 셸이 다시 그린다.
-  const s: AppSide = hooks.appSide?.(id, () => { if (last && last.activeKey() === id) redraw(); })
-    ?? { count: null, acts: [], top: [], label: name, order: [], sizes: {}, forced: {}, build: () => [el('p', { class: 'v2-empty', text: '불러오는 중…' })] };
+  const got = hooks.appSide?.(id, () => { if (last && last.activeKey() === id) redraw(); });
+  const s: AppSide = got && got !== 'failed' ? got
+    : { count: null, acts: [], top: [], label: name, order: [], sizes: {}, forced: {}, build: () => [el('p', { class: 'v2-empty', text: got ? '불러오지 못했어요. 새로고침해 주세요.' : '불러오는 중…' })] };
   const keep = listBefore();
   const listEl = el('div', { class: 'v2-app-list v2-kshelf', 'aria-label': s.label });
   appListEl = listEl;
