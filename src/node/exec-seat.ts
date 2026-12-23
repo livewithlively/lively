@@ -8,7 +8,7 @@ import type { CreateInput, SessionInfo } from "../terminal/catalog.js";
 import { LEASE_MS } from "../agent-runtime/lease-terms.js";
 import { measureTransferFile } from "../agent-runtime/file-digest.js";
 import { blankRecord, execDir, listRecords, readRecord, withRecord, writeRecord, type ExecRecord } from "./exec-record.js";
-import { sideDigest, sideDir, type Placing, type SeatFiles, type TranscriptWhere } from "./seat-files.js";
+import { mutedHere, sideDigest, sideDir, type Placing, type SeatFiles, type TranscriptWhere } from "./seat-files.js";
 import { freezeSession, killSessionProcs, procRef, sessionProcs, thawSession, type ProcRef } from "./proc-control.js";
 
 /** 컨테이너로 뜬 판의 실행권을 지키는 브로커(terminal/local-seats.ts). 만료된 임대도 브로커가 스스로 멈춘다. */
@@ -48,7 +48,7 @@ export interface SeatHost {
   work(a:Record<string,unknown>):Promise<Record<string,unknown>>;
 }
 
-const CHUNK=512*1024;
+const CHUNK=512*1024, MUTED_MS=60_000, LOOK_MS=1_500;
 /** 옮기려고 멈춘 원본을, 게이트웨이가 «옮기는 중»이라고 하지 않으면 다시 잇는다. 멈추기 직전에 떠난 답이 늦게 올 수 있어 잠깐은 그대로 둔다. */
 export const MOVE_FREEZE_MS=30_000;
 const str=(v:unknown)=>typeof v==="string"?v:"";
@@ -64,6 +64,7 @@ async function rootsOf(h:SeatHost,session:string):Promise<ProcRef[]|null> {
 }
 
 const held=(r:ExecRecord|null,attempt:string,frozen?:"move")=>!!r && r.attempt===attempt && !r.retired.includes(attempt) && (!frozen || r.frozen===frozen);
+const holds=(r:ExecRecord|null,attempt:string)=>r?.attempt===attempt && r.leaseUntil!==null;
 type Args=Record<string,unknown>;
 type Answer=Record<string,unknown>;
 
@@ -95,6 +96,28 @@ export function execSeat(h:SeatHost,dir=execDir()) {
   // 브로커에 임대를 적는다. 브로커가 없으면 기록이 곧 임대이고 감시(lease-guard)가 본다.
   const lend=async(session:string,attempt:string,until:number|null,from:number)=>{ const b=h.broker(); return !b || (await b.lease({session,attempt,until,from}))?.ok===true; };
 
+  const whereOf=(a:Args):TranscriptWhere=>({harness:str(a.harness),conversation:str(a.conversation),dir:str(a.dir),owner:str(a.owner),
+    reported:str(a.reported)||null,hostProfile:typeof a.hostProfile==="boolean"?a.hostProfile:undefined});
+  type Talk=NonNullable<ExecRecord["talk"]>;
+  const looked=new Map<string,{at:number;off:boolean}>(), looking=new Map<string,Promise<unknown>>(), talkKey=(t:Talk)=>t.file+"\0"+t.conversation;
+  /** 지금 표식을 본다. 보지 못하면 던진다. */
+  async function mutedTalk(t:Talk):Promise<boolean> {
+    const off=await mutedHere(await h.files(t.owner),t.file,t.conversation);
+    if (looked.size>500) looked.clear();
+    looked.set(talkKey(t),{at:h.now(),off});
+    return off;
+  }
+  /**
+   * 갱신을 청할 때 보는 값. 컨테이너 안의 파일은 한 번 보는 데도 프로그램을 띄우고, 멈춘 컨테이너는 답하지 않는다. 기다리다 갱신이 늦으면 하네스가
+   * 멈추므로 잠깐만 기다리고, 늦으면 앞서 본 값을 쓴다. 보지 못한 것은 끈 것으로 치지 않는다. 중앙에 두기 전에 다시 보고, 그때는 보지 못하면 두지 않는다.
+   */
+  async function mutedNow(t:Talk):Promise<boolean> {
+    const key=talkKey(t), known=looked.get(key);
+    if (known && h.broker() && h.now()-known.at<MUTED_MS) return known.off;
+    if (!looking.has(key)) looking.set(key,mutedTalk(t).catch(()=>undefined).finally(()=>looking.delete(key)));
+    await Promise.race([looking.get(key),new Promise(f=>{ setTimeout(f,LOOK_MS).unref(); })]);
+    return looked.get(key)?.off ?? false;
+  }
   // 이미 돌고 있는 세션을 이 시도로 맡는다. 임대를 처음 붙일 때 부른다.
   async function adopt(a:Args) {
     const session=id(a), attempt=attemptOf(a);
@@ -102,13 +125,17 @@ export function execSeat(h:SeatHost,dir=execDir()) {
     if (!attempt || !roots?.length) return {ok:false,code:roots?"gone":"unknown",...at()};
     if (a.leased===true && !h.broker() && !await h.holdable(session)) return {ok:false,code:"old-launch",...at()};
     if (a.leased===true && !await h.guard()) return {ok:false,code:"no-guard",...at()};
+    const q=whereOf(a), told=a.leased===true && !!q.conversation, file=told ? await h.transcript(q) : null, talk=file ? {owner:q.owner,file,conversation:q.conversation} : undefined;
+    if (told && !talk) return {ok:false,code:"no-transcript",...at()};
+    const off=talk ? await mutedTalk(talk).catch(()=>null) : false;
+    if (off!==false) return {ok:false,code:off ? "not-kept" : "marks",...at()};
     return withRecord<Answer>(session,async r=>{
-      const base=r??blankRecord(session,str(a.run)||session);
+      const base={...(r??blankRecord(session,str(a.run)||session)),...(talk?{talk}:{})};
       if (base.retired.includes(attempt) || (base.attempt && base.attempt!==attempt)) return {value:{ok:false,code:"expired",...at()}};
       const lease=firstLease(a);
       if (late(lease)) return {value:{ok:false,code:"late",...at()}};
       if (lease!==null && !await lend(session,attempt,lease,Number(a.from))) return {value:{ok:false,code:"expired",...at()}};
-      return {next:{...base,attempt,procs:roots,ended:base.ended?.filter(x=>x!==attempt),leaseUntil:lease===null?null:Math.max(base.leaseUntil??0,lease)},value:{ok:true,...at()}};
+      return {next:{...base,attempt,procs:roots,ended:base.ended?.filter(x=>x!==attempt),leaseUntil:lease===null?null:Math.max(base.leaseUntil??0,lease)},value:{ok:true,...(talk?{marked:false}:{}),...at()}};
     },dir);
   }
 
@@ -124,27 +151,33 @@ export function execSeat(h:SeatHost,dir=execDir()) {
     const jobs=rest || a.peek===true ? [] : await h.jobs(session) ?? (h.broker() && held(await readRecord(session,dir),attempt,"move") ? [] : null);
     if (!jobs) return {ok:false,code:"unmeasurable",reason:"no-process-table",...at()};
     if (jobs.length) return {ok:false,code:"busy",reason:"jobs",jobs:jobs.slice(0,5),...at()};
-    const where:TranscriptWhere={harness:str(a.harness),conversation:str(a.conversation),dir:str(a.dir),owner:str(a.owner),
-      reported:str(a.reported)||null,hostProfile:typeof a.hostProfile==="boolean"?a.hostProfile:undefined};
+    const where=whereOf(a);
     const [file,hand]=await Promise.all([h.transcript(where),h.files(where.owner)]);
-    if (!file) return {ok:false,code:"unmeasurable",reason:"no-transcript",...at()};
+    if (!file) {
+      // 대화를 막 새로 시작해 원문이 아직 없다. 표식은 대화 번호로 찾으므로, 홈은 앞 대화의 것을 그대로 쓰고 번호만 바꿔 적는다.
+      if (a.peek===true && where.conversation) await withRecord<void>(session,async r=>({next:holds(r,attempt) && r!.talk ? {...r!,talk:{...r!.talk,conversation:where.conversation}} : undefined,value:undefined}),dir);
+      return {ok:false,code:"unmeasurable",reason:"no-transcript",...at()};
+    }
+    const talk={owner:where.owner,file,conversation:where.conversation}, off=await mutedTalk(talk).catch(()=>null);
+    if (off!==false) return {ok:false,code:"unmeasurable",reason:off ? "not-kept" : "marks",...at()};
     const measured=async():Promise<Answer>=>{
       const transcript=await hand.measure(file);
       if (!transcript) throw Error("no-transcript");
       const side=await hand.side(file);
       return {ok:true,checkpointId:attempt+"."+transcript.sha256.slice(0,16),conversation:where.conversation,
         transcript:{bytes:transcript.bytes,sha256:transcript.sha256},name:path.basename(file),
-        side:{digest:sideDigest(side),files:side},runningJobs:0,unknownWrites:0,conflicted:false,...at(),...(rest?{rest:true}:{})};
+        side:{digest:sideDigest(side),files:side},runningJobs:0,unknownWrites:0,conflicted:false,marked:false,...at(),...(rest?{rest:true}:{})};
     };
     const failed=(e:unknown):Answer=>({ok:false,code:"unmeasurable",reason:(e as Error).message.slice(0,80),...at()});
     return withRecord<Answer>(session,async r=>{
-      const base=r??blankRecord(session,str(a.run)||session);
+      const base={...(r??blankRecord(session,str(a.run)||session)),talk};
       if (base.retired.includes(attempt)) return {value:{ok:false,code:"gone",...at()}};
       if (base.attempt && base.attempt!==attempt) return {value:{ok:false,code:"expired",...at()}};
       if (rest) return {value:await measured().catch(failed)};
       if (base.frozen==="lease") return {value:{ok:false,code:"expired",...at()}};
       // 확정만 하려고 재는 것이면 사람이 쓰는 세션을 세우지 않는다. 재는 사이 바뀌었는지는 부르는 쪽이 한 번 더 재서 안다.
-      if (a.peek===true) return {value:await measured().catch(failed)};
+      // 대화를 새로 시작했거나(/clear) 옮겨 와서 연 세션이면 볼 표식이 달라졌다. 임대를 맡고 있을 때만 적는다.
+      if (a.peek===true) return {next:holds(r,attempt) && r!.talk?.conversation!==talk.conversation ? {...r!,talk} : undefined,value:await measured().catch(failed)};
       // 멈추기 전에 적는다. 멈춘 다음에 적으면 그 사이 에이전트가 죽었을 때 멈춘 줄 아무도 모른다.
       const sealed:ExecRecord={...base,attempt,procs:roots!,frozen:"move",frozenAt:h.now()};
       await writeRecord(sealed,dir);
@@ -284,7 +317,7 @@ export function execSeat(h:SeatHost,dir=execDir()) {
       if (late(lease)) return {value:{state:"refused",code:"late"}};
       if (lease!==null && !await lend(session,attempt,lease,Number(a.from))) return {value:{state:"refused",code:"retired"}};
       // 임대는 띄우기 전에 적는다. 띄우는 도중 에이전트가 죽어도 감시가 이 시도를 멈출 수 있어야 한다.
-      const claimed:ExecRecord={...base,attempt,procs:[],leaseUntil:lease,frozen:null,frozenAt:null};
+      const claimed:ExecRecord={...base,attempt,procs:[],leaseUntil:lease,frozen:null,frozenAt:null,...(main && str(a.conversation) ? {talk:{owner:str(a.owner),file:main,conversation:str(a.conversation)}} : {})};
       await writeRecord(claimed,dir);
       try {
         const made=await h.create(user,input,Array.isArray(a.invites)?a.invites as string[]:[]);
@@ -314,15 +347,20 @@ export function execSeat(h:SeatHost,dir=execDir()) {
   }
 
   // ── 임대 ──
-  /** 갱신을 청할 시도들. 청한 시각(from)을 함께 보내고, 답이 오면 그 시각부터 센다. 옮기려고 멈춘 시도는 임대가 없어도 묻는다. */
-  async function leaseAsk():Promise<{run:string;attempt:string}[]> {
+  /**
+   * 갱신을 청할 시도들. 청한 시각(from)을 함께 보내고, 답이 오면 그 시각부터 센다. 옮기려고 멈춘 시도는 임대가 없어도 묻는다.
+   * off는 사람이 도중에 이 대화의 기록을 끈 것이다. 기록을 끄면 훅이 아무것도 알리지 않아 중앙은 계속 일하는 중으로 안다.
+   * blind는 대화의 자리를 몰라 볼 수 없는 것이다. 옛 판이 맡은 임대가 그렇다. 중앙이 지금 대화를 알려 준다. 등록 에이전트의 실행은 대상이 아니다.
+   */
+  async function leaseAsk():Promise<{run:string;attempt:string;off?:true;blind?:true}[]> {
     const mine=await Promise.all((await listRecords(dir)).map(async r=>{
       if (!r.attempt && r.procs.length) await finishStop(r).catch(()=>undefined);
       if (!r.attempt || (r.leaseUntil===null && r.frozen!=="move" && !r.parked)) return [];
       // 스스로 끝난 세션(쉬느라 끔, 사람이 닫음, 재부팅)의 임대는 더 청하지 않는다. 하던 일이 있었으면 중앙이 이어받는다.
       // 폐기한 것은 아니다. 원문과 파일이 여기 있으므로 다른 컴퓨터로 옮길 때 그대로 잰다.
       if (r.procs.length && await h.gone(r.session).catch(()=>false)) { await lapse(r.session,r.attempt).catch(()=>undefined); return []; }
-      return [{run:r.run,attempt:r.attempt}];
+      const off=r.leaseUntil!==null && !!r.talk && await mutedNow(r.talk), blind=r.leaseUntil!==null && !r.talk && r.run.startsWith("box-");
+      return [{run:r.run,attempt:r.attempt,...(off?{off:true as const}:{}),...(blind?{blind:true as const}:{})}];
     }));
     return mine.flat();
   }

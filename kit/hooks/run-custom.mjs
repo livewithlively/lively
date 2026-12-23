@@ -1015,8 +1015,9 @@ async function main() {
   }
   //  #6704 — 끊기면 중앙이 이어받는 세션의 바깥 동작은 부르기 전에 중앙에 적는다(effect-gate.mjs). 조직 훅보다 먼저 본다 — 막힌 동작에 조직 훅을 돌리지 않는다.
   let asking = "";
+  //   읽기전용 세션은 명령의 글을 싣지 않고 그렇다고 알린다. 중앙은 적지 않되, 이어받은 뒤라면 끊기기 전에 한 일의 되풀이는 막는다.
   if (EVENT === "PreToolUse" || EVENT === "PostToolUse") {
-    const at = { env: process.env, lively: LIVELY, post: postEffect };
+    const at = { env: process.env, lively: LIVELY, post: postEffect, quiet: mode.mode !== "normal" };
     const told = EVENT === "PreToolUse" ? await beforeEffect(input, at) : await afterEffect(input, at);
     const say = (permissionDecision, permissionDecisionReason) => JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision, permissionDecisionReason } });
     if (told?.deny) { process.stdout.write(say("deny", told.deny) + "\n"); return; }

@@ -105,7 +105,9 @@ export interface StateMsg { t: "state"; sessions: SessionInfo[]; res?: NodeResou
  */
 export interface BeatMsg { t: "beat" }
 /** #6704 — 이 PC 가 맡은 시도의 임대 갱신을 청한다. at = 청을 보낸 이 PC 의 시각. 답이 오면 그 시각부터 센다 — 잠든 사이 쌓인 답이 새 임대를 주지 못하게. */
-export interface LeaseMsg { t: "lease"; at: number; seats: Array<{ run: string; attempt: string }> }
+export interface LeaseMsg { t: "lease"; at: number; seats: LeaseSeat[] }
+/** off — 사람이 도중에 이 대화의 기록을 껐다. blind — 대화의 자리를 몰라 껐는지 볼 수 없다. 지금 대화를 알려 달라(#6706). */
+export interface LeaseSeat { run: string; attempt: string; off?: true; blind?: true }
 /** #6704 — ok = 이어졌다 · gone = 다른 자리가 맡았다(끝낸다) · free = 중앙이 이어받을 세션이 아니다(임대를 풀고 그대로 둔다) · hold = 옮기는 중이다(재려고 멈춘 것을 풀지 않는다). 어디에도 없으면 판정하지 못한 것이다. */
 export interface LeasedMsg { t: "leased"; at: number; ok: string[]; gone: string[]; free?: string[]; hold?: string[] }
 export interface ResMsg { t: "res"; id: number; ok: boolean; data?: unknown; error?: string }

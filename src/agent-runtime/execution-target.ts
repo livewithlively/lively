@@ -60,7 +60,7 @@ const replies = {
     }),
   ]),
   release: z.object({ ok: z.literal(true) }),
-  adopt: z.object({ ok: z.boolean(), code, at }),
+  adopt: z.object({ ok: z.boolean(), code, at, marked: z.literal(false).optional() }),
   start: z.object({ state: z.enum(["running", "refused", "unknown"]), code, reason: z.string().max(400).nullish() }),
   // gone은 «이 시도는 다시는 아무것도 쓰지 못한다»는 확답이다. 실행기는 시도를 영구 폐기로 적은 다음에 끝낸다.
   stop: z.object({ state: z.enum(["gone", "still", "unknown"]) }),
@@ -74,6 +74,8 @@ const replies = {
   prepareTransfer: z.discriminatedUnion("ok", [
     z.object({
       ok: z.literal(true), at, checkpointId: id, conversation: id, name: z.string().max(300).optional(),
+      /** 이 대화의 기록을 끈 표식이 있는지 보았고, 없다. 볼 줄 모르는 옛 노드는 싣지 않는다. */
+      marked: z.literal(false).optional(),
       /** 쉬느라 하네스를 꺼 둔 세션이다. 도는 것이 없어 멈춰 두지 않았다. */
       rest: z.boolean().optional(),
       transcript: z.object({ bytes: z.number().int().positive(), sha256: digest }),

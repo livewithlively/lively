@@ -22,7 +22,7 @@ export function portableTransferBackend(driver:PortableExecution):TransferBacken
     seats:a=>driver.seats(a), reserve:(a,q)=>driver.reserve(a,q), valid:s=>driver.valid(s),
     release:s=>driver.release(s), stop:a=>driver.stop(a), status:a=>driver.status(a),
     operation:driver.operation?.bind(driver), returned:driver.returned?.bind(driver),
-    settle:driver.settle?.bind(driver), unseal:driver.unseal?.bind(driver), folded:driver.folded?.bind(driver), finished:driver.finished?.bind(driver),
+    settle:driver.settle?.bind(driver), unseal:driver.unseal?.bind(driver), folded:driver.folded?.bind(driver), finished:driver.finished?.bind(driver), unkept:driver.unkept?.bind(driver),
     resolve:s=>driver.resolve(s), relayAvailable:(a,q)=>driver.relayAvailable(a,q),
     resizeAvailable:(a,q)=>driver.resizeAvailable(a,q),
     async checkpoint(a,m) {
