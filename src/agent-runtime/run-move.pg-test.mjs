@@ -118,6 +118,8 @@ async function world(home="mac",o={}) {
   return w;
 }
 const lines=t=>(t??"").split("\n").filter(Boolean);
+// 고른 자리가 1분 넘게 받지 못한 것으로 해 두고 정비를 부른다. 정비가 막힌 때를 스스로 적는 것과 겹칠 수 있어, 다른 자리로 돌릴 때까지 되풀이한다.
+const stuck=async run=>{ const id=(await lastTransfer(run)).id; await until("다른 자리로 돌림",async()=>{ await noteMove(id,{stuckAt:Date.now()-120_000}); await recoverTransfers(); return (await lastTransfer(run)).id!==id; }); };
 
 const T={
   "실패한 바깥 명령은 끝난 것으로 적어, 그 뒤의 동작까지 결과를 모르는 것으로 남기지 않는다":async()=>{
@@ -187,12 +189,12 @@ const T={
     const u=await world("mac"), [last,say]=await ask(u); await u.go(last,"pc"); await moved(u,last,"pc"); await u.cut("pc"); assert.equal(await u.deps.guard.recover(last),"started"); await moved(u,last,"central"); await say(); assert.equal((await u.done(last)).kind,"completed"); assert.equal(await u.where(last),"central"); assert.deepEqual(lines(u.read("central","path.txt")),["앞"]); await u.close();
   },
   "옮기는 사이 온 말은 처음 고른 자리가 실패해도 다음 자리에서 처리한다. 도착할 때 다른 확인이 돌고 있어도, 옮기는 사이 그 자리를 못 쓰게 돼도 끝까지 간다":async()=>{
-    const job="해 줘\n실행:echo 하나 >> path.txt\n실행:sleep 1.5; echo 둘 >> path.txt", stuck=async(w,run)=>{ await noteMove((await lastTransfer(run)).id,{stuckAt:Date.now()-120_000}); await recoverTransfers(); };
+    const job="해 줘\n실행:echo 하나 >> path.txt\n실행:sleep 1.5; echo 둘 >> path.txt";
     const w=await world("mac"), run=await w.say(job); await until("돎",()=>lines(w.read("mac","path.txt")).length===1); const old=(await w.seat(run)).session; w.fail.pull="pc"; await w.go(run,"pc"); await until("떠남",async()=>await w.stage(run)==="starting"); await w.send("followup",{text:"하나 더\n실행:echo 넷 >> path.txt"},{targetRunId:run});
     assert.equal(await saves.leaveAtEnd(old,{ok:true,cut:true,tried:false,result:null}),"moved","다시 온 보고에 옮기지 못했다고 답하지 않는다"); await until("받지 못함",async()=>await one(itemsPool,"SELECT 1 FROM org_agent_job WHERE status='failed' AND run_segment IN (SELECT id FROM org_agent_run_segment WHERE run_id=$1)",[Number(run.slice(1))]));
-    await stuck(w,run); assert.equal((await w.done(run)).kind,"completed"); assert.equal(await w.where(run),"central"); assert.deepEqual(lines(w.read("central","path.txt")).sort(),["넷","둘","하나"].sort()); assert.ok(!(await itemsPool.query("SELECT text FROM org_agent_run_input WHERE run_id=$1",[Number(run.slice(1))])).rows.some(r=>/옮기지 못해/.test(r.text))); await w.close();
+    await stuck(run); assert.equal((await w.done(run)).kind,"completed"); assert.equal(await w.where(run),"central"); assert.deepEqual(lines(w.read("central","path.txt")).sort(),["넷","둘","하나"].sort()); assert.ok(!(await itemsPool.query("SELECT text FROM org_agent_run_input WHERE run_id=$1",[Number(run.slice(1))])).rows.some(r=>/옮기지 못해/.test(r.text))); await w.close();
     const v=await world("mac"), slow=await v.say(job); await until("돎",()=>lines(v.read("mac","path.txt")).length===1); const start=v.driver.start; v.driver.start=async(m,p)=>{ const r=await start(m,p); await sleep(1_500); return r; }; await v.go(slow,"pc"); assert.equal((await v.done(slow)).kind,"completed"); assert.equal(await v.where(slow),"pc"); assert.deepEqual(lines(v.read("pc","path.txt")),["하나","둘"]); await v.close();
-    const u=await world("mac"), shut=await u.say(job); await until("돎",()=>lines(u.read("mac","path.txt")).length===1); u.slowPull=1_200; await u.go(shut,"pc"); await until("떠남",async()=>await u.stage(shut)==="starting"); u.deny="pc"; await sleep(2_500); await stuck(u,shut); assert.equal((await u.done(shut)).kind,"completed"); assert.equal(await u.where(shut),"central"); assert.deepEqual(lines(u.read("central","path.txt")),["하나","둘"]); await u.close();
+    const u=await world("mac"), shut=await u.say(job); await until("돎",()=>lines(u.read("mac","path.txt")).length===1); u.slowPull=1_200; await u.go(shut,"pc"); await until("떠남",async()=>await u.stage(shut)==="starting"); u.deny="pc"; await sleep(2_500); await stuck(shut); assert.equal((await u.done(shut)).kind,"completed"); assert.equal(await u.where(shut),"central"); assert.deepEqual(lines(u.read("central","path.txt")),["하나","둘"]); await u.close();
   },
   "다시 띄우려던 쪽이 늦게 깨어나도, 그 사이 다른 자리로 돌린 실행을 밀어내지 않는다":async()=>{
     const w=await world("mac"), run=await w.say("해 줘\n실행:echo 하나 >> path.txt\n실행:sleep 1.5; echo 둘 >> path.txt"); await until("돎",()=>lines(w.read("mac","path.txt")).length===1);
@@ -211,7 +213,7 @@ const T={
   "고른 자리가 파일을 받지 못하면 중앙에서, 저장하지 못하면 그 자리에서 이어 간다":async()=>{
     const job="해 줘\n실행:echo 하나 >> path.txt\n실행:sleep 1.5; echo 둘 >> path.txt\n실행:echo 셋 >> path.txt";
     const w=await world("mac"), run=await w.say(job); w.fail.pull="pc"; await until("돎",()=>lines(w.read("mac","path.txt")).length===1); await w.go(run,"pc"); await until("받지 못함",async()=>(await lastTransfer(run))?.stage==="starting" && await one(itemsPool,"SELECT 1 FROM org_agent_job WHERE status='failed' AND run_segment IN (SELECT id FROM org_agent_run_segment WHERE run_id=$1)",[Number(run.slice(1))]));
-    await noteMove((await lastTransfer(run)).id,{stuckAt:Date.now()-120_000}); await recoverTransfers(); const end=await w.done(run); assert.equal(end.kind,"completed",JSON.stringify(end.payload)); assert.equal(await w.where(run),"central"); assert.deepEqual(lines(w.read("central","path.txt")),["하나","둘","셋"]); assert.ok(!lines(w.read("pc","path.txt")).includes("셋")); await w.close();
+    await stuck(run); const end=await w.done(run); assert.equal(end.kind,"completed",JSON.stringify(end.payload)); assert.equal(await w.where(run),"central"); assert.deepEqual(lines(w.read("central","path.txt")),["하나","둘","셋"]); assert.ok(!lines(w.read("pc","path.txt")).includes("셋")); await w.close();
     const v=await world("mac"), same=await v.say(job); await until("돎",()=>lines(v.read("mac","path.txt")).length===1); v.fail.save=true; const s=await v.seat(same); assert.equal((await requestTransfer(s.session,same,undefined,{reason:"도구",remaining:"남은 것",tools:[],destination:v.at("central")})).status,"reserved");
     const done=await v.done(same); assert.equal(done.kind,"completed",JSON.stringify(done.payload)); assert.equal(await v.where(same),"mac"); assert.notEqual(await v.stage(same),"running"); assert.deepEqual(lines(v.read("mac","path.txt")),["하나","둘","셋"]); await v.close();
     const u=await world("mac"), root=await u.say("해 줘\n실행:git init -q .; echo 하나 >> path.txt\n실행:sleep 1.5; echo 둘 >> path.txt\n실행:sleep 1.5; echo 셋 >> path.txt"); await until("돎",()=>lines(u.read("mac","path.txt")).length===1); await u.go(root,"pc");
@@ -220,7 +222,7 @@ const T={
   "말을 막 받은 실행은 그 말이 기록에 적힌 다음에 떠난다. 받는 쪽이 인계 도중 끊기면 거기 남은 판을 기다리지 않고 중앙에서 잇는다":async()=>{
     const w=await world("mac"), run=await w.say("해 줘\n실행:echo 하나 >> path.txt"); await until("뜸",async()=>(await w.seat(run))?.session && (await w.points(run)).length); await w.go(run,"pc"); assert.equal((await w.done(run)).kind,"completed"); assert.equal(await w.where(run),"pc"); assert.deepEqual(lines(w.read("pc","path.txt")),["하나"]); await w.close();
     const v=await world("mac"), other=await v.say("해 줘\n실행:echo 하나 >> path.txt\n실행:sleep 1.5; echo 둘 >> path.txt"); await until("돎",()=>lines(v.read("mac","path.txt")).length===1); v.fail.pull="pc"; await v.go(other,"pc"); await until("떠남",async()=>await v.stage(other)==="starting"); await v.cut("pc");
-    await noteMove((await lastTransfer(other)).id,{stuckAt:Date.now()-120_000}); await recoverTransfers(); assert.equal((await v.done(other)).kind,"completed"); assert.equal(await v.where(other),"central"); assert.deepEqual(lines(v.read("central","path.txt")),["하나","둘"]); await v.close();
+    await stuck(other); assert.equal((await v.done(other)).kind,"completed"); assert.equal(await v.where(other),"central"); assert.deepEqual(lines(v.read("central","path.txt")),["하나","둘"]); await v.close();
   },
   "옮기기로 했다가 그만두고 다시 고를 수 있다. 옮기기로 한 채 끊기면 고른 자리에서 잇는다":async()=>{
     const job="해 줘\n실행:echo 하나 >> path.txt\n실행:sleep 1.5; echo 둘 >> path.txt\n실행:sleep 3; echo 셋 >> path.txt", w=await world("mac",{think:1200}), run=await w.say(job); await until("돎",()=>lines(w.read("mac","path.txt")).length===1);
