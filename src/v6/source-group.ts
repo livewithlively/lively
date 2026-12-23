@@ -47,3 +47,16 @@ export function sourceGroupOf(row: { external_system?: string | null; fields?: R
   if (sys === "local") return (row.fields && row.fields.entry === ENTRY_GENERATED) ? "made_ai" : "uploaded";
   return "collected";
 }
+
+/** 그림 파일의 확장자. fields.ext 는 소문자로 적힌다(ingest/local-file-core.ts extOf — 등록할 때도 이 목록을 쓴다). */
+export const IMAGE_EXT = ["png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "svg"];
+
+/**
+ * 증류에 보낼 자료인가 — AI 세션이 만든 그림만 뺀다(#6128). 배치를 고르는 자리와 남은 수를 세는 자리가 모두 이 조건을 쓴다.
+ *  증류 지시문도 이런 그림은 열지 말고 넘기라고 하지만, 넘기는 판단까지 AI 가 해서 돈이 든다(2026-12-23 우리 워크스페이스: 10,766장 가운데 지식이 된 것 35장).
+ *  들어온 길이나 확장자가 적히지 않은 자료는 보낸다 — 모르는 것을 빼면 아무도 모르게 지식이 안 된다.
+ *  COALESCE(NOT …) 대신 OR 로 적는다. 칸이 비어도 참 · 거짓이 정해지고, 플래너가 남는 행을 절반으로 줄여 어림하지 않는다.
+ */
+export const distillableSql = (alias = "s"): string =>
+  `(${alias}.external_system IS DISTINCT FROM 'local' OR ${alias}.fields->>'entry' IS DISTINCT FROM '${ENTRY_GENERATED}'
+         OR COALESCE(${alias}.fields->>'ext','') <> ALL ('{${IMAGE_EXT.join(",")}}'::text[]))`;

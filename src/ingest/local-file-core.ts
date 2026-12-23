@@ -6,6 +6,7 @@
 //   root = personal:<member> | project:<id> | shared. 같은 경로 재업로드 = upsert(자료 1건 유지).
 import path from "node:path";
 import { ooxmlKindFromName } from "../connectors/ooxml.js";
+import { IMAGE_EXT } from "../v6/source-group.js";
 
 export const LOCAL_SYSTEM = "local";
 export const LOCAL_INSTANCE = "default";
@@ -63,7 +64,8 @@ const TEXT_EXT = new Set([
 ]);
 // Claude Read 가 네이티브로 읽는 것(PDF·이미지) — [BINARY] 스텁 → 증류 세션이 source_artifact 로 on-demand.
 //  HEIC 는 원본 그대로 자료가 되고, 읽을 때 source_artifact 가 JPEG 로 바꾼다(아이폰 사진이 등록조차 안 되던 자리).
-const VISION_EXT = new Set(["pdf", "png", "jpg", "jpeg", "gif", "webp", "heic", "heif"]);
+//  svg 는 글이라 위 TEXT_EXT 가 먼저 가져간다.
+const VISION_EXT = new Set(["pdf", ...IMAGE_EXT]);
 // 읽을 방법이 없는 문서 형식 — 스텁은 남기되 "fetch 해도 소용없다"를 적는다(증류 요약에 안내가 찍히게).
 //  ⚠ .hwp 는 2026-09-09 에 여기서 빠졌다(#3778) — OLE2 컨테이너를 열고 BodyText 레코드를 풀면 본문이 나온다
 //   (connectors/hwp.ts). 「읽을 방법이 없다」가 사실이 아니었던 것이지 형식이 바뀐 게 아니다.
