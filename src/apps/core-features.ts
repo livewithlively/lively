@@ -35,6 +35,7 @@ import { hybridSearchKnowledge } from "../v6/knowledge-search.js";
 import { listUnmappedKnowledge, moveKnowledgeCategory } from "../v6/knowledge-store.js";
 import { sourceKindOf } from "../v6/mirror/mirror-source.js";
 import { distillableSql, ENTRY_GENERATED } from "../v6/source-group.js";
+import { readableSources } from "../v6/source-reading.js";
 import {
   AUD_KEY_SQL, countUndistilledSources, listUndistilledSources, resolveSourceViewer, S_LIST_SEL, sourceVisSql, sourceVisWhere,
 } from "../v6/source-store.js";
@@ -62,10 +63,10 @@ export const coreFeatures = {
   audit,
   /** 도구와 REST 를 적는 틀, 부른 사람. */
   toolkit: { actorOf, restOnly, restWork, str },
-  /** 자료. sourceVisSql · sourceVisWhere 는 볼 수 있는 것만, distillableSql 은 증류에 보낼 것만 거르는 조건이고, ANNOTATION_HEAD · NOTE_HEAD 는 Zotero 자료 본문의 주석과 노트 머리글이다. */
+  /** 자료. sourceVisSql · sourceVisWhere 는 볼 수 있는 것만, distillableSql 은 증류에 보낼 것만 거르는 조건이고, readableSources 는 AI 에 줄 자료의 시각과 멘션을 읽을 수 있게 푼다. ANNOTATION_HEAD · NOTE_HEAD 는 Zotero 자료 본문의 주석과 노트 머리글이다. */
   sources: {
     ENTRY_GENERATED, sourceKindOf, S_LIST_SEL, AUD_KEY_SQL, sourceVisSql, sourceVisWhere, resolveSourceViewer, PUBLIC_VIEWER,
-    distillableSql, listUndistilledSources, countUndistilledSources, ANNOTATION_HEAD, NOTE_HEAD,
+    distillableSql, listUndistilledSources, countUndistilledSources, readableSources, ANNOTATION_HEAD, NOTE_HEAD,
     /** 자료의 원본을 바이트로. 볼 수 있는 자료인지는 부르는 쪽이 확인한다. */
     readSourceFile,
   },

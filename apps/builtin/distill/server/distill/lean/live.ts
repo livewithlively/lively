@@ -3,7 +3,7 @@
 //  ⚠ 저장하지 않는다: 이 파일이 쓰는 표는 org_distill_trial(시험 기록) 하나다. 지식 · 자료 연결 · 판정 기록(org_distiller_seen)은 읽기만 한다.
 //  모델은 워크스페이스 API 키(자격 금고 anthropic_api_key — 앱 AI 실행이 읽는 그 자리)로 부른다. 키가 없으면 접수 때 409 로 알린다.
 //  by=lively 면 이 파일의 순서를 쓰지 않고 라이블리 AI와 주고받는다(#6128 lively-ai/trial.ts) — 실제로 도는 길과 같고, 키가 필요 없다.
-import { currentTenant, derivedEnforced, getWritingFormat, hybridSearchKnowledge, isExemptKnowledge, itemsPool, knowledgeVisWhere, lintWriting, listCategories, lively, one, q, singleShot, sourceVisWhere, withTenant, workspaceAnthropicWorkspaceId, workspaceApiKey } from "../../core.js";
+import { currentTenant, derivedEnforced, getWritingFormat, hybridSearchKnowledge, isExemptKnowledge, itemsPool, knowledgeVisWhere, lintWriting, listCategories, lively, one, q, readableSources, singleShot, sourceVisWhere, withTenant, workspaceAnthropicWorkspaceId, workspaceApiKey } from "../../core.js";
 import type { Viewer } from "../../../../../../src/v6/visibility.js";
 import type { DistillerRow } from "../distiller.js";
 import { DEFAULT_EFFORT, DEFAULT_ESCALATE_MODEL, DEFAULT_MODEL, runLeanTrial, type KnowledgeDoc, type LeanDeps, type LlmCall, type LlmReply, type StyleNote } from "./run.js";
@@ -70,7 +70,7 @@ async function planOf(input: TrialStartInput, viewer: Viewer | undefined): Promi
     //  자료 id 지정 — 부른 사람이 볼 수 있는 자료만(잠긴 자료를 관리자가 시험으로 열어 보지 못하게 자료 가시성 술어를 그대로 건다).
     const params: unknown[] = [ids];
     const vis = await sourceVisWhere(viewer, params);
-    rows = await q(itemsPool, `SELECT ${INBOX_SEL} FROM source s WHERE s.id = ANY($1::int[]) AND s.lifecycle='active' AND ${vis} ORDER BY s.occurred_at NULLS LAST, s.id`, params);
+    rows = await readableSources(await q(itemsPool, `SELECT ${INBOX_SEL} FROM source s WHERE s.id = ANY($1::int[]) AND s.lifecycle='active' AND ${vis} ORDER BY s.occurred_at NULLS LAST, s.id`, params));
     const got = new Set(rows.map((r) => Number(r.id)));
     const missing = ids.filter((id) => !got.has(id));
     if (missing.length) throw lively.error(404, `자료를 찾지 못했습니다(없거나 · 지워졌거나 · 볼 수 없는 자료): ${missing.join(",")}`);
