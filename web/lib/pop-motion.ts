@@ -35,10 +35,11 @@ export function popIn(el: Popping): void {
   el.style.transition = el.style.opacity = el.style.transform = '';
 }
 
-/** 판을 떼는 자리에서 부른다 — done 이 실제로 뗀다(remove · hidden). */
-export function popOut(el: Popping, done: () => void): void {
-  if (!el.dataset.pop || via !== 'pointer' || still()) { done(); return; }
+/** 판을 떼는 자리에서 부른다 — done 이 실제로 뗀다(remove · hidden).
+ *  sheetMs — 폰에서 화면 아래로 내려가는 판의 길이(#6761). 아이폰 앱의 상단 바는 문서 밖에서 눌러 pointerdown 이 없으니 어디서 열렸는지는 묻지 않는다. */
+export function popOut(el: Popping, done: () => void, sheetMs = 0): void {
+  if (still() || (!sheetMs && (!el.dataset.pop || via !== 'pointer'))) { done(); return; }
   el.classList.add('pop-out');
   el._popDone = () => { if (!el._popT) return; window.clearTimeout(el._popT); el._popT = 0; el.classList.remove('pop-out'); done(); };
-  el._popT = window.setTimeout(el._popDone, OUT_MS + 20);
+  el._popT = window.setTimeout(el._popDone, (sheetMs || OUT_MS) + 20);
 }

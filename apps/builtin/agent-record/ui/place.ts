@@ -1,8 +1,7 @@
-// v2/agents-place.ts — 도는 실행이 어느 컴퓨터에서 도는지 보이고 바꾼다(#6706). 세션 화면의 «컴퓨터 바꾸기» 와 같은 창(node-pick) · 같은 까닭의 말(session-place)이다.
+// 도는 실행이 어느 컴퓨터에서 도는지 보이고 바꾼다(#6706). 세션 화면의 «컴퓨터 바꾸기» 와 같은 창(node-pick) · 같은 까닭의 말(session-place)이다.
 //  볼 수 있는 사람은 맡긴 사람 · 책임자 · 관리자다. 서버가 거절하면 아무것도 그리지 않는다.
-import { api, el, replaceKids, toast } from '../core.js';
-import { openNodePick } from './node-pick.js';
-import { canChangePlace, placeId, placeRows, runPlaceLine, type SessionPlace } from './session-place.js';
+import { api, canChangePlace, openNodePick, placeId, placeRows, runPlaceLine, type SessionPlace } from '@lively/shell';
+import { el, replaceKids, toast } from '@lively/ui';
 
 const LOOK_MS = 3_000;
 export function runPlace(ref: string): HTMLElement {

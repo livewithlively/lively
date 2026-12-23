@@ -12,7 +12,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { realpath, rm, statfs } from "node:fs/promises";
 import { networkInterfaces, release as osRelease } from "node:os";
 import { join } from "node:path";
-import { accountKey, failureOf, folderName, guestSize, readinessOf, reasonText, RETRY_REASONS, retryDelay, shouldStop } from "./guest-policy.mjs";
+import { accountKey, failureOf, folderName, guestSize, readinessOf, reasonText, RETRY_REASONS, retryDelay, serverHere, shouldStop } from "./guest-policy.mjs";
 import { doubtRelease, ensureDisk, ensureRelease, haveRelease, pruneReleases } from "./guest-files.mjs";
 
 const TICK_MS = 20_000, REPORT_MS = 60_000, BOOT_MS = 120_000;
@@ -126,6 +126,7 @@ export function createGuest(o) {
     const have = kept || release && settings.good && await haveRelease(files, settings.good);
     readiness = { ...readinessOf(raw, { platform, arch, release: kernel, freeDiskMb: have ? undefined : disk }), cpus: raw?.cpus ?? 0, memoryMb: raw?.memoryMb ?? 0 };
     if (readiness.state === "ready" && !release) readiness = { ...readiness, state: "unsupported", reason: "virtualization-unavailable" };
+    if (readiness.state !== "unsupported" && serverHere(account?.gateway)) readiness = { ...readiness, state: "unsupported", reason: "server-here" };
     return readiness;
   }
 
@@ -436,7 +437,7 @@ export function createGuest(o) {
     waiting = null;
     if (to?.key === account?.key) return;
     if (!force && account && (starting || (lastStatus?.sandboxes ?? 0) > 0)) { waiting = to; return; }
-    if (account && mine().node) { view = { state: "off", reason: "signed-out" }; await report(); }
+    if (account && mine().node && !mine().off) { view = { state: "off", reason: "signed-out" }; await report(); }   // 사람이 꺼 둔 것은 그대로 둔다. 잠깐 못 쓰는 것으로 바꿔 적으면 웹이 세션을 중앙으로 보낸다
     abort?.abort(); await halt();
     account = to; crashes = [];
     if (!account) return set("off", "signed-out");
@@ -463,6 +464,8 @@ export function createGuest(o) {
 
   return {
     setAccount, tick, addFolder, removeFolder, installHarness,
+    /** 준비하겠느냐는 창에 «나중에» 라고 답했다. 웹은 주소마다 기억이 따로라, 워크스페이스를 옮길 때마다 또 묻지 않게 이 컴퓨터가 기억한다. */
+    later() { settings.laterAt = now(); save(); onChange(); },
     /** 그 워크스페이스의 누군가가 이 컴퓨터를 준비해 두었나. 로그인을 확인하기 전에 묻는다. */
     preparedOn: (gateway) => Object.values(settings.accounts).some((x) => x.enabled && !x.off && x.gateway && new URL(x.gateway).origin === new URL(gateway).origin),
     /** 지금 끄면 안 되는 일을 하고 있나. */
@@ -492,7 +495,7 @@ export function createGuest(o) {
       abort?.abort(); await stopFetching(); await halt();
       //  윈도우는 방금 끝난 게스트의 파일을 잠깐 놓지 않는다.
       await rm(join(dir, "data", `${me.key}.${platform === "win32" ? "qcow2" : "img"}`), { force: true, maxRetries: 20, retryDelay: 250 });
-      delete settings.accounts[me.key];
+      delete settings.accounts[me.key]; settings.laterAt = now();   // 방금 지운 사람에게 다시 준비하겠느냐고 묻지 않는다
       if (!Object.values(settings.accounts).some((x) => x.enabled)) { await pruneReleases(files, []); delete settings.good; kept = false; }
       save();
       if (node) await api("DELETE", `/api/ui/nodes/${node}`, undefined, me).catch((e) => log(`노드 지우기: ${e.message}`));
@@ -526,7 +529,7 @@ export function createGuest(o) {
     /** 화면에 보일 값. 파일 경로와 토큰은 넣지 않는다. */
     state() {
       const a = mine();
-      return { state: view.state, reason: view.reason, text: reasonText(view.reason), percent: view.percent ?? null, enabled: wanted(), prepared: !!a?.enabled, lan: !!a?.lan, sessions: lastStatus?.sandboxes ?? 0,
+      return { laterAt: settings.laterAt ?? null, state: view.state, reason: view.reason, text: reasonText(view.reason), percent: view.percent ?? null, enabled: wanted(), prepared: !!a?.enabled, lan: !!a?.lan, sessions: lastStatus?.sandboxes ?? 0,
         bytes: kept ? 0 : release?.bytes ?? 0, notices: release ? new URL("NOTICES.txt", release.base).href : null, node: a?.node ?? null, size: readiness ? guestSize(readiness) : null,
         folders: (a?.folders ?? []).map((f) => ({ id: f.id, name: f.name, write: f.write, ok: phase !== "running" || shares.get(f.id)?.ok !== false, reason: shares.get(f.id)?.reason ?? null })),
         harnesses: (release?.harnesses ?? []).map((h) => ({ id: h.id, name: h.name, vendor: h.vendor, bytes: h.bytes, version: h.version, wanted: !!a?.harnesses.includes(h.id), installing: installing.has(h.id), installed: phase === "running" ? installed(h.id) : !!a?.tools?.ids.includes(h.id) })) };

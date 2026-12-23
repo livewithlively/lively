@@ -1,4 +1,4 @@
-// lib/agents-git.ts — 「에이전트」 설정의 «코드 저장소 자격»(#6666) 에서 쓰는 셈과 글. 화면은 v2/agents-git.ts.
+// git-model.ts — 「에이전트」 설정의 «코드 저장소 자격»(#6666) 에서 쓰는 셈과 글. 화면은 git.ts.
 export type GitKind = 'ssh' | 'https';
 export interface GitCred { host: string; kind: GitKind; label?: string | null; username?: string | null; ssh_public_key?: string | null; created_by?: string | null; created_at?: string | null; /** 실행에 마지막으로 실린 때 */ last_used_at?: string | null }
 
