@@ -72,11 +72,11 @@ const hashChanged = (): void => {
   draw(mounted.host, h, mounted.env);
 };
 /** 칸에 앱빌더를 세운다. route — 이 칸의 주소. */
-export function openBuilder(host: HTMLElement, route: () => string, env: BuilderEnv): { again(): void; close(): void } {
+export function openBuilder(host: HTMLElement, route: () => string, env: BuilderEnv): { again(asked: boolean): void; close(): void } {
   const here = (): string => (parseBuilderHash(location.hash) ? location.hash : route());
   draw(host, here(), env);
   return {
-    again: () => { if (mounted?.host !== host || lastDrawn !== here()) draw(host, here(), env); },
+    again: (asked) => { if (asked || mounted?.host !== host || lastDrawn !== here()) draw(host, here(), env); },
     close: () => {
       const v = views.get(host);
       //  앱 만들기(폴링 · 대화)를 거둔다. 나가는 길이라 «목록으로 돌아가기»(onClose) · 주소 고치기(onSee)는 하지 않는다 — 탭을 닫을 땐 주소가 아직 여기다.

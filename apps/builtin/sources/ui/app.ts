@@ -231,7 +231,7 @@ const keyDown = (e: KeyboardEvent): void => {
 };
 
 /** 칸에 자료 화면을 세운다. route — 이 칸의 주소. 듣개는 마지막에 선 칸의 것 한 벌만 둔다. */
-export function openSources(host: HTMLElement, route: () => string): { again(): void; close(): void } {
+export function openSources(host: HTMLElement, route: () => string): { again(asked: boolean): void; close(): void } {
   const here = (): string => (location.hash.startsWith('#/sources') ? location.hash : route());
   //  듣개는 다시 열 때도 건다 — 같은 앱의 다른 창이 닫히며 뗐을 수 있다. 같은 함수라 두 번 걸리지 않는다.
   const open = (): void => {
@@ -244,7 +244,7 @@ export function openSources(host: HTMLElement, route: () => string): { again(): 
   };
   open();
   return {
-    again: () => { if (mounted !== host || lastDrawn !== here()) open(); },
+    again: (asked) => { if (asked || mounted !== host || lastDrawn !== here()) open(); },
     close: () => {
       if (mounted && mounted !== host) return;
       mounted = null; view = null;

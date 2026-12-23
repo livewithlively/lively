@@ -15,7 +15,7 @@
 //  U6 ① 에서 설명을 고침 — 「이 내용으로 다시 기획」 눌림 · 기록에 남음 · ③ 에 다녀와도 그대로
 //  U7 ② 다시 가기(카드 그대로) — 「다음 →」 만 · 카드를 고치면 「바꾼 기획대로 다시 만들기」   U8 「앱빌더」 를 누르면 닫힌다(앱빌더 첫 화면으로)
 //  U9 새 앱 ① — 머리줄 「새 앱」 → 이름을 치면 그 이름 · 누를 칸 없음   U10 이어 열기 · 다시 열 실제 화면 없음 — onSee(세션, null)
-//  U11 ③ 앱 화면을 보다 새로고침 — 돌아갈 주소가 «보는 중» 주소(see=app)    U16 떠났다 돌아오기 · 닫은 뒤의 주소  W 페이지 예외 없음 · 기록이 실제로 쓰였다
+//  U11 ③ 앱 화면을 보다 새로고침 — 돌아갈 주소가 «보는 중» 주소(see=app)    U16 떠났다 돌아오기 · 닫은 뒤의 주소    U17 같은 창에서 다시 열면 새로 읽는다  W 페이지 예외 없음 · 기록이 실제로 쓰였다
 //
 // fail-first: `SRC_ROOT=<다른 트리>` 로 그 트리의 web/ · public/styles 를 물린다(이 변경 전 origin/main 에서 U1~U11 이 빨갛다).
 import { execFileSync } from "node:child_process";
@@ -223,10 +223,21 @@ async function PAGE_MAIN() {
   R.u16.again = { hash: location.hash, start: !!h8.querySelector(".v2-studio-start") };
   //  탭을 닫을 때는 주소가 아직 앱빌더다 — 그래도 목록으로 보내지 않고, 닫힌 뒤의 주소 변화는 듣지 않는다
   routes.length = 0;
-  two.close(); h8.replaceChildren();
+  two.close();
+  R.u16.shutAt = location.hash;
+  h8.replaceChildren();
   location.hash = "#/builder";
   await sleep(300);
   R.u16.shut = { hash: location.hash, routes: routes.slice(), drawn: h8.childElementCount };
+  window.__step = "U17";
+  // U17 — 셸이 같은 창에서 다시 열면 목록을 새로 읽고, 세션의 새 판만 왔으면 그대로 둔다
+  const real = window.fetch; let reads = 0;
+  window.fetch = (u, i) => { if (/\/api\/ui\/apps(\?|$)/.test(String(u && u.url ? u.url : u))) reads++; return real(u, i); };
+  const three = St.openBuilder(fresh(), () => "#/builder", env);
+  await sleep(500); reads = 0;
+  three.again(false); await sleep(300); R.u17 = { polled: reads };
+  three.again(true); await sleep(300); R.u17.asked = reads > 0;
+  three.close(); h8.replaceChildren(); window.fetch = real;
   window.__step = "U11";
   // U11 — ③ 앱 화면을 보다 새로고침
   St.markReviewOpen({ sid: "box-s1", appId: "notes", view: "app", route: "#/i/inst-1" });
@@ -283,7 +294,9 @@ same(R.u15 && R.u15.back && [R.u15.back.btn, R.u15.back.hash, R.u15.back.routes.
 same(R.u11, "#/builder/s/box-s1?see=app", "U11 ③ 앱 화면을 보다 새로고침 — «보는 중» 주소로 돌아간다(다시 여는 동안 앱빌더 사이드바가 서지 않게)");
 same(R.u16 && [R.u16.open, R.u16.left], [true, { hash: "#/guide", routes: [] }], "U16 「새 앱」 을 적다가 다른 앱으로 떠나면 주소를 건드리지 않는다");
 same(R.u16 && R.u16.again, { hash: "#/builder/new", start: true }, "U16 곧바로 돌아오면 「새 앱」 화면이 그대로 선다(떠난 화면이 뒤늦게 닫지 않는다)");
+same(R.u16 && R.u16.shutAt, "#/builder/new", "U16 탭을 닫을 때 주소를 목록으로 바꾸지 않는다");
 same(R.u16 && R.u16.shut, { hash: "#/builder", routes: [], drawn: 0 }, "U16 탭을 닫은 뒤에는 주소가 바뀌어도 그리지 않는다");
+same(R.u17, { polled: 0, asked: true }, "U17 셸이 다시 열면 앱 목록을 새로 읽고, 새 판만 온 것이면 읽지 않는다");
 same(R.errors, [], "W  페이지 예외 없음");
 
 console.log(`\n#4632 앱빌더 단계 바 · 머리줄: ${pass} passed${fail ? `, ${fail} FAILED` : ""}`);
