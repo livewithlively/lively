@@ -367,9 +367,10 @@ await policyWorld("distill_lively", async ({ W1, W2, chk, inW, own, sql }) => {
     await wipe(); await lane("a", { by: "lively" }); await source("a"); play({ next: "error", code: "x", fault: "source", message: "거절된 까닭" }); await go(); assert.match((await tasks())[0].error, /거절된 까닭/, "열린 자료면 까닭을 적는다");
   });
   await step("G6 걸음의 답이 쉬라고 한 시각까지는 새로 내지 않는다", async () => {
-    await wipe(); await lane("a", { by: "lively" }); const s = await source("a"), off = (min) => ({ next: "wait", reason: "off", until: min === null ? null : new Date(Date.now() + min * 60_000).toISOString(), message: "잠시 쉽니다" });
-    play(off(30)); await go(); assert.deepEqual(await waiting(s), [s]); cloud.seen = []; const rest = await go(); assert.deepEqual([rest.rows.length, cloud.seen.length], [0, 0]); assert.match(rest.summary.skipped, /잠시 쉽니다/); assert.deepEqual([(await tool("org_distill_by_get")).use.state, (await tool("org_distill_by_get")).workspace], ["blocked", null]);
-    await sql(W1, `UPDATE org_distill_setting SET rest_until = now() - interval '1 second'`); play(off(600)); await go(); assert.equal(cloud.seen.length, 1, "그 시각이 지나면 다시 낸다"); assert.equal((await sql(W1, `SELECT 1 FROM org_distill_setting WHERE rest_until < now() + interval '61 minutes'`)).length, 1, "길어도 한 시간이다");
+    await wipe(); await lane("a", { by: "lively" }); const s = await source("a"), off = (min) => ({ next: "wait", reason: "off", until: min === null ? null : new Date(Date.now() + min * 60_000).toISOString(), message: "잠시 쉽니다." });
+    play(off(30)); await go(); assert.deepEqual(await waiting(s), [s]); cloud.seen = []; const rest = await go(); assert.deepEqual([rest.rows.length, cloud.seen.length], [0, 0]); assert.match(rest.summary.skipped, /잠시 쉽니다\. 다른/); assert.deepEqual([(await tool("org_distill_by_get")).use.state, (await tool("org_distill_by_get")).workspace], ["blocked", null]);
+    await tool("org_distill_by_set", { by: "lively" }); await go(); assert.equal(cloud.seen.length, 1, "사람이 다시 고르면 곧바로 해 본다"); assert.equal((await go()).rows.length, 0);
+    await sql(W1, `UPDATE org_distill_setting SET distill_by = NULL, rest_until = now() - interval '1 second'`); play(off(600)); await go(); assert.equal(cloud.seen.length, 1, "그 시각이 지나면 다시 낸다"); assert.equal((await sql(W1, `SELECT 1 FROM org_distill_setting WHERE rest_until < now() + interval '61 minutes'`)).length, 1, "길어도 한 시간이다");
     await sql(W1, `DELETE FROM org_distill_setting`); play(off(null)); await go(); await go(); assert.equal(cloud.seen.length, 2, "시각이 없으면 창구 1의 답만 본다");
   });
   await step("★ G7 검토를 거치는 고침은 끊겼다 이어도 제안이 하나다", async () => {
