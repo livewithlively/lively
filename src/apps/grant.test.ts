@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import test from "node:test";
-import { toolMatchesGlob, toolAllowed, resolveGrant } from "./grant.js";
+import { grantGap, needsRegrant, toolMatchesGlob, toolAllowed, resolveGrant } from "./grant.js";
 import { parseAppManifest } from "./manifest.js";
 
 function mani(perms: Record<string, unknown>): ReturnType<typeof parseAppManifest> {
@@ -22,6 +22,13 @@ test("접미 글롭 ext__slack__*", () => {
 test("중간 글롭 + 대소문자 무시", () => {
   assert.ok(toolMatchesGlob("ext__*__send", "ext__slack__send"));
   assert.ok(toolMatchesGlob("KNOWLEDGE_*", "knowledge_search"));
+});
+
+test("동의 없이 갖는 도구는 «다시 동의» 의 까닭이 되지 않는다 (#6705)", () => {
+  // 앱이 선언에 session_resources 를 더해도 전에 동의한 사람의 앱 실행이 멈추지 않는다. 다른 도구는 종전대로 센다.
+  const declared = { scopes: [], tools: ["session_resources", "knowledge_get"] };
+  assert.deepEqual(grantGap({ scopes: [], tools: [] }, declared, ["memory"]).tools, ["knowledge_get"]);
+  assert.deepEqual(["session_resources", "knowledge_get"].map((t) => needsRegrant([], declared.tools, t)), [false, true]);
 });
 
 test("글롭 특수문자 이스케이프(정규식 인젝션 방지) — * 포함 글롭에서 '.' 는 리터럴", () => {
