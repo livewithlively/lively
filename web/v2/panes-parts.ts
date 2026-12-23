@@ -2070,7 +2070,8 @@ function appsPart(ctx: PartCtx): Part {
   const list = async (): Promise<void> => {
     root.replaceChildren(el('p', { class: 'pn-fine', text: '불러오는 중…' }));
     // ai-session은 OS의 기본 새 작업/세션 진입이 이미 정본이다. 설치 앱 목록에 중복 런처로 노출하지 않는다.
-    const apps = (await listSessionApps()).filter((a) => a.id !== 'ai-session');
+    //  분류체계 빌트인은 위키의 「분류 편집」 화면이다(#6689) — 여기 서면 화면 대신 앱 세션이 열린다.
+    const apps = (await listSessionApps()).filter((a) => a.id !== 'ai-session' && !(a.system && a.id === 'taxonomy'));
     if (ctx.dead()) return;
     if (!apps.length) {
       root.replaceChildren(el('div', { class: 'pn-empty' },

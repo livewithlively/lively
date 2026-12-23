@@ -27,7 +27,7 @@ export interface WikiCardPlan {
 export const WIKI_SINGLE_KEY = 'cats';
 export const WIKI_LOOSE_KEY = 'g:*none';
 export const WIKI_LOOSE_NAME = '묶음을 정해 주세요';
-export const WIKI_LOOSE_HINT = '아직 묶음이 없는 분류입니다 — 리브가 자료를 읽고 넣거나, 분류체계 화면에서 정할 수 있습니다.';
+export const WIKI_LOOSE_HINT = '아직 묶음이 없는 분류입니다 — 리브가 자료를 읽고 넣거나, 분류 편집에서 정할 수 있습니다.';
 
 export function planWikiCards(input: {
   cats: WikiCardCat[];

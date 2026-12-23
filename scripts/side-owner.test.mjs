@@ -24,10 +24,10 @@ check(bad.length === 0, "A1 홈 · 세션 · 프로젝트는 구역 목록(구�
 //   종전엔 지난 세션 · 휴지통이 구역 발치 도크가 여는 화면이라 구역 목록(대개 홈)이 그대로 섰다.
 bad = all([["archive"], ["trash"], ["connect"], ["passwords"]], "none");
 check(bad.length === 0, "A2 지난 세션 · 휴지통 · 외부 앱 연결은 앱 — 사이드바 없음(구역 목록이 남지 않는다)", bad);
-bad = all([["app:terminal"], ["app:projects2"], ["app:knowledge"]], "section");
-check(bad.length === 0, "A3 구역과 같은 문(세션 목록 · 프로젝트 · 위키 화면)은 구역 목록", bad);
-check(O.sideOwnerOf("sources") === "sources" && O.sideOwnerOf("taxonomy") === "taxonomy" && O.sideOwnerOf("app:sessions") === "sessions" && O.sideOwnerOf("builder") === "builder",
-  "A4 자료 · 분류체계 · 세션 이력 · 앱빌더는 제 사이드바", ["sources", "taxonomy", "app:sessions", "builder"].map((k) => O.sideOwnerOf(k)));
+bad = all([["app:terminal"], ["app:projects2"], ["app:knowledge"], ["taxonomy"]], "section");
+check(bad.length === 0, "A3 구역과 같은 문(세션 목록 · 프로젝트 · 위키 화면 · 위키의 분류 편집 #6689)은 구역 목록", bad);
+check(O.sideOwnerOf("sources") === "sources" && O.sideOwnerOf("app:sessions") === "sessions" && O.sideOwnerOf("builder") === "builder",
+  "A4 자료 · 세션 이력 · 앱빌더는 제 사이드바", ["sources", "app:sessions", "builder"].map((k) => O.sideOwnerOf(k)));
 bad = all([["liv"], ["inbox"], ["connect"], ["learn"], ["app:context"], ["app:system"], ["app:dashboard"], ["app:learn"], ["app:zzz"]], "none");
 check(bad.length === 0, "A5 리브 · 확인할 것 · 외부 앱 연결 · 사용 가이드 · 맥락 관리 · 설정 · 대시보드 · 모르는 앱은 사이드바 없음(그 자리까지 앱)", bad);
 bad = all([["app:", "i"], ["app:", "full"]], "none");
@@ -42,6 +42,7 @@ check(O.sideOwnerOf("") === "section" && O.sideOwnerOf("", "i") === "none", "A9 
 const sh = (ak, mem) => O.sectionShown(ak, mem);
 check(sh("app:knowledge", "home") === "wiki" && sh("app:projects2", "wiki") === "proj" && sh("app:terminal", "proj") === "sess",
   "B1 구역과 같은 문은 그 구역 — 다른 구역을 기억하고 있어도", [sh("app:knowledge", "home"), sh("app:projects2", "wiki"), sh("app:terminal", "proj")]);
+check(["home", "sess", "proj", "wiki"].every((m) => sh("taxonomy", m) === "wiki"), "B1b 분류 편집에선 무엇을 기억하고 있어도 위키 목록(#6689)", sh("taxonomy", "home"));
 check(sh("s:x", "wiki") === "home" && sh("home", "wiki") === "home" && sh("p:3", "wiki") === "home",
   "B2 세션이 사는 화면에 위키를 기억하고 있으면 홈", [sh("s:x", "wiki"), sh("home", "wiki"), sh("p:3", "wiki")]);
 check(sh("s:x", "proj") === "proj" && sh("s:x", "sess") === "sess" && sh("home", "home") === "home",
@@ -68,7 +69,7 @@ check(sh("builder", "wiki") === "wiki" && sh("", "sess") === "sess", "B5 앱 화
       automation: "none", previews: "none",   // #6702 자동화 · 미리보기 — 화면 가득(관리 화면의 패널 하나)
       agile: "none",   // #5975 애자일 — 화면 가득(계획 · 스크럼 · 회고를 제 화면 안의 탭으로 오간다)
       passwords: "none",   // #5918 암호 관리 — 화면 가득(칸 · 기록 · 기기를 제 화면 안의 보기로 오간다)
-      taxonomy: "taxonomy", sources: "sources", f: "sources", builder: "builder",
+      taxonomy: "section", sources: "sources", f: "sources", builder: "builder",
     };
     const unknown = Object.keys(SHELL_SURFACES).filter((k) => !(k in EXPECT));
     check(unknown.length === 0, "C1 화면 대장의 모든 첫 칸에 사이드바 주인이 정해져 있다(새 화면은 여기서 고른다)", unknown);

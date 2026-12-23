@@ -1642,7 +1642,7 @@ function titleFor(route: string): { title: string; noAside: boolean; state?: str
     const pn = pm ? projectPath(Number(pm[1]))?.name : '';
     return { title: pn || (fp ? fp.split('/').pop()! : shareRootLabel(q.get('root') || 'shared')), noAside: true };
   }
-  if (p === 'taxonomy') return { title: '분류체계', noAside: true };
+  if (p === 'taxonomy') return { title: '분류 편집', noAside: true };   // #6689 위키의 한 화면
   if (p === 'agents') { const name = appScreenTitle('agent-record', route); return { title: name ?? '에이전트', noAside: true, provisional: !name }; }   // #5827
   if (p === 'agile') { const name = appScreenTitle('agile', route); return { title: name ?? '애자일', noAside: true, provisional: !name }; }   // #5975 · #6639
   if (p === 'builder') { const name = appScreenTitle('builder', route); return { title: name ?? '앱빌더', noAside: true, provisional: !name }; }   // #4632
@@ -2021,11 +2021,11 @@ async function renderRoute(tab: ShellTab): Promise<void> {
       // #4233 분류체계 앱. builtin(project=global·single). 자료와 같은 규칙: 주소가 정본, 인스턴스는 뒤에서 멱등 확보.
       //  `#/taxonomy` = 전체 지도 · `#/taxonomy?view=fix` = 손볼 것 · `#/taxonomy/<id>` = 분류 하나.
       markActive('taxonomy');
-      noteAppUse('taxonomy');
-      drawSide();              // 앱 소유 사이드바. 들어온 즉시 사이드바 칸이 분류체계의 것으로 바뀐다
+      noteAppUse('knowledge');   // #6689 분류 편집은 위키의 한 화면 — 연 앱은 위키다
+      drawSide();              // 들어온 즉시 위키 사이드바가 분류 편집의 줄로 바뀐다
       tab.aside.replaceChildren();
       void openAppScreen(tab.center, 'taxonomy', shellFor(tab), () => seq === tab.seq);
-      void ensureSingletonAppInstance('taxonomy', '분류체계')
+      void ensureSingletonAppInstance('taxonomy', '분류 편집')
         .then((inst) => { if (inst && seq === tab.seq) setTabAppInstance(tab, inst.id, inst.app_id); })
         .catch(() => { /* 앱이 아직 안 깔린 게이트웨이. 무회귀 */ });
     } else if (page === 'agents') {

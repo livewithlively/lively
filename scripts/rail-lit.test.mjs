@@ -30,10 +30,10 @@ const code = (src) => src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^[ \t]*\/\/.
 
 // ───────────────────────── A. 잣대 — 어느 칸이 켜지나
 const LINKS = ["liv"];
-const APPS = ["dashboard", "sources", "taxonomy", "context", "sessions", "learn"];   // 레일에 설 수 있는 앱(구역과 같은 문·숨긴 앱 제외)
+const APPS = ["dashboard", "sources", "context", "sessions", "learn"];   // 레일에 설 수 있는 앱(구역과 같은 문·숨긴 앱 제외)
 const lit = (ak, sec = "home", apps = APPS) => railLitKey(ak, sec, LINKS, apps);
 
-check(lit("taxonomy") === "taxonomy", "E1 ★★ 홈 구역에서 분류체계(native 앱)를 열면 분류체계만 켜진다", lit("taxonomy"));
+check(lit("sources") === "sources", "E1 ★★ 홈 구역에서 자료(native 앱)를 열면 자료만 켜진다(신고 때는 분류체계였다 — #6689 로 앱 목록에서 빠졌다)", lit("sources"));
 check(lit("app:context") === "context", "E2 ★★ 액자 앱(수집 · 증류, 'app:context')도 앱만 켜진다", lit("app:context"));
 check(lit("sources", "wiki") === "sources", "E3 위키 구역에서 연 자료도 자료만", lit("sources", "wiki"));
 check(lit("liv", "proj") === "liv", "E4 리브는 그대로 리브만", lit("liv", "proj"));
@@ -43,11 +43,12 @@ check(lit("p:12", "proj") === "proj", "E7 프로젝트 화면은 프로젝트 �
 check(lit("app:projects2", "proj") === "proj", "E8 구역과 같은 문(프로젝트 보드)은 앱이 아니라 구역이 켜진다", lit("app:projects2", "proj"));
 check(lit("app:system") === "home", "E9 숨긴 앱(설정)은 레일에 칸이 없으니 구역이 남는다", lit("app:system"));
 check(lit("app:") === "home" && lit("") === "home", "E10 빈 키는 구역으로", `${lit("app:")} / ${lit("")}`);
-check(lit("taxonomy", "home", []) === "home", "E11 앱 목록이 비면 구역으로", lit("taxonomy", "home", []));
+check(lit("sources", "home", []) === "home", "E11 앱 목록이 비면 구역으로", lit("sources", "home", []));
 //  #4632(원준 2026-10-17 «사이드바 내용까지가 하나의 앱이야») — 사이드바 주인(lib/side-owner)을 주면, 구역 목록이 아닌 화면에서 구역 칸을 켜지 않는다.
 const litO = (ak, owner, sec = "home") => railLitKey(ak, sec, LINKS, APPS, owner);
 check(litO("app:system", "none") === "" && litO("inbox", "none") === "" && litO("app:", "none") === "", "E12 ★ 레일에 칸이 없는 앱(설정 · 확인할 것 · 앱 인스턴스)에선 아무 칸도 안 켠다 — 「홈」 이 켜져 «홈에 있다» 로 읽히던 것", [litO("app:system", "none"), litO("inbox", "none")]);
-check(litO("taxonomy", "taxonomy") === "taxonomy" && litO("liv", "none") === "liv" && litO("app:learn", "none") === "learn", "E13 레일에 칸이 있는 앱 · 갈 곳은 그대로 그 칸", [litO("taxonomy", "taxonomy"), litO("app:learn", "none")]);
+check(litO("sources", "sources") === "sources" && litO("liv", "none") === "liv" && litO("app:learn", "none") === "learn", "E13 레일에 칸이 있는 앱 · 갈 곳은 그대로 그 칸", [litO("sources", "sources"), litO("app:learn", "none")]);
+check(litO("taxonomy", "section", "wiki") === "wiki", "E15 분류 편집은 위키의 화면이라 위키 칸이 켜진다(#6689)", litO("taxonomy", "section", "wiki"));
 check(litO("s:abc", "section") === "home" && litO("app:projects2", "section", "proj") === "proj" && litO("app:system", undefined) === "home", "E14 구역 목록 화면은 구역 · 주인을 안 주면 종전 그대로", [litO("s:abc", "section"), litO("app:system", undefined)]);
 
 // ───────────────────────── B. 배선 — 레일·구역 드롭다운이 이 잣대 하나를 쓴다
