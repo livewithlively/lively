@@ -1,7 +1,7 @@
-// v2/agents-atoms.ts — 「에이전트」 앱의 화면 조각(판 · 점 · 이름표 · 단추 하나를 보내는 일). agents.ts 와 agents-access.ts 가 함께 쓴다.
-import { api, el, personDisplayName, state, toast } from '../core.js';
-import { icon } from './icons.js';
-import { actorLabel, dayLabel as day } from '../lib/agents-model.js';
+// atoms.ts — 「에이전트」 앱의 화면 조각(판 · 점 · 이름표 · 단추 하나를 보내는 일). app.ts 와 access.ts 가 함께 쓴다.
+import { api, personDisplayName, state } from '@lively/shell';
+import { el, icon, toast } from '@lively/ui';
+import { actorLabel, dayLabel as day } from './model.js';
 
 export const meId = (): string => String((state.me as { userId?: string } | null)?.userId ?? '');
 export const who = (id: string | null | undefined): string => actorLabel(id, (x) => personDisplayName(x) || x);

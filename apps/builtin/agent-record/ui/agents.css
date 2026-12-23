@@ -1,4 +1,4 @@
-/* ══ 40-agents.css — 「에이전트」 앱(#5827 · web/v2/agents.ts) ══
+/* ══ agents.css — 「에이전트」 앱(#5827 · app.ts) ══
    3판 «잉크와 민트»(39-ds3.css)의 토큰만 쓴다 — 회색 종이 위 흰 판, 실선 대신 얕은 그림자, 주 행동만 잉크, 민트는 살아 있는 것, 색은 상태 점과 아이콘 타일에만.
    판은 정해진 칸에만 놓는다: 너비 1/3 · 2/3 · 전체, 높이 228 · 352 · 476(104 줄 + 20 간격). 넘치는 내용은 판 안에서 스크롤한다.
    글자는 무게 셋(500 · 600 · 700), 크기는 넷(12.5 · 14 · 15 · 숫자 28)만 쓴다 — 작은 글자를 여러 단으로 쌓지 않는다. */
@@ -210,7 +210,9 @@ button.ag-li:hover, a.ag-li:hover { background: var(--d3-sunken); }
 .ag-seg { display: inline-flex; align-self: flex-start; gap: 2px; padding: 3px; border-radius: 10px; background: var(--d3-fill); }
 .ag-seg > button { height: 30px; padding: 0 12px; border: 0; border-radius: 7px; background: none; font: inherit; font-size: 14px; font-weight: 600; color: var(--d3-ink-3); cursor: pointer; }
 .ag-seg > button:hover { color: var(--d3-ink); }
-.ag-seg > button.on { background: var(--d3-surface); box-shadow: var(--d3-shadow-1); color: var(--d3-ink); }
+/* 바탕은 폰의 미끄러지는 표시(50-mobile.css .lv-selection-motion)에 진다 — 그 규칙보다 뒤에 실려 :where 로 낮춘다 */
+.ag-seg > button:where(.on) { background: var(--d3-surface); }
+.ag-seg > button.on { box-shadow: var(--d3-shadow-1); color: var(--d3-ink); }
 .ag-pre { white-space: pre-wrap; }
 .ag-code { margin: 0; padding: 12px 14px; border-radius: var(--d3-r2); background: var(--d3-sunken); font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace); font-size: 12.5px; line-height: 1.55; color: var(--d3-ink-2); white-space: pre-wrap; overflow-wrap: anywhere; }
 .ag-judge > .ag-list { margin: 0 -8px; }

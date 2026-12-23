@@ -57,7 +57,6 @@ import { PINNED_GROUP, PRIORITY_GROUP, QUIET_RANK, dayGroup, pruneHolds, stepRow
 import { renderSessAll } from './sess-all-screen.js';   // #4158 [AI 세션] 전체 목록
 import { renderFileView } from '../filepage.js';   // #4672 자료 보기 — 파일 링크(#/f?root=&path=) 하나를 자료 앱의 한 화면으로(클래식과 같은 코드)
 import { shareRootLabel } from '../lib/sharelink.js';
-import { renderAgentsApp } from './agents.js';   // #5827 에이전트 앱
 import { isBuilderProjectName, isBuilderSession, isTrySessionRow } from '../lib/builder-flow.js';   // #4632 — 앱빌더 프로젝트 · 앱빌딩 세션 판정(순수)
 import { appScreenSide, appScreenTitle, leaveAppScreen, onAppScreenReady, openAppScreen, tellAppScreen, warmAppScreens, type ShellGives } from '../app-ui.js';   // #6759 앱 폴더의 화면
 import { renderWikiMain } from './wiki-main.js';   // #4233 [위키] 본문 목록(사이드 피크 · 우측 사이드바에 고정)
@@ -1681,7 +1680,7 @@ function titleFor(route: string): { title: string; noAside: boolean; state?: str
     return { title: pn || (fp ? fp.split('/').pop()! : shareRootLabel(q.get('root') || 'shared')), noAside: true };
   }
   if (p === 'taxonomy') return { title: '분류체계', noAside: true };
-  if (p === 'agents') return { title: segs[1] === 'inbox' ? '판정함' : '에이전트', noAside: true };   // #5827
+  if (p === 'agents') { const name = appScreenTitle('agent-record', route); return { title: name ?? '에이전트', noAside: true, provisional: !name }; }   // #5827
   if (p === 'agile') { const name = appScreenTitle('agile', route); return { title: name ?? '애자일', noAside: true, provisional: !name }; }   // #5975 · #6639
   if (p === 'builder') { const name = appScreenTitle('builder', route); return { title: name ?? '앱빌더', noAside: true, provisional: !name }; }   // #4632
   //  #4179 사용 가이드. 문서를 보고 있으면 그 문서의 제목이 이름이다(홈 목록에서 무엇을 읽던 창인지 보인다).
@@ -1987,7 +1986,7 @@ async function renderRoute(tab: ShellTab): Promise<void> {
 
   // 한 탭에는 한 AppInstance 화면만 산다. 같은 탭이 다른 route로 이동하면 이전 iframe/브리지를 먼저 정리한다.
   if (tab.appView) { tab.appView.destroy(); tab.appView = null; }
-  leaveAppScreen(tab.center, page);
+  leaveAppScreen(tab.center, page === 'agents' ? 'agent-record' : page);   // 에이전트만 주소의 이름과 앱의 id 가 다르다
   if (page !== 's' && page !== 'i') clearTabAppInstance(tab);
 
   // 활성 표시 키는 화면 대장(shell-surfaces)이 정한다 — 새 화면을 만들면 대장을 거치게 되고,
@@ -2071,8 +2070,7 @@ async function renderRoute(tab: ShellTab): Promise<void> {
           .then((inst) => { if (inst && seq === tab.seq) setTabAppInstance(tab, inst.id, inst.app_id); })
           .catch(() => { /* 앱이 아직 안 깔린 게이트웨이. 화면은 그대로 선다 */ });
       }
-      await renderAgentsApp(tab.center, segs, params);
-      if (seq !== tab.seq) return;
+      void openAppScreen(tab.center, 'agent-record', shellFor(tab), () => seq === tab.seq);
     } else if (page === 'agile') {
       // #5975 애자일 앱. builtin(project=global·single). 주소가 정본: `#/agile` 계획 · `#/agile/scrum` 스크럼 · `#/agile/retro` 회고.
       //  이 앱을 쓰지 않는 워크스페이스(기본)에 주소로 들어왔으면 화면이 «켜져 있지 않다» 고만 말한다.

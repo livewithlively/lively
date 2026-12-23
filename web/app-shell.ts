@@ -7,6 +7,9 @@ export type { AutoRun } from './context-runs.js';
 export { stageJobCard } from './context-stage-job.js';   // 단계 공용 「언제 도나」 카드(#1618)
 export { applyDesktopUpdate, desktopUpdateState } from './desktop-update.js';
 export { declaresServer } from './lib/app-screen.js';
+export {
+  accountName, ACCOUNTS, type AccountsView, assignNote, BRAND, countText, type Provider, runAccountText, troubleText,
+} from './lib/ai-account-pane-view.js';
 export { loadPeopleAvatars, onPeopleChanged, peopleFaces, personDisplayName, personFace } from './lib/avatar.js';
 export {
   BUILDER_PROJECT_NAME, builderRoute, builderSeeRoute, builderSessionLabel, builderSessionName, builderSessionWhat, builderSideKey, builderTabTitle, type BuilderWhere, draftStageShort,

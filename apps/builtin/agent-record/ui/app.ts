@@ -1,4 +1,4 @@
-// v2/agents.ts — 「에이전트」 앱(#5827). 사업 목표를 맡은 에이전트를 한자리에서 본다: 무엇을 향해 일하나 · 무엇을 정했고 무엇이 나왔나 · 어떻게 나아지나.
+// app.ts — 「에이전트」 앱(#5827). 사업 목표를 맡은 에이전트를 한자리에서 본다: 무엇을 향해 일하나 · 무엇을 정했고 무엇이 나왔나 · 어떻게 나아지나.
 //  재료는 에이전트 기록의 읽기(GET /api/ui/record/…) 한 번씩이다. 이 화면에서 사람이 하는 일 —
 //  판정(변경안의 승인 · 반려 · 과정 평가 · 질문의 답 · 검토의 확정 · 계산법의 확인), 에이전트의 설정(역할 · 일하는 방식 · 손발 · 리듬),
 //  피드백, 지금 깨우기, 새 에이전트 만들기. 설정은 저장하면 다음 실행부터 먹는다 — 앱 판을 올리지 않는다(#5827 대표 결정 2026-12-01).
@@ -9,26 +9,24 @@
 //   · `#/agents/<key>`           한 에이전트 — «지금» 띠 + 여섯 탭(`?tab=`): 개요 · 목표 · 행동 · 성과 · 성장 · 설정
 //                                `?d=<결정>` · `?b=<믿음>` 은 오른쪽 서랍으로 연다
 //   · `#/agents/inbox`           판정함 — 내가 정할 권한 요청 · 판정할 변경안 · 사후 검증 · 내게 온 질문 · 확정할 검토 · 확인할 계산법. 맨 아래에 지금 열려 있는 허용(거두기)
-//  권한 요청 · 허용 · 실행 계정 · 받는 것의 칸은 agents-access.ts 에 있다(#6666).
+//  권한 요청 · 허용 · 실행 계정 · 받는 것의 칸은 access.ts 에 있다(#6666).
 //  디자인은 3판 «잉크와 민트»(39-ds3.css)다 — 회색 종이 위 흰 판, 주 행동만 잉크, 민트는 살아 있는 것, 색은 상태 점과 아이콘 타일에만. 화면의 말은 적게.
-//  셈과 말(달성률 · 추이선 · 예상과 결과 한 줄 · 무엇이 내 차례인가)은 lib/agents-model.ts 에 두어 화면 없이 잰다(scripts/agents-app.test.mjs).
-import { api, el, featureOn, hasScope, personDisplayName, personFace, replaceKids, state, sv, toast } from '../core.js';
-import { confirmDialog } from '../ui-primitives.js';
-import { icon } from './icons.js';
-import { cardHead, chip, dot, empty, errText, head, lab, meId, sel, send, tile, who } from './agents-atoms.js';
-import { josa } from '../lib/agents-access.js';
-import { runAccountText } from '../lib/ai-account-pane-view.js';
-import { handsTile } from './agents-hands.js';
-import { runTile } from './agents-run.js';
-import { gitTile } from './agents-git.js';
-import { accessCard, accountTile, assetsTile, grantList, grantsTile, loadAccess, personalUseTile } from './agents-access.js';
+//  셈과 말(달성률 · 추이선 · 예상과 결과 한 줄 · 무엇이 내 차례인가)은 model.ts 에 두어 화면 없이 잰다(scripts/agents-app.test.mjs).
+import { api, featureOn, hasScope, personDisplayName, personFace, runAccountText, state } from '@lively/shell';
+import { confirmDialog, el, icon, replaceKids, sv, toast } from '@lively/ui';
+import { cardHead, chip, dot, empty, errText, head, lab, meId, sel, send, tile, who } from './atoms.js';
+import { josa } from './access-model.js';
+import { handsTile } from './hands.js';
+import { runTile } from './run.js';
+import { gitTile } from './git.js';
+import { accessCard, accountTile, assetsTile, grantList, grantsTile, loadAccess, personalUseTile } from './access.js';
 import {
   AREA_LABEL, CLOSED_LABEL, CLOSE_AS_LABEL, CONFIDENCE_CHOICES, CRON_PRESETS, DECISION_STATUS, DUE_LABEL, PROCESS_LABEL, RUN_STATUS, STAGE_LABEL, STANCE_LABEL, TIER_LABEL, WEIGHT_LABEL,
   attainment, beliefRows, changeDays, changeTitle, cronLabel, dayLabel as day, decisionOpen, decisionTone, defChangeAt, fmtVal, goalTree, guardrailOk, guardsOf, leadPrediction,
   measureCaption, mineFor, newAgentKey, nextRoutineKey, outcomeText, predictionText, primaryOf, rowOutcome, runCost, runTone, sparkPath, sparkY, specPatch, stageTone, turnLabel, whenLabel,
   type Measure, type Prediction, type Routine, type SpecLike, exposureLines, requestersNorm,
   type Requester, type ExposureLike,
-} from '../lib/agents-model.js';
+} from './model.js';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type J = any;   // 읽기 응답 — 꼴은 서버(v6/record/tools-read)가 정한다
@@ -544,7 +542,7 @@ function tabGrowth(o: J, openB: (id: number) => void): HTMLElement {
 
 // ── 설정 ────────────────────────────────────────────────────────────────────────────────────────
 //  역할 · 일하는 방식 · 손발 · 리듬 · 책임자 · 단계 · 돌리는 앱. 저장은 에이전트 정의 하나(POST /api/ui/record/agents/define · apply) —
-//  책임자 · 관리자면 바로 반영, 아니면 책임자의 판정을 기다린다. 바뀐 칸만 보낸다(lib/agents-model.specPatch).
+//  책임자 · 관리자면 바로 반영, 아니면 책임자의 판정을 기다린다. 바뀐 칸만 보낸다(model.ts specPatch).
 /** 리듬 한 줄 — 켜고 끄기 · 이름 · 때(고르기 쉬운 때 또는 직접) · 할 일 · 지금 상태(다음 때 · 지난번). r 을 그 자리에서 고친다. */
 function routineEditor(r: Routine, status: J | null, onChange: () => void, onRemove: () => void): HTMLElement {
   const on = el('input', { type: 'checkbox', class: 'ag-sw', 'aria-label': '켜기' }) as HTMLInputElement;
@@ -989,3 +987,5 @@ export async function renderAgentsApp(center: HTMLElement, segs: string[], param
   //  서랍이 열려 있으면 초점을 서랍에 둔다 — Esc 가 바로 닫고, 화면 낭독기가 서랍부터 읽는다(붙은 뒤라야 초점이 간다).
   (page.querySelector('.ag-drawer') as HTMLElement | null)?.focus({ preventScroll: true });
 }
+/** 셸이 그 칸을 다른 화면에 내주거나 창을 닫았다 — 아직 오는 응답과 다시 그리기를 버린다. */
+export function leaveAgents(center: HTMLElement): void { if (shellCenter === center) { shellCenter = null; seq++; } }

@@ -5,12 +5,13 @@ import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { buildSync } from "esbuild";
+import { LIVELY_NAMES } from "./app-ui-load.mjs";
 import { dumpDom, findChrome, readOut } from "./headless-chrome.mjs";
 
 const ROOT = path.resolve(import.meta.dirname, ".."), chrome = findChrome();
 if (!chrome) { console.log("skip  크롬을 못 찾아 건너뜁니다(CHROME_BIN 으로 지정)"); process.exit(0); }
-const CSS = ["01-base.css", "03-components.css", "39-ds3.css", "40-agents.css", "40-v2.css", "90-dark.css"].map((f) => path.join(ROOT, "public/styles", f));
-const bundle = buildSync({ stdin: { contents: "import { renderAgentsApp } from './web/v2/agents.ts'; import { state } from './web/core.ts'; export { renderAgentsApp, state };", resolveDir: ROOT, loader: "ts" }, bundle: true, format: "iife", globalName: "AG", write: false, platform: "browser", target: "es2020", logLevel: "silent" }).outputFiles[0].text;
+const CSS = ["01-base.css", "03-components.css", "39-ds3.css", "40-v2.css", "../../apps/builtin/agent-record/ui/agents.css", "90-dark.css"].map((f) => path.join(ROOT, "public/styles", f));
+const bundle = buildSync({ stdin: { contents: "import { renderAgentsApp } from './apps/builtin/agent-record/ui/app.ts'; import { state } from './web/core.ts'; export { renderAgentsApp, state };", resolveDir: ROOT, loader: "ts" }, bundle: true, alias: LIVELY_NAMES, format: "iife", globalName: "AG", write: false, platform: "browser", target: "es2020", logLevel: "silent" }).outputFiles[0].text;
 
 function PAGE_SETUP() {
   window.J = (o, status) => new Response(JSON.stringify(o), { status: status || 200, headers: { "content-type": "application/json" } });
@@ -40,7 +41,6 @@ function PAGE_SETUP() {
     }
     return J({});
   };
-  AG.state.me = { userId: "me", name: "원준", role: "admin", scopes: ["admin"], agent_record: true };
   window.sleep = (ms) => new Promise((z) => setTimeout(z, ms)); window.txt = (e) => (e ? e.textContent.replace(/\s+/g, " ").trim() : null);
   window.$$ = (s, r) => [...(r || document).querySelectorAll(s)]; window.byText = (t, r) => $$("button", r).find((b) => txt(b) === t);
   window.tile = (h) => $$(".ag-tile").find((x) => txt(x.querySelector("h3")) === h);
@@ -76,7 +76,8 @@ async function PAGE_MAIN() {
   document.getElementById("out").textContent = JSON.stringify(R) + "ENDRESULT";
 }
 const links = CSS.map((f) => `<link rel="stylesheet" href="${path.basename(f)}">`).join("");
-const html = (main) => `<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">${links}<body><pre id=out hidden></pre><div id=toasts></div><main id=app></main><script>window.addEventListener("error",(e)=>{const o=document.getElementById("out");if(!o.textContent)o.textContent=JSON.stringify({pageError:e.message+" "+((e.error&&e.error.stack)||"").slice(0,300)})+"ENDRESULT"})</script><script>${bundle.replace(/<\/script/g, "<\\/script")}</script><script>(${PAGE_SETUP})()</script><script>${main}</script>`;
+//  가짜 서버를 먼저 세운다 — 셸 코드는 실리자마자 사람 명부를 읽는다.
+const html = (main) => `<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">${links}<body><pre id=out hidden></pre><div id=toasts></div><main id=app></main><script>window.addEventListener("error",(e)=>{const o=document.getElementById("out");if(!o.textContent)o.textContent=JSON.stringify({pageError:e.message+" "+((e.error&&e.error.stack)||"").slice(0,300)})+"ENDRESULT"})</script><script>(${PAGE_SETUP})()</script><script>${bundle.replace(/<\/script/g, "<\\/script")}</script><script>AG.state.me = { userId: "me", name: "원준", role: "admin", scopes: ["admin"], agent_record: true };${main}</script>`;
 if (process.env.SHOT) {
   mkdirSync(process.env.SHOT, { recursive: true });
   for (const f of CSS) writeFileSync(path.join(process.env.SHOT, path.basename(f)), readFileSync(f));
