@@ -230,7 +230,8 @@ export async function requireCreatableNode(requesterId: string, nodeId: string):
   // #1849 — 새 세션을 못 여는 것도 같은 뿌리다(실측: 사용자는 "세션도 안 열림"으로 겪었다).
   //  왜 오프라인인지 추정이 서면 함께 말한다 — 이 자리가 사용자가 실제로 막히는 지점이다.
   //  #6707 — 격리 실행 환경은 쓰지 않으면 꺼 둔다. 그 기기의 앱에 깨워 달라고 하고 붙을 때까지 기다린다.
-  if (await ensureGuestAwake(n)) return;
+  //  #6745 — 거기서 여는 세션도 중앙에 해 둔 AI 로그인을 쓴다. 토큰이 끝나 가면 여기서 새로 받아 둔다.
+  if (await ensureGuestAwake(n)) { await (await import("../ai-accounts/guest-login.js")).guestLogins().then((g) => g.beforeSession(n.id, n.owner_member)); return; }
   if (!nodeOnline(nodeId)) {
     const extra = await nodeOfflineNote(nodeId).catch(() => null);
     throw new HttpError(409, "노드가 오프라인입니다(에이전트 연결 대기)" + (extra ? `\n\n${extra}` : ""));
@@ -391,6 +392,7 @@ export async function launchSession(user: LivelyUser, input: CreateInput, opts: 
       // injectFirstPrompt(send-keys)를 부르면 사람의 지시가 zsh/PowerShell 명령이 된다(#3982).
       const { deliverPrompt } = await import("./deliver-prompt.js");
       await deliverPrompt(session.id, plan.deferredPrompt, {
+        createdNodeSession: session,
         owner: me, nodeId, firstPromptTrustOk: autoTrustWorkspace({ projectId: input.projectId, subpath: input.subpath, rootKey: input.rootKey, kind: input.kind }),
       }).catch((e) => logger.warn({ id: session.id, err: (e as Error)?.message }, "노드 첫 지시 전송 실패 — 세션은 살아 있습니다"));
     }

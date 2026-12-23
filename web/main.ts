@@ -10,7 +10,8 @@ import { classicHandoff, openRouteMsg } from './lib/open-route.js';
 import { $view, TOKEN_KEY, api, apiUrl, el, errorNote, hideGate, loadPeopleAvatars, logout, markSecretInput, navOn, personName, profileAvatar, showGate, state } from './core.js';
 import { claimLocalOwner } from './lib/local-owner.js';   // #2460 — 이 브라우저의 기억은 누구 것인가(사람 축)
 import { watchStaleShell } from './gen-watch.js';   // #1841 — 앱 창이 낡은 판을 영영 들고 있던 것
-import { isDistillerDetailPath, renderContext } from './context.js';   // #1419 T6 맥락 관리 — 수집·증류·분류·관리 파이프라인
+import { renderContext } from './context.js';   // #1419 T6 맥락 관리 — 수집·증류·분류·관리 파이프라인
+import { isDistillerDetailPath } from './lib/distiller-path.js';
 import { renderCategories } from './categories.js';   // 클래식 단독 화면의 분류체계 전체 페이지(#4233. 새 셸에서는 앱)
 import { openTaxonomyApp } from './taxonomy-link.js';
 import { renderWiki, renderWikiTrash } from './wiki.js';   // #764 WIKI 탭 전면 재구축(사이드바 유지)
@@ -247,7 +248,7 @@ async function route() {
       //  라우트를 세분화해 CSS 가 그 페이지에서만 캡을 풀게 한다 — 목록은 종전 본문 컬럼 그대로여야
       //  탭을 오갈 때 폭이 출렁이지 않는다(projects2 가 상세/보드를 가르는 것과 같은 수법).
       //  ⚠ 세그먼트 3개짜리 URL 이 전부 증류기 상세는 아니다(#1584 — #/context/knowledge/ingest-policy 는
-      //   증류 단계의 한 화면이다). 판정은 화면 표를 가진 context.ts 한 곳에서만 한다.
+      //   증류 단계의 한 화면이다). 판정은 lib/distiller-path.ts 한 곳에서만 한다.
       if (isDistillerDetailPath(segs[1], segs[2])) document.body.dataset.route = 'context-distiller';
       await renderContext(view!, segs[1] || null, segs[2] || null);
     } else if (page === 'knowledge') {

@@ -7,7 +7,7 @@
 //   원준 2026-09-27 «뱃지는 너무 약함 … 모든 곳에서 다 공통으로 통용되는 언어» · 2026-09-28 «1안으로 구현하자».
 //  ⚠ 채운 이름표는 디자인 가이드의 «채운 컬러 필 금지»의 예외다 — 리브 표시에만 쓴다(결정: 원준 2026-09-28).
 //  무엇이 리브 것인지의 판정은 부르는 쪽이 한다(수집기 isLivMade · 증류기 isLivMadeDistiller). 셈과 문구는 lib/liv-mark.ts.
-import { el, sv } from './core.js';
+import { el, sv } from './lib/dom.js';
 import { LIV_MARK_TEXT, livSummary, livSummaryParts, livSummaryText } from './lib/liv-mark.js';
 
 /** 리브가 세팅한 행 · 카드에 붙는 클래스. */

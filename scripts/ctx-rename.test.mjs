@@ -196,13 +196,14 @@ function titlesOf(src, name) {
   return out;
 }
 {
-  const col = titlesOf(read("web/context-collectors.ts"), "context-collectors.ts"), dis = titlesOf(read("web/distillers.ts"), "distillers.ts");
+  const col = titlesOf(read("web/context-collectors.ts"), "context-collectors.ts"), dis = titlesOf(read("apps/builtin/distill/ui/distillers.ts"), "distillers.ts");
   ok(col.length === 1 && col[0].title === "CTX_TAB.sources" && dis.length === 1 && dis[0].title === "CTX_TAB.distill",
     "H1 수집기 설정 · 증류기 설정 화면 제목이 탭 이름을 읽는다", `수집기 화면: ${col.map((t) => t.title).join(", ")} / 증류기 화면: ${dis.map((t) => t.title).join(", ")}`);
   const OLD_TABS = ["현황", "수집기", "증류기", "점검", "AI 전달"];
   const bad = [];
-  for (const f of readdirSync(join(root, "web")).filter((n) => /^(context.*|distill.*|admin-injection|review)\.ts$/.test(n))) {
-    for (const t of titlesOf(read("web/" + f), f)) if (t.literal != null && OLD_TABS.includes(t.literal.trim())) bad.push(`  web/${f}:${t.line}  ${JSON.stringify(t.literal)}`);
+  const screens = [...readdirSync(join(root, "web")).filter((n) => /^(context.*|admin-injection|review)\.ts$/.test(n)).map((n) => "web/" + n), ...readdirSync(join(root, "apps/builtin/distill/ui/")).filter((n) => n.endsWith(".ts")).map((n) => "apps/builtin/distill/ui/" + n)];
+  for (const f of screens) {
+    for (const t of titlesOf(read(f), f)) if (t.literal != null && OLD_TABS.includes(t.literal.trim())) bad.push(`  ${f}:${t.line}  ${JSON.stringify(t.literal)}`);
   }
   ok(bad.length === 0, "H2 어느 화면 제목도 옛 탭 이름을 글자로 적지 않는다", bad.join("\n"));
   ok(/수집기 /.test(col[0]?.count || "") && /개/.test(col[0]?.count || "") && /증류기 /.test(dis[0]?.count || "") && /개/.test(dis[0]?.count || ""),
@@ -264,7 +265,7 @@ const webFound = listOf(webFiles);
 ok(webFound.length === 0, `R1 web/ 화면 글에 옛 이름 0건(지금 ${webFound.length}건)`, webFound.join("\n"));
 
 //  사람에게 닿는 서버 글. 로그 · 주석 · 시험 · 자동 생성물(default-content.ts 의 스킬 본문)은 대상이 아니다.
-const SERVER = ["src/scheduler/registry.ts", "src/org/delivery/onboarding.ts", "src/org/manage/run-manager.ts", "src/capabilities/delivery/pipeline.ts", "src/capabilities/delivery/runtime-config.ts",
+const SERVER = ["src/scheduler/registry.ts", "src/org/delivery/onboarding.ts", "apps/builtin/distill/server/manage/run-manager.ts", "src/capabilities/delivery/pipeline.ts", "src/capabilities/delivery/runtime-config.ts",
   "deploy/bootstrap-baseline.mjs"];   // 새 조직에 심는 기본 주입문(사람이 [AI 주입기 설정]에서 본다)
 const srvFound = listOf(SERVER.map((p) => join(root, p)));
 ok(srvFound.length === 0, `R2 사람에게 닿는 서버 글에 옛 이름 0건(지금 ${srvFound.length}건)`, srvFound.join("\n"));

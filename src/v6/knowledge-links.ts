@@ -348,7 +348,7 @@ export async function linkKnowledgeSource(
 
 /** #1631 중복 증류 알림 — 이 자료에서 이미 다른 지식이 나왔으면 그 문장(아니면 null). knowledge_save(derived_from)도 쓴다. viewer 는 derivedPeersOf 머리말. */
 export async function derivedDupNote(sourceId: number, name: string, viewer: Viewer | undefined): Promise<string | null> {
-  const { checkDerivedDup } = await import("../org/distill/derived-dup.js");
+  const { checkDerivedDup } = await import("./derived-dup.js");
   const notice = checkDerivedDup(await derivedPeersOf(sourceId, viewer), name);
   if (!notice.duplicate) return null;
   logger.warn({ name, sourceId, siblings: notice.siblings }, "[distill] 한 자료에서 지식이 여러 개 파생됐다 — 중복일 수 있다(#1631)");

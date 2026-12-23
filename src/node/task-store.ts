@@ -1,4 +1,5 @@
 // 위탁 태스크 스토어(P2 #869) — org_task CRUD + 리소스-적합 노드 매칭(순수 함수, 테스트 대상).
+import type { TaskRules } from "./task-rules.js";
 import { itemsPool } from "../db/client.js";
 import { nodeSupportsAction, type NodeResources } from "./protocol.js";
 import { redactTaskResult, redactTaskText } from "./task-secrets.js";   // #4422 저장 직전 가림
@@ -12,6 +13,8 @@ export interface DelegateTask {
   needs_docker: boolean; node_pref: string | null; env_lease: boolean;
   /** #4012 T3 — 실행 프로필('context' = 기본 제공 맥락 잡). 없으면 종전 위탁. 구 스키마 행은 undefined 다. */
   exec_profile?: string | null;
+  /** #6744 — 이 위탁의 판에 거는 규칙(task-rules.ts 의 TaskRules). 없으면 NULL. */
+  run_rules?: unknown;
   status: DelegateStatus; node_id: string | null; session_id: string | null; task_dir: string | null;
   attempt: number; max_attempts: number; timeout_sec: number;
   node_lost_at: string | null; result: Record<string, unknown> | null; error: string | null;
@@ -28,11 +31,13 @@ export async function createTask(input: {
   needsDocker?: boolean; nodePref?: string | null; timeoutSec?: number; maxAttempts?: number;
   // #4012 T3 — 실행 프로필('context'). 비우면 컬럼을 안 쓴다(harness 와 같은 규율 — 구 호출자 SQL 무변경).
   execProfile?: string | null;
+  // #6744 — 이 위탁의 판에 거는 규칙(task-rules.ts). 비우면 컬럼을 안 쓴다. 게이트웨이 코드만 싣는다 — 사용자 입력을 여기로 넘기지 않는다.
+  runRules?: TaskRules | null;
 }): Promise<DelegateTask> {
   const harness = (input.harness ?? "").trim();   // 빈 값은 컬럼을 아예 안 써서 DB DEFAULT 가 살아 있게 한다
   const execProfile = (input.execProfile ?? "").trim();
-  const extraCols = [...(harness ? ["harness"] : []), ...(execProfile ? ["exec_profile"] : [])];
-  const extraVals = [...(harness ? [harness] : []), ...(execProfile ? [execProfile] : [])];
+  const extraCols = [...(harness ? ["harness"] : []), ...(execProfile ? ["exec_profile"] : []), ...(input.runRules ? ["run_rules"] : [])];
+  const extraVals = [...(harness ? [harness] : []), ...(execProfile ? [execProfile] : []), ...(input.runRules ? [JSON.stringify(input.runRules)] : [])];
   const r = await itemsPool.query(
     `INSERT INTO org_task(requester, requester_session, prompt, subpath, repo, git_ref, flags, need_cpu, need_ram_mb, need_disk_mb,
                           needs_docker, node_pref, timeout_sec, max_attempts${extraCols.map((c) => `, ${c}`).join("")})

@@ -24,7 +24,7 @@ await t("E12 팀 구조는 관리 권한 아래에서만 만든다 · 합류 판
   assert.match(APPLY, /const admin = isAdmin\(user\);/, "권한을 서버 신원으로 안 잰다");
   const guard = APPLY.indexOf("if (admin) {");
   assert.ok(guard > 0, "팀 구조 블록이 관리 권한 가드 아래에 없다");
-  for (const k of ["createCategory(", "ensureLocalFilesDistiller(", "applyLaneSkeleton(", "seedCategoryGroups("]) {
+  for (const k of ["createCategory(", 'emitToApps("welcome.categories"', "seedCategoryGroups("]) {
     const at = APPLY.indexOf(k);
     assert.ok(at > guard, `${k} 가 권한 가드 밖에 있다`);
   }
@@ -268,7 +268,7 @@ await t("P5 배선 — 띠 시작·이어 보기 · 리브 즉시 판정 · 리�
   const LIV = code(readFileSync(new URL("./liv.js", import.meta.url).pathname.replace("/dist/", "/src/").replace(/\.js$/, ".ts"), "utf8"));
   assert.match(LIV, /if \(uploadDone && profile\.welcome\?\.flow === "files"\) \{\s*void import\("\.\.\/\.\.\/org\/liv\/second-turn-sweep\.js"\)\.then\(\(\{ kickLivSecondTurn \}\) => kickLivSecondTurn\(\)\)/,
     "★ «다 올렸다» 를 받고도 리브가 정비 주기를 기다린다");
-  const DIS = code(readFileSync(new URL("../../scheduler/actions/distill.js", import.meta.url).pathname.replace("/dist/", "/src/").replace(/\.js$/, ".ts"), "utf8"));
+  const DIS = code(readFileSync(new URL("../../../apps/builtin/distill/server/jobs/distill.ts", import.meta.url), "utf8"));
   const pick = DIS.slice(DIS.indexOf("async function pickDistillerBatch("));
   const hold = pick.indexOf("await onboardingHoldsDistill()");
   assert.ok(hold > 0 && hold < pick.indexOf("listDistillers"), "★ 리브가 규칙을 세우기 전에 기본 증류가 올린 파일을 먼저 집는다");
@@ -282,7 +282,12 @@ await t("P6 못 읽음 ≠ 끝 — 서버는 0 으로 접지 않고, 화면은 �
   const setupFn = WELCOME.slice(WELCOME.indexOf("export async function welcomeSetup("));
   assert.ok(setupFn.length > 200, "welcomeSetup 을 못 찾았다 — 검사가 헛돈다");
   assert.doesNotMatch(setupFn.slice(0, 1500), /\.catch\(\(\) => (0|null)\)/, "★ 남은 수·자격 조회 실패를 0·null 로 접는다 — 띠가 «정리했어요» 를 말하고 감시를 멈춘다");
-  assert.match(setupFn, /d\.match_kinds\.includes\("local_file"\)/, "올린 파일을 안 받는 정리(슬랙 등)가 비었다고 «끝» 이라 한다");
+  assert.match(setupFn, /askApp\("distill\.filesBacklog", null\)/, "남은 수를 증류 앱 한 자리(filesBacklog)에서 안 센다");
+  const OVERVIEW = code(readFileSync(new URL("../../../apps/builtin/distill/server/distill/overview.ts", import.meta.url), "utf8"));
+  const leftFn = OVERVIEW.slice(OVERVIEW.indexOf("export async function filesBacklog("));
+  assert.ok(leftFn.length > 200 && leftFn.length < 1500, "filesBacklog 을 못 찾았다 — 검사가 헛돈다");
+  assert.doesNotMatch(leftFn, /catch/, "★ 남은 수를 못 센 것을 삼킨다 — 0 은 «끝» 이라는 뜻이다");
+  assert.match(leftFn, /d\.match_kinds\.includes\("local_file"\)/, "올린 파일을 안 받는 정리(슬랙 등)가 비었다고 «끝» 이라 한다");
   assert.match(WELCOME, /paths: \["\/api\/ui\/me\/welcome\/setup"\]/, "가벼운 단계 조회 라우트가 없다 — 띠가 무거운 현황 조회를 몇 시간 폴링한다");
   const SW = code(SW_RAW);
   const tick = SW.slice(SW.indexOf("async function tick("), SW.indexOf("const poke ="));
