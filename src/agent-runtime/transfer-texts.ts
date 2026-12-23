@@ -1,0 +1,70 @@
+// #6704. 자리를 옮긴 세션에 넣는 안내. 하네스가 읽는 글이라 사실과 할 일만 적는다.
+import { samePlace, type Transfer } from "./turn-transfer.js";
+
+const at=(ms:number)=>new Intl.DateTimeFormat("ko-KR",{timeZone:"Asia/Seoul",month:"long",day:"numeric",hour:"2-digit",minute:"2-digit",second:"2-digit",hour12:false}).format(new Date(ms));
+
+/** 겹친 파일을 따로 두는 폴더. 윈도우에서도 쓸 수 있는 이름이다. 같은 이동을 다시 해도 같고, 한꺼번에 이어받는 다른 세션과는 다르다. */
+export const asideFolder=(m:Pick<Transfer,"id"|"created">)=>"이어받은 파일 "+new Date(m.created+9*3600_000).toISOString().slice(0,16).replace("T"," ").replace(":",".")+" "+m.id.slice(0,4);
+// 하네스를 새로 띄우므로 셸도 새로 뜬다. 앞에서 cd 한 폴더를 그대로 믿으면 엉뚱한 자리에 쓴다.
+const SHELL="셸은 작업 폴더의 맨 위에서 새로 시작합니다.";
+export interface Aside { folder:string; count:number; files:string[]; /** 저장소마다 새로 만든 가지. 원래 저장소에서 바로 보이는 것만 있다. */ branches?:Record<string,string|null>; /** 앞서 따로 둔 자리에 이어서 놓은 것 */ at?:Record<string,string> }
+
+// 합쳤는지는 따로 둔 것이 없어졌는지로 안다(folder-versions.ts). 남아 있으면 다음에 옮길 때 다시 겹친 것으로 본다. 저장소는 가지를 병합해도
+// 커밋하지 않은 수정이 오지 않는다. 그대로 지우면 아무 데도 남지 않으므로, 남은 수정이 있으면 지우지 않는 명령을 알려 준다.
+function asideText(a:Aside,to:string):string {
+  const repo=(f:string)=>f.endsWith("/"), branch=(f:string)=>a.branches?.[f.slice(0,-1)], repos=a.files.filter(repo);
+  const item=(f:string)=>`- ${f} → \`${a.at?.[f] ?? a.folder+"/"+f.replace(/\/$/,"")}\``+(!repo(f) ? "" : branch(f) ? ` (저장소. 커밋은 \`${branch(f)}\` 가지에 있습니다)` : " (저장소. 커밋은 `git fetch <그 폴더>`로 가져옵니다)");
+  return `\n\n${to}에서도 고친 ${a.count}개는 그곳의 것을 그대로 두고, 이 대화에서 고친 것을 따로 두었습니다. 견주어 합친 다음 따로 둔 것을 지우고 사용자에게 알려 주세요. `+
+    `남아 있으면 아직 합치지 않은 것으로 봅니다.\n`+a.files.map(item).join("\n")+(a.count>a.files.length ? "\n- …" : "")+
+    (!repos.length ? "" : `\n저장소의 커밋하지 않은 수정과 새 파일은 따로 둔 폴더에만 있습니다. 가지를 병합해도 오지 않으니 \`git status\`로 확인해 함께 옮기세요. `+
+      `지울 때는 \`git worktree remove <폴더>\`를 쓰세요. 남은 수정이 있으면 지워지지 않습니다.${repos.every(branch) ? "" : " 가지가 적혀 있지 않은 저장소는 이 명령으로 지울 수 없으니, 남은 것이 없는지 확인하고 폴더를 지우세요."}`);
+}
+
+/** 등록 실행이 새 자리에서 파일을 받은 뒤 첫 말에 붙인다. 겹친 것은 받은 다음에야 안다. */
+export const asideSay=(a:Aside)=>"[라이블리] "+asideText(a,"이 컴퓨터").trim();
+const CANNOT_SAVE:Readonly<Record<string,string>>={"root-repo":"작업 폴더 자체가 git 저장소입니다. 저장소를 하위 폴더로 옮기면 됩니다","git-operation":"병합이나 리베이스를 하던 저장소가 있습니다",
+  "too-large":"폴더가 너무 큽니다","too-many-files":"파일이 너무 많습니다","no-git":"이 컴퓨터에 git이 없습니다"};
+/** 떠나려고 멈췄지만 옮기지 못한 실행. why는 작업 폴더를 저장하지 못한 까닭이다. */
+export const stayedText=(why?:{code:string;path?:string})=>"[라이블리] 다른 컴퓨터로 옮기지 못해 지금 자리에서 이어 갑니다"+
+  (why ? `(작업 폴더를 저장하지 못했습니다: ${CANNOT_SAVE[why.code] ?? why.code}${why.path ? ", "+why.path : ""})` : "")+`. ${SHELL} 하던 일을 이어서 진행하세요. 여기서 할 수 없는 일이면 무엇이 필요한지 알려 주세요.`;
+/** 에이전트에 정해 둔 컴퓨터가 꺼져 있어 처음부터 중앙에서 한다. */
+export const awayText=(node:string)=>`[라이블리] 이 일을 하기로 정해 둔 컴퓨터(${node})가 꺼져 있어 중앙 컴퓨터에서 합니다. 그 컴퓨터에만 있는 폴더나 로그인해 둔 브라우저는 여기서 쓸 수 없습니다. 그것이 필요한 일만 남겨 두고, 무엇 때문에 그 컴퓨터를 켜야 하는지 알려 주세요.`;
+/** 등록 실행을 옮긴 뒤의 첫 말. 사람이 고른 것이어도 하던 일을 멈추고 옮겼으므로 이어서 하라고 말한다. */
+export const movedRunText=(m:Transfer,p:{from:string;to:string})=>movedText({...m,request:{...m.request,chosen:undefined}},p)!;
+
+/** 계획한 이동. 사람이 쉬는 세션을 옮긴 것이면 할 일이 없으므로 말을 넣지 않는다. 겹친 파일을 따로 두었으면 합칠 일이 있다. */
+export function movedText(m:Transfer,p:{from:string;to:string;aside?:Aside|null}):string|null {
+  if (m.request.chosen) return p.aside ? `[라이블리] 실행하는 컴퓨터를 옮겼습니다(${p.from} → ${p.to}). 같은 대화입니다.${asideText(p.aside,p.to)}` : null;
+  if (m.request.respec) return `[라이블리] 요청한 사양으로 ${p.to}에서 다시 열었습니다. 같은 대화입니다. ${SHELL} 이어서 할 일: ${m.request.remaining}`;
+  if (samePlace(m.from.place,m.to.place)) return `[라이블리] ${m.redirected ? "요청한 자리나 사양으로 열지 못해 " : ""}${p.to}에서 원래 사양으로 다시 열었습니다. 같은 대화입니다. ${SHELL} 이어서 할 일: ${m.request.remaining}`;
+  return `[라이블리] 실행하는 컴퓨터를 옮겼습니다(${p.from} → ${p.to}). 같은 대화이고 작업 폴더의 확정한 변경도 함께 왔습니다. `+
+    `${SHELL} 앞 컴퓨터의 절대 경로는 이 컴퓨터에 없을 수 있습니다. 무시 파일(node_modules, .env 등)은 옮기지 않았습니다.${p.aside ? asideText(p.aside,p.to) : ""}\n\n이어서 할 일: ${m.request.remaining}`;
+}
+
+/** 끊긴 자리에서 이어받은 경우. 확정 뒤의 일은 알 수 없으므로 되풀이하기 전에 확인하게 한다. */
+export function recoveredText(p:{from:string;to:string;at:number;replay:number;dropped?:number;effects:readonly {label:string;done:boolean;asked?:boolean}[];aside?:Aside|null}):string {
+  return `[라이블리] ${p.from}의 연결이 끊겨 ${p.to}에서 이어갑니다. 대화와 파일은 ${at(p.at)}에 확정한 상태입니다. ${SHELL}\n`+
+    `그 뒤에 ${p.from}에서 한 일은 여기에 없습니다. 거기서 백그라운드로 돌리던 작업과 예약도 이어지지 않으니, 필요하면 어디까지 됐는지 확인하고 여기서 다시 시작하세요.`+
+    (p.effects.length ? `\n\n끊기기 전에 시작한 바깥 동작입니다. 같은 일을 다시 하기 전에 결과가 이미 있는지 확인하세요. 확인할 방법이 없으면 하지 말고 사용자에게 알려 주세요.\n`+
+      p.effects.map(e=>`- ${e.label} (${e.done?"끝남":e.asked?"승인을 기다리던 중":"끝났는지 모름"})`).join("\n") :
+      " 보낸 메시지나 올린 커밋처럼 바깥에 이미 반영됐을 수 있는 일은 다시 하기 전에 결과를 확인하세요.")+
+    (p.aside ? asideText(p.aside,p.to) : "")+
+    (p.dropped ? "\n\n끊기기 전에 사용자가 멈춘 요청이 있습니다. 여기에는 전하지 않았으니 다시 하지 마세요." : "")+
+    (p.dropped && !p.replay ? "" : p.replay ? "\n\n이어서 전하는 말은 끊기기 전에 받았지만 처리 결과를 확인하지 못한 요청입니다." : "\n\n끊기기 전에 하던 일이 있으면 위 기록을 보고 이어서 진행하세요.");
+}
+
+// ── 고를 수 없는 까닭 ── 세션과 등록 실행이 같은 말을 쓴다.
+export const CENTRAL_LOGIN="중앙 컴퓨터에 AI 로그인이 없어 이어갈 수 없어요. 내 프로필의 «AI 계정 연결»에서 로그인한 뒤 다시 눌러 주세요.";
+const CANNOT:Readonly<Record<string,string>>={
+  here:"이미 그 컴퓨터에서 돌고 있어요", offline:"그 컴퓨터가 꺼져 있어요", connecting:"그 컴퓨터가 막 연결됐어요. 잠시 뒤 다시 해 주세요",
+  update:"그 컴퓨터의 라이블리 앱을 업데이트해 주세요", harness:"그 컴퓨터에 이 대화의 AI가 없어요", login:"그 컴퓨터에서 AI에 로그인해 주세요",
+  "harness-unsupported":"이 AI의 대화는 아직 컴퓨터를 바꿀 수 없어요", cpus:"그 컴퓨터의 CPU가 부족해요", memory:"그 컴퓨터의 메모리가 부족해요",
+  "no-seat":"중앙 컴퓨터에서는 에이전트를 돌릴 수 없어요", compute:"이번 주 컴퓨팅 크레딧을 다 써서 중앙 컴퓨터에서 이어갈 수 없어요",
+};
+export const cannotPick=(why:string|null|undefined,central:boolean)=>central && why==="login" ? CENTRAL_LOGIN : CANNOT[why ?? ""] ?? "그 컴퓨터로는 바꿀 수 없어요";
+const REFUSED:Readonly<Record<string,string>>={
+  unsupported:"이 서버에서는 컴퓨터를 바꿀 수 없어요", unavailable:"지금은 컴퓨터를 바꿀 수 없어요. 잠시 뒤 다시 해 주세요",
+  "already-here":CANNOT.here!, "already-planned":"이미 다른 컴퓨터로 바꾸고 있어요. 먼저 취소해 주세요",
+};
+export const moveRefused=(status:string)=>REFUSED[status] ?? "컴퓨터를 바꿀 수 없어요";
+export const TOO_LATE="이미 바꾸기 시작해 취소할 수 없어요. 끝난 뒤 다시 바꿔 주세요";

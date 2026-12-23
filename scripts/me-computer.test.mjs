@@ -737,7 +737,7 @@ async function PAGE_MAIN() {
   for (const cb of subs.settings) { cb({ section: "profile" }); cb(null); cb({ section: "computer" }); }
   R.d10.cb = settingsCb; R.d10.offIsFn = typeof off === "function";
 
-  // G1 — 격리 실행(#6707) 칸의 자리. 쓰던 AI 도구가 없고 쓸 수 있는 컴퓨터에서만 맨 앞이다
+  // G1 — 격리 실행(#6707) 칸의 자리. 앱과 웹에서 여는 세션의 기본 자리라, 쓸 수 있는 컴퓨터면 맨 앞이다
   const keepState = state; const guestAt = async (g, tools) => {
     const raw = { available: true, state: "needs-consent", reason: "not-enabled", enabled: false, bytes: 9e8, harnesses: [{ id: "claude", name: "Claude Code", vendor: "Anthropic", bytes: 1 }], folders: [], ...g };
     window.livelyDesktop = { ...keepBridge, guest: { state: async () => raw, onChange: () => () => {}, enable: async () => ({ ok: true }) } };
@@ -766,8 +766,8 @@ t("D1 ★ 다리가 없으면 다룰 수 없다고 본다 · 있으면 처음 �
   assert.equal(R.d1.stateCalls, 1);
   assert.match(R.d1.head, /\bv2mc-todo\b/);
 });
-t("G1 ★ 격리 실행은 쓰던 AI 도구가 없는 컴퓨터에서 맨 앞 · 쓰던 도구가 있거나 쓸 수 없는 컴퓨터에서는 그 뒤", () => {
-  assert.deepEqual(R.g1, { fresh: { first: true, shown: true }, own: { first: false, shown: true }, cannot: { first: false, shown: true } });
+t("G1 ★ 격리 실행은 쓸 수 있는 컴퓨터면 맨 앞(쓰던 AI 도구가 있어도) · 쓸 수 없는 컴퓨터에서는 그 뒤", () => {
+  assert.deepEqual(R.g1, { fresh: { first: true, shown: true }, own: { first: true, shown: true }, cannot: { first: false, shown: true } });
 });
 t("D2 ★ [설정 시작] → 설정을 한 번 청한다 — 이 컴퓨터에 있는 도구만, 화면 순서대로", () => {
   assert.deepEqual(R.d2.applies, [{ tools: ["claude", "codex"] }]);

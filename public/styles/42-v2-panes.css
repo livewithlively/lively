@@ -296,7 +296,8 @@ html.pn-tab-dragging .pn-tabwrap:hover:not(.dragging) { background: none; }
 .nkp-opt { display: flex; align-items: center; gap: 9px; padding: 8px 10px; border-radius: 9px; border: 1px solid var(--line); font-size: 13px; color: var(--ink); cursor: pointer; min-width: 0; }
 .nkp-opt:hover { border-color: color-mix(in srgb, var(--blue) 45%, var(--line)); }
 .nkp-opt.on { border-color: var(--blue); background: color-mix(in srgb, var(--phone-mint-pigment, var(--blue)) 10%, transparent); }
-.nkp-opt.off { opacity: .45; cursor: default; }
+.nkp-opt.off { cursor: default; }
+.nkp-opt.off > :not(.nkp-tag) { opacity: .45; }  /* 까닭(꼬리표)은 읽혀야 한다 */
 .nkp-opt.off:hover { border-color: var(--line); }
 .nkp-radio { margin: 0; flex: none; accent-color: var(--blue); }
 .nkp-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

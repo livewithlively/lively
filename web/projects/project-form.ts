@@ -16,7 +16,7 @@ import { pjvContainerCmp } from './rows.js';
 import { pjvBulkRunDefaultsModal, pjvRunDefaults } from './selection.js';
 import { pjvStatusIconStd } from './status.js';
 import { refreshNodes } from '../v2/run-picker.js';   // #6023 «실행 컴퓨터» 칸 — 홈 입력창과 같은 목록 · 같은 규칙
-import { nodeOptions, resolveNodeChoice, runPrefs, type RunNode } from '../v2/run-prefs.js';
+import { nodeOptions, prefOption, resolveNodeChoice, runPrefs, type RunNode, type RunWant } from '../v2/run-prefs.js';
 import { nodePickNeeded } from '../v2/node-pick.js';
 
 // 할 일(선택) — 프로젝트 안의 하위태스크 리스트 UI를 가볍게 옮긴 인메모리 트리 에디터(생성 전이라 API 없이 메모리에만 담고, '만들기' 때 한 번에 생성).
@@ -214,14 +214,15 @@ export function openProjectV2Form(reload, prefill?: any) {
   defaultsBtn.onclick = () => pjvBulkRunDefaultsModal({ projectId: '__new__' });
   // #6023 실행 컴퓨터 — «만들고 AI세션 실행» 으로 여는 세션이 뜰 자리. 고를 컴퓨터가 중앙뿐이면 줄을 세우지 않고 node 도 안 싣는다(서버 종전 규칙).
   let runNodes: RunNode[] = [];
+  const runWant = (): RunWant => ({ ai: pjvRunDefaults('__new__', []).harness || 'claude', central: null });   // 그 AI 를 바로 쓸 수 있는 자리를 고른다(#6237 · #6707)
   const nodeSel = el('select', { class: 'np-node-sel', 'aria-label': '실행 컴퓨터' }) as HTMLSelectElement;
   const nodeRow = el('div', { class: 'cf-row np-node-row', hidden: '' }, el('span', { class: 'cf-label', text: '실행 컴퓨터' }),
     el('div', { class: 'np-node-box' }, nodeSel, el('div', { class: 'np-meta-cap', text: '«만들고 AI세션 실행» 으로 여는 세션이 이 컴퓨터에서 떠요. 기본값은 홈 입력창과 같아요.' }))) as HTMLElement;
   void refreshNodes(5000).then((ns) => {
     runNodes = ns;
     if (!nodePickNeeded(ns)) return;
-    const pref = String(runPrefs().nodeDefault || '');
-    const opts = nodeOptions(ns);
+    const pref = prefOption(ns, String(runPrefs().nodeDefault || ''), runWant());
+    const opts = nodeOptions(ns, runWant());
     nodeSel.replaceChildren(...opts.map((o) => { const op = el('option', { value: o.v, text: o.t }) as HTMLOptionElement; op.disabled = !!o.off; return op; }));
     nodeSel.value = opts.some((o) => o.v === pref && !o.off) ? pref : '';
     nodeRow.hidden = false;
@@ -310,7 +311,7 @@ export function openProjectV2Form(reload, prefill?: any) {
         if (rd.effort) rdFlags['--effort'] = rd.effort;
         if (Object.keys(rdFlags).length) sbody.flags = rdFlags;
         //  #6023 — 고른 실행 컴퓨터('' = 중앙 · 노드 id). 줄을 안 세웠으면(중앙뿐) 싣지 않는다.
-        if (!nodeRow.hidden) sbody.node = resolveNodeChoice(runNodes, nodeSel.value).id;
+        if (!nodeRow.hidden) sbody.node = resolveNodeChoice(runNodes, nodeSel.value, runWant()).id;
         let sid = '';
         try { const sr = await api('/api/ui/v6/projects/' + np.id + '/sessions', { method: 'POST', body: JSON.stringify(sbody) }); sid = (sr && sr.session && sr.session.id) || ''; }
         catch (e) { toast('프로젝트는 만들었지만 세션 실행 실패 — ' + (e.message || e), true); }

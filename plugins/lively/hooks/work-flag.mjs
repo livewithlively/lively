@@ -434,9 +434,9 @@ try {
     const gw = creds ? creds.gw : ((process.env.LIVELY_GATEWAY_URL || "").trim() || readCfg("gateway-url") || "http://localhost:8080").replace(/\/$/, "");
     // 최근 N ms 안에 시도했나 — 실패를 영구화하지 않으면서 핫패스 스톨도 막는 쿨다운(플래그 mtime).
     const cooling = (flagPath, ms) => { try { return Date.now() - statSync(flagPath).mtimeMs < ms; } catch { return false; } };
-    const post = async (path, body) => {
+    const post = async (path, body, ms = 1200) => {
       const ctl = new AbortController();
-      const to = setTimeout(() => ctl.abort(), 1200);
+      const to = setTimeout(() => ctl.abort(), ms);
       try {
         const r = await fetch(`${gw}/api/ui/terminal/sessions/${encodeURIComponent(boxId)}${path}`, {
           method: "POST", signal: ctl.signal,
@@ -506,13 +506,15 @@ try {
       //   그 자식이 끝나면 위 SubagentStop 갈래가 bg 없는 idle 을 다시 보내 이 값을 걷는다.
       if (bg === null && phase === "idle" && HARNESS === "codex") { const n = pendingRecordForkCount(FLAG_DIR, sid); if (n > 0) bg = n; }
       const sched = work && work.sched ? { wake: work.wakeMs && work.wakeMs > Date.now() ? Math.floor(work.wakeMs / 1000) : 0, cron: work.cron } : null;
+      //  #6706 — 남은 것이 전부터 띄워 둔 셸(개발 서버 따위)뿐이면 «기다리지 않는다»를 함께 싣는다. 싣지 않으면 서버는 기다리는 것으로 본다.
+      const kept = bg !== null && bg > 0 && work?.waits === false && !!sched && !sched.wake && !sched.cron;
       //  #6123 — harness: 박스 안에서 띄운 다른 하네스의 턴 시작·끝은 박스의 단계가 아니다 — 게이트웨이가 박스 하네스와 대 보고 거른다.
-      const report = { state: phase, harness: HARNESS, ...(bg === null ? {} : { bg }), ...(sched ? { wake: sched.wake, cron: sched.cron } : {}) };
+      const report = { state: phase, harness: HARNESS, ...(bg === null ? {} : { bg }), ...(sched ? { wake: sched.wake, cron: sched.cron } : {}), ...(kept ? { waits: false } : {}) };
       //  같은 보고의 반복만 스로틀한다 — 작업 수·예약이 바뀐 idle 은 새 보고다.
       //  #6123 — 스로틀 자에 **하네스**를 넣는다. 이 파일은 박스당 하나라, 박스 안에서 띄운 다른 하네스(Claude 박스 안의 `codex exec`)의
       //   보고가 같은 자리에 «보냈다» 를 적는다 — 게이트웨이는 그 보고를 버리는데(nested-harness.ts), 하네스를 안 가르면 그 뒤 60초 안에 온
       //   박스 하네스의 같은 단계(예: 턴 끝 idle)가 «이미 보냈다» 로 삼켜져 박스가 «작업 중» 에 남는다(격리 리뷰 지적).
-      const key = [HARNESS, phase, ...(bg === null ? [] : [`bg=${bg}`]), ...(sched ? [`wake=${sched.wake}`, `cron=${sched.cron}`] : [])].join(" ");
+      const key = [HARNESS, phase, ...(bg === null ? [] : [`bg=${bg}`]), ...(sched ? [`wake=${sched.wake}`, `cron=${sched.cron}`] : []), ...(kept ? ["kept"] : [])].join(" ");
       const stateFile = join(FLAG_DIR, `${boxId}.state`);
       let last = ""; try { last = readFileSync(stateFile, "utf8").trim(); } catch { /* 첫 보고 */ }
       //  #5964 — 다른 훅이 막아 이어 간 턴의 끝(Stop · stop_hook_active)은 스로틀을 뚫는다. 막힌 첫 Stop 이 이미 같은 idle 을 보냈고
@@ -522,7 +524,9 @@ try {
         mkdirSync(FLAG_DIR, { recursive: true, mode: 0o700 });
         writeFileSync(stateFile, key);
         jobs.push((async () => {
-          await post("/active", report);
+          //  #6706 — 턴의 끝은 먼 서버라도 전한다. 중앙이 그 턴을 확정하는 계기라, 놓치면 컴퓨터가 끊겼을 때 그만큼 되감긴다. 답이 이미 나온 뒤라
+          //   더 기다려도 된다. 서버까지 0.45초 걸리는 곳에서는 연결하다 1.2초가 지나 늘 놓쳤다(2026-12-23 실측). 그 밖은 사람이 기다리는 길이라 짧게 끊는다.
+          await post("/active", report, event === "Stop" ? 5000 : undefined);
           if (phase !== "idle" || HARNESS !== "codex" || !bg) return;
           // A later completion report may have arrived first. Confirm the count again after this report reaches the server.
           // Only a decrease for the same parent turn belongs to this report.

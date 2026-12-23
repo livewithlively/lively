@@ -8,6 +8,7 @@
 //   A2 격리 장치 · 계정 있음 → 종전(그 사람 홈에서 잰 값 · pending 없음)
 //   A3 격리 장치 없음 → 종전(공용 홈을 본다 — 이 시험의 배선 확인이기도 하다: 공용 자격이 실제로 보인다)
 //   A4 중계 배포(매니지드) · 계정 없음 → 종전(중계로 잰 값 · pending 없음)
+//   A4-2 중계로 재다가 실패함 → 로그인은 «모름»(null) — «없다» 가 아니다
 //   A5 사람 id 가 없는 토큰 → pending 아님(계정을 만들 수 없는 주체 — memberOsState 의 none 과 같은 축)
 //   A6 구성원이 아닌 주체(에이전트 토큰 등 — getMember 없음) → pending 아님 · 종전(공용) 판정 그대로
 //   A7 홈만 남은 계정(orphanHome) → pending 이되 로그인은 «모름»(null) — 다시 만들면 그 홈의 자격을 이어받을 수 있다
@@ -78,6 +79,8 @@ try {
       const r = byKey(await aiAccountStatus(person, os({ ready: true, provisioned: false, loggedInHarnesses: ["grok"] })));
       assert.equal(r.grok.loggedIn, true, "★ 매니지드에서 중계로 잰 로그인이 지워졌다");
       for (const k of FILE_KEYS) { assert.equal(r[k].scope, "isolated"); assert.equal(r[k].pending, undefined, `${k}: 매니지드에서 pending 이 됐다`); }
+      const lost = byKey(await aiAccountStatus(person, os({ ready: true, provisioned: false, loggedIn: null })));
+      for (const k of FILE_KEYS) { assert.equal(lost[k].loggedIn, null, `★ ${k}: 재지 못한 것을 «로그인 안 됨» 으로 말한다`); assert.equal(lost[k].canLogout, false); }
     } finally { delete process.env.LIVELY_MEMBER_EXEC; unfreezeExecTopology(); }
   });
 

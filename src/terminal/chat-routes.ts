@@ -173,6 +173,7 @@ export async function pressSessionKey(id: string, uid: string, action: ChatActio
   if (!io?.answer) throw new HttpError(409, `${io?.label || harness || "이 하네스"} 는 아직 여기서 승인·중단을 대신 누를 수 없습니다 — 터미널에서 눌러 주세요.`);
   const key: ChatKey = io.answer(action);
   if (nodeId) await pressOnNode(nodeId, id, key); else await sendKeyToSession(id, key);
+  if (action === "interrupt") void import("../agent-runtime/execution-watch.js").then((m) => m.stopPressed(id)).catch(() => { /* 턴이 끝났다는 보고가 뒤따른다 */ });   // #6706 — 하네스는 사람이 멈춘 것을 알려 오지 않는다
   return key;
 }
 
@@ -366,7 +367,8 @@ export function registerSessionChatRoutes(app: express.Express, auth: express.Re
   app.get("/api/ui/terminal/sessions/:id/outbox", auth, wrap(async (req, res) => {
     const id = String(req.params.id ?? "");
     if (!/^[A-Za-z0-9._-]{1,128}$/.test(id)) throw new HttpError(400, "세션 id 형식 오류");
-    await gateRead(id, req);
+    //  #6704 — 큐는 중앙에 있다. 그 세션이 다른 컴퓨터에서 돌거나 그 컴퓨터가 꺼져 있어도 주인은 아직 안 간 말을 본다.
+    if (!(await canAttach(id, idOf(userOf(req))))) await gateRead(id, req);
     //  #4819 — 15초 창이 «미확인» 이라고만 한 말은 기록과 다시 대조해, 이미 들어가 있으면 빼고 준다. 안 그러면 답까지 끝난 말이
     //   회수 뒤 다시 열 때 «보냈지만 세션 기록에서 확인되지 않았어요» 로 맨 아래에 또 그려진다(outbox-late-echo.ts 머리말).
     //   ⚠ 그래서 이 GET 은 행을 고쳐 쓴다('delivered·echo-late') — 기록에서 도출되고 멱등이며, 읽는 사람도 같은 기록을 볼 수 있다.

@@ -20,7 +20,7 @@
 //   · 사본 = /apps/:id/pull → id · 이름을 바꿔 /apps/save {origin_app_id} — 원본 · 만든 사람은 서버 기록(#4667). 판 = fetchAppVersions · revertApp.
 import {
   api, apiUrl, attachAppToSession, BUILDER_PROJECT_NAME, builderRoute, builderSessionLabel, effortChoices, effortKo, fetchAppVersions, findHarness,
-  flagChoices, getAppInstance, isCreatingQuickSession, josa, markReviewOpen, mergeSessions, nodeOptions, nodeWhere, onAppEvent, openAppById, pickRunNode,
+  flagChoices, getAppInstance, isCreatingQuickSession, josa, markReviewOpen, mergeSessions, nodeOptions, nodeWhere, onAppEvent, openAppById, pickRunNode, prefOption,
   plainNote, prettyModel, readReviewOpen, refreshNodes, registerAppIcon, reloadAppFrames, renderSession, resolveNodeChoice, restorePath, revertApp, runCatalog,
   type RunNode, runNodes, type RunPick, type SessionChatHandle, sessionDefaults, spawnSession, STUDIO_KEY, systemNote, takeCreated, TOKEN_KEY, verJ, verName,
   versionNote,
@@ -734,7 +734,7 @@ function start(prefill?: StudioRec | null): void {
   const modelChip = el('span', { class: 'v2-studio-ai-fix', text: '확인하는 중…' });   // 내 AI 로그인 · 컴퓨터를 읽고 paintAi 가 채운다(연결 안 한 AI 를 먼저 보여 주지 않게)
   let nodes: Awaited<ReturnType<typeof runNodes>> = [];
   const paintNodes = (): void => {
-    const pref = nodeSel.value || sessionDefaults().nodeDefault;
+    const pref = prefOption(nodes, nodeSel.value || sessionDefaults().nodeDefault);
     const opts = nodeOptions(nodes);
     nodeSel.replaceChildren(...opts.map((o) => { const op = el('option', { value: o.v, text: o.t }) as HTMLOptionElement; op.disabled = !!o.off; return op; }));
     nodeSel.value = opts.some((o) => o.v === pref && !o.off) ? pref : '';

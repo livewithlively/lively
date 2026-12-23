@@ -45,7 +45,7 @@ export { mountPanes } from './v2/panes.js';
 export { isCreatingQuickSession, spawnSession } from './v2/quick-session.js';
 export { markReviewOpen, readReviewOpen } from './v2/review-resume.js';
 export { effortChoices, effortKo, findHarness, flagChoices, prettyModel, refreshNodes, runCatalog, runNodes, type RunPick } from './v2/run-picker.js';
-export { nodeOptions, nodeWhere, resolveNodeChoice, type RunNode, runPrefs, sessionDefaults } from './v2/run-prefs.js';
+export { nodeOptions, nodeWhere, prefOption, resolveNodeChoice, type RunNode, runPrefs, sessionDefaults } from './v2/run-prefs.js';
 export { attachAppToSession, preferSessAppTab, refreshSessionApps, SHOW_SESSAPP_EVT } from './v2/session-app-pane.js';
 export { deviceStore } from './v2/shell-prefs.js';
 export { sessText } from './v2/side.js';
