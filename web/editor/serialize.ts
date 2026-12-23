@@ -9,7 +9,7 @@ import { LISTY } from './model.js';
 // [[위키링크]] 문법 — 서버 src/v6/wikilink.ts RE_WIKI 와 **같은 식**이어야 한다(왕복 골든이 source 일치를 검사).
 //  renderInline 은 [[…]] 를 링크로 만들지 않으니 에디터 안에선 평문 텍스트로 산다. 그 평문의 '[' 까지 이스케이프하면
 //  저장본이 \[\[…]] 가 되어 서버가 위키링크로 못 센다 — 웹에서 한 번 고치면 문서의 자동 연결이 전부 끊겼다(#4419).
-const RE_WIKI = /\[\[([^\]|]+)(?:\|([^\]]*))?\]\]/g;
+const RE_WIKI = /\[\[(?![^\]]*?\[\[)([^\]|]+)(?:\|([^\]]*))?\]\]/g;
 
 function escText(s: string): string {
   return s
