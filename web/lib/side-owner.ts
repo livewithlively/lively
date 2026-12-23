@@ -8,7 +8,7 @@
 //  그래서 화면마다 사이드바의 주인을 셋 중 하나로 정한다 — 누가 사이드바를 갖나는 이 표 한 자리가 정한다(main.ts 의 열 접기 · side.ts 의 갈래 · rail.ts 의 켜짐이 읽는다.
 //   제 사이드바를 그리는 앱을 늘리면 OWN 과 side.ts render() 의 갈래 · wsHead 의 이름표를 함께 늘린다):
 //   · 'section' — 구역(홈 · 세션 목록 · 프로젝트 · 위키)의 목록. 구역의 화면과 그 구역에서 여는 것(세션 · 프로젝트)이다.
-//   · 앱 이름 — 그 앱이 제 사이드바를 그린다(자료 · 분류체계 · 세션 이력 · 앱빌더).
+//   · 앱 이름 — 그 앱이 제 사이드바를 그린다(자료 · 세션 이력 · 앱빌더).
 //   · 'none' — 사이드바가 없는 앱. 사이드바 열을 접고 그 자리까지 앱이 쓴다(레일은 남는다 — 다른 앱 · 구역으로 가는 길).
 //     표에 없는 앱은 여기로 온다: 앱의 기본은 «사이드바 없음» 이다. 앱 안에 제 왼쪽 목록이 있으면(설정) 그것이 그 앱의 사이드바다.
 //  ⚠ 입력은 활성 키다(아래 activeKeyOfRoute — 'home' · 's:<id>' · 'p:<id>' · 'builder' · 'app:<클래식 앱>' · 앱 인스턴스는 'app:').
@@ -20,13 +20,14 @@ import { CLASSIC_PAGES } from './classic-pages.js';
 import { builderSeeing } from './builder-flow.js';
 
 export type SideSec = 'home' | 'sess' | 'proj' | 'wiki';
-export type OwnSide = 'sources' | 'taxonomy' | 'sessions' | 'builder';
+export type OwnSide = 'sources' | 'sessions' | 'builder';
 export type SideOwner = 'section' | 'none' | OwnSide;
 
 /** 제 사이드바를 그리는 앱 — 활성 키 → side.ts 의 갈래. */
-const OWN: Record<string, OwnSide> = { sources: 'sources', taxonomy: 'taxonomy', 'app:sessions': 'sessions', builder: 'builder' };
+const OWN: Record<string, OwnSide> = { sources: 'sources', 'app:sessions': 'sessions', builder: 'builder' };
 /** 구역과 같은 문(레일의 구역이 여는 그 화면) — 이 화면에선 그 구역의 목록이 선다. 다른 구역을 기억하고 있어도. */
-const DOOR: Record<string, SideSec> = { 'app:terminal': 'sess', 'app:projects2': 'proj', 'app:knowledge': 'wiki' };
+//  분류 편집(#/taxonomy)은 위키의 한 화면이다(#6689) — 구역은 위키이고, 그 화면의 사이드바 줄은 앱 폴더가 준다(side.ts render).
+const DOOR: Record<string, SideSec> = { 'app:terminal': 'sess', 'app:projects2': 'proj', 'app:knowledge': 'wiki', taxonomy: 'wiki' };
 /** 세션이 사는 화면 — 홈 첫 화면 · 세션 · 프로젝트(그 맨 위 세션으로 가는 문). 위키 목록에는 세션이 없다. */
 const isSessionScreen = (ak: string): boolean => ak === 'home' || ak.startsWith('s:') || ak.startsWith('p:');
 

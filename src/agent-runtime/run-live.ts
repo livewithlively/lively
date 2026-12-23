@@ -1,6 +1,7 @@
 // #6704. 등록 에이전트의 실행 이동을 실제 게이트웨이에 잇는다: 작업과 그 실행면, 노드 연결, 에이전트의 책임자와 실행 계정.
 import type { AgentJobDeps } from "../agent-jobs/service.js";
 import { itemsPool, one } from "../db/client.js";
+import { logger } from "../log.js";
 import { PACK_LOADER, packCode } from "../node/member-files.js";
 import { isSelfNode, liveNodes, nodeOnline, nodeRpc, nodeSupports } from "../node/registry.js";
 import { guestOf, jobSeatOf } from "../node/guest.js";
@@ -71,7 +72,7 @@ export function eitherBackend(box:TransferBackend,run:TransferBackend):TransferB
     relayAvailable:(a,q)=>by(a.run).relayAvailable(a,q),resizeAvailable:(a,q)=>by(a.run).resizeAvailable(a,q),
     reserve:(a,q)=>by(a.run).reserve(a,q),valid:s=>held(s).valid(s),release:s=>held(s).release(s),checkpoint:(a,m)=>by(a.run).checkpoint(a,m),stop:a=>by(a.run).stop(a),
     start:(m,p)=>by(m.from.run).start(m,p),status:a=>by(a.run).status(a),returned:async m=>await by(m.from.run).returned?.(m) ?? false,
-    settle:async m=>by(m.from.run).settle?.(m),startsOnAccept:m=>by(m.from.run).startsOnAccept?.(m) ?? false,unseal:async m=>by(m.from.run).unseal?.(m),folded:async m=>by(m.from.run).folded?.(m),finished:async (m,text)=>by(m.from.run).finished?.(m,text),
+    settle:async m=>by(m.from.run).settle?.(m),startsOnAccept:m=>by(m.from.run).startsOnAccept?.(m) ?? false,unseal:async m=>by(m.from.run).unseal?.(m),folded:async m=>by(m.from.run).folded?.(m).catch(e=>logger.warn({err:(e as Error).message,move:m.id,run:m.from.run},"접힌 이동을 알리지 못했다")),finished:async (m,text)=>by(m.from.run).finished?.(m,text),
     idle:async a=>await by(a.run).idle?.(a) ?? false,pendingWork:async (a,l)=>await by(a.run).pendingWork?.(a,l) ?? false,grown:async a=>await by(a.run).grown?.(a) ?? null,preparing:async m=>await by(m.from.run).preparing?.(m) ?? false};
 }
 

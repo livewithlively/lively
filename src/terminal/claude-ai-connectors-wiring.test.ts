@@ -22,7 +22,7 @@ test("W1 판 — createSession 이 판정(claude·codex 한 벌)을 내고 그 �
   const fn = slice(src("terminal/sessions.ts"), "export async function createSession(", "\ninterface OwnerMeta");
   //  #6302 — claude 전용 이름(claudeAiConnectorsBlocked)이면 codex 판엔 언제나 «안 막음» 이 실린다(ChatGPT 앱이 그대로 뜬다).
   const verdict = fn.indexOf("const blockMemberAiConnectors = await memberAiConnectorsBlocked(harness.key);");
-  const use = fn.indexOf("harnessSettingsArgv(harness.key, { theme: input.theme, managed: !!input.managed, platform: process.platform, blockMemberAiConnectors })");
+  const use = fn.indexOf("harnessSettingsArgv(harness.key, { theme: input.theme, managed: !!input.managed, platform: process.platform, blockMemberAiConnectors, accepted: !!input.trackEffects && !!input.autoApprove })");
   assert.ok(verdict > 0, "판정 줄이 없다(또는 claude 전용 판정을 쓴다)");
   assert.ok(use > verdict, "판정 값을 하네스 설정 인자 조립에 싣지 않는다");
   assert.match(src("terminal/sessions.ts"), /import \{ memberAiConnectorsBlocked \} from "\.\/claude-ai-connectors-policy\.js";/);

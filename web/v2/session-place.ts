@@ -138,7 +138,7 @@ export function runPlaceLine(v: SessionPlace): { text: string; act: PlaceLine['a
     return { text: openingText(m, to), act: null };
   }
   const line = placeLine(v);
-  return line ? { text: `${line.head} ${line.text}`, act: line.act } : { text: `도는 컴퓨터: ${from}${v.failed ? ` · ${tooMuch(v.failed.detail) || '작업 폴더를 저장하지 못해 컴퓨터를 바꾸지 못했어요.'}` : ''}`, act: null };
+  return line ? { text: `${line.head} ${line.text}`, act: line.act } : { text: `도는 컴퓨터: ${from}${v.failed ? ` · ${tooMuch(v.failed.detail) || ((v.failed.detail as { code?: string } | null)?.code === 'expired' ? '' : '작업 폴더를 저장하지 못해 ') + '컴퓨터를 바꾸지 못했어요.'}` : ''}`, act: null };
 }
 
 /**

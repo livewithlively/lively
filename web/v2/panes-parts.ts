@@ -2076,7 +2076,7 @@ function appsPart(ctx: PartCtx): Part {
   const list = async (): Promise<void> => {
     root.replaceChildren(el('p', { class: 'pn-fine', text: '불러오는 중…' }));
     // 앱 찾기와 같은 자로 거른다(lib/app-gate) — 새 작업이 문인 ai-session · 곁칸 [웹] 이 문인 웹 브라우저는 서지 않는다.
-    const apps = (await listSessionApps()).filter((a) => !unlistedInstalled(a));
+    const apps = (await listSessionApps()).filter((a) => !unlistedInstalled(a) && !(a.system && a.id === 'taxonomy'));   // 분류체계는 위키의 「분류 편집」 화면이다(#6689)
     if (ctx.dead()) return;
     if (!apps.length) {
       root.replaceChildren(el('div', { class: 'pn-empty' },

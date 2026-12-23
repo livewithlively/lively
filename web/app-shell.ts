@@ -52,7 +52,7 @@ export { relayReturnOf } from './lib/relay-return.js';
 export { restorePath } from './lib/restore-force.js';
 export { fileLinkHash } from './lib/sharelink.js';
 export { type ShownWatch, watchShown } from './lib/shown.js';
-export { featureOn, hasScope, state } from './lib/state.js';
+export { featureOn, hasScope, navOn, state } from './lib/state.js';
 export { isWrapNote, josa, plainNote, PROBE_JS, systemNote, verJ, verName, versionNote } from './lib/studio-flow.js';
 export { STUDIO_KEY, studioRecBuildingFor } from './lib/studio-rec.js';
 export type { TrashExtraCounts } from './lib/trash-badge.js';
