@@ -205,6 +205,8 @@ final class ShareFlowTests: XCTestCase {
         var bootSince: Date?, reopened = 0
         defer { note("home-reopens", "\(reopened)") }
         waitFor(270, "워크스페이스 홈") {
+            //  알림 허용 창이 먼저다 — 떠 있는 동안 뒤의 화면은 «불러오는 중» 에 머문다(실행 51263729046).
+            if let b = hittable(springboard, ["허용", "Allow", "열기", "Open", "나중에", "지금 안 함", "Not Now"]) { b.tap(); return false }
             if booting.exists {
                 let since = bootSince ?? Date()
                 bootSince = since
@@ -218,7 +220,6 @@ final class ShareFlowTests: XCTestCase {
                 return false
             }
             bootSince = nil
-            if let b = hittable(springboard, ["허용", "Allow", "열기", "Open", "나중에", "지금 안 함", "Not Now"]) { b.tap(); return false }
             if let b = hittable(app, ["끝내기", "지금 안 함", "Not Now", "계속", "건너뛰기", "나중에 할게요", "닫기", "브라우저에서 사용"]) { b.tap(); return false }
             return (apps.exists && apps.isHittable) || (composer.exists && composer.isHittable)
         }
@@ -241,6 +242,7 @@ final class ShareFlowTests: XCTestCase {
         sharePhoto()
         pickLively(photos, sheetShot: "b1-share-sheet")
         let title = waitMiniHome(photos, timeNote: "b2-open-seconds")
+        pause(0.6)   // 창은 0.18초에 걸쳐 나타난다 — 바로 찍으면 하얗게 남는다
         shot("b2-mini-home")
         dump("b2-mini-home", photos)
         let titleTop = title.frame.minY
