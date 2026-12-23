@@ -1,8 +1,8 @@
-// v2/member-names.ts — 구성원 id → 표시 이름(#4632 점검 6-5). 잎 모듈 — core 말고는 들이지 않는다.
+// 구성원 id → 표시 이름(#4632 점검 6-5). 잎 모듈 — core 말고는 들이지 않는다.
 //  카드 · 배포 설정 · 사이드바 · 만들기 화면 ⑤ 는 계정 아이디(sangmin-yoon)가 아니라 표시 이름(윤상민)을 쓴다.
-//  명부는 앱빌더 목록(builder-model)이 앱 목록과 함께 받고, 못 받으면 아이디 그대로. 만들기 화면(app-studio)도 읽기만 한다 —
-//  builder-model 이 app-studio 를 들이므로, 명부가 builder-model 에 있으면 둘이 서로 들이게 된다(격리 리뷰).
-import { api } from '../core.js';
+//  명부는 앱빌더 목록(model.ts)이 앱 목록과 함께 받고, 못 받으면 아이디 그대로. 만들기 화면(studio.ts)도 읽기만 한다 —
+//  model.ts 이 studio.ts 를 들이므로, 명부가 model.ts 에 있으면 둘이 서로 들이게 된다(격리 리뷰).
+import { api } from '@lively/shell';
 
 let names: Map<string, string> | null = null;
 let namesAt = 0;   // 마지막으로 물은 때 — 못 받았으면 5분 뒤에 다시(명부를 못 읽는 사람에게 30초마다 묻지 않게)

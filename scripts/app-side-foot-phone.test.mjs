@@ -18,6 +18,7 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { dumpDom, findChrome } from "./headless-chrome.mjs";
+import { livelyAlias } from "./app-ui-load.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SRC_ROOT = process.env.SRC_ROOT ? path.resolve(process.env.SRC_ROOT) : ROOT;
@@ -43,8 +44,8 @@ const same = (got, want, n) => { const a = JSON.stringify(got), b = JSON.stringi
   const main = readFileSync(path.join(WEB, "v2/main.ts"), "utf8");
   check(/if \(routeKey\(cur\.route\) === routeKey\(hash\)\) \{ cur\.route = hash; tabsApi\.routed\(cur\); applyTabChrome\(cur\); return; \}/.test(main),
     "W2 같은 화면 안의 해시 이동(앱빌더 목록 ↔ 이어 만들기 · 쿼리만)도 크롬을 다시 맞춘다");
-  check(/setRoute: \(h\) => \{ if \(tab\.route !== h && routeKey\(tab\.route\) === routeKey\(h\)\) \{ tab\.route = h; tabsApi\?\.routed\(tab\); if \(tabsApi\?\.current\(\) === tab\) applyTabChrome\(tab\); \} \}/.test(main),
-    "W3 앱빌더가 주소만 바꿔도(setRoute) 크롬을 다시 맞춘다 · 다른 화면으로 옮긴 탭의 주소는 되돌려 쓰지 않는다");
+  check(/setRoute: \(h\) => \{ if \(tab\.route !== h && routeKey\(tab\.route\) === routeKey\(h\)\) \{ tab\.route = h; tabsApi\?\.routed\(tab\); if \(tabsApi\?\.current\(\) === tab\) \{ applyTabChrome\(tab\); drawSide\(\); \} \} \}/.test(main),
+    "W3 앱빌더가 주소만 바꿔도(setRoute) 크롬과 사이드바를 다시 맞춘다 · 다른 화면으로 옮긴 탭의 주소는 되돌려 쓰지 않는다");
 }
 
 const chrome = findChrome();
@@ -55,7 +56,7 @@ const pack = (entry, name) => execFileSync(ESBUILD, [path.join(WEB, entry), "--b
   "--define:import.meta.url=\"file:///x.js\"", "--log-level=error"], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }).replace(/<\/script/gi, "<\\/script");
 //  사이드바 + 레일 숨기기(사람이 ⌘⇧S 로 숨긴 것과 같은 상태) — side.ts 는 레일의 상태를 직접 읽는다(rail.ts railIsHidden).
 const packSideRail = () => execFileSync(ESBUILD, ["--bundle", "--format=iife", "--global-name=Side", "--platform=browser", "--loader=ts", "--sourcefile=side-rail.ts",
-  "--define:import.meta.url=\"file:///x.js\"", "--log-level=error"], { cwd: WEB, input: "export * from './v2/side.ts'; export { toggleRail, railIsHidden } from './v2/rail.ts';", encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }).replace(/<\/script/gi, "<\\/script");
+  "--define:import.meta.url=\"file:///x.js\"", "--log-level=error", ...livelyAlias(SRC_ROOT)], { cwd: WEB, input: "export * from './v2/side.ts'; export { builderSide } from '../apps/builtin/builder/ui/side.ts'; export { toggleRail, railIsHidden } from './v2/rail.ts';", encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }).replace(/<\/script/gi, "<\\/script");
 const packPhone = () => execFileSync(ESBUILD, ["--bundle", "--format=iife", "--global-name=Mob", "--platform=browser", "--loader=ts", "--sourcefile=phone-rail.ts",
   "--define:import.meta.url=\"file:///x.js\"", "--log-level=error"], { cwd: WEB, input: "export * from './v2/mobile.ts'; export { mountRail } from './v2/rail.ts';", encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }).replace(/<\/script/gi, "<\\/script");
 const css = (...fs) => fs.map((f) => readFileSync(path.join(STYLES, f), "utf8")).join("\n").replace(/<\/style/gi, "<\\/style");
@@ -93,7 +94,8 @@ async function PAGE_FOOT() {
   const look = async (key, railHidden) => {
     const [ak, own, sec] = SCREENS[key];
     history.replaceState(null, "", HASH[key]);
-    Side.drawSide(host, data, () => ak, { section: () => sec, owner: () => own, instances: () => [], navHost: () => null, railHidden: () => railHidden });
+    Side.drawSide(host, data, () => ak, { section: () => sec, owner: () => own, instances: () => [], navHost: () => null, railHidden: () => railHidden,
+      appSide: (id, redraw, d) => (id === "builder" ? Side.builderSide(redraw, d) : null) });
     await sleep(60);
     const foot = host.querySelector("footer");
     return {

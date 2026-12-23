@@ -35,7 +35,7 @@
      (.v2-aside — 칸 셸은 맥락을 곁칸에 두므로 늘 비어 있다)은 서랍으로 서지 않는다(안 그러면 빈 흰 판이 곁칸을 덮는다). */
   /* 닫힌 동안에도 제자리(화면 오른쪽 밖)에 서 있다가 밀려 들어온다(안 12) — 종전엔 display:none ↔ flex 라 전환을 걸 수 없었다.
      자리(top · width …)는 닫힌 상태 선택자에 둔다: .m-aside 에만 두면 닫히는 도중에 크기가 바뀐다.
-     시험 세션(.v2-try — 곁칸을 세션 아래에 쌓아 늘 보인다, 40-v2.css)은 서랍이 아니라서 뺀다(:where 라 특이도는 그대로). */
+     시험 세션(.v2-try — 곁칸을 세션 아래에 쌓아 늘 보인다, 앱빌더의 builder.css)은 서랍이 아니라서 뺀다(:where 라 특이도는 그대로). */
   #v2-root .v2-main .pn-pane[data-zone="side"]:not(:where(.v2-try *)) { display: flex; position: fixed; top: 0; right: 0; bottom: 0; z-index: 40;
     width: min(92vw, 420px); border-left: 1px solid var(--line); background: var(--bg);
     transform: translateX(100%); visibility: hidden; transition: transform var(--dur-4) var(--ease-sheet), visibility 0s linear var(--dur-4); touch-action: pan-y; }

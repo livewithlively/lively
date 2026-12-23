@@ -1,7 +1,7 @@
-// lib/app-spec-view.ts — 앱 「개발 정보」 화면(#4632 · v2/app-spec-page.ts)의 순수 규칙. 서버 응답은 capabilities/apps.ts app_spec.
+// 앱 「개발 정보」 화면(#4632 · spec-page.ts)의 순수 규칙. 서버 응답은 capabilities/apps.ts app_spec.
 //  두 층을 한 화면에 엮는다: facts(코드에서 바로 읽은 것 — 늘 코드와 같다) · doc(AI 가 쓴 쉬운 말 설명 — 판의 코드 지문마다).
 //  설명이 예전 판 것이면(stale) 그렇다고 말하고, 표 · 칸은 늘 facts 가 정본이다(설명에만 있는 표는 «코드에 없음» 으로 보이지 않는다).
-import { verName } from './studio-flow.js';
+import { verName } from '@lively/shell';
 
 export type SpecState = 'ok' | 'stale' | 'writing' | 'failed' | 'unavailable' | 'limit';
 export interface SpecCallView { kind: 'lively' | 'sdk' | 'tool' | 'host' | 'model'; name: string; label: string; count: number; where: Array<{ file: string; line: number }> }
@@ -49,7 +49,7 @@ export function retryAfterText(ms: number): string {
   return '방금 다시 써 봤어요. ' + (sec >= 60 ? Math.ceil(sec / 60) + '분' : sec + '초') + ' 뒤에 다시 눌러 주세요.';
 }
 
-//  버전 이름은 앱빌더 나머지와 같은 꼴(초안 · V2 …) — lib/studio-flow verName.
+//  버전 이름은 앱빌더 나머지와 같은 꼴(초안 · V2 …) — web/lib/studio-flow.ts verName.
 const ver = (n: number | null | undefined): string => (n == null ? '' : verName(n));
 
 /** 머리 아래 한 줄 — 설명이 어느 판 기준인지, 지금 무엇을 하는 중인지. */
