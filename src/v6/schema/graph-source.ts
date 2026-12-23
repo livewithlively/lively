@@ -119,6 +119,8 @@ export async function initV6GraphSource(pool: Pool): Promise<void> {
       relation TEXT NOT NULL DEFAULT 'derived_from',
       created_at TIMESTAMPTZ DEFAULT now(),
       PRIMARY KEY(name, source_id, relation));
+    -- #6128 글은 이었지만 그 자료를 다 다루지는 못했다(capabilities/knowledge/batch-save.ts reopenSources). 증류의 대기열이 그 자료를 다시 본다.
+    ALTER TABLE knowledge_source ADD COLUMN IF NOT EXISTS reopened_at TIMESTAMPTZ;
     ${ensureCheck("knowledge_source", { knowledge_source_relation_chk: "relation IN ('derived_from','cites')" })}
     CREATE INDEX IF NOT EXISTS knowledge_source_source_idx ON knowledge_source(source_id);
   `);
