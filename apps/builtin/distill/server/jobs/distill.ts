@@ -75,7 +75,16 @@ async function enqueueBatches(params: Record<string, unknown>, jobId: string, cr
   const jobs = await distillJobIdsSafe();
   const out: unknown[] = [];
   for (const b of pick.batches) {
-    if (b.by === "lively") { out.push({ distiller: b.key, status: "ok", ...(await openLively(b, params, jobId, createdBy, jobs)) }); continue; }
+    if (b.by === "lively") {
+      //  하나를 열지 못해도 나머지 업무의 배치는 나간다.
+      try { out.push({ distiller: b.key, status: "ok", ...(await openLively(b, params, jobId, createdBy, jobs)) }); }
+      catch (e) {
+        const error = (e as Error)?.message ?? String(e);
+        if (b.distillerId) await recordDistillerRunSafe(b.distillerId, "error", { error });
+        out.push({ distiller: b.key, status: "error", by: "lively", error });
+      }
+      continue;
+    }
     const { requester, ...run } = await runOf(b, params, createdBy);
     if (!requester) { out.push({ distiller: b.key, ...HEADLESS_REQUESTER_MISSING.summary }); continue; }
     const r = await enqueueHeadlessTask({
@@ -299,8 +308,8 @@ async function pickDistillerBatch(params: Record<string, unknown>, opt: { one: b
     if (resting) return { batches: [], considered: 0, skipped: restingNote(resting) };
     if (cloud.does(null)) {
       if (cloud.waiting) return { batches: [], considered: 0, skipped: cloud.waiting };
-      const b = await livelyBatch(null, claiming);
-      return { batches: b ? [b] : [], considered: 0, claiming };
+      try { const b = await livelyBatch(null, claiming); return { batches: b ? [b] : [], considered: 0, claiming }; }
+      catch (e) { return { batches: [], considered: 0, error: (e as Error)?.message ?? String(e) }; }
     }
     // 폴백 — 증류기 미등록/전부 꺼짐: 구 전역 인박스 + 기본 프롬프트(종전 동작 그대로).
     let inbox: Record<string, unknown>[];
@@ -353,8 +362,10 @@ async function pickDistillerBatch(params: Record<string, unknown>, opt: { one: b
   //  ⚠ «인박스가 비었다» 가 아니라 «어느 켜진 레인의 **스코프에도** 안 든다» 로 재야 한다.
   //   인박스는 이미 판정(seen)한 것을 빼므로, 처리 중인 자료까지 방치로 세면 **두 번 증류**하게 된다.
   if (cloud.does(null)) {
-    const b = !lanesOnly && !resting && !cloud.waiting && (!batches.length || !opt.one) ? await livelyBatch(null, claiming) : null;
-    if (b) batches.push(b);
+    if (!lanesOnly && !resting && !cloud.waiting && (!batches.length || !opt.one)) {
+      try { const b = await livelyBatch(null, claiming); if (b) batches.push(b); }
+      catch (e) { laneErrors.push({ distiller: "맡은 업무가 없는 자료", error: (e as Error)?.message ?? String(e) }); }
+    }
   } else if (!lanesOnly && !resting && (!batches.length || !opt.one)) {
     //  #4824 — 한 배치 = 볼 수 있는 사람이 같은 자료(oneAudienceGroup · 나머지는 다음 배치로). 기록·대상 지정이 같은 집합을 쓴다.
     const stranded = await listStrandedSources(claiming, 50, null).then(oneAudienceGroup).catch(() => [] as Record<string, unknown>[]);

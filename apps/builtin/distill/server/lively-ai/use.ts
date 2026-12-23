@@ -52,6 +52,14 @@ export async function askUse(): Promise<Use> {
   catch (err) { lively.log.warn("라이블리 AI를 쓸 수 있는지 묻지 못했다", { err: (err as Error)?.message }); return useOf({ status: 0, body: null }); }
 }
 
+/** 지금 쓸 수 있나. 열쇠가 거절된 동안에도 창구 1은 «쓸 수 있다» 고 답하므로, 걸음의 답이 쉬라고 한 시각까지는 쓸 수 없는 것으로 본다. */
+export async function useNow(): Promise<Use> {
+  const u = await askUse();
+  if (u.state !== "open") return u;
+  const { rows: [r] } = await itemsPool.query(`SELECT rest_until, rest_why FROM org_distill_setting WHERE id = 1 AND rest_until > now()`);
+  return r ? { ...u, state: "blocked", reason: "off", until: (r.rest_until as Date).toISOString(), message: r.rest_why } : u;
+}
+
 /** 그 주의 월요일(한국 시간). 크레딧은 월요일 0시에 새로 채워진다. */
 export function weekOf(now: Date): string {
   const d = new Date(now.getTime() + 9 * 3600_000);

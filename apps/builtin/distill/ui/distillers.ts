@@ -79,14 +79,16 @@ export async function distillersPanel(detail) {
   busy(detail, el('div', { class: 'card' }, skeleton('증류 업무 불러오는 중')));
 
   let res; let catRes: any = null; let runs: RunsByMachine = new Map(); let by: ByView | null = null;
-  try { [res, catRes, runs, by] = await Promise.all([api('/api/ui/org/distillers'), api('/api/ui/categories?light=1').catch(() => null), fetchRecentRuns(), loadBy()]); }
+  const rerender = () => { void distillersPanel(detail); };
+  const whoAt = el('div', { hidden: true });   // 늦게 온 «누가 증류하나» 카드가 들어갈 자리
+  const showBy = (v: ByView | null) => { const card = byCard(v, rerender); if (card) whoAt.replaceWith(card); };
+  try { [res, catRes, runs, by] = await Promise.all([api('/api/ui/org/distillers'), api('/api/ui/categories?light=1').catch(() => null), fetchRecentRuns(), loadBy(800, showBy)]); }
   catch (e) { detail.replaceChildren(el('div', { class: 'card' }, el('p', { class: 'admin-hint', text: '불러오지 못했습니다 — ' + e.message }))); return; }
   const catName = categoryNames(catRes);
 
   const distillers = res.distillers || [];
   const coverage = res.coverage || { total_undistilled: 0, uncovered: 0, uncovered_reviewed: 0, distillers: [], uncovered_channels: [] };
   const stat = (id) => coverage.distillers.find((x) => x.id === id) || {};
-  const rerender = () => { void distillersPanel(detail); };
 
   const body = el('div', { class: 'cxc dsl' });
   const on = distillers.filter((d) => d.enabled || isWaiting(d)).sort((a, b) => Number(b.priority || 0) - Number(a.priority || 0));
@@ -114,8 +116,8 @@ export async function distillersPanel(detail) {
   const paused = res.agent?.stage === 'paused';
   const inCharge = agentCard(res.agent, rerender);
   if (inCharge) body.append(inCharge);
-  const who = byCard(by, rerender);
-  if (who) body.append(who);
+  body.append(whoAt);
+  showBy(by);
   body.append(statsStrip(coverage, on.length, distillers.length, paused));
 
   if (!distillers.length) {
@@ -468,7 +470,7 @@ export async function distillerPage(view: HTMLElement, rawKey: string): Promise<
   view.replaceChildren(pageShell(el('div', { class: 'card' }, skeleton('증류 업무 설정 불러오는 중'))));
 
   let d: any = null;
-  const byView = loadBy();   // 업무 목록과 함께 받는다
+  const byView = loadBy(4000);   // 업무 목록과 함께 받는다. 칸이 늦게 생기면 고르던 것과 섞이므로 목록보다 오래 기다린다
   if (!isNew) {
     let res;
     try { res = await api('/api/ui/org/distillers'); }

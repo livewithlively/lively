@@ -9,8 +9,17 @@ export interface ByView { workspace: By | null; others: By; use: Use; duties: Ar
 
 export const BY_LABEL: Record<By, string> = { lively: '라이블리 AI', account: '연결한 AI 계정' };
 const PATH = '/api/ui/org/distillers/by';
-/** 못 받으면 null — 이 카드가 없어도 업무 목록은 그대로 쓴다. */
-export const loadBy = (): Promise<ByView | null> => api(PATH).catch(() => null);
+/**
+ * 못 받으면 null — 이 카드가 없어도 업무 목록은 그대로 쓴다.
+ *  서버가 이 답을 만들 때 계정 서버에 묻는다. 거기가 늦으면 ms 까지만 기다리고, 늦게 온 답은 late 로 준다.
+ */
+export function loadBy(ms: number, late?: (v: ByView | null) => void): Promise<ByView | null> {
+  const got: Promise<ByView | null> = api(PATH).catch(() => null);
+  return new Promise((done) => {
+    const timer = setTimeout(() => { done(null); void got.then((v) => late?.(v)); }, ms);
+    void got.then((v) => { clearTimeout(timer); done(v); });
+  });
+}
 const setBy = (by: By | null, duty?: string): Promise<ByView> => api(PATH, { method: 'POST', body: JSON.stringify({ by, ...(duty ? { duty } : {}) }) });
 
 const usesLively = (v: ByView): boolean => v.others === 'lively' || v.duties.some((d) => d.by === 'lively');
@@ -21,9 +30,10 @@ export const restingWhy = (v: ByView | null, id: number): string | null => (v &&
 
 const n = (x: number): string => Math.round(x).toLocaleString();
 /** 라이블리 AI로 바꾸기 전에 묻는다 — 자료의 본문이 나가고 크레딧을 쓰기 때문이다. */
-const agree = (what: string): Promise<boolean> => confirmDialog({
+const agree = (what: string, priced: boolean): Promise<boolean> => confirmDialog({
   title: `${what} 라이블리 AI로 돌릴까요?`,
-  message: '자료의 본문이 라이블리 서버를 거쳐 AI 모델로 갑니다. 라이블리 서버는 본문을 보관하지 않습니다. 쓴 만큼 이번 주 AI 크레딧에서 빠지고, 다 쓰면 다음 주까지 증류를 쉽니다. 연결한 AI 계정은 쓰지 않습니다.',
+  message: '자료의 본문이 라이블리 서버를 거쳐 AI 모델로 갑니다. 라이블리 서버는 본문을 보관하지 않습니다. '
+    + (priced ? '쓴 만큼 이번 주 AI 크레딧에서 빠지고, 다 쓰면 다음 주까지 증류를 쉽니다. ' : '지금은 쓴 양을 세기만 하고 AI 크레딧에서 빼지 않습니다. ') + '연결한 AI 계정은 쓰지 않습니다.',
   confirmText: '라이블리 AI로 돌리기',
 });
 
@@ -37,7 +47,7 @@ export function byCard(v: ByView | null, rerender: () => void): HTMLElement | nu
     const by = pick.value as By;
     pick.disabled = true;
     try {
-      if (by === 'lively' && !(await agree('증류를'))) { pick.value = v.workspace ?? 'account'; return; }
+      if (by === 'lively' && !(await agree('증류를', use.priced))) { pick.value = v.workspace ?? 'account'; return; }
       await setBy(by);
       toast(`이제 ${BY_LABEL[by]}${by === 'lively' ? '가' : '으로'} 증류합니다. 다음 배치부터 바뀝니다`); rerender();
     } catch (e) { pick.value = v.workspace ?? 'account'; toast((e as Error).message, true); }
@@ -70,8 +80,14 @@ export function byField(v: ByView | null, dutyId: number | null): ByField | null
   sel.value = chosen ?? '';
   sel.addEventListener('change', async () => {
     const was = chosen ?? '';
-    if (sel.value === 'lively' && was !== 'lively' && !(await agree('이 업무를'))) { sel.value = was; sel.dispatchEvent(new Event('change', { bubbles: true })); }
+    if (sel.value === 'lively' && was !== 'lively' && !(await agree('이 업무를', v.use.priced))) { sel.value = was; sel.dispatchEvent(new Event('change', { bubbles: true })); }
   });
   const value = (): By | null => (sel.value || null) as By | null;
-  return { sel, now: () => value() ?? base, changed: () => value() !== chosen, save: async (duty) => { if (value() !== chosen) { await setBy(value(), duty); chosen = value(); } } };
+  return { sel, now: () => value() ?? base, changed: () => value() !== chosen, 
+    save: async (duty) => {
+      if (value() === chosen) return;
+      //  업무는 이미 저장됐다. «실패» 라고만 하면 아무것도 안 바뀐 줄 안다.
+      try { await setBy(value(), duty); chosen = value(); }
+      catch (e) { throw new Error(`업무는 저장했지만 «누가 증류하나» 는 바꾸지 못했습니다. ${(e as Error).message}`); }
+    } };
 }

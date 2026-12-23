@@ -4,10 +4,10 @@ import type { LivelyUser } from "../../../../../src/context.js";
 import { z } from "zod";
 import { actorOf, audit, itemsPool, lively, restOnly, restWork } from "../core.js";
 import { getDistiller, listDistillers } from "../distill/distiller.js";
-import { asBy, askUse, BY, byOf, choice, setWorkspaceBy } from "../lively-ai/use.js";
+import { asBy, askUse, BY, byOf, choice, setWorkspaceBy, useNow } from "../lively-ai/use.js";
 
 async function view(): Promise<Record<string, unknown>> {
-  const [c, use, duties] = await Promise.all([choice(), askUse(), listDistillers()]);
+  const [c, use, duties] = await Promise.all([choice(), useNow(), listDistillers()]);
   return {
     workspace: c.workspace, others: byOf(c, null), use,
     duties: duties.map((d) => ({ id: Number(d.id), key: d.key, chosen: c.duties.get(Number(d.id)) ?? null, by: byOf(c, d.id) })),

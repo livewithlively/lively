@@ -32,13 +32,14 @@ export async function cards(names: readonly string[], b: Pick<Scope, "ids" | "hi
   const ask = names.filter((n) => !b.hide.has(n));
   if (!ask.length) return new Map();
   //  distilled = 증류가 만든 글인가. 근거 자료와 함께 태어난 지식이다. 사람이 쓴 글에 나중에 근거가 이어진 것은 아니다.
+  //   이 배치의 자료가 이은 것은 세지 않는다. 방금 쓴 사람의 글에 이 배치가 근거를 이으면 증류가 만든 글로 보이기 때문이다.
   const { rows } = await itemsPool.query(
     `SELECT k.name, k.title, k.type, k.version, to_char(k.updated_at, 'YYYY-MM-DD') AS updated, COALESCE(k.body_md, '') AS body,
             (SELECT c.key FROM knowledge_category kc JOIN category c ON c.id = kc.category_id WHERE kc.name = k.name AND kc.state <> 'rejected' LIMIT 1) AS category,
             (k.lifecycle IN ('active', 'pending') AND k.provenance <> 'observed' AND COALESCE(btrim(k.external_system), '') = '') AS ours,
             EXISTS (SELECT 1 FROM knowledge_revision r WHERE r.name = k.name AND r.status = 'pending' AND r.mode = 'staged') AS reviewing,
-            EXISTS (SELECT 1 FROM knowledge_source ks WHERE ks.name = k.name AND ks.relation = 'derived_from' AND ks.created_at <= k.created_at + interval '10 minutes') AS distilled
-       FROM knowledge k WHERE k.name = ANY($1::text[]) AND k.injection <> 'always' AND k.is_folder IS NOT TRUE`, [ask]);
+            EXISTS (SELECT 1 FROM knowledge_source ks WHERE ks.name = k.name AND ks.relation = 'derived_from' AND ks.created_at <= k.created_at + interval '10 minutes' AND ks.source_id <> ALL($2::int[])) AS distilled
+       FROM knowledge k WHERE k.name = ANY($1::text[]) AND k.injection <> 'always' AND k.is_folder IS NOT TRUE`, [ask, [...b.ids]]);
   const all = rows as Array<Omit<Card, "can"> & { ours: boolean; distilled: boolean }>, seen = await knowledgeForAllWhoSee(all.map((r) => r.name), b.ids);
   return new Map(all.filter((r) => seen.has(r.name)).map(({ ours, distilled, ...r }) => [r.name, { ...r, version: Number(r.version), can: !ours || r.reviewing ? "none" : distilled ? "edit" : "append" }]));
 }
@@ -81,6 +82,9 @@ function late(e: unknown): Problem {
   return problem(/평문 시크릿/.test(message) ? "secret" : "cannot_edit", message.slice(0, 400));
 }
 
+/** 저장하는 길이 이 글을 받지 않은 것인가. 나머지는 데이터베이스나 연결의 오류다 — 글의 문제로 보면 멀쩡한 글을 버리게 된다. */
+export const refused = (e: unknown): boolean => { const s = (e as { status?: unknown } | null)?.status; return typeof s === "number" && ((s >= 400 && s < 500) || s === 503); };
+
 /** 이 배치는 더는 내 것이 아니다 — 취소됐거나 다른 게이트웨이가 이어받았다. */
 export class Lost extends Error {}
 /** 저장하려던 글에 문제가 있어 저장하지 않았다. */
@@ -107,8 +111,8 @@ export async function save(it: Item, b: Scope, mark: Mark): Promise<void> {
     if (problems.length) throw new NotSaved(problems);
     try { await write(it, b, mark); b.offered.add(it.name); return; }
     catch (e) {
-      const { status, code } = e as { status?: number; code?: unknown };
-      if (e instanceof Lost || (status === undefined && code !== undefined)) throw e;   // code 가 있으면 데이터베이스나 연결의 오류다 — 글의 문제가 아니다
+      if (!refused(e)) throw e;
+      const { status } = e as { status: number };
       if (again || (status !== 409 && status !== 503)) throw new NotSaved([late(e)]);
     }
   }
@@ -123,5 +127,5 @@ export async function problemsOf(it: Item | null, b: Scope): Promise<Problem[]> 
   //  시험에서 감춘 지식과 이름이 같으면 저장하는 길은 «있는 글» 로 본다 — 다른 이름으로 확인한다.
   const probe = it.op === "create" && b.hide.has(it.name) ? { ...it, name: `${it.name.slice(0, 50)}-확인` } : it;
   try { await write(probe, b, async () => { throw UNDO; }); return []; }
-  catch (e) { return e === UNDO ? [] : [late(e)]; }
+  catch (e) { if (e === UNDO) return []; if (!refused(e)) throw e; return [late(e)]; }
 }

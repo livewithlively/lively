@@ -546,11 +546,11 @@ export async function listThreadKnowledge(rows: Record<string, unknown>[]): Prom
 // 배치에 낸 자료를 '판정함'으로 기록 — 다음 배치에서 빠진다. 배치 접수 직후 호출(스케줄러).
 //  skip 한 자료도 여기서 함께 기록된다 — 프롬프트 ⑤ 가 «다시 올라오지 않는다» 고 말하는 근거가 이 호출이다.
 //  같은 자료를 두 번 기록해도 안전하다(ON CONFLICT 는 판정 시각을 전진시킨다 — 아래 SQL 주석).
-export async function markDistillerSeen(distillerId: number, sourceIds: number[], taskId: number | string | null): Promise<number> {
+export async function markDistillerSeen(distillerId: number, sourceIds: number[], taskId: number | string | null, db: Pick<typeof itemsPool, "query"> = itemsPool): Promise<number> {
   const ids = sourceIds.filter((n) => Number.isFinite(n));
   if (!distillerId || !ids.length) return 0;
   const tid = taskId === null || taskId === undefined ? null : Number(taskId);
-  const r = await itemsPool.query(
+  const r = await db.query(
     `INSERT INTO org_distiller_seen(distiller_id, source_id, task_id)
        SELECT $1, unnest($2::int[]), $3
      ON CONFLICT (distiller_id, source_id)
@@ -564,7 +564,7 @@ export async function markDistillerSeen(distillerId: number, sourceIds: number[]
 /** 방치(어느 레인 스코프에도 안 드는) 자료를 '판정함' 으로 기록한다 — markDistillerSeen 의 레인 없는 짝.
  *  레인이 없어 org_distiller_seen(FK distiller_id)에 쓸 수 없으므로 org_stranded_seen 에 남긴다.
  *  수렴 규약은 같다 — ON CONFLICT 에서 seen_at 을 now() 로 전진시켜 재판정이 다음 배치엔 빠지게 한다. */
-export async function markStrandedSeen(sourceIds: number[], taskId: number | string | null): Promise<number> {
+export async function markStrandedSeen(sourceIds: number[], taskId: number | string | null, db: Pick<typeof itemsPool, "query"> = itemsPool): Promise<number> {
   const ids = sourceIds.filter((n) => Number.isFinite(n));
   if (!ids.length) return 0;
   const tid = taskId === null || taskId === undefined ? null : Number(taskId);
@@ -576,7 +576,7 @@ export async function markStrandedSeen(sourceIds: number[], taskId: number | str
   //   단일 테넌트·멀티 테넌트 양쪽에서 같은 문장이 선다.
   //   자매 표(org_distiller_seen·org_classifier_seen)가 컬럼 추론으로 사는 것은 그 PK 가 각각
   //   distiller_id·classifier_id 를 품어 이미 테넌트로 유일하다고 판정돼 재작성을 건너뛰기 때문이다.
-  const r = await itemsPool.query(
+  const r = await db.query(
     `INSERT INTO org_stranded_seen(source_id, task_id)
        SELECT unnest($1::int[]), $2
      ON CONFLICT ON CONSTRAINT org_stranded_seen_pkey

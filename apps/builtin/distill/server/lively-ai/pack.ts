@@ -3,7 +3,7 @@
 //   읽은 내용이 새 글에 섞여 나가므로, 맡긴 사람이 볼 수 있다는 것만으로는 싣지 않는다.
 import { createHash } from "node:crypto";
 import { AUD_KEY_SQL, derivedEnforced, ENTRY_GENERATED, getWritingFormat, itemsPool, knowledgeForAllWhoSee, listCategories, orgTimezone } from "../core.js";
-import { audienceGroupKey, describeScope, orgWritingBlock, sectionOverride, threadChannelSql, threadIdSql, type DistillerRow } from "../distill/distiller.js";
+import { audienceGroupKey, describeScope, oneAudienceGroup, orgWritingBlock, sectionOverride, threadChannelSql, threadIdSql, type DistillerRow } from "../distill/distiller.js";
 import { LIMITS, type BatchOut, type DutyOut, type KnownOut, type SourceOut, type WorkspaceOut } from "./contract.js";
 
 export interface Row {
@@ -23,6 +23,14 @@ export async function readSources(ids: readonly number[], chars: number = LIMITS
     `SELECT ${SEL(chars)} FROM unnest($1::int[]) WITH ORDINALITY AS o(id, n) JOIN source s ON s.id = o.id WHERE s.lifecycle = 'active' ORDER BY o.n`, [ids]);
   return (rows as Row[]).map((r) => ({ ...r, id: Number(r.id) }));
 }
+
+/** 이 자료들을 볼 수 있는 사람의 묶음. 자료마다 다르면 null. */
+export function audienceOf(rows: readonly Row[]): string | null {
+  const keys = new Set(rows.map((r) => audienceGroupKey({ ...r })));
+  return keys.size === 1 ? [...keys][0] : null;
+}
+/** 첫 자료와 볼 수 있는 사람이 같은 것만. */
+export const sameAudience = (rows: readonly Row[]): Row[] => oneAudienceGroup(rows as unknown as Record<string, unknown>[]) as unknown as Row[];
 
 const keyOf = (r: { ch: string; tid: string }): string => `${r.ch}\u0000${r.tid}`;
 /** 대화 열쇠에는 주소나 메일함 번호가 들어 있어 그대로 내보내지 않는다. */

@@ -35,12 +35,15 @@ export async function initLivelyDistill(): Promise<void> {
     CREATE TABLE IF NOT EXISTS org_distill_setting(
       id INT PRIMARY KEY DEFAULT 1 CHECK (id = 1),
       distill_by TEXT,
+      rest_until TIMESTAMPTZ,
+      rest_why TEXT,
       set_by TEXT,
       set_at TIMESTAMPTZ NOT NULL DEFAULT now());
     CREATE TABLE IF NOT EXISTS org_distill_batch(
       task_id BIGINT PRIMARY KEY REFERENCES org_task(id) ON DELETE CASCADE,
       distiller_id INT,
       source_ids INT[] NOT NULL,
+      audience TEXT NOT NULL,
       again BOOLEAN NOT NULL DEFAULT false,
       step INT NOT NULL DEFAULT 0,
       reply JSONB,
@@ -52,6 +55,8 @@ export async function initLivelyDistill(): Promise<void> {
       source_id INT PRIMARY KEY REFERENCES source(id) ON DELETE CASCADE,
       fails INT NOT NULL,
       why TEXT,
+      linked BOOLEAN NOT NULL DEFAULT false,
+      distiller_id INT,
       at TIMESTAMPTZ NOT NULL DEFAULT now());
   `);
 }

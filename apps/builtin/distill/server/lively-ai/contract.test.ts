@@ -44,7 +44,8 @@ test("K4 모양이 어긋난 글은 빠지고 나머지는 남는다", () => {
     { ...e, edits: [] }, { ...e, edits: [{ old: "", new: "x" }] }, { ...e, edits: [{ old: "a" }] }, { ...e, edits: [{ old: "a", new: "b" }, { old: "c", new: 1 }] },
   ];
   for (const b of bad) assert.equal(itemOf(b, own), null, JSON.stringify(b));
-  assert.deepEqual(done({ items: [...bad, c] }).items.map((i) => i.name), [c.name]);
+  const r = done({ items: [...bad, c, { ...c, name: "제목 없음", title: "", sources: [102, 999] }] }); assert.deepEqual(r.items.map((i) => i.name), [c.name]);
+  assert.equal(r.broken.length, bad.length + 1, "버린 글은 저장하지 못한 글로 남는다"); assert.deepEqual([r.broken.at(-1), r.broken[0]], [{ name: "제목 없음", sources: [102] }, { name: "이름 없는 글", sources: [] }]);
   assert.equal(itemOf({ ...c, name: "가".repeat(64) }, own)?.name.length, 64);
 });
 test("K4 고칠 글의 빈칸과 줄바꿈은 그대로 둔다", () => {
@@ -75,7 +76,7 @@ test("K6 규약과 다른 답", () => {
   for (const r of [null, "", [], {}, { next: "done" }, { v: 2, next: "done" }, { v: 1 }, { v: 1, next: "later" }]) assert.throws(() => read(r), BadReply, JSON.stringify(r));
 });
 test("K7 빠진 칸은 안전한 쪽으로 읽는다", () => {
-  assert.deepEqual(read({ v: 1, next: "done" }), { next: "done", items: [], skipped: [], left: [], used: { read_units: 0, items: 0, credits: 0 } });
+  assert.deepEqual(read({ v: 1, next: "done" }), { next: "done", items: [], broken: [], skipped: [], left: [], used: { read_units: 0, items: 0, credits: 0 } });
   assert.deepEqual(done({ used: { credits: -5, read_units: "7", items: NaN } }).used, { read_units: 0, items: 0, credits: 0 });
   assert.equal((read({ v: 1, next: "error", message: "?" }) as { fault: string }).fault, "service", "누구 탓인지 모르면 자료 탓으로 세지 않는다");
   assert.deepEqual(read({ v: 1, next: "wait" }), { next: "wait", reason: "off", until: null, message: "지금은 증류를 쉽니다" });

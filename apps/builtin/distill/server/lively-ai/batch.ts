@@ -11,8 +11,8 @@ import { getDistiller, markDistillerSeen, markStrandedSeen, type DistillerRow } 
 import { answer } from "./answer.js";
 import { clean, LIMITS, type Item } from "./contract.js";
 import { Lost, NotSaved, save, type Scope } from "./documents.js";
-import { fit, pack, readSources, type Row } from "./pack.js";
-import { pace, talk, type End, type Kept, type TalkDeps } from "./talk.js";
+import { audienceOf, fit, pack, readSources, sameAudience, type Row } from "./pack.js";
+import { pace, talk, type Done, type End, type Kept, type TalkDeps } from "./talk.js";
 
 /** 이 배치가 한 일. 작업 행에 그대로 적는다. */
 export interface Tally { create: number; append: number; edit: number; cite: number; skipped: number; back: number; given_up: number; unsaved: number; read_units: number; credits: number; notes: string[] }
@@ -20,10 +20,12 @@ const NOTHING: Tally = { create: 0, append: 0, edit: 0, cite: 0, skipped: 0, bac
 interface Closing { ok: boolean; note: string | null; rest?: { reason: string; until: string | null } }
 interface Batch {
   task: number; member: string; attempt: number; distiller_id: number | null; ids: number[]; again: boolean;
+  /** 고를 때 이 자료들을 볼 수 있던 사람의 묶음(pack.ts audienceOf). */
+  audience: string;
   kept: Kept | null; offered: string[]; saved: Record<string, string>; tally: Tally; closing: Closing | null;
 }
 
-/** 이만큼 이어받고도 끝나지 않으면 닫는다. 같은 자리에서 계속 죽는 배치가 끝없이 돌지 않게. */
+/** 이만큼 이어받고도 끝나지 않으면 자료 탓으로 보고 닫는다. 같은 자리에서 계속 죽는 배치가 끝없이 돌지 않게. 받아 둔 결과는 몇 번째든 저장한다. */
 const TAKES = 3;
 /** 같은 자료를 이만큼 다루지 못했고 마지막에는 혼자였으면 넘긴다. */
 export const TRIES = 3;
@@ -41,19 +43,16 @@ export type Started = { task: number; ids: number[] } | { busy: number } | { emp
 
 /** 배치를 열고 뒤에서 돌린다. 담은 자료의 번호를 돌려준다 — 상한을 넘겨 담지 못한 자료는 판정 기록 없이 남아 다음 배치로 간다. */
 export async function start(o: Start): Promise<Started> {
-  const rows = fit(await readSources(o.ids));
+  const rows = fit(sameAudience(await readSources(o.ids)));
   if (!rows.length) return { empty: true };
   const ids = rows.map((r) => r.id), owner = randomUUID();
   const t = await lively.appTasks.open({ requester: o.member, marker: o.marker, busyMarkers: o.busyMarkers, owner,
-    label: `증류: ${o.duty ? o.duty.label || o.duty.key : "맡은 업무가 없는 자료"} ${ids.length}건 (라이블리 AI)` });
+    label: `증류: ${o.duty ? o.duty.label || o.duty.key : "맡은 업무가 없는 자료"} ${ids.length}건 (라이블리 AI)`,
+    also: async (db, id) => {
+      await db.query(`INSERT INTO org_distill_batch(task_id, distiller_id, source_ids, audience) VALUES ($1, $2, $3, $4)`, [id, o.duty?.id ?? null, ids, audienceOf(rows)]);
+      await (o.duty ? markDistillerSeen(o.duty.id, ids, id, db as pg.PoolClient) : markStrandedSeen(ids, id, db as pg.PoolClient));
+    } });
   if ("busy" in t) return t;
-  try {
-    await itemsPool.query(`INSERT INTO org_distill_batch(task_id, distiller_id, source_ids) VALUES ($1, $2, $3)`, [t.id, o.duty?.id ?? null, ids]);
-    await (o.duty ? markDistillerSeen(o.duty.id, ids, t.id) : markStrandedSeen(ids, t.id));
-  } catch (e) {
-    await lively.appTasks.close(t.id, owner, false, {}, "배치를 적어 두지 못했습니다");
-    throw e;
-  }
   later(() => run(t.id, owner));
   return { task: t.id, ids };
 }
@@ -90,11 +89,11 @@ export async function run(task: number, owner: string): Promise<void> {
   } finally { clearInterval(beat); free?.(); }
 }
 
-async function load(task: number): Promise<Batch | null> {
-  const { rows: [r] } = await itemsPool.query(
+async function load(task: number, db: pg.PoolClient | typeof itemsPool = itemsPool): Promise<Batch | null> {
+  const { rows: [r] } = await db.query(
     `SELECT t.requester AS member, t.attempt, b.* FROM org_distill_batch b JOIN org_task t ON t.id = b.task_id WHERE b.task_id = $1`, [task]);
   return r ? {
-    task, member: r.member, attempt: Number(r.attempt), distiller_id: r.distiller_id, ids: r.source_ids.map(Number), again: r.again, kept: r.reply ? { step: r.step, reply: r.reply } : null,
+    task, member: r.member, attempt: Number(r.attempt), distiller_id: r.distiller_id, ids: r.source_ids.map(Number), again: r.again, audience: r.audience, kept: r.reply ? { step: r.step, reply: r.reply } : null,
     offered: r.offered, saved: r.saved, tally: { ...NOTHING, ...r.tally }, closing: r.closing,
   } : null;
 }
@@ -118,9 +117,11 @@ async function work(task: number, owner: string, signal: AbortSignal): Promise<v
     const b = await load(task);
     if (!b) return;
     if (b.closing) return finish(b, owner, b.closing);
-    const duty = b.distiller_id == null ? null : await getDistiller(b.distiller_id), rows = await readSources(b.ids);
-    if (duty === undefined || !rows.length) { await settle(b, owner, rows, { end: "rest", reason: "gone", until: null, message: duty ? "자료가 지워졌습니다" : "업무가 지워졌습니다" }, []); continue; }
-    if (b.attempt > TAKES) { await settle(b, owner, rows, { end: "down", message: `${TAKES}번 이어받았지만 끝내지 못했습니다` }, []); continue; }
+    const duty = b.distiller_id == null ? null : await getDistiller(b.distiller_id), rows = await readSources(b.ids), last = b.attempt > TAKES;
+    const stop = (end: End): Promise<void> => settle(b, owner, rows, end, []);
+    if (duty === undefined || !rows.length) { await stop({ end: "rest", reason: "gone", until: null, message: duty === undefined ? "업무가 지워졌습니다" : "자료가 지워졌습니다" }); continue; }
+    if (audienceOf(rows) !== b.audience) { await stop(MOVED); continue; }
+    if (last && b.kept?.reply.next !== "done") { await stop({ end: "bad", message: `${TAKES}번 이어받았지만 끝내지 못했습니다` }); continue; }
     const body = await pack(duty, rows);
     const scope: Scope = { ids: rows.map((r) => r.id), member: b.member, viewer: duty?.requester?.trim() ?? "", duty: body.duty, hide: new Set(), offered: new Set([...b.offered, ...body.known.map((k) => k.name)]) };
     const end = await talk({ run: `d${b.task}${b.again ? "b" : ""}`, purpose: "save", ...body }, b.kept, {
@@ -128,13 +129,29 @@ async function work(task: number, owner: string, signal: AbortSignal): Promise<v
       keep: (k) => change(b, owner, async (db) => { await db.query(`UPDATE org_distill_batch SET step = $2, reply = $3::jsonb, offered = $4 WHERE task_id = $1`, [b.task, k.step, JSON.stringify(k.reply), [...scope.offered]]); }),
     });
     if (end.end === "too_big" && rows.length > 1) { await halve(b, owner, rows); continue; }
-    await settle(b, owner, rows, end, end.end === "done" ? await saveAll(b, owner, end.reply.items, scope) : []);
+    if (end.end !== "done") { await stop(end); continue; }
+    if (audienceOf(await readSources(b.ids)) !== b.audience) { await stop(MOVED); continue; }
+    await settle(b, owner, rows, end, await saveAll(b, owner, end.reply, scope, last));
   }
 }
+/** 도중에 자료가 잠기거나 풀렸다. 어느 자료의 내용이 글에 섞였는지 알 수 없으니 저장하지 않고 다시 낸다. */
+const MOVED: End = { end: "rest", reason: "moved", until: null, message: "자료를 볼 수 있는 사람이 바뀌어 다시 냅니다" };
 
 const unsee = async (db: pg.PoolClient, task: number, ids?: readonly number[]): Promise<void> => {
   for (const t of ["org_distiller_seen", "org_stranded_seen"]) await db.query(`DELETE FROM ${t} WHERE task_id = $1 AND ($2::int[] IS NULL OR source_id = ANY($2::int[]))`, [task, ids ?? null]);
 };
+
+/**
+ * 다루지 못한 자료를 대기열로 되돌린다. 이 배치가 글을 하나라도 이은 자료는 판정 기록을 지워도 대기열이 다시 보지 않는다(distiller.ts unprocessedSql).
+ *  그대로 두면 저장하지 못한 나머지 글이 사라지므로, 따로 적어 두고 다음에 먼저 낸다(pick.ts).
+ */
+async function giveBack(db: pg.PoolClient, b: Batch, ids: readonly number[]): Promise<void> {
+  await unsee(db, b.task, ids);
+  await db.query(
+    `INSERT INTO org_distill_trouble(source_id, fails, linked, distiller_id)
+       SELECT s.id, 0, true, $2 FROM source s WHERE s.id = ANY($1::int[]) AND EXISTS (SELECT 1 FROM knowledge_source ks WHERE ks.source_id = s.id AND ks.created_at >= s.updated_at)
+     ON CONFLICT ON CONSTRAINT org_distill_trouble_pkey DO UPDATE SET linked = true, distiller_id = EXCLUDED.distiller_id`, [[...ids], b.distiller_id]);
+}
 
 /** 한 번에 보내기에 크다 — 앞의 반만 남기고 나머지는 대기열로 되돌린다. */
 const halve = (b: Batch, owner: string, rows: readonly Row[]): Promise<void> => change(b, owner, async (db) => {
@@ -143,29 +160,37 @@ const halve = (b: Batch, owner: string, rows: readonly Row[]): Promise<void> => 
   await db.query(`UPDATE org_distill_batch SET source_ids = $2, step = 0, reply = NULL WHERE task_id = $1`, [b.task, rows.slice(0, half).map((r) => r.id)]);
 });
 
-interface Failed { item: Item; why: string }
-/** 글을 하나씩 저장한다. 글, 근거 연결, «저장했다» 는 표시가 함께 확정되므로 끊겼다 이어도 같은 글을 두 번 저장하지 않는다. */
-async function saveAll(b: Batch, owner: string, items: readonly Item[], scope: Scope): Promise<Failed[]> {
-  const failed: Failed[] = [];
-  for (const [i, item] of items.entries()) {
-    if (b.saved[i]) { scope.offered.add(item.name); continue; }
-    const mark = async (db: pg.PoolClient | typeof itemsPool): Promise<void> => { await db.query(`UPDATE org_distill_batch SET saved = saved || jsonb_build_object($2::text, $3::text) WHERE task_id = $1`, [b.task, String(i), item.name]); b.saved[i] = item.name; };
+interface Failed { item?: Item; name: string; sources: readonly number[]; why: string }
+/** 제안만 내는 글의 표시 앞에 붙인다 — 근거는 이었고 제안은 아직 확인하지 못했다. */
+const PROPOSING = "?";
+/**
+ * 글을 하나씩 저장한다. 글, 근거 연결, «저장했다» 는 표시가 함께 확정되므로 끊겼다 이어도 같은 글을 두 번 저장하지 않는다.
+ *  last = 더 이어받지 않는다. 데이터베이스가 받지 않는 글 하나 때문에 나머지까지 버리지 않게, 그 글만 저장하지 못한 것으로 두고 끝낸다.
+ */
+async function saveAll(b: Batch, owner: string, reply: Done, scope: Scope, last: boolean): Promise<Failed[]> {
+  const failed: Failed[] = reply.broken.map((x) => ({ ...x, why: "글의 모양이 규약과 다르다" }));
+  for (const [i, item] of reply.items.entries()) {
+    const done = b.saved[i];
+    if (done && (!done.startsWith(PROPOSING) || await proposed(item.name))) { scope.offered.add(item.name); continue; }
+    const mark = (db: pg.PoolClient | typeof itemsPool, how = ""): Promise<unknown> =>
+      db.query(`UPDATE org_distill_batch SET saved = saved || jsonb_build_object($2::text, $3::text) WHERE task_id = $1`, [b.task, String(i), how + item.name]);
     let proposal = false;
     try {
       await save(item, scope, async (db, s) => {
         await mine(db as pg.PoolClient, b.task, owner);
-        //  검토를 거치는 고침은 이 트랜잭션이 끝난 뒤에 제안을 쓴다. 여기서 표시하면 그 사이에 꺼졌을 때 제안이 사라진다.
-        if (s.proposal) proposal = true; else await mark(db as pg.PoolClient);
+        //  검토를 거치는 고침은 이 트랜잭션이 끝난 뒤에 제안을 쓴다. 여기서는 «내는 중» 이라고만 적고, 끊겼다 이으면 제안이 나갔는지 본다.
+        proposal = s.proposal;
+        await mark(db as pg.PoolClient, proposal ? PROPOSING : "");
       });
       if (proposal) await mark(itemsPool);
     } catch (e) {
-      delete b.saved[i];
-      if (!(e instanceof NotSaved)) throw e;
-      failed.push({ item, why: e.message });
+      if (e instanceof Lost || (!(e instanceof NotSaved) && !last)) throw e;
+      failed.push({ item, name: item.name, sources: item.sources, why: e instanceof NotSaved ? e.message : "데이터베이스가 이 글을 받지 않았다" });
     }
   }
   return failed;
 }
+const proposed = async (name: string): Promise<boolean> => (await itemsPool.query(`SELECT 1 FROM knowledge_revision WHERE name = $1 AND status = 'pending' AND mode = 'staged'`, [name])).rows.length > 0;
 
 // ── 닫기 ──
 /**
@@ -176,24 +201,26 @@ async function settle(b: Batch, owner: string, rows: readonly Row[], end: End, f
   const t: Tally = { ...b.tally, notes: [...b.tally.notes] }, own = rows.map((r) => r.id), open = rows.every((r) => r.visibility !== "members");
   //  잠긴 자료의 배치에는 까닭을 적지 않는다. 작업 목록은 그 자료를 볼 수 없는 관리자도 읽는다.
   const note = (text: string): void => { if (open && t.notes.length < NOTES) t.notes.push(clean(text.slice(0, 300))); };
+  const told = (text: string, instead: string): string => (open ? clean(text.slice(0, 300)) : instead);
   const back = new Map<number, string | null>();   // 되돌릴 자료 → 실패로 세는 까닭(서비스 탓이면 null)
   let retry: number[] = [], closing: Closing = { ok: true, note: null };
   if (end.end === "done") {
-    const { items, skipped, left, used } = end.reply, bad = new Set(failed.map((f) => f.item));
+    const { items, skipped, left, used } = end.reply, bad = new Set(failed.map((f) => f.item));   // 저장하지 못한 글의 자료도 다룬 것이다 — 아래 retry 로 간다
     for (const i of items) if (!bad.has(i)) t[i.op]++;
     t.read_units += used.read_units; t.credits += used.credits;
-    const dealt = new Set([...items, ...skipped].flatMap((x) => x.sources));
+    const dealt = new Set([...items, ...skipped, ...failed].flatMap((x) => x.sources));
     t.skipped += new Set(skipped.flatMap((x) => x.sources)).size;
     for (const x of skipped) note(`넘김 ${x.sources.length}건: ${x.why || "까닭을 받지 못했다"}`);
     for (const x of left) for (const id of x.sources) if (!dealt.has(id)) back.set(id, x.why === "time" ? null : x.why || "failed");
     for (const id of own) if (!dealt.has(id) && !back.has(id)) back.set(id, "답에 나오지 않음");
     t.unsaved = failed.length;
-    for (const f of failed) note(`저장하지 못함 ${f.item.name}: ${f.why}`);
-    if (failed.length && !b.again) retry = own.filter((id) => failed.some((f) => f.item.sources.includes(id)));
+    for (const f of failed) note(`저장하지 못함 ${f.name}: ${f.why}`);
+    if (failed.length && !b.again) retry = own.filter((id) => failed.some((f) => f.sources.includes(id)));
   } else {
-    const blame = end.end === "bad" ? end.message : end.end === "too_big" ? "한 번에 보내기에 크다" : null;
-    for (const id of own) back.set(id, blame);
-    closing = { ok: end.end === "rest", note: end.end === "too_big" ? "자료 하나가 한 번에 보내기에 큽니다" : end.message, ...(end.end === "rest" ? { rest: { reason: end.reason, until: end.until } } : {}) };
+    const why = end.end === "rest" ? end.message : end.end === "too_big" ? "자료 하나가 한 번에 보내기에 큽니다"
+      : told(end.message, end.end === "bad" ? "이 자료를 다루지 못했습니다" : "우리 서버와 끝까지 주고받지 못했습니다");
+    for (const id of own) back.set(id, end.end === "bad" || end.end === "too_big" ? why : null);
+    closing = { ok: end.end === "rest", note: why, ...(end.end === "rest" ? { rest: { reason: end.reason, until: end.until } } : {}) };
   }
   await change(b, owner, async (db) => {
     const counted = [...back].filter(([, why]) => why !== null).map(([id]) => id);
@@ -204,14 +231,23 @@ async function settle(b: Batch, owner: string, rows: readonly Row[], end: End, f
       if (n >= TRIES && own.length === 1) { back.delete(Number(id)); t.given_up++; note(`${n}번 다루지 못해 넘김: ${why}`); continue; }
       await db.query(`INSERT INTO org_distill_trouble(source_id, fails, why) VALUES ($1, $2, $3) ON CONFLICT ON CONSTRAINT org_distill_trouble_pkey DO UPDATE SET fails = $2, why = $3, at = now()`, [id, n, clean(why.slice(0, 300))]);
     }
-    await unsee(db, b.task, [...back.keys()]);
-    t.back += back.size;
     await db.query(`DELETE FROM org_distill_trouble WHERE source_id = ANY($1::int[])`, [own.filter((id) => !back.has(id))]);
+    await giveBack(db, b, [...back.keys()]);
+    t.back += back.size;
+    if (end.end === "rest" && end.reason === "off") await restUntil(db, end);
     if (retry.length) { await db.query(`UPDATE org_distill_batch SET source_ids = $2, again = true, step = 0, reply = NULL, saved = '{}'::jsonb, tally = $3::jsonb WHERE task_id = $1`, [b.task, retry, JSON.stringify(t)]); return; }
     //  실패로 닫으면 이 배치의 판정 기록이 모두 지워진다(markFinished). 하나라도 다룬 것이 있으면 실패로 닫지 않는다.
     if (t.create + t.append + t.edit + t.cite + t.skipped + t.given_up > 0) closing.ok = true;
     await db.query(`UPDATE org_distill_batch SET reply = NULL, tally = $2::jsonb, closing = $3::jsonb WHERE task_id = $1`, [b.task, JSON.stringify(t), JSON.stringify(closing)]);
   });
+}
+
+/** 열쇠가 거절된 것처럼 걸음에서만 드러나는 까닭이면 그 시각까지 새로 내지 않는다(use.ts useNow). 길어도 한 시간이다 — 틀린 시각 하나로 오래 멈추지 않게. */
+async function restUntil(db: pg.PoolClient, end: Extract<End, { end: "rest" }>): Promise<void> {
+  const at = Date.parse(end.until ?? "");
+  if (!(at > Date.now())) return;
+  await db.query(`INSERT INTO org_distill_setting(id, rest_until, rest_why) VALUES (1, LEAST($1::timestamptz, now() + interval '1 hour'), $2)
+    ON CONFLICT ON CONSTRAINT org_distill_setting_pkey DO UPDATE SET rest_until = EXCLUDED.rest_until, rest_why = EXCLUDED.rest_why`, [new Date(at), end.message]);
 }
 
 const say = (t: Tally, note: string | null): string => {
@@ -229,7 +265,13 @@ async function finish(b: Batch, owner: string, c: Closing): Promise<void> {
 const release = (task: number): Promise<void> => withTx(async (db) => {
   const status = (await db.query(`SELECT status FROM org_task WHERE id = $1 FOR UPDATE`, [task])).rows[0]?.status;
   if (status === "running" || status === "queued") return;
-  if (status !== "done") await unsee(db, task);
+  const b = status === "done" ? null : await load(task, db);
+  if (b) {
+    await unsee(db, task);
+    //  글을 일부만 저장한 채 취소됐으면 남은 글의 자료를 따로 적어 둔다.
+    const kept = b.kept?.reply;
+    await giveBack(db, b, kept?.next === "done" ? [...new Set(kept.items.filter((_, i) => !b.saved[i]).flatMap((i) => i.sources))] : b.again ? b.ids : []);
+  }
   await db.query(`DELETE FROM org_distill_batch WHERE task_id = $1`, [task]);
 });
 

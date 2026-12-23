@@ -57,9 +57,11 @@ export type Ask = { id: string } & (
   /** 모르는 물음. */
   | { kind: "other" });
 export interface Settled { sources: number[]; why: string }
+export interface Broken { name: string; sources: number[] }
 export type Reply =
   | { next: "ask"; state: string | null; asks: Ask[] }
-  | { next: "done"; items: Item[]; skipped: Settled[]; left: Settled[]; used: { read_units: number; items: number; credits: number } }
+  /** broken = 모양이 규약과 달라 저장할 수 없는 글. 저장하지 못한 글로 다룬다. */
+  | { next: "done"; items: Item[]; broken: Broken[]; skipped: Settled[]; left: Settled[]; used: { read_units: number; items: number; credits: number } }
   | { next: "wait"; reason: string; until: string | null; message: string }
   | { next: "error"; code: string; fault: "source" | "service"; message: string };
 
@@ -125,9 +127,9 @@ export function parseReply(raw: unknown, own: ReadonlySet<number>): Reply {
       return { next: "ask", state, asks };
     }
     case "done": {
-      const items = list(o.items).map((i) => itemOf(i, own)), used = obj(o.used);
-      //  모양이 어긋난 글의 자료는 어디에도 나오지 않은 것이 된다 — 부르는 쪽이 대기열로 되돌린다.
-      return { next: "done", items: items.filter((i) => i !== null), skipped: settled(o.skipped, own), left: settled(o.left, own),
+      const raw = list(o.items), items = raw.map((i) => itemOf(i, own)), used = obj(o.used);
+      const broken = raw.flatMap((r, n) => (items[n] ? [] : [{ name: line(obj(r).name, 64) || "이름 없는 글", sources: ids(obj(r).sources, own) }]));
+      return { next: "done", items: items.filter((i) => i !== null), broken, skipped: settled(o.skipped, own), left: settled(o.left, own),
         used: { read_units: num(used.read_units), items: num(used.items), credits: num(used.credits) } };
     }
     case "wait": return { next: "wait", reason: text(o.reason) || "off", until: text(o.until) || null, message: line(o.message) || "지금은 증류를 쉽니다" };

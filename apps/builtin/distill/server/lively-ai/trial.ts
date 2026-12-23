@@ -1,17 +1,17 @@
 // 저장하지 않고 한 배치를 돌려 본다(#6128) — 연결한 AI 계정으로 증류한 결과와 견주려고. 실제로 도는 길과 같은 함수를 쓰고 저장만 하지 않는다.
 //  이 자료에서 이미 나온 지식은 감춘다. 안 그러면 지난번에 만든 지식을 찾아 «이미 있다» 고만 답한다.
 import { lively } from "../core.js";
-import { oneAudienceGroup, type DistillerRow } from "../distill/distiller.js";
+import type { DistillerRow } from "../distill/distiller.js";
 import { answer } from "./answer.js";
 import { wire } from "./batch.js";
 import { problemsOf, type Scope } from "./documents.js";
-import { fit, madeFrom, pack, readSources, type Row } from "./pack.js";
+import { audienceOf, fit, madeFrom, pack, readSources, type Row } from "./pack.js";
 import { talk } from "./talk.js";
 
 /** 시험할 자료를 읽는다. 실제 배치처럼 볼 수 있는 사람이 같은 자료끼리만 돌린다. */
 export async function trialRows(ids: readonly number[]): Promise<Row[]> {
   const rows = await readSources(ids);
-  if (oneAudienceGroup([...rows] as unknown as Record<string, unknown>[]).length !== rows.length) throw lively.error(400, "볼 수 있는 사람이 다른 자료는 한 번에 시험할 수 없습니다. 나눠서 돌리세요");
+  if (rows.length && audienceOf(rows) === null) throw lively.error(400, "볼 수 있는 사람이 다른 자료는 한 번에 시험할 수 없습니다. 나눠서 돌리세요");
   return fit(rows);
 }
 
@@ -28,5 +28,5 @@ export async function tryBatch(run: string, duty: DistillerRow | null, rows: rea
   if (end.end !== "done") throw new Error(end.end === "too_big" ? "자료가 많아 한 번에 보낼 수 없습니다. 줄여서 다시 돌리세요" : end.message);
   const items = [];
   for (const it of end.reply.items) { items.push({ ...it, problems: await problemsOf(it, scope) }); scope.offered.add(it.name); }
-  return { by: "lively", saved: 0, sources: ids, context: body.sources.filter((s) => s.context).map((s) => s.id), known: body.known, hidden: [...hide], steps, ms: Date.now() - began, looked, items, skipped: end.reply.skipped, left: end.reply.left, used: end.reply.used };
+  return { by: "lively", saved: 0, sources: ids, context: body.sources.filter((s) => s.context).map((s) => s.id), known: body.known, hidden: [...hide], steps, ms: Date.now() - began, looked, items, broken: end.reply.broken, skipped: end.reply.skipped, left: end.reply.left, used: end.reply.used };
 }
