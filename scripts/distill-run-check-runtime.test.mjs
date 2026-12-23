@@ -44,7 +44,7 @@ const bundle = (await build({
   bundle: true, format: "iife", globalName: "DRC", platform: "browser", target: "es2020",
   write: false, logLevel: "silent", alias: LIVELY_NAMES,
   plugins: [{ name: "ask-app", setup(b) {
-    b.onResolve({ filter: /\/app-ui\.js$/ }, () => ({ path: "app-ui", namespace: "ask-app" }));
+    b.onResolve({ filter: /\/app-ui\.js$/ }, (a) => (path.resolve(a.resolveDir, a.path) === path.join(ROOT, "web", "app-ui.js") ? { path: "app-ui", namespace: "ask-app" } : undefined));
     b.onLoad({ filter: /./, namespace: "ask-app" }, () => ({ contents: "export * from './web/app-ui.ts'; import { functions } from './apps/builtin/distill/ui/main.ts'; export const askAppUi = async (name, ...a) => functions[name](...a);", resolveDir: ROOT }));
   } }],
   loader: { ".css": "empty" },
