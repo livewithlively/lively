@@ -14,7 +14,7 @@ const read = (r: unknown): Reply => parseReply(r, own);
 const done = (o: object): Extract<Reply, { next: "done" }> => read({ ...ex.replies.done, items: [], skipped: [], left: [], ...o }) as Extract<Reply, { next: "done" }>;
 
 test("K1 예시 파일은 두 저장소가 같은 것을 쓴다", () => {
-  assert.equal(createHash("sha256").update(raw).digest("hex"), "f0a6cf1a5c0e41f82547e2a0c011e0e5211b5eff685351ab3b6524f229a1c807");
+  assert.equal(createHash("sha256").update(raw).digest("hex"), "784e5da510f33d1c62ddb79df26d828b0308f76df562b555de551129992bcdda");
 });
 test("K2 예시의 답을 모두 읽는다", () => {
   const ask = read(ex.replies.ask) as Extract<Reply, { next: "ask" }>;
@@ -28,6 +28,11 @@ test("K2 예시의 답을 모두 읽는다", () => {
   assert.deepEqual([d.skipped, d.left, d.used], [ex.replies.done.skipped, ex.replies.done.left, ex.replies.done.used]);
   assert.deepEqual(read(ex.replies.wait), { next: "wait", reason: "daily", until: "2026-12-24T00:00:00+09:00", message: ex.replies.wait.message });
   assert.deepEqual(read(ex.replies.error), { next: "error", code: "model_refused", fault: "source", message: ex.replies.error.message });
+});
+test("K2-1 뺀 말은 500자까지 받고, 글이 아니거나 비었으면 칸을 두지 않는다", () => {
+  const cite = (dropped: unknown): unknown => (itemOf({ op: "cite", name: "a", sources: [102], dropped }, own) as { dropped?: unknown }).dropped;
+  assert.equal(cite("금요일에  배포한다"), "금요일에 배포한다"); assert.equal((cite("가".repeat(700)) as string).length, 500);
+  for (const v of [undefined, null, "", "  ", 3, ["x"], { a: 1 }]) assert.ok(!("dropped" in itemOf({ op: "cite", name: "a", sources: [102], dropped: v }, own)!), JSON.stringify(v));
 });
 test("K3 이 배치에 없는 자료와 앞글은 근거가 되지 못한다", () => {
   assert.ok(!own.has(101), "101 은 앞글이다");

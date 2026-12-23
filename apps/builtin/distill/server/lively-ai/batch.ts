@@ -32,6 +32,8 @@ export const TRIES = 3;
 /** 한 워크스페이스에서 함께 도는 배치. 우리 서버의 상한과 같다. */
 const AT_ONCE = 2;
 const NOTES = 20;
+/** 뺀 말을 적는 글 수. 다른 까닭(넘김, 저장하지 못함)을 밀어내지 않게 따로 묶고, 맨 뒤에 적는다. */
+const DROPPED = 5;
 
 // ── 열기 ──
 export interface Start {
@@ -194,13 +196,14 @@ const proposed = async (name: string): Promise<boolean> => (await itemsPool.quer
 async function settle(b: Batch, owner: string, rows: readonly Row[], end: End, failed: readonly Failed[], last = false): Promise<void> {
   const t: Tally = { ...b.tally, notes: [...b.tally.notes] }, own = rows.map((r) => r.id), open = rows.every((r) => r.visibility !== "members");
   //  잠긴 자료의 배치에는 까닭을 적지 않는다. 작업 목록은 그 자료를 볼 수 없는 관리자도 읽는다.
-  const note = (text: string): void => { if (open && t.notes.length < NOTES) t.notes.push(clean(text.slice(0, 300))); };
+  const note = (text: string, max = 300): void => { if (open && t.notes.length < NOTES) t.notes.push(clean(text.slice(0, max))); };
   const told = (text: string, instead: string): string => (open ? clean(text.slice(0, 300)) : instead);
   const back = new Map<number, string | null>();   // 되돌릴 자료 → 실패로 세는 까닭(서비스 탓이면 null)
-  let retry: number[] = [], closing: Closing = { ok: true, note: null };
+  let retry: number[] = [], cut: Item[] = [], closing: Closing = { ok: true, note: null };
   if (end.end === "done") {
     const { items, skipped, left, used } = end.reply, bad = new Set(failed.map((f) => f.item));   // 저장하지 못한 글의 자료도 다룬 것이다 — 아래 retry 로 간다
-    for (const i of items) if (!bad.has(i)) { t[i.op]++; if (i.dropped) note(`${i.name}에서 뺀 말(원문에서 확인하지 못함): ${i.dropped}`); }
+    for (const i of items) if (!bad.has(i)) t[i.op]++;
+    cut = items.filter((i) => i.dropped && !bad.has(i));
     t.read_units += used.read_units; t.credits += used.credits;
     const dealt = new Set([...items, ...skipped, ...failed].flatMap((x) => x.sources));
     t.skipped += new Set(skipped.flatMap((x) => x.sources)).size;
@@ -225,6 +228,8 @@ async function settle(b: Batch, owner: string, rows: readonly Row[], end: End, f
       if (n >= TRIES && own.length === 1) { back.delete(Number(id)); t.given_up++; note(`${n}번 다루지 못해 넘김: ${why}`); continue; }
       await db.query(`INSERT INTO org_distill_trouble(source_id, fails, why) VALUES ($1, $2, $3) ON CONFLICT ON CONSTRAINT org_distill_trouble_pkey DO UPDATE SET fails = $2, why = $3, at = now()`, [id, n, clean(why.slice(0, 300))]);
     }
+    for (const i of cut.slice(0, DROPPED)) note(`${i.name}에서 뺀 말(원문에서 확인하지 못함): ${i.dropped}`, 600);
+    if (cut.length > DROPPED) note(`뺀 말이 있는 글이 ${cut.length - DROPPED}개 더 있다`);
     //  한 번 더 하는 자료의 실패한 수는 두고 간다. 지우면 첫 바퀴마다 0이 되어, 두 번째에서 늘 막히는 자료가 끝없이 나간다.
     const settled = own.filter((id) => !back.has(id) && !retry.includes(id));
     await db.query(`DELETE FROM org_distill_trouble WHERE source_id = ANY($1::int[])`, [settled]);

@@ -452,6 +452,10 @@ await policyWorld("distill_lively", async ({ W1, W2, chk, inW, own, sql }) => {
   await step("G14 원문과 견주어 뺀 말은 실행 기록에 남긴다 — 잠긴 자료의 것은 적지 않는다", async () => {
     const run = async (o) => { await wipe(); await lane("a", { by: "lively", ...(o.who ? { requester: "u1" } : {}) }); const s = await source("a", o); play(done({ items: [{ ...create("뺀-글", [s]), dropped: "금요일에 배포한다" }, create("그냥-글", [s])] })); return (await go()).rows[0].result.notes; };
     assert.deepEqual(await run({}), ["뺀-글에서 뺀 말(원문에서 확인하지 못함): 금요일에 배포한다"]); assert.deepEqual(await run({ who: ["u1", "u2"] }), []);
+    //  많아도 다른 까닭을 밀어내지 않고, 길어도 자르지 않는다
+    await wipe(); await lane("a", { by: "lively" }); const s = [await source("a", { age: 2 }), await source("a", { age: 1 })], long = "가".repeat(500);
+    play(done({ items: [...Array(8)].map((_, i) => ({ ...create(`글-${i}`, [s[0]]), dropped: long })), skipped: [{ sources: [s[1]], why: "잡담" }] })); const { notes } = (await go()).rows[0].result;
+    assert.equal(notes.length, 7); assert.equal(notes[0], "넘김 1건: 잡담"); assert.ok(notes[1].endsWith(long)); assert.equal(notes[6], "뺀 말이 있는 글이 3개 더 있다");
   });
 
   // ── 알림, 워크스페이스, 차례 ──
