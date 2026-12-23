@@ -130,7 +130,7 @@ async function work(task: number, owner: string, signal: AbortSignal): Promise<v
     });
     if (end.end === "too_big" && rows.length > 1) { await halve(b, owner, rows); continue; }
     if (end.end !== "done") { await stop(end); continue; }
-    if (audienceOf(await readSources(b.ids)) !== b.audience) { await stop(MOVED); continue; }
+    if (audienceOf(await readSources(b.ids, 0)) !== b.audience) { await stop(MOVED); continue; }
     await settle(b, owner, rows, end, await saveAll(b, owner, end.reply, scope, last), last);
   }
 }
