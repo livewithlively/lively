@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- 함께 쓰는 키체인(#6565) — 앱이 옮겨 둔 공유 창 몫(ShareStore.swift)을 읽는다. App.entitlements 와 같은 이름이어야 한다. -->
+	<key>keychain-access-groups</key>
+	<array>
+		<string>$(AppIdentifierPrefix)io.lvly.app.shared</string>
+	</array>
+</dict>
+</plist>

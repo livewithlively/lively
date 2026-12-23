@@ -22,6 +22,8 @@ export interface AutoRun {
   key: string; id: number; kind: RunKind; machineId: string; name: string;
   svc: string | null; glyph: string; t: number; ok: boolean; err: string | null;
   n: number; mo: number; read: number | null; dur: number | null; lane: 'source' | 'category' | null;
+  /** #6128 라이블리 AI로 돈 증류 배치가 쓴 크레딧. 연결한 AI 계정으로 돌았으면 null. */
+  credits?: number | null;
   /** 아직 도는 중(#4135) — ok 는 «실패가 아니다» 라는 뜻이라 도는 중도 참이다. 결과를 말하는 자리는 이걸로 가른다. */
   running?: boolean;
 }
@@ -60,7 +62,7 @@ export function toRun(x: any): AutoRun {
     t: Date.parse(x.started_at), ok: x.status !== 'error' && x.status !== 'canceled', err: x.error || null,
     n: Number(x.inserted || 0), mo: Number(x.updated || 0), read: x.read == null ? null : Number(x.read),
     dur: x.duration_sec == null ? null : Number(x.duration_sec), lane: x.lane || null,
-    running: x.status === 'running',
+    running: x.status === 'running', credits: x.credits == null ? null : Number(x.credits),
   };
 }
 /** 하루치 줄(0시~다음 0시). */
@@ -105,7 +107,7 @@ export function runSummary(r: AutoRun): HTMLElement {
   if (!r.ok) return el('span', { class: 'cxr-s is-fail' }, el('i', { class: 'cxr-xm', 'aria-hidden': 'true', text: '✕' }), '실패 · ' + String(r.err || '').split(' — ')[0].slice(0, 60));
   if (r.kind === 'c') return el('span', { class: 'cxr-s' }, el('span', {}, '새 자료 ', num(r.n), ' · 바뀐 자료 ', num(r.mo)));
   if (r.lane === 'category') return el('span', { class: 'cxr-s' }, el('span', {}, '읽은 지식 ', num(r.read)), el('span', { class: 'cxr-ar', text: '→' }), el('span', {}, '카테고리 붙임 ', num(r.mo)));
-  return el('span', { class: 'cxr-s' }, el('span', {}, '읽은 자료 ', num(r.read)), el('span', { class: 'cxr-ar', text: '→' }), el('span', {}, '새 지식 ', num(r.n), ' · 고친 지식 ', num(r.mo)));
+  return el('span', { class: 'cxr-s' }, el('span', {}, '읽은 자료 ', num(r.read)), el('span', { class: 'cxr-ar', text: '→' }), el('span', {}, '새 지식 ', num(r.n), ' · 고친 지식 ', num(r.mo), ...(r.credits ? [' · ', num(Math.round(r.credits)), ' 크레딧'] : [])));
 }
 export const kindTag = (k: RunKind): HTMLElement => el('span', { class: 'cxr-kt' + (k === 'd' ? ' is-d' : ''), text: k === 'c' ? '수집기' : '증류' });
 

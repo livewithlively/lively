@@ -26,6 +26,7 @@ import {
 } from '@lively/ui';
 import { api, type AutoRun, distillerToday, fetchRecentRuns, machineRuns, machineSum, personSelect, recentLine, type RunsByMachine, stageJobCard } from '@lively/shell';
 import { agentCard, isWaiting, saveDuty } from './agent-card.js';
+import { byCard, byField, type ByView, loadBy, restingWhy } from './by-card.js';   // #6128 누가 증류하나
 import { fillLaneEditor, fillLaneRetired, renderFillJob } from './distill-fill.js';    // #4194 카테고리 붙이기(옛 「분류기」) — #4135 부터 따로 절을 두지 않고 같은 목록의 카드다
 import { laneJobNote } from './lane-job-note.js';   // #5235 레인을 돌릴 자동 실행이 생겼는지 · 없는지
 import { confirmDistillRun } from './run-check.js';   // #5235 기본 기준으로 함께 나갈 자료를 누르기 전에
@@ -77,15 +78,18 @@ export async function distillersPanel(detail) {
   //   돌고 있는 증류기는 흐름 카드, 꺼 둔 증류기는 접힌 목록의 얇은 행. 카테고리는 key 가 아니라 이름으로 보인다.
   busy(detail, el('div', { class: 'card' }, skeleton('증류 업무 불러오는 중')));
 
-  let res; let catRes: any = null; let runs: RunsByMachine = new Map();
-  try { [res, catRes, runs] = await Promise.all([api('/api/ui/org/distillers'), api('/api/ui/categories?light=1').catch(() => null), fetchRecentRuns()]); }
+  let res; let catRes: any = null; let runs: RunsByMachine = new Map(); let by: ByView | null = null;
+  const rerender = () => { void distillersPanel(detail); };
+  const whoAt = el('div', { hidden: true });   // «누가 증류하나» 카드가 들어갈 자리. 답이 목록보다 늦게 오기도, 목록을 그리기 전에 오기도 한다
+  const showBy = (v: ByView | null) => { by = v ?? by; const card = whoAt.parentNode ? byCard(by, rerender) : null; if (card) whoAt.replaceWith(card); };
+  let first: ByView | null = null;
+  try { [res, catRes, runs, first] = await Promise.all([api('/api/ui/org/distillers'), api('/api/ui/categories?light=1').catch(() => null), fetchRecentRuns(), loadBy(800, showBy)]); }
   catch (e) { detail.replaceChildren(el('div', { class: 'card' }, el('p', { class: 'admin-hint', text: '불러오지 못했습니다 — ' + e.message }))); return; }
   const catName = categoryNames(catRes);
 
   const distillers = res.distillers || [];
   const coverage = res.coverage || { total_undistilled: 0, uncovered: 0, uncovered_reviewed: 0, distillers: [], uncovered_channels: [] };
   const stat = (id) => coverage.distillers.find((x) => x.id === id) || {};
-  const rerender = () => { void distillersPanel(detail); };
 
   const body = el('div', { class: 'cxc dsl' });
   const on = distillers.filter((d) => d.enabled || isWaiting(d)).sort((a, b) => Number(b.priority || 0) - Number(a.priority || 0));
@@ -113,6 +117,8 @@ export async function distillersPanel(detail) {
   const paused = res.agent?.stage === 'paused';
   const inCharge = agentCard(res.agent, rerender);
   if (inCharge) body.append(inCharge);
+  body.append(whoAt);
+  showBy(first);
   body.append(statsStrip(coverage, on.length, distillers.length, paused));
 
   if (!distillers.length) {
@@ -123,7 +129,7 @@ export async function distillersPanel(detail) {
     body.append(el('p', { class: 'cxc-sub cxc-group-t' }, el('span', { text: paused ? '기다리는 증류 업무' : '돌고 있는 증류 업무' }), el('span', { class: 'cxc-title-n num', text: String(on.length + lanesOn.length) })));
     const cards = el('div', { class: 'dsl-cards' });
     if (!on.length && !lanesOn.length) cards.append(el('div', { class: 'cxc-list' }, el('div', { class: 'cxc-empty' }, el('p', { class: 'cxc-empty-d', text: '켜진 증류 업무가 없습니다 — 아래에서 하나를 켜세요.' }))));
-    for (const d of on) cards.append(distillerCard(d, stat(d.id), catName, rerender, machineRuns(runs, 'd', 'src:' + d.id)));
+    for (const d of on) cards.append(distillerCard(d, stat(d.id), catName, rerender, machineRuns(runs, 'd', 'src:' + d.id), restingWhy(by, d.id)));
     //  카테고리만 붙이는 증류기 — 자료 증류기 뒤에 선다(입력이 다르다: 자료가 아니라 미분류 지식).
     for (const c of lanesOn) cards.append(...fillLaneCard(c, laneStat(c.id), rerender, machineRuns(runs, 'd', 'cat:' + c.id)));
     body.append(cards);
@@ -242,7 +248,7 @@ function criteriaExcerpt(md: string | null | undefined): string {
 const listOf = (x): string[] => Array.isArray(x) ? x.filter(Boolean).map(String) : String(x || '').split('\n').map((s) => s.trim()).filter(Boolean);
 
 // ── 흐름 카드 — [읽는 곳] ══▶ [남길 기준] ══▶ [지식이 가는 곳] ──
-function distillerCard(d, st, catName, rerender, runs: AutoRun[] = []) {
+function distillerCard(d, st, catName, rerender, runs: AutoRun[] = [], resting: string | null = null) {
   const liv = isLivMadeDistiller(d);
   const waiting = isWaiting(d);
   const catchAll = Number(d.priority) <= -100 || /catch-all$/.test(String(d.key || ''));
@@ -253,7 +259,8 @@ function distillerCard(d, st, catName, rerender, runs: AutoRun[] = []) {
     el('div', { class: 'cxc-t' },
       el('a', { class: 'cxc-name', href: pageHref(d.key), text: splitLabel(d.label || d.key)[0] }),
       el('span', { class: 'cxc-state' + (d.enabled ? ' is-on' : '') }, el('span', { class: 'cxc-state-dot', 'aria-hidden': 'true' }), el('span', { text: d.enabled ? '켜짐' : waiting ? '기다리는 중' : '꺼짐' })),
-      catchAll ? el('span', { class: 'cxc-tag', text: '나머지 전부' }) : null),
+      catchAll ? el('span', { class: 'cxc-tag', text: '나머지 전부' }) : null,
+      d.by === 'lively' ? el('span', { class: 'cxc-tag', ...(resting ? { title: resting } : {}), text: resting && d.enabled ? '라이블리 AI · 쉬는 중' : '라이블리 AI' }) : null),
     splitLabel(d.label || d.key)[1] ? el('p', { class: 'cxc-desc', text: splitLabel(d.label || d.key)[1] }) : null,
     el('div', { class: 'cxc-m' },
       el('span', { class: 'cxc-kind', text: kindText(d) + ' 증류 업무' }),
@@ -464,6 +471,7 @@ export async function distillerPage(view: HTMLElement, rawKey: string): Promise<
   view.replaceChildren(pageShell(el('div', { class: 'card' }, skeleton('증류 업무 설정 불러오는 중'))));
 
   let d: any = null;
+  const byView = loadBy(4000);   // 업무 목록과 함께 받는다. 칸이 늦게 생기면 고르던 것과 섞이므로 목록보다 오래 기다린다
   if (!isNew) {
     let res;
     try { res = await api('/api/ui/org/distillers'); }
@@ -482,10 +490,10 @@ export async function distillerPage(view: HTMLElement, rawKey: string): Promise<
       return;
     }
   }
-  view.replaceChildren(editorPage(d, isNew));
+  view.replaceChildren(editorPage(d, isNew, await byView));
 }
 
-function editorPage(d, isNew: boolean): HTMLElement {
+function editorPage(d, isNew: boolean, by: ByView | null): HTMLElement {
   const page = el('div', { class: 'dst-page' });
 
   // 한 줄 필드 — 라벨·설명·입력을 묶어 일관되게. 설명은 '왜 이 값을 정하나'를 말한다.
@@ -626,7 +634,9 @@ function editorPage(d, isNew: boolean): HTMLElement {
   const { harnessSel, modelSel, effortSel } = run;
   for (const sel of [harnessSel, modelSel, effortSel]) sel.className = 'dst-in dst-in-sm';
   //  실행 계정(#4052) — 종전엔 «구성원 id» 를 치는 글자칸이었다(그 id 를 볼 화면이 없었다). 이름으로 찾아 고른다.
-  const reqPick = personSelect({ value: v('requester'), emptyText: '비워 두면 자동 실행에 정한 계정으로 돕니다', label: '실행 계정' });
+  const byF = byField(by, d ? d.id : null);   // #6128 누가 증류하나. 고를 것이 없는 워크스페이스면 null
+  const emptyWho = (): string => (byF?.now() === 'lively' ? '비워 두면 모두에게 열린 자료만 읽습니다' : '비워 두면 자동 실행에 정한 계정으로 돕니다');
+  const reqPick = personSelect({ value: v('requester'), get emptyText() { return emptyWho(); }, label: '실행 계정' });
 
   const collect = () => {
     const kw = rKw.value.split('\n').map((s) => s.trim()).filter(Boolean);
@@ -867,6 +877,30 @@ function editorPage(d, isNew: boolean): HTMLElement {
     el('label', { class: 'inline' }, threadChk, el('span', { text: ' 대화 묶음(글과 답글)을 하나의 지식으로 — 대화에는 켜 두고, 문서·메일이면 끄세요' })));
 
   // 고급 설정 — 접힘. 안은 다섯 묶음(각각 또 접힘).
+  const reqField = F('실행 계정', '-', reqPick.el), lookField = F('기간(일)', '-', lookIn);
+  //  연결한 AI 계정으로 돌릴 때만 뜻이 있는 칸 — 라이블리 AI가 증류하면 접는다.
+  const accountOnly = el('div', {},
+    row2(
+      F('실행 방식', '매번 새 세션에서 돌리면 이전 판단에 끌려가지 않습니다(권장).', modeSel),
+      F('늘 켜 둔 세션 id', '「늘 켜 둔 AI 세션에 보내서」일 때만 필요합니다.', sessIn)),
+    F('AI 제공자', '이 증류 업무를 어느 AI 로 돌릴지. 「자동」이면 실행 계정이 로그인한 AI 중에서 고릅니다(클로드 우선).', harnessSel),
+    row2(
+      F('모델', '남길 기준이 까다로우면 더 좋은 모델을 권합니다. 정확해지는 만큼 비쌉니다.', modelSel),
+      F('추론 강도', '높일수록 정확하고 비쌉니다.', effortSel)),
+    run.hint);
+  const promptNote = el('p', { class: 'dst-callout', hidden: true, text: '라이블리 AI로 돌 때는 지시문을 라이블리가 만듭니다. 아래에서는 «무엇을 지식화하나»와 «결과 문서 형식»만 쓰입니다.' });
+  const paintBy = (): void => {
+    const lively = byF?.now() === 'lively';
+    (promptNote as HTMLElement).hidden = !lively;
+    (reflect.querySelector('.dsl-prompt') as HTMLElement).hidden = lively;   // 연결한 AI 계정에 보내는 지시문이라 여기서는 사실이 아니다
+    (accountOnly as HTMLElement).hidden = lively;
+    reqField.querySelector('.admin-hint')!.textContent = lively ? '이 사람이 볼 수 있는 자료만 읽습니다. 비우면 모두에게 열린 자료만 읽습니다. 이 사람의 AI 계정은 쓰지 않습니다.' : '이 사람의 AI 계정으로 돌고, 비용도 그 계정에 붙습니다.';
+    (reqPick.el.querySelector('.psel-in') as HTMLInputElement).placeholder = emptyWho();
+    lookField.querySelector('.admin-hint')!.textContent = lively ? '최근 며칠치만 읽습니다. 비우면 최근 90일치를 읽습니다.' : '최근 며칠치만 읽습니다. 비우면 과거 전체를 읽습니다.';
+  };
+  byF?.sel.addEventListener('change', paintBy);
+  paintBy();
+
   const adv = el('details', { class: 'dsl-adv' },
     el('summary', {}, el('span', { class: 'dsl-adv-t', text: '고급 설정' }),
       el('span', { class: 'dsl-adv-d', text: '리브가 알맞게 정해 두었습니다 — 보통은 바꿀 일이 없습니다.' })));
@@ -875,7 +909,7 @@ function editorPage(d, isNew: boolean): HTMLElement {
       intro('읽을 자료를 더 좁히고 싶거나, 여러 업무의 범위가 겹쳐 순서를 정할 때 씁니다.'),
       row2(
         F('본문 최소 글자 수', '이보다 짧은 자료는 읽지 않습니다. 0이면 제한 없음.', minIn),
-        F('기간(일)', '최근 며칠치만 읽습니다. 비우면 과거 전체를 읽습니다.', lookIn)),
+        lookField),
       F('자료 공개범위', '공개범위로 읽을 자료를 고릅니다. 어느 쪽이든 실행 계정이 볼 수 있는 자료만 읽습니다 — 특정 사람만 보는 자료를 지식으로 만들려면 그 자료를 볼 수 있는 사람을 실행 계정으로 정한 업무를 따로 두세요.', visSel),
       F('우선순위', '여러 업무의 범위가 겹치면 숫자가 큰 업무가 자료를 가져갑니다. 자료 하나는 업무 하나에만 갑니다. 숫자를 낮게 두고 범위를 넓히면 나머지 전부를 받는 「안전망」이 됩니다.', prioIn),
       F('식별자', isNew ? '이 설정 화면의 주소에 쓰이는 영문 이름(a-z0-9._-). 비우면 자동으로 만듭니다.' : '주소에 쓰이는 영문 이름입니다. 만든 뒤에는 바꾸지 않습니다.', keyIn)),
@@ -894,20 +928,13 @@ function editorPage(d, isNew: boolean): HTMLElement {
     fold('지식 이름 규칙',
       F('지식 이름 앞말', '만들어진 지식의 이름을 이 말로 시작하게 합니다. 비우면 없음.', prefixIn)),
     fold('AI 실행 방식 — 한 번에 얼마나 · 누구 계정으로 · 어떤 모델로',
+      byF ? F('누가 증류하나', '라이블리 AI는 라이블리가 모델을 골라 돌리고 AI 크레딧을 씁니다. 연결한 AI 계정은 그 계정의 구독이나 키를 씁니다.', byF.sel) : null,
       row2(
         F('한 번에 읽을 대화 수', 'AI가 한 번에 읽는 대화 묶음 수입니다(자료 건수가 아닙니다). 2~3을 권합니다.', batchIn),
         F('한 번에 담을 메시지 상한', '대화를 담다가 이 수를 넘으면 멈춥니다. 첫 대화는 예외로 통째로 담습니다. 20~40을 권합니다.', batchMsgIn)),
-      F('실행 계정', '이 사람의 AI 계정으로 돌고, 비용도 그 계정에 붙습니다.', reqPick.el),
-      row2(
-        F('실행 방식', '매번 새 세션에서 돌리면 이전 판단에 끌려가지 않습니다(권장).', modeSel),
-        F('늘 켜 둔 세션 id', '「늘 켜 둔 AI 세션에 보내서」일 때만 필요합니다.', sessIn)),
-      F('AI 제공자', '이 증류 업무를 어느 AI 로 돌릴지. 「자동」이면 실행 계정이 로그인한 AI 중에서 고릅니다(클로드 우선).', harnessSel),
-      row2(
-        F('모델', '남길 기준이 까다로우면 더 좋은 모델을 권합니다. 정확해지는 만큼 비쌉니다.', modelSel),
-        F('추론 강도', '높일수록 정확하고 비쌉니다.', effortSel)),
-      run.hint),
+      reqField, accountOnly),
     fold('AI 지시문 — 실제로 보내는 문장',
-      intro('AI에게 실제로 보내는 문장을 조각별로 손봅니다. 비워 두면 기본 문장이 나가고, 제품이 좋아지면 자동으로 따라옵니다.'),
+      intro('AI에게 실제로 보내는 문장을 조각별로 손봅니다. 비워 두면 기본 문장이 나가고, 제품이 좋아지면 자동으로 따라옵니다.'), promptNote,
       sectionsHost));
   adv.append(advBody);
   const showStep = (_k: string) => { adv.open = true; };   // 저장 검증이 고급 칸(식별자)을 가리킬 때 펼친다
@@ -917,7 +944,7 @@ function editorPage(d, isNew: boolean): HTMLElement {
   const dirtyBadge = el('span', { class: 'dst-dirty', text: '저장 안 된 변경', hidden: 'hidden' });
   let baseline = '';
   let touched = false;   // 사람이 한 번이라도 건드렸나 — 조각 로드 시 기준선 재촬영 여부 판단에 쓴다
-  const isDirty = () => JSON.stringify(collect()) !== baseline;
+  const isDirty = () => JSON.stringify(collect()) !== baseline || !!byF?.changed();
   function paintDirty() { (dirtyBadge as HTMLElement).hidden = !isDirty(); }
   function markClean() { baseline = JSON.stringify(collect()); paintDirty(); }
 
@@ -935,6 +962,7 @@ function editorPage(d, isNew: boolean): HTMLElement {
     (saveBtn as HTMLButtonElement).disabled = true;
     try {
       const res: any = await saveDuty('/api/ui/org/distillers', d, body);
+      await byF?.save(body.key);
       if (isNew) {
         // 만든 즉시 그 증류기의 주소로 — replace 라 뒤로가기가 '/new'(빈 폼)로 되돌아가지 않는다.
         //  해시가 바뀌므로 라우터가 이 페이지를 저장된 값으로 다시 그린다.

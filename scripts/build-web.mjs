@@ -32,6 +32,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { isDeclaration, missingOutputs, planOrphans } from "./tsc-outdir.mjs";
 import { buildAppUi } from "./app-ui-build.mjs";
+import { buildShareSheet } from "./build-share-sheet.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const OUT = path.join(root, "build", "web-app"); // tsc 산출(incremental — .tsbuildinfo 와 고정 짝)
@@ -166,6 +167,9 @@ mkdirSync(path.dirname(NEXT), { recursive: true });
 cpSync(OUT, NEXT, { recursive: true });
 const uiApps = await buildAppUi(path.join(root, "apps", "builtin"), path.join(NEXT, "apps"));   // tsc 산출물 자리(OUT)에 두면 위 ②가 고아로 본다
 console.log(`[build:web] 앱 화면 ${uiApps.length}개: ${uiApps.join(", ")}`);
+//  #6565 휴대폰 공유 창의 묶음 — 실패하면 여기서 던져 스왑하지 않는다(돌아가던 화면 유지).
+const share = await buildShareSheet({ root, compiled: OUT, app: NEXT });
+console.log(`[build:web] 공유 창 묶음 app/share (처음 받는 JS ${share.js}개 ${Math.round(share.bytes / 1024)}KB · CSS ${Math.round(share.css / 1024)}KB)`);
 if (existsSync(LIVE)) renameSync(LIVE, OLD);
 renameSync(NEXT, LIVE);
 rmSync(OLD, { recursive: true, force: true });

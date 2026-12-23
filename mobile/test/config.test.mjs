@@ -58,6 +58,69 @@ test("F6 앱 주소 스킴 — 빌드가 받는 스킴(APP_SCHEMES)이 iOS · �
   }
 });
 
+test("F8 공유 창(#6565) — 키체인 묶음 · 다리 이름 · 사건 이름 · 공유 화면 주소가 iOS · 안드로이드 · 웹에서 같다", () => {
+  const groups = (f) => read(f).match(/<key>keychain-access-groups<\/key>\s*<array>([\s\S]*?)<\/array>/)?.[1].match(/<string>[^<]+<\/string>/g);
+  const own = groups("ios/App/App/App.entitlements");
+  assert.deepEqual(own, ["<string>$(AppIdentifierPrefix)io.lvly.app.shared</string>"], "App.entitlements 의 함께 쓰는 키체인 묶음(맨 앞이 새 항목의 자리다)");
+  assert.deepEqual(groups("ios/App/ShareExtension/ShareExtension.entitlements"), own, "확장도 같은 묶음");
+  const store = read("ios/App/App/ShareStore.swift");
+  assert.ok(!/kSecAttrAccessGroup|UserDefaults/.test(store), "묶음 이름을 코드에 적지 않고, 확장이 못 보는 자리에 두지 않는다");
+  for (const f of ["ios/App/App/App.entitlements", "ios/App/ShareExtension/ShareExtension.entitlements"]) assert.ok(!read(f).includes("<key>com.apple.security.application-groups</key>"), "앱 그룹은 프로파일에 없다 — 넣으면 배포 서명이 깨진다: " + f);
+
+  //  앱이 옮겨 두는 플러그인 — 등록하지 않거나 이름이 어긋나면 셸의 호출이 말없이 실패하고(catch) 공유 창은 늘 «먼저 로그인해 주세요» 다.
+  const plugin = read("ios/App/App/LivelySharePlugin.swift"), shell = read("src/shell/main.mjs");
+  assert.match(read("ios/App/App/LivelyBridgeViewController.swift"), /^\s*bridge\?\.registerPluginInstance\(LivelySharePlugin\(\)\)/m);
+  assert.match(plugin, /jsName = "LivelyShare"/);
+  assert.match(shell, /registerPlugin\("LivelyShare"\)/);
+  assert.match(plugin, /override func load\(\) \{[\s\S]*?ShareStore\.clear\(\)[\s\S]*?\n    \}/, "다시 깐 앱의 첫 실행에 옛 로그인을 지운다");
+  //  셸이 넘기는 열쇠를 네이티브가 버리지 않는다 — 두 곳의 규칙을 같은 열쇠로 대 본다.
+  const js = new RegExp(shell.match(/const SHARE_PREFS = \/(.+)\/;/)[1]);
+  const rule = plugin.match(/func isPrefsKey[\s\S]*?\n    \}/)[0];
+  const same = [...rule.matchAll(/k == "([^"]+)"/g)].map((m) => m[1]), head = [...rule.matchAll(/k\.hasPrefix\("([^"]+)"\)/g)].map((m) => m[1]);
+  for (const [k, want] of [["lively_term_create_prefs", true], ["lively_term_create_prefs::m-1", true], ["lively-central-notice-skip:m-1", true], ["lively_term_create_prefs_x", false], ["lively-central-notice", false], ["lively_ui_token", false]]) {
+    assert.equal(js.test(k), want, "셸 " + k);
+    assert.equal(same.includes(k) || head.some((p) => k.startsWith(p)), want, "네이티브 " + k);
+  }
+
+  const ext = read("ios/App/ShareExtension/ShareViewController.swift");
+  const activity = read("android/app/src/main/java/io/lvly/app/ShareActivity.java");
+  const web = readFileSync(new URL("../../web/v2/share-sheet.ts", import.meta.url), "utf8");
+  //  문서 → 앱 다리
+  assert.match(ext, /name: "livelyShare"\)/);
+  assert.match(web, /messageHandlers\.livelyShare\b/);
+  assert.match(activity, /addJavascriptInterface\(new Bridge\(\), "livelyShareAndroid"\)/);
+  assert.match(web, /w\.livelyShareAndroid\b/);
+  //  앱 → 문서 사건 · 받은 것
+  for (const src of [ext, activity]) assert.match(src, /new CustomEvent\('lively:share'/);
+  assert.match(web, /addEventListener\('lively:share'/);
+  assert.match(ext, /'__livelyShare'/);
+  assert.match(web, /w\.__livelyShare\b/);
+  //  못 받은 파일의 수 — 말없이 빠지지 않게 iOS 가 세어 넘기고 웹이 말한다
+  assert.match(ext, /else \{ missed \+= 1 \}/);
+  assert.match(ext, /"missed": missed/);
+  assert.match(web, /missed: /);
+  //  공유 화면 주소 표지
+  assert.match(ext, /URLQueryItem\(name: "share", value: "1"\)/);
+  assert.match(activity, /appendQueryParameter\("share", "1"\)/);
+  assert.match(web, /get\('share'\) === '1'/);
+});
+
+test("F9 공유 창(#6565) — iOS 확장이 앱에 실리고 공유 시트에 서며, 안드로이드는 보내기(하나 · 여럿)를 받는다", () => {
+  const pbx = read("ios/App/App.xcodeproj/project.pbxproj");
+  assert.match(pbx, /productType = "com\.apple\.product-type\.app-extension";/);
+  assert.match(pbx, /ShareExtension\.appex in Embed Foundation Extensions/);
+  assert.match(pbx, /dstSubfolderSpec = 13;/, "확장은 PlugIns 폴더(13)에 담긴다");
+  assert.match(pbx, /PRODUCT_BUNDLE_IDENTIFIER = io\.lvly\.app\.share;/, "확장 번들은 앱 번들 아래");
+  assert.match(pbx, /ShareStore\.swift in Sources/);
+  const plist = read("ios/App/ShareExtension/Info.plist");
+  assert.match(plist, /<string>com\.apple\.share-services<\/string>/);
+  assert.match(plist, /\$\(PRODUCT_MODULE_NAME\)\.ShareViewController/);
+  const manifest = read("android/app/src/main/AndroidManifest.xml");
+  const act = manifest.slice(manifest.indexOf('android:name=".ShareActivity"'));
+  assert.ok(manifest.includes('android:name=".ShareActivity"'), "ShareActivity 를 선언했다");
+  assert.match(act.slice(0, act.indexOf("</activity>")), /android\.intent\.action\.SEND"[\s\S]*android\.intent\.action\.SEND_MULTIPLE"/);
+});
+
 test("F7 iOS — 푸시 열쇠를 플러그인에 넘기는 두 함수 · 푸시 권한 · 셸 주입 화면을 쓴다", () => {
   const delegate = read("ios/App/App/AppDelegate.swift");
   assert.match(delegate, /capacitorDidRegisterForRemoteNotifications/);

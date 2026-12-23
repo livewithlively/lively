@@ -76,16 +76,23 @@ const KST = "Asia/Seoul";
   assert.equal(isValidCron("60 * * * *"), false, "분 범위 초과 거부");
 }
 
-// ── 매치 불가 표현식(2월 30일) → null. 366일 스캔 상한이 무한루프를 막는다는 보증. ──
+// ── 드문 식의 스캔 비용 — 스케줄러가 시각형 잡마다 30초마다 부르므로, 분마다 벽시계를 재면 이벤트 루프가 초 단위로 막힌다. ──
 {
-  const t0 = Date.now();
-  assert.equal(nextCronTime(parseCron("0 0 30 2 *"), at("2026-07-13T00:00:00Z"), KST), null);
-  // 이 상한은 **성능 회귀 탐지선이 아니라 무한루프 방지선**이다 — 상한 없는 스캔은 10초가 아니라
-  //  영원히 안 끝나므로, 넉넉히 잡아도 보증(366일에서 반드시 멈춘다)은 그대로다. 반대로 값을 조이면
-  //  머신 성능에 매인 단언이 되어 느린 CPU 에서 거짓 실패한다: 실측 2026-09-08, CPU 제한 컨테이너
-  //  (CI 러너, node:22 arm64)에서 이 파일 전체가 11.3 초 걸려 종전 10초 단언이 깨졌다.
-  //  전체 실행시간 상한은 러너의 파일당 예산(run-tests --budget)이 더 넓게 지킨다.
-  assert.ok(Date.now() - t0 < 60_000, "366일 스캔 상한이 있어 유한 시간에 끝난다(무한루프 아님)");
+  const real = Intl.DateTimeFormat.prototype.formatToParts;
+  let calls = 0;
+  Intl.DateTimeFormat.prototype.formatToParts = function (...a: Parameters<typeof real>) { calls++; return real.apply(this, a); };
+  try {
+    assert.equal(nextCronTime(parseCron("27 2 22 12 *"), at("2026-12-21T17:27:02Z"), KST)?.toISOString(), "2027-12-21T17:27:00.000Z");
+    assert.ok(calls < 20_000, `1년 뒤 매치를 찾는 데 벽시계를 ${calls}번 쟀다`);
+    calls = 0;
+    assert.equal(nextCronTime(parseCron("0 0 30 2 *"), at("2026-07-13T00:00:00Z"), KST), null, "없는 날짜는 366일에서 멈춘다");
+    assert.ok(calls < 20_000, `매치가 없는 식에서 벽시계를 ${calls}번 쟀다`);
+  } finally { Intl.DateTimeFormat.prototype.formatToParts = real; }
+}
+
+// ── 건너뛰어도 정시가 아닌 때 바뀌는 서머타임의 매치를 놓치지 않는다. 채텀: 2026-09-27 02:45(+12:45) → 03:45(+13:45). ──
+{
+  assert.equal(nextCronTime(parseCron("50 3 * * *"), at("2026-09-26T13:10:00Z"), "Pacific/Chatham")?.toISOString(), "2026-09-26T14:05:00.000Z");
 }
 
 console.log("cron-expr.test.ts ok");

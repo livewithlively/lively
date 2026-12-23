@@ -3,8 +3,10 @@
 //  srcKey(orgTable.orgName) 매핑 + 오류 시 destroy(풀 반환 금지).
 // 실행: npm run build && node dist/tools/db.test.js
 import assert from "node:assert/strict";
-import type pg from "pg";
+import { EventEmitter } from "node:events";
+import pg from "pg";
 import { execReadQuery, enrichSchemaError, unknownTableMessage, MAX_ENRICH_TABLE_LOOKUPS } from "../db/query-exec.js";
+import { CappedRows } from "../db/result-cap.js";
 import { execReadQueryMysql, type MysqlConnLike, type MysqlPoolLike } from "../db/mysql-engine.js";
 
 interface Call {
@@ -13,13 +15,24 @@ interface Call {
 }
 function mockClient(selectRows: unknown[], fields: { name: string }[] = [{ name: "id" }]) {
   const calls: Call[] = [];
-  const query = async (arg1: unknown, arg2?: unknown) => {
-    calls.push({ text: arg1, values: arg2 });
-    // SELECT 는 항상 { text, rowMode } 객체로 들어온다 — 그때만 rows/fields 를 돌려준다.
-    if (arg1 !== null && typeof arg1 === "object") return { rows: selectRows, fields };
-    return { rows: [], fields: [] };
+  let sent = 0;
+  const query = (arg1: unknown, arg2?: unknown) => {
+    if (!(arg1 instanceof pg.Query)) {
+      calls.push({ text: arg1, values: arg2 });
+      return Promise.resolve({ rows: [], fields: [] });
+    }
+    calls.push({ text: (arg1 as unknown as { text: string }).text, values: undefined });
+    void (async () => {
+      for (const row of selectRows) {
+        await Promise.resolve();
+        sent++;
+        arg1.emit("row", row, { fields });
+      }
+      (arg1 as unknown as { callback(e: null, r: unknown): void }).callback(null, { fields });
+    })();
+    return arg1;
   };
-  return { client: { query } as unknown as Pick<pg.PoolClient, "query">, calls };
+  return { client: { query } as unknown as Pick<pg.PoolClient, "query">, calls, sent: () => sent };
 }
 
 const sqlText = (t: unknown): string => (typeof t === "string" ? t : ((t as { text?: string })?.text ?? ""));
@@ -84,33 +97,70 @@ await t("rls=null 소스: set_config 주입 0회", async () => {
   ]);
 });
 
-await t("maxRows 초과 → truncated=true, rows 잘림", async () => {
-  const { client } = mockClient([[1], [2], [3]]);
-  const out = await execReadQuery(client, { rls: null, timeoutMs: 1000, maxRows: 2 }, "yoon", "SELECT id FROM t");
-  assert.equal(out.rowCount, 2);
+await t("상한을 넘기면 남은 행을 기다리지 않고, 아직 행이 오는 연결에 ROLLBACK 을 보내지 않는다", async () => {
+  const { client, calls, sent } = mockClient(Array.from({ length: 5_000 }, (_, i) => [i]));
+  const out = await execReadQuery(client, { rls: null, timeoutMs: 1000, maxRows: 150 }, "yoon", "SELECT id FROM t");
+  assert.equal(out.rowCount, 150);
   assert.equal(out.truncated, true);
+  assert.ok(sent() < 200, `${sent()}행을 받을 때까지 끝나지 않았다`);
+  assert.equal(sqlText(calls.at(-1)!.text), "SELECT id FROM t");
+});
+
+await t("행 수가 상한과 같으면 잘리지 않은 것이다", async () => {
+  const { client } = mockClient(Array.from({ length: 100 }, (_, i) => [i]));
+  const out = await execReadQuery(client, { rls: null, timeoutMs: 1000, maxRows: 100 }, "yoon", "SELECT id FROM t");
+  assert.equal(out.rowCount, 100);
+  assert.equal(out.truncated, false);
+});
+
+await t("결과 크기 상한: 행 수가 남아도 바이트가 차면 멈추고, 첫 행은 아무리 커도 돌려준다", async () => {
+  const capped = new CappedRows(10, 100);
+  assert.equal(capped.add(["x".repeat(500)]), true);
+  assert.equal(capped.add(["y"]), false);
+  assert.equal(capped.rows.length, 1);
+  assert.equal(capped.truncated, true);
 });
 
 // ══════════ mysql 엔진(#715) — execReadQueryMysql ══════════
 interface MyCall { opts: unknown }
-function mockMysqlPool(rows: unknown[][], fields: Array<Record<string, unknown>>, opt?: { failOnSelect?: boolean }) {
+function mockMysqlPool(rows: unknown[][], fields: Array<Record<string, unknown>>, opt?: { failOnSelect?: boolean; loseConnection?: boolean }) {
   const calls: MyCall[] = [];
   let released = false;
   let destroyed = false;
+  let sent = 0;
+  let socketClosed = false;
+  const link = new EventEmitter();
   const conn: MysqlConnLike = {
     query: async (opts) => {
       calls.push({ opts });
-      if (typeof opts === "object") {
-        if (opt?.failOnSelect) throw new Error("boom");
-        return [rows, fields];
-      }
       return [[], []];
     },
+    connection: Object.assign(link, {
+      stream: { destroy: () => { socketClosed = true; } },
+      query: (opts: unknown) => {
+        calls.push({ opts });
+        const q = new EventEmitter();
+        void (async () => {
+          await Promise.resolve();
+          if (opt?.loseConnection) { link.emit("error", new Error("lost")); return; }
+          if (opt?.failOnSelect) { q.emit("error", new Error("boom")); return; }
+          q.emit("fields", fields);
+          for (const row of rows) {
+            if (socketClosed) return;
+            sent++;
+            q.emit("result", row);
+            await Promise.resolve();
+          }
+          q.emit("end");
+        })();
+        return q;
+      },
+    }),
     release: () => { released = true; },
     destroy: () => { destroyed = true; },
   };
   const pool: MysqlPoolLike = { getConnection: async () => conn };
-  return { pool, calls, state: () => ({ released, destroyed }) };
+  return { pool, calls, state: () => ({ released, destroyed }), sent: () => sent, link };
 }
 const myText = (o: unknown): string => (typeof o === "string" ? o : ((o as { sql?: string })?.sql ?? ""));
 
@@ -142,17 +192,26 @@ await t("mysql: srcKey 매핑 — 원본(orgTable.orgName) lower / 표현식 nul
   assert.deepEqual(out.fields.map((f) => f.srcKey), ["tb_cr_error.ssn", null, null, "tb_cr_error.id"]);
 });
 
-await t("mysql: maxRows 초과 → truncated + 잘림", async () => {
-  const { pool } = mockMysqlPool([[1], [2], [3]], [{ name: "id", orgTable: "t", orgName: "id" }]);
+await t("mysql: maxRows 초과 → 나머지를 받지 않고 연결을 끊는다", async () => {
+  const { pool, state, sent } = mockMysqlPool(Array.from({ length: 5_000 }, (_, i) => [i]), [{ name: "id", orgTable: "t", orgName: "id" }]);
   const out = await execReadQueryMysql(pool, { timeoutMs: 1000, maxRows: 2, database: null }, "SELECT id FROM t");
   assert.equal(out.rowCount, 2);
   assert.equal(out.truncated, true);
+  assert.deepEqual(state(), { released: false, destroyed: true });
+  assert.ok(sent() < 20, `상한을 넘긴 뒤에도 ${sent()}행을 받았다`);
 });
 
 await t("mysql: 쿼리 오류 → destroy(풀 반환 금지), release 안 함", async () => {
   const { pool, state } = mockMysqlPool([], [], { failOnSelect: true });
   await assert.rejects(() => execReadQueryMysql(pool, { timeoutMs: 1000, maxRows: 10, database: null }, "SELECT 1"), /boom/);
   assert.deepEqual(state(), { released: false, destroyed: true });
+});
+
+await t("mysql: 조회 도중 연결이 끊기면 시간 상한까지 기다리지 않고 바로 그 오류로 끝난다", async () => {
+  const { pool, state, link } = mockMysqlPool([[1]], [], { loseConnection: true });
+  await assert.rejects(() => execReadQueryMysql(pool, { timeoutMs: 1000, maxRows: 10, database: null }, "SELECT 1"), /lost/);
+  assert.deepEqual(state(), { released: false, destroyed: true });
+  assert.equal(link.listenerCount("error"), 0);
 });
 
 // ══════════ 조회 실패 에러 보강(#1259) — enrichSchemaError 배선 ══════════

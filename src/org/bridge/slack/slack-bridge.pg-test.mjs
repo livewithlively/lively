@@ -37,6 +37,8 @@ const mgr = await import(`${D}/org/bridge/manager.js`);
 const store = await import(`${D}/org/bridge/store.js`);
 const { setSlackApiForTest } = await import(`${D}/org/bridge/slack/api.js`);
 const { setAppCredentialFetchForTest } = await import(`${D}/apps/app-credential/call.js`);
+const { withTenant } = await import(`${D}/org/tenant-context.js`);
+const { SINGLE_TENANT_ID } = await import(`${D}/db/tenant-column.js`);
 const { registry } = await import(`${D}/capabilities/index.js`);
 
 let pass = 0, fail = 0;
@@ -223,6 +225,13 @@ try {
   await until(() => mgr.liveBridgeStatus("ops")?.connected === true, 4000, "연결됨");
   chk("연결 — 소켓 모드로 붙고 상태가 «연결됨» · 봇 신원을 안다",
     mgr.liveBridgeStatus("ops")?.slack?.bot_user_id === "UBOT" && calls.some((c) => c.method === "apps.connections.open" && c.token === APP_TOK));
+
+  {
+    const open = () => sockets.filter((s) => s.app_id === "A777" && !s.closed).length;
+    const before = open();
+    const r = await withTenant({ id: SINGLE_TENANT_ID, slug: "primary" }, () => mgr.reconcileBridges());
+    chk("T1 저장한 요청(컨텍스트 없음)과 정비(primary 컨텍스트)가 같은 연결을 본다 — 소켓이 둘로 늘지 않는다", before === 1 && r.started === 0 && r.active === 1, JSON.stringify({ before, ...r }));
+  }
 
   // ── B1 사람 글(이메일 매핑) → 작업 · 받음 표시 ──
   await send(message("U_ALICE", "카드 한도 질문"));

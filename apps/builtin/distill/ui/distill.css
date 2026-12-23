@@ -302,6 +302,11 @@
 .dsl-ag-main { flex: 1 1 260px; min-width: 0; }
 .dsl-ag-t { display: flex; align-items: center; gap: 8px; margin: 0; }
 .dsl-ag-d { margin: 3px 0 0; font-size: 12.5px; line-height: 1.5; color: var(--ink-sub); word-break: keep-all; }
+.dsl-by-use { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 8px; font-size: 12.5px; font-weight: 600; color: var(--ink-sub); }
+.dsl-by-bar { flex: 0 1 160px; height: 6px; border-radius: 999px; background: var(--line); overflow: hidden; }
+.dsl-by-bar > i { display: block; height: 100%; border-radius: inherit; background: var(--mint-deep); }
+.dsl-by-bar.is-high > i { background: var(--warn-ink); }
+.dsl-by-note { font-weight: 500; color: var(--muted-head); }
 .dsl-ag-list { flex: 1; min-width: 0; display: grid; gap: 6px; max-height: 320px; overflow-y: auto; text-align: left; }
 .dsl-ag-opt { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 12px; cursor: pointer; }
 .dsl-ag-opt:has(input:checked) { border-color: var(--mint-deep); background: var(--bg-tint); }
