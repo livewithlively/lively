@@ -6,7 +6,7 @@ import { singleShot } from "../ai-runs/anthropic.js";
 import { workspaceAnthropicWorkspaceId, workspaceApiKey } from "../ai-runs/live.js";
 import { actorOf, restOnly, restWork, str } from "../capabilities/delivery/shared.js";
 import { callAccountServer, type AccountCallOpts, type AccountPath } from "../capabilities/delivery/account-call.js";
-import { citeFromBatch, reopenSources, saveFromBatch } from "../capabilities/knowledge/batch-save.js";
+import { citeFromBatch, closeSources, reopenSources, saveFromBatch } from "../capabilities/knowledge/batch-save.js";
 import { assertKnowledgeAnnotatable, assertKnowledgeWritable } from "../capabilities/knowledge/shared.js";
 import { ANNOTATION_HEAD, NOTE_HEAD } from "../connectors/zotero.js";
 import { itemsPool, one, q, withTx } from "../db/client.js";
@@ -71,8 +71,8 @@ export const coreFeatures = {
     linkManagerContradiction, dismissManagerContradiction, derivedEnforced, listCategories,
     /** 배치의 글 하나를 knowledge_save 와 같은 길로 저장한다. 근거만 이을 때는 citeFromBatch. */
     saveFromBatch, citeFromBatch,
-    /** 글을 일부만 저장한 자료를 증류의 대기열이 다시 보게 한다. */
-    reopenSources,
+    /** 글을 일부만 저장한 자료를 증류의 대기열이 다시 보게 하고(reopen), 다 다루면 그 표시를 지운다(close). */
+    reopenSources, closeSources,
     /** 이 자료들을 볼 수 있는 사람이 모두 볼 수 있는 지식만. */
     knowledgeForAllWhoSee,
   },
