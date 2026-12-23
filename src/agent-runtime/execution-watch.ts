@@ -341,8 +341,10 @@ const IN_FLIGHT="2 minutes", head=(t:unknown)=>String(t ?? "").replace(/\s+/g," 
  */
 async function inFlight(run:string,last:string|null):Promise<boolean> {
   const r=await one(itemsPool,`SELECT (SELECT text FROM org_session_outbox WHERE session_id=$1 AND status IN ('sent','delivered') AND delivered_at>now()-interval '${IN_FLIGHT}' ORDER BY id DESC LIMIT 1) AS sent,
-    (SELECT last_prompt FROM org_session_state WHERE id=$1 AND last_prompt_at>now()-interval '${IN_FLIGHT}') AS typed, EXISTS(SELECT 1 FROM org_session_outbox WHERE session_id=$1 AND
-      (status='sending' OR status IN ('sent','delivered') AND delivered_at>GREATEST(to_timestamp($2::float8/1000),now()-interval '${IN_FLIGHT}') AND $2::float8 IS NOT NULL)) AS later`,[run,pressedAt.get(run) ?? null]);
+    (SELECT last_prompt FROM org_session_state WHERE id=$1 AND last_prompt_at>now()-interval '${IN_FLIGHT}') AS typed,
+    EXISTS(SELECT 1 FROM org_session_outbox WHERE session_id=$1 AND status='sending') OR $2::float8 IS NOT NULL AND GREATEST(
+      (SELECT MAX(delivered_at) FROM org_session_outbox WHERE session_id=$1 AND status IN ('sent','delivered')),(SELECT last_prompt_at FROM org_session_state WHERE id=$1)
+    )>GREATEST(to_timestamp($2::float8/1000),now()-interval '${IN_FLIGHT}') AS later`,[run,pressedAt.get(run) ?? null]);
   return !!r && (r.later===true || [r.sent,r.typed].some(t=>head(t) && head(t)!==head(last)));
 }
 /** 지금 쉬고 있나. 사람이 멈춘 것도 쉬는 것이다. */

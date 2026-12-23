@@ -112,7 +112,7 @@ try {
       const stays=async(why,s)=>{ await wait(3_000); assert.equal(left(s),0,why); }, goes=(why,s)=>until(why,()=>left(s),4_000);
       await Promise.all([
         at(async s=>{ await sent(s,"긴 일",20); await typed(s,"긴  일",20); }).then(s=>goes("멈춘 말만 있다",s)), at(s=>sent(s,"새 말")).then(s=>stays("화면에서 새 말을 보냈다",s)), at(s=>typed(s,"터미널에 친 새 말")).then(s=>stays("터미널에 새 말을 쳤다",s)),
-        at(s=>sent(s,"긴 일",20),s=>sent(s,"긴 일")).then(s=>stays("멈춘 말과 같은 글을 다시 보냈다",s)), at(async s=>{ await sent(s,"그림과 함께 보낸 말",300); await typed(s,"오래전 말",300); }).then(s=>goes("오래전 말은 원문에 다르게 적혔어도 기다리지 않는다",s)),
+        at(s=>sent(s,"긴 일",20),s=>sent(s,"긴 일")).then(s=>stays("멈춘 말과 같은 글을 다시 보냈다",s)), at(s=>typed(s,"긴 일",20),s=>typed(s,"긴 일")).then(s=>stays("멈춘 말과 같은 글을 터미널에 다시 쳤다",s)), at(async s=>{ await sent(s,"그림과 함께 보낸 말",300); await typed(s,"오래전 말",300); }).then(s=>goes("오래전 말은 원문에 다르게 적혔어도 기다리지 않는다",s)),
       ]);
     }),
     test("중앙에서 할 수 없는 세션은 맡기지 않는다",async()=>{
