@@ -98,6 +98,15 @@ await policyWorld("run_setup", async ({ D1, P, U1, U3_COLLEAGUE, W1, ask, chk, d
   const u = { sp: await used("sp"), boss: await used("boss", true), u2: await used("u2") };
   chk("★ R3 맡긴 일이 쓴 토큰과 비용은 이어 돈 구간까지 더해 보인다 · 기록이 없거나 이상하면 비운다 · 대화가 쓴 것은 책임자와 관리자에게만 보인다", eq(u.sp, [["1:1 대화", 701, 0.75], ...WORK]) && eq(u.boss, u.sp) && eq(u.u2, [["1:1 대화", null, null], ...WORK]), u);
 
+  //  #6745 어느 계정으로 왜 — 마지막 구간의 것. 로그인한 적이 없어 지나친 것은 까닭이 아니다.
+  const acct = (id, provider = "anthropic") => ({ kind: "login", provider, id }), noted = async (o, notes) => { const id = Number((await run(o))[0].id); for (const [i, n] of notes.entries()) await sql(W1, `INSERT INTO org_agent_run_segment(run_id, n, why, state, executor, account) VALUES ($1, $2, 'start', 'ended', 'job', $3::jsonb)`, [id, i + 1, n ? JSON.stringify(n) : null]); return id; };
+  await sql(W1, `INSERT INTO org_ai_account(kind, provider, id, name, workspace_sort) VALUES ('login', 'anthropic', 'shared-claude-0000000c', '운영팀 Max', 0)`);
+  await noted({ conv: cDm, state: "done", scope: "person", mode: "personal", ago: 0.4 }, [{ account: acct("u1"), why: "requester", passed: [] }, { account: acct("shared-claude-0000000c"), why: "workspace", passed: [{ account: acct("u1"), why: "requester", code: "limit", until: 1797955371394 }, { account: acct("u2"), why: "assigned", code: "none", until: null }] }]);
+  await noted({ ...W, work: T("키로 돈 일"), ago: 0.3 }, [{ account: { kind: "key", provider: "anthropic", id: "workspace" }, why: "workspace", passed: [] }]); await noted({ ...W, work: T("적힌 것이 없는 일"), ago: 0.2 }, [null]);
+  const paid = async (who, admin) => (await see(who, admin)).runs.slice(0, 3).map((r) => [r.label, r.account ?? null]), who = { sp: await paid("sp"), boss: await paid("boss", true), u1: await paid("u1") }, first = who.sp[2]?.[1];
+  chk("★ R4 실행이 쓴 계정과 까닭 — 이어 돈 실행은 마지막 구간의 것이고, 막혀서 지나친 계정이 함께 온다 · 계정의 id 는 싣지 않는다", first?.name === "운영팀 Max" && first.owner_name === null && first.why === "workspace" && first.passed.length === 1 && first.passed[0].code === "limit" && !!first.passed[0].owner_name && who.sp[1][1]?.kind === "key" && who.sp[0][1] === null && !/shared-claude|"u1"|"id"/.test(JSON.stringify(who.sp)), who.sp);
+  chk("★ R5 계정은 책임자와 관리자에게만 — 대화를 한 본인에게도 실행 목록으로는 보이지 않는다", eq(who.boss, who.sp) && who.u1.every((x) => x[1] === null), who.u1);
+
   // ══════════ 훅 · 서브에이전트 · 커맨드 ══════════
   const D = new URL("../../../dist", import.meta.url).href.replace(/\/$/, ""), { upsertOrgHook } = await import(`${D}/org/store/hooks.js`), { upsertOrgHarnessAsset } = await import(`${D}/org/store/harness-assets.js`), { setHarnessRule } = await import(`${D}/org/store/harness-rules.js`), { agentAssets } = await import(`${D}/v6/record/run-assets.js`);
   const ctx = { actor: "boss", source: "pgt" }, mkHook = (id, event, matcher, more = {}) => inW(W1, () => upsertOrgHook({ id, harness: "all", event, matcher, source_code: `process.exit(0); // ${id}`, enabled: true, ...more }, ctx)), mkAsset = (id, kind, more = {}) => inW(W1, () => upsertOrgHarnessAsset({ id, kind, description: `${id} 설명`, body: `${id} 본문`, enabled: true, ...more }, ctx));

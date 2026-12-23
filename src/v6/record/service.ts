@@ -43,6 +43,8 @@ export interface RecordCtx {
   agent_job_id?: number | null;
   /** #5827 4단계 — 사람이 대화(세션)에서 이 에이전트로 일한다(그 사람). 기록은 에이전트의 이름으로 적히지만 결정권의 바로 확정 · 판정은 쓰지 않는다. */
   steered_by?: string | null;
+  /** #6745 지금 이 부탁을 하는 본인 — 화면이나 자기 세션에서 부르면 그 사람, 에이전트의 실행이면 그 실행을 시킨 구성원(본인으로 증명됐을 때만). 앱 · 정기 업무 · 신호면 비운다. */
+  asker?: string | null;
   session_reads?: SessionRead[];
   /**
    * #6584 — 팀 랜딩 온보딩 도구(capabilities/team-onboarding)가 낸 호출이다. 그 도구가 만드는 **새 에이전트 하나**(agent_change 의 create)만

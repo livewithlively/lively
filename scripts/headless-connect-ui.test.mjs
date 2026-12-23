@@ -69,7 +69,7 @@ test("★ 알림이 여는 창 — 서버가 적는 주소를 v2 가 창으로 �
   const c = code(MAIN);
   assert.equal((c.match(/ME_AI_ROUTE\.test\(/g) || []).length, 2, "hashchange 와 부팅 두 자리가 같은 판정을 쓴다");
   assert.equal((c.match(/openMeModal\(\{ tab: 'aiacct', aiTab: meAiTab\((?:hash|bootHash)\) \}\)/g) || []).length, 2, "두 자리 모두 [AI 계정] 창을 연다");
-  const tabOf = c.match(/const meAiTab = \(h: string\): AiAccountTab => \(\/(.+)\/\.test\(h\) \? 'work' : 'sessions'\);/);
+  const tabOf = c.match(/const meAiTab = \(h: string\): AiAccountTab => \(\/(.+)\/\.test\(h\) \? 'workspace' : 'mine'\);/);
   assert.ok(tabOf, "어느 쪽으로 펼지 한 곳에서 정한다");
   const forWork = new RegExp(tabOf[1]);
   assert.equal(forWork.test(href), true, "멈췄다는 알림은 자동 실행 쪽을 연다");

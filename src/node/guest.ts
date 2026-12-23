@@ -10,7 +10,7 @@ import { logger } from "../log.js";
 import { publishNotify } from "../v6/notify-bus.js";
 import { hereSlug } from "../v6/notify-scope.js";
 import { getMember, listTokens, mintToken, revokeToken } from "../org/store.js";
-import { endNodeSessions, nodeOnline } from "./registry.js";
+import { endNodeSessions, nodeOnline, nodeReady } from "./registry.js";
 import { createNode, getNode, rotateNodeToken, type OrgNode } from "./store.js";
 
 export const GUEST_STATES = ["ready", "idle", "preparing", "needs-consent", "needs-reboot", "unsupported", "off"] as const;
@@ -23,6 +23,8 @@ export interface GuestInfo {
   percent?: number;
   /** 꺼져 있는 동안에도 «로그인됨» 을 알기 위해 남겨 둔 마지막 값. */
   logins?: Record<string, boolean>;
+  /** 중앙의 로그인을 빌려 쓰는 AI(#6745 — own 은 여기서 직접 로그인한 것). */
+  lent?: Record<string, "own" | "lent" | "none">;
 }
 /** 앱은 1분마다 알린다. 두 번 놓치면 앱이 없는 것으로 본다. */
 export const GUEST_FRESH_MS = 150_000;
@@ -132,23 +134,42 @@ export async function rememberGuestLogins(id: string, logins: Record<string, boo
   await itemsPool.query(`UPDATE org_node SET guest=jsonb_set(guest, '{logins}', $2::jsonb) WHERE id=$1 AND guest IS NOT NULL`, [id, JSON.stringify(known)]);
 }
 
+/** 중앙의 로그인을 빌려준 것을 남긴다(#6745). 화면이 «내 계정을 쓴다» 고 말하는 근거다. */
+export async function rememberGuestLent(id: string, lent: Record<string, string>): Promise<void> {
+  await itemsPool.query(`UPDATE org_node SET guest=jsonb_set(guest, '{lent}', $2::jsonb) WHERE id=$1 AND guest IS NOT NULL`, [id, JSON.stringify(lent)]);
+}
+
 function tell(node: OrgNode, kind: "wake" | "harness", ai?: string): number {
   const ts = Date.now();
   return publishNotify({ ws: hereSlug(), member: node.owner_member }, { type: "device", kind, node: node.id, ...(ai ? { ai } : {}), key: `dv:${node.id}:${kind}:${ts}`, ts });
 }
 const waking = new Map<string, Promise<boolean>>();
-/** 앱에 깨워 달라고 하고 노드가 붙을 때까지 기다린다. 같은 게스트를 여러 번 불러도 한 번만 깨운다. */
-export function wakeGuest(node: OrgNode, timeoutMs: number = GUEST_WAKE_MS): Promise<boolean> {
+/** 앱의 알림 통로는 앱을 막 켰거나 서버가 다시 뜬 뒤 잠깐 끊겨 있다. 한 번만 부르면 그 말은 사라진다. 켜질 때까지 이만큼마다 다시 부른다(앱은 여러 번 들어도 한 번만 켠다). */
+const WAKE_AGAIN_MS = 5_000;
+/** 듣는 곳이 하나도 없을 때 앱이 다시 붙기를 기다리는 시간. 조금 전까지 상태를 알려 온 앱일 때만 기다린다(guestWakeable). */
+const WAKE_LISTEN_MS = 10_000;
+/**
+ * 앱에 깨워 달라고 하고 쓸 수 있을 때까지 기다린다. 같은 게스트를 여러 번 불러도 한 번만 깨운다. 앱이 켤 수 없다고 알려 오면 더 기다리지 않는다.
+ *  붙은 것만 보면 안 된다. 무엇을 할 수 있는지는 붙고 조금 뒤에 알려 오고, 그 전에는 옛 노드로 보여 첫 지시와 이동이 다른 길로 가거나 거절된다.
+ */
+export function wakeGuest(node: OrgNode, timeoutMs: number = GUEST_WAKE_MS, againMs: number = WAKE_AGAIN_MS): Promise<boolean> {
   const key = `${hereSlug()}:${node.id}`;
   const had = waking.get(key);
   if (had) return had;
   const job = (async () => {
-    if (nodeOnline(node.id)) return true;
-    if (!guestWakeable(guestOf(node.guest)) || !tell(node, "wake")) return false;
-    const until = Date.now() + timeoutMs;
-    while (Date.now() < until) {
+    if (nodeReady(node.id)) return true;
+    if (!nodeOnline(node.id) && !guestWakeable(guestOf(node.guest))) return false;
+    const from = Date.now(); let heard = false, next = from;
+    while (Date.now() - from < timeoutMs) {
+      if (!nodeOnline(node.id) && Date.now() >= next) {
+        const g = next === from ? null : guestOf((await getNode(node.id).catch(() => null))?.guest);
+        if (g && g.state !== "preparing" && !guestWakeable(g)) return false;
+        heard = tell(node, "wake") > 0 || heard;
+        if (!heard && Date.now() - from >= WAKE_LISTEN_MS) return false;
+        next = Date.now() + (heard ? againMs : Math.min(1000, againMs));
+      }
       await new Promise((r) => setTimeout(r, 250));
-      if (nodeOnline(node.id)) return true;
+      if (nodeReady(node.id)) return true;
     }
     return false;
   })().finally(() => waking.delete(key));
@@ -159,8 +180,9 @@ export function wakeGuest(node: OrgNode, timeoutMs: number = GUEST_WAKE_MS): Pro
 export async function ensureGuestAwake(node: OrgNode | null | undefined): Promise<boolean> {
   const guest = guestOf(node?.guest);
   if (!node || !guest) return false;
-  if (nodeOnline(node.id) || await wakeGuest(node)) return true;
-  throw new HttpError(409, guestUnavailableText(guest), { body: { code: "guest-unavailable", state: guest.state, reason: guest.reason } });
+  if (await wakeGuest(node)) return true;
+  const said = guestOf((await getNode(node.id).catch(() => null))?.guest) ?? guest;   // 켜려다 안 된 까닭을 앱이 방금 알려 왔을 수 있다
+  throw new HttpError(409, guestUnavailableText(said), { body: { code: "guest-unavailable", state: said.state, reason: said.reason } });
 }
 /** 게스트에 AI 도구를 설치해 달라고 앱에 알린다. 설치는 앱이 사람의 동의를 받고 한다. */
 export const askGuestHarness = (node: OrgNode, ai: string): boolean => tell(node, "harness", ai) > 0;

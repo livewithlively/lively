@@ -846,6 +846,7 @@ let streamCtl = null;               // 현재 연결의 AbortController
 let streamAlive = false;            // 붙어 있나 — 폴링 배너 게이팅의 유일한 근거
 let streamTries = 0;                // 연속 실패 횟수(백오프)
 let streamTimer = null;             // 재연결 예약
+const STREAM_OPEN_MS = 20_000;      // 답이 이만큼 시작되지 않으면 막힌 연결로 본다. 서버는 붙자마자 첫 줄을 보낸다
 const streamSeen = new Set();       // 이미 띄운 스트림 사건 key(재연결 직후 중복 방지)
 
 let notifyPrefsCache = { ...NOTIFY_DEFAULTS };   // 서버에서 마지막으로 받은 값. 받기 전엔 전부 켜짐.
@@ -1184,6 +1185,8 @@ function resetNotifyBinding() {
   streamSeen.clear();
   if (streamCtl) { try { streamCtl.abort(); } catch { /* 이미 끝났다 */ } }
   setTimeout(() => void pollNotifications(), 0);
+  //  기다리던 재시도도 앞당긴다(#6707). 앱을 켠 뒤 워크스페이스가 정해질 때까지 몇 번 헛돌아 다음 시도가 한참 뒤로 밀려 있고, 그동안은 서버가 이 컴퓨터를 깨우지 못한다.
+  setTimeout(() => { if (streamTimer) { clearTimeout(streamTimer); streamTimer = null; streamTries = 0; void connectNotifyStream(); } }, 0);
 }
 
 /**
@@ -1228,10 +1231,12 @@ async function connectNotifyStream() {
   let openedAt = 0;
   try {
     //  #4054 — 다른 워크스페이스 사건까지 청한다(서버가 계정으로 확인한 것만 준다). 사건마다 워크스페이스 표시가 붙는다.
+    //  답이 시작되지 않으면 끊고 다시 붙는다(#6707). 이 통로가 막혀 있는 동안에는 서버가 이 컴퓨터를 깨우지 못한다.
+    const slow = setTimeout(() => ctl.abort(), STREAM_OPEN_MS);
     const res = await fetch(streamUrl(gw), {
       headers: { ...auth.headers, Accept: "text/event-stream" },
       signal: ctl.signal,
-    });
+    }).finally(() => clearTimeout(slow));
     // 구 게이트웨이엔 이 표면이 없다(404) — 조용히 폴링만 쓴다(그래서 폴링을 없애지 않았다).
     if (!res.ok || !res.body) { scheduleStreamRetry(); return; }
     streamAlive = true;

@@ -67,7 +67,7 @@ await t("코덱스 정기 업무는 자기 도구로 실행하고 중간 글 대
     'const fs = require("fs"), path = require("path"), e = process.env, root = e.CODEX_HOME;',
     'const cfg = fs.readFileSync(path.join(root, "config.toml"),"utf8");',
     'const privateFile = (fs.statSync(path.join(root, "auth.json")).mode & 0o777) === 0o600;',
-    'fs.writeFileSync(e.FAKE_RECORD, JSON.stringify({ privateFile, isolated: !e.LVLY_JOB_CODEX_AUTH && !e.OPENAI_API_KEY, mcp: cfg.includes("[mcp_servers.lively]") && cfg.includes("x-lively-workspace"), system: cfg.includes("내 지시") }));',
+    'fs.writeFileSync(e.FAKE_RECORD, JSON.stringify({ privateFile, isolated: !e.LVLY_JOB_CODEX_AUTH && !e.OPENAI_API_KEY, mcp: cfg.includes("[mcp_servers.lively]") && cfg.includes("x-lively-workspace"), system: cfg.includes("내 지시"), apps: /\\n\\[features\\]\\napps = false\\nplugins = false\\n/.test(cfg) }));',
     'const emit = (v) => console.log(JSON.stringify(v));',
     'emit({ type:"item.completed", item:{type:"agent_message",text:"중간"} });',
     'emit({ type:"item.started", item:{type:"mcp_tool_call",tool:"whoami",id:"x"} });',
@@ -81,7 +81,7 @@ await t("코덱스 정기 업무는 자기 도구로 실행하고 중간 글 대
       env: { FAKE_RECORD: path.join(tmp, "codex.json"), CODEX_HOME: CONFIG_DIR_PLACEHOLDER, LVLY_JOB_CODEX_AUTH: "{}", OPENAI_API_KEY: "" },
       mcp: { mcpServers: { lively: { url: "https://example.invalid/mcp", headers: { Authorization: "Bearer dummy", "x-lively-workspace": "test" } } } } },
   });
-  assert.deepEqual(x.rec, { privateFile: true, isolated: true, mcp: true, system: true });
+  assert.deepEqual(x.rec, { privateFile: true, isolated: true, mcp: true, system: true, apps: true }, "계정 주인이 ChatGPT 에 연결한 앱을 꺼 두지 않았다");
   assert.equal(x.result.result.text, "완료"); assert.equal(x.result.result.usage.output_tokens, 2);
   assert.equal(x.result.steps[0].name, "whoami"); assert.ok(x.result.steps[0].ended_at);
   assert.ok(!JSON.stringify(x.result).includes("dummy"));

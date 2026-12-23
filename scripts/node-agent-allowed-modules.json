@@ -24,6 +24,7 @@
   "dist/node/conv-probe.js",
   "dist/node/guest-ai.js",
   "dist/node/guest-kit.js",
+  "dist/node/guest-login.js",
   "dist/node/harness-path.js",
   "dist/node/harness-login.js",
   "dist/node/member-ai.js",

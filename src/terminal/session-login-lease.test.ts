@@ -22,7 +22,7 @@ import os from "node:os";
 import path from "node:path";
 import {
   LEASE_MIN_MS, LEASE_WANT_MS, REFRESH_BACKOFF_MS, _resetLeaseStateForTest, _settleLeaseRefreshForTest, claudeSessionAccessToken,
-  claudeSessionLoginPresent, leaseVerdict, parseClaudeLogin, readLoginScript, refreshLoginScript, sessionLeaseRefreshing,
+  claudeSessionLoginPresent, leaseVerdict, parseClaudeLogin, readLoginScript, refreshLoginScript, sessionLeaseRefreshing, sessionLeaseSoon, REFRESHABLE_MS, SOON_MS,
 } from "./session-login-lease.js";
 
 const NOW = 1_800_000_000_000;
@@ -101,11 +101,11 @@ test("L3 갱신해도 만료된 그대로면 빌려 주지 않는다 — 그 뒤
   assert.equal(calls.refresh, 2, "쉬는 시간이 지나면 다시 시도한다");
 });
 
-test("L4 갱신은 안 됐지만 아직 넉넉히 살아 있는 토큰은 빌려 준다(갱신이 던져도)", async () => {
+test("L4 아직 넉넉히 살아 있는 토큰은 그대로 빌려 준다 — 갱신될 때가 아니라 갱신도 시도하지 않는다", async () => {
   _resetLeaseStateForTest();
   const { d, calls } = deps([file("at-ok", LEASE_MIN_MS + 60_000)], { refreshThrows: true });
   assert.equal(await claudeSessionAccessToken("kim", d), "at-ok");
-  assert.equal(calls.refresh, 1);
+  assert.equal(calls.refresh, 0);
   const short = deps([file("at-short", LEASE_MIN_MS - 1000)]);
   _resetLeaseStateForTest();
   assert.equal(await claudeSessionAccessToken("kim", short.d), null, "판이 뜨자마자 만료될 토큰은 주지 않는다");
@@ -167,6 +167,18 @@ test("L8 배차 경로(background)는 갱신을 기다리지 않는다 — 뒤�
   const ok = deps([file("at-ok", LEASE_MIN_MS + 60_000)]);
   assert.equal(await claudeSessionAccessToken("lee", ok.d, "t|lee", { background: true }), "at-ok");
   await _settleLeaseRefreshForTest("t|lee");
+});
+
+test("L10 ★ 갱신될 때가 아니면 돌리지 않고 기다리게 하고, 때가 되면 갱신한다 — 앞의 헛수고가 그때를 막지 않는다(#6745)", async () => {
+  for (const background of [false, true]) {
+    _resetLeaseStateForTest(); let now = NOW, fresh = false; const calls = { refresh: 0 }, key = `t|kim${background}`;
+    const d = { now: () => now, read: async () => (fresh ? file("at-new", 9 * 3_600_000) : file("at-old", 20 * 60_000)), refresh: async () => { calls.refresh++; fresh = true; } };
+    const ask = async (): Promise<string | null> => { const v = await claudeSessionAccessToken("kim", d, key, { background }); await _settleLeaseRefreshForTest(key); return v; };
+    assert.equal(await ask(), null, "20분 남은 토큰은 판 하나를 못 버틴다"); assert.equal(calls.refresh, 0, "★ 모델만 부르고 갱신되지 않는다"); assert.equal(sessionLeaseSoon(key, now), false, "★ 대기열이 기다리는 10분 안에 생기지 않는다 — 기다리게 하면 알림도 없이 실패한다");
+    now = NOW + 20 * 60_000 - REFRESHABLE_MS - SOON_MS - 1; assert.equal(await ask(), null); assert.equal(sessionLeaseSoon(key, now), false); now += 1; assert.equal(sessionLeaseSoon(key, now), true, "★ 배차가 «자격 없음» 으로 끝낸다");
+    now = NOW + 20 * 60_000 - REFRESHABLE_MS - 1000; assert.equal(await ask(), null); assert.equal(calls.refresh, 0);
+    now += 1000; const at = await ask(); assert.equal(calls.refresh, 1, "때가 됐는데 갱신하지 않았다"); assert.equal(background ? await ask() : at, "at-new"); assert.equal(sessionLeaseSoon(key, now), false);
+  }
 });
 
 test("L9 «있나» 확인은 읽기만 한다 — 갱신을 일으키지 않는다(만료된 로그인도 «있다»)", async () => {

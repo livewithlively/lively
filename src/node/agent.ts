@@ -10,7 +10,8 @@ import { codexUpdater } from "./codex-release.js";
 import { selectNodeCodex } from "../terminal/node-codex-bin.js";
 import { pcAiJobs, memberAiJobs, type Provider } from "./pc-ai.js";
 import { guestFiles, guestOps } from "./guest-files.js";
-import { guestMember, guestLogins, launchGuestAi, dropGuestSeat, isGuestSeat, sweepGuestSeats, warmGuest } from "./guest-ai.js";   // #6707 고객 기기의 게스트 — 로그인 CLI 는 세션 컨테이너 안에서 돈다
+import { lendLogin, launchOnGuest } from "./guest-login.js";   // #6745 중앙이 빌려준 로그인
+import { guestMember, guestLogins, dropGuestSeat, isGuestSeat, sweepGuestSeats, warmGuest } from "./guest-ai.js";   // #6707 고객 기기의 게스트 — 로그인 CLI 는 세션 컨테이너 안에서 돈다
 import { guestKitDeps } from "./guest-kit.js";   // #6707 — 게스트의 구성원 홈에 심을 키트
 import { registerGatewayCapabilities } from "../sessions/gateway-capabilities.js";
 import { pcAccountIdentity } from "./ai-account-identity.js";
@@ -372,7 +373,9 @@ async function nodeSessionAbs(id: string, sub: string, requireSub = false): Prom
 //   provision·대화 런타임)이라 세션 호스트의 몫이 아니다.
 /** #6707 고객 기기의 게스트면 파일과 대화를 그 사람의 파일 도우미로 다룬다. 못 하는 연산은 서버에 알리지 않고, 와도 하지 않는다. */
 const guest = guestMember() ? guestFiles() : null;
-const nodeOps: readonly NodeOp[] = guest ? guestOps(NODE_OPS) : NODE_OPS;
+const nodeOps: readonly NodeOp[] = guest ? guestOps(NODE_OPS) : NODE_OPS.filter((o) => o !== "lendLogin");   // 보통 노드는 그 컴퓨터의 로그인을 쓴다
+/** 로그인 파일이 바뀌었다 — 붙어 있으면 곧바로 다시 재서 알린다. */
+let loginsChanged: () => void = () => { /* 붙으면 스스로 잰다 */ };
 async function runOp(op: string, args: Record<string, unknown>, pcAi: ReturnType<typeof pcAiJobs>, memberAi: ReturnType<typeof memberAiJobs>): Promise<unknown> {
   const atGuest = guest?.ops[op as NodeOp];
   if (atGuest) return atGuest(args);
@@ -381,6 +384,8 @@ async function runOp(op: string, args: Record<string, unknown>, pcAi: ReturnType
   if (isSessionOp(op)) return runSessionOp(op, args);
   switch (op) {
     case "setKeepAwake": return changeKeepAwake(args.mode);
+    //  #6745 — 중앙에서 빌린 로그인을 둔다. 게스트만 할 줄 안다고 알린다(nodeOps). 보통 노드에 와도 그 컴퓨터의 로그인을 건드리지 않는다.
+    case "lendLogin": { if (!guest) throw new Error(`unknown op: ${op}`); const r = await lendLogin(args); loginsChanged(); return r; }
     case "pcAi": return args.action === "identity" && (args.ai === "claude" || args.ai === "codex")
       ? { identity: guestMember() ? null : await pcAccountIdentity(args.ai, nodeChildEnv()) } : pcAi.handle(args);
     case "pcAiMember": return memberAi.handle(args);
@@ -817,8 +822,9 @@ function connect(): void {
     loginsReported = mergeLogins(loginsReported, got, reported);
     ws.send(JSON.stringify({ t: "logins", logins: loginsReported } satisfies NodeToGwMsg));
     return action === "install" || got[ai] === (action === "login");
-  }, guestMember() ? launchGuestAi : undefined, guestMember() ? (ai) => void dropGuestSeat(ai) : undefined);
+  }, guestMember() ? launchOnGuest : undefined, guestMember() ? (ai) => void dropGuestSeat(ai) : undefined);
 
+  loginsChanged = () => { loginNext.clear(); void recheckLogins(); };
   const onLoginPoke = (cur: fs.Stats, prev: fs.Stats): void => {
     if (cur.mtimeMs === prev.mtimeMs) return;
     lastFullCheck = 0;

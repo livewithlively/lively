@@ -1,5 +1,7 @@
 // agents-access.ts — 「에이전트」 앱의 권한 요청 · 허용 · 실행 계정 · 받는 자산 칸이 보이는 글과 셈(#6666). 화면 · 서버를 부르지 않는 잎이라 값으로 잰다
 //  (scripts/agents-access-ui.test.mjs). 그리는 곳은 v2/agents-access.ts 와 admin-harness-rules.ts 다.
+import { accountName, BRAND, countText, troubleText, type Provider } from './ai-account-pane-view.js';
+
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type J = any;
 
@@ -43,16 +45,6 @@ export function grantLine(g: J, now: number): string {
 }
 
 // ── 실행 계정 ───────────────────────────────────────────────────────────────────────────────────
-export const USE_LABEL: Readonly<Record<string, string>> = { own_requests: '내가 직접 부탁한 일', own_schedules: '내가 만든 정기 업무' };
-export const accountKey = (a: J): string => (a?.kind === 'workspace_key' || a?.kind === 'shared' ? `${a.kind}:${a.provider}` : a?.kind ? `${a.kind}:${a.provider}:${a.memberId}` : '');
-/** 계정의 이름 — 서버가 준 이름(choices 의 label)이 있으면 그것, 없으면 종류로 짓는다. */
-export function accountLabel(a: J, nameOf: (id: string) => string, me = ''): string {
-  if (a?.kind === 'member' && a.provider === 'openai') return me && String(a.memberId) === me ? '내 ChatGPT 계정' : nameOf(String(a.memberId)) + ' 님의 ChatGPT 계정';
-  if (a?.kind === 'member') return me && String(a.memberId) === me ? '내 개인 계정' : `${nameOf(String(a.memberId))} 님의 개인 계정`;
-  if (a?.kind === 'shared') return '공용 구독';
-  if (a?.kind === 'service_seat') return `${nameOf(String(a.memberId))} 님의 구독(공용으로 지정)`;
-  return a?.provider === 'openai' ? '워크스페이스 API 키(OpenAI)' : '워크스페이스 API 키';
-}
 /** 지금 쓸 수 있나 — 색과 글. 확인하지 못한 것을 «쓸 수 없음» 이라 말하지 않는다. */
 export function availabilityLine(av: J): { tone: 'live' | 'watch' | 'bad'; head: string; lines: string[] } {
   if (av?.available === true) return { tone: 'live', head: '지금 쓸 수 있어요', lines: [] };
@@ -60,31 +52,25 @@ export function availabilityLine(av: J): { tone: 'live' | 'watch' | 'bad'; head:
   if (!av || av.code === 'unknown') return { tone: 'watch', head: '지금 쓸 수 있는지 확인하지 못했어요', lines };
   return { tone: 'bad', head: '지금은 쓸 수 없어요', lines };
 }
-/** 개인 계정 주인의 허락 상태. 허락이 필요 없는 계정이면 null. */
-export function consentLine(view: J, me: string, nameOf: (id: string) => string): { ok: boolean; mine: boolean; text: string } | null {
-  if (!view?.consent?.required) return null;
-  const owner = String(view.account?.memberId ?? ''), mine = !!owner && owner === me;
-  const uses = ((view.consent.uses ?? []) as string[]).map((u) => USE_LABEL[u]).filter(Boolean);
-  if (view.consent.granted) return { ok: true, mine, text: mine ? `내 계정을 쓰게 허락했어요 · ${uses.join(' · ')}` : `${nameOf(owner)} 님이 허락했어요. ${nameOf(owner)} 님이 직접 부탁한 일에 쓰여요` };
-  return { ok: false, mine, text: mine ? '내 계정을 쓰겠다고 해요. 허락하기 전에는 돌지 않아요' : `${nameOf(owner)} 님의 허락을 기다려요. 허락하기 전에는 돌지 않아요` };
-}
-/** 고르는 목록에서 이름 뒤에 붙는 말. 내 계정이 허락만 남은 것은 고르면서 허락하므로 «쓸 수 없다» 고 하지 않는다. */
-export const optionNote = (x: { key: string; available: boolean; needsConsent: boolean; code?: string }, cur: string): string => {
-  const now = x.key === cur ? ' · 지금' : '';
-  if (x.available || x.needsConsent) return now;
-  if (x.key.startsWith('shared:')) {
-    if (x.code === 'no_account') return now + ' · 연결된 구독 없음';
-    if (x.code === 'login_required') return now + ' · 다시 연결 필요';
-    if (x.code === 'limit_reached') return now + ' · 한도 초과';
-  }
-  return now || ' · 지금은 쓸 수 없음';
-};
-/** 고를 수 있는 계정 — 서버가 준 것에 «지금 지정된 것» 이 빠져 있으면 맨 앞에 더한다(화면이 지금 값을 다른 것으로 보이지 않게). */
-export function accountOptions(view: J, choices: J[], nameOf: (id: string) => string): Array<{ key: string; label: string; account: J; needsConsent: boolean; available: boolean; code?: string }> {
-  const rows = (choices ?? []).map((c) => ({ key: accountKey(c.account), label: String(c.label || accountLabel(c.account, nameOf)), account: c.account, needsConsent: c.needsConsent === true, code: c.availability?.code, available: c.availability?.available === true }));
-  const cur = accountKey(view?.account);
-  if (cur && !rows.some((r) => r.key === cur)) rows.unshift({ key: cur, label: accountLabel(view.account, nameOf), account: view.account, needsConsent: view.consent?.required === true, available: false, code: view.availability?.code });
-  return rows;
+export interface AccountLine { /** 해제할 때 돌려보내는 값 — 해제할 수 있는 줄에만 있다. */ id?: string; text: string; bad: boolean }
+export interface AccountStep { key: 'requester' | 'assigned' | 'workspace' | 'keys'; title: string; lines: AccountLine[] }
+/**
+ * 계정을 쓰는 차례(#6745) — 위에서부터. 이 에이전트의 모델에 맞는 계정만 보인다(다른 회사의 계정은 쓰이지 않는다).
+ *  책임자 · 관리자가 아니면 서버가 내가 할당한 것만 준다 — 나머지는 누가 볼 수 있는지만 말한다.
+ */
+export function accountSteps(d: J): AccountStep[] {
+  const fits = (x: J): boolean => x?.account?.provider === d?.provider, plain = (text: string): AccountLine[] => [{ text, bad: false }];
+  const line = (x: J, mayDrop = false): AccountLine => {
+    const why = troubleText(x.state?.code, x.state?.until), name = x.mine ? `내 ${BRAND[x.account.provider as Provider]}` : accountName({ kind: x.account.kind, provider: x.account.provider, owner_name: x.owner_name ?? null, name: x.name ?? null }, ' 님의 ');
+    return { ...(mayDrop && x.id ? { id: String(x.id) } : {}), text: [name, x.schedulesOnly ? '주인이 만든 정기 업무에만' : null, x.state?.code === 'changed' ? '계정이 바뀌어 다시 할당해야 해요' : why].filter(Boolean).join(' · '), bad: !!why };
+  };
+  const assigned = ((d?.assigned ?? []) as J[]).filter(fits).map((x) => line(x, true)), team = ((d?.workspace ?? []) as J[]).filter(fits), key = team.find((x) => x.account.kind === 'key'), daily = Number(d?.daily_tokens) || 0;
+  const steps: AccountStep[] = [{ key: 'requester', title: '요청한 사람의 계정', lines: plain('사람이 시킨 일에만') },
+    { key: 'assigned', title: '할당된 계정', lines: assigned.length ? assigned : plain(d?.manages ? '없음' : '책임자와 관리자가 봐요') },
+    { key: 'workspace', title: '워크스페이스 계정', lines: !d?.manages ? plain('모든 에이전트가 함께 써요') : team.some((x) => x.account.kind !== 'key') ? team.filter((x) => x.account.kind !== 'key').map((x) => line(x)) : plain('없음') }];
+  //  API 키는 Claude 의 것만 있다.
+  if (d?.provider === 'anthropic' && d?.manages) steps.push({ key: 'keys', title: 'API 키', lines: key ? [{ text: [daily ? `에이전트를 모두 합쳐 하루 ${countText(daily)} 토큰까지` : '하루 한도 없음', troubleText(key.state?.code, key.state?.until)].filter(Boolean).join(' · '), bad: !!troubleText(key.state?.code, key.state?.until) }] : plain('등록된 키 없음') });
+  return steps;
 }
 
 // ── 구성원과 같은 기본 도구(기본 에이전트) ──────────────────────────────────────────────────────────
