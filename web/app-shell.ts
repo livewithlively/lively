@@ -7,12 +7,15 @@ export { stageJobCard } from './context-stage-job.js';   // 단계 공용 「언
 export { applyDesktopUpdate, desktopUpdateState } from './desktop-update.js';
 export { loadPeopleAvatars, onPeopleChanged, peopleFaces, personDisplayName, personFace } from './lib/avatar.js';
 export { isDistillerDetailPath } from './lib/distiller-path.js';
-export { api, currentWorkspace } from './lib/net.js';
+export { buildFilePreview } from './lib/file-preview.js';   // 파일 원문 — 자료 보기(#/f) · 홈 모달과 같은 코드
+export { api, apiUrl, currentWorkspace, TOKEN_KEY } from './lib/net.js';
 export { PAST_PERIODS, type PastPeriod, type PastScope, type PastSessLike, groupPastByProject, isDismissedSess, pastNames, selectPast, standsInPast } from './lib/past-sess.js';
 export { personSelect } from './lib/person-select.js';
 export { NO_PROJECT_NAME } from './lib/proj-none.js';
+export { fileLinkHash } from './lib/sharelink.js';
 export { featureOn, hasScope, state } from './lib/state.js';
 export type { TrashExtraCounts } from './lib/trash-badge.js';
+export { authDownload, authUploadProgress } from './projects/files-upload.js';
 export {
   confirmSessionPurge, confirmSessionPurgeLocal, confirmSessionPurgeMany, confirmSessionTrash, eulReul, purgedToast, purgeSessionRecord, sessionNames, sessionTrashOp,
   setTrashConfirmSkipped, trashConfirmSkipped, trashProjectsFlow,

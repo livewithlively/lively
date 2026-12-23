@@ -17,7 +17,7 @@ const check = (cond, n, why = "기대와 다르다") => {
 const code = (src) => src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^[ \t]*\/\/.*$/gm, "");
 const cut = (src, from, to) => { const i = src.indexOf(from); return i < 0 ? "" : src.slice(i, src.indexOf(to, i) + to.length); };
 
-const SRC = code(readFileSync(path.join(root, "web/v2/sources.ts"), "utf8"));
+const SRC = code(readFileSync(path.join(root, "apps/builtin/sources/ui/app.ts"), "utf8"));
 
 // ── H. 칸의 주인 잣대 — 요소 흉내 위에서 실제로 부른다
 {
@@ -36,10 +36,10 @@ const SRC = code(readFileSync(path.join(root, "web/v2/sources.ts"), "utf8"));
 
 // ── D. 다시 그리는 세 길이 모두 그 잣대를 묻는다
 {
-  const hc = cut(SRC, "window.addEventListener('hashchange'", "\n});");
+  const hc = cut(SRC, "const hashChanged = ", "\n};");
   check(/if \(!mounted \|\| !ownsHost\(mounted\)\) \{ mounted = null; view = null; return; \}/.test(hc),
     "D1 ★★ 주소 변화는 칸의 주인일 때만 스스로 그린다(아니면 셸에 맡기고 손을 뗀다)");
-  const kd = cut(SRC, "window.addEventListener('keydown'", "\n});");
+  const kd = cut(SRC, "const keyDown = ", "\n};");
   check(/ownsHost\(mounted\)/.test(kd) && /mounted\.closest\('\[hidden\]'\)/.test(kd),
     "D2 ↑↓ 훑기는 칸의 주인이고 보이는 탭일 때만(숨은 탭이 다른 탭의 키를 가로채지 않는다)");
   const up = cut(SRC, "async function uploadFiles(", "\n}");

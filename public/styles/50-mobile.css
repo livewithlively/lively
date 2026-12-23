@@ -99,16 +99,11 @@
   }
   /* iOS 기본 단추 글자색과 CSS 변수를 쓰는 단추가 같은 민트 축을 따른다. */
   :where(button.btn, a[href]:not([class])) { color: var(--phone-mint-ink); }
-  .shx-tab.on .shx-ic,
-  .v2-srl-src.ai .v2-srl-sic { color: var(--phone-mint-pigment); }
-  .v2-srl-row.sel::before { background: var(--phone-mint-stroke); }
-  .v2-sa-gh.rel-invited .pill,
-  .v2-srl-ext.img,
-  .v2-srl-more .btn {
+  .shx-tab.on .shx-ic { color: var(--phone-mint-pigment); }
+  .v2-sa-gh.rel-invited .pill {
     background: var(--phone-mint-badge);
     color: var(--ink);
   }
-  .v2-srl-more .btn:hover { background: var(--phone-mint-soft); }
   .pava-mint-on-phone { color: var(--phone-mint-on-fill); }
   .livc-tui { --phone-chat-ink: var(--phone-mint-light-ink); }
   .livc-tui[data-tui-scheme="dark"] { --phone-chat-ink: var(--phone-mint-dark-ink); }
@@ -422,8 +417,6 @@
   .v2-bin-row .p { max-width: 100%; }
   .v2-bin-tbl { overflow-x: hidden; }
   .v2-bin-tools { flex-wrap: wrap; }
-  /* 자료 — 목록 위·원문 아래(48-v2-sources.css)는 그대로, 목록 높이만 조금 더. */
-  .v2-srl { max-height: 46%; }
 
   /* ── 6. 프로젝트·세션 화면(칸 셸) ─────────────────────────────────────── */
   /* 문패 — 한 줄에 이름(줄임) · 오른쪽에 [＋][ⓘ] 아이콘. 좌표·상태는 이름 아래 한 줄. */

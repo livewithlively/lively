@@ -13,8 +13,8 @@ import { findChrome } from './headless-chrome.mjs';
 const chromePath=findChrome();
 if(!chromePath){console.log('skip Chrome unavailable — phone runtime not executed');process.exit(0);}
 const root = new URL('../', import.meta.url).pathname;
-const bundle = buildSync({ stdin: { contents: `export {renderSessions} from './web/sessions-app.ts'; export {renderSourcesApp} from './web/v2/sources.ts'; export {renderPast} from './apps/builtin/archive/ui/app.ts'; export {renderSessAll} from './web/v2/sess-all-screen.ts'; export {state} from './web/core.ts';`, resolveDir: root }, alias: LIVELY_NAMES, bundle: true, format: 'iife', globalName: 'APP', write: false, define: { 'import.meta.url': JSON.stringify('file:///app.js') }, logLevel: 'error' }).outputFiles[0].text;
-const css = ['01-base.css', '03-components.css', '40-v2.css', '48-v2-sources.css', '50-mobile.css', '53-session-history.css'].map(f => 'public/styles/' + f).concat('apps/builtin/archive/ui/archive.css').map(f => readFileSync(new URL('../' + f, import.meta.url), 'utf8')).join('\n');
+const bundle = buildSync({ stdin: { contents: `export {renderSessions} from './web/sessions-app.ts'; export {openSources} from './apps/builtin/sources/ui/app.ts'; export {renderPast} from './apps/builtin/archive/ui/app.ts'; export {renderSessAll} from './web/v2/sess-all-screen.ts'; export {state} from './web/core.ts';`, resolveDir: root }, alias: LIVELY_NAMES, bundle: true, format: 'iife', globalName: 'APP', write: false, define: { 'import.meta.url': JSON.stringify('file:///app.js') }, logLevel: 'error' }).outputFiles[0].text;
+const css = ['01-base.css', '03-components.css', '40-v2.css', '50-mobile.css', '53-session-history.css'].map(f => 'public/styles/' + f).concat('apps/builtin/archive/ui/archive.css', 'apps/builtin/sources/ui/sources.css').map(f => readFileSync(new URL('../' + f, import.meta.url), 'utf8')).join('\n');
 async function page() {
  const R = {}, errors = [], reqs = [];
  addEventListener('error', e => errors.push(e.message));
@@ -62,7 +62,7 @@ async function page() {
   R.hitRoute = location.hash.startsWith('#/sessions/c1') && new URLSearchParams(location.hash.split('?')[1]).get('q')==='검색';
   location.hash='#/sessions'; await APP.renderSessions(host); await wait(() => $('.shx-tr')); $('.shx-tr').click(); await pause(20);
   R.sessionRoute = location.hash.startsWith('#/sessions/c1');
-  host.replaceChildren(); location.hash='#/sources'; APP.renderSourcesApp(host,new URLSearchParams()); await wait(() => $$('.v2-srl-row').length===2);
+  host.replaceChildren(); location.hash='#/sources'; APP.openSources(host,()=>location.hash); await wait(() => $$('.v2-srl-row').length===2);
   R.sourceInitial = location.hash==='#/sources' && shown($('.v2-srl')) && !shown($('.v2-src-reader'));
   R.sourceListHeight = $('.v2-srl').offsetHeight===host.offsetHeight;
   $('.v2-srl-row').click(); await wait(() => $('.v2-src.has-selection')); await wait(()=>$('.v2-src-h1'));
@@ -81,11 +81,18 @@ async function page() {
   parent.postMessage({resize:1200},'*');await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));await pause(80);
   R.inactiveSourceRoute=location.hash==='#/home';
   R.inactiveSourceUnselected=!$('.v2-src.has-selection') && detailRequests()===beforeInactiveDetail;
-  host.hidden=false;location.hash=parkedSourcesHash;APP.renderSourcesApp(host,new URLSearchParams(parkedSourcesHash.split('?')[1]));await pause(30);
+  host.hidden=false;location.hash=parkedSourcesHash;APP.openSources(host,()=>location.hash);await pause(30);
   parent.postMessage({resize:320},'*');await pause(80);
   R.narrowNoOverflow = innerWidth===320 && document.documentElement.scrollWidth<=innerWidth && host.scrollWidth<=host.clientWidth;
   parent.postMessage({resize:1200},'*');await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));await pause(100);await wait(()=>$('.v2-src.has-selection'));
   R.desktopPanes = shown($('.v2-srl')) && shown($('.v2-src-reader'));
+  const title=()=>$('.v2-src-h1')?.textContent;
+  const go=async(h,ms=60)=>{location.hash=h;await pause(ms);};
+  await go('#/sources/1');let open=APP.openSources(host,()=>location.hash);await wait(()=>title()==='검토 자료');
+  const screen=$('.v2-src');open.again();R.sourceAgainSameRoute=$('.v2-src')===screen;
+  open.close();await go('#/sources/2');R.sourceClosedIgnoresRoute=title()==='검토 자료';
+  await go('#/sources/1');open=APP.openSources(host,()=>location.hash);await wait(()=>title()==='검토 자료');
+  await go('#/sources/2');await wait(()=>title()==='운영 안내');R.sourceReopenedFollowsRoute=true;open.close();
   location.hash='#/sessions?tab=list';await APP.renderSessions(host);await wait(()=>$('.shx-tr'));
   R.desktopSessionPanes = shown($('.shx-head')) && shown($('.shx-pane')) && !shown($('.shx-mobile-head'));
   parent.postMessage({resize:320},'*');await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));await pause(40);

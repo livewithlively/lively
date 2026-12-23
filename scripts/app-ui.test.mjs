@@ -107,6 +107,28 @@ test("다른 화면으로 가거나 창을 닫으면 한 번 치우고, 같은 �
   ui.leaveAppScreen(el, "sources"); ui.leaveAppScreen(el); assert.equal(T.offs, 1);
 });
 
+test("사이드바는 코드와 스타일을 다 받으면 한 번 다시 그리라고 알리고, 받지 못했으면 다음에 그릴 때 또 받는다", async () => {
+  T.side = [];
+  let styled;
+  document.querySelector = () => ({ before: (l) => { styled = l.onload; } });
+  const ui = await loader({ sources: null }), drawn = [], rest = () => new Promise((r) => setTimeout(r, 50));
+  const draw = () => ui.appScreenSide("sources", () => drawn.push("다시"));
+  assert.equal(draw(), null);
+  await rest();   // 못 받았다: 한 번만 알리고, 받을 때까지 실패로 남는다
+  assert.deepEqual([drawn.splice(0), draw()], [["다시"], "failed"]);
+  await rest();
+  assert.deepEqual(drawn, []);
+  ui.put("sources", PLAIN + " export const side = (redraw) => { globalThis.T.side.push(redraw); return { count: 3 }; };");
+  assert.deepEqual([draw(), draw()], ["failed", "failed"]);
+  await rest();   // 코드만 왔다
+  assert.deepEqual([draw(), drawn, T.side.length], ["failed", [], 0]);
+  styled();
+  await rest();
+  assert.deepEqual([drawn, draw()], [["다시"], { count: 3 }]);
+  T.side[0](); assert.equal(drawn.length, 2);   // 앱이 스스로 다시 그리라고 할 때
+  assert.equal(ui.appScreenSide("learn", () => {}), null);   // 제 사이드바가 없는 앱
+});
+
 test("새 판이 오면 선 앱에 알리고, 치운 앱과 다른 칸에는 알리지 않는다", async () => {
   const ui = await loader(), el = rootEl(), side = rootEl();
   let now = "첫 판", told = 0;

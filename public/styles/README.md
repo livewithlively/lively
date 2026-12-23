@@ -89,7 +89,6 @@ injected into each `<link href>`, and requests whose `?v=` matches the current v
 | 45 | `45-v2-side-swap.css` | When the side pane passes half the width, the main pane moves to the center (#1819) — paired with `web/v2/side-swap.ts` |
 | 46 | `46-v2-me.css` | New shell [My profile · Preferences] window (#1843) — a two-column overlay opened by the bottom-left [Me] row |
 | 47 | `47-v2-rail.css` | New shell **far-left rail** (#2016) — workspace nameplate · four areas · recent apps · [Apps]/[Me] + per-area sidebar parts |
-| 48 | `48-v2-sources.css` | Sources app (#2423) reading room — list + original in two panes · app-owned sidebar |
 | 49 | `49-v2-ctx.css` | Context menu (#3784) — only what the engine (`web/v2/ctx-menu.ts`) adds (the skeleton is in `42-v2-panes.css`) |
 | 49 | `49-v2-taxonomy.css` | "Taxonomy" app (#4233) · full map · things to fix · category detail (link diagram) · group cleanup window. In name order, after `49-v2-ctx.css` and before `50-mobile.css` |
 | 49 | `49-v2-projpane.css` | Side-pane "Project" app (#4135, `web/v2/panes-tasks.ts`) — layered on top of `.pn-tk-*` in `42-v2-panes.css` |
