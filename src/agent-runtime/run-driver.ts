@@ -2,15 +2,15 @@
 // 대화와 파일은 판이 저장 지점에 이미 두었다(run-saves.ts). 여기서는 어느 지점에서 이을지, 앞 작업이 끝났는지, 새 구간을 어디에 띄울지만 다룬다.
 import { itemsPool, one, withTx } from "../db/client.js";
 import type { Placement } from "./executor.js";
-import { dropSegment, lockConversation } from "./store.js";
+import { addInput, dropSegment, lockConversation } from "./store.js";
 import { banLease, confirmedAt, lastConfirmed, leaseOf, leaseSpent } from "./execution-lease.js";
 import { arrived, inGuest, jobOfAttempt, leaving, mayRun, nodeOf, runAttempt, runSeat, type RunSeat } from "./run-place.js";
 import { carriedPoint, restoreTalk } from "./run-saves.js";
 import type { Runtime } from "./runtime.js";
 import type { TransferBackend } from "./transfer-control.js";
 import { NO_TALK } from "./transfer-checkpoint.js";
-import { movedRunText, recoveredText } from "./transfer-texts.js";
-import { lastTransfer, noteMove, replayedEffects } from "./turn-transfer-store.js";
+import { foldedText, movedRunText, recoveredText } from "./transfer-texts.js";
+import { lastTransfer, moveNote, noteMove, replayedEffects } from "./turn-transfer-store.js";
 import type { Attempt, Candidate, Location, MoveRequest } from "./turn-transfer.js";
 
 export interface RunDeps {
@@ -105,6 +105,12 @@ export function runDriver(d:RunDeps):TransferBackend {
         FROM org_agent_run_segment s JOIN org_agent_job j ON j.run_segment=s.id WHERE s.run_id=$1 AND s.moved->>'attempt'=$2`,[Number(m.to.run.slice(1)),m.to.attempt,TICK_LOST_SEC]);
       const s=await runSeat(m.from.run);
       return at(m.to.place) && !!s && await d.allowed(s,m.to.place,m.request) && r?.failed===0 && r.alive>0 && d.now()-m.created<PREPARE_MS;
+    },
+    // 떠나지 못하고 접었다. 에이전트가 청한 것이면 남은 일을 두고 턴을 마치려던 참이다. 지금 자리에서 이어 가도록 다음 말로 넣는다.
+    async folded(m) {
+      const held=(await moveNote(m.id))?.held ?? null, s=await runSeat(m.from.run);
+      if (m.request.chosen) return noteMove(m.id,{failed:held ?? {code:"expired"}});
+      if (s?.live) await withTx(async c=>{ await lockConversation(c,s.conversation); await addInput(c,s.id,"followup",foldedText(m,held)); });
     },
     // 옮기는 사이 답이 왔으면 띄울 차례가 밀려 있다. 이어 갈 말은 새 구간의 첫 말에 이미 실었다.
     async finished(m) {

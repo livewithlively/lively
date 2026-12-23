@@ -312,6 +312,11 @@ test("harnessSettingsArgv: claude theme-only 는 기존 theme argv 와 동일(�
   assert.deepEqual(harnessSettingsArgv("claude", { theme: "dark" }), harnessThemeArgv("claude", "dark"));
 });
 
+test("harnessSettingsArgv: 옮겨 온 자동 승인 세션만 «Bypass Permissions» 확인을 건너뛴다 (#6704)", () => {
+  assert.deepEqual(harnessSettingsArgv("claude", { accepted: true }), ["--settings", JSON.stringify({ skipDangerousModePermissionPrompt: true })]);
+  assert.deepEqual([harnessSettingsArgv("claude", { accepted: false }), harnessSettingsArgv("codex", { accepted: true })], [[], []]);
+});
+
 test("harnessSettingsArgv: claude managed-only → statusLine 만 든 단일 --settings", () => {
   const argv = harnessSettingsArgv("claude", { managed: true });
   assert.equal(argv[0], "--settings");

@@ -59,7 +59,7 @@ class Policy extends X.FixedPolicy { async resolvePolicy(i) { const w=people.get
 ports.registerPolicy(new Policy());
 const driverOf=async ref=>owners.get(ref.startsWith("job-") ? (await place.runSeat(ref))?.run : ref)?.driver, by=f=>async(x,...rest)=>{ const ref=typeof x==="string" ? x : x.run ?? x.from.run, d=await driverOf(ref); return d ? d[f]?.(x,...rest) : null; };
 const bySeat=f=>async s=>{ for (const w of new Set(owners.values())) if (w.owns(s.place)) return w.driver[f](s); return true; };
-const backend={...Object.fromEntries(["current","allowed","seats","reserve","checkpoint","stop","start","status","resolve","returned","idle","pendingWork","preparing","finished","relayAvailable","resizeAvailable","mayRun"].map(f=>[f,by(f)])),valid:bySeat("valid"),release:bySeat("release"),startsOnAccept:m=>owners.get(m.from.run)?.driver.startsOnAccept(m),
+const backend={...Object.fromEntries(["current","allowed","seats","reserve","checkpoint","stop","start","status","resolve","returned","idle","pendingWork","preparing","folded","finished","relayAvailable","resizeAvailable","mayRun"].map(f=>[f,by(f)])),valid:bySeat("valid"),release:bySeat("release"),startsOnAccept:m=>owners.get(m.from.run)?.driver.startsOnAccept(m),
   now:Date.now,later:(run,ms)=>void setTimeout(()=>void run().catch(()=>{}),Math.min(ms,300)),placeName:async p=>p.id ?? "중앙"}; bindTransferBackend(()=>backend);
 /** 컴퓨터 셋과 서버 하나. home은 에이전트에 정해 둔 자리다. */
 async function world(home="mac",o={}) {
@@ -166,6 +166,12 @@ const T={
     await sql("UPDATE org_agent_job SET node_id='guest-0123456789abcdef' WHERE id=$1",[s.job]); const g=await place.runAttempt(run); assert.equal(place.inGuest(await w.seat(run)),true);
     assert.deepEqual(await w.driver.seats(g),[]); assert.equal(await w.driver.allowed(g,{...g,place:w.at("central")},{}),false); assert.notEqual((await w.go(run,"central")).status,"reserved"); assert.equal(await lastTransfer(run),null);
     await sql("UPDATE org_agent_job SET node_id=$2 WHERE id=$1",[s.job,s.node]); assert.equal((await w.done(run)).kind,"completed"); assert.equal(w.read("mac","path.txt"),"끝\n"); await w.close();
+  },
+  "에이전트가 청한 이동이 턴 도중 접히면 남은 일을 지금 자리에서 마친다":async()=>{
+    const w=await world("mac"), run=await w.say("해 줘\n실행:echo 하나 >> path.txt\n실행:sleep 2"); await until("돎",()=>lines(w.read("mac","path.txt")).length===1); const s=await w.seat(run);
+    assert.equal((await requestTransfer(s.session,run,undefined,{reason:"메모리가 더 필요하다",remaining:"남은 줄을 돌린다\n실행:echo 남은일 >> path.txt",tools:[],destination:w.at("central")})).status,"reserved");
+    await sql("UPDATE org_execution_transfer SET payload=jsonb_set(payload,'{seat,expiresAt}','1') WHERE run_ref=$1",[run]); await until("접힘",async()=>{ await recoverTransfers(); return (await one(itemsPool,"SELECT stage FROM org_execution_transfer WHERE run_ref=$1",[run])).stage==="aborted"; });
+    assert.equal((await w.done(run)).kind,"completed"); assert.equal(await w.where(run),"mac"); assert.deepEqual(lines(w.read("mac","path.txt")),["하나","남은일"]); await w.close();
   },
   "답을 기다리는 사이 컴퓨터가 꺼지면 답을 받은 다음 중앙에서 잇는다. 기다리는 동안 자리만 옮길 수도 있다":async()=>{
     const ask=async w=>{ const run=await w.say("고르고 이어 가\n실행:echo 앞 >> path.txt"); await until("돎",()=>lines(w.read("mac","path.txt")).length===1); const {waitId}=await w.rt.askChoice(run,{question:"어느 쪽?",options:[{id:"a",label:"가안"},{id:"b",label:"나안"}],multiple:false,allowText:false});
