@@ -27,7 +27,7 @@ import pg from "pg";
 import { performance } from "node:perf_hooks";
 import { HttpError } from "../http-error.js";
 import { logger } from "../log.js";
-import { itemsPool, boundTenantId } from "../db/client.js";
+import { itemsPool, boundTenantId, onBorrowedError } from "../db/client.js";
 import { SINGLE_TENANT_ID } from "../db/tenant-column.js";
 import { wrapForCaps, WRAP_COLUMNS, type AppSqlPlan } from "./app-sql.js";
 import { qualifiedAppTable } from "./store-ddl.js";
@@ -286,6 +286,7 @@ function appSqlPool(): pg.Pool {
     connectionTimeoutMillis: limits.queueWaitMs, idleTimeoutMillis: 30_000, application_name: "lively-app-sql",
   });
   pool.on("error", (err) => logger.warn({ err }, "앱 SQL 풀 유휴 연결 오류(연결을 버린다)"));
+  onBorrowedError(pool, (err) => logger.warn({ err }, "앱 SQL 풀 사용 중 연결 오류(연결을 버린다)"));
   return pool;
 }
 
