@@ -2,7 +2,7 @@
 //
 //  ⚠ 저장하지 않는다: 이 파일이 쓰는 표는 org_distill_trial(시험 기록) 하나다. 지식 · 자료 연결 · 판정 기록(org_distiller_seen)은 읽기만 한다.
 //  모델은 워크스페이스 API 키(자격 금고 anthropic_api_key — 앱 AI 실행이 읽는 그 자리)로 부른다. 키가 없으면 접수 때 409 로 알린다.
-//   «라이블리 계정» 과 크레딧 차감은 #6128 · #6129 에서 붙는다.
+//  by=lively 면 이 파일의 순서를 쓰지 않고 라이블리 AI와 주고받는다(#6128 lively-ai/trial.ts) — 실제로 도는 길과 같고, 키가 필요 없다.
 import { currentTenant, derivedEnforced, getWritingFormat, hybridSearchKnowledge, isExemptKnowledge, itemsPool, knowledgeVisWhere, lintWriting, listCategories, lively, one, q, singleShot, sourceVisWhere, withTenant, workspaceAnthropicWorkspaceId, workspaceApiKey } from "../../core.js";
 import type { Viewer } from "../../../../../../src/v6/visibility.js";
 import type { DistillerRow } from "../distiller.js";
@@ -23,7 +23,7 @@ const EFFORTS = new Set(["low", "medium", "high", "xhigh", "max"]);
 const MODEL_RE = /^[a-z0-9][a-z0-9.\-]{2,63}$/;
 
 export interface TrialStartInput {
-  key?: unknown; source_ids?: unknown; limit?: unknown;
+  by?: unknown; key?: unknown; source_ids?: unknown; limit?: unknown;
   model?: unknown; escalate_model?: unknown; effort?: unknown; exclude_derived?: unknown;
 }
 
@@ -163,12 +163,12 @@ export function publicTrial(r: TrialRow, nowMs = Date.now()): Record<string, unk
 
 /** 시험을 접수한다 — 대상 · 자격을 확인해 행을 만들고 곧바로 돌려준다. 실행은 뒤에서 돈다. */
 export async function startTrial(input: TrialStartInput, requester: string, viewer: Viewer | undefined): Promise<Record<string, unknown>> {
+  if (input.by === "lively") return startLivelyTrial(input, requester, viewer);
   //  자격부터 본다 — 키가 없으면 무엇을 넣어도 못 돌린다(대상 확인보다 먼저 알려 준다).
   const apiKey = await workspaceApiKey();
   if (!apiKey) throw lively.error(409, "가벼운 증류 시험은 워크스페이스 API 키로 모델을 부릅니다 — 관리자가 키를 등록해야 합니다(org_credential_set kind=anthropic_api_key)", { code: "account_unavailable" });
   const plan = await planOf(input, viewer);
-  const active = await countActiveTrials(requester, TRIAL_STALE_MS);
-  if (active >= TRIAL_MAX_ACTIVE) throw lively.error(409, `시험은 한 사람이 동시에 ${TRIAL_MAX_ACTIVE}건까지 돌립니다(지금 ${active}건이 돌고 있습니다) — 끝난 뒤 다시 시작하세요`, { code: "trial_busy" });
+  await assertRoom(requester);
   const workspaceId = await workspaceAnthropicWorkspaceId();
   const row = await createTrial(requester, {
     key: plan.distiller.key || null, from: plan.from, source_ids: plan.rows.map((r) => Number(r.id)),
@@ -191,6 +191,26 @@ export async function startTrial(input: TrialStartInput, requester: string, view
     }
   });
   return { ...publicTrial(row), sources: plan.rows.length, note: "뒤에서 돌고 있습니다 — org_distill_trial_get 으로 결과를 봅니다(자료 수에 따라 1~5분). 저장은 하지 않습니다." };
+}
+
+async function assertRoom(requester: string): Promise<void> {
+  const active = await countActiveTrials(requester, TRIAL_STALE_MS);
+  if (active >= TRIAL_MAX_ACTIVE) throw lively.error(409, `시험은 한 사람이 동시에 ${TRIAL_MAX_ACTIVE}건까지 돌립니다(지금 ${active}건이 돌고 있습니다) — 끝난 뒤 다시 시작하세요`, { code: "trial_busy" });
+}
+
+/** 라이블리 AI로 돌리는 시험(#6128). 크레딧은 빠지지 않는다. */
+async function startLivelyTrial(input: TrialStartInput, requester: string, viewer: Viewer | undefined): Promise<Record<string, unknown>> {
+  const [{ askUse }, { trialRows, tryBatch }] = await Promise.all([import("../../lively-ai/use.js"), import("../../lively-ai/trial.js")]);
+  const plan = await planOf({ key: input.key, source_ids: input.source_ids, limit: input.limit }, viewer), use = await askUse();
+  if (use.state !== "open") throw lively.error(409, `${use.message}`, { code: "account_unavailable" });
+  await assertRoom(requester);
+  const rows = await trialRows(plan.rows.map((r) => Number(r.id))), duty = plan.distiller.id ? plan.distiller : null;
+  const row = await createTrial(requester, { by: "lively", key: duty?.key ?? null, from: plan.from, source_ids: rows.map((r) => r.id) });
+  await later(async () => {
+    try { await markTrialRunning(row.id); await finishTrial(row.id, { result: await tryBatch(`t${row.id}`, duty, rows) }); }
+    catch (e) { await finishTrial(row.id, { error: (e as Error)?.message ?? String(e) }).catch(() => undefined); throw e; }
+  });
+  return { ...publicTrial(row), sources: rows.length, note: "뒤에서 돌고 있습니다 — org_distill_trial_get 으로 결과를 봅니다. 저장도 크레딧 차감도 하지 않습니다." };
 }
 
 export async function readTrial(id: number, requester: string): Promise<Record<string, unknown>> {

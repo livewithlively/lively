@@ -43,6 +43,7 @@ import { mountClassicCtx } from './classic-ctx.js';   // #3784 클래식 화면 
 import { installOmniForwarder } from './v2/omni-frame.js';   // #4530 액자 안 ⌘K → 셸 통합검색
 import { renderMessengerLinkAlone } from './v2/messenger-link.js';   // #6709 슬랙 계정 연결 — 셸 없이 그 화면만
 import { bootV2 } from './v2/main.js'; // #1719 새 1탭 셸 — boot() 가 ui_mode 로 고른다. 정적 import(스탬프 경로 단일화), 부르기 전엔 아무 일도 안 함.
+import { renderShareSignedOut, SHARE_SHEET } from './v2/share-sheet.js'; // #6565 휴대폰 공유 창(?share=1)
 import { applyTheme, nextTheme, setThemePref, themeIconSvg, themePref, themeTitle, watchTheme } from './theme.js'; // #1683 다크모드 — 3단 테마
 
 // ── 401(세션 만료) 처리 배선(R29a) — **이 파일에서 가장 먼저 실행되는 문장이어야 한다.** ──
@@ -60,6 +61,8 @@ setUnauthorizedHandler(() => {
 //  게이트(→ CP 로그인)로 보내지 않고 결과 한 장만 보인다. 데스크톱 앱의 AI 브라우저가 그렇다 — 연결은 끝났는데
 //  «로그인하라» 가 남았다. 표지가 없으면 종전 게이트 그대로다(예외는 그 표지 하나에만 걸린다 — lib/relay-return.ts).
 function gateOrRelayLanding(message?: string): void {
+  //  #6565 휴대폰 공유 창 — 창 안에서는 로그인을 할 수 없다(구글 로그인은 앱 안 웹뷰를 막는다). 앱에서 하라고 한 장으로 말한다.
+  if (SHARE_SHEET) { renderShareSignedOut(); return; }
   const relay = relayReturnOf(location.search);
   if (relay) { renderPublicRelayLanding(document, relay); return; }
   showGate(message);
@@ -357,8 +360,9 @@ async function boot() {
   const classicShell = new URLSearchParams(location.search).get('shell') === 'classic';
   if (embedded) document.body.classList.add('embed');
   //  #6709 — 슬랙에서 리브가 준 계정 연결 주소면 셸을 띄우지 않고 그 화면만 보인다(앱 받기 창 · 처음 설정에 가리지 않게). 클래식 셸을 쓰는 조직에서도 같다.
-  if (!embedded && !solo && renderMessengerLinkAlone()) { uiV2Active = true; return; }
-  if (!classicShell && (solo || uiMode() === 'v2')) {
+  if (!embedded && !solo && !SHARE_SHEET && renderMessengerLinkAlone()) { uiV2Active = true; return; }
+  //  #6565 공유 창(?share=1)은 새 셸의 시키는 칸을 쓴다 — 조직이 클래식을 골랐어도(팝아웃과 같은 이유).
+  if (SHARE_SHEET || (!classicShell && (solo || uiMode() === 'v2'))) {
     uiV2Active = true;
     document.body.dataset.ui = 'v2';
     await bootV2();

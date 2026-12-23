@@ -33,11 +33,14 @@ function slice(src, from, to) {
 }
 
 // ── 표 2·3행: 쓰던 글을 되받고, 고칠 때마다 밖에 알린다 ─────────────────────
-const home = slice(VIEWS, "export function renderHome", "\n// nowList");
+const home = slice(VIEWS, "export function renderHome", "\n// nowList") + "\n" + read("web/v2/launch-composer.ts");
 ok(/renderHome\([^)]*draft\?:\s*\{\s*text:\s*string;\s*onChange\(v:\s*string\):\s*void\s*\}/.test(home),
   "renderHome 은 초안(text·onChange)을 받는다",
   "  → 값을 DOM 안에만 두면 그 탭이 다른 화면으로 바뀌는 순간 함께 사라진다(#2037 원인 ②).");
-ok(/ta\.value\s*=\s*draft\?\.text\s*\|\|\s*''/.test(home), "받은 초안을 입력칸에 되돌려 놓는다 (표 2·3행)");
+//  #6565 — 시키는 칸은 launchComposer 로 떼어 공유 창과 함께 쓴다(v2/launch-composer.ts). 홈은 초안을 그 칸에 넘기고,
+//  칸은 초안을 **먼저** 되받는다(공유 창이 넘긴 글은 초안이 없을 때만).
+ok(/launchComposer\(host,\s*\{[^}]*\bdraft\b[^}]*\}\)/.test(home), "홈은 초안을 시키는 칸(launchComposer)에 넘긴다");
+ok(/ta\.value\s*=\s*draft\?\.text\s*\|\|/.test(home), "받은 초안을 입력칸에 되돌려 놓는다 (표 2·3행)");
 ok(/addEventListener\('input',\s*\(\)\s*=>\s*\{[^}]*draft\?\.onChange\(ta\.value\)/.test(home),
   "글자를 칠 때마다 그 값을 밖(탭)으로 넘긴다 (표 7행)",
   "  → ⚠ 값만 넘긴다. 이 칸을 다시 그리면 한글 조합이 흩어진다(ime-safe-search-input-no-full-rerender).");
@@ -46,7 +49,10 @@ ok(/addEventListener\('input',\s*\(\)\s*=>\s*\{[^}]*draft\?\.onChange\(ta\.value
 //  순서가 뒤집히면 라우터가 '쓰던 홈'으로 보고 방금 연 세션을 새 탭에 띄운다(홈 탭이 그 세션이 되어야 한다).
 const submit = slice(home, "const submit = async", "send.onclick");
 const clearAt = submit.indexOf("draft?.onChange('')");
-const callAt = submit.indexOf("await openQuickSession");
+//  보내는 함수는 open — 홈에서는 openQuickSession 그대로다(공유 창만 다른 open 을 준다).
+ok(/const open = o\.open \|\| openQuickSession;/.test(home) && !/launchComposer\(host,\s*\{[^}]*\bopen\b/.test(home),
+  "홈의 보내기는 openQuickSession 이다");
+const callAt = submit.indexOf("await open(");
 ok(clearAt >= 0 && callAt > clearAt, "초안 비우기가 openQuickSession 호출보다 앞에 있다 (표 4행)",
   "  → 뒤에 두면 이동 시점엔 초안이 남아 있어 세션이 새 탭에 열린다(홈 탭 문법이 깨진다).");
 ok(/if\s*\(!ok\)\s*\{\s*draft\?\.onChange\(ta\.value\)/.test(submit), "실패하면 초안을 되돌려 놓는다 (표 5행)",

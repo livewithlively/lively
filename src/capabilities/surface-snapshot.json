@@ -7596,6 +7596,26 @@
   "input_hash": "6c4e5f89e55ad8ab"
  },
  {
+  "name": "org_distill_by_get",
+  "scope": "memory",
+  "mcp": true,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/org/distillers/by"
+  ],
+  "input_hash": "6c9f16e97bc4049d"
+ },
+ {
+  "name": "org_distill_by_set",
+  "scope": "admin",
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/org/distillers/by"
+  ],
+  "input_hash": "eb848f7b236a7327"
+ },
+ {
   "name": "org_distill_duty_list",
   "scope": "memory",
   "mcp": true,
@@ -7704,7 +7724,7 @@
   "rest": [
    "POST /api/ui/org/distillers/trial"
   ],
-  "input_hash": "cb2ef26f1f8d1cf6"
+  "input_hash": "14b3afc40e322869"
  },
  {
   "name": "org_distill_trial_get",

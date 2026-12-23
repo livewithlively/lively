@@ -101,7 +101,7 @@ export const CAPABILITY_PERMISSIONS: Readonly<Record<Permission, readonly string
     "org_connector_upsert", "org_connector_sync_run", "org_connector_runs", "org_connector_run_log", "org_connector_run_cancel",
     "org_connector_discover", "org_connector_remove", "org_collector_upsert", "org_collector_sync_run", "org_pipeline_run_now",
     "org_collector_discover", "org_collector_preset_upsert", "org_collector_preset_remove", "org_collector_preview", "org_collector_remove",
-    "org_wiki_repo_ensure", "org_ingest_policy_upsert", "org_ingest_policy_remove", "org_ingest_observability", "org_distill_duty_list",
+    "org_wiki_repo_ensure", "org_ingest_policy_upsert", "org_ingest_policy_remove", "org_ingest_observability", "org_distill_duty_list", "org_distill_by_get",
     "org_distill_duty_upsert", "org_distill_duty_remove", "org_distill_duty_requeue", "org_distill_duty_preview", "org_distill_duty_tune",
     "org_distill_duty_local_ensure", "org_distill_duty_figma_ensure", "org_distill_duty_zotero_ensure", "org_source_channels", "org_distill_duty_category_list",
     "org_distill_duty_category_upsert", "org_distill_duty_category_preview", "org_distill_duty_category_remove", "org_classifier_list", "org_manager_list",
@@ -148,6 +148,7 @@ export const CAPABILITY_PERMISSIONS: Readonly<Record<Permission, readonly string
   admin: [
     //  #6126 가벼운 증류 시험 — 워크스페이스 API 키로 모델을 부른다(조직 돈이 나간다). 증류기 설정(pipeline)과 달리 관리자만.
     "org_distill_trial_start", "org_distill_trial_get", "org_distill_agent_set",
+    "org_distill_by_set",   // #6128 누가 증류하나 — 워크스페이스의 AI 크레딧을 쓰기 시작하는 자리라 관리자만
     "org_update_section", "org_delete_section", "org_reorder_sections",   // 세션 주입 문구 — 관리자만 바꾼다(#5801)
     "org_db_source_access", "org_db_source_access_set",                  // DB 소스를 조회할 수 있는 사람 · 팀(대상 지정)
     "org_member_role_plan", "org_member_role_apply",                     // 옛 방식 구성원을 역할로 옮기기(미리보기 · 적용)

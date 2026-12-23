@@ -738,10 +738,9 @@
   .sc-phone-home-ic { width: 22px; height: 22px; fill: currentColor; }
   .sc-side-ic { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; }
   .sc-wrap .sc-head-r .sc-act { height: 36px; min-width: 40px; padding: 0 10px; font-size: 14.5px; }
-  /* #4443 [붙은 앱] 이름은 5글자 남짓에서 자른다. 연결 상태와 [화면 복구]가 함께 뜰 때는 단추를 걷는다: 그때 오른쪽 단추가 300px 를 넘어
-     아이콘 하나(40px)만 더해도 왼쪽 [≡ 세션 이름]을 덮는다(402px 실측). 앱은 [자료] 로 연 서랍의 탭으로 그대로 닿는다. */
-  .sc-wrap .sc-head-r .sc-act-app-t { max-width: 5.5em; }
-  .sc-wrap .sc-head:is([data-term="wait"], [data-term="err"], [data-term="end"]) .sc-act-app { display: none; }
+  /* #6761 — 폰의 오른쪽 위는 [자료] 와 [⋯] 둘뿐이다(원준 2026-12-23). 칸이 44px 라 «프로젝트에 붙이기» 같은 글자 단추는 옆 단추를 덮었다.
+     붙은 앱은 [자료] 로 연 서랍의 탭에, 프로젝트 연결과 세션 복제는 [⋯ ▸ 세션 정보] 에 있다(session-chat.ts openMore). */
+  .sc-wrap .sc-head-r > :is(.sc-act-app, .sc-act-duo, .sc-act-fork, .sc-act-move) { display: none; }
 }
 
 /* ── hover 가 없는 기기(손가락) — 손을 얹어야 보이던 단추를 늘 보인다(#4088 후속). 폭이 아니라 포인터로 가른다. ── */
@@ -969,6 +968,9 @@
   .sc-wrap .sc-head .sc-sub { display: contents; }
   .sc-wrap .sc-head :is(.sc-sub-lead,.sc-sub-acts,.sc-sub-sep) { display: none; }
   .sc-wrap button.sc-title, .sc-wrap .sc-title, .sc-wrap .sc-title-in { min-height: 44px; font-size: 17px; line-height: 22px; }
+  /* 이름을 바꿀 수 없는 세션의 제목은 단추가 아니라 글자라 44px 칸의 위에 붙었다. 두 알약의 높이도 같게 둔다(#6761). */
+  .sc-wrap .sc-title:not(button) { line-height: 44px; }
+  .sc-wrap > .sc-head > .sc-head-r { padding: 0 3px; }
   .sc-side, .sc-phone-home { width: 44px; height: 44px; }
   .sc-wrap .sc-head-r .sc-act { width: 44px; min-width: 44px; height: 44px; padding: 0; font-size: 17px; justify-content: center; }
   .sc-wrap .sc-head .sc-act-ic { width: 22px; height: 22px; }
@@ -1136,3 +1138,20 @@
   .v2-inbox .v2-now-h > .v2-k { font-family: inherit; font-size: 15px; line-height: 21px; letter-spacing: 0; text-transform: none; }
   .hlayer-head > .hint-i { width: 44px; height: 44px; }
 }
+/* ── #6565 휴대폰 공유 창(/ui/?share=1 · web/v2/share-sheet.ts) ─────────────────────────────────────────────
+   아이폰 공유 확장 · 안드로이드 공유 받기가 띄우는 한 장 — 홈의 시키는 칸만 담는다. 셸 그리드(레일 · 사이드바 · 곁칸)를 쓰지 않는다.
+   칸의 모양(프로젝트 · 선행 두 칸 · 카드 · 펄스 점)은 폰 홈 규칙(.v2-home-launch)을 그대로 받고, 여기서는 자리만 잡는다:
+   위에 [취소] · 제목 한 줄, 그 아래 칸이 **위에서부터** 선다(홈은 화면 가운데 — 공유 창은 키보드가 아래를 덮는다). */
+#v2-root.v2-share-root { display: block; grid-template-columns: none; height: auto; min-height: 100vh; min-height: 100dvh; background: var(--bg); color: var(--ink); }
+.v2-share { display: flex; flex-direction: column; box-sizing: border-box; min-height: 100vh; min-height: 100dvh; max-width: 560px; margin: 0 auto;
+  padding: env(safe-area-inset-top, 0px) 0 env(safe-area-inset-bottom, 0px); }
+.v2-share .v2-share-body { flex: 0 0 auto; justify-content: flex-start; padding-top: 4px; }
+.v2-share-head { display: flex; align-items: center; gap: 8px; min-height: 44px; }
+.v2-share-cancel { flex: none; width: 64px; height: 38px; padding: 0 4px; border: 0; border-radius: 10px; background: none; color: var(--ink-sub);
+  font: inherit; font-size: 15px; font-weight: 600; text-align: left; cursor: pointer; }
+.v2-share-cancel:active { background: var(--bg-tint); }
+.v2-share-t { flex: 1; min-width: 0; margin: 0; text-align: center; font-size: 16px; font-weight: 750; color: var(--ink);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.v2-share-sp { flex: none; width: 64px; }
+.v2-share .v2-dest-grid { margin-top: 8px; }
+.v2-share-notice { min-height: 100vh; min-height: 100dvh; }

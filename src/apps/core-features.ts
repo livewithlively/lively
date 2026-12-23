@@ -24,6 +24,7 @@ import { setupHoldsDistill } from "../org/liv/setup-status.js";
 import { buildWritingGuideBlock, isExemptKnowledge, ruleLevel } from "../org/policies/writing-format.js";
 import { getMemberPref, updateMemberPref } from "../org/store/apps.js";
 import { audit } from "../org/store/audit.js";
+import { readSourceFile } from "../v6/source-artifact.js";
 import { listIngestPolicies } from "../org/store/ingest.js";
 import { listLivSecondTurnCandidates } from "../org/store/members.js";
 import { getRuntimeConfig, getWritingFormat } from "../org/store/runtime-config.js";
@@ -72,6 +73,8 @@ export const coreFeatures = {
   sources: {
     ENTRY_GENERATED, sourceKindOf, S_LIST_SEL, AUD_KEY_SQL, sourceVisSql, sourceVisWhere, resolveSourceViewer, PUBLIC_VIEWER,
     distillableSql, listUndistilledSources, countUndistilledSources, ANNOTATION_HEAD, NOTE_HEAD,
+    /** 자료의 원본을 바이트로. 볼 수 있는 자료인지는 부르는 쪽이 확인한다. */
+    readSourceFile,
   },
   /** 지식과 분류. */
   knowledge: {
