@@ -200,7 +200,24 @@ final class ShareFlowTests: XCTestCase {
         //  로그인 → (이 계정으로 계속) → 앱으로 돌아와 워크스페이스. 처음 방문의 안내와 알림 허용을 넘긴다.
         let apps = app.buttons["모든 앱"].firstMatch, composer = app.textViews.firstMatch   // 폰 개편판에는 맨 윗줄의 [모든 앱] 이 없어 홈의 글 칸도 본다
         //  [끝내기] 가 맨 앞이다 — «처음 설정을 여기서 끝낼까요?» 가 떠도 뒤의 [나중에 할게요] 가 눌린다고 나와, 뒤에 두면 그것만 되풀이해 누른다.
-        waitFor(150, "워크스페이스 홈") {
+        //  시험 서버가 다시 켜지는 중이거나 밀리면 «워크스페이스를 불러오는 중입니다» 에서 멈춘다(실행 51257225696 의 2번째 시도) — 앱을 껐다 켜기를 두 번까지. 횟수를 남긴다.
+        let booting = text(app, contains: "워크스페이스를 불러오는 중입니다")
+        var bootSince: Date?, reopened = 0
+        defer { note("home-reopens", "\(reopened)") }
+        waitFor(270, "워크스페이스 홈") {
+            if booting.exists {
+                let since = bootSince ?? Date()
+                bootSince = since
+                if reopened < 2 && Date().timeIntervalSince(since) > 45 * slow {
+                    reopened += 1
+                    shot("a1-stuck-\(reopened)")
+                    app.terminate()
+                    app.launch()
+                    bootSince = nil
+                }
+                return false
+            }
+            bootSince = nil
             if let b = hittable(springboard, ["허용", "Allow", "열기", "Open", "나중에", "지금 안 함", "Not Now"]) { b.tap(); return false }
             if let b = hittable(app, ["끝내기", "지금 안 함", "Not Now", "계속", "건너뛰기", "나중에 할게요", "닫기", "브라우저에서 사용"]) { b.tap(); return false }
             return (apps.exists && apps.isHittable) || (composer.exists && composer.isHittable)

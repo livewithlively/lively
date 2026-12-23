@@ -1,6 +1,6 @@
-// agents-access.ts — 「에이전트」 앱의 권한 요청 · 허용 · 실행 계정 · 받는 자산 칸이 보이는 글과 셈(#6666). 화면 · 서버를 부르지 않는 잎이라 값으로 잰다
-//  (scripts/agents-access-ui.test.mjs). 그리는 곳은 v2/agents-access.ts 와 admin-harness-rules.ts 다.
-import { accountName, BRAND, countText, troubleText, type Provider } from './ai-account-pane-view.js';
+// access-model.ts — 「에이전트」 앱의 권한 요청 · 허용 · 실행 계정 · 받는 자산 칸이 보이는 글과 셈(#6666). 화면 · 서버를 부르지 않는 잎이라 값으로 잰다
+//  (scripts/agents-access-ui.test.mjs). 그리는 곳은 access.ts 다.
+import { accountName, BRAND, countText, troubleText, type Provider } from '@lively/shell';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type J = any;
@@ -93,31 +93,7 @@ export function memberToolGroups(t: { own: string[]; shared: J[] }, choices: J[]
 
 // ── 배정 규칙 ───────────────────────────────────────────────────────────────────────────────────
 export const ASSET_KIND_LABEL: Readonly<Record<string, string>> = { opening: '시작 문구', skill: '스킬', subagent: '서브에이전트', command: '커맨드', hook: '훅', tool: '도구' };
-export const SUBJECT_LABEL: Readonly<Record<string, string>> = { all: '모두', people: '사람 전체', agents: '에이전트 전체', team: '팀', member: '구성원', agent: '에이전트' };
-export const RULE_LABEL: Readonly<Record<string, string>> = { forbid: '금지', require: '필수', on: '기본 켬', off: '기본 끔' };
-export const RULE_HINT: Readonly<Record<string, string>> = {
-  forbid: '받지 않습니다. 본인도 켤 수 없고, 다른 배정보다 앞섭니다.', require: '항상 받습니다. 본인이 끌 수 없습니다.',
-  on: '기본으로 받습니다. 본인이 끌 수 있습니다.', off: '기본으로 받지 않습니다. 본인이 켤 수 있습니다.',
-};
-/** 도구는 뜻이 다르다 — 사람에게는 막는 것만, 에이전트에게는 손발에 더하는 것도 된다. */
-const TOOL_RULE_HINT: Readonly<Record<string, string>> = {
-  forbid: 'AI가 이 도구를 쓰지 못합니다. 사람이 화면에서 직접 하는 일은 그대로 됩니다.', on: '손발 설정과 별개로 이 도구를 씁니다. 에이전트에게만 배정합니다.',
-};
-/** 시작 문구는 본인이 켜고 끄는 자리가 없다 — 기본 켬 · 끔은 더 좁은 배정이 있을 때만 달라진다. */
-const OPENING_RULE_HINT: Readonly<Record<string, string>> = {
-  forbid: '싣지 않습니다. 다른 배정보다 앞섭니다.', require: '항상 싣습니다. 금지만 이보다 앞섭니다.',
-  on: '싣습니다. 더 좁게 적은 배정이 있으면 그쪽을 따릅니다.', off: '싣지 않습니다. 더 좁게 적은 배정이 있으면 그쪽을 따릅니다.',
-};
-/** 컴퓨터를 쓰는 실행에서만 도는 종류 — 가입하지 않은 사람의 부탁 · 다른 조직 사람이 보는 자리에는 컴퓨터가 없다(서버 v6/record/run-setup). 막는 배정(금지)에는 해당이 없다. */
-const WITH_COMPUTER = new Set(['hook', 'subagent', 'command']);
 export const WITH_COMPUTER_NOTE = '훅 · 서브에이전트 · 커맨드는 구성원이 부탁한 일과 정해 둔 업무에서 돌아요. 다른 조직 사람이 보는 자리나 가입하지 않은 사람의 부탁에서는 돌지 않아요. 하면 안 되는 일은 도구를 금지해서 막아요.';
-/** 고른 배정의 뜻. 에이전트에게 가는 훅 · 서브에이전트 · 커맨드면 어느 실행에서 도는지 덧붙인다. */
-export function ruleHint(kind: string, rule: string, subject = ''): string {
-  const hint = (kind === 'tool' ? TOOL_RULE_HINT : kind === 'opening' ? OPENING_RULE_HINT : RULE_HINT)[rule] ?? '';
-  const toAgents = /^(all|agents|agent)(:|$)/.test(subject);
-  if (/^people(:|$)/.test(subject) && hint) return `${hint} ${kind === 'tool' ? '기본 에이전트도 이 도구를 기본으로는 쓰지 않습니다.' : '기본 에이전트도 이 배정을 기본값으로 따릅니다. 다르게 하려면 그 에이전트에 따로 배정합니다.'}`;
-  return toAgents && WITH_COMPUTER.has(kind) && rule !== 'forbid' && rule !== 'off' ? `${hint} 에이전트는 구성원이 부탁한 일과 정해 둔 업무에서만 이것을 싣습니다. 하면 안 되는 일은 도구를 금지해서 막습니다.` : hint;
-}
 const NOT_CARRIED: Readonly<Record<string, string>> = {
   paired_hook: '함께 돌아야 하는 훅이 실행에서 돌지 않아 싣지 않아요', person_only: '사람만 부르는 것이라 싣지 않아요', session_hook: '사람의 작업 세션에 붙는 훅이라 싣지 않아요. 이 에이전트에게 따로 배정하면 돌아요',
   other_harness: '다른 AI 도구 전용이라 싣지 않아요', empty: '본문이 비어 있어 싣지 않아요', unread_tools: '적어 둔 도구를 읽지 못해 싣지 않아요. 도구 이름만 적으면 실려요',
