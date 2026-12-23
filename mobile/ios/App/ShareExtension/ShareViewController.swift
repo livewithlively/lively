@@ -39,8 +39,6 @@ final class ShareViewController: UIViewController, WKNavigationDelegate {
             self.showPanel("아직 여는 중이에요.", detail: nil, below: self.spinner)
         }
         Task { @MainActor in
-            await collect()
-            trace("받은 것 \(items.count)개 · 글 \(sharedText.isEmpty ? "없음" : "있음")")
             guard let snap = ShareStore.load() else {
                 showMessage("라이블리 앱에서 먼저 로그인해 주세요.", detail: "앱을 한 번 열어 워크스페이스에 들어가면 여기서 바로 보낼 수 있어요.")
                 return
@@ -135,13 +133,13 @@ final class ShareViewController: UIViewController, WKNavigationDelegate {
 
     // ── 2. 공유 화면 ───────────────────────────────────────────────────────────
 
+    /// 웹뷰를 세우고 쿠키를 심는 동안 받은 것을 함께 옮긴다 — 둘 다 끝나야 문서를 연다(받은 것의 목록이 문서 시작 때 들어간다).
     private func openSheet(_ snap: ShareStore.Snapshot) async {
         let cfg = WKWebViewConfiguration()
         //  앱 웹뷰와 섞이지 않는 일회용 저장소 — 심은 쿠키 · 실행 설정은 창이 닫히면 사라진다.
         cfg.websiteDataStore = .nonPersistent()
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
         cfg.applicationNameForUserAgent = "LivelyMobile/\(version) LivelyShare"
-        cfg.userContentController.addUserScript(WKUserScript(source: bootScript(snap), injectionTime: .atDocumentStart, forMainFrameOnly: true))
         cfg.userContentController.add(WeakMessageHandler(self), name: "livelyShare")
 
         let wv = WKWebView(frame: .zero, configuration: cfg)
@@ -162,9 +160,13 @@ final class ShareViewController: UIViewController, WKNavigationDelegate {
         comps?.queryItems = [URLQueryItem(name: "share", value: "1")]
         comps?.fragment = nil
         guard let url = comps?.url else { showMessage("워크스페이스 주소가 이상해요.", detail: nil); return }
-        await plant(snap.cookies, in: cfg.websiteDataStore)
+        let planting = Task { @MainActor in await self.plant(snap.cookies, in: cfg.websiteDataStore) }
+        await collect()
+        trace("받은 것 \(items.count)개 · 글 \(sharedText.isEmpty ? "없음" : "있음")")
+        await planting.value
         trace("쿠키 \(snap.cookies.count)개를 심었다")
         guard !finished else { return }
+        cfg.userContentController.addUserScript(WKUserScript(source: bootScript(snap), injectionTime: .atDocumentStart, forMainFrameOnly: true))
         wv.load(URLRequest(url: url))
     }
 
@@ -215,11 +217,15 @@ final class ShareViewController: UIViewController, WKNavigationDelegate {
         if url.scheme == "about" || (url.scheme == "https" && url.host?.lowercased() == host) { decisionHandler(.allow) } else { decisionHandler(.cancel) }
     }
 
-    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { reveal() }
+
+    /// 웹 화면을 드러낸다 — 문서가 «그렸다»(ready)고 할 때. 그 말을 모르는 옛 워크스페이스는 다 받았을 때(didFinish).
+    private func reveal() {
+        guard let wv = webView, wv.superview != nil, wv.alpha == 0 else { return }
         trace("화면이 열렸다")
         spinner.stopAnimating()
         panel?.removeFromSuperview()
-        UIView.animate(withDuration: 0.18) { webView.alpha = 1 }
+        UIView.animate(withDuration: 0.18) { wv.alpha = 1 }
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
@@ -243,6 +249,8 @@ final class ShareViewController: UIViewController, WKNavigationDelegate {
               message.frameInfo.securityOrigin.host.lowercased() == host,
               let body = message.body as? [String: Any], let op = body["op"] as? String else { return }
         switch op {
+        case "ready":
+            reveal()
         case "upload":
             if let id = body["id"] as? String, let raw = body["url"] as? String, let url = URL(string: raw) { startUpload(id: id, to: url) }
         case "cancel-upload":

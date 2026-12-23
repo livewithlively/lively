@@ -17,9 +17,9 @@ import { backfillSessionStates } from "./sessions/session-state-backfill.js";
 import { reapIdleSessions, reapPressureSessions } from "./sessions/session-reaper.js";
 import { parseTickSkip, tickStepRunner } from "./ops/housekeeping-tick.js"; // #4193 T3 — 정비 틱의 «자동화 단계 빼기»
 import path from "node:path";
-import { readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 // 자산 세대 계산의 정본 — 서빙(여기)과 굽기(scripts/stamp-assets.mjs)가 같은 것을 쓴다(#2643).
-import { listLocalAssets, assetFingerprint, computeAssetVersion } from "./web-assets.js";
+import { listLocalAssets, assetFingerprint, computeAssetVersion, entryPage } from "./web-assets.js";
 import { stateDir } from "./ops/state-dir.js";
 import { fileURLToPath } from "node:url";
 import type { BearerVerifier } from "./auth/bearer.js";
@@ -613,7 +613,7 @@ export function registerWebUi(app: express.Express, verifier: BearerVerifier): v
   const serveStatic: express.RequestHandler = (req, res, next) => {
     if (req.method !== "GET" && req.method !== "HEAD") { next(); return; }
     let rel = decodeURIComponent(req.path).replace(/^\/+/, "");
-    if (rel === "") rel = "index.html"; // /ui · /ui/ → index.html
+    if (rel === "") rel = entryPage(req.query.share, (p) => existsSync(path.join(publicDir, p))); // /ui · /ui/ → index.html(공유 창은 제 묶음)
     const full = safeAsset(rel);
     if (!full) { res.status(400).end(); return; }
     let st: ReturnType<typeof statSync>;

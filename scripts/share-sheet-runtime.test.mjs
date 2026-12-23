@@ -7,7 +7,7 @@ import { dumpDom, findChrome, readOut } from "./headless-chrome.mjs";
 const chrome = findChrome();
 if (!chrome) { console.log("skip  크롬이 없어 공유 창 검증을 건너뜁니다"); process.exit(0); }
 const bundle = buildSync({
-  stdin: { contents: "export { renderShareSheet } from './web/v2/share-sheet.ts';", resolveDir: path.resolve(import.meta.dirname, "..") },
+  stdin: { contents: "export { renderShareSheet, renderShareSignedOut } from './web/v2/share-sheet.ts';", resolveDir: path.resolve(import.meta.dirname, "..") },
   bundle: true, format: "iife", globalName: "Share", write: false, platform: "browser", target: "es2020",
   define: { "import.meta.url": "location.href" },
 }).outputFiles[0].text;
@@ -145,6 +145,17 @@ async function needLogin() {
   return { asked, toast: document.getElementById("toasts").textContent, text: input.value, alive: input.isConnected, hash: location.hash, sessions: sessions.length, ops: ios };
 }
 
+// W16 — 로그인이 풀린 채 공유: 전체 화면으로 들어온 판에서는 #app 이 아직 감춰져 있다(셸이 서기 전의 401). 안내가 사람 눈에 보여야 한다.
+async function signedOut() {
+  const ops = [];
+  window.webkit = { messageHandlers: { livelyShare: { postMessage: m => ops.push(m.op) } } };
+  const app = document.createElement("div"); app.id = "app"; app.hidden = true;
+  app.innerHTML = '<div id="v2-root" hidden></div>'; document.body.append(app);
+  Share.renderShareSignedOut();
+  const t = document.querySelector(".v2-relay-title"), b = t.getBoundingClientRect();
+  return { title: t.textContent, seen: b.width > 0 && b.height > 0, ops };
+}
+
 const page = (fn, arg = "") => `<!doctype html><meta charset="utf-8"><div id="toasts"></div><pre id="out"></pre>
 <script>${bundle.replace(/<\/script/gi, "<\\/script")}</script>
 <script>(${fn})(${arg}).catch(e => ({ error: String(e.stack || e) })).then(r => {
@@ -157,7 +168,7 @@ const run = async (fn, arg) => {
   assert.ok(!got.error, got.error);
   return got;
 };
-const [r, nl] = await Promise.all([run(exercise, GB), run(needLogin)]);
+const [r, nl, so] = await Promise.all([run(exercise, GB), run(needLogin), run(signedOut)]);
 
 // W2
 assert.equal(r.text, "https://example.com/x");
@@ -195,7 +206,7 @@ assert.equal(r.sent.link, false, "앱 안에서는 앱이 창을 닫는다 — �
 assert.deepEqual(r.closeOps, ["close"]);
 // W13
 assert.equal(r.android.chips.length, 1);
-assert.equal(r.android.ops.length, 1, "안드로이드 다리로 간 것(배선)");
+assert.deepEqual(r.android.ops.map(o => o.op), ["upload", "ready"], "안드로이드 다리로 간 것(배선)");
 assert.equal(r.android.ops[0].op, "upload");
 assert.equal(r.android.ops[0].id, "d1");
 // W14
@@ -208,4 +219,8 @@ assert.match(nl.toast, /라이블리 앱을 열어/, "공유 창에서 못 하�
 assert.equal(nl.text, "쓰던 글"); assert.equal(nl.alive, true, "쓰던 칸이 그대로 있다");
 assert.equal(nl.hash, ""); assert.equal(nl.sessions, 0);
 assert.ok(!nl.ops.includes("sent") && !nl.ops.includes("close"), "보내지도 닫지도 않는다: " + nl.ops);
+// W16
+assert.match(so.title, /로그인이 필요해요/);
+assert.equal(so.seen, true, "로그인 안내가 감춰진 칸 안에 그려지면 빈 창만 보인다");
+assert.deepEqual(so.ops, ["ready"]);
 console.log("ok  공유 창 — 받은 것 싣기 · 앱에 올리기 맡기기 · 진행 · 실패 · 취소 · 보내기 · 안드로이드 · 브라우저");

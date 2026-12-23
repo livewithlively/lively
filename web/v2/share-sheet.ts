@@ -1,7 +1,7 @@
 // v2/share-sheet.ts — 휴대폰 공유 시트의 작은 홈 (#6565)
 //
 //  아이폰 공유 시트에서 «Lively» 를 고르면(iOS 공유 확장 ShareViewController) · 안드로이드 «공유» 에서 라이블리를 고르면(ShareActivity),
-//  앱이 이 문서(`/ui/?share=1`)를 공유 창 안 웹뷰에 띄운다. 이 화면은 **홈의 시키는 칸 그것**(views.ts launchComposer)만 담는다 —
+//  앱이 이 문서(`/ui/?share=1`)를 공유 창 안 웹뷰에 띄운다. 이 화면은 **홈의 시키는 칸 그것**(launch-composer.ts)만 담는다 —
 //  프로젝트 · 선행 프로젝트 · 글 · 첨부 칩 · 실행 설정 · 보내기(펄스 점). 보내면 세션을 만들고 창을 닫는다. 앱을 열지 않는다.
 //  칸을 새로 그리지 않는 까닭: 홈과 두 벌이 되면 한쪽만 고쳐진다(프로젝트 고르기 규칙 · 선행 잠금 · 첨부 좌표 · 실행 위치 확인).
 //
@@ -10,13 +10,13 @@
 //              안드로이드는 window.livelyShareAndroid.payload() 가 JSON 글로 돌려준다.
 //              올리기 진행 · 결과는 window 의 'lively:share' 사건 — { id, pct } · { id, ok: true, body } · { id, ok: false, error }.
 //   문서 → 앱  { op: 'upload', id, url } 그 파일을 이 주소로 올려라 · { op: 'cancel-upload', id } · { op: 'sent' } 보냈다(창을 닫는다)
-//              · { op: 'close' } 그만둔다.
+//              · { op: 'close' } 그만둔다 · { op: 'ready' } 그렸다(앱이 로딩 표시를 걷는다 — 글꼴 · 그림을 다 받을 때까지 기다리지 않는다).
 //  파일 바이트는 **앱이** 올린다 — 공유받은 파일은 앱 쪽 임시 폴더에 있고, 큰 동영상을 웹뷰로 옮기면 공유 창의 메모리 상한을 넘는다.
 //  어디로 · 어떤 이름으로 올릴지는 첨부 모듈이 정한다(compose-attach external) — 홈 첨부와 같은 규칙 한 곳.
 import { api, el, toast } from '../core.js';
 import { OPEN_ROUTE } from '../lib/open-route.js';
-import { launchComposer, type HomeDest, type Proj } from './views.js';
-import { projectOrder } from './side.js';
+import { orderProjects } from '../lib/proj-order.js';
+import { launchComposer, type HomeDest } from './launch-composer.js';
 import { spawnSession } from './quick-session.js';
 import type { ComposerAttach, ExternalUpload } from './compose-attach.js';
 
@@ -28,6 +28,7 @@ export interface SharePayload { files: ShareFile[]; text: string }
 type ShareMsg =
   | { op: 'upload'; id: string; url: string }
   | { op: 'cancel-upload'; id: string }
+  | { op: 'ready' }
   | { op: 'sent' }
   | { op: 'close' };
 
@@ -61,12 +62,11 @@ function payload(): SharePayload {
   return readSharePayload(raw);
 }
 
-/** 프로젝트 칸의 후보 — 홈과 같은 정렬(projectOrder: 안 끝난 것 먼저 · 최근 것 먼저, 보관 · 버린 것 제외). 세션 목록은 받지 않는다(공유 창은 짧게 산다). */
+/** 프로젝트 칸의 후보 — 홈과 같은 정렬(lib/proj-order.ts: 안 끝난 것 먼저 · 최근 것 먼저, 보관 · 버린 것 제외). 세션 목록은 받지 않는다(공유 창은 짧게 산다). */
 async function loadDests(): Promise<HomeDest[]> {
   try {
     const d: any = await api('/api/ui/v6/projects?slim=1');
-    const projects: Proj[] = Array.isArray(d && d.projects) ? d.projects : [];
-    return projectOrder({ projects, sessions: [], loadedAt: Date.now() }).map((r) => ({ proj: r.proj, done: r.done }));
+    return orderProjects<HomeDest['proj']>(Array.isArray(d && d.projects) ? d.projects : []);
   } catch (_) { return []; }
 }
 
@@ -106,13 +106,21 @@ function wireOpenRoute(): void {
 
 const CHECK_SVG = '<svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.2 4.2L19 7"/></svg>';
 
+/** 이 한 장이 설 자리를 드러낸다 — 로그인이 풀린 첫 응답(401)은 셸이 서기 전에 온다. 그때 #app 은 아직 감춰져 있어, 안 열면 안내가 보이지 않는다. */
+function stage(root: HTMLElement): void {
+  const app = document.getElementById('app');
+  if (app) app.hidden = false;
+  document.body.dataset.ui = 'v2';
+  root.hidden = false;
+  root.className = 'v2-share-root';
+}
+
 /** 결과 한 장 — 보냈다 · 로그인이 풀렸다. 앱 안이면 앱이 곧 창을 닫는다. */
 function notice(root: HTMLElement, o: { ok: boolean; title: string; sub: string; sessionId?: string }): void {
   const mark = el('div', { class: 'v2-relay-mark' + (o.ok ? '' : ' is-err'), 'aria-hidden': 'true' });
   mark.innerHTML = o.ok ? CHECK_SVG : '<svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M12 6.5v7"/><path d="M12 17.5v.01"/></svg>';
   const closeBtn = el('button', { type: 'button', class: 'btn btn-primary v2-relay-close', text: '닫기', onclick: () => { post({ op: 'close' }); } });
-  root.hidden = false;
-  root.className = 'v2-share-root';
+  stage(root);
   root.replaceChildren(el('div', { class: 'v2-relay-page v2-share-notice' },
     el('div', { class: 'v2-relay-card', role: 'status' },
       mark,
@@ -127,6 +135,14 @@ function notice(root: HTMLElement, o: { ok: boolean; title: string; sub: string;
 export function renderShareSignedOut(): void {
   const root = document.getElementById('v2-root') || document.body;
   notice(root, { ok: false, title: '라이블리 로그인이 필요해요', sub: '라이블리 앱을 한 번 열어 로그인한 뒤 다시 공유해 주세요.' });
+  post({ op: 'ready' });
+}
+
+/** 워크스페이스가 답하지 않는다 — 전체 화면이라면 로그인 문에 까닭이 뜨지만, 여기에는 그 문이 없다. */
+export function renderShareOffline(): void {
+  const root = document.getElementById('v2-root') || document.body;
+  notice(root, { ok: false, title: '라이블리에 연결하지 못했어요', sub: '인터넷 연결을 확인한 뒤 다시 공유해 주세요.' });
+  post({ op: 'ready' });
 }
 
 /** 공유 창 한 장을 그린다 — bootV2 가 셸 대신 부른다. */
@@ -134,8 +150,7 @@ export function renderShareSheet(root: HTMLElement): void {
   const p = payload();
   const dests: HomeDest[] = [];   // 칸은 먼저 서고 후보는 도착하면 찬다(destBox 가 이 배열을 그릴 때마다 읽는다)
   const host = el('main', { class: 'v2-share' });
-  root.hidden = false;
-  root.className = 'v2-share-root';
+  stage(root);
   root.replaceChildren(host);
   const comp = launchComposer(host, {
     dests, text: p.text,
@@ -159,4 +174,5 @@ export function renderShareSheet(root: HTMLElement): void {
   wireOpenRoute();
   void loadDests().then((rows) => { dests.push(...rows); });
   window.setTimeout(comp.settle, 30);
+  post({ op: 'ready' });
 }
