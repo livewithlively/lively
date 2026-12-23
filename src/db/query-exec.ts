@@ -6,6 +6,7 @@
 //  tools/db.ts 는 MCP registerTool 배선만 담고 여기를 호출한다(방화벽 스택은 src/db/ 에 모인다).
 import pg from "pg";
 import { listTableNames, listColumnsMeta } from "./catalog.js";
+import { connectionSuspect } from "./client.js";
 import { isSystemDeniedTable } from "./firewall.js";
 import { getSourcePolicy } from "./policy.js";
 import { CappedRows } from "./result-cap.js";
@@ -85,6 +86,7 @@ export interface ReadScope {
 
 /**
  * 연결을 빌려 조회 하나를 돌리고 정리한다 — 잘린 결과면 남은 행이 아직 오는 연결이라 버린다.
+ *  응답이 끊긴 연결도 버린다. 거기에 ROLLBACK · 스코프 지우기를 보내면 앞 문장 뒤에 줄만 서서 문장마다 응답 상한을 다시 기다린다.
  */
 export async function runPgReadQuery(
   pool: pg.Pool,
@@ -96,6 +98,7 @@ export async function runPgReadQuery(
   const client = await pool.connect();
   let pid: number | null = null;
   let truncated = false;
+  let broken = false;
   try {
     if (scope) {
       pid = (await client.query<{ pid: number }>("SELECT pg_backend_pid() AS pid")).rows[0]!.pid;
@@ -105,12 +108,14 @@ export async function runPgReadQuery(
     truncated = r.truncated;
     return r;
   } catch (e) {
-    await client.query("ROLLBACK").catch(() => { /* 이미 실패 — 정리 시도만 */ });
+    broken = connectionSuspect(e);
+    if (!broken) await client.query("ROLLBACK").catch(() => { /* 이미 실패 — 정리 시도만 */ });
     throw e;
   } finally {
-    if (truncated) client.release(true);
-    if (scope && pid !== null) await scope.clear(truncated ? pool : client, pid);
-    if (!truncated) client.release();
+    const drop = truncated || broken;
+    if (drop) client.release(true);
+    if (scope && pid !== null && !broken) await scope.clear(truncated ? pool : client, pid);
+    if (!drop) client.release();
   }
 }
 
