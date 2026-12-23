@@ -65,10 +65,12 @@ export function unfurlPlan(env: SocketEnvelope, bridge: Pick<BridgeRow, "places"
 
 // ── 카드 ────────────────────────────────────────────────────────────────────────────────
 const TITLE_MAX = 200, EXCERPT_MAX = 280;
+//  표식을 걷는 정규식은 닫히지 않은 괄호가 이어지면 길이의 제곱으로 느려진다(10만 자에 18초) — 그동안 게이트웨이의 이벤트 루프가 통째로 멈춘다. 카드에 실리는 것은 앞 몇백 자라 앞부분만 본다.
+const INLINE_SCAN = 4000;
 const cut = (s: string, max: number): string => { const c = [...s]; return c.length > max ? c.slice(0, max - 1).join("").trimEnd() + "…" : s; };
 const escapeMrkdwn = (s: string): string => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 const oneLine = (s: string): string => s.replace(/\s+/g, " ").trim();
-const inlineText = (s: string): string => oneLine(s
+const inlineText = (s: string): string => oneLine(s.slice(0, INLINE_SCAN)
   .replace(/!\[[^\]]*\]\([^)]*\)/g, "")
   .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
   .replace(/\[\[([^\]|]+)\|([^\]]+)\]\]/g, "$2")
@@ -77,13 +79,14 @@ const inlineText = (s: string): string => oneLine(s
 
 /** 본문의 첫 문단 — 제목 · 인용 · 표 · 코드 · 주석을 건너뛴다. 없으면 빈 글. */
 export function excerptOf(md: string): string {
-  const body = md.replace(/^---\r?\n[\s\S]*?\r?\n---\s*(?:\r?\n|$)/, "").replace(/<!--[\s\S]*?-->/g, "").replace(/^(```|~~~)[\s\S]*?^\1.*$/gm, "");
+  const body = md.replace(/^---\r?\n[\s\S]*?\r?\n---\s*(?:\r?\n|$)/, "").replace(/<!--[\s\S]*?(?:-->|$)/g, "").replace(/^(```|~~~)[\s\S]*?^\1.*$/gm, "");
   const para: string[] = [];
   for (const line of body.split(/\r?\n/)) {
     const t = line.trim();
     if (!t || /^(#{1,6}\s|>|\||[-*_]{3,}$)/.test(t)) { if (para.length) break; continue; }
     const text = inlineText(t.replace(/^(?:[-*+]|\d+\.)\s+/, ""));
     if (text) para.push(text);
+    if ([...para.join(" ")].length > EXCERPT_MAX) break;
   }
   return cut(para.join(" "), EXCERPT_MAX);
 }

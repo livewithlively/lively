@@ -67,6 +67,19 @@ test("발췌 — 첫 문단만, 표식 없이", () => {
   assert.equal(excerptOf("```sql\nselect 1\n```\n| a | b |\n|---|---|\n\n- 첫 항목\n- 둘째"), "첫 항목 둘째");
   assert.equal(excerptOf("# 제목만\n"), "");
   assert.equal([...excerptOf("가".repeat(1000))].length, 280);
+  assert.equal(excerptOf("첫 줄\n" + "가".repeat(279) + "\n셋째 줄"), "첫 줄 " + "가".repeat(275) + "…", "상한을 넘으면 뒤 줄을 읽지 않아도 줄임표가 붙는다");
+  assert.equal(excerptOf("보이는 글\n\n<!-- 닫지 않은 주석"), "보이는 글");
+});
+
+test("발췌 · 제목 — 닫히지 않은 표식이 수십만 자 이어져도 이벤트 루프를 오래 막지 않는다", () => {
+  const started = performance.now();
+  for (const mark of ["[", "![", "[[", "[a](", "<!-- ", "`", "**"]) {
+    const long = mark.repeat(300_000 / mark.length);
+    excerptOf(long);
+    excerptOf(`${long.slice(0, 3000)}\n`.repeat(100));
+    cardOf(K, { title: long, body: "", label: "l" });
+  }
+  assert.ok(performance.now() - started < 3_000, "표식 수의 제곱으로 느려졌다");
 });
 
 test("카드 — 제목의 슬랙 표기는 글자가 되고, 본문의 부르기는 plain_text 에만 실린다", () => {
