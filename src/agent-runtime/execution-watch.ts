@@ -5,7 +5,7 @@ import { getNode } from "../node/store.js";
 import { listCentralSessions, nodeOnline, nodeRpc, nodeSessionGone, nodeSessionRow, nodeSupports, onNodeLease, onStopKey } from "../node/registry.js";
 import { redactString } from "../org/ingest/redact.js";
 import { currentTenant, withTenant } from "../org/tenant-context.js";
-import { boxes, boxRow, capsOf, centralLogin, computeSpent, grownSpec } from "./box-live.js";
+import { boxes, boxRow, capsOf, centralLogin, computeSpent, grownSpec, resting } from "./box-live.js";
 import type { SessionInfo } from "../terminal/catalog.js";
 import { parseReportedPhase } from "../terminal/phase.js";
 import { getOpt, sessionGoneVerdict } from "../terminal/tmux-exec.js";
@@ -31,6 +31,7 @@ export function bindExecution():void {
       const go=()=>void run().catch(e=>logger.warn({err:(e as Error).message},"세션 이동을 정비로 미룬다"));
       setTimeout(()=>tenant ? withTenant(tenant,go) : go(),ms).unref();
     },
+    resting,
     placeName:async p=>p.kind==="central" ? "중앙 컴퓨터" : (await getNode(p.id).catch(()=>null))?.name || p.id};
   bindTransferBackend(()=>backend);
   onNodeLease(answerLeases);
@@ -48,11 +49,11 @@ export function bindExecution():void {
 
 const eitherOf=(run:string)=>run.startsWith("box-") ? boxes : runBackend;
 
-/** 옮기는 사이인가, 임대를 가지고 도는 노드가 있나. 둘 다 아니면(중앙, 이 기능 전에 뜬 노드 세션) null이다. */
+/** 옮기는 사이인가, 임대를 가지고 도는 노드가 있나. 둘 다 아니면(중앙, 이 기능 전에 뜬 노드 세션, 쉬느라 꺼 둔 게스트) null이고, 평소대로 되살린다. */
 export async function trackedAt(session:string):Promise<"moving"|{node:string}|null> {
   if (!session.startsWith("box-")) return null;
   const [moving,l]=await Promise.all([inputClosed(session),leaseOf(session)]);
-  return moving ? "moving" : l && !l.revoked ? {node:l.node} : null;
+  return moving ? "moving" : l && !l.revoked && !await resting({kind:"node",id:l.node}) ? {node:l.node} : null;
 }
 
 /** 옮긴 적이 있는 세션이 지금 도는 노드. 중앙이면 빈 글이고, 옮긴 적이 없으면 null이다. */

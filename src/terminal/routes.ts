@@ -1998,6 +1998,8 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
     if (typeof node !== "string" || node.length > 64) throw new HttpError(400, "어느 컴퓨터에서 이어갈지 골라 주세요");
     const now = await m.placeStatus(id, me);
     if (!now) throw new HttpError(404, NO_PLACE);
+    //  쉬느라 꺼 둔 게스트의 세션이면 켜서 파일을 가져온다(#6707). 그 밖에 꺼진 컴퓨터는 켤 수 없다.
+    if (now.place.kind === "node") await (await import("../agent-runtime/box-live.js")).wake(now.place).catch(() => false);
     //  지금 컴퓨터가 꺼져 있으면 옮기는 것이 아니라 중앙이 이어받는 것이다. 그 컴퓨터에 물을 수 없으니 마지막 확정 지점에서 잇는다.
     if (!node && now.place.kind === "node" && !nodeOnline(now.place.id)) {
       const got = await (await import("../agent-runtime/execution-watch.js")).promptForLost(id, true);   // 고르는 창이 «저장된 곳부터 이어간다» 고 알린 다음이다
