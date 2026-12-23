@@ -143,7 +143,7 @@ ok(/function activeKeyOf\(route: string\): string \{ return obImport && isWelcom
 {
   const wel = (MAIN.match(/\} else if \(page === 'welcome'\) \{[\s\S]*?\n    \} else if \(page === /) || [""])[0];
   ok(wel.length > 200, "W8 처음 설정 가지를 읽었다(빈 글에 대고 통과하지 않는다)", wel.length);
-  const iDone = wel.indexOf("welcome_done === true"), iHub = wel.indexOf("openAppScreen(tab.center, 'connect', desk,");
+  const iDone = wel.indexOf("welcome_done === true"), iHub = wel.indexOf("openImport(tab, seq);");
   ok(iDone > 0 && iHub > iDone && /welcome_done === true\) \{\s*\n\s*tab\.route = '#\/';[\s\S]*?location\.replace\([\s\S]*?return;/.test(wel),
     "W8 ★ 끝낸 사람은 홈으로 보내고 처음 설정을 세우지 않는다(#6207)", `done@${iDone} hub@${iHub}`);
   ok(!/appGateOnce|renderOnboarding|gate\.state/.test(wel), "W8 ★ 문 상태로 화면을 가르지 않는다 — 처음 설정은 가져오기 화면 하나다(#6207)");
@@ -151,10 +151,12 @@ ok(/function activeKeyOf\(route: string\): string \{ return obImport && isWelcom
   //  G3 — 앱 파일을 받기 전부터 잠근다(사이드바가 잠깐 서지 않게). 직접 켜는 자리는 없다(G5 가 켠다). 화면을 받지 못했으면 푼다.
   ok(/tab\.setupLock = true;\s*markActive\('connect'\);\s*if \(tabsApi\?\.current\(\) === tab\) \{ applyTabChrome\(tab\); drawRail\(\); \}\s*\n/.test(wel) && !/setObImport\(true\)/.test(MAIN),
     "G3 ★ 처음 설정 가지는 잠금을 적고, 그 탭이 앞이면 탭 크롬 · 레일을 다시 칠한다(잠금을 직접 켜지 않는다)");
-  ok(/if \(seq === tab\.seq && !appScreenUp\(tab\.center, 'connect'\)\) desk\.desk\?\.lock\(false\);/.test(wel), "G3b ★ 화면을 받지 못했으면 잠금을 푼다(나갈 길이 없어지지 않게)");
+  ok(/const openImport = [\s\S]{0,200}?openAppScreen\(tab\.center, 'connect', shell, \(\) => seq === tab\.seq\)\s*\.then\(\(\) => \{ if \(seq === tab\.seq && !appScreenUp\(tab\.center, 'connect'\)\) shell\.desk\?\.lock\(false\); \}\);/.test(MAIN),
+    "G3b ★ 가져오기 화면을 받지 못했으면 잠금을 푼다(나갈 길이 없어지지 않게) — 처음 설정 주소도 평소 주소도 이 길로 연다");
+  ok(/back: \(\) => tabsApi\?\.returnToSource\(tab\) \?\? false,/.test(MAIN), "G3c ★ 로그인한 뒤 온 자리로 돌아가는 길을 앱에 건넨다");
   const con = (MAIN.match(/\} else if \(page === 'connect'\) \{[\s\S]*?\n    \} else if \(page === /) || [""])[0];
   //  칸 이동 · take · login · helper 는 앱이 주소에서 읽는다(scripts/connect-entry.test.mjs).
-  ok(/openAppScreen\(tab\.center, 'connect', shellFor\(tab\), \(\) => seq === tab\.seq\);/.test(con), "W9 ★ 가져오기는 앱 화면이 그린다");
+  ok(/openImport\(tab, seq\);/.test(con), "W9 ★ 가져오기는 앱 화면이 그린다");
   ok(!/renderConnect\(|renderConnectApp\(|renderConnectData\(/.test(MAIN), "W9 셸이 옛 목록 · 상세를 직접 그리지 않는다(연결 화면이 부른다)");
   ok(/function canShowHelperBrowser\(\): boolean \{ return !SOLO && !EMBEDDED && hasBrowserSurface\(\); \}/.test(MAIN) && /helperBrowser: canShowHelperBrowser\(\),/.test(MAIN),
     "W9b ★ AI 가 조작할 브라우저가 있는 화면인지 앱에 알린다(없으면 앱이 세션에 맡기지 않는다)");

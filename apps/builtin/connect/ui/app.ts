@@ -1094,7 +1094,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     queueMicrotask(() => { void linkLook(s); });
     return s;
   }
-  /** (#6584) 어디까지 왔나 — 머리의 «전체 n%» 와 지금 할 일 칸의 막대. 값은 lib/team-progress(바닥 + 지난 시간만큼의 흐름 · 내려가지 않는다). */
+  /** (#6584) 어디까지 왔나 — 머리의 «전체 n%» 와 지금 할 일 칸의 막대. 값은 team-progress.ts(바닥 + 지난 시간만큼의 흐름 · 내려가지 않는다). */
   const teamPctEl = el('span', { class: 'cnh-tpct', hidden: true, role: 'status' }) as HTMLElement;
   miniBtn.before(teamPctEl);
   const teamProgBar = el('i', { 'aria-hidden': 'true' }) as HTMLElement;
@@ -1106,7 +1106,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   let teamPctLast = 0;
   let teamPctCreeps = false;
   let teamPctTick: number | undefined;
-  //  리브 칸의 박자 — 사람에게 넘겼다가 돌려받은 횟수 + 답을 받은 물음 수(lib/team-progress teamAgentProgress).
+  //  리브 칸의 박자 — 사람에게 넘겼다가 돌려받은 횟수 + 답을 받은 물음 수(team-progress.ts teamAgentProgress).
   let teamBeats = 0;
   let teamBeatHand = false;
   let teamBeatAsks = 0;

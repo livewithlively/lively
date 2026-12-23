@@ -45,11 +45,11 @@ const { hubDrive } = await load("drive.ts", { "@lively/shell": SHELL, "@lively/u
 
 /** 창 하나를 연다. at — 창의 주소 · shown — 이 창이 앞에 있나(브라우저 주소가 같은가). */
 function open(at, { shown = true } = {}) {
-  const w = { at, hear: null, root: { replaceChildren: (k) => { w.host = k; } } };
+  const w = { at, hear: null, back: () => true, root: { replaceChildren: (k) => { w.host = k; } } };
   globalThis.location = { hash: shown ? at : "#/", pathname: "/ui/", search: "" };
   globalThis.history = { state: null, replaceState: (_s, _t, u) => { globalThis.location.hash = u.slice(u.indexOf("#")); } };
   T.calls = []; T.first = false;
-  const desk = { data: () => ({ sessions: [{ id: "new-1", raw: {} }], hidden: [{ id: "h-2", altIds: ["old-2"], raw: {} }] }), back: () => true, helperBrowser: true,
+  const desk = { data: () => ({ sessions: [{ id: "new-1", raw: {} }], hidden: [{ id: "h-2", altIds: ["old-2"], raw: {} }] }), back: w.back, helperBrowser: true,
     onData: (f) => { w.hear = f; return () => { w.hear = null; }; }, refresh: async (k) => { T.calls.push(["다시 읽기", k]); }, setRoute: (r) => { w.at = r; }, lock: (on) => { T.calls.push(["잠금", on]); } };
   w.off = main.mount(w.root, { app: "connect", shell: { route: () => w.at, desk } });
   w.go = (r) => { w.at = globalThis.location.hash = r; T.calls = []; w.hear(true); };
@@ -59,7 +59,7 @@ function open(at, { shown = true } = {}) {
 test("E1 · E2 처음 열면 하나 세우고, 다시 열면 칸만 바꾼다", () => {
   const w = open("#/connect/slack?login=codex");
   assert.deepEqual(T.calls, [["잠금", false], ["세움", "normal", "slack", null, "", "codex", "root"]]);
-  assert.equal(T.opts.drive, "drive");
+  assert.equal(T.opts.drive, "drive"); assert.equal(T.opts.returnToSource, w.back, "로그인한 뒤 온 자리로 돌아간다");
   w.go("#/connect"); assert.deepEqual(T.calls, [["칸", null], ["로그인", null]]);
   w.go("#/connect/_git"); assert.deepEqual(T.calls, [["칸", "_git"], ["로그인", null]]);
   T.calls = []; w.hear(false); assert.deepEqual(T.calls, []);
@@ -92,6 +92,7 @@ test("E6 · E7 · E8 처음 설정", () => {
   const w = open("#/welcome");
   assert.deepEqual(T.calls, [["잠금", true], ["세움", "onboarding", null, null, "", null, "cnh-host"]]);
   assert.equal(w.host.class, "cnh-host");
+  assert.equal(T.opts.drive, "drive", "처음 설정에서도 AI 에게 연결을 맡길 수 있다");
   assert.equal(T.opts.onFirstRun, undefined, "처음 설정 주소의 잠금은 화면을 떠날 때 풀린다");
   w.go("#/welcome"); assert.deepEqual(T.calls.map((c) => c[0]), ["치움", "잠금", "세움"]);
   w.go("#/connect"); assert.deepEqual(T.calls, [["치움"], ["잠금", false], ["세움", "normal", null, null, "", null, "root"]]);
