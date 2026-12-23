@@ -96,7 +96,7 @@ async function world(home="mac",o={}) {
       point:(s,p,g,raw)=>saves.savePoint(s,p,g,raw,deps), end:async(s,x,v)=>{ const step=await saves.leaveAtEnd(s,x); return step==="save" ? {status:"save",save:await saves.savesFor(s,v,deps) ?? await plain()} : step ? {status:step} : null; }}},
     revokeToken:async()=>{},assertProjectCwd:async()=>{},assertAppUsable:async()=>{},later,workspaceSlug:()=>null,hex8:()=>Math.random().toString(16).slice(2).padEnd(8,"0").slice(0,8),now:()=>Date.now()};
   const nodeCheck=async node=>worldAt(node).online[nameOf(node)] ? null : {why:"컴퓨터가 꺼져 있어요",transient:true,long:!!o.giveUp};
-  w.exec=jobExecutor({jobs:async()=>w.jobs,jobOfSegment:store.agentJobOfSegment,appId:"agent-record",nodeCheck,leaseState:async()=>"ready"});
+  w.exec=jobExecutor({jobs:async()=>w.jobs,jobOfSegment:store.agentJobOfSegment,appId:"agent-record",nodeSeat:async node=>node,nodeCheck,leaseState:async()=>"ready"});
   w.rt=createRuntime({policy:ports.policyPort,messenger:()=>w.messenger,executor:w.exec,account:async()=>({account:{kind:"workspace_key",provider:"anthropic"},use:{kind:"workspace_key",provider:"anthropic"},availability:{available:true,code:"ready",message:"",fix:null,until:null}}),isManager:async()=>false,later,now:()=>Date.now(),
     places:{next:place.nextPlace,leaving:place.leaving,strand:x=>deps.guard.strand(x)}});
   w.driver=runDriver({now:Date.now,online:p=>w.online[nameOf(p.id)],name:async p=>({central:"중앙 컴퓨터",mac:"맥",pc:"윈도우"})[nameOf(p.id)],kill,carry:(run,x)=>w.rt.carry(run,x),next:c=>w.rt.startNext(c),allowed:async(_s,p,need)=>p.kind==="central" || nameOf(p.id)!==w.deny && ( need.chosen===true || p.id===id(home)),
@@ -159,6 +159,13 @@ const T={
     const end=await w.done(run); assert.equal(end.kind,"completed",JSON.stringify(end.payload)); assert.deepEqual(lines(w.read("mac","path.txt")),["맥","central",...["pc","mac","pc","central","mac"].flatMap(x=>[x,"뒤-"+x,"끝-"+x])],"차례도 한 번씩도 그대로다");
     // 같은 대화에 이어서 맡긴 새 일은 파일이 있는 자리에서 한다.
     const next=await w.say("다음 일\n실행:cp path.txt copy.txt"); await w.done(next); assert.equal(await w.where(next),"mac"); assert.equal(lines(w.read("mac","copy.txt")).length,17); await w.close();
+  },
+  "고객 컴퓨터의 격리 실행에서 도는 실행은 아직 옮기지 않는다. 거기서 끝까지 돈다(#6707)":async()=>{
+    const w=await world("mac"), run=await w.say("해 줘\n실행:sleep 1.5\n실행:echo 끝 >> path.txt"); await until("뜸",async()=>(await w.seat(run))?.session); const s=await w.seat(run), a=await place.runAttempt(run);
+    assert.equal(place.inGuest(s),false); assert.ok((await w.driver.seats(a)).length>0); assert.equal(await w.driver.allowed(a,{...a,place:w.at("central")},{}),true);
+    await sql("UPDATE org_agent_job SET node_id='guest-0123456789abcdef' WHERE id=$1",[s.job]); const g=await place.runAttempt(run); assert.equal(place.inGuest(await w.seat(run)),true);
+    assert.deepEqual(await w.driver.seats(g),[]); assert.equal(await w.driver.allowed(g,{...g,place:w.at("central")},{}),false); assert.notEqual((await w.go(run,"central")).status,"reserved"); assert.equal(await lastTransfer(run),null);
+    await sql("UPDATE org_agent_job SET node_id=$2 WHERE id=$1",[s.job,s.node]); assert.equal((await w.done(run)).kind,"completed"); assert.equal(w.read("mac","path.txt"),"끝\n"); await w.close();
   },
   "답을 기다리는 사이 컴퓨터가 꺼지면 답을 받은 다음 중앙에서 잇는다. 기다리는 동안 자리만 옮길 수도 있다":async()=>{
     const ask=async w=>{ const run=await w.say("고르고 이어 가\n실행:echo 앞 >> path.txt"); await until("돎",()=>lines(w.read("mac","path.txt")).length===1); const {waitId}=await w.rt.askChoice(run,{question:"어느 쪽?",options:[{id:"a",label:"가안"},{id:"b",label:"나안"}],multiple:false,allowText:false});

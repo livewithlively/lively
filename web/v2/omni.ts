@@ -1026,7 +1026,7 @@ export function omniOpen(seed?: string, opener?: Window | null): void {
       for (const f of (d.folders || []).filter((x) => matchAll(String(x.name || ''), terms)).slice(0, 3)) {
         out.push({ kind: 'app', key: 'f:' + f.id, title: String(f.name), sub: '프로젝트 폴더', href: '#/projects2/f/' + f.id, label: '폴더', pv: { t: 'folder', id: Number(f.id) } });
       }
-      //  분류 화면 주소는 **숫자 id** 를 받는다(taxonomy.ts catHref · side.ts 와 같은 문) — key 를 넣으면 «이 분류를 찾지 못했어요»(격리 리뷰).
+      //  분류 화면 주소는 **숫자 id** 를 받는다(분류체계 앱과 같은 문) — key 를 넣으면 «이 분류를 찾지 못했어요»(격리 리뷰).
       for (const c of categories.filter((x) => matchAllAcross([x.name, x.key], terms)).slice(0, 4)) {
         out.push({ kind: 'app', key: 'c:' + c.id, title: c.name, sub: c.desc ? cleanSnippet(c.desc, 80) : '', href: '#/taxonomy/' + encodeURIComponent(c.id), label: '분류', pv: { t: 'cat', id: c.id } });
       }

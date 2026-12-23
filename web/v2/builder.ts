@@ -163,7 +163,7 @@ function myBuilderSession(env: BuilderEnv, sid: string): SessRow | null {
 const errText = (e: any): string => (e && e.message ? e.message : String(e));
 /**
  * 앱빌딩 세션을 **완전 삭제**한다 — 멈추고, 되살리기 좌표(desired-state)를 지우고, 완전 삭제 표식을 붙이고(어느 목록 · 어느 컴퓨터에서도
- *  다시 안 선다), 대화 기록까지 파기한다. 휴지통의 「완전 삭제」 와 같은 두 걸음(bins.ts purgeSession)이다.
+ *  다시 안 선다), 대화 기록까지 파기한다. 휴지통의 「완전 삭제」 와 같은 두 걸음(apps/builtin/trash/ui/app.ts purgeSession)이다.
  *  종전엔 DELETE ?reclaim=1(지난 세션으로 보관)이라 행이 restorable 로 남았고, 앱빌더는 지난 세션도 「만들던 앱」 으로 세워
  *  새로 열면 지운 카드가 다시 섰다(원준 2026-10-28 «진짜 할거라고 다 삭제했는데 … 다 부활해있어» · «실제로 어디에서도 이게 다 지워지게»).
  *  없는 세션 · 이미 완전 삭제된 세션은 지운 것으로 친다. 못 지웠으면 까닭, 지웠으면 빈 글.

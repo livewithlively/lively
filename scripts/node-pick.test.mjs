@@ -77,7 +77,7 @@ ok(/지금 이 세션 자리/.test(nodePickRows([mac], { here: "mac" })[0].tag),
 const calls = [
   ["web/projects/detail-task-actions.ts", "D1 태스크 세션 열기(구 보드 · ⋯ 메뉴 · 줄 아이콘)"],
   ["web/v2/panes-tasks.ts", "D2 세션 화면 태스크 «새 세션 열기»"],
-  ["web/v2/agile.ts", "D3 계획 항목 «이 항목으로 세션 열기»"],
+  ["apps/builtin/agile/ui/app.ts", "D3 계획 항목 «이 항목으로 세션 열기»"],
   ["web/v2/app-session.ts", "D4 앱 세션 열기"],
   ["web/v2/app-try-session.ts", "D5 앱 «써 보기» 시험 세션"],
   ["web/v2/app-studio.ts", "D6 앱 고치기 · 사본"],
