@@ -178,6 +178,7 @@ export function buildAppDsn(ownerDsn: string, appRole: string, password: string)
  */
 export async function verifyAppIsolation(appDsn: string): Promise<void> {
   const client = new pg.Client({ connectionString: appDsn });
+  client.on("error", (err) => logger.warn({ err }, "격리 검증 연결 오류"));   // 받을 곳이 없으면 연결 하나가 끊길 때 프로세스가 죽는다
   await client.connect();
   try {
     const role = (await client.query(
