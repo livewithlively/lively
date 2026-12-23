@@ -3,6 +3,7 @@
 //   기본 앱이면 릴리스 폴더의 매니페스트를 받침으로 본다. 커스텀 앱은 받침이 없다.
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import { logger } from "../log.js";
 import { builtinAppDir } from "./builtin-root.js";
 import { appIconSpecOf, type AppIconSpec } from "./manifest.js";
 import { isBuiltinSource } from "./store-ddl.js";
@@ -16,7 +17,11 @@ function releasedManifest(app: DeclaredApp): unknown {
   const dir = builtinAppDir(typeof from === "string" && /^[a-z0-9-]+$/.test(from) ? from : app.id);
   if (!released.has(dir)) {
     let m: unknown = null;
-    try { m = JSON.parse(readFileSync(path.join(dir, "lively-app.json"), "utf8")); } catch { /* 제품에서 뺀 앱 — 받침이 없다 */ }
+    try { m = JSON.parse(readFileSync(path.join(dir, "lively-app.json"), "utf8")); } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if (code !== "ENOENT") logger.warn({ err, dir }, "기본 앱의 매니페스트를 읽지 못했다");   // 없는 것은 정상이다(제품에서 뺀 앱)
+      if (code && code !== "ENOENT") return null;   // 잠깐의 읽기 실패는 기억하지 않는다 — 다음에 다시 읽는다
+    }
     released.set(dir, m);
   }
   return released.get(dir);
