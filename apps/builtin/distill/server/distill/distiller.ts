@@ -305,24 +305,25 @@ export function oneAudienceGroup<T extends Record<string, unknown>>(rows: T[]): 
   return rows.filter((r) => audienceGroupKey(r) === k);
 }
 
-/** 읽은 파일이 또 바뀌면, 마지막으로 바뀐 지 이만큼 지난 뒤에 다시 읽는다(분). */
+/** 읽은 파일이 또 바뀌면, 마지막으로 바뀐 지 이만큼 지난 뒤에 다시 읽는다(분). 읽은 지 하루(REREAD_H)가 지났으면 기다리지 않는다. */
 export const SETTLE_MIN = 60;
-
-/** 어느 업무도 이 자료를 읽은 적이 없나. 다 다루지 못해 다시 내는 것(reopened_at)은 이어서 할 일이라 읽은 것으로 치지 않는다. */
-const neverReadSql = (alias: string): string => `NOT EXISTS (SELECT 1 FROM knowledge_source ks WHERE ks.source_id = ${alias}.id AND ks.reopened_at IS NULL OFFSET 0)
-          AND NOT EXISTS (SELECT 1 FROM org_distiller_seen ds WHERE ds.source_id = ${alias}.id OFFSET 0)
-          AND NOT EXISTS (SELECT 1 FROM org_stranded_seen ss WHERE ss.source_id = ${alias}.id OFFSET 0)`;
+const REREAD_H = 24;
 
 /**
- * 고치는 중인 파일은 잠잠해질 때까지 기다린다(#6131). 처음 보는 파일은 바로 읽는다.
+ * 고치는 중이라 기다릴 파일인가(#6131) — 방금 바뀌었고, 하루 안에 어느 업무든 읽은 파일. 처음 보는 파일은 바로 읽는다.
  *  왜: 저장할 때마다 다시 읽었다(2026-12-23 우리 워크스페이스: 하루에 서로 다른 파일 205개를 331번, 한 문서는 16번).
+ *  하루로 묶는 까닭: 쉬지 않고 바뀌는 파일(상태판, 기록)이 영영 다시 읽히지 않는 일이 없게. 배치가 실패해 읽은 기록이 지워져도 그 자료는 바로 다시 나간다.
  *  파일(external_system='local')만 본다. 연결한 앱의 자료와 직접 적은 글은 전과 같다.
- *  배치를 고르는 두 자리(unprocessedSql, strandedWhereSql)가 함께 쓴다. 남은 수도 이 둘로 세므로 화면의 수와 실제로 나가는 자료가 어긋나지 않는다.
- *  OFFSET 0 은 울타리다. 없으면 플래너가 판정 기록을 통째로 읽어 견줄 수 있다. 이 조건까지 오는 행은 방금 바뀐 파일뿐이라 하나씩 찾는 편이 싸다.
+ *  reopened_at 은 다 다루지 못했다는 표시다. 이어서 할 일이라 읽은 것으로 치지 않는다.
+ *  배치를 고르는 두 자리가 이 조건 한 벌을 쓴다. 남은 수도 그 둘로 세므로 화면의 수와 실제로 나가는 자료가 어긋나지 않는다.
  */
-const settledSql = (alias = "s"): string =>
-  `(${alias}.external_system IS DISTINCT FROM 'local' OR ${alias}.updated_at <= now() - interval '${SETTLE_MIN} minutes'
-          OR (${neverReadSql(alias)}))`;
+const settlingSql = (r: string): string => {
+  const since = `(SELECT now() - interval '${REREAD_H} hours')`;
+  return `${r}.external_system = 'local' AND ${r}.updated_at > (SELECT now() - interval '${SETTLE_MIN} minutes')
+          AND (EXISTS (SELECT 1 FROM knowledge_source ks WHERE ks.source_id = ${r}.id AND ks.reopened_at IS NULL AND ks.created_at > ${since} OFFSET 0)
+            OR EXISTS (SELECT 1 FROM org_distiller_seen ds WHERE ds.source_id = ${r}.id AND ds.seen_at > ${since} OFFSET 0)
+            OR EXISTS (SELECT 1 FROM org_stranded_seen ss WHERE ss.source_id = ${r}.id AND ss.seen_at > ${since} OFFSET 0))`;
+};
 
 // 이 증류기가 **아직 판정하지 않은** 자료만 남기는 술어 — 증류에 보내지 않는 것(distillableSql), 증류됨(knowledge_source), 이미 봄(org_distiller_seen)을 제외.
 //  ⚠ 'seen' 이 없으면 skip 한 자료가 매 배치 다시 올라온다(실측 64% 재독, 전량 skip 시 진행 0). 증류 성공분은
@@ -336,7 +337,7 @@ function unprocessedSql(d: DistillerRow, p: Params, alias = "s"): string {
   //  ⚠ 이 술어는 source.updated_at 이 '내용이 바뀐 시각'이라는 전제 위에 선다(mirror-source 가 contentChanged
   //   일 때만 전진시킨다). 그 게이팅이 풀리면 일일 full 스윕마다 전량이 재증류된다.
   return `${distillableSql(alias)}
-        AND ${settledSql(alias)}
+        AND NOT COALESCE((${settlingSql(alias)}), false)
         AND NOT EXISTS (SELECT 1 FROM knowledge_source ks WHERE ks.source_id = ${alias}.id AND ks.created_at >= ${alias}.updated_at AND ks.reopened_at IS NULL OFFSET 0)
         AND NOT EXISTS (SELECT 1 FROM org_distiller_seen ds WHERE ds.source_id = ${alias}.id AND ds.distiller_id = ${p.add(d.id)} AND ds.seen_at >= ${alias}.updated_at OFFSET 0)`;
 }
@@ -463,9 +464,10 @@ export function strandedWhereSql(enabled: DistillerRow[], p: Params, viewer: str
   //  ⚠ 판정 기록(org_stranded_seen)을 빼야 인박스가 전진한다 — 레인 인박스의 unprocessedSql 과 같은 이유다.
   //   증류에 성공한 자료는 knowledge_source 가 거르고, **보고 버린 것**은 이 테이블이 거른다.
   //   둘이 합쳐지지 않으면 skip 한 자료가 매 배치 다시 올라온다(왜·실측 = org_stranded_seen DDL 주석).
+  //  기다릴 파일(settlingSql)은 짝 찾기로 뺀다 — 행마다 재는 꼴이면 어림 비용이 크게 뛰어 이 조회가 몇 배 느려진다(자료 30만 건에서 94ms → 585ms, 짝 찾기는 78ms).
   return `s.lifecycle='active'
        AND ${distillableSql()}
-       AND ${settledSql()}
+       AND NOT EXISTS (SELECT 1 FROM source r WHERE r.id = s.id AND ${settlingSql("r")})
        AND NOT EXISTS (SELECT 1 FROM knowledge_source ks WHERE ks.source_id = s.id AND ks.created_at >= s.updated_at AND ks.reopened_at IS NULL)
        AND NOT EXISTS (SELECT 1 FROM org_stranded_seen ss WHERE ss.source_id = s.id AND ss.seen_at >= s.updated_at)
        AND ${visWhere}
@@ -516,14 +518,14 @@ export async function countUndistilled(requester?: string | null): Promise<numbe
   return Number((r[0] as Record<string, unknown>)?.n ?? 0);
 }
 
-/** 고친 뒤 아직 잠잠해지지 않아 기다리는 파일 수 — 낼 배치가 없을 때 까닭을 말하려고 센다. 바뀐 뒤에 이미 다시 읽은 것은 세지 않는다. */
+/** 고친 지 얼마 안 돼 아직 고르지 않는 파일 수 — 낼 배치가 없을 때 까닭을 말하려고 센다. 바뀐 뒤에 이미 다시 읽은 것은 세지 않는다. 어느 업무의 몫인지는 보지 않으므로 «다시 읽는다» 고 약속하는 데 쓰지 않는다. */
 export async function countSettling(requester?: string | null): Promise<number> {
   const viewer = await resolveSourceViewer(requester || PUBLIC_VIEWER), p = new Params();
   let visWhere = "TRUE";
   if (viewer != null) { p.add(viewer); visWhere = sourceVisSql(p.values.length); }
   const after = (table: string, at: string): string => `NOT EXISTS (SELECT 1 FROM ${table} x WHERE x.source_id = s.id AND x.${at} >= s.updated_at)`;
   const r = await q(itemsPool, `SELECT count(*)::int AS n FROM source s
-     WHERE s.lifecycle='active' AND ${distillableSql()} AND NOT ${settledSql()}
+     WHERE s.lifecycle='active' AND ${distillableSql()} AND ${settlingSql("s")}
        AND ${after("knowledge_source", "created_at")} AND ${after("org_distiller_seen", "seen_at")} AND ${after("org_stranded_seen", "seen_at")}
        AND ${visWhere}`, p.values);
   return Number(r[0]?.n ?? 0);

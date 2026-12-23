@@ -417,8 +417,7 @@ async function idleSummary(considered: number, extra: Record<string, unknown>): 
     skipped: failed
       ? `업무 ${failed}개 배치 준비 실패 — 나머지 업무는 새로 낼 배치 없음`
       : typeof extra.lively_waiting === "string" ? `라이블리 AI가 맡은 업무는 쉬는 중 — ${extra.lively_waiting.replace(/\.$/, "")}. 다른 업무는 새로 낼 배치 없음`   // 판정한 것이 아니라 기다리는 것이다(#6128)
-      : settling ? `고치는 중인 파일 ${settling}건은 한 시간 동안 그대로면 다시 읽습니다 — 지금 낼 배치 없음`   // 기다리는 것이다(#6131)
-      : "켜진 증류 업무가 이미 판정함(처리 중) — 새로 낼 배치 없음",
+      : `켜진 증류 업무가 이미 판정함(처리 중) — 새로 낼 배치 없음${settling ? `. 고친 지 한 시간이 안 된 파일 ${settling}건은 아직 고르지 않음` : ""}`,   // #6131
     undistilled, ...(settling ? { settling } : {}), stranded: 0, distillers: considered, ...extra } };
 }
 

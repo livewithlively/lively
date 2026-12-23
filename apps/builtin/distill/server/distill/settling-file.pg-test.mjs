@@ -1,4 +1,4 @@
-// 이미 읽은 파일은 고친 뒤 한 시간 동안 그대로일 때 다시 읽는다(#6131). 배치를 고르는 두 자리와 남은 수가 같은 답을 내는지 실제 행으로 본다.
+// 하루 안에 읽은 파일은 고친 뒤 한 시간 동안 그대로일 때 다시 읽는다(#6131). 배치를 고르는 두 자리와 남은 수가 같은 답을 내는지 실제 행으로 본다.
 //  실제 Postgres 가 필요하다. CI 의 pg 잡이 돌리고, 로컬에서는 이렇게 돌린다:
 //    npm run build && ITEMS_DATABASE_URL=... node apps/builtin/distill/server/distill/settling-file.pg-test.mjs
 //
@@ -30,6 +30,9 @@ const ROWS = [
   ["다른 업무가 읽은 파일을 방금 고침", "local", 0, { other: H3 }, false, false, true],
   ["담당 없이 읽은 파일을 방금 고침", "local", 0, { none: H3 }, false, false, true],
   ["담당 없이 읽은 파일을 61분 전에 고침", "local", 61, { none: H3 }, true, true, false],
+  ["지식이 된 지 23시간 된 파일을 방금 고침", "local", 0, { ks: 23 * 60 }, false, false, true],
+  ["읽은 지 25시간 된 파일을 방금 고침", "local", 0, { ks: 25 * 60, me: 25 * 60, other: 25 * 60, none: 25 * 60 }, true, true, false],
+  ["읽은 지 오래됐어도 하루 안에 한 번 더 읽었으면 기다림", "local", 0, { ks: 90 * 60, me: H3 }, false, false, true],
   ["다 다루지 못한 새 파일", "local", 10, { re: 5 }, true, true, false],
   ["고친 뒤에 이미 다시 읽음", "local", 10, { ks: 5 }, false, false, false],
   ["AI 문서를 방금 고침", "local", 0, { ks: H3 }, false, false, true, { entry: "generated", ext: "md" }],
@@ -66,7 +69,9 @@ try {
 
   await q(`DELETE FROM source WHERE kind=$1 AND title = ANY($2)`, [KIND, want(4)]);   // 낼 것이 없게
   const idle = await runDistillHeadless({ distiller: LANE }, "settlepg-job", "test"), n = await D.countSettling(null);
-  assert.equal(idle.status, "ok"); assert.equal(idle.summary.settling, n); assert.match(idle.summary.skipped, new RegExp(`고치는 중인 파일 ${n}건은 한 시간 동안 그대로면 다시 읽습니다`)); ok("낼 것이 없으면 기다린다고 말한다");
+  assert.equal(idle.status, "ok"); assert.equal(idle.summary.settling, n); assert.ok(n > 0); assert.match(idle.summary.skipped, new RegExp(`새로 낼 배치 없음\\. 고친 지 한 시간이 안 된 파일 ${n}건은 아직 고르지 않음$`)); ok("낼 것이 없으면 아직 고르지 않는 파일이 있다고 말한다");
+  //  업무가 제외한 채널의 파일은 잠잠해져도 읽지 않는다. 다시 읽는다고 약속하지 않는다
+  assert.doesNotMatch(idle.summary.skipped, /다시 읽/); ok("다시 읽는다고 약속하지 않는다");
   await q(`UPDATE source SET updated_at = now() - interval '61 minutes' WHERE kind=$1 AND title='지식이 된 파일을 방금 고침'`, [KIND]);
   assert.deepEqual(titles(await D.listDistillerInbox(me, all)), ["지식이 된 파일을 방금 고침"]); ok("잠잠해지면 다시 낸다");
 } finally { await clean(); }
