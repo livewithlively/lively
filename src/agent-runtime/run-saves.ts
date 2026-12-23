@@ -195,5 +195,5 @@ export async function runEffect(session:string,b:Record<string,unknown>):Promise
   if (b.phase==="end") { await endSessionEffect(o.a,call); return {go:true}; }
   if (typeof b.digest!=="string" || !/^[0-9a-f]{64}$/.test(b.digest)) return {go:true};
   const {redactString}=await import("../org/ingest/redact.js");
-  return beginSessionEffect(o.a,{call,digest:b.digest,label:redactString(String(b.label??"")).replace(/\s+/g," ").trim().slice(0,160),checked:b.checked===true});
+  return beginSessionEffect(o.a,{call,digest:b.digest,label:redactString(String(b.label??"")).replace(/\s+/g," ").trim().slice(0,160),kind:String(b.kind??"").slice(0,80),checked:b.checked===true});
 }

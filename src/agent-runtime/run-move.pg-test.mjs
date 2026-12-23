@@ -126,11 +126,11 @@ const T={
     assert.equal((await w.done(run)).kind,"completed"); await w.close();
   },
   "백그라운드로 시킨 바깥 동작은 끝난 것으로 확정하지 않아, 이어받은 다음 확인하기 전에는 되풀이하지 못한다":async()=>{
-    const w=await world("mac"), b=send("b"+w.n), step="실행:sleep 0.3", run=await w.say(["맡겨 줘","실행:뒤에서 "+b,...Array(6).fill(step),"실행:echo 하나 >> log.txt","실행:sleep $LAG","실행:"+b,"실행:echo 끝 >> log.txt"].join("\n"));
+    const w=await world("mac"), b=send("b"+w.n), step="실행:sleep 0.3", run=await w.say(["맡겨 줘","실행:뒤에서 "+b,...Array(6).fill(step),"실행:echo 하나 >> log.txt","실행:sleep $LAG","실행:"+b,`실행:curl -s -m 9 -d b${w.n} ${SINK}`,"실행:echo 끝 >> log.txt"].join("\n"));
     const later=()=>one(itemsPool,"SELECT checkpoint FROM org_execution_confirm WHERE run_ref=$1 AND confirmed_at>(SELECT MIN(started_at) FROM org_execution_effect WHERE run_ref=$1) ORDER BY id DESC LIMIT 1",[run]);
     await until("보냄",()=>outside.includes("b"+w.n)); const p=(await until("맡긴 뒤의 저장 지점",later)).checkpoint; assert.ok(p.seal.bytes>0); assert.equal(p.seal.ops,0,"결과를 모르는 동작의 앞까지만 확정한다");
     await until("긴 명령",async()=>lines(w.read("mac","log.txt")).length===1); await sleep(1_000); await w.cut("mac"); await w.expire(run); assert.equal(await takeOver(await leaseOf(run)),"started"); const end=await w.done(run); assert.equal(end.kind,"completed",JSON.stringify(end.payload));
-    assert.equal(outside.filter(x=>x==="b"+w.n).length,1,"다시 시켜도 한 번 막는다"); assert.match(w.read("central","막힘.txt")??"",/연결이 끊기/); assert.equal(lines(w.read("central","log.txt")).at(-1),"끝"); await w.close();
+    assert.equal(outside.filter(x=>x==="b"+w.n).length,1,"똑같이 시키든 옵션을 바꿔 시키든 한 번은 막는다"); assert.equal((w.read("central","막힘.txt")??"").match(/연결이 끊기/g)?.length,2); assert.equal(lines(w.read("central","log.txt")).at(-1),"끝"); await w.close();
   },
   "도는 도중 컴퓨터가 끊기면 마지막 저장 지점에서 중앙이 잇는다. 이미 보낸 것은 다시 보내지 않고, 돌아온 컴퓨터는 물러난다":async()=>{
     const w=await world("mac"), run=await w.say(["정리해 줘","실행:echo 하나 >> log.txt","실행:echo 둘 >> log.txt","실행:sleep 1","실행:"+send("a"+w.n)+" && echo 셋 >> log.txt","실행:sleep $LAG; echo 늦음 >> log.txt","실행:echo 끝 >> log.txt"].join("\n"));
