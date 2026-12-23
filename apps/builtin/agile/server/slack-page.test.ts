@@ -1,7 +1,7 @@
-﻿import assert from 'node:assert/strict';
+import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {runInNewContext} from 'node:vm';
-import {slackScrumPageSource,type SlackPageInput} from './slack-scrum-page.js';
+import {slackScrumPageSource,type SlackPageInput} from './slack-page.js';
 const target={channel:'C0TEST0001',ts:'1797375625.680249'},message={html:'<p>오늘 할 일</p><ul><li>작성한 일</li></ul>',editor_text:'오늘 할 일\n작성한 일'};
 function fixture(){
  let replies:Array<{user:string;text:string;ts:string}>=[];

@@ -3,20 +3,20 @@
 //  에이전트의 리듬(정기 작업)이 날마다 부르는 것을 겨냥한다.
 //  · 읽기: 슬랙을 부르지 않는다. 수집기가 자료(source: kind slack · raw = 슬랙 글 원본 — v6/mirror/mirror-source.ts)로 옮겨 둔 그 채널의 글을
 //    부른 쪽이 볼 수 있는 만큼만(코어의 자료 공개범위 술어 sourceVisWhere 그대로) 읽는다. 끝냄을 맞추려고 기간 끝의 다음 영업일 글까지 읽는다.
-//  · 셈: scrum-slack.ts — 화면의 «슬랙에서 가져오기» 와 같은 셈(할 일 · 끝냄 · 계획 밖에 한 일 · 넘겨 온 날)에 끝낸 때(다음 영업일 글의 시각)와
+//  · 셈: slack-messages.ts — 화면의 «슬랙에서 가져오기» 와 같은 셈(할 일 · 끝냄 · 계획 밖에 한 일 · 넘겨 온 날)에 끝낸 때(다음 영업일 글의 시각)와
 //    원문 표시(«슬랙 #채널 · 스레드 … · 글 …»)를 더한다. 슬랙 사람은 구성원에 이어진 신원(슬랙 · 확정)으로 맞춘다.
-//  · 적기: 옮겨 적기의 몸통(tools-plan.ts putImportedScrum)을 그대로 탄다 — 주인이 이 앱에서 적었거나 손댄 날 · 다른 곳에서 옮겨 온 날은 건드리지 않고,
+//  · 적기: 옮겨 적기의 몸통(plan.ts putImportedScrum)을 그대로 탄다 — 주인이 이 앱에서 적었거나 손댄 날 · 다른 곳에서 옮겨 온 날은 건드리지 않고,
 //    같은 채널에서 옮겨 온 날은 셈이 달라졌을 때만 갈아 끼운다(같으면 unchanged — 날마다 돌아도 줄이 다시 적히지 않는다).
 //  · 누가: 관리자(사람 · 관리자가 시킨 대화 세션)와 에이전트의 실행(그 에이전트의 신원). 관리자가 아닌 사람은 못 한다 — 남의 스크럼을 그 사람의 것으로
 //    적는 길이다(관리자가 아닌 사람이 대화에서 에이전트로 일해도 막는다). 옮겨 적기(plan_import)와 달리 에이전트를 받는 까닭: 적는 것이 그 사람이
 //    슬랙에 직접 쓴 글뿐이고(에이전트가 지은 글이 아니다), 사람이 앱에서 적은 날은 무엇으로도 덮지 않는다.
 // =====================================================================
-import { fail, missing, day, steeredBy, type Row, type Def, type ToolMeta } from "./service.js";
-import { putImportedScrum, isDay, todayOf, LINES_MAX, LINE_BODY_MAX, IMPORT_NOTE_MAX, type ScrumImportJob } from "./tools-plan.js";
-import { addDays, businessDaysBack, nextBusinessDay, prevBusinessDay, slackMsgOfSource, slackRefPrefix, slackSyncPlan,
-  type SlackSourceRow, type StoredScrum, type SyncDay, type SyncMsg } from "./scrum-slack.js";
-import { sourceVisWhere } from "../source-store.js";
-import { orgTimezone } from "../../org/timezone.js";
+import type { Def, Row, ToolMeta } from "../../../../src/v6/record/service.js";
+import { addDays, prevBusinessDay } from "../shared/model.js";
+import { day, fail, lively, missing, steeredBy } from "./lively.js";
+import { putImportedScrum, isDay, todayOf, LINES_MAX, LINE_BODY_MAX, IMPORT_NOTE_MAX, type ScrumImportJob } from "./plan.js";
+import { businessDaysBack, nextBusinessDay, slackMsgOfSource, slackRefPrefix, slackSyncPlan,
+  type SlackSourceRow, type StoredScrum, type SyncDay, type SyncMsg } from "./slack-messages.js";
 
 const W: ToolMeta = { kind: 'write', surfaces: ['mcp', 'web'] };
 /** 한 번에 맞추는 날 — 한 달(화면의 «슬랙에서 가져오기» 가 한 번에 읽는 만큼). 기본은 오늘까지 열 영업일. */
@@ -48,7 +48,7 @@ export function registerSlackSync(def: Def): void {
     const from: string = i.from ?? businessDaysBack(to, DEFAULT_BIZ_DAYS);
     if (to < from) fail('invalid', `from(${from}) 이 to(${to}) 보다 뒤다`);
     if (addDays(from, RANGE_MAX_DAYS) <= to) fail('invalid', `한 번에 ${RANGE_MAX_DAYS}일까지 맞춘다(${from} ~ ${to}) — 나눠서 부른다`);
-    const tz = await orgTimezone();
+    const tz = await lively.org.orgTimezone();
     const readTo = nextBusinessDay(to);
 
     //  읽기 — 시간대를 몰라도 그 날들을 다 품게 앞뒤로 14시간씩 넉넉히 읽고, 날은 글마다(스레드를 연 글의 날로) 다시 가른다.
@@ -56,13 +56,13 @@ export function registerSlackSync(def: Def): void {
     const lo = new Date(Date.parse(`${from}T00:00:00Z`) - 14 * 3600e3).toISOString(), hi = new Date(Date.parse(`${addDays(readTo, 1)}T00:00:00Z`) + 14 * 3600e3).toISOString();
     const COLS = 's.id, s.external_id, s.parent_external_id, s.body_md, s.raw, s.fields';
     const p1: unknown[] = [`${channel}:`, lo, hi];
-    const vis1 = await sourceVisWhere(viewer, p1);
+    const vis1 = await lively.sources.sourceVisWhere(viewer, p1);
     const top: Row[] = await q.all(`SELECT ${COLS} FROM source s
        WHERE s.external_system = 'slack' AND s.kind = 'slack' AND starts_with(s.external_id, $1) AND s.occurred_at >= $2::timestamptz AND s.occurred_at < $3::timestamptz AND ${vis1}
        ORDER BY s.occurred_at, s.id LIMIT ${SOURCE_MAX + 1}`, p1);
     const roots = top.filter((r) => !r.parent_external_id).map((r) => String(r.external_id));
     const p2: unknown[] = [roots, hi];
-    const vis2 = await sourceVisWhere(viewer, p2);
+    const vis2 = await lively.sources.sourceVisWhere(viewer, p2);
     const late: Row[] = roots.length ? await q.all(`SELECT ${COLS} FROM source s
        WHERE s.external_system = 'slack' AND s.kind = 'slack' AND s.parent_external_id = ANY($1::text[]) AND s.occurred_at >= $2::timestamptz AND ${vis2}
        ORDER BY s.occurred_at, s.id LIMIT ${SOURCE_MAX + 1}`, p2) : [];

@@ -1,27 +1,20 @@
-import { agileSlackPublishCapabilities } from './agile-slack-publish.js';
 // 「애자일」 스크럼 — 슬랙에서 가져오기(#5918). 슬랙 채널의 스크럼 글을 **부른 사람의 슬랙 자격으로** 읽어 그대로 돌려준다.
 //  읽기만 한다 — 글을 줄로 나누고 끝냄 · 넘겨 온 날 · 계획 밖에 한 일을 맞추는 것은 화면(apps/builtin/agile/shared/model.ts slackScrumRows)이,
 //  적는 것은 옮겨 적기(plan_import · replace 없이 — 이미 적힌 날은 서버가 건너뛴다)가 한다. 슬랙을 부르는 동안 기록의 트랜잭션을 쥐지 않으려고 기록 도구 밖에 둔다.
 //  슬랙은 조직 도구(slack_read_channel · slack_read_thread · slack_search_channels)를 그대로 탄다 — 그 사람의 슬랙 연결 · 채널별 열람 설정(#1226)이 똑같이 걸린다.
 import { z } from "zod";
-import type { Capability } from "./types.js";
-import type { LivelyUser } from "../context.js";
-import { HttpError } from "./rest-util.js";
-import { agileEnabled } from "../v6/record/enabled.js";
-import { orgTimezone } from "../org/timezone.js";
-import { getTool } from "../org/store/tools.js";
-import { runHttpProxyTool } from "../mcp/dynamic-tools.js";
-import { itemsPool } from "../db/client.js";
-//  글 고르기 · 글의 날은 슬랙 맞추기(v6/record/tools-slack-sync — 수집된 자료로 같은 일을 한다)와 함께 쓴다.
-import { dayOfTs, isPersonMessage } from "../v6/record/scrum-slack.js";
-export { dayOfTs, isPersonMessage };
+import type { Capability } from "../../../../src/capabilities/types.js";
+import type { LivelyUser } from "../../../../src/context.js";
+import { addDays } from "../shared/model.js";
+import { lively } from "./lively.js";
+//  글 고르기 · 글의 날은 슬랙 맞추기(slack-sync.ts — 수집된 자료로 같은 일을 한다)와 함께 쓴다.
+import { dayOfTs, isPersonMessage } from "./slack-messages.js";
 
 /** 한 번에 읽는 날 — 한 주와 그 다음 영업일(끝냄을 맞추려면 다음 글의 «직전 영업일 한 일» 이 있어야 한다)을 넉넉히 품는다. */
 const RANGE_MAX_DAYS = 31;
 const HISTORY_PAGES = 5, THREAD_PAGES = 3;
 
 const isDay = (x: unknown): x is string => typeof x === "string" && /^\d{4}-\d{2}-\d{2}$/.test(x) && new Date(`${x}T00:00:00Z`).toISOString().slice(0, 10) === x;
-const addDays = (d: string, n: number): string => new Date(Date.parse(`${d}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type SlackBody = Record<string, any>;
@@ -55,19 +48,19 @@ const slackReadInput = {
 type SlackReadInput = { channel?: string; from?: string; to?: string };
 
 async function slack(toolName: string, args: Record<string, unknown>, user: LivelyUser): Promise<SlackBody> {
-  const tool = await getTool(toolName);
-  if (!tool || !tool.enabled) throw new HttpError(409, `슬랙 도구(${toolName})가 없거나 꺼져 있습니다 — 관리 ▸ 외부 서비스 관리 ▸ Slack 에서 슬랙을 연결하세요`);
+  const tool = await lively.tools.getTool(toolName);
+  if (!tool || !tool.enabled) throw lively.error(409, `슬랙 도구(${toolName})가 없거나 꺼져 있습니다 — 관리 ▸ 외부 서비스 관리 ▸ Slack 에서 슬랙을 연결하세요`);
   let r;
-  try { r = await runHttpProxyTool(tool, args, user.userId); }
-  catch (e) { throw new HttpError(409, (e as Error).message || "슬랙을 읽지 못했습니다"); }
+  try { r = await lively.tools.runHttpProxyTool(tool, args, user.userId); }
+  catch (e) { throw lively.error(409, (e as Error).message || "슬랙을 읽지 못했습니다"); }
   let body: SlackBody;
   try { body = JSON.parse(r.body) as SlackBody; }
-  catch { throw new HttpError(502, r.body?.startsWith("[") ? r.body.slice(0, 300) : "슬랙 응답을 읽지 못했습니다"); }
-  if (!r.ok) throw new HttpError(502, `슬랙이 거절했습니다: ${String(body?.error ?? r.status)}`);
+  catch { throw lively.error(502, r.body?.startsWith("[") ? r.body.slice(0, 300) : "슬랙 응답을 읽지 못했습니다"); }
+  if (!r.ok) throw lively.error(502, `슬랙이 거절했습니다: ${String(body?.error ?? r.status)}`);
   return body;
 }
 
-const scrumSlackRead: Capability = {
+export const scrumSlackRead: Capability = {
   name: "scrum_slack_read",
   title: "스크럼 — 슬랙 글 읽기",
   description: "「애자일」 스크럼의 «슬랙에서 가져오기» 가 부른다. 부른 사람의 슬랙 자격 · 채널별 열람 설정으로 그 채널의 글과 스레드 답글 가운데 사람이 쓴 것을 [from, to] 만큼 돌려준다(답글의 날 = 스레드를 연 글의 날). "
@@ -75,10 +68,10 @@ const scrumSlackRead: Capability = {
   scope: "memory",
   mutates: false,
   input: slackReadInput,
-  gate: async () => { if (!(await agileEnabled())) throw new HttpError(404, "이 워크스페이스에서는 애자일 앱을 쓰지 않습니다", { body: { code: "not_enabled" } }); },
+  gate: async () => { if (!(await lively.agileEnabled())) throw lively.error(404, "이 워크스페이스에서는 애자일 앱을 쓰지 않습니다", { code: "not_enabled" }); },
   expose: { mcp: false, rest: [{ method: "GET", paths: ["/api/ui/record/scrum/slack"], parse: (req) => ({ channel: req.query.channel, from: req.query.from, to: req.query.to }) }] },
   handler: async (input: SlackReadInput, user: LivelyUser) => {
-    if (!(await agileEnabled())) throw new HttpError(404, "이 워크스페이스에서는 애자일 앱을 쓰지 않습니다", { body: { code: "not_enabled" } });
+    if (!(await lively.agileEnabled())) throw lively.error(404, "이 워크스페이스에서는 애자일 앱을 쓰지 않습니다", { code: "not_enabled" });
     const channel = typeof input?.channel === "string" ? input.channel.trim() : "";
     if (!channel) {
       const b = await slack("slack_search_channels", { types: "public_channel,private_channel", limit: 1000 }, user);
@@ -87,11 +80,11 @@ const scrumSlackRead: Capability = {
         .sort((a, b2) => a.name.localeCompare(b2.name));
       return { channels };
     }
-    if (!/^[CG][A-Z0-9]{6,}$/.test(channel)) throw new HttpError(400, "channel 은 슬랙 채널 id(C…) 형식이어야 합니다");
+    if (!/^[CG][A-Z0-9]{6,}$/.test(channel)) throw lively.error(400, "channel 은 슬랙 채널 id(C…) 형식이어야 합니다");
     const { from, to } = input;
-    if (!isDay(from) || !isDay(to) || to < from) throw new HttpError(400, "from · to 는 YYYY-MM-DD 이고 from ≤ to 여야 합니다");
-    if (addDays(from, RANGE_MAX_DAYS) <= to) throw new HttpError(400, `한 번에 ${RANGE_MAX_DAYS}일까지 읽습니다`);
-    const tz = await orgTimezone();
+    if (!isDay(from) || !isDay(to) || to < from) throw lively.error(400, "from · to 는 YYYY-MM-DD 이고 from ≤ to 여야 합니다");
+    if (addDays(from, RANGE_MAX_DAYS) <= to) throw lively.error(400, `한 번에 ${RANGE_MAX_DAYS}일까지 읽습니다`);
+    const tz = await lively.org.orgTimezone();
     //  시간대를 몰라도 그 날들을 다 품게 앞뒤로 14시간씩 넉넉히 읽고, 날은 글마다 시간대로 다시 가른다.
     const oldest = String(Date.parse(`${from}T00:00:00Z`) / 1000 - 14 * 3600), latest = String(Date.parse(`${addDays(to, 1)}T00:00:00Z`) / 1000 + 14 * 3600);
     const top: SlackBody[] = [];
@@ -120,7 +113,7 @@ const scrumSlackRead: Capability = {
     const msgs = collectMessages(top, threads, tz, from, to);
     const users = [...new Set(msgs.map((m) => m.slack_user))];
     const rows = users.length
-      ? (await itemsPool.query(
+      ? (await lively.db.query(
         `SELECT DISTINCT pi.external_id, om.id FROM person_identity pi JOIN org_member om ON om.id = pi.person_id
           WHERE pi.system = 'slack' AND pi.state = 'confirmed' AND om.state = 'active' AND pi.external_id = ANY($1::text[])`, [users])).rows as Array<{ external_id: string; id: string }>
       : [];
@@ -129,5 +122,3 @@ const scrumSlackRead: Capability = {
     return { channel, from, to, tz, truncated, messages, unknown_users: users.filter((u) => !byUser.has(u)) };
   },
 };
-
-export const agileSlackCapabilities: Capability[] = [scrumSlackRead, ...agileSlackPublishCapabilities];
