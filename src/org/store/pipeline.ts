@@ -13,6 +13,7 @@ import { itemsPool, q } from "../../db/client.js";
 import { listCollectors } from "./collectors.js";
 import { askApp } from "../../apps/builtin-servers.js";
 import type { DistillNumbers } from "../../apps/builtin-contract.js";
+import { distillableSql } from "../../v6/source-group.js";
 
 /** 한 숫자를 세는 작은 헬퍼 — 테이블이 없는 배포(구 스키마)에서도 0 으로 떨어진다. */
 async function count(sql: string, params: unknown[] = []): Promise<number> {
@@ -67,7 +68,7 @@ export async function computePipelineOverview(): Promise<PipelineOverview> {
       // ── ② 증류 — 미증류 자료(어느 지식에도 안 쓰인 원문)가 이 단계의 잔량. ──
       const undistilled = await count(
         `SELECT count(*)::int AS n FROM source s
-          WHERE NOT EXISTS (SELECT 1 FROM knowledge_source ks WHERE ks.source_id = s.id)`);
+          WHERE ${distillableSql()} AND NOT EXISTS (SELECT 1 FROM knowledge_source ks WHERE ks.source_id = s.id)`);
       //  증류기 · 카테고리 붙이기 · 관리기가 저마다 세는 수 — 증류 앱이 센다. 앱이 꺼져 있으면 0 이다.
       const counted = await askApp("distill.numbers", null);
       const own = counted ?? NO_DISTILL;

@@ -8,7 +8,7 @@ import { effectiveViewer, hiddenProjects, type Viewer } from "./visibility.js";
 import { axisOn } from "./visibility-axes.js";
 import { readScopeFor, sourceKindsSql } from "./read-scope.js";   // #5100 앱 맥락 범위
 import { knowledgeVisWhere } from "./knowledge-store.js";
-import { SOURCE_GROUP_CASE, sourceGroupWhere, type SourceGroup, type SourceGroupFilter } from "./source-group.js";   // #4233 들어온 길
+import { distillableSql, SOURCE_GROUP_CASE, sourceGroupWhere, type SourceGroup, type SourceGroupFilter } from "./source-group.js";   // #4233 들어온 길
 import { parseQueryTerms, termPatterns } from "./query-terms.js";   // #4530 검색어 낱말 규칙 한 벌
 
 // 자료 1건의 가시성 술어(#1291) — 's' 별칭 기준. 지식(knowledgeVisSql)과 같은 모양이되 **컨테이너 참조 grant 가 없다**:
@@ -373,6 +373,7 @@ export async function listSourceUploaders(viewer?: Viewer): Promise<SourceUpload
 //  withAudienceKey(#4824) — 증류 스케줄러만 켠다(배치를 같은 대상끼리 묶는 열쇠). 도구 응답(source_undistilled)에는 싣지 않는다 —
 //   열쇠가 «그 잠긴 자료를 누가 보나» 의 사람 id 목록이라, 비공개 채널 구성원 명단과 같은 급의 사생활이다.
 const UNDISTILLED_WHERE = `s.lifecycle='active'
+       AND ${distillableSql()}
        AND NOT EXISTS (SELECT 1 FROM knowledge_source ks WHERE ks.source_id = s.id)`;
 
 export async function listUndistilledSources(limit = 50, viewer?: Viewer, withAudienceKey = false): Promise<Record<string, unknown>[]> {

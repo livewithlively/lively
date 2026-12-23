@@ -11,7 +11,7 @@
 //
 // ⚠ org_ingest_policy(#638)와 직교 — 저건 '지식이 되고 나서 auto/confirm/drop 어디로 보내나'(허용선 밸브),
 //  이건 '무엇을 집어 무슨 기준·형식으로 증류하나'(생산 라인). 증류기 산출도 그 밸브를 그대로 탄다.
-import { AUD_KEY_SQL, buildWritingGuideBlock, ENTRY_GENERATED, itemsPool, PUBLIC_VIEWER, q, resolveSourceViewer, ruleLevel, S_LIST_SEL, sourceVisSql } from "../core.js";
+import { AUD_KEY_SQL, buildWritingGuideBlock, distillableSql, ENTRY_GENERATED, itemsPool, PUBLIC_VIEWER, q, resolveSourceViewer, ruleLevel, S_LIST_SEL, sourceVisSql } from "../core.js";
 import { BINARY_TRIAGE_RULE } from "./binary-triage.js";
 import type { WritingFormat } from "../../../../../src/org/policies/writing-format.js";
 import { normList, normText, sanitizePromptSections } from "./distiller-store.js";   // 저장 경로와 **같은** 입력 정규화(#1557)
@@ -305,7 +305,7 @@ export function oneAudienceGroup<T extends Record<string, unknown>>(rows: T[]): 
   return rows.filter((r) => audienceGroupKey(r) === k);
 }
 
-// 이 증류기가 **아직 판정하지 않은** 자료만 남기는 술어 — 증류됨(knowledge_source) + 이미 봄(org_distiller_seen) 둘 다 제외.
+// 이 증류기가 **아직 판정하지 않은** 자료만 남기는 술어 — 증류에 보내지 않는 것(distillableSql), 증류됨(knowledge_source), 이미 봄(org_distiller_seen)을 제외.
 //  ⚠ 'seen' 이 없으면 skip 한 자료가 매 배치 다시 올라온다(실측 64% 재독, 전량 skip 시 진행 0). 증류 성공분은
 //   knowledge_source 가 거르고, **보고 버린 것**은 이 테이블이 거른다 — 둘이 합쳐져야 인박스가 실제로 전진한다.
 function unprocessedSql(d: DistillerRow, p: Params, alias = "s"): string {
@@ -315,7 +315,8 @@ function unprocessedSql(d: DistillerRow, p: Params, alias = "s"): string {
   //  수렴 보장: 재판정 배치를 낼 때 markDistillerSeen 이 seen_at 을 now() 로 **갱신**하므로 다음 배치엔 다시 빠진다.
   //  ⚠ 이 술어는 source.updated_at 이 '내용이 바뀐 시각'이라는 전제 위에 선다(mirror-source 가 contentChanged
   //   일 때만 전진시킨다). 그 게이팅이 풀리면 일일 full 스윕마다 전량이 재증류된다.
-  return `NOT EXISTS (SELECT 1 FROM knowledge_source ks WHERE ks.source_id = ${alias}.id AND ks.created_at >= ${alias}.updated_at OFFSET 0)
+  return `${distillableSql(alias)}
+        AND NOT EXISTS (SELECT 1 FROM knowledge_source ks WHERE ks.source_id = ${alias}.id AND ks.created_at >= ${alias}.updated_at OFFSET 0)
         AND NOT EXISTS (SELECT 1 FROM org_distiller_seen ds WHERE ds.source_id = ${alias}.id AND ds.distiller_id = ${p.add(d.id)} AND ds.seen_at >= ${alias}.updated_at OFFSET 0)`;
 }
 
@@ -428,6 +429,7 @@ export function strandedWhereSql(enabled: DistillerRow[], p: Params, viewer: str
   //   증류에 성공한 자료는 knowledge_source 가 거르고, **보고 버린 것**은 이 테이블이 거른다.
   //   둘이 합쳐지지 않으면 skip 한 자료가 매 배치 다시 올라온다(왜·실측 = org_stranded_seen DDL 주석).
   return `s.lifecycle='active'
+       AND ${distillableSql()}
        AND NOT EXISTS (SELECT 1 FROM knowledge_source ks WHERE ks.source_id = s.id AND ks.created_at >= s.updated_at)
        AND NOT EXISTS (SELECT 1 FROM org_stranded_seen ss WHERE ss.source_id = s.id AND ss.seen_at >= s.updated_at)
        AND ${visWhere}
@@ -472,6 +474,7 @@ export async function countUndistilled(requester?: string | null): Promise<numbe
   if (viewer != null) { p.add(viewer); visWhere = sourceVisSql(p.values.length); }
   const r = await q(itemsPool, `SELECT count(*)::int AS n FROM source s
      WHERE s.lifecycle='active'
+       AND ${distillableSql()}
        AND NOT EXISTS (SELECT 1 FROM knowledge_source ks WHERE ks.source_id = s.id AND ks.created_at >= s.updated_at)
        AND ${visWhere}`, p.values);
   return Number((r[0] as Record<string, unknown>)?.n ?? 0);
@@ -776,6 +779,10 @@ function havingFor(r: Record<string, unknown>, p: Params, keywords: string[]): s
   return c.join(r.match === "any" ? " OR " : " AND ");
 }
 
+/** 미리보기와 튜닝이 세는 자료(별명 없음) — 증류에 보낼 것만. chans = 채널 목록을 실은 파라미터 자리, 전 채널이면 null. */
+const measuredSources = (chans: string | null): string =>
+  `source WHERE lifecycle='active' AND ${distillableSql("source")}${chans ? ` AND COALESCE(fields->>'container_name','') = ANY(${chans}::text[])` : ""}`;
+
 // grid 시뮬레이션 쿼리 조립(순수 — 테스트 seam). 조립형 SQL 은 절을 빠뜨려도 컴파일이 통과하므로
 //  구조를 테스트로 잠근다(실측: FROM th 를 빠뜨려 런타임 500 'column msgs does not exist').
 export function buildGridSql(rules: Record<string, unknown>, p: Params, keywords: string[], chans: string[]): string {
@@ -785,7 +792,7 @@ export function buildGridSql(rules: Record<string, unknown>, p: Params, keywords
                 count(*)::int AS msgs,
                 bool_or(EXISTS (SELECT 1 FROM knowledge_source ks WHERE ks.source_id = source.id)) AS became,
                 (${havingFor(rules, p, keywords)}) AS pass
-         FROM source WHERE lifecycle='active' ${chParam ? `AND COALESCE(fields->>'container_name','') = ANY(${chParam}::text[])` : ""}
+         FROM ${measuredSources(chParam)}
          GROUP BY 1)
        SELECT COALESCE(sum(msgs) FILTER (WHERE pass), 0)::int AS pass_msgs,
               count(*) FILTER (WHERE became AND pass)::int AS keep
@@ -892,12 +899,12 @@ export async function measureFilterImpact(d: DistillerRow): Promise<FilterImpact
   const rules = (d.prefilter_rules && typeof d.prefilter_rules === "object" ? d.prefilter_rules : {}) as Record<string, unknown>;
   const filtered = isPrefilterActive(d);
 
-  const chanFilter = chans.length ? `AND COALESCE(fields->>'container_name','') = ANY($1::text[])` : "";
+  const from = measuredSources(chans.length ? "$1" : null);
   const base = await q(itemsPool,
     `WITH th AS (
        SELECT ${threadIdSql("")} AS tid, count(*)::int AS msgs,
               bool_or(EXISTS (SELECT 1 FROM knowledge_source ks WHERE ks.source_id = source.id)) AS became
-       FROM source WHERE lifecycle='active' ${chanFilter} GROUP BY 1)
+       FROM ${from} GROUP BY 1)
      SELECT count(*)::int AS threads, COALESCE(sum(msgs),0)::int AS msgs,
             count(*) FILTER (WHERE became)::int AS kt FROM th`,
     chans.length ? [chans] : []);
@@ -919,7 +926,7 @@ export async function measureFilterImpact(d: DistillerRow): Promise<FilterImpact
 //  호출부가 채널을 좁히도록 안내한다(channel_scope 를 그대로 돌려준다).
 export async function tuneDistiller(d: DistillerRow, candidates?: Array<{ label: string; rules: Record<string, unknown> }>): Promise<DistillerTuning> {
   const chans = (d.include_channels ?? []).map((s) => String(s).trim()).filter(Boolean);
-  const chanFilter = chans.length ? `AND COALESCE(fields->>'container_name','') = ANY($1::text[])` : "";
+  const from = measuredSources(chans.length ? "$1" : null);
   const chArgs: unknown[] = chans.length ? [chans] : [];
 
   const base = await q(itemsPool,
@@ -927,7 +934,7 @@ export async function tuneDistiller(d: DistillerRow, candidates?: Array<{ label:
        SELECT ${threadIdSql("")} AS tid,
               count(*)::int AS msgs,
               bool_or(EXISTS (SELECT 1 FROM knowledge_source ks WHERE ks.source_id = source.id)) AS became
-       FROM source WHERE lifecycle='active' ${chanFilter} GROUP BY 1)
+       FROM ${from} GROUP BY 1)
      SELECT count(*)::int AS threads, sum(msgs)::int AS msgs, count(*) FILTER (WHERE became)::int AS kt FROM th`, chArgs);
 
   // 키워드 후보 — 지식 스레드에 등장하고 나머지엔 드문 토큰. 한국어 형태소 분석 없이 공백·기호 분리(조사가 붙어도
@@ -937,7 +944,7 @@ export async function tuneDistiller(d: DistillerRow, candidates?: Array<{ label:
        SELECT ${threadIdSql("")} AS tid,
               string_agg(COALESCE(body_md,''), ' ') AS txt,
               bool_or(EXISTS (SELECT 1 FROM knowledge_source ks WHERE ks.source_id = source.id)) AS became
-       FROM source WHERE lifecycle='active' ${chanFilter} GROUP BY 1),
+       FROM ${from} GROUP BY 1),
      w AS (SELECT became, lower(t) AS term FROM th, unnest(regexp_split_to_array(txt, '[^가-힣a-zA-Z0-9]+')) AS t
            WHERE length(t) BETWEEN 2 AND 12)
      SELECT term, count(*) FILTER (WHERE became)::int AS in_k, count(*) FILTER (WHERE NOT became)::int AS in_o
@@ -1024,7 +1031,7 @@ export async function distillerCoverage(): Promise<DistillerCoverage> {
 
   const totalP = q(itemsPool,
     `SELECT count(*)::int AS n FROM source s
-      WHERE s.lifecycle='active' AND NOT EXISTS (SELECT 1 FROM knowledge_source ks WHERE ks.source_id = s.id)`);
+      WHERE s.lifecycle='active' AND ${distillableSql()} AND NOT EXISTS (SELECT 1 FROM knowledge_source ks WHERE ks.source_id = s.id)`);
 
   //  레인별 잔량·판정 수는 서로 독립이라 동시에 센다(#5147) — 종전엔 레인 27개를 한 줄로 세어 응답이 3초를 넘었다.
   //   동시 수는 COVERAGE_CONCURRENCY 로 묶는다. 공용 풀(max 20)을 이 화면 하나가 다 차지하면 다른 요청이 줄을 선다.
@@ -1077,7 +1084,7 @@ export async function listSourceChannels(limit = 200): Promise<Array<{ channel: 
   const rows = await q(itemsPool,
     `SELECT s.fields->>'container_name' AS channel, s.kind,
             count(*)::int AS total,
-            count(*) FILTER (WHERE ks.source_id IS NULL)::int AS undistilled
+            count(*) FILTER (WHERE ks.source_id IS NULL AND ${distillableSql()})::int AS undistilled
        FROM source s
        LEFT JOIN (SELECT DISTINCT source_id FROM knowledge_source) ks ON ks.source_id = s.id
       WHERE s.lifecycle='active'

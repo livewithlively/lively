@@ -104,7 +104,6 @@
     background: var(--phone-mint-badge);
     color: var(--ink);
   }
-  .pava-mint-on-phone { color: var(--phone-mint-on-fill); }
   .livc-tui { --phone-chat-ink: var(--phone-mint-light-ink); }
   .livc-tui[data-tui-scheme="dark"] { --phone-chat-ink: var(--phone-mint-dark-ink); }
   .livc-tui .livc-said .md :is(a, a code) { color: var(--phone-chat-ink); }
@@ -279,45 +278,39 @@
     max-height: min(80vh, 640px); overflow: auto; overscroll-behavior: contain; z-index: 80;
     padding: 10px 10px calc(14px + env(safe-area-inset-bottom, 0px)); border-radius: 16px 16px 0 0; border-width: 1px 0 0;
     box-shadow: 0 -12px 40px rgba(var(--shadow-ink), .22); }
+  /* 올라오고 내려간다(#6761) — 서랍과 같은 곡선. 배경막도 서랍과 같은 것 하나를 쓴다(root 의 .v2-scrim). */
+  .v2-wspop { transform: none; transition: transform var(--dur-4) var(--ease-sheet); }
+  @starting-style { .v2-wspop { transform: translateY(100%); } }
+  .v2-wspop.pop-out { opacity: 1; transform: translateY(100%); transition: transform 280ms var(--ease-sheet) !important; }
+  .v2-wspop-open #v2-root > .v2-scrim, .v2-wspop-open #v2-root > .v2-scrim[hidden] { opacity: 1; visibility: visible; pointer-events: auto; z-index: 79; transition: opacity var(--dur-4) var(--ease-sheet), visibility 0s; }
   .v2-wspop::before { content: ''; display: block; width: 36px; height: 4px; margin: 0 auto 8px; border-radius: 2px; background: var(--line-net-2); }
 
-  /* ── 4. [나] 판(#5615 — 종전 [더보기]) — 화면 맨 아래에서 올라오는 판. 슬랙 모바일의 [You]. ─────────── */
-  .v2-msheet-me { display: flex; align-items: center; gap: 12px; margin: 0 0 6px; padding: 10px; border: 0; border-radius: 12px; background: var(--bg-tint);
-    color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
-  .v2-msheet-me:active { background: var(--bg-tint-2); }
-  .v2-msheet-ava { width: 44px; height: 44px; flex: none; font-size: 16px; font-weight: 800; }
-  .v2-msheet-me b { font-size: 16px; font-weight: 800; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .v2-msheet-tt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
-  .v2-msheet-sub { font-size: 12.5px; font-weight: 500; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .v2-msheet-grp { display: flex; flex-direction: column; padding: 6px 0; border-top: 1px solid var(--line); }
-  .v2-msheet-gt { padding: 6px 10px 2px; font-size: 12px; font-weight: 700; color: var(--muted); }
-  .v2-msheet-wsface { width: 28px; height: 28px; flex: none; border-radius: 8px; font-size: 13px; }
-  .v2-msheet-bd { flex: none; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px; background: var(--warn-deep); color: var(--on-fill);
-    font-size: 11px; font-weight: 800; line-height: 20px; text-align: center; font-variant-numeric: tabular-nums; }
-  /* 아래에서 올라온다(안 12, Vaul 수치 — 0.5s · cubic-bezier(.32,.72,0,1)). 스크롤은 안쪽 목록이 맡는다 — 판 전체가 끌 수 있는 면이 되게.
-     닫힌 동안에도 제자리(화면 아래 밖)에 서 있다 — 전역 [hidden]{display:none!important} 를 이기고, 숨김은 visibility 가 맡는다. */
-  .v2-msheet, .v2-msheet[hidden] { display: flex !important; flex-direction: column; }
-  .v2-msheet { position: absolute; left: 0; right: 0; bottom: 0; z-index: 43; max-height: min(72vh, 560px); overflow: hidden; touch-action: none;
-    background: var(--bg); border-top: 1px solid var(--line); border-radius: 16px 16px 0 0;
-    box-shadow: 0 -12px 40px rgba(var(--shadow-ink), .18);
-    transform: none; visibility: visible; transition: transform var(--dur-4) var(--ease-sheet), visibility 0s; will-change: transform; }
-  .v2-msheet[hidden] { transform: translateY(100%); visibility: hidden; transition: transform var(--dur-4) var(--ease-sheet), visibility 0s linear var(--dur-4); }
-  .v2-msheet-h { position: relative; flex: none; display: flex; align-items: center; justify-content: space-between; padding: 20px 8px 8px 18px; background: var(--bg);
-    cursor: grab; -webkit-user-select: none; user-select: none; }
-  /* 손잡이 — 32×5(Vaul). 머리줄과 판 전체가 끌리므로 터치 영역은 따로 두지 않는다. */
-  .v2-msheet-h::before { content: ""; position: absolute; left: 50%; top: 8px; width: 32px; height: 5px; margin-left: -16px; border-radius: 1rem; background: var(--line-net-2); opacity: .7; }
-  .v2-msheet-ht { font-size: 15px; font-weight: 800; color: var(--ink); }
-  .v2-msheet-x { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; border: 0; border-radius: 10px; background: none; color: var(--muted); cursor: pointer; }
-  .v2-msheet-list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; display: flex; flex-direction: column; padding: 0 8px calc(10px + env(safe-area-inset-bottom, 0px)); }
-  .v2-msheet-row { display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 6px 10px; border: 0; border-radius: 10px; background: none;
-    color: var(--ink); font: inherit; font-size: 15px; font-weight: 600; text-decoration: none; text-align: left; cursor: pointer; }
-  .v2-msheet-row:active { background: var(--bg-tint); }
-  .v2-msheet-row .v2-mtab-ic { width: 22px; height: 22px; color: var(--ink-sub); }
-  .v2-msheet-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .v2-msheet-go { width: 16px; height: 16px; flex: none; fill: none; stroke: var(--muted-2); stroke-width: var(--ic-stroke); stroke-linecap: round; stroke-linejoin: round; }
-  /* 판이 열리면 배경막이 탭 바 아래로 깔린다(탭 바·판은 39 위). 배경막은 맨 윗줄을 덮지 않는다 — ☰·검색·[타임라인] 은
-     서랍이 열린 동안에도 제 색으로 보이고 같은 단추가 닫는다. */
-  #v2-root.m-sheet .v2-scrim { display: block; }
+  /* ── 4. 내 얼굴 메뉴(#6761) — 맨 윗줄 오른쪽에서 그 자리에 펼쳐진다(슬랙 · iOS 26 메뉴). 아이폰 앱(iOS 26)은 시스템 메뉴가 대신한다. ── */
+  .v2-mepop, .v2-mepop[hidden] { display: flex !important; flex-direction: column; }
+  .v2-mepop:focus { outline: none; }
+  .v2-mepop { position: fixed; z-index: 80; right: 12px; top: max(8px, calc(var(--v2-tb-h, 48px) + env(safe-area-inset-top, 0px) - 4px)); width: min(264px, calc(100vw - 24px));
+    box-sizing: border-box; padding: 8px; border-radius: 28px; color: var(--ink); border: 1px solid color-mix(in srgb, var(--ink) 13%, transparent);
+    background: color-mix(in srgb, var(--bg) 78%, transparent); -webkit-backdrop-filter: blur(24px) saturate(180%); backdrop-filter: blur(24px) saturate(180%);
+    box-shadow: 0 14px 44px rgba(var(--shadow-ink), .22);
+    transform-origin: calc(100% - 26px) 0; transform: none; opacity: 1; visibility: visible;
+    transition: transform 380ms linear(0, .32 12%, .74 26%, .97 40%, 1.035 52%, 1.02 66%, 1), opacity 140ms ease-out, visibility 0s; }
+  .v2-mepop[hidden] { transform: scale(.35); opacity: 0; visibility: hidden; pointer-events: none;
+    transition: transform 200ms var(--ease-out), opacity 160ms ease-in, visibility 0s linear 200ms; }
+  .v2-mepop > button { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 48px; padding: 8px 12px; border: 0; border-radius: 18px; background: none;
+    color: inherit; font: inherit; font-size: 17px; line-height: 22px; text-align: left; cursor: pointer; }
+  .v2-mepop > button:active { background: rgba(var(--shadow-ink), .07); }
+  .v2-mepop > .v2-mepop-me { position: relative; margin-bottom: 13px; }
+  .v2-mepop > .v2-mepop-me::after { content: ''; position: absolute; left: 12px; right: 12px; bottom: -7px; height: 1px; background: var(--line); }
+  .v2-mepop-ava { width: 32px; height: 32px; flex: none; overflow: hidden; border-radius: 50%; font-size: 15px; }
+  .v2-mepop-ava > img { width: 100%; height: 100%; object-fit: cover; }
+  .v2-mepop-tt { min-width: 0; display: flex; flex-direction: column; }
+  .v2-mepop-tt > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .v2-mepop-tt b { font-weight: 600; }
+  .v2-mepop-tt span { color: var(--muted); font-size: 13px; line-height: 18px; }
+  .v2-mepop-ic { width: 22px; height: 22px; flex: none; margin: 0 5px; }
+  @media (prefers-reduced-transparency: reduce) { .v2-mepop { background: var(--bg); -webkit-backdrop-filter: none; backdrop-filter: none; } }
+  @media (prefers-reduced-motion: reduce) { .v2-mepop, .v2-mepop[hidden] { transform: none; transition: none; } }
+  /* 배경막은 맨 윗줄을 덮지 않는다 — ☰ · 워크스페이스는 서랍이 열린 동안에도 제 색으로 보이고 같은 단추가 닫는다. */
   #v2-root.has-topbar > .v2-scrim { top: calc(var(--v2-tb-h, 48px) + env(safe-area-inset-top, 0px)); }
 
   /* ── 5. 가운데 화면 공통 ───────────────────────────────────────────────── */
@@ -799,11 +792,11 @@
   .v2-appui--headless { padding-top: env(safe-area-inset-top, 0px); }
   .v2-appui--headless > .v2-appui-h { top: env(safe-area-inset-top, 0px); padding-top: 8px; }
 }
-/* 움직임 줄이기 — 곁칸 서랍 · [나] 판도 전환 없이 서고 사라진다(안 12). 끌기와 닫힘 판정은 그대로.
+/* 움직임 줄이기 — 곁칸 서랍 · 워크스페이스 판도 전환 없이 서고 사라진다(안 12). 끌기와 닫힘 판정은 그대로.
    (40-v2.css 의 같은 블록은 이 파일의 규칙보다 앞에 실려 같은 특이도에서 지므로 여기 둔다.) */
 @media (max-width: 900px) and (prefers-reduced-motion: reduce) {
   #v2-root .v2-main .pn-pane[data-zone="side"]:not(:where(.v2-try *)), #v2-root.m-aside .v2-main .pn-pane[data-zone="side"]:not(:where(.v2-try *)),
-  .v2-msheet, .v2-msheet[hidden] { transition: none; }
+  .v2-wspop, .v2-wspop.pop-out { transition: none !important; }
 }
 
 /* #6213 폰 검토안 — Slack 31개 기능 페이지 관찰 뒤 정한 Lively 기준.
@@ -854,11 +847,12 @@
     background: var(--v2-phone-header-glass); box-shadow: inset 0 1px 1px var(--v2-phone-header-shine), 0 2px 5px rgb(0 0 0 / .06);
     -webkit-backdrop-filter: blur(14px) saturate(150%); backdrop-filter: blur(14px) saturate(150%);
   }
-  .v2-mws-face { width: 40px; height: 40px; flex: none; border-radius: 50%; font-size: 17px; }
+  /* 색을 정하지 않은 워크스페이스(글자만 온다)도 메뉴의 타일과 같은 먹색 얼굴로 선다. 색을 정했으면 인라인 색이 이긴다. */
+  .v2-mws-face { display: inline-grid; place-items: center; width: 40px; height: 40px; flex: none; border-radius: 50%; font-size: 17px; font-weight: 700; background: var(--ink); color: var(--bg); }
   .v2-mws-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 22px; line-height: 28px; font-weight: 700; }
   .v2-mws > .v2-mbar-ic { width: 16px; height: 16px; flex: none; }
   #v2-root.has-topbar > .v2-topbar > .v2-mbar-menu { position: relative; order: 7; width: 44px; height: 44px; flex: none; margin: 0; color: inherit; background: transparent; border-radius: 999px; isolation: isolate; }
-  #v2-root.has-topbar > .v2-topbar > .v2-mbar-menu:not([hidden])::before {
+  #v2-root.has-topbar > .v2-topbar > .v2-mbar-menu:not(.no-side)::before {
     content: ''; position: absolute; z-index: -1; top: 0; bottom: 0; left: 0; width: 92px; pointer-events: none;
     border: 1px solid var(--v2-phone-header-line); border-radius: 999px; background: var(--v2-phone-header-glass);
     box-shadow: inset 0 1px 1px var(--v2-phone-header-shine), 0 2px 5px rgb(0 0 0 / .06);
@@ -866,10 +860,10 @@
   }
   #v2-root.has-topbar > .v2-topbar > .v2-mbar-menu .v2-mbar-ic { width: 22px; height: 22px; }
   #v2-root.has-topbar > .v2-topbar > .v2-mbar-profile:not([hidden]) {
-    position: relative; display: inline-grid !important; place-items: center; order: 8; width: 44px; height: 44px; flex: none; padding: 6px; margin: 0;
+    position: relative; display: inline-grid !important; place-items: center; align-self: center; order: 8; width: 44px; height: 44px; flex: none; padding: 6px; margin: 0;
     color: inherit; background: transparent; border: 0; border-radius: 999px; -webkit-app-region: no-drag;
   }
-  #v2-root.has-topbar > .v2-topbar:not(:has(> .v2-mbar-menu:not([hidden]))) > .v2-mbar-profile {
+  #v2-root.has-topbar > .v2-topbar:has(> .v2-mbar-menu.no-side) > .v2-mbar-profile:not([hidden]) {
     border: 1px solid var(--v2-phone-header-line); background: var(--v2-phone-header-glass); box-shadow: inset 0 1px 1px var(--v2-phone-header-shine);
   }
   .v2-mbar-avatar { width: 32px; height: 32px; flex: none; overflow: hidden; border-radius: 50%; font-size: 15px; }
@@ -925,11 +919,6 @@
   .v2-wspop-add, .v2-wspop-x, .v2-wspop-back { min-width: 44px; width: 44px; min-height: 44px; height: 44px; }
   .v2-wspop-add .v2-ic { width: 22px; height: 22px; }
   .v2-wspop-in { min-height: 48px; font-size: 17px; }
-  .v2-msheet-row { min-height: 52px; font-size: 17px; line-height: 24px; }
-  .v2-msheet-me b, .v2-msheet-ht { font-size: 17px; line-height: 24px; }
-  .v2-msheet-sub { font-size: 15px; line-height: 20px; }
-  .v2-msheet-gt { font-size: 13px; line-height: 18px; }
-  .v2-msheet-x { width: 44px; height: 44px; }
 
   /* 앱 찾기는3열. 같은 홈으로 가는 중복 허브 줄은 TS에서도 제거한다. */
   .v2-pad--phone .v2-pad-hub { display: none; }
@@ -1068,8 +1057,8 @@
   }
   @media (prefers-reduced-transparency: reduce) {
     #v2-root.has-topbar > .v2-topbar > .v2-mws,
-    #v2-root.has-topbar > .v2-topbar > .v2-mbar-menu:not([hidden])::before,
-    #v2-root.has-topbar > .v2-topbar:not(:has(> .v2-mbar-menu:not([hidden]))) > .v2-mbar-profile {
+    #v2-root.has-topbar > .v2-topbar > .v2-mbar-menu:not(.no-side)::before,
+    #v2-root.has-topbar > .v2-topbar:has(> .v2-mbar-menu.no-side) > .v2-mbar-profile:not([hidden]) {
       background: var(--v2-phone-header-bg); -webkit-backdrop-filter: none; backdrop-filter: none;
     }
   }

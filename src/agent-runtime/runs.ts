@@ -57,7 +57,7 @@ export const fromAi = (r: Row): RunInfo => base("ai", r, {
 });
 export const fromJob = (r: Row): RunInfo => base("job", r, { kind: "agent", title: r.label || line(r.prompt) || `작업 #${r.id}`, where: "작업 컨테이너", result: r.result === undefined ? undefined : r.result?.text ?? null });
 export const fromTask = (r: Row, full = false): RunInfo => base("node", r, {
-  kind: r.exec_profile === "action" ? "server_work" : "agent", title: line(r.prompt) || `위탁 #${r.id}`, where: r.node_id ?? null, ...(full ? { result: r.result?.summary ?? r.result?.text ?? r.result ?? null } : {}),
+  kind: ["action", "app"].includes(r.exec_profile) ? "server_work" : "agent", title: line(r.prompt) || `위탁 #${r.id}`, where: r.node_id ?? null, ...(full ? { result: r.result?.summary ?? r.result?.text ?? r.result ?? null } : {}),
 });
 export const fromAppJob = (r: Row): RunInfo => base("app_job", r, { kind: "server_work", title: r.label || `${r.app_id} ${r.route ?? ""}`.trim(), where: "앱 서버", result: r.result === undefined ? undefined : r.result });
 export const fromSession = (s: Row): RunInfo => {

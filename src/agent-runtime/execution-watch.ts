@@ -187,6 +187,7 @@ async function follow(session:string,p:Phase,begun:()=>void):Promise<void> {
         if (typeof r==="string") break;
         await noteLease(session,a.attempt,{confirmHeld:r,missed});
         if (!["changed","not-settled"].includes(r.code)) free(); // 곧 풀릴 까닭이 아니다. 다음 말을 붙들지 않는다.
+        if (r.code==="too-long") break;
       }
       if (typeof r==="string") await noteLease(session,a.attempt,{confirmHeld:null,...(r==="confirmed"?{confirmedAt:Date.now(),missed:0,dropped:null}:{})});
     } while (endedAgain.has(session));
