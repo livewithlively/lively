@@ -651,15 +651,6 @@ function listenNewTabs(): void {
   newTabSub = b.subscribe((ev) => { openNewTabRequest(ev); });
 }
 
-// 웹 브라우저 앱도 같은 새 탭 알림을 받는다. 앱의 페이지는 세션 탭 목록과 주소 동기화에 넣지 않는다.
-type AppGuest = { getWebContentsId(): number };
-const appGuests = new Map<AppGuest, (url: string, background: boolean) => void>();
-export function registerAppGuest(view: AppGuest, open: (url: string, background: boolean) => void): () => void {
-  listenNewTabs();
-  appGuests.set(view, open);
-  return () => { appGuests.delete(view); };
-}
-
 /** 새 탭으로 열 주소 — http(s) 만(데스크톱이 이미 거른다 · 여기서도 못 박는다 — file: · javascript: 를 싣지 않게). 아니면 ''. */
 export function newTabUrl(raw: unknown): string {
   const s = typeof raw === 'string' ? raw.trim() : '';
@@ -671,22 +662,14 @@ export function newTabUrl(raw: unknown): string {
 }
 
 /**
- * 데스크톱이 넘긴 새 탭 요청을 연 쪽에서 처리한다. 앱은 자기 탭으로, 세션은 곁칸으로 보낸다.
- * @returns 'tab' 앱 또는 곁칸이 받았다 · 'outside' 아무도 안 받아 시스템 브라우저로 넘겼다(연 탭을 못 찾은 것 포함) · '' 열 수 없는 주소라 버렸다
+ * 데스크톱이 넘긴 새 탭 요청을 그 탭을 연 세션의 곁칸으로 보낸다.
+ * @returns 'tab' 곁칸이 받았다 · 'outside' 아무도 안 받아 시스템 브라우저로 넘겼다(연 탭을 못 찾은 것 포함) · '' 열 수 없는 주소라 버렸다
  */
 export function openNewTabRequest(raw: unknown): 'tab' | 'outside' | '' {
   const ev = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
   const url = newTabUrl(ev.url);
   if (!url) return '';
-  const guest = Number(ev.guest) || 0;
-  if (guest) {
-    for (const [view, open] of appGuests) {
-      try { if (view.getWebContentsId() !== guest) continue; } catch { continue; } // 아직 붙지 않은 탭
-      open(url, ev.background === true);
-      return 'tab';
-    }
-  }
-  const from = tabOfGuest(guest);
+  const from = tabOfGuest(Number(ev.guest) || 0);
   if (from) {
     const req: TabOpenRequest = {
       type: 'open', from: from.key, session: sessionOfKey(from.key), url, background: ev.background === true, exact: true, claimed: false,

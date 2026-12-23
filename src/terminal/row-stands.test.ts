@@ -19,8 +19,6 @@
 //  X1  homeRowExcluded — 앱 인스턴스만 참(고정·열린 창보다 먼저 본다) · 세션 · 홈 · 앱 깊은 자리는 거짓
 //  S13 모르는 주소                         → **안 섬** (기본값을 뒤집은 것 자체)
 //  S14 쿼리스트링이 붙어도 판정이 같다
-//  T1  브라우저 인스턴스 제목 = 호스트(www. 뗌)
-//  T2  브라우저 아님·주소 없음 → 빈 문자열(호출부가 앱 이름으로 물러난다)
 // 웹 모듈은 src 테스트가 직접 import 할 수 없다(rootDir 밖) — proj-match.test.ts 와 같은 방식으로
 //  소스를 transpile 해 data: URL 로 싣는다.
 import { test } from "node:test";
@@ -34,7 +32,6 @@ type Mod = {
   rowStands: (route: string, deps: Deps) => boolean;
   homeRowExcluded: (route: string) => boolean;
   instHasState: (inst: Facts | null) => boolean;
-  instBrowserHost: (inst: Facts | null) => string;
 };
 const webPath = (rel: string): string => new URL(`../../web/${rel}`, import.meta.url).pathname.replace("/dist/", "/src/").replace("/src/web/", "/web/");
 let cached: Promise<Mod> | null = null;
@@ -125,14 +122,4 @@ test("S14 쿼리스트링이 붙어도 판정이 같다", async () => {
   const m = await load();
   assert.equal(m.rowStands("#/app/terminal?x=1", deps()), false);
   assert.equal(m.rowStands("#/s/box-abc?solo=1", deps()), true);
-});
-
-test("T1·T2 브라우저 인스턴스 제목은 호스트(www. 뗌)", async () => {
-  const m = await load();
-  assert.equal(m.instBrowserHost({ renderer: "browser", state: { url: "https://www.google.com/x?q=1" } }), "google.com");
-  assert.equal(m.instBrowserHost({ renderer: "browser", state: { url: "https://news.ycombinator.com/" } }), "news.ycombinator.com");
-  assert.equal(m.instBrowserHost({ renderer: "browser", state: {} }), "");
-  assert.equal(m.instBrowserHost({ renderer: null, state: { url: "https://x.com/" } }), "");
-  assert.equal(m.instBrowserHost({ renderer: "browser", state: { url: "그냥 글자" } }), "");
-  assert.equal(m.instBrowserHost(null), "");
 });

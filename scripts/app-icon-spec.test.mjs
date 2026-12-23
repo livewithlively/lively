@@ -80,7 +80,7 @@ const mk = glass.appGlassMarkup("app-talk");
 ok(mk.includes(`d="${HASH}"`) && mk.includes("var(--gi-c-app-talk)"), "W4 appGlassMarkup(등록한 이름) 이 그 그림 · 그 색 토큰", mk);
 ok(glass.appGlassMarkup("app-nope").includes("var(--gi-c-apps)") && !glass.appGlassMarkup("app-nope").includes("app-nope"), "W4b 등록 안 한 app-… 이름은 apps 로");
 ok(glass.appIconName("Talk/2 x") === "app-talk-2-x", "W5 앱 id 글자 정리", glass.appIconName("Talk/2 x"));
-ok(glass.builtinAppIcon("talk", true) === "liv" && glass.builtinAppIcon("talk", false) === "term" && glass.builtinAppIcon("browser", false) === "web" && glass.builtinAppIcon("inbox", true) === "bell", "B 기본 그림은 종전 그대로");
+ok(glass.builtinAppIcon("talk", true) === "liv" && glass.builtinAppIcon("talk", false) === "term" && glass.builtinAppIcon("inbox", true) === "bell", "B 기본 그림은 종전 그대로");
 
 console.log(`app-icon-spec: ${pass} 통과 · ${fail} 실패`);
 if (fail) process.exit(1);

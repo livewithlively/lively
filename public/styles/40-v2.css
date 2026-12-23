@@ -1079,47 +1079,7 @@ body[data-ui="v2"][data-route="liv"] { overflow: hidden; }
 .v2-sess-meta a:hover { color: var(--blue); }
 .v2-frame { flex: 1; min-height: 0; width: 100%; border: 0; background: var(--bg); }
 
-/* ── 브라우저 서피스(#1829, web/v2/browser-surface.ts) ──
-   남의 웹을 화면 한 칸에서 본다. 골격은 앱 프레임(.v2-app)과 같다: 머리 한 줄 고정 → 본문이 남는 높이를 다 먹는다.
-   머리가 .v2-frame-h 와 다른 이유는 여기 머리가 '이름표'가 아니라 **조작부**(주소·이동)이기 때문이다 — 입력칸 높이에 맞춘다. */
-.v2-bs { min-width: 0; container-type: inline-size; }
-.v2-bs-strip, .v2-bs-list, .v2-bs-tab { display: flex; align-items: center; min-width: 0; gap: 4px; }
-.v2-bs-strip { flex: none; padding: 6px 12px; background: var(--bg-tint); border-bottom: 1px solid var(--line); }
-.v2-bs-list { overflow-x: auto; scrollbar-width: thin; }
-.v2-bs-tab { flex: 0 0 auto; max-width: 180px; border-radius: 8px; color: var(--ink-sub); }
-.v2-bs-tab:has([aria-pressed="true"]) { background: var(--surface); color: var(--blue); box-shadow: inset 0 0 0 1px var(--line-net); }
-.v2-bs-tab button, .v2-bs-add { height: 28px; padding: 0 8px; border: 0; border-radius: 8px; background: transparent; color: inherit; font: inherit; font-size: 12px; font-weight: 600; white-space: nowrap; cursor: pointer; }
-.v2-bs-tab button:hover, .v2-bs-add:hover { background: var(--bg-punch); color: var(--blue); }
-.v2-bs button:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
-.v2-bs-pick { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.v2-bs-tab .v2-bs-close { flex: none; width: 28px; padding: 0; font-size: 16px; }
-.v2-bs-add { flex: none; color: var(--ink-sub); }
-.v2-bs-panel { flex: 1; display: flex; flex-direction: column; min-height: 0; }
-.v2-bs-panel[hidden], .v2-bs-view[hidden], .v2-bs-fallback[hidden], .v2-bs-bar a[hidden] { display: none !important; }
-.v2-bs-bar { display: flex; align-items: center; gap: 8px; padding: 7px 12px; border-bottom: 1px solid var(--line); background: var(--bg); }
-.v2-bs-navs { display: inline-flex; gap: 2px; }
-.v2-bs-btn { width: 28px; height: 28px; display: grid; place-items: center; border: 0; border-radius: 7px; background: none; font: inherit; font-size: 16px; line-height: 1; color: var(--ink-sub); cursor: pointer; }
-.v2-bs-btn:hover:not(:disabled) { background: var(--bg-tint); color: var(--ink); }
-.v2-bs-btn:disabled { color: var(--muted-2); cursor: default; }
-.v2-bs-addr { flex: 1; min-width: 0; height: 28px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); font: inherit; font-size: 12.5px; color: var(--ink); }
-.v2-bs-addr:focus { outline: none; border-color: var(--blue); }
-.v2-bs-acts { display: inline-flex; gap: 8px; align-items: center; margin-left: auto; }
-.v2-bs .btn-text { font-size: 12.5px; white-space: nowrap; }
-@container (max-width: 480px) {
-  .v2-bs-bar, .v2-bs-strip { gap: 4px; padding-inline: 6px; }
-  .v2-bs-bar a span { display: none; }
-  .v2-bs-bar a.btn-text { font-size: 16px; }
-  .v2-bs-tab { max-width: min(128px, 100%); }
-}
-.v2-bs-body { flex: 1; min-height: 0; display: flex; }
-/* webview 는 교체 요소라 flex 자식으로 두면 내재 크기로 버틴다 — 명시적으로 남는 자리를 채우게 한다. */
-.v2-bs-view { flex: 1; min-width: 0; min-height: 0; width: 100%; border: 0; background: var(--bg); }
-/* 폴백(브라우저에서 연 웹 UI) — 오류 화면이 아니라 안내다. 가운데 좁은 단으로 두어 '읽을 것'으로 보이게 한다. */
-.v2-bs-fallback { margin: auto; max-width: 420px; padding: 32px 24px; text-align: center; display: flex; flex-direction: column; gap: 10px; align-items: center; }
-.v2-bs-fb-h { margin: 0; font-size: 14px; font-weight: 800; color: var(--ink); }
-.v2-bs-fb-p { margin: 0; font-size: 12.5px; line-height: 1.6; color: var(--ink-sub); }
-.v2-bs-fallback .btn { margin-top: 6px; }
-/* 확장(애드온) 팝오버 — 앵커 팝오버(.dash-pop) 위에 얹는 목록. 행은 이름 + 제거 한 쌍뿐이다. */
+/* 확장(애드온) 팝오버(web/v2/browser-surface.ts) — 앵커 팝오버(.dash-pop) 위에 얹는 목록. 행은 이름 + 제거 한 쌍뿐이다. */
 .v2-bs-ext { display: flex; flex-direction: column; gap: 8px; min-width: 260px; padding: 4px 2px; }
 .v2-bs-ext-h { margin: 0; font-size: 12px; font-weight: 800; color: var(--muted); letter-spacing: .02em; }
 .v2-bs-ext-p { margin: 0; font-size: 12.5px; line-height: 1.6; color: var(--ink-sub); }

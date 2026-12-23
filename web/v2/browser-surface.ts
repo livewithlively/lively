@@ -1,18 +1,13 @@
-// v2/browser-surface.ts — 임의의 웹을 **화면 한 칸 안에서** 보는 서피스 (#1829).
+// v2/browser-surface.ts — 남의 사이트를 **화면 안에서** 띄울 수 있나, 그리고 그 웹 칸의 확장 관리 (#1829).
 //
 // 왜 iframe 이 아닌가: 많은 사이트가 `X-Frame-Options` / CSP `frame-ancestors` 로 프레임 삽입을 막는다
 //  (실측: github.com 은 iframe 에서 "Framing … violates … frame-ancestors 'none'" 로 차단).
 //  데스크톱 앱 안에서는 `<webview>` 가 **별도 WebContents**(중첩 브라우징 컨텍스트가 아니다)라 그 검사를 받지 않는다 —
 //  같은 github.com 이 그대로 렌더된다. 지식: embed-real-browser-in-app-xfo-measured-2026-08.
 //
-// ⚠ 그래서 이 화면은 **어디서 열렸느냐에 따라 할 수 있는 일이 다르다.** 브라우저에서 연 웹 UI 에는 그 능력이 없다 —
-//  브라우저는 자기 안에 또 브라우저를 주지 않는다. 그건 우리가 못 고치는 것이므로 **없는 척하지 않고 접는다**:
-//  능력이 있으면 안에서 열고, 없으면 "새 탭에서 열기" 로 정직하게 내보낸다.
+// 그리는 자리는 세션 곁칸의 [웹] 하나다(panes-parts liveWebPart). 본문을 다 쓰던 「웹 브라우저」 앱은 없앴다(#6690).
 //  능력 감지는 기능 유무(`livelyDesktop.browserSurface`)로 한다 — 플랫폼·UA 로 추측하지 않는다(구 앱·새 웹 조합에서 어긋난다).
-import { anchoredPopover, el, featureOn, toast } from '../core.js';
-import { newTabUrl, registerAppGuest } from './browser-tabs.js';
-import { requestOpenRoute } from './ctx-registry.js';
-import { webTabName } from './web-url.js';
+import { anchoredPopover, el, toast } from '../core.js';
 
 interface SurfaceCap { version: number }
 export interface ExtItem { id: string; name: string; version: string }
@@ -35,223 +30,10 @@ export function extBridge(): ExtBridge | null {
   return (d && d.browserExtensions) || null;
 }
 
-/** 사람이 주소창에 친 것을 URL 로 — 스킴이 없으면 https, 스킴이 있어도 http(s)가 아니면 검색으로 넘긴다. */
-export function toUrl(input: string): string {
-  const raw = String(input || '').trim();
-  if (!raw) return '';
-  // 공백이 있거나 점이 없으면 주소가 아니라 검색어로 본다(사람이 주소창에 말을 치는 건 흔하다).
-  const looksLikeHost = !/\s/.test(raw) && (/^[a-z][a-z0-9+.-]*:/i.test(raw) || /\.[a-z]{2,}/i.test(raw) || raw.startsWith('localhost'));
-  if (!looksLikeHost) return 'https://www.google.com/search?q=' + encodeURIComponent(raw);
-  try {
-    const u = new URL(/^[a-z][a-z0-9+.-]*:/i.test(raw) ? raw : 'https://' + raw);
-    return u.protocol === 'http:' || u.protocol === 'https:' ? u.href : '';
-  } catch { return ''; }
-}
-
-export interface SurfaceOpts {
-  url: string;           // 처음 열 주소
-  title?: string;        // 머리에 적을 이름
-  onUrl?: (url: string) => void; // AppInstance 복원 상태 등 호스트가 현재 주소를 기록할 때
-}
-
-interface AppTab {
-  item: HTMLElement;
-  pick: HTMLButtonElement;
-  panel: HTMLElement;
-  url: string;
-  opener?: AppTab;
-  release: () => void;
-}
-
-// 탭마다 주소줄과 webview를 한 번만 붙인다. webview를 옮기거나 다시 붙이면 입력값과 방문 기록이 사라진다.
-// 데스크톱은 모든 webview에 곁칸과 동일한 브라우저 파티션과 로그인 감지 preload를 적용한다.
-export function browserSurface(opts: SurfaceOpts): { root: HTMLElement; destroy(): void } {
-  const live = hasBrowserSurface();
-  const ext = extBridge();
-  const tabs: AppTab[] = [];
-  let active: AppTab | undefined;
-  const list = el('div', { class: 'v2-bs-list', role: 'group', 'aria-label': '열린 탭' });
-  const strip = el('div', { class: 'v2-bs-strip' }, list,
-    el('button', { class: 'v2-bs-add', type: 'button', text: '＋ 새 탭', title: '새 탭 열기', onclick: () => add() }),
-    el('span', { class: 'v2-bs-acts' },
-      live && featureOn('vault') ? el('button', { class: 'btn-text', type: 'button', text: '암호 관리',
-        title: '우측 사이드바의 웹과 함께 쓰는 암호 관리를 엽니다.', onclick: () => requestOpenRoute('#/passwords', true) }) : null,
-      ext ? el('button', { class: 'btn-text', type: 'button', text: '확장', title: '이 브라우저에 설치된 확장',
-        onclick: (e: Event) => openExtensions(e.currentTarget as HTMLElement, ext) }) : null));
-  const root = el('div', { class: 'v2-app v2-bs' }, strip);
-  const reveal = (): void => {
-    if (!active || !list.clientWidth) return;
-    const rect = active.item.getBoundingClientRect();
-    const box = list.getBoundingClientRect();
-    if (rect.left < box.left) list.scrollLeft += rect.left - box.left;
-    else if (rect.right > box.right) list.scrollLeft += rect.right - box.right;
-  };
-  const resize = new ResizeObserver(reveal);
-  resize.observe(list);
-
-  function select(tab: AppTab): void {
-    if (active && active !== tab) {
-      active.panel.hidden = true;
-      active.pick.setAttribute('aria-pressed', 'false');
-    }
-    active = tab;
-    tab.panel.hidden = false;
-    tab.pick.setAttribute('aria-pressed', 'true');
-    reveal();
-    opts.onUrl?.(tab.url);
-  }
-
-  function close(tab: AppTab): void {
-    const i = tabs.indexOf(tab);
-    if (i < 0) return;
-    tabs.splice(i, 1);
-    for (const child of tabs) if (child.opener === tab) child.opener = undefined;
-    resize.unobserve(tab.item);
-    tab.release();
-    tab.item.remove();
-    tab.panel.remove();
-    if (tab !== active) return;
-    active = undefined;
-    const next = tab.opener || tabs[i] || tabs[i - 1];
-    if (!next) { add(); return; }
-    select(next);
-    next.pick.focus();
-  }
-
-  function add(start = '', background = false, opener?: AppTab): void {
-    const pick = el('button', { type: 'button', class: 'v2-bs-pick', 'aria-pressed': 'false',
-      onclick: () => select(tab) }) as HTMLButtonElement;
-    const remove = el('button', { type: 'button', class: 'v2-bs-close', text: '×', title: '탭 닫기',
-      onclick: () => close(tab) });
-    const item = el('div', { class: 'v2-bs-tab' }, pick, remove);
-    const addr = el('input', {
-      class: 'v2-bs-addr', type: 'text', spellcheck: 'false', autocomplete: 'off',
-      'aria-label': '주소', value: start, placeholder: '주소 또는 검색어',
-    }) as HTMLInputElement;
-    const body = el('div', { class: 'v2-bs-body' });
-    const panel = el('div', { class: 'v2-bs-panel', hidden: true });
-    const tab: AppTab = { item, pick, panel, url: start, opener, release: () => {} };
-    pick.onkeydown = (e) => {
-      if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
-      if (e.key === 'Delete') { e.preventDefault(); close(tab); return; }
-      if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
-      e.preventDefault();
-      const step = e.key === 'ArrowLeft' ? -1 : 1;
-      const next = tabs[(tabs.indexOf(tab) + step + tabs.length) % tabs.length];
-      select(next);
-      next.pick.focus();
-    };
-    const view = live ? el('webview', { class: 'v2-bs-view', src: start || null }) : null;
-    const externalLabel = live ? '기본 브라우저에서 열기' : '새 탭에서 열기';
-    const out = el('a', { class: 'btn-text', target: '_blank', rel: 'noopener noreferrer',
-      title: externalLabel, 'aria-label': externalLabel }, el('span', { text: externalLabel + ' ' }), '↗') as HTMLAnchorElement;
-    const button = (label: string, title: string, fn: () => void): HTMLButtonElement =>
-      el('button', { class: 'v2-bs-btn', type: 'button', title, 'aria-label': title, text: label, onclick: fn });
-    const back = button('‹', '뒤로', () => view.goBack());
-    const fwd = button('›', '앞으로', () => view.goForward());
-    const reload = button('↻', '새로고침', () => go(tab.url, true));
-    back.disabled = fwd.disabled = true;
-    panel.append(el('div', { class: 'v2-bs-bar' }, el('span', { class: 'v2-bs-navs' }, back, fwd, reload), addr, out), body);
-    const note = el('div', { class: 'v2-bs-fallback' });
-    if (view) body.append(view);
-    body.append(note);
-
-    function label(title = ''): void {
-      pick.textContent = pick.title = webTabName(title, tab.url) || '새 탭';
-      remove.setAttribute('aria-label', pick.title + ' 닫기');
-    }
-    function setUrl(url: string): void {
-      const changed = tab.url !== url;
-      tab.url = url;
-      addr.value = url;
-      out.hidden = !url;
-      reload.disabled = !url;
-      if (url) out.href = url;
-      else out.removeAttribute('href');
-      label();
-      if (changed && active === tab) opts.onUrl?.(url);
-    }
-    function display(): void {
-      const url = tab.url;
-      note.hidden = !!(view && url);
-      if (view) view.hidden = !url;
-      if (!url) note.replaceChildren(el('p', { class: 'v2-bs-fb-h', text: '주소나 검색어를 입력하세요.' }));
-      else if (!view) note.replaceChildren(
-        el('p', { class: 'v2-bs-fb-h', text: '라이블리 데스크톱 앱에서 이 페이지를 볼 수 있어요.' }),
-        el('p', { class: 'v2-bs-fb-p', text: '이 브라우저에서는 사이트가 다른 화면 안에 표시되는 것을 막을 수 있어요.' }),
-        el('a', { class: 'btn btn-primary btn-sm', href: url, target: '_blank', rel: 'noopener noreferrer',
-          text: new URL(url).host + ' 새 탭에서 열기 ↗' }));
-    }
-    function go(url: string, refresh = false): void {
-      if (!url) return;
-      setUrl(url);
-      display();
-      if (!view) return;
-      try {
-        if (!view.getAttribute('src')) view.setAttribute('src', url);
-        else if (refresh) view.reload();
-        else void view.loadURL(url).catch(() => {}); // did-fail-load에서 해당 탭에 표시한다.
-      } catch { view.setAttribute('src', url); } // 첫 dom-ready 전
-    }
-    addr.onkeydown = (e) => {
-      if (e.isComposing || e.key !== 'Enter') return;
-      e.preventDefault();
-      go(toUrl(addr.value));
-    };
-    addr.onfocus = () => addr.select();
-    setUrl(start);
-    display();
-
-    if (view) {
-      tab.release = registerAppGuest(view, (url, bg) => add(url, bg || active !== tab, tab));
-      const sync = (): void => {
-        try {
-          const url = newTabUrl(view.getURL());
-          if (url && url !== tab.url) setUrl(url);
-          back.disabled = !view.canGoBack();
-          fwd.disabled = !view.canGoForward();
-          label(view.getTitle());
-        } catch { /* 아직 붙지 않은 탭 */ }
-      };
-      for (const event of ['did-navigate', 'did-navigate-in-page', 'did-finish-load', 'dom-ready']) view.addEventListener(event, sync);
-      view.addEventListener('page-title-updated', (e: { title: string }) => label(e.title));
-      view.addEventListener('close', () => close(tab));
-      view.addEventListener('did-start-loading', display);
-      view.addEventListener('did-fail-load', (e: any) => {
-        if (e.isMainFrame === false || e.errorCode === -3) return;
-        view.hidden = true;
-        note.hidden = false;
-        const url = newTabUrl(e.validatedURL) || tab.url;
-        setUrl(url);
-        note.replaceChildren(
-          el('p', { class: 'v2-bs-fb-h', text: '페이지를 열지 못했습니다.' }),
-          el('p', { class: 'v2-bs-fb-p', text: e.errorDescription || '알 수 없는 오류가 발생했습니다.' }),
-          el('button', { class: 'btn btn-sm', type: 'button', text: '다시 시도', onclick: () => go(url) }));
-      });
-    }
-    tabs.push(tab);
-    list.append(item);
-    resize.observe(item);
-    root.append(panel);
-    if (background) return;
-    select(tab);
-    if (!start) addr.focus();
-  }
-
-  add(toUrl(opts.url) || 'https://www.google.com/');
-  return { root, destroy() {
-    resize.disconnect();
-    for (const tab of tabs) tab.release();
-    active = undefined;
-    tabs.length = 0;
-    root.remove();
-  } };
-}
-
 // ── 확장(애드온) 팝오버 (#1829) ──
 //  ⚠ 여기서 파일 경로를 만들지 않는다 — `install()` 은 인자가 없고, 메인이 네이티브 선택창을 띄운다.
 //   페이지가 경로를 정할 수 있으면 이 화면의 XSS 한 방이 임의 파일을 확장으로 심는 통로가 된다.
-//  곁칸 [웹] 의 우클릭 메뉴도 이 창을 연다(#6690) — 웹 브라우저 앱이 앱 목록에서 빠져, 확장을 더하고 빼는 문은 그 메뉴다.
+//  곁칸 [웹] 의 빈 탭 단추와 우클릭 메뉴가 연다(#6690).
 export async function openExtensions(anchor: HTMLElement, ext: ExtBridge): Promise<void> {
   const body = el('div', { class: 'v2-bs-ext' });
   const draw = async (): Promise<void> => {

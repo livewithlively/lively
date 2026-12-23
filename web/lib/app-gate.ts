@@ -33,15 +33,3 @@ export function shadowedByNative(a: { id: string; system?: { route?: string | nu
   const route = a.system.route || '';
   return natives.some((n) => n.key === a.id || (!!route && route === '#/' + n.route));
 }
-
-/**
- * 깔린 앱이지만 앱 목록(앱 찾기 · 최근 줄 · 레일 최근 칸 · 곁칸 앱 칸)에는 세우지 않는 앱인가(#6690).
- *  - ai-session: 새 작업 · 세션 목록이 이미 그 문이다.
- *  - 웹 브라우저(셸이 system.renderer 'browser' 로 그리는 앱): 웹은 세션 곁칸의 [웹] 에서만 연다
- *    (원준 2026-12-22 «빼버려 걍 곁칸에만 둬도 될듯»).
- *  목록에서만 빠진다 — 열어 둔 탭(#/i/<인스턴스>)과 옛 주소(#/app/web · #/open/browser)는 그대로 열린다.
- *  system 은 제품에 실린 앱에서만 채워지므로(v2/app-session), 워크스페이스가 만든 앱은 id 가 browser 여도 빠지지 않는다.
- */
-export function unlistedInstalled(a: { id: string; system?: { renderer?: string } | null }): boolean {
-  return a.id === 'ai-session' || a.system?.renderer === 'browser';
-}

@@ -5,7 +5,7 @@
 //  이 표의 항목이 `native` 로 바뀌거나 빠진다(표가 곧 '아직 안 옮긴 것' 목록이다).
 //  ⚠ 노출은 클래식과 같은 규칙(navOn — ui_nav 로 끈 탭은 여기서도 안 보인다).
 import { el, featureOn, hasScope, navOn, state, sv } from '../core.js';
-import { appShownBy, shadowedByNative, unlistedInstalled } from '../lib/app-gate.js';   // #5827 — 줄이 설 수 있나 · 깔린 앱이 표의 줄과 같은 문인가(순수 판정)
+import { appShownBy, shadowedByNative } from '../lib/app-gate.js';   // #5827 — 줄이 설 수 있나 · 깔린 앱이 표의 줄과 같은 문인가(순수 판정)
 import { shellPrefStore, shellPrefsPush } from './shell-prefs.js';   // #2460 — 최근 줄의 정본은 서버
 import { ICONS } from './icons.js';
 import { sessionTermUrl } from '../lib/session-open.js';   // #1820 — 세션 주소는 한 곳에서만 만든다
@@ -33,13 +33,10 @@ export interface AppDef {
   tab: string | null; // navOn 게이팅에 쓸 클래식 탭 키(없으면 항상 노출)
   icon: 'home' | 'term' | 'chat' | 'proj' | 'wiki' | 'ctx' | 'sys' | 'learn' | 'liv' | 'sess' | 'web' | 'src' | 'tags' | 'builder' | 'link' | 'import' | 'archive' | 'trash' | 'agent' | 'lock' | 'agile' | 'clock' | 'preview';
   // 무엇으로 그리는가. 없으면 'classic'(같은 index.html 을 ?embed=1 로 iframe).
-  //  'browser' = 브라우저 서피스(#1829) — 우리 화면이 아니라 **남의 웹**이라 iframe 이 아니라 `<webview>` 로 띄운다
-  //   (사이트가 X-Frame-Options 로 프레임 삽입을 막기 때문 — web/v2/browser-surface.ts 머리말).
   //  'native' = 새 셸이 **직접 그리는** 화면(iframe 이 아니다). route 가 셸 해시의 첫 세그먼트다(`#/<route>`).
   //   문을 여기 두는 이유: 런치패드·최근 연 앱·독 고정은 전부 이 표를 읽는다. 표 밖에 있으면 그 셋 중
   //   어느 것도 못 한다 — 레일에 못 박아 두는 길밖에 남지 않는다(자료가 그랬다, #2423).
-  kind?: 'classic' | 'browser' | 'native';
-  home?: string;      // kind='browser' 의 첫 주소
+  kind?: 'classic' | 'native';
   // #2199 — 런치패드·최근 앱·독·통합검색에 **안 나온다**. 주소(#/system/… · #/app/system)로는 그대로 열린다 —
   //  문이 다른 곳에 있는 앱이다(설정 = [나] 창 발치 [전체 설정], v2/settings.ts). 표에서 지우지 않는 이유: 라우터·탭 제목·
   //  액자 판정(appByKey)이 이 줄을 읽고, shell-surfaces CLASSIC_BACKLOG(앱화 대장)와 같은 집합이어야 한다.
@@ -193,7 +190,6 @@ function installedDefOf(a: { id: string; title: string; hasUi: boolean; icon: Ap
 }
 /** 이 설치 앱이 지금 최근 줄 · 레일 최근 칸에 설 수 있나 — 앱 찾기가 앱으로 세우는 것만(만드는 중인 앱은 앱빌더 「만들던 앱」 에만 선다, #4878). */
 function installedRecentOk(a: SessionApp): boolean {
-  if (unlistedInstalled(a)) return false;   // #6690 앱 찾기에 안 서는 앱(웹 브라우저)은 최근 줄 · 레일에도 안 선다
   return installedRecentEligible({ id: a.id, hasUi: hasAppScreen(a), systemRoute: a.system?.route || null, visibility: a.visibility, studio: a.studio }, buildingNow(a));
 }
 /** 최근 줄에 설 수 있는 설치 앱(앱 표 뒤에 선다) — 받아 둔 행에서 **부를 때마다** 거른다. hasUi 는 installedRecentOk 가 이미 걸렀으니 참. */
@@ -455,7 +451,7 @@ export function openLaunchpad(): void {
     //   만들기 세션이 앱빌더의 새 앱 세션. 그 앱은 앱빌더 「만들던 앱」 에 선다(같은 자 — lib/builder-flow isAppInProgress). 넣거나 공개하면 여기 선다.
     //   보통 AI 세션이 저장한 앱 · 앱빌더에서 고치는 중인 쓰던 앱은 그대로 선다.
     //  #5827 — 같은 문인지는 id 만이 아니라 정본 주소로도 본다(패키지 id 가 표의 키와 다른 앱 — 에이전트). system 이 없는 보통 앱은 id 가 표의 키와 같아도 가리지 않는다(lib/app-gate).
-    const session: Tile[] = sApps.filter((a) => !unlistedInstalled(a) && !shadowedByNative(a, APPS))
+    const session: Tile[] = sApps.filter((a) => a.id !== 'ai-session' && !shadowedByNative(a, APPS))
       .filter((a) => !isAppInProgress(a, buildingNow(a)))
       .filter((a) => !q || a.title.toLowerCase().includes(q) || a.id.toLowerCase().includes(q))
       .sort((a, b) => rank(a.title) - rank(b.title)).map((a) => {

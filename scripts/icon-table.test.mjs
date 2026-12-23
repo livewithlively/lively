@@ -29,13 +29,13 @@
 //   P5 색 토큰: 이름 14개가 라이트(01-base) · 다크(90-dark 두 블록)에 전부 있다
 //   P6 대비(경계 3:1): 색 선이 타일 위에서 3:1 이상이다. 라이트는 앱 화면의 타일과 흰 종이 위의 타일, 다크는 앱 화면의 타일과 어두운 종이 위의 타일
 //   P7 다크에서 뒤 화면이 흰색일 때(문서 미리보기)에도 3:1 이상이다
-//   B1 설치한 앱 가운데 우리가 만든 것: 확인할 것(inbox) = 종(bell) · 웹 브라우저(browser) = 지구본(web)
+//   B1 설치한 앱 가운데 우리가 만든 것: 확인할 것(inbox) = 종(bell)
 //   B2 그 밖의 앱(남이 만든 앱 · 그림을 정하지 않은 빌트인)은 기본 그림: 화면이 있으면 liv, 없으면 term
 //   B3 새 값 비었음: 앱 id 가 비었거나 표의 열쇠가 아닌 이름(constructor)이어도 기본 그림이다(던지지 않는다)
 //   A1 사이드바의 설치한 앱 줄(인스턴스 아이콘 'app'): 프로젝트 그림(proj)을 그리지 않고 「앱」 그림(apps)을 그린다.
 //      #4233 프로젝트 그림이 과녁으로 바뀌자 프로젝트가 아닌 앱 줄이 과녁으로 서던 것(종전엔 'app' → proj 폴더로 접었다).
 //   A2 설치한 앱의 주소(#/i/<id>)로 선 줄은 런치패드와 같은 그림을 쓴다. 그림 이름은 instanceSideIcon 을 값으로 불러 본다
-//      (웹 브라우저 = web · 확인할 것 = inbox · 그 밖은 liv/term · 늘 표에 있는 이름이고 proj 가 아니다)
+//      (확인할 것 = inbox · 그 밖은 liv/term · 늘 표에 있는 이름이고 proj 가 아니다)
 //   A3 옛 사이드바의 [앱] 단추도 프로젝트 그림을 쓰지 않는다
 //   F1 사이드바 glyph() · 외부 앱 연결 icon() · icon(): 표에 없는 이름이면 「앱」 그림을 그린다(d 가 빈 path 를 그리지 않는다)
 //   F2 표에 있는 이름은 그 그림을 그린다(예비 그림이 제 그림을 덮지 않는다)
@@ -305,7 +305,6 @@ const GLYPH_OF = { home: "dashboard", sys: "gear" };
   const f = glass && glass.builtinAppIcon;
   const call = (id, ui) => { try { return f ? f(id, ui) : "!none"; } catch { return "!throw"; } };
   ok(call("inbox", false) === "bell" && call("inbox", true) === "bell", "B1 확인할 것(inbox) = bell", call("inbox", false));
-  ok(call("browser", false) === "web", "B1 웹 브라우저(browser) = web", call("browser", false));
   ok(call("hello", true) === "liv" && call("some-third-party", false) === "term", "B2 그 밖의 앱은 기본 그림(화면이 있으면 liv, 없으면 term)", call("hello", true) + "," + call("some-third-party", false));
   for (const bad of ["", "constructor", "__proto__", "toString"]) ok(call(bad, false) === "term" && call(bad, true) === "liv", `B3 앱 id ${JSON.stringify(bad)} 는 기본 그림`, call(bad, false));
   ok(/appGlassIcon\(builtinAppIcon\(a\.id, hasUi\)\)/.test(srcOf["web/v2/apps.ts"] || "") && !/const BUILTIN_ICON\b/.test(srcOf["web/v2/apps.ts"] || ""), "B1 앱 화면이 그 함수로 그림을 고른다(apps.ts 에 제 표가 없다)");
@@ -357,10 +356,9 @@ const GLYPH_OF = { home: "dashboard", sys: "gear" };
   const side = glass && glass.instanceSideIcon;
   const sideCall = (id, ui) => { try { return side ? side(id, ui) : "!none"; } catch { return "!throw"; } };
   ok(typeof side === "function", "A2 설치한 앱 줄의 그림(instanceSideIcon)을 값으로 부를 수 있다");
-  ok(sideCall("browser", false) === "web" && sideCall("browser", true) === "web", "A2 웹 브라우저 줄 = web(런치패드와 같은 지구본)", sideCall("browser", false));
   ok(sideCall("inbox", false) === "inbox", "A2 확인할 것 줄 = inbox(종 bell 은 사이드바 이름 inbox 로)", sideCall("inbox", false));
   ok(sideCall("hello", true) === "liv" && sideCall("some-third-party", false) === "term", "A2 그 밖의 앱 줄은 런치패드 기본 그림(화면이 있으면 liv, 없으면 term)", sideCall("hello", true) + "," + sideCall("some-third-party", false));
-  for (const id of ["browser", "inbox", "hello", "constructor"]) for (const ui of [true, false]) {
+  for (const id of ["inbox", "hello", "constructor"]) for (const ui of [true, false]) {
     const n = sideCall(id, ui);
     ok(n !== "proj" && Object.prototype.hasOwnProperty.call(ICONS, n), `A2 ${id}(${ui ? "화면 있음" : "화면 없음"}) 줄 그림 ${n} 은 표에 있는 그림이고 프로젝트 그림이 아니다`, n);
   }

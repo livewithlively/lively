@@ -17,7 +17,6 @@ import { confirmDialog } from '../ui-primitives.js';
 import { touchOnly } from '../lib/touch-only.js';   // #6197 — 손가락 기기는 자동 커서를 두지 않는다
 import { mountProjectChat, type ProjectChatHandle } from '../project-chat.js';
 import { extBridge, hasBrowserSurface, openExtensions } from './browser-surface.js';
-import { unlistedInstalled } from '../lib/app-gate.js';
 import { remoteWebPart } from './remote-web.js';
 import { EMBEDDED } from './embed.js';
 import { normWebUrl, webTabIcon, webTabName } from './web-url.js';
@@ -1156,7 +1155,7 @@ export function liveWebPart(ctx: LiveWebCtx, options?: DockOptions): Part {
     e.preventDefault();
     dlgAnswer(a === 'accept');
   };
-  //  확장을 더하고 빼는 문(#6690) — 종전엔 웹 브라우저 앱에만 있었다. 빈 탭과 우클릭 메뉴에 둔다: 주소줄은 좁고, 확장은 어쩌다 한 번 만진다.
+  //  확장을 더하고 빼는 문(#6690) — 「웹 브라우저」 앱을 없애면서 이 칸으로 옮겼다. 빈 탭과 우클릭 메뉴에 둔다: 주소줄은 좁고, 확장은 어쩌다 한 번 만진다.
   const ext = options?.temporary ? null : extBridge();
   const empty = el('div', { class: 'pn-web-empty' },
     el('p', { class: 'pn-web-empty-h', text: '주소를 넣으면 이 칸에서 열립니다.' }),
@@ -2076,7 +2075,7 @@ function appsPart(ctx: PartCtx): Part {
   const list = async (): Promise<void> => {
     root.replaceChildren(el('p', { class: 'pn-fine', text: '불러오는 중…' }));
     // 앱 찾기와 같은 자로 거른다(lib/app-gate) — 새 작업이 문인 ai-session · 곁칸 [웹] 이 문인 웹 브라우저는 서지 않는다.
-    const apps = (await listSessionApps()).filter((a) => !unlistedInstalled(a) && !(a.system && a.id === 'taxonomy'));   // 분류체계는 위키의 「분류 편집」 화면이다(#6689)
+    const apps = (await listSessionApps()).filter((a) => a.id !== 'ai-session' && !(a.system && a.id === 'taxonomy'));   // 분류체계는 위키의 「분류 편집」 화면이다(#6689)
     if (ctx.dead()) return;
     if (!apps.length) {
       root.replaceChildren(el('div', { class: 'pn-empty' },
