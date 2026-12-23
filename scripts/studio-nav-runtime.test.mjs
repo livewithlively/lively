@@ -15,7 +15,7 @@
 //  U6 ① 에서 설명을 고침 — 「이 내용으로 다시 기획」 눌림 · 기록에 남음 · ③ 에 다녀와도 그대로
 //  U7 ② 다시 가기(카드 그대로) — 「다음 →」 만 · 카드를 고치면 「바꾼 기획대로 다시 만들기」   U8 「앱빌더」 를 누르면 닫힌다(앱빌더 첫 화면으로)
 //  U9 새 앱 ① — 머리줄 「새 앱」 → 이름을 치면 그 이름 · 누를 칸 없음   U10 이어 열기 · 다시 열 실제 화면 없음 — onSee(세션, null)
-//  U11 ③ 앱 화면을 보다 새로고침 — 돌아갈 주소가 «보는 중» 주소(see=app)   W 페이지 예외 없음 · 기록이 실제로 쓰였다
+//  U11 ③ 앱 화면을 보다 새로고침 — 돌아갈 주소가 «보는 중» 주소(see=app)    U16 떠났다 돌아오기 · 닫은 뒤의 주소  W 페이지 예외 없음 · 기록이 실제로 쓰였다
 //
 // fail-first: `SRC_ROOT=<다른 트리>` 로 그 트리의 web/ · public/styles 를 물린다(이 변경 전 origin/main 에서 U1~U11 이 빨갛다).
 import { execFileSync } from "node:child_process";
@@ -35,7 +35,7 @@ const ESBUILD = path.join(ROOT, "node_modules/.bin/esbuild");
 if (!existsSync(ESBUILD)) { console.error("FAIL  esbuild 가 없다(node_modules/.bin/esbuild)"); process.exit(1); }
 //  만들기 화면 + 카드 글(같은 자로 기록을 짓는다) + 새로고침 복귀 표시 — 한 묶음으로.
 const ENTRY = "export * from '../apps/builtin/builder/ui/studio.ts'; export { cardText } from '../apps/builtin/builder/ui/flow.ts'; export { markReviewOpen, reviewResumeTarget } from './v2/review-resume.ts';"
-  + " export { startLiveSync } from './v2/live-sync.ts'; export { renderBuilderApp } from '../apps/builtin/builder/ui/app.ts';";
+  + " export { startLiveSync } from './v2/live-sync.ts'; export { openBuilder, renderBuilderApp } from '../apps/builtin/builder/ui/app.ts';";
 const bundle = execFileSync(ESBUILD, ["--bundle", "--format=iife", "--global-name=St", "--platform=browser", "--loader=ts", "--sourcefile=studio-entry.ts",
   "--define:import.meta.url=\"file:///x.js\"", "--log-level=error", ...livelyAlias(SRC_ROOT)], { cwd: WEB, input: ENTRY, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }).replace(/<\/script/gi, "<\\/script");
 const css = (...fs) => fs.map((f) => readFileSync(path.join(STYLES, f), "utf8")).join("\n").replace(/<\/style/gi, "<\\/style");
@@ -204,6 +204,29 @@ async function PAGE_MAIN() {
   if (backBtn) backBtn.click();
   await sleep(600);
   R.u15.back = { btn: !!backBtn, hash: location.hash, routes: routes.slice() };
+  window.__step = "U16";
+  // U16 — 「새 앱」 을 적다가 다른 앱에 갔다 곧바로 돌아온다. 떠난 화면이 주소를 바꾸거나, 새로 연 화면을 닫으면 안 된다(#6760 — 2초마다 보던 감시가 그랬다)
+  const h8 = document.createElement("div"); h8.style.cssText = "width:1100px;height:800px;position:relative"; document.body.append(h8);
+  const fresh = () => { const d = document.createElement("div"); d.style.cssText = "height:100%"; h8.replaceChildren(d); return d; };
+  history.replaceState(null, "", "#/builder/new");
+  const one = St.openBuilder(fresh(), () => "#/builder/new", env);
+  await sleep(600);
+  routes.length = 0;
+  R.u16 = { open: !!h8.querySelector(".v2-studio-start") };
+  history.replaceState(null, "", "#/guide");
+  one.close(); h8.replaceChildren();
+  await sleep(300);
+  R.u16.left = { hash: location.hash, routes: routes.slice() };
+  history.replaceState(null, "", "#/builder/new");
+  const two = St.openBuilder(fresh(), () => "#/builder/new", env);
+  await sleep(4500);
+  R.u16.again = { hash: location.hash, start: !!h8.querySelector(".v2-studio-start") };
+  //  탭을 닫을 때는 주소가 아직 앱빌더다 — 그래도 목록으로 보내지 않고, 닫힌 뒤의 주소 변화는 듣지 않는다
+  routes.length = 0;
+  two.close(); h8.replaceChildren();
+  location.hash = "#/builder";
+  await sleep(300);
+  R.u16.shut = { hash: location.hash, routes: routes.slice(), drawn: h8.childElementCount };
   window.__step = "U11";
   // U11 — ③ 앱 화면을 보다 새로고침
   St.markReviewOpen({ sid: "box-s1", appId: "notes", view: "app", route: "#/i/inst-1" });
@@ -258,6 +281,9 @@ same(R.u15 && [R.u15.btn, R.u15.bar, R.u15.hash, R.u15.routes.slice(-1)[0]], [tr
   "U15 ③ 「세션 위젯으로 보기」 — 막대가 선 뒤 주소창 · 탭 주소에 «보는 중»(see=widget)이 적힌다(셸이 이걸로 앱빌더 사이드바를 접는다)");
 same(R.u15 && R.u15.back && [R.u15.back.btn, R.u15.back.hash, R.u15.back.routes.slice(-1)[0]], [true, "#/builder/s/box-s7", "#/builder/s/box-s7"], "U15 막대 「‹ 앱빌더」 로 돌아오면 «보는 중» 을 걷는다(앱빌더 사이드바가 돌아온다)");
 same(R.u11, "#/builder/s/box-s1?see=app", "U11 ③ 앱 화면을 보다 새로고침 — «보는 중» 주소로 돌아간다(다시 여는 동안 앱빌더 사이드바가 서지 않게)");
+same(R.u16 && [R.u16.open, R.u16.left], [true, { hash: "#/guide", routes: [] }], "U16 「새 앱」 을 적다가 다른 앱으로 떠나면 주소를 건드리지 않는다");
+same(R.u16 && R.u16.again, { hash: "#/builder/new", start: true }, "U16 곧바로 돌아오면 「새 앱」 화면이 그대로 선다(떠난 화면이 뒤늦게 닫지 않는다)");
+same(R.u16 && R.u16.shut, { hash: "#/builder", routes: [], drawn: 0 }, "U16 탭을 닫은 뒤에는 주소가 바뀌어도 그리지 않는다");
 same(R.errors, [], "W  페이지 예외 없음");
 
 console.log(`\n#4632 앱빌더 단계 바 · 머리줄: ${pass} passed${fail ? `, ${fail} FAILED` : ""}`);
