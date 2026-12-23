@@ -72,7 +72,9 @@ export const nodeCanRunAi = (n: RunNode): boolean =>
  *  지금 앞에 있는 컴퓨터 > 세션이 많은 컴퓨터(직접 도는 것과 격리 실행의 세션을 더한다) > 최근에 붙은 것.
  */
 export function defaultNodeId(nodes: RunNode[], want?: RunWant | null): string {
-  const live = nodes.filter((n) => n.online && nodeCanRunAi(n) && !sandboxOf(nodes, n, want));
+  //  내 컴퓨터는 켜져 있는데 그 안의 격리 실행을 잠깐 못 쓰면 내 다른 컴퓨터나 중앙에서 연다. 공유 컴퓨터(남의 것일 수 있다)로 새지 않는다.
+  const resting = restingIn(nodes, want);
+  const live = nodes.filter((n) => n.online && nodeCanRunAi(n) && !sandboxOf(nodes, n, want) && (!resting || nodeIsMine(n)));
   if (!live.length) return '';
   const rank = (n: RunNode): number => (nodeIsMine(n) ? 1 : 0);
   const load = (n: RunNode): number => (n.sessions || 0) + ((n.guest && hostOf(nodes, n)?.sessions) || 0);
@@ -128,6 +130,10 @@ export function sandboxOf(nodes: RunNode[], n: RunNode, want?: RunWant | null): 
   return g;
 }
 
+/** 켜져 있는 내 컴퓨터 가운데, 준비해 둔 격리 실행을 지금 쓸 수 없는 것(앱을 껐다 · 다시 켜는 중). 그 격리 실행을 준다. */
+const restingIn = (nodes: RunNode[], want?: RunWant | null): RunNode | undefined =>
+  nodes.map((n) => (n.online && nodeCanRunAi(n) ? sandboxOf(nodes, n, want) : undefined)).find((g) => g && !g.online);
+
 /**
  * «실행 컴퓨터» 설정값(nodeDefault) — '' = 자동(규칙) · 'central' = 항상 중앙 · 노드 id = 그 컴퓨터 · 'direct:<노드 id>' = 그 컴퓨터에서 격리하지 않고(#6707).
  *  격리 실행을 준비하기 전에 골라 둔 컴퓨터는 노드 id 만 적혀 있다. «그 컴퓨터에서» 라는 뜻이라, 준비한 뒤에는 그 안의 격리 실행에서 연다.
@@ -144,12 +150,13 @@ function prefTarget(nodes: RunNode[], pref: string, want?: RunWant | null): RunN
   return n && !pref.startsWith(DIRECT) ? sandboxOf(nodes, n, want) ?? n : n;
 }
 /** 왜 고른 컴퓨터가 아닌 데서 열리는가 — 화면이 그 사실을 **말할 수 있게** 사유를 함께 낸다(#3833). */
-export interface NodeFallback { id: string; name: string; why: 'offline' | 'gone' | 'no-ai' }
+export interface NodeFallback { id: string; name: string; why: 'offline' | 'gone' | 'no-ai' | 'resting' }
 export interface NodeChoice { id: string; fellBack: NodeFallback | null }
 /**
  * 기본값 설정을 실제 노드 id 로 — 고른 노드가 꺼졌거나 사라졌으면 규칙(#2172)으로 돌아간다. '' = 중앙.
  *  폴백은 **조용히 하지 않는다**: 사람이 «이 컴퓨터에서» 라고 골라 둔 것을 화면이 말없이 바꾸면, 딴 PC 에서 열린
  *  세션을 보고서야 알게 된다(윤상민 2026-09-09 — 그마저도 «왜?» 가 화면 어디에도 없었다).
+ *  자동도 같다(#6707): 격리 실행을 쓸 수 있었으면 거기서 열렸을 세션이 다른 데서 열리면 그 까닭(resting)을 낸다.
  */
 export function resolveNodeChoice(nodes: RunNode[], pref: string, want?: RunWant | null): NodeChoice {
   if (pref === NODE_CENTRAL) return { id: '', fellBack: null };
@@ -159,7 +166,9 @@ export function resolveNodeChoice(nodes: RunNode[], pref: string, want?: RunWant
     const why: NodeFallback['why'] = !n ? 'gone' : !n.online ? 'offline' : 'no-ai';
     return { id: defaultNodeId(nodes, want), fellBack: { id: prefNode(pref), name: n ? nodeLabel(nodes, n) : prefNode(pref), why } };
   }
-  return { id: defaultNodeId(nodes, want), fellBack: null };
+  const id = defaultNodeId(nodes, want), g = restingIn(nodes, want);
+  const missed = !!g && defaultNodeId(nodes.map((n) => (n === g ? { ...n, online: true } : n)), want) === g.id;
+  return { id, fellBack: missed ? { id: g!.id, name: nodeLabel(nodes, g!), why: 'resting' } : null };
 }
 /** 위의 id 만 — 사유가 필요 없는 자리(칸 그리기·하네스 거르기)가 쓴다. */
 export function resolveNodeDefault(nodes: RunNode[], pref: string, want?: RunWant | null): string {
@@ -192,6 +201,11 @@ export function needsLoginAt(nodes: RunNode[], id: string, want?: RunWant | null
   const n = nodes.find((x) => x.id === id);
   return !!n && nodeHasAi(n, want.ai) && nodeAiLogin(n, want.ai) === false;
 }
+/** 로그인을 묻지 않는 화면(앱 만들기)에서 고른 격리 실행에 그 AI 의 로그인이 없으면, 로그인을 보고 다시 고를 값을 준다(#6707). 격리 실행이 아니면 없다. */
+export function quietWant(nodes: RunNode[], id: string, ai: string): RunWant | undefined {
+  const want: RunWant = { ai, central: null };
+  return nodes.find((n) => n.id === id)?.guest && needsLoginAt(nodes, id, want) ? want : undefined;
+}
 const NEED_LOGIN = ' (로그인 필요)';
 const GUEST_OFF: Record<string, string> = { preparing: ' (준비 중)', 'needs-consent': ' (준비 필요)', 'needs-reboot': ' (컴퓨터 재시작 필요)', unsupported: ' (이 컴퓨터에서 쓸 수 없음)' };
 export function nodeOptions(nodes: RunNode[], want?: RunWant | null): NodeOpt[] {
@@ -222,15 +236,14 @@ export function nodeWhere(nodes: RunNode[], pref: string, want?: RunWant | null)
   const login = !needsLoginAt(nodes, ch.id, want) ? ''
     : ch.id ? ` 이 컴퓨터의 ${ai} 로그인은 가져오기에서 할 수 있어요.`
     : ` 중앙 컴퓨터에 ${ai} 로그인이 필요해요. 보낼 때 안내할게요.`;
-  if (ch.fellBack) {
+  if (ch.fellBack && ch.fellBack.why !== 'resting') {
     const why = ch.fellBack.why === 'offline' ? '지금 꺼져 있어' : ch.fellBack.why === 'gone' ? '지금 목록에 없어' : '띄울 수 있는 AI 를 못 찾아';
     return `🖥 ${ch.fellBack.name} 이(가) ${why} 자동으로 ${at} 열려요.` + login;
   }
   if (pref) return `${at} 열려요.` + login;
+  //  (#6707) 내 컴퓨터의 격리 실행을 지금 쓸 수 없다 — 직접 실행을 고를 수 있다는 것까지 말한다.
+  if (ch.fellBack) return `${at} 열려요(🖥 ${ch.fellBack.name}을 지금 쓸 수 없어요). 이 컴퓨터에서 바로 열려면 직접 실행을 고르세요.` + login;
   if (!ch.id) {
-    //  (#6707) 내 컴퓨터의 격리 실행을 지금 쓸 수 없어 중앙으로 풀렸다 — 직접 실행을 고를 수 있다는 것까지 말한다.
-    const resting = nodes.map((n) => sandboxOf(nodes, n, want)).find((g) => g && !g.online);
-    if (resting) return `${at} 열려요(🖥 ${nodeLabel(nodes, resting)}을 지금 쓸 수 없어요). 이 컴퓨터에서 바로 열려면 직접 실행을 고르세요.` + login;
     //  (#6237) 내 컴퓨터가 켜져 있는데 중앙으로 풀렸다 — 그 컴퓨터의 그 AI 가 로그인 전이라서다. 그 사실을 말한다.
     const mineOn = want && want.ai ? nodes.find((n) => n.online && nodeIsMine(n) && nodeHasAi(n, want.ai) && nodeAiLogin(n, want.ai) === false) : undefined;
     if (mineOn) return `${at} 열려요(🖥 ${mineOn.name || mineOn.id} 의 ${ai}는 로그인 전이에요).` + login;

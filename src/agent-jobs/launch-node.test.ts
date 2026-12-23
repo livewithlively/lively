@@ -29,6 +29,8 @@ await t("L3 남의 폴더 · 세션 번호가 없는 작업 · 바깥 주소를 
 await t("L3b 접수 뒤에 쓸 수 없게 된 컴퓨터면 비밀을 보내기 전에 멈춘다", async () => { const w = deps(undefined, "이 컴퓨터를 쓸 수 없어요"); const e = await err(launchNodeJob(job(), "SECRET", O, w.d)); assert.deepEqual([e.message, e.transient, w.calls.length], ["이 컴퓨터를 쓸 수 없어요", false, 0]); });
 await t("L4 걷기는 그 노드에, 판이 볼 자리는 자리표와 바깥 주소", async () => {
   const w = deps(); await killNodeJob("job-7-0a1b2c3d", "mac", w.d); assert.deepEqual(w.calls, [["mac", "stopJob", { sessionId: "job-7-0a1b2c3d" }]]); await assert.rejects(killNodeJob("job-7-0a1b2c3d", "mac", deps("node-offline").d));
+  //  #6707 — 격리 실행의 판은 중앙의 작업 컨테이너와 같은 자리를 본다. 바깥 주소를 몰라도 된다.
+  assert.deepEqual(await nodePaneView({ gatewayUrl: async () => null }, "/work/agents/ci-keeper"), { cwd: "/work/agents/ci-keeper", gateway: "http://127.0.0.1:8080", workspace: null });
   assert.deepEqual(await nodePaneView({ gatewayUrl: async () => "https://acme.example.com/" }), { cwd: JOB_DIR_PLACEHOLDER, gateway: "https://acme.example.com", workspace: null }); await assert.rejects(nodePaneView({ gatewayUrl: async () => null }));
 });
 await t("L5 어느 컴퓨터에서 돌아도 되나 — 책임자의 것이거나 함께 쓰는 것, 토큰은 주인의 컴퓨터로만", () => {

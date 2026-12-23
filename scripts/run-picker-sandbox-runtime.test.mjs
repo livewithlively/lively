@@ -3,6 +3,7 @@
 //   A 기본으로 격리 실행이 골라져 있고 그 자리에서 열린다 · 전에 골라 둔 컴퓨터도 같다
 //   B ★ 격리 실행에 AI 로그인이 없으면 보내기 전에 묻는다 — [로그인] 은 중앙 로그인으로 가고 보내지 않는다 · [이 컴퓨터에서 직접 실행] 은 거기서 열고 기억해 다시 묻지 않는다
 //   C 직접 실행할 수 없는 컴퓨터면 그 단추가 없다
+//   E ★ 격리 실행을 지금 쓸 수 없으면 중앙에서 열고 왜 그런지 말한다
 //   D ★ 글을 쓰기 시작하면 쉬는 격리 실행을 한 번 미리 켠다 · 켜져 있거나, 다른 칸에 쓰거나, 로그인이 없으면 켜지 않는다
 import assert from "node:assert/strict";
 import path from "node:path";
@@ -19,7 +20,7 @@ async function page(inner) {
   const R = {}, sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const mac = { id: "mac", name: "맥북", mine: true, online: true, harnesses: ["claude", "shell"], logins: { claude: true }, sessions: 3 };
   const box = (o = {}, g = {}) => ({ id: "guest-1", name: "내 맥 (격리)", mine: true, online: true, harnesses: ["claude", "shell"], logins: { claude: true }, guest: { state: "ready", asleep: false, hostNode: "mac", used: true, ...g }, ...o });
-  async function scene(nodes, prefs = {}, act) {
+  async function scene(nodes, prefs = {}, act, central = false) {
     const frame = document.createElement("iframe"); frame.srcdoc = inner; frame.style.cssText = "width:900px;height:600px"; document.body.append(frame);
     await new Promise((r) => frame.addEventListener("load", r, { once: true }));
     const W = frame.contentWindow, D = frame.contentDocument, posts = [], routes = [];
@@ -27,7 +28,7 @@ async function page(inner) {
     W.fetch = (url, o) => {
       if (o?.method && o.method !== "GET") posts.push(o.method + " " + url);
       if (String(url).includes("/terminal/config")) return json({ harnesses: [{ key: "claude", label: "Claude", flags: [] }], nodes, members: [] });
-      return json({ accounts: [{ key: "claude", loggedIn: false }] });
+      return json({ accounts: [{ key: "claude", loggedIn: central }] });
     };
     //  액자(srcdoc)에는 출처가 없어 셸에 말하는 길(postMessage)이 막히고, 그때는 제 주소를 바꾼다(ctx-registry requestOpenRoute).
     W.addEventListener("hashchange", () => routes.push(W.location.hash));
@@ -48,6 +49,7 @@ async function page(inner) {
   }
   R.a = await scene([mac, box()], {}, async (x) => ({ sent: await x.send(), toast: x.D.getElementById("toasts").textContent }));
   R.asleep = await scene([mac, box({}, { state: "idle", asleep: true })], {}, async (x) => ({ sent: await x.send(), toast: x.D.getElementById("toasts").textContent }));
+  R.quit = await scene([mac, box({ online: false }, { state: "off", reason: "quit" })], {}, async (x) => ({ sent: await x.send(), toast: x.D.getElementById("toasts").textContent }), true);
   R.old = await scene([mac, box()], { nodeDefault: "mac" }, async (x) => ({ sent: await x.send() }));
   const out = { logins: { claude: false } };
   R.login = await scene([mac, box(out)], {}, async (x) => ({ sent: await x.send("login"), routes: x.routes }));
@@ -77,6 +79,7 @@ t("B2 ★ [직접 실행] 은 거기서 열고 기억한다 — 칸이 바뀌고
   assert.deepEqual([R.direct.sent.node, R.direct.sent.pref, R.direct.sent.shown], ["mac", "direct:mac", "🖥 맥북 (직접 실행)"]); assert.deepEqual([R.direct.again.node, R.direct.again.said], ["mac", null]); assert.match(R.direct.toast, /실행 컴퓨터에서 바꿀 수 있습니다/);
 });
 t("B3 그만두면 보내지도 기억하지도 않는다", () => { assert.deepEqual([R.cancel.sent.node, R.cancel.sent.pref, R.cancel.routes.length], [null, null, 0]); });
+t("E ★ 지금 쓸 수 없으면 중앙에서 열고 왜 그런지 말한다", () => { assert.deepEqual([R.quit.sent.node, R.quit.sent.said], ["", null]); assert.match(R.quit.toast, /«맥북 \(격리 실행\)»을 지금 쓸 수 없어 «중앙 컴퓨터» 에서 엽니다/); });
 t("C 직접 실행할 수 없는 컴퓨터면 그 단추가 없다", () => assert.equal(R.only.sent.said.alt, null));
 t("D ★ 쓰기 시작하면 쉬는 격리 실행을 한 번만 미리 켠다 · 켜져 있거나 다른 칸이거나 로그인이 없거나 버린 칸이면 아니다", () => {
   assert.deepEqual(R.warm.posts, ["POST /api/ui/nodes/guest-1/guest/wake"]); for (const k of ["awake", "elsewhere", "noLogin", "gone"]) assert.deepEqual(R[k].posts, [], k);

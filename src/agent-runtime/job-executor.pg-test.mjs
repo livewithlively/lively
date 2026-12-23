@@ -51,7 +51,7 @@ const login = (id, provider = "anthropic") => ({ kind: "login", provider, id });
 const chatgpt = (extra = {}) => J({ auth_mode: "chatgpt", tokens: { id_token: "demo", access_token: `demo.${Buffer.from(J({ exp: Math.floor(Date.now() / 1000) + 7200 })).toString("base64url")}.demo`, account_id: "test", refresh_token: "must-stay-at-gateway", ...extra } });
 let n = 0, ev = 0;
 function world(o = {}) {
-  const w = { inst: `pgj-${++n}`, policy: new X.FixedPolicy(), messenger: new X.MemoryMessenger(), launched: [], nodeAsked: [], quick: [], delayed: [], revoked: [], login: new Set(), key: true, place: null, available: true, limits: { max_running: 5, max_running_per_member: 2 }, ...o };
+  const w = { inst: `pgj-${++n}`, policy: new X.FixedPolicy(), messenger: new X.MemoryMessenger(), launched: [], nodeAsked: [], seatAsked: [], quick: [], delayed: [], revoked: [], login: new Set(), key: true, place: null, available: true, limits: { max_running: 5, max_running_per_member: 2 }, ...o };
   const later = (fn, ms) => { (ms <= 100 ? w.quick : w.delayed).push(fn); };
   //  login 에 든 사람만 중앙에 로그인해 있다. 아무도 없으면 워크스페이스 API 키로 돈다. 저장소와 고르는 규칙은 진짜다.
   const loggedIn = async (a) => w.login.has(a.id), activeHuman = async (m) => !w.gone?.has(m), refOf = async () => null;
@@ -73,7 +73,7 @@ function world(o = {}) {
     conversation: { is: async (id) => (await store.agentJobRunSegment(id)) !== null, kit: bridge.conversationKit, tick: (id, t) => bridge.tickConversation(id, t, w.rt) },
     revokeToken: async (h) => { w.revoked.push(h); }, assertProjectCwd: async () => {}, assertAppUsable: async () => {}, later, workspaceSlug: () => null, hex8: () => "0a1b2c3d", now: () => w.now ?? Date.now(),
   };
-  w.exec = jobExecutor({ jobs: async () => w.jobs, jobOfSegment: store.agentJobOfSegment, appId: "agent-record", nodeCheck: async (id, o) => { w.nodeAsked.push([id, o.sponsor, o.account.kind]); return w.nodes?.[id] ?? null; }, leaseState: async (m) => w.lease ?? (w.login.has(m) ? "ready" : "none") });
+  w.exec = jobExecutor({ jobs: async () => w.jobs, jobOfSegment: store.agentJobOfSegment, appId: "agent-record", nodeSeat: async (id, sponsor) => { w.seatAsked.push([id, sponsor]); return w.seats?.[id] ?? id; }, nodeCheck: async (id, o) => { w.nodeAsked.push([id, o.sponsor, o.account.kind]); return w.nodes?.[id] ?? null; }, leaseState: async (m) => w.lease ?? (w.login.has(m) ? "ready" : "none") });
   w.rt = createRuntime({ policy: ports.policyPort, messenger: () => w.messenger, executor: w.exec, account: (q) => w.accounts.judge(q), isManager: async () => false, later, now: () => w.now ?? Date.now() });
   ports.registerPolicy(w.policy);
   w.drain = async () => { while (w.quick.length) await w.quick.shift()(); };
@@ -170,6 +170,10 @@ const T = {
   async "N1 에이전트에 정한 컴퓨터에서 돈다 — 그 컴퓨터의 폴더 · 바깥 주소로 뜨고, 같은 규칙으로 잰다"() {
     const w = world({ agentFolders: true, nodes: { mac: null } }); w.policy.setup = { ...SETUP, node: "mac", model: "opus" }; const r = await w.say("CI 봐 줘"); const [j] = await w.jobsOf(r.runId); w.jobs.paneView = async () => nodePaneView({ gatewayUrl: async () => "https://acme.example.com/" }); const p = await w.boot(r.runId);
     return [j.node_id === "mac" && j.cwd === "/work/agents/liv" && p.cwd === JOB_DIR_PLACEHOLDER && p.computer.browser.keep === true && p.mcp.mcpServers.lively.url === "https://acme.example.com/mcp" && J(w.nodeAsked[0]) === J(["mac", "u1", "workspace_key"]), { j, asked: w.nodeAsked, cwd: p.cwd }];
+  },
+  async "N1b ★ 그 컴퓨터에 격리 실행이 준비되어 있으면 그 안에서 돈다(#6707) — 쓸 수 있는지도 그 자리로 묻는다"() {
+    const w = world({ agentFolders: true, nodes: { mac: { why: "격리 밖을 물었다", transient: false }, "guest-1": null }, seats: { mac: "guest-1" } }); w.policy.setup = { ...SETUP, node: "mac" }; const r = await w.say("CI 봐 줘"); const [j] = await w.jobsOf(r.runId);
+    return [j?.node_id === "guest-1" && j.homeless === true && j.cwd === "/work/agents/liv" && J(w.seatAsked[0]) === J(["mac", "u1"]) && w.nodeAsked[0][0] === "guest-1", { j, asked: w.nodeAsked, seat: w.seatAsked }];
   },
   async "N2 쓸 수 없는 컴퓨터면 까닭을 말하고 끝낸다 — 다른 곳에서 돌리지 않는다"() { const w = world({ agentFolders: true, nodes: { mac: { why: "그 컴퓨터는 못 써요", transient: false } } }); w.policy.setup = { ...SETUP, node: "mac" }; const r = await w.say("해 줘"); const e = w.last(r.runId); return [e.kind === "failed" && e.payload.message === "그 컴퓨터는 못 써요" && (await w.jobsOf(r.runId)).length === 0, e]; },
   async "N3a 한참 꺼져 있던 컴퓨터면 사람이 맡긴 일은 두드려 보지 않고 곧바로 끝을 정하고, 정해 둔 업무는 그대로 기다린다"() {

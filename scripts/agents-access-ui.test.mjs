@@ -1,4 +1,4 @@
-// 「에이전트」 앱의 권한 요청 · 허용 · 실행 계정 · 받는 자산(#6666) — 글과 셈(web/lib/agents-access.ts)을 값으로, 배선을 소스로 잰다.
+// 「에이전트」 앱의 권한 요청 · 허용 · 실행 계정 · 받는 자산(#6666) — 글과 셈(apps/builtin/agent-record/ui/access-model.ts · web/lib/harness-rule-text.ts)을 값으로, 배선을 소스로 잰다.
 //  실행: npm run build:web && node scripts/agents-access-ui.test.mjs
 //
 //  사양 엣지 표(행 = 단언 하나 이상)
@@ -14,6 +14,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { inspect, isDeepStrictEqual } from "node:util";
+import { loadAppModule } from "./app-ui-load.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const read = (p) => { try { return readFileSync(join(root, p), "utf8"); } catch { return ""; } };
@@ -22,7 +23,10 @@ let pass = 0, fail = 0;
 const ok = (cond, name, got) => { if (cond) { pass++; console.log(`ok  ${name}`); } else { fail++; console.error(`FAIL  ${name}${got === undefined ? "" : ` (got ${inspect(got, { depth: 4, breakLength: 200 })})`}`); } };
 const eq = (got, want, name) => ok(isDeepStrictEqual(got, want), name, got);
 
-const M = await import(pathToFileURL(join(root, "public/app/lib/agents-access.js")).href);
+const M = {
+  ...await loadAppModule("apps/builtin/agent-record/ui/access-model.ts", { "@lively/shell": "export * from './web/lib/ai-account-pane-view.ts';" }),
+  ...await import(pathToFileURL(join(root, "public/app/lib/harness-rule-text.js")).href),   // 관리의 배정 칸이 쓰는 글
+};
 const NOW = Date.parse("2027-01-01T00:00:00Z"), after = (min) => new Date(NOW + min * 60_000).toISOString();
 const nameOf = (id) => ({ u1: "유하나", u2: "유두리" })[id] ?? id;
 
@@ -34,7 +38,7 @@ ok(["once", "conversation", "always", "deny"].every((c) => M.CHOICE_LABEL[c] && 
 const ASK = { confirm: true, labels: { once: "지우기", deny: "취소" }, choices: ["once", "deny"] };
 eq([M.choiceLabel(ASK, "once"), M.choiceLabel(ASK, "deny"), M.choiceLabel({}, "once"), M.choiceLabel(null, "deny"), M.choiceLabel({ labels: { deny: "" } }, "deny")], ["지우기", "취소", "이번만 허용", "거절", "거절"], "C2 그 일의 단추 글자가 오면 그것으로, 없거나 비었으면 늘 쓰는 말로");
 ok(!/지웠|바꿨|허용했/.test(M.choiceDone(ASK, "once")) && /바뀌지 않았/.test(M.choiceDone(ASK, "deny")) && M.choiceDone({}, "once") === M.CHOICE_DONE.once, "C2 본인 확인을 누른 뒤 «했다» 고 말하지 않는다 — 아직 한 것이 아니다");
-const VIEW = code(read("web/v2/agents-access.ts"));
+const VIEW = code(read("apps/builtin/agent-record/ui/access.ts"));
 ok(/choiceLabel\(x, c\)/.test(VIEW) && /x\.detail \?/.test(VIEW) && /\[x\.audienceText, deadlineText/.test(VIEW), "C2 판정함 카드가 덧붙임을 보이고 빈 줄을 두지 않는다");
 eq([M.leftText(after(24 * 60), NOW), M.leftText(after(61), NOW), M.leftText(after(59), NOW), M.leftText(after(2), NOW)], ["24시간 남음", "1시간 남음", "59분 남음", "2분 남음"], "L1 시간 · 분");
 eq([M.leftText(after(1), NOW), M.leftText(after(0), NOW), M.leftText(after(-5), NOW), M.leftText("", NOW), M.leftText(null, NOW), M.leftText("엉뚱", NOW)], Array(6).fill("곧 끝나요"), "L1 1분 이하 · 지남 · 빈 값 · 못 읽는 값");
@@ -97,12 +101,12 @@ ok(/기본 에이전트도 이 배정을 기본값으로 따릅니다/.test(M.ru
 eq(M.memberToolGroups({ own: ["project_list_v6", "knowledge_get", "zz"], shared: [{ name: "ext__a__b", title: "a: b" }] }, [{ name: "project_list_v6", title: "프로젝트 목록(v6)", group: "프로젝트 · 태스크" }, { name: "knowledge_get", title: "지식 상세", group: "지식" }]),
   [{ group: "프로젝트 · 태스크", names: ["프로젝트 목록"] }, { group: "지식", names: ["지식 상세"] }, { group: "그 밖", names: ["zz"] }, { group: "연결된 바깥 앱", names: ["a: b"] }], "M1 함께 쓰는 도구를 묶음마다 사람이 읽는 이름으로");
 eq(M.memberToolGroups({ own: [], shared: [] }, []), [], "M1 없으면 빈 목록");
-ok(/1:1 대화/.test(M.MEMBER_TOOLS_TEXT.ask) && /완전히 지우기/.test(M.MEMBER_TOOLS_TEXT.not) && !/^지우기/.test(M.MEMBER_TOOLS_TEXT.not) && /MEMBER_TOOLS_TEXT\.ask/.test(code(read("web/v2/agents-hands.ts"))), "M3 지우기는 1:1 에서 확인받아 한다고 말하고, 하지 않는 일에는 완전히 지우기만 적는다");
-const HANDS = code(read("web/v2/agents-hands.ts"));
-ok(/now\.like_member = b\.checked/.test(HANDS) && /like && has\.has\(r\.c\.name\)/.test(HANDS) && /handsTile\(spec, now, dirty\)/.test(code(read("web/v2/agents.ts"))), "M2 켜고 끄면 저장할 것이 되고, 이미 든 도구는 고르기에서 숨긴다");
+ok(/1:1 대화/.test(M.MEMBER_TOOLS_TEXT.ask) && /완전히 지우기/.test(M.MEMBER_TOOLS_TEXT.not) && !/^지우기/.test(M.MEMBER_TOOLS_TEXT.not) && /MEMBER_TOOLS_TEXT\.ask/.test(code(read("apps/builtin/agent-record/ui/hands.ts"))), "M3 지우기는 1:1 에서 확인받아 한다고 말하고, 하지 않는 일에는 완전히 지우기만 적는다");
+const HANDS = code(read("apps/builtin/agent-record/ui/hands.ts"));
+ok(/now\.like_member = b\.checked/.test(HANDS) && /like && has\.has\(r\.c\.name\)/.test(HANDS) && /handsTile\(spec, now, dirty\)/.test(code(read("apps/builtin/agent-record/ui/app.ts"))), "M2 켜고 끄면 저장할 것이 되고, 이미 든 도구는 고르기에서 숨긴다");
 
 // ── 배선 ──
-const UI = code(read("web/v2/agents-access.ts")), APP = code(read("web/v2/agents.ts")), ADMIN = code(read("web/admin-harness-rules.ts"));
+const UI = code(read("apps/builtin/agent-record/ui/access.ts")), APP = code(read("apps/builtin/agent-record/ui/app.ts")), ADMIN = code(read("web/admin-harness-rules.ts"));
 const norm = (p) => p.replace(/\$\{[^}]*\}/g, ":x").replace(/:[a-z_]+/g, ":x").replace(/\?.*$/, "");
 const routes = new Set();
 for (const f of ["src/capabilities/agent-access.ts", "src/capabilities/delivery/harness-rules.ts"]) for (const m of read(f).matchAll(/method: "(GET|POST)", paths: \["([^"]+)"\]/g)) routes.add(`${m[1]} ${norm(m[2])}`);
@@ -118,7 +122,7 @@ ok(calls.size >= 10 && [...calls].every((c) => routes.has(c)), "W 화면이 부�
 const need = ["GET /api/ui/record/access", "POST /api/ui/record/access/decide", "POST /api/ui/record/access/revoke", ...["account", "personal-use", "assets"].map((x) => `GET /api/ui/record/agents/:x/${x}`), ...["account/keys", "personal-use"].map((x) => `POST /api/ui/record/agents/:x/${x}`), "GET /api/ui/org/harness-rules", "POST /api/ui/org/harness-rules"];
 ok(need.every((c) => calls.has(c)), "W 보기 · 판정 · 거두기 · 계정 · 동의 · 배정을 모두 부른다", need.filter((c) => !calls.has(c)));
 ok(/access\.pending\.map\(\(x\) => accessCard\(x, redraw\)\)/.test(APP) && /grantList\(access\.grants, redraw, true\)/.test(APP) && /\+ access\.pending\.length/.test(APP), "W 판정함에 요청과 허용이 서고 · 목록의 숫자가 요청까지 센다");
-ok(/access\.pending\.map\(\(x\) => \(\{ kind: 'access', title: x\.title \}\)\), \.\.\.mineFor/.test(APP) && /access: '권한 요청'/.test(read("web/lib/agents-model.ts")), "W 에이전트 화면의 «내 차례» 가 권한 요청을 센다");
+ok(/access\.pending\.map\(\(x\) => \(\{ kind: 'access', title: x\.title \}\)\), \.\.\.mineFor/.test(APP) && /access: '권한 요청'/.test(read("apps/builtin/agent-record/ui/model.ts")), "W 에이전트 화면의 «내 차례» 가 권한 요청을 센다");
 ok(["grantsTile(o)", "personalUseTile(o)", "accountTile(o)", "assetsTile(o)"].every((x) => APP.includes(x)), "W 설정에 네 칸이 선다");
 ok(/a\.default \? \[\] : \['retired'\]/.test(APP) && !/지시 · 스킬 · 훅은 조직 하네스 그대로예요/.test(APP), "W 기본 에이전트는 진짜 카드로 보이고 · 물러나게 하는 단계를 고를 수 없다");
 ok(!/account_owner|sponsor_member/.test(UI), "W 계정 칸이 책임자를 바꾸지 않는다");
