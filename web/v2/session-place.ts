@@ -32,7 +32,7 @@ const nameOf = (p: PlaceRef, name: string): string => computerLabel(placeId(p), 
 // ── 고르는 창의 줄 ───────────────────────────────────────────────────────────
 const WHY = new Map([
   ['offline', '꺼져 있음'], ['connecting', '연결 중'], ['update', '라이블리 앱 업데이트 필요'], ['harness', '이 AI 가 없음'],
-  ['login', 'AI 로그인 필요'], ['compute', '이번 주 컴퓨팅 크레딧 소진'], ['harness-unsupported', '이 AI 는 아직 지원하지 않음'], ['cpus', 'CPU 부족'], ['memory', '메모리 부족'],
+  ['login', 'AI 로그인 필요'], ['compute', '이번 주 컴퓨팅 크레딧 소진'], ['harness-unsupported', '이 AI 는 아직 지원하지 않음'], ['too-long', '대화가 너무 김'], ['cpus', 'CPU 부족'], ['memory', '메모리 부족'],
   ['preparing', '격리 실행 준비 중'], ['needs-consent', '격리 실행 준비 전'], ['needs-reboot', '컴퓨터 다시 시작 필요'],
   ['no-seat', '에이전트를 돌릴 수 없음'], ['tools', '필요한 도구가 없음'], ['os', '운영체제가 다름'], ['not-isolated', '분리된 실행 공간이 없음'],
 ]);
@@ -109,6 +109,7 @@ function waitingText(m: PlaceMove, from: string, to: string): string {
     case undefined: case 'changed': case 'not-settled': return `AI가 답을 마치면 ${to}에서 이어가요.`;
     case 'jobs': return `AI가 켜 둔 작업${jobs.length ? `(${some(jobs)})` : ''}이 끝나면 ${to}에서 이어가요.`;
     case 'unreachable': return `지금은 ${from}에서 응답이 없어요.`;
+    case 'too-long': return '대화가 너무 길어 컴퓨터를 바꿀 수 없어요.';
     case 'files': return conflictText(m.held) || tooMuch(m.held?.detail) || '작업한 파일을 저장하지 못해 다시 시도하고 있어요.';
     default: return conflictText(m.held) || `준비가 끝나면 ${to}에서 이어가요.`;
   }

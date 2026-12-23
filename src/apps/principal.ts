@@ -12,7 +12,7 @@ import type { LivelyUser } from "../context.js";
 import { mintToken } from "../org/store/tokens.js";
 import { getActiveGrant } from "../org/store/apps.js";
 import { getApp } from "../org/store/apps.js";
-import { toolAllowed } from "./grant.js";
+import { APP_OWN_RUN_TOOLS, toolAllowed } from "./grant.js";
 import { namesTool } from "../mcp/tool-names.js";
 import { canSeeApp } from "./visibility.js";
 import { getMember } from "../org/store/members.js";
@@ -104,13 +104,14 @@ export const APP_TOOL_EXEMPT: ReadonlySet<string> = new Set([
  *  - appId 없음(일반 세션) → 항상 허용
  *  - EXEMPT 인프라 능력 → grant 무관 허용(세션 배관 — 위 APP_TOOL_EXEMPT 주석)
  *  - appId 있는데 grant.tools 가 null(grant 사라짐) → 전부 차단(fail-closed)
+ *  - 자기 실행의 사양(grant.ts APP_OWN_RUN_TOOLS) → 동의가 살아 있으면 허용
  *  - 그 외 → toolAllowed(글롭 매칭)
  */
 export function decideAppTool(appId: string | undefined, tools: string[] | null, toolName: string, exempt = true): boolean {
   if (!appId) return true;
   if (exempt && APP_TOOL_EXEMPT.has(toolName)) return true; // 읽기/보고/인프라 배관 — grant 무관(콘텐츠 쓰기는 여기 없음)
   if (tools === null) return false;
-  return toolAllowed(tools, toolName);
+  return APP_OWN_RUN_TOOLS.has(toolName) || toolAllowed(tools, toolName);
 }
 
 /** 이 유저가 이 도구를 호출할 수 있나 — 도구 상한(toolCeiling)이 있으면 그 안의 이름만, 그다음 앱 세션(user.appId 있음)은 그 앱 동의로 좁힌다.

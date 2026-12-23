@@ -107,7 +107,7 @@ async function world(o={}) {
   if (!o.with) here.disk.set("notes.md","첫 판");
   const delivered=[], phases=o.with?.phases ?? {idle:true}, deny=new Set(), blocked={}, grown={};
   const driver=boxDriver({
-    now:Date.now, seat:p=>seatCall(at(p).call), online:p=>at(p).online, wake:async p=>{ const c=at(p); if (!c.asleep) return c.online; c.woken=(c.woken??0)+1; if (c.asleep!=="stuck") c.online=true; return c.online; }, sleep:async()=>{},
+    now:Date.now, get talkMax() { return o.talkMax; }, seat:p=>seatCall(at(p).call), online:p=>at(p).online, wake:async p=>{ const c=at(p); if (!c.asleep) return c.online; c.woken=(c.woken??0)+1; if (c.asleep!=="stuck") c.online=true; return c.online; }, sleep:async()=>{},
     row:async sid=>{ const r=await one(itemsPool,`SELECT id,owner,harness,node_id,claude_session_id AS conversation,transcript_path,project_id,root_key,subpath,dir,kind,incognito,
       exited_at IS NOT NULL AS exited,superseded_by IS NOT NULL AS superseded FROM org_session_state WHERE id=$1`,[sid]); return r?{...r,project_id:r.project_id===null?null:Number(r.project_id),folder:r.subpath||null}:null; },
     candidates:async a=>all.map(c=>({workspace:a.workspace,place:c.place,os:"linux",tools:[],harnesses:["claude"],online:c.online || !!c.asleep,isolated:c===central || c.isolated===true,availableCpus:8,availableMb:8192,...(blocked[c.name]?{blocked:blocked[c.name]}:{})})),
@@ -342,6 +342,14 @@ const cases={
     await w.go(w.pc); await w.until(async()=>["starting","stopped"].includes(await w.stage()) && !!old,"기동 실패"); w.blocked.central="login"; w.mac.online=false; const id=(await lastTransfer(w.id)).id;
     await w.until(async()=>{ await sql("UPDATE org_execution_transfer SET note=COALESCE(note,'{}'::jsonb)||'{\"stuckAt\":1}' WHERE move_id=$1",[id]); await recoverTransfers(); return await w.stage()==="running"; },"고른 자리에서 재개");
     const m=await lastTransfer(w.id); assert.deepEqual([m.to.place.id,m.redirected],["pgt-pc",id]); assert.notEqual(m.to.attempt,old); assert.deepEqual(w.where(),["pc"]);
+  },
+  "확정할 수 없을 만큼 긴 대화는 읽어 오지 않고 까닭을 알리며, 끊긴 뒤에는 앞서 확정한 지점으로 잇게 둔다":async()=>{
+    const o={at:"mac"}, w=await world(o), why=async()=>(await placeStatus(w.id,w.owner)).choices.map(c=>String(c.why)).sort(); await grantLease(itemsPool,await w.driver.resolve(w.id));
+    assert.equal(await w.driver.confirm(w.id),"confirmed"); assert.deepEqual(await why(),["here","null","null"]);
+    w.mac.type(w.id,turn(w.conv,"더","더 했다")); w.mac.log.length=0; o.talkMax=10;
+    assert.equal((await w.driver.confirm(w.id)).code,"too-long"); assert.deepEqual(w.mac.log.filter(x=>["read","files"].includes(x)),[],"대화도 폴더도 가져오지 않는다");
+    assert.deepEqual(await why(),["here","too-long","too-long"]); assert.notEqual((await w.go(w.pc)).status,"reserved"); assert.equal(await w.stage(),undefined);
+    w.mac.online=false; assert.ok(!(await why()).includes("too-long"));
   },
   "원본의 입력을 막은 다음 온 말은 원본에 치지 않고, 치는 중인 말이 있으면 막지 않는다":async()=>{
     const w=await world(); let open; const gate=new Promise(r=>{ open=r; }); w.mac.fail.files=async()=>{ await gate; };

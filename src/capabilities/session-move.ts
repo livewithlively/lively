@@ -32,6 +32,8 @@ export const sessionMoveCapabilities: Capability[]=[{
   handler:async(i:Input,user:LivelyUser,ctx?:CapabilityCtx)=>{
     // 장부의 소유자 또는 실행 토큰과 열린 작업을 확인한다.
     const {session}=await resourceSeat(user,ctx);
+    // 앱의 실행은 옮기지 않는다. 작업은 한 번 돌고 끝나고, 앱으로 연 세션은 옮기는 길이 받지 않는다(box-driver MOVABLE_KINDS).
+    if (user.appId) return {status:"unsupported"};
     return requestTransfer(session,user.run?.run,user.userId||user.email,moveRequest(i),user.run?.execution);
   },
 }];

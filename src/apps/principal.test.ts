@@ -64,6 +64,16 @@ test("EXEMPT 는 읽기/보고/인프라만(콘텐츠 쓰기 이름 0건) — �
   }
 });
 
+test("자기 실행의 CPU와 메모리를 다루는 도구는 앱이 동의받은 도구 목록과 상관없이 쓴다 (#6705)", () => {
+  // 운영에서 앱의 AI 작업이 «앱 권한 밖»으로 거절됐다(실행 206). 동의가 좁히는 것은 앱이 쓰는 자료와 바깥 도구다.
+  assert.equal(decideAppTool("memo", [], "session_resources"), true);
+  assert.equal(decideAppTool("memo", ["knowledge_search"], "session_resources", false), true, "API 키로 도는 앱의 작업도 같다");
+  assert.equal(decideAppTool("memo", null, "session_resources"), false, "동의를 거둔 앱의 실행은 늘리지 못한다");
+  assert.equal(appMcpHidden("memo", "session_resources"), false, "도구 목록에서도 보인다");
+  // 세션의 이름·태스크·프로젝트·자리를 바꾸는 도구까지 열린 것은 아니다.
+  for (const name of ["session_move", "session_rename", "session_task", "session_set_project"]) assert.equal(decideAppTool("memo", [], name), false, name);
+});
+
 test("앱 토큰 TTL 은 유한·양수(고아 토큰 방지)", () => {
   assert.ok(APP_TOKEN_TTL_SEC > 0 && Number.isFinite(APP_TOKEN_TTL_SEC));
 });
