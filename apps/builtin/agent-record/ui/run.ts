@@ -1,8 +1,8 @@
-// v2/agents-run.ts — 「에이전트」 설정의 «모델과 컴퓨터» 칸(#6666). 어떤 모델로 · 얼마나 깊이 생각하며 · 어느 컴퓨터에서 도는지 고른다. 빈 값은 기본값이다.
+// run.ts — 「에이전트」 설정의 «모델과 컴퓨터» 칸(#6666). 어떤 모델로 · 얼마나 깊이 생각하며 · 어느 컴퓨터에서 도는지 고른다. 빈 값은 기본값이다.
 //  컴퓨터는 서버가 준 목록(워크스페이스가 함께 쓰는 것 · 책임자의 것)에서만 고른다. 바꾸면 그 컴퓨터의 셸을 쓰게 되므로 관리자가 확정한다(서버가 판정을 돌린다).
-import { el } from '../core.js';
-import { RUN_EFFORTS, RUN_MODELS, withNow, type SpecLike } from '../lib/agents-model.js';
-import { head, lab, sel, tile } from './agents-atoms.js';
+import { el } from '@lively/ui';
+import { RUN_EFFORTS, RUN_MODELS, withNow, type SpecLike } from './model.js';
+import { head, lab, sel, tile } from './atoms.js';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type J = any;

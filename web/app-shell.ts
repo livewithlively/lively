@@ -7,6 +7,9 @@ export type { AutoRun } from './context-runs.js';
 export { stageJobCard } from './context-stage-job.js';   // 단계 공용 「언제 도나」 카드(#1618)
 export { applyDesktopUpdate, desktopUpdateState } from './desktop-update.js';
 export { declaresServer } from './lib/app-screen.js';
+export {
+  accountName, ACCOUNTS, type AccountsView, assignNote, BRAND, countText, type Provider, runAccountText, troubleText,
+} from './lib/ai-account-pane-view.js';
 export { loadPeopleAvatars, onPeopleChanged, peopleFaces, personDisplayName, personFace } from './lib/avatar.js';
 export {
   BUILDER_PROJECT_NAME, builderRoute, builderSeeRoute, builderSessionLabel, builderSessionName, builderSessionWhat, builderSideKey, builderTabTitle, type BuilderWhere, draftStageShort,
@@ -40,13 +43,14 @@ export { openAppById, readPadHidden, togglePadHidden } from './v2/apps.js';
 export { takeCreated } from './v2/created-cache.js';
 export { type AppIconSpec, appIconSpecOf, installedAppFace, registerAppIcon } from './v2/glass-icon.js';
 export { onAppEvent } from './v2/live-sync.js';
-export { pickRunNode } from './v2/node-pick.js';
+export { openNodePick, pickRunNode } from './v2/node-pick.js';
 export { mountPanes } from './v2/panes.js';
 export { isCreatingQuickSession, spawnSession } from './v2/quick-session.js';
 export { markReviewOpen, readReviewOpen } from './v2/review-resume.js';
 export { effortChoices, effortKo, findHarness, flagChoices, prettyModel, refreshNodes, runCatalog, runNodes, type RunPick } from './v2/run-picker.js';
 export { nodeOptions, nodeWhere, prefOption, resolveNodeChoice, type RunNode, runPrefs, sessionDefaults } from './v2/run-prefs.js';
 export { attachAppToSession, preferSessAppTab, refreshSessionApps, SHOW_SESSAPP_EVT } from './v2/session-app-pane.js';
+export { canChangePlace, placeId, placeRows, runPlaceLine, type SessionPlace } from './v2/session-place.js';
 export { deviceStore } from './v2/shell-prefs.js';
 export { sessText } from './v2/side.js';
 export { invalidateTrashCounts, setTrashCounts } from './v2/trash-counts.js';

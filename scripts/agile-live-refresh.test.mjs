@@ -82,14 +82,14 @@ function setup() {
   window.posts = () => fx.calls.filter((c) => c.method === 'POST' && c.url.split('?')[0].endsWith('/record/scrum'));
   window.scrumGets = () => fx.calls.filter((c) => c.method === 'GET' && c.url.split('?')[0].endsWith('/record/scrum')).length;
   window.pane = (id) => { const c = document.createElement('div'); c.id = id; c.className = 'pane'; document.body.prepend(c); return c; };
-  //  like the shell: one box per pane; opening the standing app again only moves the address (web/app-ui.ts)
+  //  like the shell: one box per pane; opening the standing app again moves the address and tells the app it was asked (web/app-ui.ts)
   const standing = new Map();
   window.open = async (A, c, tab, q) => {
     const route = '#/agile/' + tab + (q ? '?' + q : ''), at = standing.get(c);
-    if (at) { at.route = route; window.dispatchEvent(new HashChangeEvent('hashchange')); return; }
+    if (at) { at.route = route; at.hear(true); return; }
     const here = { route }, box = document.createElement('div');
     box.style.display = 'contents'; c.replaceChildren(box); standing.set(c, here);
-    here.leave = A.mount(box, { app: 'agile', shell: { route: () => here.route } });
+    here.leave = A.mount(box, { app: 'agile', shell: { route: () => here.route, desk: { onData: (f) => { here.hear = f; return () => { here.hear = () => {}; }; } } } });
   };
   window.leave = (c) => { standing.get(c).leave(); standing.delete(c); c.replaceChildren(); };
   window.type = (root, i, value) => {
