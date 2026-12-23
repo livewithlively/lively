@@ -2,7 +2,7 @@
 //
 //  데스크톱 앱의 웹 칸(파티션 persist:lively-browser)은 사람과 AI 가 같이 쓴다. 사람이 그 칸에서 라이블리에 로그인하면
 //   그 칸에 사람의 웹 세션(lively_sess)이 남고(실측: 상민 맥미니 · 2026-12-02 생김), AI 는 그 칸을 browser_* 로 움직인다.
-//   그러면 «웹 로그인 세션 = 사람» 이라는 판정(vault/gate.ts · channel-policy requireHumanSession · record-identity · OAuth 동의 …)이
+//   그러면 «웹 로그인 세션 = 사람» 이라는 판정(apps/builtin/passwords/server/gate.ts · channel-policy requireHumanSession · record-identity · OAuth 동의 …)이
 //   AI 손에서도 참이 된다. 그래서 앱(desktop/main/main.mjs browserSurfaceSession)이 그 칸에서 라이블리 주소로 가는 요청에
 //   표시 머리줄을 붙이고, 서버는 그 표시가 붙은 세션을 사람으로 보지 않는다(tokenSource "surface").
 //  ⚠ 표시가 **있으면** 사람이 아니다(값은 보지 않는다 — 닫힌 쪽). 페이지 스크립트가 이 머리줄을 스스로 붙여도 제 권한만 줄어든다.

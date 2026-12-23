@@ -102,7 +102,6 @@ import { channelPolicyCapabilities } from "./channel-policy.js";
 import { brokerCapabilities } from "./broker.js";
 import { meCapabilities, whoamiCapabilities } from "./whoami.js";
 import { browserCapabilities } from "./browser.js";
-import { vaultCapabilities } from "./vault.js";
 import { browserCaptureCapabilities } from "./browser-capture.js";   // #5965 화면의 앱 토큰을 AI 가 보지 않고 내 자격 칸으로
 import { headlessLoginCapabilities } from "./headless-login.js";     // #5965 자료 정리 승인(헤드리스 로그인)을 AI 세션이 대신
 import { transferCapabilities } from "./transfer.js";
@@ -230,7 +229,6 @@ const all: Capability[] = [
   ...browserCapabilities, // #4993 AI 와 사람이 같이 쓰는 브라우저 — browser_status/tabs/navigate/screenshot/act/read/fill/text/eval/console/handoff(scope=null). 게이트웨이가 데스크톱 앱 화면의 <webview> 로 중계(src/browser/relay.ts). MCP+REST(/api/ui/browser/*).
   ...browserCaptureCapabilities, // #5965 browser_capture_secret — 탭의 앱 토큰(클릭업 · 피그마 · 깃랩 · Zotero · 깃허브)을 서버에서 읽어 본인 금고로. 결과엔 saved 만.
   ...headlessLoginCapabilities,  // #5965 me_headless_login — 자료 정리 승인(사람 없이 도는 AI 작업의 자격). 화면 REST 와 같은 서비스(terminal/headless-login-service.ts).
-  ...vaultCapabilities,   // #5918 암호 관리 — vault_list(이름 · 사이트 · 규칙만) · browser_fill_secret(값은 기기 안에서만 — 데스크톱 앱이 잠긴 값을 열어 친다)
   ...recordSwitchCapabilities, // #5827 에이전트 기록 켜기/끄기 — 워크스페이스 스위치(기본 꺼짐). scope=admin · REST 만(/api/ui/org/agent-record). 꺼진 워크스페이스에서는 아래 기록 능력이 404 다.
   ...teamOnboardingCapabilities, // #6584 org_team_onboarding_run — 팀 랜딩(lvly.io/team)으로 가입한 워크스페이스에서만: 에이전트 스위치 · 기본 팀 에이전트 · 슬랙 다리 · 첫 인사를 차례로. scope=admin · 표시가 없으면 거절(도구 목록에도 없다).
   ...runPlaceCapabilities, // #6704 run_place · run_move

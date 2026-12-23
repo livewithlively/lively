@@ -264,7 +264,7 @@ const webFound = listOf(webFiles);
 ok(webFound.length === 0, `R1 web/ 화면 글에 옛 이름 0건(지금 ${webFound.length}건)`, webFound.join("\n"));
 
 //  사람에게 닿는 서버 글. 로그 · 주석 · 시험 · 자동 생성물(default-content.ts 의 스킬 본문)은 대상이 아니다.
-const SERVER = ["src/scheduler/registry.ts", "src/org/delivery/onboarding.ts", "src/org/manage/run-manager.ts", "src/capabilities/delivery/pipeline.ts", "src/capabilities/delivery/runtime-config.ts",
+const SERVER = ["src/scheduler/registry.ts", "src/org/delivery/onboarding.ts", "apps/builtin/distill/server/manage/run-manager.ts", "src/capabilities/delivery/pipeline.ts", "src/capabilities/delivery/runtime-config.ts",
   "deploy/bootstrap-baseline.mjs"];   // 새 조직에 심는 기본 주입문(사람이 [AI 주입기 설정]에서 본다)
 const srvFound = listOf(SERVER.map((p) => join(root, p)));
 ok(srvFound.length === 0, `R2 사람에게 닿는 서버 글에 옛 이름 0건(지금 ${srvFound.length}건)`, srvFound.join("\n"));

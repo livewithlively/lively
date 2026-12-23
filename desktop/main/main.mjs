@@ -3515,7 +3515,7 @@ ipcMain.handle(IPC_WEB.VAULT_FILL, async (e, arg) => {
 // 암호 관리(#5918) — **이 컴퓨터에만 두는 개인 로그인**(desktop/main/vault-local.mjs). 원준 2026-12-06 «우리 서버에 개인 비번 안오는 방식 · 너도 못봐야함».
 //  값을 넣고 보는 곳은 이 앱이 직접 띄우는 창(renderer/vault-save.html — 앱에 든 파일, 화면 찍기에서 빠진다)뿐이다.
 //  게이트웨이가 준 웹 화면도 · AI 도 · 서버도 값을 받지 않는다 — 화면이 받는 것은 메타(이름 · 사이트 · 칸 종류 · AI 권한)와 이 컴퓨터의 서명뿐이고,
-//  서버는 그 서명이 등록된 기기의 것일 때만 메타를 만든다(src/vault/local.ts). 칸은 출처(게이트웨이) · 사람(member)마다 따로다.
+//  서버는 그 서명이 등록된 기기의 것일 때만 메타를 만든다(apps/builtin/passwords/server/local.ts). 칸은 출처(게이트웨이) · 사람(member)마다 따로다.
 const gatewayOriginNow = () => webOrigin(selectedGatewayUrl || state.gatewayUrl);
 const VAULT_MEMBER_RE = /^[A-Za-z0-9._@-]{1,128}$/;
 let vaultLocal = null;

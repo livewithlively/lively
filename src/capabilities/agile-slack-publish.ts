@@ -11,7 +11,6 @@ import { agileEnabled } from '../v6/record/enabled.js';
 import { call } from '../v6/record/index.js';
 import { browserRelay, relayKey, isAppPrincipal } from '../browser/relay.js';
 import { slackScrumPageSource, type SlackPageInput } from '../browser/slack-scrum-page.js';
-import { vaultCapabilities } from './vault.js';
 import { scrumMessage, reminderTarget, checkPublishDay, previousBusinessDay, ScrumPublishError, type PublishConfig, type PublishEntry, type ReminderRow, type ScrumMessage } from '../v6/record/scrum-slack-publish.js';
 import { resolveScrumSlackPost, beginScrumSlackPost, saveScrumSlackConfig, scrumSlackPreference, updateScrumSlackPost } from './agile-slack-publish-state.js';
 import { runSlackScrumPost, type SlackPageReply } from './agile-slack-publish-run.js';
@@ -22,8 +21,13 @@ const obj = (v: unknown): ObjectValue => v && typeof v === 'object' && !Array.is
 const configInput = { computer: z.string().trim().min(1).max(100), vault_item: z.string().max(200).nullable().optional(), channel: z.string().regex(/^[CG][A-Z0-9]{6,}$/) };
 const postInput = { day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), dry_run: z.boolean().optional() };
 interface VaultChoice { id: string; title: string; ai: string; hosts: string[]; on_computers?: Array<{ computer: string; connected: boolean }> }
-const listVault = vaultCapabilities.find(c => c.name === 'vault_list')!;
-const fillVault = vaultCapabilities.find(c => c.name === 'browser_fill_secret')!;
+/** 암호 관리 앱의 도구를 이 사람의 이름으로 부른다. */
+async function useVault(tool: 'vault_list' | 'browser_fill_secret', input: ObjectValue, user: LivelyUser): Promise<unknown> {
+  const { registry } = await import('./index.js');   // 등록부가 이 파일을 가져오므로 부를 때 찾는다
+  const cap = registry.get(tool);
+  if (!cap) throw new HttpError(404, '암호 관리 앱이 이 게이트웨이에 없습니다.');
+  return cap.handler(input, user);
+}
 export function assertScrumSlackAccess(user: LivelyUser, write = false): void {
   if (!user.userId || isAppPrincipal(user) || user.toolCeiling) throw new HttpError(403, '본인 계정으로만 슬랙에 올릴 수 있습니다.');
   if (!permits(user, 'memory', { perm: 'session', level: write ? 'write' : 'read' }) || !permits(user, 'memory', { perm: 'content', level: 'read' })) throw new HttpError(403, '스크럼 읽기와 브라우저 사용 권한이 필요합니다.');
@@ -41,7 +45,7 @@ async function ids(user: LivelyUser): Promise<string[]> {
   return out;
 }
 async function vaultChoices(user: LivelyUser): Promise<VaultChoice[]> {
-  const out = obj(await listVault.handler({}, user));
+  const out = obj(await useVault('vault_list', {}, user));
   const items = Array.isArray(out.items) ? out.items.map(obj) : [];
   return items.filter(i => Array.isArray(i.hosts) && i.hosts.some(h => /(^|\.)slack\.com$/i.test(String(h).replace(/^\./, ''))))
     .map(i => ({ id: String(i.id), title: String(i.title), ai: String(i.ai), hosts: i.hosts as string[], ...(Array.isArray(i.on_computers) ? { on_computers: i.on_computers as VaultChoice['on_computers'] } : {}) }));
@@ -89,7 +93,7 @@ async function login(user: LivelyUser, config: PublishConfig, tab: string, item:
   const read = () => sendBrowser(user, config, 'read', { tab, filter: 'interactive', max_nodes: 150 });
   let view = await read(), tree = String(view.tree ?? '');
   const email = fieldRef(tree, /email|이메일|아이디/i);
-  if (email) await fillVault.handler({ item, field: 'username', ref: email, tab, computer: config.computer }, user);
+  if (email) await useVault('browser_fill_secret', { item, field: 'username', ref: email, tab, computer: config.computer }, user);
   view = await read(); tree = String(view.tree ?? '');
   let password = fieldRef(tree, /password|비밀번호|암호/i);
   if (!password) {
@@ -97,7 +101,7 @@ async function login(user: LivelyUser, config: PublishConfig, tab: string, item:
     if (usePassword) { await sendBrowser(user, config, 'act', { action: 'click', ref: usePassword, tab }); await new Promise(r => setTimeout(r, 400)); view = await read(); tree = String(view.tree ?? ''); password = fieldRef(tree, /password|비밀번호|암호/i); }
   }
   if (!password) return false;
-  await fillVault.handler({ item, field: 'password', ref: password, tab, computer: config.computer }, user);
+  await useVault('browser_fill_secret', { item, field: 'password', ref: password, tab, computer: config.computer }, user);
   view = await read(); tree = String(view.tree ?? '');
   const submit = fieldRef(tree, /"(?:Sign in|Log in|로그인|계속)"/i, 'button');
   if (!submit) return false;

@@ -13,34 +13,38 @@ const tmp = mkdtempSync(path.join(tmpdir(), "app-ui-"));
 after(() => rmSync(tmp, { recursive: true, force: true }));
 
 // ── 불러오기 — 앱 모듈과 화면 요소는 흉내, 규칙은 진짜 파일 ──
-const APP = "globalThis.T.from = import.meta.url; await globalThis.T.gate; if (globalThis.T.fail) throw new Error('끊김'); export const mount = (...a) => globalThis.T.mount(...a), titleOf = (r) => '창 ' + r;";
+const APP = "globalThis.T.from = import.meta.url; await globalThis.T.gate; if (globalThis.T.fail) throw new Error('끊김'); export const mount = (...a) => globalThis.T.mount(...a), titleOf = (r) => '창 ' + r, start = () => { globalThis.T.starts++; };";
+const ASKED = "export const mount = () => () => {}, start = () => { globalThis.T.starts++; }, functions = { vaultComputer: async () => ({ ok: true, saves: false }) };";
 const STUB = {
   "./app-kit.js": "",
+  "./app-shell.js": "",
   "./lib/widgets.js": "export const errorNote = (e, lead) => lead + ': ' + e.message;",
   "./v2/welcome-film.js": "export const FILMS = ['영상'], openWelcomeFilm = () => {};",
 };
-async function loader() {   // 부를 때마다 새 모듈(받아 둔 것이 없는 상태)
+async function loader(files = {}) {   // 부를 때마다 새 모듈(받아 둔 것이 없는 상태). files 의 null 은 아직 받을 수 없는 앱
   const { outputFiles } = await build({ entryPoints: [path.join(root, "web/app-ui.ts")], bundle: true, format: "esm", write: false, splitting: false, supported: { "dynamic-import": true },
     plugins: [{ name: "stub", setup(b) {
       b.onResolve({ filter: /./ }, (a) => a.path in STUB ? { path: a.path, namespace: "stub" } : undefined);
       b.onLoad({ filter: /./, namespace: "stub" }, (a) => ({ contents: STUB[a.path] }));
     } }] });
   const dir = mkdtempSync(path.join(tmp, "l-"));
-  mkdirSync(path.join(dir, "apps/learn/ui"), { recursive: true });
+  const put = (id, js) => { mkdirSync(path.join(dir, `apps/${id}/ui`), { recursive: true }); writeFileSync(path.join(dir, `apps/${id}/ui/main.js`), js); };
+  for (const [id, js] of Object.entries({ learn: APP, passwords: ASKED, ...files })) if (js) put(id, js);
   writeFileSync(path.join(dir, "package.json"), '{"type":"module"}');
-  writeFileSync(path.join(dir, "apps/learn/ui/main.js"), APP);
   writeFileSync(path.join(dir, "app-ui.mjs"), outputFiles[0].text);
-  return import(pathToFileURL(path.join(dir, "app-ui.mjs")).href + "?v=abc");
+  return { ...await import(pathToFileURL(path.join(dir, "app-ui.mjs")).href + "?v=abc"), put };
 }
 const rootEl = () => ({ kids: [], get firstChild() { return this.kids[0] ?? null; }, replaceChildren(...k) { this.kids = k; } });
 const at = (route) => ({ route: () => route, classic: false });
-let T, styles;
+let T, styles, focus;
 beforeEach(() => {
-  T = globalThis.T = { gate: Promise.resolve(), fail: false, mounts: [], offs: 0,
+  T = globalThis.T = { gate: Promise.resolve(), fail: false, mounts: [], offs: 0, starts: 0,
     mount(el, lively) { T.shell = lively.shell; T.mounts.push(lively.shell.route()); el.replaceChildren({ app: T.mounts.length }); return () => { T.offs++; }; } };
   styles = [];
   globalThis.requestIdleCallback = (f) => queueMicrotask(f);
-  globalThis.document = { createElement: () => ({ remove() {} }), querySelector: () => ({ before: (l) => { styles.push(l.href); queueMicrotask(l.onload); } }) };
+  focus = [];
+  globalThis.window = { addEventListener: (_n, f) => { focus.push(f); } };
+  globalThis.document = { createElement: () => Object.assign(rootEl(), { style: {}, remove() {} }), querySelector: () => ({ before: (l) => { styles.push(l.href); queueMicrotask(l.onload); } }) };
 });
 
 test("앱을 열면 그 앱의 화면과 스타일을 같은 ?v= 로 받고 지금 주소로 그린다", async () => {
@@ -66,11 +70,13 @@ test("받는 사이 칸이 다른 화면의 것이 됐으면 덮지 않는다", 
 test("이미 서 있으면 두고, 다른 화면이 그 칸을 썼으면 치우고 다시 그린다", async () => {
   const ui = await loader(), el = rootEl();
   const open = () => ui.openAppScreen(el, "learn", at("#/learn"), () => true);
-  await open(); await open();
+  await open();
+  el.kids[0].replaceChildren("앱이 스스로 다시 그린 화면");
+  await open();
   assert.deepEqual([T.mounts.length, T.offs], [1, 0]);
   el.replaceChildren("다른 화면");
   await open();
-  assert.deepEqual([T.mounts.length, T.offs, el.kids], [2, 1, [{ app: 2 }]]);
+  assert.deepEqual([T.mounts.length, T.offs, el.kids[0].kids], [2, 1, [{ app: 2 }]]);
 });
 
 test("받는 사이 같은 앱을 또 열어도 한 번만 그리고, 떠나면 남는 것이 없다", async () => {
@@ -89,7 +95,7 @@ test("앱이 그리다 던지면 그 칸에 까닭을 말하고, 다시 열 수 
   assert.match(String(el.kids[0]), /화면을 불러오지 못했습니다.*그리다 멈춤/);
   T.mount = good;
   await open();
-  assert.deepEqual([T.mounts.length, el.kids], [1, [{ app: 1 }]]);
+  assert.deepEqual([T.mounts.length, el.kids[0].kids], [1, [{ app: 1 }]]);
 });
 
 test("다른 화면으로 가거나 창을 닫으면 한 번 치우고, 같은 앱으로 가면 둔다", async () => {
@@ -126,19 +132,54 @@ test("미리 받아 두면 열 때 더 받지 않고, 받지 못해도 셸로 �
   await ui.warmAppScreens();
   globalThis.document.querySelector = good;
   await ui.warmAppScreens();
-  assert.deepEqual([styles.length, T.mounts.length, redraws], [1, 0, 0]);   // 창 이름을 물은 사람이 없으면 셸을 다시 그리지 않는다
+  assert.deepEqual([styles.length, T.mounts.length, redraws], [2, 0, 0]);   // 창 이름을 물은 사람이 없으면 셸을 다시 그리지 않는다
   await ui.openAppScreen(el, "learn", at("#/learn"), () => true);
-  assert.deepEqual([styles.length, T.mounts.length], [1, 1]);
+  assert.deepEqual([styles.length, T.mounts.length], [2, 1]);
+});
+
+test("화면 없이 도는 일은 셸의 본 창에서만, 앱마다 한 번 시작한다", async () => {
+  const ui = await loader();
+  await ui.openAppScreen(rootEl(), "learn", at("#/learn"), () => true);
+  assert.equal(T.starts, 0);   // 떼어 낸 창 · 옛 화면은 앱을 열기만 한다
+  await ui.warmAppScreens(); await ui.warmAppScreens();
+  assert.equal(T.starts, 2);   // learn · passwords
+});
+
+test("본 창이 앱을 받지 못했으면 그 창에 돌아올 때 다시 받아 시작한다", async () => {
+  const ui = await loader({ learn: null });
+  await ui.warmAppScreens();
+  assert.deepEqual([T.starts, focus.length], [1, 1]);   // 받은 앱(passwords)만 시작했다
+  ui.put("learn", APP);
+  for (const f of focus) f();
+  await ui.openAppScreen(rootEl(), "learn", at("#/learn"), () => true);
+  assert.equal(T.starts, 2);
+});
+
+test("스타일을 받지 못해도 화면 없이 도는 일은 시작하고 셸의 물음에 답한다", async () => {
+  const ui = await loader();
+  globalThis.document.querySelector = () => ({ before: (l) => queueMicrotask(l.onerror) });
+  await ui.warmAppScreens();
+  assert.deepEqual(await ui.askAppUi("vaultComputer"), { ok: true, saves: false });
+  for (let i = 0; i < 1000 && T.starts < 2; i++) await new Promise((ok) => setTimeout(ok, 5));   // 스타일이 먼저 실패하면 코드는 조금 뒤에 온다
+  assert.equal(T.starts, 2);   // learn · passwords
+});
+
+test("셸이 앱에 물으면 아직 받지 않은 앱도 받아서 답을 준다. 답할 것이 없거나 받지 못하면 던진다", async () => {
+  const ui = await loader({ passwords: null });
+  await assert.rejects(ui.askAppUi("vaultComputer"));
+  ui.put("passwords", ASKED);
+  assert.deepEqual(await ui.askAppUi("vaultComputer"), { ok: true, saves: false });
+  await assert.rejects(ui.askAppUi("saveLogin", {}), /답하지 않습니다/);
 });
 
 // ── 빌드 ──
-test("앱 화면은 한 벌로 묶되 함께 쓰는 부품은 셸의 app-kit 을 상대 경로로 부른다", async () => {
+test("앱 화면은 한 벌로 묶되 부품과 셸 기능은 셸의 app-kit · app-shell 을 상대 경로로 부른다", async () => {
   const from = path.join(tmp, "builtin"), out = path.join(tmp, "out");
-  for (const [p, body] of Object.entries({ "a/ui/main.ts": 'import { el } from "@lively/ui";\nimport { x } from "./x.js";\nimport "./a.css";\nexport const mount = () => el(x);\n', "a/ui/x.ts": 'export const x: string = "안녕";\n', "a/ui/a.css": ".a { color: red; }\n",
+  for (const [p, body] of Object.entries({ "a/ui/main.ts": 'import { el } from "@lively/ui";\nimport { api } from "@lively/shell";\nimport { x } from "./x.js";\nimport "./a.css";\nexport const mount = () => el(x, api);\n', "a/ui/x.ts": 'export const x: string = "안녕";\n', "a/ui/a.css": ".a { color: red; }\n",
     "b/ui/main.ts": "export const mount = () => 1;\n", "c/lively-app.json": "{}" })) { mkdirSync(path.dirname(path.join(from, p)), { recursive: true }); writeFileSync(path.join(from, p), body); }
   assert.deepEqual(await buildAppUi(from, out), ["a", "b"]);
   const js = readFileSync(path.join(out, "a/ui/main.js"), "utf8");
-  assert.deepEqual([...js.matchAll(/from "([^"]+)"/g)].map((m) => m[1]), ["../../../app-kit.js"]);   // public/app/apps/a/ui/ → public/app/
+  assert.deepEqual([...js.matchAll(/from "([^"]+)"/g)].map((m) => m[1]).sort(), ["../../../app-kit.js", "../../../app-shell.js"]);   // public/app/apps/a/ui/ → public/app/
   assert.match(js, /안녕/);
   assert.match(readFileSync(path.join(out, "a/ui/main.css"), "utf8"), /color: red/);
   assert.equal(readFileSync(path.join(out, "b/ui/main.css"), "utf8"), "");

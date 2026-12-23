@@ -7,7 +7,7 @@
 //     미분류 지식은 저장 경로(새 지식은 카테고리 필수)를 우회하는 데서만 생긴다 — 노션 같은 «지식 직행» 수집 · 카테고리 삭제 ·
 //     휴지통 복원 · 카테고리 제안 반려.
 //  옛 이름은 「분류기」였고 [카테고리] 탭에 있었다(web/context-classify.ts — 이 파일이 대체). 저장소(org_classifier)·
-//   자동 실행 잡(classify-knowledge-headless)은 그대로다 — 까닭은 src/org/distill/lanes.ts 머리말.
+//   자동 실행 잡(classify-knowledge-headless)은 그대로다 — 까닭은 apps/builtin/distill/server/distill/lanes.ts 머리말.
 //  화면 말: 단위는 늘 «증류기»(자료 쪽과 같다 — «레인» 은 개발·에이전트 말이다), 대상은 «미분류 지식».
 //
 //  ⚠ 쓰기·미리보기는 **/api/ui/org/classifiers*** 로 한다(#4194 적대검증). 배포 중엔 새 화면이 옛 게이트웨이 프로세스와 잠시

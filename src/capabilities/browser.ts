@@ -18,9 +18,7 @@ import { HttpError } from "./rest-util.js";
 import { currentTenant } from "../org/tenant-context.js";
 import { beginHandoffCall } from "../sessions/handoff-wait.js";   // #5999 — 넘김 대기 표시(잎 모듈)
 import { browserRelay, relayKey, BrowserRelayError, NO_HOST_MESSAGE, APP_PRINCIPAL_REFUSAL, isAppPrincipal, type Delivery, type HostSummary } from "../browser/relay.js";
-import { vaultEnabledSafe } from "../vault/enabled.js";
-import { listItems, ownerKeysOf } from "../vault/store.js";
-import { urlAllowed } from "../vault/plan.js";
+import { askApp } from "../apps/builtin-servers.js";
 
 const tabField = z.string().max(16).optional().describe("탭 번호(browser_tabs 가 주는 tab). 생략하면 이 세션이 지금 쓰는 탭");
 /**
@@ -545,21 +543,16 @@ const browserHandoff: Capability = {
 
 /**
  * 암호 관리(#5918) — 사람이 handoff 로 일을 끝냈는데(done) 그 탭 사이트(https)의 로그인이 암호 관리에 없으면, AI 에게 저장을 물어보라고 한 줄 붙인다.
- *  사람이 방금 로그인했다면 다음에 다시 치지 않게 — 값은 사람이 데스크톱 앱 창에 직접 넣는다(vault_save_ask). 꺼진 워크스페이스 · 읽기 실패는 붙이지 않는다.
+ *  사람이 방금 로그인했다면 다음에 다시 치지 않게 — 값은 사람이 데스크톱 앱 창에 직접 넣는다(vault_save_ask). 암호 관리를 쓰지 않는 워크스페이스 · 읽기 실패는 붙이지 않는다.
  */
-export interface SaveHintDeps { enabled: () => Promise<boolean>; hostsOf: (member: string) => Promise<string[][]> }
-const SAVE_HINT_DEPS: SaveHintDeps = {
-  enabled: vaultEnabledSafe,
-  hostsOf: async (member) => (await listItems((await ownerKeysOf(member)).owners)).map((i) => i.hosts),
-};
-export async function saveHintAfterHandoff(out: unknown, user: LivelyUser, deps: SaveHintDeps = SAVE_HINT_DEPS): Promise<string | null> {
+type LoginSavedFor = (q: { member: string; url: string }) => Promise<boolean | null>;
+export async function saveHintAfterHandoff(out: unknown, user: LivelyUser, savedFor: LoginSavedFor = (q) => askApp("loginSavedFor", q)): Promise<string | null> {
   const o = out as { done?: unknown; url?: unknown } | null;
   if (!o || o.done !== true || typeof o.url !== "string" || !user?.userId) return null;
   try {
     const u = new URL(o.url);
     if (u.protocol !== "https:" || u.port !== "") return null;
-    if (!(await deps.enabled())) return null;
-    if ((await deps.hostsOf(user.userId)).some((hosts) => urlAllowed(u.href, hosts))) return null;
+    if ((await savedFor({ member: user.userId, url: u.href })) !== false) return null;
     return `이 사이트(${u.hostname})의 로그인이 암호 관리에 없습니다 — 사람이 방금 로그인했다면, 다음에 다시 치지 않게 vault_save_ask 로 저장할지 물어보세요(사람이 데스크톱 앱 창에 직접 넣습니다 · 값은 AI 와 서버에 오지 않습니다). 사람이 원하지 않으면 묻지 마세요.`;
   } catch { return null; }
 }

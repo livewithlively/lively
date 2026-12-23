@@ -1,5 +1,5 @@
 // #6211 — 데스크톱 앱이 여러 컴퓨터에 켜져 있을 때: 화면이 «어느 컴퓨터인지» 를 알리는 판정(web/v2/browser-computer.ts)과,
-//  암호 관리에서 «이 컴퓨터에 저장해 둔 로그인 중 서버 목록에 올릴 것»(web/lib/vault-sync-plan.ts), 그리고 그 둘의 화면 배선.
+//  암호 관리에서 «이 컴퓨터에 저장해 둔 로그인 중 서버 목록에 올릴 것»(apps/builtin/passwords/ui/sync-plan.ts), 그리고 그 둘의 화면 배선.
 //  상민 2026-12-14 «데스크탑 앱 2개이상 붙어있을때 웹브라우저가 자동으로 가장 마지막 세션 붙은 노드로 라우팅» ·
 //   «맥미니에서 비밀번호 몇 개 자동으로 넣기로 저장해놨는데 하나도 안뜬다».
 //
@@ -27,6 +27,8 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { inspect, isDeepStrictEqual } from "node:util";
+import { transform } from "esbuild";
+import { loadAppModule } from "./app-ui-load.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const read = (p) => { try { return readFileSync(join(root, p), "utf8"); } catch { return ""; } };
@@ -38,9 +40,9 @@ const eq = (got, want, name) => ok(isDeepStrictEqual(got, want), name, got);
 const load = async (p) => { try { return await import(pathToFileURL(join(root, p)).href); } catch (e) { return { __err: String(e && e.message) }; } };
 
 const C = await load("public/app/v2/browser-computer.js");
-const P = await load("public/app/lib/vault-sync-plan.js");
+const P = await loadAppModule("apps/builtin/passwords/ui/sync-plan.ts");
 ok(typeof C.computerIdFrom === "function", "B0 컴퓨터 표시 판정이 잎 모듈(v2/browser-computer.ts)에 있고 빌드 산출물로 불린다", C.__err);
-ok(typeof P.toUpload === "function", "V0 올릴 것 판정이 잎 모듈(lib/vault-sync-plan.ts)에 있다", P.__err);
+ok(typeof P.toUpload === "function", "V0 올릴 것 판정이 잎 모듈(sync-plan.ts)에 있다");
 
 if (typeof C.computerIdFrom === "function") {
   const fresh = () => "cfreshfreshfresh01";
@@ -82,7 +84,7 @@ if (typeof P.toUpload === "function") {
 }
 
 if (typeof P.friendlyVaultError === "function") {
-  const serverGate = read("src/vault/gate.ts");
+  const serverGate = read("apps/builtin/passwords/server/gate.ts");
   const human = /export const HUMAN_ONLY =\s*"([^"]+)"/.exec(serverGate)?.[1] ?? "";
   const reg = /export const REGISTER_NEEDS_SESSION =\s*"([^"]+)"/.exec(serverGate)?.[1] ?? "";
   ok(!!human && !!reg, "T1 전제 — 서버 문구 둘을 서버 소스에서 읽었다", { human, reg });
@@ -98,26 +100,68 @@ ok(/'\/api\/ui\/browser\/host\/stream' \+ q\)/.test(host) && /\+ computerQuery\(
 ok(/host\/state', \{[^}]*computer: computerReport\(computer\)/.test(host), "W1 ★ 상태 보고에 컴퓨터 표시를 싣는다");
 ok(/allTabs\(\)\.filter\(\(t\) => t\.url && !isBlankUrl\(t\.url\)\)\.map\(\(t\) => sessionOfKey\(t\.key\)\)/.test(host), "W1 ★ 페이지가 열린 탭의 세션만 알린다(빈 탭이 첫 명령을 끌어오지 않게)");
 ok(/computer\.id = loadComputerId\(\);/.test(host) && /localStorage\.setItem\(COMPUTER_STORE_KEY/.test(host), "W1 컴퓨터 id 를 앱 저장소에 둔다(다시 실어도 같다)");
-const auto = code(read("web/v2/vault-autosave.ts"));
+const auto = code(read("apps/builtin/passwords/ui/autosave.ts"));
 ok(!/registerLocalMeta\([^)]*\)\.catch\(\(\) => undefined\)/.test(auto), "W2 ★ 저장 메타 올리기의 실패를 삼키지 않는다");
 ok(/\.catch\(\(\) => \{ void listThisComputer\(p\.meta\.member, true\); \}\)/.test(auto), "W2 ★ 막히면 이 컴퓨터를 연결해 다시 올린다");
 ok(/if \(c\.on\) void listThisComputer\(c\.member, false\);/.test(auto), "W2 ★ 켜질 때 한 번 이 컴퓨터의 로그인을 올린다");
 ok(/toast\(`이 컴퓨터에 저장한 로그인이 \[암호 관리\] 목록에 올라가지 못했습니다/.test(auto), "W2 못 올렸으면 사람에게 알린다");
-const pw = code(read("web/v2/passwords.ts"));
+const pw = code(read("apps/builtin/passwords/ui/app.ts"));
 const syncFn = /async function syncLocal\([\s\S]*?\n\}/.exec(pw)?.[0] ?? "";
 ok(!/if \(!v\?\.local \|\| !st\.this_device\) return;/.test(syncFn) && /if \(!st\.this_device\) \{\s*const r = await syncThisComputer\(st\.me, st\)/.test(syncFn), "W3 ★ 연결 전 컴퓨터에서도 이 컴퓨터의 로그인을 맞춘다");
 const pwRender = /export async function renderPasswords\([\s\S]*?\n\}/.exec(pw)?.[0] ?? "";
 //  #6238 — 안내는 앱에 [계정으로 로그인] 다리가 있는지에 따라 갈린다(그 판정은 scripts/desktop-login-return.test.mjs). 실패할 연결 단추를 숨기는 것은 그대로다.
 ok(/const said = friendlyVaultError\(errMsg\(e\), !!bridge\);/.test(pwRender) && /vaultBridge\(\) && !tokenOnly \? registerButton\(/.test(pwRender), "T2 ★ 토큰 로그인 앱에는 실패할 연결 단추 대신 할 일을 보인다");
-const vsync = code(read("web/v2/vault-sync.ts"));
+const vsync = code(read("apps/builtin/passwords/ui/sync.ts"));
 ok(/catch \(e\) \{ throw new Error\(friendlyVaultError\(/.test(vsync) && /state: \(\) => vapi\('\/api\/ui\/vault\/state'\)\.catch\(\(e: unknown\) => \{ throw new Error\(friendlyVaultError\(/.test(vsync), "T2 ★ 연결 · 목록 받기의 거절도 같은 말로 바꾼다");
 const save = /async function opSaveLogin\([\s\S]*?\n\}/.exec(host)?.[0] ?? "";
-const atSave = save.indexOf("await v.save(");
-const atConnect = save.indexOf("await connectThisComputer(");
-const atSavedCheck = save.indexOf("if (r?.outcome !== 'saved'");
-ok(atSave > 0 && atConnect > atSave && atConnect > atSavedCheck && atSavedCheck > atSave, "W4 ★ 연결은 사람이 [저장]한 뒤에만(저장 창 앞에서 연결하지 않는다)", { atSave, atSavedCheck, atConnect });
-ok(save.split("connectThisComputer(").length === 2, "W4 연결을 부르는 자리는 하나뿐이다", save.split("connectThisComputer(").length - 1);
-ok(/if \(!connected\) \{\s*try \{ await connectThisComputer\(/.test(save), "W4 이미 연결된 컴퓨터면 연결하지 않는다");
+{
+  //  셸 쪽 절반 — 이 함수가 부르는 것만 흉내 내어 실제로 돌린다.
+  const log = [], tab = { key: "s1", url: "https://github.com/login", view: { getWebContentsId: () => 7 } };
+  const env = { SESSIONLESS: "", SAVE_DECLINE_HOLD_MS: 600_000, saveDeclinedAt: new Map(), pickTab: () => tab, markAi() {}, reveal() {}, tabNoOfKey: () => 1,
+    notifyHuman: () => log.push("notify"), askAppUi: async (name, a) => { log.push(name + (a ? ` ${a.id} ${a.connected}` : "")); return env[name](); } };
+  const opSaveLogin = new Function(...Object.keys(env), (await transform(save, { loader: "ts" })).code + "\nreturn opSaveLogin;")(...Object.values(env));
+  const ask = async (computer, login, keys = ["k1"]) => { log.length = 0; Object.assign(env, { vaultComputer: computer, saveLogin: login }); return opSaveLogin("s1", { keys, member: "me" }); };
+  const me = async () => ({ ok: true, saves: true, key_id: "k1" }), cut = async () => { throw new Error("끊김"); };
+  eq([await ask(me, async () => ({ outcome: "saved", meta: 1 })), [...log]], [{ outcome: "saved", meta: 1, tab: 1 }, ["vaultComputer", "notify", "saveLogin 7 true"]], "W4 ★ 사람에게 알린 뒤 저장을 앱에 맡기고, 저장했으면 탭 번호를 붙인다");
+  await ask(me, async () => ({ outcome: "failed" }), []);
+  ok(log.includes("saveLogin 7 false"), "W4 연결 전인 컴퓨터라고 알린다", [...log]);
+  const lost = await ask(cut);
+  ok(lost.outcome === "failed" && /불러오지 못했습니다.*끊김/.test(lost.reason) && !log.includes("notify"), "W4 앱을 받지 못하면 사람을 부르지 않고 실패라고 한다", lost);
+  eq(await ask(me, cut), { outcome: "failed", reason: "끊김" }, "W4 저장이 던지면 그 까닭으로 실패라고 한다");
+  eq((await ask(async () => ({ ok: true, saves: false }))).outcome, "refused", "W4 저장 창이 없는 구 앱이면 거절한다");
+  eq(await ask(me, async () => ({ outcome: "declined" })), { outcome: "declined" }, "W4 사람이 저장하지 않았다");
+  eq([(await ask(me)).outcome, [...log]], ["declined", ["vaultComputer"]], "W4 ★ 방금 저장하지 않은 사이트는 다시 묻지 않는다");
+}
+ok(/vault = await askAppUi\('vaultComputer'\)/.test(host) && /mergeComputer\(computer, \{ node, vault \}\)/.test(host), "W4 이 컴퓨터의 열쇠 번호도 앱에 묻는다");
+{
+  const log = [];
+  globalThis.W4 = { toast: (m) => log.push("toast " + m), api: async (p, o) => { log.push(`${o?.method ?? "GET"} ${p}`); if (globalThis.W4.refuse === p) throw new Error("서버가 거절했다"); return {}; } };
+  const S = await loadAppModule("apps/builtin/passwords/ui/save-login.ts", {
+    "@lively/ui": "export const toast = (...a) => W4.toast(...a), el = () => null;",
+    "@lively/shell": "export const api = (...a) => W4.api(...a), currentWorkspace = () => 'w';",
+  });
+  const desktop = (answer) => ({ browserVault: {
+    identity: async () => ({ ok: true, key_id: "k1", label: "맥", enc_pub: "e", sign_pub: "s" }),
+    sign: async (a) => { if (a.kind === "register") log.push("sign register"); return { ok: true, sig: "sig", key_id: "k1" }; },
+    save: async (a) => { log.push(`save ${a.ws}`); return answer; },
+  } });
+  const run = async (answer, connected, refuse) => { log.length = 0; globalThis.W4.refuse = refuse; globalThis.window = { livelyDesktop: answer && desktop(answer) }; return S.saveLogin({ id: 1, member: "me", title: "", message: "", connected }); };
+  const meta = { id: "vi_a" }, saved = { outcome: "saved", meta, sig: "ms", label: "맥" };
+  const DEV = "POST /api/ui/vault/devices", PUT = "POST /api/ui/vault/local-items";
+  eq([await run({ outcome: "declined" }, false), [...log]], [{ outcome: "declined", reason: null }, ["save w"]], "W4 ★ 사람이 저장하지 않으면 연결하지 않는다");
+  eq([await run(saved, false), log.slice(0, 4)], [{ outcome: "saved", meta, sig: "ms", label: "맥" }, ["save w", "sign register", DEV, PUT]], "W4 ★ 연결은 사람이 [저장]한 뒤에 하고, 그다음 목록에 올린다");
+  await run(saved, true);
+  ok(!log.includes(DEV) && log.includes(PUT), "W4 이미 연결된 컴퓨터면 연결하지 않는다", [...log]);
+  const failed = await run(saved, false, "/api/ui/vault/devices");
+  ok(failed.outcome === "failed" && /연결하지 못해/.test(failed.reason) && !log.includes(PUT) && log.some((l) => /^toast .*목록에는 올리지 못했습니다/.test(l)), "W4 연결이 거절되면 올리지 않고 사람과 AI 에게 까닭을 말한다", { failed, log });
+  eq((await run({ outcome: "refused", reason: "다른 창이 떠 있다" }, true)), { outcome: "refused", reason: "다른 창이 떠 있다" }, "W4 앱이 거절하면 그 까닭을 그대로 준다");
+  eq(await S.vaultComputer(), { ok: true, key_id: "k1", label: "맥", error: undefined, saves: true }, "W4 이 컴퓨터의 열쇠 번호와 저장 창이 있는지를 답한다");
+  delete globalThis.window.livelyDesktop.browserVault.save;
+  eq((await S.vaultComputer()).saves, false, "W4 저장 창이 없는 구 앱");
+  globalThis.window = {};
+  eq(await S.vaultComputer(), null, "W4 데스크톱 앱이 아니면 null");
+  delete globalThis.window;
+}
 
 //  ── S. 맞추기 흐름(syncWith — 가짜 다리) ──
 if (typeof P.syncWith === "function") {

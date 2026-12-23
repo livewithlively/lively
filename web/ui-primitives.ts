@@ -1,9 +1,11 @@
 // ui-primitives.ts — 앱 전역 UI 프리미티브(#1313 R27). admin.ts(관리탭)·learn.ts(사용 가이드)에
-//  홈스테드돼 있던 셸 조각들을 **verbatim 으로** 꺼내 한 곳에 모았다. 도메인 로직 0, 의존은 core.js 뿐.
+//  홈스테드돼 있던 셸 조각들을 **verbatim 으로** 꺼내 한 곳에 모았다. 도메인 로직 0, 의존은 lib/ 뿐.
 //  왜: 이 조각들은 관리·가이드 화면의 것이 아니라 **앱 전역의 것**인데 두 페이지 파일이 소유하고 있어서
 //   29개 파일이 페이지 모듈을 역방향으로 import 했고, admin↔learn 상호 import(순환)까지 만들었다.
 //  계약: admin.ts·learn.ts 가 이 심볼들을 **그대로 재수출**한다 — 기존 호출부의 import 문은 무변경.
-import { closeOverlay, el, openOverlay, uiText } from './core.js';
+import { el } from './lib/dom.js';
+import { closeOverlay, openOverlay } from './lib/overlay.js';
+import { uiText } from './lib/uitext.js';
 
 // ── 필드(라벨 + 컨트롤) ──
 export function field(label, control) {

@@ -29,7 +29,9 @@ import { requireNeed, type LivelyUser } from "../context.js";
 import { SCOPES, type Scope } from "../auth/scopes.js";
 import { permits, ROLE_GRANTS, type Grants } from "../auth/permissions.js";
 import { itemsPool } from "../db/client.js";
+import { joinAppTools } from "../apps/builtin-tools.js";
 
+await joinAppTools();   // 기본 앱의 도구까지(#6759)
 const caps: Capability[] = [...registry.values()];
 const scoped = caps.filter((c) => c.scope !== null);
 const loginOnly = caps.filter((c) => c.scope === null);

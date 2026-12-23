@@ -66,6 +66,17 @@ test("암호 관리 기본 제공", async (t) => {
       await boot();
       assert.equal(await inWorkspace(fresh, canInstall), false);
     });
+    await t.test("스위치를 켠 자리에서는 이 앱만 깐다", async () => {
+      const { livelyFor } = await import("../../dist/apps/builtin-servers.js");
+      const { installBuiltin } = await livelyFor(VAULT_APP_ID);
+      await inWorkspace(enabled, async () => {
+        const apps = async () => (await itemsPool.query(`SELECT id FROM org_app WHERE tenant_id = $1 ORDER BY id`, [enabled])).rows.map((r) => r.id);
+        assert.deepEqual(await apps(), []);
+        assert.equal(await installBuiltin(VAULT_APP_ID), "installed");
+        assert.deepEqual(await apps(), [VAULT_APP_ID]);
+        assert.equal(await installBuiltin(VAULT_APP_ID), "unchanged");
+      });
+    });
   } finally {
     try {
       await endPool?.();

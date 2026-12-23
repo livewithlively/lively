@@ -14,6 +14,7 @@ import {
 import { APP_REGISTRATIONS, registrationMarkdown } from "../connect-registration.js";
 import { DEFAULT_SKILLS } from "./default-content.js";
 import { assetContentHash } from "../store/harness-assets.js";
+import { joinAppTools } from "../../apps/builtin-tools.js";
 import { registry } from "../../capabilities/index.js";
 import { CAPTURE_TARGET_NAMES } from "../../capabilities/browser-capture.js";
 
@@ -21,6 +22,7 @@ import { CAPTURE_TARGET_NAMES } from "../../capabilities/browser-capture.js";
 const REPO_ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 const SRC_DIR = path.join(REPO_ROOT, "src", "org", "delivery", "connect-skills");
 
+await joinAppTools();   // 기본 앱의 도구까지(#6759)
 let pass = 0;
 const ok = (name: string) => { pass++; console.log(`ok  ${name}`); };
 

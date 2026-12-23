@@ -8,6 +8,7 @@
 //   ① 순환 0 — ALLOWED_CYCLES(알려진 잔존, 소관 항목 명시)에 없는 새 elementary cycle 발견 시 실패.
 //   ② 금지 엣지 — FORBIDDEN 선언(from→to 프리픽스 + 예외 목록) 위반 시 실패.
 //   ④ 앱 경계 — 앱은 자기 폴더 밖의 코드를 실행 때 가져오지 않고, 코어도 앱 코드를 가져오지 않는다(타입은 된다).
+//      앱이 만든 표는 그 앱의 SQL 만 읽고 쓴다.
 //   ③ 파일 크기 — 500줄 초과 파일이 KNOWN_BIG(로드맵 해체 대상) 밖에서 새로 생기면 **경고**(실패 아님).
 //
 //  실행: node scripts/check-imports.mjs  (러너 편입: scripts/check-imports.test.mjs 래퍼 — CI 자동 게이트)
@@ -181,13 +182,13 @@ const FORBIDDEN = [
 
 // ── 앱 경계(#6759) ──
 /** 아직 코드가 앱 폴더로 오지 않은 기본 앱. 옮기면 지운다 — 새 앱은 여기에 적지 않고 처음부터 앱 폴더에 만든다. */
-const APPS_NOT_MOVED = new Set(["agent-record", "agile", "ai-session", "archive", "browser", "builder", "connect", "passwords", "sources", "taxonomy", "trash"]);
+const APPS_NOT_MOVED = new Set(["agent-record", "agile", "ai-session", "archive", "browser", "builder", "connect", "sources", "taxonomy", "trash"]);
 /** 코드 입구 없이 화면 파일(ui/index.html)만으로 도는 앱 — 코어에 남은 코드가 없다. */
 const APPS_PAGE_ONLY = new Set(["deck-edit"]);
 /** 빌드된 앱을 불러오는 파일. 게이트웨이에 하나, 화면에 하나다. */
 const SERVER_LOADER = "src/apps/builtin-servers.ts", UI_LOADER = "web/app-ui.ts";
 const BUILT_APPS_RE = /["'`](?:[^"'`\s]*\/)?builtin-apps["'`/]/;
-const BUILT_UI_RE = /["'`]\.{1,2}\/(?:[^"'`\s]*\/)?apps\/[^"'`\s]+\/ui\//;
+const BUILT_UI_RE = /["'`](?:\.{1,2}\/(?:[^"'`\s]*\/)?|\/(?:[^"'`\s]*\/)?app\/)apps\/[^"'`\s]+\/ui\//;
 
 // db/client 는 pg 외 우리 모듈 import 0 (R10 leaf 계약)
 const LEAF_FILES = ["src/db/client.ts", "src/http-error.ts"];
@@ -321,6 +322,14 @@ for (const leaf of LEAF_FILES) {
 {
   /** 실행 때 가져오는 것 전부 — 정적 + 글자로 적은 import(). */
   const runtimeSpecs = (src) => [...staticSpecs(src), ...[...src.matchAll(/(?<!\btypeof\s+)\bimport\(\s*["'`]([^"'`]+)["'`](?!\s*\)\s*\.\s*[A-Z])/g)].map((m) => m[1])];
+  /** SQL 을 찾을 글 — 주석과 가져오기 줄은 뺀다. */
+  const sqlText = (src) => src.replace(/(^|\s)\/\*[\s\S]*?\*\/|(^|\s)\/\/.*|^\s*(?:import|export|\})[^;`]*?\bfrom\s*["'][^"']*["']/gm, " ");
+  /** 표 → 주인 앱. 표를 만드는 문장이 서버 코드에 있는 앱이 주인이다. */
+  const tables = new Map();
+  for (const f of files) {
+    const id = /^apps\/builtin\/([^/]+)\/server\//.exec(rel(f))?.[1];
+    if (id && !/\.test\.ts$/.test(f)) for (const m of sqlText(fs.readFileSync(f, "utf8")).matchAll(/\bcreate\s+(?:unlogged\s+)?table\s+(?:if\s+not\s+exists\s+)?(?:"?public"?\.)?"?(\w+)/gi)) tables.set(m[1].toLowerCase(), id);
+  }
   for (const f of files) {
     const from = rel(f);
     if (/\.test\.ts$/.test(from)) continue;
@@ -332,10 +341,14 @@ for (const leaf of LEAF_FILES) {
       const to = rel(path.resolve(path.dirname(f), s));
       if (own ? !to.startsWith(own) : to.startsWith("apps/")) problems.push(`앱 경계 [${own ? "앱은 자기 폴더의 코드만 가져온다 — 코어 기능은 lively 손잡이로" : "코어는 앱 코드를 가져오지 않는다 — 등록부로 부른다"}]: ${from} -> ${to}`);
     }
+    for (const [, t] of sqlText(src).matchAll(/\b(?:from|join|into|update|table|references|copy|on|(?:truncate|lock)(?:\s+table)?)\s+(?:only\s+)?(?:if\s+(?:not\s+)?exists\s+)?(?:"?public"?\.)?"?(\w+)/gi)) {
+      const id = tables.get(t.toLowerCase());
+      if (id && !from.startsWith(`apps/builtin/${id}/`)) problems.push(`앱 경계 [앱 ${id} 의 표 ${t} 은(는) 그 앱만 읽고 쓴다 — 앱의 기능으로 부른다]: ${from}`);
+    }
     if (!own && ((BUILT_APPS_RE.test(src) && from !== SERVER_LOADER) || (BUILT_UI_RE.test(src) && from !== UI_LOADER))) problems.push(`앱 경계 [빌드된 앱을 불러오는 파일은 ${SERVER_LOADER}, ${UI_LOADER} 뿐이다]: ${from}`);
   }
   const builtin = path.join(REPO, "apps", "builtin");
-  const uiLoader = path.join(REPO, UI_LOADER), screens = fileSet.has(uiLoader) ? [...(/\bconst SCREENS = \[([^\]]*)\]/.exec(fs.readFileSync(uiLoader, "utf8"))?.[1] ?? "").matchAll(/['"]([^'"]+)['"]/g)].map((m) => m[1]) : [];
+  const uiLoader = path.join(REPO, UI_LOADER), screens = fileSet.has(uiLoader) ? [...(/\bconst SCREENS = \[([^\]]*)\]/.exec(fs.readFileSync(uiLoader, "utf8"))?.[1] ?? "").replace(/\/\/.*|\/\*[\s\S]*?\*\//g, "").matchAll(/['"]([^'"]+)['"]/g)].map((m) => m[1]) : [];
   for (const id of screens) if (!fs.existsSync(path.join(builtin, id, "ui/main.ts"))) problems.push(`${UI_LOADER} 의 SCREENS 에 화면이 없는 앱이 있다: ${id}`);
   for (const id of fs.readdirSync(builtin)) {
     const hasUi = fs.existsSync(path.join(builtin, id, "ui/main.ts")), moved = hasUi || fs.existsSync(path.join(builtin, id, "server/index.ts"));

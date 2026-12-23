@@ -15,6 +15,9 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { z } from "zod";
 import { zodToJsonSchema } from "zod-to-json-schema";
 import { registry, capMutates } from "./index.js";
+import { joinAppTools } from "../apps/builtin-tools.js";
+
+await joinAppTools();   // 기본 앱의 도구까지(#6759)
 
 // dist/capabilities/ → 레포루트/src/capabilities/ (cwd 무관)
 const SNAP_URL = new URL("../../src/capabilities/surface-snapshot.json", import.meta.url);

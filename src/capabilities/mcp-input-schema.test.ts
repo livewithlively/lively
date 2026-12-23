@@ -65,6 +65,7 @@ import assert from "node:assert/strict";
 import { z } from "zod";
 import { registry, toInputSchema } from "./index.js";
 import type { Capability, RestMount } from "./types.js";
+import { joinAppTools } from "../apps/builtin-tools.js";
 import { SOFT_CAPS, HARD_CAP_OK, HEAVY_PAYLOAD_CHARS } from "./soft-cap.js";
 
 /** 소스 위생 — 주석은 항상 제거(문자열 안의 '//' 는 보존해야 하므로 문자열 인식이 필요).
@@ -349,6 +350,7 @@ export function checkCapability(
 }
 
 // ── 본 검사 — 레지스트리(= MCP 어댑터가 실제로 등록하는 그 객체들)를 그대로 순회 ──
+await joinAppTools();   // 기본 앱의 도구까지(#6759)
 const offenders: string[] = [];
 for (const cap of registry.values()) offenders.push(...checkCapability(cap));
 offenders.push(...declaredToolDrift([...registry.values()].map((c) => c.name)));
