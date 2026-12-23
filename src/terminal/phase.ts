@@ -2,6 +2,7 @@
 //  두 출처가 있다: ① 하네스 훅 보고(#1221, @box_state — 주신호) ② 화면 스크래핑(스피너·capture-pane — 레거시 폴백).
 //  우선순위는 resolveAgentPhase(순수 함수)가 표로 못박는다. 활동 시각 기록(markSessionActive)도 여기(보고 수신자).
 import type { ScreenState, ScreenRun } from "./harness-io/adapter.js";   // #4135 — 화면 판정은 하네스가 답한다(타입만: 순환 방지)
+import { askOnScreen, type AskRule } from "./harness-io/term-ui.js";   // #6787 — 잎 모듈(이 파일을 물지 않는다)
 import { touchSessionBusy } from "../sessions/session-state.js"; // #1059 E — 세션 desired-state DB 미러(재부팅 복원)
 import { tmux, tmuxQuiet, getOpt, setLastBusy, tmuxViaRelay } from "./tmux-exec.js";
 import { tenantSlug } from "./catalog.js";
@@ -112,15 +113,18 @@ export function detectRun(pane: string, run?: ((tail: string[]) => ScreenRun | n
   const lines = pane.split("\n").map((l) => l.trimEnd()).filter((l) => l.trim() !== "");
   return run(lines.slice(-RUN_TAIL_LINES));
 }
-type ScreenIo = { screen: ((tail: string[]) => ScreenState | null) | null; run: ((tail: string[]) => ScreenRun | null) | null };
+type ScreenIo = { screen: ((tail: string[]) => ScreenState | null) | null; run: ((tail: string[]) => ScreenRun | null) | null; term?: { ask: AskRule | null } };
 /**
  * 한 화면에서 두 판정(확인 필요 · 실행 상태)을 낸다(순수). **사람이 답할 화면이면 실행 상태를 내지 않는다** — 두 판정기는 같은
  *  화면을 따로 읽으므로(detectAwaiting · 하네스 run) 둘 다 참일 수 있고, 그대로 두면 한 행이 «확인 필요» 이면서 «작업 중» ·
  *  마지막 작업 시각 갱신 · 회수 무상한 보호까지 받는다(격리 리뷰 지적). 답을 기다리는 세션은 일하는 중이 아니다.
+ *  · answered(#6787) — 묻는 창이 **없다고 화면이 확실히 말한다**(입력칸이 돌아왔다). waiting 의 반대가 아니다: 모르는 화면은 둘 다 거짓이다.
+ *    낡은 waiting 보고를 누르는 유일한 재료라(resolveAgentPhase 1번) 맨 아래 몇 줄의 양성 증거만 받는다.
  */
-export function readScreen(pane: string, io?: ScreenIo | null): { waiting: boolean; run: ScreenRun | null } {
+export function readScreen(pane: string, io?: ScreenIo | null): { waiting: boolean; run: ScreenRun | null; answered: boolean } {
   const waiting = detectAwaiting(pane, io?.screen);
-  return { waiting, run: waiting ? null : detectRun(pane, io?.run) };
+  const answered = !waiting && askOnScreen(pane.split("\n"), io?.term?.ask) === "none";
+  return { waiting, run: waiting ? null : detectRun(pane, io?.run), answered };
 }
 type PaneResult = ReturnType<typeof readScreen>;
 
@@ -147,7 +151,7 @@ export function createPaneReader(capture: (id: string) => Promise<string>, limit
       const at = now();
       let result: PaneResult;
       try { result = readScreen(await capture(id), io); }
-      catch { failed++; result = { waiting: false, run: null }; }  // 종전 실패 처리 유지
+      catch { failed++; result = { waiting: false, run: null, answered: false }; }  // 종전 실패 처리 유지 · 못 읽은 화면은 «답했다» 의 증거가 아니다
       // 판정만 기억한다. 오래된 세션이 계속 쌓이지 않게 생성 순서대로 제한한다.
       cache.delete(key);
       if (cache.size >= 4096) cache.delete(cache.keys().next().value!);
@@ -222,13 +226,19 @@ export function screenRunEffects(run: ScreenRun | null, appServer: boolean): { t
  *                바로 위에 있을 수 있고, 입력창에 글자가 있으면 스피너 · 푸터 안내도 없어(claude.ts) 그 화면만으론 도는 턴과 못 가른다.
  *                도는 턴은 그 시간 안에 줄을 그려 «Interrupted» 를 밀어 올리고, 훅이 걸린 도구를 쓰면 보고도 새로 온다.
  *                틀리는 방향을 고른 것이다: 끊은 세션의 점이 몇 초 더 깜빡이는 쪽 ↔ 도는 세션이 «대기» 로 보이는 쪽.
- *  · none    — 꺼진 세션 · 스피너가 도는 세션 · waiting 보고(대화상자다 — 보고가 화면보다 단단하다).
+ *  · answered — 신선한 waiting 보고가 있다: **«사람이 이미 답했나» 를** 읽는다(#6787). 종전엔 «보고가 화면보다 단단하다» 며 안 읽었다. 그런데
+ *              답을 고른 순간엔 훅이 안 뜬다 — 다음 보고는 그 도구가 **끝나야**(PostToolUse) 오고, 훅이 안 걸린 도구(윈도의 PowerShell ·
+ *              WebFetch · 질문 창)였거나 거절했으면 턴이 끝날 때까지 안 온다. 그동안 답한 세션이 최대 10분을 «확인 필요» 로 섰다
+ *              (원준 2026-12-23 «고르고 나서 다른 데 있다가 와도 주황불이 기준 없이 계속»). 화면은 그 답을 1초 안에 안다.
+ *              ⚠ 보고 직후(WAITING_SETTLE_SEC 안)는 안 읽는다 — codex 의 PermissionRequest 훅은 창을 그리기 **전에** 뜬다.
+ *  · none    — 꺼진 세션 · 스피너가 도는 세션 · 방금 온 busy · waiting 보고.
  */
 export const STOPPED_SETTLE_SEC = 20;
-export function screenReadPlan(i: { offline: boolean; spinning: boolean; reported: { phase: ReportedPhase; at: number } | null; nowSec: number }): "full" | "stopped" | "none" {
+export const WAITING_SETTLE_SEC = 5;
+export function screenReadPlan(i: { offline: boolean; spinning: boolean; reported: { phase: ReportedPhase; at: number } | null; nowSec: number }): "full" | "stopped" | "answered" | "none" {
   if (i.offline || i.spinning) return "none";
   const fresh = isPhaseFresh(i.reported, i.nowSec) ? i.reported : null;
-  if (fresh?.phase === "waiting") return "none";
+  if (fresh?.phase === "waiting") return i.nowSec - fresh.at >= WAITING_SETTLE_SEC ? "answered" : "none";
   if (fresh?.phase === "busy") return i.nowSec - fresh.at >= STOPPED_SETTLE_SEC ? "stopped" : "none";
   return "full";
 }
@@ -351,12 +361,15 @@ export function harnessReportsBusy(i: {
 //  6) idle.
 //  ⚠ #3870 화면이 «사람이 턴을 끊었다» 고 말하면(하네스 run = stopped) **2번의 busy 보고를 버린다** — 끊긴 턴엔 Stop 훅이 안 떠서
 //     그 보고는 끝난 턴의 것이다. waiting 보고(1)와 스피너(3)는 그대로다(끊은 뒤에 실제로 벌어진 일일 수 있다).
+//  ⚠ #6787 화면이 «묻는 창이 없다 — 입력칸이 돌아왔다» 고 확실히 말하면(answered) **1번의 waiting 보고를 버린다** — 답을 고른 순간엔 훅이
+//     안 떠서 그 보고는 이미 답한 질문의 것이다. 모르는 화면(answered 거짓)에선 종전대로 보고를 믿는다. 버린 뒤는 아래 순서 그대로다:
+//     턴이 돌고 있으면 5번이 «작업 중», 거절해서 멈췄으면 6번 idle.
 export function resolveAgentPhase(i: {
   reported: { phase: ReportedPhase; at: number } | null; nowSec: number; spinning: boolean; scrapedWaiting: boolean;
-  scrapedTurn?: boolean; scrapedStopped?: boolean;
+  scrapedTurn?: boolean; scrapedStopped?: boolean; scrapedAnswered?: boolean;
 }): ReportedPhase {
   const fresh = isPhaseFresh(i.reported, i.nowSec) ? i.reported : null;
-  if (fresh?.phase === "waiting") return "waiting";
+  if (fresh?.phase === "waiting" && !i.scrapedAnswered) return "waiting";
   if (fresh?.phase === "busy" && !i.scrapedStopped) return "busy";
   if (i.spinning) return "busy";
   if (i.scrapedWaiting) return "waiting";

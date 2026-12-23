@@ -57,6 +57,16 @@
             "timeout": 5
           }
         ]
+      },
+      {
+        "matcher": "PowerShell|AskUserQuestion|ExitPlanMode|WebFetch",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/work-flag.mjs\"",
+            "timeout": 5
+          }
+        ]
       }
     ],
     "UserPromptSubmit": [

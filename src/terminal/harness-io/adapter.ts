@@ -65,7 +65,7 @@ export type ScreenRun = "turn" | "background" | "stopped";
 
 //  ⚠ 화면 사실(TermUi)의 정의는 잎 모듈 term-ui.ts 에 있다 — 어댑터들이 그 값을 쓰는데 여기서 정의하면 순환이 된다.
 //   쓰는 쪽은 종전대로 adapter.js 한 곳만 보면 되도록 다시 내보낸다.
-export { TERM_UI_UNKNOWN, termUiWire, type TermUi, type TermUiWire } from "./term-ui.js";
+export { TERM_UI_UNKNOWN, termUiWire, askOnScreen, type TermUi, type TermUiWire, type AskRule } from "./term-ui.js";
 
 export interface HarnessSessionAdapter {
   key: string;
