@@ -162,9 +162,6 @@ const T={
   },
   "쓰지 않아 꺼 둔 격리 실행을 고르면 켜서 옮기고, 켜지지 않으면 옮기지 않는다":async()=>{
     const w=await world("mac"), run=await w.say("해 줘\n실행:echo 맥 >> path.txt\n실행:sleep 1.5\n실행:echo 끝 >> path.txt"); await until("뜸",async()=>(await w.seat(run))?.session && lines(w.read("mac","path.txt")).length===1);
-    // 격리 실행의 번호를 단 노드에서 돌고 있어도 옮길 수 있다.
-    const {job,node}=await w.seat(run); await sql("UPDATE org_agent_job SET node_id='guest-0123456789abcdef' WHERE id=$1",[job]); const g=await place.runAttempt(run); assert.equal(g.place.id,"guest-0123456789abcdef");
-    assert.ok((await w.driver.seats(g)).length>0); assert.equal(await w.driver.allowed(g,{...g,place:w.at("central")},{}),true); await sql("UPDATE org_agent_job SET node_id=$2 WHERE id=$1",[job,node]);
     await w.cut("pc",false); w.woken=[]; w.wakes=false; assert.equal((await w.go(run,"pc")).status,"unavailable"); assert.equal(await lastTransfer(run),null);
     w.wakes=true; assert.equal((await w.go(run,"pc")).status,"reserved"); await until("켜서 옮김",async()=>await w.stage(run)==="running" && await w.where(run)==="pc"); assert.deepEqual(w.woken.slice(0,2),["pc","pc"]);
     assert.equal((await w.done(run)).kind,"completed"); assert.deepEqual(lines(w.read("pc","path.txt")),["맥","끝"]); await w.close();
@@ -180,7 +177,11 @@ const T={
       await until("기다림",async()=>(await w.seat(run)).waiting); return [run,()=>w.send("choice",{waitId,optionIds:["a"]},{targetRunId:run})]; };
     const w=await world("mac",{giveUp:true}), [run,answer]=await ask(w); await w.cut("mac"); assert.equal(await takeOver(await leaseOf(run)),"idle","기다리는 동안에는 이어받을 일이 없다"); await answer();
     const end=await w.done(run); assert.equal(end.kind,"completed",JSON.stringify(end.payload)); assert.equal(await w.where(run),"central"); assert.deepEqual(lines(w.read("central","path.txt")),["앞"],"파일도 왔다"); await w.close();
-    const v=await world("mac"), [other,reply]=await ask(v), before=v.mine().length; assert.equal((await v.go(other,"pc")).status,"reserved"); await until("자리만 옮김",async()=>await v.stage(other)==="running"); assert.equal(v.mine().length,before,"할 일이 없으면 띄우지 않는다"); assert.ok((await v.seat(other)).waiting);
+    const v=await world("mac"), [other,reply]=await ask(v), before=v.mine().length;
+    // 격리 실행의 번호를 단 노드의 실행도 옮길 수 있다. 도는 작업의 번호를 바꾸면 그 틈에 온 요청이 없는 컴퓨터를 찾아 작업이 실패하므로, 작업이 끝난 다음에 바꿔 본다.
+    const {job,node}=await v.seat(other); await until("작업이 끝남",async()=>(await one(itemsPool,"SELECT ended_at FROM org_agent_job WHERE id=$1",[job])).ended_at); await sql("UPDATE org_agent_job SET node_id='guest-0123456789abcdef' WHERE id=$1",[job]);
+    const g=await place.runAttempt(other); assert.equal(g.place.id,"guest-0123456789abcdef"); assert.ok((await v.driver.seats(g)).length>0); assert.equal(await v.driver.allowed(g,{...g,place:v.at("central")},{}),true); await sql("UPDATE org_agent_job SET node_id=$2 WHERE id=$1",[job,node]);
+    assert.equal((await v.go(other,"pc")).status,"reserved"); await until("자리만 옮김",async()=>await v.stage(other)==="running"); assert.equal(v.mine().length,before,"할 일이 없으면 띄우지 않는다"); assert.ok((await v.seat(other)).waiting);
     await reply(); assert.equal((await v.done(other)).kind,"completed"); assert.equal(await v.where(other),"pc"); assert.deepEqual(lines(v.read("pc","path.txt")),["앞"]); await v.close();
   },
   "정해 둔 컴퓨터가 처음부터 꺼져 있으면 중앙에서 하고, 돌아온 다음에 맡긴 일은 중앙에서 한 것을 받아 다시 거기서 한다":async()=>{

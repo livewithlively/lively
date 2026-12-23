@@ -49,6 +49,8 @@ export function movedText(m:Transfer,p:{from:string;to:string;aside?:Aside|null}
     `${SHELL} 앞 컴퓨터의 절대 경로는 이 컴퓨터에 없을 수 있습니다. 무시 파일(node_modules, .env 등)은 옮기지 않았습니다.${p.aside ? asideText(p.aside,p.to) : ""}\n\n이어서 할 일: ${m.request.remaining}`;
 }
 
+// 이 안내와 다시 전하는 요청은 따로 닿는다. 그렇다고 말해 주지 않으면 AI가 안내만 읽고 사용자에게 요청을 다시 보내 달라고 한다(실측 2026-12-23, 실제 모델).
+const REPLAY="\n\n끊기기 전에 받았지만 처리 결과를 확인하지 못한 요청은 라이블리가 바로 다음 말로 다시 전합니다. 사용자에게 다시 보내 달라고 하지 말고 기다렸다가 이어서 하세요.";
 /** 끊긴 자리에서 이어받은 경우. 확정 뒤의 일은 알 수 없으므로 되풀이하기 전에 확인하게 한다. */
 export function recoveredText(p:{from:string;to:string;at:number;replay:number;dropped?:number;effects:readonly {label:string;done:boolean;asked?:boolean}[];aside?:Aside|null}):string {
   return `[라이블리] ${p.from}의 연결이 끊겨 ${p.to}에서 이어갑니다. 대화와 파일은 ${at(p.at)}에 확정한 상태입니다. ${SHELL}\n`+
@@ -58,7 +60,7 @@ export function recoveredText(p:{from:string;to:string;at:number;replay:number;d
       " 보낸 메시지나 올린 커밋처럼 바깥에 이미 반영됐을 수 있는 일은 다시 하기 전에 결과를 확인하세요.")+
     (p.aside ? asideText(p.aside,p.to) : "")+
     (p.dropped ? "\n\n끊기기 전에 사용자가 멈춘 요청이 있습니다. 여기에는 전하지 않았으니 다시 하지 마세요." : "")+
-    (p.dropped && !p.replay ? "" : p.replay ? "\n\n이어서 전하는 말은 끊기기 전에 받았지만 처리 결과를 확인하지 못한 요청입니다." : "\n\n끊기기 전에 하던 일이 있으면 위 기록을 보고 이어서 진행하세요.");
+    (p.dropped && !p.replay ? "" : p.replay ? REPLAY : "\n\n끊기기 전에 하던 일이 있으면 위 기록을 보고 이어서 진행하세요.");
 }
 
 // ── 고를 수 없는 까닭 ── 세션과 등록 실행이 같은 말을 쓴다.
