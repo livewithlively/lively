@@ -17,6 +17,7 @@ import { forbiddenToolsOfAgent } from "./denied-tools.js";
 import { isAgileTool, recordToolsHere } from "./enabled.js";
 import { askerOf, memberTools, type MemberTools } from "./member-tools.js";
 import type { RunRow } from "./run-store.js";
+import { currentToolName, namesTool } from "../../mcp/tool-names.js";
 import type { Row } from "./service.js";
 
 /** 본인과의 1:1 대화에서 더하는 읽기 도구 — 그 사람이 라이블리 화면에서 보는 것을 그대로 읽는다. 쓰는 도구는 그 에이전트의 손발에 있는 것만이다. */
@@ -54,7 +55,7 @@ export interface Ceiling {
 /** 기본 에이전트가 사람의 기본으로 갖는 것 — 다른 에이전트 · 꺼 둔 워크스페이스면 없다. */
 async function defaultsOf(agent: Row, run: Pick<RunRow, "requester" | "identity" | "requesterMember" | "audience">, only?: string): Promise<MemberTools> {
   const none: MemberTools = { own: new Set(), shared: new Set(), confirm: new Set() };
-  if (only && Array.isArray(agent.tools) && (agent.tools as string[]).includes(only)) return none;   // 손발에 이미 있다 — 더 셀 것이 없다
+  if (only && Array.isArray(agent.tools) && namesTool(agent.tools as string[], only)) return none;   // 손발에 이미 있다 — 더 셀 것이 없다
   const d = await readDefaultAgent();
   return d?.likeMember && d.id === Number(agent.id) ? memberTools({ asker: askerOf(run.requester), as: run.identity, only, confirm: confirmerOf(run) !== null }) : none;
 }
@@ -77,8 +78,8 @@ export async function ceilingOf(agent: Row, run: Pick<RunRow, "runId" | "convers
   const forbidden = new Set([...denied, ...agentRules.forbid, ...personRules.forbid, ...(personal ? [OUTSIDE_WRITE] : [])]);
   const reads = new Set(RECORD_TOOL_SPECS.filter((s) => s.kind === "read").map((s) => s.name));
   const off = new Set([...agentRules.off, ...personRules.off]), shared = [...byDefault.shared].filter((t) => !off.has(t));
-  const hands = [...(Array.isArray(agent.tools) ? (agent.tools as string[]) : []), ...[...byDefault.own].filter((t) => !off.has(t)), ...agentRules.on, ...personRules.on].filter((t) => can.has(t))
-    .concat(grants.filter((g) => g.kind === "tool" || g.kind === "external_write").flatMap((g) => [...toolsOfCapability(g.capability)]));
+  const hands = [...(Array.isArray(agent.tools) ? (agent.tools as string[]) : []), ...[...byDefault.own].filter((t) => !off.has(t)), ...agentRules.on, ...personRules.on].map(currentToolName).filter((t) => can.has(t))
+    .concat(grants.filter((g) => g.kind === "tool" || g.kind === "external_write").flatMap((g) => [...toolsOfCapability(g.capability)].map(currentToolName)));
   const mine = new Set(grants.filter((g) => g.kind === "act" && g.resource === ANY).map((g) => g.capability)), confirm = [...byDefault.confirm].filter((t) => !off.has(t));   // 대상이 적힌 act 는 확인 하나다 — 그 도구를 연 것이 아니다
   const held = (t: string): boolean => personal && writes(t) && !mine.has(t);
   const base = new Set<string>([...records.filter((t) => !personal || reads.has(t)), ...ALWAYS_TOOLS,

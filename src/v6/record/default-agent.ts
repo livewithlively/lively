@@ -80,7 +80,7 @@ export async function onboardingMadeAgent(): Promise<{ key: string; name: string
  *  (관리자 가운데에는 여럿이 쓰는 회사 계정도 있어, 거기로 잡히면 물음에 답할 사람이 없다). 차례: 물러나지 않은 에이전트를 가장 많이 맡은 관리자 → 에이전트 기록을 켠 관리자 → 첫 관리자.
  *  없으면 null(에이전트의 책임자는 사람이어야 한다).
  */
-async function sponsorFor(wanted: string | null | undefined): Promise<string | null> {
+export async function sponsorFor(wanted: string | null | undefined): Promise<string | null> {
   //  매니지드에는 계정 서버가 워크스페이스마다 심는 운영 계정이 관리자로 먼저 생긴다(잠시 «사람» 이다가 곧 system 이 된다). 그 계정이 책임자가 되면 물음에 답할 사람이 없다 — 사람을 가르는 잣대로 거른다.
   const people = managedMode() ? await workspacePersonIds({ managed: true }) : null;
   const admins = (await listActiveAdminIds()).filter((id) => !people || people.has(id));

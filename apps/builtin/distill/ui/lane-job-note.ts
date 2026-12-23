@@ -9,12 +9,12 @@ export interface LaneJobNote { text: string; warn: boolean }
 
 export function laneJobNote(plan: LaneJobPlan | null | undefined): LaneJobNote | null {
   if (!plan) return null;   // 옛 게이트웨이 · 꺼진 채 저장
-  if (plan.uncovered) return { text: '이 증류기를 돌릴 자동 실행이 없습니다. 자동 실행을 켜기 전에는 자료를 읽지 않습니다', warn: true };
-  const rest = '맡은 증류기가 없는 자료도 기본 기준으로 함께 나갑니다';
+  if (plan.uncovered) return { text: '이 증류 업무를 돌릴 자동 실행이 없습니다. 자동 실행을 켜기 전에는 자료를 읽지 않습니다', warn: true };
+  const rest = '맡은 증류 업무가 없는 자료도 기본 기준으로 함께 나갑니다';
   if (plan.action === 'create') {
     const min = Math.round((Number(plan.interval_sec) || 600) / 60);
-    return { text: `${min}분마다 켜진 증류기를 전부 돌리는 자동 실행을 새로 만들었습니다. ${rest}`, warn: false };
+    return { text: `${min}분마다 켜진 증류 업무를 전부 돌리는 자동 실행을 새로 만들었습니다. ${rest}`, warn: false };
   }
-  if (plan.action === 'widen') return { text: `자동 실행이 켜진 증류기를 전부 돌리도록 넓혔습니다. ${rest}`, warn: false };
+  if (plan.action === 'widen') return { text: `자동 실행이 켜진 증류 업무를 전부 돌리도록 넓혔습니다. ${rest}`, warn: false };
   return null;
 }

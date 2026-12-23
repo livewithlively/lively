@@ -120,9 +120,9 @@ try {
     assert.equal((await batches()).length, 1);
   });
   await step("목록은 앱이 꺼져 있음을 말하고, 켜져 있으면 말하지 않는다", async () => {
-    assert.equal((await call("org_distiller_list")).app_off, true);
+    assert.equal((await call("org_distill_duty_list")).app_off, true);
     await power(true);
-    assert.ok(!("app_off" in await call("org_distiller_list")));
+    assert.ok(!("app_off" in await call("org_distill_duty_list")));
     await power(false);
   });
 

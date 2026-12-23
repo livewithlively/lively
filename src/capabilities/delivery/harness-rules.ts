@@ -10,6 +10,7 @@ import { isLockedSkill, lockedSkillMessage } from "../../org/delivery/connect-sk
 import { listHarnessRules, RULE_ASSET_KINDS, setHarnessRule, type RuleAssetKind } from "../../org/store/harness-rules.js";
 import type { HarnessRule, RuleSubject } from "../../org/asset-visibility.js";
 import { restRuntime, wctx } from "./shared.js";
+import { currentToolName } from "../../mcp/tool-names.js";
 
 const SUBJECTS: readonly RuleSubject[] = ["all", "people", "agents", "team", "member", "agent"];
 const RULES: readonly HarnessRule[] = ["forbid", "require", "on", "off"];
@@ -30,7 +31,7 @@ async function assertAsset(kind: RuleAssetKind, id: string): Promise<void> {
   } else if (kind === "hook") ok = await exists(`SELECT 1 FROM org_hook WHERE id = $1`, [id]);
   else if (kind === "tool") {
     const { toolCandidates } = await import("../../mcp/mcp-surface.js");
-    ok = toolCandidates().some((t) => t.name === id) || id.startsWith("ext__") || await exists(`SELECT 1 FROM org_tool WHERE name = $1`, [id]);
+    ok = toolCandidates().some((t) => t.name === currentToolName(id)) || id.startsWith("ext__") || await exists(`SELECT 1 FROM org_tool WHERE name = $1`, [id]);
   } else ok = await exists(`SELECT 1 FROM org_harness_asset WHERE id = $1 AND kind = $2`, [id, kind]);
   if (!ok) throw new HttpError(404, `배정할 항목이 없습니다: ${kind} '${id}'`);
 }

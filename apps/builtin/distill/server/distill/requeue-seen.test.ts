@@ -413,7 +413,7 @@ const seenKeys = (): string[] => model.seen.map((s) => `${s.table}:${s.task_id}:
 }
 
 // 메인테이너 리뷰 — 지운 뒤 커버리지 캐시를 버린다(clearDistillerSeen 과 같은 짝). 안 버리면 «requeued: N» 을 받고도
-//  org_distiller_list 의 잔량이 캐시가 풀릴 때까지 옛 숫자로 남아, 사람이 되돌림이 안 먹었다고 보고 다시 부른다.
+//  org_distill_duty_list 의 잔량이 캐시가 풀릴 때까지 옛 숫자로 남아, 사람이 되돌림이 안 먹었다고 보고 다시 부른다.
 {
   scene();
   curSel = { taskIds: [10, 20] };

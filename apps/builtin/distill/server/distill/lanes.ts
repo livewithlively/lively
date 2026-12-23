@@ -9,7 +9,7 @@
 //
 //  ⚠ 두 레인은 **id·key 공간이 다르다** — 매니지드 테넌트는 자료 레인 "default" 와 카테고리 붙이기 레인 "default" 를 둘 다
 //   가진다(컨트롤플레인 프로비저너가 둘 다 심는다). 그래서 쓰기 op 도 둘로 갈랐다(자료 레인 org_distiller_* ·
-//   카테고리 붙이기 레인 org_distiller_category_*). 한 op 에 갈래 파라미터를 얹으면 그 파라미터를 모르는 옛 코어가
+//   카테고리 붙이기 레인 org_distill_duty_category_*). 한 op 에 갈래 파라미터를 얹으면 그 파라미터를 모르는 옛 코어가
 //   요청을 자료 레인에 적용한다(delivery/classifiers.ts 머리말 — #4194 적대검증).
 //  ⚠ 종류에 안 맞는 필드는 **거부한다**(조용히 무시하지 않는다) — 무시하면 호출자는 «저장됐다» 를 보고, 실제로는
 //   아무 일도 안 일어난 설정을 믿게 된다(카테고리 붙이기 레인에 include_channels 를 넣고 채널이 좁혀졌다고 믿는 식).
@@ -84,16 +84,16 @@ export function assertLaneFields(input: Record<string, unknown>, kind: LaneInput
   //  target 은 카테고리 붙이기 레인 필드지만 'unmapped'(기본값) 만 뜻이 있다 — 재분류 모드(low_confidence·both)는
   //   폐지했다(org/store/classifiers.ts scopeWhere). 새로 그 값을 **설정**하려는 시도는 이유와 함께 거부한다.
   if (kind === "knowledge" && carriesValue(input.target) && String(input.target) !== "unmapped") {
-    throw new Error(`target='${String(input.target)}' 는 폐지됐습니다 — 카테고리 붙이기 레인은 미분류 지식(카테고리가 없는 지식)만 맡습니다. ` +
-      "이미 붙은 카테고리를 고치는 일은 이 레인이 하지 않습니다 — 점검(분류 어긋남 보정)을 켜거나 사람이 옮기세요.");
+    throw new Error(`target='${String(input.target)}' 는 폐지됐습니다 — 카테고리 붙이기 업무는 미분류 지식(카테고리가 없는 지식)만 맡습니다. ` +
+      "이미 붙은 카테고리를 고치는 일은 이 업무가 하지 않습니다 — 점검(분류 어긋남 보정)을 켜거나 사람이 옮기세요.");
   }
   //  confidence_below 는 그 폐지된 재분류 모드의 문턱이다 — 받아 주면 아무 효과 없는 설정을 «저장됐다» 로 믿게 된다.
   if (kind === "knowledge" && carriesValue(input.confidence_below)) {
-    throw new Error("confidence_below 는 폐지된 재분류 모드의 설정입니다 — 이미 붙은 카테고리를 고치는 일은 이 레인이 하지 않습니다(점검의 분류 어긋남 보정 또는 사람).");
+    throw new Error("confidence_below 는 폐지된 재분류 모드의 설정입니다 — 이미 붙은 카테고리를 고치는 일은 이 업무가 하지 않습니다(점검의 분류 어긋남 보정 또는 사람).");
   }
   if (!given.length) return;
-  const what = kind === "source" ? "자료 레인" : "카테고리 붙이기 레인";
-  const other = kind === "source" ? "카테고리 붙이기 레인(input='knowledge')" : "자료 레인(input='source')";
+  const what = kind === "source" ? "증류 업무" : "카테고리 붙이기 업무";
+  const other = kind === "source" ? "카테고리 붙이기 업무(input='knowledge')" : "증류 업무(input='source')";
   throw new Error(`${what}에는 없는 설정입니다: ${given.join(", ")} — ${other}의 설정이거나 오타입니다.`);
 }
 

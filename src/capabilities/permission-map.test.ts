@@ -132,7 +132,7 @@ test("R7 보기만 받으면 바꾸는 기능은 막힌다", () => {
   for (const [name, ok] of [
     ["knowledge_get", true], ["knowledge_search", true], ["knowledge_save", false], ["knowledge_delete", false],
     ["project_get_v6", true], ["task_create_v6", false],
-    ["org_distiller_list", true], ["org_distiller_upsert", false], ["cron_list", true], ["cron_set", false],
+    ["org_distill_duty_list", true], ["org_distill_duty_upsert", false], ["cron_list", true], ["cron_set", false],
     ["repo_file", true], ["repo_list", true], ["repo_delete", false],
     ["org_hooks", true], ["org_hook_upsert", false],
     ["org_credentials", true], ["org_credential_set", false],
@@ -151,13 +151,13 @@ test("R8 역할이 여는 것", () => {
   const guestOpen = scoped.filter((c) => allows(guest, need(c)));
   assert.ok(guestOpen.length > 40);
   assert.ok(guestOpen.every((c) => permissionOf(c.name, c.scope) === "content" && !capMutates(c)));
-  for (const name of ["knowledge_save", "browser_navigate", "browser_status", "repo_file", "org_distiller_list", "delegate_run", "org_hooks"]) {
+  for (const name of ["knowledge_save", "browser_navigate", "browser_status", "repo_file", "org_distill_duty_list", "delegate_run", "org_hooks"]) {
     assert.equal(roleAllows(guest, name), false, `게스트 ${name}`);
   }
   assert.equal(roleAllows(guest, "knowledge_get"), true);
   // 구성원
   for (const [name, ok] of [
-    ["knowledge_save", true], ["org_distiller_upsert", true], ["org_github_connect", true], ["repo_file", true], ["browser_navigate", true],
+    ["knowledge_save", true], ["org_distill_duty_upsert", true], ["org_github_connect", true], ["repo_file", true], ["browser_navigate", true],
     ["delegate_run", true], ["preview_env_ensure", true], ["org_hooks", true],
     ["repo_create", false], ["org_hook_upsert", false], ["org_member_upsert", false], ["org_credentials", false], ["org_token_mint", false],
     ["team_set_members", true],   // 표로는 열려 있다 — 팀이 권한을 받는 단위가 된 조직에서는 핸들러(teams.ts requireTeamWrite)가 관리자만 받는다

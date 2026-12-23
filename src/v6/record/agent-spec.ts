@@ -4,6 +4,7 @@
 //  DB 를 읽는 쪽(어느 에이전트 · 어느 리듬 · 아직 전하지 않은 피드백)은 agent-run.ts, 받는 자리는 tools-write.ts agent_define.
 
 import { choiceChange } from "./run-setup.js";
+import { currentToolName } from "../../mcp/tool-names.js";
 
 /** 리듬 한 줄 — 정기 실행 하나. cron 은 조직 시간대(기본 Asia/Seoul)의 벽시계 5칸(분 시 일 월 요일). */
 /** cron 이 빈 글이면 정해 둔 때가 없는 리듬이다 — 바깥 앱 신호(다리의 에이전트 경로) · 지금 깨우기로만 돈다(#5827 2단계 — 슬랙 리마인더가 깨우는 스크럼). */
@@ -233,7 +234,7 @@ const routineName = (r: RoutineLike): string => `«${String(r.title || r.key || 
 function toolsChange(before: unknown, after: unknown, known: boolean): string | null {
   const a = strs(after);
   if (!known) return `손발 ${a && a.length ? someOf(a, ", ") : toolsWord(a)}`;
-  const b = strs(before);
+  const b = strs(before)?.map(currentToolName) ?? null;
   if (a && b && a.length && b.length) {
     const add = a.filter((x) => !b.includes(x)).map((x) => `+${x}`), drop = b.filter((x) => !a.includes(x)).map((x) => `−${x}`);
     if (!add.length && !drop.length) return null;

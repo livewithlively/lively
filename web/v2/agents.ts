@@ -461,6 +461,7 @@ function tabOverview(o: J, mine: J[], openD: (id: number) => void, redraw: () =>
       el('span', {}, el('strong', {}, q.question), el('small', {}, q.ask_whom ? `질문 · ${who(q.ask_whom)}에게 물었어요` : '질문 · 아직 묻지 않았어요')))),
   ];
   return el('div', { class: 'ag-grid' },
+    dutyTile(o),
     tile('w1 h2', head('사람을 기다리는 것', 'person', 'amber', waiting.length ? `${waiting.length}건` : null),
       waiting.length ? el('div', { class: 'ag-list' }, waiting) : empty('판정을 기다리는 것도, 답을 기다리는 질문도 없어요.')),
     tile('w2 h2', head('최근 결정', 'bolt', 'blue'),
@@ -474,6 +475,18 @@ function tabOverview(o: J, mine: J[], openD: (id: number) => void, redraw: () =>
     tile('w1 h1', head('넘으면 안 되는 선', 'lock', 'red'),
       (o.boundaries ?? []).length ? el('div', { class: 'ag-list' }, o.boundaries.map((x: J) => el('div', { class: 'ag-li' }, dot('bad'), el('span', {}, el('strong', {}, x.statement)))))
         : empty('정해 둔 선이 없어요.')));
+}
+
+/** 앱에서 맡은 일(#6744 — 증류 업무처럼). 누르면 그 일을 고치는 화면으로 간다. 맡은 일이 없으면 그리지 않는다. */
+function dutyTile(o: J): HTMLElement | null {
+  const duties: J[] = o.duties ?? [], on = duties.filter((d) => d.on), paused = o.agent.stage === 'paused';
+  if (!duties.length) return null;
+  return tile('w3 duties', head('맡은 업무', 'layers', 'mint', on.length === duties.length ? `${on.length}개` : `${duties.length}개 가운데 ${on.length}개 켜짐`),
+    el('p', { class: 'ag-mute' }, paused ? '에이전트가 멈춰 있어 업무도 기다리고 있어요. 다시 일하게 하면 쌓인 자료부터 이어서 해요.' : '에이전트를 멈추면 업무도 멈추고, 자료는 사라지지 않고 기다려요.'),
+    el('div', { class: 'ag-list cols' }, [...on, ...duties.filter((d) => !d.on)].map((d) => {
+      const body = [dot(!d.on ? 'off' : paused || d.stopped ? 'watch' : 'live'), el('span', {}, el('strong', {}, d.label), el('small', {}, [d.note, d.stopped ?? (!d.on ? '꺼짐' : paused ? '기다리는 중' : '켜짐')].filter(Boolean).join(' · ')))];
+      return d.href ? el('a', { class: 'ag-li', href: d.href }, body) : el('div', { class: 'ag-li' }, body);
+    })));
 }
 
 function tabGoal(o: J): HTMLElement {
