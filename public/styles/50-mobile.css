@@ -985,6 +985,11 @@
   .sc-wrap > .sc-head:has(.sc-termstat.err:not([hidden])) .sc-pair:not([hidden]) { display: flex; }
   /* 터미널 WKView만 화면 끝까지 그린다. 일반 화면·로그인은 UIKit 안전 영역 아래다. */
   .sc-mode-term > .sc-head { top: calc(6px + max(env(safe-area-inset-top, 0px), var(--v2-native-safe-top, 0px))); }
+  /* #6761 — 글자는 화면 맨 위까지 지나가되 시계가 있는 줄에서만 흐려진다(원준 2026-12-23). 시계 색은 앱 테마를 따르므로 막도 터미널이 아니라
+     화면 바탕색이다. 높이는 상태 표시줄 만큼이라 그 줄이 없는 화면(브라우저)에서는 0 이다. 머리줄(z 6) 아래에 깔고 누름은 터미널로 보낸다. */
+  .sc-mode-term::before { content: ''; position: absolute; z-index: 5; top: 0; left: 0; right: 0; height: max(env(safe-area-inset-top, 0px), var(--v2-native-safe-top, 0px)); pointer-events: none;
+    background: color-mix(in srgb, var(--bg) 84%, transparent); -webkit-backdrop-filter: blur(5px); backdrop-filter: blur(5px);
+    -webkit-mask-image: linear-gradient(#000 72%, transparent); mask-image: linear-gradient(#000 72%, transparent); }
   .sc-mode-term > .sc-wait,
   .sc-mode-term > .sc-wait[hidden] + .sc-liv-askdock:not(:empty) { margin-top: calc(56px + max(env(safe-area-inset-top, 0px), var(--v2-native-safe-top, 0px))); }
 
