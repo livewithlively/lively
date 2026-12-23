@@ -31,8 +31,11 @@ export interface RunNode {
   logins?: Record<string, boolean> | null;
   // #6314 — 실행 OS(process.platform). 세션 제목 Windows pane 제외의 근거. 구 게이트웨이는 생략.
   platform?: string | null;
-  /** #6707 — 내 맥·윈도우 안의 격리 실행 환경. asleep = 꺼 두었지만 고르면 켜진다(그때 online 은 참이다). hostNode = 같은 기기에서 직접 도는 노드. */
-  guest?: { state: string; reason?: string | null; asleep?: boolean; hostNode?: string | null };
+  /**
+   * #6707 — 내 맥·윈도우 안의 격리 실행 환경. asleep = 꺼 두었지만 고르면 켜진다(그때 online 은 참이다). hostNode = 같은 기기에서 직접 도는 노드.
+   *  used = 한 번이라도 켜져서 붙은 적이 있다(처음 준비하는 중이면 거짓).
+   */
+  guest?: { state: string; reason?: string | null; asleep?: boolean; hostNode?: string | null; used?: boolean };
   /** #6707 — 지금 앞에 있는 컴퓨터의 격리 실행인가. 서버가 아니라 데스크톱 앱이 알려 준다(run-picker markHere). 브라우저에서는 없다. */
   here?: boolean;
 }
@@ -63,22 +66,26 @@ export const nodeCanRunAi = (n: RunNode): boolean =>
  *  기본 컴퓨터를 정했다. 그래서 세션 23개가 도는 맥북을 두고 세션 0개인 PC 가 기본으로 뽑혔다(윤상민 신고).
  *  connectedAt 은 마지막 동률 깨기로 남는다(둘 다 세션 0인 경우).
  *  ⚠ 세션 수 축은 **내 컴퓨터끼리만** 쓴다 — 공유 컴퓨터는 남의 세션도 세므로 그 수가 «내가 쓰는 곳» 을 뜻하지 않는다.
+ *
+ *  ── 격리 실행이 기본이다(#6707, 상민 2026-12-23) ──
+ *  격리 실행을 준비한 컴퓨터에서 직접 실행은 사람이 고를 때만 쓴다(sandboxOf). 어느 컴퓨터인지는 종전 규칙 그대로 고른다:
+ *  지금 앞에 있는 컴퓨터 > 세션이 많은 컴퓨터(직접 도는 것과 격리 실행의 세션을 더한다) > 최근에 붙은 것.
  */
 export function defaultNodeId(nodes: RunNode[], want?: RunWant | null): string {
-  const live = nodes.filter((n) => n.online && nodeCanRunAi(n));
+  const live = nodes.filter((n) => n.online && nodeCanRunAi(n) && !sandboxOf(nodes, n, want));
   if (!live.length) return '';
   const rank = (n: RunNode): number => (nodeIsMine(n) ? 1 : 0);
+  const load = (n: RunNode): number => (n.sessions || 0) + ((n.guest && hostOf(nodes, n)?.sessions) || 0);
   const best = (pool: RunNode[]): string => pool.slice().sort((a, b) =>
     rank(b) - rank(a)
-    || (a.guest ? 1 : 0) - (b.guest ? 1 : 0)   // #6707 — 쓰던 컴퓨터가 있는 사람은 그대로 둔다. 격리 실행은 그것뿐이거나 직접 골랐을 때 쓴다.
-    || (b.here ? 1 : 0) - (a.here ? 1 : 0)     //  격리 실행을 여러 대에 준비한 사람은 지금 앞에 있는 컴퓨터가 먼저다(다른 컴퓨터에 세션이 더 많아도).
-    || (rank(a) === 1 ? (b.sessions || 0) - (a.sessions || 0) : 0)
+    || (b.here ? 1 : 0) - (a.here ? 1 : 0)     // #6707 — 격리 실행을 준비한 컴퓨터 앞에 있으면 그 컴퓨터가 먼저다(다른 컴퓨터에 세션이 더 많아도).
+    || (rank(a) === 1 ? load(b) - load(a) : 0)
     || (b.connectedAt || 0) - (a.connectedAt || 0))[0]?.id || '';
   if (!want || !want.ai) return best(live);
   //  (#6237) 쓸 AI 를 알면 — 그 AI 가 로그인된(또는 모르는) 내 컴퓨터가 먼저다. 내 컴퓨터 세션은 그 PC 의 평소 로그인으로 돈다(#1541).
   //   그런 내 컴퓨터가 없고 중앙에 그 AI 로그인이 있으면 중앙 — 로그인 전인 PC 에서 열면 세션이 로그인 화면에서 멈춘다.
   //   둘 다 아니면 종전 규칙(내 컴퓨터가 먼저 — 그 PC 의 세션 안에서 로그인을 묻는다).
-  const ready = live.filter((n) => nodeIsMine(n) && nodeHasAi(n, want.ai) && nodeAiLogin(n, want.ai) !== false);
+  const ready = live.filter((n) => nodeIsMine(n) && nodeHasAi(n, want.ai) && (nodeAiLogin(n, want.ai) !== false || (!!want.ask && !!n.guest)));
   if (ready.length) return best(ready);
   if (want.central === true) return '';
   return best(live);
@@ -87,8 +94,9 @@ export function defaultNodeId(nodes: RunNode[], want?: RunWant | null): string {
 /**
  * (#6237) 새 세션이 쓸 AI 와 그 AI 의 중앙 컴퓨터 로그인 — 자리를 고를 때 «그 AI 가 로그인된 곳» 을 먼저 본다.
  *  ai: 하네스 키 · label: 사람 말(문구용, 없으면 키) · central: 중앙 컴퓨터(서버의 내 홈)에 그 AI 로그인이 있나(모르면 null).
+ *  ask: 로그인이 없으면 열기 전에 묻는 자리인가(#6707 — 새 세션 입력창). 그런 자리에서만 로그인 전인 격리 실행을 고른다. 묻지 않는 자리에서 고르면 세션이 로그인 화면에서 멈춘다.
  */
-export interface RunWant { ai: string; label?: string; central: boolean | null }
+export interface RunWant { ai: string; label?: string; central: boolean | null; ask?: boolean }
 /** (#6237) 그 노드가 이 AI 를 띄울 수 있나 — 보고가 없으면(구 번들) 제한 없음(nodeCanRunAi 와 같은 규칙). */
 export const nodeHasAi = (n: RunNode, ai: string): boolean => !Array.isArray(n.harnesses) || !n.harnesses.length || n.harnesses.includes(ai);
 /**
@@ -101,8 +109,40 @@ export function nodeAiLogin(n: RunNode, ai: string): boolean | null {
   return typeof v === 'boolean' ? v : null;
 }
 
-/** «실행 컴퓨터» 설정값(nodeDefault) — '' = 자동(규칙) · 'central' = 항상 중앙 · 그 밖 = 노드 id. */
+/** 그 격리 실행이 들어 있는, 직접 도는 내 컴퓨터. */
+const hostOf = (nodes: RunNode[], g: RunNode): RunNode | undefined => nodes.find((n) => !n.guest && !!g.guest?.hostNode && n.id === g.guest.hostNode);
+/** 이 컴퓨터 안의 격리 실행. 지금 쓸 수 있는지는 묻지 않는다(이름을 붙일 때 쓴다). 앱의 자료를 지우고 다시 설치한 컴퓨터에는 옛것이 남아 있을 수 있어, 켜져 있는 것을 먼저 본다. */
+const guestIn = (nodes: RunNode[], n: RunNode): RunNode | undefined => {
+  const inside = n.guest || !nodeIsMine(n) ? [] : nodes.filter((g) => nodeIsMine(g) && g.guest?.hostNode === n.id);
+  return inside.find((g) => g.online) ?? inside[0];
+};
+/**
+ * 이 컴퓨터에서 여는 세션을 맡을 격리 실행(#6707). 있으면 직접 실행은 사람이 고를 때만 쓴다.
+ *  처음 준비하는 중이거나, 사람이 꺼 두었거나, 그 AI 를 거기서 띄울 수 없으면 없다. 그때는 쓰던 대로 직접 실행이다.
+ *  한 번 준비한 뒤에 잠깐 못 쓰는 것(앱을 껐다 · 다시 켜는 중)이면 있는 것으로 본다. 말없이 직접 실행으로 바꾸지 않고, 자동은 중앙으로 간다.
+ */
+export function sandboxOf(nodes: RunNode[], n: RunNode, want?: RunWant | null): RunNode | undefined {
+  const g = guestIn(nodes, n);
+  if (!g || !(g.online || (g.guest!.used === true && g.guest!.reason !== 'disabled')) || !nodeCanRunAi(g)) return undefined;
+  if (want?.ai && (!nodeHasAi(g, want.ai) || (nodeAiLogin(g, want.ai) === false && !want.ask))) return undefined;
+  return g;
+}
+
+/**
+ * «실행 컴퓨터» 설정값(nodeDefault) — '' = 자동(규칙) · 'central' = 항상 중앙 · 노드 id = 그 컴퓨터 · 'direct:<노드 id>' = 그 컴퓨터에서 격리하지 않고(#6707).
+ *  격리 실행을 준비하기 전에 골라 둔 컴퓨터는 노드 id 만 적혀 있다. «그 컴퓨터에서» 라는 뜻이라, 준비한 뒤에는 그 안의 격리 실행에서 연다.
+ */
 export const NODE_CENTRAL = 'central';
+const DIRECT = 'direct:';
+/** 설정값이 가리키는 노드 id. 자동과 중앙은 그대로 돌려준다. 서버에는 이 값을 보낸다. */
+export const prefNode = (pref: string): string => (pref.startsWith(DIRECT) ? pref.slice(DIRECT.length) : pref);
+/** 그 노드를 고른 것으로 적을 값. */
+export const nodePrefOf = (nodes: RunNode[], n: RunNode): string => (guestIn(nodes, n) ? DIRECT + n.id : n.id);
+/** 설정값대로면 쓸 노드. 지금 쓸 수 있는지는 묻지 않는다. */
+function prefTarget(nodes: RunNode[], pref: string, want?: RunWant | null): RunNode | undefined {
+  const n = nodes.find((x) => x.id === prefNode(pref));
+  return n && !pref.startsWith(DIRECT) ? sandboxOf(nodes, n, want) ?? n : n;
+}
 /** 왜 고른 컴퓨터가 아닌 데서 열리는가 — 화면이 그 사실을 **말할 수 있게** 사유를 함께 낸다(#3833). */
 export interface NodeFallback { id: string; name: string; why: 'offline' | 'gone' | 'no-ai' }
 export interface NodeChoice { id: string; fellBack: NodeFallback | null }
@@ -114,10 +154,10 @@ export interface NodeChoice { id: string; fellBack: NodeFallback | null }
 export function resolveNodeChoice(nodes: RunNode[], pref: string, want?: RunWant | null): NodeChoice {
   if (pref === NODE_CENTRAL) return { id: '', fellBack: null };
   if (pref) {
-    const n = nodes.find((x) => x.id === pref);
+    const n = prefTarget(nodes, pref, want);
     if (n && n.online && nodeCanRunAi(n)) return { id: n.id, fellBack: null };
     const why: NodeFallback['why'] = !n ? 'gone' : !n.online ? 'offline' : 'no-ai';
-    return { id: defaultNodeId(nodes, want), fellBack: { id: pref, name: (n && n.name) || pref, why } };
+    return { id: defaultNodeId(nodes, want), fellBack: { id: prefNode(pref), name: n ? nodeLabel(nodes, n) : prefNode(pref), why } };
   }
   return { id: defaultNodeId(nodes, want), fellBack: null };
 }
@@ -128,7 +168,15 @@ export function resolveNodeDefault(nodes: RunNode[], pref: string, want?: RunWan
 
 /** 이 노드로 지금 열 수 있나 — 켜져 있고 AI 를 띄울 수 있다. 칸의 선택지가 잠기는 기준(resolveNodeChoice 와 같은 조건). */
 export const nodeUsable = (n: RunNode): boolean => !!n.online && nodeCanRunAi(n);
-const nodeName = (nodes: RunNode[], id: string): string => '🖥 ' + ((nodes.find((n) => n.id === id) || {}).name || id);
+/** 화면에 보일 이름. 한 컴퓨터에 두 자리가 있으면 어느 쪽인지까지 말한다. */
+export function nodeLabel(nodes: RunNode[], n: RunNode): string {
+  const host = n.guest && hostOf(nodes, n);
+  return host ? `${host.name || host.id} (격리 실행)` : (n.name || n.id) + (guestIn(nodes, n) ? ' (직접 실행)' : '');
+}
+const nodeName = (nodes: RunNode[], id: string): string => { const n = nodes.find((x) => x.id === id); return '🖥 ' + (n ? nodeLabel(nodes, n) : id); };
+/** 목록의 차례. 격리 실행은 그것이 들어 있는 컴퓨터 바로 앞에 둔다. */
+export const nodesInOrder = (nodes: RunNode[]): RunNode[] => nodes.filter((n) => !(n.guest && hostOf(nodes, n)))
+  .flatMap((n) => [...nodes.filter((g) => g.guest && hostOf(nodes, g)?.id === n.id), n]);
 
 /**
  * 줄의 «실행 컴퓨터» 칸 선택지(#3778, 2026-09-19). 첫 줄 «자동» 은 **지금 어디로 풀리는지**를 이름으로 함께 적는다 —
@@ -152,12 +200,18 @@ export function nodeOptions(nodes: RunNode[], want?: RunWant | null): NodeOpt[] 
     { v: '', t: '자동 · ' + (auto ? nodeName(nodes, auto) : '중앙 컴퓨터'), off: false },
     //  (#6237) 로그인 전인 자리는 잠그지 않는다 — 고를 수 있고, [시키기] 때 무엇을 해야 하는지 말한다(가져오기에서 로그인).
     { v: NODE_CENTRAL, t: '중앙 컴퓨터' + (needsLoginAt(nodes, '', want) ? NEED_LOGIN : ''), off: false },
-    ...nodes.map((n) => ({
-      v: n.id,
-      t: nodeName(nodes, n.id) + (n.shared ? ' (공유)' : '') + (!n.online ? (n.guest && GUEST_OFF[n.guest.state]) || ' (지금 꺼짐)' : n.guest?.asleep && nodeCanRunAi(n) && !needsLoginAt(nodes, n.id, want) ? ' (쉬는 중, 고르면 켜져요)' : !nodeCanRunAi(n) ? ' (AI를 못 찾음)' : needsLoginAt(nodes, n.id, want) ? NEED_LOGIN : ''),   // «—» 대신 괄호(점검 7-1)
+    ...nodesInOrder(nodes).map((n) => ({
+      v: nodePrefOf(nodes, n),
+      t: nodeName(nodes, n.id) + (n.shared ? ' (공유)' : '') + (!n.online ? (n.guest && GUEST_OFF[n.guest.state]) || ' (지금 꺼짐)' : n.guest?.asleep && nodeCanRunAi(n) && !needsLoginAt(nodes, n.id, want) ? (n.guest.state === 'preparing' ? ' (켜는 중)' : ' (쉬는 중, 고르면 켜져요)') : !nodeCanRunAi(n) ? ' (AI를 못 찾음)' : needsLoginAt(nodes, n.id, want) ? NEED_LOGIN : ''),   // «—» 대신 괄호(점검 7-1)
       off: !nodeUsable(n),
     })),
   ];
+}
+/** 설정값이 가리키는 선택지(nodeOptions 의 v). 목록에 없으면 ''. */
+export function prefOption(nodes: RunNode[], pref: string, want?: RunWant | null): string {
+  if (!pref || pref === NODE_CENTRAL) return pref;
+  const n = prefTarget(nodes, pref, want);
+  return n ? nodePrefOf(nodes, n) : '';
 }
 /** 지금 이 설정이면 어디서 열리나 — 한 문장. 칸의 title 이 이걸 싣는다(종전 [⚙] 창의 «지금 이 설정이면» 줄). */
 export function nodeWhere(nodes: RunNode[], pref: string, want?: RunWant | null): string {
@@ -174,6 +228,9 @@ export function nodeWhere(nodes: RunNode[], pref: string, want?: RunWant | null)
   }
   if (pref) return `${at} 열려요.` + login;
   if (!ch.id) {
+    //  (#6707) 내 컴퓨터의 격리 실행을 지금 쓸 수 없어 중앙으로 풀렸다 — 직접 실행을 고를 수 있다는 것까지 말한다.
+    const resting = nodes.map((n) => sandboxOf(nodes, n, want)).find((g) => g && !g.online);
+    if (resting) return `${at} 열려요(🖥 ${nodeLabel(nodes, resting)}을 지금 쓸 수 없어요). 이 컴퓨터에서 바로 열려면 직접 실행을 고르세요.` + login;
     //  (#6237) 내 컴퓨터가 켜져 있는데 중앙으로 풀렸다 — 그 컴퓨터의 그 AI 가 로그인 전이라서다. 그 사실을 말한다.
     const mineOn = want && want.ai ? nodes.find((n) => n.online && nodeIsMine(n) && nodeHasAi(n, want.ai) && nodeAiLogin(n, want.ai) === false) : undefined;
     if (mineOn) return `${at} 열려요(🖥 ${mineOn.name || mineOn.id} 의 ${ai}는 로그인 전이에요).` + login;
