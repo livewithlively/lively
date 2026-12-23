@@ -4,7 +4,7 @@
 import { createHash } from "node:crypto";
 import { AUD_KEY_SQL, derivedEnforced, ENTRY_GENERATED, getWritingFormat, itemsPool, knowledgeForAllWhoSee, listCategories, orgTimezone } from "../core.js";
 import { audienceGroupKey, describeScope, orgWritingBlock, sectionOverride, threadChannelSql, threadIdSql, type DistillerRow } from "../distill/distiller.js";
-import { LIMITS, type DutyOut, type KnownOut, type SourceOut, type WorkspaceOut } from "./contract.js";
+import { LIMITS, type BatchOut, type DutyOut, type KnownOut, type SourceOut, type WorkspaceOut } from "./contract.js";
 
 export interface Row {
   id: number; kind: string; title: string | null; external_system: string | null; parent_external_id: string | null; fields: Record<string, unknown> | null;
@@ -64,7 +64,7 @@ function fileOut(name: string, mime: string, bytes: number): SourceOut["file"] {
 }
 const STUB = /^\[BINARY\] filename=(.*?) mime=(\S+)(?: size=(\d+))? url=\S+[^\n]*/;
 
-export function sourceOut(r: Row, o: { context: boolean; chars: number }): SourceOut {
+function sourceOut(r: Row, o: { context: boolean; chars: number }): SourceOut {
   const f = r.fields ?? {}, stub = STUB.exec(r.body), body = stub ? "[BINARY]" : r.body.slice(0, o.chars);
   return {
     id: r.id, kind: r.kind, system: r.external_system, title: r.title, at: r.at.toISOString(), by: s(f.author_name) || null, channel: s(f.container_name) || null,
@@ -89,8 +89,8 @@ async function matesOf(rows: readonly Row[]): Promise<Mate[]> {
   return (found as Mate[]).map((m) => ({ ...m, id: Number(m.id) }));
 }
 
-/** 이 자료들과 같은 대화의 앞글, 그리고 거기서 이미 나온 지식. hide = 시험에서 감출 지식(이 자료에서 나온 것). */
-export async function around(rows: readonly Row[], hide: ReadonlySet<string> = new Set()): Promise<{ context: SourceOut[]; known: KnownOut[] }> {
+/** 이 자료들과 같은 대화의 앞글, 그리고 거기서 이미 나온 지식. */
+async function around(rows: readonly Row[], hide: ReadonlySet<string>): Promise<{ context: SourceOut[]; known: KnownOut[] }> {
   const mates = await matesOf(rows), group = audienceGroupKey({ ...rows[0] });
   const starts = new Map<string, number>();
   for (const r of rows) starts.set(keyOf(r), Math.min(starts.get(keyOf(r)) ?? Infinity, r.at.getTime()));
@@ -125,7 +125,7 @@ export async function madeFrom(ids: readonly number[]): Promise<Set<string>> {
 }
 
 /** d = null 이면 맡은 업무가 없는 자료를 기본 기준으로 돌린다. 사람이 고친 조각(기준, 형식)이 있으면 그 글을 보낸다. */
-export function dutyOut(d: DistillerRow | null): DutyOut {
+function dutyOut(d: DistillerRow | null): DutyOut {
   if (!d) return { key: null, label: null, scope: null, criteria: null, format: null, target_category: null, default_type: null, name_prefix: null, by_thread: true };
   return {
     key: d.key, label: d.label, scope: describeScope(d), criteria: sectionOverride(d, "criteria") ?? d.criteria_md, format: sectionOverride(d, "format") ?? d.format_md,
@@ -133,10 +133,17 @@ export function dutyOut(d: DistillerRow | null): DutyOut {
   };
 }
 
-export async function workspaceOut(policy: string): Promise<WorkspaceOut> {
+async function workspaceOut(policy: string): Promise<WorkspaceOut> {
   const [timeZone, format, locks, categories] = await Promise.all([orgTimezone(), getWritingFormat(), derivedEnforced(), listCategories(undefined, { light: true })]);
   return {
     today: new Intl.DateTimeFormat("en-CA", { timeZone }).format(new Date()), policy, writing: orgWritingBlock(format), locks,
     categories: categories.filter((c) => c.state === "active").map((c) => ({ key: String(c.key), name: s(c.name) || null, covers: (s(c.should) || s(c.description)).slice(0, 1_200) || null })),
   };
+}
+
+/** 우리 서버에 보낼 것 한 벌. rows = 이번에 다룰 자료 · hide = 시험에서 감출 지식(이 자료에서 이미 나온 것). */
+export async function pack(d: DistillerRow | null, rows: readonly Row[], hide: ReadonlySet<string> = new Set()): Promise<Omit<BatchOut, "run" | "purpose">> {
+  const { buildDistillPolicySummary } = await import("../jobs/distill.js");
+  const { context, known } = await around(rows, hide);
+  return { duty: dutyOut(d), workspace: await workspaceOut(await buildDistillPolicySummary()), known, sources: [...context, ...rows.map((r) => sourceOut(r, { context: false, chars: LIMITS.sourceChars }))] };
 }

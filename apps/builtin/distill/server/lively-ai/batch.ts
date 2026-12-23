@@ -11,8 +11,8 @@ import { getDistiller, markDistillerSeen, markStrandedSeen, type DistillerRow } 
 import { answer } from "./answer.js";
 import { clean, LIMITS, type Item } from "./contract.js";
 import { Lost, NotSaved, save, type Scope } from "./documents.js";
-import { around, dutyOut, fit, readSources, sourceOut, workspaceOut, type Row } from "./pack.js";
-import { pace, talk, type End, type Kept } from "./talk.js";
+import { fit, pack, readSources, type Row } from "./pack.js";
+import { pace, talk, type End, type Kept, type TalkDeps } from "./talk.js";
 
 /** 이 배치가 한 일. 작업 행에 그대로 적는다. */
 export interface Tally { create: number; append: number; edit: number; cite: number; skipped: number; back: number; given_up: number; unsaved: number; read_units: number; credits: number; notes: string[] }
@@ -105,8 +105,14 @@ async function mine(db: pg.PoolClient | typeof itemsPool, task: number, owner: s
 }
 const change = <T>(b: Batch, owner: string, fn: (db: pg.PoolClient) => Promise<T>): Promise<T> => withTx(async (db) => { await mine(db, b.task, owner); return fn(db); });
 
+/** 우리 서버에 걸음을 보내는 길. 시험도 같은 길로 간다. */
+export const wire = (signal: AbortSignal): Pick<TalkDeps, "send" | "sleep" | "signal" | "now"> => ({
+  send: (body) => lively.accountServer("/api/tenant/distill/step", body, { timeoutMs: LIMITS.stepMs, idleMs: LIMITS.idleMs, signal }),
+  sleep: async (ms) => { await sleep(ms, undefined, { signal }).catch(() => { throw signal.reason; }); },
+  signal, now: () => Date.now(),
+});
+
 async function work(task: number, owner: string, signal: AbortSignal): Promise<void> {
-  const { buildDistillPolicySummary } = await import("../jobs/distill.js");
   for (;;) {
     //  바퀴마다 다시 읽는다 — 자료를 나누거나, 저장하지 못한 글의 자료로 한 번 더 할 때 앞 바퀴가 줄을 고쳐 두었다.
     const b = await load(task);
@@ -115,18 +121,11 @@ async function work(task: number, owner: string, signal: AbortSignal): Promise<v
     const duty = b.distiller_id == null ? null : await getDistiller(b.distiller_id), rows = await readSources(b.ids);
     if (duty === undefined || !rows.length) { await settle(b, owner, rows, { end: "rest", reason: "gone", until: null, message: duty ? "자료가 지워졌습니다" : "업무가 지워졌습니다" }, []); continue; }
     if (b.attempt > TAKES) { await settle(b, owner, rows, { end: "down", message: `${TAKES}번 이어받았지만 끝내지 못했습니다` }, []); continue; }
-    const scope: Scope = { ids: rows.map((r) => r.id), member: b.member, viewer: duty?.requester?.trim() ?? "", duty: dutyOut(duty), hide: new Set(), offered: new Set(b.offered) };
-    const { context, known } = await around(rows);
-    for (const k of known) scope.offered.add(k.name);
-    const end = await talk({
-      run: `d${b.task}${b.again ? "b" : ""}`, purpose: "save", duty: scope.duty, workspace: await workspaceOut(await buildDistillPolicySummary()), known,
-      sources: [...context, ...rows.map((r) => sourceOut(r, { context: false, chars: LIMITS.sourceChars }))],
-    }, b.kept, {
-      send: (body) => lively.accountServer("/api/tenant/distill/step", body, { timeoutMs: LIMITS.stepMs, idleMs: LIMITS.idleMs, signal }),
-      answer: (asks) => answer(asks, scope),
+    const body = await pack(duty, rows);
+    const scope: Scope = { ids: rows.map((r) => r.id), member: b.member, viewer: duty?.requester?.trim() ?? "", duty: body.duty, hide: new Set(), offered: new Set([...b.offered, ...body.known.map((k) => k.name)]) };
+    const end = await talk({ run: `d${b.task}${b.again ? "b" : ""}`, purpose: "save", ...body }, b.kept, {
+      ...wire(signal), answer: (asks) => answer(asks, scope),
       keep: (k) => change(b, owner, async (db) => { await db.query(`UPDATE org_distill_batch SET step = $2, reply = $3::jsonb, offered = $4 WHERE task_id = $1`, [b.task, k.step, JSON.stringify(k.reply), [...scope.offered]]); }),
-      sleep: async (ms) => { await sleep(ms, undefined, { signal }).catch(() => { throw signal.reason; }); },
-      signal, now: () => Date.now(),
     });
     if (end.end === "too_big" && rows.length > 1) { await halve(b, owner, rows); continue; }
     await settle(b, owner, rows, end, end.end === "done" ? await saveAll(b, owner, end.reply.items, scope) : []);

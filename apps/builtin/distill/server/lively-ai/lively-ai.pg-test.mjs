@@ -340,5 +340,16 @@ await policyWorld("distill_lively", async ({ W1, W2, chk, inW, own, sql }) => {
     const d = await tool("org_auto_run_detail", { kind: "d", id: rows.find((r) => r.name === "a").id }); assert.deepEqual([d.items.map((i) => i.title), d.summary], [["제목 기록-글"], "새 글 1건"]);
     assert.equal((await tool("org_auto_run_detail", { kind: "d", id: rows[0].id }, "u1")).summary, null, "구성원에게는 까닭을 보이지 않는다");
   });
+  await step("★ F1 시험은 아무것도 남기지 않고, 이 자료에서 이미 나온 지식을 감춘다", async () => {
+    await wipe(); await lane("a"); const s = [await source("a", { thread: "T", age: 9 }), await source("a", { thread: "T" })]; await doc("지난번-글", { from: s[1], body: "화요일 배포 원래 글" }); await doc("앞글의-글", { from: s[0] });
+    const all = async () => JSON.stringify([await sql(W1, `SELECT name, version, body_md FROM knowledge ORDER BY name`), await sql(W1, `SELECT * FROM knowledge_source ORDER BY 1, 2`), await tasks(), await waiting(...s), await trouble()]), before = await all();
+    const wait = async (id) => { let r; await until("시험이 끝난다", async () => { r = await tool("org_distill_trial_get", { id }); return ["done", "failed"].includes(r.status); }); return r; };
+    play(ask("s", { id: "q", kind: "search", queries: ["화요일 배포"], limit: 5 }, { id: "r", kind: "read", names: ["지난번-글", "앞글의-글"] }), done({ items: [create("지난번-글", [s[1]]), create("doc-open", [s[1]]), { op: "append", name: "앞글의-글", title: null, body: "보탬", sources: [s[1]], why: null }], used: { read_units: 1, items: 0, credits: 0 } }));
+    const t = await wait((await tool("org_distill_trial_start", { by: "lively", key: "a", source_ids: [s[1]] })).id), [one, two] = cloud.seen;
+    assert.deepEqual([t.status, t.error, one.purpose, one.run, one.known.map((k) => k.name)], ["done", null, "trial", `t${t.id}`, ["앞글의-글"]]); assert.ok(!two.answers[0].hits.some((h) => h.name === "지난번-글")); assert.deepEqual(two.answers[1].docs.map((d) => d.can ?? "missing"), ["missing", "edit"]);
+    assert.deepEqual(t.result.items.map((i) => i.problems.map((p) => p.code)), [[], ["name_taken"], []]); assert.deepEqual([t.result.saved, t.result.hidden, t.result.steps, await all() === before], [0, ["지난번-글"], 2, true]);
+    play({ next: "error", code: "x", fault: "source", message: "거절" }); const bad = await wait((await tool("org_distill_trial_start", { by: "lively", source_ids: [s[0]] })).id); assert.deepEqual([bad.status, bad.error, cloud.seen[0].duty.key], ["failed", "거절", null]);
+    cloud.plan = null; await refused(tool("org_distill_trial_start", { by: "lively", key: "a" }), 409); cloud.plan = OPEN; const locked = await source("a", { who: ["boss"] }); await refused(tool("org_distill_trial_start", { by: "lively", source_ids: [s[0], locked] }), 400); assert.equal(await all().then((x) => x === before), true);
+  });
   server.closeAllConnections(); server.close();
 });

@@ -341,12 +341,15 @@ export const ingestDistillersCapabilities: Capability[] = [
     "대상: key 만 주면 그 증류 업무의 **지금 인박스**(미증류분 · limit 스레드), source_ids 를 주면 그 자료(이미 증류된 자료도 된다 — 이때 key 는 기준 · 형식을 빌릴 증류 업무). " +
     "source_ids 로 돌리면 그 자료에서 나온 지식은 후보에서 뺀다(exclude_derived 기본 true — 자기가 만든 지식을 보고 «이미 있다» 고 하지 않게. 단 그 지식이 고쳐 놓은 **다른** 지식의 본문은 지금 판이다).\n" +
     "모델: 기본 claude-haiku-5-5. 작은 모델이 확신 없이 버린 단위 · 2단계에서 전부 skip 으로 뒤집은 단위만 escalate_model(기본 claude-sonnet-5-5)이 다시 본다. " +
-    "모델 호출은 워크스페이스 API 키(org_credential_set kind=anthropic_api_key)로 나간다 — 없으면 409.",
+    "모델 호출은 워크스페이스 API 키(org_credential_set kind=anthropic_api_key)로 나간다 — 없으면 409.\n" +
+    "by=lively 면 위 단계와 모델 설정 대신 **라이블리 AI로** 돌린다 — 정기 작업이 실제로 도는 길과 같고 키가 필요 없다. 저장도 크레딧 차감도 하지 않는다. 라이블리 AI를 쓸 수 없는 워크스페이스에서는 409. " +
+    "결과는 items[](만들거나 고칠 글과, 저장했다면 생겼을 problems) · skipped[] · left[] · used(크레딧은 0) · looked[](무엇을 찾고 읽었나) · hidden[](이 자료에서 이미 나와 감춘 지식)이다.",
     [{ method: "POST", paths: ["/api/ui/org/distillers/trial"], parse: (req) => req.body ?? {} }],
     async (input: Record<string, unknown>, user: LivelyUser, ctx?: CapabilityCtx) => {
       const { startTrial } = await import("../distill/lean/live.js");
       return await startTrial(input, actorOf(user), ctx?.viewer ?? undefined);
     }, {
+      by: z.enum(["key", "lively"]).optional().describe("key = 워크스페이스 API 키로 이 앱의 시험용 순서를 돌린다(기본) · lively = 라이블리 AI로 돌린다"),
       key: z.string().optional().describe("증류 업무 key — 이 증류 업무의 기준 · 형식으로 돌린다. source_ids 없이 주면 그 인박스에서 집는다"),
       source_ids: z.array(z.number().int().positive().max(2147483647)).optional().describe("자료 id 목록(최대 40) — 주면 인박스 대신 이 자료를 돌린다"),
       limit: z.number().int().positive().optional().describe("인박스에서 집을 스레드 수(기본 3, 최대 10). source_ids 를 주면 무시"),
