@@ -3,10 +3,12 @@ import { confirmDialog } from '../ui-primitives.js';
 import type { ImportDevice } from '../lib/import-devices.js';
 import { AI_GUIDE_STEPS, aiLoginCodeRow, type AiLoginPanel } from '../ai-login-panel.js';
 import { AI_BRAND } from '../lib/ai-logos.js';
+import { askGuestTool } from './me-guest.js';
 
 type Reply = { state: 'running' | 'busy' | 'expired' | 'failed' | 'done'; url?: string; code?: string; paste?: boolean };
 type Operation = 'install' | 'login' | 'logout';
 const delay = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
+const POLL_RETRIES = 5;
 
 // One immutable target per attempt. Switching cards never reuses a login URL or job ID.
 export async function runOnDevice(device: ImportDevice, ai: string, operation: Operation, alive: () => boolean,
@@ -14,6 +16,13 @@ export async function runOnDevice(device: ImportDevice, ai: string, operation: O
   const id = crypto.randomUUID().replaceAll('-', '');
   const send = (action: string, code?: string): Promise<Reply> => api('/api/ui/me/ai-accounts/device',
     { method: 'POST', body: JSON.stringify({ node: device.id, memberProfile: !!device.memberProfile, ai, id, action, code }) });
+  //  몇 분 걸리는 일이라 그사이 서버가 잠깐 답하지 못할 수 있다(배포, 회선). 어떻게 됐는지 묻는 말만 다시 한다. 시작과 코드 넣기는 되풀이하지 않는다.
+  const poll = async (): Promise<Reply> => {
+    for (let i = 1; ; i++) {
+      try { return await send('poll'); }
+      catch (e) { if (i > POLL_RETRIES || ((e as { status?: number }).status ?? 500) < 500 || !alive()) throw e; await delay(1000 * i); }
+    }
+  };
   let pending = '', finished = false;
   try {
     let r = await send(operation);
@@ -27,7 +36,7 @@ export async function runOnDevice(device: ImportDevice, ai: string, operation: O
       if (!alive()) return;
       const code = pending;
       pending = '';
-      r = await (code ? send('submit', code) : send('poll'));
+      r = await (code ? send('submit', code) : poll());
     }
   } finally {
     if (!finished) void send('cancel').catch(() => {});
@@ -140,8 +149,9 @@ export function devicePanel(d: ImportDevice, ai: string, install: boolean, close
     note('');
   }
   async function start() {
-    const mine = ++attempt;
-    if (install && !await confirmDialog({ title: d.name + '에 ' + label + '를 설치할까요?',
+    const mine = ++attempt, app = install ? await askGuestTool(d.id, ai) : null;
+    if (app === 'cancelled') { close(); return; }
+    if (install && !app && !await confirmDialog({ title: d.name + '에 ' + label + '를 설치할까요?',
       message: '선택한 컴퓨터에만 설치해요. 설치가 끝나면 여기서 로그인할 수 있어요.', confirmText: '설치' })) { close(); return; }
     if (!install && d.memberProfile && !await confirmDialog({ title: d.name + '에서 ' + label + '에 로그인할까요?',
       message: '이 공유 기기에 내 로그인 정보가 저장돼요. 기기 관리자나 같은 컴퓨터 계정을 쓰는 사람이 접근할 수 있으니 신뢰하는 기기에서만 로그인해 주세요.', confirmText: '로그인' })) { close(); return; }
