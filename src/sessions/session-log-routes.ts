@@ -38,6 +38,7 @@ import { parseJournalRange } from "../v6/session-journal.js";
 import { parseConvSort, parseSessionIds, SESSION_ID_RE } from "../v6/conv-search.js";
 import { logSearch, searchLogSummary } from "../v6/search-log-store.js";   // #4530 검색 품질 — 무엇을 쳤고 무엇을 열었나
 import { isAdmin } from "../capabilities/principal.js";
+import { checkAppendGate, type AppendGateInput } from "./session-log-gate.js";
 import { modeFromHeaders, sessionFromHeaders, captureMode, SESSION_ID_RE as BOX_ID_RE, type SessionMode } from "../org/auth/agent-identity.js";   // #5048 — 읽기전용·인코그니토 대화는 받지 않는다
 export { captureMode };
 
@@ -68,30 +69,7 @@ import { transcriptRange } from "./transcript-range.js";   // #1719 — 창 읽�
 
 export const MAX_DELTA = 8 * 1024 * 1024;   // 한 번에 받는 델타 상한(8MB) — 큰 트랜스크립트도 청크로 나눠 보내게.
 
-// append 인가 판정(순수) — 프라이버시가 걸린 게이트라 HTTP 없이 단위검증한다. ok면 null, 막으면 {status,message}.
-//  ① enabled 꺼짐 → 403(조직이 안 켰으면 저장 안 함) ② 정책 밖 하네스 → 403 ③ 소유자 아님 → 403
-//  ④ 오프셋 형식 오류 → 400. requester 부재 → 403(신원 필수).
-export interface AppendGateInput {
-  enabled: boolean; harnesses: string[];
-  requester: string; harness: string | null; owner: string | null; atOffset: number;
-  purged?: boolean;   // 이 좌표가 완전 삭제된 적 있나(#1850) — 있으면 다시 받지 않는다.
-  mode: SessionMode;  // 보낸 실행 세션의 모드(#5048, requestCaptureMode) — normal 이 아니면 받지 않는다. 필수: 빠뜨린 호출자가 게이트를 조용히 잃지 않게.
-}
-export function checkAppendGate(g: AppendGateInput): { status: number; message: string } | null {
-  if (!g.requester) return { status: 403, message: "사용자 신원이 없습니다" };
-  if (!Number.isFinite(g.atOffset) || g.atOffset < 0 || Math.floor(g.atOffset) !== g.atOffset) return { status: 400, message: "at(오프셋)은 0 이상 정수여야 합니다" };
-  // 🔑 묘비 게이트(#1850) — 소유자가 완전 삭제한 세션은 **다시 받지 않는다**. 이게 없으면 삭제로 워터마크가 0이
-  //  된 자리에 캡처 훅이 다음 턴에 전문을 처음부터 다시 올려 **지운 것이 부활한다**(세션이 아직 살아 있을 때).
-  //  enabled 검사보다 앞에 둔다 — 조직 스위치와 무관하게 개인의 삭제 결정이 우선한다.
-  if (g.purged) return { status: 410, message: "완전 삭제된 세션입니다 — 이 기록은 다시 수집하지 않습니다" };
-  // 모드 게이트(#5048) — 읽기전용·인코그니토 세션의 대화는 받지 않는다. 묘비와 같은 자리(조직 스위치보다 앞)다:
-  //  세션을 연 사람이 «남기지 않는다» 를 고른 것이라 조직이 수집을 켰어도 그 선택이 우선한다.
-  if (g.mode !== "normal") return { status: 403, message: `${g.mode === "incognito" ? "인코그니토" : "읽기전용"} 세션은 대화 기록을 남기지 않습니다` };
-  if (!g.enabled) return { status: 403, message: "세션 공유가 꺼져 있습니다(관리탭 ▸ 세션 공유에서 켜세요)" };
-  if (g.harness && !g.harnesses.includes(g.harness)) return { status: 403, message: `하네스 '${g.harness}' 는 수집 대상이 아닙니다` };
-  if (g.owner && g.owner !== g.requester) return { status: 403, message: "이 세션 로그의 소유자가 아닙니다" };
-  return null;
-}
+export { checkAppendGate, type AppendGateInput };
 
 //  조회 실패는 삼키지 않는다(fail-closed) — 프라이버시 게이트라 «모르겠으니 normal» 로 받으면 안 된다. 500 이면 훅이
 //   다음 턴에 다시 보내고 offset-CAS 가 이어 준다. lookup 은 테스트 주입용(기본 getSessionState).

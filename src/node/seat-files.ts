@@ -3,6 +3,7 @@
 // 자리를 바꿔 적어도 그 사람이 원래 볼 수 있는 것 밖은 열리지 않는다.
 import { createHash } from "node:crypto";
 import fsp from "node:fs/promises";
+import { homedir } from "node:os";
 import path from "node:path";
 import type { LivelyUser } from "../context.js";
 import { measureTransferFile } from "../agent-runtime/file-digest.js";
@@ -46,14 +47,30 @@ export interface SeatFiles {
   read(file:string,offset:number,len:number):Promise<{size:number;data:Buffer}>;
   /** 온전한 것으로 바꿔 놓는다. keep이면 그 자리에 있던 예전 사본을 하나만 곁에 남긴다. */
   place(file:string,src:ForkSource,keep:boolean):Promise<void>;
+  /**
+   * 훅이 표식을 두는 홈 가운데 원문의 경로로는 알 수 없는 것. 이 프로세스의 계정으로 도는 세션만 해당한다. 워크스페이스를 따로 이은 노드는
+   * LIVELY_HOME을 쓴다. 계정을 나눈 사람의 표식은 늘 그 사람의 홈에 있다. 그 계정으로 이 프로세스의 홈을 열면 권한이 없어 늘 실패한다.
+   */
+  homes():string[];
 }
 /** 곁 폴더. 원문이 .jsonl이 아니면 곁 폴더도 없다. */
 export const sideDir=(transcript:string)=>transcript.replace(/\.jsonl$/,"");
+/**
+ * 사람이 세션 안에서 이 대화의 기록을 껐거나 읽기전용으로 바꿨나(kit/hooks/record-scope.mjs의 표식). 이 컴퓨터만 안다. 옮기면 표식이 따라가지 않아
+ * 새 자리에서 다시 기록하게 된다. 표식은 훅이 도는 홈에 있다. 읽지 못하면 던진다.
+ */
+export async function mutedHere(hand:Pick<SeatFiles,"measure"|"homes">,transcript:string,conversation:string):Promise<boolean> {
+  if (!conversation) return false;
+  const near=/^(.+?)[\\/]\.(?:claude|codex)[\\/]/.exec(transcript)?.[1];
+  const marks=[...new Set([...(near ? [near] : []),...hand.homes()])].flatMap(h=>["session-off","session-mode"].map(d=>path.join(h,".lively",d,conversation)));
+  return (await Promise.all(marks.map(f=>hand.measure(f).then(Boolean,e=>{ if ((e as NodeJS.ErrnoException).code==="ENOTDIR") return false; throw e; })))).some(Boolean);
+}
 export const sideDigest=(files:readonly SideFile[])=>createHash("sha256").update(JSON.stringify(
   [...files].sort((a,b)=>a.name<b.name?-1:1).map(f=>[f.name,f.size,f.sha256]))).digest("hex");
 
 const SIDE_FILES=5_000, SIDE_BYTES=512*1024*1024, DEPTH=4;
 const own:SeatFiles={
+  homes:()=>[homedir(),process.env.LIVELY_HOME].filter((h):h is string=>!!h),
   measure:file=>measureTransferFile(file).catch(e=>{ if ((e as NodeJS.ErrnoException).code==="ENOENT") return null; throw e; }),
   async side(transcript) {
     const dir=sideDir(transcript), files:SideFile[]=[];
@@ -104,6 +121,7 @@ function ofMember(osUser:string):SeatFiles {
   };
   const tfs=transcriptFsFor(osUser);
   return {
+    homes:()=>[],
     measure:file=>ask(MEASURE_JS,{file}),
     side:async transcript=>sideDir(transcript)===transcript ? [] : ask(SIDE_JS,{dir:sideDir(transcript)}),
     async read(file,offset,len) {

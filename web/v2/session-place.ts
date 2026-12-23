@@ -110,6 +110,9 @@ function waitingText(m: PlaceMove, from: string, to: string): string {
     case 'jobs': return `AI가 켜 둔 작업${jobs.length ? `(${some(jobs)})` : ''}이 끝나면 ${to}에서 이어가요.`;
     case 'unreachable': return `지금은 ${from}에서 응답이 없어요.`;
     case 'too-long': return '대화가 너무 길어 컴퓨터를 바꿀 수 없어요.';
+    case 'not-kept': return '기록을 남기지 않는 세션이라 컴퓨터를 바꿀 수 없어요.';
+    case 'unrecorded': return `아직 저장된 대화가 없어요. AI가 답을 한 번 마치면 ${to}에서 이어가요.`;
+    case 'old-node': return `${from}의 라이블리가 새 버전으로 바뀌면 ${to}에서 이어가요.`;
     case 'files': return conflictText(m.held) || tooMuch(m.held?.detail) || '작업한 파일을 저장하지 못해 다시 시도하고 있어요.';
     default: return conflictText(m.held) || `준비가 끝나면 ${to}에서 이어가요.`;
   }
@@ -188,6 +191,7 @@ export function foldedLine(v: SessionPlace | null): PlaceLine | null {
   const held = v.failed.detail as PlaceMove['held'], jobs = jobsOf(held?.detail);
   const head = v.failed.respec ? '사양을 바꾸지 못했어요.' : '컴퓨터를 바꾸지 못했어요.';
   if (held?.code === 'too-long') return { ...failLine('대화가 너무 길어 저장할 수 없어요.'), head };
+  if (held?.code === 'not-kept') return { ...failLine('기록을 남기지 않는 세션이에요.'), head };
   const why = held?.code === 'jobs' ? `AI가 켜 둔 작업${jobs.length ? `(${some(jobs)})` : ''}이 끝나지 않았어요.`
     : conflictText(held) || (held?.code === 'files' ? tooMuch(held.detail) || '작업한 파일을 저장하지 못했어요.' : held?.code === 'unreachable' ? '컴퓨터에서 응답이 없었어요.' : '');
   return { ...failLine(`${why ? why + ' ' : ''}다시 고르면 새로 해 봐요.`), head };

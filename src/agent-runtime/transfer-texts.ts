@@ -27,7 +27,7 @@ const CANNOT_SAVE:Readonly<Record<string,string>>={"root-repo":"작업 폴더 �
 /** 떠나려고 멈췄지만 옮기지 못한 실행. why는 작업 폴더를 저장하지 못한 까닭이다. */
 export const stayedText=(why?:{code:string;path?:string})=>"[라이블리] 다른 컴퓨터로 옮기지 못해 지금 자리에서 이어 갑니다"+
   (why ? `(작업 폴더를 저장하지 못했습니다: ${CANNOT_SAVE[why.code] ?? why.code}${why.path ? ", "+why.path : ""})` : "")+`. ${SHELL} 하던 일을 이어서 진행하세요. 여기서 할 수 없는 일이면 무엇이 필요한지 알려 주세요.`;
-const HELD:Readonly<Record<string,string>>={jobs:"백그라운드 작업이 끝나지 않았습니다","too-long":"대화가 너무 깁니다",unreachable:"그 컴퓨터가 응답하지 않습니다","no-room":"그 컴퓨터의 메모리가 부족합니다",
+const HELD:Readonly<Record<string,string>>={jobs:"백그라운드 작업이 끝나지 않았습니다","too-long":"대화가 너무 깁니다","not-kept":"기록을 남기지 않는 세션입니다",unrecorded:"아직 저장되지 않은 대화가 있습니다","old-node":"그 컴퓨터의 라이블리가 옛 버전입니다",marks:"기록을 끈 세션인지 확인하지 못했습니다",unreachable:"그 컴퓨터가 응답하지 않습니다","no-room":"그 컴퓨터의 메모리가 부족합니다",
   "file-conflict":"두 컴퓨터에서 다르게 고친 파일이 있습니다"};
 /** 떠나지 못하고 접힌 이동이나 사양 바꾸기. AI는 남은 일을 두고 턴을 마쳤으므로 이 자리에서 이어서 하라고 알린다. */
 export function foldedText(m:Transfer,held:{code?:string;detail?:unknown}|null):string {

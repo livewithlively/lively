@@ -6,7 +6,7 @@ import { currentWorkspaceId } from "./ports.js";
 import { samePlace, transfers, unfit, type Attempt, type Candidate, type Location, type MoveRequest, type TransferHost, type Transfer } from "./turn-transfer.js";
 import { HttpError } from "../http-error.js";
 import { attemptCanWrite, extendSeat, finishTransferSource, lastTransfer, moveNote, noteMove, pendingTransfers, replayedEffects, sessionPoint, transferFor, transferJournal } from "./turn-transfer-store.js";
-import { lastConfirmed, leaseOf, noteLease, overdueLeases, revokeLease, type LeaseRow } from "./execution-lease.js";
+import { dropLease, lastConfirmed, leaseOf, noteLease, overdueLeases, revokeLease, type LeaseRow } from "./execution-lease.js";
 import { LEASE_GRACE_MS, LEASE_MS } from "./lease-terms.js";
 import { movedText, recoveredText } from "./transfer-texts.js";
 import { logger } from "../log.js";
@@ -24,6 +24,8 @@ export interface TransferBackend extends TransferHost {
   operation?(a:Attempt,request:ProxyRequest):Promise<number|null>;
   // 새 자리로 확정된 다음 한 번. 이어 갈 말을 넣고 밀린 입력을 전한다. 여러 번 불려도 한 번만 한다.
   finished?(m:Transfer,text:(o:{replay:number;queued:number;dropped:number})=>string|null):Promise<void>;
+  /** 도는 도중 기록을 남기지 않기로 바뀐 실행인가. */
+  unkept?(run:string):Promise<boolean>;
   /** 지금 턴이 끝나 있나. 모르면 false다. 턴이 끝난 보고를 기다린다. */
   idle?(a:Attempt):Promise<boolean>;
   /** 끊긴 시도에 하던 턴이나 전달하지 못한 말이 남아 있나. */
@@ -338,6 +340,8 @@ export const behind=(l:LeaseRow)=>Number(l.state.missed ?? 0)>=2;
 export async function takeOver(l:LeaseRow,force=false):Promise<"started"|"idle"|"unconfirmed"|"behind"|"login"|"unavailable"|"stale"> {
   const h=backend(currentWorkspaceId());
   if (!h) return "unavailable";
+  // 기록을 남기지 않기로 바뀐 세션이다. 이어받지 않고 임대만 없앤다. 회수하면 돌아온 컴퓨터가 그 세션을 끈다. 이미 떠난 이동은 끝까지 간다.
+  if (await h.unkept?.(l.run) && !["fenced","stopped","starting"].includes((await lastTransfer(l.run))?.stage ?? "")) { await dropLease(l); return "unavailable"; }
   const a=await h.resolve(l.run);
   if (!a || a.attempt!==l.attempt || a.place.kind!=="node" || a.place.id!==l.node) {
     // 세션이 끝났거나 이미 다른 자리로 갔다. 남은 임대를 거둔다. 지금 그 자리에서 열고 있는 이동의 것이면 그 이동이 정한다.

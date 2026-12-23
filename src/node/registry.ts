@@ -11,7 +11,7 @@ import { servedAgentVersion } from "./agent-bundle.js";   // #1713 — 노드에
 import type { SessionInfo } from "../terminal/terminal-sessions.js";
 import {
   NODE_WS_PATH, PROTO_VER, CLOSE_SELF_NODE, decodeChanFrame, parseMsg, nodeSessionVisible, projectNodeSession, nodeCaps, nodeHarnesses, harnessesFromUpdate, nodeLogins, NODE_BASELINE_OPS, NODE_BASELINE_HARNESSES,
-  type NodeToGwMsg, type GwToNodeMsg, type NodeOp, type NodeResources, type TaskDoneMsg,
+  type NodeToGwMsg, type GwToNodeMsg, type NodeOp, type NodeResources, type TaskDoneMsg, type LeaseSeat,
 } from "./protocol.js";
 import { authNodeTokenDetailed, getNode, touchNode, appendNodeLinkEvent, type OrgNode } from "./store.js";
 import { denialMessage, denialKey, shouldLogDenial, type NodeAuthOutcome } from "./auth-denial.js";   // #2161
@@ -1023,7 +1023,7 @@ export function onTaskDone(cb: (nodeId: string, m: TaskDoneMsg) => void): void {
 //  running 위탁에 watchTask 를 다시 보낸다 — 에이전트가 tick 안에 재접속하면(자가갱신 등) 오프라인 판정이 없어
 //  재장전이 안 일어나고, 노드의 추적 목록이 비어 taskdone 이 안 와서 timeout 까지 멈췄다.
 //  onNodeReady(worker 복구 전용 · worker caps 최신 번들만)와 따로 둔다 — 단일 슬롯이라 섞으면 한쪽이 덮인다.
-type LeaseHandler = (nodeId: string, seats: Array<{ run: string; attempt: string }>) => Promise<{ ok: string[]; gone: string[]; free: string[] } | null>;
+type LeaseHandler = (nodeId: string, seats: LeaseSeat[]) => Promise<{ ok: string[]; gone: string[]; free: string[] } | null>;
 let nodeLeaseHandler: LeaseHandler | null = null;
 /** #6704 — 임대 판정을 맡을 쪽을 건다(execution-watch). */
 export function onNodeLease(cb: LeaseHandler): void { nodeLeaseHandler = cb; }
@@ -1124,7 +1124,7 @@ function onNodeControlMsg(c: NodeConn, m: NodeToGwMsg): void {
     const at = Number(m.at);
     const seats = (Array.isArray(m.seats) ? m.seats : []).slice(0, 256)
       .filter((x) => typeof x?.run === "string" && typeof x?.attempt === "string" && x.run.length <= 128 && x.attempt.length <= 128)
-      .map((x) => ({ run: x.run, attempt: x.attempt }));
+      .map((x) => ({ run: x.run, attempt: x.attempt, ...(x.off === true ? { off: true as const } : {}), ...(x.blind === true ? { blind: true as const } : {}) }));
     if (!nodeLeaseHandler || !Number.isSafeInteger(at) || !seats.length) return;
     void Promise.resolve(nodeLeaseHandler(c.node.id, seats)).then((v) => {
       if (v) c.ws.send(JSON.stringify({ t: "leased", at, ...v } satisfies GwToNodeMsg));

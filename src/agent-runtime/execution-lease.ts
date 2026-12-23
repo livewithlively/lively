@@ -29,21 +29,25 @@ export async function grantLease(db:Db,a:Pick<Attempt,"run"|"attempt"|"place">,m
 /** 그 컴퓨터가 시작하지 않겠다고 답했다. 쓰는 쪽이 없으므로 지운다. 같은 시도로 다시 해 볼 수 있다. */
 export const dropLease=(a:Pick<Attempt,"run"|"attempt">)=>
   itemsPool.query("DELETE FROM org_execution_lease WHERE run_ref=$1 AND attempt=$2 AND revoked_at IS NULL",[a.run,a.attempt]).then(()=>undefined);
+/** 그 컴퓨터가 이 시도의 이어받기를 그만두게 했다. 지금 그 컴퓨터가 맡고 있을 때만 없앤다. 없앴으면 참이다. */
+export const quitLease=async(node:string,a:{run:string;attempt:string}):Promise<boolean>=>
+  !!await one(itemsPool,"DELETE FROM org_execution_lease WHERE run_ref=$1 AND attempt=$2 AND node_id=$3 AND revoked_at IS NULL RETURNING id",[a.run,a.attempt,node]);
 /** 노드에 묻는 길(exec). 닿지 못하면 던진다. */
-export type AskNode=(node:string,q:Record<string,unknown>)=>Promise<{state?:string;at?:number;ok?:boolean;code?:string}>;
+export type AskNode=(node:string,q:Record<string,unknown>)=>Promise<{state?:string;at?:number;ok?:boolean;code?:string;marked?:false}>;
 /**
  * 떠 있는 시도에 임대를 맡긴다. 노드는 방금 알려 준 제 시각부터 세고, 중앙은 그 답을 받은 지금부터 센다. 중앙의 임대가 늘 더 늦게 끝난다.
  * null이면 맡았다. 글이면 맡기지 못한 까닭이고, 그 컴퓨터는 연결이 끊겨도 멈추지 않으므로 이어받지 않는다. lost는 답을 잃어 맡았는지 모른다는 뜻이다.
  */
-export async function offerLease(a:Pick<Attempt,"run"|"attempt"|"place">,session:string,ask:AskNode,state:Record<string,unknown>={}):Promise<{why:string;lost?:true}|null> {
+export async function offerLease(a:Pick<Attempt,"run"|"attempt"|"place">,session:string,ask:AskNode,state:Record<string,unknown>={},talk?:Record<string,unknown>|null):Promise<{why:string;lost?:true}|null> {
   if (a.place.kind!=="node") return {why:"central"};
   const ref={session,run:a.run,attempt:a.attempt}, node=a.place.id, lost=(e:unknown)=>({why:"error:"+(e as Error).message.slice(0,80),lost:true as const});
   let clock:Awaited<ReturnType<AskNode>>, got:typeof clock;
   try { clock=await ask(node,{op:"observe",...ref}); } catch (e) { return lost(e); }
   if (clock.state!=="running") return {why:clock.state ?? "unknown"};
   if (!await grantLease(itemsPool,a,LEASE_MS,state)) return {why:"not-granted"};
-  try { got=await ask(node,{op:"adopt",...ref,leased:true,from:clock.at}); } catch (e) { return lost(e); }
-  return got.ok===true ? null : {why:got.code ?? "refused"};
+  try { got=await ask(node,{op:"adopt",...talk,...ref,leased:true,from:clock.at}); } catch (e) { return lost(e); }
+  // talk를 주면 사람 세션이다. 기록을 끈 표식을 보았다고 답하지 않는 옛 노드에는 맡기지 않는다. 곧 새 판으로 바뀐다.
+  return got.ok!==true ? {why:got.code ?? "refused"} : talk && got.marked!==false ? {why:"old-node"} : null;
 }
 /**
  * 버리기로 한 목적지. 임대를 거두고, 연 적이 없으면 앞으로도 열지 못하게 지난 임대로 적는다. 시작하라는 말은 임대를 연 다음에만 보내므로

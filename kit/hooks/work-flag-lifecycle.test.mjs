@@ -299,6 +299,10 @@ const states = (r) => r.filter((x) => x.method === "POST" && x.path === `/api/ui
     states(r).length === 1 ? ok(`E13b ${JSON.stringify(env)} → /active 는 그대로`) : bad("E13b readonly active", `${JSON.stringify(env)} 실제=${JSON.stringify(states(r))}`);
   }
   fresh();
+  //  #6706 — 그 단계 보고에 quiet 를 싣는다. 세션 안에서 바꾼 읽기전용은 이 컴퓨터만 알아, 싣지 않으면 중앙이 이어받으려고 대화를 둔다. 도중에 바꾸면 같은 단계라도 다시 알린다.
+  const quietOf = (r) => r.filter((x) => x.path.endsWith("/active")).map((x) => JSON.parse(x.body).quiet), qs = `ph${++n}`, ask = (more) => runHook({ session_id: qs, hook_event_name: "UserPromptSubmit", prompt: "x" }, more);
+  const q = [quietOf(await ask({})), quietOf(await ask({ LIVELY_MODE: "readonly" })), quietOf(await ask({ LIVELY_MODE: "readonly" })), quietOf(await ask({}))];
+  JSON.stringify(q) === JSON.stringify([[null], [true], [], [null]].map((x) => x.map((v) => v ?? undefined))) ? ok("E13b 읽기전용이면 단계 보고에 quiet 를 싣고, 바뀌면 바로 알린다") : bad("E13b quiet", JSON.stringify(q));
   const r5 = await runHook({ session_id: `ph${++n}`, hook_event_name: "UserPromptSubmit", prompt: "평소 지시" }, { LIVELY_MODE: "normal" });
   lp(r5)[0] === "평소 지시" ? ok("E13b 대조 — LIVELY_MODE=normal 은 종전대로 보낸다") : bad("E13b normal", `실제=${JSON.stringify(lp(r5))}`);
 }
