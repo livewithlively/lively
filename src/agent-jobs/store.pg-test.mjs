@@ -290,7 +290,7 @@ try {
     const id = await running("l1");
     await st.finishAgentJob(id, { status: "done", result: { text: "가".repeat(1000) }, tail: "꼬리", from: ["running"] });
     const a = await st.getAgentJobAuth(id);
-    chk("I1 콜백 대조는 일곱 칸만 읽는다(비밀 셋 — 부트 · 실패 보고 #4829 · 콜백 · 실행 계정 종류 #5101 · 홈 없음 #6667 — 기록 받는 문이 본문 전에 본다)", a && Object.keys(a).sort().join(",") === "account_kind,boot_hash,fail_hash,homeless,id,secret_hash,status", JSON.stringify(a && Object.keys(a)));
+    chk("I1 콜백 대조는 여덟 칸만 읽는다(비밀 셋 — 부트 · 실패 보고 #4829 · 콜백 · 실행 계정 종류 #5101 · 홈 없음 #6667 · 세션 번호 #6704 — 기록 받는 문이 본문 전에 본다)", a && Object.keys(a).sort().join(",") === "account_kind,boot_hash,fail_hash,homeless,id,secret_hash,session_id,status", JSON.stringify(a && Object.keys(a)));
     chk("I1 없는 작업은 null", (await st.getAgentJobAuth(987654321)) === null);
     const [l] = await st.listAgentJobs({ requester: `${REQ}l1`, limit: 5 });
     const leaked = ["prompt", "result", "output_tail", "boot_hash", "fail_hash", "secret_hash", "mcp_token_hash"].filter((k) => k in l);
@@ -610,7 +610,7 @@ try {
       const fin = (v) => { if (!done) { done = true; clearTimeout(timer); resolve(v); } };
       const req = http.request({ host: "127.0.0.1", port: o.port ?? port, method: "POST", path: `/api/agent-jobs/${id}/transcript`, headers: {
         ...(o.secret ? { authorization: `Bearer ${o.secret}` } : {}), "content-type": o.type ?? "application/gzip",
-        ...(o.conv ? { "x-lvly-conversation": o.conv } : {}), "content-length": String(o.declare ?? body.length) } }, (res) => {
+        ...(o.conv ? { "x-lively-conversation": o.conv } : {}), "content-length": String(o.declare ?? body.length) } }, (res) => {
         let b = ""; res.setEncoding("utf8"); res.on("data", (c) => { b += c; });
         res.on("end", () => { req.destroy(); let j = null; try { j = JSON.parse(b); } catch { /* 글 */ } fin({ status: res.statusCode, json: j }); });
       });

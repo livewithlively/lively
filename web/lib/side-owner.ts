@@ -26,7 +26,7 @@ export type SideOwner = 'section' | 'none' | OwnSide;
 /** 제 사이드바를 그리는 앱 — 활성 키 → side.ts 의 갈래. */
 const OWN: Record<string, OwnSide> = { sources: 'sources', 'app:sessions': 'sessions', builder: 'builder' };
 /** 구역과 같은 문(레일의 구역이 여는 그 화면) — 이 화면에선 그 구역의 목록이 선다. 다른 구역을 기억하고 있어도. */
-//  분류 편집(#/taxonomy)은 위키의 한 화면이다(#6689) — 종전엔 제 사이드바를 가진 앱이라, 위키에서 [편집] 을 누르면 사이드바가 통째로 바뀌었다.
+//  분류 편집(#/taxonomy)은 위키의 한 화면이다(#6689) — 구역은 위키이고, 그 화면의 사이드바 줄은 앱 폴더가 준다(side.ts render).
 const DOOR: Record<string, SideSec> = { 'app:terminal': 'sess', 'app:projects2': 'proj', 'app:knowledge': 'wiki', taxonomy: 'wiki' };
 /** 세션이 사는 화면 — 홈 첫 화면 · 세션 · 프로젝트(그 맨 위 세션으로 가는 문). 위키 목록에는 세션이 없다. */
 const isSessionScreen = (ak: string): boolean => ak === 'home' || ak.startsWith('s:') || ak.startsWith('p:');

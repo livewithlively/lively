@@ -97,6 +97,22 @@ contextBridge.exposeInMainWorld("livelyDesktop", {
   //  · setupApply · kitUpdate · nodeStart 는 메인이 네이티브 확인 창을 띄운다 — 사람이 [취소] 하면 아무것도 하지 않는다.
   //  · 답에는 토큰 · 세션 · 파일 경로가 없다(ComputerState — main/computer-bridge.mjs computerStateOf).
   //  · 게이트웨이 출처가 아닌 화면이 부르면 전부 거절된다(메인이 보낸 프레임의 출처를 본다 — 여기서 판단하지 않는다).
+  // 이 컴퓨터의 격리 실행(#6707). 함수 하나가 고정 동작 하나다. 내려받기 · 폴더 열어 주기 · 지우기는 앱이 네이티브 창으로 다시 묻는다.
+  guest: {
+    state: () => ipcRenderer.invoke("lively-web:guest:state"),
+    enable: (opts) => ipcRenderer.invoke("lively-web:guest:enable", { harnesses: Array.isArray(opts && opts.harnesses) ? opts.harnesses.map(String).slice(0, 8) : [],
+      accounts: Array.isArray(opts && opts.accounts) ? opts.accounts.map(String).slice(0, 8) : null }),
+    platform: () => ipcRenderer.invoke("lively-web:guest:platform"),
+    tool: (id) => ipcRenderer.invoke("lively-web:guest:tool", { harnesses: [String(id || "")] }),
+    accounts: (ids) => ipcRenderer.invoke("lively-web:guest:accounts", { accounts: Array.isArray(ids) ? ids.map(String).slice(0, 16) : null }),
+    disable: () => ipcRenderer.invoke("lively-web:guest:disable"),
+    resume: () => ipcRenderer.invoke("lively-web:guest:resume"),
+    remove: () => ipcRenderer.invoke("lively-web:guest:remove"),
+    addFolder: () => ipcRenderer.invoke("lively-web:guest:folder-add"),
+    removeFolder: (id) => ipcRenderer.invoke("lively-web:guest:folder-remove", { id: String(id || "") }),
+    setLan: (on) => ipcRenderer.invoke("lively-web:guest:lan", { on: typeof on === "boolean" ? on : null }),
+    onChange: (cb) => subscribe("lively-web:guest:change", cb),
+  },
   computer: {
     state: () => ipcRenderer.invoke("lively-web:computer:state"),
     nodeStart: () => ipcRenderer.invoke("lively-web:computer:node-start"),

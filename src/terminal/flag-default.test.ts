@@ -94,7 +94,9 @@ test("C4 고른 적 없는 기본값을 기억에 저장하지 않는다 — 카
   //  #3778(2026-09-19) — 실행 컴퓨터 칸이 줄로 돌아오면서 저장 자리가 **둘**이 됐다: changed()(AI·모델·추론)와
   //   실행 컴퓨터 칸의 change 처리기. 둘 다 사람이 컨트롤을 만졌을 때만 불린다. 종전 단언(«파일 전체에 한 번»)은 이 불변식의
   //   대리 지표였으므로, 불변식 자체 — 저장 자리가 어디인가, 그리는 함수에 저장이 있는가 — 를 직접 잰다.
-  assert.equal(c.split("saveRunPrefs(").length - 1, 2, "saveRunPrefs 호출 자리가 둘(changed·실행 컴퓨터 칸)이 아니다");
+  //  #6707(2026-12-23) — 셋째 자리: 보내기 전 로그인 안내 창에서 사람이 [이 컴퓨터에서 직접 실행] 을 눌렀을 때. 누르지 않고는 지나지 않는다.
+  assert.equal(c.split("saveRunPrefs(").length - 1, 3, "saveRunPrefs 호출 자리가 셋(changed·실행 컴퓨터 칸·직접 실행 단추)이 아니다");
+  assert.match(c, /if \(choice !== 'alt' \|\| !direct\) return null;[\s\S]{0,300}?saveRunPrefs\(\{ nodeDefault: nodePrefLocal \}\)/, "사람이 직접 실행을 누르지 않았는데 저장한다");
   const onNode = /nodeSel\.addEventListener\('change', \(\) => \{[\s\S]*?\n  \}\);/.exec(c);
   assert.ok(onNode, "실행 컴퓨터 칸의 change 처리기를 못 찾았다");
   assert.match(onNode![0], /saveRunPrefs\(\{ nodeDefault: nodeSel\.value \}\)/, "실행 컴퓨터 칸의 저장이 그 처리기 안에 있지 않다");

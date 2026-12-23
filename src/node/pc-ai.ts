@@ -51,7 +51,10 @@ export function launchPcAction(ai: Provider, action: Action, profile?: NodeJS.Pr
 
 export function pcAiJobs(
   verify: (ai: Provider, action: Action, current: () => boolean) => Promise<boolean>,
-  launch = launchPcAction,
+  // 게스트(#6707)는 컨테이너를 먼저 마련하느라 곧바로 돌려주지 못한다.
+  launch: (ai: Provider, action: Action) => ChildProcessWithoutNullStreams | Promise<ChildProcessWithoutNullStreams> = launchPcAction,
+  // 작업이 어떻게 끝나든 한 번 부른다(끝남 · 실패 · 취소 · 시간 초과). 게스트는 여기서 로그인에 쓴 컨테이너를 치운다.
+  released: (ai: Provider) => void = () => {},
 ) {
   let job: Job | undefined;
   function finish(j: Job, ok: boolean) {
@@ -59,14 +62,18 @@ export function pcAiJobs(
     clearTimeout(j.timeout);
     j.result = { state: ok ? "done" : "failed" };
     j.child = undefined;
+    released(j.ai);
   }
   function discard() {
     const old = job;
     job = undefined;
     if (!old) return;
     clearTimeout(old.timeout);
-    const child = old.child;
-    if (child && child.exitCode === null && child.signalCode === null) {
+    if (old.child) stop(old.child);
+    if (old.result.state === "running") released(old.ai);
+  }
+  function stop(child: ChildProcessWithoutNullStreams) {
+    if (child.exitCode === null && child.signalCode === null) {
       if (process.platform === "win32" && child.pid) {
         spawn("taskkill", ["/PID", String(child.pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" }).on("error", () => child.kill());
       } else child.kill();
@@ -90,11 +97,20 @@ export function pcAiJobs(
     if (job?.result.state === "running") return { state: "busy" };
     const j: Job = { id, ai, action: a.action as Action, result: { state: "running" } };
     job = j;
-    let child: ChildProcessWithoutNullStreams;
-    try { child = launch(ai, j.action); } catch { finish(j, false); return j.result; }
-    j.child = child;
+    let started: ReturnType<typeof launch>;
+    try { started = launch(ai, j.action); } catch { finish(j, false); return j.result; }
     j.timeout = setTimeout(discard, 10 * 60_000);
     j.timeout.unref();
+    if (started instanceof Promise) {
+      //  그사이 취소됐으면 released 는 자리가 뜨기 전에 이미 불렸다. 뒤늦게 뜬 자리가 남지 않게 한 번 더 부른다. 같은 AI 로 다시 시작했으면 그 작업의 자리다.
+      const late = () => { if (!(job?.ai === ai && job.result.state === "running")) released(ai); };
+      started.then((child) => { if (job === j) follow(j, child); else { stop(child); late(); } }, () => { if (job === j) finish(j, false); else late(); });
+    } else follow(j, started);
+    return j.result;
+  }
+  function follow(j: Job, child: ChildProcessWithoutNullStreams) {
+    const ai = j.ai;
+    j.child = child;
     let output = "";
     const read = (chunk: Buffer) => {
       if (j.action !== "login" || job !== j || j.submitted || j.result.state !== "running") return;
@@ -115,7 +131,6 @@ export function pcAiJobs(
       if (code !== 0) { finish(j, false); return; }
       void verify(ai, j.action, () => job === j && j.result.state === "running").then(ok => finish(j, ok), () => finish(j, false));
     });
-    return j.result;
   }
   return { handle, discard };
 }

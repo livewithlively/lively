@@ -4,6 +4,7 @@
 // 불변식(design D3): grant 는 매니페스트 선언의 **부분집합**만 가능(사람이 좁힐 수는 있어도 넓힐 수는 없다).
 //  admin·runtime scope 는 매니페스트 파서가 이미 거부하므로 여기 도달하지 않는다.
 import { HttpError } from "../http-error.js";
+import { allNamesOf } from "../mcp/tool-names.js";
 import { parseAppManifest, type LivelyAppManifest } from "./manifest.js";
 
 /**
@@ -21,9 +22,18 @@ export function toolMatchesGlob(pattern: string, name: string): boolean {
 
 function escapeRe(s: string): string { return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); }
 
+/**
+ * 앱의 실행이 동의 없이 갖는 도구 — 지금 도는 이 실행의 CPU와 메모리만 보고 바꾼다(#6705). 등록 에이전트의 ALWAYS_TOOLS(v6/record/access-spec)와 같은 까닭이다:
+ *  동의가 좁히는 것은 앱이 쓰는 자료와 바깥 도구인데, 이것은 자료를 읽거나 적지 않는다. 누구의 실행인지는 도구가 토큰과 장부로 가린다
+ *  (capabilities/session-resources resourceSeat). 앱 토큰은 세션에 묶이지 않아, 같은 사람이 같은 앱으로 연 세션끼리는 가리지 못한다.
+ *  배관 면제(principal APP_TOOL_EXEMPT)와 달리 도구 목록에 보인다. 앱이 작업에 준 목록(ai.tools)에 없으면 여전히 쓰지 못한다.
+ *  동의로 얻는 것이 아니므로 «다시 동의» 의 까닭이 되지 않고(needsRegrant · grantGap), ai.tools 에는 permissions.tools 없이 적는다(loader checkAiTools).
+ */
+export const APP_OWN_RUN_TOOLS: ReadonlySet<string> = new Set(["session_resources"]);
+
 /** name 이 allowlist(리터럴 또는 글롭들) 중 하나에 매치되나. */
 export function toolAllowed(allowlist: readonly string[], name: string): boolean {
-  return allowlist.some((p) => toolMatchesGlob(p, name));
+  return allNamesOf(name).some((n) => allowlist.some((p) => toolMatchesGlob(p, n)));
 }
 
 /**
@@ -31,7 +41,7 @@ export function toolAllowed(allowlist: readonly string[], name: string): boolean
  *  (앱이 갱신돼 새 도구를 얻은 경우). 선언 밖 도구는 거짓 — 다시 동의해도 못 얻으므로 종전 «권한 밖» 이 맞다.
  */
 export function needsRegrant(grantTools: readonly string[], declaredTools: readonly string[], name: string): boolean {
-  return !toolAllowed(grantTools, name) && toolAllowed(declaredTools, name);
+  return !APP_OWN_RUN_TOOLS.has(name) && !toolAllowed(grantTools, name) && toolAllowed(declaredTools, name);
 }
 
 /**
@@ -93,7 +103,7 @@ export function grantGap(grant: { scopes: readonly string[]; tools: readonly str
   };
   return {
     scopes: declared.scopes.filter((s) => !grant.scopes.includes(s) && (!held || held.has(s))),
-    tools: declared.tools.filter((t) => !toolAllowed(grant.tools, t) && !unusable(t)),
+    tools: declared.tools.filter((t) => !APP_OWN_RUN_TOOLS.has(t) && !toolAllowed(grant.tools, t) && !unusable(t)),
   };
 }
 

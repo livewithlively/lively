@@ -81,6 +81,9 @@ jobs:
             if [ -n "${{ secrets.AZURE_CLIENT_ID }}" ]; then echo "win: 서명 O (Azure Artifact Signing)"; else echo "::warning::win 서명 자격(AZURE_*) 없음 — 미서명 빌드(SmartScreen 경고)."; fi
           fi
 
+      - uses: ./.github/actions/guest-runner
+        if: matrix.name != 'linux'
+
       - name: 빌드 (mac)
         if: matrix.name == 'mac'
         working-directory: desktop
@@ -229,6 +232,13 @@ jobs:
         if: matrix.name == 'linux'
         working-directory: desktop
         run: npm run icon && npx electron-builder --linux --publish never
+
+      # ★ 앱 안의 격리 실행기가 정말 돌고, 권한과 서명을 갖췄는지 본다(#6707). 실패하면 릴리스를 막는다.
+      - name: 격리 실행기 확인
+        if: matrix.name != 'linux'
+        shell: bash
+        working-directory: desktop
+        run: node guest-verify.mjs release ${{ secrets.MAC_CSC_LINK != '' && '--signed' || '' }}
 
       # ★ 업데이트 매니페스트(latest*.yml)가 가리키는 이름이 **실제 자산 이름과 같은지** 본다 — 여기서 갈리면
       #  업데이터가 404 를 받고, 그 사용자는 영영 새 버전을 못 받는다(실측 2026-08-18: 앱 0.1.320 이

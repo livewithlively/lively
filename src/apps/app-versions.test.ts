@@ -12,6 +12,7 @@ import {
   newTablesForOverride, originOfCurrent, overlayFiles, overrideSourceMeta, readPackageDir, seedShouldSkipOverride, uiPagesFromFiles, versionsToPrune,
   versionsToPruneForQuota, PACKAGE_FILE_MAX_BYTES,
 } from "./app-versions.js";
+import { hashAppPackage } from "./package-hash.js";
 import { isBuiltinSource } from "./store-ddl.js";
 import { shouldRetireBuiltin } from "./seed.js";
 import { editDenial } from "./member-app.js";
@@ -231,4 +232,23 @@ test("installedVersionNo — 설치된 내용의 판을 하나로 고른다", as
   assert.equal(installedVersionNo("hx", 13, vs), null, "맞는 판이 없으면 없음");
   assert.equal(installedVersionNo(null, 13, vs), null, "설치된 내용을 모르면 없음");
   assert.equal(installedVersionNo("h2", 12, [{ version_no: 12, content_hash: null }]), null, "해시 없는 판은 맞지 않는다");
+});
+
+test("#6759 기본 앱의 묶음은 해시와 같은 규칙으로 코드를 뺀다 — 해시가 같은 두 릴리스는 묶음도 같다", async () => {
+  const make = (ui: string): string => {
+    const dir = mkdtempSync(path.join(tmpdir(), "app-coded-"));
+    mkdirSync(path.join(dir, "ui"));
+    writeFileSync(path.join(dir, "lively-app.json"), JSON.stringify(base));
+    writeFileSync(path.join(dir, "ui", "main.ts"), ui);
+    writeFileSync(path.join(dir, "ui", "index.html"), ui);
+    return dir;
+  };
+  const [a, b] = [make("1"), make("2")];
+  try {
+    const opts = { builtin: true };
+    assert.equal((await hashAppPackage(a, opts)).hash, (await hashAppPackage(b, opts)).hash);
+    assert.deepEqual(await readPackageDir(a, opts), await readPackageDir(b, opts));
+    assert.deepEqual((await readPackageDir(a, opts)).map((f) => f.path), ["lively-app.json"]);
+    assert.equal((await readPackageDir(a)).length, 3);
+  } finally { for (const d of [a, b]) rmSync(d, { recursive: true, force: true }); }
 });

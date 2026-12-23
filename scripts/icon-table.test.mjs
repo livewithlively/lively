@@ -126,7 +126,7 @@ ok(/^M9 15l-4\.5 4\.5 /.test(ICONS.pin || "") && ICONS.pin === pinPart("PIN_NEED
 ok(!!ICONS.sys && ICONS.sys === ICONS.gear, "V5 설정(sys)과 톱니(gear)는 같은 그림");
 
 // ── 부르는 이름 ──
-const files = tsFiles("web");
+const files = [...tsFiles("web"), ...tsFiles("apps/builtin")];   // 화면 소스는 셸과 앱 폴더에 있다
 const srcOf = Object.fromEntries(files.map((f) => [f, read(f)]));
 const KIT = srcOf["web/v2/panes-kit.ts"] || "", PARTS = srcOf["web/v2/panes-parts.ts"] || "";
 // pnIcon 이 이름을 잇는 법을 그 파일에서 읽는다(없으면 이름 그대로)
@@ -213,12 +213,12 @@ for (const [f, src] of Object.entries(srcOf)) {
 }
 ok(miss5.length === 0, "G5 우클릭 메뉴 줄의 icon 이 전부 표에 있다", [...new Set(miss5)].join(" | "));
 
-const SIDE = srcOf["web/v2/side.ts"] || "", CONNECT = srcOf["web/v2/connect.ts"] || "";
+const SIDE = srcOf["web/v2/side.ts"] || "", CONNECT = srcOf["apps/builtin/connect/ui/detail.ts"] || "";
 {
   ok(/footLink\('#\/app\/sessions', 'sess',/.test(SIDE), "G6 사이드바 「세션 이력」 줄이 세션 이력 앱과 같은 그림(sess)을 쓴다");
 }
 ok(!/const ICON_PATHS\b/.test(KIT) && /from '\.\.\/lib\/icon-paths\.js'/.test(KIT), "G6 우측 사이드바(panes-kit)에 제 그림 표가 없고 한 벌을 읽는다");
-ok(!/const ICON_PATH\b/.test(CONNECT) && /from '\.\.\/lib\/icon-paths\.js'/.test(CONNECT), "G6 외부 앱 연결(connect)에 제 그림 표가 없고 한 벌을 읽는다");
+ok(!/const ICON_PATH\b/.test(CONNECT) && /import \{[^}]*\biconPath\b[^}]*\} from '@lively\/ui'/.test(CONNECT), "G6 외부 앱 연결(connect)에 제 그림 표가 없고 한 벌을 읽는다");
 {
   const a = SIDE.indexOf("function glyph("), g = a >= 0 ? SIDE.slice(a, SIDE.indexOf("\n}\n", a)) : "";
   ok(!!g && !/\bD\[kind\]|const D:/.test(g) && /iconPath\(kind\)/.test(g), "G6 사이드바 glyph() 에 제 표가 없다(표에 없는 이름은 F1 이 본다)");
@@ -231,9 +231,9 @@ ok(!/const ICON_PATH\b/.test(CONNECT) && /from '\.\.\/lib\/icon-paths\.js'/.test
   const hd = fn(C, "ctxAppIcon");
   ok(/d: ICONS\.ctx\b/.test(hd), "H1 「수집 · 증류」 화면 머리: 표의 ctx");
   ok(!!hd && !/stroke-width/.test(hd) && /\.ctx-crumb-ic \{[^}]*stroke-width: var\(--ic-stroke\)/.test(read("public/styles/31-context-pipeline.css").replace(/\/\*[\s\S]*?\*\//g, "")), "H1 그 머리의 획은 숫자로 적지 않고 토큰을 읽는다");
-  //  #4179 사용 가이드는 셸이 직접 그리는 앱이 됐다(web/guide/). 가이드는 제 그림 표를 갖지 않고 guideIcon(이름)으로 표를 읽는다.
-  const GUIDE_APP = srcOf["web/guide/app.ts"] || "", GUIDE_ICON = srcOf["web/guide/icon.ts"] || "";
-  ok(/guideIcon\('learn', 'gd-crumb-ic'\)/.test(GUIDE_APP) && /d: iconPath\(name\)/.test(GUIDE_ICON) && /guideIcon\('learn', 'pjv-crumb-ic lg-crumb-ic'\)/.test(LEARN),
+  //  #4179 사용 가이드는 앱이다(apps/builtin/learn/ui). 가이드는 제 그림 표를 갖지 않고 guideIcon(이름)으로 표를 읽는다.
+  const GUIDE_APP = srcOf["apps/builtin/learn/ui/app.ts"] || "", GUIDE_ICON = srcOf["apps/builtin/learn/ui/icon.ts"] || "";
+  ok(/guideIcon\('learn', 'gd-crumb-ic'\)/.test(GUIDE_APP) && /d: iconPath\(name\)/.test(GUIDE_ICON) && /\bicon\('learn', 'pjv-crumb-ic lg-crumb-ic'\)/.test(LEARN),
     "H1 「사용 가이드」 화면 머리(앱 · 클래식 문서 셸): 표의 learn");
   const OMNI = srcOf["web/v2/omni.ts"] || "", kp = OMNI.slice(OMNI.indexOf("const KIND_PATH"), OMNI.indexOf("};", OMNI.indexOf("const KIND_PATH")));
   //  #4517 — 「세션 이력」(hist) 종류가 「대화」(conv)로 바뀌었다가, #4530 에서 대화는 세션의 일부로 합쳐졌다(종류 sess 하나).
@@ -246,17 +246,17 @@ ok(!/const ICON_PATH\b/.test(CONNECT) && /from '\.\.\/lib\/icon-paths\.js'/.test
   // 「정리」 절은 그 창이 있는 가지에만 있다. 있으면 표의 그림이어야 한다.
   { const SC = srcOf["web/session-chat.ts"] || ""; ok(!/key: 'tidy'/.test(SC) || /key: 'tidy', label: '정리', icon: \[ICONS\.trash\]/.test(SC), "H4 세션 설정 창 「정리」가 있으면 표의 trash"); }
   ok(((srcOf["web/projects/icons.ts"] || "").match(/d: ICONS\.trash\b/g) || []).length >= 2 && /d: ICONS\.trash\b/.test(srcOf["web/projects/selection.ts"] || "") && /d: ICONS\.trash\b/.test(srcOf["web/dash/icons.ts"] || ""), "H4 프로젝트(셋) · 대시보드의 휴지통 = 표의 trash");
-  ok(/d: ICONS\.ctx\b/.test(fn(srcOf["web/distillers.ts"] || "", "allSourcesIcon")) && !/funnelIcon/.test(srcOf["web/distillers.ts"] || ""), "H5 증류기 카드의 「모든 자료」 그림 = 표의 ctx");
+  ok(/d: ICONS\.ctx\b/.test(fn(srcOf["apps/builtin/distill/ui/distillers.ts"] || "", "allSourcesIcon")) && !/funnelIcon/.test(srcOf["apps/builtin/distill/ui/distillers.ts"] || ""), "H5 증류기 카드의 「모든 자료」 그림 = 표의 ctx");
   ok(/d: ICONS\.sess\b/.test(fn(srcOf["web/terminal/routes.ts"] || "", "tsessHistoryIcon")), "H5 클래식 AI 세션의 「세션 기록」 단추 = 표의 sess");
   {
     // 가이드(앱 · 도식 · 본문 · 클래식 문서 셸)에 제 그림 표가 없고, 부르는 이름은 전부 한 벌의 표에 있다
-    const guideSrcs = Object.entries(srcOf).filter(([f]) => f.startsWith("web/guide/") || f === "web/learn.ts");
+    const guideSrcs = Object.entries(srcOf).filter(([f]) => f.startsWith("apps/builtin/learn/ui/") || f === "web/learn.ts");
     ok(guideSrcs.length >= 5 && guideSrcs.every(([, src]) => !/const GUIDE_ICONS\b/.test(src) && !/\bd: ['"]M\d/.test(src)), "H5 가이드에 손으로 그린 그림 표가 없다",
       guideSrcs.filter(([, src]) => /const GUIDE_ICONS\b/.test(src) || /\bd: ['"]M\d/.test(src)).map(([f]) => f).join(","));
     const called = [...new Set(guideSrcs.flatMap(([, src]) => [...namesCalled(src, ["guideIcon"])]))];
     ok(called.length >= 10 && called.every((n) => n in ICONS), "H5 가이드가 부르는 아이콘 이름이 전부 표에 있다", called.filter((n) => !(n in ICONS)).join(","));
     //  원고의 {{ic:이름}} 도 같은 표를 읽는다. 표에 없는 이름은 다른 그림으로 나온다.
-    const DOCS = srcOf["web/docs-content.ts"] || "";
+    const DOCS = srcOf["apps/builtin/learn/ui/docs-content.ts"] || "";
     const inDocs = [...new Set([...DOCS.matchAll(/\{\{ic:([a-z0-9-]+)\}\}/gi)].map((m) => m[1]))];
     ok(inDocs.length >= 5 && inDocs.every((n) => n in ICONS), "H5 가이드 원고의 {{ic:이름}} 이 전부 표에 있다", inDocs.filter((n) => !(n in ICONS)).join(","));
   }
@@ -325,7 +325,7 @@ const GLYPH_OF = { home: "dashboard", sys: "gear" };
   };
   const cases = [
     ["사이드바 glyph()", evalFn(srcOf["web/v2/side.ts"] || "", "function glyph(", "\n}\n", "glyph"), "archive", ICONS.archive],
-    ["외부 앱 연결 icon()", evalFn(srcOf["web/v2/connect.ts"] || "", "const icon = (k: string): SVGElement =>", ";\n", "icon"), "key", ICONS["cn-key"]],
+    ["외부 앱 연결 icon()", evalFn(srcOf["apps/builtin/connect/ui/detail.ts"] || "", "const icon = (k: string): SVGElement =>", ";\n", "icon"), "key", ICONS["cn-key"]],
     ["icon()", evalFn((srcOf["web/v2/icons.ts"] || "").replace("export function icon(", "function icon("), "function icon(", "\n}\n", "icon"), "wiki", ICONS.wiki],
   ];
   for (const [label, fn, known, want] of cases) {

@@ -1360,9 +1360,10 @@ export function paneMouseMode(st) {
 }
 /** psmux 창을 앱이 직접 시작했고 지금 전체 화면인가 — 그러면 앞쪽 명령이 무엇이든 그 화면은 앱의 것이다. 순수. */
 function appOwnsScreen(st) { return st.mux === 'psmux' && !!st.alt && !!st.appLaunch; }
-/** 앱은 마우스를 켜 뒀다는데 이 브라우저에는 꺼져 있을 때, 휠을 방향키로 바꾸지 말고 상태 답을 기다릴 창인가(#6739). 순수.
+/** 앱은 마우스를 켜 뒀다는데 이 브라우저에는 꺼져 있을 때, 휠을 방향키로 바꾸지 말고 상태 답을 기다릴 창인가(#6739).
  *  방향키는 클로드의 이전 프롬프트를 불러온다. 답이 오면 추적이 켜지거나(스크롤) 꺼짐으로 확인된다(종전 방향키 스크롤). */
 function wheelAwaitsMouse(st) {
+  if (!st) return TERM_UI.harness === 'codex';   // 막 붙어 첫 답을 기다리는 중 — 코덱스에서 방향키는 언제나 이전 프롬프트다(#6768)
   const m = paneMouseMode(st);   // 답이 추적을 켤 창에서만 기다린다 — 'keep'(코덱스)에서 기다리면 휠이 영영 안 먹는다
   return m !== 'none' && m !== 'keep' && appOwnsScreen(st);
 }
@@ -3782,6 +3783,9 @@ export function wheelStep(e: { deltaY: number; deltaMode: number; timeStamp?: nu
   return { lines: n, reps };
 }
 
+// 코덱스가 열 수 있는 편집기·페이저. 마우스를 켜지 않았으면 휠 보고를 명령으로 읽으므로 종전 방향키 스크롤에 맡긴다.
+const EDITOR_OR_PAGER = /(?:^|[\\/])(?:vi|vim|nvim|view|nano|micro|emacs|hx|helix|edit|less|more|most|bat|delta)(?:\.exe)?$/i;
+
 // 휠 처리 — 마우스 휠(이산 노치)과 트랙패드(연속 픽셀)를 서로 다른 단위로 다룬다(#1168).
 //  종전에는 한 배수(scrollSpeed)를 두 입력에 똑같이 곱하고 픽셀 잔차를 버렸다(`trunc(dy/18) || ±1` → 최소 1줄 강제).
 //  트랙패드는 1~10px 델타가 17ms 간격으로 오므로(실측 307건: median 5px·17ms) 손가락 이동량과 무관하게 '이벤트 수'만큼
@@ -3795,6 +3799,10 @@ function codexWheelInput(): 'mouse' | 'page' | null {
   if (!st?.alt) return null;
   const windowsCodex = st.mux === 'psmux' && TERM_UI.harness === 'codex';
   if (windowsCodex && st.codexLaunch) return st.mouseOn ? 'mouse' : 'page';
+  // #6768 — psmux 3.3.7 은 마우스 값도 시작 명령도 비워 보내 codexLaunch 가 늘 거짓이고, 현재 명령은 코덱스가 부리는
+  // node·git 으로 바뀐다. 다시 붙은 뒤에는 코덱스도 마우스 모드를 다시 보내지 않아 이 화면이 스스로 알 길이 없다.
+  // 코덱스는 이 판에서 마우스 추적을 켜고 시작하므로(0.179.0 실측) 휠 보고를 보낸다.
+  if (windowsCodex && st.flagsMissing) return EDITOR_OR_PAGER.test(st.cmd) ? null : 'mouse';
   // 같은 세션에서 셸이나 페이저를 열 수 있으므로 pane의 포그라운드 명령으로 확인한다.
   // 중앙 tmux는 코덱스에 붙었을 때도 멤버 실행기 이름(box-spawn)을 보고한다.
   const codexPane = /(?:^|[\\/])codex(?:\.exe)?$/i.test(st.cmd)
@@ -4400,18 +4408,31 @@ export function setupMobileDock(mainEl) {
   //   종전 도는 화살표는 «새로고침 같다»(원준) — 고르는 칸임을 말하는 아래 꺾쇠로 바꿨다.
   const modeKey = tbtn('', '일하는 방식 고르기', openModeSheet);
   mmodeT = el('b', { class: 'mkey-t', text: '고르기' });
-  modeKey.replaceChildren(el('span', { class: 'mkey-l', text: '모드' }), mmodeT, mIcon('mkey-caret', IC_CARET)); modeKey.classList.add('mkey-mode');
+  modeKey.replaceChildren(mIcon('mkey-arrow', ['M4 7h16M4 17h16M9 4v6M15 14v6']), mmodeT); mmodeT.classList.add('mkey-sr'); modeKey.setAttribute('aria-label', '일하는 방식 고르기'); modeKey.classList.add('mkey-mode');
   mmodeKey = modeKey; paintTermUiDeps();   // #5332 — 권한 모드가 없는 하네스(codex)면 감춘다
   //  Tab 은 뺐다 — 글은 아래 글 상자에서 쓰므로 터미널 자동 완성(Tab)이 닿을 자리가 없다(원준 «왜 필요해?»).
   //  ^C(Ctrl+C)도 뺐다(원준 2026-09-26 «그냥 필요 없을 듯, 빼 버리자») — AI 를 멈추는 건 Esc 이고, 클로드 코드는 Ctrl+C 를 두 번 받으면 꺼진다.
   mpicksEl = el('div', { class: 'mpicks', hidden: '', role: 'group', 'aria-label': '번호로 고르기' });
+  const arrowKey = (letter: string, title: string, path: string): HTMLElement => {
+    const button = key('', () => arrowSeq(letter), title);
+    button.setAttribute('aria-label', title);
+    button.append(mIcon('mkey-arrow', [path]));
+    return button;
+  };
+  const iconKey = (label: string, paths: string[], act: () => void): HTMLElement => {
+    const button = tbtn('', label, act);
+    button.setAttribute('aria-label', label); button.append(mIcon('mkey-arrow', paths));
+    return button;
+  };
   mkeysEl = el('div', { class: 'mkeys' }, mpicksEl,
-    key('Esc', '\x1b', 'Esc — AI 가 하던 일 멈추기'), key('⏎', '\r', 'Enter 만 보내기'),
-    key('↑', () => arrowSeq('A')), key('↓', () => arrowSeq('B')),
+    key('Esc', '\x1b', 'AI 작업 멈추기'), key('Enter', '\r', 'Enter 보내기'),
+    arrowKey('D', '왼쪽', 'M19 12H5M11 6l-6 6 6 6'),
+    arrowKey('A', '위쪽', 'M12 19V5M6 11l6-6 6 6'),
+    arrowKey('B', '아래쪽', 'M12 5v14M6 13l6 6 6-6'),
+    arrowKey('C', '오른쪽', 'M5 12h14M13 6l6 6-6 6'),
     modeKey,
-    key('←', () => arrowSeq('D')), key('→', () => arrowSeq('C')),
-    tbtn('복사', '화면 글자 고르기·복사', openCopySheet),
-    tbtn('붙여넣기', '클립보드 내용을 입력칸에', mobilePasteIn));
+    iconKey('화면 글자 고르기·복사', ['M9 8h11v12H9zM5 16H3V3h12v2'], openCopySheet),
+    iconKey('붙여넣기', ['M9 4H5v17h14V4h-4M9 2h6v5H9z'], mobilePasteIn));
   mcompEl = el('textarea', { class: 'mcomp', rows: '1', placeholder: '여기에 쓰고 보내기',
     autocapitalize: 'off', autocomplete: 'off', autocorrect: 'off', spellcheck: 'false', enterkeyhint: 'enter', 'aria-label': '터미널에 보낼 글' });
   msendEl = tbtn('', '보내기', mobileSend);

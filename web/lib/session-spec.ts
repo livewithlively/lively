@@ -5,6 +5,10 @@ import { agoText } from './my-computers.js';
 export interface SpecReport {
   status: string; reason?: string | null; version?: string; enforced?: boolean; appliesAt?: string | null;
   cpus?: number | null; memMb?: number | null; usedMb?: number | null;
+  /** 파일 캐시를 뺀, 실제로 쥐고 있는 양. 옛 실행기는 싣지 않는다. */
+  heldMb?: number | null;
+  /** 작은 사양으로 시작한 세션이면 그 크기와, 지금 그 안에서 쓰고 있는지. */
+  small?: { memMb: number; now: boolean };
   base?: { cpus: number | null; memMb: number | null }; available?: { cpus: number; memMb: number };
   /** 메모리 상한을 넘어 마지막으로 종료된 프로그램. */
   lastKilled?: { name: string; memMb: number; at: number } | null;
@@ -53,12 +57,16 @@ export function specChoices(r: SpecReport): { choices: SpecChoice[]; current: st
 
 /** 지금 쓰는 양 한 마디. 못 재면 빈 글이다. */
 export function usageText(r: SpecReport): string {
-  return typeof r.usedMb === 'number' ? `${gb(r.usedMb)} 사용 중` : '';
+  const mb = r.heldMb ?? r.usedMb;
+  return typeof mb === 'number' ? `${gb(mb)} 사용 중` : '';
 }
 
-/** 기본보다 빨리 크레딧을 쓰는 세션이면 그 속도 한 줄. 아니면 빈 글이다. */
+/** 크레딧을 기본과 다른 속도로 쓰는 세션이면 그 속도. 아니면 빈 글이다. */
 export function creditText(r: SpecReport): string {
-  return r.credit && times(r.credit.perHour) !== '1' ? `이 사양은 1시간에 컴퓨팅 크레딧이 ${times(r.credit.perHour)}씩 줄어듭니다` : '';
+  const per = r.credit ? times(r.credit.perHour) : '1';
+  if (per === '1') return '';
+  return r.small && r.credit!.perHour < 1 ? `지금은 1시간에 컴퓨팅 크레딧이 ${per}씩 줄어듭니다. 메모리를 ${r.small.memMb}MB보다 많이 쓰는 동안은 1씩 줄어듭니다`
+    : `이 사양은 1시간에 컴퓨팅 크레딧이 ${per}씩 줄어듭니다`;
 }
 
 /** 메모리가 모자라 마지막으로 종료된 프로그램 한 줄. 없으면 빈 글이다. */

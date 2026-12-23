@@ -14,6 +14,7 @@
 import { readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { HttpError } from "../http-error.js";
+import { installableFiles } from "./package-hash.js";
 import { isBuiltinSource } from "./store-ddl.js";
 
 /** 앱당 보관하는 구성원 판 수. 원본(origin 'builtin') 판은 세지 않고 지우지 않는다 — 「원본으로」 의 목적지라서. */
@@ -166,12 +167,13 @@ export function isTextPath(p: string): boolean {
 
 /**
  * 패키지 폴더를 재귀로 읽어 파일 묶음으로. 숨김 파일·.git·node_modules 는 뺀다. 경로는 POSIX 상대경로.
- *  상한을 넘으면 400 — 되돌려 넣을 수 없는 묶음을 내려주지 않는다.
+ *  상한을 넘으면 400 — 되돌려 넣을 수 없는 묶음을 내려주지 않는다. builtin 이면 기본 앱의 코드는 뺀다(package-hash.ts — 해시와 같은 규칙).
  */
-export async function readPackageDir(dir: string): Promise<AppFile[]> {
+export async function readPackageDir(dir: string, opts: { builtin?: boolean } = {}): Promise<AppFile[]> {
   const root = path.resolve(dir);
-  const rels: string[] = [];
-  await collect(root, "", rels);
+  const all: string[] = [];
+  await collect(root, "", all);
+  const rels = opts.builtin ? installableFiles(all) : all;
   rels.sort();
   const out: AppFile[] = [];
   let total = 0;

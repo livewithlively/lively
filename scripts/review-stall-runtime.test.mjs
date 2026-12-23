@@ -15,6 +15,7 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { dumpDom, findChrome } from "./headless-chrome.mjs";
+import { BUILDER_CSS, livelyAlias } from "./app-ui-load.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SRC_ROOT = process.env.SRC_ROOT ? path.resolve(process.env.SRC_ROOT) : ROOT;
@@ -24,9 +25,9 @@ const chrome = findChrome();
 if (!chrome) { console.log("skip  크롬을 못 찾아 건너뜁니다(CHROME_BIN 으로 지정) — 코멘트 막대 멈춤 런타임 검증 미실행"); process.exit(0); }
 const ESBUILD = path.join(ROOT, "node_modules/.bin/esbuild");
 if (!existsSync(ESBUILD)) { console.error("FAIL  esbuild 가 없다(node_modules/.bin/esbuild)"); process.exit(1); }
-const ENTRY = "export * from './v2/app-review.ts';";
+const ENTRY = "export * from '../apps/builtin/builder/ui/review.ts';";
 const bundle = execFileSync(ESBUILD, ["--bundle", "--format=iife", "--global-name=Rv", "--platform=browser", "--loader=ts", "--sourcefile=review-entry.ts",
-  "--define:import.meta.url=\"file:///x.js\"", "--log-level=error"], { cwd: WEB, input: ENTRY, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }).replace(/<\/script/gi, "<\\/script");
+  "--define:import.meta.url=\"file:///x.js\"", "--log-level=error", ...livelyAlias(SRC_ROOT)], { cwd: WEB, input: ENTRY, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }).replace(/<\/script/gi, "<\\/script");
 const css = (...fs) => fs.map((f) => readFileSync(path.join(STYLES, f), "utf8")).join("\n").replace(/<\/style/gi, "<\\/style");
 
 async function PAGE_MAIN() {
@@ -67,7 +68,7 @@ async function PAGE_MAIN() {
   R.errors = errors;
   document.getElementById("out").textContent = "RESULT" + JSON.stringify(R) + "ENDRESULT";
 }
-const PAGE = `<!doctype html><html><head><meta charset="utf-8"><style>${css("01-base.css", "40-v2.css")}</style></head><body>
+const PAGE = `<!doctype html><html><head><meta charset="utf-8"><style>${css("01-base.css", "40-v2.css", BUILDER_CSS)}</style></head><body>
 <div id="side" class="v2-studio-side"><div id="chat" class="v2-studio-chat"></div></div>
 <div id="out"></div>
 <script>${bundle}</script>

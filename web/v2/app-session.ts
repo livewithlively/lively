@@ -95,7 +95,7 @@ export async function fetchSessionApps(): Promise<SessionApp[]> {
           workspaceFiles: Array.isArray(perm.workspace_files) ? perm.workspace_files.map(String) : [],   // #4629
           projectFiles: Array.isArray(perm.project_files) ? perm.project_files.map(String) : [],   // #4592
           appFolder: perm.app_folder === true,   // #4673
-          icon: appIconSpecOf(a.manifest) };   // #4769
+          icon: appIconSpecOf(a.icon) };   // #4769 — 서버가 고른 그림(apps/builtin-decl.ts appIconOf)
       });
   }
 }
@@ -279,9 +279,9 @@ function appConsent(app: SessionApp, aiRunText?: string): Promise<boolean> {
         app.tools.includes('agent_job_run') ? el('div', { class: 'v2-consent-grp' }, el('b', { text: '에이전트 작업' }),
           el('div', { class: 'v2-consent-chips' },
             el('span', { class: 'v2-consent-chip', text: '이 앱 화면에서 내가 보낸 지시를 별도 작업 컨테이너에서 내 이름으로 돌려요. 내 Claude 구독을 쓰고 내 홈의 파일과 로그인에 닿아요. 앱 서버나 자동화가 혼자 보내지는 않아요.' }))) : null,
-        // AI 실행(#4488 앱 v2-9) — '앱이 AI 를 돌리나(누구 돈 · 누구 계정으로)'. 실행 계정은 워크스페이스가 정하고(작업별 > 앱별 > 기본값 > API 키 —
-        //  src/ai-runs/plan.ts resolveAccount) 묻는 사람의 구독으로 넘어가는 길은 없다. 그래서 고정 문구 대신 이 앱이 실제로 쓰는 계정을 말한다 —
-        //  API 키 · 공용 시트(#5081) · 내 구독 · 남의 구독 · 정해지지 않음(lib/ai-run-consent · ensureAppGrant 가 설정을 읽어 넘긴다).
+        // AI 실행(#4488 앱 v2-9) — '앱이 AI 를 돌리나(누구 돈 · 누구 계정으로)'. 이 앱에 지정해 둔 계정이 있으면 그것이고, 없으면 내 구독부터 차례대로
+        //  고른다(#6745 · src/ai-runs/service.ts accountFor). 그래서 고정 문구 대신 이 앱이 실제로 쓰는 계정을 말한다 —
+        //  API 키 · 공용 시트(#5081) · 내 구독 · 남의 구독 · 차례대로(lib/ai-run-consent · ensureAppGrant 가 설정을 읽어 넘긴다).
         app.tools.includes('app_ai_run') ? el('div', { class: 'v2-consent-grp' }, el('b', { text: 'AI 실행' }),
           el('div', { class: 'v2-consent-chips' },
             el('span', { class: 'v2-consent-chip', text: aiRunText ?? aiRunConsentText(null, app.id, '') }))) : null,

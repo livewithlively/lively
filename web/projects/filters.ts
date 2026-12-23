@@ -117,6 +117,15 @@ function pjvBoardSettingsPopover(anchor, ctx) {
   const pop = el('div', { class: 'pjv-menu pjv-set-pop' });
   const close = pjvPopover(anchor, pop, { align: 'right' });
   pop.append(el('div', { class: 'pjv-closed-pop-head', text: '보기 설정' }));
+  // Phone keeps view selection in this menu instead of a permanent tab row.
+  if (matchMedia('(max-width: 640px)').matches) {
+    for (const tab of PJV_VIEW_TABS) {
+      const item = el('button', { class: 'pjv-menu-item', type: 'button', role: 'menuitemradio',
+        'aria-checked': String(pjvCurrentViewTab() === tab.key), text: tab.label });
+      item.onclick = () => { pjvSetViewTab(tab.key); close(); ctx.onView(); };
+      pop.append(item);
+    }
+  }
   // 보기 방식(상태/리스트/칸반) — 라디오. 예전 '필터' 버튼이 품고 있던 것.
   pop.append(el('div', { class: 'pjv-set-sec', text: '보기 방식' }));
   //  뷰 탭(테이블·타임라인)에 있을 땐 여기 라디오 넷 중 어느 것도 켜지 않는다 — 켜면 실제 화면과 다른 걸 가리킨다.

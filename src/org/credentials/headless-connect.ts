@@ -198,6 +198,8 @@ export async function storeHeadlessCredential(
     //  암호화 키 미설정 등 — 그 문장은 비밀을 담지 않는다.
     return { ok: false, error: `자격을 저장하지 못했어요 — ${msg.slice(0, 160)}` };
   }
+  //  #6745 앞의 로그인에 난 막힘(한도 · 로그인 끊김)을 새 로그인이 잇지 않게 한다.
+  if (!complete) await import("../../ai-accounts/live.js").then((m) => m.loggedInAgain({ kind: "login", provider: o.harness === "codex" ? "openai" : "anthropic", id: o.memberId })).catch(() => undefined);
   let runner: RunnerFill = "error";
   try {
     const p = await d.policy();
@@ -640,12 +642,12 @@ export function sessionFailingOf(failure: { at?: string | null } | null | undefi
   return !(Number.isFinite(ok) && ok > at);
 }
 /** 이 구성원 이름으로 돈 작업이 마지막으로 성공한 때(없거나 못 읽으면 null).
- *  #6097 노드 작업(exec_profile='action' — 저장소 정리 등)은 하네스 로그인을 안 쓰므로 세지 않는다. 세면 30분마다 도는 정리의
+ *  #6097 노드 작업(exec_profile='action' — 저장소 정리 등)과 #6128 앱이 스스로 돌리는 작업('app')은 하네스 로그인을 안 쓰므로 세지 않는다. 세면 30분마다 도는 정리의
  *  성공이 «로그인이 살아 있다» 로 읽혀 자격 실패 경고를 덮는다. */
-async function lastSuccessAt(memberId: string): Promise<string | null> {
+export async function lastSuccessAt(memberId: string): Promise<string | null> {
   try {
     const { itemsPool } = await import("../../db/client.js");
-    const r = await itemsPool.query(`SELECT max(finished_at) AS at FROM org_task WHERE requester = $1 AND status = 'done' AND COALESCE(exec_profile,'') <> 'action' AND finished_at > now() - interval '30 days'`, [memberId]);
+    const r = await itemsPool.query(`SELECT max(finished_at) AS at FROM org_task WHERE requester = $1 AND status = 'done' AND COALESCE(exec_profile,'') NOT IN ('action','app') AND finished_at > now() - interval '30 days'`, [memberId]);
     const v = r.rows[0]?.at;
     return v ? new Date(v as string).toISOString() : null;
   } catch { return null; }

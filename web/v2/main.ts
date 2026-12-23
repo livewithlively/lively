@@ -8,17 +8,16 @@
 //  탭 규칙(#1719 상민님 2026-08-18): 주소는 활성 탭의 라우트다. 링크는 활성 탭 안에서 이동하되, 같은 화면이 이미 다른
 //  탭에 있으면 그 탭으로 간다(한 세션 = 한 탭). Alt+클릭 = 새 탭에서 열기.
 //  데스크톱(일렉트론)에서 그대로 쓰기 위한 규약: 정적 자산 + 해시 라우트 + api()(상대 경로·bearer/쿠키)만 쓴다.
+import { appOpenLink } from '../lib/relay-return.js';   // #6748 허용 뒤 앱으로 돌아가는 단추
 import { reviewResumeTarget } from './review-resume.js';   // #4632 ③ 앱 화면 새로고침 복귀
 import { onboardingDone, markWelcomeSeen } from './welcome-state.js'; // #/welcome 처음 설정의 표식(#1813·#2171)
 import { SHARE_GUIDE_ROUTE, maybeShowShareGuide, openShareGuide } from './share-guide.js'; // #5598 «누가 무엇을 보나요»
 import { onOpenComputerSettings } from './me-computer.js';   // #5965 — 앱 메뉴의 «이 컴퓨터 설정…» 이 설정 창의 그 칸을 연다
 import { unlockDest } from '../lib/app-gate-rules.js';
 import { coverAppGate, planAppGate, startAppGate } from './app-gate.js';   // #5965 앱 문 — 브라우저에서는 앱을 받기 전까지 전체 화면으로 앱 받기 · 설치 · 앱 열기. 앱에서는 곧장 연결 화면
+import { refreshImportBadge } from './import-badge.js';   // #6065
+import { welcomeResumeRow } from './welcome-card.js';
 import { maybeOpenSetupFilm } from './setup-film.js';
-import { refreshImportBadge, renderConnectHub, type Hub, type HubDrive } from './connect-hub.js';   // #5965 연결 화면 — AI 계정 · 외부 앱 · 코드 저장소 · 데이터베이스를 한 화면에(처음 설정 모드 · 평상시 모드)
-import { readCentralLogin } from './central-login.js';   // #6237 — 가져오기의 중앙 컴퓨터 로그인 자리(?login=&back=)
-import { mountConnectBrowser, resetConnectTabs } from './connect-browser.js';
-import { onTabEvent, tabsOfSession } from './browser-tabs.js';
 import { filmOfRoute, openWelcomeFilm } from './welcome-film.js';   // #5598 영상 창 주소(#/film/intro — CLI 설치 끝 상자의 «안내 영상 보기»)
 import { resumeSetupWatch } from './setup-watch.js'; // #5167 처음 설정 뒤 정리 진행 띠
 import { startAutoFolders } from './auto-folders.js';
@@ -36,7 +35,6 @@ import { focusAsk, mountFloatingAsks } from './session-ask-pane.js';
 import { getAsk } from '../asks/api.js';
 import { isLivBoard, isLivRoute, isLivSessionId, livRoute } from '../lib/liv-desk.js';
 import { knownLivSessionId, livSessionId, livSessionIdWithin } from './liv-open.js';
-import { openConnectRun } from './connect-own-ai.js';   // #5999 — 가져오기의 AI 세션(리브 세션이 아니다)
 import { CLASSIC_PAGES, aliasRoute, appByKey, appFrame, noteAppUse, noteInstalledAppOpened, openAppById, setLaunchpadContext } from './apps.js';
 import { hasAppScreen } from '../lib/app-screen.js';   // #4485 후속 — 서버가 화면을 만드는 앱도 화면 앱
 import { writeLeftAt } from '../lib/console-phase.js';   // #4876 — 세션을 떠난 때(곁칸 «콘솔» 의 «다녀온 사이» 기준)
@@ -47,26 +45,21 @@ import { readListFavMsg } from '../lib/list-fav.js';   // #3870 — 액자가 �
 import { HOSTING_GROUP, INVITED_GROUP, invitedRowStands } from '../lib/invited-up.js';   // #3870 — 홈 「초대받은 세션」·「초대한 세션」 층
 import { appPinnedKeys, applyFavList, bySeen, drawSide as drawSideTree, isAppPinned, sideInvitedUp, loadFavLists, markNav, movePinnedSession, projLandingRoute, projectOrder, reloadSidePrefs, sessText, type SideInstance } from './side.js';
 import { stateText } from './sess-table.js';   // Emil 안 14 — 상태 글자가 바뀐 판에만 이전 글자를 한 겹(곁칸 상태 줄도 같은 부품)
-import { canMoveSess, dotCls, findSessIn, isHostingSess, isInvitedSess, isTrashedSess, mergeSessions, projName, renderHome, renderInbox, renderSession, type HomeDest, type Sess, type V2Data } from './views.js';
+import { canMoveSess, dotCls, findSessIn, isHostingSess, isInvitedSess, isTrashedSess, mergeSessions, projName, refreshHomeRecents, renderHome, renderInbox, renderSession, type HomeDest, type Sess, type V2Data } from './views.js';
+import { renderShareSheet, SHARE_SHEET } from './share-sheet.js';   // #6565 휴대폰 공유 창
 import { sessRowKey } from '../lib/sess-find.js';   // #6123 — 좌측 목록 세션 줄 키를 세션의 정본 id 로 접는다
 import { pickSessFace } from './sess-face.js';   // #2022 — 목록에 없는 세션의 이름·소속 폴백 규칙(순수)
 import { mergeLogRows } from './log-rows.js';     // #2022 후속 — 기록 목록 두 겹(얕은 판 + 깊은 캐시) 합치기(순수)
 import { keepObserved, type ObsMemory } from './obs-carry.js';
 import { PINNED_GROUP, PRIORITY_GROUP, QUIET_RANK, dayGroup, pruneHolds, stepRowHold, type RowHold } from './hold-rules.js';   // #3856 — 「지금 볼 것」 해제·카드 자리 규칙(순수)   // #2544 후속 — 중계가 «못 본» 판을 직전 관측으로 잇는다(순수)
-import { renderPast, renderSessAll, renderTrash } from './bins.js';   // #1851 — 지난 세션(#/archive) · 휴지통(#/trash) 화면 · #3778 이름·주인공 교체 · #4158 [AI 세션] 전체 목록
-import { renderSourcesApp, renderSourceDetail } from './sources.js';   // #2423 자료 앱 — 열람실(사이드바 갈래는 side.ts)
+import { renderSessAll } from './sess-all-screen.js';   // #4158 [AI 세션] 전체 목록
 import { renderFileView } from '../filepage.js';   // #4672 자료 보기 — 파일 링크(#/f?root=&path=) 하나를 자료 앱의 한 화면으로(클래식과 같은 코드)
 import { shareRootLabel } from '../lib/sharelink.js';
-import { renderAgentsApp } from './agents.js';   // #5827 에이전트 앱
-import { renderAgileApp } from './agile.js';   // #5975 애자일 앱
-import { renderTaxonomyApp } from './taxonomy.js';   // #4233 분류 편집 — 위키의 한 화면(#6689 · 사이드바는 side.ts renderWiki)
-import { builderTabTitleFor, renderBuilderApp } from './builder.js';   // #4632 앱빌더(셸이 직접 그린다 · 앱 만들기 여섯 단계가 이 안에 선다)
 import { isBuilderProjectName, isBuilderSession, isTrySessionRow } from '../lib/builder-flow.js';   // #4632 — 앱빌더 프로젝트 · 앱빌딩 세션 판정(순수)
-import { guideTabTitle, parseGuideRoute, renderGuideApp } from '../guide/app.js';   // #4179 사용 가이드 앱(셸이 직접 그린다)
+import { appScreenSide, appScreenTitle, appScreenUp, leaveAppScreen, onAppScreenReady, openAppScreen, tellAppScreen, warmAppScreens, type ShellGives } from '../app-ui.js';   // #6759 앱 폴더의 화면
 import { renderWikiMain } from './wiki-main.js';   // #4233 [위키] 본문 목록(사이드 피크 · 우측 사이드바에 고정)
 import { wikiScopeOf } from '../lib/wiki-list.js';
 import { EMPTY_BOOK, closeSlot, closeTabGuests, openGuest, shownSlot, type GuestBook } from '../lib/aside-guests.js';   // #4233 손님 화면 장부(미리보기 = 연 탭 · 고정 문서 = 셸에 하나)
-import { renderPasswords } from './passwords.js';   // #5918 암호 관리
 import { mountPanes } from './panes.js';   // 프로젝트 = 세션 화면(#1719 원준 2026-08-20) — 칸으로 나뉜 도킹 화면 하나뿐이다.
 import { refreshDocks } from './pane-dock.js';   // #4443 — 곁칸 독의 설정·고정도 사람이 고른 것(서버 정본)이다
 import { setViewers, activeNow, noteActivity, forgetHeard, SESSION_VIEW_EVENT } from './presence.js';   // #2116 — 열람 도장의 응답에 실려 오는 '지금 보고 있는 사람'
@@ -80,7 +73,8 @@ import { SESS_TITLE_CHANNEL, applySessTitleMsg, sessTitleMsg, syncDocTitle } fro
 import { rememberFirstPrompt } from './quick-session.js';   // #4906 — 액자에서 만든 세션의 첫 지시를 이 문서의 기억으로 옮긴다
 import { openRouteFirstPrompt } from '../lib/open-route.js';
 import { WS_SWITCH_KEY, workspaceInfo } from './switcher.js';   // #2171 — 워크스페이스 전환 부팅에는 자동 진입하지 않는다 · #4054 배너 윗줄 이름
-import { maybePromptPcLink } from './pc-link-prompt.js';   // #6501 앱으로 들어왔는데 이 PC 가 여기에 연결돼 있지 않으면 한 번 묻는다
+import { followAccounts, maybePromptGuest } from './me-guest.js';
+import { maybePromptPcLink, waitForFree } from './pc-link-prompt.js';   // #6501 앱으로 들어왔는데 이 PC 가 여기에 연결돼 있지 않으면 한 번 묻는다
 import { confirmSessionArchive, watchSessionTrash, SESSION_LEFT_EVENT } from '../session-actions.js';
 import { mountMobileChrome, type MobileChrome, MOBILE_MQ } from './mobile.js';
 import { drawRail, mountRail, railIsHidden, railShownSection, reloadRailPrefs, resetRailSection, setRailSection, toggleRail, type RailSection } from './rail.js';
@@ -116,11 +110,10 @@ import { activeNavKey } from './shell-surfaces.js';   // #1780 — 최상위 화
 import { refreshUnread, startNotificationBanners, startUnreadWatch } from './notifications.js';   // #1891 — 배너는 화면과 무관하게 뜬다 · #4180 — 홈 종의 안 읽은 수 시계
 import { startLiveSync } from './live-sync.js';   // #2041 — 배너가 뜨는 그 순간 목록도 그 순간을 본다
 import { startPaneSync } from './pane-sync.js';   // #6256 — 곁칸 상태(열린 앱 · 탭 · 웹 주소)의 정본은 서버 — 다른 기기 · 창과 맞춘다
-import { startBrowserHost } from './browser-host.js';
+import { startBrowserHost } from './browser-host.js';   // #4993 AI 와 사람이 같이 쓰는 브라우저 — 게이트웨이 명령을 받는 자리
 import { installFrameFocus } from './frame-focus.js';
-import { startVaultAutosave } from './vault-autosave.js';   // #5918 사람이 웹 칸에서 직접 로그인하면 앱이 «저장할까요?»   // #4993 AI 와 사람이 같이 쓰는 브라우저 — 게이트웨이 명령을 받는 자리
 import { NO_PROJECT_NAME, isSpentLoginSess, isCollectSessRow, isHelperSessRow } from '../lib/proj-none.js';
-import { helperRoute, isHelperSession, onUnheardHandoff, pickHelper, setHelperSessions } from '../lib/helper-sessions.js';   // #5999 — 연결 도우미 세션은 목록에 세우지 않는다(가져오기 창이 그 창)
+import { helperRoute, isHelperSession, setHelperSessions } from '../lib/helper-sessions.js';   // #5999 — 연결 도우미 세션은 목록에 세우지 않는다(가져오기 창이 그 창)
 import { sessionLivelyMode, unassignedSessionCopy } from '../lib/session-project-copy.js';
 import { isLooseLivWork, isMachineOpened, livWorkName, livWorkNote, placeLivWork, sideProjectId } from '../lib/liv-work.js';   // #4551 — 위탁 워커 줄 = 리브가 한 일   // #4551 — 프로젝트에 안 붙은 세션 묶음의 이름 한 자리
 
@@ -214,7 +207,7 @@ function releaseObLock(msg?: string): void {
   obLockBar?.remove(); obLockBar = null;
   //  처음 설정 화면이 떠 있으면 그 화면이 제 유령을 다룬다 — 그 밖에서만 푼다.
   const cur = tabsApi?.current();
-  if (!(cur && (cur as any).ob)) setObGhost(false);
+  if (!(cur && isWelcomeRoute(cur.route))) setObGhost(false);
   if (msg) toast(msg);
 }
 /** 잠긴 동안 서버에 다시 묻는다 — 리브가 끝 표식을 찍었으면 그 자리에서 푼다. 못 물었으면 그대로(다음 판에 다시). */
@@ -580,13 +573,14 @@ function renderRelayLanding(root: HTMLElement, l: { app: string; label: string; 
       mark,
       el('h1', { class: 'v2-relay-title', text: l.ok ? `${l.label} 연결을 마쳤어요` : `${l.label} 연결을 마치지 못했어요` }),
       el('p', { class: 'v2-relay-sub', text: liv ? (l.ok ? '슬랙에서 리브가 보낸 첫 인사를 확인해 주세요. 이 창은 닫으셔도 됩니다.' : '라이블리로 돌아가 설치를 다시 시작해 주세요.') : l.ok
-        ? '라이블리를 보던 원래 탭이 «연결됨» 으로 저절로 바뀌었어요. 이 창은 닫으셔도 됩니다.'
+        ? '라이블리로 돌아가면 저절로 이어져요. 이 창은 닫으셔도 됩니다.'
         : l.admin ? '회사 계정이라 관리자의 허용이 먼저 필요해요. 관리자가 허용한 뒤 원래 탭의 가져오기에서 [Outlook 연결]을 한 번 더 누르세요.'
         : '원래 탭으로 돌아가 가져오기에서 다시 시도해 주세요.' }),
       ...(l.ok ? [] : [el('p', { class: 'v2-relay-err', text: l.err })]),
       //  #4211 — 회사 계정이 관리자 허용에 막혔다. «다시 시도»로는 영영 안 풀린다 — 관리자에게 보낼 링크가 곧 다음 한 걸음이다.
       ...(l.admin && l.app === 'outlook' ? [outlookAdminConsentBox(null, { strong: true })] : []),
       closeBtn,
+      ...(liv ? [] : [appOpenLink(document, false)]),   // #6748 앱에서 시작한 사람은 앱으로 돌아간다. 웹만 쓰는 사람도 보는 화면이라 보조 단추다
       blocked,
       el('a', { class: 'v2-relay-alt', href: back, text: l.ok ? '원래 탭이 없나요? 이 창에서 라이블리 계속하기' : '이 창에서 다시 시도하기' }))));
   setTimeout(() => closeBtn.focus(), 50);
@@ -597,6 +591,8 @@ export async function bootV2(): Promise<void> {
   if (!root) return;
   //  #6721 셸의 액자(터미널 · 파일 보기)가 사라진 뒤 웹 칸에 글이 안 들어가던 것 — 창 초점 사건을 앱의 다른 코드보다 먼저 받아야 해서 맨 앞에서 건다(팝아웃도).
   if (hasBrowserSurface()) installFrameFocus();
+  //  #6565 휴대폰 공유 창(`?share=1`) — 셸(사이드바 · 탭 · 알림 배너 · 설치 영상)을 세우지 않고 시키는 칸 한 장만 그린다(v2/share-sheet.ts).
+  if (SHARE_SHEET) { renderShareSheet(root); return; }
   // 전환 표식은 설치 영상과 나머지 부팅 경로가 함께 사용한다.
   const wsSwitched = (() => {
     try { const v = sessionStorage.getItem(WS_SWITCH_KEY) === '1'; if (v) sessionStorage.removeItem(WS_SWITCH_KEY); return v; }
@@ -698,7 +694,7 @@ export async function bootV2(): Promise<void> {
       webTopbar.append(mobile.asideBtn);
       //  #5615 폰 맨 윗줄 — 왼쪽 끝 워크스페이스 타일, 오른쪽 종. 자리는 CSS order 가 정한다(50-mobile.css). 폰 밖에선 둘 다 숨는다.
       //  #5820 [모든 앱] — 아래 탭 바를 걷었다. 홈 · 세션 목록 · 프로젝트 · 위키 · 나 는 이 단추가 여는 앱 찾기 맨 위 「바로가기」 줄에 있다.
-      webTopbar.append(mobile.wsBtn, mobile.appsBtn, mobile.bellBtn);
+      webTopbar.append(mobile.wsBtn, mobile.appsBtn, mobile.profileBtn);
     }
     if (titlebar) titlebar.host.prepend(mobile.menuBtn); else webTopbar?.prepend(mobile.menuBtn);
     //  #5581 — 미리보기 안이면 «미리보기» 표시와 [워크스페이스로 돌아가기]. 브라우저는 창 맨 위 띠, 데스크톱 앱은 타이틀바 줄 안의 알약(preview-strip.ts).
@@ -779,10 +775,10 @@ export async function bootV2(): Promise<void> {
     },
     onClose: (tab) => {
       if (tab.chat) { tab.chat.destroy(); tab.chat = null; }
-      //  처음 설정 화면도 탭과 함께 걷는다 — 가져오기 처음 설정이면 셸 잠금도 여기서 풀린다(남은 탭이 켜지며 applyTabChrome 이 다시 맞춘다).
-      if ((tab as any).ob) { try { (tab as any).ob.destroy(); } catch (_) { /* 비치명 */ } (tab as any).ob = null; }
       dropTabGuest(tab);   // 그 탭이 연 미리보기는 탭과 함께 걷는다(고정 문서는 어느 탭의 것도 아니라 남는다)
       if (tab.appView) { tab.appView.destroy(); tab.appView = null; }
+      leaveAppScreen(tab.center);   // 가져오기의 처음 설정이면 셸 잠금도 여기서 풀린다(앱이 desk.lock 으로 푼다)
+      tab.seq++;   // 받는 중이던 앱 화면이 닫힌 칸에 서지 않게
       // 탭 닫기 = AppWindow 연결 해제. AppInstance·세션·worker 생애주기는 별도라 여기서 종료 API를 부르지 않는다.
       dropProjView(tab); shellProject.delete(tab); drawSide();
     },
@@ -1059,6 +1055,7 @@ export async function bootV2(): Promise<void> {
     activateInstance: (id, route) => openSideRow(id, route),
     currentRoute: () => tabsApi?.current()?.route || location.hash,
   });
+  onAppScreenReady(() => { tabsApi?.paint(); drawSide(); });   // 앱을 받기 전에 그 앱의 일반 이름으로 세운 창 이름을 맞춘다
   // 통합검색(⌘K) — 셸이 쥔 목록(세션·프로젝트)은 즉시, 나머지 자원은 REST 팬아웃. 이동은 탭 규칙을 아는 셸이 한다.
   setOmniHooks({
     data: () => data,
@@ -1115,10 +1112,14 @@ export async function bootV2(): Promise<void> {
   startLiveSync(() => { refreshSideSoon(); refreshUnread(); });   // #4180 — 세션 전이 직후엔 리브의 답 알림이 남을 수 있다 → 종도 같은 순간을 본다
   // #4993 AI 와 사람이 같이 쓰는 브라우저 — 데스크톱 앱의 본 창만 명령을 받는다(팝아웃·끼워 넣은 판·브라우저에서 연 웹 UI 는 아니다).
   if (!SOLO && !EMBEDDED && hasBrowserSurface()) startBrowserHost();
-  if (!SOLO && !EMBEDDED && hasBrowserSurface()) startVaultAutosave();
   // #6501 데스크톱 앱으로 들어왔는데 이 PC 가 이 워크스페이스에 연결돼 있지 않으면 한 번 묻는다(본 창만 — 팝아웃 · 끼워 넣은 판은 아니다).
   //  처음 설정 · 가져오기 화면에서도 묻는다 — 거기서 여는 연결 도우미가 어느 컴퓨터에서 돌지가 이 연결에 달려 있다(v2/pc-link-prompt.ts).
-  if (!SOLO && !EMBEDDED) void maybePromptPcLink({ name: () => workspaceInfo().name, openComputer: () => openMeModal({ tab: 'computer' }) });
+  //  그 물음이 끝나면, AI 도구가 없는 새 컴퓨터에는 격리 실행을 한 번 권한다(#6707 v2/me-guest.ts).
+  if (!SOLO && !EMBEDDED) {
+    const openComputer = (): void => openMeModal({ tab: 'computer' });
+    void maybePromptPcLink({ name: () => workspaceInfo().name, openComputer }).then(() => maybePromptGuest({ waitFree: () => waitForFree(), openComputer }));
+    followAccounts();
+  }
 
   // 방금 클래식에서 올라왔다면(#1898) 같은 성격의 창을 [화면] 자리에 다시 연다 — 왕복이 대칭이어야
   //  사람이 '내가 방금 누른 그 자리로 돌아왔다'고 읽는다. 도장은 1회용(lib/state takeShellSwitch).
@@ -1128,6 +1129,7 @@ export async function bootV2(): Promise<void> {
   if (!EMBEDDED && takeShellSwitch()) openMeModal({ tab: 'look' });
   //  (#5167) 처음 설정에서 올린 파일이 지식이 되기까지 — 이 브라우저가 그 처음 설정을 끝냈으면(표지) 새로고침 뒤에도 구석 띠로 잇는다.
   if (!EMBEDDED) resumeSetupWatch();
+  if (!SOLO && !EMBEDDED) void warmAppScreens();   // 앱의 뒷일도 여기서 시작한다 — 사람이 웹 칸에서 직접 로그인하면 앱이 «저장할까요?»(#5918)
   if (!EMBEDDED) startAutoFolders();   // #6065 자동으로 가져올 폴더 — 데스크톱 앱에서만(웹이면 아무것도 안 한다)
 }
 
@@ -1153,11 +1155,10 @@ function applyShell(): void {
   if (!tabsApi) return;
   drawSide(); tabsApi.paint();
   const at = tabsApi.active();
-  const atPage = parseRoute(at.route).segs[0];
   //  「확인할 것」은 이 틱에 안 그린다(#4180) — 세션 목록과 무관한 알림 이력이고, 그 화면은 종의 시계(onUnread)로 따라온다.
-  if (atPage === 'archive') renderPast(at.center, data, binHooks, at.aside);   // 아카이브·휴지통도 같은 결(#1851 → #1850 안 A: 곁칸 포함)
-  else if (atPage === 'trash') renderTrash(at.center, data, binHooks, at.aside);
-  else if (isSessAllRoute(at.route)) paintSessAll(at);   // #4158 [AI 세션] 전체 목록 — 상태 점·치움이 같은 결로 따라온다
+  tellAppScreen(at.center);   // 지난 세션 · 휴지통도 같은 결로 따라온다(#1851)
+  if (isSessAllRoute(at.route)) paintSessAll(at);   // #4158 [AI 세션] 전체 목록 — 상태 점·치움이 같은 결로 따라온다
+  refreshHomeRecents(at.center, data);   // #6565 홈의 «최근 세션» — 공유 창에서 보내고 돌아온 세션이 바로 보인다(홈이 아니면 아무것도 안 한다)
   for (const t of tabsApi.tabs) {
     if (!t.chat) continue;
     const sid = routeKey(t.route).startsWith('s:') ? routeKey(t.route).slice(2) : '';
@@ -1194,13 +1195,29 @@ function refreshSideSoon(delayMs = 250): void {
   sideSoon = window.setTimeout(() => { sideSoon = 0; void syncShell(); }, delayMs);
 }
 
-// 아카이브·휴지통 화면(#1851)의 배선 — 무엇을 바꾸든 서버가 정답이므로 다시 읽고 사이드바·탭을 되그린다.
-const binHooks = { onChanged: () => { void loadData({ projects: true }).then(() => {
+/** 세션 · 프로젝트를 바꾼 뒤(#1851) — 서버가 정답이므로 다시 읽고 사이드바 · 탭 · 열려 있는 앱 화면을 되그린다.
+ *  되돌리기 · 완전 삭제 뒤 행이 그 자리에 남아 있으면 '안 됐나?'로 읽힌다(다음 읽기를 기다리지 않는다). */
+const relist = async (only?: 'sessions'): Promise<void> => {
+  await loadData(only ? undefined : { projects: true });
   drawSide(); tabsApi?.paint();
-  // 그 화면 자체도 다시 — 되돌리기·완전 삭제 뒤 행이 그 자리에 남아 있으면 '안 됐나?'로 읽힌다(20초 결을 기다리지 않는다).
   const at = tabsApi?.active();
-  if (at) { const pg = parseRoute(at.route).segs[0]; if (pg === 'archive') renderPast(at.center, data, binHooks, at.aside); else if (pg === 'trash') renderTrash(at.center, data, binHooks, at.aside); }
-}); } };
+  if (at) tellAppScreen(at.center);
+};
+/** 앱 화면에 건네는 것(app-ui.ts ShellHost). */
+/** 주소가 가리키는 화면 — routeKey 가 접지 않는 앱(가져오기 등)도 첫 마디로 접는다. */
+const screenOf = (route: string): string => routeKey(route).replace(/^raw:([^/?]*).*/, '$1');
+const shellFor = (tab: ShellTab): ShellGives => ({ route: () => tab.route, classic: false, desk: { data: () => data, refresh: relist, aside: tab.aside, helperBrowser: canShowHelperBrowser(),
+  back: () => tabsApi?.returnToSource(tab) ?? false,
+  lock: (on) => { if (!!tab.setupLock === on) return; tab.setupLock = on; if (tabsApi?.current() === tab) { applyTabChrome(tab); drawRail(); } },
+  //  주소만 바꾼 것(replaceState)도 크롬을 다시 맞춘다 — 앱빌더 ③ 실제 화면을 보는 동안 사이드바 열을 접는 것(app-ctx)이 이 주소를 따른다(#4632).
+  //  같은 앱 안의 주소일 때만 — 그 탭이 이미 다른 화면으로 옮겨 갔으면 탭 주소를 되돌려 쓰지 않는다.
+  setRoute: (h) => { if (tab.route !== h && screenOf(tab.route) === screenOf(h)) { tab.route = h; tabsApi?.routed(tab); if (tabsApi?.current() === tab) { applyTabChrome(tab); drawSide(); } } } } });
+/** 가져오기 화면을 연다(#/connect · #/welcome). 화면을 받지 못했으면 이 탭의 잠금을 푼다 — 잠금을 풀 앱이 서지 않아 나갈 길이 없어진다. */
+const openImport = (tab: ShellTab, seq: number): void => {
+  const shell = shellFor(tab);
+  void openAppScreen(tab.center, 'connect', shell, () => seq === tab.seq)
+    .then(() => { if (seq === tab.seq && !appScreenUp(tab.center, 'connect')) shell.desk?.lock(false); });
+};
 
 // ── 데이터 ──
 // 마지막으로 **성공한** 세션 응답(라이브·기록) — 실패한 판이 화면을 비우지 않게 이 값을 다시 쓴다(loadData 주석).
@@ -1418,81 +1435,6 @@ async function loadData(opts?: { projects?: boolean }): Promise<void> {
 }
 const findSess = (id: string): Sess | undefined => findSessIn(data.sessions, id) ?? findSessIn(data.hidden ?? [], id);
 
-/**
- * 연결 화면이 연결을 세션에 맡기는 길(#5965 — «연결은 터미널 세션이 브라우저를 조작하면서 한다»). 연결 화면(connect-hub.ts)은 세션 화면 · 웹 칸을
- *  모른다 — 여기서 셸의 부품을 그대로 건넨다: 가져오기에 맡기는 문(openConnectRun) · 세션 화면(renderSession) · AI 와 사람이 같이 쓰는 웹 칸(panes-parts).
- *  AI 가 조작할 브라우저는 데스크톱 앱 안에만 있다 — 없는 화면(브라우저로 연 웹 · 팝아웃 · 끼워 넣은 판)에서는 null 을 주고, 연결 화면은
- *  그때 [연결] 로 종전의 직접 연결 상세를 연다.
- */
-function hubDrive(): HubDrive | null {
-  if (!canShowHelperBrowser()) return null;
-  let opened: { id: string; computer: string; ai: string } | undefined;
-  return {
-    //  (#5999 · 2026-12-12) 리브 세션이 아니라 가져오기 세션에 맡긴다 — 이번 차례의 세션이 멈췄으면 서버가 새로 연다(connect-own-ai openConnectRun).
-    start: async (text, o) => {
-      const r = await openConnectRun({ text, ...o });
-      if (r.ai && r.execution) opened = { id: r.sessionId, ...r.execution };
-      return r.ai ? { ai: true, sessionId: r.sessionId, created: r.created, canceledAsks: r.canceledAsks } : { ai: false };
-    },
-    //  (2026-12-17 상민 «앱이 바뀌면 상태가 그대로 유지되면 안 되는 거 아닌가») 다른 앱을 맡기기 전에 도우미 탭에 남은 앞 일의 화면을 걷는다.
-    reset: (sid, since) => resetConnectTabs(sid, since),
-    execution: (sid) => {
-      if (opened?.id === sid) return opened;
-      const s = findSess(sid);
-      const raw = s?.raw as { harness?: string; node?: { name?: string } } | undefined;
-      return s?.live && raw?.harness ? { computer: raw.node?.name || s.node || '중앙 컴퓨터', ai: raw.harness } : null;
-    },
-    session: (host, sid, moved) => {
-      let dead = false;
-      let h: { destroy(): void } | null = null;
-      const mount = (): void => {
-        if (dead) return;
-        //  세션 화면이 스스로 주소를 바꾸지 않게 onResumed 를 준다(안 주면 되살린 세션으로 #/s/<id> 이동 — 처음 설정이 끊긴다).
-        h = renderSession(host, data, sid, { trail: null, isVisible: () => host.isConnected && !host.closest('[hidden]'), onResumed: (nid) => moved(nid) });
-      };
-      //  방금 연 세션은 목록에 아직 없을 수 있다 — 목록을 한 번 읽고 세운다.
-      if (findSess(sid)) mount();
-      else {
-        host.replaceChildren(el('div', { class: 'pn-empty' }, el('p', { class: 'pn-fine', text: '연결 세션을 여는 중이에요…' })));
-        void loadData().then(() => { if (!dead) { host.replaceChildren(); mount(); } });
-      }
-      return { destroy: () => { dead = true; try { h?.destroy(); } catch (_) { /* 비치명 */ } } };
-    },
-    browser: (host, sid, handoff, nav, bar) => mountConnectBrowser(host, bar, sid, { handoff }, nav),
-    //  목록을 한 번이라도 다 읽었을 때만 답한다(못 읽었으면 모름 — 연결 화면이 차례를 걷지 않는다).
-    exists: (sid) => (data.loadedAt ? !!findSess(sid) : null),
-    //  (#5999) 그 세션의 AI 가 일하는 중인가 — 세션 목록의 행 그대로(턴 · 질문 · 띄운 작업). 목록을 못 읽었거나 행이 없으면 모름.
-    busy: (sid) => {
-      const s = data.loadedAt ? findSess(sid) : undefined;
-      if (!s || !s.live || !s.alive) return null;
-      const r = (s.raw || {}) as { working?: unknown; harnessWorking?: unknown; awaiting?: unknown; background?: unknown };
-      return !!(r.working || r.harnessWorking || r.awaiting || r.background);
-    },
-    //  (#5999 · 2026-12-15) 그 세션이 지금 떠 있나 — 목록의 행이 «멈췄다» 고 할 때만 false. 목록을 못 읽었거나 행이 아직 없으면(방금 열었다) 모름.
-    alive: (sid) => {
-      const s = data.loadedAt ? findSess(sid) : undefined;
-      return s ? !!(s.live && s.alive) : null;
-    },
-    //  (#5999 · 2026-12-15) 살아 있는 내 연결 도우미 — 숨은 목록(data.hidden)의 떠 있는 행. 서버가 «도우미» 표시를 그 사람의 기록으로 달아 내 것만 온다.
-    //   둘 이상이면 사람이 눌러야 할 것(넘김)이 있는 것 → 일하는 것 → 맨 앞 순으로 하나. 넘김은 그 세션의 어느 탭이든 본다.
-    //   떠 있는 것이 없으면 넘김을 남긴 채 닫힌 가장 최근 도우미(closed) — 고르기는 pickHelper.
-    helper: (requested) => {
-      if (!data.loadedAt) return null;
-      const rows = (data.hidden ?? []).map((s) => {
-        const r = (s.raw || {}) as { working?: unknown; harnessWorking?: unknown; awaiting?: unknown; background?: unknown; lastPrompt?: unknown; restorable?: unknown };
-        return { id: s.id, up: !!(s.live && s.alive), down: r.restorable === true, busy: !!(r.working || r.harnessWorking || r.awaiting || r.background), handoff: tabsOfSession(s.id).some((t) => !!t.handoff),
-          createdAt: s.createdAt ?? 0, prompt: typeof r.lastPrompt === 'string' ? r.lastPrompt : '' };
-      });
-      const target = requested && rows.find((r) => r.id === requested && r.up);
-      return pickHelper(target ? [target] : rows);
-    },
-    //  넘김이 뜨거나 걷혔다 · 탭이 생기거나 사라졌다 — 가져오기 화면이 곧 다시 본다.
-    watch: (fn) => onTabEvent((ev) => { if (ev.type === 'handoff' || ev.type === 'tabs') fn(); }),
-    //  사람이 넘김에 답했는데 그 세션에 전하지 못했다(browser-host opHandoff) — 가져오기 화면이 받아 이어 간다.
-    unheard: (take) => onUnheardHandoff(take),
-    page: (host, key, url, nav, bar) => mountConnectBrowser(host, bar, key, { url }, nav),
-  };
-}
 /** 목록에 세우는 세션인가 — 끝난 로그인 세션 · 수집 실행 · 앱빌더 시험 세션은 뺀다(loadData 의 그 자리 주석).
  *  세션 행 하나로 먼저 그리는 부팅(primeBootSession, #4989)도 같은 판정을 쓴다 — 목록에 안 서는 세션을 그 판에만 세우지 않게. */
 function listsSess(s: Sess): boolean {
@@ -1673,16 +1615,16 @@ function titleFor(route: string): { title: string; noAside: boolean; state?: str
     const pn = pm ? projectPath(Number(pm[1]))?.name : '';
     return { title: pn || (fp ? fp.split('/').pop()! : shareRootLabel(q.get('root') || 'shared')), noAside: true };
   }
-  if (p === 'taxonomy') return { title: '분류 편집', noAside: true };
-  if (p === 'agents') return { title: segs[1] === 'inbox' ? '판정함' : '에이전트', noAside: true };   // #5827
-  if (p === 'agile') return { title: segs[1] === 'scrum' ? '스크럼' : segs[1] === 'retro' ? '회고' : segs[1] === 'backlog' ? '백로그' : '애자일', noAside: true };   // #5975 · #6639
-  if (p === 'builder') return { title: builderTabTitleFor(segs, parseRoute(route).params), noAside: true };   // #4632 앱빌더
+  if (p === 'taxonomy') return { title: '분류 편집', noAside: true };   // #6689 위키의 한 화면
+  if (p === 'agents') { const name = appScreenTitle('agent-record', route); return { title: name ?? '에이전트', noAside: true, provisional: !name }; }   // #5827
+  if (p === 'agile') { const name = appScreenTitle('agile', route); return { title: name ?? '애자일', noAside: true, provisional: !name }; }   // #5975 · #6639
+  if (p === 'builder') { const name = appScreenTitle('builder', route); return { title: name ?? '앱빌더', noAside: true, provisional: !name }; }   // #4632
   //  #4179 사용 가이드. 문서를 보고 있으면 그 문서의 제목이 이름이다(홈 목록에서 무엇을 읽던 창인지 보인다).
-  if (p === 'learn') return { title: guideTabTitle(parseGuideRoute(segs, parseRoute(route).params)), noAside: true };
+  if (p === 'learn') { const name = appScreenTitle('learn', route); return { title: name ?? '사용 가이드', noAside: true, provisional: !name }; }
   if (p === 'archive') return { title: '지난 세션', noAside: false };   // #1851 → #1850 안 A: 곁칸이 '안에 든 것'을 보여 준다
   if (p === 'trash') return { title: '휴지통', noAside: true };
   if (p === 'passwords') return { title: '암호 관리', noAside: true };   // #5918   // #3778 안 D — 네 탭이 「안에 든 것」을 탭 안에서 말한다(곁칸 없음)
-  if (p === 'connect') return { title: !segs[1] ? '가져오기' : segs[1] === '_git' ? '코드 저장소' : segs[1] === '_db' ? '데이터베이스' : '앱 연결', noAside: true };
+  if (p === 'connect') { const name = appScreenTitle('connect', route); return { title: name ?? '가져오기', noAside: true, provisional: !name }; }
   if (p === 'full') return { title: parseRoute(route).params.get('t') || '앱', noAside: true };   // 새 탭으로 연 앱(크게 보기)
   if (p === 'app-open') return { title: '앱 여는 중', noAside: true };   // #4480 앱 주소로 직접 들어온 사람을 앱 주소로 돌려보내는 자리
   if (p === 'open') return { title: '앱 여는 중', noAside: true };   // #4769 설치한 앱의 문(#/open/<앱 id>) — 인스턴스를 확보해 #/i/ 로 넘긴다
@@ -1767,9 +1709,7 @@ function applyTabChrome(tab: ShellTab): void {
   //   켜진 채 다시 칠할 때도 부른다 — 그 사이 새로 선 탭 줄 · 손잡이에도 inert 를 건다. 사이드바 주인(아래)이 이 값을 읽으니 그보다 먼저.
   //  평소 주소(#/connect)로 왔어도 처음 설정 띠가 서 있으면 같은 잠금이다(원준 2026-12-11 «[나중에 할게요]를 누르기 전까지는 레일에서 홈으로 가는 거 막아») —
   //   처음 설정 주소로의 자동 진입은 평생 한 번(#2171)이라, 새로 고침 · 앱을 다시 켠 뒤에는 가져오기 탭으로 돌아와 이어 간다.
-  const hubNow = (tab as any).hub as Hub | null | undefined;
-  const wantImport = (!!(tab as any).ob?.importShell && isWelcomeRoute(tab.route))
-    || (/^#\/connect(?:[/?]|$)/.test(tab.route) && !!hubNow && hubNow.alive() && hubNow.firstRun());
+  const wantImport = !!tab.setupLock && (isWelcomeRoute(tab.route) || /^#\/connect(?:[/?]|$)/.test(tab.route));
   if (wantImport || obImport) setObImport(wantImport);
   const hasSide = sideOwnerOfShell(tab.route) !== 'none';
   root!.classList.toggle('app-ctx', !hasSide);
@@ -1799,7 +1739,7 @@ function applyTabChrome(tab: ShellTab): void {
  */
 const ME_AI_ROUTE = /^#\/me\/ai(?:[/?]|$)/;
 /** 그 창을 어느 쪽으로 펼지 — 자동 실행이 멈췄다는 알림은 for=work 를 싣는다(#6657 · 서버 HEADLESS_NOTICE_HREF). */
-const meAiTab = (h: string): AiAccountTab => (/[?&]for=work(?:&|$)/.test(h) ? 'work' : 'sessions');
+const meAiTab = (h: string): AiAccountTab => (/[?&]for=work(?:&|$)/.test(h) ? 'workspace' : 'mine');
 
 async function onHash(): Promise<void> {
   if (!tabsApi) return;
@@ -1875,11 +1815,11 @@ async function onHash(): Promise<void> {
   if (hash.startsWith('#/connect?helper=') && canShowHelperBrowser()) {
     const sid = noticeTarget(parseRoute(hash).params);
     const existing = tabsApi.find('#/connect');
-    const hub = (existing as any)?.hub as Hub | undefined;
-    if (sid && existing && hub?.alive()) {
+    if (sid && existing && appScreenUp(existing.center, 'connect')) {
       history.replaceState(history.state, '', location.pathname + location.search + '#/connect');
       if (cur !== existing) tabsApi.activate(existing);
-      hub.revealHelper(sid);
+      existing.route = '#/connect?helper=' + encodeURIComponent(sid);   // 앱이 읽고 걷는다
+      tellAppScreen(existing.center, true);
       return;
     }
   }
@@ -1966,10 +1906,6 @@ function homeDests(): HomeDest[] {
 async function renderRoute(tab: ShellTab): Promise<void> {
   const seq = ++tab.seq;
   frameTabs.delete(tab);   // 클래식 앱 액자를 그리는 갈래가 다시 적는다(고정 문서가 물러나는 화면)
-  if ((tab as any).ob) { (tab as any).ob.destroy(); (tab as any).ob = null; }
-   // 처음 설정 화면을 떠나면 읽기 타이머·사이드바 숨김을 푼다
-  //  #5965 연결 화면 — 같은 화면 안에서 칸만 바꾸는 이동(#/connect ↔ #/connect/<칸>)은 화면을 새로 짜지 않는다. 다른 화면으로 가면 걷는다.
-  if ((tab as any).hub && (tab.route.split('?')[0] || '').replace(/^#\//, '').split('/')[0] !== 'connect') { ((tab as any).hub as Hub).destroy(); (tab as any).hub = null; }
   if ((tab as any).askPage) { (tab as any).askPage.destroy(); (tab as any).askPage = null; }   // #5713 요청 화면의 목록 구독
   if ((tab as any).soloAsks) { (tab as any).soloAsks.destroy(); (tab as any).soloAsks = null; }   // #5713 팝아웃 창의 요청 카드
   const { segs, raw, params } = parseRoute(tab.route);
@@ -1980,6 +1916,7 @@ async function renderRoute(tab: ShellTab): Promise<void> {
 
   // 한 탭에는 한 AppInstance 화면만 산다. 같은 탭이 다른 route로 이동하면 이전 iframe/브리지를 먼저 정리한다.
   if (tab.appView) { tab.appView.destroy(); tab.appView = null; }
+  leaveAppScreen(tab.center, page === 'agents' ? 'agent-record' : page === 'welcome' ? 'connect' : page);   // 이 둘만 주소의 이름과 앱의 id 가 다르다. 처음 설정은 가져오기 앱이 그린다
   if (page !== 's' && page !== 'i') clearTabAppInstance(tab);
 
   // 활성 표시 키는 화면 대장(shell-surfaces)이 정한다 — 새 화면을 만들면 대장을 거치게 되고,
@@ -1996,7 +1933,7 @@ async function renderRoute(tab: ShellTab): Promise<void> {
   markActive(activeNavKey(page, page === 's' ? decodeURIComponent(segs[1] || '') : segs[1]));
   try {
     if (page === '' || page === 'dashboard') {
-      renderHome(tab.center, data, homeDraft(tab), homeDests());
+      renderHome(tab.center, data, homeDraft(tab), homeDests(), welcomeResumeRow());
       tab.aside.replaceChildren();
     } else if (page === 'inbox') {
       markActive('inbox');
@@ -2010,8 +1947,7 @@ async function renderRoute(tab: ShellTab): Promise<void> {
       noteAppUse('sources');   // ② 최근 연 앱에 선다 — 자료의 문은 런치패드 하나이고, 독 고정은 거기서 사람이 한다(#2423)
       drawSide();              // 앱 소유 사이드바 — 들어온 즉시 사이드바 칸이 자료의 나무로 바뀐다
       tab.aside.replaceChildren();
-      if (segs[1]) renderSourceDetail(tab.center, Number(decodeURIComponent(segs[1])));
-      else renderSourcesApp(tab.center, params);
+      void openAppScreen(tab.center, 'sources', shellFor(tab), () => seq === tab.seq);
       void ensureSingletonAppInstance('sources', '자료')
         .then((inst) => { if (inst && seq === tab.seq) setTabAppInstance(tab, inst.id, inst.app_id); })
         .catch(() => { /* 앱이 아직 안 깔린 게이트웨이 — 무회귀 */ });
@@ -2043,13 +1979,13 @@ async function renderRoute(tab: ShellTab): Promise<void> {
         consent: (appId, title) => ensureAppGrant(appId, title).catch((e: any) => { toast('동의하지 못했어요 — ' + ((e && e.message) || e), true); return false; }),
       });
     } else if (page === 'taxonomy') {
-      // #4233 분류 편집 — 위키의 한 화면이다(#6689). builtin(project=global·single). 자료와 같은 규칙: 주소가 정본, 인스턴스는 뒤에서 멱등 확보.
+      // #4233 분류체계 앱. builtin(project=global·single). 자료와 같은 규칙: 주소가 정본, 인스턴스는 뒤에서 멱등 확보.
       //  `#/taxonomy` = 전체 지도 · `#/taxonomy?view=fix` = 손볼 것 · `#/taxonomy/<id>` = 분류 하나.
       markActive('taxonomy');
-      noteAppUse('knowledge');   // 연 앱은 위키다
-      drawSide();              // 위키 사이드바에 편집 도구가 바로 선다
+      noteAppUse('knowledge');   // #6689 분류 편집은 위키의 한 화면 — 연 앱은 위키다
+      drawSide();              // 들어온 즉시 위키 사이드바가 분류 편집의 줄로 바뀐다
       tab.aside.replaceChildren();
-      renderTaxonomyApp(tab.center, segs[1] ? decodeURIComponent(segs[1]) : '', params, { projects: () => data.projects, redrawSide: () => drawSide() });
+      void openAppScreen(tab.center, 'taxonomy', shellFor(tab), () => seq === tab.seq);
       void ensureSingletonAppInstance('taxonomy', '분류 편집')
         .then((inst) => { if (inst && seq === tab.seq) setTabAppInstance(tab, inst.id, inst.app_id); })
         .catch(() => { /* 앱이 아직 안 깔린 게이트웨이. 무회귀 */ });
@@ -2064,8 +2000,7 @@ async function renderRoute(tab: ShellTab): Promise<void> {
           .then((inst) => { if (inst && seq === tab.seq) setTabAppInstance(tab, inst.id, inst.app_id); })
           .catch(() => { /* 앱이 아직 안 깔린 게이트웨이. 화면은 그대로 선다 */ });
       }
-      await renderAgentsApp(tab.center, segs, params);
-      if (seq !== tab.seq) return;
+      void openAppScreen(tab.center, 'agent-record', shellFor(tab), () => seq === tab.seq);
     } else if (page === 'agile') {
       // #5975 애자일 앱. builtin(project=global·single). 주소가 정본: `#/agile` 계획 · `#/agile/scrum` 스크럼 · `#/agile/retro` 회고.
       //  이 앱을 쓰지 않는 워크스페이스(기본)에 주소로 들어왔으면 화면이 «켜져 있지 않다» 고만 말한다.
@@ -2077,34 +2012,24 @@ async function renderRoute(tab: ShellTab): Promise<void> {
           .then((inst) => { if (inst && seq === tab.seq) setTabAppInstance(tab, inst.id, inst.app_id); })
           .catch(() => { /* 앱이 아직 안 깔린 게이트웨이. 화면은 그대로 선다 */ });
       }
-      await renderAgileApp(tab.center, segs, params);
-      if (seq !== tab.seq) return;
+      void openAppScreen(tab.center, 'agile', shellFor(tab), () => seq === tab.seq);
     } else if (page === 'builder') {
-      // #4632 앱빌더. 셸이 직접 그린다. 주소가 정본: `#/builder` = 목록 · `#/builder/new` = 새 앱 · `#/builder/s/<세션>` = 이어서 · `#/builder/app/<앱>` = 고치기.
+      // #4632 앱빌더. 주소가 정본: `#/builder` = 목록 · `#/builder/new` = 새 앱 · `#/builder/s/<세션>` = 이어서 · `#/builder/app/<앱>` = 고치기.
       markActive('builder');
       noteAppUse('builder');
       tab.aside.replaceChildren();
-      renderBuilderApp(tab.center, segs, params, { projects: () => data.projects, sessions: () => data.sessions, sessionsReady: () => Number(data.loadedAt) > 0, redrawSide: () => drawSide(),
-        //  주소만 바꾼 것(replaceState)도 크롬을 다시 맞춘다 — ③ 실제 화면을 보는 동안 사이드바 열을 접는 것(app-ctx)이 이 주소를 따른다(#4632).
-        //  같은 화면(routeKey 'builder') 안의 주소일 때만 — 그 탭이 이미 다른 화면으로 옮겨 갔으면 탭 주소를 앱빌더로 되돌려 쓰지 않는다.
-        setRoute: (h) => { if (tab.route !== h && routeKey(tab.route) === routeKey(h)) { tab.route = h; tabsApi?.routed(tab); if (tabsApi?.current() === tab) applyTabChrome(tab); } } });
+      void openAppScreen(tab.center, 'builder', shellFor(tab), () => seq === tab.seq);
       void ensureSingletonAppInstance('builder', '앱빌더')
         .then((inst) => { if (inst && seq === tab.seq) setTabAppInstance(tab, inst.id, inst.app_id); })
         .catch(() => { /* 앱이 아직 안 깔린 게이트웨이. 화면은 그대로 선다 */ });
     } else if (page === 'learn') {
       // #4179 사용 가이드 앱. 셸이 직접 그린다(종전엔 클래식 화면을 액자에 실었다). 주소가 정본이다:
       //  `#/learn` = 첫 화면 · `#/learn/docs/<문서>` = 문서 한 장 · `?h=<절>` = 그 문서의 절.
-      //  옛 주소(#/learn/tour · #/learn/install)는 클래식 화면으로 넘긴다. 그 화면은 아래 CLASSIC_PAGES 갈래가 연다.
-      const where = parseGuideRoute(segs, params);
-      if (where.redirect) {
-        tab.route = where.redirect;
-        if (tabsApi?.current() === tab && location.hash !== where.redirect) { suppressHash++; location.replace(location.pathname + location.search + where.redirect); }
-        tabsApi?.routed(tab); void renderRoute(tab); return;
-      }
+      //  옛 주소(#/learn/tour · #/learn/install)는 위 aliasRoute 가 클래식 화면으로 넘긴다.
       markActive('learn');
       noteAppUse('learn');
       tab.aside.replaceChildren();
-      renderGuideApp(tab.center, where, { shell: true });
+      void openAppScreen(tab.center, 'learn', shellFor(tab), () => seq === tab.seq);
       void ensureSingletonAppInstance('learn', '사용 가이드')
         .then((inst) => { if (inst && seq === tab.seq) setTabAppInstance(tab, inst.id, inst.app_id); })
         .catch(() => { /* 앱이 아직 안 깔린 게이트웨이. 화면은 그대로 선다 */ });
@@ -2114,13 +2039,14 @@ async function renderRoute(tab: ShellTab): Promise<void> {
       markActive(page);
       //  #5568 — 둘 다 앱이다(apps.ts APPS · apps/builtin/{archive,trash}). 문이 사이드바 발치 도크에서 앱 찾기로 옮겨 왔으니 연 앱은 최근 줄에 선다.
       noteAppUse(page);
-      if (page === 'archive') renderPast(tab.center, data, binHooks, tab.aside); else renderTrash(tab.center, data, binHooks, tab.aside);
+      tab.aside.replaceChildren();
+      void openAppScreen(tab.center, page, shellFor(tab), () => seq === tab.seq);
       void ensureSingletonAppInstance(page, page === 'archive' ? '지난 세션' : '휴지통')
         .then((inst) => { if (inst && seq === tab.seq) setTabAppInstance(tab, inst.id, inst.app_id); })
         .catch(() => { /* 앱이 아직 안 깔린 게이트웨이. 화면은 그대로 선다 */ });
     } else if (page === 'passwords') {
-      //  암호 관리(#5918) — 셸이 직접 그리는 내장 앱. [나] 창 · 세션 카드는 여기로 잇기만 한다.
-      //  암호 관리가 꺼진 워크스페이스에 주소로 들어왔으면 화면이 «켜져 있지 않다» 고만 말한다 — 최근 기록에 적지 않고 앱 인스턴스도 만들지 않는다(passwords.ts).
+      //  암호 관리(#5918) — 앱 폴더의 화면. [나] 창 · 세션 카드는 여기로 잇기만 한다.
+      //  암호 관리가 꺼진 워크스페이스에 주소로 들어왔으면 화면이 «켜져 있지 않다» 고만 말한다 — 최근 기록에 적지 않고 앱 인스턴스도 만들지 않는다.
       markActive('passwords');
       tab.aside.replaceChildren();
       if (featureOn('vault')) {
@@ -2129,8 +2055,7 @@ async function renderRoute(tab: ShellTab): Promise<void> {
           .then((inst) => { if (inst && seq === tab.seq) setTabAppInstance(tab, inst.id, inst.app_id); })
           .catch(() => { /* 앱이 아직 안 깔린 게이트웨이. 화면은 그대로 선다 */ });
       }
-      await renderPasswords(tab.center);
-      if (seq !== tab.seq) return;
+      void openAppScreen(tab.center, 'passwords', shellFor(tab), () => seq === tab.seq);
     } else if (page === 'connect') {
       const notice = noticeTarget(params);
       // 웹에서는 도우미의 대화와 요청이 유일한 조작 화면이다. 확인한 도우미만 연다.
@@ -2147,32 +2072,7 @@ async function renderRoute(tab: ShellTab): Promise<void> {
       void ensureSingletonAppInstance('connect', '가져오기')
         .then((inst) => { if (inst && seq === tab.seq) setTabAppInstance(tab, inst.id, inst.app_id); })
         .catch(() => { /* 앱이 아직 안 깔린 게이트웨이. 화면은 그대로 선다 */ });
-      // 목록과 앱 상세는 같은 라우트의 두 깊이 — seq 로 늦은 응답을 버린다(빠르게 오가면 옛 화면이 덮는다).
-      //  #2556 — 밑줄로 시작하는 두 자리(_git·_db)는 앱이 아니라 «코드와 데이터»다. 앱 키가 될 수 없는 모양이라
-      //   언젠가 같은 이름의 커넥터가 생겨도 서로 가리지 않는다.
-      //  #5965(2026-12-08) — 목록과 상세가 한 화면이다(왼쪽 칸 · 오른쪽 고른 칸의 연결). 주소의 둘째 마디가 고른 칸이다.
-      const seg1 = segs[1] ? decodeURIComponent(segs[1]) : '';
-      //  #6065 — 웹에서 고르고 [앱에서 가져오기] 로 넘어온 칸(#/connect?take=slack,notion). 한 번만 쓴다 — 주소에서 걷어 새로 고침이 다시 시작하지 않게.
-      const take = params.get('take');
-      if (take || notice) {
-        const to = '#/connect' + (seg1 ? '/' + encodeURIComponent(seg1) : '');
-        tab.route = to;
-        if (tabsApi?.current() === tab && location.hash !== to) { suppressHash++; location.replace(location.pathname + location.search + to); }
-        tabsApi?.routed(tab);
-      }
-      //  #6237 — 중앙 컴퓨터 로그인 자리(#/connect/_ai?login=<AI>&why=<까닭>&app=<앱>&back=<주소>, central-login.ts). 주소에 남겨 둔다 — 새로 고쳐도 같은 자리가 서고,
-      //   같은 주소로 다시 오면 그 탭으로 간다(탭이 늘지 않는다). 이미 로그인했으면 띠가 «마쳤어요» 로 선다.
-      const login = readCentralLogin(params);
-      const hub = (tab as any).hub as Hub | null | undefined;
-      if (hub && hub.alive() && !take) {
-        hub.select(seg1 || null); hub.showLogin(login);
-        if (notice) hub.revealHelper(notice);
-      }
-      else {
-        hub?.destroy();
-        (tab as any).hub = renderConnectHub(tab.center, { mode: 'normal', pane: seg1 || null, drive: hubDrive(), take: take ? take.split(',') : null, noticeSid: take ? '' : notice, login, returnToSource: () => tabsApi?.returnToSource(tab) ?? false, onDone: () => { void loadData().then(() => drawSide()); },
-          onFirstRun: () => { if (tabsApi?.current() === tab) { applyTabChrome(tab); drawRail(); } } });
-      }
+      openImport(tab, seq);
     } else if (page === 'liv') {
       //  #4970 «리브 = 세션 하나» — 레일 [리브]·리브 알림이 여기로 온다. 리브 세션이 있으면 **그 세션 화면**으로 간다(보통 세션 화면 + 오른쪽 «리브» 칸).
       //   없으면 리브 화면(단독) — 지금 손볼 것 · 물음 · 외부 앱 연결 상태와 [리브와 대화 시작]. `?board=1` 이면 세션이 있어도 이 화면
@@ -2258,15 +2158,11 @@ async function renderRoute(tab: ShellTab): Promise<void> {
       //  #6065(2026-12-10 원준 «온보딩 퍼널은 외부 앱 연결과 같게 — 온보딩에서 그냥 가져오기로 보낸다고 생각하면 됨») —
       //   처음 설정은 **가져오기 페이지 그 자체**다. 셸(왼쪽 줄)도 그대로 서고, 페이지 맨 위에 처음 설정 띠 하나가 더 선다.
       //  #6207 — 앱 문 대상이 아닌 사람(셀프호스트 · 문 정책 이전 가입)에게 서던 옛 처음 설정 화면을 걷고 모두 여기로 온다.
-      tab.center.replaceChildren();
-      const hubHost = el('div', { class: 'cnh-host' });
-      tab.center.append(hubHost);
-      const obHub = renderConnectHub(hubHost, { mode: 'onboarding', drive: hubDrive(), onDone: () => { void loadData().then(() => drawSide()); } });
-      //  가져오기와 같은 셸로 — 레일은 가져오기에 켜고 사이드바는 걷고, 다른 곳은 잠근다. 잠금은 이 탭이 앞에 있는 동안만이다
-      //   (applyTabChrome 이 지금 탭의 importShell 표식을 보고 켜고 끈다 — 위 setObImport). 떠날 때 푼다.
-      (tab as any).ob = { importShell: true, destroy: () => { obHub.destroy(); setObImport(false); drawRail(); } };
+      //  레일은 가져오기에 켜고 사이드바는 걷고, 다른 곳은 잠근다. 잠금은 이 탭이 앞에 있는 동안만이다(applyTabChrome). 푸는 것은 앱이다.
+      tab.setupLock = true;
       markActive('connect');
       if (tabsApi?.current() === tab) { applyTabChrome(tab); drawRail(); }
+      openImport(tab, seq);
     } else if (page === 'p' && segs[1]) {
       //  #4632 앱빌더 프로젝트는 프로젝트 화면이 없다 — 어느 길로 오든 앱빌더가 열린다(새 세션 자리 = 새 앱).
       { const bp = data.projects.find((x) => Number(x.id) === Number(segs[1]));
@@ -2606,7 +2502,7 @@ async function renderRoute(tab: ShellTab): Promise<void> {
       frameTabs.add(tab);
       markActive('app:' + (a ? a.key : ''));
     } else {
-      renderHome(tab.center, data, homeDraft(tab), homeDests());
+      renderHome(tab.center, data, homeDraft(tab), homeDests(), welcomeResumeRow());
       tab.aside.replaceChildren();
     }
   } catch (e: any) {
@@ -3090,7 +2986,7 @@ function sideInstances(): SideInstance[] {
 
   //  #3855 — 세션 행의 보임 축 재료를 한 번 모은다(행마다 훑지 않게). 인스턴스 정본을 아직 한 번도 못 받았으면
   //   «목록에 둠» 도 «치움» 도 모른다 — 그 판엔 둘 다 비워 종전 규칙만 쓴다(모르는 것을 지어내지 않는다).
-  //  #4158 — 모으기와 판정은 homeVisFacts · homeRowVerdict 한 자리다. [AI 세션] 전체 목록(bins.ts renderSessAll)이
+  //  #4158 — 모으기와 판정은 homeVisFacts · homeRowVerdict 한 자리다. [AI 세션] 전체 목록(sess-all-screen.ts)이
   //   «이 세션이 홈에 서 있나 · 치웠나» 를 **같은 함수**로 잰다(회의 #3977 «AI 세션 탭과 홈 사이드바는 한 로직으로»).
   const facts = homeVisFacts(now);
   const { kept, gone } = facts;
@@ -3378,7 +3274,7 @@ function sectionRoute(sec: RailSection): string {
 }
 // ── [AI 세션] 구역의 가운데 = 전체 세션 목록 (#4158) ─────────────────────────────
 //  회의 #3977(2026-09-14) «AI 세션 탭 = 전체 세션 풀스크린 조회 · 사이드바엔 프로젝트 리스트(클릭 → 그 안 세션 필터)»
-//   · P1-4 «세션 클릭 시 홈으로 이동». 화면은 bins.ts renderSessAll, 거르개(프로젝트)는 side.ts renderSessions 가 쥔다.
+//   · P1-4 «세션 클릭 시 홈으로 이동». 화면은 sess-all-screen.ts, 거르개(프로젝트)는 side.ts renderSessions 가 쥔다.
 //  셸이 하는 일은 셋 — 홈과 **같은 재료·같은 판정**을 넘기고(homeVisFacts · homeRowVerdict), 여는 길·치우는 길을 홈 사이드바의
 //   그 함수(openSideRow · closeSideRow)로 잇고, 사이드바가 프로젝트를 고르면 그 화면을 다시 그린다(showSessAll).
 /** 이 탭이 [AI 세션] 전체 목록인가 — 주소 키 하나로(쿼리·뒤 세그먼트는 같은 화면이다). */
@@ -3507,12 +3403,12 @@ function drawSide(): void {
     onRenameSession: (id, label) => renameSessionEverywhere(id, label),
     onRenameProject: (pid, name) => renameProject(pid, name),
     // 보관(×) 뒤 — 그 세션은 이제 '지난 세션'이라 목록의 자리가 바뀐다. 서버가 정답이므로 다시 읽는다.
-    //  휴지통·아카이브(#1851)도 같은 훅으로 온다 — 그 화면이 열려 있으면 그 화면까지 다시 그린다(binHooks).
+    //  휴지통·아카이브(#1851)도 같은 훅으로 온다 — 그 화면이 열려 있으면 그 화면까지 다시 그린다(relist).
     //  ⚠ 서버 응답을 기다린 뒤에 옮기면 **몇 초 동안 그대로 살아 있는 것처럼 보인다**(원준 2026-08-21:
     //   "바로 없어지는 게 아니라 시간이 좀 지나거나 새로고침해야 이동한다"). 목록에서 tmux 가 실제로 죽고
     //   그게 목록 API 에 반영되기까지 시차가 있어서다. 그래서 **먼저 화면에서 옮기고**(pinArchived) 나서
     //   서버를 다시 읽는다. 되읽기가 아직 '살아 있다'고 해도 30초 동안은 이 결정이 이긴다(applyArchivePins).
-    onArchived: (id?: string) => { if (id) { pinArchived(id); drawSide(); } binHooks.onChanged(); },
+    onArchived: (id?: string) => { if (id) { pinArchived(id); drawSide(); } relist(); },
     // [새 작업] — **늘 새 탭**에 홈을 연다. 이미 열린 홈 탭으로 되돌아가면(find→activate) 거기 쓰던 지시가 덮이고,
     //  '새로 시작한다'는 이름과 동작이 어긋난다. 빈 홈 탭이 남으면 세션을 열 때 그 자리가 세션이 되어 정리된다.
     onNewTask: () => { tabsApi?.add('#/'); },
@@ -3529,11 +3425,12 @@ function drawSide(): void {
     onOpenProject: openProjectPage,
     //  창 맨 윗줄이 우리 것이면 뒤로·앞으로·검색을 거기 건다 — 상단 탭이 빠져 비어 있던 자리다(#1954).
     navHost: () => (titlebar ? titlebar.host : webTopbar),
+    appSide: appScreenSide,
     onPinChanged: () => { orderPin.clear(); },   // 고정이 바뀌면 자물쇠를 푼다 — 새 묶음에서 자리를 다시 잡아야 한다
     //  #2016 — 사이드바가 무엇을 그릴지는 레일이 고른 구역이 정한다(홈 · AI 세션 · 프로젝트 · 위키).
     //   #4632 — 기억한 구역 가운데 이 화면의 것이 아닌 것은 비킨다(railShownSection — 구역과 같은 문 · 세션 화면의 위키). 폰 탭 바로 연 목록은 그 구역 그대로.
     section: () => mobile?.sheetSection() || railShownSection(),
-    //  #4632 사이드바의 주인 — 앱이면 그 앱의 사이드바(앱빌더 · 자료 · 세션 이력). 폰 탭 바로 연 목록은 사람이 고른 구역이 앞선다.
+    //  #4632 사이드바의 주인 — 앱이면 그 앱의 사이드바(앱빌더 · 자료 · 분류체계 · 세션 이력). 폰 탭 바로 연 목록은 사람이 고른 구역이 앞선다.
     owner: () => (mobile?.sheetSection() ? 'section' : sideOwnerOfShell(tabsApi?.current()?.route || location.hash)),
     onSessProject: showSessAll,   // #4158 — [AI 세션] 사이드바의 프로젝트 줄 → 가운데 전체 목록을 그 프로젝트로
     onHistPick: (o) => { if (!o?.keepDrawer) mobile?.closeAll(); },   // #4553 — 「세션 이력」 사이드바에서 골랐다: 범위는 액자가 받는다, 셸은 폰 서랍만 닫는다

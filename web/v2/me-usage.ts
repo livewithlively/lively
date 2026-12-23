@@ -42,13 +42,21 @@ function weekText(iso: string): string {
 /** 플랜 한 칸 — 한도 없음이면 막대 없이 쓴 양만. */
 function planMeter(m: PlanMeterView, key: string, label: string, unit: string, sub: string): HTMLElement {
   const cls = m.over ? ' over' : m.warn ? ' warn' : '';
-  const pill = m.over ? el('span', { class: 'pill pill-warn v2mu-over', text: key === 'compute' || key === 'ai' ? '다 씀' : '넘음' }) : m.warn ? el('span', { class: 'pill pill-warn', text: '80% 넘음' }) : null;
+  const pill = m.over ? el('span', { class: 'pill pill-warn v2mu-over', text: key === 'storage' ? '넘음' : '다 씀' }) : m.warn ? el('span', { class: 'pill pill-warn', text: '80% 넘음' }) : null;
   const pct = m.limit === null ? 0 : barPct({ ratio: m.limit > 0 ? m.used / m.limit : null, over: m.over });
   return el('div', { class: 'v2mu-m', 'data-key': `plan-${key}` },
     el('div', { class: 'v2mu-l' }, el('span', { text: label }), pill),
     el('div', { class: 'v2mu-v' }, el('b', { text: `${fmtNum(m.used)}${unit}` }), m.limit === null ? ' · 한도 없음' : ` / ${fmtNum(m.limit)}${unit}`),
     m.limit === null ? null : el('div', { class: 'v2mu-bar' + cls }, el('i', { style: `width:${pct}%` })),
     el('div', { class: 'v2mu-s', text: sub }));
+}
+
+/** #6128 라이블리 AI로 돈 증류가 이번 주에 쓴 크레딧. */
+function distillMeter(u: UsageView): HTMLElement[] {
+  const d = u.distill;
+  if (!d) return [];
+  const m = { used: Math.round(d.used), limit: d.limit, over: d.limit !== null && d.used >= d.limit, warn: d.limit !== null && d.used >= d.limit * 0.8 };
+  return [planMeter(m, 'distill', '이번 주 라이블리 AI 증류', ' 크레딧', d.priced ? (u.plan?.ai ? '위 AI 크레딧 가운데 증류가 쓴 것입니다' : '증류가 쓴 AI 크레딧입니다') : '지금은 쓴 양을 세기만 하고 크레딧에서 빼지 않습니다')];
 }
 
 // 데스크톱의 기본 브라우저와 곁칸 브라우저 모두 앱과 로그인이 다르다.
@@ -98,7 +106,8 @@ function renderPlan(u: UsageView, p: PlanView): HTMLElement[] {
     el('section', { class: 'v2me-sec' },
       el('div', { class: 'v2mu-h' }, el('h4', { class: 'v2me-sec-t', text: `${p.label} 플랜` }), el('span', { text: p.paidUntil ? `${kstHourText(p.paidUntil)}까지` : '워크스페이스 사람들이 함께 씁니다' })),
       ...(p.ai ? [planMeter(p.ai, 'ai', '이번 주 AI 크레딧', '', reset ? `${reset}에 다시 찹니다` : '')] : []),
-      planMeter(p.compute, 'compute', '이번 주 컴퓨팅 크레딧', '', [p.compute.extra ? `그중 사양을 늘려 더 쓴 크레딧 ${fmtNum(p.compute.extra)}` : '', reset ? `${reset}에 다시 찹니다` : ''].filter(Boolean).join(' · ')),
+      ...distillMeter(u),
+      planMeter(p.compute, 'compute', '이번 주 컴퓨팅 크레딧', '', [p.compute.extra ? `그중 사양을 늘려 더 쓴 크레딧 ${fmtNum(p.compute.extra)}` : '', p.compute.saved ? `작은 사양이라 덜 쓴 크레딧 ${fmtNum(p.compute.saved)}` : '', reset ? `${reset}에 다시 찹니다` : ''].filter(Boolean).join(' · ')),
       planMeter(p.storage, 'storage', '저장 공간', 'GB', '파일과 폴더의 합입니다'), plansLink(u)),
     el('section', { class: 'v2me-sec' },
       el('div', { class: 'v2mu-h' }, el('h4', { class: 'v2me-sec-t', text: '오늘 임베딩' }), el('span', { text: '오늘 0시부터' })),
@@ -107,9 +116,11 @@ function renderPlan(u: UsageView, p: PlanView): HTMLElement[] {
       el('ul', {},
         ...(p.ai ? [
           el('li', { text: '요청을 보낼 때마다 컴퍼니 브레인이 관련 지식을 골라 넣습니다. 이때 라이블리 AI가 고르면 AI 크레딧 1을 씁니다.' }),
+          ...(u.distill ? [el('li', { text: '증류를 라이블리 AI로 돌리면 읽은 양과 쓴 글만큼 AI 크레딧을 씁니다. 증류의 몫을 다 쓰면 다시 찰 때까지 증류만 쉬고, 모은 자료는 기다립니다.' })] : []),
           el('li', { text: 'AI 크레딧을 다 쓰면 다시 찰 때까지 AI 없이 고릅니다. 연결한 AI 키나 구독으로 도는 기능은 크레딧을 쓰지 않습니다.' }),
         ] : []),
         el('li', { text: '라이블리 서버에서 세션이나 작업이 1시간 열려 있으면 컴퓨팅 크레딧 1을 씁니다. 쓰지 않는 세션은 닫으면 크레딧이 나가지 않습니다.' }),
+        ...(p.small ? [el('li', { text: `메모리를 ${p.small.memMb}MB까지만 쓰는 동안은 1시간에 ${fmtNum(p.small.perHour)}를 씁니다. 가벼운 대화나 지식 검색은 대개 여기에 듭니다.` })] : []),
         el('li', { text: '세션의 CPU나 메모리를 기본보다 늘리면 그만큼 빨리 씁니다. 메모리를 두 배로 늘리면 1시간에 2를 씁니다.' }),
         el('li', { text: '내 컴퓨터에서 여는 세션은 크레딧을 쓰지 않습니다.' }),
         el('li', { text: '크레딧을 다 쓰면 라이블리 서버에서 새 세션과 자동화가 시작되지 않습니다. 열려 있는 세션은 끊지 않습니다.' }),
@@ -138,7 +149,7 @@ function render(u: UsageView): HTMLElement[] {
     el('section', { class: 'v2me-sec' },
       el('div', { class: 'v2mu-h' }, el('h4', { class: 'v2me-sec-t', text: '이번 주 세션' }), el('span', { text: `${weekText(u.weekStart)} · 매주 월요일 0시에 새로 셉니다` })),
       meter(row('weekly_session_hours'), '세션 사용시간', `그중 내가 연 세션 ${u.humanHours}시간`),
-      meter(row('weekly_automation_hours'), '자동화 사용시간')),
+      meter(row('weekly_automation_hours'), '자동화 사용시간'), ...distillMeter(u)),
     el('section', { class: 'v2me-sec' },
       el('div', { class: 'v2mu-h' }, el('h4', { class: 'v2me-sec-t', text: '오늘 임베딩' }), el('span', { text: '오늘 0시부터' })),
       meter(row('embed_daily_chunks'), '임베딩', `이번 달 누계 ${fmtNum(u.embedMonth)}`)),

@@ -224,6 +224,9 @@ export interface Harness {
   //  ⚠ **실증한 하네스에만 둔다.** 없는 하네스는 복제를 거절한다(라우트가 409) — 없는 플래그를 지어내 넘기면 하네스가
   //   뜨자마자 죽거나, 더 나쁘게는 플래그를 무시하고 **같은 대화를 그대로 이어** 원래 세션과 한 파일을 같이 쓴다.
   forkArgv?: (id: string) => string[];
+  // 이어 열거나 복제할 때 «지금 이 폴더에서» 를 뜻하는 인자(#6704). 코덱스는 대화에 적힌 폴더로 돌아간다 — 다른 컴퓨터에서 옮겨 온
+  //  대화면 그 폴더가 없어 훅 · MCP · 셸이 하나도 뜨지 않고, 친 말도 처리하지 못한다(실측 2026-12-22, codex 0.178.0). 판은 이미 제 폴더에서 뜬다.
+  hereArgv?: string[];
   // 이미 떠 있는 세션의 모델·추론강도를 바꾸는 **타이핑 한 줄**(#1758 세션 대화창). 세션은 이미 argv 로 떴으므로
   //  플래그로는 못 바꾼다 — 사람이 터미널에서 치는 것과 같은 슬래시 명령을 주입하는 수밖에 없다(POST …/runtime).
   //  ⚠ **인자를 받는 명령이 실증된 하네스에만 둔다.** opencode 의 `/model` 은 고르는 팝업이라 인자를 안 받고, antigravity 는
@@ -365,6 +368,7 @@ export const HARNESSES: Harness[] = [
       "창이 안 열리면  codex login --device-auth  로 주소와 일회용 코드를 받습니다"],
     resumeArgv: (id) => (id ? ["resume", id] : ["resume", "--last"]),   // 피커는 대화형이라 무인 복원엔 --last
     forkArgv: (id) => ["fork", id],   // 서브커맨드 — 그 대화를 새 대화로 갈라 연다
+    hereArgv: ["--cd", "."],
   },
   {
     // #1519 로 배선(훅·MCP·자산)은 이미 붙어 있는데 **웹 세션 카탈로그에만** 빠져 있던 자리(#1695).
@@ -846,6 +850,8 @@ export interface CreateInput {
   //  «그 대화를 도는 세션» 으로 찾아져야 다시 부른 복원이 새로 만들지 않고 이리로 잇는다(routes.ts restore · restore-adopt.ts).
   //  resume(argv)과 따로 둔다: picker 로 뜨는 복원도 매핑은 승계한다(routes.ts carryConvMapping 과 같은 값).
   carryConv?: { convId: string; transcriptPath?: string | null };
+  /** #6704 — 옮겨 온 세션이다. 바깥에 쓰는 동작을 중앙에 적고 부른다(kit/hooks/effect-gate.mjs). 이동 드라이버만 싣는다. */
+  trackEffects?: boolean;
   // #6053 — **복원 전용**: 이어받는(resume) codex 대화의 기록 파일 경로(그 세션 행의 transcript_path — 훅이 보고한 값).
   //  여럿이 쓰는 컴퓨터가 세션을 구성원별 CODEX_HOME 으로 띄우게 된 뒤(#6355), 그 전에 만든 대화의 기록은 그 컴퓨터의 기본
   //  codex 홈(~/.codex)에 남아 `codex resume <id>` 가 못 찾았다. 노드가 이 경로를 근거로 그 기록을 구성원 홈에 **복사**해 둔다
@@ -1199,6 +1205,20 @@ export function harnessLaunchArgv(harnessKey: string, cmd: string[], platform: s
   return ["sh", "-c", withProbe(LAUNCH_SH, probe), "lively-launch", harnessFailNotice(harnessKey, { resumed }), harnessNotFoundNotice(harnessKey), ...argv];
 }
 
+/** #6704 — 멈출 수 있는 판의 표식(판의 첫 프로세스 인자). */
+export const SEAT_ARGV0 = "lively-seat";
+/**
+ * #6704 — 사람의 컴퓨터에서 도는 판을 **통째로 멈췄다 이을 수 있게** 감싼다. 연결이 끊긴 컴퓨터의 세션을 중앙이 이어받으려면, 그 컴퓨터의
+ *  하네스가 제때 멈춰야 한다(node/lease-guard.ts).
+ *  ⚠ 런처를 그대로 두고 멈추면 안 된다(2026-12-22 실측 — 맥 · 우분투): tmux 는 판의 첫 프로세스가 멈추면 곧바로 SIGCONT 를 보내고
+ *   (server_child_stopped), 깨어난 런처(set -m)는 자식의 멈춤을 «작업이 멈췄다» 로 읽어 터미널을 도로 가져가고 안내 + 셸로 떨어진다. 다시
+ *   이어도 하네스는 뒤로 밀려나 입력을 못 받는다. 그래서 아무것도 하지 않는 껍데기를 맨 위에 두고 **그 아래만** 멈춘다.
+ *  껍데기는 작업 제어를 켜지 않으므로 #1535 의 전면 프로세스 판정은 그대로다(전면 그룹의 대표는 여전히 하네스다 — 실측).
+ */
+export function seatArgv(argv: string[], platform: string = process.platform): string[] {
+  return platform === "win32" || !argv.length ? argv : ["sh", "-c", '"$@"; exit $?', SEAT_ARGV0, ...argv];
+}
+
 // 로그인 전용 세션(#1516) — 관리탭 [연결된 AI 계정]의 [로그인]이 여는 세션.
 //  종전엔 `harness: codex` 세션을 열었는데, **자격이 만료된 바로 그 상태에서는 그 세션도 즉사**해서
 //  로그인하려고 연 세션이 로그인 화면을 못 보여주는 데드락이었다. 로그인은 하네스 TUI 가 아니라
@@ -1405,7 +1425,7 @@ function managedStatusLineSpec(): { type: string; command: string } {
  *  · 그 밖 — statusLine 주입 경로도 끌 커넥터 값도 없어 종전 테마 argv 그대로(무회귀).
  *  blockMemberAiConnectors — 구성원 AI 계정 커넥터를 막은 워크스페이스인가(판정: claude-ai-connectors-policy.memberAiConnectorsBlocked).
  */
-export function harnessSettingsArgv(harnessKey: string, opts: { theme?: unknown; managed?: boolean; platform?: string; blockMemberAiConnectors?: boolean }): string[] {
+export function harnessSettingsArgv(harnessKey: string, opts: { theme?: unknown; managed?: boolean; platform?: string; blockMemberAiConnectors?: boolean; accepted?: boolean }): string[] {
   const key = String(harnessKey || "");
   if (key !== "claude") {
     const theme = harnessThemeArgv(key, opts.theme);
@@ -1419,6 +1439,9 @@ export function harnessSettingsArgv(harnessKey: string, opts: { theme?: unknown;
   if (opts.managed && opts.platform !== "win32") s.statusLine = managedStatusLineSpec();
   //  #4427 — 구성원 AI 계정 커넥터를 막은 워크스페이스: claude.ai 커넥터를 싣지 않는다(claude-ai-connectors-off.ts 머리말 — 실측·경계).
   if (opts.blockMemberAiConnectors) s.env = { ...CLAUDE_AI_CONNECTORS_OFF_ENV };
+  //  #6704 — 옮겨 온 대화다. 앞 컴퓨터에서 이미 자동 승인으로 돌고 있었으므로 이 홈에서 처음이라고 «Bypass Permissions mode» 확인을 다시 받지 않는다.
+  //   받는 동안 이어받은 일이 멈춘다. 이 실행에만 듣고 사람의 설정 파일은 바뀌지 않는다(실측 2026-12-23, claude 2.1.357).
+  if (opts.accepted) s.skipDangerousModePermissionPrompt = true;
   return Object.keys(s).length ? ["--settings", JSON.stringify(s)] : [];
 }
 

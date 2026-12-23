@@ -26,6 +26,7 @@ import { isSecretStoreRef } from "./secret-ref.js";
 import { secretAuthRetryFailed } from "./secret-store.js";
 import { logger } from "../log.js";
 import type { FieldMeta } from "./mask.js";
+import { CappedRows } from "./result-cap.js";
 
 // ── 소스 풀 — 호출자(tools/db · catalog)가 쓰는 면은 getConnection · query 둘이다. ──
 //  #1764: 시크릿 저장소 참조(gcp-sm: · aws-sm:) 소스는 인증 실패(ER_ACCESS_DENIED_ERROR 1045) 때 시크릿을 fresh 로 다시 읽고,
@@ -234,8 +235,21 @@ export function buildMysqlSsl(mode: MysqlSslMode | undefined): mysql.PoolOptions
 }
 
 // ── 읽기 실행 — 목 주입 가능한 최소 표면(tools/db.test.ts 가 pg execReadQuery 와 동일 패턴으로 검증) ──
+export interface MysqlRowStream {
+  on(event: "fields", cb: (fields: unknown) => void): unknown;
+  on(event: "result", cb: (row: unknown) => void): unknown;
+  on(event: "error", cb: (e: Error) => void): unknown;
+  on(event: "end", cb: () => void): unknown;
+}
 export interface MysqlConnLike {
-  query(opts: string | { sql: string; rowsAsArray?: boolean; timeout?: number }): Promise<[unknown, unknown]>;
+  query(sql: string): Promise<[unknown, unknown]>;
+  /** mysql2 promise 연결이 감싼 콜백 연결 — 콜백 없이 부르면 행을 모으지 않고 이벤트로 흘린다. */
+  connection: {
+    query(opts: { sql: string; rowsAsArray: boolean; timeout: number }): MysqlRowStream;
+    stream: { destroy(): void };
+    once(event: "error", cb: (e: Error) => void): unknown;
+    off(event: "error", cb: (e: Error) => void): unknown;
+  };
   release(): void;
   destroy(): void;
 }
@@ -259,9 +273,28 @@ interface RawField {
   db?: unknown;
 }
 
+/** 행을 하나씩 capped 에 담고 필드 메타를 돌려준다. 상한에 닿으면 남은 행을 기다리지 않고 끝낸다(연결은 호출자가 끊는다). */
+function readCapped(
+  conn: MysqlConnLike,
+  opts: { sql: string; rowsAsArray: boolean; timeout: number },
+  capped: CappedRows,
+): Promise<unknown> {
+  let lost: (e: Error) => void;
+  return new Promise<unknown>((resolve, reject) => {
+    let fields: unknown;
+    lost = reject;
+    conn.connection.once("error", lost); // 도중에 끊긴 연결은 mysql2 가 콜백 없는 조회가 아니라 연결에만 알린다
+    const q = conn.connection.query(opts);
+    q.on("error", reject);
+    q.on("fields", (f) => { fields ??= f; });
+    q.on("result", (row) => { if (Array.isArray(row) && !capped.add(row)) resolve(fields); });
+    q.on("end", () => resolve(fields));
+  }).finally(() => conn.connection.off("error", lost));
+}
+
 // 읽기 전용 트랜잭션 한 사이클: SET SESSION max_execution_time → START TRANSACTION READ ONLY → 사용자 SELECT
-//  (rowsAsArray + 클라 timeout) → ROLLBACK. 오류(타임아웃 포함) 시 커넥션 destroy — tx 상태 불명 커넥션을 풀로
-//  되돌리지 않고, 소켓 종료로 서버측 실행 중단을 유도한다.
+//  (rowsAsArray + 클라 timeout) → ROLLBACK. 오류(타임아웃 포함)거나 결과가 상한에서 잘리면 커넥션 destroy — tx 상태
+//  불명이거나 남은 행이 아직 오는 커넥션을 풀로 되돌리지 않고, 소켓 종료로 서버측 실행 중단을 유도한다.
 export async function execReadQueryMysql(
   pool: MysqlPoolLike,
   cfg: { timeoutMs: number; maxRows: number; database: string | null },
@@ -273,12 +306,14 @@ export async function execReadQueryMysql(
     const ms = Math.max(1, Math.floor(cfg.timeoutMs));
     await conn.query(`SET SESSION max_execution_time=${ms}`);
     await conn.query("START TRANSACTION READ ONLY");
-    const [raw, rawFields] = await conn.query({ sql, rowsAsArray: true, timeout: ms + 1000 });
-    await conn.query("ROLLBACK"); // 읽기 전용 → 항상 롤백
-    ok = true;
+    const capped = new CappedRows(cfg.maxRows);
+    const rawFields = await readCapped(conn, { sql, rowsAsArray: true, timeout: ms + 1000 }, capped);
+    if (!capped.truncated) {
+      await conn.query("ROLLBACK"); // 읽기 전용 → 항상 롤백
+      ok = true;
+    }
 
-    const allRows = Array.isArray(raw) ? (raw as unknown[][]) : [];
-    const rows = allRows.slice(0, cfg.maxRows);
+    const { rows, truncated } = capped;
     const dbLower = (cfg.database ?? "").toLowerCase();
     const fields: FieldMeta[] = (Array.isArray(rawFields) ? (rawFields as RawField[]) : []).map((f) => {
       const name = typeof f.name === "string" ? f.name : "";
@@ -289,9 +324,13 @@ export async function execReadQueryMysql(
       if (srcKey && dbLower && schema && schema.toLowerCase() !== dbLower) srcKey = null; // 스키마 불일치 — fail-closed
       return { name, srcKey };
     });
-    return { columns: fields.map((f) => f.name), rows, rowCount: rows.length, truncated: allRows.length > cfg.maxRows, fields };
+    return { columns: fields.map((f) => f.name), rows, rowCount: rows.length, truncated, fields };
   } finally {
     if (ok) conn.release();
-    else conn.destroy();
+    else {
+      conn.destroy();
+      // mysql2 의 destroy 는 보내는 쪽만 닫아(stream.end) 서버가 남은 행을 끝까지 보내고 우리가 다 받는다 — 소켓을 직접 닫는다.
+      conn.connection.stream.destroy();
+    }
   }
 }

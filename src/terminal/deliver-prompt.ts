@@ -6,9 +6,11 @@
 //   ② 이 박스의 세션 — 아웃박스(#1753): 로그인·대화상자에 멈춘 세션이면 글자가 조용히 사라지므로 곧바로 send-keys 하지 않는다.
 //   ③ 노드(멤버 PC) 세션 — 파일·tmux 가 그 컴퓨터에 있어 아웃박스 배달자가 닿지 않는다. 릴레이(injectPrompt).
 //  접근 판정(canAttach·nodeCanAttach)은 **여기 없다** — 라우트(사람 요청)가 한다. 서버 내부 호출은 이미 그 세션의 주인을 안다.
+import { gatewayCapability } from "../sessions/gateway-capabilities.js";
 import { HttpError } from "../http/rest-util.js";
 import { logger } from "../log.js";
-import { codexChatMode } from "./codex-chat-mode.js";
+import { codexChatMode, CODEX_STAMP_APP_SERVER, CODEX_STAMP_TMUX } from "./codex-chat-mode.js";
+import type { SessionInfo } from "./catalog.js";
 import { sessionRuntimeMode } from "./session-runtime-mode.js";
 
 /**
@@ -133,15 +135,35 @@ export async function deliverPromptToNode(
 export const SESSION_NOT_FOUND = "없거나 접근할 수 없는 세션입니다";
 
 /**
+ * #6704 — 끊기면 중앙이 이어받는 세션의 말은 중앙에 먼저 적고 보낸다. 노드에만 보내면 그 컴퓨터가 꺼졌을 때 무엇을 부탁받았는지 알 수 없다.
+ *  꺼진 컴퓨터의 쉬던 세션이면 이 말이 중앙이 이어받는 계기다. 그런 세션이 아니면 null.
+ */
+async function queueTracked(sessionId: string, text: string): Promise<DeliverResult | null> {
+  const tracked = gatewayCapability("trackedSession"), at = await tracked?.at(sessionId).catch(() => null);
+  if (!tracked || !at) return null;
+  const [{ enqueuePrompt }, { nodeOnline }] = await Promise.all([import("../sessions/session-outbox.js"), import("../node/registry.js")]);
+  const q = await enqueuePrompt(sessionId, text);
+  if (at !== "moving" && !nodeOnline(at.node)) void tracked.lost(sessionId).catch(() => undefined);
+  return { ok: true, queued: true, outbox_id: q.id, seq: q.seq };
+}
+
+/**
  * **사람 요청**으로 세션에 글을 넣는 한 통로 — POST …/sessions/:id/prompt 라우트와 앱 화면의 chat-send(#4594)가 같이 쓴다.
  *  접근 판정이 여기 있다(deliverPrompt 는 서버 내부 호출도 타므로 판정이 없다): «정말 저쪽 기계인가»(remoteNodeOfSession — #2600 T2 d6)로
  *  갈라 노드면 nodeCanAttach, 아니면 canAttach. 두 호출부가 판정을 따로 베끼면 하나만 고쳐지는 날이 온다 — 그래서 한 함수다.
  */
 export async function deliverPromptForMember(sessionId: string, memberId: string, text: string): Promise<DeliverResult> {
   if (!text.trim()) throw new HttpError(400, "보낼 내용이 없습니다");
-  const { remoteNodeOfSession, nodeCanAttach } = await import("../node/registry.js");
+  const { remoteNodeOfSession, nodeCanAttach, nodeOnline } = await import("../node/registry.js");
   const { canAttach } = await import("./terminal-sessions.js");
-  const nodeId = (await remoteNodeOfSession(sessionId, sessionGone)) ?? "";
+  //  #6704 — 옮기는 사이이거나 그 컴퓨터가 꺼져 있으면 붙어 볼 세션이 없다. 거절하지 않고 적어 둔다 — 도착하거나 이어받은 자리에서 이 순서대로 전한다.
+  const at = await gatewayCapability("trackedSession")?.at(sessionId).catch(() => null);
+  if (at && (at === "moving" || !nodeOnline(at.node))) {
+    const st = await getSessionState(sessionId);
+    if (!st || (st.owner !== memberId && !(st.invites ?? []).includes(memberId))) throw new HttpError(404, SESSION_NOT_FOUND);
+    return (await queueTracked(sessionId, text))!;
+  }
+  let nodeId = (await remoteNodeOfSession(sessionId, sessionGone)) ?? "";
   if (nodeId) {
     const v = await nodeCanAttach(nodeId, sessionId, memberId);
     if (!v.ok) throw new HttpError(v.code === 4410 ? 404 : v.code === 4462 ? 503 : 403, v.reason);
@@ -152,6 +174,7 @@ export async function deliverPromptForMember(sessionId: string, memberId: string
   const deps = await promptStopDeps();
   const gate = await promptStop(sessionId, memberId, nodeId, deps);
   if (gate.verdict !== "deliver") throw promptStopError(gate);
+  if (gate.nodeId) nodeId = gate.nodeId;   // 방금 연 세션이라 목록에 없었고, 그 컴퓨터가 살아 있다고 답했다
   try {
     return await deliverPrompt(sessionId, text, { owner: memberId, nodeId });
   } catch (e) {
@@ -176,7 +199,8 @@ export async function deliverPromptForMember(sessionId: string, memberId: string
  *  · desired-state 행이 없다 → deliver(종전 그대로 — 되살릴 좌표가 없는 세션은 이 판정의 대상이 아니다).
  *  · 이미 다른 세션으로 이어졌다(superseded_by) → stopped·moved — 복원 라우트가 이어진 id 를 돌려준다(#2231).
  *  · 스냅샷 좌표가 있다(nodeId) → deliver — 평소 길에 왕복을 더하지 않는다. 넣다가 실패하면 그때 묻는다(stoppedAfterNodeFailure).
- *  · 행의 좌표가 멤버 PC 인데 스냅샷에 없다 → 그 컴퓨터에 **직접** 묻는다: 끝남 확답이면 stopped, 아니면 unreachable
+ *  · 행의 좌표가 멤버 PC 인데 스냅샷에 없다 → 그 컴퓨터에 **직접** 묻는다: 끝남 확답이면 stopped. 끝나지 않았다고 하면 방금 연
+ *    세션일 수 있다(이어 열기 직후의 말이 그 컴퓨터의 다음 보고보다 먼저 온다). 목록을 다시 받아 거기 있으면 넣는다. 그 밖에는 unreachable
  *    (게이트웨이 큐는 그 컴퓨터에 닿지 않는다 — 넣으면 조용히 사라진다. 차라리 못 넣었다고 말한다).
  *  · 중앙 세션 → 끝난 사유(end_note.why)가 적힌 판만 tmux 에 묻고, 확답(sessionGoneVerdict)이 «없다» 면 stopped. «모른다»(null)·살아 있음은
  *    deliver(#835 — 확답만 믿는다). ⚠ 사유가 없는 판은 묻지 않는다 — 매니지드의 tmux 한 번은 중계 왕복 0.5~1초다(#3537 실측). 사유는 끄는 자리가
@@ -184,7 +208,7 @@ export async function deliverPromptForMember(sessionId: string, memberId: string
  *  canRevive = 내 세션이고 되살릴 작업 폴더 좌표가 있다(복원 라우트의 판정과 같은 축 — 노드 직접생성 행은 못 되살린다 #2022).
  */
 export type PromptStop =
-  | { verdict: "deliver" }
+  | { verdict: "deliver"; nodeId?: string }
   | { verdict: "stopped"; canRevive: boolean; moved: boolean }
   | { verdict: "unreachable" };
 
@@ -195,6 +219,8 @@ export interface PromptStopDeps {
   memberPcNode: (raw: string | null | undefined) => string;
   /** 그 컴퓨터에 직접 묻는다 — true 끝남 · false 살아 있음 · null 모름(오프라인·무응답). 스냅샷을 믿지 않는다. */
   nodeGone: (nodeId: string, id: string) => Promise<boolean | null>;
+  /** 그 컴퓨터의 목록을 다시 받아 이 세션이 있나 본다. 있으면 스냅샷에도 들어가 보통 길로 넣을 수 있다. */
+  relist: (nodeId: string, id: string) => Promise<boolean>;
   /** 이 게이트웨이 tmux 의 확답 — true 없음 · false 있음 · null 모름(sessionGoneVerdict) */
   centralGone: (id: string) => Promise<boolean | null>;
 }
@@ -214,7 +240,11 @@ export async function promptStop(sessionId: string, memberId: string, snapNodeId
   if (st.superseded_by) return stoppedOf(st, memberId, true);
   if (snapNodeId) return DELIVER;
   const pc = deps.memberPcNode(st.node_id);
-  if (pc) return (await deps.nodeGone(pc, sessionId).catch(() => null)) === true ? stoppedOf(st, memberId, false) : { verdict: "unreachable" };
+  if (pc) {
+    const gone = await deps.nodeGone(pc, sessionId).catch(() => null);
+    if (gone === true) return stoppedOf(st, memberId, false);
+    return gone === false && await deps.relist(pc, sessionId).catch(() => false) ? { verdict: "deliver", nodeId: pc } : { verdict: "unreachable" };
+  }
   if (!st.end_note?.why) return DELIVER;   // 끝난 사유가 없는 판 — 살아 있다(평소 길에 중계 왕복을 더하지 않는다)
   return (await deps.centralGone(sessionId).catch(() => null)) === true ? stoppedOf(st, memberId, false) : DELIVER;
 }
@@ -244,13 +274,26 @@ async function promptStopDeps(): Promise<PromptStopDeps> {
   return {
     state: (id) => getSessionState(id),
     memberPcNode: (raw) => { const n = relayNodeId(raw, reg.isSelfNode); return n && !reg.isSessionHostNode(n) ? n : ""; },
-    nodeGone: async (nodeId, id) => (reg.nodeOnline(nodeId) ? reg.nodeRpc<boolean>(nodeId, "gone", { id }).catch(() => null) : null),
+    //  붙어 있으면 스냅샷을 믿지 않고 그 컴퓨터에 직접 묻는다. 끊겨 있으면 «모름» 이고, 꺼졌다고 알려 온 격리 실행만 «끝남» 이다(#6707).
+    nodeGone: async (nodeId, id) => (reg.nodeOnline(nodeId) ? reg.nodeRpc<boolean>(nodeId, "gone", { id }).catch(() => null) : reg.nodeSessionGone(nodeId, id)),
+    relist: (nodeId, id) => reg.nodeHasSession(nodeId, id),
     centralGone: (id) => sessionGoneVerdict(id),
   };
 }
 
+type CreatedNodeSession = Pick<SessionInfo, "id" | "harness" | "runtimeRaw">;
+
+// 노드가 설정을 기록하는 도중 보낸 목록에는 하네스가 아직 shell로 보일 수 있다.
+// 보류한 첫 입력에만, 방금 만든 바로 그 세션의 생성 응답으로 경로를 확정한다.
+export function createdCodexStamp(sessionId: string, created?: CreatedNodeSession): string | undefined {
+  if (created?.id !== sessionId || created.harness !== "codex") return undefined;
+  const stamp = created.runtimeRaw;
+  return stamp === CODEX_STAMP_TMUX || stamp === CODEX_STAMP_APP_SERVER ? stamp : undefined;
+}
+
 export async function deliverPrompt(sessionId: string, text: string, opts?: {
   owner?: string | null; nodeId?: string | null; firstPromptTrustOk?: boolean;
+  createdNodeSession?: CreatedNodeSession;
 }): Promise<DeliverResult> {
   if (!text.trim()) throw new HttpError(400, "보낼 내용이 없습니다");
   const owner = opts?.owner ?? null;
@@ -268,7 +311,8 @@ export async function deliverPrompt(sessionId: string, text: string, opts?: {
   // 로컬은 살아 있는 tmux 옵션이 정본이고, 원격 노드는 노드 스냅샷이 정본이다. 종전에는 원격 세션에도 로컬
   // tmux 옵션만 물어 빈 하네스를 얻었고, Codex app-server 분기를 건너뛰어 아래 send-keys 가 셸에 프롬프트를 쳤다.
   // 노드 스냅샷에 값이 있으면 DB를 읽지 않는다 — 원격 전달은 DB 장애 때도 기존처럼 동작해야 한다.
-  const observedHarness = nodeId
+  const createdStamp = nodeId ? createdCodexStamp(sessionId, opts?.createdNodeSession) : undefined;
+  const observedHarness = createdStamp ? "codex" : nodeId
     ? (await import("../node/registry.js")).nodeSessionHarness(nodeId, sessionId)
     : await sessionHarnessKey(sessionId);
   const harnessKey = observedHarness || (await loadState())?.harness || "";
@@ -385,13 +429,21 @@ export async function deliverPrompt(sessionId: string, text: string, opts?: {
     const q = await enqueuePrompt(sessionId, text);
     return { ok: true, queued: true, outbox_id: q.id, seq: q.seq };
   }
-  // 노드(멤버 PC) 세션 — 대화 런타임과 PTY 중 어느 쪽인지 위 헬퍼 한 곳에서 가른다.
-  const { nodeRpc } = await import("../node/registry.js");
+  const kept = opts?.firstPromptTrustOk === undefined ? await queueTracked(sessionId, text) : null;
+  if (kept) return kept;
+  return sendToNode(nodeId, sessionId, text, { owner, harnessKey, createdStamp, firstPromptTrustOk: opts?.firstPromptTrustOk });
+}
+
+/** 노드 세션에 말을 보낸다 — 대화 런타임과 PTY 중 어느 쪽인지 위 헬퍼(deliverPromptToNode) 한 곳에서 가른다. */
+export async function sendToNode(nodeId: string, sessionId: string, text: string, opts: { owner?: string | null; harnessKey?: string; createdStamp?: string; firstPromptTrustOk?: boolean } = {}): Promise<DeliverResult> {
+  const { nodeRpc, nodeSessionHarness } = await import("../node/registry.js");
+  const harnessKey = opts.harnessKey ?? (nodeSessionHarness(nodeId, sessionId) || (await getSessionState(sessionId))?.harness || "");
+  const owner = opts.owner ?? null;
   const { injectPrompt } = await import("../node/session-inject.js");
-  return deliverPromptToNode({ harness: harnessKey, stamp: await nodeSessionStamp(nodeId, sessionId) }, {
+  return deliverPromptToNode({ harness: harnessKey, stamp: opts.createdStamp ?? await nodeSessionStamp(nodeId, sessionId) }, {
     chatSend: () => nodeRpc(nodeId, "chatSend", { id: sessionId, text, harness: harnessKey }),
-    inject: opts?.firstPromptTrustOk === undefined
-      ? () => injectPrompt(sessionId, text, { harness: harnessKey })
+    inject: opts.firstPromptTrustOk === undefined
+      ? () => injectPrompt(sessionId, text, { harness: harnessKey, nodeId })
       : async () => {
         await nodeRpc(nodeId, "injectFirstPrompt", {
           id: sessionId, harness: harnessKey, text, trustOk: opts.firstPromptTrustOk,

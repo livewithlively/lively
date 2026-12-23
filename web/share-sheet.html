@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<!-- 휴대폰 공유 창의 문서 (#6565) — scripts/build-share-sheet.mjs 가 아래 PRELOAD 줄을 채워 public/app/share/index.html 로 낸다.
+     서버가 `/ui/?share=1` 에 이 문서를 주므로 상대 주소의 기준은 /ui/ 다. 머리의 앞 두 스크립트는 public/index.html 과 같은 것이다.
+     몸의 «여는 중» 은 화면이 서면 share-sheet.ts 가 걷는다 — 코드를 못 받거나 서버가 늦어도 빈 흰 창과 닫을 길 없는 창이 되지 않게. -->
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<title>라이블리에 보내기</title>
+<script>(function(){try{var t=localStorage.getItem('lv:theme');if(t==='dark'||t==='light')document.documentElement.setAttribute('data-theme',t)}catch(e){}})();</script>
+<script>(function(){try{var u=navigator.userAgent||'',ios=/iP(hone|ad|od)/.test(u)||(/Macintosh/.test(u)&&navigator.maxTouchPoints>1),m=document.querySelector('meta[name="viewport"]');if(ios&&m&&!/maximum-scale/.test(m.content))m.setAttribute('content',m.content+', maximum-scale=1')}catch(e){}})();</script>
+<script>
+//  코드 · 스타일을 못 받으면(약한 신호 · 배포가 스치는 순간) 한 번만 다시 연다. 또 못 받으면 까닭을 말한다.
+(function () {
+  var KEY = 'lv:share-reload', hit = false;
+  function app(op) {
+    try {
+      var h = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.livelyShare;
+      if (h) h.postMessage({ op: op }); else if (window.livelyShareAndroid) window.livelyShareAndroid.post(JSON.stringify({ op: op }));
+    } catch (e) {}
+  }
+  function say() {
+    var t = document.getElementById('share-wait-t'); if (!t) return;
+    t.textContent = '라이블리를 열지 못했어요. 인터넷 연결을 확인한 뒤 다시 공유해 주세요.';
+    app('ready');
+  }
+  window.addEventListener('error', function (e) {
+    var t = e.target, code = t && t.tagName === 'SCRIPT';
+    if (!code && !(t && t.tagName === 'LINK' && t.rel === 'stylesheet' && /^\.\//.test(t.getAttribute('href') || ''))) return;
+    if (!hit) {
+      hit = true;
+      try { if (!sessionStorage.getItem(KEY)) { sessionStorage.setItem(KEY, '1'); location.reload(); return; } } catch (x) {}
+    }
+    if (code) say();   // 스타일만 못 받은 것이면 칸은 그대로 쓸 수 있다
+  }, true);
+  document.addEventListener('click', function (e) { if (e.target && e.target.id === 'share-wait-x') app('close'); });
+})();
+</script>
+<link rel="stylesheet" href="./app/share/share.css">
+<!-- 글꼴은 쓰는 글자 조각만, 화면을 막지 않고 받는다 — 전체판은 굵기마다 수백 KB 다. -->
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@latest/dist/web/static/pretendard-dynamic-subset.min.css" media="print" onload="this.media='all'">
+<!--PRELOAD-->
+<script type="module" src="./app/share/share-entry.js"></script>
+</head>
+<body data-ui="v2">
+<div id="app"><div id="v2-root" class="v2-share-root"><div class="v2-relay-page v2-share-notice"><div class="v2-relay-card" role="status">
+<p class="v2-relay-sub" id="share-wait-t">여는 중이에요</p>
+<button type="button" class="btn btn-primary v2-relay-close" id="share-wait-x">닫기</button>
+</div></div></div></div>
+<div id="toasts" aria-live="polite"></div>
+</body>
+</html>

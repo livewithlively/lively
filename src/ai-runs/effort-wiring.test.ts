@@ -97,7 +97,7 @@ t("EW4 실행 행 — 쓰기는 값이 있을 때 그 칸에, 보기 · 목록�
   assert.match(store, /export const RUN_EFFORT_COL = "effort";/);
   assert.match(store, /\$\{effortRef \? `, \$\{RUN_EFFORT_COL\}` : ""\}/);
   assert.match(store, /SELECT \$\{RUN_EFFORT_COL\} AS e FROM org_app_ai_run WHERE id=\$1/);
-  assert.match(store, /\[`r\.\$\{RUN_SHARED_SEAT_COL\}`, `r\.\$\{RUN_EFFORT_COL\}`\]/);
+  assert.match(store, /\[`r\.\$\{RUN_SHARED_SEAT_COL\}`, `r\.\$\{RUN_EFFORT_COL\}`, [^\]]+\]/);
   assert.match(read("org/schema/ai-runs.ts"), /ALTER TABLE org_app_ai_run ADD COLUMN IF NOT EXISTS effort TEXT/);
 });
 

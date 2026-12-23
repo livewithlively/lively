@@ -30,6 +30,27 @@
             </intent-filter>
         </activity>
 
+        <!-- 공유 받기(#6565) — 다른 앱의 «공유» 에서 라이블리를 고르면 홈의 시키는 칸 한 장(웹 /ui/?share=1)이 뜬다.
+             본 앱 화면은 열지 않고, 보내면 닫힌다. 최근 앱 목록에 따로 남지 않는다. -->
+        <activity
+            android:name=".ShareActivity"
+            android:label="@string/app_name"
+            android:theme="@style/AppTheme.Share"
+            android:excludeFromRecents="true"
+            android:windowSoftInputMode="adjustResize"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+        </activity>
+
         <!-- 푸시 알림의 작은 아이콘(흰 실루엣) · 색 · 기본 알림 칸 — 계정 서버도 같은 칸(lively_alerts)으로 보낸다 -->
         <meta-data
             android:name="com.google.firebase.messaging.default_notification_icon"

@@ -18,6 +18,8 @@ public struct CapacitorView: UIViewControllerRepresentable {
 @available(iOS 26.0, *)
 private final class DockWorkspaceController: UIViewController {
     private let bridge: LivelyBridgeViewController
+    private var chrome: LivelyPhoneChromeController?
+    private var phoneNavigation: UINavigationController?
 
     init(bridge: LivelyBridgeViewController) {
         self.bridge = bridge
@@ -26,26 +28,38 @@ private final class DockWorkspaceController: UIViewController {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    override var childForStatusBarStyle: UIViewController? { bridge }
-    override var childForStatusBarHidden: UIViewController? { bridge }
+    override var childForStatusBarStyle: UIViewController? { phoneNavigation ?? bridge }
+    override var childForStatusBarHidden: UIViewController? { phoneNavigation ?? bridge }
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        addChild(bridge)
-        fill(view, with: bridge.view)
-        bridge.didMove(toParent: self)
+        view.backgroundColor = .systemBackground
+        let content = LivelyPhoneContentController(bridge: bridge)
+        let navigation = LivelyPhoneNavigationController(rootViewController: content)
+        phoneNavigation = navigation
+        navigation.setNavigationBarHidden(true, animated: false)
+        addChild(navigation)
+        fill(view, with: navigation.view)
+        navigation.didMove(toParent: self)
+        content.loadViewIfNeeded()
         guard let webView = bridge.webView else { return }
 
-        let dock = LivelyDockController(webView: webView) { [weak bridge] url in
-            guard url.scheme == "https", let host = url.host, url.path == "/ui" || url.path.hasPrefix("/ui/") else { return false }
-            return bridge?.bridge?.config.shouldAllowNavigation(to: host) == true
-        }
+        let dock = LivelyDockController()
         let overlay = LivelyDockOverlay()
         fill(view, with: overlay)
         addChild(dock)
         fill(overlay, with: dock.view)
         overlay.tabBar = dock.tabBar
         dock.didMove(toParent: self)
+        chrome = LivelyPhoneChromeController(webView: webView, navigation: navigation, content: content, dock: dock) { [weak bridge] url in
+            guard url.scheme == "https", let host = url.host, url.path == "/ui" || url.path.hasPrefix("/ui/") else { return false }
+            return bridge?.bridge?.config.shouldAllowNavigation(to: host) == true
+        }
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        chrome?.geometryDidChange()
     }
 
     private func fill(_ parent: UIView, with child: UIView) {

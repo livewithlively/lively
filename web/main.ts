@@ -10,7 +10,8 @@ import { classicHandoff, openRouteMsg } from './lib/open-route.js';
 import { $view, TOKEN_KEY, api, apiUrl, el, errorNote, hideGate, loadPeopleAvatars, logout, markSecretInput, navOn, personName, profileAvatar, showGate, state } from './core.js';
 import { claimLocalOwner } from './lib/local-owner.js';   // #2460 — 이 브라우저의 기억은 누구 것인가(사람 축)
 import { watchStaleShell } from './gen-watch.js';   // #1841 — 앱 창이 낡은 판을 영영 들고 있던 것
-import { isDistillerDetailPath, renderContext } from './context.js';   // #1419 T6 맥락 관리 — 수집·증류·분류·관리 파이프라인
+import { renderContext } from './context.js';   // #1419 T6 맥락 관리 — 수집·증류·분류·관리 파이프라인
+import { isDistillerDetailPath } from './lib/distiller-path.js';
 import { renderCategories } from './categories.js';   // 클래식 단독 화면의 분류체계 전체 페이지(#4233. 새 셸에서는 앱)
 import { openTaxonomyApp } from './taxonomy-link.js';
 import { renderWiki, renderWikiTrash } from './wiki.js';   // #764 WIKI 탭 전면 재구축(사이드바 유지)
@@ -19,7 +20,8 @@ import { wkRouteCleanup } from './wiki-data.js';   // #764 — 라우트 이탈 
 import { pjvCloseProjectModalOnRoute, pjvConsumeSkipRouteRender, renderProjectV2Detail, renderProjectsV2 } from './projects.js';
 import { pjvCloseTaskModalOnRoute, pjvRenderTaskRoute } from './taskmodal.js';   // #804 라우트 이탈 시 모달 정리 · #810 태스크 딥링크
 import { renderLearnTour, renderOnboarding } from './learn.js';
-import { parseGuideRoute, renderGuideApp } from './guide/app.js';   // #4179 사용 가이드 앱
+import { leaveAppScreen, openAppScreen } from './app-ui.js';   // #6759 앱 폴더의 화면
+import { aliasRoute } from './v2/apps.js';
 import { renderStart, renderStartMigrate, renderStartProject } from './start.js'; // #/start — 구성원 온보딩(#846/850) + 프로젝트 체험(#853)
 import { renderActivate } from './activate.js'; // #/activate — CLI 디바이스 로그인 승인(#880)
 import { renderSessions } from './sessions-app.js'; // #/sessions — 세션 이력 앱(가로탭 셋, #4553) · #/sessions/<sid> 대화록(#905 C1)
@@ -41,6 +43,7 @@ import { mountClassicCtx } from './classic-ctx.js';   // #3784 클래식 화면 
 import { installOmniForwarder } from './v2/omni-frame.js';   // #4530 액자 안 ⌘K → 셸 통합검색
 import { renderMessengerLinkAlone } from './v2/messenger-link.js';   // #6709 슬랙 계정 연결 — 셸 없이 그 화면만
 import { bootV2 } from './v2/main.js'; // #1719 새 1탭 셸 — boot() 가 ui_mode 로 고른다. 정적 import(스탬프 경로 단일화), 부르기 전엔 아무 일도 안 함.
+import { renderShareSignedOut, SHARE_SHEET } from './v2/share-sheet.js'; // #6565 휴대폰 공유 창(?share=1)
 import { applyTheme, nextTheme, setThemePref, themeIconSvg, themePref, themeTitle, watchTheme } from './theme.js'; // #1683 다크모드 — 3단 테마
 
 // ── 401(세션 만료) 처리 배선(R29a) — **이 파일에서 가장 먼저 실행되는 문장이어야 한다.** ──
@@ -58,6 +61,8 @@ setUnauthorizedHandler(() => {
 //  게이트(→ CP 로그인)로 보내지 않고 결과 한 장만 보인다. 데스크톱 앱의 AI 브라우저가 그렇다 — 연결은 끝났는데
 //  «로그인하라» 가 남았다. 표지가 없으면 종전 게이트 그대로다(예외는 그 표지 하나에만 걸린다 — lib/relay-return.ts).
 function gateOrRelayLanding(message?: string): void {
+  //  #6565 휴대폰 공유 창 — 창 안에서는 로그인을 할 수 없다(구글 로그인은 앱 안 웹뷰를 막는다). 앱에서 하라고 한 장으로 말한다.
+  if (SHARE_SHEET) { renderShareSignedOut(); return; }
   const relay = relayReturnOf(location.search);
   if (relay) { renderPublicRelayLanding(document, relay); return; }
   showGate(message);
@@ -158,6 +163,7 @@ async function route() {
   const { segs, params } = parseHash();
   const view = $view();
   const page = segs[0] || 'dashboard'; // 홈(빈 해시·로고) = 대시보드(#617 — 옛 기본값 install 에서 개편)
+  if (view) leaveAppScreen(view, page);
   // 꺼진 탭 라우트 직접 진입 가드(#1454 S2) — ui_nav 로 숨긴 탭은 딥링크·북마크로도 못 들어간다.
   //  리다이렉트 라우트(#/domainmap→#/context 등)는 replace 가 route() 를 재발화하므로 최종 목적지에서 걸린다.
   const navTab = NAV_PAGE_TAB[page];
@@ -190,14 +196,14 @@ async function route() {
       }
     } else if (page === 'learn') {
       setActiveTab('learn'); // '사용 가이드' — 우측 상단 보조 링크(.help-link).
-      //  #4179 — 가이드는 새 셸이 직접 그리는 앱이 됐다(web/guide/app.ts). 클래식 화면은 같은 앱을 문서 흐름으로 그린다.
+      //  #4179 — 가이드는 앱이다(apps/builtin/learn). 클래식 화면은 같은 앱을 문서 흐름으로 그린다.
       //  액자 안(새 셸이 실은 클래식 화면)에서 가이드 링크를 누르면 액자 안에 그리지 않고 **셸 창의 주소**를 옮긴다(taxonomy-link.ts 와 같은 방식).
       if (document.body.classList.contains('embed')) {
         try { const top = window.top || window; if (top !== window) { top.location.hash = location.hash; return; } } catch (_) { /* 다른 오리진이면 아래로 */ }
       }
-      const where = parseGuideRoute(segs, params);
-      if (where.redirect) { location.replace(where.redirect); return; }   // 옛 #/learn/tour · #/learn/install
-      if (view) renderGuideApp(view, where, { shell: false });
+      const to = aliasRoute(page, segs);
+      if (to) { location.replace(to); return; }   // 옛 #/learn/tour · #/learn/install
+      if (view) await openAppScreen(view, 'learn', { route: () => location.hash, classic: true }, () => /^#\/learn(\/|\?|$)/.test(location.hash));
     } else if (page === 'start') {
       // #/start — 구성원 온보딩 '시작하기'. **온보딩의 유일한 진입·완주 표면.** 상태 SoT 는 서버
       //  computeMemberOnboarding 이고 이 화면과 AI 스킬이 같은 REST 를 읽는다(드리프트 0).
@@ -245,7 +251,7 @@ async function route() {
       //  라우트를 세분화해 CSS 가 그 페이지에서만 캡을 풀게 한다 — 목록은 종전 본문 컬럼 그대로여야
       //  탭을 오갈 때 폭이 출렁이지 않는다(projects2 가 상세/보드를 가르는 것과 같은 수법).
       //  ⚠ 세그먼트 3개짜리 URL 이 전부 증류기 상세는 아니다(#1584 — #/context/knowledge/ingest-policy 는
-      //   증류 단계의 한 화면이다). 판정은 화면 표를 가진 context.ts 한 곳에서만 한다.
+      //   증류 단계의 한 화면이다). 판정은 lib/distiller-path.ts 한 곳에서만 한다.
       if (isDistillerDetailPath(segs[1], segs[2])) document.body.dataset.route = 'context-distiller';
       await renderContext(view!, segs[1] || null, segs[2] || null);
     } else if (page === 'knowledge') {
@@ -354,8 +360,9 @@ async function boot() {
   const classicShell = new URLSearchParams(location.search).get('shell') === 'classic';
   if (embedded) document.body.classList.add('embed');
   //  #6709 — 슬랙에서 리브가 준 계정 연결 주소면 셸을 띄우지 않고 그 화면만 보인다(앱 받기 창 · 처음 설정에 가리지 않게). 클래식 셸을 쓰는 조직에서도 같다.
-  if (!embedded && !solo && renderMessengerLinkAlone()) { uiV2Active = true; return; }
-  if (!classicShell && (solo || uiMode() === 'v2')) {
+  if (!embedded && !solo && !SHARE_SHEET && renderMessengerLinkAlone()) { uiV2Active = true; return; }
+  //  #6565 공유 창(?share=1)은 새 셸의 시키는 칸을 쓴다 — 조직이 클래식을 골랐어도(팝아웃과 같은 이유).
+  if (SHARE_SHEET || (!classicShell && (solo || uiMode() === 'v2'))) {
     uiV2Active = true;
     document.body.dataset.ui = 'v2';
     await bootV2();

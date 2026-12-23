@@ -8,7 +8,7 @@ import { effectiveViewer, hiddenProjects, type Viewer } from "./visibility.js";
 import { axisOn } from "./visibility-axes.js";
 import { readScopeFor, sourceKindsSql } from "./read-scope.js";   // #5100 앱 맥락 범위
 import { knowledgeVisWhere } from "./knowledge-store.js";
-import { SOURCE_GROUP_CASE, sourceGroupWhere, type SourceGroup, type SourceGroupFilter } from "./source-group.js";   // #4233 들어온 길
+import { distillableSql, SOURCE_GROUP_CASE, sourceGroupWhere, type SourceGroup, type SourceGroupFilter } from "./source-group.js";   // #4233 들어온 길
 import { parseQueryTerms, termPatterns } from "./query-terms.js";   // #4530 검색어 낱말 규칙 한 벌
 
 // 자료 1건의 가시성 술어(#1291) — 's' 별칭 기준. 지식(knowledgeVisSql)과 같은 모양이되 **컨테이너 참조 grant 가 없다**:
@@ -79,7 +79,7 @@ export const SOURCE_CATEGORIES_SQL = `COALESCE((
       WHERE ks.source_id = s.id), '[]'::jsonb)`;
 
 // #4824 — 잠긴 자료의 «볼 수 있는 사람» 열쇠(같은 대상이면 같은 값 · 열린 자료는 NULL). 증류 배치를 같은 대상끼리 묶는 데 쓴다
-//  (org/distill/distiller.ts oneAudienceGroup). 's' 별칭 기준.
+//  (apps/builtin/distill/server/distill/distiller.ts oneAudienceGroup). 's' 별칭 기준.
 export const AUD_KEY_SQL = `CASE WHEN s.visibility = 'members' THEN COALESCE((SELECT string_agg(sm.subject_kind || ':' || sm.member_id, ','
     ORDER BY sm.subject_kind, sm.member_id) FROM source_member sm WHERE sm.source_id = s.id), '') END`;
 
@@ -109,6 +109,7 @@ export interface SourceFilter {
   fold?: boolean;       // 답글 접기(#2423 v3.1) — 부모가 수집돼 있는 답글을 목록에서 뺀다(자료의 단위 = 대화)
   /** 들어온 길(#4233): 올린 자료 · 수집한 자료 · AI가 만든 파일 · 직접 적은 글, 'made' = 뒤의 둘. 판정은 source-group.ts. */
   group?: SourceGroupFilter;
+  sort?: 'newest' | 'oldest' | 'title';
 }
 
 // ── 자료의 단위(#2423 v3.1) — 대화 출처는 낱메시지가 아니라 **대화**가 한 건이다 ──
@@ -215,15 +216,18 @@ export async function listSourcesPage(f: SourceFilter = {}, viewer?: Viewer): Pr
   //  검색어가 있으면 **제목에 모든 낱말이 든 것 먼저**(#4530) — 종전엔 시각 순뿐이라 본문에 낱말이 스친 최근 로그 파일
   //   (t25.log · t24.log …)이 «회의» 같은 질의의 맨 위를 채웠다. 그 안은 종전 시각 순.
   //  ⚠ 제목이 NULL 인 자료는 술어가 NULL 이 된다 — DESC 정렬에서 NULL 이 맨 앞으로 오므로 COALESCE 로 거짓으로 본다.
-  const titleHit = f.q ? `COALESCE((${sourceQueryWhere(f.q, params, "s", ["title"])}), false)` : "false";
+  const titleHit = f.q && !f.sort ? `COALESCE((${sourceQueryWhere(f.q, params, "s", ["title"])}), false)` : "false";
+  const order = (prefix = '') => f.sort === 'title' ? `${prefix}sort_title ASC NULLS LAST, ${prefix}id ASC`
+    : f.sort === 'oldest' ? `${prefix}at ASC NULLS LAST, ${prefix}id ASC`
+    : `${prefix}at DESC NULLS LAST, ${prefix}id DESC`;
   const rows = await q(itemsPool,
     `WITH hit AS MATERIALIZED (
-       SELECT s.id, ${titleHit} AS title_hit, COALESCE(s.occurred_at, s.updated_at) AS at
+       SELECT s.id, ${titleHit} AS title_hit, COALESCE(s.occurred_at, s.updated_at) AS at, s.title AS sort_title
          FROM source s WHERE ${where} AND ${vis}),
-     page AS (SELECT id, title_hit, at FROM hit ORDER BY title_hit DESC, at DESC, id DESC LIMIT ${limP} OFFSET ${offP})
+     page AS (SELECT id, title_hit, at, sort_title FROM hit ORDER BY title_hit DESC, ${order()} LIMIT ${limP} OFFSET ${offP})
      SELECT ${sel}, (SELECT count(*) FROM hit)::int AS _total
        FROM page p JOIN source s ON s.id = p.id
-      ORDER BY p.title_hit DESC, p.at DESC, p.id DESC`, params) as Array<Record<string, unknown> & { _total?: number }>;
+      ORDER BY p.title_hit DESC, ${order('p.')}`, params) as Array<Record<string, unknown> & { _total?: number }>;
   if (!rows.length) return { entries: [], total: offset > 0 ? await countSources(f, viewer) : 0 };
   const total = Number(rows[0]._total ?? 0);
   return { entries: rows.map(({ _total, ...r }) => r), total };
@@ -369,6 +373,7 @@ export async function listSourceUploaders(viewer?: Viewer): Promise<SourceUpload
 //  withAudienceKey(#4824) — 증류 스케줄러만 켠다(배치를 같은 대상끼리 묶는 열쇠). 도구 응답(source_undistilled)에는 싣지 않는다 —
 //   열쇠가 «그 잠긴 자료를 누가 보나» 의 사람 id 목록이라, 비공개 채널 구성원 명단과 같은 급의 사생활이다.
 const UNDISTILLED_WHERE = `s.lifecycle='active'
+       AND ${distillableSql()}
        AND NOT EXISTS (SELECT 1 FROM knowledge_source ks WHERE ks.source_id = s.id)`;
 
 export async function listUndistilledSources(limit = 50, viewer?: Viewer, withAudienceKey = false): Promise<Record<string, unknown>[]> {

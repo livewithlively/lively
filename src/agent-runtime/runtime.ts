@@ -15,7 +15,8 @@ import {
 } from "./contract.js";
 import type { Judged } from "./account.js";
 import { sameAccount } from "./account-plan.js";
-import { SegmentStartError, type SegmentExecutor, type SegmentOutcome } from "./executor.js";
+import type { Stranded } from "./run-guard.js";
+import { SegmentStartError, type Placement, type SegmentEnd, type SegmentExecutor, type SegmentOutcome } from "./executor.js";
 import { closedPolicy, currentWorkspaceId } from "./ports.js";
 import {
   approvalAnswerText, choiceAnswerError, choiceAnswerText, choiceAskError, clipContext, composePrompt, composeResume, deliveryBackoffMs, deliveryExpireMs, draftPieces, inId, isRetryable, joinAnswers,
@@ -29,13 +30,24 @@ export interface RuntimeDeps {
   policy(): PolicyPort;
   messenger(system: string): MessengerPort | null;
   executor: SegmentExecutor;
-  /** 그 에이전트에 지정된 계정과, 이 요청에 지금 쓸 수 있나(use = 실제로 로그인할 계정). requester 가 null 이면 준비 여부만. not = 이 실행에서 이미 막힌 공용 구독. */
-  account(q: { agentKey: string | null; requester: Requester | null; not?: readonly string[] }): Promise<Judged>;
+  /** 그 에이전트에 지정된 계정과, 이 요청에 지금 쓸 수 있나(use = 실제로 로그인할 계정). requester 가 null 이면 준비 여부만. not = 이 실행에서 이미 막힌 계정. */
+  account(q: { agentKey: string | null; requester: Requester | null; not?: readonly string[]; builtin?: boolean }): Promise<Judged>;
   /** 요청자가 아니어도 이 실행을 멈출 수 있는 사람인가(그 에이전트의 책임자 · 관리자). 잠금을 쥔 연결(db)로 읽는다. */
   isManager(db: Db, memberId: string, agentKey: string | null): Promise<boolean>;
+  /** 볼 자리가 없는 일이 AI 계정 때문에 멈췄다 — 고칠 수 있는 사람에게 알린다(ai-accounts/stopped). 기다리지 않는다. */
+  stopped?(x: { agentKey: string; title: string | null; asker: string | null; code: string; message: string; fix: string | null; expired: readonly string[] }): void;
   /** 지금 워크스페이스 문맥을 이어 조금 뒤에 돈다. */
   later(fn: () => Promise<unknown>, ms: number): void;
   now(): number;
+  /** 다른 컴퓨터로 옮긴 실행의 자리(#6704 run-place). 없으면 모든 구간이 실행 환경의 설정대로 돈다. */
+  places?: {
+    /** 다음 구간을 띄울 자리. "hold" 면 옮기는 사이라 띄우지 않는다(옮기는 쪽이 띄운다). null 이면 설정대로. */
+    next(c: Db, run: RunRow): Promise<Placement | "hold" | null>;
+    /** 이 구간은 옮기는 쪽이 닫나 — 그 프로세스가 끝났다고 실행까지 끝내지 않는다. */
+    leaving(seg: SegmentRow): Promise<boolean>;
+    /** 구간의 컴퓨터가 끝내 붙지 않거나 답이 끊겼다. 저장해 둔 지점에서, 또는 아직 시작하지 않은 일을 처음부터 중앙이 하게 됐으면 true. */
+    strand(x: Stranded): Promise<boolean>;
+  };
 }
 
 /** 띄우기 한 번을 쥐는 시간 · 사건 하나를 내보내는 동안 쥐는 시간(초). */
@@ -52,10 +64,10 @@ const refused = (code: RefusalCode, message: string): ReceiveResult => ({ status
 const short = (e: unknown): string => String((e as Error)?.message ?? e).slice(0, 400);
 const sameActor = (a: Pick<ActorRef, "system" | "externalId">, b: Pick<ActorRef, "system" | "externalId">): boolean => a.system === b.system && a.externalId === b.externalId;
 const kst = (ms: number): string => new Date(ms + 9 * 3600_000).toISOString().slice(0, 16).replace("T", " ");
-/** 이 실행에서 이미 막힌 공용 구독 — 다시 고르지 않는다. */
+/** 이 실행에서 이미 막힌 계정 — 다시 고르지 않는다. */
 const spentSeats = (segments: readonly SegmentRow[]): string[] => segments.flatMap((s) => (s.outcome?.status === "failed" && s.outcome.seat ? [s.outcome.seat] : []));
-/** 구독이 막혀 도구 하나 쓰지 않고 끝난 구간. */
-const untouched = (s: SegmentRow): boolean => s.outcome?.status === "failed" && !!s.outcome.seat && s.outcome.touched === false;
+/** 구독이 막혀 도구 하나 쓰지 않고 끝났거나, 저장된 것 없이 컴퓨터가 끊긴 구간 — 없던 것으로 친다. */
+const untouched = (s: SegmentRow): boolean => (s.outcome?.status === "failed" && !!s.outcome.seat && s.outcome.touched === false) || (s.outcome?.status === "moved" && !s.outcome.touched);
 const NOT_READY = "아직 준비 중이에요. 잠시 뒤 다시 보내 주세요.";
 /** 답할 메신저의 자리가 없는 일(정기 업무 · 깨우기)이 도는 자리 — 사건은 실행 기록에만 남는다(live 가 받아 주는 쪽을 꽂는다). */
 export const LIVELY = "lively";
@@ -85,6 +97,11 @@ export interface Runtime extends RuntimePort {
   segmentEnded(ref: string): Promise<void>;
   /** 도는 구간의 박동 — 읽은 말을 적고, 더 넣을 말을 돌려준다(take 가 false 면 적기만). doing 은 사람에게 보여도 되는 문구다. */
   segmentTick(ref: string, t: { doing?: string | null; read?: readonly number[]; take?: boolean; draft?: readonly string[] }): Promise<{ inputs: Array<{ id: number; text: string }> }>;
+  /**
+   * 옮긴 실행을 새 자리에서 잇는다(#6704) — 앞 구간(from)을 닫고 그 자리에서 새 구간을 띄운다. 같은 시도로 몇 번 불러도 하나만 띄운다.
+   *  read 는 이어 갈 기록에 이미 든 말이다. 그 밖에 앞 구간이 받아 간 말은 새 구간이 다시 받는다.
+   */
+  carry(runId: number, o: { from: number; outcome: Extract<SegmentOutcome, { status: "moved" }>; read: readonly number[]; at: Placement; /** 맡긴 사람에게 보일 진행 글 */ text: string; /** 대화를 잠근 다음 묻는다. 그 사이 접힌 이동이면 띄우지 않는다. */ still?: (c: Tx) => Promise<boolean> }): Promise<void>;
   /** 도는 에이전트가 사람에게 묻는다. */
   relay(runId: string, mode: RelayMode, key?: string): Promise<{ agents: Peer[] } | { relayed: true; note: string }>;
   askChoice(runId: string, ask: ChoiceAsk): Promise<{ waitId: string }>;
@@ -157,6 +174,11 @@ export function createRuntime(d: RuntimeDeps): Runtime {
     return { status: "duplicate", conversationId: p?.conversationId == null ? null : outId("c", p.conversationId), runId: p?.runId == null ? null : outId("r", p.runId) };
   }
 
+  /** 계정 때문에 멈춘 일을 알린다 — 정해 둔 때나 신호로 돌고 답할 자리도 없는 것만. 대화 · 화면에서 시킨 일은 그 자리에서 까닭을 말한다. */
+  function tellStop(r: Requester, placed: boolean, x: { agentKey: string | null; title: string | null; stop: { code: string; message: string; fix?: ExecutionAvailability["fix"] }; expired?: string[] | undefined }): void {
+    if (placed || !x.agentKey || (r.trigger !== "schedule" && r.trigger !== "event")) return;
+    d.stopped?.({ agentKey: x.agentKey, title: x.title, asker: r.asker ?? null, code: x.stop.code, message: x.stop.message, fix: x.stop.fix?.text ?? null, expired: x.expired ?? [] });
+  }
   /**
    * 정기 업무 · 깨우기 · 신호 · 앱의 부탁 — 할 일을 신원 모듈에서 받아 실행 하나를 만든다. 그 뒤의 길은 대화의 말과 같다.
    *  지금 돌릴 수 없는 것(멈춘 에이전트 · 없는 업무 · 쓸 수 없는 계정)은 실행으로 남기지 않고 까닭을 돌려준다. 정기 업무라면 다음 차례에 다시 본다.
@@ -169,7 +191,8 @@ export function createRuntime(d: RuntimeDeps): Runtime {
     const { requester, agentKey, routine } = req, trigger = requester.trigger as WorkTrigger;
     const b = await d.policy().workBrief({ agentKey, routine, trigger, wokenBy: trigger === "manual" ? requester.actor.memberId : null, asked: req.text.trim() !== "" });
     if (!b.ok) return refused(b.code, b.message);
-    const { availability: can } = await d.account({ agentKey, requester });
+    const { availability: can, expired } = await d.account({ agentKey, requester });
+    if (!can.available) tellStop(requester, !!(req.reply || req.handed), { agentKey, title: b.brief.title, stop: can, expired });
     if (!can.available) return refused("account_unavailable", [can.message, can.fix?.text].filter(Boolean).join(" "));
     const at = req.reply ?? { system: LIVELY, installationId: WORK_INSTALLATION, conversationKey: workKey(agentKey, req.eventId), audience: req.handed?.audience ?? workAudience(agentKey) };
     const from = { installationId: at.installationId, eventId: req.eventId };
@@ -352,7 +375,10 @@ export function createRuntime(d: RuntimeDeps): Runtime {
   /** 토큰부터 끊는다 — 프로세스가 멎기 전에도 더는 도구를 부르지 못하게. */
   async function stopSegments(runId: number): Promise<void> {
     await d.policy().closeRun(outId("r", runId), "cancelled").catch((e) => logger.warn({ run: runId, err: short(e) }, "[agent-runtime] 중단한 실행의 토큰을 끊지 못했다 — 끝날 때 다시 끊는다"));
-    for (const s of await st.segmentsOf(itemsPool, runId)) if (s.state === "running" && s.exec_ref) await d.executor.cancel(s.exec_ref, STOPPED);
+    for (const s of await st.segmentsOf(itemsPool, runId)) if (s.state === "running" && s.exec_ref) {
+      await d.executor.cancel(s.exec_ref, STOPPED);
+      if (d.places) await segmentEnded(s.exec_ref);   // 옮기는 사이라 작업이 이미 끝나 있으면 끝났다는 알림이 다시 오지 않는다
+    }
   }
 
   /** 승인 — 판정은 신원 모듈의 일이라 잠금 밖에서 묻는다. 묻는 동안 그 항목은 deciding 이다. */
@@ -413,7 +439,9 @@ export function createRuntime(d: RuntimeDeps): Runtime {
       //  답을 받아 이어 갈 실행이 새 일보다 먼저다.
       const run = open.find((r) => r.state === "resuming") ?? open.find((r) => r.state === "queued");
       if (!run) return null;
-      const s = await st.insertSegment(c, run.id, run.state === "queued" ? "start" : "continue", d.executor.name, LAUNCH_LEASE_SEC);
+      const at = (await d.places?.next(c, run)) ?? null;
+      if (at === "hold") return null;
+      const s = await st.insertSegment(c, run.id, run.state === "queued" ? "start" : "continue", d.executor.name, LAUNCH_LEASE_SEC, at);
       await st.setRunState(c, run.id, "starting");
       if (run.state === "queued") await st.emit(c, run, "progress", { stage: "starting", text: "시작하고 있어요" });
       return s;
@@ -422,6 +450,29 @@ export function createRuntime(d: RuntimeDeps): Runtime {
     soon(() => flush(conversationId));
     await launch(seg);
   }
+  const carry: Runtime["carry"] = async (runId, o) => {
+    const known = await st.getRun(itemsPool, runId);
+    if (!known) return;
+    const put = await st.withTx(async (c) => {
+      await st.lockConversation(c, known.conversation_id);
+      const run = await st.getRun(c, runId), open = (await st.segmentsOf(c, runId)).find((s) => s.state !== "ended");
+      if (!run || run.ended_at || run.cancel_requested_at || (o.at.attempt ? open?.moved?.attempt === o.at.attempt : open?.id !== o.from)) return null;
+      if (o.still && !(await o.still(c))) return null;
+      if (open?.id === o.from) {
+        await st.endSegment(c, open.id, o.outcome);
+        await st.unreadInputs(c, runId, open.id, o.read);
+        if (o.outcome.answers?.length) await st.holdAnswer(c, runId, joinAnswers([run.held_text ?? "", ...o.outcome.answers]));
+      } else if (open) await st.dropSegment(c, runId, open.id);   // 붙지 않는 컴퓨터에서 띄우려던 구간이다
+      const s = await st.insertSegment(c, runId, "move", d.executor.name, LAUNCH_LEASE_SEC, o.at);
+      await st.setRunState(c, runId, "starting");
+      await st.emit(c, run, "progress", { stage: "resuming", text: o.text });
+      return { s, late: open && !open.exec_ref ? open : null };
+    });
+    if (!put) return;
+    if (put.late) await d.executor.abandon(segmentKey(put.late));   // 번호를 받지 못한 채 줄에 남은 작업이 있을 수 있다
+    soon(() => flush(known.conversation_id));
+    await launch(put.s);
+  };
 
   async function launch(seg: SegmentRow): Promise<void> {
     try { await tryLaunch(seg); }
@@ -435,9 +486,20 @@ export function createRuntime(d: RuntimeDeps): Runtime {
         after(wait + 50, () => relaunch(seg.id));
         return;
       }
+      if (err.code === "executor_off" && await stranded(seg)) return;
       logger.warn({ segment: seg.id, run: seg.run_id, attempt: seg.attempts, err: err.message }, "[agent-runtime] 띄우지 못해 끝낸다");
       await settle(seg.id, { status: "failed", code: err.code, message: err.retry && err.code !== "executor_off" ? "지금은 시작하지 못했어요. 잠시 뒤 다시 보내 주세요." : err.message, ...(err.seat ? { seat: err.seat, touched: false } : {}) });
     }
+  }
+  /** 그 컴퓨터가 끝내 붙지 않거나 답이 끊겼다 — 앞 지점까지 저장해 두었거나 아직 시작하지 않았으면 중앙에서 한다(#6704). */
+  async function stranded(seg: SegmentRow): Promise<boolean> {
+    const run = d.places ? await st.getRun(itemsPool, seg.run_id) : null;
+    if (!run || run.ended_at || run.cancel_requested_at) return false;
+    try {
+      //  한 번도 뜨지 못한 실행에는 맡은 에이전트가 아직 적혀 있지 않다 — 지금의 정책에 묻는다.
+      const pr = run.agent ? null : await d.policy().resolvePolicy(policyInput(run));
+      return await d.places!.strand({ id: run.id, segment: seg.id, moved: seg.moved, agent: run.agent?.key ?? (pr?.ok ? pr.policy.agent.key : null) });
+    } catch (e) { logger.warn({ run: run.id, err: short(e) }, "[agent-runtime] 중앙에서 잇지 못했다"); return false; }
   }
   async function relaunch(segmentId: number): Promise<void> {
     if (closed()) return;
@@ -447,16 +509,15 @@ export function createRuntime(d: RuntimeDeps): Runtime {
   }
 
   /**
-   * 공용 구독이 막혀 끝난 구간 — 다음 구독으로 이어 갈 수 있나(상민 2026-12-21 «하나가 안 되면 그다음 우선순위로»). 넘어가는 것은 관리자가 순서를 정한 공용 구독끼리뿐이고,
-   *  한 실행에서 같은 구독을 두 번 쓰지 않는다. 이미 도구를 썼는데 그 기록을 이을 수 없으면 이어 가지 않는다 — 처음부터 다시 하면 보낸 글 · 고친 것을 되풀이한다.
-   *  go = 이어 간다 · why = 공용 구독이 하나도 남지 않은 까닭(그 구간의 실패 글 대신 말한다).
+   * 계정이 막혀 끝난 구간 — 정한 차례의 다음 계정으로 이어 갈 수 있나(ai-accounts/choose). 한 실행에서 같은 계정을 두 번 쓰지 않는다. 이미 도구를 썼는데 그 기록을 이을 수 없으면
+   *  이어 가지 않는다 — 처음부터 다시 하면 보낸 글 · 고친 것을 되풀이한다. 어느 컴퓨터에서 도는지는 띄울 때 다시 본다.
+   *  go = 이어 간다 · why = 쓸 계정이 하나도 남지 않은 까닭(그 구간의 실패 글 대신 말한다). 까닭을 모르면 비워, 그 구간의 실패 글을 그대로 말한다.
    */
-  async function nextSeat(run: RunRow, seg: SegmentRow, o: SegmentOutcome): Promise<{ go: boolean; why?: ExecutionAvailability }> {
+  async function nextSeat(run: RunRow, seg: SegmentRow, o: SegmentEnd): Promise<{ go: boolean; why?: ExecutionAvailability; expired?: string[] }> {
     if (o.status !== "failed" || !o.seat || run.ended_at || run.cancel_requested_at) return { go: false };
     if (o.touched !== false && !(seg.exec_ref && (await d.executor.resumable(seg.exec_ref)))) return { go: false };
-    const next = await d.account({ agentKey: run.agent?.key ?? run.asked_agent, requester: run.requester, not: [...spentSeats(await st.segmentsOf(itemsPool, run.id)), o.seat] });
-    if (next.account.kind !== "shared") return { go: false };
-    return next.availability.available ? { go: true } : { go: false, why: next.availability };
+    const next = await d.account({ agentKey: run.agent?.key ?? run.asked_agent, requester: run.requester, not: [...spentSeats(await st.segmentsOf(itemsPool, run.id)), o.seat], builtin: false });
+    return next.availability.available ? { go: true } : { go: false, ...(next.availability.code === "unknown" ? {} : { why: next.availability }), ...(next.expired ? { expired: next.expired } : {}) };
   }
 
   async function tryLaunch(seg: SegmentRow): Promise<void> {
@@ -465,19 +526,22 @@ export function createRuntime(d: RuntimeDeps): Runtime {
     const pr = await d.policy().resolvePolicy(policyInput(run));
     if (!pr.ok) return settle(seg.id, { status: "failed", code: pr.code, message: pr.message });
     const before = (await st.segmentsOf(itemsPool, run.id)).filter((s) => s.id !== seg.id);
-    const acc = await d.account({ agentKey: pr.policy.agent.key, requester: run.requester, not: spentSeats(before) });
-    if (run.account && !sameAccount(run.account, acc.account)) {
-      return settle(seg.id, { status: "failed", code: "account_changed", message: "그 사이 이 에이전트의 실행 계정이 바뀌어 이어 가지 않았어요. 다시 맡겨 주세요." });
+    const acc = await d.account({ agentKey: pr.policy.agent.key, requester: run.requester, not: spentSeats(before), builtin: pr.policy.setup?.builtin === true });
+    //  Claude 와 ChatGPT 사이는 다음 요청부터 바꾼다. 이 규칙이 생기기 전에 시작한 실행(계정 하나를 못 박아 둔 것)은 그대로 이어 간다.
+    if (run.account?.kind === "auto" && !sameAccount(run.account, acc.account)) {
+      return settle(seg.id, { status: "failed", code: "account_changed", message: "그 사이 이 에이전트의 모델이 바뀌어 이어 가지 않았어요. 다시 맡겨 주세요." });
     }
+    if (!acc.availability.available || !acc.use) tellStop(run.requester, !unplaced(run), { agentKey: pr.policy.agent.key, title: run.work?.title ?? null, stop: acc.availability, expired: acc.expired });
     if (!acc.availability.available || !acc.use) return settle(seg.id, { status: "failed", code: acc.availability.code, message: acc.availability.message });
 
     //  신원 · 계정이 같고 도구가 줄지 않았을 때만 앞 구간의 기록(보이지 않은 글 포함)을 잇는다. 아니면 대화에 보인 말만 싣는다.
     //   구독이 막혀 한 일 없이 끝난 구간은 없던 것으로 친다. 도구를 쓴 뒤 막힌 구간은 그 기록을 이을 수 있을 때만 이어 한다(그 사이 권한이 줄었으면 여기서 멈춘다).
     const prev = before.filter((s) => s.exec_ref && !untouched(s)).at(-1) ?? null;
-    const same = !!prev && mayCarryTranscript({ tools: prev.tools, identity: prev.identity, account: run.account }, { tools: pr.policy.tools, identity: pr.policy.identity, account: acc.account });
+    const same = !!prev && mayCarryTranscript({ tools: prev.tools, identity: prev.identity, account: run.account }, { tools: pr.policy.tools, identity: pr.policy.identity, account: run.account?.kind === "auto" ? acc.account : run.account });
     // Claude의 실행 기록을 다른 제공사에 넘기거나 이미 도구를 쓴 실패 구간을 처음부터 재실행하지 않는다.
     const resume = same && acc.use.provider === "anthropic" && (await d.executor.resumable(prev!.exec_ref!));
     if (prev?.outcome?.status === "failed" && !resume) return settle(seg.id, { status: "failed", code: prev.outcome.code, message: prev.outcome.message });
+    if (prev?.outcome?.status === "moved" && !resume) return settle(seg.id, { status: "failed", code: "executor_lost", message: "컴퓨터를 옮겼지만 앞에서 하던 기록을 이을 수 없어 멈췄어요. 어디까지 됐는지 확인한 뒤 다시 맡겨 주세요." });
     const own = same && prev.outcome?.status === "done" && prev.outcome.text ? [{ who: "나", standing: "self" as const, text: prev.outcome.text }] : [];
     const inputs = await st.inputsOf(itemsPool, run.id, resume);
     const requestText = resume ? composeResume(inputs) : composePrompt({
@@ -486,21 +550,23 @@ export function createRuntime(d: RuntimeDeps): Runtime {
       inputs: inputs.map((x) => ({ kind: x.kind, text: x.text })), work: run.work ? { ...run.work, placed: !unplaced(run) } : null,
     });
     const instructions = resume && !run.relay?.answer ? "" : relayInstructions(run);
-    const prompt = instructions ? requestText + "\n\n" + instructions : requestText;
+    const say = seg.moved?.say ?? "";
+    const prompt = [...(resume ? [say, requestText] : [requestText, say]), instructions].filter(Boolean).join("\n\n");
     const { ref } = await d.executor.start({
-      key: segmentKey(seg), runId: outId("r", run.id), conversationId: outId("c", run.conversation_id), prompt, policy: pr.policy, account: acc.use, requester: run.requester, mode: run.mode, audience: run.audience, resumeRef: resume ? prev!.exec_ref : null,
+      key: segmentKey(seg), runId: outId("r", run.id), conversationId: outId("c", run.conversation_id), prompt, policy: pr.policy, account: acc.use, requester: run.requester, mode: run.mode, audience: run.audience, at: seg.moved, resumeRef: resume ? prev!.exec_ref : null,
       timeoutMin: run.work?.timeoutMin ?? pr.policy.setup?.timeoutMin ?? null, title: run.work ? `${pr.policy.agent.name} · ${run.work.title}` : null,
     });
     const late = await st.withTx(async (c) => {
       await st.lockConversation(c, run.conversation_id);
       if (!(await st.segmentStarted(c, seg.id, ref, pr.policy, resume ? prev!.exec_ref : null))) return (await st.getSegment(c, seg.id))?.state === "ended";
       await st.bindRun(c, run.id, pr.policy, acc.account);
-      await st.markRead(c, run.id, seg.id, inputs.map((x) => x.id));
+      await st.loadInputs(c, run.id, seg.id, inputs.map((x) => x.id));
       await st.setRunState(c, run.id, "running");
       return false;
     });
     //  띄우는 사이 구간이 끝났다(임대가 지나 다른 쪽이 끝냈다) — 번호가 적히지 않아 아무도 이 작업을 찾지 못한다. 지금 거둔다.
     if (late) return d.executor.abandon(segmentKey(seg));
+    if (acc.note) await st.noteAccount(seg.id, acc.note).catch((e) => logger.warn({ segment: seg.id, err: short(e) }, "[agent-runtime] 고른 계정을 기록하지 못했다"));
     //  정해 둔 업무의 첫 구간이 떴다 — 함께 실은 피드백은 이제 전한 것이다. 뜨지 못한 일의 피드백은 다음 차례에 다시 실린다.
     if (run.work && !prev) { const w = run.work; soon(() => d.policy().workTaken(outId("r", run.id), { title: w.title, text: w.text, timeoutMin: w.timeoutMin, feedbackIds: w.feedbackIds ?? [] })); }
     //  적기 전에 이미 끝났거나 중단을 받았을 수 있다(그때의 알림은 번호를 못 찾아 버려졌다) — 한 번 맞춰 본다.
@@ -522,14 +588,17 @@ export function createRuntime(d: RuntimeDeps): Runtime {
   }
 
   /** 구간의 끝을 실행에 반영한다 — 이어 가거나(안 읽힌 말) · 기다리거나(열린 질문) · 끝낸다. 몇 번 불러도 한 번만 먹는다. */
-  async function settle(segmentId: number, outcome: SegmentOutcome): Promise<void> {
+  async function settle(segmentId: number, outcome: SegmentEnd): Promise<void> {
     const seg = await st.getSegment(itemsPool, segmentId);
     const before = seg ? await st.getRun(itemsPool, seg.run_id) : null;
     if (!seg || !before || seg.state === "ended") return;
+    if (!before.cancel_requested_at && (await d.places?.leaving(seg))) return;   // 옮기는 쪽이 이 구간을 닫고 새 자리에서 잇는다(#6704)
+    if (outcome.status === "failed" && (outcome.code === "executor_lost" || outcome.code === "executor_off") && await stranded(seg)) return;
     if (!seg.exec_ref) await d.executor.abandon(segmentKey(seg));
     //  답을 내기 직전의 정책으로 볼 수 있는 범위를 다시 정한다 — 그 사이 권한이 거둬졌으면 답을 내지 않는다.
     const pr = outcome.status === "done" && !before.ended_at && !before.cancel_requested_at ? await d.policy().resolvePolicy(policyInput(before)) : null;
-    const next = await nextSeat(before, seg, outcome).catch((e) => { logger.warn({ run: before.id, segment: seg.id, err: short(e) }, "[agent-runtime] 다음 공용 구독을 고르지 못했다 — 실패로 끝낸다"); return { go: false, why: undefined }; });
+    const next = await nextSeat(before, seg, outcome).catch((e) => { logger.warn({ run: before.id, segment: seg.id, err: short(e) }, "[agent-runtime] 다음 계정을 고르지 못했다 — 실패로 끝낸다"); return { go: false, why: undefined, expired: undefined }; });
+    let ended = false;
     await st.withTx(async (c) => {
       await st.lockConversation(c, before.conversation_id);
       if (!(await st.endSegment(c, seg.id, outcome))) return;
@@ -538,6 +607,7 @@ export function createRuntime(d: RuntimeDeps): Runtime {
       if (run.cancel_requested_at) return void (await st.endRun(c, run, "cancelled", { by: (run.cancel_by as OutboundPayloads["cancelled"]["by"] | null) ?? "system", message: STOPPED }));
       if (outcome.status === "cancelled") return void (await st.endRun(c, run, "cancelled", { by: "system", message: outcome.reason ?? STOPPED }));
       const fail = async (code: string, message: string): Promise<void> => { await st.endRun(c, run, "failed", { code, message, retryable: isRetryable(code) }); };
+      if (outcome.status === "failed" && !next.go) ended = true;
       if (outcome.status === "failed" && !next.go) return next.why ? fail(next.why.code, next.why.message) : fail(outcome.code, outcome.message);
       const asked = await st.openWait(c, run.id);
       if (outcome.status === "failed") {
@@ -565,6 +635,8 @@ export function createRuntime(d: RuntimeDeps): Runtime {
         text: joinAnswers(answers) || outcome.text.trim() || "답을 남기지 않고 끝났어요. 다시 맡겨 주세요.", ...(answers.length > 1 ? { answers } : {}), files: [], visibleTo,
       });
     });
+    //  계정 때문에 끝났다 — 남은 계정이 없거나(why), 계정이 막혔는데 이을 수 없었다(seat).
+    if (ended && outcome.status === "failed" && (next.why || outcome.seat)) tellStop(before.requester, !unplaced(before), { agentKey: before.agent?.key ?? before.asked_agent, title: before.work?.title ?? null, stop: next.why ?? outcome, expired: next.expired });
     progressAt.delete(seg.run_id);
     policyOk.delete(seg.run_id);
     soon(() => closePolicy(seg.run_id));
@@ -781,7 +853,7 @@ export function createRuntime(d: RuntimeDeps): Runtime {
       closeAt = Math.min(closeAt ?? Infinity, d.now() + ms / 2);   // 종료 신호가 두 번 와도 늦어지지 않게
       for (const end = Date.now() + ms; doing > 0 && Date.now() < end;) await new Promise((r) => setTimeout(r, 20));
     },
-    receive, startWork, startNext, flush, segmentEnded, segmentTick, relay, askChoice, askApproval, approvalDecided, sweep,
+    receive, startWork, startNext, carry, flush, segmentEnded, segmentTick, relay, askChoice, askApproval, approvalDecided, sweep,
     async eventsSince(runId, afterSeq): Promise<OutboundEvent[]> { const id = inId("r", runId); return id === null ? [] : st.eventsAfter(currentWorkspaceId(), id, afterSeq); },
     async openRun(t) {
       const conv = await st.findConversation(t.installationId, t.conversationKey);

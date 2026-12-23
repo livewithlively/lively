@@ -58,7 +58,7 @@ await flowTest("me", async ({ chk, slack, owner, U1, W1, URL0, connectRuntime, w
     chk("E7 말하는 사람이 바뀌고 글에 계정을 적어도 지정된 계정 그대로", J(a.account) === J(KEY) && J(b.account) === J(KEY) && b.requester.actor.memberId === "u2" && !J(asked.map((x) => Object.keys(x))).includes("account"), [a.account, b.account]); await end(b, { status: "done", text: "둘째 답" }); await shown(root, "둘째 답");
     ready = { available: false, code: "login_required", message: "유하나(hana@corp.example)의 로그인이 만료됐습니다", fix: { who: "account_owner", text: "유하나님이 다시 로그인" }, until: null };
     const m = exec.started.length, w = slack.whispers.length; await mention("U0000002", "계정이 없을 때"); await until(() => slack.whispers.length > w || slack.texts("C1").some((x) => x.includes("관리자에게")), 5000); await quiet();
-    const said = [...slack.whispers.slice(w).map((x) => x.text), ...slack.texts("C1").filter((x) => x.includes("관리자에게"))].join("\n"); chk("E8 쓸 수 있는 계정이 없으면 시작하지 않고, 누구의 계정인지 말하지 않는다", exec.started.length === m && said.includes("관리자에게") && !/유하나|hana|로그인/.test(said), said);
+    const said = [...slack.whispers.slice(w).map((x) => x.text), ...slack.texts("C1").filter((x) => x.includes("관리자에게"))].join("\n"); chk("E8 쓸 수 있는 계정이 없으면 시작하지 않고, 누구의 계정인지 말하지 않는다", exec.started.length === m && said.includes("관리자에게") && !/유하나|hana|풀렸|만료/.test(said), said);
     ready = { available: true, code: "ready", message: "", fix: null, until: null }; }
 
   { const n = exec.started.length; await dm("U0000001", "비밀 메모: 연봉 협상"); const a = await started(n + 1); await end(a, { status: "done", text: "메모했습니다." }); await until(() => slack.texts("D0000001").includes("메모했습니다."));

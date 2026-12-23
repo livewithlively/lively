@@ -51,3 +51,13 @@ test("F4 — 아무것도 없으면 Cursor 도 없다(셸은 늘 있다)", posix
   assert.ok(got.includes("shell"), `배선 — 실행 파일이 필요 없는 셸은 늘 있다: ${got}`);
   assert.ok(!got.includes("cursor"), `${got}`);
 });
+
+// #6707 — 고객 기기의 게스트: 세션은 격리 컨테이너 안에서 돌고 실행 파일은 세션 이미지에 있다.
+test("F5 — 세션 이미지의 실행 파일 자리를 받으면 이 컴퓨터의 PATH 가 아니라 그 자리에 있는 것만 보고한다", posixOnly, async () => {
+  const image = fs.mkdtempSync(path.join(os.tmpdir(), "detect-6707-"));
+  stub(image, "codex", "codex-cli 0.179.0");
+  fs.writeFileSync(path.join(image, "claude"), "내려받다 만 파일", { mode: 0o644 });
+  process.env.LIVELY_HARNESS_BIN_DIR = image;
+  try { assert.deepEqual((await detectWith({ grok: GROK_VERSION })).sort(), ["codex", "shell"]); }
+  finally { delete process.env.LIVELY_HARNESS_BIN_DIR; fs.rmSync(image, { recursive: true, force: true }); }
+});

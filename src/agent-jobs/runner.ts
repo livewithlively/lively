@@ -45,6 +45,8 @@ export const JOB_PORT_ENV = "LVLY_JOB_PORT";
 export const JOB_WS_ENV = "LVLY_JOB_WS";
 /** #6667 노드에서 도는 판의 작업 폴더 — 그 컴퓨터가 정한다(node/job-pane). 게이트웨이는 자리표(JOB_DIR_PLACEHOLDER)만 보낸다. */
 export const JOB_DIR_ENV = "LVLY_JOB_DIR";
+/** #6704 하네스를 띄울 실행 파일(JSON 배열) — 이름만으로 띄울 수 없는 컴퓨터(윈도우)에서만 준다. */
+export const JOB_HARNESS_ENV = "LVLY_JOB_HARNESS";
 export const JOB_DIR_PLACEHOLDER = "{{LVLY_JOB_DIR}}";
 /** 브로커 tmux 인자 상한(lvly-cloud validateTmuxArgv) — 부트가 넘으면 판이 아예 안 뜬다. */
 export const TMUX_ARG_MAX = 4096;
@@ -82,7 +84,6 @@ export function codexScheduleArgv(model: string | null, effort: Effort | null): 
 
 export interface RunnerJob {
   codex?: boolean;
-  teamCodex?: boolean;
   id: number;
   /** 콜백 비밀(Bearer) — 판 메모리에만 있다. */
   secret: string;
@@ -145,7 +146,23 @@ export interface RunnerJob {
   transcriptRawMax?: number;
   /** #5101 이어받는 API 키 작업 — 앞 작업의 대화 기록 묶음(conv = 이을 대화 id · gz = gzip 의 base64). 판이 빈 설정 폴더에 되돌려 놓는다. */
   transcript?: { conv: string; gz: string };
+  /**
+   * #6704 다른 컴퓨터에서 이을 수 있는 실행 — 판이 작업 폴더와 대화를 저장 지점으로 올린다(agent-runtime/run-saves). 하네스를 세우지 않고, 도구가 모두 끝난 사이에 한다.
+   *  code = 폴더를 담고 푸는 글(node/workspace-pack 묶음 · base64), loader = 그것을 표준 입력으로 받아 돌리는 글. 판은 따로 띄운 프로세스에서 돌린다.
+   *  bring = 하네스를 띄우기 전에 받을 다른 자리의 파일 · arrive = 옮겨 온 실행이다. 다 받고 게이트웨이의 허락을 받아야 띄운다(아니면 못 받은 것은 두고 띄운다) · start = 띄우기 전에 시작 지점을 둔다 · everyMs = 도는 동안 지점을 두는 간격 ·
+   *  gate = 바깥에 쓰는 동작의 앞뒤를 게이트웨이에 묻는 문을 연다(kit/hooks/effect-gate — env LVLY_GATE).
+   */
+  save?: { loader: string; code: string; bring?: Array<Record<string, unknown>>; arrive?: boolean; start?: boolean; everyMs?: number; gate?: boolean };
 }
+
+/** 빌린 토큰이 끝나는 때를 판에 알리는 env 이름 — 판이 읽고 지운다(하네스에는 가지 않는다). */
+export const TOKEN_UNTIL_ENV = "LVLY_JOB_TOKEN_UNTIL";
+/** 이만큼 남으면 새 토큰을 청한다. Claude Code 는 5분쯤 아래로 남아야 갱신하므로(ai-accounts/logins.CLAUDE_NEED_MS 와 같은 값) 그보다 일찍 청해도 새 토큰이 없다. */
+export const RENEW_BEFORE_MS = 4 * 60_000;
+/** 토큰이 끊겨 턴이 실패했을 때 새 토큰을 기다리는 시간 — 중앙이 갱신하는 데 20초쯤 걸린다. 넘으면 인증 실패로 끝내 다음 계정으로 잇는다. */
+export const REVIVE_MS = 45_000;
+/** 끊긴 대화를 이어 갈 때의 말 — 앞 대화에 부탁이 이미 있다. */
+export const CARRY_ON = "이어서 한다.";
 
 /**
  * ② 본체 — `new Function("job","require", RUNNER_SOURCE)(job, require)` 로 돈다(ES2020 · 노드 내장만).
@@ -193,7 +210,7 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lvly-job-"));
 fs.chmodSync(dir, 0o700);
 // 작업 폴더 — 자리표면 이 작업만의 빈 폴더다. 에이전트의 폴더를 붙이지 못한 자리(그 폴더를 모르는 옛 브로커)면 폴더가 없다 — 그때도 빈 폴더에서 돈다.
 if (J.cwd === "${WORK_DIR_PLACEHOLDER}" || (J.computer && !fs.existsSync(J.cwd))) { J.cwd = path.join(dir, "work"); fs.mkdirSync(J.cwd, { mode: 0o700 }); }
-const promptPath = path.join(dir, "prompt.txt");
+const promptPath = path.join(dir, "prompt.txt"), asked0 = J.prompt;
 fs.writeFileSync(promptPath, J.prompt, { mode: 0o600 });
 // 에이전트의 브라우저(#6667) — 이 컴퓨터에 브라우저와 도구(playwright-mcp)가 있을 때만 붙인다. 사람의 브라우저가 아니라 그 에이전트의 것이다(keep 이면 로그인이 작업 폴더에 남는다).
 //  같은 에이전트가 동시에 두 일을 하면 크롬이 profile 하나를 나눠 쓰지 못한다 — 쓰는 중이면 이 작업만의 빈 자리로 연다.
@@ -216,13 +233,17 @@ let sysPath = null;
 if (J.system) { sysPath = path.join(dir, "system.md"); fs.writeFileSync(sysPath, J.system, { mode: 0o600 }); }
 const argv = J.argv.map((a) => (a === "${MCP_CONFIG_PLACEHOLDER}" ? mcpPath : a === "${SYSTEM_PROMPT_PLACEHOLDER}" ? sysPath : a === "${PLUGIN_DIR_PLACEHOLDER}" ? path.join(dir, "kit") : a)).filter((a) => a !== null);
 const env = Object.assign({}, process.env, J.env || {});
+if (process.env.${JOB_HARNESS_ENV} && argv[0] === "claude") argv.splice(0, 1, ...JSON.parse(process.env.${JOB_HARNESS_ENV}));
 if (J.computer) env.LVLY_NODE = process.execPath; // 배정된 훅을 이 판과 같은 node 로 부른다(run-hook-call) — PATH 에 node 가 없는 컴퓨터에서 막는 훅이 소리 없이 꺼지지 않게
 // 모델 계정의 토큰은 env 로 물려주지 않는다 — 하네스가 띄우는 셸은 같은 사용자라 프로세스 목록 · /proc 로 하네스의 env 를 읽을 수 있다. 하네스에게만 닿는 파일 번호로 한 번 넘긴다.
 //  실측(2026-12-22, claude 2.1.353): 모델 서버에는 그 토큰으로 가고, 셸의 env · ps 에는 보이지 않는다.
 const TOKEN_FD = 4;
 const seatToken = env.CLAUDE_CODE_OAUTH_TOKEN || null;
+// 그 토큰이 끝나는 때(ms · 모르거나 오래가는 토큰이면 0) — 입력을 열어 둔 작업은 끝나기 조금 전에 새 토큰을 받아 바꿔 넣는다(renewal).
+let tokenUntil = Number(env.${TOKEN_UNTIL_ENV}) || 0;
+delete env.${TOKEN_UNTIL_ENV}; if (J.env) delete J.env.${TOKEN_UNTIL_ENV};
 if (seatToken) { delete env.CLAUDE_CODE_OAUTH_TOKEN; env.CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR = String(TOKEN_FD); if (J.env) delete J.env.CLAUDE_CODE_OAUTH_TOKEN; }
-delete env.${JOB_ID_ENV}; delete env.${JOB_BOOT_ENV}; delete env.${JOB_PORT_ENV}; delete env.${JOB_WS_ENV}; delete env.${JOB_DIR_ENV};
+delete env.${JOB_ID_ENV}; delete env.${JOB_BOOT_ENV}; delete env.${JOB_PORT_ENV}; delete env.${JOB_WS_ENV}; delete env.${JOB_DIR_ENV}; delete env.${JOB_HARNESS_ENV};
 // 빈 설정 폴더 자리표(#4488 API 키 실행) — 하네스가 멤버 홈의 로그인을 읽지 않게 이 작업만의 설정 폴더를 만든다. 빈 값은 «그 변수를 지워라» 다.
 let cfgDir = null;
 for (const k of Object.keys(env)) {
@@ -265,10 +286,12 @@ let setupError = "";
 if (J.codex) {
   try {
     const servers = J.mcp.mcpServers, live = servers.lively, auth = J.env.LVLY_JOB_CODEX_AUTH;
-    if (!cfgDir || !auth || !live.headers.Authorization || (!process.env.LVLY_JOB_DIR && !J.teamCodex)) throw Error();
+    if (!cfgDir || !auth || !live.headers.Authorization) throw Error();
     const q = JSON.stringify;
     const config = ['cli_auth_credentials_store = "file"', 'forced_login_method = "chatgpt"',
-      'developer_instructions = ' + q(J.system || ""), '[mcp_servers.lively]', 'required = true', 'url = ' + q(live.url),
+      'developer_instructions = ' + q(J.system || ""),
+      //  계정 주인이 ChatGPT 에 연결한 앱을 끈다 — 계정은 빌려도 그 사람의 앱(지메일 · 노션 …)은 이 실행에 보이지 않는다(#6745). 에이전트의 도구는 라이블리가 준 것뿐이다.
+      '[features]', 'apps = false', 'plugins = false', '[mcp_servers.lively]', 'required = true', 'url = ' + q(live.url),
       '[mcp_servers.lively.http_headers]', 'Authorization = ' + q(live.headers.Authorization)];
     if (live.headers["x-lively-workspace"]) config.push('"x-lively-workspace" = ' + q(live.headers["x-lively-workspace"]));
     if (servers.browser) config.push('[mcp_servers.browser]', 'command = ' + q(servers.browser.command), 'args = ' + q(servers.browser.args));
@@ -299,17 +322,26 @@ if (convCfg && J.transcript && CONV_RE.test(String(J.transcript.conv))) {
   try {
     const b = JSON.parse(zlib.gunzipSync(Buffer.from(String(J.transcript.gz), "base64"), { maxOutputLength: RAW_MAX }).toString("utf8"));
     if (!b || b.v !== 1) throw new Error("묶음 형식(v " + String(JSON.stringify(b && b.v)).slice(0, 40) + ")을 모른다");
-    const from = typeof b.cfg === "string" && b.cfg.length > 1 ? b.cfg + "/" : null;
+    const from = typeof b.cfg === "string" && b.cfg.length > 1 ? b.cfg : null, inJson = (s) => JSON.stringify(s).slice(1, -1);
     const files = Array.isArray(b.files) ? b.files.slice(0, BUNDLE_FILES_MAX) : [];
     const main = files.map((f) => String((f && f.p) || "")).find((p) => p.endsWith("/" + J.transcript.conv + ".jsonl")), was = main && main.split("/").length === 2 ? main.split("/")[0] : null;
-    if (J.computer && was && was !== projName && SEG_RE.test(projName)) for (const f of files) if (f && String(f.p).startsWith(was + "/")) f.p = projName + String(f.p).slice(was.length);
+    const rename = !!(J.computer && was && was !== projName && SEG_RE.test(projName));
+    if (rename) for (const f of files) if (f && String(f.p).startsWith(was + "/")) f.p = projName + String(f.p).slice(was.length);
+    //  대화 속의 경로도 이 자리의 것으로 — 앞 자리가 다른 컴퓨터면 폴더 이름과 구분자(윈도우는 JSON 안에서 역빗금 두 개)까지 다르다.
+    const here = (text) => text.split(inJson(from)).map((t, i) => {
+      const m = i ? /^(?:(?:\\\\|\/)[A-Za-z0-9._-]*)+/.exec(t) : null;   // JSON 안에서 구분자는 역빗금 두 개다 — 하나는 줄바꿈 같은 표시다
+      if (!m) return (i ? inJson(from) : "") + t;
+      const rel = m[0].split(/\\|\//).filter(Boolean);
+      if (rename && rel[0] === "projects" && rel[1] === was) rel[1] = projName;
+      return inJson(path.join(convCfg, ...rel) + (/(?:\\|\/)$/.test(m[0]) ? path.sep : "")) + t.slice(m[0].length);
+    }).join("");
     //  전부 아니면 없음 — 먼저 다 바꿔 세고(경로를 바꿔 쓰면 늘 수 있다 · 짧은 앞 경로) 상한 안일 때만 쓴다. 반쯤 놓인 대화(큰 결과 파일 없이)로 잇지 않는다.
     const put = [];
     let found = false, written = 0;
     for (const f of files) {
       if (!f || !safeRel(f.p)) continue;
       let data = Buffer.from(String(f.d || ""), "base64");
-      if (from && f.p.endsWith(".jsonl")) data = Buffer.from(data.toString("utf8").split(from).join(convCfg + "/"), "utf8");
+      if (from && f.p.endsWith(".jsonl")) data = Buffer.from(here(data.toString("utf8")), "utf8");
       if ((written += data.length) > RAW_MAX) throw new Error("되돌릴 크기가 상한(" + RAW_MAX + ")을 넘는다");
       put.push([f.p, data]);
       if (f.p.endsWith("/" + J.transcript.conv + ".jsonl")) found = true;
@@ -331,23 +363,49 @@ if (convCfg && J.transcript && CONV_RE.test(String(J.transcript.conv))) {
 //  읽기 전에 크기부터 잰다 — 너무 큰 기록을 메모리에 올리다 판이 죽으면 결과까지 잃는다(base64 · JSON 을 더해도 풀린 상한 안이어야 한다).
 //  못 올리면(되돌리지 못한 것도) 그 까닭을 결과 보고의 transcript_note 칸에 싣는다 — 게이트웨이가 작업 번호와 함께 경고 로그로 남긴다. 나중에 이어받기가
 //   «기록이 없습니다» 로 거절될 때 어느 상한이었는지 그 작업으로 찾는다(격리 리뷰). stderr_tail 에 섞지 않는다 — 실패 글은 그 끝 세 줄을 쓴다.
-const skipTranscript = (why) => { tNote += "transcript skipped: " + why + "\n"; };
-const saveTranscript = async () => {
-  if (!convCfg || !conv || !CONV_RE.test(conv) || !(J.transcriptMax > 0)) return;
+const skipTranscript = (why) => { tNote = (tNote + "transcript skipped: " + why + "\n").slice(-4000); return false; };
+// #6704 저장 지점의 기록 — 부른 도구의 결과가 모두 적힌 데까지만 자른다. 하네스는 조금 늦게 적고, 그 사이 다음 말을 쓰기 시작한다. 끝난 도구의 결과나 이번에 건넨 첫 말이 아직 없으면 null(이어받은 자리는 그 말을 이미 읽은 것으로 안다 — 앞 대화의 말이 있다고 넘기면 잃는다).
+//  whole = 하네스가 스스로 끝났다(마지막 답까지 온전하다). 아니면 쓰다 만 답은 뺀다 — 이어받은 자리에서 새로 쓴다.
+const settled = (file, whole) => {
+  const lines = fs.readFileSync(file, "utf8").split("\n").slice(0, -1), done = steps.filter((s) => s.id && s.ended_at && !s.sub).at(-1), open = new Set();
+  let cut = 0, seen = !done, told = false;
+  for (let i = 0; i < lines.length; i++) {
+    let e; try { e = JSON.parse(lines[i]); } catch (x) { break; }
+    if (e && e.type === "user" && !e.isSidechain && !e.isMeta && e.message && (!firstSay || lines[i].includes(firstSay))) told = true;
+    if (e && !e.isSidechain && e.message && Array.isArray(e.message.content)) for (const c of e.message.content) {
+      if (c && c.type === "tool_use") open.add(c.id);
+      else if (c && c.type === "tool_result") { open.delete(c.tool_use_id); if (done && c.tool_use_id === done.id) seen = true; }
+    }
+    if (!open.size && (whole || !e || e.type !== "assistant")) cut = i + 1;
+  }
+  return seen && told && cut ? lines.slice(0, cut).join("\n") + "\n" : null;
+};
+const talkFile = () => { const r = CONV_RE.test(conv || "") && listProjectFiles().find((x) => x.endsWith("/" + conv + ".jsonl")); return r ? path.join(projDir(), r) : null; };
+const nap = (ms) => new Promise((r) => setTimeout(r, ms));
+const settledTalk = async (whole) => {
+  for (let i = 0; i < 8; i++) { const f = talkFile(), t = f && settled(f, whole); if (t) return t; await nap(200); }
+  skipTranscript("대화가 아직 다 적히지 않았다");
+  return null;
+};
+const saveTranscript = async (point, talk) => {
+  if (!convCfg || !conv || !CONV_RE.test(conv) || !(J.transcriptMax > 0)) return false;
   let gz = null;
   try {
     const files = listProjectFiles();
-    if (!files.some((r) => r.endsWith("/" + conv + ".jsonl"))) return skipTranscript("대화 파일(" + conv + ".jsonl)이 없다");
+    const main = files.find((r) => r.endsWith("/" + conv + ".jsonl"));
+    if (!main) return skipTranscript("대화 파일(" + conv + ".jsonl)이 없다");
     let total = 0;
     for (const r of files) total += fs.statSync(path.join(projDir(), r)).size;
     if (total > RAW_MAX * 0.7) return skipTranscript("풀린 크기 " + total + " > " + Math.floor(RAW_MAX * 0.7));
-    const bundle = { v: 1, cfg: convCfg, files: files.map((r) => ({ p: r, d: fs.readFileSync(path.join(projDir(), r)).toString("base64") })) };
+    const bundle = { v: 1, cfg: convCfg, files: files.map((r) => ({ p: r, d: (talk && r === main ? Buffer.from(talk, "utf8") : fs.readFileSync(path.join(projDir(), r))).toString("base64") })) };
     gz = zlib.gzipSync(Buffer.from(JSON.stringify(bundle), "utf8"));
   } catch (e) { return skipTranscript(String(e && e.message)); }
   if (gz.length > J.transcriptMax) return skipTranscript("압축 " + gz.length + " > " + J.transcriptMax);
-  const r = await call("transcript", null, 3, { buf: gz, type: "application/gzip", headers: { "x-lvly-conversation": conv } });
+  const r = await call(point ? "point" : "transcript", null, 3, { buf: gz, type: "application/gzip",
+    headers: Object.assign({ "x-lively-conversation": conv }, point ? { "x-lively-point": Buffer.from(JSON.stringify(point)).toString("base64") } : {}) });
   if (!r || r.status) tNote += "transcript upload: " + (r ? r.status : "연결 실패") + "\n";
   else if (r.stored === false) tNote += "transcript upload: 새로 받지 않았다(이미 받았거나 받을 일이 없다고 답함)\n";
+  return !!r && !r.status && r.stored !== false;
 };
 const tail = [];
 const pushTail = (s) => { tail.push(String(s).slice(0, 2000)); let n = tail.reduce((a, x) => a + x.length + 1, 0); while (tail.length > 1 && n > J.tailMax) { n -= tail.shift().length + 1; } };
@@ -356,8 +414,11 @@ const pushTail = (s) => { tail.push(String(s).slice(0, 2000)); let n = tail.redu
 const STEPS_MAX = J.stepsMax > 0 ? J.stepsMax : 200, STEP_INPUT_MAX = J.stepInputMax > 0 ? J.stepInputMax : 160;
 const steps = [], stepById = new Map();
 const preview = (v) => { let t = ""; try { t = typeof v === "string" ? v : JSON.stringify(v); } catch (e) {} return String(t == null ? "" : t).slice(0, STEP_INPUT_MAX); };
-const onToolUse = (c) => {
+let uses = 0;
+const onToolUse = (c, sub) => {
   const st = { id: typeof c.id === "string" ? c.id : null, name: String(c.name || "?").slice(0, 120), input: preview(c.input), started_at: new Date().toISOString(), ended_at: null, is_error: false };
+  if (sub) Object.defineProperty(st, "sub", { value: true });   // 하위 에이전트의 것 — 대화 파일이 따로다. 보고에는 싣지 않는다
+  uses++;
   steps.push(st);
   if (st.id) stepById.set(st.id, st);
   while (steps.length > STEPS_MAX) { const old = steps.shift(); if (old.id) stepById.delete(old.id); }
@@ -395,26 +456,30 @@ const onLine = (line) => {
   if (J.codex) { if (ev) onCodexEvent(ev); return; }
   if (ev && ev.type === "stream_event") { if (!ev.parent_tool_use_id) onPartial(ev.event); return; }
   if (ev && ev.type === "system" && ev.subtype === "init") { if (typeof ev.session_id === "string") conv = ev.session_id; if (typeof ev.model === "string") model = ev.model; }
+  // 모델이 토큰을 거절했다 — 하네스가 다시 해 보는 몇 초 안에 새 토큰을 넣는다. 도는 박동을 기다리지 않는다.
+  if (LIVE && seatToken && ev && ev.type === "system" && ev.error_status === 401) { deniedAt = Date.now(); if (!refused) { refused = true; beat(1); } }
   if (ev && ev.type === "result") { last = ev; if (typeof ev.session_id === "string") conv = ev.session_id; if (LIVE) onTurnEnd(ev); }
   if (LIVE && ev && ev.type === "user" && ev.isReplay === true && said.has(ev.uuid)) {
-    readIds.push(said.get(ev.uuid)); said.delete(ev.uuid);
+    const x = said.get(ev.uuid); readIds.push(x); readLog.push({ id: x, uuid: ev.uuid }); said.delete(ev.uuid);
     if (between) { between = false; if (D && answers.length && !beating) beat(1); }
   }
   if (ev && ev.type === "assistant" && ev.message && Array.isArray(ev.message.content)) {
     for (const c of ev.message.content) {
       if (c && c.type === "text" && c.text) pushTail(c.text);
-      else if (c && c.type === "tool_use") { pushTail("▸ " + c.name); onToolUse(c); }
+      else if (c && c.type === "tool_use") { pushTail("▸ " + c.name); onToolUse(c, !!ev.parent_tool_use_id); }
     }
   }
   if (ev && ev.type === "user" && ev.message && Array.isArray(ev.message.content)) {
     for (const c of ev.message.content) if (c && c.type === "tool_result") { onToolResult(c); onAsked(c); }
+    boundary();
   }
 };
 let child;
 // #6667 도는 중에 말을 더 받는 작업 — 넣은 말은 하네스가 되비출 때(isReplay) 읽은 것이다. 넣었지만 못 읽고 끝나면 번호를 돌려주지 않는다(게이트웨이가 다음 구간에 싣는다).
 const LIVE = J.live === true;
 const said = new Map(), answers = [];
-let readIds = [], closing = false;
+let readIds = [], closing = false, firstSay = "";
+const readLog = [];
 // #6667 부분 답 — cur = 지금 쓰는 글 · out = 그 글을 싣기 시작했다 · kept = 이 턴에서 이미 실은 앞 글(도구를 부르기 전에 쓴 긴 글) · asked = 이 턴에 물음이 열렸다(끝 글은 답이 아니다).
 const D = LIVE && J.draft ? J.draft : null;
 //  between = 턴이 끝나고 다음 턴이 아직 시작하지 않았다 — 그대로 끝나면 전문이 곧 가므로 그 사이엔 싣지 않는다(같은 답을 두 번 보이지 않게). 다음 턴이 시작하면 끝난 답을 곧바로 싣는다.
@@ -445,25 +510,112 @@ const soFar = () => {
 };
 const say = (text, id) => {
   const u = require("crypto").randomUUID();
-  if (id != null) said.set(u, id);
+  if (id != null) said.set(u, id); else firstSay = u;
   child.stdin.write(JSON.stringify({ type: "user", uuid: u, message: { role: "user", content: String(text) } }) + "\n");
 };
+// #6704 저장 지점 — 이 일을 다른 컴퓨터에서 이을 수 있게, 도구가 모두 끝난 사이에 대화와 작업 폴더를 중앙에 둔다. 연결이 끊기면 중앙이 마지막 지점에서 잇고, 옮길 때도 거기서 옮긴다.
+//  대화를 먼저 떠 두고 폴더를 담는다. 그동안 부른 다음 도구는 시작하기 직전에 붙들어 둔다(hold — kit 의 훅이 문에 묻는다). 담는 데 오래 걸리면 그만큼 뜸하게 한다.
+let V = J.save || null, saving = null, savedAt = Date.now(), savedUses = 0, gap = V ? V.everyMs || 0 : 0, leave = false, over = false, holding = null, slipped = false, why = null;
+const HOLD_MS = 12000, openTool = () => steps.some((s) => !s.ended_at);
+const held = async (fn) => { let free; holding = new Promise((r) => { free = r; }); slipped = false; try { return await fn(); } finally { holding = null; free(); } };
+const pack = (input, ms) => new Promise((resolve) => {
+  let out = "";
+  const p = cp.spawn(process.execPath, ["-e", V.loader], { stdio: ["pipe", "pipe", "ignore"], windowsHide: true }), late = ms ? setTimeout(() => { p.kill(); resolve({ ok: false, code: "timeout" }); }, ms) : null;
+  p.on("error", (e) => resolve({ ok: false, code: String(e && e.code) })); p.stdin.on("error", () => {});
+  p.stdout.setEncoding("utf8"); p.stdout.on("data", (d) => { out += d; });
+  p.on("close", () => { clearTimeout(late); let v = { ok: false, code: "no-answer" }; try { v = JSON.parse(out); } catch (e) {} resolve(v); });
+  p.stdin.write(JSON.stringify({ code: V.code, input: Object.assign({ root: J.cwd, cwd: "" }, input) }) + "\n");
+});
+const packNow = async (ms) => {
+  const b = await call("save", { step: "open" }, 2);
+  if (!b || !b.push) return null;
+  const r = await pack(Object.assign({ op: "push" }, b.push), ms);
+  why = r.ok ? null : { code: r.code, path: r.path || null };
+  return r.ok ? r.digest : void skipTranscript("작업 폴더를 담지 못했다(" + r.code + (r.path ? " " + r.path : "") + ")") || null;
+};
+// 게이트웨이가 확답할 때까지 묻는다(닿지 않거나 again 이면 다시). gone 이면 이 작업은 이미 남의 것이다.
+const settle = async (ask) => {
+  for (let i = 1; !over; i++) {
+    const r = await call("save", ask, 1);
+    if (r && (r.gone === true || (r.status >= 400 && r.status < 500))) { over = true; return null; }
+    if (r && !r.status && r.again !== true) return r;
+    await nap(Math.min(i * 1000, 5000));
+  }
+  return null;
+};
+// 아직 아무 일도 하지 않았다 — 여기서 끊기면 처음부터 다시 하면 된다. 게이트웨이의 답을 듣기 전에는 하네스를 띄우지 않는다: 그사이 다른 자리에서 이미 잇고 있을 수 있다.
+const saveStart = async () => { const files = await packNow(30000); await settle({ step: "start", files }); savedAt = Date.now(); };
+const saveTalk = async (last) => {
+  const began = Date.now(), seen = uses;
+  const point = await held(async () => {
+    const talk = await settledTalk(last && !stopped), files = talk && (await packNow(0));
+    return files && (last || (V.gate ? !slipped : uses === seen && !openTool())) ? { talk, files } : null;
+  });
+  //  하네스가 되비춘 말이라도 이 기록에 아직 없으면 읽지 않은 것이다 — 이어받은 자리에 다시 전한다. 하네스는 말의 번호를 대화의 줄에 그대로 남긴다. 줄을 서기만 한 기록(queue-operation)은 세지 않는다.
+  const said1 = point ? point.talk.split("\n").filter((l) => /"type":"(user|attachment)"/.test(l) && !/^\{"type":"queue-operation"/.test(l)) : [], read = readLog.filter((x) => said1.some((l) => l.includes(x.uuid))).map((x) => x.id);
+  const ok = !!point && (await saveTranscript({ files: point.files, read, last }, point.talk));
+  savedAt = Date.now(); gap = Math.max(V.everyMs || 0, (savedAt - began) * 10);
+  if (ok) savedUses = seen;
+  return ok;
+};
+// 옮기기로 했다 — 끝난 도구의 결과까지 적힌 것을 보고 하네스를 멈춘다. 멈추는 순간 다음 도구가 이미 시작했으면 그것이 끝난 다음에 한다.
+const depart = () => held(async () => {
+  const seen = uses, began = () => uses !== seen || openTool() || closing || stopped;
+  if (!(await settledTalk(false)) || began()) return;
+  if (GROUP) { killGroup("SIGSTOP"); await nap(150); }
+  if (began()) { if (GROUP) killGroup("SIGCONT"); return; }
+  stopped = "moved"; killGroup("SIGKILL");
+});
+const boundary = () => {
+  if (!V || saving || closing || stopped || !conv || openTool()) return;
+  if (!leave && !(V.everyMs && uses !== savedUses && Date.now() - savedAt >= gap)) return;
+  saving = (leave ? depart() : saveTalk(false)).catch(() => {}).then(() => { saving = null; });
+};
 const endInput = () => { if (!closing) { closing = true; try { child.stdin.end(); } catch (e) {} } };
+// #6745 빌린 접근 토큰은 몇 시간짜리다. 중앙이 새로 받으면 앞 토큰은 시간이 남아 있어도 그 자리에서 끊긴다(실측 2026-12-23, 실제 계정 — 남은 시간 4분에서 «OAuth token revoked»).
+//  같은 계정으로 도는 다른 실행이나 그 사람의 세션이 갱신해도 끊기므로, 도는 실행은 언제든 거절당할 수 있다.
+//  · 끝나기 조금 전과 거절당한 순간(401)에 새 토큰을 청해 하네스의 입력으로 바꿔 넣는다. 하네스는 다음 요청부터 그것을 쓴다. 토큰은 셸의 env · 파일에 남지 않는다.
+//  · 하네스는 거절당하면 2초쯤 다시 해 본다(claude 2.1.353). 그 안에 오면 그대로 이어지고, 늦어 턴이 실패했으면 하네스를 닫지 않고 기다렸다가 같은 대화를 잇는다(revive).
+let refused = false, askedAt = 0, deniedAt = 0, nowToken = seatToken, again = 0, gone = false, waiting = false, revived = 0;
+const wantsToken = () => LIVE && child && !!seatToken && !closing && (refused || (tokenUntil > 0 && Date.now() > tokenUntil - ${RENEW_BEFORE_MS})) && Date.now() - askedAt >= (refused ? 1000 : 20000);
 const beat = async (tries) => {
-  const read = readIds.slice(), draft = D && !between ? soFar() : [];
-  beating++; beatAt = Date.now();
-  const r = await call("tick", Object.assign({ events, tail: tail.join("\n"), conversation_id: conv, model, steps }, LIVE ? { live: true, read } : {}, draft.length ? { draft } : {}), tries);
+  const read = readIds.slice(), draft = D && !between ? soFar() : [], renew = wantsToken();
+  beating++; beatAt = Date.now(); if (renew) askedAt = Date.now();
+  const r = await call("tick", Object.assign({ events, tail: tail.join("\n"), conversation_id: conv, model, steps }, LIVE && child ? { live: true, read, ...(refused ? { hold: true } : {}) } : {}, draft.length ? { draft } : {}, renew ? { renew: true } : {}), tries);
   beating--;
+  if (renew && r && r.token_gone === true) gone = true;
+  if (renew && r && typeof r.token === "string" && r.token && !closing) {
+    tokenUntil = Number(r.token_until) || 0;
+    if (r.token === nowToken) again++;   // 거절당한 그 토큰이다 — 중앙에도 새것이 아직 없다
+    else {
+      child.stdin.write(JSON.stringify({ type: "update_environment_variables", variables: { CLAUDE_CODE_OAUTH_TOKEN: r.token } }) + "\n");
+      nowToken = r.token; refused = false; again = 0;
+    }
+  }
   if (r && !r.status) readIds = readIds.filter((x) => !read.includes(x));
-  if (r && (r.cancel === true || r.gone === true)) kill("canceled");
+  if (r && r.leave === true) { leave = true; V = V || r.save || null; boundary(); }
+  if (r && (r.cancel === true || r.gone === true)) { over = true; kill("canceled"); }
   else if (LIVE && !closing && r && Array.isArray(r.inputs)) for (const x of r.inputs) say(x.text, x.id);
   return r;
 };
+// 토큰이 끊겨 실패한 턴을 이어 갈 수 있나 — 새 토큰이 이미 왔거나 곧 오면 된다. 다른 까닭의 실패(한도 …) · 줄 토큰이 없다는 답 · 같은 토큰만 되풀이하는 답이면 아니다.
+const revive = async (said) => {
+  if (!seatToken || closing || stopped || revived >= 5 || Date.now() - deniedAt > 5000 || !/authenticat|oauth|\/login/i.test(String(said || ""))) return false;
+  const by = Date.now() + ${REVIVE_MS}; again = 0;
+  while (refused && !closing && !stopped && !gone && again < 4 && Date.now() < by) { await new Promise((ok) => setTimeout(ok, 1000)); if (refused) await beat(1); }
+  if (refused || closing || stopped) return false;
+  revived++; return true;
+};
 // 한 턴이 끝났다 — 넣은 말이 남았으면 하네스가 곧 그 턴을 돈다. 없으면 곧바로 한 번 더 묻고, 더 넣을 말이 없으면 입력을 닫는다.
 const onTurnEnd = async (ev) => {
+  if (ev.is_error === true) {
+    if (waiting) return;   // 기다리는 사이 넣어 둔 말의 턴도 실패했다 — 새 토큰이 오면 함께 잇는다
+    waiting = true; const ok = await revive(ev.result); waiting = false;
+    if (!ok) return endInput();
+    cur = ""; out = false; return say(${JSON.stringify(CARRY_ON)});   // 이미 보인 앞 글(kept)은 그대로 둔다 — 같은 턴을 잇는 것이다
+  }
   const quiet = asked, seen = kept;
   cur = ""; out = false; kept = []; asked = false; between = true;
-  if (ev.is_error === true) return endInput();
   const a = seen.concat(!quiet && typeof ev.result === "string" ? [ev.result.trim()] : []).filter(Boolean).join("\n\n");
   if (a) answers.push(a);
   if (said.size) return;
@@ -474,7 +626,11 @@ const onTurnEnd = async (ev) => {
 //  셸이 띄운 것은 저마다 새 묶음이라 묶음 끊기가 닿지 않는다 — 이 작업의 표식을 물려받은 것(맥은 그 묶음까지)을 찾아 끊는다. 표식이 없는 것은 건드리지 않는다(사람의 프로그램일 수 있다).
 const GROUP = !!J.computer && process.platform !== "win32", MARK = "LVLY_JOB_MARK=" + require("crypto").randomUUID();
 if (GROUP) env.LVLY_JOB_MARK = MARK.slice(MARK.indexOf("=") + 1);
-const killGroup = (sig) => { try { if (GROUP) process.kill(-child.pid, sig); else child.kill(sig); } catch (e) {} };
+const killGroup = (sig) => { try {
+  if (GROUP) process.kill(-child.pid, sig);
+  else if (J.computer) cp.execFileSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true, timeout: 10000 });   // 윈도우에는 묶음도 끊는 신호도 없다
+  else child.kill(sig);
+} catch (e) {} };
 const killStrays = () => {
   const hit = (pid) => { try { process.kill(pid, "SIGKILL"); } catch (e) {} };
   try {
@@ -486,18 +642,31 @@ const killStrays = () => {
     }
   } catch (e) {}
 };
-try {
-  if (setupError) throw Error(setupError);
-  const stdio = [LIVE ? "pipe" : fs.openSync(promptPath, "r"), "pipe", "pipe"];
-  if (seatToken) { stdio.push("ignore"); stdio.push("pipe"); }
-  child = cp.spawn(argv[0], argv.slice(1), { cwd: J.cwd, env, stdio, detached: GROUP });
-  if (seatToken) { child.stdio[TOKEN_FD].on("error", () => {}); child.stdio[TOKEN_FD].end(seatToken); }
-} catch (e) {
-  errTail = "spawn: " + (e && e.message);
-}
+const start = () => {
+  try {
+    if (setupError) throw Error(setupError);
+    if (over) throw Error("그 사이 끝난 작업입니다");
+    if (J.prompt !== asked0) fs.writeFileSync(promptPath, J.prompt, { mode: 0o600 });
+    const stdio = [LIVE ? "pipe" : fs.openSync(promptPath, "r"), "pipe", "pipe"];
+    if (seatToken) { stdio.push("ignore"); stdio.push("pipe"); }
+    child = cp.spawn(argv[0], argv.slice(1), { cwd: J.cwd, env, stdio, detached: GROUP, windowsHide: true });
+    if (seatToken) { child.stdio[TOKEN_FD].on("error", () => {}); child.stdio[TOKEN_FD].end(seatToken); }
+  } catch (e) {
+    errTail = "spawn: " + (e && e.message);
+  }
+  if (!child) return void finish(127, null);
+  if (LIVE) { child.stdin.on("error", () => {}); say(J.prompt); }
+  child.stdout.setEncoding("utf8");
+  child.stdout.on("data", (d) => { buf += d; let i; while ((i = buf.indexOf("\n")) >= 0) { const line = buf.slice(0, i); buf = buf.slice(i + 1); onLine(line); } });
+  child.stderr.setEncoding("utf8");
+  child.stderr.on("data", (d) => { if (J.codex) return; errTail = (errTail + d).slice(-J.stderrMax); });
+  child.on("error", (e) => { errTail += "\nspawn: " + (e && e.message); });
+  child.on("close", (code, signal) => { finish(code, signal); });
+};
 // 판이 밖에서 끊긴다(노드의 kill-session — 컨테이너가 없어 함께 사라지지 않는다) — 하네스와 그것이 켜 둔 것까지 거두고 끝난다. 보고는 하지 않는다(게이트웨이가 끊은 것이다).
-if (GROUP) for (const s of ["SIGHUP", "SIGTERM"]) process.on(s, () => { if (child) { killGroup("SIGKILL"); killStrays(); } try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) {} process.exit(1); });
+if (J.computer) for (const s of ["SIGHUP", "SIGTERM"]) process.on(s, () => { if (child) { killGroup("SIGKILL"); if (GROUP) killStrays(); } try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) {} process.exit(1); });
 const kill = (why) => {
+  if (!child) { over = true; stopped = stopped || why; }   // 아직 띄우지 않았다 — 띄우지 않고 끝낸다
   if (stopped || !child) return;
   stopped = why;
   killGroup("SIGTERM");
@@ -507,6 +676,7 @@ const finish = async (code, signal) => {
   clearTimeout(deadline);
   if (buf.trim()) { onLine(buf); buf = ""; }
   if (J.codex && !last) last = { result: setupError || codexFailure || "코덱스에서 완료 응답을 받지 못했습니다", is_error: true };
+  if (stopped === "moved" && !last) last = { result: "", is_error: false };
   const r = last ? {
     text: LIVE && last.is_error !== true && answers.length ? answers.join("\n\n").slice(0, J.resultMax) : typeof last.result === "string" ? last.result.slice(0, J.resultMax) : null,
     // 답이 아주 길면(text 와 두 벌이 본문 상한을 넘는다) 나눈 것은 싣지 않는다 — 이어 붙인 text 하나로 간다.
@@ -519,24 +689,51 @@ const finish = async (code, signal) => {
     usage: last.usage && typeof last.usage === "object" ? last.usage : null,
   } : null;
   if (GROUP && child) { killGroup("SIGKILL"); killStrays(); }
-  if (!J.codex) await saveTranscript();
-  await call("result", { exit_code: code, signal: signal || null, stopped, conversation_id: conv, model, result: r, stderr_tail: errTail.slice(-J.stderrMax), tail: tail.join("\n"), transcript_note: tNote ? tNote.slice(-1000) : null, steps, ...(LIVE ? { read: readIds } : {}) }, 24);
+  if (saving) await saving;
+  if (!J.codex && !(V && child && (await saveTalk(true).catch(() => false)))) await saveTranscript();
+  const report = { exit_code: code, signal: signal || null, stopped, conversation_id: conv, model, result: r, stderr_tail: errTail.slice(-J.stderrMax), tail: tail.join("\n"), transcript_note: tNote ? tNote.slice(-1000) : null, steps, ...(LIVE ? { read: readIds } : {}) };
+  const told = await call("result", report, 24);
+  //  #6704 옮기기로 한 실행인데 저장 지점이 없다 — 지금 담아 올리고 다시 알린다.
+  if (told && told.status === "save" && told.save) { V = told.save; await saveTalk(true).catch(() => false); await call("result", Object.assign(report, { tried: true, why }), 24); }
   clearInterval(ticker);
   try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) {}
   process.exit(0);
 };
 const deadline = setTimeout(() => kill("timeout"), J.timeoutMs);
-const ticker = setInterval(() => { beat(1); }, J.tickMs);
-if (!child) { finish(127, null); }
-else {
-  if (LIVE) { child.stdin.on("error", () => {}); say(J.prompt); }
-  child.stdout.setEncoding("utf8");
-  child.stdout.on("data", (d) => { buf += d; let i; while ((i = buf.indexOf("\n")) >= 0) { const line = buf.slice(0, i); buf = buf.slice(i + 1); onLine(line); } });
-  child.stderr.setEncoding("utf8");
-  child.stderr.on("data", (d) => { if (J.codex) return; errTail = (errTail + d).slice(-J.stderrMax); });
-  child.on("error", (e) => { errTail += "\nspawn: " + (e && e.message); });
-  child.on("close", (code, signal) => { finish(code, signal); });
-}
+const ticker = setInterval(() => { beat(1); boundary(); }, J.tickMs);
+// #6704 옮겨 온 실행 — 앞 자리의 파일을 다 받고 게이트웨이가 «여기서부터 이 자리의 실행이다» 라고 해야 하네스를 띄운다. 받지 못했으면 시작하지 않는다(게이트웨이가 다른 자리로 돌린다).
+const prepare = async () => {
+  if (V.gate) await new Promise((ok) => {
+    const key = require("crypto").randomUUID(), g = http.createServer((q, r) => {
+      let b = ""; q.setEncoding("utf8"); q.on("data", (d) => { if (b.length < 65536) b += d; });
+      q.on("end", async () => {
+        let v = null;
+        try {
+          const ask = q.url === "/" + key ? JSON.parse(b) : null;
+          if (ask && ask.phase === "hold") { if (holding) await Promise.race([holding, nap(HOLD_MS).then(() => { slipped = true; })]); v = { go: !stopped }; }
+          else if (ask) v = await call("effect", ask, 1);
+        } catch (e) {}
+        r.writeHead(v && !v.status ? 200 : 503); r.end(JSON.stringify(v));
+      });
+    });
+    g.listen(0, "127.0.0.1", () => { env.LVLY_GATE = "http://127.0.0.1:" + g.address().port + "/" + key; ok(); });
+  });
+  const asides = [];
+  let bad = null;
+  for (const b of V.bring || []) {
+    const r = await pack(Object.assign({ op: "pull", session: "agent", clones: {} }, b));
+    if (!r.ok) { tNote += "bring: " + r.code + (r.path ? " " + r.path : "") + "\n"; if (V.arrive) { bad = r; break; } }
+    else if (r.aside && r.aside.length) asides.push({ folder: b.aside, files: r.aside, branches: r.branches, at: r.at });
+  }
+  if (V.arrive || asides.length) {
+    const a = await settle({ step: "ready", ok: !bad, start: V.start === true, code: bad ? bad.code : null, path: bad ? bad.path : null, asides });
+    if (V.arrive && (!a || a.ok !== true)) { setupError = "앞에서 하던 파일을 이 컴퓨터로 가져오지 못했습니다" + (bad ? "(" + bad.code + ")" : ""); return; }
+    if (a && a.say) J.prompt += "\n\n" + a.say;
+  }
+  if (V.start) await saveStart();
+};
+if (V) prepare().catch((e) => { tNote += "prepare: " + (e && e.message) + "\n"; }).then(start);
+else start();
 `;
 
 /** 하네스 모델 이름 모양 — 별칭(sonnet·opus·haiku)이나 전체 id. `-` 로 시작하면 플래그로 읽히므로 막는다. */

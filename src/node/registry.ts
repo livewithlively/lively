@@ -15,7 +15,7 @@ import {
 } from "./protocol.js";
 import { authNodeTokenDetailed, getNode, touchNode, appendNodeLinkEvent, type OrgNode } from "./store.js";
 import { denialMessage, denialKey, shouldLogDenial, type NodeAuthOutcome } from "./auth-denial.js";   // #2161
-import { loadNodeStates, saveNodeState, sessionsDigest, shouldPersist } from "./node-state-store.js";
+import { clearNodeSessions, loadNodeStates, saveNodeState, sessionsDigest, shouldPersist } from "./node-state-store.js";
 import { beatRefreshes } from "./state-freshness.js";   // #2600 T2 d6 — 박동은 스냅샷이 있을 때만 나이를 되돌린다
 import { sharesGatewayTmux, hasSelfProbeCandidate, shouldMarkSelfNode, declaredSessionHost, nodeSnapshotSessions, nodeSnapshotVerdict, sessionHostVerdict, hostOwnedSnapshot, remoteNodeCoordinate, sessionHostTarget, selfNodeMessage, SELF_NODE_REASON, type SessionHostTargetWhy } from "./self-node.js";
 import { makeTmuxCallCensus, censusSite } from "../terminal/tmux-call-census.js";   // #2600 T2 d6 — 판정 계수(같은 세 칸: 슬러그·축·호출부)
@@ -53,6 +53,7 @@ interface NodeConn {
   // 이 노드가 실제로 할 수 있는 op(#905 C4). hello 전에는 **기준선으로 시작한다** — hello 는 연결 직후 오지만
   //  그 사이 도착한 req 를 "미지원"으로 오판해 떨구면 안 되기 때문(구 노드도 기준선은 전부 한다).
   caps: Set<string>;
+  hello?: true;          // #6704 — hello 를 받았다. 그 전의 caps·하네스는 기준선이라 «못 한다» 는 근거로 쓰지 않는다.
   harnesses: string[];   // #1713 — 이 노드가 실제로 띄울 수 있는 하네스(hello 보고 · 미보고면 기준선)
   //  #5962 — 이 노드의 AI 가 실제로 고를 수 있는 모델(hello · models 보고). null = 모른다(구 번들 · 못 읽음) → 화면·검사는 카탈로그.
   models: ModelMenus | null;
@@ -130,10 +131,13 @@ export function rememberNodePlatform(nodeId: string, platform: string | null | u
 export async function hydrateNodeStates(): Promise<number> {
   const rows = await loadNodeStates();
   let n = 0;
+  //  #6704 — 옮겨 간 세션을 먼저 적는다. 못 읽으면 다음 이동 정비가 다시 채운다(execution-watch).
+  await (await import("../agent-runtime/turn-transfer-store.js")).departures().then((all) => { for (const d of all) departNodeSession(d.node, d.run); })
+    .catch((err) => logger.warn({ err }, "옮겨 간 세션 목록을 읽지 못함(비치명)"));
   for (const r of rows) {
     const k = keyOf(r.nodeId);
     if (states.has(k)) continue;
-    states.set(k, { ts: r.reportedAt, sessions: r.sessions.filter(isListedSession), name: r.name, kind: r.kind, owner: r.owner, res: r.res, sessionHost: r.sessionHost });
+    states.set(k, { ts: r.reportedAt, sessions: r.sessions.filter((x) => isListedSession(x) && !departed.get(k)?.has(x.id)), name: r.name, kind: r.kind, owner: r.owner, res: r.res, sessionHost: r.sessionHost });
     persisted.set(k, { digest: sessionsDigest(r.sessions, r.res?.codex_version), at: r.reportedAt });
     n++;
   }
@@ -238,9 +242,12 @@ export const NODE_STATE_STALE_MS = STATE_STALE_MS;
 export const NODE_RPC_TIMEOUT_MS = RPC_TIMEOUT_MS;
 
 // 자동화 접수에는 도구 확인(최대 15초)과 터미널 시작이 포함된다. #21099는 26초 뒤 시작했다.
-export function rpcTimeoutMs(op: NodeOp): number {
+//  고객 기기의 격리 실행(#6707)은 느린 컴퓨터의 가상 머신이라 첫 세션이 오래 걸린다. 먼저 포기하면 실패로 답한 뒤에 세션이 생겨 남는다.
+export function rpcTimeoutMs(op: NodeOp, nodeId = ""): number {
+  if (GUEST_NODE_RE.test(nodeId) && GUEST_SLOW_OPS.has(op)) return 90_000;
   return op === "runAction" ? 45_000 : RPC_TIMEOUT_MS;
 }
+const GUEST_NODE_RE = /^guest-[0-9a-f]{16}$/, GUEST_SLOW_OPS: ReadonlySet<NodeOp> = new Set<NodeOp>(["create", "createAppSession", "forkSession"]);
 
 /**
  * 판정 계수 창 — 이 값마다 «어느 테넌트에서, 어떤 사유로, 어느 호출부가» 물었는지 표로 낸다 (#2600 T2 d6).
@@ -505,6 +512,26 @@ export function forgetNode(nodeId: string): void {
   persisted.delete(k);
 }
 
+/**
+ * 그 노드가 꺼진 것이 확실할 때 부른다. 고객 기기의 격리 실행(#6707)은 앱이 «껐다» 고 알린다. 그 안의 세션도 모두 끝났다.
+ *  그대로 두면 마지막으로 본 목록이 남아, 화면이 꺼진 노드에 재연결만 되풀이하고 «이어 열기»(게스트를 깨우는 길)로 가지 못한다.
+ *  보통 노드에는 쓰지 않는다. 연결이 끊긴 것만으로는 세션이 끝났는지 알 수 없다(#835).
+ */
+export function endNodeSessions(nodeId: string): void {
+  const k = keyOf(nodeId), st = states.get(k);
+  try { conns.get(k)?.ws.terminate(); } catch { /* 이미 닫혔다 */ }   // 가상 머신이 통째로 꺼져 닫힘을 알리지 못한 연결
+  if (st?.sessions.length) states.set(k, { ...st, sessions: [] });
+  persisted.delete(k);
+  void clearNodeSessions(nodeId).catch((err) => logger.warn({ err, node: nodeId }, "꺼진 노드의 스냅샷 정리 실패(비치명)"));
+}
+/** 앱이 껐다고 알려 온 격리 실행인가. 서버가 다시 떠도 알 수 있게 적어 둔 상태를 본다. */
+async function nodeEnded(nodeId: string): Promise<boolean> {
+  if (!GUEST_NODE_RE.test(nodeId)) return false;
+  const { guestOf, guestStopped } = await import("./guest.js");
+  const g = guestOf((await getNode(nodeId).catch(() => undefined))?.guest);
+  return !!g && guestStopped(g);
+}
+
 // ── 게이트웨이 자신이 노드로도 등록된 경우(#2108) ──
 //
 // `lively node --daemon` 은 self-register 라, **게이트웨이가 도는 그 박스에서** 실행하면 평범한 member 노드로
@@ -576,6 +603,9 @@ function probeSelfNodes(): Promise<void> {
         new Promise<never>((_, rej) => { cap = setTimeout(() => rej(new Error(SELF_PROBE_TIMEOUT)), SELF_PROBE_CAP_MS); cap.unref?.(); }),
       ]).finally(() => clearTimeout(cap));
       const mine = new Set(listed.map((s) => s.id));
+      //  #6704 — 컴퓨터를 옮긴 세션은 같은 번호로 이쪽에 다시 뜬다. 꺼진 컴퓨터의 마지막 목록에는 그 번호가 남아 있어, 겹침을 근거로
+      //   삼으면 이어받는 순간 그 컴퓨터를 «게이트웨이 자신» 으로 읽고 그 컴퓨터의 다른 세션까지 중앙 것으로 바꾼다. 이력을 못 읽으면 판정하지 않는다.
+      for (const id of await (await import("../agent-runtime/turn-transfer-store.js")).movedRuns([...mine])) mine.delete(id);
       for (const [k, st] of states) {
         // #2600 T2 — **선언된 세션 호스트는 면제한다.** 그 노드는 게이트웨이와 같은 tmux 를 보는 것이
         //  정상이다(매니지드 세션 호스트는 같은 브로커 소켓으로 그 tmux 에 닿는다 — 그게 존재 이유다).
@@ -750,6 +780,8 @@ export function nodeSessionRuntimeRow(nodeId: string, sessionId: string): { row:
 // 이 노드가 op 를 할 수 있나(#905 C4) — hello.caps 가 근거, 안 보낸 구 노드는 v1 기준선.
 //  provision-remote.ts(assertNodeUsable 의 requireProvision 게이트)가 배치 전 사전 조회로 쓴다 — 못 할 노드를
 //   미리 걸러 사람 말로 안내한다. 강제 게이트는 nodeRpc 가 이미 한다(여긴 사전 조회용).
+/** #6704 — 붙은 뒤 무엇을 할 수 있는지까지 알려 왔나. 붙은 직후 몇 초는 하네스를 찾느라 아직 모른다. */
+export const nodeReady = (nodeId: string): boolean => conns.get(keyOf(nodeId))?.hello === true;
 export function nodeSupports(nodeId: string, op: NodeOp): boolean {
   const c = conns.get(keyOf(nodeId));
   return !!c && c.caps.has(op);
@@ -760,6 +792,12 @@ export function nodeHarnessList(nodeId: string): string[] | null {
   const c = conns.get(keyOf(nodeId));
   return c ? [...c.harnesses] : null;
 }
+
+/** #6704 — 그 노드의 마지막 스냅샷에 있는 세션 행(없으면 undefined). */
+export const nodeSessionRow = (nodeId: string, sessionId: string): SessionInfo | undefined => states.get(keyOf(nodeId))?.sessions.find((s) => s.id === sessionId);
+
+/** #6704 — 그 노드에서 그 AI 가 로그인돼 있나. 모르면(꺼짐 · 구 번들 · 아직 안 잼) null 이다. */
+export const nodeLoginOf = (nodeId: string, harness: string): boolean | null => conns.get(keyOf(nodeId))?.logins?.[harness] ?? null;
 
 /** #5962 이 노드가 보고한 모델 목록 — 연결이 없거나 보고가 없으면 null(카탈로그로). 떠 있는 세션의 모델 전환 검사가 쓴다. */
 export function nodeModelMenus(nodeId: string): ModelMenus | null {
@@ -772,7 +810,7 @@ export function nodeModelMenus(nodeId: string): ModelMenus | null {
 //   상관없지만, 치기(아웃박스)는 다시 보내면 같은 지시가 두 번 간다. 그래서 «안 갔다» 가 확실한 자리만 false 다:
 //   연결 없음 · 미지원 op · ws.send 가 던짐 = false / 시간 초과 · 응답 전 끊김 · 노드가 실행하다 실패 = true.
 //  ⚠ **메시지는 그대로다** — 호출부(deliver-prompt·routes·rpc-error·task-scheduler)가 문자열로 가른다. 읽는 쪽은 `rpc-error.rpcMaybeSent`.
-export async function nodeRpc<T = unknown>(nodeId: string, op: NodeOp, args?: Record<string, unknown>, timeoutMs = rpcTimeoutMs(op)): Promise<T> {
+export async function nodeRpc<T = unknown>(nodeId: string, op: NodeOp, args?: Record<string, unknown>, timeoutMs = rpcTimeoutMs(op, nodeId)): Promise<T> {
   const c = conns.get(keyOf(nodeId));
   if (!c) throw Object.assign(new Error("node-offline"), { sent: false });
   // 🔴 미지원 노드엔 **보내지 않는다**(#905 C4). 보내면 구 노드가 `unknown op: <op>` 라는 **문자열**을 돌려주고,
@@ -798,18 +836,31 @@ export async function nodeRpc<T = unknown>(nodeId: string, op: NodeOp, args?: Re
  * @returns `true` 종료 확답 · `false` 살아 있음 확답 · `null` 판정 불가(노드 오프라인·무응답 — 죽음으로 접지 말 것)
  */
 export async function nodeSessionGone(nodeId: string, sessionId: string): Promise<boolean | null> {
-  if (!conns.has(keyOf(nodeId))) return null;                 // 오프라인 — 물어볼 곳이 없다
+  if (!conns.has(keyOf(nodeId))) return await nodeEnded(nodeId) ? true : null;   // 오프라인 — 물어볼 곳이 없다. 꺼졌다고 알려 온 노드만 확답이 있다(#6707)
   const st = states.get(keyOf(nodeId));
   // 신선한 스냅샷에 있으면 그것만으로 살아있음 확답(RPC 아낌). 없을 때만 노드에 직접 묻는다.
   if (st && Date.now() - st.ts <= STATE_STALE_MS && st.sessions.some((s) => s.id === sessionId)) return false;
   return await nodeRpc<boolean>(nodeId, "gone", { id: sessionId }).catch(() => null);
 }
 
+/**
+ * 그 노드에 세션 목록을 지금 다시 받아, 이 세션이 거기 있나 답한다. 방금 만든 세션은 노드의 다음 보고가 오기 전까지 목록에 없다.
+ *  찾는 세션이 있을 때만 받은 목록을 새 스냅샷으로 삼는다. 노드가 자기 세션을 잠깐 못 보면 빈 목록이 오는데, 그것으로 알던 세션을 지우지 않는다.
+ */
+export async function nodeHasSession(nodeId: string, sessionId: string): Promise<boolean> {
+  const conn = conns.get(keyOf(nodeId));
+  if (!conn) return false;
+  const list = await nodeRpc<SessionInfo[]>(nodeId, "list");
+  if (!list.some((s) => s.id === sessionId)) return false;
+  applyState(conn, list);
+  return true;
+}
+
 // attach 가부 판정(정책 — 게이트웨이 소유). 스냅샷이 신선하면 그걸로, 아니면 노드에 목록을 재조회.
 export async function nodeCanAttach(nodeId: string, sessionId: string, viewer: string):
   Promise<{ ok: true } | { ok: false; code: number; reason: string }> {
   const conn = conns.get(keyOf(nodeId));
-  if (!conn) return { ok: false, code: CLOSE_NODE_OFFLINE, reason: "node-offline" };
+  if (!conn) return await nodeEnded(nodeId) ? { ok: false, code: 4410, reason: "session-gone" } : { ok: false, code: CLOSE_NODE_OFFLINE, reason: "node-offline" };
   let st = states.get(keyOf(nodeId));
   if (!st || Date.now() - st.ts > STATE_STALE_MS) {
     try {
@@ -857,6 +908,7 @@ export function nodeRelayAttach(nodeId: string, sessionId: string, browser: WebS
     let m: Record<string, unknown>;
     try { m = JSON.parse(String(raw)) as Record<string, unknown>; } catch { return; }
     try { c.ws.send(JSON.stringify({ t: "ctl", chan, m } satisfies GwToNodeMsg)); } catch { /* 노드 끊김 — close 에서 정리 */ }
+    if (m.t === "i" && (m.d === "\x1b" || m.d === "\x03")) inTenant(c, () => stopKeyHandler?.(sessionId));
   });
   browser.on("close", () => cleanup(true));
   browser.on("error", () => cleanup(true));
@@ -908,10 +960,23 @@ export function isListedSession(s: Pick<SessionInfo, "harness">): boolean {
   return s.harness !== "action";
 }
 
+// #6704 — 이 노드에서 다른 자리로 옮겨 간 세션. 끊긴 노드의 마지막 목록이나, 돌아온 노드가 끝내기 전에 올리는 목록에 그 번호가 남아 있어도
+//  «그 노드의 세션» 으로 읽지 않는다 — 읽으면 말이 옛 자리로 가고, 화면에 같은 세션이 둘 보인다. 정본은 인계 장부이고 이것은 그 사본이다.
+const departed = new Map<string, Set<string>>();
+export function departNodeSession(nodeId: string, sessionId: string): void {
+  const k = keyOf(nodeId);
+  departed.set(k, (departed.get(k) ?? new Set()).add(sessionId));
+  const st = states.get(k);
+  if (st) st.sessions = st.sessions.filter((s) => s.id !== sessionId);
+}
+/** 그 세션이 다시 이 노드로 왔다. */
+export function arriveNodeSession(nodeId: string, sessionId: string): void { departed.get(keyOf(nodeId))?.delete(sessionId); }
+
 function applyState(c: NodeConn, snapshot: SessionInfo[], res?: NodeResources | null): NodeState {
-  const sessions = snapshot.filter(isListedSession);
   const nodeId = c.node.id;
   const k = keyOf(nodeId, c.tenant);
+  const away = departed.get(k);
+  const sessions = snapshot.filter((s) => isListedSession(s) && !away?.has(s.id));
   const prev = states.get(k);
   const st: NodeState = {
     ts: Date.now(), sessions,
@@ -958,6 +1023,13 @@ export function onTaskDone(cb: (nodeId: string, m: TaskDoneMsg) => void): void {
 //  running 위탁에 watchTask 를 다시 보낸다 — 에이전트가 tick 안에 재접속하면(자가갱신 등) 오프라인 판정이 없어
 //  재장전이 안 일어나고, 노드의 추적 목록이 비어 taskdone 이 안 와서 timeout 까지 멈췄다.
 //  onNodeReady(worker 복구 전용 · worker caps 최신 번들만)와 따로 둔다 — 단일 슬롯이라 섞으면 한쪽이 덮인다.
+type LeaseHandler = (nodeId: string, seats: Array<{ run: string; attempt: string }>) => Promise<{ ok: string[]; gone: string[]; free: string[] } | null>;
+let nodeLeaseHandler: LeaseHandler | null = null;
+/** #6704 — 임대 판정을 맡을 쪽을 건다(execution-watch). */
+export function onNodeLease(cb: LeaseHandler): void { nodeLeaseHandler = cb; }
+let stopKeyHandler: ((sessionId: string) => void) | null = null;
+/** #6706 — 화면의 터미널에서 멈추는 키(Esc · Ctrl-C)를 쳤을 때 부른다. 하네스는 사람이 멈춘 것을 알려 오지 않는다. */
+export function onStopKey(cb: (sessionId: string) => void): void { stopKeyHandler = cb; }
 let nodeHelloHandler: ((nodeId: string) => void | Promise<void>) | null = null;
 export function onNodeHello(cb: (nodeId: string) => void | Promise<void>): void { nodeHelloHandler = cb; }
 // 능력 훅(#6097) — hello 와 capsUpdate 때 그 노드가 선언한 능력으로 부른다. 노드 작업 기본 켬(저장소 자동 정리)이 이걸로 «이 노드가
@@ -1046,6 +1118,19 @@ function onNodeControlMsg(c: NodeConn, m: NodeToGwMsg): void {
     applyBeat(c);
     return;
   }
+  //  #6704 — 그 PC 가 맡은 시도의 임대 갱신. 판정은 구독자(DB)가 하고 여기는 답만 나른다. 답하지 못하면 보내지 않는다 —
+  //   PC 는 임대가 끝나면 멈추고, 다음 청에 답이 오면 잇는다. 모르는 것을 «끝내라» 로 말하지 않는다.
+  if (m.t === "lease") {
+    const at = Number(m.at);
+    const seats = (Array.isArray(m.seats) ? m.seats : []).slice(0, 256)
+      .filter((x) => typeof x?.run === "string" && typeof x?.attempt === "string" && x.run.length <= 128 && x.attempt.length <= 128)
+      .map((x) => ({ run: x.run, attempt: x.attempt }));
+    if (!nodeLeaseHandler || !Number.isSafeInteger(at) || !seats.length) return;
+    void Promise.resolve(nodeLeaseHandler(c.node.id, seats)).then((v) => {
+      if (v) c.ws.send(JSON.stringify({ t: "leased", at, ...v } satisfies GwToNodeMsg));
+    }).catch((err) => logger.warn({ err, node: c.node.id }, "임대 갱신을 판정하지 못했다 — 다음 청에 다시 본다"));
+    return;
+  }
   if (m.t === "hello") {
     // 🔴 프로토콜 버전 대조(#905 C4) — 여태 안 봤다. 다르면 프레임 해석이 어긋나므로 **붙여두면 안 된다**:
     //  조용히 오동작하느니 끊고 로그를 남긴다(노드는 백오프 재접속하므로, 업데이트되면 알아서 복귀한다).
@@ -1061,13 +1146,14 @@ function onNodeControlMsg(c: NodeConn, m: NodeToGwMsg): void {
     //  ⚠ helloOk 를 **먼저** 보낸다: 구 번들은 그 값으로 스스로 최신 번들을 받아 재기동하고(#1713), 그 새 번들이
     //   이 코드를 종결로 알아 재연결 루프를 끝낸다. 순서를 뒤집으면 구 번들은 영원히 붙었다 끊었다 한다.
     if (isSelfNode(c.node.id)) {
-      try { c.ws.send(JSON.stringify({ t: "helloOk", agentVerLatest: servedAgentVersion() } satisfies GwToNodeMsg)); } catch { /* noop */ }
+      try { c.ws.send(JSON.stringify({ t: "helloOk", agentVerLatest: servedAgentVersion(), lease: true } satisfies GwToNodeMsg)); } catch { /* noop */ }
       logger.warn({ node: c.node.id, agentVer: m.agentVer }, `노드 연결 거부 — ${selfNodeMessage(c.node.id)}`);
       maybeCleanSelfNode(c);   // 정리가 실패했던 경우의 재시도 자리(구독은 #4135 이후 늘 hydrate 보다 먼저 걸린다) — 위 머리말
       try { c.ws.close(CLOSE_SELF_NODE, SELF_NODE_REASON); } catch { /* noop */ }
       return;
     }
     c.hasDocker = !!m.hasDocker;
+    c.hello = true;
     c.caps = nodeCaps(m.caps);   // 미전송(구 노드) → v1 기준선. 기준선 밖 op 는 선언한 노드에만 간다.
     // #1713 — 이 PC 에서 실제로 띄울 수 있는 하네스. 미전송(구 번들) → 기준선(claude·codex·shell)으로 본다.
     //  세션 폼이 이 값으로 선택지를 거른다 — 없는 하네스를 고르고 [생성하기] 뒤에 502 를 보던 것을 사전에 막는다.
@@ -1084,8 +1170,10 @@ function onNodeControlMsg(c: NodeConn, m: NodeToGwMsg): void {
     }).catch(() => { /* 비치명 */ });
     // #1713 — "지금 서빙 중인 번들의 지문". 노드가 이걸 받아 자기와 비교해 스스로 갱신한다.
     //  구 노드는 모르는 t 를 무시하므로 안전하다(무회귀).
-    try { c.ws.send(JSON.stringify({ t: "helloOk", agentVerLatest: servedAgentVersion() } satisfies GwToNodeMsg)); }
+    try { c.ws.send(JSON.stringify({ t: "helloOk", agentVerLatest: servedAgentVersion(), lease: true } satisfies GwToNodeMsg)); }
     catch { /* 전송 실패는 비치명 — 다음 재연결에 다시 알린다 */ }
+    if (c.node.guest && c.caps.has("lendLogin")) void import("../ai-accounts/guest-login.js").then(async (m) => (await m.guestLogins()).attached(c.node.id, c.node.owner_member))
+      .catch((err) => logger.warn({ err, node: c.node.id }, "격리 실행에 중앙의 로그인을 주지 못했다(비치명 — 세션을 만들 때 다시 준다)"));   // #6745
     void Promise.resolve(nodeHelloHandler?.(c.node.id)).catch((err) =>
       logger.warn({ err, node: c.node.id }, "노드 hello 후속 처리 실패(비치명 — 다음 재연결이 재시도)"));
     void Promise.resolve(nodeCapsHandler?.(c.node.id, [...c.caps])).catch((err) =>
@@ -1132,6 +1220,7 @@ function onNodeControlMsg(c: NodeConn, m: NodeToGwMsg): void {
     const next = nodeLogins(m.logins);
     if (!next) return;
     c.logins = next;
+    if (c.node.guest) void import("./guest.js").then((m) => m.rememberGuestLogins(c.node.id, next)).catch(() => { /* 다음 알림이 다시 남긴다 */ });   // #6707
     logger.info({ node: c.node.id, logins: c.logins }, "이 PC 의 AI 로그인이 바뀌었다(연결 중 알림)");
     return;
   }

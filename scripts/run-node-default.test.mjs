@@ -232,7 +232,7 @@ ok(/const freshenNodes = \(maxAgeMs = 5000\): void => \{\s*void refreshNodes\(/.
 ok(/const resolve = async \(\): Promise<RunPick(?: \| null)?> => \{[\s\S]{0,320}await refreshNodes\(/.test(codeOnly),
   "N4 [시키기] 직전에도 다시 읽는다");
 ok(/toast\(/.test(codeOnly) && /fellBack/.test(codeOnly), "N5 폴백이 났으면 화면이 그 사실을 말한다");
-for (const [f, why] of [["web/v2/views.ts", "홈"], ["web/v2/panes-parts.ts", "프로젝트"]]) {
+for (const [f, why] of [["web/v2/launch-composer.ts", "홈 · 휴대폰 공유 창"], ["web/v2/panes-parts.ts", "프로젝트"]]) {
   ok(/await runPicker\??\.resolve\(\)|runPicker \? await runPicker\.resolve\(\)/.test(strip(read(f))),
     `N6 ${why} 컴포저가 value() 가 아니라 resolve() 로 연다 (${f})`);
 }
@@ -338,6 +338,113 @@ for (const [f, why] of [["web/v2/views.ts", "홈"], ["web/v2/panes-parts.ts", "�
   eq(needsLoginAt([mac({ claude: false })], "mac", null), false, "L16b 쓸 AI 를 모르면 «필요» 라고 하지 않는다");
   eq(needsLoginAt([mac({ codex: false })], "mac", want(false, "claude")), false, "L16c 그 AI 를 잴 줄 모르는 표 → 아니다");
   eq(needsLoginAt([n("mac", { mine: true, online: true, harnesses: ["codex"], logins: { claude: false } })], "mac", want(false, "claude")), false, "L16d 그 PC 에 그 AI 가 안 깔렸다 → 로그인 문제가 아니다");
+}
+
+// ── G. 격리 실행(#6707) — 상민 2026-12-23 «앱이나 웹으로 연 세션에 샌드박스를 적용하고, 고를 수도 있게, 기본은 샌드박스» ──
+//  한 컴퓨터에 두 자리가 있다: 직접 도는 것(mac)과 그 안의 격리 실행(guest-1, hostNode = mac).
+//   · 자동 — 격리 실행. 준비한 뒤에 잠깐 못 쓰면 중앙(말없이 직접 실행으로 바꾸지 않는다)
+//   · 아직 없는 것으로 치는 때(직접 실행 그대로) — 처음 준비하는 중 · 사람이 꺼 두었다 · 그 AI 가 거기 없다 · 로그인 전인데 물을 자리가 아니다
+//   · 직접 실행 — 사람이 고른 것만(설정값 direct:<id>). 준비하기 전에 고른 컴퓨터(<id>)는 «그 컴퓨터에서» 라서 격리 실행
+{
+  const { prefNode, prefOption, quietWant } = await import(pathToFileURL(join(root, "public/app/v2/run-prefs.js")).href);
+  const native = (o = {}) => n("mac", { name: "맥북", mine: true, online: true, harnesses: ["claude", "grok", "shell"], connectedAt: 1, ...o });
+  const guest = (g = {}, o = {}) => n("guest-1", { name: "내 맥 (격리)", mine: true, online: true, harnesses: ["claude", "shell"], connectedAt: 9, guest: { state: "ready", asleep: false, hostNode: "mac", used: true, ...g }, ...o });
+  const away = (state, reason = null, used = true) => guest({ state, reason, used }, { online: false });
+  const ask = (ai = "claude") => ({ ai, label: "Claude", central: null, ask: true }), quiet = (ai = "claude") => ({ ai, central: null });
+  for (const [name, list, want, w] of [
+    ["★ 두 자리가 다 켜져 있으면 격리 실행", [native({ sessions: 23, connectedAt: 99 }), guest()], "guest-1"],
+    ["쉬는 중이어도 격리 실행(고르면 켜진다)", [native(), guest({ state: "idle", asleep: true })], "guest-1"],
+    ["격리 실행뿐이면 그것", [guest({ hostNode: null })], "guest-1"],
+    ["직접 도는 쪽이 꺼져 있어도 격리 실행", [native({ online: false }), guest()], "guest-1"],
+    ["남의 공유 컴퓨터보다 먼저", [guest(), n("box", { shared: true, mine: false, online: true, connectedAt: 99 })], "guest-1"],
+    ["★ 처음 준비하는 동안에는 쓰던 대로 직접 실행", [native(), away("preparing", "download", false)], "mac"],
+    ["사람이 꺼 두었으면 직접 실행", [native(), away("off", "disabled")], "mac"],
+    ["★ 준비한 뒤에 앱을 껐으면 중앙 — 직접 실행으로 바꾸지 않는다", [native(), away("off", "quit")], ""],
+    ["켜지지 않는 것도 중앙", [native(), away("off", "start-failed")], ""],
+    ["★ 그때 공유 컴퓨터로 새지 않는다", [native(), away("off", "quit"), n("box", { shared: true, mine: false, online: true, sessions: 99 })], ""],
+    ["★ 쓸 AI 를 알아도 같다(중앙 로그인을 모르는 화면)", [native({ logins: { claude: true } }), away("off", "quit"), n("box", { shared: true, mine: false, online: true, harnesses: ["claude"] })], "", quiet()],
+    ["내 다른 컴퓨터가 켜져 있으면 거기", [native(), away("off", "quit"), n("pc", { mine: true, online: true, harnesses: ["claude"] })], "pc"],
+    ["컴퓨터가 꺼져 있으면 종전 규칙(공유 컴퓨터)", [native({ online: false }), away("off", "quit"), n("box", { shared: true, mine: false, online: true })], "box"],
+    ["그 AI 가 격리 실행에 없으면 직접 실행", [native(), guest()], "mac", ask("grok")],
+    ["★ 로그인 전이라도 묻는 자리면 격리 실행", [native({ logins: { claude: true } }), guest({}, { logins: { claude: false } })], "guest-1", ask()],
+    ["★ 묻지 않는 자리면 로그인된 직접 실행", [native({ logins: { claude: true } }), guest({}, { logins: { claude: false } })], "mac", quiet()],
+    ["로그인을 모르면 격리 실행", [native({ logins: { claude: true } }), guest()], "guest-1", quiet()],
+    ["옛 서버(used 를 모른다)라도 켜져 있으면 격리 실행", [native(), guest({ used: undefined })], "guest-1"],
+  ]) eq(defaultNodeId(list, w), want, `G1 ${name}`);
+
+  const both = [native(), guest()];
+  for (const [name, list, pref, id, fell] of [
+    ["★ 준비하기 전에 골라 둔 컴퓨터 → 그 안의 격리 실행", both, "mac", "guest-1", null],
+    ["★ 직접 실행을 골랐다 → 직접 실행", both, "direct:mac", "mac", null],
+    ["격리 실행을 골랐다", both, "guest-1", "guest-1", null],
+    ["중앙을 골랐다", both, NODE_CENTRAL, "", null],
+    ["직접 실행을 골랐는데 그 노드가 꺼졌다 → 격리 실행, 말한다", [native({ online: false }), guest()], "direct:mac", "guest-1", "맥북 (직접 실행)"],
+    ["★ 골라 둔 컴퓨터의 격리 실행을 지금 못 쓴다 → 중앙, 말한다", [native(), away("off", "quit")], "mac", "", "맥북 (격리 실행)"],
+    ["격리 실행을 지웠다 → 직접 실행", [native()], "direct:mac", "mac", null],
+    ["사람이 꺼 두었다 → 직접 실행", [native(), away("off", "disabled")], "mac", "mac", null],
+    ["목록에 없다", both, "direct:gone", "guest-1", "gone"],
+  ]) { const r = resolveNodeChoice(list, pref); eq(r.id, id, `G2 ${name}`); eq(r.fellBack?.name ?? null, fell, `G2 ${name} — 알림`); }
+  //  자동도 말한다 — 격리 실행을 쓸 수 있었으면 거기서 열렸을 때만
+  const pc = n("pc", { mine: true, online: true, harnesses: ["claude"], sessions: 1 });
+  for (const [name, list, id, fell] of [
+    ["★ 앱을 껐다 → 중앙, 까닭을 말한다", [native({ sessions: 3 }), away("off", "quit")], "", "맥북 (격리 실행)/resting"],
+    ["내 다른 컴퓨터로 갔을 때도 말한다", [native({ sessions: 3 }), away("off", "quit"), pc], "pc", "맥북 (격리 실행)/resting"],
+    ["앞에 있는 다른 컴퓨터에서 여는 사람에게는 말하지 않는다", [native({ sessions: 3 }), away("off", "quit"), { ...pc, here: true }], "pc", null],
+    ["처음 준비하는 동안에는 말하지 않는다", [native(), away("preparing", "download", false)], "mac", null],
+    ["켜져 있으면 말하지 않는다", both, "guest-1", null],
+  ]) { const r = resolveNodeChoice(list, ""); eq(r.id, id, `G2b ${name}`); eq(r.fellBack ? `${r.fellBack.name}/${r.fellBack.why}` : null, fell, `G2b ${name} — 알림`); }
+  ok(/pc 에서 열려요\(🖥 맥북 \(격리 실행\)을 지금 쓸 수 없어요\)/.test(nodeWhere([native({ sessions: 3 }), away("off", "quit"), pc], "")), "G2c 다른 컴퓨터로 간 까닭도 칸이 말한다");
+  {
+    const out = guest({}, { logins: { claude: false } }), list = [native({ logins: { claude: true } }), out], want = quietWant(list, "guest-1", "claude");
+    eq(resolveNodeChoice(list, "", want).id, "mac", "G2d ★ 로그인을 묻지 않는 화면은 로그인된 직접 실행으로 다시 고른다");
+    eq([quietWant(both, "guest-1", "claude"), quietWant(list, "mac", "claude"), quietWant(list, "", "claude"), quietWant(list, "guest-1", "codex")].join("|"), "|||", "G2e 로그인을 모르거나, 격리 실행이 아니거나, 다른 AI 면 그대로다");
+  }
+  eq(["", "central", "mac", "direct:mac"].map(prefNode).join(), ",central,mac,mac", "G3 서버에는 노드 번호만 보낸다");
+  eq(["", "central", "mac", "direct:mac", "guest-1", "gone"].map((x) => prefOption(both, x)).join("|"), "|central|guest-1|direct:mac|guest-1|", "G4 ★ 골라 둔 값이 칸에 그대로 보인다(값과 선택지가 갈라지지 않는다)");
+  eq(prefOption([native(), away("off", "disabled")], "mac"), "direct:mac", "G4b 꺼 두었으면 직접 실행이 보인다");
+  eq(prefOption([native()], "mac"), "mac", "G4c 격리 실행이 없는 컴퓨터는 종전 그대로");
+  //  앱의 자료를 지우고 다시 설치하면 같은 컴퓨터에 옛 격리 실행이 하나 더 남는다(2026-12-23 QA 실기기).
+  const stale = n("guest-0", { name: "내 맥 (격리)", mine: true, online: false, harnesses: ["claude", "shell"], guest: { state: "idle", asleep: false, hostNode: "mac", used: true } });
+  for (const list of [[stale, native(), guest()], [guest(), native(), stale]]) { eq(resolveNodeChoice(list, "mac").id, "guest-1", "G4d ★ 옛것이 남아 있어도 켜져 있는 격리 실행을 고른다"); eq(defaultNodeId(list), "guest-1", "G4d 자동도 같다"); }
+  const opts = nodeOptions(both).map((o) => [o.v, o.t]);
+  eq(JSON.stringify(opts), JSON.stringify([["", "자동 · 🖥 맥북 (격리 실행)"], ["central", "중앙 컴퓨터"], ["guest-1", "🖥 맥북 (격리 실행)"], ["direct:mac", "🖥 맥북 (직접 실행)"]]), "G5 ★ 두 자리를 나란히, 같은 이름으로, 격리 실행을 앞에");
+  eq(nodeOptions([native()]).map((o) => o.t).join("|"), "자동 · 🖥 맥북|중앙 컴퓨터|🖥 맥북", "G5b 격리 실행이 없으면 «직접 실행» 이라는 말도 없다");
+  for (const o of nodeOptions(both)) if (o.v && o.v !== NODE_CENTRAL) eq(resolveNodeChoice(both, o.v).fellBack, null, `G5c 고른 자리에서 열린다 — ${o.v}`);
+  ok(/격리 실행\)을 지금 쓸 수 없어요\).*직접 실행을 고르세요/.test(nodeWhere([native(), away("off", "quit")], "")), "G6 ★ 자동이 중앙으로 간 까닭과 고를 길을 말한다");
+  ok(!/격리 실행/.test(nodeWhere([native(), away("preparing", "download", false)], "")), "G6b 처음 준비하는 중에는 그 말을 하지 않는다");
+
+  const optOf = (node, w) => nodeOptions([node], w).find((o) => o.v === node.id);
+  ok(/쉬는 중/.test(optOf(guest({ state: "idle", asleep: true })).t) && optOf(guest({ state: "idle", asleep: true })).off === false, "G7 꺼 둔 격리 실행은 고를 수 있고 그렇다고 말한다");
+  ok(/켜는 중/.test(optOf(guest({ state: "preparing", reason: "starting", asleep: true })).t) && optOf(guest({ state: "preparing", reason: "starting", asleep: true })).off === false, "G7b ★ 켜지는 중인 것도 고를 수 있다(잇달아 연 두 번째 세션이 중앙으로 가지 않는다)");
+  for (const [state, text] of [["preparing", "준비 중"], ["needs-consent", "준비 필요"], ["needs-reboot", "재시작 필요"], ["unsupported", "쓸 수 없음"], ["off", "지금 꺼짐"]]) {
+    const o = optOf(away(state));
+    ok(o.t.includes(text) && o.off === true, `G8 ${state} 는 고를 수 없고 까닭을 말한다`);
+    eq(resolveNodeChoice([away(state)], "guest-1").id, "", `G9 ${state} 인 자리를 골라 두었어도 중앙에서 열린다`);
+  }
+  ok(/로그인 필요/.test(optOf(guest({ state: "idle", asleep: true }, { logins: { claude: false } }), { ai: "claude", central: true }).t), "G10 꺼져 있어도 로그인이 없으면 그것을 먼저 말한다");
+  //  컴퓨터가 여러 대 — 어느 컴퓨터인지는 종전 규칙대로 고르고, 그 안에서 격리 실행을 쓴다.
+  const other = (o = {}) => n("guest-2", { name: "집 PC (격리)", mine: true, online: true, harnesses: ["claude"], sessions: 7, connectedAt: 99, guest: { state: "ready", asleep: false, hostNode: null, used: true }, ...o });
+  eq(defaultNodeId([other(), native({ sessions: 23 }), guest()]), "guest-1", "G11 ★ 세션이 많은 컴퓨터가 먼저다(직접 실행의 세션도 센다)");
+  eq(defaultNodeId([other(), native({ sessions: 3 }), guest()]), "guest-2", "G11b 다른 컴퓨터에 더 많으면 그쪽");
+  eq(defaultNodeId([other(), native(), guest({ state: "idle", asleep: true }, { here: true })]), "guest-1", "G12 앞에 있는 컴퓨터가 먼저다(다른 컴퓨터에 세션이 더 많아도)");
+  eq(defaultNodeId([other({ logins: { claude: true } }), guest({ hostNode: null }, { here: true, logins: { claude: false } })], quiet()), "guest-2", "G13 묻지 않는 자리에서는 로그인된 내 컴퓨터");
+}
+
+// ── H. 앞에 있는 컴퓨터의 표가 실제 목록에 달리나 — 서버의 답과 앱의 답을 흉내 내어 읽는 길 그대로 지난다(#6707) ──
+{
+  const { refreshNodes, runNodes } = await import(pathToFileURL(join(root, "public/app/v2/run-picker.js")).href);
+  const g = (id, sessions) => ({ id, name: id, mine: true, online: true, harnesses: ["claude"], sessions, connectedAt: sessions, guest: { state: "ready", asleep: false } });
+  const seen = [];
+  globalThis.fetch = async (url) => { seen.push(String(url)); return new Response(JSON.stringify({ harnesses: [], nodes: [g("there", 9), g("here", 0)], members: [] }), { status: 200, headers: { "content-type": "application/json" } }); };
+  let node = null;
+  globalThis.livelyDesktop = { guest: { state: async () => ({ available: true, node }), enable: async () => ({}) } };
+  eq(defaultNodeId(await runNodes()), "there", "H1 아직 준비하지 않은 컴퓨터에는 표가 없다");
+  node = "here";
+  eq(defaultNodeId(await refreshNodes()), "here", "H2 준비를 마치면 다음에 읽을 때 이 컴퓨터가 먼저다");
+  ok(seen.some((u) => u.includes("only=nodes")), "H3 노드만 다시 읽는 길을 지났다");
+  globalThis.livelyDesktop = { guest: { state: async () => { throw new Error("앱이 답하지 않음"); }, enable: async () => ({}) } };
+  eq(defaultNodeId(await refreshNodes()), "there", "H4 앱이 답하지 않아도 목록은 그대로 쓴다");
+  delete globalThis.livelyDesktop;
 }
 
 console.log(`\n${pass} assertions passed`);

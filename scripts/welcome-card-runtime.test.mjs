@@ -8,16 +8,23 @@
 //  크롬이 없는 면에서는 건너뛴다.
 import assert from "node:assert/strict";
 import path from "node:path";
-import { buildSync } from "esbuild";
+import { build } from "esbuild";
+import { livelyNames } from "./app-ui-load.mjs";
 import { dumpDom, findChrome, readOut } from "./headless-chrome.mjs";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 const chrome = findChrome();
 if (!chrome) { console.log("skip  크롬을 못 찾아 건너뜁니다(CHROME_BIN 으로 지정)"); process.exit(0); }
-const bundle = buildSync({
+//  카드는 걸음과 마침을 가져오기 앱에 묻는다(askAppUi). 여기서는 앱의 입구를 함께 묶어 그 답(functions)을 그대로 쓴다.
+const bundle = (await build({
   stdin: { contents: "export { welcomeResumeRow } from './web/v2/welcome-card.ts'; export { state } from './web/core.ts';", resolveDir: ROOT, loader: "ts" },
   bundle: true, format: "iife", globalName: "W", write: false, platform: "browser", target: "es2020", logLevel: "silent",
-}).outputFiles[0].text;
+  alias: livelyNames(ROOT), loader: { ".css": "empty" },
+  plugins: [{ name: "app", setup(b) {
+    b.onResolve({ filter: /\/app-ui\.js$/ }, (a) => (/welcome-card\.ts$/.test(a.importer) ? { path: "app-ui", namespace: "app" } : undefined));
+    b.onLoad({ filter: /./, namespace: "app" }, () => ({ contents: "import { functions } from './apps/builtin/connect/ui/main.ts'; export const askAppUi = async (name, ...a) => functions[name](...a);", loader: "ts", resolveDir: ROOT }));
+  } }],
+})).outputFiles[0].text;
 
 async function PAGE_MAIN() {
   const R = {};

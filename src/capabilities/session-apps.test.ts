@@ -64,3 +64,9 @@ test("D5 판 번호·저장한 사람 — current_version_no 가 version_no 로,
   assert.equal(none.saved_by, null);
   assert.equal(describeAttached(row, null).version_no, null);
 });
+
+test("D6 아이콘은 서버가 고른다 — 고친 판에 선언이 없으면 릴리스의 아이콘, 구성원이 만든 앱은 제 선언만 (#6760)", () => {
+  assert.match(JSON.stringify(describeAttached(row, app({}, { source: { kind: "builtin", overrides_builtin: true, builtin_id: "deck-edit" } })).icon), /#B0323F/);
+  assert.equal(describeAttached(row, app({}, { source: { kind: "inline" } })).icon, null);
+  assert.equal(describeAttached(row, null).icon, null);
+});

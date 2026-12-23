@@ -23,12 +23,12 @@ const root = path.resolve(import.meta.dirname, "..");
 const strip = (raw) => raw.split("\n").filter((l) => !l.trim().startsWith("//") && !l.trim().startsWith("*")).join("\n");
 const LOGINS = strip(readFileSync(path.join(root, "web/me-logins.ts"), "utf8"));
 
-// connect-axes 는 순수 모듈 — 그대로 컴파일해 규약 자체를 돌려 본다.
+// connect-shared 는 순수 모듈 — 그대로 컴파일해 규약 자체를 돌려 본다.
 const out = mkdtempSync(path.join(tmpdir(), "ob-gsoon-"));
 execFileSync(path.join(root, "node_modules/typescript/bin/tsc"),
-  [path.join(root, "web/lib/connect-axes.ts"), "--rootDir", path.join(root, "web"),
+  [path.join(root, "web/lib/connect-shared.ts"), "--rootDir", path.join(root, "web"),
    "--outDir", out, "--module", "esnext", "--target", "es2022", "--skipLibCheck"], { stdio: "inherit" });
-const { catalogSoon } = await import(path.join(out, "lib/connect-axes.js"));
+const { catalogSoon } = await import(path.join(out, "lib/connect-shared.js"));
 
 test("배선 · 파일을 실제로 읽었다(vacuous 방지)", () => {
   assert.ok(LOGINS.length > 2000);

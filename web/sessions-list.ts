@@ -6,7 +6,7 @@
 //   프로젝트 · 상태 알약 · 마지막 활동), 오른쪽 카드 = 머리 하나(타일 · 이름 · 부제 · 도구 · 문) 아래 [기록 보기 | 정보].
 import { el } from './core.js';
 import { mountTranscript, resumeSessionRecord } from './sessions.js';
-import { btnOf, dropMySessions, emptyBox, errBox, filterChips, fmtBytes, ibtnOf, ico, leftPanel, paneHead, routeLink, searchBox, segOf, sessionLink, skelRows } from './sessions-kit.js';
+import { btnOf, dropMySessions, emptyBox, errBox, filterChips, fmtBytes, ibtnOf, ico, leftPanel, paneHead, routeLink, searchBox, segOf, sessionLink, skelRows, transcriptHref } from './sessions-kit.js';
 import { hasRecord, histFilter, rowProject, type HistFilter, type HistRow } from './session-history.js';
 import { histBridgeOn, histRowsNow, histScope, histScopePending, loadHistRows, onHistRows, PENDING_TEXT, scopedRows } from './sessions-scope.js';
 import { histScopeOn } from './lib/hist-scope.js';
@@ -107,7 +107,17 @@ export function mountList(host: HTMLElement): TabHandle {
         el('div', { class: 'shx-td shx-td-state', role: 'cell' }, el('span', { class: 'shx-state ' + stateTone(r.stateKey), text: r.stateLabel })),
         el('div', { class: 'shx-td shx-td-last', role: 'cell', text: whenLabel(r.lastMs || undefined, now) }));
       markSel(tr as HTMLElement, r.key === st.sel);
-      const pick = (): void => { st.sel = r.key; for (const x of Array.from(tbody.children) as HTMLElement[]) markSel(x, x.dataset.key === r.key); openDetail(true); };
+      const pick = (): void => {
+        if (matchMedia('(max-width: 640px)').matches) {
+          if (r.boxId) sessionLink(r.boxId, {}).click();
+          else if (r.convId) {
+            try { sessionStorage.setItem('sessReturn', location.hash || '#/sessions?tab=list'); } catch { /* */ }
+            routeLink(transcriptHref(r.convId, r.node), {}).click();
+          }
+          return;
+        }
+        st.sel = r.key; for (const x of Array.from(tbody.children) as HTMLElement[]) markSel(x, x.dataset.key === r.key); openDetail(true);
+      };
       tr.addEventListener('click', pick);
       tr.addEventListener('keydown', (e: KeyboardEvent) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); } });
       return tr;

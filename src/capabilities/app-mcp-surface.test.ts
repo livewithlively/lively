@@ -2,7 +2,10 @@
 //  readonly.test 의 가짜 서버 관례(registerTool 이름만 수집)를 그대로 쓴다 — 무엇이 실제로 등록되나가 이 테스트의 전부.
 import assert from "node:assert/strict";
 import { registerMcpCapabilities } from "./index.js";
+import { joinAppTools } from "../apps/builtin-tools.js";
 import { APP_TOOL_EXEMPT } from "../apps/principal.js";
+
+await joinAppTools();   // 기본 앱의 도구까지 본다
 
 let pass = 0;
 const t = (name: string, fn: () => void): void => { fn(); pass++; console.log(`ok  ${name}`); };

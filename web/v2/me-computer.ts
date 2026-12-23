@@ -22,6 +22,7 @@ import {
 } from '../lib/computer-rules.js';
 import { awakeHelp, awakeOptions, awakeSetting, type AwakeMode, pcRowView, readMyComputers, sortMyComputers, type MyComputer } from '../lib/my-computers.js';
 import { computerKind } from '../lib/computer-kind.js';
+import { guestSection } from './me-guest.js';
 
 /** 앱이 내어 주는 다리 — 구 앱 · 브라우저에는 없다(없으면 이 칸을 그리지 않는다). */
 interface ComputerBridge {
@@ -82,6 +83,7 @@ export function computerPane(pane: (title: string, hint: string, ...kids: unknow
   //  섹션 설명은 이 섹션이 하는 일(원준 2026-12-18) — 잠자기 문장은 그 설정의 물음표 안으로 옮겼다.
   const node = pane('내 컴퓨터', '라이블리에 연결한 컴퓨터를 관리합니다.', body);
   const bridge = computerBridge();
+  const guest = guestSection(() => paint());   // #6707 이 컴퓨터에서 격리 실행 — 상태를 스스로 읽고 그린다. 여기서는 자리만 준다
   let cur: ComputerState | null = null;
   let pcs: MyComputer[] | null = null;       // 내 컴퓨터 목록 — null = 아직 못 읽음
   let pcsErr = '';
@@ -420,9 +422,11 @@ export function computerPane(pane: (title: string, hint: string, ...kids: unknow
         btn('기록 보기', () => { void run('기록 보기', () => bridge!.logTail().then((t) => ({ ok: true, text: typeof t === 'string' ? t : '' })), (r) => show(r.text || '남은 기록이 없습니다.')); })),
       report);
 
-    return [el('div', { class: 'v2mc-grp' }, el('div', { class: 'v2mc-grp-l', text: '이 PC 설정' }), ...(head ? [head] : []),
+    //  앱과 웹에서 여는 세션의 기본 자리라, 쓸 수 있는 컴퓨터면 격리 실행을 먼저 보인다.
+    const guestFirst = guest.usable();
+    return [el('div', { class: 'v2mc-grp' }, el('div', { class: 'v2mc-grp-l', text: '이 PC 설정' }), ...(guestFirst ? [guest.node] : []), ...(head ? [head] : []),
       ...(s.workspaceLink === 'available' || boundElsewhere(s.gatewayUrl, location.origin)
-        ? [] : [toolsSec, nodeSec, ...(controls ? [controls] : [])]), fixSec)];
+        ? [] : [toolsSec, nodeSec, ...(controls ? [controls] : [])]), ...(guestFirst ? [] : [guest.node]), fixSec)];
   }
 
   function paint(): void {
@@ -445,6 +449,7 @@ export function computerPane(pane: (title: string, hint: string, ...kids: unknow
     //  ⋯ 메뉴 밖을 누르면 닫는다
     body.addEventListener('click', (e) => { if (menuFor && !(e.target as HTMLElement).closest('.v2mc-menu, [data-menu]')) { menuFor = null; paint(); } });
     if (!bridge) return;
+    guest.init();
     //  설정 창이 닫히면 이 칸은 문서에서 떨어진다 — 그 뒤에 온 알림에서 구독을 푼다(창이 닫힘을 알려 주지 않는다).
     const offs: Array<() => void> = [];
     const alive = (): boolean => { if (document.contains(node)) return true; offs.splice(0).forEach((f) => { try { f(); } catch (_) { /* noop */ } }); return false; };

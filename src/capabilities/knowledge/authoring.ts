@@ -18,9 +18,9 @@ import {
   type LinkDerivedResult,
 } from "../../v6/derived-visibility.js";
 import { derivedDupNote } from "../../v6/knowledge-links.js";
-import { distillBatchOf } from "../../org/distill/distill-batch.js";
+import { sessionTaskRules } from "../../node/task-rules.js";
 // #6112 · #6113 증류 배치 세션의 저장 규약 — 기존 지식 전체 교체 거절 · 다음 행동에 쓰이는 칸만 돌려주기.
-import { distillReplaceRefusal, slimDistillSaveResponse } from "../../org/distill/distill-save.js";
+import { replaceRefusal, slimSaveResponse } from "./task-save.js";
 import { canSeeSource } from "../../v6/source-store.js";
 // #783 인입 허용선 게이트 — 에이전트(MCP) 저작 지식의 자동 검토대기 + 기존 지식 수정 검토 큐.
 import { resolveKnowledgeGate } from "../../v6/knowledge-gate.js";
@@ -261,12 +261,13 @@ export const knowledgeSave: Capability = {
     //  축 상태는 트랜잭션(잠금) **전에** 읽어 넘긴다 — 잠금을 쥔 채 풀을 기다리지 않게(derived-visibility.ts 머리말). 30초 캐시.
     //   폴더도 같은 값을 쓴다 — derived_from 을 실은 폴더가 잠긴 자료에서 나왔으면 그 대상으로 태어나야 한다(가드만 폴더를 뺀다).
     const enforced = await derivedEnforced();
+    const save = ctx?.batch?.rules ?? (await sessionTaskRules(ctx?.session))?.rules.save;   // 이 판이 위탁이면 그 위탁에 적힌 저장 규약(없으면 undefined)
     //  증류 배치 가드는 축이 켜져 있을 때만 — 꺼진 워크스페이스는 공개범위를 강제하지 않아 «연결 빠뜨림 = 공개로 남음» 이 아니고,
     //   종전 두 번 호출(저장 → source_link_knowledge)도 켤 때 reconcileAllDerived 가 연결을 따라 맞춘다(격리 리뷰 — 레인마다
     //   저장된 옛 기준 문구가 첫 저장마다 400 을 맞지 않게).
-    if (!derivedIds.length && input.is_folder !== true && enforced && await distillBatchOf(ctx?.session)) {
+    if (!derivedIds.length && input.is_folder !== true && enforced && save?.requireSource) {
       throw new HttpError(400,
-        "증류 배치의 지식 저장에는 derived_from(이 지식이 나온 자료 id 목록)이 필수입니다 — knowledge_save(…, derived_from: [자료 id]) 로 "
+        `${save.label}의 지식 저장에는 derived_from(이 지식이 나온 자료 id 목록)이 필수입니다 — knowledge_save(…, derived_from: [자료 id]) 로 `
         + "저장과 원본 연결을 한 번에 하세요(따로 source_link_knowledge 를 부르는 두 번 호출은 연결이 빠지면 잠긴 자료로 만든 지식이 공개로 남습니다). "
         + "아무것도 저장하지 않았습니다.");
     }
@@ -290,12 +291,12 @@ export const knowledgeSave: Capability = {
     //  여기는 빠른 길이다. 이 뒤에 다른 저장이 끼는 것은 쓰는 자리에서 다시 막는다(upsertKnowledge expectedVersion · 수정 제안 직전 대조).
     assertExpectedVersion(gate.before, input.expected_version);
     // #6112 — 증류 배치는 이미 있는 지식을 전체 교체로 저장하지 못한다(덧붙이기 · 부분 고치기만). 쓰기 **전에** — 아무것도 바뀌지 않는다.
-    //  새 지식 저장과 append · edit 는 그대로고, 사람 세션 · 다른 자동화는 이 판정을 받지 않는다(distillBatchOf = 헤드리스 증류 배치만).
-    //  판정 실패(구 스키마 등)는 «증류 배치 아님» 이다 — 저장을 막지 않는다(distill-batch.ts 와 같은 규율).
-    if (gate.before && input.mode !== "append" && input.mode !== "edit" && await distillBatchOf(ctx?.session)) {
+    //  새 지식 저장과 append · edit 는 그대로고, 사람 세션 · 다른 자동화는 이 판정을 받지 않는다(규약이 적힌 위탁의 판만 — node/task-rules.ts).
+    //  규약을 못 읽으면(구 스키마 등) 걸지 않는다 — 저장을 막지 않는다.
+    if (gate.before && input.mode !== "append" && input.mode !== "edit" && save?.noReplace) {
       const body = String(gate.before.body_md ?? "");
-      throw new HttpError(400, distillReplaceRefusal({
-        name: gate.before.name, version: gate.before.version == null ? null : Number(gate.before.version),
+      throw new HttpError(400, replaceRefusal({
+        label: save.label, name: gate.before.name, version: gate.before.version == null ? null : Number(gate.before.version),
         lines: body ? body.split("\n").length : 0,
       }));
     }
@@ -490,6 +491,7 @@ export const knowledgeSave: Capability = {
             const row = await upsertKnowledge({ ...saveInput, lifecycle }, writeCtx,
               { db: client, insertOnly: true, deferPost: true, visibility: planned.plan.next.open ? "open" : "members", nameResolved: true });
             await writeNewDerivedKnowledge(client, row.name, planned, writeCtx);
+            await ctx?.batch?.inTx(client, { name: row.name, version: Number(row.version), proposal: false });
             return { row, planned };
           });
         } catch (e) {
@@ -565,6 +567,7 @@ export const knowledgeSave: Capability = {
         }
         const row = gate.update === "stage" ? null
           : await upsertKnowledge(saveInput, writeCtx, { db: c, deferPost: true, nameResolved: true, expectedVersion: input.expected_version });
+        await ctx?.batch?.inTx(c, { name: before.name, version: row ? Number(row.version) : null, proposal: !row });
         return { link, row };
       }).catch(rethrowVersionConflict);
       derivedLink = res.link;
@@ -684,13 +687,13 @@ type KnowledgeSetLifecycleInput = z.infer<z.ZodObject<typeof knowledgeSetLifecyc
     return out;
   };
 }
-//  #6113 — 증류 배치 세션엔 다음 행동에 쓰이는 칸만 돌려준다(distill-save.ts slimDistillSaveResponse 머리말). 저장 자체는 이미 끝났다 —
+//  #6113 — 증류 배치 세션엔 다음 행동에 쓰이는 칸만 돌려준다(task-save.ts slimSaveResponse 머리말). 저장 자체는 이미 끝났다 —
 //   여기서는 응답 모양만 바꾼다. 맨 바깥 겹이라 주인 라벨(owner_agent)까지 다 붙은 뒤에 고른다. 사람 세션 · 다른 자동화의 응답은 그대로다.
 {
   const save = knowledgeSave.handler;
   knowledgeSave.handler = async (input: KnowledgeSaveInput, user: LivelyUser, ctx?: CapabilityCtx) => {
     const out = await save(input, user, ctx);
-    return (await distillBatchOf(ctx?.session)) ? slimDistillSaveResponse(out) : out;
+    return (await sessionTaskRules(ctx?.session))?.rules.save?.shortReply ? slimSaveResponse(out) : out;
   };
 }
 

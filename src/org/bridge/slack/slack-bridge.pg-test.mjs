@@ -37,6 +37,8 @@ const mgr = await import(`${D}/org/bridge/manager.js`);
 const store = await import(`${D}/org/bridge/store.js`);
 const { setSlackApiForTest } = await import(`${D}/org/bridge/slack/api.js`);
 const { setAppCredentialFetchForTest } = await import(`${D}/apps/app-credential/call.js`);
+const { withTenant } = await import(`${D}/org/tenant-context.js`);
+const { SINGLE_TENANT_ID } = await import(`${D}/db/tenant-column.js`);
 const { registry } = await import(`${D}/capabilities/index.js`);
 
 let pass = 0, fail = 0;
@@ -54,11 +56,12 @@ const tok = (...p) => p.join("-");
 const APP_TOK = tok("xapp", "1", "A777", "1111", "appsecretAAAA");
 const APP_TOK2 = tok("xapp", "1", "A777", "2222", "appsecretROTATED");
 const APP_TOK_RATE = tok("xapp", "1", "A888", "3333", "appsecretRATE");
+const APP_TOK_LINKS = tok("xapp", "1", "A999", "4444", "appsecretLINKS");
 const BOT_TOK = tok("xoxb", "1111", "2222", "botsecretBBBB");
 const BOT_TOK_BAD = tok("xoxb", "9999", "9999", "revokedCCCC");
 const DAVE_TOK = tok("xoxp", "dave", "user");          // [Slack 연결] 한 사람의 유저 토큰(가짜) — auth.test 가 U_DAVE 를 돌려준다
 const MALLORY_TOK = tok("xoxp", "mallory", "user");    // 위조자의 진짜(가짜 슬랙에서) 유저 토큰 — auth.test 가 U_MALLORY 를 돌려준다
-const ALL_TOKENS = [APP_TOK, APP_TOK2, APP_TOK_RATE, BOT_TOK, BOT_TOK_BAD, DAVE_TOK, MALLORY_TOK];
+const ALL_TOKENS = [APP_TOK, APP_TOK2, APP_TOK_RATE, APP_TOK_LINKS, BOT_TOK, BOT_TOK_BAD, DAVE_TOK, MALLORY_TOK];
 const USER_TOKENS = { [DAVE_TOK]: "U_DAVE", [MALLORY_TOK]: "U_MALLORY" };
 
 // ── 가짜 슬랙 — Web API(POST /api/<메서드>) + 소켓 모드(ws /link) ──
@@ -68,7 +71,7 @@ const SLACK_USERS = {
   U_ALICE: { email: "alice@x.com" }, U_BOB: { email: "bob@x.com" }, U_NOMAP: { email: "stranger@x.com" },
   U_GONE: { email: "alice@x.com", deleted: true }, U_NOMAIL: {}, U_PROP: {},
 };
-const APP_OF_TOKEN = { [APP_TOK]: "A777", [APP_TOK2]: "A777", [APP_TOK_RATE]: "A888" };
+const APP_OF_TOKEN = { [APP_TOK]: "A777", [APP_TOK2]: "A777", [APP_TOK_RATE]: "A888", [APP_TOK_LINKS]: "A999" };
 let ticket = 0;
 const server = http.createServer((req, res) => {
   let raw = "";
@@ -95,6 +98,7 @@ const server = http.createServer((req, res) => {
       if (!u) return out({ ok: false, error: "user_not_found" });
       return out({ ok: true, user: { id: body.user, team_id: "T1", deleted: u.deleted === true, is_bot: false, profile: u.email ? { email: u.email } : {} } });
     }
+    if (method === "chat.unfurl") return out(body.channel === "C0NOTIN00" ? { ok: false, error: "missing_scope" } : { ok: true });
     if (method === "chat.postMessage") {
       if (body.channel === "C0NOTIN00") return out({ ok: false, error: "not_in_channel" });
       return out({ ok: true, channel: body.channel, ts: "999.1", message: { ts: "999.1", text: body.text } });
@@ -223,6 +227,13 @@ try {
   await until(() => mgr.liveBridgeStatus("ops")?.connected === true, 4000, "연결됨");
   chk("연결 — 소켓 모드로 붙고 상태가 «연결됨» · 봇 신원을 안다",
     mgr.liveBridgeStatus("ops")?.slack?.bot_user_id === "UBOT" && calls.some((c) => c.method === "apps.connections.open" && c.token === APP_TOK));
+
+  {
+    const open = () => sockets.filter((s) => s.app_id === "A777" && !s.closed).length;
+    const before = open();
+    const r = await withTenant({ id: SINGLE_TENANT_ID, slug: "primary" }, () => mgr.reconcileBridges());
+    chk("T1 저장한 요청(컨텍스트 없음)과 정비(primary 컨텍스트)가 같은 연결을 본다 — 소켓이 둘로 늘지 않는다", before === 1 && r.started === 0 && r.active === 1, JSON.stringify({ before, ...r }));
+  }
 
   // ── B1 사람 글(이메일 매핑) → 작업 · 받음 표시 ──
   await send(message("U_ALICE", "카드 한도 질문"));
@@ -651,6 +662,83 @@ try {
     chk("P7 \"*\" 로도 태그 글은 app_mention 작업 하나", J7.length === 1 && JSON.parse(J7[0].body).event.type === "app_mention", JSON.stringify(J7.map((j) => JSON.parse(j.body).event.type)));
 
     await setBridge({ id: "ops", events: ["message", "app_mention", "block_actions"] });
+  }
+
+  // ── U 링크 미리보기 — 카드는 그 채널의 모두가 본다: 전원 공개인 것만 실린다 ──
+  {
+    await q(`INSERT INTO knowledge(name, title, body_md, visibility, lifecycle) VALUES
+      ('u-open','공개 문서','# 제목\n\n첫 문단이다.','open','active'), ('u-closed','잠긴 문서','비밀 본문','members','active'), ('u-old','옛 문서','x','open','superseded')`);
+    const lst = (await q(`INSERT INTO project_list(name, visibility) VALUES('u 잠긴 목록','members') RETURNING id`))[0].id;
+    const proj = async (name, o = {}) => (await q(`INSERT INTO project(level, name, description, status, parent_id, list_id, draft, invite_only, trashed_at, created_by) VALUES($1,$2,'설명이다.','active',$3,$4,$5,$6,$7,'alice') RETURNING id`,
+      [o.level ?? "project", name, o.parent ?? null, o.list ?? null, o.draft ?? false, o.invite ?? false, o.trashed ? new Date() : null]))[0].id;
+    const pOpen = await proj("공개 프로젝트"), pDraft = await proj("초안", { draft: true }), pList = await proj("잠긴 목록의 것", { list: lst }), pGone = await proj("지운 것", { trashed: true }), pInvite = await proj("초대제", { invite: true });
+    const tOpen = await proj("공개 태스크", { level: "task", parent: pOpen }), tDraft = await proj("초안의 태스크", { level: "task", parent: pDraft }), tGone = await proj("지운 것의 태스크", { level: "task", parent: pGone }), sDraft = await proj("초안의 서브태스크", { level: "subtask", parent: tDraft });
+    await setMemberSecret(GATEWAY_OWNER, "slack_bridge_app", "links", { secret: APP_TOK_LINKS }, "t");
+    await setMemberSecret(GATEWAY_OWNER, "slack_bridge_bot", "links", { secret: BOT_TOK }, "t");
+    const saved = await cap("org_bridge_set").handler({ id: "links", transport: "slack_socket", agent_only: true, events: ["link_shared"], app_token_ref: "slack_bridge_app:links", bot_token_ref: "slack_bridge_bot:links" }, boss, {});
+    chk("U0 안내한 최소 설정이 그대로 저장되고, 게스트도 카드를 본다고 경고한다", saved.created === true && saved.warnings.some((w) => /게스트/.test(w)), JSON.stringify(saved.warnings));
+    await until(() => mgr.liveBridgeStatus("links")?.connected === true, 4000, "카드 다리 연결");
+    const sendLinks = async (env) => { const k = sockets.filter((x) => !x.closed && x.app_id === "A999").at(-1); k.ws.send(JSON.stringify(env)); await until(() => k.acks.includes(env.envelope_id), 4000, `ack ${env.envelope_id}`); };
+    const url = (h) => `https://gw.test/ui/#/${h}`;
+    const shared = (hashes, o = {}, ev = {}) => evEnv({ type: "link_shared", channel: C1, user: "U_ALICE", message_ts: "77.1", source: "conversations_history", links: hashes.map((h) => ({ domain: "gw.test", url: url(h) })), ...ev }, { is_ext_shared_channel: false, ...o });
+    const unfurls = () => calls.filter((c) => c.method === "chat.unfurl");
+    const seen = () => mgr.liveBridgeStatus("links");
+    const jobsBefore = (await jobs()).length;
+
+    await sendLinks(shared(["k/u-open", "k/u-closed", "k/u-old", "k/u-none"]));
+    await until(() => unfurls().length === 1, 4000, "카드");
+    const u1 = unfurls()[0].body;
+    chk("U1 공개 지식만 카드 — 잠긴 것 · 물러난 것 · 없는 것은 싣지 않는다", u1.channel === C1 && u1.ts === "77.1" && JSON.stringify(Object.keys(u1.unfurls)) === JSON.stringify([url("k/u-open")])
+      && JSON.stringify(u1).includes("첫 문단이다.") && !JSON.stringify(u1).includes("비밀"), JSON.stringify(u1));
+
+    await sendLinks(shared([`projects2/p/${pOpen}`, `projects2/p/${pDraft}`, `projects2/p/${pList}`, `projects2/t/${tOpen}`, `projects2/t/${tDraft}`]));
+    const f1 = seen().filtered ?? 0;
+    await sendLinks(shared([`projects2/p/${pInvite}`, `projects2/t/${sDraft}`]));
+    await until(() => (seen().filtered ?? 0) === f1 + 1, 4000, "초대제 · 초안의 서브태스크 거름");
+    await until(() => unfurls().length === 2, 4000, "프로젝트 카드");
+    chk("U2 프로젝트 · 태스크 — 초안 · 잠긴 목록과 그 태스크는 싣지 않는다",
+      JSON.stringify(Object.keys(unfurls()[1].body.unfurls)) === JSON.stringify([url(`projects2/p/${pOpen}`), url(`projects2/t/${tOpen}`)]), JSON.stringify(unfurls()[1].body));
+
+    await q(`INSERT INTO knowledge(name, title, body_md, visibility, lifecycle) VALUES('u-list','리스트로 연 문서','비밀 본문','members','active')`);
+    const openList = (await q(`INSERT INTO project_list(name) VALUES('u 열린 목록') RETURNING id`))[0].id;
+    await q(`INSERT INTO knowledge_list_grant(name, list_id) VALUES('u-list', $1)`, [openList]);
+    await cap("vis_axis_set").handler({ axis: "project", on: false, confirm: true }, boss, {});
+    const locked = [`projects2/p/${pDraft}`, `projects2/p/${pList}`, `projects2/p/${pInvite}`, `projects2/t/${tDraft}`, "k/u-list"];
+    await sendLinks(shared(locked));
+    await until(() => (seen().filtered ?? 0) === f1 + 2, 4000, "축을 꺼도 거름");
+    chk("U10 프로젝트 축을 꺼도 잠긴 것 · 초안 · 초대제 · 대상을 정한 지식에는 카드가 없다", unfurls().length === 2, JSON.stringify(unfurls().at(-1)?.body));
+    await cap("vis_axis_set").handler({ axis: "project", on: true }, boss, {});
+
+    const f0 = seen().filtered ?? 0;
+    await sendLinks(shared([`projects2/p/${pGone}`, `projects2/t/${tGone}`, "k/u-closed"]));
+    await sendLinks(shared(["k/u-open"], { is_ext_shared_channel: true }));
+    await until(() => (seen().filtered ?? 0) >= f0 + 2, 4000, "거름");
+    chk("U3 보일 것이 없거나 다른 회사와 함께 쓰는 채널이면 슬랙을 부르지 않는다", unfurls().length === 2);
+
+    await sendLinks(shared(["k/u-open"], {}, { channel: "C0NOTIN00" }));
+    await until(() => /links:write/.test(seen().last_error ?? ""), 4000, "오류 표시");
+    chk("U4 슬랙이 거절하면 다리 상태에 까닭이 남는다", /missing_scope/.test(seen().last_error));
+    chk("U5 앱 작업으로 넘기지 않는다", (await jobs()).length === jobsBefore);
+
+    const putLinks = (enabled) => cap("org_bridge_set").handler({ id: "links", enabled }, boss, {});
+    const off = (await putLinks(false)).bridge;
+    await until(() => sockets.filter((x) => x.app_id === "A999").every((x) => x.closed), 4000, "끄면 연결을 내린다");
+    const on = (await putLinks(true)).bridge;
+    await until(() => mgr.liveBridgeStatus("links")?.connected === true, 4000, "다시 연결");
+    chk("U8 화면의 스위치(id · enabled 만 보냄) — 껐다 켜도 설정이 그대로다", off.enabled === false && on.enabled === true && on.agent_only === true && !on.app_id && JSON.stringify(on.events) === JSON.stringify(["link_shared"]), JSON.stringify(on));
+
+    const both = await cap("org_bridge_set").handler({ id: "ops", events: ["message", "app_mention", "block_actions", "link_shared"] }, boss, {});
+    chk("U9 앱이 있는 다리에 link_shared 를 적으면 카드를 달지 않는다고 말한다", both.warnings.some((w) => /카드를 달지 않습니다/.test(w)), JSON.stringify(both.warnings));
+    const n0 = unfurls().length;
+    await send(shared(["k/u-open"]));
+    await until(async () => (await jobs()).length === jobsBefore + 1, 4000, "앱 작업");
+    chk("U7 앱이 있는 다리의 link_shared 는 종전대로 앱이 받는다", unfurls().length === n0);
+    await setBridge({ id: "ops", events: ["message", "app_mention", "block_actions"] });
+    await cap("org_bridge_remove").handler({ id: "links" }, boss, {});
+
+    const listed = await cap("org_bridges").handler({}, boss, {});
+    chk("U6 카드만 다는 앱의 매니페스트 — 글 읽기 권한 없이 게이트웨이 도메인만", JSON.stringify(listed.slack_unfurl.manifest.oauth_config.scopes.bot) === JSON.stringify(["links:read", "links:write"])
+      && JSON.stringify(listed.slack_unfurl.manifest.features.unfurl_domains) === JSON.stringify(["gw.test"]));
   }
 
   // ── 목록 · 지우기 · S1 비밀 ──

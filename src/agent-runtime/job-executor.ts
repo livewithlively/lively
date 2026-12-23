@@ -9,10 +9,9 @@ import { isEffort, MODEL_RE, type Effort } from "../agent-jobs/runner.js";
 import { enqueueAgentJob, stopAgentJob, type AgentJobDeps } from "../agent-jobs/service.js";
 import type { AgentJobRow } from "../agent-jobs/store.js";
 import { NODE_OFF, NODE_OLD } from "../agent-jobs/launch-node.js";
-import { linkedSource } from "../ai-runs/plan.js";
-import { troubleOf } from "./account-plan.js";
-import { PLAIN_SETUP, type RunAccountRef } from "./contract.js";
-import { SegmentStartError, type SegmentExecutor, type SegmentOutcome, type SegmentStart } from "./executor.js";
+import { seatKey, troubleOf } from "./account-plan.js";
+import { PLAIN_SETUP, type ModelProvider, type RunAccountRef } from "./contract.js";
+import { SegmentStartError, type SegmentEnd, type SegmentExecutor, type SegmentStart } from "./executor.js";
 import { NODE_WAIT_ATTEMPTS } from "./plan.js";
 import { actorKey } from "./store.js";
 
@@ -20,12 +19,14 @@ export interface JobExecutorDeps {
   jobs(): Promise<AgentJobDeps>;
   /** 그 구간을 돌리는 작업(없으면 null). */
   jobOfSegment(segmentId: number): Promise<number | null>;
-  /** 그 사람이 지정한 실행기의 로그인을 지금 빌릴 수 있나. pending = 갱신하는 중이라 곧 된다. */
-  leaseState(memberId: string, harness: "codex" | "claude"): Promise<"ready" | "pending" | "none">;
+  /** 그 로그인의 토큰을 지금 빌릴 수 있나. pending = 갱신하는 중이라 곧 된다. */
+  leaseState(loginId: string, provider: ModelProvider): Promise<"ready" | "pending" | "none">;
   /** 작업을 돌릴 앱 폴더(「에이전트」 앱) — 빈 홈에서 도는 작업의 자리다. */
   appId: string;
-  /** 에이전트 설정이 고른 컴퓨터(노드)에서 이 구간을 돌릴 수 있나 — 띄울 때마다 다시 본다. why = 못 돌릴 까닭(transient 면 곧 될 수 있다). */
-  nodeCheck(nodeId: string, o: { sponsor: string | null; account: RunAccountRef }): Promise<{ why: string; transient: boolean } | null>;
+  /** 에이전트 설정이 고른 컴퓨터에서 실제로 돌릴 자리 — 격리 실행을 준비한 컴퓨터면 그 안이다(#6707 node/guest jobSeatOf). */
+  nodeSeat(nodeId: string, sponsor: string | null): Promise<string>;
+  /** 에이전트 설정이 고른 컴퓨터(노드)에서 이 구간을 돌릴 수 있나 — 띄울 때마다 다시 본다. why = 못 돌릴 까닭(transient 면 곧 될 수 있고, long 이면 꺼진 지 한참 됐다). */
+  nodeCheck(nodeId: string, o: { sponsor: string | null; account: RunAccountRef }): Promise<{ why: string; transient: boolean; long?: boolean } | null>;
 }
 /** 에이전트 설정의 모델 · 생각 깊이 — 하네스가 모르는 값이면 띄우지 않는다(말없이 기본값으로 바꾸지 않는다). */
 function modelOf(model: string | null, effort: string | null): { model: string | null; effort: Effort | null } {
@@ -36,7 +37,7 @@ function modelOf(model: string | null, effort: string | null): { model: string |
 
 const segmentIdOf = (key: string): number => Number(/^s([1-9][0-9]*)$/.exec(key)?.[1] ?? NaN);
 const jobIdOf = (ref: string): number => (/^[1-9][0-9]*$/.test(ref) ? Number(ref) : NaN);
-/** 작업 행 → 실행 계정. 공용 구독 표시는 행 밖 칸이라 부르는 쪽이 준다. */
+/** 작업 행 → 실행 계정. sharedSeat(요청자 자신의 계정이 아니다)는 행 밖 칸이라 부르는 쪽이 준다. */
 export const accountOfJob = (j: Pick<AgentJobRow, "account_kind" | "account_member"> & Partial<Pick<AgentJobRow, "harness">>, sharedSeat: boolean): RunAccountRef =>
   j.account_kind === "api_key" || !j.account_member ? { kind: "workspace_key", provider: "anthropic" } : { kind: sharedSeat ? "service_seat" : "member", provider: j.harness === "codex" ? "openai" : "anthropic", memberId: j.account_member };
 
@@ -47,14 +48,14 @@ export const failureText = (j: Pick<AgentJobRow, "error" | "result">): string =>
 };
 
 /** 끝난 작업 → 구간의 끝. 문장은 맡긴 사람에게 보인다 — 하네스 · 컨테이너의 말은 싣지 않는다. */
-export function outcomeOfJob(j: Pick<AgentJobRow, "status" | "error" | "result" | "ended_at" | "account_kind" | "account_member">): SegmentOutcome {
+export function outcomeOfJob(j: Pick<AgentJobRow, "status" | "error" | "result" | "ended_at" | "account_kind" | "account_member"> & Partial<Pick<AgentJobRow, "harness">>): SegmentEnd {
   const r = j.result as { text?: unknown; answers?: unknown } | null, answers = Array.isArray(r?.answers) ? { answers: r.answers.map(String) } : {};
   if (j.status === "done") return { status: "done", text: String(r?.text ?? ""), ...answers };
   if (j.status === "canceled") return { status: "cancelled", reason: j.error?.replace(/^더 돌릴 수 없게 돼 멈췄습니다 — /, "") ?? null };
-  const fail = (code: string, message: string): SegmentOutcome => ({ status: "failed", code, message });
+  const fail = (code: string, message: string): SegmentEnd => ({ status: "failed", code, message });
   if (j.status === "timeout") return fail("timeout", "정해진 시간 안에 끝내지 못해 멈췄어요. 일을 나눠서 다시 맡겨 주세요.");
   const text = failureText(j), trouble = troubleOf(text, j.ended_at ? +new Date(j.ended_at) : Date.now());
-  const seat = trouble && j.account_kind === "subscription" && j.account_member ? { seat: j.account_member, ...answers } : {};
+  const seat = trouble ? { seat: seatKey(accountOfJob(j, false)), ...answers } : {};
   if (trouble?.kind === "limit" || /오늘 토큰 상한/.test(text)) return { ...fail("limit_reached", "이 에이전트가 쓰는 계정의 사용 한도가 찼어요. 한도가 풀린 뒤 다시 맡겨 주세요."), ...seat };
   if (trouble?.kind === "login") return { ...fail("login_required", j.account_kind === "api_key" ? "이 에이전트가 쓰는 API 키가 맞지 않아요. 관리자가 키를 다시 등록해야 이어 갈 수 있어요." : "이 에이전트가 쓰는 계정의 로그인이 만료됐어요. 다시 로그인해야 이어 갈 수 있어요."), ...seat };
   if (text.includes(NODE_OFF) || text.includes(NODE_OLD)) return fail("executor_off", text.includes(NODE_OLD) ? "이 에이전트가 도는 컴퓨터의 라이블리를 새 판으로 올려야 해요. 올린 뒤 다시 맡겨 주세요." : "이 에이전트가 도는 컴퓨터가 꺼져 있어 시작하지 못했어요. 켜진 뒤 다시 맡겨 주세요.");
@@ -82,24 +83,26 @@ export function jobExecutor(d: JobExecutorDeps): SegmentExecutor {
       const own = s.account.kind === "workspace_key" ? null : s.account.memberId;
       const harness = s.account.provider === "openai" ? "codex" : "claude";
       if (harness === "codex") {
-        const team = s.account.kind === "service_seat" && linkedSource(s.account.memberId) === "codex"
-          && (s.requester.trigger === "schedule" || s.requester.trigger === "event" || s.requester.actor.standing === "member");
-        const personal = s.account.kind === "member" && s.requester.trigger === "schedule" && s.requester.createdBy === own && s.policy.agent.sponsor === own && s.policy.setup?.node;
-        if ((!team && !personal) || !s.policy.setup?.builtin || s.resumeRef) {
-          throw new SegmentStartError("ChatGPT는 승격한 팀 구독이나 본인 컴퓨터에서 시작하는 본인 정기 업무에 쓸 수 있어요.", false, "executor_off");
-        }
+        //  내장 도구를 끄고 라이블리 도구만 쓰게 하는 자리가 Codex 실행에는 아직 없다 — 셸을 쓰는 에이전트만 돈다.
+        if (!own || !s.policy.setup?.builtin || s.resumeRef) throw new SegmentStartError("ChatGPT로는 컴퓨터를 쓰는 에이전트만 돌 수 있어요. 에이전트 설정에서 모델이나 실행 환경을 바꿔 주세요.", false, "executor_off");
         if (s.policy.setup.model && !s.policy.setup.model.startsWith("gpt-")) throw new SegmentStartError("ChatGPT 계정에 맞는 모델을 고르거나 모델 지정을 해제해 주세요.", false, "start_failed");
       }
       if (own) {
-        const lease = await d.leaseState(own, harness);
-        if (lease === "pending") throw new SegmentStartError("지정한 계정의 로그인을 갱신하는 중", true, "login_required", own);
-        if (lease === "none") throw new SegmentStartError("이 에이전트에 지정한 계정의 로그인이 없거나 만료됐어요.", false, "login_required", own);
+        const lease = await d.leaseState(own, s.account.provider);
+        if (lease === "pending") throw new SegmentStartError("AI 계정의 로그인을 갱신하는 중", true, "login_required", seatKey(s.account));
+        if (lease === "none") throw new SegmentStartError("AI 계정의 로그인이 풀렸어요. 환경설정의 AI 계정에서 다시 로그인해 주세요.", false, "login_required", seatKey(s.account));
       }
       const prev = s.resumeRef ? await jobs.store.getAgentJob(jobIdOf(s.resumeRef)) : null;
       const p = await jobs.policy(), setup = s.policy.setup ?? PLAIN_SETUP, use = modelOf(setup.model, setup.effort);
       //  다른 컴퓨터에서 도는 것은 셸을 쓰는 실행뿐이다 — 라이블리 도구만 쓰는 실행은 어디서 돌아도 같아 이 배포의 자리에서 돈다.
-      const node = setup.builtin ? setup.node : null, no = node ? await d.nodeCheck(node, { sponsor: s.policy.agent.sponsor, account: s.account }) : null;
-      if (no) throw new SegmentStartError(no.why, no.transient, "executor_off", null, s.requester.trigger === "schedule" ? NODE_WAIT_ATTEMPTS : null);
+      //  옮긴 실행은 옮긴 자리에서 이어진다. 같은 대화의 다음 실행은 파일이 있는 그 자리를 먼저 찾고, 쓸 수 없으면 정해 둔 자리에서 돈다(#6704).
+      const check = (n: string | null) => (n ? d.nodeCheck(n, { sponsor: s.policy.agent.sponsor, account: s.account }) : null), at = setup.builtin && harness === "claude" ? s.at : null;
+      const home = setup.builtin && setup.node ? await d.nodeSeat(setup.node, s.policy.agent.sponsor) : null;
+      let node = at ? at.node : home, no = await check(node);
+      if (no && at && !at.attempt) no = await check(node = home);
+      //  한참 꺼져 있던 컴퓨터는 더 두드리지 않는다 — 기다리는 사람이 있다. 정해 둔 업무는 그 시각에 막 깨어나는 컴퓨터가 있어 기다린다.
+      const waits = s.requester.trigger === "schedule";
+      if (no) throw new SegmentStartError(no.why, no.transient && (waits || !no.long), "executor_off", null, waits ? NODE_WAIT_ATTEMPTS : null);
       //  남는 것은 작업 폴더뿐이고 홈은 구간마다 새로 만든다(plan.agentFolder). 붙일 수 없는 배포면 이 구간만의 빈 폴더에서 돈다.
       const folder = setup.builtin && setup.home !== "fresh" && (node || jobs.agentFolders === true) ? agentFolder(s.policy.agent.key, setup.home === "conversation" ? s.conversationId : null) : null;
       try {

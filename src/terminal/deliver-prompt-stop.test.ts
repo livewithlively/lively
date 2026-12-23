@@ -11,6 +11,7 @@ function deps(o: {
   row?: Row | Error;
   pc?: string;
   nodeGone?: boolean | null | Error;
+  relist?: boolean | Error;
   centralGone?: boolean | null | Error;
 }): { d: PromptStopDeps; asked: string[] } {
   const asked: string[] = [];
@@ -21,6 +22,7 @@ function deps(o: {
       state: async (id) => { asked.push(`state:${id}`); return val(o.row as Row | Error); },
       memberPcNode: (raw) => { asked.push(`pc:${raw ?? ""}`); return o.pc ?? ""; },
       nodeGone: async (n, id) => { asked.push(`node:${n}:${id}`); return val(o.nodeGone ?? null); },
+      relist: async (n, id) => { asked.push(`relist:${n}:${id}`); return val(o.relist ?? false); },
       centralGone: async (id) => { asked.push(`central:${id}`); return val(o.centralGone ?? null); },
     },
   };
@@ -64,6 +66,13 @@ test("P5·P6 멤버 PC 세션인데 «끝남» 확답이 없으면 unreachable �
   for (const g of [false, null, new Error("node-offline")]) {
     assert.deepEqual(await promptStop("s1", ME, "", deps({ row: mine({ node_id: "pc-1" }), pc: "pc-1", nodeGone: g }).d), { verdict: "unreachable" }, String(g));
   }
+});
+
+test("★ P6-1 살아 있다고 확답했는데 목록에만 없으면 방금 연 세션이다. 목록을 다시 받아 그 컴퓨터에 넣는다 (#6707)", async () => {
+  const at = { row: mine({ node_id: "pc-1" }), pc: "pc-1" };
+  assert.deepEqual(await promptStop("s1", ME, "", deps({ ...at, nodeGone: false, relist: true }).d), { verdict: "deliver", nodeId: "pc-1" });
+  for (const relist of [false, new Error("node-rpc-timeout")]) assert.deepEqual(await promptStop("s1", ME, "", deps({ ...at, nodeGone: false, relist }).d), { verdict: "unreachable" }, String(relist));
+  const unknown = deps({ ...at, nodeGone: null, relist: true }); assert.deepEqual(await promptStop("s1", ME, "", unknown.d), { verdict: "unreachable" }); assert.ok(!unknown.asked.some((a) => a.startsWith("relist:")), "답을 못 받았는데 넣으려 한다");
 });
 
 test("★ P7 중앙 세션의 tmux 가 «없다» 고 확답하면 stopped — 주인만 되살린다", async () => {

@@ -12,7 +12,8 @@ import type { LivelyUser } from "../context.js";
 import { mintToken } from "../org/store/tokens.js";
 import { getActiveGrant } from "../org/store/apps.js";
 import { getApp } from "../org/store/apps.js";
-import { toolAllowed } from "./grant.js";
+import { APP_OWN_RUN_TOOLS, toolAllowed } from "./grant.js";
+import { namesTool } from "../mcp/tool-names.js";
 import { canSeeApp } from "./visibility.js";
 import { getMember } from "../org/store/members.js";
 
@@ -103,13 +104,14 @@ export const APP_TOOL_EXEMPT: ReadonlySet<string> = new Set([
  *  - appId 없음(일반 세션) → 항상 허용
  *  - EXEMPT 인프라 능력 → grant 무관 허용(세션 배관 — 위 APP_TOOL_EXEMPT 주석)
  *  - appId 있는데 grant.tools 가 null(grant 사라짐) → 전부 차단(fail-closed)
+ *  - 자기 실행의 사양(grant.ts APP_OWN_RUN_TOOLS) → 동의가 살아 있으면 허용
  *  - 그 외 → toolAllowed(글롭 매칭)
  */
 export function decideAppTool(appId: string | undefined, tools: string[] | null, toolName: string, exempt = true): boolean {
   if (!appId) return true;
   if (exempt && APP_TOOL_EXEMPT.has(toolName)) return true; // 읽기/보고/인프라 배관 — grant 무관(콘텐츠 쓰기는 여기 없음)
   if (tools === null) return false;
-  return toolAllowed(tools, toolName);
+  return APP_OWN_RUN_TOOLS.has(toolName) || toolAllowed(tools, toolName);
 }
 
 /** 이 유저가 이 도구를 호출할 수 있나 — 도구 상한(toolCeiling)이 있으면 그 안의 이름만, 그다음 앱 세션(user.appId 있음)은 그 앱 동의로 좁힌다.
@@ -117,7 +119,7 @@ export function decideAppTool(appId: string | undefined, tools: string[] | null,
 export async function appToolAllowed(user: LivelyUser, toolName: string): Promise<boolean> {
   //  도구 상한(앱 AI 작업 토큰 — 매니페스트 ai.tools)은 무엇보다 먼저 본다: 정확한 이름이 목록에 있어야 한다. 세션 배관 면제(EXEMPT)도 상한을 넘지 못한다 —
   //   작업 AI 는 키트 훅이 꺼져(runner.claudeJobArgv) 배관을 쓰지 않는다. 상한 안이어도 아래 앱 동의를 또 통과해야 한다. 빈 상한([])은 아무것도 허락하지 않는다.
-  if (user.toolCeiling != null && !user.toolCeiling.includes(toolName)) return false;
+  if (user.toolCeiling != null && !namesTool(user.toolCeiling, toolName)) return false;
   if (!user.appId) return true; // DB 조회 없이 빠르게 통과(일반 세션 핫패스)
   const tools = await grantTools(user.appId, user.userId);
   //  #4483 앱 서버 주체(제3자 서버 코드가 방문자 이름으로 부른다)는 세션 배관 면제를 안 탄다 — 훅 소스·자산 본문·회사 컨텍스트를
@@ -131,7 +133,7 @@ export async function appToolAllowed(user: LivelyUser, toolName: string): Promis
  */
 export async function requireAppTool(user: LivelyUser, toolName: string, facts: { args?: unknown; writes?: boolean } = {}): Promise<LivelyUser> {
   //  상한 밖은 앱 동의 밖과 고칠 곳이 달라 말을 나눈다 — 앱 제작자가 매니페스트 ai.tools 를 고치면 된다.
-  if (user.toolCeiling != null && !user.toolCeiling.includes(toolName)) {
+  if (user.toolCeiling != null && !namesTool(user.toolCeiling, toolName)) {
     throw new HttpError(403, `이 작업은 '${toolName}' 도구를 쓸 수 없습니다(앱이 이 작업에 허용한 도구 밖 — 매니페스트 ai.tools · 에이전트면 「에이전트」 화면의 손발 설정)`);
   }
   if (!(await appToolAllowed(user, toolName))) {

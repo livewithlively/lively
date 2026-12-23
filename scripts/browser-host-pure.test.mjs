@@ -240,13 +240,12 @@ const { handoffReplay, handoffWakeText, handoffByHuman, handoffShouldWake, HANDO
     ok(/if \(takeUnheardHandoff\(S, \{ done: ans\.r\.done, \.\.\.\(ans\.r\.reason \? \{ reason: ans\.r\.reason \} : \{\}\) \}\)\) return;/.test(fail) && fail.indexOf("takeUnheardHandoff(") < fail.indexOf("toast(HANDOFF_WAKE_FAIL)"),
       "UH7 ★ 못 넣었으면 받을 곳에 먼저 묻고, 받았으면 알림을 띄우지 않는다");
     ok((op.match(/toast\(HANDOFF_WAKE_FAIL\)/g) || []).length === 1, "UH7 받지 않았을 때의 알림은 그대로 한 자리다");
-    const main = readFileSync(join(root, "web/v2/main.ts"), "utf8");
-    const drive = main.slice(main.indexOf("function hubDrive(): HubDrive | null {"), main.indexOf("/** 목록에 세우는 세션인가"));
+    const drive = readFileSync(join(root, "apps/builtin/connect/ui/drive.ts"), "utf8");
     ok(/unheard: \(take\) => onUnheardHandoff\(take\),/.test(drive), "UH8 ★ 가져오기 화면의 다리가 받을 곳을 건다");
     ok(/watch: \(fn\) => onTabEvent\(\(ev\) => \{ if \(ev\.type === 'handoff' \|\| ev\.type === 'tabs'\) fn\(\); \}\),/.test(drive), "UH8 넘김이 뜨거나 걷히면 가져오기 화면에 알린다");
-    ok(/helper: \(requested\) => \{\s*\n\s*if \(!data\.loadedAt\) return null;/.test(drive) && /const rows = \(data\.hidden \?\? \[\]\)\.map\(/.test(drive) && /return pickHelper\(target \? \[target\] : rows\)/.test(drive) && /up: !!\(s\.live && s\.alive\), down: r\.restorable === true/.test(drive) && /createdAt: s\.createdAt \?\? 0/.test(drive) && /tabsOfSession\(s\.id\)\.some\(\(t\) => !!t\.handoff\)/.test(drive),
+    ok(/helper: \(requested\) => \{\s*\n\s*if \(!data\(\)\.loadedAt\) return null;/.test(drive) && /const rows = \(data\(\)\.hidden \?\? \[\]\)\.map\(/.test(drive) && /return pickHelper\(target \? \[target\] : rows\)/.test(drive) && /up: !!\(s\.live && s\.alive\), down: r\.restorable === true/.test(drive) && /createdAt: s\.createdAt \?\? 0/.test(drive) && /tabsOfSession\(s\.id\)\.some\(\(t\) => !!t\.handoff\)/.test(drive),
       "UH8 ★ 살아 있는 도우미는 숨은 목록의 떠 있는 행 · 넘김은 그 세션의 어느 탭이든 본다 · 목록을 못 읽었으면 모름");
-    ok(/alive: \(sid\) => \{\s*\n\s*const s = data\.loadedAt \? findSess\(sid\) : undefined;\s*\n\s*return s \? !!\(s\.live && s\.alive\) : null;/.test(drive),
+    ok(/alive: \(sid\) => \{\s*\n\s*const s = data\(\)\.loadedAt \? findSess\(sid\) : undefined;\s*\n\s*return s \? !!\(s\.live && s\.alive\) : null;/.test(drive),
       "UH8 ★ 떠 있나 — 행이 멈췄다고 할 때만 거짓 · 목록을 못 읽었거나 행이 없으면 모름(방금 연 세션을 멈춘 것으로 보지 않는다)");
   }
   //  모든 하네스에서 나눈다 — 하네스 이름으로 가르지 않는다.

@@ -1,6 +1,6 @@
 {
   "name": "lively-mobile",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "private": true,
   "license": "Apache-2.0",
   "description": "라이블리 휴대폰 앱 — iOS·안드로이드 한 벌(Capacitor). 웹 화면을 그대로 싣고, 로그인·푸시·알림 이동만 앱이 맡는다",

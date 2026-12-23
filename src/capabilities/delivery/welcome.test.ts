@@ -169,17 +169,21 @@ t("㊳ 자격 값은 응답에 절대 싣지 않는다", () => {
 // ── 승인이 곧 스위치다 (#1881 L3 · #1813) ──────────────────────────────────
 //  갈래(=위키 분류)를 만들어도 증류기가 꺼져 있으면 자료는 자료로만 남는다 — 빈 서랍이다.
 //  local-preset 머리말이 "온보딩 승인 때 켠다"고 설계를 적어 뒀는데 정작 그 코드가 없었다(실측 2026-08-27).
-//  런타임으로 재려면 DB·크론이 필요하므로 **배선 자체**를 소스에서 못박는다(㉟~㊲와 같은 이유).
+//  코어는 정한 카테고리를 알리고(welcome.categories) 증류 앱이 켠다. 실제로 켜지는지는 distill-parity.pg-test 가 돌려 보고, 여기는 두 쪽의 배선을 소스에서 못박는다.
+const APP = readFileSync(new URL("../../../apps/builtin/distill/server/app.ts", import.meta.url), "utf8");
+const onCategories = APP.slice(APP.indexOf("async function onWelcomeCategories"), APP.indexOf("export const server"));
 t("㊽ 갈래를 만들면 로컬 증류기를 켠다 — 안 켜면 위키가 빈 채로 남는다", () => {
-  assert.match(SRC, /ensureLocalFilesDistiller\(\{ enable: true/,
+  assert.match(SRC, /emitToApps\("welcome\.categories", \{[^}]*created: created\.length > 0/, "만든 갈래가 있는지를 앱에 알리지 않는다");
+  assert.match(onCategories, /ensureLocalFilesDistiller\(\{ enable: true/,
     "승인 때 증류기를 켜지 않는다 — 올린 자료가 지식이 되지 않는다");
-  assert.match(SRC, /if \(created\.length\) \{[\s\S]{0,400}ensureLocalFilesDistiller/,
+  assert.match(onCategories, /if \(created\) \{[\s\S]{0,200}ensureLocalFilesDistiller/,
     "갈래를 하나도 안 만든 사람에게도 켠다 — 승인한 적이 없는 사람이다");
 });
 
 t("㊾ 증류기 켜기가 실패해도 온보딩은 끝난다 — 마무리를 막지 않는다", () => {
-  const seg = SRC.slice(SRC.indexOf("ensureLocalFilesDistiller"));
-  assert.match(seg.slice(0, 300), /catch/, "실패가 마무리를 통째로 깨뜨린다");
+  assert.match(SRC.slice(SRC.indexOf('emitToApps("welcome.categories"')).slice(0, 300), /\.catch\(/, "실패가 마무리를 통째로 깨뜨린다");
+  const seg = onCategories.slice(onCategories.indexOf("ensureLocalFilesDistiller"));
+  assert.match(seg.slice(0, 300), /catch/, "증류기를 못 켜면 레인 뼈대도 못 만든다");
 });
 
 // ── 하다 만 자리 저장 (#2207) ───────────────────────────────────────────────
@@ -309,7 +313,7 @@ t("S4 반영은 출처 갈래로 카테고리도 레인도 만들지 않는다",
   const apply = SRC.slice(SRC.indexOf('restRead("me_welcome_apply"'));
   const loop = apply.slice(apply.indexOf("for (const d of wanted)"), apply.indexOf("createCategory("));
   assert.match(loop, /if \(isSourceDrawer\(name\)\) \{ excluded\.push\(name\); continue; \}/, "카테고리를 만들기 전에 출처 갈래를 거르지 않는다");
-  const lanes = apply.slice(apply.indexOf("const skeletonDrawers"), apply.indexOf("applyLaneSkeleton("));
+  const lanes = apply.slice(apply.indexOf("const drawers = wanted"), apply.indexOf('emitToApps("welcome.categories"'));
   assert.match(lanes, /!isSourceDrawer\(n\)/, "레인 뼈대에 출처 갈래가 들어간다");
 });
 console.log(`\n${pass} passed, ${fail} failed`);

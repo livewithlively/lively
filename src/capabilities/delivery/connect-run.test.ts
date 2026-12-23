@@ -327,6 +327,29 @@ await t("P1~P7 자동 규칙 — 노드 0 중앙 · 켜진 내 것 · 꺼지면 
   assert.equal(chooseConnectPlace([N("sh", { harnesses: ["shell"] })], "").nodeId, "", "P7 AI 를 못 띄우는 노드는 후보가 아니다");
 });
 
+await t("P7b ★ (#6707) 격리 실행이 기본이다 — 로그인된 것이 있으면 그 컴퓨터의 도우미는 거기서 · 직접 실행을 골랐으면 직접 · 로그인이 없거나 못 쓰면 종전대로", () => {
+  const g = (o: Partial<PlaceNode> = {}) => N("guest-1", { guest: true, hostNode: "mac", logins: { claude: true }, ...o }), mac = (o: Partial<PlaceNode> = {}) => N("mac", { logins: { claude: true }, sessions: 23, connectedAt: 9, ...o });
+  const at = (nodes: PlaceNode[], pref = "", local = "", direct = false) => chooseConnectPlace(nodes, pref, local, direct).nodeId;
+  assert.equal(at([mac(), g()]), "guest-1", "자동"); assert.equal(at([mac(), g()], "mac"), "guest-1", "준비하기 전에 골라 둔 컴퓨터"); assert.equal(at([mac(), g()], "guest-1"), "guest-1");
+  assert.equal(at([mac(), g()], "mac", "", true), "mac", "★ 사람이 고른 직접 실행을 바꾼다");
+  assert.equal(at([mac(), g({ logins: { claude: false } })]), "mac", "★ 로그인 화면에서 멈출 자리를 고른다"); assert.equal(at([mac(), g({ logins: null })]), "mac"); assert.equal(at([mac(), g({ online: false })]), "mac", "처음 준비하는 중이거나 사람이 꺼 두었으면 종전대로");
+  const other = N("pc", { logins: { claude: true }, sessions: 7 });
+  assert.equal(at([other, mac(), g()]), "guest-1", "직접 실행의 세션도 그 컴퓨터의 것으로 센다"); assert.equal(at([other, mac(), g()], "", "pc"), "pc", "앞에 있는 컴퓨터가 먼저다"); assert.equal(at([other, mac({ sessions: 0 }), g()], "", "mac"), "guest-1", "앞에 있는 컴퓨터의 격리 실행");
+  assert.equal(at([mac(), g({ mine: false })]), "mac", "남의 것을 쓴다"); assert.equal(at([g(), N("box", { mine: false, sessions: 99 })]), "guest-1");
+});
+
+await t("P7c ★ (#6707) 준비해 둔 격리 실행을 잠깐 못 쓰면 직접 실행으로 바꾸지 않는다 — 내 다른 컴퓨터나 중앙에서 열고 까닭을 남긴다 · 공유 컴퓨터로 새지 않는다", () => {
+  const g = (o: Partial<PlaceNode> = {}) => N("guest-1", { guest: true, hostNode: "mac", online: false, kept: true, logins: { claude: true }, ...o }), mac = (o: Partial<PlaceNode> = {}) => N("mac", { name: "맥북", logins: { claude: true }, sessions: 23, ...o });
+  const at = (nodes: PlaceNode[], pref = "", local = "", direct = false) => { const p = chooseConnectPlace(nodes, pref, local, direct); return [p.nodeId, p.fellBack?.why ?? null, p.fellBack?.name ?? null]; };
+  assert.deepEqual(at([mac(), g()]), ["", "resting", "맥북 (격리 실행)"], "말없이 직접 실행에서 연다");
+  assert.deepEqual(at([mac(), g(), N("box", { mine: false, sessions: 99 })]), ["", "resting", "맥북 (격리 실행)"], "공유 컴퓨터로 샌다");
+  assert.deepEqual(at([mac(), g()], "mac"), ["", "offline", null], "골라 둔 컴퓨터도 같다"); assert.deepEqual(at([mac(), g()], "mac", "", true), ["mac", null, null], "사람이 고른 직접 실행은 그대로");
+  const pc = N("pc", { logins: { claude: true }, sessions: 7 });
+  assert.deepEqual(at([mac(), g(), pc]), ["pc", "resting", "맥북 (격리 실행)"], "내 다른 컴퓨터가 있으면 거기서"); assert.deepEqual(at([mac(), g(), pc], "", "pc"), ["pc", null, null], "앞에 있는 다른 컴퓨터에서 여는 사람에게 꺼 둔 컴퓨터의 얘기를 한다");
+  assert.deepEqual(at([mac(), g({ logins: { claude: false } })]), ["mac", null, null], "로그인이 없으면 도우미는 종전대로"); assert.deepEqual(at([mac({ online: false }), g(), N("box", { mine: false })]), ["box", null, null], "컴퓨터가 꺼져 있으면 종전 규칙이다");
+  assert.deepEqual(at([mac(), g(), g({ id: "guest-2", online: true })]), ["guest-2", null, null], "다시 설치해 켜져 있는 것이 먼저다");
+});
+
 await t("P8~P11b 설정값 — central 은 중앙 · 켜진 설정 노드 우선 · 못 쓰면 규칙으로 돌아오고 까닭(offline · gone · no-ai)", () => {
   assert.equal(chooseConnectPlace([N("mac")], "central").nodeId, "", "P8 늘 중앙을 골랐는데 노드에서 연다");
   assert.equal(chooseConnectPlace([N("mac", { sessions: 50 }), N("shared", { mine: false })], "shared").nodeId, "shared", "P9 설정 노드(1등 아님)를 따르지 않는다");
@@ -493,6 +516,18 @@ await t("C24 설정 노드가 꺼져 있으면 규칙 자리에서 열고 그 �
   assert.deepEqual(r.ai && r.node_fell_back, { id: "air", why: "offline" });
 });
 
+await t("C24b ★ (#6707) 도우미도 격리 실행에서 연다 · 사람이 직접 실행을 골랐으면 직접", async () => {
+  const nodes = [N("mac", { logins: { claude: true } }), N("guest-1", { guest: true, hostNode: "mac", logins: { claude: true } })];
+  for (const [input, want] of [[{ text: "x" }, "guest-1"], [{ text: "x", node: "mac" }, "guest-1"], [{ text: "x", node: "mac", direct: true }, "mac"], [{ text: "x", node: "mac", direct: "true" }, "guest-1"]] as const) {
+    const { deps, log } = fake({ nodes }); await openConnectRun(user, input, deps); assert.deepEqual(log.open.map((x) => x.nodeId), [want], JSON.stringify(input));
+  }
+});
+
+await t("C24c ★ (#6707) 앱을 꺼 격리 실행을 못 쓰면 중앙에서 열고 까닭을 돌려준다", async () => {
+  const { deps, log } = fake({ nodes: [N("mac", { name: "맥북", logins: { claude: true } }), N("guest-1", { guest: true, hostNode: "mac", online: false, kept: true, logins: { claude: true } })] });
+  const r = await openConnectRun(user, { text: "x" }, deps); assert.deepEqual(log.open.map((x) => x.nodeId), [""]); assert.ok(r.ai && r.created); assert.deepEqual([r.ai && r.node, r.ai && r.node_fell_back], [null, { id: "guest-1", name: "맥북 (격리 실행)", why: "resting" }]);
+});
+
 await t("C25 컴퓨터 목록을 못 읽으면 막지 않고 중앙에서 연다", async () => {
   const { deps, log } = fake({ nodesThrow: true });
   const r = await openConnectRun(user, { text: "x" }, deps);
@@ -526,10 +561,10 @@ await t("C28 배선 — 실제 의존이 openLivSession 에 nodeId 를, openLivS
 });
 
 await t("C29 화면 — 가져오기 문을 부를 때 «실행 컴퓨터» 설정값을 node 로 보낸다(비어 있으면 안 보낸다)", () => {
-  const web = readFileSync(new URL("../../../web/v2/connect-own-ai.ts", import.meta.url), "utf8");
+  const web = readFileSync(new URL("../../../apps/builtin/connect/ui/run.ts", import.meta.url), "utf8");
   const body = web.slice(web.indexOf("export async function openConnectRun("), web.indexOf("export async function openConnectSession("));
-  assert.match(body, /const pref = sessionDefaults\(\)\.nodeDefault; if \(pref\) body\.node = pref;/, "설정값을 보내지 않는다");
-  assert.ok(body.indexOf("body.node = pref") < body.indexOf("/api/ui/me/connect/open"), "보낸 뒤에 실었다");
+  assert.match(body, /const pref = sessionDefaults\(\)\.nodeDefault; if \(pref\) \{ body\.node = prefNode\(pref\); if \(pref !== body\.node\) body\.direct = true; \}/, "설정값(노드 번호 · 직접 실행을 골랐는지)을 보내지 않는다");
+  assert.ok(body.indexOf("body.node = prefNode(pref)") < body.indexOf("/api/ui/me/connect/open"), "보낸 뒤에 실었다");
 });
 
 await t("P16 공유 컴퓨터 — 내 로그인과 겹치는 하네스가 없으면 null(그 PC 의 첫 AI 를 고르지 않는다) · 겹치면 그것", () => {
@@ -777,11 +812,11 @@ await t("X8 배선 — 문의 주소 · 실제 닫기는 내 도우미만 · 앱
   assert.doesNotMatch(run, /killSession|reapCentralSession|deleteSessionState/, "문이 세션을 직접 끈다 — 기록 대조를 건너뛸 수 있다");
   const ctx = readFileSync(new URL("../../../src/apps/app-context.ts", import.meta.url), "utf8");
   assert.match(ctx, /\["me_connect_close", NEW_TOKEN_OR_RUN_WHY\]/, "앱 맥락에서 구성원의 세션을 끌 수 있다");
-  const hub = readFileSync(new URL("../../../web/v2/connect-hub.ts", import.meta.url), "utf8");
+  const hub = readFileSync(new URL("../../../apps/builtin/connect/ui/app.ts", import.meta.url), "utf8");
   assert.match(hub, /api\('\/api\/ui\/me\/connect\/close', \{ method: 'POST', body: JSON\.stringify\(\{ session_id: sid \}\) \}\)/, "화면이 닫기 문을 부르지 않는다");
-  //  화면의 «일하는 중» 은 세션 목록의 행 그대로다(턴 · 질문 · 띄운 작업) — 셸이 준다(main.ts hubDrive).
-  const main = readFileSync(new URL("../../../web/v2/main.ts", import.meta.url), "utf8");
-  assert.match(main, /busy: \(sid\) => \{[\s\S]{0,400}?return !!\(r\.working \|\| r\.harnessWorking \|\| r\.awaiting \|\| r\.background\);/, "셸이 화면에 «일하는 중» 을 주지 않는다");
+  //  화면의 «일하는 중» 은 세션 목록의 행 그대로다(턴 · 질문 · 띄운 작업) — 가져오기의 drive.ts 가 셸의 목록에서 읽는다.
+  const drive = readFileSync(new URL("../../../apps/builtin/connect/ui/drive.ts", import.meta.url), "utf8");
+  assert.match(drive, /busy: \(sid\) => \{[\s\S]{0,400}?return !!\(r\.working \|\| r\.harnessWorking \|\| r\.awaiting \|\| r\.background\);/, "화면이 «일하는 중» 을 모른다");
 });
 
 //  앞 일의 물음 내리기(2026-12-17 상민 «앱이 바뀌면 상태가 그대로 유지되면 안 되는 거 아닌가») — RDS 를 하던 도우미에 조테로를 맡겼더니
@@ -829,9 +864,9 @@ await t("C40 배선 — 실제 내리기는 세션 요청 표면과 같은 길(c
   const run = readFileSync(new URL("../../../src/capabilities/delivery/connect-run.ts", import.meta.url), "utf8");
   assert.match(run, /cancelOpenAsks\(userId, sessionId\);[\s\S]{0,200}?publishAsk\(userId, \{ kind: "canceled", id, session: sessionId/, "★ 내린 물음을 화면에 알리지 않는다 — 카드가 다음 되묻기(15초)까지 남는다");
   assert.match(run, /clear_asks: z\.boolean\(\)\.optional\(\)/, "문의 입력에 clear_asks 가 없다");
-  const own = readFileSync(new URL("../../../web/v2/connect-own-ai.ts", import.meta.url), "utf8");
+  const own = readFileSync(new URL("../../../apps/builtin/connect/ui/run.ts", import.meta.url), "utf8");
   assert.match(own, /if \(o\.clearAsks\) body\.clear_asks = true;/, "화면 → 문 배선이 clear_asks 를 싣지 않는다");
-  const hub = readFileSync(new URL("../../../web/v2/connect-hub.ts", import.meta.url), "utf8");
+  const hub = readFileSync(new URL("../../../apps/builtin/connect/ui/app.ts", import.meta.url), "utf8");
   assert.match(hub, /drive!\.start\([^;]*planSay\(it\)\), \{ fromWelcome: firstRun, sessionId: RUN\.sessionId, clearAsks: true(?:, step: stepOf\(it\))? \}\)/, "★ 새 칸을 맡길 때 앞 일의 물음을 내려 달라고 하지 않는다");
 });
 

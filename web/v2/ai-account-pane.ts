@@ -1,12 +1,12 @@
-// v2/ai-account-pane.ts — [환경설정 ▸ AI 계정] (#6657 원준 2026-12-21).
+// v2/ai-account-pane.ts — [환경설정 ▸ AI 계정] (#6657 원준 2026-12-21 · #6745 상민 2026-12-22).
 //
-//  AI 계정이 쓰이는 곳은 둘이고 로그인도 따로다. 그래서 화면도 둘로 가른다(같은 표에 나란히 두면 하나를 바꾸면 다른 하나도 바뀐다고 읽힌다):
-//   · AI 세션 — 내가 여는 세션. 로그인은 컴퓨터마다 따로라 컴퓨터를 탭으로 고른다.
-//   · 팀 워크스페이스 관리 · 자동 실행 업무 — 사람이 안 보는 동안 도는 일. 따로 연결한 계정으로 돈다.
+//  중앙에 한 번 로그인해 두면 세션 · 에이전트 · 앱이 함께 쓴다. 그래서 화면도 누구의 계정인가로 가른다:
+//   · 내 계정 — 위에서부터 쓰고, 한도가 차거나 로그인이 풀리면 다음 것을 쓴다. 할당 · 승격은 여기서 내가 누른다. 아래의 «내 컴퓨터의 로그인» 은 그 컴퓨터에서 여는 세션만 쓴다.
+//   · 워크스페이스 계정 — 모든 에이전트가 쓰는 계정과 API 키. 차례는 관리자가 정한다. 팀 워크스페이스 관리 · 자동 실행 업무의 칸도 여기 있다(#6744 가 끝나면 없앤다).
 //  ⚠ 이 창의 디자인 규칙(지식 settings-modal-design-rule-6657): 이름 · 상태 · 단추만 둔다. 설명 문장을 붙이지 않는다.
 //    한 줄에 단추 하나([관리 ▾] 안에 나머지), 파란 채운 단추는 화면에 많아야 하나, 상태는 점 + 짧은 말.
-//  로그인 절차(주소 · 코드 · 폴링)는 여기서 만들지 않는다 — 중앙 컴퓨터와 자동 실행은 lib/ai-login-inline, 다른 컴퓨터는 device-ai-panel 의 것을 부른다.
-import { api, el, errorNote, state, toast } from '../core.js';
+//  로그인 절차(주소 · 코드 · 폴링)는 여기서 만들지 않는다 — 중앙 컴퓨터와 계정 추가는 lib/ai-login-inline, 다른 컴퓨터는 device-ai-panel 의 것을 부른다.
+import { api, el, errorNote, hasScope, state, toast } from '../core.js';
 import { confirmDialog, skeleton } from '../ui-primitives.js';
 import { aiLoginPanel, confirmSharedLogin } from '../ai-login-panel.js';
 import { AI_BRAND, AI_LOGO } from '../lib/ai-logos.js';
@@ -16,14 +16,14 @@ import { myServiceSeatNotice } from '../lib/ai-service-seat.js';
 import { boundElsewhere, readComputerState, type ComputerState } from '../lib/computer-rules.js';
 import { CENTRAL_DEVICE, deviceLogin, readImportDevices, type ImportDevice } from '../lib/import-devices.js';
 import {
-  limitText, movedIds, newSharedId, otherAi, PANE_AIS, SHARED_BASE, SHARED_CAUTION, sharedInUse, sharedName, workTabParts,
-  type PaneAi, type SharedAccounts, type SharedSubscription, type TeamAccount, type WorkAccounts,
+  ACCOUNTS, accountName, aiOf, assignNote, BRAND, countText, inUse, limitText, mineStatus, movedIds, otherAi, PANE_AIS, promoteNote, providerOf, showsAutoWork, troubleText,
+  type AccountItem, type AccountsView, type PaneAi, type TeamAccount, type WorkAccounts, type WorkspaceItem,
 } from '../lib/ai-account-pane-view.js';
 import { computerBridge } from './me-computer.js';
 import { runOnDevice } from './device-ai-panel.js';
 import type { AiAccountRow } from './onboarding-ai.js';
 
-export type AiAccountTab = 'sessions' | 'work';
+export type AiAccountTab = 'mine' | 'workspace';
 
 interface PcLogin {
   aiPcLogin?(o: { harness: string }): Promise<{ ok: boolean; cancelled?: boolean; error?: string }>;
@@ -36,27 +36,33 @@ const btn = (text: string, onclick: () => void, cls = 'btn-ghost', id = ''): HTM
   el('button', { type: 'button', class: 'btn btn-sm ' + cls, text, onclick, ...(id ? { 'data-f': id } : {}) }) as HTMLButtonElement;
 const logo = (key: string): HTMLElement => {
   const i = el('span', { class: 'v2ac-lg', 'aria-hidden': 'true' });
-  i.innerHTML = AI_LOGO[key] || '';   // 정적 문자열(lib/ai-logos.ts)
+  i.innerHTML = key === 'key' ? KEY_LOGO : AI_LOGO[key] || '';   // 정적 문자열(lib/ai-logos.ts)
   return i;
 };
+const isPane = (key: string): key is PaneAi => (PANE_AIS as readonly string[]).includes(key);
+/** 목록을 받지 못한 까닭. 서버는 이 목록을 사람의 화면에만 준다 — AI 가 함께 쓰는 웹 칸에서 열면 권한 탓을 하지 않고 어디서 여는지 알린다. */
+const viewNote = (e: unknown): HTMLElement => (e as { body?: { code?: string } } | null)?.body?.code === 'human_only'
+  ? el('div', { class: 'note', text: '여기서는 AI 계정을 볼 수 없습니다. 라이블리 앱의 환경설정에서 열거나, 브라우저에서 라이블리 계정으로 로그인해 열어 주세요.' })
+  : errorNote(e, 'AI 계정을 불러오지 못했습니다');
 const status = (kind: 'on' | 'bad' | 'off', text: string): HTMLElement => el('span', { class: 'v2ac-st ' + kind, text });
 const errText = (e: unknown): string => String((e as Error)?.message || e);
 const DOWN = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5"/></svg>';
+const KEY_LOGO = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="15.5" r="4"/><path d="M11 12.5 19.5 4M16 7.5l2.5 2.5M13.5 10l1.8 1.8"/></svg>';
+const KEY_KIND = 'anthropic_api_key';
 
 /** 줄 아래에 한 번에 하나만 펼쳐지는 칸(로그인 · 확인). 다시 그려도 같은 노드를 붙인다 — 받은 주소와 치던 코드를 지키려고. */
 interface Open { id: string; node: HTMLElement; stop(): void }
 
 export function mountAiAccountPane(host: HTMLElement, o: { tab?: AiAccountTab } = {}): { show(tab: AiAccountTab): void } {
-  let tab: AiAccountTab = o.tab ?? 'sessions';
+  let tab: AiAccountTab = o.tab ?? 'mine';
   let devices: ImportDevice[] = [];
   let accounts: AiAccountRow[] = [];
   let localNode: string | undefined;
   let device = '';
-  let work: WorkAccounts | null = null;
-  let sessionsErr: unknown = null, workErr: unknown = null, loaded = false;
-  let open: Open | null = null, menu = '', busy = false;
+  let view: AccountsView | null = null, work: WorkAccounts | null = null;
+  let viewErr: unknown = null, sessionsErr: unknown = null, workErr: unknown = null, sessionsRead = false;
+  let open: Open | null = null, menu = '', busy = false, autoWork = false;
   let seat: HTMLElement | null = null;
-  let shared: SharedAccounts | null = null, sharedErr: unknown = null;
   const mails = new Map<string, string | null>();
   const alive = (): boolean => host.isConnected;
   const closeOpen = (): void => { open?.stop(); open = null; };
@@ -68,7 +74,7 @@ export function mountAiAccountPane(host: HTMLElement, o: { tab?: AiAccountTab } 
     try { pc = readComputerState(await computerBridge()?.state()); } catch (_) { /* 브라우저 · 옛 앱 */ }
     const list = readImportDevices(data.devices);
     localNode = undefined;
-    //  이 앱이 이 워크스페이스에 붙어 있을 때만 «이 컴퓨터» 다(가져오기의 기기 목록과 같은 판정 — import-device-ai loadFacts).
+    //  이 앱이 이 워크스페이스에 붙어 있을 때만 «이 컴퓨터» 다(가져오기의 기기 목록과 같은 판정 — apps/builtin/connect/ui/device-ai.ts loadFacts).
     const allowed = !pc?.node.id || !Array.isArray(data.devices) || list.some((d) => d.id === pc!.node.id && !d.memberProfile && d.mine !== false);
     if (pc && allowed && !boundElsewhere(pc.gatewayUrl, location.origin)) {
       localNode = pc.node.id || undefined;
@@ -81,27 +87,33 @@ export function mountAiAccountPane(host: HTMLElement, o: { tab?: AiAccountTab } 
     const rank = (d: ImportDevice): number => (d.local ? 0 : d.online ? 1 : 2);
     list.sort((a, b) => rank(a) - rank(b));
     accounts = data.accounts || [];
-    devices = [...list, { id: CENTRAL_DEVICE, name: '중앙 컴퓨터', online: true, local: false, central: true, harnesses: null, logins: null }];
-    if (!devices.some((d) => d.id === device)) device = devices.find((d) => d.local)?.id ?? CENTRAL_DEVICE;
+    //  중앙 컴퓨터의 로그인은 «내 계정» 이 보인다. 구성원마다 홈이 따로 없는 서버만 예외다 — 거기 로그인은 모두가 함께 쓰는 것이라 내 계정이 아니다.
+    devices = accounts.some((a) => isPane(a.key) && a.scope === 'shared') ? [...list, { id: CENTRAL_DEVICE, name: '중앙 컴퓨터', online: true, local: false, central: true, harnesses: null, logins: null }] : list;
+    if (!devices.some((d) => d.id === device)) device = devices.find((d) => d.local)?.id ?? devices[0]?.id ?? '';
   }
   async function loadWork(): Promise<void> {
     work = await api('/api/ui/me/headless?detail=1') as WorkAccounts;
     const me = String((state.me as { userId?: string } | null)?.userId || '');
     seat = await myServiceSeatNotice(me, () => { void reload(); }).catch(() => null);
-    shared = null; sharedErr = null;
-    if (work.is_admin) await api(SHARED_BASE).then((r) => { shared = r as SharedAccounts; }, (e) => { sharedErr = (e as { status?: number })?.status === 403 ? null : e; });
   }
+  /** 다시 읽기 — 저마다 온 대로 그린다(내 계정은 그 사람의 자리에 물어봐야 해서 늦을 수 있다). */
   async function reload(focus = ''): Promise<void> {
     mails.clear();
-    const [s, w] = await Promise.allSettled([loadSessions(), loadWork()]);
-    sessionsErr = s.status === 'rejected' ? s.reason : null;
-    workErr = w.status === 'rejected' ? w.reason : null;
-    loaded = true;
-    if (alive()) draw(focus);
+    const put = (ok: () => void): void => { ok(); if (alive() && !open) draw(focus); };
+    await Promise.all([
+      (api(ACCOUNTS) as Promise<AccountsView>).then((v) => put(() => { view = v; viewErr = null; }), (e) => put(() => { viewErr = e; })),
+      loadSessions().then(() => put(() => { sessionsRead = true; sessionsErr = null; }), (e) => put(() => { sessionsRead = true; sessionsErr = e; })),
+      loadWork().then(() => put(() => { workErr = null; }), (e) => put(() => { workErr = e; })),
+    ]);
+    if (alive()) draw(open ? '' : focus);
   }
-  function readMail(d: ImportDevice, key: PaneAi, put: HTMLElement): void {
+  /** 바꾸고, 서버가 준 새 목록으로 다시 그린다. */
+  const change = async (path: string, body: unknown, focus: string): Promise<void> => { view = await api(ACCOUNTS + path, { method: 'POST', body: JSON.stringify(body) }) as AccountsView; closeOpen(); if (alive()) draw(focus); };
+  const tryChange = (path: string, body: unknown, focus: string): void => { void change(path, body, focus).catch((e) => { toast(errText(e), true); void reload(focus); }); };
+  function readMail(d: ImportDevice, key: PaneAi, to: HTMLElement | ((v: string) => void)): void {
+    const say = (v: string): void => { if (typeof to === 'function') to(v); else to.textContent = v; };
     const id = d.id + ':' + key;
-    if (mails.has(id)) { put.textContent = mails.get(id) || ''; return; }
+    if (mails.has(id)) { say(mails.get(id) || ''); return; }
     const q = new URLSearchParams({ ai: key });
     if (!d.central) {
       const node = d.local ? localNode : d.id;
@@ -110,7 +122,7 @@ export function mountAiAccountPane(host: HTMLElement, o: { tab?: AiAccountTab } 
       if (d.memberProfile) q.set('memberProfile', 'true');
     }
     void api('/api/ui/me/ai-accounts/identity?' + q).then((r) => (typeof r?.identity === 'string' ? r.identity as string : null), () => null)
-      .then((v) => { mails.set(id, v); if (put.isConnected) put.textContent = v || ''; });
+      .then((v) => { mails.set(id, v); say(v || ''); });
   }
 
   // ── 펼침 칸 ──────────────────────────────────────────────────────────────
@@ -122,13 +134,16 @@ export function mountAiAccountPane(host: HTMLElement, o: { tab?: AiAccountTab } 
   }
   const cancel = (focus: string): HTMLButtonElement => btn('취소', () => { closeOpen(); draw(focus); });
   /** 확인 한 번 — 묻는 말, (있으면) 달라지는 것 한 줄, 단추 둘. */
-  function ask(id: string, focus: string, title: string, note: string, yes: string, run: () => Promise<unknown>, danger = true): void {
+  function ask(id: string, focus: string, title: string, note: string, yes: string, run: () => Promise<unknown>, danger = true, o: { no?: string; onNo?: () => void; body?: HTMLElement; /** run 이 새 목록까지 그린다(change) — 다시 읽지 않는다. */ drawn?: true } = {}): void {
     const go = btn(yes, () => {
       if (busy) return;
       busy = true; go.disabled = true;
-      run().then(() => { closeOpen(); return reload(focus); }, (e) => { go.disabled = false; toast(errText(e), true); }).finally(() => { busy = false; });
+      run().then(() => { if (o.drawn) return; closeOpen(); return reload(focus); }, (e) => { go.disabled = false; toast(errText(e), true); }).finally(() => { busy = false; });
     }, danger ? 'btn-danger' : 'btn-primary');
-    openAs(id, el('div', { class: 'v2ac-sub' }, el('b', { text: title }), note ? el('p', { text: note }) : null, el('div', { class: 'v2ac-end' }, cancel(focus), go)));
+    const no = cancel(focus);
+    if (o.no) no.textContent = o.no;
+    if (o.onNo) no.addEventListener('click', o.onNo);
+    openAs(id, el('div', { class: 'v2ac-sub' }, el('b', { text: title }), o.body ?? null, note ? el('p', { text: note }) : null, el('div', { class: 'v2ac-end' }, no, go)));
   }
   /**
    * 로그인 한 줄 — Claude 는 받아 온 코드를 넣고, ChatGPT 는 보여 준 코드를 브라우저에 넣는다. start 가 절차를 돌리고 이 칸의 자리를 채운다.
@@ -187,7 +202,119 @@ export function mountAiAccountPane(host: HTMLElement, o: { tab?: AiAccountTab } 
       el('div', { class: 'v2ac-ac' }, ...(on ? [] : acts))), on ? open!.node : null);
   }
 
-  // ── AI 세션 ──────────────────────────────────────────────────────────────
+  // ── 내 계정(#6745) ────────────────────────────────────────────────────────
+  const meId = (): string => String((state.me as { userId?: string } | null)?.userId || '');
+  const CENTRAL: ImportDevice = { id: CENTRAL_DEVICE, name: '중앙 컴퓨터', online: true, local: false, central: true, harnesses: null, logins: null };
+  /** 이 AI 의 중앙 로그인이 내 것인가 — 구성원마다 홈이 따로 없는 서버에서는 모두의 것이다. */
+  const ownCentral = (key: PaneAi): boolean => accounts.find((a) => a.key === key)?.scope !== 'shared';
+  /** 로그인을 마쳤다 — 새 목록을 읽고, 워크스페이스 계정이 하나도 없으면 승격할지 묻는다. 더한 계정이면 이름을 붙이는 칸으로 잇는다. */
+  function loggedIn(find: (x: AccountItem) => boolean, added: boolean): void {
+    void reload().then(() => {
+      const x = view?.mine.find(find);
+      if (!x || open || !alive()) return;
+      const name = added ? (): void => rename(x, true) : undefined;
+      if (view!.first && x.state === 'ready') promote(x, true, name); else name?.();
+    });
+  }
+  /** 중앙 컴퓨터에 로그인한다 — 세션과 에이전트가 함께 쓰는 로그인이다. */
+  function centralLogin(key: PaneAi, box: string): void {
+    const p = providerOf(key);
+    //  칸의 자리(box)는 내 목록의 줄이다 — 중앙 컴퓨터 탭의 줄과 헷갈리지 않게 그 이름으로 연다.
+    sessionLogin({ ...CENTRAL, id: box }, key, box, true, () => loggedIn((x) => x.primary && x.provider === p, false));
+  }
+  /** 계정을 하나 더 둔다(x 가 있으면 그 계정에 다시 로그인한다). 중앙 컴퓨터의 로그인은 바뀌지 않는다. */
+  function extraLogin(key: PaneAi, box: string, focus: string, x?: AccountItem): void {
+    const at: Record<string, string> = { provider: providerOf(key), ...(x ? { id: x.id } : {}) };
+    let tries = 0;
+    const done = (): void => loggedIn((y) => y.id === at.id, !x);
+    flow(box, focus, key, (v) => {
+      const h = startInlineAiLogin(key, { ...v, manual: () => tokenBox(key, at, box, focus, done) }, { restart: tries++ > 0, purpose: 'headless', to: { base: ACCOUNTS + '/login', at, leaving: x ? {} : { fresh: true } }, alive });
+      return { paste: h.paste, stop: h.stop, leave: () => h.settle?.() };   // 그만두면 서버의 로그인도 멈춘다 — 새로 더하던 것이면 흔적이 남지 않는다
+    }, undefined, done);
+  }
+  /** 로그인을 대신 돌릴 자리가 없는 서버 — 로그인 도구가 준 것을 직접 받는다. */
+  function tokenBox(key: PaneAi, at: Record<string, string>, box: string, focus: string, done: () => void): void {
+    const claude = key === 'claude', label = claude ? 'claude setup-token 이 준 토큰' : 'auth.json 의 내용';
+    const token = (claude ? el('input', { class: 'input', type: 'password', placeholder: 'sk-ant-oat01-…', 'aria-label': label, autocomplete: 'off', spellcheck: 'false' })
+      : el('textarea', { class: 'input', rows: '3', placeholder: '{ "auth_mode": "chatgpt", … }', 'aria-label': label, spellcheck: 'false' })) as HTMLInputElement;
+    const put = btn('연결', () => {
+      if (!token.value.trim()) { token.focus(); return; }
+      put.disabled = true;
+      api(ACCOUNTS + '/login/token', { method: 'POST', body: JSON.stringify({ id: at.id, token: token.value.trim() }) }).then(() => { closeOpen(); toast(AI_BRAND[key] + '에 로그인했습니다.'); done(); }, (e) => { put.disabled = false; toast(errText(e), true); });
+    }, 'btn-primary');
+    const how = claude ? ['터미널에서 ', el('code', { text: 'claude setup-token' }), '을 실행해 나온 토큰을 넣어 주세요.'] : ['터미널에서 ', el('code', { text: 'codex login' }), '을 마친 뒤 ', el('code', { text: '~/.codex/auth.json' }), '의 내용을 넣어 주세요.'];
+    openAs(box, el('div', { class: 'v2ac-sub' }, el('p', {}, ...how), el('div', { class: 'v2ac-fl' }, token, put, cancel(focus))));
+  }
+  const addLogin = (key: PaneAi, box: string): void => { if (ownCentral(key) && !view?.mine.some((x) => x.primary && aiOf(x.provider) === key && x.state !== 'none')) centralLogin(key, box); else extraLogin(key, box, box); };
+  function rename(x: Pick<AccountItem, 'id' | 'provider' | 'name'>, fresh = false, id = 'a:' + x.id): void {
+    const focus = 'menu:' + id;
+    const name = el('input', { class: 'input', type: 'text', maxlength: '60', placeholder: '예: 개인 Max', 'aria-label': BRAND[x.provider] + ' 계정의 이름', autocomplete: 'off', value: x.name ?? '' }) as HTMLInputElement;
+    const save = btn('이름 저장', () => { save.disabled = true; change('/rename', { id: x.id, name: name.value }, focus).catch((e) => { save.disabled = false; toast(errText(e), true); }); }, 'btn-primary');
+    name.onkeydown = (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); save.click(); } };
+    const no = cancel(focus);
+    if (fresh) no.textContent = '나중에';
+    openAs(id, el('div', { class: 'v2ac-sub' }, el('div', { class: 'v2ac-fl' }, name, save, no)));
+  }
+  /** 승격 — 누르는 순간이 동의다. first = 워크스페이스 계정이 하나도 없어 로그인한 김에 묻는다. */
+  function promote(x: AccountItem, first = false, then?: () => void, at = 'a:' + x.id): void {
+    const ai = BRAND[x.provider], focus = at.startsWith('a:') ? 'menu:' + at : at;
+    ask(at, focus, first ? `이 ${ai}를 워크스페이스 계정으로도 쓸까요?` : `내 ${ai}를 워크스페이스 계정으로 승격할까요?`, promoteNote(x.provider), '승격',
+      () => change('/share', { id: x.id }, focus).then(() => { toast(`내 ${ai}를 워크스페이스 계정으로 승격했습니다.`); then?.(); }), false, { drawn: true, ...(first ? { no: '나만 쓰기', ...(then ? { onNo: then } : {}) } : {}) });
+  }
+  const picker = (label: string, list: ReadonlyArray<{ value: string; text: string }>): HTMLSelectElement => el('select', { class: 'input', 'aria-label': label }, ...list.map((x) => el('option', { value: x.value, text: x.text }))) as HTMLSelectElement;
+  function assign(x: AccountItem, agents: AccountsView['agents']): void {
+    const id = 'a:' + x.id, pick = picker('에이전트', agents.map((a) => ({ value: a.key, text: a.name })));
+    ask(id, 'menu:' + id, `내 ${BRAND[x.provider]}를 어느 에이전트에 할당할까요?`, assignNote(x.provider), '할당',
+      () => change('/assign', { id: x.id, agent: pick.value }, 'menu:' + id).then(() => toast(`${agents.find((a) => a.key === pick.value)?.name ?? '에이전트'}에 할당했습니다.`)), false, { drawn: true, body: el('div', { class: 'v2ac-fl v2ac-pick' }, pick) });
+  }
+  /** 로그아웃 — 더한 계정은 목록에서 없앤다. 중앙의 로그인이면 그것과, 자동 실행용으로 따로 연결해 둔 것까지 지운다(하나만 지우면 남은 것으로 계속 돈다). */
+  function signOut(x: AccountItem): void {
+    const id = 'a:' + x.id, key = aiOf(x.provider), ai = BRAND[x.provider];
+    const used = [x.agents.length ? `${x.agents.map((a) => a.name).join(' · ')}에 할당한 것` : null, x.shared ? '워크스페이스 계정으로 승격한 것' : null].filter(Boolean).join('과 ');
+    ask(id, 'menu:' + id, `${x.name || ai}에서 로그아웃할까요?`, [used ? `${used}도 풀립니다.` : '', x.primary ? '이 계정으로 하던 세션과 자료 정리도 멈춥니다.' : '이 계정으로 하던 일이 멈춥니다.'].filter(Boolean).join(' '), '로그아웃', async () => {
+      if (!x.primary) { await change('/remove', { id: x.id }, 'add'); return; }
+      if (!work) await loadWork();   // 따로 연결해 둔 것이 있는지 모른 채 지우지 않는다 — 읽지 못하면 아무것도 바꾸지 않고 알린다
+      const w = work!, kept = w.mine.ai[key].state !== 'none' && !w.mine.ai[key].via_login;
+      for (const a of x.agents) await api(ACCOUNTS + '/unassign', { method: 'POST', body: JSON.stringify({ id: x.id, agent: a.key }) });
+      if (x.shared) await api(ACCOUNTS + '/unshare', { method: 'POST', body: JSON.stringify({ id: x.id }) });
+      if (ownCentral(key) && (accounts.find((a) => a.key === key)?.loggedIn ?? x.via === 'home')) await api('/api/ui/me/ai-accounts/logout', { method: 'POST', body: JSON.stringify({ harness: key }) });
+      if (kept) await api('/api/ui/me/credential/delete', { method: 'POST', body: JSON.stringify({ kind: w.harnesses.find((h) => h.key === key)?.kind, scope_key: '' }) });
+    });
+  }
+  function mineRow(x: AccountItem, i: number, n: number, using: boolean): HTMLElement {
+    const id = 'a:' + x.id, focus = 'menu:' + id, key = aiOf(x.provider), name = x.name || BRAND[x.provider], ids = view!.mine.map((y) => y.id);
+    const login = (): void => { if (!x.primary) extraLogin(key, id, focus, x); else if (ownCentral(key)) centralLogin(key, id); else flow(id, focus, key, (v) => startInlineAiLogin(key, v, { restart: true, purpose: 'headless', alive })); };
+    const mail = el('span'), sub = el('span', { class: 'v2ac-ml' }, n > 1 ? `${i + 1}순위` : '', mail);
+    const put = (t: string): void => { mail.textContent = t ? (n > 1 ? ' · ' : '') + t : ''; };
+    if (x.name) put(BRAND[x.provider]); else if (x.via === 'stored') put('자동 실행 업무에서 연결'); else if (x.primary && x.state !== 'none') readMail(CENTRAL, key, put);
+    const s = mineStatus(x, using), out = x.state === 'login' || x.state === 'none', free = view!.agents.filter((a) => a.provider === x.provider && !x.agents.some((b) => b.key === a.key && !b.changed));
+    const items: Item[] = [];
+    if (i > 0) items.push(['순서 올리기', () => tryChange('/order', { list: 'mine', ids: movedIds(ids, i, -1) }, focus)]);
+    if (i < n - 1) items.push(['순서 내리기', () => tryChange('/order', { list: 'mine', ids: movedIds(ids, i, 1) }, focus)]);
+    if (!out && free.length) items.push(['에이전트에 할당', () => assign(x, free)]);
+    for (const a of x.agents) items.push([`${a.name} 할당 해제`, () => tryChange('/unassign', { id: x.id, agent: a.key }, focus)]);
+    if (x.shared) items.push(['워크스페이스 계정에서 빼기', () => ask(id, focus, `내 ${BRAND[x.provider]}를 워크스페이스 계정에서 뺄까요?`, '이 계정으로 하던 다른 사람의 일이 멈춥니다.', '빼기', () => change('/unshare', { id: x.id }, focus), true, { drawn: true })]);
+    else if (!out) items.push(['워크스페이스 계정으로 승격', () => promote(x)]);
+    if (!x.primary) items.push(['이름 바꾸기', () => rename(x)]);
+    if (!out) items.push(['계정 바꾸기', login]);
+    items.push(['로그아웃', () => signOut(x), 'red']);
+    const pulled = out ? btn('다시 로그인', login, open ? 'btn-ghost' : 'btn-primary') : x.shared_changed ? btn('다시 승격', () => promote(x)) : x.agents.some((a) => a.changed) ? btn('다시 할당', () => assign(x, free)) : null;
+    return row(key, name, sub, s ? status(s.tone, s.text) : null, [pulled, manage(id, name, items)], id);
+  }
+  function mineView(): HTMLElement {
+    if (viewErr) return viewNote(viewErr);
+    if (!view) return skeleton('AI 계정을 불러오는 중');
+    const list = view.mine, using = inUse(list), none = PANE_AIS.filter((k) => !list.some((x) => aiOf(x.provider) === k));
+    const rows = list.map((x, i) => mineRow(x, i, list.length, i === using));
+    //  로그인한 적이 없는 AI — 줄에서 바로 로그인한다.
+    none.forEach((k, i) => { const id = 'new:' + k; rows.push(row(k, AI_BRAND[k]!, null, null, [btn('로그인', () => addLogin(k, id), !list.length && i === 0 && !open ? 'btn-primary' : 'btn-ghost', id)], id)); });
+    const on = open?.id === 'add';
+    const choose = (): void => openAs('add', el('div', { class: 'v2ac-sub' }, el('b', { text: '어느 계정을 추가할까요?' }), el('div', { class: 'v2ac-end' }, cancel('add'), ...PANE_AIS.map((k) => btn(AI_BRAND[k]!, () => addLogin(k, 'add'))))));
+    const foot = list.length ? el('li', {}, on ? null : el('div', { class: 'v2ac-ft' }, btn('계정 추가', choose, 'btn-ghost', 'add')), on ? open!.node : null) : null;
+    return el('div', { class: 'v2ac-bx' }, el('ul', {}, ...rows, foot));
+  }
+
+  // ── 내 컴퓨터의 로그인 ─────────────────────────────────────────────────────
   function sessionRow(d: ImportDevice, key: PaneAi): HTMLElement {
     const id = d.id + ':' + key, name = AI_BRAND[key]!, focus = 'menu:' + id;
     const a = accounts.find((r) => r.key === key);
@@ -197,6 +324,8 @@ export function mountAiAccountPane(host: HTMLElement, o: { tab?: AiAccountTab } 
     const can = d.central ? !!a && installed : d.local ? typeof pc?.aiPcLogin === 'function' : d.remoteAi === true;
     if (!d.online) return row(key, name, null, status('off', '꺼져 있음'), []);
     const login = (): void => sessionLogin(d, key, id, installed);
+    //  내 컴퓨터의 격리 실행 — 따로 로그인하지 않아도 위의 내 계정으로 돈다. 다른 계정을 쓰고 싶을 때만 여기서 로그인한다.
+    if (installed && d.lent?.includes(key)) return row(key, name, el('span', { class: 'v2ac-ml', text: '내 계정으로 실행합니다' }), null, [can ? manage(id, name, [['다른 계정으로 로그인', login]]) : null], id);
     if (on === true) {
       const mail = el('span', { class: 'v2ac-ml' });
       if (d.central && a?.scope === 'shared') mail.textContent = '이 서버 공용 계정'; else readMail(d, key, mail);
@@ -217,14 +346,14 @@ export function mountAiAccountPane(host: HTMLElement, o: { tab?: AiAccountTab } 
       if (!r.ok && !r.cancelled) throw new Error(r.error || '로그아웃하지 못했습니다.');
     });
   }
-  function sessionLogin(d: ImportDevice, key: PaneAi, id: string, installed: boolean): void {
+  function sessionLogin(d: ImportDevice, key: PaneAi, id: string, installed: boolean, done?: () => void): void {
     const focus = 'menu:' + id;
     if (d.central) {
-      const a = accounts.find((r) => r.key === key)!;
+      const a = accounts.find((r) => r.key === key) ?? { key, label: AI_BRAND[key]!, loggedIn: null } as AiAccountRow;
       if (!confirmSharedLogin(a)) return;
       //  화면 안 로그인이 막히면(주소가 안 옴 · 이 서버에서 못 돌림) 터미널까지 있는 종전 칸으로 옮긴다 — 막다른 자리를 만들지 않는다.
-      const classic = (): void => { const p = aiLoginPanel(a, () => { closeOpen(); return reload(focus); }, { guide: true, central: true }); openAs(id, el('div', { class: 'v2ac-sub' }, p.panel, el('div', { class: 'v2ac-end' }, cancel(focus)))); p.run(true); };
-      flow(id, focus, key, (v) => startInlineAiLogin(key, v, { restart: true, purpose: 'login', alive }), classic);
+      const classic = (): void => { const p = aiLoginPanel(a, () => { closeOpen(); if (done) { done(); return Promise.resolve(); } return reload(focus); }, { guide: true, central: true }); openAs(id, el('div', { class: 'v2ac-sub' }, p.panel, el('div', { class: 'v2ac-end' }, cancel(focus)))); p.run(true); };
+      flow(id, focus, key, (v) => startInlineAiLogin(key, v, { restart: true, purpose: 'login', alive }), classic, done);
       return;
     }
     if (d.local && !installed) {
@@ -268,30 +397,26 @@ export function mountAiAccountPane(host: HTMLElement, o: { tab?: AiAccountTab } 
       return { paste: async (code) => { if (!send) throw new Error('잠시 후 다시 눌러 주세요.'); send(code); }, stop: () => { on = false; } };
     });
   }
-  function sessionsView(): HTMLElement {
-    if (sessionsErr) return errorNote(sessionsErr, 'AI 계정을 불러오지 못했습니다');
-    const d = devices.find((x) => x.id === device)!;
+  function devicesView(): HTMLElement | null {
+    if (sessionsErr) return errorNote(sessionsErr, '컴퓨터를 불러오지 못했습니다');
+    const d = devices.find((x) => x.id === device);
+    if (!d) return sessionsRead ? null : skeleton('컴퓨터를 불러오는 중');
     const pick = (id: string): void => { closeOpen(); menu = ''; device = id; draw('pc:' + id); };
     const tabs = el('div', { class: 'v2ac-pcs', role: 'tablist', 'aria-label': '컴퓨터' }, ...devices.map((x) => el('button', {
       type: 'button', role: 'tab', class: x.online ? '' : 'off', 'data-f': 'pc:' + x.id, 'aria-selected': String(x.id === device), tabindex: x.id === device ? '0' : '-1',
       text: x.local ? '이 컴퓨터' : x.name, onclick: () => pick(x.id) })));
     arrows(tabs, devices.map((x) => () => pick(x.id)));
-    return el('section', { class: 'v2ac-sec' }, tabs, el('div', { class: 'v2ac-bx', role: 'tabpanel' }, el('ul', {}, ...PANE_AIS.map((k) => sessionRow(d, k)))));
+    return el('div', {}, tabs, el('div', { class: 'v2ac-bx', role: 'tabpanel' }, el('ul', {}, ...PANE_AIS.map((k) => sessionRow(d, k)))));
+  }
+  function mineTab(): HTMLElement {
+    const pcs = devicesView();
+    return el('div', {}, el('section', { class: 'v2ac-sec' }, el('h4', { text: '내 계정' }), mineView()), pcs ? el('section', { class: 'v2ac-sec' }, el('h4', { text: '내 컴퓨터의 로그인' }), pcs) : null);
   }
 
   // ── 자동 실행 업무 ────────────────────────────────────────────────────────
   const savePref = (patch: Record<string, unknown>, said: string, focus: string): void => {
     void api('/api/ui/me/headless/prefs', { method: 'POST', body: JSON.stringify(patch) }).then(() => { if (said) toast(said); return reload(focus); }, (e) => { toast(errText(e), true); draw(focus); });
   };
-  function canPromote(w: WorkAccounts, key: PaneAi): boolean {
-    const u = w.mine.ai[key];
-    return !!shared && w.is_admin && !u.via_login && (u.state === 'ok' || u.state === 'limit') && !shared.items.some((x) => x.mine && x.source === key);
-  }
-  function promote(key: PaneAi, id: string, focus: string): void {
-    ask(id, focus, `내 ${AI_BRAND[key]} 구독을 팀용으로 승격할까요?`,
-      '공용 구독을 쓰는 에이전트가 팀원 요청과 자동 실행 업무에 내 구독 한도를 씁니다. 개인 연결은 유지됩니다. 제공사가 이 계정의 팀 사용을 허용했는지 확인하세요.',
-      '팀 사용 권한을 확인하고 승격', () => sharedPost('/link', { source: key, confirm: true }), false);
-  }
   function mineSection(w: WorkAccounts): HTMLElement {
     const m = w.mine;
     const connected = PANE_AIS.filter((k) => m.ai[k].state !== 'none');
@@ -304,7 +429,6 @@ export function mountAiAccountPane(host: HTMLElement, o: { tab?: AiAccountTab } 
       if (u.state === 'none' || u.via_login) return row(key, name, null, st, [btn('연결', login, !connected.length && i === 0 && !open ? 'btn-primary' : 'btn-ghost', focus)], id);
       const items: Item[] = [];
       if (key !== m.default) items.push(['기본으로 쓰기', () => savePref({ default: key }, `${name}를 기본으로 씁니다.`, focus)]);
-      if (canPromote(w, key)) items.push(['팀용으로 승격', () => promote(key, id, focus)]);
       if (u.state === 'ok') items.push(['계정 바꾸기', login]);
       items.push(['연결 끊기', () => {
         const last = connected.every((k) => k === key);
@@ -325,7 +449,8 @@ export function mountAiAccountPane(host: HTMLElement, o: { tab?: AiAccountTab } 
     const off = !w.is_admin;
     const change = (): void => {
       const key = w.mine.using ?? PANE_AIS.find((k) => w.mine.ai[k].state !== 'none');
-      if (!key) { toast('자동 실행 업무에서 먼저 연결해 주세요.', true); return; }
+      //  중앙의 ChatGPT 로그인은 이 일에 빌려 쓰지 않는다 — Claude 가 없는 사람은 아래 칸을 열어 따로 연결한다.
+      if (!key) { autoWork = true; draw('team'); toast('아래 «자동 실행 업무»에서 먼저 연결해 주세요.', true); return; }
       const claim = !w.can_change_runner;   // 관리 권한이 없는 로그인(데스크톱 앱) — 빈 자리를 채우는 것까지만 된다
       ask('team', 'team', `내 ${AI_BRAND[key]}로 ${w.runner.member ? '바꿀까요' : '정할까요'}?`, key === 'claude' ? '개인 요금제는 팀 작업에 쓰면 Claude 약관에 어긋날 수 있습니다.' : '', w.runner.member ? '바꾸기' : '정하기',
         () => api('/api/ui/me/headless/runner' + (claim ? '' : '/replace'), { method: 'POST', body: '{}' }), false);
@@ -341,71 +466,56 @@ export function mountAiAccountPane(host: HTMLElement, o: { tab?: AiAccountTab } 
     const rows = [mainTeam ? line(mainTeam, act, 'team') : row('', '정하지 않음', null, null, [act], 'team'), ...w.team.filter((t) => t.partial).map((t) => line(t, null, ''))];
     return el('section', { class: 'v2ac-sec' + (off ? ' off' : '') }, el('h4', {}, '팀 워크스페이스 관리', off ? el('span', { class: 'v2ac-only', text: '관리자만' }) : null), el('div', { class: 'v2ac-bx' }, el('ul', {}, ...rows)), seat);
   }
-  // ── 공용 구독(#6667) — 에이전트가 함께 쓰는 Claude 구독. 위에서부터 쓰고, 막히면 다음 것을 쓴다. 관리자에게만 보인다. ──
-  const sharedPost = (path: string, body: unknown): Promise<unknown> => api(SHARED_BASE + path, { method: 'POST', body: JSON.stringify(body) });
-  function sharedLogin(id: string, box: string, focus: string, added: boolean): void {
-    //  새로 더한 것은 이름을 붙이는 칸으로 잇는다 — 어느 계정으로 로그인했는지는 서버가 알 수 없다.
-    const after = (): void => { void reload(focus).then(() => { const i = shared?.items.findIndex((x) => x.id === id) ?? -1; if (added && i >= 0) sharedRename(shared!.items[i]!, i); }); };
-    let tries = 0;
-    flow(box, focus, 'claude', (v) => {
-      const h = startInlineAiLogin('claude', { ...v, manual: () => sharedToken(id, box, focus, after) }, { restart: tries++ > 0, purpose: 'headless', to: { base: SHARED_BASE + '/login', extra: { id } }, alive });
-      return { paste: h.paste, stop: h.stop, leave: () => h.settle?.() };   // 취소하면 서버의 로그인도 멈춘다 — 새로 더하던 것이면 흔적이 남지 않는다
-    }, undefined, after);
-  }
-  /** 로그인을 대신 돌릴 자리가 없는 서버 — 토큰을 직접 받는다. */
-  function sharedToken(id: string, box: string, focus: string, after: () => void): void {
-    const token = el('input', { class: 'input', type: 'password', placeholder: 'sk-ant-oat01-…', 'aria-label': 'claude setup-token 이 준 토큰', autocomplete: 'off', spellcheck: 'false' }) as HTMLInputElement;
-    const put = btn('연결', () => {
-      if (!token.value.trim()) { token.focus(); return; }
+  // ── 워크스페이스 계정(#6745) ─────────────────────────────────────────────────
+  function keyForm(has: boolean, box: string, focus: string): void {
+    const key = el('input', { class: 'input', type: 'password', placeholder: 'sk-ant-…', 'aria-label': 'Anthropic API 키', autocomplete: 'off', spellcheck: 'false' }) as HTMLInputElement;
+    const put = btn(has ? '바꾸기' : '추가', () => {
+      if (!key.value.trim()) { key.focus(); return; }
       put.disabled = true;
-      sharedPost('/token', { id, token: token.value.trim() }).then(() => { closeOpen(); toast('Claude에 로그인했습니다.'); after(); }, (e) => { put.disabled = false; toast(errText(e), true); });
+      void (async () => {
+        //  저장은 이름과 덧붙은 값(Anthropic 워크스페이스 ID)까지 통째로 바꾼다 — 키만 바꾸는 것이라 적혀 있던 것을 다시 싣는다.
+        const old = has ? ((await api('/api/ui/org/credentials') as { credentials?: Array<{ kind: string; scope_key?: string; member?: string | null; label?: string | null; meta?: unknown }> }).credentials ?? []).find((c) => c.kind === KEY_KIND && !c.scope_key && !c.member) : null;
+        await api('/api/ui/org/credential', { method: 'POST', body: JSON.stringify({ kind: KEY_KIND, scope_key: '', secret: key.value.trim(), ...(old ? { label: old.label ?? '', meta: old.meta ?? {} } : {}) }) });
+      })().then(() => { closeOpen(); toast(has ? 'API 키를 바꿨습니다.' : 'API 키를 추가했습니다.'); return reload(focus); }, (e) => { put.disabled = false; toast(errText(e), true); });
     }, 'btn-primary');
-    openAs(box, el('div', { class: 'v2ac-sub' }, el('p', {}, '터미널에서 ', el('code', { text: 'claude setup-token' }), '을 실행해 나온 토큰을 넣어 주세요.'), el('div', { class: 'v2ac-fl' }, token, put, cancel(focus))));
+    key.onkeydown = (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); put.click(); } };
+    openAs(box, el('div', { class: 'v2ac-sub' }, el('div', { class: 'v2ac-fl' }, key, put, cancel(focus))));
   }
-  function sharedRename(x: SharedSubscription, i: number): void {
-    const id = 's:' + x.id, focus = 'menu:' + id;
-    const name = el('input', { class: 'input', type: 'text', maxlength: '60', placeholder: '예: 운영팀 Max', 'aria-label': sharedName(x, i) + '의 이름', autocomplete: 'off', value: x.name ?? '' }) as HTMLInputElement;
-    const save = btn('이름 저장', () => { save.disabled = true; sharedPost('/rename', { id: x.id, name: name.value }).then(() => { closeOpen(); return reload(focus); }, (e) => { save.disabled = false; toast(errText(e), true); }); }, 'btn-primary');
-    name.onkeydown = (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); save.click(); } };
-    openAs(id, el('div', { class: 'v2ac-sub' }, el('div', { class: 'v2ac-fl' }, name, save, cancel(focus))));
+  function workspaceRow(x: WorkspaceItem, i: number, v: AccountsView, using: boolean): HTMLElement {
+    const icon = x.kind === 'key' ? 'key' : aiOf(x.provider);
+    if (!v.is_admin) return row(icon, accountName(x), null, null, []);
+    const id = 'w:' + x.id, focus = 'menu:' + id, n = v.workspace.length, ids = v.workspace.map((y) => y.id!), name = accountName(x), key = x.kind === 'key';
+    const sub = [n > 1 ? `${i + 1}순위` : null, x.owner_name ? x.name : null, key && v.daily_tokens ? `앱마다 하루 ${countText(v.daily_tokens)} 토큰까지` : null].filter(Boolean).join(' · ');
+    const bad = troubleText(x.state, x.until), st = bad ? status(x.state === 'unknown' ? 'off' : 'bad', bad) : using ? status('on', '사용 중') : null;
+    const items: Item[] = [];
+    if (i > 0) items.push(['순서 올리기', () => tryChange('/order', { list: 'workspace', ids: movedIds(ids, i, -1) }, focus)]);
+    if (i < n - 1) items.push(['순서 내리기', () => tryChange('/order', { list: 'workspace', ids: movedIds(ids, i, 1) }, focus)]);
+    if (key) {
+      if (hasScope('admin')) items.push(['키 바꾸기', () => keyForm(true, id, focus)], ['키 지우기', () => ask(id, focus, 'API 키를 지울까요?', '이 키로 하던 일이 멈춥니다.', '지우기', () => api('/api/ui/org/credential/delete', { method: 'POST', body: JSON.stringify({ kind: KEY_KIND, scope_key: '' }) })), 'red']);
+    } else {
+      if (!x.owner || x.owner === meId()) items.push(['이름 바꾸기', () => rename({ id: x.id!, provider: x.provider, name: x.name }, false, id)]);
+      items.push(['목록에서 빼기', () => ask(id, focus, `${name}를 워크스페이스 계정에서 뺄까요?`, x.owner ? '이 계정으로 하던 다른 사람의 일이 멈춥니다.' : '이 계정으로 하던 일이 멈추고, 저장해 둔 로그인도 지워집니다.', '빼기', () => change('/unshare', { id: x.id }, 'ws:add'), true, { drawn: true }), 'red']);
+    }
+    return row(icon, name, sub ? el('span', { class: 'v2ac-ml', text: sub }) : null, st, [items.length ? manage(id, name, items) : null], id);
   }
-  function sharedSection(s: SharedAccounts | null, w: WorkAccounts): HTMLElement | null {
-    if (sharedErr) return el('section', { class: 'v2ac-sec' }, el('h4', { text: '공용 구독' }), errorNote(sharedErr, '공용 구독을 불러오지 못했습니다'));
-    if (!s) return null;
-    const using = sharedInUse(s), move = (i: number, by: -1 | 1, focus: string): void => { void sharedPost('/order', { ids: movedIds(s.items, i, by) }).then(() => reload(focus), (e) => { toast(errText(e), true); void reload(focus); }); };
-    const rows = s.items.map((x, i) => {
-      const id = 's:' + x.id, focus = 'menu:' + id, name = sharedName(x, i), login = (): void => sharedLogin(x.id, id, focus, false);
-      const st = x.state === 'limit' ? status('bad', limitText(x.until)) : x.state === 'expired' ? status('bad', '로그인 만료') : i === using ? status('on', '사용 중') : null;
-      const items: Item[] = [];
-      if (i > 0) items.push(['순서 올리기', () => move(i, -1, focus)]);
-      if (i < s.items.length - 1) items.push(['순서 내리기', () => move(i, 1, focus)]);
-      items.push(['이름 바꾸기', () => sharedRename(x, i)]);
-      if (x.source) {
-        items.push(['팀용 해제', () => ask(id, focus, `${name}의 팀 사용을 해제할까요?`, '이 구독으로 실행 중인 팀 업무가 멈춥니다. 개인 연결은 유지됩니다.', '팀용 해제', () => sharedPost('/remove', { id: x.id })), 'red']);
-        const linked = x.state === 'expired' ? status('bad', '팀용 해제 후 다시 승격하세요') : st;
-        return row(x.source, name, el('span', { class: 'v2ac-ml', text: `${i + 1}순위 · ${AI_BRAND[x.source]}` }), linked, [manage(id, name, items)], id);
-      }
-      if (x.state !== 'expired') items.push(['계정 바꾸기', login]);
-      items.push(['연결 끊기', () => ask(id, focus, `${name} 연결을 끊을까요?`, s.agents.length ? '이 구독으로 하던 일이 멈춥니다.' : '', '연결 끊기', () => sharedPost('/remove', { id: x.id })), 'red']);
-      return row('claude', name, el('span', { class: 'v2ac-ml', text: `${i + 1}순위` }), st, [x.state === 'expired' ? btn('다시 연결', login) : null, manage(id, name, items)], id);
-    });
-    //  맨 아랫줄 — 이 구독으로 도는 에이전트와 [구독 추가]. 하나도 없으면 연결해 둬도 쓰이지 않으니, 기본 에이전트는 여기서 바로 바꾼다.
-    const box = 's:new', on = open?.id === box, b = s.basic;
-    const use = b && s.items.length ? btn(`${b.name}에 쓰기`, () => {
-      use!.disabled = true;
-      api(`/api/ui/record/agents/${encodeURIComponent(b.key)}/account`, { method: 'POST', body: JSON.stringify({ account: { kind: 'shared', provider: 'anthropic' }, expected_version: b.version }) })
-        .then(() => { toast(`${b.name}의 실행 계정을 공용 구독으로 바꿨습니다.`); return reload(box); }, (e) => { toast(errText(e), true); return reload('s:use'); });
-    }, 'btn-ghost', 's:use') : null;
-    const said = !s.items.length ? '연결된 구독 없음' : s.agents.length ? `쓰는 에이전트: ${s.agents.map((a) => a.name).join(' · ')}` : '쓰는 에이전트 없음';
-    const buttons = PANE_AIS.filter((key) => canPromote(w, key)).map((key) =>
-      btn(`내 ${AI_BRAND[key]} 승격`, () => promote(key, box, 'promote:' + key), 'btn-ghost', 'promote:' + key));
-    const foot = el('li', {}, el('div', { class: 'v2ac-ft' }, el('b', { text: said }), ...(on ? [] : [use, btn(s.items.length ? '구독 추가' : '구독 연결', () => sharedLogin(newSharedId(), box, box, true), 'btn-ghost', box)])),
-      on ? open!.node : buttons.length ? el('div', { class: 'v2ac-ft' }, ...buttons) : null);
-    return el('section', { class: 'v2ac-sec' }, el('h4', { text: '공용 구독' }), el('div', { class: 'v2ac-bx' }, el('ul', {}, ...rows, foot)), el('p', { class: 'v2ac-note', text: '자동 실행 업무에서 연결한 내 Claude와 ChatGPT를 팀용으로 승격할 수 있습니다. 새로 로그인하는 구독 연결은 Claude만 지원합니다. ' + SHARED_CAUTION }));
+  function workspaceSection(): HTMLElement {
+    const off = view ? !view.is_admin : work ? !work.is_admin : false, title = el('h4', {}, '워크스페이스 계정', off ? el('span', { class: 'v2ac-only', text: '관리자만' }) : null);
+    const wrap = (body: HTMLElement): HTMLElement => el('section', { class: 'v2ac-sec' + (off ? ' off' : '') }, title, body);
+    if (viewErr) return wrap(viewNote(viewErr));
+    if (!view) return wrap(skeleton('AI 계정을 불러오는 중'));
+    const v = view, list = v.workspace, using = inUse(list), rows = list.map((x, i) => workspaceRow(x, i, v, i === using));
+    if (!v.is_admin) return wrap(el('div', { class: 'v2ac-bx' }, el('ul', {}, ...(rows.length ? rows : [row('', '없음', null, null, [])]))));
+    const free = v.mine.filter((x) => !x.shared && x.state === 'ready'), box = 'ws:add', on = open?.id === box, label = (x: AccountItem): string => `내 ${x.name || BRAND[x.provider]}`;
+    const mine = (): void => {
+      if (free.length === 1) { promote(free[0]!, false, undefined, box); return; }
+      openAs(box, el('div', { class: 'v2ac-sub' }, el('b', { text: '어느 계정을 승격할까요?' }), el('div', { class: 'v2ac-end' }, cancel(box), ...free.map((x) => btn(label(x), () => promote(x, false, undefined, box))))));
+    };
+    const foot = [free.length ? btn('내 계정 승격', mine, 'btn-ghost', box) : null, hasScope('admin') && !list.some((x) => x.kind === 'key') ? btn('API 키 추가', () => keyForm(false, box, box)) : null].filter((b): b is HTMLButtonElement => !!b);
+    return wrap(el('div', { class: 'v2ac-bx' }, el('ul', {}, ...rows, list.length && !foot.length ? null : el('li', {}, on ? null : el('div', { class: 'v2ac-ft' }, list.length ? null : el('b', { text: '워크스페이스 계정 없음' }), ...foot), on ? open!.node : null))));
   }
-  function workView(): HTMLElement {
-    if (workErr || !work) return errorNote(workErr, 'AI 계정을 불러오지 못했습니다');
-    return el('div', {}, teamSection(work), sharedSection(shared, work), mineSection(work));
+  function workspaceTab(): HTMLElement {
+    const rest = workErr ? [errorNote(workErr, '자동 실행 업무의 계정을 불러오지 못했습니다')] : work ? [teamSection(work), autoWork || showsAutoWork(work) ? mineSection(work) : null] : [skeleton('자동 실행 업무의 계정을 불러오는 중')];
+    return el('div', {}, workspaceSection(), ...rest);
   }
 
   // ── 그리기 ────────────────────────────────────────────────────────────────
@@ -422,12 +532,11 @@ export function mountAiAccountPane(host: HTMLElement, o: { tab?: AiAccountTab } 
     tab = next; draw(focus ? 'tab:' + next : '');
   }
   function draw(focus = ''): void {
-    const admin = work ? work.is_admin : true;
-    const one = (k: AiAccountTab, ...kids: (string | HTMLElement)[]): HTMLElement => el('button', { type: 'button', role: 'tab', 'data-f': 'tab:' + k, 'aria-selected': String(tab === k), tabindex: tab === k ? '0' : '-1', onclick: () => show(k, true) }, ...kids);
-    const [team, rest] = workTabParts();
-    const tabs = el('div', { class: 'v2ac-tabs', role: 'tablist', 'aria-label': 'AI를 쓰는 곳' }, one('sessions', 'AI 세션'), one('work', el('span', { class: admin ? '' : 'off', text: team }), rest));
-    arrows(tabs, [() => show('sessions', true), () => show('work', true)]);
-    host.replaceChildren(tabs, !loaded ? skeleton('AI 계정을 불러오는 중') : tab === 'sessions' ? sessionsView() : workView());
+    const admin = view ? view.is_admin : work ? work.is_admin : true;
+    const one = (k: AiAccountTab, text: string, off = false): HTMLElement => el('button', { type: 'button', role: 'tab', 'data-f': 'tab:' + k, 'aria-selected': String(tab === k), tabindex: tab === k ? '0' : '-1', onclick: () => show(k, true) }, el('span', { class: off ? 'off' : '', text }));
+    const tabs = el('div', { class: 'v2ac-tabs', role: 'tablist', 'aria-label': '누구의 계정인가' }, one('mine', '내 계정'), one('workspace', '워크스페이스 계정', !admin));
+    arrows(tabs, [() => show('mine', true), () => show('workspace', true)]);
+    host.replaceChildren(tabs, tab === 'mine' ? mineTab() : workspaceTab());
     if (focus) (host.querySelector<HTMLElement>(`[data-f="${CSS.escape(focus)}"]`))?.focus({ preventScroll: true });
   }
   host.classList.add('v2ac');

@@ -11,6 +11,9 @@ const { itemsPool } = await import(`${DIST}/db/client.js`);
 const { SINGLE_TENANT_ID } = await import(`${DIST}/db/tenant-column.js`);
 const { createRuntime } = await import(`${DIST}/agent-runtime/runtime.js`);
 const { createAccounts } = await import(`${DIST}/agent-runtime/account.js`);
+const { createPicker } = await import(`${DIST}/ai-accounts/pick.js`);
+const { providerOf } = await import(`${DIST}/ai-accounts/choose.js`);
+const acct = await import(`${DIST}/ai-accounts/store.js`);
 const { jobExecutor, outcomeOfJob, failureText } = await import(`${DIST}/agent-runtime/job-executor.js`);
 const { troubleOf } = await import(`${DIST}/agent-runtime/account-plan.js`);
 const bridge = await import(`${DIST}/agent-runtime/job-bridge.js`);
@@ -37,19 +40,27 @@ const clean = async () => {
   for (const t of ["org_agent_wait", "org_agent_run_input", "org_agent_run_segment"]) await itemsPool.query(`DELETE FROM ${t} WHERE run_id IN (${r})`);
   await itemsPool.query(`DELETE FROM org_agent_run WHERE conversation_id IN (${c})`);
   await itemsPool.query(`DELETE FROM org_agent_conversation WHERE installation_id LIKE 'pgj-%' OR installation_id='lively-work'`); await itemsPool.query(`DELETE FROM org_agent_inbound WHERE installation_id LIKE 'pgj-%' OR installation_id='lively-work'`);
-  await itemsPool.query(`DELETE FROM org_agent_account WHERE agent_key='liv'`); await itemsPool.query(`DELETE FROM org_model_account_state`);
+  for (const t of ["org_ai_account", "org_ai_account_agent", "org_ai_agent_setting", "org_model_account_state"]) await itemsPool.query(`DELETE FROM ${t}`);
 };
 const LEASE = "sk-ant-oat01-" + "secretlease".repeat(3), SID = "0a1b2c3d-0000-4000-8000-00000000000";
 const LIMIT = "You've hit your limit · resets 11pm (Asia/Seoul)", STEP = { id: "t1", name: "mcp__lively__knowledge_save", input: "{}", started_at: new Date().toISOString(), ended_at: null, is_error: false };
 const ASK = { question: "어느 쪽?", options: [{ id: "a", label: "가안" }, { id: "b", label: "나안" }], multiple: false, allowText: false };
 const SETUP = { builtin: true, home: "own", model: null, effort: null, node: null, timeoutMin: null };
 const KIT = { files: [{ path: "agents/reviewer.md", text: "검토자" }, { path: "hooks/guard.mjs", text: "process.exit(0)" }], hooks: { PreToolUse: [{ matcher: "Bash", hooks: [{ type: "command", command: "node \"$CLAUDE_CONFIG_DIR/hooks/guard.mjs\"" }] }] } };
+const login = (id, provider = "anthropic") => ({ kind: "login", provider, id });
+const chatgpt = (extra = {}) => J({ auth_mode: "chatgpt", tokens: { id_token: "demo", access_token: `demo.${Buffer.from(J({ exp: Math.floor(Date.now() / 1000) + 7200 })).toString("base64url")}.demo`, account_id: "test", refresh_token: "must-stay-at-gateway", ...extra } });
 let n = 0, ev = 0;
 function world(o = {}) {
-  const w = { inst: `pgj-${++n}`, policy: new X.FixedPolicy(), messenger: new X.MemoryMessenger(), launched: [], nodeAsked: [], quick: [], delayed: [], revoked: [], login: new Set(["u1", "u2"]), key: true, available: true, limits: { max_running: 5, max_running_per_member: 2 }, ...o };
+  const w = { inst: `pgj-${++n}`, policy: new X.FixedPolicy(), messenger: new X.MemoryMessenger(), launched: [], nodeAsked: [], seatAsked: [], quick: [], delayed: [], revoked: [], login: new Set(), key: true, place: null, available: true, limits: { max_running: 5, max_running_per_member: 2 }, ...o };
   const later = (fn, ms) => { (ms <= 100 ? w.quick : w.delayed).push(fn); };
-  w.accounts = createAccounts({ surface: async () => true, workspaceKey: async () => ({ has: w.key, since: null }), dailyLimitUntil: async () => null, activeHuman: async () => true, seatOn: async (m) => (w.shared ?? []).includes(m), seats: async () => [], shared: async () => w.shared ?? [], loggedIn: async (m) => w.login.has(m),
-    manages: async () => true, defaultAgent: async () => "liv", nameOf: async (m) => m, audit: async () => {}, recheck: () => later(() => svc.sweepAgentJobs(w.jobs), 0), now: () => w.now ?? Date.now() });
+  //  login 에 든 사람만 중앙에 로그인해 있다. 아무도 없으면 워크스페이스 API 키로 돈다. 저장소와 고르는 규칙은 진짜다.
+  const loggedIn = async (a) => w.login.has(a.id), activeHuman = async (m) => !w.gone?.has(m), refOf = async () => null;
+  w.accounts = createAccounts({
+    picker: createPicker({ workspaceRows: () => acct.workspaceRows(), ownedRows: (m) => acct.ownedRows(m), assignedRows: (agentKey) => acct.assignedRows({ agentKey }), oldChoice: async () => null, keysSetting: (k) => acct.keysSetting(k), activeHuman, seatOn: async () => false,
+      workspaceKey: async () => ({ has: w.key, since: null }), dailyLimitUntil: async () => null, loggedIn, refOf, block: (a) => acct.blockOf(a), now: () => w.now ?? Date.now() }),
+    surface: async () => true, runsOn: async () => ({ provider: providerOf(w.policy.setup?.model), place: w.place }), activeHuman, ownerOf: async (a) => (/^u\d$/.test(a.id) ? a.id : null), loggedIn, refOf, manages: async () => true, isAdmin: async () => true, defaultAgent: async () => "liv",
+    audit: async () => {}, recheck: () => later(() => svc.sweepAgentJobs(w.jobs), 0), now: () => w.now ?? Date.now(),
+  });
   w.jobs = {
     store, policy: async () => ({ ...DEFAULT_AGENT_JOB_POLICY, ...w.limits }), available: async () => w.available, launch: async (job, boot) => { w.launched.push({ id: job.id, boot }); return { container: "fake" }; }, kill: async () => {},
     assertJobAllowed: async (job) => { const k = await store.agentJobRecordAgent(job.id); if (k) await bridge.assertAccountStillAllowed(job, k, w.accounts); },
@@ -62,7 +73,7 @@ function world(o = {}) {
     conversation: { is: async (id) => (await store.agentJobRunSegment(id)) !== null, kit: bridge.conversationKit, tick: (id, t) => bridge.tickConversation(id, t, w.rt) },
     revokeToken: async (h) => { w.revoked.push(h); }, assertProjectCwd: async () => {}, assertAppUsable: async () => {}, later, workspaceSlug: () => null, hex8: () => "0a1b2c3d", now: () => w.now ?? Date.now(),
   };
-  w.exec = jobExecutor({ jobs: async () => w.jobs, jobOfSegment: store.agentJobOfSegment, appId: "agent-record", nodeCheck: async (id, o) => { w.nodeAsked.push([id, o.sponsor, o.account.kind]); return w.nodes?.[id] ?? null; }, leaseState: async (m) => w.lease ?? (w.login.has(m) ? "ready" : "none") });
+  w.exec = jobExecutor({ jobs: async () => w.jobs, jobOfSegment: store.agentJobOfSegment, appId: "agent-record", nodeSeat: async (id, sponsor) => { w.seatAsked.push([id, sponsor]); return w.seats?.[id] ?? id; }, nodeCheck: async (id, o) => { w.nodeAsked.push([id, o.sponsor, o.account.kind]); return w.nodes?.[id] ?? null; }, leaseState: async (m) => w.lease ?? (w.login.has(m) ? "ready" : "none") });
   w.rt = createRuntime({ policy: ports.policyPort, messenger: () => w.messenger, executor: w.exec, account: (q) => w.accounts.judge(q), isManager: async () => false, later, now: () => w.now ?? Date.now() });
   ports.registerPolicy(w.policy);
   w.drain = async () => { while (w.quick.length) await w.quick.shift()(); };
@@ -75,9 +86,12 @@ function world(o = {}) {
   w.tick = async (p, body = {}) => { const r = await svc.onTick(p.id, p.secret, { live: true, read: [], ...body }, w.jobs); await w.drain(); return r; };
   w.result = async (p, text, o = {}) => { const r = await svc.onResult(p.id, p.secret, { exit_code: 0, stopped: o.stopped ?? null, conversation_id: o.conv ?? `${SID}1`, result: text === null ? null : { text, is_error: o.error === true, subtype: o.error ? "error" : "success" }, stderr_tail: "", tail: "", read: o.read ?? [], ...(o.steps ? { steps: o.steps } : {}) }, w.jobs); await w.drain(); return r; };
   w.upload = (p, conv = `${SID}1`) => svc.onTranscript(p.id, p.secret, zlib.gzipSync(Buffer.from("{}")), conv, w.jobs);
-  /** 공용 구독으로 도는 리브. */
-  w.pool = async (...ids) => { w.shared = ids; for (const id of ids) w.login.add(id); await w.accounts.port.choose("liv", { kind: "shared", provider: "anthropic" }, "u1", { expectedVersion: (await w.accounts.port.view("liv")).version }); };
-  w.member = async (m = "u1", uses = ["own_requests"]) => { await w.accounts.port.choose("liv", { kind: "member", provider: "anthropic", memberId: m }, m, { expectedVersion: (await w.accounts.port.view("liv")).version, uses }); };
+  /** 워크스페이스 계정(앞에서부터) · 중앙에 로그인한 사람 · 리브에 할당한 사람의 계정. */
+  w.pool = async (...ids) => { for (const [i, id] of ids.entries()) { w.login.add(id); await acct.putAccount(itemsPool, login(id, w.poolOf), { workspaceSort: i }); } };
+  w.member = async (m = "u1") => { w.login.add(m); };
+  w.assign = async (m = "u2") => { w.login.add(m); await w.accounts.port.assign("liv", login(m, providerOf(w.policy.setup?.model)), m); };
+  w.unassign = async (m = "u2") => { await w.accounts.port.unassign("liv", login(m, providerOf(w.policy.setup?.model)), m); await w.drain(); };
+  w.noted = async (runId) => (await rows(`SELECT account FROM org_agent_run_segment WHERE run_id=$1 ORDER BY id`, [Number(runId.slice(1))])).map((x) => x.account && `${x.account.why}:${x.account.account.id}`);
   return w;
 }
 
@@ -157,7 +171,16 @@ const T = {
     const w = world({ agentFolders: true, nodes: { mac: null } }); w.policy.setup = { ...SETUP, node: "mac", model: "opus" }; const r = await w.say("CI 봐 줘"); const [j] = await w.jobsOf(r.runId); w.jobs.paneView = async () => nodePaneView({ gatewayUrl: async () => "https://acme.example.com/" }); const p = await w.boot(r.runId);
     return [j.node_id === "mac" && j.cwd === "/work/agents/liv" && p.cwd === JOB_DIR_PLACEHOLDER && p.computer.browser.keep === true && p.mcp.mcpServers.lively.url === "https://acme.example.com/mcp" && J(w.nodeAsked[0]) === J(["mac", "u1", "workspace_key"]), { j, asked: w.nodeAsked, cwd: p.cwd }];
   },
+  async "N1b ★ 그 컴퓨터에 격리 실행이 준비되어 있으면 그 안에서 돈다(#6707) — 쓸 수 있는지도 그 자리로 묻는다"() {
+    const w = world({ agentFolders: true, nodes: { mac: { why: "격리 밖을 물었다", transient: false }, "guest-1": null }, seats: { mac: "guest-1" } }); w.policy.setup = { ...SETUP, node: "mac" }; const r = await w.say("CI 봐 줘"); const [j] = await w.jobsOf(r.runId);
+    return [j?.node_id === "guest-1" && j.homeless === true && j.cwd === "/work/agents/liv" && J(w.seatAsked[0]) === J(["mac", "u1"]) && w.nodeAsked[0][0] === "guest-1", { j, asked: w.nodeAsked, seat: w.seatAsked }];
+  },
   async "N2 쓸 수 없는 컴퓨터면 까닭을 말하고 끝낸다 — 다른 곳에서 돌리지 않는다"() { const w = world({ agentFolders: true, nodes: { mac: { why: "그 컴퓨터는 못 써요", transient: false } } }); w.policy.setup = { ...SETUP, node: "mac" }; const r = await w.say("해 줘"); const e = w.last(r.runId); return [e.kind === "failed" && e.payload.message === "그 컴퓨터는 못 써요" && (await w.jobsOf(r.runId)).length === 0, e]; },
+  async "N3a 한참 꺼져 있던 컴퓨터면 사람이 맡긴 일은 두드려 보지 않고 곧바로 끝을 정하고, 정해 둔 업무는 그대로 기다린다"() {
+    const off = { why: "컴퓨터가 꺼져 있어요", transient: true, long: true }, w = world({ agentFolders: true, nodes: { mac: off } }); w.policy.setup = { ...SETUP, node: "mac" }; const a = await w.say("해 줘"), e = w.last(a.runId);
+    const v = world({ agentFolders: true, nodes: { mac: off } }); v.policy.setup = { ...SETUP, node: "mac" }; const b = await v.rt.startWork(X.work({ workspaceId: SINGLE_TENANT_ID, eventId: `jn${++ev}` })); await v.drain();
+    const open = !(await rows(`SELECT ended_at FROM org_agent_run WHERE id=$1`, [b.runId.slice(1)]))[0].ended_at; return [e?.kind === "failed" && w.nodeAsked.length === 1 && open, { e, asked: w.nodeAsked.length, open }];
+  },
   async "N3 꺼져 있으면 사람이 맡긴 일은 곧 알리고, 정해 둔 업무는 더 기다렸다 켜지면 돈다"() {
     const off = { why: "컴퓨터가 꺼져 있어요", transient: true }, tries = async (w, id) => { let n = 0; for (; n < 30; n++) { await itemsPool.query(`UPDATE org_agent_run_segment SET lease_until = now() - interval '1 second' WHERE run_id=$1`, [id.slice(1)]); await w.rt.sweep(); await w.drain(); if ((await rows(`SELECT ended_at FROM org_agent_run WHERE id=$1`, [id.slice(1)]))[0].ended_at) break; } return n; };
     const w = world({ agentFolders: true, nodes: { mac: off } }); w.policy.setup = { ...SETUP, node: "mac" }; const a = await w.say("해 줘"), quick = await tries(w, a.runId), e = w.last(a.runId);
@@ -170,49 +193,21 @@ const T = {
     const w = world({ agentFolders: true }); w.policy.setup = SETUP; await w.member("u1"); const r = await w.say("해 줘"); const p = await w.boot(r.runId); const { waitId } = await w.rt.askChoice(r.runId, ASK); await w.upload(p); await w.result(p, "물었습니다"); await w.send("choice", { waitId, optionIds: ["a"] }); const js = await w.jobsOf(r.runId), q = await w.boot(r.runId);
     return [js.length === 2 && js.every((j) => j.cwd === "/work/agents/liv" && j.account_kind === "subscription") && q.transcript?.conv === `${SID}1` && q.argv.includes("--resume"), { t: q.transcript?.conv, js: js.map((x) => [x.cwd, x.resume_job_id]) }];
   },
-  async "H-팀 승격한 ChatGPT로 다른 구성원의 요청을 처리하고 팀용을 해제하면 멈춘다"() {
-    const id = "linked-codex-0000000000000001";
-    const w = world({ agentFolders: true });
-    w.policy.setup = SETUP;
-    await w.pool(id);
-    const access = "demo." + Buffer.from(J({ exp: Math.floor(Date.now()/1000) + 7200 })).toString("base64url") + ".demo";
-    const raw = J({ auth_mode: "chatgpt", tokens: { id_token: "demo", access_token: access, account_id: "test", refresh_token: "unused-refresh" } });
-    w.jobs.jobEnv = async (job) => bridge.codexScheduleEnv(raw, job.timeout_sec);
-    const r = await w.say("팀 업무", { actorRef: U2 });
-    const [job] = await w.jobsOf(r.runId);
-    if (!job?.shared_seat || job.harness !== "codex" || job.account_member !== id) return [false, { state: r.state, harness: job?.harness }];
-    const p = await w.boot(r.runId);
-    if (!p.teamCodex || J(p).includes("unused-refresh")) return [false, "boot"];
-    w.shared = [];
-    await svc.sweepAgentJobs(w.jobs);
-    const t = await w.tick(p);
-    return [t.cancel === true, { cancel: t.cancel }];
+  async "H-팀 승격한 ChatGPT로 다른 구성원의 요청을 처리한다 — 갱신 토큰은 판에 가지 않고, 승격을 거두면 멈춘다"() {
+    const w = world({ agentFolders: true, poolOf: "openai" }); w.policy.setup = { ...SETUP, model: "gpt-6.2-sol", effort: "high" }; await w.pool("u3"); w.jobs.jobEnv = async (job) => bridge.codexScheduleEnv(chatgpt(), job.timeout_sec);
+    const r = await w.say("팀 업무", { actorRef: U2 }), [job] = await w.jobsOf(r.runId); if (!job) return [false, w.last(r.runId)]; const p = await w.boot(r.runId); await acct.dropAccount(itemsPool, login("u3", "openai")); await svc.sweepAgentJobs(w.jobs); const t = await w.tick(p);
+    return [job.shared_seat && job.harness === "codex" && job.account_member === "u3" && p.codex === true && !J(p).includes("must-stay-at-gateway") && t.cancel === true, { job: [job.shared_seat, job.harness, job.account_member], codex: p.codex, cancel: t.cancel }];
   },
-  async "H-Codex 내 컴퓨터에서 내가 만든 예약만 실행한다. 권한을 거두면 도중에 중단한다"() {
-    const w = world({ agentFolders: true, nodes: { mac: null } });
-    w.policy.setup = { ...SETUP, node: "mac", model: "gpt-6.2-sol", effort: "high" };
-    await w.accounts.port.choose("liv", { kind: "member", provider: "openai", memberId: "u1" }, "u1", { expectedVersion: 0, uses: ["own_schedules"] });
-    const start = async (createdBy) => { const r = await w.rt.startWork(X.work({ workspaceId: SINGLE_TENANT_ID, eventId: "cx" + ++ev, createdBy })); await w.drain(); return r; };
-    const denied = await start("u2");
-    if (w.launched.length) return [false, denied.runId];
-    const access = "demo." + Buffer.from(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 7200 })).toString("base64url") + ".demo";
-    const raw = JSON.stringify({ auth_mode: "chatgpt", tokens: { id_token: "test", access_token: access, account_id: "test", refresh_token: "must-stay-at-gateway" } });
-    for (const rejected of [undefined, "{}", JSON.stringify({ OPENAI_API_KEY: "unused" }), raw]) {
-      let refused = false;
-      try { bridge.codexScheduleEnv(rejected, 8000); } catch { refused = true; }
-      if (!refused) return [false, "missing, key or expiring login"];
-    }
-    w.jobs.jobEnv = async (job) => bridge.codexScheduleEnv(raw, job.timeout_sec);
-    const r = await start("u1");
-    const [j] = await w.jobsOf(r.runId);
-    if (!j || j.harness !== "codex") return [false, { state: r.state, harness: j?.harness }];
-    const pane = await w.boot(r.runId);
-    if (pane.argv[0] !== "codex" || pane.live || !pane.codex || J(pane).includes("must-stay-at-gateway") || !pane.mcp?.mcpServers?.lively) return [false, "boot"];
-    await svc.sweepAgentJobs(w.jobs);
-    if ((await w.jobsOf(r.runId))[0].status !== "running") return [false, "sweep"];
-    await w.accounts.port.revoke("liv", "u1"); await w.drain();
-    const [after] = await w.jobsOf(r.runId);
-    return [after.status === "canceled" || after.cancel_requested, { status: after.status, cancel: after.cancel_requested }];
+  async "H-Codex 사람의 컴퓨터에서 도는 ChatGPT 업무 — 그 컴퓨터 주인의 계정만 쓴다. 할당을 해제하면 도중에 멈춘다"() {
+    for (const rejected of [undefined, "{}", J({ OPENAI_API_KEY: "unused" }), chatgpt()]) { let refused = false; try { bridge.codexScheduleEnv(rejected, 8000); } catch { refused = true; } if (!refused) return [false, "없는 로그인 · 키 · 끝나기 전에 만료될 로그인을 받았다"]; }
+    const w = world({ agentFolders: true, nodes: { mac: null }, place: { owner: "u1", ownerIsAdmin: false } }); w.policy.setup = { ...SETUP, node: "mac", model: "gpt-6.2-sol", effort: "high" }; w.jobs.jobEnv = async (job) => bridge.codexScheduleEnv(chatgpt(), job.timeout_sec);
+    const start = async () => { const r = await w.rt.startWork(X.work({ workspaceId: SINGLE_TENANT_ID, eventId: `cx${++ev}`, createdBy: "u1" })); await w.drain(); return r; };
+    await w.assign("u2"); const denied = await start(); await w.assign("u1"); const r = await start(); if (r.status !== "accepted") return [false, r]; const [j] = await w.jobsOf(r.runId), pane = await w.boot(r.runId); await svc.sweepAgentJobs(w.jobs); const kept = (await w.jobsOf(r.runId))[0].status; await w.unassign("u1"); const [after] = await w.jobsOf(r.runId);
+    return [denied.status === "refused" && /컴퓨터/.test(denied.message) && j.harness === "codex" && j.account_member === "u1" && pane.argv[0] === "codex" && !pane.live && pane.codex === true && !J(pane).includes("must-stay-at-gateway") && !!pane.mcp?.mcpServers?.lively && kept === "running" && (after.status === "canceled" || !!after.cancel_requested),
+      { denied, j: [j.harness, j.account_member], kept, after: [after.status, after.cancel_requested] }];
+  },
+  async "H-Codex2 셸을 쓰지 않는 에이전트는 ChatGPT 로 띄우지 않고 무엇을 바꿀지 말한다 — Claude 계정으로 바꿔 돌지도 않는다"() {
+    const w = world(); w.policy.setup = { ...SETUP, builtin: false, model: "gpt-6.2-sol" }; await w.member("u1"); const r = await w.say("해 줘"), e = w.last(r.runId); return [e.kind === "failed" && e.payload.code === "executor_off" && /컴퓨터를 쓰는 에이전트/.test(e.payload.message) && w.launched.length === 0, e];
   },
   async "H9 이름은 업무의 이름으로 — 작업 목록에서 무슨 일인지 보인다"() { const w = world(); const r = await w.rt.startWork(X.work({ workspaceId: SINGLE_TENANT_ID, eventId: `jw${++ev}` })); await w.drain(); const [j] = await w.jobsOf(r.runId); return [j.label === "리브 · 하루 점검" && j.requester === "lively:agent:liv" && j.timeout_sec === 20 * 60, j]; },
 
@@ -252,28 +247,31 @@ const T = {
     return [e.kind === "failed" && e.payload.code === "executor_lost" && (await w.jobsOf(r.runId)).length === 1, e];
   },
 
-  async "A1 개인 계정이면 그 사람의 접근 토큰만 판의 env 로 간다 — 작업 행 어디에도 남지 않고, 도구 신원은 그대로다"() {
+  async "A1 요청한 사람의 계정이면 그 사람의 접근 토큰만 판의 env 로 간다 — 작업 행 어디에도 남지 않고, 도구 신원은 그대로다"() {
     const w = world(); await w.member(); const r = await w.say("해 줘"); const p = await w.boot(r.runId); const [j] = await w.jobsOf(r.runId); const raw = (await rows(`SELECT to_jsonb(j)::text AS t FROM org_agent_job j WHERE id=$1`, [p.id]))[0].t; const id = (await rows(`SELECT identity, account FROM org_agent_run WHERE id=$1`, [r.runId.slice(1)]))[0];
-    return [j.account_kind === "subscription" && j.account_member === "u1" && j.homeless && p.env.CLAUDE_CODE_OAUTH_TOKEN === LEASE && p.env.ANTHROPIC_AUTH_TOKEN === "" && p.env.ANTHROPIC_BASE_URL === "" && p.env.CLAUDE_CONFIG_DIR && !raw.includes(LEASE) && !J(p.argv).includes(LEASE) && !p.prompt.includes(LEASE) && id.identity.kind === "agent" && id.account.memberId === "u1", { j: [j.account_kind, j.account_member], env: Object.keys(p.env), id }];
+    return [j.account_kind === "subscription" && j.account_member === "u1" && !j.shared_seat && j.homeless && p.env.CLAUDE_CODE_OAUTH_TOKEN === LEASE && p.env.ANTHROPIC_AUTH_TOKEN === "" && p.env.ANTHROPIC_BASE_URL === "" && p.env.CLAUDE_CONFIG_DIR && !raw.includes(LEASE) && !J(p.argv).includes(LEASE) && !p.prompt.includes(LEASE) && id.identity.kind === "agent" && id.account.kind === "auto" && J(await w.noted(r.runId)) === J(["requester:u1"]),
+      { j: [j.account_kind, j.account_member], env: Object.keys(p.env), id, noted: await w.noted(r.runId) }];
   },
-  async "A2 발화자가 바뀌어도 지정한 계정은 그대로다 — 남의 요청이면 멈추고 알린다(공용 키로 넘어가지 않는다)"() {
-    const w = world(); await w.member(); const r = await w.say("해 줘", { actorRef: U2 }); const e = w.last(r.runId); return [e.kind === "failed" && e.payload.code === "use_not_allowed" && (await w.jobsOf(r.runId)).length === 0 && w.launched.length === 0 && !e.payload.message.includes("u1"), e];
+  async "A2 ★ 요청한 사람이 바뀌면 그 사람의 계정으로 — 앞 사람의 개인 계정은 쓰지 않는다. 쓸 것이 없으면 멈추고 알리며 남의 이름을 말하지 않는다"() {
+    const w = world(); await w.member("u1"); const a = await w.say("해 줘", { actorRef: U2 }), [j] = await w.jobsOf(a.runId); await w.accounts.port.setKeys("liv", false, "boss"); const b = await w.say("또 해 줘", { actorRef: U2, conversationKey: KEY_T2 }), e = w.last(b.runId); await w.member("u2"); const c = await w.say("이제 해 줘", { actorRef: U2, conversationKey: "셋째" }), [k] = await w.jobsOf(c.runId);
+    return [j.account_kind === "api_key" && j.account_member === null && e.kind === "failed" && e.payload.code === "no_account" && !e.payload.message.includes("u1") && k.account_member === "u2", { j: j.account_kind, e, k: k?.account_member }];
   },
-  async "A3 도는 중 허락을 거두면 멈추고 까닭을 알린다"() {
-    const w = world(); await w.member(); const r = await w.say("해 줘"); const p = await w.boot(r.runId); await w.accounts.port.revoke("liv", "u1"); await w.drain(); const t = await w.tick(p); await w.result(p, null, { stopped: "canceled" }); const e = w.last(r.runId);
-    return [t.cancel === true && e.kind === "cancelled" && e.payload.by === "system" && e.payload.message === "계정 주인이 사용 허락을 거둬 멈췄어요.", { t, e }];
+  async "A3 도는 중 할당을 해제하면 멈추고 까닭을 알린다 — 다른 계정으로 이어 가지 않는다"() {
+    const w = world(); await w.assign("u2"); const r = await w.say("해 줘"); const p = await w.boot(r.runId); await w.unassign("u2"); const t = await w.tick(p); await w.result(p, null, { stopped: "canceled" }); const e = w.last(r.runId), js = await w.jobsOf(r.runId);
+    return [js[0].account_member === "u2" && js[0].shared_seat && t.cancel === true && js.length === 1 && e.kind === "cancelled" && e.payload.by === "system" && /할당이나 승격이 해제돼/.test(e.payload.message), { t, e }];
   },
-  async "A4 한도로 실패하면 그 계정에 적고, 다음 일은 띄우지 않는다 — 공용 키가 있어도 넘어가지 않는다"() {
-    const w = world(); await w.member(); const r = await w.say("해 줘"); const p = await w.boot(r.runId); await w.result(p, "You've hit your weekly limit", { error: true }); const e = w.last(r.runId); const b = await w.say("다시"); const f = w.last(b.runId);
-    return [e.payload.code === "limit_reached" && !e.payload.message.includes("weekly") && f.kind === "failed" && f.payload.code === "limit_reached" && w.launched.length === 1, { e, f }];
+  async "A4 한도로 실패하면 그 계정에 적고 다음 계정으로 잇는다 — 다음이 없으면 멈추고 까닭을 말한다. 하네스의 말은 싣지 않는다"() {
+    const go = async (key, actorRef) => { const w = world({ key }); await w.member(actorRef.memberId); const r = await w.say("해 줘", { actorRef }); const p = await w.boot(r.runId); await w.result(p, "You've hit your weekly limit", { error: true, steps: [] }); return { w, r }; };
+    const a = await go(true, U1), js = await a.w.jobsOf(a.r.runId), b = await go(false, U2), e = b.w.last(b.r.runId), next = await b.w.say("다시", { actorRef: U2 }), f = b.w.last(next.runId);
+    return [J(js.map((j) => j.account_kind)) === J(["subscription", "api_key"]) && J(await a.w.noted(a.r.runId)) === J(["requester:u1", "workspace:workspace"]) && e.payload.code === "limit_reached" && !e.payload.message.includes("weekly") && f.kind === "failed" && f.payload.code === "limit_reached" && b.w.launched.length === 1, { js: js.map((j) => j.account_kind), e, f }];
   },
-  async "A5 이어 갈 때 허락이 없으면 띄우지 않는다"() {
-    const w = world(); await w.member(); const r = await w.say("해 줘"); const p = await w.boot(r.runId); const { waitId } = await w.rt.askChoice(r.runId, ASK); await w.upload(p); await w.result(p, "물었습니다"); await w.accounts.port.revoke("liv", "u1"); await w.send("choice", { waitId, optionIds: ["a"] }); const e = w.last(r.runId);
-    return [e.kind === "failed" && e.payload.code === "consent_required" && w.launched.length === 1, e];
+  async "A5 이어 갈 때 할당이 풀려 있으면 그 계정으로 띄우지 않는다"() {
+    const w = world({ key: false }); await w.assign("u2"); const r = await w.say("해 줘"); const p = await w.boot(r.runId); const { waitId } = await w.rt.askChoice(r.runId, ASK); await w.upload(p); await w.result(p, "물었습니다"); await w.unassign("u2"); await w.send("choice", { waitId, optionIds: ["a"] }); const e = w.last(r.runId);
+    return [e.kind === "failed" && e.payload.code === "no_account" && w.launched.length === 1, e];
   },
   async "A6 로그인이 없으면 띄우지 않고, 뜬 뒤 못 빌리면 그 작업은 돌지 않는다"() {
-    const w = world(); await w.member(); w.login.delete("u1"); const r = await w.say("해 줘"); const e = w.last(r.runId); w.login.add("u1"); const b = await w.say("다시"); w.login.delete("u1"); const x = await errOf(w.boot(b.runId)); await w.drain(); const f = w.last(b.runId);
-    return [e.payload.code === "login_required" && x?.status === 410 && f.kind === "failed" && f.payload.code === "login_required", { e, x: x?.message, f }];
+    const w = world({ key: false }); const r = await w.say("해 줘"); const e = w.last(r.runId); w.login.add("u1"); const b = await w.say("다시"); w.login.delete("u1"); const x = await errOf(w.boot(b.runId)); await w.drain(); const f = w.last(b.runId);
+    return [e.payload.code === "no_account" && (await w.jobsOf(r.runId)).length === 0 && x?.status === 410 && f.kind === "failed" && f.payload.code === "no_account" && (await w.jobsOf(b.runId)).length === 1, { e, x: x?.message, f }];
   },
   async "A10 모델이 쓴 답의 글로는 계정을 막지 않는다 — 하네스가 오류로 끝냈을 때의 글만 본다"() {
     const why = (result, error) => troubleOf(failureText({ error, result }), Date.now())?.kind ?? null; const said = "문서의 «Invalid API key» 와 credit balance is too low 를 고쳤습니다", stop = "실행 시간 상한을 넘겨 멈췄습니다";
@@ -284,18 +282,18 @@ const T = {
     const of = (account_kind) => outcomeOfJob({ status: "failed", error: "AI 연결 필요 — 실행 계정의 Claude 로그인이 없거나 만료됐습니다", result: { text: "Not logged in · Please run /login", is_error: true }, ended_at: new Date().toISOString(), account_kind }); const k = of("api_key"), m = of("subscription");
     return [k.code === "login_required" && m.code === "login_required" && /API 키/.test(k.message) && !/로그인/.test(k.message) && /로그인/.test(m.message) && !/login|Claude/.test(k.message + m.message), { k, m }];
   },
-  async "A8 있다던 로그인을 막상 못 빌리면 띄우지 않고, 갱신하는 중이면 잠시 뒤 다시 한다"() {
-    const w = world(); await w.member(); w.lease = "none"; const r = await w.say("해 줘"); const e = w.last(r.runId); w.lease = "pending"; const b = await w.say("다시"); const n0 = (await w.jobsOf(b.runId)).length; const st = (await rows(`SELECT state FROM org_agent_run WHERE id=$1`, [b.runId.slice(1)]))[0].state;
+  async "A8 있다던 로그인을 막상 못 빌리면 띄우지 않고 까닭을 말하며, 갱신하는 중이면 잠시 뒤 다시 한다"() {
+    const w = world({ key: false }); await w.member(); w.lease = "none"; const r = await w.say("해 줘"); const e = w.last(r.runId); w.lease = "pending"; const b = await w.say("다시"); const n0 = (await w.jobsOf(b.runId)).length; const st = (await rows(`SELECT state FROM org_agent_run WHERE id=$1`, [b.runId.slice(1)]))[0].state;
     w.lease = "ready"; await itemsPool.query(`UPDATE org_agent_run_segment SET lease_until = now() - interval '1 second' WHERE run_id=$1`, [b.runId.slice(1)]); await w.rt.sweep(); await w.drain();
-    return [e.payload.code === "login_required" && (await w.jobsOf(r.runId)).length === 0 && n0 === 0 && st === "starting" && (await w.jobsOf(b.runId)).length === 1, { e, n0, st }];
+    return [e.payload.code === "login_required" && /다시 로그인/.test(e.payload.message) && (await w.jobsOf(r.runId)).length === 0 && n0 === 0 && st === "starting" && (await w.jobsOf(b.runId)).length === 1, { e, n0, st }];
   },
-  // ── Y 공용 구독 ──
-  async "Y1 한도가 차면 그 구독에 적고, 도구를 안 썼으면 다음 구독의 새 작업으로 처음부터 다시 한다 — 그다음 일은 처음부터 다음 구독이다"() {
+  // ── Y 계정 여럿 — 막히면 다음 계정으로 ──
+  async "Y1 한도가 차면 그 계정에 적고, 도구를 안 썼으면 다음 계정의 새 작업으로 처음부터 다시 한다 — 그다음 일은 처음부터 다음 계정이다"() {
     const w = world(); await w.pool("s1", "s2"); const r = await w.say("해 줘"); const p = await w.boot(r.runId); await w.result(p, LIMIT, { error: true, steps: [] }); const p2 = await w.boot(r.runId); await w.result(p2, "됐습니다"); const js = await w.jobsOf(r.runId), e = w.last(r.runId); const n = await w.say("또 해 줘", { conversationKey: KEY_T2 });
     return [J(js.map((j) => [j.account_member, j.shared_seat, j.resume_job_id])) === J([["s1", true, null], ["s2", true, null]]) && p2.env.CLAUDE_CODE_OAUTH_TOKEN === LEASE && p2.prompt.includes("해 줘") && e.kind === "completed" && e.payload.text === "됐습니다" && (await w.jobsOf(n.runId))[0].account_member === "s2", { js: js.map((j) => [j.account_member, j.shared_seat, j.resume_job_id, j.error]), e }];
   },
   async "Y2 도구를 쓴 뒤 막히면 올려 둔 기록으로 다음 구독의 작업이 잇고, 기록이 없으면 실패로 끝낸다"() {
-    const go = async (keep) => { const w = world(); await w.pool("s1", "s2"); const r = await w.say("해 줘"); const p = await w.boot(r.runId); if (keep) await w.upload(p); await w.result(p, LIMIT, { error: true, steps: [STEP] }); return { w, r, js: await w.jobsOf(r.runId) }; };
+    const go = async (keep) => { const w = world({ key: false }); await w.pool("s1", "s2"); const r = await w.say("해 줘"); const p = await w.boot(r.runId); if (keep) await w.upload(p); await w.result(p, LIMIT, { error: true, steps: [STEP] }); return { w, r, js: await w.jobsOf(r.runId) }; };
     const a = await go(true), b = await go(false), p2 = await a.w.boot(a.r.runId);
     return [a.js.length === 2 && a.js[1].account_member === "s2" && Number(a.js[1].resume_job_id) === Number(a.js[0].id) && p2.prompt === "이어서 한다." && b.js.length === 1 && b.w.last(b.r.runId).kind === "failed" && b.w.last(b.r.runId).payload.code === "limit_reached", { a: a.js.map((j) => [j.account_member, j.resume_job_id]), b: b.w.last(b.r.runId) }];
   },
@@ -304,15 +302,15 @@ const T = {
     const r = await w.say("해 줘"); const [j] = await w.jobsOf(r.runId), l = w.launched.at(-1); await errOf(svc.onBoot(Number(j.id), l.boot.secret ?? l.boot, w.jobs)); await w.drain(); const js = await w.jobsOf(r.runId);
     return [js.length === 2 && js[1].account_member === "s2" && !w.last(r.runId)?.kind?.includes("failed"), js.map((x) => [x.account_member, x.status, x.error])];
   },
-  async "Y4 목록에서 빠지면 그 구독으로 도는 일을 멈추고 까닭을 알린다"() {
-    const w = world(); await w.pool("s1", "s2"); const r = await w.say("해 줘"); const p = await w.boot(r.runId); w.shared = ["s2"]; await svc.sweepAgentJobs(w.jobs); const t = await w.tick(p); await w.result(p, null, { stopped: "canceled" }); const e = w.last(r.runId);
-    return [t.cancel === true && e.kind === "cancelled" && /공용 구독이 빠져/.test(e.payload.message), { t, e }];
+  async "Y4 워크스페이스 계정에서 빠지면 그 계정으로 도는 일을 멈추고 까닭을 알린다"() {
+    const w = world(); await w.pool("s1", "s2"); const r = await w.say("해 줘"); const p = await w.boot(r.runId); await acct.dropAccount(itemsPool, login("s1")); await svc.sweepAgentJobs(w.jobs); const t = await w.tick(p); await w.result(p, null, { stopped: "canceled" }); const e = w.last(r.runId);
+    return [t.cancel === true && e.kind === "cancelled" && /할당이나 승격이 해제돼/.test(e.payload.message), { t, e }];
   },
   async "Y5 도구를 썼나 — 단계가 비었으면 안 썼고, 끝을 알렸는데 단계를 모르면 썼다고 본다"() {
     const f = (o, s) => usedTools({ exit_code: 1, result: {}, ...o }, s); const got = [f({}, []), f({}, [STEP]), f({}, null), f({ exit_code: null, result: null }, null), f({ exit_code: null }, null), f({ result: null }, null)];
     return [J(got) === J([false, true, true, false, true, true]), got];
   },
-  async "A7 본인 DM 은 본인 신원으로 돌지만, 비용은 지정한 계정이 낸다"() { const w = world(); const r = await w.say("내 일정", { conversationKey: KEY_D1, audience: D1 }); const x = (await rows(`SELECT identity, account, mode FROM org_agent_run WHERE id=$1`, [r.runId.slice(1)]))[0]; return [x.mode === "personal" && x.identity.kind === "member" && x.identity.memberId === "u1" && x.account.kind === "workspace_key", x]; },
+  async "A7 본인 DM 은 본인 신원으로 돈다 — 계정은 그것과 따로 고른다"() { const w = world(); const r = await w.say("내 일정", { conversationKey: KEY_D1, audience: D1 }); const x = (await rows(`SELECT identity, account, mode FROM org_agent_run WHERE id=$1`, [r.runId.slice(1)]))[0]; return [x.mode === "personal" && x.identity.kind === "member" && x.identity.memberId === "u1" && x.account.kind === "auto" && (await w.jobsOf(r.runId))[0].account_kind === "api_key", x]; },
 
   async "X1 중단하면 토큰을 먼저 끊고, 판이 멎었다고 할 때 멈춘 것이다"() {
     const w = world(); const r = await w.say("해 줘"); const p = await w.boot(r.runId); await w.send("cancel", {}); const mid = w.last(r.runId); const cut = w.policy.closed.includes(r.runId); const t = await w.tick(p); await w.result(p, "늦은 답", {}); const e = w.last(r.runId);

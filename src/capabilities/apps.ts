@@ -32,6 +32,7 @@ import { appBundlePolicy, insertVersion, publishedScreens, pullFiles, recordVers
 import { bundleFromDir, bundleFromFiles } from "../apps/app-bundle.js";
 import { bundleFilesToWrite, hasRefFiles, stageFromDir, stageFromRefs, takeSkipped, writeFilesToDir, type SaveFileInput } from "../apps/app-bundle-source.js";
 import { webRootOf } from "../apps/manifest.js";
+import { appIconOf, ownHeaderOf } from "../apps/builtin-decl.js";
 import { sessionDirAccess } from "./app-bundle-dir.js";
 import type { StagedSource } from "../apps/install-source.js";
 import {
@@ -144,7 +145,7 @@ function appRow(installed: store.OrgApp, shown: store.OrgApp, who: Viewer, view:
   //  org_grant(조직 동의의 적힌 값 — 누가 동의했나까지)는 목록 · 상세의 앱 행에 그대로 싣지 않는다. 상세(org_app_get)가 관리자 · 책임자에게 상태 꼴로 싣는다.
   const { draft_by: _d, build_session: _b, org_grant: _g, ...rest } = shown;
   const edit = editDenial(installed, who, safeManifest(installed));
-  return { ...rest, can_edit: edit === null, ...stateFields(installed, who, view, origin, edit) };
+  return { ...rest, icon: appIconOf(shown), can_edit: edit === null, ...stateFields(installed, who, view, origin, edit) };
 }
 
 // ── 앱 목록(설치된 앱) ──
@@ -213,7 +214,7 @@ async function currentPackageFiles(app: store.OrgApp): Promise<{ files: AppFile[
   if (isBuiltinSource(app.source)) {
     const dir = builtinAppDir(app.id);
     if (await hasPackageDir(dir)) {
-      const folder = await readPackageDir(dir);
+      const folder = await readPackageDir(dir, { builtin: true });
       return isOverrideSource(app.source) ? { files: overlayFiles(folder, stored), from: "folder+db" } : { files: folder, from: "folder" };
     }
   }
@@ -1249,7 +1250,7 @@ const appRevert: Capability = {
         const dir = builtinAppDir(id);
         if (ver.origin === "builtin" && builtinLineage && (await hasPackageDir(dir))) {
           //  원본으로 — 폴더(지금 실린 릴리스)에서 빌트인으로 재설치. 덮어쓰기 표식이 걷힌다.
-          const loaded = await loadAppPackage(dir);
+          const loaded = await loadAppPackage(dir, { builtin: true });
           await installLoadedApp(loaded, { kind: "builtin" }, wctx(user, ctx), { keepTables, protect });
           //  떠 둔 원본 판은 처음 고친 날의 릴리스다. 그 사이 릴리스가 올랐으면 방금 깐 것과 다르다 — 원본 판을 **지금 깐 것**으로 맞춘다
           //   (안 맞추면 판 이력에 «지금» 이 없고, 다음 되돌리기가 원본을 한 벌 더 떠 둔다). 실패해도 되돌리기 자체는 끝났다(로그만).
@@ -1662,7 +1663,7 @@ const appUi: Capability = {
         const csp = { ...(((pub.manifest as { csp?: unknown } | null)?.csp ?? {}) as Record<string, unknown>), files: await filesCspSource(pub.manifest) };
         const multi = webRootOf(pub.manifest) !== null;
         const appUrl = appAddressUrlFor(app, who, input.page ? pick.page_key : null);
-        return { app_id: id, page_key: pick.page_key, kind: pick.kind, title: pick.title, html: multi ? multiFileFallbackHtml(pick.title ?? app.title, appUrl) : pick.html, pages: ui.map((u) => ({ page_key: u.page_key, kind: u.kind, title: u.title })), csp, view: "published", app_url: appUrl, ...(multi ? { multi_file: true } : {}) };
+        return { app_id: id, page_key: pick.page_key, kind: pick.kind, title: pick.title, html: multi ? multiFileFallbackHtml(pick.title ?? app.title, appUrl) : pick.html, pages: ui.map((u) => ({ page_key: u.page_key, kind: u.kind, title: u.title })), csp, view: "published", app_url: appUrl, own_header: ownHeaderOf(app), ...(multi ? { multi_file: true } : {}) };
       }
       logger.warn({ app: id, published: app.published_version_no }, "공개 판 행이 없어 설치된 화면을 준다(#4667 불변식)");
     }
@@ -1679,7 +1680,7 @@ const appUi: Capability = {
     const multi = webRootOf(app.manifest) !== null;
     //  #4482 맨 앱 주소 — 화면이 「새 탭에서 열기」 를 그린다(쿠키가 막힌 브라우저도 새 탭은 맨 위 페이지라 된다).
     const appUrl = appAddressUrlFor(app, who, input.page ? a.page_key : null);
-    return { app_id: id, page_key: a.page_key, kind: a.kind, title: a.title, html: multi ? multiFileFallbackHtml(a.title ?? app.title, appUrl) : a.html, pages, csp, view: "installed", app_url: appUrl, ...(multi ? { multi_file: true } : {}) };
+    return { app_id: id, page_key: a.page_key, kind: a.kind, title: a.title, html: multi ? multiFileFallbackHtml(a.title ?? app.title, appUrl) : a.html, pages, csp, view: "installed", app_url: appUrl, own_header: ownHeaderOf(app), ...(multi ? { multi_file: true } : {}) };
   },
 };
 

@@ -100,7 +100,7 @@ ok(!has("group") && !has("folderRows"), "V2 쓰지 않게 된 group · folderRow
 }
 
 const SIDE = read("web/v2/side.ts"), CTX = read("web/v2/ctx-shell.ts"), PANES = read("web/v2/panes.ts"), PTASK = read("web/v2/panes-tasks.ts");
-const BINS = read("web/v2/bins.ts"), OMNI = read("web/v2/omni.ts"), TABS = read("web/v2/tabs.ts"), PICK = read("web/v2/proj-pick.ts");
+const ROWS = read("web/v2/bin-rows.ts"), PAST = read("apps/builtin/archive/ui/app.ts"), TRASH = read("apps/builtin/trash/ui/app.ts"), OMNI = read("web/v2/omni.ts"), TABS = read("web/v2/tabs.ts"), PICK = read("web/v2/proj-pick.ts");
 
 // ── Q1 홈 카드 머리 ──
 {
@@ -121,21 +121,21 @@ let omniIcon = null, binProjIcon = null;
     ok(dOf(omniIcon("proj", "v2-omni-kic")) === ICONS.proj, "Q2 통합검색 결과 줄(15px)의 프로젝트 = 과녁");
     ok(dOf(omniIcon("know", "v2-omni-kic")) === ICONS.wiki && dOf(omniIcon("proj", "v2-omni-kic", [ICONS.clock])) === ICONS.clock, "Q2 다른 종류와 따로 넘긴 그림(최근 검색의 시계)은 그대로");
   }
-  const b = BINS.indexOf("const BIN_PROJ_PX"), e = b < 0 ? -1 : BINS.indexOf("\n", BINS.indexOf("const projIcon", b));
-  try { if (b >= 0 && e > b) binProjIcon = new Function("sv", "ICONS", "projGlyph", transpile(BINS.slice(b, e + 1)) + "\nreturn projIcon;")(mk, ICONS, projGlyph); } catch (er) { console.error("  (휴지통 projIcon 을 부르지 못했다: " + er.message + ")"); }
+  const b = ROWS.indexOf("const BIN_PROJ_PX"), e = b < 0 ? -1 : ROWS.indexOf("\n", ROWS.indexOf("const projIcon", b));
+  try { if (b >= 0 && e > b) binProjIcon = new Function("sv", "ICONS", "projGlyph", transpile(ROWS.slice(b, e + 1).replace("export const projIcon", "const projIcon")) + "\nreturn projIcon;")(mk, ICONS, projGlyph); } catch (er) { console.error("  (휴지통 projIcon 을 부르지 못했다: " + er.message + ")"); }
   ok(typeof binProjIcon === "function", "Q2 휴지통 · 지난 세션의 프로젝트 그림(projIcon)을 값으로 부를 수 있다");
   if (binProjIcon) {
     ok(dOf(binProjIcon()) === ICONS.proj && dOf(binProjIcon(true)) === ICONS.proj, "Q2 휴지통 · 지난 세션(15px)의 프로젝트 = 과녁");
     ok(dOf(binProjIcon(false)) === ICONS.projNone, "Q3 휴지통 · 지난 세션의 「프로젝트 없음」 = 점선 원");
   }
-  ok(!/folderIcon\(/.test(BINS), "Q2 휴지통에 옛 폴더 그림 부품(folderIcon)이 남아 있지 않다");
+  ok(!/folderIcon\(/.test(ROWS + PAST + TRASH), "Q2 휴지통에 옛 폴더 그림 부품(folderIcon)이 남아 있지 않다");
   const app = cut(SIDE, "function appRowEl(", "\n}\n");
   //  #3870(2026-10-17) — 둘째 줄 붓이 projLineEl 로 한 자리가 됐다(고정·초대·날짜 카드 공통).
   ok(/glyph\(has \? projGlyph\(11\) : 'projNone', 'v2-app-inst-ask-ic'\)/.test(cut(SIDE, "function projLineEl(", "\n}\n")), "Q2 홈 세션 둘째 줄(11px) = 작은 과녁, 프로젝트가 없으면 점선 원");
   ok(/glyph\(projGlyph\(12\), 'v2-app-inst-project-ic'\)/.test(app), "Q2 홈 고정 세션의 프로젝트 단추(12px) = 작은 과녁");
   ok(/l\.pid \? glyph\(projGlyph\(16\), 'v2-ptl-ic'\) : glyph\('projNone', 'v2-ptl-ic'\)/.test(cut(SIDE, "function renderSessions(", "\n}\n")), "Q2 세션 목록 사이드바의 프로젝트 줄(16px) = 과녁, 없으면 점선 원");
   ok(/k\.startsWith\('p:'\) \? \[ICONS\.proj\]/.test(TABS) && !/k\.startsWith\('p:'\) \? \[ICONS\.folder\]/.test(TABS), "Q2 탭(15px)의 프로젝트 = 과녁");
-  ok(/guideIcon\('proj', 'gd-node-ic'\), el\('b', \{ text: '프로젝트: 가을 메뉴 출시' \}\)/.test(read("web/guide/figures.ts")), "Q2 가이드 그림의 「프로젝트: 가을 메뉴 출시」(17px) = 과녁");
+  ok(/guideIcon\('proj', 'gd-node-ic'\), el\('b', \{ text: '프로젝트: 가을 메뉴 출시' \}\)/.test(read("apps/builtin/learn/ui/figures.ts")), "Q2 가이드 그림의 「프로젝트: 가을 메뉴 출시」(17px) = 과녁");
 }
 
 // ── Q3 프로젝트 없음 · 기타 ──
@@ -184,7 +184,7 @@ let pjv = null, dash = null;
   {
     const files = [];
     const walk = (dir) => { for (const n of readdirSync(join(root, dir))) { const p = dir + "/" + n; if (statSync(join(root, p)).isDirectory()) walk(p); else if (/\.ts$/.test(n)) files.push(p); } };
-    walk("web");
+    walk("web"); walk("apps/builtin");
     const callers = files.filter((f) => /['"]projtask['"]/.test(read(f)));
     ok(!has("projtask") && callers.length === 0, "Q4 옛 projtask(폴더 안 태스크)는 표에도 부르는 곳에도 없다", callers.join(","));
   }
@@ -228,7 +228,7 @@ let pjv = null, dash = null;
   {
     const files = [];
     const walk = (dir) => { for (const n of readdirSync(join(root, dir))) { const p = dir + "/" + n; if (statSync(join(root, p)).isDirectory()) walk(p); else if (/\.ts$/.test(n)) files.push(p); } };
-    walk("web");
+    walk("web"); walk("apps/builtin");
     const callers = files.filter((f) => /['"]projMove['"]/.test(read(f)));
     ok(!has("projMove") && callers.length === 0, "M1 옛 projMove(작은 과녁과 화살표)는 표에도 부르는 곳에도 없다", callers.join(","));
     ok(has("sessMove") && has("goto") && ICONS.sessMove !== ICONS.goto && /z$/i.test(ICONS.sessMove.trim()), "M2 sessMove 는 닫힌 굵은 화살표이고 얇은 화살표(goto)와 다른 그림이다");
@@ -281,7 +281,7 @@ let pjv = null, dash = null;
   ok(/n\.append\(sv\('path', \{ d: ICONS\.list \}\)\)/.test(cut(read("web/projects/sidebar.ts"), "function pjvListGlyph(", "\n}\n")), "Q12 클래식 사이드바 리스트 = 점과 줄 셋");
   ok(/if \(kind === 'list'\) return svg\(sv\('path', \{ d: ICONS\.list \}\)\)/.test(read("web/projects/selection.ts")), "Q12 클래식 일괄 바의 리스트 = 점과 줄 셋");
   ok(/list: `<path d="\$\{ICONS\.list\}"\/>`/.test(read("web/projects/detail-meta.ts")), "Q12 프로젝트 화면 사실 칩의 리스트 = 점과 줄 셋");
-  ok(/icon\('list', 'v2-tx-ic'\)/.test(read("web/v2/taxonomy.ts")) && !/icon\('folder', 'v2-tx-ic'\)/.test(read("web/v2/taxonomy.ts")), "Q12 분류체계 리스트 카드 머리 = 점과 줄 셋");
+  ok(/icon\('list', 'v2-tx-ic'\)/.test(read("apps/builtin/taxonomy/ui/app.ts")) && !/icon\('folder', 'v2-tx-ic'\)/.test(read("apps/builtin/taxonomy/ui/app.ts")), "Q12 분류체계 리스트 카드 머리 = 점과 줄 셋");
 }
 
 // ── Q13 즐겨찾기 ──
@@ -307,7 +307,7 @@ let pjv = null, dash = null;
 
 // ── Q15 지난 세션 「프로젝트」 열 · Q16 세션 옮기기 ──
 {
-  ok(/el\('td', \{ class: 'c-in' \}, projIcon\(!!it\.projectId\), el\('span', \{ text: it\.projectId \? projName\(data, it\.projectId\) : NO_PROJECT_NAME \}\)\)/.test(cut(BINS, "export function renderPast(", "\n}\n")), "Q15 지난 세션 「프로젝트」 열에 프로젝트 그림(없으면 점선 원)");
+  ok(/el\('td', \{ class: 'c-in' \}, projIcon\(!!it\.projectId\), el\('span', \{ text: it\.projectId \? projName\(data, it\.projectId\) : NO_PROJECT_NAME \}\)\)/.test(cut(PAST, "export function renderPast(", "\n}\n")), "Q15 지난 세션 「프로젝트」 열에 프로젝트 그림(없으면 점선 원)");
   const body = cut(PICK, "function pickBody(", "\n}\n");
   const noCmt = (src) => src.split("\n").filter((l) => !/^\s*\/\//.test(l)).join("\n");
   //  #4551(원준 2026-10-05) — 「프로젝트에서 떼기」 줄은 걷었다(떼어도 작업 폴더는 그대로라 목록에서만 갈 곳을 잃는다).

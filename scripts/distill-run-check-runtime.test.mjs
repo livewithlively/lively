@@ -11,6 +11,7 @@
 //  Q8 ★ 계획 응답에 plan 이 없음(200) → 실행 0건 · 실패 알림. «모름» 을 «물을 것 없음» 으로 접지 않는다.
 //  Q9 Esc 로 닫아도 취소다.
 //  Q10 [지금 수집·증류] 도 같다 — 취소 → 요청 0건 · 체크 끈 채 실행 → lanes_only · ★ 옛 게이트웨이 → 요청 0건 · 알림.
+//  Q12 ★ 증류기 설정을 고치다 새로고침하면 막고, 그 화면을 떠난 뒤에는 막지 않는다. 목록 주소는 목록을 그린다.
 //  Q11 ★ 서버가 안 돌았다고 답하면(status=skipped) 돌았다고 말하지 않는다.
 //
 // 왜 런타임인가: 취소 뒤 실행이 안 나가는지 · 체크 기본값이 무엇인지는 소스 모양으로 안 보인다. 소스 정규식 시험은 이 동작을 뒤집는
@@ -22,7 +23,8 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { buildSync } from "esbuild";
+import { build } from "esbuild";
+import { LIVELY_NAMES } from "./app-ui-load.mjs";
 import { dumpDom, findChrome } from "./headless-chrome.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -33,15 +35,20 @@ if (!chrome) {
   process.exit(0);
 }
 
-// 실제 소스 그대로 — 대역은 fetch 하나뿐.
-const bundle = buildSync({
+// 실제 소스 그대로 — 대역은 fetch, 그리고 셸이 앱에 묻는 길(web/app-ui.ts askAppUi: 지은 앱 파일을 받아 온다)뿐.
+const bundle = (await build({
   stdin: {
-    contents: "export { stageJobCard } from './web/context-stage-job.ts';\nexport { confirmDistillRun } from './web/distill-run-check.ts';\nexport { runNowButtons } from './web/context-map.ts';\n",
+    contents: "export { stageJobCard } from './web/context-stage-job.ts';\nexport { confirmDistillRun } from './apps/builtin/distill/ui/run-check.ts';\nexport { mount } from './apps/builtin/distill/ui/main.ts';\nexport { runNowButtons } from './web/context-map.ts';\n",
     resolveDir: ROOT, loader: "ts", sourcefile: "distill-run-check-entry.ts",
   },
   bundle: true, format: "iife", globalName: "DRC", platform: "browser", target: "es2020",
-  write: false, logLevel: "silent",
-}).outputFiles[0].text;
+  write: false, logLevel: "silent", alias: LIVELY_NAMES,
+  plugins: [{ name: "ask-app", setup(b) {
+    b.onResolve({ filter: /\/app-ui\.js$/ }, (a) => (path.resolve(a.resolveDir, a.path) === path.join(ROOT, "web", "app-ui.js") ? { path: "app-ui", namespace: "ask-app" } : undefined));
+    b.onLoad({ filter: /./, namespace: "ask-app" }, () => ({ contents: "export * from './web/app-ui.ts'; import { functions } from './apps/builtin/distill/ui/main.ts'; export const askAppUi = async (name, ...a) => functions[name](...a);", resolveDir: ROOT }));
+  } }],
+  loader: { ".css": "empty" },
+})).outputFiles[0].text;
 const work = mkdtempSync(path.join(tmpdir(), "drc-bundle-"));
 const bundlePath = path.join(work, "drc.js");
 writeFileSync(bundlePath, bundle);
@@ -136,6 +143,17 @@ const asc = (s) => String(s).replace(/[\\u0080-\\uffff]/g, (c) => '\\\\u' + c.ch
   await sceneNow('n1', 'choose', cancel);
   await sceneNow('n2', 'choose', ok);
   await sceneNow('n3', 'gone', async () => {});
+  const blocked = () => !window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
+  const open = async (route) => { const box = document.createElement('div'); host.replaceChildren(box); const off = DRC.mount(box, { app: 'distill', shell: { route: () => route, classic: false } }); await wait(80); return { box, off }; };
+  const page = await open('#/context/distill/new');
+  const clean = blocked(), field = page.box.querySelector('textarea');
+  if (field) { field.value = 'x'; field.dispatchEvent(new Event('input', { bubbles: true })); }
+  const dirty = blocked();
+  page.off();
+  const left = blocked();
+  const list = await open('#/context/distill/distillers');
+  R.leave = { field: !!field, clean, dirty, left, panels: list.box.querySelectorAll('.ctx-stacked').length };
+  list.off();
   document.getElementById('out').textContent = MK[0] + JSON.stringify(R) + MK[1];
 })().catch((e) => { document.getElementById('out').textContent = MK[0] + JSON.stringify({ error: String((e && e.stack) || e) }) + MK[1]; });
 </script>`;
@@ -197,5 +215,7 @@ assert.equal(R.n2.posts[0].lanes_only, true, "★ Q10 체크를 끈 채 실행 �
 assert.deepEqual(R.n2.posts[0].distill_job_ids, ["distill-lanes"], "Q10 증류 잡을 함께 보낸다");
 assert.deepEqual(R.n3.posts, [], "★ Q10 옛 게이트웨이를 만나면 파이프라인을 안 돌린다");
 assert.equal(R.n3.failed, true, "★ Q10 실패를 알린다");
+
+assert.deepEqual(R.leave, { field: true, clean: false, dirty: true, left: false, panels: 2 }, "★ Q12 고치던 설정만 새로고침을 막고, 떠나면 놓는다");
 
 console.log("ok  증류 확인창 — 취소·체크 기본값·옛 게이트웨이에서 실행이 안 나간다");

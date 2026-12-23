@@ -1,4 +1,4 @@
-// #3870 「분류체계」 재료 캐시(web/lib/tax-loader.ts) — «분류체계만 들어가면 화면 렉걸리고 제대로 로딩도 안됨»(원준 2026-09-27).
+// #3870 「분류체계」 재료 캐시(앱의 ui/loader.ts) — «분류체계만 들어가면 화면 렉걸리고 제대로 로딩도 안됨»(원준 2026-09-27).
 //
 //  옛 loadTaxonomy 는 캐시가 신선하면 콜백을 그 자리에서 불렀고, 그릴 때마다 loadTaxonomy(() => redraw()) 를 부르는 사이드바가
 //   호출 스택이 넘칠 때까지 스스로를 다시 그렸다(실측: 한 번 다시 그리기 = 1,562번 재귀).
@@ -6,7 +6,8 @@
 //  ⚠ 단언을 끝까지 센다. 수정 전 규칙(신선하면 곧바로 부르기 · 실패 뒤 곧바로 다시 받기)을 변이로 넣어 빨간불을 먼저 봤다.
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
+import { loadAppModule } from "./app-ui-load.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const read = (p) => { try { return readFileSync(join(root, p), "utf8"); } catch { return ""; } };
@@ -17,8 +18,8 @@ const ok = (cond, name) => { if (cond) { pass++; console.log(`ok  ${name}`); } e
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
 let lib = null;
-try { lib = await import(pathToFileURL(join(root, process.env.TAX_LOADER || "public/app/lib/tax-loader.js")).href); } catch { /* L0 가 빨간불 */ }
-ok(!!lib && typeof lib.createCachedLoader === "function", "L0 재료 캐시가 잎 모듈(lib/tax-loader.ts)에 있다");
+try { lib = await loadAppModule(process.env.TAX_LOADER || "apps/builtin/taxonomy/ui/loader.ts"); } catch { /* L0 가 빨간불 */ }
+ok(!!lib && typeof lib.createCachedLoader === "function", "L0 재료 캐시가 잎 모듈(ui/loader.ts)에 있다");
 
 if (lib) {
   const { createCachedLoader } = lib;
@@ -132,12 +133,12 @@ if (lib) {
 }
 
 // ───────────── S. 배선 ─────────────
-const tax = code(read("web/v2/taxonomy.ts"));
-ok(/createCachedLoader\s*</.test(tax) && /from '\.\.\/lib\/tax-loader\.js'/.test(tax), "S1 분류체계 앱이 lib/tax-loader 캐시를 쓴다");
+const tax = code(read("apps/builtin/taxonomy/ui/app.ts"));
+ok(/createCachedLoader\s*</.test(tax) && /from '\.\/loader\.js'/.test(tax), "S1 분류체계 화면이 ui/loader 캐시를 쓴다");
 ok(/export function loadTaxonomy\([^)]*\)[^{]*\{\s*store\.load\(/.test(tax), "S2 loadTaxonomy 는 캐시에 맡긴다(제 규칙을 따로 두지 않는다)");
 ok(!/flush\(\);\s*return;/.test(tax), "S3 옛 «신선하면 곧바로 부르기»(flush(); return;)가 없다");
-const sideSrc = code(read("web/v2/side.ts"));
-ok(/const taxRedraw = \(\): void => \{[^}]*redraw\(\)/.test(sideSrc) && /if \(tx\) loadTaxonomy\(taxRedraw\);/.test(sideSrc), "S4 (전제) 분류 편집 화면의 위키 사이드바는 그릴 때마다 loadTaxonomy(다시 그리기) 를 부른다 — 이 전제가 바뀌면 이 시험을 다시 본다");
+const sideSrc = code(read("apps/builtin/taxonomy/ui/side.ts"));
+ok(/loadTaxonomy\(redraw\);/.test(sideSrc), "S4 (전제) 사이드바는 그릴 때마다 loadTaxonomy(redraw) 를 부른다 — 이 전제가 바뀌면 이 시험을 다시 본다");
 
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail) process.exit(1);

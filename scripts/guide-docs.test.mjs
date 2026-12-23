@@ -1,4 +1,4 @@
-// #4179 사용 가이드 원고(web/docs-content.ts)와 주소 · 찾기가 스스로 어긋나지 않는지 본다.
+// #4179 사용 가이드 원고(apps/builtin/learn/ui/docs-content.ts)와 주소 · 찾기가 스스로 어긋나지 않는지 본다.
 //  원고는 글이라 타입 검사가 잡지 못한다. 문서를 지우거나 절 이름을 바꾸면 링크가 조용히 끊기고, 없는 도식 · 아이콘 이름은 빈자리나 다른 그림으로 나온다.
 //
 //  사양 · 엣지 표(spec-failfirst):
@@ -13,9 +13,9 @@
 //   L1 가이드 안 링크(#/learn/docs/<문서>)가 전부 있는 문서를 가리킨다
 //   L2 절까지 가리키는 링크(?h=<절>)는 그 문서에 그 절이 있다
 //   L3 옛 주소로 적은 링크가 없다(도착지는 같아도 한 번 더 돈다)
-//   F1 원고가 부르는 도식({{fig:이름}})이 전부 guide/figures.ts 에 있다. 도식은 한 줄을 통째로 차지한다
+//   F1 원고가 부르는 도식({{fig:이름}})이 전부 figures.ts 에 있다. 도식은 한 줄을 통째로 차지한다
 //   F2 원고와 묶음이 부르는 아이콘이 전부 그림 표(lib/icon-paths.ts)에 있다
-//   F3 도식(guide/figures.ts)이 부르는 아이콘 이름도 전부 표에 있다(변수 · 배열로 넘기는 이름까지)
+//   F3 도식(figures.ts)이 부르는 아이콘 이름도 전부 표에 있다(변수 · 배열로 넘기는 이름까지)
 //   W1 원고 · 제목 · 설명 · 묶음 글에 긴 줄표가 없다
 //   W2 원고에 «곁칸» 이 없다(화면 글은 「우측 사이드바」)
 //   W3 원고에 옛 앱 이름을 글자로 적지 않는다(CTX_OLD_NAMES 를 읽는다)
@@ -58,6 +58,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import ts from "typescript";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+const UI = "apps/builtin/learn/ui/";
 const read = (p) => { try { return readFileSync(join(root, p), "utf8"); } catch { return ""; } };
 let pass = 0, fail = 0;
 const ok = (cond, name, detail = "") => { if (cond) { pass++; console.log(`ok  ${name}`); } else { fail++; console.error(`FAIL  ${name}${detail ? "\n" + detail : ""}`); } };
@@ -65,7 +66,7 @@ const ok = (cond, name, detail = "") => { if (cond) { pass++; console.log(`ok  $
 const tmp = mkdtempSync(join(tmpdir(), "guide-docs-"));
 function emit(rel, patch = (s) => s) {
   const js = ts.transpileModule(patch(read(rel)), { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
-  const out = join(tmp, rel.replace(/^web\//, "").replace(/\.ts$/, ".js"));
+  const out = join(tmp, rel.replace(/^web\//, "").replace(UI, "").replace(/\.ts$/, ".js"));
   mkdirSync(dirname(out), { recursive: true });
   writeFileSync(out, js);
   return out;
@@ -74,16 +75,13 @@ const load = async (file) => { try { return await import(pathToFileURL(file).hre
 
 emit("web/lib/ctx-names.ts");
 emit("web/lib/icon-paths.ts");
-const docs = await load(emit("web/docs-content.ts"));
+const docs = await load(emit(UI + "docs-content.ts", (s) => s.replace("'@lively/ui'", "'./lib/ctx-names.js'")));
 const icons = await load(join(tmp, "lib/icon-paths.js"));
-writeFileSync(join(tmp, "stub.js"), "const n = () => null;\nexport const el = n, renderMarkdown = n, replaceKids = n, sv = n, copyButton = n, guideFigure = n, guideIcon = n, openWelcomeFilm = n;\nexport const WELCOME_FILM = { src: '', poster: '', label: '' }, FILMS = [];\n");
-const stubImports = (s) => s
-  .replace(/from '\.\.\/core\.js'/g, "from '../stub.js'").replace(/from '\.\.\/ui-primitives\.js'/g, "from '../stub.js'")
-  .replace(/from '\.\/figures\.js'/g, "from '../stub.js'").replace(/from '\.\/icon\.js'/g, "from '../stub.js'")
-  .replace(/from '\.\.\/v2\/welcome-film\.js'/g, "from '../stub.js'");   // #5550 첫 화면의 영상 문(온보딩 영상(기초) · 사용 가이드(라이블리 동작원리)) — 주소 잣대와 무관하다
-const render = await load(emit("web/guide/render.ts", stubImports));
-const search = await load(emit("web/guide/search.ts"));
-const app = await load(emit("web/guide/app.ts", stubImports));
+writeFileSync(join(tmp, "stub.js"), "const n = () => null;\nexport const el = n, renderMarkdown = n, replaceKids = n, sv = n, copyButton = n, guideFigure = n, guideIcon = n;\n");
+const stubImports = (s) => s.replace(/from '(?:@lively\/ui|\.\/figures\.js|\.\/icon\.js)'/g, "from './stub.js'");
+const render = await load(emit(UI + "render.ts", stubImports));
+const search = await load(emit(UI + "search.ts"));
+const app = await load(emit(UI + "app.ts", stubImports));
 
 ok(!!docs && !docs.__error && Array.isArray(docs.DOC_PAGES) && Array.isArray(docs.DOC_GROUPS), "S0 원고를 읽었다", docs && docs.__error ? docs.__error : "");
 ok(!!render && !render.__error && typeof render.splitGuideSections === "function", "N0 절 나누기 잣대를 읽었다", render && render.__error ? render.__error : "");
@@ -147,7 +145,7 @@ const secsOf = (p) => render.splitGuideSections(bodyOf(p)).filter((s) => s.title
 
 // ── F. 도식 · 아이콘 ──────────────────────────────────────────────────────────
 {
-  const FIG_SRC = read("web/guide/figures.ts");
+  const FIG_SRC = read(UI + "figures.ts");
   const table = FIG_SRC.slice(FIG_SRC.indexOf("const FIGS"), FIG_SRC.indexOf("\n};", FIG_SRC.indexOf("const FIGS")));
   const figs = [...table.matchAll(/^\s+'?([a-z0-9-]+)'?: fig/gm)].map((m) => m[1]);
   const used = [], inline = [];
@@ -179,7 +177,7 @@ const secsOf = (p) => render.splitGuideSections(bodyOf(p)).filter((s) => s.title
   ok(dash.length === 0, "W1 가이드 글에 긴 줄표가 없다", dash.join("\n"));
   const gyeot = texts.filter(([, t]) => t.includes("곁칸")).map(([k]) => "  " + k);
   ok(gyeot.length === 0, "W2 가이드 글에 «곁칸» 이 없다", gyeot.join("\n"));
-  const sf = ts.createSourceFile("d.ts", read("web/docs-content.ts"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  const sf = ts.createSourceFile("d.ts", read(UI + "docs-content.ts"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
   const lits = [];
   const visit = (n) => { if (ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n) || ts.isTemplateHead(n) || ts.isTemplateMiddle(n) || ts.isTemplateTail(n)) lits.push(n.text); ts.forEachChild(n, visit); };
   visit(sf);
@@ -293,12 +291,11 @@ const secsOf = (p) => render.splitGuideSections(bodyOf(p)).filter((s) => s.title
   globalThis.requestAnimationFrame = (f) => { f(); return 1; };
   globalThis.cancelAnimationFrame = () => {};
   const fakeImports = (src) => src
-    .replace(/from '\.\.\/core\.js'/g, "from '../fakedom.js'").replace(/from '\.\/icon\.js'/g, "from '../fakedom.js'")
-    .replace(/from '\.\.\/v2\/welcome-film\.js'/g, "from '../fakedom.js'")
-    .replace(/import \{ renderGuideDoc, type GuideSec \} from '\.\/render\.js';/, "import { renderGuideDoc } from '../fakedom.js';\nimport type { GuideSec } from './render.js';");
-  const liveFile = emit("web/guide/app.ts", fakeImports).replace(/app\.js$/, "app-live.js");
-  writeFileSync(liveFile, readFileSync(join(tmp, "guide/app.js"), "utf8"));
-  emit("web/guide/app.ts", stubImports);   // 앞 시험이 읽은 app.js 를 제 모양으로 되돌린다
+    .replace(/from '(?:@lively\/ui|\.\/icon\.js)'/g, "from './fakedom.js'")
+    .replace(/import \{ renderGuideDoc, type GuideSec \} from '\.\/render\.js';/, "import { renderGuideDoc } from './fakedom.js';\nimport type { GuideSec } from './render.js';");
+  const liveFile = emit(UI + "app.ts", fakeImports).replace(/app\.js$/, "app-live.js");
+  writeFileSync(liveFile, readFileSync(join(tmp, "app.js"), "utf8"));
+  emit(UI + "app.ts", stubImports);   // 앞 시험이 읽은 app.js 를 제 모양으로 되돌린다
   const live = await load(liveFile);
   ok(!!live && !live.__error && typeof live.renderGuideApp === "function", "G0 화면 그리기를 요소 흉내 위에서 읽었다", live && live.__error ? live.__error : "");
   if (live && !live.__error) {
@@ -366,14 +363,14 @@ const secsOf = (p) => render.splitGuideSections(bodyOf(p)).filter((s) => s.title
 
 // ── V. 화면 폭 ───────────────────────────────────────────────────────────────
 {
-  const css = read("public/styles/52-guide.css").replace(/\/\*[\s\S]*?\*\//g, "");
+  const css = read(UI + "guide.css").replace(/\/\*[\s\S]*?\*\//g, "");
   const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((m) => ({ sel: m[1].trim(), body: m[2] }));
   const article = rules.filter((r) => r.sel.split(",").some((x) => /(^|\s)\.gd-article$/.test(x.trim())));
   const valueOf = (body, prop) => { const m = new RegExp("(?:^|;|\\s)" + prop + "\\s*:\\s*([^;]+)").exec(body); return m ? m[1].trim() : ""; };
   const capped = article.filter((r) => { const mw = valueOf(r.body, "max-width"); return (mw && mw !== "none") || /^0\s+auto$/.test(valueOf(r.body, "margin")); });
   ok(article.length > 0 && capped.length === 0, "V1 본문 칸에 폭 상한이 없고 가운데에 세우지 않는다", capped.map((r) => r.sel + " {" + r.body + "}").join("\n"));
   const noToc = /\.gd\.no-toc \.gd-cols\s*\{[^}]*grid-template-columns:\s*248px minmax\(0, 1fr\)\s*;?\s*\}/.test(css) && /\.gd\.no-toc \.gd-toc\s*\{[^}]*display:\s*none/.test(css);
-  const appSrc = read("web/guide/app.ts");
+  const appSrc = read(UI + "app.ts");
   ok(noToc && /classList\.add\('is-home', 'no-toc'\)/.test(appSrc) && /classList\.toggle\('no-toc', doc\.secs\.length <= 1\)/.test(appSrc), "V2 목차 없는 화면(첫 화면 · 절 1개 이하)은 목차 칸을 두지 않는다");
 }
 

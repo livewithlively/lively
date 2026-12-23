@@ -1,21 +1,14 @@
-// 앱 만들기 세션의 AI · 모델 · 생각 깊이(web/lib/studio-ai.ts, #4632 원준 2026-10-26 «코덱스만 연결되어있거나 다른거 하나만 연결되어있는 사람도 그 비슷한 정도로»).
-//  컴파일된 모듈(public/app/lib/studio-ai.js)을 돌린다 — 빌드가 없으면 건너뛰고 그 사실을 적는다(CI 의 run-tests --build 가 돈다).
+// 앱 만들기 세션의 AI · 모델 · 생각 깊이(apps/builtin/builder/ui/studio-ai.ts, #4632 원준 2026-10-26 «코덱스만 연결되어있거나 다른거 하나만 연결되어있는 사람도 그 비슷한 정도로»).
 //  이게 틀리면: Codex(또는 Antigravity · Grok) 하나만 연결한 사람의 앱 만들기 세션이 로그인 안 된 claude 로 떠서 시작조차 못 하거나,
 //   claude 를 쓰던 사람이 갑자기 다른 AI 로 열리거나, 그 AI 가 받지 않는 모델 · 강도를 넘겨 세션 생성이 거부된다.
 import { strict as assert } from "node:assert";
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { loadAppModule } from "./app-ui-load.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
-//  STUDIO_AI_JS — 다른 빌드(fail-first · 옛 트리)를 물릴 때. 없으면 이 트리의 빌드.
-const mod = process.env.STUDIO_AI_JS || join(root, "public/app/lib/studio-ai.js");
-if (!existsSync(mod)) {
-  //  run-tests --build 밖에서 그냥 돌렸는데 빌드가 없으면 «건너뜀» 이 초록으로 읽힌다 — 그 사실을 크게 적는다(CI 는 늘 빌드 뒤에 돈다).
-  console.log("studio-ai: ⚠ 빌드 없음(public/app/lib/studio-ai.js) — 아무것도 시험하지 않고 건너뜀. node scripts/build-web.mjs 뒤에 다시 돌릴 것");
-  process.exit(0);
-}
-const F = await import(mod);
+const F = await loadAppModule("apps/builtin/builder/ui/studio-ai.ts");
 let pass = 0, fail = 0;
 const check = (ok, what, extra) => { if (ok) pass++; else { fail++; console.log("FAIL ", what, extra == null ? "" : JSON.stringify(extra)); } };
 

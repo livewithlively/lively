@@ -104,7 +104,7 @@ async function executeAndRecord(job: CronJob): Promise<{ status: string; summary
     //  (#5235) 실행하지 않았다 — 증류 줄에서 차례를 못 얻었다. 위 `running` 의 건너뜀과 같은 뜻이라 기록하지 않는다.
     //   기록하면 1회성이 한 번도 안 돌고 꺼지고, 주기 잡은 한 주기를 통째로 잃는다. 잡은 due 로 남아 다음 틱이 다시 본다.
     if (res.status === "deferred") {
-      logger.info({ job: job.id, action: job.action }, "증류 줄이 막혀 이번엔 돌지 않았다 — 다음 틱이 다시 본다");
+      logger.info({ job: job.id, action: job.action, summary: res.summary }, "이번엔 돌지 않았다 — 다음 틱이 다시 본다");
       return { status: "skipped", summary: res.summary };
     }
     const nextIso = computeNextRun(job, await orgTimezone(), started);

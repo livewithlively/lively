@@ -5,7 +5,7 @@ import type { AgentJobRow } from "./store.js";
 import type { PaneView } from "./surface.js";
 import { JobLaunchError } from "./launch.js";
 import { JOB_SESSION_ID_RE, agentOfFolder } from "./plan.js";
-import { JOB_DIR_PLACEHOLDER } from "./runner.js";
+import { JOB_DIR_PLACEHOLDER, RUNNER_GATEWAY_URL } from "./runner.js";
 import { nodeOpenTo, type NodeAccessFacts } from "../node/node-access.js";
 
 export interface NodeLaunchDeps {
@@ -38,7 +38,9 @@ export async function launchNodeJob(job: AgentJobRow, bootSecret: string, o: { n
   return { container: `${o.nodeId}:${sid}` };
 }
 export const killNodeJob = async (sessionId: string, nodeId: string, d: Pick<NodeLaunchDeps, "rpc">): Promise<void> => { await d.rpc(nodeId, "stopJob", { sessionId }); };
-export async function nodePaneView(d: Pick<NodeLaunchDeps, "gatewayUrl">): Promise<PaneView> {
+/** 판이 보는 자리. inside(내 컴퓨터의 격리 실행 #6707)면 중앙의 작업 컨테이너와 같다: 에이전트의 폴더에서, 컨테이너 안의 주소로 말한다. */
+export async function nodePaneView(d: Pick<NodeLaunchDeps, "gatewayUrl">, inside: string | null = null): Promise<PaneView> {
+  if (inside) return { cwd: inside, gateway: RUNNER_GATEWAY_URL, workspace: null };
   const gateway = await d.gatewayUrl();
   if (!gateway) throw new Error("게이트웨이의 바깥 주소를 모릅니다");
   return { cwd: JOB_DIR_PLACEHOLDER, gateway: gateway.replace(/\/+$/, ""), workspace: null };
@@ -47,7 +49,7 @@ export async function nodePaneView(d: Pick<NodeLaunchDeps, "gatewayUrl">): Promi
 /**
  * (순수) 이 에이전트의 이 구간을 그 컴퓨터에서 돌려도 되나 — 안 되면 까닭.
  *  · 컴퓨터는 그 에이전트의 책임자가 주인이거나 함께 쓰는 노드여야 한다(남의 컴퓨터에서 셸을 돌리지 않는다).
- *  · 모델 계정의 토큰은 그 컴퓨터의 주인이 볼 수 있다 — 개인 계정은 그 주인의 컴퓨터로만, 공용 구독은 주인이 관리자인 컴퓨터로만 보낸다. 공용 키는 중계를 지나 키가 나가지 않는다.
+ *  · 모델 계정의 토큰은 그 컴퓨터의 주인이 볼 수 있다 — 주인이 있는 로그인은 그 주인의 컴퓨터로만, 주인이 없는 워크스페이스 로그인은 관리자의 컴퓨터로만 보낸다. 공용 키는 중계를 지나 키가 나가지 않는다.
  */
 export function nodeRunRefusal(node: (NodeAccessFacts & { enabled?: boolean; session_host?: boolean }) | null, o: { sponsor: string | null; account: { kind: string; memberId?: string | null }; ownerIsAdmin: boolean }): string | null {
   if (!node) return "이 에이전트에 정해 둔 컴퓨터가 없어졌어요. 에이전트 설정에서 다시 골라 주세요.";
@@ -55,6 +57,6 @@ export function nodeRunRefusal(node: (NodeAccessFacts & { enabled?: boolean; ses
   if (!nodeOpenTo(node, o.sponsor ?? "")) return "이 에이전트의 책임자가 쓸 수 있는 컴퓨터가 아니에요. 에이전트 설정에서 다시 골라 주세요.";
   if (o.account.kind === "workspace_key") return null;
   if (o.account.kind === "member" && o.account.memberId !== node.owner_member) return "개인 계정으로 도는 에이전트는 그 계정 주인의 컴퓨터에서만 돌 수 있어요.";
-  if (o.account.kind !== "member" && !o.ownerIsAdmin) return "공용 구독은 관리자의 컴퓨터에서만 쓸 수 있어요.";
+  if (o.account.kind !== "member" && !o.ownerIsAdmin) return "사람이 주인이 아닌 워크스페이스 계정은 관리자의 컴퓨터에서만 쓸 수 있어요.";
   return null;
 }

@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>사용 가이드</title>
+<link rel="stylesheet" href="./main.css">
+<style>html, body, #root { height: 100%; margin: 0; } #root { display: flex; flex-direction: column; }</style>
+<div id="root"></div>
+<script type="module">
+  import { mount } from './main.js';
+  await lively.ready;
+  mount(document.getElementById('root'), lively);
+</script>
+</html>

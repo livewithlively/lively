@@ -16,7 +16,7 @@ import { CTX_APP_NAME, CTX_OLD_NAMES } from '../lib/ctx-names.js';   // #4233 �
 import { appMatches, appRank, padBestIndex, padGroupOfInstalled, type PadGroup } from '../lib/app-match.js';
 import { padHiddenToggle, padPlacement, padTileId } from '../lib/pad-hidden.js';   // #4600 — 앱 찾기에서 빼기·다시 넣기(순수 판정)
 import { ctxMenu } from './panes-kit.js';
-import { studioRecBuildingFor, studioRecForApp } from './app-studio.js';   // #4592 — 「이어서 만들기」 표식(이 브라우저에서 만들던 앱)
+import { studioRecBuildingFor, studioRecForApp } from '../lib/studio-rec.js';   // #4592 — 「이어서 만들기」 표식(이 브라우저에서 만들던 앱)
 import { builderRoute, isAppInProgress, isBuilderSession, isBuildingSession } from '../lib/builder-flow.js';   // #4632 — 「+ 새 앱」 · ⋯ 는 앱빌더 주소로 간다: ① 이 바로 서고(원준 «이전처럼 바로»), 주소가 있어 **새로고침해도 만들던 자리로 돌아온다**(원준 «만들다가 새로고침하니까 나가져버렸는데»)
 import { verJ } from '../lib/studio-flow.js';   // #4632 판 번호는 버전 이름으로(초안 · V2 …)
 import { CLASSIC_PAGES, legacyProjectsHash } from '../lib/classic-pages.js';   // #4632 클래식 첫 칸 → 앱 키(활성 키 판정과 한 벌)
@@ -74,16 +74,18 @@ export const APPS: AppDef[] = [
   //   ⚠ 레일에 못 박지 않는다(원준 2026-08-31): "맥락관리·사용가이드 저 위계로 앱에서만 보이고, 눌러서 최근에
   //   나오다가, 원하면 독에 고정". 그래서 문은 런치패드 하나이고, 열면 ② 최근 연 앱에 서고, 거기서 고정한다.
   { key: 'sources', title: '자료', desc: '출처별 원본(대화 · 파일 · 이슈 · 적어 둔 것)', route: 'sources', tab: null, icon: 'src', kind: 'native' },
-  //  에이전트(#5827). 사업 목표를 맡은 에이전트의 목적 · 결정 · 성장을 보고 판정하는 자리. 셸이 직접 그리는 native 앱(web/v2/agents.ts).
+  //  분류체계(#4233). 맥락 관리의 카테고리 탭을 앱으로 뺐다(원준 2026-09-26). 분류는 위키만의 것이 아니라 지식과 프로젝트가
+  //   함께 붙는 축이라, 위키 · 프로젝트 · 맥락 관리 어느 한 화면 안에 두지 않는다. 자료처럼 셸이 직접 그리는 native 앱이다.
+  //  에이전트(#5827). 사업 목표를 맡은 에이전트의 목적 · 결정 · 성장을 보고 판정하는 자리. 셸 안에 바로 그리는 기본 앱(apps/builtin/agent-record/ui).
   //   에이전트 기록이 켜진 워크스페이스에서만 선다(needs — 기본 꺼짐). 빌트인 패키지의 id 는 agent-record 다(같은 id 의 워크스페이스 앱과 겹치지 않게 — 앱 찾기는 정본 주소로 같은 문임을 안다).
   { key: 'agents', title: '에이전트', desc: '목표를 맡은 에이전트 · 무엇을 정했고 무엇이 나왔나 · 판정함', route: 'agents', tab: null, icon: 'agent', kind: 'native', needs: 'agent_record', aka: ['에이전트 기록', '판정함', '목표', 'KPI'] },
-  //  애자일(#5975, 상민 2026-12-07 «목표와 계획은 코어에, 실행은 프로젝트 · 태스크에»). 주기의 계획 항목 · 스크럼 · 회고. 셸이 직접 그리는 native 앱(web/v2/agile.ts).
+  //  애자일(#5975, 상민 2026-12-07 «목표와 계획은 코어에, 실행은 프로젝트 · 태스크에»). 주기의 계획 항목 · 스크럼 · 회고. 화면은 apps/builtin/agile/ui.
   //   목표가 에이전트 기록에 있어 같은 스위치 아래 선다(needs).
   { key: 'agile', title: '애자일', desc: '이번 주기에 끝내기로 한 일 · 날마다의 스크럼 · 주기 끝의 회고', route: 'agile', tab: null, icon: 'agile', kind: 'native', needs: 'agile', aka: ['스크럼', '회고', '스프린트', '계획', 'OKR', '주간 계획'] },
   //  분류 편집 — 앱 목록에서 **뺐다**(#6689, 원준 2026-12-22 «분류체계 앱으로 따로 있을 필요가 있을까? 그냥 위키 앱으로 편입시켜버리면 어때»).
-  //   #4233(2026-09-26)에서 맥락 관리의 탭을 앱으로 뺐던 것인데, 위키 사이드바의 [편집] 이 이미 이리로 온다. 이제 위키의 한 화면이고
-  //   (사이드바도 위키 것 — lib/side-owner DOOR), 프로젝트 쪽 문은 리스트 설정의 「분류 고치기」 다(projects/list-forms). 주소(#/taxonomy)는 그대로다.
-  //   ⚠ 줄을 지우지 않는다 — 지우면 같은 문의 빌트인 패키지(apps/builtin/taxonomy)가 가려지지 않아(shadowedByNative) 앱 찾기에 도로 선다.
+  //   위키 사이드바의 [편집] 이 이미 이리로 온다. 이제 위키의 한 화면이고(레일은 위키가 켜진다 — lib/side-owner DOOR), 프로젝트 쪽 문은
+  //   리스트 설정의 「분류 고치기」 다(projects/list-forms). 코드는 앱 폴더(apps/builtin/taxonomy)에, 주소는 #/taxonomy 에 그대로 있다.
+  //   ⚠ 줄을 지우지 않는다 — 지우면 같은 문의 빌트인 패키지가 가려지지 않아(shadowedByNative) 앱 찾기에 도로 선다.
   { key: 'taxonomy', title: '분류 편집', desc: '분류와 묶음 · 분류마다 붙은 지식과 프로젝트 · 정의 고치기', route: 'taxonomy', tab: null, icon: 'tags', kind: 'native', hidden: true },
   //  #4233(원준 2026-09-27). 이름을 「맥락 관리」에서 바꿨다. 옛 이름은 검색어(aka)로만 남아 앱 찾기 · 통합검색이 옛 이름으로도 찾는다.
   { key: 'context', title: CTX_APP_NAME, desc: '여러 원천에서 맥락이 수집되고 증류되는 것을 실시간으로 보고 설정해요', route: 'context', tab: 'context', icon: 'ctx', aka: CTX_OLD_NAMES },
@@ -93,18 +95,18 @@ export const APPS: AppDef[] = [
   //  설정은 할 일이 있는 화면이 아니라 환경을 손보는 자리라, 문은 [나] 창 ▸ [고급 설정] 하나다(같은 문이 둘이면 어느 쪽이
   //  진짜인지 화면이 말하지 못한다). 줄은 남긴다 — 위 hidden 주석.
   { key: 'system', title: '설정', desc: '조직 · 구성원 · AI 능력 · 데이터 연결 · 운영', route: 'system', tab: 'system', icon: 'sys', hidden: true },
-  //  사용 가이드(#4179). 셸이 직접 그리는 native 앱이다(web/guide/app.ts). 클래식 화면(#/start · #/onboarding)은 아래 CLASSIC_PAGES 가 종전대로 액자에 싣는다.
+  //  사용 가이드(#4179). 셸이 직접 그리는 native 앱이다(apps/builtin/learn). 클래식 화면(#/start · #/onboarding)은 아래 CLASSIC_PAGES 가 종전대로 액자에 싣는다.
   { key: 'learn', title: '사용 가이드', desc: '처음 시작하는 방법 · 화면별 사용법 · 용어', route: 'learn', tab: null, icon: 'learn', kind: 'native', aka: ['도움말', '설명서', '매뉴얼'] },
-  //  앱빌더(#4632, 원준 2026-10-14). 셸이 직접 그리는 native 앱(web/v2/builder.ts). 내가 만든 앱 · 만들던 앱 · 새 앱 — 앱 만들기 여섯 단계가 이 안에 선다.
+  //  앱빌더(#4632, 원준 2026-10-14). 화면은 앱 폴더의 것(apps/builtin/builder/ui/). 내가 만든 앱 · 만들던 앱 · 새 앱 — 앱 만들기 여섯 단계가 이 안에 선다.
   { key: 'builder', title: '앱빌더', desc: '내가 만든 앱 고치기 · 만들던 앱 이어서 · 새 앱 만들기', route: 'builder', tab: null, icon: 'builder', kind: 'native', aka: ['앱 빌더', '앱 만들기', '새 앱', '앱 제작'] },
   //  외부 앱 연결 · 지난 세션 · 휴지통(#5568, 상민님 2026-11-16 «사이드바 하단 지난세션, 휴지통, 외부 앱 연결은 모두 앱 안에 넣고 사이드바에선 지워»).
-  //   종전엔 어느 구역에서나 사이드바 발치 도크 세 칸이 문이었다(side.ts 의 옛 secFoot). 이제 셋 다 셸이 직접 그리는 native 앱이고(화면은 그대로 —
-  //   connect.ts · bins.ts), 문은 앱 찾기 · 통합검색 · 최근 연 앱이다. 주소(#/connect · #/archive · #/trash)는 그대로 정본이다.
+  //   종전엔 어느 구역에서나 사이드바 발치 도크 세 칸이 문이었다(side.ts 의 옛 secFoot). 이제 셋 다 셸 안에 바로 서는 native 앱이고(화면은 connect.ts ·
+  //   apps/builtin/{archive,trash}), 문은 앱 찾기 · 통합검색 · 최근 연 앱이다. 주소(#/connect · #/archive · #/trash)는 그대로 정본이다.
   //  #6065(2026-12-10 원준) — 외부 앱 연결을 «가져오기» 로 격상했다(이름 · 레일 고정). 옛 이름은 찾기 말(aka)로 남긴다.
   { key: 'connect', title: '가져오기', desc: '쓰던 AI 계정 · 내 파일 · 슬랙 · 노션 같은 쓰던 앱을 라이블리로 가져오기', route: 'connect', tab: null, icon: 'import', kind: 'native', aka: ['외부 앱 연결', '앱 연결', '연동', '커넥터', '파일 올리기'] },
   { key: 'archive', title: '지난 세션', desc: '멈춘 세션과 목록에서 치운 세션 · 그대로 이어서 열기', route: 'archive', tab: null, icon: 'archive', kind: 'native', aka: ['아카이브', '보관함', '치운 세션'] },
   { key: 'trash', title: '휴지통', desc: '버린 세션 · 프로젝트 · 자료 · 지식을 되돌리거나 완전히 지우기', route: 'trash', tab: null, icon: 'trash', kind: 'native', aka: ['삭제한 것', '지운 것'] },
-  //  암호 관리(#5918, 원준 2026-12-04 «만들어 앱 이름은 암호 관리») — Aside Vault 처럼 AI 가 이름으로만 로그인 값을 넣게. 셸이 직접 그린다(passwords.ts).
+  //  암호 관리(#5918, 원준 2026-12-04 «만들어 앱 이름은 암호 관리») — Aside Vault 처럼 AI 가 이름으로만 로그인 값을 넣게. 화면은 앱 폴더에 있다(apps/builtin/passwords/ui).
   //   기본 앱으로 표시한다. 관리자가 스위치를 끈 워크스페이스에서는 숨긴다(needs · vault/enabled.ts).
   { key: 'passwords', title: '암호 관리', desc: '사이트 로그인(아이디 · 비밀번호 · 2단계 인증)을 저장해 두고 AI 가 값을 보지 않고 넣게', route: 'passwords', tab: null, icon: 'lock', kind: 'native', needs: 'vault', aka: ['비밀번호', '패스워드', '금고', '로그인 정보', 'vault'] },
   //  대시보드(#4554, 원준 2026-10-04). 이름을 「홈(클래식)」에서 바꿨고 기본 앱에서 뺐다 — 앱 찾기의 「워크스페이스 앱」 묶음에 선다.
@@ -295,6 +297,7 @@ export const ROUTE_ALIAS: Record<string, string> = { categories: '#/taxonomy', d
 /** 옛 주소면 새 주소, 아니면 null. `#/categories/<id>`(분류 하나)는 그 분류로 가고, 다른 옛 주소의 뒤 칸은 새 앱에 뜻이 없어 버린다. */
 export function aliasRoute(page: string, segs: string[]): string | null {
   if (page === 'projects') return legacyProjectsHash(segs);
+  if (page === 'learn') return segs[1] === 'tour' ? '#/start/tour' : segs[1] === 'install' ? '#/start' : null;   // 둘러보기 · 설치 안내는 클래식 「시작하기」에 있다
   const to = ROUTE_ALIAS[page];
   if (!to) return null;
   return to + (page === 'categories' && segs[1] ? '/' + encodeURIComponent(decodeURIComponent(segs[1])) : '');
@@ -445,8 +448,7 @@ export function openLaunchpad(): void {
     //   만들기 세션이 앱빌더의 새 앱 세션. 그 앱은 앱빌더 「만들던 앱」 에 선다(같은 자 — lib/builder-flow isAppInProgress). 넣거나 공개하면 여기 선다.
     //   보통 AI 세션이 저장한 앱 · 앱빌더에서 고치는 중인 쓰던 앱은 그대로 선다.
     //  #5827 — 같은 문인지는 id 만이 아니라 정본 주소로도 본다(패키지 id 가 표의 키와 다른 앱 — 에이전트). system 이 없는 보통 앱은 id 가 표의 키와 같아도 가리지 않는다(lib/app-gate).
-    const natives = APPS.filter((x) => x.kind === 'native');
-    const session: Tile[] = sApps.filter((a) => a.id !== 'ai-session' && !shadowedByNative(a, natives))
+    const session: Tile[] = sApps.filter((a) => a.id !== 'ai-session' && !shadowedByNative(a, APPS))
       .filter((a) => !isAppInProgress(a, buildingNow(a)))
       .filter((a) => !q || a.title.toLowerCase().includes(q) || a.id.toLowerCase().includes(q))
       .sort((a, b) => rank(a.title) - rank(b.title)).map((a) => {

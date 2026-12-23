@@ -82,21 +82,46 @@ function unzipEntries(buf: Buffer, wanted: (name: string) => boolean): Map<strin
 
 // XML 엔티티 디코드 + 잔여 태그 제거.
 function decodeXmlText(s: string): string {
-  return s.replace(/<[^>]+>/g, "")
+  return s.replace(/<[^<>]+>/g, "")
     .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&apos;/g, "'")
     .replace(/&#x([0-9a-fA-F]+);/g, (_, h) => String.fromCodePoint(parseInt(h, 16)))
     .replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(parseInt(d, 10)))
     .replace(/&amp;/g, "&");
 }
 
-// <tag ...>…</tag> 안의 텍스트들을 순서대로 수집(태그명 정확 일치). ⚠ tag 는 항상 내부 리터럴(외부 입력 아님).
-function collectTagText(xml: string, tag: string): string[] {
-  const re = new RegExp(`<${tag}(?:\\s[^>]*)?>([\\s\\S]*?)</${tag}>`, "g");
-  const parts: string[] = [];
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(xml))) parts.push(decodeXmlText(m[1]));
-  return parts;
+// <tag …>…</tag> 와 <tag …/> 를 앞에서부터 하나씩(태그명 정확 일치, 같은 태그의 중첩은 다루지 않는다).
+//  정규식(<tag>[\s\S]*?</tag>)으로 되돌리지 않는다 — 서식만 있는 빈 셀 <c …/> 이 한 행에 수천 개면 셀마다 행 끝까지 훑어
+//  제곱으로 느려지고, 그동안 게이트웨이의 이벤트 루프가 통째로 멈춘다. 빈 셀이 뒤 셀의 값을 삼키기도 한다.
+function* elements(xml: string, tag: string): Generator<{ attrs: string; inner: string }> {
+  const open = `<${tag}`;
+  const close = `</${tag}>`;
+  let at = 0;
+  for (;;) {
+    const start = xml.indexOf(open, at);
+    if (start < 0) return;
+    const nameEnd = start + open.length;
+    if (!/[\s/>]/.test(xml.charAt(nameEnd))) { at = nameEnd; continue; } // <c 를 찾다 만난 <col 등
+    const gt = xml.indexOf(">", nameEnd);
+    if (gt < 0) return;
+    if (xml[gt - 1] === "/") {
+      yield { attrs: xml.slice(nameEnd, gt - 1), inner: "" };
+      at = gt + 1;
+      continue;
+    }
+    const end = xml.indexOf(close, gt + 1);
+    if (end < 0) return;
+    yield { attrs: xml.slice(nameEnd, gt), inner: xml.slice(gt + 1, end) };
+    at = end + close.length;
+  }
 }
+
+const collectTagText = (xml: string, tag: string): string[] =>
+  Array.from(elements(xml, tag), (e) => decodeXmlText(e.inner));
+
+const firstInner = (xml: string, tag: string): string | undefined => {
+  for (const e of elements(xml, tag)) return e.inner;
+  return undefined;
+};
 
 // 문자열의 '읽을 수 있는' 문자 비율(ASCII 인쇄가능·개행·한글·CJK 등). 깨진 추출물 폐기 가드에 사용(caller 가 임계 판단).
 export function printableRatio(s: string): number {
@@ -140,23 +165,23 @@ export function extractOoxml(kind: OoxmlKind, buf: Buffer): string {
   }
   // xlsx — sharedStrings(공유 문자열 풀) + 각 시트의 셀 값(t="s"면 풀 인덱스, 아니면 <v> 리터럴/<t> 인라인).
   const shared = zip.has("xl/sharedStrings.xml")
-    ? collectTagText(zip.get("xl/sharedStrings.xml")!.toString("utf8"), "t") : [];
+    ? Array.from(elements(zip.get("xl/sharedStrings.xml")!.toString("utf8"), "si"), (si) => collectTagText(si.inner, "t").join("")) : [];
   const sheets = [...zip.keys()].filter((k) => /^xl\/worksheets\/sheet\d+\.xml$/.test(k))
     .sort((a, b) => Number(a.match(/\d+/)![0]) - Number(b.match(/\d+/)![0]));
   const lines: string[] = [];
   for (const k of sheets) {
     const xml = zip.get(k)!.toString("utf8");
-    for (const rowM of xml.matchAll(/<row[^>]*>([\s\S]*?)<\/row>/g)) {
+    for (const row of elements(xml, "row")) {
       const cells: string[] = [];
-      for (const cM of rowM[1].matchAll(/<c\b([^>]*)>([\s\S]*?)<\/c>/g)) {
-        const isStr = /\bt="s"/.test(cM[1]);
-        const inlineM = cM[2].match(/<t[^>]*>([\s\S]*?)<\/t>/);
-        const vM = cM[2].match(/<v>([\s\S]*?)<\/v>/);
-        if (inlineM) cells.push(decodeXmlText(inlineM[1]));
-        else if (vM) cells.push(isStr ? (shared[Number(vM[1])] ?? "") : vM[1]);
+      for (const c of elements(row.inner, "c")) {
+        const inline = firstInner(c.inner, "t");
+        const v = firstInner(c.inner, "v");
+        if (inline !== undefined) cells.push(decodeXmlText(inline));
+        else if (v !== undefined) cells.push(/\bt="s"/.test(c.attrs) ? (shared[Number(v)] ?? "") : v);
         else cells.push("");
       }
-      if (cells.some((c) => c !== "")) lines.push(cells.join("\t"));
+      while (cells.length && cells[cells.length - 1] === "") cells.pop(); // 서식만 있는 뒤쪽 빈 셀이 본문 상한을 탭으로 채우지 않게
+      if (cells.length) lines.push(cells.join("\t"));
     }
   }
   return lines.join("\n");

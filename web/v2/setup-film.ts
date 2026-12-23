@@ -2,7 +2,7 @@
 // Its footer has exactly the original three steps; AI installation stays in the import page.
 import { api } from '../core.js';
 import { readComputerState, type ComputerState } from '../lib/computer-rules.js';
-import { teamLandingOn } from '../lib/connect-hub-view.js';
+import { teamLandingOn } from '../lib/connect-shared.js';
 import { openFilmNotice, openWelcomeFilm, WELCOME_FILM } from './welcome-film.js';
 import { filmCloseGate, filmDue, needsSetupFilm, prepReady, prepText, prepView, readFailShown, readPrepProgress, FILM_WAIT, PREP_CHECK_MAX_MS, PREP_GATE_MAX_MS, PREP_STALL_MS, type PrepView, type RowStatus } from '../lib/setup-film-rules.js';
 
@@ -20,6 +20,8 @@ interface Prep {
   initial: Promise<void>;
   view(): PrepView;
   needsSetup(): boolean;
+  /** 앱이 정말 설치를 시작했나 — 도는 중이거나 진행을 알려 온 적이 있다. */
+  started(): boolean;
   aiMissing(): boolean;
   canReconnect(): boolean;
   verify(): Promise<boolean>;
@@ -34,6 +36,8 @@ function watchPrep(): Prep {
   //  설치 중에 상태 조회가 내리 실패하기 시작한 때 — 한 번 늦은 답으로 «마치지 못했어요» 를 띄우지 않는다(readFailShown).
   let failingSince: number | null = null;
   const installing = (): boolean => state?.busy === 'tool-install' || Object.values(rows).includes('run');
+  let began = false;
+  const started = (): boolean => (began ||= installing() || Object.keys(rows).length > 0);
   let readTask: Promise<boolean> | null = null;
   let initialDone = (): void => {};
   const initial = new Promise<void>((r) => { initialDone = r; });
@@ -84,7 +88,9 @@ function watchPrep(): Prep {
   }
   const view = (): PrepView => {
     if (!bridge || readError) return { kind: 'fail', label: bridge ? '설치 상태 확인' : '앱 업데이트' };
-    return prepView({ inDesktop: true, busy: state?.busy || null, rows, ready: prepReady(state, location.origin), step: state?.setup.done ? 3 : 1 });
+    //  (#6707) 앱이 설치를 시작하지 않는 판이 있다 — 회사 서버에 직접 로그인했거나 사람이 설정을 거절했다. 그때 «준비하고 있어요» 라며 잠그면
+    //   기다릴 것이 없는 화면에 5분을 갇힌다. 시작한 흔적이 있을 때만 진행 중으로 본다. 늦게라도 시작하면 그때부터 진행을 보인다.
+    return prepView({ inDesktop: true, busy: state?.busy || null, rows, ready: prepReady(state, location.origin), step: state?.setup.done ? 3 : started() ? 1 : undefined });
   };
   const canReconnect = (): boolean => {
     if (!bridge?.nodeStart || !state?.setup.done || !state.cli.found || state.cli.broken || state.cli.outdated || state.busy) return false;
@@ -93,7 +99,7 @@ function watchPrep(): Prep {
   const poll = setInterval(() => { void read(); }, 2000);
   void read();
   return {
-    initial, view, needsSetup: () => needsSetupFilm(state, location.origin),
+    initial, view, started, needsSetup: () => needsSetupFilm(state, location.origin),
     aiMissing: () => !!state && !state.tools.some((t) => t.detected && t.installed),
     canReconnect,
     verify: async () => { if (readTask) await readTask; return await read() && view().kind === 'done'; },
@@ -174,8 +180,9 @@ function openWithPrep(prep: Prep, goToImport: boolean): boolean {
     },
     onClose: () => {
       const completed = prep.view().kind === 'done';
-      const importNeeded = completed && goToImport && prep.aiMissing();
+      const importNeeded = completed && goToImport && prep.aiMissing(), waiting = prep.started();
       release();
+      if (!completed && !waiting) { markFilmSeen(); return; }   // 설치가 없는 판 — 소개 영상으로만 보았다
       if (!completed) return;
       markFilmSeen();
       if (importNeeded && location.hash === initialRoute && ['', '#', '#/'].includes(initialRoute)) location.hash = '#/connect/ai';
@@ -207,7 +214,12 @@ export async function maybeOpenSetupFilm(wsSwitched = false): Promise<void> {
     clearTimeout(teamTimer);
     if (teamLandingOn(team)) { prep.stop(); return; }
   }
-  if (prep.needsSetup()) { openWithPrep(prep, true); return; }
+  if (prep.needsSetup()) {
+    //  앱은 화면에 들어온 직후 설치를 시작한다. 잠깐 기다려도 시작하지 않으면 설치가 없는 판이다 — 이미 본 영상을 켤 때마다 다시 띄우지 않는다(#6707).
+    for (let i = 0; i < 12 && !prep.started(); i++) await new Promise((r) => setTimeout(r, 250));
+    if (!prep.started() && !filmDue(await profile)) { prep.stop(); return; }
+    openWithPrep(prep, true); return;
+  }
   if (prep.view().kind !== 'done') { prep.stop(); return; }
   const previous = await profile;
   const showWelcome = prep.view().kind === 'done' && filmDue(previous);

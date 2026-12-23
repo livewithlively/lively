@@ -362,6 +362,9 @@ t("U0-AI 사용량 — AI 크레딧 칸(#6493): 옛 계정 서버(칸 없음)는
   //  #6705 — 사양을 늘려 더 쓴 몫. 옛 계정 서버(칸 없음)와 0 이면 싣지 않는다.
   assert.equal(MY.readPlan(plan({ compute: m({ extra: 2.5 }) })).compute.extra, 2.5);
   for (const extra of [undefined, 0, -1, "2.5", NaN]) assert.equal("extra" in MY.readPlan(plan({ compute: m({ extra }) })).compute, false, String(extra));
+  assert.equal(MY.readPlan(plan({ compute: m({ saved: 5 }) })).compute.saved, 5);
+  assert.deepEqual(MY.readPlan(plan({ small: { mem_mb: 640, per_hour: 0.5 } })).small, { memMb: 640, perHour: 0.5 });
+  for (const small of [undefined, null, {}, { mem_mb: 640 }, { mem_mb: 640, per_hour: 1 }, { mem_mb: 0, per_hour: 0.5 }, { mem_mb: "640", per_hour: 0.5 }]) assert.equal(MY.readPlan(plan({ small })).small, null, JSON.stringify(small));
 });
 t("앱 로그인으로 현재 팀의 요금표만 연다. 구 서버와 주소가 다른 경우는 브라우저로 보낸다", () => {
   const app = "https://app.lvly.io/plans?ws=acme-1";
@@ -377,6 +380,10 @@ t("앱 로그인으로 현재 팀의 요금표만 연다. 구 서버와 주소�
   }
 });
 t("U1 ★ 사용량 읽기 — available 아님 · 모양 아님 → null(탭이 «한도 없음» 을 말한다)", () => {
+  //  #6128 라이블리 AI 증류의 크레딧 — 칸이 없거나 모양이 아니면 그리지 않는다
+  assert.deepEqual(MY.readUsage(UBASE({ distill: { blocked: false, used: 120.5, limit: 800, priced: true } })).distill, { used: 120.5, limit: 800, priced: true });
+  assert.deepEqual(MY.readUsage(UBASE({ distill: { used: 0, limit: null } })).distill, { used: 0, limit: null, priced: false });
+  for (const bad of [undefined, null, "x", {}, { used: "3" }]) assert.equal(MY.readUsage(UBASE({ distill: bad })).distill, null, JSON.stringify(bad));
   for (const bad of [null, {}, { available: false }, { available: true, rows: "x" }]) assert.equal(MY.readUsage(bad), null, JSON.stringify(bad));
   const u = MY.readUsage(UBASE({ workspaces: [{ name: "A", folder_bytes: 5 }, { folder_bytes: 1 }] }));
   assert.equal(u.status, "ok"); assert.deepEqual(u.workspaces, [{ name: "A", folderBytes: 5 }]);
@@ -734,6 +741,15 @@ async function PAGE_MAIN() {
   for (const cb of subs.settings) { cb({ section: "profile" }); cb(null); cb({ section: "computer" }); }
   R.d10.cb = settingsCb; R.d10.offIsFn = typeof off === "function";
 
+  // G1 — 격리 실행(#6707) 칸의 자리. 앱과 웹에서 여는 세션의 기본 자리라, 쓸 수 있는 컴퓨터면 맨 앞이다
+  const keepState = state; const guestAt = async (g, tools) => {
+    const raw = { available: true, state: "needs-consent", reason: "not-enabled", enabled: false, bytes: 9e8, harnesses: [{ id: "claude", name: "Claude Code", vendor: "Anthropic", bytes: 1 }], folders: [], ...g };
+    window.livelyDesktop = { ...keepBridge, guest: { state: async () => raw, onChange: () => () => {}, enable: async () => ({ ok: true }) } };
+    state = { ...base(), tools: base().tools.map((x) => ({ ...x, detected: tools && x.detected, installed: tools && x.installed })) }; await mount(); await sleep(30);
+    const all = Array.from(host.querySelectorAll("[data-guest-section], .v2mc-head, [data-tool]")); return { first: all.findIndex((e) => e.matches("[data-guest-section]")) === 0, shown: !host.querySelector("[data-guest-section]").hidden };
+  };
+  R.g1 = { fresh: await guestAt({}, false), own: await guestAt({}, true), cannot: await guestAt({ state: "unsupported", reason: "mac-intel" }, false) };
+
   document.getElementById("out").textContent = JSON.stringify(R) + "ENDRESULT";
 }
 
@@ -753,6 +769,9 @@ t("D1 ★ 다리가 없으면 다룰 수 없다고 본다 · 있으면 처음 �
   assert.equal(R.d1.has, true);
   assert.equal(R.d1.stateCalls, 1);
   assert.match(R.d1.head, /\bv2mc-todo\b/);
+});
+t("G1 ★ 격리 실행은 쓸 수 있는 컴퓨터면 맨 앞(쓰던 AI 도구가 있어도) · 쓸 수 없는 컴퓨터에서는 그 뒤", () => {
+  assert.deepEqual(R.g1, { fresh: { first: true, shown: true }, own: { first: true, shown: true }, cannot: { first: false, shown: true } });
 });
 t("D2 ★ [설정 시작] → 설정을 한 번 청한다 — 이 컴퓨터에 있는 도구만, 화면 순서대로", () => {
   assert.deepEqual(R.d2.applies, [{ tools: ["claude", "codex"] }]);

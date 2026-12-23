@@ -15,7 +15,7 @@ export const CTX_TAB = {
   runs: '자동 실행 기록',
   inbox: '확인할 것',
   sources: '수집기 설정',
-  distill: '증류기 설정',
+  distill: '증류 업무 설정',
   checks: '점검 설정',
   deliver: 'AI 주입기 설정',
 } as const;

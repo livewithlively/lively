@@ -23,6 +23,10 @@ import { nodeOpenTo, visibleCodexVersion, shareChangeVerdict, normalizeNodeName,
 import { liveNodes, nodeCodexVersion, isSelfNode, logNodeAuthDenial, looksLikeGatewayBox, forgetNode, nodeOnline, nodeSupports, nodeDeclaresSessionHost, schedulableRemotes, nodeRpc } from "./registry.js";
 import { selfNodeMessage } from "./self-node.js";   // #2592 — «이 노드는 게이트웨이 자신» 을 말하는 문장의 단일 출처
 import { nodeHarnesses, agentIsLatest } from "./protocol.js";
+import { enrollGuest, guestOf, mintGuestKitToken, reportGuest, revokeGuestKitTokens, warmGuest } from "./guest.js";   // #6707 고객 기기의 격리 실행 환경
+import { currentTenant } from "../org/tenant-context.js";
+import { PRIMARY_TENANT_ID } from "../org/tenancy/registry.js";
+import { userSlug } from "../terminal/profiles.js";
 import { AGENT_BUNDLE, AGENT_BUNDLE_ROOT, servedAgentVersion, agentBundleExists } from "./agent-bundle.js";
 import { logger } from "../log.js";
 
@@ -102,11 +106,11 @@ async function loadNodeStopPolicy(): Promise<SessionReclaimPolicy | null> {
 /** #5043 — 이 컴퓨터의 하네스 종료 규칙 칸 셋(직접 정한 값 · 실제 값 · 기본값)과 «적용 안 됨» 까닭. 정책을 못 읽었으면 값 칸은 null. */
 function stopRuleView(n: OrgNode, own: NodeStopRuleOverride | null, policy: SessionReclaimPolicy | null): Pick<NodeView,
   "stop_rule" | "stop_rule_effective" | "stop_rule_workspace" | "stop_rule_note"> {
-  const effective = policy ? effectiveNodeStopRule(policy, own) : null;
+  const effective = policy ? effectiveNodeStopRule(policy, own, !!n.guest) : null;
   return {
     stop_rule: own,
     stop_rule_effective: effective,
-    stop_rule_workspace: policy ? effectiveNodeStopRule(policy, null) : null,
+    stop_rule_workspace: policy ? effectiveNodeStopRule(policy, null, !!n.guest) : null,
     stop_rule_note: nodeStopRuleNote({
       ruleEnabled: !!effective?.enabled && n.enabled, platform: n.platform, self: isSelfNode(n.id),
       sessionHost: nodeDeclaresSessionHost(n.id),
@@ -186,6 +190,27 @@ export function registerNodeRoutes(app: express.Express, verifier: BearerVerifie
       codex_version: visibleCodexVersion(n, me, isAdmin(u), nodeCodexVersion(n.id)),
     })) });
   }));
+
+  // #6707 — 이 사람의 맥·윈도우에 있는 격리 실행 환경. 앱이 켤 때마다 등록하고(토큰은 매번 새로) 상태를 알린다.
+  //  사람의 로그인으로만 받는다. 노드 토큰이나 앱 토큰으로는 기기를 만들 수 없다.
+  const person = (req: express.Request): string => {
+    const u = userOf(req), me = idOf(u);
+    if (!me || u.appId || u.appServer || u.oauthClientId) throw new HttpError(403, "라이블리에 로그인한 뒤 다시 시도해 주세요");
+    return me;
+  };
+  app.post("/api/ui/nodes/guest", auth, wrap(async (req, res) => {
+    const me = person(req);
+    const { node, token } = await enrollGuest(me, (req.body ?? {}) as Record<string, unknown>);
+    const t = currentTenant();
+    res.setHeader("Cache-Control", "no-store");
+    res.json({ node: node.id, token, member: userSlug({ userId: me } as LivelyUser), workspace: { id: t?.id ?? PRIMARY_TENANT_ID, slug: t?.slug ?? "primary" } });
+  }));
+  app.post("/api/ui/nodes/:id/guest", auth, wrap(async (req, res) => {
+    const id = String(req.params.id);
+    await reportGuest(person(req), id, (req.body ?? {}) as Record<string, unknown>);
+    res.json({ ok: true, online: nodeOnline(id) });   // 앱은 게스트의 노드가 실제로 붙은 것을 보고 나서야 준비됐다고 한다
+  }));
+  app.post("/api/ui/nodes/:id/guest/wake", auth, wrap(async (req, res) => { await warmGuest(person(req), String(req.params.id)); res.json({ ok: true }); }));
 
   // 등록 — member=본인, worker=admin. 평문 토큰은 이 응답 1회.
   //  shared(#1540)는 **admin 만** 등록 시점에 켤 수 있다(그 외엔 항상 비공유로 시작 → 등록한 사람 것).
@@ -273,6 +298,7 @@ export function registerNodeRoutes(app: express.Express, verifier: BearerVerifie
     const n = await requireOwn(req);
     const enabled = !!((req.body ?? {}) as Record<string, unknown>).enabled;
     await setNodeEnabled(n.id, enabled);
+    if (!enabled && guestOf(n.guest)) await revokeGuestKitTokens(n.id, idOf(userOf(req)));   // #6707 — 그 컴퓨터에 심은 세션 토큰도 거둔다
     res.json({ ok: true, id: n.id, enabled });
   }));
 
@@ -406,6 +432,7 @@ export function registerNodeRoutes(app: express.Express, verifier: BearerVerifie
 
   app.delete("/api/ui/nodes/:id", auth, wrap(async (req, res) => {
     const n = await requireOwn(req);
+    if (guestOf(n.guest)) await revokeGuestKitTokens(n.id, idOf(userOf(req)));   // #6707
     const r = await deleteNode(n.id, idOf(userOf(req)));
     // DB 삭제 뒤엔 **이 프로세스의 스냅샷 캐시도** 지운다(#3558). 안 지우면 지운 노드가 재시작 전까지
     //  자기 세션들을 계속 소유해, 그 세션들의 대화·attach 가 전부 «노드 오프라인»(4462/503)으로 막힌다
@@ -428,7 +455,7 @@ export function registerNodeRoutes(app: express.Express, verifier: BearerVerifie
   //  ⚠ 실측(#1713): launchd/systemd 는 `lively node` CLI 가 아니라 받아 둔 agent.mjs 를 **직접** 실행한다 →
   //   재시작해도 pull 이 없어 노드가 영원히 옛 번들로 돈다(라이브 4대 전부). 그래서 이 경로가 필요하다.
   //  내용은 코드일 뿐 비밀이 없다(멤버 경로와 같은 tar) — 노드 토큰 보유자에게 주는 데 위험이 없다.
-  app.get("/node/agent-bundle", wrap(async (req, res) => {
+  const nodeByToken = async (req: express.Request): Promise<OrgNode> => {
     const raw = String(req.headers.authorization ?? "");
     const tok = raw.startsWith("Bearer ") ? raw.slice(7).trim() : "";
     // 자가갱신 경로라 여기서 막히면 노드가 **영원히 옛 번들로 돈다**(#1713) — 사유를 로그에 남긴다(#2161).
@@ -438,6 +465,10 @@ export function registerNodeRoutes(app: express.Express, verifier: BearerVerifie
       logNodeAuthDenial(outcome, null);
       throw new HttpError(403, "노드 토큰이 유효하지 않습니다");
     }
+    return outcome.node;
+  };
+  app.get("/node/agent-bundle", wrap(async (req, res) => {
+    await nodeByToken(req);
     if (!agentBundleExists()) throw new HttpError(503, "노드 에이전트 번들이 아직 빌드되지 않았습니다(npm run build).");
     res.setHeader("Content-Type", "application/gzip");
     res.setHeader("X-Agent-Ver", servedAgentVersion() ?? "");   // 노드가 받은 바이트를 대조할 기준
@@ -454,6 +485,27 @@ export function registerNodeRoutes(app: express.Express, verifier: BearerVerifie
     ], { stdio: ["ignore", "pipe", "ignore"] });
     tar.stdout.pipe(res);
     tar.on("error", () => { if (!res.headersSent) res.status(500).end(); });
+  }));
+
+  // #6707 — 고객 기기의 게스트가 구성원 홈에 심을 키트(node/guest-kit.ts). 중앙 세션의 홈에 심는 것과 같은 묶음(GET)과 그 사람의 토큰(POST)이다.
+  //  게스트에만 준다. 보통 노드는 사람이 설치한 키트와 로그인을 쓴다.
+  const guestByToken = async (req: express.Request): Promise<OrgNode> => {
+    const n = await nodeByToken(req);
+    if (!guestOf(n.guest)) throw new HttpError(403, "격리 실행 환경이 아닙니다");
+    return n;
+  };
+  app.get("/node/guest-kit", wrap(async (req, res) => {
+    await guestByToken(req);
+    const { buildInstallBundle } = await import("../org/delivery/publish.js");
+    const { SEED_HARNESSES } = await import("../terminal/member-kit-seed.js");
+    const { buffer } = await buildInstallBundle(SEED_HARNESSES);
+    res.setHeader("Content-Type", "application/gzip");
+    res.end(buffer);
+  }));
+  app.post("/node/guest-kit", wrap(async (req, res) => {
+    const token = await mintGuestKitToken(await guestByToken(req));
+    res.setHeader("Cache-Control", "no-store");
+    res.json({ token });
   }));
 
   // 노드 에이전트 번들 배달(#869) — `lively node` 가 받아 실행. agent.mjs(단일 esbuild 번들) + node-pty(네이티브,

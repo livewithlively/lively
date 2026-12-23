@@ -7,9 +7,10 @@ import type { Capability, CapabilityCtx } from "./types.js";
 import type { LivelyUser } from "../context.js";
 import { listSourcesPage, getSource, upsertSource, deleteSource, listUndistilledSources, listSourceTree, listSourceUploaders, canSeeSource, listTrashedFileSources } from "../v6/source-store.js";
 import { SOURCE_GROUP_FILTERS } from "../v6/source-group.js";
+import { withLocalTime, withReading } from "../v6/source-reading.js";
 import { linkKnowledgeSource, unlinkKnowledgeSource } from "../v6/knowledge-store.js";
 import { canSeeKnowledge, type Viewer } from "../v6/visibility.js";
-import { distillBatchOf } from "../org/distill/distill-batch.js";
+import { sessionTaskRules } from "../node/task-rules.js";
 // #1442 소프트캡 — 짧은 메타 필드의 길이 초과가 원문(body_md) 전체를 튕기지 않게 한다.
 import { SOFT_CAPS, applySoftCaps, softCapHint } from "./soft-cap.js";
 import { personalRootMember } from "../ingest/local-file-core.js";   // 순수 — 휴지통 목록의 «내 개인 폴더» 판정(#3778)
@@ -42,6 +43,7 @@ const sourceListInput = {
   kind: z.enum(SOURCE_KINDS).optional(),
   provenance: z.enum(["authored", "observed"]).optional(),
   q: z.string().optional(),
+  sort: z.enum(['newest', 'oldest', 'title']).optional().describe('목록 정렬: 최신순(기본), 오래된순, 이름순'),
   system: z.string().optional().describe("출처(#2423) — external_system('slack'·'github'·'local'·'discord'·'linear'·'figma'…) 또는 'authored'(사람이 직접 적어 둔 것)"),
   container: z.string().optional().describe("그 출처 안의 자리 — 슬랙 채널·깃허브 저장소·내 컴퓨터 최상위 폴더(fields.container_name)"),
   author: z.string().optional().describe("쓴 사람·올린 사람(fields.author_name)"),
@@ -70,6 +72,7 @@ const sourceList: Capability = {
           kind: query.kind ? String(query.kind) : undefined,
           provenance: query.provenance ? String(query.provenance) : undefined,
           q: query.q ? String(query.q) : undefined,
+          sort: query.sort ? String(query.sort) : undefined,
           system: query.system ? String(query.system) : undefined,
           container: query.container ? String(query.container) : undefined,
           author: query.author ? String(query.author) : undefined,
@@ -98,7 +101,8 @@ type SourceGetInput = z.infer<z.ZodObject<typeof sourceGetInput>>;
 const sourceGet: Capability = {
   name: "source_get",
   title: "자료 상세",
-  description: "자료 1건(전문) + 이 자료에서 파생된 지식(knowledge_source 역방향).",
+  description: "자료 1건(전문) + 이 자료에서 파생된 지식(knowledge_source 역방향). 시각 칸은 UTC 이고 occurred_at_local 만 워크스페이스 시간대다 — 글에 날짜 · 시각을 적을 땐 occurred_at_local 을 쓴다."
+    + " mentions 는 슬랙 글의 <@U…> 가 누구인지다. null 이면 이름을 모르는 사람이니 짐작하지 않는다.",
   scope: "memory",
   input: sourceGetInput,
   expose: {
@@ -111,7 +115,7 @@ const sourceGet: Capability = {
     // 안 보이는 자료면 getSource 가 undefined → 없는 자료와 같은 문구(존재 은닉).
     const source = await getSource(input.id, ctx?.viewer ?? null);
     if (!source) throw new Error(`자료 #${input.id} 없음`);
-    return { source };
+    return { source: await withReading(source) };
   },
 };
 
@@ -206,8 +210,8 @@ const sourceLinkKnowledge: Capability = {
     if (input.unlink) { await unlinkKnowledgeSource(input.name, input.source_id, input.relation, writeCtx); return { unlinked: true }; }
     //  #4824 — derived_from 은 연결·판정·맞추기가 한 트랜잭션이다. 단독 연결은 좁힌다(닫히는 쪽) — 증류 배치는 그 판에 쓴
     //   지식만 좁힐 수 있다(아니면 409, HttpError 그대로 나간다). 잠긴 자료로의 cites 는 더 넓은 지식에서 409.
-    const batch = input.relation === "derived_from" ? await distillBatchOf(ctx?.session) : null;
-    const r = await linkKnowledgeSource(input.name, input.source_id, input.relation, writeCtx, { batchSince: batch?.since ?? null, viewer });
+    const batch = input.relation === "derived_from" ? await sessionTaskRules(ctx?.session) : null;
+    const r = await linkKnowledgeSource(input.name, input.source_id, input.relation, writeCtx, { batchSince: batch?.rules.save?.narrowOwnOnly ? batch.since : null, viewer });
     //  #1631 — 이 자료에서 파생된 지식이 이미 있으면 그 사실을 **응답에 실어** 알린다(막지는 않는다).
     //   증류 세션이 그 자리에서 «합칠까 그대로 둘까» 를 정할 수 있어야 중복이 조용히 쌓이지 않는다.
     const visibility = r.derived?.changed
@@ -249,7 +253,7 @@ const sourceUndistilled: Capability = {
   name: "source_undistilled",
   title: "미증류 자료 목록",
   description:
-    "아직 지식으로 증류되지 않은 자료(knowledge_source 링크가 없는 것)를 최근순으로 조회한다 — distill 세션이 지식화 대상을 가져올 때 쓴다. 본문 미포함(source_get 으로 전문). 지식화(source_link_knowledge)하면 다음 조회에서 빠진다.",
+    "아직 지식으로 증류되지 않은 자료(knowledge_source 링크가 없는 것)를 최근순으로 조회한다 — distill 세션이 지식화 대상을 가져올 때 쓴다. AI 세션이 만든 그림은 증류 대상이 아니라 나오지 않는다. 본문 미포함(source_get 으로 전문). 지식화(source_link_knowledge)하면 다음 조회에서 빠진다.",
   scope: "memory",
   input: sourceUndistilledInput,
   expose: {
@@ -260,7 +264,7 @@ const sourceUndistilled: Capability = {
         return { limit: query.limit ? Number(query.limit) : undefined };
       } }],
   },
-  handler: async (input: SourceUndistilledInput, _user: LivelyUser, ctx?: CapabilityCtx) => ({ entries: await listUndistilledSources(input.limit, ctx?.viewer ?? null) }),
+  handler: async (input: SourceUndistilledInput, _user: LivelyUser, ctx?: CapabilityCtx) => ({ entries: await withLocalTime(await listUndistilledSources(input.limit, ctx?.viewer ?? null)) }),
 };
 
 // 바이너리 자료([BINARY] 스텁 — PDF·이미지 등)의 원본을 on-demand 로 임시경로에 받아 돌려준다(#541). distill 세션이

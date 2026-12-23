@@ -34,9 +34,10 @@ export const ACCESS_TOOL = "access_request";
 export const CHOICE_TOOL = "conversation_ask";
 /**
  * 어느 실행이나 갖는 도구 — 손발 설정과 상관없다. 사람에게 묻는 일이거나, 자기 실행의 CPU·메모리만 바꾸는 일이다(session_resources #6705 —
- *  자료를 읽거나 적지 않고, 다른 실행에 닿지 않으며, 한도는 실행기가 지킨다).
+ *  자료를 읽거나 적지 않고, 다른 실행에 닿지 않으며, 한도는 실행기가 지킨다). 자기 실행이 도는 컴퓨터를 바꾸는 일도 같다(session_move #6706 —
+ *  고를 수 있는 곳은 중앙과 책임자가 이 에이전트에 정해 둔 컴퓨터뿐이고, 신원과 권한은 그대로 간다).
  */
-export const ALWAYS_TOOLS: readonly string[] = [ACCESS_TOOL, CHOICE_TOOL, "conversation_agent", "session_resources"];
+export const ALWAYS_TOOLS: readonly string[] = [ACCESS_TOOL, CHOICE_TOOL, "conversation_agent", "session_resources", "session_move"];
 
 export const REASON_MAX = 500;
 /** 한 실행이 한꺼번에 기다리게 할 수 있는 요청 수 — 사람에게 버튼을 쏟아내지 못하게. */
@@ -180,7 +181,7 @@ type Keep = true | ReadonlyArray<string | readonly [string, Keep]>;
 const WORK = ["id", "level", "name", "description", "status", "status_category", "priority", "assignee", "start_date", "due_date", "created_at", "updated_at", "completed_at", "field_values"];
 const LENT_VIEW: Readonly<Record<string, Keep>> = {
   knowledge_get: [["knowledge", ["name", "title", "body_md", "type", "summary", "lifecycle", "as_of", "occurred_at", "external_system", "external_url", "created_at", "updated_at", "version", "visibility", "fields"]], "body_range"],
-  source_get: [["source", ["id", "name", "title", "kind", "body_md", "body", "summary", "author", "external_system", "external_url", "occurred_at", "created_at", "updated_at", "lifecycle"]], "body_range"],
+  source_get: [["source", ["id", "name", "title", "kind", "body_md", "body", "summary", "author", "external_system", "external_url", "occurred_at", "occurred_at_local", "created_at", "updated_at", "lifecycle"]], "body_range"],
   //  태스크마다 그 일을 하는 세션의 이름 · 주인이 붙어 온다 — 태스크 자체의 칸만 남긴다.
   project_get_v6: [["project", [...WORK, ["tasks", WORK], "tags", "fields", "time"]]],
   task_detail_v6: [["task", WORK], "tags", "time", "checklists", "feed", "fields", "field_values"],

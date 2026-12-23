@@ -1,5 +1,5 @@
 // #6578: the agile screen must keep showing the server's scrum and must not lose what was typed.
-//  Bundles renderAgileApp (agile.ts + agile-sr.ts) with a fake api and runs each scenario in headless Chrome.
+//  Bundles the app's mount (main.ts, app.ts, scrum-retro.ts) with a fake api and runs each scenario in headless Chrome.
 //  SRC_ROOT can point at the old worktree to prove the test fails before the fix.
 //  All scrum text here is made up.
 import assert from 'node:assert/strict';
@@ -13,32 +13,24 @@ const chrome = findChrome();
 if (!chrome) { console.log('SKIP: Chrome unavailable; agile live refresh regression not run'); process.exit(0); }
 
 const STUBS = {
-  core: (api) => `export const api=(...a)=>window[${JSON.stringify(api)}](...a), loadPeopleAvatars=async()=>{},
-    personDisplayName=()=>'검토자', personFace=()=>document.createElement('span'), state={me:{userId:'reviewer'}},
-    toast=(m)=>{(window.toasts||(window.toasts=[])).push(String(m))}, featureOn=()=>true, currentWorkspace=()=>'', wsKey=(b)=>b,
-    sv=()=>document.createElementNS('http://www.w3.org/2000/svg','svg');
+  '@lively/shell': (api) => `export const api=(...a)=>window[${JSON.stringify(api)}](...a), loadPeopleAvatars=async()=>{}, onPeopleChanged=()=>{}, peopleFaces=async()=>[],
+    personDisplayName=()=>'검토자', personFace=()=>document.createElement('span'), state={me:{userId:'reviewer'}}, featureOn=()=>true,
+    spawnSession=async()=>null, pickRunNode=async()=>null, runPrefs=()=>({}), runAi=()=>null, deviceStore=(b)=>b;`,
+  '@lively/ui': () => `export const toast=(m)=>{(window.toasts||(window.toasts=[])).push(String(m))}, icon=()=>document.createElement('i');
     export { el, replaceKids } from './lib/dom.js';`,
-  avatar: 'export const onPeopleChanged=()=>{}, peopleFaces=async()=>[];',
-  icons: "export const icon=()=>document.createElement('i');",
-  qs: 'export const spawnSession=async()=>null;',
-  np: 'export const pickRunNode=async()=>null;',
-  rp: 'export const runPrefs=()=>({});',
-  ai: 'export const runAi=()=>null;',
 };
-const MAP = { '../core.js': 'core', '../lib/avatar.js': 'avatar', './icons.js': 'icons', './quick-session.js': 'qs', './node-pick.js': 'np', './run-prefs.js': 'rp', './ai-connected.js': 'ai' };
 async function bundle(apiName, globalName) {
   const out = await build({
-    stdin: { contents: "export { renderAgileApp } from './web/v2/agile.ts'", resolveDir: root },
-    bundle: true, format: 'iife', globalName, write: false,
+    stdin: { contents: "export { mount, titleOf } from './apps/builtin/agile/ui/main.ts'", resolveDir: root },
+    bundle: true, format: 'iife', globalName, write: false, loader: { '.css': 'empty' },
     plugins: [{ name: 'fixture', setup(b) {
-      b.onResolve({ filter: /^\.\.?\/(core|lib\/avatar|icons|quick-session|node-pick|run-prefs|ai-connected)\.js$/ }, (a) => MAP[a.path] && /web[\\/]v2$/.test(a.resolveDir) || (a.path === '../core.js' && /web[\\/](v2|lib)$/.test(a.resolveDir))
-        ? { path: MAP[a.path], namespace: 'fixture' } : undefined);
-      b.onLoad({ filter: /.*/, namespace: 'fixture' }, ({ path: p }) => ({ contents: p === 'core' ? STUBS.core(apiName) : STUBS[p], resolveDir: path.join(root, 'web') }));
+      b.onResolve({ filter: /^@lively\// }, (a) => ({ path: a.path, namespace: 'fixture' }));
+      b.onLoad({ filter: /./, namespace: 'fixture' }, ({ path: p }) => ({ contents: STUBS[p](apiName), resolveDir: path.join(root, 'web') }));
     } }],
   });
   return out.outputFiles[0].text;
 }
-const css = readFileSync(path.join(root, 'public/styles/41-agile.css'), 'utf8');
+const css = readFileSync(path.join(root, 'apps/builtin/agile/ui/agile.css'), 'utf8');
 const bundles = { A: await bundle('fixtureApi', 'AgileA'), B: await bundle('fixtureApi2', 'AgileB') };
 
 // ── page side (stringified) ──
@@ -90,7 +82,16 @@ function setup() {
   window.posts = () => fx.calls.filter((c) => c.method === 'POST' && c.url.split('?')[0].endsWith('/record/scrum'));
   window.scrumGets = () => fx.calls.filter((c) => c.method === 'GET' && c.url.split('?')[0].endsWith('/record/scrum')).length;
   window.pane = (id) => { const c = document.createElement('div'); c.id = id; c.className = 'pane'; document.body.prepend(c); return c; };
-  window.open = (A, c, tab, q) => A.renderAgileApp(c, ['agile', tab], new URLSearchParams(q || ''));
+  //  like the shell: one box per pane; opening the standing app again moves the address and tells the app it was asked (web/app-ui.ts)
+  const standing = new Map();
+  window.open = async (A, c, tab, q) => {
+    const route = '#/agile/' + tab + (q ? '?' + q : ''), at = standing.get(c);
+    if (at) { at.route = route; at.hear(true); return; }
+    const here = { route }, box = document.createElement('div');
+    box.style.display = 'contents'; c.replaceChildren(box); standing.set(c, here);
+    here.leave = A.mount(box, { app: 'agile', shell: { route: () => here.route, desk: { onData: (f) => { here.hear = f; return () => { here.hear = () => {}; }; } } } });
+  };
+  window.leave = (c) => { standing.get(c).leave(); standing.delete(c); c.replaceChildren(); };
   window.type = (root, i, value) => {
     const ta = root.querySelectorAll('.aj-today textarea')[i];
     ta.focus({ preventScroll: true }); ta.value = value; ta.setSelectionRange(value.length, value.length);
@@ -114,6 +115,10 @@ async function pageFocus(breathe) {
 const NEVER = () => new Promise(() => {});
 
 const SCENARIOS = {
+  async 'T window names'(ok) {
+    const got = ['#/agile', '#/agile?c=5&i=3', '#/agile/scrum?d=2026-12-16', '#/agile/retro', '#/agile/backlog', '#/agile/%zz'].map((r) => AgileA.titleOf(r)).join(' ');
+    ok(got === '애자일 애자일 스크럼 회고 백로그 애자일', got);
+  },
   // A: one save that never answers must not freeze the day's later saves nor the refresh, and its retry must be the same write.
   async 'A stuck save'(ok) {
     const c = pane('c1'); await open(AgileA, c, 'scrum', 'd=' + fx.today);
@@ -194,7 +199,7 @@ const SCENARIOS = {
     fx.srv[fx.today].push({ id: 50, body: '다른 곳에서 적은 줄' });
     ok(await until(() => texts(c1).includes('다른 곳에서 적은 줄'), 45000), 'visible first window never refreshed: ' + JSON.stringify(texts(c1)));
   },
-  // D: re-showing the window, or opening the same tab again, refreshes right away (not on the next 20s tick).
+  // D: re-showing the window, or coming back to the app, refreshes right away (not on the next 20s tick). A pane the app has left stays quiet.
   async 'D reshow refresh'(ok) {
     const c = pane('c1'); await open(AgileA, c, 'scrum', 'd=' + fx.today);
     if (!(await until(() => texts(c).length >= 2, 3000))) throw new Error('scrum editor did not mount');
@@ -205,8 +210,28 @@ const SCENARIOS = {
     ok(await until(() => texts(c).includes('다른 곳에서 적은 줄'), 2000), 're-shown window did not refresh right away');
     await sleep(3000);
     fx.srv[fx.today].push({ id: 51, body: '또 다른 곳의 줄' });
+    leave(c); await open(AgileA, c, 'scrum', 'd=' + fx.today);
+    ok(await until(() => texts(c).includes('또 다른 곳의 줄'), 2000), 'coming back to the app did not refresh');
+    let stopped = 0; const stop = MutationObserver.prototype.disconnect;
+    MutationObserver.prototype.disconnect = function () { stopped++; return stop.call(this); };
+    const n = scrumGets(); leave(c); MutationObserver.prototype.disconnect = stop;
+    ok(stopped > 0, 'leaving the app did not stop watching its pane');
+    c.hidden = true; await sleep(300); c.hidden = false; await sleep(1000);
+    ok(scrumGets() === n, 'a pane given to another screen still refreshed: ' + (scrumGets() - n));
+  },
+  // N: moving inside the standing app (another tab, another day) is drawn by the app itself — the shell only moves the address.
+  async 'N moving inside the app'(ok) {
+    const c = pane('c1'), seen = (sel) => !!c.querySelector(sel)?.offsetParent;
+    fx.srv['2026-12-02'] = [{ id: 60, body: '지난날의 줄' }];
     await open(AgileA, c, 'scrum', 'd=' + fx.today);
-    ok(await until(() => texts(c).includes('또 다른 곳의 줄'), 2000), 'opening the same tab again did not refresh');
+    if (!(await until(() => texts(c).length >= 2, 3000))) throw new Error('scrum editor did not mount');
+    ok(seen('#aj-scrumView') && !seen('#aj-planView'), 'the scrum tab is not on screen');
+    await open(AgileA, c, 'plan', '');
+    ok(await until(() => seen('#aj-planView') && !seen('#aj-scrumView'), 3000), 'the address moved to the plan but the screen stayed on the scrum');
+    const n = scrumGets();
+    await open(AgileA, c, 'scrum', 'd=2026-12-02');
+    const shown = () => c.innerText + [...c.querySelectorAll('textarea')].map((t) => t.value).join(' ');
+    ok(await until(() => seen('#aj-scrumView') && shown().includes('지난날의 줄'), 3000), 'the address moved to another day but the screen did not follow: ' + (scrumGets() - n) + ' reads, ' + shown().slice(0, 300));
   },
   // E: unsaved text stays on the device until the server confirms it, and comes back (and is saved) after a restart.
   async 'E unsaved text survives restart'(ok) {

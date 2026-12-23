@@ -202,19 +202,13 @@ export const INJECTED_RE = /^\s*(<command-name|<local-command-|<command-message|
 // 사용자가 보내고 esc 로 취소한 표식('[Request interrupted by user]' / '...for tool use'). 그 앞 턴을 폐기하는 신호.
 const INTERRUPT_RE = /^\s*\[Request interrupted/;
 
-// 한 세션(폴더)에서 **사람이 AI 에게 던진 질문 전부**를 시간순(오래된→최신)으로.
-//  이전엔 '공유 ~/.claude 의 최신 jsonl 하나' = 그 폴더의 마지막 대화, 그것도 공유 트리에 있는 것만이라
-//  같은 세션에서 오간 질문의 대부분이 누락됐다. 이제 (1) 공유 + 멤버 프로필 트리를 모두 훑고
-//  (2) 그 폴더의 대화 파일을 전부 합친다. 각 질문엔 어느 프로필에서 왔는지(author=멤버 슬러그)를 달아
-//  프론트가 '누가 물었는지'를 보여줄 수 있게 한다(공유 트리 출처는 author='').
-//  접근통제는 라우트(canAttach)에서 — 여기선 파일만 읽는다. 실패·읽기불가 = 빈 결과(비치명).
-export async function sessionPrompts(cwd: string, limit = 300): Promise<{ prompts: Prompt[]; total: number; found: boolean }> {
-  if (!cwd) return { prompts: [], total: 0, found: false };
-  const enc = path.basename(projectDirFor(cwd));
-  // 후보 파일 수집(뿌리 × 그 폴더의 모든 jsonl) → 최근 수정순 상한.
+/** 질문을 뽑을 기록 하나. */
+export interface PromptFile { author: string; text(): Promise<string> }
+/** 후보 파일 수집(뿌리 × 그 폴더의 모든 jsonl) → 최근 수정순 상한. */
+async function localPromptFiles(folder: string): Promise<PromptFile[]> {
   const cands: Array<{ file: string; author: string; mt: number }> = [];
   for (const root of await transcriptRoots()) {
-    const dir = path.join(root.dir, enc);
+    const dir = path.join(root.dir, folder);
     let names: string[];
     try { names = (await fsp.readdir(dir)).filter((f) => f.endsWith(".jsonl")); }
     catch { continue; }   // 이 뿌리엔 이 폴더의 대화가 없음
@@ -223,15 +217,25 @@ export async function sessionPrompts(cwd: string, limit = 300): Promise<{ prompt
       catch { /* skip */ }
     }
   }
-  if (!cands.length) return { prompts: [], total: 0, found: false };
-  cands.sort((a, b) => b.mt - a.mt);
-  const files = cands.slice(0, MAX_TRANSCRIPT_FILES);
+  return cands.sort((a, b) => b.mt - a.mt).slice(0, MAX_TRANSCRIPT_FILES).map((c) => ({ author: c.author, text: () => fsp.readFile(c.file, "utf8") }));
+}
+
+// 한 세션(폴더)에서 **사람이 AI 에게 던진 질문 전부**를 시간순(오래된→최신)으로.
+//  이전엔 '공유 ~/.claude 의 최신 jsonl 하나' = 그 폴더의 마지막 대화, 그것도 공유 트리에 있는 것만이라
+//  같은 세션에서 오간 질문의 대부분이 누락됐다. 이제 (1) 공유 + 멤버 프로필 트리를 모두 훑고
+//  (2) 그 폴더의 대화 파일을 전부 합친다. 각 질문엔 어느 프로필에서 왔는지(author=멤버 슬러그)를 달아
+//  프론트가 '누가 물었는지'를 보여줄 수 있게 한다(공유 트리 출처는 author='').
+//  접근통제는 라우트(canAttach)에서 — 여기선 파일만 읽는다. 실패·읽기불가 = 빈 결과(비치명).
+export async function sessionPrompts(cwd: string, limit = 300, filesOf: (folder: string) => Promise<PromptFile[]> = localPromptFiles): Promise<{ prompts: Prompt[]; total: number; found: boolean }> {
+  if (!cwd) return { prompts: [], total: 0, found: false };
+  const files = await filesOf(path.basename(projectDirFor(cwd)));
+  if (!files.length) return { prompts: [], total: 0, found: false };
   const out: Prompt[] = [];
   //  같은 대화가 두 뿌리에 있을 수 있다(이어받기 물질화 materializeTranscriptIfMissing) → (시각+본문)으로 중복 제거.
   const seen = new Set<string>();
   for (const f of files) {
     let raw: string;
-    try { raw = await fsp.readFile(f.file, "utf8"); }
+    try { raw = await f.text(); }
     catch { continue; }
     for (const line of raw.split("\n")) {
       if (!line) continue;

@@ -18,6 +18,7 @@ import { createKeyedSerializer } from "../terminal/restore-adopt.js";
 import { tmuxInSessionContainer } from "../terminal/session-tmux.js";
 import { localSessionResources, type ResourceReport, type ResourceRequest } from "../terminal/local-resources.js";
 import { isSessionHostNode, nodeOnline, nodeRpc, nodeSupports } from "../node/registry.js";
+import type { SpecRate } from "./delivery/plan-gate.js";
 
 const input = {
   action: z.enum(["inspect", "resize", "release"]).describe("inspect=조회 · resize=늘리거나 줄이기 · release=기본 사양으로 돌려주기"),
@@ -25,7 +26,7 @@ const input = {
   cpus: z.number().finite().min(0.01).max(1024).optional().describe("목표 CPU 코어 수. 바꾸지 않으려면 생략한다."),
   memMb: z.number().int().min(1).max(1048576).optional().describe("목표 메모리 상한(MiB). 바꾸지 않으려면 생략한다."),
 };
-type Request = z.infer<z.ZodObject<typeof input>>;
+type Request = z.infer<z.ZodObject<typeof input>> & { /** 사람이 화면에서 골랐다. */ chosen?: true };
 
 /** 자원을 바꿀 실행. node가 있으면 그 컴퓨터에서 돈다. */
 export interface ResourceSeat { session: string; node: string | null; run: string | null }
@@ -46,7 +47,7 @@ async function managedOwner(session: string): Promise<string | null> {
   return row ? managedAccount({ account: typeof row.account === "string" ? row.account : null }) : null;
 }
 
-type Row = { owner: string; kind?: string | null; node_id?: string | null; exited_at?: string | null; superseded_by?: string | null };
+type Row = { owner: string; kind?: string | null; node_id?: string | null; app_id?: string | null; exited_at?: string | null; superseded_by?: string | null };
 export interface SeatDeps {
   session(id: string): Promise<Row | null | undefined>;
   job(prefix: string, runId: number | null): Promise<Job | null>;
@@ -60,7 +61,7 @@ const live: SeatDeps = { session: getSessionState, job: tokenJob, managed: manag
 /** 부른 쪽 자신의 실행을 찾는다. 남의 실행이나 이미 끝난 실행이면 403이다. */
 export async function resourceSeat(user: LivelyUser, ctx: CapabilityCtx | undefined, d: SeatDeps = live): Promise<ResourceSeat> {
   const denied = () => new HttpError(403, "자신이 실행 중인 세션에서만 자원을 조정할 수 있습니다.");
-  if (ctx?.nested || user.run?.grant || user.appServer) throw denied();
+  if (ctx?.nested || user.run?.grant) throw denied();
   const prefix = /^[a-f0-9]{12}$/.test(user.tokenHashPrefix ?? "") ? user.tokenHashPrefix! : null;
   const runId = user.run ? inId("r", user.run.run) : null;
   if (user.run && (!runId || !prefix)) throw denied();
@@ -71,18 +72,20 @@ export async function resourceSeat(user: LivelyUser, ctx: CapabilityCtx | undefi
     if (!job.live || !/^job-[0-9]+-[0-9a-f]{8}$/.test(job.session)) throw denied();
     return { session: job.session, node: job.node, run: user.run?.run ?? null };
   }
-  if (user.run || user.appId) throw denied();
+  // 앱의 서버와 화면, OAuth로 붙은 바깥 AI에는 자기 실행이 없다. 앱의 토큰은 그 앱으로 연 세션의 AI가 부른 것만 받는다.
+  if (user.run || user.appServer || user.oauthClientId || (user.appId && ctx?.source !== "mcp")) throw denied();
   const sid = ctx?.session ?? "";
   const seat = await ownSession(sid, user, d);
   if (!seat || await d.foreign(sid, ctx)) throw denied();
   return seat;
 }
 
-/** 이 사람이 주인이고 아직 도는 세션인가. 아니면 null. */
+/** 이 사람이 주인이고 아직 도는 세션인가. 앱의 토큰이면 그 앱으로 연 세션이어야 한다. 아니면 null. */
 async function ownSession(sid: string, user: LivelyUser, d: SeatDeps): Promise<ResourceSeat | null> {
   const me = user.userId || user.email;
   if (!me || !/^box-[a-zA-Z0-9_-]{1,60}$/.test(sid)) return null;
   const row = await d.session(sid);
+  if (user.appId && row?.app_id !== user.appId) return null;
   if (!row) return await d.managed(sid) === me ? { session: sid, node: null, run: null } : null;
   if (row.owner !== me || row.exited_at || row.superseded_by) return null;
   // 로그인 창과 수집 실행은 서버가 크기를 정해 한 번 쓰고 끝낸다.
@@ -135,7 +138,7 @@ export function assertRequest(q: Request): void {
 export type ResourcePlace = { place: { kind: "central" } | { kind: "node"; id: string }; cpus: number; memMb: number };
 /** 실행 중에 바꿀 수 없는 요청을 잇는 길(#6706). 연결되기 전에는 사유만 알린다. */
 export interface ResourceHandoff {
-  respec(seat: ResourceSeat, user: LivelyUser, need: { cpus?: number; memMb?: number; reason: string }): Promise<{ status: string; expiresAt?: number }>;
+  respec(seat: ResourceSeat, user: LivelyUser, need: { cpus?: number; memMb?: number; reason: string; chosen?: true }): Promise<{ status: string; expiresAt?: number }>;
   places(seat: ResourceSeat, user: LivelyUser, need: { cpus?: number; memMb?: number }): Promise<ResourcePlace[]>;
 }
 let handoff: ResourceHandoff | null = null;
@@ -146,7 +149,7 @@ export async function withNextStep(r: ResourceReport, seat: ResourceSeat, user: 
   const need = { ...(q.cpus != null ? { cpus: q.cpus } : {}), ...(q.memMb != null ? { memMb: q.memMb } : {}) };
   if (!h || q.action !== "resize") return r;
   if (r.status === "restart-required") {
-    const plan = await h.respec(seat, user, { ...need, reason: String(r.reason ?? "restart-required") }).catch(() => null);
+    const plan = await h.respec(seat, user, { ...need, reason: String(r.reason ?? "restart-required"), ...(q.chosen ? { chosen: true as const } : {}) }).catch(() => null);
     if (plan?.status !== "reserved") return plan ? { ...r, handoff: plan.status } : r;
     return { ...r, appliesAt: "next-turn", handoff: "reserved", ...(plan.expiresAt ? { expiresAt: plan.expiresAt } : {}) };
   }
@@ -156,34 +159,37 @@ export async function withNextStep(r: ResourceReport, seat: ResourceSeat, user: 
 }
 
 /**
- * 1시간에 쓰는 컴퓨팅 크레딧(순수). 기본 사양이면 1이고, CPU와 메모리 중 더 크게 늘린 쪽의 배수다. 줄여도 1이다.
+ * 1시간에 쓰는 컴퓨팅 크레딧(순수). 기본 사양이면 1이고, 늘렸으면 CPU와 메모리 중 더 크게 늘린 쪽의 배수다. 늘리지 않고 작은 사양 안에서 돌면 small 이다.
  *  실제 차감은 계정 서버가 같은 식으로 한다(lvly-cloud sessionusage.ts creditRate). 기준(base)도 같은 브로커의 값이다. 바꿀 때는 함께 바꾼다.
  */
-export function creditRate(r: Record<string, unknown>): number {
+export function creditRate(r: Record<string, unknown>, small = 1): number {
   const base = (r.base ?? {}) as { cpus?: unknown; memMb?: unknown };
   const times = (a: unknown, b: unknown) => typeof a === "number" && typeof b === "number" && b > 0 && a > b ? a / b : 1;
-  return Math.round(Math.max(times(r.memMb, base.memMb), times(r.cpus, base.cpus)) * 100) / 100;
+  const grown = Math.max(times(r.memMb, base.memMb), times(r.cpus, base.cpus));
+  return grown > 1 ? Math.round(grown * 100) / 100 : (r.small as { now?: unknown } | undefined)?.now === true ? small : 1;
 }
 /** 크레딧을 쓰는 중앙 세션의 답에 차감 속도를 붙인다. 사양을 모르는 답에는 붙이지 않는다. */
-export function withCredit(r: ResourceReport, on: boolean): ResourceReport {
-  return on && typeof r.memMb === "number" && r.base ? { ...r, credit: { perHour: creditRate(r) } } : r;
+export function withCredit(r: ResourceReport, rate: SpecRate | null): ResourceReport {
+  return rate && typeof r.memMb === "number" && r.base ? { ...r, credit: { perHour: creditRate(r, rate.small) } } : r;
 }
 const priced = async (r: ResourceReport): Promise<ResourceReport> =>
-  withCredit(r, await import("./delivery/plan-gate.js").then((m) => m.usesSpecRate()).catch(() => false));
+  withCredit(r, await import("./delivery/plan-gate.js").then((m) => m.specRate()).catch(() => null));
 
 export const sessionResourceCapabilities: Capability[] = [{
   name: "session_resources", title: "현재 실행의 자원 조회와 조절",
   description: "지금 이 실행의 CPU와 메모리를 조회하고 바꾼다. 큰 빌드·시험·데이터 처리를 시작하기 직전이나, 메모리가 모자라 프로세스가 종료됐을 때(코드 137, oomKills 증가. lastKilled에 무엇이 끝났는지 있다) 쓴다.\n"
-    + "순서: ① inspect로 지금 쓰는 양(usedMb), 상한(cpus·memMb), 예약(requestMb), 지금 받을 수 있는 최대치(available)를 본다. ② 모자라면 직전 응답의 version과 목표값으로 resize한다. ③ 일이 끝나면 release로 돌려준다. "
+    + "순서: ① inspect로 지금 쓰는 양(usedMb, 파일 캐시를 빼면 heldMb), 상한(cpus·memMb), 예약(requestMb), 지금 받을 수 있는 최대치(available)를 본다. ② 모자라면 직전 응답의 version과 목표값으로 resize한다. ③ 일이 끝나면 release로 돌려준다. "
     + "같은 프로세스에 바로 적용되며 세션을 다시 띄우지 않는다. 세션이 다시 뜨거나, 중앙에서 늘려 놓고 한 시간 쓰지 않으면 기본 사양으로 돌아가므로, 무거운 일을 시작할 때마다 다시 조회한다.\n"
     + "applied=적용함. stale=그사이 바뀌었으니 다시 조회한다. limit=허용된 최대치(ceiling)를 넘음. capacity=지금 여유가 없음. alternatives가 있으면 그 자리로 옮기면 받을 수 있다. "
     + "restart-required=실행 중에는 못 바꿈. 상한은 그대로다. appliesAt이 next-turn이면 이번 턴이 끝난 뒤 새 사양으로 이어진다. releasing=CPU는 돌려줬고, 메모리는 아직 많이 쓰는 중이라 그대로 두었다. appliesAt이 when-free면 사용이 줄 때 자동으로 돌려주고, null이면 다 쓴 뒤 다시 release한다. "
     + "reconcile-required나 통신 오류면 같은 변경을 반복하지 말고 먼저 조회한다.\n"
     + "enforced가 false면 걸린 상한이 없는 실행이다. host에 남은 양을 이미 쓸 수 있으니 늘릴 필요가 없다. "
     + "credit이 있으면 라이블리 서버의 실행이다. 늘린 만큼 컴퓨팅 크레딧이 빨리 줄어든다(credit.perHour가 1시간에 쓰는 크레딧, 기본 사양은 1). 필요한 만큼만 늘리고 일이 끝나면 바로 release한다. "
+    + "small이 있으면 작은 사양으로 시작한 실행이다. heldMb가 small.memMb 안이면 크레딧을 덜 쓴다. 더 필요하면 상한(memMb)까지 그대로 쓰면 되고, 그만큼은 resize로 미리 늘리지 않는다. "
     + "늘린 뒤에도 프로그램에 보이는 총 메모리는 visibleMemMb 그대로다. 총량으로 크기를 정하는 프로그램에는 직접 알려 준다(예: NODE_OPTIONS=--max-old-space-size=4096).",
   // 읽기전용은 지식·프로젝트에 적지 않는다는 뜻이다. 자기 실행의 상한은 거기에 들지 않으므로 읽기전용 세션도 쓴다.
-  scope: "memory", mutates: false, input, expose: { mcp: true, rest: false },
+  // 같은 까닭으로 맥락 권한도 묻지 않는다. 그 권한이 없는 앱과 구성원의 실행도 쓰고, 누구의 실행인지는 resourceSeat이 가린다.
+  scope: null, mutates: false, input, expose: { mcp: true, rest: false },
   handler: async (q: Request, user: LivelyUser, ctx?: CapabilityCtx) => apply(q, await resourceSeat(user, ctx), user),
 }, {
   name: "session_resources_of", title: "내 세션의 자원 조회와 조절(화면)",
@@ -197,8 +203,11 @@ export const sessionResourceCapabilities: Capability[] = [{
       return { ...parsed.data, session_id: String(req.params?.id ?? "") };
     } },
   ] },
-  handler: async ({ session_id, ...q }: Request & { session_id: string }, user: LivelyUser, ctx?: CapabilityCtx) => apply(q, await chosenSeat(session_id, user, ctx), user),
+  handler: async ({ session_id, ...q }: Request & { session_id: string }, user: LivelyUser, ctx?: CapabilityCtx) => apply({ ...q, chosen: true }, await chosenSeat(session_id, user, ctx), user),
 }];
+
+/** 그 자리의 지금 사양. 누가 묻는지는 부르는 쪽(#6706 이동)이 이미 보았다. */
+export const inspectSeat = (seat: ResourceSeat, user: LivelyUser): Promise<ResourceReport> => apply({ action: "inspect" }, seat, user);
 
 async function apply(q: Request, seat: ResourceSeat, user: LivelyUser): Promise<ResourceReport> {
   assertRequest(q);

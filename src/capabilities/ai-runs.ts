@@ -31,7 +31,7 @@ const aiRunInput = {
   prompt: z.string().min(1).max(PROMPT_MAX).describe("AI 에게 줄 지시(전문). 단발이면 LLM 한 번, 에이전트 작업이면 하네스(claude -p)의 첫 말"),
   system: z.string().max(20_000).optional().describe("시스템 지시(선택)"),
   schema: z.record(z.unknown()).optional().describe("결과 JSON Schema(선택) — 주면 게이트웨이가 형식 지시를 붙이고 답을 검사한다. 어긋나면 «형식에 맞게 다시» 1회, 그래도 어긋나면 원문을 붙여 실패. 맞으면 result.json"),
-  job: z.string().regex(JOB_NAME_RE).optional().describe("작업 이름(매니페스트 ai.jobs 에 선언한 것) — 작업별 실행 계정을 쓴다. 생략하면 앱별 > 워크스페이스 기본값. 그 작업이 ai.instructions 를 선언했으면 부른 사람(앱 주소 · 앱 서버면 그 주소)의 판에서 지시 파일을 접수 때 읽어 시스템 지시로 싣는다 — 에이전트 작업은 그때 작업 폴더의 CLAUDE.md · .claude/(skills · agents · commands · settings)를 읽지 않는다. 그 작업이 ai.mcp_only 에 있으면 에이전트 작업은 하네스 내장 도구(셸 · 파일 · 웹)를 끄고 라이블리 MCP 도구만 쓴다 — job 을 생략하거나 목록에 없는 작업이면 내장 도구가 열린다. 그 작업이 ai.tools 에 도구 목록을 두었으면 에이전트 작업의 라이블리 토큰은 그 목록 안의 도구만 쓴다(앱 동의와 둘 다) — job 을 생략하거나 목록을 두지 않은 작업이면 앱 동의 전체다"),
+  job: z.string().regex(JOB_NAME_RE).optional().describe("작업 이름(매니페스트 ai.jobs 에 선언한 것) — 작업별로 지정해 둔 실행 계정을 쓴다. 생략하면 앱별 > 워크스페이스 기본값, 그것도 없으면 요청한 사람의 계정부터 차례대로. 그 작업이 ai.instructions 를 선언했으면 부른 사람(앱 주소 · 앱 서버면 그 주소)의 판에서 지시 파일을 접수 때 읽어 시스템 지시로 싣는다 — 에이전트 작업은 그때 작업 폴더의 CLAUDE.md · .claude/(skills · agents · commands · settings)를 읽지 않는다. 그 작업이 ai.mcp_only 에 있으면 에이전트 작업은 하네스 내장 도구(셸 · 파일 · 웹)를 끄고 라이블리 MCP 도구만 쓴다 — job 을 생략하거나 목록에 없는 작업이면 내장 도구가 열린다. 그 작업이 ai.tools 에 도구 목록을 두었으면 에이전트 작업의 라이블리 토큰은 그 목록 안의 도구만 쓴다(앱 동의와 둘 다) — job 을 생략하거나 목록을 두지 않은 작업이면 앱 동의 전체다"),
   model: z.string().regex(MODEL_RE).optional().describe("모델(선택). 단발은 워크스페이스 기본 모델, 에이전트 작업은 하네스 기본"),
   effort: z.enum(EFFORT_LEVELS).optional().describe(
     "하네스 생각 깊이(선택 · claude -p --effort) — 작업 컨테이너에서 도는 실행(에이전트 작업 · 구독으로 도는 단발)만 받는다. 단발 + 워크스페이스 API 키(LLM 프록시)에 주면 400. 생략하면 하네스 기본. " +
@@ -59,7 +59,7 @@ const appAiRun: Capability = {
   name: "app_ai_run",
   title: "앱 AI 실행",
   description:
-    "앱의 AI 작업 입구 하나(/_lively/ai/runs). 프롬프트(+결과 스키마 · 파일 · 작업 이름)를 보내면 게이트웨이가 실행 계정(작업별 > 앱별 > 워크스페이스 기본값 — API 키 또는 본인 구독)과 자리를 고른다: " +
+    "앱의 AI 작업 입구 하나(/_lively/ai/runs). 프롬프트(+결과 스키마 · 파일 · 작업 이름)를 보내면 게이트웨이가 실행 계정(작업별 > 앱별 > 워크스페이스 기본값으로 지정해 둔 것 · 없으면 요청한 사람의 계정 > 워크스페이스 계정 > API 키)과 자리를 고른다: " +
     "단발+API 키는 LLM 프록시(몇 초), 그 밖은 작업 컨테이너. effort(low · medium · high · xhigh · max)는 작업 컨테이너 실행의 하네스 생각 깊이(claude -p --effort) — 프록시 실행에 주면 400. " +
     "{id,status,result} — 끝나면 result.text(스키마면 result.json). 구독은 그 사람 본인(그 세션의 AI 포함)과 그 사람 세션에 초대받은 사람이 그 세션에서 보낸 요청만. " +
     "앱 서버가 보낸 요청은 물은 사람이 그 구독의 주인 본인일 때만(사람 신원 · 앱 폴더에서만 · 작업 AI 의 토큰은 그 사람 ∩ 앱 동의 · 응답 app_server_own · 세션을 밝힌 위탁 · 상시 세션이나 작업 AI 가 부른 도구에서 온 신원은 거절) — 그 밖의 앱 서버는 API 키 · 자동화(슬랙 다리 run_as · 앱 정기 작업)는 공용 시트나 API 키. " +
@@ -137,8 +137,8 @@ async function accountSnapshot(): Promise<Record<string, unknown>> {
     const state = seatState(seat, f);
     return { member, on: state === "on", state, admin_approved: seat.admin ?? null, member_consented: seat.member ?? null };
   }));
-  //  공용 구독(#6667)의 이름에는 계정이 적혀 있을 수 있다 — 여기는 구성원 누구나 보는 자리라 뺀다(관리자는 shared_subscriptions 로 본다).
-  const { shared_subscriptions: _shared, ...shown } = settings;
+  //  예전 공용 구독의 이름에는 계정이 적혀 있을 수 있다 — 여기는 구성원 누구나 보는 자리라 뺀다(지금은 워크스페이스 계정이 대신한다 — ai_accounts).
+  const { shared_subscriptions: _shared, shared_moved_at: _moved, ...shown } = settings;
   return { settings: shown, api_key_registered: !!key, effective_default: settings.default ?? (key ? { kind: "api_key" } : null), seats };
 }
 

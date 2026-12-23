@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// #5965 처음 설정 1단계(AI 계정) — 실제 브라우저에서 눌러 본다(web/v2/connect-hub.ts 의 onboarding 모드 · 줄은 web/v2/onboarding-ai.ts ·
+// #5965 처음 설정 1단계(AI 계정) — 실제 브라우저에서 눌러 본다(apps/builtin/connect/ui/app.ts 의 onboarding 모드 · 줄은 web/v2/onboarding-ai.ts ·
 //  로그인 칸은 web/ai-login-panel.ts 의 guide). 2026-12-09 원준:
 //   «[연결]을 누르면 줄글 말고 번호 붙은 안내 · 코드 넣는 칸과 [붙여넣기]는 그 자리에» · «자리에 없을 때 승인 칸은 이 단계에서 뺀다» ·
 //   «AI 하나 연결되면 잠깐 연결됨을 보이고 다음 단계로».
@@ -21,6 +21,7 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { buildSync } from "esbuild";
+import { CONNECT_CSS, livelyNames } from "./app-ui-load.mjs";
 import { dumpDom, findChrome, readOut } from "./headless-chrome.mjs";
 
 let pass = 0, fail = 0;
@@ -31,10 +32,10 @@ const t = (name, fn) => {
 const ROOT = process.env.SRC_ROOT || path.resolve(import.meta.dirname, "..");
 const chrome = findChrome();
 if (!chrome) { console.log("skip  크롬을 못 찾아 건너뜁니다(CHROME_BIN 으로 지정) — 처음 설정 AI 단계 안내 런타임 검증 미실행"); process.exit(0); }
-const CSS = ["01-base.css", "03-components.css", "06-learn.css", "41-onboarding.css", "57-connect-hub.css"].map((f) => path.join(ROOT, "public/styles", f)).filter(existsSync);
+const CSS = ["01-base.css", "03-components.css", "06-learn.css", "41-onboarding.css", CONNECT_CSS].map((f) => path.join(ROOT, "public/styles", f)).filter(existsSync);
 const bundle = buildSync({
-  stdin: { contents: "import * as H from './web/v2/connect-hub.ts'; export const renderConnectHub = H.renderConnectHub, resetHubRun = H.resetHubRun; export { state } from './web/core.ts';", resolveDir: ROOT, loader: "ts" },
-  bundle: true, format: "iife", globalName: "HUB", write: false, platform: "browser", target: "es2020", logLevel: "silent",
+  stdin: { contents: "import * as H from './apps/builtin/connect/ui/app.ts'; export const renderConnectHub = H.renderConnectHub, resetHubRun = H.resetHubRun; export { state } from './web/core.ts';", resolveDir: ROOT, loader: "ts" },
+  bundle: true, format: "iife", globalName: "HUB", alias: livelyNames(ROOT), write: false, platform: "browser", target: "es2020", logLevel: "silent",
 }).outputFiles[0].text;
 
 async function PAGE_MAIN() {
@@ -241,7 +242,7 @@ t("A1 ★ 로그인 끝 → ✓ 연결됨 · 승인 칸 없음 · 자동 정리 
   assert.equal(a.guide, false, "연결됐는데 안내가 남았다");
   assert.equal(a.hl, false, "★ 승인 칸(.ob-ai-hl)을 그렸다");
   assert.doesNotMatch(a.text, /자리에 없을 때|승인하기|토큰을 직접/, `★ 자리에 없을 때 승인 안내가 남았다: ${a.text}`);
-  //  자동 정리 자격 현황은 2단계 외부 앱 화면(connect-hub)이 «자료 정리 승인» 줄을 세울지 정하려고 읽는다 — 1단계 AI 줄은 그 칸을 그리지 않는다(hl).
+  //  자동 정리 자격 현황은 2단계 외부 앱 화면(apps/builtin/connect/ui/app.ts)이 «자료 정리 승인» 줄을 세울지 정하려고 읽는다 — 1단계 AI 줄은 그 칸을 그리지 않는다(hl).
   assert.equal(a.just, true, "막 연결한 줄을 표시하지 않았다");
   assert.equal(a.stage, "ai", "★ «연결됨» 을 보이기도 전에 넘어갔다");
 });

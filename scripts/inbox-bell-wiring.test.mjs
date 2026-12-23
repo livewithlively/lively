@@ -52,9 +52,8 @@ ok(/anchoredPopover\(/.test(BELL) && !/overlayBox|confirmDialog/.test(BELL), "�
 
 // ③ 폰 아래 탭
 ok(!/inboxCount/.test(MOBILE) && !/k === 'inbox'/.test(MOBILE), "③a 폰 탭 바에 확인할 것 배지·특례가 없다");
-//  #6578 — 페이지로 가는 문은 종 하나로 두려 했으나 폰 세션 화면은 맨 윗줄(종)을 걷는다(50-mobile.css .sc-wrap). 그 화면에서도
-//   닿는 문(곁칸 독 → 앱 찾기 → [나] 판)이라 이 줄은 남긴다. 세션 화면에 종이 서게 되면 그때 뺀다(아래 ⑥g 가 그 전제를 잰다).
-ok(/href: '#\/inbox'/.test(MOBILE), "③b [나] 판에 「확인할 것」 한 줄이 있다(폰 세션 화면엔 종이 없다)");
+//  #6761 — 내 얼굴 메뉴에는 나에 관한 것만 둔다(원준 2026-12-23 «확인할 것 저것도 [홈에] 있지?»). 폰에서 「확인할 것」 의 문은 홈 머리줄의 종 하나다(위 ②c · ②g).
+ok(!/#\/inbox/.test(MOBILE.slice(MOBILE.indexOf('function meMenu'), MOBILE.indexOf('function toggleMe'))) && /function meMenu/.test(MOBILE), "③b 내 얼굴 메뉴에 「확인할 것」 을 다시 늘어놓지 않는다(문은 홈의 종)");
 
 // ④ 알림에 내용이 실린다
 ok(/function leadOf\(/.test(NOTI) && /personFace\(/.test(NOTI) && /class: 'v2-noti-mark liv'/.test(NOTI), "④a 행의 앞자리 — 사람 얼굴·리브 L");
@@ -66,7 +65,7 @@ ok(/dir: st\.dir/.test(ROUTES), "④e 중앙 보고 경로는 작업 폴더를 �
 // ⑥ #6578 「확인할 것」은 앱이 아니다
 const SURF = read("web/v2/shell-surfaces.ts");
 const SEED = read("src/apps/seed.ts");
-const DOCS = read("web/docs-content.ts");
+const DOCS = read("apps/builtin/learn/ui/docs-content.ts");
 const MOBILE_CSS = read("public/styles/50-mobile.css");
 ok(/^\s*inbox:\s*\{\s*kind:\s*"os",\s*why:\s*"[^"]+"/m.test(SURF), "⑥a 화면 대장에서 inbox 는 OS 표면이고 앱이 아닌 이유를 적었다");
 ok(!existsSync(join(root, "apps/builtin/inbox")), "⑥b 기본 앱 패키지(apps/builtin/inbox)가 없다 — 시더가 다시 심지 않는다");

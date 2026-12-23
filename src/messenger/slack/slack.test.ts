@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { bodyText, messageArgs, readPress } from "./blocks.js";
-import { firmPart, fromSlackText, mentionedIds, quiet, solidBold } from "./text.js";
+import { firmPart, fromSlackText, mentionedIds, mentionedNames, nameMentions, quiet, solidBold } from "./text.js";
 import { conversationVerdict, slackSignal } from "./receive.js";
 import type { BridgeRow } from "../../org/bridge/plan.js";
 import type { SocketEnvelope } from "../../org/bridge/slack/plan.js";
@@ -24,6 +24,15 @@ test("슬랙 글 → 표준 글", () => {
   assert.equal(f("<https://a.b/c|문서> · <https://a.b/d> · <#C1|공지> · <!channel>"), "[문서](https://a.b/c) · https://a.b/d · #공지 · @channel");
   assert.equal(f("a &lt;b&gt; &amp; c"), "a <b> & c");
   assert.deepEqual(mentionedIds("<@U1> <@U2|두리> <@U1>"), ["U1", "U2"]);
+});
+
+test("모은 글의 멘션 → 이름 — 다른 표기는 그대로 두고, 모르는 사람은 모른다고 적는다", () => {
+  const names = new Map([["U2", "유두리"]]), read = (s: string): string => nameMentions(s, mentionedNames(s, names));
+  assert.equal(read("<@U2> 님, <@U2|옛 이름> 님 <https://a.b|문서> &lt;b&gt; <#C1|공지>"), "@유두리 님, @유두리 님 <https://a.b|문서> &lt;b&gt; <#C1|공지>");
+  assert.equal(read("<@U9|글에 적힌 이름> <@U8> <@U7|> <@U9>"), "@글에 적힌 이름 @멘션된 사람(이름 모름 · U8) @멘션된 사람(이름 모름 · U7) @글에 적힌 이름");
+  assert.deepEqual(mentionedNames("<@U2> <@U9|적힌 이름> <@U8> <@U7|> <@U9>", names), { U2: "유두리", U9: "적힌 이름", U8: null, U7: null });
+  assert.deepEqual(mentionedNames("<@U2> <@U9|적힌 이름>", new Map()), { U2: null, U9: "적힌 이름" });
+  assert.deepEqual(mentionedNames("부른 사람 없음 <!channel>", names), {});
 });
 
 test("답 글은 채널 전체도 사람도 부르지 않는다", () => {

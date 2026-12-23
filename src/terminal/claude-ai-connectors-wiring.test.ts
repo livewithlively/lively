@@ -22,12 +22,12 @@ test("W1 판 — createSession 이 판정(claude·codex 한 벌)을 내고 그 �
   const fn = slice(src("terminal/sessions.ts"), "export async function createSession(", "\ninterface OwnerMeta");
   //  #6302 — claude 전용 이름(claudeAiConnectorsBlocked)이면 codex 판엔 언제나 «안 막음» 이 실린다(ChatGPT 앱이 그대로 뜬다).
   const verdict = fn.indexOf("const blockMemberAiConnectors = await memberAiConnectorsBlocked(harness.key);");
-  const use = fn.indexOf("harnessSettingsArgv(harness.key, { theme: input.theme, managed: !!input.managed, platform: process.platform, blockMemberAiConnectors })");
+  const use = fn.indexOf("harnessSettingsArgv(harness.key, { theme: input.theme, managed: !!input.managed, platform: process.platform, blockMemberAiConnectors, accepted: !!input.trackEffects && !!input.autoApprove })");
   assert.ok(verdict > 0, "판정 줄이 없다(또는 claude 전용 판정을 쓴다)");
   assert.ok(use > verdict, "판정 값을 하네스 설정 인자 조립에 싣지 않는다");
   assert.match(src("terminal/sessions.ts"), /import \{ memberAiConnectorsBlocked \} from "\.\/claude-ai-connectors-policy\.js";/);
   //  새 판 · 이어 열기 · 복제가 모두 같은 cmd 를 지난다 — 설정 인자는 이어 열기·복제 인자 뒤에 붙는다(그 뒤라야 서브커맨드가 받는다).
-  const resumeAt = fn.indexOf("cmd.push(...harness.forkArgv(input.fork));");
+  const resumeAt = fn.indexOf("cmd.push(...harness.forkArgv(input.fork), ...(harness.hereArgv ?? []));");
   assert.ok(resumeAt > 0 && use > resumeAt, "이어 열기·복제 인자보다 앞에 붙는다");
 });
 

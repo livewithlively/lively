@@ -7,12 +7,14 @@ import type express from "express";
 import type { ZodTypeAny } from "zod";
 import type { Capability, CapabilityCtx, RestMount } from "./types.js";
 import type { LivelyUser } from "../context.js";
+import { permits } from "../auth/permissions.js";
 import { HttpError } from "./rest-util.js";
-import { RECORD_MCP_TOOL_NAMES, RECORD_TOOL_SPECS, type RecordToolSpec } from "./record-spec.js";
+import { addRecordSpecs, RECORD_MCP_TOOL_NAMES, RECORD_TOOL_SPECS, type RecordToolSpec } from "./record-spec.js";
 import { addToolGate } from "../mcp/mcp-surface.js";
 import { recordCtxOf } from "./record-identity.js";
 import { call, allowInputs } from "../v6/record/index.js";
-import { agentRecordEnabled, agileEnabled, isAgileTool } from "../v6/record/enabled.js";
+import { addRecordTables, def, type Def } from "../v6/record/service.js";
+import { agentRecordEnabled } from "../v6/record/enabled.js";
 
 type Kind = "number" | "boolean" | "string" | "array" | "object";
 /** zod 타입 → REST 가 글자로 받은 값을 무엇으로 읽을지(선택 · 설명 래핑은 벗긴다). */
@@ -93,11 +95,13 @@ function capOf(spec: RecordToolSpec): Capability {
     handler: Object.keys(spec.input).length
       ? async (input: Record<string, unknown>, user: LivelyUser, ctx?: CapabilityCtx) => {
         await requireAgentRecord();
-        return call(
+        const out = await call(
           spec.tool,
           await recordCtxOf(user, ctx, { askedAgent: input?.agent, withSessionReads: spec.tool === "decision_record" && input?.state === "final" }),
           input ?? {},
         );
+        //  맡은 업무의 이름에는 채널 이름이 들어 있다 — 그 업무의 목록을 볼 수 없는 사람(게스트)에게는 싣지 않는다(#6744).
+        return spec.tool === "agent_overview" && !permits(user, "memory", { perm: "pipeline", level: "read" }) ? { ...(out as object), duties: [] } : out;
       }
       //  입력이 없는 도구(agent_list) — 입력을 읽지 않는 핸들러를 따로 둔다(빈 스키마의 도구가 입력을 쓰면 mcp-input-schema.test 의 R1 이 «전 필드가 버려진다» 로 읽는다).
       : async (_input: Record<string, unknown>, user: LivelyUser, ctx?: CapabilityCtx) => { await requireAgentRecord(); return call(spec.tool, await recordCtxOf(user, ctx), {}); },
@@ -108,6 +112,16 @@ export const recordCapabilities: Capability[] = RECORD_TOOL_SPECS.map(capOf);
 
 //  세션에 싣는 기록 도구는 에이전트 기록이 켜진 워크스페이스에만 있다 — 세션의 도구 목록과 보여 주는 목록(관리 화면의 도구 · 자동 승인)이 이 묶음을 읽는다(mcp/mcp-surface).
 //   등록부가 뜨면(= 도구 후보가 생기면) 이 모듈도 떠 있으므로, 후보가 있는 곳에는 늘 이 묶음이 걸려 있다.
-addToolGate(RECORD_MCP_TOOL_NAMES.filter((n) => !isAgileTool(n)), agentRecordEnabled);
-//  계획 · 스크럼 · 회고의 도구는 「애자일」 앱을 쓰는 워크스페이스에만 싣는다 — 그 앱이 없는 곳에서는 적어도 볼 화면이 없다. 주소(REST)는 종전대로 에이전트 스위치를 따른다.
-addToolGate(RECORD_MCP_TOOL_NAMES.filter(isAgileTool), agileEnabled);
+addToolGate([...RECORD_MCP_TOOL_NAMES], agentRecordEnabled);
+
+/**
+ * 앱이 제 도구를 기록 도구로 얹는다(#6760) — 정의 · 구현 · 표. 얹은 도구는 기록 도구와 똑같이 돈다: 호출 하나가 트랜잭션 하나, 재시도 열쇠, 멈춘 에이전트의 거절,
+ *  모르는 입력의 거절. 돌려준 능력은 앱의 tools 에 싣는다. 세션에는 에이전트 기록이 켜져 있고 앱의 toolsOn 도 참일 때 보인다. 주소(REST)는 에이전트 기록의 스위치를 따른다.
+ */
+export function addRecordTools(app: { specs: readonly RecordToolSpec[]; tables: readonly string[]; register(def: Def): void }): Capability[] {
+  addRecordSpecs(app.specs);
+  addToolGate(app.specs.filter((x) => x.face === "mcp").map((x) => x.name), agentRecordEnabled);
+  addRecordTables(app.tables);
+  app.register(def);
+  return app.specs.map(capOf);
+}

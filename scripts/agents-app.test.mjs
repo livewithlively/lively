@@ -1,14 +1,15 @@
-// 「에이전트」 앱(#5827) — 화면이 보여 주는 수와 한 줄 글(web/lib/agents-model.ts)을 값으로, 셸 배선을 소스로 잰다.
+// 「에이전트」 앱(#5827) — 화면이 보여 주는 수와 한 줄 글(apps/builtin/agent-record/ui/model.ts)을 값으로, 셸 배선을 소스로 잰다.
 //  실행: npm run build:web && node scripts/agents-app.test.mjs
 //
 //  V: 사양 엣지 표 한 행 = 단언 하나 이상(행 이름이 단언 이름 앞에 붙는다). 표는 이 머리말 아래 절마다 적는다.
-//  W: 배선 — 시험이 빌드 산출물의 그 모듈을 실제로 불렀나 · 화면이 이 셈을 모듈에서 가져다 쓰나(화면에 사본이 없나).
+//  W: 배선 — 시험이 그 모듈을 실제로 불렀나 · 화면이 이 셈을 모듈에서 가져다 쓰나(화면에 사본이 없나).
 //  S: 셸 배선 — 앱 표 · 빌트인 패키지 · 렌더러 목록 · 셸 대장 · 라우터 · 사이드바 · 아이콘 · CSS 링크 · 화면이 부르는 주소가 서버 정의에 있나.
 //  ⚠ 단언을 하나씩 끝까지 센다(첫 실패에서 멈추지 않는다). 변이(구현을 일부러 망가뜨린 판)로 빨간불을 먼저 봤다 — 행마다 그 변이에서 실패하는 단언이 있다.
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { inspect, isDeepStrictEqual } from "node:util";
+import { loadAppModule } from "./app-ui-load.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const read = (p) => { try { return readFileSync(join(root, p), "utf8"); } catch { return ""; } };
@@ -24,16 +25,15 @@ const at = (value) => ({ at: "2027-01-01", value });
 
 // ───────────────────────── W. 배선 ─────────────────────────
 let M = null, loadErr = "";
-try { M = await import(pathToFileURL(join(root, "public/app/lib/agents-model.js")).href); } catch (e) { loadErr = String(e && e.message); }
-ok(!!M, "W0 셈이 잎 모듈(lib/agents-model.ts)에 있고 빌드 산출물로 불린다", loadErr);
-const SRC = read("web/lib/agents-model.ts"), UI = code(read("web/v2/agents.ts") + read("web/v2/agents-hands.ts"));
+try { M = await loadAppModule("apps/builtin/agent-record/ui/model.ts"); } catch (e) { loadErr = String(e && e.message); }
+ok(!!M, "W0 셈이 화면 없이 불리는 모듈(model.ts)에 있다", loadErr);
+const SRC = read("apps/builtin/agent-record/ui/model.ts"), UI = code(read("apps/builtin/agent-record/ui/app.ts") + read("apps/builtin/agent-record/ui/hands.ts"));
 if (M) {
-  //  소스가 내보내는 이름이 빌드 산출물에 전부 있다 — 빌드가 소스보다 낡았으면(새 이름이 빠지면) 여기서 빨간불.
   const exported = [...SRC.matchAll(/^export (?:async )?(?:function|const) ([A-Za-z_0-9]+)/gm)].map((m) => m[1]);
-  ok(exported.length >= 25 && exported.every((n) => n in M), "W0 소스가 내보내는 이름이 빌드 산출물에 전부 있다(낡은 빌드가 아니다)", exported.filter((n) => !(n in M)));
+  ok(exported.length >= 25 && exported.every((n) => n in M), "W0 소스가 내보내는 이름이 부른 모듈에 전부 있다", exported.filter((n) => !(n in M)));
   //  화면은 이 셈을 모듈에서 가져다 쓴다 — 화면 파일에 같은 이름의 사본을 두지 않는다(두면 시험은 모듈을 재고 화면은 사본을 쓴다).
   const used = ["attainment", "measureCaption", "rowOutcome", "decisionTone", "leadPrediction", "beliefRows", "changeTitle", "turnLabel", "mineFor", "primaryOf", "guardsOf", "changeDays", "sparkPath", "outcomeText", "predictionText", "guardrailOk", "defChangeAt"];
-  const imp = (UI.match(/import \{([\s\S]*?)\} from '\.\.\/lib\/agents-model\.js'/) || [, ""])[1];
+  const imp = (UI.match(/import \{([\s\S]*?)\} from '\.\/model\.js'/) || [, ""])[1];
   ok(used.every((n) => new RegExp(`\\b${n}\\b`).test(imp)), "W0 화면이 셈을 모듈에서 가져온다", used.filter((n) => !new RegExp(`\\b${n}\\b`).test(imp)));
   ok(!used.some((n) => new RegExp(`(?:function|const|let) ${n}\\b`).test(UI)), "W0 화면에 같은 이름의 사본이 없다", used.filter((n) => new RegExp(`(?:function|const|let) ${n}\\b`).test(UI)));
 }
@@ -246,12 +246,11 @@ if (M) {
   ok(/agents: \{ kind: "app", appId: "agent-record"/.test(code(read("web/v2/shell-surfaces.ts"))), "S4 셸 대장 — #/agents 는 앱 agent-record 의 화면");
   const MAIN = code(read("web/v2/main.ts"));
   const branch = (MAIN.match(/else if \(page === 'agents'\) \{[\s\S]*?\n {4}\} else if/) || [""])[0];
-  ok(/ensureSingletonAppInstance\('agent-record'/.test(branch) && /await renderAgentsApp\(tab\.center, segs, params\)/.test(branch) && /markActive\('agents'\)/.test(branch), "S5 라우터 — #/agents 갈래가 인스턴스를 확보하고 화면을 그린다", branch.slice(0, 80));
+  ok(/ensureSingletonAppInstance\('agent-record'/.test(branch) && /openAppScreen\(tab\.center, 'agent-record', shellFor\(tab\)/.test(branch) && /markActive\('agents'\)/.test(branch), "S5 라우터 — #/agents 갈래가 인스턴스를 확보하고 화면을 그린다", branch.slice(0, 80));
   ok(/'agent-record': '#\/agents'/.test(MAIN), "S5 앱 인스턴스의 정본 주소가 #/agents");
   ok(/s0 === 'agents'/.test(code(read("web/lib/side-owner.ts"))), "S6 사이드바의 주인 판정이 #/agents 를 안다");
-  const HTML = read("public/index.html");
-  ok(HTML.indexOf("styles/40-agents.css") > HTML.indexOf("styles/39-ds3.css") && HTML.indexOf("styles/39-ds3.css") > 0, "S7 스타일이 3판 토큰(39-ds3.css) 뒤에 걸린다");
-  const CSS = read("public/styles/40-agents.css");
+  ok(/leaveAppScreen\(tab\.center, page === 'agents' \? 'agent-record' : page === 'welcome' \? 'connect' : page\)/.test(MAIN), "S7 같은 앱 안의 이동에서는 화면을 치우지 않는다(주소의 이름과 앱 id 가 다르다)");
+  const CSS = read("apps/builtin/agent-record/ui/agents.css");
   ok(CSS.length > 2000 && !/#[0-9a-fA-F]{6}\b/.test(CSS.replace(/\/\*[\s\S]*?\*\//g, "")), "S7 화면 스타일은 색을 직접 적지 않고 토큰만 쓴다", (CSS.replace(/\/\*[\s\S]*?\*\//g, "").match(/#[0-9a-fA-F]{6}\b/g) || []).slice(0, 5));
 
   //  화면이 부르는 주소가 서버의 도구 정의(record-spec)에 같은 방법으로 있다 — 주소 이름을 한쪽만 바꾸면 여기서 빨간불.
@@ -310,13 +309,18 @@ if (M) {
       [false, false, false, false, false, false], "A5 정본 주소가 어느 셸 앱과도 다르거나 비슷하기만 하면 같은 문이 아니다 · 셸 앱이 없으면 아니다");
   }
   //  배선 — 화면이 이 판정을 실제로 쓴다(사본 없이). 판정을 재도 화면이 안 쓰면 꺼진 워크스페이스에 앱이 선다.
-  const APPS = code(read("web/v2/apps.ts")), RAIL = code(read("web/v2/rail.ts")), MAIN = code(read("web/v2/main.ts")), UI2 = code(read("web/v2/agents.ts")), STATE = code(read("web/lib/state.ts"));
+  const APPS = code(read("web/v2/apps.ts")), RAIL = code(read("web/v2/rail.ts")), MAIN = code(read("web/v2/main.ts")), UI2 = code(read("apps/builtin/agent-record/ui/app.ts")), STATE = code(read("web/lib/state.ts"));
   const row = (APPS.match(/\{ key: 'agents',[^\n]*\}/) || [""])[0];
   ok(/needs: 'agent_record'/.test(row), "A1 앱 표의 에이전트 줄이 스위치(agent_record)에 묶여 있다", row.slice(0, 160));
   //  #5918 — 암호 관리(vault)도 스위치에 묶였다(scripts/vault-switch.test.mjs). 그 밖의 줄은 종전 그대로다.
   ok(isDeepStrictEqual((APPS.match(/needs: '[a-z_]+'/g) || []), ["needs: 'agent_record'", "needs: 'agile'", "needs: 'vault'"]), "A6 스위치에 묶인 줄은 에이전트 · 애자일(#5975 — 제 스위치) · 암호 관리 셋이다(다른 줄은 종전 그대로)", (APPS.match(/needs: '[a-z_]+'/g) || []));
   ok(/export function appShown\(a: AppDef\): boolean \{ return appShownBy\(a, navOn, featureOn\); \}/.test(APPS) && /export function visibleApps\(\): AppDef\[\] \{ return APPS\.filter\(appShown\); \}/.test(APPS), "A1 앱 찾기 · 통합검색 · 최근 줄이 읽는 목록(visibleApps)이 이 판정을 쓴다");
-  ok(/!shadowedByNative\(a, natives\)/.test(APPS) && /const natives = APPS\.filter\(\(x\) => x\.kind === 'native'\)/.test(APPS) && !/x\.kind === 'native' && x\.key === a\.id/.test(APPS), "A4 앱 찾기의 깔린 앱 줄이 같은 문 판정을 쓴다(id 만 견주던 사본이 없다)");
+  ok(/!shadowedByNative\(a, APPS\)/.test(APPS) && !/x\.kind === 'native' && x\.key === a\.id/.test(APPS), "A4 앱 찾기의 깔린 앱 줄이 같은 문 판정을 쓴다(id 만 견주던 사본이 없다)");
+  {
+    const rows = [...APPS.matchAll(/\{ key: '([a-z0-9]+)',[^\n]*? route: '([a-z0-9]+)'/g)].map(([, key, route]) => ({ key, route }));
+    const twice = readdirSync(join(root, "apps/builtin")).map((d) => JSON.parse(read(`apps/builtin/${d}/lively-app.json`) || "{}")).filter((a) => a.system?.route?.startsWith("#/") && !a.system.route.includes("{") && !G.shadowedByNative(a, rows));
+    ok(rows.length > 10 && !twice.length, "A8 주소가 앱 표에 있는 기본 앱은 앱 찾기에 두 번 서지 않는다(액자로 그리는 줄도)", twice.map((a) => a.id));
+  }
   ok((RAIL.match(/appShown\(a\)/g) || []).length === 2 && !/!a\.hidden && \(!a\.tab \|\| navOn\(a\.tab\)\)/.test(RAIL) && !/!a\.hidden && !order\.includes\(a\.key\) && \(!a\.tab/.test(RAIL), "A1 레일의 최근 칸 · 고정 칸이 같은 판정을 쓴다(조건의 사본이 없다)", (RAIL.match(/appShown\(a\)/g) || []).length);
   ok(/return !!state\.me && \(state\.me as any\)\[name\] === true;/.test(STATE), "A1 화면의 스위치 읽기는 true 일 때만 참이다(값을 못 받으면 꺼짐)");
   const branch = (MAIN.match(/else if \(page === 'agents'\) \{[\s\S]*?\n {4}\} else if/) || [""])[0];

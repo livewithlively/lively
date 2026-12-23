@@ -68,11 +68,11 @@ function world(o: Partial<{
     recordOn: o.recordOn ?? false,
     agent: (o.agent ? { ...o.agent, external: o.agent.external ?? true } : null) as OnboardingAgent | null,
     tokens: o.tokens ?? true, apiKey: o.apiKey ?? true, switchFails: o.switchFails ?? false, defineStatus: o.defineStatus ?? "applied",
-    slack: o.slack ?? "ok" as "ok" | "not_in_channel" | "throw", claimLost: o.claimLost ?? false,
+    slack: o.slack ?? "ok" as "ok" | "not_in_channel" | "throw", claimLost: o.claimLost ?? false, dm: "ok" as "ok" | "unknown" | "throw",
     bridge: (o.otherBridge ? { id: TEAM_BRIDGE_ID, transport: "slack_socket", app_id: "policy", route: "/api/x", enabled: true, agent_only: false, bot_token_ref: { owner: "gateway", kind: "k", scope_key: "x" } } : null) as BridgeRow | null,
     routes: [] as AgentRoute[],
     channelPosts: [] as Array<{ channel: string; text: string; ts: string }>,
-    calls: { flag: 0, readState: 0, switch: 0, define: [] as Array<Record<string, unknown>>, open: [] as string[], ensure: 0, asked: [] as string[], save: [] as Array<Record<string, unknown>>, post: 0, find: 0, audit: [] as Array<Record<string, unknown>>, stateWrites: 0, log: 0 },
+    calls: { greet: [] as string[], flag: 0, readState: 0, switch: 0, define: [] as Array<Record<string, unknown>>, open: [] as string[], ensure: 0, asked: [] as string[], save: [] as Array<Record<string, unknown>>, post: 0, find: 0, audit: [] as Array<Record<string, unknown>>, stateWrites: 0, log: 0 },
     tick: (ms: number) => { now += ms; },
   };
   const d: TeamOnboardingDeps = {
@@ -125,6 +125,7 @@ function world(o: Partial<{
       return { ok: true, ts, error: null };
     },
     findGreeting: async (_t, channel) => { w.calls.find++; return w.channelPosts.find((p) => p.channel === channel)?.ts ?? null; },
+    greetInstaller: async (id) => { w.calls.greet.push(id); if (w.dm === "throw") throw new Error("channel_not_found"); return w.dm === "ok"; },
     cannotAnswer: async (key) => { w.calls.asked.push(key); return (w.apiKey ? null : "에이전트는 워크스페이스 API 키로 돕니다 — 지금은 등록된 키가 없어 답하지 못합니다"); },
     audit: async (before, after, actor, source) => { w.calls.audit.push({ before, after, actor, source }); },
     logCall: async () => { w.calls.log++; },
@@ -275,6 +276,58 @@ test("M2 같은 팀의 대화용 앱이 있으면 기존 봇 하나로 고른 �
   assert.deepEqual([r.bridge?.id, w.state.bridge_id, w.calls.save, w.calls.post], ["liv-t12345", "liv-t12345", [], 1]);
   await rejects(run(), 409);
   assert.equal(w.calls.post, 1);
+});
+
+// (#6584 · 원준 2026-12-22 «슬랙 앱 추가만 하는 걸로») 라이블리 슬랙 앱을 설치했으면 채널 없이 끝난다 — 인사는 설치한 사람의 DM 한 번.
+const NO_CHANNEL = { external_ack: true };
+test("M2b 채널 없이 부르면 채널에 올리지 않고 설치한 사람에게 DM 으로 인사하고 끝난다", async () => {
+  const { w, d, run } = withManagedSlack();
+  w.bridge = { ...relayBridge(), conversation: { enabled: true, colleagues: false, thread_replies: "requester" } } as BridgeRow;
+  d.saveBridge = async (raw) => {
+    w.calls.save.push(raw);
+    w.bridge = { ...w.bridge!, conversation: raw.conversation as BridgeRow["conversation"] };
+    return { row: w.bridge, created: false, warnings: [] };
+  };
+  const r = await run(ADMIN, NO_CHANNEL);
+  assert.ok(r.done, "★ M2b 앱 추가만으로 끝나지 않는다");
+  assert.equal(statuses(r.steps), "agent_record:done agent:done bridge:done greeting:done");
+  assert.deepEqual([w.calls.post, w.calls.greet, r.greeting, w.state.greeting], [0, ["liv-t12345"], null, null], "★ M2b 채널에 올렸거나 DM 을 보내지 않았다");
+  assert.ok(w.state.steps.greeting && w.state.done_at);
+  assert.deepEqual(w.calls.save.map((s) => (s.conversation as { colleagues?: boolean }).colleagues), [true], "M2b 동의 뒤 바깥 사람 요청을 켠다");
+  await rejects(run(ADMIN, NO_CHANNEL), 409, "already_done");
+  assert.equal(w.calls.greet.length, 1, "★ M2b 인사가 두 번 갔다");
+});
+test("M2c 리브가 아직 답할 수 없어도 · DM 을 못 보내도 앱 추가로 끝난다(인사가 온보딩을 막지 않는다)", async () => {
+  for (const dm of ["ok", "unknown", "throw"] as const) {
+    const { w, run } = withManagedSlack();
+    w.bridge = relayBridge(); w.apiKey = false; w.dm = dm;
+    const r = await run(ADMIN, NO_CHANNEL);
+    assert.ok(r.done, `★ M2c(${dm}) 끝나지 않았다 — ${statuses(r.steps)}`);
+    assert.deepEqual([w.calls.post, w.calls.greet.length, w.calls.asked.length], [0, 1, 0]);
+    assert.equal(!!r.steps[3]?.warnings, dm !== "ok", `M2c(${dm}) 못 보낸 것을 알린다`);
+  }
+});
+test("M2d 인사를 보내다 끊긴 뒤 다시 불려도 DM 이 두 번 가지 않는다", async () => {
+  const { w, run } = withManagedSlack();
+  w.bridge = relayBridge();
+  w.state.steps.greeting = "2026-12-18T02:59:00.000Z";
+  const r = await run(ADMIN, NO_CHANNEL);
+  assert.ok(r.done);
+  assert.deepEqual([w.calls.greet.length, w.calls.post, r.steps[3]?.status], [0, 0, "skipped"]);
+});
+test("M2e 채널 없는 호출은 라이블리 슬랙 앱을 설치했을 때만 된다 · 동의 없이는 안 된다 · 채널을 주면 종전대로 채널에 올린다", async () => {
+  const own = world();
+  await rejects(own.run(ADMIN, NO_CHANNEL), 400);
+  nothingDone(own.w, "M2e 개별 앱인데 채널 없이");
+  const wait = withManagedSlack();
+  await rejects(wait.run(ADMIN, NO_CHANNEL), 409);
+  nothingDone(wait.w, "M2e 설치 전인데 채널 없이");
+  const noAck = withManagedSlack(); noAck.w.bridge = relayBridge();
+  await rejects(noAck.run(ADMIN, { external_ack: false }), 400, "external_ack_required");
+  nothingDone(noAck.w, "M2e 동의 없이");
+  const withCh = withManagedSlack(); withCh.w.bridge = relayBridge();
+  const r = await withCh.run();
+  assert.deepEqual([r.done, withCh.w.calls.post, withCh.w.calls.greet.length], [true, 1, 0]);
 });
 
 test("M3 팀 불일치·꺼진 대화·실행 불가·다른 봇은 별도 설치로 우회하지 않는다", async () => {

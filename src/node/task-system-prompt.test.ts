@@ -225,6 +225,16 @@ async function main(): Promise<void> {
     assert.deepEqual(devArgs(got.argv), []);
   });
 
+  await t("T8b [#6744] 부른 쪽이 실은 인자(extraFlags)가 판 명령에 그대로 도달한다 — 증류 배치가 하네스 기본 도구를 닫는 길", async () => {
+    const extraFlags = ["--disallowedTools", "Task,Agent,Write"];
+    const r = await spawn({ harness: "claude", flags: { "--model": "opus" }, extraFlags });
+    const got = runPane(lastNewSession(), r.workspace);
+    assert.ok(got.ran, "배선");
+    const at = got.argv.indexOf("--disallowedTools");
+    assert.deepEqual(got.argv.slice(at, at + 2), extraFlags, `실은 인자가 없다: ${JSON.stringify(got.argv)}`);
+    assert.ok(got.argv[at + 2]?.startsWith("--"), "가변 인자 뒤에 값이 이어 붙었다 — 다음 인자가 도구 이름으로 먹힌다");
+  });
+
   await t("T9 codex 의 모델·effort 번역(--config model_reasoning_effort)과 함께 실린다", async () => {
     const r = await spawn({ flags: { "--model": "gpt-6-sol", "--effort": "high" }, systemPrompt: "역할" });
     const got = runPane(lastNewSession(), r.workspace);

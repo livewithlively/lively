@@ -153,6 +153,21 @@ try {
       await itemsPool.query(`DELETE FROM org_session_outbox WHERE session_id = $1`, [OTHER]).catch(() => {});
     }
   }
+
+  // ── E11 옮긴 세션(#6704) — 이쪽 tmux 에서 찾지 않고 그 컴퓨터로 보낸다. 옮기는 사이면 그대로 둔다 ──
+  {
+    await cleanup();
+    const { kickOutbox } = await import(`${DIST}/sessions/session-outbox.js`), { registerGatewayCapabilities } = await import(`${DIST}/sessions/gateway-capabilities.js`);
+    const to = []; let at = null, moved = "pc-1";
+    registerGatewayCapabilities({ trackedSession: { at: async () => at, movedTo: async () => moved, deliver: async (sid, node) => { to.push([sid, node]); }, lost: async () => {}, leaving: async () => [] } });
+    const kicked = async () => { to.length = 0; kickOutbox(SID); await new Promise((r) => setTimeout(r, 400)); return to.slice(); };
+    const id = await put(1, "옮기는 사이 온 말");
+    chk("E11a 중앙이 이어받기로 맡아 둔 세션이 아니어도, 옮긴 적이 있으면 그 컴퓨터로 보낸다", JSON.stringify(await kicked()) === JSON.stringify([[SID, "pc-1"]]), JSON.stringify(to));
+    at = { node: "pc-2" };
+    chk("E11b 맡아 둔 세션이면 맡긴 컴퓨터로", JSON.stringify(await kicked()) === JSON.stringify([[SID, "pc-2"]]), JSON.stringify(to));
+    at = "moving";
+    chk("E11c 옮기는 사이에는 어디로도 보내지 않고 기다린다", (await kicked()).length === 0 && (await read(id)).status === "queued", JSON.stringify(await read(id)));
+  }
 } catch (e) {
   bad("예외", e?.stack || String(e));
 } finally {

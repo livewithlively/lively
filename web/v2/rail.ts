@@ -28,6 +28,7 @@ import { deviceStore, shellPrefStore, shellPrefsPush } from './shell-prefs.js'; 
 import { APPS, appHref, appShown, forgetAppUse, installedAppDefs, openLaunchpad, primeInstalledApps, RECENT_STORE_KEY, type AppDef } from './apps.js';
 import { icon } from './icons.js';
 import { popIn, popOut } from '../lib/pop-motion.js';   // #5869 안 05 — 메뉴의 등장 · 퇴장
+import { PHONE_MQ } from '../lib/phone-layout.js';
 import { appGlyphName } from '../lib/icon-paths.js';
 import { openMeModal } from './me-modal.js';
 import { ctxMenu } from './panes-kit.js';   // 우클릭 메뉴 — 곁칸·프로젝트 행과 같은 부품
@@ -338,7 +339,8 @@ let popEl: HTMLElement | null = null;
 function closePopover(): void {
   if (!popEl) return;
   const pe = popEl; popEl = null;
-  popOut(pe, () => pe.remove());   // #5869 안 05 — 포인터로 연 메뉴만 140ms 에 닫힌다
+  popOut(pe, () => pe.remove(), wsSheet(pe) ? 280 : 0);   // #5869 안 05 — 포인터로 연 메뉴만 140ms 에 닫힌다 · 폰의 아래 판은 내려가는 시간(50-mobile.css .v2-wspop.pop-out)
+  document.documentElement.classList.remove('v2-wspop-open');
   document.removeEventListener('mousedown', onDocDown, true);
   document.removeEventListener('keydown', onDocKey, true);
   window.removeEventListener('blur', onWinBlur);
@@ -351,13 +353,20 @@ function onDocKey(e: KeyboardEvent): void { if (e.key === 'Escape') closePopover
 //  #3870 — 본문(앱 액자·세션 터미널)을 누른 것은 위 mousedown 에 오지 않는다. 그걸 안 받으면 메뉴는 빈 사이드바를
 //   찾아 눌러야만 닫혔다(원준 2026-09-13 "억지로 빈화면 찾아서 눌러야"). 프레임이 포커스를 가져간 blur 로 받는다.
 function onWinBlur(): void { if (focusMovedIntoFrame()) closePopover(); }
+/** 워크스페이스 메뉴가 폰에서 아래 판으로 서는가 — 그때는 자라나는 대신 올라오고 내려간다(#6761). */
+const wsSheet = (pop: HTMLElement): boolean => pop.classList.contains('v2-wspop') && window.matchMedia(PHONE_MQ).matches;
 function place(pop: HTMLElement, anchor: HTMLElement, below: boolean): void {
   const r = anchor.getBoundingClientRect();
   pop.style.left = Math.round(below ? Math.max(8, r.left) : r.right + 8) + 'px';
   pop.style.top = Math.round(below ? r.bottom + 6 : Math.max(8, r.top)) + 'px';
   document.body.append(pop);
   popEl = pop;
-  popIn(pop);   // #5869 안 05 — 누른 자리에서 자라난다(키보드로 열면 그대로 선다)
+  if (wsSheet(pop)) {
+    //  판 안에서 다른 칸으로 넘어갈 때(추가 · 뒤로)는 같은 판의 내용만 바뀐 것이다 — 내려가던 앞 판을 바로 떼고 새 판을 그 자리에 세운다.
+    const old = document.querySelector<HTMLElement>('.v2-wspop.pop-out');
+    if (old && old !== pop) { old.remove(); pop.style.transition = 'none'; requestAnimationFrame(() => requestAnimationFrame(() => { pop.style.transition = ''; })); }
+  } else popIn(pop);   // #5869 안 05 — 누른 자리에서 자라난다(키보드로 열면 그대로 선다). 폰의 아래 판은 CSS @starting-style 이 올린다
+  if (pop.classList.contains('v2-wspop')) document.documentElement.classList.add('v2-wspop-open');   // 폰 배경막 · 아이폰 앱 상단 바의 펼침 표시
   window.setTimeout(() => {
     document.addEventListener('mousedown', onDocDown, true); document.addEventListener('keydown', onDocKey, true);
     window.addEventListener('blur', onWinBlur);
@@ -373,14 +382,14 @@ function place(pop: HTMLElement, anchor: HTMLElement, below: boolean): void {
  *
  *  행 순서 — 나에게 온 초대(있을 때) · 워크스페이스 목록 · 구성원 · 설정 · 추가.
  */
+/** 열려 있으면 닫는다 — 아이폰 앱의 상단 바를 눌러 판을 물릴 때(#6761 phone-chrome.ts). */
+export function closeWorkspacePopover(): void { closePopover(); }
 export function openWorkspacePopover(anchor: HTMLElement): void {
   if (popEl) { closePopover(); return; }
   openPopover(anchor);
 }
 
 type WsMenuRow = WsRow & { kind: string; active: boolean; enter_url?: string; tenant_state?: string | null };
-/** 폰 [나] 판의 「워크스페이스 설정」(#5615) — 레일 메뉴와 같은 행 재료로 같은 모달을 연다. 폰엔 레일이 없어 이 메뉴에 닿을 길이 없었다. */
-export function openWorkspaceSettingsNow(): void { closePopover(); openCurrentWsSettings(wsMenuRows() as never); }
 function wsMenuRows(): WsMenuRow[] {
   const cur = workspaceInfo();
   const curSlug = activeWorkspaceSlug();
@@ -442,11 +451,11 @@ function openPopover(anchor: HTMLElement): void {
     //  추가 — 누르면 **바로 만드는 판**이 뜬다(종전엔 옛 메뉴 전체가 떴다 — "저 드롭다운으로 보내는 이유를 모르겠음").
     //  #4122 — 부제가 «무엇이 만들어지고 어떻게 팀이 되나» 를 말한다(종전 «혼자 시작합니다 — 사람을 부르면 팀이 됩니다»).
     //   두 줄이 되는 길이라 이 줄만 접히게 둔다(.wrap).
-    row('plus', '워크스페이스 추가', registryActive() ? '개인 워크스페이스를 만들어요. 사람을 초대하면 팀 워크스페이스가 됩니다.' : '지금은 만들 수 없어요', () => openCreatePanel(anchor), { subWrap: true }),
+    row('plus', '워크스페이스 추가', '', () => openCreatePanel(anchor), { subWrap: true }),
     //  #2188 설정(2026-08-31 장원준: "여기 밑에 설정 버튼 하나, 누르면 모달") — **모두에게** 보인다.
     //   종전 설정 판은 owner 에게만 열려 구성원·비admin 은 구성원 목록조차 볼 문이 없었다. 모달 안에서
     //   저마다 할 수 있는 만큼만 열린다(이름·아바타는 owner, 나머지는 열람).
-    row('gear', '워크스페이스 설정', '이름, 아바타, 구성원, 기능을 설정합니다', () => openCurrentWsSettings(rows as never)),
+    row('gear', '워크스페이스 설정', '', () => openCurrentWsSettings(rows as never)),
     //  「레일 숨기기」 행은 뺐다(원준 2026-08-26 "여기 있어야 할 이유가 없음") — 레일 여닫기는 창 맨 윗줄
     //   패널 단추와 ⌘⇧S 의 일이지 워크스페이스 메뉴의 일이 아니다.
     ) as HTMLElement;
@@ -456,7 +465,7 @@ function openPopover(anchor: HTMLElement): void {
 // ── 팝오버 부품 — 행·제목·구분선. 하위 판(구성원·설정·추가)도 같은 부품으로 그린다(문법이 하나여야 한 메뉴로 읽힌다). ──
 const hr = (): HTMLElement => el('div', { class: 'v2-wspop-hr', role: 'separator' });
 const tt = (b: string, sub: string, wrap?: boolean): HTMLElement =>
-  el('span', { class: 'v2-wspop-tt' }, el('b', { text: b }), el('span', wrap ? { class: 'wrap', text: sub } : { text: sub }));
+  el('span', { class: 'v2-wspop-tt' }, el('b', { text: b }), sub ? el('span', wrap ? { class: 'wrap', text: sub } : { text: sub }) : null);
 /** 워크스페이스 행의 이름 + 부제. 부제 = 종류(개인/팀) + 상태(온라인·오프라인·만드는 중 — 매니지드만). */
 function wsRowText(w: { name: string; kind: string; tenant_state?: string | null }): HTMLElement {
   const st = wsStatus(w.tenant_state);

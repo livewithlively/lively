@@ -8,7 +8,7 @@ import { logger } from "../../log.js";
 import { prepareSlackDataInstall, signState, verifyState } from "../../org/credentials/oauth-broker.js";
 import { missingAgentScopes, parseSlackAgentInstall, parseUnifiedSlackInstall } from "../../org/credentials/slack-agent-app.js";
 import { relayStartUrl } from "../../org/credentials/slack-oauth.js";
-import { GATEWAY_OWNER, setMemberSecret } from "../../org/credentials/member-secret-store.js";
+import { GATEWAY_OWNER, getMemberSecretPublic, setMemberSecret } from "../../org/credentials/member-secret-store.js";
 import { getOrgProfile } from "../../org/store/profile.js";
 import { liveBridgeDeps, reconcileBridges } from "../../org/bridge/manager.js";
 import { shortError, type BridgeInput } from "../../org/bridge/plan.js";
@@ -71,7 +71,7 @@ export async function completeSlackAgentInstall(stateToken: string, access: unkn
     || prev.slack_app?.app_id !== i.appId || prev.slack_app?.team_id !== i.team.id))) {
     throw new HttpError(409, "기존 대화 설정과 일치하지 않습니다. 연결된 앱과 대화 사용 설정을 확인해 주세요.");
   }
-  await setMemberSecret(GATEWAY_OWNER, "slack_bridge_bot", id, { secret: i.botToken, meta: { team_id: i.team.id, team_name: i.team.name, app_id: i.appId, scope: i.scopes.join(","), via: "slack_agent_install" } }, st.m);
+  await setMemberSecret(GATEWAY_OWNER, "slack_bridge_bot", id, { secret: i.botToken, meta: { team_id: i.team.id, team_name: i.team.name, app_id: i.appId, scope: i.scopes.join(","), via: "slack_agent_install", ...(i.installer ? { installer: i.installer } : {}) } }, st.m);
   const row: BridgeInput = {
     id, transport: "slack_http", app_id: prev?.app_id ?? "", route: prev?.route ?? "", enabled: true, app_token_ref: null, webhook: null,
     bot_token_ref: { owner: GATEWAY_OWNER, kind: "slack_bridge_bot", scope_key: id },
@@ -93,6 +93,16 @@ export async function completeSlackAgentInstall(stateToken: string, access: unkn
  * 첫 인사 — 지금 일을 시작할 수 있는지 실행 코어에 물어 그대로 말한다. 까닭은 누구의 계정인지 드러나지 않는 고정 문장만 쓴다.
  *  설치한 사람이 아직 라이블리 계정과 이어지지 않았으면 연결부터 권한다(#6709) — 이메일이 다르면 첫 요청부터 막힌다. 이때는 다시 설치한 것이어도 권한다.
  */
+/**
+ * (#6584) 자료와 함께 설치한 리브의 첫 인사 — 팀 랜딩 온보딩이 에이전트와 대화 설정을 마친 뒤에 부른다(설치 때는 보내지 않았다).
+ *  설치한 사람에게 DM 한 번이다. 채널에는 올리지 않는다. 설치한 사람을 모르면(옛 설치) 보내지 않는다.
+ */
+export async function greetSlackInstaller(bridgeId: string): Promise<boolean> {
+  const meta = (await getMemberSecretPublic(GATEWAY_OWNER, "slack_bridge_bot", bridgeId))?.meta;
+  const installer = typeof meta?.installer === "string" && /^[UW][A-Z0-9]+$/.test(meta.installer) ? meta.installer : null;
+  return installer ? greet(bridgeId, installer, true) : false;
+}
+
 async function greet(bridgeId: string, installer: string, first: boolean): Promise<boolean> {
   const inst = await openInstallation(bridgeId), rt = runtimePort();
   if (!inst || !rt) return false;

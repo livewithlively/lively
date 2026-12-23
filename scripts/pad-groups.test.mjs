@@ -90,7 +90,7 @@ check(/padGroupOfInstalled\(a\.source\.kind, !!a\.system\)/.test(body) && /padBe
     "W3 Enter 로 열릴 칸의 표시와 Enter 가 같은 칸을 가리킨다");
 }
 {
-  const docs = read("web/docs-content.ts");
+  const docs = read("apps/builtin/learn/ui/docs-content.ts");
   const b = docs.indexOf("{#builtin}"), w = docs.indexOf("## 워크스페이스 앱 {#workspace}");
   check(b >= 0 && w > b && !/\|\s*(홈\(클래식\)|대시보드)\s*\|/.test(docs.slice(b, w)) && /\|\s*대시보드\s*\|/.test(docs.slice(w)),
     "W4 가이드: 대시보드는 「기본으로 들어 있는 앱」 표가 아니라 「워크스페이스 앱」 절에 있다");
@@ -101,7 +101,7 @@ check(/padGroupOfInstalled\(a\.source\.kind, !!a\.system\)/.test(body) && /padBe
   const badges = [...body.matchAll(/class: 'v2-pad-badge', text: ([^}]*)\}/g)].map((m) => m[1].trim());
   check(badges.length === 1 && badges[0] === "'세션 앱'", "K1 앱 찾기의 배지 글은 「세션 앱」 하나뿐이다(「앱」 배지 없음)", JSON.stringify(badges));
   check(/isScreen \? null : el\('span', \{ class: 'v2-pad-badge'/.test(body), "K2 화면이 뜨는 앱에는 배지를 달지 않는다");
-  const docs = read("web/docs-content.ts");
+  const docs = read("apps/builtin/learn/ui/docs-content.ts");
   check(!docs.includes("안녕 앱") && /\|\s*표시 없음\s*\|/.test(docs) && !/\n\| 앱 \| 그 앱의 화면이 열립니다/.test(docs),
     "K3 가이드: 「안녕 앱」 언급이 없고, 표시 표가 「표시 없음 · 세션 앱」 이다");
 }

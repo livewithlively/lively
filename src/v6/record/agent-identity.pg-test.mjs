@@ -326,7 +326,7 @@ try {
   const onSeat = async (key) => { const r = (await sql(`INSERT INTO org_agent_job(status, requester, account_kind, account_member, cwd, prompt, timeout_sec, record_agent) VALUES ('running', $1, 'subscription', $1, '/work/apps/agent-record', 'p', 600, $2) RETURNING id`, [SPONSOR, key]))[0];
     return attempt(() => jobs.assertJobAllowed({ ...job, id: Number(r.id), account_kind: "subscription", account_member: SPONSOR })); };
   const moved = [await onSeat("id-a"), await onSeat("id-none")];
-  chk("T5 지정하지 않은 구독으로 도는 에이전트 작업은 멈춘다 — 구성원이 이어지지 않은 에이전트도", moved.every((x) => x.threw && x.status === 409 && /계정이 바뀌어/.test(x.msg)), moved);
+  chk("T5 할당 · 승격하지 않은 구독으로 도는 에이전트 작업은 멈춘다 — 구성원이 이어지지 않은 에이전트도", moved.every((x) => x.threw && x.status === 409 && /할당이나 승격이 해제돼/.test(x.msg)), moved);
 
   // ── F3 · F2 실행 보기 · 이어받기 ──
   const runRow = (await sql(`INSERT INTO org_app_ai_run(status, app_id, requester, requester_kind, kind, account_kind, executor, prompt, label, record_agent, job_name, source)

@@ -24,7 +24,7 @@ await t("E12 팀 구조는 관리 권한 아래에서만 만든다 · 합류 판
   assert.match(APPLY, /const admin = isAdmin\(user\);/, "권한을 서버 신원으로 안 잰다");
   const guard = APPLY.indexOf("if (admin) {");
   assert.ok(guard > 0, "팀 구조 블록이 관리 권한 가드 아래에 없다");
-  for (const k of ["createCategory(", "ensureLocalFilesDistiller(", "applyLaneSkeleton(", "seedCategoryGroups("]) {
+  for (const k of ["createCategory(", 'emitToApps("welcome.categories"', "seedCategoryGroups("]) {
     const at = APPLY.indexOf(k);
     assert.ok(at > guard, `${k} 가 권한 가드 밖에 있다`);
   }
@@ -44,24 +44,25 @@ await t("E14 반영은 리브 세션을 열지 않는다 · 갈래는 welcomeFlo
 });
 
 // ── C. 처음 설정 화면 — 가져오기 화면의 처음 설정 모드(#6065·#6207). 옛 장면 화면(web/v2/onboarding.ts)은 걷었다. ─────
-const HUB = code(readFileSync(new URL("../../../web/v2/connect-hub.ts", import.meta.url).pathname.replace("/dist/", "/src/"), "utf8"));
+const HUB = code(readFileSync(new URL("../../../apps/builtin/connect/ui/app.ts", import.meta.url).pathname.replace("/dist/", "/src/"), "utf8"));
 
 await t("E17 [연결할게요] 의 연결 문 — 가져오기 문(me_connect_open)에 맡기고 리브 세션에 맡기지 않는다", () => {
   //  (#5999 · 2026-12-12 상민 «리브는 제품에서 사라졌다») 연결은 리브가 아니라 가져오기 세션에 맡긴다(me_connect_open).
-  const OWN = code(readFileSync(new URL("../../../web/v2/connect-own-ai.ts", import.meta.url).pathname.replace("/dist/", "/src/"), "utf8"));
+  const OWN = code(readFileSync(new URL("../../../apps/builtin/connect/ui/run.ts", import.meta.url).pathname.replace("/dist/", "/src/"), "utf8"));
   assert.match(OWN, /const r = await openConnectRun\(\{ fromWelcome: !!o\.fromWelcome \}\);/, "★ [연결할게요]가 가져오기 문으로 맡기지 않는다");
   assert.match(OWN, /api\('\/api\/ui\/me\/connect\/open', \{ method: 'POST'/, "가져오기에 일 맡기기 문(POST /api/ui/me/connect/open)을 안 부른다");
   assert.doesNotMatch(OWN, /openLiv\(|\/api\/ui\/me\/liv\/open/, "★ 연결 문이 아직 리브 세션에 맡긴다");
 });
 
-await t("E18 리브 진입점 세 자리가 한 스위치를 본다 — 켜짐 · 레일엔 [리브]가 없다(#5319)", () => {
+await t("E18 리브 진입점 두 자리가 한 스위치를 본다 — 켜짐 · 레일엔 [리브]가 없다(#5319)", () => {
   const SW = readFileSync(new URL("../../../web/lib/liv-entry.ts", import.meta.url).pathname.replace("/dist/", "/src/"), "utf8");
   assert.match(SW, /export const LIV_ENTRY_VISIBLE: boolean = true;/, "★ 스위치가 없거나 꺼져 있다 — 리브로 들어가는 문이 없다(상민님 결정 2026-10-22)");
   //  #5319(원준 2026-11-04 «세션 목록 프로젝트 위키 리브 사이드바 다 빼버려도 될거같음») — 레일은 홈 + 최근 앱 4칸이다.
-  //   리브는 사이드바 바로가기 · 폰 · 내 정보 창으로 닿는다(아래 셋). 레일에 리브 링크가 다시 생기면 여기서 잡힌다.
+  //   리브는 사이드바 바로가기 · 내 정보 창으로 닿는다(아래 둘). 폰의 내 얼굴 메뉴에서는 뺐다(#6761 원준 2026-12-23). 레일에 리브 링크가 다시 생기면 여기서 잡힌다.
   const RAIL = code(readFileSync(new URL("../../../web/v2/rail.ts", import.meta.url).pathname.replace("/dist/", "/src/"), "utf8"));
   assert.doesNotMatch(RAIL, /'#\/liv'/, "레일에 리브 링크가 돌아왔다 — #5319 이후 레일엔 리브 줄이 없다");
-  for (const f of ["side.ts", "mobile.ts", "me-modal.ts"]) {
+  assert.doesNotMatch(code(readFileSync(new URL("../../../web/v2/mobile.ts", import.meta.url).pathname.replace("/dist/", "/src/"), "utf8")), /#\/liv\b/, "폰의 내 얼굴 메뉴에 리브가 돌아왔다(#6761)");
+  for (const f of ["side.ts", "me-modal.ts"]) {
     const src = code(readFileSync(new URL(`../../../web/v2/${f}`, import.meta.url).pathname.replace("/dist/", "/src/"), "utf8"));
     assert.match(src, /LIV_ENTRY_VISIBLE/, `${f} 가 스위치를 안 본다`);
     //  스위치 밖에 남은 리브 링크가 없어야 한다 — '#/liv' 가 나오는 줄은 전부 스위치와 같은 줄이거나 그 조건 안이다.
@@ -78,7 +79,7 @@ const OAI = code(OAI_RAW);
 
 await t("F3 계정 목록은 설치 여부로 거르고, 가져오기는 기기별 부품 안에서 다섯 카드를 유지한다", () => {
   assert.ok(OAI.length > 2000, "mountAiList 를 못 찾았다 — 검사가 헛돈다");
-  const deviceAi = code(readFileSync(new URL("../../../web/v2/import-device-ai.ts", import.meta.url).pathname.replace("/dist/", "/src/"), "utf8"));
+  const deviceAi = code(readFileSync(new URL("../../../apps/builtin/connect/ui/device-ai.ts", import.meta.url).pathname.replace("/dist/", "/src/"), "utf8"));
   assert.match(HUB, /mountDeviceAiList\(/, "가져오기가 기기별 AI 부품을 안 붙인다");
   assert.match(deviceAi, /mountAiList\(/, "기기별 부품이 기존 로그인 목록을 재사용하지 않는다");
   assert.match(deviceAi, /fixedCards: true/, "기기별 화면은 다섯 카드 자리를 유지한다");
@@ -268,7 +269,7 @@ await t("P5 배선 — 띠 시작·이어 보기 · 리브 즉시 판정 · 리�
   const LIV = code(readFileSync(new URL("./liv.js", import.meta.url).pathname.replace("/dist/", "/src/").replace(/\.js$/, ".ts"), "utf8"));
   assert.match(LIV, /if \(uploadDone && profile\.welcome\?\.flow === "files"\) \{\s*void import\("\.\.\/\.\.\/org\/liv\/second-turn-sweep\.js"\)\.then\(\(\{ kickLivSecondTurn \}\) => kickLivSecondTurn\(\)\)/,
     "★ «다 올렸다» 를 받고도 리브가 정비 주기를 기다린다");
-  const DIS = code(readFileSync(new URL("../../scheduler/actions/distill.js", import.meta.url).pathname.replace("/dist/", "/src/").replace(/\.js$/, ".ts"), "utf8"));
+  const DIS = code(readFileSync(new URL("../../../apps/builtin/distill/server/jobs/distill.ts", import.meta.url), "utf8"));
   const pick = DIS.slice(DIS.indexOf("async function pickDistillerBatch("));
   const hold = pick.indexOf("await onboardingHoldsDistill()");
   assert.ok(hold > 0 && hold < pick.indexOf("listDistillers"), "★ 리브가 규칙을 세우기 전에 기본 증류가 올린 파일을 먼저 집는다");
@@ -282,7 +283,12 @@ await t("P6 못 읽음 ≠ 끝 — 서버는 0 으로 접지 않고, 화면은 �
   const setupFn = WELCOME.slice(WELCOME.indexOf("export async function welcomeSetup("));
   assert.ok(setupFn.length > 200, "welcomeSetup 을 못 찾았다 — 검사가 헛돈다");
   assert.doesNotMatch(setupFn.slice(0, 1500), /\.catch\(\(\) => (0|null)\)/, "★ 남은 수·자격 조회 실패를 0·null 로 접는다 — 띠가 «정리했어요» 를 말하고 감시를 멈춘다");
-  assert.match(setupFn, /d\.match_kinds\.includes\("local_file"\)/, "올린 파일을 안 받는 정리(슬랙 등)가 비었다고 «끝» 이라 한다");
+  assert.match(setupFn, /askApp\("distill\.filesBacklog", null\)/, "남은 수를 증류 앱 한 자리(filesBacklog)에서 안 센다");
+  const OVERVIEW = code(readFileSync(new URL("../../../apps/builtin/distill/server/distill/overview.ts", import.meta.url), "utf8"));
+  const leftFn = OVERVIEW.slice(OVERVIEW.indexOf("export async function filesBacklog("));
+  assert.ok(leftFn.length > 200 && leftFn.length < 1500, "filesBacklog 을 못 찾았다 — 검사가 헛돈다");
+  assert.doesNotMatch(leftFn, /catch/, "★ 남은 수를 못 센 것을 삼킨다 — 0 은 «끝» 이라는 뜻이다");
+  assert.match(leftFn, /d\.match_kinds\.includes\("local_file"\)/, "올린 파일을 안 받는 정리(슬랙 등)가 비었다고 «끝» 이라 한다");
   assert.match(WELCOME, /paths: \["\/api\/ui\/me\/welcome\/setup"\]/, "가벼운 단계 조회 라우트가 없다 — 띠가 무거운 현황 조회를 몇 시간 폴링한다");
   const SW = code(SW_RAW);
   const tick = SW.slice(SW.indexOf("async function tick("), SW.indexOf("const poke ="));

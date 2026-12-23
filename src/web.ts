@@ -17,15 +17,16 @@ import { backfillSessionStates } from "./sessions/session-state-backfill.js";
 import { reapIdleSessions, reapPressureSessions } from "./sessions/session-reaper.js";
 import { parseTickSkip, tickStepRunner } from "./ops/housekeeping-tick.js"; // #4193 T3 — 정비 틱의 «자동화 단계 빼기»
 import path from "node:path";
-import { readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 // 자산 세대 계산의 정본 — 서빙(여기)과 굽기(scripts/stamp-assets.mjs)가 같은 것을 쓴다(#2643).
-import { listLocalAssets, assetFingerprint, computeAssetVersion } from "./web-assets.js";
+import { listLocalAssets, assetFingerprint, computeAssetVersion, entryPage } from "./web-assets.js";
 import { stateDir } from "./ops/state-dir.js";
 import { fileURLToPath } from "node:url";
 import type { BearerVerifier } from "./auth/bearer.js";
 import { registerNotifyRoutes } from "./v6/notify-routes.js";
 import { registerBrowserRoutes } from "./browser/routes.js";   // #4993 AI·사람 공용 브라우저 — 화면 쪽 스트림·답
-import { registerVaultRoutes } from "./vault/routes.js";   // #5918 암호 관리 — 사람만 여는 칸 · 기기 · 기록
+import { mountAppRoutes } from "./apps/builtin-routes.js";
+import type { LoadedServer } from "./apps/builtin-servers.js";
 import { resolveNotifyRoutes } from "./v6/notify-scope.js";
 import type { LivelyUser } from "./context.js";
 import { restMounts, isReadOnlyBlocked, capAllowed, capDenialText } from "./capabilities/index.js";
@@ -104,7 +105,7 @@ function clientFromHeaders(headers: express.Request["headers"]): string | undefi
   return typeof v === "string" && /^[a-z0-9-]{1,32}$/.test(v) ? v : undefined;
 }
 
-export function registerWebUi(app: express.Express, verifier: BearerVerifier): void {
+export function registerWebUi(app: express.Express, verifier: BearerVerifier, appServers: readonly LoadedServer[] = []): void {
   // 세션 쿠키(웹 로그인, scope=멤버 LIVE) OR bearer(에이전트) — 공통 미들웨어(http-auth). 터미널·프로젝트 라우트도 동일 사용.
   //  앱 서버 토큰(#4483)은 기본으로 403 이다(fail-closed — 여기 라우트를 더해도 닫힌 채로 생긴다). 사람 신원과 함께 받는 자리는
   //  아래 능력 REST 마운트(mwCap) 하나뿐이고, 거기선 requireAppTool 이 그 앱 동의로 도구를 좁힌다. 비밀번호 바꾸기·로그인 수단 같은
@@ -548,7 +549,7 @@ export function registerWebUi(app: express.Express, verifier: BearerVerifier): v
   // ── AI 와 사람이 같이 쓰는 브라우저(#4993) — 데스크톱 앱 화면이 명령을 받는 스트림(SSE) + 답·상태 자리. ──
   //  AI 쪽 표면은 capability(browser_*), 이건 화면 쪽 배관이다(src/browser/routes.ts 머리말).
   registerBrowserRoutes(app, mw("memory", { perm: "session", level: "write" }), (req) => userOf(req));   // #4993 — 툴과 같은 문(memory · 알림 스트림과 같다)
-  registerVaultRoutes(app, mw("memory"), (req) => userOf(req));   // #5918 — 사람 문(gate.ts)이 따로 있다: 쿠키 세션 또는 등록된 기기 서명만
+  mountAppRoutes(app, appServers, { auth: (scope) => mw(scope), user: userOf });   // 기본 앱의 서버 코드(#6759)
 
   // ── 정적 프론트 — dist/web.js 기준 레포루트/public. 해시 라우팅이라 서버 폴백 불필요. ──
   const publicDir = fileURLToPath(new URL("../public", import.meta.url));
@@ -613,7 +614,7 @@ export function registerWebUi(app: express.Express, verifier: BearerVerifier): v
   const serveStatic: express.RequestHandler = (req, res, next) => {
     if (req.method !== "GET" && req.method !== "HEAD") { next(); return; }
     let rel = decodeURIComponent(req.path).replace(/^\/+/, "");
-    if (rel === "") rel = "index.html"; // /ui · /ui/ → index.html
+    if (rel === "") rel = entryPage(req.query.share, (p) => existsSync(path.join(publicDir, p))); // /ui · /ui/ → index.html(공유 창은 제 묶음)
     const full = safeAsset(rel);
     if (!full) { res.status(400).end(); return; }
     let st: ReturnType<typeof statSync>;

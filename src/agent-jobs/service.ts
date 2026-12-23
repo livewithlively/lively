@@ -40,9 +40,9 @@ import {
   jobSessionId, noNul, parseAnswers, parseBootFailure, parseRunnerReport, parseSteps, projectFolderCwd, sharedSeatJobRefusal, sweepDecision, timeoutSecOf, APP_ID_RE, JOB_SESSION_ID_RE,
   ASK_MARKS, DRAFT_GAP_MS, DRAFT_MAX, DRAFT_MIN, PRUNE_BATCH, PRUNE_ROUNDS_MAX, TRANSCRIPT_GZ_MAX, TRANSCRIPT_RAW_MAX, type AgentJobStep, agentOfFolder,
 } from "./plan.js";
-import { linkedSource } from "../ai-runs/plan.js";
 import { MODEL_RE, RUNNER_SOURCE, TOOL_SEARCH_MIN, WORK_DIR_PLACEHOLDER, claudeJobArgv, codexScheduleArgv, type Effort, type RunnerJob } from "./runner.js";
 import { BROKER_GATEWAY, type PaneView } from "./surface.js";
+import { withEffectGate } from "./effect-hook.js";
 import type { AgentJobAuthRow, AgentJobRow, AgentJobSummaryRow, NewAgentJob } from "./store.js";
 
 type Store = typeof import("./store.js");
@@ -68,7 +68,7 @@ export interface AgentJobDeps {
    * 이 작업을 아직 돌려도 되나 — 실행 계정이 활성 구성원이고, 앱 작업이면 그 사람이 그 앱을 쓸 수 있나(보임 · 켜짐 · 동의).
    *  «안 된다» 는 HttpError 로 던진다(띄우기 직전 · 도는 동안 감시). 그 밖의 던짐은 «판정을 못 했다»(DB 가 잠깐 막힘)다.
    */
-  assertJobAllowed(job: Pick<AgentJobRow, "id" | "harness" | "app_id" | "account_member" | "account_kind" | "requester" | "project_id" | "cwd">): Promise<void>;
+  assertJobAllowed(job: Pick<AgentJobRow, "id" | "harness" | "app_id" | "account_member" | "account_kind" | "requester" | "project_id" | "cwd" | "homeless">): Promise<void>;
   /** 이 게이트웨이가 판의 말을 듣기 시작한 시각(프로세스 시작, ms) — 재기동 직후 무응답 판정을 보류하는 기준. */
   listeningSince(): number;
   /** 작업 AI 의 라이블리 MCP 토큰 — 앱 작업이면 앱 토큰(구성원 권한 ∩ 앱 동의), 아니면 그 멤버 토큰. 만료 = 작업 상한 + 여유.
@@ -83,6 +83,8 @@ export interface AgentJobDeps {
   /** 하네스에 더 줄 env(#4488 — API 키 실행의 프록시 주소 · 실행 토큰 · 빈 설정 폴더). 없으면 빈 객체. 던지면 그 작업은 돌지 않는다.
    *  at — 판이 보는 게이트웨이 주소와 실을 워크스페이스(#5082 paneView — 프록시도 그 아래 · 그 워크스페이스로). */
   jobEnv?(job: AgentJobRow, at: { gateway: string; workspace: string | null }): Promise<Record<string, string>>;
+  /** #6745 빌린 접근 토큰으로 도는 작업에 줄 새 토큰 — 띄울 때와 같은 판정을 다시 지난다. 아직 없으면 null(조금 뒤 다시 청한다), 기다려도 오지 않으면 HttpError. until = 그 토큰이 끝나는 때(ms · 모르면 null). */
+  renewToken?(jobId: number): Promise<{ token: string; until: number | null } | null>;
   /** 하네스의 시스템 지시(#5082 앱 판 지시 — 작업 행에 실린 글 · 앱 AI 실행이 접수 때 부른 사람의 판에서 읽어 함께 적는다). 없으면 null.
    *  던지면 그 작업은 돌지 않는다(실린 지시를 못 읽은 채 돌리지 않는다). */
   jobSystem?(job: AgentJobRow): Promise<string | null>;
@@ -124,6 +126,18 @@ export interface AgentJobDeps {
     is(jobId: number): Promise<boolean>;
     /** 그 실행의 신원에 배정된 것 — 판이 빈 설정 폴더에 깐다. browser 는 컴퓨터를 쓰는 실행에만(내장 도구를 연 작업). */
     kit(jobId: number): Promise<{ files: NonNullable<RunnerJob["files"]>; hooks: Record<string, unknown> | null; browser: { keep: boolean } | null; home?: RunnerJob["home"] }>;
+    /**
+     * #6704 다른 컴퓨터에서 이을 수 있는 실행의 저장 지점(agent-runtime/run-saves) — 없으면 옮기지 않는다.
+     *  boot = 판의 첫 말에 실어 줄 것(옮길 일이 없으면 null) · call = 판이 지점을 두거나 바깥 동작을 묻는 말 · point = 대화 묶음과 함께 온 지점 · leave = 지금 떠나야 하나 ·
+     *  end = 끝을 알린 작업을 어떻게 할까(moved = 이미 다른 자리가 맡았다 · save = 지점부터 두고 다시 알려라 · stay = 옮기지 못했다, 이 자리에서 다음 구간이 잇는다).
+     */
+    saves?: {
+      boot(session: string, view: { gateway: string; slug: string | null }): Promise<RunnerJob["save"] | null>;
+      call(session: string, kind: "save" | "effect", body: Record<string, unknown>, view: { gateway: string; slug: string | null }): Promise<Record<string, unknown>>;
+      point(session: string, p: { conversation: string; files: string; read: number[]; last: boolean }, gz: Buffer, raw: number): Promise<boolean>;
+      leave(session: string, view: { gateway: string; slug: string | null }): Promise<{ save?: RunnerJob["save"] } | null>;
+      end(session: string, o: { ok: boolean; cut: boolean; tried: boolean; why?: { code: string; path?: string }; result: unknown }, view: { gateway: string; slug: string | null }): Promise<{ status: "moved" | "stay" } | { status: "save"; save: RunnerJob["save"] } | null>;
+    };
     /** 읽은 말의 번호 · 지금 부르는 도구 · 지금까지 쓴 답(부분 답 — 없으면 []) → 더 넣을 말(take 가 false 면 읽은 것만 적는다). */
     tick(jobId: number, t: { read: number[]; tool: string | null; take: boolean; draft?: string[] }): Promise<Array<{ id: number; text: string }>>;
   };
@@ -201,9 +215,11 @@ export interface SubmitInput {
 
 /** 작업 한 줄의 공통 칸 — 목록과 하나 보기가 같은 이름으로 싣는다. */
 function jobHead(r: AgentJobSummaryRow | AgentJobRow): Record<string, unknown> {
+  //  #6745 토큰만 빌린 남의 계정 — 누구의 계정인지는 싣지 않는다(비용을 내는 사람일 뿐이다 · ai-runs/service.head 와 같다).
+  const lent = r.homeless === true && r.account_kind === "subscription" && r.account_member !== r.requester;
   return {
     id: r.id, status: r.status, label: r.label, app_id: r.app_id, project_id: r.project_id, cwd: r.cwd,
-    requester: r.requester, account: r.account_kind === "subscription" ? { kind: "subscription", member: r.account_member } : { kind: r.account_kind },
+    requester: r.requester, account: lent ? { kind: "subscription", shared: true } : r.account_kind === "subscription" ? { kind: "subscription", member: r.account_member } : { kind: r.account_kind },
     harness: r.harness, model: r.model, timeout_sec: r.timeout_sec,
     //  #4891 — 사람 홈 없는 작업 컨테이너에서 돌았나(앱 서버가 보낸 에이전트 작업).
     homeless: r.homeless === true,
@@ -470,11 +486,14 @@ export async function onBoot(id: number, presented: string, d: AgentJobDeps): Pr
   let system: string | null = null;
   let mcpOnly = false;
   let effort: Effort | null = null;
+  let save: RunnerJob["save"] | null = null;
   let live = false, kit: Awaited<ReturnType<NonNullable<AgentJobDeps["conversation"]>["kit"]>> = { files: [], hooks: null, browser: null };
   try {
     if (d.conversation) live = await d.conversation.is(booted.id);
     if (live) kit = await d.conversation!.kit(booted.id);
     if (d.paneView) view = await d.paneView(booted);
+    if (live && booted.harness === "claude" && (await transcriptKept(d))) save = (await d.conversation!.saves?.boot(booted.session_id ?? "", { gateway: view.gateway, slug: d.workspaceSlug() })) ?? null;
+    if (save?.gate) kit = { ...kit, ...(await withEffectGate(kit)) };
     env = d.jobEnv ? await d.jobEnv(booted, { gateway: view.gateway, workspace: view.workspace }) : {};
     if (bundledTranscript(booted.account_kind, d, booted.homeless || live) && booted.resume_job_id != null && booted.resume_conversation) {
       const kept = await d.store.agentJobTranscript(booted.resume_job_id);
@@ -504,6 +523,8 @@ export async function onBoot(id: number, presented: string, d: AgentJobDeps): Pr
   }
   const slug = d.workspaceSlug();
   //  #6667 컴퓨터를 쓰는 에이전트 — 내장 도구를 연다. 그 에이전트의 폴더에서 도는 것이 아니면 앱 폴더(다른 작업과 나눠 쓴다)가 아니라 이 작업만의 빈 폴더에서 돈다.
+  //  #6745 계정의 토큰만 빌린 앱 작업도 입력을 열어 둔다 — 도는 중에 토큰이 끝나 가면 새것으로 바꿔 넣는다(runner). 넣을 말은 없어 첫 턴이 끝나면 닫힌다.
+  const streaming = live || (booted.homeless && booted.account_kind === "subscription" && booted.harness === "claude");
   const computer = live && !mcpOnly && !booted.bare, ownTranscript = bundledTranscript(booted.account_kind, d, booted.homeless || live);
   //  단발(bare)은 MCP 도 싣지 않는다 — 도구 없이 글만.
   const mcp: Record<string, unknown> | null = booted.bare ? null : { mcpServers: { lively: { type: "http", url: `${view.gateway}/mcp`,
@@ -511,8 +532,8 @@ export async function onBoot(id: number, presented: string, d: AgentJobDeps): Pr
   logger.info({ job: booted.id, session: booted.session_id, bare: booted.bare, account: booted.account_kind, appInstructions: system ? system.length : 0, files: kit.files.length, computer, mcpOnly, toolCeiling: toolCeiling == null ? null : toolCeiling.length, effort }, "[agent-job] 판이 섰다");
   return {
     id: booted.id, secret: callback.secret, code: RUNNER_SOURCE,
-    argv: booted.harness === "codex" ? codexScheduleArgv(booted.model, effort) : claudeJobArgv({ model: booted.model, effort, resume: booted.resume_conversation, mcp: !booted.bare, bare: booted.bare, system: !!system, mcpOnly, live, computer: computer ? { hooks: kit.hooks } : null, skills: kit.files.length > 0, search: (toolCeiling?.length ?? 0) > TOOL_SEARCH_MIN }),
-    prompt: booted.prompt, ...(booted.harness === "codex" ? { codex: true, teamCodex: linkedSource(booted.account_member ?? "") === "codex" && await d.store.agentJobSharedSeat(booted.id) } : live ? { live: true, draft: { min: DRAFT_MIN, max: DRAFT_MAX, gapMs: DRAFT_GAP_MS, asks: ASK_MARKS } } : {}), mcp, env, cwd: computer && !agentOfFolder(booted.cwd) ? WORK_DIR_PLACEHOLDER : view.cwd, ...(system ? { system } : {}), ...(kit.files.length ? { files: kit.files } : {}),
+    argv: booted.harness === "codex" ? codexScheduleArgv(booted.model, effort) : claudeJobArgv({ model: booted.model, effort, resume: booted.resume_conversation, mcp: !booted.bare, bare: booted.bare, system: !!system, mcpOnly, live: streaming, computer: computer ? { hooks: kit.hooks } : null, skills: kit.files.length > 0, search: (toolCeiling?.length ?? 0) > TOOL_SEARCH_MIN }),
+    prompt: booted.prompt, ...(booted.harness === "codex" ? { codex: true } : streaming ? { live: true, ...(live ? { draft: { min: DRAFT_MIN, max: DRAFT_MAX, gapMs: DRAFT_GAP_MS, asks: ASK_MARKS } } : {}) } : {}), mcp, env, cwd: computer && !agentOfFolder(booted.cwd) ? WORK_DIR_PLACEHOLDER : view.cwd, ...(system ? { system } : {}), ...(kit.files.length ? { files: kit.files } : {}),
     ...(computer ? { computer: kit.browser ? { browser: kit.browser } : {}, ...(kit.home?.length ? { home: kit.home } : {}) } : {}),
     timeoutMs: booted.timeout_sec * 1000, tickMs: live ? LIVE_TICK_MS : TICK_MS, tailMax: TAIL_MAX, resultMax: RESULT_TEXT_MAX, stderrMax: STDERR_TAIL_MAX, stepsMax: STEPS_MAX, stepInputMax: STEP_INPUT_MAX,
     //  #5101 API 키 작업(#5082 도커 실행면이면 구독 작업도)만 — 끝에 대화 기록 묶음을 올린다(빈 설정 폴더 · 덮은 projects/ 가 끝나면 사라진다 ·
@@ -520,7 +541,30 @@ export async function onBoot(id: number, presented: string, d: AgentJobDeps): Pr
     ...(booted.harness !== "codex" && ownTranscript && (await transcriptKept(d)) ? { transcriptMax: TRANSCRIPT_GZ_MAX } : {}),
     ...(booted.harness !== "codex" && ownTranscript ? { transcriptRawMax: TRANSCRIPT_RAW_MAX } : {}),
     ...(transcript ? { transcript } : {}),
+    ...(save ? { save } : {}),
   };
+}
+
+/** 판이 저장 지점을 두거나(#6704) 바깥에 쓰는 동작의 앞뒤를 묻는다. 끝난 작업이면 410 이다. */
+export async function onSaveCall(id: number, presented: string, kind: "save" | "effect", body: unknown, d: AgentJobDeps): Promise<Record<string, unknown>> {
+  const auth = await authed(id, presented, "secret", d);
+  const saves = d.conversation?.saves;
+  if (!saves || !auth.session_id) return { ok: false };
+  return saves.call(auth.session_id, kind, (body && typeof body === "object" ? body : {}) as Record<string, unknown>, await saveView(id, d));
+}
+const saveView = async (id: number, d: AgentJobDeps): Promise<{ gateway: string; slug: string | null }> => {
+  const job = d.paneView ? await d.store.getAgentJob(id) : null;
+  return { gateway: job ? (await d.paneView!(job)).gateway : BROKER_GATEWAY, slug: d.workspaceSlug() };
+};
+/** 저장 지점의 대화 묶음(#6704) — 앞 지점의 것을 갈아 끼운다. 지점의 꼬리표(담은 폴더의 판 · 읽은 말 · 마지막인가)는 머리말로 온다. */
+export async function onPoint(id: number, presented: string, body: unknown, conversation: unknown, label: unknown, d: AgentJobDeps): Promise<{ ok: true; stored: boolean }> {
+  const auth = await authed(id, presented, "secret", d), saves = d.conversation?.saves;
+  if (!saves || !auth.session_id || !(await transcriptKept(d))) return { ok: true, stored: false };
+  const { conv, raw, gz } = await bundleOf(body, conversation);
+  let p: Record<string, unknown> = {};
+  try { p = JSON.parse(Buffer.from(String(label ?? ""), "base64").toString("utf8")) as Record<string, unknown>; } catch { throw new HttpError(400, "저장 지점의 꼬리표를 읽을 수 없습니다"); }
+  if (typeof p.files !== "string" || !/^[0-9a-f]{64}$/.test(p.files)) throw new HttpError(400, "저장 지점에 폴더의 판이 없습니다");
+  return { ok: true, stored: await saves.point(auth.session_id, { conversation: conv, files: p.files, read: readIdsOf(p.read), last: p.last === true }, gz, raw) };
 }
 
 /** #5101 작업의 대화 기록을 보관하나(정책 transcript_keep_days > 0) — 0 이면 판이 올리지 않고 게이트웨이도 받지 않는다. */
@@ -544,14 +588,14 @@ export function bundledTranscript(kind: AgentJobRow["account_kind"], d: Pick<Age
  *  요청이 8MiB 본문을 읽히지 못하고, 받을 일이 없는 보고(구독 작업 · 두 번째 보고)는 풀어 보지도 않는다(격리 리뷰). 받을 일이 없으면 take false —
  *  판에는 200 으로 답한다(판은 곧바로 결과로 넘어간다).
  */
-export async function transcriptGate(id: number, presented: string, d: Pick<AgentJobDeps, "store" | "policy" | "subscriptionTranscripts" | "conversation">): Promise<{ take: boolean }> {
+export async function transcriptGate(id: number, presented: string, d: Pick<AgentJobDeps, "store" | "policy" | "subscriptionTranscripts" | "conversation">, again = false): Promise<{ take: boolean }> {
   const auth = await authed(id, presented, "secret", d);
   if (!bundledTranscript(auth.account_kind, d, auth.homeless || (await inConversation(auth.id, d))) || !(await transcriptKept(d))) return { take: false };
-  return { take: (await d.store.agentJobTranscriptConv(auth.id)) === null };
+  return { take: again || (await d.store.agentJobTranscriptConv(auth.id)) === null };
 }
 
 /**
- * 판의 대화 기록 보고(#5101) — API 키 작업의 하네스 대화 파일(gzip 본문 · 머리 x-lvly-conversation 에 대화 id)을 그 작업 행에 보관한다.
+ * 판의 대화 기록 보고(#5101) — API 키 작업의 하네스 대화 파일(gzip 본문 · 머리 x-lively-conversation 에 대화 id)을 그 작업 행에 보관한다.
  *  판은 결과(onResult)보다 **먼저** 올린다 — 결과가 곧바로 형식 재시도(같은 대화를 잇는 작업)를 낳으면 그 작업의 첫 말이 이 기록을 읽는다.
  *  콜백 비밀로 연다(박동 · 결과와 같은 문) · 도는 API 키 작업만 적는다(구독 작업의 대화는 그 사람의 홈에 남는다 — store 조건). #5082 도커 실행면이면
  *  구독 작업도 적는다(그 실행면은 projects/ 를 작업마다 덮어 대화가 홈에 남지 않는다 — subscriptionTranscripts).
@@ -561,10 +605,17 @@ export async function transcriptGate(id: number, presented: string, d: Pick<Agen
 export async function onTranscript(id: number, presented: string, body: unknown, conversation: unknown, d: AgentJobDeps): Promise<{ ok: true; stored: boolean }> {
   //  문(transcriptGate)이 본문 전에 본 것을 다시 본다 — 이 함수만 불려도 같은 판정(받을 일이 없으면 풀지 않고 false).
   if (!(await transcriptGate(id, presented, d)).take) return { ok: true, stored: false };
+  const { conv, raw, gz } = await bundleOf(body, conversation);
+  const stored = await d.store.setAgentJobTranscript(id, conv, gz, raw, { subscription: d.subscriptionTranscripts === true || (await inConversation(id, d)) });
+  logger.info({ job: id, gz: gz.length, raw, stored }, "[agent-job] 대화 기록");
+  return { ok: true, stored };
+}
+/** 판이 올린 대화 묶음을 거른다 — 크기와 압축이 온전한가. */
+async function bundleOf(body: unknown, conversation: unknown): Promise<{ conv: string; raw: number; gz: Buffer }> {
   if (!Buffer.isBuffer(body) || body.length < 2 || body[0] !== 0x1f || body[1] !== 0x8b) throw new HttpError(400, "대화 기록은 gzip 본문이어야 합니다");
   if (body.length > TRANSCRIPT_GZ_MAX) throw new HttpError(413, `대화 기록이 상한(${TRANSCRIPT_GZ_MAX} 바이트)을 넘습니다`);
   const conv = convIdOf(Array.isArray(conversation) ? conversation[0] : conversation);
-  if (!conv) throw new HttpError(400, "대화 id(x-lvly-conversation)가 없습니다");
+  if (!conv) throw new HttpError(400, "대화 id(x-lively-conversation)가 없습니다");
   //  풀린 글은 모으지 않고 세기만 한다 — 64MB 를 통째로 메모리에 풀지 않는다(게이트웨이는 여러 워크스페이스가 함께 쓴다).
   const zlib = await import("node:zlib");
   const raw = await new Promise<number>((resolve, reject) => {
@@ -575,9 +626,7 @@ export async function onTranscript(id: number, presented: string, body: unknown,
     z.on("error", reject);
     z.end(body);
   }).catch(() => { throw new HttpError(400, `대화 기록을 풀 수 없습니다(손상 · 풀면 ${TRANSCRIPT_RAW_MAX} 바이트 초과)`); });
-  const stored = await d.store.setAgentJobTranscript(id, conv, body, raw, { subscription: d.subscriptionTranscripts === true || (await inConversation(id, d)) });
-  logger.info({ job: id, gz: body.length, raw, stored }, "[agent-job] 대화 기록");
-  return { ok: true, stored };
+  return { conv, raw, gz: body };
 }
 
 /**
@@ -600,22 +649,34 @@ export async function onBootFailed(id: number, presented: string, body: unknown,
 }
 
 /** (순수) 판이 읽었다고 알린 말의 번호 — 숫자만, 200개까지. */
+/** 판이 작업 폴더를 담지 못한 까닭의 코드와 자리. */
+const whyOf = (body: unknown): { why?: { code: string; path?: string } } => {
+  const w = (body as { why?: { code?: unknown; path?: unknown } } | null)?.why;
+  return typeof w?.code === "string" ? { why: { code: w.code.slice(0, 80), ...(typeof w.path === "string" ? { path: w.path.slice(0, 400) } : {}) } } : {};
+};
 const readIdsOf = (v: unknown): number[] => (Array.isArray(v) ? v.filter((x): x is number => Number.isSafeInteger(x) && (x as number) > 0).slice(0, 200) : []);
 
 /** 판의 박동 — 진행 꼬리를 싣고 취소 요청을 돌려준다. 대화 실행의 작업이면(#6667) 더 넣을 말도 돌려준다. */
-export async function onTick(id: number, presented: string, body: unknown, d: AgentJobDeps): Promise<{ cancel: boolean; inputs?: Array<{ id: number; text: string }> }> {
-  await authed(id, presented, "secret", d);
+export async function onTick(id: number, presented: string, body: unknown, d: AgentJobDeps): Promise<{ cancel: boolean; inputs?: Array<{ id: number; text: string }>; token?: string; token_until?: number | null; token_gone?: true; leave?: true; save?: RunnerJob["save"] }> {
+  const auth = await authed(id, presented, "secret", d);
   const b = (body && typeof body === "object" ? body : {}) as Record<string, unknown>;
   const tail = typeof b.tail === "string" ? noNul(b.tail).slice(-TAIL_MAX) : "";
   const r = await d.store.tickAgentJob(id, { tail, conversationId: convIdOf(b.conversation_id) });
   if (!r) throw new HttpError(410, "끝난 작업입니다");
   const steps = parseSteps(b.steps);
   await saveSteps(id, steps, d);
-  if (b.live !== true || !d.conversation) return r;
+  //  #6745 빌린 토큰이 끝나 가거나 끊겼다 — 새 토큰을 준다. 아직 없으면 비워 둔다(판이 잠시 뒤 다시 청한다). 기다려도 오지 않으면(승격이 풀렸다 · 로그인이 없다)
+  //   그렇다고 말한다 — 판이 기다리지 않고 인증 실패로 끝내 다음 계정으로 잇는다.
+  const next = b.renew === true && !r.cancel && d.renewToken ? await d.renewToken(id).catch((e) => { logger.warn({ job: id, err: (e as Error)?.message }, "[agent-job] 새 토큰을 빌리지 못했다"); return e instanceof HttpError ? "gone" as const : null; }) : null;
+  if (next && next !== "gone") logger.info({ job: id, until: next.until ? new Date(next.until).toISOString() : null }, "[agent-job] 도는 작업의 토큰을 바꾼다");
+  const token = next === "gone" ? { token_gone: true as const } : next ? { token: next.token, token_until: next.until } : {};
+  if (b.live !== true || !d.conversation) return { ...r, ...token };
+  //  hold = 토큰이 끊겨 새것을 기다리는 판 — 지금 넣으면 그 말의 턴도 실패한다. 이어진 뒤의 박동에 싣는다(#6745).
   //  말을 못 전해도 박동은 받는다 — 전하지 못한 말은 남아 있다가 다음 박동이나 다음 구간이 싣는다.
-  const inputs = await d.conversation.tick(id, { read: readIdsOf(b.read), tool: (steps ?? []).filter((x) => !x.ended_at).at(-1)?.name ?? null, take: !r.cancel, draft: r.cancel ? [] : parseAnswers(b.draft) })
+  const inputs = await d.conversation.tick(id, { read: readIdsOf(b.read), tool: (steps ?? []).filter((x) => !x.ended_at).at(-1)?.name ?? null, take: !r.cancel && b.hold !== true, draft: r.cancel ? [] : parseAnswers(b.draft) })
     .catch((e) => { logger.warn({ job: id, err: (e as Error)?.message }, "[agent-job] 대화 실행의 말을 전하지 못했다 — 다음 박동에 다시 본다"); return []; });
-  return inputs.length ? { ...r, inputs } : r;
+  const go = r.cancel || !d.conversation.saves || !auth.session_id ? null : await d.conversation.saves.leave(auth.session_id, await saveView(id, d)).catch(() => null);
+  return { ...r, ...token, ...(inputs.length ? { inputs } : {}), ...(go ? { leave: true as const, ...(go.save ? { save: go.save } : {}) } : {}) };
 }
 
 /** 판이 보낸 도구 호출 단계를 적는다 — 곁기록이라 못 적어도 박동 · 결과 보고를 막지 않는다(결과 보고가 실패하면 답이 사라진다). 안 보냈거나(옛 판) 비었으면 그대로 둔다.
@@ -629,7 +690,7 @@ async function saveSteps(id: number, steps: AgentJobStep[] | null | undefined, d
 export async function onResult(id: number, presented: string, body: unknown, d: AgentJobDeps): Promise<{ ok: true; status: string }> {
   const auth = await authed(id, presented, "secret", d);
   const rep = parseRunnerReport(body);
-  const out = finalOutcome(rep, auth.account_kind);
+  let out = finalOutcome(rep, auth.account_kind);
   const result = rep.result ? {
     text: rep.result.text, ...(rep.result.answers ? { answers: rep.result.answers } : {}), is_error: rep.result.is_error, subtype: rep.result.subtype, num_turns: rep.result.num_turns,
     duration_ms: rep.result.duration_ms, cost_usd: rep.result.cost_usd, usage: rep.result.usage, model: rep.model,
@@ -639,9 +700,13 @@ export async function onResult(id: number, presented: string, body: unknown, d: 
   //  #6667 마지막 박동 뒤에 읽은 말 — 끝내기 전에 적는다. 안 적힌 말은 «못 읽은 것» 으로 다음 구간이 다시 싣는다.
   const read = d.conversation ? readIdsOf((body as { read?: unknown } | null)?.read) : [];
   if (read.length) await d.conversation!.tick(id, { read, tool: null, take: false }).catch((e) => logger.warn({ job: id, err: (e as Error)?.message }, "[agent-job] 읽은 말을 적지 못했다 — 다음 구간이 한 번 더 싣는다"));
-  if (d.conversation && out.status === "done") {
-    const { transferAtBoundary } = await import("../agent-runtime/transfer-control.js");
-    if (await transferAtBoundary({ job:id })) return { ok:true, status:"transferring" };
+  //  #6704 옮기기로 한 실행이면 여기서 떠난다. 옮기지 못했으면 이 구간은 끝내고, 덧붙인 말이 같은 자리에서 다음 구간을 띄운다.
+  const cut = (body as { stopped?: unknown } | null)?.stopped === "moved";
+  if (d.conversation?.saves && auth.session_id) {
+    const step = await d.conversation.saves.end(auth.session_id, { ok: out.status === "done", cut, tried: (body as { tried?: unknown } | null)?.tried === true, ...whyOf(body), result }, await saveView(id, d));
+    if (step?.status === "moved") return { ok: true, status: "moved" };
+    if (step?.status === "save") return { ok: true, status: "save", save: step.save } as { ok: true; status: string };
+    if (step?.status === "stay" && cut) out = { status: "done", error: null };
   }
   const ended = await d.store.finishAgentJob(id, {
     status: out.status, error: out.error, result, exitCode: rep.exit_code, conversationId: rep.conversation_id, tail: rep.tail, from: ["running"],

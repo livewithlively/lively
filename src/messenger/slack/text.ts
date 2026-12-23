@@ -1,8 +1,23 @@
 // 슬랙 글 ↔ 표준 글(#6668) — 순수. 실행 코어와 에이전트에는 슬랙의 표기(<@U…> · <https://…|글자> · &amp;)를 넘기지 않는다.
 
+/** 사람 · 봇을 부른 표시 — <@U123> 또는 <@U123|이름>. */
+const MENTION = /<@([UWB][A-Z0-9]{1,30})(?:\|([^>]*))?>/g;
+
 /** 글이 부른 사람 · 봇의 id(차례대로, 겹치지 않게). */
 export function mentionedIds(text: string): string[] {
-  return [...new Set([...String(text ?? "").matchAll(/<@([UWB][A-Z0-9]{1,30})(?:\|[^>]*)?>/g)].map((m) => m[1]!))];
+  return [...new Set([...String(text ?? "").matchAll(MENTION)].map((m) => m[1]!))];
+}
+
+/** 글이 부른 사람 · 봇의 id → 이름. 이름은 names, 없으면 글에 함께 적힌 이름이다. 둘 다 없으면 null. */
+export function mentionedNames(text: string, names: ReadonlyMap<string, string>): Record<string, string | null> {
+  const out: Record<string, string | null> = {};
+  for (const [, id, label] of text.matchAll(MENTION)) out[id!] = names.get(id!) ?? (label || out[id!] || null);
+  return out;
+}
+
+/** 부른 표시만 이름(mentionedNames 의 답)으로 바꾸고 나머지 글자는 그대로 둔다. 모르는 사람은 모른다고 적는다 — 번호만 남기면 읽는 AI 가 누구인지 짐작한다. */
+export function nameMentions(text: string, names: Readonly<Record<string, string | null>>): string {
+  return text.replace(MENTION, (_m, id: string) => `@${names[id] ?? `멘션된 사람(이름 모름 · ${id})`}`);
 }
 
 /**
@@ -16,7 +31,7 @@ export function fromSlackText(text: string, o: { botUserId: string | null; names
     s = s.replace(new RegExp(`^(?:\\s*${me}[\\s,:]*)+`), "").replace(new RegExp(`(?:\\s*${me})+\\s*$`), "");
   }
   return s
-    .replace(/<@([UWB][A-Z0-9]{1,30})(?:\|([^>]*))?>/g, (_m, id: string, label?: string) => `@${o.names.get(id) ?? (label || "슬랙 사용자")}`)
+    .replace(MENTION, (_m, id: string, label?: string) => `@${o.names.get(id) ?? (label || "슬랙 사용자")}`)
     .replace(/<#[CG][A-Z0-9]{1,30}(?:\|([^>]*))?>/g, (_m, label?: string) => (label ? `#${label}` : "#채널"))
     .replace(/<!(channel|here|everyone)(?:\|[^>]*)?>/g, "@$1")
     .replace(/<!subteam\^[A-Z0-9]+(?:\|@?([^>]*))?>/g, (_m, label?: string) => (label ? `@${label}` : "@그룹"))
@@ -34,7 +49,7 @@ export function quiet(text: string): string {
   return String(text ?? "")
     .replace(/<!(channel|here|everyone)(?:\|[^>]*)?>/gi, (_m, w: string) => `@${w.toLowerCase()}`)
     .replace(/<!subteam\^[A-Z0-9]+(?:\|@?([^>]*))?>/gi, (_m, label?: string) => (label ? `@${label}` : "@그룹"))
-    .replace(/<@([UWB][A-Z0-9]{1,30})(?:\|([^>]*))?>/g, (_m, _id: string, label?: string) => (label ? `@${label}` : "@사용자"));
+    .replace(MENTION, (_m, _id: string, label?: string) => (label ? `@${label}` : "@사용자"));
 }
 
 /** 보이지 않는 글자(WORD JOINER) — 문장 부호도 빈칸도 아니다. */

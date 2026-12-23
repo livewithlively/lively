@@ -5,6 +5,7 @@ import { itemsPool, withTx } from "../db/client.js";
 import type { AiAccountSettings, AiRunStatus, Executor, ResumeLink, RunKind } from "./plan.js";
 import type { Effort } from "../agent-jobs/runner.js";
 import { AGENT_RECORD_APP_ID } from "../v6/record/enabled.js";
+import type { RunAccountNote } from "./account.js";
 
 export interface AiRunRow {
   id: number;
@@ -199,6 +200,38 @@ export async function aiRunEffort(id: number): Promise<string | null> {
   }
 }
 
+/**
+ * #6745 정한 차례대로 고른 계정의 기록(org_app_ai_run.account_note) — COLS 에 넣지 않고 따로 읽고 쓴다(RUN_SHARED_SEAT_COL 과 같은 까닭).
+ *  칸이 아직 없으면(롤 창) 적지 않는다 — 그 실행은 고른 계정 하나로 끝난다(막혀도 다음 계정으로 옮기지 않는다).
+ */
+export async function aiRunAccountNote(id: number): Promise<RunAccountNote | null> {
+  try { return ((await itemsPool.query(`SELECT account_note FROM org_app_ai_run WHERE id=$1`, [id])).rows[0]?.account_note as RunAccountNote | null | undefined) ?? null; }
+  catch (e) { if (isUndefinedColumn(e)) return null; throw e; }
+}
+export async function setAiRunAccountNote(id: number, note: RunAccountNote): Promise<void> {
+  await itemsPool.query(`UPDATE org_app_ai_run SET account_note=$2::jsonb WHERE id=$1`, [id, JSON.stringify(note)]).catch((e) => { if (!isUndefinedColumn(e)) throw e; });
+}
+/**
+ * 계정이 막혀 끝난 작업에서 다음 계정으로 옮긴다 — 가리키던 작업을 비우고 계정을 바꿔 적는다. 열린 실행이 아직 그 작업을 가리킬 때 한 번만 된다(두 프로세스가 함께 봐도 하나만 새 작업을 보낸다).
+ */
+export async function moveAiRunAccount(id: number, fromJob: number, to: { accountKind: "api_key" | "subscription"; accountMember: string | null; sharedSeat: boolean; note: RunAccountNote }): Promise<boolean> {
+  const r = await itemsPool.query(
+    `UPDATE org_app_ai_run SET job_id=NULL, account_kind=$3, account_member=$4, ${RUN_SHARED_SEAT_COL}=$5, account_note=$6::jsonb, updated_at=now()
+      WHERE id=$1 AND job_id=$2 AND status IN ('queued','running') RETURNING id`, [id, fromJob, to.accountKind, to.accountMember, to.sharedSeat, JSON.stringify(to.note)]);
+  return (r.rowCount ?? 0) > 0;
+}
+/** 오늘(UTC) 이 앱이 빌린 계정(보낸 사람의 홈이 아닌 자리에서 토큰만 빌린 로그인)으로 쓴 토큰 — appServerOwnTokensToday 와 같은 셈이다. */
+export async function lentTokensToday(appId: string): Promise<number> {
+  try {
+    const r = await itemsPool.query(
+      `SELECT COALESCE(sum(COALESCE(input_tokens, 0)::bigint + COALESCE(output_tokens, 0)::bigint), 0)::bigint AS n
+         FROM org_app_ai_run
+        WHERE app_id=$1 AND account_kind='subscription' AND ${RUN_SHARED_SEAT_COL} AND account_note IS NOT NULL
+          AND created_at >= date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'`, [appId]);
+    return Number(r.rows[0]?.n ?? 0);
+  } catch (e) { if (isUndefinedColumn(e)) return 0; throw e; }
+}
+
 /** 프록시 토큰(sha256) → 열린 실행 행. 끝난 실행의 토큰은 없는 토큰이다. */
 export async function getAiRunByToken(tokenHash: string): Promise<AiRunRow | null> {
   const r = await itemsPool.query(`SELECT ${COLS} FROM org_app_ai_run WHERE proxy_token_hash=$1 AND status IN ('queued','running')`, [tokenHash]);
@@ -260,14 +293,16 @@ export interface FinishAiRun {
   outputTokens?: number | null;
   /** 프록시 실행의 «형식에 맞게 다시» 횟수 — 작업 실행은 retryAiRun 이 센다. */
   retries?: number | null;
+  /** 이 작업의 결과로 끝낸다 — 그 사이 다른 작업으로 옮겨 갔으면 끝내지 않는다. */
+  job?: number;
 }
-/** 한 번만 끝난다 — 열린 실행일 때만. 끝낸 행을 돌려준다(이미 끝났으면 null). */
+/** 한 번만 끝난다 — 열린 실행일 때만. 끝낸 행을 돌려준다(이미 끝났거나 다른 작업으로 옮겨 갔으면 null). */
 export async function finishAiRun(id: number, f: FinishAiRun): Promise<AiRunRow | null> {
   const r = await itemsPool.query(
     `UPDATE org_app_ai_run SET status=$2, result=$3::jsonb, error=$4, input_tokens=COALESCE($5, input_tokens), output_tokens=COALESCE($6, output_tokens),
             retries=COALESCE($7, retries), ended_at=now(), updated_at=now()
-      WHERE id=$1 AND status IN ('queued','running') RETURNING ${COLS}`,
-    [id, f.status, f.result ? JSON.stringify(f.result) : null, f.error, f.inputTokens ?? null, f.outputTokens ?? null, f.retries ?? null]);
+      WHERE id=$1 AND status IN ('queued','running') AND ($8::bigint IS NULL OR job_id=$8) RETURNING ${COLS}`,
+    [id, f.status, f.result ? JSON.stringify(f.result) : null, f.error, f.inputTokens ?? null, f.outputTokens ?? null, f.retries ?? null, f.job ?? null]);
   return norm(r.rows[0]);
 }
 
@@ -296,7 +331,7 @@ export interface AiRunListFilter { appId: string | null; requester: string | nul
  * shared_seat = 공용 시트로 돈 실행인가(#5081 — 실행 행의 표시 · RUN_SHARED_SEAT_COL). 내 실행 판정(service.isOwnRun)이 쓴다.
  *  effort = 그 실행에 준 하네스 생각 깊이(RUN_EFFORT_COL · 없으면 null) — 목록이 model 옆에 싣는다.
  */
-export type AiRunSummaryRow = Omit<AiRunRow, "prompt" | "result" | "schema" | "system_prompt" | "proxy_token_hash"> & { prompt_preview: string; has_result: boolean; shared_seat: boolean; effort: string | null };
+export type AiRunSummaryRow = Omit<AiRunRow, "prompt" | "result" | "schema" | "system_prompt" | "proxy_token_hash"> & { prompt_preview: string; has_result: boolean; shared_seat: boolean; effort: string | null; /** 정한 차례대로 고른 계정인가(#6745 account_note). */ picked: boolean };
 /**
  * 실행 목록 — requester 를 주면 «내 실행»(보낸 것 + 내 구독으로 도는 것 · 공용 시트로 돈 실행은 빼고 — service.isOwnRun 과 한 뜻).
  *  #5081 공용 시트 표시와 effort 는 실행 행의 칸이다(RUN_SHARED_SEAT_COL · RUN_EFFORT_COL). 칸이 아직 없으면(롤 창) 새 칸부터 하나씩 빼고 다시 읽는다 —
@@ -304,19 +339,19 @@ export type AiRunSummaryRow = Omit<AiRunRow, "prompt" | "result" | "schema" | "s
  *   ⚠ 한 번에 둘 다 빼지 않는다 — 공용 시트 칸이 있는데 effort 칸 하나 때문에 표시를 false 로 읽으면 시트 계정의 «내 실행» 에 남의 실행이 섞인다.
  */
 export async function listAiRuns(f: AiRunListFilter): Promise<AiRunSummaryRow[]> {
-  const sql = (seat: string, effort: string): string =>
+  const sql = (seat: string, effort: string, picked: string): string =>
     `SELECT * FROM (
        SELECT r.id, r.status, r.app_id, r.requester, r.requester_kind, r.source, r.job_name, r.kind, r.account_kind, r.account_member, r.executor, r.job_id, r.model,
               r.label, left(regexp_replace(r.prompt, '\\s+', ' ', 'g'), 200) AS prompt_preview, (r.result IS NOT NULL) AS has_result, r.error, r.session_note, r.retries,
-              r.input_tokens, r.output_tokens, r.created_at, r.started_at, r.ended_at, r.updated_at, ${seat} AS shared_seat, ${effort} AS effort
+              r.input_tokens, r.output_tokens, r.created_at, r.started_at, r.ended_at, r.updated_at, ${seat} AS shared_seat, ${effort} AS effort, ${picked} AS picked
          FROM org_app_ai_run r
         WHERE ($1::text IS NULL OR r.app_id=$1) AND ($3::text IS NULL OR r.status=$3)
      ) x
       WHERE ($2::text IS NULL OR requester=$2 OR (account_kind='subscription' AND account_member=$2 AND NOT shared_seat))
       ORDER BY id DESC LIMIT $4`;
   const args = [f.appId, f.requester, f.status, f.limit];
-  const shapes: ReadonlyArray<readonly [string, string]> = [
-    [`r.${RUN_SHARED_SEAT_COL}`, `r.${RUN_EFFORT_COL}`], [`r.${RUN_SHARED_SEAT_COL}`, "NULL::text"], ["false", "NULL::text"],
+  const shapes: ReadonlyArray<readonly [string, string, string]> = [
+    [`r.${RUN_SHARED_SEAT_COL}`, `r.${RUN_EFFORT_COL}`, "(r.account_note IS NOT NULL)"], [`r.${RUN_SHARED_SEAT_COL}`, `r.${RUN_EFFORT_COL}`, "false"], [`r.${RUN_SHARED_SEAT_COL}`, "NULL::text", "false"], ["false", "NULL::text", "false"],
   ];
   const read = (i: number): Promise<pg.QueryResult> => itemsPool.query(sql(...shapes[i]!), args).catch((e) => {
     if (isUndefinedColumn(e) && i + 1 < shapes.length) return read(i + 1);   // undefined_column — 마이그레이션 전(머리말)
@@ -324,7 +359,7 @@ export async function listAiRuns(f: AiRunListFilter): Promise<AiRunSummaryRow[]>
   });
   const r = await read(0);
   return r.rows.map((x) => ({
-    ...x, id: Number(x.id), job_id: x.job_id == null ? null : Number(x.job_id), shared_seat: x.shared_seat === true,
+    ...x, id: Number(x.id), job_id: x.job_id == null ? null : Number(x.job_id), shared_seat: x.shared_seat === true, picked: x.picked === true,
     effort: typeof x.effort === "string" && x.effort !== "" ? x.effort : null,
   } as unknown as AiRunSummaryRow));
 }

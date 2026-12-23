@@ -28,7 +28,7 @@ import { isAdmin } from "./principal.js";
 import { logger } from "../log.js";
 import { teamOnboardingOn } from "../org/team-onboarding/flag.js";
 import { isInstalledLiv, managedSlack } from "../org/team-onboarding/slack.js";
-import { agentBridgeId, slackUnified } from "../messenger/slack/install.js";
+import { agentBridgeId, greetSlackInstaller, slackUnified } from "../messenger/slack/install.js";
 import {
   readTeamOnboarding, patchTeamOnboarding, markTeamOnboardingStep, claimGreeting, releaseGreeting, setGreetingTs,
   TEAM_ONBOARDING_STEPS, type TeamOnboardingState, type TeamOnboardingStep,
@@ -87,6 +87,8 @@ export interface TeamOnboardingDeps {
   findGreeting: (token: string, channel: string, botUserId: string | null, sinceIso: string) => Promise<string | null>;
   /** 그 에이전트가 불렸을 때 답할 수 있나 — 못 하면 그 까닭(사람에게 할 말). 화면 · 실제 실행과 같은 판정이다(v6/record/agent-account). */
   cannotAnswer: (agentKey: string) => Promise<string | null>;
+  /** (#6584) 설치한 사람에게 리브의 첫 인사를 DM 으로 보낸다 — 보냈으면 true. 설치한 사람을 모르면 false. */
+  greetInstaller: (bridgeId: string) => Promise<boolean>;
   audit: (before: unknown, after: unknown, actor: string, source: string, meta: { tokenHashPrefix?: string | null; ip?: string | null }) => Promise<void>;
   logCall: (c: { bridge_id: string; member: string; channel: string; ts: string | null; ok: boolean; error: string | null }) => Promise<void>;
   now: () => Date;
@@ -164,6 +166,7 @@ const LIVE: TeamOnboardingDeps = {
     }
     return null;
   },
+  greetInstaller: (bridgeId) => greetSlackInstaller(bridgeId),
   cannotAnswer: async (agentKey) => {
     //  부르면 답하지 못하는 상태로 «불러 보세요» 인사를 팀 채널에 올리지 않는다.
     const { executionAvailability } = await import("../v6/record/agent-account.js");
@@ -185,7 +188,7 @@ const LIVE: TeamOnboardingDeps = {
 };
 
 const INPUT = {
-  channel: z.string().max(40).describe("첫 인사를 올릴 슬랙 채널 id(C… · G… — 이름이 아니라 id). 사람이 고른 채널이고 다리의 봇이 들어가 있어야 한다"),
+  channel: z.string().max(40).optional().describe("첫 인사를 올릴 슬랙 채널 id(C… · G… — 이름이 아니라 id). 사람이 고른 채널이고 다리의 봇이 들어가 있어야 한다. 라이블리 슬랙 앱을 설치했으면 생략한다 — 채널에 올리지 않고 설치한 사람에게 DM 으로 인사한다"),
   external_ack: z.boolean().describe("바깥 사람 요청 안내를 사람이 듣고 동의했나 — true 여야 돈다. 이 AI 팀원은 라이블리에 가입하지 않은 같은 슬랙의 사람이 불러도 답해서, 회사 자료가 그 사람에게 닿을 수 있다"),
   examples: z.array(z.string().max(200)).max(3).optional().describe("인사에 실을 «이런 일을 시켜 보세요» 세 줄 — 수집된 자료를 보고 그 팀에 맞게 쓴 것(정확히 3개 · 한 줄씩 · 120자까지). 생략하면 기본 예시"),
 };
@@ -243,7 +246,7 @@ export function makeTeamOnboardingCapability(d: TeamOnboardingDeps = LIVE): Capa
     description:
       "팀 랜딩(lvly.io/team)으로 가입한 워크스페이스에서만 되는 온보딩 도구다(관리자 · 한 번). 리브 앱을 설치하거나 개별 앱의 토큰 둘을 저장한 뒤 부른다. "
       + "① 에이전트 스위치를 켠다 ② 워크스페이스의 기본 에이전트(«리브» · 지식 읽기)가 구성원 전체와 바깥 사람의 요청을 받게 한다 — 없으면 만들어 바로 확정한다 "
-      + "③ 설치한 리브를 사용하거나 개별 앱을 연결한다 ④ 고른 채널에 그 에이전트의 첫 인사를 한 번 올린다. "
+      + "③ 설치한 리브를 사용하거나 개별 앱을 연결한다 ④ 첫 인사를 한 번 한다 — 라이블리 슬랙 앱을 설치했으면 channel 없이 불러 설치한 사람에게 DM 으로, 개별 앱이면 고른 채널에. "
       + "결과의 steps 에 걸음마다 한 일(done · skipped)과 실패 이유(failed · unknown)가 온다. 중간에 실패하면 원인을 푼 뒤 같은 입력으로 다시 부른다 — 끝난 걸음은 건너뛰고 이어 간다. "
       + "done:true 면 끝났고 다시 부를 수 없다. 에이전트의 정의 · 다리의 모양은 입력으로 받지 않는다. 그 밖의 워크스페이스에서는 거절한다. 절차는 liv-connect-slack 스킬의 «슬랙에서 답하는 AI 팀원».",
     scope: "admin",
@@ -254,7 +257,7 @@ export function makeTeamOnboardingCapability(d: TeamOnboardingDeps = LIVE): Capa
     handler: async (input: Input, user: LivelyUser, ctx?: CapabilityCtx) => {
       let state = await assertTeamOnboardingOpen(user, d, "팀 랜딩 온보딩을 돌릴");
       const channel = String(input?.channel ?? "").trim();
-      if (!GREETING_CHANNEL_RE.test(channel)) throw new HttpError(400, "channel 은 인사를 올릴 슬랙 채널 id(C… · G…)입니다 — 채널 이름이 아니라 id 를 적으세요");
+      if (channel && !GREETING_CHANNEL_RE.test(channel)) throw new HttpError(400, "channel 은 인사를 올릴 슬랙 채널 id(C… · G…)입니다 — 채널 이름이 아니라 id 를 적으세요");
       if (input?.external_ack !== true) {
         throw new HttpError(400, `external_ack 가 true 여야 합니다 — 먼저 사람에게 알리고 동의를 받으세요: ${EXTERNAL_NOTICE}`, { body: { code: "external_ack_required", notice: EXTERNAL_NOTICE } });
       }
@@ -263,6 +266,9 @@ export function makeTeamOnboardingCapability(d: TeamOnboardingDeps = LIVE): Capa
       const liv = await livInstall(d, state, user.userId);
       if (liv && !liv.ready) throw new HttpError(409, "리브가 대화할 워크스페이스와 실행 상태를 확인해 주세요.");
       if (liv && !liv.bridge) throw new HttpError(409, "자료를 연결한 슬랙 워크스페이스에 리브 앱을 설치하고 대화를 켜 주세요.");
+      //  (#6584 · 원준 2026-12-22 «슬랙 앱 추가만») 채널 없는 호출은 라이블리 슬랙 앱을 설치한 워크스페이스에서만 된다 — 인사는 설치한 사람의 DM 으로 간다.
+      //   직접 만든 앱(개별 앱)은 설치한 사람을 알 수 없어 채널이 있어야 한다.
+      if (!channel && !liv?.bridge) throw new HttpError(400, "channel 이 필요합니다 — 인사를 올릴 슬랙 채널 id(C… · G…)를 적으세요(라이블리 슬랙 앱을 설치했을 때만 생략합니다)");
 
       const actor = actorOf(user), source = ctx?.source ?? "web";
       const meta = { tokenHashPrefix: ctx?.tokenHashPrefix ?? null, ip: ctx?.ip ?? null };
@@ -396,6 +402,16 @@ export function makeTeamOnboardingCapability(d: TeamOnboardingDeps = LIVE): Capa
       // ④ 첫 인사 — 한 번만
       try {
         if (state.greeting?.ts) { steps.push({ step: "greeting", status: "skipped", detail: `첫 인사는 이미 올라갔습니다(채널 ${state.greeting.channel})` }); return finish(); }
+        if (!channel) {
+          //  채널에 올리지 않는다 — 설치한 사람에게 DM 한 번. 리브가 아직 답할 수 없으면 그 인사가 까닭을 말한다(온보딩은 막지 않는다 — 앱 추가로 끝난다).
+          //   끝난 걸음으로 먼저 적는다: 보내다 끊겨 다시 불려도 DM 이 두 번 가지 않는다.
+          if (state.steps.greeting) { steps.push({ step: "greeting", status: "skipped", detail: "첫 인사는 이미 보냈습니다" }); return finish(); }
+          await d.markStep("greeting", at());
+          const sent = await d.greetInstaller(bridge.id).catch((err: unknown) => { logger.warn({ err: String(err) }, "팀 랜딩 온보딩: 설치한 사람에게 첫 인사를 보내지 못했다"); return false; });
+          steps.push({ step: "greeting", status: "done", detail: sent ? `설치한 사람에게 «${agent.name}» 의 첫 인사를 DM 으로 보냈습니다(채널에는 올리지 않았습니다)` : "첫 인사를 보내지 못했습니다 — 슬랙에서 리브에게 먼저 말을 걸면 됩니다",
+            ...(sent ? {} : { warnings: ["설치한 사람에게 DM 을 보내지 못했습니다"] }) });
+          return finish();
+        }
         const blocked = await d.cannotAnswer(agent.key);
         if (blocked) { steps.push({ step: "greeting", status: "failed", reason: blocked }); return finish(); }
         const token = bridge.bot_token_ref ? await d.readSecret(bridge.bot_token_ref) : null;
@@ -485,7 +501,7 @@ export async function teamOnboardingView(user: LivelyUser, d: Pick<TeamOnboardin
 }
 
 /**
- * 화면이 묻는 창구 — 가져오기 창이 처음 설정에서 한 번 읽어 «팀 랜딩 온보딩» 차례로 열지 정한다(web/v2/connect-hub.ts).
+ * 화면이 묻는 창구 — 가져오기 창이 처음 설정에서 한 번 읽어 «팀 랜딩 온보딩» 차례로 열지 정한다(apps/builtin/connect/ui/app.ts).
  *  GET /api/ui/me 에 싣지 않는 까닭: 표시는 계정 서버에 묻는 값이라, 모든 화면 부팅이 그 물음을 기다리게 하지 않는다.
  */
 const meTeamOnboarding: Capability = {
@@ -502,7 +518,7 @@ const meTeamOnboarding: Capability = {
   },
 };
 
-/** 유입 설문의 선택지 — 화면(web/v2/team-onboarding-ui.ts TEAM_UI_COPY.surveyOpts)과 한 벌이다. */
+/** 유입 설문의 선택지 — 화면(apps/builtin/connect/ui/team.ts TEAM_UI_COPY.surveyOpts)과 한 벌이다. */
 export const TEAM_SURVEY_KEY = "team_heard_from";
 export const TEAM_SURVEY_QUESTION = "리브를 어디서 알게 되셨나요?";
 export const TEAM_SURVEY_CHOICES = ["friend", "linkedin", "x", "threads", "youtube", "instagram", "search", "ai", "community", "newsletter", "event", "other"] as const;

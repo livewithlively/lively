@@ -524,14 +524,14 @@ export async function getAgentJob(id: number): Promise<AgentJobRow | null> {
 
 /** 판 콜백의 대조에 필요한 것만 — 비밀이 맞는지 모르는 요청에 프롬프트·결과(행당 수백 KB)를 읽지 않는다. */
 /** account_kind — #5101 대화 기록 보고(API 키 작업만 받는다)를 본문을 읽기 전에 거른다(오래된 칸이라 롤 창에도 있다). */
-export interface AgentJobAuthRow { id: number; status: AgentJobStatus; boot_hash: string | null; fail_hash: string | null; secret_hash: string | null; account_kind: "subscription" | "api_key"; homeless?: boolean }
+export interface AgentJobAuthRow { id: number; status: AgentJobStatus; boot_hash: string | null; fail_hash: string | null; secret_hash: string | null; account_kind: "subscription" | "api_key"; homeless?: boolean; session_id?: string | null }
 export async function getAgentJobAuth(id: number): Promise<AgentJobAuthRow | null> {
   if (!Number.isSafeInteger(id) || id < 1) return null;
-  const r = (await q(itemsPool, `SELECT id, status, boot_hash, fail_hash, secret_hash, account_kind, homeless FROM org_agent_job WHERE id=$1`, [id]))[0];
+  const r = (await q(itemsPool, `SELECT id, status, boot_hash, fail_hash, secret_hash, account_kind, homeless, session_id FROM org_agent_job WHERE id=$1`, [id]))[0];
   return r ? {
     id: Number(r.id), status: r.status as AgentJobStatus, boot_hash: (r.boot_hash as string | null) ?? null,
     fail_hash: (r.fail_hash as string | null) ?? null, secret_hash: (r.secret_hash as string | null) ?? null,
-    account_kind: r.account_kind === "api_key" ? "api_key" : "subscription", homeless: r.homeless === true,
+    account_kind: r.account_kind === "api_key" ? "api_key" : "subscription", homeless: r.homeless === true, session_id: (r.session_id as string | null) ?? null,
   } : null;
 }
 
@@ -650,8 +650,8 @@ export async function requestCancelAgentJob(id: number, reason: string | null = 
  *  project_id · cwd 는 도는 동안 재판정(#5081 공용 시트 작업의 모양 — plan.sharedSeatJobRefusal)이 본다.
  */
 export type AgentJobSweepRow = Pick<AgentJobRow, "id" | "harness" | "status" | "reaped" | "session_id" | "mcp_token_hash" | "timeout_sec" | "cancel_requested" | "account_kind" | "requester"
-  | "created_at" | "claimed_at" | "started_at" | "last_tick_at" | "ended_at" | "error" | "app_id" | "account_member" | "project_id" | "cwd">;
-const SWEEP_COLS = `id, harness, status, reaped, session_id, mcp_token_hash, timeout_sec, cancel_requested, account_kind, requester, app_id, account_member, project_id, cwd,
+  | "created_at" | "claimed_at" | "started_at" | "last_tick_at" | "ended_at" | "error" | "app_id" | "account_member" | "project_id" | "cwd" | "homeless">;
+const SWEEP_COLS = `id, harness, status, reaped, session_id, mcp_token_hash, timeout_sec, cancel_requested, account_kind, requester, app_id, account_member, project_id, cwd, homeless,
   created_at, claimed_at, started_at, last_tick_at, ended_at, left(error, 600) AS error`;
 
 /** 감시 대상 — 열린 작업과, 끝났지만 아직 걷지 않은 작업(열린 작업 인덱스의 조건과 같은 꼴). */

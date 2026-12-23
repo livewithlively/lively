@@ -1,0 +1,13 @@
+name: 격리 실행기
+description: 맥 · 윈도우 앱에 넣을 격리 실행의 실행기를 만든다(#6707 — desktop/guest-build.mjs). 앱을 묶기 전에 부른다. 서명은 앱과 함께 한다.
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-go@v5
+      if: runner.os == 'Windows'
+      with:
+        go-version-file: desktop/guest-win/go.mod
+        cache-dependency-path: desktop/guest-win/go.sum
+    - shell: bash
+      working-directory: desktop
+      run: node guest-build.mjs

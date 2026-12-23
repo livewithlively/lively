@@ -254,3 +254,13 @@ test("shared status and actions reuse only the verified personal Claude director
   assert.throws(() => bindVerifiedClaudeProfile("alice", root), /no eligible/);
   assert.deepEqual(memberHomes("alice", root), other);
 });
+
+test("(#6707) 자리가 뜨기 전에 취소해도 뒤늦게 뜬 자리를 치운다. 같은 AI 로 다시 시작했으면 그 자리는 두어야 한다", async () => {
+  const child = () => Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(), pid: undefined, exitCode: null, signalCode: null, kill() { this.killed = true; return true; }, killed: false }) as unknown as ChildProcessWithoutNullStreams & { killed: boolean };
+  const seats: { ok: (c: ChildProcessWithoutNullStreams) => void; no: (e: Error) => void }[] = [], released: string[] = [];
+  const jobs = pcAiJobs(async () => true, () => new Promise((ok, no) => { seats.push({ ok, no }); }), (ai) => { released.push(ai); });
+  jobs.handle(request); jobs.handle({ ...request, action: "cancel" }); assert.deepEqual(released, ["claude"]);
+  const late = child(); seats[0]!.ok(late); await tick(); await tick(); assert.equal(late.killed, true); assert.deepEqual(released, ["claude", "claude"], "뒤늦게 뜬 자리가 남아 게스트가 쉬지 못한다");
+  const second = { ...request, id: "b".repeat(32) }; jobs.handle(second); jobs.handle({ ...second, action: "cancel" }); released.length = 0;
+  jobs.handle({ ...request, id: "c".repeat(32) }); seats[1]!.no(new Error("자리를 만들지 못했다")); await tick(); await tick(); assert.deepEqual(released, [], "다시 시작한 로그인의 자리를 치운다");
+});

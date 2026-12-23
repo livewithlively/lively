@@ -1,0 +1,20 @@
+{
+  "$schema": "https://dev.lvly.io/ui/lively-app.schema.json",
+  "id": "distill",
+  "title": "증류",
+  "version": "0.1.0",
+  "publisher": { "name": "Lively" },
+  "instances": {
+    "project": "global",
+    "multiplicity": "single"
+  },
+  "system": {
+    "renderer": "classic",
+    "route": "#/context"
+  },
+  "permissions": {
+    "scopes": [],
+    "tools": [],
+    "notifications": true
+  }
+}

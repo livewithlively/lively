@@ -5,7 +5,7 @@
 //   · 문서를 누르면 이동하지 않는다. 오른쪽 640px 덧창(사이드 피크)에서 마크다운으로 읽는다.
 //   · «2안 사이드 피크를 기본으로 하고, 덧창 머리의 [고정]으로 3안으로 옮길 수 있게» — 3안은 셸 오른쪽 칸에 문서를 띄워 두는 것.
 //     그 칸의 이름은 사용자에게 «우측 사이드바»다(내부 이름을 화면 글에 쓰지 않는다).
-//  모양은 [AI 세션] 전체 목록(bins.ts renderSessAll · 47-v2-rail.css .v2-sa)과 같은 부품이다. 여기 것은 .v2-wk 로 열 폭만 바꾼다.
+//  모양은 [AI 세션] 전체 목록(sess-all-screen.ts · 47-v2-rail.css .v2-sa)과 같은 부품이다. 여기 것은 .v2-wk 로 열 폭만 바꾼다.
 //  잣대(주소 → 범위 · 묶기 · 카드 · 「이번 주」 · 덧창 본문 · 고정 손님)는 잎 모듈 lib/wiki-list.ts 한 자리(scripts/wiki-main.test.mjs).
 //  편집 · 크게는 종전 문서 화면(#/k/<name>)으로 간다 — 문서 화면이 곧 에디터다(#764).
 import { absTime, api, el, hasScope, personDisplayName, personFace, relTime, renderMarkdown, replaceKids, state, sv } from '../core.js';
@@ -44,7 +44,7 @@ const readBy = (): WikiGroupBy => {
 let by: WikiGroupBy = readBy();
 const saveBy = (v: WikiGroupBy): void => { by = v; try { localStorage.setItem(BY_KEY, v); } catch (_) { /* 저장소를 못 쓰는 창 */ } };
 const fmt = (n: number): string => Number(n).toLocaleString('en-US');
-/** 셸 아이콘 사전에 없는 꺾쇠 둘(bins.ts 와 같은 선). */
+/** 셸 아이콘 사전에 없는 꺾쇠 둘(bin-rows.ts 와 같은 선). */
 const IC_DOWN = 'M6 9l6 6 6-6';
 const IC_UP = 'M18 15l-6-6-6 6';
 const pathIcon = (d: string, cls: string): SVGElement => sv('svg', { viewBox: '0 0 24 24', class: cls, 'aria-hidden': 'true' }, sv('path', { d }));

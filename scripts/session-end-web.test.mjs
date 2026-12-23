@@ -97,6 +97,7 @@ test("F5 꺼진 세션의 이름 — 누가 끝냈나로 부르고, 모르면 �
   assert.equal(n({ endNote: { why: "launch_fail", at: sec } }), "AI 가 뜨자마자 끝난 세션");
   assert.equal(n({ endNote: { why: "lost", at: sec } }), "끝난 이유를 알 수 없는 세션", "사라짐은 원인을 단정하지 않는다");
   assert.equal(n({ oomKilled: true }), "메모리가 모자라 멈춘 세션");
+  assert.equal(n({ lastRun: { run: "working", at: sec } }), "일하던 중에 끊긴 세션", "컴퓨터가 꺼진 것을 메모리 탓으로 부른다");
   assert.equal(n({ endNote: { why: "reclaim", at: sec } }), "시스템이 잠시 꺼 둔 세션", "회수만으로는 «작업이 끝나» 를 단정하지 않는다");
   assert.equal(n({ endNote: { why: "reclaim", at: sec }, stopNote: { why: "done", at: sec } }), "작업이 끝나 잠시 꺼 둔 세션");
   assert.equal(n({ stopNote: { why: "asking", at: sec } }), "답을 기다리다 잠시 꺼 둔 세션");

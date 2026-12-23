@@ -32,7 +32,8 @@ export function choiceAskPayload(input: Record<string, unknown>): ChoiceAskPaylo
   if (key && !SLUG.test(key)) throw new HttpError(400, "key 는 소문자·숫자·_.- 만 씁니다(통계 축이라 안정적이어야 합니다)");
   if (!question) throw new HttpError(400, "question 이 필요합니다");
   const raw = Array.isArray(input.options) ? input.options : [];
-  const options = raw.slice(0, 12).map((o) => {
+  //  (#6584) 슬랙 채널 고르기는 채널이 아주 많은 회사가 있다 — 그 물음만 목록 · 검색으로 그리므로(apps/builtin/connect/ui/app.ts 팀 차례) 넉넉히 싣는다.
+  const options = raw.slice(0, key === "team_slack_channels" ? 400 : 12).map((o) => {
     const r = (o ?? {}) as Record<string, unknown>;
     const id = String(r.id ?? "").trim().slice(0, 40);
     const label = String(r.label ?? "").trim().slice(0, 80);
@@ -78,7 +79,7 @@ const choiceInput = {
   question: z.string().optional().describe("사람에게 보일 질문 한 줄."),
   why: z.string().optional().describe("왜 묻는지 한 줄."),
   options: z.array(z.object({ id: z.string(), label: z.string(), hint: z.string().optional() })).optional()
-    .describe("선택지 2~12개. id 는 소문자 슬러그(집계 값), label 은 사람 말."),
+    .describe("선택지 2~12개(key 가 team_slack_channels 면 400개까지). id 는 소문자 슬러그(집계 값), label 은 사람 말."),
   multi: z.boolean().optional().describe("복수 선택 허용(쓰는 도구를 다 고르기 등)."),
   allow_other: z.boolean().optional().describe("'그 외' 자유입력 허용 — 목록에 없는 것을 놓치지 않는다."),
   cancel: z.boolean().optional().describe("true 면 이 세션에서 걸어 둔 객관식 질문을 내린다."),

@@ -1,0 +1,78 @@
+{
+  "plan": {
+    "plan": null,
+    "distill": { "blocked": false, "reason": null, "until": null, "message": null, "used": 120.5, "limit": 800, "priced": true }
+  },
+  "plan_blocked": {
+    "plan": null,
+    "distill": { "blocked": true, "reason": "share", "until": "2026-12-28T00:00:00+09:00", "message": "이번 주에 증류가 쓸 AI 크레딧을 다 썼습니다. 12월 28일(월) 0시에 이어서 합니다.", "used": 800, "limit": 800, "priced": true }
+  },
+  "request": {
+    "v": 1, "run": "d18231", "step": 1, "purpose": "save",
+    "duty": {
+      "key": "issue-threads", "label": "이슈와 PR 대화", "scope": "종류 github_issue", "criteria": "남길 기준", "format": null,
+      "target_category": null, "default_type": null, "name_prefix": null, "by_thread": true
+    },
+    "workspace": {
+      "today": "2026-12-23", "policy": "인입 정책 요약", "writing": "조직의 서술 형식 안내", "locks": true,
+      "categories": [{ "key": "runtime-ops", "name": "실행 환경", "covers": "다루는 범위" }]
+    },
+    "sources": [
+      {
+        "id": 101, "kind": "github_issue", "system": "github", "title": "배포가 멈춘다", "at": "2026-12-20T03:00:00Z", "by": "sangmin", "channel": "livewithlively/lively",
+        "thread": "t-1", "marks": [], "meta": { "state": "closed", "number": "2310" }, "locked": false, "context": true, "body": "이미 판정한 첫 글", "cut": false, "file": null
+      },
+      {
+        "id": 102, "kind": "github_issue", "system": "github", "title": "배포가 멈춘다", "at": "2026-12-22T09:00:00Z", "by": "wonjoon", "channel": "livewithlively/lively",
+        "thread": "t-1", "marks": [], "meta": { "state": "closed", "number": "2310" }, "locked": false, "context": false, "body": "원인은 이미지 내보내기의 제한 시간이다. 배포는 화요일에 한다.", "cut": false, "file": null
+      },
+      {
+        "id": 103, "kind": "local_file", "system": "local", "title": "회의록.pdf", "at": "2026-12-22T10:00:00Z", "by": "sangmin", "channel": "회의",
+        "thread": "t-2", "marks": ["personal"], "meta": {}, "locked": false, "context": false, "body": "[BINARY]", "cut": false, "file": { "name": "회의록.pdf", "mime": "application/pdf", "bytes": 120000 }
+      },
+      {
+        "id": 104, "kind": "slack", "system": "slack", "title": "점심", "at": "2026-12-22T11:00:00Z", "by": "sangmin", "channel": "잡담",
+        "thread": "t-3", "marks": [], "meta": {}, "locked": false, "context": false, "body": "점심 먹으러 갑니다", "cut": false, "file": null
+      }
+    ],
+    "known": [{ "name": "deploy-stall-2310", "title": "배포가 멈추는 원인", "thread": "t-1" }],
+    "state": null,
+    "answers": []
+  },
+  "replies": {
+    "ask": {
+      "v": 1, "next": "ask", "state": "봉한 글",
+      "asks": [
+        { "id": "q1", "kind": "search", "queries": ["배포 멈춤 이미지 내보내기"], "limit": 8 },
+        { "id": "q2", "kind": "read", "names": ["deploy-stall-2310", "no-such-name"] },
+        { "id": "q3", "kind": "file", "source": 103 },
+        { "id": "q4", "kind": "check", "items": [{ "op": "append", "name": "deploy-stall-2310", "body": "덧붙일 글", "sources": [102], "why": "까닭" }] }
+      ]
+    },
+    "go_on": { "v": 1, "next": "ask", "state": "봉한 글", "asks": [] },
+    "done": {
+      "v": 1, "next": "done",
+      "items": [
+        { "op": "create", "name": "release-day-tuesday", "title": "배포는 화요일에 한다", "type": "decision", "category": "runtime-ops", "lifecycle": "active", "body": "본문", "sources": [102], "why": "새 결정" },
+        { "op": "append", "name": "deploy-stall-2310", "title": null, "body": "덧붙일 글", "sources": [102], "why": "원인이 밝혀졌다" },
+        { "op": "edit", "name": "deploy-stall-2310", "title": "배포가 멈추는 원인과 고침", "edits": [{ "old": "원인은 모른다", "new": "원인은 이미지 내보내기의 제한 시간이다" }], "sources": [102], "why": "낡은 문장" },
+        { "op": "cite", "name": "deploy-stall-2310", "sources": [102], "why": "내용이 이미 있다" }
+      ],
+      "skipped": [{ "sources": [104], "why": "잡담" }],
+      "left": [{ "sources": [103], "why": "cost" }],
+      "used": { "read_units": 2, "items": 3, "credits": 62 }
+    },
+    "wait": { "v": 1, "next": "wait", "reason": "daily", "until": "2026-12-24T00:00:00+09:00", "message": "오늘 증류가 쓸 수 있는 양을 다 썼습니다. 내일 이어서 합니다." },
+    "error": { "v": 1, "next": "error", "code": "model_refused", "fault": "source", "message": "모델이 이 자료를 다루지 않았습니다" }
+  },
+  "answers": [
+    { "id": "q1", "hits": [{ "name": "deploy-stall-2310", "title": "배포가 멈추는 원인", "type": "reference", "category": "runtime-ops", "updated": "2026-12-20", "snippet": "원인은 모른다" }] },
+    { "id": "q2", "docs": [
+      { "name": "deploy-stall-2310", "title": "배포가 멈추는 원인", "type": "reference", "category": "runtime-ops", "version": 7, "can": "edit", "body": "원인은 모른다", "cut": false },
+      { "name": "no-such-name", "missing": true }
+    ] },
+    { "id": "q3", "unsupported": true },
+    { "id": "q4", "checks": [{ "problems": [{ "code": "style", "message": "제목이 60자를 넘는다" }] }] }
+  ],
+  "answer_file": { "id": "q3", "file": { "mime": "application/pdf", "bytes": 3, "data": "AAAA" } }
+}

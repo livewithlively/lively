@@ -12,13 +12,15 @@ export interface AgentWork {
   agentKey: string; routine: string | null; trigger: "schedule" | "manual"; eventId: string;
   /** manual 이면 그 사람. schedule 이면 비운다. */
   member?: { id: string; name?: string } | null;
-  createdBy?: string | null; text?: string; context?: ContextLine[]; attachments?: AttachmentRef[];
+  createdBy?: string | null;
+  /** 이 일을 부탁한 구성원 — 예약에 적은 사람 · 화면에서 깨운 관리자. AI 계정을 고를 때만 쓴다. */
+  asker?: string | null; text?: string; context?: ContextLine[]; attachments?: AttachmentRef[];
 }
 export async function startAgentWork(w: AgentWork): Promise<WorkResult> {
   const { agentRuntime } = await import("./live.js");
   return (await agentRuntime()).startWork({
     v: CONTRACT_VERSION, workspaceId: currentWorkspaceId(), eventId: w.eventId, agentKey: w.agentKey, routine: w.routine, text: w.text ?? "", reply: null,
-    requester: { actor: w.member ? personHere(w.member.id, w.member.name) : agentItself(w.agentKey), trigger: w.trigger, createdBy: w.createdBy ?? null, appId: null },
+    requester: { actor: w.member ? personHere(w.member.id, w.member.name) : agentItself(w.agentKey), trigger: w.trigger, createdBy: w.createdBy ?? null, appId: null, ...(w.asker ? { asker: w.asker } : {}) },
     ...(w.context ? { context: w.context } : {}), ...(w.attachments ? { attachments: w.attachments } : {}),
   });
 }

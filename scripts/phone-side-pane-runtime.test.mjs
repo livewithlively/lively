@@ -10,8 +10,10 @@
 //  폰(폭 ≤640)
 //   D1 칸 셸이 주는 appDoor: 붙은 앱 1개 → {제목 «장표 수정», 수 1, 아이콘} · D2 하나 더 붙음 → «앱 2개» · 수 2 · D3 다 뗌 → null
 //   D1b appDoor.open() → 서랍이 열리고(onOpenDrawer) 곁칸의 붙은 앱 탭이 켜진다
-//   H0 실제 세션 머리줄(mountSessionChat): [붙은 앱] 단추가 있고 처음엔 숨었다 · H1 watch 가 앱을 주면 보이고 이름표 «붙은 앱 장표 수정 열기» · 글자 · 아이콘
-//   H2 누르면 appDoor.open() · H3 앱 2개면 이름표 «붙은 앱 2개 열기» · H4 연결 이상(data-term=wait)이면 걷음 · H5 null 이면 숨음 · H6 머리줄을 내리면 구독을 끊는다
+//   H0 실제 세션 머리줄(mountSessionChat): [붙은 앱] 단추가 있고 처음엔 숨었다 · H1 watch 가 앱을 주면 이름표 «붙은 앱 장표 수정 열기» · 글자 · 아이콘을 받지만 폰에는 서지 않는다(#6761)
+//   H2 누르면 appDoor.open() · H3 앱 2개면 이름표 «붙은 앱 2개 열기» · H4 태블릿 · 눕힌 폰에는 선다 · H5 null 이면 숨음 · H6 머리줄을 내리면 구독을 끊는다
+//   H8 #6761 복제 · 옮기기 · 붙은 앱이 다 되는 세션도 오른쪽 위에는 [자료] · [⋯] 만 서고, 글자가 단추 밖으로 넘치지 않는다. 옮기기만 되어도 같다
+//   H9 #6761 [⋯] 창에 «세션 복제» 줄이 서고 누르면 onFork · 복제할 수 없는 세션과 데스크톱에는 없다
 //   A1 서랍에 독이 없다(독 숨음 · 가림 폭 0px)
 //   B0 쓰기 전: 탭 바가 서고 서랍 바닥 = 탭 바 위 · B1 앱 화면 안 글 칸 초점 → 탭 바 숨음 · 서랍 바닥 = 화면 끝 · B3 앱 안 단추로 옮기면 돌아온다
 //   B2 앱 안 체크 상자 초점 → 그대로 · B6 곁칸 글 입력칸 · B6t 글 칸(textarea) · B6c 편집 가능한 글 초점 → 숨음
@@ -160,14 +162,36 @@ async function PAGE_MAIN() {
     out.h2 = door.opens;
     door.fn && door.fn({ title: "앱 2개", count: 2, icon: icon() });
     out.h3 = { label: bt() && bt().getAttribute("aria-label"), text: bt() && bt().textContent.trim() };
-    const hd = box.querySelector(".sc-head");
-    if (hd) { hd.dataset.term = "wait"; out.h4 = disp(); hd.dataset.term = "ok"; out.h4ok = disp(); }
     door.fn && door.fn(null);
     out.h5 = { hidden: !!bt() && bt().hidden, disp: disp() };
     door.fn && door.fn({ title: "장표 수정", count: 1, icon: icon() });
     out.wide = disp();
     try { h && h.destroy(); } catch (e) { out.destroyErr = String(e); }
     out.h6 = door.fn === null;
+    box.remove();
+    return out;
+  };
+  //  #6761 — 오른쪽 위에 보이는 단추와 [⋯] 창의 복제 줄
+  const headActs = async (canFork) => {
+    const box = document.createElement("div"); box.style.cssText = "position:fixed;left:0;top:0;width:100%;height:300px;z-index:99;background:var(--bg)";
+    document.body.append(box);
+    let forks = 0;
+    const door = { watch(fn) { fn({ title: "장표 수정", count: 1, icon: null }); return () => {}; }, open() {} };
+    const h = PN.mountSessionChat(box, { id: "box-b", label: "회의 정리 앱 빌드용 임시 세션", projectId: 0, owned: true, live: true, alive: true, raw: {} },
+      { bigHead: true, appDoor: door, onOpenFiles() {}, onOpenSidebar() {}, onFork() { forks++; }, canFork: () => canFork, onMove() {}, canMove: () => true, moveLabel: "프로젝트에 붙이기" });
+    await sleep(150);
+    const r = box.querySelector(".sc-head-r"), pill = r.getBoundingClientRect(), left = box.querySelector(".sc-head-l").getBoundingClientRect();
+    const seen = [...r.querySelectorAll("button")].filter((b) => b.getClientRects().length);
+    const out = { labels: seen.map((b) => b.getAttribute("aria-label")), spill: seen.filter((b) => b.scrollWidth > b.clientWidth + 1).map((b) => b.getAttribute("aria-label")),
+      inside: seen.every((b) => { const q = b.getBoundingClientRect(); return q.left >= pill.left - 1 && q.right <= pill.right + 1; }), apart: left.right <= pill.left, vw: pill.right <= innerWidth };
+    [...r.querySelectorAll("button")].pop().click();
+    await sleep(300);
+    const row = [...document.querySelectorAll(".v2set-row")].find((n) => n.querySelector(".n") && n.querySelector(".n").textContent === "세션 복제");
+    out.row = !!row;
+    if (row) row.querySelector("button").click();
+    out.forks = forks;
+    document.querySelectorAll(".v2me-back").forEach((n) => n.remove());
+    try { h && h.destroy(); } catch (e) { out.err = String(e); }
     box.remove();
     return out;
   };
@@ -254,6 +278,7 @@ async function PAGE_MAIN() {
       p.big = await bigView();
       p.bigTab = await bigTab(false);
       p.head = await headReal();
+      p.acts = await headActs(true); p.acts1 = await headActs(false);
     } else {
       const q = {}; R.q = q;
       //  서랍(좁은 폭)이면 머리줄 [자료] 와 같은 함수(showPart)로 연다 · 데스크톱은 곁칸이 늘 보인다
@@ -265,6 +290,7 @@ async function PAGE_MAIN() {
       q.bigTab = await bigTab(false);
       q.bigTabBlocked = await bigTab(true);
       q.head = await headReal();
+      q.acts = await headActs(true);
     }
   } catch (e) { R.err = String(e && e.stack || e); }
   R.vp = [innerWidth, innerHeight];
@@ -307,10 +333,14 @@ check(Js(p.d2) === Js({ title: "앱 2개", count: 2, icon: "svg" }), "D2 하나 
 check(p.d3 === "null", "D3 다 떼면 null", p.d3);
 check(!!p.before && !p.before.mAside && p.before.act === "files" && !!p.after && p.after.mAside && p.after.opens > p.before.opens && p.after.act === "sessapp", "D1b appDoor.open() → 서랍이 열리고 붙은 앱 탭이 켜진다", { before: p.before, after: p.after });
 check(!!hp.h0 && hp.h0.exists && hp.h0.hidden && hp.h0.disp === "none", "H0 실제 세션 머리줄에 [붙은 앱] 단추가 있고 처음엔 숨었다", hp.h0);
-check(!!hp.h1 && hp.h1.disp !== "none" && hp.h1.label === "붙은 앱 장표 수정 열기" && hp.h1.text === "장표 수정" && hp.h1.svg, "H1 watch 가 앱을 주면 보인다 · 이름표 · 글자 · 아이콘", hp.h1);
+check(!!hp.h1 && hp.h1.disp === "none" && hp.h1.label === "붙은 앱 장표 수정 열기" && hp.h1.text === "장표 수정" && hp.h1.svg, "H1 watch 가 앱을 주면 이름표 · 글자 · 아이콘을 받는다 · 폰에는 서지 않는다(#6761)", hp.h1);
 check(hp.h2 === 1, "H2 누르면 appDoor.open()", hp.h2);
 check(!!hp.h3 && hp.h3.label === "붙은 앱 2개 열기" && hp.h3.text === "앱 2개", "H3 앱 2개면 이름표 «붙은 앱 2개 열기»(«붙은 앱 앱 2개» 로 겹치지 않는다)", hp.h3);
-check(hp.h4 === "none" && hp.h4ok !== "none", "H4 연결 이상(data-term=wait)이면 걷고, 돌아오면 다시 선다", { wait: hp.h4, ok: hp.h4ok });
+const shows = (r) => !!r.q && !!r.q.head && r.q.head.wide !== "none";
+check(shows(F) && shows(T), "H4 눕힌 폰 · 태블릿 머리줄에는 [붙은 앱] 이 선다", { flat: F.q && F.q.head && F.q.head.wide, tablet: T.q && T.q.head && T.q.head.wide });
+const two = (a) => !!a && Js(a.labels) === Js(["세션 자료 열기", "더 보기"]) && !a.spill.length && a.inside && a.apart && a.vw && !a.err;
+check(two(p.acts) && two(p.acts1), "H8 폰 오른쪽 위는 [자료] · [⋯] 뿐이고 넘치는 글자가 없다(복제 · 옮기기 · 붙은 앱이 다 되어도, 옮기기만 되어도)", { both: p.acts, move: p.acts1 });
+check(!!p.acts && p.acts.row && p.acts.forks === 1 && !p.acts1.row && !!D.q && !D.q.acts.row, "H9 폰 [⋯] 창에 «세션 복제» 줄 · 누르면 onFork · 복제할 수 없는 세션과 데스크톱에는 없다", { phone: p.acts, no: p.acts1, desktop: D.q && D.q.acts });
 check(!!hp.h5 && hp.h5.hidden && hp.h5.disp === "none", "H5 null 이면 숨는다", hp.h5);
 check(hp.h6 === true && !hp.destroyErr, "H6 머리줄을 내리면 구독을 끊는다", { h6: hp.h6, err: hp.destroyErr });
 check(!!p.dock && !p.dock.shown && p.dock.inset === "0px", "A1 폰 서랍엔 독이 없다(가림 폭 0px)", p.dock);
@@ -332,7 +362,7 @@ check(kept(p.b7), "B7 곁칸 체크 상자 초점 → 그대로", p.b7);
 check(!!p.b8 && p.b8.staleKb && p.b8.mtabs !== "none", "B8 서랍이 닫혀 있으면 «쓰는 중» 표시가 남아도 탭 바 그대로", p.b8);
 check(!!p.b9 && p.b9.partHidden && p.b9.staleKb && p.b9.mtabs !== "none" && p.b9.bottom === p.b9.tabsTop, "B9 붙은 앱 부품이 숨으면(다른 탭) 남은 표시를 안 본다", p.b9);
 check(!!p.b10 && p.b10.mtabs !== "none" && p.b10.bottom === p.b10.tabsTop, "B10 숨은 셸 탭에 남은 표시는 지금 탭의 탭 바를 숨기지 않는다", p.b10);
-check(p.f1 === "16px", "F1 폰 곁칸 태스크 추가 입력칸 16px", p.f1);
+check(p.f1 === "17px", "F1 폰 곁칸 태스크 추가 입력칸 17px", p.f1);
 check(pw <= 640 && !!p.big && Js(p.big.box) === Js([0, 0, pw, ph]) && p.big.esc === "absent" && p.big.badge !== "none" && p.big.btn === "닫기", "C1 폰 «크게 보기» = 화면 전체 · «(Esc)» 안내 없음 · «앱 UI» 배지는 남는다", { ...p.big, vp: P.vp });
 const f = F.q || {};
 check(!!f.dock && f.mAside && !f.dock.shown && f.dock.inset === "0px", "A4 눕힌 폰 서랍엔 독이 없다", f.dock);

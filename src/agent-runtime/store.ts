@@ -7,7 +7,8 @@ import type {
 } from "./contract.js";
 import { CONTRACT_VERSION, sameAudience } from "./contract.js";
 import { outId, type PastRun } from "./plan.js";
-import type { SegmentOutcome } from "./executor.js";
+import type { Placement, SegmentOutcome } from "./executor.js";
+import type { AccountNote } from "../ai-accounts/pick.js";
 
 export type Tx = pg.PoolClient;
 export { withTx };
@@ -30,13 +31,15 @@ export interface RunRow {
   relay?: Relay | null;
   id: number; conversation_id: number; state: RunState; source_event: string | null; requester: Requester; requester_key: string; requester_member: string | null;
   mode: RunMode; audience: Audience; asked_agent: string | null; prompt: string; attachments: AttachmentRef[]; context: ContextLine[];
-  agent: { key: string; name: string } | null; identity: RunPolicy["identity"] | null; policy_version: string | null; account: AccountRef | null; visible_to: Audience | null;
+  agent: { key: string; name: string; home?: string } | null; identity: RunPolicy["identity"] | null; policy_version: string | null; account: AccountRef | null; visible_to: Audience | null;
   held_text: string | null; result_text: string | null; error_code: string | null; error_message: string | null; cancel_requested_at: Date | null; cancel_by: string | null; approvals: number; last_seq: number;
   created_at: Date; started_at: Date | null; ended_at: Date | null; updated_at: Date; work: RunWork | null;
 }
 export interface SegmentRow {
   id: number; run_id: number; n: number; why: string; state: "starting" | "running" | "ended"; executor: string; exec_ref: string | null; policy_version: string | null;
   identity: RunPolicy["identity"] | null; tools: string[] | null; resumed_from: string | null; outcome: SegmentOutcome | null; attempts: number; updated_at: Date;
+  /** 옮긴 실행의 구간이면 그 자리(#6704). */
+  moved: Placement | null;
 }
 export interface InputRow { id: number; run_id: number; kind: "followup" | "choice" | "approval"; text: string; attachments: AttachmentRef[]; sent_segment: number | null; sent_at: Date | null }
 export interface WaitRow {
@@ -46,7 +49,7 @@ export interface WaitRow {
 //  work 는 행을 통째로 옮겨 읽는다 — 배포는 새 게이트웨이를 먼저 띄우고 이관을 맨 끝에 한다. 칸 이름을 바로 쓰면 그 몇 분 동안 모든 대화가 «없는 칸» 으로 멎는다(칸이 없으면 null 이다).
 const RUN_COLS = `id, conversation_id, state, source_event, requester, requester_key, requester_member, mode, audience, asked_agent, prompt, attachments, context, agent, identity,
   policy_version, account, visible_to, held_text, result_text, error_code, error_message, cancel_requested_at, cancel_by, approvals, last_seq, created_at, started_at, ended_at, updated_at, to_jsonb(org_agent_run)->'work' AS work, to_jsonb(org_agent_run)->'relay' AS relay`;
-const SEG_COLS = `id, run_id, n, why, state, executor, exec_ref, policy_version, identity, tools, resumed_from, outcome, attempts, updated_at`;
+const SEG_COLS = `id, run_id, n, why, state, executor, exec_ref, policy_version, identity, tools, resumed_from, outcome, attempts, updated_at, to_jsonb(org_agent_run_segment)->'moved' AS moved`;   // moved 는 새 칸이다 — 이관이 끝나기 전에도 읽힌다
 const num = <T extends Record<string, unknown>>(r: T | undefined, keys: string[]): T | null =>
   r ? { ...r, ...Object.fromEntries(keys.map((k) => [k, r[k] == null ? null : Number(r[k])])) } : null;
 const runOf = (r: Record<string, unknown> | undefined): RunRow | null => num(r, ["id", "conversation_id"]) as RunRow | null;
@@ -154,7 +157,7 @@ export async function setRunState(c: Tx, id: number, state: Exclude<RunState, "d
 /** 첫 구간이 정한 것을 굳힌다. account 는 한 번 적히면 바뀌지 않는다. */
 export async function bindRun(c: Tx, id: number, p: RunPolicy, account: AccountRef): Promise<void> {
   await c.query(`UPDATE org_agent_run SET agent=$2::jsonb, identity=$3::jsonb, policy_version=$4, account=COALESCE(account, $5::jsonb), updated_at=now() WHERE id=$1 AND ended_at IS NULL`,
-    [id, J({ key: p.agent.key, name: p.agent.name }), J(p.identity), p.version, J(account)]);
+    [id, J({ key: p.agent.key, name: p.agent.name, ...(p.setup ? { home: p.setup.home } : {}) }), J(p.identity), p.version, J(account)]);
 }
 export async function requestCancel(c: Tx, id: number, by: string): Promise<void> {
   await c.query(`UPDATE org_agent_run SET cancel_requested_at=COALESCE(cancel_requested_at, now()), cancel_by=COALESCE(cancel_by, $2), updated_at=now() WHERE id=$1 AND ended_at IS NULL`, [id, by]);
@@ -246,10 +249,11 @@ export async function markDeliveryFailed(rowId: number, error: string, retryMs: 
 }
 
 // ── 구간 ──────────────────────────────────────────────────────────────────────────────────
-export async function insertSegment(c: Tx, runId: number, why: string, executor: string, leaseSec: number): Promise<SegmentRow> {
+export async function insertSegment(c: Tx, runId: number, why: string, executor: string, leaseSec: number, at: Placement | null = null): Promise<SegmentRow> {
   return segOf(await one(c,
-    `INSERT INTO org_agent_run_segment(run_id, n, why, executor, attempts, lease_until)
-     VALUES ($1, COALESCE((SELECT max(n) FROM org_agent_run_segment WHERE run_id=$1), 0) + 1, $2, $3, 1, now() + make_interval(secs => $4)) RETURNING ${SEG_COLS}`, [runId, why, executor, leaseSec]))!;
+    `INSERT INTO org_agent_run_segment(run_id, n, why, executor, attempts, lease_until${at ? ", moved" : ""})
+     VALUES ($1, COALESCE((SELECT max(n) FROM org_agent_run_segment WHERE run_id=$1), 0) + 1, $2, $3, 1, now() + make_interval(secs => $4)${at ? ", $5::jsonb" : ""}) RETURNING ${SEG_COLS}`,
+    [runId, why, executor, leaseSec, ...(at ? [J(at)] : [])]))!;
 }
 export async function segmentsOf(db: Db, runId: number): Promise<SegmentRow[]> {
   return (await q(db, `SELECT ${SEG_COLS} FROM org_agent_run_segment WHERE run_id=$1 ORDER BY n`, [runId])).map((r) => segOf(r)!);
@@ -262,6 +266,10 @@ export async function segmentStarted(c: Tx, id: number, ref: string, p: RunPolic
   return !!(await one(c,
     `UPDATE org_agent_run_segment SET state='running', exec_ref=$2, policy_version=$3, identity=$4::jsonb, resumed_from=$5, tools=$6::jsonb, lease_until=NULL, updated_at=now() WHERE id=$1 AND state='starting' RETURNING id`,
     [id, ref, p.version, J(p.identity), resumedFrom, J(p.tools)]));
+}
+/** 그 구간을 돌린 계정 · 고른 까닭 · 앞에서 넘긴 계정. 칸이 아직 없는 배포 창이면 적지 않는다. */
+export async function noteAccount(id: number, note: AccountNote): Promise<void> {
+  await itemsPool.query(`UPDATE org_agent_run_segment SET account=$2::jsonb WHERE id=$1`, [id, J(note)]).catch((e) => { if (!notMigrated(e)) throw e; });
 }
 /** 구간을 닫는다 — 열려 있을 때 한 번만. */
 export async function endSegment(c: Tx, id: number, outcome: SegmentOutcome): Promise<boolean> {
@@ -303,13 +311,22 @@ export async function takeInputs(c: Tx, runId: number, segmentId: number): Promi
      RETURNING id, run_id, kind, text, attachments, sent_segment, sent_at`, [runId, segmentId]))
     .map((r) => num(r, ["id", "run_id", "sent_segment"]) as unknown as InputRow).sort((a, b) => a.id - b.id);
 }
+/** 구간의 첫 말에 실은 것 — 보낸 때와 읽은 때를 같게 적는다. 도는 중에 건넨 말과 이것으로 가른다(run-saves 의 저장 지점). */
+export async function loadInputs(c: Db, runId: number, segmentId: number, ids: readonly number[]): Promise<void> {
+  if (ids.length) await c.query(`UPDATE org_agent_run_input SET read_at=now(), sent_at=now(), sent_segment=$3 WHERE run_id=$1 AND id = ANY($2::bigint[]) AND read_at IS NULL`, [runId, ids as number[], segmentId]);
+}
 export async function markRead(c: Db, runId: number, segmentId: number, ids: readonly number[]): Promise<void> {
   if (ids.length) await c.query(`UPDATE org_agent_run_input SET read_at=now(), sent_segment=$3, sent_at=COALESCE(sent_at, now()) WHERE run_id=$1 AND id = ANY($2::bigint[]) AND read_at IS NULL`, [runId, ids as number[], segmentId]);
 }
 
-/** 이 구간이 받아 간 말을 못 읽은 것으로 돌려놓는다 — 한 일 없이 끝난 구간을 없던 것으로 치고 다시 할 때. */
-export async function unreadInputs(c: Tx, runId: number, segmentId: number): Promise<void> {
-  await c.query(`UPDATE org_agent_run_input SET read_at=NULL, sent_segment=NULL, sent_at=NULL WHERE run_id=$1 AND sent_segment=$2`, [runId, segmentId]);
+/** 이 구간이 받아 간 말을 못 읽은 것으로 돌려놓는다 — 한 일 없이 끝난 구간을 없던 것으로 치고 다시 할 때. except 는 이어 갈 기록에 이미 든 말이다. */
+export async function unreadInputs(c: Tx, runId: number, segmentId: number, except: readonly number[] = []): Promise<void> {
+  await c.query(`UPDATE org_agent_run_input SET read_at=NULL, sent_segment=NULL, sent_at=NULL WHERE run_id=$1 AND sent_segment=$2 AND NOT id = ANY($3::bigint[])`, [runId, segmentId, except as number[]]);
+}
+
+/** 띄웠지만 아무 일도 하지 않은 구간을 닫는다 — 실어 보낸 말은 다음 구간이 다시 싣는다. */
+export async function dropSegment(c: Tx, runId: number, segmentId: number): Promise<void> {
+  if (await endSegment(c, segmentId, { status: "moved", touched: false })) await unreadInputs(c, runId, segmentId);
 }
 
 // ── 기다리는 항목 ──────────────────────────────────────────────────────────────────────────

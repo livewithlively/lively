@@ -19,6 +19,8 @@ import { startGatewayMonitor } from "./ops/gateway-monitor.js";
 import { takePaneStats } from "./terminal/phase.js";
 import { cronConcurrencySnapshot } from "./scheduler/engine.js";
 import { buildToolCandidates, registry } from "./capabilities/index.js";
+import { mountAppBodies } from "./apps/builtin-routes.js";
+import { joinAppTools } from "./apps/builtin-tools.js";
 import { installTenantBinding } from "./db/tenant-binding-boot.js";
 import { tenantContextMiddleware } from "./org/tenant-middleware.js";
 import { outboxRequestSweepMiddleware } from "./sessions/outbox-request-sweep.js";
@@ -64,6 +66,7 @@ import { shutdownAttachWorkers } from "./terminal/attach-worker-host.js"; // #22
 import { freezeExecTopology } from "./exec-topology.js";   // #2599 T2 — 실행 토폴로지를 부팅 때 한 번 확정
 import { hostCredentialPresent } from "./browser/routes.js";   // #5470 — 브라우저 답 앞단과 routes.ts 가 같은 판정을 쓴다
 import { askSessionForToken, handleAuthedAsk } from "./terminal/harness-io/ask-bridge.js";
+import { registerTransferFiles } from "./agent-runtime/transfer-files-routes.js";   // #6704
 
 // ★ 실행 토폴로지 확정(#2599 T2) — 「이 세션이 어디서 도나」를 여기서 **한 번** 정하고, 그 뒤 어느 코드도
 //  env 를 직접 읽지 않는다. ⚠ 자리는 여기여야 한다: 위 `boot/tenancy-env.js` 가 부팅 중에
@@ -104,6 +107,8 @@ for (const sig of ["SIGTERM", "SIGINT"] as const) {
 // Enterprise(src/ee) 적재 — **툴 표면을 굳히기 전에** 끝나야 한다(EE capability 가 registry 에 합류할 기회).
 //  ee 가 없으면(무료 배포판) 조용히 false 로 지나가고 코어 기능만 뜬다.
 await loadEnterprise();
+// 기본 앱의 서버 코드(#6759) — 도구가 표면에 합류해야 하므로 같은 자리다. 지은 파일이 없거나 이름이 겹치면 여기서 멈춘다.
+const appServers = await joinAppTools();
 
 // 부팅 시 MCP 툴 후보 주입 — registry(정적) + db 직접등록. 웹 도구탭(org_tools)·검증(org_tool_upsert)·http_proxy 섀도잉 차단이 참조.
 setToolCandidates(buildToolCandidates());
@@ -141,7 +146,15 @@ console.log(`[boot] ${installTenantBinding()}`);
   const { memberAiConnectorsPolicy } = await import("./org/store/member-ai-connectors.js");
   //  #6266 — 플랜의 주간 컴퓨팅 크레딧(매니지드 · 계정 서버 판정).
   const { assertCloudCompute } = await import("./capabilities/delivery/plan-gate.js");
-  registerGatewayCapabilities({ materializeMemberGit, resolveGitSecret, leaseGitSecretForNode, memberAiConnectorsPolicy, assertCloudCompute,
+  //  #6704 — 쓰는 순간에 싣는다. 부팅 초반의 이 자리에서 이동 모듈을 미리 끌어오지 않는다.
+  const trackedSession = {
+    at: async (id: string) => (await import("./agent-runtime/execution-watch.js")).trackedAt(id),
+    movedTo: async (id: string) => (await import("./agent-runtime/execution-watch.js")).movedTo(id),
+    deliver: async (id: string, node: string) => (await import("./agent-runtime/box-live.js")).deliverQueued(id, { kind: "node", id: node }),
+    lost: async (id: string) => void await (await import("./agent-runtime/execution-watch.js")).promptForLost(id),
+    leaving: async (ids: string[]) => (await import("./agent-runtime/execution-watch.js")).leaving(ids),
+  };
+  registerGatewayCapabilities({ trackedSession, materializeMemberGit, resolveGitSecret, leaseGitSecretForNode, memberAiConnectorsPolicy, assertCloudCompute,
     mintAppToken, materializeAppAssets: materializeAppAssets as never,
     harnessSeat: { ensure: ensureHarnessSeat, drop: dropProbeSeat },
     outboxHost: { pick: sessionHostTargetFor, rpc: nodeRpc, defersHere: gatewayDefersHere },
@@ -206,6 +219,9 @@ app.get(photoRoute, agentPhoto);
 //  octet-stream 으로만 와서 이 일이 없었다). 인증 미들웨어 밖이다 — 토큰 서명이 자격이고, 판정은 쓰는 순간 다시 탄다(files/signed-routes).
 app.use("/api/files/s", fileUrlRouter(liveSignedRouteDeps));
 
+// 세션을 옮길 때의 작업 폴더(#6704 — /api/ui/transfer/files). 역시 전역 express.json() **이전**: PUT 본문이 그대로 파일 바이트다. 인증은 이동마다 새로 주는 표로 한다.
+registerTransferFiles(app);
+
 // 앱 서버의 쓰기 요청(#4485 앱 v2-6 — POST·PUT·PATCH·DELETE /api/app-front/server?path=…). 역시 전역 express.json() **이전**: 앱이 받는 본문은
 //  보낸 바이트 그대로여야 한다(JSON 이면 전역 파서가 먼저 먹는다). 문은 앞단 기계 헤더(x-lvly-app-front) — 사람 로그인을 타지 않는다(apps/app-front-routes.ts).
 app.use("/api/app-front/server", ...appFrontServerRouter());
@@ -239,11 +255,7 @@ app.use("/api/ui/browser/host/reply",
 app.use("/api/ui/transfer/export",
   (req, res, next) => { if (/^Bearer\s+\S/i.test(String(req.headers.authorization || "")) || req.headers.cookie) next(); else res.status(401).json({ error: "unauthenticated" }); },
   express.json({ limit: "4mb" }));
-//  #5918 다른 컴퓨터 승인 — 원래 컴퓨터가 잠긴 꾸러미(내 로그인 전부)를 올린다(상한 2MB · src/vault/pair.ts MAX_BUNDLE_BYTES).
-//   데스크톱 앱의 서명 머리글(x-lively-vault-sig)이 없는 요청은 **읽기 전에** 돌려보낸다(위 transfer/export 와 같은 문 — 서명 검사는 라우트가 한다).
-app.use("/api/ui/vault/pair",
-  (req, res, next) => { if (req.method !== "POST" || /^[0-9a-f]{24}\.\d+\.[A-Za-z0-9_-]+$/.test(String(req.headers["x-lively-vault-sig"] || ""))) next(); else res.status(401).json({ error: "이 일은 라이블리 데스크톱 앱의 [암호 관리]에서만 합니다" }); },
-  express.json({ limit: "3mb" }));
+mountAppBodies(app, appServers);   // 기본 앱이 받는 큰 본문(#6759)
 app.use(express.json({ limit: "1mb" }));
 
 //  #4488 LLM 프록시 — 실행 토큰 · 앱 서버 토큰(고급 길)으로 Anthropic Messages API 를 흘려 보낸다(ai-runs/routes.ts).
@@ -376,7 +388,7 @@ app.get("/oauth/callback", async (req, res) => {
 });
 
 // Lively Context 웹 UI — /api/ui/*(REST, 동일 verifier 재사용) + /ui(정적 프론트).
-registerWebUi(app, verifier);
+registerWebUi(app, verifier, appServers);
 // v6(projects2) 상세 — 동일 파일/세션/타임라인 로직, 데이터만 v6 project. folder 비면 lazy 생성(데이터 쓰기, 스키마 불변).
 // (v1 registerProjectRoutes/projects.ts 폐기 2026-06-24 — projects2(v6) 통합, 고아 v1 제거)
 registerProjectV6Routes(app, verifier, {
@@ -445,6 +457,8 @@ registerPreviewRoutes(app, verifier);
 //  «없는 칸» 으로 실패한다. 없으면 초대제 없이 돌다가 칸이 생기는 대로 스스로 켜진다. DB 가 느려도 부팅을 붙잡지 않는다(3초 상한).
 await Promise.race([ensureInviteOnlyColumn(), new Promise((r) => setTimeout(r, 3_000).unref?.())]).catch(() => undefined);
 
+// #6704 세션의 컴퓨터 옮기기 · 끊긴 컴퓨터 이어받기. 노드가 붙기 전에 이어야 첫 임대 갱신에 답한다.
+await import("./agent-runtime/execution-watch.js").then((m) => m.bindExecution()).catch((err) => logger.error({ err }, "[execution] 세션 이동을 잇지 못했다 — 옮기기와 이어받기는 닫혀 있다"));
 // #6667 메신저 대화 · 실행 — 신원 · 메신저 · 실행 코어를 잇는다. 요청을 받기 전에 한다(agent-runtime/connect.ts 머리말). 잇지 못해도 부팅은 간다 — 대화 방식만 닫혀 있고 종전 경로는 그대로다.
 await import("./agent-runtime/connect.js").then((m) => m.connectAgentRuntime()).catch((err) => logger.error({ err }, "[agent-runtime] 대화 · 실행을 잇지 못했다 — 대화 방식은 닫혀 있다"));
 

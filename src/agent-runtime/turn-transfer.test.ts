@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import { isDeepStrictEqual } from "node:util";
 import assert from "node:assert/strict";
-import { transfers, effectKey, type Attempt, type Location, type Transfer, type Checkpoint, type TransferHost, type TransferJournal } from "./turn-transfer.js";
+import { transfers, effectKey, unfit, type Attempt, type Location, type Transfer, type Checkpoint, type TransferHost, type TransferJournal } from "./turn-transfer.js";
 
 const a:Location={kind:"node",id:"mac"}, b:Location={kind:"node",id:"pc"}, cloud:Location={kind:"central"};
 function scenario(source:Location=a, target:Location=b) {
@@ -193,4 +193,142 @@ test("취소 뒤에 늦게 기동했다는 응답이 오면 목적지 종료를 
   assert.equal(await s.svc.advance("key"),"conflict");
   assert.equal(stops,2);
   assert.equal((await s.journal.load("key"))?.stage,"aborted");
+});
+
+// ── #6704 사양만 바꾸기 · 직접 고른 컴퓨터 · 예약과 상한 · 단절 복구 · 목적지 교체 ──
+const row=(x:object={})=>({workspace:"ws",place:b,os:"linux",tools:["shell"],harnesses:["codex"],online:true,isolated:true,availableCpus:3,availableMb:1024,...x});
+
+test("사양만 바꾸는 요청은 지금 자리에서만 되고, 원본이 끝난 뒤 새 시도로 연다",async()=>{
+  const s=scenario(a,a), {destination:_d,...need}=s.request;
+  assert.equal(await s.svc.plan("moved","dst",s.from,need),null,"사양 변경이라고 밝히지 않으면 같은 자리로 옮기지 않는다");
+  assert.equal(unfit(s.from,{...need,respec:true},row()),"here","다른 자리는 사양 변경의 대상이 아니다");
+  const fullUp={...row(),place:s.from.place,blocked:"memory"};
+  assert.equal(unfit(s.from,{...need,respec:true},fullUp),null,"꽉 찬 자리에서도 앉은 세션의 사양은 바꿀 수 있다");
+  assert.equal(unfit(s.from,{...need,respec:true},{...fullUp,blocked:"update"}),"offline"); assert.equal(unfit(s.from,need,row({blocked:"memory"})),"offline");
+  assert.equal(unfit(s.from,{...need,respec:true,chosen:true,destination:s.from.place},{...fullUp,isolated:false}),"not-isolated","사람이 골라도 격리하지 않은 자리에는 걸 상한이 없다");
+  const m=await s.svc.plan("key","dst",s.from,{...need,respec:true});
+  assert.deepEqual([m?.to.place,m?.to.attempt,m?.to.run],[a,"dst","r11"]);
+  assert.equal(await s.svc.advance("key"),"running");
+  assert.deepEqual(s.log,["fenced","stop","stopped","starting","start","running"]);
+});
+
+test("격리하지 않은 컴퓨터는 사람이 그 컴퓨터를 직접 골랐을 때만 간다",()=>{
+  const {from,request}=scenario(), native=row({isolated:false}), {destination,...open}=request;
+  assert.equal(unfit(from,request,native),"not-isolated","에이전트가 이름을 대도 가지 않는다");
+  assert.equal(unfit(from,{...open,chosen:true},native),"not-isolated","어느 컴퓨터인지 고르지 않았다");
+  assert.equal(unfit(from,{...request,chosen:true},native),null);
+});
+
+test("메모리는 새로 예약할 양과 한 자리의 상한을 따로 본다",()=>{
+  const {from,request}=scenario();
+  const need=(memMb:number,requestMb?:number)=>({...request,memMb,...(requestMb?{requestMb}:{})});
+  assert.equal(unfit(from,need(4096,768),row({availableMb:1024,maxMb:5120})),null);
+  assert.equal(unfit(from,need(4096,2048),row({availableMb:1024,maxMb:5120})),"memory","예약할 자리가 모자란다");
+  assert.equal(unfit(from,need(6144,768),row({availableMb:1024,maxMb:5120})),"memory","한 자리의 상한을 넘는다");
+  assert.equal(unfit(from,need(2048),row({availableMb:1024})),"memory","예약량을 모르면 상한만큼 비어 있어야 한다");
+});
+
+const lost={at:1,leaseUntil:1,confirmed:7};
+test("끊긴 자리에서 잇는 이동은 근거를 장부에 남기고 같은 순서로 넘긴다",async()=>{
+  const s=scenario(a,cloud);
+  const m=await s.svc.plan("key","dst",s.from,s.request,lost);
+  assert.deepEqual(m?.lost,lost);
+  assert.equal(await s.svc.advance("key"),"running");
+  assert.deepEqual((await s.journal.load("key"))?.lost,lost);
+  assert.deepEqual(s.log,["fenced","stop","stopped","starting","start","running"]);
+});
+test("실행권을 거두기 전에 원래 컴퓨터가 돌아오면 복구를 그만두고 자리를 돌려준다",async()=>{
+  const s=scenario(a,cloud);
+  await s.svc.plan("key","dst",s.from,s.request,lost);
+  s.host.returned=async()=>true;
+  assert.equal(await s.svc.advance("key"),"aborted");
+  assert.deepEqual(s.log,["aborted","release"]);
+});
+test("계획한 이동은 원래 컴퓨터가 살아 있다는 이유로 그만두지 않는다",async()=>{
+  const s=scenario(a,cloud);await s.plan();
+  s.host.returned=async()=>true;
+  assert.equal(await s.svc.advance("key"),"running");
+});
+test("이미 실행권을 거둔 뒤에 돌아온 컴퓨터는 이동을 되돌리지 못한다",async()=>{
+  const s=scenario(a,cloud);
+  await s.svc.plan("key","dst",s.from,s.request,lost);
+  s.host.stop=async()=>"unknown";
+  assert.equal(await s.svc.advance("key"),"waiting-stop");
+  s.host.returned=async()=>true;s.host.stop=async()=>"gone";
+  assert.equal(await s.svc.advance("key"),"running");
+});
+
+function rerouting() {
+  const s=scenario(cloud,b);
+  let other:Transfer|null=null;
+  const load=s.journal.load;
+  s.journal.load=async id=>id==="key"?load(id):structuredClone(other);
+  const replace=s.journal.replace;
+  s.journal.replace=async(old,m)=>{
+    if(old.id==="key") return replace(old,m);
+    if(!other||!isDeepStrictEqual(other,old)) return false;
+    other=structuredClone(m);s.log.push("2:"+m.stage);return true;
+  };
+  s.journal.redirect=async(old,next)=>{
+    if(!isDeepStrictEqual(await load("key"),old)) return false;
+    await replace(old,{...old,stage:"aborted",releasePending:true});
+    other=structuredClone(next);s.log.push("redirect");return true;
+  };
+  s.host.start=async m=>{s.log.push("start:"+m.to.attempt);return "running";};
+  const seats=s.host.seats;
+  s.host.seats=async at=>[...await seats(at),row({place:cloud})];
+  return s;
+}
+test("원본을 멈춘 뒤 목적지가 사라지면 같은 확정 지점을 다른 자리에서 잇는다",async()=>{
+  const s=rerouting();await s.plan();
+  s.host.valid=async seat=>seat.place.kind==="central";
+  s.host.stop=async()=>{s.host.valid=async seat=>seat.place.kind==="central";return "gone";};
+  s.host.valid=async()=>true;
+  assert.equal(await s.svc.advance("key"),"waiting-destination");
+  const next=await s.svc.redirect("key","next","dst2",cloud);
+  assert.ok(next && typeof next==="object");
+  assert.deepEqual([next.stage,next.redirected,next.checkpoint?.id,next.from,next.to.place],["stopped","key","ck",s.from,cloud],"원래 자리로도 돌아갈 수 있다");
+  assert.equal(await s.svc.advance("next"),"running");
+  assert.equal(await s.svc.advance("key"),"aborted");
+  assert.deepEqual(s.log.filter(x=>x.startsWith("start:")),["start:dst2"]);
+});
+test("이미 시작했을 수 있는 목적지는 끝난 것을 확인하기 전에 버리지 않는다",async()=>{
+  const s=rerouting();await s.plan();
+  s.host.start=async()=>"unknown";s.host.status=async()=>"unknown";
+  assert.equal(await s.svc.advance("key"),"waiting-start");
+  s.host.stop=async()=>"unknown";
+  assert.equal(await s.svc.redirect("key","next","dst2",cloud),"waiting-stop");
+  assert.equal(s.log.includes("redirect"),false);
+  assert.equal((await s.journal.load("key"))?.stopping,true,"늦게 떠도 확정되지 않게 표시한다");
+  s.host.stop=async()=>"gone";
+  assert.equal(typeof await s.svc.redirect("key","next","dst2",cloud),"object");
+  assert.equal(s.log.includes("redirect"),true);
+});
+test("다른 자리로 돌리는 사이 다른 확인이 들어와도 이동을 접지 않는다. 표시만 하고 서버가 꺼졌어도 이어서 돌린다",async()=>{
+  const begin=async()=>{ const s=rerouting();await s.plan();s.host.start=async()=>"unknown";s.host.status=async()=>"unknown";assert.equal(await s.svc.advance("key"),"waiting-start");return s; };
+  const s=await begin();let seen="";
+  s.host.stop=async()=>{ if(!seen) { seen="…";seen=await s.svc.advance("key"); } return "gone"; };
+  const next=await s.svc.redirect("key","next","dst2",cloud);
+  assert.deepEqual([seen,next && typeof next==="object" ? next.stage : next],["waiting-destination","stopped"],"원본은 이미 멈췄다. 접으면 아무 데서도 잇지 못한다");
+  const t=await begin();t.host.stop=async()=>"unknown";
+  assert.equal(await t.svc.redirect("key","next","dst2",cloud),"waiting-stop");
+  assert.equal(await t.svc.advance("key"),"waiting-destination");t.host.stop=async()=>"gone";
+  assert.equal(await t.svc.advance("key"),"waiting-destination");
+  assert.equal(typeof await t.svc.redirect("key","next","dst2",cloud),"object");
+  const u=await begin();u.host.stop=async()=>"unknown";await u.svc.redirect("key","next","dst2",cloud);
+  u.host.stop=async()=>"gone";u.host.current=async()=>"cancelled";
+  assert.equal(await u.svc.advance("key"),"aborted","취소한 실행이면 끝까지 접는다");
+});
+test("원본이 아직 살아 있거나 취소한 이동은 다른 자리로 돌리지 않는다",async()=>{
+  const s=rerouting();await s.plan();
+  assert.equal(await s.svc.redirect("key","next","dst2",cloud),null,"예약만 한 상태");
+  s.host.stop=async()=>"unknown";
+  assert.equal(await s.svc.advance("key"),"waiting-stop");
+  assert.equal(await s.svc.redirect("key","next","dst2",cloud),null,"원본이 끝난 것을 모른다");
+  s.host.stop=async()=>"gone";s.host.valid=async()=>false;
+  assert.equal(await s.svc.advance("key"),"waiting-destination");
+  s.host.valid=async()=>true;
+  assert.equal(await s.svc.redirect("key","next","src",cloud),null,"쓰던 시도 번호는 다시 쓰지 않는다");
+  s.host.current=async()=>"cancelled";
+  assert.equal(await s.svc.redirect("key","next","dst2",cloud),null,"취소한 실행");
 });

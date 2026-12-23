@@ -3,8 +3,8 @@
 //
 //  왜: 종전 «AI 실행» 줄은 «워크스페이스 API 키가 있으면 그 돈으로, 없으면 내 Claude 구독으로 돌아요» 라는 고정 문구라,
 //   공용 계정(공용 시트)으로 도는 앱에서도 «내 구독» 이라고 잘못 말했다. 구성원은 그 말을 보고 동의한다.
-//  기준: 사양(작업별 > 앱별 > 워크스페이스 기본 > API 키 > 계정 없음 · 본인 구독으로 넘어가는 길은 없다)만 보고 쓴 시험이다.
-//  ⚠ 재는 대상은 빌드 산출물(public/app/lib/ai-run-consent.js) — lane-job-note.test.mjs 와 같은 관례.
+//  기준: 사양(지정 = 작업별 > 앱별 > 워크스페이스 기본 · 지정이 없거나 내 요청에 못 쓰면 내 구독 > 워크스페이스 계정 > API 키 — #6745)만 보고 쓴 시험이다.
+//  ⚠ 재는 대상은 빌드 산출물(public/app/lib/ai-run-consent.js) — person-pick.test.mjs 와 같은 관례.
 //  ⚠ 배선 시험(W*)은 소스 글을 실패 메시지에 싣지 않는다(assert.ok + 메시지만) — 화면 코드가 출력에 쏟아지지 않게.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -19,7 +19,8 @@ const src = (p) => readFileSync(join(ROOT, p), 'utf8');
 // ── 사양의 글귀 ──────────────────────────────────────────────────────────────
 const START = '이 앱이 AI에게 일을 시킬 수 있어요.';
 const END = '실행 기록은 이 앱의 AI 실행 목록에 남아요.';
-const NONE = '정해지지 않아 AI 실행이 되지 않아요';
+const ORDER = '내 Claude 구독부터 쓰고, 없거나 한도가 차면 워크스페이스 계정'; // 지정이 없거나 내 요청에 못 쓴다
+const KEY_LAST = 'API 키를 차례로 써요';
 const API = '워크스페이스 API 키로 돌아요';
 const NOT_MINE = '내 Claude 구독은 쓰지 않아요';
 const MINE = '내 Claude 구독으로 돌아요';
@@ -33,7 +34,7 @@ const seatName = (m) => `공용 계정(${m})`; // 공용 계정 — 한 문장�
 const othersRuns = (m) => `${m}님의 Claude 구독으로 돌아요`;
 // 작업마다 다를 때 늘어놓는 짧은 이름
 const SHORT_API = '워크스페이스 API 키';
-const SHORT_NONE = '정해지지 않음';
+const SHORT_ORDER = '내 Claude 구독부터 차례로';
 const shortOthers = (m) => `${m}님의 Claude 구독`;
 // «내 Claude 구독» 짧은 이름 — «내 Claude 구독은 쓰지 않아요» 안의 같은 글자는 세지 않는다
 const mineShortCount = (t) => (t.match(/내 Claude 구독(?!은 쓰지 않아요)/g) || []).length;
@@ -80,7 +81,7 @@ test('A1 ★ 어떤 경우든 «이 앱이 AI에게 일을 시킬 수 있어요.
   }
 });
 
-// ── 실행 계정 결정 순서: 작업별 > 앱별 > 워크스페이스 기본 > API 키 > 계정 없음 ──────────
+// ── 지정해 둔 계정: 작업별 > 앱별 > 워크스페이스 기본 · 없으면 차례대로 ──────────
 test('D1 ★ 작업별 계정이 그 아래 단계를 이긴다 — 그 작업은 작업별 계정으로 돌아 «작업마다» 가 된다', () => {
   // 작업별(김 구독) vs 앱별(API 키)
   const a = run({ settings: { apps: { [APP]: { default: apiKey(), jobs: { nightly: sub(KIM) } } } }, api_key_registered: true });
@@ -101,7 +102,7 @@ test('D1 ★ 작업별 계정이 그 아래 단계를 이긴다 — 그 작업�
   const d = run({ settings: { apps: { [APP]: { jobs: { nightly: sub(KIM) } } } }, api_key_registered: true });
   has(d, MIXED);
   has(d, shortOthers(KIM));
-  has(d, SHORT_API);
+  has(d, SHORT_ORDER);
 });
 
 test('D2 ★ 앱별 계정이 워크스페이스 기본값을 이긴다', () => {
@@ -126,33 +127,36 @@ test('D3 ★ 워크스페이스 기본값이 등록된 API 키를 이긴다', ()
   lacks(t, API);
 });
 
-test('D4 ★ 아무 계정도 정하지 않았으면 등록된 워크스페이스 API 키로 돈다 — 계정 없음보다 앞, 내 구독은 쓰지 않는다', () => {
+test('D4 ★ 아무 계정도 정하지 않았으면 내 구독부터 차례대로 — 등록된 API 키는 맨 뒤이고, 짧은 호출만 키를 먼저 쓴다고 말한다', () => {
   for (const snap of [
     { api_key_registered: true },
     { settings: {}, api_key_registered: true },
     { settings: { apps: { [APP]: {} } }, api_key_registered: true },
   ]) {
     const t = run(snap);
-    has(t, API);
-    has(t, NOT_MINE);
-    lacks(t, NONE);
+    has(t, ORDER);
+    has(t, KEY_LAST);
+    has(t, '짧은 호출은 API 키를 먼저 써요');
+    lacks(t, API);
+    lacks(t, NOT_MINE); // 내 구독을 쓰는데 «쓰지 않는다» 고 동의를 받지 않는다
     lacks(t, MINE);
   }
 });
 
-test('D5 ★ API 키도 없으면 «계정 없음» — AI 실행이 되지 않는다고 말하고 내 구독으로 넘어가지 않는다', () => {
+test('D5 ★ API 키도 없으면 내 구독과 워크스페이스 계정까지다 — 키 이야기를 하지 않는다', () => {
   for (const snap of [
     {},
     { api_key_registered: false },
     { settings: {}, api_key_registered: false, seats: [] },
     { settings: { apps: { [APP]: { jobs: {} } } } },
-    // 공용 계정 지정 목록은 실행 계정을 정하지 않는다 — 나·남이 켜져 있어도 계정 없음
+    // 공용 계정 지정 목록은 실행 계정을 정하지 않는다 — 나·남이 켜져 있어도 차례대로
     { seats: [{ member: ME, on: true }, { member: KIM, on: true }] },
   ]) {
     const t = run(snap, ME);
-    has(t, NONE);
+    has(t, ORDER);
+    lacks(t, 'API 키');
+    lacks(t, NOT_MINE);
     lacks(t, MINE);
-    lacks(t, API);
   }
 });
 
@@ -165,9 +169,9 @@ test('O1 ★ 다른 앱의 앱별·작업별 계정은 끼어들지 않는다', 
   lacks(a, '작업마다');
   lacks(a, KIM);
   lacks(a, LEE);
-  // 이 앱 칸이 비어 있고 다른 것도 없을 때 → 계정 없음
+  // 이 앱 칸이 비어 있고 다른 것도 없을 때 → 차례대로
   const b = run({ settings: { apps: { [APP]: {}, [OTHER_APP]: other } } });
-  has(b, NONE);
+  has(b, ORDER);
   lacks(b, '작업마다');
   lacks(b, KIM);
   lacks(b, LEE);
@@ -205,10 +209,10 @@ test('M1 ★ 모양이 틀린 앱별 계정은 없는 것으로 보고 다음 �
 test('M2 ★ 모양이 틀린 워크스페이스 기본값도 건너뛴다 — member 없는 구독이 «내 구독» 이 되지 않는다', () => {
   for (const [label, bad] of MALFORMED) {
     const a = run({ settings: { default: bad }, api_key_registered: true }, ME);
-    assert.ok(a.includes(API), `${label}: 등록된 API 키로 가지 않았다 — 받은 문구: ${a}`);
+    assert.ok(a.includes(ORDER) && a.includes(KEY_LAST), `${label}: 차례대로 고르지 않았다 — 받은 문구: ${a}`);
     lacks(a, MINE);
     const b = run({ settings: { default: bad } }, ME);
-    assert.ok(b.includes(NONE), `${label}: 계정 없음으로 가지 않았다 — 받은 문구: ${b}`);
+    assert.ok(b.includes(ORDER) && !b.includes(KEY_LAST), `${label}: 차례대로 고르지 않았다 — 받은 문구: ${b}`);
     lacks(b, MINE);
   }
 });
@@ -230,7 +234,7 @@ test('M4 비워 둔(null) 계정 칸도 없는 것으로 보고 다음 단계로
   has(a, othersRuns(KIM));
   lacks(a, '작업마다');
   const b = run({ settings: { default: null }, api_key_registered: true });
-  has(b, API);
+  has(b, ORDER);
 });
 
 // ── 구독의 주인 · 공용 계정 지정 ─────────────────────────────────────────────
@@ -264,7 +268,7 @@ test('P3 ★ 남의 구독 + 공용 계정 지정 켜짐 → «공용 계정(<me
   }
 });
 
-test('P4 ★ 남의 구독 + 공용 계정 지정이 꺼져 있음 → 그분 구독으로 돈다 · 지정이 아직 안 켜졌다고 말한다', () => {
+test('P4 ★ 남의 구독 + 공용 계정 지정이 꺼져 있음 → 그분이 부탁한 일만 그분 구독으로 · 지정이 아직 안 켜졌고, 내 일은 내 구독부터라고 말한다', () => {
   for (const snap of [
     { settings: { default: sub(SEAT) }, seats: [{ member: SEAT, on: false }] },
     { settings: { default: sub(SEAT) }, seats: [{ member: LEE, on: true }, { member: SEAT, on: false }] },
@@ -272,18 +276,22 @@ test('P4 ★ 남의 구독 + 공용 계정 지정이 꺼져 있음 → 그분 �
     const t = run(snap, ME);
     has(t, othersRuns(SEAT));
     has(t, SEAT_OFF);
+    has(t, ORDER);
+    lacks(t, KEY_LAST); // 구독을 지정해 둔 앱은 API 키로 넘어가지 않는다
     lacks(t, seatName(SEAT));
     lacks(t, seatName(LEE));
     lacks(t, MINE);
   }
 });
 
-test('P5 ★ 남의 구독 + 공용 계정 지정 없음 → 그분 구독 · «본인이나 그분 세션에 초대받은 사람»', () => {
-  const base = { settings: { default: sub(KIM) } };
+test('P5 ★ 남의 구독 + 공용 계정 지정 없음 → 그분과 초대받은 사람의 일만 그분 구독 · 내 일은 내 구독부터(키가 있어도 키로 넘어가지 않는다)', () => {
+  const base = { settings: { default: sub(KIM) }, api_key_registered: true };
   for (const snap of [base, { ...base, seats: [] }, { ...base, seats: [{ member: LEE, on: true }] }]) {
     const t = run(snap, ME);
     has(t, othersRuns(KIM));
     has(t, NO_SEAT);
+    has(t, ORDER);
+    lacks(t, KEY_LAST);
     lacks(t, seatName(KIM));
     lacks(t, seatName(LEE));
     lacks(t, MINE);
@@ -308,7 +316,7 @@ test("P6 ★ 지금 구성원을 모르면(meId '') 어떤 구독도 «내 구�
   assert.equal(mineShortCount(d), 0, `«내 Claude 구독» 이 끼었다 — 받은 문구: ${d}`);
 });
 
-test('P7 ★ 묻는 구성원 본인의 구독으로 넘어가는 길은 없다 — 본인 구독이 정해진 게 아니면 «내 Claude 구독으로 돌아요» 가 안 나온다', () => {
+test('P7 ★ 본인 구독을 지정해 둔 것이 아니면 «내 Claude 구독으로 돌아요» 라고 단정하지 않는다 — 막히면 다른 계정으로 넘어간다', () => {
   for (const snap of [
     null,
     undefined,
@@ -357,10 +365,10 @@ test('J1 ★ 작업마다 계정이 다르면 «작업마다 실행 계정이 �
   assert.ok(mineShortCount(t) >= 1, `«내 Claude 구독» 이 없다 — 받은 문구: ${t}`);
 });
 
-test('J2 앱 기본이 «계정 없음» 이고 작업 하나만 계정이 있으면 «정해지지 않음» 도 늘어놓는다', () => {
+test('J2 앱에 지정이 없고 작업 하나만 계정이 있으면 «내 Claude 구독부터 차례로» 도 늘어놓는다', () => {
   const t = run({ settings: { apps: { [APP]: { jobs: { nightly: sub(KIM) } } } } }, ME);
   has(t, MIXED);
-  has(t, SHORT_NONE);
+  has(t, SHORT_ORDER);
   has(t, shortOthers(KIM));
   lacks(t, MINE);
 });
@@ -388,10 +396,11 @@ test('J3 ★ 같은 계정은 한 번만 늘어놓는다', () => {
   const e = run({ settings: { apps: { [APP]: { default: sub(KIM), jobs: { same: sub(KIM), other: apiKey() } } } }, api_key_registered: true }, ME);
   has(e, MIXED);
   once(e, shortOthers(KIM));
-  // 등록된 API 키(4단계)로 도는 앱 기본 + 작업별 API 키 — 같은 워크스페이스 API 키라 한 번
+  // 앱에 지정이 없으면 차례대로다 — 작업별 API 키와는 다른 것이라 따로 늘어놓는다
   const f = run({ settings: { apps: { [APP]: { jobs: { x: apiKey(), y: sub(KIM) } } } }, api_key_registered: true }, ME);
   has(f, MIXED);
   once(f, SHORT_API);
+  once(f, SHORT_ORDER);
 });
 
 test('J4 앱 기본(작업 없음)도 살펴본다 — 작업별 계정끼리 같아도 앱 계정과 다르면 «작업마다»', () => {
@@ -411,8 +420,8 @@ test('J5 ★ 작업별 계정이 앱 계정과 같으면 «작업마다» 를 �
   lacks(b, '작업마다');
   has(b, seatName(SEAT));
   has(b, NOT_MINE);
-  // 앱 계정이 등록된 API 키(4단계)에서 왔어도 — 작업별 API 키와 같은 계정
-  const c = run({ settings: { apps: { [APP]: { jobs: { nightly: apiKey() } } } }, api_key_registered: true }, ME);
+  // 앱 계정도 API 키로 지정했으면 — 작업별 API 키와 같은 계정
+  const c = run({ settings: { apps: { [APP]: { default: apiKey(), jobs: { nightly: apiKey() } } } }, api_key_registered: true }, ME);
   lacks(c, '작업마다');
   has(c, API);
   // 본인 구독
@@ -443,18 +452,19 @@ test('X1 ★ 설정을 못 읽었으면(null/undefined) 특정 계정을 단정�
       lacks(t, OLD_FALLBACK);
       lacks(t, MINE);
       lacks(t, API);
-      lacks(t, NONE);
+      lacks(t, ORDER);
+      has(t, '내 Claude 구독으로 돌 수 있어요'); // 못 읽었어도 내 구독이 쓰일 수 있다는 것은 말한다
     }
   }
 });
 
 // ── API 키로 정해 뒀는데 등록된 키가 없을 때 ─────────────────────────────────
-//  서버는 이 실행을 409 «이 앱의 실행 계정은 워크스페이스 API 키인데 등록된 키가 없습니다» 로 막는다(src/ai-runs/service.ts submitRun).
+//  서버는 키를 등록할 때까지 차례대로 고른다(src/ai-runs/service.ts accountFor).
 //  실행 계정 설정(app_ai_account_set kind=api_key)은 키 등록을 보지 않고 받는다 — 키를 나중에 지워도 이 꼴이 된다.
-const KEY_MISSING = '등록된 키가 없어 지금은 AI 실행이 되지 않아요';
+const KEY_MISSING = '등록된 키가 없어요. 관리자가 키를 등록할 때까지 내 Claude 구독부터';
 const SHORT_KEY_MISSING = '워크스페이스 API 키(등록된 키 없음';
 
-test('K1 ★ 워크스페이스 기본값이 API 키인데 등록된 키가 없으면 «API 키로 돌아요» 가 아니라 AI 실행이 되지 않는다고 말한다', () => {
+test('K1 ★ 워크스페이스 기본값이 API 키인데 등록된 키가 없으면 «API 키로 돌아요» 가 아니라 그때까지 내 구독부터 쓴다고 말한다', () => {
   const t = run({ settings: { default: apiKey() }, api_key_registered: false }, ME);
   has(t, KEY_MISSING);
   lacks(t, API);
@@ -494,7 +504,7 @@ test('K6 대조 — 키가 등록돼 있으면 같은 설정이 «워크스페�
   lacks(t, KEY_MISSING);
 });
 
-test('K7 키 등록 여부 칸이 빠졌으면 등록 안 됨으로 본다 — 계정을 안 정했을 때 «계정 없음» 으로 보는 기준과 같다', () => {
+test('K7 키 등록 여부 칸이 빠졌으면 등록 안 됨으로 본다 — 계정을 안 정했을 때와 같은 기준이다', () => {
   const t = run({ settings: { apps: { [APP]: { default: apiKey() } } } }, ME);
   has(t, KEY_MISSING);
   lacks(t, API);

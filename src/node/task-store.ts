@@ -1,4 +1,5 @@
 // 위탁 태스크 스토어(P2 #869) — org_task CRUD + 리소스-적합 노드 매칭(순수 함수, 테스트 대상).
+import type { TaskRules } from "./task-rules.js";
 import { itemsPool } from "../db/client.js";
 import { nodeSupportsAction, type NodeResources } from "./protocol.js";
 import { redactTaskResult, redactTaskText } from "./task-secrets.js";   // #4422 저장 직전 가림
@@ -12,6 +13,8 @@ export interface DelegateTask {
   needs_docker: boolean; node_pref: string | null; env_lease: boolean;
   /** #4012 T3 — 실행 프로필('context' = 기본 제공 맥락 잡). 없으면 종전 위탁. 구 스키마 행은 undefined 다. */
   exec_profile?: string | null;
+  /** #6744 — 이 위탁의 판에 거는 규칙(task-rules.ts 의 TaskRules). 없으면 NULL. */
+  run_rules?: unknown;
   status: DelegateStatus; node_id: string | null; session_id: string | null; task_dir: string | null;
   attempt: number; max_attempts: number; timeout_sec: number;
   node_lost_at: string | null; result: Record<string, unknown> | null; error: string | null;
@@ -28,11 +31,13 @@ export async function createTask(input: {
   needsDocker?: boolean; nodePref?: string | null; timeoutSec?: number; maxAttempts?: number;
   // #4012 T3 — 실행 프로필('context'). 비우면 컬럼을 안 쓴다(harness 와 같은 규율 — 구 호출자 SQL 무변경).
   execProfile?: string | null;
+  // #6744 — 이 위탁의 판에 거는 규칙(task-rules.ts). 비우면 컬럼을 안 쓴다. 게이트웨이 코드만 싣는다 — 사용자 입력을 여기로 넘기지 않는다.
+  runRules?: TaskRules | null;
 }): Promise<DelegateTask> {
   const harness = (input.harness ?? "").trim();   // 빈 값은 컬럼을 아예 안 써서 DB DEFAULT 가 살아 있게 한다
   const execProfile = (input.execProfile ?? "").trim();
-  const extraCols = [...(harness ? ["harness"] : []), ...(execProfile ? ["exec_profile"] : [])];
-  const extraVals = [...(harness ? [harness] : []), ...(execProfile ? [execProfile] : [])];
+  const extraCols = [...(harness ? ["harness"] : []), ...(execProfile ? ["exec_profile"] : []), ...(input.runRules ? ["run_rules"] : [])];
+  const extraVals = [...(harness ? [harness] : []), ...(execProfile ? [execProfile] : []), ...(input.runRules ? [JSON.stringify(input.runRules)] : [])];
   const r = await itemsPool.query(
     `INSERT INTO org_task(requester, requester_session, prompt, subpath, repo, git_ref, flags, need_cpu, need_ram_mb, need_disk_mb,
                           needs_docker, node_pref, timeout_sec, max_attempts${extraCols.map((c) => `, ${c}`).join("")})
@@ -64,6 +69,10 @@ export async function listTasks(opts: { requester?: string; status?: DelegateSta
 /** 끝나지 않은 위탁의 상태 — 그 밖(done·failed·canceled)은 종결이다(org_task.status CHECK). */
 export const OPEN_TASK_STATUSES: readonly DelegateStatus[] = ["queued", "running"];
 
+/** #6128 앱이 게이트웨이 안에서 스스로 돌리는 작업의 실행 프로필(app-task.ts). 배정하거나 지켜볼 것이 없어 아래 조회들이 뺀다. */
+export const APP_PROFILE = "app";
+const NOT_APP = `COALESCE(exec_profile,'') <> '${APP_PROFILE}'`;
+
 /**
  * 그 위탁 행 + 끝나지 않은 위탁 행 전부 — 위탁 워크트리 회수가 «같은 작업 폴더를 쓰는 끝나지 않은 다른 위탁» 을
  *  가르는 재료다(task-worktree-reclaim.openTaskSharingWorkspace). 판정은 호출부가 한다 — 여기서 경로를 비교하지 않는다.
@@ -72,17 +81,17 @@ export const OPEN_TASK_STATUSES: readonly DelegateStatus[] = ["queued", "running
  */
 export async function workspaceTaskRows(selfId: number | string): Promise<Array<{ id: string; status: DelegateStatus; subpath: string; task_dir: string | null }>> {
   const r = await itemsPool.query(
-    `SELECT id::text AS id, status, subpath, task_dir FROM org_task WHERE id = $1 OR status = ANY($2::text[])`,
+    `SELECT id::text AS id, status, subpath, task_dir FROM org_task WHERE id = $1 OR (status = ANY($2::text[]) AND ${NOT_APP})`,
     [String(selfId), [...OPEN_TASK_STATUSES]]);
   return r.rows as Array<{ id: string; status: DelegateStatus; subpath: string; task_dir: string | null }>;
 }
 
 export async function queuedTasks(): Promise<DelegateTask[]> {
-  const r = await itemsPool.query(`SELECT * FROM org_task WHERE status='queued' ORDER BY id LIMIT 20`);
+  const r = await itemsPool.query(`SELECT * FROM org_task WHERE status='queued' AND ${NOT_APP} ORDER BY id LIMIT 20`);
   return r.rows as DelegateTask[];
 }
 export async function runningTasks(): Promise<DelegateTask[]> {
-  const r = await itemsPool.query(`SELECT * FROM org_task WHERE status='running' ORDER BY id`);
+  const r = await itemsPool.query(`SELECT * FROM org_task WHERE status='running' AND ${NOT_APP} ORDER BY id`);
   return r.rows as DelegateTask[];
 }
 // 노드별 점유 슬롯(스케줄 시 용량 계산) — running + 이번 tick 에 막 배정된 것 포함(호출부 인메모리 가산).
@@ -90,7 +99,7 @@ export async function runningTasks(): Promise<DelegateTask[]> {
 //   디스크가 찰 때(대개 LLM 위탁이 돌고 있다) 정리가 10분 대기 뒤 실패하고, 반대로 정리가 위탁을 막는다. 노드 작업의 상한(노드당 1)은
 //   DB 부분 유니크 인덱스가 지킨다(org_task_action_node_uniq).
 export async function runningCountByNode(): Promise<Map<string, number>> {
-  const r = await itemsPool.query(`SELECT node_id, count(*)::int AS n FROM org_task WHERE status='running' AND COALESCE(exec_profile,'') <> 'action' GROUP BY node_id`);
+  const r = await itemsPool.query(`SELECT node_id, count(*)::int AS n FROM org_task WHERE status='running' AND COALESCE(exec_profile,'') <> 'action' AND ${NOT_APP} GROUP BY node_id`);
   return new Map((r.rows as Array<{ node_id: string; n: number }>).map((x) => [x.node_id, x.n]));
 }
 
@@ -170,15 +179,17 @@ export function nodeActionFeedback(summary: unknown): Record<string, unknown> | 
   } catch { return null; }
 }
 
-export async function markFinished(id: number, ok: boolean, result: Record<string, unknown>, error?: string | null): Promise<void> {
+export async function markFinished(id: number, ok: boolean, result: Record<string, unknown>, error?: string | null, owner: string | null = null): Promise<boolean> {
   //  저장 직전 가림(#4422) — 결과·실패 문장은 delegate_status·delegate_list·크론 화면으로 그대로 읽힌다. 배정 실패 기록(last_assign)을
   //   옮겨 싣는 자리(대기 상한)도 여기를 지나므로, 가림이 들어가기 전에 쌓인 옛 행의 원문도 이 겹에서 걸러진다.
   //   규칙은 redactTaskResult 한 곳 — last_assign 은 전체, AI 가 쓴 요약은 토큰 모양만(산문을 망가뜨리지 않게).
   const safeError = error == null ? null : redactTaskText(error);
   const r = await itemsPool.query(
-    `UPDATE org_task SET status=$2, result=$3::jsonb, error=$4, finished_at=now(), updated_at=now() WHERE id=$1
+    `UPDATE org_task SET status=$2, result=$3::jsonb, error=$4, finished_at=now(), updated_at=now()
+      WHERE id=$1 AND ($5::text IS NULL OR (status='running' AND flags->>'owner' = $5))
       RETURNING requester_session, exec_profile`,
-    [id, ok ? "done" : "failed", JSON.stringify(redactTaskResult(result)), safeError]);
+    [id, ok ? "done" : "failed", JSON.stringify(redactTaskResult(result)), safeError, owner]);
+  if (owner !== null && !r.rows.length) return false;   // 그 사이 취소됐거나 남이 이어받았다(node/app-task.ts) — 결과도 되돌리기도 그쪽의 일이다
   // 크론 되먹임 — 이 태스크를 낸 잡이 있으면 **실제 결과**를 org_cron 에 적는다(cron-task-feedback 머리말:
   //  헤드리스 액션은 «접수 성공»을 ok 로 반환하므로, 이 되먹임이 없으면 죽은 잡이 계속 정상으로 보인다).
   //  이 자리인 이유: 종결 경로(정상·타임아웃·무출력 stall·노드 유실·자격 없음·대기 초과)가 전부 여길 지난다.
@@ -209,6 +220,7 @@ export async function markFinished(id: number, ok: boolean, result: Record<strin
     try { await itemsPool.query(`DELETE FROM org_classifier_seen WHERE task_id=$1`, [id]); }
     catch { /* 테이블 없음 등 — 무해 */ }
   }
+  return true;
 }
 
 /**

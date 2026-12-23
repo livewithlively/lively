@@ -4,7 +4,7 @@
 //   ext 엔트리 = hook 명령이 sentinel 인자 `--ext-pull` 로 끝나는(=우리 소유) PostToolUse 엔트리.
 //   실행: node kit/hooks/session-preload.test.mjs  (exit 0=통과, 1=실패). 오프라인·순수(파일 I/O·네트워크 불요).
 //   ⚠ 구현을 재진술하지 않는다 — 관찰 가능한 입출력/상태변화만 단언한다(사양의 각 §행위·§엣지).
-import { reconcileExtPullWiring, applyExtPullWiring, claudeMcpMissing } from "./session-preload.mjs";
+import { reconcileExtPullWiring, applyExtPullWiring, claudeMcpMissing, linkedFoldersNotice } from "./session-preload.mjs";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -362,6 +362,20 @@ run("claudeMcpMissing: 등록 상태별 판정", () => {
     restoreHome();
     rmSync(SB, { recursive: true, force: true });
   }
+});
+
+// ── 사람이 연결한 폴더 안내(#6707) — 그 자리가 없는 세션에는 말하지 않는다 · 있으면 있는 이름만 · 비었으면 연결하는 법 ──
+run("연결한 폴더 안내", () => {
+  const d = mkdtempSync(join(tmpdir(), "linked-"));
+  try {
+    check("★ 그 자리가 없는 세션(중앙 · 보통 노드)에는 아무 말도 하지 않는다", linkedFoldersNotice(join(d, "없음")) === null);
+    const empty = linkedFoldersNotice(d) || "";
+    check("비었으면 연결하는 법을 말한다", /연결된 폴더가 없습니다/.test(empty) && /내 컴퓨터/.test(empty), empty);
+    mkdirSync(join(d, "거래처 자료")); mkdirSync(join(d, ".숨김"));
+    const some = linkedFoldersNotice(d) || "";
+    check("있는 폴더를 세션에서 쓰는 경로로 말한다", some.includes(`\`${d}/거래처 자료\``) && !some.includes(".숨김") && !/없습니다/.test(some.split("\n")[2]), some);
+    writeFileSync(join(d, "f"), ""); check("폴더가 아니면 조용히 넘어간다", linkedFoldersNotice(join(d, "f")) === null);
+  } finally { rmSync(d, { recursive: true, force: true }); }
 });
 
 console.log(`session-preload tests: ${pass} passed${fail ? `, ${fail} FAILED` : ""}`);

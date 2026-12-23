@@ -368,6 +368,14 @@ t("HL1b 에이전트의 작업(#6667)만 구독으로도 홈 없이 돈다 — �
   assert.match(homelessJobRefusal({ ...sub, project_id: 3 }, "liv") ?? "", /프로젝트 폴더/); assert.match(homelessJobRefusal({ ...sub, cwd: "/work/apps/other" }, "liv") ?? "", /그 앱 폴더/);
 });
 
+t("HL1c ★ 빌린 계정으로 도는 앱 작업(#6745)도 구독으로 홈 없이 돈다 — 앱 폴더 · 프로젝트 조건은 그대로고, 에이전트의 폴더는 열리지 않는다", () => {
+  const sub = { homeless: true, account_kind: "subscription", account_member: "boss", app_id: "crm", project_id: null, cwd: "/work/apps/crm" };
+  assert.equal(homelessJobRefusal(sub, null, true), null); assert.match(homelessJobRefusal(sub, null, false) ?? "", /API 키 실행만/);
+  for (const [o, re] of [[{ account_member: null }, /API 키 실행만/], [{ project_id: 3 }, /프로젝트 폴더/], [{ cwd: "/work/apps/other" }, /그 앱 폴더/], [{ cwd: "/work/agents/liv" }, /그 에이전트의 것이 아닙니다/], [{ app_id: null }, /앱 작업만/]] as const) {
+    assert.match(homelessJobRefusal({ ...sub, ...o }, null, true) ?? "", re, JSON.stringify(o));
+  }
+});
+
 t("HL1 홈 없는 작업의 조건(#4891) — API 키 · 앱 작업 · 프로젝트 없음 · 작업 폴더가 그 앱 폴더 / 홈 없는 작업이 아니면 판정에 안 걸린다", () => {
   type J = { homeless?: boolean; account_kind: string; app_id: string | null; project_id: number | null; cwd: string };
   const ok: J = { homeless: true, account_kind: "api_key", app_id: "crm", project_id: null, cwd: "/work/apps/crm" };

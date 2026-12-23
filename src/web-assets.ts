@@ -27,7 +27,7 @@ export type AssetStamp = { v: string; files: number };
 /**
  * 빌드버전 입력이 되는 로컬 자산 목록(publicDir 기준 상대경로, 정렬).
  *
- * 로컬 자산 = public 최상위 *.{js,mjs,css} + public/app/**(하위 포함) *.{js,mjs} + public/styles/**\/*.css.
+ * 로컬 자산 = public 최상위 *.{js,mjs,css} + public/app/**(하위 포함) *.{js,mjs,css} + public/styles/**\/*.css.
  *  (fonts/img 는 자체로 거의 불변이라 제외 — 필요 시 확장.)
  *  #1313 R50 — 옛 단일 styles.css 를 화면별 public/styles/*.css 로 분할했다. 이 목록이 곧
  *  ① 빌드버전(콘텐츠 해시) 입력 ② ?v= immutable 스탬프 대상이라, styles/ 하위를 빼면 CSS 만
@@ -43,7 +43,7 @@ export function listLocalAssets(publicDir: string): string[] {
   try { for (const f of readdirSync(publicDir)) if (/\.(?:js|mjs|css)$/.test(f)) out.push(f); } catch { /* noop */ }
   try {
     for (const f of readdirSync(path.join(publicDir, "app"), { recursive: true }) as string[])
-      if (/\.(?:js|mjs)$/.test(String(f))) out.push(`app/${norm(String(f))}`);
+      if (/\.(?:js|mjs|css)$/.test(String(f))) out.push(`app/${norm(String(f))}`);   // css = 앱 스타일(app/apps/<앱>/ui/main.css, #6759)
   } catch { /* noop */ }
   try {
     for (const f of readdirSync(path.join(publicDir, "styles"), { recursive: true }) as string[])
@@ -59,6 +59,14 @@ export function listLocalAssets(publicDir: string): string[] {
       if (/\.(?:js|mjs|css)$/.test(String(f))) out.push(`vendor/${norm(String(f))}`);
   } catch { /* noop */ }
   return out.sort();
+}
+
+/** 휴대폰 공유 창 묶음의 문서(#6565, scripts/build-share-sheet.mjs 가 낸다). */
+export const SHARE_PAGE = "app/share/index.html";
+
+/** `/ui/` 가 줄 문서 — 공유 창(`?share=1`)이면 가벼운 묶음. 묶음이 없는 판(빌드가 덜 된 자리)은 전체 화면이 같은 공유 창을 그린다. */
+export function entryPage(share: unknown, has: (rel: string) => boolean): string {
+  return share === "1" && has(SHARE_PAGE) ? SHARE_PAGE : "index.html";
 }
 
 /** 재계산이 필요한지만 판단하는 값싼 지문(size+mtime). **정답성 근거가 아니다** — 최적화다. */

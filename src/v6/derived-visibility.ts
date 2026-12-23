@@ -25,7 +25,7 @@
 //
 //  ⚠ 이 파일의 쿼리는 전부 받은 `db`(트랜잭션 클라이언트)로 낸다 — 풀(itemsPool)로 내면 트랜잭션 밖에서 읽어
 //   이 트랜잭션이 막 좁힌 대상을 못 보고(옛 대상으로 계산 = 유출), 잡은 행을 풀이 기다리면 스스로를 기다린다.
-//   예외: 축 설정(derivedEnforced — 잠그기 **전에** 읽어 넘긴다). 증류 배치 판정은 org/distill/distill-batch.ts(잠그기 전에 부른다).
+//   예외: 축 설정(derivedEnforced — 잠그기 **전에** 읽어 넘긴다). 증류 배치 판정은 node/task-rules.ts(잠그기 전에 부른다).
 import type pg from "pg";
 import { itemsPool, withTx } from "../db/client.js";
 import { HttpError } from "../http-error.js";
@@ -482,4 +482,27 @@ export async function writeNewDerivedKnowledge(
         ...(next.lists.length ? { via_project_list: next.lists[0] } : {}),
       }, ctx, db);
   }
+}
+
+/**
+ * 이 자료들을 볼 수 있는 사람이 **모두** 볼 수 있는 지식만 고른다(#6128). 읽기만 하고 잠그지 않는다.
+ *  배치가 읽은 지식의 내용은 새 글에 섞일 수 있고, 새 글은 자료의 공개범위로 태어난다. 그래서 배치를 맡긴 사람이 볼 수 있다는 것만으로는 읽히지 않는다.
+ *  열린 자료가 하나라도 있으면 모두가 볼 글이므로 열린 지식만 남는다. 비공개 프로젝트의 지식(리스트 grant)은 대상을 사람으로 풀 수 없어 뺀다.
+ */
+export async function knowledgeForAllWhoSee(names: readonly string[], sourceIds: readonly number[], db: Q = itemsPool): Promise<Set<string>> {
+  const ks = await loadKnowledge(db, names, false);
+  const open = [...ks].filter(([, k]) => k.open).map(([n]) => n);
+  const closed = [...ks].filter(([, k]) => !k.open && !k.lists.length);
+  //  공개범위를 잇지 않는 워크스페이스에서는 잠긴 자료에서 나온 새 글도 열린 글로 태어난다. 그러니 닫힌 지식은 누구의 배치에도 주지 않는다.
+  if (!closed.length || !(await derivedEnforced())) return new Set(open);
+  const src = await db.query(`SELECT s.id, s.visibility, m.subject_kind, m.member_id FROM source s LEFT JOIN source_member m ON m.source_id = s.id WHERE s.id = ANY($1::int[])`, [[...sourceIds]]);
+  const rows = src.rows as Array<{ id: number; visibility: string; subject_kind: string | null; member_id: string | null }>;
+  if (!rows.length || rows.some((r) => r.visibility !== "members")) return new Set(open);
+  const bySource = new Map<number, string[]>();
+  for (const r of rows) bySource.set(Number(r.id), [...(bySource.get(Number(r.id)) ?? []), ...(r.member_id == null ? [] : [subjectKey(String(r.subject_kind), String(r.member_id))])]);
+  const teams = await loadTeams(db, [...[...bySource.values()].flat(), ...closed.flatMap(([, k]) => k.subjects)]);
+  const [first, ...rest] = [...bySource.values()].map((s) => expandMembers(s, teams));
+  const who = [...first].filter((m) => rest.every((r) => r.has(m)));
+  if (!who.length) return new Set(open);   // 아무도 못 보는 자료 — «모두가 본다» 가 거저 참이 되지 않게
+  return new Set([...open, ...closed.filter(([, k]) => { const seen = expandMembers(k.subjects, teams); return who.every((m) => seen.has(m)); }).map(([n]) => n)]);
 }

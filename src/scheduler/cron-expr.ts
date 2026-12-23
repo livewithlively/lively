@@ -77,7 +77,12 @@ function wallClock(d: Date, tz?: string): Wall {
 // 절대 instant d 가 tz 벽시계 기준으로 cron 에 매치하는가.
 export function cronMatches(c: ParsedCron, d: Date, tz?: string): boolean {
   const w = wallClock(d, tz);
-  if (!c.min.has(w.min) || !c.hr.has(w.hr) || !c.mon.has(w.mon)) return false;
+  return c.min.has(w.min) && matchesExceptMinute(c, w);
+}
+
+// 분을 뺀 나머지(월 · 일 · 요일 · 시)가 맞는가 — 같은 벽시계 한 시간 안에서는 답이 같다.
+function matchesExceptMinute(c: ParsedCron, w: Wall): boolean {
+  if (!c.hr.has(w.hr) || !c.mon.has(w.mon)) return false;
   const domOk = c.dom.has(w.day);
   const dowOk = c.dow.has(w.dow) || (w.dow === 0 && c.dow.has(7));
   if (c.domR && c.dowR) return domOk || dowOk; // 표준 cron OR
@@ -86,14 +91,18 @@ export function cronMatches(c: ParsedCron, d: Date, tz?: string): boolean {
   return true; // 둘 다 '*' → 일/요일 무관
 }
 
-// from 이후(배타) 첫 매치 분. **절대 instant** 를 분 단위로 최대 366일 전진 스캔하며 tz 벽시계로 판정(DST 안전).
-//  매치가 없으면 null(예: '0 0 30 2 *' = 2월 30일 — 이때만 최대 527k 회 도는데, 잡 저장/실행 시 1회라 무해).
-//  (표시용 next_run_at.)
+// from 이후(배타) 첫 매치 분. **절대 instant** 를 최대 366일 전진 스캔하며 tz 벽시계로 판정(DST 안전). 매치가 없으면 null(예: '0 0 30 2 *').
+//  시가 안 맞으면 다음 벽시계 정시로 건너뛰되 UTC 30분 경계에서는 멈춰 다시 본다 — 서머타임이 벽시계 02:45 에 바뀌는 곳(채텀)이 있어, 한 번에
+//   건너뛰면 바뀐 시각의 매치를 지나친다. 분마다 보면 드문 식 하나가 이벤트 루프를 초 단위로 막는다 — 스케줄러는 시각형 잡마다 틱마다 이것을 부른다.
 export function nextCronTime(c: ParsedCron, from: Date, tz?: string): Date | null {
   let t = Math.floor(from.getTime() / 60_000) * 60_000 + 60_000; // 다음 분 경계(초=0) — from 배타
-  for (let i = 0; i < 366 * 24 * 60; i++, t += 60_000) {
+  const end = t + 366 * 24 * 60 * 60_000;
+  while (t < end) {
     const d = new Date(t);
-    if (cronMatches(c, d, tz)) return d;
+    const w = wallClock(d, tz);
+    const inHour = matchesExceptMinute(c, w);
+    if (inHour && c.min.has(w.min)) return d;
+    t += (inHour ? 1 : Math.min(60 - w.min, 30 - (d.getUTCMinutes() % 30))) * 60_000;
   }
   return null;
 }

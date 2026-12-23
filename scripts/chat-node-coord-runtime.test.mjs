@@ -16,8 +16,8 @@
 //   H6 〃 · 머리줄 → 노드 칩 없음 · 설정 창 «사용하는 컴퓨터 — 중앙 컴퓨터»(#5577)
 //   H7 옛 축 세션 호스트(sesshost-46e3) · 멈춤 → H2 와 같다
 //   H9 〃 · 못 읽는 하네스(409 문장) · 목록 갱신 세 번 → 기록을 다시 열지 않는다(같은 답)
-//   P1~P6 멤버 PC(laibeulliui-macmini) · 같은 장면 → 종전 그대로(큐 안 물음 · «멈출 턴이 없어요.» · 단추 없음 · «그 컴퓨터로 전달했어요…» ·
-//          중앙 기록 폴링) · 단 #5577 부터 머리줄 노드 칩은 없다 — 설정 창 «사용하는 컴퓨터» 에만 그 이름
+//   P1~P6 멤버 PC(laibeulliui-macmini) · 같은 장면 → 종전 그대로(큐 안 물음 · «그 컴퓨터로 전달했어요…» · 중앙 기록 폴링) ·
+//          단 #5577 부터 머리줄 노드 칩은 없다 — 설정 창 «사용하는 컴퓨터» 에만 그 이름 · #6707 부터 멈춤과 승인, 거부도 그 컴퓨터로 보낸다
 //   N1 좌표 없음(중앙) · 열기 · 멈춤 → 큐를 묻고 interrupt 키 요청(회귀 가드) · 설정 창 «사용하는 컴퓨터 — 중앙 컴퓨터»(#5577)
 //   Q1~Q4 설정 창 «사용하는 컴퓨터» 는 컴퓨터 id 가 아니라 **컴퓨터 이름**을 말한다(원준 2026-12-17 «컴퓨터 이름을 띄워야 하는데 id 를 띄운다»)
 //   Q1 멤버 PC · 행 배지에 이름('사무실 모니터 PC') → 그 이름, id(desktop-h5vvtbv) 없음
@@ -305,7 +305,7 @@ const ho = R.hostOld || {};
 check(eq(ho.keys, ["interrupt"]) && ho.note === "멈춤을 보냈어요.", "H7 옛 축 세션 호스트(sesshost-46e3) · 멈춤 → interrupt 키 요청", ho);
 
 check(p.opened && p.opened.outbox === 0 && !p.opened.failed, "P1 멤버 PC · 열기 → 큐를 묻지 않는다(종전 — 그 세션의 말은 그 컴퓨터로 곧장 간다)", p.opened);
-check(p.stopped && p.stopped.keys.length === 0 && p.stopped.note === "멈출 턴이 없어요.", "P2 멤버 PC · 멈춤 → 키 요청 없음 · «멈출 턴이 없어요.»(종전)", p.stopped);
+check(p.stopped && eq(p.stopped.keys, ["interrupt"]) && p.stopped.note === "멈춤을 보냈어요.", "P2 멤버 PC · 멈춤 → interrupt 키 요청 하나 · «멈춤을 보냈어요.»(#6707 — 종전엔 보내지 않고 «멈출 턴이 없어요.» 라고 했다)", p.stopped);
 check(p.sent && p.sentEarly.qstates.some((s) => s.includes("그 컴퓨터로 전달했어요")) && p.sent.qstates.some((s) => s.includes("그 컴퓨터로 전달했어요")) && p.later.outbox === 0,
   "P4 멤버 PC · 보내기 → «그 컴퓨터로 전달했어요…» · 큐는 안 묻는다(종전)", { sentEarly: p.sentEarly, sent: p.sent, later: p.later });
 check(p.opened && p.opened.chip === "" && !p.opened.head.includes("laibeulliui-macmini"), "P6 멤버 PC · 머리줄에 노드 칩이 없다(#5577 — 설정 창에서 본다)", p.opened);
@@ -326,8 +326,8 @@ check(pe.first && /그 컴퓨터/.test(pe.first.empty), "P5 멤버 PC · 기록 
 check(pe.later && pe.later.log >= 2 && pe.later.transcript <= 1, "P5 멤버 PC · 기록 아직 없음 → 중앙 기록을 폴링한다 · 박스는 한 번만(409 node)", pe.later);
 
 const pw = R.pcWait || {};
-check(pw.first && !pw.first.waitBtns.includes("거부") && !pw.first.waitBtns.includes("기본 선택으로 답하기") && !pw.clicked && pw.after.keys.length === 0,
-  "P3 멤버 PC · 질의 대기 → 대신 누르는 단추 없음(종전 — 서버도 그 컴퓨터엔 키를 못 보낸다)", pw);
+check(pw.first && pw.first.waitBtns.includes("기본 선택으로 답하기") && pw.first.waitBtns.includes("거부") && pw.clicked && pw.after && eq(pw.after.keys, ["deny"]),
+  "P3 멤버 PC · 질의 대기 → [기본 선택으로 답하기]·[거부] 단추가 서고 [거부] 는 deny 키 요청을 보낸다(#6707)", pw);
 
 check(c.opened && c.opened.outbox >= 1 && c.opened.failed && c.opened.chip === "" && c.stopped && eq(c.stopped.keys, ["interrupt"]),
   "N1 좌표 없음(중앙) · 큐를 묻고 · 멈춤은 interrupt 키 요청(회귀 가드)", { opened: c.opened, stopped: c.stopped });
