@@ -5,6 +5,7 @@ import type { LivelyApp } from '../apps/sdk/lively-app.js';
 import './app-kit.js';   // 앱을 열 때 한 번 더 다녀오지 않게 셸과 함께 받아 둔다. 안의 것은 셸이 이미 쓰는 것들이다
 import './app-shell.js';
 import { errorNote } from './lib/widgets.js';
+import type { V2Data } from './v2/views.js';
 import { FILMS, openWelcomeFilm, type FilmSpec } from './v2/welcome-film.js';
 
 /** 셸이 기본 앱에 더 주는 것. */
@@ -15,16 +16,45 @@ export interface ShellHost {
   classic: boolean;
   /** 제품 안내 영상. */
   films: { list: readonly FilmSpec[]; open(film: FilmSpec): void };
+  /** 셸이 들고 있는 세션 · 프로젝트와 오른쪽 칸. 옛 화면에는 없다. */
+  desk?: {
+    /** 지금 판. 보관한 것과 휴지통에 든 것까지 있다. */
+    data(): V2Data;
+    /** 새 판이 올 때마다 부른다. 돌려준 함수를 부르면 멈춘다. */
+    onData(f: () => void): () => void;
+    /** 세션이나 프로젝트를 바꾼 뒤 부른다. 셸이 서버를 다시 읽어 사이드바와 이 화면에 새 판을 준다. */
+    refresh(): void;
+    aside: HTMLElement;
+  };
 }
+/** 셸이 앱을 열 때 건네는 것. 나머지는 이 파일이 채운다. */
+export type ShellGives = Pick<ShellHost, 'route' | 'classic'> & { desk?: Omit<NonNullable<ShellHost['desk']>, 'onData'> };
 /** 앱 화면이 받는 손잡이 — 커스텀 앱의 window.lively 가운데 기본 앱에도 이은 것과, 기본 앱에만 있는 shell. */
 export type UiLively = Pick<LivelyApp, 'app'> & { shell?: ShellHost };
 
 /** root 에 화면을 그리고, 앱이 걸어 둔 것(듣개 · 타이머)을 치우는 함수를 돌려준다. root 는 앱만 쓰는 자리라 통째로 갈아 그려도 된다. */
 export type MountApp = (root: HTMLElement, lively: UiLively) => () => void;
+/** 앱이 사이드바 칸에 내는 것. 틀(맨 위 줄 · 이름 · 발치)과, 줄이 많을 때 칸 높이에 맞춰 나누는 일은 셸이 한다. */
+export interface AppSide {
+  /** 이름 옆의 수. 아직 모르면 null. */
+  count: number | null;
+  /** 이름 줄 오른쪽의 단추. */
+  acts: Array<HTMLElement | null>;
+  /** 이름과 목록 사이에 늘 서는 줄. */
+  top: HTMLElement[];
+  /** 목록의 이름(화면 읽기). */
+  label: string;
+  /** 줄을 나눌 묶음의 차례 · 묶음마다 줄 수 · 고른 줄이 묶음의 몇 번째인가(1부터, 접힌 자리에 있어도 보인다). 나눌 것이 없으면 비운다. */
+  order: string[]; sizes: Record<string, number>; forced: Record<string, number>;
+  /** 묶음마다 보여 줄 줄 수를 받아 목록을 그린다. 높이를 재느라 여러 번 부른다. */
+  build(rows: Record<string, number>): HTMLElement[];
+}
 export interface AppUi {
   mount: MountApp;
   /** 그 주소를 연 창의 이름. 주소마다 이름이 다른 앱만 낸다. */
   titleOf?(route: string): string;
+  /** 제 사이드바가 있는 앱(lib/side-owner.ts)만 낸다. 셸이 사이드바를 그릴 때마다 부른다 — 화면(mount)이 서기 전에도 부른다. redraw — 줄이 바뀌었으니 다시 그리라고 셸에 알린다. */
+  side?(redraw: () => void): AppSide;
   /** 화면을 열지 않아도 도는 일. 셸의 본 창에서 한 번 부른다. */
   start?(): void;
   /** 셸이 이 앱에 묻는 것(askAppUi). */
@@ -44,7 +74,7 @@ export interface UiFunctions {
 const ANSWERS: Record<keyof UiFunctions, string> = { vaultComputer: 'passwords', saveLogin: 'passwords', confirmDistillRun: 'distill' };
 
 /** 화면이 있는 기본 앱. */
-const SCREENS = ['learn', 'passwords', 'distill'];
+const SCREENS = ['learn', 'passwords', 'distill', 'agile', 'archive', 'trash', 'sources', 'taxonomy'];
 /** 지은 앱 파일의 주소. 이 파일과 같은 ?v= 를 단다. 경로를 import 안에 글자로 적지 않는다 — 셸 코드만 묶어 돌리는 시험에는 지은 앱이 없어 묶기가 멈춘다. */
 const builtFile = (id: string, name: string): string => new URL(`./apps/${id}/ui/${name}${new URL(import.meta.url).search}`, import.meta.url).href;
 
@@ -84,7 +114,21 @@ const loadCode = once(async (id) => {
 });
 const loadStyleOnce = once(loadStyle);
 /** 화면을 그리는 데 필요한 것. 화면 없이 도는 일(start · functions)은 코드만 있으면 된다. */
-const load = async (id: string): Promise<AppUi> => (await Promise.all([loadCode(id), loadStyleOnce(id)]))[0];
+const load = async (id: string): Promise<AppUi> => { const [ui] = await Promise.all([loadCode(id), loadStyleOnce(id)]); drawable.add(id); return ui; };
+const drawable = new Set<string>();   // 코드와 스타일을 다 받은 앱
+
+const sideWaits = new Map<string, () => void>();
+const sideFailed = new Set<string>();
+/** 앱의 사이드바. 앱을 아직 받지 않았으면 받기 시작하고 null 을, 받지 못했으면 'failed' 를 준다. 받거나 처음 실패하면 redraw 를 부른다. */
+export function appScreenSide(id: string, redraw: () => void): AppSide | 'failed' | null {
+  if (drawable.has(id)) return ready.get(id)?.side?.(redraw) ?? null;
+  const again = (): void => sideWaits.get(id)?.();
+  if (!sideWaits.has(id)) {
+    load(id).then(again, () => { if (!sideFailed.has(id)) { sideFailed.add(id); again(); } }).finally(() => sideWaits.delete(id));
+  }
+  sideWaits.set(id, redraw);
+  return sideFailed.has(id) ? 'failed' : null;
+}
 
 /** 그 주소의 창 이름. 앱을 아직 받지 않았으면 받기 시작하고 null 을 준다 — 받으면 onAppScreenReady 로 알린다. */
 export function appScreenTitle(id: string, route: string): string | null {
@@ -115,7 +159,7 @@ export async function warmAppScreens(): Promise<void> {
 /** 받지 못하면 이 창에 돌아올 때 다시 받는다 — 화면 없이 도는 일이 끝까지 시작되지 않은 채로 남지 않게. */
 const warm = (id: string): Promise<unknown> => load(id).catch(() => { window.addEventListener('focus', () => { void warm(id); }, { once: true }); });
 
-const standing = new WeakMap<HTMLElement, { id: string; box: HTMLElement; off: () => void }>();
+const standing = new WeakMap<HTMLElement, { id: string; box: HTMLElement; off: () => void; onData: Set<() => void> }>();
 /** root 에 선 앱을 치운다. next 가 그 앱이면 둔다. */
 export function leaveAppScreen(root: HTMLElement, next?: string): void {
   const at = standing.get(root);
@@ -127,9 +171,12 @@ export function leaveAppScreen(root: HTMLElement, next?: string): void {
 /** 그 앱이 root 에 지금 서 있나. 다른 화면이 그 칸을 썼으면 앱의 자리(box)가 빠져 있다. */
 const isUp = (root: HTMLElement, id: string): boolean => { const at = standing.get(root); return at?.id === id && at.box === root.firstChild; };
 
-/** root 에 앱을 연다. mine — 받는 사이 그 칸이 다른 화면의 것이 되지 않았나. 이미 그 앱이 서 있으면 둔다. */
-export async function openAppScreen(root: HTMLElement, id: string, shell: Pick<ShellHost, 'route' | 'classic'>, mine: () => boolean): Promise<void> {
-  if (isUp(root, id)) return;
+/** 세션 · 프로젝트의 새 판이 왔다고 root 에 선 앱에 알린다. */
+export function tellAppScreen(root: HTMLElement): void { for (const f of standing.get(root)?.onData ?? []) f(); }
+
+/** root 에 앱을 연다. mine — 받는 사이 그 칸이 다른 화면의 것이 되지 않았나. 이미 그 앱이 서 있으면 다시 세우지 않고 지금 판만 알린다. */
+export async function openAppScreen(root: HTMLElement, id: string, shell: ShellGives, mine: () => boolean): Promise<void> {
+  if (isUp(root, id)) { tellAppScreen(root); return; }
   leaveAppScreen(root);
   root.replaceChildren();
   try {
@@ -138,6 +185,9 @@ export async function openAppScreen(root: HTMLElement, id: string, shell: Pick<S
     const box = document.createElement('div');
     box.style.display = 'contents';   // 모양은 앱이 칸에 바로 선 것과 같다. 앱이 제 화면을 통째로 갈아 그려도 자리는 남는다
     root.replaceChildren(box);
-    standing.set(root, { id, box, off: ui.mount(box, { app: id, shell: { ...shell, films: { list: FILMS, open: openWelcomeFilm } } }) });
+    const onData = new Set<() => void>();
+    const desk = shell.desk && { ...shell.desk, onData: (f: () => void) => { onData.add(f); return () => { onData.delete(f); }; } };
+    const off = ui.mount(box, { app: id, shell: { ...shell, desk, films: { list: FILMS, open: openWelcomeFilm } } });
+    standing.set(root, { id, box, off, onData });
   } catch (e) { if (mine()) root.replaceChildren(errorNote(e, '화면을 불러오지 못했습니다. 새로고침해 주세요')); }
 }

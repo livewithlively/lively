@@ -1,25 +1,24 @@
-// v2/agile-sr.ts — 「애자일」 앱(#5975)의 화면 틀 · 스크럼 · 회고(#5918).
+// 「애자일」 앱(#5975)의 화면 틀 · 스크럼 · 회고(#5918).
 //  원준이 만든 «스크럼 · 회고» 앱(앱 저장소 scrum-retro)의 화면과 손맛을 그대로 옮겨 왔다 — 원준 2026-12-09
 //  «애자일 앱 UI 를 싹 내가 만든 스크럼/회고 앱으로 갈아줘. 계획 칸도 같은 디자인 시스템으로».
 //  달라진 것은 밑바닥뿐이다: 그 앱의 표(scrums · retros · people) 대신 코어 기록(v6/record/tools-plan)을 읽고 쓴다 —
 //  스크럼은 사람 × 날, 회고는 사람 × 주기(plan_cycle). 줄은 기록의 줄(번호 · 끝냄 · 처음 계획한 날 · 계획 항목)이다.
 //
-//  화면(주소가 정본 — 들머리는 agile.ts)
-//   · 페이지 넷: 계획 · 스크럼 · 회고 · 백로그(크게, 맨 위). 계획 · 백로그는 agile.ts 가 이 틀 안의 #aj-planView · #aj-backlogView 에 그린다.
+//  화면(주소가 정본 — 들머리는 app.ts)
+//   · 페이지 넷: 계획 · 스크럼 · 회고 · 백로그(크게, 맨 위). 계획 · 백로그는 app.ts 가 이 틀 안의 #aj-planView · #aj-backlogView 에 그린다.
 //   · 스크럼: 팀 보기(요일별 · 일 이어 보기) / 내 스크럼 쓰기(직전 영업일 → 오늘 두 칸, 슬랙 형식 복사, 내 한 주, 지난주와 견주기).
 //   · 회고: 팀 회고(Keep · Problem · Try 세 칸) / 내 회고 쓰기(지난 회고의 Try · 이 주기에 끝낸 일). 주기를 옮겨 본다.
-//  같은 일 알아보기 · 붙여 넣은 글 읽기 · 슬랙 글 만들기는 lib/agile-model.ts(규칙 — AI 를 쓰지 않는다).
-//  CSS 는 41-agile.css — 모든 이름에 aj- 가 붙는다(h() 가 붙인다). 색은 3판 토큰만.
+//  같은 일 알아보기 · 붙여 넣은 글 읽기 · 슬랙 글 만들기는 shared/model.ts(규칙 — AI 를 쓰지 않는다).
+//  CSS 는 agile.css — 모든 이름에 aj- 가 붙는다(h() 가 붙인다). 색은 3판 토큰만.
 /* eslint-disable @typescript-eslint/no-explicit-any, no-var */
-import { api as netApi, loadPeopleAvatars, personDisplayName, personFace, state, toast as shellToast } from '../core.js';
-import { deviceStore } from './shell-prefs.js';
-import { scrumSlackControls } from './agile-slack-publish.js';
-import { onPeopleChanged } from '../lib/avatar.js';
+import { api as netApi, deviceStore, loadPeopleAvatars, onPeopleChanged, personDisplayName, personFace, state } from '@lively/shell';
+import { toast as shellToast } from '@lively/ui';
+import { scrumSlackControls } from './slack-publish.js';
 import {
   C_SIM, KPT_SECS, SIM,
   addDays, bizBetween, itemOfLine, linesOfItems, mondayOf, parseLines, prevBusinessDay, retroSlackHtml, retroSlackText, scrumParts, scrumSlackHtml, scrumSlackText, simText, slackScrumRows, weekDays,
   type Cycle, type SlackMsg,
-} from '../lib/agile-model.js';
+} from '../shared/model.js';
 
 
 const doc: any = document;
@@ -434,7 +433,7 @@ function hideBanner() { $('#aj-banner').hidden = true; }
 /** 다시 읽기가 거듭 실패했다(#6578) — 보이는 글이 최신이 아닐 수 있다고 작게 알리고 다시 불러오는 단추를 둔다. 계획 · 백로그(agile.ts)도 쓴다. */
 export function staleNotice(retry: () => void): void { if (P.page) showBanner('최신 내용을 불러오지 못했습니다.', '다시 불러오기', retry); }
 export function clearStaleNotice(): void { if (P.page) hideBanner(); }
-/** 보이는 스크럼 · 회고를 지금 다시 읽는다 — 셸이 이 창을 다시 켰을 때(agile.ts). */
+/** 보이는 스크럼 · 회고를 지금 다시 읽는다 — 셸이 이 창을 다시 켰을 때(app.ts). */
 export function refreshAgile(): void { if (live() && (S.tab === 'scrum' || S.tab === 'retro')) void refresh(); }
 
 // ───────── 글 줄 편집기 — 줄마다 칸 하나, Enter 다음 줄, Tab 들여쓰기, ⌘Z 되돌리기(줄을 넘나들어도)
@@ -1756,7 +1755,7 @@ var S: any = {
   myItems: [], myItemsDay: null, itemNames: {},
   slack: null,         // 슬랙에서 가져오기 카드({ch, chs, busy, err, plan}) — 닫혀 있으면 null
 };
-/** 지금 붙어 있는 페이지 · 그 페이지를 품은 셸 칸 · 계획을 그리는 쪽(agile.ts) · 주소의 물음표 뒤. */
+/** 지금 붙어 있는 페이지 · 그 페이지를 품은 셸 칸 · 계획을 그리는 쪽(app.ts) · 주소의 물음표 뒤. */
 var P: any = { page: null, center: null, hooks: null, params: null, applied: {} };
 /** 이 화면이 지금 보이나 — 셸의 다른 화면에 있을 때는 문서 전체의 사건(우클릭 · 자판)을 건드리지 않는다. */
 function live(): boolean { return !!(P.page && P.page.isConnected && !P.page.closest('[hidden]')); }
@@ -1984,7 +1983,7 @@ function refresh(): Promise<void> {
   });
 }
 
-// ───────── 스크럼 글(슬랙 형식) — 모양은 lib/agile-model.ts
+// ───────── 스크럼 글(슬랙 형식) — 모양은 shared/model.ts
 function scrumPartsOf(m: string, day: string): any {
   var r = scrumOf(m, day), pr = scrumOf(m, prevBiz(day));
   return scrumParts(parseItems(pr && pr.plan), parseItems(pr && pr.extra), parseItems(r && r.plan), (r && r.note) || '');
@@ -2400,7 +2399,7 @@ function renderAll(): void {
       h('div', { id: 'retroTeam' })));
     view.appendChild(h('div', { class: 'loading', id: 'loading' }, '불러오고 있습니다.'));
   }
-  //  백로그 · 계획은 agile.ts 가 그린다(own) — 그 두 탭에서는 이 틀의 막대 · 스크럼 · 회고 칸을 숨긴다.
+  //  백로그 · 계획은 app.ts 가 그린다(own) — 그 두 탭에서는 이 틀의 막대 · 스크럼 · 회고 칸을 숨긴다.
   var tab = S.tab, plan = tab === 'plan', backlog = tab === 'backlog', own = plan || backlog, scrum = tab === 'scrum';
   $('#aj-backlogView').hidden = !backlog;
   $('#aj-planView').hidden = !plan; $('#aj-bar').hidden = own || !S.loaded;
@@ -2517,7 +2516,8 @@ function loadPrefs(): void {
   if (p.tview === 'days' || p.tview === 'thread') S.tview = p.tview;
 }
 
-// ───────── 들머리 — agile.ts 가 주소마다 부른다
+// ───────── 들머리 — app.ts 가 주소마다 부른다
+export type Tab = 'backlog' | 'plan' | 'scrum' | 'retro';
 export interface AgileHooks { renderPlan: (host: HTMLElement, params: URLSearchParams) => Promise<void>; renderBacklog: (host: HTMLElement, params: URLSearchParams) => Promise<void> }
 var started = false;
 function startOnce(): void {
@@ -2543,7 +2543,7 @@ function applyParams(tab: string, params: URLSearchParams): void {
   }
 }
 /** 애자일 앱의 한 화면을 그린다 — 틀(페이지 탭)은 한 번 짓고 그대로 두며, 쓰던 칸(편집기)은 다시 그려도 살아 있다. */
-export async function showAgile(center: HTMLElement, tab: 'backlog' | 'plan' | 'scrum' | 'retro', params: URLSearchParams, hooks: AgileHooks): Promise<void> {
+export async function showAgile(center: HTMLElement, tab: Tab, params: URLSearchParams, hooks: AgileHooks): Promise<void> {
   P.hooks = hooks; P.params = params;
   var page = center.querySelector(':scope > .aj-page');
   if (!page) { page = buildPage(); center.replaceChildren(page as HTMLElement); }

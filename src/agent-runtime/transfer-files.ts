@@ -5,7 +5,7 @@ import { createWriteStream } from "node:fs";
 import { readFile } from "node:fs/promises";
 import type { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { defaultBlobStoreKind, SHA256_RE, storeBlobs, streamBlob } from "../apps/app-blob-store.js";
+import { defaultBlobStoreKind, getBlob, SHA256_RE, storeBlobs, streamBlob } from "../apps/app-blob-store.js";
 import { itemsPool, one, q, withTx, type Db } from "../db/client.js";
 import { HttpError } from "../http-error.js";
 import { advanced, baseOf, begun, blank, fileUnit, LOOSE, measured, merged, needed, pathOf, readsOf, repoUnit, took, unitsOf, vectorOf, type Held, type Said, type Version } from "./folder-versions.js";
@@ -34,12 +34,13 @@ interface Ticket { run:string; attempt:string; place:string; mode:"push"|"pull";
   /** 재기 시작하며 받은 판 번호와, 그때 그 폴더가 담은 것. */
   began:{id:number;held:Held}|null }
 
-export async function issueTicket(a:Pick<Attempt,"run"|"attempt"|"place">,mode:"push"|"pull",o:{files?:number;folder?:string|null}={}):Promise<string> {
+/** temp는 그 작업만 쓰는 임시 폴더의 이름이다. 한 컴퓨터에서 여럿이 함께 뜨므로 자리의 기록을 폴더마다 나눈다. 나누지 않으면 서로의 기록을 덮어 기준을 잃는다. */
+export async function issueTicket(a:Pick<Attempt,"run"|"attempt"|"place">,mode:"push"|"pull",o:{files?:number;folder?:string|null;temp?:string|null}={}):Promise<string> {
   const raw=randomBytes(32).toString("base64url");
   await itemsPool.query("DELETE FROM org_execution_ticket WHERE expires_at<now()");
   await itemsPool.query(`INSERT INTO org_execution_ticket(hash,run_ref,attempt,place,mode,files_id,folder,expires_at)
     VALUES ($1,$2,$3,$4,$5,$6,$7,now()+make_interval(secs=>$8::double precision/1000))`,
-    [hash(raw),a.run,a.attempt,placeKey(a.place),mode,o.files??null,o.folder??null,TICKET_MS]);
+    [hash(raw),a.run,a.attempt,placeKey(a.place)+(o.temp ? "#"+o.temp : ""),mode,o.files??null,o.folder??null,TICKET_MS]);
   return raw;
 }
 export async function openTicket(raw:unknown,mode?:"push"|"pull"):Promise<Ticket> {
@@ -187,6 +188,23 @@ export async function attachSide(a:Pick<Attempt,"run"|"attempt"|"place">,digest:
   });
 }
 
+/** 다른 자리에서 담은 것 가운데 이 자리가 아직 받지 않은 판. 서로 모르고 갈라졌으면 여럿이고 오래된 것부터 준다. fresh면 이 자리의 폴더가 비어 있다. */
+export async function filesToBring(folder:string,place:Location,fresh=false):Promise<number[]> {
+  const here=fresh ? null : await heldAt(itemsPool,folder,placeKey(place)), has=(seen:Record<string,number>,v:{id:number;at:string})=>(seen[v.at]??0)>=v.id;
+  const last=(await q(itemsPool,"SELECT DISTINCT ON (root) id,root,said FROM org_execution_files WHERE folder=$1 AND root IS DISTINCT FROM $2 ORDER BY root,id DESC",[folder,here?.at??null]))
+    .map(r=>({id:Number(r.id),at:String(r.root),seen:vectorOf(r.said.seen,LOOSE)}));
+  return last.filter(v=>!(here && has(vectorOf(here.seen,LOOSE),v)) && !last.some(o=>o!==v && has(o.seen,v))).map(v=>v.id).sort((a,b)=>a-b).slice(-8);
+}
+
+/** 등록 실행의 저장 지점은 대화 묶음을 그때의 폴더 판에 딸려 둔다. 판이 지워지면 함께 지워진다. */
+export async function putTalk(gz:Buffer):Promise<string> { const sha=createHash("sha256").update(gz).digest("hex"); await putBlob(sha,gz); return sha; }
+export const pinTalk=(db:Db,files:number,sha:string)=>db.query("INSERT INTO org_execution_blob(files_id,sha256) VALUES ($1,$2) ON CONFLICT DO NOTHING",[files,sha]).then(()=>undefined);
+export async function readTalk(sha:string):Promise<Buffer> {
+  const gz=await getBlob(defaultBlobStoreKind(),sha);
+  if (!gz) throw new HttpError(409,"저장 지점의 대화를 찾지 못했습니다");
+  return gz;
+}
+
 export interface FilesVersion { id:number; digest:string; manifest:StoredManifest; side:SideEntry[] }
 const version=(r:Record<string,any>|undefined):FilesVersion|null => r ? {id:Number(r.id),digest:r.digest,manifest:r.manifest,side:r.side??[]} : null;
 /** 그 실행이 확정한 지문의 판. 같은 지문이면 가장 최근 것이다. */
@@ -207,7 +225,8 @@ export interface Offer {
 }
 export async function manifestFor(t:Ticket,root?:unknown):Promise<Offer|null> {
   if (t.files===null) return null;
-  const want=await one(itemsPool,"SELECT manifest,said,root FROM org_execution_files WHERE id=$1 AND run_ref=$2",[t.files,t.run]);
+  // 어느 판을 줄지는 표를 낸 쪽이 정했다. 같은 대화의 다음 실행은 앞 실행이 남긴 판을 받는다.
+  const want=await one(itemsPool,"SELECT manifest,said,root FROM org_execution_files WHERE id=$1",[t.files]);
   if (!want) return null;
   const at=rootOf(t,root), folder=t.folder, here=folder===null ? blank(at) : await heldNow(itemsPool,{folder,place:t.place},at), theirs:Said=want.said ?? {seen:{},open:[]};
   const list:Version[]=folder===null ? [] : (await q(itemsPool,"SELECT id,root AS at,said FROM org_execution_files WHERE folder=$1",[folder])).map(r=>({id:Number(r.id),at:r.at,...r.said as Said}));
@@ -232,7 +251,7 @@ export async function manifestFor(t:Ticket,root?:unknown):Promise<Offer|null> {
 /** 끝난 지 오래된 세션이 남긴 판과 확정 지점을 지운다. 폴더의 기준으로 쓰이는 판은 남긴다. 다시 돌아오지 않는 폴더의 기준은 더 오래 두고 지운다. */
 export async function forgetOldFiles(days=14):Promise<void> {
   const over=(at:string)=>`${at}<now()-make_interval(days=>${Math.trunc(days)}) AND NOT EXISTS(SELECT 1 FROM org_session_state s WHERE s.id=x.run_ref AND s.exited_at IS NULL AND s.superseded_by IS NULL)`;
-  await itemsPool.query("DELETE FROM org_execution_folder WHERE updated_at<now()-make_interval(days=>$1)",[days*6]);
+  await itemsPool.query("DELETE FROM org_execution_folder WHERE updated_at<now()-make_interval(days=>CASE WHEN place LIKE '%#%' THEN 1 ELSE $1 END)",[days*6]);
   await itemsPool.query(`DELETE FROM org_execution_confirm x WHERE ${over("confirmed_at")}`);
   await itemsPool.query(`DELETE FROM org_execution_files x WHERE folder IS NULL AND ${over("created_at")}`);
   for (const r of await q(itemsPool,`SELECT DISTINCT folder FROM org_execution_files x WHERE folder IS NOT NULL AND ${over("created_at")}`))

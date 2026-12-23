@@ -1,4 +1,5 @@
-﻿import { api, toast } from '../core.js';
+import { api } from '@lively/shell';
+import { toast } from '@lively/ui';
 
 interface Config { computer: string; vault_item: string | null; channel: string }
 interface Post { operation: string; day: string; status: 'working' | 'sent' | 'failed' | 'unknown' | 'preview'; message?: string; url?: string }

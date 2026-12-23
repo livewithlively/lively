@@ -52,13 +52,15 @@ export interface Seal {
   side?:string;
   /** 사람 세션에서 그때 아직 전달하지 않은 말의 번호와 지문. 끊긴 턴에 전달한 것을 가려 다시 전한다. */
   queued?:number[]; queue?:string;
+  /** 등록 실행의 저장 지점(run-saves.ts). 하네스의 대화 번호, 기록에 이미 든 말의 번호, 그 작업이 일을 마치고 남긴 마지막 지점인가. */
+  talk?:string; read?:number[]; last?:true;
 }
 export interface Seat { id:string; attempt:string; expiresAt:number; place:Location }
 export interface Transfer {
   id:string; from:Attempt; to:Attempt; request:MoveRequest; seat:Seat;
   stage:"reserved"|"fenced"|"stopped"|"starting"|"running"|"aborted";
   checkpoint?:Checkpoint; created:number;
-  stopping?:true; releasePending?:true; sourceDone?:true;
+  stopping?:true; releasePending?:true;
   /** stopping이 고른 자리만 버리고 다른 자리로 돌리는 중이라는 뜻이다. 이동을 접는 것이 아니다. */
   rerouting?:true;
   lost?:Lost;
@@ -103,6 +105,8 @@ export interface TransferHost {
   settle?(m:Transfer):Promise<void>;
   // 실행권을 거두기 전에 멈췄다. 재려고 세워 둔 원본을 다시 잇는다.
   unseal?(m:Transfer):Promise<void>;
+  // 새 자리는 running으로 확정됐다는 답을 들어야 일을 시작하나. 그러면 확정하지 못한 자리를 버리고 다른 자리로 돌려도 안전하다.
+  startsOnAccept?(m:Transfer):boolean;
 }
 
 export function samePlace(a:Location,b:Location) {
@@ -213,7 +217,9 @@ export function transfers(journal:TransferJournal, host:TransferHost) {
         if (latest.stage==="running") return "running";
         const now=await host.current(m.from);
         if (now==="unknown") return "waiting";
-        if (now==="cancelled" || !await host.allowed(m.from,m.to,m.request)) return abort();
+        if (now==="cancelled") return abort();
+        // 옮기는 사이 쓸 수 없게 된 자리다. 확정을 듣기 전에는 아무것도 시작하지 않는 자리면 접지 않고 다른 자리로 돌린다.
+        if (!await host.allowed(m.from,m.to,m.request)) return host.startsOnAccept?.(m) ? "waiting-destination" : abort();
         if (host.settle) { try { await host.settle(m); } catch { return "waiting-start"; } }
         if (await change("running")) return "running";
         const live=await journal.load(m.id);

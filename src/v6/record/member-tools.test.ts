@@ -13,9 +13,10 @@ setToolCandidates(buildToolCandidates());
 const member = { grants: ROLE_GRANTS.member, scopes: [] };
 
 //  살펴보고 저절로 켜도 된다고 정한 것 — 부탁받은 자리의 내용을 만들고 고치는 일이고, 되돌릴 수 있고, 권한 · 공개범위 · 모두의 설정을 바꾸지 않는다.
+//   session_move 는 제 실행이 도는 자리만 바꾼다. 고를 수 있는 곳은 중앙과 책임자가 정해 둔 컴퓨터뿐이다(#6706).
 const REVIEWED = `activity_log knowledge_link knowledge_link_category knowledge_move knowledge_propose_category knowledge_save knowledge_set_fields knowledge_set_title
   project_create_v6 project_folder_create_v6 project_folder_update_v6 project_link_category_v6 project_link_knowledge_v6 project_link_project_v6 project_list_create_v6 project_list_set_folder_v6
-  project_list_update_v6 project_set_categories_v6 project_set_list_v6 project_set_repos_v6 project_set_status_v6 project_update_v6 source_link_knowledge source_save
+  project_list_update_v6 project_set_categories_v6 project_set_list_v6 project_set_repos_v6 project_set_status_v6 project_update_v6 session_move source_link_knowledge source_save
   task_checklist_v6 task_comment_reaction_v6 task_comment_v6 task_create_v6 task_field_create_v6 task_field_update_v6 task_field_value_set_v6 task_links_v6 task_set_status_v6 task_tag_update_v6
   task_tags_v6 task_time_v6 task_update_v6`.split(/\s+/).sort();
 

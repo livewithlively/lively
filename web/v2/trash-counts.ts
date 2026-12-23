@@ -2,9 +2,9 @@
 //  사이드바는 세션·프로젝트 목록만 들고 있어 그 둘만 셌다 — 지식 43건이 든 휴지통이 «0» 으로 보였다(원준 2026-09-20 후속).
 //  · 개수만 받는 가벼운 길(GET /api/ui/deleted/counts)을 느린 주기로 부른다. 옛 서버(그 길이 없는)에선 조용히 아는 절반만 센다.
 //  · 휴지통 화면이 열려 있으면 그 화면이 제 목록으로 센 값을 넣는다(setTrashCounts) — 배지와 탭 숫자가 같은 순간 같은 값이다.
-//  잣대(합·세는 법)는 lib/trash-tabs.ts(순수). 여기는 받아 오기·기억·알림만.
+//  합은 lib/trash-badge.ts(순수)가 낸다. 여기는 받아 오기·기억·알림만.
 import { api } from '../core.js';
-import type { TrashExtraCounts } from '../lib/trash-tabs.js';
+import type { TrashExtraCounts } from '../lib/trash-badge.js';
 
 const TTL_MS = 120_000;        // 배지 하나에 매 렌더마다 서버를 부르지 않는다
 const RETRY_MS = 300_000;      // 실패(옛 서버·일시 오류)는 더 드물게 다시 본다

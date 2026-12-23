@@ -321,6 +321,8 @@ export function decodeOptJson<T>(raw: string, fallback: T): T {
   } catch { return fallback; }
 }
 
+/** 끝났나를 물을 수 있는 이름 — 사람의 세션과, 노드에서 도는 에이전트의 작업(job-<번호>-<8자> · #6704). */
+const seatId = (id: string): boolean => ID_RE.test(id) || /^job-[1-9][0-9]{0,15}-[0-9a-f]{8}$/.test(id);
 const ID_RE = SESSION_ID_RE;   // 세션 id 형식의 단일 진실원천 — 게이트웨이가 헤더로 받은 세션도 같은 자로 잰다(#852)
 
 // 단일 tmux 호출로 모든 box-* 세션 + @box_* 메타를 읽는다(#{@user-option} 포맷 지원).
@@ -366,7 +368,7 @@ export function lastBusyFor(remembered: number, persisted: number, bornSec: numb
 // 세션 id → 그 세션 pane 들의 pid(#1220). 압박 회수가 **RSS 큰 세션부터** 고르기 위한 트리 뿌리다
 //  (합산은 session-rss.ts — pane pid 자체는 격리 경로에서 sudo 라 그것만 재면 세션 크기를 착각한다).
 //  tmux 가 없거나 서버가 안 떠 있으면 빈 맵 → 호출부가 idle 순으로 폴백(측정 실패로 회수를 막지 않는다).
-export async function listSessionPanePids(): Promise<{ ok: boolean; panes: Map<string, number[]> }> {
+export async function listSessionPanePids(prefix = "box-"): Promise<{ ok: boolean; panes: Map<string, number[]> }> {
   const out = new Map<string, number[]>();
   let raw = "";
   // ⚠ **tmux 조회 실패와 '세션이 0개'를 반드시 구분해서 알린다**(#1251). 둘 다 빈 맵이라 호출부가 못 가른다면,
@@ -375,7 +377,7 @@ export async function listSessionPanePids(): Promise<{ ok: boolean; panes: Map<s
   try { raw = await tmux(["list-panes", "-a", "-F", "#{session_name}\t#{pane_pid}"]); } catch { return { ok: false, panes: out }; }
   for (const line of raw.split("\n")) {
     const [sid, pidRaw] = line.split("\t");
-    if (!sid?.startsWith("box-")) continue;
+    if (!sid?.startsWith(prefix)) continue;
     const pid = Number(pidRaw);
     if (!Number.isInteger(pid) || pid <= 0) continue;
     const arr = out.get(sid);
@@ -532,7 +534,7 @@ export async function sessionGone(id: string): Promise<boolean> {
  *   localServerAbsentVerdict 머리말.
  */
 export async function sessionGoneVerdict(id: string): Promise<boolean | null> {
-  if (!ID_RE.test(id)) return false; // 형식 자체가 틀림 = '종료'가 아니라 잘못된 요청
+  if (!seatId(id)) return false; // 형식 자체가 틀림 = '종료'가 아니라 잘못된 요청
   try { await tmux(["has-session", "-t", id]); return false; } // 살아있음
   catch (err) {
     //  ⚠ 여기가 «모른다» 다 — 중계 불통·타임아웃·브로커 503(LVLY_STATE_UNKNOWN). 종전엔 이 갈래가 곧바로
@@ -613,7 +615,7 @@ export function isTmuxServerAbsentError(err: unknown): boolean {
 export async function sessionGoneOnNode(id: string): Promise<boolean> {
   //  #4931 — 세대가 켜져 있으면 **그 세션의 세대 하나**로 판정한다(mux-generations `goneByGeneration`). 아래 이중 확인을 그대로
   //   쓰면 «다른 세대 서버가 살아 있다» 가 «이 세션의 서버가 있다» 로 읽혀, 서버째 죽은 세대의 세션이 «살아 있음» 이 된다.
-  if (muxGenerationsActive()) return ID_RE.test(id) ? muxGoneOnNode(id, { timeoutMs: TMUX_LOCAL_TIMEOUT_MS, env: TMUX_ENV }) : false;
+  if (muxGenerationsActive()) return seatId(id) ? muxGoneOnNode(id, { timeoutMs: TMUX_LOCAL_TIMEOUT_MS, env: TMUX_ENV }) : false;
   const verdict = await sessionGoneVerdict(id);
   if (verdict !== null) return verdict;
   try { await tmux(["list-sessions", "-F", "#{session_name}"]); return false; }   // 서버는 있다 — 모름은 종전대로

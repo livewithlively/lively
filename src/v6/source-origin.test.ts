@@ -1,7 +1,7 @@
 // 자료 사이드바 3판: 들어온 길로 나눈다(#4233, 원준 2026-09-26). 엣지 표 E · G · S · O · P · F · W(scratchpad/spec-4233-sources-origin.md).
 //  원준: "1. 올린 자료 2. 수집한 자료 3. 라이블리에서 만들어진 자료 이렇게 나누면 MECE한가?"
 //  규칙은 세 벌의 순수 모듈이다: 서버 갈래 판정(v6/source-group.ts) · 올릴 때의 들어온 길(ingest/upload-entry.ts) ·
-//   화면 계획(web/v2/sources-plan.ts). 화면 모듈과 라우트는 DOM · express 바운드라 배선만 소스에서 못박는다.
+//   화면 계획(apps/builtin/sources/ui/plan.ts). 화면 모듈과 라우트는 DOM · express 바운드라 배선만 소스에서 못박는다.
 //  SQL 의 실제 결과(나무 group · 목록 group 거르개)는 source-tree.pg-test.mjs 가 실 DB 로 잡는다.
 //  ⚠ web 은 dist 로 굽히지 않는다: 순수 모듈의 소스를 TypeScript 로 옮긴 뒤 불러온다(category-groups-sidebar.test.ts 와 같은 방법).
 import test from "node:test";
@@ -16,7 +16,7 @@ const read = (p: string): string => readFileSync(p, "utf8");
 let plan: any = null;
 async function loadPlan() {
   if (plan) return plan;
-  const js = ts.transpileModule(read("web/v2/sources-plan.ts"),
+  const js = ts.transpileModule(read("apps/builtin/sources/ui/plan.ts"),
     { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
   plan = await import("data:text/javascript;base64," + Buffer.from(js).toString("base64"));
   return plan;
@@ -176,13 +176,14 @@ test("목록 머리 경로", async () => {
 
 // ── W: 배선 ────────────────────────────────────────────────────────────────────
 test("W1 옛 네 줄이 사라지고 세 카드가 선다", () => {
-  const SRC = read("web/v2/sources.ts"), SIDE = read("web/v2/side.ts");
+  const SRC = read("apps/builtin/sources/ui/app.ts"), SIDE = read("apps/builtin/sources/ui/side.ts");
   //  줄 문구(문자열 값)만 본다: 머리말 주석은 옛 줄을 이름으로 부른다.
   for (const old of ["'내가 올린 것'", "'프로젝트에 올린 것'", "'팀 전체'", "label: '지식이 된 것'", "'내 자료'", "'수집함'"])
     assert.ok(!SRC.includes(old) && !SIDE.includes(old), `옛 줄 «${old}» 이 남았다`);
   for (const card of ["'올린 자료'", "'수집한 자료'", "'라이블리에서 만든 자료'", "'AI가 만든 파일'", "'직접 적은 글'", "'모든 자료'"])
     assert.ok(SIDE.includes(card), `사이드바에 ${card} 가 없다`);
-  assert.match(SIDE, /function renderSourcesSection[\s\S]*?fitWikiList\(/, "자료 사이드바가 위키와 같은 줄 나누기를 안 쓴다");
+  assert.match(read("web/v2/side.ts"), /function renderAppSection[\s\S]*?fitWikiList\(listEl, s\.order, s\.sizes, s\.forced, s\.build\)/, "앱이 내는 사이드바가 위키와 같은 줄 나누기를 안 쓴다");
+  assert.match(SIDE, /return \{[^}]*order, sizes, forced, build,/, "자료 사이드바가 줄 나누기 재료를 안 낸다");
   assert.match(SRC, /originOf\(/, "목록 줄에 원천 칸이 없다");
   assert.match(SRC, /placeLine\(/, "원문에 올린 곳 한 줄이 없다");
   assert.match(SRC, /showsUploaderFilter\(/, "올린 사람 거르개가 없다");

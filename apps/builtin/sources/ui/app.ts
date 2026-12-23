@@ -1,4 +1,4 @@
-// v2/sources.ts — 자료 앱(#2423) **열람실 판**. 라이블리가 가진 원본을 훑으며 읽는다.
+// 자료 앱(#2423)의 화면 — **열람실 판**. 라이블리가 가진 원본을 훑으며 읽는다.
 //
 // 왜 이 모양인가(v3 확정, 원준 2026-09-01 «2안 좋음»):
 //  · **사이드바 칸은 이 앱의 것이다** — 자료를 여는 순간 셸의 왼쪽 316px 이 자료의 나무(내 자료·수집함)가 된다.
@@ -10,22 +10,19 @@
 //
 // 3판(#4233, 원준 2026-09-26 «세 가지로 나눠서 보여주면 제일 좋을 것 같기는 한데. 직관적으로 딱딱딱 나눠지니까»):
 //  · 사이드바는 **들어온 길** 셋으로 나눈다: 올린 자료(사람 줄) · 수집한 자료(앱 줄 → 자리 줄) · 라이블리에서 만든 자료(AI가 만든 파일 · 직접 적은 글).
-//    옛 네 줄(내가 올린 것 · 프로젝트에 올린 것 · 팀 전체 · 지식이 된 것)은 기준 셋을 섞어서 걷었다. 조립은 side.ts, 규칙은 sources-plan.ts.
+//    옛 네 줄(내가 올린 것 · 프로젝트에 올린 것 · 팀 전체 · 지식이 된 것)은 기준 셋을 섞어서 걷었다. 조립은 side.ts, 규칙은 plan.ts.
 //  · 목록 줄마다 원천 칸(올린 사람 · AI 세션 · 앱과 자리), 원문에 «올린 곳 · 만든 곳 · 가져온 곳» 한 줄. 올린 자리는 묶음이 아니다.
 //
 // 주소: `#/sources?<선택>` = 그 자리의 목록(첫 줄이 자동으로 열린다) · `#/sources/<id>?<선택>` = 그 자료를 읽는 중.
 //  선택(query)이 함께 실려 채널 하나·자료 하나를 링크로 줄 수 있다(북마크·공유).
-import { TOKEN_KEY, api, apiUrl, busy, el, errorNote, loadPeopleAvatars, personDisplayName, personFace, relTime, renderMarkdown, safeHref, state, toast } from '../core.js';
+import {
+  TOKEN_KEY, api, apiUrl, authDownload, authUploadProgress, buildFilePreview, fileLinkHash, loadPeopleAvatars, personDisplayName, personFace, state,
+} from '@lively/shell';
+import { busy, confirmDialog, el, errorNote, presetSvcKey, relTime, renderMarkdown, safeHref, svcLogo, toast } from '@lively/ui';
 import {
   type SrcSel, type SourcesSidePlan, type PlanNode, type PlanUploader, SRC_GROUP_SELS, sysLabel, kindLabel, isChatSys,
   planSourcesSide, normalizeSel, sideSel, showsUploaderFilter, crumbOf, emptyTextOf, originOf, placeLine, rowGroup, trashDoorOf, projectFileOf,
-} from './sources-plan.js';   // #4233 들어온 길 규칙(순수)
-import { buildFilePreview } from '../lib/file-preview.js';   // 미리보기 판정·렌더의 단일 소유(#/f·홈 모달과 같은 코드)
-import { authDownload, authUploadProgress } from '../projects/files-upload.js';
-import { fileLinkHash } from '../lib/sharelink.js';
-import { confirmDialog } from '../ui-primitives.js';
-import { svcLogo } from '../svc-logos.js';
-import { presetSvcKey } from '../svc-icons.js';
+} from './plan.js';   // #4233 들어온 길 규칙(순수)
 
 // ── 자료 한 건(목록용 얕은 행) ─────────────────────────────────────────────
 export interface SrcRow {
@@ -96,7 +93,7 @@ export function sourcesHref(sel: SrcSel, id?: number | null): string {
   const qs = selQuery(sel);
   return '#/sources' + (id ? '/' + id : '') + (qs ? '?' + qs : '');
 }
-/** 옛 주소(system=local · root · system=authored)는 새 자리로 연다(sources-plan normalizeSel). */
+/** 옛 주소(system=local · root · system=authored)는 새 자리로 연다(plan.ts normalizeSel). */
 export function selFromParams(params: URLSearchParams): SrcSel {
   const g = (k: string) => params.get(k) || undefined;
   const grp = g('group');
@@ -160,8 +157,6 @@ const phoneSourcesChanged = (): void => {
     if (first) autoSelect(Number(first.dataset.id));
   }
 };
-if (typeof phoneSources.addEventListener === 'function') phoneSources.addEventListener('change', phoneSourcesChanged);
-else if (typeof phoneSources.addListener === 'function') phoneSources.addListener(phoneSourcesChanged);
 
 function parseHash(hash: string): { sel: SrcSel; id: number | null } | null {
   const h = hash.replace(/^#\/?/, '');
@@ -214,14 +209,14 @@ function ownsHost(host: HTMLElement): boolean {
   return host.isConnected && !!host.querySelector(':scope > .v2-src');
 }
 
-window.addEventListener('hashchange', () => {
+const hashChanged = (): void => {
   if (!mounted || !ownsHost(mounted)) { mounted = null; view = null; return; }   // 그 칸은 이제 다른 화면의 것이다 — 셸에 맡긴다
   if (location.hash === lastDrawn) return;                // 셸이 이미 그린 뒤면 두 번 그리지 않는다
   drawFor(mounted, location.hash);
-});
+};
 
 //  ↑↓ — 목록을 훑는다. 입력 칸에 쓰는 중이면 건드리지 않는다. 숨은 탭의 자료는 훑지 않는다(보고 있는 다른 탭의 키를 가로채지 않게).
-window.addEventListener('keydown', (e) => {
+const keyDown = (e: KeyboardEvent): void => {
   if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
   if (!mounted || !view || !ownsHost(mounted) || mounted.closest('[hidden]')) return;
   const t = e.target as HTMLElement | null;
@@ -233,16 +228,32 @@ window.addEventListener('keydown', (e) => {
   if (!next || Number(next.dataset.id) === view.selId) return;
   e.preventDefault();
   location.hash = sourcesHref(view.sel, Number(next.dataset.id));
-});
+};
 
-export function renderSourcesApp(host: HTMLElement, params: URLSearchParams): void {
-  mounted = host;
-  drawFor(host, location.hash.startsWith('#/sources') ? location.hash : '#/sources?' + params.toString());
-}
-/** 딥링크(#/sources/<id>) — 열람실 그대로, 그 자료가 열린 채로 선다(단독 상세 페이지는 없앴다). */
-export function renderSourceDetail(host: HTMLElement, _id: number): void {
-  mounted = host;
-  drawFor(host, location.hash);
+/** 칸에 자료 화면을 세운다. route — 이 칸의 주소. 듣개는 마지막에 선 칸의 것 한 벌만 둔다. */
+export function openSources(host: HTMLElement, route: () => string): { again(): void; close(): void } {
+  const here = (): string => (location.hash.startsWith('#/sources') ? location.hash : route());
+  //  듣개는 다시 열 때도 건다 — 같은 앱의 다른 창이 닫히며 뗐을 수 있다. 같은 함수라 두 번 걸리지 않는다.
+  const open = (): void => {
+    window.addEventListener('hashchange', hashChanged);
+    window.addEventListener('keydown', keyDown);
+    if (typeof phoneSources.addEventListener === 'function') phoneSources.addEventListener('change', phoneSourcesChanged);
+    else if (typeof phoneSources.addListener === 'function') phoneSources.addListener(phoneSourcesChanged);
+    mounted = host;
+    drawFor(host, here());
+  };
+  open();
+  return {
+    again: () => { if (mounted !== host || lastDrawn !== here()) open(); },
+    close: () => {
+      if (mounted && mounted !== host) return;
+      mounted = null; view = null;
+      window.removeEventListener('hashchange', hashChanged);
+      window.removeEventListener('keydown', keyDown);
+      if (typeof phoneSources.removeEventListener === 'function') phoneSources.removeEventListener('change', phoneSourcesChanged);
+      else if (typeof phoneSources.removeListener === 'function') phoneSources.removeListener(phoneSourcesChanged);
+    },
+  };
 }
 
 /** 읽는 자료를 바꾼다 — 목록의 선택 표시 + 원문 칸. 목록 자체는 손대지 않는다. */
@@ -273,7 +284,7 @@ function autoSelect(id: number): void {
 }
 
 // ════════════════════════════════════════════════════════════════════════
-// 앱 소유 사이드바(#2423) — **조립은 side.ts 가 한다**(구역 사이드바와 같은 틀: topBits·secHead·appFoot).
+// 앱 소유 사이드바(#2423) — **조립은 side.ts 가 한다**(틀은 셸이 구역 사이드바와 같은 것으로 세운다).
 //  여기는 내용만 내놓는다: 나무 몸통 · 총계 · 찾기 입력 · 올리기. v3 첫 판은 셸 규약을 우회하고 맨몸으로
 //  섰다가 반려됐다(원준 2026-09-01: "이것저것 다 깨져있고 잘려있고") — 패널 배경이 없고, 검색 입력이 그릇을
 //  넘치고, 레일을 숨긴 사람은 구역 이동 문이 통째로 사라졌다. 같은 틀을 쓰면 그 셋이 전부 공짜로 맞는다.
@@ -333,7 +344,7 @@ export function sourcesUploadPick(): void {
   fileIn.click();
 }
 
-/** 사이드바 재료(#4233): 나무 · 올린 사람 · 그걸로 세운 카드 계획 + 지금 켜질 줄. 조립은 side.ts renderSourcesSection.
+/** 사이드바 재료(#4233): 나무 · 올린 사람 · 그걸로 세운 카드 계획 + 지금 켜질 줄. 조립은 side.ts.
  *  캐시가 없거나 1분이 지났으면 불러오고, 도착하면 redraw 를 한 번 부른다(분류체계 사이드바의 loadTaxonomy 와 같은 틀).
  *  redraw 는 기억해 둔다: 올린 뒤 · 접힌 줄을 주소로 골랐을 때 사이드바를 다시 세우는 손잡이다. */
 export function sourcesSideData(redraw: () => void): { plan: SourcesSidePlan | null; error: unknown; cur: string; sel: SrcSel } {
@@ -367,7 +378,7 @@ async function fetchTree(): Promise<SideCache> {
 
 /** 주소만 바뀌었을 때: 사이드바를 다시 만들지 않고 켜진 줄만 옮긴다. 고른 줄이 접힌 자리에 있으면 사이드바를 다시 세운다(forced). */
 function paintSideActive(): void {
-  const box = document.querySelector<HTMLElement>('.v2-srcside');
+  const box = document.querySelector<HTMLElement>('.v2-app-space[data-app="sources"]');
   const at = parseHash(location.hash);
   const cur = at ? selKey(sideSel(at.sel)) : '';
   if (box) {
@@ -707,7 +718,7 @@ function readSheet(s: any, sel: SrcSel): HTMLElement {
   }
   if (derived.length) acts.append(el('span', { class: 'v2-srd-kchip', text: `지식 ${derived.length}건이 여기서 나왔어요` }));
 
-  //  휴지통으로(#3778) — 어느 문으로 지우나는 trashDoorOf(sources-plan.ts)가 정한다.
+  //  휴지통으로(#3778) — 어느 문으로 지우나는 trashDoorOf(plan.ts)가 정한다.
   const extId = String(s.external_id || '');
   const projFile = projectFileOf(extId);
   const door = trashDoorOf(s, co, (state.me || {}) as { userId?: string; email?: string });

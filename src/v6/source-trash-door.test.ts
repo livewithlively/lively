@@ -1,4 +1,4 @@
-// 자료 상세 「휴지통으로」 문 판정(web/v2/sources-plan.ts trashDoorOf) — 되살릴 수 있는 갈래에만 문을 세운다(#3778).
+// 자료 상세 「휴지통으로」 문 판정(apps/builtin/sources/ui/plan.ts trashDoorOf) — 되살릴 수 있는 갈래에만 문을 세운다(#3778).
 //  ⚠ web 은 dist 로 굽히지 않는다: 순수 모듈의 소스를 TypeScript 로 옮긴 뒤 불러온다(source-origin.test.ts 와 같은 방법).
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -9,7 +9,7 @@ import ts from "typescript";
 let plan: any = null;
 async function loadPlan() {
   if (plan) return plan;
-  const js = ts.transpileModule(readFileSync("web/v2/sources-plan.ts", "utf8"),
+  const js = ts.transpileModule(readFileSync("apps/builtin/sources/ui/plan.ts", "utf8"),
     { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
   plan = await import("data:text/javascript;base64," + Buffer.from(js).toString("base64"));
   return plan;

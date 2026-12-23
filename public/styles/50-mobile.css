@@ -99,16 +99,11 @@
   }
   /* iOS 기본 단추 글자색과 CSS 변수를 쓰는 단추가 같은 민트 축을 따른다. */
   :where(button.btn, a[href]:not([class])) { color: var(--phone-mint-ink); }
-  .shx-tab.on .shx-ic,
-  .v2-srl-src.ai .v2-srl-sic { color: var(--phone-mint-pigment); }
-  .v2-srl-row.sel::before { background: var(--phone-mint-stroke); }
-  .v2-sa-gh.rel-invited .pill,
-  .v2-srl-ext.img,
-  .v2-srl-more .btn {
+  .shx-tab.on .shx-ic { color: var(--phone-mint-pigment); }
+  .v2-sa-gh.rel-invited .pill {
     background: var(--phone-mint-badge);
     color: var(--ink);
   }
-  .v2-srl-more .btn:hover { background: var(--phone-mint-soft); }
   .pava-mint-on-phone { color: var(--phone-mint-on-fill); }
   .livc-tui { --phone-chat-ink: var(--phone-mint-light-ink); }
   .livc-tui[data-tui-scheme="dark"] { --phone-chat-ink: var(--phone-mint-dark-ink); }
@@ -422,8 +417,6 @@
   .v2-bin-row .p { max-width: 100%; }
   .v2-bin-tbl { overflow-x: hidden; }
   .v2-bin-tools { flex-wrap: wrap; }
-  /* 자료 — 목록 위·원문 아래(48-v2-sources.css)는 그대로, 목록 높이만 조금 더. */
-  .v2-srl { max-height: 46%; }
 
   /* ── 6. 프로젝트·세션 화면(칸 셸) ─────────────────────────────────────── */
   /* 문패 — 한 줄에 이름(줄임) · 오른쪽에 [＋][ⓘ] 아이콘. 좌표·상태는 이름 아래 한 줄. */
@@ -978,22 +971,6 @@
   .pjv-crumb-path .pjv-crumb { font-size: 15px; line-height: 20px; }
   .pjv-crumb-leaf > .pjv-crumb { font-size: 24px; line-height: 30px; }
 
-  /* 애자일 buildPage의 top/tabs는 실행 때 aj-top/aj-tabs로 붙는다.
-     UIKit 탐색 바로 아래인 이 탭 줄도 같은 민트를 써 두 영역을 연결한다. */
-  .aj-page > .aj-top {
-    min-height: 48px; padding: 0 16px; gap: 8px; margin-bottom: 0;
-    background: var(--v2-phone-header-bg); color: var(--v2-phone-header-ink);
-    border-bottom: 1px solid var(--v2-phone-header-line);
-  }
-  .aj-page > .aj-top > .aj-tabs { height: 48px; min-height: 48px; margin: 0 0 0 -10px; gap: 8px; }
-  .aj-page > .aj-top > .aj-tabs > button {
-    min-width: 44px; min-height: 44px; height: 48px; padding: 0 10px;
-    font-size: 17px; line-height: 22px; color: color-mix(in srgb, var(--v2-phone-header-ink) 72%, transparent);
-  }
-  .aj-page > .aj-top > .aj-tabs > button:is(:hover,[aria-selected="true"]) { color: var(--v2-phone-header-ink); }
-  .aj-page > .aj-top > .aj-tabs > button[aria-selected="true"]::after { background: var(--v2-phone-header-ink); }
-  .aj-page > .aj-top > .aj-savestate { color: var(--v2-phone-header-ink); }
-
   /* 폰 세션 머리줄: 제목·자료는 첫 줄, 연결 오류와 복구는 그 아래 별도 유리 띠. */
   .sc-wrap .sc-title-no, .sc-files-label { display: none !important; }
   .sc-wrap > .sc-head { left: 8px; right: 8px; gap: 8px; }
@@ -1087,8 +1064,6 @@
   .lv-selection-motion > :is(button,[role="tab"],[role="radio"]) { position: relative; z-index: 1; }
   .lv-selection-motion > button:is(.on,.is-on,[aria-selected="true"],[aria-checked="true"]) { background: transparent; }
   .cxr-seg.lv-selection-motion > .cxr-seg-ind { display: none; }
-  .aj-tabs.lv-selection-motion > .lv-selection-indicator { top: auto !important; bottom: 0; height: 3px !important; border: 0; border-radius: 999px; background: var(--v2-phone-header-ink); box-shadow: none; }
-  .aj-tabs.lv-selection-motion > button[aria-selected="true"]::after { display: none; }
   .cxr-seg-ind, .v2-seg-indicator, .v2-segment-indicator {
     transition: transform 240ms cubic-bezier(.22,.8,.25,1), left 240ms cubic-bezier(.22,.8,.25,1), top 240ms cubic-bezier(.22,.8,.25,1), width 240ms cubic-bezier(.22,.8,.25,1), height 240ms cubic-bezier(.22,.8,.25,1);
   }
@@ -1171,5 +1146,4 @@
   .pn-ctx-i .pn-ctx-chev { grid-column: 3; grid-row: 1; }
   .v2-inbox .v2-now-h > .v2-k { font-family: inherit; font-size: 15px; line-height: 21px; letter-spacing: 0; text-transform: none; }
   .hlayer-head > .hint-i { width: 44px; height: 44px; }
-  :root[data-theme="light"] .v2-trash-seg.lv-selection-motion > .v2-trash-segb.on { color: var(--ink); }
 }

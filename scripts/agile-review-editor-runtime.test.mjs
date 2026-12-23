@@ -13,23 +13,22 @@ const root = process.env.SRC_ROOT || path.resolve(import.meta.dirname, '..');
 const chrome = findChrome();
 if (!chrome) { console.log('SKIP: Chrome unavailable; agile review DOM regression not run'); process.exit(0); }
 const bundle = await build({
-  stdin: { contents: "export { showAgile } from './web/v2/agile-sr.ts'", resolveDir: root },
+  stdin: { contents: "export { showAgile } from './apps/builtin/agile/ui/scrum-retro.ts'", resolveDir: root },
   bundle: true, format: 'iife', globalName: 'Agile', write: false,
   plugins: [{ name: 'fixture-server', setup(b) {
-    b.onResolve({ filter: /^\.\.\/core\.js$/ }, () => ({ path: 'core', namespace: 'fixture' }));
-    b.onResolve({ filter: /^\.\.\/lib\/avatar\.js$/ }, () => ({ path: 'avatar', namespace: 'fixture' }));
-    b.onLoad({ filter: /.*/, namespace: 'fixture' }, ({ path: p }) => ({ contents: p === 'avatar'
-      ? 'export const onPeopleChanged = () => {}'
-      : `export const api=(...a)=>window.fixtureApi(...a), loadPeopleAvatars=async()=>{},
+    b.onResolve({ filter: /^@lively\// }, (a) => ({ path: a.path, namespace: 'fixture' }));
+    b.onLoad({ filter: /./, namespace: 'fixture' }, ({ path: p }) => ({ contents: p === '@lively/ui'
+      ? 'export const toast=()=>{};'
+      : `export const api=(...a)=>window.fixtureApi(...a), loadPeopleAvatars=async()=>{}, onPeopleChanged=()=>{},
           personDisplayName=()=> '검토자', personFace=()=>document.createElement('span'),
-          state={me:{userId:'reviewer'}}, toast=()=>{}, currentWorkspace=()=>'', wsKey=(b)=>b;` }));
+          state={me:{userId:'reviewer'}}, deviceStore=(b)=>b;` }));
   } }],
 });
-const css = readFileSync(path.join(root, 'public/styles/41-agile.css'), 'utf8');
+const css = readFileSync(path.join(root, 'apps/builtin/agile/ui/agile.css'), 'utf8');
 async function scenario(fallback, rowCount) {
   localStorage.clear();
   // Pin the page clock to a weekday. On Saturday and Sunday the scrum page writes the next business day's plan
-  // (agile-sr planDay), so today's entry has no carry controls and this fixture stopped matching (CI red on 2026-12-19/20).
+  // (scrum-retro planDay), so today's entry has no carry controls and this fixture stopped matching (CI red on 2026-12-19/20).
   const FIXED = new Date(2026, 11, 16, 10, 0, 0).getTime(), RealDate = Date;
   window.Date = class extends RealDate { constructor(...a) { super(...(a.length ? a : [FIXED])); } static now() { return FIXED; } };
   if (fallback) {

@@ -1,19 +1,6 @@
-/* 48-v2-sources.css — 자료 앱(#2423) 열람실 판.
+/* sources.css — 자료 앱(#2423) 열람실 판. 셸 스타일(public/styles) 뒤에 놓인다.
    본창 = 목록(왼 칸, 촘촘한 두 줄 행) + 원문(오른 칸, 항상 열림). 사이드바(.v2-ss)는 셸의 .v2-side 칸에 선다.
    값은 전부 01-base.css 토큰 — 다크는 90-dark.css 의 토큰 갈아끼움으로 따라온다. */
-
-/* ── 앱 소유 사이드바(#2423) — 조립은 side.ts(구역 틀: .v2-app-space·secHead·secFoot), 여기는 나무 행뿐 ── */
-/*  .v2-ss 는 .v2-app-list(구역 목록과 같은 스크롤 그릇)에 얹히는 부가 클래스다 — 배경·패딩·스크롤은 그릇 소관. */
-.v2-ss-sec { padding: 12px 0 3px 8px; font-size: 11px; font-weight: 700; color: var(--muted-head); }
-.v2-ss .v2-ss-sec:first-child { padding-top: 4px; }
-.v2-ss-row { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 0 8px; border-radius: 8px; font-size: 13px; color: var(--ink); text-decoration: none; }
-.v2-ss-row:hover { background: var(--bg); }
-.v2-ss-row .ic { display: grid; place-items: center; width: 16px; color: var(--muted-head); flex: none; }
-.v2-ss-row .nm { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.v2-ss-row .n { margin-left: auto; font-size: 11.5px; color: var(--muted-3); font-variant-numeric: tabular-nums; flex: none; }
-.v2-ss-row.on { background: var(--surface); box-shadow: inset 0 0 0 1px var(--line-net); font-weight: 600; }
-.v2-ss-row.on .ic { color: var(--blue); }
-.v2-ss-row.child { min-height: 28px; margin-left: 24px; font-size: 12.5px; color: var(--ink-sub); }
 
 /* ── 3판 사이드바(#4233): 들어온 길 셋. 부품은 위키 사이드바 3판(.v2-ksp · .v2-kcat · .v2-pg-past, 47-v2-rail.css) 그대로,
    여기는 자료 사이드바에만 있는 것: 카드 머리가 링크 · 사람 줄의 얼굴 · 앱 아래 자리 줄의 들여쓰기 · 누를 수 없는 「기록 없음」. */
@@ -179,4 +166,16 @@
   .v2-src .v2-src-h1 { font-size: 22px; font-weight: 700; }
   .v2-src .v2-src-dmeta { font-size: 13px; line-height: 20px; }
   .v2-src .v2-srd-body { font-size: 16px; line-height: 1.6; }
+}
+
+/* 폰의 민트 색(50-mobile.css 의 --phone-mint-*). 셸의 폰 규칙보다 뒤에 놓여야 해서 이 파일 끝에 둔다. */
+@media (max-width: 640px), (max-width: 900px) and (max-height: 500px) {
+  .v2-srl-src.ai .v2-srl-sic { color: var(--phone-mint-pigment); }
+  .v2-srl-row.sel::before { background: var(--phone-mint-stroke); }
+  .v2-srl-ext.img, .v2-srl-more .btn { background: var(--phone-mint-badge); color: var(--ink); }
+  .v2-srl-more .btn:hover { background: var(--phone-mint-soft); }
+}
+/* 목록 위 · 원문 아래는 위(900px)와 같고, 목록 높이만 조금 더. */
+@media (max-width: 640px) {
+  .v2-srl { max-height: 46%; }
 }

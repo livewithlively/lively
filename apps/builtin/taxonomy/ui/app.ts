@@ -1,9 +1,9 @@
-// v2/taxonomy.ts. 「분류체계」 앱(#4233). 맥락 관리의 카테고리 탭을 앱으로 뺐다(원준 2026-09-26
+// 「분류체계」 앱의 화면(#4233). 맥락 관리의 카테고리 탭을 앱으로 뺐다(원준 2026-09-26
 //  «이거 맥락 관리에 탭으로 있잖아, 그거 없애버리고 앱으로 따로 빼버리자. 우리 앱 화면에도 띄워야지»).
 //
 //  왜 앱인가: 분류는 위키만의 것이 아니다. 지식은 knowledge_category 로, 프로젝트는 «그 분류를 단 프로젝트 목록»
 //   (project_list.category_id, #541)으로 붙는다. 위키 · 프로젝트 · 맥락 관리 어느 한 화면 안에 두면 나머지 쪽 사람은
-//   분류를 고칠 자리를 못 찾는다. 그래서 자료(#2423)처럼 셸이 직접 그리는 native 앱으로 두고, 각 화면에서 이리로 온다.
+//   분류를 고칠 자리를 못 찾는다. 그래서 자료(#2423)처럼 앱으로 두고, 각 화면에서 이리로 온다.
 //
 //  화면 셋(주소가 정본):
 //   · `#/taxonomy`            전체 지도: 묶음마다 가로 레인, 분류마다 한 줄(막대 둘 「지식」 「프로젝트」), 빈 분류는 접는다.
@@ -11,37 +11,28 @@
 //   · `#/taxonomy?view=fix`   손볼 것: 정의 없음 · 빈 분류 · 제안 대기.
 //   · `#/taxonomy/<id>`       분류 상세 3안(원준 2026-09-26 «3안이 좋아 가자»): 가운데 분류, 왼쪽 지식 유형, 오른쪽 프로젝트
 //                             목록을 선으로 잇고 선마다 수를 적은 연결 그림 + 그 아래 지식 목록 · 프로젝트 목록.
-//  사이드바는 side.ts renderTaxonomySection 이 그린다(위키 사이드바 3판과 같은 부품). 재료는 이 파일이 쥔다(taxonomyData).
+//  사이드바는 side.ts 가 그린다. 재료는 이 파일이 쥔다(taxonomyData).
 //
 //  고치기는 전부 기존 API 다(새 서버 기능 없음): 정의·이름 = POST /api/ui/categories/:id (category_update, 폼은 category-form.ts),
 //   묶음 옮기기 = 같은 경로 {group}, 치우기·되살리기 = {state}, 지우기 = /delete(비었을 때만 연다), 묶음 = /api/ui/category-groups.
 //  합치기는 아직 API 가 없어 이 앱에 없다(자리만 잡은 단추도 두지 않는다).
-//  잣대(세기 · 늘어놓기 · 손볼 이유 · 지울 수 있나)는 lib/taxonomy-map.ts(순수. scripts/taxonomy-app.test.mjs).
-import { api, el, hasScope, relTime, replaceKids, sv, toast } from '../core.js';
-import { confirmDialog } from '../ui-primitives.js';
-import { icon } from './icons.js';
-import { showCtxMenu } from './ctx-menu.js';
-import type { Proj } from './views.js';
+//  잣대(세기 · 늘어놓기 · 손볼 이유 · 지울 수 있나)는 map.ts(순수. scripts/taxonomy-app.test.mjs).
+import { api, hasScope, openCategoryForm, type Proj } from '@lively/shell';
+import { confirmDialog, el, icon, relTime, replaceKids, showCtxMenu, sv, toast } from '@lively/ui';
+import { createCachedLoader } from './loader.js';
 import {
   FIX_REASONS, NO_GROUP, barPct, canDeleteCat, catId, countsByCategory, fixList, groupKeyOf, isArchived, isEmptyCat, knowledgeOf, planTaxMap, typeCounts,
   type TaxCat, type TaxCount, type TaxGroup, type TaxList,
-} from '../lib/taxonomy-map.js';
-import { createCachedLoader } from '../lib/tax-loader.js';
+} from './map.js';
 
 export interface TaxCategory extends TaxCat {
   id: number | string; name: string; key?: string | null; description?: string | null; should?: string | null; origin?: string | null;
   updated_at?: string | null; repos?: string[] | null; cross_cutting?: boolean | null;
 }
 export interface TaxonomyData { cats: TaxCategory[]; groups: TaxGroup[]; lists: TaxList[]; counts: Map<number, TaxCount> }
-export interface TaxonomyHooks {
-  /** 셸이 이미 들고 있는 프로젝트(상세의 프로젝트 목록 · 상태 수). */
-  projects: () => Proj[];
-  /** 사이드바를 다시 그린다(고친 뒤 · 재료가 도착한 뒤). */
-  redrawSide: () => void;
-}
 
 // ── 재료. 분류 · 묶음 · 프로젝트 목록. 앱 수명 캐시(들어올 때 30초보다 오래됐으면 다시 받는다) ──
-//  언제 받고 누구를 부르나는 lib/tax-loader.ts 가 정한다: 콜백은 새 재료가 도착했을 때만 부른다(신선한 캐시에서 곧바로 부르면
+//  언제 받고 누구를 부르나는 loader.ts 가 정한다: 콜백은 새 재료가 도착했을 때만 부른다(신선한 캐시에서 곧바로 부르면
 //   그릴 때마다 loadTaxonomy 를 부르는 사이드바가 스스로를 끝없이 다시 그린다 — #3870 «분류체계만 들어가면 렉»).
 const STALE_MS = 30_000;
 const store = createCachedLoader<TaxonomyData>(() => Promise.all([
@@ -104,41 +95,65 @@ function newCatBtn(reload: () => void): HTMLElement | null {
     icon('plus', 'v2-tx-ic'), el('span', { text: '새 분류' }));
 }
 
-/** 분류 폼(이름 · 정의 · 설명 · 묶음 · 레포). 맥락 관리가 쓰던 그 폼(category-form.ts)을 그대로 연다. 누를 때만 싣는다. */
+/** 분류 폼(이름 · 정의 · 설명 · 묶음 · 레포). 맥락 관리가 쓰던 그 폼(category-form.ts)을 그대로 연다. */
 export async function openForm(c: TaxCategory | null, reload: () => void): Promise<void> {
-  const [mod, repos] = await Promise.all([
-    import('../category-form.js'),
-    api('/api/ui/repos').then((d: any) => (d && d.repos) || []).catch(() => []),
-  ]);
-  mod.openCategoryForm(c, reload, { repos, groups: store.data()?.groups || [] });
+  const repos = await api('/api/ui/repos').then((d: any) => (d && d.repos) || []).catch(() => []);
+  openCategoryForm(c, reload, { repos, groups: store.data()?.groups || [] });
 }
 
 // ══════════════════════════════ 화면 ══════════════════════════════
 
 //  앱 안 이동(전체 지도 · 손볼 것 · 분류 하나 사이)은 이 앱이 스스로 듣는다. 셸은 탭 키가 같은 주소끼리는 다시 그리지 않는다
-//   (main.ts onHash: routeKey 가 같으면 주소만 갱신, tabs.ts 가 #/taxonomy… 를 한 탭 키로 접는다). 자료 앱(sources.ts)과 같은 규칙이다.
-let mounted: { host: HTMLElement; hooks: TaxonomyHooks } | null = null;
+//   (main.ts onHash: routeKey 가 같으면 주소만 갱신, tabs.ts 가 #/taxonomy… 를 한 탭 키로 접는다). 자료 앱(apps/builtin/sources)과 같은 규칙이다.
+let mounted: { host: HTMLElement; projects: () => Proj[] } | null = null;
 let lastDrawn = '';
-window.addEventListener('hashchange', () => {
+const hashChanged = (): void => {
   if (!mounted || !mounted.host.isConnected) { mounted = null; return; }
   const h = location.hash;
   if (h === lastDrawn || !/^#\/taxonomy(\/|\?|$)/.test(h)) return;
   if (!ownsHost(mounted.host)) return;   // 그 칸에 다른 화면이 서 있으면 셸에 맡긴다(덮지 않는다)
-  const q = h.indexOf('?');
-  const segs = (q >= 0 ? h.slice(2, q) : h.slice(2)).split('/').filter(Boolean);
-  renderTaxonomyApp(mounted.host, segs[1] ? decodeURIComponent(segs[1]) : '', new URLSearchParams(q >= 0 ? h.slice(q + 1) : ''), mounted.hooks);
-  mounted.hooks.redrawSide();   // 사이드바의 «지금 보는 것» 표시(고정 줄 · 분류 줄)를 따라 옮긴다
-});
+  drawFor(h);
+  redrawSide();   // 사이드바의 «지금 보는 것» 표시(고정 줄 · 분류 줄)를 따라 옮긴다
+};
+/** 사이드바를 다시 그린다. 셸이 사이드바를 그릴 때마다 새 손잡이를 준다. */
+let redrawSide = (): void => { /* 사이드바가 아직 서지 않았다 */ };
+export function onSide(redraw: () => void): void { redrawSide = redraw; }
+
+/** 칸에 분류체계를 세운다. route — 이 칸의 주소 · projects — 셸이 들고 있는 프로젝트(상세의 프로젝트 목록 · 상태 수). */
+export function openTaxonomy(host: HTMLElement, route: () => string, projects: () => Proj[]): { again(): void; close(): void } {
+  const here = (): string => (location.hash.startsWith('#/taxonomy') ? location.hash : route());
+  //  듣개는 다시 열 때도 건다 — 같은 앱의 다른 창이 닫히며 뗐을 수 있다. 같은 함수라 두 번 걸리지 않는다.
+  const open = (): void => {
+    window.addEventListener('hashchange', hashChanged);
+    document.addEventListener('keydown', escape);
+    mounted = { host, projects };
+    drawFor(here());
+  };
+  open();
+  return {
+    again: () => { if (mounted?.host !== host || lastDrawn !== here()) open(); },
+    close: () => {
+      mapRO.get(host)?.ro.disconnect();
+      mapRO.delete(host);
+      if (mounted && mounted.host !== host) return;
+      mounted = null;
+      window.removeEventListener('hashchange', hashChanged);
+      document.removeEventListener('keydown', escape);
+    },
+  };
+}
 
 /** 이 칸에 지금 분류체계가 서 있나. 이 앱의 화면은 늘 칸의 바로 아래에 `.v2-tx` 하나로 선다. */
 export function ownsHost(host: HTMLElement): boolean {
   return host.isConnected && !!host.querySelector(':scope > .v2-tx');
 }
 
-/** 셸 라우터가 부른다(main.ts). sub = 주소 둘째 칸(분류 id), params = 쿼리. */
-export function renderTaxonomyApp(host: HTMLElement, sub: string, params: URLSearchParams, hooks: TaxonomyHooks): void {
-  mounted = { host, hooks };
-  lastDrawn = location.hash;
+/** 주소가 말하는 화면을 그린다: 둘째 칸 = 분류 id. */
+function drawFor(h: string): void {
+  if (!mounted) return;
+  const { host, projects } = mounted, q = h.indexOf('?');
+  const sub = decodeURIComponent((q >= 0 ? h.slice(2, q) : h.slice(2)).split('/').filter(Boolean)[1] ?? ''), params = new URLSearchParams(q >= 0 ? h.slice(q + 1) : '');
+  lastDrawn = h;
   //  화면 번호: 앱 안에서 주소를 옮기면(지도 → 분류 → 다른 분류) 이 함수가 같은 칸에 다시 불린다. 앞 화면이 기다리던
   //   응답이 늦게 와서 새 화면을 덮지 않게, 그린 뒤에도 «지금도 내 화면인가» 를 이 번호로 묻는다.
   const seq = String((Number(host.dataset.txSeq) || 0) + 1);
@@ -158,13 +173,13 @@ export function renderTaxonomyApp(host: HTMLElement, sub: string, params: URLSea
       return;
     }
     host.dataset.txView = sub ? 'detail' : params.get('view') === 'fix' ? 'fix' : 'map';
-    if (sub) renderDetail(host, d, Number(sub), hooks, reload, live);
+    if (sub) renderDetail(host, d, Number(sub), projects, reload, live);
     else if (params.get('view') === 'fix') renderFix(host, d, reload);
     else renderMap(host, d, reload);
   };
-  const reload = (): void => { knowCache.clear(); loadTaxonomy(() => { paint(); hooks.redrawSide(); }, true); };
+  const reload = (): void => { knowCache.clear(); loadTaxonomy(() => { paint(); redrawSide(); }, true); };
   paint();
-  loadTaxonomy(() => { paint(); hooks.redrawSide(); });
+  loadTaxonomy(() => { paint(); redrawSide(); });
 }
 
 // ── 전체 지도: 묶음마다 가로 한 줄(레인), 분류는 촘촘한 줄(#4135, 원준 2026-09-27 «3안으로 가자») ──
@@ -207,11 +222,13 @@ const reviewRule = (key: string): Policy | undefined => (side?.policies || []).f
   && String(p.match_category || '') === key && !p.match_system && !p.match_channel && !p.match_provenance && !p.match_sensitive && !p.match_agent && !p.match_type);
 
 let mapPaint: (() => void) | null = null;
+/** 폭을 재는 것. 앱의 자리(host)는 크기가 없는 상자라 그것을 담은 칸을 잰다. */
+const paneOf = (host: HTMLElement): HTMLElement => host.parentElement ?? host;
 const mapRO = new WeakMap<HTMLElement, { ro: ResizeObserver; cols: number }>();
-document.addEventListener('keydown', (ev) => {
+const escape = (ev: KeyboardEvent): void => {
   if (ev.key !== 'Escape' || !mapPaint || document.querySelector('.ov-confirm')) return;
   if (map.sel !== null || map.confirm) { map.sel = null; map.confirm = null; mapPaint(); }
-});
+};
 const slugKey = (): string => 'c-' + Math.random().toString(16).slice(2, 12).padEnd(10, '0');
 
 function renderMap(host: HTMLElement, d: TaxonomyData, reload: () => void): void {
@@ -227,7 +244,7 @@ function renderMap(host: HTMLElement, d: TaxonomyData, reload: () => void): void
   const maxP = Math.max(0, ...active.map(projOf));
   const totalK = active.reduce((a, c) => a + knowledgeOf(c), 0);
   const totalP = [...d.counts.values()].reduce((a, x) => a + x.projects, 0);
-  const w = host.clientWidth || 1100;
+  const w = paneOf(host).clientWidth || 1100;
   const rightW = w >= 760 ? w - MAP_LEFT : w;
   const cols = Math.max(1, Math.min(3, Math.floor((rightW + 24) / (MAP_COL_MIN + 24))));
   //  폭이 바뀌어 단 수가 달라질 때만 다시 그린다(서랍에서 치던 글자를 지우지 않게 단 수가 같으면 그대로 둔다).
@@ -236,11 +253,11 @@ function renderMap(host: HTMLElement, d: TaxonomyData, reload: () => void): void
     const h = { cols, ro: new ResizeObserver(() => {
       //  칸이 다른 화면의 것이 됐으면 폭이 바뀌어도 그리지 않는다(사이드바를 접는 화면으로 가면 칸 폭이 바뀐다).
       if (!ownsHost(host) || host.dataset.txView !== 'map') return;
-      const ww = host.clientWidth || 1100; const rw = ww >= 760 ? ww - MAP_LEFT : ww;
+      const ww = paneOf(host).clientWidth || 1100; const rw = ww >= 760 ? ww - MAP_LEFT : ww;
       const n = Math.max(1, Math.min(3, Math.floor((rw + 24) / (MAP_COL_MIN + 24))));
       if (n !== h.cols && mapPaint) mapPaint();
     }) };
-    h.ro.observe(host); mapRO.set(host, h); hold = h;
+    h.ro.observe(paneOf(host)); mapRO.set(host, h); hold = h;
   }
   if (hold) hold.cols = cols;
 
@@ -542,7 +559,7 @@ function renderFix(host: HTMLElement, d: TaxonomyData, reload: () => void): void
 
 // ── 분류 상세 3안: 연결 그림 + 지식 목록 · 프로젝트 목록 ──
 const defOpen = new Set<number>();
-function renderDetail(host: HTMLElement, d: TaxonomyData, id: number, hooks: TaxonomyHooks, reload: () => void, live: () => boolean): void {
+function renderDetail(host: HTMLElement, d: TaxonomyData, id: number, projects: () => Proj[], reload: () => void, live: () => boolean): void {
   const c = d.cats.find((x) => catId(x) === id);
   if (!c) {
     replaceKids(host, el('div', { class: 'v2-tx' }, ...head([{ t: '분류체계', href: '#/taxonomy' }, { t: '찾을 수 없음' }], '', []),
@@ -550,14 +567,14 @@ function renderDetail(host: HTMLElement, d: TaxonomyData, id: number, hooks: Tax
         el('p', { text: '지워졌거나 주소가 바뀌었습니다.' }), el('a', { class: 'btn-text', href: '#/taxonomy', text: '전체 지도로' }))));
     return;
   }
-  const repaint = (): void => { if (live()) renderDetail(host, d, id, hooks, reload, live); };
+  const repaint = (): void => { if (live()) renderDetail(host, d, id, projects, reload, live); };
   loadKnowledge(id, repaint);
   const kn = knowCache.get(id);
   const n = d.counts.get(id) || { lists: 0, projects: 0 };
   const gk = groupKeyOf(c);
   const archived = isArchived(c);
   const myLists = d.lists.filter((l) => Number(l.category_id) === id);
-  const projs = hooks.projects().filter((p) => !p.trashed_at && !p.archived_at);
+  const projs = projects().filter((p) => !p.trashed_at && !p.archived_at);
   const listProjs = (lid: number): Proj[] => projs.filter((p) => Number(p.list_id) === lid)
     .sort((a, b) => String(b.updated_at || '').localeCompare(String(a.updated_at || '')));
   const stCount = (ps: Proj[], k: string): number => ps.filter((p) => String(p.status_category || '') === k).length;

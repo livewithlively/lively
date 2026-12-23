@@ -20,11 +20,11 @@ export const CONTAINER_GATEWAY="http://127.0.0.1:8080";
 
 // 그 자리에는 우리 코드가 없다. 묶음(scripts/build-workspace-pack.mjs)을 표준 입력으로 넘겨 그대로 불러온다. 세션으로 가는 중계는 입력이
 // 끝났다고 알려 주지 않으므로(session-exec-relay) 줄바꿈을 끝으로 읽는다. 중계가 끊겨도 저쪽의 일은 남으므로 시간도 스스로 잰다.
-const LOADER=`process.umask(2);setTimeout(()=>{process.stderr.write("작업 폴더를 옮기는 시간이 다 됐습니다");process.exit(1)},${JOB_MS}).unref();let d="";`+
+export const PACK_LOADER=`process.umask(2);setTimeout(()=>{process.stderr.write("작업 폴더를 옮기는 시간이 다 됐습니다");process.exit(1)},${JOB_MS}).unref();let d="";`+
   `process.stdin.setEncoding("utf8").on("data",async function f(c){d+=c;if(!d.endsWith("\\n"))return;process.stdin.off("data",f).pause();const {code,input}=JSON.parse(d);`+
   `const m=await import("data:text/javascript;base64,"+code);process.stdout.write(JSON.stringify(await m.runPackJob(input)),()=>process.exit(0))})`;
 let bundle:Promise<string>|undefined;
-const code=()=>bundle ??= readFile(new URL("../workspace-pack.mjs",import.meta.url)).then(b=>b.toString("base64"));
+export const packCode=()=>bundle ??= readFile(new URL("../workspace-pack.mjs",import.meta.url)).then(b=>b.toString("base64"));
 
 /** 하네스는 아직 띄우지 않고 뜰 자리의 컨테이너만 연다. 같은 시도의 기동(createSession)은 이 컨테이너를 그대로 쓴다. */
 async function openSeat(a:Args,osUser:string,cwd:string,o:{limits?:SeatLimits;memMb:number;memRequestMb:number}):Promise<void> {
@@ -62,7 +62,7 @@ export async function memberFiles(a:Args,osUser:string,o:{limits?:SeatLimits;mem
     await prepareMemberHome(user,{osUser,sessionId:session});
   }
   const input={op:pull?"pull":"push",root,url:a.url,headers:a.headers,session,cwd,...(pull?{clones:a.repos,aside:a.aside}:{origins:a.origins})};
-  const run=async():Promise<Record<string,unknown>>=>nodeJsonAt({osUser,sessionId:inside?session:null},LOADER,{code:await code(),input},{timeoutMs:JOB_MS});
+  const run=async():Promise<Record<string,unknown>>=>nodeJsonAt({osUser,sessionId:inside?session:null},PACK_LOADER,{code:await packCode(),input},{timeoutMs:JOB_MS});
   try { return await oneAtATime((tenantSlug()??"")+"|"+root,run); }
   finally { await close?.(); }
 }
