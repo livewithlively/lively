@@ -4,8 +4,8 @@
 //   온보딩 W6 "이렇게 나눴는데 맞나요?" 승인 때 켠다(ensureLocalFilesDistiller({enable:true})).
 //  스코프는 catch-all(match_system='local', 채널 제한 없음 — 함정 ①): 로컬 자료가 어느 증류기에도 안 잡혀 사라지는 일이 없다.
 //  판단 단위는 스레드가 아니라 **파일**(thread_aware=false) — 파일 1개가 곧 한 문서다.
-import type { DistillerUpsertInput } from "../store/ingest.js";
-import { upsertDistiller } from "../store/ingest.js";
+import type { DistillerUpsertInput } from "./distiller-store.js";
+import { upsertDistiller } from "./distiller-store.js";
 import { getDistiller } from "./distiller.js";
 import { upsertCronJob } from "../cron-store.js";
 import { itemsPool } from "../../db/client.js";

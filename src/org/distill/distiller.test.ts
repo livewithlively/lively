@@ -11,7 +11,7 @@
 //  · **빈 설정이 지시 공백이 되면 안 된다** — 조직 공통 기본으로 메운다. 배타인 두 지시를 동시에 보내지 않는다.
 import assert from "node:assert/strict";
 import { BINARY_TRIAGE_RULE } from "./binary-triage.js";
-import { normMatchVisibility } from "../store/ingest.js";
+import { normMatchVisibility } from "./distiller-store.js";
 import {
   Params, distillerScopeSql, distillerExclusiveSql, higherThan, isAutoDisabledLane,
   buildDistillerPrompt, describeScope, composeDistillPrompt,
@@ -76,7 +76,7 @@ t("S4v(#5999) 공개범위 필터 — 열린 자료만 · 잠긴 자료만 · �
   const pm = new Params();
   assert.equal(distillerScopeSql(mk({ match_visibility: "members" }), pm, "x", true), "(x.visibility = $1)", "담당 판정(ownershipOnly)에도 남아야 열린 자료만 레인이 잠긴 자료를 가로채지 않는다");
   assert.deepEqual(pm.values, ["members"]);
-  //  모르는 값은 조건을 만들지 않는다(가리지 않음) — 저장 단계가 null 로 접는다(store/ingest.normMatchVisibility).
+  //  모르는 값은 조건을 만들지 않는다(가리지 않음) — 저장 단계가 null 로 접는다(distiller-store.normMatchVisibility).
   assert.equal(distillerScopeSql(mk({ match_visibility: "everyone" as never }), new Params()), "TRUE");
   assert.equal(normMatchVisibility("OPEN "), "open");
   assert.equal(normMatchVisibility("members"), "members");

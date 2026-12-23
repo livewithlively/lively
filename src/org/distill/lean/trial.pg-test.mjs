@@ -78,7 +78,7 @@ const { setMemberSecret, GATEWAY_OWNER } = await import(`${D}/org/credentials/me
 const { ingestDistillersCapabilities } = await import(`${D}/capabilities/delivery/ingest-distillers.js`);
 const { TRIAL_MAX_SOURCES, TRIAL_MAX_ACTIVE } = await import(`${D}/org/distill/lean/live.js`);
 const { TENANT_COLUMN_EXEMPT, IDENTITY_GLOBAL_TABLES } = await import(`${D}/db/tenant-column.js`);
-const { upsertDistiller } = await import(`${D}/org/store/ingest.js`).catch(() => ({}));
+const { upsertDistiller } = await import(`${D}/org/distill/distiller-store.js`).catch(() => ({}));
 
 let pass = 0, fail = 0;
 const ok = (n) => { pass++; console.log(`ok  ${n}`); };

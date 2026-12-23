@@ -10,8 +10,8 @@
 //  ② **스레드가 얕고 짧다.** 피그마 답글은 1단이라(답글의 답글이 없다) 스레드가 곧 완결 단위다.
 //  ③ ★ **resolved 가 있다.** 슬랙엔 없는 신호다 — 해결 처리된 스레드는 **결론이 난 것**이고,
 //     미해결 스레드는 아직 논의 중이다. 이 둘을 같은 기준으로 다루면 진행 중인 안을 결정으로 굳힌다.
-import type { DistillerUpsertInput } from "../store/ingest.js";
-import { upsertDistiller } from "../store/ingest.js";
+import type { DistillerUpsertInput } from "./distiller-store.js";
+import { upsertDistiller } from "./distiller-store.js";
 import { getDistiller } from "./distiller.js";
 import { upsertCronJob } from "../cron-store.js";
 

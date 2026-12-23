@@ -14,7 +14,7 @@ const { itemsPool } = await import(`${DIST}/items/store.js`);
 const { cronCapabilities } = await import(`${DIST}/capabilities/cron.js`);
 const { ingestDistillersCapabilities } = await import(`${DIST}/capabilities/delivery/ingest-distillers.js`);
 const { runSchedulerTickOnce } = await import(`${DIST}/scheduler/engine.js`);
-const { upsertDistiller } = await import(`${DIST}/org/store/ingest.js`);
+const { upsertDistiller } = await import(`${DIST}/org/distill/distiller-store.js`);
 const { withDistillDispatch, distillDispatchLimits } = await import(`${DIST}/org/distill/dispatch-lock.js`);
 const { nudgeDistillNow } = await import(`${DIST}/scheduler/actions/connector.js`);
 

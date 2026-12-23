@@ -77,7 +77,7 @@ export function planLaneSkeleton(o: { drawers: SkeletonDrawer[]; existingKeys: I
 /** 계획을 실제로 저장한다 — 실패는 던진다(호출자 welcome 이 비치명으로 감싼다). */
 export async function applyLaneSkeleton(o: { drawers: SkeletonDrawer[]; cadence?: string | null; actor: string }): Promise<{ created: string[]; skipped: string[] }> {
   const { listDistillers } = await import("../distill/distiller.js");
-  const { upsertDistiller } = await import("../store/ingest.js");
+  const { upsertDistiller } = await import("../distill/distiller-store.js");
   const existing = (await listDistillers()).map((r) => String(r.key));
   const plan = planLaneSkeleton({ drawers: o.drawers, existingKeys: existing, cadence: o.cadence });
   const created: string[] = [];

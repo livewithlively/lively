@@ -17,7 +17,7 @@ import { figmaCommentsDistillerDraft } from "./figma-preset.js";
 import { zoteroPapersDistillerDraft, ZOTERO_PREFILTER_RULES } from "./zotero-preset.js";
 import { ANNOTATION_HEAD, NOTE_HEAD, buildPaperDoc } from "../../connectors/zotero.js";
 import { prefilterThresholds } from "./distiller.js";
-import type { DistillerUpsertInput } from "../store/ingest.js";
+import type { DistillerUpsertInput } from "./distiller-store.js";
 
 let pass = 0;
 const t = (name: string, fn: () => void): void => { fn(); pass++; console.log(`ok  ${name}`); };

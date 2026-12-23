@@ -126,7 +126,7 @@ test("⑤ 권한 부족은 사유와 갈 길을 함께 말한다", () => {
 });
 
 test("⑳ 자동 정지 표식 — 사람이 스위치를 바꿀 때만 지우고, 실행 기록은 지우지 않는다", () => {
-  const INGEST = r("../store/ingest.ts");
+  const INGEST = r("./distiller-store.ts");
   const AUTH = r("../../node/auth-failure-response.ts");
   //  부분 갱신(스위치 미지정)이 표식을 지우면 자동 정지 레인이 «사람이 끈 레인» 이 되어 그 몫이 샌다.
   assert.match(INGEST, /CASE WHEN \$34::boolean AND jsonb_typeof\(last_summary\)='object' THEN last_summary - 'auto_disabled'/,

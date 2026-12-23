@@ -20,7 +20,7 @@ import {
 import { derivedDupNote } from "../../v6/knowledge-links.js";
 import { sessionTaskRules } from "../../node/task-rules.js";
 // #6112 · #6113 증류 배치 세션의 저장 규약 — 기존 지식 전체 교체 거절 · 다음 행동에 쓰이는 칸만 돌려주기.
-import { distillReplaceRefusal, slimDistillSaveResponse } from "../../org/distill/distill-save.js";
+import { replaceRefusal, slimSaveResponse } from "./task-save.js";
 import { canSeeSource } from "../../v6/source-store.js";
 // #783 인입 허용선 게이트 — 에이전트(MCP) 저작 지식의 자동 검토대기 + 기존 지식 수정 검토 큐.
 import { resolveKnowledgeGate } from "../../v6/knowledge-gate.js";
@@ -295,7 +295,7 @@ export const knowledgeSave: Capability = {
     //  규약을 못 읽으면(구 스키마 등) 걸지 않는다 — 저장을 막지 않는다.
     if (gate.before && input.mode !== "append" && input.mode !== "edit" && save?.noReplace) {
       const body = String(gate.before.body_md ?? "");
-      throw new HttpError(400, distillReplaceRefusal({
+      throw new HttpError(400, replaceRefusal({
         label: save.label, name: gate.before.name, version: gate.before.version == null ? null : Number(gate.before.version),
         lines: body ? body.split("\n").length : 0,
       }));
@@ -685,13 +685,13 @@ type KnowledgeSetLifecycleInput = z.infer<z.ZodObject<typeof knowledgeSetLifecyc
     return out;
   };
 }
-//  #6113 — 증류 배치 세션엔 다음 행동에 쓰이는 칸만 돌려준다(distill-save.ts slimDistillSaveResponse 머리말). 저장 자체는 이미 끝났다 —
+//  #6113 — 증류 배치 세션엔 다음 행동에 쓰이는 칸만 돌려준다(task-save.ts slimSaveResponse 머리말). 저장 자체는 이미 끝났다 —
 //   여기서는 응답 모양만 바꾼다. 맨 바깥 겹이라 주인 라벨(owner_agent)까지 다 붙은 뒤에 고른다. 사람 세션 · 다른 자동화의 응답은 그대로다.
 {
   const save = knowledgeSave.handler;
   knowledgeSave.handler = async (input: KnowledgeSaveInput, user: LivelyUser, ctx?: CapabilityCtx) => {
     const out = await save(input, user, ctx);
-    return (await sessionTaskRules(ctx?.session))?.rules.save?.shortReply ? slimDistillSaveResponse(out) : out;
+    return (await sessionTaskRules(ctx?.session))?.rules.save?.shortReply ? slimSaveResponse(out) : out;
   };
 }
 

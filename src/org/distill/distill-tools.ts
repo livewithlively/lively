@@ -9,7 +9,7 @@
 //  규칙은 배치를 낼 때 작업 행에 적힌다(DISTILL_RULES → org_task.run_rules). 거는 것은 코어(node/task-rules.ts)다:
 //   ① 라이블리 MCP — 게이트웨이가 그 판의 요청에 도구 상한을 건다(tools/list 에서 감추고 부를 수도 없다).
 //   ② 하네스 기본 도구 — claude 판에 `--disallowedTools` 로 증류와 무관한 것을 닫는다. codex 는 같은 축의 플래그가 없어 ①만 받는다.
-//   ③ 지식 저장 규약 — 근거 자료 필수 · 전체 교체 거절 · 짧은 응답(distill-save.ts).
+//   ③ 지식 저장 규약 — 근거 자료 필수 · 전체 교체 거절 · 짧은 응답(capabilities/knowledge/task-save.ts).
 import { logger } from "../../log.js";
 import { currentTenant } from "../tenant-context.js";
 import type { TaskRules } from "../../node/task-rules.js";
