@@ -11,6 +11,7 @@ export const REASON_TEXT = Object.freeze({
   "virtualization-unavailable": "이 컴퓨터에서 가상화를 쓸 수 없습니다. 가상 머신 안이거나 회사 정책으로 막혔을 수 있습니다.",
   "memory-low": "메모리가 8GB 이상이어야 합니다.",
   "disk-low": "디스크에 여유 공간이 12GB 이상 있어야 합니다.",
+  "server-here": "라이블리 서버가 이 컴퓨터에서 돌고 있어 쓸 수 없습니다.",
   "platform-off": "Windows의 가상화 기능을 켜야 합니다. 관리자 승인이 한 번 필요합니다.",
   "not-enabled": "아직 준비하지 않았습니다.",
   download: "필요한 파일을 받고 있습니다.",
@@ -46,6 +47,11 @@ export function readinessOf(raw, { platform, arch, release, freeDiskMb } = {}) {
   if (raw.state === "needs-reboot") return { state: "needs-reboot", reason: null };
   if (raw.state === "needs-consent") return { state: "needs-consent", reason: "platform-off" };
   return raw.state === "ready" ? { state: "ready", reason: null } : no("virtualization-unavailable");
+}
+
+/** 서버가 이 컴퓨터 안에서만 보이는 주소에 있다. 가상 머신 안에서 그 주소는 가상 머신 자신이라 서버에 닿지 못한다. */
+export function serverHere(gateway) {
+  try { return /^(localhost|.+\.localhost|127(\.\d+){3}|\[::1\])$/.test(new URL(gateway).hostname); } catch { return false; }
 }
 
 /** 가상 머신의 크기. 쉬는 가상 CPU 는 비용이 거의 없어 넉넉히 주고, 메모리는 이 컴퓨터가 버틸 만큼만 준다. */

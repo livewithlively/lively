@@ -2,7 +2,7 @@
 //  «대상 구성원» 이 구성원만 다루는 것과 달리 팀 · 에이전트까지 고르고, 본인이 바꿀 수 있는 기본값과 바꿀 수 없는 금지 · 필수를 가른다.
 //  저장 단추와 따로 바로 적용된다 — 본문을 고치는 일과 누가 받는지를 정하는 일은 서로 다른 일이다.
 import { api, el, toast, uiText } from './core.js';
-import { RULE_LABEL, SUBJECT_LABEL, ruleHint } from './lib/agents-access.js';
+import { RULE_LABEL, SUBJECT_LABEL, ruleHint } from './lib/harness-rule-text.js';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Rule = { asset_kind: string; asset_id: string; subject_kind: string; subject_id: string; rule: string; note?: string | null };

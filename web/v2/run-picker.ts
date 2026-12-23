@@ -29,7 +29,7 @@ import { modelDefault, type LastUsedModels } from '../lib/last-used-model.js';
 //  세션 대화창(session-chat.ts — 헬퍼만).
 import { api, el, sv, toast } from '../core.js';
 import { rememberNodePlatforms } from '../lib/node-platform.js';
-import { isAiHarness, needsLoginAt, nodeAiLogin, nodeHasAi, nodeLabel, nodeOptions, nodePrefOf, nodeUsable, nodeWhere, prefOption, resolveNodeChoice, resolveNodeDefault, runPrefs, saveRunPrefs, sessionDefaults, type RunNode, type RunWant } from './run-prefs.js';
+import { isAiHarness, needsLoginAt, nodeAiLogin, nodeHasAi, nodeLabel, nodeOptions, nodePrefOf, nodeUsable, nodeWhere, prefOption, resolveNodeChoice, resolveNodeDefault, runPrefs, saveRunPrefs, sessionDefaults, type NodeFallback, type RunNode, type RunWant } from './run-prefs.js';
 import { defaultsSummary, openSessionDefaults } from './session-defaults.js';
 import type { MentionMember } from './mention-text.js';
 import { refitAfterFonts, type FontSetLike } from '../lib/font-refit.js';   // #5616 글꼴 뒤 다시 재기 — 마이크로태스크로 돌지 않게
@@ -523,10 +523,17 @@ export function createRunPicker(opts?: { onChange?: (p: RunPick) => void; rememb
   };
 
   /** 폴백 사유 → 사람 말. 사유를 안 적으면 «왜 딴 데서 열렸지» 가 화면 어디에도 답을 못 얻는다. */
-  const FELL_BACK: Record<'offline' | 'gone' | 'no-ai', string> = {
-    offline: '가 지금 꺼져 있어',
-    gone: '를 지금 목록에서 못 찾아',
+  const FELL_BACK: Record<NodeFallback['why'], [string, string] | string> = {
+    offline: ['이', '가 지금 꺼져 있어'],
+    gone: ['을', '를 지금 목록에서 못 찾아'],
     'no-ai': '에서 띄울 수 있는 AI 를 못 찾아',
+    resting: ['을', '를 지금 쓸 수 없어'],
+  };
+  /** 이름의 받침에 맞춰 조사를 붙인다(«맥북 (격리 실행)이»). 한글로 끝나지 않으면 둘 다 적는다. */
+  const fellBackText = (f: NodeFallback): string => {
+    const w = FELL_BACK[f.why], c = (f.name.replace(/[)\s]+$/, '').slice(-1).charCodeAt(0) || 0) - 0xac00;
+    if (typeof w === 'string') return w;
+    return c < 0 || c > 11171 ? `${w[0]}(${w[1][0]})${w[1].slice(1)}` : c % 28 ? w[0] + w[1].slice(1) : w[1];
   };
   /**
    * 연결한 AI 를 받아 칸에 반영한다 — 고른 적 없는 사람의 기본값만 바뀐다. 열려 있는 목록은 갈아 끼우지 않는다(칸을 떠날 때 그린다 —
@@ -577,7 +584,7 @@ export function createRunPicker(opts?: { onChange?: (p: RunPick) => void; rememb
     }
     if (ch.fellBack) {
       const to = ch.id ? labelOf(ch.id) : '중앙 컴퓨터';
-      toast(`«${ch.fellBack.name}»${FELL_BACK[ch.fellBack.why]} «${to}» 에서 엽니다.`);
+      toast(`«${ch.fellBack.name}»${fellBackText(ch.fellBack)} «${to}» 에서 엽니다.`);
     }
     //  (#6543) 중앙에서 열리는데 내 컴퓨터가 없다 — 크레딧 · 앱 설치 안내 창. [앱 받기] · 닫기면 보내지 않는다(쓰던 글은 남는다).
     if (!ch.id && !(await centralNoticeGate('', nodes))) return null;

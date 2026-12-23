@@ -1,4 +1,4 @@
-// lib/agents-model.ts — 「에이전트」 앱(#5827)의 셈과 말. 화면(v2/agents.ts)이 쓰는 순수 판정만 둔다(DOM 없음 — scripts/agents-app.test.mjs 가 화면 없이 잰다).
+// model.ts — 「에이전트」 앱(#5827)의 셈과 말. 화면(app.ts)이 쓰는 순수 판정만 둔다(DOM 없음 — scripts/agents-app.test.mjs 가 화면 없이 잰다).
 //  재료는 에이전트 기록의 읽기 응답(GET /api/ui/record/agents · /agents/:key · /inbox)이다. 응답의 꼴은 서버(v6/record/tools-read)가 정한다.
 
 export interface Point { at: string; value: number; def_id?: number; variation?: string | null }

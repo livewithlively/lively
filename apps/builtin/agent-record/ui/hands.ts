@@ -1,10 +1,10 @@
-// v2/agents-hands.ts — 「에이전트」 설정의 «손발» 칸(#5827 · #6666). 실행이 쓸 라이블리 도구를 정한다.
+// hands.ts — 「에이전트」 설정의 «손발» 칸(#5827 · #6666). 실행이 쓸 라이블리 도구를 정한다.
 //   · 기본 에이전트  일반 구성원의 AI 가 기본으로 쓰는 도구를 함께 쓴다(켜고 끈다). 목록은 서버가 그때그때 센다 — 워크스페이스에 새로 켜지는 것도 따라온다.
 //   · 고르기        게이트웨이 도구 가운데 고른 것을 더한다. 기록 도구는 늘 켜져 있어 보이지 않는다.
-import { el } from '../core.js';
-import { toolNeedsGrant, type SpecLike } from '../lib/agents-model.js';
-import { MEMBER_TOOLS_TEXT, memberToolGroups, toolLabel } from '../lib/agents-access.js';
-import { empty, head, tile } from './agents-atoms.js';
+import { el } from '@lively/ui';
+import { toolNeedsGrant, type SpecLike } from './model.js';
+import { MEMBER_TOOLS_TEXT, memberToolGroups, toolLabel } from './access-model.js';
+import { empty, head, tile } from './atoms.js';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type J = any;

@@ -21,6 +21,8 @@ export function runnerPath({ platform, source, dir }) {
   } catch { return source; }   // 백신이 새 파일을 잡고 있는 때가 있다. 앱이 뜨는 길이라 여기서 멈추지 않고, 이번에는 앱 폴더의 것을 쓴다
 }
 const ELSEWHERE = "이 컴퓨터의 격리 실행이 다른 워크스페이스의 작업을 하고 있습니다. 그 작업이 끝나면 이 워크스페이스에서 쓸 수 있습니다.";
+/** 준비하겠느냐는 창이 이보다 빨리 닫혔으면 사람이 읽고 답한 것이 아니다(창이 숨어 있었거나, 쓰던 글의 엔터가 눌렀다). 웹(me-guest)과 같은 값이다. */
+const GLANCE_MS = 700;
 const readJson = (f) => { try { return JSON.parse(readFileSync(f, "utf8")); } catch { return null; } };
 
 /**
@@ -112,7 +114,11 @@ export function createGuestApp(o) {
       if (!harnesses) return no("요청을 읽지 못했습니다.");
       if (!s.available || s.state === "unsupported") return no(s.text || "이 컴퓨터에서는 쓸 수 없습니다.");
       if (!guest.account()) return no("워크스페이스에 로그인한 뒤 다시 시도해 주세요.");
-      if (!(await o.confirm(enableSpec({ state: s, harnesses, accounts, platform: o.platform, autolaunch: o.autolaunch() !== false, direct: !!o.hostNode?.() })))) return cancelled();
+      const asked = Date.now();
+      if (!(await o.confirm(enableSpec({ state: s, harnesses, accounts, platform: o.platform, autolaunch: o.autolaunch() !== false, direct: !!o.hostNode?.() })))) {
+        if (Date.now() - asked >= GLANCE_MS) guest.later();
+        return cancelled();
+      }
       if (o.autolaunch() === false) await o.setAutolaunch(true).catch(() => {});
       const job = guest.enable(harnesses, accounts); later(job, "준비");   // 오래 걸린다. 화면은 상태 알림으로 따라온다
       if (s.reason !== "platform-off") return yes();
