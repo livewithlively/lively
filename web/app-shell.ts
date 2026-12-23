@@ -8,10 +8,21 @@ export { applyDesktopUpdate, desktopUpdateState } from './desktop-update.js';
 export { loadPeopleAvatars, onPeopleChanged, peopleFaces, personDisplayName, personFace } from './lib/avatar.js';
 export { isDistillerDetailPath } from './lib/distiller-path.js';
 export { api, currentWorkspace } from './lib/net.js';
+export { PAST_PERIODS, type PastPeriod, type PastScope, type PastSessLike, groupPastByProject, isDismissedSess, pastNames, selectPast, standsInPast } from './lib/past-sess.js';
 export { personSelect } from './lib/person-select.js';
+export { NO_PROJECT_NAME } from './lib/proj-none.js';
 export { featureOn, hasScope, state } from './lib/state.js';
+export type { TrashExtraCounts } from './lib/trash-badge.js';
+export {
+  confirmSessionPurge, confirmSessionPurgeLocal, confirmSessionPurgeMany, confirmSessionTrash, eulReul, purgedToast, purgeSessionRecord, sessionNames, sessionTrashOp,
+  setTrashConfirmSkipped, trashConfirmSkipped, trashProjectsFlow,
+} from './session-actions.js';
 export { runAi } from './v2/ai-connected.js';
+export { listDismissedSessions, restoreDismissedSessions, type DismissedSession } from './v2/app-instance.js';
 export { pickRunNode } from './v2/node-pick.js';
 export { spawnSession } from './v2/quick-session.js';
 export { runPrefs } from './v2/run-prefs.js';
 export { deviceStore } from './v2/shell-prefs.js';
+export { sessText } from './v2/side.js';
+export { invalidateTrashCounts, setTrashCounts } from './v2/trash-counts.js';
+export { isArchivedProj, isLiveSess, isLooseTrashedSess, isTrashedProj, isTrashedSess, projName, type Proj, type Sess, type V2Data } from './v2/views.js';

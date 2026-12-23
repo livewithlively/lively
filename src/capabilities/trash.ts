@@ -140,7 +140,7 @@ const deletedList: Capability = {
 
 // 개수만(#3778) — 사이드바 「휴지통 N」이 자료·지식·옛 길로 지운 프로젝트까지 세게 한다. 종전 배지는 화면이 이미 아는 것
 //  (통째로 버린 프로젝트 + 따로 버린 세션)만 세어, 지식 43건이 든 휴지통이 «0» 으로 보였다. 목록과 같은 게이트로 센다:
-//  볼 수 없는 것은 개수로도 말하지 않는다(잠긴 줄은 화면도 세우지 않는다 — lib/trash-tabs.ts).
+//  볼 수 없는 것은 개수로도 말하지 않는다(잠긴 줄은 화면도 세우지 않는다 — apps/builtin/trash/ui/tabs.ts).
 const trashCounts: Capability = {
   name: "trash_counts",
   title: "휴지통 개수",

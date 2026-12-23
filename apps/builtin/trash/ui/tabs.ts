@@ -1,5 +1,5 @@
-// lib/trash-tabs.ts — 휴지통 네 탭(#3778, 원준 2026-09-20 "AI 세션, 프로젝트, 자료, 지식으로 하드하게 나누어지도록 … D로")의 잣대.
-//  순수 함수만 둔다(DOM·fetch 없음) — scripts/trash-tabs.test.mjs 가 값으로 지킨다. 화면(v2/bins.ts)은 여기서 고른 것을 그릴 뿐이다.
+// 휴지통 네 탭(#3778, 원준 2026-09-20 "AI 세션, 프로젝트, 자료, 지식으로 하드하게 나누어지도록 … D로")의 잣대.
+//  순수 함수만 둔다(DOM·fetch 없음) — scripts/trash-tabs.test.mjs 가 값으로 지킨다. 화면(app.ts)은 여기서 고른 것을 그릴 뿐이다.
 //
 //  ★ 재료가 네 곳에서 온다. 탭 하나가 한 곳과 1:1 이 아니다:
 //   · AI 세션  = 세션 목록의 «따로 버린» 세션(org_session_trash, 묶음 표식 없음)
@@ -8,7 +8,8 @@
 //   · 지식     = 감사 스냅샷의 knowledge
 //  «얼마나 돌아오나» 가 출처마다 달라서, 합치되 출처(origin)를 줄마다 들고 다닌다 — 화면이 그 차이를 말해야 한다(#1582).
 
-import { NO_PROJECT_NAME } from './proj-none.js';   // #4551 — 프로젝트에 안 붙은 세션 묶음의 이름 한 자리
+import { NO_PROJECT_NAME, type TrashExtraCounts } from '@lively/shell';
+
 export type TrashTab = 'sess' | 'proj' | 'src' | 'know';
 
 export const TRASH_TABS: ReadonlyArray<{ key: TrashTab; label: string; unit: string; back: string }> = [
@@ -144,11 +145,6 @@ export function matchesQuery(q: string, ...hay: Array<string | null | undefined>
 
 export interface TabCounts { sess: number; proj: number; src: number; know: number }
 
-// ── 사이드바 「휴지통 N」 — 네 탭의 합 ───────────────────────────────────────────────────────────
-//  화면이 이미 아는 절반(통째로 버린 프로젝트 + 따로 버린 내 세션)에 서버가 센 나머지(GET /api/ui/deleted/counts)를 더한다.
-//  ★ 배지의 모집단 = 탭 숫자의 모집단이어야 한다 — 휴지통 화면이 열려 있으면 그 화면이 제 목록으로 센 값(extraCountsOf)을 그대로 쓴다.
-export interface TrashExtraCounts { knowledge: number; project: number; source: number; files: number }
-
 /** 휴지통 화면의 목록에서 «나머지 절반» 을 센다 — 탭 숫자와 같은 잣대(잠긴 줄·깨진 id 는 안 센다). */
 export function extraCountsOf(deleted: ReadonlyArray<DeletedEntry>, files: ReadonlyArray<TrashedFile>): TrashExtraCounts {
   const src = srcItems(deleted, files);
@@ -158,12 +154,6 @@ export function extraCountsOf(deleted: ReadonlyArray<DeletedEntry>, files: Reado
     source: src.filter((x) => x.origin === 'audit').length,
     files: src.filter((x) => x.origin === 'file').length,
   };
-}
-
-/** 배지 숫자. extra 를 아직 못 받았으면(null) 아는 절반만 — 모르는 것을 0 이라 단언하지 않되, 배지를 비우지도 않는다. 음수·NaN 은 0. */
-export function trashBadgeN(base: number, extra: TrashExtraCounts | null | undefined): number {
-  const n = (v: unknown): number => { const x = Math.floor(Number(v)); return Number.isFinite(x) && x > 0 ? x : 0; };
-  return n(base) + (extra ? n(extra.knowledge) + n(extra.project) + n(extra.source) + n(extra.files) : 0);
 }
 
 /**

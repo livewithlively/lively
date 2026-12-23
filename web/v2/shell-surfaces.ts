@@ -58,7 +58,7 @@ export const SHELL_SURFACES: Record<string, ShellSurface> = {
   inbox: { kind: "os", why: "받은 알림 이력(#1891 → #4180 → #6578) — 홈 머리줄의 종(notify-bell.ts)이 여는 페이지이고 종의 [전체 보기] 다. 앱이 아니다: 종 · 안 읽은 수 · 배너와 한 벌인 셸의 알림 자리라, 끄거나 지우거나 프로젝트에 붙이거나 레일 · 런치패드에 세울 일이 없다(그래서 #6578 에 기본 앱 패키지를 빼고 시더가 회수한다). 재료는 앱이 아니라 알림 표(me_notifications) — 주소 #/inbox 는 그대로다." },
   liv: { kind: "todo", plan: "리브 — 대화하는 화면이라 가장 앱다운 축에 든다. session subject 를 갖는 builtin 후보." },
   //  #5568(상민님 2026-11-16 «사이드바 하단 지난세션, 휴지통, 외부 앱 연결은 모두 앱 안에 넣고 사이드바에선 지워») — 셋을 앱으로 옮겼다. 종전엔 앱화 대상(todo)이었고 문은 사이드바 발치 도크였다.
-  //   셋을 한 앱(보관함)으로 묶지 않았다 — 사람이 찾는 이름이 셋이고(지난 세션 · 휴지통 · 외부 앱 연결) 주소도 이미 셋이다. 화면은 종전 그대로 셸이 직접 그린다(bins.ts · connect.ts).
+  //   셋을 한 앱(보관함)으로 묶지 않았다 — 사람이 찾는 이름이 셋이고(지난 세션 · 휴지통 · 외부 앱 연결) 주소도 이미 셋이다. 화면은 apps/builtin/{archive,trash} · connect.ts.
   archive: { kind: "app", appId: "archive", note: "지난 세션(#1851 → #3778) — 멈춘 세션과 목록에서 치운 세션을 프로젝트로 묶어 보고 그대로 이어서 연다. project=global·single 빌트인. 딥링크 #/archive 가 정본이다." },
   trash: { kind: "app", appId: "trash", note: "휴지통(#1851 → #3778) — 버린 세션 · 프로젝트 · 자료 · 지식을 되돌리거나 완전히 지운다. project=global·single 빌트인. 딥링크 #/trash 가 정본이다. ⚠ 클래식 표에도 'trash' 가 있어 라우터에서 이 분기가 먼저 서야 한다(WIKI 옛 휴지통과 다르다)." },
   passwords: { kind: "app", appId: "passwords", note: "암호 관리(#5918) — 사이트 로그인 칸(아이디 · 비밀번호 · 일회용 번호)을 두고 AI 는 이름으로만 넣어 달라고 한다(값은 등록한 컴퓨터 안에서만 열린다). 내 칸 · 팀 칸 · AI 가 쓴 기록 · 기기. project=global·single 빌트인. 딥링크 #/passwords 가 정본이다. [나] 창 · 세션 카드는 여기로 잇기만 한다." },

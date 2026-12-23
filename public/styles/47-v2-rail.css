@@ -459,7 +459,7 @@ button.v2-wspop-row { padding: 8px; gap: 12px; }
 .v2-ptl-lock { width: 12px; height: 12px; flex: none; fill: none; stroke: var(--muted-2); stroke-width: 2; stroke-linejoin: round; }
 .v2-ptl--none { color: var(--muted); }
 
-/* ── [AI 세션] 구역 — 프로젝트 리스트 + 가운데 전체 목록 (#4158, web/v2/side.ts renderSessions · bins.ts renderSessAll) ──
+/* ── [AI 세션] 구역 — 프로젝트 리스트 + 가운데 전체 목록 (#4158, web/v2/side.ts renderSessions · sess-all-screen.ts) ──
    사이드바 줄은 [프로젝트] 구역의 리스트 줄(.v2-wcat.v2-ptl)을 그대로 입는다 — 다만 주소를 바꾸지 않는 **거르개**라 단추라서
    단추 기본 모양만 걷는다. 가운데 표는 「지난 세션」 원장 표(.v2-bin-tbl, 40-v2.css) 그대로이고, 줄 전체가 누르는 자리다. */
 .v2-sproj { width: 100%; border: 0; background: none; font-family: inherit; text-align: left; cursor: pointer; }
