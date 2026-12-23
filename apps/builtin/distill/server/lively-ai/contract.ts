@@ -26,7 +26,8 @@ export interface DutyOut {
   key: string | null; label: string | null; scope: string | null; criteria: string | null; format: string | null;
   target_category: string | null; default_type: string | null; name_prefix: string | null; by_thread: boolean;
 }
-export interface WorkspaceOut { today: string; policy: string; writing: string; locks: boolean; categories: Array<{ key: string; name: string | null; covers: string | null }> }
+/** review = 사람이 확인한 뒤에 쓰는 곳인가. false 면 우리 서버는 pending 글을 내지 않는다. */
+export interface WorkspaceOut { today: string; policy: string; review: boolean; writing: string; locks: boolean; categories: Array<{ key: string; name: string | null; covers: string | null }> }
 export interface KnownOut { name: string; title: string | null; thread: string }
 /** 배치 하나에서 걸음이 바뀌어도 그대로인 부분. */
 export interface BatchOut { run: string; purpose: "save" | "trial"; duty: DutyOut; workspace: WorkspaceOut; sources: SourceOut[]; known: KnownOut[] }
@@ -41,7 +42,8 @@ export interface Problem { code: ProblemCode; message: string }
 export type Answer = { id: string } & ({ hits: HitOut[] } | { docs: DocOut[] } | { checks: Array<{ problems: Problem[] }> } | { file: { mime: string; bytes: number; data: string } } | { missing: true } | { unsupported: true });
 
 // ── 돌아오는 것 ──
-interface ItemBase { name: string; sources: number[]; why: string | null }
+/** dropped = 원문과 견주어 확인하지 못해 이 글에서 뺀 말. */
+interface ItemBase { name: string; sources: number[]; why: string | null; dropped?: string | null }
 export type Item = ItemBase & (
   | { op: "create"; title: string; type: string; category: string | null; lifecycle: "active" | "pending"; body: string }
   | { op: "append"; title: string | null; body: string }
@@ -85,7 +87,7 @@ const ids = (v: unknown, own: ReadonlySet<number>): number[] => [...new Set(list
 
 /** 글 하나. 모양이 어긋나거나 근거 자료가 이 배치의 것이 아니면 null. */
 export function itemOf(raw: unknown, own: ReadonlySet<number>): Item | null {
-  const o = obj(raw), base = { name: text(o.name), sources: ids(o.sources, own), why: line(o.why) || null };
+  const o = obj(raw), base = { name: text(o.name), sources: ids(o.sources, own), why: line(o.why) || null, ...(line(o.dropped, 500) ? { dropped: line(o.dropped, 500) } : {}) };
   if (!base.name || base.name.length > 64 || !base.sources.length) return null;
   const title = text(o.title) || null, body = typeof o.body === "string" ? o.body : "";
   switch (o.op) {

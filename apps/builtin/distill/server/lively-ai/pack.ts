@@ -166,18 +166,18 @@ function dutyOut(d: DistillerRow | null): DutyOut {
   };
 }
 
-async function workspaceOut(policy: string, timeZone: string): Promise<WorkspaceOut> {
+async function workspaceOut(policy: string, review: boolean, timeZone: string): Promise<WorkspaceOut> {
   const [format, locks, categories] = await Promise.all([getWritingFormat(), derivedEnforced(), listCategories(undefined, { light: true })]);
   return {
-    today: new Intl.DateTimeFormat("en-CA", { timeZone }).format(new Date()), policy, writing: orgWritingBlock(format), locks,
+    today: new Intl.DateTimeFormat("en-CA", { timeZone }).format(new Date()), policy, review, writing: orgWritingBlock(format), locks,
     categories: categories.filter((c) => c.state === "active").map((c) => ({ key: String(c.key), name: s(c.name) || null, covers: (s(c.should) || s(c.description)).slice(0, 1_200) || null })),
   };
 }
 
 /** 우리 서버에 보낼 것 한 벌. rows = 이번에 다룰 자료 · hide = 시험에서 감출 지식(이 자료에서 이미 나온 것). */
 export async function pack(d: DistillerRow | null, rows: readonly Row[], hide: ReadonlySet<string> = new Set()): Promise<Omit<BatchOut, "run" | "purpose">> {
-  const { buildDistillPolicySummary } = await import("../jobs/distill.js");
+  const { buildDistillPolicySummary, reviewOn } = await import("../jobs/distill.js");
   const timeZone = await orgTimezone(), { context, known } = await around(rows, hide, timeZone);
   const sources = [...context, ...rows.map((r) => sourceOut(r, { context: false, chars: LIMITS.sourceChars, timeZone }))];
-  return { duty: dutyOut(d), workspace: await workspaceOut(await buildDistillPolicySummary(), timeZone), known, sources: await namedSources(sources, "body") };
+  return { duty: dutyOut(d), workspace: await workspaceOut(await buildDistillPolicySummary(), await reviewOn(), timeZone), known, sources: await namedSources(sources, "body") };
 }
