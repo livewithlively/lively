@@ -266,6 +266,8 @@ process.stdin.on("end", () => {
   const rctx = { source: "web", session: "box-pgt-amy-00000002", viewer: AMY };
   const recall = (input, u = user) => cap("knowledge_recall").handler(input, u, rctx);
   const rows = async () => Number((await q(`SELECT count(*)::int AS n FROM knowledge_recall_log`))[0].n);
+  //  답을 준 뒤에 남기는 기록이다. 정한 시간만 쉬고 세면 느린 컴퓨터에서 아직 없다.
+  const logged = async (n) => { for (let i = 0; i < 100 && (await rows()) < n; i++) await sleep(50); };
   const admin = { userId: "pgt-admin", scopes: ["admin"] };
   const set = (input, u = admin) => cap("org_recall_v2_set").handler(input, u, { source: "web" });
 
@@ -276,7 +278,7 @@ process.stdin.on("end", () => {
   await set({ mode: "shadow", reader: "none" });
   n0 = await rows();
   const sh = await recall({ text: REQ, defer: true });
-  await sleep(50);
+  await logged(n0 + 1);
   const shRow = (await q(`SELECT * FROM knowledge_recall_log ORDER BY id DESC LIMIT 1`))[0];
   chk("V13 shadow — 지금 소환을 주고 기록 한 줄(지금 소환이 넣은 것 포함)", sh.pending === undefined && sh.v2 === "shadow" && (await rows()) === n0 + 1 && shRow.mode === "shadow" && JSON.stringify(shRow.v1_names) === JSON.stringify(sh.entries.map((e) => e.name)), JSON.stringify([sh, shRow?.mode]));
   chk("V13 shadow — 뒤의 일이 끝난다", (await untilDone(Number(shRow.id))) === "done");
@@ -315,7 +317,7 @@ process.stdin.on("end", () => {
   chk("V13 문턱을 되돌리면 다시 깐깐하다", g1.config.immediate_gap === 0.025 && (await recall({ text: "희귀낱말다라 를 꼭 반영해 줘 그리고 나머지도 정리해 줘", defer: true })).entries.length === 0);
   n0 = await rows();
   const onNoDefer = await recall({ text: REQ });
-  await sleep(50);
+  await logged(n0 + 1);
   chk("V13 on 인데 defer 가 없으면 지금 소환 + 기록(shadow)", onNoDefer.pending === undefined && (await rows()) === n0 + 1 && (await q(`SELECT mode FROM knowledge_recall_log ORDER BY id DESC LIMIT 1`))[0].mode === "shadow");
   n0 = await rows();
   const app = await recall({ text: REQ, defer: true }, { userId: AMY, appId: "some-app", scopes: ["memory"] });
@@ -401,7 +403,7 @@ process.stdin.on("end", () => {
   fresh();
   n0 = await rows();
   const fb = await recall({ text: REQ, defer: true });
-  await sleep(50);
+  await logged(n0 + 1);
   chk("V18 전달 훅이 꺼진 on — pending 대신 지금 소환 + 기록(shadow) · 표시 shadow", fb.pending === undefined && Array.isArray(fb.entries) && fb.v2 === "shadow" && (await rows()) === n0 + 1, JSON.stringify(fb));
   const st18 = await cap("org_recall_v2").handler({}, admin, { source: "web" });
   chk("V18 상태가 경고한다", st18.deliver_hook === false && /전달 훅/.test(st18.warning ?? ""), JSON.stringify(st18.warning));
