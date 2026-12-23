@@ -181,11 +181,11 @@ export async function requestTransfer(session:string, run:string|undefined, owne
 
 /** 자리는 그대로 두고 사양만 바꾼다(#6705). 턴이 끝나면 같은 자리에서 새 시도로 다시 연다. */
 export async function requestRespec(session:string,run:string|undefined,owner:string|undefined,
-  spec:{cpus?:number;memMb?:number;requestMb?:number;reason:string},binding?:ExecutionBinding) {
+  spec:{cpus?:number;memMb?:number;requestMb?:number;reason:string;/** 사람이 화면에서 골랐다 */ chosen?:true},binding?:ExecutionBinding) {
   const h=backend(currentWorkspaceId());
   const a=h ? await h.resolve(session) : null;
   if (!a) return {status:h?"unavailable":"unsupported"};
-  const r=await requestTransfer(session,run,owner,{reason:spec.reason,remaining:"사양을 바꾼 뒤 이어서 진행한다",destination:a.place,tools:[],respec:true,
+  const r=await requestTransfer(session,run,owner,{reason:spec.reason,remaining:"사양을 바꾼 뒤 이어서 진행한다",destination:a.place,tools:[],respec:true,...(spec.chosen?{chosen:true as const}:{}),
     ...(spec.cpus?{cpus:spec.cpus}:{}),...(spec.memMb?{memMb:spec.memMb}:{}),...(spec.requestMb?{requestMb:spec.requestMb}:{})},binding);
   return "plan" in r ? {status:r.status,plan:r.plan,appliesAt:"next-turn",expiresAt:r.expiresAt} : r;
 }
@@ -249,10 +249,11 @@ export async function placeStatus(session:string,owner:string|null) {
     guard:lease && lease.attempt===a.attempt && !lease.state.preparing ? {automatic:!lease.revoked,overdue:lease.expired && !await h.resting?.(a.place),waiting:lease.state.waiting??null} : null};
 }
 
-/** 마지막으로 고른 것이 작업 폴더를 저장하지 못해 접혔으면 그 까닭(등록 실행). 다시 고르면 사라진다. */
+/** 마지막으로 고른 것이 접혔으면 그 까닭. 다시 고르면 사라진다. 사람 세션은 한동안만 보인다. */
 async function failedMove(run:string,name:(p:Location)=>Promise<string>) {
-  const r=await one(itemsPool,"SELECT payload->'to'->'place' AS place,note->'failed' AS failed FROM org_execution_transfer WHERE id=(SELECT max(id) FROM org_execution_transfer WHERE run_ref=$1) AND stage='aborted' AND note ? 'failed'",[run]);
-  return r ? {failed:{to:r.place as Location,toName:await name(r.place),detail:r.failed as {code:string;path?:string}}} : {};
+  const r=await one(itemsPool,`SELECT move_id AS id,payload->'to'->'place' AS place,payload->'request' ? 'respec' AS respec,note->'failed' AS failed FROM org_execution_transfer WHERE id=(SELECT max(id) FROM org_execution_transfer WHERE run_ref=$1)
+    AND stage='aborted' AND note ? 'failed' AND (run_ref NOT LIKE 'box-%' OR updated_at>now()-interval '1 hour')`,[run]);
+  return r ? {failed:{id:String(r.id),...(r.respec ? {respec:true as const} : {}),to:r.place as Location,toName:await name(r.place),detail:r.failed as {code:string;path?:string}}} : {};
 }
 
 // 턴 완료 후에만 호출한다. 이동 예약이 없으면 원래 완료 처리를 그대로 진행한다.

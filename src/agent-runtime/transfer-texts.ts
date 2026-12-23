@@ -27,6 +27,14 @@ const CANNOT_SAVE:Readonly<Record<string,string>>={"root-repo":"작업 폴더 �
 /** 떠나려고 멈췄지만 옮기지 못한 실행. why는 작업 폴더를 저장하지 못한 까닭이다. */
 export const stayedText=(why?:{code:string;path?:string})=>"[라이블리] 다른 컴퓨터로 옮기지 못해 지금 자리에서 이어 갑니다"+
   (why ? `(작업 폴더를 저장하지 못했습니다: ${CANNOT_SAVE[why.code] ?? why.code}${why.path ? ", "+why.path : ""})` : "")+`. ${SHELL} 하던 일을 이어서 진행하세요. 여기서 할 수 없는 일이면 무엇이 필요한지 알려 주세요.`;
+const HELD:Readonly<Record<string,string>>={jobs:"백그라운드 작업이 끝나지 않았습니다","too-long":"대화가 너무 깁니다",unreachable:"그 컴퓨터가 응답하지 않습니다","no-room":"그 컴퓨터의 메모리가 부족합니다",
+  "file-conflict":"두 컴퓨터에서 다르게 고친 파일이 있습니다"};
+/** 떠나지 못하고 접힌 이동이나 사양 바꾸기. AI는 남은 일을 두고 턴을 마쳤으므로 이 자리에서 이어서 하라고 알린다. */
+export function foldedText(m:Transfer,held:{code?:string;detail?:unknown}|null):string {
+  const why=HELD[held?.code ?? ""] ?? CANNOT_SAVE[(held?.detail as {code?:string}|undefined)?.code ?? ""];
+  if (m.request.respec) return `[라이블리] 요청한 사양으로 다시 열지 못했습니다${why ? `(${why})` : ""}. 지금 사양 그대로입니다. 하던 일을 이어서 진행하고, 이 사양으로 할 수 없는 일이면 사용자에게 알려 주세요.`;
+  return `[라이블리] 다른 컴퓨터로 옮기지 못했습니다${why ? `(${why})` : ""}. 지금 자리에서 그대로 이어 갑니다. 이어서 할 일: ${m.request.remaining}\n여기서 할 수 없는 일이면 무엇이 필요한지 사용자에게 알려 주세요.`;
+}
 /** 에이전트에 정해 둔 컴퓨터가 꺼져 있어 처음부터 중앙에서 한다. */
 export const awayText=(node:string)=>`[라이블리] 이 일을 하기로 정해 둔 컴퓨터(${node})가 꺼져 있어 중앙 컴퓨터에서 합니다. 그 컴퓨터에만 있는 폴더나 로그인해 둔 브라우저는 여기서 쓸 수 없습니다. 그것이 필요한 일만 남겨 두고, 무엇 때문에 그 컴퓨터를 켜야 하는지 알려 주세요.`;
 /** 등록 실행을 옮긴 뒤의 첫 말. 사람이 고른 것이어도 하던 일을 멈추고 옮겼으므로 이어서 하라고 말한다. */

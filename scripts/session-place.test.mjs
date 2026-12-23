@@ -76,6 +76,18 @@ eq([null, at(CENTRAL, "", { choices: two }), at(CENTRAL, "", { choices: [two[0]]
   ok(/함께 가요/.test(notes[0]) && /남아요/.test(notes[0]) && /마지막으로 저장된 곳부터/.test(notes[1]) && /바꿀 수 있는 컴퓨터가 없어요/.test(notes[2]), "B2 무엇이 함께 가고 무엇이 남나 · 끊긴 컴퓨터는 저장된 곳부터 · 고를 것이 없으면 그렇게");
 }
 
+// 떠나지 못하고 접힌 것 — 까닭과 다시 고르는 법을 말한다. 옮기는 중이면 그 줄이 먼저다.
+{
+  const failed = (detail) => ({ failed: { id: "m9", to: MAC, toName: "맥북", detail } }), text = (d) => { const l = P.foldedLine(at(CENTRAL, "", { choices: two, ...failed(d) })); said.push(l.head, l.text); return [l.head, l.text, l.act]; };
+  eq([text({ code: "too-long" }), text({ code: "files", detail: { code: "too-large" } }), text({ code: "jobs", detail: { jobs: ["node dev.js"] } }), text({ code: "expired" })].map(([h, t, a]) => [h, t, a]), [
+    ["컴퓨터를 바꾸지 못했어요.", "대화가 너무 길어 저장할 수 없어요.", "close"],
+    ["컴퓨터를 바꾸지 못했어요.", "프로젝트 폴더가 너무 커서 컴퓨터를 바꿀 수 없어요. 다시 고르면 새로 해 봐요.", "close"],
+    ["컴퓨터를 바꾸지 못했어요.", "AI가 켜 둔 작업(node dev.js)이 끝나지 않았어요. 다시 고르면 새로 해 봐요.", "close"],
+    ["컴퓨터를 바꾸지 못했어요.", "다시 고르면 새로 해 봐요.", "close"]], "B3 떠나지 못하고 접힌 까닭");
+  eq(P.foldedLine(at(CENTRAL, "", { choices: two, failed: { id: "m9", respec: true, to: CENTRAL, toName: "", detail: { code: "jobs" } } })), { head: "사양을 바꾸지 못했어요.", text: "AI가 켜 둔 작업이 끝나지 않았어요. 다시 고르면 새로 해 봐요.", act: "close" }, "B3-1 사양을 바꾸지 못했다");
+  eq([P.foldedLine(null), P.foldedLine(at(CENTRAL, "", { choices: two })), P.foldedLine(at(CENTRAL, "", { choices: two, move: go(), ...failed({}) }))], [null, null, null], "B3-2 평소와 옮기는 중에는 없다");
+}
+
 // ── C. 한 줄 — 떠나기 전 ─────────────────────────────────────────────────
 eq([null, at(CENTRAL, "중앙 컴퓨터"), at(MAC, "맥북"), at(MAC, "맥북", { guard: { automatic: true, overdue: false, waiting: null } })].map((v) => line(v)), [null, null, null, null], "C1 평소엔 아무 줄도 없다");
 const WAIT = "컴퓨터를 바꾸려고 기다리고 있어요.", MOVE = "컴퓨터를 바꾸고 있어요.";

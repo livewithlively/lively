@@ -14,7 +14,7 @@ import { blobFor, closeTicket, filesByDigest, issueTicket, latestFiles, missingB
 import type { SeatCall } from "./execution-target.js";
 import type { PortableExecution } from "./portable-transfer.js";
 import { currentWorkspaceId } from "./ports.js";
-import { asideFolder } from "./transfer-texts.js";
+import { asideFolder, foldedText } from "./transfer-texts.js";
 import { closeTurnEffects, lastTransfer, moveNote, reopened, sessionPoint } from "./turn-transfer-store.js";
 import type { Attempt, Candidate, Location, MoveRequest, Seat, Transfer } from "./turn-transfer.js";
 
@@ -209,6 +209,11 @@ export function boxDriver(d:BoxDeps) {
   // 중앙에서 사양만 바꿔 다시 연다. 작업 폴더는 그 자리에 그대로 있다. 노드에서는 그 컴퓨터가 끝내 못 열면 중앙으로 와야 하므로 담아 둔다.
   const stays=(m:Transfer)=>m.request.respec===true && m.from.place.kind==="central";
 
+  /** 세션에 안내를 넣는다. 밀린 말이 있으면 그보다 먼저 닿는다. */
+  const tell=(c:Pick<typeof itemsPool,"query">,session:string,text:string)=>c.query(`INSERT INTO org_session_outbox(session_id,seq,text,trust_ok,kind)
+    SELECT $1,CASE WHEN MIN(seq) FILTER (WHERE status='queued') IS NULL THEN COALESCE(MAX(seq),0)+1
+      ELSE MIN(seq) FILTER (WHERE status='queued')-1 END,$2,false,'prompt' FROM org_session_outbox WHERE session_id=$1`,[session,text]);
+
   // ── 새 자리 준비 ──
   // 세션을 컨테이너로 띄우는 자리는 작업 폴더를 풀려고 그 시도의 컨테이너를 먼저 연다. 띄울 때 그 예약을 그대로 댄다. 새로 예약하면 쓰이지
   // 않은 예약이 남아 브로커가 임대를 받지 않는다. 띄우기 전에 늘 다시 풀므로 이 프로세스의 기억이면 충분하다.
@@ -361,6 +366,12 @@ export function boxDriver(d:BoxDeps) {
         return null;
       }
     },
+    // 사람이 고른 것이면 화면에 까닭을 남긴다. AI가 청한 이동과 사양 바꾸기는 남은 일을 이 자리에서 이어 가게 대화에 알린다. 밀린 말보다 먼저 닿아야 한다.
+    async folded(m) {
+      const held=(await moveNote(m.id))?.held as Held|null|undefined ?? null;
+      if (m.request.chosen) return void await note(m.id,{failed:held ?? {code:"expired"}});
+      await tell(itemsPool,m.from.run,foldedText(m,held));
+    },
     // 확정에 실패했거나 이동을 그만뒀다. 멈춰 둔 원본을 다시 잇는다.
     async unseal(m) {
       await d.seat(m.from.place)("resume",ref(m.from)).catch(()=>undefined);
@@ -415,9 +426,7 @@ export function boxDriver(d:BoxDeps) {
         const queued=Number((await one(c,"SELECT count(*) AS n FROM org_session_outbox WHERE session_id=$1 AND status='queued'",[m.from.run]))?.n);
         const said=text({replay:replay.length,queued,dropped});
         // 밀린 말이 있으면 안내가 그보다 먼저 닿아야 한다.
-        if (said) await c.query(`INSERT INTO org_session_outbox(session_id,seq,text,trust_ok,kind)
-          SELECT $1,CASE WHEN MIN(seq) FILTER (WHERE status='queued') IS NULL THEN COALESCE(MAX(seq),0)+1
-            ELSE MIN(seq) FILTER (WHERE status='queued')-1 END,$2,false,'prompt' FROM org_session_outbox WHERE session_id=$1`,[m.from.run,said]);
+        if (said) await tell(c,m.from.run,said);
       });
       d.deliver(m.from.run,m.to.place);
     },

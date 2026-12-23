@@ -20,6 +20,8 @@ import type { SessionKind } from "../sessions/session-kind.js";
  *   · subpath 미지정 = 라이블리 루트 그 자체(개인/공유 워크스페이스) → 수락한다.
  *   · 서버가 연 리브 세션(`task` 종류 · 개인 루트의 `liv`) → 수락한다(아래 #4032).
  *   · 프로젝트 세션이고 cwd 가 그 프로젝트의 canonical 폴더(또는 그 하위 워크트리) → 수락한다.
+ *   · 다른 컴퓨터에서 옮겨 온 세션(`moved`)이고 cwd 가 프로젝트 폴더다 → 소속이 없어도 수락한다(#6704). 앞 컴퓨터에서 이미 그 폴더에서 돌았고
+ *     폴더도 함께 왔다. 소속 없이 뜨는 것은 토큰으로 연 보조 세션이다. 이 신호도 요청으로는 만들 수 없다(이동 드라이버만 싣는다).
  *   · 그 밖(사람이 고른 임의 subpath) → 수락하지 않는다. 사람이 직접 답해야 한다.
  *
  *  리브 세션(#4032, 2026-09-16 매니지드 실측): 리브 부팅 훅을 켜려고 리브 세션(리브 탭·처음 설정 킥오프)을 개인 루트
@@ -33,16 +35,18 @@ import type { SessionKind } from "../sessions/session-kind.js";
  *   `rootKey` 가 비면 세션 생성과 같은 기본값(personal)으로 읽는다. 공유 루트의 `liv` 는 리브 자리가 아니다.
  */
 export function autoTrustWorkspace(input: {
-  projectId?: number | null; subpath?: string | null; rootKey?: string | null; kind?: SessionKind | null;
+  projectId?: number | null; subpath?: string | null; rootKey?: string | null; kind?: SessionKind | null; moved?: boolean;
 }): boolean {
   const sub = String(input.subpath ?? "").replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
   if (!sub) return true;                                   // 라이블리 루트에서 시작 — 우리 자리다
   //  서버가 연 리브 세션 — 우리가 정한 자리다(종류 task 는 요청으로 못 만든다).
   if (input.kind === "task" && (input.rootKey || "personal") === "personal" && sub === LIV_SUBPATH) return true;
-  const pid = Number(input.projectId ?? 0);
-  if (!Number.isInteger(pid) || pid <= 0) return false;     // 프로젝트 세션이 아닌데 폴더를 골랐다 = 사람의 폴더
   // 경계: `project/12` 와 `project/123` 을 접두로 헷갈리지 않게 세그먼트로 끊는다.
   const seg = sub.split("/");
   const base = seg[0], id = seg[1];
-  return (base === "project" || base === "legacy-project") && id === String(pid);
+  const ours = base === "project" || base === "legacy-project";
+  if (input.moved && ours && input.rootKey === "shared" && /^[1-9]\d*$/.test(id ?? "")) return true;
+  const pid = Number(input.projectId ?? 0);
+  if (!Number.isInteger(pid) || pid <= 0) return false;     // 프로젝트 세션이 아닌데 폴더를 골랐다 = 사람의 폴더
+  return ours && id === String(pid);
 }

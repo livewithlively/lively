@@ -351,6 +351,22 @@ const cases={
     assert.deepEqual(await why(),["here","too-long","too-long"]); assert.notEqual((await w.go(w.pc)).status,"reserved"); assert.equal(await w.stage(),undefined);
     w.mac.online=false; assert.ok(!(await why()).includes("too-long"));
   },
+  "떠나지 못하고 접히면 사람이 고른 것은 화면에, AI가 청한 것은 대화에 까닭을 남기고 하던 자리에서 잇는다":async()=>{
+    const stuck=async o=>{ const w=await world(); w.mac.isolated=true; w.central.fail.files=async()=>({state:"done",result:{ok:false,code:"too-large"}}); await w.go(w.mac,o); await w.until(async()=>(await placeStatus(w.id,w.owner)).move?.held?.code==="files","보류");
+      await w.say("기다리던 말","queued"); await sql("UPDATE org_execution_transfer SET payload=jsonb_set(payload,'{seat,expiresAt}','1') WHERE run_ref=$1",[w.id]); await w.until(async()=>{ await recoverTransfers(); return (await one(itemsPool,"SELECT stage FROM org_execution_transfer WHERE run_ref=$1 ORDER BY id DESC LIMIT 1",[w.id])).stage==="aborted"; },"접힘"); return w; };
+    const a=await stuck({}), s=await placeStatus(a.id,a.owner); assert.deepEqual([s.move,s.failed.toName,s.failed.detail.code,s.failed.detail.detail.code],[null,"mac","files","too-large"]); assert.deepEqual(await a.inbox(),[["queued","기다리던 말"]]);
+    assert.deepEqual([a.where(),a.central.alive(a.id).frozen],[["central"],false]); await sql("UPDATE org_execution_transfer SET updated_at=now()-interval '2 hours' WHERE run_ref=$1",[a.id]); assert.equal((await placeStatus(a.id,a.owner)).failed,undefined);
+    const b=await stuck({chosen:undefined,remaining:"보고서 마무리"}), [first,next]=await b.inbox(); assert.match(first[1],/^\[라이블리\] 다른 컴퓨터로 옮기지 못했습니다\(폴더가 너무 큽니다\)\..*이어서 할 일: 보고서 마무리/); assert.equal(next[1],"기다리던 말"); assert.equal((await placeStatus(b.id,b.owner)).failed,undefined);
+    // 사양만 바꾸는 것도 같다. 사람이 고른 것이 잘 됐으면 쉬던 AI에 말을 걸지 않는다.
+    const spec=async(o,ok)=>{ const w=await world(); if (!ok) w.central.sessions.get(w.id).jobs=["node dev.js"]; assert.equal((await requestRespec(w.id,undefined,w.owner,{memMb:600,reason:"memory-in-use",...o})).status,"reserved");
+      if (!ok) { await w.until(async()=>(await placeStatus(w.id,w.owner)).move?.held?.code==="jobs","보류"); await sql("UPDATE org_execution_transfer SET payload=jsonb_set(payload,'{seat,expiresAt}','1') WHERE run_ref=$1",[w.id]); }
+      await w.until(async()=>{ await recoverTransfers(); return ["aborted","running"].includes((await one(itemsPool,"SELECT stage FROM org_execution_transfer WHERE run_ref=$1 ORDER BY id DESC LIMIT 1",[w.id])).stage); },"끝남"); return w; };
+    const p=await spec({chosen:true}), f=(await placeStatus(p.id,p.owner)).failed; assert.deepEqual([f.respec,f.detail.code,await p.inbox()],[true,"jobs",[]]);
+    const ai=await spec({}); assert.match((await ai.inbox())[0][1],/^\[라이블리\] 요청한 사양으로 다시 열지 못했습니다\(백그라운드 작업이 끝나지 않았습니다\)/); assert.equal((await placeStatus(ai.id,ai.owner)).failed,undefined);
+    const good=await spec({chosen:true},true); assert.deepEqual([good.where(),await good.inbox(),(await placeStatus(good.id,good.owner)).failed],[["central"],[],undefined]);
+    // 사람이 그만두라고 한 것에는 아무 말도 하지 않는다.
+    const c=await world(); c.mac.isolated=true; c.phases.idle=false; assert.equal((await c.go(c.mac,{chosen:undefined})).status,"reserved"); assert.equal(await cancelTransfer(c.id,c.owner),"cancelled"); assert.deepEqual([await c.inbox(),(await placeStatus(c.id,c.owner)).failed],[[],undefined]);
+  },
   "원본의 입력을 막은 다음 온 말은 원본에 치지 않고, 치는 중인 말이 있으면 막지 않는다":async()=>{
     const w=await world(); let open; const gate=new Promise(r=>{ open=r; }); w.mac.fail.files=async()=>{ await gate; };
     const typing=await w.say("치는 중","sending"); await w.go(w.mac);
