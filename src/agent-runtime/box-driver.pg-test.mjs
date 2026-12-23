@@ -337,6 +337,12 @@ const cases={
     assert.deepEqual([m.stage,m.to.place.kind,m.redirected],["running","central",id]); assert.deepEqual(w.where(),["central"]);
     assert.equal((await transferJournal().load(id)).stage,"aborted");
   },
+  "중앙도 원래 컴퓨터도 받지 못하면 고른 자리를 새 시도로 다시 연다":async()=>{
+    const w=await world({at:"mac"}); let old; w.pc.fail.start=async(a,run)=>(old??=a.attempt)===a.attempt ? {state:"refused",code:"create"} : run();
+    await w.go(w.pc); await w.until(async()=>["starting","stopped"].includes(await w.stage()) && !!old,"기동 실패"); w.blocked.central="login"; w.mac.online=false; const id=(await lastTransfer(w.id)).id;
+    await w.until(async()=>{ await sql("UPDATE org_execution_transfer SET note=COALESCE(note,'{}'::jsonb)||'{\"stuckAt\":1}' WHERE move_id=$1",[id]); await recoverTransfers(); return await w.stage()==="running"; },"고른 자리에서 재개");
+    const m=await lastTransfer(w.id); assert.deepEqual([m.to.place.id,m.redirected],["pgt-pc",id]); assert.notEqual(m.to.attempt,old); assert.deepEqual(w.where(),["pc"]);
+  },
   "원본의 입력을 막은 다음 온 말은 원본에 치지 않고, 치는 중인 말이 있으면 막지 않는다":async()=>{
     const w=await world(); let open; const gate=new Promise(r=>{ open=r; }); w.mac.fail.files=async()=>{ await gate; };
     const typing=await w.say("치는 중","sending"); await w.go(w.mac);
