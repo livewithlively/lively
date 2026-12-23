@@ -33,11 +33,13 @@ const D = new URL("../../../dist", import.meta.url).href.replace(/\/$/, "");
 const { initAllSchemas } = await import(`${D}/boot/schemas.js`);
 await initAllSchemas({ quiet: true });
 const { itemsPool } = await import(`${D}/db/client.js`);
-const { RECORD_TABLES } = await import(`${D}/v6/schema/record.js`);
-const { call, toolNames, toolMeta, toolSource, traceRecordWrites, RecordError, READS_BY_LIST } = await import(`${D}/v6/record/index.js`);
+const { call, toolNames, toolMeta, toolSource, recordTables, traceRecordWrites, RecordError, READS_BY_LIST } = await import(`${D}/v6/record/index.js`);
 //  능력 모듈을 올리면 정의의 입력 이름이 구현의 허용 목록으로 들어간다(실제 배선 그대로).
 const { recordCapabilities } = await import(`${D}/capabilities/record.js`);
 const { RECORD_TOOL_SPECS } = await import(`${D}/capabilities/record-spec.js`);
+//  앱이 기록 도구로 얹은 것(애자일의 계획 · 스크럼 · 회고)도 함께 잰다 — 부팅(index.ts)과 같은 길이다.
+const appTools = (await (await import(`${D}/apps/builtin-tools.js`)).joinAppTools()).flatMap(({ server }) => server.tools ?? []);
+const RECORD_TABLES = recordTables();
 const { forbiddenToolsOfApp } = await import(`${D}/v6/record/denied-tools.js`);
 const { markFeedbackDelivered } = await import(`${D}/v6/record/agent-run.js`);
 const { buildToolCandidates } = await import(`${D}/capabilities/index.js`);
@@ -91,7 +93,7 @@ const h = {
 };
 
 try {
-  chk("배선 — 능력이 정의마다 하나씩 올라왔다", recordCapabilities.length === RECORD_TOOL_SPECS.length && recordCapabilities.length === 51, recordCapabilities.length);   // #5827 1단계 — 노출 경고(agent_exposure) 하나가 늘었다 · #5975 — 계획 도구 열(plan_* · scrum_* · retro_*) · 옮겨 적기(plan_import) · #6081 슬랙 맞추기(scrum_slack_sync)
+  chk("배선 — 능력이 정의마다 하나씩 올라왔다", RECORD_TOOL_SPECS.length === 51 && RECORD_TOOL_SPECS.every((s) => [...recordCapabilities, ...appTools].filter((c) => c.name === s.name).length === 1), [recordCapabilities.length, RECORD_TOOL_SPECS.length]);   // #5827 1단계 — 노출 경고(agent_exposure) 하나가 늘었다 · #5975 — 계획 도구 열(plan_* · scrum_* · retro_*) · 옮겨 적기(plan_import) · #6081 슬랙 맞추기(scrum_slack_sync)
 
   // ── S1 · S2 ──
   const ids = await main(h);

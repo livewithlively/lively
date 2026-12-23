@@ -1,20 +1,11 @@
-﻿import { z } from 'zod';
-import type { Capability, CapabilityCtx } from './types.js';
-import type { LivelyUser } from '../context.js';
-import { permits } from '../auth/permissions.js';
-import { HttpError } from './rest-util.js';
-import { itemsPool } from '../db/client.js';
-import { currentTenant } from '../org/tenant-context.js';
-import { orgTimezone } from '../org/timezone.js';
-import { sourceVisWhere } from '../v6/source-store.js';
-import { agileEnabled } from '../v6/record/enabled.js';
-import { call } from '../v6/record/index.js';
-import { browserRelay, relayKey, isAppPrincipal } from '../browser/relay.js';
-import { slackScrumPageSource, type SlackPageInput } from '../browser/slack-scrum-page.js';
-import { scrumMessage, reminderTarget, checkPublishDay, previousBusinessDay, ScrumPublishError, type PublishConfig, type PublishEntry, type ReminderRow, type ScrumMessage } from '../v6/record/scrum-slack-publish.js';
-import { resolveScrumSlackPost, beginScrumSlackPost, saveScrumSlackConfig, scrumSlackPreference, updateScrumSlackPost } from './agile-slack-publish-state.js';
-import { runSlackScrumPost, type SlackPageReply } from './agile-slack-publish-run.js';
-import { logger } from '../log.js';
+import { z } from 'zod';
+import type { Capability, CapabilityCtx } from '../../../../src/capabilities/types.js';
+import type { LivelyUser } from '../../../../src/context.js';
+import { lively } from './lively.js';
+import { scrumMessage, reminderTarget, checkPublishDay, previousBusinessDay, ScrumPublishError, type PublishConfig, type PublishEntry, type ReminderRow, type ScrumMessage } from './publish-message.js';
+import { runSlackScrumPost, type SlackPageReply } from './publish-run.js';
+import { resolveScrumSlackPost, beginScrumSlackPost, saveScrumSlackConfig, scrumSlackPreference, updateScrumSlackPost } from './publish-state.js';
+import { slackScrumPageSource, type SlackPageInput } from './slack-page.js';
 
 type ObjectValue = Record<string, unknown>;
 const obj = (v: unknown): ObjectValue => v && typeof v === 'object' && !Array.isArray(v) ? v as ObjectValue : {};
@@ -23,23 +14,22 @@ const postInput = { day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), dry_run: z.boo
 interface VaultChoice { id: string; title: string; ai: string; hosts: string[]; on_computers?: Array<{ computer: string; connected: boolean }> }
 /** 암호 관리 앱의 도구를 이 사람의 이름으로 부른다. */
 async function useVault(tool: 'vault_list' | 'browser_fill_secret', input: ObjectValue, user: LivelyUser): Promise<unknown> {
-  const { registry } = await import('./index.js');   // 등록부가 이 파일을 가져오므로 부를 때 찾는다
-  const cap = registry.get(tool);
-  if (!cap) throw new HttpError(404, '암호 관리 앱이 이 게이트웨이에 없습니다.');
+  const cap = await lively.tools.named(tool);
+  if (!cap) throw lively.error(404, '암호 관리 앱이 이 게이트웨이에 없습니다.');
   return cap.handler(input, user);
 }
 export function assertScrumSlackAccess(user: LivelyUser, write = false): void {
-  if (!user.userId || isAppPrincipal(user) || user.toolCeiling) throw new HttpError(403, '본인 계정으로만 슬랙에 올릴 수 있습니다.');
-  if (!permits(user, 'memory', { perm: 'session', level: write ? 'write' : 'read' }) || !permits(user, 'memory', { perm: 'content', level: 'read' })) throw new HttpError(403, '스크럼 읽기와 브라우저 사용 권한이 필요합니다.');
+  if (!user.userId || lively.isAppPrincipal(user) || user.toolCeiling) throw lively.error(403, '본인 계정으로만 슬랙에 올릴 수 있습니다.');
+  if (!lively.permits(user, 'memory', { perm: 'session', level: write ? 'write' : 'read' }) || !lively.permits(user, 'memory', { perm: 'content', level: 'read' })) throw lively.error(403, '스크럼 읽기와 브라우저 사용 권한이 필요합니다.');
 }
 async function active(user: LivelyUser, write = false): Promise<void> {
   assertScrumSlackAccess(user, write);
-  if (!(await agileEnabled())) throw new HttpError(404, '애자일 앱을 사용할 수 없습니다.');
-  const r = await itemsPool.query("SELECT id FROM org_member WHERE id=$1 AND state='active' AND kind='human'", [user.userId]);
-  if (!r.rows.length) throw new HttpError(403, '활성화된 본인 계정이 필요합니다.');
+  if (!(await lively.agileEnabled())) throw lively.error(404, '애자일 앱을 사용할 수 없습니다.');
+  const r = await lively.db.query("SELECT id FROM org_member WHERE id=$1 AND state='active' AND kind='human'", [user.userId]);
+  if (!r.rows.length) throw lively.error(403, '활성화된 본인 계정이 필요합니다.');
 }
 async function ids(user: LivelyUser): Promise<string[]> {
-  const r = await itemsPool.query("SELECT DISTINCT external_id FROM person_identity WHERE person_id=$1 AND system='slack' AND state='confirmed'", [user.userId]);
+  const r = await lively.db.query("SELECT DISTINCT external_id FROM person_identity WHERE person_id=$1 AND system='slack' AND state='confirmed'", [user.userId]);
   const out = r.rows.map(r => String(r.external_id)).filter(id => /^[UW][A-Z0-9]{6,}$/.test(id));
   if (!out.length) throw new ScrumPublishError('identity_missing', '본인의 Slack 계정 연결을 먼저 확인해 주세요.');
   return out;
@@ -52,15 +42,15 @@ async function vaultChoices(user: LivelyUser): Promise<VaultChoice[]> {
 }
 function computers(user: LivelyUser) {
   const out = new Map<string, { id: string; name: string; node: string | null; connected: boolean }>();
-  for (const h of browserRelay.hostsFor(relayKey(currentTenant()?.slug, user.userId))) {
+  for (const h of lively.browser.computers(user.userId)) {
     const old = out.get(h.computer);
     out.set(h.computer, { id: h.computer, name: h.name, node: h.node, connected: !!old?.connected || !h.silent });
   }
   return [...out.values()];
 }
 async function channels(user: LivelyUser) {
-  const args: unknown[] = [], visible = await sourceVisWhere(user.userId, args);
-  const r = await itemsPool.query(`SELECT external_id, fields FROM source s WHERE s.external_system='slack' AND s.kind='slack' AND ${visible} ORDER BY s.occurred_at DESC LIMIT 1000`, args);
+  const args: unknown[] = [], visible = await lively.sources.sourceVisWhere(user.userId, args);
+  const r = await lively.db.query(`SELECT external_id, fields FROM source s WHERE s.external_system='slack' AND s.kind='slack' AND ${visible} ORDER BY s.occurred_at DESC LIMIT 1000`, args);
   const out = new Map<string, { id: string; name: string }>();
   for (const row of r.rows) {
     const id = String(row.external_id).split(':')[0], name = String(obj(row.fields).container_name ?? '').replace(/^#/, '');
@@ -71,17 +61,17 @@ async function channels(user: LivelyUser) {
 async function targetFor(user: LivelyUser, channel: string, day: string, tz: string) {
   const lo = new Date(Date.parse(day + 'T00:00:00Z') - 14 * 3600e3).toISOString();
   const hi = new Date(Date.parse(day + 'T00:00:00Z') + 38 * 3600e3).toISOString();
-  const args: unknown[] = [channel + ':', lo, hi], visible = await sourceVisWhere(user.userId, args);
-  const r = await itemsPool.query(`SELECT external_id, external_url, body_md, raw, fields FROM source s WHERE s.external_system='slack' AND s.kind='slack' AND s.parent_external_id IS NULL AND starts_with(s.external_id,$1) AND s.occurred_at >= $2::timestamptz AND s.occurred_at < $3::timestamptz AND ${visible} ORDER BY s.occurred_at DESC LIMIT 200`, args);
+  const args: unknown[] = [channel + ':', lo, hi], visible = await lively.sources.sourceVisWhere(user.userId, args);
+  const r = await lively.db.query(`SELECT external_id, external_url, body_md, raw, fields FROM source s WHERE s.external_system='slack' AND s.kind='slack' AND s.parent_external_id IS NULL AND starts_with(s.external_id,$1) AND s.occurred_at >= $2::timestamptz AND s.occurred_at < $3::timestamptz AND ${visible} ORDER BY s.occurred_at DESC LIMIT 200`, args);
   return reminderTarget(r.rows as ReminderRow[], channel, day, tz);
 }
 async function currentMessage(user: LivelyUser, day: string) {
   const prev = previousBusinessDay(day);
-  const data = await call('scrum_get', { surface: 'web', member: user.userId, admin: false }, { from: prev, to: day, owner: user.userId }) as { entries: PublishEntry[] };
+  const data = await lively.record.call('scrum_get', { surface: 'web', member: user.userId, admin: false }, { from: prev, to: day, owner: user.userId }) as { entries: PublishEntry[] };
   return scrumMessage(data.entries.find(e => e.day === prev), data.entries.find(e => e.day === day));
 }
 async function sendBrowser(user: LivelyUser, config: PublishConfig, op: string, args: ObjectValue, wait = 12_000): Promise<ObjectValue> {
-  const r = await browserRelay.send(relayKey(currentTenant()?.slug, user.userId), { op, session: null, args, computer: config.computer }, wait);
+  const r = await lively.browser.send(user.userId, { op, session: null, args, computer: config.computer }, wait);
   if (r.host.computer !== config.computer) throw new Error('wrong_computer');
   return obj(r.result);
 }
@@ -112,7 +102,7 @@ async function login(user: LivelyUser, config: PublishConfig, tab: string, item:
 async function execute(user: LivelyUser, config: PublishConfig, day: string, operation: string, existingTab: string | undefined, dryRun: boolean, message: ScrumMessage): Promise<void> {
   let mayHaveSent = false;
   try {
-    const tz = await orgTimezone(), users = await ids(user), target = await targetFor(user, config.channel, day, tz);
+    const tz = await lively.org.orgTimezone(), users = await ids(user), target = await targetFor(user, config.channel, day, tz);
     const knownClients = new Set<string>();
     const result = await runSlackScrumPost({ users, target, message, operation, tab: existingTab, vault_item: config.vault_item, dry_run: dryRun }, {
       active: async () => { await active(user, true); checkPublishDay(day, new Date(), tz); },
@@ -151,14 +141,14 @@ async function execute(user: LivelyUser, config: PublishConfig, day: string, ope
     const code = error instanceof ScrumPublishError ? error.code : 'connection_failed';
     const message = error instanceof ScrumPublishError ? error.message : '선택한 기기의 응답을 확인하지 못했습니다. 앱을 켜고 다시 눌러 주세요.';
     await updateScrumSlackPost(user.userId, operation, { status: mayHaveSent ? 'unknown' : 'failed', code, message: mayHaveSent ? '게시 결과를 저장하지 못했습니다. 중복해서 보내지 않았으니 Slack에서 확인해 주세요.' : message }).catch(() => {});
-    logger.warn({ code, operation }, '스크럼 Slack 게시를 끝내지 못함');
+    lively.log.warn('스크럼 Slack 게시를 끝내지 못함', { code, operation });
   }
 }
 async function mapped<T>(fn: () => Promise<T>): Promise<T> {
-  try { return await fn(); } catch (e) { if (e instanceof ScrumPublishError) throw new HttpError(409, e.message, { body: { code: e.code } }); throw e; }
+  try { return await fn(); } catch (e) { if (e instanceof ScrumPublishError) throw lively.error(409, e.message, { code: e.code }); throw e; }
 }
 function checkedConfig(value: unknown): PublishConfig { const r = z.object(configInput).strict().safeParse(value); if (!r.success) throw new ScrumPublishError('not_configured', '슬랙 설정에서 계정과 기기를 먼저 연결해 주세요.'); return { ...r.data, vault_item: r.data.vault_item || null }; }
-const base = { scope: 'memory' as const, gate: async () => { if (!(await agileEnabled())) throw new HttpError(404, '애자일 앱을 사용할 수 없습니다.'); } };
+const base = { scope: 'memory' as const, gate: async () => { if (!(await lively.agileEnabled())) throw lively.error(404, '애자일 앱을 사용할 수 없습니다.'); } };
 const getSettings: Capability = {
   ...base, name: 'agile_slack_publish_settings', title: '내 Slack 게시 설정', description: '내 스크럼 Slack 게시 설정과 기기를 본다.', mutates: false, input: {}, expose: { mcp: false, rest: [{ method: 'GET', paths: ['/api/ui/record/scrum/slack/publish'], parse: () => ({}) }] },
   handler: async (_input: unknown, user: LivelyUser) => mapped(async () => {
@@ -180,11 +170,11 @@ const setSettings: Capability = {
 const publish: Capability = {
   ...base, name: 'agile_slack_publish', title: '내 스크럼 Slack 게시', description: '내 오늘 스크럼을 개인 계정으로 당일 리마인더의 답글에 올린다.', mutates: true, input: postInput, expose: { mcp: false, rest: [{ method: 'POST', paths: ['/api/ui/record/scrum/slack/publish'], parse: req => req.body ?? {} }] },
   handler: async (input: unknown, user: LivelyUser, _ctx?: CapabilityCtx) => mapped(async () => {
-    await active(user, true); const i = z.object(postInput).strict().parse(input), tz = await orgTimezone(); checkPublishDay(i.day, new Date(), tz);
+    await active(user, true); const i = z.object(postInput).strict().parse(input), tz = await lively.org.orgTimezone(); checkPublishDay(i.day, new Date(), tz);
     const pref = await scrumSlackPreference(user.userId); if (!pref.config) throw new ScrumPublishError('not_configured', '슬랙 설정에서 계정과 기기를 먼저 연결해 주세요.');
     pref.config = checkedConfig(pref.config); await ids(user); if (pref.config.vault_item) { const item = (await vaultChoices(user)).find(v => v.id === pref.config!.vault_item); if (!item || item.ai === 'never') throw new ScrumPublishError('login_unavailable', '암호 관리의 로그인 사용 설정을 확인해 주세요.'); }
     const message = await currentMessage(user, i.day), started = await beginScrumSlackPost(user.userId, i.day, message.hash);
-    if (started.started && started.pref.post && started.pref.config) void execute(user, started.pref.config, i.day, started.pref.post.operation, started.pref.post.tab, !!i.dry_run, message).catch(error => logger.warn({ error: error instanceof Error ? error.name : 'unknown' }, '스크럼 게시 작업 중단'));
+    if (started.started && started.pref.post && started.pref.config) void execute(user, started.pref.config, i.day, started.pref.post.operation, started.pref.post.tab, !!i.dry_run, message).catch(error => lively.log.warn('스크럼 게시 작업 중단', { error: error instanceof Error ? error.name : 'unknown' }));
     return started.pref;
   }),
 };

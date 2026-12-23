@@ -1,20 +1,19 @@
 // =====================================================================
 // 계획 도구(#5975) — 목표(goal) → 계획(여기) → 실행(project · task) 가운데 «계획» 층을 읽고 쓴다.
 //  표: plan_cycle(주기) · plan_item(계획 항목) · plan_item_project(계획 항목의 실행) · scrum_entry · scrum_line(스크럼) · retro_note(회고)
-//   — v6/schema/record.ts ⑪. 변경안 · 판정을 거치지 않는다: 매주 수십 줄이 생기고 날마다 고치는 기록이라 바로 적는다.
+//   — schema.ts. 변경안 · 판정을 거치지 않는다: 매주 수십 줄이 생기고 날마다 고치는 기록이라 바로 적는다.
 //  누가 무엇을 하나
 //   · 사람(구성원): 주기를 열고 닫는다 · 계획 항목을 적고 고친다 · 에이전트의 제안을 계획으로 받는다 · 실행을 잇고 뗀다.
 //   · 에이전트: 계획 항목을 «제안»으로 적는다(자기 것 · 남의 것) · 자기 항목을 진행 · 끝냄으로 옮긴다 · 실행을 잇는다(뗄 수 있는 것은 자기가 이은 것).
 //     제안을 계획으로 받는 것 · 주기를 열고 닫는 것은 하지 못한다 — 에이전트는 자기 약속을 스스로 확정하지 않는다(목적과 같은 규칙).
 //   · 스크럼 · 회고는 저마다 자기 것만 적는다(사람은 사람의 것, 에이전트는 에이전트의 것). 에이전트를 붙인 대화 세션에서는 그 에이전트의 것으로 적힌다.
 //  주체 표기는 이 기록의 관례다 — 구성원 id 또는 'agent:<key>'(actorOf).
-//  입력은 도구 함수 안에서 `i.이름` 으로 읽는다 — 정의(record-spec)와 구현을 대조하는 시험(C2)이 그 꼴을 본다.
+//  입력은 도구 함수 안에서 `i.이름` 으로 읽는다 — 정의(specs.ts)와 구현을 대조하는 시험(C2)이 그 꼴을 본다.
 // =====================================================================
-import { fail, missing, day, actorOf, agentByKey, canSeeRecord, type Q, type RecordCtx, type Row, type Def, type ToolMeta } from "./service.js";
-import { projectVisFor, projectVisPredicate, canSeeProjectRowVis } from "../visibility.js";
-import { orgTimezone } from "../../org/timezone.js";
+import type { Def, Q, RecordCtx, Row, ToolMeta } from "../../../../src/v6/record/service.js";
+import { actorOf, agentByKey, canSeeRecord, day, fail, lively, missing } from "./lively.js";
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-type V = any;   // 입력 · 행에서 꺼낸 값 — 꼴은 도구 정의(record-spec)와 스키마(v6/schema/record.ts)가 정한다
+type V = any;   // 입력 · 행에서 꺼낸 값 — 꼴은 specs.ts 와 schema.ts 가 정한다
 
 const R: ToolMeta = { kind: 'read', surfaces: ['mcp', 'web', 'system'] };
 const W: ToolMeta = { kind: 'write', surfaces: ['mcp', 'web'] };
@@ -57,7 +56,7 @@ const mondayOf = (d: string): string => addDays(d, -((new Date(`${d}T00:00:00Z`)
 const md = (d: string): string => `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}`;
 /** 워크스페이스 시간대의 오늘 — «오늘 스크럼» 이 서버 시간대(UTC)의 어제로 적히지 않게. */
 async function todayOf(c: RecordCtx): Promise<string> {
-  const tz = await orgTimezone();
+  const tz = await lively.org.orgTimezone();
   return new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(c.now));
 }
 
@@ -139,10 +138,10 @@ async function overlapping(q: Q, start: string, end: string, exceptId: unknown):
 async function itemViews(q: Q, c: RecordCtx, rows: Row[], faces: Faces): Promise<Row[]> {
   if (!rows.length) return [];
   const ids = rows.map((r) => Number(r.id));
-  const vis = await projectVisFor(c.member);
+  const vis = await lively.projects.projectVisFor(c.member);
   const links = await q.all(
     `SELECT l.plan_item_id, l.project_id, l.linked_by, l.linked_via, l.note, p.level, p.name, p.status_category, p.parent_id, par.name AS parent_name,
-            (${projectVisPredicate('COALESCE(pr.list_id, p.list_id)', 'COALESCE(pr.id, p.id)', vis)}) AS visible
+            (${lively.projects.projectVisPredicate('COALESCE(pr.list_id, p.list_id)', 'COALESCE(pr.id, p.id)', vis)}) AS visible
        FROM plan_item_project l
        JOIN project p ON p.id = l.project_id
        LEFT JOIN project par ON par.id = p.parent_id
@@ -285,11 +284,11 @@ export function registerPlan(def: Def): void {
     const from = i.from ?? (cy ? day(cy.period_start) : mondayOf(today));
     const to = i.to ?? (cy ? day(cy.period_end) : addDays(mondayOf(today), 6));
     if (!isDay(from) || !isDay(to) || to < from) fail('invalid', 'from · to 는 YYYY-MM-DD 이고 to 가 from 보다 앞서지 않는다');
-    const vis = await projectVisFor(c.member);
+    const vis = await lively.projects.projectVisFor(c.member);
     if (i.limit != null && !Number.isInteger(Number(i.limit))) fail('invalid', 'limit 은 정수다(1~300)');
     const limit = Math.min(Math.max(Number(i.limit ?? 100), 1), 300);
     const who = whoFilter(c, i.owner);
-    const tz = await orgTimezone();
+    const tz = await lively.org.orgTimezone();
     const rows = await q.all(
       `SELECT p.id, p.level, p.name, p.parent_id, par.name AS parent_name, p.created_by, p.assignee, p.created_at, p.status_category, to_jsonb(p)->>'name_source' AS name_source
          FROM project p
@@ -299,7 +298,7 @@ export function registerPlan(def: Def): void {
           AND (p.created_at AT TIME ZONE $3)::date BETWEEN $1::date AND $2::date
           AND NOT EXISTS (SELECT 1 FROM plan_item_project l WHERE l.project_id = p.id OR l.project_id = p.parent_id)
           AND ($4::text IS NULL OR p.created_by = $4 OR p.assignee = $4)
-          AND ${projectVisPredicate('COALESCE(pr.list_id, p.list_id)', 'COALESCE(pr.id, p.id)', vis)}
+          AND ${lively.projects.projectVisPredicate('COALESCE(pr.list_id, p.list_id)', 'COALESCE(pr.id, p.id)', vis)}
         ORDER BY p.created_at DESC, p.id DESC LIMIT ${limit + 1}`, [from, to, tz, who]);
     const faces: Faces = new Map();
     const candidates = cy ? (await q.all(`SELECT id, statement, owner, status FROM plan_item WHERE cycle_id = $1 AND status = ANY($2::text[]) ORDER BY sort, id`, [cy.id, [...ITEM_LIVE, 'done']])) : [];
@@ -543,11 +542,11 @@ export function registerPlan(def: Def): void {
     if (i.via !== undefined) m.req(i.via === 'session', 'via', 'session(계획 항목에서 연 세션이 이었다) — 그 밖에는 주지 않는다');
     m.stop('실행을 이으려면');
     const me = actorOf(c), agent = !!c.agent;
-    const vis = await projectVisFor(c.member);
+    const vis = await lively.projects.projectVisFor(c.member);
     const added: number[] = [], removed: number[] = [];
     for (const pid of add) {
       const p = await q.one(`SELECT id, trashed_at FROM project WHERE id=$1`, [pid]);
-      if (!p || p.trashed_at || !(await canSeeProjectRowVis(pid, vis))) fail('not_found', `프로젝트 · 태스크 ${pid} 없음`);
+      if (!p || p.trashed_at || !(await lively.projects.canSeeProjectRowVis(pid, vis))) fail('not_found', `프로젝트 · 태스크 ${pid} 없음`);
       if (await q.one(`SELECT 1 AS x FROM plan_item_project WHERE plan_item_id=$1 AND project_id=$2`, [it.id, pid])) continue;
       await q.ins('plan_item_project', { plan_item_id: it.id, project_id: pid, linked_by: me, linked_via: agent ? 'agent' : i.via === 'session' ? 'session' : 'human', note: i.note, created_at: c.now });
       added.push(pid);
@@ -753,7 +752,7 @@ export function registerPlan(def: Def): void {
 }
 
 // =====================================================================
-// 옮겨 온 스크럼 적기 — 옮겨 적기(plan_import)와 슬랙 맞추기(scrum_slack_sync · tools-slack-sync.ts)가 함께 쓰는 몸통.
+// 옮겨 온 스크럼 적기 — 옮겨 적기(plan_import)와 슬랙 맞추기(scrum_slack_sync · slack-sync.ts)가 함께 쓰는 몸통.
 // =====================================================================
 /** 옮겨 적을 스크럼 하루 — owner 는 푼 주체 표기, x 는 plan_import 의 scrum[] 한 칸 꼴({day, plan, extra, note_md, written_at, ref}). 값은 부르는 쪽이 미리 검사했다. */
 export interface ScrumImportJob { owner: string; x: V }
@@ -810,5 +809,5 @@ function sameImported(e: Row, note: string | null, have: Row[], want: Row[]): bo
   const of = (xs: Row[], section: string): string => xs.filter((l) => l.section === section).map(key).join('\n');
   return (e.note_md ?? null) === note && have.length === want.length && ['plan', 'extra'].every((s) => of(have, s) === of(want, s));
 }
-//  슬랙 맞추기(tools-slack-sync.ts)가 옮겨 적기와 같은 날짜 · 상한 규칙을 쓰게 내보낸다.
+//  슬랙 맞추기(slack-sync.ts)가 옮겨 적기와 같은 날짜 · 상한 규칙을 쓰게 내보낸다.
 export { isDay, todayOf, LINES_MAX, LINE_BODY_MAX, IMPORT_NOTE_MAX };

@@ -1,4 +1,4 @@
-﻿import { createHash } from 'node:crypto';
+import { createHash } from 'node:crypto';
 
 export interface PublishConfig { computer: string; vault_item: string | null; channel: string }
 export interface PublishLine { body: string; depth: number; done?: boolean }

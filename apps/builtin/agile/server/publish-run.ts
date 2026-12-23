@@ -1,5 +1,5 @@
-﻿import type { ReminderTarget, ScrumMessage } from '../v6/record/scrum-slack-publish.js';
-import type { SlackPageInput } from '../browser/slack-scrum-page.js';
+import type { ReminderTarget, ScrumMessage } from './publish-message.js';
+import type { SlackPageInput } from './slack-page.js';
 
 export interface SlackPageReply { code: string; ts?: string; user?: string; label?: string; team?: string }
 export interface SlackRunInput { users: string[]; target: ReminderTarget; message: ScrumMessage; operation: string; tab?: string; vault_item?: string | null; dry_run?: boolean }
