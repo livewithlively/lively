@@ -7,6 +7,7 @@
 //  실행: npx tsc -p tsconfig.json && node dist/capabilities/rest-enum-parity.test.js
 import assert from "node:assert/strict";
 import { registry, restMounts } from "./index.js";
+import { joinAppTools } from "../apps/builtin-tools.js";
 import { HttpError } from "../http/rest-util.js";
 import type { Capability, RestMount } from "./types.js";
 
@@ -14,6 +15,7 @@ let pass = 0;
 const t = (name: string, fn: () => void | Promise<void>): Promise<void> =>
   Promise.resolve(fn()).then(() => { pass++; }).catch((e) => { throw new Error(`[${name}] ${e instanceof Error ? e.message : String(e)}`); });
 
+await joinAppTools();   // 기본 앱의 도구까지 본다
 const MOUNTS = restMounts();
 
 // ── zod raw shape 해부 ───────────────────────────────────────────────────────

@@ -1,4 +1,4 @@
-// 암호 관리(#5918) — «이 컴퓨터를 연결할 수 있나» 판정(web/lib/vault-connect.ts)과 화면 배선.
+// 암호 관리(#5918) — «이 컴퓨터를 연결할 수 있나» 판정(apps/builtin/passwords/ui/connect.ts)과 화면 배선.
 //  원준 2026-12-06 «연결된 컴퓨터 없음 / 라이블리 데스크톱 앱에서 이 화면을 열고 [이 컴퓨터 연결하기]를 누르세요?? 이건 왜이러니» —
 //   데스크톱 앱(v0.1.433, 열쇠 다리 없음) 안에서 보는데 «데스크톱 앱에서 여세요» 라고 했다. 할 일은 «앱을 새 버전으로» 였다.
 //
@@ -14,8 +14,9 @@
 //   W2 구 앱의 [다시 시작] 버튼은 발치 띠와 같은 업데이트 다리(desktop-update)를 쓴다
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import { inspect, isDeepStrictEqual } from "node:util";
+import { loadAppModule } from "./app-ui-load.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const read = (p) => { try { return readFileSync(join(root, p), "utf8"); } catch { return ""; } };
@@ -26,8 +27,8 @@ const ok = (cond, name, got) => { if (cond) { pass++; console.log(`ok  ${name}`)
 const eq = (got, want, name) => ok(isDeepStrictEqual(got, want), name, got);
 
 let M = null, err = "";
-try { M = await import(pathToFileURL(join(root, "public/app/lib/vault-connect.js")).href); } catch (e) { err = String(e && e.message); }
-ok(!!M && typeof M.connectState === "function", "W0 판정이 잎 모듈(lib/vault-connect.ts)에 있고 빌드 산출물로 불린다", err);
+try { M = await loadAppModule("apps/builtin/passwords/ui/connect.ts"); } catch (e) { err = String(e && e.message); }
+ok(!!M && typeof M.connectState === "function", "W0 판정이 잎 모듈(connect.ts)에 있다", err);
 
 if (M) {
   const c = (bridge, inDesktop, thisDevice, active) => M.connectState({ bridge, inDesktop, thisDevice, active });
@@ -57,7 +58,7 @@ if (M) {
 }
 
 // W1 · W2 — 배선
-const PW = code(read("web/v2/passwords.ts"));
+const PW = code(read("apps/builtin/passwords/ui/app.ts"));
 const dev = (PW.match(/function deviceStatus\(st: VState\): HTMLElement \{[\s\S]*?\n\}/) || [""])[0];
 const devView = (PW.match(/function renderDevices[\s\S]*?\n\}/) || [""])[0];
 ok(/const c = connectState\(st\);/.test(dev) && /connectActionEl\(st, c\.action, true\)/.test(dev), "W1 왼쪽 아래 상태가 판정을 쓴다", dev.slice(0, 200));
@@ -65,7 +66,7 @@ ok(/const cs = connectState\(st\);/.test(devView) && /connectActionEl\(st, cs\.a
 ok(/connectStateOf\(\{ bridge: !!vaultBridge\(\), inDesktop: inDesktopApp\(\), thisDevice: !!st\.this_device, active: st\.devices\.filter\(\(d\) => !d\.revoked_at\)\.length \}\)/.test(PW)
   && /const inDesktopApp = \(\): boolean => !!\(window as unknown as \{ livelyDesktop\?: unknown \}\)\.livelyDesktop;/.test(PW), "W1 화면은 사실(다리 · 앱 안 · 이 컴퓨터 · 연결 수)만 모아 넘긴다");
 ok(!PW.includes("라이블리 데스크톱 앱에서 이 화면을 열고 [이 컴퓨터 연결하기]를 누르세요.") && !PW.includes("라이블리 데스크톱 앱을 열고 [암호 관리] ▸ [이 컴퓨터 연결하기]를 누르세요."), "W1 옛 문구의 사본이 화면에 남아 있지 않다");
-ok(/void desktopUpdateState\(\)\.then/.test(PW) && /void applyDesktopUpdate\(\);/.test(PW) && /from '\.\.\/desktop-update\.js'/.test(PW), "W2 구 앱의 [다시 시작]은 발치 띠와 같은 업데이트 다리를 쓴다");
+ok(/void desktopUpdateState\(\)\.then/.test(PW) && /void applyDesktopUpdate\(\);/.test(PW) && /import \{[^}]*applyDesktopUpdate, desktopUpdateState[^}]*\} from '@lively\/shell'/.test(PW) && /export \{ applyDesktopUpdate, desktopUpdateState \} from '\.\/desktop-update\.js'/.test(read("web/app-shell.ts")), "W2 구 앱의 [다시 시작]은 발치 띠와 같은 업데이트 다리를 쓴다");
 const DU = code(read("web/desktop-update.ts"));
 ok(/export async function desktopUpdateState\(\): Promise<UpdateState \| null> \{\s*const b = bridge\(\);\s*if \(!b\) return null;/.test(DU) && /export function applyDesktopUpdate\(\): Promise<void> \{ return apply\(\); \}/.test(DU), "W2 업데이트 다리가 없는 판(브라우저 · 아주 옛 앱)에서는 상태가 null 이다");
 

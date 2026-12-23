@@ -4,6 +4,7 @@
 //  실행: npm run build && node dist/capabilities/secret-args.test.js
 import assert from "node:assert/strict";
 import { registry } from "./index.js";
+import { joinAppTools } from "../apps/builtin-tools.js";
 import { ORIGIN_ONLY_ARG_FIELDS, SECRET_ARG_FIELDS, argsForLog } from "../org/policies/tool-log.js";
 
 /** 이름으로 보아 비밀 값을 받는 칸. */
@@ -13,6 +14,7 @@ const NOT_SECRET: Readonly<Record<string, Record<string, string>>> = {
   org_runtime_update: { allowed_db_secret_refs: "비밀의 이름(참조) 목록이다 — 값이 아니다" },
 };
 
+await joinAppTools();   // 기본 앱의 도구까지(#6759)
 let pass = 0;
 const ok = (name: string) => { pass++; console.log(`ok  ${name}`); };
 

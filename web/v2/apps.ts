@@ -102,7 +102,7 @@ export const APPS: AppDef[] = [
   { key: 'connect', title: '가져오기', desc: '쓰던 AI 계정 · 내 파일 · 슬랙 · 노션 같은 쓰던 앱을 라이블리로 가져오기', route: 'connect', tab: null, icon: 'import', kind: 'native', aka: ['외부 앱 연결', '앱 연결', '연동', '커넥터', '파일 올리기'] },
   { key: 'archive', title: '지난 세션', desc: '멈춘 세션과 목록에서 치운 세션 · 그대로 이어서 열기', route: 'archive', tab: null, icon: 'archive', kind: 'native', aka: ['아카이브', '보관함', '치운 세션'] },
   { key: 'trash', title: '휴지통', desc: '버린 세션 · 프로젝트 · 자료 · 지식을 되돌리거나 완전히 지우기', route: 'trash', tab: null, icon: 'trash', kind: 'native', aka: ['삭제한 것', '지운 것'] },
-  //  암호 관리(#5918, 원준 2026-12-04 «만들어 앱 이름은 암호 관리») — Aside Vault 처럼 AI 가 이름으로만 로그인 값을 넣게. 셸이 직접 그린다(passwords.ts).
+  //  암호 관리(#5918, 원준 2026-12-04 «만들어 앱 이름은 암호 관리») — Aside Vault 처럼 AI 가 이름으로만 로그인 값을 넣게. 화면은 앱 폴더에 있다(apps/builtin/passwords/ui).
   //   기본 앱으로 표시한다. 관리자가 스위치를 끈 워크스페이스에서는 숨긴다(needs · vault/enabled.ts).
   { key: 'passwords', title: '암호 관리', desc: '사이트 로그인(아이디 · 비밀번호 · 2단계 인증)을 저장해 두고 AI 가 값을 보지 않고 넣게', route: 'passwords', tab: null, icon: 'lock', kind: 'native', needs: 'vault', aka: ['비밀번호', '패스워드', '금고', '로그인 정보', 'vault'] },
   //  대시보드(#4554, 원준 2026-10-04). 이름을 「홈(클래식)」에서 바꿨고 기본 앱에서 뺐다 — 앱 찾기의 「워크스페이스 앱」 묶음에 선다.

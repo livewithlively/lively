@@ -7,7 +7,6 @@
     "noEmit": true,
     "sourceMap": false,
     "isolatedModules": true,
-    "verbatimModuleSyntax": true,
     "tsBuildInfoFile": "../.tsbuildinfo-apps"
   },
   "include": ["./*/*/server/**/*.ts", "./*/*/shared/**/*.ts"],
