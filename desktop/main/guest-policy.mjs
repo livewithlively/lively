@@ -27,7 +27,9 @@ export const REASON_TEXT = Object.freeze({
   sleeping: "컴퓨터가 잠자기에 들어갔습니다.",
   quit: "라이블리 앱이 종료됐습니다.",
 });
-export const reasonText = (r) => REASON_TEXT[r] ?? "";
+/** 윈도우에서 도는 가상 머신 프로그램의 이름. 보안 프로그램이 이 이름으로 인터넷 접속을 허용할지 묻는다. */
+export const SANDBOX_EXE = "LivelySandbox.exe";
+export const reasonText = (r, platform) => (REASON_TEXT[r] ?? "") + (r === "server-unreachable" && platform === "win32" ? ` 보안 프로그램이 «${SANDBOX_EXE}»의 인터넷 접속을 물었다면 허용해 주세요.` : "");
 /** 켜지 못한 까닭. 내려받기와 서버 연결은 네트워크가 돌아오면 풀리므로 앱이 스스로 다시 해 본다(RETRY_REASONS). */
 export const failureOf = (e) => (e?.at === "download" ? "download-failed" : e?.at === "disk" ? "disk-damaged" : e?.at === "server" || e?.status >= 500 || /agent-unavailable|agent-offline|no-network|fetch failed|timeout|aborted due to/i.test(String(e?.message)) ? "server-unreachable" : "start-failed");
 export const RETRY_REASONS = ["download-failed", "server-unreachable"];

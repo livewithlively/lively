@@ -422,7 +422,10 @@ test("D2 · D6 묻기는 워크스페이스 창에 붙인 네이티브 확인이
   //  N5 — 노드 상태: 이번 실행에서 읽은 적이 없으면 null(모름 → 묻지 않는다). 게이트웨이 박스면 묻지 않는다.
   assert.match(blk, /nodeRegistered: nodeKnown \? !!state\.nodeRegistered : null,/);
   assert.match(blk, /nodeSelfBox: state\.nodeSelfBox === true,/);
-  assert.match(blk, /apply: \(target\) => applySetup\(\{ tools: \[\], target, rows: firstRunRows\(\{ workRoot: tildePath\(WORK_ROOT\) \}\), still: \(\) => sameLoginTarget\(target, aiLoginTargetNow\(\)\) \}\),/);
+  assert.match(blk, /apply: \(target\) => applySetup\(\{ tools: \[\], target, rows: firstRunRows\(\{ workRoot: tildePath\(WORK_ROOT\) \}\), still: \(\) => sameLoginTarget\(target, aiLoginTargetNow\(\)\) \}\)\s/);
+  //  격리 실행의 묻지 않는 준비(#6707)는 이 자리 하나에서만, 깔기가 끝난 다음(실패해도) «작업 중» 을 놓기 전에 시작한다.
+  assert.match(blk, /\n\s+\.finally\(\(\) => guest\?\.begin\(target\.gateway\)\),\n\s+release:/, "처음 설치에서 격리 실행을 준비하지 않는다");
+  assert.equal(main.split("guest?.begin(").length - 1, 1, "묻지 않는 준비를 시작하는 자리가 둘이다");
   assert.match(blk, /if \(computerBusy === "tool-install"\) computerBusy = null;/, "끝난 뒤에도 «작업 중» 이 남는다(또는 남의 표시를 지운다)");
   //  사실은 그 자리에서 다시 잰다(파일 유무) — 30초 폴링의 옛 값으로 판단하지 않고, 입장마다 상태 전체를 다시 읽지도 않는다.
   assert.match(blk, /cliFound: !!locateCli\(existsSync\),/);

@@ -83,6 +83,15 @@ t("P ★ 먼저 묻기 — 쓸 수 있는 컴퓨터면 한 번, 미루면 30일 
   const later = (laterAt) => ask({ guest: st({ state: "needs-consent", reason: "not-enabled", enabled: false, laterAt }) });
   assert.equal(later(NOW - 1000), false, "★ 다른 워크스페이스에서 «나중에» 라고 답했는데 또 묻는다"); for (const at of [NOW - G.GUEST_PROMPT_SNOOZE_MS, null, undefined, "어제"]) assert.equal(later(at), true, String(at));
 });
+t("P2 ★ 묻지 않고 준비한 새 컴퓨터 — Windows 기능의 승인만 묻는다 · 미루면 그것도 30일 동안 묻지 않는다 · 준비하겠느냐고는 묻지 않는다", () => {
+  const off = { state: "needs-consent", reason: "platform-off", enabled: true, quiet: true }, ask = (o = {}, at = null) => G.shouldPromptPlatform({ guest: st({ ...off, ...o }), snoozedAt: at, now: NOW });
+  assert.equal(ask(), true); assert.equal(G.shouldPromptGuest({ guest: st(off), snoozedAt: null, now: NOW }), false);
+  assert.equal(ask({ quiet: false }), true, "준비하기를 누르고 승인을 거절했던 컴퓨터도 때가 되면 묻는다");
+  for (const o of [{ enabled: false }, { reason: "not-enabled" }, { state: "needs-reboot" }, { state: "preparing", reason: "download" }, { laterAt: NOW - 1000 }]) assert.equal(ask(o), false, JSON.stringify(o));
+  assert.equal(ask({}, NOW - 1000), false); assert.equal(G.shouldPromptPlatform({ guest: null, snoozedAt: null, now: NOW }), false);
+  assert.equal(st({ quiet: "yes" }).quiet, false, "옛 앱이나 이상한 값을 묻지 않은 준비로 읽는다");
+  assert.match(G.quietText(st({ bytes: 715e6 })), /약 715MB를 내려받습니다\. 그동안 계속/); assert.doesNotMatch(G.quietText(st({ bytes: 0 })), /내려받/);
+});
 t("A ★ 미리 고를 도구 — 이미 고른 것 · 연결한 계정의 것 · 맞는 계정이 없거나 모르면 전부", () => {
   const pick = (connected, wanted = []) => G.defaultTools(st({ harnesses: TOOLS.map((x) => ({ ...x, wanted: wanted.includes(x.id) })) }), connected);
   assert.deepEqual(pick(["codex", "claude"]), ["claude", "codex"]); assert.deepEqual(pick(["codex", "grok"]), ["codex"]); for (const none of [[], ["grok"], null]) assert.deepEqual(pick(none), ["claude", "codex"]); assert.deepEqual(pick(["codex"], ["claude"]), ["claude"]);
@@ -158,6 +167,11 @@ let pc: any = { tools: [] };
   const quick = { ...w, pollMs: 20 }; pc = { tools: [], busy: 'setup' }; const asking = { ...state }; state = { ...asking, state: 'off', reason: 'signed-out' };
   p = maybePromptGuest(quick); await tick(120); R.earlyOff = took().length; state = asking; await tick(120); R.earlyBusy = took().length; pc = { tools: [] }; await p; R.asksAfter = took().length;
   localStorage.clear(); state = { ...asking, state: 'off', reason: 'signed-out' }; R.givesUp = await maybePromptGuest({ ...quick, maxWaitMs: 80 }); state = { ...asking, state: 'unsupported', reason: 'mac-intel' }; R.cannot = await maybePromptGuest(quick);
+  //  라이블리를 처음 설치한 컴퓨터: 앱이 묻지 않고 준비를 시작했다. 한 번 알리고, Windows 기능의 승인이 남았으면 그것만 묻는다.
+  const quiet = { ...RAW, state: 'preparing', reason: 'download', percent: 3, enabled: true, quiet: true, bytes: 715e6 }; let opened = 0; const open = { ...quick, openComputer: () => { opened++; } };
+  reset(); answer = YES; state = quiet; R.quiet = [await maybePromptGuest(open), took().length, said()]; (document.querySelector('#toasts button') as any)?.click(); R.quietOpen = opened; document.getElementById('toasts')?.replaceChildren(); R.quietAgain = [await maybePromptGuest(open), said()];
+  reset(); state = { ...quiet, state: 'needs-consent', reason: 'platform-off' }; R.platform = [await maybePromptGuest(quick), took()]; answer = NO; reset(); slowly(900); R.platformNo = [await maybePromptGuest(quick), took(), await maybePromptGuest(quick), took()]; hold = null; answer = YES;
+  reset(); state = { ...quiet, quiet: false }; R.loud = [await maybePromptGuest(quick), took().length, said()];
   //  연결한 AI 계정
   const again = async (list: string[]) => { accounts = list; await connectedAi({ fresh: true }); };
   took(); await again(['claude', 'grok']); await mount({ state: 'needs-consent', reason: 'not-enabled', enabled: false }); R.byAccount = [q('[data-guest-pick=claude]').checked, q('[data-guest-pick=codex]').checked]; q('[data-guest-act=enable]').click(); await tick(); R.enableBy = took();
@@ -192,6 +206,10 @@ function done(v: any) { const pre = document.createElement('pre'); pre.id = 'out
   t("D9 ★ 로그인 직후의 «꺼짐» 으로 정하지 않는다 · 앱이 바쁘면 기다린다 · 끝내 모르거나 못 쓰는 컴퓨터면 묻지 않는다", () => {
     assert.deepEqual([R.earlyOff, R.earlyBusy, R.asksAfter], [0, 0, 1]); assert.deepEqual([R.givesUp, R.cannot], ["none", "none"]);
   });
+  t("D9b ★ 묻지 않고 시작한 준비 — 얼마나 받는지 한 번 알리고 진행을 볼 수 있다 · 앱의 창을 띄우지 않는다 · 사람이 시작한 준비는 알리지 않는다", () => {
+    assert.deepEqual(R.quiet.slice(0, 2), ["told", 0]); assert.match(R.quiet[2], /약 715MB를 내려받습니다/); assert.equal(R.quietOpen, 1); assert.deepEqual(R.quietAgain, ["none", ""]); assert.deepEqual(R.loud, ["none", 0, ""]);
+  });
+  t("D9c ★ Windows 기능의 승인이 남았으면 그것만 묻는다 · 미루면 다시 묻지 않는다", () => { assert.deepEqual(R.platform, ["started", [["platform"]]]); assert.deepEqual(R.platformNo, ["later", [["platform"]], "none", []]); });
   t("D10 ★ 연결한 계정의 도구만 미리 고른다(칸 · 먼저 묻기) · 계정을 읽기 전에는 준비 단추가 없다", () => {
     assert.deepEqual(R.waits, [true, false]); assert.deepEqual(R.byAccount, [true, false]);
     const once = [["enable", { harnesses: ["claude"], accounts: ["claude"] }]]; assert.deepEqual([R.enableBy, R.promptBy], [once, once]);

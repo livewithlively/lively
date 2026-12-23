@@ -1,8 +1,11 @@
 // 묶인 앱 안의 격리 실행기(#6707)를 확인한다.   node guest-verify.mjs <묶인 폴더: release | release-qa> [--signed]
 //  실행기가 들어 있나 · 앱 안의 그 파일이 정말 돌고 답하나 · 맥은 가상화 권한이 실행기에만 있나 · --signed 면 우리 서명인가(윈도우 서명은 win-signing.mjs 가 본다).
+//  윈도우는 앱에 넣은 가상 머신 프로그램(LivelySandbox.exe)이 고객이 받는 DLL 과 함께 정말 돌고, 라이선스가 함께 있나.
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, readdirSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { unpackQemu } from "./guest-qemu.mjs";
 
 const [dir, ...flags] = process.argv.slice(2), signed = flags.includes("--signed"), fail = (m) => { console.error(`::error::${m}`); process.exit(1); };
 const mac = process.platform === "darwin";
@@ -22,7 +25,23 @@ if (mac) {
     if (!/Authority=Developer ID Application/.test(info) || !/flags=.*runtime/.test(info)) fail(`실행기의 서명이 배포용이 아니다\n${info}`);
   }
 }
-const r = spawnSync(runner, ["readiness"], { encoding: "utf8", input: "", timeout: 60_000 });
-let host = null; try { host = JSON.parse(r.stdout.trim().split("\n").pop()).host; } catch { /* 아래에서 말한다 */ }
-if (host?.event !== "readiness" || !host.state) fail(`실행기가 답하지 않는다: exit ${r.status} ${r.stdout} ${r.stderr}`);
+const call = (cmd, input = "") => {
+  const r = spawnSync(runner, [cmd], { encoding: "utf8", input, timeout: 120_000 });
+  try { return JSON.parse(r.stdout.trim().split("\n").pop()).host; } catch { return fail(`실행기가 답하지 않는다(${cmd}): exit ${r.status} ${r.stdout} ${r.stderr}`); }
+};
+const host = call("readiness");
+if (host?.event !== "readiness" || !host.state) fail(`실행기의 답이 다르다: ${JSON.stringify(host)}`);
+if (!mac) {
+  const guest = dirname(runner), sandbox = resolve(guest, "LivelySandbox.exe"), papers = join(guest, "LivelySandbox-licenses");
+  if (!existsSync(sandbox)) fail(`앱에 가상 머신 프로그램이 없다: ${sandbox}`);
+  for (const f of ["NOTICE.txt", "COPYING", "COPYING.LIB", "LICENSE"]) if (!existsSync(join(papers, f))) fail(`가상 머신 프로그램의 라이선스가 빠졌다: ${f}`);
+  const dir = mkdtempSync(join(tmpdir(), "lively-qemu-"));
+  try {
+    await unpackQemu(dir);
+    const said = call("warm", `${JSON.stringify({ dir, sandbox })}\n`);
+    //  이름이 다르면 받은 원본으로 켰다는 뜻이다. 고객에게는 돌지만 보안 프로그램이 낯선 이름으로 묻는다.
+    if (!said?.ok || said.program !== "LivelySandbox.exe") fail(`앱에 넣은 가상 머신 프로그램이 돌지 않는다: ${JSON.stringify(said)}`);
+  } finally { rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 }); }
+  console.log(`✓ 가상 머신 프로그램: ${sandbox}`);
+}
 console.log(`✓ 격리 실행기: ${runner}\n  이 러너의 답: ${JSON.stringify(host)}`);

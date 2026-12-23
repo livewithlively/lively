@@ -381,7 +381,7 @@ const guest = GUEST_ON ? createGuestApp({
   pickFolder: async () => { const r = await dialog.showOpenDialog(appWin, { title: "AI에게 열어 줄 폴더 선택", properties: ["openDirectory"] }); return r.canceled ? null : r.filePaths[0] || null; },
   autolaunch: () => state.appAutoLaunch, setAutolaunch: async (on) => setAppAutoLaunch(on),
   changed: (s) => { sendWeb(IPC_WEB.GUEST_CHANGE, s); renderTray(); keepAwakeForGuest(); if (updateReady && !autoApplyTimer) scheduleAutoApply(); }, log: guestLog,
-  prepared: () => showBanner({ title: "격리 실행 준비가 끝났습니다", body: "이제 앱과 웹에서 이 컴퓨터에 여는 세션은 격리 실행에서 열립니다." }),
+  prepared: () => showBanner({ title: "격리 실행 준비가 끝났습니다", body: `이제 이 컴퓨터에 여는 AI 세션은 전용 공간에서 실행되고, 직접 연결한 폴더만 볼 수 있습니다.${state.appAutoLaunch ? " 컴퓨터를 켤 때 라이블리 앱도 함께 켜집니다." : ""}` }),
   restart: () => showBanner({ title: "컴퓨터를 다시 시작해 주세요", body: "다시 시작하고 로그인하면 이 컴퓨터의 준비를 이어갑니다. 그동안 중앙 컴퓨터에서 일할 수 있습니다." }),
 }) : null;
 //  도는 작업이 있으면 이 컴퓨터가 저절로 잠들지 않게 한다. 배터리로 쓰는 중이면 컴퓨터의 절전 설정을 따른다(직접 도는 노드의 기본값과 같다).
@@ -2829,7 +2829,9 @@ const autoTool = createAutoTool({
   askless: (target) => asklessFor({ accountByApp, appLoginGateway, target }),
   confirm: () => dialog.showMessageBox(appWin, autoToolConfirmSpec({ canCancel: true })).then((r) => r.response, () => null),
   declined: () => markSetupLater(),
-  apply: (target) => applySetup({ tools: [], target, rows: firstRunRows({ workRoot: tildePath(WORK_ROOT) }), still: () => sameLoginTarget(target, aiLoginTargetNow()) }),
+  apply: (target) => applySetup({ tools: [], target, rows: firstRunRows({ workRoot: tildePath(WORK_ROOT) }), still: () => sameLoginTarget(target, aiLoginTargetNow()) })
+    //  새 컴퓨터면 격리 실행도 이어서 뒤에서 준비한다(#6707, 상민 2026-12-23 — 따로 묻지 않는다). 위 설정이 실패했어도 한다. 서로 기대지 않는다. «작업 중» 을 놓기 전에 시작해야 화면이 준비하겠느냐고 묻지 않는다.
+    .finally(() => guest?.begin(target.gateway)),
   release: async () => {
     if (computerBusy === "tool-install") computerBusy = null;
     await refreshState({ deep: true }).catch(() => { /* 다음 폴링이 되읽는다 */ });

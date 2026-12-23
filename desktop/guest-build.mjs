@@ -2,9 +2,11 @@
 //   node guest-build.mjs [mac|win]      → desktop/guest-bin/<mac|win>/
 //  맥은 스위프트, 윈도우는 고 소스가 이 레포에 있다. 만든 파일은 앱과 함께 서명된다(맥은 sign-mac.cjs, 윈도우는 electron-builder 가 extraResources 를 옮기며 서명한다).
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { ORIGINAL_EXE, sha256, unpackQemu } from "./guest-qemu.mjs";
 
 const here = fileURLToPath(new URL(".", import.meta.url)), which = process.argv[2] ?? (process.platform === "win32" ? "win" : "mac");
 const out = join(here, "guest-bin", which), run = (cmd, args, o = {}) => execFileSync(cmd, args, { stdio: "inherit", ...o });
@@ -16,16 +18,41 @@ if (which === "mac") {
   for (const f of parts) rmSync(f);
 } else {
   const cwd = join(here, "guest-win"), env = { ...process.env, GOOS: "windows", GOARCH: "amd64", CGO_ENABLED: "0", GOFLAGS: "-mod=readonly" };
-  const exe = join(out, "lively-guest-win.exe");
-  run("go", ["build", "-trimpath", "-ldflags", "-s -w", "-o", exe, "."], { cwd, env });
-  //  윈도우의 관리자 승인 창은 여기 적은 이름을 보인다. 없으면 파일 이름이 나와 무엇을 승인하는지 알 수 없다.
   run(process.execPath, ["tools-gen-icon.mjs"], { cwd: here });   // 아이콘은 레포에 두지 않고 만든다(npm run icon)
   const { Data, NtExecutable, NtExecutableResource, Resource } = await import("resedit"), lang = 1042, codepage = 1200;
-  const pe = NtExecutable.from(readFileSync(exe)), res = NtExecutableResource.from(pe), info = Resource.VersionInfo.createEmpty();
   const version = JSON.parse(readFileSync(join(here, "package.json"), "utf8")).version;
-  info.setFileVersion(version); info.setProductVersion(version);
-  info.setStringValues({ lang, codepage }, { FileDescription: "라이블리", ProductName: "라이블리", CompanyName: "라이블리", OriginalFilename: "lively-guest-win.exe", FileVersion: version, ProductVersion: version });
-  info.outputToResourceEntries(res.entries);
-  Resource.IconGroupEntry.replaceIconsForResource(res.entries, 1, lang, Data.IconFile.from(readFileSync(join(here, "build", "installer-helper.ico"))).icons.map((i) => i.data));
-  res.outputResource(pe); writeFileSync(exe, Buffer.from(pe.generate()));
+  const icons = Data.IconFile.from(readFileSync(join(here, "build", "installer-helper.ico"))).icons.map((i) => i.data);
+  /** 파일 끝의 COFF 기호표를 뗀다. 디버거만 읽는 표이고, 이것이 있으면 아래 도구가 파일을 열지 못한다. */
+  const bare = (body) => {
+    const at = body.readUInt32LE(0x3c), table = body.readUInt32LE(at + 12); if (!body.readUInt32LE(at + 16)) return body;   // 기호가 없다
+    const cut = Buffer.from(body.subarray(0, table)); cut.writeUInt32LE(0, at + 12); cut.writeUInt32LE(0, at + 16); return cut;
+  };
+  /** 실행 파일에 이름과 아이콘을 넣는다. 윈도우의 관리자 승인 창과 작업 관리자, 보안 프로그램이 이것을 보인다. 없으면 파일 이름만 나와 무엇인지 알 수 없다. */
+  const brand = (body, name, strings) => {
+    const pe = NtExecutable.from(bare(body)), res = NtExecutableResource.from(pe), info = Resource.VersionInfo.createEmpty(), ICON = 3, ICON_GROUP = 14, VERSION = 16;
+    res.entries = res.entries.filter((e) => ![ICON, ICON_GROUP, VERSION].includes(e.type));   // 만든 곳의 아이콘과 판 정보가 남으면 그쪽이 먼저 보인다
+    info.setFileVersion(version); info.setProductVersion(version);
+    info.setStringValues({ lang, codepage }, { ProductName: "라이블리", CompanyName: "라이블리", OriginalFilename: name, FileVersion: version, ProductVersion: version, ...strings });
+    info.outputToResourceEntries(res.entries);
+    Resource.IconGroupEntry.replaceIconsForResource(res.entries, 1, lang, icons);
+    res.outputResource(pe); writeFileSync(join(out, name), Buffer.from(pe.generate()));
+  };
+
+  //  가상 머신 프로그램(QEMU)은 이미지와 함께 받지만 그 파일에는 라이블리의 이름도 서명도 없다. 국내 PC에 흔한 은행 보안 프로그램이 처음 보는 프로그램으로 여겨 인터넷 접속을
+  //  허용할지 묻고(안랩 세이프 트랜잭션, 2026-12-23), 차단하면 준비가 끝나지 않는다. 같은 파일에 이름과 아이콘만 더해 앱에 넣는다. 서명은 electron-builder 가 앱과 함께 한다.
+  //  DLL 은 이미지에 있는 것을 쓴다. 그래서 어느 파일로 만들었는지를 실행기에 적어 두고, 받은 이미지의 원본과 같을 때만 쓴다(guest-win/sandbox.go).
+  const tmp = mkdtempSync(join(tmpdir(), "lively-qemu-"));
+  let from;
+  try {
+    const { notices } = await unpackQemu(tmp), original = readFileSync(join(tmp, ORIGINAL_EXE)); from = sha256(original);
+    brand(original, "LivelySandbox.exe", { FileDescription: "라이블리 격리 실행", LegalCopyright: "QEMU: Copyright (c) Fabrice Bellard and the QEMU Project developers. GPL-2.0" });
+    const papers = join(out, "LivelySandbox-licenses"); mkdirSync(papers);
+    for (const f of ["COPYING", "COPYING.LIB", "LICENSE"]) copyFileSync(join(tmp, "licenses", "qemu", f), join(papers, f));
+    writeFileSync(join(papers, "NOTICE.txt"), `LivelySandbox.exe 는 MSYS2 가 만든 QEMU(qemu-system-x86_64.exe)에 파일 이름, 아이콘, 판 정보, 전자 서명을 더하고 디버그용 기호표를 뺀 것이다. 프로그램의 코드는 바꾸지 않았다.\nQEMU 는 GNU GPL 2판을 따른다. 전문은 이 폴더에 있다. 원본 파일의 SHA-256: ${from}\n원본과 소스 코드를 받는 곳: ${notices}\n\nLivelySandbox.exe is QEMU (qemu-system-x86_64.exe) as built by MSYS2. The file name, icon, version information and digital signature were added and the debug symbol table was removed. The program code is unchanged.\nQEMU is licensed under the GNU GPL version 2; see the files in this folder. Original file and corresponding source: ${notices}\n`);
+  } finally { rmSync(tmp, { recursive: true, force: true }); }
+
+  const exe = join(out, "lively-guest-win.exe");
+  run("go", ["test", "./..."], { cwd, env: { ...env, GOOS: "", GOARCH: "" } });
+  run("go", ["build", "-trimpath", "-ldflags", `-s -w -X main.sandboxFrom=${from}`, "-o", exe, "."], { cwd, env });
+  brand(readFileSync(exe), "lively-guest-win.exe", { FileDescription: "라이블리" });
 }
