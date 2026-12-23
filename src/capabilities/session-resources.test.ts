@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { assertRequest, centralLimits, chosenSeat, creditRate, heldByOthers, rememberHeld, resourceSeat, withCredit, withNextStep, type ResourceHandoff, type SeatDeps } from "./session-resources.js";
+import { assertRequest, centralLimits, chosenSeat, creditRate, heldByOthers, rememberHeld, resourceSeat, sessionResourceCapabilities, withCredit, withNextStep, type ResourceHandoff, type SeatDeps } from "./session-resources.js";
 import type { LivelyUser } from "../context.js";
+import { capAllowed } from "./cap-permission.js";
 
 const prefix = "a".repeat(12), job = "job-1-12341234", box = "box-me-00112233";
 const user: LivelyUser = { userId: "me", email: "me@example.invalid", scopes: ["memory"], projects: ["*"] };
@@ -46,8 +47,29 @@ test("작업의 토큰은 그 작업 하나로만 연결한다", async () => {
   await assert.rejects(resourceSeat({ ...token, appId: "notes" }, ctx, deps()));
   await assert.rejects(resourceSeat({ ...user, run: { ws: "org", run: "r47" } }, ctx, mine), /자신이/);
   await assert.rejects(resourceSeat({ ...token, run: { ws: "org", run: "r47", grant: "g1" } }, ctx, mine));
-  await assert.rejects(resourceSeat({ ...token, appServer: true }, ctx, mine));
+  // API 키나 공용 계정으로 도는 앱의 작업은 앱 서버와 같은 급의 토큰을 받는다. 그 토큰도 작업 하나에만 발급된다.
+  const byKey = { ...token, appId: "notes", appServer: true };
+  assert.deepEqual(await resourceSeat(byKey, ctx, mine), { session: job, node: "mac", run: null });
+  await assert.rejects(resourceSeat(byKey, { ...ctx, source: "mcp" }, deps({ session: async () => ({ owner: "me", app_id: "notes" }) })), /자신이/, "앱 서버에는 자기 실행이 없다");
   await assert.rejects(resourceSeat(token, ctx, deps({ job: async () => ({ session: box, node: null, live: true }) })), /자신이/, "작업 번호가 아닌 세션을 가리키면 받지 않는다");
+});
+
+test("앱으로 연 세션의 AI는 그 앱의 세션만 다룬다", async () => {
+  // 앱 토큰은 사람과 앱에 묶이고 세션에는 묶이지 않는다. 머리글이 가리킨 세션이 그 앱의 것인지 장부로 가린다.
+  const app = { ...user, tokenHashPrefix: prefix, appId: "notes" }, ai = { ...ctx, source: "mcp" };
+  const row = (o: object) => deps({ session: async () => ({ owner: "me", kind: "app", app_id: "notes", ...o }) });
+  assert.deepEqual(await resourceSeat(app, ai, row({ node_id: "win" })), { session: box, node: "win", run: null });
+  for (const o of [{ app_id: "crm" }, { app_id: null }, { owner: "other" }, { exited_at: "yesterday" }]) await assert.rejects(resourceSeat(app, ai, row(o)), /자신이/, JSON.stringify(o));
+  await assert.rejects(resourceSeat(app, ai, deps({ session: async () => null, managed: async () => "me" })), /자신이/, "상시 세션은 앱의 것이 아니다");
+  // 앱의 화면이 다리로 부른 것은 세션 안의 AI가 아니다.
+  for (const source of ["app-ui", "web", undefined]) await assert.rejects(resourceSeat(app, { ...ctx, source }, row({})), /자신이/, String(source));
+});
+
+test("자기 실행의 상한은 지식·프로젝트 권한과 상관없다", () => {
+  const cap = sessionResourceCapabilities.find((c) => c.name === "session_resources")!;
+  // 맥락 권한이 없는 앱과 구성원의 실행도 쓴다. 누구의 실행인지는 resourceSeat이 가린다.
+  for (const u of [{ ...user, scopes: [] }, { ...user, scopes: ["items"] as LivelyUser["scopes"] }]) assert.equal(capAllowed(u, cap), true);
+  assert.equal(capAllowed({ ...user, scopes: [] }, sessionResourceCapabilities.find((c) => c.name === "session_resources_of")!), false, "화면에서 남이 고르는 길은 그대로다");
 });
 
 test("요청의 짝이 맞지 않으면 실행기에 보내지 않는다", () => {

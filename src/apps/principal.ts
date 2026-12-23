@@ -100,17 +100,25 @@ export const APP_TOOL_EXEMPT: ReadonlySet<string> = new Set([
 ]);
 
 /**
+ * 앱의 실행이 동의 목록과 상관없이 갖는 도구 — 지금 도는 이 실행의 CPU와 메모리만 보고 바꾼다(#6705). 등록 에이전트의 ALWAYS_TOOLS(v6/record/access-spec)와 같은 까닭이다:
+ *  동의가 좁히는 것은 앱이 쓰는 자료와 바깥 도구인데, 이것은 자료를 읽거나 적지 않고 다른 실행에 닿지 않는다. 누구의 실행인지는 도구가 토큰과 장부로 가린다(capabilities/session-resources resourceSeat).
+ *  EXEMPT 와 달리 도구 목록에 보인다. 앱이 작업에 준 목록(ai.tools)에 없으면 여전히 쓰지 못한다.
+ */
+export const APP_OWN_RUN_TOOLS: ReadonlySet<string> = new Set(["session_resources"]);
+
+/**
  * 앱 도구 판정(순수) — appId·grant.tools·도구이름만으로 결정.
  *  - appId 없음(일반 세션) → 항상 허용
  *  - EXEMPT 인프라 능력 → grant 무관 허용(세션 배관 — 위 APP_TOOL_EXEMPT 주석)
  *  - appId 있는데 grant.tools 가 null(grant 사라짐) → 전부 차단(fail-closed)
+ *  - 자기 실행의 사양(위 APP_OWN_RUN_TOOLS) → 동의가 살아 있으면 허용
  *  - 그 외 → toolAllowed(글롭 매칭)
  */
 export function decideAppTool(appId: string | undefined, tools: string[] | null, toolName: string, exempt = true): boolean {
   if (!appId) return true;
   if (exempt && APP_TOOL_EXEMPT.has(toolName)) return true; // 읽기/보고/인프라 배관 — grant 무관(콘텐츠 쓰기는 여기 없음)
   if (tools === null) return false;
-  return toolAllowed(tools, toolName);
+  return APP_OWN_RUN_TOOLS.has(toolName) || toolAllowed(tools, toolName);
 }
 
 /** 이 유저가 이 도구를 호출할 수 있나 — 도구 상한(toolCeiling)이 있으면 그 안의 이름만, 그다음 앱 세션(user.appId 있음)은 그 앱 동의로 좁힌다.
