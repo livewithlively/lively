@@ -62,6 +62,8 @@ import { wikiScopeOf } from '../lib/wiki-list.js';
 import { EMPTY_BOOK, closeSlot, closeTabGuests, openGuest, shownSlot, type GuestBook } from '../lib/aside-guests.js';   // #4233 손님 화면 장부(미리보기 = 연 탭 · 고정 문서 = 셸에 하나)
 import { mountPanes } from './panes.js';   // 프로젝트 = 세션 화면(#1719 원준 2026-08-20) — 칸으로 나뉜 도킹 화면 하나뿐이다.
 import { refreshDocks } from './pane-dock.js';   // #4443 — 곁칸 독의 설정·고정도 사람이 고른 것(서버 정본)이다
+import { ASK_EVENT, settleAsk } from '../ask-answered.js';   // #6787 답을 고른 순간 «확인 필요» 를 끈다
+import { sessStateKey, sessLabel } from '../session-status.js';
 import { setViewers, activeNow, noteActivity, forgetHeard, SESSION_VIEW_EVENT } from './presence.js';   // #2116 — 열람 도장의 응답에 실려 오는 '지금 보고 있는 사람'
 import { createTimeline, type TimelineHandle } from '../timeline.js';
 import { loadSessionActivities } from '../timeline-sources.js';
@@ -1029,6 +1031,7 @@ export async function bootV2(): Promise<void> {
   //  창을 닫는다 — 떠남을 끝까지 보낸다(keepalive). 새로고침도 여기로 오지만, 다시 뜬 화면이 곧바로 도장을 찍는다.
   window.addEventListener('pagehide', () => { if (viewingSid) { leaveViewed(viewingSid, true); viewingSid = ''; } });
   //  #4996 — 세션 화면이 터미널 ↔ 대화로 보기를 바꿨다 → 곧바로 도장(그 값을 싣는다). 손길은 창 전체에서 센다(v2/presence.ts activeNow).
+  window.addEventListener(ASK_EVENT, (e) => { const d = (e as CustomEvent).detail || {}; onAskSaid(String(d.id || ''), d.state === 'open'); });
   window.addEventListener(SESSION_VIEW_EVENT, () => { setTimeout(() => markViewedSessionSeen(true), 0); });
   for (const t of ['keydown', 'pointerdown', 'wheel', 'touchstart']) window.addEventListener(t, noteActivity, { capture: true, passive: true });
   histStamp();     // 첫 화면도 히스토리의 한 칸이다 — 안 찍어 두면 되돌아왔을 때 '새로 감'으로 오인한다
@@ -1193,6 +1196,21 @@ let sideSoon = 0;
 function refreshSideSoon(delayMs = 250): void {
   if (sideSoon || document.hidden) return;
   sideSoon = window.setTimeout(() => { sideSoon = 0; void syncShell(); }, delayMs);
+}
+
+/**
+ * #6787 — 터미널 액자가 «묻는 창이 떴다 · 닫혔다» 를 알려 왔다(ask-answered.ts). 닫혔으면 받아 둔 행에서 «확인 필요» 를 바로 내리고
+ *  사이드바 점과 열린 화면을 다시 칠한다 — 다음 읽기(8초)를 기다리지 않는다. 어느 쪽이든 서버가 따라올 즈음 한 번 다시 읽는다.
+ *  ⚠ 바뀐 것이 없으면 읽지 않는다 — 액자는 세션을 열 때와 턴이 시작 · 끝날 때마다도 알려 온다.
+ */
+function onAskSaid(id: string, opened: boolean): void {
+  const s = id ? findSess(id) : undefined;
+  if (!s || !s.live) return;
+  const raw = settleAsk(s.raw);
+  const closed = raw !== s.raw;
+  if (closed) { s.raw = raw; s.stateKey = sessStateKey(raw); s.stateLabel = sessLabel(raw); applyShell(); }
+  //  노드가 다음 관측을 보내는 간격(3초) 뒤에 읽는다 — 더 일찍 물으면 같은 옛 값을 받는다. refreshSideSoon 의 창을 3초로 늘리지 않는다(다른 부름이 밀린다).
+  if (closed || opened) window.setTimeout(() => refreshSideSoon(), 3_000);
 }
 
 /** 세션 · 프로젝트를 바꾼 뒤(#1851) — 서버가 정답이므로 다시 읽고 사이드바 · 탭 · 열려 있는 앱 화면을 되그린다.
@@ -1407,6 +1425,7 @@ async function loadData(opts?: { projects?: boolean }): Promise<void> {
     }
     logsTruthSeen = true;
   }
+  lastLive = lastLive.map((r) => settleAsk(r));   // #6787 — 터미널 액자가 «묻는 창이 없다» 고 말한 세션의 낡은 «확인 필요» 를 내린다
   const merged = mergeSessions(lastLive, lastLogs);
   //  끝난 로그인 세션은 목록에 세우지 않는다(#4551 — lib/proj-none 머리말). 도는 것은 둔다(지금 로그인 중인 창이다).
   //  앱빌더의 시험 세션(«"이름" 앱 시험» — ③ 세션 위젯으로 보기)도 세우지 않는다 — 앱빌더 안에서만 산다(원준 2026-10-15 «다른 사이드바나 이런 곳에 노출하지는 말고»).

@@ -154,6 +154,10 @@ function userLevelHooksBlock() {
       //  ⚠ 기존 엔트리의 matcher 를 넓히지 않고 **새 엔트리**로 둔다 — matcher 를 바꾸면 구항목이 회수되지 않고 두 벌이 된다
       //   (safeMergeUserSettings 주석). 새 (정체성, matcher) 쌍은 그냥 더해진다.
       { matcher: "Agent|Task", hooks: [{ type: "command", command: hookCmd("work-flag.mjs") }] },
+      // #6787 사람에게 묻는 나머지 도구 — 윈도의 셸(PowerShell) · 질문 창 · 계획 승인 · 웹 읽기. 이 도구들이 끝나도 보고가 없어, 사람이
+      //  답한 뒤에도 «확인 필요» 보고가 남았다(원준 2026-12-23 — 윈도에서 PowerShell 을 승인한 세션). 윈도 세션은 셸만 써도 «작업 중» 이
+      //  만료되던 것(위 Bash 와 같은 이유)도 함께 풀린다. 새 엔트리로 두는 이유는 바로 위와 같다.
+      { matcher: "PowerShell|AskUserQuestion|ExitPlanMode|WebFetch", hooks: [{ type: "command", command: hookCmd("work-flag.mjs") }] },
     ],
     // #4217 — 자식이 끝나면 그 자식의 기록 fork 표시를 걷는다(payload.agent_id). 기록 없이 끝났으면 다음 Stop 에서 게이트가 1회 넛지.
     SubagentStop: [

@@ -10,7 +10,7 @@
 //  엣지 표(사양 — 태스크 #4904):
 //   H1 세션 호스트 · 열기 · 큐에 치지도 않은 실패 행 → 큐를 묻고 «전달 안 됨»·[다시 보내기]·[지우기]
 //   H2 〃 · 멈춤 → interrupt 키 요청 · «멈춤을 보냈어요.»
-//   H3 〃 · 질의 대기 → [기본 선택으로 답하기]·[거부] · [거부] → deny 키 요청
+//   H3 〃 · 질의 대기 → [기본 답 고르기]·[질문 취소하기] · [질문 취소하기] → deny 키 요청
 //   H4 〃 · 대화창에서 보내기 → 상태 줄에 «그 컴퓨터» 없음 · 보낸 뒤 큐를 다시 묻는다
 //   H5 〃 · 기록 아직 없음 → 빈 안내에 «그 컴퓨터»·«중앙 기록» 없음 · 박스 기록을 다시 묻고 중앙 기록은 폴링하지 않는다
 //   H6 〃 · 머리줄 → 노드 칩 없음 · 설정 창 «사용하는 컴퓨터 — 중앙 컴퓨터»(#5577)
@@ -117,7 +117,7 @@ async function PAGE_MAIN() {
         chip: (q(".sc-run-node") || {}).textContent || "",
         head: (q(".sc-head") || {}).textContent || "",
         aria: (q("textarea") || { getAttribute: () => "" }).getAttribute("aria-label") || "",
-        waitBtns: [...box.querySelectorAll(".sc-wait button")].map((b) => b.textContent.trim()),
+        waitBtns: [...box.querySelectorAll(".sc-ask button")].map((b) => b.textContent.trim()),
         qstates: [...box.querySelectorAll(".dt-qstate")].map((x) => x.innerText.trim()).filter(Boolean),
         qbuttons: [...box.querySelectorAll(".dt-qstate button")].map((b) => b.textContent.trim()),
         empty: (q(".sc-empty") || {}).textContent || "",
@@ -138,7 +138,7 @@ async function PAGE_MAIN() {
       //  멈춤 — 상태 줄의 «esc to interrupt»(손가락 화면의 Esc) 단추. 키보드 Esc 와 같은 doStop → onStop 을 탄다.
       stop: () => { const b = q(".tui-esc") || q(".tui-stop") || q(".dt-stop") || q(".livc-send-stop"); if (b) b.click(); return !!b; },
       send: (text) => { const ta = q("textarea"); ta.value = text; ta.dispatchEvent(new Event("input", { bubbles: true })); ta.form.requestSubmit(); },
-      clickWait: (label) => { const b = [...box.querySelectorAll(".sc-wait button")].find((x) => x.textContent.trim() === label); if (b) b.click(); return !!b; },
+      clickWait: (label) => { const b = [...box.querySelectorAll(".sc-ask button")].find((x) => x.textContent.trim() === label); if (b) b.click(); return !!b; },
       done: () => { try { h.destroy(); } catch (_) { /* 이미 */ } box.remove(); },
     };
   };
@@ -180,7 +180,7 @@ async function PAGE_MAIN() {
     const v = mount(live(sid, node, { awaiting: true, agentState: "waiting" }));
     await sleep(1500);
     const first = v.look();
-    const clicked = v.clickWait("거부");
+    const clicked = v.clickWait("질문 취소하기");
     await sleep(800);
     const after = v.look();
     v.done();
@@ -293,9 +293,9 @@ check(he.first && he.first.empty && noRemoteWords(he.first.empty), "H5 세션 �
 check(he.later && he.later.transcript >= 3 && he.later.log <= 1, "H5 세션 호스트 · 기록 아직 없음 → 박스 기록을 다시 묻고 중앙 기록은 폴링하지 않는다", he.later);
 
 const hw = R.hostWait || {};
-check(hw.first && hw.first.waitBtns.includes("기본 선택으로 답하기") && hw.first.waitBtns.includes("거부"),
-  "H3 세션 호스트 · 질의 대기 → [기본 선택으로 답하기]·[거부] 단추가 선다", hw.first);
-check(hw.clicked && hw.after && eq(hw.after.keys, ["deny"]), "H3 세션 호스트 · [거부] → deny 키 요청", hw);
+check(hw.first && hw.first.waitBtns.includes("기본 답 고르기") && hw.first.waitBtns.includes("질문 취소하기"),
+  "H3 세션 호스트 · 질의 대기 → [기본 답 고르기]·[질문 취소하기] 단추가 선다", hw.first);
+check(hw.clicked && hw.after && eq(hw.after.keys, ["deny"]), "H3 세션 호스트 · [질문 취소하기] → deny 키 요청", hw);
 
 const hu = R.hostUnreadable || {};
 check(hu.first && hu.first.transcript === 1 && hu.after && hu.after.transcript === 1 && hu.after.log === hu.first.log,
@@ -326,8 +326,8 @@ check(pe.first && /그 컴퓨터/.test(pe.first.empty), "P5 멤버 PC · 기록 
 check(pe.later && pe.later.log >= 2 && pe.later.transcript <= 1, "P5 멤버 PC · 기록 아직 없음 → 중앙 기록을 폴링한다 · 박스는 한 번만(409 node)", pe.later);
 
 const pw = R.pcWait || {};
-check(pw.first && pw.first.waitBtns.includes("기본 선택으로 답하기") && pw.first.waitBtns.includes("거부") && pw.clicked && pw.after && eq(pw.after.keys, ["deny"]),
-  "P3 멤버 PC · 질의 대기 → [기본 선택으로 답하기]·[거부] 단추가 서고 [거부] 는 deny 키 요청을 보낸다(#6707)", pw);
+check(pw.first && pw.first.waitBtns.includes("기본 답 고르기") && pw.first.waitBtns.includes("질문 취소하기") && pw.clicked && pw.after && eq(pw.after.keys, ["deny"]),
+  "P3 멤버 PC · 질의 대기 → [기본 답 고르기]·[질문 취소하기] 단추가 서고 [질문 취소하기] 는 deny 키 요청을 보낸다(#6707)", pw);
 
 check(c.opened && c.opened.outbox >= 1 && c.opened.failed && c.opened.chip === "" && c.stopped && eq(c.stopped.keys, ["interrupt"]),
   "N1 좌표 없음(중앙) · 큐를 묻고 · 멈춤은 interrupt 키 요청(회귀 가드)", { opened: c.opened, stopped: c.stopped });

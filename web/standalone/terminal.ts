@@ -22,6 +22,7 @@ import { uiPaneLink } from './ui-link.js';   // #5583 우리 화면의 자료 �
 import { pathMatches as pathMatchesPure, pathLinkTarget, isPathLink, knowledgeCandidates, knowledgeMatches } from './path-link.js';   // #5650 경로·지식 이름 판정 — 대화 화면(web/lib/path-link.ts 사본)과 한 규칙
 import type { UpJob } from './upload-queue.js';
 import { findInputBox, paletteColor } from './input-fold.js';   // #5820 폰 — Claude Code 빈 입력칸 접기(순수 판정)
+import { askRuleOf, readAsk, type AskRule } from './ask-screen.js';   // #6787 묻는 창이 떠 있나 — 세션 화면에 바로 알린다(규칙은 서버 하네스 어댑터)
 import { codexQuestion, questionShortcut, QUESTION_LEFT, QUESTION_RIGHT, type CodexQuestion } from './codex-questions.js';
 
 // xterm.js 는 CDN 클래식 스크립트로 먼저 로드된다(terminal.html) — 번들 대상이 아니라 전역으로 온다.
@@ -610,13 +611,15 @@ interface TermUiProfile {
   harness: string; label: string; appMouse: boolean; choiceNeedsEnter: boolean; pastePlaceholder: boolean; startDialog: RegExp;
   //  #5332 — 뜻은 src/terminal/harness-io/term-ui.ts 머리말. 구 서버가 안 주면 종전 동작(아래 기본값)이다.
   copyBridge: boolean; copySelectionKey?: 'ctrl-insert'; pasteBurst: boolean; permModes: boolean;
+  /** #6787 — 없으면(구 서버 · 미실측 하네스) 묻는 창을 판정하지 않는다. */
+  ask: AskRule | null;
 }
 const TERM_UI_FALLBACK: TermUiProfile = {
   //  ⚠ 이름표의 기본값은 **'AI'** 다 — 서버가 이름을 안 주면(구서버·셸 세션) «클로드» 라고 단언하지 않는다.
   //   나머지 기본값은 종전 동작(클로드 화면)이다(무회귀).
   harness: '', label: 'AI', appMouse: true, choiceNeedsEnter: false, pastePlaceholder: true,
   startDialog: /trust (this|the) folder|Do you trust|Enter to confirm|❯\s*1\.\s|\bNo, exit\b|Bypass Permissions mode|accept the risk/i,
-  copyBridge: true, pasteBurst: false, permModes: true,
+  copyBridge: true, pasteBurst: false, permModes: true, ask: null,
 };
 let TERM_UI: TermUiProfile = TERM_UI_FALLBACK;
 let termUiDone = false;
@@ -636,6 +639,7 @@ function applyTermUi(meta) {
         copySelectionKey: t.copySelectionKey === 'ctrl-insert' ? t.copySelectionKey : undefined,
         pasteBurst: !!t.pasteBurst,
         permModes: t.permModes === undefined ? true : !!t.permModes,
+        ask: askRuleOf(t.ask),
         //  정규식은 source 만 온다(플래그는 여기서 'i' 로 고정) — 서버가 만든 글자를 그대로 컴파일한다.
         //  못 읽는 글자가 오면(구·신 버전 엇갈림) 기본값을 쓴다 — 화면이 죽는 것보다 종전 동작이 낫다.
         startDialog: t.startDialog ? new RegExp(t.startDialog, 'i') : TERM_UI_FALLBACK.startDialog,
@@ -647,6 +651,7 @@ function applyTermUi(meta) {
   if (wasCodex !== (TERM_UI.harness === 'codex') && term?.options) syncAppTheme(false);
   paintTermUiDeps();
   if (TERM_UI.harness === 'codex' && questionBar) scheduleScan();
+  askTick?.();   // 규칙이 화면보다 늦게 왔다 — 이미 그려진 화면을 지금 읽는다
   while (termUiWaiters.length) { const f = termUiWaiters.shift(); try { f && f(); } catch (_) { /* noop */ } }
 }
 /** 화면 사실에 매인 화면 조각을 다시 칠한다 — 메타보다 먼저 그려진 조각(폰 글쇠 줄)이 있다.
@@ -5370,6 +5375,7 @@ function setupEmbedBridge() {
         //  판정도 여기서 한다(paneIsShell 은 이 파일의 지식이다) — 부모가 같은 목록을 다시 짓지 않게.
         paneCmd: lastPaneCmd, paneShell: lastPaneCmd ? lastPaneShell : null }, location.origin);
     } catch (_) { /* 부모가 없거나 닫혔다 */ }
+    askTick?.();   // #6787 연결 상태가 바뀌었다 — 끊겼으면 «모른다» 로 바꿔 알린다
   };
   paneCmdPost = post;   // applyPaneState 가 값이 바뀔 때 다시 부른다
   try { new MutationObserver(post).observe(statusEl, { childList: true, characterData: true, subtree: true, attributes: true, attributeFilter: ['class'] }); } catch (_) { /* 미지원 — 첫 값만 */ }
@@ -5442,6 +5448,32 @@ export function watchFirstPaint(): void {
     timer = setTimeout(send, firstPaintDelay(inkAt, Date.now()));
   };
   try { if (term.onWriteParsed) term.onWriteParsed(onParsed); } catch (_) { /* 구 xterm — 세션 화면이 상한 뒤 넘긴다 */ }
+}
+/**
+ * #6787 — 묻는 창이 떴다 · 닫혔다를 세션 화면에 **바로** 알린다(lively-term-ask).
+ *  목록의 «확인 필요» 는 몇 초 간격의 관측이라, 사람이 답을 고른 뒤에도 안내와 주황 점이 한참 남았다(원준 2026-12-23). 이 화면은 그 답을
+ *  0.1초 안에 본다. 세션 화면은 이 말로 표시를 끄기만 한다(web/ask-answered.ts).
+ *  ⚠ 연결이 끊겼으면 «모른다»(null)다 — 멈춘 화면의 «없다» 가 그 뒤에 뜬 물음을 가리면 안 된다. 다시 붙은 뒤엔 새 출력을 한 번 받아야 말한다.
+ */
+let askTick: (() => void) | null = null;
+export function watchAsk(): void {
+  if (!(EMBED && window.parent !== window)) return;
+  let said = '', saidAt = 0, heardAt = 0, fresh = false;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const tick = (): void => {
+    timer = null;
+    const live = !sessionEnded && ws?.readyState === 1;
+    if (!live) fresh = false;
+    const now = live && fresh ? readAsk(screenTail(term.rows), TERM_UI.ask) : { state: null, busy: false };
+    const key = now.state + (now.busy ? ' busy' : '');
+    //  같은 말은 그 뒤에 **새 출력을 받았을 때만**, 5초에 한 번 다시 한다 — 세션 화면은 말이 끊기면 서버 값으로 돌아간다(ASK_HOLD_MS).
+    if (key === said && !(now.state && heardAt > saidAt && Date.now() - saidAt >= 5_000)) return;
+    said = key; saidAt = Date.now();
+    try { window.parent.postMessage({ type: 'lively-term-ask', id: SESSION_ID, state: now.state, busy: now.busy }, location.origin); } catch (_) { /* 부모가 없거나 닫혔다 */ }
+  };
+  const soon = (): void => { if (!timer) timer = setTimeout(tick, 120); };
+  askTick = soon;
+  try { if (term.onWriteParsed) term.onWriteParsed(() => { fresh = true; heardAt = Date.now(); soon(); }); } catch (_) { /* 구 xterm — 목록 관측만 남는다(종전) */ }
 }
 /**
  * #4794 — 이 액자가 지금 사람 눈에 안 보이나. 세션 화면이 숨긴 채 먼저 붙여 둔 액자(36-chat.css .sc-term-warm — visibility:hidden · inert)다.
@@ -5718,6 +5750,7 @@ export async function boot() {
   // 입력 핸들러는 '한 번만' 등록(재연결마다 붙이면 키 입력이 중복 전송됨). 본체는 handleTermData(최상위) —
   //  회귀 테스트가 실제 배선 그대로 직접 호출할 수 있게 분리(#1117). userTyped(#1059)·드리프트 가드(#1302)도 본체에.
   term.onData(handleTermData);
+  watchAsk();          // #6787 — 묻는 창이 떴다 · 닫혔다를 세션 화면에 바로 알린다
   watchFirstPaint();   // #4794 — 액자 안이면 하네스가 처음 그린 순간을 세션 화면에 알린다(그때 터미널로 넘긴다)
   // 탭이 백그라운드→포그라운드로 돌아올 때: 끊겨 있으면 재연결, 연결돼 있으면 '이 탭'으로 창 크기를 다시 요구한다.
   //  서버는 window-size latest 라, 지금 보는 탭이 refresh-client 를 보내 '최근 활동'이 되면 pane 이 이 탭 크기로

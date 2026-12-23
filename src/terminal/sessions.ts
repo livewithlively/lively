@@ -451,9 +451,13 @@ async function collectSessions(me: string | null, strict = false): Promise<Sessi
   //   종전 휴리스틱(claude·antigravity 문구)으로 떨어진다. 종전엔 codex 의 훅 검토·업데이트 대화상자가 안 잡혀
   //   «답을 기다리는 세션» 이 목록에서 대기중으로 섰다.
   //  ⚠ 사람이 답할 화면이면 run 은 null 이다(phase.readScreen) — 한 행이 «확인 필요» 와 «작업 중» 을 함께 받지 않는다.
+  //  #6787 — waiting 보고가 있는 행은 «사람이 이미 답했나» 를 읽는다. 화면이 입력칸으로 돌아왔다고 확실히 말할 때만 그 보고를 버리고
+  //   (answeredIds) 실행 상태도 그 화면에서 받는다. 모르는 화면이면 아무것도 안 받는다 — 보고가 그대로 이긴다.
+  const answeredIds = new Set<string>();
   await Promise.all(needScrape.map(async ({ r, plan }) => {
     const v = await scrapePane(r.name, harnessIo(r.harness), `${r.created}:${r.harness}`);
     if (plan === "stopped") { if (v.run === "stopped") screenRuns.set(r.name, v.run); return; }
+    if (plan === "answered") { if (!v.answered) return; answeredIds.add(r.name); }
     if (v.waiting) waitingIds.add(r.name);
     if (v.run) screenRuns.set(r.name, v.run);
   }));
@@ -483,7 +487,8 @@ async function collectSessions(me: string | null, strict = false): Promise<Sessi
     //  그 위의 세 갈래(셸 하네스 · AI 종료 · 탭 없음)는 실행 단계와 다른 축이라 종전 순서 그대로다.
     //  #4502 — 화면 실행 상태가 행에 주는 것은 phase.screenRunEffects 가 정한다(turn = 작업 중 셋 · background = 표식 하나).
     const screen = screenRunEffects(screenRuns.get(r.name) ?? null, appServer);
-    const phase = resolveAgentPhase({ reported: r.reportedFresh, nowSec, spinning: r.busy, scrapedWaiting: waitingIds.has(r.name), scrapedTurn: screen.turn, scrapedStopped: screen.stopped });
+    const answered = answeredIds.has(r.name);
+    const phase = resolveAgentPhase({ reported: r.reportedFresh, nowSec, spinning: r.busy, scrapedWaiting: waitingIds.has(r.name), scrapedAnswered: answered, scrapedTurn: screen.turn, scrapedStopped: screen.stopped });
     if (screen.turn) {   // 도는 턴은 활동이다 — 마지막 작업 시각을 민다(스피너와 같은 자리 · 행을 만들기 전에 해야 lastActive 에 실린다)
       r.lastBusy = nowSec;
       markBusyNow(r.name, r.persistedLastBusy, nowSec);
@@ -515,7 +520,8 @@ async function collectSessions(me: string | null, strict = false): Promise<Sessi
       //  #3870 — 화면이 «사람이 턴을 끊었다» 고 하면 busy 보고는 끝난 턴의 것이다(Stop 훅이 안 뜬다) — 세지 않는다.
       working: appServer ? asPhase === "busy" : !!(r.busy || r.shellWorking || (r.reportedFresh?.phase === "busy" && !screen.stopped) || screen.turn),
       // 승인 대기도 마찬가지 — 화면 스크래핑이 아니라 우리가 들고 있는 승인 목록이 사실이다.
-      awaiting: appServer ? asPhase === "waiting" : !!(r.reportedFresh?.phase === "waiting" || waitingIds.has(r.name)),
+      //  #6787 — 화면이 «이미 답했다» 고 확실히 말하면 보고는 지난 질문의 것이다(phase.screenReadPlan answered).
+      awaiting: appServer ? asPhase === "waiting" : !!((r.reportedFresh?.phase === "waiting" && !answered) || waitingIds.has(r.name)),
       // #3894 — working 은 두 출처의 합집합이라 회수 상한은 그걸로 출처를 못 가른다. 그래서 둘을 따로 싣는다(회수 판정 전용).
       //  · harnessWorking — 하네스(스피너·훅 보고·app-server 턴)가 스스로 말하는 작업 중. 상한 없이 존중한다.
       //  · paneWorking — pane 포그라운드 추정(shellWorking). 이게 참이면 lastActive 는 그 추정이 매 관측 밀어 올린 값이다.
