@@ -52,3 +52,10 @@ export function teamAgentProgress(stepsDone: readonly string[], greetingPosted: 
   const ratio = Math.min(0.72, b * 0.18);
   return { ratio: has('agent') ? Math.max(ratio, 0.78) : ratio, chip: has('agent') || b >= 3 ? 2 : b >= 1 ? 1 : 0 };
 }
+
+/** 고른 도구를 이어서 연결하는 동안의 바닥과 다음 바닥 — 도구마다 몫이 같다. 끝난(건너뛴) 도구 수로만 오른다. */
+export function teamToolSpan(over: number, total: number): { floor: number; ceil: number } {
+  const n = Math.max(1, Math.floor(total));
+  const at = clamp(Math.floor(over), 0, n);
+  return { floor: clamp((at / n) * 100, 0, 99), ceil: clamp((Math.min(n, at + 1) / n) * 100, 0, 99) };
+}
