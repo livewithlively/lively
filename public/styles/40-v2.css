@@ -1248,7 +1248,7 @@ input.v2-dest-in { height: auto; border: 0; outline: 0; background: transparent;
 .cn-srow.note .v { color: var(--ink-sub); }
 .cn-srow.stack { flex-direction: column; align-items: stretch; gap: 8px; }
 .cn-srow.stack .cn-sec-form { margin-top: 0; }
-.cn-panel .cn-toggle { display: flex; align-items: center; gap: 8px; font-size: 13.5px; color: var(--ink); }
+.cn-panel .cn-toggle, .cn-act-row .cn-toggle { display: flex; align-items: center; gap: 8px; font-size: 13.5px; color: var(--ink); }
 .cn-expand { padding: 6px 18px 14px; border-top: 1px solid var(--line-row); background: var(--bg-tint); }
 .cn-expand:empty { display: none; }
 .cn-dz-btn { color: var(--coral-text); }
