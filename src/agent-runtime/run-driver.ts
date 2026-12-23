@@ -4,7 +4,7 @@ import { itemsPool, one, withTx } from "../db/client.js";
 import type { Placement } from "./executor.js";
 import { dropSegment, lockConversation } from "./store.js";
 import { banLease, confirmedAt, lastConfirmed, leaseOf, leaseSpent } from "./execution-lease.js";
-import { arrived, inGuest, jobOfAttempt, leaving, mayRun, nodeOf, runAttempt, runSeat, type RunSeat } from "./run-place.js";
+import { arrived, jobOfAttempt, leaving, mayRun, nodeOf, runAttempt, runSeat, type RunSeat } from "./run-place.js";
 import { carriedPoint, restoreTalk } from "./run-saves.js";
 import type { Runtime } from "./runtime.js";
 import type { TransferBackend } from "./transfer-control.js";
@@ -16,6 +16,8 @@ import type { Attempt, Candidate, Location, MoveRequest } from "./turn-transfer.
 export interface RunDeps {
   now():number;
   online(place:Location):boolean;
+  /** 쓰지 않아 꺼 둔 격리 실행이면 켠다. 켜지지 않으면 false다. */
+  wake(place:Location):Promise<boolean>;
   candidates(s:RunSeat,a:Attempt):Promise<Candidate[]>;
   allowed(s:RunSeat,place:Location,need:MoveRequest):Promise<boolean>;
   name(place:Location):Promise<string>;
@@ -32,16 +34,16 @@ export interface RunDeps {
 const HOLD_MS=15*60_000, PREPARE_MS=10*60_000, TICK_LOST_SEC=60;
 
 export function runDriver(d:RunDeps):TransferBackend {
-  const at=(place:Location)=>place.kind==="central" || d.online(place);
+  const at=(place:Location)=>place.kind==="central" || d.online(place), ready=async(place:Location)=>at(place) || await d.wake(place);
   return {
     now:d.now, resolve:runAttempt, mayRun, startsOnAccept:()=>true,
     async current(a) { const s=await runSeat(a.run).catch(()=>undefined); return s===undefined ? "unknown" : s?.live ? "active" : "cancelled"; },
-    async allowed(from,to,need) { const s=await runSeat(from.run); return !!s && !inGuest(s) && from.identity===to.identity && await d.allowed(s,to.place,need); },
-    async seats(a) { const s=await runSeat(a.run); return s && !inGuest(s) ? d.candidates(s,a) : []; },
+    async allowed(from,to,need) { const s=await runSeat(from.run); return !!s && from.identity===to.identity && await d.allowed(s,to.place,need); },
+    async seats(a) { const s=await runSeat(a.run); return s ? d.candidates(s,a) : []; },
     relayAvailable:async()=>false, resizeAvailable:async()=>false,
     // 작업의 메모리는 작업 대기열이 띄울 때 잡는다(agent-jobs/service dispatch). 끝내 못 잡으면 다른 자리로 돌린다.
-    reserve:async to=>at(to.place) ? {id:"run-"+to.attempt,attempt:to.attempt,place:to.place,expiresAt:d.now()+HOLD_MS} : null,
-    valid:async s=>at(s.place), release:async()=>undefined,
+    reserve:async to=>await ready(to.place) ? {id:"run-"+to.attempt,attempt:to.attempt,place:to.place,expiresAt:d.now()+HOLD_MS} : null,
+    valid:async s=>ready(s.place), release:async()=>undefined,
     // 답을 기다리는 실행은 앞 작업이 마지막 지점까지 두고 끝났다. 도는 실행은 그 작업이 끝을 알릴 때 떠난다.
     async idle(a) { const s=await runSeat(a.run); return !!s?.waiting && !s.open; },
     async pendingWork(a) { return (await runSeat(a.run))?.open===true; },

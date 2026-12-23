@@ -2,13 +2,14 @@
 import type { AgentJobDeps } from "../agent-jobs/service.js";
 import { itemsPool, one } from "../db/client.js";
 import { PACK_LOADER, packCode } from "../node/member-files.js";
-import { isSelfNode, liveNodes, nodeHarnessList, nodeOnline, nodeReady, nodeRpc, nodeSupports } from "../node/registry.js";
-import { getNode, listNodes } from "../node/store.js";
+import { isSelfNode, liveNodes, nodeOnline, nodeRpc, nodeSupports } from "../node/registry.js";
+import { guestOf, jobSeatOf } from "../node/guest.js";
+import { getNode, listNodes, type OrgNode } from "../node/store.js";
 import { runChoiceOf } from "../v6/record/run-setup.js";
-import { capsOf, computeSpent, room } from "./box-live.js";
+import { capsOf, computeSpent, nodeFit, room, wake } from "./box-live.js";
 import { currentWorkspaceId } from "./ports.js";
 import { runDriver } from "./run-driver.js";
-import { inGuest, type RunSeat } from "./run-place.js";
+import type { RunSeat } from "./run-place.js";
 import { leaveAtEnd, leaveNow, openSave, readyAt, runEffect, savePoint, savesFor, startAt, type SaveDeps } from "./run-saves.js";
 import type { TransferBackend } from "./transfer-control.js";
 import type { Candidate, Seat } from "./turn-transfer.js";
@@ -21,28 +22,29 @@ export async function centralRuns():Promise<boolean> {
 }
 /** 그 컴퓨터에서 이 실행을 돌리면 안 되는 까닭. 띄우기 직전과 같은 판정이다. */
 const refusedBy=async(s:RunSeat,node:string)=>(await import("../agent-jobs/live.js")).jobNodeRefusal(s.job,node,s.agent ?? "");
-/** 책임자가 그 에이전트의 자리로 정해 둔 컴퓨터. 에이전트가 스스로 골라도 되는 유일한 노드다. */
+/** 책임자가 그 에이전트의 자리로 정해 둔 컴퓨터. 격리 실행을 준비한 컴퓨터면 그 안이다. 에이전트가 스스로 골라도 되는 유일한 노드다. */
 export async function homeNode(agent:string|null):Promise<string|null> {
-  const r=agent ? await one(itemsPool,"SELECT run_setup FROM agent WHERE key=$1",[agent]) : null;
-  return runChoiceOf(r?.run_setup).node;
+  const r=agent ? await one(itemsPool,"SELECT run_setup,sponsor_member FROM agent WHERE key=$1",[agent]) : null, node=runChoiceOf(r?.run_setup).node;
+  return node && jobSeatOf(await listNodes(),node,r?.sponsor_member ?? null);
 }
 
 async function candidates(s:RunSeat):Promise<Candidate[]> {
   const base={workspace:currentWorkspaceId(),tools:[] as string[],harnesses:["claude"]}, movable=s.tools==="computer" && s.harness==="claude";
   const [ready,spent,here,home,all]=await Promise.all([centralRuns(),computeSpent(),capsOf({kind:"central"}),homeNode(s.agent),listNodes()]), live=new Map(liveNodes().map(n=>[n.id,n]));
   const blocked=!movable ? "harness-unsupported" : !ready ? "no-seat" : spent ? "compute" : undefined;
-  // 게스트에서는 에이전트의 작업이 돌지 않는다(node/guest-files의 NOT_IN_GUEST).
-  const nodes=await Promise.all(all.filter(n=>n.enabled && !n.session_host && !n.guest && !isSelfNode(n.id)).map(async (n):Promise<Candidate|null>=>{
+  // 고객 컴퓨터에서는 격리 실행 안에서 돌린다(#6707). 격리 실행이 아닌 컴퓨터는 책임자가 정해 두었거나 지금 도는 곳일 때만 보인다.
+  const open=(n:OrgNode)=>{ const g=guestOf(n.guest); return g ? g.state!=="unsupported" : n.id===home || n.id===s.node; };
+  const nodes=await Promise.all(all.filter(n=>n.enabled && !n.session_host && !isSelfNode(n.id) && open(n)).map(async (n):Promise<Candidate|null>=>{
     if (await refusedBy(s,n.id)) return null;
-    const online=live.get(n.id)?.online ?? false, shut=!movable ? "harness-unsupported" : !online ? "offline" : !nodeReady(n.id) ? "connecting" :
-      !nodeSupports(n.id,"exec") || !nodeSupports(n.id,"runJob") ? "update" : !(nodeHarnessList(n.id) ?? []).includes("claude") ? "harness" : undefined;
-    return {...base,...room(shut ? null : await capsOf({kind:"node",id:n.id})),place:{kind:"node",id:n.id},os:n.platform ?? "linux",online,isolated:n.id===home,...(shut ? {blocked:shut} : {})};
+    const online=live.get(n.id)?.online ?? false, {asleep,why}=nodeFit(n,online,"claude",["exec","runJob"]), shut=!movable ? "harness-unsupported" : why;
+    return {...base,...room(shut || asleep ? null : await capsOf({kind:"node",id:n.id})),place:{kind:"node",id:n.id},os:n.platform ?? "linux",online:online || asleep,isolated:n.id===home,
+      ...(asleep ? {asleep:true as const} : {}),...(shut ? {blocked:shut} : {})};
   }));
   return [{...base,...room(here),place:{kind:"central"},os:"linux",online:true,isolated:true,...(blocked ? {blocked} : {})},...nodes.filter(n=>!!n)];
 }
 
 export const runs=runDriver({
-  now:Date.now, online:p=>p.kind==="central" || nodeOnline(p.id), candidates,
+  now:Date.now, online:p=>p.kind==="central" || nodeOnline(p.id), wake, candidates,
   async allowed(s,place,need) {
     if (place.kind==="central") return true;
     const n=await getNode(place.id);
@@ -75,7 +77,7 @@ export function eitherBackend(box:TransferBackend,run:TransferBackend):TransferB
 
 // ── 저장 지점 ──
 /** 노드에서 도는 실행이고 중앙이 이을 수 있을 때만 둔다. 이을 수 없는 실행을 연결이 끊겼다고 멈추지 않는다. */
-const guarded=async(s:RunSeat)=>!!s.node && !inGuest(s) && nodeSupports(s.node,"exec") && await centralRuns() && !await computeSpent();
+const guarded=async(s:RunSeat)=>!!s.node && nodeSupports(s.node,"exec") && await centralRuns() && !await computeSpent();
 const watch=async()=>(await import("./execution-watch.js")).runs;
 const deps:SaveDeps={pack:async()=>({loader:PACK_LOADER,code:await packCode()}),guarded,
   guard:{hold:async s=>(await watch()).hold(s),begin:async s=>(await watch()).begin(s),free:async s=>(await watch()).free(s),adopt:async s=>(await watch()).adopt(s)}};
