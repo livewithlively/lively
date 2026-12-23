@@ -945,6 +945,7 @@ async function paintSlackBridges(box: HTMLElement): Promise<void> {
   }
   box.replaceChildren(...list.map((b) => {
     const st = b.status || {};
+    if (!b.app_id && (b.events || []).join() === 'link_shared') return linkCardRow(b, () => void paintSlackBridges(box));
     const now = !b.enabled ? '꺼져 있어요' : st.connected ? '슬랙에 붙어 있어요' : st.state === 'error' ? '붙지 못했어요' : st.state === 'waiting' ? '끊겨서 다시 붙는 중이에요' : '붙는 중이에요';
     const last = st.last_event_at ? ` 마지막 이벤트는 ${relTime(st.last_event_at)}에 받았어요.` : '';
     const counts = `받은 것 ${st.received ?? 0} · 넘긴 것 ${st.forwarded ?? 0} · 거른 것 ${st.filtered ?? 0}${st.failed ? ` · 넘기지 못한 것 ${st.failed}` : ''}`;
@@ -955,6 +956,29 @@ async function paintSlackBridges(box: HTMLElement): Promise<void> {
       el('span', { class: 'cn-act-note', style: 'flex:1 1 100%; opacity:.8', text: counts }),
       ...(st.last_error ? [el('span', { class: 'cn-act-note', style: 'flex:1 1 100%', text: `마지막 오류: ${st.last_error}` })] : []));
   }));
+}
+
+/** 라이블리 링크에 카드만 다는 다리 — 넘기는 곳이 없어 다른 다리와 말이 다르고, 고를 것이 «켜기 · 끄기» 하나라 여기서 바꾼다. */
+function linkCardRow(b: any, repaint: () => void): HTMLElement {
+  const st = b.status || {};
+  const now = !b.enabled ? '꺼져 있어요' : st.connected ? '카드를 달고 있어요' : st.state === 'error' ? '슬랙에 붙지 못했어요' : '슬랙에 붙는 중이에요';
+  const where = Array.isArray(b.places) && b.places.length ? `고른 채널 ${b.places.length}곳에서` : '모든 채널에서(다른 회사와 함께 쓰는 채널은 빼고)';
+  const sw = el('input', { type: 'checkbox', class: 'cn-sw', role: 'switch', 'aria-label': '링크 미리보기 카드' }) as HTMLInputElement;
+  sw.checked = !!b.enabled;
+  sw.onchange = async () => {
+    sw.disabled = true;
+    try {
+      await api('/api/ui/org/bridge', { method: 'POST', body: JSON.stringify({ id: b.id, enabled: sw.checked }) });
+      toast(sw.checked ? '링크 미리보기 카드를 켰어요' : '링크 미리보기 카드를 껐어요 — 이미 달린 카드는 남습니다');
+    } catch (e: any) { toast((e && e.message) || '바꾸지 못했습니다', true); }
+    repaint();
+  };
+  return el('div', { class: 'cn-act-row' },
+    el('label', { class: 'cn-toggle' }, sw, el('span', { text: ' 링크 미리보기 카드' })),
+    el('span', { class: 'cn-act-note', style: 'flex:1 1 100%',
+      text: `슬랙에 붙은 라이블리 링크에 제목과 첫 문단을 보여 줍니다. ${where} 전원 공개인 것만 달고, 그 채널의 슬랙 게스트와 라이블리에 가입하지 않은 사람도 카드를 봐요. 지금 ${now}.` }),
+    el('span', { class: 'cn-act-note', style: 'flex:1 1 100%; opacity:.8', text: `카드를 단 글 ${st.forwarded ?? 0} · 달지 않은 글 ${st.filtered ?? 0}` }),
+    ...(st.last_error ? [el('span', { class: 'cn-act-note', style: 'flex:1 1 100%', text: `마지막 오류: ${st.last_error}` })] : []));
 }
 
 function slackTeamCollectCard(onState: CollectState): CollectFace {
