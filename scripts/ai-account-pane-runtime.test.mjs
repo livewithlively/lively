@@ -115,6 +115,7 @@ async function PAGE_MAIN() {
   const subs = (h) => $$("li .v2ac-ml", sec(h)).map(txt);
   await step("mine", async () => { await scene(); const m = []; for (const id of [C, G, E1]) m.push(await pickMenu("a:" + id)); document.dispatchEvent(new MouseEvent("mousedown", { bubbles: true })); await sleep(50); return { ...look(), tabs: $$(".v2ac-tabs button").map(txt), sel: txt(pane().querySelector(".v2ac-tabs [aria-selected=true]")), subs: subs("내 계정"), m, pcs: $$(".v2ac-pcs button").map(txt), dev: rowsOf("내 컴퓨터의 로그인"), all: sections().map((x) => x.h) }; });
   await step("off", async () => { byText("사무실 맥미니").click(); await sleep(50); return rowsOf("내 컴퓨터"); });
+  await step("lentpc", async () => { await scene((s) => { s.devices = [{ id: "guest-1", name: "내 맥 (격리)", online: true, harnesses: ["claude", "codex"], logins: { claude: true, codex: false }, lent: ["claude"], remoteAi: true, mine: true }]; }); const rows = rowsOf("내 컴퓨터의 로그인"), sub = txt(sec("내 컴퓨터의 로그인").querySelector("li .v2ac-ml")), m = await pickMenu("guest-1:claude"); return { rows, sub, m }; });
   const none = (s) => { s.ai.mine = []; s.accounts[0].loggedIn = false; };
   await step("empty", async () => { await scene((s) => { none(s); s.devices = []; }); return { ...look(), all: sections().map((x) => x.h) }; });
   const joins = (s) => { s.central = { n: 0, done: () => { s.ai.mine = [acc("anthropic", "me")]; } }; };
@@ -199,6 +200,9 @@ for (const [i, size] of SIZES.entries()) {
     ["순서 내리기", "에이전트에 할당", "리브 할당 해제", "워크스페이스 계정으로 승격", "계정 바꾸기", "로그아웃"],
     ["순서 올리기", "순서 내리기", "에이전트에 할당", "워크스페이스 계정으로 승격", "계정 바꾸기", "로그아웃"],
     ["순서 올리기", "에이전트에 할당", "워크스페이스 계정으로 승격", "이름 바꾸기", "계정 바꾸기", "로그아웃"]]));
+  T("P2b ★ 중앙의 로그인을 빌려 쓰는 컴퓨터(격리 실행)는 내 계정으로 돈다고 말하고, 다른 계정으로 로그인하는 길만 둔다 — 로그아웃은 없다", () => {
+    eq(r.lentpc.rows, [row("Claude", null, "관리"), row("ChatGPT", null, "로그인")]); eq(r.lentpc.sub, "내 계정으로 실행합니다"); eq(r.lentpc.m, ["다른 계정으로 로그인"]);
+  });
   T("P2 꺼진 컴퓨터는 상태만", () => eq(r.off, [row("Claude", "꺼져 있음"), row("ChatGPT", "꺼져 있음")]));
   T("A3 로그인한 적이 없으면 줄마다 [로그인] · 파란 단추 하나 · 컴퓨터가 없으면 그 칸도 없다", () => { eq(r.empty.rows, [row("Claude", null, "로그인"), row("ChatGPT", null, "로그인")]); eq(r.empty.blue, 1); eq(r.empty.all, ["내 계정"]); });
   T("A4 ★ 첫 로그인 — 중앙 컴퓨터에 로그인하고, 워크스페이스 계정이 하나도 없으면 승격할지 묻는다(누르기 전에는 부르지 않는다)", () => {

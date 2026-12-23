@@ -175,12 +175,14 @@ export async function finishTransferEffect(a: Attempt, operation: number, digest
 }
 
 // ── 사람 세션 ── 하네스가 바깥에 쓰는 도구를 부르기 직전에 번호를 받고, 끝나면 끝을 적는다(kit/hooks/effect-gate.mjs).
-export type EffectAnswer = {go:true; ask?:{at:number}} | {go:false; moved:true} | {go:false; done:boolean; label:string|null; at:number};
+export type EffectAnswer = {go:true; ask?:{at:number}} | {go:false; moved:true} | {go:false; done:boolean; label:string|null; at:number}
+  | {go:false; alike:{label:string;done:boolean;at:number}[]};
 /**
  * 중앙이 이어받은 뒤 같은 동작이 다시 오면 멈춰 세운다. 끊기기 전에 이미 했거나, 했는지 알 수 없는 동작이다.
  * checked는 부른 쪽이 그 사이 다른 도구로 결과를 확인했다는 뜻이다. 그때 그 표시를 거두고 새 동작으로 받는다.
+ * 문구나 옵션이 달라졌으면 같은 일인지 여기서는 알 수 없다. 같은 도구(kind)로 시작한 것이 남아 있으면 처음 한 번만 세우고 그것을 보여 준다.
  */
-export async function beginSessionEffect(a:Attempt,e:{call:string;digest:string;label:string;checked:boolean}):Promise<EffectAnswer> {
+export async function beginSessionEffect(a:Attempt,e:{call:string;digest:string;label:string;kind?:string;checked:boolean}):Promise<EffectAnswer> {
   if (!scoped(a)) return {go:false,moved:true};
   return withTx(async c => {
     await lock(c,a);
@@ -191,10 +193,16 @@ export async function beginSessionEffect(a:Attempt,e:{call:string;digest:string;
     const ask=!!old && !e.checked && old.asked && !old.done;
     if (old && !e.checked && !ask) return {go:false,done:!!old.done,label:old.label??null,at:Math.round(Number(old.at))};
     if (old) await c.query("UPDATE org_execution_effect SET settled_at=now() WHERE id=$1",[old.id]);
+    else if (e.kind) {
+      const alike=await q(c,`UPDATE org_execution_effect SET warned_at=now() WHERE run_ref=$1 AND kind=$2 AND replay_of IS NOT NULL AND settled_at IS NULL AND warned_at IS NULL
+        AND (asked_at IS NULL OR done_at IS NOT NULL) AND started_at>now()-interval '1 day'
+        RETURNING op,COALESCE(label,'이름 없는 동작') AS label,done_at IS NOT NULL AS done,extract(epoch FROM started_at)::float8*1000 AS at`,[a.run,e.kind]);
+      if (alike.length) return {go:false,alike:alike.sort((x,y)=>Number(x.op)-Number(y.op)).slice(-5).map(r=>({label:String(r.label),done:!!r.done,at:Math.round(Number(r.at))}))};
+    }
     // 중앙에서 도는 시도는 끊기지 않는다. 되풀이만 막고 새 번호는 적지 않는다.
     if (a.place.kind==="node" && !await one(c,"SELECT 1 FROM org_execution_effect WHERE run_ref=$1 AND attempt=$2 AND call_id=$3",[a.run,a.attempt,e.call]))
-      await c.query(`INSERT INTO org_execution_effect(run_ref,op,attempt,intent_hash,call_id,label)
-        SELECT $1,COALESCE(MAX(op),0)+1,$2,$3,$4,$5 FROM org_execution_effect WHERE run_ref=$1`,[a.run,a.attempt,e.digest,e.call,e.label]);
+      await c.query(`INSERT INTO org_execution_effect(run_ref,op,attempt,intent_hash,call_id,label,kind)
+        SELECT $1,COALESCE(MAX(op),0)+1,$2,$3,$4,$5,$6 FROM org_execution_effect WHERE run_ref=$1`,[a.run,a.attempt,e.digest,e.call,e.label,e.kind || null]);
     return ask ? {go:true,ask:{at:Math.round(Number(old!.at))}} : {go:true};
   });
 }

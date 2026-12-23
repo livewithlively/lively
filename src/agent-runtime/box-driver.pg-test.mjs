@@ -617,6 +617,13 @@ const lost={
     assert.deepEqual(await op(b,"d4","하던 동작",true),{go:true}); assert.deepEqual(await op(b,"d5","하던 동작"),{go:true},"확인한 표시는 한 번으로 끝난다");
     assert.deepEqual(await replayedEffects(move),[{label:"끝낸 동작",done:true,asked:false}]);
   },
+  "이어받은 다음 같은 도구를 다른 인자로 부르면, 결과를 모르는 동작을 보여 주며 한 번만 세운다":async()=>{
+    const w=await world({at:"mac"}), a=await w.driver.resolve(w.id), op=(who,call,kind,what,checked=false)=>beginSessionEffect(who,{call,digest:sha256(what),label:what,kind,checked}); await grantLease(itemsPool,a);
+    await op(a,"c0","send","앞 턴에 보냄"); await closeTurnEffects(a); assert.equal(await w.driver.confirm(w.id),"confirmed"); await op(a,"c1","send","안녕하세요"); await endSessionEffect(a,"c1"); await op(a,"c2","send","두 번째"); await op(a,"c3","git push","git push");
+    w.phases.idle=false; w.mac.online=false; await w.lease(-60_000); assert.equal(await takeOver(await leaseOf(w.id)),"started"); assert.equal(await w.stage(),"running"); const b=await w.driver.resolve(w.id);
+    const held=await op(b,"d1","send","안녕하세요!"); assert.deepEqual([held.go,held.alike?.map(x=>[x.label,x.done])],[false,[["안녕하세요",true],["두 번째",false]]],"확정한 턴의 것은 들지 않는다"); assert.deepEqual(await op(b,"d2","send","안녕하세요!"),{go:true},"다른 일이면 다시 불러 지나간다");
+    assert.deepEqual(await op(b,"d3","curl","curl -d x"),{go:true},"다른 도구는 세우지 않는다"); assert.equal((await op(b,"d4","send","두 번째")).go,false,"똑같은 동작은 보여 준 다음에도 막는다"); assert.deepEqual((await op(b,"d5","git push","git push -u origin a")).alike?.map(x=>x.label),["git push"]);
+  },
   "끝을 모르는 동작이 있던 세션도 이어받은 다음 다시 확정하고 옮긴다":async()=>{
     const w=await world({at:"mac"}), a=await w.driver.resolve(w.id); await grantLease(itemsPool,a); assert.equal(await w.driver.confirm(w.id),"confirmed");
     assert.deepEqual(await beginSessionEffect(a,{call:"c1",digest:sha256("보냄"),label:"보냄",checked:false}),{go:true});
