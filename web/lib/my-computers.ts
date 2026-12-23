@@ -199,6 +199,7 @@ export interface UsageView {
   /** 요금 화면 주소(#6267 — 계정 서버가 준다). https 가 아니면 null */
   plansUrl: string | null;
   plansAppUrl: string | null;
+  distill: DistillUsageView | null;
 }
 /** 지금 이 워크스페이스의 플랜(#6266). 한도를 걸지도 예고하지도 않은 워크스페이스면 null — 화면은 종전대로 그린다. */
 export interface PlanMeterView { used: number; limit: number | null; over: boolean; warn: boolean; /** used 중 CPU·메모리를 늘려 더 쓴 크레딧(#6705) */ extra?: number; /** 작은 사양이라 덜 쓴 크레딧 */ saved?: number }
@@ -250,6 +251,14 @@ export function kstHourText(iso: string | null): string {
   return `${d.getUTCMonth() + 1}월 ${d.getUTCDate()}일(${'일월화수목금토'[d.getUTCDay()]}) ${d.getUTCHours()}시`;
 }
 
+/** #6128 이번 주에 라이블리 AI 증류가 쓴 크레딧. 그 칸이 없으면(쓸 수 없는 워크스페이스 · 옛 계정 서버) null. */
+export interface DistillUsageView { used: number; limit: number | null; /** false 면 세기만 하고 크레딧에서 빼지 않는다 */ priced: boolean }
+function readDistill(raw: unknown): DistillUsageView | null {
+  const d = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : null;
+  if (!d || typeof d.used !== 'number') return null;
+  return { used: num(d.used), limit: typeof d.limit === 'number' && d.limit > 0 ? d.limit : null, priced: d.priced === true };
+}
+
 /** GET /api/ui/me/usage 의 답 → 화면이 쓸 모양. available:false(셀프호스트)나 모양이 아니면 null. */
 export function readUsage(raw: unknown): UsageView | null {
   if (!raw || typeof raw !== 'object') return null;
@@ -277,7 +286,7 @@ export function readUsage(raw: unknown): UsageView | null {
       const r = w && typeof w === 'object' ? (w as Record<string, unknown>) : null;
       return r && str(r.name) ? [{ name: String(r.name), folderBytes: num(r.folder_bytes) }] : [];
     }),
-    plan: readPlan(o.plan),
+    plan: readPlan(o.plan), distill: readDistill(o.distill),
     plansUrl: /^https:\/\//.test(str(o.plans_url) ?? '') ? String(o.plans_url) : null,
     plansAppUrl: str(o.plans_app_url),
   };
