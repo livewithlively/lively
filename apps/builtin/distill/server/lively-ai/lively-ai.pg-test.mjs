@@ -177,6 +177,7 @@ await policyWorld("distill_lively", async ({ W1, W2, chk, inW, own, sql }) => {
     const keys = (o) => Object.keys(o).sort(); assert.deepEqual(keys({ ...one, slug: 0 }).filter((k) => k !== "slug"), keys(EX.request));
     for (const k of ["duty", "workspace"]) assert.deepEqual(keys(one[k]), keys(EX.request[k])); assert.deepEqual(keys(one.sources[0]), keys(EX.request.sources[0])); assert.deepEqual(keys(one.workspace.categories[0]), keys(EX.request.workspace.categories[0]));
     assert.deepEqual(one.workspace.categories, [{ key: "ops", name: "운영", covers: "배포와 장애" }]); assert.equal(one.duty.criteria, "남길 기준"); assert.match(one.workspace.today, /^\d{4}-\d\d-\d\d$/);
+    const times = await sql(W1, `SELECT id, occurred_at FROM source`); for (const x of one.sources) { assert.match(x.at, /T\d\d:\d\d:\d\d\+09:00$/, "워크스페이스의 시간대로 적는다"); assert.equal(Date.parse(x.at), Math.floor(times.find((t) => Number(t.id) === x.id).occurred_at.getTime() / 1000) * 1000); }
     assert.deepEqual([one.step, two.step, three.step, one.state, two.state, three.state], [1, 2, 3, null, "s1", "s2"]); assert.deepEqual(two.sources, one.sources, "걸음마다 같은 자료를 다시 보낸다");
     const head = one.sources.find((x) => x.id === s[0]); assert.deepEqual([head.title, head.body, head.by, head.channel, head.cut, head.file, head.locked, head.context], ["첫 글", "본문 하나", "가람", "a", false, null, false, false]);
     assert.equal(head.thread, one.sources.find((x) => x.id === s[1]).thread); assert.notEqual(head.thread, one.sources.find((x) => x.id === s[2]).thread);

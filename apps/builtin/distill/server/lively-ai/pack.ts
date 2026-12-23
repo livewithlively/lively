@@ -72,10 +72,20 @@ function fileOut(name: string, mime: string, bytes: number): SourceOut["file"] {
 }
 const STUB = /^\[BINARY\] filename=(.*?) mime=(\S+)(?: size=(\d+))? url=\S+[^\n]*/;
 
-function sourceOut(r: Row, o: { context: boolean; chars: number }): SourceOut {
+/**
+ * 그 시간대의 시각을 시간대 차이와 함께 적는다(ISO). 우리 서버는 앞부분을 그대로 모델에게 보여 준다.
+ *  세계 표준시로 보내면, 한국에서 아침 9시 전에 온 글의 날짜가 하루 앞으로 적힌다.
+ */
+export function localTime(at: Date, timeZone: string): string {
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-CA", { timeZone, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", timeZoneName: "longOffset" })
+    .formatToParts(at).map((x) => [x.type, x.value]));
+  return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}:${p.second}${p.timeZoneName.slice(3) || "+00:00"}`;
+}
+
+function sourceOut(r: Row, o: { context: boolean; chars: number; timeZone: string }): SourceOut {
   const f = r.fields ?? {}, stub = STUB.exec(r.body), body = stub ? "[BINARY]" : r.body.slice(0, o.chars);
   return {
-    id: r.id, kind: r.kind, system: r.external_system, title: r.title, at: r.at.toISOString(), by: s(f.author_name) || null, channel: s(f.container_name) || null,
+    id: r.id, kind: r.kind, system: r.external_system, title: r.title, at: localTime(r.at, o.timeZone), by: s(f.author_name) || null, channel: s(f.container_name) || null,
     thread: threadName(keyOf(r)), marks: [...(f.entry === ENTRY_GENERATED ? ["ai_made"] : []), ...(f.root === "personal" ? ["personal"] : [])], meta: metaOf(r),
     locked: r.visibility === "members", context: o.context, body, cut: !stub && r.body.length > o.chars,
     file: stub ? fileOut(stub[1], stub[2], Number(stub[3] ?? 0)) : null,
@@ -98,7 +108,7 @@ async function matesOf(rows: readonly Row[]): Promise<Mate[]> {
 }
 
 /** 이 자료들과 같은 대화의 앞글, 그리고 거기서 이미 나온 지식. */
-async function around(rows: readonly Row[], hide: ReadonlySet<string>): Promise<{ context: SourceOut[]; known: KnownOut[] }> {
+async function around(rows: readonly Row[], hide: ReadonlySet<string>, timeZone: string): Promise<{ context: SourceOut[]; known: KnownOut[] }> {
   const mates = await matesOf(rows), group = audienceGroupKey({ ...rows[0] });
   const starts = new Map<string, number>();
   for (const r of rows) starts.set(keyOf(r), Math.min(starts.get(keyOf(r)) ?? Infinity, r.at.getTime()));
@@ -110,7 +120,7 @@ async function around(rows: readonly Row[], hide: ReadonlySet<string>): Promise<
   }
   const context: SourceOut[] = [];
   for (const r of await readSources(picked.slice(0, Math.max(0, room)), CONTEXT_CHARS)) {
-    const out = sourceOut(r, { context: true, chars: CONTEXT_CHARS });
+    const out = sourceOut(r, { context: true, chars: CONTEXT_CHARS, timeZone });
     if (room < 1 || out.body.length > chars) break;
     context.push(out); room--; chars -= out.body.length;
   }
@@ -141,8 +151,8 @@ function dutyOut(d: DistillerRow | null): DutyOut {
   };
 }
 
-async function workspaceOut(policy: string): Promise<WorkspaceOut> {
-  const [timeZone, format, locks, categories] = await Promise.all([orgTimezone(), getWritingFormat(), derivedEnforced(), listCategories(undefined, { light: true })]);
+async function workspaceOut(policy: string, timeZone: string): Promise<WorkspaceOut> {
+  const [format, locks, categories] = await Promise.all([getWritingFormat(), derivedEnforced(), listCategories(undefined, { light: true })]);
   return {
     today: new Intl.DateTimeFormat("en-CA", { timeZone }).format(new Date()), policy, writing: orgWritingBlock(format), locks,
     categories: categories.filter((c) => c.state === "active").map((c) => ({ key: String(c.key), name: s(c.name) || null, covers: (s(c.should) || s(c.description)).slice(0, 1_200) || null })),
@@ -152,6 +162,6 @@ async function workspaceOut(policy: string): Promise<WorkspaceOut> {
 /** 우리 서버에 보낼 것 한 벌. rows = 이번에 다룰 자료 · hide = 시험에서 감출 지식(이 자료에서 이미 나온 것). */
 export async function pack(d: DistillerRow | null, rows: readonly Row[], hide: ReadonlySet<string> = new Set()): Promise<Omit<BatchOut, "run" | "purpose">> {
   const { buildDistillPolicySummary } = await import("../jobs/distill.js");
-  const { context, known } = await around(rows, hide);
-  return { duty: dutyOut(d), workspace: await workspaceOut(await buildDistillPolicySummary()), known, sources: [...context, ...rows.map((r) => sourceOut(r, { context: false, chars: LIMITS.sourceChars }))] };
+  const timeZone = await orgTimezone(), { context, known } = await around(rows, hide, timeZone);
+  return { duty: dutyOut(d), workspace: await workspaceOut(await buildDistillPolicySummary(), timeZone), known, sources: [...context, ...rows.map((r) => sourceOut(r, { context: false, chars: LIMITS.sourceChars, timeZone }))] };
 }
