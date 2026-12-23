@@ -55,8 +55,6 @@ export async function initLivelyDistill(): Promise<void> {
       source_id INT PRIMARY KEY REFERENCES source(id) ON DELETE CASCADE,
       fails INT NOT NULL,
       why TEXT,
-      linked BOOLEAN NOT NULL DEFAULT false,
-      distiller_id INT,
       at TIMESTAMPTZ NOT NULL DEFAULT now());
   `);
 }

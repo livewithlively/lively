@@ -11,7 +11,7 @@ export let {
 } = {} as BuiltinLively["sources"];
 export let {
   knowledgeVisWhere, hybridSearchKnowledge, listUnmappedKnowledge, moveKnowledgeCategory, assertKnowledgeAnnotatable, assertKnowledgeWritable,
-  linkManagerContradiction, dismissManagerContradiction, derivedEnforced, listCategories, knowledgeForAllWhoSee, saveFromBatch, citeFromBatch,
+  linkManagerContradiction, dismissManagerContradiction, derivedEnforced, listCategories, knowledgeForAllWhoSee, saveFromBatch, citeFromBatch, reopenSources,
 } = {} as BuiltinLively["knowledge"];
 export let { getWritingFormat, buildWritingGuideBlock, ruleLevel, isExemptKnowledge, lintWriting } = {} as BuiltinLively["writing"];
 export let { getRuntimeConfig, orgTimezone, listIngestPolicies, listLivSecondTurnCandidates, setupHoldsDistill } = {} as BuiltinLively["org"];
@@ -31,7 +31,7 @@ export function connectCore(core: BuiltinLively): void {
   } = core.sources);
   ({
     knowledgeVisWhere, hybridSearchKnowledge, listUnmappedKnowledge, moveKnowledgeCategory, assertKnowledgeAnnotatable, assertKnowledgeWritable,
-    linkManagerContradiction, dismissManagerContradiction, derivedEnforced, listCategories, knowledgeForAllWhoSee, saveFromBatch, citeFromBatch,
+    linkManagerContradiction, dismissManagerContradiction, derivedEnforced, listCategories, knowledgeForAllWhoSee, saveFromBatch, citeFromBatch, reopenSources,
   } = core.knowledge);
   ({ getWritingFormat, buildWritingGuideBlock, ruleLevel, isExemptKnowledge, lintWriting } = core.writing);
   ({ getRuntimeConfig, orgTimezone, listIngestPolicies, listLivSecondTurnCandidates, setupHoldsDistill } = core.org);

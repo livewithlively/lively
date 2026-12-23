@@ -80,9 +80,10 @@ export async function distillersPanel(detail) {
 
   let res; let catRes: any = null; let runs: RunsByMachine = new Map(); let by: ByView | null = null;
   const rerender = () => { void distillersPanel(detail); };
-  const whoAt = el('div', { hidden: true });   // 늦게 온 «누가 증류하나» 카드가 들어갈 자리
-  const showBy = (v: ByView | null) => { const card = byCard(v, rerender); if (card) whoAt.replaceWith(card); };
-  try { [res, catRes, runs, by] = await Promise.all([api('/api/ui/org/distillers'), api('/api/ui/categories?light=1').catch(() => null), fetchRecentRuns(), loadBy(800, showBy)]); }
+  const whoAt = el('div', { hidden: true });   // «누가 증류하나» 카드가 들어갈 자리. 답이 목록보다 늦게 오기도, 목록을 그리기 전에 오기도 한다
+  const showBy = (v: ByView | null) => { by = v ?? by; const card = whoAt.parentNode ? byCard(by, rerender) : null; if (card) whoAt.replaceWith(card); };
+  let first: ByView | null = null;
+  try { [res, catRes, runs, first] = await Promise.all([api('/api/ui/org/distillers'), api('/api/ui/categories?light=1').catch(() => null), fetchRecentRuns(), loadBy(800, showBy)]); }
   catch (e) { detail.replaceChildren(el('div', { class: 'card' }, el('p', { class: 'admin-hint', text: '불러오지 못했습니다 — ' + e.message }))); return; }
   const catName = categoryNames(catRes);
 
@@ -117,7 +118,7 @@ export async function distillersPanel(detail) {
   const inCharge = agentCard(res.agent, rerender);
   if (inCharge) body.append(inCharge);
   body.append(whoAt);
-  showBy(by);
+  showBy(first);
   body.append(statsStrip(coverage, on.length, distillers.length, paused));
 
   if (!distillers.length) {

@@ -15,6 +15,8 @@ export interface Scope {
   /** 업무를 맡긴 사람. 없으면 빈 글자(모두에게 열린 것만). */
   viewer: string;
   duty: DutyOut;
+  /** 배치를 연 때. */
+  began: Date;
   /** 시험에서 감출 지식 — 이 자료에서 이미 나온 것. */
   hide: ReadonlySet<string>;
   /** 이 배치에 보여 준 지식. 고치고 잇는 것은 여기 든 지식에만 된다. 보지 않은 글을 이름만 알고 고치지 못하게. */
@@ -28,18 +30,20 @@ const BODY_MAX = 200_000;
 const NAME = /^[a-z0-9가-힣]+(?:-[a-z0-9가-힣]+)*$/;
 
 /** 이 배치에 보여도 되는 지식을 읽는다. 없는 것과 볼 수 없는 것은 똑같이 빠진다. */
-export async function cards(names: readonly string[], b: Pick<Scope, "ids" | "hide">): Promise<Map<string, Card>> {
+export async function cards(names: readonly string[], b: Pick<Scope, "ids" | "hide" | "began">): Promise<Map<string, Card>> {
   const ask = names.filter((n) => !b.hide.has(n));
   if (!ask.length) return new Map();
   //  distilled = 증류가 만든 글인가. 근거 자료와 함께 태어난 지식이다. 사람이 쓴 글에 나중에 근거가 이어진 것은 아니다.
-  //   이 배치의 자료가 이은 것은 세지 않는다. 방금 쓴 사람의 글에 이 배치가 근거를 이으면 증류가 만든 글로 보이기 때문이다.
+  //   함께 태어났으면 이은 때가 만든 때와 같다. 예전 증류는 저장하고 나서 따로 이었으므로 10분까지 보되, 이 배치가 이은 것은 빼고 본다 —
+  //   사람이 방금 쓴 글에 이 배치가 근거를 이으면 증류가 만든 글로 보이기 때문이다.
   const { rows } = await itemsPool.query(
     `SELECT k.name, k.title, k.type, k.version, to_char(k.updated_at, 'YYYY-MM-DD') AS updated, COALESCE(k.body_md, '') AS body,
             (SELECT c.key FROM knowledge_category kc JOIN category c ON c.id = kc.category_id WHERE kc.name = k.name AND kc.state <> 'rejected' LIMIT 1) AS category,
             (k.lifecycle IN ('active', 'pending') AND k.provenance <> 'observed' AND COALESCE(btrim(k.external_system), '') = '') AS ours,
             EXISTS (SELECT 1 FROM knowledge_revision r WHERE r.name = k.name AND r.status = 'pending' AND r.mode = 'staged') AS reviewing,
-            EXISTS (SELECT 1 FROM knowledge_source ks WHERE ks.name = k.name AND ks.relation = 'derived_from' AND ks.created_at <= k.created_at + interval '10 minutes' AND ks.source_id <> ALL($2::int[])) AS distilled
-       FROM knowledge k WHERE k.name = ANY($1::text[]) AND k.injection <> 'always' AND k.is_folder IS NOT TRUE`, [ask, [...b.ids]]);
+            EXISTS (SELECT 1 FROM knowledge_source ks WHERE ks.name = k.name AND ks.relation = 'derived_from' 
+              AND (ks.created_at <= k.created_at OR (ks.created_at <= k.created_at + interval '10 minutes' AND ks.created_at < $2))) AS distilled
+       FROM knowledge k WHERE k.name = ANY($1::text[]) AND k.injection <> 'always' AND k.is_folder IS NOT TRUE`, [ask, b.began]);
   const all = rows as Array<Omit<Card, "can"> & { ours: boolean; distilled: boolean }>, seen = await knowledgeForAllWhoSee(all.map((r) => r.name), b.ids);
   return new Map(all.filter((r) => seen.has(r.name)).map(({ ours, distilled, ...r }) => [r.name, { ...r, version: Number(r.version), can: !ours || r.reviewing ? "none" : distilled ? "edit" : "append" }]));
 }
