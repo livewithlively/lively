@@ -318,12 +318,12 @@ export function boxDriver(d:BoxDeps) {
 
   // 띄우기 전에 자리가 거둬진 시도. 끝난 시도의 번호로는 다시 열 수 없으므로 그 이동을 접고 새 번호로 다시 한다.
   const lapsed=new Set<string>();
-  /** 마지막 확정 뒤에 사람이 멈춘 자국. 하네스를 세우지 않고 원문의 끝만 읽는다. at은 원문 안의 자리다. */
-  async function stopped(session:string):Promise<StopMark|null> {
+  /** 마지막 확정 뒤에 사람이 멈춘 자국. 하네스를 세우지 않고 원문의 끝만 읽는다. at은 원문 안의 자리다. whole이면 이미 확정한 것도 본다. */
+  async function stopped(session:string,whole=false):Promise<StopMark|null> {
     const a=await resolve(session), row=a && await d.row(session);
-    if (!a || !row || a.place.kind!=="node") return null;
+    if (!a || !row) return null;
     const seat=d.seat(a.place), at=await where(row,a), size=Number((await seat("read",{...at,part:"transcript",offset:0,len:0})).size);
-    const from=Math.max((await sessionPoint(a))?.checkpoint.seal?.bytes ?? 0,size-STOP_TAIL), parts:Buffer[]=[];
+    const from=Math.max(whole ? 0 : (await sessionPoint(a))?.checkpoint.seal?.bytes ?? 0,size-STOP_TAIL), parts:Buffer[]=[];
     await pull(seat,at,"transcript",from,size,async (_at,data)=>{ parts.push(data); });
     const mark=stoppedIn(row.harness,Buffer.concat(parts));
     return mark && {...mark,at:from+mark.at};

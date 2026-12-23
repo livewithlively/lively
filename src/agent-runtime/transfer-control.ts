@@ -283,6 +283,14 @@ export async function transferAtBoundary(source:{session:string}|{job:number}) {
 }
 
 
+/** 옮기기로 하고 턴이 끝나기를 기다리는 세션이면 지금 떠날 수 있는지 다시 본다. 아직이면 잠시 더 본다. */
+export async function lookAgain(session:string):Promise<void> {
+  const h=backend(currentWorkspaceId()), a=h && await h.resolve(session), m=a && await transferFor(a);
+  if (!h || !a || m?.stage!=="reserved" || m.from.attempt!==a.attempt) return;
+  nudges.delete(m.id);
+  await carryOn(h,m);
+}
+
 const REDIRECT_MS=60_000, WAIT_TURN_MS=12*60*60_000;
 // 재기동 후에는 이미 저장이 끝나 실행권이 넘어간 이동만 자동으로 잇는다.
 export async function recoverTransfers() {

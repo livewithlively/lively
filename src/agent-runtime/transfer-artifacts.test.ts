@@ -62,6 +62,9 @@ test("사람이 멈춘 자국은 원문에서 찾고, 그 뒤로 이어진 말�
   const stop=user("[Request interrupted by user for tool use]");
   assert.equal(look("claude",user("해 줘"),say),null); assert.deepEqual(look("claude",'"앞이 잘린 줄"}',user("앞의 일"),say,user("해 줘"),stop),[4,true,"해 줘",[]],"멈춘 턴을 연 말만 댄다"); assert.deepEqual(look("claude",stop,user("해 줘"),user("[Request interrupted by user]")),[2,true,"해 줘",[]],"마지막 것을 본다");
   assert.deepEqual(look("claude",user("해 줘"),stop,user("<command-name>/model</command-name>"),user("훅의 말",{isMeta:true}),{...say,isSidechain:true}),[1,true,"해 줘",["/model"]],"화면에서 끝나는 명령은 턴을 열지 않는다"); assert.deepEqual(look("claude",stop,user("다른 일"),say),[0,false,null,["다른 일"]]); assert.deepEqual(look("claude",stop,say),[0,false,null,[]]);
+  // 그림만 보낸 말에는 글이 없다. 그래도 턴을 연 말이다. 도구의 결과로 온 그림은 사람의 말이 아니다.
+  const picture=(inner:object)=>({type:"user",message:{content:[inner]}}); assert.deepEqual(look("claude",stop,picture({type:"image",source:{}})),[0,false,null,[]]); assert.deepEqual(look("claude",stop,picture({type:"tool_result",tool_use_id:"t",content:[{type:"image",source:{}}]})),[0,true,null,[]]);
+  const last=(...rows:object[])=>stoppedIn("claude",Buffer.from(rows.map(r=>JSON.stringify(r)+"\n").join("")))?.last; assert.equal(last(user("앞의 일"),say,user("해 줘"),stop),"해 줘"); assert.equal(last(user("해 줘"),stop,user("다른 일"),say),"다른 일"); assert.equal(last(stop),null);
   // 명령은 친 글로 되돌려 읽고, 작업 알림은 사람의 말이 아니다. 끝난 턴의 말은 멈춘 턴을 연 말이 아니다.
   const command=(args:string)=>user(`<command-message>fixit</command-message>\n<command-name>/fixit</command-name>\n<command-args>${args}</command-args>`), ended={type:"system",subtype:"turn_duration",durationMs:1};
   assert.deepEqual(look("claude",user("앞의 일"),say,ended,command("9 가"),stop,command("10")),[4,true,"/fixit 9 가",["/fixit 10"]]); assert.deepEqual(look("claude",user("앞의 일"),say,ended,user("깨움",{isMeta:true}),say,stop,user("<task-notification>\n<task-id>b1</task-id>")),[5,false,null,[]],"하네스가 스스로 연 턴이다");
