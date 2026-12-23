@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { sandboxEnv } from "../testlib/os-sandbox.mjs";
-import { after, before, outward, shellWritesOut, tracked, outStep } from "./effect-gate.mjs";
+import { after, before, outward, shellWritesOut, tracked, outSteps } from "./effect-gate.mjs";
 
 const ID = "box-me-0123abcd";
 test("바깥에 쓰는 셸 명령만 가린다. 모르는 명령은 쓴다고 본다", () => {
@@ -31,10 +31,11 @@ test("도구 이름으로 읽기와 쓰기를 가르고, 같은 동작이면 지
   assert.equal(of("Bash", { command: "git push", description: "올리기" }).digest, of("Bash", { command: "git push", description: "다시", timeout: 5 }).digest, "설명과 시간은 동작이 아니다");
   assert.equal(of("shell", { command: ["git", "push"] }).digest, of("Bash", { command: "git push" }).digest);
 });
-test("명령의 이름은 인자가 달라도 같다. 바깥에 쓰는 첫 명령을 본다", () => {
-  const kinds = { "git push": "git push", "cd a && git -C x push -u origin a": "git push", "gh pr create --title x": "gh pr", "curl -s -d a u; sleep 9": "curl", "FOO=1 ./bin/deploy.sh prod": "deploy.sh", "npm run deploy": "npm run", "echo 'open && git push": "shell", "ls -la": null };
-  for (const [c, kind] of Object.entries(kinds)) assert.equal(outStep(c), kind, c);
-  assert.equal(outward({ tool_name: "Bash", tool_input: { command: "git push" } }).kind, "git push"); assert.equal(outward({ tool_name: "mcp__slack__send_message", tool_input: { text: "a" } }).kind, "send_message");
+test("명령의 이름은 인자가 달라도 같다. 이어 쓴 명령은 바깥에 쓰는 것을 모두 본다", () => {
+  const kinds = { "git push": ["git push"], "cd a && git -C x push -u origin a && gh -R o/r pr create": ["git push", "gh pr"], "gh pr create --title x; gh pr merge 1": ["gh pr"], "curl -s -d a u; sleep 9": ["curl"], "FOO=1 ./bin/deploy.sh prod": ["deploy.sh"], "npm --prefix web run deploy": ["npm run"],
+    "kubectl -n prod apply -f a": ["kubectl apply"], "aws --profile x s3 cp a b": ["aws s3"], "echo 'open && git push": ["shell"], "ls -la": [] };
+  for (const [c, want] of Object.entries(kinds)) assert.deepEqual(outSteps(c), want, c);
+  assert.deepEqual(outward({ tool_name: "Bash", tool_input: { command: "git push" } }).kinds, ["git push"]); assert.deepEqual(outward({ tool_name: "mcp__slack__send_message", tool_input: { text: "a" } }).kinds, ["send_message"]);
 });
 test("이어받을 대상인 세션만 본다", (t) => {
   const lively = mkdtempSync(join(tmpdir(), "gate-")); t.after(() => rmSync(lively, { recursive: true, force: true }));
@@ -76,7 +77,7 @@ test("세운 다음 사람이 다시 말하면 확인한 것으로 본다. 같�
   const w = world(t, (b) => (b.checked ? { go: true } : { go: false, done: false, label: "send", at: Date.now() })), send = (turn) => ({ tool_name: "mcp__s__send", tool_input: { a: 1 }, tool_use_id: "s" + w.sent.length, prompt_id: turn });
   assert.match((await before(send("p1"), w.o)).deny, /알 수 없습니다/); assert.match((await before(send("p1"), w.o)).deny, /알 수 없습니다/); assert.equal(await before(send("p2"), w.o), null, "사람이 그래도 하라고 했다");
   const k = world(t, () => ({ go: false, alike: [{ label: "send", done: false, at: Date.now() }, { label: "send", done: true, at: Date.now() }] })), r = await before(k.bash("curl -d x u"), k.o);
-  assert.match(r.deny, /같은 도구로 시작한 동작이 있습니다\.\n- send \(.*끝났는지 모름\)\n- send \(.*끝남\)/); assert.equal(k.sent[0].kind, "curl"); assert.equal(existsSync(join(k.lively, "exec", ID + ".held")), false, "다시 부르면 지나간다");
+  assert.match(r.deny, /같은 도구로 시작한 동작이 있습니다\.\n- send \(.*끝났는지 모름\)\n- send \(.*끝남\)/); assert.deepEqual(k.sent[0].kinds, ["curl"]); assert.equal(existsSync(join(k.lively, "exec", ID + ".held")), false, "다시 부르면 지나간다");
 });
 
 test("승인 창에서 멈춰 있던 동작은 막지 않고 까닭을 붙여 사람에게 다시 묻는다", async (t) => {

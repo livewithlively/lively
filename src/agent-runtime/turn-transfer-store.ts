@@ -177,9 +177,10 @@ export type EffectAnswer = {go:true; ask?:{at:number}} | {go:false; moved:true} 
 /**
  * 중앙이 이어받은 뒤 같은 동작이 다시 오면 멈춰 세운다. 끊기기 전에 이미 했거나, 했는지 알 수 없는 동작이다.
  * checked는 부른 쪽이 그 사이 다른 도구로 결과를 확인했다는 뜻이다. 그때 그 표시를 거두고 새 동작으로 받는다.
- * 문구나 옵션이 달라졌으면 같은 일인지 여기서는 알 수 없다. 같은 도구(kind)로 시작한 것이 남아 있으면 처음 한 번만 세우고 그것을 보여 준다.
+ * 문구나 옵션이 달라졌으면 같은 일인지 여기서는 알 수 없다. 같은 도구(kinds)로 시작한 것이 남아 있으면 처음 한 번 세우고 그것을 보여 준다. 한꺼번에
+ * 부른 호출은 함께 세우고(3초), 답을 받지 못해 다시 물은 같은 호출에는 같은 답을 한다(10초).
  */
-export async function beginSessionEffect(a:Attempt,e:{call:string;digest:string;label:string;kind?:string;checked:boolean}):Promise<EffectAnswer> {
+export async function beginSessionEffect(a:Attempt,e:{call:string;digest:string;label:string;kinds?:string[];checked:boolean}):Promise<EffectAnswer> {
   if (!scoped(a)) return {go:false,moved:true};
   return withTx(async c => {
     await lock(c,a);
@@ -190,21 +191,25 @@ export async function beginSessionEffect(a:Attempt,e:{call:string;digest:string;
     const ask=!!old && !e.checked && old.asked && !old.done;
     if (old && !e.checked && !ask) return {go:false,done:!!old.done,label:old.label??null,at:Math.round(Number(old.at))};
     if (old) await c.query("UPDATE org_execution_effect SET settled_at=now() WHERE id=$1",[old.id]);
-    else if (e.kind) {
-      const alike=await q(c,`UPDATE org_execution_effect SET warned_at=now() WHERE run_ref=$1 AND kind=$2 AND replay_of IS NOT NULL AND settled_at IS NULL AND warned_at IS NULL
-        AND (asked_at IS NULL OR done_at IS NOT NULL) AND started_at>now()-interval '1 day'
-        RETURNING op,COALESCE(label,'이름 없는 동작') AS label,done_at IS NOT NULL AS done,extract(epoch FROM started_at)::float8*1000 AS at`,[a.run,e.kind]);
-      if (alike.length) return {go:false,alike:alike.sort((x,y)=>Number(x.op)-Number(y.op)).slice(-5).map(r=>({label:String(r.label),done:!!r.done,at:Math.round(Number(r.at))}))};
+    else if (e.kinds?.length) {
+      const alike=await q(c,`UPDATE org_execution_effect SET warned_at=COALESCE(warned_at,now()),warned_call=COALESCE(warned_call,$3) WHERE id IN (
+          SELECT id FROM org_execution_effect WHERE run_ref=$1 AND kinds && $2::text[] AND replay_of IS NOT NULL AND settled_at IS NULL
+            AND (asked_at IS NULL OR done_at IS NOT NULL) AND started_at>now()-interval '1 day'
+            AND (warned_at IS NULL OR warned_at>now()-interval '3 seconds' OR warned_call=$3 AND warned_at>now()-interval '10 seconds') ORDER BY op LIMIT 20)
+        RETURNING op,COALESCE(label,'이름 없는 동작') AS label,done_at IS NOT NULL AS done,extract(epoch FROM started_at)::float8*1000 AS at`,[a.run,e.kinds,e.call]);
+      if (alike.length) return {go:false,alike:alike.sort((x,y)=>Number(x.op)-Number(y.op)).map(r=>({label:String(r.label),done:!!r.done,at:Math.round(Number(r.at))}))};
     }
     // 중앙에서 도는 시도는 끊기지 않는다. 되풀이만 막고 새 번호는 적지 않는다.
     if (a.place.kind==="node" && !await one(c,"SELECT 1 FROM org_execution_effect WHERE run_ref=$1 AND attempt=$2 AND call_id=$3",[a.run,a.attempt,e.call]))
-      await c.query(`INSERT INTO org_execution_effect(run_ref,op,attempt,intent_hash,call_id,label,kind)
-        SELECT $1,COALESCE(MAX(op),0)+1,$2,$3,$4,$5,$6 FROM org_execution_effect WHERE run_ref=$1`,[a.run,a.attempt,e.digest,e.call,e.label,e.kind || null]);
+      await c.query(`INSERT INTO org_execution_effect(run_ref,op,attempt,intent_hash,call_id,label,kinds)
+        SELECT $1,COALESCE(MAX(op),0)+1,$2,$3,$4,$5,$6 FROM org_execution_effect WHERE run_ref=$1`,[a.run,a.attempt,e.digest,e.call,e.label,e.kinds ?? null]);
     return ask ? {go:true,ask:{at:Math.round(Number(old!.at))}} : {go:true};
   });
 }
 export const endSessionEffect=(a:Attempt,call:string)=>itemsPool.query(
   "UPDATE org_execution_effect SET done_at=now() WHERE run_ref=$1 AND attempt=$2 AND call_id=$3 AND done_at IS NULL",[a.run,a.attempt,call]).then(()=>undefined);
+/** 훅이 보낸 도구나 명령의 이름들. */
+export const effectKinds=(v:unknown)=>Array.isArray(v) ? v.slice(0,10).map(x=>String(x).slice(0,80)) : [];
 /** 하네스가 승인 창을 띄웠다. 어느 호출인지는 알려 주지 않는다. 끝나지 않은 동작이 하나뿐일 때만 그것으로 본다. */
 export const askedSessionEffect=(a:Attempt)=>itemsPool.query(`UPDATE org_execution_effect SET asked_at=now() WHERE run_ref=$1 AND attempt=$2 AND call_id IS NOT NULL
   AND done_at IS NULL AND 1=(SELECT count(*) FROM org_execution_effect WHERE run_ref=$1 AND attempt=$2 AND call_id IS NOT NULL AND done_at IS NULL)`,[a.run,a.attempt]).then(()=>undefined);
