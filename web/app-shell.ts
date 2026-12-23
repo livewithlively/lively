@@ -5,8 +5,13 @@ export { distillerToday, fetchRecentRuns, machineRuns, machineSum, recentLine, t
 export type { AutoRun } from './context-runs.js';
 export { stageJobCard } from './context-stage-job.js';   // 단계 공용 「언제 도나」 카드(#1618)
 export { applyDesktopUpdate, desktopUpdateState } from './desktop-update.js';
-export { loadPeopleAvatars, personDisplayName, personFace } from './lib/avatar.js';
+export { loadPeopleAvatars, onPeopleChanged, peopleFaces, personDisplayName, personFace } from './lib/avatar.js';
 export { isDistillerDetailPath } from './lib/distiller-path.js';
 export { api, currentWorkspace } from './lib/net.js';
 export { personSelect } from './lib/person-select.js';
 export { featureOn, hasScope, state } from './lib/state.js';
+export { runAi } from './v2/ai-connected.js';
+export { pickRunNode } from './v2/node-pick.js';
+export { spawnSession } from './v2/quick-session.js';
+export { runPrefs } from './v2/run-prefs.js';
+export { deviceStore } from './v2/shell-prefs.js';

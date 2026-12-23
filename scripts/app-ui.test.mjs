@@ -15,6 +15,8 @@ after(() => rmSync(tmp, { recursive: true, force: true }));
 // ── 불러오기 — 앱 모듈과 화면 요소는 흉내, 규칙은 진짜 파일 ──
 const APP = "globalThis.T.from = import.meta.url; await globalThis.T.gate; if (globalThis.T.fail) throw new Error('끊김'); export const mount = (...a) => globalThis.T.mount(...a), titleOf = (r) => '창 ' + r, start = () => { globalThis.T.starts++; };";
 const ASKED = "export const mount = () => () => {}, start = () => { globalThis.T.starts++; }, functions = { vaultComputer: async () => ({ ok: true, saves: false }) };";
+const SCREENS = /const SCREENS = \[([^\]]*)\]/.exec(readFileSync(path.join(root, "web/app-ui.ts"), "utf8"))[1].match(/[\w-]+/g);
+const PLAIN = "export const mount = () => () => {};";   // 화면만 있는 앱
 const STUB = {
   "./app-kit.js": "",
   "./app-shell.js": "",
@@ -29,7 +31,7 @@ async function loader(files = {}) {   // 부를 때마다 새 모듈(받아 둔 
     } }] });
   const dir = mkdtempSync(path.join(tmp, "l-"));
   const put = (id, js) => { mkdirSync(path.join(dir, `apps/${id}/ui`), { recursive: true }); writeFileSync(path.join(dir, `apps/${id}/ui/main.js`), js); };
-  for (const [id, js] of Object.entries({ learn: APP, passwords: ASKED, distill: "export const mount = () => () => {}, functions = { confirmDistillRun: async (job) => ({ job }) };", ...files })) if (js) put(id, js);
+  for (const [id, js] of Object.entries({ ...Object.fromEntries(SCREENS.map((id) => [id, PLAIN])), learn: APP, passwords: ASKED, distill: "export const mount = () => () => {}, functions = { confirmDistillRun: async (job) => ({ job }) };", ...files })) if (js) put(id, js);
   writeFileSync(path.join(dir, "package.json"), '{"type":"module"}');
   writeFileSync(path.join(dir, "app-ui.mjs"), outputFiles[0].text);
   return { ...await import(pathToFileURL(path.join(dir, "app-ui.mjs")).href + "?v=abc"), put };
@@ -132,9 +134,9 @@ test("미리 받아 두면 열 때 더 받지 않고, 받지 못해도 셸로 �
   await ui.warmAppScreens();
   globalThis.document.querySelector = good;
   await ui.warmAppScreens();
-  assert.deepEqual([styles.length, T.mounts.length, redraws], [3, 0, 0]);   // 창 이름을 물은 사람이 없으면 셸을 다시 그리지 않는다
+  assert.deepEqual([styles.length, T.mounts.length, redraws], [SCREENS.length, 0, 0]);   // 창 이름을 물은 사람이 없으면 셸을 다시 그리지 않는다
   await ui.openAppScreen(el, "learn", at("#/learn"), () => true);
-  assert.deepEqual([styles.length, T.mounts.length], [3, 1]);
+  assert.deepEqual([styles.length, T.mounts.length], [SCREENS.length, 1]);
 });
 
 test("화면 없이 도는 일은 셸의 본 창에서만, 앱마다 한 번 시작한다", async () => {
