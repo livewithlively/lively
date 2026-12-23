@@ -13,7 +13,7 @@ import { itemsPool, one, q, withTx } from "../db/client.js";
 import { dropCronJobParam, insertCronJobIfAbsent, upsertCronJob } from "../org/cron-store.js";
 import { setupHoldsDistill } from "../org/liv/setup-status.js";
 import { buildWritingGuideBlock, isExemptKnowledge, ruleLevel } from "../org/policies/writing-format.js";
-import { closeAppTask, holdAppTask, openAppTask, staleAppTasks, takeAppTask } from "../node/app-task.js";
+import { closeAppTask, holdAppTask, openAppTask, takeAppTask } from "../node/app-task.js";
 import { audit } from "../org/store/audit.js";
 import { readSourceFile } from "../v6/source-artifact.js";
 import { listIngestPolicies } from "../org/store/ingest.js";
@@ -89,7 +89,7 @@ export const coreFeatures = {
     enqueueHeadlessTask, resolveJobRunner, explicitRunner, headlessRun, headlessHarness, HEADLESS_REQUESTER_MISSING, resolveSessionTmux, injectToSession,
   },
   /** 앱이 게이트웨이 안에서 스스로 돌리는 작업의 행. 본문은 여기 적지 않는다(node/app-task.ts). */
-  appTasks: { open: openAppTask, hold: holdAppTask, stale: staleAppTasks, take: takeAppTask, close: closeAppTask },
+  appTasks: { open: openAppTask, hold: holdAppTask, take: takeAppTask, close: closeAppTask },
   /** 매니지드의 계정 서버를 이 워크스페이스로 부른다. 셀프호스팅이면 null. */
   accountServer: callAccountServer,
   /** 앱의 이름으로 관리자 모두에게 알린다. 매니페스트에 알림 권한(permissions.notifications)을 선언해야 나간다. */
