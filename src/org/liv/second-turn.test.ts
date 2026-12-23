@@ -200,7 +200,7 @@ test("㉑ 카테고리 단계가 증류기 단계보다 앞에 있고, 건너뛰
   const p = buildSecondTurnPrompt(pin({ drawers: [] }));
   const make = p.indexOf("category_create");
   assert.ok(make >= 0, "지시문에 category_create 가 없다");
-  assert.ok(make < p.indexOf("org_distiller_upsert"), "카테고리 단계가 증류기 단계보다 뒤에 있다");
+  assert.ok(make < p.indexOf("org_distill_duty_upsert"), "카테고리 단계가 증류기 단계보다 뒤에 있다");
   assert.match(p, /이 단계는 건너뛰지 않는다/);
 });
 test("㉒ 스킬이 이 단계가 생기기 전 판이어도 카테고리는 만든다", () => {
@@ -268,7 +268,7 @@ test("㉚ 시드 liv-distill 의 절차 번호가 1~12 로 이어지고, «N단�
 });
 test("㉗ 요약에 카테고리를 적고, 못 만들었으면 숨기지 않는다", () => {
   const p = buildSecondTurnPrompt(pin());
-  assert.match(p, /만든 것\(카테고리·수집기·증류기·지식/);
+  assert.match(p, /만든 것\(카테고리·수집기·증류 업무·지식/);
   assert.match(p, /카테고리를 만들지 못했다/);
 });
 test("㉘ 시드 liv-distill 도 같은 단계를 갖는다 — 지시문과 스킬이 서로 다른 말을 하지 않는다", async () => {
@@ -299,7 +299,7 @@ test("㉛ 묶음 집합이 지시문에 실리고, 새로 만들거나 미루지
   assert.match(p, /`group`/);                      // category_create 의 어느 칸에 넣는지
   assert.match(p, /새 묶음을 만들지 마라/);
   assert.match(p, /「기타」/);                       // 「기타」로 미루지 말라는 금지
-  assert.ok(p.indexOf("묶음") < p.indexOf("org_distiller_upsert"), "묶음 규칙이 증류기 단계보다 뒤에 있다");
+  assert.ok(p.indexOf("묶음") < p.indexOf("org_distill_duty_upsert"), "묶음 규칙이 증류기 단계보다 뒤에 있다");
 });
 test("㉛′ 이미 있는 카테고리를 쓸 때도 묶음이 비어 있으면 채운다 — 재사용 경로가 「그 밖」을 만들지 않게", () => {
   const p = buildSecondTurnPrompt(pin());
@@ -315,7 +315,7 @@ test("㉜ 묶음이 아직 없으면 단락을 빼지 않고 «묶음부터 만�
   for (const g of INTENDED) assert.ok(p.includes(`\`${g.key}\``) && p.includes(g.name) && p.includes(g.hint), `${g.key} 줄이 없다`);
   assert.match(p, /`group`/);                          // 만든 뒤엔 category_create 의 group 에 넣는다
   assert.doesNotMatch(p, /새 묶음을 만들지 마라/);        // 없는 묶음 안에서 고르라고 하지 않는다
-  assert.ok(p.indexOf("category_group_upsert") < p.indexOf("org_distiller_upsert"), "묶음 만들기가 증류기 단계보다 뒤에 있다");
+  assert.ok(p.indexOf("category_group_upsert") < p.indexOf("org_distill_duty_upsert"), "묶음 만들기가 증류기 단계보다 뒤에 있다");
 });
 test("㉝ 묶음 밖 카테고리가 있으면 이름을 싣고 0개로 끝내게 한다", () => {
   const p = buildSecondTurnPrompt(pin({ ungrouped: [{ key: "work", name: "업무 프로젝트" }, { key: "people", name: "사람·조직" }] }));

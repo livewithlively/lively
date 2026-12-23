@@ -108,7 +108,7 @@ test('W4 이번 1회만 뺀다는 것을 말한다 — 켜 둔 자동 실행은 
 test('C1 화면과 가이드가 «읽지 않는다 · 영영 안 된다» 라고 말하지 않는다', () => {
   for (const f of ['apps/builtin/distill/ui/distillers.ts', 'web/context-map.ts', 'apps/builtin/learn/ui/docs-content.ts']) {
     const body = src(f).split('\n').filter((l) => !l.trim().startsWith('//')).join('\n');
-    assert.doesNotMatch(body, /어느 증류기(도|에도) (안 )?읽지 않/, `${f} — #1631 뒤로 사실이 아니다`);
+    assert.doesNotMatch(body, /어느 증류(기| 업무)(도|에도) (안 )?읽지 않/, `${f} — #1631 뒤로 사실이 아니다`);
     assert.doesNotMatch(body, /영영 지식이 되지 않습니다/, f);
     assert.doesNotMatch(body, /이대로 두면 지식이 되지 않습니다/, f);
   }

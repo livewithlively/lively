@@ -67,7 +67,7 @@ const STAGES: CtxStage[] = [
   {
     //  #4135 3판 — 현황 아래 「자동 실행」 패널의 「자세히 보기 →」. 탭이 아니라 현황의 하위 화면(빵부스러기로 돌아간다).
     key: 'runs', label: CTX_TAB.runs, parent: 'home',
-    hint: '수집기·증류기가 자동으로 돈 기록 — 날짜·종류·기계·결과로 거르고, 줄을 누르면 오른쪽에서 봅니다',
+    hint: '수집기·증류 업무가 자동으로 돈 기록 — 날짜·종류·기계·결과로 거르고, 줄을 누르면 오른쪽에서 봅니다',
     items: [{ key: 'runs', label: CTX_TAB.runs, draw: (b) => renderRunsPage(b) }],
   },
   {
@@ -89,7 +89,7 @@ const STAGES: CtxStage[] = [
   {
     key: 'distill', label: CTX_TAB.distill,
     hint: '지식을 완성하는 자동 규칙 — 자료를 읽어 지식으로 쓰고, 미분류 지식에는 카테고리를 붙입니다',
-    items: [{ key: 'distillers', label: '증류기', draw: (b) => openDistill(b) }],
+    items: [{ key: 'distillers', label: '증류 업무', draw: (b) => openDistill(b) }],
   },
   //  카테고리 탭은 #4233(원준 2026-09-26)에서 「분류체계」 앱으로 나갔다. 옛 주소는 renderContext 초입에서 그 앱으로 보낸다.
   {

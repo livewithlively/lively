@@ -27,9 +27,9 @@ export interface PipelineJob {
 export interface PipelineOverview {
   stages: {
     collect: { configured: number; enabled: number; output: number; recent_24h: number; job: PipelineJob | null };
-    distill: { configured: number; draft: number; total: number; enabled: number; output: number; backlog: number; job: PipelineJob | null;
+    distill: { /** 증류를 맡은 에이전트가 멈춰 있을 때만 */ held?: true; configured: number; draft: number; total: number; enabled: number; output: number; backlog: number; job: PipelineJob | null;
       /** 카테고리 붙이기 레인 — 미분류 지식(backlog)을 채운다. 레인 0개면 기본 기준 하나로 돈다(configured 0 은 고장이 아니다). */
-      knowledge: { configured: number; enabled: number; backlog: number; uncovered: number; pending_review: number; job: PipelineJob | null } };
+      knowledge: { held?: true; configured: number; enabled: number; backlog: number; uncovered: number; pending_review: number; job: PipelineJob | null } };
     manage: { configured: number; enabled: number; open: any; by_kind: any; job: PipelineJob | null };
     /**
      * ⚠ 옛 모양 별칭(#4194) — **다음 릴리스에서 뺀다.** 배포 중엔 옛 화면 탭이 새 게이트웨이를, 롤백 뒤엔 새 화면이 옛
@@ -105,8 +105,9 @@ export async function computePipelineOverview(): Promise<PipelineOverview> {
       //  증류 앱이 꺼져 있으면 스위치가 켜진 잡도 돌지 않는다.
       const distillJob = (actions: string[]) => jobFor(actions, counted !== null);
 
+      const held = own.held && { held: own.held };
       const fill = {
-        ...own.fill,
+        ...own.fill, ...held,
         pending_review: proposed,
         job: distillJob(["classify_knowledge_headless", "classify_knowledge"]),
       };
@@ -121,7 +122,7 @@ export async function computePipelineOverview(): Promise<PipelineOverview> {
             job: jobFor(["connector_sync"]),
           },
           distill: {
-            ...own.lanes,
+            ...own.lanes, ...held,
             output: knowledgeTotal,
             backlog: undistilled,
             job: distillJob(["distill_sources_headless", "distill_sources"]),

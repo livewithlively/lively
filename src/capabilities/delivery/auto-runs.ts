@@ -419,7 +419,7 @@ const dedupeMachines = <T extends { id: string; kind: string }>(xs: T[]): T[] =>
 
 export const autoRunsCapabilities: Capability[] = [
   restWork("org_auto_runs", "자동 실행 기록(수집·증류)",
-    "since~until(ISO, 기본 최근 24시간 · 창은 최대 3일 · 최근 31일 안) 의 자동 실행 — 수집기 실행(connector_run)과 증류기·카테고리 붙이기 배치(org_task) 한 줄씩. " +
+    "since~until(ISO, 기본 최근 24시간 · 창은 최대 3일 · 최근 31일 안) 의 자동 실행 — 수집기 실행(connector_run)과 증류 업무·카테고리 붙이기 배치(org_task) 한 줄씩. " +
     "줄마다 inserted(수집: 새로 들어온 자료·지식 / 증류: 새 지식) · updated(수집: 내용이 바뀐 것 / 증류: 고친 지식 · 카테고리 붙인 수) · read(증류가 읽은 수) · duration_sec. " +
     "증류 줄의 usage = 그 배치의 실행 기록(토큰 input·output·cache_write·cache_read · cost_usd · api_calls(모델 왕복) · turns · tool_calls · tool_errors · model) — 기록이 없는 배치(옛 판 · 끝나지 않음 · 시간 상한)는 null. " +
     "제목·도구별 내역은 org_auto_run_detail, 7일·30일 합계는 org_auto_runs_daily.",
@@ -436,8 +436,8 @@ export const autoRunsCapabilities: Capability[] = [
     }, false),
   restWork("org_auto_runs_daily", "자동 실행 날짜별 합계",
     "since~until(ISO, 창 최대 31일) 을 보는 사람의 시간대(tz, IANA 예 Asia/Seoul)로 하루씩 묶은 합계 — 날마다 수집·증류 각각 runs · failed · inserted · updated · read. " +
-    "machines(그 창에 돈 수집기·증류기) · recent(최근 바뀐 실행 다섯, org_auto_runs 줄 모양)를 함께 준다. " +
-    "usage = 증류 배치 실행 기록의 합 — by_day(날짜별) · by_lane(증류기별, 도구 이름별 호출·오류·결과 글자 수 포함). measured 는 실행 기록이 있는 배치 수(토큰·비용·왕복·도구 칸은 그 배치들의 합).",
+    "machines(그 창에 돈 수집기·증류 업무) · recent(최근 바뀐 실행 다섯, org_auto_runs 줄 모양)를 함께 준다. " +
+    "usage = 증류 배치 실행 기록의 합 — by_day(날짜별) · by_lane(증류 업무별, 도구 이름별 호출·오류·결과 글자 수 포함). measured 는 실행 기록이 있는 배치 수(토큰·비용·왕복·도구 칸은 그 배치들의 합).",
     [{ method: "GET", paths: ["/api/ui/org/auto-runs/daily"], parse: (req) => ({
       since: req.query?.since ? String(req.query.since) : undefined, until: req.query?.until ? String(req.query.until) : undefined,
       tz: req.query?.tz ? String(req.query.tz) : undefined,
@@ -453,7 +453,7 @@ export const autoRunsCapabilities: Capability[] = [
     }, false),
   restWork("org_auto_run_detail", "자동 실행 한 건 — 무엇이 바뀌었나",
     "kind=c(수집 실행 id) · kind=d(증류 배치 = 작업 id). 수집은 그 실행이 새로 넣거나 바꾼 자료·지식과 로그 끝부분, 증류는 그 배치가 만들거나 고친 지식(카테고리 붙이기는 붙인 칸)과 " +
-    "배치 AI 의 마지막 말(관리자·그 레인의 실행 계정에게만) · usage(실행 기록 전체 — 토큰 네 종류 · 비용 · 시간 · 왕복 · 도구 이름별 호출·오류·결과 글자 수). 보는 사람의 공개범위로 거른다 — 못 보는 것은 목록에 없다.",
+    "배치 AI 의 마지막 말(관리자·그 업무의 실행 계정에게만) · usage(실행 기록 전체 — 토큰 네 종류 · 비용 · 시간 · 왕복 · 도구 이름별 호출·오류·결과 글자 수). 보는 사람의 공개범위로 거른다 — 못 보는 것은 목록에 없다.",
     [{ method: "GET", paths: ["/api/ui/org/auto-runs/:kind/:id"], parse: (req) => ({ kind: String(req.params?.kind || ""), id: Number(req.params?.id) }) }],
     async (input: Record<string, unknown>, user: LivelyUser) => {
       const kind = String(input.kind || "");

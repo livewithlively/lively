@@ -133,7 +133,7 @@ export async function ensureZoteroPapersDistiller(opts: EnsureZoteroDistillerOpt
       id: ZOTERO_DISTILL_JOB_ID, label: "Zotero 논문 증류", action: "distill_sources_headless",
       params: JSON.stringify({ distiller: ZOTERO_DISTILLER_KEY }),
       interval_sec: ZOTERO_DISTILL_INTERVAL_SEC, cron_expr: null, enabled: true,
-      note: "Zotero 논문(자료 kind=zotero_item)을 지식으로 — 증류기 'zotero-papers' 전용.",
+      note: "Zotero 논문(자료 kind=zotero_item)을 지식으로 — 증류 업무 'zotero-papers' 전용.",
       run_once: null, actor: opts.actor ?? null,
     });
     job = { id: String(j.id), enabled: !!j.enabled };

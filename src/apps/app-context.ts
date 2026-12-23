@@ -16,6 +16,7 @@ import { currentTenant } from "../org/tenant-context.js";
 import { HttpError } from "../http-error.js";
 import { logToolCall } from "../org/policies/tool-log.js";
 import { logger } from "../log.js";
+import { currentToolName } from "../mcp/tool-names.js";
 
 /** 매니페스트의 맥락 범위 선언(정규화 · 중복 제거). repos — 판 읽기 도구로 읽을 등록 레포(앱 v2 #124 · assertAppRepoAllowed). */
 export interface AppContextDecl { knowledgeCategories: string[]; sourceKinds: string[]; repos: string[] }
@@ -215,7 +216,7 @@ export const APP_CONTEXT_UNSAFE_TOOLS: ReadonlyMap<string, string> = new Map([
 const PIPELINE_WHY = "맥락 파이프라인(수집 · 증류 · 카테고리 붙이기 · 관리기) 도구는 워크스페이스 전체의 지식 · 자료를 범위 없이 다루고 분류를 바꿉니다";
 export const APP_CONTEXT_UNSAFE_FAMILIES: ReadonlyArray<{ label: string; match: RegExp; why: string }> = [
   { label: "수집", match: /^(collect_|org_collector_|org_connector_)|^org_[a-z0-9]+_collect(_|$)/, why: PIPELINE_WHY },
-  { label: "증류 · 카테고리 붙이기 · 관리기", match: /^org_(distiller|classifier|manager)_/, why: PIPELINE_WHY },
+  { label: "증류 · 카테고리 붙이기 · 관리기", match: /^org_(distill|classifier|manager)_/, why: PIPELINE_WHY },
   { label: "위탁", match: /^delegate_/, why: NEW_TOKEN_OR_RUN_WHY },          // 워커 노드의 구성원 세션 · 그 상태 · 기록
   { label: "예약 작업", match: /^cron_/, why: NEW_TOKEN_OR_RUN_WHY },         // 헤드리스 AI 를 구성원 이름으로 예약 · 지금 실행
   { label: "프로젝트 대화", match: /^project_chat_/, why: NEW_TOKEN_OR_RUN_WHY },   // 헤드리스 대화 한 턴 · 그 기록
@@ -226,7 +227,8 @@ export const APP_CONTEXT_UNSAFE_FAMILIES: ReadonlyArray<{ label: string; match: 
 ];
 
 /** 범위를 못 지키는 도구면 거절 까닭, 아니면 null(순수). */
-export function appContextUnsafeWhy(tool: string): string | null {
+export function appContextUnsafeWhy(asked: string): string | null {
+  const tool = currentToolName(asked);
   const exact = APP_CONTEXT_UNSAFE_TOOLS.get(tool);
   if (exact) return exact;
   for (const f of APP_CONTEXT_UNSAFE_FAMILIES) if (f.match.test(tool)) return f.why;

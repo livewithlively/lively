@@ -180,7 +180,7 @@ export const collectorsCapabilities: Capability[] = [
     }, {
       collector_ids: z.array(z.number().int().positive()).max(100).describe("지금 수집할 수집기 id"),
       distill_job_ids: z.array(z.string()).max(10).optional().describe("수집이 모두 끝난 뒤 돌릴 증류 자동 실행(org_cron id). 꺼진 잡은 건너뛴다"),
-      lanes_only: z.boolean().optional().describe("true 면 이번 증류는 켜진 증류기 몫만 낸다 — 맡은 증류기가 없는 자료는 뺀다(cron_run_now 의 lanes_only 와 같다)"),
+      lanes_only: z.boolean().optional().describe("true 면 이번 증류는 켜진 증류 업무 몫만 낸다 — 맡은 증류 업무가 없는 자료는 뺀다(cron_run_now 의 lanes_only 와 같다)"),
     }),
 
   restWork("org_collector_discover", "수집기 스코프 목록 조회",

@@ -9,4 +9,4 @@ export { loadPeopleAvatars, personDisplayName, personFace } from './lib/avatar.j
 export { isDistillerDetailPath } from './lib/distiller-path.js';
 export { api, currentWorkspace } from './lib/net.js';
 export { personSelect } from './lib/person-select.js';
-export { featureOn, state } from './lib/state.js';
+export { featureOn, hasScope, state } from './lib/state.js';

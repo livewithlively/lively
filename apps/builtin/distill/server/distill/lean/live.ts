@@ -53,10 +53,10 @@ async function planOf(input: TrialStartInput, viewer: Viewer | undefined): Promi
   const { getDistiller, listDistillers, listDistillerInbox, INBOX_SEL } = await import("../distiller.js");
   const key = String(input.key ?? "").trim();
   const ids = Array.isArray(input.source_ids) ? [...new Set(input.source_ids.map((x) => Number(x)).filter((n) => Number.isInteger(n) && n > 0 && n <= PG_INT_MAX))] : [];
-  if (!key && !ids.length) throw lively.error(400, "key(증류기) 또는 source_ids(자료 id) 중 하나는 필요합니다");
+  if (!key && !ids.length) throw lively.error(400, "key(증류 업무) 또는 source_ids(자료 id) 중 하나는 필요합니다");
   if (ids.length > TRIAL_MAX_SOURCES) throw lively.error(400, `자료는 한 번에 ${TRIAL_MAX_SOURCES}건까지 돌립니다(받은 것 ${ids.length}건)`);
   const saved = key ? await getDistiller(key) : undefined;
-  if (key && !saved) throw lively.error(404, `증류기 '${key}' 없음`);
+  if (key && !saved) throw lively.error(404, `증류 업무 '${key}' 없음`);
   const distiller = saved ?? blankDistiller();
   const effortRaw = input.effort === undefined || input.effort === null || input.effort === "" ? DEFAULT_EFFORT : String(input.effort).trim();
   if (!EFFORTS.has(effortRaw)) throw lively.error(400, `effort 는 ${[...EFFORTS].join(" · ")} 중 하나입니다`);
@@ -84,7 +84,7 @@ async function planOf(input: TrialStartInput, viewer: Viewer | undefined): Promi
       const ok = new Set((await q(itemsPool, `SELECT s.id FROM source s WHERE s.id = ANY($1::int[]) AND ${vis}`, params)).map((r) => Number(r.id)));
       rows = rows.filter((r) => ok.has(Number(r.id)));
     }
-    if (!rows.length) throw lively.error(409, `증류기 '${key}' 의 인박스가 비어 있습니다 — 지금 돌릴 미증류 자료가 없습니다(이미 증류된 자료로 보려면 source_ids 를 주세요)`);
+    if (!rows.length) throw lively.error(409, `증류 업무 '${key}' 의 인박스가 비어 있습니다 — 지금 돌릴 미증류 자료가 없습니다(이미 증류된 자료로 보려면 source_ids 를 주세요)`);
   }
   return { distiller, rows, model, escalateModel, effort: effortRaw, excludeDerived: input.exclude_derived === true || (ids.length > 0 && input.exclude_derived !== false), from: ids.length ? "source_ids" : "inbox" };
 }
