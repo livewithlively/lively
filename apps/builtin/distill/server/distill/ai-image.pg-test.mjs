@@ -2,7 +2,7 @@
 //  실제 Postgres 가 필요하다. CI 의 pg 잡이 돌리고, 로컬에서는 이렇게 돌린다:
 //    npm run build && ITEMS_DATABASE_URL=... node apps/builtin/distill/server/distill/ai-image.pg-test.mjs
 //
-//  왜 이 계층인가: 규칙은 조건 한 줄이지만 쓰는 자리가 여덟 곳이다. 한 곳만 빠져도 화면의 남은 수와 실제로 나가는 자료가 어긋난다.
+//  왜 이 계층인가: 규칙은 조건 한 줄이지만 쓰는 자리가 여럿이다. 한 곳만 빠져도 화면의 남은 수와 실제로 나가는 자료가 어긋난다.
 //
 //  사양 — 자료마다 증류에 보내나(ROWS 의 넷째 칸)
 //   그림 확장자 여덟 가지      AI 가 만들었으면 보내지 않는다
@@ -43,29 +43,29 @@ const SENT = ROWS.filter((r) => r[3]).map((r) => r[0]).sort();
 
 const clean = async () => { await q(`DELETE FROM source WHERE kind=$1`, [KIND]); await q(`DELETE FROM org_distiller WHERE key=$1`, [LANE]); };
 await clean();
-await upsertDistiller({ key: LANE, enabled: false, priority: 100000, match_kinds: [KIND], exclude_bots: false, min_chars: 0, prefilter_level: 0, thread_aware: false, lookback_days: null, batch_size: 100, batch_max_msgs: 1000 }, "aiimgpg", "test");
-await q(`UPDATE org_distiller SET enabled=true WHERE key=$1`, [LANE]);   // 켜는 저장은 정기 작업까지 만든다. 같은 DB 를 쓰는 다른 시험에 남기지 않는다
-const lane = await D.getDistiller(LANE), all = await D.listDistillers();
-
-/** 워크스페이스 전체를 세는 수들 — 다른 시험의 자료가 있을 수 있어 넣기 앞뒤의 차이로 본다. */
-const totals = async () => {
-  const cov = await D.distillerCoverage();
-  return {
-    "맡은 업무의 남은 수": await D.countDistillerBacklog(lane, all),
-    "아무도 안 맡은 수(업무가 없을 때)": await D.countStrandedSources([]),
-    "«남은 자료 없음» 을 말하기 전에 세는 수": await D.countUndistilled(null),
-    "전체 배치가 집을 수": await countUndistilledSources(),
-    "증류 화면의 전체": cov.total_undistilled,
-    "증류 화면의 업무별": cov.distillers.find((x) => x.key === LANE).backlog,
-    "현황의 증류 잔량": (await computePipelineOverview()).stages.distill.backlog,
-  };
-};
-const before = await totals();
-for (const [title, system, fields] of ROWS)
-  await q(`INSERT INTO source(kind, title, body_md, external_system, fields, occurred_at) VALUES ($1,$2,'본문',$3,$4::jsonb, now())`, [KIND, title, system, JSON.stringify({ ...fields, container_name: CH })]);
-const titles = (rows) => rows.filter((r) => r.kind === KIND).map((r) => r.title).sort();
-
 try {
+  await upsertDistiller({ key: LANE, enabled: false, priority: 100000, match_kinds: [KIND], exclude_bots: false, min_chars: 0, prefilter_level: 0, thread_aware: false, lookback_days: null, batch_size: 100, batch_max_msgs: 1000 }, "aiimgpg", "test");
+  await q(`UPDATE org_distiller SET enabled=true WHERE key=$1`, [LANE]);   // 켜는 저장은 정기 작업까지 만든다. 같은 DB 를 쓰는 다른 시험에 남기지 않는다
+  const lane = await D.getDistiller(LANE), all = await D.listDistillers();
+
+  /** 워크스페이스 전체를 세는 수들 — 다른 시험의 자료가 있을 수 있어 넣기 앞뒤의 차이로 본다. */
+  const totals = async () => {
+    const cov = await D.distillerCoverage();
+    return {
+      "맡은 업무의 남은 수": await D.countDistillerBacklog(lane, all),
+      "아무도 안 맡은 수(업무가 없을 때)": await D.countStrandedSources([]),
+      "«남은 자료 없음» 을 말하기 전에 세는 수": await D.countUndistilled(null),
+      "전체 배치가 집을 수": await countUndistilledSources(),
+      "증류 화면의 전체": cov.total_undistilled,
+      "증류 화면의 업무별": cov.distillers.find((x) => x.key === LANE).backlog,
+      "현황의 증류 잔량": (await computePipelineOverview()).stages.distill.backlog,
+    };
+  };
+  const before = await totals();
+  for (const [title, system, fields] of ROWS)
+    await q(`INSERT INTO source(kind, title, body_md, external_system, fields, occurred_at) VALUES ($1,$2,'본문',$3,$4::jsonb, now())`, [KIND, title, system, JSON.stringify({ ...fields, container_name: CH })]);
+  const titles = (rows) => rows.filter((r) => r.kind === KIND).map((r) => r.title).sort();
+
   assert.deepEqual(titles(await D.listDistillerInbox(lane, all)), SENT);
   ok("맡은 업무의 배치 — 보낼 자료만, 빠짐없이");
   assert.deepEqual(titles(await D.listStrandedSources([], 500)), SENT);
@@ -82,6 +82,12 @@ try {
   assert.equal(ch.length, 1);
   assert.deepEqual({ total: ch[0].total, undistilled: ch[0].undistilled }, { total: ROWS.length, undistilled: SENT.length });
   ok("채널 고르기 — 전체 수는 그대로, 안 읽은 수는 보낼 자료만");
+
+  const filtered = { ...lane, include_channels: [CH], prefilter_rules: { min_chars: 1 } };   // 본문이 두 글자라 모두 지나간다
+  const { msgs, pass_msgs } = await D.measureFilterImpact(filtered);
+  assert.deepEqual({ msgs, pass_msgs }, { msgs: SENT.length, pass_msgs: SENT.length });
+  assert.equal((await D.tuneDistiller(filtered)).baseline.msgs, SENT.length);
+  ok("미리보기와 튜닝 — «AI에게 보내는 것» 과 범위 전체가 보낼 자료만");
 } finally { await clean(); }
 
 console.log(`\n${pass} 통과`);

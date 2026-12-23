@@ -779,6 +779,10 @@ function havingFor(r: Record<string, unknown>, p: Params, keywords: string[]): s
   return c.join(r.match === "any" ? " OR " : " AND ");
 }
 
+/** 미리보기와 튜닝이 세는 자료(별명 없음) — 증류에 보낼 것만. chans = 채널 목록을 실은 파라미터 자리, 전 채널이면 null. */
+const measuredSources = (chans: string | null): string =>
+  `source WHERE lifecycle='active' AND ${distillableSql("source")}${chans ? ` AND COALESCE(fields->>'container_name','') = ANY(${chans}::text[])` : ""}`;
+
 // grid 시뮬레이션 쿼리 조립(순수 — 테스트 seam). 조립형 SQL 은 절을 빠뜨려도 컴파일이 통과하므로
 //  구조를 테스트로 잠근다(실측: FROM th 를 빠뜨려 런타임 500 'column msgs does not exist').
 export function buildGridSql(rules: Record<string, unknown>, p: Params, keywords: string[], chans: string[]): string {
@@ -788,7 +792,7 @@ export function buildGridSql(rules: Record<string, unknown>, p: Params, keywords
                 count(*)::int AS msgs,
                 bool_or(EXISTS (SELECT 1 FROM knowledge_source ks WHERE ks.source_id = source.id)) AS became,
                 (${havingFor(rules, p, keywords)}) AS pass
-         FROM source WHERE lifecycle='active' ${chParam ? `AND COALESCE(fields->>'container_name','') = ANY(${chParam}::text[])` : ""}
+         FROM ${measuredSources(chParam)}
          GROUP BY 1)
        SELECT COALESCE(sum(msgs) FILTER (WHERE pass), 0)::int AS pass_msgs,
               count(*) FILTER (WHERE became AND pass)::int AS keep
@@ -895,12 +899,12 @@ export async function measureFilterImpact(d: DistillerRow): Promise<FilterImpact
   const rules = (d.prefilter_rules && typeof d.prefilter_rules === "object" ? d.prefilter_rules : {}) as Record<string, unknown>;
   const filtered = isPrefilterActive(d);
 
-  const chanFilter = chans.length ? `AND COALESCE(fields->>'container_name','') = ANY($1::text[])` : "";
+  const from = measuredSources(chans.length ? "$1" : null);
   const base = await q(itemsPool,
     `WITH th AS (
        SELECT ${threadIdSql("")} AS tid, count(*)::int AS msgs,
               bool_or(EXISTS (SELECT 1 FROM knowledge_source ks WHERE ks.source_id = source.id)) AS became
-       FROM source WHERE lifecycle='active' ${chanFilter} GROUP BY 1)
+       FROM ${from} GROUP BY 1)
      SELECT count(*)::int AS threads, COALESCE(sum(msgs),0)::int AS msgs,
             count(*) FILTER (WHERE became)::int AS kt FROM th`,
     chans.length ? [chans] : []);
@@ -922,7 +926,7 @@ export async function measureFilterImpact(d: DistillerRow): Promise<FilterImpact
 //  호출부가 채널을 좁히도록 안내한다(channel_scope 를 그대로 돌려준다).
 export async function tuneDistiller(d: DistillerRow, candidates?: Array<{ label: string; rules: Record<string, unknown> }>): Promise<DistillerTuning> {
   const chans = (d.include_channels ?? []).map((s) => String(s).trim()).filter(Boolean);
-  const chanFilter = chans.length ? `AND COALESCE(fields->>'container_name','') = ANY($1::text[])` : "";
+  const from = measuredSources(chans.length ? "$1" : null);
   const chArgs: unknown[] = chans.length ? [chans] : [];
 
   const base = await q(itemsPool,
@@ -930,7 +934,7 @@ export async function tuneDistiller(d: DistillerRow, candidates?: Array<{ label:
        SELECT ${threadIdSql("")} AS tid,
               count(*)::int AS msgs,
               bool_or(EXISTS (SELECT 1 FROM knowledge_source ks WHERE ks.source_id = source.id)) AS became
-       FROM source WHERE lifecycle='active' ${chanFilter} GROUP BY 1)
+       FROM ${from} GROUP BY 1)
      SELECT count(*)::int AS threads, sum(msgs)::int AS msgs, count(*) FILTER (WHERE became)::int AS kt FROM th`, chArgs);
 
   // 키워드 후보 — 지식 스레드에 등장하고 나머지엔 드문 토큰. 한국어 형태소 분석 없이 공백·기호 분리(조사가 붙어도
@@ -940,7 +944,7 @@ export async function tuneDistiller(d: DistillerRow, candidates?: Array<{ label:
        SELECT ${threadIdSql("")} AS tid,
               string_agg(COALESCE(body_md,''), ' ') AS txt,
               bool_or(EXISTS (SELECT 1 FROM knowledge_source ks WHERE ks.source_id = source.id)) AS became
-       FROM source WHERE lifecycle='active' ${chanFilter} GROUP BY 1),
+       FROM ${from} GROUP BY 1),
      w AS (SELECT became, lower(t) AS term FROM th, unnest(regexp_split_to_array(txt, '[^가-힣a-zA-Z0-9]+')) AS t
            WHERE length(t) BETWEEN 2 AND 12)
      SELECT term, count(*) FILTER (WHERE became)::int AS in_k, count(*) FILTER (WHERE NOT became)::int AS in_o
