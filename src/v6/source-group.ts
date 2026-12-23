@@ -48,8 +48,8 @@ export function sourceGroupOf(row: { external_system?: string | null; fields?: R
   return "collected";
 }
 
-/** 그림 파일의 확장자. fields.ext 는 소문자로 적힌다(ingest/local-file-core.ts extOf). */
-const IMAGE_EXT = ["png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "svg"];
+/** 그림 파일의 확장자. fields.ext 는 소문자로 적힌다(ingest/local-file-core.ts extOf — 등록할 때도 이 목록을 쓴다). */
+export const IMAGE_EXT = ["png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "svg"];
 
 /**
  * 증류에 보낼 자료인가 — AI 세션이 만든 그림만 뺀다(#6128). 배치를 고르는 자리와 남은 수를 세는 자리가 모두 이 조건을 쓴다.
