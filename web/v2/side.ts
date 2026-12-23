@@ -2590,11 +2590,14 @@ function renderWiki(): void {
       p.open ? el('div', { class: 'v2-ksp-b' }, ...kids) : null);
   };
   const build = (alloc: Record<string, number>): HTMLElement[] => {
-    if (!plans.length) return [el('p', { class: 'v2-empty', text: wikiCats ? '아직 분류가 없어요.' : '불러오는 중…' })];
+    if (!plans.length && !wikiCats) return [el('p', { class: 'v2-empty', text: '불러오는 중…' })];
+    const headRow = el('div', { class: 'v2-app-group v2-kgroup', role: 'presentation' },
+      el('span', { class: 'n', text: '분류' }),
+      el('a', { class: 'v2-kedit', href: '#/taxonomy', title: '묶음과 분류를 고칩니다' }, icon('pen', 'v2-kedit-ic'), el('span', { text: '편집' })));
+    //  분류가 하나도 없어도 [편집]은 선다(#6689) — 앱 목록에 분류체계가 없어서 여기가 첫 분류를 만들러 가는 입구다(새 워크스페이스).
+    if (!plans.length) return [headRow, el('p', { class: 'v2-empty', text: '아직 분류가 없어요.' })];
     return [
-      el('div', { class: 'v2-app-group v2-kgroup', role: 'presentation' },
-        el('span', { class: 'n', text: '분류' }),
-        el('a', { class: 'v2-kedit', href: '#/taxonomy', title: '묶음과 분류를 고칩니다' }, icon('pen', 'v2-kedit-ic'), el('span', { text: '편집' }))),
+      headRow,
       ...parts.map((x) => card(x, alloc[x.p.key] ?? x.rows.length)),
     ];
   };

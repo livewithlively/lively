@@ -9,6 +9,7 @@
 // 엣지 표(스크래치패드 spec-side-foot-phone.md):
 //  F1~F4 자료 · 분류체계 · 세션 이력 · 앱빌더 — 구역 도크 없음(세션 이력 「세션 목록」 · 앱빌더 「앱 찾기」 는 그 앱의 문이라 남는다)
 //  F8 분류 편집(#6689) — 위키 구역의 화면이다 · [완료] 로 위키에 돌아간다(위키를 끄면 없다) · 고치고 돌아온 위키는 새로고침 없이 새 이름을 보인다
+//  F9 분류가 0개인 워크스페이스(#6689) — 위키 사이드바에 [편집] 이 선다
 //  F5 구역 넷 — 도크 없음(#5568 · 종전엔 도크 셋 그대로) · F6 레일 숨김 — 앱 사이드바에 [앱] · [나] 줄 · 도크 없음 · F7 보이는 게 없는 발치는 자리를 안 차지한다
 //  P1~P8 좁은 폭 ☰ — 사이드바 없는 앱은 ☰ 없음 · 어떤 길로도 서랍 안 열림 · 넓은 폭 단추는 그대로 · 문턱 넘나들기 · 열린 서랍 닫기 · 폰 탭 바 · setSide 부재
 //  W 셸 배선 — main.ts 가 사이드바 주인으로 setSide 를 부른다
@@ -131,6 +132,11 @@ async function PAGE_FOOT() {
   R.f8.edit = await at("#/taxonomy", "taxonomy");
   window.__cats = [cat(1, "결제와 정산"), cat(2, "배포")];
   R.f8.after = await at("#/knowledge", "app:knowledge");
+  // F9 — 분류도 묶음도 없는 새 워크스페이스
+  window.__cats = []; window.__groups = [];
+  await at("#/taxonomy", "taxonomy");
+  const none = await at("#/knowledge", "app:knowledge");
+  R.f9 = { rows: none.rows, edit: [...host.querySelectorAll(".v2-app-list a.v2-kedit")].map((a) => a.getAttribute("href")), empty: txt(host.querySelector(".v2-app-list .v2-empty")) };
   const was = Side.state.me;
   Side.state.me = { ...(was || {}), ui_nav: { tabs: { knowledge: false } } };
   R.f8.off = await at("#/taxonomy", "taxonomy");
@@ -367,6 +373,7 @@ check(S.sessions && S.sessions.footH > 0, "F7 문이 있는 발치(세션 이력
   same(A.rows, ["결제와 정산", "배포"], "F8 고치고 돌아온 위키는 새로고침 없이 새 이름을 보인다");
   same([N.app, N.done], ["taxonomy", []], "F8 위키를 끈 워크스페이스에는 [완료] 가 없다");
 }
+same(F.f9, { rows: [], edit: ["#/taxonomy"], empty: "아직 분류가 없어요." }, "F9 분류가 하나도 없어도 위키 사이드바에 [편집] 이 선다 — 앱 목록에 없으니 첫 분류를 만들러 가는 입구다");
 same(F.errors, [], "F  페이지 예외 없음");
 
 // ── P ──
