@@ -35,14 +35,14 @@ final class LivelyPhoneChromeStateTests: XCTestCase {
         }
 
         func send(_ seq: Int, id: String = "doc-a", terminal: Bool = false, search: Bool = false, theme: String = "light",
-                  dock: Bool = true, workspaceOpen: Bool? = nil, dim: [String: Any]? = nil, menu: [String: Any]? = nil) {
+                  dock: Bool = true, workspaceOpen: Bool? = nil, dim: [String: Any]? = nil, menu: [String: Any]? = nil, workspace: String = "Lively") {
             let face: [String: Any] = ["text": "L", "background": "#153D33", "foreground": "#FFFFFF"]
             var profile: [String: Any] = ["name": "내 프로필", "face": face]
             profile["menu"] = menu
             var state: [String: Any] = [
                 "version": 1, "type": "state", "documentId": id, "seq": seq,
                 "theme": theme, "headerVisible": true, "dockVisible": dock, "terminal": terminal, "page": "home",
-                "header": ["background": "#D0F5EB", "workspace": ["name": "Lively", "face": face], "profile": profile, "canSide": true, "canAside": true],
+                "header": ["background": "#D0F5EB", "workspace": ["name": workspace, "face": face], "profile": profile, "canSide": true, "canAside": true],
                 "search": ["open": search, "query": "", "placeholder": "검색", "focusSeq": seq, "editSeq": 0],
             ]
             state["workspaceOpen"] = workspaceOpen
@@ -153,6 +153,29 @@ final class LivelyPhoneChromeStateTests: XCTestCase {
         XCTAssertEqual(button.name.text, "Lively")
         XCTAssertEqual(button.name.font.pointSize, 22, accuracy: 4)
         XCTAssertNotNil(button.face.image)
+    }
+
+    func testLongWorkspaceNameLeavesRoomForMenuAndAvatar() throws {
+        for width: CGFloat in [375, 402, 440] {
+            let f = Fixture()
+            let window = UIWindow(frame: CGRect(x: 0, y: 0, width: width, height: 874))
+            window.rootViewController = f.navigation
+            window.isHidden = false
+            f.send(1, workspace: "이름이 아주 긴 워크스페이스 이름이 아주 긴 워크스페이스"); f.replies[0].1(true)
+            f.controller.geometryDidChange()
+            window.layoutIfNeeded()
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.3))
+            let bar = f.navigation.navigationBar
+            let items = try XCTUnwrap(f.content.navigationItem.rightBarButtonItems)
+            let name = try XCTUnwrap(f.content.navigationItem.leftBarButtonItem?.frame(in: bar))
+            let avatar = try XCTUnwrap(items[0].frame(in: bar), "avatar folded away at \(width)")
+            let menu = try XCTUnwrap(items[1].frame(in: bar), "menu folded away at \(width)")
+            print("LONGNAME \(width) name=\(name) menu=\(menu) avatar=\(avatar)")
+            XCTAssertLessThan(name.maxX, menu.minX, "\(width)")
+            XCTAssertLessThanOrEqual(menu.maxX, avatar.minX + 1, "\(width)")
+            XCTAssertLessThanOrEqual(avatar.maxX, width, "\(width)")
+            window.isHidden = true
+        }
     }
 
     func testAvatarUsesSystemMenuFromPageAndStaysAButtonForOlderPages() throws {
