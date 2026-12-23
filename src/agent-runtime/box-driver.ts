@@ -15,7 +15,7 @@ import type { PortableExecution } from "./portable-transfer.js";
 import { currentWorkspaceId } from "./ports.js";
 import { asideFolder } from "./transfer-texts.js";
 import { closeTurnEffects, lastTransfer, moveNote, reopened, sessionPoint } from "./turn-transfer-store.js";
-import type { Attempt, Candidate, Location, MoveRequest, Seat, Transfer } from "./turn-transfer.js";
+import { samePlace, type Attempt, type Candidate, type Location, type MoveRequest, type Seat, type Transfer } from "./turn-transfer.js";
 
 export interface BoxRow {
   id:string; owner:string; harness:string; node_id:string|null; conversation:string|null; transcript_path:string|null;
@@ -216,6 +216,9 @@ export function boxDriver(d:BoxDeps) {
       portableRoot(row) ? await latestFiles(m.from) : null;
     const root=portableRoot(row);
     if (!want || !root) return !m.checkpoint || m.checkpoint.files===NO_FILES ? {project:row.project_id,digest:NO_FILES} : null;
+    // 같은 자리에서 사양만 바꾸면 작업 폴더가 거기 그대로 있어 풀지 않는다. 컨테이너로 띄우는 컴퓨터는 앞 시도의 컨테이너가 있는 동안
+    // 새 시도의 것을 열지 않으므로, 풀려고 하면 떠나지도 못한다.
+    if (m.request.respec && samePlace(m.from.place,m.to.place)) return {project:row.project_id,digest:want.digest};
     // 사람이 고른 이동이면 겹친 파일을 어떻게 할지 묻고 기다린다. 끊긴 자리를 이어받을 때는 기다릴 사람이 없다. 여기 것을 지키고 세션의 것은 따로 둔다.
     const seat=d.seat(m.to.place), aside=m.lost || (await moveNote(m.id))?.beside ? asideFolder(m) : null;
     const r=await files(seat,m.to.place,{action:"pull",...root,...ref(m.to),need:needOf(m.request),cwd:row.subpath,...(aside ? {aside} : {}),
