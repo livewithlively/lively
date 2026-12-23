@@ -10,7 +10,7 @@
 //  L. 목록 줄 — 쉬는 중은 꺼진 것이 아니다 · 앱 소식이 끊기면 오프라인 · 연결 끊음이 먼저 · 들어 있는 컴퓨터 바로 아래
 //  D. 칸(런타임) — D1 고른 도구만 enable 로 · 하나도 안 고르면 부르지 않는다 / D2 도는 동안 단추가 잠기고 한 번만 부른다 / D3 작업이 도는데 끄면 묻는다 ·
 //     [취소] 면 부르지 않는다 / D4 폴더 해제는 그 번호로 / D5 그만둔 동작은 실패라고 하지 않는다 / D6 앱이 알려 온 변화로 다시 그린다 · 고른 도구는 남는다 /
-//     D7 다리가 없으면 숨는다 / D8 새 컴퓨터 창 — [나중에] 는 미룸을 적고 부르지 않는다 · [준비하기] 는 enable 한 번
+//     D10 연결한 계정의 도구만 미리 고른다 / D11 나중에 연결한 계정을 앱에 알린다 / D7 다리가 없으면 숨는다 / D8 새 컴퓨터 창 — [나중에] 는 미룸을 적고 부르지 않는다 · [준비하기] 는 enable 한 번
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, writeFileSync } from "node:fs";
@@ -82,6 +82,10 @@ t("P ★ 먼저 묻기 — AI 도구가 없는 새 컴퓨터에만, 30일에 한
   assert.equal(ask({ snoozedAt: NOW + 1 }), true, "시계가 뒤로 간 컴퓨터에서 영영 묻지 않는다");
   assert.equal(ask({ snoozedAt: NaN }), true);
 });
+t("A ★ 미리 고를 도구 — 이미 고른 것 · 연결한 계정의 것 · 맞는 계정이 없거나 모르면 전부", () => {
+  const pick = (connected, wanted = []) => G.defaultTools(st({ harnesses: TOOLS.map((x) => ({ ...x, wanted: wanted.includes(x.id) })) }), connected);
+  assert.deepEqual(pick(["codex", "claude"]), ["claude", "codex"]); assert.deepEqual(pick(["codex", "grok"]), ["codex"]); for (const none of [[], ["grok"], null]) assert.deepEqual(pick(none), ["claude", "codex"]); assert.deepEqual(pick(["codex"], ["claude"]), ["claude"]);
+});
 const row = (o) => MY.readMyComputers({ nodes: [{ id: "guest-1", name: "맥북 (격리)", platform: "linux", enabled: true, online: false, last_seen: "2026-12-22T03:00:00Z", host_node: "mac", ...o, guest: { state: "idle", os: "darwin", at: "2026-12-22T04:59:30Z", ...o?.guest } }] })[0];
 t("L1 ★ 목록 줄 — 쉬는 중은 꺼진 것이 아니다 · 소식이 끊기면 오프라인 · 연결 끊음이 먼저", () => {
   const v = (o) => MY.pcRowView(row(o), { thisId: null, now: NOW });
@@ -103,7 +107,10 @@ t("L2 순서 — 들어 있는 컴퓨터 바로 아래 · 그 컴퓨터가 목�
 if (findChrome()) {
   const dir = mkdtempSync(path.join(tmpdir(), "guest-pane-")), entry = path.join(dir, "e.ts");
   writeFileSync(entry, `
-import { guestSection, maybePromptGuest } from ${JSON.stringify(path.join(HERE, "web/v2/me-guest.ts"))};
+import { followAccounts, guestSection, maybePromptGuest } from ${JSON.stringify(path.join(HERE, "web/v2/me-guest.ts"))};
+import { connectedAi } from ${JSON.stringify(path.join(HERE, "web/v2/ai-connected.ts"))};
+let accounts: string[] = [], slow: any = null; const asked: string[] = [];
+(window as any).fetch = async (u: any) => { asked.push(String(u)); if (slow) await slow; return new Response(JSON.stringify({ accounts: ['claude', 'codex', 'grok'].map((key) => ({ key, loggedIn: accounts.includes(key) })) }), { headers: { 'content-type': 'application/json' } }); };
 const RAW = ${JSON.stringify(raw())}, TOOLS = ${JSON.stringify(TOOLS)}; const R: any = {}; const calls: any[] = []; let state: any = {}, push: any = null, answer: any = { ok: true }, hold: any = null;
 const call = (m: string) => async (...a: any[]) => { calls.push([m, ...a]); if (hold) await hold; return answer; };
 const guest: any = { state: async () => state, onChange: (cb: any) => { push = cb; return () => { push = null; calls.push(['off']); }; } };
@@ -113,7 +120,7 @@ const tick = (ms = 30) => new Promise((r) => setTimeout(r, ms)); const q = (s: s
 async function mount(s: any) { wipe(); (window as any).livelyDesktop = { guest, computer: { state: async () => pc } }; state = { ...RAW, ...s }; const sec = guestSection(); document.body.append(sec.node); sec.init(); await tick(); return sec.node; }
 let pc: any = { tools: [] };
 (async () => {
-  await mount({ state: 'needs-consent', reason: 'not-enabled', enabled: false });
+  let answerNow: any; slow = new Promise((r) => { answerNow = r; }); await mount({ state: 'needs-consent', reason: 'not-enabled', enabled: false }); R.waits = [!!q('[data-guest-pill]'), !!q('[data-guest-act=enable]')]; slow = null; answerNow(); await tick();
   q('[data-guest-pick=codex]').click(); push({ ...state, percent: null }); await tick(); R.keptPick = [q('[data-guest-pick=claude]').checked, q('[data-guest-pick=codex]').checked];
   q('[data-guest-act=enable]').click(); await tick(); R.enable = took();
   q('[data-guest-pick=claude]').click(); q('[data-guest-act=enable]').click(); await tick(); R.enableNone = took();
@@ -143,6 +150,12 @@ let pc: any = { tools: [] };
   const quick = { ...w, pollMs: 20 }; pc = { tools: [], busy: 'setup' }; const asking = { ...state }; state = { ...asking, state: 'off', reason: 'signed-out' };
   p = maybePromptGuest(quick); await tick(120); R.earlyOff = !!q('.ov-confirm'); state = asking; await tick(120); R.earlyBusy = !!q('.ov-confirm'); pc = { tools: [] }; await tick(200); R.asksAfter = !!q('.ov-confirm'); q('.ov-confirm .btn-ghost').click(); await p;
   localStorage.clear(); await tick(300); state = { ...asking, state: 'off', reason: 'signed-out' }; R.givesUp = await maybePromptGuest({ ...quick, maxWaitMs: 80 }); state = { ...asking, state: 'unsupported', reason: 'mac-intel' }; R.cannot = await maybePromptGuest(quick);
+  //  연결한 AI 계정
+  const again = async (list: string[]) => { accounts = list; await connectedAi({ fresh: true }); };
+  took(); await again(['claude', 'grok']); await mount({ state: 'needs-consent', reason: 'not-enabled', enabled: false }); R.byAccount = [q('[data-guest-pick=claude]').checked, q('[data-guest-pick=codex]').checked]; q('[data-guest-act=enable]').click(); await tick(); R.enableBy = took();
+  localStorage.clear(); wipe(); state = { ...asking }; p = maybePromptGuest(quick); await tick(60); q('.ov-confirm .btn-primary').click(); await p; R.promptBy = took(); await tick(300);
+  state = { ...asking, state: 'off', reason: 'signed-out' }; followAccounts(); await tick(); R.oldApp = took(); guest.accounts = call('accounts'); followAccounts(); await tick(); R.beforeReady = took();
+  push({ ...RAW, state: 'idle' }); await tick(); push({ ...RAW, state: 'ready' }); await tick(); R.follow = took(); await again(['claude', 'codex']); await tick(); R.followMore = took(); await again(['claude', 'codex']); await tick(); R.followSame = took();
   done(R);
 })().catch((e) => done({ error: String(e && e.stack || e), ...R }));
 function done(v: any) { const pre = document.createElement('pre'); pre.id = 'out'; pre.textContent = JSON.stringify(v) + 'ENDRESULT'; document.body.replaceChildren(pre); }
@@ -152,7 +165,7 @@ function done(v: any) { const pre = document.createElement('pre'); pre.id = 'out
   const got = readOut(await dumpDom(findChrome(), { html: page, serve: true, prefix: "me-guest-", virtualTimeBudget: 30000, timeoutMs: 90000, args: ["--window-size=1200,900"] }));
   const R = got.text ? JSON.parse(got.text) : { error: `결과가 없다: ${got.out}` };
   if (R.error) console.log(R.error);
-  t("D1 ★ 고른 도구만 넘긴다 · 다시 그려도 고른 것이 남는다 · 하나도 없으면 부르지 않는다", () => { assert.deepEqual(R.keptPick, [true, false]); assert.deepEqual(R.enable, [["enable", { harnesses: ["claude"] }]]); assert.deepEqual(R.enableNone, []); assert.equal(R.noSwitch, true); });
+  t("D1 ★ 고른 도구만 넘긴다 · 다시 그려도 고른 것이 남는다 · 하나도 없으면 부르지 않는다", () => { assert.deepEqual(R.keptPick, [true, false]); assert.deepEqual(R.enable, [["enable", { harnesses: ["claude"], accounts: [] }]]); assert.deepEqual(R.enableNone, []); assert.equal(R.noSwitch, true); });
   t("D2 도는 동안 잠기고 한 번만 부른다", () => { assert.equal(R.locked, true); assert.deepEqual(R.once, [["resume"]]); });
   t("D3 ★ 작업이 도는데 끄면 묻는다 · 그만두면 부르지 않고 켜짐 그대로", () => { assert.equal(R.askedOff, true); assert.deepEqual(R.offCancelled, []); assert.equal(R.stillOn, true); assert.deepEqual(R.offYes, [["disable"]]); });
   t("D4 폴더 해제는 그 번호로 · 열리지 않는 폴더는 까닭을 말한다", () => { assert.deepEqual(R.folderOff, [["removeFolder", "bbbbbbbbbbbb"]]); assert.match(R.folderText[0], /읽기만/); assert.match(R.folderText[1], /장치/); });
@@ -163,10 +176,17 @@ function done(v: any) { const pre = document.createElement('pre'); pre.id = 'out
   t("D7 다리가 없으면 숨는다", () => assert.equal(R.hidden, true));
   t("D8 ★ 새 컴퓨터 창 — [나중에] 는 부르지 않고 미룬다 · [준비하기] 는 한 번 · 쓰던 도구가 있으면 안 묻는다", () => {
     assert.deepEqual([R.later, R.laterCalls, R.again], ["later", [], "none"]);
-    assert.deepEqual([R.started, R.startCalls], ["started", [["enable", { harnesses: ["claude", "codex"] }]]]); assert.equal(R.hasTools, "none");
+    assert.deepEqual([R.started, R.startCalls], ["started", [["enable", { harnesses: ["claude", "codex"], accounts: [] }]]]); assert.equal(R.hasTools, "none");
   });
   t("D9 ★ 로그인 직후의 «꺼짐» 으로 정하지 않는다 · 앱이 바쁘면 기다린다 · 끝내 모르거나 못 쓰는 컴퓨터면 묻지 않는다", () => {
     assert.deepEqual([R.earlyOff, R.earlyBusy, R.asksAfter], [false, false, true]); assert.deepEqual([R.givesUp, R.cannot], ["none", "none"]);
+  });
+  t("D10 ★ 연결한 계정의 도구만 미리 고른다(칸 · 새 컴퓨터 창) · 계정을 읽기 전에는 준비 단추가 없다", () => {
+    assert.deepEqual(R.waits, [true, false]); assert.deepEqual(R.byAccount, [true, false]);
+    const once = [["enable", { harnesses: ["claude"], accounts: ["claude"] }]]; assert.deepEqual([R.enableBy, R.promptBy], [once, once]);
+  });
+  t("D11 ★ 준비한 컴퓨터의 앱에 연결한 계정을 알린다 · 앱이 계정을 따라오기 전에는 말하지 않고 기다린다 · 달라졌을 때만 · 옛 앱에는 부르지 않는다", () => {
+    assert.deepEqual([R.oldApp, R.beforeReady], [[], []]); assert.deepEqual(R.follow, [["accounts", ["claude"]]]); assert.deepEqual(R.followMore, [["accounts", ["claude", "codex"]]]); assert.deepEqual(R.followSame, []);
   });
 } else console.log("skip  D — 크롬이 없다");
 console.log(`\n${pass} passed, ${fail} failed`);

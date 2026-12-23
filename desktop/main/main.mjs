@@ -3124,7 +3124,7 @@ const fromWorkspace = (e) => {
 };
 const onComputer = (channel, fn) => ipcMain.handle(channel, computerHandler(fromWorkspace, fn));
 //  격리 실행(#6707) — 채널마다 고정 동작 하나. 내려받기 · 폴더 · 지우기는 guest-app 이 네이티브 확인을 받은 뒤에만 한다.
-for (const [channel, name] of [[IPC_WEB.GUEST_STATE, "state"], [IPC_WEB.GUEST_ENABLE, "enable"], [IPC_WEB.GUEST_PLATFORM, "platform"], [IPC_WEB.GUEST_TOOL, "tool"], [IPC_WEB.GUEST_DISABLE, "disable"], [IPC_WEB.GUEST_RESUME, "resume"], [IPC_WEB.GUEST_REMOVE, "remove"],
+for (const [channel, name] of [[IPC_WEB.GUEST_STATE, "state"], [IPC_WEB.GUEST_ENABLE, "enable"], [IPC_WEB.GUEST_PLATFORM, "platform"], [IPC_WEB.GUEST_TOOL, "tool"], [IPC_WEB.GUEST_ACCOUNTS, "accounts"], [IPC_WEB.GUEST_DISABLE, "disable"], [IPC_WEB.GUEST_RESUME, "resume"], [IPC_WEB.GUEST_REMOVE, "remove"],
   [IPC_WEB.GUEST_FOLDER_ADD, "addFolder"], [IPC_WEB.GUEST_FOLDER_REMOVE, "removeFolder"], [IPC_WEB.GUEST_LAN, "setLan"]])
   onComputer(channel, async (arg) => (guest ? guest.bridge[name](arg) : { available: false }));
 onComputer(IPC_WEB.COMPUTER_STATE, async () => { await refreshState(); return computerState(); });

@@ -5,11 +5,13 @@ import { el, toast } from '../core.js';
 import { confirmDialog } from '../ui-primitives.js';
 import { TOOL_LOGO } from '../lib/ai-logos.js';
 import { readComputerState } from '../lib/computer-rules.js';
-import { defaultTools, folderNote, guestSwitch, guestView, readGuestState, shouldPromptGuest, type GuestAction, type GuestState } from '../lib/guest-rules.js';
+import { defaultTools, folderNote, guestSwitch, guestView, readGuestState, shouldPromptGuest, toolsOf, type GuestAction, type GuestState } from '../lib/guest-rules.js';
+import { connectedAi, onConnectedAi } from './ai-connected.js';
 
 interface GuestBridge {
   state(): Promise<unknown>;
-  enable(o: { harnesses: string[] }): Promise<unknown>; platform(): Promise<unknown>; tool(id: string): Promise<unknown>;
+  enable(o: { harnesses: string[]; accounts: string[] }): Promise<unknown>; platform(): Promise<unknown>; tool(id: string): Promise<unknown>;
+  accounts?(ids: string[]): Promise<unknown>;   // 옛 앱에는 없다
   disable(): Promise<unknown>; resume(): Promise<unknown>; remove(): Promise<unknown>;
   addFolder(): Promise<unknown>; removeFolder(id: string): Promise<unknown>; setLan(on: boolean): Promise<unknown>;
   onChange(cb: (s: unknown) => void): () => void;
@@ -51,6 +53,7 @@ export function guestSection(moved?: () => void): { node: HTMLElement; usable: (
   const bridge = guestBridge();
   let cur: GuestState | null = null, busy = false;
   let picks: Set<string> | null = null;   // 준비 전에 고른 AI 도구. 화면을 다시 그려도 남는다
+  let connected: string[] | null | undefined, reading: Promise<void> | null = null;   // 연결한 AI 계정. 읽기 전(undefined)에는 준비 단추를 그리지 않는다. 맞지 않는 도구가 골라져 보인다
 
   async function run(what: string, fn: () => Promise<unknown>, done = ''): Promise<void> {
     if (busy) return;
@@ -75,7 +78,7 @@ export function guestSection(moved?: () => void): { node: HTMLElement; usable: (
     if (a === 'enable') {
       const harnesses = [...(picks ?? [])];
       if (!harnesses.length) { toast('준비할 AI 도구를 하나 이상 골라 주세요.', true); return; }
-      void run('준비', () => bridge!.enable({ harnesses }));
+      void run('준비', () => bridge!.enable({ harnesses, accounts: toolsOf(cur!, connected ?? null) }));
     } else if (a === 'platform') void run('Windows 기능 켜기', () => bridge!.platform());
     else void run('켜기', () => bridge!.resume());
   };
@@ -94,7 +97,8 @@ export function guestSection(moved?: () => void): { node: HTMLElement; usable: (
     const now = !!cur && cur.state !== 'unsupported';
     if (now !== usable) { usable = now; moved?.(); }
     if (!cur) { node.replaceChildren(); return; }
-    const s = cur, v = guestView(s), on = guestSwitch(s);
+    const s = cur, view = guestView(s), on = guestSwitch(s), wait = view.action === 'enable' && connected === undefined, v = wait ? { ...view, action: null } : view;
+    if (wait) reading ??= connectedAi().then((ids) => { connected = ids; paint(); });
     const kids: (HTMLElement | null)[] = [
       el('div', { class: 'v2me-sec-h' }, el('h4', { class: 'v2me-sec-t', text: '이 컴퓨터에서 격리 실행' }),
         el('span', { class: 'pill' + (v.tone === 'ok' ? ' pill-ok' : v.tone === 'warn' ? ' pill-warn' : ''), text: v.pill, 'data-guest-pill': s.state })),
@@ -106,7 +110,7 @@ export function guestSection(moved?: () => void): { node: HTMLElement; usable: (
       if (v.progress !== null) { bar.style.width = `${v.progress}%`; bar.className = 'is-known'; }
       kids.push(el('div', { class: 'v2mc-prog' }, el('div', { class: 'v2mc-prog-bar', 'aria-hidden': 'true' }, bar)));
     }
-    if (v.action === 'enable') { picks ??= new Set(defaultTools(s)); kids.push(toolPicks(s, picks)); }
+    if (v.action === 'enable') { picks ??= new Set(defaultTools(s, connected ?? null)); kids.push(toolPicks(s, picks)); }
     if (v.action) kids.push(el('div', { class: 'v2mc-acts' }, btn(v.actionText, () => act(v.action!), 'btn btn-primary btn-sm', v.action)));
     if (on !== null) {
       kids.push(sw('이 컴퓨터에서 실행', s.size ? `켜져 있는 동안 CPU ${s.size.cpus}개와 메모리를 최대 ${s.size.memoryGb}GB까지 씁니다.` : '끄면 모든 작업이 중앙 컴퓨터에서 열립니다.', on, (x) => { void power(x); }, 'power'));
@@ -173,7 +177,7 @@ export async function maybePromptGuest(o: { waitFree: () => Promise<boolean>; op
     break;
   }
   if (!(await o.waitFree())) return 'none';
-  const picks = new Set(defaultTools(guest!));
+  const connected = await connectedAi(), picks = new Set(defaultTools(guest!, connected));
   const yes = await confirmDialog({
     title: '이 컴퓨터에서도 AI가 일하게 할까요?', confirmText: '준비하기', cancelText: '나중에',
     message: 'AI가 이 컴퓨터 안의 전용 공간에서만 일합니다. 이 컴퓨터의 파일은 직접 연결한 폴더만 볼 수 있습니다.',
@@ -181,11 +185,31 @@ export async function maybePromptGuest(o: { waitFree: () => Promise<boolean>; op
   });
   const later = (): 'later' => { try { localStorage.setItem(SNOOZE_KEY, String(Date.now())); } catch (_) { /* 다음에 또 묻는다 */ } return 'later'; };
   if (!yes || !picks.size) return later();
-  const r = await ask(() => bridge.enable({ harnesses: [...picks] }));
+  const r = await ask(() => bridge.enable({ harnesses: [...picks], accounts: toolsOf(guest!, connected) }));
   if (r.cancelled) return later();
   const action = o.openComputer ? { label: '진행 보기', run: o.openComputer } : undefined;
   if (!r.ok) { toast(r.text || '준비를 시작하지 못했습니다.', { error: true, ...(action ? { action } : {}) }); return 'none'; }
   const reboot = readGuestState(await bridge.state().catch(() => null))?.state === 'needs-reboot';
   toast(`${reboot ? '컴퓨터를 다시 시작하면 준비를 이어갑니다.' : '이 컴퓨터를 준비하고 있습니다.'} 그동안 중앙 컴퓨터에서 바로 일할 수 있습니다.`, action ? { action } : {});
   return 'started';
+}
+
+/**
+ * 연결한 AI 계정을 앱에 알린다. 준비한 뒤에 다른 계정을 연결하면 앱이 그 계정의 도구를 격리 실행에 받는다.
+ *  앱은 켜지고 조금 뒤에야 이 계정을 따라온다. 그 전에 한 말은 사라지므로, 준비를 허락한 상태가 된 다음에 말한다.
+ */
+export function followAccounts(): void {
+  const bridge = guestBridge();
+  if (!bridge?.accounts) return;
+  let ids: string[] | null = null, guest: GuestState | null = null, told = '';
+  const tell = (): void => {
+    const mine = guest?.enabled ? toolsOf(guest, ids).join() : '';
+    if (mine && mine !== told) void ask(() => bridge.accounts!(mine.split(',')));
+    told = mine;
+  };
+  const saw = (raw: unknown): void => { guest = readGuestState(raw); tell(); };
+  bridge.onChange(saw);
+  void bridge.state().then(saw, () => undefined);
+  onConnectedAi((v) => { ids = v; tell(); });
+  void connectedAi();
 }

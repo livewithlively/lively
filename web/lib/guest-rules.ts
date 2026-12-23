@@ -82,11 +82,16 @@ export function guestSwitch(s: GuestState): boolean | null {
 export const folderNote = (f: GuestFolder): string => (f.ok ? (f.write ? '읽기와 쓰기' : '읽기만')
   : f.reason === 'folder-changed' ? '다른 폴더로 바뀌어 열지 않았습니다' : '지금 열 수 없습니다. 장치가 연결되어 있는지 확인해 주세요');
 
-/** 준비할 때 미리 골라 둘 AI 도구. 이미 고른 것이 있으면 그대로, 없으면 전부. */
-export function defaultTools(s: GuestState): string[] {
-  const chosen = s.tools.filter((t) => t.wanted).map((t) => t.id);
-  return chosen.length ? chosen : s.tools.map((t) => t.id);
+/**
+ * 준비할 때 미리 골라 둘 AI 도구. 이미 고른 것이 있으면 그대로, 없으면 연결한 AI 계정에 맞는 것이다.
+ *  맞는 계정이 없거나 읽지 못했으면(null) 전부 골라 두고 사람이 뺀다.
+ */
+export function defaultTools(s: GuestState, connected: readonly string[] | null): string[] {
+  const chosen = s.tools.filter((t) => t.wanted).map((t) => t.id), mine = toolsOf(s, connected);
+  return chosen.length ? chosen : mine.length ? mine : s.tools.map((t) => t.id);
 }
+/** 연결한 AI 계정 가운데 격리 실행에서 쓸 수 있는 도구의 것. */
+export const toolsOf = (s: GuestState, connected: readonly string[] | null): string[] => s.tools.map((t) => t.id).filter((id) => connected?.includes(id));
 
 /** [나중에] 뒤에 이만큼은 먼저 묻지 않는다. 설정 «내 컴퓨터» 에서는 언제든 준비할 수 있다. */
 export const GUEST_PROMPT_SNOOZE_MS = 30 * 24 * 60 * 60 * 1000;

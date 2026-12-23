@@ -12,17 +12,20 @@ export function parseHarnesses(arg, known) {
   if (!list || list.length > 8 || !list.every((x) => typeof x === "string" && known.includes(x))) return null;
   return [...new Set(list)];
 }
+/** 사람이 연결한 AI 계정(하네스 번호). 배포 명세에 없는 것은 뺀다. 알려 주지 않는 옛 화면이면 null 이다. */
+export const parseAccounts = (arg, known) => (Array.isArray(arg?.accounts) ? known.filter((id) => arg.accounts.includes(id)) : null);
 export const parseFolderId = (arg) => (typeof arg?.id === "string" && /^[0-9a-f]{12}$/.test(arg.id) ? arg.id : null);
 export const parseOn = (arg) => (typeof arg?.on === "boolean" ? arg.on : null);
 
 const toolLine = (h) => `· ${h.name}: ${h.vendor}에서 직접 약 ${mb(h.bytes)}를 내려받습니다. 사용에는 ${h.vendor}의 약관이 적용됩니다.`;
 export const toolSpec = (h) => spec("설치", `이 컴퓨터의 격리 실행에 ${h.name}를 설치할까요?`, toolLine(h));
 /** 준비하기. 무엇을 얼마나 받는지, 어디서 받는지, 무엇이 달라지는지를 모두 적는다. */
-export function enableSpec({ state, harnesses, platform, autolaunch }) {
-  const tools = state.harnesses.filter((h) => harnesses.includes(h.id));
+export function enableSpec({ state, harnesses, accounts = null, platform, autolaunch }) {
+  const tools = state.harnesses.filter((h) => harnesses.includes(h.id)), after = accounts ? state.harnesses.filter((h) => !harnesses.includes(h.id) && !accounts.includes(h.id)) : [];
   const lines = [
     state.bytes ? `· 라이블리의 전용 리눅스 환경 약 ${mb(state.bytes)}를 내려받습니다.` : "· 라이블리의 전용 리눅스 환경은 이 컴퓨터에 이미 받아 둔 것을 씁니다.",
     ...tools.map(toolLine),
+    ...after.map((h) => `· 나중에 ${h.vendor} 계정을 연결하면 ${h.name}도 ${h.vendor}에서 약 ${mb(h.bytes)}를 내려받습니다.`),
     `· 켜져 있는 동안 메모리를 최대 ${Math.round((state.size?.memoryMb ?? 0) / 1024)}GB까지 씁니다. 작업이 없으면 10분 뒤에 끕니다.`,
     ...(autolaunch ? [] : ["· 컴퓨터를 켤 때 라이블리 앱을 함께 켭니다. 설정에서 끌 수 있습니다."]),
     ...(state.reason === "platform-off" ? ["· «Windows 하이퍼바이저 플랫폼» 기능을 켭니다. 다음 창에서 관리자 승인이 필요합니다. 컴퓨터를 다시 시작해야 할 수 있지만 자동으로 다시 시작하지는 않습니다."] : []),
