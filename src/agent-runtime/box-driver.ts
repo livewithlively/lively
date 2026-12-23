@@ -4,6 +4,7 @@ import { itemsPool, one, q, withTx } from "../db/client.js";
 import { logger } from "../log.js";
 import type { LivelyUser } from "../context.js";
 import type { CreateInput } from "../terminal/catalog.js";
+import { TRANSCRIPT_RAW_MAX } from "../agent-jobs/plan.js";
 import { appendSessionLog, moveSessionLogKey, readSessionLog, sessionLogWatermark } from "../v6/session-log-store.js";
 import { captureConfirmed, logPlace, type TurnReceipt, type VerifiedTurn } from "./transfer-checkpoint.js";
 import { sha256, stoppedIn, type StopMark } from "./transfer-artifacts.js";
@@ -28,6 +29,8 @@ type Reply=Record<string,any>;
 export interface Launch { user:LivelyUser; input:CreateInput; invites:string[]; hostProfile?:boolean }
 export interface BoxDeps {
   now():number;
+  /** 확정할 수 있는 대화의 크기. 시험에서만 준다. */
+  talkMax?:number;
   row(id:string):Promise<BoxRow|null>;
   seat(place:Location):SeatCall;
   candidates(a:Attempt):Promise<Candidate[]>;
@@ -73,6 +76,7 @@ export interface Held { code:string; detail?:unknown }
 class Hold extends Error { constructor(readonly code:string,readonly detail?:unknown) { super(code); } }
 
 export function boxDriver(d:BoxDeps) {
+  const talkMax=()=>d.talkMax ?? TRANSCRIPT_RAW_MAX;
   const sleep=d.sleep ?? ((ms:number)=>new Promise<void>(r=>setTimeout(r,ms)));
   /** 왜 멈춰 있는지 이동 기록 곁에 적는다. 화면과 에이전트가 읽는다. 판정에는 쓰지 않는다. */
   const note=(move:string,patch:Record<string,unknown>)=>itemsPool.query(
@@ -164,6 +168,7 @@ export function boxDriver(d:BoxDeps) {
     const seat=d.seat(a.place), at=await where(row,a);
     const p=await seat("prepareTransfer",{...at,peek:!seal},60_000).catch(()=>{ throw new Hold("unreachable"); });
     if (p.ok!==true) throw new Hold(p.code==="busy" ? "jobs" : String(p.reason??p.code??"unmeasurable"),p.jobs?{jobs:p.jobs}:undefined);
+    if (p.transcript.bytes>talkMax()) throw new Hold("too-long"); // 확정할 때 중앙이 받아 주지 않는 크기다. 통째로 읽어 온 다음에 알면 늦다.
     if (seal && p.rest) await closeTurnEffects(a); // 하네스가 꺼져 있다. 결과를 모르던 바깥 동작도 더는 돌고 있지 않다.
     const side:SideEntry[]=p.side?.files??[];
     await syncLog(row,a,seat,at,p.transcript);
@@ -316,7 +321,10 @@ export function boxDriver(d:BoxDeps) {
       return row===undefined ? "unknown" : !row || row.exited || row.superseded ? "cancelled" : "active";
     },
     allowed:(a,b,need)=>d.allowed(a,b,need),
-    seats:a=>d.candidates(a),
+    async seats(a) {
+      const list=await d.candidates(a), talk=d.online(a.place) ? (await d.row(a.run))?.conversation : null; // 끊긴 자리에서는 앞서 확정한 지점으로 잇는다. 지금 길이는 상관없다.
+      return talk && await sessionLogWatermark(nodeKey(a.place),talk)>talkMax() ? list.map(c=>({...c,blocked:"too-long"})) : list;
+    },
     relayAvailable:async()=>false, resizeAvailable:async()=>false,
     async reserve(to,need):Promise<Seat|null> {
       const r=await ready(to.place) ? await take(to,need) : null, seat={attempt:to.attempt,place:to.place};
