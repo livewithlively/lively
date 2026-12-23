@@ -558,7 +558,9 @@ button.v2-studio-crumb:focus-visible { outline: 2px solid var(--purple, #7B61E0)
 .v2-bld-row small, .v2-bld-mini { color: var(--muted); font-size: 12px; line-height: 1.5; }
 .v2-bld-seg { display: inline-flex; border: 1px solid var(--line); border-radius: 9px; overflow: hidden; background: var(--bg); width: max-content; }
 .v2-bld-seg button { border: 0; background: none; padding: 5px 11px; font: inherit; font-size: 12.5px; font-weight: 700; color: var(--muted); cursor: pointer; }
-.v2-bld-seg button.on { background: var(--purple, #7B61E0); color: #fff; }
+/*  바탕은 특이도를 낮춰(:where) 둔다 — 폰에선 고른 칸의 바탕을 셸의 움직이는 표시가 그리고 단추의 것은 지운다(50-mobile.css .lv-selection-motion). */
+.v2-bld-seg button:where(.on) { background: var(--purple, #7B61E0); }
+.v2-bld-seg button.on { color: #fff; }
 .v2-bld-seg button:disabled { cursor: default; opacity: .6; }
 .v2-bld-tog { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 7px 10px; border: 1px solid var(--line); border-radius: 9px; font: inherit; font-size: 13px; background: none; width: 100%; color: var(--ink); cursor: pointer; text-align: left; }
 .v2-bld-tog i { flex: none; width: 34px; height: 20px; border-radius: 999px; background: #C9D2E3; position: relative; transition: background .15s; }
