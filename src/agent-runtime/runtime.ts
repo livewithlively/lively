@@ -101,7 +101,7 @@ export interface Runtime extends RuntimePort {
    * 옮긴 실행을 새 자리에서 잇는다(#6704) — 앞 구간(from)을 닫고 그 자리에서 새 구간을 띄운다. 같은 시도로 몇 번 불러도 하나만 띄운다.
    *  read 는 이어 갈 기록에 이미 든 말이다. 그 밖에 앞 구간이 받아 간 말은 새 구간이 다시 받는다.
    */
-  carry(runId: number, o: { from: number; outcome: Extract<SegmentOutcome, { status: "moved" }>; read: readonly number[]; at: Placement; /** 맡긴 사람에게 보일 진행 글 */ text: string }): Promise<void>;
+  carry(runId: number, o: { from: number; outcome: Extract<SegmentOutcome, { status: "moved" }>; read: readonly number[]; at: Placement; /** 맡긴 사람에게 보일 진행 글 */ text: string; /** 대화를 잠근 다음 묻는다. 그 사이 접힌 이동이면 띄우지 않는다. */ still?: (c: Tx) => Promise<boolean> }): Promise<void>;
   /** 도는 에이전트가 사람에게 묻는다. */
   relay(runId: string, mode: RelayMode, key?: string): Promise<{ agents: Peer[] } | { relayed: true; note: string }>;
   askChoice(runId: string, ask: ChoiceAsk): Promise<{ waitId: string }>;
@@ -457,6 +457,7 @@ export function createRuntime(d: RuntimeDeps): Runtime {
       await st.lockConversation(c, known.conversation_id);
       const run = await st.getRun(c, runId), open = (await st.segmentsOf(c, runId)).find((s) => s.state !== "ended");
       if (!run || run.ended_at || run.cancel_requested_at || (o.at.attempt ? open?.moved?.attempt === o.at.attempt : open?.id !== o.from)) return null;
+      if (o.still && !(await o.still(c))) return null;
       if (open?.id === o.from) {
         await st.endSegment(c, open.id, o.outcome);
         await st.unreadInputs(c, runId, open.id, o.read);

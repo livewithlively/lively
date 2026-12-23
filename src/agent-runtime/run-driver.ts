@@ -93,7 +93,9 @@ export function runDriver(d:RunDeps):TransferBackend {
       const say=m.lost ? recoveredText({from:a,to:b,at:(await lastConfirmed(m.from))?.at ?? m.lost.at,replay:0,effects:await replayedEffects(m.id)}) : movedRunText(m,{from:a,to:b});
       const place:Placement={node:nodeOf(m.to.place),attempt:m.to.attempt,say};
       await d.carry(s.id,{from:from.segment,outcome:{status:"moved",touched:p.transcript!==NO_TALK,...(answers.length ? {answers} : {})},read:p.seal?.read ?? [],at:place,
-        text:m.lost ? `${a} 컴퓨터의 연결이 끊겨 ${b}에서 이어서 하고 있어요` : `${b}에서 이어서 하고 있어요`});
+        text:m.lost ? `${a} 컴퓨터의 연결이 끊겨 ${b}에서 이어서 하고 있어요` : `${b}에서 이어서 하고 있어요`,
+        // 여기까지 오는 사이 다른 확인이 이 이동을 접고 다른 자리로 돌렸을 수 있다. 그때 띄우면 새 자리의 구간을 밀어낸다.
+        still:async c=>{ const now=await lastTransfer(s.run,c); return now?.id===m.id && now.stage==="starting" && !now.stopping; }});
       return "unknown"; // 작업이 줄을 서고 판이 떠서 파일을 받을 때까지 묻는다(run-saves의 readyAt이 알려 온다).
     },
     // 자리가 나기를 기다리거나 큰 폴더를 받는 중이면 다른 자리로 돌리지 않는다. 받는 동안에도 판은 박동한다. 거기서 한 번이라도 실패했으면 더 봐주지 않는다.

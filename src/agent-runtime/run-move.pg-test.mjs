@@ -16,7 +16,7 @@ const bridge=await import(D+"/agent-runtime/job-bridge.js"), ports=await import(
 const {BOOT_SOURCE,JOB_BOOT_ENV,JOB_ID_ENV,JOB_PORT_ENV}=await import(D+"/agent-jobs/runner.js"), {DEFAULT_AGENT_JOB_POLICY}=await import(D+"/org/policies/agent-job-policy.js");
 const store2=await import(D+"/agent-runtime/store.js"), saves=await import(D+"/agent-runtime/run-saves.js"), place=await import(D+"/agent-runtime/run-place.js"), {runDriver}=await import(D+"/agent-runtime/run-driver.js"), {PACK_LOADER,packCode}=await import(D+"/agent-runtime/central-files.js");
 const {bindTransferBackend,cancelTransfer,placeStatus,recoverTransfers,requestTransfer,takeOver}=await import(D+"/agent-runtime/transfer-control.js"), {registerTransferFiles}=await import(D+"/agent-runtime/transfer-files-routes.js");
-const {runGuard}=await import(D+"/agent-runtime/run-guard.js"), {lastConfirmed,leaseOf}=await import(D+"/agent-runtime/execution-lease.js"), {lastTransfer,moveNote,noteMove}=await import(D+"/agent-runtime/turn-transfer-store.js");
+const {runGuard}=await import(D+"/agent-runtime/run-guard.js"), {lastConfirmed,leaseOf}=await import(D+"/agent-runtime/execution-lease.js"), {lastTransfer,moveNote,noteMove,transferJournal}=await import(D+"/agent-runtime/turn-transfer-store.js"), {transfers}=await import(D+"/agent-runtime/turn-transfer.js");
 
 const work=mkdtempSync(join(tmpdir(),"run-move-")), sql=(s,p=[])=>itemsPool.query(s,p), sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const until=async(what,ok,ms=30_000)=>{ for (const end=Date.now()+ms;Date.now()<end;await sleep(60)) { const v=await ok(); if (v) return v; } throw Error("오지 않는 상태: "+what); };
@@ -59,8 +59,8 @@ class Policy extends X.FixedPolicy { async resolvePolicy(i) { const w=people.get
 ports.registerPolicy(new Policy());
 const driverOf=async ref=>owners.get(ref.startsWith("job-") ? (await place.runSeat(ref))?.run : ref)?.driver, by=f=>async(x,...rest)=>{ const ref=typeof x==="string" ? x : x.run ?? x.from.run, d=await driverOf(ref); return d ? d[f]?.(x,...rest) : null; };
 const bySeat=f=>async s=>{ for (const w of new Set(owners.values())) if (w.owns(s.place)) return w.driver[f](s); return true; };
-bindTransferBackend(()=>({...Object.fromEntries(["current","allowed","seats","reserve","checkpoint","stop","start","status","resolve","returned","idle","pendingWork","preparing","finished","relayAvailable","resizeAvailable","mayRun"].map(f=>[f,by(f)])),valid:bySeat("valid"),release:bySeat("release"),startsOnAccept:m=>owners.get(m.from.run)?.driver.startsOnAccept(m),
-  now:Date.now,later:(run,ms)=>void setTimeout(()=>void run().catch(()=>{}),Math.min(ms,300)),placeName:async p=>p.id ?? "중앙"}));
+const backend={...Object.fromEntries(["current","allowed","seats","reserve","checkpoint","stop","start","status","resolve","returned","idle","pendingWork","preparing","finished","relayAvailable","resizeAvailable","mayRun"].map(f=>[f,by(f)])),valid:bySeat("valid"),release:bySeat("release"),startsOnAccept:m=>owners.get(m.from.run)?.driver.startsOnAccept(m),
+  now:Date.now,later:(run,ms)=>void setTimeout(()=>void run().catch(()=>{}),Math.min(ms,300)),placeName:async p=>p.id ?? "중앙"}; bindTransferBackend(()=>backend);
 /** 컴퓨터 셋과 서버 하나. home은 에이전트에 정해 둔 자리다. */
 async function world(home="mac",o={}) {
   const w={n:++worlds,messenger,adopted:[],online:{central:true,mac:true,pc:true},procs,fail:{}};
@@ -193,6 +193,15 @@ const T={
     await stuck(w,run); assert.equal((await w.done(run)).kind,"completed"); assert.equal(await w.where(run),"central"); assert.deepEqual(lines(w.read("central","path.txt")).sort(),["넷","둘","하나"].sort()); assert.ok(!(await itemsPool.query("SELECT text FROM org_agent_run_input WHERE run_id=$1",[Number(run.slice(1))])).rows.some(r=>/옮기지 못해/.test(r.text))); await w.close();
     const v=await world("mac"), slow=await v.say(job); await until("돎",()=>lines(v.read("mac","path.txt")).length===1); const start=v.driver.start; v.driver.start=async(m,p)=>{ const r=await start(m,p); await sleep(1_500); return r; }; await v.go(slow,"pc"); assert.equal((await v.done(slow)).kind,"completed"); assert.equal(await v.where(slow),"pc"); assert.deepEqual(lines(v.read("pc","path.txt")),["하나","둘"]); await v.close();
     const u=await world("mac"), shut=await u.say(job); await until("돎",()=>lines(u.read("mac","path.txt")).length===1); u.slowPull=1_200; await u.go(shut,"pc"); await until("떠남",async()=>await u.stage(shut)==="starting"); u.deny="pc"; await sleep(2_500); await stuck(u,shut); assert.equal((await u.done(shut)).kind,"completed"); assert.equal(await u.where(shut),"central"); assert.deepEqual(lines(u.read("central","path.txt")),["하나","둘"]); await u.close();
+  },
+  "다시 띄우려던 쪽이 늦게 깨어나도, 그 사이 다른 자리로 돌린 실행을 밀어내지 않는다":async()=>{
+    const w=await world("mac"), run=await w.say("해 줘\n실행:echo 하나 >> path.txt\n실행:sleep 1.5; echo 둘 >> path.txt"); await until("돎",()=>lines(w.read("mac","path.txt")).length===1);
+    // 고른 자리가 파일을 받지 못했다. 거기서 다시 띄우려는 순간 멈춰 두고, 다른 확인이 그 이동을 접어 중앙으로 돌린다.
+    const start=w.driver.start; let wake, tries=0; const asleep=new Promise(ok=>{ wake=ok; }); w.driver.start=async(m,p)=>{ if (m.to.place.id===w.id("pc") && ++tries===2) await asleep; return start(m,p); };
+    w.fail.pull="pc"; await w.go(run,"pc"); await until("다시 띄우려 함",()=>tries===2); const old=await lastTransfer(run), book=transfers(transferJournal(),backend), next=await book.redirect(old.id,"race-"+w.n+"-"+process.pid,"race-to-"+w.n+"-"+process.pid,{kind:"central"}); assert.equal(next?.stage,"stopped",JSON.stringify(next));
+    void book.advance(next.id); await until("중앙에서 띄움",async()=>await one(itemsPool,"SELECT 1 FROM org_agent_run_segment WHERE run_id=$1 AND moved->>'attempt'=$2 AND exec_ref IS NOT NULL",[Number(run.slice(1)),next.to.attempt])); wake(); await sleep(300); void recoverTransfers();
+    const end=await w.done(run); assert.equal(end.kind,"completed",JSON.stringify(end.payload)); assert.equal(await w.where(run),"central"); assert.deepEqual(lines(w.read("central","path.txt")),["하나","둘"]);
+    const made=(await itemsPool.query("SELECT moved->>'attempt' AS a FROM org_agent_run_segment WHERE run_id=$1 ORDER BY n",[Number(run.slice(1))])).rows.map(r=>r.a===next.to.attempt ? "중앙" : r.a===old.to.attempt ? "윈도우" : "맥"); assert.deepEqual(made,["맥","윈도우","중앙"],"접은 자리에 다시 띄우지 않는다"); await w.close();
   },
   "하네스가 받았어도 저장한 대화에 없는 말은 읽은 것으로 세지 않는다":async()=>{
     const w=await world("mac",{everyMs:60_000}), run=await w.say("해 줘\n실행:echo 하나 >> path.txt\n실행:sleep 3; echo 둘 >> path.txt"); await until("돎",()=>lines(w.read("mac","path.txt")).length===1); await w.send("followup",{text:"하나 더"},{targetRunId:run}); const s=await w.seat(run), rows=async()=>(await itemsPool.query("SELECT id,sent_at FROM org_agent_run_input WHERE run_id=$1 ORDER BY id",[Number(run.slice(1))])).rows; await until("건넴",async()=>(await rows())[0]?.sent_at);
