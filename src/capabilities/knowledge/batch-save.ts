@@ -61,3 +61,7 @@ export async function reopenSources(ids: readonly number[], db: Db): Promise<voi
   await db.query(
     `UPDATE knowledge_source ks SET reopened_at = now() FROM source s WHERE s.id = ks.source_id AND s.id = ANY($1::int[]) AND ks.created_at >= s.updated_at`, [[...ids]]);
 }
+/** 다 다룬 자료의 그 표시를 지운다. 남겨 두면 판정 이력을 비웠을 때, 이미 지식이 된 자료가 다시 나간다. */
+export async function closeSources(ids: readonly number[], db: Db): Promise<void> {
+  await db.query(`UPDATE knowledge_source SET reopened_at = NULL WHERE source_id = ANY($1::int[]) AND reopened_at IS NOT NULL`, [[...ids]]);
+}

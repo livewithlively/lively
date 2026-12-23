@@ -14,7 +14,7 @@ import assert from "node:assert/strict";
 const DIST = new URL("../../../dist", import.meta.url).href;
 const { itemsPool } = await import(`${DIST}/db/client.js`);
 await (await import(`${DIST}/boot/schemas.js`)).initAllSchemas();
-const { saveFromBatch, citeFromBatch, reopenSources } = await import(`${DIST}/capabilities/knowledge/batch-save.js`);
+const { saveFromBatch, citeFromBatch, reopenSources, closeSources } = await import(`${DIST}/capabilities/knowledge/batch-save.js`);
 const { knowledgeForAllWhoSee, derivedEnforced } = await import(`${DIST}/v6/derived-visibility.js`);
 const { upsertIngestPolicy, removeIngestPolicy } = await import(`${DIST}/org/store.js`);
 (await import(`${DIST}/ee/register.js`)).registerEnterpriseModule();   // 검토 규칙은 이 모듈이 판정한다
@@ -63,7 +63,8 @@ try {
   assert.deepEqual((await q(`SELECT injection, is_folder, is_wiki, sort, confidence, summary, searchable, provenance, parent_name FROM knowledge WHERE name = $1`, [k("sly")]))[0], { injection: "recalled", is_folder: false, is_wiki: false, sort: 0, confidence: "ai", summary: null, searchable: true, provenance: "authored", parent_name: null }); ok("C12");
   const [H1, H2] = [await source(), await source()]; await save(create("half", { derived_from: [H1, H2] })); const undone = async () => (await q(`SELECT s.id FROM source s WHERE s.id = ANY($1::int[]) AND NOT EXISTS (SELECT 1 FROM knowledge_source ks WHERE ks.source_id = s.id AND ks.created_at >= s.updated_at AND ks.reopened_at IS NULL)`, [[H1, H2]])).map((r) => Number(r.id));
   const when = () => q(`SELECT source_id, created_at FROM knowledge_source WHERE name = $1 ORDER BY source_id`, [k("half")]), were = await when();
-  assert.deepEqual(await undone(), []); await reopenSources([H1], itemsPool); assert.deepEqual([await undone(), await links(k("half")), await when()], [[H1], [H1, H2], were]); ok("C13");
+  assert.deepEqual(await undone(), []); await reopenSources([H1], itemsPool); assert.deepEqual([await undone(), await links(k("half")), await when()], [[H1], [H1, H2], were]);
+  await reopenSources([H2], itemsPool); await closeSources([H1], itemsPool); assert.deepEqual([await undone(), await when()], [[H2], were]); ok("C13");
   const hid = await doc("hidden", { who: [`${T}-other`] }); await fails(save({ name: hid, mode: "append", body_md: "글", derived_from: [S] }), 404); await fails(save(create("fromlocked", { derived_from: [await source([`${T}-other`])] })), 404); ok("C7");
 
   const cite = (name, ids, o = {}) => citeFromBatch(name, ids, { member: ME, viewer: o.viewer ?? "" }, { inTx: async (db, s) => { await db.query(`INSERT INTO ${T}_mark(note) VALUES ($1)`, [`잇기 ${s.name}`]); if (o.boom) throw new Error("확정 직전에 꺼짐"); } });
