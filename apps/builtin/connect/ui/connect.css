@@ -412,8 +412,10 @@
 .cn-seg { display: inline-flex; border: 1px solid var(--line-net); border-radius: 10px; overflow: hidden; background: var(--surface); max-width: 100%; flex-wrap: wrap; }
 .cn-seg button { padding: 7px 14px; border: 0; border-right: 1px solid var(--line-net); background: none; font: inherit; font-size: 13px; font-weight: 600; color: var(--ink-sub); cursor: pointer; }
 .cn-seg button:last-child { border-right: 0; }
-.cn-seg button:hover { background: var(--bg-tint); }
-.cn-seg button.on { background: var(--bg-punch); color: var(--blue); font-weight: 800; }
+.cn-seg button:not(.on):hover { background: var(--bg-tint); }
+.cn-seg button.on { color: var(--blue); font-weight: 800; }
+/* 폰에서는 셸이 고른 단추의 바탕을 비우고 그 뒤에 표시를 옮긴다(50-mobile.css). 앱 스타일이 더 뒤에 실려 여기서는 폰 폭을 뺀다. */
+@media (min-width: 640.02px) { .cn-seg button.on { background: var(--bg-punch); } }
 .cn-seg button:disabled { opacity: .5; cursor: not-allowed; }
 .cn-chips { display: flex; gap: 7px; flex-wrap: wrap; }
 .cn-chip { display: inline-flex; align-items: center; gap: 7px; padding: 6px 12px; border-radius: 10px; border: 1px solid var(--line-net); background: var(--surface); font-size: 13px; font-weight: 600; color: var(--ink-sub); cursor: pointer; }
