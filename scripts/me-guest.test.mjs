@@ -80,6 +80,8 @@ t("P ★ 먼저 묻기 — 쓸 수 있는 컴퓨터면 한 번, 미루면 30일 
   assert.equal(ask({ snoozedAt: NOW - G.GUEST_PROMPT_SNOOZE_MS }), true);
   assert.equal(ask({ snoozedAt: NOW + 1 }), true, "시계가 뒤로 간 컴퓨터에서 영영 묻지 않는다");
   assert.equal(ask({ snoozedAt: NaN }), true);
+  const later = (laterAt) => ask({ guest: st({ state: "needs-consent", reason: "not-enabled", enabled: false, laterAt }) });
+  assert.equal(later(NOW - 1000), false, "★ 다른 워크스페이스에서 «나중에» 라고 답했는데 또 묻는다"); for (const at of [NOW - G.GUEST_PROMPT_SNOOZE_MS, null, undefined, "어제"]) assert.equal(later(at), true, String(at));
 });
 t("A ★ 미리 고를 도구 — 이미 고른 것 · 연결한 계정의 것 · 맞는 계정이 없거나 모르면 전부", () => {
   const pick = (connected, wanted = []) => G.defaultTools(st({ harnesses: TOOLS.map((x) => ({ ...x, wanted: wanted.includes(x.id) })) }), connected);

@@ -95,7 +95,7 @@ export { isCreatingQuickSession, rememberFirstPrompt, spawnSession } from './v2/
 export { setRailImportBadge } from './v2/rail.js';
 export { markReviewOpen, readReviewOpen } from './v2/review-resume.js';
 export { effortChoices, effortKo, findHarness, flagChoices, prettyModel, refreshNodes, runCatalog, runNodes, type RunPick } from './v2/run-picker.js';
-export { NODE_CENTRAL, nodeOptions, nodeWhere, prefNode, prefOption, resolveNodeChoice, type RunNode, runPrefs, sessionDefaults } from './v2/run-prefs.js';
+export { NODE_CENTRAL, type NodeChoice, nodeOptions, nodeWhere, prefNode, prefOption, quietWant, resolveNodeChoice, type RunNode, runPrefs, type RunWant, sessionDefaults } from './v2/run-prefs.js';
 export { attachAppToSession, preferSessAppTab, refreshSessionApps, SHOW_SESSAPP_EVT } from './v2/session-app-pane.js';
 export { canChangePlace, placeId, placeRows, runPlaceLine, type SessionPlace } from './v2/session-place.js';
 export { startSetupWatch } from './v2/setup-watch.js';

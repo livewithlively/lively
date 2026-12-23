@@ -76,5 +76,5 @@ test("로그인 ★ 값은 도우미 밖으로 나오지 않는다. 없음 · �
   assert.deepEqual((await guestLogins(["claude", "codex"], run)).logins, { claude: true, codex: null }); assert.ok(!JSON.stringify(seen).includes("sk-비밀")); assert.deepEqual((await guestLogins(["claude"], (async () => { throw Error("도우미 없음"); }) as never)).logins, { claude: null });
 });
 test("컨테이너 밖에서 프로그램을 돌리는 연산은 못 한다고 알린다", () => {
-  const can = guestOps(NODE_OPS); for (const o of ["runTask", "runJob", "startWorker", "runAction", "provision", "setKeepAwake"]) assert.ok(!can.includes(o as never), o); for (const o of ["list", "create", "fsLs", "chatTranscript", "resources", "pcAi", "stopStep", "forkStage"]) assert.ok(can.includes(o as never), o);
+  const can = guestOps(NODE_OPS); for (const o of ["runTask", "startWorker", "runAction", "provision", "setKeepAwake"]) assert.ok(!can.includes(o as never), o); for (const o of ["runJob", "stopJob", "list", "create", "fsLs", "chatTranscript", "resources", "pcAi", "stopStep", "forkStage"]) assert.ok(can.includes(o as never), o);
 });

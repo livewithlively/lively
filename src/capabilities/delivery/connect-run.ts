@@ -84,12 +84,14 @@ export interface PlaceNode {
   /** #6707 — 내 컴퓨터 안의 격리 실행. hostNode = 그것이 들어 있는, 직접 도는 컴퓨터. */
   guest?: boolean;
   hostNode?: string | null;
+  /** 준비해 쓴 격리 실행이고 사람이 꺼 두지 않았다. 지금 못 쓰더라도 말없이 직접 실행으로 바꾸지 않는다. */
+  kept?: boolean;
 }
 
 /** 정한 자리 — nodeId '' 면 중앙. fellBack = 설정값의 컴퓨터를 못 써서 규칙으로 돌아왔다(왜). */
 export interface ConnectPlace {
   nodeId: string; nodeName: string | null; node: PlaceNode | null;
-  fellBack: { id: string; why: "offline" | "gone" | "no-ai" } | null;
+  fellBack: { id: string; why: "offline" | "gone" | "no-ai" | "resting"; name?: string } | null;
   /** 컴퓨터 목록을 못 읽어 자리를 모른다 — 중앙으로 열되, 기억한 세션은 «다른 자리» 로 가르지 않는다(격리 리뷰 2026-12-12). */
   unknown?: boolean;
 }
@@ -101,16 +103,20 @@ const loginOn = (n: PlaceNode, k: string): boolean | null => (n.logins && typeof
 const readyAi = (n: PlaceNode): boolean => aiHarnessesOf(n).some((k) => loginOn(n, k) !== false);
 /**
  * 이 컴퓨터에서 열 도우미를 맡을 격리 실행(#6707 상민 2026-12-23 — 앱과 웹에서 여는 세션은 격리 실행이 기본이다. 화면 run-prefs sandboxOf).
- *  도우미는 로그인을 물을 자리가 없으므로, 지금 쓸 수 있고 AI 로그인이 확인된 것만 쓴다. 없으면 종전대로 직접 실행이다.
+ *  도우미는 로그인을 물을 자리가 없으므로 AI 로그인이 확인된 것만 본다. 없으면 종전대로 직접 실행이다.
+ *  준비해 둔 것을 잠깐 못 쓰는 때(앱을 껐다 등)에도 그것을 돌려준다. 그때는 직접 실행으로 바꾸지 않는다.
  */
-const insideOf = (nodes: readonly PlaceNode[], n: PlaceNode): PlaceNode | undefined => (n.mine && !n.guest
-  ? nodes.find((g) => !!g.guest && g.mine && g.online && g.hostNode === n.id && aiHarnessesOf(g).some((k) => loginOn(g, k) === true)) : undefined);
+const insideOf = (nodes: readonly PlaceNode[], n: PlaceNode): PlaceNode | undefined => {
+  const inside = n.mine && !n.guest ? nodes.filter((g) => !!g.guest && g.mine && (g.online || !!g.kept) && g.hostNode === n.id && aiHarnessesOf(g).some((k) => loginOn(g, k) === true)) : [];
+  return inside.find((g) => g.online) ?? inside[0];
+};
 
 /**
  * (순수) 연결을 맡길 컴퓨터를 정한다. localNode 는 데스크톱이 알린 힌트여서 내 컴퓨터 중에서만 쓴다.
  *  'central' → 중앙. 노드 id → 그 노드가 켜져 있고 AI 를 띄울 수 있으면 그것, 아니면 규칙으로 돌아오고 까닭을 남긴다.
  *  자동: 로그인 확인 → 모름 순으로 내 컴퓨터를 고른다. 같은 조건에서는 이 컴퓨터 → 세션 수 → 최근 접속 순서다.
- *  고른 컴퓨터에 쓸 수 있는 격리 실행이 있으면 거기서 연다. direct 는 사람이 직접 실행을 골랐다는 뜻이다(#6707).
+ *  고른 컴퓨터에 격리 실행이 있으면 거기서 연다. direct 는 사람이 직접 실행을 골랐다는 뜻이다(#6707).
+ *  그것을 지금 쓸 수 없으면 내 다른 컴퓨터나 중앙에서 열고 까닭(resting)을 남긴다. 공유 컴퓨터로 새지 않는다.
  */
 export function chooseConnectPlace(nodes: readonly PlaceNode[], pref: string, localNode = "", direct = false): ConnectPlace {
   const central: ConnectPlace = { nodeId: "", nodeName: null, node: null, fellBack: null };
@@ -125,17 +131,21 @@ export function chooseConnectPlace(nodes: readonly PlaceNode[], pref: string, lo
   const rank = (n: PlaceNode): number => (n.mine ? 1 : 0);
   //  (#6237) AI 가 로그인된(또는 모르는) 내 컴퓨터가 있으면 그 가운데서 고른다 — 깔린 AI 가 모두 로그인 전인 PC 에서 열면 도우미가 로그인 화면에서 멈춘다.
   //   그런 내 컴퓨터가 없으면 종전 규칙 그대로다(내 것 먼저 — 그 다음 nodeHarnessFor 가 중앙으로 돌릴지 정한다. 공유 컴퓨터로 새지 않는다).
-  const pool = nodes.filter((n) => usableNode(n) && !insideOf(nodes, n));
-  const mineReady = pool.filter((n) => n.mine && readyAi(n));
-  const loggedIn = mineReady.filter((n) => aiHarnessesOf(n).some((k) => loginOn(n, k) === true));
-  const candidates = loggedIn.length ? loggedIn : mineReady.length ? mineReady : pool;
+  const resting = nodes.map((n) => (usableNode(n) ? insideOf(nodes, n) : undefined)).find((g) => g && !g.online);
   const local = (n: PlaceNode): number => Number(n.mine && !!localNode && (n.id === localNode || n.hostNode === localNode));
   const load = (n: PlaceNode): number => n.sessions + (n.guest ? nodes.find((h) => !h.guest && h.id === n.hostNode)?.sessions ?? 0 : 0);
-  const best = candidates.slice().sort((a, b) =>
-    rank(b) - rank(a)
-    || local(b) - local(a)
-    || (rank(a) === 1 ? load(b) - load(a) : 0)
-    || (b.connectedAt ?? 0) - (a.connectedAt ?? 0))[0];
+  const pick = (pool: PlaceNode[]): PlaceNode | undefined => {
+    const mineReady = pool.filter((n) => n.mine && readyAi(n));
+    const loggedIn = mineReady.filter((n) => aiHarnessesOf(n).some((k) => loginOn(n, k) === true));
+    const candidates = loggedIn.length ? loggedIn : mineReady.length ? mineReady : pool;
+    return candidates.slice().sort((a, b) =>
+      rank(b) - rank(a)
+      || local(b) - local(a)
+      || (rank(a) === 1 ? load(b) - load(a) : 0)
+      || (b.connectedAt ?? 0) - (a.connectedAt ?? 0))[0];
+  };
+  const pool = nodes.filter((n) => usableNode(n) && !insideOf(nodes, n) && (!resting || n.mine)), best = pick(pool);
+  if (!fellBack && resting && pick([...pool, resting]) === resting) fellBack = { id: resting.id, name: `${nodes.find((h) => h.id === resting.hostNode)?.name ?? resting.name} (격리 실행)`, why: "resting" };
   return best ? { nodeId: best.id, nodeName: best.name, node: best, fellBack } : { ...central, fellBack };
 }
 
@@ -175,7 +185,7 @@ export type ConnectRunResult =
     /** 새로 연 세션이 도는 컴퓨터 — null 이면 중앙. 있던 세션에 넣었으면 없다. */
     node?: { id: string; name: string | null } | null;
     /** «실행 컴퓨터» 설정값의 컴퓨터를 못 써서 규칙으로 돌아왔다 — 화면이 그 사실을 말할 수 있게. */
-    node_fell_back?: { id: string; why: "offline" | "gone" | "no-ai" };
+    node_fell_back?: ConnectPlace["fellBack"] & object;
     /** clear_asks 로 내린 앞 일의 물음 id(있으면) — 화면이 그 물음 카드를 곧바로 걷는다(다시 읽기를 기다리지 않는다). */
     canceled_asks?: string[];
   };
@@ -285,7 +295,7 @@ export async function openConnectRun(
       (placeP ??= d.nodes(userId).then((nodes) => {
         // 재시도는 로그인된 내 코덱스만 허용한다. 자동에서 내 PC에 없으면 중앙을 확인하고, 고정한 컴퓨터는 바꾸지 않는다.
         if (retry) {
-          const ready = nodes.filter((n) => n.mine && n.online && n.harnesses.includes("codex") && loginOn(n, "codex") === true);
+          const ready = nodes.filter((n) => n.mine && (n.online || !!n.kept) && n.harnesses.includes("codex") && loginOn(n, "codex") === true);
           const at = chooseConnectPlace(ready, pref, localNode, direct);
           if (pref && pref !== PLACE_CENTRAL && (!at.node || at.fellBack)) {
             throw new HttpError(409, "실행할 컴퓨터에서 코덱스 로그인을 확인해 주세요.");
@@ -608,10 +618,10 @@ const realDeps: ConnectRunDeps = {
         const guest = guestOf(n.guest), asleep = !lv?.online && (guestWakeable(guest) || (!!n.last_seen && guestStarting(guest)));
         const lent = guest && mine && n.agent_caps?.includes("lendLogin") ? await lentAis(userId, guest.lent) : [];
         return {
-          id: n.id, name: n.name, mine, online: !!lv?.online || asleep, ...(guest ? { guest: true, hostNode: n.host_node ?? null } : {}),
+          id: n.id, name: n.name, mine, online: !!lv?.online || asleep, ...(guest ? { guest: true, hostNode: n.host_node ?? null, kept: !!n.last_seen && guest.reason !== "disabled" } : {}),
           sessions: lv?.sessions ?? 0, connectedAt: lv?.connectedAt ?? null, harnesses: nodeHarnesses(n.agent_harnesses),
           //  #6237 — 그 PC 의 AI 로그인(연결 중에만 안다)
-          logins: !guest ? lv?.logins ?? null : { ...(asleep ? guest.logins : lv?.logins), ...Object.fromEntries(lent.map((k) => [k, true])) },
+          logins: !guest ? lv?.logins ?? null : { ...(lv?.online ? lv.logins : guest.logins), ...Object.fromEntries(lent.map((k) => [k, true])) },
         };
       }));
   },
