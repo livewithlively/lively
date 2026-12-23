@@ -53,12 +53,11 @@ export async function citeFromBatch(name: string, sources: readonly number[], wh
 }
 
 /**
- * 글을 하나라도 이었지만 다 다루지 못한 자료를 증류의 대기열이 다시 보게 한다.
- *  대기열은 글이 이어진 자료를 «판정한 뒤에 내용이 바뀐 것» 만 다시 본다(distill/distiller.ts unprocessedSql). 그래서 연결은 두고 이은 때를 자료가 마지막으로 바뀐 때보다 앞으로 옮긴다.
- *  그대로 두면 저장하지 못한 나머지 글이 아무도 모르게 사라진다.
+ * 글을 하나라도 이었지만 다 다루지 못한 자료를 증류의 대기열이 다시 보게 한다. 그대로 두면 저장하지 못한 나머지 글이 아무도 모르게 사라진다.
+ *  대기열은 글이 이어진 자료를 빼고 보므로(distill/distiller.ts unprocessedSql), 이은 것은 그대로 두고 «이것으로 끝난 것이 아니다» 는 표시만 한다.
+ *  이은 때(created_at)를 옮기지 않는다. 증류가 만든 글인지, 사람이 쓴 글에 나중에 이은 것인지를 그 시각으로 가른다.
  */
 export async function reopenSources(ids: readonly number[], db: Db): Promise<void> {
   await db.query(
-    `UPDATE knowledge_source ks SET created_at = s.updated_at - interval '1 millisecond'
-       FROM source s WHERE s.id = ks.source_id AND s.id = ANY($1::int[]) AND ks.created_at >= s.updated_at`, [[...ids]]);
+    `UPDATE knowledge_source ks SET reopened_at = now() FROM source s WHERE s.id = ks.source_id AND s.id = ANY($1::int[]) AND ks.created_at >= s.updated_at`, [[...ids]]);
 }
