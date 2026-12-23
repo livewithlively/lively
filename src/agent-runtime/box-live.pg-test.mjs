@@ -14,8 +14,8 @@ try {
   assert.deepEqual(kinds.map(k=>[settledTurn(k),restingTurn(k)]),[[true,true],[false,false],[false,true],[false,false],[false,false],[false,false]]);
   const run="box-"+P+"-4"; await box("-pc",run); await sql("UPDATE org_session_state SET claude_session_id=$2 WHERE id=$1",[run,randomUUID()]); const a=await boxes.resolve(run); assert.ok(a); assert.equal(await grantLease(itemsPool,a),true);
   const report=async p=>{ const went=onPhase(run,p), t=Date.now(); let l; do l=await leaseOf(run); while ((l.state.phase!==p.phase || l.state.settled!==settledTurn(p) || l.state.resting!==restingTurn(p)) && Date.now()-t<3_000); return {went,pending:await pendingWork(a,l)}; };
-  assert.equal((await report({...idle(),phase:"busy"})).pending,true,"턴이 돌고 있다"); const from=Date.now(), build=await report(idle({bg:1}));
-  assert.equal(build.pending,true,"맡긴 작업의 결과를 기다린다"); await settling(run,300); assert.ok(Date.now()-from>=290,"작업이 남았어도 확정을 시작했다"); await settling(run,8_000); const freed=Date.now()-from; assert.ok(freed<4_500,"곧 풀릴 까닭이 아니면 다음 말을 붙들지 않는다: "+freed);
+  assert.equal((await report({...idle(),phase:"busy"})).pending,true,"턴이 돌고 있다"); const from=Date.now(), going=report(idle({bg:1}));
+  await settling(run,300); assert.ok(Date.now()-from>=290,"작업이 남았어도 확정하고, 보고를 받은 때부터 다음 말을 붙든다"); assert.equal((await going).pending,true,"맡긴 작업의 결과를 기다린다"); await settling(run,8_000); const freed=Date.now()-from; assert.ok(freed<4_500,"곧 풀릴 까닭이 아니면 다음 말을 붙들지 않는다: "+freed);
   assert.equal((await report(idle({bg:1,waits:false}))).pending,false,"띄워 둔 서버만 남았으면 쉬는 것이다"); const said=await sql("INSERT INTO org_session_outbox(session_id,seq,text,status) VALUES ($1,1,'새 부탁','queued') RETURNING id",[run]); assert.equal(await pendingWork(a,await leaseOf(run)),true,"받은 말이 있으면 할 일이 있다");
   // 끝난 턴에 전한 말은 중앙에 남기지 못했어도 할 일이 아니다. 턴이 끝난 뒤에 전한 말은 시작했다는 보고가 없어도 할 일이다.
   const given=async ago=>{ await sql("UPDATE org_session_outbox SET status='delivered',delivered_at=now()-make_interval(secs=>$2) WHERE id=$1",[said.rows[0].id,ago]); return pendingWork(a,await leaseOf(run)); };
