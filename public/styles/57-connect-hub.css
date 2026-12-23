@@ -1054,8 +1054,6 @@
 .cnh-sheet[data-team="true"][data-fin="true"] .cnh-sh-left { width: min(560px, 100%); }
 .cnh-sheet[data-team="true"][data-fin="true"] .cnh-plan { padding: 0; background: none; box-shadow: none; }
 .cnh-tend { display: flex; flex-direction: column; align-items: center; padding: 0 12px 16px; text-align: center; animation: cnh-celeb-rise .32s ease-out; }
-.cnh-tend-k { margin: 0 0 6px; font-size: 13px; font-weight: 700; color: var(--d3-mint-ink, var(--d3-ink)); }
-.cnh-tend-k::before { content: ''; display: inline-block; width: 7px; height: 7px; margin-right: 7px; border-radius: 50%; background: var(--d3-mint); vertical-align: 1px; }
 .cnh-tend-t { margin: 0 0 8px; font-size: 24px; font-weight: 800; letter-spacing: -.03em; color: var(--d3-ink); word-break: keep-all; text-wrap: balance; }
 .cnh-tend-s { margin: 0 0 20px; font-size: 14px; line-height: 1.6; color: var(--d3-ink-2); word-break: keep-all; text-wrap: balance; }
 .cnh-tend-go { width: min(320px, 100%); height: 48px; border: 0; border-radius: var(--d3-r3); background: var(--d3-primary); color: var(--d3-on-primary); font: inherit; font-size: 15px; font-weight: 700; cursor: pointer; }
@@ -1419,7 +1417,6 @@
 .cnh-idc-top { background: var(--d3-primary); }
 .cnh-tart[data-art="survey"] .cnh-liv { box-shadow: 0 0 0 1px var(--d3-line); }
 .cnh-tart-chip { padding: 8px 12px 8px 8px; border-radius: 12px; box-shadow: 0 0 0 1px var(--d3-line), var(--d3-shadow-1); }
-.cnh-tend-k { display: none; }
 .cnh-tend:not([data-stage="slack"]) .cnh-tend-t, .cnh-tend:not([data-stage="slack"]) .cnh-tend-col .cnh-tend-t { font-weight: 700; letter-spacing: -.02em; }
 .cnh-tend:not([data-stage="slack"]) .cnh-tend-col .cnh-tend-t { margin-top: 24px; }
 .cnh-tend:not([data-stage="slack"]) .cnh-tend-col .cnh-tend-t em { color: inherit; }

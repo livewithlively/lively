@@ -472,5 +472,5 @@ export function teamEndFlow(o: {
   function go(s: TeamEndStage): void { stage = s; paint(); }
   readChannels();   // 사원증을 보는 동안 미리 읽는다
   paint();
-  return { node, stage: () => stage, go, picks: () => [...tools] };
+  return { node, stage: () => stage, go, picks: () => (stage === 'tools' ? [...tools] : []) };
 }

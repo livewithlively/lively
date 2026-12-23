@@ -4103,6 +4103,38 @@ async function PAGE_MAIN() {
     localStorage.removeItem("lively_team_slack_ack"); srv = base();
     return { reopened, set, noLogin, fail, again, saved, afterSkip, last };
   });
+  //  tl3m — 고른 도구를 [작게 보기] 로 맡겼을 때: 접힌 채 연결이 끝나도 창이 펴져 설문이 선다 · 건너뛴 도구는 창을 닫을 때 다시 시작하지 않는다.
+  await step("tl3m", async () => {
+    const realSI = window.setInterval;
+    window.setInterval = (fn, ms, ...a) => realSI(fn, ms === HUB.NOTE_POLL_MS ? 150 : ms, ...a);
+    const celeb = () => !!document.querySelector(".cnh-celeb");
+    const until = async (f, n = 400) => { for (let i = 0; i < n && !f(); i++) await sleep(25); await sleep(150); };
+    const run = async (finish) => {
+      const D = mkDrive(); const steps = []; const start = D.api.start;
+      D.api.start = (text, o) => { steps.push(o && o.step ? JSON.parse(JSON.stringify(o.step)) : null); return start(text, o); };
+      srv = base(); srv.apps = srv.apps.map((a) => (a.app === "slack" ? APP("slack", "슬랙", "collecting") : a));
+      localStorage.removeItem("lively_team_end");
+      srv.team = { ...TEAM_ON, slack_app: { installed: true, unified: true } }; srv.teamRunAns = { done: true }; srv.chans = [{ id: "a", label: "#a" }]; srv.chanSet = "a";
+      me(true); localStorage.setItem("lively_team_slack_ack", String(location.host) + ":" + String(HUB.state.me.userId || ""));
+      await mount("onboarding", { drive: D, admin: true });
+      await until(() => q(".cnh-tend"));
+      q('.cnh-tend-go[data-act="next"]').click(); await sleep(150);
+      const stage = q(".cnh-tend")?.dataset.stage ?? null;
+      q('.cnh-ttl-c[data-key="app:notion"]').click(); await sleep(20);
+      q(".cnh-mini").click(); await sleep(600);
+      const mini = { sheet: vis(".cnh-sheet"), bar: vis(".cnh-qbar"), plan: planNow(), starts: D.start.length };
+      if (finish) { collecting("notion"); srv.turn = { step: steps.at(-1), ended: { outcome: "done", label: steps.at(-1) ? steps.at(-1).label : "", why: "", at: 31 }, hold: false, why: "ended" }; window.dispatchEvent(new Event("focus")); }
+      else { q(".cnh-qbar").click(); await sleep(200); q('.cnh-plan-i[data-key="app:notion"] .cnh-plan-skip')?.click(); }
+      await until(() => q(".cnh-tend") || celeb());
+      const after = { sheet: vis(".cnh-sheet"), stage: q(".cnh-tend")?.dataset.stage ?? null, celeb: celeb(), starts: D.start.length };
+      q(".cnh-mini").click(); await sleep(800);
+      const closed = { sheet: vis(".cnh-sheet"), celeb: celeb(), starts: D.start.length };
+      document.querySelectorAll(".cnh-celeb").forEach((x) => x.remove());
+      return { stage, mini, after, closed };
+    };
+    try { return { done: await run(true), skip: await run(false) }; }
+    finally { window.setInterval = realSI; localStorage.removeItem("lively_team_end"); localStorage.removeItem("lively_team_slack_ack"); srv = base(); }
+  });
   //  tl4 — (#6584 5판) 평소 가져오기의 차례(슬랙 · 노션)는 종전 모양 그대로다: 팀 표시 · 3판 토큰 · 세 칸 막대 · AI 칸이 없다.
   await step("tl4", async () => {
     const D = mkDrive(); srv = base(); await mount("normal", { drive: D });
@@ -4407,6 +4439,15 @@ t("TL1j [초대하기] 를 누르면 걷히고 왼쪽 칸이 돌아온다 — �
   const r = got("tl1");
   assert.deepEqual({ on: r.after.on, sheetIntro: r.after.sheetIntro, left: r.after.left, pick: r.after.pick }, { on: false, sheetIntro: "false", left: true, pick: true });
   assert.deepEqual({ on: r.again.on, pick: r.again.pick }, { on: false, pick: true }, "★ 한 번 넘긴 첫 카드가 다시 섰다");
+});
+t("TL3m ★ 도구를 고르고 창을 접었다 — 접힌 채 연결이 끝나도 설문이 선다 · 건너뛴 도구는 창을 닫을 때 다시 시작하지 않는다", () => {
+  const r = got("tl3m");
+  for (const k of ["done", "skip"]) {
+    assert.equal(r[k].stage, "tools", k);
+    assert.deepEqual(r[k].mini, { sheet: false, bar: true, plan: ["app:notion:doing"], starts: 1 }, k + " — 접으면서 고른 도구를 맡기지 않았다");
+    assert.deepEqual(r[k].after, { sheet: true, stage: "survey", celeb: false, starts: 1 }, "★ " + k + " — 도구 차례가 끝났는데 설문이 서지 않았다");
+    assert.deepEqual(r[k].closed, { sheet: false, celeb: true, starts: 1 }, "★ " + k + " — 창을 닫았는데 도구 연결이 다시 시작됐다");
+  }
 });
 t("TL4 ★ 평소 가져오기의 차례는 종전 모양 — 팀 표시 · 3판 토큰 · 세 칸 막대 · AI 칸 없음", () => {
   const r = got("tl4");

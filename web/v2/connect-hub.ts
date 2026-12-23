@@ -2460,7 +2460,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     };
     return [{ title: HUB_COPY.sApps, items: groups.apps.map(item) }, { title: HUB_COPY.sCode, items: groups.code.map(item) }, { title: HUB_COPY.sDb, items: groups.db.map(item) }];
   }
-  /** 끝 흐름에서 도구까지 골랐나 — 이 기기 · 이 사람. 새로고침한 뒤에는 사원증부터가 아니라 설문부터 이어진다. */
+  /** 끝 흐름에서 도구까지 골랐나 — 이 기기 · 이 사람. 도구를 연결하는 동안 새로고침해도, 끝나면 사원증이 아니라 설문부터 이어진다. */
   const TEAM_END_STORE = 'lively_team_end';
   const teamEndSeen = (): boolean => { try { return localStorage.getItem(TEAM_END_STORE) === hubWho(); } catch (_) { return false; } };
   /**
@@ -3269,7 +3269,9 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       if (b.finished) {
         RUN.note = '';
         //  작게 접어 둔 채 끝났다 — 처음 설정이면 곧바로 축하 창으로 간다(가져오기 화면에 띠만 남겨 두지 않는다).
-        if (sheet === 'mini') { sheet = null; if (firstRun && !busy) queueMicrotask(() => { if (!gone) void finish(false); }); }
+        //  팀 차례는 닫지 않고 편다 — 여기서 닫으면 끝 흐름(사원증 · 설문 · [슬랙 열기])을 보지 못한 채 끝난다.
+        if (sheet === 'mini' && teamRun() && RUN.done.has(TEAM_AGENT_ITEM_KEY)) sheet = 'open';
+        else if (sheet === 'mini') { sheet = null; if (firstRun && !busy) queueMicrotask(() => { if (!gone) void finish(false); }); }
       }
       paintTiles(); paintSheet(); paintQbar(); paintWelcome(); syncPoll();
       if (b.finished) openNextLogin();
