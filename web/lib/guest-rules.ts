@@ -13,8 +13,10 @@ export interface GuestState {
   folders: GuestFolder[]; tools: GuestTool[];
   /** 이 컴퓨터에서 «나중에» 라고 답한 때(ms). 어느 워크스페이스에서 답했든 같다. 앱이 주지 않으면 null. */
   laterAt: number | null;
-  /** 라이블리를 처음 설치한 컴퓨터라 앱이 묻지 않고 준비를 시작했고, 아직 한 번도 끝나지 않았다. */
+  /** 라이블리를 처음 설치한 컴퓨터라 앱이 묻지 않고 준비를 시작했다. */
   quiet: boolean;
+  /** 준비하는 사람이 미리 알아야 할 것(윈도우의 보안 프로그램 창). 앱이 주지 않으면 빈 글. */
+  note: string;
   /** 이 컴퓨터가 받는 묶음의 오픈소스 고지 주소. 앱이 주지 않으면 빈 글. */
   notices: string;
 }
@@ -32,7 +34,7 @@ export function readGuestState(raw: unknown): GuestState | null {
   const size = obj(o.size), cpus = num(size.cpus), mem = num(size.memoryMb);
   return {
     state, reason: str(o.reason) || null, text: str(o.text), percent: typeof o.percent === 'number' && o.percent >= 0 && o.percent <= 100 ? Math.floor(o.percent) : null,
-    laterAt: num(o.laterAt) || null, quiet: o.quiet === true, notices: /^https:\/\//.test(str(o.notices)) ? str(o.notices) : '', enabled: o.enabled === true, lan: o.lan === true, sessions: num(o.sessions), bytes: num(o.bytes),
+    laterAt: num(o.laterAt) || null, quiet: o.quiet === true, note: str(o.note), notices: /^https:\/\//.test(str(o.notices)) ? str(o.notices) : '', enabled: o.enabled === true, lan: o.lan === true, sessions: num(o.sessions), bytes: num(o.bytes),
     size: cpus && mem ? { cpus, memoryGb: Math.round(mem / 1024) } : null,
     folders: list(o.folders).map((f) => ({ id: str(f.id), name: str(f.name) || '폴더', write: f.write === true, ok: f.ok !== false, reason: str(f.reason) || null })),
     tools: list(o.harnesses).map((h) => ({ id: str(h.id), name: str(h.name) || str(h.id), vendor: str(h.vendor), bytes: num(h.bytes), wanted: h.wanted === true, installing: h.installing === true, installed: h.installed === true })),
@@ -109,5 +111,12 @@ const saidLater = (o: PromptFacts): boolean =>
 export const shouldPromptGuest = (o: PromptFacts): boolean => o.guest?.state === 'needs-consent' && !o.guest.enabled && !saidLater(o);
 /** 준비는 시작했고 Windows 기능의 관리자 승인만 남았다. 이 승인은 운영체제가 요구해서 묻지 않을 수 없다. */
 export const shouldPromptPlatform = (o: PromptFacts): boolean => o.guest?.state === 'needs-consent' && o.guest.enabled && o.guest.reason === 'platform-off' && !saidLater(o);
+/** 묻지 않고 시작한 준비를 알릴 때. 받기 시작한 다음이다. 그 전에는 Windows 의 승인이 필요한지 아직 모른다. */
+export const quietStarted = (s: GuestState): boolean => s.quiet && s.state === 'preparing' && s.reason === 'download';
 /** 묻지 않고 시작한 준비를 알리는 글. 얼마나 받는지 함께 말한다. */
-export const quietText = (s: GuestState): string => `이 컴퓨터에 격리 실행을 준비하고 있습니다.${s.bytes ? ` 약 ${sizeText(s.bytes)}를 내려받습니다.` : ''} 그동안 계속 일할 수 있습니다.`;
+export const quietText = (s: GuestState): string => [`이 컴퓨터에 격리 실행을 준비하고 있습니다. 약 ${sizeText(s.bytes)}를 내려받습니다. 그동안 계속 일할 수 있습니다.`, s.note].filter(Boolean).join(' ');
+/** 묻지 않고 준비한 컴퓨터에서, 방금 연결한 AI 계정의 도구를 받는다고 알리는 글. 준비하기 창을 본 사람은 거기서 들었다. 받을 것이 없으면 빈 글. */
+export function followText(s: GuestState, ids: readonly string[]): string {
+  const more = s.quiet ? s.tools.filter((t) => ids.includes(t.id) && !t.wanted) : [];
+  return more.map((t) => `${t.name} 약 ${sizeText(t.bytes)}를 ${t.vendor}에서 이 컴퓨터의 격리 실행에 내려받습니다. 사용에는 ${t.vendor}의 약관이 적용됩니다.`).join(' ');
+}
