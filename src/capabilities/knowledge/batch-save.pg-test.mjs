@@ -8,12 +8,13 @@
 //  C11 근거만 잇기: 글은 그대로고 연결과 표시가 함께 남는다 · 던지면 둘 다 없다 · 볼 수 없는 지식은 «없음» · 잠긴 자료를 열린 지식에는 409
 //  C9 검토 규칙이 확인이면 새 글은 검토 대기로 태어난다           C10 비밀값이 든 글은 거절
 //  C12 배치가 적을 수 없는 칸은 저장하는 길에 닿지 않는다(늘 들어가는 글로 바꾸기 · 폴더 · 색인 고정 · 사람이 확인했다는 표시)
+//  C13 다 다루지 못한 자료: 연결은 그대로고, 대기열이 다시 본다 · 다른 자료의 연결은 건드리지 않는다
 //  W1~W7 이 자료를 보는 사람이 모두 보는 지식(knowledgeForAllWhoSee): 열린 자료 · 잠긴 자료 · 팀 · 섞임 · 프로젝트 지식 · 아무도 못 보는 자료 · 공개범위 축이 꺼진 곳
 import assert from "node:assert/strict";
 const DIST = new URL("../../../dist", import.meta.url).href;
 const { itemsPool } = await import(`${DIST}/db/client.js`);
 await (await import(`${DIST}/boot/schemas.js`)).initAllSchemas();
-const { saveFromBatch, citeFromBatch } = await import(`${DIST}/capabilities/knowledge/batch-save.js`);
+const { saveFromBatch, citeFromBatch, reopenSources } = await import(`${DIST}/capabilities/knowledge/batch-save.js`);
 const { knowledgeForAllWhoSee, derivedEnforced } = await import(`${DIST}/v6/derived-visibility.js`);
 const { upsertIngestPolicy, removeIngestPolicy } = await import(`${DIST}/org/store.js`);
 (await import(`${DIST}/ee/register.js`)).registerEnterpriseModule();   // 검토 규칙은 이 모듈이 판정한다
@@ -60,6 +61,9 @@ try {
   const sly = { injection: "always", is_folder: true, is_wiki: true, sort: -9, confidence: "human", summary: "몰래", searchable: false, provenance: "observed", parent_name: D };
   await save(create("sly", sly)); await save({ name: k("sly"), mode: "append", body_md: "덧붙임", derived_from: [S], ...sly });
   assert.deepEqual((await q(`SELECT injection, is_folder, is_wiki, sort, confidence, summary, searchable, provenance, parent_name FROM knowledge WHERE name = $1`, [k("sly")]))[0], { injection: "recalled", is_folder: false, is_wiki: false, sort: 0, confidence: "ai", summary: null, searchable: true, provenance: "authored", parent_name: null }); ok("C12");
+  const [H1, H2] = [await source(), await source()]; await save(create("half", { derived_from: [H1, H2] })); const undone = async () => (await q(`SELECT s.id FROM source s WHERE s.id = ANY($1::int[]) AND NOT EXISTS (SELECT 1 FROM knowledge_source ks WHERE ks.source_id = s.id AND ks.created_at >= s.updated_at)`, [[H1, H2]])).map((r) => Number(r.id));
+  assert.deepEqual(await undone(), []); await reopenSources([H1], itemsPool); assert.deepEqual([await undone(), await links(k("half"))], [[H1], [H1, H2]]);
+  await q(`UPDATE knowledge_source SET created_at = now() - interval '9 days' WHERE source_id = $1`, [H1]); await reopenSources([H1], itemsPool); assert.equal((await q(`SELECT 1 FROM knowledge_source WHERE source_id = $1 AND created_at < now() - interval '8 days'`, [H1])).length, 1, "이미 옛 연결이면 그대로 둔다"); ok("C13");
   const hid = await doc("hidden", { who: [`${T}-other`] }); await fails(save({ name: hid, mode: "append", body_md: "글", derived_from: [S] }), 404); await fails(save(create("fromlocked", { derived_from: [await source([`${T}-other`])] })), 404); ok("C7");
 
   const cite = (name, ids, o = {}) => citeFromBatch(name, ids, { member: ME, viewer: o.viewer ?? "" }, { inTx: async (db, s) => { await db.query(`INSERT INTO ${T}_mark(note) VALUES ($1)`, [`잇기 ${s.name}`]); if (o.boom) throw new Error("확정 직전에 꺼짐"); } });
