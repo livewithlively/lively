@@ -14,7 +14,7 @@ import { guestMember } from "./guest-ai.js";
 import type { NodeOp } from "./protocol.js";
 
 /** 게스트에서 하지 않는 일. 세션 컨테이너 밖에서 프로그램을 돌리거나 이 사람의 컴퓨터를 다루는 연산이다. 서버에는 못 한다고 알린다. */
-const NOT_IN_GUEST: ReadonlySet<NodeOp> = new Set<NodeOp>(["runTask", "watchTask", "tailTask", "runAction", "actionArtifact", "runJob", "stopJob", "provision", "provisionStatus",
+const NOT_IN_GUEST: ReadonlySet<NodeOp> = new Set<NodeOp>(["runTask", "watchTask", "tailTask", "runAction", "actionArtifact", "provision", "provisionStatus",
   "stageWorkerChunk", "startWorker", "workerStatus", "stopWorker", "setKeepAwake", "pcAiMember", "convProbe", "sessionTokens"]);
 export const guestOps = (all: readonly NodeOp[]): NodeOp[] => all.filter((o) => !NOT_IN_GUEST.has(o));
 
