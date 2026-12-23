@@ -23,6 +23,8 @@ export interface JobExecutorDeps {
   leaseState(loginId: string, provider: ModelProvider): Promise<"ready" | "pending" | "none">;
   /** 작업을 돌릴 앱 폴더(「에이전트」 앱) — 빈 홈에서 도는 작업의 자리다. */
   appId: string;
+  /** 에이전트 설정이 고른 컴퓨터에서 실제로 돌릴 자리 — 격리 실행을 준비한 컴퓨터면 그 안이다(#6707 node/guest jobSeatOf). */
+  nodeSeat(nodeId: string, sponsor: string | null): Promise<string>;
   /** 에이전트 설정이 고른 컴퓨터(노드)에서 이 구간을 돌릴 수 있나 — 띄울 때마다 다시 본다. why = 못 돌릴 까닭(transient 면 곧 될 수 있다). */
   nodeCheck(nodeId: string, o: { sponsor: string | null; account: RunAccountRef }): Promise<{ why: string; transient: boolean } | null>;
 }
@@ -93,7 +95,7 @@ export function jobExecutor(d: JobExecutorDeps): SegmentExecutor {
       const prev = s.resumeRef ? await jobs.store.getAgentJob(jobIdOf(s.resumeRef)) : null;
       const p = await jobs.policy(), setup = s.policy.setup ?? PLAIN_SETUP, use = modelOf(setup.model, setup.effort);
       //  다른 컴퓨터에서 도는 것은 셸을 쓰는 실행뿐이다 — 라이블리 도구만 쓰는 실행은 어디서 돌아도 같아 이 배포의 자리에서 돈다.
-      const node = setup.builtin ? setup.node : null, no = node ? await d.nodeCheck(node, { sponsor: s.policy.agent.sponsor, account: s.account }) : null;
+      const node = setup.builtin && setup.node ? await d.nodeSeat(setup.node, s.policy.agent.sponsor) : null, no = node ? await d.nodeCheck(node, { sponsor: s.policy.agent.sponsor, account: s.account }) : null;
       if (no) throw new SegmentStartError(no.why, no.transient, "executor_off", null, s.requester.trigger === "schedule" ? NODE_WAIT_ATTEMPTS : null);
       //  남는 것은 작업 폴더뿐이고 홈은 구간마다 새로 만든다(plan.agentFolder). 붙일 수 없는 배포면 이 구간만의 빈 폴더에서 돈다.
       const folder = setup.builtin && setup.home !== "fresh" && (node || jobs.agentFolders === true) ? agentFolder(s.policy.agent.key, setup.home === "conversation" ? s.conversationId : null) : null;

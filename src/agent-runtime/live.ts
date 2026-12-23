@@ -84,11 +84,16 @@ export function agentRuntime(): Promise<Runtime> {
       policy: policyPort, messenger: messengerFor,
       executor: jobExecutor({
         jobs: () => jobsLive.liveAgentJobDeps(), jobOfSegment: jobStore.agentJobOfSegment, appId: AGENT_RECORD_APP_ID,
+        nodeSeat: async (id, sponsor) => (await import("../node/guest.js")).jobSeatOf(await (await import("../node/store.js")).listNodes(), id, sponsor),
         nodeCheck: async (id, o) => {
           const why = await jobsLive.nodeRefusalNow(id, { sponsor: o.sponsor, account: await (await import("../ai-accounts/live.js")).placedAccount(o.account) });
           if (why) return { why, transient: false };
-          const [{ getNode }, { nodeOnline }] = await Promise.all([import("../node/store.js"), import("../node/registry.js")]);
-          return nodeOnline(id) ? null : { why: `이 에이전트가 도는 컴퓨터(${(await getNode(id))?.name || id})가 꺼져 있거나 연결이 끊겼어요. 켜진 뒤 다시 맡겨 주세요.`, transient: true };
+          const [{ getNode }, { nodeOnline }, { guestOf, guestStarting, guestWakeable }] = await Promise.all([import("../node/store.js"), import("../node/registry.js"), import("../node/guest.js")]);
+          if (nodeOnline(id)) return null;
+          //  #6707 — 쉬는 격리 실행은 띄울 때 켠다. 앱이 꺼져 있으면 켤 수 없다.
+          const n = await getNode(id), g = guestOf(n?.guest);
+          if (guestWakeable(g) || guestStarting(g)) return null;
+          return { why: g ? `이 에이전트가 도는 컴퓨터(${n?.name || id})의 라이블리 앱이 꺼져 있어요. 앱을 켠 뒤 다시 맡겨 주세요.` : `이 에이전트가 도는 컴퓨터(${n?.name || id})가 꺼져 있거나 연결이 끊겼어요. 켜진 뒤 다시 맡겨 주세요.`, transient: true };
         },
         leaseState: async (id, provider) => (await logins.lease({ kind: "login", provider, id }, CLAUDE_NEED_MS)).state,
       }),

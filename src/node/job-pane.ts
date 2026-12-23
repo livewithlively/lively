@@ -46,15 +46,20 @@ srv.listen(0, "127.0.0.1", () => {
 export interface JobPaneDeps { tmux(args: string[]): Promise<unknown>; home: string; node: string; now(): number }
 const live = (): JobPaneDeps => ({ tmux, home: os.homedir(), node: process.execPath, now: () => Date.now() });
 
-export async function spawnJobPane(i: JobPaneInput, d: JobPaneDeps = live()): Promise<{ sessionId: string; dir: string }> {
+/** 띄우기 전에 받은 값의 꼴을 본다 — 명령과 경로에 들어가는 값이다(격리 실행의 판 guest-job.ts 도 같은 자로 본다). */
+export function checkJobPane(i: Pick<JobPaneInput, "jobId" | "sessionId" | "boot" | "agentKey" | "conversation">): { conversation: string | null } {
   const m = SESSION_RE.exec(String(i.sessionId));
   if (!m || Number(m[1]) !== i.jobId) throw new Error("작업 세션 id 꼴이 아닙니다");
   if (!KEY_RE.test(String(i.agentKey))) throw new Error("에이전트 key 꼴이 아닙니다");
   const conversation = i.conversation ?? null;
   if (conversation !== null && !CONV_RE.test(conversation)) throw new Error("대화 번호 꼴이 아닙니다");
+  if (!i.boot) throw new Error("부트 비밀이 없습니다");
+  return { conversation };
+}
+export async function spawnJobPane(i: JobPaneInput, d: JobPaneDeps = live()): Promise<{ sessionId: string; dir: string }> {
+  const { conversation } = checkJobPane(i);
   const gateway = String(i.gatewayUrl).replace(/\/+$/, "");
   if (!GATEWAY_RE.test(gateway)) throw new Error("게이트웨이 주소가 https 가 아닙니다");
-  if (!i.boot) throw new Error("부트 비밀이 없습니다");
   const root = agentsRoot(d.home), dir = jobDirOf(i.agentKey, conversation, root), run = path.join(d.home, ".lively", "agent-jobs");
   await fs.mkdir(dir, { recursive: true }); await fs.mkdir(run, { recursive: true, mode: 0o700 });
   if (conversation) { const t = new Date(d.now()); await fs.utimes(dir, t, t); void pruneIdle(path.dirname(dir), d.now()); }
