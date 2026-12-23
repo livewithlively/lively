@@ -392,9 +392,14 @@ test("페이지가 준 값은 꼴을 본다", () => {
   assert.deepEqual(parseHarnesses({ harnesses: ["claude", "claude"] }, ["claude"]), ["claude"]); for (const x of [null, {}, { harnesses: "claude" }, { harnesses: ["rm -rf"] }, { harnesses: [1] }]) assert.equal(parseHarnesses(x, ["claude"]), null);
   assert.equal(parseFolderId({ id: "0123456789ab" }), "0123456789ab"); for (const x of [null, {}, { id: "../x" }, { id: 3 }]) assert.equal(parseFolderId(x), null); assert.equal(parseOn({ on: false }), false); assert.equal(parseOn({ on: "true" }), null);
 });
-test("확인 창 ★ 무엇을 얼마나 어디서 받는지 다 적는다 · 기본 단추는 [취소] · 폴더는 읽기가 앞", () => {
+test("확인 창 ★ 무엇을 얼마나 어디서 받는지 다 적는다 · 엔터로는 준비가 시작되지 않는다 · 폴더는 읽기가 앞", () => {
   const s = { bytes: 950e6, size: { memoryMb: 6144 }, harnesses: [{ id: "claude", name: "Claude Code", vendor: "Anthropic", bytes: 130e6 }, { id: "codex", name: "Codex", vendor: "OpenAI", bytes: 160e6 }] }, c = enableSpec({ state: s, harnesses: ["claude"], platform: "win32", autolaunch: false });
-  assert.match(c.detail, /950MB[\s\S]*Anthropic[\s\S]*130MB[\s\S]*약관[\s\S]*6GB[\s\S]*함께 켭니다/); assert.doesNotMatch(c.detail, /Codex/); assert.equal(c.title, "라이블리"); assert.doesNotMatch(c.detail, /하이퍼바이저/); assert.match(enableSpec({ state: { ...s, reason: "platform-off" }, harnesses: [], platform: "win32", autolaunch: true }).detail, /하이퍼바이저[\s\S]*관리자 승인[\s\S]*다시 시작/); assert.equal(c.buttons[c.defaultId], "취소"); assert.equal(folderSpec("/a").buttons[folderSpec("/a").defaultId], "읽기만 허용");
+  assert.match(c.detail, /950MB[\s\S]*Anthropic[\s\S]*130MB[\s\S]*약관[\s\S]*6GB[\s\S]*함께 켭니다/); assert.doesNotMatch(c.detail, /Codex/); assert.equal(c.title, "라이블리"); assert.doesNotMatch(c.detail, /하이퍼바이저/); assert.match(enableSpec({ state: { ...s, reason: "platform-off" }, harnesses: [], platform: "win32", autolaunch: true }).detail, /하이퍼바이저[\s\S]*관리자 승인[\s\S]*다시 시작/); assert.deepEqual(c.buttons, ["준비하기", "나중에"]); assert.equal(c.buttons[c.defaultId], "나중에"); assert.equal(c.buttons[c.cancelId], "나중에"); assert.equal(folderSpec("/a").buttons[folderSpec("/a").defaultId], "읽기만 허용");
+});
+test("확인 창 ★ 어디에 적용되는지 말한다 — 앱과 웹에서 여는 세션, 터미널은 그대로 · 직접 실행은 고를 수 있는 컴퓨터에서만 말한다", () => {
+  const said = (o) => enableSpec({ state: { bytes: 1, size: { memoryMb: 3072 }, harnesses: [] }, harnesses: [], platform: "darwin", autolaunch: true, ...o }).detail;
+  for (const d of [said({ direct: true }), said({})]) { assert.match(d, /앱과 웹에서 이 컴퓨터에 새로 여는 세션에 적용/); assert.match(d, /터미널에서 직접 켠 AI는 지금처럼/); assert.match(d, /그동안 계속 일할 수 있습니다/); assert.match(d, /직접 연결한 폴더만/); }
+  assert.match(said({ direct: true }), /직접 실행을 고를 수도/); assert.doesNotMatch(said({}), /직접 실행을 고를/);
 });
 test("확인 창 ★ 연결하지 않은 계정의 도구는 나중에 받는다고 미리 말한다 · 계정이 있는데 뺀 도구와 옛 화면에는 말하지 않는다", () => {
   const tools = [{ id: "claude", name: "Claude Code", vendor: "Anthropic", bytes: 130e6 }, { id: "codex", name: "Codex", vendor: "OpenAI", bytes: 160e6 }];

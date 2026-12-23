@@ -6,11 +6,12 @@
 //  R. 상태 읽기 — 옛 앱(값 없음) · 리눅스(available 아님) · 모르는 상태 → null / 쓸 수 없는 기기는 까닭을 보이려고 읽는다 / 빠진 칸은 «아니다»
 //  V. 말하기 — ★ 준비가 끝나지 않은 상태를 «바로 쓸 수 있다» 고 하지 않는다 · 쓸 수 없는 모든 상태가 중앙을 말한다 · 할 일이 있는 상태에만 단추
 //  S. 스위치 — 허락하기 전에는 없다 · 껐으면 꺼짐 · 허락했으면 켜짐(준비 중 · 재시작 대기 · 실패도)
-//  P. 먼저 묻기 — 새 컴퓨터에만 · 쓰던 AI 도구가 있으면 안 묻는다 · 이미 허락했거나 쓸 수 없으면 안 묻는다 · [나중에] 뒤 30일 · 앞날 값은 무시
+//  P. 먼저 묻기 — 쓸 수 있는 모든 컴퓨터에(쓰던 AI 도구가 있어도) · 이미 허락했거나 쓸 수 없으면 안 묻는다 · [나중에] 뒤 30일 · 앞날 값은 무시
 //  L. 목록 줄 — 쉬는 중은 꺼진 것이 아니다 · 앱 소식이 끊기면 오프라인 · 연결 끊음이 먼저 · 들어 있는 컴퓨터 바로 아래
 //  D. 칸(런타임) — D1 고른 도구만 enable 로 · 하나도 안 고르면 부르지 않는다 / D2 도는 동안 단추가 잠기고 한 번만 부른다 / D3 작업이 도는데 끄면 묻는다 ·
 //     [취소] 면 부르지 않는다 / D4 폴더 해제는 그 번호로 / D5 그만둔 동작은 실패라고 하지 않는다 / D6 앱이 알려 온 변화로 다시 그린다 · 고른 도구는 남는다 /
-//     D10 연결한 계정의 도구만 미리 고른다 / D11 나중에 연결한 계정을 앱에 알린다 / D7 다리가 없으면 숨는다 / D8 새 컴퓨터 창 — [나중에] 는 미룸을 적고 부르지 않는다 · [준비하기] 는 enable 한 번
+//     D10 연결한 계정의 도구만 미리 고른다 / D11 나중에 연결한 계정을 앱에 알린다 / D7 다리가 없으면 숨는다 / D8 먼저 묻기 — 웹 창 없이 앱의 창 하나 · [나중에] 는 미룸을 적고 어디서 하는지 말한다 ·
+//     보고 있지 않거나 글을 쓰는 중이면 기다린다 · 곧바로 닫힌 창은 답이 아니다(두 번까지 다시)
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, writeFileSync } from "node:fs";
@@ -70,11 +71,9 @@ t("S 스위치 — 허락 전에는 없다 · 껐으면 꺼짐 · 허락했으�
   for (const o of [{ state: "ready" }, { state: "idle" }, { state: "preparing" }, { state: "needs-reboot" }, { state: "off", reason: "start-failed" }]) assert.equal(G.guestSwitch(st(o)), true, JSON.stringify(o));
 });
 const NOW = Date.parse("2026-12-22T05:00:00Z");
-t("P ★ 먼저 묻기 — AI 도구가 없는 새 컴퓨터에만, 30일에 한 번까지", () => {
-  const ask = (o = {}) => G.shouldPromptGuest({ guest: st({ state: "needs-consent", reason: "not-enabled", enabled: false }), hasTools: false, busy: false, snoozedAt: null, now: NOW, ...o });
+t("P ★ 먼저 묻기 — 쓸 수 있는 컴퓨터면 한 번, 미루면 30일 동안 묻지 않는다", () => {
+  const ask = (o = {}) => G.shouldPromptGuest({ guest: st({ state: "needs-consent", reason: "not-enabled", enabled: false }), snoozedAt: null, now: NOW, ...o });
   assert.equal(ask(), true);
-  assert.equal(ask({ hasTools: true }), false, "쓰던 AI 도구가 있는 컴퓨터에 끼어든다");
-  assert.equal(ask({ busy: true }), false);
   assert.equal(ask({ guest: null }), false);
   for (const o of [{ state: "ready" }, { state: "unsupported", enabled: false }, { state: "needs-consent", reason: "platform-off", enabled: true }, { state: "off", reason: "disabled", enabled: false }]) assert.equal(ask({ guest: st(o) }), false, JSON.stringify(o));
   assert.equal(ask({ snoozedAt: NOW - G.GUEST_PROMPT_SNOOZE_MS + 1 }), false);
@@ -144,17 +143,23 @@ let pc: any = { tools: [] };
   wipe(); push(RAW); await tick(); R.unsub = took();
   (window as any).livelyDesktop = {}; const none = guestSection(); document.body.append(none.node); none.init(); await tick(); R.hidden = none.node.hidden;
   wipe(); localStorage.clear(); (window as any).livelyDesktop = { guest, computer: { state: async () => pc } }; state = { ...RAW, state: 'needs-consent', reason: 'not-enabled', enabled: false }; took();
-  const w = { waitFree: async () => true }; let p = maybePromptGuest(w); await tick(); q('.ov-confirm .btn-ghost').click(); R.later = await p; R.laterCalls = took(); R.again = await maybePromptGuest(w);
-  localStorage.clear(); await tick(300); p = maybePromptGuest(w); await tick(); q('.ov-confirm .btn-primary').click(); R.started = await p; R.startCalls = took();
-  localStorage.clear(); pc = { tools: [{ id: 'claude', detected: true, installed: true }] }; R.hasTools = await maybePromptGuest(w);
+  let looking = true; document.hasFocus = () => looking;
+  const NO = { ok: false, cancelled: true }, YES = { ok: true }, slowly = (ms: number) => { hold = tick(ms); }, reset = () => { localStorage.clear(); hold = null; took(); document.getElementById('toasts')?.replaceChildren(); };
+  const w = { waitFree: async () => true, pollMs: 20 }; let p: Promise<any>;
+  reset(); answer = NO; slowly(900); p = maybePromptGuest(w); await tick(60); R.webWindow = !!q('.ov-confirm'); R.later = await p; R.laterCalls = took(); R.laterSaid = said(); R.again = [await maybePromptGuest(w), took().length];
+  reset(); answer = YES; R.started = await maybePromptGuest(w); R.startCalls = took(); R.startSaid = said();
+  reset(); pc = { tools: [{ id: 'claude', detected: true, installed: true }] }; R.hasTools = [await maybePromptGuest(w), took().length]; pc = { tools: [] };
+  reset(); looking = false; p = maybePromptGuest(w); await tick(300); R.notLooking = took().length; looking = true; document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ㄱ' })); await tick(2000); R.typing = took().length; R.afterTyping = [await p, took().length];
+  reset(); answer = NO; p = maybePromptGuest(w); await tick(5); answer = YES; R.glance = [await p, localStorage.getItem('lively.guestPrompt.snoozedAt')];
+  reset(); answer = NO; R.glances = [await maybePromptGuest(w), took().length]; reset(); answer = YES;
   //  로그인 직후: 앱이 아직 계정을 따라오지 못해 «꺼짐» 이다. 앱이 다른 설치를 하는 동안도 기다린다.
   const quick = { ...w, pollMs: 20 }; pc = { tools: [], busy: 'setup' }; const asking = { ...state }; state = { ...asking, state: 'off', reason: 'signed-out' };
-  p = maybePromptGuest(quick); await tick(120); R.earlyOff = !!q('.ov-confirm'); state = asking; await tick(120); R.earlyBusy = !!q('.ov-confirm'); pc = { tools: [] }; await tick(200); R.asksAfter = !!q('.ov-confirm'); q('.ov-confirm .btn-ghost').click(); await p;
-  localStorage.clear(); await tick(300); state = { ...asking, state: 'off', reason: 'signed-out' }; R.givesUp = await maybePromptGuest({ ...quick, maxWaitMs: 80 }); state = { ...asking, state: 'unsupported', reason: 'mac-intel' }; R.cannot = await maybePromptGuest(quick);
+  p = maybePromptGuest(quick); await tick(120); R.earlyOff = took().length; state = asking; await tick(120); R.earlyBusy = took().length; pc = { tools: [] }; await p; R.asksAfter = took().length;
+  localStorage.clear(); state = { ...asking, state: 'off', reason: 'signed-out' }; R.givesUp = await maybePromptGuest({ ...quick, maxWaitMs: 80 }); state = { ...asking, state: 'unsupported', reason: 'mac-intel' }; R.cannot = await maybePromptGuest(quick);
   //  연결한 AI 계정
   const again = async (list: string[]) => { accounts = list; await connectedAi({ fresh: true }); };
   took(); await again(['claude', 'grok']); await mount({ state: 'needs-consent', reason: 'not-enabled', enabled: false }); R.byAccount = [q('[data-guest-pick=claude]').checked, q('[data-guest-pick=codex]').checked]; q('[data-guest-act=enable]').click(); await tick(); R.enableBy = took();
-  localStorage.clear(); wipe(); state = { ...asking }; p = maybePromptGuest(quick); await tick(60); q('.ov-confirm .btn-primary').click(); await p; R.promptBy = took(); await tick(300);
+  localStorage.clear(); wipe(); state = { ...asking }; await maybePromptGuest(quick); R.promptBy = took();
   state = { ...asking, state: 'off', reason: 'signed-out' }; followAccounts(); await tick(); R.oldApp = took(); guest.accounts = call('accounts'); followAccounts(); await tick(); R.beforeReady = took();
   push({ ...RAW, state: 'idle' }); await tick(); push({ ...RAW, state: 'ready' }); await tick(); R.follow = took(); await again(['claude', 'codex']); await tick(); R.followMore = took(); await again(['claude', 'codex']); await tick(); R.followSame = took();
   done(R);
@@ -175,14 +180,17 @@ function done(v: any) { const pre = document.createElement('pre'); pre.id = 'out
   t("D6 앱이 알려 온 변화로 다시 그린다 · 닫힌 창은 구독을 푼다", () => { assert.equal(R.repaint, "preparing"); assert.equal(R.bar, "40%"); assert.deepEqual(R.unsub, [["off"]]); });
   t("D6b 오픈소스 고지를 새 창으로 연다", () => assert.deepEqual(R.notices, ["https://a.test/NOTICES.txt", "_blank"]));
   t("D7 다리가 없으면 숨는다", () => assert.equal(R.hidden, true));
-  t("D8 ★ 새 컴퓨터 창 — [나중에] 는 부르지 않고 미룬다 · [준비하기] 는 한 번 · 쓰던 도구가 있으면 안 묻는다", () => {
-    assert.deepEqual([R.later, R.laterCalls, R.again], ["later", [], "none"]);
-    assert.deepEqual([R.started, R.startCalls], ["started", [["enable", { harnesses: ["claude", "codex"], accounts: [] }]]]); assert.equal(R.hasTools, "none");
+  const ENABLE = [["enable", { harnesses: ["claude", "codex"], accounts: [] }]];
+  t("D8 ★ 먼저 묻기 — 웹 창 없이 앱의 창 하나로 묻는다 · 쓰던 AI 도구가 있는 컴퓨터에도 묻는다", () => {
+    assert.equal(R.webWindow, false, "웹 창과 앱 창으로 두 번 묻는다"); assert.deepEqual([R.started, R.startCalls], ["started", ENABLE]); assert.match(R.startSaid, /준비하고 있습니다.*계속 일할 수 있습니다/); assert.deepEqual(R.hasTools, ["started", 1]);
   });
+  t("D8b ★ [나중에] — 미루고 어디서 준비하는지 말한다 · 다시 묻지 않는다", () => { assert.deepEqual([R.later, R.laterCalls, R.again], ["later", ENABLE, ["none", 0]]); assert.match(R.laterSaid, /내 컴퓨터/); });
+  t("D8c ★ 창을 보고 있지 않거나 글을 쓰는 중이면 묻지 않고 기다린다", () => { assert.deepEqual([R.notLooking, R.typing], [0, 0]); assert.deepEqual(R.afterTyping, ["started", 1]); });
+  t("D8d ★ 곧바로 닫힌 창은 답이 아니다 — 미루지 않고 다시 묻는다 · 그래도 되풀이하지는 않는다", () => { assert.deepEqual(R.glance, ["started", null]); assert.deepEqual(R.glances, ["later", 3]); });
   t("D9 ★ 로그인 직후의 «꺼짐» 으로 정하지 않는다 · 앱이 바쁘면 기다린다 · 끝내 모르거나 못 쓰는 컴퓨터면 묻지 않는다", () => {
-    assert.deepEqual([R.earlyOff, R.earlyBusy, R.asksAfter], [false, false, true]); assert.deepEqual([R.givesUp, R.cannot], ["none", "none"]);
+    assert.deepEqual([R.earlyOff, R.earlyBusy, R.asksAfter], [0, 0, 1]); assert.deepEqual([R.givesUp, R.cannot], ["none", "none"]);
   });
-  t("D10 ★ 연결한 계정의 도구만 미리 고른다(칸 · 새 컴퓨터 창) · 계정을 읽기 전에는 준비 단추가 없다", () => {
+  t("D10 ★ 연결한 계정의 도구만 미리 고른다(칸 · 먼저 묻기) · 계정을 읽기 전에는 준비 단추가 없다", () => {
     assert.deepEqual(R.waits, [true, false]); assert.deepEqual(R.byAccount, [true, false]);
     const once = [["enable", { harnesses: ["claude"], accounts: ["claude"] }]]; assert.deepEqual([R.enableBy, R.promptBy], [once, once]);
   });

@@ -93,7 +93,7 @@ import { getMember } from "../org/store/members.js";
 import { deviceAuthUrl, validPcAction } from "../node/pc-ai.js";
 import { getNode, listNodes } from "../node/store.js";
 import { bindNodeSessionProjectOrKill } from "../node/provision-remote.js";   // #4135 — 복원된 노드 세션도 소속을 DB 에 확정한다(생성 ⑦ 과 같다)
-import { askGuestHarness, ensureGuestAwake, guestOf, guestWakeable } from "../node/guest.js";   // #6707 고객 기기의 격리 실행 환경
+import { askGuestHarness, ensureGuestAwake, guestOf, guestStarting, guestWakeable } from "../node/guest.js";   // #6707 고객 기기의 격리 실행 환경
 import { nodeOfflineNote } from "../node/offline-note.js";   // #1849 — 오프라인 원인 추정 한 문장
 import { restoreProjectRef } from "./restore-project.js";
 import { sameIdRestoreOn } from "./restore-same-id.js";   // #4694 — 복원을 같은 세션 id 로 하나(판정 한 자리)
@@ -352,7 +352,7 @@ async function runNodesFor(me: string, rows?: Awaited<ReturnType<typeof listNode
   online: boolean; connectedAt: number | null; sessions: number; harnesses: string[]; models: ModelMenus | null;
   logins: Record<string, boolean> | null; memberProfile?: boolean; remoteAi: boolean;
   platform: string | null;
-  guest?: { state: string; reason: string | null; asleep: boolean; hostNode: string | null };
+  guest?: { state: string; reason: string | null; asleep: boolean; hostNode: string | null; used: boolean };
   /** 중앙의 로그인을 빌려 쓰는 AI(#6745). */
   lent?: string[];
 }>> {
@@ -372,14 +372,15 @@ async function runNodesFor(me: string, rows?: Awaited<ReturnType<typeof listNode
       }
       //  #6707 — 꺼 둔 격리 실행 환경도 깨울 수 있으면 고를 수 있다. 화면은 online 하나로 판정하므로 그 답에 넣고, 잠들어 있다는 것은 따로 알린다.
       const guest = guestOf(n.guest);
-      const asleep = !peer?.online && guestWakeable(guest);
+      //   켜지는 중인 것도 고를 수 있다(세션을 만들 때 기다린다). 처음 준비하는 것은 아니다. 켜질지 아직 모른다.
+      const asleep = !peer?.online && (guestWakeable(guest) || (!!n.last_seen && guestStarting(guest)));
       if (asleep) { logins = guest?.logins ?? null; remoteAi = n.owner_member === me; }   // 로그인 · 설치도 깨워서 한다(device 라우트)
       //  #6745 — 격리 실행은 중앙에 해 둔 로그인을 빌려 쓴다. 아직 깨우지 않았거나 빌려주기 전이어도 «로그인 필요» 라고 하지 않는다.
       const lent = guest && n.owner_member === me && n.agent_caps?.includes("lendLogin") ? await (await import("../ai-accounts/guest-login.js")).lentAis(me, guest.lent) : [];
       if (lent.length) logins = { ...logins, ...Object.fromEntries(lent.map((k) => [k, true])) };
       return {
         id: n.id, name: n.name, kind: n.kind, shared: n.shared, mine: n.owner_member === me,
-        ...(guest ? { guest: { state: guest.state, reason: guest.reason, asleep, hostNode: n.host_node ?? null } } : {}), ...(lent.length ? { lent } : {}),
+        ...(guest ? { guest: { state: guest.state, reason: guest.reason, asleep, hostNode: n.host_node ?? null, used: !!n.last_seen } } : {}), ...(lent.length ? { lent } : {}),
         online: (live.get(n.id)?.online ?? false) || asleep, connectedAt: live.get(n.id)?.connectedAt ?? null,
         sessions: live.get(n.id)?.sessions ?? 0,
         harnesses: nodeHarnesses(n.agent_harnesses),

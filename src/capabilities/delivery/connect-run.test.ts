@@ -327,10 +327,15 @@ await t("P1~P7 자동 규칙 — 노드 0 중앙 · 켜진 내 것 · 꺼지면 
   assert.equal(chooseConnectPlace([N("sh", { harnesses: ["shell"] })], "").nodeId, "", "P7 AI 를 못 띄우는 노드는 후보가 아니다");
 });
 
-await t("P7b (#6707) 직접 도는 내 컴퓨터가 있으면 격리 실행은 나중이다 · 격리 실행뿐이면 그것 · 공유 컴퓨터보다는 먼저", () => {
-  const g = N("guest-1", { guest: { state: "ready" }, sessions: 9, connectedAt: 9 });
-  assert.equal(chooseConnectPlace([g, N("mac")], "").nodeId, "mac"); assert.equal(chooseConnectPlace([g, N("mac")], "", "guest-1").nodeId, "mac");
-  assert.equal(chooseConnectPlace([g, N("mac", { online: false })], "").nodeId, "guest-1"); assert.equal(chooseConnectPlace([g, N("box", { mine: false, sessions: 99 })], "").nodeId, "guest-1");
+await t("P7b ★ (#6707) 격리 실행이 기본이다 — 로그인된 것이 있으면 그 컴퓨터의 도우미는 거기서 · 직접 실행을 골랐으면 직접 · 로그인이 없거나 못 쓰면 종전대로", () => {
+  const g = (o: Partial<PlaceNode> = {}) => N("guest-1", { guest: true, hostNode: "mac", logins: { claude: true }, ...o }), mac = (o: Partial<PlaceNode> = {}) => N("mac", { logins: { claude: true }, sessions: 23, connectedAt: 9, ...o });
+  const at = (nodes: PlaceNode[], pref = "", local = "", direct = false) => chooseConnectPlace(nodes, pref, local, direct).nodeId;
+  assert.equal(at([mac(), g()]), "guest-1", "자동"); assert.equal(at([mac(), g()], "mac"), "guest-1", "준비하기 전에 골라 둔 컴퓨터"); assert.equal(at([mac(), g()], "guest-1"), "guest-1");
+  assert.equal(at([mac(), g()], "mac", "", true), "mac", "★ 사람이 고른 직접 실행을 바꾼다");
+  assert.equal(at([mac(), g({ logins: { claude: false } })]), "mac", "★ 로그인 화면에서 멈출 자리를 고른다"); assert.equal(at([mac(), g({ logins: null })]), "mac"); assert.equal(at([mac(), g({ online: false })]), "mac");
+  const other = N("pc", { logins: { claude: true }, sessions: 7 });
+  assert.equal(at([other, mac(), g()]), "guest-1", "직접 실행의 세션도 그 컴퓨터의 것으로 센다"); assert.equal(at([other, mac(), g()], "", "pc"), "pc", "앞에 있는 컴퓨터가 먼저다"); assert.equal(at([other, mac({ sessions: 0 }), g()], "", "mac"), "guest-1", "앞에 있는 컴퓨터의 격리 실행");
+  assert.equal(at([mac(), g({ mine: false })]), "mac", "남의 것을 쓴다"); assert.equal(at([g(), N("box", { mine: false, sessions: 99 })]), "guest-1");
 });
 
 await t("P8~P11b 설정값 — central 은 중앙 · 켜진 설정 노드 우선 · 못 쓰면 규칙으로 돌아오고 까닭(offline · gone · no-ai)", () => {
@@ -499,6 +504,13 @@ await t("C24 설정 노드가 꺼져 있으면 규칙 자리에서 열고 그 �
   assert.deepEqual(r.ai && r.node_fell_back, { id: "air", why: "offline" });
 });
 
+await t("C24b ★ (#6707) 도우미도 격리 실행에서 연다 · 사람이 직접 실행을 골랐으면 직접", async () => {
+  const nodes = [N("mac", { logins: { claude: true } }), N("guest-1", { guest: true, hostNode: "mac", logins: { claude: true } })];
+  for (const [input, want] of [[{ text: "x" }, "guest-1"], [{ text: "x", node: "mac" }, "guest-1"], [{ text: "x", node: "mac", direct: true }, "mac"], [{ text: "x", node: "mac", direct: "true" }, "guest-1"]] as const) {
+    const { deps, log } = fake({ nodes }); await openConnectRun(user, input, deps); assert.deepEqual(log.open.map((x) => x.nodeId), [want], JSON.stringify(input));
+  }
+});
+
 await t("C25 컴퓨터 목록을 못 읽으면 막지 않고 중앙에서 연다", async () => {
   const { deps, log } = fake({ nodesThrow: true });
   const r = await openConnectRun(user, { text: "x" }, deps);
@@ -534,8 +546,8 @@ await t("C28 배선 — 실제 의존이 openLivSession 에 nodeId 를, openLivS
 await t("C29 화면 — 가져오기 문을 부를 때 «실행 컴퓨터» 설정값을 node 로 보낸다(비어 있으면 안 보낸다)", () => {
   const web = readFileSync(new URL("../../../web/v2/connect-own-ai.ts", import.meta.url), "utf8");
   const body = web.slice(web.indexOf("export async function openConnectRun("), web.indexOf("export async function openConnectSession("));
-  assert.match(body, /const pref = sessionDefaults\(\)\.nodeDefault; if \(pref\) body\.node = pref;/, "설정값을 보내지 않는다");
-  assert.ok(body.indexOf("body.node = pref") < body.indexOf("/api/ui/me/connect/open"), "보낸 뒤에 실었다");
+  assert.match(body, /const pref = sessionDefaults\(\)\.nodeDefault; if \(pref\) \{ body\.node = prefNode\(pref\); if \(pref !== body\.node\) body\.direct = true; \}/, "설정값(노드 번호 · 직접 실행을 골랐는지)을 보내지 않는다");
+  assert.ok(body.indexOf("body.node = prefNode(pref)") < body.indexOf("/api/ui/me/connect/open"), "보낸 뒤에 실었다");
 });
 
 await t("P16 공유 컴퓨터 — 내 로그인과 겹치는 하네스가 없으면 null(그 PC 의 첫 AI 를 고르지 않는다) · 겹치면 그것", () => {

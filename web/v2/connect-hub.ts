@@ -21,7 +21,7 @@ import { api, apiUrl, closeOverlay, el, hasScope, openOverlay, relTime, state, t
 import { openRepoChoices } from '../repository-picker.js';
 import { confirmDialog } from '../ui-primitives.js';
 import { svcTile } from '../svc-icons.js';
-import { NODE_CENTRAL, sessionDefaults } from './run-prefs.js';
+import { NODE_CENTRAL, prefNode, sessionDefaults } from './run-prefs.js';
 import { AI_BRAND, AI_LOGO } from '../lib/ai-logos.js';
 import { HEADLESS_INLINE } from '../lib/ai-login-inline.js';
 import { rowView } from '../lib/connect-routes-view.js';
@@ -1284,7 +1284,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   function codexRetryLabel(it: PlanItem | null): string | null {
     if (!it || it.kind !== 'app' || it.way === 'direct' || it.key !== RUN.sent || !RUN.sessionId ||
         RUN.turned.has(it.key) || !waitingNow() || note?.retryWith !== 'codex') return null;
-    const pref = sessionDefaults().nodeDefault;
+    const pref = prefNode(sessionDefaults().nodeDefault);
     const codex = groups?.ai.find((a) => a.icon === 'codex');
     if (pref && pref !== NODE_CENTRAL) {
       const pc = aiList?.pcStatus(pref, 'codex');

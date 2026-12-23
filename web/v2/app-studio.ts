@@ -33,7 +33,7 @@ import { ensureTrySession, mountTrySession, type TrySession } from './app-try-se
 import { closeReview, openReview, type ReviewApi } from './app-review.js';   // ③ 진짜 화면 위 코멘트 층
 import { getAppInstance } from './app-instance.js';   // ③ 「앱 화면으로 보기」 — 한 번 연 인스턴스 탭(#/i/<id>)을 다시 쓴다
 import { effortChoices, effortKo, findHarness, flagChoices, prettyModel, refreshNodes, runCatalog, runNodes, type RunPick } from './run-picker.js';
-import { nodeOptions, nodeWhere, resolveNodeChoice, sessionDefaults, type RunNode } from './run-prefs.js';
+import { nodeOptions, nodeWhere, prefOption, resolveNodeChoice, sessionDefaults, type RunNode } from './run-prefs.js';
 import { pickRunNode } from './node-pick.js';   // #6023 고치기 · 사본도 «어느 컴퓨터에서 열까요»
 import { pickStudioAi, studioAiFlags, studioAiInputs, type StudioLogins } from '../lib/studio-ai.js';
 import { BUILDER_PROJECT_NAME, builderRoute, builderSessionLabel } from '../lib/builder-flow.js';
@@ -744,7 +744,7 @@ function start(prefill?: StudioRec | null): void {
   const modelChip = el('span', { class: 'v2-studio-ai-fix', text: '확인하는 중…' });   // 내 AI 로그인 · 컴퓨터를 읽고 paintAi 가 채운다(연결 안 한 AI 를 먼저 보여 주지 않게)
   let nodes: Awaited<ReturnType<typeof runNodes>> = [];
   const paintNodes = (): void => {
-    const pref = nodeSel.value || sessionDefaults().nodeDefault;
+    const pref = prefOption(nodes, nodeSel.value || sessionDefaults().nodeDefault);
     const opts = nodeOptions(nodes);
     nodeSel.replaceChildren(...opts.map((o) => { const op = el('option', { value: o.v, text: o.t }) as HTMLOptionElement; op.disabled = !!o.off; return op; }));
     nodeSel.value = opts.some((o) => o.v === pref && !o.off) ? pref : '';

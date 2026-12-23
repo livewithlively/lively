@@ -96,11 +96,10 @@ export const toolsOf = (s: GuestState, connected: readonly string[] | null): str
 /** [나중에] 뒤에 이만큼은 먼저 묻지 않는다. 설정 «내 컴퓨터» 에서는 언제든 준비할 수 있다. */
 export const GUEST_PROMPT_SNOOZE_MS = 30 * 24 * 60 * 60 * 1000;
 /**
- * 앱에 들어왔을 때 먼저 물을까. 이 컴퓨터에 라이블리와 이어진 AI 도구가 하나도 없을 때만 묻는다.
- *  쓰던 AI 도구가 있는 컴퓨터는 이미 그것으로 일하고 있으니 끼어들지 않는다.
+ * 앱에 들어왔을 때 먼저 물을까. 앱과 웹에서 여는 세션은 격리 실행이 기본이라(상민 2026-12-23), 쓸 수 있는 컴퓨터면 모두 한 번 묻는다.
  */
-export function shouldPromptGuest(o: { guest: GuestState | null; hasTools: boolean; busy: boolean; snoozedAt: unknown; now: number }): boolean {
-  if (!o.guest || o.guest.state !== 'needs-consent' || o.guest.enabled || o.hasTools || o.busy) return false;
+export function shouldPromptGuest(o: { guest: GuestState | null; snoozedAt: unknown; now: number }): boolean {
+  if (!o.guest || o.guest.state !== 'needs-consent' || o.guest.enabled) return false;
   const at = o.snoozedAt;
   return !(typeof at === 'number' && Number.isFinite(at) && at <= o.now && o.now - at < GUEST_PROMPT_SNOOZE_MS);
 }

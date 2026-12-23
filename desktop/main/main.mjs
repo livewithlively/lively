@@ -381,7 +381,7 @@ const guest = GUEST_ON ? createGuestApp({
   pickFolder: async () => { const r = await dialog.showOpenDialog(appWin, { title: "AI에게 열어 줄 폴더 선택", properties: ["openDirectory"] }); return r.canceled ? null : r.filePaths[0] || null; },
   autolaunch: () => state.appAutoLaunch, setAutolaunch: async (on) => setAppAutoLaunch(on),
   changed: (s) => { sendWeb(IPC_WEB.GUEST_CHANGE, s); renderTray(); keepAwakeForGuest(); if (updateReady && !autoApplyTimer) scheduleAutoApply(); }, log: guestLog,
-  prepared: () => showBanner({ title: "이 컴퓨터의 준비가 끝났습니다", body: "이제 이 컴퓨터에서도 AI가 일할 수 있습니다." }),
+  prepared: () => showBanner({ title: "격리 실행 준비가 끝났습니다", body: "이제 앱과 웹에서 이 컴퓨터에 여는 세션은 격리 실행에서 열립니다." }),
   restart: () => showBanner({ title: "컴퓨터를 다시 시작해 주세요", body: "다시 시작하고 로그인하면 이 컴퓨터의 준비를 이어갑니다. 그동안 중앙 컴퓨터에서 일할 수 있습니다." }),
 }) : null;
 //  도는 작업이 있으면 이 컴퓨터가 저절로 잠들지 않게 한다. 배터리로 쓰는 중이면 컴퓨터의 절전 설정을 따른다(직접 도는 노드의 기본값과 같다).

@@ -11,7 +11,7 @@
 
 import { anchoredPopover, el } from '../core.js';
 import { refreshNodes } from './run-picker.js';
-import { nodeUsable, resolveNodeDefault, runPrefs, type RunNode } from './run-prefs.js';
+import { nodeLabel, nodesInOrder, nodeUsable, resolveNodeDefault, runPrefs, type RunNode } from './run-prefs.js';
 
 /** 이 AI 를 그 컴퓨터에서 띄울 수 있나 — 켜져 있고 AI 를 띄울 수 있고, 보고한 목록에 그 AI 가 있다(미보고 = 제한 없음). */
 export function nodeRunsHarness(n: RunNode, harness?: string): boolean {
@@ -38,9 +38,9 @@ export function nodePickRows(nodes: RunNode[], o: { harness?: string; here?: str
   };
   const row = (n: RunNode): NodePickRow => {
     const ok = nodeRunsHarness(n, o.harness);
-    return { v: n.id, name: '🖥 ' + (n.name || n.id), tag: tagOf(n), ok, off: !ok };
+    return { v: n.id, name: '🖥 ' + nodeLabel(nodes, n), tag: tagOf(n), ok, off: !ok };
   };
-  const live = nodes.filter((n) => nodeRunsHarness(n, o.harness));
+  const live = nodesInOrder(nodes).filter((n) => nodeRunsHarness(n, o.harness));
   const rank = (n: RunNode): number => (n.id === here ? 0 : isMine(n) ? 1 : 2);
   const central: NodePickRow = { v: '', name: '중앙 컴퓨터', tag: here === '' ? '지금 이 세션 자리' : '서버', ok: true, off: false };
   const rows = live.slice().sort((a, b) => rank(a) - rank(b)).map(row);
@@ -57,7 +57,7 @@ export function nodePickDefault(nodes: RunNode[], o: { pref: string; harness?: s
   const here = o.here === undefined ? null : o.here;
   if (here === '') return '';
   if (here) { const n = nodes.find((x) => x.id === here); if (n && nodeRunsHarness(n, o.harness)) return here; }
-  const d = resolveNodeDefault(nodes, o.pref);
+  const d = resolveNodeDefault(nodes, o.pref, o.harness ? { ai: o.harness, central: null } : null);
   const n = d ? nodes.find((x) => x.id === d) : null;
   return n && nodeRunsHarness(n, o.harness) ? d : '';
 }
@@ -108,7 +108,7 @@ export async function pickRunNode(anchor: HTMLElement | null, o: NodePickOpts): 
       const here = o.here === undefined ? null : o.here;
       note.textContent = o.note || (here !== null && pick !== here
         ? '원래 세션과 다른 컴퓨터예요. 그 컴퓨터에만 있던 파일은 새 세션에서 볼 수 없어요.'
-        : '기본값은 홈 입력창의 «실행 컴퓨터» 와 같은 규칙이에요(켜진 내 PC → 공유 PC → 중앙).');
+        : '기본값은 홈 입력창의 «실행 컴퓨터» 와 같은 규칙이에요(켜진 내 PC → 공유 PC → 중앙).' + (nodes.some((n) => n.guest) ? ' 격리 실행을 준비한 컴퓨터에서는 격리 실행이 먼저예요.' : ''));
     };
     const list = el('div', { class: 'nkp-opts', role: 'radiogroup', 'aria-label': '어느 컴퓨터에서 열까요' },
       ...rows.map((r) => {

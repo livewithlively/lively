@@ -62,6 +62,17 @@ ok(/꺼져 있음/.test(rows.find((r) => r.v === "off").tag), "C5 꺼진 까닭�
 ok(/이 AI 가 없음/.test(rows.find((r) => r.v === "old").tag), "C6 AI 가 없는 까닭을 적는다");
 ok(/지금 이 세션 자리/.test(nodePickRows([mac], { here: "mac" })[0].tag), "C7 원래 자리에 «지금 이 세션 자리»");
 
+// ── C2. 격리 실행(#6707) — 한 컴퓨터에 두 자리 ─────────────────────────────
+{
+  const g = (o = {}, more = {}) => n("g", { name: "맥 (격리)", harnesses: ["claude"], guest: { state: "ready", hostNode: "mac", used: true, ...o }, ...more });
+  eq(nodePickDefault([mac, g()], { pref: "", harness: "claude" }), "g", "S1 ★ 기본은 격리 실행");
+  eq(nodePickDefault([mac, g()], { pref: "direct:mac", harness: "claude" }), "mac", "S2 직접 실행을 골라 두었으면 그것");
+  eq(nodePickDefault([mac, g()], { pref: "", harness: "codex" }), "mac", "S3 그 AI 가 격리 실행에 없으면 직접 실행");
+  eq(nodePickDefault([mac, g({}, { logins: { claude: false } })], { pref: "", harness: "claude" }), "mac", "S4 ★ 로그인을 묻지 않는 창에서는 로그인 전인 격리 실행을 고르지 않는다");
+  eq(nodePickDefault([mac, g()], { pref: "", harness: "claude", here: "mac" }), "mac", "S5 전환은 지금 세션 자리 그대로");
+  eq(nodePickRows([pc, mac, g()]).map((r) => [r.v, r.name]), [["g", "🖥 mac (격리 실행)"], ["mac", "🖥 mac (직접 실행)"], ["pc", "🖥 pc"], ["", "중앙 컴퓨터"]], "S6 ★ 두 자리를 나란히 이름으로 가른다 · 고른 값은 노드 번호다");
+}
+
 // ── D. 진입점이 창을 부른다(소스 배선) ─────────────────────────────────────
 const calls = [
   ["web/projects/detail-task-actions.ts", "D1 태스크 세션 열기(구 보드 · ⋯ 메뉴 · 줄 아이콘)"],

@@ -112,7 +112,7 @@ export function createGuestApp(o) {
       if (!harnesses) return no("요청을 읽지 못했습니다.");
       if (!s.available || s.state === "unsupported") return no(s.text || "이 컴퓨터에서는 쓸 수 없습니다.");
       if (!guest.account()) return no("워크스페이스에 로그인한 뒤 다시 시도해 주세요.");
-      if (!(await o.confirm(enableSpec({ state: s, harnesses, accounts, platform: o.platform, autolaunch: o.autolaunch() !== false })))) return cancelled();
+      if (!(await o.confirm(enableSpec({ state: s, harnesses, accounts, platform: o.platform, autolaunch: o.autolaunch() !== false, direct: !!o.hostNode?.() })))) return cancelled();
       if (o.autolaunch() === false) await o.setAutolaunch(true).catch(() => {});
       const job = guest.enable(harnesses, accounts); later(job, "준비");   // 오래 걸린다. 화면은 상태 알림으로 따라온다
       if (s.reason !== "platform-off") return yes();
