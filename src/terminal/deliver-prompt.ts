@@ -431,16 +431,16 @@ export async function deliverPrompt(sessionId: string, text: string, opts?: {
   }
   const kept = opts?.firstPromptTrustOk === undefined ? await queueTracked(sessionId, text) : null;
   if (kept) return kept;
-  return sendToNode(nodeId, sessionId, text, { owner, harnessKey, firstPromptTrustOk: opts?.firstPromptTrustOk });
+  return sendToNode(nodeId, sessionId, text, { owner, harnessKey, createdStamp, firstPromptTrustOk: opts?.firstPromptTrustOk });
 }
 
 /** 노드 세션에 말을 보낸다 — 대화 런타임과 PTY 중 어느 쪽인지 위 헬퍼(deliverPromptToNode) 한 곳에서 가른다. */
-export async function sendToNode(nodeId: string, sessionId: string, text: string, opts: { owner?: string | null; harnessKey?: string; firstPromptTrustOk?: boolean } = {}): Promise<DeliverResult> {
+export async function sendToNode(nodeId: string, sessionId: string, text: string, opts: { owner?: string | null; harnessKey?: string; createdStamp?: string; firstPromptTrustOk?: boolean } = {}): Promise<DeliverResult> {
   const { nodeRpc, nodeSessionHarness } = await import("../node/registry.js");
   const harnessKey = opts.harnessKey ?? (nodeSessionHarness(nodeId, sessionId) || (await getSessionState(sessionId))?.harness || "");
   const owner = opts.owner ?? null;
   const { injectPrompt } = await import("../node/session-inject.js");
-  return deliverPromptToNode({ harness: harnessKey, stamp: createdStamp ?? await nodeSessionStamp(nodeId, sessionId) }, {
+  return deliverPromptToNode({ harness: harnessKey, stamp: opts.createdStamp ?? await nodeSessionStamp(nodeId, sessionId) }, {
     chatSend: () => nodeRpc(nodeId, "chatSend", { id: sessionId, text, harness: harnessKey }),
     inject: opts.firstPromptTrustOk === undefined
       ? () => injectPrompt(sessionId, text, { harness: harnessKey, nodeId })
