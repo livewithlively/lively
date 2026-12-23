@@ -7,6 +7,7 @@ import type { Capability, CapabilityCtx } from "./types.js";
 import type { LivelyUser } from "../context.js";
 import { listSourcesPage, getSource, upsertSource, deleteSource, listUndistilledSources, listSourceTree, listSourceUploaders, canSeeSource, listTrashedFileSources } from "../v6/source-store.js";
 import { SOURCE_GROUP_FILTERS } from "../v6/source-group.js";
+import { withLocalTime, withReading } from "../v6/source-reading.js";
 import { linkKnowledgeSource, unlinkKnowledgeSource } from "../v6/knowledge-store.js";
 import { canSeeKnowledge, type Viewer } from "../v6/visibility.js";
 import { sessionTaskRules } from "../node/task-rules.js";
@@ -100,7 +101,8 @@ type SourceGetInput = z.infer<z.ZodObject<typeof sourceGetInput>>;
 const sourceGet: Capability = {
   name: "source_get",
   title: "자료 상세",
-  description: "자료 1건(전문) + 이 자료에서 파생된 지식(knowledge_source 역방향).",
+  description: "자료 1건(전문) + 이 자료에서 파생된 지식(knowledge_source 역방향). 시각 칸은 UTC 이고 occurred_at_local 만 워크스페이스 시간대다 — 글에 날짜 · 시각을 적을 땐 occurred_at_local 을 쓴다."
+    + " mentions 는 슬랙 글의 <@U…> 가 누구인지다. null 이면 이름을 모르는 사람이니 짐작하지 않는다.",
   scope: "memory",
   input: sourceGetInput,
   expose: {
@@ -113,7 +115,7 @@ const sourceGet: Capability = {
     // 안 보이는 자료면 getSource 가 undefined → 없는 자료와 같은 문구(존재 은닉).
     const source = await getSource(input.id, ctx?.viewer ?? null);
     if (!source) throw new Error(`자료 #${input.id} 없음`);
-    return { source };
+    return { source: await withReading(source) };
   },
 };
 
@@ -262,7 +264,7 @@ const sourceUndistilled: Capability = {
         return { limit: query.limit ? Number(query.limit) : undefined };
       } }],
   },
-  handler: async (input: SourceUndistilledInput, _user: LivelyUser, ctx?: CapabilityCtx) => ({ entries: await listUndistilledSources(input.limit, ctx?.viewer ?? null) }),
+  handler: async (input: SourceUndistilledInput, _user: LivelyUser, ctx?: CapabilityCtx) => ({ entries: await withLocalTime(await listUndistilledSources(input.limit, ctx?.viewer ?? null)) }),
 };
 
 // 바이너리 자료([BINARY] 스텁 — PDF·이미지 등)의 원본을 on-demand 로 임시경로에 받아 돌려준다(#541). distill 세션이

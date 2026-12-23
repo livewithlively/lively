@@ -181,7 +181,7 @@ type Keep = true | ReadonlyArray<string | readonly [string, Keep]>;
 const WORK = ["id", "level", "name", "description", "status", "status_category", "priority", "assignee", "start_date", "due_date", "created_at", "updated_at", "completed_at", "field_values"];
 const LENT_VIEW: Readonly<Record<string, Keep>> = {
   knowledge_get: [["knowledge", ["name", "title", "body_md", "type", "summary", "lifecycle", "as_of", "occurred_at", "external_system", "external_url", "created_at", "updated_at", "version", "visibility", "fields"]], "body_range"],
-  source_get: [["source", ["id", "name", "title", "kind", "body_md", "body", "summary", "author", "external_system", "external_url", "occurred_at", "created_at", "updated_at", "lifecycle"]], "body_range"],
+  source_get: [["source", ["id", "name", "title", "kind", "body_md", "body", "summary", "author", "external_system", "external_url", "occurred_at", "occurred_at_local", "created_at", "updated_at", "lifecycle"]], "body_range"],
   //  태스크마다 그 일을 하는 세션의 이름 · 주인이 붙어 온다 — 태스크 자체의 칸만 남긴다.
   project_get_v6: [["project", [...WORK, ["tasks", WORK], "tags", "fields", "time"]]],
   task_detail_v6: [["task", WORK], "tags", "time", "checklists", "feed", "fields", "field_values"],

@@ -2,7 +2,7 @@
 //  한 배치의 자료는 볼 수 있는 사람이 같다(oneAudienceGroup). 앞글과 지식도 그 사람들이 모두 볼 수 있는 것만 싣는다.
 //   읽은 내용이 새 글에 섞여 나가므로, 맡긴 사람이 볼 수 있다는 것만으로는 싣지 않는다.
 import { createHash } from "node:crypto";
-import { AUD_KEY_SQL, derivedEnforced, ENTRY_GENERATED, getWritingFormat, itemsPool, knowledgeForAllWhoSee, listCategories, orgTimezone } from "../core.js";
+import { AUD_KEY_SQL, derivedEnforced, ENTRY_GENERATED, getWritingFormat, itemsPool, knowledgeForAllWhoSee, listCategories, namedSources, orgTimezone } from "../core.js";
 import { audienceGroupKey, describeScope, oneAudienceGroup, orgWritingBlock, sectionOverride, threadChannelSql, threadIdSql, type DistillerRow } from "../distill/distiller.js";
 import { LIMITS, type BatchOut, type DutyOut, type KnownOut, type SourceOut, type WorkspaceOut } from "./contract.js";
 
@@ -163,5 +163,6 @@ async function workspaceOut(policy: string, timeZone: string): Promise<Workspace
 export async function pack(d: DistillerRow | null, rows: readonly Row[], hide: ReadonlySet<string> = new Set()): Promise<Omit<BatchOut, "run" | "purpose">> {
   const { buildDistillPolicySummary } = await import("../jobs/distill.js");
   const timeZone = await orgTimezone(), { context, known } = await around(rows, hide, timeZone);
-  return { duty: dutyOut(d), workspace: await workspaceOut(await buildDistillPolicySummary(), timeZone), known, sources: [...context, ...rows.map((r) => sourceOut(r, { context: false, chars: LIMITS.sourceChars, timeZone }))] };
+  const sources = [...context, ...rows.map((r) => sourceOut(r, { context: false, chars: LIMITS.sourceChars, timeZone }))];
+  return { duty: dutyOut(d), workspace: await workspaceOut(await buildDistillPolicySummary(), timeZone), known, sources: await namedSources(sources, "body") };
 }

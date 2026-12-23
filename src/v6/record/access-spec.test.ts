@@ -109,7 +109,7 @@ test("빌려준 자료 하나 — 남길 칸만 남는다 · 새로 생긴 칸�
   assert.deepEqual(lentView("knowledge_get", out), { knowledge: { name: "a", title: "가", body_md: "본문" }, body_range: { total: 3 } });
   assert.deepEqual(lentView("project_get_v6", { project: { id: 1, name: "개편", tasks: [{ id: 2, name: "일", sessions: [{ label: "세션의 이름" }] }], knowledge: [{ title: "이웃" }], edges: [1], repos: ["r"] }, access: { mode: "x" } }), { project: { id: 1, name: "개편", tasks: [{ id: 2, name: "일" }] } });
   assert.deepEqual(lentView("task_detail_v6", { task: { id: 2, name: "일", sessions: [{ title: "세션" }], subtasks: [] }, links: [{ title: "이웃" }], feed: [{ body: "댓글" }], members: [{ id: "u" }] }), { task: { id: 2, name: "일" }, feed: [{ body: "댓글" }] });
-  assert.deepEqual(lentView("source_get", { source: { id: 3, title: "자료", body_md: "본문", knowledge: [{ title: "이웃" }], parent: { title: "위" }, replies: [1] } }), { source: { id: 3, title: "자료", body_md: "본문" } });
+  assert.deepEqual(lentView("source_get", { source: { id: 3, title: "자료", body_md: "본문", occurred_at_local: "2026-12-23 14:18 (Asia/Seoul)", mentions: { U1: "답글이 부른 이웃" }, knowledge: [{ title: "이웃" }], parent: { title: "위" }, replies: [1] } }), { source: { id: 3, title: "자료", body_md: "본문", occurred_at_local: "2026-12-23 14:18 (Asia/Seoul)" } });
   assert.deepEqual(lentView("browser_read", { text: "글" }), { text: "글" });
   for (const x of [null, undefined, "글", 3]) assert.equal(lentView("knowledge_get", x), x);
   const me = { run: { run: "r1" } }, narrow = { run: { run: "r1", grant: "3" } };

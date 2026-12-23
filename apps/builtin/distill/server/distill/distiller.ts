@@ -11,7 +11,7 @@
 //
 // ⚠ org_ingest_policy(#638)와 직교 — 저건 '지식이 되고 나서 auto/confirm/drop 어디로 보내나'(허용선 밸브),
 //  이건 '무엇을 집어 무슨 기준·형식으로 증류하나'(생산 라인). 증류기 산출도 그 밸브를 그대로 탄다.
-import { AUD_KEY_SQL, buildWritingGuideBlock, distillableSql, ENTRY_GENERATED, itemsPool, PUBLIC_VIEWER, q, resolveSourceViewer, ruleLevel, S_LIST_SEL, sourceVisSql } from "../core.js";
+import { AUD_KEY_SQL, buildWritingGuideBlock, distillableSql, ENTRY_GENERATED, itemsPool, PUBLIC_VIEWER, q, readableSources, resolveSourceViewer, ruleLevel, S_LIST_SEL, sourceVisSql } from "../core.js";
 import { BINARY_TRIAGE_RULE } from "./binary-triage.js";
 import type { WritingFormat } from "../../../../../src/org/policies/writing-format.js";
 import { normList, normText, sanitizePromptSections } from "./distiller-store.js";   // 저장 경로와 **같은** 입력 정규화(#1557)
@@ -469,7 +469,7 @@ export function buildStrandedQuery(enabled: DistillerRow[], viewer: string | nul
 export async function listStrandedSources(enabled: DistillerRow[], limit = 50, requester?: string | null, recentDays?: number): Promise<Record<string, unknown>[]> {
   const viewer = await resolveSourceViewer(requester || PUBLIC_VIEWER);
   const { sql, values } = buildStrandedQuery(enabled, viewer, limit, recentDays);
-  return q(itemsPool, sql, values);
+  return readableSources(await q(itemsPool, sql, values));
 }
 
 /** 기본 기준 배치가 앞으로 집을 자료 수 — listStrandedSources 와 같은 술어·같은 신원을 상한 없이 센다(#5235 실행 전 안내). */
@@ -499,7 +499,7 @@ export async function listDistillerInbox(d: DistillerRow, all: DistillerRow[], l
   //  요청자 신원으로 필터한다 — 판정(축·긴급열람)은 async 라 여기서 하고, 빌더는 순수하게 둔다.
   const viewer = await resolveSourceViewer(d.requester || PUBLIC_VIEWER);
   const { sql, values } = buildInboxQuery(d, all, limitThreads, viewer, recentDays);
-  return q(itemsPool, sql, values);
+  return readableSources(await q(itemsPool, sql, values));
 }
 
 // 이 배치가 다루는 스레드에 **이미 만들어진 지식**을 찾는다(#1289).
@@ -1182,7 +1182,7 @@ function issueMeta(r: Record<string, unknown>, f: Record<string, unknown>): stri
 export function digestLine(r: Record<string, unknown>, lockEnforced = true): { head: string; body: string; truncated: boolean } {
   const f = (r.fields ?? {}) as Record<string, unknown>;
   const s = (v: unknown): string => (v === null || v === undefined ? "" : String(v));
-  const when = s(r.occurred_at ?? r.updated_at).slice(0, 19).replace("T", " ");
+  const when = s(r.when);   // 시간대까지 적힌 시각 — 자료를 읽을 때 readableSources 가 붙인다
   const who = s(f.author_name);
   const ch = s(f.container_name);
   const tid = s(f.thread_ts ?? f.ts ?? f.threadId ?? r.parent_external_id);
