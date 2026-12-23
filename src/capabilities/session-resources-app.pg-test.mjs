@@ -6,6 +6,7 @@ import { BearerVerifier } from "../../dist/auth/bearer.js";
 import { _clearAppToolCache, mintAppToken } from "../../dist/apps/principal.js";
 import { revokeGrant, upsertApp, upsertGrant } from "../../dist/org/store/apps.js";
 import { registerMcpCapabilities } from "../../dist/capabilities/index.js";
+import { bindTransferBackend } from "../../dist/agent-runtime/transfer-control.js";
 
 if (!process.env.ITEMS_DATABASE_URL) throw Error("ITEMS_DATABASE_URL 필요");
 const sql = (s, p = []) => itemsPool.query(s, p), me = "own-run-me", app = "own-run-app", box = "box-own-run-00112233", at = { actor: me, source: "pgtest" };
@@ -14,14 +15,15 @@ const clean = async () => {
   await sql("DELETE FROM org_app_grant WHERE app_id=$1", [app]); await sql("DELETE FROM org_app WHERE id=$1", [app]);
 };
 
-let tool;
-registerMcpCapabilities({ registerTool: (name, _def, run) => { if (name === "session_resources") tool = run; } }, undefined, undefined, null, false, false, app);
-/** 그 토큰으로 조회한다. 실행기에 닿았으면 그 답을, 막혔으면 까닭을 준다. */
-const ask = async (token, headers = {}) => {
+const tools = new Map();
+registerMcpCapabilities({ registerTool: (name, _def, run) => tools.set(name, run) }, undefined, undefined, null, false, false, app);
+/** 그 토큰으로 도구를 부른다. 실행기에 닿았으면 그 답을, 막혔으면 까닭을 준다. */
+const call = async (name, args, token, headers = {}) => {
   const user = (await new BearerVerifier().verifyAccessToken(token)).extra;
-  try { return JSON.parse((await tool({ action: "inspect" }, { authInfo: { extra: user }, requestInfo: { headers } })).content[0].text); }
+  try { return JSON.parse((await tools.get(name)(args, { authInfo: { extra: user }, requestInfo: { headers } })).content[0].text); }
   catch (e) { return String(e.message); }
 };
+const ask = (token, headers) => call("session_resources", { action: "inspect" }, token, headers);
 // 이 시험 기기에는 그 작업의 컨테이너가 없다. 실행기가 없다고 답하면 문을 모두 지난 것이다.
 const reached = (r, why) => assert.equal(r?.status, "unavailable", `${why}: ${JSON.stringify(r)}`);
 let n = 0;
@@ -55,6 +57,14 @@ try {
   assert.match(await ask((await mintAppToken(me, app, me, { appServerPrincipal: true })).token, here), /자신이 실행 중인/, "앱 서버에는 자기 실행이 없다");
   await sql("UPDATE org_session_state SET app_id=NULL, kind='human' WHERE id=$1", [box]);
   assert.match(await ask(token, here), /자신이 실행 중인/, "같은 사람의 다른 세션은 다루지 못한다");
+
+  // 자리를 옮기는 도구를 동의받은 앱이라도 앱의 실행은 옮기지 않는다. 옮기려 들면 아래 모의 실행기가 던진다.
+  bindTransferBackend(() => ({ resolve: async () => { throw Error("옮기려 했다"); } }));
+  await sql("UPDATE org_session_state SET app_id=$2, kind='app' WHERE id=$1", [box, app]);
+  await upsertGrant(app, me, ["items", "memory"], ["session_move"], at); _clearAppToolCache();
+  for (const t of [(await mintAppToken(me, app, me)).token, await job(), await job({ appServerPrincipal: true })]) {
+    assert.deepEqual(await call("session_move", { reason: "시험", remaining: "없음", destination: "central" }, t, here), { status: "unsupported" });
+  }
 
   const last = await job();
   await revokeGrant(app, me); _clearAppToolCache();

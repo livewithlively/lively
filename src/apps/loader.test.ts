@@ -254,6 +254,12 @@ test("T2 통과 — 선언한 작업 이름 · 요청한 도구의 정확한 이
   assert.deepEqual(await loadTools(TOOLS(tools)), tools);
 });
 
+test("동의 없이 갖는 도구는 permissions.tools 에 없어도 작업의 목록에 적는다 (#6705)", async () => {
+  const tools = { answer: ["knowledge_search", "session_resources"] };
+  assert.deepEqual(await loadTools(TOOLS(tools)), tools);
+  await rejects400(TOOLS({ answer: ["session_move"] }), "자리를 옮기는 도구는 여전히 요청해야 한다");
+});
+
 test("T2(a) 키가 ai.jobs 에 선언한 작업 이름이 아니면 400 — 오타 · 작업 선언 없음 · 크론 작업 키", async () => {
   await rejects400(TOOLS({ answer: ["store_sql"], answr: ["store_sql"] }), "선언한 이름 사이의 오타 하나");
   await rejects400(TOOLS({ summarize: ["store_sql"] }), "선언 안 한 이름 하나뿐");

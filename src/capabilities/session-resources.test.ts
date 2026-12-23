@@ -65,6 +65,10 @@ test("앱으로 연 세션의 AI는 그 앱의 세션만 다룬다", async () =>
   for (const source of ["app-ui", "web", undefined]) await assert.rejects(resourceSeat(app, { ...ctx, source }, row({})), /자신이/, String(source));
 });
 
+test("OAuth로 붙은 바깥 AI는 세션 번호를 적어 보내도 세션을 다루지 못한다", async () => {
+  await assert.rejects(resourceSeat({ ...user, tokenHashPrefix: prefix, oauthClientId: "outside" }, { ...ctx, source: "mcp" }, deps()), /자신이/);
+});
+
 test("자기 실행의 상한은 지식·프로젝트 권한과 상관없다", () => {
   const cap = sessionResourceCapabilities.find((c) => c.name === "session_resources")!;
   // 맥락 권한이 없는 앱과 구성원의 실행도 쓴다. 누구의 실행인지는 resourceSeat이 가린다.

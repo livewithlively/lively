@@ -72,8 +72,8 @@ export async function resourceSeat(user: LivelyUser, ctx: CapabilityCtx | undefi
     if (!job.live || !/^job-[0-9]+-[0-9a-f]{8}$/.test(job.session)) throw denied();
     return { session: job.session, node: job.node, run: user.run?.run ?? null };
   }
-  // 앱의 서버와 화면에는 자기 실행이 없다. 앱의 토큰은 그 앱으로 연 세션의 AI가 부른 것만 받는다.
-  if (user.run || user.appServer || (user.appId && ctx?.source !== "mcp")) throw denied();
+  // 앱의 서버와 화면, OAuth로 붙은 바깥 AI에는 자기 실행이 없다. 앱의 토큰은 그 앱으로 연 세션의 AI가 부른 것만 받는다.
+  if (user.run || user.appServer || user.oauthClientId || (user.appId && ctx?.source !== "mcp")) throw denied();
   const sid = ctx?.session ?? "";
   const seat = await ownSession(sid, user, d);
   if (!seat || await d.foreign(sid, ctx)) throw denied();
