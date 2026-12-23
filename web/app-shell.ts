@@ -13,7 +13,7 @@ export { PAST_PERIODS, type PastPeriod, type PastScope, type PastSessLike, group
 export { personSelect } from './lib/person-select.js';
 export { NO_PROJECT_NAME } from './lib/proj-none.js';
 export { fileLinkHash } from './lib/sharelink.js';
-export { featureOn, state } from './lib/state.js';
+export { featureOn, hasScope, state } from './lib/state.js';
 export type { TrashExtraCounts } from './lib/trash-badge.js';
 export { authDownload, authUploadProgress } from './projects/files-upload.js';
 export {

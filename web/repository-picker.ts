@@ -84,7 +84,7 @@ export function openRepoChoices(app: CodeApp | null, reload: () => void, manual?
         update();
       };
       search.oninput = paint;
-      body.replaceChildren(note('자료 수집을 켜면 이슈와 코드 검토 대화를 가져오고 기본 증류기를 준비해요.'),
+      body.replaceChildren(note('자료 수집을 켜면 이슈와 코드 검토 대화를 가져오고 기본 증류 업무를 준비해요.'),
         note('코드 작업용으로 등록하면 비공개 저장소도 이름과 주소가 팀에 보여요. 코드를 내려받으려면 저장소 접근 권한이 필요해요.'),
         ...(!canCode ? [note(list.can_register ? '기존 등록 목록을 읽지 못해 코드 등록을 잠시 껐어요.' : '코드를 등록하려면 워크스페이스의 코드 쓰기 권한이 필요해요.')] : []),
         ...(!list.can_collect ? [note('수집 설정을 바꿀 권한이 없어요.')] : []),
@@ -108,8 +108,8 @@ export function openRepoChoices(app: CodeApp | null, reload: () => void, manual?
               if (!response?.ok || change.enabled !== response.enabled) throw new Error();
               plan.saved();
               messages.push(change.enabled ? '수집 범위를 저장했어요.' : '수집을 중지했어요.');
-              if (response.distiller?.error) messages.push('기본 증류기를 준비하지 못했어요.');
-              else if (response.distiller?.enabled === false) messages.push('기존 증류기는 꺼진 상태로 유지했어요.');
+              if (response.distiller?.error) messages.push('기본 증류 업무를 준비하지 못했어요.');
+              else if (response.distiller?.enabled === false) messages.push('기존 증류 업무는 꺼진 상태로 유지했어요.');
             } catch { failed.push('자료 수집'); }
           }
           let added = 0;

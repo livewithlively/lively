@@ -19,7 +19,10 @@ import { currentTenant, withTenant } from "../org/tenant-context.js";
 import {
   enqueueHeadlessTask, explicitRunner, HEADLESS_REQUESTER_MISSING, headlessHarness, headlessRun, injectToSession, resolveJobRunner, resolveSessionTmux,
 } from "../scheduler/actions/_headless.js";
+import { sendBoxAlert } from "../ops/alerts.js";
 import { listCategories } from "../v6/category-store.js";
+import { ensureAppAgent } from "../v6/record/app-agent.js";
+import { agentRecordEnabled, agentRecordEnabledSafe } from "../v6/record/enabled.js";
 import { derivedEnforced } from "../v6/derived-visibility.js";
 import { knowledgeVisWhere } from "../v6/knowledge-common.js";
 import { dismissManagerContradiction, linkManagerContradiction } from "../v6/knowledge-links.js";
@@ -73,6 +76,10 @@ export const coreFeatures = {
   tasks: {
     enqueueHeadlessTask, resolveJobRunner, explicitRunner, headlessRun, headlessHarness, HEADLESS_REQUESTER_MISSING, resolveSessionTmux, injectToSession,
   },
+  /** 앱의 일을 맡을 에이전트. agentRecordEnabled 는 이 워크스페이스가 에이전트 기능을 쓰나(Safe 는 읽지 못하면 아니라고 답한다). */
+  agents: { agentRecordEnabled, agentRecordEnabledSafe, ensureAppAgent },
+  /** 서버 관리자가 받는 경보. 사람이 봐야 하는 어긋남에만 쓴다. */
+  sendBoxAlert,
   /** 워크스페이스 API 키로 모델을 바로 부른다. */
   models: { singleShot, workspaceApiKey, workspaceAnthropicWorkspaceId },
 

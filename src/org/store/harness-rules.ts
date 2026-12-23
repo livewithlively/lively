@@ -1,6 +1,7 @@
 // org_harness_rule — 하네스 자산을 어느 신원에게 어떻게 배정하는가(#6666). 뜻과 우선순위는 org/asset-visibility.ts 가 정한다(여기는 읽고 쓰기만).
 //  표가 아직 없는 롤 창(새 게이트웨이가 마이그레이션보다 먼저 뜬다)에는 «규칙 없음» 이다 — 그때는 규칙을 적을 길도 없었으므로 종전 배포 그대로가 맞다.
 import { itemsPool } from "../../db/client.js";
+import { allNamesOf, currentToolName } from "../../mcp/tool-names.js";
 import { currentTenant } from "../tenant-context.js";
 import { audit, type WriteCtx } from "./audit.js";
 import { resolveRule, type AssetRule, type HarnessIdentity, type HarnessRule, type RuleSubject } from "../asset-visibility.js";
@@ -9,24 +10,33 @@ export type RuleAssetKind = "opening" | "skill" | "subagent" | "command" | "hook
 export const RULE_ASSET_KINDS: readonly RuleAssetKind[] = ["opening", "skill", "subagent", "command", "hook", "tool"];
 export interface HarnessRuleRow extends AssetRule { asset_kind: RuleAssetKind; asset_id: string; note: string | null; set_by: string | null; set_at: string }
 
+/** 옛 도구 이름에 걸어 둔 규칙을 지금 이름의 것으로 읽는다(mcp/tool-names.ts) — 같은 신원에게 새 이름으로 정한 것이 있으면 그것이다. */
+function renamed(rows: readonly HarnessRuleRow[]): HarnessRuleRow[] {
+  const of = (r: HarnessRuleRow, id: string): string => [r.asset_kind, id, r.subject_kind, r.subject_id].join("\0"), has = new Set(rows.map((r) => of(r, r.asset_id)));
+  return rows.flatMap((r) => { const now = r.asset_kind === "tool" ? currentToolName(r.asset_id) : r.asset_id; return now === r.asset_id ? [r] : has.has(of(r, now)) ? [] : [{ ...r, asset_id: now }]; });
+}
+/** 이 자산의 규칙이 적혀 있을 수 있는 id 전부 — 도구면 옛 이름까지. */
+const idsOf = (kind: RuleAssetKind | null | undefined, id: string): string[] => (kind === "tool" ? [...allNamesOf(id)] : [id]);
+
 const absent = (e: unknown): boolean => (e as { code?: string })?.code === "42P01";
 const COLS = `asset_kind, asset_id, subject_kind, subject_id, rule, note, set_by, set_at`;
 
 export async function listHarnessRules(filter: { kind?: RuleAssetKind | null; id?: string | null; subject?: { kind: RuleSubject; id: string } | null } = {}): Promise<HarnessRuleRow[]> {
   try {
-    return (await itemsPool.query(
-      `SELECT ${COLS} FROM org_harness_rule WHERE ($1::text IS NULL OR asset_kind = $1) AND ($2::text IS NULL OR asset_id = $2)
+    return renamed((await itemsPool.query(
+      `SELECT ${COLS} FROM org_harness_rule WHERE ($1::text IS NULL OR asset_kind = $1) AND ($2::text[] IS NULL OR asset_id = ANY($2))
           AND ($3::text IS NULL OR (subject_kind = $3 AND subject_id = $4)) ORDER BY asset_kind, asset_id, subject_kind, subject_id`,
-      [filter.kind ?? null, filter.id ?? null, filter.subject?.kind ?? null, filter.subject?.id ?? null])).rows as HarnessRuleRow[];
+      [filter.kind ?? null, filter.id ? idsOf(filter.kind, filter.id) : null, filter.subject?.kind ?? null, filter.subject?.id ?? null])).rows as HarnessRuleRow[]);
   } catch (e) { if (absent(e)) return []; throw e; }
 }
 
 /** 규칙 하나를 적거나(rule) 지운다(null). 바뀌었을 때만 감사에 남긴다. */
-export async function setHarnessRule(key: { kind: RuleAssetKind; id: string; subject: { kind: RuleSubject; id: string } }, rule: HarnessRule | null, note: string | null, ctx: WriteCtx = {}): Promise<boolean> {
+export async function setHarnessRule(at: { kind: RuleAssetKind; id: string; subject: { kind: RuleSubject; id: string } }, rule: HarnessRule | null, note: string | null, ctx: WriteCtx = {}): Promise<boolean> {
+  const key = { ...at, id: idsOf(at.kind, at.id)[0] };
   const before = (await listHarnessRules({ kind: key.kind, id: key.id, subject: key.subject }))[0] ?? null;
   if ((before?.rule ?? null) === rule && (rule === null || (before?.note ?? null) === note)) return false;
   if (rule === null) {
-    await itemsPool.query(`DELETE FROM org_harness_rule WHERE asset_kind = $1 AND asset_id = $2 AND subject_kind = $3 AND subject_id = $4`, [key.kind, key.id, key.subject.kind, key.subject.id]);
+    await itemsPool.query(`DELETE FROM org_harness_rule WHERE asset_kind = $1 AND asset_id = ANY($2) AND subject_kind = $3 AND subject_id = $4`, [key.kind, idsOf(key.kind, key.id), key.subject.kind, key.subject.id]);
   } else {
     await itemsPool.query(
       `INSERT INTO org_harness_rule(asset_kind, asset_id, subject_kind, subject_id, rule, note, set_by) VALUES ($1,$2,$3,$4,$5,$6,$7)
@@ -56,7 +66,7 @@ export async function teamsByMember(): Promise<Map<string, string[]>> {
 
 export const ruleKey = (kind: string, id: string): string => `${kind}\0${id}`;
 async function ruleRows(kinds: readonly RuleAssetKind[]): Promise<HarnessRuleRow[]> {
-  try { return (await itemsPool.query(`SELECT ${COLS} FROM org_harness_rule WHERE asset_kind = ANY($1)`, [[...kinds]])).rows as HarnessRuleRow[]; }
+  try { return renamed((await itemsPool.query(`SELECT ${COLS} FROM org_harness_rule WHERE asset_kind = ANY($1)`, [[...kinds]])).rows as HarnessRuleRow[]); }
   catch (e) { if (absent(e)) return []; throw e; }
 }
 type Who = { member: string | null } | { agent: string; likePeople?: boolean };

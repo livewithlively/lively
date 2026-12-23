@@ -33,7 +33,7 @@ test('N4 ★ 새로 만들었으면 주기와 함께 나가는 자료를 말한�
   const n = laneJobNote({ action: 'create', interval_sec: 600 });
   assert.equal(n.warn, false);
   assert.match(n.text, /10분마다/);
-  assert.match(n.text, /맡은 증류기가 없는 자료/);
+  assert.match(n.text, /맡은 증류 업무가 없는 자료/);
 });
 
 test('N5 주기가 빠져도 말이 깨지지 않는다', () => {
@@ -48,11 +48,11 @@ test('N6 심은 잡을 넓혔으면 그렇게 말한다', () => {
 
 test('W1 저장 자리 넷이 다 이 안내를 지난다 — 스위치 두 곳 · 새로 만들기 · 저장', () => {
   const s = src('apps/builtin/distill/ui/distillers.ts');
-  assert.match(s, /savedToast\(await api\('\/api\/ui\/org\/distillers', \{ method: 'POST', body: JSON\.stringify\(\{ \.\.\.settable\(d\), enabled: next \}\) \}\), next \? '켰습니다' : '껐습니다'\)/);
+  assert.match(s, /savedToast\(await saveDuty\('\/api\/ui\/org\/distillers', d, \{ \.\.\.settable\(d\), enabled: next \}\), next \? '켰습니다' : '껐습니다'\)/);
   assert.match(s, /savedToast\(await api\('\/api\/ui\/org\/distillers', \{ method: 'POST', body: JSON\.stringify\(\{ \.\.\.settable\(d\), enabled: true \}\) \}\), '켰습니다'\)/);
-  assert.match(s, /savedToast\(res, '증류기를 만들었습니다'\)/);
+  assert.match(s, /savedToast\(res, '증류 업무를 만들었습니다'\)/);
   assert.match(s, /savedToast\(res, '저장했습니다'\)/);
-  assert.doesNotMatch(s, /toast\('켰습니다'\)|toast\('저장했습니다'\)|toast\('증류기를 만들었습니다'\)/, '안내를 안 지나는 알림이 남았다');
+  assert.doesNotMatch(s, /toast\('켰습니다'\)|toast\('저장했습니다'\)|toast\('증류 업무를 만들었습니다'\)/, '안내를 안 지나는 알림이 남았다');
 });
 
 test('W2 응답의 job_plan 을 읽는다 · 경고면 경고로 띄운다', () => {
