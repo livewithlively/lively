@@ -107,6 +107,28 @@ test("다른 화면으로 가거나 창을 닫으면 한 번 치우고, 같은 �
   ui.leaveAppScreen(el, "sources"); ui.leaveAppScreen(el); assert.equal(T.offs, 1);
 });
 
+test("새 판이 오면 선 앱에 알리고, 치운 앱과 다른 칸에는 알리지 않는다", async () => {
+  const ui = await loader(), el = rootEl(), side = rootEl();
+  let now = "첫 판", told = 0;
+  const desk = { data: () => now, refresh() {}, aside: "오른쪽 칸" };
+  const open = () => ui.openAppScreen(el, "learn", { ...at("#/learn"), desk }, () => true);
+  ui.tellAppScreen(el);   // 아직 아무 앱도 없다
+  await open();
+  assert.deepEqual([T.shell.desk.data(), T.shell.desk.aside], ["첫 판", "오른쪽 칸"]);
+  const stop = T.shell.desk.onData(() => { told++; });
+  now = "다음 판"; ui.tellAppScreen(el); ui.tellAppScreen(side);
+  assert.deepEqual([told, T.shell.desk.data()], [1, "다음 판"]);
+  await open();   // 같은 앱을 또 열면 다시 세우지 않고 지금 판만 알린다
+  assert.deepEqual([told, T.mounts.length], [2, 1]);
+  stop(); ui.tellAppScreen(el);
+  assert.equal(told, 2);
+  T.shell.desk.onData(() => { told++; });
+  ui.leaveAppScreen(el); ui.tellAppScreen(el);
+  assert.equal(told, 2);
+  await ui.openAppScreen(el, "learn", at("#/learn"), () => true);   // 옛 화면은 desk 를 주지 않는다
+  assert.equal(T.shell.desk, undefined);
+});
+
 test("받지 못하면 그 칸에 까닭을 말하고, 스타일만 실패했으면 다시 열 때 다시 받는다", async () => {
   const ui = await loader(), el = rootEl();
   const good = globalThis.document.querySelector;

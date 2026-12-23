@@ -94,7 +94,7 @@ export const SESS_GROUP_BYS: ReadonlyArray<{ key: SessGroupBy; label: string }> 
   { key: 'none', label: '묶지 않음' },
 ];
 
-/** 날짜 묶음 — 오늘 · 어제 · 이번 주(7일 안) · 이전. 경계는 이 기기의 자정이다(종전 bins.ts bucketOf 와 같은 자). */
+/** 날짜 묶음 — 오늘 · 어제 · 이번 주(7일 안) · 이전. 경계는 이 기기의 자정이다(지난 세션의 bucketOf 와 같은 자). */
 export const DAY_BUCKETS = ['오늘', '어제', '이번 주', '이전'] as const;
 export function dayBucket(ms: number, now: number): string {
   if (!Number.isFinite(ms) || ms <= 0) return '이전';

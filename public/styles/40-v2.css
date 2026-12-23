@@ -2814,7 +2814,7 @@ button.v2-studio-crumb:focus-visible { outline: 2px solid var(--purple, #7B61E0)
 .v2-bin-selbar .n { color: var(--ink-note); font-weight: 600; margin-right: 4px; }
 .v2-bin-selbar .btn-text.danger { color: var(--danger); }
 
-/* ── 아카이브 · 휴지통(#1851) — 사이드바 발치의 두 행 + 가운데 화면. web/v2/side.ts binRows() · web/v2/bins.ts ── */
+/* ── 아카이브 · 휴지통(#1851) — 사이드바 발치의 두 행 + 두 앱과 세션 표가 함께 쓰는 줄. 앱마다의 모양은 apps/builtin/{archive,trash}/ui 에 있다 ── */
 /* 두 행은 프로젝트 행과 같은 기둥(아이콘 16 → 글자)·같은 높이를 쓰되 **보통 글씨·흐린 아이콘** — 폴더(내용)가 아니라
    '치워 둔 곳'이라 목록보다 먼저 읽히면 안 된다. 트리 맨 아래(기본)에서는 위와 구분선으로 띄우고, 발치에 고정하면
    트리 밖(스크롤 무관)에 같은 모양으로 선다. */

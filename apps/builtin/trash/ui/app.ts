@@ -1,7 +1,7 @@
 // 휴지통 화면(#/trash). 네 탭(AI 세션 · 프로젝트 · 자료 · 지식)으로 가르고 되돌리거나 완전히 지운다.
 //  세션과 프로젝트는 셸이 준 목록에서 고르고, 지식 · 자료 · 옛 길로 지운 프로젝트는 이 화면이 받는다.
 //  파괴 동사는 행 안 코랄 글자(진입점) → 확인창의 코랄 채움(확정) 하나뿐. 채운 파랑은 화면에 0개(P1 컬러 예산).
-//  완전 삭제가 무엇까지 지우는지는 셸의 확인창과 서버가 정한다(web/v2/session-actions.ts · #1850 P2~P4) — 여기는 그 창을 부를 뿐이다.
+//  완전 삭제가 무엇까지 지우는지는 셸의 확인창과 서버가 정한다(web/session-actions.ts · #1850 P2~P4) — 여기는 그 창을 부를 뿐이다.
 import {
   api, confirmSessionPurge, confirmSessionPurgeLocal, confirmSessionPurgeMany, eulReul, invalidateTrashCounts, isLooseTrashedSess, isTrashedProj, isTrashedSess, projName,
   purgedToast, purgeSessionRecord, sessionNames, sessionTrashOp, sessText, setTrashConfirmSkipped, setTrashCounts, trashConfirmSkipped, type Proj, type Sess, type V2Data,

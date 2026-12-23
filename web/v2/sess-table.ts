@@ -1,6 +1,6 @@
-// v2/sess-table.ts — 세션 표 한 벌(#4865): [세션 목록] 앱(bins.ts renderSessAll)과 프로젝트 보드 「리스트」 뷰(projects/session-list.ts)가 같이 그린다.
+// v2/sess-table.ts — 세션 표 한 벌(#4865): [세션 목록] 앱(sess-all-screen.ts)과 프로젝트 보드 「리스트」 뷰(projects/session-list.ts)가 같이 그린다.
 //  원준 2026-10-19 «리스트 뷰는 세션목록 앱 참고해서 제대로» — 종전 보드는 비슷하게 **따로** 그려 진행 상태 아이콘이 묶음마다 서고 결이 깨졌다.
-//  그래서 표를 bins.ts 에서 떼어 여기 두고 두 화면이 이 함수 하나를 부른다(클래스 · 열 · 정렬 · 접기 · 더 보기가 한 자).
+//  그래서 표를 여기 두고 두 화면이 이 함수 하나를 부른다(클래스 · 열 · 정렬 · 접기 · 더 보기가 한 자).
 //  ⚠ 이 모듈은 액자(클래식 ?embed=1) 문서에도 실린다 — 셸 화면 전체를 끄는 views.ts · side.ts 를 들이지 마라(sess-merge.ts 만).
 //  ⚠ 거르기 · 묶기 · 정렬의 잣대는 lib/sess-all.ts(순수). 여기는 그리기만 한다.
 import { el, personFace, sv } from '../core.js';
