@@ -3,8 +3,9 @@
 //  준비는 test-world(매니지드와 같은 조건 — 비특권 앱 역할, 강제 행 보안, 워크스페이스 둘). AI 계정으로 도는 길이 전과 같은지는 distill-parity 가 본다.
 //  이게 틀리면: 고객이 모르는 사이에 고객의 구독으로 증류하고, 배포할 때마다 자료를 잃거나 같은 글을 두 번 쓰고, 잠긴 자료의 내용이 모두에게 보이는 글로 나간다.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import http from "node:http";
+import path from "node:path";
 process.env.LIVELY_CENTRAL_TASK_CAP = "0";   // 이 기계에서 진짜 판을 띄우지 않는다
 process.env.LIVELY_TASK_SANDBOX = "off";
 process.env.LIVELY_MEMBER_TASK_CAP = "100";
@@ -172,7 +173,7 @@ await policyWorld("distill_lively", async ({ W1, W2, chk, inW, own, sql }) => {
     assert.deepEqual([one.step, two.step, three.step, one.state, two.state, three.state], [1, 2, 3, null, "s1", "s2"]); assert.deepEqual(two.sources, one.sources, "걸음마다 같은 자료를 다시 보낸다");
     const head = one.sources.find((x) => x.id === s[0]); assert.deepEqual([head.title, head.body, head.by, head.channel, head.cut, head.file, head.locked, head.context], ["첫 글", "본문 하나", "가람", "a", false, null, false, false]);
     assert.equal(head.thread, one.sources.find((x) => x.id === s[1]).thread); assert.notEqual(head.thread, one.sources.find((x) => x.id === s[2]).thread);
-    const [q1, q2, q3] = two.answers; assert.ok(q1.hits.some((h) => h.name === "doc-ours" && h.category === "ops" && h.snippet)); assert.deepEqual(q3, { id: "q3", unsupported: true });
+    const [q1, q2, q3] = two.answers; assert.ok(q1.hits.some((h) => h.name === "doc-ours" && h.category === "ops" && h.snippet)); assert.deepEqual(q3, { id: "q3", missing: true }, "원본이 없는 자료");
     assert.deepEqual(q2.docs.map((d) => [d.name, d.can ?? "missing"]), [["doc-ours", "edit"], ["doc-open", "append"], ["no-such", "missing"]]); assert.equal(q2.docs[1].body, "열린 본문");
     assert.deepEqual(three.answers[0].checks.map((c) => c.problems.map((p) => p.code)), [[], ["name_taken"], ["bad_category"], ["old_not_found"], ["cannot_edit"]]);
     //  저장
@@ -247,6 +248,16 @@ await policyWorld("distill_lively", async ({ W1, W2, chk, inW, own, sql }) => {
     const { rows: [t] } = await go(); assert.deepEqual([t.status, t.error, t.result.rest], ["done", null, { reason: "daily", until: EX.replies.wait.until }]); assert.match(t.result.summary, /내일 이어서/); assert.deepEqual(await waiting(s), [s]);
   });
 
+  await step("B11 원본 파일을 물으면 그대로 주고, 사라졌거나 이 배치의 자료가 아니면 없다고 한다", async () => {
+    await wipe(); await lane("a", { by: "lively" }); const root = process.env.TERMINAL_ROOT_SHARED, stub = (name, mime, size) => `[BINARY] filename=${name} mime=${mime} size=${size} url=#/f?root=shared&path=${name}\n바이너리 파일(내용 미추출)`;
+    mkdirSync(root, { recursive: true }); writeFileSync(path.join(root, "회의록.pdf"), "%PDF-1.4 시험");
+    const file = async (name, mime, size, o = {}) => { const id = await source("a", { body: stub(name, mime, size), ...o }); await sql(W1, `UPDATE source SET external_system = 'local', external_id = $2 WHERE id = $1`, [id, `shared/${name}`]); return id; };
+    const pdf = await file("회의록.pdf", "application/pdf", 15, { age: 5 }), gone = await file("없는.pdf", "application/pdf", 9, { age: 4 }), photo = await file("사진.HEIC", "image/heic", 9e6, { age: 3 }), other = await source("다른");
+    play(ask("s", ...[pdf, gone, other].map((id, i) => ({ id: `f${i}`, kind: "file", source: id }))), skipAll); await go(); const [one, two] = cloud.seen, of = (id) => one.sources.find((x) => x.id === id);
+    assert.deepEqual([of(pdf).file, of(pdf).body, of(photo).file], [{ name: "회의록.pdf", mime: "application/pdf", bytes: 15 }, "[BINARY]", { name: "사진.HEIC", mime: "image/jpeg", bytes: 3e6 }]);
+    assert.deepEqual(two.answers, [{ id: "f0", file: { mime: "application/pdf", bytes: 15, data: Buffer.from("%PDF-1.4 시험").toString("base64") } }, { id: "f1", missing: true }, { id: "f2", missing: true }]);
+  });
+
   // ── 끊김과 이어받기 ──
   await step("★ C1 답을 기다리다 게이트웨이가 사라지면 그 걸음부터 잇는다", async () => {
     await wipe(); pace.beatMs = 30_000; const v = (await text("doc-open")).version; await lane("a", { by: "lively" }); const s = await source("a"); play(ask("s1", { id: "q", kind: "read", names: ["doc-open"] }), HANG);
@@ -287,7 +298,7 @@ await policyWorld("distill_lively", async ({ W1, W2, chk, inW, own, sql }) => {
 
   // ── 알림, 워크스페이스, 차례 ──
   await step("D1 80%를 썼을 때와 멈췄을 때 관리자에게만, 한 주에 한 번씩 알린다", async () => {
-    await wipe(); await lane("a", { by: "lively" }); const told = () => sql(W1, `SELECT member_id AS who, title FROM org_app_notification WHERE app_id = 'distill' ORDER BY id`);
+    await wipe(); await lane("a", { by: "lively" }); const told = () => sql(W1, `SELECT member_id AS who, title FROM org_app_notification WHERE app_id = 'distill' ORDER BY created_at`);
     for (const used of [100, 639, 640, 700]) { cloud.plan = { ...OPEN, used }; await go(); } assert.deepEqual(await told(), [{ who: "boss", title: "이번 주 증류 크레딧의 80%를 썼습니다" }]);
     cloud.plan = EX.plan_blocked.distill; await go(); await go(); cloud.plan = { ...EX.plan_blocked.distill, reason: "daily" }; await go();
     assert.deepEqual((await told()).map((x) => x.title), ["이번 주 증류 크레딧의 80%를 썼습니다", "이번 주 증류를 멈췄습니다"]);

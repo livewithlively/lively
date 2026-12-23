@@ -12,6 +12,8 @@ export const LIMITS = {
   stepMs: 3 * 60_000, idleMs: 30_000,
   /** 물음에 답할 때 — 찾은 것의 발췌, 읽은 지식 하나와 합계. */
   hits: 10, snippet: 400, names: 8, doc: 60_000, docs: 300_000,
+  /** 한 걸음에 싣는 원본 파일의 합계. 사진이 image 를 넘으면 줄여서 보낸다. */
+  files: 8 * 1024 * 1024, image: 3_000_000,
 } as const;
 
 // ── 보내는 것 ──
@@ -36,7 +38,7 @@ export type DocOut = { name: string; missing: true }
 export type Can = "none" | "append" | "edit";
 export type ProblemCode = "name_taken" | "not_found" | "cannot_edit" | "old_not_found" | "old_many" | "bad_category" | "bad_type" | "style" | "secret" | "too_long" | "under_review" | "bad_shape";
 export interface Problem { code: ProblemCode; message: string }
-export type Answer = { id: string } & ({ hits: HitOut[] } | { docs: DocOut[] } | { checks: Array<{ problems: Problem[] }> } | { unsupported: true });
+export type Answer = { id: string } & ({ hits: HitOut[] } | { docs: DocOut[] } | { checks: Array<{ problems: Problem[] }> } | { file: { mime: string; bytes: number; data: string } } | { missing: true } | { unsupported: true });
 
 // ── 돌아오는 것 ──
 interface ItemBase { name: string; sources: number[]; why: string | null }
@@ -48,9 +50,11 @@ export type Item = ItemBase & (
 export type Ask = { id: string } & (
   | { kind: "search"; queries: string[]; limit: number }
   | { kind: "read"; names: string[] }
+  /** 자료의 원본 파일. 이 배치의 자료가 아니면 null. */
+  | { kind: "file"; source: number | null }
   /** 모양이 어긋난 글은 null 이다 — 답에서 그 자리에 bad_shape 를 적는다. */
   | { kind: "check"; items: Array<Item | null> }
-  /** 모르거나 아직 답하지 못하는 물음. */
+  /** 모르는 물음. */
   | { kind: "other" });
 export interface Settled { sources: number[]; why: string }
 export type Reply =
@@ -104,6 +108,7 @@ function askOf(raw: unknown, own: ReadonlySet<number>): Ask {
   switch (o.kind) {
     case "search": return { id, kind: "search", queries: list(o.queries).map((q) => line(q)).filter(Boolean).slice(0, 5), limit: Math.min(Math.max(1, Math.trunc(num(o.limit)) || 8), LIMITS.hits) };
     case "read": return { id, kind: "read", names: [...new Set(list(o.names).map(text).filter(Boolean))].slice(0, LIMITS.names) };
+    case "file": return { id, kind: "file", source: ids([o.source], own)[0] ?? null };
     case "check": return { id, kind: "check", items: list(o.items).map((i) => itemOf(i, own)) };
     default: return { id, kind: "other" };
   }

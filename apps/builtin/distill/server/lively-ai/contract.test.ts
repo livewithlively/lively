@@ -19,7 +19,7 @@ test("K1 예시 파일은 두 저장소가 같은 것을 쓴다", () => {
 test("K2 예시의 답을 모두 읽는다", () => {
   const ask = read(ex.replies.ask) as Extract<Reply, { next: "ask" }>;
   assert.equal(ask.state, "봉한 글");
-  assert.deepEqual(ask.asks.map((a) => a.kind), ["search", "read", "other", "check"], "file 은 아직 답하지 못한다");
+  assert.deepEqual(ask.asks.map((a) => a.kind), ["search", "read", "file", "check"]); assert.deepEqual(ask.asks[2], { id: "q3", kind: "file", source: 103 });
   assert.deepEqual(ask.asks[0], { id: "q1", kind: "search", queries: ["배포 멈춤 이미지 내보내기"], limit: 8 });
   assert.deepEqual(ask.asks[3], { id: "q4", kind: "check", items: [{ op: "append", name: "deploy-stall-2310", title: null, body: "덧붙일 글", sources: [102], why: "까닭" }] });
   assert.deepEqual(read(ex.replies.go_on), { next: "ask", state: "봉한 글", asks: [] });
@@ -59,6 +59,7 @@ test("K4 만들 글의 상태는 active 와 pending 뿐이다", () => {
 test("K5 물음", () => {
   const ask = (a: object): unknown => (read({ v: 1, next: "ask", state: null, asks: [{ id: "q", ...a }] }) as Extract<Reply, { next: "ask" }>).asks[0];
   assert.deepEqual(ask({ kind: "dream" }), { id: "q", kind: "other" });
+  for (const source of [101, 999, undefined, "x"]) assert.deepEqual(ask({ kind: "file", source }), { id: "q", kind: "file", source: null }, "앞글과 남의 자료의 파일은 주지 않는다");
   assert.deepEqual(ask({ kind: "search", queries: ["a", "", " b ", 3, "c", "d", "e", "f"], limit: 99 }), { id: "q", kind: "search", queries: ["a", "b", "c", "d", "e"], limit: LIMITS.hits });
   for (const [limit, want] of [[undefined, 8], [0, 8], [-3, 8], [1, 1], [2.9, 2], ["5", 8]]) assert.equal((ask({ kind: "search", queries: ["a"], limit }) as { limit: number }).limit, want);
   assert.equal(((ask({ kind: "search", queries: ["가".repeat(400)] }) as { queries: string[] }).queries[0]).length, 300);

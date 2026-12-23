@@ -1,6 +1,6 @@
-// 우리 서버가 되묻는 것에 답한다(#6128) — 찾기, 읽기, 저장 전 확인. 원본 파일(file)은 아직 답하지 못한다.
+// 우리 서버가 되묻는 것에 답한다(#6128) — 찾기, 읽기, 원본 파일, 저장 전 확인.
 //  볼 수 없는 것과 없는 것은 같은 답이다. 보여 준 지식은 적어 둔다 — 고치고 잇는 것은 보여 준 지식에만 된다.
-import { hybridSearchKnowledge } from "../core.js";
+import { hybridSearchKnowledge, readSourceFile } from "../core.js";
 import { LIMITS, type Answer, type Ask, type DocOut, type HitOut } from "./contract.js";
 import { cards, problemsOf, type Scope } from "./documents.js";
 
@@ -29,11 +29,15 @@ async function read(names: readonly string[], b: Scope): Promise<DocOut[]> {
 
 export async function answer(asks: readonly Ask[], b: Scope): Promise<Answer[]> {
   const out: Answer[] = [];
+  let room: number = LIMITS.files;
   for (const a of asks) {
     if (a.kind === "search") { const hits = await search(a.queries, a.limit, b); for (const h of hits) b.offered.add(h.name); out.push({ id: a.id, hits }); }
     else if (a.kind === "read") { const docs = await read(a.names, b); for (const d of docs) if (!("missing" in d)) b.offered.add(d.name); out.push({ id: a.id, docs }); }
     else if (a.kind === "check") { const checks = []; for (const it of a.items) checks.push({ problems: await problemsOf(it, b) }); out.push({ id: a.id, checks }); }
-    else out.push({ id: a.id, unsupported: true });
+    else if (a.kind === "file") {
+      const f = a.source === null ? null : await readSourceFile(a.source, { bytes: room, image: LIMITS.image });
+      if (f) { room -= f.data.length; out.push({ id: a.id, file: { mime: f.mime, bytes: f.data.length, data: f.data.toString("base64") } }); } else out.push({ id: a.id, missing: true });
+    } else out.push({ id: a.id, unsupported: true });
   }
   return out;
 }

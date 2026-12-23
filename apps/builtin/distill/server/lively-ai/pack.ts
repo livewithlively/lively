@@ -57,6 +57,11 @@ function metaOf(r: Row): Record<string, string> {
   if (s(r.parent_external_id)) out.parent = s(r.parent_external_id).slice(0, 200);
   return out;
 }
+/** 원본 파일의 이름, 종류, 크기. 사진은 보낼 때의 모양으로 적는다 — HEIC 와 큰 사진은 JPEG 로 줄여 보낸다(core readSourceFile). */
+function fileOut(name: string, mime: string, bytes: number): SourceOut["file"] {
+  const kind = mime.toLowerCase(), heic = /^image\/hei[cf]$/.test(kind), big = /^image\/(png|jpe?g)$/.test(kind) && bytes > LIMITS.image;
+  return heic || big ? { name, mime: "image/jpeg", bytes: Math.min(bytes, LIMITS.image) } : { name, mime: kind, bytes };
+}
 const STUB = /^\[BINARY\] filename=(.*?) mime=(\S+)(?: size=(\d+))? url=\S+[^\n]*/;
 
 export function sourceOut(r: Row, o: { context: boolean; chars: number }): SourceOut {
@@ -65,7 +70,7 @@ export function sourceOut(r: Row, o: { context: boolean; chars: number }): Sourc
     id: r.id, kind: r.kind, system: r.external_system, title: r.title, at: r.at.toISOString(), by: s(f.author_name) || null, channel: s(f.container_name) || null,
     thread: threadName(keyOf(r)), marks: [...(f.entry === ENTRY_GENERATED ? ["ai_made"] : []), ...(f.root === "personal" ? ["personal"] : [])], meta: metaOf(r),
     locked: r.visibility === "members", context: o.context, body, cut: !stub && r.body.length > o.chars,
-    file: stub ? { name: stub[1], mime: stub[2], bytes: Number(stub[3] ?? 0) } : null,
+    file: stub ? fileOut(stub[1], stub[2], Number(stub[3] ?? 0)) : null,
   };
 }
 
