@@ -251,7 +251,7 @@ const sourceUndistilled: Capability = {
   name: "source_undistilled",
   title: "미증류 자료 목록",
   description:
-    "아직 지식으로 증류되지 않은 자료(knowledge_source 링크가 없는 것)를 최근순으로 조회한다 — distill 세션이 지식화 대상을 가져올 때 쓴다. 본문 미포함(source_get 으로 전문). 지식화(source_link_knowledge)하면 다음 조회에서 빠진다.",
+    "아직 지식으로 증류되지 않은 자료(knowledge_source 링크가 없는 것)를 최근순으로 조회한다 — distill 세션이 지식화 대상을 가져올 때 쓴다. AI 세션이 만든 그림은 증류 대상이 아니라 나오지 않는다. 본문 미포함(source_get 으로 전문). 지식화(source_link_knowledge)하면 다음 조회에서 빠진다.",
   scope: "memory",
   input: sourceUndistilledInput,
   expose: {
