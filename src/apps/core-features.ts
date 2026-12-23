@@ -6,7 +6,7 @@ import { singleShot } from "../ai-runs/anthropic.js";
 import { workspaceAnthropicWorkspaceId, workspaceApiKey } from "../ai-runs/live.js";
 import { actorOf, restOnly, restWork, str } from "../capabilities/delivery/shared.js";
 import { callAccountServer } from "../capabilities/delivery/account-call.js";
-import { saveFromBatch } from "../capabilities/knowledge/batch-save.js";
+import { citeFromBatch, saveFromBatch } from "../capabilities/knowledge/batch-save.js";
 import { assertKnowledgeAnnotatable, assertKnowledgeWritable } from "../capabilities/knowledge/shared.js";
 import { ANNOTATION_HEAD, NOTE_HEAD } from "../connectors/zotero.js";
 import { itemsPool, one, q, withTx } from "../db/client.js";
@@ -69,8 +69,8 @@ export const coreFeatures = {
   knowledge: {
     knowledgeVisWhere, hybridSearchKnowledge, listUnmappedKnowledge, moveKnowledgeCategory, assertKnowledgeAnnotatable, assertKnowledgeWritable,
     linkManagerContradiction, dismissManagerContradiction, derivedEnforced, listCategories,
-    /** 배치의 글 하나를 knowledge_save 와 같은 길로 저장한다. */
-    saveFromBatch,
+    /** 배치의 글 하나를 knowledge_save 와 같은 길로 저장한다. 근거만 이을 때는 citeFromBatch. */
+    saveFromBatch, citeFromBatch,
     /** 이 자료들을 볼 수 있는 사람이 모두 볼 수 있는 지식만. */
     knowledgeForAllWhoSee,
   },

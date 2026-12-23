@@ -5,7 +5,7 @@
 //  A3 여럿이 한꺼번에 열어도 하나만                             A4 내 것인가: 주인만 · 취소되거나 끝난 행은 아니다 · 물을 때마다 표시가 새로워진다
 //  A5 사라진 행: 표시가 오래된 것만                             A6 이어받기: 오래된 것만 · 둘이 다투면 하나만 · 옛 주인은 멈춘다
 //  A7 닫기: 성공은 판정 기록을 남기고 실패는 되돌린다 · 남의 것은 못 닫는다   A8 스케줄러 · 자리 세기 · 같은 폴더 판정 · 로그인 상태가 이 행을 보지 않는다
-//  A9 옛 게이트웨이가 «노드를 잃었다» 고 보지 않는 값이다
+//  A9 옛 게이트웨이가 «노드를 잃었다» 고 보지 않는 값이다   A10 아무도 이어받지 않은 행은 여섯 시간 뒤 닫고 자료를 되돌린다
 import assert from "node:assert/strict";
 const DIST = new URL("../../dist", import.meta.url).href;
 const { itemsPool, withTx } = await import(`${DIST}/db/client.js`);
@@ -74,5 +74,10 @@ try {
   await q(`INSERT INTO org_task(requester, requester_session, prompt, status, finished_at) VALUES ($1,$2,'p','done',now())`, [ME, P + "#real"]); assert.ok(await lastSuccessAt(ME), "진짜 작업은 센다"); ok("A8");
 
   assert.equal((await import(`${DIST}/node/task-scheduler.js`)).CENTRAL_NODE_ID, ra.node_id); ok("A9");
+
+  const lost = await open("#lost", "p1"), young = await open("#young", "p1"); await q(`INSERT INTO org_stranded_seen(source_id, task_id) VALUES ($1,$2)`, [src[1], lost.id]);
+  await age(lost.id, 6 * 3600 + 5); await age(young.id, 6 * 3600 - 60); await T.closeLostAppTasks();
+  assert.deepEqual([(await row(lost.id)).status, (await row(young.id)).status], ["failed", "running"]); assert.match((await row(lost.id)).error, /이어받아/);
+  assert.equal((await q(`SELECT 1 FROM org_stranded_seen WHERE source_id=$1`, [src[1]])).length, 0); ok("A10");
 } finally { await clean(); }
 console.log(`\n${pass} 통과`); process.exit(0);

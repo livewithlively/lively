@@ -18,8 +18,8 @@ import { APP_PROFILE, markFinished } from "./task-store.js";
 export const APP_TASK_STALE_MS = 2 * 60_000;
 /** task-scheduler 의 CENTRAL_NODE_ID 와 같은 값이다(시험이 지킨다). 거기서 가져오면 앱 등록부까지 도는 순환이 생긴다. */
 const CENTRAL = "central";
-/** 옛 게이트웨이가 이 행을 실패로 닫기까지의 시간. 새 코드는 보지 않는다. */
-const OLD_GATEWAY_TIMEOUT_SEC = 6 * 3600;
+/** 앱이 꺼졌거나 이어받지 못한 행을 실패로 닫기까지의 시간(closeLostAppTasks). 이 종류를 모르는 옛 게이트웨이도 이 값(timeout_sec)에 닫는다. */
+const LOST_SEC = 6 * 3600;
 
 type Db = { query(sql: string, params?: unknown[]): Promise<{ rows: any[] }> };
 const MINE = `id = $1 AND status = 'running' AND exec_profile = '${APP_PROFILE}' AND flags->>'owner' = $2`;
@@ -37,7 +37,7 @@ export async function openAppTask(o: { requester: string; marker: string; busyMa
     const r = await db.query(
       `INSERT INTO org_task(requester, requester_session, prompt, harness, exec_profile, flags, node_id, status, started_at, attempt, max_attempts, timeout_sec)
        VALUES ($1, $2, $3, '${APP_PROFILE}', '${APP_PROFILE}', jsonb_build_object('owner', $4::text), $5, 'running', now(), 1, 1, $6) RETURNING id`,
-      [o.requester, o.marker, o.label, o.owner, CENTRAL, OLD_GATEWAY_TIMEOUT_SEC]);
+      [o.requester, o.marker, o.label, o.owner, CENTRAL, LOST_SEC]);
     return { id: Number(r.rows[0].id) };
   });
 }
@@ -68,4 +68,13 @@ export async function closeAppTask(id: number, owner: string, ok: boolean, resul
   if (!(await holdAppTask(id, owner))) return false;
   await markFinished(id, ok, result, error ?? null);
   return true;
+}
+
+/** 아무도 이어받지 않은 채 오래된 행을 실패로 닫는다. 앱이 꺼져 있으면 이어받을 쪽이 없어 «도는 중» 으로 남기 때문이다. 10분 정비가 부른다. */
+export async function closeLostAppTasks(lostMs: number = LOST_SEC * 1000): Promise<number> {
+  let closed = 0;
+  for (const t of await staleAppTasks(lostMs)) {
+    if (await takeAppTask(t.id, "core", lostMs) && await closeAppTask(t.id, "core", false, {}, "이어받아 돌릴 앱이 없어 닫았습니다")) closed++;
+  }
+  return closed;
 }

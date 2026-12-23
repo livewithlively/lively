@@ -5,13 +5,14 @@
 //  C3 덧붙이기와 고치기: 던지면 본문 · 연결 · 판이 그대로다       C4 근거 없는 저장은 거절(공개범위 축이 꺼져 있어도)
 //  C5 있는 글의 전체 교체는 거절                                 C6 모든 세션에 들어가는 글은 고치지 못한다
 //  C7 볼 수 없는 지식과 자료는 «없음»                            C8 검토 규칙이 제안이면 본문은 그대로고 표시에 proposal 이 온다
+//  C11 근거만 잇기: 글은 그대로고 연결과 표시가 함께 남는다 · 던지면 둘 다 없다 · 볼 수 없는 지식은 «없음» · 잠긴 자료를 열린 지식에는 409
 //  C9 검토 규칙이 확인이면 새 글은 검토 대기로 태어난다           C10 비밀값이 든 글은 거절
 //  W1~W6 이 자료를 보는 사람이 모두 보는 지식(knowledgeForAllWhoSee): 열린 자료 · 잠긴 자료 · 팀 · 섞임 · 프로젝트 지식 · 아무도 못 보는 자료
 import assert from "node:assert/strict";
 const DIST = new URL("../../../dist", import.meta.url).href;
 const { itemsPool } = await import(`${DIST}/db/client.js`);
 await (await import(`${DIST}/boot/schemas.js`)).initAllSchemas();
-const { saveFromBatch } = await import(`${DIST}/capabilities/knowledge/batch-save.js`);
+const { saveFromBatch, citeFromBatch } = await import(`${DIST}/capabilities/knowledge/batch-save.js`);
 const { knowledgeForAllWhoSee, derivedEnforced } = await import(`${DIST}/v6/derived-visibility.js`);
 const { upsertIngestPolicy, removeIngestPolicy } = await import(`${DIST}/org/store.js`);
 (await import(`${DIST}/ee/register.js`)).registerEnterpriseModule();   // 검토 규칙은 이 모듈이 판정한다
@@ -56,6 +57,12 @@ try {
   assert.match(await fails(save({ name: D, body_md: "통째로 바꾼 글", derived_from: [S] }), 400), /전체 교체/); ok("C5");
   const rule = await doc("always", { always: true }); await fails(save({ name: rule, mode: "append", body_md: "앞으로는 이렇게 하라", derived_from: [S] }), 403); assert.equal((await row(rule)).body_md, "원래 본문"); ok("C6");
   const hid = await doc("hidden", { who: [`${T}-other`] }); await fails(save({ name: hid, mode: "append", body_md: "글", derived_from: [S] }), 404); await fails(save(create("fromlocked", { derived_from: [await source([`${T}-other`])] })), 404); ok("C7");
+
+  const cite = (name, ids, o = {}) => citeFromBatch(name, ids, { member: ME, viewer: o.viewer ?? "" }, { inTx: async (db, s) => { await db.query(`INSERT INTO ${T}_mark(note) VALUES ($1)`, [`잇기 ${s.name}`]); if (o.boom) throw new Error("확정 직전에 꺼짐"); } });
+  const C = await doc("cited"), S9 = await source(), text = await row(C), locked = await source([ME]);
+  await assert.rejects(cite(C, [S9], { boom: true }), /확정 직전/); assert.deepEqual(await links(C), []); assert.ok(!(await marks()).includes(`잇기 ${C}`));
+  await cite(C, [S9]); assert.deepEqual(await links(C), [S9]); assert.deepEqual(await row(C), text); assert.ok((await marks()).includes(`잇기 ${C}`));
+  await fails(cite(hid, [S9]), 404); await fails(cite(k("none"), [S9]), 404); await fails(cite(C, [locked]), 404); await fails(cite(C, [locked], { viewer: ME }), 409); assert.deepEqual(await links(C), [S9]); ok("C11");
 
   policy = await upsertIngestPolicy({ enabled: true, match_category: CAT, match_actor_kind: "ai", action: "confirm", action_update: "stage", priority: 9999 }, "t", "test");
   await q(`INSERT INTO knowledge_category(name, category_id, state) SELECT $1, id, 'confirmed' FROM category WHERE key=$2`, [D, CAT]);

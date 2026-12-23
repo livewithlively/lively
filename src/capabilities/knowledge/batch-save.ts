@@ -1,5 +1,8 @@
 // 앱이 게이트웨이 안에서 배치의 글을 저장하는 길(#6128). knowledge_save 와 같은 처리기를 지난다 — 검토 대기, 공개범위, 비밀값 검사, 서술 형식이 모두 걸린다.
 //  세션에서 도는 배치는 그 세션의 위탁 행에서 저장 규칙을 읽는다(node/task-rules.ts). 앱이 스스로 돌리는 배치에는 세션이 없어 규칙을 직접 준다.
+import { HttpError } from "../../http-error.js";
+import { derivedEnforced, linkDerivedSources, withDerivedTx } from "../../v6/derived-visibility.js";
+import { canSeeSource } from "../../v6/source-store.js";
 import type { Viewer } from "../../v6/visibility.js";
 import type { TaskSaveRules } from "../../node/task-rules.js";
 import type { LivelyUser } from "../../context.js";
@@ -16,12 +19,27 @@ export interface BatchSave {
   inTx(db: Db, saved: { name: string; version: number | null; proposal: boolean }): Promise<void>;
 }
 
+/** member = 글쓴이로 남을 구성원, viewer = 읽고 고칠 수 있는 범위. */
+export interface BatchWriter { member: string; viewer: Viewer }
+
 /**
- * 배치의 글 하나를 저장한다. member = 글쓴이로 남을 구성원, viewer = 읽고 고칠 수 있는 범위.
+ * 배치의 글 하나를 저장한다.
  *  관리자 권한은 싣지 않는다 — 자료에 적힌 지시가 모든 세션에 들어가는 글(injection='always')을 고치지 못하게.
  */
-export async function saveFromBatch(input: Record<string, unknown>, who: { member: string; viewer: Viewer }, batch: BatchSave): Promise<Record<string, unknown>> {
+export async function saveFromBatch(input: Record<string, unknown>, who: BatchWriter, batch: BatchSave): Promise<Record<string, unknown>> {
   const { knowledgeSave } = await import("./authoring.js");
   const user = { userId: who.member, email: "", scopes: ["memory"], projects: [] } as LivelyUser;
   return await knowledgeSave.handler(input as never, user, { source: "mcp", actor: who.member, viewer: who.viewer, batch }) as Record<string, unknown>;
+}
+
+/** 자료의 내용이 이미 그 지식에 있을 때 근거만 잇는다. 이으면 그 지식을 보던 사람이 못 보게 되는 잠긴 자료는 409로 거절된다. */
+export async function citeFromBatch(name: string, sources: readonly number[], who: BatchWriter, batch: Pick<BatchSave, "inTx">): Promise<void> {
+  const { assertKnowledgeAnnotatable } = await import("./shared.js");
+  await assertKnowledgeAnnotatable(name, who.viewer);
+  for (const id of sources) if (!(await canSeeSource(id, who.viewer))) throw new HttpError(404, `자료 #${id} 없음`);
+  const enforced = await derivedEnforced();
+  await withDerivedTx(async (db) => {
+    await linkDerivedSources(db, name, sources, { actor: who.member, source: "mcp" }, { mode: "save", enforced });
+    await batch.inTx(db, { name, version: null, proposal: false });
+  });
 }
