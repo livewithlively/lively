@@ -189,7 +189,7 @@ test("★★ 표 E10 — 서버가 연 리브 세션은 신뢰 대화상자를 �
     "★ 리브 세션의 첫 말이 신뢰 대화상자 앞에서 멈춘다");
   assert.match(SESSION, /kind: "task",\s*label: o\.label,\s*rootKey: "personal", subpath: LIV_SUBPATH,/, "리브 세션이 task 종류로 개인 루트의 리브 폴더에서 안 열린다");
   //  판정은 루트 키와 종류를 받아야 한다 — 공유 루트의 liv, 사람이 고른 liv 와 가른다. 세션 생성의 두 호출부가 모두 넘겨야 한다.
-  assert.match(SESSIONS_TS, /autoTrustWorkspace\(\{ projectId: input\.projectId, subpath: subpathUsed, rootKey: rootKeyUsed, kind: input\.kind \}\)/,
+  assert.match(SESSIONS_TS, /autoTrustWorkspace\(\{ projectId: input\.projectId, subpath: subpathUsed, rootKey: rootKeyUsed, kind: input\.kind, moved: !!input\.trackEffects \}\)/,
     "★ 로컬·매니지드 세션 생성이 신뢰 판정에 루트 키·종류를 안 넘긴다");
   assert.match(LAUNCH_TS, /firstPromptTrustOk: autoTrustWorkspace\(\{ projectId: input\.projectId, subpath: input\.subpath, rootKey: input\.rootKey, kind: input\.kind \}\)/,
     "노드 세션 생성이 신뢰 판정에 루트 키·종류를 안 넘긴다");
