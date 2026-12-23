@@ -32,6 +32,8 @@ async function exercise(GB) {
   const tick = (ms = 60) => new Promise(resolve => setTimeout(resolve, ms));
   const share = detail => window.dispatchEvent(new CustomEvent("lively:share", { detail }));
   const toasts = () => document.getElementById("toasts").textContent;
+  let missedNotes = 0;
+  new MutationObserver(ms => { for (const m of ms) for (const n of m.addedNodes) if (/받지 못했어요/.test(n.textContent)) missedNotes++; }).observe(document.getElementById("toasts"), { childList: true });
   const chipsOf = root => [...root.querySelectorAll(".att-tile")].map(t => { const g = t.querySelector(".att-ring"); return t.querySelector(".att-n").textContent + (g.hidden ? "" : " · " + g.getAttribute("aria-valuenow") + "%"); });
   const mount = () => { const r = document.createElement("div"); document.body.append(r); Share.renderShareSheet(r); return r; };
 
@@ -48,6 +50,7 @@ async function exercise(GB) {
       { id: "max", name: "꽉참.bin", size: GB },
       { id: "over", name: "넘침.mov", size: GB + 1 },
     ],
+    missed: 2,
   };
   const root = mount();
   await tick();
@@ -112,6 +115,7 @@ async function exercise(GB) {
   in4.value = "브라우저에서 보냄"; in4.dispatchEvent(new Event("input"));
   root4.querySelector(".v2-launch-send").click();
   await tick(400);
+  r.missedNotes = missedNotes;
   const link = root4.querySelector("a.v2-relay-alt");
   r.browser = { page: root4.textContent, href: link ? link.getAttribute("href") : null, sessions: sessions.length };
   return r;
@@ -183,6 +187,8 @@ for (const u of r.uploads) {
 assert.equal(new Set(names).size, 3, "겹친 이름은 다른 이름으로: " + JSON.stringify(names));
 assert.ok(names.every(n => n.startsWith("uploads/")));
 assert.match(r.toastBig, /넘침\.mov[\s\S]*너무 커요/);
+// W17 — 앱이 못 받은 파일은 말없이 빠지지 않는다
+assert.match(r.toastBig, /파일 2개는 받지 못했어요/);
 // W6
 assert.deepEqual(r.afterCancel.cancels, [{ op: "cancel-upload", id: "max" }]);
 assert.equal(r.afterCancel.chips.length, 2);
@@ -212,6 +218,7 @@ assert.equal(r.android.ops[0].id, "d1");
 // W14
 assert.match(r.browser.page, /보냈어요/);
 assert.equal(r.browser.sessions, 2);
+assert.equal(r.missedNotes, 1, "못 받은 파일이 없는 창에서는 말하지 않는다");
 assert.match(r.browser.href || "", /#\/s\/s2$/);
 // W15
 assert.equal(nl.asked, true, "로그인이 필요하다는 창이 떴다(배선)");

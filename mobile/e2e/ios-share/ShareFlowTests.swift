@@ -226,6 +226,7 @@ final class ShareFlowTests: XCTestCase {
         let title = waitMiniHome(photos, timeNote: "b2-open-seconds")
         shot("b2-mini-home")
         dump("b2-mini-home", photos)
+        let titleTop = title.frame.minY
         let send = ours(photos, "보내기")
         XCTAssertTrue(send.exists, "보내기 단추")
         XCTAssertTrue(ours(photos, "취소").exists, "취소 단추")
@@ -241,6 +242,8 @@ final class ShareFlowTests: XCTestCase {
         pause(1)
         shot("b4-typed")
         dump("b4-typed", photos)
+        let keyboard = photos.keyboards.firstMatch.exists
+        let pushed = titleTop - title.frame.minY   // 키보드가 문서를 밀어 올린 만큼 — 판정은 맨 끝에서(보내기까지의 사진을 먼저 남긴다)
         send.tap()
         let done = text(photos, contains: "보냈어요")
         let login = photos.buttons["중앙 컴퓨터에 로그인"].firstMatch
@@ -268,8 +271,21 @@ final class ShareFlowTests: XCTestCase {
         pause(6)
         shot("b8-app-after")
         dump("b8-app-after", app)
-        XCTAssertTrue(text(app, contains: said).waitForExistence(timeout: 40 * slow) || app.links.matching(NSPredicate(format: "label CONTAINS %@", said)).firstMatch.exists, "앱 홈의 최근 세션에 보낸 것이 없다")
+        let link = app.links.matching(NSPredicate(format: "label CONTAINS %@", said)).firstMatch
+        let listed = { self.text(self.app, contains: said).exists || link.exists }
+        if !appears(40, listed) {
+            //  세션이 안 만들어진 것과, 만들어졌는데 홈만 안 맞춰진 것은 다른 고장이다 — [세션] 목록에서 가른다.
+            shot("b9-home-without-it")
+            hittable(app, ["세션"])?.tap()
+            let made = appears(30, listed)
+            shot("b9-session-list")
+            dump("b9-session-list", app)
+            XCTFail(made ? "세션은 만들어졌는데 앱 홈의 최근 세션에 보이지 않는다" : "세션 목록에도 보낸 것이 없다")
+            return
+        }
         shot("b9-app-session-listed")
+        XCTAssertTrue(keyboard, "화면 키보드가 뜨지 않아 밀림을 볼 수 없었다")
+        XCTAssertLessThan(abs(pushed), 4, "키보드가 올라오면 공유 창의 제목과 [취소] 가 밀려 잘린다")
     }
 
     /// 보내기를 누른 뒤의 답을 기다린다 — 내 컴퓨터가 없는 계정에 뜨는 «중앙 컴퓨터에서 열려요» 안내는 넘긴다.
@@ -304,7 +320,7 @@ final class ShareFlowTests: XCTestCase {
     func test4_safariLinkFillsTheText() throws {
         try XCTSkipIf(env("QA_EMAIL").isEmpty, "시험 계정이 없다")
         current = safari
-        safari.launch()
+        safari.activate()   // launch 는 사파리를 껐다 켜서, 방금 연 주소 대신 앞서 보던 탭이 되살아난다
         pause(3)
         waitFor(40, "사파리의 공유 단추") {
             if let b = hittable(safari, ["계속", "Continue", "닫기", "Close"]) { b.tap(); return false }
