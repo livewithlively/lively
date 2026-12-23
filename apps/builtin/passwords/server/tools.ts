@@ -2,41 +2,32 @@
 //
 //  · vault_list — 내가(이 토큰의 구성원이) 쓸 수 있는 칸: 이름 · 사이트 · 들어 있는 칸 종류 · AI 규칙. 아이디도 보여 주지 않는다.
 //  · browser_fill_secret — 칸 하나의 값(아이디 · 비밀번호 · 지금의 일회용 번호)을 브라우저 탭의 입력칸에 넣는다.
-//     값은 서버에서 곧바로 그 사람의 기기 열쇠로 잠가(vault/seal.ts) 브라우저 중계로 보낸다. 데스크톱 앱 메인만 열고,
+//     값은 서버에서 곧바로 그 사람의 기기 열쇠로 잠가(seal.ts) 브라우저 중계로 보낸다. 데스크톱 앱 메인만 열고,
 //     메인이 ① 그 탭의 실제 주소가 칸의 사이트(https)인지 ② «매번 묻기» 면 사람이 [넣기]를 눌렀는지 ③ 입력칸이 그 종류인지 본 뒤 직접 친다.
 //     결과에는 값이 없다. 넣은 탭은 페이지가 바뀔 때까지 eval · console 이 막히고 읽기는 값 없이 된다(web/v2/browser-host.ts).
 //  · vault_save_ask — 이 사이트의 로그인이 없을 때 사람에게 «저장할까요?» 를 묻는다. 사람이 데스크톱 앱이 직접 띄운 창에 값을 넣고 [저장]하면
 //     값은 그 컴퓨터의 키체인에만 저장된다(desktop/main/vault-local.mjs). AI 에게 오는 것은 메타 · 서버가 만든 «어디에 저장됐나» 문장뿐이다.
 //  개인 로그인의 값은 서버에 가지 않는다(원준 2026-12-06 «우리 서버에 개인 비번 안오는 방식 · 너도 못봐야함») — store=device 칸은
 //   넣기도 그 컴퓨터가 제 파일에서 값을 골라 친다(서버는 칸 번호 · 칸 종류 · 서버 쪽 권한만 보낸다).
-//  칸을 만들고 고치는 길은 AI 에게 없다(사람 화면 · vault/routes.ts · 데스크톱 저장 창). ai_policy=never 칸은 이 툴로 쓸 수 없다.
-//  세 도구는 암호 관리가 켜진 워크스페이스에만 있다(vault/enabled.ts) — 꺼진 곳에서는 도구 목록에 없고 불러도 404 다.
+//  칸을 만들고 고치는 길은 AI 에게 없다(사람 화면 · routes.ts · 데스크톱 저장 창). ai_policy=never 칸은 이 툴로 쓸 수 없다.
+//  세 도구는 암호 관리가 켜진 워크스페이스에만 있다(index.ts toolsOn · switch.ts) — 꺼진 곳에서는 도구 목록에 없고 불러도 404 다.
 //  org_vault_set — 그 스위치를 바꾸는 관리자 창구(REST 만 · 세션의 도구 목록에는 싣지 않는다).
 import { z } from "zod";
-import type { Capability, CapabilityCtx } from "./types.js";
-import type { LivelyUser } from "../context.js";
-import { HttpError } from "./rest-util.js";
-import { APP_PRINCIPAL_REFUSAL, browserRelay, isAppPrincipal, relayKey, type HostSummary } from "../browser/relay.js";
-import { computerField, run as browserRun } from "./browser.js";
-import { currentTenant } from "../org/tenant-context.js";
-import { MAX_ITEMS, AI_POLICY_LABEL, FIELD_LABEL, VAULT_FIELDS, urlAllowed, type VaultField } from "../vault/plan.js";
-import { sealFill, type FillPayload } from "../vault/seal.js";
-import { deviceByKey, finishUse, getItem, itemValue, listDevices, listItems, logUse, ownerKeysOf, putDeviceItem, touchItem, type VaultItem } from "../vault/store.js";
-import { localMetaVerdict, parseLocalMeta, whereSentence } from "../vault/local.js";
-import { setVaultEnabled, VAULT_APP_ID, VAULT_MCP_TOOL_NAMES, VAULT_OFF, vaultEnabled } from "../vault/enabled.js";
-import { addToolGate } from "../mcp/mcp-surface.js";
-import { logger } from "../log.js";
+import type { HostSummary } from "../../../../src/browser/relay.js";
+import type { Capability, CapabilityCtx } from "../../../../src/capabilities/types.js";
+import type { LivelyUser } from "../../../../src/context.js";
+import { lively } from "./lively.js";
+import { MAX_ITEMS, AI_POLICY_LABEL, FIELD_LABEL, VAULT_FIELDS, urlAllowed, type VaultField } from "./plan.js";
+import { sealFill, type FillPayload } from "./seal.js";
+import { deviceByKey, finishUse, getItem, itemValue, listDevices, listItems, logUse, ownerKeysOf, putDeviceItem, touchItem, type VaultItem } from "./store.js";
+import { localMetaVerdict, parseLocalMeta, whereSentence } from "./local.js";
+import { requireVaultOn } from "./switch.js";
 
 const FILL_TTL_MS = 60_000;
 
-/** 꺼진 워크스페이스에서는 이 기능이 없는 것과 같다(404). */
-async function requireVaultOn(): Promise<void> {
-  if (!(await vaultEnabled())) throw new HttpError(404, VAULT_OFF, { body: { code: "not_enabled" } });
-}
-
 function memberOf(user: LivelyUser): string {
-  if (!user?.userId) throw new HttpError(401, "인증이 필요합니다");
-  if (isAppPrincipal(user)) throw new HttpError(403, APP_PRINCIPAL_REFUSAL);
+  if (!user?.userId) throw lively.error(401, "인증이 필요합니다");
+  if (lively.isAppPrincipal(user)) throw lively.error(403, lively.APP_PRINCIPAL_REFUSAL);
   return user.userId;
 }
 
@@ -47,8 +38,8 @@ export function pickItem(items: readonly VaultItem[], ref: string): VaultItem {
   if (byId) return byId;
   const byName = items.filter((i) => i.title.toLowerCase() === s.toLowerCase());
   if (byName.length === 1) return byName[0] as VaultItem;
-  if (byName.length > 1) throw new HttpError(409, `이름이 «${s}» 인 칸이 ${byName.length}개입니다 — vault_list 의 id 로 짚으세요: ${byName.map((i) => i.id).join(", ")}`);
-  throw new HttpError(404, `«${s}» 칸이 없습니다 — vault_list 로 쓸 수 있는 칸을 보세요. 없으면 사람에게 암호 관리에 넣어 달라고 하세요.`);
+  if (byName.length > 1) throw lively.error(409, `이름이 «${s}» 인 칸이 ${byName.length}개입니다 — vault_list 의 id 로 짚으세요: ${byName.map((i) => i.id).join(", ")}`);
+  throw lively.error(404, `«${s}» 칸이 없습니다 — vault_list 로 쓸 수 있는 칸을 보세요. 없으면 사람에게 암호 관리에 넣어 달라고 하세요.`);
 }
 
 /**
@@ -105,7 +96,7 @@ const vaultList: Capability = {
     const devices = all.filter((d) => !d.revoked_at).length;
     const labelOf = new Map(all.map((d) => [d.key_id, d.label]));
     //  (#6211) 컴퓨터에만 있는 로그인은 그 컴퓨터 브라우저에서만 넣는다 — 그 컴퓨터의 데스크톱 앱이 지금 연결돼 있는지, browser_* 의 computer 에 줄 이름이 무엇인지 함께 준다.
-    const browsers = browserRelay.hostsFor(relayKey(currentTenant()?.slug, member));
+    const browsers = lively.browser.computers(member);
     const onComputers = (keys: string[]) => keys.map((k) => {
       const live = browsers.find((h) => h.vault_key === k);
       return { computer: live?.name ?? labelOf.get(k) ?? k.slice(0, 8), connected: !!live };
@@ -134,7 +125,7 @@ const fillInput = {
   field: z.enum(VAULT_FIELDS).describe("넣을 칸 — username(아이디) · password(비밀번호) · otp(지금의 일회용 번호)"),
   ref: z.string().min(1).max(16).describe("browser_read 가 준 입력칸 ref"),
   tab: z.string().max(16).optional().describe("탭 번호(browser_tabs 가 주는 tab). 생략하면 이 세션이 지금 쓰는 탭"),
-  computer: computerField,
+  computer: lively.browser.computerField,
 };
 type FillInput = z.infer<z.ZodObject<typeof fillInput>>;
 
@@ -153,7 +144,7 @@ const browserFillSecret: Capability = {
   input: fillInput,
   expose: { mcp: true, rest: [{ method: "POST", paths: ["/api/ui/browser/fill_secret"], parse: (req) => {
     const r = z.object(fillInput).safeParse(req.body ?? {});
-    if (!r.success) throw new HttpError(400, "입력이 올바르지 않습니다 — " + r.error.issues.slice(0, 5).map((i) => `${i.path.join(".") || "(본문)"}: ${i.message}`).join(" · "));
+    if (!r.success) throw lively.error(400, "입력이 올바르지 않습니다 — " + r.error.issues.slice(0, 5).map((i) => `${i.path.join(".") || "(본문)"}: ${i.message}`).join(" · "));
     return r.data as Record<string, unknown>;
   } }] },
   handler: async (input: FillInput, user: LivelyUser, ctx?: CapabilityCtx) => {
@@ -165,9 +156,9 @@ const browserFillSecret: Capability = {
     const session = ctx?.session ?? null;
     const refuse = async (status: number, reason: string, msg: string): Promise<never> => {
       await logUse({ item_id: item.id, member_id: member, session_id: session, field, outcome: "refused", reason });
-      throw new HttpError(status, msg);
+      throw lively.error(status, msg);
     };
-    if (!item.fields.includes(field)) throw new HttpError(400, `«${item.title}» 칸에는 ${FIELD_LABEL[field]}이(가) 없습니다 — 들어 있는 것: ${item.fields.map((f) => FIELD_LABEL[f]).join(" · ") || "없음"}`);
+    if (!item.fields.includes(field)) throw lively.error(400, `«${item.title}» 칸에는 ${FIELD_LABEL[field]}이(가) 없습니다 — 들어 있는 것: ${item.fields.map((f) => FIELD_LABEL[f]).join(" · ") || "없음"}`);
     if (item.ai_policy === "never") {
       await refuse(403, "policy_never", `사람이 «${item.title}» 칸을 AI 에게 막아 두었습니다(규칙: 안 됨) — browser_handoff 로 사람에게 직접 입력을 부탁하세요.`);
     }
@@ -178,8 +169,8 @@ const browserFillSecret: Capability = {
     //  (#6211) 명령이 갈 컴퓨터를 먼저 본다 — 그 컴퓨터에서 넣을 수 없는 로그인이면 화면에 보내기 전에 «어느 컴퓨터에서» 를 알려 준다.
     //   모르면 판정하지 않고 종전대로 화면(데스크톱 앱)이 판정한다 — 옛 화면이라 열쇠 번호를 안 알렸거나, 고를 컴퓨터가 없거나,
     //   이 세션의 컴퓨터가 방금 끊겨 다시 붙기를 기다리는 중일 때(pick 이 null — 그 뒤 하나 남은 컴퓨터로 옮겨 가도 앱이 제 파일로 거절한다).
-    const target = browserRelay.pick(relayKey(currentTenant()?.slug, member), session, input.computer ?? null);
-    const verdict = fillPlace(item, target, devices.map((d) => d.key_id), browserRelay.hostsFor(relayKey(currentTenant()?.slug, member)), new Map(devices.map((d) => [d.key_id, d.label])));
+    const target = lively.browser.pick(member, session, input.computer ?? null);
+    const verdict = fillPlace(item, target, devices.map((d) => d.key_id), lively.browser.computers(member), new Map(devices.map((d) => [d.key_id, d.label])));
     if (verdict) await refuse(409, verdict.reason, verdict.message);
     let relayArgs: Record<string, unknown>;
     let waitMs: number;
@@ -200,7 +191,7 @@ const browserFillSecret: Capability = {
       waitMs = 150_000;
     } else {
       const value = await itemValue(item.id, field);
-      if (value === null) throw new HttpError(400, `«${item.title}» 칸의 ${FIELD_LABEL[field]}을(를) 만들지 못했습니다 — 사람에게 칸을 확인해 달라고 하세요`);
+      if (value === null) throw lively.error(400, `«${item.title}» 칸의 ${FIELD_LABEL[field]}을(를) 만들지 못했습니다 — 사람에게 칸을 확인해 달라고 하세요`);
       const use = await logUse({ item_id: item.id, member_id: member, session_id: session, field, outcome: "sent" });
       const payload: FillPayload = {
         v: 1, value, field, hosts: item.hosts, item: item.title, policy: item.ai_policy === "always" ? "always" : "ask", use, exp: Date.now() + FILL_TTL_MS,
@@ -212,7 +203,7 @@ const browserFillSecret: Capability = {
     const use = Number(relayArgs.use);
     let out: Record<string, unknown>;
     try {
-      out = (await browserRun(user, ctx, "fill_secret", { ...relayArgs, ...(input.computer ? { computer: input.computer } : {}) }, waitMs)) as Record<string, unknown>;
+      out = (await lively.browser.run(user, ctx, "fill_secret", { ...relayArgs, ...(input.computer ? { computer: input.computer } : {}) }, waitMs)) as Record<string, unknown>;
     } catch (e) {
       //  시간이 넘어도 기기는 아직 사람의 답을 기다리다 나중에 넣을 수 있다 — 기록에 그렇게 적는다(«안 넣었다» 로 단정하지 않는다).
       await finishUse(use, "failed", ("답을 받지 못했습니다(기기가 나중에 넣었을 수 있음) — " + String((e as Error)?.message || e)).slice(0, 300), null);
@@ -238,7 +229,7 @@ const saveAskInput = {
   message: z.string().max(400).optional().describe("저장 창에 보일 한 줄 — 왜 저장을 부탁하는지. 예 «다음부터 제가 대신 로그인할 수 있게 저장해 둘까요?»"),
   tab: z.string().max(16).optional().describe("로그인 화면이 열린 탭(browser_tabs 의 tab). 생략하면 이 세션이 지금 쓰는 탭 — 그 탭의 실제 주소가 저장할 사이트가 된다"),
   wait_seconds: z.number().int().min(30).max(880).optional().describe("사람이 저장 창을 끝낼 때까지 기다릴 최대 초(기본 300)"),
-  computer: computerField,
+  computer: lively.browser.computerField,
 };
 type SaveAskInput = z.infer<z.ZodObject<typeof saveAskInput>>;
 
@@ -256,19 +247,19 @@ const vaultSaveAsk: Capability = {
   input: saveAskInput,
   expose: { mcp: true, rest: [{ method: "POST", paths: ["/api/ui/vault-ai/save-ask"], parse: (req) => {
     const r = z.object(saveAskInput).safeParse(req.body ?? {});
-    if (!r.success) throw new HttpError(400, "입력이 올바르지 않습니다 — " + r.error.issues.slice(0, 5).map((i) => `${i.path.join(".") || "(본문)"}: ${i.message}`).join(" · "));
+    if (!r.success) throw lively.error(400, "입력이 올바르지 않습니다 — " + r.error.issues.slice(0, 5).map((i) => `${i.path.join(".") || "(본문)"}: ${i.message}`).join(" · "));
     return r.data as Record<string, unknown>;
   } }] },
   handler: async (input: SaveAskInput, user: LivelyUser, ctx?: CapabilityCtx) => {
     await requireVaultOn();
     const member = memberOf(user);
-    if (!ctx?.session) throw new HttpError(400, "vault_save_ask 는 세션 안에서만 부를 수 있습니다 — 저장 창은 그 세션을 보는 사람의 데스크톱 앱에 뜹니다.");
+    if (!ctx?.session) throw lively.error(400, "vault_save_ask 는 세션 안에서만 부를 수 있습니다 — 저장 창은 그 세션을 보는 사람의 데스크톱 앱에 뜹니다.");
     //  연결된 컴퓨터가 아직 없어도 묻는다(#6211) — 화면(web/v2/browser-host.ts opSaveLogin)이 저장 창을 띄우고, 사람이 [저장]한 **뒤에만**
     //   이 컴퓨터를 [연결된 컴퓨터]에 올린다(사람이 로그인한 화면의 세션으로만 — 서버 문은 그대로다). AI 의 부탁만으로는 연결하지 않는다.
     //   못 올리면 화면이 왜 못 했는지 돌려준다(값은 그 컴퓨터에 남는다).
     const devices = await listDevices(member, { active: true });
     const w = input.wait_seconds ?? 300;
-    const out = (await browserRun(user, ctx, "save_login", {
+    const out = (await lively.browser.run(user, ctx, "save_login", {
       ...(input.title ? { title: input.title } : {}), ...(input.message ? { message: input.message } : {}), ...(input.tab ? { tab: input.tab } : {}), member,
       //  연결된(끊기지 않은) 컴퓨터의 열쇠 번호 — 화면이 «지금 이 컴퓨터가 그중 하나인가» 를 보고, 아니면 사람이 [저장]한 뒤 연결한다.
       keys: devices.map((d) => d.key_id),
@@ -283,11 +274,11 @@ const vaultSaveAsk: Capability = {
     const m = parseLocalMeta(out.meta);
     const dev = await deviceByKey(member, m.key_id);
     const why = localMetaVerdict(m, out.sig, member, dev);
-    if (why) throw new HttpError(502, `저장 결과를 확인하지 못했습니다 — ${why}`);
-    if (!(await getItem(m.id)) && (await listItems((await ownerKeysOf(member)).owners)).length >= MAX_ITEMS) throw new HttpError(409, `칸은 ${MAX_ITEMS}개까지입니다`);
+    if (why) throw lively.error(502, `저장 결과를 확인하지 못했습니다 — ${why}`);
+    if (!(await getItem(m.id)) && (await listItems((await ownerKeysOf(member)).owners)).length >= MAX_ITEMS) throw lively.error(409, `칸은 ${MAX_ITEMS}개까지입니다`);
     const r = await putDeviceItem(`member:${member}`, m, member);
-    if ("conflict" in r) throw new HttpError(409, r.conflict);
-    if (r.stale) throw new HttpError(409, "이 로그인은 서버에 더 나중에 고친 내용이 있어 이번 저장 내용을 목록에 올리지 못했습니다 — 사람에게 [암호 관리]에서 확인해 달라고 하세요(컴퓨터 시계가 맞는지도).");
+    if ("conflict" in r) throw lively.error(409, r.conflict);
+    if (r.stale) throw lively.error(409, "이 로그인은 서버에 더 나중에 고친 내용이 있어 이번 저장 내용을 목록에 올리지 못했습니다 — 사람에게 [암호 관리]에서 확인해 달라고 하세요(컴퓨터 시계가 맞는지도).");
     const it = r.item;
     return {
       outcome: "saved", ok: true,
@@ -315,25 +306,18 @@ const vaultSet: Capability = {
   input: { enabled: z.boolean().describe("true = 켠다 · false = 끈다(저장한 칸은 남는다)") },
   expose: { mcp: false, rest: [{ method: "POST", paths: ["/api/ui/org/vault"], parse: (req) => req.body ?? {} }] },
   handler: async (input: Record<string, unknown>, user: LivelyUser, ctx?: CapabilityCtx) => {
-    if (user?.appId) throw new HttpError(403, "앱의 자격으로는 암호 관리를 켜거나 끌 수 없습니다 — 관리자가 바꿉니다");
-    if (typeof input?.enabled !== "boolean") throw new HttpError(400, "enabled 는 true · false 형식이어야 합니다");
-    const out = await setVaultEnabled(input.enabled, actorOf(user), ctx?.source ?? "web", { tokenHashPrefix: ctx?.tokenHashPrefix ?? null, ip: ctx?.ip ?? null });
+    if (user?.appId) throw lively.error(403, "앱의 자격으로는 암호 관리를 켜거나 끌 수 없습니다 — 관리자가 바꿉니다");
+    if (typeof input?.enabled !== "boolean") throw lively.error(400, "enabled 는 true · false 형식이어야 합니다");
+    const out = await lively.vaultSwitch.set(input.enabled, actorOf(user), ctx?.source ?? "web", { tokenHashPrefix: ctx?.tokenHashPrefix ?? null, ip: ctx?.ip ?? null });
     //  켰으면 「암호 관리」 앱의 빌트인 패키지를 지금 깐다(부팅의 시딩은 꺼진 워크스페이스를 건너뛰었다). 못 깔아도 스위치는 켜진 채다 —
     //   화면은 앱 행 없이도 서고(web/v2/main.ts), 다음 부팅의 시딩이 다시 깐다.
     let app: "installed" | "unchanged" | "failed" | null = null;
     if (out.enabled) {
-      try {
-        const { seedBuiltinApps } = await import("../apps/seed.js");   // 부를 때 불러온다 — 등록부가 뜰 때 앱 설치 코어까지 끌어오지 않는다
-        const r = await seedBuiltinApps(undefined, undefined, { only: [VAULT_APP_ID] });
-        const { getApp } = await import("../org/store/apps.js");
-        app = r.seeded.includes(VAULT_APP_ID) || r.updated.includes(VAULT_APP_ID) ? "installed" : (await getApp(VAULT_APP_ID)) ? "unchanged" : "failed";
-      } catch (err) { logger.warn({ err }, "암호 관리 앱 패키지 설치 실패(스위치는 켜졌다 — 다음 부팅의 시딩이 다시 깐다)"); app = "failed"; }
+      try { app = await lively.installBuiltin(lively.app); }
+      catch (err) { lively.log.warn("암호 관리 앱 패키지 설치 실패(스위치는 켜졌다 — 다음 부팅의 시딩이 다시 깐다)", err); app = "failed"; }
     }
     return { ...out, app };
   },
 };
 
 export const vaultCapabilities: Capability[] = [vaultList, browserFillSecret, vaultSaveAsk, vaultSet];
-
-//  세션에 싣는 세 도구는 암호 관리가 켜진 워크스페이스에만 있다 — 세션의 도구 목록과 보여 주는 목록(관리 화면의 도구 · 자동 승인)이 이 묶음을 읽는다(mcp/mcp-surface).
-addToolGate(VAULT_MCP_TOOL_NAMES, vaultEnabled);

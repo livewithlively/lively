@@ -1,5 +1,5 @@
 // 암호 관리(#5918) — 사이트 로그인 칸(vault_item) · 값을 받을 기기(vault_device) · 쓴 기록(vault_use) · 공유 그룹(vault_group · vault_group_member).
-//  ⚠ 값은 secret-box 로 잠근 _enc 칸에만 있다. 다섯 표 모두 db_query 에서 막는다(db/firewall.ts DENIED_TABLES).
+//  ⚠ 값은 secret-box 로 잠근 _enc 칸에만 있다. 다섯 표 모두 db_query 에서 막는다(src/db/firewall.ts DENIED_TABLES).
 //  tenant_id 는 다른 표처럼 ensureTenantColumn 이 붙인다(이 DDL 엔 적지 않는다).
 import type pg from "pg";
 
@@ -24,7 +24,7 @@ export async function initVault(pool: pg.Pool): Promise<void> {
     );
   `);
   await pool.query(`CREATE INDEX IF NOT EXISTS vault_item_owner_idx ON vault_item(owner);`);
-  //  이 컴퓨터에만 두는 개인 로그인(2026-12-06 · src/vault/local.ts) — store = server(값이 _enc 칸에) | device(값은 그 컴퓨터에만 · _enc 칸은 늘 비었다).
+  //  이 컴퓨터에만 두는 개인 로그인(2026-12-06 · local.ts) — store = server(값이 _enc 칸에) | device(값은 그 컴퓨터에만 · _enc 칸은 늘 비었다).
   //   device_key = 값을 가진 컴퓨터의 열쇠 번호(vault_device.key_id) · device_fields = 그 컴퓨터가 알려 준 칸 종류(값 없음).
   //   deleted_at = 무덤표 — 컴퓨터 보관 칸을 지우면 행을 남겨 그 컴퓨터의 동기화가 되살리지 않게 한다(목록 · 넣기에는 안 나온다).
   await pool.query(`ALTER TABLE vault_item ADD COLUMN IF NOT EXISTS store TEXT NOT NULL DEFAULT 'server';`);
@@ -88,7 +88,7 @@ ALTER TABLE vault_item ADD COLUMN IF NOT EXISTS device_ts BIGINT;`);
     );
   `);
   await pool.query(`CREATE INDEX IF NOT EXISTS vault_group_member_member_idx ON vault_group_member(member_id);`);
-  //  다른 컴퓨터 승인(src/vault/pair.ts) — 2026-12-06 원준 «다른 컴퓨터 접근 … 코드 보고 확인 가능한 방식으로».
+  //  다른 컴퓨터 승인(pair.ts) — 2026-12-06 원준 «다른 컴퓨터 접근 … 코드 보고 확인 가능한 방식으로».
   //   서버는 나르기만 한다: 두 컴퓨터의 CPace 값(y_a · y_b · mac_b)과 잠긴 꾸러미(bundle). 번호 · 값은 오지 않는다. 10분 뒤 끝 · 하루 뒤 지운다.
   await pool.query(`
     CREATE TABLE IF NOT EXISTS vault_pair(

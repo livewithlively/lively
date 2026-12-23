@@ -1,7 +1,7 @@
 // 암호 관리(#5918) — **개인 로그인은 이 컴퓨터에만**(원준 2026-12-06 «우리 서버에 개인 비번 안오는 방식 · 너도 못봐야함»).
-//  데스크톱(desktop/main/vault-local.mjs)과 서버(src/vault/local.ts · plan.ts · totp.ts)가 같은 규칙인가 + 값이 서버 · AI · 웹 화면으로 갈 길이 없는가.
+//  데스크톱(desktop/main/vault-local.mjs)과 서버(apps/builtin/passwords/server/local.ts · plan.ts · totp.ts)가 같은 규칙인가 + 값이 서버 · AI · 웹 화면으로 갈 길이 없는가.
 //  실행: npm run build && node scripts/vault-local.test.mjs   (dist 가 없으면 건너뛴다)
-//  사양: 엣지 표 E1–E11 (DB 가 필요한 E5 · E8 의 SQL 은 src/vault/vault-local.pg-test.mjs)
+//  사양: 엣지 표 E1–E11 (DB 가 필요한 E5 · E8 의 SQL 은 apps/builtin/passwords/server/vault-local.pg-test.mjs)
 //   E1 사이트 규칙이 두 쪽에서 같다      E2 저장 입력(빈 값 · 비밀번호 공백 · 2단계 키)   E3 탭 주소 → 저장할 사이트
 //   E4 메타 서명 — 맞음만 받는다(다른 기기 · 끊긴 기기 · 다른 사람 · 본문 바꿈 · ±5분 경계)
 //   E6 넣기(컴퓨터 보관) — 칸 없음 · never 어느 쪽이든 · ask/always 섞이면 묻기 · 2단계 번호는 이 컴퓨터가 만든다
@@ -16,12 +16,15 @@ import { fileURLToPath } from "node:url";
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 let pass = 0;
 const ok = (n) => { pass++; console.log(`ok  ${n}`); };
-if (!existsSync(join(root, "dist/vault/local.js"))) { console.log("vault-local: dist 없음 — 건너뜀(빌드 뒤 돈다)"); process.exit(0); }
-const SL = await import(join(root, "dist/vault/local.js"));
-const SP = await import(join(root, "dist/vault/plan.js"));
-const ST = await import(join(root, "dist/vault/totp.js"));
-const L = await import(join(root, "desktop/main/vault-local.mjs"));
-const DV = await import(join(root, "desktop/main/vault-device.mjs"));
+const APP = "dist/builtin-apps/passwords/server";
+const load = (p) => import(new URL(`../${p}`, import.meta.url).href);
+if (!existsSync(join(root, APP, "local.js"))) { console.log("vault-local: dist 없음 — 건너뜀(빌드 뒤 돈다)"); process.exit(0); }
+await (await load("dist/apps/builtin-servers.js")).loadBuiltinServers();   // 앱 파일은 게이트웨이가 준 손잡이로 돈다
+const SL = await load(`${APP}/local.js`);
+const SP = await load(`${APP}/plan.js`);
+const ST = await load(`${APP}/totp.js`);
+const L = await load("desktop/main/vault-local.mjs");
+const DV = await load("desktop/main/vault-device.mjs");
 const read = (p) => readFileSync(join(root, p), "utf8");
 
 const memIo = (opts = {}) => {
@@ -252,34 +255,34 @@ const rejected = (why, msg) => assert.ok(typeof why === "string" && why.length >
 // ── E10 handoff 뒤 저장 안내 ──
 {
   if (!existsSync(join(root, "dist/capabilities/browser.js"))) throw new Error("dist/capabilities/browser.js 없음 — 빌드하세요");
-  const B = await import(join(root, "dist/capabilities/browser.js"));
+  const B = await load("dist/capabilities/browser.js");
   const user = { userId: "alice" };
-  const deps = (enabled, hosts) => ({ enabled: async () => enabled, hostsOf: async () => hosts });
   const done = { done: true, url: "https://github.com/login" };
-  assert.match(await B.saveHintAfterHandoff(done, user, deps(true, [])), /vault_save_ask/);
-  assert.match(await B.saveHintAfterHandoff(done, user, deps(true, [["gitlab.com"]])), /github\.com/);
-  assert.equal(await B.saveHintAfterHandoff(done, user, deps(true, [["github.com"]])), null);
-  assert.equal(await B.saveHintAfterHandoff({ done: true, url: "https://accounts.google.com/" }, user, deps(true, [[".google.com"]])), null);
-  assert.equal(await B.saveHintAfterHandoff(done, user, deps(false, [])), null);
-  assert.equal(await B.saveHintAfterHandoff({ ...done, done: false }, user, deps(true, [])), null);
-  assert.equal(await B.saveHintAfterHandoff({ done: true, url: "http://github.com/" }, user, deps(true, [])), null);
-  assert.equal(await B.saveHintAfterHandoff({ done: true, url: "https://github.com:8443/" }, user, deps(true, [])), null);
-  assert.equal(await B.saveHintAfterHandoff(done, user, { enabled: async () => true, hostsOf: async () => { throw new Error("db down"); } }), null);
+  const asked = [];
+  const saved = (answer) => async (q) => { asked.push(q); return answer; };
+  assert.match(await B.saveHintAfterHandoff(done, user, saved(false)), /vault_save_ask[\s\S]*github\.com|github\.com[\s\S]*vault_save_ask/);
+  assert.deepEqual(asked, [{ member: "alice", url: done.url }], "그 사람의 그 주소로 묻는다");
+  assert.equal(await B.saveHintAfterHandoff(done, user, saved(true)), null, "이미 있다");
+  assert.equal(await B.saveHintAfterHandoff(done, user, saved(null)), null, "암호 관리를 쓰지 않는 워크스페이스");
+  assert.equal(await B.saveHintAfterHandoff({ ...done, done: false }, user, saved(false)), null);
+  assert.equal(await B.saveHintAfterHandoff({ done: true, url: "http://github.com/" }, user, saved(false)), null);
+  assert.equal(await B.saveHintAfterHandoff({ done: true, url: "https://github.com:8443/" }, user, saved(false)), null);
+  assert.equal(await B.saveHintAfterHandoff(done, user, async () => { throw new Error("db down"); }), null);
   const src = read("src/capabilities/browser.ts");
   assert.match(src, /const out = await run\(user, ctx, "handoff", [\s\S]{0,200}saveHintAfterHandoff\(out, user\)/);
-  ok("E10 handoff 뒤 — 사람이 끝냈고(done) 그 https 사이트의 로그인이 없을 때만 저장 안내 · 있음 · 하위 주소 규칙 · 꺼짐 · 미완 · http · 다른 포트 · 읽기 실패는 안내 없음");
+  ok("E10 handoff 뒤 — 사람이 끝냈고(done) 그 https 사이트의 로그인이 없을 때만 저장 안내 · 있음 · 꺼짐 · 미완 · http · 다른 포트 · 읽기 실패는 안내 없음");
 }
 
 // ── E11 새로 도입한 칸이 빌 때 ──
 {
-  const cap = read("src/capabilities/vault.ts");
-  const store = read("src/vault/store.ts");
+  const cap = read("apps/builtin/passwords/server/tools.ts");
+  const store = read("apps/builtin/passwords/server/store.ts");
   //  값을 가진 컴퓨터(holders — 처음 저장한 컴퓨터 + 다른 컴퓨터 승인으로 받은 컴퓨터) 중 연결된 것이 없으면 거절.
   assert.match(cap, /if \(item\.store === "device"\) \{[\s\S]{0,600}const holders = item\.holders\.filter\(\(k\) => devices\.some\(\(d\) => d\.key_id === k\)\);\s*const holder = holders\.length \? devices\.find\(\(d\) => d\.key_id === holders\[0\]\) : undefined;\s*if \(!holder\) \{\s*await refuse\(409, "device_gone"/);
   const devBranch = cap.slice(cap.indexOf('if (item.store === "device") {'), cap.indexOf("} else {", cap.indexOf('if (item.store === "device") {')));
   assert.ok(!/itemValue|sealFill/.test(devBranch), "컴퓨터 보관 칸은 서버 값 길을 타지 않는다");
   assert.match(store, /export async function itemValue[\s\S]{0,600}store <> 'device' AND deleted_at IS NULL/);
-  const SS = await import(join(root, "dist/vault/store.js"));
+  const SS = await load(`${APP}/store.js`);
   const row = { id: "vi_x", owner: "member:alice", title: "t", hosts: ["a.com"], ai_policy: "ask", store: "device", device_key: null };
   assert.deepEqual(SS.itemOf({ ...row, device_fields: [], has_password: true, has_username: true }).fields, [], "device 행은 _enc 칸(has_*)으로 칸 종류를 읽지 않는다");
   assert.deepEqual(SS.itemOf({ ...row, device_fields: null }).fields, []);

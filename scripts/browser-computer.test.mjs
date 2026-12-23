@@ -82,7 +82,7 @@ if (typeof P.toUpload === "function") {
 }
 
 if (typeof P.friendlyVaultError === "function") {
-  const serverGate = read("src/vault/gate.ts");
+  const serverGate = read("apps/builtin/passwords/server/gate.ts");
   const human = /export const HUMAN_ONLY =\s*"([^"]+)"/.exec(serverGate)?.[1] ?? "";
   const reg = /export const REGISTER_NEEDS_SESSION =\s*"([^"]+)"/.exec(serverGate)?.[1] ?? "";
   ok(!!human && !!reg, "T1 전제 — 서버 문구 둘을 서버 소스에서 읽었다", { human, reg });
