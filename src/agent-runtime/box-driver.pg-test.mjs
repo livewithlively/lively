@@ -77,6 +77,8 @@ class Computer {
           await saveManifest(t,{v:1,digest:this.digest(),files,dirs:[],repos:[],skipped:[]});
           return {state:"done",result:{ok:true,digest:this.digest()}};
         }
+        // 컨테이너로 띄우는 컴퓨터는 앞 시도의 컨테이너가 있는 동안 새 시도의 것을 열지 않는다(lvly-cloud sessiontenure assertAlone).
+        if (this.opened && s && s.attempt!==a.attempt) return {state:"failed",code:"앞 세션이 아직 끝나지 않아 띄우지 않는다"};
         if (this.opened) { if (!this.opened.has(a.attempt)) this.opened.set(a.attempt,this.seats.get(a.attempt)??"rs."+randomUUID()); this.seats.delete(a.attempt); }
         const gone=(await manifestFor(t,this.mark)).open.here.filter(p=>!this.disk.has(p)); if (gone.length) await filesMerged(t,{root:this.mark,gone});
         const {manifest,base,open}=await manifestFor(t,this.mark), conflicts=[], kept=new Set();
@@ -420,6 +422,17 @@ const cases={
     const id=(await lastTransfer(v.id)).id; await sql("UPDATE org_execution_transfer SET note=COALESCE(note,'{}'::jsonb)||'{\"stuckAt\":1}' WHERE move_id=$1",[id]); // 다시 해 보기와 정비가 겹치면 한쪽이 물러난다. 정비는 되풀이해 돈다.
     await v.until(async()=>{ await recoverTransfers(); return await v.stage()==="running"; },"원래 사양");
     const m=await lastTransfer(v.id); assert.deepEqual([m.stage,m.to.place.kind,m.redirected,m.request.memMb],["running","central",id,undefined]); assert.deepEqual(v.where(),["central"]);
+  },
+  "세션을 컨테이너로 띄우는 컴퓨터에서도 사양만 바꿔 같은 자리에서 다시 연다. 작업 폴더는 풀지 않고 중앙에 담아만 둔다":async()=>{
+    const guest=async()=>{ const w=await world({at:"mac"}), acts=[]; Object.assign(w.mac,{isolated:true,opened:new Map()}); w.mac.fail.files=a=>{ acts.push(a.action); }; w.mac.disk.set("notes.md","맥에서 고친 판"); return {w,acts}; };
+    const {w,acts}=await guest(), before=await w.driver.resolve(w.id); w.phases.idle=false;
+    assert.equal((await requestRespec(w.id,undefined,w.owner,{memMb:600,reason:"memory-in-use"})).status,"reserved");
+    w.phases.idle=true; await transferAtBoundary({session:w.id}); assert.equal(await w.stage(),"running",JSON.stringify((await lastTransfer(w.id)).note)); assert.deepEqual(w.where(),["mac"]);
+    assert.notEqual((await w.driver.resolve(w.id)).attempt,before.attempt); assert.equal(await attemptCanWrite(before),false); assert.deepEqual([w.mac.disk.get("notes.md"),[...new Set(acts)]],["맥에서 고친 판",["push"]]);
+    // 그 컴퓨터에서 끝내 열리지 않으면 담아 둔 폴더로 중앙에서 잇는다.
+    const {w:v}=await guest(); v.mac.fail.start=()=>({state:"refused",code:"create"}); await requestRespec(v.id,undefined,v.owner,{memMb:600,reason:"memory-in-use"});
+    await v.until(async()=>{ const m=await lastTransfer(v.id); if (m.stage==="running") return true; await sql("UPDATE org_execution_transfer SET note=COALESCE(note,'{}'::jsonb)||'{\"stuckAt\":1}' WHERE move_id=$1",[m.id]); await recoverTransfers(); },"중앙에서 재개");
+    assert.deepEqual([v.where(),v.central.disk.get("notes.md")],[["central"],"맥에서 고친 판"]);
   },
   "쓰지 않아 꺼 둔 컴퓨터를 고르면 켜서 옮기고, 켜지지 않으면 옮기지 않는다":async()=>{
     const w=await world(); Object.assign(w.mac,{online:false,asleep:true}); assert.equal((await w.go(w.mac)).status,"reserved"); await w.until(async()=>await w.stage()==="running","맥에서 재개"); assert.deepEqual([w.where(),w.mac.woken],[["mac"],1]);
