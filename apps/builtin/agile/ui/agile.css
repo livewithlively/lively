@@ -1,4 +1,4 @@
-/* ══ 41-agile.css — 「애자일」 앱(#5975 · web/v2/agile.ts · web/v2/agile-sr.ts) ══
+/* ══ agile.css — 「애자일」 앱(#5975 · app.ts · scrum-retro.ts) ══
    화면은 원준이 만든 «스크럼 · 회고» 앱의 것이다(#5918, 2026-12-09) — 그 앱의 CSS 를 옮겨 오며 세 가지만 바꿨다.
     ① 이름: 모든 클래스 · id 에 aj- 를 붙이고 .aj-page 아래로 가뒀다(옮겨 온 .card · .chip · .seg · .menu 가 셸의 같은 이름을 덮지 않게).
        몸(body)에 붙는 메뉴(.aj-menu*)만 가두지 않는다.
@@ -1036,3 +1036,24 @@
 
 .aj-page .aj-slack-result-link{display:inline-block;margin:16px 0}
 .aj-page .aj-slack-dialog > .aj-chip{margin-top:16px}
+
+/* 폰(#6213) — 셸 머리줄과 이어지는 탭 줄. 선택 표시가 미끄러지는 것은 셸(web/lib/selection-motion.ts)이 한다. */
+@media (max-width: 640px) {
+  /* 애자일 buildPage의 top/tabs는 실행 때 aj-top/aj-tabs로 붙는다.
+     UIKit 탐색 바로 아래인 이 탭 줄도 같은 민트를 써 두 영역을 연결한다. */
+  .aj-page > .aj-top {
+    min-height: 48px; padding: 0 16px; gap: 8px; margin-bottom: 0;
+    background: var(--v2-phone-header-bg); color: var(--v2-phone-header-ink);
+    border-bottom: 1px solid var(--v2-phone-header-line);
+  }
+  .aj-page > .aj-top > .aj-tabs { height: 48px; min-height: 48px; margin: 0 0 0 -10px; gap: 8px; }
+  .aj-page > .aj-top > .aj-tabs > button {
+    min-width: 44px; min-height: 44px; height: 48px; padding: 0 10px;
+    font-size: 17px; line-height: 22px; color: color-mix(in srgb, var(--v2-phone-header-ink) 72%, transparent);
+  }
+  .aj-page > .aj-top > .aj-tabs > button:is(:hover,[aria-selected="true"]) { color: var(--v2-phone-header-ink); }
+  .aj-page > .aj-top > .aj-tabs > button[aria-selected="true"]::after { background: var(--v2-phone-header-ink); }
+  .aj-page > .aj-top > .aj-savestate { color: var(--v2-phone-header-ink); }
+  .aj-tabs.lv-selection-motion > .lv-selection-indicator { top: auto !important; bottom: 0; height: 3px !important; border: 0; border-radius: 999px; background: var(--v2-phone-header-ink); box-shadow: none; }
+  .aj-tabs.lv-selection-motion > button[aria-selected="true"]::after { display: none; }
+}

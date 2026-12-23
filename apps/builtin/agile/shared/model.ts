@@ -1,4 +1,4 @@
-// lib/agile-model.ts — 「애자일」 앱(#5975)의 셈과 말. 화면(web/v2/agile.ts) 없이 잰다(scripts/agile-app.test.mjs).
+// 「애자일」 앱(#5975)의 셈과 말. 화면 없이 잰다(scripts/agile-app.test.mjs).
 //  계획 항목을 보기 방식(보드 · 표 · 사람별 · 목적별)에 맞게 묶는 것, 날짜 셈(주 · 영업일), 스크럼 줄과 글 사이의 변환이 여기 있다.
 //  재료의 꼴은 서버(v6/record/tools-plan)가 정한다 — 여기서는 화면이 읽는 칸만 적는다.
 
@@ -128,7 +128,7 @@ export function backlogStackers(items: readonly PlanItem[], me: string | null | 
 }
 /** 칸 하나가 이보다 좁아지면 사람마다 한 줄로 바꾼다(px). */
 export const BACKLOG_COL_MIN = 260;
-/** 화면(애자일 칸)이 이 폭 이하면 칸을 위아래로 쌓는다(px) — 41-agile.css 의 @container aj (max-width: 640px) 와 같은 값. */
+/** 화면(애자일 칸)이 이 폭 이하면 칸을 위아래로 쌓는다(px) — ui/agile.css 의 @container aj (max-width: 640px) 와 같은 값. */
 export const BACKLOG_STACK_MAX = 640;
 /** 사람마다 한 줄(가로로 넘기는 줄)로 그릴지 — 칸 수로 나눈 폭이 BACKLOG_COL_MIN 보다 좁을 때. 좁은 화면(쌓이는 폭)에서는 칸을 그대로 위아래로 쌓는다.
  *  width = 칸들이 나눠 쓸 폭, containerWidth = 애자일 칸의 폭(기본 width). 폭을 아직 못 쟀으면(0) 칸으로 둔다.

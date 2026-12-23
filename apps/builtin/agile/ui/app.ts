@@ -1,4 +1,4 @@
-// v2/agile.ts — 「애자일」 앱(#5975). 목표 → 계획 → 실행 가운데 «계획» 층을 사람이 보고 적는 자리다.
+// 「애자일」 앱의 계획 · 백로그와 들머리(#5975). 목표 → 계획 → 실행 가운데 «계획» 층을 사람이 보고 적는 자리다.
 //  프로젝트 · 태스크는 세션이 저절로 만드는 실행 기록이라 «이번 주에 무엇을 끝내기로 했나» 가 거기서는 보이지 않는다.
 //  그 약속(계획 항목)과 날마다의 스크럼 · 주기 끝의 회고를 코어 기록(v6/record/tools-plan)에 두고, 이 화면이 읽고 쓴다.
 //  에이전트도 같은 도구로 같은 표에 적는다 — 화면에는 사람과 나란히 선다.
@@ -9,24 +9,19 @@
 //   · `#/agile/retro`      회고 — 주기 하나의 Keep · Problem · Try. `?c=<주기>`
 //   · `#/agile/backlog`    백로그(#6639) — 아직 주기에 넣지 않은 일. 쌓은 사람별 칸 · 거르기 · 골라서 주기에 넣기. `?i=<항목>`(가운데 모달)
 //  화면은 원준이 만든 «스크럼 · 회고» 앱의 것이다(#5918, 2026-12-09 «UI 를 싹 내가 만든 스크럼/회고 앱으로 갈아줘. 계획 칸도 같은 디자인 시스템으로»).
-//   틀(크게 선 페이지 탭) · 스크럼 · 회고는 agile-sr.ts 가, 계획은 여기서 같은 부품(판 · 칩 · 단추 묶음 · 주 옮기기 · 지표 판)으로 그린다.
+//   틀(크게 선 페이지 탭) · 스크럼 · 회고는 scrum-retro.ts 가, 계획은 여기서 같은 부품(판 · 칩 · 단추 묶음 · 주 옮기기 · 지표 판)으로 그린다.
 //  보기 방식은 프로젝트 화면의 뷰(보드 · 표 · 묶어 보기)를 계획 층으로 옮긴 것이다 — 실행 쪽에 붙어 있던 뷰가 정작 필요한 곳은 계획이다(대표 2026-12-07).
-//  디자인은 41-agile.css(aj-*, 3판 토큰만). 셈과 말(묶기 · 날짜 · 줄 다듬기 · 같은 일 알아보기)은 lib/agile-model.ts 에 두어 화면 없이 잰다(scripts/agile-app.test.mjs).
-import { api, el, featureOn, personFace, replaceKids, state, toast } from '../core.js';
-import { peopleFaces } from '../lib/avatar.js';
-import { icon } from './icons.js';
-import { spawnSession } from './quick-session.js';
-import { pickRunNode } from './node-pick.js';
-import { runPrefs } from './run-prefs.js';
-import { runAi } from './ai-connected.js';   // #6015 후속 — 고른 적 없으면 연결한 AI
-import { clearStaleNotice, refreshAgile, showAgile, staleNotice } from './agile-sr.js';
+//  디자인은 agile.css(aj-*, 3판 토큰만). 셈과 말(묶기 · 날짜 · 줄 다듬기 · 같은 일 알아보기)은 shared/model.ts 에 두어 화면 없이 잰다(scripts/agile-app.test.mjs).
+import { api, featureOn, peopleFaces, personFace, pickRunNode, runAi, runPrefs, spawnSession, state } from '@lively/shell';   // runAi — #6015 후속, 고른 적 없으면 연결한 AI
+import { el, icon, replaceKids, toast } from '@lively/ui';
+import { clearStaleNotice, refreshAgile, showAgile, staleNotice, type Tab } from './scrum-retro.js';
 import {
   CYCLE_STATUS_LABEL, DRAFT_LABEL, ITEM_STATUS_LABEL, PRIORITY_LABEL, TRACK_LABEL, VIEWS,
   addDays, askDest, askSpec, backlogAge, backlogCounts, backlogFilter, backlogMove, backlogStackers, backlogSumKey, backlogUseLanes, blankDraft, boardGroups, closeVerdict, cycleProgress, draftBody, draftChanges, draftProblem, goalGroups,
   itemDraftOf, itemHasMore, itemStale, mmdd, mondayOf, newItemBody, nextCycleOf, openCycles, ownerToken, peopleGroups, periodLabel,
   pickTargetCycle, planOrder, priorityPill, progressText, putInBody, rebaseDraft, removeItemBody, reopenPlan, restoreItemBody, sessionPromptFor, shortDay, stackedDay, stackerOf, statusChoices, statusTone, stepItems,
   type AskButton, type AskSpec, type CarriedCopy, type Cycle, type DraftKey, type ItemDraft, type Owner, type PersonLite, type PlanItem, type Stacker, type StackerCol,
-} from '../lib/agile-model.js';
+} from '../shared/model.js';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type J = any;   // 읽기 응답 — 꼴은 서버(v6/record/tools-plan)가 정한다
@@ -36,8 +31,11 @@ const post = (path: string, body: Record<string, unknown>): Promise<J> => api(pa
 const VIEW_KEY = 'lively_agile_view';
 
 // ── 주소 ────────────────────────────────────────────────────────────────────────────────────────
-type Tab = 'backlog' | 'plan' | 'scrum' | 'retro';
 let cur: { center: HTMLElement; segs: string[]; params: URLSearchParams; host: HTMLElement | null; tab: Tab } | null = null;
+export function tabOf(segs: readonly string[]): Tab {
+  const t = segs[1];
+  return t === 'scrum' || t === 'retro' || t === 'backlog' ? t : 'plan';
+}
 /** 지금 주소에서 몇 칸만 바꾼 주소 — null 은 그 칸을 뺀다. tab 을 주면 그 탭으로 가며 물음표 뒤는 새로 쓴다. */
 function href(patch: Record<string, string | null>, tab?: string): string {
   const p = new URLSearchParams(tab === undefined ? cur?.params : undefined);
@@ -50,7 +48,7 @@ const go = (hash: string): void => { location.hash = hash; };
 /** 지금 보는 탭(계획 또는 백로그)을 다시 그린다(쓰기 뒤) — 틀과 다른 페이지는 그대로 두고 그 칸만. */
 const redraw = (): void => { if (cur?.host) void (cur.tab === 'backlog' ? renderBacklog(cur.host, cur.params) : renderPlan(cur.host, cur.params)); };
 
-// ── 작은 부품(41-agile.css 의 aj-* — 스크럼 · 회고와 같은 부품) ───────────────────────────────────────
+// ── 작은 부품(agile.css 의 aj-* — 스크럼 · 회고와 같은 부품) ───────────────────────────────────────
 /** 맡은 쪽의 얼굴 — 에이전트도 워크스페이스 구성원이라 같은 얼굴 명부에서 그린다. */
 function face(o: Owner | null | undefined): HTMLElement {
   if (!o) return el('span', { class: 'aj-av aj-noone', title: '맡은 쪽이 없어요', 'aria-hidden': 'true' }, icon('person'));
@@ -363,7 +361,7 @@ function cycleModal(cycles: Cycle[], today: string): HTMLElement {
 //  실제 쓰임(주기 5 · 6)에 맞춘 차례: 제목 → 맡은 사람 · 우선순위 · 상태 → 기한 · 주기 · 구분 → 자세한 내용. 거의 안 쓰는 칸(목적 · 지표 · 실행 · 스크럼 줄)은 [더 보기] 에 접는다.
 //  담아 둔 것은 화면을 다시 그려도(쓰기 뒤 · 주소 바뀜) 남는다 — 고친 채 다른 곳으로 가면(뒤로 가기 · 다른 항목 · 다른 화면) 모달이 그대로 서서 그 위에 작은 확인 창으로 묻는다. window.confirm 은 쓰지 않는다.
 //  원준 2026-12-21(화면을 보고) «제목은 어디서 설정하는 거임 … 저장하지 않은 고침이 있어요는 그냥 모달 하나 띄워 … 보통 저장 취소 삭제 이 정도로 적지 않냐» — 제목은 이름표 달린 칸으로, 묻는 것은 확인 창(askDialog)으로, 단추는 [삭제] [취소] [저장] 으로.
-//  무엇을 보낼지 · 물을지 · 앞뒤 항목이 무엇인지는 lib/agile-model.ts 가 값으로 센다(draftBody · closeVerdict · stepItems · removeItemBody …).
+//  무엇을 보낼지 · 물을지 · 앞뒤 항목이 무엇인지는 shared/model.ts 가 값으로 센다(draftBody · closeVerdict · stepItems · removeItemBody …).
 /** 모달이 그릴 때 읽는 둘레 — 그 탭이 다시 그릴 때마다 새로 준다. cycle = 새 항목이 들어갈 주기(열린 주기를 볼 때), target = 백로그 항목을 넣을 주기, order = 지금 화면에 보이는 차례. */
 interface EdCtx { cycles: Cycle[]; goals: J[]; people: PersonLite[]; cycle: Cycle | null; target: Cycle | null; today: string; order: () => number[] }
 /** 열린 항목 모달 하나 — key 'i:<번호>'(있는 항목) 또는 'new'(만들기). orig = 서버의 값, now = 고친 값. ask = 확인 창으로 묻는 중(away = 주소는 이미 떠났다). noTitle = 제목을 비운 채 저장하려 했다(칸 아래에 알린다). */
@@ -1334,34 +1332,35 @@ function startPlanPoll(): void {
 
 // ── 다시 켠 창도 새로 읽는다(#6578) ────────────────────────────────────────────────────────────────────
 //  셸은 이미 그린 창(탭)을 다시 켤 때 화면을 다시 그리지 않는다(main.ts onActivate). 애자일 창이 둘이면(#/agile 과 #/agile/scrum 은
-//  다른 창이다 — tabs.ts routeKey) 이 모듈과 agile-sr 이 붙잡은 것은 마지막에 그린 창이라, 먼저 연 창으로 돌아오면 그 창은 숨은 것으로 보여
+//  다른 창이다 — tabs.ts routeKey) 이 모듈과 scrum-retro 가 붙잡은 것은 마지막에 그린 창이라, 먼저 연 창으로 돌아오면 그 창은 숨은 것으로 보여
 //  20초 다시 읽기가 돌지 않았고 화면은 옛 글 그대로였다. 창이 숨었다가 보이는 순간을 지켜보다가 —
 //  다른 창이면 그 창에 다시 붙어(그 창의 주소로) 그리고, 같은 창이면 곧바로 한 번 다시 읽는다.
-//  셸은 창을 그 칸의 hidden 으로 숨기고 보인다(tabs.ts activate) — 그 속성을 지켜본다(크기 지켜보기는 그리는 틱에만 돌아 늦다).
-const paneArgs = new WeakMap<HTMLElement, { segs: string[]; params: URLSearchParams }>();
-const paneShown = new WeakMap<HTMLElement, boolean>();
-let paneWatch: MutationObserver | null = null;
+//  셸은 창을 그 칸(앱 자리의 부모)의 hidden 으로 숨기고 보인다(tabs.ts activate) — 그 속성을 지켜본다(크기 지켜보기는 그리는 틱에만 돌아 늦다).
+interface Pane { segs: string[]; params: URLSearchParams; shown: boolean; watch: MutationObserver }
+const panes = new WeakMap<HTMLElement, Pane>();
 const paneVisible = (c: HTMLElement): boolean => c.isConnected && !c.closest('[hidden]');
 function watchPane(center: HTMLElement, segs: string[], params: URLSearchParams): void {
-  paneArgs.set(center, { segs, params });
-  if (typeof MutationObserver !== 'function' || paneShown.has(center)) return;
-  paneWatch ??= new MutationObserver((ms) => { for (const m of ms) onPaneShown(m.target as HTMLElement); });
-  paneShown.set(center, paneVisible(center));
-  paneWatch.observe(center, { attributes: true, attributeFilter: ['hidden'] });
+  const p = panes.get(center);
+  if (p) { p.segs = segs; p.params = params; return; }
+  const watch = new MutationObserver(() => onPaneShown(center));
+  panes.set(center, { segs, params, shown: paneVisible(center), watch });
+  watch.observe(center.parentElement!, { attributes: true, attributeFilter: ['hidden'] });
 }
+/** 셸이 그 칸을 다른 화면에 내주거나 창을 닫았다. 담아 둔 글과 고친 것은 남는다. */
+export function leaveAgile(center: HTMLElement): void { panes.get(center)?.watch.disconnect(); panes.delete(center); }
 function onPaneShown(c: HTMLElement): void {
-  const vis = paneVisible(c), was = paneShown.get(c);
-  paneShown.set(c, vis);
-  if (!vis || was) return;
-  const a = paneArgs.get(c);
-  if (!a || !c.querySelector(':scope > .aj-page')) { paneArgs.delete(c); return; }   // 그 창은 이제 다른 화면이다(다시 애자일을 그리면 watchPane 이 다시 적는다)
-  if (cur?.center !== c) { void renderAgileApp(c, a.segs, a.params); return; }
+  const p = panes.get(c);
+  if (!p) return;
+  const was = p.shown;
+  p.shown = paneVisible(c);
+  if (!p.shown || was) return;
+  if (cur?.center !== c) { void renderAgileApp(c, p.segs, p.params); return; }
   if (cur.tab === 'scrum' || cur.tab === 'retro') refreshAgile();
   else if (cur.host) void (cur.tab === 'backlog' ? renderBacklog(cur.host, cur.params, true) : renderPlan(cur.host, cur.params, true));
 }
 
 // ── 들머리 ──────────────────────────────────────────────────────────────────────────────────────
-/** `#/agile…` 를 그린다. segs = 해시를 `/` 로 가른 것(segs[0] = 'agile'). 틀(페이지 탭)과 스크럼 · 회고는 agile-sr.ts 가 맡고, 계획 · 백로그는 여기서 그린다. */
+/** `#/agile…` 를 그린다. segs = 해시를 `/` 로 가른 것(segs[0] = 'agile'). 틀(페이지 탭)과 스크럼 · 회고는 scrum-retro.ts 가 맡고, 계획 · 백로그는 여기서 그린다. */
 export async function renderAgileApp(center: HTMLElement, segs: string[], params: URLSearchParams): Promise<void> {
   //  이 앱은 쓰기로 한 워크스페이스에만 있다(기본은 꺼짐 · 서버 v6/record/enabled.agileEnabled) — 쓰지 않는 곳에서는 기록을 부르지 않는다.
   if (!featureOn('agile')) {
@@ -1370,8 +1369,7 @@ export async function renderAgileApp(center: HTMLElement, segs: string[], params
       el('h2', {}, '이 워크스페이스에는 애자일 앱이 켜져 있지 않아요'), el('p', {}, '애자일 앱은 관리자가 켠 워크스페이스에서만 쓸 수 있어요.'), el('a', { class: 'aj-chip', href: '#/' }, '홈으로'))))));
     return;
   }
-  const seg1 = segs[1] ? decodeURIComponent(segs[1]) : '';
-  const tab: Tab = seg1 === 'scrum' ? 'scrum' : seg1 === 'retro' ? 'retro' : seg1 === 'backlog' ? 'backlog' : 'plan';
+  const tab = tabOf(segs);
   cur = { center, segs, params, host: null, tab };
   watchPane(center, segs, params);
   if (tab !== 'backlog') { blWatch?.disconnect(); blWatch = null; }   // 백로그를 떠나면 폭 지켜보기를 놓는다
