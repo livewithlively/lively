@@ -20,9 +20,9 @@
 //   · 사본 = /apps/:id/pull → id · 이름을 바꿔 /apps/save {origin_app_id} — 원본 · 만든 사람은 서버 기록(#4667). 판 = fetchAppVersions · revertApp.
 import {
   api, apiUrl, attachAppToSession, BUILDER_PROJECT_NAME, builderRoute, builderSessionLabel, effortChoices, effortKo, fetchAppVersions, findHarness,
-  flagChoices, getAppInstance, isCreatingQuickSession, josa, markReviewOpen, mergeSessions, nodeOptions, nodeWhere, onAppEvent, openAppById, pickRunNode, prefOption,
-  plainNote, prettyModel, readReviewOpen, refreshNodes, registerAppIcon, reloadAppFrames, renderSession, resolveNodeChoice, restorePath, revertApp, runCatalog,
-  type RunNode, runNodes, type RunPick, type SessionChatHandle, sessionDefaults, spawnSession, STUDIO_KEY, systemNote, takeCreated, TOKEN_KEY, verJ, verName,
+  flagChoices, getAppInstance, isCreatingQuickSession, josa, markReviewOpen, mergeSessions, type NodeChoice, nodeOptions, nodeWhere, onAppEvent, openAppById, pickRunNode, prefOption,
+  plainNote, prettyModel, quietWant, readReviewOpen, refreshNodes, registerAppIcon, reloadAppFrames, renderSession, resolveNodeChoice, restorePath, revertApp, runCatalog,
+  type RunNode, runNodes, type RunPick, type RunWant, type SessionChatHandle, sessionDefaults, spawnSession, STUDIO_KEY, systemNote, takeCreated, TOKEN_KEY, verJ, verName,
   versionNote,
 } from '@lively/shell';
 import {
@@ -139,6 +139,14 @@ async function studioAi(nodes: RunNode[], nodeId: string): Promise<StudioAi> {
   const name = harness === 'claude' ? 'Claude' : (h?.label || harness);
   const model = flags['--model'] ? name + ' ' + prettyModel(flags['--model']).replace(/^Gpt\b/, 'GPT') : name + '(모델은 AI 설정 그대로)';
   return { harness, flags, chip: model + (flags['--effort'] ? ', 생각 깊이 ' + effortKo(flags['--effort']) : '') };   // «·» 로 잇지 않는다(점검 7-2)
+}
+
+/** 고른 값으로 열 자리와 AI. 이 화면은 로그인을 묻지 않으므로, 격리 실행에 그 AI 의 로그인이 없으면 로그인을 보고 다시 고른다(quietWant). */
+async function studioPlace(nodes: RunNode[], pref: string): Promise<{ ch: NodeChoice; ai: StudioAi; want?: RunWant }> {
+  const ch = resolveNodeChoice(nodes, pref), ai = await studioAi(nodes, ch.id), want = quietWant(nodes, ch.id, ai.harness);
+  if (!want) return { ch, ai };
+  const other = resolveNodeChoice(nodes, pref, want);
+  return { ch: other, ai: await studioAi(nodes, other.id), want };
 }
 
 // ── 기록(이 브라우저) ─────────────────────────────────────────────────────────────────────
@@ -744,7 +752,7 @@ function start(prefill?: StudioRec | null): void {
   let aiTurn = 0;
   const paintAi = (): void => {
     const my = ++aiTurn;
-    void studioAi(nodes, resolveNodeChoice(nodes, nodeSel.value).id).then((ai) => { if (my === aiTurn && modelChip.isConnected) modelChip.textContent = ai.chip; })
+    void studioPlace(nodes, nodeSel.value).then((p) => { if (my !== aiTurn || !modelChip.isConnected) return; modelChip.textContent = p.ai.chip; nodeNote.textContent = nodeWhere(nodes, nodeSel.value, p.want); })
       .catch(() => { if (my === aiTurn) modelChip.textContent = 'AI 설정 그대로'; });   // 칩은 못 그려도 시작은 된다 — «확인하는 중» 에 멈춰 두지 않는다
   };
   nodeSel.onchange = () => { nodeNote.textContent = nodeWhere(nodes, nodeSel.value); paintAi(); };
@@ -752,9 +760,8 @@ function start(prefill?: StudioRec | null): void {
   paintNodes(); paintAi();
   const studioRun = async (): Promise<RunPick> => {
     const ns = await refreshNodes(0).catch(() => nodes);
-    const ch = resolveNodeChoice(ns, nodeSel.value);
-    if (ch.fellBack) toast(nodeWhere(ns, nodeSel.value));
-    const ai = await studioAi(ns, ch.id);
+    const { ch, ai, want } = await studioPlace(ns, nodeSel.value);
+    if (ch.fellBack) toast(nodeWhere(ns, nodeSel.value, want));
     const d = sessionDefaults();
     return { harness: ai.harness, flags: ai.flags, node: ch.id, mode: 'normal', autoApprove: d.autoApprove, writeVis: '' };
   };
