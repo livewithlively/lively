@@ -19,6 +19,7 @@ import { listCentralSessions } from "../node/registry.js";   // #2600 T2 d6 — 
 import type { LivelyUser } from "../context.js";
 import { listCurrentSessionIds, upsertSessionState } from "./session-state.js";
 import { listManagedSessions } from "./managed-sessions.js";
+import { getOptStrict } from "../terminal/tmux-exec.js";
 
 export interface RootBase { key: string; base: string }
 export interface BackfillResult { scanned: number; added: string[]; skipped: { hasState: number; managed: number; noRoot: number; failed: number } }
@@ -28,6 +29,7 @@ export interface BackfillResult { scanned: number; added: string[]; skipped: { h
 //  경계는 `base` 자신 또는 `base + '/'` 로만 인정 — `/srv/lively/shared-old` 가 `/srv/lively/shared` 로 잡히면
 //  복원 시 전혀 다른 폴더에서 세션이 열린다.
 export function splitByBases(dir: string, bases: RootBase[]): { rootKey: string; subpath: string } | null {
+  if (!dir) return null;
   const d = path.resolve(String(dir || ""));
   if (!d || d === "/") return null;
   for (const b of [...bases].sort((x, y) => y.base.length - x.base.length)) {
@@ -57,6 +59,7 @@ export async function backfillSessionStates(deps?: {
   listManaged?: () => Promise<Array<{ session_id: string | null }>>;
   resolveRoot?: typeof resolveRootPath;
   upsert?: typeof upsertSessionState;
+  readKind?: (id: string) => Promise<string>;
 }): Promise<BackfillResult> {
   //  #2600 T2 d6 — 출처 판정은 **여기**(불리는 함수 안)다. 이 함수는 요청 정비표와 CP 하우스키핑 틱 두 자리에서
   //   불리고, 호출부에 판정을 심으면 한 자리만 고쳐진다(#789 가 알림 스윕에서 그랬다 — 가드 S14).
@@ -66,6 +69,7 @@ export async function backfillSessionStates(deps?: {
   const listManaged = deps?.listManaged ?? listManagedSessions;
   const resolve = deps?.resolveRoot ?? resolveRootPath;
   const upsert = deps?.upsert ?? upsertSessionState;
+  const readKind = deps?.readKind ?? ((id: string) => getOptStrict(id, "@box_kind"));
 
   const [live, states, managed] = await Promise.all([listLive(), listStates(), listManaged()]);
   const have = new Set(states.map((s) => s.id));
@@ -87,6 +91,7 @@ export async function backfillSessionStates(deps?: {
     if (!split) { skipped.noRoot++; continue; }
     try {
       await upsert({
+        kind: (await readKind(s.id)) || null,
         id: s.id, owner: s.owner, label: s.label || null, harness: s.harness || "claude", dir: s.dir || null,
         root_key: split.rootKey, subpath: split.subpath, flags: s.flags || {}, auto_approve: !!s.autoApprove,
         invites: s.invites || [], project_id: s.projectId || null, project_src: s.projectId ? "v6" : null,

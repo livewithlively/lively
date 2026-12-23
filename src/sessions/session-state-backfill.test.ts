@@ -39,6 +39,7 @@ const BASES = [
   assert.equal(splitByBases("/etc", BASES), null);
   assert.equal(splitByBases("/", BASES), null);
   assert.equal(splitByBases("", BASES), null);
+  assert.equal(splitByBases("", [{ key: "cwd", base: process.cwd() }]), null, "빈 경로를 프로세스 cwd 로 풀지 않는다");
   ok("허용 루트 밖·빈 경로는 백필하지 않는다(null)");
 }
 {
@@ -67,7 +68,7 @@ function sess(over: Partial<SessionInfo> = {}): SessionInfo {
     agentState: "offline", projectId: 7, lastActive: 2_000, ...over,
   };
 }
-async function run(opts: { live: SessionInfo[]; states?: string[]; managed?: string[] }): Promise<{
+async function run(opts: { live: SessionInfo[]; states?: string[]; managed?: string[]; kind?: string | Error }): Promise<{
   res: Awaited<ReturnType<typeof backfillSessionStates>>; upserts: any[];
 }> {
   const upserts: any[] = [];
@@ -81,6 +82,7 @@ async function run(opts: { live: SessionInfo[]; states?: string[]; managed?: str
       return { base: b.base, abs: b.base };
     }) as never,
     upsert: (async (row: unknown) => { upserts.push(row); }) as never,
+    readKind: async () => { if (opts.kind instanceof Error) throw opts.kind; return opts.kind ?? ""; },
   });
   return { res, upserts };
 }
@@ -97,6 +99,13 @@ async function run(opts: { live: SessionInfo[]; states?: string[]; managed?: str
   assert.equal(r.created, 1_000); assert.equal(r.last_busy, 2_000);
   assert.equal(r.read_only, false); assert.equal(r.incognito, false); // tmux 에 없는 필드 = 기본값(문서화된 한계)
   ok("레코드 없는 세션에 tmux 메타를 그대로 미러링(복원 좌표 역산 포함)");
+}
+{
+  assert.equal((await run({ live: [sess()], kind: "task" })).upserts[0].kind, "task");
+  assert.equal((await run({ live: [sess()] })).upserts[0].kind, null);
+  const unread = await run({ live: [sess()], kind: new Error("tmux 순단") });
+  assert.equal(unread.upserts.length, 0); assert.equal(unread.res.skipped.failed, 1);
+  ok("세션에 박힌 종류를 적는다(위탁이 사람 세션으로 적히지 않게) — 표식이 없으면 비우고, 못 읽으면 행을 만들지 않는다");
 }
 {
   const { res, upserts } = await run({ live: [sess()], states: ["box-yoon-1"] });
@@ -138,6 +147,7 @@ async function run(opts: { live: SessionInfo[]; states?: string[]; managed?: str
       return { base: b.base, abs: b.base };
     }) as never,
     upsert: (async (row: any) => { if (row.id === "boom") throw new Error("db down"); upserts.push(row); }) as never,
+    readKind: async () => "",
   });
   assert.deepEqual(res.added, ["fine"]); assert.equal(res.skipped.failed, 1);
   ok("한 건이 실패해도 나머지는 계속 백필한다");
