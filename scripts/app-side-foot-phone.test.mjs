@@ -44,8 +44,8 @@ const same = (got, want, n) => { const a = JSON.stringify(got), b = JSON.stringi
   const main = readFileSync(path.join(WEB, "v2/main.ts"), "utf8");
   check(/if \(routeKey\(cur\.route\) === routeKey\(hash\)\) \{ cur\.route = hash; tabsApi\.routed\(cur\); applyTabChrome\(cur\); return; \}/.test(main),
     "W2 같은 화면 안의 해시 이동(앱빌더 목록 ↔ 이어 만들기 · 쿼리만)도 크롬을 다시 맞춘다");
-  check(/setRoute: \(h\) => \{ if \(tab\.route !== h && routeKey\(tab\.route\) === routeKey\(h\)\) \{ tab\.route = h; tabsApi\?\.routed\(tab\); if \(tabsApi\?\.current\(\) === tab\) applyTabChrome\(tab\); \} \}/.test(main),
-    "W3 앱빌더가 주소만 바꿔도(setRoute) 크롬을 다시 맞춘다 · 다른 화면으로 옮긴 탭의 주소는 되돌려 쓰지 않는다");
+  check(/setRoute: \(h\) => \{ if \(tab\.route !== h && routeKey\(tab\.route\) === routeKey\(h\)\) \{ tab\.route = h; tabsApi\?\.routed\(tab\); if \(tabsApi\?\.current\(\) === tab\) \{ applyTabChrome\(tab\); drawSide\(\); \} \} \}/.test(main),
+    "W3 앱빌더가 주소만 바꿔도(setRoute) 크롬과 사이드바를 다시 맞춘다 · 다른 화면으로 옮긴 탭의 주소는 되돌려 쓰지 않는다");
 }
 
 const chrome = findChrome();

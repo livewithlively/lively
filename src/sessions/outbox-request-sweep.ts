@@ -1,6 +1,7 @@
 // 매니지드에서 하우스키핑 정비를 **요청에 얹어** 돌린다 (#2246) — 그 스텝들이 안 도는 자리의 대체 경로.
 //
 //  이름이 outbox 로 시작하는 것은 처음 아웃박스 하나만 다뤘기 때문이고, 지금은 **정비 여럿**을 나른다.
+import { LEASE_MS } from "../agent-runtime/lease-terms.js";
 import type { RequestHandler } from "express";
 import { requestScopedTenancy } from "../boot/housekeeping.js";
 import { currentTenant } from "../org/tenant-context.js";
@@ -86,6 +87,10 @@ export const SWEEP_JOBS: readonly SweepJob[] = [
   // 아웃박스 — 좀비 회수 + 끝난 행 청소 + 대기 세션 재-kick. RLS 가 이 테넌트로 스코프한다.
   { key: "outbox", intervalMs: SWEEP_MIN_INTERVAL_MS,
     run: () => import("./session-outbox.js").then((m) => m.resumeOutbox()) },
+  // 세션의 컴퓨터 옮기기와 끊긴 컴퓨터 이어받기(#6704) — 재기동으로 놓친 이동을 잇고, 임대가 끝난 세션을 중앙이 맡는다.
+  //  이어받기는 임대를 갱신할 때 맞춰 둔 타이머가 먼저 한다(execution-watch.watch). 이 정비는 그 사이 게이트웨이가 바뀐 경우를 줍는다. 할 일이 없으면 조회 세 번이다.
+  { key: "execution-move", intervalMs: LEASE_MS, housekeeping: true,
+    run: () => import("../agent-runtime/execution-watch.js").then((m) => m.sweepExecution()) },
   // 대기 알림(#1891) — "하네스가 작업을 마치고 사람의 액션을 필요로 하면 알림".
   //  ⚠ 실측(2026-08-28): 매니지드 컷오버(8/26) 이후 이 알림이 **0건**이다. 그 전 이틀간 92건이 울렸고
   //   지금 세션이 959개다 — "전이가 없었다"로는 설명되지 않는다. **사람에게 도달하는 회귀였다.**

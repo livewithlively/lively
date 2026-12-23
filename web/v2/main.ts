@@ -75,7 +75,7 @@ import { SESS_TITLE_CHANNEL, applySessTitleMsg, sessTitleMsg, syncDocTitle } fro
 import { rememberFirstPrompt } from './quick-session.js';   // #4906 — 액자에서 만든 세션의 첫 지시를 이 문서의 기억으로 옮긴다
 import { openRouteFirstPrompt } from '../lib/open-route.js';
 import { WS_SWITCH_KEY, workspaceInfo } from './switcher.js';   // #2171 — 워크스페이스 전환 부팅에는 자동 진입하지 않는다 · #4054 배너 윗줄 이름
-import { maybePromptGuest } from './me-guest.js';
+import { followAccounts, maybePromptGuest } from './me-guest.js';
 import { maybePromptPcLink, waitForFree } from './pc-link-prompt.js';   // #6501 앱으로 들어왔는데 이 PC 가 여기에 연결돼 있지 않으면 한 번 묻는다
 import { confirmSessionArchive, watchSessionTrash, SESSION_LEFT_EVENT } from '../session-actions.js';
 import { mountMobileChrome, type MobileChrome, MOBILE_MQ } from './mobile.js';
@@ -1120,6 +1120,7 @@ export async function bootV2(): Promise<void> {
   if (!SOLO && !EMBEDDED) {
     const openComputer = (): void => openMeModal({ tab: 'computer' });
     void maybePromptPcLink({ name: () => workspaceInfo().name, openComputer }).then(() => maybePromptGuest({ waitFree: () => waitForFree(), openComputer }));
+    followAccounts();
   }
 
   // 방금 클래식에서 올라왔다면(#1898) 같은 성격의 창을 [화면] 자리에 다시 연다 — 왕복이 대칭이어야
@@ -1206,7 +1207,7 @@ const relist = (): void => { void loadData({ projects: true }).then(() => {
 const shellFor = (tab: ShellTab): ShellGives => ({ route: () => tab.route, classic: false, desk: { data: () => data, refresh: relist, aside: tab.aside,
   //  주소만 바꾼 것(replaceState)도 크롬을 다시 맞춘다 — 앱빌더 ③ 실제 화면을 보는 동안 사이드바 열을 접는 것(app-ctx)이 이 주소를 따른다(#4632).
   //  같은 화면(routeKey) 안의 주소일 때만 — 그 탭이 이미 다른 화면으로 옮겨 갔으면 탭 주소를 되돌려 쓰지 않는다.
-  setRoute: (h) => { if (tab.route !== h && routeKey(tab.route) === routeKey(h)) { tab.route = h; tabsApi?.routed(tab); if (tabsApi?.current() === tab) applyTabChrome(tab); } } } });
+  setRoute: (h) => { if (tab.route !== h && routeKey(tab.route) === routeKey(h)) { tab.route = h; tabsApi?.routed(tab); if (tabsApi?.current() === tab) { applyTabChrome(tab); drawSide(); } } } } });
 
 // ── 데이터 ──
 // 마지막으로 **성공한** 세션 응답(라이브·기록) — 실패한 판이 화면을 비우지 않게 이 값을 다시 쓴다(loadData 주석).

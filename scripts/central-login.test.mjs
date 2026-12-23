@@ -47,6 +47,12 @@ eq(C.centralLoginCopy("Claude", null), {
 }, "X5 창 글 — 왜 · 무엇이 그대로인가 · 고를 것");
 eq(C.centralLoginCopy("ChatGPT", "mac").alt, "🖥 mac 에서 열기", "X5b 그 AI 가 로그인된 내 컴퓨터가 있으면 그 단추");
 //  (#6324) 로그인하러 가는 창은 «돌아오면 돼요»(사람이 돌아오는 길을 찾아야 하는 말) 대신 «마치면 돌아와요» 라고 말한다.
+{
+  //  #6707 — 내 컴퓨터의 격리 실행. 로그인은 라이블리에 한 번 하고(#6745), 이 컴퓨터에 해 둔 로그인으로 직접 실행하는 길도 내민다.
+  const inside = C.centralLoginCopy("Claude", "이 컴퓨터에서 직접 실행", undefined, true);
+  eq([/격리 실행/.test(inside.msg), /함께 써요/.test(inside.msg), /그대로예요/.test(inside.line), inside.login, inside.alt], [true, true, true, "로그인", "이 컴퓨터에서 직접 실행"], "X5c ★ 격리 실행의 로그인 안내");
+  eq(C.centralLoginCopy("Claude", null, undefined, true).alt, null, "X5d 직접 실행할 수 없는 컴퓨터에서는 그 단추가 없다");
+}
 eq(C.centralLoginCopy("Claude", null, "사무실 모니터 PC"), {
   title: "사무실 모니터 PC에서 Claude 로그인이 필요해요",
   msg: "사무실 모니터 PC에서 Claude에 로그인해주세요.",

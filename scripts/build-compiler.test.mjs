@@ -68,7 +68,7 @@ assert.ok(Number(String(ts.version).split(".")[0]) < 7, `라이브러리 typescr
 ok(`라이브러리 typescript 는 ${ts.version}(transpileModule · readConfigFile 있음)`);
 
 // C6 — 나머지 빌드 단계와 순서는 그대로다.
-assert.match(build, /&& node scripts\/build-web\.mjs && node node_modules\/typescript-native\/bin\/tsc -p web\/standalone\/tsconfig\.json && node scripts\/build-node-agent\.mjs && node scripts\/build-collect-runner\.mjs && node scripts\/build-standalone\.mjs && node scripts\/stamp-assets\.mjs$/);
+assert.match(build, /&& node scripts\/build-web\.mjs && node node_modules\/typescript-native\/bin\/tsc -p web\/standalone\/tsconfig\.json && node scripts\/build-node-agent\.mjs && node scripts\/build-collect-runner\.mjs && node scripts\/build-workspace-pack\.mjs && node scripts\/build-standalone\.mjs && node scripts\/stamp-assets\.mjs$/);
 ok("웹 · 단독 · 노드 에이전트 · 자산 도장 단계는 그대로다");
 
 // C7 — 웹 빌드(scripts/build-web.mjs)가 띄우는 tsc 도 7 이다. 설정 읽기는 라이브러리 5.x 그대로다.

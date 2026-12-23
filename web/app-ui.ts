@@ -20,8 +20,8 @@ export interface ShellHost {
   desk?: {
     /** 지금 판. 보관한 것과 휴지통에 든 것까지 있다. */
     data(): V2Data;
-    /** 새 판이 올 때마다 부른다. 돌려준 함수를 부르면 멈춘다. */
-    onData(f: () => void): () => void;
+    /** 새 판이 올 때마다 부른다. asked — 새 판이 아니라 셸이 이 앱을 같은 창에서 다시 연 것(목록을 새로 읽을 때다). 돌려준 함수를 부르면 멈춘다. */
+    onData(f: (asked: boolean) => void): () => void;
     /** 세션이나 프로젝트를 바꾼 뒤 부른다. 셸이 서버를 다시 읽어 사이드바와 이 화면에 새 판을 준다. */
     refresh(): void;
     /** 앱이 주소를 hashchange 없이(history.replaceState) 바꿨을 때 부른다. 창의 주소와 셸의 모양(사이드바 열)을 맞춘다. */
@@ -163,7 +163,7 @@ export async function warmAppScreens(): Promise<void> {
 /** 받지 못하면 이 창에 돌아올 때 다시 받는다 — 화면 없이 도는 일이 끝까지 시작되지 않은 채로 남지 않게. */
 const warm = (id: string): Promise<unknown> => load(id).catch(() => { window.addEventListener('focus', () => { void warm(id); }, { once: true }); });
 
-const standing = new WeakMap<HTMLElement, { id: string; box: HTMLElement; off: () => void; onData: Set<() => void> }>();
+const standing = new WeakMap<HTMLElement, { id: string; box: HTMLElement; off: () => void; onData: Set<(asked: boolean) => void> }>();
 /** root 에 선 앱을 치운다. next 가 그 앱이면 둔다. */
 export function leaveAppScreen(root: HTMLElement, next?: string): void {
   const at = standing.get(root);
@@ -176,11 +176,11 @@ export function leaveAppScreen(root: HTMLElement, next?: string): void {
 const isUp = (root: HTMLElement, id: string): boolean => { const at = standing.get(root); return at?.id === id && at.box === root.firstChild; };
 
 /** 세션 · 프로젝트의 새 판이 왔다고 root 에 선 앱에 알린다. */
-export function tellAppScreen(root: HTMLElement): void { for (const f of standing.get(root)?.onData ?? []) f(); }
+export function tellAppScreen(root: HTMLElement, asked = false): void { for (const f of standing.get(root)?.onData ?? []) f(asked); }
 
-/** root 에 앱을 연다. mine — 받는 사이 그 칸이 다른 화면의 것이 되지 않았나. 이미 그 앱이 서 있으면 다시 세우지 않고 지금 판만 알린다. */
+/** root 에 앱을 연다. mine — 받는 사이 그 칸이 다른 화면의 것이 되지 않았나. 이미 그 앱이 서 있으면 다시 세우지 않고 다시 열었다고 알린다. */
 export async function openAppScreen(root: HTMLElement, id: string, shell: ShellGives, mine: () => boolean): Promise<void> {
-  if (isUp(root, id)) { tellAppScreen(root); return; }
+  if (isUp(root, id)) { tellAppScreen(root, true); return; }
   leaveAppScreen(root);
   root.replaceChildren();
   try {
@@ -189,8 +189,8 @@ export async function openAppScreen(root: HTMLElement, id: string, shell: ShellG
     const box = document.createElement('div');
     box.style.display = 'contents';   // 모양은 앱이 칸에 바로 선 것과 같다. 앱이 제 화면을 통째로 갈아 그려도 자리는 남는다
     root.replaceChildren(box);
-    const onData = new Set<() => void>();
-    const desk = shell.desk && { ...shell.desk, onData: (f: () => void) => { onData.add(f); return () => { onData.delete(f); }; } };
+    const onData = new Set<(asked: boolean) => void>();
+    const desk = shell.desk && { ...shell.desk, onData: (f: (asked: boolean) => void) => { onData.add(f); return () => { onData.delete(f); }; } };
     const off = ui.mount(box, { app: id, shell: { ...shell, desk, films: { list: FILMS, open: openWelcomeFilm } } });
     standing.set(root, { id, box, off, onData });
   } catch (e) { if (mine()) root.replaceChildren(errorNote(e, '화면을 불러오지 못했습니다. 새로고침해 주세요')); }

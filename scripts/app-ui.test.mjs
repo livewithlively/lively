@@ -131,17 +131,17 @@ test("사이드바는 코드와 스타일을 다 받으면 한 번 다시 그리
 
 test("새 판이 오면 선 앱에 알리고, 치운 앱과 다른 칸에는 알리지 않는다", async () => {
   const ui = await loader(), el = rootEl(), side = rootEl();
-  let now = "첫 판", told = 0;
+  let now = "첫 판", told = 0; const asked = [];
   const desk = { data: () => now, refresh() {}, aside: "오른쪽 칸" };
   const open = () => ui.openAppScreen(el, "learn", { ...at("#/learn"), desk }, () => true);
   ui.tellAppScreen(el);   // 아직 아무 앱도 없다
   await open();
   assert.deepEqual([T.shell.desk.data(), T.shell.desk.aside], ["첫 판", "오른쪽 칸"]);
-  const stop = T.shell.desk.onData(() => { told++; });
+  const stop = T.shell.desk.onData((again) => { told++; asked.push(again); });
   now = "다음 판"; ui.tellAppScreen(el); ui.tellAppScreen(side);
   assert.deepEqual([told, T.shell.desk.data()], [1, "다음 판"]);
-  await open();   // 같은 앱을 또 열면 다시 세우지 않고 지금 판만 알린다
-  assert.deepEqual([told, T.mounts.length], [2, 1]);
+  await open();   // 같은 앱을 또 열면 다시 세우지 않고 다시 열었다고 알린다
+  assert.deepEqual([told, T.mounts.length, asked], [2, 1, [false, true]]);
   stop(); ui.tellAppScreen(el);
   assert.equal(told, 2);
   T.shell.desk.onData(() => { told++; });

@@ -22,7 +22,6 @@ import { CONFIRM_ONLY, OFF_UNTIL_CONFIRMED } from "./confirm-tools.js";
  *  묶음 이름(project_ · knowledge_ …)으로 새 도구가 저절로 들어오므로, 적는 도구가 늘면 시험(member-tools.test)이 여기 넣을지 묻는다.
  */
 export const NOT_BY_DEFAULT: ReadonlySet<string> = new Set([
-  "session_move", // 이동은 목적지와 실행 환경이 검증된 뒤 명시적으로 켠다.
   "bridge_post",                                                                                   // 바깥 앱에 쓰기 — 사람의 도구가 아니고, 어디에 쓸지는 관리자가 정한다
   "file_url",                                                                                      // 로그인 없이 열리는 파일 주소를 만든다
   "knowledge_set_wiki", "knowledge_set_searchable", "knowledge_set_lifecycle",                     // 모두의 세션에 늘 실리는 목록 · 모두의 검색 · 검토의 승인

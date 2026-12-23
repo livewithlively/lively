@@ -34,9 +34,10 @@ export const ACCESS_TOOL = "access_request";
 export const CHOICE_TOOL = "conversation_ask";
 /**
  * 어느 실행이나 갖는 도구 — 손발 설정과 상관없다. 사람에게 묻는 일이거나, 자기 실행의 CPU·메모리만 바꾸는 일이다(session_resources #6705 —
- *  자료를 읽거나 적지 않고, 다른 실행에 닿지 않으며, 한도는 실행기가 지킨다).
+ *  자료를 읽거나 적지 않고, 다른 실행에 닿지 않으며, 한도는 실행기가 지킨다). 자기 실행이 도는 컴퓨터를 바꾸는 일도 같다(session_move #6706 —
+ *  고를 수 있는 곳은 중앙과 책임자가 이 에이전트에 정해 둔 컴퓨터뿐이고, 신원과 권한은 그대로 간다).
  */
-export const ALWAYS_TOOLS: readonly string[] = [ACCESS_TOOL, CHOICE_TOOL, "conversation_agent", "session_resources"];
+export const ALWAYS_TOOLS: readonly string[] = [ACCESS_TOOL, CHOICE_TOOL, "conversation_agent", "session_resources", "session_move"];
 
 export const REASON_MAX = 500;
 /** 한 실행이 한꺼번에 기다리게 할 수 있는 요청 수 — 사람에게 버튼을 쏟아내지 못하게. */

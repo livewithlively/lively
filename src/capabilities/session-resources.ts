@@ -203,6 +203,9 @@ export const sessionResourceCapabilities: Capability[] = [{
   handler: async ({ session_id, ...q }: Request & { session_id: string }, user: LivelyUser, ctx?: CapabilityCtx) => apply(q, await chosenSeat(session_id, user, ctx), user),
 }];
 
+/** 그 자리의 지금 사양. 누가 묻는지는 부르는 쪽(#6706 이동)이 이미 보았다. */
+export const inspectSeat = (seat: ResourceSeat, user: LivelyUser): Promise<ResourceReport> => apply({ action: "inspect" }, seat, user);
+
 async function apply(q: Request, seat: ResourceSeat, user: LivelyUser): Promise<ResourceReport> {
   assertRequest(q);
   const ask: ResourceRequest = { action: q.action, version: q.version, cpus: q.cpus, memMb: q.memMb };

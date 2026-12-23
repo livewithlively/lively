@@ -16,8 +16,9 @@ import { sendWhenInputReady } from "../terminal/session-first-prompt.js";
  * 노드 세션인데 그 노드가 오프라인이거나 구버전(sendKeys 미지원)이면 nodeRpc 가 고정 문자열 에러로 던진다
  * (`node-offline` / `node-unsupported-op:sendKeys`) — 호출자가 사람 말로 옮긴다.
  */
-export async function injectPrompt(sessionId: string, text: string, opts?: { harness?: string | null }): Promise<void> {
-  const nodeId = nodeOfSession(sessionId);
+export async function injectPrompt(sessionId: string, text: string, opts?: { harness?: string | null; nodeId?: string }): Promise<void> {
+  //  #6704 — 부르는 쪽이 자리를 알면 그리로 보낸다. 방금 옮겨 온 세션이나 게이트웨이가 막 다시 뜬 때에는 목록에 아직 없어, 찾다가 중앙 tmux 로 새면 글이 사라진다.
+  const nodeId = opts?.nodeId ?? nodeOfSession(sessionId);
   //  #4818 — 하네스를 알면 함께 싣는다: Claude Code 세션이면 노드가 붙여넣기로 싣는다(send-keys 규약 ⑤). 옛 노드는 이 칸을 무시하고 친다.
   if (nodeId) {
     const r = await nodeRpc<{ held?: boolean }>(nodeId, "sendKeys", { id: sessionId, text, ...(opts?.harness ? { harness: opts.harness } : {}) });

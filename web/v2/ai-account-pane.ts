@@ -40,6 +40,10 @@ const logo = (key: string): HTMLElement => {
   return i;
 };
 const isPane = (key: string): key is PaneAi => (PANE_AIS as readonly string[]).includes(key);
+/** 목록을 받지 못한 까닭. 서버는 이 목록을 사람의 화면에만 준다 — AI 가 함께 쓰는 웹 칸에서 열면 권한 탓을 하지 않고 어디서 여는지 알린다. */
+const viewNote = (e: unknown): HTMLElement => (e as { body?: { code?: string } } | null)?.body?.code === 'human_only'
+  ? el('div', { class: 'note', text: '여기서는 AI 계정을 볼 수 없습니다. 라이블리 앱의 환경설정에서 열거나, 브라우저에서 라이블리 계정으로 로그인해 열어 주세요.' })
+  : errorNote(e, 'AI 계정을 불러오지 못했습니다');
 const status = (kind: 'on' | 'bad' | 'off', text: string): HTMLElement => el('span', { class: 'v2ac-st ' + kind, text });
 const errText = (e: unknown): string => String((e as Error)?.message || e);
 const DOWN = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5"/></svg>';
@@ -298,7 +302,7 @@ export function mountAiAccountPane(host: HTMLElement, o: { tab?: AiAccountTab } 
     return row(key, name, sub, s ? status(s.tone, s.text) : null, [pulled, manage(id, name, items)], id);
   }
   function mineView(): HTMLElement {
-    if (viewErr) return errorNote(viewErr, 'AI 계정을 불러오지 못했습니다');
+    if (viewErr) return viewNote(viewErr);
     if (!view) return skeleton('AI 계정을 불러오는 중');
     const list = view.mine, using = inUse(list), none = PANE_AIS.filter((k) => !list.some((x) => aiOf(x.provider) === k));
     const rows = list.map((x, i) => mineRow(x, i, list.length, i === using));
@@ -497,7 +501,7 @@ export function mountAiAccountPane(host: HTMLElement, o: { tab?: AiAccountTab } 
   function workspaceSection(): HTMLElement {
     const off = view ? !view.is_admin : work ? !work.is_admin : false, title = el('h4', {}, '워크스페이스 계정', off ? el('span', { class: 'v2ac-only', text: '관리자만' }) : null);
     const wrap = (body: HTMLElement): HTMLElement => el('section', { class: 'v2ac-sec' + (off ? ' off' : '') }, title, body);
-    if (viewErr) return wrap(errorNote(viewErr, 'AI 계정을 불러오지 못했습니다'));
+    if (viewErr) return wrap(viewNote(viewErr));
     if (!view) return wrap(skeleton('AI 계정을 불러오는 중'));
     const v = view, list = v.workspace, using = inUse(list), rows = list.map((x, i) => workspaceRow(x, i, v, i === using));
     if (!v.is_admin) return wrap(el('div', { class: 'v2ac-bx' }, el('ul', {}, ...(rows.length ? rows : [row('', '없음', null, null, [])]))));

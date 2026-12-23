@@ -13,6 +13,6 @@ export const mount: MountApp = (root, { shell }) => {
   const at = openBuilder(root, shell.route, {
     projects: () => desk.data().projects, sessions: () => desk.data().sessions, sessionsReady: () => Number(desk.data().loadedAt) > 0, redrawSide, setRoute: desk.setRoute,
   });
-  const stop = desk.onData(at.again);   // 셸이 같은 창에서 이 앱을 다시 열 때
+  const stop = desk.onData(at.again);   // 셸이 같은 창에서 이 앱을 다시 열면 새로 읽고, 새 판만 왔으면 주소가 달라졌을 때만 그린다
   return () => { stop(); at.close(); };
 };

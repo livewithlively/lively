@@ -64,7 +64,7 @@ import { openSectionMenu, railIsHidden, sectionDef, setRailSection, stackTile, t
 import { ICONS, icon } from './icons.js';   // #2016 — 선 아이콘 한 벌
 import { sideScrollbar } from './side-scrollbar.js';   // #5858 — 목록의 겹쳐 뜨는 스크롤 막대(손을 얹을 때만 · 폭 0)
 import { iconPath, projGlyph } from '../lib/icon-paths.js';
-import { isBuilderProjectName, isBuilderSession } from '../lib/builder-flow.js';   // #4632 — 앱빌더 프로젝트 · 앱빌딩 세션 판정(순수)의 주소 · 켜진 줄 · 짧은 단계
+import { isBuilderProjectName, isBuilderSession } from '../lib/builder-flow.js';   // #4632 — 앱빌더 프로젝트 · 앱빌딩 세션 판정(순수)
 import { openMeModal } from './me-modal.js';   // 발치 [나] 행이 여는 내 프로필·환경설정 창(#1843) — 테마·클래식 전환·로그아웃이 그 안에 있다
 import { mountDesktopUpdate } from '../desktop-update.js';   // 데스크톱 앱이 받아 둔 업데이트 — 있을 때만 발치에 뜬다(#1838)
 import { omniKeyHint } from '../lib/omni-chord.js';   // #4530 단축키 이름 한 벌(우클릭 메뉴와 같은 이름)

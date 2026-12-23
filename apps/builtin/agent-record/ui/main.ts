@@ -12,11 +12,9 @@ function parse(route: string): { segs: string[]; params: URLSearchParams } {
 export const titleOf: AppUi['titleOf'] = (route) => (parse(route).segs[1] === 'inbox' ? '판정함' : '에이전트');
 
 export const mount: MountApp = (root, { shell }) => {
-  let at = shell?.route() ?? '#/agents';
-  const draw = (): void => { const { segs, params } = parse(at); void renderAgentsApp(root, segs, params); };
-  //  같은 창에서 탭 · 에이전트 · 서랍을 옮겼다 — 셸은 이미 선 앱을 다시 그리지 않는다. 셸의 듣개가 먼저 걸려 있어 이때 route() 는 새 주소다.
-  const follow = (): void => { const now = shell?.route() ?? at; if (now !== at) { at = now; draw(); } };
-  window.addEventListener('hashchange', follow);
+  const draw = (): void => { const { segs, params } = parse(shell?.route() ?? '#/agents'); void renderAgentsApp(root, segs, params); };
   draw();
-  return () => { window.removeEventListener('hashchange', follow); leaveAgents(root); };
+  //  같은 창에서 탭 · 에이전트 · 서랍를 옮기거나 같은 주소로 다시 열면 셸이 알린다(asked). 세션의 새 판만 온 것이면 그대로 둔다.
+  const stop = shell?.desk?.onData((asked) => { if (asked) draw(); });
+  return () => { stop?.(); leaveAgents(root); };
 };

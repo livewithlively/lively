@@ -13,7 +13,7 @@ const input={
   os:z.enum(["linux","darwin","win32"]).optional(),
   cpus:z.number().finite().min(0.01).max(1024).optional(),
   memMb:z.number().int().min(1).max(1048576).optional(),
-  tools:z.array(z.string().regex(/^[a-zA-Z0-9_.-]{1,80}$/)).max(32).optional(),
+  tools:z.array(z.string().regex(/^[a-zA-Z0-9_.-]{1,80}$/)).max(32).optional().describe("그 컴퓨터에 있어야 하는 도구. 어느 컴퓨터에 무엇이 있는지는 아직 알 수 없어 적으면 옮기지 못한다. 필요한 컴퓨터를 알면 destination으로 적는다"),
 };
 type Input = z.infer<z.ZodObject<typeof input>>;
 export function moveRequest(i:Input):MoveRequest {
@@ -25,7 +25,9 @@ export function moveRequest(i:Input):MoveRequest {
 
 export const sessionMoveCapabilities: Capability[]=[{
   name:"session_move",title:"현재 실행의 이동 예약",scope:"memory",mutates:true,
-  description:"기기나 사양이 꼭 필요하고 현재 자원 조절·도구 중계로 해결할 수 없을 때만 턴 이후 이동을 요청한다. reserved 응답을 받으면 남은 일을 반복하지 말고 턴을 마친다. unsupported·unavailable은 예약되지 않은 상태다. 직접 세션을 종료하지 않는다.",
+  description:"이 일에 꼭 필요한 기기나 사양이 지금 컴퓨터에 없고 session_resources의 조절로도 풀 수 없을 때, 이 턴이 끝난 다음 다른 컴퓨터로 옮겨 달라고 예약한다. 같은 대화와 작업 폴더가 옮긴 자리에서 이어진다. "
+    +"reserved면 remaining에 적은 일을 지금 하지 말고 턴을 마친다. already-planned는 이미 옮기기로 했다는 뜻이다. unsupported·unavailable은 예약되지 않은 것이니, 지금 자리에서 할 수 있는 만큼 하고 무엇이 필요한지 사용자에게 알린다. "
+    +"중앙과 격리된 실행 공간이 있는 컴퓨터, 이 에이전트에 정해 둔 컴퓨터만 고를 수 있다. 그 밖의 컴퓨터는 사람이 화면에서 고른다. 직접 세션을 종료하지 않는다.",
   input,expose:{mcp:true,rest:false},
   handler:async(i:Input,user:LivelyUser,ctx?:CapabilityCtx)=>{
     // 장부의 소유자 또는 실행 토큰과 열린 작업을 확인한다.

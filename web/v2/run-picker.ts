@@ -29,7 +29,7 @@ import { modelDefault, type LastUsedModels } from '../lib/last-used-model.js';
 //  세션 대화창(session-chat.ts — 헬퍼만).
 import { api, el, sv, toast } from '../core.js';
 import { rememberNodePlatforms } from '../lib/node-platform.js';
-import { isAiHarness, needsLoginAt, nodeAiLogin, nodeHasAi, nodeOptions, nodeWhere, resolveNodeChoice, resolveNodeDefault, runPrefs, saveRunPrefs, sessionDefaults, type RunNode, type RunWant } from './run-prefs.js';
+import { isAiHarness, needsLoginAt, nodeAiLogin, nodeHasAi, nodeLabel, nodeOptions, nodePrefOf, nodeUsable, nodeWhere, prefOption, resolveNodeChoice, resolveNodeDefault, runPrefs, saveRunPrefs, sessionDefaults, type RunNode, type RunWant } from './run-prefs.js';
 import { defaultsSummary, openSessionDefaults } from './session-defaults.js';
 import type { MentionMember } from './mention-text.js';
 import { refitAfterFonts, type FontSetLike } from '../lib/font-refit.js';   // #5616 글꼴 뒤 다시 재기 — 마이크로태스크로 돌지 않게
@@ -323,7 +323,7 @@ export function createRunPicker(opts?: { onChange?: (p: RunPick) => void; rememb
   //   실행 컴퓨터 칸이 «그 AI 가 로그인된 곳» 을 먼저 고르고(run-prefs defaultNodeId), 로그인 전인 자리에 «(로그인 필요)» 를 붙인다.
   let central: Record<string, boolean | null> | null = centralLoginsNow();
   const aiLabel = (k: string): string => AI_BRAND[k] || findHarness(harnesses, k)?.label || k;
-  const wantFor = (ai: string): RunWant => ({ ai, label: aiLabel(ai), central: central && Object.hasOwn(central, ai) ? central[ai] : null });
+  const wantFor = (ai: string): RunWant => ({ ai, label: aiLabel(ai), central: central && Object.hasOwn(central, ai) ? central[ai] : null, ask: true });
   /** 자리를 고를 때 볼 AI — 사람이 고른 것 · 연결한 첫 AI · 지금 칸의 AI 순(컴퓨터를 바꿔도 흔들리지 않는 것이 먼저). */
   const want = (): RunWant => wantFor(chosen || (linked && linked[0]) || harnessKey);
 
@@ -427,7 +427,7 @@ export function createRunPicker(opts?: { onChange?: (p: RunPick) => void; rememb
     nodeSel.hidden = !nodes.length;
     if (!nodes.length) return;
     const choices = nodeOptions(nodes, want());
-    const pref = nodePref();
+    const pref = prefOption(nodes, nodePref(), want());
     nodeSel.replaceChildren(...choices.map((o) => {
       const op = el('option', { value: o.v }, o.t) as HTMLOptionElement;
       // 못 여는 노드는 잠그되, **이미 그걸 골라 둔 사람**에게서는 칸이 빈 값으로 튀지 않게 그 한 줄은 살려 둔다
@@ -436,7 +436,7 @@ export function createRunPicker(opts?: { onChange?: (p: RunPick) => void; rememb
       return op;
     }));
     nodeSel.value = choices.some((o) => o.v === pref) ? pref : '';
-    nodeSel.title = '어느 컴퓨터에서 열까요 — 「자동」은 켜져 있는 내 컴퓨터를 먼저 쓰고, 없으면 중앙 컴퓨터에서 열어요.\n지금 이 설정이면: ' + nodeWhere(nodes, pref, want());
+    nodeSel.title = '어느 컴퓨터에서 열까요 — 「자동」은 켜져 있는 내 컴퓨터를 먼저 쓰고, 없으면 중앙 컴퓨터에서 열어요.' + (nodes.some((n) => n.guest) ? ' 격리 실행을 준비한 컴퓨터에서는 격리 실행으로 열어요.' : '') + '\n지금 이 설정이면: ' + nodeWhere(nodes, nodePref(), want());
   }
   function paint(): void {
     paintGear();
@@ -542,9 +542,10 @@ export function createRunPicker(opts?: { onChange?: (p: RunPick) => void; rememb
     paint();
     if (harnessKey !== before) { modelSel.value = ''; effortSel.value = ''; paint(); }   // AI 가 바뀌었으면 모델 · 추론은 그 AI 의 기억값으로
   };
-  /** (#6237) 그 AI 가 로그인됐다고 알린 켜진 내 컴퓨터(세션이 많은 쪽) — 중앙 로그인 창의 [그 컴퓨터에서 열기]. */
-  const loggedPc = (ai: string): RunNode | null => nodes
-    .filter((n) => n.online && (typeof n.mine === 'boolean' ? n.mine : !n.shared) && nodeHasAi(n, ai) && nodeAiLogin(n, ai) === true)
+  const labelOf = (id: string): string => { const n = nodes.find((x) => x.id === id); return n ? nodeLabel(nodes, n) : id; };
+  /** (#6237) 그 AI 가 로그인됐다고 알린 켜진 내 컴퓨터(세션이 많은 쪽) — 중앙 로그인 창의 [그 컴퓨터에서 열기]. hostNode 를 주면 그 컴퓨터만 본다. */
+  const loggedPc = (ai: string, hostNode?: string | null): RunNode | null => nodes
+    .filter((n) => (hostNode === undefined || n.id === hostNode) && nodeUsable(n) && (typeof n.mine === 'boolean' ? n.mine : !n.shared) && nodeHasAi(n, ai) && nodeAiLogin(n, ai) === true)
     .sort((a, b) => (b.sessions || 0) - (a.sessions || 0))[0] || null;
   const resolve = async (): Promise<RunPick | null> => {
     //  고른 적 없는 사람 — 연결한 AI 를 알고 나서 정한다(방금 읽었으면 기다리지 않는다 · 상한 4초). 칸이 «불러오는 중» 일 때 누른 [시키기] 도 여기서 기다린다.
@@ -575,7 +576,7 @@ export function createRunPicker(opts?: { onChange?: (p: RunPick) => void; rememb
       paintNode(); fit();
     }
     if (ch.fellBack) {
-      const to = ch.id ? (nodes.find((n) => n.id === ch.id)?.name || ch.id) : '중앙 컴퓨터';
+      const to = ch.id ? labelOf(ch.id) : '중앙 컴퓨터';
       toast(`«${ch.fellBack.name}»${FELL_BACK[ch.fellBack.why]} «${to}» 에서 엽니다.`);
     }
     //  (#6543) 중앙에서 열리는데 내 컴퓨터가 없다 — 크레딧 · 앱 설치 안내 창. [앱 받기] · 닫기면 보내지 않는다(쓰던 글은 남는다).
@@ -584,17 +585,32 @@ export function createRunPicker(opts?: { onChange?: (p: RunPick) => void; rememb
     if (!ch.id && needsLoginAt(nodes, '', wantFor(ai))) {
       //  창 — [중앙 컴퓨터에 로그인] 은 가져오기를 **새 탭**으로 연다(이 탭의 쓰던 글 · 고른 칸은 그대로). 돌아올 주소로 지금 탭을 싣는다.
       const alt = loggedPc(ai);
-      const choice = await askImportLogin({ label: aiLabel(ai), alt: alt ? (alt.name || alt.id) : null });
+      const choice = await askImportLogin({ label: aiLabel(ai), alt: alt ? labelOf(alt.id) : null });
       if (choice === 'alt' && alt) return { ...pick(), node: alt.id };
       if (choice === 'login') openImportLogin(ai, location.hash || '#/');
       return null;
     }
     if (ch.id && nodeReads > readsBeforeSend && needsLoginAt(nodes, ch.id, wantFor(ai))) {
       const pc = nodes.find((n) => n.id === ch.id);
+      if (pc?.guest) {
+        //  (#6707) 격리 실행은 중앙에 해 둔 로그인을 빌려 쓴다(#6745). 그래서 이 컴퓨터가 아니라 중앙에 한 번 로그인하게 한다. 이 컴퓨터에는 로그인해 두었으면 직접 실행도 내민다.
+        const direct = loggedPc(ai, pc.guest.hostNode ?? '');
+        const choice = await askImportLogin({ label: aiLabel(ai), inside: true, alt: direct ? '이 컴퓨터에서 직접 실행' : null });
+        if (choice === 'login') openImportLogin(ai, location.hash || '#/');
+        if (choice !== 'alt' || !direct) return null;
+        //  고른 것을 기억한다. 기억하지 않으면 보낼 때마다 같은 것을 또 묻는다.
+        nodePrefLocal = nodePrefOf(nodes, direct);
+        if (remember) saveRunPrefs({ nodeDefault: nodePrefLocal });
+        paint();
+        toast('앞으로 이 컴퓨터에서 직접 실행합니다. 입력창의 실행 컴퓨터에서 바꿀 수 있습니다.');
+        return { ...pick(), node: direct.id };
+      }
       const choice = await askImportLogin({ label: aiLabel(ai), pc: pc?.name || ch.id });
       if (choice === 'login') openImportLogin(ai, location.hash || '#/', ch.id);
       return null;
     }
+    //  (#6707) 쉬던 격리 실행은 켜고 나서 연다. 단추만 돌고 있으면 왜 기다리는지 알 수 없다.
+    if (nodes.find((n) => n.id === ch.id)?.guest?.asleep) toast('쉬던 격리 실행을 켜고 있어요. 켜지면 바로 시작해요.');
     return { ...pick(), node: ch.id };
   };
 
@@ -618,6 +634,16 @@ export function createRunPicker(opts?: { onChange?: (p: RunPick) => void; rememb
   //   중앙 로그인은 칸이 «중앙 컴퓨터 (로그인 필요)» 라고 말하고 있을 때만 30초 기억을 건너뛰고 읽는다.
   //   떼어 냈다고 지켜보기를 놓지 않는다 — 프로젝트 칸은 세션을 보는 동안 이 칸을 떼어 두었다가 새 세션 자리로 돌아오면 다시 붙인다.
   //   놓는 것은 칸을 버리는 쪽의 destroy() 다(프로젝트 칸 destroy · 홈은 다시 그릴 때 앞 칸).
+  //  (#6707) 고른 자리가 쉬는 격리 실행이면, 글을 쓰기 시작할 때 미리 켜 둔다. 보낸 다음에야 켜면 첫 세션이 10초 넘게 걸린다.
+  let warmedAt = 0;
+  const warm = (e: Event): void => {
+    if (!root.isConnected || !(e.target instanceof Node) || !root.closest('.v2-launch')?.contains(e.target)) return;
+    const n = nodes.find((x) => x.id === nodeKey());
+    if (!n?.guest?.asleep || needsLoginAt(nodes, n.id, want()) || Date.now() - warmedAt < 60_000) return;
+    warmedAt = Date.now();
+    void api(`/api/ui/nodes/${encodeURIComponent(n.id)}/guest/wake`, { method: 'POST' }).catch(() => { /* 보낼 때 다시 켠다 */ });
+  };
+  document.addEventListener('input', warm);
   const shownWatch = watchShown(root, (shown) => {
     if (!shown) return;
     freshenNodes(5000);
@@ -632,7 +658,7 @@ export function createRunPicker(opts?: { onChange?: (p: RunPick) => void; rememb
   return {
     el: root, gear,
     value: pick, resolve,
-    destroy: () => { shownWatch.stop(); fitObserver?.disconnect(); cancelAnimationFrame(fitFrame); },
+    destroy: () => { document.removeEventListener('input', warm); shownWatch.stop(); fitObserver?.disconnect(); cancelAnimationFrame(fitFrame); },
     disable(on: boolean) {
       pickerDisabled = on;
       nodeSel.disabled = on || !nodes.length; provSel.disabled = on || !harnesses.length; modelSel.disabled = on; effortSel.disabled = on; gear.disabled = on;
