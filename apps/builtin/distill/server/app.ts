@@ -22,6 +22,7 @@ import { openReviewHints } from "./store/managers.js";
 import { distillAgentCapabilities } from "./tools/agent.js";
 import { classifiersCapabilities } from "./tools/classifiers.js";
 import { ingestDistillersCapabilities } from "./tools/ingest-distillers.js";
+import { livelyAiCapabilities } from "./tools/lively-ai.js";
 import { managersCapabilities } from "./tools/managers.js";
 
 /**
@@ -60,7 +61,7 @@ async function onWelcomeCategories({ actor, created, drawers, cadence }: EventPa
 const withFormerName = (t: Capability): Capability => t.name.startsWith("org_distill_duty_") ? { ...t, formerly: [t.name.replace("org_distill_duty_", "org_distiller_")] } : t;
 
 export const server: BuiltinAppServer = {
-  tools: [...distillAgentCapabilities, ...ingestDistillersCapabilities, ...classifiersCapabilities, ...managersCapabilities].map(withFormerName),
+  tools: [...distillAgentCapabilities, ...livelyAiCapabilities, ...ingestDistillersCapabilities, ...classifiersCapabilities, ...managersCapabilities].map(withFormerName),
   jobs,
   events: {
     "collect.enabled": ({ app, actor, source, via }) => ensureImportDistiller(app, actor, source, via),

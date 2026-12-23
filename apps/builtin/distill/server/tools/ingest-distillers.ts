@@ -16,6 +16,7 @@ import { ensureLocalFilesDistiller, LOCAL_DISTILLER_KEY } from "../distill/local
 import { assertLaneFields } from "../distill/lanes.js";
 import { listClassifiers, getClassifier } from "../store/classifiers.js";
 import { agentInCharge, isHeld } from "../agent/in-charge.js";
+import { byOf, choice } from "../lively-ai/use.js";
 import { cachedCoverage } from "../distill/coverage-cache.js";   // #5147 커버리지 짧은 캐시
 import { ensureFigmaCommentsDistiller, FIGMA_DISTILLER_KEY } from "../distill/figma-preset.js";   // #1881 L3
 import { ensureZoteroPapersDistiller, ZOTERO_DISTILLER_KEY } from "../distill/zotero-preset.js";
@@ -62,6 +63,7 @@ export const ingestDistillersCapabilities: Capability[] = [
     "coverage = 증류 업무 커버리지(업무별 잔량 · 어느 업무에도 안 걸리는 자료와 그 채널) + coverage.knowledge(미분류 지식 수 · 켜진 업무 어디에도 안 걸리는 수 · 업무별 잔량). " +
     "배정은 종류마다 priority 내림차순 — 한 자료·지식은 가장 앞선 업무 하나에만 간다. 켜진 증류 업무가 없으면 전 자료 공통 기본 증류, 켜진 카테고리 붙이기 업무가 없으면 미분류 지식 전부를 기본 기준 하나로 본다. " +
     "켜진 증류 업무가 있어도 coverage.uncovered(맡은 업무가 없는 자료)는 버려지지 않는다 — 업무를 지정하지 않은 증류 잡이 돌 때 기본 기준으로 함께 나간다(cron_run_plan 으로 미리 본다). " +
+    "증류 업무의 by=lively 는 연결한 AI 계정이 아니라 라이블리 AI가 증류한다는 뜻이다(상태와 바꾸기는 org_distill_by_get · org_distill_by_set). " +
     "agent = 이 업무들을 맡은 에이전트(없으면 null — 그래도 증류는 돈다 · 바꾸기는 org_distill_agent_set). 업무의 waiting=true 는 그 에이전트가 멈춰 기다리는 중이라는 뜻이다(사람이 끈 업무가 아니다). " +
     "이미 붙은 카테고리가 틀린 것(재분류)은 증류 업무가 아니라 점검(관리기 «분류 어긋남 보정»)이 한다.",
     [{ method: "GET", paths: ["/api/ui/org/distillers"], parse: () => ({}) }],
@@ -71,15 +73,15 @@ export const ingestDistillersCapabilities: Capability[] = [
       //  ⚠ 카테고리 붙이기 쪽 실패가 자료 레인 목록까지 500 으로 만들지 않게 가둔다(#4194 적대검증) — 이 GET 은
       //   컨트롤플레인의 memory 스코프 프로브이기도 해서(provisioner), 500 이면 멀쩡한 테넌트에 bootstrap 을 다시 돌린다.
       //   못 읽었으면 null — 빈 배열([])과 구분해야 화면이 «레인 없음» 이라고 거짓말하지 않는다.
-      const [distillers, cov, lanes, on, agent] = await Promise.all([
-        listDistillers(), cachedCoverage(), listClassifiers().catch(() => null), lively.isOn(),
+      const [distillers, cov, lanes, on, by, agent] = await Promise.all([
+        listDistillers(), cachedCoverage(), listClassifiers().catch(() => null), lively.isOn(), choice(),
         lively.agents.agentRecordEnabledSafe().then((yes) => (yes ? agentInCharge() : null)).catch(() => null),
       ]);
       const kcov = cov.knowledge;
       const knowledge_lanes = lanes && kcov ? lanes.map((c) => ({ ...c, input: "knowledge", ...(isHeld(c) ? { waiting: true } : {}) })) : null;
       const knowledge = lanes && kcov ? { total_unclassified: kcov.total_unclassified, uncovered: kcov.uncovered, lanes: kcov.classifiers } : null;
       return {
-        distillers: distillers.map((d) => ({ ...d, input: "source", scope_text: describeScope(d), ...(isHeld(d) ? { waiting: true } : {}) })),
+        distillers: distillers.map((d) => ({ ...d, input: "source", scope_text: describeScope(d), ...(isHeld(d) ? { waiting: true } : {}), ...(byOf(by, d.id) === "lively" ? { by: "lively" } : {}) })),
         knowledge_lanes,
         coverage: { ...cov.source, knowledge },
         agent,

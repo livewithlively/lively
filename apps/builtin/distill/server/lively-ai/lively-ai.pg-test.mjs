@@ -40,6 +40,10 @@ await policyWorld("distill_lively", async ({ W1, W2, chk, inW, own, sql }) => {
   const { cronCapabilities } = await import(`${D}/capabilities/cron.js`);
   const { updateRuntimeConfig } = await import(`${D}/org/store/runtime-config.js`);
   const { markCanceled } = await import(`${D}/node/task-store.js`);
+  await (await import(`${D}/apps/builtin-tools.js`)).joinAppTools();
+  const { registry } = await import(`${D}/capabilities/index.js`);
+  const tool = (name, input = {}, who = "boss", ws = W1) => inW(ws, () => registry.get(name).handler(input, { userId: who, scopes: who === "boss" ? ["admin", "memory"] : ["memory"] }, { userId: who, actor: who, source: "web", viewer: who }));
+  const refused = async (p, status) => { try { await p; } catch (e) { assert.equal(e.status, status, e.message); return e.message; } assert.fail(`${status} 로 거절되어야 한다`); };
   const { pace } = await import(`${D}/builtin-apps/distill/server/lively-ai/talk.js`);
   Object.assign(pace, { retryMs: [5, 5, 5], beatMs: 25 });
   const step = async (name, fn) => { let why = null; try { await fn(); } catch (e) { why = String(e?.stack ?? e).slice(0, 1600); } chk(name, why === null, why); };
@@ -312,6 +316,29 @@ await policyWorld("distill_lively", async ({ W1, W2, chk, inW, own, sql }) => {
   await step("D3 한 워크스페이스에서 함께 도는 배치는 둘이다 — 나머지는 차례를 기다린다", async () => {
     await wipe(); for (const k of ["a", "b", "c", "d"]) { await lane(k, { by: "lively" }); await source(k); } let most = 0; play(async (b) => { most = Math.max(most, cloud.open); await new Promise((r) => setTimeout(r, 40)); return skipAll(b); });
     const { rows } = await go(); assert.deepEqual([rows.length, rows.every((r) => r.status === "done"), most, cloud.seen.length], [4, true, 2, 4]);
+  });
+
+  // ── 고르기와 보기 ──
+  await step("E1 도구로 고르고 상태를 본다", async () => {
+    await wipe(); await lane("a"); await lane("b"); const of = (v) => [v.workspace, v.others, v.duties.map((d) => [d.key, d.chosen, d.by])];
+    assert.deepEqual(of(await tool("org_distill_by_get")), [null, "account", [["a", null, "account"], ["b", null, "account"]]]);
+    assert.deepEqual(of(await tool("org_distill_by_set", { by: "lively", duty: "a" })), [null, "account", [["a", "lively", "lively"], ["b", null, "account"]]]);
+    assert.deepEqual(of(await tool("org_distill_by_set", { by: "lively" })), ["lively", "lively", [["a", "lively", "lively"], ["b", null, "lively"]]]);
+    assert.deepEqual(of(await tool("org_distill_by_set", { by: "account", duty: "b" })), ["lively", "lively", [["a", "lively", "lively"], ["b", "account", "account"]]]);
+    assert.deepEqual((await tool("org_distill_duty_list")).distillers.map((d) => [d.key, d.by]), [["a", "lively"], ["b", undefined]]);
+    assert.deepEqual(of(await tool("org_distill_by_set", { by: null, duty: "a" })), ["lively", "lively", [["a", null, "lively"], ["b", "account", "account"]]]); assert.equal((await tool("org_distill_by_set", { by: null })).others, "account");
+    const { use } = await tool("org_distill_by_get"); assert.deepEqual([use.state, use.used, use.limit, use.priced], ["open", OPEN.used, OPEN.limit, true]);
+    await refused(tool("org_distill_by_set", { by: "gemini" }), 400); await refused(tool("org_distill_by_set", {}), 400); await refused(tool("org_distill_by_set", { by: "lively", duty: "없음" }), 404); assert.equal(registry.get("org_distill_by_set").scope, "admin");
+    cloud.plan = null; assert.match(await refused(tool("org_distill_by_set", { by: "lively" }), 409), /쓸 수 없습니다/); assert.equal((await tool("org_distill_by_get")).use.state, "none"); cloud.planStatus = 500; await refused(tool("org_distill_by_set", { by: "lively" }), 503);
+    await tool("org_distill_by_set", { by: "account" }); cloud.planStatus = 200; cloud.plan = EX.plan_blocked.distill; await tool("org_distill_by_set", { by: "lively" }); assert.equal((await tool("org_distill_by_get")).use.message, EX.plan_blocked.distill.message, "다 써서 쉬는 중에도 고를 수 있다");
+    assert.ok((await sql(W1, `SELECT 1 FROM org_content_audit WHERE entity = 'org_distill_setting' AND actor = 'boss'`)).length >= 3);
+  });
+  await step("E2 실행 기록에 쓴 크레딧과 한 일이 보인다 — 맡은 업무가 없는 자료의 배치도", async () => {
+    await wipe(); await by("lively"); await lane("a", { priority: 1 }); await source("a"); await source("기타"); await source("기타");
+    play((b) => done({ items: b.duty.key ? [create("기록-글", mine(b))] : [], skipped: b.duty.key ? [] : [{ sources: mine(b), why: "잡담" }], used: { read_units: 1, items: 1, credits: b.duty.key ? 21 : 2 } })(b)); await go();
+    const { runs } = await tool("org_auto_runs"), rows = runs.filter((r) => r.kind === "d"); assert.deepEqual(rows.map((r) => [r.name, r.status, r.read, r.inserted, r.updated, r.credits]).sort(), [["a", "ok", 1, 1, 0, 21], ["맡은 업무가 없는 자료", "ok", 2, 0, 0, 2]].sort());
+    const d = await tool("org_auto_run_detail", { kind: "d", id: rows.find((r) => r.name === "a").id }); assert.deepEqual([d.items.map((i) => i.title), d.summary], [["제목 기록-글"], "새 글 1건"]);
+    assert.equal((await tool("org_auto_run_detail", { kind: "d", id: rows[0].id }, "u1")).summary, null, "구성원에게는 까닭을 보이지 않는다");
   });
   server.closeAllConnections(); server.close();
 });
