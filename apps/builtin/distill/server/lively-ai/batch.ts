@@ -200,7 +200,7 @@ async function settle(b: Batch, owner: string, rows: readonly Row[], end: End, f
   let retry: number[] = [], closing: Closing = { ok: true, note: null };
   if (end.end === "done") {
     const { items, skipped, left, used } = end.reply, bad = new Set(failed.map((f) => f.item));   // 저장하지 못한 글의 자료도 다룬 것이다 — 아래 retry 로 간다
-    for (const i of items) if (!bad.has(i)) t[i.op]++;
+    for (const i of items) if (!bad.has(i)) { t[i.op]++; if (i.dropped) note(`${i.name}에서 뺀 말(원문에서 확인하지 못함): ${i.dropped}`); }
     t.read_units += used.read_units; t.credits += used.credits;
     const dealt = new Set([...items, ...skipped, ...failed].flatMap((x) => x.sources));
     t.skipped += new Set(skipped.flatMap((x) => x.sources)).size;

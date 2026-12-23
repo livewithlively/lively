@@ -14,7 +14,7 @@
       "target_category": null, "default_type": null, "name_prefix": null, "by_thread": true
     },
     "workspace": {
-      "today": "2026-12-23", "policy": "인입 정책 요약", "writing": "조직의 서술 형식 안내", "locks": true,
+      "today": "2026-12-23", "policy": "인입 정책 요약", "review": false, "writing": "조직의 서술 형식 안내", "locks": true,
       "categories": [{ "key": "runtime-ops", "name": "실행 환경", "covers": "다루는 범위" }]
     },
     "sources": [

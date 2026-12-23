@@ -441,6 +441,19 @@ await policyWorld("distill_lively", async ({ W1, W2, chk, inW, own, sql }) => {
     assert.match(got[chat].body, /<https:\/\/acme\.com\/a\|보고서> 확인하고 고쳐 주세요 index\.html$/); assert.equal(got[chat].marks.includes("html_text"), false, "이름이 .html 로 끝날 뿐인 글은 그대로 보낸다"); assert.deepEqual([got[app].body, got[app].marks.includes("html_text")], [spa, false]);
   });
 
+  await step("G13 사람이 확인한 뒤에 쓰는 곳인지 알려 준다 — 아니면 검토 대기로 낸 글을 볼 사람이 없다", async () => {
+    const sent = async () => { await wipe(); await lane("a", { by: "lively" }); await source("a"); play(skipAll); await go(); const w = cloud.seen[0].workspace; return [w.review, /pending 금지/.test(w.policy)]; }, rule = (action, on = true) => sql(W1, `INSERT INTO org_ingest_policy(action, enabled) VALUES($1, $2)`, [action, on]);
+    try {
+      assert.deepEqual(await sent(), [false, true], "규칙이 없다"); await rule("auto"); await rule("confirm", false); assert.deepEqual(await sent(), [false, true], "켜진 확인 규칙이 없다");
+      await rule("confirm"); assert.deepEqual(await sent(), [true, false], "확인 규칙이 켜져 있다");
+    } finally { await sql(W1, `DELETE FROM org_ingest_policy`); }
+  });
+
+  await step("G14 원문과 견주어 뺀 말은 실행 기록에 남긴다 — 잠긴 자료의 것은 적지 않는다", async () => {
+    const run = async (o) => { await wipe(); await lane("a", { by: "lively", ...(o.who ? { requester: "u1" } : {}) }); const s = await source("a", o); play(done({ items: [{ ...create("뺀-글", [s]), dropped: "금요일에 배포한다" }, create("그냥-글", [s])] })); return (await go()).rows[0].result.notes; };
+    assert.deepEqual(await run({}), ["뺀-글에서 뺀 말(원문에서 확인하지 못함): 금요일에 배포한다"]); assert.deepEqual(await run({ who: ["u1", "u2"] }), []);
+  });
+
   // ── 알림, 워크스페이스, 차례 ──
   await step("D1 80%를 썼을 때와 멈췄을 때 관리자에게만, 한 주에 한 번씩 알린다", async () => {
     await wipe(); await lane("a", { by: "lively" }); const told = () => sql(W1, `SELECT member_id AS who, title FROM org_app_notification WHERE app_id = 'distill' ORDER BY created_at`);
