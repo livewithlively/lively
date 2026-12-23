@@ -70,8 +70,9 @@ function Get-NodeMajor($exe) {
   if ($null -eq $v) { return $null }
   return [int]$v.Major
 }
-# ⚠ 윈도우에서만 못 쓰는 판이 있다(#6707). libuv 1.49.0~1.50.x 를 담은 Node 는 윈도우 11 24H2 부터 파일 정보의 볼륨 번호(stat 의 dev)를
-#  0 으로 준다. 구조체의 칸 순서가 뒤바뀐 결함이고 libuv 1.51.0 이 고쳤다(libuv abe59d6 · 판마다 담긴 libuv 는 nodejs.org/dist/index.json 의 uv 칸).
+# ⚠ 윈도우에서만 못 쓰는 판이 있다(#6707). libuv 1.49.0~1.50.x 를 담은 Node 는 윈도우 11 24H2(빌드 26100)부터 파일 정보의 볼륨 번호
+#  (stat 의 dev)를 잘못 준다. NTFS 에서는 0 이고 ReFS 에서는 다른 값이다. 구조체의 칸 순서가 뒤바뀐 결함이고 libuv 1.51.0 이 고쳤다(libuv abe59d6 · 82cdfb7 ·
+#  판마다 담긴 libuv 는 nodejs.org/dist/index.json 의 uv 칸 · #6706 이 22.12 · 22.14 · 22.16 · 23.11 · 24.0 에서 재현하고 22.18 · 24.2 에서 나지 않는 것을 봤다).
 #  그 위에서는 같은 파일인지 볼 수 없어 세션의 파일이 저장되지 않는다(#6706). 사람의 Node 는 그대로 두고 전용 런타임을 깐다.
 $NODE_BAD = @(@("22.12.0", "22.16.99"), @("23.1.0", "23.99.99"), @("24.0.0", "24.1.99"))
 function Test-NodeBad($exe) {
