@@ -108,7 +108,15 @@ export function aiObj(label: string): string { return Object.hasOwn(AI_OBJ, labe
 
 export type CentralChoice = 'login' | 'alt' | null;
 /** (순수) 창의 글 — 시험이 문구를 이 함수로 본다. */
-export function centralLoginCopy(label: string, alt: string | null, pc?: string): { title: string; msg: string; line: string; login: string; alt: string | null } {
+export function centralLoginCopy(label: string, alt: string | null, pc?: string, inside = false): { title: string; msg: string; line: string; login: string; alt: string | null } {
+  //  (#6707) 내 컴퓨터의 격리 실행 — 라이블리에 연결한 계정을 빌려 쓴다(#6745).
+  if (inside) return {
+    title: `${label} 로그인이 한 번 필요해요`,
+    msg: `격리 실행은 라이블리에 연결한 ${label} 계정으로 일해요. 한 번 로그인하면 격리 실행과 중앙 컴퓨터에서 함께 써요.`,
+    line: '이 컴퓨터에 해 둔 로그인은 그대로예요. 로그인을 마치면 쓰던 글로 돌아와요.',
+    login: '로그인',
+    alt,
+  };
   if (pc) return {
     title: `${pc}에서 ${label} 로그인이 필요해요`,
     //  (원준 2026-12-18 «가져오기에서 … 카드로 이동해요 ~ 돌아와요 → ‹PC›에서 Claude에 로그인해주세요») 할 일 하나만 말한다.
@@ -130,8 +138,8 @@ export function centralLoginCopy(label: string, alt: string | null, pc?: string)
  * 창 — label: 사람 말 AI 이름(Claude · ChatGPT). alt: 그 AI 가 로그인된 내 컴퓨터 이름(있을 때만 버튼).
  *  답: 'login' 로그인하러 간다 · 'alt' 내 컴퓨터에서 연다 · null 취소(Esc · 바깥 누름 포함). 창을 닫는 그 순간 답한다.
  */
-export function askImportLogin(o: { label: string; alt?: string | null; pc?: string }): Promise<CentralChoice> {
-  const c = centralLoginCopy(o.label, o.alt || null, o.pc);
+export function askImportLogin(o: { label: string; alt?: string | null; pc?: string; inside?: boolean }): Promise<CentralChoice> {
+  const c = centralLoginCopy(o.label, o.alt || null, o.pc, o.inside);
   return new Promise((resolve) => {
     let done = false;
     const opener = document.activeElement as HTMLElement | null;

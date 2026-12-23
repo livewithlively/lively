@@ -11,7 +11,7 @@ import { computerBridge } from './me-computer.js';
 import { managedWorkspaces } from './switcher.js';   // 매니지드면 데스크톱 앱의 로그인 문이 다르다(클라우드 로그인 vs 주소 입력)
 import { rememberHelperSession } from '../lib/helper-sessions.js';
 import { rememberFirstPrompt } from './quick-session.js';
-import { runPrefs, sessionDefaults } from './run-prefs.js';   // «실행 컴퓨터» 설정값 — 새 세션 화면과 같은 자리에서 연다(#5999 · 상민 2026-12-12)
+import { prefNode, runPrefs, sessionDefaults } from './run-prefs.js';   // «실행 컴퓨터» 설정값 — 새 세션 화면과 같은 자리에서 연다(#5999 · 상민 2026-12-12)
 //  데스크톱 앱 받기는 잎 모듈(desktop-download.ts)에 있다 — 앱 문 · 안내 창이 이 파일의 무거운 의존(quick-session → run-picker)을 끌지 않게(#6543).
 import { desktopDownloader, desktopOs } from './desktop-download.js';
 export { desktopDownloader, desktopLink, desktopOs, pickDmg } from './desktop-download.js';
@@ -47,7 +47,7 @@ export async function openConnectRun(o: { text?: string | null; sessionId?: stri
   if (o.clearAsks) body.clear_asks = true;
   const ai = runPrefs().harness;
   if (ai) body.preferred_ai = ai;
-  const pref = sessionDefaults().nodeDefault; if (pref) body.node = pref;
+  const pref = sessionDefaults().nodeDefault; if (pref) { body.node = prefNode(pref); if (pref !== body.node) body.direct = true; }   // #6707 — 직접 실행을 고른 컴퓨터
   else {
     // 이 컴퓨터는 자동 선택의 힌트다. 구 앱이나 응답 없는 다리 때문에 연결 시작이 늦어지지 않게 한다.
     let timer: number | undefined;
