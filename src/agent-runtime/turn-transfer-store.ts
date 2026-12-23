@@ -2,7 +2,7 @@
 // 외부 호출 중에는 DB 연결을 잡고 있지 않는다. 프로세스가 중간에 죽어도 이미 점유한 동작은 다시 보내지 않는다.
 import { isDeepStrictEqual } from "node:util";
 import { itemsPool, one, q, withTx, type Db } from "../db/client.js";
-import { confirmTurnCheckpoint } from "./transfer-checkpoint.js";
+import { confirmRunPoint, confirmTurnCheckpoint } from "./transfer-checkpoint.js";
 import { lastConfirmed, revokeLease, saveConfirmed, type Confirmed } from "./execution-lease.js";
 import { currentWorkspaceId } from "./ports.js";
 import { versionOf } from "./transfer-artifacts.js";
@@ -40,7 +40,7 @@ export async function movedRuns(runs:readonly string[]):Promise<string[]> {
 export const inputClosed=async(run:string)=>!!await one(itemsPool,`SELECT 1 FROM (SELECT stage,note FROM org_execution_transfer WHERE run_ref=$1 ORDER BY id DESC LIMIT 1) m
   WHERE stage IN ('fenced','stopped','starting') OR stage='reserved' AND COALESCE(note->>'sealed','false')='true'`,[run]);
 /** 그 실행의 지금 자리를 정하는 마지막 인계. 확정 전에 그만둔 것은 세지 않는다. */
-export const lastTransfer=async (run:string):Promise<Transfer|null>=>extracted(await one(itemsPool,`SELECT payload FROM org_execution_transfer
+export const lastTransfer=async (run:string,db:Db=itemsPool):Promise<Transfer|null>=>extracted(await one(db,`SELECT payload FROM org_execution_transfer
   WHERE run_ref=$1 AND (stage<>'aborted' OR payload ? 'checkpoint') ORDER BY id DESC LIMIT 1`,[run]));
 /** 실행권을 거둔 다음 사람이 닫아 그만둔 이동 뒤에, 다시 연 세션의 시도 번호. 앞 시도는 그 컴퓨터에서 이미 끝내 다시 쓸 수 없다. */
 export const reopened=(m:Pick<Transfer,"id">)=>"re-"+m.id;
@@ -104,10 +104,10 @@ async function activeSource(c: Tx, a: Attempt, requireSource: boolean): Promise<
       const inbound = await arrivedAs(a,c);
       return !!inbound && isDeepStrictEqual(inbound.to,a);
     }
-    // 결과를 최종 커밋하기 전에 인계한다. 종료된 작업은 승인하지 않는다.
+    // 판이 뜬 적이 있는 마지막 작업만이다. 옮기기로 하고 그 자리에서 한 번 더 도는 작업은 앞 작업의 시도 번호를 쓴다(run-place의 nextPlace). 사람의 답을 기다리느라 끝난 작업도 다음 작업이 뜨기 전까지는 이 실행의 자리다.
     return !!await one(c, `SELECT s.id FROM org_agent_run_segment s JOIN org_agent_job j ON j.run_segment=s.id
-      WHERE s.run_id=$1 AND s.state='running' AND j.session_id=$2 AND j.status='running'
-        AND NOT j.cancel_requested FOR UPDATE OF s,j`, [run,a.attempt]);
+      WHERE s.run_id=$1 AND COALESCE(to_jsonb(s)->'moved'->>'attempt',j.session_id)=$2 AND j.started_at IS NOT NULL AND NOT j.cancel_requested AND NOT EXISTS(SELECT 1 FROM org_agent_run_segment n
+        JOIN org_agent_job k ON k.run_segment=n.id WHERE n.run_id=$1 AND n.n>s.n AND k.started_at IS NOT NULL) FOR UPDATE OF s,j`, [run,a.attempt]);
   }
   if (!a.run.startsWith("box-") || a.run !== a.conversation) return false;
   return !!await one(c, `SELECT id FROM org_session_state WHERE id=$1 AND owner=$2 AND harness=$3
@@ -126,10 +126,13 @@ async function canWrite(c: Tx, a: Attempt) {
   if (a.run.startsWith("box-") && a.attempt!==a.run) return false;
   return activeSource(c,a,true);
 }
-export async function attemptCanWrite(a: Attempt) {
+/** 그 실행의 장부를 잠그고 본다. 같은 트랜잭션에서 이어 적는 동안 실행권이 넘어가지 않는다. */
+export async function attemptWrites(c: Tx, a: Attempt) {
   if (!scoped(a)) return false;
-  return withTx(async c => { await lock(c,a); return canWrite(c,a); });
+  await lock(c,a);
+  return canWrite(c,a);
 }
+export const attemptCanWrite = (a: Attempt) => withTx(c => attemptWrites(c,a));
 
 // 번호는 실제 동작을 계획하는 시점에 코어가 발급한다. 동일 번호의 결과 불명은 자동 재전송 금지다.
 export async function claimTransferEffect(a: Attempt, operation: number, proxy?: {session:string; digest:string}): Promise<"blocked"|"claimed"|"done"|"uncertain"> {
@@ -249,8 +252,9 @@ export function transferJournal(): TransferJournal {
       const existing = await last(c,from);
       if (existing && (existing.stage==="aborted" ? from.attempt!==reopened(existing) : existing.stage!=="running" || !isDeepStrictEqual(existing.to,from))) return false;
       if (!await canWrite(c,from)) return false;
-      if (await one(c,`SELECT 1 FROM org_execution_transfer WHERE run_ref=$1 AND from_attempt=$2
-        AND payload->>'sourceDone'='true' LIMIT 1`,[from.run,from.attempt])) return false;
+      // 다음 구간이 이미 줄을 섰으면 그 구간이 이 실행의 자리가 된다. 뜬 다음에 거기서 다시 고른다. 끊긴 자리를 잇는 것은 막지 않는다.
+      const run=inId("r",from.run);
+      if (run && !m.lost && await one(c,`SELECT 1 FROM org_agent_run_segment s LEFT JOIN org_agent_job j ON j.run_segment=s.id WHERE s.run_id=$1 AND s.state<>'ended' AND j.started_at IS NULL LIMIT 1`,[run])) return false;
       // 이미 사용했던 출발 시도 번호(늦은 결과가 남을 수 있음)를 재발급하지 않는다.
       return !!await one(c,`INSERT INTO org_execution_transfer(move_id,run_ref,from_attempt,to_attempt,stage,payload)
         SELECT $1,$2,$3,$4,'reserved',$5::jsonb WHERE clock_timestamp()<to_timestamp($6::double precision / 1000)
@@ -301,7 +305,7 @@ export function transferJournal(): TransferJournal {
         // 끊긴 자리는 결과를 확인할 수 없는 동작을 남긴다. 복구를 막지 않고, 되감은 턴이 같은 동작을 되풀이하지 못하게 표시한다.
         // 앞선 복구가 되감은 동작은 이미 알렸고 이 시도의 일이 아니다. 그것까지 세면 한 번 복구한 세션은 다시 옮기지 못한다.
         if (!prev.lost && await one(c,"SELECT 1 FROM org_execution_effect WHERE run_ref=$1 AND done_at IS NULL AND replay_of IS NULL LIMIT 1",[a.run])) return false;
-        if (!await confirmTurnCheckpoint(c,prev,next.checkpoint)) return false;
+        if (!await (inId("r",a.run) ? confirmRunPoint : confirmTurnCheckpoint)(c,prev,next.checkpoint)) return false;
         if (await one(c,"SELECT 1 WHERE clock_timestamp() >= to_timestamp($1::double precision/1000)",[prev.seat.expiresAt])) return false;
         // 임대가 남아 있거나 그 사이 다시 받아 갔으면 저쪽이 아직 쓸 수 있다. 끝난 임대만 거둘 수 있다.
         if (!await revokeLease(c,a,!!prev.lost)) return false;
@@ -340,7 +344,7 @@ export async function finishTransferSource(a:Attempt, move:Transfer, host:Pick<T
       const active = await last(c,a);
       if (active?.stage==="reserved" && active.id!==move.id) return "retry" as const;
       if (!await canWrite(c,a)) return "retry" as const;
-      const next:Transfer={...current,stage:"aborted",...(inId("r",a.run)?{sourceDone:true}:{}),
+      const next:Transfer={...current,stage:"aborted",
         ...(current.stage==="reserved"?{releasePending:true}:{})};
       if (!await one(c,`UPDATE org_execution_transfer SET payload=$1::jsonb,stage='aborted',updated_at=now()
         WHERE move_id=$2 AND run_ref=$3 AND payload=$4::jsonb RETURNING id`,

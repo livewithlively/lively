@@ -1989,8 +1989,7 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
   app.post("/api/ui/terminal/sessions/:id/place", auth, wrap(async (req, res) => {
     const id = String(req.params.id), me = idOf(userOf(req));
     const { node, beside } = (req.body ?? {}) as { node?: unknown; beside?: unknown };
-    const centralLogin = "중앙 컴퓨터에 AI 로그인이 없어 이어갈 수 없어요. 내 프로필의 «AI 계정 연결»에서 로그인한 뒤 다시 눌러 주세요.";
-    const m = await import("../agent-runtime/transfer-control.js");
+    const [m, { CENTRAL_LOGIN, cannotPick, moveRefused }] = await Promise.all([import("../agent-runtime/transfer-control.js"), import("../agent-runtime/transfer-texts.js")]);
     //  양쪽에서 고친 파일이 있어 멈춘 이동을, 받는 쪽의 것은 두고 이 대화의 것은 새 폴더에 두기로 하고 잇는다.
     if (beside === true) {
       if (!await m.moveBeside(id, me)) throw new HttpError(409, "파일을 정하느라 기다리는 이동이 없어요. 화면을 새로고침해 주세요.");
@@ -1999,38 +1998,30 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
     if (typeof node !== "string" || node.length > 64) throw new HttpError(400, "어느 컴퓨터에서 이어갈지 골라 주세요");
     const now = await m.placeStatus(id, me);
     if (!now) throw new HttpError(404, NO_PLACE);
+    //  쉬느라 꺼 둔 게스트의 세션이면 켜서 파일을 가져온다(#6707). 그 밖에 꺼진 컴퓨터는 켤 수 없다.
+    if (now.place.kind === "node") await (await import("../agent-runtime/box-live.js")).wake(now.place).catch(() => false);
     //  지금 컴퓨터가 꺼져 있으면 옮기는 것이 아니라 중앙이 이어받는 것이다. 그 컴퓨터에 물을 수 없으니 마지막 확정 지점에서 잇는다.
     if (!node && now.place.kind === "node" && !nodeOnline(now.place.id)) {
       const got = await (await import("../agent-runtime/execution-watch.js")).promptForLost(id, true);   // 고르는 창이 «저장된 곳부터 이어간다» 고 알린 다음이다
       if (got === "started" || got === "soon") { res.json({ ok: true, status: got === "soon" ? "recovering" : "reserved" }); return; }
       throw new HttpError(409, got === "unconfirmed" ? "중앙 컴퓨터에 저장된 내용이 없어 이어갈 수 없어요. 그 컴퓨터가 다시 연결되면 이어져요."
-        : got === "login" ? centralLogin
+        : got === "login" ? CENTRAL_LOGIN
         : got === "unavailable" ? "지금은 중앙 컴퓨터에서 이어갈 수 없어요. 잠시 뒤 다시 해 주세요."
         : "이 세션의 파일은 그 컴퓨터에만 있어 중앙 컴퓨터에서 이어갈 수 없어요. 그 컴퓨터가 다시 연결되면 이어져요.", { body: { status: got } });
     }
     const pick = now.choices.find((c) => (c.place.kind === "node" ? c.place.id : "") === node);
     if (!pick) throw new HttpError(404, "고른 컴퓨터를 찾지 못했어요");
-    const cannot: Record<string, string> = {
-      here: "이미 그 컴퓨터에서 돌고 있어요", offline: "그 컴퓨터가 꺼져 있어요", connecting: "그 컴퓨터가 막 연결됐어요. 잠시 뒤 다시 해 주세요",
-      update: "그 컴퓨터의 라이블리 앱을 업데이트해 주세요", harness: "그 컴퓨터에 이 세션의 AI가 없어요", login: "그 컴퓨터에서 AI에 로그인해 주세요",
-      "harness-unsupported": "이 AI의 세션은 아직 컴퓨터를 바꿀 수 없어요", cpus: "그 컴퓨터의 CPU가 부족해요", memory: "그 컴퓨터의 메모리가 부족해요",
-      compute: "이번 주 컴퓨팅 크레딧을 다 써서 중앙 컴퓨터에서 이어갈 수 없어요",
-    };
-    if (!pick.fit) throw new HttpError(409, !node && pick.why === "login" ? centralLogin : cannot[pick.why ?? ""] ?? "그 컴퓨터로는 바꿀 수 없어요", { body: { status: pick.why } });
+    if (!pick.fit) throw new HttpError(409, cannotPick(pick.why, !node), { body: { status: pick.why } });
     const r = await m.requestTransfer(id, undefined, me, {
       reason: "사용자가 화면에서 컴퓨터를 골랐다", remaining: "이어서 진행한다", tools: [], chosen: true, destination: pick.place,
     });
-    const why: Record<string, string> = {
-      unsupported: "이 서버에서는 세션의 컴퓨터를 바꿀 수 없어요", unavailable: "지금은 컴퓨터를 바꿀 수 없어요. 잠시 뒤 다시 해 주세요",
-      "already-here": "이미 그 컴퓨터에서 돌고 있어요", "already-planned": "이미 다른 컴퓨터로 바꾸고 있어요. 먼저 취소해 주세요",
-    };
-    if (!("plan" in r)) throw new HttpError(409, why[r.status] ?? "컴퓨터를 바꿀 수 없어요", { body: { status: r.status } });
+    if (!("plan" in r)) throw new HttpError(409, moveRefused(r.status), { body: { status: r.status } });
     res.json({ ok: true, ...r });
   }));
   app.delete("/api/ui/terminal/sessions/:id/place", auth, wrap(async (req, res) => {
-    const { cancelTransfer } = await import("../agent-runtime/transfer-control.js");
+    const [{ cancelTransfer }, { TOO_LATE }] = await Promise.all([import("../agent-runtime/transfer-control.js"), import("../agent-runtime/transfer-texts.js")]);
     const v = await cancelTransfer(String(req.params.id), idOf(userOf(req)));
-    if (v === "too-late") throw new HttpError(409, "이미 바꾸기 시작해 취소할 수 없어요. 끝난 뒤 다시 바꿔 주세요");
+    if (v === "too-late") throw new HttpError(409, TOO_LATE);
     res.json({ ok: v === "cancelled" });
   }));
   // 세션 수정 — 초대 명단은 소유자만, 이름만 고칠 때는 입장 가능한 초대 멤버도 허용한다.

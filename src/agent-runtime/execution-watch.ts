@@ -5,15 +5,17 @@ import { getNode } from "../node/store.js";
 import { listCentralSessions, nodeOnline, nodeRpc, nodeSessionGone, nodeSessionRow, nodeSupports, onNodeLease, onStopKey } from "../node/registry.js";
 import { redactString } from "../org/ingest/redact.js";
 import { currentTenant, withTenant } from "../org/tenant-context.js";
-import { boxes, boxRow, capsOf, centralLogin, grownSpec } from "./box-live.js";
+import { boxes, boxRow, capsOf, centralLogin, computeSpent, grownSpec, resting } from "./box-live.js";
 import type { SessionInfo } from "../terminal/catalog.js";
 import { parseReportedPhase } from "../terminal/phase.js";
 import { getOpt, sessionGoneVerdict } from "../terminal/tmux-exec.js";
 import { portableTransferBackend } from "./portable-transfer.js";
-import { grantLease, leaseOf, noteLease, renewLeases, revokeLease, type LeaseRow } from "./execution-lease.js";
+import { dropLease, leaseOf, noteLease, offerLease, renewLeases, revokeLease, type AskNode, type LeaseRow } from "./execution-lease.js";
 import { LEASE_GRACE_MS, LEASE_MS } from "./lease-terms.js";
 import { forgetOldFiles } from "./transfer-files.js";
 import { bindResourceHandoff } from "../capabilities/session-resources.js";
+import { runGuard } from "./run-guard.js";
+import { centralRuns, eitherBackend, homeNode, runs as runBackend } from "./run-live.js";
 import { behind, bindTransferBackend, placesFor, requestRespec, takeOver, takeOverOverdue, transferAtBoundary, type TransferBackend } from "./transfer-control.js";
 import { askedSessionEffect, attemptCanWrite, beginSessionEffect, closeTurnEffects, effectKinds, endSessionEffect, inputClosed, sessionPoint, type EffectAnswer } from "./turn-transfer-store.js";
 import type { StopMark } from "./transfer-artifacts.js";
@@ -23,12 +25,13 @@ let bound=false;
 export function bindExecution():void {
   if (bound) return;
   bound=true;
-  const backend:TransferBackend={...portableTransferBackend(boxes),idle:isIdle,pendingWork,grown:grownSpec,
+  const backend:TransferBackend={...eitherBackend({...portableTransferBackend(boxes),idle:isIdle,pendingWork,grown:grownSpec},runBackend),
     later(run,ms) {
       const tenant=currentTenant();
       const go=()=>void run().catch(e=>logger.warn({err:(e as Error).message},"세션 이동을 정비로 미룬다"));
       setTimeout(()=>tenant ? withTenant(tenant,go) : go(),ms).unref();
     },
+    resting,
     placeName:async p=>p.kind==="central" ? "중앙 컴퓨터" : (await getNode(p.id).catch(()=>null))?.name || p.id};
   bindTransferBackend(()=>backend);
   onNodeLease(answerLeases);
@@ -44,11 +47,13 @@ export function bindExecution():void {
   });
 }
 
-/** 옮기는 사이인가, 임대를 가지고 도는 노드가 있나. 둘 다 아니면(중앙, 이 기능 전에 뜬 노드 세션) null이다. */
+const eitherOf=(run:string)=>run.startsWith("box-") ? boxes : runBackend;
+
+/** 옮기는 사이인가, 임대를 가지고 도는 노드가 있나. 둘 다 아니면(중앙, 이 기능 전에 뜬 노드 세션, 쉬느라 꺼 둔 게스트) null이고, 평소대로 되살린다. */
 export async function trackedAt(session:string):Promise<"moving"|{node:string}|null> {
   if (!session.startsWith("box-")) return null;
   const [moving,l]=await Promise.all([inputClosed(session),leaseOf(session)]);
-  return moving ? "moving" : l && !l.revoked ? {node:l.node} : null;
+  return moving ? "moving" : l && !l.revoked && !await resting({kind:"node",id:l.node}) ? {node:l.node} : null;
 }
 
 /** 옮긴 적이 있는 세션이 지금 도는 노드. 중앙이면 빈 글이고, 옮긴 적이 없으면 null이다. */
@@ -59,6 +64,7 @@ export async function movedTo(session:string):Promise<string|null> {
 }
 
 // ── 임대 ──
+const ask:AskNode=(node,q)=>nodeRpc(node,"exec",q);
 const takeovers=new Map<string,ReturnType<typeof setTimeout>>();
 // 정비는 요청이 있을 때 돈다. 아무도 보고 있지 않아도 제때 이어받도록, 갱신할 때마다 만료 직후를 맞춰 둔다.
 function watch(run:string,ms=LEASE_MS+LEASE_GRACE_MS+1_000) {
@@ -89,7 +95,7 @@ async function answerLeases(node:string,seats:{run:string;attempt:string}[]) {
     if (l && (l.revoked || l.attempt!==s.attempt || l.node!==node)) { gone.push(s.attempt); continue; }
     if (l) continue; // 방금 바뀌었다. 다음 청에 다시 본다.
     // 임대 없이 옮기려고 멈춘 시도거나, 임대를 붙이다 응답을 잃은 시도다. 장부가 말하는 지금의 시도와 견준다.
-    const a=await boxes.resolve(s.run);
+    const a=await eitherOf(s.run).resolve(s.run);
     if (a && (a.attempt!==s.attempt || a.place.kind!=="node" || a.place.id!==node || !await attemptCanWrite(a))) gone.push(s.attempt);
     else if (!hold.includes(s.attempt)) free.push(s.attempt);
   }
@@ -103,20 +109,16 @@ async function answerLeases(node:string,seats:{run:string;attempt:string}[]) {
 const guarded=async(a:Attempt)=>!!(await boxRow(a.run))?.folder && await centralLogin(a.identity,a.harness)!==false;
 /** 노드에서 도는 세션을 이어받을 수 있는 상태로 만든다. */
 async function adopt(a:Attempt,moving=false):Promise<LeaseRow|null> {
-  if (a.place.kind!=="node" || !nodeSupports(a.place.id,"exec")) return null;
-  if (!moving && !await guarded(a)) return null;
-  // 노드는 방금 알려 준 제 시각부터 세고, 중앙은 그 답을 받은 지금부터 센다. 중앙의 임대가 늘 더 늦게 끝난다.
-  const ref={session:a.run,run:a.run,attempt:a.attempt};
-  const clock=await nodeRpc<{state?:string;at?:number}>(a.place.id,"exec",{op:"observe",...ref}).catch(()=>null);
-  if (clock?.state!=="running" || !await grantLease(itemsPool,a)) return null;
-  const got=await nodeRpc<{ok?:boolean;code?:string}>(a.place.id,"exec",{op:"adopt",...ref,leased:true,from:clock.at}).catch(()=>null);
-  if (got?.ok!==true) {
-    await itemsPool.query("DELETE FROM org_execution_lease WHERE run_ref=$1 AND attempt=$2 AND revoked_at IS NULL",[a.run,a.attempt]);
-    return null;
-  }
-  watch(a.run);
-  return leaseOf(a.run);
+  if (!moving && !await guarded(a) || a.place.kind!=="node" || !nodeSupports(a.place.id,"exec")) return null;
+  const no=await offerLease(a,a.run,ask);
+  if (!no) { watch(a.run); return leaseOf(a.run); }
+  logger.info({session:a.run,node:a.place.id,why:no.why},"임대를 두지 못했다. 연결이 끊기면 이어받지 않는다");
+  await dropLease(a);
+  return null;
 }
+/** 등록 에이전트의 실행. */
+export const runs=runGuard({ask,online:nodeOnline,watch,home:homeNode,central:async()=>await centralRuns() && !await computeSpent(),
+  name:async node=>(await getNode(node).catch(()=>null))?.name || node,carry:async(run,o)=>(await (await import("./live.js")).agentRuntime()).carry(run,o)});
 
 /** 옮기는 동안만 두는 임대. 멈출 수 없는 옛 판이면 두지 못하고, 그때는 그 컴퓨터가 끝났다고 답해야 옮긴다. */
 export async function holdForMove(a:Attempt):Promise<void> {

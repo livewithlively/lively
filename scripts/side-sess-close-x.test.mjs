@@ -23,12 +23,12 @@ const ok = (cond, name) => { assert.ok(cond, name); console.log(`ok  ${name}`); 
 const SIDE = read("web/v2/side.ts");
 const CSS = read("public/styles/40-v2.css");
 
-// ── ① [AI 세션] 목록의 치우기 — #4158 부터 세션 줄은 **가운데 전체 목록**(bins.ts renderSessAll)이 든다 ──────────
+// ── ① [AI 세션] 목록의 치우기 — #4158 부터 세션 줄은 **가운데 전체 목록**(sess-all-screen.ts)이 든다 ──────────
 //  사이드바(renderSessions)는 프로젝트 리스트가 됐다(회의 #3977 «중복 세션 사이드바 제거») — 세션 줄 자체가 없다
 //   (scripts/sess-all.test.mjs S1). 그래서 «몇백 줄 명부에서 한 줄도 못 접는다» 를 막는 자리도 그 목록으로 옮겨 온다.
-const BINS = read("web/v2/bins.ts");
-const all = BINS.slice(BINS.indexOf("export function renderSessAll("));
-ok(BINS.indexOf("export function renderSessAll(") > 0, "① [AI 세션] 전체 목록(renderSessAll)을 찾는다");
+const SCREEN = read("web/v2/sess-all-screen.ts");
+const all = SCREEN.slice(SCREEN.indexOf("export function renderSessAll("));
+ok(SCREEN.indexOf("export function renderSessAll(") > 0, "① [AI 세션] 전체 목록(renderSessAll)을 찾는다");
 ok(/hooks\.onDismiss\(s\)/.test(all),
   "① ★[AI 세션] 목록에서 내 세션 줄을 치울 수 있다 — 끄면 몇백 줄 명부에서 한 줄도 못 접는다(#3568)");
 ok(/v && verdictStands\(v\)/.test(all),

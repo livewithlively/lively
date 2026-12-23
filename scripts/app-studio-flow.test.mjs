@@ -1,17 +1,15 @@
-// 앱 만들기 흐름의 순수 부분(web/lib/studio-flow.ts) — AI 답의 표식을 읽고, 단계마다 보낼 글을 만든다(#4592 원준 2026-10-11).
-//  컴파일된 모듈(public/app/lib/studio-flow.js)을 돌린다 — 빌드가 없으면 건너뛰고 그 사실을 적는다(CI 의 run-tests --build 가 돈다).
+// 앱 만들기 흐름의 순수 부분(apps/builtin/builder/ui/flow.ts · web/lib/studio-flow.ts) — AI 답의 표식을 읽고, 단계마다 보낼 글을 만든다(#4592 원준 2026-10-11).
 //  이게 틀리면: AI 가 기획 카드를 보냈는데 화면이 「쓰는 중」 에 멈추거나, 걸음 표시가 안 움직이거나, 점검 줄이 안 채워지거나,
 //   사본 id 가 규칙(소문자 영숫자/- 32자)을 어겨 저장이 거부된다.
 import { strict as assert } from "node:assert";
-import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { loadAppModule } from "./app-ui-load.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
-//  STUDIO_FLOW_JS — 다른 빌드(fail-first · 옛 트리)를 물릴 때. 없으면 이 트리의 빌드.
-const mod = process.env.STUDIO_FLOW_JS || join(root, "public/app/lib/studio-flow.js");
-if (!existsSync(mod)) { console.log("app-studio-flow: 빌드 없음(public/app/lib/studio-flow.js) — 건너뜀"); process.exit(0); }
-const F = await import(mod);
+//  앱의 흐름(flow.ts) + 셸과 함께 쓰는 규칙(web/lib/studio-flow.ts) — 앱은 뒤엣것을 @lively/shell 로 받는다.
+const SHARED = "web/lib/studio-flow.ts";
+const F = { ...await loadAppModule(SHARED), ...await loadAppModule("apps/builtin/builder/ui/flow.ts", { "@lively/shell": `export * from "./${SHARED}";` }) };
 let pass = 0, fail = 0;
 const check = (ok, what, extra) => { if (ok) pass++; else { fail++; console.log("FAIL ", what, extra == null ? "" : JSON.stringify(extra)); } };
 
@@ -190,7 +188,7 @@ check(/시험해 보는 세션/.test(tb2) && /meeting-notes/.test(tb2) && /app_s
 //  #5827 — 앱 표(apps.ts)의 에이전트 앱 소개에 든 「판정」(승인 · 반려를 내리는 일 · 「판정함」)도 버전과 무관해 허용한다.
 {
   const { readFileSync } = await import("node:fs");
-  const files = ["web/v2/publish-preview.ts", "web/v2/app-studio.ts", "web/v2/app-review.ts", "web/v2/builder.ts", "web/v2/builder-model.ts", "web/v2/app-try-session.ts", "web/v2/apps.ts", "web/v2/app-versions.ts", "web/v2/session-app-pane.ts", "web/lib/app-menu.ts", "web/lib/studio-flow.ts", "web/lib/builder-flow.ts"];
+  const files = ["apps/builtin/builder/ui/publish-preview.ts", "apps/builtin/builder/ui/studio.ts", "apps/builtin/builder/ui/review.ts", "apps/builtin/builder/ui/app.ts", "apps/builtin/builder/ui/model.ts", "apps/builtin/builder/ui/try-session.ts", "web/v2/apps.ts", "web/v2/app-versions.ts", "web/v2/session-app-pane.ts", "web/lib/app-menu.ts", "apps/builtin/builder/ui/flow.ts", "web/lib/studio-flow.ts", "web/lib/builder-flow.ts"];
   const left = [];
   for (const f of files) {
     const src = readFileSync(join(root, f), "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|\s)\/\/.*$/gm, "");
@@ -203,7 +201,7 @@ check(/시험해 보는 세션/.test(tb2) && /meeting-notes/.test(tb2) && /app_s
 //  이 멘트 없이» · ② 묶음 #1 «AI 풍의 어조» · «- 이런 하이픈? 이건 왜캐쓰는거야») — 주석을 걷은 소스의 한글 글자열에서 본다. AI 에게 가는 글(studio-flow)은 화면 글이 아니라 뺀다.
 {
   const { readFileSync } = await import("node:fs");
-  const files = ["web/v2/app-studio.ts", "web/v2/app-review.ts", "web/v2/wire-board.ts", "web/v2/builder.ts", "web/v2/app-try-session.ts", "web/v2/app-versions.ts", "web/v2/publish-preview.ts"];
+  const files = ["apps/builtin/builder/ui/studio.ts", "apps/builtin/builder/ui/review.ts", "apps/builtin/builder/ui/wire-board.ts", "apps/builtin/builder/ui/app.ts", "apps/builtin/builder/ui/try-session.ts", "web/v2/app-versions.ts", "apps/builtin/builder/ui/publish-preview.ts"];
   const dash = [], label = [];
   let seen = 0;
   for (const f of files) {
@@ -389,8 +387,8 @@ check(/시험해 보는 세션/.test(tb2) && /meeting-notes/.test(tb2) && /app_s
   //  C1 — 앱빌더 · 앱 찾기 · 실행할 곳 화면 글에 «—» 와 합니다체가 없다. 주석을 걷은 소스의 따옴표 글(한글이 든 것)만 본다.
   //   AI 에게 가는 글(lib/studio-flow 의 brief)은 화면 글이 아니라 뺐다.
   const { readFileSync } = await import("node:fs");
-  const files = ["web/v2/builder.ts", "web/v2/builder-model.ts", "web/v2/app-studio.ts", "web/v2/app-review.ts", "web/v2/wire-board.ts", "web/v2/app-try-session.ts", "web/v2/apps.ts",
-    "web/v2/app-spec-page.ts", "web/v2/publish-preview.ts", "web/v2/app-instance.ts", "web/v2/run-prefs.ts", "web/v2/mobile.ts", "web/v2/notify-bell.ts", "web/v2/quick-session.ts", "web/lib/app-menu.ts",
+  const files = ["apps/builtin/builder/ui/app.ts", "apps/builtin/builder/ui/model.ts", "apps/builtin/builder/ui/studio.ts", "apps/builtin/builder/ui/review.ts", "apps/builtin/builder/ui/wire-board.ts", "apps/builtin/builder/ui/try-session.ts", "web/v2/apps.ts",
+    "apps/builtin/builder/ui/spec-page.ts", "apps/builtin/builder/ui/publish-preview.ts", "web/v2/app-instance.ts", "web/v2/run-prefs.ts", "web/v2/mobile.ts", "web/v2/notify-bell.ts", "web/v2/quick-session.ts", "web/lib/app-menu.ts",
     "web/v2/app-runtime.ts", "web/v2/app-session.ts"];
   const left = [];
   for (const f of files) {

@@ -1,45 +1,48 @@
 // #6704. 노드의 실행 자리를 이 컴퓨터의 tmux·하네스·프로세스에 잇는다. 판정과 순서는 exec-seat.ts에 있다.
 import { execFile } from "node:child_process";
-import path from "node:path";
 import { promisify } from "node:util";
 import type { LivelyUser } from "../context.js";
 import { applyValidatedInvites, createSession, killSession } from "../terminal/terminal-sessions.js";
-import { resolveRootPath } from "../terminal/profiles.js";
-import { harnessIo } from "../terminal/harness-io/adapter.js";
-import { locateTranscript } from "../terminal/harness-io/locate.js";
-import { findCodexRolloutAt, forkHomes } from "../terminal/session-fork-copy.js";
-import { forkCopyDest } from "../terminal/session-fork.js";
-import { SEAT_ARGV0, tenantSlug } from "../terminal/catalog.js";
+import { ensureMemberOsUser } from "../terminal/profiles.js";
+import { SEAT_ARGV0 } from "../terminal/catalog.js";
 import { endSeat, holdSeat, leaseSeat } from "../terminal/local-seats.js";
-import { tmuxInSessionContainer } from "../terminal/session-tmux.js";
 import { listSessionPanePids, muxServer, sessionGoneOnNode, tmuxQuiet } from "../terminal/tmux-exec.js";
 import { removeSessionTokens } from "../terminal/session-token-file.js";
+import { stopJobPane } from "./job-pane.js";
 import { ensureGuard } from "./lease-guard.js";
+import { probeSessionProcTable, sessionPanePids } from "../sessions/container-jobs.js";
 import { readProcTable, sessionJobDetails } from "../sessions/session-rss.js";
 import type { SeatHost } from "./exec-seat.js";
+import { CONTAINER_GATEWAY, contained, memberFiles } from "./member-files.js";
+import { seatFiles, transcriptAt, transcriptHome } from "./seat-files.js";
+import { ownFiles } from "./workspace-jobs.js";
 
 const run=promisify(execFile);
-const contained=()=>tmuxInSessionContainer(tenantSlug());
+// 고객 컴퓨터의 게스트에서는 세션의 파일이 그 사람의 파일 도우미에게만 보인다. 그 밖의 노드는 null이고, 이 프로세스가 직접 다룬다.
+const osUserOf=(user:unknown)=>ensureMemberOsUser(user as LivelyUser);
+// 등록 에이전트의 작업(job-…)도 같은 자리 규약으로 멈추고 잇는다(#6706). 사람 세션과 이름만 다르다.
+const isJob=(session:string)=>session.startsWith("job-"), panePids=(session:string)=>listSessionPanePids(isJob(session) ? "job-" : "box-");
 
 export const nodeSeatHost:SeatHost={
   now:Date.now, broker:()=>contained() ? {hold:q=>holdSeat(q),lease:q=>leaseSeat(q),end:q=>endSeat(q)} : null,
   guard:async()=>contained() || ensureGuard(),
   async holdable(session) {
     if (process.platform==="win32") return true;
-    const pids=(await listSessionPanePids()).panes.get(session)??[];
+    const pids=(await panePids(session)).panes.get(session)??[];
     const args=await Promise.all(pids.map(p=>run("ps",["-ww","-o","args=","-p",String(p)],{timeout:3_000}).then(r=>r.stdout,()=>"")));
     return args.length>0 && args.every(a=>a.includes(SEAT_ARGV0));
   },
   async input(session,on) { await tmuxQuiet(["select-pane",on?"-e":"-d","-t",session]); },
   // 목록을 못 본 것과 그 세션이 없는 것을 가른다. 서버가 아예 없으면 확답 술어에 한 번 더 묻는다.
   async panes(session) {
-    const seen=await listSessionPanePids();
+    const seen=await panePids(session);
     if (seen.ok) return seen.panes.get(session)??[];
     return await sessionGoneOnNode(session).catch(()=>false) ? [] : null;
   },
   mux:muxServer,
   gone:session=>sessionGoneOnNode(session),
   async close(session) {
+    if (isJob(session)) return void await stopJobPane(session);
     await killSession({} as LivelyUser,session,{admin:true});
     await removeSessionTokens(session);
   },
@@ -50,30 +53,24 @@ export const nodeSeatHost:SeatHost={
   },
   async jobs(session) {
     // 윈도우는 프로세스 그룹이 없어 하네스의 도우미와 작업을 가를 수 없다. 하네스가 훅으로 알린 작업 수를 게이트웨이가 먼저 본다.
-    // 컨테이너 안의 프로세스도 여기서 보이지 않는다.
-    if (process.platform==="win32" || contained()) return [];
-    const [seen,table]=await Promise.all([listSessionPanePids(),readProcTable()]);
+    if (process.platform==="win32") return [];
+    // 컨테이너 안의 프로세스는 여기서 보이지 않는다. 그 안에 묻는다.
+    if (contained()) {
+      const [pids,inside]=await Promise.all([sessionPanePids(session),probeSessionProcTable(session).catch(()=>new Map())]);
+      return pids && inside.size ? sessionJobDetails(inside,new Map([[session,pids]])).get(session)??[] : null;
+    }
+    const [seen,table]=await Promise.all([panePids(session),readProcTable()]);
     const roots=seen.panes.get(session);
     if (!seen.ok || !table.size || !roots?.some(pid=>table.has(pid))) return null;
     return sessionJobDetails(table,new Map([[session,roots]])).get(session)??[];
   },
-  async transcript(q) {
-    if (q.harness==="codex") {
-      const {codexHome}=forkHomes({userId:q.owner} as LivelyUser,null,q.hostProfile);
-      return findCodexRolloutAt({osUser:null,codexHome},q.conversation);
-    }
-    const io=harnessIo(q.harness);
-    if (!io || (io.convIdOk && !io.convIdOk(q.conversation))) return null;
-    return (await locateTranscript(io,{cwd:q.dir,convId:q.conversation,owner:q.owner,reportedPath:q.reported}))?.file??null;
-  },
-  async destination(user,q) {
-    const homes=forkHomes(user,null,q.hostProfile);
-    if (q.harness==="codex") {
-      // 같은 대화의 파일이 둘이면 코덱스가 어느 쪽을 이을지 알 수 없다. 이미 있으면 그 자리를 쓴다.
-      const have=await findCodexRolloutAt({osUser:null,codexHome:homes.codexHome},q.conversation);
-      if (have) return have;
-    }
-    const cwd=(await resolveRootPath(user,q.rootKey||"personal",q.subpath||"",null)).abs;
-    return forkCopyDest({harness:q.harness,convId:q.conversation,cwd:path.resolve(cwd),...homes,sourceName:q.sourceName,firstLine:q.firstLine});
+  transcript:async q=>transcriptAt(q,await osUserOf({userId:q.owner})),
+  destination:async (user,q)=>transcriptHome(user,q,await osUserOf(user)),
+  files:async owner=>seatFiles(await osUserOf({userId:owner})),
+  async work(a) {
+    const osUser=await osUserOf(a.user ?? {userId:a.owner});
+    if (!osUser) return ownFiles(a);
+    // 받은 주소는 서버의 바깥 주소다. 게스트의 세션은 사설망에 닿지 못하므로 컨테이너 안에서 서버로 가는 길로 바꾼다.
+    return memberFiles({...a,url:contained() ? CONTAINER_GATEWAY+new URL(String(a.url)).pathname : a.url},osUser);
   },
 };

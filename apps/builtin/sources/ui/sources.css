@@ -1,0 +1,181 @@
+/* sources.css — 자료 앱(#2423) 열람실 판. 셸 스타일(public/styles) 뒤에 놓인다.
+   본창 = 목록(왼 칸, 촘촘한 두 줄 행) + 원문(오른 칸, 항상 열림). 사이드바(.v2-ss)는 셸의 .v2-side 칸에 선다.
+   값은 전부 01-base.css 토큰 — 다크는 90-dark.css 의 토큰 갈아끼움으로 따라온다. */
+
+/* ── 3판 사이드바(#4233): 들어온 길 셋. 부품은 위키 사이드바 3판(.v2-ksp · .v2-kcat · .v2-pg-past, 47-v2-rail.css) 그대로,
+   여기는 자료 사이드바에만 있는 것: 카드 머리가 링크 · 사람 줄의 얼굴 · 앱 아래 자리 줄의 들여쓰기 · 누를 수 없는 「기록 없음」. */
+.v2-srccard > .v2-ksp-h .v2-ksp-t { text-decoration: none; }
+.v2-ptl-ava.pava { width: 16px; height: 16px; font-size: 8.5px; font-weight: 700; }
+.v2-ss-kid { min-height: 28px; padding-left: 36px; font-weight: 500; font-size: 12.5px; }
+.v2-ss-kid .v2-ss-kidpad { display: none; }
+.v2-ksp-b .v2-ss-kidmore { padding-left: 30px; }
+.v2-ss-none, .v2-ss-none:hover { color: var(--muted); background: none; cursor: default; }
+
+/* ── 본창: 열람실 두 칸 ───────────────────────────────────────────────────── */
+.v2-src { display: flex; height: 100%; min-height: 0; background: var(--bg); }
+
+/* 목록(왼 칸) */
+.v2-srl { width: clamp(380px, 36vw, 520px); flex: none; display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--line-row); }
+.v2-srl-hd { display: flex; align-items: center; gap: 8px; min-height: 52px; padding: 0 14px 0 18px; border-bottom: 1px solid var(--line-row); flex: none; }
+.v2-srl-hd .sp { flex: 1; }
+.v2-srl-crumb { display: flex; align-items: center; gap: 7px; min-width: 0; font-size: 14px; }
+.v2-srl-crumb b { font-weight: 700; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.v2-srl-crumb .dim { color: var(--muted-3); flex: none; }
+.v2-srl-crumb .sep { color: var(--muted-3-line); flex: none; }
+.v2-src-chip { flex: none; padding: 4px 9px; border: 1px solid var(--line-net); border-radius: 999px; font-size: 11.5px; color: var(--muted); text-decoration: none; }
+.v2-src-chip:hover { color: var(--ink); border-color: var(--muted-3-line); }
+.v2-src-chip.on { background: var(--bg-success); border-color: var(--ok-line-2, var(--mint)); color: var(--mint-deep); font-weight: 600; }
+.v2-srl-list { flex: 1; min-height: 0; overflow: hidden auto; }
+.v2-srl-row { position: relative; display: flex; align-items: center; gap: 10px; min-height: 56px; padding: 8px 14px 8px 18px; border-bottom: 1px solid var(--line-row); text-decoration: none; color: var(--ink); }
+.v2-srl-row:hover { background: var(--bg-tint); }
+.v2-srl-row.sel { background: var(--bg-sel); }
+.v2-srl-row.sel::before { content: ''; position: absolute; left: 0; top: 10px; bottom: 10px; width: 3px; border-radius: 999px; background: var(--blue); }
+.v2-srl-row .tx { flex: 1; min-width: 0; }
+.v2-srl-row .t1 { display: flex; align-items: center; gap: 5px; font-size: 13px; font-weight: 600; }
+.v2-srl-row .t1 .ttl { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.v2-srl-row .t2 { display: block; margin-top: 2px; font-size: 11.5px; color: var(--muted-3); text-decoration: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.v2-srl-ext { flex: none; min-width: 30px; text-align: center; padding: 3px 5px; border-radius: 5px; font: 700 9.5px/1 var(--wkm, ui-monospace, monospace); letter-spacing: .04em; }
+.v2-srl-ext.img { background: var(--bg-punch); color: var(--blue); }
+.v2-srl-ext.md { background: var(--bg-success); color: var(--mint-deep); }
+.v2-srl-ext.txt { background: var(--bg-tint-2); color: var(--muted); }
+.v2-srl-ext.csv { background: var(--bg-note); color: var(--ink-note); }
+.v2-srl-ext.pdf { background: #FDF1EF; color: var(--coral-text); }
+.v2-srl-ic { flex: none; display: grid; place-items: center; width: 30px; color: var(--muted-head); }
+/* 원천 칸(#4233): 올린 사람(얼굴 + 이름) · AI 세션 · 앱과 자리 · 직접 적은 글. 둘째 줄이 아니라 제 칸이다(검토판 2판). */
+.v2-srl-src { flex: none; width: 132px; min-width: 0; display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ink-sub); }
+.v2-srl-src .t { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.v2-srl-ava.pava { width: 18px; height: 18px; font-size: 9px; }
+.v2-srl-sic { flex: none; display: grid; place-items: center; width: 18px; color: var(--muted-2); }
+.v2-srl-src.ai .v2-srl-sic { color: var(--blue); }
+/* 수집한 자료의 앱 자리 = 공식 로고(svc-logos). 선 글리프(15px)와 같은 키로 맞춘다. */
+.v2-srl-logo svg { display: block; width: 14px; height: 14px; }
+.v2-srl-src.person:not(:has(.pava)) { color: var(--muted-2); }
+/* 「올린 사람」 거르개: 「지식이 된 것만」 칩과 같은 알약. 고르면 파란 테. */
+.v2-src-who { flex: none; max-width: 150px; height: 26px; padding: 0 22px 0 9px; border: 1px solid var(--line-net); border-radius: 999px; background: var(--surface); font: inherit; font-size: 11.5px; color: var(--muted); cursor: pointer;
+  appearance: none; -webkit-appearance: none; text-overflow: ellipsis;
+  background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%);
+  background-position: calc(100% - 12px) 11px, calc(100% - 8px) 11px; background-size: 4px 4px; background-repeat: no-repeat; }
+.v2-src-who:hover { color: var(--ink); border-color: var(--muted-3-line); }
+.v2-src-who.on { color: var(--blue); border-color: var(--blue); font-weight: 600; }
+.v2-src-who:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
+.v2-srl-more { flex: none; padding: 8px 14px 10px 18px; }
+.v2-src-count { font-size: 11.5px; color: var(--muted-3); }
+.v2-src-empty { padding: 26px 18px; font-size: 13px; color: var(--muted); }
+.v2-src-skel { height: 96px; margin: 14px; border-radius: 10px; background: var(--bg-tint); }
+
+/* 민트 점 — 이 자료로 지식이 만들어졌다 */
+.tick { flex: none; width: 7px; height: 7px; border-radius: 50%; background: transparent; }
+.v2-srl-row .tick.on, .tick.on { background: var(--mint); box-shadow: 0 0 0 2px var(--surface); }
+
+/* 원문(오른 칸) */
+.v2-srd { flex: 1; min-width: 0; overflow: hidden auto; }
+.v2-srd-none { padding: 40px 28px; font-size: 13px; color: var(--muted-2); }
+.v2-srd-sheet { max-width: 860px; padding: 22px 28px 40px; }
+.v2-src-h1 { margin: 0 0 8px; font-size: 17px; font-weight: 800; letter-spacing: -.01em; line-height: 1.35; overflow-wrap: anywhere; }
+.v2-src-dmeta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: 12.5px; color: var(--muted-3); }
+.v2-src-dmeta .mono { font-family: var(--wkm, ui-monospace, monospace); font-size: 11.5px; }
+.v2-src-dmeta .vis { color: var(--muted-2); }
+.v2-src-badge { padding: 2.5px 7px; border-radius: 999px; background: var(--bg-tint-2); color: var(--muted); font-size: 11px; font-weight: 600; }
+.v2-src-dacts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 14px; }
+.v2-src-dacts .btn { display: inline-flex; align-items: center; gap: 6px; }
+.v2-src-dacts .btn svg { width: 14px; height: 14px; }
+.v2-src-primary { background: var(--blue-fill); border-color: var(--blue-fill); color: var(--on-blue-fill); }
+.v2-src-primary:hover { background: var(--blue-fill-deep); border-color: var(--blue-fill-deep); color: var(--on-blue-fill); }
+.v2-srd-kchip { margin-left: auto; padding: 5px 10px; border-radius: 999px; background: var(--bg-success); color: var(--mint-deep); font-size: 11.5px; font-weight: 700; }
+.v2-srd-body { margin-top: 18px; }
+.v2-srd-body.md-rendered { font-size: 13.5px; line-height: 1.65; }
+.v2-srd-img { max-width: 100%; border-radius: 10px; border: 1px solid var(--line); }
+.v2-srd-pdf { width: 100%; height: 70vh; border: 1px solid var(--line); border-radius: 10px; }
+.v2-srd-html { width: 100%; height: 60vh; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+.v2-srd-code { max-height: 62vh; overflow: auto; border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; font-size: 12px; }
+.v2-srd-table { max-width: 100%; overflow: auto; }
+.v2-srd-media { max-width: 100%; }
+.v2-srd-msg { padding: 22px; border: 1px dashed var(--line-net); border-radius: 10px; color: var(--muted); font-size: 13px; }
+
+/* 글자 없는 파일 — 기계 쪽지([BINARY])를 사람 말로 */
+.v2-src-stub { padding: 22px; border: 1px dashed var(--line-net); border-radius: 10px; background: var(--bg-tint); }
+.v2-src-stub .h { margin: 0 0 6px; font-size: 13.5px; color: var(--ink-sub); }
+.v2-src-stub .sub { margin: 0; font-size: 12px; color: var(--muted-3); font-family: var(--wkm, ui-monospace, monospace); }
+
+/* 여기서 나온 지식 */
+.v2-src-kn { margin-top: 20px; border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
+.v2-src-kn .k { display: flex; align-items: center; gap: 7px; font-size: 11px; font-weight: 700; color: var(--mint-deep); }
+.v2-src-kn .k::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--mint); }
+.v2-src-kn .v { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; }
+.v2-src-kn .kl { font-size: 13px; color: var(--ink); text-decoration: none; }
+.v2-src-kn .kl:hover { color: var(--blue); text-decoration: underline; }
+
+/* 들어온 자리 한 줄(#4233): 올린 곳 · 만든 곳 · 가져온 곳 */
+.v2-srd-place { margin: 10px 0 0; font-size: 13px; font-weight: 600; color: var(--ink-sub); }
+/* 스레드(상위·이어진 자료) */
+.v2-src-seck { margin: 22px 0 8px; font-size: 11px; font-weight: 700; color: var(--muted-head); }
+.v2-src-nbs { display: flex; flex-direction: column; gap: 6px; }
+.v2-src-nb { display: flex; align-items: baseline; gap: 8px; padding: 8px 12px; border: 1px solid var(--line-row); border-radius: 9px; text-decoration: none; color: var(--ink); }
+.v2-src-nb:hover { background: var(--bg-tint); }
+.v2-src-nb .ar { flex: none; font-size: 10.5px; font-weight: 700; color: var(--muted-3); }
+.v2-src-nb .tt { min-width: 0; font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.v2-src-nb .sb { flex: none; margin-left: auto; font-size: 11.5px; color: var(--muted-3); }
+.v2-src-lock { color: var(--muted-3); flex: none; }
+
+/* 좁은 폭 — 목록이 위, 원문이 아래(한 화면 한 칸) */
+@media (max-width: 900px) {
+  .v2-src { flex-direction: column; }
+  .v2-srl { width: auto; max-height: 44%; border-right: 0; border-bottom: 1px solid var(--line-row); }
+}
+@media (max-width: 600px) {
+  .v2-srl-src { width: 96px; }
+  .v2-src-who { max-width: 110px; }
+}
+
+/* ── 사소한 것 접기(#2423 v3.1) — 봇 알림·독립 한 줄짜리는 기본으로 접힌다 ── */
+.v2-srl-noiseln { display: block; width: 100%; padding: 10px 18px; border: 0; background: none; text-align: left; font: inherit; font-size: 12px; color: var(--muted-2); cursor: pointer; }
+.v2-srl-noiseln:hover { color: var(--ink-sub); background: var(--bg-tint); }
+.v2-srl-row.noise .t1, .v2-srl-row.noise .t2 { color: var(--muted-2); }
+.v2-srl-row.noise .t1 { font-weight: 500; }
+
+/* 휴지통으로(#3778) — 원문 머리의 문들 맨 끝. 파괴 동사는 코랄 글자(진입점)뿐 — 확정은 확인창이 한다(P1). */
+.v2-src-dacts .v2-srd-trash { margin-left: auto; color: var(--coral-text); }
+.v2-src-dacts .v2-srd-trash:hover { color: var(--coral); }
+
+.v2-src-reader { display: flex; flex: 1; min-width: 0; min-height: 0; }
+.v2-src-back, .v2-src-phone-tools { display: none; }
+.v2-srl-head { flex: none; }
+/* #6213 phone: a full list, followed by a separate document screen. */
+@media (max-width: 640px) {
+  .v2-src > .v2-srl { width: 100%; flex: 1; max-height: none; min-height: 0; border: 0; }
+  .v2-src > .v2-src-reader { display: none; }
+  .v2-src.has-selection > .v2-srl { display: none; }
+  .v2-src.has-selection > .v2-src-reader { display: flex; flex-direction: column; }
+  .v2-src .v2-src-back { display: flex; align-items: center; flex: none; min-height: 44px; padding: 0 16px; color: var(--ink); font-size: 16px; font-weight: 600; text-decoration: none; border-bottom: 1px solid var(--line-row); }
+  .v2-src .v2-srl-hd { min-height: 48px; padding: 8px 16px; flex-wrap: wrap; gap: 8px; }
+  .v2-src .v2-srl-crumb { flex: 1 1 100%; font-size: 18px; line-height: 24px; }
+  .v2-src .v2-srl-hd .sp { display: none; }
+  .v2-src .v2-src-who, .v2-src .v2-src-chip { min-height: 44px; height: auto; font-size: 13px; }
+  .v2-src .v2-src-chip { display: inline-flex; align-items: center; padding: 0 10px; }
+  .v2-src .v2-src-phone-tools { display: flex; flex-direction: column; gap: 10px; padding: 0 16px 12px; border-bottom: 1px solid var(--line-row); }
+  .v2-src .v2-srl-search { width: 100%; min-width: 0; height: 44px; margin: 0; padding: 0 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg-tint); color: var(--ink); font: inherit; font-size: 16px; }
+  .v2-src-phone-filters { display: flex; gap: 8px; }
+  .v2-src-phone-filters .v2-src-who { flex: 1; min-width: 0; max-width: none; }
+  .v2-src .v2-srl-row { display: grid; grid-template-columns: 30px minmax(0, 1fr) auto; grid-template-rows: auto auto; column-gap: 10px; row-gap: 4px; padding: 14px 16px; }
+  .v2-src .v2-srl-row > :first-child { grid-column: 1; grid-row: 1 / 3; }
+  .v2-src .v2-srl-row .tx { grid-column: 2; grid-row: 1; }
+  .v2-src .v2-srl-row .t1 { font-size: 17px; line-height: 24px; }
+  .v2-src .v2-srl-row .t2 { font-size: 15px; line-height: 22px; color: var(--muted); }
+  .v2-src .v2-srl-src { grid-column: 2; grid-row: 2; width: auto; font-size: 15px; }
+  .v2-src .v2-srd-sheet { padding: 20px 16px 32px; }
+  .v2-src .v2-src-h1 { font-size: 22px; font-weight: 700; }
+  .v2-src .v2-src-dmeta { font-size: 13px; line-height: 20px; }
+  .v2-src .v2-srd-body { font-size: 16px; line-height: 1.6; }
+}
+
+/* 폰의 민트 색(50-mobile.css 의 --phone-mint-*). 셸의 폰 규칙보다 뒤에 놓여야 해서 이 파일 끝에 둔다. */
+@media (max-width: 640px), (max-width: 900px) and (max-height: 500px) {
+  .v2-srl-src.ai .v2-srl-sic { color: var(--phone-mint-pigment); }
+  .v2-srl-row.sel::before { background: var(--phone-mint-stroke); }
+  .v2-srl-ext.img, .v2-srl-more .btn { background: var(--phone-mint-badge); color: var(--ink); }
+  .v2-srl-more .btn:hover { background: var(--phone-mint-soft); }
+}
+/* 목록 위 · 원문 아래는 위(900px)와 같고, 목록 높이만 조금 더. */
+@media (max-width: 640px) {
+  .v2-srl { max-height: 46%; }
+}

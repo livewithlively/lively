@@ -3,22 +3,12 @@
 import { isDeepStrictEqual } from "node:util";
 import { bindTransferBackend, type TransferBackend } from "./transfer-control.js";
 import { captureTurnCheckpoint, restoreTurnCheckpoint, type ProjectVersion, type TurnReceipt, type VerifiedTurn } from "./transfer-checkpoint.js";
-import { measureTransferFile, projectRevision } from "./transfer-artifacts.js";
 import { transferJournal } from "./turn-transfer-store.js";
 import { confirmedAt } from "./execution-lease.js";
 import type { Transfer } from "./turn-transfer.js";
 
-export async function measureTurnReceipt(input:Omit<TurnReceipt,"files"|"transcript"> &
-    {project:number|null; root:string; transcriptPath:string}):Promise<TurnReceipt> {
-  const {root,transcriptPath,project,...state}=input;
-  const transcript=await measureTransferFile(transcriptPath);
-  const digest=await projectRevision(root);
-  return {...state,transcript,files:{project,digest}};
-}
-
 export interface PortableExecution extends Omit<TransferBackend,"checkpoint"|"start"> {
-  // 입력·작업을 멈추고 원본을 고정한 실행기가 측정한다. 등록 실행의 audience는 org_agent_run의
-  // 해당 JSONB에, account는 그 구간이 고른 계정(org_agent_run_segment.account 의 account)에 versionOf를 적용한 값이다. 실행 세션과 하네스 대화 번호는 다르다.
+  // 입력·작업을 멈추고 원본을 고정한 실행기가 측정한다. 실행 세션과 하네스 대화 번호는 다르다.
   boundary(move:Transfer):Promise<TurnReceipt|null>;
   // 목적지에서 실제로 장착할 격리된 파일 트리를 고정하고 같은 방식으로 다시 잰다.
   destinationFiles(move:Transfer):Promise<ProjectVersion|null>;

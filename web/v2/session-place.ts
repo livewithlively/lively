@@ -11,7 +11,7 @@ import { computerLabel } from '../lib/node-platform.js';
 import type { NodePickRow } from './node-pick.js';
 
 export type PlaceRef = { kind: 'central' } | { kind: 'node'; id: string };
-export interface PlaceChoice { place: PlaceRef; name: string; here: boolean; fit: boolean; why: string | null; cpus: number; memMb: number }
+export interface PlaceChoice { place: PlaceRef; name: string; here: boolean; fit: boolean; why: string | null; cpus: number; memMb: number; asleep?: boolean }
 export interface PlaceMove { id: string; stage: string; to: PlaceRef; toName: string; lost: boolean; held: { code: string; detail?: unknown } | null; beside?: boolean }
 export interface SessionPlace {
   place: PlaceRef; name: string;
@@ -21,6 +21,8 @@ export interface SessionPlace {
   move: PlaceMove | null;
   last: { from: PlaceRef; fromName: string; lost: boolean } | null;
   guard: { automatic: boolean; overdue: boolean; waiting: string | null } | null;
+  /** 마지막으로 고른 것이 폴더를 저장하지 못해 접혔다(등록 에이전트의 실행). */
+  failed?: { to: PlaceRef; toName: string; detail: unknown };
 }
 
 /** 고르는 창과 세션 행이 쓰는 자리 글자 — '' = 중앙 · 노드 id. */
@@ -31,7 +33,8 @@ const nameOf = (p: PlaceRef, name: string): string => computerLabel(placeId(p), 
 const WHY = new Map([
   ['offline', '꺼져 있음'], ['connecting', '연결 중'], ['update', '라이블리 앱 업데이트 필요'], ['harness', '이 AI 가 없음'],
   ['login', 'AI 로그인 필요'], ['compute', '이번 주 컴퓨팅 크레딧 소진'], ['harness-unsupported', '이 AI 는 아직 지원하지 않음'], ['cpus', 'CPU 부족'], ['memory', '메모리 부족'],
-  ['tools', '필요한 도구가 없음'], ['os', '운영체제가 다름'], ['not-isolated', '분리된 실행 공간이 없음'],
+  ['preparing', '격리 실행 준비 중'], ['needs-consent', '격리 실행 준비 전'], ['needs-reboot', '컴퓨터 다시 시작 필요'],
+  ['no-seat', '에이전트를 돌릴 수 없음'], ['tools', '필요한 도구가 없음'], ['os', '운영체제가 다름'], ['not-isolated', '분리된 실행 공간이 없음'],
 ]);
 
 /** 사양 — 1024 · 1048576 은 «재지 않았다» 는 표시라 적지 않는다. */
@@ -41,12 +44,12 @@ const specOf = (c: PlaceChoice): string => [
 ].filter(Boolean).join(' · ');
 
 /** 지금 자리(고를 수 없다) → 바꿀 수 있는 컴퓨터 → 중앙 → 못 고르는 컴퓨터 순. 차례와 생김새는 nodePickRows 와 같다. */
-export function placeRows(v: SessionPlace): NodePickRow[] {
+export function placeRows(v: SessionPlace, now = '지금 이 세션 자리'): NodePickRow[] {
   const rank = (c: PlaceChoice): number => (c.here ? 0 : !c.fit ? 3 : c.place.kind === 'central' ? 2 : 1);
   return v.choices.slice().sort((a, b) => rank(a) - rank(b)).map((c) => {
     const id = placeId(c.place), ok = c.fit && !c.here;
-    const tag = c.here ? '지금 이 세션 자리' + (v.guard?.overdue ? ' · 연결 끊김' : '')
-      : ok ? specOf(c) || (id ? '켜짐' : '서버')
+    const tag = c.here ? now + (v.guard?.overdue ? ' · 연결 끊김' : c.asleep ? ' · 쉬는 중' : '')
+      : ok ? (c.asleep ? '쉬는 중 · 고르면 켜져요' : specOf(c) || (id ? '켜짐' : '서버'))
       : WHY.get(String(c.why)) ?? '지금은 고를 수 없음';
     return { v: id, name: (id ? '🖥 ' : '') + nameOf(c.place, c.name), tag, ok, off: !ok };
   });
@@ -64,7 +67,7 @@ export function placeNote(v: SessionPlace, pick: string | null): string {
 
 // ── 머리줄 아래 한 줄 ─────────────────────────────────────────────────────────
 /** beside — 양쪽에서 고친 파일 때문에 멈췄다. 받는 쪽의 것은 두고 이 대화의 것은 새 폴더에 두기로 하면 이어진다. */
-export interface PlaceLine { head: string; text: string; act: 'cancel' | 'central' | null; beside?: true }
+export interface PlaceLine { head: string; text: string; act: 'cancel' | 'central' | 'close' | null; beside?: true }
 
 /** 앞의 둘만 적고 나머지는 센다. */
 const some = (list: string[]): string => list.slice(0, 2).join(', ') + (list.length > 2 ? ` 외 ${list.length - 2}개` : '');
@@ -92,6 +95,8 @@ function tooMuch(detail: unknown): string {
     case 'too-large': return repo ? `${repo} 저장소가 너무 커서 컴퓨터를 바꿀 수 없어요.` : '프로젝트 폴더가 너무 커서 컴퓨터를 바꿀 수 없어요.';
     case 'too-many-files': return '프로젝트 폴더에 파일이 너무 많아 컴퓨터를 바꿀 수 없어요.';
     case 'git-operation': return '병합이나 리베이스를 하던 저장소가 있어요. 그 일을 끝내면 이어가요.';
+    case 'root-repo': return '작업 폴더 자체가 git 저장소라 컴퓨터를 바꿀 수 없어요.';
+    case 'no-git': return '그 컴퓨터에 git이 없어 저장소를 옮길 수 없어요.';
     case 'repo-access': return `${repo || '저장소'}를 받을 git 권한이 없어요. 프로필에서 git 계정을 연결해 주세요.`;
     default: return '';
   }
@@ -120,6 +125,19 @@ function openingText(m: PlaceMove, to: string): string {
   if (stuck) return stuck + (m.lost ? '' : ` 계속 안 되면 ${m.to.kind === 'node' ? '중앙' : '원래'} 컴퓨터에서 이어가요.`);
   if (m.held) return `조금 더 걸리고 있어요. 끝나면 ${to}에서 이어가요.`;
   return m.lost ? `${to}에서 이어받고 있어요.` : `곧 ${to}에서 이어가요.`;
+}
+
+/** 등록 에이전트의 실행이 도는 컴퓨터 한 줄 — 하던 도구가 끝난 사이에 멈추고 옮긴다. 세션과 달리 쉬는 때가 없어 늘 지금 자리를 말한다. */
+export function runPlaceLine(v: SessionPlace): { text: string; act: PlaceLine['act'] } {
+  const from = nameOf(v.place, v.name), m = v.move;
+  if (m) {
+    const to = nameOf(m.to, m.toName);
+    if (m.lost) return { text: `${from} 연결이 끊겼어요. ${openingText(m, to)}`, act: null };
+    if (m.stage === 'reserved') return { text: m.held?.code === 'unsaved' ? `답을 받으면 ${to}에서 이어서 해요.` : `하던 도구가 끝나면 ${to}에서 이어서 해요.`, act: 'cancel' };
+    return { text: openingText(m, to), act: null };
+  }
+  const line = placeLine(v);
+  return line ? { text: `${line.head} ${line.text}`, act: line.act } : { text: `도는 컴퓨터: ${from}${v.failed ? ` · ${tooMuch(v.failed.detail) || '작업 폴더를 저장하지 못해 컴퓨터를 바꾸지 못했어요.'}` : ''}`, act: null };
 }
 
 /**
@@ -151,6 +169,18 @@ export function placeLine(v: SessionPlace | null, soon = false): PlaceLine | nul
     default: return { head: cutOff, text: takeoverDue(v) ? '곧 중앙 컴퓨터에서 이어가요.' : '다시 연결되면 이어가요.', act: null };
   }
 }
+
+/**
+ * 쓰지 않아 꺼 둔 격리 실행이 끼어 있으면 켜질 때까지 몇 초에서 1분을 기다린다 — 그동안의 줄. 없으면 null.
+ *  떠나는 쪽이 꺼져 있어도 켜야 파일을 가져온다.
+ */
+export function wakeLine(v: SessionPlace | null, node: string): PlaceLine | null {
+  const to = v?.choices.find((c) => placeId(c.place) === node);
+  if (!to || !v!.choices.some((c) => c.asleep && (c.here || c === to))) return null;
+  return { head: '컴퓨터를 켜고 있어요.', text: `켜지는 대로 ${nameOf(to.place, to.name)}에서 이어가요.`, act: null };
+}
+/** 기다렸는데 끝내 못 바꿨다 — 알림은 기다리는 사이 지나가 버려 줄에 남긴다. */
+export const failLine = (why: string): PlaceLine => ({ head: '컴퓨터를 바꾸지 못했어요.', text: why, act: 'close' });
 
 /** 끊긴 컴퓨터의 세션을 중앙이 곧 이어받나 — 아직 못 한 까닭(waiting)이 적혀 있지 않다. */
 export const takeoverDue = (v: SessionPlace | null): boolean =>

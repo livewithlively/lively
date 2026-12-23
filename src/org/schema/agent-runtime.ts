@@ -227,6 +227,8 @@ export async function initAgentRuntime(pool: Pool): Promise<void> {
   //  proxy_token_hash — 공용 API 키로 도는 구간의 LLM 프록시 토큰(ai-runs/routes). 구간이 닫히면 쓸 수 없다.
   await pool.query(`ALTER TABLE org_agent_run_segment ADD COLUMN IF NOT EXISTS tools JSONB`);
   await pool.query(`ALTER TABLE org_agent_run_segment ADD COLUMN IF NOT EXISTS proxy_token_hash TEXT`);
+  //  moved — 다른 컴퓨터로 옮긴 실행의 구간이 도는 자리(#6704 executor.Placement). 옮긴 적이 없으면 비어 있고, 실행 환경의 설정대로 돈다.
+  await pool.query(`ALTER TABLE org_agent_run_segment ADD COLUMN IF NOT EXISTS moved JSONB`);
   await pool.query(`CREATE INDEX IF NOT EXISTS org_agent_run_segment_proxy_idx ON org_agent_run_segment(proxy_token_hash) WHERE proxy_token_hash IS NOT NULL`);
   // ── 작업 컨테이너의 작업 ↔ 구간 — 한 구간은 작업 하나만 띄운다(띄우다 죽어 다시 해도 같은 행을 찾는다). 작업 행의 COLS 에 넣지 않고 따로 읽는다(롤 창 — agent-jobs/store).
   await pool.query(`ALTER TABLE org_agent_job ADD COLUMN IF NOT EXISTS run_segment BIGINT`);

@@ -3981,7 +3981,7 @@
   "mcp": true,
   "mutates": true,
   "rest": [],
-  "input_hash": "d25f2100849469c1"
+  "input_hash": "0e90d9f581850e4f"
  },
  {
   "name": "session_resources",
@@ -6554,6 +6554,26 @@
    "POST /api/ui/me/team-onboarding/survey"
   ],
   "input_hash": "71e7ede6ba6d5af4"
+ },
+ {
+  "name": "run_place",
+  "scope": null,
+  "mcp": true,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/runs/:ref/place"
+  ],
+  "input_hash": "038578c6cde40178"
+ },
+ {
+  "name": "run_move",
+  "scope": null,
+  "mcp": true,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/runs/:ref/place"
+  ],
+  "input_hash": "7ebe47347ad9faa1"
  },
  {
   "name": "run_list",

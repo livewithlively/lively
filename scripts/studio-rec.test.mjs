@@ -15,24 +15,11 @@
 //  T1 retryAfterText — 초 · 분 · 0 이하도 1초
 //  M5 (리뷰 N5) skip 의 칸(pins · general)은 다른 탭이 바꿨어도 이 탭 것 그대로 — 같은 배열(화면이 쥔 것)을 바꿔 끼우지 않는다
 //  G1 (리뷰 N10) regenToast — 쓰기 시작(writing · stale)일 때만 «시작했어요» · 간격 · 몫 · 키 없음 · 그대로 실패 · 이미 다 씀은 그렇다고
-//
-// fail-first: `SRC_ROOT=<다른 트리>` 로 그 트리의 web/ 을 물린다(origin/main 에는 이 함수들이 없어 빨갛다).
-import { execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { loadAppModule } from "./app-ui-load.mjs";
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const SRC_ROOT = process.env.SRC_ROOT ? path.resolve(process.env.SRC_ROOT) : ROOT;
-const WEB = path.join(SRC_ROOT, "web");
-const ESBUILD = path.join(ROOT, "node_modules/.bin/esbuild");
-if (!existsSync(ESBUILD)) { console.error("FAIL  esbuild 가 없다"); process.exit(1); }
-let M;
-try {
-  const js = execFileSync(ESBUILD, ["--bundle", "--format=esm", "--platform=neutral", "--loader=ts", "--sourcefile=rec-entry.ts", "--log-level=error"], { cwd: WEB, encoding: "utf8",
-    input: "export { trimRecs, mergeRec, REC_MAX } from './lib/studio-rec.ts'; export { nextCopyId } from './lib/studio-flow.ts'; export { isEditSessionLabel } from './lib/builder-flow.ts'; export { retryAfterText, regenToast } from './lib/app-spec-view.ts';" });
-  M = await import("data:text/javascript;base64," + Buffer.from(js).toString("base64"));
-} catch (e) { console.error("FAIL  묶지 못했다(함수가 없다) — " + String(e.message || e).split("\n")[0]); process.exit(1); }
+const UI = "apps/builtin/builder/ui/", SHELL = { "@lively/shell": "export * from './web/lib/studio-flow.ts';" };
+const M = Object.assign({}, ...await Promise.all([
+  loadAppModule(UI + "rec.ts"), loadAppModule(UI + "flow.ts", SHELL), loadAppModule(UI + "spec-view.ts", SHELL), loadAppModule("web/lib/builder-flow.ts")]));
 
 let pass = 0, fail = 0;
 const same = (got, want, n) => { const a = JSON.stringify(got), b = JSON.stringify(want); if (a === b) { pass++; console.log("ok  " + n); } else { fail++; console.error(`FAIL  ${n} — 기대 ${b} · 실제 ${a}`); } };
