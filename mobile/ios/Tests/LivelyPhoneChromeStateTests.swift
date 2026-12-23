@@ -34,15 +34,29 @@ final class LivelyPhoneChromeStateTests: XCTestCase {
             controller.testEventSink = { [weak self] event, detail in self?.events.append((event, detail)) }
         }
 
-        func send(_ seq: Int, id: String = "doc-a", terminal: Bool = false, search: Bool = false, theme: String = "light") {
+        func send(_ seq: Int, id: String = "doc-a", terminal: Bool = false, search: Bool = false, theme: String = "light",
+                  dock: Bool = true, workspaceOpen: Bool? = nil, dim: [String: Any]? = nil, menu: [String: Any]? = nil) {
             let face: [String: Any] = ["text": "L", "background": "#153D33", "foreground": "#FFFFFF"]
-            controller.testReceiveState([
+            var profile: [String: Any] = ["name": "내 프로필", "face": face]
+            profile["menu"] = menu
+            var state: [String: Any] = [
                 "version": 1, "type": "state", "documentId": id, "seq": seq,
-                "theme": theme, "headerVisible": true, "dockVisible": true, "terminal": terminal, "page": "home",
-                "header": ["background": "#D0F5EB", "workspace": ["name": "Lively", "face": face], "profile": ["name": "내 프로필", "face": face], "canSide": true, "canAside": true],
+                "theme": theme, "headerVisible": true, "dockVisible": dock, "terminal": terminal, "page": "home",
+                "header": ["background": "#D0F5EB", "workspace": ["name": "Lively", "face": face], "profile": profile, "canSide": true, "canAside": true],
                 "search": ["open": search, "query": "", "placeholder": "검색", "focusSeq": seq, "editSeq": 0],
-            ], sourceURL: url)
+            ]
+            state["workspaceOpen"] = workspaceOpen
+            state["dim"] = dim
+            controller.testReceiveState(state, sourceURL: url)
         }
+    }
+
+    /// The controller finishes a dismissal on a later main-queue turn. One slow turn can use up
+    /// a fixed delay before that work runs, so wait for the work itself, with a limit.
+    private func settle(_ f: Fixture, file: StaticString = #filePath, line: UInt = #line) {
+        let limit = Date(timeIntervalSinceNow: 3)
+        while f.controller.testSearchDismissing, Date() < limit { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05)) }
+        XCTAssertFalse(f.controller.testSearchDismissing, "dismissal never settled", file: file, line: line)
     }
 
     func testConsecutiveStatesBeforeFirstDocumentVerificationKeepNewestState() {
@@ -109,10 +123,55 @@ final class LivelyPhoneChromeStateTests: XCTestCase {
         search.isActive = false
         f.controller.didDismissSearchController(search)
         XCTAssertTrue(f.content.navigationItem.searchController === search)
-        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+        settle(f)
         XCTAssertNil(f.content.navigationItem.searchController)
         XCTAssertFalse(f.controller.testState.searchOpen)
         XCTAssertFalse(f.controller.testState.closing)
+    }
+
+    // #6761: the bar used to leave whenever a sheet opened, and the page jumped 62pt.
+    func testWorkspaceSheetKeepsBarAndOnlyPutsDockAway() {
+        let f = Fixture()
+        f.send(1); f.replies[0].1(true)
+        XCTAssertFalse(f.navigation.isNavigationBarHidden)
+        XCTAssertTrue(f.dock.isShown)
+        f.send(2, dock: false, workspaceOpen: true, dim: ["color": "#15233B", "alpha": 0.42]); f.replies[1].1(true)
+        XCTAssertFalse(f.navigation.isNavigationBarHidden)
+        XCTAssertFalse(f.dock.isShown)
+        XCTAssertEqual(f.content.additionalSafeAreaInsets.top, 8)
+        f.send(3); f.replies[2].1(true)
+        XCTAssertTrue(f.dock.isShown)
+        XCTAssertFalse(f.dock.view.isHidden)
+    }
+
+    func testWorkspaceCapsuleHoldsFaceNameAndUsesSystemGlass() throws {
+        let f = Fixture()
+        f.send(1); f.replies[0].1(true)
+        let item = try XCTUnwrap(f.content.navigationItem.leftBarButtonItem)
+        XCTAssertFalse(item.hidesSharedBackground)
+        let button = try XCTUnwrap(item.customView as? LivelyWorkspaceButton)
+        XCTAssertEqual(button.name.text, "Lively")
+        XCTAssertEqual(button.name.font.pointSize, 22, accuracy: 4)
+        XCTAssertNotNil(button.face.image)
+    }
+
+    func testAvatarUsesSystemMenuFromPageAndStaysAButtonForOlderPages() throws {
+        let f = Fixture()
+        f.send(1); f.replies[0].1(true)
+        let avatar = try XCTUnwrap(f.content.navigationItem.rightBarButtonItems?.first)
+        XCTAssertNil(avatar.menu)
+        XCTAssertNotNil(avatar.action)
+        f.send(2, menu: ["title": "검토 사용자", "subtitle": "runtime@example.test", "items": [
+            ["action": "settings", "title": "내 설정", "symbol": "gearshape"], ["action": "guide", "title": "사용 가이드", "symbol": "book"],
+        ]])
+        f.replies[1].1(true)
+        XCTAssertNil(avatar.action)
+        let groups = try XCTUnwrap(avatar.menu?.children as? [UIMenu])
+        XCTAssertEqual(groups.map { $0.children.map(\.title) }, [["검토 사용자"], ["내 설정", "사용 가이드"]])
+        XCTAssertTrue(groups.allSatisfy { $0.options.contains(.displayInline) })
+        f.send(3, menu: ["title": "검토 사용자", "subtitle": "", "items": [["action": "javascript:x", "title": "x", "symbol": "x"]]])
+        f.replies[2].1(true)
+        XCTAssertNil(avatar.menu)
     }
 
     func testExternalPageUsesHomeInsteadOfLeavingPreviousSystemDockSelection() {
@@ -166,7 +225,7 @@ final class LivelyPhoneChromeStateTests: XCTestCase {
         f.replies[2].1(true)
         search.isActive = false
         f.controller.didDismissSearchController(search)
-        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+        settle(f)
         XCTAssertEqual(f.events.filter { $0.0 == "lively:native-phone-search" && $0.1["action"] as? String == "close" }.count, 1)
         XCTAssertEqual(f.controller.testState.seq, 3)
         XCTAssertTrue(f.controller.testState.searchOpen)
