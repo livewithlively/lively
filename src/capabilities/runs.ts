@@ -48,7 +48,7 @@ function depsFor(user: LivelyUser, ctx?: CapabilityCtx): RunsDeps {
       async interrupt(id) {
         const [{ interruptChat }, { interruptCodexChat }, { pressSessionKey }] = await Promise.all([import("../terminal/harness-io/claude-chat-runtime.js"), import("../terminal/harness-io/codex-chat-runtime.js"), import("../terminal/chat-routes.js")]);
         //  대화창이 쥔 세션은 그 자리에서 턴을 끊고, 터미널로 도는 세션은 Esc 를 누른다.
-        if (!interruptChat(id) && !(await interruptCodexChat(id))) await pressSessionKey(id, me, "interrupt");
+        if (!interruptChat(id) && !(await interruptCodexChat(id))) await pressSessionKey(id, me, "interrupt", { by: "run_cancel" });
       },
     },
     defaultAgent: async () => (await import("../agent-runtime/live.js")).defaultAgentKey(),
