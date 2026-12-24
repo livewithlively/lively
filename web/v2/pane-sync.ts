@@ -312,7 +312,8 @@ export function startPaneSync(): void {
   window.addEventListener('focus', release);
   //  사람이 이 창을 누르거나 쳤다 — 돌아온 것이다. 붙잡는 단계에서 보되 아무것도 막지 않는다.
   document.addEventListener('pointerdown', release, true);
-  document.addEventListener('keydown', release, true);
+  //  Esc 만 전달이 끝난 뒤에 얹는다 — 그 사이 화면이 바뀌면 창이 닫힌 것으로 보여 세션이 멈추지 않는다(lib/esc-used.ts).
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') setTimeout(release); else release(); }, true);
   window.addEventListener('pagehide', () => { if (bases) { wantFlush = true; kick(); } });
   window.addEventListener('storage', onStorage);
   setInterval(sweep, SWEEP_MS);
