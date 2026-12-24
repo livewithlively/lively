@@ -281,7 +281,7 @@ const sourceArtifact: Capability = {
   mutates: false, // 읽기전용(#1007): MCP전용 읽기 — 자료 원본을 임시경로에 받아 경로 반환(스토어 쓰기 없음). 파생 신호 부재라 명시.
   title: "자료 원본(on-demand)",
   description:
-    "바이너리 자료([BINARY] 스텁 — PDF·이미지 등)의 원본을 커넥터에서 on-demand 로 내려받아 짧은 TTL 임시경로에 저장하고 그 경로를 돌려준다({path,mime,bytes,expires_at}). distill 세션이 이 경로를 Read(Claude 가 PDF·이미지를 네이티브 파싱, 한글까지)해 실제 내용을 확보한다. 원본이 삭제/이동/권한상실이면 unavailable 에러(→ 그 자료 skip). HEIC 는 JPEG 로 바꿔 준다. 저장은 transient(수 시간 GC) — 커넥터 무관 공용(slack/gdrive/…).",
+    "바이너리 자료([BINARY] 스텁 — PDF·이미지 등)의 원본을 커넥터에서 on-demand 로 내려받아 짧은 TTL 임시경로에 저장하고 그 경로를 돌려준다({path,mime,bytes,expires_at}). distill 세션이 이 경로를 Read(Claude 가 PDF·이미지를 네이티브 파싱, 한글까지)해 실제 내용을 확보한다. 원본이 삭제/이동/권한상실이면 unavailable 에러(→ 그 자료 skip). 연결이 끊겼거나 내려받다 실패하면 그 까닭을 담은 에러다(다시 부르지 말고 그 자료 skip). HEIC 는 JPEG 로 바꿔 준다. 저장은 transient(수 시간 GC) — 커넥터 무관 공용(slack/gdrive/…).",
   scope: "memory",
   input: sourceArtifactInput,
   expose: { mcp: true, rest: false }, // MCP 전용 — 서버-로컬 경로 반환(같은 호스트의 distill 세션이 Read).
