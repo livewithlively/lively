@@ -280,8 +280,8 @@ test("F17 ★라우트 — 남의 세션은 주인 이름(합성 사용자)으�
   assert.match(other, /hostProfile: targetHostProfile,/, "🔴 기록을 둘 자리와 띄울 자리의 hostProfile 을 따로 셈한다");
   const launch = fs.readFileSync(path.join(here, "../../src/terminal/session-launch.ts"), "utf8");
   assert.match(launch, /const hostProfile = opts\.hostProfile \?\? await getNode\(nodeId\)/, "🔴 launchSession 이 넘겨받은 hostProfile 을 무시하고 다시 셈한다");
-  //  그 PC 의 두기는 비동기 — commit 뒤 끝까지 기다린다(15초 RPC 를 넘겨도 «실패» 해 놓고 사본이 남지 않게).
-  assert.ok(other.indexOf("waitForkPlaced(") > other.indexOf("commit: true"), "🔴 commit 의 끝을 기다리지 않는다");
+  //  보내고 · 두고 · 끝까지 기다리는 순서는 stageOnNode 가 쥔다(session-fork-copy.test C12).
+  assert.match(other, /await stageOnNode\(\(a\) => nodeRpc\(target, "forkStage", a\), meta, src, \{ gone: \(\) => gone \}\)/, "🔴 고른 PC 에 두는 관문(stageOnNode)을 안 거친다");
 });
 
 test("F18 ★라우트 안전장치 — 로컬 읽기는 링크 검사를 거치고 · 크기로 거절하지 않음 · 반쪽 줄 자르기 · 못 띄우면 사본 치우기", () => {
@@ -294,7 +294,6 @@ test("F18 ★라우트 안전장치 — 로컬 읽기는 링크 검사를 거치
   assert.match(body, /await wholeLines\(raw\)/);
   assert.match(body, /catch \(e\) \{[\s\S]*?if \(left\) await left\.undo\(\);\s*throw e;/, "🔴 못 띄웠는데 사본을 남긴다");
   assert.match(body, /undo: \(\) => \(placed\.created \? removeForkCopy\(\{ osUser, file: file! \}\) : Promise\.resolve\(\)\)/, "🔴 중앙: 전부터 있던 (남의) 기록까지 치운다");
-  assert.match(body, /undo: \(\) => nodeRpc\(target, "forkStage", \{ \.\.\.meta, abort: true \}\)/, "고른 PC 의 사본 치우기(새로 만든 것만 — 그 PC 가 가린다)");
+  assert.match(body, /undo: \(\) => placed\.abort\(\)/, "고른 PC 의 사본 치우기(새로 만든 것만 — 그 PC 가 가린다)");
   assert.doesNotMatch(body, /committed: true/, "🔴 «이미 뒀다» 를 게이트웨이가 우겨 그 PC 가 전부터 있던 파일을 지운다");
-  assert.match(body, /\} catch \(e\) \{(?:\s*\/\/[^\n]*)*\s*await nodeRpc\(target, "forkStage", \{ \.\.\.meta, abort: true \}\)/, "보내다 실패하면 받던 조각 치우기");
 });

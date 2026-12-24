@@ -34,3 +34,7 @@ export function sessionHandoffContext(records: readonly SessionHandoffRecord[], 
   }
   return out;
 }
+
+/** 같은 세션 안에서 바꿀 수 있는 AI 끼리인가(#6520) — 서버 session-switch-ai.canSwitchInPlace 와 같은 표다. 그 밖은 새 세션으로 이어 연다. */
+const IN_PLACE = ['claude', 'codex'];
+export const switchesInPlace = (from: string | undefined, to: string): boolean => !!from && from !== to && IN_PLACE.includes(from) && IN_PLACE.includes(to);
