@@ -77,7 +77,7 @@ const refuse = (status: number, message: string, canNewSession: boolean, node?: 
 
 /**
  * 노드에 묻기 전의 판정.
- * @param f.nodeId 기록이 적힌 자리('' = 중앙) · f.guestOff 그 자리가 꺼졌거나 지운 격리 실행인가(폴더가 중앙과 같은 자리라 중앙에서 잇는다) · f.cwd 대화가 열렸던 폴더(기록 첫 줄에서) · f.underShared 그 폴더가 중앙 공유 루트 아래인가
+ * @param f.nodeId 기록이 적힌 자리('' = 중앙) · f.guestOff 그 자리가 끝난 격리 실행인가(guestEnded — 폴더가 중앙과 같은 자리라 중앙에서 잇는다) · f.cwd 대화가 열렸던 폴더(기록 첫 줄에서) · f.underShared 그 폴더가 중앙 공유 루트 아래인가
  *  · f.newSession 사람이 «대화 없이 새 세션» 을 명시로 청했나 · f.canNewSession 그 새 세션을 둘 프로젝트 폴더가 있나
  */
 export function archivedResumeStart(f: {

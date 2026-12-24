@@ -95,6 +95,7 @@ const cases={
       assert.equal((await s.call(`${s.conv}/log?at=${node?0:text.length}&node=${node}&harness=claude`,{method:"POST",body:node?text:late.subarray(text.length),headers:{"content-type":"application/octet-stream"}})).status,409);
     }
     assert.deepEqual(await s.logs(),[["",text.length]]); assert.ok((await readSessionLog("",s.conv)).data.equals(text));
+    const sub="agent-"+randomUUID().slice(0,8); convs.push(sub); await s.upload(talk(sub,2),{sid:sub,parent:s.conv}); assert.deepEqual(await s.logs(sub),[],"하위 에이전트의 것도 받지 않는다");
     // 그 세션이 다시 그 격리 실행으로 가면 전처럼 받는다.
     await moveSessionLogKey({from:"",to:GUEST,sessionId:s.conv,owner:ME,expectBytes:text.length}); await s.at(GUEST); await s.upload(late); assert.deepEqual(await s.logs(),[[GUEST,late.length]]);
   },
@@ -107,6 +108,8 @@ const cases={
   "컴퓨터 이름이 없는 공유 주소는 그 대화가 있는 곳을 연다. 남의 사본이 더 커도 제 것을 열고, 볼 수 없는 사람에게는 열지 않는다":async()=>{
     const s=await session(), text=talk(s.conv,3), open=token=>fetch(`http://127.0.0.1:${server.address().port}/api/ui/v6/sessions/${s.conv}/log`,{headers:{authorization:"Bearer "+token}});
     await s.upload(text); await put(MAC,s.conv,talk(s.conv,9),OTHER); const r=await open("x"); assert.equal(r.status,200); assert.ok(Buffer.from(await r.arrayBuffer()).equals(text));
+    const sub="agent-"+randomUUID().slice(0,8); convs.push(sub); await s.upload(talk(sub,2),{sid:sub,parent:s.conv}); assert.ok(JSON.stringify(await s.call(`${s.conv}/subagents`)).includes(sub));
+    assert.equal((await s.call(`${s.conv}/resume`,{method:"POST"})).status,409,"이어 열기도 기록을 찾는다. 시험의 대화에는 폴더가 없어 거기서 멈춘다");
     await itemsPool.query("DELETE FROM session WHERE node_id=$1 AND session_id=$2",[MAC,s.conv]); await itemsPool.query("DELETE FROM session_log WHERE node_id=$1 AND session_id=$2",[MAC,s.conv]);
     const no=await open("other"); assert.ok(no.status===403 || no.status===404,String(no.status)); assert.ok(!(await no.text()).includes("부탁"));
   },

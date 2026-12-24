@@ -59,7 +59,7 @@ import { ensureCodexRollout, forkHomes } from "../terminal/session-fork-copy.js"
 import { autoNameUnnamedSession } from "./session-autoname.js";
 import { nodeRpc, nodeOnline, nodeSupports, isSelfNode, liveNodes, memberNode, nodeSessionGone } from "../node/registry.js";
 import { getNode } from "../node/store.js";
-import { guestOf } from "../node/guest.js";
+import { guestEnded } from "../node/guest.js";
 import { nodeOpenTo, nodeHostProfile } from "../node/node-access.js";
 import { launchSession } from "../terminal/session-launch.js";   // #6089 — 기록만 남은 대화를 원래 컴퓨터(노드)에서 잇는다
 import { createKeyedSerializer } from "../terminal/restore-adopt.js";
@@ -77,8 +77,8 @@ type CaptureRow = { read_only: boolean; incognito: boolean; owner: string; node_
  * 보낸 실행 세션이 정하는 세 가지 — 받아도 되는 모드인가(#5048), 어느 컴퓨터의 기록인가(#6820), 그 세션이 이미 떠난 자리에서 왔나(#6706).
  *  격리 실행 안의 훅은 제 컴퓨터의 이름을 몰라 빈 이름, 곧 중앙의 이름으로 보낸다. 그대로 쌓으면 옮기기와 이어받기가 그 컴퓨터의 이름으로 찾다가
  *  기록이 없다고 본다. 어디서 도는지는 세션 행이 안다. 훅이 밝힌 이름(given)이 먼저이고, 남의 세션이면 채우지 않는다.
- *  left — 격리 실행의 훅은 세션이 옮겨 가도 죽지 않는 토큰을 쓴다(guest = 그 토큰이 심긴 격리 실행). 끊긴 사이 중앙이 이어받은 뒤에도 옛 자리의 AI가
- *   답을 마저 하면 그 기록이 온다. 받으면 지금 자리의 기록 뒤에 섞이거나, 이름을 밝힌 것이면 지금 자리의 기록을 가져간다.
+ *  left — 격리 실행의 훅은 세션이 옮겨 가도 죽지 않는 토큰을 쓴다(guest = 그 토큰이 심긴 격리 실행). 중앙이 이어받을 때 옛 자리는 지킴이가 멈춰 세우지만
+ *   (node/lease-guard.ts), 그것이 늦으면 옛 자리의 답이 뒤늦게 온다. 받으면 지금 자리의 기록 뒤에 섞이거나, 이름을 밝힌 것이면 그 기록을 가져간다. 그 둘째 겹이다.
  *  조회 실패는 삼키지 않는다(fail-closed) — 프라이버시 게이트라 «모르겠으니 normal» 로 받으면 안 된다. 500 이면 훅이
  *   다음 턴에 다시 보내고 offset-CAS 가 이어 준다. lookup · nameOf 는 테스트 주입용.
  */
@@ -775,9 +775,8 @@ export function registerSessionLogRoutes(app: express.Express, verifier: BearerV
     const harness = transcriptHarnessHint(logText)
       || (await sessionHarness(nodeId, sessionId).catch(() => null))
       || (await getSessionState(sessionId).catch(() => undefined))?.harness || "claude";
-    //  꺼졌거나 지운 격리 실행 — 물을 데가 없지만 폴더가 중앙과 같은 자리라 중앙에서 잇는다(#6706). 지운 것은 행이 없어 번호의 꼴로 안다(node/guest.ts).
-    const origin = nodeId && underShared ? await getNode(nodeId) : undefined;
-    const guestOff = underShared && (origin ? !!guestOf(origin.guest) && !nodeOnline(nodeId) : nodeId.startsWith("guest-"));
+    //  끝난 격리 실행(#6706) — 물을 데가 없지만 폴더가 중앙과 같은 자리라 중앙에서 잇는다. 잠든 것은 깨면 그 안의 세션이 이어지므로 아니다.
+    const guestOff = underShared && !!nodeId && guestEnded(nodeId, await getNode(nodeId), nodeOnline(nodeId));
     const start = archivedResumeStart({ nodeId, guestOff, cwd: cwd || null, underShared, newSession: body.newSession === true, canNewSession, harness });
     if (start.kind === "refuse") throw refusalError(start);
 

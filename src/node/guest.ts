@@ -60,6 +60,12 @@ export const guestStarting = (g: GuestInfo | null, now: number = Date.now()): bo
 export function guestStopped(g: GuestInfo): boolean {
   return g.state !== "ready" && g.state !== "preparing" && g.reason !== "sleeping";
 }
+/** (순수) 끝난 격리 실행인가. 지웠거나(등록이 없다) 앱이 껐다고 알렸다. 잠들었거나 연결만 끊긴 것은 깨면 그 안의 세션이 이어지므로 아니다. */
+export function guestEnded(id: string, node: Pick<OrgNode, "guest"> | undefined, online: boolean): boolean {
+  if (online || !/^guest-[0-9a-f]{16}$/.test(id)) return false;
+  const g = node && guestOf(node.guest);
+  return node ? !!g && guestStopped(g) : true;
+}
 
 const REASONS: Record<string, string> = {
   "needs-consent": "이 컴퓨터에서 격리 실행을 아직 준비하지 않았습니다. 라이블리 앱의 «이 컴퓨터 설정»에서 준비할 수 있습니다.",

@@ -36,7 +36,7 @@ test("S3 — 중앙 기록 · 공유 루트 아래면 종전 그대로 중앙에
   assert.deepEqual(start(), { kind: "central" });
 });
 
-test("S3b #6706 — 꺼졌거나 지운 격리 실행의 기록은 공유 루트 아래면 중앙에서 잇는다. 켜져 있으면 거기에 묻는다", () => {
+test("S3b #6706 — 끝난 격리 실행의 기록은 공유 루트 아래면 중앙에서 잇는다. 아니면 거기에 묻는다", () => {
   assert.deepEqual(start({ nodeId: "guest-1", guestOff: true }), { kind: "central" });
   assert.deepEqual(start({ nodeId: "guest-1", guestOff: true, underShared: false, cwd: "/work/linked/a" }), { kind: "probe", scope: "origin" });
   assert.deepEqual(start({ nodeId: "guest-1", guestOff: false }), { kind: "probe", scope: "origin" });
