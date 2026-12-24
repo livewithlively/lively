@@ -1793,7 +1793,9 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
   app.post("/api/ui/terminal/sessions/:id/effect", auth, wrap(async (req, res) => {
     res.setHeader("Cache-Control", "no-store");
     const id = String(req.params.id), st = await getSessionState(id);
-    if (st && st.owner !== idOf(userOf(req))) throw new HttpError(403, "이 세션의 소유자만 보고할 수 있습니다");
+    //  이 워크스페이스에 없는 세션이면 적을 것도 붙들 것도 없다.
+    if (!st) { res.json({ go: true, wait: 600_000 }); return; }
+    if (st.owner !== idOf(userOf(req))) throw new HttpError(403, "이 세션의 소유자만 보고할 수 있습니다");
     const { sessionEffect } = await import("../agent-runtime/execution-watch.js");
     res.json(await sessionEffect(id, (req.body ?? {}) as Record<string, unknown>));
   }));
