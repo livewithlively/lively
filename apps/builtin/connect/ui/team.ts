@@ -17,14 +17,24 @@ export function livFace(cls = ''): HTMLElement {
   img.onerror = () => { img.remove(); };
   return el('span', { class: ('cnh-liv ' + cls).trim(), 'aria-hidden': 'true' }, img) as HTMLElement;
 }
-/** 손을 흔드는 리브(원준 2026-12-23) — 같은 그림을 몸과 손으로 나눠 겹치고 손만 손목을 축으로 움직인다(connect.css .cnh-wave). */
+/**
+ * 손을 흔드는 리브(원준 2026-12-23) — 손이 없는 몸 그림 위에 손과 소매만 오려 낸 그림을 얹고, 손만 소매 끝을 축으로 움직인다(connect.css .cnh-wave).
+ *  (원준 2026-12-24 «손 흔들 때 머리도 잘림 · 그냥 네모로 잘라서 회전시켜서») 한 그림을 네모로 나누지 않는다. 두 그림은 liv-mascot.webp 에서 따로 만들었고, 겹치면 원래 그림과 같다.
+ *  둘 중 하나라도 안 뜨면 온전한 리브 한 장이 가만히 선다(손 없는 몸만 남지 않게).
+ */
 export function livWave(cls = ''): HTMLElement {
-  const part = (k: 'hand' | 'body'): HTMLElement => {
-    const img = el('img', { class: 'cnh-wave-' + k, src: LIV_FACE_SRC, alt: '', width: '364', height: '364', decoding: 'async', draggable: 'false' }) as HTMLImageElement;
+  const still = (): void => {
+    const img = el('img', { src: LIV_FACE_SRC, alt: '', draggable: 'false' }) as HTMLImageElement;
     img.onerror = () => { img.remove(); };
+    box.replaceChildren(img);
+  };
+  const part = (k: 'hand' | 'body'): HTMLElement => {
+    const img = el('img', { class: 'cnh-wave-' + k, src: `media/liv-wave-${k}.webp`, alt: '', width: '728', height: '728', draggable: 'false' }) as HTMLImageElement;
+    img.onerror = still;
     return img;
   };
-  return el('span', { class: ('cnh-wave ' + cls).trim(), 'aria-hidden': 'true' }, part('hand'), part('body')) as HTMLElement;
+  const box = el('span', { class: ('cnh-wave ' + cls).trim(), 'aria-hidden': 'true' }, part('body'), part('hand')) as HTMLElement;
+  return box;
 }
 
 export const TEAM_UI_COPY = {
