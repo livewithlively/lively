@@ -13,6 +13,7 @@
 //   «You've hit your weekly limit · resets Oct 30, 9pm (UTC)»       (org_task 7458, 2026-10-29)
 //   «You've hit your weekly limit · resets 9pm (UTC)»               (org_task 8074, 2026-10-30 — 풀림이 같은 날이면 날짜가 빠진다)
 //   «You've hit your weekly limit · resets Oct 24, 6am (Asia/Seoul)» (agent_job #17, 2026-10-22)
+//   «You've hit your weekly limit · resets Dec 26 at 6am (Asia/Seoul)» (org_task 31381, 2026-12-24 — 쉼표 대신 at)
 //   «You've hit your usage limit. Visit https://chatgpt.com/codex/settings/usage to purchase more credits or try again at Dec 27th, 2026 5:26 AM.»
 //                                                                   (org_task 31223, 2026-12-24 — codex)
 //    Codex 는 시간대를 적지 않는다 — 돌린 컴퓨터의 벽시계다(같은 때를 중앙은 5:26 AM, 서울의 맥미니는 2:26 PM 으로 적었다).
@@ -28,8 +29,8 @@ export const MAX_HOLD_MS = 8 * 24 * 60 * 60_000;
 const NEAR_PAST_MS = 10 * 60_000;
 
 const LIMIT = /\bhit your\b[^·\n]*\blimit\b/i;
-//  resets [Mon D, ]H[:MM]am|pm (TZ)
-const RESET = /\bresets\s+(?:([A-Za-z]{3})[a-z]*\.?\s+(\d{1,2}),?\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)\s*\(([^)]+)\)/i;
+//  resets [Mon D,|Mon D at ]H[:MM]am|pm (TZ)
+const RESET = /\bresets\s+(?:([A-Za-z]{3})[a-z]*\.?\s+(\d{1,2}),?\s+(?:at\s+)?)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)\s*\(([^)]+)\)/i;
 //  try again at [Mon D(th), YYYY ]H:MM AM|PM
 const RETRY_AT = /\btry again at\s+(?:([A-Za-z]{3})[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})\s+)?(\d{1,2}):(\d{2})\s*(AM|PM)\b/i;
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];

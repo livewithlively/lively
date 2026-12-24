@@ -20,6 +20,9 @@ assert.equal(iso(quotaHoldUntil("You've hit your weekly limit · resets Oct 30, 
 assert.equal(iso(quotaHoldUntil("You've hit your weekly limit · resets Oct 24, 6am (Asia/Seoul)", at("2026-10-22T09:35:00Z"))), "2026-10-23T21:00:00.000Z");
 //  5 분 · 세션 한도.
 assert.equal(iso(quotaHoldUntil("You've hit your session limit · resets 3:30pm (Asia/Seoul)", at("2026-10-30T01:00:00Z"))), "2026-10-30T06:30:00.000Z");
+//    org_task 31381 — 날짜와 시각 사이를 쉼표가 아니라 «at» 으로 잇는 글. 못 읽으면 이틀 뒤 풀리는 계정을 한 시간마다 다시 시험한다.
+assert.equal(iso(quotaHoldUntil("You've hit your weekly limit · resets Dec 26 at 6am (Asia/Seoul)", at("2026-12-24T06:00:00Z"))), "2026-12-25T21:00:00.000Z");
+assert.equal(iso(quotaHoldUntil("You've hit your weekly limit · resets Dec 26 at 6:30pm (UTC)", at("2026-12-24T06:00:00Z"))), "2026-12-26T18:30:00.000Z");
 //  6 12am = 자정, 12pm = 정오.
 assert.equal(iso(quotaHoldUntil("You've hit your limit · resets 12am (UTC)", at("2026-10-30T10:00:00Z"))), "2026-10-31T00:00:00.000Z");
 assert.equal(iso(quotaHoldUntil("You've hit your limit · resets 12pm (UTC)", at("2026-10-30T10:00:00Z"))), "2026-10-30T12:00:00.000Z");
