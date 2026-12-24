@@ -238,7 +238,8 @@ export function registerSessionChatRoutes(app: express.Express, auth: express.Re
     //  얇은 판은 **이 박스가 돌린 대화 전부**를 오래된 순으로 이어 붙여 낸다(무엇을 합칠지는 conv-chain.ts 가 가른다).
     //  창(비-thin)은 손대지 않는다 — 그건 대화창이 지금 대화를 이어 읽는 통로다.
     if (thin) {
-      const convs = await sessionConvsFor(id).catch(() => []);
+      const history = await sessionConvsFor(id).catch(() => []);
+      const convs = history.filter((c) => !c.carried);   // #6520 — 뒤 대화가 통째로 담은 옛 대화는 잇지 않는다(같은 질문이 두 번 보인다)
       const known = convs.map((c) => c.conv_uuid);
       //  #6302 — 지금 폴더 밖(codex 는 대화가 날마다 다른 칸에 쌓인다)의 지난 대화는 **기록된 경로**로 찾는다. 그 주인의 뿌리 안 ·
       //   그 대화의 이름일 때만 믿는다(knownConvFiles — 훅 보고 경로에 거는 검사와 같은 자).
@@ -250,7 +251,7 @@ export function registerSessionChatRoutes(app: express.Express, auth: express.Re
       const report: ConvChainReport = { dropped: 0 };
       // 폴더에서 찾은 후보와 기록된 대화를 함께 확인한다. 파일이 옮겨진 기록도 다른 박스에 속할 수 있다.
       const candidates = exclusive ? [...new Set([...known, ...await convUuidsInDir(io, tfs, found.file)])] : known;
-      const taken = await convsTakenByOtherSession(id, candidates);
+      const taken = new Set([...await convsTakenByOtherSession(id, candidates), ...history.filter((c) => c.carried).map((c) => c.conv_uuid)]);
       const chain = await resolveConvChain(io, tfs, {
         curFile: found.file, curUuid: uuid, curSize: found.size, exclusive, known, knownFiles, taken,
         budget: THIN_CHAIN_MAX_BYTES,

@@ -1,0 +1,93 @@
+// 같은 세션 안에서 AI 바꾸기 (#6520) — 대화 기록을 옮겨 갈 AI 의 형식으로 바꿔 두고, 지금 AI 를 멈춘다.
+//
+//  종전 «다른 AI 로 전환»(session-handoff.ts)은 새 세션을 만들고 최근 문답만 첫 지시에 넣었다. 여기서는 세션이 그대로다: 세션 id · 작업 폴더 ·
+//   프로젝트 · 태스크 · 초대 · 보내지 못한 지시가 남고, 장부의 «무엇으로 도는가» 만 바뀐다(session-state.switchSessionAi). 다시 띄우는 일은
+//   [이어서 열기]와 같은 복원 라우트가 한다 — 새로 고른 AI 가 바뀐 기록을 제 대화로 이어 연다.
+//  원래 AI 는 부르지 않는다. 한도가 끝났거나 이미 꺼진 세션도 기록 파일만 있으면 된다(원준 2026-12-24).
+//
+//  순서가 안전장치다: **옮길 기록을 먼저 만들어 제자리에 둔 뒤** 지금 AI 를 멈춘다. 기록을 못 읽거나 못 두면 세션은 돌던 그대로다.
+//   멈추는 사이 기록이 자랐으면(마지막 답이 막 적혔다) 다시 만든다.
+import { HttpError } from "../http-error.js";
+import { logger } from "../log.js";
+import { AUTO_MODE_FLAG } from "./catalog.js";
+import { harnessIo } from "./harness-io/adapter.js";
+import { canConvertTo, collectItems, convertItems, type Converted, type ConvertItem } from "./harness-io/transcript-convert.js";
+import type { ParseState } from "./harness-io/chat-line.js";
+import { forkSourceChunks, type ForkSource } from "./session-fork-copy.js";
+
+/** 이 둘 사이는 같은 세션 안에서 바꾼다 — 읽기와 쓰기를 다 실측한 하네스끼리만. 그 밖은 종전 전환(새 세션 + 요약)이다. */
+export const canSwitchInPlace = (from: string, to: string): boolean => from !== to && canConvertTo(from) && canConvertTo(to);
+
+/** 옮겨 간 뒤의 실행 설정 — 모델 · 추론 강도는 그 AI 로 마지막에 쓴 값(없으면 그 AI 의 기본값), **승인 방식은 이 세션의 것 그대로**.
+ *  모델 이름은 AI 마다 달라 못 옮기지만, 「확인 후 실행」으로 두던 세션이 AI 를 바꿨다고 묻지 않고 실행하면 안 된다. */
+export function switchFlags(now: Record<string, string>, last: object | undefined): Record<string, string> {
+  const flags = Object.fromEntries(Object.entries(last ?? {}).filter(([, v]) => !!v)) as Record<string, string>;
+  const mode = now[AUTO_MODE_FLAG];
+  return mode === undefined ? flags : { ...flags, [AUTO_MODE_FLAG]: mode };
+}
+
+/** 다른 컴퓨터의 기록은 384KB 씩 왕복해 읽는다 — 이보다 크면 뒤쪽만 읽는다(앞은 어차피 거의 다 줄어든다). */
+export const REMOTE_READ_MAX = 64 * 1024 * 1024;
+
+/** 기록 → 옮길 항목. 덩어리로 읽고 줄 경계로 잘라 넘긴다(수백 MB 기록도 통째로 들지 않는다). */
+export async function readConvertItems(src: ForkSource, harness: string, maxBytes = Infinity): Promise<{ items: ConvertItem[]; skipped: number }> {
+  const parse = harnessIo(harness)?.parse;
+  if (!parse) throw new HttpError(409, "이 AI의 대화 기록은 아직 옮길 수 없습니다.");
+  const from = Math.max(0, src.size - maxBytes);
+  const items: ConvertItem[] = [];
+  let state: ParseState = {}, held: Buffer[] = [], cutHead = from > 0;
+  const take = (text: string): void => { const r = parse(text, state); state = r.state; for (const it of collectItems(r.lines)) items.push(it); };
+  for await (let part of forkSourceChunks({ size: src.size - from, read: (a, z) => src.read(from + a, from + z) })) {
+    if (cutHead) {                                     // 가운데서 시작했다 — 첫 줄은 반쪽이다
+      const nl = part.indexOf(0x0a);
+      if (nl < 0) continue;
+      part = part.subarray(nl + 1); cutHead = false;
+    }
+    const nl = part.lastIndexOf(0x0a);
+    if (nl < 0) { held.push(part); continue; }
+    take(Buffer.concat([...held, part.subarray(0, nl + 1)]).toString("utf8"));
+    held = [part.subarray(nl + 1)];
+  }
+  const rest = Buffer.concat(held);
+  if (rest.length) take(rest.toString("utf8"));        // 줄바꿈 없이 끝난 마지막 줄 — 반쪽이면 파서가 건너뛴다
+  return { items, skipped: from };
+}
+
+export interface SwitchIo {
+  /** 원래 대화 기록을 연다(못 찾으면 사람이 읽을 까닭과 함께 던진다). remote = 다른 컴퓨터에서 왕복해 읽는다. */
+  open(): Promise<{ src: ForkSource; file: string | null; remote: boolean; close(): Promise<void> }>;
+  /** 바꾼 기록을 새 AI 가 찾는 자리에 둔다. */
+  put(body: Buffer, convId: string): Promise<{ file: string; undo(): Promise<void> }>;
+  /** 지금 AI 를 멈춘다(이미 꺼졌으면 아무 일도 없다). */
+  stop(): Promise<void>;
+}
+
+export interface Switched { convId: string; file: string; converted: Converted; undo(): Promise<void> }
+
+/** 기록을 바꿔 두고 지금 AI 를 멈춘다. 장부는 안 건드린다 — 던졌으면 세션은 원래 AI 의 것 그대로다. */
+export async function prepareSwitch(io: SwitchIo, o: { from: string; to: string; cwd: string; labelOf: (h: string) => string }): Promise<Switched> {
+  const make = async (): Promise<Switched & { size: number }> => {
+    const s = await io.open();
+    try {
+      const { items, skipped } = await readConvertItems(s.src, o.from, s.remote ? REMOTE_READ_MAX : undefined);
+      const converted = convertItems(items, { to: o.to, fromLabel: o.labelOf(o.from), toLabel: o.labelOf(o.to), cwd: o.cwd, sourceFile: s.file, skippedBytes: skipped });
+      if (!converted) throw new HttpError(409, "이 세션에는 아직 옮길 대화가 없습니다. 새 세션에서 AI를 골라 시작해 주세요.");
+      const put = await io.put(Buffer.from(converted.body, "utf8"), converted.convId);
+      return { convId: converted.convId, file: put.file, converted, undo: put.undo, size: s.src.size };
+    } finally { await s.close(); }
+  };
+  let out = await make();
+  try {
+    await io.stop();
+    const now = await io.open().then(async (s) => { await s.close(); return s.src.size; });
+    if (now !== out.size) {
+      const next = await make();
+      await out.undo();
+      out = next;
+    }
+  } catch (e) {
+    await out.undo().catch((err) => logger.warn({ err, file: out.file }, "AI 전환: 쓰지 않은 대화 사본을 치우지 못함"));
+    throw e;
+  }
+  return out;
+}

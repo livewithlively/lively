@@ -319,19 +319,47 @@ export async function convUuidsForBoxes(boxIds: string[]): Promise<Set<string>> 
   return out;
 }
 
-export interface SessionConv { conv_uuid: string; transcript_path: string | null; first_seen: string }
+/** carried = 이 대화의 내용을 뒤 대화의 파일이 통째로 담고 있다(#6520 AI 전환) — 이어 붙이면 같은 말이 두 번 보인다. */
+export interface SessionConv { conv_uuid: string; transcript_path: string | null; first_seen: string; carried: boolean }
 /** 이 박스가 돌린 대화들 — 오래된 순. 지금 붙어 있는 대화도 포함된다(보고 때 함께 쌓이므로). */
 export async function sessionConvsFor(boxId: string): Promise<SessionConv[]> {
   if (!boxId) return [];
   const r = await itemsPool.query(
-    "SELECT conv_uuid, transcript_path, first_seen FROM org_session_conv WHERE box_id=$1 ORDER BY first_seen ASC LIMIT 64",
+    `SELECT c.conv_uuid, c.transcript_path, c.first_seen,
+            EXISTS (SELECT 1 FROM org_session_conv n WHERE n.box_id = c.box_id AND n.continues = c.conv_uuid AND n.whole) AS carried
+       FROM org_session_conv c WHERE c.box_id=$1 ORDER BY c.first_seen ASC LIMIT 64`,
     [boxId],
   );
   return r.rows.map((row) => ({
     conv_uuid: String(row.conv_uuid),
     transcript_path: (row.transcript_path as string | null) ?? null,
     first_seen: row.first_seen ? new Date(row.first_seen).toISOString() : "",
+    carried: row.carried === true,
   }));
+}
+
+/**
+ * #6520 — 세션이 **무엇으로 도는가**를 바꾼다: AI · 그 설정 · 이어 열 대화. 다음 복원이 이 값으로 띄운다.
+ *  옛 대화는 사슬에 남기고, 새 대화가 그것을 통째로 담고 있다고 적는다(whole). 부르기 전에 옛 AI 를 멈춰 둔다 — 살아 있으면 제 대화 id 를
+ *  다시 보고해 덮는다. false = 그 사이 행이 사라졌거나 다른 세션으로 이어졌다(아무것도 안 바꿨다).
+ */
+export async function switchSessionAi(id: string, owner: string, to: {
+  harness: string; flags: Record<string, string>; convId: string; transcriptPath: string; nodeId: string | null;
+  prev: { convId: string; transcriptPath: string | null };
+}): Promise<boolean> {
+  if (onNode()) return false;
+  const r = await itemsPool.query(
+    `UPDATE org_session_state SET harness=$3, flags=$4::jsonb, claude_session_id=$5, transcript_path=$6, updated_at=now()
+      WHERE id=$1 AND owner=$2 AND superseded_by IS NULL`,
+    [id, owner, to.harness, JSON.stringify(to.flags), to.convId, to.transcriptPath],
+  );
+  if (!(r.rowCount ?? 0)) return false;
+  invalidateDisplayRead();
+  await recordSessionConv(id, to.prev.convId, owner, to.prev.transcriptPath, to.nodeId);
+  if (to.nodeId) await setNodeSessionMap(id, to.nodeId, to.convId, owner, to.transcriptPath);
+  else await recordSessionConv(id, to.convId, owner, to.transcriptPath);
+  await itemsPool.query("UPDATE org_session_conv SET continues=$3, whole=true WHERE box_id=$1 AND conv_uuid=$2 AND owner=$4", [id, to.convId, to.prev.convId, owner]);
+  return true;
 }
 
 /**

@@ -49,8 +49,9 @@
   .pn-wrap.hd-one .pn-body:not(.cm) .sc-head--big .sc-act-duo-t, .pn-wrap.hd-one .pn-body:not(.cm) .sc-head--big .sc-act-files > span { display: none; }
   .pn-wrap.hd-one .pn-body:not(.cm) .sc-head--big .sc-act-files { width: 36px; padding: 0; justify-content: center; }
   .pn-wrap.hd-one .pn-body:not(.cm) .sc-head--big > .sc-head-r .sc-termstat:not([hidden]) { max-width: 6.5em; }
-  @container schead (max-width: 1040px) { .pn-wrap.hd-one .pn-body:not(.cm) .sc-head--big > .sc-run-top > .sc-ax-me:nth-child(n+5) { display: none; } }   /* 추론강도 */
-  @container schead (max-width: 860px) { .pn-wrap.hd-one .pn-body:not(.cm) .sc-head--big > .sc-run-top .sc-ax-me:not([hidden]) { display: none; } }   /* 모델도 — [⋯ ▸ 이 세션 설정] 에 있다 */
+  /* 문턱은 AI 선택기(#6520)가 선 폭이다 */
+  @container schead (max-width: 1150px) { .pn-wrap.hd-one .pn-body:not(.cm) .sc-head--big > .sc-run-top > .sc-ax-me:nth-child(n+5) { display: none; } }   /* 추론강도 */
+  @container schead (max-width: 940px) { .pn-wrap.hd-one .pn-body:not(.cm) .sc-head--big > .sc-run-top :is(.sc-ax-h, .sc-ax-me):not([hidden]) { display: none; } }   /* AI · 모델도 — [⋯ ▸ 이 세션 설정] 에 있다 */
   @container schead (max-width: 720px) { .pn-wrap.hd-one .pn-body:not(.cm) .sc-head--big .sc-faces { display: none; } }
   @container schead (max-width: 620px) { .pn-wrap.hd-one .pn-body:not(.cm) .sc-head--big .sc-sub-acts, .pn-wrap.hd-one .pn-body:not(.cm) .sc-head--big .sc-sub-sep { display: none; } }
 }

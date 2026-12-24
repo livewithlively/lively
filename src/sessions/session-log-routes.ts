@@ -646,7 +646,7 @@ export function registerSessionLogRoutes(app: express.Express, verifier: BearerV
               const mapped = maps.get(boxId);
               return mapped?.node_id === nodeId && mapped?.conv_uuid === sessionId;
             }).catch(() => false));
-          const known = linked ? history.map((c) => c.conv_uuid).filter((u) => !!u && u !== sessionId) : [];
+          const known = linked ? history.filter((c) => !c.carried).map((c) => c.conv_uuid).filter((u) => !!u && u !== sessionId) : [];
           const taken = await convsTakenByOtherSession(boxId, known);
           const viewable = async (conv: string): Promise<boolean> => {
             const o = await sessionOwner(nodeId, conv);

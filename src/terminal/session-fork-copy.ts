@@ -498,3 +498,28 @@ export async function waitForkPlaced(ask: () => Promise<ForkStageReply | null | 
     await sleep(o.everyMs ?? 400);
   }
 }
+
+/**
+ * 기록을 그 컴퓨터(노드)의 하네스 자리에 둔다 — 덩어리로 보내고, 다 두었다는 답을 받을 때까지 기다린다(복제 #5925 · AI 전환 #6520).
+ *  경로는 보내지 않는다(meta 의 좌표로 그 컴퓨터가 셈한다). 실패하면 받던 조각을 치우고 던진다. abort 는 **이번에 새로 만든 것만** 치운다.
+ */
+export async function stageOnNode(
+  rpc: (args: Record<string, unknown>) => Promise<unknown>, meta: Record<string, unknown>, src: ForkSource, o: { gone?: () => boolean } = {},
+): Promise<{ file: string; abort: () => Promise<void> }> {
+  const m = { ...meta, stage: crypto.randomBytes(12).toString("hex") };
+  try {
+    let offset = 0;
+    for await (const chunk of forkSourceChunks(src, FORK_STAGE_CHUNK)) {
+      await rpc({ ...m, offset, data: chunk.toString("base64") });
+      offset += chunk.length;
+    }
+    //  두기는 그 PC 에서 비동기로 돈다 — 큰 기록이 RPC 시간을 넘겨도 «실패» 라 말해 놓고 사본이 남지 않게, 끝까지 기다린다(runForkStage 머리말).
+    await rpc({ ...m, commit: true, total: src.size });
+    const placed = await waitForkPlaced(() => rpc({ ...m, status: true }) as Promise<ForkStageReply>, { gone: o.gone ?? (() => false) });
+    return { file: placed.file, abort: () => rpc({ ...m, abort: true }).then(() => undefined) };
+  } catch (e) {
+    //  받던 조각 · 이미 새로 둔 기록을 치운다. 그 PC 에 닿지 못하면 조각은 다음 받기의 청소가 치운다(sweepStages).
+    await rpc({ ...m, abort: true }).catch(() => undefined);
+    throw e;
+  }
+}
