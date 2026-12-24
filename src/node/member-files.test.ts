@@ -81,6 +81,16 @@ test("이어받을 때 겹친 파일은 여기 것을 두고 새 판을 따로 �
   }
 });
 
+test("다시 열어 번호가 바뀐 세션은 앞의 번호로 만든 저장소도 담는다. 어느 계정으로 담아도 같다",async()=>{
+  const at=join(shared,"project/7/mine"), {ownFiles}=await import("./workspace-jobs.js"); execFileSync("git",["init","-q",at]); writeFileSync(join(at,".git/lively-owner.json"),"{\"session\":\"box-me-0\"}"); writeFileSync(join(at,"f"),"1");
+  const own=(o:object)=>withTenant({id:"00000000-0000-0000-0000-000000000001",slug:"acme"},()=>ownFiles({action:"push",rootKey:"shared",subpath:"project/7",cwd:"project/7",session:"box-me-1",owner:"me",user:{userId:"me"},url,headers:{"x-lively-transfer":"ticket"},origins:[],...o}));
+  for (const push of [(o:object)=>ask("push","a7",{cwd:"project/7",...o}),own]) {
+    const got=[]; for (const was of [undefined,["box-x","box-me-0"]]) { const r=await push({was}); assert.equal(r.ok,true,JSON.stringify(r)); got.push([manifest.repos.map((x:any)=>x.path),manifest.skipped.filter((s:any)=>s.reason==="other-session").map((s:any)=>s.path)]); }
+    assert.deepEqual(got,[[[],["mine"]],[["mine"],[]]]);
+  }
+  rmSync(at,{recursive:true});
+});
+
 test("한 폴더로 여럿이 한꺼번에 와도 앞 판을 다 놓은 다음에 뒤 판의 기준을 묻는다",async()=>{
   rmSync(join(shared,"project"),{recursive:true}); calls.length=0; slow=250;
   const all=await Promise.all(["b1","b2","b3"].map(a=>ask("pull",a,{session:"box-me-"+a}))); slow=0; assert.ok(all.every(r=>r.ok),JSON.stringify(all));

@@ -263,6 +263,8 @@ export async function initSessionsInfra(pool: Pool): Promise<void> {
   //   가시성), 옛 id 로 오는 복원·메타 조회는 이 값을 따라가 새 세션으로 **안내**한다. 행 하나는 수백 바이트라 남겨 두는
   //   비용보다 '옛 링크가 영원히 산다'는 값이 크다(그래서 만료 삭제도 두지 않는다).
   await pool.query(`ALTER TABLE org_session_state ADD COLUMN IF NOT EXISTS superseded_by TEXT;`);
+  // 이 세션이 앞서 쓰던 번호를 거슬러 찾는다(agent-runtime/box-live.ts의 boxRow, #6706). 이어진 행만 담는다.
+  await pool.query(`CREATE INDEX IF NOT EXISTS org_session_state_superseded_idx ON org_session_state(superseded_by) WHERE superseded_by IS NOT NULL;`);
   // #6408 — creation identity survives restore and node snapshots, independently of delegate records.
   await pool.query(`ALTER TABLE org_session_state ADD COLUMN IF NOT EXISTS creation_origin JSONB;`);
   // #4695 T5 — **하네스를 끄기 전에 남긴 쪽지**(하네스 종료 규칙 — 완료+안 봄 N분 · 질의+안 봄 M분). JSON 하나:

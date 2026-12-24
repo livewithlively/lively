@@ -117,9 +117,9 @@ async function push(h:TransferBackend,id:string):Promise<string> {
   if (m && h.finished) {
     const [from,to]=await Promise.all([m.from.place,m.to.place].map(p=>h.placeName?.(p) ?? Promise.resolve(p.kind==="central"?"중앙 컴퓨터":p.id)));
     const confirmed=m.lost ? await lastConfirmed(m.from) : null;
-    const effects=m.lost ? await replayedEffects(m.id) : [], aside=(await moveNote(m.id))?.aside ?? null;
-    await h.finished(m,o=>!m.lost ? movedText(m,{from,to,aside}) : m.lost.idle && !effects.length && !aside && !o.replay && !o.queued ? null :
-      recoveredText({from,to,at:confirmed?.at??m.lost.at,replay:o.replay,dropped:o.dropped,effects,aside,halfway:m.checkpoint?.seal?.halfway,over:m.lost.over}));
+    const effects=m.lost ? await replayedEffects(m.id) : [], {aside=null,left=null}=await moveNote(m.id) ?? {};
+    await h.finished(m,o=>!m.lost ? movedText(m,{from,to,aside,left}) : m.lost.idle && !effects.length && !aside && !o.replay && !o.queued ? null :
+      recoveredText({from,to,at:confirmed?.at??m.lost.at,replay:o.replay,dropped:o.dropped,effects,aside,left,halfway:m.checkpoint?.seal?.halfway,over:m.lost.over}));
   }
   return result;
 }

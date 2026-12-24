@@ -9,6 +9,9 @@ try {
   const node=(id,guest)=>sql("INSERT INTO org_node(id,name,owner_member,guest) VALUES ($1,$1,$2,$3::jsonb)",[P+id,P,guest ? JSON.stringify(guest) : null]), box=async(n,id)=>{ await sql("INSERT INTO org_session_state(id,owner,harness,node_id) VALUES ($1,$2,'claude',$3)",[id,P,n && P+n]); return id; };
   await node("-pc"); await node("-guest",{state:"ready",base:P+"-pc"}); const [pc,guest,central]=[await box("-pc","box-"+P+"-1"),await box("-guest","box-"+P+"-2"),await box(null,"box-"+P+"-3")];
   assert.equal((await boxRow(pc))?.node_id,P+"-pc"); assert.equal((await boxRow(central))?.node_id,null); assert.equal((await boxRow(guest))?.node_id,P+"-guest"); console.log("ok 게스트의 세션도 이동과 이어받기의 대상이다");
+  // 노드의 세션은 다시 열면 번호가 바뀐다. 앞의 번호로 만든 저장소도 그 대화의 것이다. 남의 세션이 이 번호를 가리켜도 세지 않는다.
+  const older=["a","b","c"].map(x=>"box-"+P+"-old-"+x); await sql("INSERT INTO org_session_state(id,owner,harness,superseded_by) VALUES ($1,$5,'claude',$2),($2,$5,'claude',$4),($3,$5||'-other','claude',$4)",[...older,pc,P]);
+  assert.deepEqual([(await boxRow(pc)).was.sort(),(await boxRow(older[1])).was,(await boxRow(central)).was],[older.slice(0,2),[older[0]],[]]); await sql("DELETE FROM org_session_state WHERE id=ANY($1)",[older]); console.log("ok 다시 열기 전의 번호를 안다");
   // 옮길 때 가져갈 사양. 줄이기를 미뤄 둔 채 옮기면 줄일 크기로 연다.
   const size=(o,base={cpus:1,memMb:1024})=>grownOf({status:"ok",cpus:1,memMb:4096,base,...o});
   assert.deepEqual([size({}),size({cpus:2,memMb:1024}),size({status:"releasing",targetMemMb:2048}),size({status:"releasing",targetMemMb:1024}),size({status:"releasing"}),grownOf({status:"unavailable"}),size({status:"unsupported",memMb:null})],

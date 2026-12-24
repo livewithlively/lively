@@ -113,12 +113,13 @@ export async function boxRow(id:string):Promise<BoxRow|null> {
   if (!s) return null;
   // 노드 세션의 대화 번호는 행이 비어도 노드 표에 남는다.
   const map=s.claude_session_id ? null : (await nodeSessionMapFor([id])).get(id);
-  const more=await one(itemsPool,"SELECT exited_at IS NOT NULL OR end_note->>'why'='stop' AS exited, superseded_by IS NOT NULL AS superseded FROM org_session_state WHERE id=$1",[id]);
+  const more=await one(itemsPool,`WITH RECURSIVE w AS (SELECT $1::text AS id UNION SELECT s.id FROM org_session_state s JOIN w ON s.superseded_by=w.id WHERE s.owner=$2)
+    SELECT exited_at IS NOT NULL OR end_note->>'why'='stop' AS exited, superseded_by IS NOT NULL AS superseded, ARRAY(SELECT id FROM w WHERE id<>$1) AS was FROM org_session_state WHERE id=$1`,[id,s.owner]);
   return {id,owner:s.owner,harness:s.harness,node_id:memberNode(s.node_id) || null,
     conversation:s.claude_session_id ?? map?.conv_uuid ?? null,transcript_path:s.transcript_path ?? null,
     project_id:s.project_id==null?null:Number(s.project_id),root_key:s.root_key,subpath:s.subpath,dir:s.dir,kind:s.kind ?? null,
     folder:await projectIdForSessionCoord(s.root_key,s.subpath,s.owner) ? projectFolderOfCoord(s.root_key,s.subpath) : null,
-    incognito:s.incognito,read_only:s.read_only,exited:!!more?.exited,superseded:!!more?.superseded};
+    incognito:s.incognito,read_only:s.read_only,exited:!!more?.exited,superseded:!!more?.superseded,was:(more?.was ?? []) as string[]};
 }
 
 // 새 자리에서 열 때 복원(restore)과 같은 값을 쓴다. 모델·이름·권한은 지금 행의 값이다.

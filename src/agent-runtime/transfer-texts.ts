@@ -1,5 +1,5 @@
 // #6704. 자리를 옮긴 세션에 넣는 안내. 하네스가 읽는 글이라 사실과 할 일만 적는다.
-import { samePlace, type Transfer } from "./turn-transfer.js";
+import { samePlace, type Location, type MoveRequest, type Transfer } from "./turn-transfer.js";
 
 const at=(ms:number)=>new Intl.DateTimeFormat("ko-KR",{timeZone:"Asia/Seoul",month:"long",day:"numeric",hour:"2-digit",minute:"2-digit",second:"2-digit",hour12:false}).format(new Date(ms));
 
@@ -19,6 +19,14 @@ function asideText(a:Aside,to:string):string {
     (!repos.length ? "" : `\n저장소의 커밋하지 않은 수정과 새 파일은 따로 둔 폴더에만 있습니다. 가지를 병합해도 오지 않으니 \`git status\`로 확인해 함께 옮기세요. `+
       `지울 때는 \`git worktree remove <폴더>\`를 쓰세요. 남은 수정이 있으면 지워지지 않습니다.${repos.every(branch) ? "" : " 가지가 적혀 있지 않은 저장소는 이 명령으로 지울 수 없으니, 남은 것이 없는지 확인하고 폴더를 지우세요."}`);
 }
+
+/** 앞 컴퓨터에 두고 온 저장소. 한 프로젝트 폴더를 나눠 쓰는 다른 세션의 것이라 담지 않는다(node/workspace-pack-job.ts의 sessionRepos). */
+export interface Left { count:number; paths:string[] }
+export const leftOf=(skipped:readonly {path:string;reason:string}[]):Left|null=>{
+  const paths=skipped.filter(s=>s.reason==="other-session").map(s=>s.path);
+  return paths.length ? {count:paths.length,paths:paths.slice(0,5)} : null;
+};
+const leftText=(l:Left|null|undefined)=>!l ? "" : ` 이 폴더를 함께 쓰는 다른 세션의 저장소는 가져오지 않았습니다(${l.paths.join(", ")}${l.count>l.paths.length ? ` 외 ${l.count-l.paths.length}개` : ""}).`;
 
 /** 등록 실행이 새 자리에서 파일을 받은 뒤 첫 말에 붙인다. 겹친 것은 받은 다음에야 안다. */
 export const asideSay=(a:Aside)=>"[라이블리] "+asideText(a,"이 컴퓨터").trim();
@@ -41,11 +49,11 @@ export const awayText=(node:string)=>`[라이블리] 이 일을 하기로 정해
 export const movedRunText=(m:Transfer,p:{from:string;to:string})=>movedText({...m,request:{...m.request,chosen:undefined}},p)!;
 
 /** 계획한 이동. 사람이 쉬는 세션을 옮긴 것이면 할 일이 없으므로 말을 넣지 않는다. 겹친 파일을 따로 두었으면 합칠 일이 있다. */
-export function movedText(m:Transfer,p:{from:string;to:string;aside?:Aside|null}):string|null {
+export function movedText(m:Transfer,p:{from:string;to:string;aside?:Aside|null;left?:Left|null}):string|null {
   if (m.request.chosen) return p.aside ? `[라이블리] 실행하는 컴퓨터를 옮겼습니다(${p.from} → ${p.to}). 같은 대화입니다.${asideText(p.aside,p.to)}` : null;
   if (m.request.respec) return `[라이블리] 요청한 사양으로 ${p.to}에서 다시 열었습니다. 같은 대화입니다. ${SHELL} 이어서 할 일: ${m.request.remaining}`;
   if (samePlace(m.from.place,m.to.place)) return `[라이블리] ${m.redirected ? "요청한 자리나 사양으로 열지 못해 " : ""}${p.to}에서 원래 사양으로 다시 열었습니다. 같은 대화입니다. ${SHELL} 이어서 할 일: ${m.request.remaining}`;
-  return `[라이블리] 실행하는 컴퓨터를 옮겼습니다(${p.from} → ${p.to}). 같은 대화이고 작업 폴더의 확정한 변경도 함께 왔습니다. `+
+  return `[라이블리] 실행하는 컴퓨터를 옮겼습니다(${p.from} → ${p.to}). 같은 대화이고 작업 폴더의 확정한 변경도 함께 왔습니다.${leftText(p.left)} `+
     `${SHELL} 앞 컴퓨터의 절대 경로는 이 컴퓨터에 없을 수 있습니다. 무시 파일(node_modules, .env 등)은 옮기지 않았습니다.${p.aside ? asideText(p.aside,p.to) : ""}\n\n이어서 할 일: ${m.request.remaining}`;
 }
 
@@ -55,8 +63,8 @@ const HALFWAY="\n\n답을 하던 도중에 저장한 것입니다. 위 기록에
   STOPPED="\n\n끊기기 전에 사용자가 이 답을 멈췄습니다. 하던 일을 이어서 하지 말고 사용자의 다음 말을 따르세요.",
   ENDED="\n\n이 답은 끊기기 전에 그 컴퓨터에서 끝났지만, 여기에는 도중까지만 저장되어 있습니다. 남은 일의 결과가 여기에 있는지 확인하고 없는 것만 이어서 하세요.", LATER=" 끊기기 전에 받았지만 위 기록에 없는 요청은 라이블리가 다음 말로 다시 전합니다. 사용자에게 다시 보내 달라고 하지 마세요.";
 /** 끊긴 자리에서 이어받은 경우. 확정 뒤의 일은 알 수 없으므로 되풀이하기 전에 확인하게 한다. halfway면 답을 하던 도중의 지점이고, over는 그 답이 그 뒤에 어떻게 끝났는지다. */
-export function recoveredText(p:{from:string;to:string;at:number;replay:number;dropped?:number;effects:readonly {label:string;done:boolean;asked?:boolean}[];aside?:Aside|null;halfway?:boolean;over?:"stopped"|"ended"}):string {
-  return `[라이블리] ${p.from}의 연결이 끊겨 ${p.to}에서 이어갑니다. 대화와 파일은 ${at(p.at)}에 확정한 상태입니다. ${SHELL}\n`+
+export function recoveredText(p:{from:string;to:string;at:number;replay:number;dropped?:number;effects:readonly {label:string;done:boolean;asked?:boolean}[];aside?:Aside|null;left?:Left|null;halfway?:boolean;over?:"stopped"|"ended"}):string {
+  return `[라이블리] ${p.from}의 연결이 끊겨 ${p.to}에서 이어갑니다. 대화와 파일은 ${at(p.at)}에 확정한 상태입니다.${leftText(p.left)} ${SHELL}\n`+
     `그 뒤에 ${p.from}에서 한 일은 여기에 없습니다. 거기서 백그라운드로 돌리던 작업과 예약도 이어지지 않으니, 필요하면 어디까지 됐는지 확인하고 여기서 다시 시작하세요.`+
     (p.effects.length ? `\n\n끊기기 전에 시작한 바깥 동작입니다. 같은 일을 다시 하기 전에 결과가 이미 있는지 확인하세요. 확인할 방법이 없으면 하지 말고 사용자에게 알려 주세요.\n`+
       p.effects.map(e=>`- ${e.label} (${e.done?"끝남":e.asked?"승인을 기다리던 중":"끝났는지 모름"})`).join("\n") :
@@ -78,6 +86,15 @@ const CANNOT:Readonly<Record<string,string>>={
   "no-seat":"중앙 컴퓨터에서는 에이전트를 돌릴 수 없어요", compute:"이번 주 컴퓨팅 크레딧을 다 써서 중앙 컴퓨터에서 이어갈 수 없어요",
 };
 export const cannotPick=(why:string|null|undefined,central:boolean)=>central && why==="login" ? CENTRAL_LOGIN : CANNOT[why ?? ""] ?? "그 컴퓨터로는 바꿀 수 없어요";
+/** 에이전트가 청한 이동을 예약하지 못한 까닭. now는 지금 고를 수 있는 자리다(transfer-control의 placeStatus). 사람에게는 고르기 전에 화면이 보여 준다. */
+export function whyNotMoved(q:MoveRequest,now:{choices:readonly {place:Location;why:string|null;os:string;isolated:boolean;cpus:number;memMb:number}[]}|null):string {
+  const again="잠시 뒤 같은 요청을 한 번 더 하세요";
+  if (!now) return `이 세션은 컴퓨터를 바꿀 수 없습니다. 기록을 남기지 않는 세션이거나 대화가 아직 저장되지 않았습니다. 방금 연 세션이면 ${again}.`;
+  if (!q.destination) return "조건에 맞으면서 지금 쓸 수 있는 컴퓨터가 없습니다.";
+  const to=now.choices.find(c=>samePlace(c.place,q.destination!)), why=to?.why ?? (to && to.cpus<(q.cpus??0) ? "cpus" : to && to.memMb<(q.memMb??0) ? "memory" : null);
+  return !to ? "이 대화에 쓸 수 있는 컴퓨터가 아닙니다." : why ? cannotPick(why,to.place.kind==="central") : q.os && q.os!==to.os ? "그 컴퓨터는 청한 운영체제가 아닙니다." :
+    q.tools.length ? "그 컴퓨터에 청한 도구가 있는지 알 수 없습니다. 도구를 빼고 컴퓨터만 적으세요." : !to.isolated ? "격리된 실행 공간이 없는 컴퓨터는 사람이 화면에서 골라야 합니다." : `그 컴퓨터에 자리를 잡지 못했습니다. ${again}.`;
+}
 const REFUSED:Readonly<Record<string,string>>={
   unsupported:"이 서버에서는 컴퓨터를 바꿀 수 없어요", unavailable:"지금은 컴퓨터를 바꿀 수 없어요. 잠시 뒤 다시 해 주세요",
   "already-here":CANNOT.here!, "already-planned":"이미 다른 컴퓨터로 바꾸고 있어요. 먼저 취소해 주세요",

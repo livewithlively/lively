@@ -386,15 +386,16 @@ test("캐시가 있으면 바뀐 파일만 다시 읽는다",async t=>{
 
 test("다른 세션이 주인인 저장소는 빼고 이유를 적는다",async t=>{
   const w=await world(t), a=await w.machine("a"), b=await w.machine("b"), gitDir=join(w.dir,"admin"), owner=join(gitDir,"lively-owner.json");
-  for (const [text,cwd,want] of [["{\"session\":\"s-1\"}","",true],["{\"session\":\"s-2\"}","",false],["{\"session\":\"s-2\"}","repo",true],["{\"session\":\"s-2\"}","repo/dir/deep",true],["{\"session\":\"s-2\"}","repo-2",false],
+  for (const [text,cwd,want] of [["{\"session\":\"s-1\"}","",true],["{\"session\":\"s-2\"}","",false],["{\"session\":\"s-0\"}","",true],["{\"session\":\"s-2\"}","repo",true],["{\"session\":\"s-2\"}","repo/dir/deep",true],["{\"session\":\"s-2\"}","repo-2",false],
     [null,"",true],["{\"session\":null,\"project_id\":1}","",true],["{ 쓰다 만","",true],["null","",true]] as const) {
     await put(gitDir,{"lively-owner.json":text});
-    assert.equal(await sessionRepos("s-1",cwd)({path:"repo",gitDir}),want,existsSync(owner)+" "+text+" "+cwd);
+    // s-0은 이 대화가 다시 열리기 전의 번호다.
+    assert.equal(await sessionRepos(["s-1","s-0"],cwd)({path:"repo",gitDir}),want,existsSync(owner)+" "+text+" "+cwd);
   }
   await w.worktree(a,"mine","b/mine");
   // 남의 저장소는 열어 보지도 않는다. 병합 중이어도 이쪽 담기를 막지 않는다.
   await put(await rev(await w.worktree(a,"group/theirs","b/theirs"),"--absolute-git-dir"),{"lively-owner.json":"{\"session\":\"s-2\"}","MERGE_HEAD":"x"});
-  const p=await w.pack(a,{include:sessionRepos("s-1","")});
+  const p=await w.pack(a,{include:sessionRepos(["s-1"],"")});
   assert.deepEqual([p.manifest.repos.map(r=>r.path),reasons(p.manifest),p.manifest.dirs],[["mine"],["group/theirs other-session"],[]]);
   // 받는 쪽에 있는 남의 저장소는 건드리지도, 판에 넣지도 않는다.
   const theirs=await w.worktree(b,"theirs","b/x"); await put(theirs,{"작업":"남의 것"});
