@@ -13,6 +13,7 @@ const ENTITY: Record<string, string> = {
   org_connector: '자료 가져오기(레거시)', org_collector: '수집기', org_collector_preset: '수집기 기본값', org_classifier: '분류기', org_manager: '관리기',
   org_mcp_server: '외부 도구 서버(MCP)', org_hook: '커스텀 훅', org_tool: 'AI 도구', org_harness_asset: '스킬·에이전트·커맨드', org_asset_pref: '스킬 배정',
   org_db_source: '데이터베이스 연결', org_db_table_policy: '데이터베이스 표 규칙', org_db_column_mask: '데이터베이스 가림 규칙', org_transfer: '워크스페이스 옮기기',
+  agent_account: '에이전트의 외부 앱 계정', agent_git_credential: '에이전트의 코드 저장소 로그인',
   //  아래는 [모든 항목]에서만 나온다.
   knowledge: '지식', project: '프로젝트', project_list: '프로젝트 리스트', project_folder: '프로젝트 폴더', task: '태스크', category: '카테고리', category_group: '카테고리 묶음', source: '자료',
   org_app: '앱', app_archive: '앱 보관본', app_folder_archive: '앱 폴더 보관본', team: '팀', org_cron: '예약 작업', collect_unit: '수집 단위', record_scope: '기록 범위',

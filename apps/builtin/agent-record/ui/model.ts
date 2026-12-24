@@ -265,8 +265,8 @@ export const newAgentKey = (now: number = Date.now()): string => `ag-${now.toStr
 export interface Requester { kind: 'all' | 'member' | 'team' | 'app' | 'external'; id?: string }
 /** 바깥 앱에 쓰기 범위 한 줄(#5827 2단계) — 다리 · 그 다리의 채널 id. */
 export interface WriteScope { bridge: string; places: string[] }
-export interface SpecLike { name?: string; charter_md?: string | null; instructions_md?: string | null; tools?: string[] | null; /** 구성원과 같은 기본 도구를 함께 쓰나(기본 에이전트만) */ like_member?: boolean; /** 도는 모델 · 생각 깊이 · 컴퓨터 — 빈 글은 기본값이다 */ model?: string; effort?: string; node?: string; routines?: Routine[]; stage?: string; sponsor_member?: string; requesters?: Requester[] | null; writes?: WriteScope[] }
-const SPEC_KEYS: ReadonlyArray<keyof SpecLike> = ['name', 'charter_md', 'instructions_md', 'tools', 'like_member', 'model', 'effort', 'node', 'routines', 'stage', 'sponsor_member', 'requesters', 'writes'];
+export interface SpecLike { name?: string; charter_md?: string | null; instructions_md?: string | null; tools?: string[] | null; /** 구성원과 같은 기본 도구를 쓰나 */ like_member?: boolean; /** 그 기본 도구에서 뺀 것 */ tools_off?: string[]; /** 도는 모델 · 생각 깊이 · 컴퓨터 — 빈 글은 기본값이다 */ model?: string; effort?: string; node?: string; routines?: Routine[]; stage?: string; sponsor_member?: string; requesters?: Requester[] | null; writes?: WriteScope[] }
+const SPEC_KEYS: ReadonlyArray<keyof SpecLike> = ['name', 'charter_md', 'instructions_md', 'tools', 'like_member', 'tools_off', 'model', 'effort', 'node', 'routines', 'stage', 'sponsor_member', 'requesters', 'writes'];
 /** 쓰기 범위를 견줄 꼴 — 다리 · 채널 차례와 무관 · 채널이 빈 다리는 뺀다. */
 export const writesNorm = (v: unknown): WriteScope[] => (Array.isArray(v) ? (v as WriteScope[]) : [])
   .map((w) => ({ bridge: String(w?.bridge ?? ''), places: [...new Set((Array.isArray(w?.places) ? w.places : []).map(String))].sort() }))
@@ -292,6 +292,7 @@ export function requestersNorm(v: unknown): Requester[] | null {
 const specNorm = (k: keyof SpecLike, v: unknown): unknown => {
   if (k === 'routines') return (Array.isArray(v) ? v : []).map((r: Routine) => ({ key: r.key, title: String(r.title ?? '').trim(), cron: String(r.cron ?? '').trim().replace(/\s+/g, ' '), task_md: String(r.task_md ?? '').trim(), enabled: r.enabled !== false, ...(r.asked_by === undefined ? {} : { asked_by: r.asked_by }) }));
   if (k === 'tools') return Array.isArray(v) ? [...v].sort() : null;
+  if (k === 'tools_off') return Array.isArray(v) ? [...v].sort() : [];
   if (k === 'requesters') return requestersNorm(v);
   if (k === 'writes') return writesNorm(v);
   if (typeof v === 'string') return v.trim() === '' && (k === 'instructions_md' || k === 'charter_md') ? null : v.trim();

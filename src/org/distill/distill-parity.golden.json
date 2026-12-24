@@ -8322,7 +8322,7 @@
     },
     "org_pipeline_run_now": {
      "scope": "memory",
-     "tool": "설명 c79b0778b8 · 입력 29a042632a",
+     "tool": "설명 c79b0778b8 · 입력 078f29c801",
      "rest": [
       "POST /api/ui/org/pipeline/run-now"
      ]

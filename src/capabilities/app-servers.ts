@@ -10,7 +10,7 @@ import type { Capability } from "./types.js";
 import type { LivelyUser } from "../context.js";
 import { HttpError } from "./rest-util.js";
 import * as store from "../org/store/apps.js";
-import { canSeeApp, isAdminViewer, isAppOwner, type Viewer } from "../apps/visibility.js";
+import { canSeeApp, isAdminViewer, isAppOwner, viewerOfUser, type Viewer } from "../apps/visibility.js";
 import { serverDeployDenial } from "../apps/member-app.js";
 import { parseAppManifest } from "../apps/manifest.js";
 import { sessionOwnerOf } from "../apps/session-apps.js";
@@ -27,7 +27,7 @@ import type { BuildSeat } from "../apps/app-server-build.js";
 import { logger } from "../log.js";
 
 const actorOf = (u: { userId?: string; email?: string } | undefined): string => u?.userId || u?.email || "unknown";
-const viewerOf = (u: LivelyUser | undefined): Viewer => ({ userId: actorOf(u), scopes: u?.scopes ?? [] });
+const viewerOf = (u: LivelyUser | undefined): Viewer => ({ ...viewerOfUser(u), userId: actorOf(u) });
 function appIdOf(v: unknown): string {
   const s = String(v ?? "").trim();
   if (!s) throw new HttpError(400, "app_id 가 필요합니다");

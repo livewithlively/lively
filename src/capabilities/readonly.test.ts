@@ -201,7 +201,7 @@ t("isReadOnlyBlocked: KEEP 예외는 이름 기반 — KEEP 이름의 합성 쓰
 const hasPostMount = (cap: Capability): boolean =>
   Array.isArray(cap.expose.rest) && cap.expose.rest.some((m) => m.method === "POST");
 
-t("불변식: POST 마운트인데 읽기전용에서 안 막히는 집합 == 정확히 11개", () => {
+t("불변식: POST 마운트인데 읽기전용에서 안 막히는 집합 == 적어 둔 것뿐", () => {
   const notBlockedPost = [...registry.values()]
     .filter((cap) => hasPostMount(cap) && !isReadOnlyBlocked(cap))
     .map((cap) => cap.name)
@@ -226,11 +226,12 @@ t("불변식: POST 마운트인데 읽기전용에서 안 막히는 집합 == �
   //  · browser_status / browser_screenshot / browser_read / browser_text / browser_console — AI 브라우저(#4993)를 **보기만** 한다.
   //    스토어도 페이지도 바꾸지 않는다(POST 인 것은 세션 문맥을 본문 없이 실어 보내는 툴 표면이라서다). 이동·조작·코드 실행
   //    (browser_navigate·act·fill·eval·tabs·handoff)은 쓰기로 남아 읽기전용 세션에서 소거된다 — 사람이 열어 둔 탭을 볼 수만 있다.
+  //  · store_query — 앱 표의 줄을 **읽는다**(SELECT 하나 · #6818). POST 인 것은 거르는 조건(match)이 객체라서다. 종전에는 표시가 없어 쓰기로 쳤다.
   assert.deepEqual(notBlockedPost, [
     "broker_run", "browser_console", "browser_read", "browser_screenshot", "browser_status", "browser_text",
     "delegate_cancel", "delegate_run", "file_url", "knowledge_recall", "knowledge_recall_result", "link_preview", "me_git_credential_lease", "org_distill_duty_preview", "org_guide_preview",
     "project_find_by_origin_v6", "recall_route", "repo_check", "repo_discover", "session_project_context_applied",
-    "transfer_export_preview",
+    "store_query", "transfer_export_preview",
   ]);
 });
 

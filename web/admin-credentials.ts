@@ -10,7 +10,7 @@ import { ask, button, copy, dialog, failed, group, input, item, loading, mono, n
 
 // git 자격 창(#540) — 레포 클론·세션 git 용 SSH/HTTPS 자격. scope='me'(본인 자가등록) | 'gateway'(조직 머신계정·admin).
 //  SSH 는 서버가 키페어를 만들고 **공개키만** 보여준다(사용자가 GitHub 에 등록 — 개인키는 서버 밖으로 안 나감). HTTPS 는 토큰 저장.
-//  provision 클론은 요청 멤버 자격(없으면 gateway)을 주입, 세션 안 git 은 멤버 자격을 멤버 홈에 materialize(Slice 2).
+//  provision 클론은 요청 멤버 자격(없으면 gateway)을 주입, 세션 안 git 은 SSH 키를 멤버 홈에서, HTTPS 토큰을 서버에서 쓸 때마다 받는다(#6807).
 function openGitCredentialManager(scope: 'me' | 'gateway') {
   const gw = scope === 'gateway', base = gw ? '/api/ui/org/git-credential' : '/api/ui/me/git-credential';
   const host = el('div', {}, loading()) as HTMLElement;
@@ -202,9 +202,10 @@ async function credentialsEditor(detail, again = false) {
     aws.error ? failed(aws.error, 'AWS 역할을 불러오지 못했습니다', redo) : awsRoleCard(aws.credentials || [], redo));
 }
 
-// 특정 종류(kind) 토큰 입력 폼 — CRED_KINDS 스펙 사용. [외부 앱 연결]과 [나] 창이 자기 창 안에 붙인다.
-function svcTokenForm(kind: string, reload: () => void, initialImport = false) {
-  const spec = specOf(kind);
+// 특정 종류(kind) 토큰 입력 폼 — CRED_KINDS 스펙 사용. [외부 앱 연결]과 [나] 창이 자기 창 안에 붙인다. reload 에는 연결 확인의 답을 함께 넘긴다(확인하지 못했으면 비어 있다).
+//  to 를 주면 내 자격이 아니라 그 자리에 저장한다(에이전트의 계정 #6818). path 로 보내고 path/verify 로 확인한다. 어느 칸인지(scope_key) 정해져 있어 호스트를 묻지 않고, 표에 없는 종류도 값만 받는다.
+function svcTokenForm(kind: string, reload: (verified?: any) => void, initialImport = false, to?: { path: string; scope_key: string }) {
+  const spec: (typeof CRED_KINDS)[number] | undefined = specOf(kind) ?? (to ? { kind, label: kind, secretLabel: '토큰' } : undefined);
   if (!spec) return el('div', {});
   const plan = initialImport ? tokenImports[kind] : undefined;
   const cur = { key: '', secret: '', file: '', start: !!plan };
@@ -212,24 +213,26 @@ function svcTokenForm(kind: string, reload: () => void, initialImport = false) {
   const save = async (): Promise<void> => {
     if (!cur.secret.trim()) { toast('토큰을 붙여 넣어 주세요.', true); return; }
     const payload: any = { kind: spec.kind, secret: cur.secret };
-    if (spec.scope && cur.key.trim()) payload.scope_key = cur.key.trim();
+    if (to) payload.scope_key = to.scope_key;
+    else if (spec.scope && cur.key.trim()) payload.scope_key = cur.key.trim();
     if (spec.meta) payload.meta = spec.meta;
     try {
       now.textContent = '저장 중';
-      await api('/api/ui/me/credential', { method: 'POST', body: JSON.stringify(payload) });
+      await api(to?.path ?? '/api/ui/me/credential', { method: 'POST', body: JSON.stringify(payload) });
       // 저장은 끝났다 — 확인은 덤이다. 확인이 실패해도 저장을 되돌리지 않는다(사용자가 다시 시도할 수 있어야 한다).
       now.textContent = '연결 확인 중';
       let verified: any;
-      try { verified = await api('/api/ui/me/credential/verify', { method: 'POST', body: JSON.stringify({ kind: spec.kind, scope_key: payload.scope_key || '' }) }); } catch { /* 이미 저장한 토큰은 유지한다. */ }
+      try { verified = await api(to ? `${to.path}/verify` : '/api/ui/me/credential/verify', { method: 'POST', body: JSON.stringify({ kind: spec.kind, scope_key: payload.scope_key || '' }) }); } catch { /* 이미 저장한 토큰은 유지한다. */ }
       //  부른 쪽이 창을 닫으므로 확인 결과는 알림으로 말한다. 토큰 자체는 절대 표시하지 않는다(#1881 F9).
-      const said = verified && verified.supported !== false ? String(verified.message || '') : '';
+      //  에이전트의 계정(to)은 부른 쪽이 확인 결과를 말한다. 여기서도 말하면 같은 알림이 두 번 뜬다.
+      const said = !to && verified && verified.supported !== false ? String(verified.message || '') : '';
       toast(said ? '저장했습니다. ' + said : '저장했습니다.', !!said && verified.ok === false);
       if (cur.start && plan) {
         now.textContent = '가져오기 준비 중';
         try { toast(await startTokenImport(api, plan.app, verified, payload.scope_key || '', cur.file.trim())); }
         catch { toast('토큰은 저장했습니다. 앱 상세에서 수집 상태를 확인해 주세요.', true); }
       }
-      reload();
+      reload(verified);
     } finally { now.textContent = ''; }
   };
   const draw = () => paint(box,
@@ -238,7 +241,7 @@ function svcTokenForm(kind: string, reload: () => void, initialImport = false) {
     // 켜야 할 권한 — 이름과 까닭, 한 번에 복사. 하나를 빠뜨리는 것이 이 경로의 대표 실패다(#1881 F9).
     spec.scopes?.length ? group('켜야 할 권한', { right: copy(spec.scopes.map((x) => x.name).join(' '), '모두 복사') }, spec.scopes.map((x) => row(mono(x.name), { sub: x.why }))) : null,
     group('', null,
-      spec.scope ? row(spec.scope, null, input(cur.key, (v) => { cur.key = v; }, { placeholder: spec.scopePh || '선택' })) : null,
+      spec.scope && !to ? row(spec.scope, null, input(cur.key, (v) => { cur.key = v; }, { placeholder: spec.scopePh || '선택' })) : null,
       row(spec.secretLabel, null, secret(cur.secret, (v) => { cur.secret = v; }, spec.secretPh))),
     plan ? group('', null,
       row('연결을 확인한 뒤 바로 가져오기', { sub: plan.detail }, toggle(cur.start, (v) => { cur.start = v; draw(); })),
