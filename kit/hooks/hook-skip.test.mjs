@@ -6,10 +6,12 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { ok, bad, finish, run, dbg, decisionOf, decide, SANDBOX, TMP, wDir, readLog, logHook, sha256 } from "../testlib/run-custom-harness.mjs";
+import { ok, bad, finish, run as runRaw, dbg, decisionOf, decide, SANDBOX, TMP, wDir, readLog, logHook, sha256 } from "../testlib/run-custom-harness.mjs";
 import { whenOf, nothingToDo, idleFileOf, IDLE_MAX_MS } from "./hook-skip.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
+//  임시 폴더를 시험 안에 가둔다 — os.tmpdir() 은 윈도우에서 TMPDIR 이 아니라 TEMP · TMP 를 본다.
+const run = (event, hooks, opts = {}) => runRaw(event, hooks, { ...opts, env: { TEMP: TMP, TMP, ...(opts.env || {}) } });
 const check = (name, cond, why) => (cond ? ok(name) : bad(name, typeof why === "function" ? why() : why));
 const ups = (prompt) => ({ session_id: "s-skip", hook_event_name: "UserPromptSubmit", prompt });
 const WHEN = "// lively-hook-when: prompt NEED\nconst NEED = /배포|release/i;\n";

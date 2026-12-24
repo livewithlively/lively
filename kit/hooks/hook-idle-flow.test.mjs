@@ -11,7 +11,7 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { offlineLivelyEnv } from "../testlib/os-sandbox.mjs";
+import { sandboxEnv } from "../testlib/os-sandbox.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const RUNNER = process.env.RUN_CUSTOM_TEST_RUNNER || path.join(here, "run-custom.mjs");
@@ -43,8 +43,8 @@ async function world(name, fn) {
   /** 러너를 한 번 부른다 → { ran: 돈 훅 본문들, hits: 그동안의 요청, out }. */
   w.fire = async (event, extra = {}, env = {}) => {
     fs.rmSync(log, { force: true }); const from = w.hits.length;
-    const child = spawn(process.execPath, [RUNNER, event], { cwd: proj, stdio: ["pipe", "pipe", "pipe"], env: { ...process.env, ...offlineLivelyEnv(), LIVELY_HOST_EFFECTS_TEST_MODE: "sandbox",
-      HOME: home, LIVELY_HOME: home, TMPDIR: tmp, TEMP: tmp, TMP: tmp, LIVELY_TOKEN: "t", LIVELY_GATEWAY_URL: base, LIVELY_SESSION_ID: "box-flow", LIVELY_NODE_ID: "n1", LIVELY_HARNESS: "", LIVELY_OFF: "", LIVELY_HOOKS_OFF: "",
+    const child = spawn(process.execPath, [RUNNER, event], { cwd: proj, stdio: ["pipe", "pipe", "pipe"], env: { ...process.env, ...sandboxEnv({ home, tmp }), LIVELY_HOST_EFFECTS_TEST_MODE: "sandbox",
+      LIVELY_HOME: home, LIVELY_TOKEN: "t", LIVELY_GATEWAY_URL: base, LIVELY_SESSION_ID: "box-flow", LIVELY_NODE_ID: "n1", LIVELY_HARNESS: "", LIVELY_OFF: "", LIVELY_HOOKS_OFF: "",
       LIVELY_MODE: "", LIVELY_SESSION_KIND: "human", CLAUDE_CODE_ENTRYPOINT: "cli", LIVELY_RUN_PROJECT: "", LVLY_TENANT_SLUG: "", LVLY_STORAGE_LOCALITY: "", LIVELY_HOOK_LIST_TTL_MS: "", LIVELY_HOOK_EVENT_BUDGET_MS: "", ...env } });
     let out = ""; child.stdout.on("data", (b) => { out += b; }); child.stderr.resume();
     child.stdin.end(JSON.stringify({ session_id: "conv-1", cwd: proj, hook_event_name: event, ...extra }));
