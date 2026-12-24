@@ -206,6 +206,7 @@ if (M) {
   {
     const name = (id) => ({ "m-growth": "그로스" }[id] ?? id);
     eq([M.actorLabel("agent:conversion", name), M.actorLabel("role:admin", name), M.actorLabel("right:7", name), M.actorLabel("system", name)], ["에이전트 conversion", "관리자", "결정권에 따라", "시스템"], "L1 에이전트 · 관리자 · 결정권 · 시스템");
+    eq([M.actorLabel("policy:own-schedule", name), M.actorLabel("policy:app-agent", name)], ["에이전트가 스스로", "정해 둔 규칙에 따라"], "L1 사람이 판정하지 않은 확정 — 규칙 이름을 그대로 보이지 않는다(#6802)");
     eq(M.actorLabel("m-growth", name), "그로스", "L1 구성원은 이름으로");
     eq(M.actorLabel("m-growth"), "m-growth", "L1 이름 함수가 없으면 id 그대로");
     eq([M.actorLabel(null, name), M.actorLabel(undefined), M.actorLabel("")], ["", "", ""], "L1 없으면 빈 글");

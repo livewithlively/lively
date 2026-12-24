@@ -1,15 +1,14 @@
 // #6686. 중앙에 이미 있는 원본을 사용한다. 별도 임시 사본이나 보존 기간을 우회하는 백업을 만들지 않는다.
 // 원본이 삭제·변경되면 재개를 보류한다. 저장 시점은 이전 실행권을 거두는 장부의 단일 UPDATE다.
-import { isDeepStrictEqual, promisify } from "node:util";
-import { zstdDecompress } from "node:zlib";
+import { isDeepStrictEqual } from "node:util";
 import { itemsPool, one, q, withTx, type Db } from "../db/client.js";
 import { logger } from "../log.js";
-import { TRANSCRIPT_RAW_MAX } from "../agent-jobs/plan.js";
 import { currentWorkspaceId } from "./ports.js";
 import type { Tx } from "./store.js";
 import { inId } from "./plan.js";
 import type { Attempt, Checkpoint, Seal, Transfer } from "./turn-transfer.js";
-import { inspectSession, isDigest, sha256, versionOf, type FileDigest } from "./transfer-artifacts.js";
+import { isDigest, sha256, versionOf, type FileDigest } from "./transfer-artifacts.js";
+import { readTalk, talkAt, TALK_MAX, type Talk } from "./talk-log.js";
 
 export interface ProjectVersion { project:number|null; digest:string }
 export interface TurnReceipt {
@@ -21,7 +20,7 @@ export interface TurnReceipt {
 
 export interface VerifiedTurn {
   conversation:string;
-  transcript:Buffer;
+  transcript:Talk;
   // 새 입력은 이 번호 다음부터 원래 입력함에서 읽는다. 이전에 대기 중이었던 번호도 그 입력함이 전달한다.
   inputSeq:number;
   pendingInputIds:readonly number[];
@@ -56,32 +55,17 @@ async function boxLog(db:Db,a:Attempt,receipt:TurnReceipt,lost:boolean) {
       AND b.superseded_by IS NULL AND NOT EXISTS (
         SELECT 1 FROM session_purged p WHERE p.node_id=s.node_id AND p.session_id=s.session_id)
     ORDER BY s.node_id=$2 DESC, l.bytes=$5 DESC, l.bytes DESC LIMIT 8 FOR SHARE OF b,s,l`,[a.run,node,a.identity,a.harness,want,lost])) {
-    const transcript=await logHead(db,at,scope.conversation,want,lost).catch(()=>null);
+    // 여기서 잡은 session_log 행이 원문을 고정한다. 조각을 더하거나 옮기거나 지우는 쪽은 모두 이 행을 함께 고친다.
+    const talk=await readTalk(db,at,scope.conversation,a.harness,want);
     // 초대·승인 방식·모델은 그 사이 바뀔 수 있고, 새 자리는 지금 값으로 연다. 대화와 프로젝트가 같은지만 고정한다.
-    if (transcript && sha256(transcript)===receipt.transcript.sha256) return {scope,transcript,at:String(at)};
+    if (talk?.sha256===receipt.transcript.sha256) return {scope,turn:talk.turn,at:String(at)};
   }
   throw new Unsettled("record"); // 중앙의 기록이 원문과 다르거나 없다
 }
-async function logHead(db:Db,node:string,conversation:string,want:number,lost:boolean):Promise<Buffer> {
-  const chunks=await q(db,`SELECT at_offset, data, codec, COALESCE(raw_len,octet_length(data)) AS size
-    FROM session_log_chunk WHERE node_id=$1 AND session_id=$2 AND at_offset<$3 ORDER BY at_offset FOR SHARE`,[node,conversation,want]);
-  const transcript=Buffer.alloc(want);
-  let offset=0;
-  for (const row of chunks) {
-    const size=Number(row.size);
-    check(Number(row.at_offset)===offset && Number.isSafeInteger(size) && size>0 &&
-      (offset+size<=want || lost) && (row.codec===null || row.codec==="zstd"));
-    const data=Buffer.from(row.data);
-    const buf=row.codec==="zstd" ? await promisify(zstdDecompress)(data,{maxOutputLength:size}) : data;
-    check(buf.length===size);
-    buf.copy(transcript,offset);
-    offset=Math.min(want,offset+size);
-  }
-  check(offset===want);
-  return transcript;
-}
 /** 확정한 원문이 지금 어느 자리의 이름으로 있나. 노드의 번호이고 중앙이면 빈 글이다. 없으면 null. */
-export const logPlace=(m:Transfer):Promise<string|null>=>m.checkpoint?.seal ? boxLog(itemsPool,m.from,receiptOf(m.checkpoint),!!m.lost).then(x=>x.at,()=>null) : Promise.resolve(null);
+export const logPlace=(m:Transfer):Promise<string|null>=>m.checkpoint?.seal ? withTx(db=>boxLog(db,m.from,receiptOf(m.checkpoint!),!!m.lost)).then(x=>x.at,()=>null) : Promise.resolve(null);
+/** 끊긴 자리의 원문을 미리 한 번 본다. 서버가 막 떴으면 긴 원문은 몇 초가 걸리는데, 실행권을 거두는 트랜잭션 안에서 처음 보면 그동안 행을 잡고 있다. */
+export const warmLog=(a:Attempt,p:Checkpoint):Promise<unknown>=>boxLog(itemsPool,a,receiptOf(p),true).catch(()=>undefined);
 
 // 확정 당시 열려 있던 행의 위치만 장부에 둔다. 질문·기한·요청 번호와 이미 결정된 답은 계속 같은 값이어야 한다.
 // 새 답은 중앙 저장소에서만 읽으며 여기서 승인·입력을 생성하지 않는다.
@@ -103,14 +87,13 @@ async function snapshot(db:Db,a:Attempt,receipt:TurnReceipt,o:{lost:boolean;pinn
   check(a.workspace===currentWorkspaceId() && inId("r",a.run)===null); // 등록 실행의 지점은 run-saves가 둔다
   check(receipt.runningJobs===0 && receipt.unknownWrites===0 && receipt.conflicted===false &&
     Number.isSafeInteger(receipt.transcript.bytes) && receipt.transcript.bytes>0 &&
-    receipt.transcript.bytes<=TRANSCRIPT_RAW_MAX && isDigest(receipt.transcript.sha256) && isDigest(receipt.files.digest) &&
+    receipt.transcript.bytes<=TALK_MAX && isDigest(receipt.transcript.sha256) && isDigest(receipt.files.digest) &&
     (!receipt.side || isDigest(receipt.side.digest)),"receipt");
-  const {scope,transcript}=await boxLog(db,a,receipt,o.lost);
+  const {scope,turn,at}=await boxLog(db,a,receipt,o.lost);
   check((scope.project_id==null?null:Number(scope.project_id))===receipt.files.project,"project");
-  check(sha256(transcript)===receipt.transcript.sha256,"record");
   // 가리키는 파일이 모두 있는지는 처음 잴 때 본다. 다시 볼 때는 원문과 곁 파일의 지문이 같으면 된다.
   const names=receipt.side?.names ?? (pin || receipt.side ? null : []);
-  let ended; try { ended=inspectSession(a.harness,scope.conversation,transcript,names && new Set(names)); } catch { throw new Unsettled("turn"); }
+  let ended; try { ended=turn.end(names && new Set(names)); } catch { throw new Unsettled("turn"); }
   const tools=versionOf([ended.tools,receipt.side?.digest??null]);
   // 앞선 복구가 되감은 동작(replay_of)은 이 시도의 일이 아니다. 끝을 알 수 없는 채로 남으므로 세지 않는다. 지금 복구가 새로 표시한 것은 번호로 갈린다.
   // 백그라운드 작업이 남은 채 확정하면(running) 결과를 아직 모르는 동작의 바로 앞까지만 확정한다. 그 뒤의 동작은 끊겼을 때 확인하기 전에 되풀이하지 못한다.
@@ -123,7 +106,7 @@ async function snapshot(db:Db,a:Attempt,receipt:TurnReceipt,o:{lost:boolean;pinn
 
   const {verified:rest,...pinned}=await boxState(db,a,o.lost,pin);
   // null과 빈 목록은 등록 실행의 칸이었다. 이미 저장한 지점과 같은 값이 나오도록 식을 바꾸지 않는다.
-  const seal:Seal={v:1,session:receipt.session,bytes:transcript.length,project:receipt.files.project,
+  const seal:Seal={v:1,session:receipt.session,bytes:receipt.transcript.bytes,project:receipt.files.project,
     scope:versionOf([scope,null]),...pinned.seal,ops:Number(recorded.at(-1)?.op ?? 0),
     ...(receipt.side?{side:receipt.side.digest}:{})};
   const fields={seal,attempt:a.attempt,transcript:receipt.transcript.sha256,files:receipt.files.digest,
@@ -131,7 +114,7 @@ async function snapshot(db:Db,a:Attempt,receipt:TurnReceipt,o:{lost:boolean;pinn
     inputSeq:pinned.inputSeq,unknownWrites:0,runningJobs:0,conflicted:false};
   // 확정 지점은 원본 시도에만 묶인다. 목적지를 바꾸거나 단절 뒤에 이을 때도 같은 지점을 가리킨다.
   const checkpoint:Checkpoint={...fields,id:versionOf([a,fields])};
-  const verified:VerifiedTurn={conversation:scope.conversation,transcript,inputSeq:pinned.inputSeq,...rest};
+  const verified:VerifiedTurn={conversation:scope.conversation,transcript:talkAt(at,scope.conversation,receipt.transcript),inputSeq:pinned.inputSeq,...rest};
   return {checkpoint,verified};
 }
 

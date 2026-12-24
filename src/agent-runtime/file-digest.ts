@@ -5,8 +5,9 @@ import { lstat, open } from "node:fs/promises";
 
 export interface FileDigest { bytes:number; sha256:string }
 
-function valid(ok:unknown): asserts ok {
-  if (!ok) throw Error("incomplete-transfer-artifact");
+/** 재지 못했다. kind는 일반 파일이 아닌 것, changed는 재는 사이 바뀐 것이다. 남의 컴퓨터에서 난 일은 이 말로만 가릴 수 있다. */
+function valid(ok:unknown,why:"kind"|"changed"): asserts ok {
+  if (!ok) throw Error("file-"+why);
 }
 
 /**
@@ -16,23 +17,21 @@ function valid(ok:unknown): asserts ok {
  */
 export const sameVolume=(a:{dev:bigint|number},b:{dev:bigint|number},platform:string=process.platform):boolean=>platform==="win32" || a.dev===b.dev;
 
-// 파일명 변경, 읽는 중 내용 변경, 링크를 통한 경계 이탈이 하나라도 있으면 전체를 보류한다.
-export async function measureTransferFile(path:string):Promise<FileDigest> {
-  const before=await lstat(path,{bigint:true});
-  valid(before.isFile() && before.nlink===1n && before.size<=BigInt(Number.MAX_SAFE_INTEGER));
+// 링크를 따라가지 않고, 연 파일 하나를 연 때의 길이까지 잰다. 그 사이 고쳐졌거나 그 이름이 다른 파일을 가리키면 버린다. 이름은 연 파일을 쥔 채 마지막에 본다.
+// 쥐고 있는 동안에는 그 파일의 번호를 다른 파일이 다시 쓰지 못한다. 열기 전에 본 번호는 지운 파일의 번호를 곧바로 다시 쓰는 곳에서 같아 보일 수 있다.
+// grows면 뒤로 덧붙는 것은 괜찮다. 돌고 있는 하위 에이전트의 기록이 그렇다. 잰 만큼의 내용은 받는 쪽이 지문으로 다시 본다.
+// 같은 파일에 이름이 여럿인 것(하드 링크)은 묻지 않는다. 재는 쪽과 쓰는 쪽이 같은 계정이라 막아 주는 것이 없고, 그런 파일이 하나라도 있으면 그 대화가 영영 저장되지 않는다.
+export async function measureTransferFile(path:string,o:{grows?:boolean}={}):Promise<FileDigest> {
+  valid((await lstat(path)).isFile(),"kind");
   const file=await open(path,constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
-    const same=(s:typeof before)=>s.isFile() && sameVolume(before,s) && before.ino===s.ino &&
-      before.size===s.size && before.ctimeNs===s.ctimeNs && before.mtimeNs===s.mtimeNs;
-    valid(same(await file.stat({bigint:true})));
-    const hash=createHash("sha256");
+    const before=await file.stat({bigint:true}), size=Number(before.size), hash=createHash("sha256");
+    valid(before.isFile() && Number.isSafeInteger(size),"kind");
     let bytes=0;
-    for await (const b of file.createReadStream({autoClose:false})) {
-      bytes+=b.length;
-      valid(bytes<=Number(before.size));
-      hash.update(b);
-    }
-    valid(bytes===Number(before.size) && same(await file.stat({bigint:true})) && same(await lstat(path,{bigint:true})));
+    if (size) for await (const b of file.createReadStream({autoClose:false,start:0,end:size-1})) { bytes+=b.length; hash.update(b); }
+    const named=await lstat(path,{bigint:true}), after=await file.stat({bigint:true});
+    valid(bytes===size && named.isFile() && sameVolume(before,named) && named.ino===before.ino && (o.grows ? after.size>=before.size :
+      after.size===before.size && after.ctimeNs===before.ctimeNs && after.mtimeNs===before.mtimeNs),"changed");
     return {bytes,sha256:hash.digest("hex")};
   } finally { await file.close(); }
 }

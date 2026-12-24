@@ -371,7 +371,8 @@ export function memberWriteFrom(
       armIdle();
       // 초과분은 더 읽지 않되 소켓은 죽이지 않는다 — 죽이면 413 응답을 보낼 상대가 사라진다.
       if (size > maxBytes && !aborted) { src.pause(); abort(new Error("too large")); return; }
-      stdin.write(chunk);
+      // 받는 쪽이 밀리면 기다린다. 디스크에서 수백 MB를 넘길 때 기다리지 않으면 남은 것이 모두 이 프로세스의 메모리에 쌓인다(#6706).
+      if (!stdin.write(chunk)) { src.pause(); stdin.once("drain", () => src.resume()); }
     });
     src.on("end", () => { clearIdle(); try { stdin.end(); } catch { /* */ } });
     src.on("error", abort); // 클라이언트가 업로드를 끊음(취소) — cat 도 같이 끝내 stdin 열린 채 남지 않게

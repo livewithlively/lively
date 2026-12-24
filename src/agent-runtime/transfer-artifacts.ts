@@ -59,75 +59,105 @@ export function stoppedIn(harness:string,part:Buffer):StopMark|null {
   }
   return mark && {...mark,last};
 }
-// sideFiles가 null이면 이미 확인한 원문을 다시 보는 것이라 곁 파일의 유무는 묻지 않는다.
-export function inspectSession(harness:string,id:string,raw:Buffer,sideFiles:ReadonlySet<string>|null=new Set()) {
-  valid(raw.length>0 && raw.at(-1)===10 && (harness==="claude" || harness==="codex"));
-  const pending=new Map<string,string>();
-  const tools=createHash("sha256");
-  let identified=false,asked=false,settled=false,turn:string|null=null;
-  const begin=(item:{type:string},key:unknown)=>{
+/** 원문을 앞에서부터 조각째 받아 턴의 끝을 본다. 조각은 줄 가운데서 끊겨도 된다. */
+export class TurnReader {
+  private pending=new Set<string>();
+  private tools=createHash("sha256");
+  private names=new Set<string>();
+  private rest:Buffer[]=[];
+  private bytes=0;
+  private bad=false;
+  private identified=false;
+  private asked=false;
+  private settled=false;
+  private turn:string|null=null;
+  constructor(private readonly harness:string,private readonly id:string) {}
+
+  copy():TurnReader {
+    const c=new TurnReader(this.harness,this.id);
+    return Object.assign(c,this,{pending:new Set(this.pending),tools:this.tools.copy(),names:new Set(this.names),rest:[...this.rest]});
+  }
+  /** 아직 끝나지 않은 줄의 길이. */
+  get open():number { return this.rest.reduce((n,b)=>n+b.length,0); }
+  feed(part:Buffer):void {
+    this.bytes+=part.length;
+    if (this.bad) return;
+    try {
+      let from=0;
+      for (let stop=part.indexOf(10);stop>=0;stop=part.indexOf(10,from)) {
+        const line=part.subarray(from,stop), whole=this.rest.length ? Buffer.concat([...this.rest,line]) : line;
+        this.rest=[]; from=stop+1;
+        this.line(utf8(whole));
+      }
+      if (from<part.length) this.rest.push(Buffer.from(part.subarray(from)));
+    } catch { this.bad=true; this.rest=[]; }
+  }
+  /** 여기까지가 끝난 턴이면 도구의 지문을 준다. 아니면 던진다. sideFiles가 null이면 이미 확인한 원문을 다시 보는 것이라 곁 파일의 유무는 묻지 않는다. */
+  end(sideFiles:ReadonlySet<string>|null=new Set()):{tools:string} {
+    valid(!this.bad && this.bytes>0 && !this.rest.length && (this.harness==="claude" || this.harness==="codex"));
+    if (sideFiles) for (const name of this.names) valid(sideFiles.has("tool-results/"+name));
+    valid(this.identified && this.asked && this.settled && this.turn===null && !this.pending.size);
+    return {tools:this.tools.copy().digest("hex")};
+  }
+
+  private begin(item:{type:string},key:unknown) {
     valid(typeof key==="string" && key.length>0);
-    pending.set(key,item.type); settled=false;
-    tools.update(JSON.stringify(item)+"\n");
-  };
-  const end=(item:object,key:unknown)=>{
+    this.pending.add(key); this.settled=false;
+    this.tools.update(JSON.stringify(item)+"\n");
+  }
+  private done(item:object,key:unknown) {
     valid(typeof key==="string");
-    pending.delete(key); settled=false;
-    tools.update(JSON.stringify(item)+"\n");
-  };
-  for (let offset=0;offset<raw.length;) {
-    const stop=raw.indexOf(10,offset);
-    const line=utf8(raw.subarray(offset,stop));
-    offset=stop+1;
-    if (!line.trim()) continue;
+    this.pending.delete(key); this.settled=false;
+    this.tools.update(JSON.stringify(item)+"\n");
+  }
+  private line(line:string) {
+    if (!line.trim()) return;
     const row=JSON.parse(line);
     valid(typeof row?.type==="string" &&
       !Object.keys(row).some(k=>/^(?:auth(?:orization)?|credentials|access_token|refresh_token|api_key)$/i.test(k)));
-    if (harness==="claude") {
-      if (row.type!=="user" && row.type!=="assistant") continue;
-      valid(row.sessionId===id);
-      identified=true;
+    if (this.harness==="claude") {
+      if (row.type!=="user" && row.type!=="assistant") return;
+      valid(row.sessionId===this.id);
+      this.identified=true;
       // 하위 에이전트의 줄은 본 대화의 턴을 바꾸지 않는다.
-      if (row.isSidechain===true) continue;
+      if (row.isSidechain===true) return;
       const content=row.message?.content;
       valid(typeof content==="string" || Array.isArray(content));
       const items=typeof content==="string" ? [{type:"text",text:content}] : content;
       for (const item of items) {
         valid(typeof item?.type==="string");
-        if (item.type==="tool_use") begin(item,item.id);
+        if (item.type==="tool_use") this.begin(item,item.id);
         else if (item.type==="tool_result") {
-          end(item,item.tool_use_id);
-          const parts=JSON.stringify(item).split("/"+id+"/tool-results/");
+          this.done(item,item.tool_use_id);
+          const parts=JSON.stringify(item).split("/"+this.id+"/tool-results/");
           for (let i=1;i<parts.length;i++) {
             const name=/^([a-z0-9_-][a-z0-9._-]{0,195}?\.[a-z0-9]{1,8})(?=\.?(?:[\s"\\)]|$))/i.exec(parts[i])?.[1];
-            if (name && sideFiles) valid(sideFiles.has("tool-results/"+name));
+            if (name) this.names.add(name);
           }
         } else if (item.type==="text" && item.text?.trim()) {
-          if (row.type==="assistant") settled=true;
+          if (row.type==="assistant") this.settled=true;
           else {
-            asked=true; pending.clear();
-            settled=LOCAL_ONLY.test(item.text) || INTERRUPTED.test(item.text);
+            this.asked=true; this.pending.clear();
+            this.settled=LOCAL_ONLY.test(item.text) || INTERRUPTED.test(item.text);
           }
         }
       }
-      continue;
+      return;
     }
     const item=row.payload;
     // 이어받은 대화는 앞 대화의 머리표를 뒤에 다시 담는다. 이 파일의 번호는 첫 머리표가 정한다.
-    if (row.type==="session_meta" && !identified) { valid(item?.id===id); identified=true; }
+    if (row.type==="session_meta" && !this.identified) { valid(item?.id===this.id); this.identified=true; }
     else if (row.type==="event_msg") {
-      if (item?.type==="task_started") { turn=String(item.turn_id??""); asked=true; settled=false; pending.clear(); }
-      else if (item?.type==="user_message") asked=true;
+      if (item?.type==="task_started") { this.turn=String(item.turn_id??""); this.asked=true; this.settled=false; this.pending.clear(); }
+      else if (item?.type==="user_message") this.asked=true;
       else if (["task_complete","turn_aborted","task_aborted","turn_cancelled"].includes(item?.type)) {
-        if (item.type==="task_complete" && item.turn_id!==undefined && turn!==null) valid(String(item.turn_id)===turn);
-        turn=null; settled=true; pending.clear();
+        if (item.type==="task_complete" && item.turn_id!==undefined && this.turn!==null) valid(String(item.turn_id)===this.turn);
+        this.turn=null; this.settled=true; this.pending.clear();
       }
     } else if (row.type==="response_item" && typeof item?.type==="string") {
-      if (item.type==="message" && item.role==="user") asked=true;
-      else if (/_call$/.test(item.type) && item.call_id) begin(item,item.call_id);
-      else if (/_call_output$/.test(item.type)) end(item,item.call_id);
+      if (item.type==="message" && item.role==="user") this.asked=true;
+      else if (/_call$/.test(item.type) && item.call_id) this.begin(item,item.call_id);
+      else if (/_call_output$/.test(item.type)) this.done(item,item.call_id);
     }
   }
-  valid(identified && asked && settled && turn===null && !pending.size);
-  return {tools:tools.digest("hex")};
 }

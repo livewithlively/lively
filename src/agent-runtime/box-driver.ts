@@ -5,8 +5,8 @@ import { logger } from "../log.js";
 import type { LivelyUser } from "../context.js";
 import type { CreateInput } from "../terminal/catalog.js";
 import { carriedClaudeModel } from "../terminal/model-use-observer.js";
-import { TRANSCRIPT_RAW_MAX } from "../agent-jobs/plan.js";
-import { appendSessionLog, moveSessionLogKey, readSessionLog, sessionLogWatermark } from "../v6/session-log-store.js";
+import { readTalk, TALK_MAX, type Talk } from "./talk-log.js";
+import { appendSessionLog, moveSessionLogKey, sessionLogWatermark } from "../v6/session-log-store.js";
 import { captureConfirmed, logPlace, type TurnReceipt, type VerifiedTurn } from "./transfer-checkpoint.js";
 import { sha256, stoppedIn, type StopMark } from "./transfer-artifacts.js";
 import { banLease, dropLease, grantLease, lastConfirmed, leaseOf, leaseSpent, saveConfirmed } from "./execution-lease.js";
@@ -69,7 +69,7 @@ export interface BoxDeps {
 const MOVABLE_KINDS=new Set(["human","auxiliary"]);
 /** 작업 폴더를 옮기지 않는 세션(프로젝트 밖)의 판. 빈 폴더와 다르다. */
 export const NO_FILES=sha256("lively:no-files");
-const CHUNK=512*1024, RESERVE_MS=15*60_000, STOP_TAIL=256*1024, STOP_REACH=16*1024*1024;
+const CHUNK=512*1024, STAGE_PAGE=8*1024*1024, RESERVE_MS=15*60_000, STOP_TAIL=256*1024, STOP_REACH=16*1024*1024;
 const nodeKey=(p:Location)=>p.kind==="node" ? p.id : "";
 
 /** 옮길 수 있는 작업 폴더. 프로젝트 폴더만이다. 개인 폴더와 그 컴퓨터에서 고른 폴더는 그 자리에 남는다. */
@@ -79,7 +79,7 @@ export interface Held { code:string; detail?:unknown }
 class Hold extends Error { constructor(readonly code:string,readonly detail?:unknown) { super(code); } }
 
 export function boxDriver(d:BoxDeps) {
-  const talkMax=()=>d.talkMax ?? TRANSCRIPT_RAW_MAX;
+  const talkMax=()=>d.talkMax ?? TALK_MAX;
   const sleep=d.sleep ?? ((ms:number)=>new Promise<void>(r=>setTimeout(r,ms)));
   /** 왜 멈춰 있는지 이동 기록 곁에 적는다. 화면과 에이전트가 읽는다. 판정에는 쓰지 않는다. */
   const note=(move:string,patch:Record<string,unknown>)=>itemsPool.query(
@@ -104,8 +104,8 @@ export function boxDriver(d:BoxDeps) {
   async function pull(seat:SeatCall,at:Reply,part:string,from:number,size:number,put:(at:number,data:Buffer)=>Promise<void>) {
     for (let offset=from;offset<size;) {
       const r=await seat("read",{...at,part,offset,len:CHUNK});
-      const data=Buffer.from(String(r.data??""),"base64");
-      if (!data.length || Number(r.size)!==size) throw new Hold("changed");
+      const data=Buffer.from(String(r.data??""),"base64").subarray(0,size-offset);
+      if (!data.length || Number(r.size)<size) throw new Hold("changed"); // 뒤로 길어진 것은 괜찮다. 잰 데까지만 읽고, 맞는지는 지문으로 본다.
       await put(offset,data);
       offset+=data.length;
     }
@@ -125,8 +125,8 @@ export function boxDriver(d:BoxDeps) {
       await pull(seat,at,"transcript",have,want.bytes,put);
     };
     await fill().catch(async e=>{ if ((e as Hold).code!=="log-race") throw e; await fill(); });
-    const saved=await readSessionLog(key,id);
-    if (saved.bytes===want.bytes && sha256(saved.data)===want.sha256) return;
+    const same=async()=>await sessionLogWatermark(key,id)===want.bytes && (await readTalk(itemsPool,key,id,row.harness,want.bytes))?.sha256===want.sha256;
+    if (await same()) return;
     // 앞부분이 다르다. 원문이 다시 쓰였거나 다른 자리에서 갈라진 기록이다. 지우지 않고 따로 남긴 뒤 원문으로 다시 채운다.
     const aside="replaced:"+a.run+":"+key;
     await withTx(async c=>{
@@ -134,8 +134,7 @@ export function boxDriver(d:BoxDeps) {
       for (const t of ["session_log_chunk","session_log"]) await c.query(`UPDATE ${t} SET node_id=$1 WHERE node_id=$2 AND session_id=$3`,[aside,key,id]);
     });
     await pull(seat,at,"transcript",0,want.bytes,put);
-    const again=await readSessionLog(key,id);
-    if (again.bytes!==want.bytes || sha256(again.data)!==want.sha256) throw new Hold("log-mismatch");
+    if (!await same()) throw new Hold("log-mismatch");
   }
   async function saveSide(seat:SeatCall,at:Reply,side:SideEntry[]) {
     for (const h of await missingBlobs(side.map(f=>f.sha256))) {
@@ -176,7 +175,10 @@ export function boxDriver(d:BoxDeps) {
     if (!await d.keeps(row)) throw new Hold("not-kept");
     const seat=d.seat(a.place), at=await where(row,a);
     const p=await seat("prepareTransfer",{...at,peek:!seal},60_000).catch(()=>{ throw new Hold("unreachable"); });
-    if (p.ok!==true) throw new Hold(p.code==="busy" ? "jobs" : String(p.reason??p.code??"unmeasurable"),p.jobs?{jobs:p.jobs}:undefined);
+    if (p.ok!==true) {
+      const [why="",...file]=String(p.reason??p.code??"unmeasurable").split(":"); // «file-changed:subagents/agent-1.jsonl»
+      throw new Hold(p.code==="busy" ? "jobs" : why,p.jobs ? {jobs:p.jobs} : file.length ? {file:file.join(":")} : undefined);
+    }
     if (a.place.kind==="node" && p.marked!==false) throw new Hold("old-node"); // 기록을 끈 표식을 볼 줄 모르는 판이다. 곧 새 판으로 바뀐다.
     if (p.transcript.bytes>talkMax()) throw new Hold("too-long"); // 확정할 때 중앙이 받아 주지 않는 크기다. 통째로 읽어 온 다음에 알면 늦다.
     if (seal && p.rest) await closeTurnEffects(a); // 하네스가 꺼져 있다. 결과를 모르던 바깥 동작도 더는 돌고 있지 않다.
@@ -250,11 +252,14 @@ export function boxDriver(d:BoxDeps) {
     if (r.aside?.length) await note(m.id,{aside:{folder:aside,count:r.aside.length,files:r.aside.slice(0,20),...(r.branches ? {branches:r.branches} : {}),...(r.at ? {at:r.at} : {})}});
     return {project:row.project_id,digest:String(r.digest)};
   }
-  async function stage(seat:SeatCall,base:Reply,part:string,data:Buffer) {
-    for (let offset=0;offset===0 || offset<data.length;offset+=CHUNK) {
-      await seat("put",{...base,part,offset,data:data.subarray(offset,offset+CHUNK).toString("base64")});
+  async function stage(seat:SeatCall,base:Reply,part:string,src:Talk) {
+    for (let at=0,more=true;more;) {
+      const page=await src.read(at,at+STAGE_PAGE);
+      for (let o=0;o===0 || o<page.length;o+=CHUNK) await seat("put",{...base,part,offset:at+o,data:page.subarray(o,o+CHUNK).toString("base64")});
+      at+=page.length;
+      more=page.length>0 && at<src.bytes; // 읽는 사이 지워져 모자라면 받는 쪽이 지문을 견주고 거절한다
     }
-    const r=await seat("commit",{...base,part,bytes:data.length,sha256:sha256(data)},60_000);
+    const r=await seat("commit",{...base,part,bytes:src.bytes,sha256:src.sha256},60_000+src.bytes/10_000); // 느린 디스크에서도 초당 10MB는 확인하고 옮겨 적는다
     if (r.ok!==true) throw new Hold("place-transcript",{code:r.code});
   }
 
@@ -264,18 +269,29 @@ export function boxDriver(d:BoxDeps) {
   const take=(to:Attempt,need:MoveRequest)=>d.seat(to.place)("reserve",{attempt:to.attempt,session:to.run,
     need:needOf(need),ttlMs:RESERVE_MS}).catch(()=>null);
 
+  /** 마지막에 쓰던 모델. 거의 늘 끝에 있으므로 끝에서부터 넓혀 가며 본다. */
+  async function lastModel(talk:Talk):Promise<string|undefined> {
+    for (let span=STOP_TAIL;;span*=8) {
+      const from=Math.max(0,talk.bytes-span), model=carriedClaudeModel(await talk.read(from,talk.bytes));
+      if (model || from===0 || span>=STOP_REACH) return model;
+    }
+  }
+
   async function resume(m:Transfer,turn:VerifiedTurn):Promise<"running"|"unknown"|"refused"> {
     const row=await d.row(m.from.run), to=m.to, seat=d.seat(to.place);
     if (!row) return "refused";
     try {
       const made=await d.launch(row,to,turn.conversation);
-      const model=row.harness==="claude" ? carriedClaudeModel(turn.transcript) : undefined; // 별칭(opus)은 컴퓨터마다 다른 모델로 풀린다
-      const first=row.harness==="codex" ? turn.transcript.subarray(0,64*1024).toString("utf8").split("\n",1)[0] : null;
+      const model=row.harness==="claude" ? await lastModel(turn.transcript) : undefined; // 별칭(opus)은 컴퓨터마다 다른 모델로 풀린다
+      const first=row.harness==="codex" ? (await turn.transcript.read(0,64*1024)).toString("utf8").split("\n",1)[0] : null;
       const base={...ref(to),user:made.user,harness:row.harness,conversation:turn.conversation,rootKey:made.input.rootKey,subpath:made.input.subpath,
         hostProfile:made.hostProfile,firstLine:first};
       await stage(seat,base,"transcript",turn.transcript);
       const kept=m.checkpoint?.files===NO_FILES ? await latestFiles(m.from,NO_FILES) : await filesByDigest(m.from.run,m.checkpoint!.files);
-      for (const f of kept?.side??[]) await stage(seat,base,"side/"+f.name,await sideBytes(m,kept!,f));
+      for (const f of kept?.side??[]) {
+        const data=await sideBytes(m,kept!,f);
+        await stage(seat,base,"side/"+f.name,{bytes:data.length,sha256:f.sha256,read:async (x,y)=>data.subarray(x,y)});
+      }
       // 예약은 한 번 쓰면 사라지고, 그 컴퓨터의 에이전트가 다시 떴어도 사라진다. 띄우기 직전에 다시 받는다.
       const open=opened.get(to.attempt), held=open ? {ok:true as const,reservation:{id:open}} : await take(to,m.request);
       if (!held || (!held.ok && !held.soft)) throw new Hold(held?.code==="capacity" || held?.code==="limit" ? "no-room" : "unreachable",held?{reason:held.reason}:undefined);
@@ -285,7 +301,7 @@ export function boxDriver(d:BoxDeps) {
       if (leased && !await grantLease(itemsPool,to,undefined,{talk:turn.conversation})) return "refused";
       d.arriving(to.place,to.run);
       const r=await seat("start",{...base,input:{...made.input,...(model ? {resumeModel:model} : {}),...(held.ok ? {seat:{attempt:to.attempt,reservation:held.reservation.id}} : {})},invites:made.invites,leased,from:clock?.at,
-        transcript:{bytes:turn.transcript.length,sha256:sha256(turn.transcript)}},90_000);
+        transcript:{bytes:turn.transcript.bytes,sha256:turn.transcript.sha256}},90_000);
       // 띄우지 못했으면 예약이 남는다. 다시 해 볼 때는 새로 받는다.
       if (held.ok && !open && r.state!=="unknown") await seat("release",{attempt:to.attempt,reservation:held.reservation.id}).catch(()=>undefined);
       if (r.state==="running") {

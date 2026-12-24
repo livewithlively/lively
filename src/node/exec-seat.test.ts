@@ -3,7 +3,7 @@ import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { execSeat, type Broker, MOVE_FREEZE_MS, type SeatHost } from "./exec-seat.js";
@@ -158,10 +158,12 @@ test("대화 곁의 자리 밖은 읽지도 쓰지도 못하고, 조각은 순�
   await writeFile(join(w.dir,"secret"),"비밀"); await assert.rejects(w.seat.read({...ref,part:"side/../../secret",offset:0,len:10})); await assert.rejects(w.seat.read({...ref,part:"../secret",offset:0,len:10}));
   await put("transcript",0,"새 "); await assert.rejects(put("transcript",99,"x"),/순서/); await put("transcript",4,"글\n");
   assert.deepEqual(await w.seat.commit({...ref,part:"transcript",bytes:8,sha256:sha("다른 글")},user),{ok:false,code:"corrupt"}); assert.equal(await readFile(w.file,"utf8"),"한 줄\n");
-  assert.equal((await w.seat.commit({...ref,part:"transcript",bytes:Buffer.byteLength("새 글\n"),sha256:sha("새 글\n")},user)).ok,true);
+  await put("transcript",0,"새 글\n"); assert.equal((await w.seat.commit({...ref,part:"transcript",bytes:Buffer.byteLength("새 글\n"),sha256:sha("새 글\n")},user)).ok,true);
   assert.equal(await readFile(w.file,"utf8"),"새 글\n"); assert.equal(await readFile(w.file+".before-move","utf8"),"한 줄\n","앞의 사본은 하나 남긴다");
   await put("side/../../x",0,"x"); assert.deepEqual(await w.seat.commit({...ref,part:"side/../../x",bytes:1,sha256:sha("x")},user),{ok:false,code:"no-place"});
   await put("side/a/b.txt",0,"곁"); assert.equal((await w.seat.commit({...ref,part:"side/a/b.txt",bytes:3,sha256:sha("곁")},user)).ok,true); assert.equal(await readFile(join(dirname(w.file),"conv","a","b.txt"),"utf8"),"곁");
+  const stage=join(w.dir,"exec","stage"), old=async(name:string,hours:number)=>{ await writeFile(join(stage,name),"옮기다 만 조각"); const at=new Date(Date.now()-hours*3_600_000); await utimes(join(stage,name),at,at); };
+  await old("a",25); await old("b",23); await put("side/c",0,"x"); assert.deepEqual((await readdir(stage)).filter(x=>x.length===1),["b"],"하루가 지난 조각만 지운다");
   await w.spawnPane(); await put("transcript",0,"늦은 글"); assert.deepEqual(await w.seat.commit({...ref,part:"transcript",bytes:Buffer.byteLength("늦은 글"),sha256:sha("늦은 글")},user),{ok:false,code:"conflict"},"도는 세션의 원문은 바꾸지 않는다");
 });
 
