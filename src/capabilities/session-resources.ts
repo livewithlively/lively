@@ -147,6 +147,7 @@ export function bindResourceHandoff(h: ResourceHandoff | null): void { handoff =
 /**
  * 못 바꾼 요청에 다음 길을 붙인다. 길을 못 찾아도 앞의 답은 그대로 돌려준다.
  *  사람이 연 대화는 턴이 끝난 뒤 새 사양으로 다시 연다. 등록 에이전트, 작업, 상시 세션은 다시 열어 잇지 못하므로 쓰는 양이 줄 때 적용한다(later).
+ *  옮길 수 없는 대화도 그렇다. 기록을 남기지 않는 세션, 아직 대화 번호가 없는 새 세션, 앱으로 연 세션이다.
  */
 export async function withNextStep(r: ResourceReport, seat: ResourceSeat, user: LivelyUser, q: Request, h = handoff, later?: () => Promise<ResourceReport>): Promise<ResourceReport> {
   const need = { ...(q.cpus != null ? { cpus: q.cpus } : {}), ...(q.memMb != null ? { memMb: q.memMb } : {}) };
