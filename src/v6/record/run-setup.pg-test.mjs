@@ -125,7 +125,7 @@ await policyWorld("run_setup", async ({ D1, P, U1, U3_COLLEAGUE, W1, ask, chk, d
   await rule("hook", "guard-shell", "liv", null); await rule("hook", "name-session", "liv", null);
   const view2 = Object.fromEntries((await inW(W1, () => agentAssets("liv"))).assets.map((a) => [`${a.kind}:${a.id}`, `${a.on ? "받음" : "안 받음"} ${a.not_carried ?? "-"}`]));
   chk("★ H5 설정 화면이 실행과 같은 말을 한다", view["hook:guard-shell"].startsWith("안 받음") && view["hook:name-session"] === "받음 -" && view["skill:danger"].endsWith("paired_hook") && view2["hook:name-session"] === "받음 session_hook" && view2["hook:guard-shell"] === "받음 -" && view2["hook:codex-only"].endsWith("other_harness") && view2["skill:loose"] === "받음 paired_hook" && view2["subagent:reviewer"] === "받음 -" && view2["subagent:wide"] === "받음 unread_tools" && view2["hook:few-only"].startsWith("안 받음"), [view, view2]);
-  //  라이블리가 심은 훅은 도구에 붙는 것도 사람의 작업 세션(프로젝트 폴더 맞추기 · 세션을 프로젝트에 붙이기)을 본다 — 실행에서는 도구를 부를 때마다 하는 일 없이 시간만 쓴다.
+  //  라이블리가 심은 훅은 도구에 붙는 것도 사람의 작업 세션(프로젝트 폴더 맞추기 · 세션을 프로젝트에 붙이기)을 본다 — 사람의 컴퓨터에서 도는 실행이면 그 컴퓨터 주인의 토큰으로 라이블리를 부른다.
   await mkHook("project-push-tool", "PostToolUse", ".*"); await mkHook("project-bind-nudge", "PreToolUse", "Write"); await mkHook("after-tool", "PostToolUse", ".*");
   const seeds = (k) => k.files.map((f) => f.path).filter((p) => /project-push-tool|project-bind-nudge|after-tool/.test(p)).sort().join(" "), k6 = await kit(h1.id), v6 = (await inW(W1, () => agentAssets("liv"))).assets.find((a) => a.id === "project-push-tool");
   await rule("hook", "project-push-tool", "liv", "on"); const k6b = await kit(h1.id); await rule("hook", "project-push-tool", "liv", null);

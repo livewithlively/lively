@@ -17,7 +17,8 @@ const KINDS: readonly RuleAssetKind[] = ["opening", "skill", "subagent", "comman
  *  paired_hook 함께 돌아야 하는 훅(위험 통제)이 실리지 않는 스킬 — 통제 없이 절차만 실리지 않게 · person_only 사람만 부르게 한 것 · other_harness 다른 AI 도구 전용 · empty 본문 없음 ·
  *  unread_tools 서브에이전트에 도구를 적었는데 읽을 이름이 하나도 없다 — 그대로 실으면 모든 도구를 갖는다 ·
  *  session_hook 세션의 시작 · 끝 · 사람의 말에 붙는 훅과 라이블리가 심은 훅 — 사람의 작업 세션을 보고 쓴 것이라(이름 짓기 · 기록 재촉 · 프로젝트 폴더 맞추기) 그 에이전트에게 따로 배정한 것만 싣는다.
- *    심은 훅은 도구에 붙는 것도 사람의 컴퓨터에 있는 토큰을 찾다가 그대로 끝난다. 실행에서는 도구를 부를 때마다 시간만 쓴다(#6818 — 넷을 함께 띄우면 0.6초).
+ *    심은 훅은 도구에 붙는 것도 홈에 있는 라이블리 토큰으로 일한다(#6818 — 2026-12-25 가짜 서버로 재 봄). 중앙의 실행에는 그 토큰이 없어 도구를 부를 때마다 시간만 쓰고(넷에 0.6초),
+ *    사람의 컴퓨터에서 도는 실행에서는 그 컴퓨터 주인의 토큰으로 라이블리를 부르고 에이전트에게 «새 프로젝트를 만들어 이 세션을 붙이라» 고 말한다.
  */
 export type NotCarried = "paired_hook" | "person_only" | "other_harness" | "empty" | "unread_tools" | "session_hook";
 const assetNotCarried = (a: OrgHarnessAsset): NotCarried | null => (!a.body.trim() ? "empty" : !["all", "claude"].includes(a.harness) ? "other_harness"
