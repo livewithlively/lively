@@ -80,11 +80,11 @@ export async function fetchDaily(from0: number, to0: number): Promise<{ days: Da
   });
   return { days, machines, recent: ((r && r.recent) || []).map(toRun) };
 }
-export type RunDetail = { items: Array<{ tag: 'new' | 'mod'; title: string; where: string | null; href: string | null }>; log: string | null; summary: string | null };
+export type RunDetail = { items: Array<{ tag: 'new' | 'mod'; title: string; where: string | null; href: string | null }>; log: string | null; summary: string | null; notes: string[] };
 /** 한 건 자세히. */
 export async function fetchDetail(run: AutoRun): Promise<RunDetail> {
   const d: any = await api('/api/ui/org/auto-runs/' + run.kind + '/' + encodeURIComponent(String(run.id)));
-  return { items: (d && d.items) || [], log: d && d.log != null ? String(d.log) : null, summary: d && d.summary != null ? String(d.summary) : null };
+  return { items: (d && d.items) || [], log: d && d.log != null ? String(d.log) : null, summary: d && d.summary != null ? String(d.summary) : null, notes: Array.isArray(d?.notes) ? d.notes.map(String) : [] };
 }
 /** 자세히 보기 주소 — 현황에서 같은 기간·거르기를 들고 간다. */
 export function runsHref(o: { from: number; to: number; kind?: RunFilter; run?: AutoRun | null }): string {

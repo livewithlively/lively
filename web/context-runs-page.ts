@@ -229,8 +229,9 @@ export async function renderRunsPage(host: HTMLElement): Promise<void> {
         else out.push(el('h5', { text: `새로 만든 지식 ${news.length}` }), ul(news, '없음'), el('h5', { text: `고친 지식 ${mods.length}` }), ul(mods, '없음'));
       }
       if (k === 'c' && d.log) out.push(el('h5', { text: '로그(끝부분)' }), el('pre', { class: 'cxrp-log', text: d.log.split('\n').slice(-14).join('\n') }));
-      if (k === 'd') out.push(el('h5', { text: '그때의 세션 — AI 의 마지막 말' }),
+      if (k === 'd') out.push(el('h5', { text: r.credits == null ? '그때의 세션 — AI 의 마지막 말' : '결과' }),
         d.summary ? el('p', { class: 'cxrp-said', text: d.summary }) : el('p', { class: 'cxr-sub', text: '배치 AI 의 마지막 말은 그 업무의 실행 계정과 관리자만 봅니다(읽은 자료 내용이 담길 수 있어서).' }));
+      if (d.notes.length) out.push(el('h5', { text: '넘긴 까닭과 빠진 내용' }), el('ul', { class: 'cxrp-notes' }, ...d.notes.map((n) => el('li', { text: n }))));
       detailHost.replaceChildren(...out);
     };
     const hit = detailCache.get(r.key);

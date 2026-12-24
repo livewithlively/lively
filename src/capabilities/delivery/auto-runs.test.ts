@@ -2,7 +2,7 @@
 //  증류가 늘 앞을 차지해 수집기 줄이 사라지던 것. 줄 수는 늘리지 않고, 없는 쪽의 최신 바뀐 실행이 다른 쪽의 가장 오래된 줄 자리를 받는다.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { bothKinds } from "./auto-runs.js";
+import { bothKinds, runNotes } from "./auto-runs.js";
 
 const r = (kind: "c" | "d", h: number) => ({ kind, started_at: `2026-10-31T${String(h).padStart(2, "0")}:00:00Z` });
 const show = (xs: Array<{ kind: string; started_at: string }>) => xs.map((x) => x.kind + Number(x.started_at.slice(11, 13))).join(" ");
@@ -84,4 +84,10 @@ test("E12(#6110 후속) — 레인별 합에는 오류 글(error_samples)을 합
     [2, met({ tool_calls: 1, tool_errors: 1, tools: { "mcp__lively__knowledge_save": { calls: 1, errors: 1, result_chars: 40, error_samples: ["body_md 가 필요합니다"] } } })],
   ]), dayUtc);
   assert.deepEqual(u.by_lane[0]!.tools["mcp__lively__knowledge_save"], { calls: 2, errors: 2, result_chars: 495 });
+});
+
+test("배치가 남긴 말 — 글만, 40줄까지, 한 줄은 5천 자까지 · 모양이 다르면 빈 목록", () => {
+  assert.deepEqual(runNotes(["넘김 1건: 잡담", "", "  ", 3, null, { a: 1 }, "뺀 말"]), ["넘김 1건: 잡담", "뺀 말"]);
+  for (const v of [null, undefined, "글", { 0: "x" }, 7]) assert.deepEqual(runNotes(v), []);
+  const many = runNotes([...Array(60)].map(() => "가".repeat(6000))); assert.deepEqual([many.length, many[0].length], [40, 5000]);
 });

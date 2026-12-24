@@ -461,14 +461,19 @@ await policyWorld("distill_lively", async ({ W1, W2, chk, inW, own, sql }) => {
 
   await step("★ G15 다 쓰지 못한 자료는 된 글로 끝내고, 쓰지 못한 내용을 기록에 남긴다", async () => {
     const lost = (s, why = "failed") => [{ sources: [s], why, points: ["요금은 월말에 정한다", "담당은 나래다"] }], fresh = async (o = {}) => { await wipe(); await lane("a", { by: "lively", ...(o.who ? { requester: "u1" } : {}) }); return source("a", o); }, one = async (...turns) => { play(...turns); return (await go()).rows[0]; };
-    let s = await fresh(), t = await one(done({ items: [create("된-글", [s])], missed: lost(s, "cost") }));
-    assert.deepEqual([t.status, t.result.create, t.result.back, t.result.notes], ["done", 1, 0, ["쓰지 못한 내용(자료 1건 · 한 배치에 쓸 수 있는 비용이 다 됨): 요금은 월말에 정한다 / 담당은 나래다"]]);
+    let s = await fresh(), t = await one(done({ items: [create("된-글", [s])], missed: lost(s, "cost") })); const said = [`쓰지 못한 내용(자료 ${s} · 한 배치에 쓸 수 있는 비용이 다 됨): 요금은 월말에 정한다 / 담당은 나래다`];
+    assert.deepEqual([t.status, t.result.create, t.result.back, t.result.notes], ["done", 1, 0, said]); assert.match(t.result.summary, /새 글 1건\. 다 쓰지 못한 자료가 있습니다/); assert.ok(!("lost" in t.result));
+    const seen = async (who) => (await tool("org_auto_run_detail", { kind: "d", id: t.id }, who)).notes; assert.deepEqual([await seen("boss"), await seen("u1")], [said, []], "자료의 내용이라 관리자와 실행 계정에게만 보인다");
     assert.deepEqual([(await go()).rows.length, await trouble()], [0, {}], "그 자료는 다시 내지 않고 실패로 세지도 않는다");
-    s = await fresh({ who: ["u1", "u2"] }); t = await one(done({ items: [create("잠긴-된-글", [s])], missed: lost(s) })); assert.deepEqual([t.result.create, t.result.notes], [1, []], "잠긴 자료의 내용은 적지 않는다");
+    s = await fresh({ who: ["u1", "u2"] }); t = await one(done({ items: [create("잠긴-된-글", [s])], missed: lost(s) })); assert.deepEqual([t.result.create, t.result.notes], [1, []], "잠긴 자료의 내용은 적지 않는다"); assert.ok(!/다 쓰지 못한/.test(t.result.summary));
     s = await fresh(); t = await one(done({ missed: lost(s) })); assert.deepEqual([t.result.back, t.result.notes, await trouble()], [1, [], { [s]: 1 }], "글이 하나도 없으면 다루지 못한 것이다");
     //  저장하지 못해 한 번 더 하는 자료는 거기서 다시 쓴다
     s = await fresh(); t = await one(done({ items: [create("doc-open", [s])], missed: lost(s) }), done({ items: [create("다시-쓴-글", [s])] }));
     assert.equal(t.result.create, 1); assert.ok(t.result.notes.some((n) => /저장하지 못함 doc-open/.test(n))); assert.ok(!t.result.notes.some((n) => /쓰지 못한 내용/.test(n)));
+    //  여기 말고는 흔적이 없다 — 다른 까닭이 많아도 밀려나지 않고, 길어도 잘리지 않고, 넘치면 자료 번호라도 남는다
+    s = await fresh(); const chat = await source("a"), full = { sources: [s], why: "failed", points: [...Array(20)].map((_, i) => `${i}`.padEnd(200, "가")) };
+    t = await one(done({ items: [create("많은-글", [s])], skipped: [...Array(25)].map(() => ({ sources: [chat], why: "잡담" })), missed: [...Array(12)].map(() => full) }));
+    assert.equal(t.result.notes.length, 31); assert.ok(t.result.notes.slice(0, 10).every((n) => n.startsWith("쓰지 못한 내용") && full.points.every((p) => n.includes(p)))); assert.equal(t.result.notes[10], `다 쓰지 못한 자료가 더 있다: ${s}`); assert.match(t.result.notes[11], /^넘김 1건: 잡담/);
   });
 
   // ── 알림, 워크스페이스, 차례 ──
