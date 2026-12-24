@@ -25,7 +25,7 @@ export const LEFT_OUT: readonly Left[] = [
       "org_github_connect", "org_google_collect_connect", "org_notion_collect_connect", "org_linear_collect_connect", "org_outlook_connect", "org_slack_disconnect", "collect_unit_find", "collect_unit_listing",
       ...["clickup", "figma", "github", "gitlab", "google", "linear", "notion", "outlook", "slack", "zotero"].map((app) => `org_${app}_collect_set`)] },
   { why: "사람이 라이블리 화면에서 하거나 앱의 코드 안에서 하는 일이라, 에이전트가 부르면 늘 거절되거나 비어 있다",
-    names: ["category_delete", "project_purge_v6", "collect_units_sync", "collect_unit_update", "collect_unit_split", "org_liv_answers", "nas_manage", "broker_run",
+    names: ["category_delete", "project_purge_v6", "collect_units_sync", "collect_unit_update", "collect_unit_split", "org_liv_answers", "nas_manage", "broker_run", "me_session_secrets", "me_session_secret_delete",
       "app_notify", "app_call", "app_call_get", "app_ai_run", "app_ai_run_get", "app_ai_runs", "app_ai_run_cancel", "app_ai_targets", "app_ai_service_seat_set", "app_job_get", "app_jobs", "app_job_cancel",
       "agent_job_run", "agent_job_get", "agent_job_list", "agent_job_cancel", "delegate_status", "delegate_list", "delegate_logs", "delegate_cancel"] },
   { why: "에이전트의 도구 상한과 승인 밖에서 코드가 돌게 된다",

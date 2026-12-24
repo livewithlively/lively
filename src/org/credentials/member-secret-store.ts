@@ -245,6 +245,16 @@ export async function getReservedSecret(owner: string, kindRaw: unknown, scopeKe
   return { has_secret: true, secret: tryDecryptSecret(row.secret_enc), meta };
 }
 
+/** 그 예약 kind 의 칸 전부(복호 포함) — owner 하나. 값을 풀지 못한 칸은 secret=null 이다. **응답 · 로그로 내보내지 않는다.** */
+export async function getReservedSecrets(owner: string, kindRaw: unknown): Promise<Array<{ scope_key: string; secret: string | null; meta: Record<string, unknown> }>> {
+  const kind = normalizeKind(kindRaw);
+  if (!isReservedKind(kind)) throw new Error(`예약 kind 가 아닙니다: ${kind}`);
+  const r = await itemsPool.query("SELECT scope_key, secret_enc, meta FROM member_secret WHERE owner=$1 AND kind=$2 AND secret_enc IS NOT NULL ORDER BY scope_key", [owner, kind]);
+  itemsPool.query("UPDATE member_secret SET last_used_at=now() WHERE owner=$1 AND kind=$2", [owner, kind]).catch(() => {});
+  return (r.rows as Array<{ scope_key: string; secret_enc: string; meta: Record<string, unknown> | null }>)
+    .map((row) => ({ scope_key: row.scope_key, secret: tryDecryptSecret(row.secret_enc), meta: row.meta ?? {} }));
+}
+
 /** 예약 칸의 공개 정보(값 없음) — 없으면 null. */
 export async function getReservedSecretPublic(owner: string, kindRaw: unknown, scopeKeyRaw: unknown): Promise<MemberSecretPublic | null> {
   const { kind, scopeKey } = reservedSlot(kindRaw, scopeKeyRaw);

@@ -15,7 +15,8 @@ import { normalizeSessionKind } from "../sessions/session-kind.js";
 import { mayKeepLog } from "../sessions/session-log-gate.js";
 import { carriedSourceOf } from "../sessions/session-label-source.js";
 import { restoreProjectRef } from "../terminal/restore-project.js";
-import { aiAccountStatus, mintSessionHookToken, mintSessionMcpToken } from "../terminal/profiles.js";
+import { preissuedFor } from "../terminal/node-session-preissue.js";
+import { aiAccountStatus } from "../terminal/profiles.js";
 import { inspectSeat } from "../capabilities/session-resources.js";
 import type { ResourceReport } from "../terminal/local-resources.js";
 import { assertCloudCompute } from "../capabilities/delivery/plan-gate.js";
@@ -135,9 +136,7 @@ async function launch(r:BoxRow,to:{place:Location},conversation:string) {
   if (to.place.kind==="central") return {user,input:{...input,invites:s.invites,carryConv:{convId:conversation,transcriptPath:null}} as CreateInput,invites:[]};
   const hostProfile=await isHostProfile(to.place.id,r.owner);
   // 같은 번호로 구우면 앞서 구운 토큰이 먼저 죽는다. 옛 자리의 훅과 도구는 이 순간부터 거절된다.
-  const [hookToken,mcpToken]=[await mintSessionHookToken(r.owner,r.id).catch(()=>null),await mintSessionMcpToken(r.owner,r.id).catch(()=>null)];
-  return {user,invites:Array.isArray(s.invites)?s.invites:[],hostProfile,
-    input:{...input,invites:[],hostProfile,preissued:{id:r.id,hookToken,mcpToken}} as CreateInput};
+  return {user,invites:Array.isArray(s.invites)?s.invites:[],hostProfile,input:{...input,invites:[],hostProfile,preissued:await preissuedFor(r.owner,r.id)} as CreateInput};
 }
 const isHostProfile=(node:string,owner:string)=>getNode(node).then(n=>!!n && nodeHostProfile(n,owner),()=>false);
 

@@ -8,6 +8,8 @@ interface SecretPayload {
   label?: string; why?: string; hint?: string;
   /** 저장 위치 — **서버가 만든 문장**(본인 금고 대상). label·why·hint 는 AI 가 쓴 말이라 값이 갈 곳을 말해 줄 수 없다 — 그래서 다른 칸에 보인다. */
   dest?: string;
+  /** 비밀값을 파일로 받는다(#6811 — 서비스 계정 키 · 인증서). 여러 줄이라 비밀번호 칸으로는 못 받는다(줄바꿈이 사라진다). */
+  env_file?: boolean;
 }
 
 /**
@@ -21,10 +23,11 @@ interface SecretPayload {
  */
 function secretCard(req: Ask, ctx: AskCtx): HTMLElement {
   const ask = req.payload as SecretPayload;
-  const input = el('input', {
-    class: 'liv-ask-input', type: 'password', autocomplete: 'off', spellcheck: 'false',
+  const lines = !!ask.env_file;
+  const input = el(lines ? 'textarea' : 'input', {
+    class: 'liv-ask-input', ...(lines ? { rows: '6' } : { type: 'password' }), autocomplete: 'off', spellcheck: 'false',
     placeholder: ask.hint || '여기에 붙여넣어 주세요', 'aria-label': ask.label,
-  }) as HTMLInputElement;
+  }) as HTMLInputElement | HTMLTextAreaElement;
   const msg = el('div', { class: 'liv-ask-msg' });
   const save = el('button', { class: 'btn btn-sm btn-primary liv-ask-go', type: 'button', text: '저장' }) as HTMLButtonElement;
 
@@ -43,7 +46,7 @@ function secretCard(req: Ask, ctx: AskCtx): HTMLElement {
     }
   };
   save.onclick = () => void submit();
-  input.onkeydown = (ev: KeyboardEvent) => { if (ev.key === 'Enter') { ev.preventDefault(); void submit(); } };
+  if (!lines) input.onkeydown = (ev: KeyboardEvent) => { if (ev.key === 'Enter') { ev.preventDefault(); void submit(); } };
 
   return el('div', { class: 'liv-ask' },
     el('div', { class: 'liv-ask-head' }, el('b', { text: ask.label })),
