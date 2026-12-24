@@ -44,6 +44,15 @@ const HOME = process.env.LIVELY_HOME || homedir();
 const LIVELY = join(HOME, ".lively");
 const cacheFile = () => join(currentRoute()?.link?.lively || LIVELY, "mcp-tools-cache.json");
 
+// 서버 안내문(instructions) — 도구는 이름만 먼저 보이므로 언제 찾아야 하는지를 여기서 알린다(lively-local 과 같은 자리 · #6705).
+//  시작 훅의 글은 길면 하네스가 앞부분만 보여 주는데(#4503) 이 칸은 그대로 닿는다. 첫 문장은 게이트웨이가 작업에 싣는 글과 같다(src/org/delivery/computer-note.ts).
+const COMPUTER_NOTE = "명령이 메모리가 모자라 종료됐거나(종료 코드 137) 큰 빌드·시험·데이터 처리를 시작하려면, 더 큰 환경이 필요하다고 답하기 전에 라이블리 MCP의 `session_resources`로 지금 도는 이 자리의 메모리와 CPU를 조회해 늘린다. 다시 띄우지 않고 바로 적용된다. 일이 끝나면 돌려준다. "
+  + "늘릴 수 있는 만큼으로도 모자라면 `session_move`로 여유가 있는 컴퓨터로 옮겨 달라고 청한다. 이번 턴을 마치면 같은 대화와 작업 폴더로 이어진다. "
+  + "어떤 컴퓨터에만 있는 파일이나 프로그램이 필요하면 사용자에게 「세션 정보」의 «사용하는 컴퓨터»에서 그 컴퓨터로 바꿔 달라고 한다.";
+/** 라이블리가 띄운 세션에만 싣는다. 그 밖의 창에는 바꿀 자리가 없고, 읽기전용 · 인코그니토 세션에는 이 도구들이 없다. */
+export const sessionInstructions = (env = process.env) =>
+  String(env.LIVELY_SESSION_ID || "").trim() && !String(env.LIVELY_MODE || "").trim() ? COMPUTER_NOTE : undefined;
+
 // 상류 타임아웃 — tools/list 는 짧게(부팅을 오래 붙잡지 않는다).
 //  tools/call 기본 60초의 근거(#1080 실측): 라이블리 툴의 실제 소요는 0.03~0.36초다
 //  (tools/list 0.025 · db_query 0.051 · project_list_v6 0.122 · whoami 0.127 · knowledge_search 0.355)
@@ -513,6 +522,7 @@ export function serveMcpGateway({ input = process.stdin, output = process.stdout
           protocolVersion: (params && params.protocolVersion) || PROTOCOL,
           capabilities: { tools: { listChanged: true } },   // ★ 복구 시 목록 갱신을 밀어넣기 위해 필수
           serverInfo: { name: "lively", version: readLively("kit-version") || "0.1.0" },
+          instructions: sessionInstructions(),
         });
         ensureWatcher();
         ensureScopeWatch();
