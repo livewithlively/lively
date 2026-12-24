@@ -712,7 +712,8 @@ const lost={
   },
   "끝난 턴이 둘 이상 중앙에 남지 않았으면 스스로 되감지 않고, 알고 고르면 저장된 곳부터 잇는다":async()=>{
     const w=await world({at:"mac"}), a=await w.driver.resolve(w.id); await grantLease(itemsPool,a); await w.driver.confirm(w.id); w.phases.idle=false; w.mac.online=false; await w.lease(-60_000);
-    await noteLease(w.id,a.attempt,{missed:2}); assert.equal(await takeOver(await leaseOf(w.id)),"behind"); assert.equal((await placeStatus(w.id,w.owner)).guard.waiting,"behind"); assert.ok(!(await overdueLeases(500)).some(l=>l.run===w.id),"거듭 묻지 않는다");
+    const why={code:"files",detail:{code:"no-git",path:"app"}}; await noteLease(w.id,a.attempt,{missed:1,confirmHeld:{...why,detail:{...why.detail,note:"보내지 않는 칸"}}}); assert.equal((await placeStatus(w.id,w.owner)).guard.unsaved,null,"한 번은 곧 풀릴 수 있다"); await noteLease(w.id,a.attempt,{missed:2}); assert.deepEqual((await placeStatus(w.id,w.owner)).guard.unsaved,why);
+    assert.equal(await takeOver(await leaseOf(w.id)),"behind"); assert.equal((await placeStatus(w.id,w.owner)).guard.waiting,"behind"); assert.ok(!(await overdueLeases(500)).some(l=>l.run===w.id),"거듭 묻지 않는다");
     assert.equal(await takeOver(await leaseOf(w.id),true),"started"); assert.equal(await w.stage(),"running");
     const v=await world({at:"mac"}), b=await v.driver.resolve(v.id); await grantLease(itemsPool,b); await v.driver.confirm(v.id); await noteLease(v.id,b.attempt,{missed:1}); v.phases.idle=false; v.mac.online=false; await v.lease(-60_000); assert.equal(await takeOver(await leaseOf(v.id)),"started","하나까지는 다시 한다");
   },

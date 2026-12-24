@@ -248,9 +248,15 @@ export async function placeStatus(session:string,owner:string|null) {
     move:open ? {id:open.id,stage:open.stage,to:open.to.place,toName:await name(open.to.place),lost:!!open.lost,since:open.created,held:note?.held??null,...(note?.beside ? {beside:true} : {})} : null,
     ...(await failedMove(a.run,name)),
     last:m?.stage==="running" ? {id:m.id,from:m.from.place,fromName:await name(m.from.place),lost:!!m.lost,at:m.created} : null,
-    guard:lease && lease.attempt===a.attempt && !lease.state.preparing ? {automatic:!lease.revoked,overdue:lease.expired && !await h.resting?.(a.place),waiting:lease.state.waiting??null} : null};
+    guard:lease && lease.attempt===a.attempt && !lease.state.preparing ? {automatic:!lease.revoked,overdue:lease.expired && !await h.resting?.(a.place),waiting:lease.state.waiting??null,
+      unsaved:behind(lease) ? shortHeld(lease.state.confirmHeld) : null} : null};
 }
 
+/** 화면이 쓰는 칸만 보낸다. 그 밖의 까닭에는 오류 글이 들 수 있다. */
+function shortHeld(h:unknown) {
+  const {code,detail}=(h??{}) as {code?:unknown;detail?:{code?:unknown;path?:unknown}|null}, text=(v:unknown)=>typeof v==="string" ? v : undefined;
+  return text(code)===undefined ? null : {code:text(code),detail:{code:text(detail?.code),path:text(detail?.path)}};
+}
 /** 마지막으로 고른 것이 접혔으면 그 까닭. 다시 고르면 사라진다. 사람 세션은 한동안만 보인다. */
 async function failedMove(run:string,name:(p:Location)=>Promise<string>) {
   const r=await one(itemsPool,`SELECT move_id AS id,payload->'to'->'place' AS place,payload->'request' ? 'respec' AS respec,note->'failed' AS failed FROM org_execution_transfer WHERE id=(SELECT max(id) FROM org_execution_transfer WHERE run_ref=$1)

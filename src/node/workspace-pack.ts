@@ -16,6 +16,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { sameVolume } from "../agent-runtime/file-digest.js";
 import { fileUnit, LOOSE, OPEN_MAX, repoUnit, vectorOf, type Seen } from "../agent-runtime/folder-versions.js";
+import { findGit } from "../util/find-git.js";
 
 export interface PackedFile { path:string; size:number; sha256:string; exec:boolean }
 export interface Bundle { sha256:string; size:number }
@@ -171,11 +172,14 @@ type Call=(args:readonly string[],o?:Run)=>Promise<string>;
 
 const parentEnv=(ok:(name:string)=>boolean)=>Object.fromEntries(Object.entries(process.env).filter(([k])=>ok(k)));
 
+let gitAt:string|null=null;
 function git(args:readonly string[],o:Run):Promise<string> {
+  const exe=gitAt??=findGit(), none=()=>new WorkspacePackError("no-git","이 컴퓨터에 git이 없습니다");
+  if (!exe) return Promise.reject(none());
   const env={...parentEnv(k=>!/^GIT_/i.test(k)),GIT_CONFIG_NOSYSTEM:"1",GIT_TERMINAL_PROMPT:"0",GIT_OPTIONAL_LOCKS:"0",
     GIT_NO_REPLACE_OBJECTS:"1",GIT_NO_LAZY_FETCH:"1",GIT_LITERAL_PATHSPECS:"1",LC_ALL:"C",...o.env};
   return new Promise((done,reject)=>{
-    const p=spawn("git",args,{cwd:o.cwd,env,stdio:"pipe",windowsHide:true});
+    const p=spawn(exe,args,{cwd:o.cwd,env,stdio:"pipe",windowsHide:true});
     // spawn의 timeout은 git을 띄우지 못했을 때 풀리지 않는다. 그러면 답을 낸 프로그램이 그 시간만큼 끝나지 않는다.
     const late=setTimeout(()=>p.kill("SIGKILL"),GIT_TIMEOUT);
     const out:Buffer[]=[];
@@ -191,7 +195,7 @@ function git(args:readonly string[],o:Run):Promise<string> {
     p.stdin.on("error",()=>{ /* 입력을 다 읽지 않고 끝난 git은 종료 코드로 판단한다 */ });
     p.stdin.end(o.stdin??"");
     // 폴더는 있는데 띄우지 못했으면 이 컴퓨터에 git이 없다.
-    p.on("error",e=>{ if (codeOf(e)==="ENOENT" && (!o.cwd || existsSync(o.cwd))) { clearTimeout(late); reject(new WorkspacePackError("no-git","이 컴퓨터에 git이 없습니다")); } else broken(e.message); });
+    p.on("error",e=>{ if (codeOf(e)==="ENOENT" && (!o.cwd || existsSync(o.cwd))) { clearTimeout(late); gitAt=null; reject(none()); } else broken(e.message); });
     p.on("close",code=>{
       clearTimeout(late);
       if (code!==null && (o.ok??[0]).includes(code)) done(Buffer.concat(out).toString("utf8"));
