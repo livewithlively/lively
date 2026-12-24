@@ -31,7 +31,7 @@ function pjvTeamPicker(preselected, onChange?) {
       row.onclick = toggle;
       row.addEventListener('keydown', (e: any) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); } });
       return row;
-    }) : [el('div', { class: 'proj-mp-empty', text: '팀이 없어요 — 관리 ▸ 팀에서 먼저 만들어 주세요' })]));
+    }) : [el('div', { class: 'proj-mp-empty', text: '팀이 없어요 — 전체 설정 ▸ 팀에서 먼저 만들어 주세요' })]));
   };
   paint();
   api('/api/ui/teams').then((d) => { all = (d && d.teams) || []; paint(); }).catch(() => { /* 조회 실패해도 폼은 살아있다 */ });

@@ -23,6 +23,8 @@ import {
 import { awakeHelp, awakeOptions, awakeSetting, type AwakeMode, pcRowView, readMyComputers, sortMyComputers, type MyComputer } from '../lib/my-computers.js';
 import { computerKind } from '../lib/computer-kind.js';
 import { guestSection } from './me-guest.js';
+import { howTo } from '../admin-nodes.js';
+import { actions, button } from '../settings-ui.js';
 
 /** 앱이 내어 주는 다리 — 구 앱 · 브라우저에는 없다(없으면 이 칸을 그리지 않는다). */
 interface ComputerBridge {
@@ -80,8 +82,8 @@ const iconBtn = (svg: string, label: string, onclick: (e: Event) => void, extra:
  */
 export function computerPane(pane: (title: string, hint: string, ...kids: unknown[]) => HTMLElement): { node: HTMLElement; init: () => void } {
   const body = el('div', { class: 'v2mc' }) as HTMLElement;
-  //  섹션 설명은 이 섹션이 하는 일(원준 2026-12-18) — 잠자기 문장은 그 설정의 물음표 안으로 옮겼다.
-  const node = pane('내 컴퓨터', '라이블리에 연결한 컴퓨터를 관리합니다.', body);
+  //  제목 옆 ? 의 글(#6702) — 켜 두어야 하는 까닭과, 이 목록에서 바꿀 수 없는 것이 어디 있는지. 웹에서는 이 PC 설정이 서지 않아 두 번째 문장이 그 안내다.
+  const node = pane('내 컴퓨터', '다른 기기에서 접속하려면 컴퓨터가 잠들지 않게 두세요. AI 도구 연결과 자동 시작은 그 컴퓨터의 라이블리 앱에서 바꿉니다.', body);
   const bridge = computerBridge();
   const guest = guestSection(() => paint());   // #6707 이 컴퓨터에서 격리 실행 — 상태를 스스로 읽고 그린다. 여기서는 자리만 준다
   let cur: ComputerState | null = null;
@@ -345,8 +347,8 @@ export function computerPane(pane: (title: string, hint: string, ...kids: unknow
     return li;
   }
   function listEl(): HTMLElement {
-    if (!pcs) return el('p', { class: 'v2mc-none', text: pcsErr || '목록을 불러오는 중입니다…' });
-    if (!pcs.length) return el('p', { class: 'v2mc-none', text: '아직 연결한 컴퓨터가 없습니다. 라이블리 앱을 설치하면 여기에 보입니다.' });
+    if (!pcs) return el('p', { class: 'v2mc-none', text: pcsErr || '불러오는 중' });
+    if (!pcs.length) return el('p', { class: 'v2mc-none', text: '연결한 컴퓨터 없음' });
     const list = el('ul', { class: 'v2mc-pcs' }, ...sortMyComputers(pcs, bridge ? cur?.node.id ?? null : null).map(pcRow));
     return list;
   }
@@ -431,9 +433,7 @@ export function computerPane(pane: (title: string, hint: string, ...kids: unknow
 
   function paint(): void {
     const kids: HTMLElement[] = [listEl()];
-    if (!bridge) kids.push(el('p', { class: 'v2mc-webnote', text: 'AI 도구 연결과 자동 시작은 그 컴퓨터의 라이블리 앱에서 바꿉니다.' }));
-    else if (!cur) kids.push(el('p', { class: 'v2mc-none v2mc-grp', text: '이 PC의 상태를 읽는 중입니다…' }));
-    else kids.push(...mineEl(cur));
+    if (bridge) kids.push(...(cur ? mineEl(cur) : [el('p', { class: 'v2mc-none v2mc-grp', text: '이 PC의 상태를 읽는 중' })]));
     body.replaceChildren(...kids);
   }
 
@@ -445,6 +445,7 @@ export function computerPane(pane: (title: string, hint: string, ...kids: unknow
 
   const init = (): void => {
     paint();
+    actions(body, button('컴퓨터 연결 방법', () => howTo()));
     void loadPcs();
     //  ⋯ 메뉴 밖을 누르면 닫는다
     body.addEventListener('click', (e) => { if (menuFor && !(e.target as HTMLElement).closest('.v2mc-menu, [data-menu]')) { menuFor = null; paint(); } });

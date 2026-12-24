@@ -3,8 +3,8 @@
 //  여기 있는 것들은 어떤 패널도 import 해도 순환이 안 생기는 잎(leaf) 이어야 한다 — core.js·ui-primitives.js 외 의존 금지.
 //  ⚠ 앱 전역 프리미티브(field·overlay·copyButton·confirmDialog…)는 여기 있지 않다 — web/ui-primitives.ts 소유(#1313 R27).
 //   관리탭 밖에서도 쓰이던 것들이라 여기로 내려오면 정의가 두 벌이 된다. 필요하면 아래처럼 거기서 직접 받는다.
-import { api, busy, cardHead, el, errorNote, relTime, state, toast, uiText } from './core.js';
-import { field, overlay } from './ui-primitives.js';
+import { api, busy, el, relTime, state, toast, uiText } from './core.js';
+import { area, ask, button, check, clip, draft, failed, group, loading, mono, none, notice, paint, row, search, segment, select, status, value } from './settings-ui.js';   // 이것도 잎이다(core · ui-primitives 만 본다)
 
 // ════════════════════════════════════════════════════════════════════
 // 화면 내 서브탭 (#837) — 여러 탭으로 갈라져 있던 **한 개념**을 한 화면에 접는다.
@@ -92,34 +92,24 @@ const psBlock = (title, hint, ctrl) => el('section', { class: 'ps-block' },
   el('h3', { class: 'ps-block-title', text: title }),
   hint ? el('p', { class: 'ps-block-hint' }, ...uiText(hint)) : null, ctrl);
 
-// 외부 호출·DB 안전범위(allowlist) 카드 — runtime-config 의 SSRF 화이트리스트를 도구/DB 화면 안에 인라인(2026-06-26, 구 safetyEditor 폐기).
-//  fields: [{key,label,initial,placeholder,hint}]. 저장은 patch 병합(POST runtime-config, admin 전용 — 아니면 읽기전용 textarea).
+// 접속해도 되는 곳(SSRF 허용 목록) — runtime-config 의 목록을 도구 · 서버 · DB 화면 안에서 고친다.
+//  fields: [{key,label,initial,placeholder,hint}]. 한 줄에 하나, 저장은 고친 칸만 patch 병합(POST runtime-config, admin 전용 — 아니면 읽기전용).
 function allowlistCard(data, title, intro, fields) {
-  const canEdit = !!data.canEdit;
-  const tas = {};
-  // fix#96: 형제 카드(DB 데이터소스 등)와 같은 h2 위계로 — admin-subhead 는 하위 섹션처럼 보였다.
-  const rows = [cardHead(title, intro)];
-  for (const f of fields) {
-    const ta = el('textarea', { rows: '3', placeholder: f.placeholder || '' }); ta.value = (f.initial || []).join('\n'); ta.disabled = !canEdit;
-    tas[f.key] = ta;
-    rows.push(field(f.label, el('div', {}, f.hint ? el('p', { class: 'admin-hint', style: 'margin:0 0 4px' }, ...uiText(f.hint)) : null, ta)));
-  }
-  if (canEdit) {
-    const btn = el('button', { class: 'btn btn-primary btn-sm', text: '안전범위 저장' });
-    const st = el('span', { class: 'admin-status' });
-    btn.addEventListener('click', async () => {
-      btn.disabled = true;
-      try {
-        const patch = {}; for (const f of fields) patch[f.key] = tas[f.key].value.split('\n').map((l) => l.trim()).filter(Boolean);
-        const r = await api('/api/ui/org/runtime-config', { method: 'POST', body: JSON.stringify(patch) });
-        if (r && r.runtimeConfig) data.runtimeConfig = r.runtimeConfig;
-        st.textContent = '저장됨'; toast('저장됨 — 구성원 다음 세션부터 반영');
-      } catch (e) { toast(e.message, true); }
-      btn.disabled = false;
-    });
-    rows.push(el('div', { class: 'admin-actions' }, btn, st));
-  }
-  return el('div', { class: 'card' }, ...rows);
+  const host = el('div', {}) as HTMLElement, canEdit = !!data.canEdit;
+  const d = draft<Record<string, string>>(host, Object.fromEntries(fields.map((f) => [f.key, (f.initial || []).join('\n')])), {
+    save: async (p) => {
+      const patch = Object.fromEntries(Object.entries(p).map(([k, v]) => [k, String(v).split('\n').map((l) => l.trim()).filter(Boolean)]));
+      const r = await api('/api/ui/org/runtime-config', { method: 'POST', body: JSON.stringify(patch) });
+      if (r && r.runtimeConfig) data.runtimeConfig = r.runtimeConfig;
+      for (const k of Object.keys(patch)) if (data.toolPolicy && k in data.toolPolicy) data.toolPolicy[k] = patch[k];   // 도구 창이 고른 목록을 바로 읽는다
+    },
+    redraw: () => draw(),
+  });
+  const draw = () => paint(host, group(title, { help: intro ? uiText(intro) : null }, ...fields.map((f) =>
+    row(f.label, { wide: true, help: f.hint ? uiText(f.hint) : null },
+      area(d.cur[f.key], (v) => d.set({ [f.key]: v }), { rows: Math.min(10, Math.max(3, (f.initial || []).length + 1)), mono: true, placeholder: f.placeholder || '', disabled: !canEdit })))));
+  draw();
+  return host;
 }
 
 // 경과시간(초) → 사람 단위 한 줄. 관측창(게이트웨이 가동시간·attach 나이)을 게이지 밑에 그대로 쓰기 위한 것.
@@ -141,26 +131,21 @@ function fmtBytes(n) {
   return (i === 0 || v >= 100 ? Math.round(v) : v.toFixed(1)) + units[i];
 }
 
-// ── [대상 구성원](#860) — 정책(전원 켬/끔/지정) + 구성원별 예외를 한 자리에. 자산·훅 공용. ──
-//  #699 가 서버(org_asset_pref_set)·부트스트랩 데이터까지 만들어 두고 UI 만 안 끝냈던 자리다.
-//
+// ── [받는 사람](#860): 정책(모두 · 고른 사람만 · 아무도 안 받음)과 구성원별 예외를 한 자리에. 스킬 · 훅 공용. ──
 //  전원 on/off 를 **정책 레이어**(enabled·target_members)에 두는 게 이 화면의 핵심 결정이다. 구성원 전원에게
 //  예외 행(org_asset_pref)을 일괄로 박는 방식도 가능하지만, 그러면 그 뒤 합류한 구성원은 행이 없어 정책
 //  기본값으로 새고 관리자는 "전원 껐다"고 믿게 된다. 정책은 신규 구성원에게도 자동 적용되므로 그 구멍이 없다.
-//  예외 레이어의 일괄 연산은 '전체 기본값 복귀'(예외 일괄 삭제) 하나만 둔다.
 //
-//  ⚠ 두 레이어는 **저장 시점이 다르다** — 섞이면 사용자가 뭘 눌렀는지 모른다. 상자를 갈라 각각 명시한다:
-//   · 정책 = 이 폼의 필드라 아래 [저장] 을 눌러야 반영.
-//   · 예외 = 별개 객체(org_asset_pref)라 버튼 클릭 즉시 반영.
-//  그래서 정책만 고치고 저장 안 한 동안 아래 표의 실효 상태는 **옛 정책 기준**이다 — 그 사실을 배지로 알린다.
+//  ⚠ 두 레이어는 **저장 시점이 다르다**: 정책은 [저장] 을 눌러야 반영되고, 예외는 고르는 즉시 반영된다(별개 객체 org_asset_pref).
+//  그래서 정책만 고치고 저장 안 한 동안 구성원별 켜짐 · 꺼짐은 **옛 정책 기준**이다. 그 사실을 목록 위에 적는다.
 //
 //  실효 상태는 서버가 SoT(src/org/asset-visibility.ts)로 계산해 준 값만 그린다. 여기서 재계산하면 그 파일이
 //  "세 곳이 똑같이 구현한다 — 드리프트 금지"라고 못박은 규칙의 4번째 사본이 된다(web/ 는 src/ 를 import 못 함).
-//  저장 후엔 호출부가 rerenderPanel 로 폼을 통째로 다시 그리므로, 저장본 반영은 재생성이 담당한다.
-// 구성원 한 명의 받은 판 — 컴퓨터마다 «v<판> · <컴퓨터>» 한 칸. 판 계산은 서버(src/org/asset-delivery.ts)가 한다.
+//  저장한 뒤에는 부르는 쪽이 이 칸을 새로 만든다.
+// 구성원 한 명이 받은 버전은 컴퓨터마다 적는다. 버전 계산은 서버(src/org/asset-delivery.ts)가 한다.
 // 컨테이너·자동화 세션은 뜰 때마다 새 컴퓨터로 관측돼 한 사람에게 여러 대가 쌓인다(서버는 보고할 때 30일 안 · 최근 50대까지만
-//  남긴다 — src/org/store/members.ts HARNESS_MACHINE_KEEP_*). 판정과 표시는 최근 관측만 쓰고,
-//  최근 관측이 없으면 마지막 한 대만 쓴다. 이 창을 넓히면 꺼진 옛 컨테이너가 «판 미상» 으로 요약을 계속 끌어내린다.
+//  남긴다: src/org/store/members.ts HARNESS_MACHINE_KEEP_*). 판정과 표시는 최근 관측만 쓰고,
+//  최근 관측이 없으면 마지막 한 대만 쓴다. 이 창을 넓히면 꺼진 옛 컨테이너가 «버전 모름» 으로 요약을 계속 끌어내린다.
 const DELIVERY_WINDOW_MS = 7 * 24 * 3600 * 1000;
 const DELIVERY_SHOWN = 3;
 function recentCopies(copies) {
@@ -169,210 +154,93 @@ function recentCopies(copies) {
   return recent.length ? recent : copies.slice(0, 1);
 }
 
-const STATUS_LABEL = { current: '현재 판', older: '옛 판', unknown: '판 미상', shadowed: '가림' };
+const DELIVERY_LABEL = { current: '최신 버전', older: '이전 버전', unknown: '버전 모름', shadowed: '같은 이름의 본인 파일 있음', none: '설치 기록 없음' };
 
-function deliveredNode(copies, latestVersion: number | null, effective: boolean) {
-  if (!copies.length) return el('span', { class: 'tm-why', text: '받은 기록 없음' });
-  const label = (c) => c.status === 'shadowed' ? (effective ? '같은 이름의 구성원 파일이 가림' : '같은 이름의 본인 파일 있음')
-    : c.status === 'unknown' ? '판 미상'
-    : `v${c.version}` + (c.status === 'current' ? '' : latestVersion != null ? ` (현재 v${latestVersion})` : ' (옛 판)');
-  const recent = recentCopies(copies);
-  const shown = recent.slice(0, DELIVERY_SHOWN);
-  const more = recent.length - shown.length;
-  const parts = shown.map((c) => `${label(c)} · ${c.host || String(c.machine_id).slice(0, 8)}`);
-  const counts = Object.keys(STATUS_LABEL).map((st) => [st, recent.filter((c) => c.status === st).length])
-    .filter(([, n]) => n).map(([st, n]) => `${STATUS_LABEL[st]} ${n}`);
-  const title = (more ? `최근 7일 ${recent.length}대: ${counts.join(' · ')}\n` : '')
-    + shown.map((c) => `${c.host || c.machine_id} ${c.harness || ''} — 마지막 관측 ${c.at ? relTime(c.at) : '시각 없음'}`).join('\n');
-  const allCurrent = recent.every((c) => c.status === 'current');
-  return el('span', { class: 'pill' + (allCurrent ? ' tm-on' : ''), title,
-    text: '받은 판: ' + parts.join(' / ') + (more ? ` 외 ${more}대` : '') });
+function deliveredNode(copies, latestVersion: number | null): HTMLElement {
+  if (!copies.length) return el('span', { text: DELIVERY_LABEL.none });
+  const label = (c) => DELIVERY_LABEL[c.status] + (c.status === 'older' ? ` (${c.version}${latestVersion != null ? ', 최신은 ' + latestVersion : ''})` : c.status === 'current' && c.version != null ? ` (${c.version})` : '');
+  const recent = recentCopies(copies), shown = recent.slice(0, DELIVERY_SHOWN), more = recent.length - shown.length;
+  const host = (c): string => c.host || '이름을 모르는 컴퓨터', same = recent.every((c) => label(c) === label(recent[0]));   // 상태가 모두 같으면 한 번만 적는다
+  return el('span', { title: shown.map((c) => `${c.host || c.machine_id} ${c.harness || ''} ${c.at ? relTime(c.at) + ' 확인' : '확인한 시각 없음'}`).join('\n'),
+    text: (same ? label(recent[0]) + ': ' + shown.map(host).join(', ') : shown.map((c) => `${host(c)}: ${label(c)}`).join(', ')) + (more ? ` 외 ${more}대` : '') });
 }
 
-function targetMembersField(targetKind, item, isNew) {
-  const refId = item.id;
-  const modeOf = (enabled, targets) => (enabled === false ? 'off' : (targets && targets.length ? 'some' : 'all'));
-  let mode = modeOf(item.enabled, item.target_members);
-  const saved = { mode, targets: (item.target_members || []).join(', ') }; // 마지막 저장본 — 표가 '저장 전'인지 판정
+/** changed 는 정책(모두 · 고른 사람만 · 아무도)을 고칠 때마다 불린다. key 는 지금 고른 정책을 한 글자열로 준다(고쳤는지 견주는 값). */
+function targetMembersField(targetKind, item, isNew, changed: () => void = () => {}) {
+  const refId = item.id, picked = new Set<string>((item.target_members || []).map(String));
+  let mode = item.enabled === false ? 'off' : picked.size ? 'some' : 'all';
+  const key = (): string => mode + (mode === 'some' ? ':' + [...picked].sort().join(',') : ''), saved = key();
+  const top = el('div', { class: 'st-x-c-b' }) as HTMLElement, list = el('div', { class: 'st-x-c-who' }) as HTMLElement, count = el('span', { class: 'st-tx mut' }) as HTMLElement, end = el('span', { class: 'st-end' }) as HTMLElement;
+  const order = (l: any[]): any[] => [...l].sort((a, b) => Number(!!b.is_person) - Number(!!a.is_person));   // 사람 먼저
+  let rows: any[] = isNew ? order(state.admin.data?.members || []) : [];   // 서버가 준 구성원별 상태(정책 기본값 · 예외 · 실효). 새 항목은 고를 명부뿐이다
+  let bad: unknown = null, ready = isNew, q = '', all = false, latestVersion: number | null = null;
+  const send = (path: string, body: unknown): Promise<any> => api(path, { method: 'POST', body: JSON.stringify(body) });
 
-  const MODES = [
-    ['all', '전원 켬', '지금 있는 구성원과 **앞으로 합류할 구성원**까지 전원에게 갑니다. 개인별 예외는 아래 표에서.'],
-    ['off', '전원 끔', '전원에게 차단됩니다 — **아래 개인 예외도 이걸 못 이깁니다**(마스터 스위치).'],
-    ['some', '지정한 사람만', '적은 구성원에게만 갑니다. 목록에 없으면 기본값이 «끔» 이고, **나중에 합류하는 구성원도 자동 제외**됩니다.'],
-  ];
-  const targetIn = el('input', { type: 'text', value: saved.targets, placeholder: '구성원 id 쉼표구분 (예: yoon, jang)' });
-  const targetsNow = () => targetIn.value.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
-  const enabledNow = () => mode !== 'off';
-  // 'some' 인데 목록이 비면 서버는 그걸 '전원'으로 읽는다(target_members NULL/빈=전원) — 화면과 어긋나므로 저장 시 막는다.
-  //  '전원 끔'은 target_members 를 **안 보낸다**(undefined=보존) — 마스터킬은 타깃팅과 직교하므로, 잠깐 껐다 켜는 동안
-  //  애써 지정해 둔 명단을 날리면 안 된다(구 UI 는 [활성] 체크박스와 명단이 별개 필드라 보존됐다 — 그 계약 유지).
-  const targetsPayload = () => {
-    if (mode === 'off') return undefined;                       // 보존
-    if (mode === 'all') return null;                            // 전원 = 명단 비움
-    return targetsNow().length ? targetsNow() : null;
+  const line = (r): HTMLElement => {
+    const name = String(r.display_name || r.id), dead = r.state !== 'active' && !r.gone;   // 비활성은 인증부터 막힌다. 정책과 무관하게 아무것도 못 받는다
+    const about = [r.gone ? '구성원 목록에 없음' : dead ? '비활성' : '', r.kind && r.kind !== 'human' ? (r.kind === 'agent' ? 'AI' : '시스템') : ''].filter(Boolean).join(', ');
+    const copies = !isNew && Array.isArray(r.delivered) && (r.effective || r.delivered.length) ? deliveredNode(r.delivered, latestVersion) : null;
+    const put = async (v: string): Promise<void> => {
+      await send('/api/ui/org/asset-pref', { target_kind: targetKind, ref_id: refId, member_id: r.id, ...(v ? { state: v === 'on' } : { clear: true }) });
+      await load();
+    };
+    return row(mode === 'some' ? check(name, picked.has(r.id), (on) => { if (on) picked.add(r.id); else picked.delete(r.id); changed(); draw(); }) : name,
+      { sub: about && copies ? [about + ', ', copies] : about || copies },
+      isNew || r.gone ? null : [status(r.effective ? '켜짐' : '꺼짐', r.effective ? 'ok' : ''),
+        select([['', `기본값대로 (${r.byDefault ? '켬' : '끔'})`], ['on', '항상 켬'], ['off', '항상 끔']], r.override == null ? '' : r.override ? 'on' : 'off', put, { label: name + '의 예외' })]);
   };
-
-  const segBar = el('div', { class: 'tm-seg' });
-  const modeHint = el('p', { class: 'tm-hint' });
-  const targetRow = el('div', { class: 'field', style: 'margin:10px 0 0' },
-    el('label', { class: 'field-label', text: '대상 구성원 id' }), targetIn);
-  const staleNote = el('div', { class: 'tm-stale' });
-  const countEl = el('span', { class: 'tm-count' });
-  const openBtn = el('button', { type: 'button', class: 'btn btn-ghost btn-sm', text: '구성원별 조정…' });
-  const clearBtn = el('button', { type: 'button', class: 'btn btn-ghost btn-sm', text: '전체 기본값 복귀' });
-
-  let rows: any[] = [];   // 서버가 준 구성원별 상태(정책 기본값·오버라이드·실효)
-  let listHost: any = null; // 모달이 열려 있는 동안의 행 컨테이너(닫히면 isConnected=false → 자동 폐기)
-  const dirty = () => mode !== saved.mode || (mode === 'some' && targetIn.value.trim() !== saved.targets);
-
-  const paintPolicy = () => {
-    for (const b of segBar.children as any) {
-      b.classList.toggle('on', b.dataset.m === mode);
-      b.setAttribute('aria-pressed', String(b.dataset.m === mode));
+  const draw = (): void => {
+    if (bad) { paint(list, failed(bad, '구성원 상태를 불러오지 못했습니다.', () => { void load(); })); return; }
+    if (!ready) { paint(list, loading()); return; }
+    // #3872: «구성원 N명» 은 사람만 센다(서버 표식 is_person). 목록에는 운영 계정·세션 호스트·AI 행도 함께 있어 따로 적는다.
+    const people = rows.filter((r) => r.is_person && r.state === 'active').length, others = rows.filter((r) => !r.is_person && r.state === 'active').length;
+    const inactive = rows.filter((r) => r.state !== 'active').length, exceptions = isNew ? 0 : rows.filter((r) => r.override !== null).length;
+    count.textContent = [`구성원 ${people}명`, others ? `사람 외 ${others}개` : '', inactive ? `비활성 ${inactive}명` : '', exceptions ? `예외 ${exceptions}명` : ''].filter(Boolean).join(', ');
+    // 받은 버전(하네스 자산만 delivered 가 온다)은 실제로 받는 사람만 센다. 최근 관측한 컴퓨터 가운데 가장 나쁜 상태로 센다.
+    const tally: Record<string, number> = {};
+    for (const r of rows) if (!isNew && Array.isArray(r.delivered) && r.is_person && r.state === 'active' && r.effective) {
+      const copies = recentCopies(r.delivered), s = copies.length ? ['shadowed', 'older', 'unknown', 'current'].find((w) => copies.some((c) => c.status === w)) : 'none';
+      if (s) tally[s] = (tally[s] || 0) + 1;
     }
-    modeHint.replaceChildren(...uiText((MODES.find((m) => m[0] === mode) as any)[2]));
-    targetRow.style.display = mode === 'some' ? '' : 'none';
-    staleNote.replaceChildren(...uiText(dirty() ? '정책을 바꿨습니다 — [저장] 해야 구성원별 실효 상태에 반영됩니다.' : ''));
-    staleNote.style.display = dirty() ? '' : 'none';
-    if (listHost?.isConnected) listHost.classList.toggle('tm-list-stale', dirty());
+    const known = new Set(rows.map((r) => r.id)), gone = [...picked].filter((id) => !known.has(id)).map((id) => ({ id, gone: true }));
+    const hit = [...rows, ...(mode === 'some' ? gone : [])].filter((r) => !q || [r.id, r.display_name].some((t) => String(t || '').toLowerCase().includes(q)));
+    const lines = hit.map(line), shown = q || all ? lines : clip(lines), rest = shown[shown.length - 1];
+    if (rest instanceof HTMLElement && rest.classList.contains('st-rst')) rest.addEventListener('click', () => { all = true; });
+    paint(end, exceptions ? button('예외 모두 지우기', clearAll) : null);
+    paint(list, !isNew && key() !== saved ? notice('', '받는 사람을 저장하면 아래의 켜짐과 꺼짐이 바뀝니다.') : null,
+      group('', null,
+        Object.keys(tally).length ? row('설치 상태', { help: '구성원의 컴퓨터가 최근 7일 안에 알린 내용입니다. 컴퓨터가 여러 대면 가장 뒤처진 상태로 셉니다.' }, value(['current', 'older', 'unknown', 'shadowed', 'none'].filter((s) => tally[s]).map((s) => `${DELIVERY_LABEL[s]} ${tally[s]}명`).join(', '))) : null,
+        lines.length ? shown : none(q ? '찾는 사람이 없습니다' : '없음')));
   };
-  for (const [m, label] of MODES) {
-    const b = el('button', { type: 'button', class: 'tm-seg-btn', text: label });
-    b.dataset.m = m;
-    b.addEventListener('click', () => { mode = m; paintPolicy(); });
-    segBar.append(b);
-  }
-  segBar.setAttribute('role', 'group');
-  targetIn.addEventListener('input', paintPolicy);
-
-  // 구성원별 예외 — 서버(/api/ui/org/asset-members)가 SoT 로 계산한 byDefault·override·effective 를 그대로 그린다.
-  //  seq: 버튼을 빠르게 여러 번 누르면 먼저 띄운 GET 이 나중에 도착해 표를 옛 상태로 덮을 수 있다 — 마지막 요청만 그린다.
+  //  seq: 빠르게 여러 번 고르면 먼저 보낸 GET 이 나중에 도착해 목록을 옛 상태로 덮을 수 있다. 마지막 요청만 그린다.
   let seq = 0;
-  let latestVersion: number | null = null;
-  const reload = async () => {
+  const load = async (): Promise<void> => {
     const mine = ++seq;
     try {
       const d: any = await api(`/api/ui/org/asset-members?target_kind=${encodeURIComponent(targetKind)}&ref_id=${encodeURIComponent(refId)}`);
-      if (mine !== seq) return; // 더 최신 요청이 이미 떴다 — 이 응답은 버린다
-      rows = d.members || [];
-      latestVersion = d.policy?.version ?? null;
-    } catch (e: any) {
       if (mine !== seq) return;
-      countEl.textContent = '구성원 상태를 불러오지 못했습니다';
-      openBtn.disabled = clearBtn.disabled = true;
-      if (listHost?.isConnected) listHost.replaceChildren(errorNote(e, '구성원 상태를 불러오지 못했습니다'));
-      return;
-    }
-    paintSummary();
-    if (listHost?.isConnected) paintList();   // 모달이 열려 있으면 같이 갱신
+      rows = order(d.members || []); latestVersion = d.policy?.version ?? null; ready = true; bad = null;
+    } catch (e) { if (mine !== seq) return; bad = e; }
+    draw();
   };
-  // 폼에 남는 건 요약 한 줄뿐 — 구성원 42명을 폼에 깔면 [저장] 이 스크롤 저 아래로 밀린다.
-  const paintSummary = () => {
-    const exceptions = rows.filter((r) => r.override !== null).length;
-    const inactive = rows.filter((r) => r.state !== 'active').length;
-    // #3872 — «구성원 N명» 은 사람만 센다(서버 표식 is_person). 표에는 운영 계정·세션 호스트·AI 행도 함께 있어 따로 적는다.
-    const people = rows.filter((r) => r.is_person && r.state === 'active').length;
-    const nonPeople = rows.filter((r) => !r.is_person && r.state === 'active').length;
-    // 받은 판(하네스 자산만 delivered 가 온다) — 실제로 받는 사람만 센다. 최근 관측한 컴퓨터 가운데 가장 나쁜 상태로 센다.
-    const WORST = ['shadowed', 'older', 'unknown', 'current'];
-    const tracked = rows.filter((r) => Array.isArray(r.delivered) && r.is_person && r.state === 'active' && r.effective);
-    const byState: Record<string, number> = { current: 0, older: 0, unknown: 0, shadowed: 0, none: 0 };
-    for (const r of tracked) {
-      const copies = recentCopies(r.delivered);
-      const s = copies.length ? WORST.find((w) => copies.some((c) => c.status === w)) : 'none';
-      if (s) byState[s]++;
-    }
-    countEl.textContent = `구성원 ${people}명`
-      + (nonPeople ? ` · 사람 외 ${nonPeople}개` : '')
-      + (inactive ? ` · 비활성 ${inactive}명` : '')
-      + (exceptions ? ` · 예외 ${exceptions}명` : ' · 예외 없음')
-      + (tracked.length ? ` · 현재 판 ${byState.current}명`
-        + (byState.older ? ` · 옛 판 ${byState.older}명` : '') + (byState.unknown ? ` · 판 미상 ${byState.unknown}명` : '')
-        + (byState.shadowed ? ` · 같은 이름 파일이 가림 ${byState.shadowed}명` : '') + (byState.none ? ` · 보고 없음 ${byState.none}명` : '') : '');
-    openBtn.disabled = !rows.length;
-    clearBtn.disabled = !exceptions;
+  const clearAll = async (): Promise<void> => {
+    if (!(await ask({ title: '예외를 모두 지울까요?', body: '모든 구성원이 위에서 정한 기본값을 따릅니다. 바로 반영됩니다.', yes: '지우기', danger: true }))) return;
+    const r = await send('/api/ui/org/asset-prefs/clear', { target_kind: targetKind, ref_id: refId });
+    toast(`예외 ${r.cleared}건을 지웠습니다.`); await load();
   };
-  const paintList = () => {
-    const q = String(searchIn?.value || '').trim().toLowerCase();
-    const shown = rows.filter((r) => !q || r.id.toLowerCase().includes(q) || String(r.display_name || '').toLowerCase().includes(q));
-
-    const node = (r) => {
-      const dead = r.state !== 'active'; // 비활성 = 인증부터 막힌다 → 정책과 무관하게 아무것도 못 받는다
-      const stateNow = r.override === null ? 'default' : (r.override ? 'on' : 'off');
-      const seg = el('div', { class: 'tm-seg tm-seg-row', role: 'group' });
-      for (const [v, label] of [['default', '기본' + (r.byDefault ? '(켬)' : '(끔)')], ['on', '켜기'], ['off', '끄기']]) {
-        const on = stateNow === v;
-        const b = el('button', { type: 'button', class: 'tm-seg-btn' + (on ? ' on' : ''), text: label, 'aria-pressed': String(on) });
-        b.addEventListener('click', async () => {
-          const body: any = { target_kind: targetKind, ref_id: refId, member_id: r.id };
-          if (v === 'default') body.clear = true; else body.state = (v === 'on');
-          try { await api('/api/ui/org/asset-pref', { method: 'POST', body: JSON.stringify(body) }); await reload(); }
-          catch (e: any) { toast((e && e.message) || '실패', true); }
-        });
-        seg.append(b);
-      }
-      // 비활성이면 예외 설정은 남겨 둔다(복직 시 되살아나고, 지금 정리할 수도 있어야 하니) — 다만 '적용 중'이라고 말하지 않는다.
-      const why = dead ? '비활성 구성원 — 접속 불가'
-        : (r.override === null ? '정책 기본값' : (r.override ? '강제 켬 · 예외' : '강제 끔 · 예외'));
-      return el('div', { class: 'tm-row' + (r.override !== null ? ' exc' : '') + (dead ? ' dead' : '') },
-        el('div', { class: 'tm-who' },
-          el('span', { class: 'tm-name', text: r.display_name || r.id }),
-          el('span', { class: 'tm-id', text: r.id }),
-          dead ? el('span', { class: 'pill', text: '비활성' }) : null,
-          r.kind !== 'human' ? el('span', { class: 'pill', text: r.kind === 'agent' ? 'AI' : '시스템' }) : null),
-        el('div', { class: 'tm-state' },
-          el('span', { class: 'pill' + (r.effective ? ' tm-on' : ''), text: r.effective ? '적용 중' : '미적용' }),
-          el('span', { class: 'tm-why', text: why }),
-          Array.isArray(r.delivered) ? deliveredNode(r.delivered, latestVersion, !!r.effective) : null),
-        seg);
-    };
-    listHost.replaceChildren(
-      ...(shown.length ? shown.map(node) : [el('p', { class: 'admin-hint' }, ...uiText('검색 결과가 없습니다.'))]));
-  };
-
-  // 구성원별 예외는 **모달**로 — 폼에 인라인으로 깔면 구성원 수만큼 길어져(현재 42명) [저장] 이 화면 밖으로 밀린다.
-  //  폼엔 요약 한 줄(구성원 N명 · 예외 M명)만 남기고, 조정이 필요할 때만 연다.
-  let searchIn: any = null;
-  const openModal = () => {
-    searchIn = el('input', { type: 'search', class: 'tm-search', placeholder: '이름·id 검색', style: 'width:180px' });
-    searchIn.addEventListener('input', () => { if (listHost?.isConnected) paintList(); });
-    listHost = el('div', { class: 'tm-list' + (dirty() ? ' tm-list-stale' : '') });
-    const note = dirty()
-      ? el('div', { class: 'tm-stale', text: '정책이 저장 전입니다 — 아래 실효 상태는 아직 옛 정책 기준이에요.' }) : null;
-    overlay(`구성원별 예외 — ${item.label || item.id}`,
-      el('p', { class: 'admin-hint', style: 'margin:0 0 10px' },
-        ...uiText('**클릭 즉시 반영**됩니다(구성원 다음 세션부터). 예외를 두지 않으면 위 정책 기본값을 따릅니다.')),
-      el('div', { class: 'tm-members-head' }, searchIn,
-        el('span', { class: 'tm-when', style: 'margin-left:auto', text: '클릭 즉시 반영' })),
-      note, listHost);
-    paintList();
-  };
-  openBtn.addEventListener('click', openModal);
-  clearBtn.addEventListener('click', async () => {
-    if (!confirm('이 스킬/훅의 구성원 예외를 전부 지울까요? 전원이 위 정책을 따르게 됩니다.')) return;
-    try {
-      const r: any = await api('/api/ui/org/asset-prefs/clear', { method: 'POST', body: JSON.stringify({ target_kind: targetKind, ref_id: refId }) });
-      toast(`예외 ${r.cleared}건 해제됨`); await reload();
-    } catch (e: any) { toast((e && e.message) || '실패', true); }
-  });
-
-  const membersCard = isNew
-    ? el('p', { class: 'admin-hint', style: 'margin:10px 0 0' }, ...uiText('먼저 저장하면 구성원별로 예외(강제 켬/끔)를 둘 수 있어요.'))
-    : el('div', { class: 'tm-members' }, countEl, openBtn, clearBtn);
-  if (!isNew) { countEl.textContent = '불러오는 중…'; openBtn.disabled = clearBtn.disabled = true; void reload(); }
-
-  paintPolicy();
+  const who = el('div', {}, el('div', { class: 'st-bar' }, search('이름으로 찾기', (v) => { q = v.trim().toLowerCase(); draw(); }), count, end), list) as HTMLElement;
+  const head = (): void => { who.hidden = isNew && mode !== 'some'; };
+  paint(top, group('', null, row('받는 사람', { help: '모두를 고르면 앞으로 합류할 구성원도 받습니다. 고른 사람만을 고르면 나중에 합류한 구성원은 받지 않습니다. 아무도 안 받음을 고르면 아래에서 항상 켬으로 정한 사람도 받지 않습니다.' },
+    segment([['all', '모두'], ['some', '고른 사람만'], ['off', '아무도 안 받음']], mode, (v) => { mode = v; changed(); head(); draw(); }))));
+  head(); draw(); if (!isNew) void load();
   return {
-    node: el('div', { class: 'tm' },
-      el('div', { class: 'tm-policy' },
-        el('div', { class: 'tm-members-head' }, el('b', { text: '전원 (정책 기본값)' }),
-          el('span', { class: 'tm-when' }, ...uiText('[저장] 을 눌러야 반영'))),
-        segBar, modeHint, targetRow),
-      staleNote, membersCard),
-    enabled: enabledNow,
-    targetMembers: targetsPayload,
-    // 'some' 인데 목록이 비었으면 저장 거부 — 서버가 빈 배열을 '전원'으로 읽어 화면과 정반대가 된다.
-    validate: () => (mode === 'some' && !targetsNow().length ? '‘지정한 사람만’ 을 골랐으면 대상 구성원 id 를 하나 이상 적으세요 (비우면 전원이 됩니다).' : null),
+    node: el('div', {}, top, who) as HTMLElement,
+    key,
+    enabled: () => mode !== 'off',
+    // «아무도» 는 명단을 **안 보낸다**(undefined=보존). 잠깐 껐다 켜는 동안 골라 둔 명단이 사라지지 않게 한다. «모두» 는 명단을 비운다(null).
+    targetMembers: () => (mode === 'off' ? undefined : mode === 'some' && picked.size ? [...picked] : null),
+    // «고른 사람만» 인데 비어 있으면 서버가 «모두» 로 읽는다. 화면과 정반대가 되므로 저장하지 않는다.
+    validate: () => (mode === 'some' && !picked.size ? '받을 사람을 한 명 이상 골라 주세요.' : null),
   };
 }
 
@@ -381,20 +249,16 @@ function mcpFieldsEl(schema) {
   const props = (schema && schema.properties) || {};
   const req = (schema && schema.required) || [];
   const keys = Object.keys(props);
-  if (!keys.length) return el('div', { class: 'admin-hint' }, ...uiText('입력 필드 없음'));
+  if (!keys.length) return value('넣을 값 없음', 'mut');
   return el('ul', { style: 'margin:2px 0; padding-left:18px' }, ...keys.map((k) => {
-    const p = props[k] || {};
-    let t = p.type || (p.anyOf || p.oneOf ? 'union' : '?');
-    if (p.enum) t = p.enum.join(' | ');
-    const c: any[] = [];
-    if (p.minLength != null) c.push('min ' + p.minLength);
-    if (p.maxLength != null) c.push('max ' + p.maxLength);
-    if (p.minimum != null) c.push('≥' + p.minimum);
-    if (p.maximum != null) c.push('≤' + p.maximum);
-    return el('li', {},
-      el('code', { text: k }),
-      el('span', { class: 'mini-meta', text: ' : ' + t + (req.includes(k) ? ' · 필수' : ' · 선택') + (c.length ? ' · ' + c.join(', ') : '') }),
-      p.description ? el('div', { class: 'admin-hint', style: 'margin:0' }, ...uiText(p.description)) : null);
+    const p = props[k] || {}, c: string[] = [];
+    const t = p.enum ? p.enum.join(' | ') : p.type || (p.anyOf || p.oneOf ? 'union' : '?');
+    if (p.minLength != null) c.push(p.minLength + '자 이상');
+    if (p.maxLength != null) c.push(p.maxLength + '자 이하');
+    if (p.minimum != null) c.push(p.minimum + ' 이상');
+    if (p.maximum != null) c.push(p.maximum + ' 이하');
+    return el('li', {}, mono(k), ' ', value([String(t), req.includes(k) ? '필수' : '선택', ...c].join(', '), 'mut'),
+      p.description ? el('div', { class: 'st-rd' }, ...uiText(p.description)) : null);
   }));
 }
 

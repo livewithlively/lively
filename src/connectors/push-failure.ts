@@ -91,7 +91,7 @@ export function parkedAlert(rows: readonly ParkedRow[]): { severity: "warn"; tit
     text: `ClickUp 이 같은 항목을 ${PARK_AFTER}회 연속 거절해(4xx, 권한·레이트리밋 제외) 더는 재시도하지 않습니다.`
       + ` 다른 항목의 반출과 크론은 계속 돕니다.\n${sample}\n`
       + `→ 원인을 고친 뒤 그 항목을 다시 편집하면 큐에 다시 들어갑니다. 여러 건을 한꺼번에 풀려면 런북 clickup-sync 의 «파킹 행 일괄 해제» SQL 을 쓰세요.`
-      + ` 남은 파킹 수는 관리 ▸ 스케줄 의 push 요약 parked 에 있습니다.`,
+      + ` 남은 파킹 수는 자동화 ▸ 예약 의 push 요약 parked 에 있습니다.`,
     detail: { parked: rows.length, rows: rows.slice(0, 20) },
   };
 }

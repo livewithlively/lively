@@ -7,10 +7,10 @@ export interface FirstRunNote { text: string; warn: boolean }
 
 export function firstRunNote(at: string | null | undefined, tz: string): FirstRunNote | null {
   if (at === undefined) return null;
-  if (at === null) return { text: '이 cron식의 시각이 오지 않아 돌지 않습니다', warn: true };
+  if (at === null) return { text: '이 크론식에 맞는 시각이 없어 실행하지 않습니다', warn: true };
   const d = new Date(at);
   let when: string;
   try { when = d.toLocaleString('ko-KR', { timeZone: tz, dateStyle: 'medium', timeStyle: 'short' }); }
   catch { when = d.toISOString(); }   // 브라우저가 모르는 시간대
-  return { text: `${when}(${tz})에 한 번 돕니다`, warn: false };
+  return { text: `${when}(${tz})에 한 번 실행합니다`, warn: false };
 }

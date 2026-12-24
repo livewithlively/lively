@@ -6,8 +6,10 @@
 //  ⚠ 이 창의 디자인 규칙(지식 settings-modal-design-rule-6657): 이름 · 상태 · 단추만 둔다. 설명 문장을 붙이지 않는다.
 //    한 줄에 단추 하나([관리 ▾] 안에 나머지), 파란 채운 단추는 화면에 많아야 하나, 상태는 점 + 짧은 말.
 //  로그인 절차(주소 · 코드 · 폴링)는 여기서 만들지 않는다 — 중앙 컴퓨터와 계정 추가는 lib/ai-login-inline, 다른 컴퓨터는 device-ai-panel 의 것을 부른다.
-import { api, el, errorNote, hasScope, state, toast } from '../core.js';
+import { api, el, errorNote, hasScope, relTime, state, toast } from '../core.js';
 import { confirmDialog, skeleton } from '../ui-primitives.js';
+import { button, group, none, paint, row as setRow, status as dot, toggle } from '../settings-ui.js';   // #6702 맨 아래 묶음
+import { CLAUDE_CONNECTOR_STATUS_LABEL, scanErrorText } from '../lib/claude-connectors.js';
 import { aiLoginPanel, confirmSharedLogin } from '../ai-login-panel.js';
 import { AI_BRAND, AI_LOGO } from '../lib/ai-logos.js';
 import { startInlineAiLogin, type InlineLoginView } from '../lib/ai-login-inline.js';
@@ -450,7 +452,7 @@ export function mountAiAccountPane(host: HTMLElement, o: { tab?: AiAccountTab } 
     const change = (): void => {
       const key = w.mine.using ?? PANE_AIS.find((k) => w.mine.ai[k].state !== 'none');
       //  중앙의 ChatGPT 로그인은 이 일에 빌려 쓰지 않는다 — Claude 가 없는 사람은 아래 칸을 열어 따로 연결한다.
-      if (!key) { autoWork = true; draw('team'); toast('아래 «자동 실행 업무»에서 먼저 연결해 주세요.', true); return; }
+      if (!key) { autoWork = true; draw('team'); toast('아래 [자동 실행 업무]에서 먼저 연결해 주세요.', true); return; }
       const claim = !w.can_change_runner;   // 관리 권한이 없는 로그인(데스크톱 앱) — 빈 자리를 채우는 것까지만 된다
       ask('team', 'team', `내 ${AI_BRAND[key]}로 ${w.runner.member ? '바꿀까요' : '정할까요'}?`, key === 'claude' ? '개인 요금제는 팀 작업에 쓰면 Claude 약관에 어긋날 수 있습니다.' : '', w.runner.member ? '바꾸기' : '정하기',
         () => api('/api/ui/me/headless/runner' + (claim ? '' : '/replace'), { method: 'POST', body: '{}' }), false);
@@ -557,21 +559,35 @@ export function mountAiAccountPane(host: HTMLElement, o: { tab?: AiAccountTab } 
   return { show: (t) => show(t) };
 }
 
-/** [나 ▸ AI 계정] 맨 아래(#6702 — 종전 [고급 설정] 맨 위) — 자주 쓰지 않는 것 둘: 토큰 직접 넣기 · (관리자) 중앙 컴퓨터 로그인을 팀 작업에 빌려 쓰기. */
+/** 내가 Claude 에 연결한 앱(#4213) — 내 기록만 읽는다. 읽지 못하면 그리지 않는다. */
+async function connectedApps(host: HTMLElement): Promise<void> {
+  interface Mine { member_id?: string; scan?: { scanned_at?: string; ok?: boolean; error?: string | null } | null; connectors?: Array<{ app: string; status: string }> }
+  const me = String((state.me as { userId?: string } | null)?.userId || '');
+  let r: { policy?: { allowed?: boolean; state?: string }; members?: Mine[] } | null = null;
+  try { r = await api('/api/ui/member-ai-connectors?member_id=' + encodeURIComponent(me)); } catch (_) { /* 아래에서 접는다 */ }
+  if (!Array.isArray(r?.members)) { host.replaceChildren(); return; }
+  const m = r.members.find((x) => String(x.member_id) === me), scan = m?.scan ?? null, list = (m?.connectors ?? []).filter((c) => c.status !== 'removed');
+  const policy = r.policy?.state ?? (r.policy?.allowed === false ? 'blocked' : 'allowed');
+  const check = button('새로 확인', async () => {
+    const out = await api('/api/ui/me/ai-connectors/refresh', { method: 'POST', body: '{}' }) as { skipped?: string; record?: { scan?: { ok?: boolean; error?: string } } }, s = out?.record?.scan;
+    toast(out?.skipped === 'recent' ? '조금 전에 확인한 결과입니다.' : out?.skipped ? '설정을 읽지 못해 확인하지 않았습니다. 잠시 뒤 다시 해 주세요.'
+      : s?.ok === false ? scanErrorText(s.error) : '연결한 앱을 새로 확인했습니다.', s?.ok === false);
+    await connectedApps(host);
+  }, '', { disabled: policy !== 'allowed' });
+  paint(host, group('Claude에 연결한 앱', { note: scan?.scanned_at ? relTime(scan.scanned_at) + ' 확인' : null, right: check, help: policy === 'blocked' ? '관리자가 Claude에 연결한 앱을 쓰지 않도록 설정했습니다.' : null },
+    list.map((c) => setRow(c.app, null, c.status === 'connected' ? null : dot(CLAUDE_CONNECTOR_STATUS_LABEL[c.status] || '상태 모름', 'warn'))),
+    scan?.ok === false ? none(scanErrorText(scan.error)) : list.length ? null : none(scan ? '연결한 앱 없음' : '아직 확인하지 않음')));
+}
+
+/** [나 ▸ AI 계정] 맨 아래(#6702 — 종전 [고급 설정] 맨 위) — 자주 쓰지 않는 것: 로그인 정보 직접 넣기 · (관리자) 중앙 컴퓨터 로그인을 팀 작업에 빌려 쓰기 · Claude 에 연결한 앱. */
 export function aiAccountAdvanced(pasteToken: (h: { key: string; label: string; kind: string }) => void): HTMLElement {
-  const box = el('div', { class: 'v2ac v2ac-adv' });
-  const load = async (): Promise<void> => {
-    let w: WorkAccounts;
-    try { w = await api('/api/ui/me/headless?detail=1') as WorkAccounts; } catch (_) { box.replaceChildren(); return; }   // 이 칸이 없어도 위 계정 목록은 그대로 쓴다
-    const on = w.session_login_allowed;
-    const sw = el('button', { type: 'button', role: 'switch', class: 'v2a-sw' + (on ? '' : ' off'), 'aria-checked': String(on), 'aria-labelledby': 'v2ac-borrow', onclick: () => {
-      sw.disabled = true;
-      void api('/api/ui/org/context-job/session-login', { method: 'POST', body: JSON.stringify({ allowed: !on }) }).catch((e) => toast(errText(e), true)).then(load);
-    } }) as HTMLButtonElement;
-    box.replaceChildren(el('div', { class: 'v2me-more-k', text: '고급' }), el('div', { class: 'v2ac-bx' },
-      ...w.harnesses.map((h) => el('div', { class: 'v2ac-swr' }, el('b', { text: `${AI_BRAND[h.key]} 로그인 정보 직접 넣기` }), btn('넣기', () => pasteToken(h)))),
-      w.can_change_runner ? el('div', { class: 'v2ac-swr' }, el('b', { id: 'v2ac-borrow', text: '중앙 컴퓨터의 Claude 로그인을 팀 작업에 사용' }), sw) : null));
-  };
-  void load();
-  return box;
+  const login = el('div') as HTMLElement, apps = el('div') as HTMLElement;
+  void (api('/api/ui/me/headless?detail=1') as Promise<WorkAccounts>).then((w) => paint(login,
+    group('로그인 정보 직접 넣기', { help: '브라우저 로그인이 안 될 때만 씁니다.' },
+      (w.harnesses ?? []).map((h) => setRow(AI_BRAND[h.key] || h.key, null, button('넣기', () => pasteToken(h), '', { label: `${AI_BRAND[h.key] || h.key} 로그인 정보 넣기` })))),
+    group('', null, w.can_change_runner ? setRow('중앙 컴퓨터의 Claude 로그인을 팀 작업에 사용', null,
+      toggle(!!w.session_login_allowed, (allowed) => api('/api/ui/org/context-job/session-login', { method: 'POST', body: JSON.stringify({ allowed }) }))) : null)),
+  () => { /* 이 칸이 없어도 위 계정 목록은 그대로 쓴다 */ });
+  void connectedApps(apps);
+  return el('div', { class: 'v2ac-adv' }, login, apps);
 }

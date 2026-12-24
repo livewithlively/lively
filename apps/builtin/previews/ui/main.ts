@@ -2,4 +2,4 @@
 import { mountAdminPanel } from '@lively/shell';
 import type { MountApp } from '../../../../web/app-ui.js';
 
-export const mount: MountApp = (root) => mountAdminPanel(root, { panel: 'preview-envs', title: '미리보기' });
+export const mount: MountApp = (root) => mountAdminPanel(root, { panel: 'preview-envs', title: '미리보기', help: '아직 반영하지 않은 화면을 시험용으로 띄웁니다.' });

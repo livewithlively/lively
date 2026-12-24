@@ -238,8 +238,8 @@ function titlesOf(src, name) {
     for (const [line, str] of stringsOf(src, f)) if (TABS.some((t) => str.includes(t))) dup.push(`  ${relative(root, f)}:${line}  ${JSON.stringify(str.slice(0, 80))}`);
   }
   ok(dup.length === 0, "P1 자리 표기 뒤에 같은 탭 이름을 또 적지 않는다", dup.join("\n"));
-  const mode = stringsOf(read("web/admin-ui-mode.ts"), "admin-ui-mode.ts").filter(([, str]) => /^새 화면 \(기본\)|^클래식[:：—\s]+상단 탭/.test(str) || /^클래식 — /.test(str));
-  ok(mode.length >= 2 && mode.every(([, str]) => !str.includes("—")), "P2 화면 고르기 설명 두 줄에 긴 줄표가 없다", mode.map(([l, str]) => `  ${l}: ${str}`).join("\n"));
+  const mode = stringsOf(read("web/admin-ui-mode.ts"), "admin-ui-mode.ts").filter(([, str]) => /^(새 화면|클래식)(\s|$)/.test(str));
+  ok(mode.length >= 2 && mode.every(([, str]) => !str.includes("—")), "P2 화면 고르기 글 두 개(새 화면 · 클래식)에 긴 줄표가 없다", mode.map(([l, str]) => `  ${l}: ${str}`).join("\n"));
   const chips = [];
   for (const f of WEB_DIRS.flatMap(walkTs)) {
     const src = readFileSync(f, "utf8");

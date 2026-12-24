@@ -76,7 +76,7 @@ export function diskAlertFor(prev: Level | null, cur: Level, st: DiskState): Box
       title: `⚠ 디스크 위험 — ${st.usedPct}% 사용`,
       text: `새 세션 · 레포 클론 · 파일 업로드가 **차단되고 있습니다**. 남은 공간 ${fmtBytes(st.availBytes)}.\n`
         + `100%에 닿으면 DB가 죽어 로그인을 포함한 모든 기능이 멈추고, 공간을 비워도 수동 재시작이 필요합니다.\n`
-        + `→ 관리 ▸ 컴퓨팅 리소스 ▸ 저장소 에서 프로젝트 워크스페이스를 회수하세요.`,
+        + `→ 전체 설정 ▸ 서버 ▸ 저장 공간 에서 프로젝트 워크스페이스를 회수하세요.`,
       detail,
     };
   }
@@ -85,7 +85,7 @@ export function diskAlertFor(prev: Level | null, cur: Level, st: DiskState): Box
       severity: "warn",
       title: `디스크 경고 — ${st.usedPct}% 사용`,
       text: `아직 정상 동작하지만 정리가 필요합니다. 남은 공간 ${fmtBytes(st.availBytes)}.\n`
-        + `→ 관리 ▸ 컴퓨팅 리소스 ▸ 저장소 에서 회수 가능한 용량을 확인하세요.`,
+        + `→ 전체 설정 ▸ 서버 ▸ 저장 공간 에서 회수 가능한 용량을 확인하세요.`,
       detail,
     };
   }
@@ -173,7 +173,7 @@ export function memAlertFor(prev: Level | null, cur: Level, st: MemState): BoxAl
       title: `⚠ 메모리 위험 — 사용 ${st.usedPct}% (가용 ${st.availableMb}MB)`,
       text: `가용 메모리가 위험 수준입니다(${st.availableMb}MB). 세션 누적(baseline)에 임베딩(Ollama) 스파이크가 겹치면 `
         + `OOM 으로 박스가 멈출 수 있습니다 — 2026-07 #1059 다운의 그 상태입니다.\n`
-        + `→ 관리 ▸ 컴퓨팅 리소스 ▸ 메모리 에서 idle 세션 회수·세션 메모리 상한을 확인하세요.`,
+        + `→ 전체 설정 ▸ 서버 ▸ 실행 중인 세션 에서 쉬는 세션을 회수하고, 종료 규칙 에서 세션 메모리 상한을 확인하세요.`,
       detail,
     };
   }
@@ -182,7 +182,7 @@ export function memAlertFor(prev: Level | null, cur: Level, st: MemState): BoxAl
       severity: "warn",
       title: `메모리 경고 — 사용 ${st.usedPct}% (가용 ${st.availableMb}MB)`,
       text: `메모리 여유가 줄고 있습니다(가용 ${st.availableMb}MB). 아직 정상이나 idle 세션 회수·임베딩 백필 게이트를 점검하세요.\n`
-        + `→ 관리 ▸ 컴퓨팅 리소스 ▸ 메모리.`,
+        + `→ 전체 설정 ▸ 서버 ▸ 상태.`,
       detail,
     };
   }
@@ -218,7 +218,7 @@ export function earlyoomAlertFor(kills: EarlyoomKill[]): BoxAlert | null {
         ? `⚠ ${kills.length}건인데 회수량이 건당 평균 ${Math.round(freedMb / kills.length)}MB 뿐입니다 — `
           + `**죽여도 압박이 안 풀려 연쇄로 죽는 상태**일 수 있습니다(#1220).\n`
         : "")
-      + `→ 관리 ▸ 컴퓨팅 리소스 ▸ 메모리 에서 '메모리 압박 회수'를 켜면, 이 지경에 이르기 전에 `
+      + `→ 전체 설정 ▸ 서버 ▸ 종료 규칙 에서 '메모리가 부족할 때 정리'를 켜면, 이 지경에 이르기 전에 `
       + `게이트웨이가 먼저 idle 세션을 **복원 가능한 방식으로** 정리합니다.`,
     detail: { count: kills.length, freedMb, chainSuspected: chain, kills },
   };
@@ -300,7 +300,7 @@ export function ptyAlertFor(prev: Level | null, cur: Level, st: PtyState): BoxAl
       title: `PTY 슬롯 경고 — ${st.usedPct}% (${st.used}/${st.max})`,
       // ⚠ 원인 단정은 갭 힌트에게만 맡긴다 — 실사용이 대부분인데 고정 문구로 "누수" 라고 하면 엉뚱한 조치를 유도한다.
       text: `아직 정상이지만 PTY 여유가 줄고 있습니다.${ptyLeakHint(st)}\n`
-        + `→ 관리 ▸ 컴퓨팅 리소스 ▸ PTY 슬롯 에서 사용량과 attach 수를 확인하세요.`,
+        + `→ 전체 설정 ▸ 서버 ▸ 상태 에서 사용량과 attach 수를 확인하세요.`,
       detail,
     };
   }

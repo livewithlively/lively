@@ -1,5 +1,5 @@
-// ai-service-seat.ts — 앱 AI 공용 시트(#5081) 화면 두 조각. 판정 · 저장은 서버(ai-runs/plan.serviceSeatChange · app_ai_service_seat_set)가 한다.
-//  · 관리자 카드(serviceSeatAdminCard) — [관리 ▸ 서비스 로그인] 에 둔다: 지정 상태 · 승인 · 빼기 · 어느 자리(워크스페이스 기본 · 앱 · 작업)가 쓰나 · 거는 일.
+// ai-service-seat.ts — 앱 AI 공용 시트(#5081)의 상태 말과 본인 안내. 판정 · 저장은 서버(ai-runs/plan.serviceSeatChange · app_ai_service_seat_set)가 한다.
+//  · 관리자 쪽(승인 · 빼기 · 어디에 쓰나 · 거는 일)은 [전체 설정 ▸ 로그인과 계정 ▸ AI 실행 계정] 이 그린다(admin-members.ts, #6702).
 //  · 본인 안내(myServiceSeatNotice) — [내 AI 계정] 에 둔다: 내 계정이 지정됐을 때만 보이고, 동의 · 거두기를 받는다.
 //  두 쪽 다 /api/ui/ai-account(seats · settings)를 읽고, 바꾸는 것은 /api/ui/ai-service-seats · /api/ui/ai-account 뿐이다.
 //  ★ 켜는 데는 두 사람이 필요하다(관리자 승인 + 그 계정 본인 동의) — 한쪽만으로는 켜지지 않는다. 그래서 화면도 «기다리는 쪽» 을 말한다.
@@ -7,14 +7,7 @@
 import { api } from './net.js';
 import { el } from './dom.js';
 import { toast } from './overlay.js';
-import { relTime } from './format.js';
 import { uiText } from './uitext.js';
-import { cardHead, errorNote, memberCombo } from './widgets.js';
-
-/** 라벨 + 컨트롤 한 칸 — ui-primitives.field 와 같은 꼴(lib 는 그 파일을 import 하지 않는다). */
-function field(label: string, control: HTMLElement): HTMLElement {
-  return el('div', { class: 'field' }, el('label', { class: 'field-label', text: label }), control);
-}
 
 interface SeatRow {
   member: string; on: boolean; state: string;
@@ -50,97 +43,8 @@ const WARNINGS = [
   '공용 시트 실행은 앱 폴더에서만 돌고, 작업 AI 는 물은 사람의 라이블리 권한으로 움직입니다. 다만 앞 작업의 대화 기록이 같은 홈에 남으므로, 구성원마다 보이는 자료가 다른 앱에는 쓰지 마세요.',
 ];
 
-/** 실행 계정 한 줄의 말 — 확인 문구에 지금 값을 보여 준다. */
-function accountText(a: any): string {
-  if (a && a.kind === 'subscription' && a.member) return `${a.member} 구독`;
-  if (a && a.kind === 'api_key') return '워크스페이스 API 키';
-  return '정하지 않음(API 키가 등록돼 있으면 API 키)';
-}
-
 async function postSeat(member: string, on: boolean): Promise<void> {
   await api('/api/ui/ai-service-seats', { method: 'POST', body: JSON.stringify({ member, on }) });
-}
-
-/** 관리자 카드 — [관리 ▸ 서비스 로그인]. 바꾼 뒤엔 스스로 다시 읽어 그린다. */
-export function serviceSeatAdminCard(): HTMLElement {
-  const body = el('div');
-  const card = el('div', { class: 'card', style: 'padding:12px; margin-top:18px;' },
-    cardHead('앱 AI 공용 시트', '관리자가 지정하고 그 계정 본인이 동의한 Claude 구독은 워크스페이스 구성원 누구의 앱 AI 요청이든 받습니다. 앱 서버가 물은 사람의 신원을 실어 보낸 요청도 받습니다.'),
-    ...WARNINGS.map((w) => el('p', { class: 'admin-hint', style: 'margin:4px 0' }, ...uiText('⚠ ' + w))),
-    body);
-  const load = async (): Promise<void> => {
-    body.replaceChildren(el('p', { class: 'admin-hint' }, ...uiText('불러오는 중…')));
-    let snap: any;
-    try { snap = await api('/api/ui/ai-account'); }
-    catch (e) { body.replaceChildren(errorNote(e, '공용 시트 상태를 불러오지 못했습니다')); return; }
-    const seats: SeatRow[] = (snap && snap.seats) || [];
-    const rows: HTMLElement[] = seats.map((s) => seatAdminRow(s, snap.settings || {}, load));
-    if (!seats.length) rows.push(el('p', { class: 'admin-hint' }, ...uiText('지정한 공용 시트가 없습니다.')));
-    const who = memberCombo({ placeholder: '공용 시트로 쓸 전용 계정을 이름으로 찾아 고르기' });
-    const add = el('button', { class: 'btn btn-primary btn-sm', text: '공용 시트로 승인하기' }) as HTMLButtonElement;
-    add.addEventListener('click', async () => {
-      const m = who.value();
-      if (!m) { toast('공용 시트로 쓸 계정을 고르세요', true); return; }
-      add.disabled = true;
-      try { await postSeat(m, true); toast('승인했습니다. 그 계정 본인이 [내 AI 계정] 에서 동의하면 켜집니다.'); await load(); }
-      catch (e: any) { add.disabled = false; toast((e && e.message) || '승인하지 못했습니다', true); }
-    });
-    rows.push(el('div', { class: 'card', style: 'padding:10px 12px; margin-top:10px;' },
-      field('공용 시트로 쓸 계정', who.el),
-      el('p', { class: 'admin-hint', style: 'margin:4px 0 8px' }, ...uiText('관리자 승인만으로는 켜지지 않습니다. 그 계정으로 로그인한 사람이 [내 AI 계정] 에서 동의해야 켜집니다.')),
-      el('div', { class: 'admin-actions' }, add)));
-    body.replaceChildren(...rows);
-  };
-  void load();
-  return card;
-}
-
-function seatAdminRow(s: SeatRow, settings: any, reload: () => Promise<void>): HTMLElement {
-  const places = seatPlaces(settings, s.member);
-  const meta: string[] = [];
-  if (s.admin_approved) meta.push(`승인 ${s.admin_approved.by} · ${relTime(s.admin_approved.at)}`);
-  if (s.member_consented) meta.push(`본인 동의 · ${relTime(s.member_consented.at)}`);
-  const act = (label: string, fn: () => Promise<void>, ok: string, ghost = true, ask?: string): HTMLElement => {
-    const b = el('button', { class: ghost ? 'btn btn-ghost btn-sm' : 'btn btn-primary btn-sm', text: label }) as HTMLButtonElement;
-    b.addEventListener('click', async () => {
-      if (ask && !confirm(ask)) return;
-      b.disabled = true;
-      try { await fn(); toast(ok); await reload(); }
-      catch (e: any) { b.disabled = false; toast((e && e.message) || '바꾸지 못했습니다', true); }
-    });
-    return b;
-  };
-  const acts: HTMLElement[] = [];
-  if (s.state === 'admin_pending') acts.push(act('승인하기', () => postSeat(s.member, true), '승인했습니다', false));
-  if (s.on && !places.includes('워크스페이스 기본')) {
-    acts.push(act('워크스페이스 기본 실행 계정으로 걸기', () => api('/api/ui/ai-account', { method: 'POST', body: JSON.stringify({ kind: 'subscription', member: s.member }) }),
-      '워크스페이스 기본 실행 계정으로 걸었습니다', true,
-      `지금 워크스페이스 기본 실행 계정은 «${accountText(settings && settings.default)}» 입니다. ${s.member} 공용 시트로 바꿀까요? 실행 계정을 따로 정하지 않은 모든 앱의 AI 요청이 이 시트의 구독으로 돕니다.`));
-  }
-  acts.push(act('공용 시트에서 빼기', () => postSeat(s.member, false), '공용 시트에서 뺐습니다', true,
-    `${s.member} 계정을 공용 시트에서 뺄까요? 관리자 승인과 본인 동의가 둘 다 지워지고, 돌고 있는 공용 시트 작업은 곧 멈춥니다.`
-      + (places.length ? ` 이 시트를 실행 계정으로 건 자리(${places.join(' · ')})로 오는 남의 요청은 그 뒤 거절됩니다 — 다른 실행 계정으로 바꿔 두세요.` : '')));
-  //  앱 하나에 걸기 — 실행 계정 화면이 따로 없어 여기서 받는다(도구 app_ai_account_set 과 같은 길).
-  let appRow: HTMLElement | null = null;
-  if (s.on) {
-    const appIn = el('input', { type: 'text', placeholder: '앱 id (예: policy)', style: 'max-width:200px' }) as HTMLInputElement;
-    appRow = el('div', { style: 'display:flex; gap:8px; align-items:center; margin-top:8px; flex-wrap:wrap;' }, appIn,
-      act('이 앱의 실행 계정으로 걸기', async () => {
-        const appId = appIn.value.trim();
-        if (!appId) throw new Error('앱 id 를 적으세요');
-        await api('/api/ui/ai-account', { method: 'POST', body: JSON.stringify({ kind: 'subscription', member: s.member, app_id: appId }) });
-      }, '그 앱의 실행 계정으로 걸었습니다'));
-  }
-  return el('div', { class: 'card', style: 'padding:9px 12px; margin:6px 0;' },
-    el('div', { style: 'display:flex; gap:10px; align-items:center; flex-wrap:wrap;' },
-      el('span', { style: 'font-weight:650', text: s.member }),
-      el('span', { class: s.on ? 'pill pill-ok' : 'pill pill-warn', text: SEAT_STATE_TEXT[s.state] || s.state }),
-      ...meta.map((m) => el('span', { class: 'mini-meta', text: m })),
-      el('span', { style: 'margin-left:auto; display:flex; gap:6px; flex-wrap:wrap;' }, ...acts)),
-    el('p', { class: 'admin-hint', style: 'margin:6px 0 0' }, ...uiText(places.length
-      ? `이 시트를 실행 계정으로 쓰는 자리: ${places.join(' · ')}`
-      : '아직 이 시트를 실행 계정으로 건 자리가 없습니다. 켜진 뒤 워크스페이스 기본이나 앱에 걸어야 요청이 이 시트로 갑니다.')),
-    appRow);
 }
 
 /**

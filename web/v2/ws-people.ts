@@ -8,8 +8,9 @@
 // ★ 이 화면의 명제 하나: **개인이냐 팀이냐는 지금 명부에 몇 명인가**다. 그래서 배지·문구가 전부
 //  member_count 에서 나오고, 서버도 같은 값으로 판정한다(kind_effective). 어디에도 "팀으로 바꾸기"
 //  버튼이 없는 이유 — 사람이 들어오는 것이 곧 전환이다.
-import { api, el, personName, profileAvatar, state, toast } from '../core.js';
+import { api, currentWorkspace, el, personName, profileAvatar, state, toast } from '../core.js';
 import { confirmDialog, copyButton, skeletonRows } from '../ui-primitives.js';
+import { actions, ask, button, copy, dialog, failed, group, input as field, menu, mono, paint, row, select, value } from '../settings-ui.js';   // #6702 전체 설정의 구성원 화면이 쓰는 칸
 import { ctxMenu } from './panes-kit.js';   // ⋯ 메뉴 — 곁칸·프로젝트 행과 같은 부품
 
 export interface PeopleData {
@@ -32,15 +33,11 @@ const who = (m: PeopleData['members'][number]): string => personName(m as never)
  *  겁주는 경고가 아니라 **실제로 달라지는 것만** 적는다([[ui-destructive-confirm-state-what-is-actually-lost-1582]]).
  *  두 번째 이후(이미 팀)에는 묻지 않는다 — 매번 물으면 확인이 아니라 잡음이 된다.
  */
-function confirmBecomesTeam(wsName: string, email: string): boolean {
+const confirmBecomesTeam = (wsName: string, email: string): Promise<boolean> =>
   //  문구는 원준(2026-09-09, #3834)이 정한 것 — 구성원 모달(inviteBlock)의 확인창과 같은 글이어야 한다.
-  return confirm(
-    `'${wsName}' 에 다른 사람을 초대하면 팀 워크스페이스가 됩니다.\n\n` +
-    `${email} 님이 초대를 수락하면 이 워크스페이스는 팀 워크스페이스가 되고, ` +
-    `여기 있는 자료·프로젝트를 초대받은 사람이 볼 수 있습니다.\n` +
-    `한 번 공유하면 그분이 본 것은 되돌릴 수 없어요.\n\n` +
-    `초대를 보낼까요?`);
-}
+  ask({ title: `'${wsName}' 에 다른 사람을 초대하면 팀 워크스페이스가 됩니다`, body: [
+    el('p', { text: `${email} 님이 초대를 수락하면 이 워크스페이스는 팀 워크스페이스가 되고, 여기 있는 자료·프로젝트를 초대받은 사람이 볼 수 있습니다.` }),
+    el('p', { text: '한 번 공유하면 그분이 본 것은 되돌릴 수 없어요.' })], yes: '초대 보내기', danger: true });
 
 /** 구성원 섹션 한 덩어리. 호출자(스위처)가 메뉴에 끼워 넣고, 갱신은 이 안에서 스스로 한다. */
 export function peopleSection(slug: string, onChanged?: () => void): HTMLElement {
@@ -54,7 +51,7 @@ export function peopleSection(slug: string, onChanged?: () => void): HTMLElement
 async function refresh(wrap: HTMLElement, slug: string, onChanged?: () => void): Promise<void> {
   let d: PeopleData;
   try {
-    d = await api('/api/ui/me/workspaces/people?slug=' + encodeURIComponent(slug)) as PeopleData;
+    d = await loadPeople(slug);
   } catch (e: any) {
     // primary·비구성원은 여기 올 수 있다 — 사유를 그대로 보여 준다(빈 칸보다 낫다).
     wrap.replaceChildren(el('div', { class: 'v2-ws-sec', text: '구성원' }),
@@ -87,12 +84,8 @@ async function refresh(wrap: HTMLElement, slug: string, onChanged?: () => void):
       el('button', {
         class: 'v2-ws-del', type: 'button', title: '초대 취소', text: '✕',
         onclick: async () => {
-          if (!confirm(`${p.email} 님에게 보낸 초대를 취소할까요?`)) return;
-          //  매니지드는 초대를 (워크스페이스, 이메일) 로 지목한다 — id 가 곧 이메일이고 slug 가 함께 가야 한다(#3834).
-          try {
-            await api('/api/ui/me/workspaces/invite/resolve', { method: 'POST', body: JSON.stringify({ invite_id: p.id, decision: 'revoke', slug }) });
-            toast('초대를 취소했어요.'); again();
-          } catch (e: any) { toast('취소하지 못했어요 — ' + (e?.message || e), true); }
+          try { if (await revokeInvite(slug, p.id)) { toast('초대를 취소했어요.'); again(); } }
+          catch (e: any) { toast('취소하지 못했어요 — ' + (e?.message || e), true); }
         },
       })));
   }
@@ -116,9 +109,9 @@ function memberRow(d: PeopleData, m: PeopleData['members'][number], slug: string
     canRemove ? el('button', {
       class: 'v2-ws-del', type: 'button', title: '이 워크스페이스에서 빼기', text: '✕',
       onclick: async () => {
-        if (!confirm(`${who(m)} 님을 '${d.workspace.name}' 에서 뺄까요? 그분이 만든 자료는 남습니다.`)) return;
+        if (!await ask({ title: `${who(m)} 님을 '${d.workspace.name}' 에서 뺄까요?`, body: '그분이 만든 자료는 남습니다.', yes: '빼기', danger: true })) return;
         try {
-          await api('/api/ui/me/workspaces/members/remove', { method: 'POST', body: JSON.stringify({ slug, member_id: m.member_id }) });
+          await removePerson(slug, m.member_id);
           toast(`${who(m)} 님을 뺐어요.`); again();
         } catch (e: any) { toast('빼지 못했어요 — ' + (e?.message || e), true); }
       },
@@ -139,7 +132,7 @@ function inviteForm(d: PeopleData, slug: string, again: () => void): HTMLElement
     const email = input.value.trim().toLowerCase();
     if (!email) { note.textContent = '이메일을 입력하세요.'; return; }
     // 개인 → 팀은 되돌리기 어렵다. 첫 초대에서만 한 번 확인한다.
-    if (d.kind_effective === 'personal' && !confirmBecomesTeam(d.workspace.name, email)) return;
+    if (d.kind_effective === 'personal' && !await confirmBecomesTeam(d.workspace.name, email)) return;
     go.setAttribute('disabled', ''); note.textContent = '보내는 중…';
     try {
       const r: any = await api('/api/ui/me/workspaces/invite', { method: 'POST', body: JSON.stringify({ slug, email }) });
@@ -172,6 +165,84 @@ function inviteForm(d: PeopleData, slug: string, again: () => void): HTMLElement
     el('p', { class: 'v2-ws-hint', text: (d.invite_delivery === 'email' ? '초대 링크를 이메일로 보내요. ' : '') + (d.kind_effective === 'personal'
       ? '수락하면 이 워크스페이스는 팀이 됩니다. 보내는 것만으로는 아직 아무것도 바뀌지 않아요.'
       : '보낸 뒤에도 상대가 수락해야 구성원이 됩니다.') }));
+}
+
+// ── 전체 설정의 구성원 화면(#6702) ── 명부는 admin-members.ts 가 그리고, 여기는 초대와 «이 워크스페이스에서 빼기» 만 맡는다 ──
+
+const loadPeople = (slug: string): Promise<PeopleData> => api('/api/ui/me/workspaces/people?slug=' + encodeURIComponent(slug)) as Promise<PeopleData>;
+const removePerson = (slug: string, member_id: string): Promise<unknown> => api('/api/ui/me/workspaces/members/remove', { method: 'POST', body: JSON.stringify({ slug, member_id }) });
+/** 초대를 거둔다. 그만두면 false. 매니지드는 초대를 (워크스페이스, 이메일) 로 지목한다: id 가 곧 이메일이고 slug 가 함께 가야 한다(#3834). */
+async function revokeInvite(slug: string, invite_id: string): Promise<boolean> {
+  if (!await ask({ title: '초대를 취소할까요?', body: '받은 사람은 초대 링크를 쓸 수 없게 됩니다.', yes: '초대 취소', danger: true })) return false;
+  await api('/api/ui/me/workspaces/invite/resolve', { method: 'POST', body: JSON.stringify({ invite_id, decision: 'revoke', slug }) });
+  return true;
+}
+const tellChanged = (): void => { document.dispatchEvent(new CustomEvent('lively:ws-people-changed')); };
+
+/** 초대 칸. 보낸 초대가 있을 때만 자리를 차지하고, [초대]는 초대할 수 있는 사람에게만 화면 오른쪽 위에 선다. */
+export async function inviteSection(host: HTMLElement, slug: string): Promise<void> {
+  const again = (): Promise<void> => inviteSection(host, slug);
+  let d: PeopleData;
+  try { d = await loadPeople(slug); } catch (e) { paint(host, failed(e, '보낸 초대를 불러오지 못했습니다', again)); return; }
+  const changed = (): Promise<void> => { tellChanged(); return again(); };
+  const mailed = d.invite_delivery === 'email';   // 다시 보내기는 계정 서버가 메일로 보내는 곳(매니지드)에서만 뜻이 있다
+  paint(host, group('보낸 초대', null, d.pending.map((p) => row(p.email, { sub: [p.role === 'owner' ? '공동 관리자로 초대' : '', p.expires_at ? '링크는 ' + untilLabel(p.expires_at) + ' 쓸 수 있습니다' : ''].filter(Boolean).join(', ') }, value(ago(p.created_at) + ' 보냄', 'mut'),
+    d.can_invite ? menu([mailed ? { label: '다시 보내기', run: async () => { showInvite(await resendInvite(slug, p.email)); await changed(); } } : null,
+      { label: '초대 취소', danger: true, run: async () => { if (await revokeInvite(slug, p.id)) { toast('초대를 취소했습니다.'); await changed(); } } }], '', p.email) : null))));
+  const invite = button('초대', () => openInvite(d, slug, changed));
+  invite.classList.add('st-x-a-inv');
+  actions(host, d.can_invite ? invite : null);
+}
+
+function openInvite(d: PeopleData, slug: string, changed: () => Promise<void>): void {
+  let to = '', role = 'member';
+  const send = async (): Promise<void> => {
+    const email = to.trim().toLowerCase();
+    if (!EMAIL_RE.test(email)) throw new Error('이메일 주소를 확인해 주세요.');
+    if (email === String((state.me as any)?.email || '').toLowerCase()) throw new Error('내 주소는 넣을 수 없습니다.');
+    // 개인 → 팀은 되돌리기 어렵다. 첫 초대에서만 한 번 확인한다.
+    if (d.kind_effective === 'personal' && !await confirmBecomesTeam(d.workspace.name, email)) return;
+    const r: any = await api('/api/ui/me/workspaces/invite', { method: 'POST', body: JSON.stringify({ slug, email, role }) });
+    w.close();
+    if (r?.invite?.url || r?.invite?.delivery === 'email') showInvite(issuedFromInvite(r.invite, email, slug, false));
+    else toast(r?.known_member ? '초대를 보냈습니다. 받은 사람의 화면에 수락 요청이 보입니다.' : '초대했습니다. 받은 사람이 로그인하면 수락 요청이 보입니다.');
+    await changed();
+  };
+  const go = button('보내기', send, 'primary');
+  const mail = field('', (v) => { to = v; }, { kind: 'email', placeholder: 'name@example.com', enter: () => go.click() });
+  mail.setAttribute('list', 'st-x-a-cand');   // 이 서버에 이미 있는 사람은 골라 넣는다
+  const w = dialog({ title: '이메일로 초대', kind: 'small', body: [group('', null, row('이메일', null, mail),
+    row('역할', { help: '공동 관리자는 사람을 초대하고 뺄 수 있습니다.' }, select([['member', '구성원'], ['owner', '공동 관리자']], role, (v) => { role = v; }))),
+  el('datalist', { id: 'st-x-a-cand' }, ...d.candidates.map((c) => el('option', { value: c.email, label: c.display_name || c.email })))], foot: (close) => [button('취소', close), go] });
+  mail.focus();
+}
+
+/** 보낸 결과. «보냈습니다» 는 실제로 메일이 나갔을 때만 말하고, 못 나갔으면 전할 링크를 준다(#2188 · #3834). */
+function showInvite(i: Issued): void {
+  if (i.delivery === 'email') { toast(i.email + ' 님에게 초대 메일을 보냈습니다.'); return; }
+  const url = i.inviteUrl || '';
+  dialog({ title: '초대 링크를 직접 전해 주세요', kind: 'small', body: [
+    group('', null, row('받는 사람', null, value(i.email)), row('초대 링크', { sub: '메일을 보내지 못했습니다' }, mono(url), copy(url))),
+    value('받은 사람이 링크를 열고 수락하면 구성원이 됩니다. 이 창을 닫으면 링크를 다시 볼 수 없습니다.', 'mut')], foot: (close) => button('닫기', close, 'primary') });
+}
+
+/**
+ * 구성원 한 명이 지금 워크스페이스의 명부에서 무엇인가. 구성원 옆 창(admin-members.ts)이 쓴다.
+ *  명부가 따로 없는 곳(기본 워크스페이스 · 워크스페이스를 나누지 않은 서버)이거나 명부에 없는 사람이면 null.
+ *  remove 는 뺄 수 있을 때만 준다. 만든 사람과 본인은 뺄 수 없다(서버도 막는다).
+ */
+export async function workspaceSeat(m: { id: string; email?: string | null }): Promise<{ role: string; last: boolean; remove: (() => Promise<void>) | null } | null> {
+  if (!(state.me as any)?.workspace_registry?.active) return null;
+  const rows: any[] = (await api('/api/ui/me/workspaces') as any)?.workspaces || [];
+  const ws = rows.find((r) => r.is_current === true) || rows.find((r) => r.slug === currentWorkspace());
+  if (!ws || ws.is_primary || ws.slug === 'primary') return null;
+  const d = await loadPeople(ws.slug), mail = String(m.email || '').toLowerCase();
+  //  매니지드 명부는 사람 축이 이메일이고, 셀프호스트는 구성원 id 다.
+  const p = d.members.find((x) => x.member_id === m.id || (!!mail && String(x.email || x.member_id).toLowerCase() === mail));
+  if (!p) return null;
+  const isMe = (p as any).is_me === true || m.id === String((state.me as any)?.userId || '');
+  return { role: p.is_creator ? '만든 사람' : p.role === 'owner' ? '공동 관리자' : '구성원', last: d.member_count <= 2,
+    remove: d.can_invite && !p.is_creator && !isMe ? async () => { await removePerson(ws.slug, p.member_id); tellChanged(); } : null };
 }
 
 // ── 나에게 온 초대 ──────────────────────────────────────────────────────────
@@ -385,9 +456,9 @@ export function openMemberModal(slug: string, wsName: string, opts: MemberModalO
 // ── 데이터 — 두 집(워크스페이스 명부 / 박스 계정)을 한 모양(View)으로. ─────────────────────────
 
 async function loadWsView(slug: string, wsName: string): Promise<View> {
-  const d = await api('/api/ui/me/workspaces/people?slug=' + encodeURIComponent(slug)) as PeopleData;
+  const d = await loadPeople(slug);
   return {
-    wsName: d.workspace?.name || wsName, kind: d.kind_effective, count: d.member_count, canManage: d.can_invite,
+    wsName:d.workspace?.name || wsName, kind: d.kind_effective, count: d.member_count, canManage: d.can_invite,
     delivery: d.invite_delivery === 'email' ? 'email' : 'inapp',
     people: d.members.map((m: any) => ({
       id: m.member_id, name: who(m), email: m.email, isMe: m.is_me === true || undefined, role: m.is_creator ? 'creator' : m.role === 'owner' ? 'owner' : 'member',

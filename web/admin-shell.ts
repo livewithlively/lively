@@ -7,7 +7,7 @@
 //   등록 블록이 그 유일한 접점이다. 새 패널을 붙일 땐 여기 한 줄만 늘린다.
 //  병합 섹션 껍데기(membersSection·toolsSection…)도 셸이 갖는다 — 그건 패널이 아니라 **화면 구성**이기 때문이다
 //   (#837: 합치는 건 화면이지 데이터가 아니다 — 새 진실 출처 0).
-import { applyReveal, cardHead, el, errorNote, hasScope, keepSideScroll, state, toast, uiMode, uiText } from './core.js';
+import { applyReveal, el, errorNote, hasScope, keepSideScroll, state, toast, uiMode } from './core.js';
 import { skeleton } from './ui-primitives.js';
 import { visibilityAxesPanel } from './visibility-axes.js';
 import { loadAdmin, registerPanel, rerenderPanel } from './admin-rerender.js';         // 패널 재렌더 레지스트리(셸↔패널 순환 절단)
@@ -27,7 +27,7 @@ import { memberAiConnectorsPanel } from './admin-ai-connectors.js';   // #4427 �
 import { reposPanel } from './admin-repos.js';
 import { myNodesPanel, orgNodesPanel } from './admin-nodes.js';
 import { injectionMap } from './admin-injection.js';
-import { storageEditor } from './admin-storage.js';
+import { serverAlertPanel, serverDiskPanel, serverRulesPanel, serverStatePanel, storageEditor } from './admin-storage.js';
 import { appArchivesEditor } from './admin-app-archives.js';
 import { logsEditor, sessionShareEditor, sessionsAdminEditor } from './admin-ops.js';
 import { uiModeSection } from './admin-ui-mode.js'; // #1719 관리탭 ▸ 화면(새 셸/클래식)
@@ -492,6 +492,11 @@ registerPanel('project-outbound', (detail, data) => projectOutboundEditor(detail
 registerPanel('db-sources', (detail, data) => dbSourceEditor(detail, data));
 registerPanel('credentials', (detail) => credentialsEditor(detail));
 registerPanel('storage', (detail, data) => storageEditor(detail, data));
+//  전체 설정의 [서버] 탭(#6702). 클래식의 [컴퓨팅 리소스]는 같은 조각을 storageEditor 가 한 화면에 모아 그린다.
+registerPanel('server-state', (detail, data) => serverStatePanel(detail, data));
+registerPanel('server-rules', (detail, data) => serverRulesPanel(detail, data));
+registerPanel('server-disk', (detail, data) => serverDiskPanel(detail, data));
+registerPanel('server-alert', (detail, data) => serverAlertPanel(detail, data));
 registerPanel('logs', (detail, data) => logsEditor(detail, data));
 registerPanel('app-archives', (detail, data) => appArchivesEditor(detail, data));
 registerPanel('sessions', (detail, data) => sessionsAdminEditor(detail, data));
@@ -522,7 +527,6 @@ registerPanel('preview-envs', (detail, data) => void previewEnvsPanel(detail, da
 //  #6702 — 종전엔 병합 섹션의 탭 안에서만 부르던 셋. 새 셸 [전체 설정]이 조각마다 제 키로 부른다.
 registerPanel('record-scope', (detail) => void recordScopeEditor(detail));
 registerPanel('ai-connectors', (detail, data) => void memberAiConnectorsPanel(detail, data));
-registerPanel('tools-builtin', (detail) => detail.replaceChildren(builtinMovedNote()));
 
 
 // ── [구성원] — 구 [구성원 관리]+[구성원 추가]+[구성원 토큰 관리]+[중앙박스 계정] 4탭을 하나로. ──
@@ -539,25 +543,18 @@ function membersSection(detail, data) {
 }
 
 // ── [구성원 추가] — 사람을 조직에 들이는 한 흐름만 담는다(#1085). ──
-//  명부(구성원)에 섞여 있던 [＋ 구성원 추가] 버튼 → 모달 흐름을 화면으로 폈다. 등록하면 임시 비밀번호가 1회
-//  뜨고(showInitialAccount), 그 사람이 AI·CLI 도 쓰려면 [구성원 권한 관리 ▸ 접속 토큰]에서 토큰을 발급한다.
+//  클래식 화면의 한 쪽이다. 새 전체 설정에서는 같은 칸(memberForm)이 옆 창으로 선다. 추가하면 로그인 정보 창에 임시 비밀번호가 한 번 보인다.
 function memberAddSection(detail, data) {
-  const formBox = el('div', { class: 'admin-form-narrow' });
+  const form = el('div');
   const draw = () => {
-    const blank = { id: '', kind: 'human', display_name: '', email: '', identities: [], body_md: '', state: 'active', role: MEMBER_DEFAULT_ROLE, grants: {} };
-    memberForm(formBox, blank, data, detail, true, {
-      saveLabel: '구성원 등록', showCancel: false, showRemove: false,
-      onSaved: () => { toast('구성원이 등록됐습니다 — 임시 비밀번호를 전달하세요'); draw(); window.dispatchEvent(new Event('lively:members-changed')); },   // #6702 — 새 셸은 이 폼을 명부 위 창으로 띄운다. 뒤의 명부가 새 사람을 보이게
+    const blank = { id: '', kind: 'human', display_name: '', email: '', identities: [], state: 'active', role: MEMBER_DEFAULT_ROLE, grants: {} };
+    memberForm(form, blank, data, detail, true, {
+      saveLabel: '추가',
+      onSaved: () => { toast('구성원을 추가했습니다.'); draw(); },
     });
   };
   draw();
-  // 화면은 등록 폼 하나로 끝낸다(#1085) — '등록 다음에 할 일'·'최근 등록' 카드는 사용자 요구로 뺐다.
-  //  절차 안내는 등록 직후 뜨는 계정 발급 팝업(showInitialAccount)이 이미 한다, 명부는 [구성원] 화면이 맡는다.
-  detail.replaceChildren(
-    sectionHead('구성원 추가', '새 팀원을 조직에 등록합니다. 등록하면 로그인용 임시 비밀번호가 한 번 표시되니 그 자리에서 전달하세요.'),
-    el('div', { class: 'card' },
-      cardHead('새 구성원 등록', '이름·이메일·권한을 정해 등록합니다. 아이디는 이메일에서 자동으로 만들어집니다. 등록 직후 임시 비밀번호가 한 번만 보이고, 받은 사람은 첫 로그인에서 새 비밀번호를 정합니다. 그 사람의 AI·CLI 까지 붙이려면 [구성원 권한 관리 ▸ 접속 토큰]에서 토큰을 발급해 전달합니다.'),
-      formBox));
+  detail.replaceChildren(sectionHead('구성원 추가', ''), form);
 }
 
 // ── [구성원 권한 관리] — 접속 토큰 + AI 실행 계정(구 [구성원] 서브탭 둘을 그대로 옮김, #1085). ──
@@ -576,25 +573,17 @@ function memberAccessSection(detail, data) {
 
 // ── [AI 도구] — 구 [AI 도구(MCP)] + [MCP 서버]. ──
 //  구 라벨은 거짓말이었다: 'AI 도구(MCP)' 화면에 정작 외부 MCP 서버가 노출하는 도구가 없었다(그건 [MCP 서버] 탭
-//  → [발행]로만 관리). 이제 AI 가 실제로 쥐는 세 종류를 한 화면에 모은다.
-//  권한이 갈린다 — 사내 API·빌트인은 runtime, 외부 서버 등록은 admin(MIXED_SECTIONS).
-// 옮겨 간 자리 안내 — 서브탭은 남겨 두고(익숙한 길) 새 집으로 보낸다.
-function movedNote(what: string, hash: string) {
-  return el('div', { class: 'card' },
-    el('p', { class: 'admin-hint' }, ...uiText(what + '은 [수집·증류 ▸ AI 주입기 설정 ▸ MCP 도구]로 옮겼습니다 — 세션에 무엇이 들어가는지와 한자리에서 봅니다.')),
-    el('div', { class: 'admin-actions' }, el('a', { class: 'btn btn-ghost btn-sm', href: hash, text: '그 화면으로 →' })));
-}
-const builtinMovedNote = () => movedNote('기본 제공 도구의 목록 · 켜고 끄기 · 주입 방식', '#/context/deliver/builtin');
+//  → [발행]로만 관리). 권한이 갈린다 — 직접 등록한 도구는 runtime, 외부 서버 등록은 admin(MIXED_SECTIONS).
+//  기본 제공 도구의 목록 · 켜고 끄기 · 주입 방식은 [수집·증류 ▸ AI 주입기 설정 ▸ MCP 도구](#/context/deliver/builtin)에 있다(#5159 후속).
+//  그리로 보내기만 하던 탭은 뺐다(#6702). 찾기는 lib/settings-map 이 그 자리로 보낸다.
 function toolsSection(detail, data) {
   const rt = !!state.admin.canRuntime, admin = !!state.admin.canEdit;
   detail.replaceChildren(
-    sectionHead('AI 도구', 'AI가 호출할 수 있는 도구를 관리합니다 — 사내 API 도구, 기본 제공 도구, 외부 도구 서버(MCP).', data.meaning['tool']),
+    sectionHead('AI 도구', '', data.meaning['tool']),
     segTabs('tools', [
-      { key: 'proxy', label: '사내 API 도구', show: rt, render: (h) => toolsEditor(h, data) },
-      //  #5159 후속 — 목록·켜고 끄기·주입 방식은 [수집·증류 ▸ AI 주입기 설정 ▸ MCP 도구]로 옮겼다(같은 API). 두 곳에 같은 목록을 두지 않는다.
-      { key: 'builtin', label: '기본 제공 도구', show: rt, render: (h) => h.append(builtinMovedNote()) },
+      { key: 'proxy', label: '직접 등록한 도구', show: rt, render: (h) => toolsEditor(h, data) },
       // 외부 도구 서버 = 구 [MCP 서버]. 기본 프리셋(mcp-server-presets)이 실제로 채우는 게 바로 이것이다.
-      { key: 'mcp', label: '외부 도구 서버 (MCP)', show: admin, render: (h) => mcpEditor(h, data) },
+      { key: 'mcp', label: '외부 도구 서버', show: admin, render: (h) => mcpEditor(h, data) },
     ]));
 }
 
@@ -602,10 +591,10 @@ function toolsSection(detail, data) {
 //  둘 다 runtime 권한이고 둘 다 '구성원 컴퓨터에서 도는 것'을 정의한다(스킬의 paired_hook_id 가 훅을 참조하기까지).
 function agentAssetsSection(detail, data) {
   detail.replaceChildren(
-    sectionHead('스킬 · 훅', '구성원의 AI에 배포할 스킬·서브에이전트·커맨드와, 정해진 시점에 자동 실행되는 훅을 관리합니다.', data.meaning['harness-asset']),
+    sectionHead('스킬 · 훅', ''),
     segTabs('agent-assets', [
-      { key: 'assets', label: '스킬 · 서브에이전트 · 커맨드', render: (h) => harnessAssetEditor(h, data) },
-      { key: 'hooks', label: '커스텀 훅 (코드)', render: (h) => customHookEditor(h, data) },
+      { key: 'assets', label: '스킬', render: (h) => harnessAssetEditor(h, data) },
+      { key: 'hooks', label: '훅', render: (h) => customHookEditor(h, data) },
       // 기록 범위(#5016 후속) — 구성원 컴퓨터에서 라이블리를 켤 폴더의 조직 기본값. 스킬처럼 조직이 깔고 구성원은 컴퓨터마다 목록만 덮어쓴다.
       { key: 'record-scope', label: '기록 범위', show: !!state.admin.canEdit, render: (h) => { void recordScopeEditor(h); } },
     ]));
@@ -617,25 +606,25 @@ function agentAssetsSection(detail, data) {
 //  '상시 세션' → '상시 에이전트' 로 개명 — 그래야 이 탭 도처의 "다음 세션부터 반영"(=AI 대화)이 모호하지 않다.
 function automationSection(detail, data) {
   detail.replaceChildren(
-    sectionHead('자동화', '정해진 시각에 사람 없이 실행되는 작업과, 그 작업을 수행할 상시 에이전트를 관리합니다.'),
+    sectionHead('자동화', ''),
     segTabs('automation', [
-      { key: 'cron', label: '스케줄', render: (h) => { void cronPanel(h, data); } },
-      { key: 'sessions', label: '상시 에이전트', render: (h) => { void managedSessionsPanel(h, data); } },
+      { key: 'cron', label: '예약', render: (h) => { void cronPanel(h, data); } },
+      { key: 'sessions', label: '항상 켜 두는 AI', render: (h) => { void managedSessionsPanel(h, data); } },
     ]));
 }
 
 // ── [감사 로그] — 구 [MCP 호출 통계]+[변경 감사 로그]+[DB 접근 감사]. ──
-//  셋 다 "무슨 일이 있었나"를 묻는 읽기전용 대시보드이고 UI 골격도 이미 동형이었다(oa-* 스타일은 tu-* 복제).
+//  셋 다 "무슨 일이 있었나"를 묻는 읽기전용 화면이고 뼈대를 함께 쓴다(admin-audit-common auditView).
 //  백엔드는 각각 다른 테이블이라 데이터는 안 합친다 — 서브탭으로만 묶는다(새 진실 출처 0).
 //  ⚠ 구 [DB 접근 감사] 화면에 있던 '감사 대상 식별자'(subject-key) 설정은 여기 없다 — 그건 감사가 아니라 **설정**이고
 //    서버도 /org/db-source/* 하위 리소스로 본다. [DB 데이터소스]로 옮겼다(#837).
 function auditSection(detail, data) {
   detail.replaceChildren(
-    sectionHead('감사 로그', '누가 언제 무엇을 했는지 봅니다 — 관리 항목 변경, DB 조회, AI 도구 호출.'),
+    sectionHead('감사 로그', ''),
     segTabs('audit', [
-      { key: 'org', label: '관리 변경', render: (h) => { void orgAuditPanel(h); } },
-      { key: 'db', label: 'DB 조회', render: (h) => { void dbAuditEditor(h, data); } },
-      { key: 'tools', label: 'AI 도구 호출', render: (h) => { void toolUsagePanel(h); } },
+      { key: 'tools', label: 'AI 도구 호출', render: (h) => toolUsagePanel(h) },
+      { key: 'org', label: '관리 변경', render: (h) => orgAuditPanel(h) },
+      { key: 'db', label: '데이터베이스 조회', render: (h) => dbAuditEditor(h, data) },
     ]));
 }
 

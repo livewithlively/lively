@@ -67,11 +67,11 @@ const alert = (severity: BoxAlert["severity"]): BoxAlert => ({
   const scheme = webhookReason("허용되지 않은 scheme: http: — 원격 MCP 는 https 전용(내부 http 는 allowed_internal_hosts 등록 필요)");
   assert.ok(!/MCP/.test(scheme), "'원격 MCP' 같은 남의 맥락 용어가 관리자에게 보이면 안 된다");
   assert.match(scheme, /https/, "무엇이 문제인지");
-  assert.match(scheme, /내부 host/, "사내 주소는 어떻게 쓰는지");
+  assert.match(scheme, /내부 서버/, "사내 주소는 어떻게 쓰는지");
 
   const priv = webhookReason("차단된 host(사설/메타데이터 IP): 10.0.0.5");
   assert.match(priv, /10\.0\.0\.5/, "어느 host 가 막혔는지는 알려줘야 고칠 수 있다");
-  assert.match(priv, /허용 내부 host/, "어떻게 해결하는지");
+  assert.match(priv, /연결해도 되는 내부 서버/, "어떻게 해결하는지");
 
   assert.match(webhookReason("게이트웨이 자기 자신 프록시 금지(confused-deputy): gw.example.com"), /자기 자신/);
 

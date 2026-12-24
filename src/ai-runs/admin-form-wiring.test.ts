@@ -18,5 +18,5 @@ assert.match(rowBlock, /metaField: \{ key: 'workspace_id'/, "AF4 폼의 부속 �
 const live = readFileSync(path.join(ROOT, "src/ai-runs/live.ts"), "utf8");
 assert.match(live, /meta\?\.workspace_id/, "AF4 코어가 같은 meta 키를 읽는다");
 // AF5 폼이 부속 칸 값을 meta 에 실어 보낸다(값이 있을 때만)
-assert.match(form, /if \(spec\.metaField && metaIn\.value\.trim\(\)\) payload\.meta = \{ \.\.\.\(payload\.meta \|\| \{\}\), \[spec\.metaField\.key\]: metaIn\.value\.trim\(\) \}/, "AF5 저장 payload.meta[key]");
+assert.match(form, /if \(spec\.metaField && cur\.meta\.trim\(\)\) payload\.meta = \{ \.\.\.\(payload\.meta \|\| \{\}\), \[spec\.metaField\.key\]: cur\.meta\.trim\(\) \}/, "AF5 저장 payload.meta[key]");
 console.log("✓ admin-form-wiring — 관리탭 자격 폼 × 코어 ANTHROPIC_KEY_KIND (AF1~AF5)");
