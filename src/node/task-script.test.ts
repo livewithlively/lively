@@ -155,6 +155,7 @@ t("S10 하네스별 최종 응답 추출", () => {
   assert.equal(extractResult([...failed(LIMIT), end].join("\n"), "codex"), LIMIT);
   assert.equal(extractResult([...failed("unexpected status 401 Unauthorized"), end].join("\n"), "codex"), end, "한도가 아닌 실패는 종전대로 — 요약에 실으면 인증 실패 판정이 업무를 끈다");
   assert.equal(extractResult([JSON.stringify({ type: "error", message: LIMIT }), codex].join("\n"), "codex"), "OK", "답이 나온 판은 답이 요약이다");
+  assert.equal(extractResult(['{"type":"item.completed","item":{"type":"agent_message","text":"자료를 읽겠습니다"}}', ...failed(LIMIT), end].join("\n"), "codex"), LIMIT, "일하다가 한도에 닿으면 앞의 말이 아니라 한도가 요약이다");
 
   const agy = [
     '{"event":"init","conversation_id":"6368","init":{}}',

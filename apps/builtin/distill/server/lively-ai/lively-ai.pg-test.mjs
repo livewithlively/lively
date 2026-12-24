@@ -479,6 +479,14 @@ await policyWorld("distill_lively", async ({ W1, W2, chk, inW, own, sql }) => {
     assert.equal(t.result.notes.length, 31); assert.ok(t.result.notes.slice(0, 10).every((n) => n.startsWith("쓰지 못한 내용") && full.points.every((p) => n.includes(p)))); assert.equal(t.result.notes[10], `다 쓰지 못한 자료가 더 있다: ${s}`); assert.match(t.result.notes[11], /^넘김 1건: 잡담/);
   });
 
+  await step("G16 연결한 AI 계정의 한도로 끝난 배치는 실행 기록에 한도라고 적고, 요약의 글은 싣지 않는다", async () => {
+    await wipe(); await lane("a");
+    for (const [said, error] of [["You've hit your usage limit. Visit … or try again at Dec 27th, 2026 5:26 AM.", "exit 1 — Reading prompt from stdin..."], ["자료에서 읽은 비밀", "exit 1 (exit-code)"]])
+      await sql(W1, `INSERT INTO org_task(requester, requester_session, prompt, harness, status, result, error, created_at, started_at, finished_at, exec_profile) VALUES('u1', 'cron:all#a', 'x', 'codex', 'failed', $1::jsonb, $2, now() - interval '1 minute', now() - interval '1 minute', now(), 'context')`, [JSON.stringify({ summary: said }), error]);
+    const { runs } = await tool("org_auto_runs", { since: new Date(Date.now() - 36e5).toISOString() }, "u1"), mine = runs.filter((r) => r.status === "error");
+    assert.deepEqual(mine.map((r) => r.error).sort(), ["AI 계정의 사용 한도가 다 찼습니다. 풀리면 이어서 돕니다", "exit 1 (exit-code)"]); assert.ok(!JSON.stringify(runs).includes("비밀")); await wipe();
+  });
+
   // ── 알림, 워크스페이스, 차례 ──
   await step("D1 80%를 썼을 때와 멈췄을 때 관리자에게만, 한 주에 한 번씩 알린다", async () => {
     await wipe(); await lane("a", { by: "lively" }); const told = () => sql(W1, `SELECT member_id AS who, title FROM org_app_notification WHERE app_id = 'distill' ORDER BY created_at`);
