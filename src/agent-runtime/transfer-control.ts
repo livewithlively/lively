@@ -40,6 +40,8 @@ export interface TransferBackend extends TransferHost {
   resting?(p:Location):Promise<boolean>;
   /** 사람이 휴지통에 버린 실행인가. 끊겨도 스스로 이어받지 않는다. */
   discarded?(run:string):Promise<boolean>;
+  /** 사람이 이 실행의 컴퓨터를 골랐다. */
+  picked?(run:string):Promise<void>;
   /** 옮긴 적이 있는 실행이면, 이 작업이 지금 그 시도로 도는 것인가. 아니면 토큰을 주지 않는다. */
   mayRun?(run:string,session:string):Promise<boolean>;
   /** 지금 기본보다 늘려 쓰는 사양. 없거나 모르면 null이다. */
@@ -162,10 +164,11 @@ export async function requestTransfer(session:string, run:string|undefined, owne
       WHERE j.session_id=$1 AND s.run_id=$2 AND s.state='running' AND j.status='running' AND NOT j.cancel_requested`,[session,run.slice(1)]);
     if (!job) return {status:"unavailable"};
   }
+  const took=async(m:Transfer)=>{ if (need.chosen) await h.picked?.(a.run).catch(e=>logger.warn({session:a.run,err:(e as Error).message},"고른 세션을 휴지통에서 꺼내지 못했다")); return publicPlan(m); };
   const previous=await transferFor(a);
   if (previous && previous.from.attempt===a.attempt) {
     const {grown:_,...asked}=previous.request;
-    return isDeepStrictEqual(asked,need) ? publicPlan(previous) : {status:"already-planned"};
+    return isDeepStrictEqual(asked,need) ? took(previous) : {status:"already-planned"};
   }
   if (!await attemptCanWrite(a)) return {status:"unavailable"};
   // 2분 안에 같은 사유로 방금 떠난 컴퓨터를 다시 찾으면 자동 왕복을 막는다.
@@ -180,7 +183,7 @@ export async function requestTransfer(session:string, run:string|undefined, owne
   if (!move) return {status:"unavailable"};
   // 이미 턴이 끝나 있으면 다음 턴을 기다릴 까닭이 없다.
   if (!run || await h.idle?.(a)) void carryOn(h,move).catch(e=>logger.warn({err:(e as Error).message,move:move.id},"세션 이동을 시작하지 못해 다음 정비로 미룬다"));
-  return publicPlan(move);
+  return took(move);
 }
 
 /** 자리는 그대로 두고 사양만 바꾼다(#6705). 턴이 끝나면 같은 자리에서 새 시도로 다시 연다. */
