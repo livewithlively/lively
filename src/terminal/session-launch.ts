@@ -198,6 +198,8 @@ export async function relayNodeOp<T>(nodeId: string, op: NodeOp, args: Record<st
       // 미지원(#905 C4) — **실행 실패가 아니다.** 502 "노드에서 실행 실패"로 뭉개면 사용자는 뭔가 터진 줄 알고
       //  재시도하는데, 실제로는 그 노드 에이전트가 낡아 그 기능 자체가 없는 것이다. 할 일이 완전히 다르다.
       unsupported: (unsupportedOp) => `이 노드의 에이전트가 낡아 '${unsupportedOp}' 를 지원하지 않습니다 — 그 PC 에서 노드를 다시 설치·업데이트하세요.`,
+      //  #6824 — 화면은 이 답을 받으면 쉬는 세션을 종료하거나 중앙에서 열도록 고르게 한다(web/v2/computer-full.ts). 그 창이 없는 화면에는 이 글이 그대로 보인다.
+      full: { text: "그 컴퓨터에 세션을 열 메모리가 남아 있지 않습니다. 쓰지 않는 세션을 종료한 뒤 다시 열거나, 중앙 컴퓨터에서 새 세션을 여세요.", node: nodeId },
       failed: (m) => `노드에서 실행 실패: ${m}${staleHint}`,
     });
   }

@@ -46,7 +46,7 @@ function depsFor(user: LivelyUser, ctx?: CapabilityCtx): RunsDeps {
       list: sessions,
       say: async (id, text) => { await (await import("../terminal/deliver-prompt.js")).deliverPromptForMember(id, me, text); },
       async interrupt(id) {
-        await (await import("../terminal/chat-routes.js")).pressSessionKey(id, me, "interrupt");
+        await (await import("../terminal/chat-routes.js")).pressSessionKey(id, me, "interrupt", { by: "run_cancel" });
       },
     },
     defaultAgent: async () => (await import("../agent-runtime/live.js")).defaultAgentKey(),
