@@ -339,7 +339,7 @@ export async function propose(q: Q, c: RecordCtx, { kind, target_kind, target_id
   //  (#6802) 자기 일정(때 · 켬 · 끔)은 판정을 기다리지 않는다. 책임자가 권한 유형을 «사전 승인» 으로 적어 두었으면 그대로 기다린다 — 스스로 바꾸지 못하게 하는 스위치다(«금지» 는 위에서 이미 막혔다).
   if (via === "agent" && own_schedule?.by && g?.right?.tier !== "pre_approval") {
     const r = await review(q, c, cr, { action: "approve", by: own_schedule.by, note: own_schedule.why, schedule_only: { self: own_schedule.self === true } });
-    return { change_request_id: cr.id, ...r, status: "applied", note: "일정을 바꿨다 — 판정을 기다리지 않는다" };
+    return { change_request_id: cr.id, ...r, status: "applied", note: own_schedule.self ? "일정을 바꿨다 — 판정을 기다리지 않는다. 바꾼 때는 네가 마지막으로 일을 시작한 때에서 한 시간이 지난 뒤의 첫 때부터 돈다" : "일정을 바꿨다 — 판정을 기다리지 않는다" };
   }
   const judge = await judgeOf(q, cr);
   if (via === "human" && apply) {                 // 사람이 «바로 확정» — 그 변경의 판정 주체이거나 관리자일 때만

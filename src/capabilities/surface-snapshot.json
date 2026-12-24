@@ -6993,7 +6993,7 @@
   "rest": [
    "POST /api/ui/record/agents/define"
   ],
-  "input_hash": "34f23bc2ed0949c9"
+  "input_hash": "0a682250344c3a0c"
  },
  {
   "name": "feedback_add",

@@ -316,7 +316,8 @@ export async function routineStatusOf(q: Q, agentKey: string, now: Date = new Da
   for (const r of rows) {
     const key = String(r.id).slice(`agent:${agentKey}:`.length);
     let next: Date | null = null;
-    try { next = r.enabled && r.cron_expr ? nextCronTime(parseCron(String(r.cron_expr)), now, tz) : null; } catch { next = null; }
+    //  스스로 정한 때는 한 시간을 띄우려고 last_run_at 이 앞날일 수 있다(syncScheduleOnly) — 정기 작업은 그 뒤의 첫 때에 돈다(cron-due). 그대로 보인다.
+    try { next = r.enabled && r.cron_expr ? nextCronTime(parseCron(String(r.cron_expr)), new Date(Math.max(+now, +new Date(r.last_run_at ?? now))), tz) : null; } catch { next = null; }
     const s = r.last_summary;
     const note = s == null ? null : typeof s === "string" ? s : typeof s.reason === "string" ? s.reason : null;
     //  last_run_at 은 저장할 때도 적는다(저장하자마자 돌지 않게 — syncRoutineCrons). 정기 작업이 실제로 돈 적이 있을 때(last_status)만 «지난번» 이다.

@@ -133,7 +133,7 @@ export function openingsSection(openings: ReadonlyArray<Opening>, o: { chars?: n
 }
 
 /** 자기 일정은 스스로 바꾼다(#6802 tools-write.ownSchedule 과 같은 규칙) — «수습은 제안만 한다» 보다 앞선다. */
-export const SCHEDULE_LINE = "- 네 리듬이 도는 때를 바꾸거나 켜고 끄는 것은 agent_define {key, routines, reason} 으로 바로 된다(수습이어도 같다). routines 에는 네 리듬을 모두 적되 바꾸지 않는 칸은 빼도 된다 — 빠진 리듬은 없어진다. 한 시간에 한 번보다 잦은 때, 사람이 끈 리듬을 다시 켜는 것, 책임자가 아닌 사람이 시킨 것은 책임자가 판정한다.";
+export const SCHEDULE_LINE = "- 네 리듬이 도는 때를 바꾸거나 켜고 끄는 것은 agent_define {key, routines, reason} 으로 바로 된다(수습이어도 같다). routines 에는 네 리듬을 모두 적되 바꾸지 않는 칸은 빼도 된다 — 빠진 리듬은 없어진다. 바꾼 때는 네가 마지막으로 일을 시작한 때에서 한 시간이 지난 뒤부터 돈다. 한 시간에 한 번보다 잦은 때, 리듬을 모두 합쳐 하루 24번을 넘는 것, 사람이 끈 리듬을 다시 켜는 것, 책임자가 아닌 사람이 시킨 것은 책임자가 판정한다.";
 
 /** 실행 지시 — 넘치면 기억 · 스킬부터 줄인다. 역할 · 자리의 주의 · 권한 안내는 줄이지 않고, 시작 문구는 제 자리(OPENINGS_MAX_BYTES)를 따로 쓴다. */
 export function composeInstructions(o: RunInstructionsInput): string {

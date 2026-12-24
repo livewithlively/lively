@@ -20,7 +20,7 @@
 //   S12 고장으로 멈춘 리듬 · 안 바뀐 리듬 · 만든 사람 → 스스로 바꿔도 그대로다
 //   S13 방금 돌았는데 가까운 때로 거듭 바꿈 → 마지막 실행에서 한 시간이 지난 뒤부터 돈다
 //   S11 «지금 깨우기» 로 도는 중 → 스스로 한 것으로 본다(책임자가 눌렀어도 사람이 끈 것은 못 켠다)
-import { policyWorld } from "./test-world.mjs";
+import { D, policyWorld } from "./test-world.mjs";
 
 await policyWorld("own_schedule", async ({ U1, U4_EXTERNAL, W1, callIt, chk, define, inW, itemsPool, lively, open, record, sql, token }) => {
   const KEY = "clock", CRON = `agent:${KEY}:daily`, sponsor = lively("sp"), work = { scope: "group", placeKey: `lively:work:${KEY}`, memberId: null, hasExternal: false };
@@ -69,6 +69,12 @@ await policyWorld("own_schedule", async ({ U1, U4_EXTERNAL, W1, callIt, chk, def
   await human([{ ...BASE[0], cron: "0 * * * *" }, BASE[1]]);
   const s4b = { more: await change([{ key: "daily" }, { key: "weekly", cron: "30 * * * *" }]), swap: await change([{ key: "daily", cron: "0 9 * * *" }, { key: "weekly", cron: "30 0-20 * * *" }]) };
   chk("★ S4b 리듬을 모두 합쳐 하루 24번까지다 — 하나씩은 한 시간에 한 번이어도 합쳐서 넘으면 판정", waits(s4b.more) && /하루/.test(s4b.more.note) && direct(s4b.swap), s4b);
+
+  //  끄고 · 다른 리듬을 늘리고 · 다시 켜는 순서로 상한이 올라가지 않는다(격리 리뷰 2차)
+  await reset();
+  const climb = [await change([{ key: "daily", cron: "0 0-22 * * *" }, { key: "weekly" }]), await change(daily({ enabled: false })), await change([{ key: "daily" }, { key: "weekly", cron: "30 1-23 * * *" }]), await change(daily({ enabled: true }))];
+  const total = (await now()).filter((r) => r.enabled !== false).map((r) => r.cron);
+  chk("★ S4c 끄고 다른 리듬을 늘린 뒤 다시 켜도 합계는 하루 24번을 넘지 못한다 — 꺼 둔 것도 센다", direct(climb[0]) && direct(climb[1]) && waits(climb[2]) && direct(climb[3]) && total.join("|") === "0 0-22 * * *|0 10 * * 1", { climb, total });
 
   await reset();
   const s5 = {};
@@ -123,7 +129,9 @@ await policyWorld("own_schedule", async ({ U1, U4_EXTERNAL, W1, callIt, chk, def
   const gap = async () => Number((await sql(W1, `SELECT extract(epoch FROM (c.last_run_at - now()))::int AS s FROM org_cron c WHERE id = $1`, [CRON]))[0].s);
   await ran("3 hours"); await change(daily({ cron: "0 9 * * *" })); const free = await gap();
   await ran("10 minutes"); await change(daily({ cron: "0 10 * * *" })); const held = await gap(); await change(daily({ cron: "0 11 * * *" })); const again = await gap();
+  const { routineStatusOf } = await import(`${D}/v6/record/agent-run.js`), soon = await change(daily({ cron: "* * * * *".replace("*", String(new Date(Date.now() + 10 * 60_000).getMinutes())).replace(" *", " 0-22") })), shown = (await inW(W1, () => routineStatusOf({ all: async (t, p) => (await itemsPool.query(t, p)).rows }, KEY))).daily.next_at;
+  const wait = (new Date(shown).getTime() - Date.now()) / 60_000;
   await change(daily({ cron: "0 12 * * *" }), said(sponsor)); const told = await gap();
   chk("★ S13 스스로 정한 때는 마지막 실행에서 한 시간이 지난 뒤부터 돈다 · 거듭 바꿔도 더 밀리지 않는다 · 책임자가 시킨 때는 미루지 않는다", Math.abs(free) < 30 && held > 47 * 60 && held < 50 * 60 && Math.abs(again - held) < 30 && Math.abs(told) < 30, { free, held, again, told });
-  void itemsPool;
+  chk("S13 화면의 «다음» 은 건너뛸 때를 보이지 않는다 — 한 시간을 띄운 뒤의 첫 때다", direct(soon) && wait > 45, { soon, shown, wait });
 });
