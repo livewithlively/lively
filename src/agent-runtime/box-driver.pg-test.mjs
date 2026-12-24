@@ -835,6 +835,8 @@ const lost={
     // 저장한 다음에 멈췄고, 멈춘 턴은 확정하지 못한 채 끊겼다. 쉬는 세션이라 스스로 이어받지 않고, 사람이 고르면 잇는다.
     const {w:v,a:b}=await long(); v.mac.online=false; await v.lease(-60_000); await noteLease(v.id,b.attempt,{phase:"idle",settled:false,resting:true,stopMark:v.mac.alive(v.id).text.length}); assert.equal(await takeOver(await leaseOf(v.id)),"idle"); await takeOver(await leaseOf(v.id),true); await v.until(async()=>await v.stage()==="running" && (await moveNote((await lastTransfer(v.id)).id)).told,"중앙에서 재개");
     const [[,told]]=(await v.inbox()).filter(([s])=>s==="queued"); assert.match(told,/이어서 하지 말고 사용자의 다음 말을 따르세요/); assert.doesNotMatch(told,/계속하세요/);
+    // 답은 끝났지만 끝난 턴을 확정하기 전에 끊겼다. 사람이 본 답을 처음부터 되풀이하지 않게 한다.
+    const {w:y,a:c}=await long(); y.mac.online=false; await y.lease(-60_000); await noteLease(y.id,c.attempt,{phase:"idle",settled:true,resting:true}); await takeOver(await leaseOf(y.id),true); await y.until(async()=>await y.stage()==="running" && (await moveNote((await lastTransfer(y.id)).id)).told,"중앙에서 재개"); assert.match((await y.inbox()).find(([s])=>s==="queued")[1],/없는 것만 이어서 하세요/);
   },
   "대화를 새로 시작한 뒤에도 앞 대화의 자리와 섞지 않고 읽은 말과 읽지 않은 말을 가린다":async()=>{
     const w=await world({at:"mac"}), a=await w.driver.resolve(w.id), next=randomUUID(); made.push({id:w.id,conv:next}); await grantLease(itemsPool,a); w.mac.type(w.id,turn(w.conv,"긴 말 "+"가".repeat(5_000),"답")); await w.say("앞 대화의 말"); assert.equal(await w.driver.confirm(w.id),"confirmed");

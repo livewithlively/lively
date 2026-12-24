@@ -167,25 +167,26 @@ export function boxDriver(d:BoxDeps) {
     }
   }
   // 오래 걸릴 수 있어 시작만 시키고 결과를 묻는다.
-  async function files(seat:SeatCall,place:Location,args:Record<string,unknown>,ticket:string) {
+  async function files(seat:SeatCall,place:Location,args:Record<string,unknown>,ticket:string,late?:()=>void) {
     const job=sha256(ticket).slice(0,24);
     try {
       let r=await seat("files",{...args,job,...await d.filesWay(place,ticket)},60_000);
       for (const until=d.now()+20*60_000;r.state==="running";r=await seat("filesStatus",{job})) {
         if (d.now()>until) throw new Hold("files-timeout");
+        late?.(); // 던지면 표를 닫는다. 그 컴퓨터가 하던 일도 곧 멈춘다.
         await sleep(r.waitMs ?? 300);
       }
       if (r.state!=="done" || !r.result) throw new Hold("files",{code:r.code??"unknown"});
       return r.result;
     } finally { await closeTicket(ticket).catch(()=>undefined); }
   }
-  async function saveFiles(row:BoxRow,a:Attempt,seat:SeatCall,side:SideEntry[],still:boolean,rest:boolean):Promise<{digest:string;woke:boolean}> {
+  async function saveFiles(row:BoxRow,a:Attempt,seat:SeatCall,side:SideEntry[],still:boolean,rest:boolean,late?:()=>void):Promise<{digest:string;woke:boolean}> {
     const root=still ? null : portableRoot(row);
     if (!root) {
       if (side.length) await attachSide(a,null,NO_FILES,side);
       return {digest:NO_FILES,woke:false};
     }
-    const r=await files(seat,a.place,{action:"push",...root,...ref(a),rest,cwd:row.subpath,origins:await d.origins()},await issueTicket(a,"push",{folder:root.subpath}));
+    const r=await files(seat,a.place,{action:"push",...root,...ref(a),rest,cwd:row.subpath,origins:await d.origins()},await issueTicket(a,"push",{folder:root.subpath}),late);
     if (r.ok!==true) throw new Hold("files",{code:r.code,...(r.path?{path:r.path}:{}),...(r.conflicts?{conflicts:r.conflicts}:{})});
     await attachSide(a,String(r.digest),String(r.digest),side);
     return {digest:String(r.digest),woke:r.woke===true};
@@ -210,7 +211,7 @@ export function boxDriver(d:BoxDeps) {
     await syncLog(row,a,seat,at,p.transcript,ahead);
     await saveSide(seat,at,side);
     ahead?.late();
-    const {digest,woke}=await saveFiles(row,a,seat,side,still,p.rest===true);
+    const {digest,woke}=await saveFiles(row,a,seat,side,still,p.rest===true,ahead?.late);
     // 담는 사이 돌던 판이거나, 멈춰 세울 것이 없던 쉬는 세션이다. 그동안 깨어나 새 일을 시작했으면 다음에 다시 잰다.
     if (woke || (seal && p.rest)) {
       const again=await seat("prepareTransfer",{...at,peek:false},60_000).catch(()=>{ throw new Hold("unreachable"); });

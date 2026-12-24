@@ -143,7 +143,7 @@ async function boxState(db:Db,a:Attempt,lost:boolean,pin?:Pin,halfway?:Before & 
   const {waiting,approvals}=approvalVersion(waits);
   // 답을 하던 도중이면 전한 말이 아직 하네스의 줄에 서 있을 수 있다. 전하지 않은 것과 함께 적어 두었다가 끊기면 다시 전한다.
   const unread=halfway ? unreadOf(inputs.filter(x=>given(x) && x.kind==="prompt" && (Number(x.id)>halfway.inputSeq || halfway.queued.includes(Number(x.id))))
-    .map(x=>({id:Number(x.id),text:String(x.text)})),halfway.said) : [];
+    .sort((x,y)=>x.seq-y.seq || Number(x.id)-Number(y.id)).map(x=>({id:Number(x.id),text:String(x.text)})),halfway.said) : []; // 전한 차례다. 안내는 나중에 적혀도 먼저 전한다.
   return {approvals,inputSeq:Math.max(0,...ids(inputs)),verified,
     seal:{inputs:versionOf(inputs.filter(given).map(x=>[Number(x.id),x.text])),waiting,queued:[...queued,...unread],
       queue:versionOf(inputs.filter(x=>x.status==="queued").map(x=>[Number(x.id),x.seq,x.kind,x.text]))}};
