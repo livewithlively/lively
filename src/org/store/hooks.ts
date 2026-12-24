@@ -184,6 +184,34 @@ export async function upsertOrgHook(h: OrgHookInput, ctx: WriteCtx = {}, { prese
   return after as OrgHook;
 }
 
+/**
+ * 기본 훅에서 뺀 시드 훅을 거둔다(#6822) — ids 가운데 **하나라도 누가 손댔으면 하나도 지우지 않는다**. 지운 id 를 돌려준다.
+ *  함께 넘긴 id 는 한 몸이다: 막는 훅만 남고 그것을 풀어 주는 짝이 사라지면, 남은 훅이 풀 길 없이 막기만 한다.
+ *  손댄 것으로 보는 것:
+ *   · 행 — updated_by 가 'system' 이 아니다 · 꺼져 있다 · 대상이 정해져 있다(은퇴한 시드는 전부 «전원에게 켬» 으로 심었다).
+ *     ⚠ updated_by 만으로는 모른다: 2026-08-20 ~ 12-15 판의 시딩은 사람이 끄거나 대상을 정한 행도 본문을 갱신하며 'system' 으로 덮었다.
+ *   · 감사 — 사람이 바꾼 기록이 있다(껐다 다시 켠 것까지 여기서 잡힌다).
+ *   · 구성원이 본인 것을 켜거나 껐다(org_asset_pref) · 신원별로 배정했다(org_harness_rule) · 조직이 만든 자산의 짝훅이다(org_harness_asset).
+ *  그런 행은 직접 만든 훅으로 남아 종전처럼 돌고, 지우는 것도 조직이 정한다. 판정과 삭제가 한 문장이라 읽은 뒤 누가 손대도 지우지 않는다.
+ */
+export async function retireSeedHooks(ids: readonly string[], ctx: WriteCtx = {}): Promise<string[]> {
+  const before = new Map<string, OrgHook>();
+  for (const id of ids) { const h = await getOrgHook(id); if (h) before.set(id, h); }
+  if (!before.size) return [];
+  const r = await itemsPool.query(
+    `WITH touched AS (
+       SELECT 1 FROM org_hook h WHERE h.id = ANY($1::text[]) AND (
+            h.updated_by IS DISTINCT FROM 'system' OR NOT h.enabled OR h.target_members IS NOT NULL
+         OR EXISTS (SELECT 1 FROM org_content_audit c WHERE c.entity='org_hook' AND c.entity_key=h.id AND c.actor IS DISTINCT FROM 'system')
+         OR EXISTS (SELECT 1 FROM org_asset_pref p WHERE p.target_kind='org_hook' AND p.ref_id=h.id)
+         OR EXISTS (SELECT 1 FROM org_harness_rule u WHERE u.asset_kind='hook' AND u.asset_id=h.id)
+         OR EXISTS (SELECT 1 FROM org_harness_asset a WHERE a.paired_hook_id=h.id AND a.created_by IS DISTINCT FROM 'system')))
+     DELETE FROM org_hook h WHERE h.id = ANY($1::text[]) AND NOT EXISTS (SELECT 1 FROM touched) RETURNING h.id`, [ids]);
+  const gone = r.rows.map((x) => String(x.id));
+  for (const id of gone) await audit("org_hook", id, "delete", before.get(id) ?? null, null, ctx.actor, ctx.source, ctx);
+  return gone;
+}
+
 export async function removeOrgHook(id: string, ctx: WriteCtx = {}): Promise<void> {
   const before = await getOrgHook(id);
   if (!before) return;
