@@ -91,7 +91,8 @@ eq("args 기본 only=null(전체)", parseCaptureArgs([]).only, null);
 // 은퇴 시드 훅(#6822) — 우리 조직에는 행이 남아도 capture 로 고객 시드에 되돌아오지 않는다. 목록의 정본은 시더(seed-content.ts)다.
 {
   const seeder = fs.readFileSync(new URL("../src/org/delivery/seed-content.ts", import.meta.url), "utf8");
-  const retired = JSON.parse(/RETIRED_SEED_HOOKS: readonly string\[\] = (\[[\s\S]*?\]);/.exec(seeder)[1]);
+  const block = /RETIRED_SEED_HOOK_GROUPS[^=]*= \[([\s\S]*?)\n\];/.exec(seeder)[1];
+  const retired = [...block.matchAll(/"([a-z-]+)"/g)].map((m) => m[1]);
   eq("은퇴 훅 목록을 시더에서 읽었다(6종)", retired.length, 6);
   eq("은퇴 훅은 전부 캡처에서 빠진다", excludeSeedHooks(retired.map((id) => ({ id }))).kept, []);
 }

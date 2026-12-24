@@ -126,6 +126,7 @@ const INJECTIONS = new Set(["always", "recalled"]);
   //  파일을 넣고 바로 지시를 치면 그 변경이 턴 하나를 통째로 기다렸다(2026-09-14 원준님 실측).
   const upEvents = new Set(DEFAULT_HOOKS.filter((x) => /^project-push/.test(x.id) && x.enabled).map((x) => x.event));
   //  SessionStart 판(project-push-start)은 뺐다(#6822) — 세션이 닫힌 사이의 변경은 첫 지시 판이 같은 길로 올린다. 그래서 지시 판이 빠지면 안 된다.
+  //   지시 이벤트가 없는 하네스(antigravity)는 도구 판 · 턴 끝 판이 올린다.
   for (const ev of ["Stop", "PostToolUse", "UserPromptSubmit"]) {
     assert.ok(upEvents.has(ev), `up-sync 가 ${ev} 에 안 걸려 있다 — 그 계기의 변경은 다음 턴까지 안 올라간다`);
   }
