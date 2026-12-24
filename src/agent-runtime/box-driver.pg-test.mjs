@@ -34,7 +34,7 @@ class Computer {
   /** 턴이 끝나면 기록 훅이 대화를 올린다. off면 사람이 이 컴퓨터에서 이 세션의 기록을 껐다. 중앙은 그것을 모른다. */
   async hook(a,text) {
     const key=this.place.id??"", have=this.off || !text ? Infinity : await sessionLogWatermark(key,a.conversation);
-    if (have<text?.length) await appendSessionLog({nodeId:key,sessionId:a.conversation,atOffset:have,data:text.subarray(have),harness:"claude",owner:a.owner});
+    for (let at=have;at<text?.length;at+=8<<20) await appendSessionLog({nodeId:key,sessionId:a.conversation,atOffset:at,data:text.subarray(at,at+(8<<20)),harness:"claude",owner:a.owner});
   }
   type(id,data) { const s=this.sessions.get(id); assert.ok(s && !s.frozen && !s.lost,"멈춘 세션은 쓰지 못한다"); s.text=Buffer.concat([s.text,data]); this.homes.set(id,s.text); }
   call=async(op,a={})=>{
@@ -56,8 +56,8 @@ class Computer {
       case "resume": if (s) s.frozen=false; return {ok:true};
       case "read": { const b=a.part==="transcript"?(s?.text??this.homes.get(a.session)):s.sideBytes.get(a.part.slice(5)); return {size:b.length,data:b.subarray(a.offset,a.offset+a.len).toString("base64")}; }
       case "stop": this.retired.add(a.attempt); if (s?.attempt===a.attempt || s && !s.attempt) this.sessions.delete(a.session); return {state:"gone"};
-      case "put": { const k=a.attempt+a.part, b=Buffer.from(a.data,"base64"); this.stages.set(k,a.offset?Buffer.concat([this.stages.get(k),b]):b); return {size:a.offset+b.length}; }
-      case "commit": { const b=this.stages.get(a.attempt+a.part); if (sha256(b)!==a.sha256) return {ok:false,code:"corrupt"};
+      case "put": { const k=a.attempt+a.part, b=Buffer.from(a.data,"base64"); if (a.offset) this.stages.get(k).push(b); else this.stages.set(k,[b]); return {size:a.offset+b.length}; }
+      case "commit": { const b=Buffer.concat(this.stages.get(a.attempt+a.part)); if (sha256(b)!==a.sha256) return {ok:false,code:"corrupt"};
         if (a.part==="transcript") this.homes.set(a.session,b); else this.homes.set(a.session+"/"+a.part.slice(5),b); return {ok:true}; }
       case "start": {
         if (this.retired.has(a.attempt)) return {state:"refused",code:"retired"};
@@ -132,7 +132,7 @@ async function world(o={}) {
   const backend={...portableTransferBackend(driver),idle:async()=>phases.idle,pendingWork:async()=>!phases.idle,placeName:async p=>at(p).name,grown:async()=>grown.spec??null};
   bindTransferBackend(ws=>ws===currentWorkspaceId()?backend:null);
   const go=(c,extra={})=>requestTransfer(id,undefined,owner,{reason:"시험",remaining:"이어서",tools:[],chosen:true,destination:c.place,...extra});
-  const until=async(ok,what)=>{ for(let i=0;i<200;i++){ if(await ok()) return; await new Promise(r=>setTimeout(r,25)); } const m=await lastTransfer(id); assert.fail("기다린 상태가 오지 않는다: "+what+" "+JSON.stringify([m?.stage,m?.note])); };
+  const until=async(ok,what,sec=5)=>{ for(let i=0;i<sec*40;i++){ if(await ok()) return; await new Promise(r=>setTimeout(r,25)); } const m=await lastTransfer(id); assert.fail("기다린 상태가 오지 않는다: "+what+" "+JSON.stringify([m?.stage,m?.note])); };
   const stage=async()=>(await lastTransfer(id))?.stage;
   const where=()=>all.filter(c=>c.alive(id)).map(c=>c.name);
   return {id,conv,owner,central,mac,pc,all,keep,driver,backend,phases,deny,blocked,grown,delivered,go,until,stage,where,
@@ -362,6 +362,14 @@ const cases={
     await w.go(w.pc); await w.until(async()=>["starting","stopped"].includes(await w.stage()) && !!old,"기동 실패"); w.blocked.central="login"; w.mac.online=false; const id=(await lastTransfer(w.id)).id;
     await w.until(async()=>{ await sql("UPDATE org_execution_transfer SET note=COALESCE(note,'{}'::jsonb)||'{\"stuckAt\":1}' WHERE move_id=$1",[id]); await recoverTransfers(); return await w.stage()==="running"; },"고른 자리에서 재개");
     const m=await lastTransfer(w.id); assert.deepEqual([m.to.place.id,m.redirected],["pgt-pc",id]); assert.notEqual(m.to.attempt,old); assert.deepEqual(w.where(),["pc"]);
+  },
+  "오래 써서 수십 MB가 된 대화도 턴마다 확정하고, 두 자리를 거쳐도 바이트까지 같다. 한 번에 보내는 양은 늘지 않는다":async()=>{
+    const w=await world({at:"mac"}); await grantLease(itemsPool,await w.driver.resolve(w.id)); let most=0;
+    for (const c of w.all) c.fail.put=async a=>{ most=Math.max(most,a.data.length); };
+    w.mac.type(w.id,Buffer.concat(Array.from({length:70},(_,i)=>turn(w.conv,"부탁 "+i,String(i).padEnd(1<<20,"가나다라 ")))));
+    const text=w.mac.alive(w.id).text; assert.ok(text.length>70<<20); assert.equal(await w.driver.confirm(w.id),"confirmed");
+    for (const c of [w.pc,w.central]) { assert.equal((await w.go(c)).status,"reserved"); await w.until(async()=>w.where()[0]===c.name && await w.stage()==="running",c.name+"에서 재개",60); assert.ok(c.alive(w.id).text.equals(text)); }
+    assert.ok(most>0 && most<=Math.ceil((512<<10)/3)*4,"조각 하나는 512KB까지다");
   },
   "확정할 수 없을 만큼 긴 대화는 읽어 오지 않고 까닭을 알리며, 끊긴 뒤에는 앞서 확정한 지점으로 잇게 둔다":async()=>{
     const o={at:"mac"}, w=await world(o), why=async()=>(await placeStatus(w.id,w.owner)).choices.map(c=>String(c.why)).sort(); await grantLease(itemsPool,await w.driver.resolve(w.id));

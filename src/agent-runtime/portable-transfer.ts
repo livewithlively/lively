@@ -2,7 +2,7 @@
 // 실행기가 설치되고 파일 동기화와 외부 쓰기 차단을 갖춘 환경에서만 명시적으로 바인딩한다.
 import { isDeepStrictEqual } from "node:util";
 import { bindTransferBackend, type TransferBackend } from "./transfer-control.js";
-import { captureTurnCheckpoint, restoreTurnCheckpoint, type ProjectVersion, type TurnReceipt, type VerifiedTurn } from "./transfer-checkpoint.js";
+import { captureTurnCheckpoint, restoreTurnCheckpoint, warmLog, type ProjectVersion, type TurnReceipt, type VerifiedTurn } from "./transfer-checkpoint.js";
 import { transferJournal } from "./turn-transfer-store.js";
 import { confirmedAt } from "./execution-lease.js";
 import type { Transfer } from "./turn-transfer.js";
@@ -33,7 +33,9 @@ export function portableTransferBackend(driver:PortableExecution):TransferBacken
         // 원본에는 묻지 않는다. 마지막 확정 지점의 파일을 새 자리에 먼저 맞추고, 대조는 실행권을 거두는 트랜잭션이 한다.
         const p=await confirmedAt(a,m.lost.confirmed);
         const files=p && await driver.destinationFiles({...m,checkpoint:p});
-        return p && files?.digest===p.files ? p : null;
+        if (!p || files?.digest!==p.files) return null;
+        await warmLog(a,p);
+        return p;
       }
       const receipt=await driver.boundary(m);
       if (!receipt || !isDeepStrictEqual(await driver.resolve(receipt.session),a)) return null;

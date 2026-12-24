@@ -8,7 +8,7 @@ import { mkdtempSync, rmSync, writeFileSync, appendFileSync, readFileSync, realp
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { mkdirSync, symlinkSync } from "node:fs";
+import { closeSync, mkdirSync, openSync, symlinkSync, writeSync } from "node:fs";
 import { jobEventsOf, feedLines, countOpenJobs, openWork, heldFiles, deadShells, saidByPerson } from "./bg-jobs.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -126,6 +126,16 @@ try {
     assert.equal(countOpenJobs(file, cache), 0, "잘렸던 알림이 다음 읽기에 온전히 읽힌다");
   });
 
+  t("F3-1 오래 쓴 대화를 다른 컴퓨터로 옮겨 처음부터 읽게 돼도 남은 작업을 센다(#6706). 다음 턴에는 덧붙은 것만 읽는다", () => {
+    const far = join(dir, "far.jsonl"), at = join(dir, "far.json"), filler = line({ type: "assistant", message: { content: [{ type: "text", text: "가나다라 ".repeat(150_000) }] } });
+    writeFileSync(far, line(result(BASH)));
+    for (let n = 0; n < 100 * 1024 * 1024; n += Buffer.byteLength(filler)) appendFileSync(far, filler);
+    assert.equal(openWork(far, at)?.bg, 1);
+    //  이미 읽은 첫 줄을 지워도 센 것이 남아 있으면, 처음부터 다시 읽지 않은 것이다.
+    const fd = openSync(far, "r+"); writeSync(fd, " ".repeat(20), 0); closeSync(fd);
+    appendFileSync(far, line(result(AGENT))); assert.equal(openWork(far, at)?.bg, 2, "앞에서 읽은 데부터 잇는다");
+    rmSync(far);
+  });
   t("F4 파일이 줄었거나 다른 파일이면 처음부터 읽는다", () => {
     writeFileSync(file, line(result(AGENT)));
     assert.equal(countOpenJobs(file, cache), 1, "줄어든 파일");
