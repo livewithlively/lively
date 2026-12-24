@@ -122,12 +122,14 @@ const RECENTS_FEW = 3, RECENTS_STEP = 10;
 let recentsShown = RECENTS_FEW;
 let recentsData: V2Data | null = null;   // 마지막으로 그린 목록 — 단추는 줄을 갈지 않고 남을 수 있어(refreshHomeRecents), 누를 때 이 값을 읽는다
 
-/** 펼치거나 접는다. 누른 단추가 새로 그려지므로 초점을 옮겨 둔다 — 펼치면 새로 나온 첫 줄, 접으면 제목 줄의 단추. */
+/** 펼치거나 접는다. 누른 단추는 새로 그려지며 사라진다 — 그 단추에 초점이 있었으면(자판) 이어받을 자리로 옮긴다: 펼치면 새로 나온 첫 줄, 접으면
+ *  제목 줄의 단추. 아이폰은 손가락으로 누른 단추에 초점을 주지 않는다 — 그때 옮기면 누르지도 않은 줄에 테두리가 선다. */
 function showRecents(from: Element, n: number): void {
-  const host = from.closest('.v2-home-launch')?.parentElement, was = recentsShown;
+  const host = from.closest('.v2-home-launch')?.parentElement, was = recentsShown, held = document.activeElement === from;
   recentsShown = n;
   if (!host || !recentsData) return;
   refreshHomeRecents(host, recentsData);
+  if (!held) return;
   if (n > was) host.querySelectorAll<HTMLElement>('.v2-phone-home-session')[was]?.focus({ preventScroll: true });
   else host.querySelector<HTMLElement>('.v2-phone-home-more')?.focus();
 }

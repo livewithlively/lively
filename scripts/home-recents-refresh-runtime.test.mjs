@@ -16,6 +16,7 @@
 //  | 셋 이하                   | [더 보기]가 없다                                 |
 //  | 스물다섯                  | 3 → [더 보기] 10 → 20 → 25(아래 단추가 사라진다) → [접기] 3 |
 //  | 펼친 채 새 목록 · 홈을 다시 그림 | 펼친 수가 그대로다                        |
+//  | 자판으로 펼침 · 접음 / 손가락  | 초점이 새 첫 줄 · 제목 줄 단추로 / 옮기지 않는다 |
 //  | 셋 → 넷(보이는 줄은 같다) | [더 보기]가 생긴다                               |
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -77,13 +78,15 @@ async function exercise() {
   Home.refreshHomeRecents(host, many(3)); r.three = look();
   Home.refreshHomeRecents(host, many(4)); r.four = look();
   Home.refreshHomeRecents(host, many(25)); r.steps = [look()];
-  head().click(); r.steps.push(look()); r.focusAt = document.activeElement === host.querySelectorAll(".v2-phone-home-session")[3];
+  const press = (b) => { b.focus(); b.click(); };   // 자판으로 — 단추에 초점이 있다
+  press(head()); r.steps.push(look()); r.focusAt = document.activeElement === host.querySelectorAll(".v2-phone-home-session")[3];
   foot().click(); r.steps.push(look());
   Home.refreshHomeRecents(host, many(26)); r.kept20 = look();
   const again = document.createElement("div"); document.body.append(again);
   Home.renderHome(again, many(25), { text: "", onChange() {} }); r.redrawn = again.querySelectorAll(".v2-phone-home-session").length; again.remove();
   Home.refreshHomeRecents(host, many(25)); foot().click(); r.steps.push(look());
-  head().click(); r.steps.push(look()); r.focusHead = document.activeElement === head();
+  press(head()); r.steps.push(look()); r.focusHead = document.activeElement === head();
+  input.focus(); head().click(); r.touch = rows().length === 10 && document.activeElement === input; head().click();   // 아이폰 손가락 — 단추가 초점을 안 받는다
   const other = document.createElement("div"); other.innerHTML = "<p>다른 화면</p>";
   Home.refreshHomeRecents(other, data([sess("a", 1)])); r.other = other.innerHTML;
   return r;
@@ -117,6 +120,7 @@ assert.equal(r.four, "3|더 보기|false|", "보이는 줄이 같아도 더 있�
 assert.deepEqual(r.steps, ["3|더 보기|false|", "10|접기|true|더 보기", "20|접기|true|더 보기", "25|접기|true|", "3|더 보기|false|"]);
 assert.ok(r.focusAt, "펼치면 새로 나온 첫 줄에 초점이 선다");
 assert.ok(r.focusHead, "접으면 제목 줄의 단추에 초점이 선다");
+assert.ok(r.touch, "손가락으로 누르면 초점을 옮기지 않는다 — 누르지 않은 줄에 테두리가 선다");
 assert.equal(r.kept20, "20|접기|true|더 보기", "새 목록이 와도 펼친 수가 그대로다");
 assert.equal(r.redrawn, 20, "세션을 열었다 돌아와도 펼친 수가 그대로다");
 console.log("ok  앱으로 돌아오면 홈의 최근 세션이 새 목록을 따라온다");
