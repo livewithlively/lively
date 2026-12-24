@@ -13,6 +13,7 @@
 import path from "node:path";
 import { CODEX_AUTH_KIND, codexReturnVerdict } from "../org/credentials/codex-auth.js";
 import { isSharedSubscriptionId } from "../ai-runs/plan.js";
+import { parseAccount } from "../ai-accounts/choose.js";
 import { sandboxCoordsOfDir } from "./sandbox-task.js";
 
 /** 샌드박스 판이 빌리는 자격 — 하네스 → (멤버 비밀 종류, 게이트웨이 안에서만 쓰는 env 이름). */
@@ -53,7 +54,7 @@ export async function setSessionLoginLeaseAllowed(allowed: boolean, ctx: { actor
   await audit("org_runtime_config", "1", "context_job_session_login", before, allowed, ctx.actor, ctx.source);
   return true;
 }
-const leaseKey = async (memberId: string): Promise<string> => `${(await import("../terminal/catalog.js")).tenantSlug() ?? ""}|${memberId}`;
+export const sessionLeaseKey = async (memberId: string): Promise<string> => `${(await import("../terminal/catalog.js")).tenantSlug() ?? ""}|${memberId}`;
 /**
  * 배차 경로의 세션 로그인 빌리기 — 갱신을 **기다리지 않는다**(background). 모자라면 뒤에서 갱신을 시작해 두고 지금은 null 을 돌려준다.
  *  그동안 sessionLeasePending 이 참이라 배차 쪽이 그 판을 «자격 없음» 으로 끝내지 않고 다음 틱으로 넘긴다(task-scheduler).
@@ -64,12 +65,12 @@ export function gatedSessionLease(allowed: () => Promise<boolean>, lease: Sessio
 }
 const defaultSessionLease: SessionLease = gatedSessionLease(sessionLoginLeaseAllowed, async (memberId) => {
   const { claudeSessionAccessToken } = await import("../terminal/session-login-lease.js");
-  return claudeSessionAccessToken(memberId, undefined, await leaseKey(memberId), { background: true });
+  return claudeSessionAccessToken(memberId, undefined, await sessionLeaseKey(memberId), { background: true });
 });
 /** 이 구성원의 세션 로그인 토큰이 곧 새것이 되나(뒤에서 갱신하는 중이거나 몇십 분 안에 갱신할 수 있다) — 참이면 «자격 없음» 이 아니라 «곧 생긴다» 다. */
 export async function sessionLeasePending(memberId: string): Promise<boolean> {
   const { sessionLeaseSoon } = await import("../terminal/session-login-lease.js");
-  return sessionLeaseSoon(await leaseKey(memberId));
+  return sessionLeaseSoon(await sessionLeaseKey(memberId));
 }
 /**
  * 이 구성원에게 샌드박스 판이 쓸 자격이 **있나**(읽기만) — 하네스 고르기가 쓴다. 빌려 주기(sandboxLeaseFor)와 달리 갱신을 일으키지 않는다.
@@ -156,12 +157,13 @@ async function defaultDeps(): Promise<HarvestDeps> {
 
 /**
  * 끝난 판의 반환 채널을 거둔다. codex 판만 뜻이 있다. **던지지 않는다** — 수확 실패가 종결·치우기를 막으면 안 된다.
+ *  의뢰자 자신의 로그인으로 돈 판만 본다(#6830). 남의 계정으로 돈 판에는 접근 토큰만 주었다 — 거기서 갱신 토큰이 든 파일이 돌아왔다면 우리가 준 것이 아니다.
  */
 export async function harvestSandboxReturn(
-  t: { id: number; requester: string; harness: string; task_dir: string | null },
+  t: { id: number; requester: string; harness: string; task_dir: string | null; ai_account?: string | null },
   inject: Partial<HarvestDeps> = {},
 ): Promise<HarvestOutcome> {
-  if (t.harness !== "codex") return "skipped";
+  if (t.harness !== "codex" || (t.ai_account && parseAccount(t.ai_account)?.id !== t.requester)) return "skipped";
   if (!sandboxCoordsOfDir(t.task_dir)) return "skipped";
   const complete = inject.read && inject.getStored && inject.store && inject.warn;
   const d = { ...(complete ? {} : await defaultDeps()), ...inject } as HarvestDeps;

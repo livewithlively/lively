@@ -1,6 +1,6 @@
 // 작업 컨테이너의 작업(agent-jobs) 쪽에서 에이전트 실행을 묻는 자리(#6667) — 돌려도 되나 · 판의 env · 도구 토큰 · 끝 알림.
 //  agent-jobs/live.ts 가 이 함수들만 부른다. 대화 실행의 작업은 구간 번호(org_agent_job.run_segment)로, 등록 에이전트의 작업은 record_agent 로 알아본다.
-import { parseCodexAuth } from "../org/credentials/codex-auth.js";
+import { accessOnlyCodexAuth, parseCodexAuth } from "../org/credentials/codex-auth.js";
 import type { AgentJobRow } from "../agent-jobs/store.js";
 import { agentJobMcpOnly, agentJobNode, agentJobRecordAgent, agentJobRunSegment, agentJobSharedSeat } from "../agent-jobs/store.js";
 import { CONFIG_DIR_PLACEHOLDER, TOKEN_UNTIL_ENV, type RunnerJob } from "../agent-jobs/runner.js";
@@ -50,7 +50,7 @@ export function codexScheduleEnv(raw: string | undefined, timeoutSec: number, no
   }
   return {
     CODEX_HOME: CONFIG_DIR_PLACEHOLDER,
-    LVLY_JOB_CODEX_AUTH: JSON.stringify({ auth_mode: "chatgpt", tokens: { account_id: info.accountId, id_token: t.id_token, access_token: t.access_token, refresh_token: "" }, last_refresh: auth.last_refresh }),
+    LVLY_JOB_CODEX_AUTH: accessOnlyCodexAuth(raw)!,
     OPENAI_API_KEY: "", CODEX_API_KEY: "", OPENAI_BASE_URL: "", CLAUDE_CODE_OAUTH_TOKEN: "", ANTHROPIC_API_KEY: "",
   };
 }

@@ -95,7 +95,7 @@ const fn = (s: string, name: string): string => {
   const assign = fn(SCHED, "assignOne");
   const guard = assign.indexOf('t.harness === "codex"');
   assert.ok(guard >= 0 && guard < assign.indexOf("spawnSandboxTask("), "W7 codex 한 번에 하나 — 띄우기 전에");
-  assert.match(assign, /runningCountFor\(\{ requester: t\.requester, harness: "codex", taskDirPrefix: sandboxDataRoot\(\), except: t\.id \}\) > 0/, "W7 좌표");
+  assert.match(assign, /runningCountFor\(\{ account: t\.ai_account \?\? `login:openai:\$\{t\.requester\}`, harness: "codex", taskDirPrefix: sandboxDataRoot\(\), except: t\.id \}\) > 0/, "W7 좌표 — 로그인마다 센다(#6830)");
   assert.match(assign.slice(guard, assign.indexOf("spawnSandboxTask(")), /code: "capacity"/, "W7 기다리면 풀리는 배압");
   const cand = fn(SCHED, "candidatesFor");
   assert.match(cand, /route\.central === "sandbox" \? await sandboxLeaseFor\(t\) : await leaseEnvFor\(t\)/, "W8 자격 표 가르기");
@@ -109,7 +109,21 @@ const fn = (s: string, name: string): string => {
   assert.match(store, /task_dir LIKE \$3 ESCAPE/, "W7 접두 LIKE 는 이스케이프한다");
 }
 
+// W10 — 고른 AI 계정(#6830). 움직임은 ai-accounts/duty.pg-test 가 본다. 여기서는 실 데이터베이스 없이 순서와 갈래만 못박는다.
+{
+  const fin = fn(SCHED, "finish");
+  assert.ok(fin.indexOf("noteDuty(") >= 0 && fin.indexOf("noteDuty(") < fin.indexOf("markFinished("), "W10 ★ 계정의 막힘을 종결보다 먼저 적는다 — 뒤면 다음 차례가 막힌 계정을 또 고른다");
+  assert.match(fin, /if \(auth && !account && isContextJob\(t\)\) await notifyHeadless/, "W10 남의 계정이 거절된 것을 의뢰자에게 알리지 않는다");
+  assert.match(fin, /if \(auth && !account\) \{/, "W10 정기 작업을 끄지 않는다");
+  const assign = fn(SCHED, "assignOne");
+  assert.ok(assign.indexOf("matchNode(") < assign.indexOf("leaseDuty("), "W10 자리가 난 뒤에 토큰을 빌린다 — 빌리는 일은 그 사람의 중앙 홈을 읽을 수 있다");
+  assert.match(SCHED, /\(t\.ai_account \? "고른 AI 계정의 로그인이나[^"]*" : lease\s*\?/, "W10 고른 계정으로 돈 판이 멈췄을 때 의뢰자의 로그인을 탓하지 않는다");
+  assert.match(REAPER, /repo, ai_account,/, "W10 회수기도 계정을 읽는다(갱신된 로그인의 주인)");
+  assert.match(SCHEMA, /ALTER TABLE org_task ADD COLUMN IF NOT EXISTS ai_account TEXT/, "W10 스키마");
+  for (const f of ["distill", "classify", "manage"]) assert.match(src(`apps/builtin/distill/server/jobs/${f}.ts`), /agentKeyInCharge\(\)/, `W10 ${f} 가 맡은 에이전트를 넘긴다`);
+}
+
 // W5 스키마.
 assert.match(SCHEMA, /ALTER TABLE org_task ADD COLUMN IF NOT EXISTS exec_profile TEXT/, "W5");
 
-console.log("✓ sandbox-wiring — 경로·배정·감시·멈춤·회수·도구·표지·스키마·codex 패리티 배선 (W1~W9)");
+console.log("✓ sandbox-wiring — 경로·배정·감시·멈춤·회수·도구·표지·스키마·codex 패리티 · 고른 계정 배선 (W1~W10)");

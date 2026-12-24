@@ -259,7 +259,7 @@ for (const [i, size] of SIZES.entries()) {
   });
   T("P6 기본으로 쓰기 — 기본이 앞줄로 오고 스위치가 다른 AI 를 말한다", () => { eq(r.def.m, ["기본으로 쓰기", "계정 바꾸기", "연결 끊기"]); eq(r.def.calls, ['/me/headless/prefs {"default":"codex"}']); eq(r.def.rows.map((x) => x.n), ["ChatGPT", "Claude"]); eq(r.def.sw, "한도 초과 시 Claude 사용"); });
   T("P7 스위치", () => { eq(r.fall.calls, ['/me/headless/prefs {"fallback":false}']); eq(r.fall.on, "false"); eq(r.fall.focus, "fall"); });
-  T("P8 연결 끊기 — 팀 작업도 멈추면 말하고, 하나뿐이면 스위치가 없다", () => { assert.match(r.cut.ask, /팀 워크스페이스 관리도 멈춥니다/); eq(r.cut.calls, ['/me/credential/delete {"kind":"claude_oauth","scope_key":""}']); eq(r.cut.sw, 0); });
+  T("P8 연결 끊기 — 팀 작업에 쓰던 마지막 계정이면 더 쓰지 않는다고 말하고, 하나뿐이면 스위치가 없다", () => { assert.match(r.cut.ask, /팀 워크스페이스 관리에 이 계정을 더 쓰지 않습니다/); eq(r.cut.calls, ['/me/credential/delete {"kind":"claude_oauth","scope_key":""}']); eq(r.cut.sw, 0); });
   T("P9 한도 초과 — 풀리는 때와 [계정 바꾸기]", () => { eq(r.limit.rows[1].rows, [row("Claude", "한도 초과 · 12월 24일 오전 9시에 풀림", "계정 바꾸기", "관리"), row("ChatGPT", "사용 중", "관리")]); eq(r.limit.rows[0].rows[0].st, "한도 초과"); });
   T("P10 로그인 만료 — [다시 연결]", () => { eq(r.expired.rows[0], row("Claude", "로그인 만료", "다시 연결", "관리")); eq(r.expired.blue, 1); });
   T("P11 아무것도 없음 — 자동 실행 업무의 칸은 [정하기]를 누를 때 열린다 · 파란 단추 하나 · 팀은 연결부터", () => { eq(r.none.before, ["팀 워크스페이스 관리"]); eq(r.none.r[1].rows, [row("Claude", null, "연결"), row("ChatGPT", null, "연결")]); eq(r.none.b, 1); eq(r.none.r[0].rows, [row("정하지 않음", null, "정하기")]); eq(r.none.calls, []); eq(r.none.ask, 0); });

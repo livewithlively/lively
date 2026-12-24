@@ -4,7 +4,7 @@
 //   · 워크스페이스 계정의 차례와 빼기는 관리자. 주인은 자기 것을 언제든 뺀다.
 import { itemsPool, q, withTx, type Db } from "../db/client.js";
 import { HttpError } from "../http-error.js";
-import { accountId, providerOf, sameLogin, troubleShown, type Account, type Candidate, type Listed, type PassedCode, type Provider, type Why } from "./choose.js";
+import { accountId, providerOf, sameLogin, troubleShown, type Account, type Candidate, type Listed, type PassedCode, type Provider, type Why, parseAccount } from "./choose.js";
 import { importSharedSubscriptions } from "./legacy.js";
 import { isAdmin, livePicker, ownerOf } from "./live.js";
 import { isLoginTag, logins } from "./logins.js";
@@ -34,9 +34,9 @@ export interface AccountItem {
 }
 const bad = (message: string, code: string, status = 400): HttpError => new HttpError(status, message, { body: { code } });
 export function parseAccountId(v: unknown): Account {
-  const m = /^(login|key):(anthropic|openai):(.{1,200})$/.exec(typeof v === "string" ? v : "");
-  if (!m) throw bad("계정의 id 가 아닙니다. 목록을 다시 열어 주세요", "bad_account");
-  return { kind: m[1] as Account["kind"], provider: m[2] as Provider, id: m[3]! };
+  const a = parseAccount(v);
+  if (!a) throw bad("계정의 id 가 아닙니다. 목록을 다시 열어 주세요", "bad_account");
+  return a;
 }
 
 /** 목록 화면은 하루 한도를 따로 보인다 — 여기서는 계정마다의 막힘만 본다. */

@@ -4,7 +4,8 @@
 //   자율형  이 에이전트에 할당된 개인 계정 → 워크스페이스 계정
 //  앞 계정이 없거나 쓸 수 없으면(한도 · 로그인 끊김) 다음 계정을 쓰고, 하나도 없으면 멈추고 까닭을 말한다.
 //  계정 주인은 비용을 내는 사람일 뿐이다. 이 규칙은 도구 권한 · 실행 신원 · 개인 자료를 다루지 않는다.
-//  ⚠ 증류 · 카테고리 붙이기 · 관리기 · 코드 분류는 이 규칙을 쓰지 않는다(scheduler/actions/_headless.resolveJobRunner — #6744 가 끝난 뒤에 옮긴다).
+//  증류 · 카테고리 붙이기 · 관리기도 자율형의 차례를 따르고, 그 뒤에 돌리기로 정해 둔 사람의 로그인을 예비로 둔다(duty.ts — 매니지드의 중앙 샌드박스만, #6830).
+//  ⚠ 코드 분류 · 에이전트 예약(agent_headless) · 위탁과, 자가호스팅의 정리 업무는 아직 이 규칙을 쓰지 않는다(scheduler/actions/_headless).
 
 export type Provider = "anthropic" | "openai";
 /** 모델에 로그인하는 것 하나. login 의 id 는 구성원 id(그 사람이 중앙에 해 둔 로그인)이거나 따로 등록한 로그인의 이름표다. key 의 id 는 그 API 키의 이름표다. */
@@ -14,6 +15,11 @@ export const WORKSPACE_KEY = "workspace";
 /** 왜 이 계정인가. */
 export type Why = "requester" | "assigned" | "workspace";
 export const accountId = (a: Account): string => `${a.kind}:${a.provider}:${a.id}`;
+/** accountId 를 되돌린다. 모르는 꼴이면 null. */
+export function parseAccount(v: unknown): Account | null {
+  const m = /^(login|key):(anthropic|openai):(.{1,200})$/.exec(typeof v === "string" ? v : "");
+  return m ? { kind: m[1] as Account["kind"], provider: m[2] as Provider, id: m[3]! } : null;
+}
 export const sameLogin = (a: Account | null | undefined, b: Account | null | undefined): boolean => !!a && !!b && accountId(a) === accountId(b);
 
 /** 에이전트에 지정한 모델이 어느 회사의 것인가. 지정하지 않았으면 Claude 로 돈다. */

@@ -452,6 +452,8 @@ async function recentFailures(memberId: string): Promise<FailureRowRaw[]> {
         WHERE requester = $1 AND status = 'failed'
           AND finished_at > now() - interval '30 days'
           AND (result->>'reason' = 'no_credential' OR result -> 'auth_failure' IS NOT NULL)
+          -- (#6830) 다른 계정으로 돈 판의 거절은 이 사람의 로그인 문제가 아니다.
+          AND (ai_account IS NULL OR ai_account = ANY(ARRAY['login:anthropic:' || requester, 'login:openai:' || requester]))
         ORDER BY finished_at DESC NULLS LAST, id DESC
         LIMIT 20`, [memberId]);
     return r.rows as FailureRowRaw[];

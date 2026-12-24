@@ -164,6 +164,7 @@ export async function readLimits(memberId: string, context: boolean | null, now 
        FROM org_task
       WHERE requester = $1 AND harness = ANY($2::text[]) AND status IN ('done','failed') AND finished_at > now() - interval '8 days'
         AND ($3::boolean IS NULL OR (COALESCE(exec_profile,'') = 'context') = $3)
+        AND (ai_account IS NULL OR ai_account = ANY(ARRAY['login:anthropic:' || requester, 'login:openai:' || requester]))
       ORDER BY harness, finished_at DESC`, [memberId, HEADLESS_LOGIN_HARNESSES, context]),
     listMemberSecretsPublic(`member:${memberId}`).catch(() => []),
     readCell(memberId).catch(() => ({} as Record<string, unknown>)),

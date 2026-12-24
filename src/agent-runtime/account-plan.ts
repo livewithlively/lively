@@ -39,19 +39,19 @@ export const refused = (r: Refusal): ExecutionAvailability => no(r.code, r.messa
 
 export type AccountTrouble = { kind: "limit"; until: number } | { kind: "login" };
 /** 실행이 끝났다 → 그 계정에 적을 막힘. 잘 돌았으면 null(적힌 막힘을 지운다), 계정 탓이 아닌 실패면 undefined(아무것도 적지 않는다). */
-export function blockFrom(o: { ok: boolean; text: string | null | undefined }, atMs: number): { limitedUntil: number | null; refusedAt: number | null } | null | undefined {
+export function blockFrom(o: { ok: boolean; text: string | null | undefined }, atMs: number, localTz: string | null = null): { limitedUntil: number | null; refusedAt: number | null } | null | undefined {
   if (o.ok) return null;
-  const t = troubleOf(o.text, atMs);
+  const t = troubleOf(o.text, atMs, localTz);
   return t ? { limitedUntil: t.kind === "limit" ? t.until : null, refusedAt: t.kind === "login" ? atMs : null } : undefined;
 }
 /** 크레딧이 떨어진 공용 키 — 언제 채워질지 모르니 한 시간마다 한 번 해 본다. */
 const CREDIT_RETRY_MS = 60 * 60_000;
-/** 실패 글에서 계정 때문에 난 실패를 읽는다. 계정 탓이 아니면 null. */
-export function troubleOf(text: string | null | undefined, atMs: number): AccountTrouble | null {
+/** 실패 글에서 계정 때문에 난 실패를 읽는다. 계정 탓이 아니면 null. localTz = 그 실행이 돈 컴퓨터의 시간대(quota-hold — 모르면 비운다). */
+export function troubleOf(text: string | null | undefined, atMs: number, localTz: string | null = null): AccountTrouble | null {
   if (!text) return null;
   if (text.includes("ChatGPT 사용 한도 초과") || /credit balance is too low/i.test(text)) return { kind: "limit", until: atMs + CREDIT_RETRY_MS };
   //  «You're out of extra usage» · «Your org is out of usage» — 한도 글과 달리 «hit your … limit» 이 없다. 풀리는 때가 적혀 있으면 그때까지, 없으면 한 시간 쉰다.
-  const until = quotaHoldUntil(/\bout of (?:extra )?usage\b/i.test(text) ? `You've hit your limit · ${text}` : text, atMs);
+  const until = quotaHoldUntil(/\bout of (?:extra )?usage\b/i.test(text) ? `You've hit your limit · ${text}` : text, atMs, localTz);
   if (until !== null) return { kind: "limit", until };
   return AUTH_FAIL_RE.test(text) || text.includes("AI 연결 필요") ? { kind: "login" } : null;
 }

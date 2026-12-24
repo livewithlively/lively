@@ -434,7 +434,7 @@ export function mountAiAccountPane(host: HTMLElement, o: { tab?: AiAccountTab } 
       if (u.state === 'ok') items.push(['계정 바꾸기', login]);
       items.push(['연결 끊기', () => {
         const last = connected.every((k) => k === key);
-        ask(id, focus, `${name} 연결을 끊을까요?`, last && w.runner.is_me ? '팀 워크스페이스 관리도 멈춥니다.' : '', '연결 끊기',
+        ask(id, focus, `${name} 연결을 끊을까요?`, last && w.runner.is_me ? '팀 워크스페이스 관리에 이 계정을 더 쓰지 않습니다.' : '', '연결 끊기',
           () => api('/api/ui/me/credential/delete', { method: 'POST', body: JSON.stringify({ kind: h?.kind, scope_key: '' }) }));
       }, 'red']);
       const pulled = u.state === 'limit' ? btn('계정 바꾸기', login) : u.state === 'expired' ? btn('다시 연결', login, open ? 'btn-ghost' : 'btn-primary') : null;

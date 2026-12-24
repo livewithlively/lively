@@ -60,6 +60,8 @@ export async function lastAuthFailureFor(requester: string): Promise<LastAuthFai
       `SELECT id, finished_at, result->'auth_failure'->>'label' AS label
          FROM org_task
         WHERE requester = $1 AND result -> 'auth_failure' IS NOT NULL
+          -- (#6830) 다른 계정으로 돈 판의 거절은 이 사람의 로그인 문제가 아니다.
+          AND (ai_account IS NULL OR ai_account = ANY(ARRAY['login:anthropic:' || requester, 'login:openai:' || requester]))
           -- ⚠ 기간을 자른다(#1675 리뷰). 두 가지를 동시에 막는다:
           --  ① org_task 는 지우는 경로가 없어 계속 자란다 — 이 조회는 '내 로그인' 화면을 열 때마다 돈다.
           --  ② 노드 **로컬** 자격으로 돌던 위탁의 실패도 여기 잡히는데, 그건 member_secret 을 다시 등록해도

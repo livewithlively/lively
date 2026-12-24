@@ -15,6 +15,10 @@ export interface DelegateTask {
   exec_profile?: string | null;
   /** #6744 — 이 위탁의 판에 거는 규칙(task-rules.ts 의 TaskRules). 없으면 NULL. */
   run_rules?: unknown;
+  /** #6830 — 이 판이 쓰는 AI 계정의 id(ai-accounts/choose.accountId). 없으면 의뢰자 자신의 자격으로 돈다. */
+  ai_account?: string | null;
+  /** #6830 — 이 업무를 맡은 에이전트. ai_account 와 함께만 있다. */
+  agent_key?: string | null;
   status: DelegateStatus; node_id: string | null; session_id: string | null; task_dir: string | null;
   attempt: number; max_attempts: number; timeout_sec: number;
   node_lost_at: string | null; result: Record<string, unknown> | null; error: string | null;
@@ -33,11 +37,15 @@ export async function createTask(input: {
   execProfile?: string | null;
   // #6744 — 이 위탁의 판에 거는 규칙(task-rules.ts). 비우면 컬럼을 안 쓴다. 게이트웨이 코드만 싣는다 — 사용자 입력을 여기로 넘기지 않는다.
   runRules?: TaskRules | null;
+  // #6830 — 이 판이 쓸 AI 계정. 비우면 컬럼을 안 쓴다. 게이트웨이가 고른 것만 싣는다 — 사용자 입력을 여기로 넘기지 않는다.
+  aiAccount?: string | null;
+  /** #6830 — 위 계정을 고른 업무를 맡은 에이전트. */
+  agentKey?: string | null;
 }): Promise<DelegateTask> {
   const harness = (input.harness ?? "").trim();   // 빈 값은 컬럼을 아예 안 써서 DB DEFAULT 가 살아 있게 한다
   const execProfile = (input.execProfile ?? "").trim();
-  const extraCols = [...(harness ? ["harness"] : []), ...(execProfile ? ["exec_profile"] : []), ...(input.runRules ? ["run_rules"] : [])];
-  const extraVals = [...(harness ? [harness] : []), ...(execProfile ? [execProfile] : []), ...(input.runRules ? [JSON.stringify(input.runRules)] : [])];
+  const extraCols = [...(harness ? ["harness"] : []), ...(execProfile ? ["exec_profile"] : []), ...(input.runRules ? ["run_rules"] : []), ...(input.aiAccount ? ["ai_account"] : []), ...(input.agentKey ? ["agent_key"] : [])];
+  const extraVals = [...(harness ? [harness] : []), ...(execProfile ? [execProfile] : []), ...(input.runRules ? [JSON.stringify(input.runRules)] : []), ...(input.aiAccount ? [input.aiAccount] : []), ...(input.agentKey ? [input.agentKey] : [])];
   const r = await itemsPool.query(
     `INSERT INTO org_task(requester, requester_session, prompt, subpath, repo, git_ref, flags, need_cpu, need_ram_mb, need_disk_mb,
                           needs_docker, node_pref, timeout_sec, max_attempts${extraCols.map((c) => `, ${c}`).join("")})
@@ -104,15 +112,16 @@ export async function runningCountByNode(): Promise<Map<string, number>> {
 }
 
 /**
- * 실행 중인 태스크 수 — 의뢰자·하네스·작업 폴더 접두로 좁힌다(#4012 T2: 같은 멤버의 codex 샌드박스 판은 한 번에 하나).
+ * 실행 중인 태스크 수 — 쓰는 AI 계정·하네스·작업 폴더 접두로 좁힌다(#4012 T2: 같은 로그인의 codex 샌드박스 판은 한 번에 하나).
+ *  계정을 적지 않은 판은 의뢰자의 ChatGPT 로그인으로 돈다(#6830) — 둘이 같은 로그인이면 함께 센다.
  *  `except` 는 지금 배정하려는 태스크 자신(재시도 중인 행이 자기를 세지 않게).
  */
-export async function runningCountFor(o: { requester: string; harness: string; taskDirPrefix: string; except?: number }): Promise<number> {
+export async function runningCountFor(o: { account: string; harness: string; taskDirPrefix: string; except?: number }): Promise<number> {
   const like = `${o.taskDirPrefix.replace(/[\\%_]/g, "\\$&")}/%`;
   const r = await itemsPool.query(
     `SELECT count(*)::int AS n FROM org_task
-      WHERE status='running' AND requester=$1 AND harness=$2 AND task_dir LIKE $3 ESCAPE '\\' AND id <> $4`,
-    [o.requester, o.harness, like, o.except ?? 0]);
+      WHERE status='running' AND COALESCE(ai_account, 'login:openai:' || requester)=$1 AND harness=$2 AND task_dir LIKE $3 ESCAPE '\\' AND id <> $4`,
+    [o.account, o.harness, like, o.except ?? 0]);
   return Number((r.rows[0] as { n?: number } | undefined)?.n ?? 0);
 }
 
