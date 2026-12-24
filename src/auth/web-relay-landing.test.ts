@@ -106,6 +106,13 @@ test("R8 팀 온보딩 표지가 있을 때만 팀용 한 장", async () => {
   assert.equal(all(root).find((e) => e.tag === "a")?.attrs.href, "lively://open", "앱으로 돌아가는 단추(#6748)");
   assert.ok(all(root).some((e) => e.className === "v2-relay-card v2-relay-liv") && all(root).some((e) => e.className === "v2-relay-face"));
   assert.deepEqual(relayLandingCopy(relayReturnOf("?slack_error=access_denied&relay_team=1")!), { title: "슬랙 연결을 마치지 못했어요", sub: "앱으로 돌아가 다시 시도해 주세요.", err: "access_denied" });
+  //  되지 않았으면 웃는 리브가 서지 않는다(원준 2026-12-25 «실패했는데 왜 좋아하면서 웃고 있어»). 표정이 말하므로 표식을 덧붙이지 않는다.
+  const liv = (search: string): { src?: string; mark: boolean } => {
+    const d = fakeDoc(); renderPublicRelayLanding(d, relayReturnOf(search)!); const els = all(d.byId["v2-root"]!), at = els.findIndex((e) => e.className.startsWith("v2-relay-face"));
+    return { src: els.find((e) => e.tag === "img")?.attrs.src, mark: all(els[at]!).some((e) => e.tag === "span") };
+  };
+  assert.deepEqual(liv("?slack=ok&relay_team=1"), { src: "media/liv-mascot.webp", mark: true });
+  assert.deepEqual(liv("?slack_error=access_denied&relay_team=1"), { src: "media/liv-sad.webp", mark: false }, "🔴 실패했는데 웃는 리브가 섰다");
   for (const v of ["", "0", "true", "11"]) assert.deepEqual(relayReturnOf(`?slack=ok&relay_team=${v}`), { app: "slack", label: "슬랙", ok: true, err: "" }, `🔴 relay_team=${v} 를 팀 표지로 읽었다`);
   assert.equal(relayReturnOf("?relay_team=1"), null, "🔴 결과 표지 없이 결과 화면을 띄운다");
   //  로그인된 탭의 결과 화면(v2/main.ts)도 같은 표지로 가르고, 읽은 뒤 주소에서 지운다.

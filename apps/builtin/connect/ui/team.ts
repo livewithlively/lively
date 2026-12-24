@@ -67,11 +67,9 @@ export const TEAM_UI_COPY = {
   //  (원준 2026-12-23 «그다음에 대한 안내 말고 로그인 화면에 대한 안내를 해 줘 · 워크스페이스 URL 은 어디 있고 찾아야 하는 건지») 브라우저에서 만나는 두 화면을 차례대로 보인다.
   //   로그인 화면의 글은 slack.com/signin 의 글 그대로다(2026-12-23 확인).
   slackSteps: [['슬랙에 로그인하기', '우리 팀이 목록에 있으면 로그인하지 않고 열기를 눌러요.'], ['허용 누르기', '우리 팀 워크스페이스가 맞는지 확인해요.']] as ReadonlyArray<readonly [string, string]>,
-  signT: '로그인하려면 이메일 주소를 입력하세요', signMail: 'name@work-email.com', signGo: '이메일로 로그인하기', signOr: '또는 다음으로 로그인', signIn: '이미 로그인하셨네요!', signWs: '우리 팀', signOpen: '열기',
+  signT: '로그인하려면 이메일 주소를 입력하세요', signMail: 'name@work-email.com', signGo: '이메일로 로그인하기', signIn: '이미 로그인하셨네요!', signWs: '우리 팀', signOpen: '열기',
   //  슬랙 허용 화면의 글 그대로(2026-12-22 캡처). «승인하지 않은 앱» 은 여기 그림에만 둔다 — 따로 설명하면 오히려 불안하다(원준 2026-12-22).
   slackWinT: 'Slack에 Lively 액세스 허용', slackWinFlag: 'Slack에서 승인하지 않은 앱', slackWinQ: '어디에서 Lively 앱을 사용하고 싶으세요?', slackWinWs: '우리 팀 워크스페이스',
-  slackWinP: 'Lively 앱이 볼 수 있는 정보', slackWinPs: ['나에 관한 콘텐츠와 정보', '채널과 대화에 관한 콘텐츠와 정보', '내 워크스페이스에 관한 콘텐츠와 정보'],
-  slackWinA: 'Lively 앱이 취할 수 있는 작업', slackWinAs: ['내 작업 수행', '채널과 대화에서 작업 수행', '내 워크스페이스에서 작업 수행'],
   //  (원준 2026-12-23 «우리 채널 고르기 걸음 있어 · 도구 고르기도 만들어 놨잖아») 사원증 다음의 두 장.
   chT: '리브가 읽을 슬랙 채널을 골라 주세요', chS: '비공개 채널은 리브를 초대하기 전까지 그대로 비공개예요.',
   chFind: '채널 검색', chNone: '찾는 채널이 없어요.', chAll: '모두', chCount: (n: number): string => `${n}개 선택`, chGo: '계속', chSaving: '저장하는 중이에요',
@@ -83,12 +81,6 @@ export const TEAM_UI_COPY = {
 export type SlackGuidePhase = 'ask' | 'opening' | 'wait';
 export interface SlackGuide { node: HTMLElement; paint(s: { phase: SlackGuidePhase; err: string; unified: boolean } | null): void }
 const LOCK_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="7" width="9" height="6.5" rx="1.6"/><path d="M5.5 7V5.2a2.5 2.5 0 0 1 5 0V7"/></svg>';
-/** 슬랙 허용 화면의 권한 줄 아이콘 — 나 · 채널과 대화 · 워크스페이스. */
-const PERM_SVG = [
-  '<svg viewBox="0 0 16 16"><circle cx="8" cy="5.2" r="2.4"/><path d="M3.6 13c.3-2.6 2-3.9 4.4-3.9s4.1 1.3 4.4 3.9z"/></svg>',
-  '<svg viewBox="0 0 16 16"><path d="M8 2.6a5.4 5.4 0 1 0 0 10.8h5.1l-1.3-1.7A5.4 5.4 0 0 0 8 2.6z"/></svg>',
-  '<svg viewBox="0 0 16 16"><path d="M2.8 2.8h4v4h-4zM9.2 2.8h4v4h-4zM2.8 9.2h4v4h-4zM9.2 9.2h4v4h-4z"/></svg>',
-];
 const svgIcon = (cls: string, svg: string): HTMLElement => { const n = el('span', { class: cls, 'aria-hidden': 'true' }) as HTMLElement; n.innerHTML = svg; return n; };   // 정적 문자열
 /** 누를 곳 표시 — 손가락과 «여기를 눌러요». */
 const hereMark = (): HTMLElement => el('span', { class: 'cnh-tbw-here' }, svgIcon('', '<svg viewBox="0 0 24 24"><path d="M5 3l14 8-6.2 1.6L10 19z"/></svg>'), el('em', { text: TEAM_UI_COPY.slackHere })) as HTMLElement;
@@ -96,25 +88,20 @@ const hereMark = (): HTMLElement => el('span', { class: 'cnh-tbw-here' }, svgIco
 const winHead = (logo: HTMLElement, tab: string, host: string): HTMLElement[] => [
   el('div', { class: 'cnh-tbw-bar' }, el('i'), el('i'), el('i'), el('span', { class: 'cnh-tbw-tab' }, logo, el('span', { text: tab }))) as HTMLElement,
   el('div', { class: 'cnh-tbw-addr' }, svgIcon('cnh-tbw-lock', LOCK_SVG), el('b', { text: host })) as HTMLElement];
-const GOOGLE_SVG = '<svg viewBox="0 0 24 24"><path fill="#4285F4" d="M22.6 12.2c0-.8-.1-1.5-.2-2.2H12v4.300h5.900a5 5 0 0 1-2.200 3.300v2.700h3.500c2.100-1.900 3.400-4.700 3.400-8.100z"/><path fill="#34A853" d="M12 23c3 0 5.500-1 7.300-2.700l-3.500-2.700c-1 .7-2.300 1.100-3.800 1.100-2.900 0-5.300-1.900-6.200-4.600H2.200v2.800A11 11 0 0 0 12 23z"/><path fill="#FBBC05" d="M5.800 14.100a6.600 6.600 0 0 1 0-4.200V7.100H2.200a11 11 0 0 0 0 9.900z"/><path fill="#EA4335" d="M12 5.400c1.600 0 3.100.6 4.200 1.600l3.100-3.100A11 11 0 0 0 2.200 7.100l3.600 2.800C6.700 7.300 9.100 5.400 12 5.400z"/></svg>';
-const APPLE_SVG = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M17 12.600c0-2.300 1.900-3.400 2-3.500-1.100-1.600-2.800-1.800-3.400-1.800-1.400-.1-2.800.9-3.500.9s-1.800-.8-3-.8c-1.500 0-2.900.9-3.700 2.200-1.600 2.700-.4 6.800 1.100 9 .8 1.100 1.700 2.300 2.900 2.300s1.600-.7 3-.7 1.800.7 3 .7c1.300 0 2.100-1.100 2.800-2.200.9-1.300 1.300-2.500 1.300-2.600 0 0-2.500-1-2.500-3.500zM14.700 5.700c.6-.8 1.100-1.800 1-2.900-.9 0-2 .6-2.700 1.400-.6.7-1.100 1.800-1 2.800 1 .1 2.100-.5 2.700-1.300z"/></svg>';
 const slackBrand = (): HTMLElement => el('div', { class: 'cnh-sgw-logo' }, svcTile('slack', '슬랙', true), el('b', { text: 'slack' })) as HTMLElement;
-/** 슬랙의 로그인 화면 그림 — 이메일 · Google · Apple, 이미 로그인한 워크스페이스 목록. 워크스페이스 주소를 묻는 화면이 아니다(시작 주소가 이 화면으로 보낸다). */
+/** 슬랙의 로그인 화면 그림 — 이메일과 이미 로그인한 워크스페이스 목록. 다른 로그인 방법(Google · Apple)은 누를 것이 아니라 그리지 않는다. 워크스페이스 주소를 묻는 화면이 아니다(시작 주소가 이 화면으로 보낸다). */
 function slackSignInWin(): HTMLElement {
   const C = TEAM_UI_COPY;
   return el('div', { class: 'cnh-tbw cnh-sgw', 'data-k': 'sign', 'aria-hidden': 'true' },
     ...winHead(svcTile('slack', '슬랙', true) as HTMLElement, 'Slack', 'slack.com'),
     el('div', { class: 'cnh-sgw-sign' }, slackBrand(), el('b', { class: 'cnh-sgw-st', text: C.signT }),
-      el('span', { class: 'cnh-sgw-in', text: C.signMail }), el('span', { class: 'cnh-sgw-mail', text: C.signGo }), el('span', { class: 'cnh-sgw-or', text: C.signOr }),
-      el('span', { class: 'cnh-sgw-so' }, el('i', {}, svgIcon('', GOOGLE_SVG), 'Google'), el('i', {}, svgIcon('', APPLE_SVG), 'Apple')),
+      el('span', { class: 'cnh-sgw-in', text: C.signMail }), el('span', { class: 'cnh-sgw-mail', text: C.signGo }),
       el('span', { class: 'cnh-sgw-had', text: C.signIn }),
       el('span', { class: 'cnh-sgw-ws' }, el('i', { text: C.signWs.slice(0, 1) }), el('b', { text: C.signWs }), el('em', { text: C.signOpen })))) as HTMLElement;
 }
-/** 슬랙의 실제 허용 화면 그림 — 슬랙에 Lively 앱을 추가할 때 뜨는 화면이다. */
+/** 슬랙의 실제 허용 화면 /** 슬랙의 실제 허용 화면 그림 — 슬랙에 Lively 앱을 추가할 때 뜨는 화면이다. 권한 목록은 그리지 않는다: 그림이 세로로 길어져 아래 단추가 화면 밖으로 나갔다(원준 2026-12-25). */
 function slackConsentWin(): HTMLElement {
   const C = TEAM_UI_COPY;
-  const perms = (title: string, rows: readonly string[]): HTMLElement => el('div', { class: 'cnh-sgw-ps' }, el('b', { text: title }),
-    ...rows.map((t, i) => el('span', { class: 'cnh-sgw-p' }, svgIcon('', PERM_SVG[i] ?? ''), t, el('i')))) as HTMLElement;
   return el('div', { class: 'cnh-tbw cnh-sgw', 'data-k': 'allow', 'aria-hidden': 'true' },
     ...winHead(svcTile('slack', '슬랙', true) as HTMLElement, 'Slack', 'slack.com'),
     slackBrand(),
@@ -122,7 +109,6 @@ function slackConsentWin(): HTMLElement {
       el('div', { class: 'cnh-sgw-l' }, el('span', { class: 'cnh-sgw-app' }, el('i')), el('b', { class: 'cnh-sgw-t', text: C.slackWinT }),
         el('span', { class: 'cnh-sgw-flag' }, svgIcon('', '<svg viewBox="0 0 16 16"><path d="M3.5 14V2.8h9l-2 3 2 3h-9"/></svg>'), C.slackWinFlag, el('i', { text: '?' })),
         el('span', { class: 'cnh-sgw-q', text: C.slackWinQ }), el('span', { class: 'cnh-sgw-sel' }, el('i'), C.slackWinWs, el('em'))),
-      el('div', { class: 'cnh-sgw-r' }, el('div', { class: 'cnh-sgw-box' }, perms(C.slackWinP, C.slackWinPs), perms(C.slackWinA, C.slackWinAs))),
       el('div', { class: 'cnh-sgw-btns' }, el('i', { text: '취소' }), el('i', { class: 'cnh-sgw-ok' }, '허용', hereMark())))) as HTMLElement;
 }
 /**
