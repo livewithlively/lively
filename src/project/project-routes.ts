@@ -242,10 +242,15 @@ function mountProjectRoutes(app: express.Express, auth: express.RequestHandler, 
   const isV6 = prefix.includes("/v6/");  // AGENTS.md 생성·규칙 엔드포인트는 v6 전용(getProject 가 v6).
   //  #6793 — 이 프로젝트의 파일·규칙을 바꾸는 요청이면 «AGENTS.md 를 맞춰 둔 자리» 기억을 지운다(agents-md.ts ensureAgentsMd).
   //   매니페스트가 바뀐 것 없는 호출에서 저장소를 건드리지 않게 된 대신, 게이트웨이로 들어온 변경 뒤에는 바로 다음 호출이 끝까지 간다.
-  //   읽기(GET·HEAD)는 기억을 건드리지 않는다. 막는 것이 없다 — 판정·권한은 아래 각 라우트가 종전대로 한다.
+  //   들어올 때와 **끝났을 때** 두 번 지운다 — 올리기는 본문을 받는 동안 길게 열려 있고, 그사이 다른 요청이 옛 파일을 보고
+  //   «맞춰 뒀다» 고 적을 수 있다. 읽기(GET·HEAD)는 건드리지 않는다. 막는 것이 없다 — 판정·권한은 아래 각 라우트가 종전대로 한다.
   if (isV6) {
-    app.use(`${prefix}/:id`, (req, _res, next) => {
-      if (req.method !== "GET" && req.method !== "HEAD") forgetAgentsMd(Number(req.params.id));
+    app.use(`${prefix}/:id`, (req, res, next) => {
+      if (req.method !== "GET" && req.method !== "HEAD") {
+        const id = Number(req.params.id);
+        forgetAgentsMd(id);
+        res.once("close", () => forgetAgentsMd(id));   // 다 보냈을 때도, 도중에 끊겼을 때도 온다
+      }
       next();
     });
   }

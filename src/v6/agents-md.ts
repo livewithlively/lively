@@ -202,14 +202,17 @@ const ENSURE_FRESH_MS = 60_000;
 const ENSURE_MEMO_MAX = 2_000;
 const ensured = new Map<string, { digest: string; at: number; projectId: number }>();
 const ensuring = new Map<string, Promise<void>>();
+//  지금 도는 재생성 — 도는 사이에 forgetAgentsMd 가 오면 «낡음» 으로 찍힌다. 파일이 바뀌기 전에 읽은 것으로 «맞춰 뒀다» 고 적지 않는다.
+const runs = new Set<{ projectId: number; stale: boolean }>();
 
 /** 시험 전용 — 이 프로세스의 «맞춰 둔 자리» 기억을 비운다 */
-export function resetAgentsMdMemo(): void { ensured.clear(); ensuring.clear(); }
+export function resetAgentsMdMemo(): void { ensured.clear(); ensuring.clear(); runs.clear(); }
 
 /** 그 프로젝트의 «맞춰 둔 자리» 기억을 지운다 — 다음 ensureAgentsMd 는 끝까지 간다. 워크스페이스는 가리지 않는다(더 지울 뿐이다). */
 export function forgetAgentsMd(projectId: number): void {
   if (!Number.isSafeInteger(projectId) || projectId <= 0) return;
   for (const [k, v] of ensured) if (v.projectId === projectId) ensured.delete(k);
+  for (const r of runs) if (r.projectId === projectId) r.stale = true;
 }
 
 //  열쇠 — 매니지드 게이트웨이 하나가 여러 워크스페이스를 서빙하고 프로젝트 id 는 워크스페이스끼리 겹친다(project-storage «이관»).
@@ -241,10 +244,13 @@ export async function ensureAgentsMd(projectId: number, store?: ProjectStorage, 
     const running = ensuring.get(key);
     if (running) { await running.catch(() => { /* 아래에서 다시 간다 */ }); if (ensured.get(key)?.digest === digestHash) return; }
   }
+  const mine = { projectId: p.id, stale: false };
+  runs.add(mine);
   const run = writeAgentsMd(p, st, digest, manualOverride).then(() => {
+    if (mine.stale) return;   // 도는 사이 그 프로젝트의 파일이 바뀌었다 — 다음 호출이 다시 본다
     if (ensured.size >= ENSURE_MEMO_MAX) ensured.clear();
     ensured.set(key, { digest: digestHash, at: Date.now(), projectId: p.id });
-  });
+  }).finally(() => { runs.delete(mine); });
   if (manualOverride === undefined) ensuring.set(key, run);
   try { await run; }
   finally { if (ensuring.get(key) === run) ensuring.delete(key); }

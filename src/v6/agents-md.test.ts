@@ -1,4 +1,4 @@
-// AGENTS.md 생성기의 «바뀐 것이 없으면 저장소를 건드리지 않는다» (#6793) — 사양 엣지 표 R1~R14 를 행마다 잠근다.
+// AGENTS.md 생성기의 «바뀐 것이 없으면 저장소를 건드리지 않는다» (#6793) — 사양 엣지 표 R1~R16 를 행마다 잠근다.
 //
 // 왜: 매니페스트(동기화 훅이 이벤트마다 부른다)·주입 문맥이 매번 ensureAgentsMd 를 부른다. 매니지드에선 저장소 op 하나가
 //  구성원 경계 중계로 node 를 새로 띄워(0.1~0.25초), 바뀐 것이 없어도 다섯 번을 차례로 띄우던 것이 매니페스트 한 번을 1초로 만들었다
@@ -9,9 +9,13 @@ import test from "node:test";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import type { AddressInfo } from "node:net";
+import express from "express";
+import { InvalidTokenError } from "@modelcontextprotocol/sdk/server/auth/errors.js";
 import { ensureAgentsMd, forgetAgentsMd, resetAgentsMdMemo, setAgentsMdDeps } from "./agents-md.js";
 import { RULES_MARK, CLAUDE_IMPORT } from "./agents-md-rules.js";
 import { installTenantSlugResolver } from "../terminal/catalog.js";
+import { registerProjectV6Routes } from "../project/project-routes.js";
 import type { ProjectStorage } from "../project/project-storage.js";
 
 type Op = { op: string; path?: string };
@@ -235,4 +239,60 @@ test("R14 forgetAgentsMd 에 잘못된 id 를 주면 아무것도 지우지 않�
     await ensureAgentsMd(7, s.st);
     assert.deepEqual(s.ops.slice(a), [], "엉뚱한 id 가 이 프로젝트의 기억을 지웠다");
   } finally { s.done(); }
+});
+
+test("R15 ★ 재생성이 도는 사이에 파일이 바뀌면(forgetAgentsMd) «맞춰 뒀다» 고 적지 않는다 — 다음 호출이 낡은 자동 영역을 고친다", async () => {
+  const s = setup();
+  try {
+    await ensureAgentsMd(7, s.st);
+    const good = s.files.get(s.agents) ?? "";
+    //  재생성을 «파일을 읽은 뒤 · 끝나기 전» 에 세운다 — 마지막 걸음(폴더 바인딩 기록)이 문을 기다린다.
+    let reached = (): void => { /* 아래에서 채운다 */ }, open = (): void => { /* 아래에서 채운다 */ };
+    const atGate = new Promise<void>((r) => { reached = r; });
+    const gate = new Promise<void>((r) => { open = r; });
+    setAgentsMdDeps({
+      getProject: async () => JSON.parse(JSON.stringify(s.project)) as never,
+      upsertBinding: (async () => { reached(); await gate; }) as never,
+    });
+    forgetAgentsMd(7);                                              // 올리기 요청이 들어왔다
+    const running = ensureAgentsMd(7, s.st);                        // 본문을 받는 동안 다른 요청이 옛 파일을 읽었다
+    await atGate;
+    s.files.set(s.agents, good.replace("# 시험", "# 낡은 머리"));    // 올리기가 파일을 바꾸고
+    forgetAgentsMd(7);                                              // 끝났다
+    open();
+    await running;
+    await ensureAgentsMd(7, s.st);
+    assert.equal(s.files.get(s.agents), good, "바뀌기 전에 읽은 결과를 «맞춰 뒀다» 고 적어 낡은 자동 영역이 남았다");
+  } finally { s.done(); }
+});
+
+test("R16 라우트 배선 — 그 프로젝트를 바꾸는 요청은 들어올 때와 끝났을 때 기억을 지우고, 읽기는 지우지 않는다", async () => {
+  const s = setup();
+  const app = express();
+  //  인증 자리에서 끝낸다(401 — 권한 판정은 이 시험의 대상이 아니다). 그 자리에서 한 번 불러, 요청이 도는 동안 다른 요청이 기억을 새로 만든 것을 흉내 낸다.
+  let during = 0;
+  const verifier = { verifyAccessToken: async () => {
+    const before = s.ops.length;
+    await ensureAgentsMd(7, s.st);
+    during = s.ops.length - before;
+    throw new InvalidTokenError("test");   // 응답 머리에 실린다 — 한글이면 머리 값이 못 된다
+  } };
+  const never = async (): Promise<never> => { throw new Error("인증을 지나면 안 된다"); };
+  registerProjectV6Routes(app, verifier as never, { getProject: never, isProjectMember: never, listProjectActivities: never, ensureFolder: never } as never);
+  const server = app.listen(0, "127.0.0.1");
+  try {
+    await new Promise((r) => server.once("listening", r));
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/ui/v6/projects/7/file?path=AGENTS.md`;
+    const headers = { authorization: "Bearer x" };
+    await ensureAgentsMd(7, s.st);
+    during = -1;
+    assert.equal((await fetch(url, { headers })).status, 401);
+    assert.notEqual(during, -1, "배선: 요청이 인증 자리까지 닿아야 한다");
+    assert.equal(during, 0, "읽기 요청이 기억을 지웠다");
+    assert.equal((await fetch(url, { method: "PUT", body: "x", headers })).status, 401);
+    assert.ok(during > 0, "바꾸는 요청이 들어올 때 기억을 지우지 않았다");
+    const after = s.ops.length;
+    await ensureAgentsMd(7, s.st);
+    assert.ok(s.ops.length > after, "바꾸는 요청이 끝난 뒤에도 그사이 생긴 기억이 남았다");
+  } finally { server.closeAllConnections(); server.close(); s.done(); }
 });
