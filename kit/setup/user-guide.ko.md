@@ -206,11 +206,11 @@ lively uninstall --dry-run  # 무엇이 지워질지만 보기(아무것도 안 
 옵션(Mac uninstall-mac.sh): `--dry-run`(미리보기만) · `--purge`(완전 삭제) · `--harness claude|codex`(한 하네스만) · `--yes`(확인 생략).
 
 > **임시로 조용히/격리하고 싶을 뿐**이라면 제거하지 말고 **실행 모드**를 쓰세요(설치는 그대로): 그 세션만 `lively run --readonly`(읽되 라이블리에 안 씀) 또는 `lively run --incognito`(라이블리 전혀 안 씀·클린룸), 디폴트는 `lively mode <normal|readonly|incognito>`. 훅만 잠깐 끄려면 `LIVELY_OFF=1`. 제거(uninstall)는 영구적입니다.
-> 토큰 회수는 관리자 몫입니다 — 이직 시엔 관리자에게도 알려 서버에서 접속 권한을 끊어달라고 하세요([온보딩.md](온보딩.md) 오프보딩).
+> 토큰 회수는 관리자 몫입니다 — 이직 시엔 관리자에게도 알려 서버에서 접속 권한을 끊어달라고 하세요([온보딩](onboarding.ko.md) 오프보딩).
 
 ---
 
 ### (관리자용 메모)
 멤버 설치는 git clone 이 아니라 게이트웨이가 서빙하는 **한 줄 명령**으로 합니다 — `curl -fsSL <게이트웨이>/cli | sh`(Windows: `irm <게이트웨이>/cli.ps1 | iex`, 관리 화면의 설치 안내가 주소를 채워 줍니다). 명령에는 토큰이 없습니다 — 설치 끝의 `lively login` 이 브라우저 승인으로 토큰을 받고, 브라우저 로그인을 못 쓰는 서버면 가림 입력으로 받습니다. 키트·훅·MCP 등록은 CLI 가 게이트웨이의 `/install` 번들로 합니다. MCP 등록 라벨(기본 `lively`)의 단일 출처는 `lively/scripts/register-clients.sh` — 변경은 거기 먼저.
 
-게이트웨이(`lively`)는 사내망에서 reachable 해야 하고, 클라이언트가 외부면 노출/터널 필요. 멤버 추가·신원(이메일·Discord·ClickUp 연결)은 관리 UI `[구성원]` 탭에서 — 상세는 [온보딩.md](온보딩.md).
+게이트웨이(`lively`)는 사내망에서 reachable 해야 하고, 클라이언트가 외부면 노출/터널 필요. 멤버 추가·신원(이메일·Discord·ClickUp 연결)은 관리 UI `[구성원]` 탭에서 — 상세는 [온보딩](onboarding.ko.md).

@@ -475,7 +475,7 @@ function publish(orgRoot, target, harness, orgName) {
   copied.push("setup/register-clients.sh");
 
   // 가이드 md — 멤버가 번들에서 바로 읽도록 발행물에 포함 (생성물 헤더 부착, 소스=KIT_ROOT)
-  for (const g of ["setup/사용가이드.md", "setup/온보딩.md"]) {
+  for (const g of ["setup/user-guide.ko.md", "setup/onboarding.ko.md"]) {
     const src = kitAbs(g);
     if (!existsSync(src)) continue;
     const body = readFileSync(src, "utf8");
@@ -599,7 +599,9 @@ export function buildKitBundle(target, { orgName = "조직", orgLabel = "org", h
   }
 
   // 가이드 md(멤버가 번들에서 바로 읽음)
-  for (const g of ["setup/사용가이드.md", "setup/온보딩.md"]) {
+  //  ⚠ 묶음에 넣는 파일 이름은 ASCII 로만 짓는다(#6879) — 한글 이름이 하나라도 있으면 영어·일본어 윈도우의 tar.exe 3.8.9 가 풀다가
+  //   실패로 끝나 설치와 자동 업데이트가 통째로 멈춘다. kit-bundle-names.test.mjs 가 지킨다.
+  for (const g of ["setup/user-guide.ko.md", "setup/onboarding.ko.md"]) {
     const src = kitAbs(g); if (!existsSync(src)) continue;
     writeFileSync(join(target, g), `<!-- 생성물 — 수정은 kit/${g} 에서 -->\n${readFileSync(src, "utf8")}`); copied.push(g);
   }
