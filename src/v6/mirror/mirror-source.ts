@@ -51,7 +51,7 @@ function slackMessageChangeKey(text: string): string {
 // 내용을 뽑지 않은 슬랙 파일의 본문([BINARY] …, connectors/slack.ts buildBinaryStub)은 이름 · 종류 · 크기만 본다. 뒤에 적히는 주소 · 채널 · 올린 사람은
 //  읽은 계정에 따라 다르다 — 슬랙은 파일 주소에 요청한 계정의 번호를 넣는다. 그대로 견주면 수집기 둘이 같은 파일을 읽을 때마다 «바뀐 것» 이 되어 증류가 끝없이 다시 판정한다(#6131).
 function slackFileChangeKey(text: string): string {
-  return text.startsWith("[BINARY]") ? text.split(/\n| (?:url|channel|uploader)=/, 1)[0] : text;
+  return text.startsWith("[BINARY]") ? text.split("\n", 1)[0].replace(/(?: url=\S+)?(?: channel=\S+)?(?: uploader=.*)?$/, "") : text;
 }
 
 // slack/gmail/discord message(및 미정제 raw) → source(자료) 멱등 upsert (#541). distill 이 여기서 지식을 증류(source→knowledge).

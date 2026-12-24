@@ -187,6 +187,7 @@ test("S10 내용을 뽑지 않은 slack 파일은 이름·종류·크기가 같�
     ["한쪽만 올린 사람을 앎", stub(), stub({ by: null })],
     ["한쪽만 주소와 채널이 있음", stub(), stub({ url: null, channel: null })],
     ["안내 문장", stub(), stub({ guide: "내용을 뽑지 않은 파일입니다." })],
+    ["이름에 url= 과 channel= 이 든 파일의 주소", stub({ name: "a url=b channel=c.pdf" }), stub({ name: "a url=b channel=c.pdf", url: "https://acme.slack.com/files/U222/F1/ir.pdf" })],
     ["주소도 채널도 올린 사람도 없는 껍데기의 안내 문장", stub({ url: null, channel: null, by: null }), stub({ url: null, channel: null, by: null, guide: "내용을 뽑지 않은 파일입니다." })],
   ];
   for (const [what, a, b] of same) {
@@ -198,6 +199,7 @@ test("S10 내용을 뽑지 않은 slack 파일은 이름·종류·크기가 같�
 
 test("S11 slack 파일이 실제로 달라지면 변경 — 이름·종류·크기·제목, 뽑은 글, 다른 출처", async () => {
   assert.equal(await file(stub(), stub({ size: 5953289 })), true, "크기");
+  assert.equal(await file(stub({ name: "a url=b channel=c.pdf" }), stub({ name: "a url=b channel=c.pdf", size: 5953289 })), true, "이름에 url= 과 channel= 이 든 파일의 크기");
   assert.equal(await file(stub(), stub({ name: "IR 덱 최종2.pdf" })), true, "이름");
   assert.equal(await file(stub(), stub({ mime: "image/png" })), true, "종류");
   assert.equal(await file(stub(), stub(), ["초안", "최종"]), true, "제목");
@@ -209,14 +211,14 @@ test("S11 slack 파일이 실제로 달라지면 변경 — 이름·종류·크�
 });
 
 /** 이 계정으로 같은 채널의 파일을 읽는다. 슬랙은 파일 주소에 올린 사람(U1)이 아니라 요청한 계정의 번호를 넣는다. */
-async function readFileAs(me: string, token: string, mode: "user" | "bot"): Promise<RawItem> {
+async function readFileAs(me: string, token: string, mode: "user" | "bot", size = 100): Promise<RawItem> {
   const channels: SlackConversation[] = [{ id: "C1", name: "공지" }];
   const answers: Record<string, unknown> = {
     "auth.test": { ok: true, team_id: "T1", url: "https://acme.slack.com/" },
     "users.list": { ok: true, members: [{ id: "U1", name: "alice", profile: { display_name: "앨리스" } }] },
     "conversations.list": { ok: true, channels }, "users.conversations": { ok: true, channels },
     "conversations.history": { ok: true, messages: [] },
-    "files.list": { ok: true, paging: { pages: 1 }, files: [{ id: "F1", name: "ir.pdf", title: "IR 덱", filetype: "pdf", mimetype: "application/pdf", size: 100, user: "U1", channels: ["C1"],
+    "files.list": { ok: true, paging: { pages: 1 }, files: [{ id: "F1", name: "ir.pdf", title: "IR 덱", filetype: "pdf", mimetype: "application/pdf", size, user: "U1", channels: ["C1"],
       created: 1790000000, permalink: `https://acme.slack.com/files/${me}/F1/ir.pdf` }] },
   };
   const real = globalThis.fetch;
@@ -230,8 +232,10 @@ async function readFileAs(me: string, token: string, mode: "user" | "bot"): Prom
   throw new Error("배선: 파일이 수집되지 않았다");
 }
 
-test("S12 계정이 다른 수집기 둘이 같은 slack 파일을 번갈아 읽어도 변경 아님", async () => {
+test("S12 계정이 다른 수집기 둘이 같은 slack 파일을 번갈아 읽어도 변경 아님 — 크기가 달라지면 변경", async () => {
   const byMember = await readFileAs("U222", "xoxp-test", "user"), byBot = await readFileAs("UBOT", "xoxb-test", "bot");
   assert.notEqual(byMember.body, byBot.body, "배선: 두 계정이 읽은 본문이 달라야 이 시험에 뜻이 있다");
   for (const [a, b] of [[byMember, byBot], [byBot, byMember]]) assert.equal(await file(a.body!, b.body!, [a.title!, b.title!]), false);
+  const bigger = await readFileAs("UBOT", "xoxb-test", "bot", 101);
+  assert.equal(await file(byMember.body!, bigger.body!, [byMember.title!, bigger.title!]), true, "크기가 달라지면 변경");
 });
