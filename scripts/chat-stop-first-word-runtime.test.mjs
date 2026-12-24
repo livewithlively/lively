@@ -15,6 +15,8 @@
 //   S6  409 stopped:false(컴퓨터 무응답)                     → /restore 없음 · 실패 표시
 //   S7  멤버 PC 세션 · /prompt → queued:true                 → «그 컴퓨터로 전달했어요» 를 말하지 않는다
 //   S8  멤버 PC 세션 · /prompt → {ok:true}(곧장 넣음)         → «그 컴퓨터로 전달했어요»(무회귀)
+//   S9  액자 «없음» → 같은 번호로 새로 뜬 «살아 있음» 행 → 말 → 기다리지 않고 안내를 걷고 터미널로 · 곧바로 /prompt(#6827)
+//   S10 액자 «없음» → 뜬 시각이 같은 낡은 «살아 있음» 행 → 말  → S1 과 같다(뜬 시각이 실려 와도 낡은 행에는 속지 않는다)
 //
 //  가짜는 «서버»(기록 · 큐 · 복원 · 프롬프트)뿐이다. 세션 화면은 실제 모듈(web/session-chat.ts)을 싣는다.
 //  fail-first: `SRC_ROOT=<옛 트리>`(web/ · public/styles 가 있는 곳)로 옛 코드를 물린다. 크롬이 없는 면에서는 조용히 건너뛴다.
@@ -126,6 +128,36 @@ async function PAGE_MAIN() {
     await say(s2.box, "첫 말 S2");
     R.s2 = postsOf("box-s2");
 
+    //  S9 · S10 — 목록 행에는 그 판이 뜬 시각(created)이 실린다. 그 컴퓨터가 같은 번호로 새로 띄웠으면 이 값이 더 늦다.
+    const born = (id, at) => row(id, true, { node: "guest-1", raw: { created: at } });
+    const s9 = mount("box-s9", true, term, { node: "guest-1", raw: { created: now - 600 } });
+    await sleep(600);
+    R.s9Posted = frameSaysGone(s9.box, "box-s9");
+    await sleep(400);
+    R.s9Note = /아래에 말을 걸면/.test(s9.box.innerText);
+    s9.h.update(born("box-s9", now));
+    await sleep(500);
+    R.s9After = { note: /세션이에요/.test(s9.box.innerText), frames: frames(s9.box) };
+    R.s9Again = [];      // 한 번 더 꺼졌다 다시 떠도 같다
+    for (const at of [now + 60, now + 120]) {
+      frameSaysGone(s9.box, "box-s9");
+      await sleep(400);
+      s9.h.update(born("box-s9", at));
+      await sleep(500);
+      R.s9Again.push(frames(s9.box));
+    }
+    await say(s9.box, "첫 말 S9");
+    R.s9 = postsOf("box-s9");
+    const s10 = mount("box-s10", true, term, { node: "guest-1", raw: { created: now - 600 } });
+    await sleep(600);
+    R.s10Posted = frameSaysGone(s10.box, "box-s10");
+    await sleep(400);
+    s10.h.update(born("box-s10", now - 600));
+    await sleep(500);
+    R.s10Frames = frames(s10.box);
+    await say(s10.box, "첫 말 S10");
+    R.s10 = postsOf("box-s10");
+
     //  S4 — 화면은 살아 있다고 믿는데 서버가 «멈춘 세션» 이라고 돌려보낸다.
     PROMPT["box-s4"] = { st: 409, body: { error: "멈춘 세션이에요 — 다시 띄운 뒤 이 말을 넣어야 합니다.", stopped: true, canRevive: true, moved: false } };
     const s4 = mount("box-s4", true, { terminalSrc: () => null });
@@ -192,6 +224,10 @@ check(eq(R.s1, ["restore", "prompt"]), "★ S1 낡은 «살아 있음» 행 뒤�
 check(R.s1Count === 1, "S1 말풍선은 하나다", R.s1Count);
 check(R.s3Frames === 0, "S3 낡은 행으로 죽은 터미널에 다시 붙지 않는다", R.s3Frames);
 check(eq(R.s2, ["prompt"]), "S2 목록이 따라잡은 뒤 «살아 있음» 이면 되살리지 않고 곧바로 넣는다(과잉 고정 없음)", R.s2);
+check(R.s9Posted && R.s9Note && R.s9After?.note === false && R.s9After.frames === 1, "★ S9 같은 번호로 새로 뜬 판이면 기다리지 않고 «멈췄다» 안내를 걷고 터미널로 돌아간다", { p: R.s9Posted, note: R.s9Note, after: R.s9After });
+check(eq(R.s9Again, [1, 1]), "S9 또 꺼졌다 다시 떠도 매번 돌아간다", R.s9Again);
+check(eq(R.s9, ["prompt"]), "S9 새로 뜬 판에 친 말은 되살리지 않고 곧바로 넣는다", R.s9);
+check(R.s10Posted && R.s10Frames === 0 && eq(R.s10, ["restore", "prompt"]), "S10 뜬 시각이 같은 낡은 행에는 속지 않는다", { p: R.s10Posted, f: R.s10Frames, posts: R.s10 });
 check(eq(R.s4, ["prompt", "restore", "prompt"]), "★ S4 서버가 «멈춘 세션» 409 로 돌려보내면 그 자리에서 되살리고 같은 말을 넣는다", R.s4);
 check(R.s4Count === 1 && !R.s4Err, "S4 말풍선 하나 · 실패 표시 없음", { n: R.s4Count, err: R.s4Err });
 check(eq(R.s5, ["prompt"]) && R.s5Err && R.s5Back === "첫 말 S5", "S5 되살릴 수 없는 멈춤 → 되살리지 않고 실패를 말하고 글을 돌려준다", { p: R.s5, err: R.s5Err, back: R.s5Back });

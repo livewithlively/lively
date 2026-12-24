@@ -50,7 +50,8 @@ import { resolveSessionDir } from "../sessions/session-desired.js";
 import { getSessionState, deleteSessionState, setClaudeSessionId, markSessionExited, markSessionEnded, markSessionSuperseded, resolveSessionSuccessor, retiredSessionIds, conversationPeers, clearSessionStopNote, switchSessionAi, switchedFromFiles, type SessionState } from "../sessions/session-state.js";   // #2231 — 복원된 옛 id 는 지우지 않고 이정표로 남긴다 · #3891 같은 대화를 도는 세션 후보
 import { harnessEndVerdict } from "../sessions/session-end.js";   // #4783 — 하네스가 스스로 끝났다는 런처 보고의 판정(순수)
 import { conversationHolderOnNode, heldRestoreMessage } from "./restore-held.js";   // #6163 — 대화를 쥔 프로세스가 살아 있으면 복원이 새로 띄우지 않는다
-import { adoptVerdict, createKeyedSerializer, type AdoptProbe } from "./restore-adopt.js";   // #3891 — 복원을 다시(또는 동시에) 불러도 같은 대화를 둘로 만들지 않는다
+import { restoreKey, restoreSerial } from "./restore-line.js";   // #6827 — 자동 다시 열기와 같은 줄에 선다
+import { adoptVerdict, type AdoptProbe } from "./restore-adopt.js";   // #3891 — 복원을 다시(또는 동시에) 불러도 같은 대화를 둘로 만들지 않는다
 import { foreignReportReply } from "../sessions/nested-harness.js";   // #6123 — 세션 안에서 띄운 다른 AI 의 보고는 박스의 것이 아니다
 import { convIdFromTranscriptPath, mayForgetOldState, mappingReportStatus } from "../sessions/conv-mapping.js";   // #2122 — 복원이 대화 매핑을 잃지 않게 하는 순수 규칙 · #2151 — 매핑 보고 응답 규약 // #1059 E — restorable 세션 복원(+정밀 UUID 매핑·정상종료 표시)
 import { currentTenant } from "../org/tenant-context.js";
@@ -78,7 +79,7 @@ const viewerSeesFor = async (uid: string): Promise<(st: DeadSessionStateLike) =>
   return (st) => sessionVisible({ owner: st.owner, invites: st.invites, dir: st.dir, projectId: st.project_id }, uid, hidden);
 };
 // 분산 노드(#869) — 원격 노드 세션의 목록 병합·CRUD 위임. 정책(소유·초대 검증)은 여기, 실행은 노드(F7).
-import { nodeSessionsFor, nodeRpc, nodeSupports, nodeHarnessList, nodeCanAttach, nodeOnline, nodeSessionGone, isSelfNode, isSessionHostNode, liveNodes, nodeOfSession, nodeSessionHarness, gatewayDefersHere, listCentralSessions, remoteNodeOfSession, nodePlatform } from "../node/registry.js";
+import { nodeSessionsFor, nodeRpc, nodeSupports, nodeHarnessList, nodeCanAttach, nodeOnline, nodeSessionGone, noteStopAsked, isSelfNode, isSessionHostNode, liveNodes, nodeOfSession, nodeSessionHarness, gatewayDefersHere, listCentralSessions, remoteNodeOfSession, nodePlatform } from "../node/registry.js";
 import type { NodeSessionInfo } from "../node/registry.js";
 import { reportSessionActivity, relayedChange } from "./session-activity-relay.js";   // #2600 T2 d6 — 하네스 활동 보고를 그 세션의 호스트에
 import { placedNode } from "./session-place.js";
@@ -208,8 +209,7 @@ async function carryConvMapping(newId: string, convId: string, st: { owner: stri
 }
 
 /** #3891 · #6444 — 복원이 초대를 읽은 뒤 옛 명단으로 세션을 띄우는 사이에 편집이 끼어들지 않게 한다. */
-const restoreSerial = createKeyedSerializer();
-const sessionEditKey = (req: express.Request) => `${currentTenant()?.id ?? ""}|${req.params.id}`;
+const sessionEditKey = (req: express.Request) => restoreKey(req.params.id);
 
 /**
  * #3891 — 끊긴 복원의 뒷정리를 **이미 떠 있는 세션**에 채운다(멱등 — 이미 된 칸은 그대로 둔다).
@@ -2122,6 +2122,8 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
       if (st && st.owner !== me && !admin) throw new HttpError(403, "본인 세션이 아닙니다");
       let killed = false;
       if (nodeOnline(nodeId)) {
+        //  #6827 — 혼자 사라진 세션을 다시 여는 중일 수 있다. 그 사이에는 노드가 «없다»고 답해 끄라는 말이 나가지 않으므로, 끝내기로 한 것을 먼저 알린다.
+        noteStopAsked(nodeId, id);
         // 노드가 답해서 '없다'고 할 때만 kill 을 건너뛴다. 못 물으면(타임아웃) 살아 있다고 보고 kill 을 보낸다 — kill 이
         //  '그런 세션 없음'으로 실패하면 한 번 더 물어 정말 없을 때만 행 삭제로 진행한다(모르면 파괴적 정리를 안 한다).
         //  3값: true=노드가 '없다'고 답함 · false=살아 있음 · null=못 물음(타임아웃). false 와 null 은 둘 다 kill 로 간다 —
@@ -2148,7 +2150,9 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
         //  종전엔 kill 을 건너뛰고 {ok:true} 를 돌려줘, 화면은 "지난 세션으로 보냈어요" 를 띄우는데 목록은 그대로였다
         //  — 사용자에겐 '눌러도 안 없어지는 ×' 였다. 그 PC 가 켜져야 그 세션을 멈출 수 있다는 게 사실이므로 그대로 말한다.
         //  #6706 — 끊긴 컴퓨터의 세션을 중앙이 이어받을 참이면 실행권을 거둘 수 있다. 그 컴퓨터는 돌아오는 대로 스스로 끝낸다.
-        if (!killed && !nodeOnline(nodeId) && !await (await import("../agent-runtime/execution-watch.js")).endLost(id)) {
+        //  #6827 — 붙어 있어도 거둔다. 아래의 «사람이 멈췄다»는 먼저 적힌 까닭(오류 · 혼자 사라짐)이 있으면 남지 않는다.
+        const cut = await (await import("../agent-runtime/execution-watch.js")).endLost(id);
+        if (!killed && !nodeOnline(nodeId) && !cut) {
           throw new HttpError(503, "그 컴퓨터(" + nodeId + ")가 지금 연결돼 있지 않아 이 세션을 멈출 수 없어요 — 켜지면 다시 시도해 주세요");
         }
         //  #4783 — 사람이 멈췄다(끝난 사유). 노드에 끄기를 **보낸 뒤** 적는다 — 노드 세션은 그 컴퓨터의 런처가 보고하지 않아 앞설 쪽이 없고,
@@ -2588,14 +2592,17 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
   //  #5964 — 미는 사건은 «알림 축의 단계» 로 고른다(turn-done-notify 머리말): 백그라운드 작업이 남은 idle · 턴 끝을 막은 훅이 이어 가는
   //   idle 은 끝이 아니다 · 끝은 몇 초 가라앉힌 뒤 민다. 저장된 단계(사이드바·종료 규칙)는 그대로다. 중앙·노드 세션 둘 다 여기를 지난다.
   const turnNotify = makeTurnNotifier();
-  //  #6704 — 훅이 알린 단계를 이동·복구에 넘긴다: 턴이 끝났으면 예약한 이동을 시작하고, 노드 세션이면 중앙에 확정한다.
-  const execPhase = (res: express.Response, id: string, phase: string, harness: string, bg: number | null, sched: { wake: number; cron: number } | null | undefined, waits: unknown, quiet: unknown): void => {
-    // 판이 마지막 훅 응답을 받은 뒤에만 기존 세션의 실행권을 넘길 수 있다.
-    res.once("finish", () => {
+  //  #6704 — 훅이 알린 단계를 이동·복구에 넘긴다: 턴이 끝났으면 예약한 이동을 시작하고, 노드 세션이면 중앙에 확정한다. came = 그 보고가 온 때.
+  const execPhase = (res: express.Response, id: string, came: number, phase: string, harness: string, bg: number | null, sched: { wake: number; cron: number } | null | undefined, waits: unknown, quiet: unknown): void => {
+    const tell = (): void => {
       void import("../agent-runtime/execution-watch.js")
-        .then((m) => m.onPhase(id, { phase, bg, wake: sched?.wake ?? null, cron: sched?.cron ?? null, harness, ...(phase === "idle" && waits === false ? { waits } : {}), ...(quiet === true ? { quiet } : {}) }))
+        .then((m) => m.onPhase(id, { phase, bg, wake: sched?.wake ?? null, cron: sched?.cron ?? null, harness, ...(phase === "idle" && waits === false ? { waits } : {}), ...(quiet === true ? { quiet } : {}) }, came))
         .catch((e) => logger.warn({ id, err: (e as Error)?.message ?? String(e) }, "세션 이동을 확인하지 못해 보류했습니다"));
-    });
+    };
+    // 판이 마지막 훅 응답을 받은 뒤에만 기존 세션의 실행권을 넘길 수 있다.
+    //  #6827 — 훅은 사람을 붙들지 않으려고 답을 잠깐만 기다리고 끊는다. 끊긴 요청에는 finish 가 오지 않고, 이미 끊겼으면 close 도 다시 오지 않는다.
+    //   종전엔 그런 보고를 버려, 방금 일을 시작한 세션을 쉬는 중으로 알았다.
+    if (res.destroyed) tell(); else res.once("close", tell);
   };
   const notifyPhaseChange = async (id: string, owner: string, change: SessionPhaseChange, label: string | null, info: Omit<NotifySessionInfo, "label"> & { workDir?: string | null; kind?: string | null }, state: SessionState | undefined): Promise<void> => {
     try {
@@ -2636,7 +2643,7 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
 
   app.post("/api/ui/terminal/sessions/:id/active", auth, wrap(async (req, res) => {
     res.setHeader("Cache-Control", "no-store");
-    const id = req.params.id;
+    const id = req.params.id, came = Date.now();
     const raw = ((req.body ?? {}) as Record<string, unknown>).state;
     const phase = isReportedPhase(raw) ? raw : undefined;   // 모르는 값은 조용히 무시(활동 보고만) — 훅이 앞서갈 수 있다
     //  #4588 — 턴 끝(idle)의 «열린 백그라운드 작업 수». 형식이 틀리거나 없으면 null(=모른다 → 목록은 종전대로 화면을 믿는다).
@@ -2684,7 +2691,7 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
       turnNotify.report(id, turnOf(change), (c) => { void notifyPhaseChange(id, me, c, st.label, { dir: st.dir }, st); });   // 응답을 막지 않는다 — 훅은 핫패스다
       //  #5790 — 턴이 끝났다(idle) → 이 세션이 프로젝트 폴더에 만든 결과물을 자료로. 중앙 세션은 공유 저장소에 직접 써서
       //   업로드(=자료 등록)가 없다(노드 세션은 project-push 훅이 올린다). 판정·상한·한 번에 하나는 그 모듈이 쥔다 — 응답을 막지 않는다.
-      execPhase(res, String(id), phase ?? "", st.harness, bg, sched, body.waits, body.quiet);
+      execPhase(res, String(id), came, phase ?? "", st.harness, bg, sched, body.waits, body.quiet);
       if (phase === "idle") void sweepSessionOutputs(st);
       res.json({ ok: true });
       return;
@@ -2713,7 +2720,7 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
       // #1842 — 노드가 돌려준 전이를 그대로 민다. 구 노드는 change 를 안 보내므로 undefined → 폴링이 커버한다(무회귀).
       const change = relayedChange(relay);   // #5964 — 모양을 다시 본다(구 노드는 change 가 없다 → null)
       //  #5964 — 위 중앙 갈래와 같다. 릴레이가 실패했으면(노드가 새기지 못했다) 알림 판정에도 넘기지 않는다 — 없는 끝을 밀지 않게.
-      if (relay !== null) execPhase(res, String(id), phase ?? "", ns.harness || st?.harness || "", bg, sched, body.waits, body.quiet);
+      if (relay !== null) execPhase(res, String(id), came, phase ?? "", ns.harness || st?.harness || "", bg, sched, body.waits, body.quiet);
       if (relay !== null) turnNotify.report(id, turnOf(change), (c) => { void notifyPhaseChange(id, me, c, ns.label, notifyInfo, st); });
     }
     res.json({ ok: true });

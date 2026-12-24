@@ -53,6 +53,9 @@ interface NodeConn {
   // 이 노드가 실제로 할 수 있는 op(#905 C4). hello 전에는 **기준선으로 시작한다** — hello 는 연결 직후 오지만
   //  그 사이 도착한 req 를 "미지원"으로 오판해 떨구면 안 되기 때문(구 노드도 기준선은 전부 한다).
   caps: Set<string>;
+  //  #6827 — 이 연결이 마지막으로 올린 목록. 다음 목록과 견주어 혼자 사라진 세션을 찾는다. 연결 수명만 든다: 다시 붙은 뒤의 첫 목록은
+  //   끊긴 사이의 일을 담고 있어 견줄 것이 없다(그 사이 끝난 것은 임대가 다룬다 — execution-watch).
+  listed?: SessionInfo[];
   hello?: true;          // #6704 — hello 를 받았다. 그 전의 caps·하네스는 기준선이라 «못 한다» 는 근거로 쓰지 않는다.
   harnesses: string[];   // #1713 — 이 노드가 실제로 띄울 수 있는 하네스(hello 보고 · 미보고면 기준선)
   //  #5962 — 이 노드의 AI 가 실제로 고를 수 있는 모델(hello · models 보고). null = 모른다(구 번들 · 못 읽음) → 화면·검사는 카탈로그.
@@ -247,6 +250,8 @@ export function rpcTimeoutMs(op: NodeOp, nodeId = ""): number {
   if (GUEST_NODE_RE.test(nodeId) && GUEST_SLOW_OPS.has(op)) return 90_000;
   return op === "runAction" ? 45_000 : RPC_TIMEOUT_MS;
 }
+/** 사람의 컴퓨터 안에서 도는 격리 실행(#6707)의 번호인가. 등록이 지워진 것도 번호로 안다. */
+export const isGuestNode = (nodeId: string): boolean => GUEST_NODE_RE.test(nodeId);
 const GUEST_NODE_RE = /^guest-[0-9a-f]{16}$/, GUEST_SLOW_OPS: ReadonlySet<NodeOp> = new Set<NodeOp>(["create", "createAppSession", "forkSession"]);
 
 /**
@@ -821,11 +826,61 @@ export async function nodeRpc<T = unknown>(nodeId: string, op: NodeOp, args?: Re
   if (!c.caps.has(op)) throw Object.assign(new Error(`node-unsupported-op:${op}`), { sent: false });
   const id = c.nextReq++;
   const msg: GwToNodeMsg = { t: "req", id, op, args };
+  const ends = endedByUs(op, args);
+  if (ends) noteStopAsked(nodeId, ends);
+  else if (op === "exec" && args?.op === "start") stopAsked.delete(stopKey(nodeId, String(args.session)));   // 사양을 바꿔 같은 번호로 다시 연다. 앞서 끄라고 한 것은 지난 판의 일이다.
   return await new Promise<T>((resolve, reject) => {
     const timer = setTimeout(() => { c.pending.delete(id); reject(Object.assign(new Error("node-rpc-timeout"), { sent: true })); }, timeoutMs);
     c.pending.set(id, { resolve: resolve as (v: unknown) => void, reject, timer });
     try { c.ws.send(JSON.stringify(msg)); } catch (e) { clearTimeout(timer); c.pending.delete(id); reject(Object.assign(e instanceof Error ? e : new Error(String(e)), { sent: false })); }
   });
+}
+
+// ── #6827 혼자 사라진 세션 ──
+//  노드의 목록에서 세션이 빠지는 까닭은 둘이다: 라이블리가 끄라고 했거나, 그 컴퓨터에서 스스로 끝났거나. 끈 자리는 노드의 답을 받은 **뒤에**
+//  행을 고치므로(routes DELETE), 목록이 먼저 오면 행만 보고는 둘을 가를 수 없다. 그래서 끄라는 말이 나가는 이 관문에서 적어 둔다.
+//  끄는 길이 몇이든(종료 · 보관 · 회수 · 이동) 여기를 지난다. 실패로 끝난 것도 지우지 않는다 — 끄려던 세션을 되살리느니 두는 쪽이 낫다.
+const STOP_ASKED_MS = 10 * 60_000;
+/** used는 그 말대로 사라진 것을 이미 보았다는 표시다. 같은 번호로 다시 왔다가 사라지면 그 까닭으로 치지 않는다. */
+const stopAsked = new Map<string, { at: number; used?: true }>();
+const stopKey = (nodeId: string, sessionId: string): string => `${keyOf(nodeId)}\0${sessionId}`;
+/** 이 요청이 세션을 끝내는 것이면 그 세션 번호. */
+function endedByUs(op: NodeOp, args?: Record<string, unknown>): string | null {
+  const id = op === "kill" ? args?.id : op === "exec" && args?.op === "stop" ? args.session : null;
+  return typeof id === "string" && id ? id : null;
+}
+/** 이 세션을 끝내기로 했다. 그 노드가 이미 «없다»고 답해 끄라는 말을 보내지 않는 자리도 알린다(routes DELETE). */
+export function noteStopAsked(nodeId: string, sessionId: string): void {
+  const now = Date.now();
+  for (const [k, v] of stopAsked) if (now - v.at > STOP_ASKED_MS) stopAsked.delete(k);
+  stopAsked.set(stopKey(nodeId, sessionId), { at: now });
+}
+/** 그때(since)부터 지금까지 이 세션을 끝내기로 한 적이 있나. */
+export function stopWasAsked(nodeId: string, sessionId: string, since: number): boolean {
+  return (stopAsked.get(stopKey(nodeId, sessionId))?.at ?? -Infinity) >= since;
+}
+let vanishedHandler: ((nodeId: string, gone: SessionInfo[]) => void) | null = null;
+/**
+ * 방금까지 이 연결의 목록에 있던 세션이 새 목록에서 빠졌고, 라이블리가 끄라고 한 적도 옮긴 적도 없을 때 부른다(그 연결의 테넌트 안에서, 바로).
+ *  ⚠ 끝났다는 확답이 아니다. 노드가 자기 세션을 잠깐 못 보면 빈 목록이 온다 — 받는 쪽이 그 노드에 물어 확인한다(nodeSessionGone).
+ */
+export function onNodeVanished(cb: (nodeId: string, gone: SessionInfo[]) => void): void { vanishedHandler = cb; }
+function tellVanished(c: NodeConn, now: SessionInfo[]): void {
+  const before = c.listed;
+  c.listed = now;
+  if (!before) return;
+  const here = new Set(now.map((s) => s.id));
+  const away = departed.get(keyOf(c.node.id, c.tenant));
+  const gone = before.filter((s) => {
+    if (here.has(s.id) || away?.has(s.id)) return false;
+    const asked = stopAsked.get(stopKey(c.node.id, s.id));
+    if (!asked || asked.used || Date.now() - asked.at > STOP_ASKED_MS) return true;
+    asked.used = true;
+    return false;
+  });
+  if (!gone.length || !vanishedHandler) return;
+  try { vanishedHandler(c.node.id, gone); }
+  catch (err) { logger.warn({ err, node: c.node.id }, "사라진 세션 알리기 실패(비치명)"); }
 }
 
 /**
@@ -1103,7 +1158,7 @@ function onNodeControlMsg(c: NodeConn, m: NodeToGwMsg): void {
   }
   if (m.t === "state") {
     c.codexVersion = m.res?.codex_version;
-    applyState(c, Array.isArray(m.sessions) ? m.sessions : [], m.res ?? null);
+    tellVanished(c, applyState(c, Array.isArray(m.sessions) ? m.sessions : [], m.res ?? null).sessions);
     const now = Date.now();
     if (now - c.lastTouch > TOUCH_MIN_MS) { c.lastTouch = now; void touchNode(c.node.id).catch(() => { /* 비치명 */ }); }
     return;

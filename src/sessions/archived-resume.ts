@@ -218,8 +218,8 @@ function judgeAnswer(n: NodeFacts, p: ProbeAnswer, f: { convId: string; cwd: str
     return refuse(409, `${n.name}의 라이블리가 이전 판이라 이 ${label} 대화를 확인하지 못했어요. 그 컴퓨터에서 lively 노드를 다시 시작하면 새 판으로 바뀌어요.`, later, who);
   }
   if (p.running) {
-    const what = p.running.name ? `${p.running.name} 프로세스 ${p.running.pid}` : `프로세스 ${p.running.pid}`;
-    const held = refuse(409, `이 대화는 지금 ${n.name}에서 열려 있어요(${what}). 같은 대화를 두 곳에서 이으면 기록이 섞이니, 열려 있는 그 창에서 이어 주세요.`, later, who);
+    const what = [p.running.name, p.running.pid ? `프로세스 ${p.running.pid}` : ""].filter(Boolean).join(" ");   // 격리 실행이면 번호를 모른다(#6827)
+    const held = refuse(409, `이 대화는 지금 ${n.name}에서 열려 있어요${what ? `(${what})` : ""}. 같은 대화를 두 곳에서 이으면 기록이 섞이니, 열려 있는 그 창에서 이어 주세요.`, later, who);
     //  #6123 — 그 «창» 이 라이블리 세션이면(상민님 2026-12-12 신고 — 사이드바에 다른 이름으로 서 있던 자기 웹 터미널 세션) 막지 않고 그 세션을 연다.
     //   같은 대화를 두 곳에서 잇지 않는다는 원칙은 그대로다 — 새로 띄우는 게 아니라 이미 도는 그 자리로 가는 것이다.
     if (p.running.box) return { kind: "open", nodeId: n.id, nodeName: n.name, sessionId: p.running.box, fallback: held };

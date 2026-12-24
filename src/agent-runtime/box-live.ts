@@ -1,6 +1,6 @@
 // #6704. 사람 세션 이동을 실제 게이트웨이에 잇는다: 세션 행, 노드 연결, 접근 권한, 토큰, 입력함.
 import type { LivelyUser } from "../context.js";
-import { itemsPool, one, q } from "../db/client.js";
+import { itemsPool, one, q, type Db } from "../db/client.js";
 import { logger } from "../log.js";
 import { listNodes, getNode, type OrgNode } from "../node/store.js";
 import { guestOf, guestWakeable, wakeGuest } from "../node/guest.js";
@@ -109,12 +109,14 @@ export function grownOf(r:ResourceReport):{cpus?:number;memMb?:number}|null {
 export const grownSpec=async(a:{run:string;place:Location;identity:string})=>
   grownOf(await inspectSeat({session:a.run,node:a.place.kind==="node" ? a.place.id : null,run:null},{userId:a.identity} as LivelyUser));
 
+/** 사람이 끝낸 행이다. 하네스 안에서 끝냈거나 화면에서 끝냈다. 혼자 꺼진 것은 아니다. */
+const ENDED="exited_at IS NOT NULL OR COALESCE(end_note->>'why','')='stop'";
 export async function boxRow(id:string):Promise<BoxRow|null> {
   const s=await getSessionState(id);
   if (!s) return null;
   // 노드 세션의 대화 번호는 행이 비어도 노드 표에 남는다.
   const map=s.claude_session_id ? null : (await nodeSessionMapFor([id])).get(id);
-  const more=await one(itemsPool,"SELECT exited_at IS NOT NULL OR end_note->>'why'='stop' AS exited, superseded_by IS NOT NULL AS superseded FROM org_session_state WHERE id=$1",[id]);
+  const more=await one(itemsPool,`SELECT ${ENDED} AS exited, superseded_by IS NOT NULL AS superseded FROM org_session_state WHERE id=$1`,[id]);
   return {id,owner:s.owner,harness:s.harness,node_id:memberNode(s.node_id) || null,
     conversation:s.claude_session_id ?? map?.conv_uuid ?? null,transcript_path:s.transcript_path ?? null,
     project_id:s.project_id==null?null:Number(s.project_id),root_key:s.root_key,subpath:s.subpath,dir:s.dir,kind:s.kind ?? null,
@@ -123,7 +125,7 @@ export async function boxRow(id:string):Promise<BoxRow|null> {
 }
 
 // 새 자리에서 열 때 복원(restore)과 같은 값을 쓴다. 모델·이름·권한은 지금 행의 값이다.
-async function launch(r:BoxRow,to:{place:Location},conversation:string) {
+export async function launch(r:BoxRow,to:{place:Location},conversation:string) {
   const s=(await getSessionState(r.id))!;
   const project=await restoreProjectRef(s,async pid=>!!await getProjectRow(pid));
   const user={userId:r.owner} as LivelyUser;
@@ -164,6 +166,24 @@ async function candidates(a:{identity:string;harness:string;workspace:string}):P
     ...(blocked?{blocked}:{})},...there];
 }
 
+/** 이 세션이 지금 이 자리에서 돈다고 적는다. node가 null이면 중앙이다. unended면 그사이 끝났거나 다른 세션으로 이어진 행은 고치지 않는다. 적었으면 참이다. */
+export async function noteSeat(db:Db,r:BoxRow,node:string|null,dir:string|null|undefined,unended=false):Promise<boolean> {
+  // 중앙은 createSession이 행을 이미 새로 썼다. 노드에는 DB가 없으므로 여기서 자리와 폴더를 적는다.
+  return !!await one(db,`UPDATE org_session_state SET node_id=$2,dir=COALESCE($3,dir),transcript_path=CASE WHEN $2::text IS NULL THEN transcript_path ELSE NULL END,
+    claude_session_id=COALESCE(claude_session_id,$4),end_note=NULL,stop_note=NULL,updated_at=now() WHERE id=$1 AND owner=$5
+    AND ($6::boolean=false OR superseded_by IS NULL AND NOT (${ENDED})) RETURNING id`,[r.id,node,dir,r.conversation,r.owner,unended]);
+}
+/** 그 컴퓨터의 목록에 오르기를 기다린다. 제때 오르지 않으면 false다. */
+export async function listedAt(node:string,id:string,ms:number):Promise<boolean> {
+  for (const until=Date.now()+ms;!nodeSessionRow(node,id) && Date.now()<until;) await new Promise(f=>setTimeout(f,150));
+  return !!nodeSessionRow(node,id);
+}
+/** 그 컴퓨터에 자리를 잡았다. 화면과 말 배달은 노드가 올린 목록에서 자리를 찾는다. 목록에 오른 다음에 도착으로 친다. 오래 걸리면 기다리지 않는다. */
+export async function settledAt(r:BoxRow,node:string):Promise<void> {
+  if (r.conversation) await setNodeSessionMap(r.id,node,r.conversation,r.owner).catch(()=>false);
+  await listedAt(node,r.id,15_000);
+}
+
 /**
  * 훅이 읽기전용이라고 알린 세션. 그 컴퓨터에서 하네스를 읽기전용으로 다시 연 것이면 표식도 없어 이 말뿐이다. 단계를 알릴 때마다 다시 듣는다.
  */
@@ -186,13 +206,8 @@ const deps:BoxDeps={
   },
   async arrived(m,r,dir) {
     const node=m.to.place.kind==="node" ? m.to.place.id : null;
-    // 중앙은 createSession이 행을 이미 새로 썼다. 노드에는 DB가 없으므로 여기서 자리와 폴더를 적는다.
-    await itemsPool.query(`UPDATE org_session_state SET node_id=$2,dir=COALESCE($3,dir),transcript_path=CASE WHEN $2::text IS NULL THEN transcript_path ELSE NULL END,
-      claude_session_id=COALESCE(claude_session_id,$4),end_note=NULL,stop_note=NULL,updated_at=now() WHERE id=$1 AND owner=$5`,[r.id,node,dir,r.conversation,r.owner]);
-    if (!node) return;
-    if (r.conversation) await setNodeSessionMap(r.id,node,r.conversation,r.owner).catch(()=>false);
-    // 화면과 말 배달은 노드가 올린 목록에서 자리를 찾는다. 목록에 오른 다음에 도착으로 친다. 오래 걸리면 기다리지 않는다.
-    for (const until=Date.now()+15_000;!nodeSessionRow(node,r.id) && Date.now()<until;) await new Promise(f=>setTimeout(f,150));
+    await noteSeat(itemsPool,r,node,dir);
+    if (node) await settledAt(r,node);
   },
   arriving(place,session) { if (place.kind==="node") arriveNodeSession(place.id,session); },
   departed(place,session) {
@@ -228,7 +243,7 @@ export async function deliverQueued(session:string,place:Location):Promise<void>
   const job=(async()=>{
     const {sendToNode}=await import("../terminal/deliver-prompt.js");
     // 모델·생각 깊이 바꾸기는 중앙 화면에 치는 명령이다. 다른 컴퓨터에서는 말로 전해진다.
-    await itemsPool.query("UPDATE org_session_outbox SET status='failed',last_error='컴퓨터를 바꾸는 동안 온 설정 변경은 적용하지 못했어요. 다시 골라 주세요',updated_at=now() WHERE session_id=$1 AND status='queued' AND kind<>'prompt'",[session]);
+    await itemsPool.query("UPDATE org_session_outbox SET status='failed',last_error='세션을 옮기거나 다시 여는 동안 온 설정 변경은 적용하지 못했어요. 다시 골라 주세요',updated_at=now() WHERE session_id=$1 AND status='queued' AND kind<>'prompt'",[session]);
     const {settling}=await import("./execution-watch.js");
     for (;;) {
       await settling(session).catch(()=>undefined);
