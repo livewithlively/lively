@@ -151,6 +151,8 @@ function folders() {
   return {start,save,mac,central,pull:async(p,files,at)=>openTicket(await issueTicket({run:p.run,attempt:p.run,place:at.place},"pull",{files,folder}),"pull")};
 }
 
+// 뒤에서 이미 돌던 확인이 있으면 복구는 그 결과를 그대로 받는다. 그 확인은 조건이 바뀌기 전에 본 것일 수 있어, 한 번으로 단정하지 않는다.
+const carried=w=>w.until(async()=>{ await recoverTransfers(); return await w.stage()==="running"; },"복구가 끝까지 잇는다");
 /** 새 자리가 1분 넘게 받지 못한 것으로 해 두고, 다른 시도로 이어질 때까지 정비를 부른다. 막힌 때는 뒤에서 도는 다시 해 보기도 적으므로, 한 번만 적으면 지금 시각으로 덮일 수 있다. */
 const giveUp=async(w,what)=>{ const {id}=await lastTransfer(w.id);
   await w.until(async()=>{ await sql("UPDATE org_execution_transfer SET note=COALESCE(note,'{}'::jsonb)||'{\"stuckAt\":1}' WHERE move_id=$1",[id]); await recoverTransfers(); return await w.stage()==="running"; },what); return id; };
@@ -218,7 +220,7 @@ const cases={
     await w.go(w.mac); await w.until(async()=>(await placeStatus(w.id,w.owner)).move?.held,"사유");
     assert.deepEqual((await placeStatus(w.id,w.owner)).move.held,{code:"jobs",detail:{jobs:["node dev.js"]}});
     assert.ok(!w.central.alive(w.id).frozen); assert.deepEqual(w.where(),["central"]);
-    w.central.alive(w.id).jobs=[]; await recoverTransfers(); assert.equal(await w.stage(),"running");
+    w.central.alive(w.id).jobs=[]; await carried(w);
   },
   "목적지의 파일이 다르게 바뀌어 있으면 원본을 끄지 않고 까닭을 남긴다":async()=>{
     const w=await world(); w.mac.disk.set("notes.md","맥에서 따로 쓴 글");
@@ -447,7 +449,7 @@ const cases={
     const w=await world({at:"mac",project:null}); assert.equal(await leaseOf(w.id),null);
     w.mac.fail.stop=async()=>{ w.mac.online=false; throw Error("꺼짐"); };
     await w.go(w.pc); await w.until(async()=>await w.stage()==="fenced","실행권 회수"); await recoverTransfers(); assert.equal(await w.stage(),"fenced");
-    await w.lease(-20_000); await recoverTransfers(); assert.equal(await w.stage(),"running"); assert.ok(w.pc.alive(w.id));
+    await w.lease(-20_000); await carried(w); assert.ok(w.pc.alive(w.id));
     // 옮기지 않기로 하면 임대도 사라진다.
     const v=await world({at:"mac",project:null}); v.mac.alive(v.id).jobs=["하던 작업"]; await v.go(v.pc); await v.until(async()=>(await placeStatus(v.id,v.owner)).move?.held,"작업 대기");
     assert.ok(await leaseOf(v.id)); await cancelTransfer(v.id,v.owner); await v.until(async()=>!await leaseOf(v.id),"임대 거둠");
@@ -459,7 +461,7 @@ const cases={
     assert.equal((await w.go(w.mac)).status,"reserved"); w.mac.seats.clear(); w.phases.idle=true; await transferAtBoundary({session:w.id}); assert.equal(await w.stage(),"running"); assert.equal(w.mac.seats.size,0,"쓴 예약은 남지 않는다");
     // 원본을 끝낸 다음 자리가 차 있으면 까닭을 남기고 기다린다.
     w.pc.fail.files=async()=>{ delete w.pc.fail.files; w.pc.full=true; }; await w.go(w.pc); await w.until(async()=>(await placeStatus(w.id,w.owner)).move?.held?.code==="no-room","자리 없음"); assert.deepEqual(w.where(),[]);
-    w.pc.full=false; await recoverTransfers(); assert.equal(await w.stage(),"running"); assert.deepEqual(w.where(),["pc"]);
+    w.pc.full=false; await carried(w); assert.deepEqual(w.where(),["pc"]);
     // 상한을 걸 수 없는 컴퓨터의 «여유 부족»은 짐작이다. 새 세션처럼 막지 않는다.
     w.mac.full="soft"; assert.equal((await w.go(w.mac)).status,"reserved"); await w.until(async()=>await w.stage()==="running" && w.where()[0]==="mac","예약 없이 재개");
     // 컨테이너로 띄우는 자리는 작업 폴더를 풀 때 먼저 연다. 띄울 때 그 예약을 그대로 댄다.
@@ -612,6 +614,13 @@ const lost={
     const w=await world({at:"mac"}), a=await w.driver.resolve(w.id); await grantLease(itemsPool,a); await w.driver.confirm(w.id);
     w.mac.online=false; await w.lease(-60_000); assert.equal(await takeOver(await leaseOf(w.id),true),"started");
     assert.equal(await w.stage(),"running"); assert.ok(w.central.alive(w.id)); assert.deepEqual(await w.inbox(),[]);
+  },
+  "같은 끊김을 여러 곳이 함께 이어받아도 이동은 하나이고, 어느 쪽도 이을 수 없다고 하지 않는다":async()=>{
+    const w=await world({at:"mac"}), a=await w.driver.resolve(w.id); await grantLease(itemsPool,a); await w.driver.confirm(w.id); w.mac.online=false; await w.lease(-60_000);
+    // 셋 다 이동이 없는 것을 보고 자리를 고르러 온 다음에 함께 나아간다.
+    let come=0, go; const all=new Promise(ok=>{ go=ok; }), seats=w.driver.seats; w.driver.seats=async x=>{ if (++come===3) go(); await all; return seats(x); };
+    const l=await leaseOf(w.id); assert.deepEqual(await Promise.all([1,2,3].map(()=>takeOver(l,true))),["started","started","started"]); assert.equal(await w.stage(),"running"); assert.ok(w.central.alive(w.id));
+    assert.equal(Number((await sql("SELECT count(*) AS n FROM org_execution_transfer WHERE run_ref=$1",[w.id])).rows[0].n),1); assert.equal((await leaseOf(w.id))?.state.waiting ?? null,null);
   },
   "옮기기로 예약한 컴퓨터가 끊기면 쉬던 세션이라도 확정 지점에서 고른 곳으로 간다":async()=>{
     const w=await world({at:"mac"}), a=await w.driver.resolve(w.id); await grantLease(itemsPool,a); await w.driver.confirm(w.id);
