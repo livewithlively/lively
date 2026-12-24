@@ -6,7 +6,7 @@ import type { PoolClient } from "pg";
 import { itemsPool } from "../db/client.js";
 import { one, withTx } from "../db/client.js";
 import { type EmbeddingProvider, resolveEmbeddingConfig, resolveEmbeddingProvider } from "./embedding-provider.js";
-import { type QueryTerm, parseQueryTerms, termPatterns } from "./query-terms.js";
+import { type QueryTerm, parseQueryTerms } from "./query-terms.js";
 
 // ── grep 매처 — Claude Code(ripgrep) 직관에 맞춘 텍스트 매칭. "search"(의미검색)가 아니라 grep이다.
 //  · 정규식 메타문자가 있고 유효한 패턴이면 → POSIX 정규식(`~*`, 대소문자 무시)으로 grep. 예: `벡터|vector`, `task_\w+`.
@@ -75,18 +75,38 @@ export function exactFirst(col: string, q: string, kind: "id" | "name", params: 
   return `(${col} = $${params.length}) DESC NULLS LAST, `;
 }
 
-// cols 중 어느 하나에 매치(OR). regex 는 패턴 1개, tokens 는 토큰마다 (cols OR) 를 AND 로 묶는다. params 에 push 하고 WHERE 절 문자열 반환.
+/** 낱말에 든 대소문자 글자가 영문뿐인가 — 한글 · 한자 · 숫자 · 기호에는 대소문자가 없다. */
+const asciiCaseOnly = (word: string): boolean => [...word].every((c) => c <= "\x7f" || (c.toLowerCase() === c && c.toUpperCase() === c));
+
+/**
+ * 낱말 하나가 cols 중 어디든 들어 있나(글자 그대로 · 대소문자 무시). params 에 push 하고 술어를 돌려준다.
+ *
+ * 왜 ILIKE 가 아닌가(#6820) — UTF-8 DB 의 ILIKE 는 행마다 **글 전체를** DB 의 언어 규칙으로 소문자로 바꾼 뒤 댄다. 글자 찾기 시간의 대부분이 그 변환이었다
+ *  (매니지드 실측 · 지식 4,650건: ILIKE 약 1,300ms · 이 식 206ms). 낱말의 대소문자 글자가 영문뿐이면 글도 영문만 바꿔(COLLATE "C") 대면 된다.
+ *  · 영문 밖의 대소문자 글자(é · Д)가 든 낱말은 종전대로 ILIKE 다 — "C" 규칙으로는 É 와 é 가 다른 글자다.
+ *  · 고르는 글은 종전과 같다(search-word.pg-test.mjs). 다른 것은 소문자가 영문이 되는 두 글자(켈빈 기호 U+212A · 점 있는 대문자 İ U+0130)로 맞던 글뿐이다.
+ *  · 글자 조각 색인(pg_trgm)으로는 못 푼다 — 앱 역할은 FORCE RLS 아래서 읽어 leakproof 로 표시된 비교만 색인 조건이 되는데, LIKE · 정규식 비교에는 그 표시가 없다
+ *    (로컬 실측: 색인이 있어도, 순차 훑기를 꺼도 쓰지 않는다).
+ */
+function containsWord(cols: readonly string[], word: string, params: unknown[]): string {
+  const ascii = asciiCaseOnly(word);
+  params.push(ascii ? word.toLowerCase() : `%${likeEscape(word)}%`);
+  const p = `$${params.length}`;
+  return "(" + cols.map((c) => (ascii ? `strpos(lower(${c} COLLATE "C"), ${p}) > 0` : `${c} ILIKE ${p} ESCAPE '\\'`)).join(" OR ") + ")";
+}
+
+/** 계획이 요구하는 낱말들(AND). plain 은 «그대로 또는 조사를 뗀 꼴» 이라 뗀 꼴 하나만 대면 된다 — 뗀 꼴은 그대로의 앞부분이라, 그대로가 든 글에는 늘 들어 있다. */
+function planWords(plan: Exclude<GrepPlan, { mode: "regex" }>): string[] {
+  return plan.mode === "tokens" ? plan.tokens : plan.terms.map((term) => (term.stem.length >= 2 ? term.stem : term.t));
+}
+
+// cols 중 어느 하나에 매치(OR). regex 는 패턴 1개, 낱말 계획은 낱말마다 (cols OR) 를 AND 로 묶는다. params 에 push 하고 WHERE 절 문자열 반환.
 export function grepWhere(cols: string[], plan: GrepPlan, params: unknown[]): string {
-  const colsOr = (placeholder: string) => "(" + cols.map((c) => `${c} ${placeholder}`).join(" OR ") + ")";
   if (plan.mode === "regex") {
     params.push(plan.pattern);
-    return colsOr(`~* $${params.length}`);
+    return "(" + cols.map((c) => `${c} ~* $${params.length}`).join(" OR ") + ")";
   }
-  if (plan.mode === "plain") {
-    //  낱말마다 «그대로 OR 조사 뗀 꼴» 을 컬럼 어디서든(OR) — 낱말끼리는 AND.
-    return plan.terms.map((term) => "(" + termPatterns(term).map((pat) => { params.push(pat); return colsOr(`ILIKE $${params.length} ESCAPE '\\'`); }).join(" OR ") + ")").join(" AND ");
-  }
-  return plan.tokens.map((tok) => { params.push(`%${likeEscape(tok)}%`); return colsOr(`ILIKE $${params.length} ESCAPE '\\'`); }).join(" AND ");
+  return planWords(plan).map((word) => containsWord(cols, word, params)).join(" AND ");
 }
 
 /**
@@ -98,15 +118,7 @@ export function grepWhere(cols: string[], plan: GrepPlan, params: unknown[]): st
  * col 은 NULL 일 수 있다(지식 title) — COALESCE 로 빈 글로 본다. 매처는 그 계획의 것(regex 는 같은 패턴 · tokens/plain 은 낱말 AND).
  */
 export function titleFirst(col: string, plan: GrepPlan, params: unknown[]): string {
-  const c = `COALESCE(${col}, '')`;
-  let pred: string;
-  if (plan.mode === "regex") { params.push(plan.pattern); pred = `${c} ~* $${params.length}`; }
-  else if (plan.mode === "plain") {
-    pred = plan.terms.map((term) => "(" + termPatterns(term).map((pat) => { params.push(pat); return `${c} ILIKE $${params.length} ESCAPE '\\'`; }).join(" OR ") + ")").join(" AND ");
-  } else {
-    pred = plan.tokens.map((tok) => { params.push(`%${likeEscape(tok)}%`); return `${c} ILIKE $${params.length} ESCAPE '\\'`; }).join(" AND ");
-  }
-  return `(${pred}) DESC, `;
+  return `(${grepWhere([`COALESCE(${col}, '')`], plan, params)}) DESC, `;
 }
 // regex→token 폴백 공통화: plan 으로 쿼리하되 POSIX 가 정규식을 거부하면(JS 유효·POSIX 무효 드묾) 토큰모드로 1회 재시도 — 에이전트에 에러 누출 안 함.
 export async function grepExec<T>(qstr: string, runWithPlan: (plan: GrepPlan) => Promise<T>, opts: { plain?: boolean } = {}): Promise<{ result: T; plan: GrepPlan }> {
