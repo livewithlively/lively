@@ -475,12 +475,16 @@ src/v6/visibility-axes.ts cache
 # 열쇠가 배포 전체에서 하나뿐이다 — 세션 id · 무작위 값 · 기본 키가 번호 하나인 표의 번호 · 이 컴퓨터의 폴더와 계정
 src/agent-runtime/box-live.ts delivering
 src/agent-runtime/box-live.ts quieted
+src/agent-runtime/execution-watch.ts adopting
 src/agent-runtime/execution-watch.ts booked
 src/agent-runtime/execution-watch.ts confirming
 src/agent-runtime/execution-watch.ts endedAgain
 src/agent-runtime/execution-watch.ts ending
 src/agent-runtime/execution-watch.ts heard
 src/agent-runtime/execution-watch.ts looking
+src/agent-runtime/execution-watch.ts nextPoint
+src/agent-runtime/execution-watch.ts passed
+src/agent-runtime/execution-watch.ts pauses
 src/agent-runtime/execution-watch.ts pressedAt
 src/agent-runtime/execution-watch.ts telling
 src/agent-runtime/transfer-control.ts driving
