@@ -4,12 +4,13 @@
 //  연결(토큰)은 수집기마다 따로 적혀 있다. 기본 설정만 보면, 수집기로 모으는 워크스페이스에서는 모든 파일이 «사라졌다» 로 읽힌다.
 //  슬랙과 구글의 답만 가짜이고 나머지는 실제 코드다. 가짜 저장소는 «어느 토큰으로 왔는지» 를 파일 내용으로 돌려준다.
 //
-//   한 곳이 열 수 있다                      그 연결로 받는다 (꺼진 수집기도)
-//   앞 수집기가 모르거나 연결이 끊겼다        다음 수집기로 받는다
-//   모두 모른다고 답했다                     «원본 삭제/이동/권한상실»
-//   받은 곳이 없고 하나라도 까닭을 댔다        그 까닭을 그대로 말한다 — 사라졌다고 하지 않는다
+//   켜진 수집기 하나가 열 수 있다             그 연결로 받는다
+//   앞 수집기가 모르거나 연결이 끊겼다        다음 수집기로, 그다음은 기본 설정으로 받는다
+//   사람이 끈 수집기                         그 연결을 쓰지 않는다
+//   물어본 곳이 모두 모른다고 답했다           «원본 삭제/이동/권한상실» — 연결이 없는 수집기가 섞여 있어도 같다
+//   받은 곳이 없고 까닭을 댄 곳이 있다         첫 까닭을 그대로 말한다 — 사라졌다고 하지 않는다
+//   물어볼 연결이 하나도 없다                 연결이 없다고 말한다
 //   토큰을 새로 저장했다                     새 토큰을 쓴다
-//   수집기가 없는 배포                       전처럼 기본 설정을 쓴다
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -56,7 +57,9 @@ const addSource = async (kind, system, ext) => Number((await itemsPool.query(
   `INSERT INTO source(kind, title, body_md, provenance, external_system, external_instance, external_id) VALUES($1, 'ir.pdf', '[BINARY] filename=ir.pdf', 'observed', $2, '${TEAM}', $3) RETURNING id`, [kind, system, ext])).rows[0].id);
 const open = async (id) => { try { return readFileSync((await materializeSourceArtifact(id)).path, "utf8"); } catch (e) { return e.message; } };
 /** 받은 말에서 까닭만 — 우리말 안내가 바뀌어도 시험이 깨지지 않게. */
-const why = async (id) => { const m = await open(id); return /unavailable/.test(m) ? "사라짐" : (/token_revoked|HTTP 500|연결이 없습니다/.exec(m)?.[0] ?? m); };
+const why = async (id) => { const m = await open(id); return /unavailable/.test(m) ? "사라짐" : (/token_revoked|missing_scope|HTTP \d+|연결이 없습니다/.exec(m)?.[0] ?? m); };
+/** 기본 설정(org_connector)에 이 봇 토큰을 둔다. 수집기를 갈아 끼우면 함께 지워진다. */
+const base = (token) => itemsPool.query(`INSERT INTO org_connector(system, enabled, config, secrets, updated_by) VALUES('slack', true, '{}', $1, '${KEY}')`, [JSON.stringify({ bot_token: token })]);
 
 try {
   await itemsPool.query(`DELETE FROM source WHERE external_instance = '${TEAM}'`);
@@ -74,21 +77,24 @@ try {
   await collectors({ user_token: "xoxp-a" }, { bot_token: "xoxb-b" });
   same("앞 수집기의 연결이 끊겼어도 다음 수집기로 연다", await open(F), "원본 xoxb-b");
 
-  slack = { "xoxp-a": "ok", "xoxb-b": "ok" };
-  await collectors({ user_token: "xoxp-a", enabled: false }, { bot_token: "xoxb-b" });
-  same("켜진 수집기를 먼저 쓴다", [await open(F), asked], ["원본 xoxb-b", ["xoxb-b"]]);
+  slack = { "xoxp-a": "ok" };
   await collectors({ user_token: "xoxp-a", enabled: false });
-  same("꺼진 수집기만 남았으면 그 연결로 연다", await open(F), "원본 xoxp-a");
+  same("사람이 끈 수집기의 연결은 쓰지 않는다", [await why(F), asked], ["연결이 없습니다", []]);
 
-  slack = { "xoxp-a": "file_not_found", "xoxb-b": "file_deleted" };
-  await collectors({ user_token: "xoxp-a" }, { bot_token: "xoxb-b" });
-  same("모두 모른다고 하면 사라진 것이다", [await why(F), asked.length], ["사라짐", 2]);
+  slack = { "xoxp-1": "file_not_found", "xoxb-2": "file_deleted", "xoxp-3": "not_visible", "xoxp-4": "access_denied" };
+  await collectors({ user_token: "xoxp-1" }, { bot_token: "xoxb-2" }, { user_token: "xoxp-3" }, { user_token: "xoxp-4" });
+  same("물어본 곳이 모두 모른다고 하면 사라진 것이다", [await why(F), asked.length], ["사라짐", 4]);
+  await collectors({ bot_token: "xoxb-2" }, {}, { user_token: "xoxp-1", enabled: false });
+  same("연결이 없는 수집기가 섞여 있어도 지워진 파일은 사라진 것이다", [await why(F), asked], ["사라짐", ["xoxb-2"]]);
 
   slack = { "xoxp-a": "token_revoked", "xoxb-b": "file_not_found" };
   await collectors({ user_token: "xoxp-a" });
   same("연결이 끊긴 것을 사라졌다고 하지 않는다", await why(F), "token_revoked");
   await collectors({ user_token: "xoxp-a" }, { bot_token: "xoxb-b" });
   same("하나는 끊기고 하나는 모른다고 해도 까닭을 말한다", await why(F), "token_revoked");
+  slack = { "xoxp-a": "token_revoked", "xoxb-b": "missing_scope" };
+  await collectors({ user_token: "xoxp-a" }, { bot_token: "xoxb-b" }, {});
+  same("까닭이 여럿이면 첫 수집기의 것을 말한다", await why(F), "token_revoked");
   await collectors({});
   same("토큰이 없는 것을 사라졌다고 하지 않는다", [await why(F), asked], ["연결이 없습니다", []]);
 
@@ -107,11 +113,16 @@ try {
   await collectors({ preset: "gdrive", refresh_token: "ra", client_id: "c", client_secret: "s" }, { preset: "gdrive", refresh_token: "rb", client_id: "c", client_secret: "s" });
   same("구글 계정이 둘이면 저마다의 토큰으로 연다", [await open(G), asked], ["원본 at-rb", ["at-ra", "at-rb"]]);
   asked = []; same("두 번째에도 계정이 섞이지 않는다", [await open(G), asked], ["원본 at-rb", ["at-ra", "at-rb"]]);
+  drive = { "at-ra": 403, "at-rb": 404 };
+  same("드라이브가 거절한 것을 사라졌다고 하지 않는다", await why(G), "HTTP 403");
+  drive = { "at-ra": 404, "at-rb": 404 };
+  same("드라이브에 정말 없으면 사라진 것이다", await why(G), "사라짐");
 
-  slack = { "xoxb-base": "ok" };
-  await collectors();
-  await itemsPool.query(`INSERT INTO org_connector(system, enabled, config, secrets, updated_by) VALUES('slack', true, '{}', '{"bot_token":"xoxb-base"}', '${KEY}')`);
+  slack = { "xoxb-base": "ok", "xoxp-a": "file_not_found" };
+  await collectors(); await base("xoxb-base");
   same("수집기가 없는 배포는 기본 설정으로 연다", await open(F), "원본 xoxb-base");
+  await collectors({ user_token: "xoxp-a" }); await base("xoxb-base");
+  same("수집기가 모르는 파일은 기본 설정으로도 해 본다", [await open(F), asked], ["원본 xoxb-base", ["xoxp-a", "xoxb-base"]]);
   same("올린 파일은 전처럼 — 없으면 사라진 것이다", await why(L), "사라짐");
 } finally {
   await clear(); await itemsPool.query(`DELETE FROM source WHERE external_instance = '${TEAM}'`); rmSync(state, { recursive: true, force: true });

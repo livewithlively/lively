@@ -9,7 +9,7 @@
 //   fetch 만 사용(googleapis SDK 미도입 — 기존 원칙).
 //
 //   ⚠ OAuth 클라이언트가 "Testing" 상태면 refresh token 이 7일 만료(Google 정책) — consent 화면 publish 필요.
-import { resolveConnectorConfig } from "./config.js";
+import { NotConnected, resolveConnectorConfig } from "./config.js";
 
 const TOKEN_URI_DEFAULT = "https://oauth2.googleapis.com/token";
 
@@ -23,7 +23,7 @@ export async function googleAccessToken(system: string): Promise<string> {
   const clientSecret = cfg.client_secret;
   const refreshToken = cfg.refresh_token;
   if (!clientId || !clientSecret || !refreshToken) {
-    throw new Error(`${system}: Google OAuth 자격 미설정 — client_id·client_secret·refresh_token 이 필요합니다(관리탭 커넥터 설정 또는 .env).`);
+    throw new NotConnected(`${system}: Google OAuth 자격 미설정 — client_id·client_secret·refresh_token 이 필요합니다(관리탭 커넥터 설정 또는 .env).`);
   }
   //  같은 커넥터라도 수집기마다 구글 계정이 다르다 — 계정(갱신 자격)마다 따로 기억한다.
   const key = `${system} ${refreshToken}`, now = Date.now(), hit = cache.get(key);

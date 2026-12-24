@@ -109,7 +109,7 @@ export interface Connector {
    *  distill 판단 후 이 메서드로 원본 스트림을 받아 짧은 TTL 임시경로에 저장→세션 Read→GC 한다(저장 스파이크·노이즈 회피).
    *  · externalId = 소스 external_id 원문(커넥터가 자기 포맷 파싱: gdrive=file id 그대로, slack=`file:` strip).
    *  · 반환 size = Content-Length 힌트(도구가 크기 캡·스트리밍 abort 정책 적용). 이 연결로 보이지 않는 파일(삭제/이동) = null.
-   *  · 연결이 없거나 끊겼거나 내려받다 실패하면 던진다. 부르는 쪽은 수집기를 하나씩 바인딩해 부르고, 하나가 안 되면 다음으로 간다.
+   *  · 토큰이 없으면 NotConnected(config.ts)를, 거절당했거나 내려받다 실패하면 그 까닭을 던진다. 부르는 쪽은 수집기를 하나씩 바인딩해 부른다(v6/source-artifact.ts fetchOriginal).
    */
   fetchArtifact?(externalId: string): Promise<{ stream: Readable | Buffer; mime: string; filename?: string; size?: number } | null>;
   /**

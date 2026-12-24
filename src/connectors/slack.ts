@@ -42,7 +42,7 @@
 
 import { Readable } from "node:stream";
 import type { Connector, RawItem, BackfillOpts, ConnectorUser } from "./types.js";
-import { resolveConnectorConfig } from "./config.js";
+import { NotConnected, resolveConnectorConfig } from "./config.js";
 import { ooxmlKindFromMime, extractOoxml, printableRatio, type OoxmlKind } from "./ooxml.js";
 
 const API_BASE = "https://slack.com/api";
@@ -1106,12 +1106,12 @@ export async function slackFetchArtifact(
   // 부르는 쪽이 수집기를 하나씩 바인딩해 부른다(v6/source-artifact.ts fetchOriginal). 한 수집기에 토큰이 둘 다 있으면 유저 우선 — 공개채널 파일이 다수라 적중률이 높다.
   const cfg = await resolveConnectorConfig("slack");
   const token = cfg.user_token ?? cfg.bot_token;
-  if (!token) throw new Error("Slack 연결이 없습니다");
+  if (!token) throw new NotConnected("Slack 연결이 없습니다");
   let info: FilesInfoResp;
   try {
     info = await slackCall<FilesInfoResp>("files.info", token, { file: fileId });
   } catch (e) {
-    if (/error: file_(not_found|deleted)/.test((e as Error).message)) return null;
+    if (/error: (file_not_found|file_deleted|not_visible|access_denied)/.test((e as Error).message)) return null;
     throw e;
   }
   const f = info.file;
