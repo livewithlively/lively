@@ -7,7 +7,7 @@ import type { CreateInput } from "../terminal/catalog.js";
 import { carriedClaudeModel } from "../terminal/model-use-observer.js";
 import { readTalk, TALK_MAX, type Talk } from "./talk-log.js";
 import { appendSessionLog, moveSessionLogKey, sessionLogWatermark } from "../v6/session-log-store.js";
-import { captureConfirmed, logPlace, type TurnReceipt, type VerifiedTurn } from "./transfer-checkpoint.js";
+import { captureConfirmed, logPlace, type Before, type TurnReceipt, type VerifiedTurn } from "./transfer-checkpoint.js";
 import { sha256, stoppedIn, type StopMark } from "./transfer-artifacts.js";
 import { banLease, dropLease, grantLease, lastConfirmed, leaseOf, leaseSpent, saveConfirmed } from "./execution-lease.js";
 import { blobFor, closeTicket, filesByDigest, issueTicket, latestFiles, missingBlobs, openTicket, putBlob, attachSide,
@@ -65,11 +65,26 @@ export interface BoxDeps {
   sleep?(ms:number):Promise<void>;
 }
 
+/** 답을 하던 도중에 저장하려고 도구 사이를 붙들어 둔 동안. until이 지나면 기다리던 도구가 시작하므로 그때까지 담지 못한 것은 버린다. */
+export interface Pause {
+  /** 방금 끝난 도구의 번호. 함께 부른 것이 잇달아 끝나면 늘어난다. */
+  calls:Set<string>;
+  until:number;
+  /** 시작하려고 기다리는 도구가 있다. */
+  pressed?:boolean;
+  /** 그사이 턴이 끝났다. 끝난 턴을 확정하는 쪽이 이어서 한다. */
+  over?:boolean;
+}
+/** 원문에서 저장할 자리(upto)와, 중앙이 가진 데(from)부터 거기까지의 내용. late는 늦었으면 던진다. */
+interface Ahead { from:number; upto:number; data:Buffer; late():void }
+
 // 사람이 열었거나 자동화가 일반 생성 경로로 연 대화만 옮긴다. 상시·앱·위탁·로그인·수집은 각자의 관리자가 자리를 정한다.
 const MOVABLE_KINDS=new Set(["human","auxiliary"]);
 /** 작업 폴더를 옮기지 않는 세션(프로젝트 밖)의 판. 빈 폴더와 다르다. */
 export const NO_FILES=sha256("lively:no-files");
 const CHUNK=512*1024, STAGE_PAGE=8*1024*1024, RESERVE_MS=15*60_000, STOP_TAIL=256*1024, STOP_REACH=16*1024*1024;
+/** 도구의 결과가 적히기를 기다리는 때와, 함께 부른 나머지가 끝나기를 기다리는 때. 한 번에 읽어 볼 만큼. */
+const RESULT_MS=3_000, REST_MS=1_000, AHEAD_MAX=32*1024*1024;
 const nodeKey=(p:Location)=>p.kind==="node" ? p.id : "";
 
 /** 옮길 수 있는 작업 폴더. 프로젝트 폴더만이다. 개인 폴더와 그 컴퓨터에서 고른 폴더는 그 자리에 남는다. */
@@ -117,7 +132,7 @@ export function boxDriver(d:BoxDeps) {
     return bytes && await moveSessionLogKey({from:"",to:key,sessionId,owner:row.owner,expectBytes:bytes}) ? bytes : 0;
   }
   // 훅은 턴이 끝난 순간까지만 올린다. 하네스가 그 뒤에 적은 줄까지 원문과 길이·내용을 똑같이 맞춘다.
-  async function syncLog(row:BoxRow,a:Attempt,seat:SeatCall,at:Reply,want:{bytes:number;sha256:string}) {
+  async function syncLog(row:BoxRow,a:Attempt,seat:SeatCall,at:Reply,want:{bytes:number;sha256:string},ahead?:Ahead) {
     const key=nodeKey(a.place), id=row.conversation!;
     const put=async (atOffset:number,data:Buffer)=>{
       const v=await appendSessionLog({nodeId:key,sessionId:id,atOffset,data,harness:row.harness,owner:row.owner});
@@ -128,11 +143,13 @@ export function boxDriver(d:BoxDeps) {
       const have=await sessionLogWatermark(key,id) || await claimLog(key,row);
       if (have>want.bytes) return;
       if (!have) throw new Hold("unrecorded"); // 훅이 한 번도 올리지 않은 대화다. 기록하는 세션인지 아직 모른다.
+      if (ahead?.from===have) { for (let o=0;o<ahead.data.length;o+=STAGE_PAGE) await put(have+o,ahead.data.subarray(o,o+STAGE_PAGE)); return; }
       await pull(seat,at,"transcript",have,want.bytes,put);
     };
     await fill().catch(async e=>{ if ((e as Hold).code!=="log-race") throw e; await fill(); });
     const same=async()=>await sessionLogWatermark(key,id)===want.bytes && (await readTalk(itemsPool,key,id,row.harness,want.bytes))?.sha256===want.sha256;
     if (await same()) return;
+    if (ahead) throw new Hold("changed"); // 답을 하던 도중에는 다음 도구를 오래 붙들 수 없다. 턴이 끝난 다음에 맞춘다.
     // 앞부분이 다르다. 원문이 다시 쓰였거나 다른 자리에서 갈라진 기록이다. 지우지 않고 따로 남긴 뒤 원문으로 다시 채운다.
     const aside="replaced:"+a.run+":"+key;
     await withTx(async c=>{
@@ -150,48 +167,51 @@ export function boxDriver(d:BoxDeps) {
     }
   }
   // 오래 걸릴 수 있어 시작만 시키고 결과를 묻는다.
-  async function files(seat:SeatCall,place:Location,args:Record<string,unknown>,ticket:string) {
+  async function files(seat:SeatCall,place:Location,args:Record<string,unknown>,ticket:string,late?:()=>void) {
     const job=sha256(ticket).slice(0,24);
     try {
       let r=await seat("files",{...args,job,...await d.filesWay(place,ticket)},60_000);
       for (const until=d.now()+20*60_000;r.state==="running";r=await seat("filesStatus",{job})) {
         if (d.now()>until) throw new Hold("files-timeout");
+        late?.(); // 던지면 표를 닫는다. 그 컴퓨터가 하던 일도 곧 멈춘다.
         await sleep(r.waitMs ?? 300);
       }
       if (r.state!=="done" || !r.result) throw new Hold("files",{code:r.code??"unknown"});
       return r.result;
     } finally { await closeTicket(ticket).catch(()=>undefined); }
   }
-  async function saveFiles(row:BoxRow,a:Attempt,seat:SeatCall,side:SideEntry[],still:boolean,rest:boolean):Promise<{digest:string;woke:boolean}> {
+  async function saveFiles(row:BoxRow,a:Attempt,seat:SeatCall,side:SideEntry[],still:boolean,rest:boolean,late?:()=>void):Promise<{digest:string;woke:boolean}> {
     const root=still ? null : portableRoot(row);
     if (!root) {
       if (side.length) await attachSide(a,null,NO_FILES,side);
       return {digest:NO_FILES,woke:false};
     }
-    const r=await files(seat,a.place,{action:"push",...root,...ref(a),rest,cwd:row.subpath,origins:await d.origins()},await issueTicket(a,"push",{folder:root.subpath}));
+    const r=await files(seat,a.place,{action:"push",...root,...ref(a),rest,cwd:row.subpath,origins:await d.origins()},await issueTicket(a,"push",{folder:root.subpath}),late);
     if (r.ok!==true) throw new Hold("files",{code:r.code,...(r.path?{path:r.path}:{}),...(r.conflicts?{conflicts:r.conflicts}:{})});
     await attachSide(a,String(r.digest),String(r.digest),side);
     return {digest:String(r.digest),woke:r.woke===true};
   }
 
   /** 턴이 끝난 자리를 재고 중앙에 그대로 옮겨 적는다. seal이면 잰 뒤에도 멈춰 둔다. still이면 같은 중앙에서 다시 여는 것이라 파일은 그 자리에 있다. */
-  async function measure(a:Attempt,seal:boolean,still=false):Promise<TurnReceipt> {
+  async function measure(a:Attempt,seal:boolean,still=false,ahead?:Ahead):Promise<TurnReceipt> {
     const row=await d.row(a.run);
     if (!row?.conversation) throw new Hold("no-conversation");
     if (!await d.keeps(row)) throw new Hold("not-kept");
     const seat=d.seat(a.place), at=await where(row,a);
-    const p=await seat("prepareTransfer",{...at,peek:!seal},60_000).catch(()=>{ throw new Hold("unreachable"); });
+    const p=await seat("prepareTransfer",{...at,peek:!seal,...(ahead ? {upto:ahead.upto} : {})},60_000).catch(()=>{ throw new Hold("unreachable"); });
     if (p.ok!==true) {
       const [why="",...file]=String(p.reason??p.code??"unmeasurable").split(":"); // «file-changed:subagents/agent-1.jsonl»
       throw new Hold(p.code==="busy" ? "jobs" : why,p.jobs ? {jobs:p.jobs} : file.length ? {file:file.join(":")} : undefined);
     }
     if (a.place.kind==="node" && p.marked!==false) throw new Hold("old-node"); // 기록을 끈 표식을 볼 줄 모르는 판이다. 곧 새 판으로 바뀐다.
+    if (ahead && p.transcript.bytes!==ahead.upto) throw new Hold("old-node"); // 앞부분만 잴 줄 모르는 판이다
     if (p.transcript.bytes>talkMax()) throw new Hold("too-long"); // 확정할 때 중앙이 받아 주지 않는 크기다. 통째로 읽어 온 다음에 알면 늦다.
     if (seal && p.rest) await closeTurnEffects(a); // 하네스가 꺼져 있다. 결과를 모르던 바깥 동작도 더는 돌고 있지 않다.
     const side:SideEntry[]=p.side?.files??[];
-    await syncLog(row,a,seat,at,p.transcript);
+    await syncLog(row,a,seat,at,p.transcript,ahead);
     await saveSide(seat,at,side);
-    const {digest,woke}=await saveFiles(row,a,seat,side,still,p.rest===true);
+    ahead?.late();
+    const {digest,woke}=await saveFiles(row,a,seat,side,still,p.rest===true,ahead?.late);
     // 담는 사이 돌던 판이거나, 멈춰 세울 것이 없던 쉬는 세션이다. 그동안 깨어나 새 일을 시작했으면 다음에 다시 잰다.
     if (woke || (seal && p.rest)) {
       const again=await seat("prepareTransfer",{...at,peek:false},60_000).catch(()=>{ throw new Hold("unreachable"); });
@@ -215,14 +235,49 @@ export function boxDriver(d:BoxDeps) {
       const row=(await d.row(session))!;
       const again=await d.seat(a.place)("prepareTransfer",{...await where(row,a),peek:true},60_000);
       if (again.ok!==true || again.transcript?.sha256!==receipt.transcript.sha256) return {code:"changed"};
-      let why="";
-      const saved=await withTx(async c=>{
-        const p=await captureConfirmed(c,a,receipt,x=>{ why=x; });
-        if (p) await saveConfirmed(c,a,p);
-        return p;
-      });
-      return saved ? "confirmed" : {code:"not-settled",detail:{code:why}};
-    } catch (e) { return e instanceof Hold ? {code:e.code,detail:e.detail} : {code:"failed",detail:(e as Error).message.slice(0,200)}; }
+      return await commit(a,receipt);
+    } catch (e) { return heldOf(e); }
+  }
+  const heldOf=(e:unknown):Held=>e instanceof Hold ? {code:e.code,detail:e.detail} : {code:"failed",detail:(e as Error).message.slice(0,200)};
+  async function commit(a:Attempt,receipt:TurnReceipt,halfway?:Before):Promise<"confirmed"|Held> {
+    let why="";
+    const saved=await withTx(async c=>{
+      const p=await captureConfirmed(c,a,receipt,x=>{ why=x; },halfway);
+      if (p) await saveConfirmed(c,a,p);
+      return p;
+    });
+    return saved ? "confirmed" : {code:"not-settled",detail:{code:why}};
+  }
+  /** 방금 끝난 도구의 결과까지 적힌 자리를 찾는다. 하네스는 도구 뒤의 훅이 끝난 다음에 결과를 적는다. 함께 부른 도구가 더 도는 동안에는 저장하지 않는다. */
+  async function toolsEnd(row:BoxRow,a:Attempt,seat:SeatCall,at:Reply,h:Pause,late:()=>void):Promise<Ahead> {
+    const key=nodeKey(a.place), id=row.conversation!, from=await sessionLogWatermark(key,id), parts:Buffer[]=[], began=d.now();
+    const turn=from ? (await readTalk(itemsPool,key,id,row.harness,from))?.turn : null;
+    if (!turn) throw new Hold("unrecorded");
+    for (let seen=from,rest=0;;await sleep(200)) {
+      late();
+      const size=Number((await seat("read",{...at,part:"transcript",offset:0,len:0})).size);
+      if (!(size>=seen) || size-from>AHEAD_MAX) throw new Hold("changed");
+      await pull(seat,at,"transcript",seen,size,async (_at,data)=>{ parts.push(data); turn.feed(data); });
+      seen=size;
+      const upto=turn.pause([...h.calls]);
+      if (upto && upto<from) throw new Hold("changed");
+      if (upto) return {from,upto,data:Buffer.concat(parts).subarray(0,upto-from),late};
+      if (upto===0) rest||=d.now();
+      // 기다리던 도구가 함께 부른 나머지일 수 있다. 하나씩 도는 도구라면 그것이 시작해야 끝이 난다.
+      if (rest && (h.pressed || d.now()-rest>REST_MS) || d.now()-began>RESULT_MS) throw new Hold("tools");
+    }
+  }
+  /** 답을 하던 도중에 확정한다. 부르는 쪽이 그동안 다음 도구를 붙들어 둔다. 끊기면 중앙은 여기까지의 대화와 파일에서 하던 일을 잇는다. */
+  async function halfway(session:string,h:Pause):Promise<"confirmed"|"skipped"|Held> {
+    const a=await resolve(session), lease=a && await leaseOf(session);
+    if (!a || a.place.kind!=="node" || !lease || lease.revoked || lease.attempt!==a.attempt) return "skipped";
+    const late=()=>{ if (h.over || d.now()>h.until) throw new Hold(h.over ? "ended" : "slow"); };
+    try {
+      const row=(await d.row(session))!, seat=d.seat(a.place), was=(await sessionPoint(a))?.checkpoint;
+      const receipt=await measure(a,false,false,await toolsEnd(row,a,seat,await where(row,a),h,late));
+      late();
+      return await commit(a,receipt,{bytes:was?.seal?.bytes ?? 0,scope:was?.seal?.scope ?? null,inputSeq:was?.inputSeq ?? 0,queued:was?.seal?.queued ?? []});
+    } catch (e) { return heldOf(e); }
   }
 
   // 중앙에서 사양만 바꿔 다시 연다. 작업 폴더는 그 자리에 그대로 있다. 노드에서는 그 컴퓨터가 끝내 못 열면 중앙으로 와야 하므로 담아 둔다.
@@ -494,7 +549,7 @@ export function boxDriver(d:BoxDeps) {
   }
   /** 임대를 맡길 때 함께 알릴 대화의 자리. 그 컴퓨터가 기록을 끈 표식을 찾는다. */
   const talkOf=async(a:Attempt)=>{ const row=await d.row(a.run); return row ? where(row,a) : null; };
-  return {...driver,confirm,stopped,note,unkept,recorded,introduce,talkOf,attemptOf:(session:string)=>resolve(session,true),adoptable:async(session:string)=>{ const a=await resolve(session); return a?.place.kind==="node" ? a : null; },
+  return {...driver,confirm,halfway,stopped,note,unkept,recorded,introduce,talkOf,attemptOf:(session:string)=>resolve(session,true),adoptable:async(session:string)=>{ const a=await resolve(session); return a?.place.kind==="node" ? a : null; },
     lastConfirmed};
 }
 export type BoxDriver=ReturnType<typeof boxDriver>;

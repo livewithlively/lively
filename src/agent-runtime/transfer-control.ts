@@ -119,7 +119,7 @@ async function push(h:TransferBackend,id:string):Promise<string> {
     const confirmed=m.lost ? await lastConfirmed(m.from) : null;
     const effects=m.lost ? await replayedEffects(m.id) : [], aside=(await moveNote(m.id))?.aside ?? null;
     await h.finished(m,o=>!m.lost ? movedText(m,{from,to,aside}) : m.lost.idle && !effects.length && !aside && !o.replay && !o.queued ? null :
-      recoveredText({from,to,at:confirmed?.at??m.lost.at,replay:o.replay,dropped:o.dropped,effects,aside}));
+      recoveredText({from,to,at:confirmed?.at??m.lost.at,replay:o.replay,dropped:o.dropped,effects,aside,halfway:m.checkpoint?.seal?.halfway,over:m.lost.over}));
   }
   return result;
 }
@@ -382,9 +382,11 @@ export async function takeOver(l:LeaseRow,force=false):Promise<"started"|"idle"|
   const last=await sessionPoint(a);
   if (!last) { await noteLease(l.run,l.attempt,{waiting:"unconfirmed"}); return "unconfirmed"; }
   if (!force && behind(l)) { await noteLease(l.run,l.attempt,{waiting:"behind"}); return "behind"; }
+  // 답을 하던 도중의 지점이면 남은 일이 있다. 그 뒤에 사람이 멈췄거나 답을 마쳤으면 그렇다고 알린다.
+  const {halfway,bytes}=last.checkpoint.seal ?? {}, over=!halfway ? undefined : typeof l.state.stopMark==="number" && l.state.stopMark>=bytes! ? "stopped" as const : l.state.phase==="idle" ? "ended" as const : undefined;
   const plan=(to:Pick<MoveRequest,"destination"|"chosen">)=>transfers(transferJournal(),h).plan(randomUUID(),randomUUID(),a,
     {reason:"node-lost",remaining:"끊긴 턴을 이어서 진행한다",tools:[],...to},
-    {at:h.now(),leaseUntil:l.leaseUntil,confirmed:last.id,...(idle && l.state.settled!==false?{idle:true as const}:{}), // 띄워 둔 서버가 있었으면 이어지지 않는다고 알린다
+    {at:h.now(),leaseUntil:l.leaseUntil,confirmed:last.id,...(idle && !halfway && l.state.settled!==false?{idle:true as const}:{}),...(over?{over}:{}), // 띄워 둔 서버가 있었으면 이어지지 않는다고 알린다
       ...(Array.isArray(l.state.dropped) && l.state.dropped.length?{dropped:l.state.dropped.map(Number)}:{})});
   const m=leaving && await plan({destination:open!.to.place,...(leaving.chosen?{chosen:true as const}:{})}) || await plan({destination:{kind:"central"}});
   if (!m) {
