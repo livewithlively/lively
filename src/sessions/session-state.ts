@@ -17,7 +17,7 @@
 //  남겼다(하루 9천 줄 — 실 오류를 가렸다). 노드 세션의 정본 행은 게이트웨이가 create 릴레이 직후 쓴다
 //  (terminal/node-session-state.ts). 노드가 이 표를 읽지 않아도 되는 이유: 노드는 자기 tmux(@box_*)로 충분하고,
 //  가시성·복원 판정은 전부 게이트웨이 몫이다(F7 정책/실행 분리).
-import { boundTenantId, itemsPool } from "../db/client.js";
+import { boundTenantId, itemsPool, withTx } from "../db/client.js";
 import { currentTenant } from "../org/tenant-context.js";
 import { creationOriginOf, type SessionCreationOrigin } from "./session-creation.js";
 import { type LabelSource } from "./session-label-source.js";
@@ -215,6 +215,13 @@ export async function setClaudeSessionId(id: string, claudeUuid: string, owner: 
   return ok;
 }
 
+const NODE_MAP_UPSERT = `INSERT INTO org_node_session_map(box_id, node_id, conv_uuid, owner, transcript_path, updated_at)
+     VALUES($1,$2,$3,$4,$5,now())
+     ON CONFLICT (tenant_id, box_id) DO UPDATE SET
+       node_id=EXCLUDED.node_id, conv_uuid=EXCLUDED.conv_uuid,
+       transcript_path=COALESCE(EXCLUDED.transcript_path, org_node_session_map.transcript_path), updated_at=now()
+     WHERE org_node_session_map.owner = EXCLUDED.owner`;
+
 // ── #1752 갭2 — **노드 세션**의 box-id ↔ 대화 uuid 매핑(org_node_session_map). ──
 //  노드 세션은 org_session_state 행이 없어(노드가 DB 없이 생성) 위 setClaudeSessionId 가 0행 UPDATE 로 끝났다 —
 //  그 순간 훅이 보고한 대화 uuid 가 증발해, 채팅창이 그 세션의 중앙 기록(session_log — 키가 곧 이 uuid)에 못 닿았다.
@@ -225,15 +232,7 @@ export async function setClaudeSessionId(id: string, claudeUuid: string, owner: 
 export async function setNodeSessionMap(
   boxId: string, nodeId: string, convUuid: string, owner: string, transcriptPath?: string | null,
 ): Promise<boolean> {
-  const r = await itemsPool.query(
-    `INSERT INTO org_node_session_map(box_id, node_id, conv_uuid, transcript_path, owner, updated_at)
-     VALUES($1,$2,$3,$4,$5,now())
-     ON CONFLICT (tenant_id, box_id) DO UPDATE SET
-       node_id=EXCLUDED.node_id, conv_uuid=EXCLUDED.conv_uuid,
-       transcript_path=COALESCE(EXCLUDED.transcript_path, org_node_session_map.transcript_path), updated_at=now()
-     WHERE org_node_session_map.owner = EXCLUDED.owner`,
-    [boxId, nodeId, convUuid, transcriptPath ?? null, owner],
-  );
+  const r = await itemsPool.query(NODE_MAP_UPSERT, [boxId, nodeId, convUuid, owner, transcriptPath ?? null]);
   const ok = (r.rowCount ?? 0) > 0;
   if (ok) await recordSessionConv(boxId, convUuid, owner, transcriptPath ?? null, nodeId).catch(() => false);   // #2233 사슬
   return ok;
@@ -338,28 +337,52 @@ export async function sessionConvsFor(boxId: string): Promise<SessionConv[]> {
   }));
 }
 
+/** #6520 — 이 대화가 AI 전환으로 이어 온 앞선 원본 기록들(오래된 순). 박스가 아니라 대화로 거슬러 간다 — 노드 세션은 되살릴 때 박스 id 가 바뀐다. */
+export async function switchedFromFiles(convId: string, owner: string): Promise<string[]> {
+  const r = await itemsPool.query(
+    `WITH RECURSIVE up(conv, n) AS (
+       SELECT continues, 1 FROM org_session_conv WHERE conv_uuid=$1 AND owner=$2 AND continues IS NOT NULL AND whole IS NOT NULL
+       UNION SELECT c.continues, up.n + 1 FROM up JOIN org_session_conv c ON c.conv_uuid = up.conv AND c.owner=$2
+        WHERE c.continues IS NOT NULL AND c.whole IS NOT NULL AND up.n < 8)
+     SELECT c.transcript_path AS file, max(up.n) AS n FROM up JOIN org_session_conv c ON c.conv_uuid = up.conv AND c.owner=$2
+      WHERE c.transcript_path IS NOT NULL GROUP BY 1 ORDER BY 2 DESC`,
+    [convId, owner],
+  );
+  return r.rows.map((x) => String(x.file));
+}
+
 /**
  * #6520 — 세션이 **무엇으로 도는가**를 바꾼다: AI · 그 설정 · 이어 열 대화. 다음 복원이 이 값으로 띄운다.
- *  옛 대화는 사슬에 남기고, 새 대화가 그것을 통째로 담고 있다고 적는다(whole). 부르기 전에 옛 AI 를 멈춰 둔다 — 살아 있으면 제 대화 id 를
- *  다시 보고해 덮는다. false = 그 사이 행이 사라졌거나 다른 세션으로 이어졌다(아무것도 안 바꿨다).
+ *  옛 대화는 사슬에 남기고, 새 대화가 그것을 이었다고 적는다. 말을 하나도 안 빼고 담았을 때만 whole — 그때만 화면이 옛 대화를 따로 안 잇는다.
+ *  부르기 전에 옛 AI 를 멈춰 둔다 — 살아 있으면 제 대화 id 를 다시 보고해 덮는다.
+ *  ⚠ 한 트랜잭션이다 — 행만 새 AI 로 바뀌고 나머지가 실패하면, 부르는 쪽이 치운 기록을 가리킨 채 빈 대화로 열린다.
+ *  false = 그 사이 행이 사라졌거나 다른 세션으로 이어졌다. false 와 던짐 모두 아무것도 안 바뀐 것이다.
  */
 export async function switchSessionAi(id: string, owner: string, to: {
-  harness: string; flags: Record<string, string>; convId: string; transcriptPath: string; nodeId: string | null;
+  harness: string; flags: Record<string, string>; convId: string; transcriptPath: string; nodeId: string | null; whole: boolean;
   prev: { convId: string; transcriptPath: string | null };
 }): Promise<boolean> {
   if (onNode()) return false;
-  const r = await itemsPool.query(
-    `UPDATE org_session_state SET harness=$3, flags=$4::jsonb, claude_session_id=$5, transcript_path=$6, updated_at=now()
-      WHERE id=$1 AND owner=$2 AND superseded_by IS NULL`,
-    [id, owner, to.harness, JSON.stringify(to.flags), to.convId, to.transcriptPath],
-  );
-  if (!(r.rowCount ?? 0)) return false;
-  invalidateDisplayRead();
-  await recordSessionConv(id, to.prev.convId, owner, to.prev.transcriptPath, to.nodeId);
-  if (to.nodeId) await setNodeSessionMap(id, to.nodeId, to.convId, owner, to.transcriptPath);
-  else await recordSessionConv(id, to.convId, owner, to.transcriptPath);
-  await itemsPool.query("UPDATE org_session_conv SET continues=$3, whole=true WHERE box_id=$1 AND conv_uuid=$2 AND owner=$4", [id, to.convId, to.prev.convId, owner]);
-  return true;
+  const ok = await withTx(async (db) => {
+    const r = await db.query(
+      `UPDATE org_session_state SET harness=$3, flags=$4::jsonb, claude_session_id=$5, transcript_path=$6, updated_at=now()
+        WHERE id=$1 AND owner=$2 AND superseded_by IS NULL`,
+      [id, owner, to.harness, JSON.stringify(to.flags), to.convId, to.transcriptPath],
+    );
+    if (!(r.rowCount ?? 0)) return false;
+    await db.query(
+      `INSERT INTO org_session_conv(box_id, conv_uuid, transcript_path, owner, node_id) VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING`,
+      [id, to.prev.convId, to.prev.transcriptPath, owner, to.nodeId],
+    );
+    await db.query(
+      `INSERT INTO org_session_conv(box_id, conv_uuid, transcript_path, owner, node_id, continues, whole, first_seen) VALUES($1,$2,$3,$4,$5,$6,$7,clock_timestamp())`,
+      [id, to.convId, to.transcriptPath, owner, to.nodeId, to.prev.convId, to.whole],
+    );
+    if (to.nodeId) await db.query(NODE_MAP_UPSERT, [id, to.nodeId, to.convId, owner, to.transcriptPath]);
+    return true;
+  });
+  if (ok) invalidateDisplayRead();
+  return ok;
 }
 
 /**

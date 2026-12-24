@@ -625,7 +625,8 @@ export function registerSessionLogRoutes(app: express.Express, verifier: BearerV
           const rd = { read: (s: number, e: number) => readSessionLog(nodeId, conv, s, e).then((r) => r.data) };
           const s0 = Math.max(0, t - THIN_MAX_BYTES);
           const w = await readAlignedWindow(rd, t, s0, t, false);
-          return { text: w.data.length ? toThinNdjson(parseWindow(io.parse!, `log|${nodeId}|${conv}`, w.from, w.to, w.data.toString("utf8"))) : "", from: w.from };
+          const own = harnessIo(await sessionHarness(nodeId, conv))?.parse ?? io.parse!;   // #6520 — 앞 대화는 다른 AI 의 기록일 수 있다
+          return { text: w.data.length ? toThinNdjson(parseWindow(own, `log|${nodeId}|${conv}`, w.from, w.to, w.data.toString("utf8"))) : "", from: w.from };
         };
         const reader = { read: (s: number, e: number) => readSessionLog(nodeId, sessionId, s, e).then((r) => r.data) };
         const win = rng.end > rng.start ? await readAlignedWindow(reader, total, rng.start, rng.end, !thin && req.query.to !== undefined) : { from: rng.start, to: rng.start, data: Buffer.alloc(0) };

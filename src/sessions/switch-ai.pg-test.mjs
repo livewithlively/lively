@@ -6,6 +6,8 @@
 //   A3 다시 돌아온다(A→B→C) → A · B 둘 다 carried
 //   A4 남의 세션 · 이미 이어진 세션 → false, 아무것도 안 바뀐다
 //   A5 노드 세션 → 노드 매핑도 새 대화를 가리킨다
+//   A7 ★가운데서 실패하면 아무것도 안 바뀐다(행만 새 AI 로 넘어가면 빈 대화로 열린다)
+//   A8 말을 뺀 전환(whole=false)은 옛 대화도 따로 이어 붙인다 · 앞선 원본 경로는 대화를 거슬러 찾는다
 //   A6 옮겨 이어 간 대화(#6254 — whole 없음)는 carried 가 아니다(종전 그대로 이어 붙인다)
 const DIST = new URL("../../dist", import.meta.url).href.replace(/\/$/, "");
 const { itemsPool } = await import(`${DIST}/db/client.js`);
@@ -22,7 +24,7 @@ const row = (id, node = null) => ({
   id, owner: ME, label: "창고 정리", harness: "codex", dir: "/w/1", root_key: "shared", subpath: "project/1", flags: { "--model": "gpt-6-sol" }, auto_approve: true,
   invites: ["__other__"], project_id: null, project_src: null, app_id: null, read_only: false, incognito: false, write_vis: null, restrict_read: false, created: 1, last_busy: null, node_id: node,
 });
-const to = (convId, prev, over = {}) => ({ harness: "claude", flags: { "--model": "opus" }, convId, transcriptPath: `/c/${convId}.jsonl`, nodeId: null, prev: { convId: prev, transcriptPath: `/x/${prev}.jsonl` }, ...over });
+const to = (convId, prev, over = {}) => ({ harness: "claude", flags: { "--model": "opus" }, convId, transcriptPath: `/c/${convId}.jsonl`, nodeId: null, whole: true, prev: { convId: prev, transcriptPath: `/x/${prev}.jsonl` }, ...over });
 const carried = async (box) => Object.fromEntries((await st.sessionConvsFor(box)).map((c) => [c.conv_uuid, c.carried]));
 
 try {
@@ -37,7 +39,12 @@ try {
   chk("A1 이름 · 초대 · 폴더는 그대로", ["label", "dir", "subpath", "auto_approve"].every((k) => now[k] === before[k]) && JSON.stringify(now.invites) === JSON.stringify(before.invites), JSON.stringify(now));
   let c = await carried(BOX);
   chk("A2 옛 대화만 담겼다", c[A] === true && c[B] === false, JSON.stringify(c));
+  const threw = await st.switchSessionAi(BOX, ME, to(null, B, { harness: "codex" })).then(() => false, () => true);
+  const kept = await st.getSessionState(BOX);
+  chk("A7 가운데서 실패하면 그대로", threw && kept.harness === "claude" && kept.claude_session_id === B && kept.transcript_path === `/c/${B}.jsonl`, JSON.stringify(kept));
   await st.switchSessionAi(BOX, ME, to(C, B, { harness: "codex" }));
+  chk("A8 앞선 원본을 오래된 순으로", JSON.stringify(await st.switchedFromFiles(C, ME)) === JSON.stringify([`/x/${A}.jsonl`, `/c/${B}.jsonl`]), JSON.stringify(await st.switchedFromFiles(C, ME)));
+  chk("A8 남의 대화는 안 준다", (await st.switchedFromFiles(C, "__other__")).length === 0);
   c = await carried(BOX);
   chk("A3 두 번 바꾸면 앞의 둘이 담겼다", c[A] === true && c[B] === true && c[C] === false, JSON.stringify(c));
   await st.setClaudeSessionId(BOX, D, ME, null);
@@ -49,6 +56,9 @@ try {
   await st.setNodeSessionMap(NBOX, NODE, A, ME, `/x/${A}.jsonl`);
   await st.switchSessionAi(NBOX, ME, to(B, A, { nodeId: NODE }));
   chk("A5 노드 매핑도 새 대화", (await st.nodeSessionMapFor([NBOX])).get(NBOX)?.conv_uuid === B);
+  await st.switchSessionAi(NBOX, ME, to(C, B, { nodeId: NODE, whole: false }));
+  c = await carried(NBOX);
+  chk("A8 말을 뺀 전환은 옛 대화를 남긴다", c[B] === false && c[C] === false && c[A] === true, JSON.stringify(c));
 } finally { await cleanup(); await itemsPool.end(); }
 console.log(`switch-ai.pg: ${pass} passed${fail ? `, ${fail} FAILED` : ""}`);
 process.exit(fail ? 1 : 0);

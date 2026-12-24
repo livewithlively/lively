@@ -161,6 +161,8 @@ export interface FitReport {
   toolsDropped: number;
   /** 줄이거나 뺀 사람 말·AI 답 수. */
   saysCut: number;
+  /** 그중 통째로 뺀 수 — 0 이 아니면 옮긴 기록만으로는 대화가 다 보이지 않는다. */
+  saysDropped: number;
 }
 
 /**
@@ -172,7 +174,7 @@ export function fitItems(items: readonly ConvertItem[], budget = CONVERT_BUDGET_
   let total = 0;
   for (const it of items) total += cost(it);
   const clipped = new Set<string>(), dropped = new Set<string>();
-  const cut = new Set<number>();
+  const cut = new Set<number>(); let gone = 0;
   const put = (i: number, next: ConvertItem | null): void => {
     const before = list[i];
     total += (next ? cost(next) : 0) - (before ? cost(before) : 0);
@@ -187,7 +189,7 @@ export function fitItems(items: readonly ConvertItem[], budget = CONVERT_BUDGET_
   };
   const dropTool: Step = (it, i) => { if (it.k === "call" || it.k === "result") { put(i, null); dropped.add(it.id); } };
   const clipSay = (k: "ai" | "user"): Step => (it, i) => { if (it.k === k && it.text.length > SHORT[k]) { put(i, { ...it, text: clipMiddle(it.text, SHORT[k]) }); cut.add(i); } };
-  const dropSay = (k: "ai" | "user"): Step => (it, i) => { if (it.k === k) { put(i, null); cut.add(i); } };
+  const dropSay = (k: "ai" | "user"): Step => (it, i) => { if (it.k === k) { put(i, null); cut.add(i); gone++; } };
   const sweep = (from: number, to: number, step: Step): void => {
     for (let i = from; i < to; i++) {
       const it = list[i];
@@ -208,7 +210,7 @@ export function fitItems(items: readonly ConvertItem[], budget = CONVERT_BUDGET_
   old(dropSay("user"));
   for (const step of [dropSay("ai"), dropSay("user")]) recent(step);
   for (const id of dropped) clipped.delete(id);
-  return { items: list.filter((x): x is ConvertItem => !!x), report: { tokens: total, toolsClipped: clipped.size, toolsDropped: dropped.size, saysCut: cut.size } };
+  return { items: list.filter((x): x is ConvertItem => !!x), report: { tokens: total, toolsClipped: clipped.size, toolsDropped: dropped.size, saysCut: cut.size, saysDropped: gone } };
 }
 
 // ── ③ 새 AI 에게 주는 안내 ───────────────────────────────────────────────────────────────
@@ -218,6 +220,8 @@ export interface ConvertNote {
   toLabel: string;
   /** 원본 대화 파일 — 새 AI 가 같은 컴퓨터·같은 계정으로 읽을 수 있을 때만 준다. */
   sourceFile?: string | null;
+  /** 이미 한 번 옮긴 대화면 그보다 앞의 원본들(오래된 순) — sourceFile 자체가 줄어든 사본일 수 있다. */
+  earlierFiles?: readonly string[];
   report: FitReport;
   /** 결과 없이 끝난 호출이 있나(일하다 멈췄다). */
   openCalls: number;
@@ -245,6 +249,7 @@ export function convertNote(n: ConvertNote): string {
     n.skippedBytes ? `- 원본 기록이 커서 앞부분 ${Math.ceil(n.skippedBytes / 1048576)}MB 는 옮기지 않았습니다.` : "",
     cut.length ? `- 길이를 맞추려고 ${cut.join(", ")}.` : "",
     n.sourceFile ? `- 줄이지 않은 원본 기록은 ${n.sourceFile} 에 있습니다(한 줄에 JSON 하나). 빠진 내용이 필요하면 추측하지 말고 여기서 찾아 읽으세요.` : "",
+    n.sourceFile && n.earlierFiles?.length ? `- 이 세션은 전에도 AI 를 바꿨습니다. 그 앞의 원본 기록: ${n.earlierFiles.join(" , ")}` : "",
     "사용자의 다음 말을 기다리세요. 전환했다는 설명은 하지 않아도 됩니다.",
   ].filter(Boolean).join("\n");
 }
@@ -379,7 +384,7 @@ export interface Converted { convId: string; body: string; report: FitReport; it
 
 /** 모은 항목 → 옮겨 갈 하네스의 대화 파일. 옮길 말이 한마디도 없으면 null(빈 대화를 «이어졌다» 고 말하지 않게 부르는 쪽이 멈춘다). */
 export function convertItems(raw: readonly ConvertItem[], o: {
-  to: string; fromLabel: string; toLabel: string; cwd: string; sourceFile?: string | null; skippedBytes?: number; budget?: number; now?: Date; convId?: string;
+  to: string; fromLabel: string; toLabel: string; cwd: string; sourceFile?: string | null; earlierFiles?: readonly string[]; skippedBytes?: number; budget?: number; now?: Date; convId?: string;
 }): Converted | null {
   if (!canConvertTo(o.to)) throw new Error(`대화 기록을 ${o.to} 형식으로 쓸 수 없습니다`);
   const paired = pairItems(raw);
@@ -388,7 +393,7 @@ export function convertItems(raw: readonly ConvertItem[], o: {
   if (!says) return null;
   const lastUser = paired.items.reduce((a, it, i) => (it.k === "user" ? i : a), -1);
   const unanswered = lastUser >= 0 && !paired.items.slice(lastUser + 1).some((it) => it.k === "ai");
-  const note = convertNote({ fromLabel: o.fromLabel, toLabel: o.toLabel, sourceFile: o.sourceFile, skippedBytes: o.skippedBytes, report: fit.report, openCalls: paired.openCalls, unanswered });
+  const note = convertNote({ fromLabel: o.fromLabel, toLabel: o.toLabel, sourceFile: o.sourceFile, earlierFiles: o.earlierFiles, skippedBytes: o.skippedBytes, report: fit.report, openCalls: paired.openCalls, unanswered });
   const convId = o.convId ?? (o.to === "codex" ? uuidV7(o.now?.getTime()) : crypto.randomUUID());
   const w: WriteOpts = { convId, cwd: o.cwd, note, now: o.now };
   return { convId, body: o.to === "codex" ? toCodexRollout(fit.items, w) : toClaudeTranscript(fit.items, w), report: fit.report, items: fit.items.length, says, openCalls: paired.openCalls, unanswered };

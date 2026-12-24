@@ -48,7 +48,7 @@ import { locateTranscript } from "./harness-io/locate.js";              // #1437
 import { sessionPromptsFromTranscript } from "./session-prompts.js";   // #4135 — 💬 질문 목록의 비-claude 갈래
 import { transcriptFsFor, type TranscriptFs } from "./harness-io/transcript-fs.js";   //  하기 위한 파사드(chat-routes 대화창과 같은 관문)
 import { resolveSessionDir } from "../sessions/session-desired.js";
-import { getSessionState, deleteSessionState, setClaudeSessionId, markSessionExited, markSessionEnded, markSessionSuperseded, resolveSessionSuccessor, retiredSessionIds, conversationPeers, clearSessionStopNote, switchSessionAi, type SessionState } from "../sessions/session-state.js";   // #2231 — 복원된 옛 id 는 지우지 않고 이정표로 남긴다 · #3891 같은 대화를 도는 세션 후보
+import { getSessionState, deleteSessionState, setClaudeSessionId, markSessionExited, markSessionEnded, markSessionSuperseded, resolveSessionSuccessor, retiredSessionIds, conversationPeers, clearSessionStopNote, switchSessionAi, switchedFromFiles, type SessionState } from "../sessions/session-state.js";   // #2231 — 복원된 옛 id 는 지우지 않고 이정표로 남긴다 · #3891 같은 대화를 도는 세션 후보
 import { harnessEndVerdict } from "../sessions/session-end.js";   // #4783 — 하네스가 스스로 끝났다는 런처 보고의 판정(순수)
 import { conversationHolderOnNode, heldRestoreMessage } from "./restore-held.js";   // #6163 — 대화를 쥔 프로세스가 살아 있으면 복원이 새로 띄우지 않는다
 import { adoptVerdict, createKeyedSerializer, type AdoptProbe } from "./restore-adopt.js";   // #3891 — 복원을 다시(또는 동시에) 불러도 같은 대화를 둘로 만들지 않는다
@@ -123,7 +123,7 @@ import { trashMapFor } from "../sessions/session-trash.js";                     
 import { handoffPlace, sessionHandoffInput } from "./session-handoff.js";
 import { forkCheckFromNodeStat, forkCopyDest, forkInheritsTask, forkInvites, forkPlace, forkRefusal, forkTargetRefusal, sessionForkInput, shouldAskNodeForTranscript } from "./session-fork.js";   // #4135 — 세션 복제(이 대화를 아는 새 세션)
 import { forkHomes, openLocalForkSource, placeForkCopy, removeForkCopy, stageOnNode, wholeLines, type ForkSource } from "./session-fork-copy.js";
-import { canSwitchInPlace, prepareSwitch, switchFlags, type SwitchIo } from "./session-switch-ai.js";   // #6520 — 같은 세션 안에서 AI 바꾸기
+import { prepareSwitch, switchFlags, switchRefusal, type SwitchFacts, type SwitchIo } from "./session-switch-ai.js";   // #6520 — 같은 세션 안에서 AI 바꾸기
 import { memberExecConfigured } from "./terminal-isolation.js";   // #5925 — 주인 자리 읽기가 주인 uid(중계)인지 게이트웨이 권한(로컬)인지
 import { ownerHomes } from "./harness-io/locate.js";   // #5925 — 남의 세션 복제본은 기록을 내 자리로 복사해 내 이름으로
 import { nodeTranscriptSize, readNodeTranscriptRange } from "./node-chat-transcript.js";   // #5925 — 주인 PC 세션의 기록 받기
@@ -1776,34 +1776,36 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
     const user = userOf(req), me = idOf(user);
     const st = await getSessionState(id);
     if (!st) throw new HttpError(409, "이 세션의 실행 설정을 찾지 못해 AI를 바꿀 수 없습니다. 새 세션으로 열어 주세요.");
-    if (st.owner !== me) throw new HttpError(403, "본인이 만든 세션만 AI를 바꿀 수 있습니다.");
-    if (st.superseded_by) throw new HttpError(409, "이 세션은 이미 다른 세션으로 이어졌습니다. 이어진 세션에서 바꿔 주세요.");
     const from = String(st.harness || "claude"), to = String((req.body as Record<string, unknown> | undefined)?.harness ?? "").trim();
     const labelOf = (h: string): string => HARNESSES.find((x) => x.key === h)?.label || h;
-    if (!canSwitchInPlace(from, to)) throw new HttpError(400, `${labelOf(from)}에서 ${labelOf(to) || "그 AI"}로는 같은 세션 안에서 바꿀 수 없습니다.`);
-    if (await (await import("../agent-runtime/execution-watch.js")).restoreGate(id) === "moving") throw new HttpError(409, "이 세션의 컴퓨터를 바꾸고 있어요. 끝나면 다시 골라 주세요.", { body: { moving: true } });
+    //  ★ 못 바꾸는 까닭은 전부 **멈추기 전에** 잰다(switchRefusal). 남의 세션이면 그 컴퓨터를 묻지도 않는다.
+    const facts: SwitchFacts = { from, to, labelOf, mine: st.owner === me, superseded: !!st.superseded_by, moving: false, noRoot: false, hasConv: true };
+    const refuse = (): void => { const no = switchRefusal(facts); if (no) { logger.info({ id, from, to, why: no.message }, "AI 전환 거절"); throw new HttpError(no.status, no.message, facts.moving ? { body: { moving: true } } : undefined); } };
+    refuse();
+    facts.moving = await (await import("../agent-runtime/execution-watch.js")).restoreGate(id) === "moving";
+    refuse();
     const nodeId = relayNodeId(st.node_id, isSelfNode) || (await remoteNodeOfSession(id, sessionGone)) || "";
     if (nodeId) {
       await ensureGuestAwake(await getNode(nodeId));
-      if (!nodeOnline(nodeId)) throw new HttpError(409, "이 세션이 있는 컴퓨터가 지금 연결돼 있지 않습니다. 켜지면 다시 골라 주세요.");
-      const has = nodeHarnessList(nodeId);
-      if (Array.isArray(has) && has.length && !has.includes(to)) throw new HttpError(409, `이 세션이 있는 컴퓨터에 ${labelOf(to)}가 설치돼 있지 않습니다.`);
-      if (!nodeSupports(nodeId, "chatTranscript") || !nodeSupports(nodeId, "forkStage")) throw new HttpError(409, "이 세션이 있는 컴퓨터의 라이블리 프로그램이 아직 이 기능을 모릅니다. 프로그램은 스스로 갱신되니 잠시 뒤 다시 골라 주세요.");
+      //  기록은 AI 를 멈춘 **뒤에도** 한 번 더 읽는다 — 살아 있는 세션만 읽는 옛 길(chatTranscript)로는 멈춘 다음 막힌다.
+      facts.node = { online: nodeOnline(nodeId), harnesses: nodeHarnessList(nodeId) ?? null, canRead: !!st.dir && nodeSupports(nodeId, "chatTranscriptStored"), canPlace: nodeSupports(nodeId, "forkStage") };
+      facts.noRoot = !!st.discovered && !st.root_key;   // 복원 라우트의 노드 갈래가 되살리기를 거절하는 그 조건(#2022)
     }
     //  지금 도는 대화 — 복원 · 복제와 같은 세 출처.
     const durable = nodeId && !st.claude_session_id ? ((await nodeSessionMapFor([id]).catch(() => null))?.get(id) ?? null) : null;
     const convId = st.claude_session_id || durable?.conv_uuid || convIdFromTranscriptPath(from, st.transcript_path) || "";
-    if (!convId) throw new HttpError(409, "이 세션의 대화 번호를 아직 모릅니다. 한 번이라도 말을 주고받은 뒤에 바꿀 수 있어요.");
+    facts.hasConv = !!convId;
+    refuse();
     const reported = st.transcript_path || null;
     const lost = (): HttpError => new HttpError(409, "이 세션의 대화 기록을 찾지 못해 옮길 수 없습니다.");
 
     const io: SwitchIo = {
       async open() {
         if (nodeId) {
-          //  꺼진 세션도 읽는다 — 그 컴퓨터가 저장된 기록을 읽을 줄 알면 tmux 를 묻지 않는 길로 간다.
+          //  저장된 기록을 읽는 길 — tmux 를 묻지 않아 꺼진 세션도 읽는다.
           const o = {
             nodeId, sessionId: id, threadId: convId, rpc: (n: string, op: "chatTranscript" | "chatTranscriptStored", a: Record<string, unknown>) => nodeRpc(n, op, a),
-            ...(st.dir && nodeSupports(nodeId, "chatTranscriptStored") ? { stored: { harness: from, dir: st.dir, owner: me } } : {}),
+            stored: { harness: from, dir: st.dir!, owner: me },
           };
           const size = await nodeTranscriptSize(o).catch(() => null);
           if (size === null) throw lost();
@@ -1859,12 +1861,19 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
     };
 
     const t0 = Date.now();
-    const done = await prepareSwitch(io, { from, to, cwd: st.dir || "", labelOf });
+    const earlierFiles = await switchedFromFiles(convId, me).catch(() => []);
+    const done = await prepareSwitch(io, { from, to, cwd: st.dir || "", labelOf, earlierFiles });
     //  모델 · 추론 강도는 그 AI 로 마지막에 쓴 값이다(새 세션과 같다, #6336). 못 읽으면 그 AI 의 기본값으로 뜬다.
     const last = (await getLastUsedModels(me).catch(() => ({} as Awaited<ReturnType<typeof getLastUsedModels>>)))[to as "claude" | "codex"];
     const flags = switchFlags(st.flags, last);
-    const ok = await switchSessionAi(id, me, { harness: to, flags, convId: done.convId, transcriptPath: done.file, nodeId: nodeId || null, prev: { convId, transcriptPath: reported } })
-      .catch((e) => { logger.error({ err: e, id, from, to }, "AI 전환: 장부 교체 실패"); return false; });
+    const ok = await switchSessionAi(id, me, { harness: to, flags, convId: done.convId, transcriptPath: done.file, nodeId: nodeId || null, whole: done.whole, prev: { convId, transcriptPath: reported } })
+      .catch(async (e) => {
+        logger.error({ err: e, id, from, to }, "AI 전환: 장부 교체 실패");
+        //  답만 못 받았을 수 있다(저장은 됐는데 연결이 끊겼다) — 장부가 이미 새 대화를 가리키면 바뀐 것이다. 못 읽으면 기록을 지우지 않는다.
+        const row = await getSessionState(id).catch(() => undefined);
+        if (row === undefined) throw new HttpError(503, "AI를 바꿨는지 확인하지 못했습니다. 화면을 새로 고친 뒤 상단의 AI 이름을 확인해 주세요.");
+        return row?.claude_session_id === done.convId;
+      });
     if (!ok) {
       await done.undo().catch(() => undefined);
       throw new HttpError(503, `${labelOf(to)}로 바꾸지 못했습니다. 이 세션은 ${labelOf(from)}로 이어서 열 수 있어요.`);
@@ -2532,7 +2541,7 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
       // #3870 — 종전엔 여기서 **확인 없이** 그 id 로 `--resume` 을 걸었다(위 머리말의 «노드에 있어 존재 확인을 못 한다»).
       //  세션호스트 노드는 같은 멤버 홈을 보므로 확답이 나온다 — 없으면 피커가 아니라 **새 대화**다(resumeTranscriptCheck 머리말).
       const nodeCheck: ResumeCheck = mappedNodeId ? await resumeTranscriptCheck(id, st, mappedNodeId, nodeId) : "unknown";
-      const nodePlan = freshInsteadOfPicker(resumePlan({ mappedId: mappedNodeId, harness: st.harness || "claude", check: nodeCheck, branch: "node" }), req.body);
+      const nodePlan = freshInsteadOfPicker(resumePlan({ mappedId: mappedNodeId, harness: st.harness || "claude", check: nodeCheck, branch: "node" }), req.body, mappedNodeId);
       const modelPlan = restoreModelPlan(st, nodePlan, req.body);
       //  ⚠ 아래 승계(carryConvMapping·내구 맵)도 이 값을 쓴다 — 그게 맞다. «새 대화» 로 열었으면 그 세션은
       //   옛 대화를 **안 돌고 있으므로**, 새 세션 id → 옛 대화 uuid 를 적으면 거짓 매핑이다(#3891 의 adopt 판정이
@@ -2672,7 +2681,7 @@ function registerRestoreReportRoutes(app: express.Express, auth: express.Request
     //   «없다» 는 이제 피커가 아니라 새 대화다 — 그 폴더의 대화가 이 기계에 한 건도 없으면 피커는 빈 화면이라
     //   사람이 거기서 빠져나올 수 없다. «모른다» 만 종전대로 피커로 간다(사람이 눈으로 고를 기회를 뺏지 않는다).
     const boxCheck: ResumeCheck = mappedId ? await resumeTranscriptCheck(id, st, mappedId, null) : "unknown";
-    const boxPlan = freshInsteadOfPicker(resumePlan({ mappedId, harness: st.harness || "claude", check: boxCheck, branch: "box" }), req.body);
+    const boxPlan = freshInsteadOfPicker(resumePlan({ mappedId, harness: st.harness || "claude", check: boxCheck, branch: "box" }), req.body, mappedId);
     const modelPlan = restoreModelPlan(st, boxPlan, req.body);
     if (boxCheck === "absent") logger.warn({ id, convId: mappedId }, "restore: 이어받을 대화가 이 기계에 없다 — 빈 피커 대신 새 대화로 연다(#3870)");
     //  #4694 — **같은 id 로 되살리나**(판정·근거는 restore-same-id.ts 머리말). 옛 판이 없다는 확답(goneVerdict === true)이

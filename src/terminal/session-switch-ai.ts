@@ -26,6 +26,32 @@ export function switchFlags(now: Record<string, string>, last: object | undefine
   return mode === undefined ? flags : { ...flags, [AUTO_MODE_FLAG]: mode };
 }
 
+export interface SwitchFacts {
+  from: string; to: string; labelOf(h: string): string;
+  mine: boolean; superseded: boolean; moving: boolean; hasConv: boolean;
+  /** 그 컴퓨터에서 직접 띄운 것을 발견한 행 — 작업 폴더 좌표를 몰라 복원 라우트가 되살리지 않는다. */
+  noRoot: boolean;
+  /** 다른 컴퓨터에서 도는 세션일 때만. canRead · canPlace = 그 컴퓨터의 프로그램이 꺼진 세션의 기록을 읽을 줄 · 둘 줄 아나. */
+  node?: { online: boolean; harnesses: readonly string[] | null; canRead: boolean; canPlace: boolean };
+}
+/** 바꿀 수 없으면 그 까닭. **AI 를 멈추기 전에** 다 잰다 — 멈춘 뒤에 못 읽거나 못 되살리면 돌던 세션만 잃는다. */
+export function switchRefusal(f: SwitchFacts): { status: number; message: string } | null {
+  const no = (status: number, message: string): { status: number; message: string } => ({ status, message });
+  if (!f.mine) return no(403, "본인이 만든 세션만 AI를 바꿀 수 있습니다.");
+  if (f.superseded) return no(409, "이 세션은 이미 다른 세션으로 이어졌습니다. 이어진 세션에서 바꿔 주세요.");
+  if (f.from === f.to) return no(409, `이 세션은 이미 ${f.labelOf(f.to)}로 돌고 있습니다. 화면을 새로 고쳐 주세요.`);
+  if (!canSwitchInPlace(f.from, f.to)) return no(400, `${f.labelOf(f.from)}에서 ${f.labelOf(f.to) || "그 AI"}로는 같은 세션 안에서 바꿀 수 없습니다.`);
+  if (f.moving) return no(409, "이 세션의 컴퓨터를 바꾸고 있어요. 끝나면 다시 골라 주세요.");
+  if (f.noRoot) return no(409, "이 세션은 그 컴퓨터에서 직접 만들어진 것이라 작업 폴더 위치를 몰라 AI를 바꿀 수 없습니다. 그 컴퓨터에서 바꿔 주세요.");
+  if (f.node) {
+    if (!f.node.online) return no(409, "이 세션이 있는 컴퓨터가 지금 연결돼 있지 않습니다. 켜지면 다시 골라 주세요.");
+    if (f.node.harnesses?.length && !f.node.harnesses.includes(f.to)) return no(409, `이 세션이 있는 컴퓨터에 ${f.labelOf(f.to)}가 설치돼 있지 않습니다.`);
+    if (!f.node.canRead || !f.node.canPlace) return no(409, "이 세션이 있는 컴퓨터의 라이블리 프로그램이 아직 이 기능을 모릅니다. 프로그램은 스스로 갱신되니 잠시 뒤 다시 골라 주세요.");
+  }
+  if (!f.hasConv) return no(409, "이 세션의 대화 번호를 아직 모릅니다. 한 번이라도 말을 주고받은 뒤에 바꿀 수 있어요.");
+  return null;
+}
+
 /** 다른 컴퓨터의 기록은 384KB 씩 왕복해 읽는다 — 이보다 크면 뒤쪽만 읽는다(앞은 어차피 거의 다 줄어든다). */
 export const REMOTE_READ_MAX = 64 * 1024 * 1024;
 
@@ -62,24 +88,35 @@ export interface SwitchIo {
   stop(): Promise<void>;
 }
 
-export interface Switched { convId: string; file: string; converted: Converted; undo(): Promise<void> }
+/** whole = 말을 하나도 안 빼고 담았다(줄인 것은 있을 수 있다) — 아니면 화면이 옛 대화도 이어 보여 줘야 한다. */
+export interface Switched { convId: string; file: string; converted: Converted; whole: boolean; undo(): Promise<void> }
+
+/** 멈춘 AI 가 마지막 줄을 마저 적을 틈 — 크기가 이만큼 그대로면 다 적은 것으로 본다. */
+const SETTLE_MS = 400, SETTLE_TRIES = 5;
 
 /** 기록을 바꿔 두고 지금 AI 를 멈춘다. 장부는 안 건드린다 — 던졌으면 세션은 원래 AI 의 것 그대로다. */
-export async function prepareSwitch(io: SwitchIo, o: { from: string; to: string; cwd: string; labelOf: (h: string) => string }): Promise<Switched> {
+export async function prepareSwitch(io: SwitchIo, o: { from: string; to: string; cwd: string; labelOf: (h: string) => string; earlierFiles?: readonly string[]; settleMs?: number }): Promise<Switched> {
   const make = async (): Promise<Switched & { size: number }> => {
     const s = await io.open();
     try {
       const { items, skipped } = await readConvertItems(s.src, o.from, s.remote ? REMOTE_READ_MAX : undefined);
-      const converted = convertItems(items, { to: o.to, fromLabel: o.labelOf(o.from), toLabel: o.labelOf(o.to), cwd: o.cwd, sourceFile: s.file, skippedBytes: skipped });
+      const converted = convertItems(items, { to: o.to, fromLabel: o.labelOf(o.from), toLabel: o.labelOf(o.to), cwd: o.cwd, sourceFile: s.file, earlierFiles: o.earlierFiles, skippedBytes: skipped });
       if (!converted) throw new HttpError(409, "이 세션에는 아직 옮길 대화가 없습니다. 새 세션에서 AI를 골라 시작해 주세요.");
       const put = await io.put(Buffer.from(converted.body, "utf8"), converted.convId);
-      return { convId: converted.convId, file: put.file, converted, undo: put.undo, size: s.src.size };
+      return { convId: converted.convId, file: put.file, converted, whole: !skipped && !converted.report.saysDropped, undo: put.undo, size: s.src.size };
     } finally { await s.close(); }
   };
   let out = await make();
   try {
     await io.stop();
-    const now = await io.open().then(async (s) => { await s.close(); return s.src.size; });
+    const sizeNow = (): Promise<number> => io.open().then(async (s) => { await s.close(); return s.src.size; });
+    let now = await sizeNow();
+    for (let i = 0; i < SETTLE_TRIES; i++) {
+      await new Promise((r) => setTimeout(r, o.settleMs ?? SETTLE_MS));
+      const again = await sizeNow();
+      if (again === now) break;
+      now = again;
+    }
     if (now !== out.size) {
       const next = await make();
       await out.undo();

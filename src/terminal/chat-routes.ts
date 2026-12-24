@@ -50,6 +50,7 @@ import { listMembers } from "../org/store.js";
 import { currentTenant } from "../org/tenant-context.js";
 import { transcriptRange } from "../sessions/transcript-range.js";
 import { harnessIo, isChatAction, type ChatAction } from "./harness-io/adapter.js";
+import { CONVERT_TARGETS } from "./harness-io/transcript-convert.js";
 import { readAlignedWindow, type AlignedWindow } from "./harness-io/window.js";
 import { parseWindow } from "./harness-io/parse-cache.js";
 import { toNdjson, THIN_MAX_BYTES, THIN_CHAIN_MAX_BYTES } from "./harness-io/chat-line.js";
@@ -244,6 +245,9 @@ export function registerSessionChatRoutes(app: express.Express, auth: express.Re
       //  #6302 — 지금 폴더 밖(codex 는 대화가 날마다 다른 칸에 쌓인다)의 지난 대화는 **기록된 경로**로 찾는다. 그 주인의 뿌리 안 ·
       //   그 대화의 이름일 때만 믿는다(knownConvFiles — 훅 보고 경로에 거는 검사와 같은 자).
       const knownFiles = knownConvFiles(io, convs, io.roots(ownerHomes(owner), owner));
+      //  #6520 — AI 를 바꾼 세션은 앞 대화가 다른 AI 의 기록이다. 그 AI 의 규약 · 뿌리로 같은 검사를 한다.
+      const foreignFiles = new Map(CONVERT_TARGETS.filter((h) => h !== io.key).map((h) => harnessIo(h)).filter((o) => !!o?.parse)
+        .flatMap((o) => [...knownConvFiles(o!, convs, o!.roots(ownerHomes(owner), owner))].map(([conv, file]) => [conv, { file, io: o! }] as const)));
       //  #6302 — «이 작업 폴더를 이 박스만 쓴다» 가 «대화 폴더의 형제가 다 이 박스의 것» 이 되는 건 **대화 폴더가 작업 폴더의 칸일 때뿐**이다
       //   (siblings.perCwd). codex 의 날짜 칸엔 그날 그 홈의 모든 codex 대화가 있다 — 종전엔 그걸 다 이 세션 타임라인에 이었다.
       const exclusive = !!io.siblings?.perCwd && !!cwd && !(await dirSharedWithOtherSession(id, cwd));
@@ -253,7 +257,7 @@ export function registerSessionChatRoutes(app: express.Express, auth: express.Re
       const candidates = exclusive ? [...new Set([...known, ...await convUuidsInDir(io, tfs, found.file)])] : known;
       const taken = new Set([...await convsTakenByOtherSession(id, candidates), ...history.filter((c) => c.carried).map((c) => c.conv_uuid)]);
       const chain = await resolveConvChain(io, tfs, {
-        curFile: found.file, curUuid: uuid, curSize: found.size, exclusive, known, knownFiles, taken,
+        curFile: found.file, curUuid: uuid, curSize: found.size, exclusive, known, knownFiles, foreignFiles, taken,
         budget: THIN_CHAIN_MAX_BYTES,
         hasArchivedLog: (conv) => ownedSessionHasLog(conv, requester),
         report,
