@@ -16,6 +16,7 @@
 //   N4 지금 깨우기 — 관리자는 남의 에이전트를 깨운다(책임자가 아니어도)
 //   C2 리듬 — 잡 id 가 리듬 앵커가 아니면 error · 스위치 꺼짐 · 멈춤 · 없는 에이전트 · 책임자 비활성은 skipped · 정상이면 접수까지(작업 자리 없음 → skipped 501)
 //   C3 일반 크론 도구는 agent_routine 을 만들지 못한다(400)
+//   C4 에이전트가 낸 리듬 변경 — 책임자가 확정하면 그 에이전트 자신의 일로 돈다(낸 쪽 «agent:<key>» 를 사람으로 읽어 거절하지 않는다)
 //   J1 금지 도구 — 실행에 박힌 에이전트의 것만 · 박히지 않은 실행은 그 앱의 에이전트 전부(종전) · 스위치 꺼짐은 빈 목록
 //   H1 실행 기록 — 박힌 에이전트의 실행만 · 박히지 않은 옛 실행은 그 앱의 에이전트가 하나뿐일 때만 그 에이전트의 것
 //   H2 회사 목표 — 볼 수 있는 목적만 · 잠긴 목적은 연결(위아래)로도 드러나지 않는다
@@ -229,6 +230,22 @@ try {
     ok2.status === "ok" && ok2.summary.run === `conversation:r${after.at(-1).id}` && after.length === before + 1 && after.at(-1).requester.actor.externalId === "agent:ar-solo" && after.at(-1).requester.trigger === "schedule" && after.at(-1).work.routine === "daily", { ok2, last: after.at(-1) });
   chk("P1 · N1 스위치가 꺼진 워크스페이스는 실행 짓기 404 not_enabled · 지금 깨우기 404 · 금지 도구 빈 목록",
     offPlan.ok === false && offPlan.code === "off" && offWake.status === 404 && offWake.json?.code === "not_enabled" && offDenied.length === 0, { offPlan, offWake: offWake.status, offDenied });
+
+  // ── C4 에이전트가 스스로 바꾼 리듬 ──
+  const at = (cron) => [{ key: "daily", title: "아침", cron, task_md: "잰다" }], asAgent = (key) => ({ surface: "mcp", member: `agent-${key}`, agent: key, agent_job_id: 1 });
+  await record.call("agent_define", web, { key: "ar-self", name: "스스로", sponsor_member: SPONSOR, charter_md: "시험", reason: "시험", apply: true, routines: at("0 9 * * 1-5") });
+  const c4 = [];
+  for (const [by, cron, turn] of [["ar-self", "0 8 * * 1-5", "2026-12-20T00:00:00Z"], ["ar-twin", "0 7 * * 1-5", "2026-12-21T00:00:00Z"]]) {
+    const asked = await record.call("agent_define", asAgent(by), { key: "ar-self", routines: at(cron), reason: "이때가 낫다" });
+    await record.call("change_review", { surface: "web", member: SPONSOR }, { id: asked.change_request_id, action: "approve", note: "좋습니다" });
+    const row = (await itemsPool.query(`SELECT cron_expr, updated_by FROM org_cron WHERE id = 'agent:ar-self:daily'`)).rows[0];
+    const out = await runAgentRoutine({ agent_key: "ar-self", routine: "daily" }, { ...job("agent:ar-self:daily"), last_run_at: turn }), id = Number(String(out.summary?.run ?? "").split(":r")[1]);
+    const run = await settled(async () => (await itemsPool.query(`SELECT r.state, r.error_message, r.requester->>'createdBy' AS made_by, (SELECT count(*)::int FROM org_agent_run_segment s JOIN org_agent_job j ON j.run_segment = s.id WHERE s.run_id = r.id) AS jobs FROM org_agent_run r WHERE r.id = $1 AND (r.ended_at IS NOT NULL OR EXISTS (SELECT 1 FROM org_agent_run_segment s JOIN org_agent_job j ON j.run_segment = s.id WHERE s.run_id = r.id))`, [id])).rows[0]);
+    c4.push({ asked: asked.status, row, out: out.status, run }); if (run?.jobs) await finish(id);
+  }
+  chk("C4 에이전트가 낸 리듬 변경을 책임자가 확정하면 그때부터 그 에이전트 자신의 일로 돈다 — 낸 쪽이 사람이 아니라고 거절하지 않는다(다른 에이전트가 낸 것도)",
+    c4.every((x) => x.asked === "proposed" && x.out === "ok" && x.run?.jobs === 1 && x.run.error_message === null && x.run.made_by === null)
+      && c4[0].row.cron_expr === "0 8 * * 1-5" && c4[0].row.updated_by === "agent:ar-self" && c4[1].row.cron_expr === "0 7 * * 1-5" && c4[1].row.updated_by === "agent:ar-twin", c4);
 
   // ── C3 일반 크론 도구는 agent_routine 을 만들지 못한다 ──
   const c3 = await call("POST", "/api/ui/cron", loginO, { id: "sneaky", action: "agent_routine", params: { agent_key: "ar-solo", routine: "daily" }, cron_expr: "0 9 * * *" });
