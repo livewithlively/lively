@@ -1,0 +1,56 @@
+// 위탁의 계정 이어 가기(#6830) — delegate.ts 의 규칙을 저장소 · 로그인 · 컴퓨터 표에 잇는다.
+//  스케줄러(node/task-scheduler)가 두 번 부른다 — 계정 탓에 끝난 판을 닫기 전에 «이을 계정이 있나», 그 위탁을 다시 띄울 때 «지금 어느 계정인가». 그 사이에 바뀐 것(한도 · 승격 · 다시 로그인)을 다시 본다.
+import { CODEX_LEASE_CAP } from "../node/protocol.js";
+import { getNode } from "../node/store.js";
+import { cronJobIdFromMarker } from "../node/task-failure.js";
+import type { DelegateTask } from "../node/task-store.js";
+import { CLAUDE_AI_CONNECTORS_OFF_ENV } from "../terminal/claude-ai-connectors-off.js";
+import { accountId, providerOfHarness, type Provider, type Why } from "./choose.js";
+import { delegateCandidates, type DelegateAsk } from "./delegate.js";
+import { firstReady } from "./duty.js";
+import { lease, source } from "./duty-live.js";
+import { activeHuman, isAdmin, livePicker } from "./live.js";
+import { logins } from "./logins.js";
+import * as store from "./store.js";
+
+/** ready = 이 계정의 토큰으로 돈다 · later = 토큰을 새로 받거나 확인하는 중 · none = 이을 계정이 없다(outdated = 있는데 컴퓨터의 라이블리가 오래되어 보내지 못한다). from = 어느 자리의 계정인가(누구의 것인지는 밖에 적지 않는다). */
+export type NextAccount = { state: "ready"; account: string; from: Why; env: Record<string, string> } | { state: "later" } | { state: "none"; outdated?: boolean };
+
+/** 판이 도는 컴퓨터(node 가 null 이면 셀프호스팅의 중앙). 보낼 수 없는 컴퓨터면 null. */
+async function placeOf(node: string | null, requester: string, provider: Provider): Promise<{ place: DelegateAsk["place"]; outdated: boolean } | null> {
+  //  셀프호스팅의 중앙은 시킨 사람의 터미널과 같은 자리다 — 그 사람의 컴퓨터로 본다.
+  if (node === null) return { place: { owner: requester, ownerIsAdmin: await isAdmin(requester) }, outdated: false };
+  const n = await getNode(node);
+  if (!n?.owner_member) return null;
+  //  이 능력이 없는 컴퓨터는 빌린 Codex 로그인을 받아도 그 컴퓨터의 로그인으로 돈다 — 돌지도 않은 계정에 막힘이 적힌다.
+  return { place: { owner: n.owner_member, ownerIsAdmin: await isAdmin(n.owner_member) }, outdated: provider === "openai" && !n.agent_caps?.includes(CODEX_LEASE_CAP) };
+}
+
+const picker = livePicker({ dailyLimitUntil: async () => null });
+/** 이 위탁을 이어 갈 계정. first = 첫 판이 쓴 자격(그 토큰을 든 계정은 건너뛴다) · waitMs = 토큰 갱신을 기다리는 시간. 저장소를 읽지 못하면 던진다. */
+export async function nextAccount(t: Pick<DelegateTask, "requester" | "requester_session" | "harness" | "timeout_sec">, node: string | null, o: { first?: Record<string, string>; waitMs?: number } = {}): Promise<NextAccount> {
+  const provider = providerOfHarness(t.harness), at = (await activeHuman(t.requester)) ? await placeOf(node, t.requester, provider) : null;
+  if (!at) return { state: "none" };
+  const cron = cronJobIdFromMarker(t.requester_session) !== null;
+  const [{ sessionAgentOf }, { defaultAgentKey }] = await Promise.all([import("../v6/record/session-agent.js"), import("../agent-runtime/live.js")]);
+  //  위탁을 시킨 세션을 맡은 에이전트. 붙인 에이전트가 없는 세션과 정기 작업은 기본 에이전트의 일이다.
+  const agentKey = (cron ? null : await sessionAgentOf(t.requester_session, t.requester)) ?? (await defaultAgentKey());
+  const { pools } = await picker.pools({ asker: cron ? { kind: "none" } : { kind: "person", memberId: t.requester }, agentKey });
+  const used = Object.values(o.first ?? {});
+  let env: Record<string, string> = {};
+  const { use, passed } = await firstReady({
+    block: (a) => store.blockOf(a), source, refOf: (a) => logins.refOf(a), now: () => Date.now(),
+    ready: async (a, src) => {
+      if (at.outdated) return "yes";   // 보내지 않는다 — 이을 계정이 있기는 한지만 본다
+      const l = await lease(a, src, false, { waitMs: o.waitMs, sec: t.timeout_sec });
+      if (l.state !== "ready") return l.state;
+      if (Object.values(l.env).some((v) => used.includes(v))) return "login";   // 첫 판이 이 토큰으로 막혔다
+      env = l.env;
+      return "yes";
+    },
+  }, delegateCandidates(pools, { requester: t.requester, cron, provider, place: at.place }), (c) => c.why === "requester");
+  if (at.outdated) return { state: "none", outdated: !!use };
+  if (!use) return { state: passed.some((x) => x.code === "unknown") ? "later" : "none" };
+  //  남의 계정일 수 있다 — 그 계정에 연결해 둔 앱(메일 · 드라이브)이 판에 뜨지 않게 한다. Codex 는 실행 인자로 끈다(node/tasks).
+  return { state: "ready", account: accountId(use.account), from: use.why, env: provider === "anthropic" ? { ...env, ...CLAUDE_AI_CONNECTORS_OFF_ENV } : env };
+}

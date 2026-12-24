@@ -42,7 +42,7 @@ const fn = (s: string, name: string): string => {
 // W2 배정 — node_pref 무시 · 자격 없으면 즉시 실패 · busy 는 배압.
 {
   const f = fn(SCHED, "assignOne");
-  assert.match(f, /matchNode\(sandboxJob \? \{ \.\.\.t, node_pref: null \} : t, nodes\)/, "W2 맥락 잡은 고정 노드를 따르지 않는다");
+  assert.match(f, /matchNode\(sandboxJob \? \{ \.\.\.t, node_pref: null \} : on, nodes\)/, "W2 맥락 잡은 고정 노드를 따르지 않는다");
   const gate = f.slice(f.indexOf("if (!env)"), f.indexOf("spawnSandboxTask("));
   assert.match(gate, /markFinished\(t\.id, false/, "W2 자격 없음 → 접수에서 실패로 닫는다");
   assert.match(gate, /code: "no_credential"/, "W2 코드");
@@ -113,11 +113,12 @@ const fn = (s: string, name: string): string => {
 {
   const fin = fn(SCHED, "finish");
   assert.ok(fin.indexOf("noteDuty(") >= 0 && fin.indexOf("noteDuty(") < fin.indexOf("markFinished("), "W10 ★ 계정의 막힘을 종결보다 먼저 적는다 — 뒤면 다음 차례가 막힌 계정을 또 고른다");
-  assert.match(fin, /if \(auth && !account && isContextJob\(t\)\) await notifyHeadless/, "W10 남의 계정이 거절된 것을 의뢰자에게 알리지 않는다");
-  assert.match(fin, /if \(auth && !account\) \{/, "W10 정기 작업을 끄지 않는다");
+  assert.match(fin, /broken = !account \? auth : auth && stuck && first\?\.code === "login" \?/, "W10 고른 계정이 거절된 것은 첫 판의 로그인이 풀려 넘어온 위탁이 아니면 자격 실패로 다루지 않는다");
+  assert.match(fin, /if \(broken && isContextJob\(t\)\) await notifyHeadless/, "W10 남의 계정이 거절된 것을 의뢰자에게 알리지 않는다");
+  assert.match(fin, /if \(broken\) \{/, "W10 정기 작업을 끄지 않는다");
   const assign = fn(SCHED, "assignOne");
   assert.ok(assign.indexOf("matchNode(") < assign.indexOf("leaseDuty("), "W10 자리가 난 뒤에 토큰을 빌린다 — 빌리는 일은 그 사람의 중앙 홈을 읽을 수 있다");
-  assert.match(SCHED, /\(t\.ai_account \? "고른 AI 계정의 로그인이나[^"]*" : lease\s*\?/, "W10 고른 계정으로 돈 판이 멈췄을 때 의뢰자의 로그인을 탓하지 않는다");
+  assert.match(SCHED, /\(t\.ai_account \? `고른 AI 계정의 로그인이나[^`]*` : lease\s*\?/, "W10 고른 계정으로 돈 판이 멈췄을 때 의뢰자의 로그인을 탓하지 않는다");
   assert.match(REAPER, /repo, ai_account,/, "W10 회수기도 계정을 읽는다(갱신된 로그인의 주인)");
   assert.match(SCHEMA, /ALTER TABLE org_task ADD COLUMN IF NOT EXISTS ai_account TEXT/, "W10 스키마");
   for (const f of ["distill", "classify", "manage"]) assert.match(src(`apps/builtin/distill/server/jobs/${f}.ts`), /agentKeyInCharge\(\)/, `W10 ${f} 가 맡은 에이전트를 넘긴다`);

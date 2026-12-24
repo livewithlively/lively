@@ -3,6 +3,7 @@ import type { TaskRules } from "./task-rules.js";
 import { itemsPool } from "../db/client.js";
 import { nodeSupportsAction, type NodeResources } from "./protocol.js";
 import { redactTaskResult, redactTaskText } from "./task-secrets.js";   // #4422 저장 직전 가림
+import { movesOf, type Move } from "../ai-accounts/delegate.js";   // #6830 다음 AI 계정으로 넘어간 기록(순수)
 
 export type DelegateStatus = "queued" | "running" | "done" | "failed" | "canceled";
 
@@ -15,9 +16,9 @@ export interface DelegateTask {
   exec_profile?: string | null;
   /** #6744 — 이 위탁의 판에 거는 규칙(task-rules.ts 의 TaskRules). 없으면 NULL. */
   run_rules?: unknown;
-  /** #6830 — 이 판이 쓰는 AI 계정의 id(ai-accounts/choose.accountId). 없으면 의뢰자 자신의 자격으로 돈다. */
+  /** #6830 — 이 판이 쓰는 AI 계정의 id(ai-accounts/choose.accountId). 없으면 의뢰자 자신의 자격으로 돈다. 정리 업무는 접수할 때, 계정을 넘어간 위탁은 다시 띄울 때 적는다. */
   ai_account?: string | null;
-  /** #6830 — 이 업무를 맡은 에이전트. ai_account 와 함께만 있다. */
+  /** #6830 — 이 정리 업무를 맡은 에이전트. ai_account 와 함께만 있다. */
   agent_key?: string | null;
   status: DelegateStatus; node_id: string | null; session_id: string | null; task_dir: string | null;
   attempt: number; max_attempts: number; timeout_sec: number;
@@ -130,12 +131,13 @@ export async function runningCountFor(o: { account: string; harness: string; tas
  *  false = 다른 게이트웨이 프로세스가 먼저 running 으로 기록했거나 그 사이 취소됐다 — 호출부가 방금 띄운 판을 거둔다.
  *  ⚠ 조건 없이 쓰면 두 번째 기록이 첫 판의 좌표를 덮어 그 판이 고아가 되고, 취소된 행이 running 으로 뒤집힌다.
  */
-export async function markRunning(id: number, nodeId: string, sessionId: string, taskDir: string): Promise<boolean> {
+export async function markRunning(id: number, nodeId: string, sessionId: string, taskDir: string, use: { account: string; from: string } | null = null): Promise<boolean> {
+  //  use(#6830) = 다음 AI 계정으로 넘어간 판이 쓰는 계정과, 그것이 어느 자리의 것인지. 배포 중에는 칸이 아직 없을 수 있어 있을 때만 쓴다.
   const r = await itemsPool.query(
-    `UPDATE org_task SET status='running', node_id=$2, session_id=$3, task_dir=$4,
+    `UPDATE org_task SET status='running', node_id=$2, session_id=$3, task_dir=$4,${use ? " ai_account=$5, result=COALESCE(result,'{}'::jsonb) || $6::jsonb," : ""}
         attempt=attempt+1, started_at=now(), node_lost_at=NULL, updated_at=now() WHERE id=$1 AND status='queued'
       RETURNING tenant_id`,
-    [id, nodeId, sessionId, taskDir]);
+    [id, nodeId, sessionId, taskDir, ...(use ? [use.account, JSON.stringify({ account_from: use.from })] : [])]);
   if (!r.rows.length) return false;
   // #1631 — 위탁 세션을 **그 태스크의 워크스페이스에 묶는다.** 사람 세션은 라우트(recordSessionTenant)가 묶지만 위탁은
   //  노드가 띄우고 여기서 처음 세션 id 를 알게 된다. 안 묶으면 그 세션의 MCP 호출(x-lively-session → gw_session_map)이
@@ -188,17 +190,22 @@ export function nodeActionFeedback(summary: unknown): Record<string, unknown> | 
   } catch { return null; }
 }
 
-export async function markFinished(id: number, ok: boolean, result: Record<string, unknown>, error?: string | null, owner: string | null = null): Promise<boolean> {
+/** 행이 아직 이 모습일 때만 닫는다 — owner = 이 프로세스가 맡은 앱 작업 · run = 이 세션으로 도는 판 · "queued" = 줄에 있는 위탁. 그 사이 취소됐거나 다른 쪽이 이어받았으면 손대지 않는다. */
+export type OnlyWhile = { owner: string } | { run: string | null } | "queued";
+/** 닫았으면 true. only 를 주지 않으면 지금 상태를 보지 않고 닫는다. */
+export async function markFinished(id: number, ok: boolean, result: Record<string, unknown>, error?: string | null, only?: OnlyWhile): Promise<boolean> {
   //  저장 직전 가림(#4422) — 결과·실패 문장은 delegate_status·delegate_list·크론 화면으로 그대로 읽힌다. 배정 실패 기록(last_assign)을
   //   옮겨 싣는 자리(대기 상한)도 여기를 지나므로, 가림이 들어가기 전에 쌓인 옛 행의 원문도 이 겹에서 걸러진다.
   //   규칙은 redactTaskResult 한 곳 — last_assign 은 전체, AI 가 쓴 요약은 토큰 모양만(산문을 망가뜨리지 않게).
   const safeError = error == null ? null : redactTaskText(error);
+  const [and, arg] = !only ? ["", []] : only === "queued" ? [" AND status='queued'", []]
+    : "owner" in only ? [" AND status='running' AND flags->>'owner' = $5", [only.owner]] : [" AND status='running' AND session_id IS NOT DISTINCT FROM $5", [only.run]];
   const r = await itemsPool.query(
     `UPDATE org_task SET status=$2, result=$3::jsonb, error=$4, finished_at=now(), updated_at=now()
-      WHERE id=$1 AND ($5::text IS NULL OR (status='running' AND flags->>'owner' = $5))
+      WHERE id=$1${and}
       RETURNING requester_session, exec_profile`,
-    [id, ok ? "done" : "failed", JSON.stringify(redactTaskResult(result)), safeError, owner]);
-  if (owner !== null && !r.rows.length) return false;   // 그 사이 취소됐거나 남이 이어받았다(node/app-task.ts) — 결과도 되돌리기도 그쪽의 일이다
+    [id, ok ? "done" : "failed", JSON.stringify(redactTaskResult(result)), safeError, ...arg]);
+  if (only && !r.rows.length) return false;   // 그 사이 취소됐거나 남이 이어받았다(node/app-task.ts) — 결과도 되돌리기도 그쪽의 일이다
   // 크론 되먹임 — 이 태스크를 낸 잡이 있으면 **실제 결과**를 org_cron 에 적는다(cron-task-feedback 머리말:
   //  헤드리스 액션은 «접수 성공»을 ok 로 반환하므로, 이 되먹임이 없으면 죽은 잡이 계속 정상으로 보인다).
   //  이 자리인 이유: 종결 경로(정상·타임아웃·무출력 stall·노드 유실·자격 없음·대기 초과)가 전부 여길 지난다.
@@ -260,13 +267,40 @@ export async function noteAssignFailure(id: number, code: string | null, reason:
  *  아무도 그것을 그 태스크와 잇지 못한다(영구 고아). 중앙은 오프라인 노드의 세션을 지울 수단이 없으므로
  *  최소한 **좌표를 결과에 남겨** 나중에 추적할 수 있게 한다(#1675 리뷰 후속).
  */
-export async function requeue(id: number, orphan?: { node: string | null; session: string | null }): Promise<void> {
-  const mark = orphan?.session ? JSON.stringify({ orphan_session: { node: orphan.node, session: orphan.session } }) : null;
+export async function requeue(id: number, orphan?: { node: string | null; session: string | null }, o: { dropAccount?: boolean } = {}): Promise<void> {
+  //  처음부터 다시 도는 것이라 앞에서 다음 AI 계정으로 넘어간 기록도 비운다(#6830). dropAccount = 그때 적은 계정도 비운다(배포 중에는 칸이 아직 없을 수 있어 있을 때만 쓴다).
+  const mark = JSON.stringify({ requeued_at: new Date().toISOString(), ...orphanMark(orphan) });
   await itemsPool.query(
-    `UPDATE org_task SET status='queued', node_id=NULL, session_id=NULL, task_dir=NULL, node_lost_at=NULL,
-        result = CASE WHEN $2::text IS NULL THEN result ELSE COALESCE(result,'{}'::jsonb) || $2::jsonb END,
+    `UPDATE org_task SET status='queued', node_id=NULL, session_id=NULL, task_dir=NULL, node_lost_at=NULL,${o.dropAccount ? " ai_account=NULL," : ""}
+        result = (COALESCE(result,'{}'::jsonb) - '{account_moves,account_from,retry_on}'::text[]) || $2::jsonb,
         updated_at=now() WHERE id=$1`, [id, mark]);
 }
+const orphanMark = (o?: { node: string | null; session: string | null } | null): Record<string, unknown> => (o?.session ? { orphan_session: { node: o.node, session: o.session } } : {});
+
+/**
+ * 계정 탓에 아무 일도 하지 못한 판을 거두고, 같은 컴퓨터에서 다음 AI 계정으로 돌게 다시 줄을 세운다(#6830). 넘어간 까닭은 결과(account_moves)에 쌓인다.
+ *  어느 계정으로 돌지는 다시 띄울 때 고른다. 노드를 잃고 다시 해 볼 횟수(max_attempts)는 쓰지 않는다. orphan = 걷지 못한 앞 판의 세션.
+ *  false = 그 사이 취소됐거나 다른 쪽이 먼저 닫았다.
+ */
+export async function requeueOnAccount(id: number, o: { session: string | null; node: string; move: Move; orphan?: { node: string | null; session: string | null } | null }): Promise<boolean> {
+  const r = await itemsPool.query(
+    `UPDATE org_task SET status='queued', node_id=NULL, session_id=NULL, task_dir=NULL, node_lost_at=NULL, ai_account=NULL, max_attempts=max_attempts+1,
+        result = (COALESCE(result,'{}'::jsonb) - '{last_assign,account_from}'::text[]) || $3::jsonb
+          || jsonb_build_object('account_moves', CASE WHEN jsonb_typeof(result->'account_moves')='array' THEN result->'account_moves' ELSE '[]'::jsonb END || $4::jsonb),
+        updated_at=now() WHERE id=$1 AND status='running' AND session_id IS NOT DISTINCT FROM $2`,
+    [id, o.session, JSON.stringify({ retry_on: o.node, requeued_at: new Date().toISOString(), ...orphanMark(o.orphan) }), JSON.stringify([o.move])]);
+  return !!r.rowCount;
+}
+/** 줄을 선 때 — 다시 선 줄이면 그때부터다(대기 상한은 줄마다 잰다). */
+export const queuedAt = (t: Pick<DelegateTask, "created_at" | "result">): number => {
+  const again = Date.parse(String(t.result?.requeued_at ?? ""));
+  return Number.isFinite(again) ? again : new Date(t.created_at).getTime();
+};
+/** 다음 AI 계정으로 넘어간 기록 — 종결은 결과를 통째로 새로 적으므로 옮겨 싣는다. */
+export const movedNote = (t: Pick<DelegateTask, "result">): Record<string, unknown> => {
+  const moves = movesOf(t.result);
+  return moves.length ? { account_moves: moves, ...(t.result?.account_from ? { account_from: t.result.account_from } : {}) } : {};
+};
 export async function markCanceled(id: number): Promise<void> {
   await itemsPool.query(`UPDATE org_task SET status='canceled', finished_at=now(), updated_at=now() WHERE id=$1`, [id]);
 }

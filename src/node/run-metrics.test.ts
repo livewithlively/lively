@@ -173,12 +173,23 @@ test("X2 — codex 턴 둘은 더한다", () => {
 
 test("X3 · X4 · X5 — 완료된 것만 한 번 · 실패한 MCP · exit 1 명령은 오류", () => {
   const m = streamRunMetrics(codexStream, "codex")!;
-  assert.equal(m.tool_calls, 4, "item.started 는 세지 않는다");
+  assert.equal(m.tool_calls, 4, "시작과 완료가 둘 다 온 도구는 한 번이다");
   assert.equal(m.tool_errors, 2);
   assert.deepEqual(Object.keys(m.tools).sort(), ["mcp__lively__session_rename", "mcp__lively__whoami", "shell"]);
   assert.deepEqual(m.tools.shell, { calls: 2, errors: 1, result_chars: 3, error_samples: ["exit 1"] }, "#6110 후속(E10) — 셸 오류는 종료 코드만");
   assert.equal(m.tools["mcp__lively__session_rename"]?.errors, 1);
   assert.equal(m.tools["mcp__lively__whoami"]?.errors, 0);
+});
+
+test("X8 ★ 시작만 하고 끝을 알리지 않은 도구도 부른 것이다 — 오래 도는 명령 도중에 판이 끊기면 완료가 오지 않는다", () => {
+  const m = streamRunMetrics([j({ type: "thread.started", thread_id: "t" }), j({ type: "item.started", item: { id: "item_1", type: "command_execution", command: "npm test", aggregated_output: "", exit_code: null, status: "in_progress" } }), j({ type: "item.updated", item: { id: "item_1", type: "command_execution", command: "npm test", aggregated_output: "..", exit_code: null, status: "in_progress" } })].join("\n"), "codex")!;
+  assert.equal(m.tool_calls, 1); assert.equal(m.tool_errors, 0); assert.deepEqual(Object.keys(m.tools), ["shell"]);
+});
+
+test("X9 ★ 하위 에이전트와 우리가 모르는 종류도 도구로 센다 — 글 · 생각 · 할 일 목록 · 안내는 아니다", () => {
+  const of = (type: string) => streamRunMetrics([j({ type: "thread.started", thread_id: "t" }), j({ type: "item.completed", item: { id: "item_1", type, text: "x", status: "completed" } })].join("\n"), "codex")!.tool_calls;
+  assert.deepEqual(["collab_tool_call", "web_search", "file_change", "some_new_tool"].map(of), [1, 1, 1, 1]);
+  assert.deepEqual(["agent_message", "reasoning", "todo_list", "error"].map(of), [0, 0, 0, 0]);
 });
 
 test("X6 · X7 — usage 가 없으면 토큰 칸은 null(도구 수는 남는다) · 캐시가 총량보다 크면 입력은 0", () => {

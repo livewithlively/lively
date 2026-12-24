@@ -107,6 +107,13 @@ export function headlessHarness(params: Record<string, unknown>, cfg?: { harness
   return null;
 }
 
+/** #6830 — 그 컴퓨터에서 이어서 쓸 AI 계정이 있나. 컴퓨터를 정하지 않았거나 고르지 못하면 없는 것으로 본다. 첫 판이 쓸 토큰을 든 계정은 세지 않는다 — 지금 막혀 있는 것이 그 토큰이다. */
+async function canContinue(t: { requester: string; requester_session: string; harness: string }, node: string | null | undefined): Promise<boolean> {
+  if (!node) return false;
+  const [{ nextAccount }, { CENTRAL_NODE_ID, leaseEnvFor }] = await Promise.all([import("../../ai-accounts/delegate-live.js"), import("../../node/task-scheduler.js")]);
+  return (await nextAccount({ ...t, timeout_sec: 3600 }, node === CENTRAL_NODE_ID ? null : node, { first: await leaseEnvFor(t) }).catch(() => null))?.state === "ready";
+}
+
 // #1058/#1061 헤드리스 위탁 접수 — 세션 주입 대신 위탁(delegate) 파이프라인에 태스크를 넣어 **매 실행 새 헤드리스 one-shot**
 //  (`claude -p` · `codex exec` … — 빈 컨텍스트)으로 수행한다. agent_headless·map_unmapped_headless·classify_knowledge_headless 공용.
 //  실행 하네스(#1884): 명시(o.harness) > 의뢰자가 로그인한 하네스(그 사람이 고른 기본 AI → claude) > claude. 종전엔 org_task.harness 를 안 써
@@ -180,11 +187,12 @@ export async function enqueueHeadlessTask(o: { prompt: string; requester: string
   //  skip 은 ok 로 돌려준다 — error 면 크론 브레이커가 잡을 꺼 버려 풀린 뒤에도 사람이 다시 켜야 한다. task_id 를 싣지 않는다
   //   (acceptedTaskId 가 skipped 를 접수로 보지 않으니 «봤음» 표식도 안 남고, 자료는 인박스에 그대로 남아 풀린 뒤 처리된다).
   //  연결된 다른 AI 로 넘어갈 수 있으면 위에서 이미 넘어갔다(#6657) — 여기 걸리는 것은 넘어갈 곳이 없거나 AI 를 명시한 일이다.
+  //  #6830 — 도는 컴퓨터를 정해 둔 위탁은 한도에 걸리면 그 컴퓨터에서 다음 AI 계정으로 이어진다(node/task-scheduler). 이을 계정이 있으면 쉬지 않는다.
   try {
     if (!account && isHeadlessLoginHarness(harness)) {
       const { readLimits } = await import("../../org/credentials/headless-choice.js");
       const { limit, hold } = (await readLimits(o.requester, context))[harness];
-      if (hold && limit) {
+      if (hold && limit && !(await canContinue({ requester: o.requester, requester_session: marker, harness }, context ? null : o.nodePref))) {
         return { status: "ok", summary: { skipped: "실행 계정 사용 한도 소진 — 풀릴 때까지 대기", hold_until: limit.until, requester: o.requester, harness, ...extra } };
       }
     }

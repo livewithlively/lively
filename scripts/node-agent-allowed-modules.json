@@ -36,6 +36,7 @@
   "dist/node/agent.js",
   "dist/node/ai-account-identity.js",
   "dist/node/codex-release.js",
+  "dist/node/codex-run-home.js",
   "dist/node/conv-probe.js",
   "dist/node/guest-ai.js",
   "dist/node/guest-kit.js",

@@ -7,6 +7,7 @@
 //   (tsc 원본 dist/node/agent.js 를 돌리면 자기해시 agentVer 가 서빙 번들과 영영 안 맞아 '구버전' 오판 — #905 C4)
 import "./workspace-env.js";   // 세션 모듈이 홈과 소켓을 고정하기 전에 적용
 import { codexUpdater } from "./codex-release.js";
+import { keepCodexRunsSwept } from "./codex-run-home.js";
 import { selectNodeCodex } from "../terminal/node-codex-bin.js";
 import { pcAiJobs, memberAiJobs, type Provider } from "./pc-ai.js";
 import { guestFiles, guestOps } from "./guest-files.js";
@@ -40,7 +41,7 @@ import type { LivelyUser } from "../context.js";
 import { sessionPrompts } from "../terminal/terminal-transcript.js";
 import { isConfined, probeLocal } from "../terminal/path-jail.js";   // #3668 T1 — 심링크 해소 뒤 봉쇄(게이트웨이 파일 API 와 같은 사양)
 import {
-  nodeWsUrl, PROTO_VER, NODE_OPS, CLOSE_SELF_NODE, encodeChanFrame, decodeChanFrame, parseMsg,
+  nodeWsUrl, PROTO_VER, NODE_OPS, declaredCaps, CLOSE_SELF_NODE, encodeChanFrame, decodeChanFrame, parseMsg,
   selfUpdateBlockedForever, actionCap,
   type GwToNodeMsg, type NodeToGwMsg, type NodeOp, type ReqMsg,
 } from "./protocol.js";
@@ -866,7 +867,7 @@ function connect(): void {
         // agentVer = 이 번들의 지문 · caps = **이 빌드가 실제로 구현한 op**(protocol.NODE_OPS — 목록과 타입이 한 출처).
         //  둘 다 없으면 게이트웨이는 "이 노드가 무엇인지·무엇을 하는지" 알 방법이 없어, 미지원을 실패와 구별 못 한다.
         //  #6097 — 노드 작업 능력(`action:<key>@<v>`)도 함께 싣는다(kit 이 아는 것만).
-        ...(AGENT_VER ? { agentVer: AGENT_VER } : {}), caps: [...nodeOps, ...actionCaps], harnesses,
+        ...(AGENT_VER ? { agentVer: AGENT_VER } : {}), caps: declaredCaps(nodeOps, actionCaps, process.platform), harnesses,
         // #1849 — 잠자기 억제 결과. 못 막는 구멍(gaps)까지 보내야 화면이 "왜 아직 끊기나"를 말할 수 있다.
         keepAwake: keepAwake.status,
         ...(models ? { models } : {}),
@@ -893,7 +894,7 @@ function connect(): void {
         void probeActionCaps().then((caps) => {
           if (caps.join("|") === actionCaps.join("|")) return;
           actionCaps = caps;
-          if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ t: "capsUpdate", caps: [...nodeOps, ...actionCaps] } satisfies NodeToGwMsg));
+          if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ t: "capsUpdate", caps: declaredCaps(nodeOps, actionCaps, process.platform) } satisfies NodeToGwMsg));
         });
       }, ACTION_CAPS_RECHECK_MS);
       //  #6218 — 붙은 뒤 새로 깔린 AI 를 알린다(hello 는 연결 때 한 번뿐이다 — 앱의 처음 설정은 노드를 켠 뒤 AI 를 깐다).
@@ -1169,4 +1170,5 @@ if (process.platform === "win32" && isPsmuxBin(TMUX_BIN)) {
   sweep();
   setInterval(sweep, 60 * 60_000).unref();
 }
+keepCodexRunsSwept();
 connect();

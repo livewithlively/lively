@@ -220,12 +220,13 @@ function claudeMetrics(jsonl: string, harness: string): RunMetrics | null {
   };
 }
 
-const CODEX_TOOL_ITEMS = new Set(["mcp_tool_call", "command_execution", "file_change", "web_search"]);
+/** 도구가 아닌 항목 — 글 · 생각 · 할 일 목록 · 안내. 나머지는 우리가 모르는 종류라도 도구로 센다: 도구를 쓴 적이 없다는 판정으로 위탁을 처음부터 다시 돌린다(#6830). */
+const CODEX_NOT_TOOLS = new Set(["agent_message", "reasoning", "todo_list", "error"]);
 
 function codexMetrics(jsonl: string, harness: string): RunMetrics | null {
   let turns = 0, seen = false;
   let input = 0, output = 0, cw = 0, cr = 0, thinking = 0, usageSeen = false;
-  const items = new Map<string, { name: string; error: boolean; chars: number; sample: string | null }>();   // item id → 마지막 완료 상태
+  const items = new Map<string, { name: string; error: boolean; chars: number; sample: string | null }>();   // item id → 마지막 상태
   eachEvent(jsonl, (ev) => {
     const type = ev.type;
     if (type === "thread.started" || type === "turn.started") { seen = true; return; }
@@ -239,9 +240,10 @@ function codexMetrics(jsonl: string, harness: string): RunMetrics | null {
       output += int(u.output_tokens) ?? 0; thinking += int(u.reasoning_output_tokens) ?? 0;
       return;
     }
-    if (type !== "item.completed") return;
+    //  시작한 것도 센다 — 오래 도는 명령 도중에 판이 끊기면 완료가 오지 않는다. 완료되면 같은 id 를 덮는다.
+    if (type !== "item.completed" && type !== "item.started" && type !== "item.updated") return;
     const it = rec(ev.item);
-    if (!it || typeof it.type !== "string" || !CODEX_TOOL_ITEMS.has(it.type)) return;
+    if (!it || typeof it.type !== "string" || CODEX_NOT_TOOLS.has(it.type)) return;
     seen = true;
     const id = typeof it.id === "string" ? it.id : `#${items.size}`;
     if (it.type === "mcp_tool_call") {

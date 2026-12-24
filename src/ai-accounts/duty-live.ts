@@ -26,7 +26,7 @@ const homeAllowed = async (): Promise<boolean> => (await import("../node/sandbox
  * 로그인이 어디 있나(own 은 duty.ts DutyDeps.source). 중앙 홈을 읽는 일은 그 사람의 자리를 켤 수 있다 — 정기 작업이 몇 분마다 부르므로,
  *  따로 연결한 것도 중앙에서 로그인한 기록도 없으면 홈을 열지 않고 답한다(Claude 는 자리를 켜지 않는 확인이 따로 있다).
  */
-async function source(a: Account, own: boolean): Promise<LoginSource | null> {
+export async function source(a: Account, own: boolean): Promise<LoginSource | null> {
   if (isLoginTag(a.id)) return (await logins.loggedIn(a)) ? "stored" : null;
   const [{ centralLoginAt }, { getMemberSecretPublic, memberOwner }] = await Promise.all([import("../org/credentials/headless-choice.js"), import("../org/credentials/member-secret-store.js")]);
   const [pub, at] = await Promise.all([getMemberSecretPublic(memberOwner(a.id), KIND[a.provider], ""), centralLoginAt(a.id, harnessOf(a.provider))]), stored = !!pub?.has_secret;
@@ -48,8 +48,8 @@ export async function leaseDuty(account: string, q: Pick<DutyAsk, "runner" | "ag
     return { state: "later" };
   }
 }
-/** waitMs = ChatGPT 토큰의 갱신을 기다리는 시간. */
-async function lease(a: Account, src: LoginSource, own: boolean, waitMs?: number): Promise<DutyLease> {
+/** waitMs = ChatGPT 토큰의 갱신을 기다리는 시간 · sec = 판의 시간 상한(그만큼 버틸 토큰만 준다). */
+export async function lease(a: Account, src: LoginSource, own: boolean, o: { waitMs?: number; sec?: number } = {}): Promise<DutyLease> {
   const raw = src === "stored" ? await storedSecret(a) : null;
   if (a.provider === "anthropic") {
     if (src === "stored") return raw ? { state: "ready", env: { CLAUDE_CODE_OAUTH_TOKEN: raw }, harvest: false } : { state: "login" };
@@ -60,13 +60,13 @@ async function lease(a: Account, src: LoginSource, own: boolean, waitMs?: number
   //  의뢰자가 이 업무에 쓰라고 따로 연결해 둔 자기 ChatGPT 는 종전처럼 파일째 준다 — 갱신은 판 안의 Codex 가 하고, 갱신한 것을 되받는다.
   if (src === "stored" && own) return raw ? { state: "ready", env: { CODEX_AUTH_JSON: raw }, harvest: parseCodexAuth(raw)?.mode === "chatgpt" } : { state: "login" };
   //  남의 계정 · 중앙 로그인 · 더한 계정은 에이전트의 실행과 같이 접근 토큰만 준다. 갱신은 중앙이 한다.
-  const needMs = needMsOf("openai", RUN_SEC);
+  const needMs = needMsOf("openai", o.sec ?? RUN_SEC);
   //  중앙 로그인을 쓰지 않기로 한 곳 — 따로 연결한 것에 시간이 남아 있을 때만 준다. 아래 길은 모자라면 그 사람의 중앙 로그인에서 빌린다.
   if (src === "stored" && !isLoginTag(a.id) && !(await homeAllowed())) {
     const lent = raw && (parseCodexAuth(raw)?.accessExp ?? 0) > Date.now() + needMs ? accessOnlyCodexAuth(raw) : null;
     return lent ? { state: "ready", env: { CODEX_AUTH_JSON: lent }, harvest: false } : { state: "login" };
   }
-  const l = await logins.lease(a, needMs, waitMs);
+  const l = await logins.lease(a, needMs, o.waitMs);
   const auth = l.state === "ready" ? accessOnlyCodexAuth(l.env.CODEX_AUTH_JSON) : null;
   return auth ? { state: "ready", env: { CODEX_AUTH_JSON: auth }, harvest: false } : { state: l.state === "pending" ? "later" : "login" };
 }
@@ -78,7 +78,7 @@ const live = (runner: string): DutyDeps => ({
   pools: async (agentKey) => (await picker.pools({ asker: { kind: "none" }, agentKey })).pools,
   block: (a) => store.blockOf(a), source, refOf: (a) => logins.refOf(a),
   //  접수는 넉넉히 기다린다. 갱신이 실패한 까닭은 기다린 쪽만 듣는다 — 그 전에 돌아서면 죽은 로그인도 차례마다 «곧 된다» 로 읽힌다.
-  ready: async (a, src) => { const l = await lease(a, src, a.id === runner, BOOT_WAIT_MS); return l.state === "ready" ? "yes" : l.state; },
+  ready: async (a, src) => { const l = await lease(a, src, a.id === runner, { waitMs: BOOT_WAIT_MS }); return l.state === "ready" ? "yes" : l.state; },
   now: () => Date.now(),
 });
 /** 이만큼 내내 확인하지 못했으면 멈춘 것으로 보고 알린다 — 로그인을 읽을 자리가 뜨지 않으면 «곧 된다» 만 되풀이되고, 정기 작업은 정상으로 끝나 아무도 모른다. */
@@ -93,12 +93,11 @@ export async function takeDutyTurn(q: DutyAsk, now = Date.now()): Promise<DutyTu
   return t;
 }
 
-/** 실행이 끝났다 → 계정에 적을 막힘(account-plan.blockFrom 과 같은 꼴). refused = 인증 거절로 판정했다(node/task-failure). */
-export function dutyBlock(o: { ok: boolean; summary?: string | null; error?: string | null; refused?: boolean }, at: number): ReturnType<typeof blockFrom> {
+/** 실행이 끝났다 → 계정에 적을 막힘(account-plan.blockFrom 과 같은 꼴). refused = 인증 거절로 판정했다(node/task-failure) · tz = 그 판이 돈 컴퓨터의 시간대(Codex 는 풀리는 때에 시간대를 적지 않는다). 모르면 null. */
+export function dutyBlock(o: { ok: boolean; summary?: string | null; error?: string | null; refused?: boolean; tz?: string | null }, at: number): ReturnType<typeof blockFrom> {
   //  긴 요약은 AI 가 쓴 글이다 — 거기 나온 «한도» · «인증 실패» 는 이 실행의 일이 아니다. 하네스가 한도나 인증으로 멈추면 요약이 그 한 줄이다.
   const text = [(o.summary ?? "").length <= SHORT_OUTPUT_CAP ? o.summary : null, o.error].filter(Boolean).join("\n");
-  //  중앙 샌드박스의 시계는 세계표준시다(Codex 는 풀리는 때에 시간대를 적지 않는다).
-  const b = blockFrom({ ok: o.ok, text }, at, "UTC");
+  const b = blockFrom({ ok: o.ok, text }, at, o.tz ?? null);
   return b === undefined && o.refused ? { limitedUntil: null, refusedAt: at } : b;
 }
 /** 계정 탓이면 적어 다음 차례가 다른 계정을 고르게 하고, 잘 돌았으면 적힌 막힘을 지운다. startedAt = 이 판이 시작한 때. 던지지 않는다. */
@@ -110,7 +109,7 @@ export async function noteDuty(account: string, o: Parameters<typeof dutyBlock>[
     await store.setBlock(a, b);
     //  쉬었다가 다시 해 본 판이 또 거절됐나 — 함께 돌던 판이나, 큐에 있다가 곧이어 뜬 판이 같이 거절된 것은 한 번이다.
     if (was) await store.markRefusedAgain(a, was.refusedAt !== null && (was.again || (!!o.startedAt && +new Date(o.startedAt) - was.refusedAt >= LOGIN_RETRY_MS)));
-  } catch (e) { logger.warn({ account, err: (e as Error)?.message }, "[ai-accounts] 정리 업무의 결과를 계정에 적지 못했다"); }
+  } catch (e) { logger.warn({ account, err: (e as Error)?.message }, "[ai-accounts] 끝난 판의 결과를 계정에 적지 못했다"); }
 }
 
 /** 쓸 계정이 없어 멈췄다 — 맡은 에이전트의 책임자(없으면 돌리기로 정해 둔 사람)와, 로그인이 풀린 계정의 주인에게. 같은 까닭은 12시간에 한 번이다(stopped.ts). */

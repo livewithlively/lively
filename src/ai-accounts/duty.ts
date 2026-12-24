@@ -70,14 +70,17 @@ export async function dutyCandidates(d: Pick<DutyDeps, "active" | "pref" | "pool
   return { list, oneOwn: !p.fallback };
 }
 
-/** 앞에서부터 보고 지금 끝까지 돌 수 있는 첫 계정을 고른다. */
-export async function pickDuty(d: DutyDeps, q: DutyAsk): Promise<DutyPick> {
-  const { list, oneOwn } = await dutyCandidates(d, q), passed: Passed[] = [], now = d.now();
+/**
+ * 앞에서부터 보고 지금 끝까지 돌 수 있는 첫 계정을 고른다. 위탁의 계정 이어 가기(delegate-live)도 이것으로 고른다.
+ *  own = 일을 시킨 사람 자신의 것으로 보는 자리인가(DutyDeps.source) · oneOwn = 그런 자리의 로그인은 하나만 쓴다.
+ */
+export async function firstReady<C extends Candidate>(d: Pick<DutyDeps, "block" | "source" | "refOf" | "ready" | "now">, list: readonly C[], isOwn: (c: C) => boolean, oneOwn = false): Promise<{ use: C | null; passed: Passed[] }> {
+  const passed: Passed[] = [], now = d.now();
   /** 이미 본 계정 → 로그인해 둔 것이었나. */
   const seen = new Map<string, boolean>();
   let ownSeen = false;
-  for (const { from, ...c } of list) {
-    const a = c.account, id = accountId(a), own = from === "runner", before = seen.get(id);
+  for (const c of list) {
+    const a = c.account, id = accountId(a), own = isOwn(c), before = seen.get(id);
     const pass = (code: PassedCode, until: number | null = null): void => { passed.push({ ...c, code, until }); };
     if (own && oneOwn && ownSeen) continue;
     if (before !== undefined) { ownSeen ||= own && before; continue; }
@@ -96,10 +99,15 @@ export async function pickDuty(d: DutyDeps, q: DutyAsk): Promise<DutyPick> {
       if (cur !== c.ref) { seen.delete(id); pass(cur === null ? "unknown" : "changed"); continue; }
     }
     const r = await d.ready(a, src).catch(() => "later" as const);
-    if (r === "yes") return { use: { ...c, from, harness: harnessOf(a.provider) }, passed };
+    if (r === "yes") return { use: c, passed };
     pass(r === "later" ? "unknown" : "login");
   }
   return { use: null, passed };
+}
+/** 이번 차례에 쓸 계정. */
+export async function pickDuty(d: DutyDeps, q: DutyAsk): Promise<DutyPick> {
+  const { list, oneOwn } = await dutyCandidates(d, q), { use, passed } = await firstReady(d, list, (c) => c.from === "runner", oneOwn);
+  return { use: use && { ...use, harness: harnessOf(use.account.provider) }, passed };
 }
 
 /**

@@ -23,6 +23,7 @@ import { sessionMaxFileEnvArgs } from "../terminal/session-file-limit.js";
 import { ensureProfileKitWired } from "../terminal/profile-kit-seed.js";   // #4135 — 프로필 dir 은 mkdir 만으론 빈 껍데기다
 import { memberRm, memberWriteFile, memberWriteSecretFile, memberNodeJson } from "../terminal/terminal-member-fs.js";   // 저장소 분리 배포의 작업 폴더 op(아래 TaskFs)
 import { LEASE_ENV_NAME, redactTaskError, taskSecretValues } from "./task-secrets.js";   // #4422 — 리스 값은 명령줄·오류 문장에 안 싣는다
+import { CODEX_LOGIN_LEASE, codexRunHome } from "./codex-run-home.js";   // #6830 — 빌린 Codex 로그인은 그 판만의 폴더에서
 import { provisionTaskRepo, type RepoProvisionAuth } from "../project/project-provision.js";
 // 공유폴더 그룹쓰기 계약(2770/660) — 위탁 작업 폴더도 격리 워커(box_<멤버>)가 써야 하므로 같은 계약을 적용한다.
 import { grantSharedGroupWrite, SHARED_FILE_MODE } from "../project/project-fs.js";
@@ -452,9 +453,16 @@ export function taskScript(harnessKey: string, bin: string, flags: string[], tas
   const tag = opts?.spawnNonce;
   if (tag !== undefined && !SPAWN_NONCE.test(tag)) throw new Error(`자격 리스 spawnNonce 가 규칙 밖입니다: ${JSON.stringify(tag)}`);
   const leaseAt = (n: string): string => taskLeaseFile(taskDir, n, tag);   // 쓰는 쪽(spawnTaskSession)과 **같은 함수** — 둘이 갈리면 모든 위탁이 «cat: 없음» 으로 죽는다
-  const load = names.map((n) => `${n}=$(cat "${leaseAt(n)}" 2> "${taskDir}/stderr.log") && export ${n} && rm -f "${leaseAt(n)}" && `).join("");
+  const load = names.filter((n) => n !== CODEX_LOGIN_LEASE).map((n) => `${n}=$(cat "${leaseAt(n)}" 2> "${taskDir}/stderr.log") && export ${n} && rm -f "${leaseAt(n)}" && `).join("");
   const unload = names.length ? `rm -f ${names.map((n) => `"${leaseAt(n)}"`).join(" ")}; unset ${names.join(" ")}; ` : "";
-  return `cd "$LIVELY_TASK_WS" && ${load}${spec.run(bin, f, `${taskDir}/prompt.txt`, bypass)} > "${taskDir}/stream.jsonl" 2> "${taskDir}/stderr.log"; echo $? > "${taskDir}/exit"; ${unload}exec "\${SHELL:-sh}"`;
+  const out = ` > "${taskDir}/stream.jsonl" 2> "${taskDir}/stderr.log"`, prompt = `${taskDir}/prompt.txt`, shell = `exec "\${SHELL:-sh}"`;
+  //  Codex 의 로그인은 env 로 받지 않는다 — 그 판만의 폴더에 파일로 둔다(codex-run-home.ts).
+  if (harnessKey === "codex" && names.includes(CODEX_LOGIN_LEASE)) {
+    if (!tag) throw new Error("Codex 로그인을 빌리는 판은 spawnNonce 가 있어야 합니다 — 폴더 이름이 겹친다");
+    const h = codexRunHome(leaseAt(CODEX_LOGIN_LEASE), tag);
+    return `${h.setup}lv_cut() { ${h.close}; ${unload}exit 129; }; trap lv_cut HUP INT TERM; cd "$LIVELY_TASK_WS" && ${load}${h.open} 2> "${taskDir}/stderr.log" && ${h.env}${spec.run(bin, f + h.flags, prompt, bypass)}${out}; lv_rc=$?; ${h.close} 2>> "${taskDir}/stderr.log"; echo $lv_rc > "${taskDir}/exit"; ${unload}${shell}`;
+  }
+  return `cd "$LIVELY_TASK_WS" && ${load}${spec.run(bin, f, prompt, bypass)}${out}; echo $? > "${taskDir}/exit"; ${unload}${shell}`;
 }
 
 // ── 작업 폴더 파일 op 의 자리 — 게이트웨이 fs 냐, 멤버 경계냐 ─────────────────────────────────

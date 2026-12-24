@@ -204,8 +204,9 @@ await t("★ N4·N5 스케줄러 — 판 자격 표에 있는 하네스만 · �
   assert.ok(i > 0, "자격 없음 종결 자리를 찾았다");
   const branch = s.slice(i, i + 600);
   assert.match(branch, /if \(cred\) await notifyHeadless\(\{ memberId: t\.requester, harness: t\.harness, reason: "no_credential" \}\)/);
-  //  #6830 — 고른 AI 계정으로 돈 판은 뺀다: 거절된 것이 이 멤버의 로그인이 아닐 수 있다(동작은 ai-accounts/duty.pg-test 의 C2 · C5).
-  assert.match(s, /if \(auth && !account && isContextJob\(t\)\) await notifyHeadless\(\{ memberId: t\.requester, harness: t\.harness, reason: "auth_failure", label: auth\.label \}\)/);
+  //  #6830 — 고른 AI 계정으로 돈 판은 뺀다: 거절된 것이 이 멤버의 로그인이 아닐 수 있다(동작은 ai-accounts/duty.pg-test 의 C2 · C5 · delegate.pg-test 의 G1 · G2).
+  assert.match(s, /broken = !account \? auth : auth && stuck && first\?\.code === "login" \?/);
+  assert.match(s, /if \(broken && isContextJob\(t\)\) await notifyHeadless\(\{ memberId: t\.requester, harness: t\.harness, reason: "auth_failure", label: broken\.label \}\)/);
   assert.match(s, /async function notifyHeadless[^]*?try \{[^]*?notifyHeadlessCredentialProblem\(o\)[^]*?\} catch/, "알림 실패가 tick 을 깨지 않는다");
 });
 
