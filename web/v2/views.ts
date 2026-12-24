@@ -14,6 +14,8 @@ import { notifyBell } from './notify-bell.js';   // #4180 — 「확인할 것�
 import { NO_PROJECT_NAME } from '../lib/proj-none.js';   // #4551 — 프로젝트에 안 붙은 세션 묶음의 이름 한 자리
 import { findSessIn } from '../lib/sess-find.js';   // #6123 — 세션 찾기 규칙의 한 자리(아래에서 다시 내보낸다)
 import { whenLabel } from '../lib/omni-order.js';
+import { isMachineOpened } from '../lib/liv-work.js';
+import { recentAt, sortRecentSess } from './recent-sess.js';   // #6835 — «최근 세션» 의 순서(시킨 때 · 끝난 때)
 
 export interface Proj {
   id: number; name: string; status?: string | null; status_category?: string | null; description?: string | null; list_id?: number | null; updated_at?: string | null;
@@ -109,6 +111,27 @@ export function sessDisplayName(s: Sess, projectName: string): string {
 //  · Enter → 세션 생성 → 세션 대화 화면. 리브 대화는 홈에 두지 않는다(#/liv 가 그 자리).
 //  · '지금 도는 세션'은 **답 기다리는 것 먼저**, 세션 이름과 프로젝트가 같으면 한 번만 쓴다(같은 말 두 줄 금지).
 
+/** 내가 연 세션을 최근 것부터(#6835) — 폰 홈의 «최근 세션» 과 검색 빈 칸의 «내 최근 세션» 이 같은 줄을 같은 차례로 세운다. */
+export function myRecentSess(data: Pick<V2Data, 'sessions' | 'projects'>): Sess[] {
+  const binned = new Set(data.projects.filter(isTrashedProj).map((p) => p.id));
+  return sortRecentSess(data.sessions.filter((s) => isMineSess(s) && !isMachineOpened(s) && !isTrashedSess(s) && !binned.has(s.projectId ?? 0)));
+}
+
+//  폰 홈의 «최근 세션» 줄 수(#6835) — 처음 셋, [더 보기]를 누르면 열, 그 뒤로 열씩. 펼친 수는 세션을 열었다 돌아와도 남는다(페이지 수명).
+const RECENTS_FEW = 3, RECENTS_STEP = 10;
+let recentsShown = RECENTS_FEW;
+let recentsData: V2Data | null = null;   // 마지막으로 그린 목록 — 단추는 줄을 갈지 않고 남을 수 있어(refreshHomeRecents), 누를 때 이 값을 읽는다
+
+/** 펼치거나 접는다. 누른 단추가 새로 그려지므로 초점을 옮겨 둔다 — 펼치면 새로 나온 첫 줄, 접으면 제목 줄의 단추. */
+function showRecents(from: Element, n: number): void {
+  const host = from.closest('.v2-home-launch')?.parentElement, was = recentsShown;
+  recentsShown = n;
+  if (!host || !recentsData) return;
+  refreshHomeRecents(host, recentsData);
+  if (n > was) host.querySelectorAll<HTMLElement>('.v2-phone-home-session')[was]?.focus({ preventScroll: true });
+  else host.querySelector<HTMLElement>('.v2-phone-home-more')?.focus();
+}
+
 /**
  * 홈(=[새 작업]) 화면.
  *
@@ -118,23 +141,32 @@ export function sessDisplayName(s: Sess, projectName: string): string {
  * 그래서 값을 탭(그리고 그 저장본)에 맡기고 여기서 되받는다 — 화면이 다시 그려져도, 새로고침해도 남는다.
  */
 function homePhoneRecents(data: V2Data, busy: number, waiting: number, now: number): HTMLElement | null {
+  recentsData = data;
   const projects = new Map(data.projects.map((project) => [project.id, project]));
-  const recents = data.sessions
-    .filter((s) => isMineSess(s) && !s.task && !isTrashedSess(s) && !isTrashedProj(projects.get(s.projectId ?? 0)))
-    .sort((a, b) => b.lastSeen - a.lastSeen).slice(0, 3);
+  const all = myRecentSess(data), recents = all.slice(0, recentsShown), open = recentsShown > RECENTS_FEW;
   if (!recents.length && !busy && !waiting) return null;
   const stat = (label: string, count: number, key: string): HTMLElement | null =>
     count ? el('span', { class: 'v2-phone-home-status' }, dot(key), el('span', { text: label + ' ' }, el('b', { text: String(count) }))) : null;
+  //  [더 보기]는 제목 줄에 둔다 — 목록 아래에 한 줄을 더하면 «최근에 연 앱» 이 아이폰 첫 화면에서 독 뒤로 밀린다(50-mobile.css 402×750 실측).
+  //   펼친 뒤에는 읽던 자리(목록 끝)에서 이어 누르게 아래에도 하나 선다.
+  const toggle = all.length > RECENTS_FEW ? el('button', { class: 'v2-home-apps-all v2-phone-home-more', type: 'button', 'aria-expanded': String(open),
+    onclick: (e: Event) => showRecents(e.currentTarget as Element, open ? RECENTS_FEW : RECENTS_STEP) },
+    el('span', { text: open ? '접기' : '더 보기' }),
+    sv('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, sv('path', { d: open ? 'M18 15l-6-6-6 6' : 'M6 9l6 6 6-6' }))) : null;
+  const next = open && all.length > recents.length ? el('button', { class: 'v2-home-apps-all v2-phone-home-more next', type: 'button', text: '더 보기',
+    onclick: (e: Event) => showRecents(e.currentTarget as Element, recentsShown + RECENTS_STEP) }) : null;
   return el('section', { class: 'v2-phone-home-recents', 'aria-label': '최근 세션' },
     el('div', { class: 'v2-phone-home-section-head' },
       el('h2', {}, el('a', { href: '#/app/terminal', 'aria-label': '최근 세션 전체 보기', text: '최근 세션' })),
-      el('div', { class: 'v2-phone-home-statuses' }, stat('작업 중', busy, 'busy'), stat('답 기다림', waiting, 'waiting'))),
+      el('div', { class: 'v2-phone-home-statuses' }, stat('작업 중', busy, 'busy'), stat('답 기다림', waiting, 'waiting')),
+      toggle),
     el('div', { class: 'v2-phone-home-session-list' }, ...recents.map((session) => {
       const project = projects.get(session.projectId ?? 0);
       return el('a', { class: 'v2-phone-home-session', href: '#/s/' + encodeURIComponent(session.id) },
         dot(session.stateKey), el('span', { class: 'v2-phone-home-session-title', text: sessDisplayName(session, project?.name || '') }),
-        el('time', { text: whenLabel(session.lastSeen || undefined, now) }));
-    })));
+        el('time', { text: whenLabel(recentAt(session) || undefined, now) }));
+    })),
+    next);
 }
 
 /** 지금 도는 세션 수. '답 기다림' 은 **나를** 기다린다는 말이라 내 것만 센다(#1875) — '작업 중' 은 "무엇이 돌고 있나" 라
@@ -158,7 +190,8 @@ export function refreshHomeRecents(host: HTMLElement, data: V2Data): void {
     //  같은 세션들이 같은 차례면 줄은 두고 속만 고친다 — «N분 전» 은 분마다 바뀌는데, 누르는 순간 줄이 갈리면 그 누름과 초점이 사라진다.
     const rows = (x: Element): HTMLAnchorElement[] => [...x.querySelectorAll<HTMLAnchorElement>('.v2-phone-home-session')];
     const was = rows(old), now = rows(next);
-    if (was.length === now.length && was.every((r, i) => r.href === now[i].href)) {
+    const doors = (x: Element): number => x.querySelectorAll('.v2-phone-home-more').length;   // 같은 줄이어도 [더 보기]가 생기거나 사라졌으면 통째로 간다
+    if (was.length === now.length && doors(old) === doors(next) && was.every((r, i) => r.href === now[i].href)) {
       was.forEach((r, i) => { if (!r.isEqualNode(now[i])) r.replaceChildren(...now[i].childNodes); });
       old.querySelector('.v2-phone-home-statuses')?.replaceWith(...next.querySelectorAll('.v2-phone-home-statuses'));
       return;
