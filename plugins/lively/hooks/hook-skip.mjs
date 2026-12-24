@@ -3,7 +3,7 @@
 //  왜: 훅 하나를 띄우는 데 0.13~0.3초가 든다(2026-12-24 격리 실행 실측). 도구 호출마다 도는 훅은 거의 늘 «할 일 없음» 으로 끝나는데
 //   (일 0.02~0.04초), 띄우는 값 때문에 도구 호출 한 번에 1.1초가 붙었다. 그 «할 일 없음» 은 러너가 파일 몇 개와 글자만 보고 알 수 있다.
 //
-//  두 가지를 본다. 어느 쪽이든 **조금이라도 모르겠으면 띄운다** — 잘못 띄우면 느릴 뿐이고, 잘못 건너뛰면 할 일이 빠진다.
+//  세 가지를 본다. 어느 쪽이든 **조금이라도 모르겠으면 띄운다** — 잘못 띄우면 느릴 뿐이고, 잘못 건너뛰면 할 일이 빠진다.
 //
 //  ① 머리말 조건 — 훅 본문의 주석 한 줄:   // lively-hook-when: prompt TRIGGER
 //     «입력의 prompt 가 이 본문의 상수 TRIGGER 에 맞을 때만 필요하다». 정규식을 따로 적지 않고 **본문이 쓰는 그 상수**를 가리키게 해서
@@ -15,6 +15,11 @@
 //     «이 이벤트들에서 · until 까지 · 이 파일들이 이대로인 동안은 할 일이 없다». 열쇠가 훅 본문(content_hash)이라 같은 소스를 여러
 //     이벤트로 건 훅(project-push 네 판 등)은 표 하나를 함께 쓴다 — 그래서 적용할 이벤트를 표가 밝힌다.
 //     ⚠ 막는 훅에는 쓰지 않는다: 표는 아무 프로그램이나 쓸 수 있는 임시 파일이라, 그것으로 막기를 끌 수 있으면 안 된다.
+//
+//  ③ 환경값 — 훅 본문의 주석 한 줄:   // lively-hook-idle-env: LVLY_STORAGE_LOCALITY=colocated
+//     «이 환경값이면 이 훅은 늘 할 일이 없다»(#6822). ②는 훅이 한 번 돌아야 생기고 대화마다 · 한 시간마다 다시 만든다 — 저장소가 같은
+//     중앙 세션은 그 한 번 때문에 첫 지시가 4초 넘게 늦었다(2026-12-24 실측). 세션이 뜰 때 정해져 바뀌지 않는 값에만 쓴다.
+//     값은 앞뒤 공백을 떼고 대소문자를 가리지 않는다. 막는 훅에는 쓰지 않는다 — 환경값으로 막기를 끌 수 있으면 안 된다.
 import { lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -46,6 +51,12 @@ function unwanted(source, input) {
   //  객체(tool_input)는 JSON 글로 본다. 글은 앞뒤 공백을 뗀 꼴도 본다(훅이 trim 한 뒤 `^` 로 맞춰 볼 수 있다).
   const texts = typeof v === "string" ? [v, v.trim()] : [JSON.stringify(v)];
   return !texts.some((t) => w.re.test(t));
+}
+
+const IDLE_ENV = /^[ \t]*(?:\/\/|\*)[^\n]*?\blively-hook-idle-env\s*:\s*([A-Z][A-Z0-9_]*)=([\w.-]+)[ \t]*(?:[—–][^\n]*)?$/m;
+function idleByEnv(source, env) {
+  const m = IDLE_ENV.exec(String(source || ""));
+  return !!m && String(env[m[1]] || "").trim().toLowerCase() === m[2].toLowerCase();
 }
 
 //  공용 임시 폴더에 남이 먼저 만들어 둔 자리면 쓰지 않는다 — 나눠 쓰는 답(turn-*)은 받을 폴더까지 정한다. 아직 없으면 우리가 만든다.
@@ -84,9 +95,9 @@ function idleNow(file, event, now) {
 }
 
 /** 지금 이 훅을 띄우지 않아도 되나. */
-export function nothingToDo({ source, event, input, idleFile = null, now = Date.now() }) {
+export function nothingToDo({ source, event, input, idleFile = null, now = Date.now(), env = process.env }) {
   if (OFF()) return false;
-  try { return unwanted(source, input) || (event !== "PreToolUse" && idleNow(idleFile, event, now)); } catch { return false; }
+  try { return unwanted(source, input) || (event !== "PreToolUse" && (idleByEnv(source, env) || idleNow(idleFile, event, now))); } catch { return false; }
 }
 
 /** 하루 지난 표를 걷는다 — 세션 시작 때 한 번. */

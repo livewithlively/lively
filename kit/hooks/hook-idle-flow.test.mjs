@@ -25,7 +25,7 @@ async function world(name, fn) {
   const proj = path.join(root, "proj"), tmp = path.join(root, "tmp"), home = path.join(root, "home"), log = path.join(root, "ran");
   for (const d of [proj, tmp, home, path.join(proj, "docs"), path.join(proj, ".lively")]) fs.mkdirSync(d, { recursive: true });
   const w = { root, proj, tmp, home, hits: [], files: new Map(), hooks: [], recall: { status: "gone" }, listDelay: 0, condPut: true, context: { found: true, changed: false, project_id: 7, revision: 3, applied_revision: 3, sync: "both", folder_abs_path: proj, naming_open: false } };
-  const src = (file) => `import { appendFileSync as __ran } from "node:fs"; __ran(${JSON.stringify(log)}, ${JSON.stringify(file + "\n")});\n` + (INLINE[file] ?? fs.readFileSync(path.join(EXAMPLES, `${file}.org-hook.mjs`), "utf8").replace(/^#!.*\n/, ""));
+  const src = (file) => `import { appendFileSync as __ran } from "node:fs"; __ran(${JSON.stringify(log)}, ${JSON.stringify(file + "\n")});\n` + (INLINE[file] ?? fs.readFileSync(path.join(EXAMPLES, `${file}.org-hook.mjs`), "utf8").replace(/^#!.*\n/, "").replace(w.cut ?? /^(?!)/, ""));
   w.hook = (id, file, event, sort = 0) => { const s = src(file); w.hooks.push({ id, event, matcher: null, timeout_sec: 15, sort, seed: true, source_code: s, content_hash: createHash("sha256").update(s).digest("hex") }); };
   const srv = http.createServer((req, res) => {
     const u = new URL(req.url, "http://x"); const chunks = [];
@@ -100,10 +100,22 @@ const cases = [
     ok("C9 올릴 자리가 없는 세션은 도구마다 묻지 않는다");
   }),
   world("colocated", async (w) => {
-    pushHooks(w); w.hook("project-pull-tool", "project-pull-turn", "PostToolUse"); const env = { LVLY_STORAGE_LOCALITY: "colocated" };
+    const env = { LVLY_STORAGE_LOCALITY: "colocated" };
+    pushHooks(w); w.hook("project-pull-tool", "project-pull-turn", "PostToolUse"); w.hook("project-pull-turn", "project-pull-turn", "UserPromptSubmit", 5); w.hook("project-pull", "project-pull", "SessionStart");
+    fs.writeFileSync(path.join(w.proj, "docs", "a.md"), "one");
+    for (const [event, extra] of [["SessionStart", { source: "startup" }], ["UserPromptSubmit", { prompt: "안녕하세요 반갑습니다" }], ["PostToolUse", { tool_name: "Bash", tool_input: { command: "ls" } }], ["Stop", { last_assistant_message: "끝" }]]) {
+      const r = await w.fire(event, extra, env); assert.deepEqual([r.ran, r.hits], [[], []], event);
+    }
+    ok("C10 저장소가 같은 세션에서는 동기화 훅이 첫 번째부터 한 번도 뜨지 않는다");
+    const r = await w.tool(); assert.equal(r.ran.length, 2); assert.equal(puts(r), 1);
+    ok("C10b 그 값이 없으면 종전대로 돌아 새 문서를 올린다");
+  }),
+  world("oldrunner", async (w) => {   // 머리말 표시를 모르는 옛 러너 — 본문이 남기는 쉬는 표로 쉰다
+    w.cut = /^\/\/ lively-hook-idle-env:.*\n/m; const env = { LVLY_STORAGE_LOCALITY: "colocated" };
+    pushHooks(w); w.hook("project-pull-tool", "project-pull-turn", "PostToolUse");
     let r = await w.tool(env); assert.equal(r.ran.length, 2); r = await w.tool(env); assert.deepEqual([r.ran, r.hits], [[], []]);
     r = await w.tool(); assert.equal(r.ran.length, 2);
-    ok("C10 저장소가 같은 세션은 처음 한 번만 뜬다 · 그 값이 바뀌면 다시 돈다");
+    ok("C10c 표시를 모르는 러너에서는 처음 한 번만 뜬다 · 그 값이 바뀌면 다시 돈다");
   }),
   world("pull", async (w) => {
     w.hook("project-pull-turn", "project-pull-turn", "UserPromptSubmit", 5); w.hook("project-pull-tool", "project-pull-turn", "PostToolUse");

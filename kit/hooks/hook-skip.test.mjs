@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // 할 일이 없는 조직 훅을 띄우지 않는 판정(#6793) 사양테스트 — 진짜 러너를 띄워 «훅이 돌았나» 를 훅이 남긴 흔적으로 본다.
 //  사양: ① 훅이 밝힌 조건(lively-hook-when)에 안 맞으면 돌지 않는다. ② 훅이 남긴 쉬는 표가 유효하면 돌지 않는다.
-//   어느 쪽이든 모르면 돈다. 막는 훅(PreToolUse)은 쉬는 표로 끌 수 없다.
+//   ③ 훅이 밝힌 환경값(lively-hook-idle-env)이면 돌지 않는다. 어느 쪽이든 모르면 돈다. 막는 훅(PreToolUse)은 표 · 환경값으로 끌 수 없다.
 //  실행: node scripts/run-tests.mjs hook-skip
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -112,6 +112,31 @@ function second({ ms = 60_000, events = ["PostToolUse"], paths, raw, event = "Po
   }
 }
 
+// ── E. 환경값 — «이 환경값이면 늘 할 일이 없다»(#6822) ──
+{
+  const log = join(wDir("e"), "ran");
+  const MARK = "// lively-hook-idle-env: LVLY_STORAGE_LOCALITY=colocated — 까닭\n";
+  const ran = (event, value) => {
+    rmSync(log, { force: true });
+    const r = run(event, [{ id: "e", src: MARK + logHook(log, "ran") }], { payload: { session_id: "s-e", hook_event_name: event, prompt: "안녕" }, env: { LVLY_STORAGE_LOCALITY: value } });
+    return { n: readLog(log), r };
+  };
+  for (const event of ["SessionStart", "Stop"]) {
+    const x = ran(event, "colocated");
+    check(`E1 ${event} — 그 환경값이면 첫 번째부터 돌지 않고 실패로도 남지 않는다`, x.n === "" && x.r.status === 0 && !x.r.stderr.includes("[lively] hook"), () => dbg(x.r));
+  }
+  const x = ran("SessionStart", "");
+  check("E2 그 환경값이 없으면 돈다", x.n === "ran", () => dbg(x.r));
+  const guard = [{ id: "g", src: MARK + decide({ decision: "deny", reason: "막음" }) }];
+  check("E3 막는 훅은 환경값으로 끌 수 없다", decisionOf(run("PreToolUse", guard, { payload: { session_id: "s-e", tool_name: "Bash", tool_input: { command: "ls" } }, env: { LVLY_STORAGE_LOCALITY: "colocated" } })) === "deny", "막지 않았다");
+  const idle = (value, source = MARK, event = "Stop") => nothingToDo({ source, event, input: {}, env: value === undefined ? {} : { LVLY_STORAGE_LOCALITY: value } });
+  check("E4 앞뒤 공백 · 대소문자는 가리지 않는다", idle(" Colocated ") && idle("COLOCATED"), "돌았다");
+  const others = [undefined, "", "detached", "colocated2", "co-located", "true"].filter((v) => idle(v));
+  check("E5 비었거나 다른 값이면 돈다", others.length === 0, JSON.stringify(others));
+  const broken = ["// lively-hook-idle-env: LVLY_STORAGE_LOCALITY\n", "// lively-hook-idle-env: LVLY_STORAGE_LOCALITY=\n", "// lively-hook-idle-env: =colocated\n", "// lively-hook-idle-env: OTHER=colocated\n", 'const t = "lively-hook-idle-env: LVLY_STORAGE_LOCALITY=colocated";\n'].filter((s) => idle("colocated", s));
+  check("E6 표시를 읽을 수 없거나 주석이 아니면 돈다", broken.length === 0, JSON.stringify(broken));
+}
+
 // ── 시드 훅 — 조건이 본문의 판정보다 좁지 않다(좁으면 할 일이 있는데 안 뜬다) ──
 {
   const src = (id) => readFileSync(join(here, "examples", `${id}.org-hook.mjs`), "utf8");
@@ -131,6 +156,12 @@ function second({ ms = 60_000, events = ["PostToolUse"], paths, raw, event = "Po
   ];
   const woke = idle.filter(([id, ev, input]) => !skip(id, ev, input));
   check(`S2 흔한 «할 일 없음» ${idle.length}가지에서는 뜨지 않는다`, woke.length === 0, JSON.stringify(woke));
+  //  동기화 훅 셋(#6822) — 저장소가 같은 세션에서만 쉰다. 본문도 같은 이름 · 같은 값으로 판정한다(둘이 어긋나면 한쪽만 고친 것이다).
+  for (const id of ["project-pull", "project-pull-turn", "project-push"]) {
+    const at = (env) => nothingToDo({ source: src(id), event: "UserPromptSubmit", input: { prompt: "안녕" }, env });
+    check(`S3 ${id} — 저장소가 같은 세션에서만 띄우지 않는다`, at({ LVLY_STORAGE_LOCALITY: "colocated" }) && !at({}) && !at({ LVLY_STORAGE_LOCALITY: "detached" })
+      && src(id).includes('String(process.env.LVLY_STORAGE_LOCALITY || "").trim().toLowerCase() === "colocated"'), "표시와 본문의 판정이 다르다");
+  }
 }
 check("Z 시험이 실제 임시 폴더 밖을 건드리지 않았다", existsSync(SANDBOX) && sha256("x").length === 64, "샌드박스가 없다");
 finish("hook-skip");
