@@ -59,6 +59,17 @@ const HOOK_TIMEOUT_MS = Number(process.env.LIVELY_HOOK_TIMEOUT_MS) > 0
 
 const DEADLINE_MS = Math.floor(HOOK_TIMEOUT_MS * 0.7);
 const SLOW_WALK_MS = 15;            // 이 시간을 넘게 걷는 폴더면 PostToolUse 판은 자기제한을 켠다(#3787)
+const REST_MS = 30 * 60_000;         // 로컬이 그대로인 동안 도구 · 지시 판이 쉬는 상한(#6793) — 턴 끝 판은 쉬지 않고 매번 서버와 대조한다
+const REST_MAX_PATHS = 400;         // 이보다 많은 폴더는 쉬는 표를 남기지 않는다(러너가 파일마다 확인한다)
+// 할 일이 없다는 표(#6793 — 읽는 쪽 규칙은 kit/hooks/hook-skip.mjs ②) — «이 이벤트들에서 · ms 동안 · 이 파일들이 이대로면» 러너가 이 훅을 띄우지 않는다.
+//  자리(LIVELY_HOOK_IDLE_FILE)는 러너가 준다. 안 주면(옛 러너 · 막는 이벤트) 아무것도 적지 않는다 = 종전처럼 늘 뜬다.
+const idle = (events, ms, paths = []) => {
+  const file = String(process.env.LIVELY_HOOK_IDLE_FILE || "").trim();
+  if (!file) return;
+  const at = Date.now(), tmp = `${file}.${process.pid}-${Math.random().toString(36).slice(2, 8)}`;
+  try { fs.writeFileSync(tmp, JSON.stringify({ at, until: at + ms, events, paths }), { mode: 0o600 }); fs.renameSync(tmp, file); }
+  catch { try { fs.rmSync(tmp, { force: true }); } catch { /* 표가 안 남으면 다음에 또 뜰 뿐이다 */ } }
+};
 const SLOW_MIN_INTERVAL_MS = 5000;  // 그때의 최소 간격 — 놓친 변경은 Stop 판이 쓸어담는다
 const REQ_TIMEOUT_MS = 8000;  // 개별 요청 상한(남은 예산과 min 을 취한다 — 마지막 요청이 데드라인을 넘기지 못하게)
 const MAX_PUSH = 200;     // 한 턴에 **올릴** 파일 상한(폭주 방어). walk 상한과 별개다 — 아래 MAX_WALK 주석 참조.
@@ -180,15 +191,28 @@ function writeMarker(projDir, patch) {
   } catch { /* 캐시 실패는 무해 — 다음 턴에 서버가 다시 답한다 */ }
 }
 
+/** 같은 지시의 앞 훅(project-auto-bind)이 방금 받은 답(#6793) — 있으면 같은 것을 다시 묻지 않는다. 이 세션 · 이 노드의 답만 쓴다. */
+function turnContext(execId, nodeId) {
+  const file = String(process.env.LIVELY_HOOK_TURN_FILE || "").trim();
+  if (!file) return null;
+  try {
+    const t = JSON.parse(fs.readFileSync(file, "utf8"));
+    return t && t.exec === execId && t.node === String(nodeId || "") && t.body && typeof t.body === "object" ? t.body : null;
+  } catch { return null; }
+}
+
 /** 서버에 "이 노드에서 이 프로젝트 폴더는 어디고 모드는 뭔가" 를 묻는다. 실패 → null(호출자가 캐시로 폴백). */
 async function askServer(jfetch, execId, nodeId) {
   if (!execId) return null;
   try {
     // content=0 — 동기화 훅은 AGENTS.md 본문이 필요 없다(최대 128KB). 폴더·모드만 받는다.
-    const r = await jfetch(`/api/ui/execution-sessions/${encodeURIComponent(execId)}/project-context`
-      + `?content=0&knownRevision=-1&node=${encodeURIComponent(nodeId || "")}`);
-    if (!r.ok) return null;
-    const j = await r.json();
+    let j = turnContext(execId, nodeId);
+    if (!j) {
+      const r = await jfetch(`/api/ui/execution-sessions/${encodeURIComponent(execId)}/project-context`
+        + `?content=0&knownRevision=-1&node=${encodeURIComponent(nodeId || "")}`);
+      if (!r.ok) return null;
+      j = await r.json();
+    }
     if (!j || j.found !== true) return null;
     const pid = Number(j.project_id || 0);
     // 소속 없음 = 동기화 대상 아님. **캐시 폴백도 하지 않는다** — 서버가 "뗐다"고 말한 것이라 확실한 음답이다.
@@ -311,13 +335,15 @@ const SERVER_OWNED = new Set(["AGENTS.md"]);
 //   뺀 폴더는 git 서브트리와 같은 '안 봄' 이라 그 밑의 원장 문서를 지우지 않는다. 그래도 넘치면(작은 폴더 수백 개에
 //   퍼진 경우) 종전대로 잘린다 — 무엇을 뺄지 고를 근거가 없어서다.
 async function localFiles(base) {
+  const seen = [];                 // 본 폴더 · 파일의 [경로, mtimeMs, size] — 하나라도 달라지면 할 일이 생긴 것이다(쉬는 표 · 선검사 지문)
   const skipped = [], dirs = [];   // dirs: 훑은 순서대로 { abs, rel, names } — names 는 그 폴더 바로 아래 파일 이름
   let broken = false, scanned = 0;
   // 1) 이름만 훑는다(stat 없음) — 폴더마다 파일이 몇 개인지 알아야 더미를 가려낸다.
   async function scan(dir, rel, depth) {
     if (depth > 24) return;   // 서버 매니페스트와 **동일** 상한 → 원장 경로는 전부 이 안에 있다(거짓 부재 없음)
     let entries;
-    try { entries = await fsp.readdir(dir, { withFileTypes: true }); }
+    //  폴더의 시각은 **읽기 전에** 잰다 — 읽는 사이 파일이 늘면 시각이 어긋나 다음 판이 다시 본다(뒤에 재면 놓친다).
+    try { const st = await fsp.stat(dir); seen.push([dir, st.mtimeMs, st.size]); entries = await fsp.readdir(dir, { withFileTypes: true }); }
     catch { broken = true; return; }   // 읽기 실패 → 이 밑을 '없다'고 단정하면 남의 파일을 지운다
     const d = { abs: dir, rel, names: [] };
     dirs.push(d);
@@ -363,11 +389,11 @@ async function localFiles(base) {
       const child = path.join(d.abs, name);
       const childRel = d.rel ? d.rel + "/" + name : name;
       present.add(nk(childRel));
-      try { const st = await fsp.stat(child); files.push({ path: childRel, abs: child, size: st.size, mtime: Math.floor(st.mtimeMs) }); }
-      catch { /* stat 불가 → 업로드 후보에서만 제외. present 에는 남는다(존재하므로) */ }
+      try { const st = await fsp.stat(child); files.push({ path: childRel, abs: child, size: st.size, mtime: Math.floor(st.mtimeMs) }); seen.push([child, st.mtimeMs, st.size]); }
+      catch { seen.push([child, -1, -1]); /* stat 불가 → 업로드 후보에서만 제외. present 에는 남는다(존재하므로). 지문은 늘 어긋나게 둔다 */ }
     }
   }
-  return { files, present, skipped, truncated, bulk };
+  return { files, present, skipped, truncated, bulk, seen };
 }
 
 // ── 답에 적어 준 파일(머리말 ⑥, #5952) ──
@@ -603,7 +629,10 @@ function blockReason(list, projDir) {
   //  ⚠ **`colocated` 라고 명시했을 때만** 건너뛴다. 미설정·오타·모르는 값은 종전대로 동기화한다 —
   //   잘못 건너뛰면 **파일이 영영 안 오고**(조용한 데이터 부재), 잘못 동기화하면 낭비일 뿐이다.
   //   값을 넣는 쪽은 세션을 만드는 자리다(control/src/sessionbroker.ts storageLocality).
-  if (String(process.env.LVLY_STORAGE_LOCALITY || "").trim().toLowerCase() === "colocated") return;
+  if (String(process.env.LVLY_STORAGE_LOCALITY || "").trim().toLowerCase() === "colocated") {
+    idle(["PostToolUse", "UserPromptSubmit", "Stop"], 60 * 60_000);   // 세션이 도는 동안 바뀌지 않는 값이다(다르면 러너가 다른 표를 본다)
+    return;
+  }
   const startedAt = Date.now();
   // 1) 훅 입력(stdin JSON) — cwd 는 폴백 해석에만 쓴다(대상은 서버가 지목한다).
   const stdinData = await new Promise((resolve) => {
@@ -648,7 +677,14 @@ function blockReason(list, projDir) {
   const walkOf = async (dir) => {
     const t0 = Date.now();
     const l = await localFiles(dir);
-    return { local: l, walkMs: Date.now() - t0, stamp: l.files.reduce((a, f) => (f.mtime > a ? f.mtime : a), 0) + ":" + l.present.size };
+    return { local: l, walkMs: Date.now() - t0, stamp: stampOf(l) };
+  };
+  //  로컬의 지문 — 파일마다의 (경로 · 크기 · 시각). 종전 «가장 늦은 시각 : 개수» 는 옛 시각을 단 파일로 바꿔치기한 것(압축 풀기 · cp -p)을 못 봤다.
+  const stampOf = (l) => crypto.createHash("sha256").update(JSON.stringify(l.files.map((f) => [f.path, f.size, f.mtime]).sort((a, b) => (a[0] < b[0] ? -1 : 1))) + l.present.size).digest("hex");
+  //  올릴 것이 없다고 확인한 로컬 — 이대로인 동안 도구 · 지시 판은 쉰다(#6793). 다 못 본 폴더 · 파일이 너무 많은 폴더는 종전처럼 늘 뜬다.
+  const rest = (l, turnToo) => {
+    if (l.truncated || l.bulk.length || l.seen.length > REST_MAX_PATHS) return;
+    idle(turnToo ? ["PostToolUse", "UserPromptSubmit"] : ["PostToolUse"], REST_MS, l.seen);
   };
 
   // 3-a) 🔴 PostToolUse 저지연 경로 — **네트워크 앞에서** 끝낸다.
@@ -660,25 +696,26 @@ function blockReason(list, projDir) {
   if (perTool && prevState && prevState.proj_dir && fs.existsSync(prevState.proj_dir)) {
     if (Number(prevState.walk_ms) > SLOW_WALK_MS && Date.now() - Number(prevState.at || 0) < SLOW_MIN_INTERVAL_MS) return;
     pre = await walkOf(prevState.proj_dir);
-    if (pre.stamp === prevState.stamp && prevState.pushed_clean) return;   // 로컬 무변경 → 네트워크 안 탄다
+    if (pre.stamp === prevState.stamp && prevState.pushed_clean) { rest(pre.local, prevState.turn_clean === true); return; }   // 로컬 무변경 → 네트워크 안 탄다
   }
 
   // 3-b) 대상 해석 — 서버가 권위, 실패 시 마커 캐시. push 는 both 에서만 돈다(사람이 그렇게 정한 폴더).
   const target = (await askServer(jfetch, execId, process.env.LIVELY_NODE_ID)) ?? fromCache(cwd);
-  if (!target || !target.projectId || !target.projDir) return;
+  const noTarget = () => idle(["PostToolUse"], 30_000);   // 올릴 자리가 없는 세션 — 도구마다 서버에 묻지 않는다(붙으면 턴 끝 판이 올린다)
+  if (!target || !target.projectId || !target.projDir) { noTarget(); return; }
   // 서버가 canonical 슬롯을 지목했는데 cwd 가 이미 이 프로젝트의 구 work.mjs 폴더 안이면 그쪽이 이긴다.
   if (target.slot) { const legacy = legacyDirForCwd(cwd, target.projectId); if (legacy) { target.projDir = legacy; target.slot = false; } }
   const { projectId, projDir } = target;
-  if (target.mode !== "both") return;
+  if (target.mode !== "both") { noTarget(); return; }
   if (!fs.existsSync(projDir)) return;                  // 올릴 폴더가 없다 — 만들지 않는다(push 는 읽기에서 시작한다)
   const lastPull = Number((readMarker(projDir) || {}).last_pull) || 0;
 
   // 선검사에서 **같은 폴더를** 이미 걸었으면 그 결과를 쓴다(두 번 걷지 않는다).
   const walked = (pre && prevState && prevState.proj_dir === projDir) ? pre : await walkOf(projDir);
-  const { local, walkMs, stamp } = walked;
+  const { local, walkMs } = walked;
   const saveState = (extra) => {
     try { fs.mkdirSync(path.dirname(statePath), { recursive: true, mode: 0o700 });
-      fs.writeFileSync(statePath, JSON.stringify({ stamp, at: Date.now(), walk_ms: walkMs, proj_dir: projDir, ...extra })); } catch { /* 무해 */ }
+      fs.writeFileSync(statePath, JSON.stringify({ stamp: stampOf(local), at: Date.now(), walk_ms: walkMs, proj_dir: projDir, ...extra })); } catch { /* 무해 */ }
   };
 
   // 5) 서버 매니페스트 — '남이 그 사이 고쳤나'를 판정할 유일한 근거.
@@ -806,7 +843,14 @@ function blockReason(list, projDir) {
       if (typeof meta2.mtime === "number") {
         // 초 단위 수 + 0.5ms 로 찍는다 — Date 를 넘기면 Node 18~22 에서 절반쯤이 1ms 내려 찍혀 «받은 그대로» 판정이
         //  어긋난다(#4609 실측, pull 훅 stampMtime 과 같은 이유).
-        try { const s = (meta2.mtime + 0.5) / 1000; fs.utimesSync(f.abs, s, s); } catch { /* 실패해도 아래 기준선이 안 맞을 뿐 — 다음 pull 이 바로잡는다 */ }
+        //  올리는 동안 파일이 그대로였으면 우리가 찍은 새 시각을 지문에도 옮긴다(#6793) — 안 그러면 방금 올린 파일 때문에 다음 도구 호출이 서버를 한 번 더 다녀온다.
+        const row = local.seen.find((x) => x[0] === f.abs);
+        const intact = (() => { try { const st = fs.statSync(f.abs); return !!row && st.mtimeMs === row[1] && st.size === row[2]; } catch { return false; } })();
+        const settle = () => {
+          const st = fs.statSync(f.abs), item = local.files.find((x) => x.abs === f.abs);
+          if (intact && item && st.size === row[2] && Math.floor(st.mtimeMs) === meta2.mtime) { row[1] = st.mtimeMs; item.mtime = meta2.mtime; }
+        };
+        try { const s = (meta2.mtime + 0.5) / 1000; fs.utimesSync(f.abs, s, s); settle(); } catch { /* 실패해도 아래 기준선이 안 맞을 뿐 — 다음 pull 이 바로잡는다 */ }
         ledgerSet[key] = { mtime: meta2.mtime, size: typeof meta2.size === "number" ? meta2.size : f.size };
       } else {
         // 구 게이트웨이(mtime 미반환) → 기준선을 **모른다**. 거짓 기준선을 적느니 지운다(원장 없음 = fail-safe).
@@ -1021,7 +1065,10 @@ function blockReason(list, projDir) {
   //    PostToolUse 판이 일부러 넘기지 않은 큰 파일(8-c)은 «남은 것» 으로 치지 않는다 — 치면 그 파일이 올라갈 때까지
   //    도구를 쓸 때마다 선검사를 못 넘겨 게이트웨이를 왕복한다. 그 파일은 턴 끝(Stop — 선검사를 타지 않는다)이 넘긴다.
   const bigSkipped = perTool ? bigAll.filter((f) => !putKeys.has(nk(f.path))).length : 0;
-  saveState({ pushed_clean: failed === 0 && todo - pushed - deleted - bigSkipped === 0 });
+  const clean = failed === 0 && todo - pushed - deleted - bigSkipped === 0;
+  const turnClean = clean && bigSkipped === 0;                       // 큰 파일이 남았으면 지시 판은 쉬지 않는다 — 그 판이 뒤로 넘긴다(8-c)
+  saveState({ pushed_clean: clean, turn_clean: turnClean });
+  if (clean) rest(local, turnClean);
 
   // 12) 답에 적은 파일이 끝내 서버에 없으면 이 턴을 **한 번** 붙잡는다(머리말 ⑥). 기록 · 상태를 다 남긴 뒤다.
   //    unopenable 은 Stop 판에서만 찬다 — 다른 판의 stdout 은 러너가 맥락으로 싣기 때문에 아무것도 쓰지 않는다.
