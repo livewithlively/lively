@@ -14,9 +14,10 @@ import {
   normalizePreviewUrl, parseLinkMeta,
 } from "../apps/link-preview.js";
 import { fetchPublic, PublicFetchError } from "../net/public-fetch.js";
+import { perTenantState } from "../org/tenant-context.js";
 
 export const LINK_PREVIEW_PER_MINUTE = 60;
-const rate = new RateWindow(LINK_PREVIEW_PER_MINUTE);
+const rate = perTenantState(() => new RateWindow(LINK_PREVIEW_PER_MINUTE));
 const CACHE_TTL_MS = 10 * 60_000;
 const CACHE_MAX = 500;
 const UA = "Mozilla/5.0 (compatible; LivelyLinkPreview/1.0; +https://lvly.io)";
@@ -134,7 +135,7 @@ const linkPreview: Capability = {
   expose: { mcp: true, rest: [{ method: "POST", paths: ["/api/ui/link-preview"], parse: (req) => ({ url: (req.body as Record<string, unknown> | undefined)?.url }) }] },
   handler: async (args: z.infer<z.ZodObject<typeof input>>, user: LivelyUser) => {
     if (!user?.userId) throw new HttpError(401, "인증이 필요합니다");
-    if (!rate.take(`${user.userId}\0${user.appId ?? "-"}`, Date.now())) throw new HttpError(429, `링크 미리보기를 너무 자주 청하고 있습니다(분당 ${LINK_PREVIEW_PER_MINUTE}개)`);
+    if (!rate().take(`${user.userId}\0${user.appId ?? "-"}`, Date.now())) throw new HttpError(429, `링크 미리보기를 너무 자주 청하고 있습니다(분당 ${LINK_PREVIEW_PER_MINUTE}개)`);
     return previewLink(args.url);
   },
 };

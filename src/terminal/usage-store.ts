@@ -9,6 +9,8 @@
 //  관리탭 상시세션 목록이 그 세션의 하네스로 여기서 읽어 컬럼으로 보여준다.
 // ponytail: 라이브 텔레메트리라 영속 불필요 — 재기동/blue-green flip 후 다음 보고(Claude 30초 스로틀 · Codex 다음 턴 끝)에 다시 채워진다.
 //  사용량 히스토리·다중 인스턴스 집계가 필요해지면 그때 테이블로 승격.
+import { perTenantState } from "../org/tenant-context.js";
+
 // resets_at = 창이 리셋되는 **Unix epoch 초**(Claude Code statusLine 계약 — ms 아님 · Codex rollout 의 resets_at 도 초). 프론트가 *1000 으로 Date 화.
 export interface UsageWindow { used_percentage: number; resets_at: number | null }
 export interface AccountUsage { five_hour?: UsageWindow; seven_day?: UsageWindow; at: number }
@@ -16,7 +18,7 @@ export interface AccountUsage { five_hour?: UsageWindow; seven_day?: UsageWindow
 //  보고 통로가 있는 하네스만 받는다 — 모르는 값을 키로 받으면 인증된 호출 하나가 맵을 끝없이 키울 수 있다.
 export const USAGE_HARNESSES: ReadonlySet<string> = new Set(["claude", "codex"]);
 
-const byKey = new Map<string, AccountUsage>();
+const usage = perTenantState(() => new Map<string, AccountUsage>());   // 계정(구성원 id)은 워크스페이스마다 겹친다
 
 // 오래된 보고는 신선하지 않다 — 세션이 죽으면 statusLine 도 멈춰 값이 굳는다. TTL 지난 값은 '모름'으로 취급.
 const TTL_MS = 15 * 60 * 1000;
@@ -57,7 +59,7 @@ export function recordUsage(account: string, rateLimits: unknown, nowMs = Date.n
   const u: AccountUsage = { at: nowMs };
   if (five) u.five_hour = five;
   if (seven) u.seven_day = seven;
-  byKey.set(keyOf(account, h), u);
+  usage().set(keyOf(account, h), u);
   return true;
 }
 
@@ -66,7 +68,7 @@ export function getUsage(account: string | null | undefined, nowMs = Date.now(),
   if (!account) return null;
   const h = usageHarness(harness);
   if (!h) return null;
-  const u = byKey.get(keyOf(account, h));
+  const u = usage().get(keyOf(account, h));
   if (!u || nowMs - u.at > TTL_MS) return null;
   return u;
 }

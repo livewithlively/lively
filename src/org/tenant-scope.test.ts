@@ -309,3 +309,95 @@ test("기기 연결을 시도하는 횟수의 한도", async () => {
   for (let i = 0; i < 60; i++) as("a", () => checkDeviceRate("admin"));
   assert.deepEqual(await turns(() => checkDeviceRate("admin")), [false, true, false]);
 });
+
+test("디스크의 등급 — 임계치가 다르면 따로 잰다", async () => {
+  const { diskState, invalidateDiskState } = await import("../ops/disk-guard.js"); invalidateDiskState();
+  const level = async (criticalPct: number): Promise<string | undefined> => (await diskState(["/"], { warnPct: 0, criticalPct }))?.level;
+  assert.deepEqual([await level(0), await level(101), await level(0)], ["critical", "warn", "critical"]);
+});
+
+test("미리보기 서버 — 환경 id가 같아도 저마다 띄우고 끈다", async () => {
+  const { isAlive, portOf, startProc, stopProc } = await import("../preview/preview-proc.js");
+  try {
+    const { port } = await as("a", () => startProc("demo", process.cwd(), "exec sleep 30", "PORT", {}, null));
+    assert.deepEqual(await turns(() => portOf("demo")), [port, null, port]);
+    assert.equal(as("b", () => stopProc("demo")).stopped, false); assert.equal(as("a", () => isAlive("demo")), true, "다른 워크스페이스가 껐다");
+  } finally { as("a", () => stopProc("demo")); }
+});
+
+test("미리보기 준비의 줄 — 앞 일이 끝나고 시작해도 세운 쪽의 문맥에서 돈다", async () => {
+  const { createPrepareQueue } = await import("../preview/prepare-queue.js"), ran: string[] = [];
+  let finish = (): void => undefined; const first = new Promise<void>((r) => { finish = r; }), queue = createPrepareQueue(1);
+  as("a", () => queue.schedule("1", async () => { await first; ran.push(currentTenant()!.slug); }));
+  const second = new Promise<void>((r) => as("b", () => queue.schedule("2", async () => { ran.push(currentTenant()!.slug); r(); })));
+  finish(); await second; assert.deepEqual(ran, ["a", "b"]);
+});
+
+test("미리보기 준비 — 환경 id가 같아도 저마다 줄에 선다", async () => {
+  const { ensurePreviewEnv } = await import("../preview/preview-envs.js"), started: string[] = [];
+  let open = (): void => undefined; const gate = new Promise<void>((r) => { open = r; }), pool = itemsPool as unknown as { query: unknown }, real = pool.query;
+  //  차례가 온 준비는 먼저 제 환경의 줄을 읽는다. 앞의 것은 거기서 붙잡아 둔다
+  pool.query = async (sql: unknown) => { const w = currentTenant()!.slug; if (/^SELECT[\s\S]*FROM org_preview_env/.test(String(sql).trim())) { started.push(w); if (w === "a") await gate; } return { rows: [], rowCount: 0 }; };
+  const env = { id: "demo", kind: "stage", enabled: true, status: "stopped", member_branches: ["x"], base_ref: "main", repo: "r", stack_profile: null } as never;
+  try {
+    await as("a", () => ensurePreviewEnv(env)); await as("b", () => ensurePreviewEnv(env)); open();
+    for (let i = 0; i < 100 && !started.includes("b"); i++) await new Promise((r) => setTimeout(r, 10));
+    assert.deepEqual([started.includes("a"), started.includes("b")], [true, true], "뒤에 온 준비가 앞의 것과 같은 것으로 읽혔다");
+  } finally { open(); pool.query = real; }
+});
+
+test("노드 세션의 신원 되채우기", async () => {
+  const { tokenBackfill } = await import("../terminal/node-session-state.js"), [a, b, again] = await turns(() => tokenBackfill());
+  assert.notEqual(a, b); assert.equal(a, again);
+});
+
+test("임베딩 채우기 — 다른 워크스페이스가 도는 동안 온 것은 차례만 잡고 돌아가며, 앞의 것이 실패해도 제 차례에 돈다", async () => {
+  const bf = await import("../v6/embedding-backfill.js"), pool = itemsPool as unknown as { query: unknown }, real = pool.query;
+  let open = (): void => undefined; const gate = new Promise<void>((r) => { open = r; }), asked: string[] = [];
+  const idle = async (w: "a" | "b"): Promise<void> => { for (let i = 0; i < 200 && !as(w, () => bf.__autoBackfillIdle()); i++) await new Promise((r) => setTimeout(r, 10)); assert.ok(as(w, () => bf.__autoBackfillIdle()), `${w}: 줄이 막혔다`); };
+  //  설정의 값을 읽는 순간 던지게 해 앞의 것을 실패시킨다
+  const broken = { rows: [{ embedding_config: new Proxy({}, { get: () => { throw new Error("설정을 읽다 실패(시험)"); } }) }], rowCount: 1 };
+  pool.query = async () => { const w = currentTenant()!.slug; asked.push(w); if (w !== "a") return { rows: [], rowCount: 0 }; await gate; return broken; };
+  try {
+    const a = as("a", () => bf.runAutoBackfillSweep()).then(() => "됨", () => "실패");
+    await Promise.race([as("b", () => bf.runAutoBackfillSweep()), new Promise((_, no) => setTimeout(() => no(new Error("앞의 것이 끝날 때까지 부른 쪽이 붙잡혔다")), 1_000))]);
+    await as("a", () => bf.runAutoBackfillSweep());   // 같은 워크스페이스의 것은 겹쳐 서지 않는다
+    assert.ok(!asked.includes("b"), "앞의 것이 끝나기 전에 시작했다"); assert.equal(as("b", () => bf.__autoBackfillIdle()), false, "배선: 줄에 서 있다");
+    open(); assert.equal(await a, "실패", "배선: 앞의 것이 실패해야 한다"); await idle("b"); assert.ok(asked.includes("b"), "뒤에 온 워크스페이스가 버려졌다"); await idle("a");
+    //  저장 직후의 깨우기도 워크스페이스마다 건다
+    as("a", () => bf.nudgeAutoBackfill()); assert.deepEqual([as("a", () => bf.__autoBackfillIdle()), as("b", () => bf.__autoBackfillIdle())], [false, true]);
+    as("a", () => bf.startBackfillJob("pending")); assert.equal(as("b", () => bf.getBackfillJob()), null, "다른 워크스페이스의 진행이 보인다");
+  } finally { open(); pool.query = real; }
+});
+
+test("사람마다 세는 한도 — 구성원 id가 같아도 따로 센다", async () => {
+  const { takeZipSlot, ZIP_MAX_PER_USER } = await import("../project/project-routes.js"), { uiTranslateCapabilities } = await import("../capabilities/ui-translate.js"), { linkPreviewCapabilities, LINK_PREVIEW_PER_MINUTE } = await import("../capabilities/link-preview.js");
+  const held = Array.from({ length: ZIP_MAX_PER_USER }, () => as("a", () => takeZipSlot("admin")));
+  assert.deepEqual(await turns(() => { const free = takeZipSlot("admin"); free?.(); return !!free; }), [false, true, false]); for (const free of held) free?.();
+  answers = {}; const who = { userId: "admin", scopes: [], projects: [] } as never;
+  for (const [cap, args, max] of [[uiTranslateCapabilities[0]!, { texts: ["안녕"], to: "en" }, 40], [linkPreviewCapabilities[0]!, { url: "http://127.0.0.1/" }, LINK_PREVIEW_PER_MINUTE]] as const) {
+    const over = async (): Promise<boolean> => { try { await cap.handler(args as never, who); return false; } catch (e) { return (e as { status?: number }).status === 429; } };
+    for (let i = 0; i < max; i++) assert.equal(await as("a", over), false, `${cap.name}: 한도 전인데 막혔다`);
+    assert.deepEqual(await turns(over), [true, false, true], cap.name);
+  }
+});
+
+test("AI 로그인 여부", async () => {
+  const { liveAiRunDeps } = await import("../ai-runs/live.js"), asked: string[] = [];
+  answers = Object.fromEntries(["a", "b"].map((w) => [w, [[/FROM org_member/, () => { asked.push(w); return []; }]]]));
+  const deps = await as("a", () => liveAiRunDeps()); await turns(() => deps.subscriptionLoggedIn("admin"));
+  assert.deepEqual([...new Set(asked)], ["a", "b"]); assert.ok(!asked.join("").endsWith("a"), "배선: 같은 워크스페이스는 기억한 값을 쓴다");
+});
+
+test("AI 사용량", async () => {
+  const { getUsage, recordUsage } = await import("../terminal/usage-store.js");
+  as("a", () => recordUsage("admin", { five_hour: { used_percentage: 80 } }));
+  assert.deepEqual(await turns(() => getUsage("admin")?.five_hour?.used_percentage ?? null), [80, null, 80]);
+});
+
+test("모델 목록 — 격리 계정 이름이 같아도 저마다의 홈에서 읽는다", async () => {
+  const { memberModelMenus } = await import("../terminal/member-model-menus.js"), { mkdtempSync, rmSync, writeFileSync } = await import("node:fs"), { tmpdir } = await import("node:os"), path = await import("node:path");
+  const keep = process.env.CODEX_HOME, home = Object.fromEntries(["a", "b"].map((w) => { const d = mkdtempSync(path.join(tmpdir(), "menus-")); writeFileSync(path.join(d, "models_cache.json"), JSON.stringify({ models: [{ slug: `model-${w}`, display_name: `model-${w}`, visibility: "list" }] })); return [w, d]; }));
+  try { assert.deepEqual((await turns(async () => { process.env.CODEX_HOME = home[currentTenant()!.slug]; return JSON.stringify(await memberModelMenus(null)); })).map((x) => /model-[ab]/.exec(x)?.[0]), ["model-a", "model-b", "model-a"]); }
+  finally { if (keep === undefined) delete process.env.CODEX_HOME; else process.env.CODEX_HOME = keep; for (const d of Object.values(home)) rmSync(d, { recursive: true, force: true }); }
+});
