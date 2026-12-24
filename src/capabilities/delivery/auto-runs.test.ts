@@ -2,7 +2,7 @@
 //  증류가 늘 앞을 차지해 수집기 줄이 사라지던 것. 줄 수는 늘리지 않고, 없는 쪽의 최신 바뀐 실행이 다른 쪽의 가장 오래된 줄 자리를 받는다.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { bothKinds, runNotes } from "./auto-runs.js";
+import { bothKinds, runError, runNotes } from "./auto-runs.js";
 
 const r = (kind: "c" | "d", h: number) => ({ kind, started_at: `2026-10-31T${String(h).padStart(2, "0")}:00:00Z` });
 const show = (xs: Array<{ kind: string; started_at: string }>) => xs.map((x) => x.kind + Number(x.started_at.slice(11, 13))).join(" ");
@@ -90,4 +90,13 @@ test("배치가 남긴 말 — 글만, 40줄까지, 한 줄은 5천 자까지 ·
   assert.deepEqual(runNotes(["넘김 1건: 잡담", "", "  ", 3, null, { a: 1 }, "뺀 말"]), ["넘김 1건: 잡담", "뺀 말"]);
   for (const v of [null, undefined, "글", { 0: "x" }, 7]) assert.deepEqual(runNotes(v), []);
   const many = runNotes([...Array(60)].map(() => "가".repeat(6000))); assert.deepEqual([many.length, many[0].length], [40, 5000]);
+});
+
+test("실패한 배치의 사정 — 한도는 한도라고 말하고, 요약의 글은 싣지 않는다", () => {
+  const limit = "AI 계정의 사용 한도가 다 찼습니다. 풀리면 이어서 돕니다";
+  assert.equal(runError("failed", "exit 1 (exit-code)", "You've hit your weekly limit · resets Dec 25, 9pm (UTC)"), limit);
+  assert.equal(runError("failed", "exit 1 — Reading prompt from stdin...", "You've hit your usage limit. Visit … or try again at Dec 27th, 2026 5:26 AM."), limit);
+  assert.equal(runError("failed", "대기 시간 초과(10분)", "읽은 자료의 내용"), "대기 시간 초과(10분)");
+  assert.equal(runError("failed", null, null), "실패"); assert.equal(runError("failed", "가".repeat(400), null)!.length, 300);
+  assert.deepEqual([runError("done", null, "You've hit your weekly limit"), runError("canceled", "x", null)], [null, "중지됨"]);
 });
