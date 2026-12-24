@@ -159,7 +159,7 @@ const getSettings: Capability = {
   ...base, name: 'agile_slack_publish_settings', title: '내 Slack 게시 설정', description: '내 스크럼 Slack 게시 설정과 기기를 본다.', mutates: false, input: {}, expose: { mcp: false, rest: [{ method: 'GET', paths: ['/api/ui/record/scrum/slack/publish'], parse: () => ({}) }] },
   handler: async (_input: unknown, user: LivelyUser) => mapped(async () => {
     await active(user);
-    const [pref, logins, rooms, users, reminder] = await Promise.all([scrumSlackPreference(user.userId), vaultChoices(user).catch(() => []), channels(user), ids(user).catch(() => []), hasReminder(user)]);
+    const [pref, logins, rooms, users, reminder] = await Promise.all([scrumSlackPreference(user.userId), vaultChoices(user).catch(() => []), channels(user), ids(user).catch(() => []), hasReminder(user).catch(() => false)]);
     return { ...pref, config: pref.config ? checkedConfig(pref.config) : null, computers: computers(user), logins, channels: rooms, slack_users: users, reminder };
   }),
 };
