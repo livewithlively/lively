@@ -95,8 +95,9 @@ export function buildServer(
   incognito?: boolean, // 인코그니토 세션(#1007+) — true 면 capability·db 툴 전부 스킵(빈 표면 = 사실상 연결없음).
   appId?: string | null, // 앱 토큰 세션(#1780 v2.1) — EXEMPT 배관 도구를 tools/list 에서 감춘다. 일반 토큰 null.
   toolCeiling?: readonly string[] | null, // 도구 상한(앱 AI 작업 토큰 — ai.tools) — 그 밖의 도구는 등록하지 않는다(tools/list 에서 감춤). null = 상한 없음.
+  instructions?: string, // 서버 안내문 — 도구가 이름만 보이는 하네스에 언제 무엇을 찾을지 알린다.
 ): McpServer {
-  const server = new McpServer({ name: "context-ontology", version: "0.1.0" });
+  const server = new McpServer({ name: "context-ontology", version: "0.1.0" }, { instructions });
   // registerTool 단일 wrap — 두 일을 한 경로에서 한다(capability·db·dynamic 모든 등록이 여길 지난다):
   //  (1) override=false 인 빌트인은 등록 자체를 건너뛴다(웹 도구탭 OFF 토글).
   //  (2) 핸들러를 instrument 로 감싸 호출을 로깅한다(#318) — 함수가 아닌 핸들러는 건드리지 않는다(방어).
