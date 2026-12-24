@@ -295,7 +295,7 @@ export interface ProposeArgs {
   kind: string; target_kind?: string | null; target_id?: unknown; payload?: Row; reason?: string | null; agent?: Row | null;
   decision_id?: unknown; review_id?: unknown; task_id?: unknown; apply?: boolean; noAuto?: boolean;
   /** 에이전트가 자기 일정만 바꾸는 변경인가(#6802 tools-write.ownSchedule) — by 가 있으면 그 이름으로 바로 확정하고, 없으면 why 를 붙여 판정을 기다린다. */
-  own_schedule?: { by: string | null; why: string } | null;
+  own_schedule?: { by: string | null; why: string; self?: boolean } | null;
 }
 /** 에이전트가 스스로 바꾼 일정을 확정한 이름 — 사람이 끈 것과 스스로 끈 것을 이 이름으로 가른다(tools-write.ownSchedule). 바꾸면 스스로 끈 리듬을 못 알아본다. */
 export const OWN_SCHEDULE_REVIEWER = "policy:own-schedule";
@@ -338,7 +338,7 @@ export async function propose(q: Q, c: RecordCtx, { kind, target_kind, target_id
   }
   //  (#6802) 자기 일정(때 · 켬 · 끔)은 판정을 기다리지 않는다. 책임자가 권한 유형을 «사전 승인» 으로 적어 두었으면 그대로 기다린다 — 스스로 바꾸지 못하게 하는 스위치다(«금지» 는 위에서 이미 막혔다).
   if (via === "agent" && own_schedule?.by && g?.right?.tier !== "pre_approval") {
-    const r = await review(q, c, cr, { action: "approve", by: own_schedule.by, note: own_schedule.why });
+    const r = await review(q, c, cr, { action: "approve", by: own_schedule.by, note: own_schedule.why, schedule_only: { self: own_schedule.self === true } });
     return { change_request_id: cr.id, ...r, status: "applied", note: "일정을 바꿨다 — 판정을 기다리지 않는다" };
   }
   const judge = await judgeOf(q, cr);
@@ -371,8 +371,8 @@ export async function propose(q: Q, c: RecordCtx, { kind, target_kind, target_id
       : g?.forced ? "이 유형은 에이전트가 스스로 확정하지 못한다 — 사람의 판정을 기다린다" : g?.defaulted ? "이 유형에 정해진 결정권이 없어 사전 승인으로 처리했다" : undefined };
 }
 
-export interface ReviewArgs { action: "approve" | "reject"; by: string; note?: string | null; edits?: Row }
-export async function review(q: Q, c: RecordCtx, cr: Row, { action, by, note, edits = {} }: ReviewArgs): Promise<Row> {
+export interface ReviewArgs { action: "approve" | "reject"; by: string; note?: string | null; edits?: Row; /** 때 · 켬 · 끔만 바꾸는 확정(#6802) — 바뀐 리듬의 정기 작업 행만 맞춘다. */ schedule_only?: { self: boolean } }
+export async function review(q: Q, c: RecordCtx, cr: Row, { action, by, note, edits = {}, schedule_only }: ReviewArgs): Promise<Row> {
   if (cr.status !== "proposed") fail("bad_state", `변경안 ${cr.id} 는 이미 ${cr.status} 상태다`);
   if (action === "reject") {
     if (!note) fail("reason_required", "반려에는 이유를 적는다 — 그 이유가 다음 판단의 재료가 된다");
@@ -390,7 +390,7 @@ export async function review(q: Q, c: RecordCtx, cr: Row, { action, by, note, ed
     }
     return { status: "rejected", next };
   }
-  const applied = await applyChange(q, c, cr, by, edits, note ?? null);
+  const applied = await applyChange(q, c, cr, by, edits, note ?? null, schedule_only);
   await q.upd("change_request", { id: cr.id }, { status: "applied", reviewed_by: by, reviewed_at: c.now, applied_at: c.now, decision_note: note });
   const rel = await q.ins("state_release", { change_request_id: cr.id, note: applied.note, released_at: c.now });
   return { status: "applied", release_id: rel.id, ...applied.out };
@@ -451,7 +451,7 @@ export async function assertOwned(q: Q, table: "goal_measure" | "boundary" | "pr
 const GOAL_PATCH = ["statement", "criteria_md", "rationale_md", "expectation", "period_start", "period_end", "review_every", "visibility", "sponsor_member", "kind"] as const;
 
 // 반영 — 판정이 난 변경안의 내용을 표에 옮긴다. 목적 · 목표치 · 계산법 · 경계 · 결정권 · 믿음 · 원칙이 바뀌는 길은 여기 하나다.
-export async function applyChange(q: Q, c: RecordCtx, cr: Row, by: string, edits: Row, note: string | null): Promise<{ out: Row; note: string }> {
+export async function applyChange(q: Q, c: RecordCtx, cr: Row, by: string, edits: Row, note: string | null, schedule_only?: { self: boolean }): Promise<{ out: Row; note: string }> {
   const p: Row = cr.payload ?? {}, now = c.now, out: Row = {};
   const setBefore = (before: unknown): Promise<Row | null> => q.upd("change_request", { id: cr.id }, { payload: { ...p, before } });
   let msg: string = cr.kind;
@@ -598,7 +598,7 @@ export async function applyChange(q: Q, c: RecordCtx, cr: Row, by: string, edits
     case "agent_change": {
       //  설정 칸(일하는 방식 · 손발 · 리듬)도 여기서 반영한다 — 다음 실행부터 먹는다. 리듬은 정기 작업 행을 같은 트랜잭션에서 맞춘다(agent-run.syncRoutineCrons).
       const COLS = ["name", "sponsor_member", "stage", "charter_md", "app_id", "instructions_md", "tools", "routines", "requesters", "writes", "run_setup"];
-      let a: Row;
+      let a: Row, routinesBefore: Row[] = [];
       if (p.create) {
         //  롤 창 — 요청 관계 칸(requesters)이 아직 없으면 그 칸 없이 만든다. 단 «모두» 일 때만이다(null = 정하기 전 = 모두 · 같은 뜻 · #5827 1단계).
         //   좁힌 요청 관계를 버리고 만들면 말없이 «모두» 로 넓어진다 — 그때는 실패로 둔다(call 이 칸 자료형을 한 번 다시 읽고 다시 부른다).
@@ -619,6 +619,7 @@ export async function applyChange(q: Q, c: RecordCtx, cr: Row, by: string, edits
         out.agent_id = a.id; msg = `에이전트를 만듦 — ${a.name}`;
       } else {
         const before = (await q.one(`SELECT * FROM agent WHERE id=$1`, [p.agent_id])) ?? fail("not_found", `에이전트 ${p.agent_id} 없음`);
+        routinesBefore = Array.isArray(before.routines) ? before.routines : [];
         if (p.patch?.stage === "retired" && (await (await import("./default-agent.js")).isDefaultAgent(q, before.id))) fail("bad_state", DEFAULT_KEEPS);
         //  앱의 일을 맡은 채로는 물러나지 못한다(#6744) — 맡을 이가 없어진 일이 말없이 멈추거나 다른 길로 새지 않게.
         if (p.patch?.stage === "retired") {
@@ -651,7 +652,7 @@ export async function applyChange(q: Q, c: RecordCtx, cr: Row, by: string, edits
       //  리듬 · 단계가 바뀌었거나 새로 만들 때만 정기 작업 행을 맞춘다 — 이름 · 역할만 고친 저장이 운영자가 끈 행 · 멈춘 행을 건드리지 않게(격리 리뷰 2026-12-01).
       if (p.create || (p.patch && ("routines" in p.patch || "stage" in p.patch))) {
         const { syncRoutineCrons } = await import("./agent-run.js");
-        await syncRoutineCrons(q, await q.one(`SELECT * FROM agent WHERE id=$1`, [a.id]), String(cr.proposed_by));
+        await syncRoutineCrons(q, await q.one(`SELECT * FROM agent WHERE id=$1`, [a.id]), String(cr.proposed_by), schedule_only ? { before: routinesBefore as never[], self: schedule_only.self } : undefined);
       }
       //  물러나면 그 에이전트의 코드 저장소 자격을 지운다(#6667) — 쓰지 않는 토큰 · 키가 남지 않게. 단계가 바뀌는 것과 한 트랜잭션이다. 다시 일하게 해도 돌아오지 않는다.
       if (p.patch?.stage === "retired" && a.member_id) {

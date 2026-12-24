@@ -15,6 +15,10 @@
 //   S8  남의 에이전트의 일정 → 판정
 //   S9  책임자가 권한 유형을 «사전 승인» 으로 적어 둠 → 판정 · «금지» → 거절
 //   S10 부탁한 사람(asked_by)이 있는 리듬의 때를 스스로 바꿈 → 바로 · 그 사람은 지워진다(그 사람의 계정을 쓰지 않는다)
+//   S4b 리듬마다는 한 시간에 한 번이어도 합쳐서 하루 24번을 넘음 → 판정 · 때를 빈 글로 없앰(S5 blank) → 판정
+//   S7w 업무를 깨우는 메신저 글(trigger manual)로 시킴 → 사람이 시킨 것이다(책임자 본인이 아니면 판정)
+//   S12 고장으로 멈춘 리듬 · 안 바뀐 리듬 · 만든 사람 → 스스로 바꿔도 그대로다
+//   S13 방금 돌았는데 가까운 때로 거듭 바꿈 → 마지막 실행에서 한 시간이 지난 뒤부터 돈다
 //   S11 «지금 깨우기» 로 도는 중 → 스스로 한 것으로 본다(책임자가 눌렀어도 사람이 끈 것은 못 켠다)
 import { policyWorld } from "./test-world.mjs";
 
@@ -35,13 +39,16 @@ await policyWorld("own_schedule", async ({ U1, U4_EXTERNAL, W1, callIt, chk, def
     return { ok: x.ok, status: x.json?.status, note: x.json?.note, by: cr?.reviewed_by ?? null, from: cr?.proposed_by, text: x.ok ? undefined : x.text };
   };
   const said = (actor) => ({ requester: { actor, trigger: "message", createdBy: null, appId: null }, audience: { scope: "channel", placeKey: "C1", memberId: null, hasExternal: false }, mode: "shared" });
+  /** 메신저의 사람 글 가운데 업무를 깨우는 글은 trigger 가 manual 이다(messenger/inbound.startTask · org/bridge/agent) — message 만 보면 이 길을 놓친다. */
+  const wakes = (actor) => ({ ...said(actor), requester: { actor, trigger: "manual", createdBy: null, appId: null }, mode: "autonomous" });
+  const slackPerson = (id, o = {}) => ({ system: "slack", externalId: `U-${id}`, kind: "person", memberId: id, standing: "member", assurance: "proven", displayName: id, ...o });
   const now = async (key = KEY) => (await sql(W1, `SELECT routines FROM agent WHERE key = $1`, [key]))[0].routines, one = async (k = "daily") => (await now()).find((r) => r.key === k);
-  const row = async () => (await sql(W1, `SELECT cron_expr, enabled, updated_by FROM org_cron WHERE id = $1`, [CRON]))[0];
+  const row = async (id = CRON) => (await sql(W1, `SELECT cron_expr, enabled, updated_by, fail_streak, auto_disabled_at IS NOT NULL AS broken, last_run_at FROM org_cron WHERE id = $1`, [id]))[0];
   const direct = (x) => x.ok && x.status === "applied" && x.by === "policy:own-schedule" && x.from === `agent:${KEY}`, waits = (x) => x.ok && x.status === "proposed" && x.by === null;
 
   const s1 = await change(daily({ cron: "30 7 * * 1-5" })), s1r = await one(), s1c = await row();
   chk("★ S1 정기 업무 중 스스로 때를 바꾸면 바로 반영된다 · 정기 작업 행도 바뀐다 · 안 적은 칸은 그대로다", direct(s1) && s1r.cron === "30 7 * * 1-5" && s1r.title === "아침 점검" && s1r.task_md === "어제 것을 본다" && s1r.timeout_min === 40
-    && (await now()).length === 2 && s1c.cron_expr === "30 7 * * 1-5" && s1c.enabled === true && s1c.updated_by === `agent:${KEY}`, { s1, s1r, s1c });
+    && (await now()).length === 2 && s1c.cron_expr === "30 7 * * 1-5" && s1c.enabled === true && s1c.updated_by === "boss", { s1, s1r, s1c });
 
   await reset();
   const s2off = await change(daily({ enabled: false })), s2mid = await row(), s2on = await change(daily({ enabled: true })), s2end = await row();
@@ -54,16 +61,20 @@ await policyWorld("own_schedule", async ({ U1, U4_EXTERNAL, W1, callIt, chk, def
   chk("★ S3 사람이 끈 리듬은 스스로 켜지 못한다(앞서 스스로 껐던 적이 있어도) · 꺼진 채 때만 바꾸는 것은 된다", waits(s3) && /사람이 꺼 둔/.test(s3.note) && s3r.enabled === false && direct(s3move) && (await row()).enabled === false, { s3, s3r, s3move });
 
   await reset();
-  const s4 = { hourly: await change(daily({ cron: "15 * * * *" })), half: await change(daily({ cron: "*/30 * * * *" })), after: (await one()).cron };
+  const s4 = { hourly: await change(daily({ cron: "15 0-22 * * *" })), half: await change(daily({ cron: "*/30 * * * *" })), after: (await one()).cron };
   await human([{ ...BASE[0], cron: "*/10 * * * *" }, BASE[1]]);
-  s4.offOften = await change(daily({ enabled: false })); s4.onOften = await change(daily({ enabled: true })); s4.toLess = await change(daily({ cron: "" }));
-  chk("★ S4 한 시간에 한 번까지는 바로 · 더 잦으면 판정 · 사람이 정한 잦은 때는 켜고 끄기만 한다", direct(s4.hourly) && waits(s4.half) && /한 시간에 한 번/.test(s4.half.note) && s4.after === "15 * * * *" && direct(s4.offOften) && direct(s4.onOften) && direct(s4.toLess), s4);
+  s4.offOften = await change(daily({ enabled: false })); s4.onOften = await change(daily({ enabled: true })); s4.toLess = await change(daily({ cron: "40 6 * * *" }));
+  chk("★ S4 한 시간에 한 번까지는 바로 · 더 잦으면 판정 · 사람이 정한 잦은 때는 켜고 끄기만 한다", direct(s4.hourly) && waits(s4.half) && /한 시간에 한 번/.test(s4.half.note) && s4.after === "15 0-22 * * *" && direct(s4.offOften) && direct(s4.onOften) && direct(s4.toLess), s4);
+
+  await human([{ ...BASE[0], cron: "0 * * * *" }, BASE[1]]);
+  const s4b = { more: await change([{ key: "daily" }, { key: "weekly", cron: "30 * * * *" }]), swap: await change([{ key: "daily", cron: "0 9 * * *" }, { key: "weekly", cron: "30 0-20 * * *" }]) };
+  chk("★ S4b 리듬을 모두 합쳐 하루 24번까지다 — 하나씩은 한 시간에 한 번이어도 합쳐서 넘으면 판정", waits(s4b.more) && /하루/.test(s4b.more.note) && direct(s4b.swap), s4b);
 
   await reset();
   const s5 = {};
   for (const [k, routines, more] of [["task", daily({ cron: "0 7 * * *", task_md: "다른 일" })], ["title", daily({ cron: "0 7 * * *", title: "새 이름" })], ["timeout", daily({ cron: "0 7 * * *", timeout_min: 180 })], ["timeoutGone", daily({ cron: "0 7 * * *", timeout_min: null })],
     ["add", [...daily({ cron: "0 7 * * *" }), { key: "extra", title: "덤", cron: "0 1 * * *", task_md: "더 한다" }]], ["drop", [{ key: "daily", cron: "0 7 * * *" }]], ["swap", [{ key: "daily" }, { key: "weekly2", title: "주간 정리", cron: "0 10 * * 1", task_md: "한 주를 묶는다" }]],
-    ["with", daily({ cron: "0 7 * * *" }), { instructions_md: "내 마음대로 한다" }], ["tools", daily({ cron: "0 7 * * *" }), { tools: ["knowledge_search"] }], ["same", all]]) s5[k] = await change(routines, { more });
+    ["with", daily({ cron: "0 7 * * *" }), { instructions_md: "내 마음대로 한다" }], ["tools", daily({ cron: "0 7 * * *" }), { tools: ["knowledge_search"] }], ["blank", daily({ cron: "" })], ["same", all]]) s5[k] = await change(routines, { more });
   chk("★ S5 할 일 · 이름 · 시간 상한 · 더하기 · 빼기 · 다른 설정이 섞이거나 바뀌는 것이 없으면 판정을 기다린다 · 아무것도 바뀌지 않는다", Object.values(s5).every(waits) && JSON.stringify(await now()) === JSON.stringify((await human(BASE), await now())), s5);
 
   const s6 = { move: await change(daily({ cron: "0 9 * * *" }), said(sponsor)) }; s6.cron = (await one()).cron;
@@ -73,6 +84,11 @@ await policyWorld("own_schedule", async ({ U1, U4_EXTERNAL, W1, callIt, chk, def
 
   await reset();
   const bot = { requester: { actor: { system: "slack", externalId: "B1", kind: "automation", memberId: null, standing: "unknown", assurance: "none" }, trigger: "event", createdBy: "boss", appId: null } };
+  const s7w = { member: await change(daily({ enabled: false }), wakes(slackPerson("u1"))), matched: await change(daily({ enabled: false }), wakes(slackPerson("u1", { assurance: "matched" }))), outside: await change(daily({ enabled: false }), wakes(U4_EXTERNAL)), sponsorUnproven: await change(daily({ enabled: false }), wakes(slackPerson("sp", { assurance: "matched" }))) };
+  chk("★ S7w 업무를 깨우는 메신저 글도 사람이 시킨 것이다 — «스스로 한 것» 으로 읽지 않는다 · 본인 확인이 안 된 책임자도 판정", Object.values(s7w).every((x) => x.refused || waits(x)) && waits(s7w.member) && waits(s7w.sponsorUnproven) && (await one()).enabled === true, s7w);
+  const s7s = await change(daily({ cron: "0 9 * * *" }), wakes(slackPerson("sp")));
+  chk("S7w 본인 확인이 끝난 책임자가 업무를 깨우며 시킨 것은 책임자의 이름으로 바로 된다", s7s.ok && s7s.status === "applied" && s7s.by === "sp", s7s);
+  await reset();
   const s7 = { member: await change(daily({ cron: "0 3 * * *" }), said(U1)), outside: await change(daily({ cron: "0 3 * * *" }), said(U4_EXTERNAL)), bot: await change(daily({ enabled: false }), bot) };
   chk("★ S7 다른 구성원 · 가입하지 않은 사람 · 봇의 글이 시킨 것은 판정을 기다린다", waits(s7.member) && /책임자가 아닌/.test(s7.member.note) && (s7.outside.refused || !s7.outside.ok || waits(s7.outside)) && waits(s7.bot) && (await one()).cron === "0 8 * * 1-5" && (await one()).enabled === true, s7);
 
@@ -92,5 +108,22 @@ await policyWorld("own_schedule", async ({ U1, U4_EXTERNAL, W1, callIt, chk, def
   await reset(); await human([{ ...BASE[0], enabled: false }, BASE[1]]);
   const woke = { requester: { actor: sponsor, trigger: "manual", createdBy: null, appId: null } }, s11 = { on: await change(daily({ enabled: true }), woke), move: await change(daily({ cron: "0 6 * * *" }), woke) };
   chk("★ S11 «지금 깨우기» 로 도는 중에 바꾼 것은 스스로 한 것이다 — 누른 사람이 책임자여도 사람이 끈 것은 켜지 못한다", waits(s11.on) && direct(s11.move), s11);
+
+  //  S12 · S13 — 정기 작업 행: 바뀐 리듬만 맞추고, 만든 사람과 고장으로 멈춘 것은 그대로 둔다
+  const WEEKLY = `agent:${KEY}:weekly`;
+  await reset(); await sql(W1, `UPDATE org_cron SET enabled = false, fail_streak = 5, auto_disabled_at = now() WHERE id = ANY($1)`, [[CRON, WEEKLY]]);
+  const s12 = { x: await change([{ key: "daily" }, { key: "weekly", cron: "0 11 * * 1" }]), daily: await row(), weekly: await row(WEEKLY) };
+  s12.sponsor = await change([{ key: "daily" }, { key: "weekly", cron: "0 12 * * 1" }], said(sponsor)); s12.fixed = await row(WEEKLY); s12.still = await row();
+  chk("★ S12 고장으로 멈춘 리듬은 스스로 때를 바꿔도 되살아나지 않는다 · 안 바뀐 리듬은 건드리지 않는다 · 책임자가 시키면 그 리듬만 되살아난다", direct(s12.x) && s12.weekly.cron_expr === "0 11 * * 1" && s12.weekly.enabled === false && s12.weekly.broken && s12.daily.broken && s12.daily.updated_by === "boss"
+    && s12.sponsor.status === "applied" && s12.fixed.enabled === true && !s12.fixed.broken && s12.fixed.updated_by === "boss" && s12.still.broken && s12.still.enabled === false, s12);
+
+  //  S13 — 방금 돈 에이전트가 «1분 뒤» 로 거듭 바꿔도 마지막 실행에서 한 시간은 지나야 돈다
+  await reset();
+  const ran = async (ago) => sql(W1, `INSERT INTO org_agent_run(conversation_id, state, requester, requester_key, mode, audience, asked_agent, prompt, work, created_at) VALUES (1, 'done', '{}', 'k', 'autonomous', '{}', $1, 'p', jsonb_build_object('agentKey', $1::text), now() - $2::interval)`, [KEY, ago]);
+  const gap = async () => Number((await sql(W1, `SELECT extract(epoch FROM (c.last_run_at - now()))::int AS s FROM org_cron c WHERE id = $1`, [CRON]))[0].s);
+  await ran("3 hours"); await change(daily({ cron: "0 9 * * *" })); const free = await gap();
+  await ran("10 minutes"); await change(daily({ cron: "0 10 * * *" })); const held = await gap(); await change(daily({ cron: "0 11 * * *" })); const again = await gap();
+  await change(daily({ cron: "0 12 * * *" }), said(sponsor)); const told = await gap();
+  chk("★ S13 스스로 정한 때는 마지막 실행에서 한 시간이 지난 뒤부터 돈다 · 거듭 바꿔도 더 밀리지 않는다 · 책임자가 시킨 때는 미루지 않는다", Math.abs(free) < 30 && held > 47 * 60 && held < 50 * 60 && Math.abs(again - held) < 30 && Math.abs(told) < 30, { free, held, again, told });
   void itemsPool;
 });

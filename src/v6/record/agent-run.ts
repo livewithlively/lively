@@ -46,12 +46,43 @@ export async function readOr<T>(q: Q, name: string, read: () => Promise<T>, fall
   }
 }
 
+/** 일정만 바꾸는 반영(#6802) — before = 바뀌기 전의 리듬. self 면 에이전트가 스스로 바꾼 것, 아니면 책임자가 시킨 것이다. */
+export interface ScheduleOnly { before: readonly Routine[]; self: boolean }
+/**
+ * 때 · 켬 · 끔만 바뀐 리듬의 행만 맞춘다 — 할 일을 정한 사람은 그대로이므로 고친 쪽(updated_by)을 바꾸지 않는다. 바꾸면 그 사람의 권한과 계정으로 돌던 일이
+ *  판정 없이 다른 권한과 계정으로 돌고, 떠난 사람이 만들어 멈춰 있던 일이 되살아난다(scheduler/actions/agent-routine 의 createdBy).
+ *  스스로 바꾼 것이면 ① 고장으로 멈춘 행(auto_disabled_at)은 되살리지 않는다 ② 마지막으로 일을 시작한 때에서 한 시간이 지난 뒤의 첫 매치부터 돈다 —
+ *   돌 때마다 «1분 뒤» 로 바꾸면 한 시간에 한 번이라는 때를 지키면서도 쉬지 않고 돌 수 있다. last_run_at 이 앞날이면 그 뒤의 첫 매치에 돈다(scheduler/cron-due).
+ */
+async function syncScheduleOnly(q: Q, agent: Row, own: ScheduleOnly): Promise<number> {
+  const live = RUNS_IN.has(String(agent.stage)), was = new Map(own.before.map((r) => [r.key, r]));
+  let n = 0;
+  for (const r of (Array.isArray(agent.routines) ? agent.routines : []) as Routine[]) {
+    const old = was.get(r.key), on = r.enabled !== false;
+    if (!old || (old.cron === r.cron && (old.enabled !== false) === on)) continue;
+    const from = own.self
+      ? `GREATEST(now(), (SELECT date_trunc('minute', max(x.created_at)) + interval '59 minutes' FROM org_agent_run x WHERE x.work IS NOT NULL AND x.work->>'agentKey' = $4))` : `now()`;
+    await q.all(`UPDATE org_cron SET cron_expr = $2,
+                        enabled = $3 AND ($5 IS FALSE OR auto_disabled_at IS NULL),
+                        last_run_at = CASE WHEN cron_expr IS DISTINCT FROM $2 THEN ${from} ELSE last_run_at END,
+                        last_status = CASE WHEN cron_expr IS DISTINCT FROM $2 THEN NULL ELSE last_status END,
+                        last_summary = CASE WHEN cron_expr IS DISTINCT FROM $2 THEN NULL ELSE last_summary END,
+                        fail_streak = CASE WHEN $3 AND $5 IS FALSE THEN 0 ELSE fail_streak END,
+                        auto_disabled_at = CASE WHEN $3 AND $5 IS FALSE THEN NULL ELSE auto_disabled_at END,
+                        version = version + 1, updated_at = now()
+                  WHERE id = $1 AND $4::text IS NOT NULL`, [routineCronId(String(agent.key), r.key), r.cron, live && on, String(agent.key), own.self]);
+    n++;
+  }
+  return n;
+}
+
 /**
  * 리듬을 정기 작업 행에 맞춘다(같은 트랜잭션) — 리듬마다 'agent:<key>:<리듬>' 행 하나. 없는 리듬의 행은 지운다. 멈춤 · 물러남이면 끈다.
  *  새 행과 시각이 바뀐 행은 last_run_at 을 지금으로 둔다 — 정기 작업은 «마지막 실행 뒤 첫 매치» 에 돈다(scheduler/cron-due). 비워 두면 저장하자마자 한 번 돈다.
  *   시각이 바뀌면 지난 결과(last_status · last_summary)도 지운다 — 예전 시각의 결과를 새 시각의 «지난번» 으로 보이지 않게(routineStatusOf).
  */
-export async function syncRoutineCrons(q: Q, agent: Row, actor: string): Promise<{ upserted: number; removed: number }> {
+export async function syncRoutineCrons(q: Q, agent: Row, actor: string, own?: ScheduleOnly): Promise<{ upserted: number; removed: number }> {
+  if (own) return { upserted: await syncScheduleOnly(q, agent, own), removed: 0 };
   const prefix = `agent:${agent.key}:`;
   const routines = Array.isArray(agent.routines) ? (agent.routines as Routine[]) : [];
   const live = RUNS_IN.has(String(agent.stage));

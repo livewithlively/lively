@@ -200,7 +200,7 @@ t("O2 ★ 때와 켬 · 끔만 바뀌었을 때만 일정 변경이다 — 하�
   assert.deepEqual(of(([a, b]) => [{ ...a, cron: "0 7 * * *" }, b]), { tooOften: [], turnedOn: [] }); assert.deepEqual(of(([a, b]) => [b, { ...a, enabled: false }]), { tooOften: [], turnedOn: [] }, "차례는 보지 않는다");
   assert.deepEqual(of(([a, b]) => [{ ...a, cron: "잦음" }, { ...b, enabled: true }]), { tooOften: [k], turnedOn: ["measure"] });
   for (const [why, f] of Object.entries<(rs: Array<Record<string, unknown>>) => unknown[]>({ 그대로: (rs) => rs, 할일: ([a, b]) => [{ ...a, cron: "0 7 * * *", task_md: "딴 일" }, b], 이름: ([a, b]) => [{ ...a, cron: "0 7 * * *", title: "딴 이름" }, b], 상한: ([a, b]) => [{ ...a, cron: "0 7 * * *", timeout_min: 90 }, b],
-    상한지움: ([a, b]) => [{ ...a, cron: "0 7 * * *", timeout_min: null }, b], 더함: (rs) => [...rs, R({ key: "more", title: "더" })], 뺌: ([a]) => [{ ...a, cron: "0 7 * * *" }], 갈아끼움: ([a]) => [a, R({ key: "swap", title: "측정" })] })) assert.equal(of(f), null, why);
+    상한지움: ([a, b]) => [{ ...a, cron: "0 7 * * *", timeout_min: null }, b], 더함: (rs) => [...rs, R({ key: "more", title: "더" })], 뺌: ([a]) => [{ ...a, cron: "0 7 * * *" }], 때를비움: ([a, b]) => [{ ...a, cron: "" }, b], 갈아끼움: ([a]) => [a, R({ key: "swap", title: "측정" })] })) assert.equal(of(f), null, why);
 });
 t("O3 부탁한 사람은 때를 바꿀 때 지워지는 것만 받는다 — 새로 적거나 때를 두고 지우면 일정 변경이 아니다", () => {
   const now = [R({ asked_by: "u1" })], at = (o: Record<string, unknown>) => scheduleOnlyChange(now, normalizeRoutines([{ ...R(), ...o }], () => true).routines, () => false);
