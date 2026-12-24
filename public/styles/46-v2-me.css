@@ -589,6 +589,8 @@
 .v2mg-now { margin: 10px 0 0; font-size: 13.5px; line-height: 1.6; color: var(--ink); word-break: keep-all; }
 .v2mg-now ~ .v2mc-sw { margin-top: 16px; }
 .v2mg-part { margin-top: 18px; }
+.v2mg-mem { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 6px; }
+.v2mg-mem select { flex: none; width: auto; }
 .v2mg-foot { margin: 14px 0 0; font-size: 12px; }
 .v2mg-foot a { color: var(--ink-sub); text-decoration: underline; text-underline-offset: 2px; }
 .v2mg-part-t { font-size: 13.5px; font-weight: 700; color: var(--ink); }

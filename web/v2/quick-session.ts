@@ -7,6 +7,7 @@
 import { api, toast } from '../core.js';
 import { runPrefs, type RunPick } from './run-picker.js';
 import { rememberCreated } from './created-cache.js';
+import { openWithRoom } from './computer-full.js';   // #6824 고른 컴퓨터가 꽉 찼으면 고르게 한다
 import { runAi } from './ai-connected.js';   // #6015 후속 — 고른 적 없으면 연결한 AI
 
 /** 이 화면이 만든 세션의 첫 지시 — 세션 화면이 마운트될 때 꺼내 낙관적으로 그린다(서버가 실제 주입). */
@@ -104,7 +105,7 @@ export async function spawnSession(text: string, opts?: SpawnOpts): Promise<{ id
     // 새 프로젝트 이름은 **미소속으로 열 때만** 뜻이 있다 — 프로젝트를 이미 골랐으면 이름을 지을 자리가 아니다.
     const newName = pid > 0 ? '' : String((opts && opts.projectName) || '').trim();
     const endpoint = pid > 0 ? `/api/ui/v6/projects/${pid}/sessions` : '/api/ui/terminal/sessions';
-    const out: any = await api(endpoint, {
+    const out: any = await openWithRoom((again) => api(endpoint, {
       method: 'POST',
       body: JSON.stringify({
         harness, flags, ...(t ? { initialPrompt: t } : {}),
@@ -120,9 +121,10 @@ export async function spawnSession(text: string, opts?: SpawnOpts): Promise<{ id
         // 프로젝트를 고른 경우는 엔드포인트가 이미 말했다(위) — 새 **이름**만 홈 입구에서 바디로 간다(#3778).
         //  서버(first-prompt-project)가 그 이름으로 프로젝트를 만들고 그 폴더를 cwd 로 준다. 비우면 종전 그대로.
         ...(pid > 0 ? {} : { rootKey: 'personal', ...(newName ? { projectName: newName } : {}) }),
-        ...(node ? { node } : {}),
+        ...((again ?? node) ? { node } : {}),
       }),
-    });
+    }));
+    if (!out) return null;   // 그만두었다. 입력한 글은 부르는 쪽이 돌려준다
     const id = out && out.session && out.session.id ? String(out.session.id) : '';
     if (!id) throw new Error('세션 번호를 받지 못했어요.');
     rememberCreated(out.session);   // 노드 세션은 목록 반영이 한 박자 늦다 — 라우트가 이 전문으로 먼저 그린다(created-cache 머리말)
