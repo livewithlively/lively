@@ -9,7 +9,7 @@ import { currentTenant, itemsPool, lively, withTenant, withTx } from "../core.js
 import { bumpCoverageVersion } from "../distill/coverage-version.js";
 import { getDistiller, markDistillerSeen, markStrandedSeen, type DistillerRow } from "../distill/distiller.js";
 import { answer } from "./answer.js";
-import { clean, LIMITS, type Item } from "./contract.js";
+import { clean, LIMITS, type Item, type Missed } from "./contract.js";
 import { Lost, NotSaved, rejected, save, type Scope } from "./documents.js";
 import { audienceOf, fit, pack, readSources, sameAudience, type Row } from "./pack.js";
 import { pace, talk, type Done, type End, type Kept, type TalkDeps } from "./talk.js";
@@ -34,6 +34,7 @@ const AT_ONCE = 2;
 const NOTES = 20;
 /** 뺀 말을 적는 글 수. 다른 까닭(넘김, 저장하지 못함)을 밀어내지 않게 따로 묶고, 맨 뒤에 적는다. */
 const DROPPED = 5;
+const WHY_MISSED: Record<string, string> = { failed: "끝내 쓰지 못함", cost: "한 배치에 쓸 수 있는 비용이 다 됨" };
 
 // ── 열기 ──
 export interface Start {
@@ -199,9 +200,10 @@ async function settle(b: Batch, owner: string, rows: readonly Row[], end: End, f
   const note = (text: string, max = 300): void => { if (open && t.notes.length < NOTES) t.notes.push(clean(text.slice(0, max))); };
   const told = (text: string, instead: string): string => (open ? clean(text.slice(0, 300)) : instead);
   const back = new Map<number, string | null>();   // 되돌릴 자료 → 실패로 세는 까닭(서비스 탓이면 null)
-  let retry: number[] = [], cut: Item[] = [], closing: Closing = { ok: true, note: null };
+  let retry: number[] = [], cut: Item[] = [], lost: Missed[] = [], closing: Closing = { ok: true, note: null };
   if (end.end === "done") {
-    const { items, skipped, left, used } = end.reply, bad = new Set(failed.map((f) => f.item));   // 저장하지 못한 글의 자료도 다룬 것이다 — 아래 retry 로 간다
+    const { items, skipped, left, missed = [], used } = end.reply,   // 이 칸이 생기기 전의 판이 받아 둔 답을 이어받을 수 있다
+       bad = new Set(failed.map((f) => f.item));   // 저장하지 못한 글의 자료도 다룬 것이다 — 아래 retry 로 간다
     for (const i of items) if (!bad.has(i)) t[i.op]++;
     cut = items.filter((i) => i.dropped && !bad.has(i));
     t.read_units += used.read_units; t.credits += used.credits;
@@ -213,6 +215,8 @@ async function settle(b: Batch, owner: string, rows: readonly Row[], end: End, f
     t.unsaved = failed.length;
     for (const f of failed) note(`저장하지 못함 ${f.name}: ${f.why}`);
     if (failed.length && !b.again && !last) retry = own.filter((id) => failed.some((f) => f.sources.includes(id)));
+    //  한 번 더 하는 자료는 거기서 다시 쓴다 — 지금 적으면 다 쓴 뒤에도 «쓰지 못했다» 가 남는다.
+    lost = missed.map((m) => ({ ...m, sources: m.sources.filter((id) => dealt.has(id) && !retry.includes(id)) })).filter((m) => m.sources.length);
   } else {
     const why = end.end === "rest" ? end.message : end.end === "too_big" ? "자료 하나가 한 번에 보내기에 큽니다"
       : told(end.message, end.end === "bad" ? "이 자료를 다루지 못했습니다" : "우리 서버와 끝까지 주고받지 못했습니다");
@@ -228,6 +232,7 @@ async function settle(b: Batch, owner: string, rows: readonly Row[], end: End, f
       if (n >= TRIES && own.length === 1) { back.delete(Number(id)); t.given_up++; note(`${n}번 다루지 못해 넘김: ${why}`); continue; }
       await db.query(`INSERT INTO org_distill_trouble(source_id, fails, why) VALUES ($1, $2, $3) ON CONFLICT ON CONSTRAINT org_distill_trouble_pkey DO UPDATE SET fails = $2, why = $3, at = now()`, [id, n, clean(why.slice(0, 300))]);
     }
+    for (const m of lost.slice(0, DROPPED)) note(`쓰지 못한 내용(자료 ${m.sources.length}건 · ${WHY_MISSED[m.why] ?? (m.why || "까닭을 받지 못했다")}): ${m.points.join(" / ")}`, 600);
     for (const i of cut.slice(0, DROPPED)) note(`${i.name}에서 뺀 말(원문에서 확인하지 못함): ${i.dropped}`, 600);
     if (cut.length > DROPPED) note(`뺀 말이 있는 글이 ${cut.length - DROPPED}개 더 있다`);
     //  한 번 더 하는 자료의 실패한 수는 두고 간다. 지우면 첫 바퀴마다 0이 되어, 두 번째에서 늘 막히는 자료가 끝없이 나간다.

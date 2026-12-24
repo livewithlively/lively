@@ -304,6 +304,7 @@ await policyWorld("distill_lively", async ({ W1, W2, chk, inW, own, sql }) => {
     play(ask("s", { id: "q", kind: "read", names: ["doc-open"] }), done({ items: [{ op: "append", name: "doc-open", title: null, body: "한 번만", sources: [s[0]], why: null }, create("둘째", [s[1]])] }));
     await boom("knowledge", "NEW.name = '둘째'", async () => { await cron(); await until("첫 글이 저장된다", async () => (await text("doc-open")).version > v); await new Promise((r) => setTimeout(r, 150)); });
     const [b] = await batches(); assert.deepEqual([Object.values(b.saved), await text("둘째"), (await task(b.task)).status], [["doc-open"], undefined, "running"]);
+    await sql(W1, `UPDATE org_distill_batch SET reply = reply - 'missed'`);   // 새 칸을 모르던 판이 받아 둔 답이어도 이어받는다
     const calls = cloud.seen.length; await tidyUp(); await quiet(); assert.equal(cloud.seen.length, calls, "받아 둔 결과로 마저 저장한다"); assert.ok(await text("둘째"));
     assert.deepEqual([(await text("doc-open")).body_md, (await text("doc-open")).version], ["열린 본문\n\n한 번만", v + 1]); const t = await task(b.task); assert.deepEqual([t.status, t.result.append, t.result.create], ["done", 1, 1]);
     await sql(W1, `UPDATE knowledge SET body_md = '열린 본문' WHERE name = 'doc-open'`);
@@ -456,6 +457,18 @@ await policyWorld("distill_lively", async ({ W1, W2, chk, inW, own, sql }) => {
     await wipe(); await lane("a", { by: "lively" }); const s = [await source("a", { age: 2 }), await source("a", { age: 1 })], long = "가".repeat(500);
     play(done({ items: [...Array(8)].map((_, i) => ({ ...create(`글-${i}`, [s[0]]), dropped: long })), skipped: [{ sources: [s[1]], why: "잡담" }] })); const { notes } = (await go()).rows[0].result;
     assert.equal(notes.length, 7); assert.equal(notes[0], "넘김 1건: 잡담"); assert.ok(notes[1].endsWith(long)); assert.equal(notes[6], "뺀 말이 있는 글이 3개 더 있다");
+  });
+
+  await step("★ G15 다 쓰지 못한 자료는 된 글로 끝내고, 쓰지 못한 내용을 기록에 남긴다", async () => {
+    const lost = (s, why = "failed") => [{ sources: [s], why, points: ["요금은 월말에 정한다", "담당은 나래다"] }], fresh = async (o = {}) => { await wipe(); await lane("a", { by: "lively", ...(o.who ? { requester: "u1" } : {}) }); return source("a", o); }, one = async (...turns) => { play(...turns); return (await go()).rows[0]; };
+    let s = await fresh(), t = await one(done({ items: [create("된-글", [s])], missed: lost(s, "cost") }));
+    assert.deepEqual([t.status, t.result.create, t.result.back, t.result.notes], ["done", 1, 0, ["쓰지 못한 내용(자료 1건 · 한 배치에 쓸 수 있는 비용이 다 됨): 요금은 월말에 정한다 / 담당은 나래다"]]);
+    assert.deepEqual([(await go()).rows.length, await trouble()], [0, {}], "그 자료는 다시 내지 않고 실패로 세지도 않는다");
+    s = await fresh({ who: ["u1", "u2"] }); t = await one(done({ items: [create("잠긴-된-글", [s])], missed: lost(s) })); assert.deepEqual([t.result.create, t.result.notes], [1, []], "잠긴 자료의 내용은 적지 않는다");
+    s = await fresh(); t = await one(done({ missed: lost(s) })); assert.deepEqual([t.result.back, t.result.notes, await trouble()], [1, [], { [s]: 1 }], "글이 하나도 없으면 다루지 못한 것이다");
+    //  저장하지 못해 한 번 더 하는 자료는 거기서 다시 쓴다
+    s = await fresh(); t = await one(done({ items: [create("doc-open", [s])], missed: lost(s) }), done({ items: [create("다시-쓴-글", [s])] }));
+    assert.equal(t.result.create, 1); assert.ok(t.result.notes.some((n) => /저장하지 못함 doc-open/.test(n))); assert.ok(!t.result.notes.some((n) => /쓰지 못한 내용/.test(n)));
   });
 
   // ── 알림, 워크스페이스, 차례 ──
