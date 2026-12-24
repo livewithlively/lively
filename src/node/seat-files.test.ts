@@ -2,7 +2,7 @@
 import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -25,6 +25,16 @@ test("재고 읽은 값이 직접 다룰 때와 같다. 링크와 특수 파일�
     const mid=await f.read(talk,1_000_001,512*1024); assert.deepEqual([mid.size,sha(mid.data)],[big.length,sha(big.subarray(1_000_001,1_000_001+512*1024))]); assert.equal((await f.read(talk,big.length-3,100)).data.length,3); assert.equal((await f.read(talk,big.length,100)).data.length,0);
   }
   assert.equal(sideDigest(await own.side(talk)),sideDigest(await member.side(talk)));
+});
+test("이름이 여럿인 파일도 잰다. 하위 에이전트의 기록처럼 재는 사이 뒤로 자라는 곁 파일은 잰 만큼만 담고, 원문이 바뀌었으면 버린다(#6706)",posix,async()=>{
+  const home=join(dir,"자라는 집"), talk=join(home,"conv.jsonl"), sub=join(home,"conv/subagents/agent-1.jsonl"), own=seatFiles(null), long=Buffer.alloc(12_000_000,"가나다\n"); mkdirSync(dirname(sub),{recursive:true});
+  writeFileSync(talk,long); writeFileSync(sub,long); linkSync(talk,join(home,"다른 이름")); linkSync(sub,join(home,"또 다른 이름"));
+  assert.deepEqual(await own.measure(talk),{bytes:long.length,sha256:sha(long)}); assert.equal((await own.side(talk))[0]?.sha256,sha(long));
+  // 재는 동안 계속 바꾼다. 읽는 데 몇 ms는 걸리는 크기라 반드시 겹친다.
+  const during=async<T>(change:()=>void,look:()=>Promise<T>)=>{ let on=true; const tick=()=>{ if (on) { change(); setImmediate(tick); } }; tick(); try { return await look(); } finally { on=false; } };
+  const grow=(f:string)=>()=>appendFileSync(f,"더 적은 줄\n"), [got]=await during(grow(sub),()=>own.side(talk)); assert.ok(got!.size>=long.length); assert.equal(got!.sha256,sha(readFileSync(sub).subarray(0,got!.size)));
+  await assert.rejects(during(grow(talk),()=>own.measure(talk)),/^Error: file-changed$/); const next=join(home,"새 원문");
+  await assert.rejects(during(()=>{ writeFileSync(next,"다른 글"); renameSync(next,sub); },()=>own.side(talk)),/^Error: file-changed:subagents\/agent-1\.jsonl$/,"어느 파일인지 말한다");
 });
 test("놓을 때는 온전한 파일로 바꾼다. 도우미가 답하지 않으면 «없다»가 아니라 실패다",posix,async()=>{
   const member=seatFiles("box_me"), own=seatFiles(null), to=join(dir,"새 홈/깊은 자리/conv.jsonl"), src=(b:Buffer)=>({size:b.length,read:async (x:number,y:number)=>b.subarray(x,y)});

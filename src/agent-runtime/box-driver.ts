@@ -104,8 +104,8 @@ export function boxDriver(d:BoxDeps) {
   async function pull(seat:SeatCall,at:Reply,part:string,from:number,size:number,put:(at:number,data:Buffer)=>Promise<void>) {
     for (let offset=from;offset<size;) {
       const r=await seat("read",{...at,part,offset,len:CHUNK});
-      const data=Buffer.from(String(r.data??""),"base64");
-      if (!data.length || Number(r.size)!==size) throw new Hold("changed");
+      const data=Buffer.from(String(r.data??""),"base64").subarray(0,size-offset);
+      if (!data.length || Number(r.size)<size) throw new Hold("changed"); // 뒤로 길어진 것은 괜찮다. 잰 데까지만 읽고, 맞는지는 지문으로 본다.
       await put(offset,data);
       offset+=data.length;
     }
@@ -175,7 +175,10 @@ export function boxDriver(d:BoxDeps) {
     if (!await d.keeps(row)) throw new Hold("not-kept");
     const seat=d.seat(a.place), at=await where(row,a);
     const p=await seat("prepareTransfer",{...at,peek:!seal},60_000).catch(()=>{ throw new Hold("unreachable"); });
-    if (p.ok!==true) throw new Hold(p.code==="busy" ? "jobs" : String(p.reason??p.code??"unmeasurable"),p.jobs?{jobs:p.jobs}:undefined);
+    if (p.ok!==true) {
+      const [why="",...file]=String(p.reason??p.code??"unmeasurable").split(":"); // «file-changed:subagents/agent-1.jsonl»
+      throw new Hold(p.code==="busy" ? "jobs" : why,p.jobs ? {jobs:p.jobs} : file.length ? {file:file.join(":")} : undefined);
+    }
     if (a.place.kind==="node" && p.marked!==false) throw new Hold("old-node"); // 기록을 끈 표식을 볼 줄 모르는 판이다. 곧 새 판으로 바뀐다.
     if (p.transcript.bytes>talkMax()) throw new Hold("too-long"); // 확정할 때 중앙이 받아 주지 않는 크기다. 통째로 읽어 온 다음에 알면 늦다.
     if (seal && p.rest) await closeTurnEffects(a); // 하네스가 꺼져 있다. 결과를 모르던 바깥 동작도 더는 돌고 있지 않다.

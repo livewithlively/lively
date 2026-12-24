@@ -371,6 +371,12 @@ const cases={
     for (const c of [w.pc,w.central]) { assert.equal((await w.go(c)).status,"reserved"); await w.until(async()=>w.where()[0]===c.name && await w.stage()==="running",c.name+"에서 재개",60); assert.ok(c.alive(w.id).text.equals(text)); }
     assert.ok(most>0 && most<=Math.ceil((512<<10)/3)*4,"조각 하나는 512KB까지다");
   },
+  "재는 사이 곁 파일이 자랐어도 잰 만큼 담는다. 그 컴퓨터가 재지 못했으면 까닭과 파일을 남긴다":async()=>{
+    const w=await world({at:"mac"}), first=Buffer.from("하위 에이전트의 첫 줄\n"), s=w.mac.alive(w.id); await grantLease(itemsPool,await w.driver.resolve(w.id));
+    s.side=[{name:"subagents/a.jsonl",size:first.length,sha256:sha256(first)}]; s.sideBytes.set("subagents/a.jsonl",Buffer.concat([first,Buffer.from("그 뒤에 자란 줄\n")]));
+    assert.equal(await w.driver.confirm(w.id),"confirmed"); assert.equal((await w.go(w.pc)).status,"reserved"); await w.until(async()=>await w.stage()==="running","윈도우에서 재개"); assert.deepEqual(w.pc.homes.get(w.id+"/subagents/a.jsonl"),first,"새 자리에도 잰 만큼만 놓인다"); await w.go(w.mac); await w.until(async()=>w.where()[0]==="mac" && await w.stage()==="running","맥으로");
+    w.mac.fail.prepareTransfer=async()=>({ok:false,at:Date.now(),code:"unmeasurable",reason:"file-changed:subagents/a.jsonl"}); assert.deepEqual(await w.driver.confirm(w.id),{code:"file-changed",detail:{file:"subagents/a.jsonl"}});
+  },
   "확정할 수 없을 만큼 긴 대화는 읽어 오지 않고 까닭을 알리며, 끊긴 뒤에는 앞서 확정한 지점으로 잇게 둔다":async()=>{
     const o={at:"mac"}, w=await world(o), why=async()=>(await placeStatus(w.id,w.owner)).choices.map(c=>String(c.why)).sort(); await grantLease(itemsPool,await w.driver.resolve(w.id));
     assert.equal(await w.driver.confirm(w.id),"confirmed"); assert.deepEqual(await why(),["here","null","null"]);

@@ -88,7 +88,9 @@ const own:SeatFiles={
         const name=rel?rel+"/"+e.name:e.name;
         if (e.isDirectory() && depth<DEPTH) await walk(path.join(at,e.name),name,depth+1);
         else if (e.isFile()) {
-          const m=await measureTransferFile(path.join(at,e.name));
+          // 임시 파일은 그 사이 없어질 수 있다. 그 밖의 실패에는 어느 파일인지 붙인다. 이것이 없으면 까닭을 밖에서 알 수 없다.
+          const m=await measureTransferFile(path.join(at,e.name),{grows:true}).catch((x:NodeJS.ErrnoException)=>{ if (x.code==="ENOENT") return null; throw Error((x.code??x.message)+":"+name); });
+          if (!m) continue;
           total+=m.bytes;
           if (files.length>=SIDE_FILES || total>SIDE_BYTES) throw Error("side-files-too-large");
           files.push({name,size:m.bytes,sha256:m.sha256});
