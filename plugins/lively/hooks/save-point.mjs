@@ -7,7 +7,7 @@
 //   · 다음 도구를 시작할 때는 어느 부탁까지 놓아주는지 함께 알린다. 그 부탁이 뒤늦게 닿으면 중앙은 받지 않는다. 답을 듣지 못한 부탁은 정한 동안이 지난 뒤에도 거둔 다음에 시작한다.
 //  이미 백그라운드에서 돌던 명령과 하위 에이전트는 붙들지 못한다. 턴이 끝날 때의 저장도 같다. 이어받은 자리에는 그것들이 이어지지 않는다고 알린다.
 //  읽기전용이거나 라이블리를 끈 세션은 맡기지 않는다. 이어받을 수 없는 세션(중앙, 프로젝트 밖)은 중앙이 한참 뒤에 다시 물으라고 답한다.
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 export const EVERY_MS = 60_000;
@@ -21,13 +21,15 @@ const fileOf = (lively, id) => join(lively, "exec", `${id}.point`);
 //  함께 부른 도구의 훅이 동시에 적으면 나중 것이 남는다. 읽지 못하면 처음부터 센다.
 const read = (f) => { try { const p = JSON.parse(readFileSync(f, "utf8")); return p && typeof p === "object" ? p : {}; } catch { return {}; } };
 function write(lively, id, p) {
-  const dir = join(lively, "exec"), f = fileOf(lively, id);
+  const dir = join(lively, "exec"), f = fileOf(lively, id), next = join(dir, `${id}.${process.pid}.next.point`), text = JSON.stringify(p);
   try {
     if (!existsSync(f)) {   // 이 세션의 첫 기록이다. 오래전에 끝난 세션의 것을 함께 치운다
       mkdirSync(dir, { recursive: true, mode: 0o700 });
       for (const n of readdirSync(dir)) if (n.endsWith(".point")) { try { if (Date.now() - statSync(join(dir, n)).mtimeMs > OLD_MS) rmSync(join(dir, n), { force: true }); } catch { /* 다른 세션이 먼저 지웠다 */ } }
     }
-    writeFileSync(f, JSON.stringify(p), { mode: 0o600 });
+    //  함께 도는 훅이 쓰다 만 것을 읽으면 붙들어 둔 때를 잊는다. 윈도우는 읽는 중인 파일을 바꿔치기하지 못할 때가 있어, 그때는 바로 쓴다.
+    writeFileSync(next, text, { mode: 0o600 });
+    try { renameSync(next, f); } catch { writeFileSync(f, text, { mode: 0o600 }); rmSync(next, { force: true }); }
   } catch { /* 적지 못하면 도중에 저장하지 않을 뿐이다 */ }
 }
 
@@ -38,8 +40,9 @@ export async function hold(input, { env, lively, harness, post, nested = false, 
   let p = read(fileOf(lively, id));
   const { until, call } = p, left = Number(until) - now(), turn = String(input.prompt_id || input.turn_id || ""), held = left > 0 && left <= most;
   if (held || p.lost) {
-    if (!held) await post({ phase: "hold", after: call, quit: true }, ASK_MS);
-    else if (!await post({ phase: "hold", after: call }, left)) await pause(Math.max(0, until - now()));
+    const heard = held && await post({ phase: "hold", after: call }, left);
+    if (held && !heard) await pause(Math.max(0, until - now()));
+    if (!heard && p.lost) await post({ phase: "hold", after: call, quit: true }, ASK_MS);
     p = read(fileOf(lively, id));
     if (p.call === call) write(lively, id, p = { ...p, until: 0, lost: false });
   }

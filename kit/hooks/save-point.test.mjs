@@ -49,6 +49,7 @@ test("맡긴 다음에는 저장이 끝났다는 답을 들을 때까지 다음 
 test("부탁의 답을 잃었으면 그 부탁을 거둔 다음에 시작한다. 중앙에 뒤늦게 닿아도 다음 도구가 한 일을 담지 않는다", async (t) => {
   // 곧 이어지는 도구: 중앙이 아직 모르는 부탁이면 바로 놓아주고, 그 번호는 더 받지 않는다. 닿지 않으면 약속한 때까지 기다린다.
   const w = world(t, () => null); await w.tool(EVERY_MS); w.take(); w.t += 2_000; w.answer = () => ({ go: true }); await w.pre(); assert.deepEqual([w.take(), w.slept], [[["hold", "t0", HOLD_MS.claude - 2_000]], 0]);
+  const x = world(t, () => null); await x.tool(EVERY_MS); x.take(); x.t += 2_000; await x.pre(); assert.deepEqual([x.take(), x.slept], [[["hold", "t0", HOLD_MS.claude - 2_000], ["hold", "t0", "거둠", 2_000]], HOLD_MS.claude - 2_000], "기다린 다음 한 번 더 거둔다"); await x.pre(); assert.deepEqual(x.take(), []);
   // 한참 뒤의 도구: 약속한 때가 지났어도 한 번은 거둔다.
   for (const say of [{ go: true }, null]) { const v = world(t, () => null); await v.tool(EVERY_MS); v.take(); v.t += 40_000; v.answer = () => say; await v.pre(); assert.deepEqual([v.take(), v.slept], [[["hold", "t0", "거둠", 2_000]], 0]); await v.pre(); assert.deepEqual(v.take(), [], "한 번이면 된다"); }
 });
@@ -72,7 +73,7 @@ test("아직 올라온 기록이 없으면 기록을 올릴 훅의 이름을 주
 });
 test("깨진 기록은 처음부터 세고, 오래전에 끝난 세션의 기록은 새 세션이 치운다", async (t) => {
   const w = world(t), dir = join(w.lively, "exec"); mkdirSync(dir); for (const n of ["box-old.point", "box-new.point", "box-old.json"]) writeFileSync(join(dir, n), "{}"); for (const n of ["box-old.point", "box-old.json"]) utimesSync(join(dir, n), 1, 1);
-  await w.pre(); assert.deepEqual(readdirSync(dir).sort(), ["box-me-0123abcd.point", "box-new.point", "box-old.json"]); writeFileSync(w.file, '{"next":'); w.t += EVERY_MS; await w.post(); assert.deepEqual(w.take(), []); assert.ok(JSON.parse(readFileSync(w.file, "utf8")).next > w.t); assert.ok(existsSync(w.file));
+  await w.pre(); assert.deepEqual(readdirSync(dir).sort(), ["box-me-0123abcd.point", "box-new.point", "box-old.json"]); writeFileSync(w.file, '{"next":'); w.t += EVERY_MS; await w.post(); assert.deepEqual(w.take(), []); assert.ok(JSON.parse(readFileSync(w.file, "utf8")).next > w.t); assert.ok(existsSync(w.file)); assert.deepEqual(readdirSync(dir).filter((n) => n.includes("next")), [], "쓰다 만 것을 남기지 않는다");
 });
 
 test("설치된 러너로 끝까지: 조직 훅이 끝난 다음 맨 끝에 맡기고, 첫 턴이면 기록 훅부터 돌린다. 다음 도구는 저장이 끝난 다음에 시작한다", async (t) => {

@@ -53,7 +53,7 @@ export function movedText(m:Transfer,p:{from:string;to:string;aside?:Aside|null}
 const REPLAY="\n\n끊기기 전에 받았지만 처리 결과를 확인하지 못한 요청은 라이블리가 바로 다음 말로 다시 전합니다. 사용자에게 다시 보내 달라고 하지 말고 기다렸다가 이어서 하세요.";
 const HALFWAY="\n\n답을 하던 도중에 저장한 것입니다. 위 기록에 이어서 하던 일을 계속하세요.",
   STOPPED="\n\n끊기기 전에 사용자가 이 답을 멈췄습니다. 하던 일을 이어서 하지 말고 사용자의 다음 말을 따르세요.",
-  ENDED="\n\n이 답은 끊기기 전에 끝까지 마쳐 사용자가 보았지만, 여기에는 도중까지만 저장되어 있습니다. 남은 일의 결과가 여기에 있는지 확인하고 없는 것만 이어서 하세요.", LATER=" 끊기기 전에 받았지만 위 기록에 없는 요청은 라이블리가 다음 말로 다시 전합니다. 사용자에게 다시 보내 달라고 하지 마세요.";
+  ENDED="\n\n이 답은 끊기기 전에 그 컴퓨터에서 끝났지만, 여기에는 도중까지만 저장되어 있습니다. 남은 일의 결과가 여기에 있는지 확인하고 없는 것만 이어서 하세요.", LATER=" 끊기기 전에 받았지만 위 기록에 없는 요청은 라이블리가 다음 말로 다시 전합니다. 사용자에게 다시 보내 달라고 하지 마세요.";
 /** 끊긴 자리에서 이어받은 경우. 확정 뒤의 일은 알 수 없으므로 되풀이하기 전에 확인하게 한다. halfway면 답을 하던 도중의 지점이고, over는 그 답이 그 뒤에 어떻게 끝났는지다. */
 export function recoveredText(p:{from:string;to:string;at:number;replay:number;dropped?:number;effects:readonly {label:string;done:boolean;asked?:boolean}[];aside?:Aside|null;halfway?:boolean;over?:"stopped"|"ended"}):string {
   return `[라이블리] ${p.from}의 연결이 끊겨 ${p.to}에서 이어갑니다. 대화와 파일은 ${at(p.at)}에 확정한 상태입니다. ${SHELL}\n`+

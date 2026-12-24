@@ -39,7 +39,7 @@ export interface Lost {
   idle?:true;
   /** 사람이 멈춘 턴에 전했던 말(입력함의 번호). 다시 전하지 않는다. */
   dropped?:number[];
-  /** 답을 하던 도중의 지점에서 잇지만, 그 답은 저장한 뒤에 사람이 멈췄거나(stopped) 그 컴퓨터에서 끝까지 마쳤다(ended). */
+  /** 답을 하던 도중의 지점에서 잇지만, 그 답은 저장한 뒤에 사람이 멈췄거나(stopped) 그 컴퓨터에서 끝났다(ended). */
   over?:"stopped"|"ended";
 }
 export interface Checkpoint {
