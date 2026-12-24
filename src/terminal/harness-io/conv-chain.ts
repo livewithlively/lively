@@ -34,7 +34,8 @@ import { readAlignedWindow } from "./window.js";
 import { parseWindow } from "./parse-cache.js";
 import { toThinNdjson } from "./chat-line.js";
 
-export interface ConvFile { uuid: string; file: string; size: number; mtimeMs: number }
+/** io = 이 파일의 형식이 지금 대화와 다를 때(#6520 — AI 를 바꾸기 전 대화)만. */
+export interface ConvFile { uuid: string; file: string; size: number; mtimeMs: number; io?: HarnessSessionAdapter }
 
 export interface ConvChainReport {
   dropped: number;
@@ -58,6 +59,8 @@ export interface ConvChainOpts {
    *  **검증된 것만** 넘긴다(knownConvFiles — 그 하네스 이름 규약 · 그 주인의 뿌리 안 · 이름이 그 대화의 것).
    */
   knownFiles?: ReadonlyMap<string, string>;
+  /** #6520 — 그중 **다른 AI 의 기록**인 것(knownFiles 와 같은 검사를 그 AI 의 규약으로 통과한 것만). */
+  foreignFiles?: ReadonlyMap<string, { file: string; io: HarnessSessionAdapter }>;
   /** 다른 박스가 갖고 있는 대화 uuid — 무슨 일이 있어도 배제. */
   taken?: ReadonlySet<string>;
   /** 사슬 전체(**지금 대화를 포함**)가 읽을 원문 바이트 상한. 넘치면 최신 대화부터 담고 거기서 끊는다. */
@@ -175,13 +178,14 @@ export async function resolveConvChain(
     if (taken.has(uuid) || uuid === opts.curUuid) continue;
     //  지금 폴더에 있으면 그 파일, 없으면 기록된 경로(#6302 — codex 의 다른 날 칸). 둘 다 없으면(지워졌거나 다른 호스트) 조용히 건너뛴다.
     const name = nameOfUuid.get(uuid);
-    const file = name ? path.join(dir, name) : opts.knownFiles?.get(uuid);
+    const foreign = name || opts.knownFiles?.has(uuid) ? undefined : opts.foreignFiles?.get(uuid);
+    const file = name ? path.join(dir, name) : opts.knownFiles?.get(uuid) ?? foreign?.file;
     if (!file || file === opts.curFile) continue;
     const mtimeMs = (await listing(path.dirname(file))).get(path.basename(file));
     if (mtimeMs === undefined) continue;                // 그 폴더에 없다
     const size = await tfs.stat(file).catch(() => null);
     if (!size) continue;                                // 0바이트·없음
-    olders.push({ uuid, file, size, mtimeMs });
+    olders.push({ uuid, file, size, mtimeMs, ...(foreign ? { io: foreign.io } : {}) });
   }
   olders.sort((a, b) => a.mtimeMs - b.mtimeMs);
 
@@ -273,7 +277,7 @@ export async function readThinChain(
       if (f.size > start) {
         const win = await tfs.read(f.file, f.size, (r) => readAlignedWindow(r, f.size, start, f.size, false)).catch(() => null);
         if (win && win.data.length) {
-          const lines = parseWindow(io.parse!, `${source}|${f.file}`, win.from, win.to, win.data.toString("utf8"));
+          const lines = parseWindow((f.io ?? io).parse!, `${source}|${f.file}`, win.from, win.to, win.data.toString("utf8"));
           text = toThinNdjson(lines);
         } else {
           readFailed = !win || start === 0;
