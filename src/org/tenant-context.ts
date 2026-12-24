@@ -23,6 +23,7 @@
 //   그래서 이 모듈은 "없으면 null" 로 두고, **묵시적으로 아무 테넌트를 고르지 않는다**.
 
 import { AsyncLocalStorage } from "node:async_hooks";
+import { createHmac } from "node:crypto";
 
 export interface TenantContext {
   /** 테넌트 식별자(관리 평면의 키). 단일 테넌트 배포에는 이 개념이 없다. */
@@ -207,4 +208,20 @@ function constantTimeEqual(a: string, b: string): boolean {
  */
 export function managedMode(env: NodeJS.ProcessEnv = process.env): boolean {
   return !!(env.LIVELY_TENANT_HEADER_SECRET || "").trim();
+}
+
+/**
+ * 계정 서버(라이블리의 운영)가 직접 부른 호출이라는 증명(#6830) — 고객이 못 바꾸고 운영이 워크스페이스마다 정하는 값이 이것을 요구한다.
+ *  · 테넌트 헤더로는 가를 수 없다: 라우터는 인터넷에서 온 고객의 요청에도 그 헤더를 붙인다.
+ *  · 운영 계정의 이름(`admin`)으로도 가를 수 없다: 워크스페이스 관리자는 그 이름으로 토큰을 만들 수 있다(org_token_mint).
+ *  그래서 비밀을 아는 쪽만 만들 수 있는 값을 하나 더 받는다(app-front-auth 와 같은 꼴). 만드는 쪽은 lvly-cloud control/src/gwclient.ts — 식을 바꾸면 둘 다 바꾼다.
+ *  이름이 x-lvly-tenant 로 시작해, 고객이 지어 보낸 것은 라우터가 지운다.
+ */
+export const OPERATOR_HEADER = "x-lvly-tenant-operator";
+export function operatorProof(secret: string, tenantId: string): string {
+  return createHmac("sha256", createHmac("sha256", secret).update("lvly-operator/v1").digest()).update(tenantId).digest("base64url");
+}
+export function calledByOperator(headers: Record<string, string | string[] | undefined>, tenantId: string | null | undefined, env: NodeJS.ProcessEnv = process.env): boolean {
+  const secret = (env.LIVELY_TENANT_HEADER_SECRET || "").trim(), got = headers[OPERATOR_HEADER];
+  return !!secret && !!tenantId && typeof got === "string" && constantTimeEqual(got, operatorProof(secret, tenantId));
 }

@@ -724,5 +724,8 @@ export async function agentJobPolicyRow(): Promise<Record<string, unknown>> {
   return row && typeof row === "object" && !Array.isArray(row) ? row as Record<string, unknown> : {};
 }
 export async function writeAgentJobPolicyRow(next: Record<string, number>): Promise<void> {
-  await itemsPool.query(`UPDATE org_runtime_config SET agent_job_policy=$1::jsonb WHERE id=1`, [JSON.stringify(next)]);
+  const args = [JSON.stringify(next)], put = async (): Promise<boolean> => !!(await itemsPool.query(`UPDATE org_runtime_config SET agent_job_policy=$1::jsonb WHERE id=1`, args)).rowCount;
+  if (await put()) return;
+  //  설정 줄이 아직 없는 새 워크스페이스 — 고치기만 하면 저장했다고 답하고 값은 어디에도 남지 않는다(계정 서버는 전달했다고 적는다).
+  if (!(await itemsPool.query(`INSERT INTO org_runtime_config(id, agent_job_policy) VALUES(1, $1::jsonb) ON CONFLICT DO NOTHING`, args)).rowCount) await put();
 }

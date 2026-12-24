@@ -118,6 +118,7 @@ export const SETTINGS_MENUS: readonly SettingsMenu[] = [
     parts: [
       { key: 'server-state', label: '상태', gate: 'storage', aka: ['컴퓨팅 리소스', '메모리', '스왑', 'PTY', '디스크', '로그 파일', '게이트웨이 로그'] },
       { key: 'sessions', label: '실행 중인 세션', gate: 'sessions', aka: ['세션 회수', '세션 종료', 'AI 세션'] },
+      { key: 'agent-jobs', label: '에이전트 실행', gate: 'agent-jobs', aka: ['동시 실행 수', '동시 실행', '에이전트 자리', '대기열', '작업 컨테이너'] },
       { key: 'server-rules', label: '종료 규칙', gate: 'storage', aka: ['세션 정리', '자동 종료', 'MemoryHigh', 'MemoryMax', '맡긴 작업'] },
       { key: 'server-disk', label: '저장 공간', gate: 'storage', aka: ['저장소', '프로젝트 폴더', '정리', '회수', '로그', '로그 보관', '회전', '보관 상한'] },
       { key: 'server-alert', label: '경보', gate: 'storage', aka: ['경보 알림', '웹훅', '경고 기준', '위험 기준'] },

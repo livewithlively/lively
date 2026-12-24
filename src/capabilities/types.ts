@@ -29,6 +29,8 @@ export interface CapabilityCtx {
   // 본인이 확인 단추를 누른 바로 그 호출인가(#6666 — LivelyUser.confirmed 그대로). «사람만» 하는 일(지식 · 자료 지우기 · 되살리기)이 source='mcp' 를 막을 때 이것은 통과시킨다:
   //  무엇을 하는지 본 사람이 그 일 하나를 정했다. 에이전트가 스스로 부른 호출에는 없다.
   confirmed?: boolean;
+  /** 계정 서버(라이블리의 운영)가 직접 부른 호출인가(#6830 — tenant-context.calledByOperator). REST 어댑터만 채운다. AI 와 고객의 호출에는 없다. */
+  operator?: boolean;
   /** 앱이 게이트웨이 안에서 배치의 글을 저장할 때(#6128). 바깥에서 온 요청에는 채우지 않는다. */
   batch?: BatchSave;
 }

@@ -48,6 +48,7 @@ import { activeProviders } from "./auth/providers.js";
 import { ssoLogoutRedirect } from "./auth/logout-redirect.js";
 import { ee } from "./enterprise/registry.js"; // #1601 외부 IdP 로그인(SSO)은 Enterprise — 미탑재면 local 만 남는다
 import { gatewayUrlForRequest } from "./gateway-url.js";
+import { calledByOperator, currentTenant } from "./org/tenant-context.js";
 import { registerDesktopLoginRoutes } from "./auth/desktop-login.js";   // #6238 데스크톱 앱이 이 서버의 브라우저 로그인을 넘겨받는 입구(셀프호스팅)
 import { startDeviceAuth, pollDeviceAuth } from "./org/auth/device-auth.js";
 import { exchangeSessionCode, exchangeLandingPath } from "./org/store.js"; // #1454 S1 — 세션 SSO 브리지(1회용 코드 → 세션)
@@ -473,6 +474,7 @@ export function registerWebUi(app: express.Express, verifier: BearerVerifier, ap
         incognito, // #1007+ — me 가 mode 반환
         viewer: viewerOf(user), // #1291 — 열람 신원. MCP 어댑터와 같은 규칙(v2: admin 도 특권이 아니다 — 우회는 긴급열람으로만).
         client: clientFromHeaders(req.headers), // 웹 화면 표식 — 서술 형식의 사람 판정(데스크톱 앱 · 토큰 로그인 웹은 쿠키가 아니라 토큰으로 온다)
+        ...(calledByOperator(req.headers, currentTenant()?.id) ? { operator: true } : {}),
       }));
       //  #6666 본인이 빌려준 자료를 연 호출이면 그 자료만 남긴다(MCP 어댑터와 같다).
       res.json(lentCall(caller, user) ? lentView(cap.name, out) : out);
