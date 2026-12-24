@@ -9,7 +9,8 @@
 //   멈추는 사이 기록이 자랐으면(마지막 답이 막 적혔다) 다시 만든다.
 import { HttpError } from "../http-error.js";
 import { logger } from "../log.js";
-import { AUTO_MODE_FLAG } from "./catalog.js";
+import { AUTO_MODE_FLAG, type Harness } from "./catalog.js";
+import { effortAllowed, modelAllowed, modelEfforts, type ModelMenu } from "./harness-models.js";
 import { harnessIo } from "./harness-io/adapter.js";
 import { canConvertTo, collectItems, convertItems, type Converted, type ConvertItem } from "./harness-io/transcript-convert.js";
 import type { ParseState } from "./harness-io/chat-line.js";
@@ -24,6 +25,18 @@ export function switchFlags(now: Record<string, string>, last: object | undefine
   const flags = Object.fromEntries(Object.entries(last ?? {}).filter(([, v]) => !!v)) as Record<string, string>;
   const mode = now[AUTO_MODE_FLAG];
   return mode === undefined ? flags : { ...flags, [AUTO_MODE_FLAG]: mode };
+}
+
+/** 그 AI 로 마지막에 쓴 모델 · 추론 강도에서 **이 세션이 도는 컴퓨터가 받는 것만** 남긴다(새 세션 폼의 modelDefault 와 같은 규칙).
+ *  마지막 값은 사람마다 하나라 다른 컴퓨터에서 쓴 새 모델일 수 있다. 그대로 넘기면 세션 만들기가 400 으로 거절해, 이미 멈춘 세션이 다시 열리지
+ *  않는다(운영 실측 2026-12-25). 모델을 못 받으면 강도도 버린다 — 강도는 그 모델에 맞춰 고른 값이다. */
+export function usableModel(last: object | undefined, h: Pick<Harness, "flags" | "effortsByModel"> | undefined, menu: ModelMenu | null): Record<string, string> {
+  const { "--model": model = "", "--effort": effort = "" } = (last ?? {}) as Record<string, string | undefined>;
+  const choices = (name: string): string[] | undefined => h?.flags.find((f) => f.name === name)?.choices?.filter(Boolean);
+  if (model && !modelAllowed(choices("--model"), menu, model)) return {};
+  const efforts = model ? modelEfforts(h?.effortsByModel, menu, model) : undefined;
+  const keep = !!effort && effortAllowed(choices("--effort"), menu, model, effort) && (!efforts || efforts.includes(effort));
+  return { ...(model ? { "--model": model } : {}), ...(keep ? { "--effort": effort } : {}) };
 }
 
 export interface SwitchFacts {
