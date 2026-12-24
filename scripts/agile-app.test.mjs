@@ -329,7 +329,7 @@ if (M) {
   ok(/agile: '#\/agile'/.test(MAIN), "S5 앱 인스턴스의 정본 주소가 #/agile");
   ok(/s0 === 'agile'/.test(code(read("web/lib/side-owner.ts"))), "S6 사이드바의 주인 판정이 #/agile 을 안다");
   const SEED = code(read("src/apps/seed.ts")), SWITCH = code(read("src/capabilities/record-switch.ts"));
-  ok(/\[AGILE_APP_ID\]: agileEnabled/.test(SEED) && /only: \[AGENT_RECORD_APP_ID, AGILE_APP_ID\]/.test(SWITCH), "S6 빌트인 패키지는 제 스위치에 묶이고(#6666 — 에이전트를 모두에게 켜도 이 앱은 쓰기로 한 곳에만), 켜는 그 자리에서 함께 깔린다");
+  ok(/\[AGILE_APP_ID\]: agileEnabled/.test(SEED) && /only: \[AGENT_RECORD_APP_ID, AGILE_APP_ID\]/.test(SWITCH), "S6 빌트인 패키지는 제 스위치에 묶이고(#6805 — 기본은 켜짐, 끈 곳에는 깔지 않는다), 켜는 그 자리에서 함께 깔린다");
   const AGILE_UI = code(read("apps/builtin/agile/ui/app.ts"));
   ok(/if \(!featureOn\('agile'\)\) \{/.test(AGILE_UI) && !/featureOn\('agent_record'\)/.test(AGILE_UI), "S7 주소로 곧장 들어와도 제 스위치를 본다");
   const CSS = read("apps/builtin/agile/ui/agile.css").replace(/\/\*[\s\S]*?\*\//g, "");

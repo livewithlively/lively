@@ -1,15 +1,17 @@
-// 모든 워크스페이스에 에이전트를 켠다(#6666 · 대표 결정 2026-12-21) — 기존 워크스페이스의 이전과, 새 워크스페이스가 생기는 자리에서 리브가 서는가. 실제 Postgres 필요.
+// 모든 워크스페이스에 에이전트(#6666 · 대표 결정 2026-12-21)와 「애자일」(#6805 · 대표 결정 2026-12-24)을 켠다 — 기존 워크스페이스의 이전과, 새 워크스페이스가 생기는 자리에서 리브가 서는가. 실제 Postgres 필요.
 //    npm run build && ITEMS_DATABASE_URL=... node src/v6/record/agent-everywhere.pg-test.mjs
-//  이게 틀리면: 관리자가 끈 워크스페이스가 다시 켜지거나, 쓰지 않던 곳에 애자일 앱이 나타나거나, 새 워크스페이스에 리브가 없거나, 리브의 책임자가 사람이 아닌 운영 계정이 된다.
+//  이게 틀리면: 관리자가 끈 워크스페이스가 다시 켜지거나, 어떤 워크스페이스에는 기본 앱인 애자일이 없거나, 새 워크스페이스에 리브가 없거나, 리브의 책임자가 사람이 아닌 운영 계정이 된다.
 //
 //  사양 엣지 표(행 = 확인 하나 이상)
-//   M1  이전 기본값(꺼짐)으로 서 있던 워크스페이스 → 켜진다 · 애자일은 나타나지 않는다
-//   M2  앞서 켜서 쓰던 워크스페이스 → 그대로 켜짐 · 애자일도 그대로 쓴다
-//   M3  켰다가 관리자가 끈 워크스페이스 → 꺼진 채로 둔다 · 애자일도 켜지 않는다
+//   M1  이전 기본값(꺼짐)으로 서 있던 워크스페이스 → 에이전트도 애자일도 켜진다
+//   M2  앞서 켜서 쓰던 워크스페이스 → 둘 다 그대로 켜짐
+//   M3  켰다가 관리자가 에이전트를 끈 워크스페이스 → 꺼진 채로 둔다 · 애자일도 보이지 않는다 · 에이전트를 다시 켜면 함께 선다
 //   M4  다른 설정만 고친 적 있는 워크스페이스 → «직접 끈 것» 이 아니다: 켜진다
 //   M5  설정 행이 없는 워크스페이스 → 켜짐 · 이전 뒤에 행이 생겨도 켜짐
 //   M6  두 게이트웨이가 함께 떠서 이전이 겹침 → 한 번 한 것과 같다
 //   M7  이전 뒤에 관리자가 끔 · 애자일을 끔 → 다음 부팅이 되돌리지 않는다
+//   M8  관리자가 애자일만 끈 워크스페이스 → 애자일만 꺼진 채로 둔다
+//   M9  옛 기본값으로 서 있던 DB 에 새 판이 뜬다 → 부팅이 이 이전을 부른다(다른 줄은 이전을 곧장 부른다)
 //   N1  매니지드의 새 워크스페이스 — 운영 계정이 먼저 «사람 · 관리자» 로 생긴다 → 리브를 세우지 않는다(정비가 먼저 돌아도)
 //   N2  이어서 만든 사람이 관리자로 들어온다 → 그 자리에서 리브가 서고 책임자는 그 사람이다 · 신원(구성원)도 생긴다
 //   N3  다른 관리자가 더 들어오거나 같은 사람이 다시 저장된다 → 하나 그대로 · 책임자 그대로
@@ -52,7 +54,7 @@ await own.query(`GRANT USAGE ON SCHEMA public TO ${ROLE}; GRANT SELECT, INSERT, 
 const { itemsPool, installTenantResolver } = await import(`${D}/db/client.js`);
 const { currentTenant, withTenant } = await import(`${D}/org/tenant-context.js`);
 const { SINGLE_TENANT_ID } = await import(`${D}/db/tenant-column.js`);
-const { migrateAgentRecordDefault } = await import(`${D}/org/schema/runtime-config.js`);
+const { migrateAgentRecordDefault, migrateAgileDefault } = await import(`${D}/org/schema/runtime-config.js`);
 const { agentRecordEnabled, agileEnabled, setAgentRecordEnabled, setAgileEnabled } = await import(`${D}/v6/record/enabled.js`);
 const { readDefaultAgent, sweepDefaultAgent } = await import(`${D}/v6/record/default-agent.js`);
 const { updateRuntimeConfig } = await import(`${D}/org/store/runtime-config.js`);
@@ -73,27 +75,38 @@ const scopes = ["items", "context", "memory"], all = [...scopes, "admin", "runti
 try {
   installTenantResolver(() => currentTenant()?.id ?? SINGLE_TENANT_ID);
   // ══════════ 이전 — 옛 DB 를 만든다: 기본값이 꺼짐이고, 워크스페이스마다 지나온 일이 다르다 ══════════
-  const [LEGACY, USING, CLOSED, TUNED, NOROW, LATER] = [1, 2, 3, 4, 5, 6].map(id);
-  await sql(`ALTER TABLE org_runtime_config ALTER COLUMN agent_record SET DEFAULT false`);
-  await sql(`UPDATE org_runtime_config SET agent_record = false`);
-  for (const w of [LEGACY, USING, CLOSED, TUNED, LATER]) await sql(`INSERT INTO org_runtime_config(tenant_id, agent_record) VALUES ($1, false)`, [w]);
-  await inW(USING, () => setAgentRecordEnabled(true, "boss", "pgt"));
+  const [LEGACY, USING, CLOSED, TUNED, NOROW, LATER, DROPPED, OLD] = [1, 2, 3, 4, 5, 6, 7, 8].map(id);
+  await sql(`ALTER TABLE org_runtime_config ALTER COLUMN agent_record SET DEFAULT false, ALTER COLUMN agile SET DEFAULT false`);
+  await sql(`UPDATE org_runtime_config SET agent_record = false, agile = false`);
+  for (const w of [LEGACY, USING, CLOSED, TUNED, LATER, DROPPED]) await sql(`INSERT INTO org_runtime_config(tenant_id) VALUES ($1)`, [w]);
+  const use = async () => { await setAgentRecordEnabled(true, "boss", "pgt"); await setAgileEnabled(true, "boss", "pgt"); };
+  await inW(USING, use);
+  await inW(DROPPED, async () => { await use(); await setAgileEnabled(false, "boss", "pgt"); });
   await inW(CLOSED, async () => { await setAgentRecordEnabled(true, "boss", "pgt"); await setAgentRecordEnabled(false, "boss", "pgt"); });
   await inW(TUNED, () => updateRuntimeConfig({ workspace_kind: "team" }, "boss", "pgt"));
   const state = (w) => inW(w, async () => [await agentRecordEnabled(), await agileEnabled()].join());
-  chk("준비 — 옛 DB 의 모습(기본값 꺼짐 · 한 곳만 켜짐)", (await sql(`SELECT column_default FROM information_schema.columns WHERE table_name = 'org_runtime_config' AND column_name = 'agent_record'`))[0].column_default === "false" && (await inW(LEGACY, agentRecordEnabled)) === false && (await inW(USING, agentRecordEnabled)) === true);
+  chk("준비 — 옛 DB 의 모습(기본값 꺼짐 · 한 곳만 켜짐)", (await sql(`SELECT column_default FROM information_schema.columns WHERE table_name = 'org_runtime_config' AND column_name IN ('agent_record', 'agile')`)).every((c) => c.column_default === "false") && (await inW(LEGACY, agentRecordEnabled)) === false && (await inW(USING, agentRecordEnabled)) === true);
 
-  await Promise.all([migrateAgentRecordDefault(own), migrateAgentRecordDefault(own), migrateAgentRecordDefault(own)]);
-  const s1 = Object.fromEntries(await Promise.all(Object.entries({ LEGACY, USING, CLOSED, TUNED, NOROW }).map(async ([k, w]) => [k, await state(w)])));
-  chk("★ M1 쓰지 않던 워크스페이스가 켜진다 · 애자일은 나타나지 않는다", s1.LEGACY === "true,false", s1);
-  chk("★ M2 · M6 앞서 쓰던 워크스페이스는 애자일까지 그대로다 — 이전이 겹쳐도 다른 곳의 애자일을 켜지 않는다", s1.USING === "true,true", s1);
-  chk("★ M3 관리자가 끈 워크스페이스는 꺼진 채다", s1.CLOSED === "false,false" && (await sql(`SELECT agile FROM org_runtime_config WHERE tenant_id = $1`, [CLOSED]))[0].agile === false, s1);
-  chk("M4 다른 설정을 고친 기록은 «직접 끈 것» 이 아니다", s1.TUNED === "true,false", s1);
+  const migrate = async () => { await migrateAgentRecordDefault(own); await migrateAgileDefault(own); };   // 부팅(boot/schemas)이 부르는 차례
+  await Promise.all([migrate(), migrate(), migrate()]);
+  const s1 = Object.fromEntries(await Promise.all(Object.entries({ LEGACY, USING, CLOSED, TUNED, NOROW, DROPPED }).map(async ([k, w]) => [k, await state(w)])));
+  chk("★ M1 쓰지 않던 워크스페이스에 에이전트도 애자일도 켜진다", s1.LEGACY === "true,true", s1);
+  chk("★ M2 · M6 앞서 쓰던 워크스페이스는 애자일까지 그대로다 — 이전이 겹쳐도 같다", s1.USING === "true,true", s1);
+  chk("★ M3 관리자가 에이전트를 끈 워크스페이스는 꺼진 채다 — 애자일도 보이지 않는다", s1.CLOSED === "false,false", s1);
+  chk("★ M8 관리자가 애자일만 끈 워크스페이스는 애자일만 꺼진 채다", s1.DROPPED === "true,false", s1);
+  chk("M4 다른 설정을 고친 기록은 «직접 끈 것» 이 아니다", s1.TUNED === "true,true", s1);
   await sql(`INSERT INTO org_runtime_config(tenant_id) VALUES ($1)`, [NOROW]);
-  chk("M5 설정 행이 없어도 · 뒤에 생겨도 켜짐이다", s1.NOROW === "true,false" && (await state(NOROW)) === "true,false", s1);
+  chk("M5 설정 행이 없어도 · 뒤에 생겨도 켜짐이다", s1.NOROW === "true,true" && (await state(NOROW)) === "true,true", s1);
   await inW(LATER, () => setAgentRecordEnabled(false, "boss", "pgt")); await inW(USING, () => setAgileEnabled(false, "boss", "pgt"));
   boot();
-  chk("★ M7 이전 뒤에 끈 것을 다음 부팅이 되돌리지 않는다", (await state(LATER)) === "false,false" && (await state(USING)) === "true,false" && (await state(CLOSED)) === "false,false" && (await state(LEGACY)) === "true,false", [await state(LATER), await state(USING)]);
+  chk("★ M7 이전 뒤에 끈 것을 다음 부팅이 되돌리지 않는다", (await state(LATER)) === "false,false" && (await state(USING)) === "true,false" && (await state(CLOSED)) === "false,false" && (await state(DROPPED)) === "true,false" && (await state(LEGACY)) === "true,true", [await state(LATER), await state(USING), await state(DROPPED), await state(LEGACY)]);
+  await inW(CLOSED, () => setAgentRecordEnabled(true, "boss", "pgt"));
+  chk("M3 에이전트를 다시 켜면 애자일도 함께 선다", (await state(CLOSED)) === "true,true", await state(CLOSED));
+  await sql(`ALTER TABLE org_runtime_config ALTER COLUMN agent_record SET DEFAULT false, ALTER COLUMN agile SET DEFAULT false`);
+  await sql(`INSERT INTO org_runtime_config(tenant_id) VALUES ($1)`, [OLD]);
+  const asleep = await state(OLD);
+  boot();
+  chk("★ M9 부팅이 이전을 부른다 — 옛 기본값으로 서 있던 워크스페이스가 켜지고, 직접 끈 곳은 그대로다", asleep === "false,false" && (await state(OLD)) === "true,true" && (await state(LATER)) === "false,false" && (await state(DROPPED)) === "true,false", [asleep, await state(OLD), await state(LATER), await state(DROPPED)]);
 
   // ══════════ 새 워크스페이스 — 매니지드 ══════════
   const save = (ws, input) => inW(ws, () => cap("org_member_upsert").handler(input, { userId: "admin", scopes: all, projects: ["*"] }, { source: "web" }));
