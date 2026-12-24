@@ -42,6 +42,11 @@ async function world(name, fn) {
   const base = `http://127.0.0.1:${srv.address().port}`;
   /** 러너를 한 번 부른다 → { ran: 돈 훅 본문들, hits: 그동안의 요청, out }. */
   w.fire = async (event, extra = {}, env = {}) => {
+    //  걷기가 느렸던 폴더는 도구 판이 5초 쉰다(project-push 의 종전 규칙) — 바쁜 검사 머신에서 그 규칙이 끼어들지 않게 지운다.
+    const sd = path.join(tmp, "lively-hooks");
+    for (const f of fs.existsSync(sd) ? fs.readdirSync(sd).filter((x) => /^push-.*\.state$/.test(x)) : []) {
+      const st = JSON.parse(fs.readFileSync(path.join(sd, f), "utf8")); fs.writeFileSync(path.join(sd, f), JSON.stringify({ ...st, walk_ms: 0 }));
+    }
     fs.rmSync(log, { force: true }); const from = w.hits.length;
     const child = spawn(process.execPath, [RUNNER, event], { cwd: proj, stdio: ["pipe", "pipe", "pipe"], env: { ...process.env, ...sandboxEnv({ home, tmp }), LIVELY_HOST_EFFECTS_TEST_MODE: "sandbox",
       LIVELY_HOME: home, LIVELY_TOKEN: "t", LIVELY_GATEWAY_URL: base, LIVELY_SESSION_ID: "box-flow", LIVELY_NODE_ID: "n1", LIVELY_HARNESS: "", LIVELY_OFF: "", LIVELY_HOOKS_OFF: "",
@@ -73,7 +78,7 @@ const cases = [
     fs.writeFileSync(doc, "two"); r = await w.say(); assert.equal(puts(r), 1);
     ok("C4 턴 사이에 고친 문서는 지시 판이 올린다");
     const old = new Date(Date.now() - 86400_000); fs.writeFileSync(doc, "six"); fs.utimesSync(doc, old, old);
-    r = await w.tool(); assert.ok(r.ran.length === 1 && r.hits.length > 0, "옛 시각을 단 파일로 바뀐 것을 못 봤다");
+    r = await w.tool(); assert.ok(r.ran.length === 1 && r.hits.length > 0, `옛 시각을 단 파일로 바뀐 것을 못 봤다 ${JSON.stringify(r)}`);
     ok("C5 옛 시각을 단 파일로 바뀌어도 서버와 대조한다");
     r = await w.tool(); fs.writeFileSync(path.join(w.proj, "docs", "b.md"), "new"); r = await w.tool(); assert.equal(puts(r), 1);
     ok("C6 쉬는 동안 새 문서가 생기면 다음 도구 판이 올린다");
