@@ -62,6 +62,7 @@ import { createPairDesk } from "./vault-pair-desk.mjs";   // #5918 다른 컴퓨
 import { PAIR_TTL_MS, PairError } from "./vault-pair.mjs";   // #5918 사람이 직접 로그인하면 «저장할까요?»
 import { shouldCheckForUpdates, updateFailureNote, updateStatusNote, updateReadyNote, updateCheckDelayMs, shouldAutoApplyUpdate, downloadProgressNote, webUpdateState, updateApplyReady, updateStagingNote, updateNotStagedNote, macUpdateHandoffAction, AUTO_APPLY_DELAY_MS, PROGRESS_NOTE_MIN_MS, UPDATE_OPT_OUT_ENV } from "./update-policy.mjs";
 import { normalizeBounds, pickBounds } from "./window-bounds.mjs";
+import { createServerLate } from "./server-late.mjs";   // #6707 — 서버가 글자만으로 돌려준 오류 화면을 스스로 다시 연다
 import { hideWindow } from "./window-hide.mjs";   // #5791 — 전체화면이면 풀고 숨긴다(안 풀고 숨기면 까만 Space 가 남는다)
 import { resolveLogPath, tailText } from "./log-view.mjs";
 import { STALE_QUERY_PS, parseStaleQuery, pickStaleInstalls, staleCleanupPs, staleInstallNote } from "./win-stale-install.mjs";
@@ -1385,13 +1386,14 @@ function createAppWindow() {
       if (autoApplyTimer) { clearTimeout(autoApplyTimer); autoApplyTimer = null; }
       void reloadIfStale();   // #1841 — 창은 닫아도 안 죽는다. 다시 보일 때 낡았으면 스스로 다시 싣는다.
     });
-    appWin.on("closed", () => { appWin = null; appLoaded = { url: null, token: null }; hashNav.failed(); aiLoginSlot.abort(); });   // 결과를 받을 화면이 없다 — 도는 AI 로그인(#6015)을 멈춘다
+    appWin.on("closed", () => { appWin = null; appLoaded = { url: null, token: null }; hashNav.failed(); serverLate.stop(); aiLoginSlot.abort(); });   // 결과를 받을 화면이 없다 — 도는 AI 로그인(#6015)을 멈춘다
     appWin.on("moved", saveAppBounds);
     appWin.on("resized", saveAppBounds);
     // 못 실었으면(게이트웨이 다운·주소 오류·오프라인) 그 사유를 **이 창에서** 말한다 — 종전엔 설치 창의 카드로 돌아갔는데 그 창은 이제 없다.
     //  -3(ERR_ABORTED)은 리다이렉트·중복 로드의 부수 신호라 오류가 아니다.
     appWin.webContents.on("did-fail-load", (_e, code, desc, failedUrl, isMainFrame) => {
       if (!isMainFrame || code === -3) return;
+      serverLate.stop();
       hashNav.failed();   // 못 실은 창으로 가려던 알림 클릭은 버린다 — 나중에 성공한 로드가 그 옛 클릭으로 끌고 가지 않게(#3896)
       //  주소는 출처 + 경로만 싣는다(web-shell.shownUrl) — 세션 교환 주소의 일회용 코드가 대화상자 · 기록 · 화면으로 새지 않게.
       const line = `라이블리 화면을 열지 못했습니다 — ${desc || code} (${shownUrl(failedUrl || appLoaded.url)})`;
@@ -1401,6 +1403,7 @@ function createAppWindow() {
     });
     appWin.webContents.on("did-finish-load", () => {
       if (appWin && !appWin.isDestroyed()) hashNav.loaded(appWin.webContents);   // 싣는 도중 누른 알림 — 다 실린 지금 그 화면으로(#3896)
+      if (appWin && !appWin.isDestroyed()) void serverLate.finished(appWin.webContents);
     });
     // #4054 — did-finish-load 시점엔 isLoadingMainFrame() 이 **아직 참**이다(실측 43.3.0: finish 에서 참 → 곧이은 did-stop-loading 에서 거짓).
     //  그 틈에 누른 클릭은 대기로 가는데 그 대기를 풀 did-finish-load 는 다시 오지 않는다 — 멈춘 순간에도 한 번 더 푼다(loaded 는 기다리는 것이 있을 때만 움직인다).
@@ -1411,7 +1414,8 @@ function createAppWindow() {
     });
     // 사람이 웹에서 **다른 워크스페이스로 옮겨 갔나**(#2215) — 웹뷰만 옮겨가고 이 PC 의 로컬(토큰·노드·MCP)은
     //  그대로라 조용히 어긋난다. 해시 라우팅이라 in-page 도 함께 듣는다(둘 다 같은 자리로 보낸다).
-    appWin.webContents.on("did-navigate", (_e, navUrl) => {
+    appWin.webContents.on("did-navigate", (_e, navUrl, status) => {
+      serverLate.navigated(status);
       void offerWorkspaceRebind(navUrl);
       // 이 창이 계정 서버의 **로그인 화면**에 다다랐다 — 계정 세션이 죽었다는 신호다. 앱은 그 화면을 쓰지 않는다(로그인은 브라우저에서 한다).
       if (accountLoginNavigation(navUrl, webOrigin(cloudUrl()))) { void accountSessionLost(); return; }
@@ -1448,6 +1452,25 @@ function showApp() {
   appWin.show(); appWin.focus();
   return { ok: true };
 }
+/**
+ * 서버가 글자만으로 돌려준 오류 화면(#6707 server-late.mjs)을 다시 연다. 한 번만 쓰는 교환 주소에서 멈췄으면 그 주소를 다시 부르지 않고 새 주소를 받아 들어간다
+ *  (앞의 요청이 서버에는 닿아 그 주소를 이미 써 버렸을 수 있다). 앱에서 시작한 로그인의 첫 입장이었으면 그 표시도 이어 준다(#6066).
+ */
+const serverLate = createServerLate({
+  again() {
+    if (!appWin || appWin.isDestroyed()) return;
+    const at = workspaceExchange(appWin.webContents.getURL(), webOrigin(cloudUrl())), id = at && workspaceIdFor(at.gatewayUrl);
+    if (!id) { appWin.webContents.reload(); return; }
+    appLoginArmed = appLoginGateway === at.gatewayUrl;
+    void enterWorkspaceInApp(id, new URL(at.exchangeUrl).hash || null).catch((err) => enterFailed(err, null));
+  },
+  giveUp(status) {
+    const line = `라이블리 화면을 열지 못했습니다 — 서버 오류 ${status} (${shownUrl(appWin?.webContents.getURL())})`;
+    appLoaded = { url: null, token: null };
+    logLine({ stream: "raw", line });
+    void loadFailed(line);
+  },
+});
 /** 워크스페이스 화면을 못 실었다 — 그 창 위에 사유를 보이고 [다시 시도] 를 준다. 겹쳐 뜨지 않는다(싣기가 여러 번 실패해도 창은 하나). */
 let loadFailAsking = false;
 async function loadFailed(line) {
