@@ -26,8 +26,8 @@ async function assertAsset(kind: RuleAssetKind, id: string): Promise<void> {
   if (!id) throw new HttpError(400, "asset_id 가 필요합니다");
   let ok: boolean;
   if (kind === "opening") {
-    const { isLockedSection } = await import("../../org/delivery/knowledge-index.js");
-    ok = isLockedSection(id) || id === "desktop-browser-default" || await exists(`SELECT 1 FROM knowledge WHERE name = $1 AND injection = 'always' AND lifecycle = 'active'`, [id]);
+    const { isLockedSection, BUILTIN_OPENINGS } = await import("../../org/delivery/knowledge-index.js");
+    ok = isLockedSection(id) || BUILTIN_OPENINGS.has(id) || await exists(`SELECT 1 FROM knowledge WHERE name = $1 AND injection = 'always' AND lifecycle = 'active'`, [id]);
   } else if (kind === "hook") ok = await exists(`SELECT 1 FROM org_hook WHERE id = $1`, [id]);
   else if (kind === "tool") {
     const { toolCandidates } = await import("../../mcp/mcp-surface.js");
