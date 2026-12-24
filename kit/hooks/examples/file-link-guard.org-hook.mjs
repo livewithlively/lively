@@ -38,6 +38,9 @@ const ASKS_FOR_LINK = new RegExp([
   "\\b(?:send|give|share|paste)\\b[^\\n.]{0,24}\\b(?:link|url)s?\\b",
 ].join("|"), "i");
 
+// 답에 웹 주소가 하나도 없으면 턴 끝 판이 볼 것이 없다 — 러너가 띄우지 않는다(kit/hooks/hook-skip.mjs ①). 지시 판의 입력엔 이 자리가 없어 늘 뜬다.
+// lively-hook-when: last_assistant_message HAS_URL
+const HAS_URL = /https?:\/\//i;
 const URL_CHARS = "[^\\s<>()\"'`\\]]";
 /** 파일을 가리키는 웹 주소 — 호스트까지 갖춘 것만(설명 속 자리표 꼴은 안 잡는다). */
 const FILE_URL_RES = [
@@ -145,7 +148,7 @@ async function main() {
   if (input.stop_hook_active === true || input.stopHookActive === true) return;   // 이미 한 번 이어 갔다
   if (flag) { try { if (fs.existsSync(flag)) return; } catch { /* 못 보면 막는 쪽으로 */ } }
   const reply = input.last_assistant_message ?? input.lastAssistantMessage;
-  if (typeof reply !== "string" || !reply.trim()) return;
+  if (typeof reply !== "string" || !HAS_URL.test(reply)) return;
   const urls = fileWebUrls(reply);
   if (!urls.length) return;
   process.stdout.write(JSON.stringify({ decision: "block", reason: blockReason(urls, input.cwd || process.cwd()) }) + "\n");

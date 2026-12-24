@@ -26,6 +26,9 @@ import path from "node:path";
 
 /** 도우미가 열리는 작업 폴더 이름(<개인 루트>/liv — src/org/liv/folder.ts LIV_SUBPATH). */
 const HELPER_DIR = "liv";
+// 그 폴더에서 연 세션이 아니면 러너가 이 훅을 띄우지 않는다(kit/hooks/hook-skip.mjs ①). 아래 판정과 같은 뜻이다(마지막 폴더 이름).
+// lively-hook-when: cwd IN_HELPER_DIR
+const IN_HELPER_DIR = /(?:^|[\\/])liv[\\/]*$/;
 const SID_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/;
 /** 서버를 기다리는 상한 — 턴 끝을 오래 붙잡지 않는다(러너의 이벤트 예산 안). */
 const FETCH_MS = 2500;
@@ -57,7 +60,7 @@ async function main() {
   if (String(input.hook_event_name || input.hookEventName || "") !== "Stop") return;
   if (input.stop_hook_active === true || input.stopHookActive === true) return;   // 이미 한 번 이어 갔다
   const cwd = typeof input.cwd === "string" && input.cwd ? input.cwd : process.cwd();
-  if (path.basename(cwd) !== HELPER_DIR) return;                                   // 도우미 자리가 아니다 — 망에 나가지 않는다
+  if (!IN_HELPER_DIR.test(cwd) || path.basename(cwd) !== HELPER_DIR) return;                                   // 도우미 자리가 아니다 — 망에 나가지 않는다
   const sid = String(process.env.LIVELY_SESSION_ID || "").trim();
   if (!SID_RE.test(sid)) return;                                                    // 라이블리가 띄운 세션이 아니다
   const g = gateway();
