@@ -110,6 +110,12 @@ export function boxDriver(d:BoxDeps) {
       offset+=data.length;
     }
   }
+  // 이 자리의 이름으로 기록이 없으면 중앙의 이름에 남은 같은 사람의 기록을 옮겨 쓴다. 격리 실행의 훅은 제 컴퓨터의 이름을 몰라 그리로 올렸다(#6820).
+  // 이어 말하지 않고 쉬던 세션도 옮길 수 있어야 한다. 내용이 맞는지는 아래에서 원문의 지문으로 본다.
+  async function claimLog(key:string,row:BoxRow):Promise<number> {
+    const sessionId=row.conversation!, bytes=key ? await sessionLogWatermark("",sessionId) : 0;
+    return bytes && await moveSessionLogKey({from:"",to:key,sessionId,owner:row.owner,expectBytes:bytes}) ? bytes : 0;
+  }
   // 훅은 턴이 끝난 순간까지만 올린다. 하네스가 그 뒤에 적은 줄까지 원문과 길이·내용을 똑같이 맞춘다.
   async function syncLog(row:BoxRow,a:Attempt,seat:SeatCall,at:Reply,want:{bytes:number;sha256:string}) {
     const key=nodeKey(a.place), id=row.conversation!;
@@ -119,7 +125,7 @@ export function boxDriver(d:BoxDeps) {
       if (!v.ok || v.bytes!==atOffset+data.length) throw new Hold("log-race");
     };
     const fill=async()=>{
-      const have=await sessionLogWatermark(key,id);
+      const have=await sessionLogWatermark(key,id) || await claimLog(key,row);
       if (have>want.bytes) return;
       if (!have) throw new Hold("unrecorded"); // 훅이 한 번도 올리지 않은 대화다. 기록하는 세션인지 아직 모른다.
       await pull(seat,at,"transcript",have,want.bytes,put);
