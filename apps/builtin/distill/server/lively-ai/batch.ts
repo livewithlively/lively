@@ -233,12 +233,12 @@ async function settle(b: Batch, owner: string, rows: readonly Row[], end: End, f
       `SELECT s.id, 1 + CASE WHEN x.at >= s.updated_at THEN x.fails ELSE 0 END AS n FROM source s LEFT JOIN org_distill_trouble x ON x.source_id = s.id WHERE s.id = ANY($1::int[])`, [counted]);
     for (const { id, n } of fails as Array<{ id: number; n: number }>) {
       const why = back.get(Number(id))!;
-      if (n >= TRIES && own.length === 1) { back.delete(Number(id)); t.given_up++; note(`${n}번 다루지 못해 넘김: ${why}`); continue; }
+      if (n >= TRIES && own.length === 1) { back.delete(Number(id)); t.given_up++; note(`${n}번 다루지 못해 넘김(자료 ${id}): ${WHY_MISSED[why] ?? why}`); continue; }
       await db.query(`INSERT INTO org_distill_trouble(source_id, fails, why) VALUES ($1, $2, $3) ON CONFLICT ON CONSTRAINT org_distill_trouble_pkey DO UPDATE SET fails = $2, why = $3, at = now()`, [id, n, clean(why.slice(0, 300))]);
     }
     if (open && lost.length) {
       const room = Math.max(0, LOST - t.lost.length), rest = [...new Set(lost.slice(room).flatMap((m) => m.sources))];
-      for (const m of lost.slice(0, room)) t.lost.push(clean(`쓰지 못한 내용(자료 ${m.sources.slice(0, 20).join(", ")} · ${WHY_MISSED[m.why] ?? (m.why || "까닭을 받지 못했다")}): ${m.points.join(" / ")}`));
+      for (const m of lost.slice(0, room)) t.lost.push(clean(`쓰지 못한 내용(자료 ${m.sources.join(", ")} · ${WHY_MISSED[m.why] ?? (m.why || "까닭을 받지 못했다")}): ${m.points.join(" / ")}`));
       if (rest.length) t.lost.push(`다 쓰지 못한 자료가 더 있다: ${rest.join(", ")}`);
     }
     for (const i of cut.slice(0, DROPPED)) note(`${i.name}에서 뺀 말(원문에서 확인하지 못함): ${i.dropped}`, 600);
