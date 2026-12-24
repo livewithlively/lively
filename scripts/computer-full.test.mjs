@@ -35,6 +35,10 @@ t("R1 ★ 쉬고 있는 내 세션만, 오래 쉰 것부터", () => {
   const rows = [row("새것", { lastViewed: S - 60 }), row("오래된것", { lastActive: S - 9 * 3600, lastViewed: S - 8 * 3600 }), row("셸", { agentState: "shell", harness: "shell", lastViewed: S - 7200, lastActive: S - 7200 })];
   assert.deepEqual(restingOn(rows, "guest-1", NOW).map((x) => [x.id, x.tag]), [["오래된것", "8시간 전"], ["셸", "2시간 전"], ["새것", "1분 전"]]);
 });
+t("R1b ★ 일을 시킨 적 없는 세션은 연 때부터 쉰 것으로 센다", () => {
+  const rows = [row("방금 연 것", { lastActive: undefined, lastViewed: 0, created: S - 120 }), row("쓰던 것", { created: S - 9 * 3600 }), row("열어만 둔 것", { lastActive: undefined, lastViewed: 0, created: S - 5 * 3600 })];
+  assert.deepEqual(restingOn(rows, "guest-1", NOW).map((x) => [x.id, x.tag]), [["열어만 둔 것", "5시간 전"], ["쓰던 것", "30분 전"], ["방금 연 것", "2분 전"]]);
+});
 t("R2 ★ 종료하면 일이 끊기거나 종료해도 메모리가 돌아오지 않는 세션은 보이지 않는다", () => {
   const no = { "일하는 중": { working: true }, "답을 기다림": { awaiting: true }, "뒤에서 도는 작업": { background: true }, "돌고 있는 셸": { agentState: "shell", harness: "shell", working: true }, "예약 깨움": { lastReport: { wake: S + 600, cron: 0 } },
     "반복 예약": { lastReport: { wake: 0, cron: 1 } }, "뜨는 중": { starting: true }, "보지 못한 상태": { observed: false }, "이미 꺼짐": { restorable: true }, "메모리로 꺼짐": { restorable: true, oomKilled: true }, "휴지통": { trashedAt: "2026-12-24" },

@@ -21,14 +21,15 @@ export function fullNode(e: unknown): string {
 
 /** 세션 목록의 한 줄에서 여기가 읽는 칸(서버 SessionInfo). */
 export interface FullRow extends SessLike {
-  id: string; label?: string; title?: string; labelSource?: string; owned?: boolean; starting?: boolean; trashedAt?: string | null;
+  id: string; label?: string; title?: string; labelSource?: string; owned?: boolean; starting?: boolean; trashedAt?: string | null; created?: number;
   node?: { id?: string } | null; lastReport?: { wake?: number; cron?: number } | null;
 }
 export interface Resting { id: string; name: string; tag: string }
 const REST: ReadonlySet<string> = new Set(['idle', 'offline', 'done', 'shell']);
 /** (순수) 그 컴퓨터에서 쉬고 있는 내 세션. 오래 쉰 것이 앞이다. */
 export function restingOn(rows: readonly FullRow[], node: string, now: number): Resting[] {
-  const at = (s: FullRow): number => Math.max(Number(s.lastActive) || 0, lastViewedAt(s));
+  //  한 번도 일하거나 열어 보지 않은 세션은 연 때부터 쉰 것이다. 빼먹으면 방금 연 세션이 맨 앞에 서서 먼저 골라진다.
+  const at = (s: FullRow): number => Math.max(Number(s.lastActive) || 0, lastViewedAt(s), Number(s.created) || 0);
   return rows.filter((s) => s.owned === true && s.node?.id === node && s.observed !== false && !s.starting && !s.working && !s.trashedAt
     && !s.lastReport?.wake && !s.lastReport?.cron && REST.has(sessStateKey(s, now)))
     .sort((a, b) => at(a) - at(b))
