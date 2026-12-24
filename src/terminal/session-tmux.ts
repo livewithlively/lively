@@ -19,6 +19,8 @@
 import { spawn } from "node:child_process";
 import { BOX_SPAWN } from "./terminal-isolation.js";
 import { execTopology, type ExecTopology } from "../exec-topology.js";   // #2599 T2 — 「매니지드인가」의 단일 출처
+import { HttpError } from "../http-error.js";
+import { isCapacityRefusal } from "../node/rpc-error.js";
 
 /** (순수) 세션 컨테이너 확보 훅이 설정됐나. #2599 T2 — env 가 아니라 토폴로지를 받는다(시험은 computeExecTopology 로 표면을 만든다). */
 export function sessionEnsureConfigured(t: ExecTopology = execTopology()): boolean {
@@ -97,6 +99,17 @@ export interface SessionEnsureRequest {
    *  모르는 브로커(#4891 전)는 이 필드를 무시하고 홈을 붙이므로, 부르는 쪽은 그 표시가 없으면 그 컨테이너를 쓰지 않는다(launch.ts).
    */
   homeless?: boolean;
+}
+
+/**
+ * (순수) 세션 컨테이너를 못 얻었을 때 세션을 연 사람에게 주는 답.
+ *  중앙 컴퓨터에 자리가 없으면 할 일을 말하고, 원문은 cause 로 로그에 남긴다(#6870 — 종전에는 브로커의 글이 화면에 그대로 보였다).
+ *  ⚠ 노드에서는 원문을 그대로 넘긴다. 게이트웨이가 그 글자로 «고른 컴퓨터가 꽉 찼다» 를 가려 다른 길을 고르게 한다(node/rpc-error.ts full).
+ */
+export function seatFailure(e: unknown, onNode: boolean): HttpError {
+  const why = (e as Error)?.message ?? String(e);
+  return new HttpError(503, !onNode && isCapacityRefusal(why) ? "지금 중앙 컴퓨터에 세션을 열 자리가 없습니다. 몇 분 뒤 다시 열어 주세요."
+    : `세션 컨테이너를 확보하지 못해 세션 생성을 취소했습니다: ${why}`, { cause: e });
 }
 
 /**
