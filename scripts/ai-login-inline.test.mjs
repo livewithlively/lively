@@ -155,6 +155,7 @@ test("★ #4051 헤드리스 시작이 실패하면 조회하지 않는다 — �
 //  | 거절(중앙 컴퓨터에 자리 없음) | 주소가 안 온다 | 까닭 한 번 — 30초가 지나도 «늦네요» 로 덮지 않는다 |
 //  | 거절 | 나중에 주소가 온다(서버는 시작해 있었다) | 까닭 · 주소 — 조회는 계속한다 |
 //  | 받아들임 | 주소가 안 온다 | «늦네요» 한 번 |
+//  | [다시 시도] 로 그만둔 뒤에 거절 | — | 아무것도 — 새 카드에 옛 실패를 적지 않는다 |
 const { startInlineAiLogin } = await (async () => {
   const out = await build({
     entryPoints: [fileURLToPath(new URL("../web/lib/ai-login-inline.ts", import.meta.url))], bundle: true, format: "esm", write: false, logLevel: "silent",
@@ -166,6 +167,11 @@ const { startInlineAiLogin } = await (async () => {
   return import("data:text/javascript;base64," + Buffer.from(out.outputFiles[0].contents).toString("base64"));
 })();
 const FULL = "지금 중앙 컴퓨터에 세션을 열 자리가 없습니다. 몇 분 뒤 다시 시도해 주세요.";
+/** 화면에 알린 것을 적는다. */
+const viewInto = (said) => {
+  const say = (k) => (m) => said.push(m === undefined ? k : `${k}: ${m}`);
+  return { url: say("주소"), code: say("코드"), needsPaste: say("붙여넣기"), done: say("끝"), failed: say("실패"), stalled: say("늦음") };
+};
 
 async function watch(t, { refuse, urlAfterMs = Infinity, forMs }) {
   t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 0 });
@@ -175,8 +181,7 @@ async function watch(t, { refuse, urlAfterMs = Infinity, forMs }) {
     if (/\/state\?/.test(path)) { asked++; return Date.now() >= urlAfterMs ? { step: "open-url", url: "https://login.example.test/" } : { step: "starting" }; }
     return { ok: true };
   };
-  const say = (k) => (m) => said.push(m === undefined ? k : `${k}: ${m}`);
-  const h = startInlineAiLogin("claude", { url: say("주소"), code: say("코드"), needsPaste: say("붙여넣기"), done: say("끝"), failed: say("실패"), stalled: say("늦음") });
+  const h = startInlineAiLogin("claude", viewInto(said));
   for (let at = 0; at <= forMs; at += 1000) { await new Promise((r) => setImmediate(r)); t.mock.timers.tick(1000); }
   h.stop();
   return { said, asked };
@@ -199,4 +204,13 @@ test("30초가 되기 전에는 늦다고 하지 않는다", async (t) => {
 
 test("시작은 됐는데 주소가 안 온다 — 90초를 기다려도 알림은 한 번이다", async (t) => {
   assert.deepEqual((await watch(t, { forMs: 90_000 })).said, ["늦음"]);
+});
+
+test("★ 그만둔 시작 요청이 늦게 거절돼도 알리지 않는다 — [다시 시도] 로 새로 띄운 카드에 옛 실패가 적힌다", async () => {
+  let refuse; const said = [];
+  globalThis.__api = () => new Promise((_, no) => { refuse = no; });
+  startInlineAiLogin("claude", viewInto(said)).stop();
+  refuse(new Error(FULL));
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(said, []);
 });
