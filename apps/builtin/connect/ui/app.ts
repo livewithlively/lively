@@ -2840,6 +2840,8 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     //  (원준 2026-12-24 «뒤 화면에 라이블리 가져오기 배경이 뜨는데 안 보이게») 팀 창이 펴진 동안에만 뒤에 흐린 슬랙이 선다(team-backdrop.ts · connect.css · 셸은 41-onboarding.css). 접거나 끝나면 원래 화면이다.
     root.dataset.cover = on && teamRun() && RUN.flow?.done !== true ? 'true' : 'false';
     if (root.dataset.cover === 'true') backdrop.fill();
+    //  윈도우 앱의 창 단추 색은 맨윗줄 바탕과 body 글자색을 따르고 body 의 class 가 바뀔 때 다시 읽는다(desktop/preload/web.cjs pageColors). 색은 41-onboarding.css.
+    document.body.classList.toggle('cnh-cover', root.dataset.cover === 'true');
     if (!on) return;
     const b = board();
     const it = b.cur;
@@ -4277,6 +4279,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     firstRun: () => !gone && firstRun && !!groups,
     destroy(): void {
       if (gone) return; gone = true;
+      document.body.classList.remove('cnh-cover');
       shownWatch?.stop(); doneWait = null;   // (#6324)
       //  (#6518) 화면을 내린다(다른 화면으로 감) — 돌아오면 차례는 접힌 띠로 선다(마운트 머리). 그 사이 페이지가 새로 실려도 같은 모양이게 적는다.
       if (drive) { runView = sheet ? 'mini' : null; saveRun(); }

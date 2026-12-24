@@ -118,6 +118,7 @@
 .ob-gs-open{align-self:flex-start; text-decoration:none}
 .ob-gs-paste{display:flex; gap:6px; align-items:center}
 .ob-gs-paste .ob-gs-in{flex:1; min-width:0; height:34px; font-family:ui-monospace, Menlo, monospace; font-size:13px}
+.ob-gs-paste .ob-gs-in::placeholder{font-family:"Pretendard", -apple-system, "Apple SD Gothic Neo", sans-serif} /* 고정폭 글꼴에 한글이 없어 윈도우에서 낱자가 벌어진다 */
 .ob-gs-paste .btn{flex:none; height:34px}
 /* 설치 막대(ai-login-panel.ts) — 설치 도구가 내는 글은 보이지 않고 막대 하나만 */
 .ob-gs-inst { display: flex; flex-direction: column; gap: 5px; max-width: 440px; margin-top: 4px; }
@@ -176,6 +177,11 @@
 #v2-root.ob-import:has(.cnh[data-cover="true"]) { background: #3F0E40; }   /* 흐린 슬랙의 바탕색 — 그림(가져오기 앱 connect.css .cnh-bk)이 이 위를 다 덮는다 */
 #v2-root.ob-import:has(.cnh[data-cover="true"]) > .v2-rail, #v2-root.ob-import:has(.cnh[data-cover="true"]) > .v2-topbar, #v2-root.ob-import:has(.cnh[data-cover="true"]) .v2-tabs,
 #v2-root.ob-import:has(.cnh[data-cover="true"]) > .v2-mtabs, #v2-root.ob-import:has(.cnh[data-cover="true"]) > .v2-split-x { opacity: 0; }
+/* 윈도우 앱의 창 단추(최소화 · 최대화 · 닫기)는 맨윗줄 바탕색 위에 body 글자색으로 그려진다. 위에서 맨윗줄을 숨겨도 단추 자리만 밝은 네모로 남던 것을 뒤의 그림색에 맞춘다.
+   #360D37 = 그림의 #3F0E40 에 덮개 rgba(29,12,31,.24)를 얹은 색. body 바로 아래는 원래 글자색으로 되돌린다. */
+body.cnh-cover { color: #fff; }
+:where(body.cnh-cover) > * { color: var(--ink); }
+body.cnh-cover #v2-root.ob-import > .v2-topbar { background: #360D37; }
 /* #5058 처음 설정 잠금 띠 — 리브 대화(앱 연결)까지가 처음 설정이다. 흐린 맨윗줄 위에 떠서 «왜 잠겼나 · 어떻게 나가나» 를 말한다.
    ⚠ #v2-root 의 직속 자식이라 유령 잠금(inert)에 걸리지 않는다. z-index 는 유령 셸·처음 설정 본문(35)보다 위, 셸의 창(60~)보다 아래. */
 .ob-lockbar { position: fixed; top: 6px; left: 50%; transform: translateX(-50%); z-index: 40; display: flex; align-items: center; gap: 10px;
