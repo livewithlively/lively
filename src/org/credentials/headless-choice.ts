@@ -1,8 +1,8 @@
-// 자동 실행 업무(위탁 · 증류 · 분류 · 관리)를 **어느 AI 로 돌릴지** 사람이 고른 것과, 한도에 닿은 AI 를 읽는 자리 (#6657).
+// 사람 없이 도는 일(증류 · 분류 · 관리)이 한 사람의 AI 가운데 **어느 것부터 쓰는지** 와, 한도에 닿은 AI 를 읽는 자리 (#6657).
 //
 //  종전엔 자격이 둘 다 있으면 언제나 Claude 였다(headless-harness.pickHeadlessHarness) — 사람이 바꿀 길이 없었고,
 //   Claude 한도가 다 되면 ChatGPT 가 연결돼 있어도 풀릴 때까지 멈췄다. 이제:
-//    · 기본 AI — 사람이 고른다. 고르지 않았으면 종전대로 Claude 먼저.
+//    · 기본 AI — «내 계정» 의 차례에서 앞선 것이다(#6830 — 따로 고르던 칸을 없앴다). 차례를 정한 적이 없으면 예전에 고른 것, 그것도 없으면 Claude 먼저.
 //    · 한도 초과 — 연결된 다른 AI 로 넘어간다(기본 켬 · 사람이 끌 수 있다).
 //  고른 값은 member_shell_pref 의 서버 전용 칸에 둔다(terminal/last-used-model.ts 와 같은 관례) — 브라우저 개인화 허용목록에
 //   없어, 오래된 탭의 설정 동기가 이 값을 덮지 못한다.
@@ -14,7 +14,7 @@ import { HEADLESS_LOGIN_HARNESSES, HEADLESS_SECRET_KIND, isHeadlessLoginHarness,
 const KEY = "~headless";
 
 export interface HeadlessPref {
-  /** 사람이 고른 기본 AI. null = 고르지 않음(Claude 먼저). */
+  /** 먼저 쓸 AI. null = 정하지 않음(Claude 먼저). */
   default: HeadlessLoginHarness | null;
   /** 한도에 닿으면 연결된 다른 AI 로 이어 가나. */
   fallback: boolean;
@@ -27,20 +27,10 @@ export function headlessPrefOf(raw: unknown): HeadlessPref {
   return { default: isHeadlessLoginHarness(d) ? d : null, fallback: v.fallback !== false };
 }
 
-/** (순수) 화면이 보낸 바꿀 값 — 아는 칸만 받는다. 바꿀 것이 없거나 값이 틀리면 null. */
-export function headlessPrefPatch(raw: unknown): Partial<HeadlessPref> | null {
+/** (순수) 화면이 보낸 바꿀 값 — 한도 초과 시 다른 AI 를 쓸지만 받는다(기본 AI 는 «내 계정» 의 차례로 정한다). 없거나 값이 틀리면 null. */
+export function headlessPrefPatch(raw: unknown): Pick<HeadlessPref, "fallback"> | null {
   const v = raw && typeof raw === "object" && !Array.isArray(raw) ? raw as Record<string, unknown> : {};
-  const out: Partial<HeadlessPref> = {};
-  if (v.default !== undefined) {
-    const d = String(v.default ?? "");
-    if (!isHeadlessLoginHarness(d)) return null;
-    out.default = d;
-  }
-  if (v.fallback !== undefined) {
-    if (typeof v.fallback !== "boolean") return null;
-    out.fallback = v.fallback;
-  }
-  return Object.keys(out).length ? out : null;
+  return typeof v.fallback === "boolean" ? { fallback: v.fallback } : null;
 }
 
 async function readCell(memberId: string): Promise<Record<string, unknown>> {
@@ -49,8 +39,16 @@ async function readCell(memberId: string): Promise<Record<string, unknown>> {
   return c && typeof c === "object" && !Array.isArray(c) ? c as Record<string, unknown> : {};
 }
 
+/** «내 계정» 의 차례를 정해 두었으면 기본 로그인(Claude · ChatGPT) 가운데 앞선 것. 나중에 더한 계정은 보지 않는다 — 할당하거나 승격해야 이 일에 쓰인다(ai-accounts/duty). */
+async function firstOfMine(memberId: string): Promise<HeadlessLoginHarness | null> {
+  const { ownedRows } = await import("../../ai-accounts/store.js");
+  const first = (await ownedRows(memberId)).find((r) => r.kind === "login" && r.id === memberId && r.mineSort !== null);
+  return !first ? null : first.provider === "openai" ? "codex" : "claude";
+}
 export async function getHeadlessPref(memberId: string): Promise<HeadlessPref> {
-  return headlessPrefOf(memberId ? await readCell(memberId) : null);
+  if (!memberId) return headlessPrefOf(null);
+  const [cell, first] = await Promise.all([readCell(memberId), firstOfMine(memberId)]), pref = headlessPrefOf(cell);
+  return first ? { ...pref, default: first } : pref;
 }
 
 /** 준 칸만 바꾼다(한 문장 — 다른 칸 · 다른 화면의 설정은 그대로). */
@@ -67,7 +65,7 @@ async function mergeCell(memberId: string, patch: Record<string, unknown>): Prom
     [memberId, KEY, JSON.stringify(patch)]);
 }
 
-export async function saveHeadlessPref(memberId: string, patch: Partial<HeadlessPref>): Promise<HeadlessPref> {
+export async function saveHeadlessPref(memberId: string, patch: Pick<HeadlessPref, "fallback">): Promise<HeadlessPref> {
   await mergeCell(memberId, patch);
   return getHeadlessPref(memberId);
 }

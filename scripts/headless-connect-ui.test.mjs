@@ -23,16 +23,18 @@ test("★ [내 AI 계정] — 상태를 서버 한 곳에서 읽고, [연결]은
   const c = code(MEAI);
   assert.match(c, /api\('\/api\/ui\/me\/headless'\)/, "행 상태의 출처는 /api/ui/me/headless 하나다");
   assert.match(c, /startInlineAiLogin\(h\.key, paint\(\), \{ restart, purpose: 'headless'/, "공용 프로토콜 · 헤드리스 용도");
-  assert.match(c, /onclick: \(\) => \{ if \(onFlow && h\.needed !== false && \(!h\.connected \|\| fail\)\) onFlow\(\{ ai: h\.key, why: 'distill' \}\); else run\(true\); \}/,
-    "사람이 누른 연결은 새로 띄운다(지난 시도의 코드는 죽었다) · (#5999) 흐름을 준 화면에서는 가져오기의 로그인 흐름으로 보낸다");
+  assert.match(c, /text: h\.connected \? '다시 연결' : '연결',\s*onclick: \(\) => run\(true\),/, "사람이 누른 연결은 새로 띄운다(지난 시도의 코드는 죽었다)");
   //  리뷰(#4051) — 다시 누르면 앞 시도의 폴링을 멈춘다(panel 이 같은 노드라 alive() 로는 안 멈춘다) · 연타는 흘린다.
-  //  2026-09-28 — 행을 부품(headlessParts)으로 나눴다. 클래식 행과 새 창의 표가 같은 부품을 쓴다. (#5999) 칸 자체는 headlessLoginPanel — 가져오기의 흐름도 같은 것을 쓴다.
+  //  (#5999) 칸 자체는 headlessLoginPanel — 가져오기의 흐름도 같은 것을 쓴다.
   const run = c.slice(c.indexOf("const run = (restart?: boolean) => {", c.indexOf("function headlessLoginPanel")));
   assert.match(run.slice(0, 400), /handle\?\.stop\(\);[^]*handle = startInlineAiLogin\(/, "새로 띄우기 전에 앞 폴링을 멈춘다");
   assert.match(run.slice(0, 400), /if \(Date\.now\(\) - startedAt < 2500\) return;/, "연타를 흘린다");
   assert.match(c, /\.\.\.headlessSection\(headless, load\)/, "칸을 카드에 실제로 붙인다(안 붙이면 눌러도 아무 일이 없다)");
-  //  새 창의 표도 부품의 panel 을 화면에 붙인다(안 붙이면 [연결]을 눌러도 아무 일이 없다).
-  assert.match(c, /ap \? ap\.panel : null, hp \? hp\.panel : null/, "표가 로그인 칸을 행 아래에 붙인다");
+  //  가져오기의 표도 부품의 panel 을 화면에 붙인다(안 붙이면 [로그인]을 눌러도 아무 일이 없다). 자료 정리에만 쓰는 로그인은 그 표에 없다(#6830).
+  const grid = c.slice(c.indexOf("function myAiAccountsGrid("), c.indexOf("function myAiSection("));
+  assert.ok(grid.length > 500, "표를 찾았다");
+  assert.match(grid, /class: 'v2me-pblock' \},[^]*\n\s*ap\.panel\)\);/, "표가 로그인 칸을 행 아래에 붙인다");
+  assert.ok(!/headless/i.test(grid), "표는 따로 연결하는 로그인을 읽지도 그리지도 않는다");
   //  #1675 의 «인증 실패» 줄은 행의 «멈춤» 으로 흡수했다 — 두 곳이 같은 실패를 따로 말하면 어긋난다.
   assert.ok(!/headlessAuthWarn\(/.test(c), "옛 실패 줄을 따로 그리지 않는다");
   assert.match(c, /text: '멈춤'/, "실패는 행의 상태로 말한다");
@@ -58,7 +60,7 @@ test("★ M11 실행 멤버 줄 — 연결됐는데 비어 있으면 그 자리�
 
 test("★ 알림이 여는 창 — 서버가 적는 주소를 v2 가 창으로 받는다(탭을 만들지 않는다)", () => {
   const href = (CONNECT.match(/HEADLESS_NOTICE_HREF = "([^"]+)"/) || [])[1];
-  assert.equal(href, "#/me/ai?for=work");
+  assert.equal(href, "#/me/ai");
   const m = MAIN.match(/const ME_AI_ROUTE = (\/.*\/);/);
   assert.ok(m, "판정 정규식이 한 곳에 있다");
   const re = eval(m[1]);   // 소스의 정규식 그대로 — 서버 주소를 실제로 받는지 잰다
@@ -72,7 +74,8 @@ test("★ 알림이 여는 창 — 서버가 적는 주소를 v2 가 창으로 �
   const tabOf = c.match(/const meAiTab = \(h: string\): AiAccountTab => \(\/(.+)\/\.test\(h\) \? 'workspace' : 'mine'\);/);
   assert.ok(tabOf, "어느 쪽으로 펼지 한 곳에서 정한다");
   const forWork = new RegExp(tabOf[1]);
-  assert.equal(forWork.test(href), true, "멈췄다는 알림은 자동 실행 쪽을 연다");
+  assert.equal(forWork.test(href), false, "로그인이 풀렸다는 알림은 «내 계정» 을 연다 — 다시 로그인하는 자리다(#6830)");
+  assert.equal(forWork.test("#/me/ai?for=work"), true, "앱이 쓸 계정이 멈췄다는 알림(ai-accounts/stopped)은 워크스페이스 계정 쪽을 연다");
   assert.equal(forWork.test("#/me/ai"), false);
   const k = c.indexOf("if (ME_AI_ROUTE.test(hash))");
   assert.ok(k > 0 && k < c.indexOf("const canon = canonSessionHash(hash)"), "탭을 고르기 전에 가로챈다");

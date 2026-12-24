@@ -270,7 +270,8 @@ export async function stageJobCard(spec: StageJobSpec, rerender: () => void): Pr
 }
 
 /**
- * 이 자동 실행이 **누구의 AI 계정으로** 도는지 — 이름으로 말하고, 그 자리에서 바꾸게 한다(#4052).
+ * 이 자동 실행이 **누구의 이름으로** 도는지 — 자료를 읽는 권한의 주인이다. 이름으로 말하고, 그 자리에서 바꾸게 한다(#4052).
+ *  쓰는 AI 계정은 그 사람의 것만이 아니다(#6830) — 업무를 맡은 에이전트에 할당된 계정과 워크스페이스 계정도 쓴다. 차례는 src/ai-accounts/duty · delegate 가 정한다.
  *
  *  종전엔 «AI는 sangmin-yoon 의 계정으로 돌고…» 처럼 구성원 id 를 그대로 보였고, 정해지지 않았으면 [내 계정(id)으로
  *   정하기] 단추 하나뿐이었다 — 다른 사람으로 정할 길이 없었고, 그 id 가 누구인지 볼 화면도 없었다(상민님 2026-09-17).
@@ -315,7 +316,7 @@ async function runnerNote(stage: string, job: any, rerender: () => void): Promis
       try {
         await patch(job.id, { params });
         toast(id ? `실행 계정을 ${nameOf(id)} 님으로 정했습니다`
-          : fallback && known(fallback) ? `이 자동 실행의 실행 계정을 비웠습니다 — ${nameOf(fallback)} 님의 계정으로 돕니다`
+          : fallback && known(fallback) ? `이 자동 실행의 실행 계정을 비웠습니다 — ${nameOf(fallback)} 님의 권한으로 돕니다`
           : '실행 계정을 비웠습니다');
         rerender();
       } catch (e) { toast((e as Error).message, true); pick.set(explicit); }
@@ -331,7 +332,7 @@ async function runnerNote(stage: string, job: any, rerender: () => void): Promis
     text = `AI가 구성원 목록에 없는 계정(${effective})으로 돌게 되어 있습니다 — 그 계정에 AI 자격이 없으면 돌지 않습니다. 사람을 골라 주세요.`;
     warn = true;
   } else {
-    text = `AI는 ${nameOf(effective)} 님의 계정으로 돌고, 비용도 그 계정에 붙습니다.`;
+    text = `AI는 ${nameOf(effective)} 님의 권한으로 자료를 읽고, 에이전트에 할당된 계정과 워크스페이스 계정, ${nameOf(effective)} 님의 계정을 씁니다.`;
   }
   return el('div', { class: 'cxr-note cxr-runner' + (warn ? ' is-warn' : '') },
     el('span', { class: 'cxr-runner-t', text }),

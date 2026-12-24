@@ -175,7 +175,7 @@
 //   FL9  ★ 도중에 닫고(새로 고침) 같은 주소로 → 남은 걸음부터(로그인은 했으니 승인)
 //   FL10 ★ 자료 정리 현황을 못 읽음 → 같은 창에서 다시 확인할 수 있다
 //   FL11 ★ 웹(도우미 없음) — 같은 흐름이 된다 · 앱이 있으면 그 앱의 상세로 · 상세의 [Claude 로그인하기] 도 이 흐름
-//   FL12 ★ 직접 [연결]은 작은 칸만 · AI 계정 표의 [다시 로그인] · [연결](수집·증류)은 공통 창을 유지한다
+//   FL12 ★ 직접 [연결]은 작은 칸만 · AI 계정 표의 [다시 로그인]은 공통 창을 유지한다 · 그 표에 자료 정리에만 쓰는 로그인은 없다(#6830)
 //   FL14 ★ 어느 AI 인지 모르는 알림(login=auto) → 승인이 필요한 AI 로 · 쓰는 AI 가 ChatGPT 뿐이면 ChatGPT 로
 //   FL15 ★ 주소에서 지정된 앱은 상세로 안내한다. 화면에서 누른 연결만 차례로 시작한다.
 //   FL16 ★ 뒤로 가기 — 끝낸 뒤 주소는 바꿔치기다(기록이 늘지 않는다) · 같은 주소가 다시 들어와도 방금 마친 로그인을 또 시키지 않는다(ends 없음) · 사람이 [다시 로그인] 을 누르면 시킨다
@@ -2572,11 +2572,11 @@ async function PAGE_MAIN() {
         await press(q(".cnh-account-all"), 100);
         for (let i = 0; i < 60 && !q(".cnh-detail .v2me-pblock"); i++) await sleep(25); await sleep(60);
         const row = qa(".cnh-detail .v2me-pblock").find((b) => b.querySelector(".v2me-pname")?.textContent === name);
-        await press(Array.from(row.querySelectorAll(".aiacct-act button")).find((b) => b.textContent === text), 500); return { ...fl(), page: vis(".cnh-page") };
+        const cols = qa(".cnh-detail .v2me-phead .v2me-pk").map((x) => x.childNodes[0].textContent), cells = row.querySelectorAll(".v2me-pcell").length, btns = Array.from(row.querySelectorAll(".aiacct-act button")).map((b) => b.textContent);
+        await press(Array.from(row.querySelectorAll(".aiacct-act button")).find((b) => b.textContent === text), 500); return { ...fl(), page: vis(".cnh-page"), cols, cells, btns };
       };
       set({ claude: true, hl: HL({ needed: true }) }); srv.loginState = { loggedIn: true, step: "done" }; const relogin = await grid("Claude", "다시 로그인", "u-fl12c");
-      srv.loginState = null; const seat = await grid("Claude", "연결", "u-fl12d");
-      srv = base(); return { web, desk, relogin, seat };
+      srv = base(); return { web, desk, relogin };
     });
     await step("fl14", async () => {
       const D = mkDrive(); set({ claude: true, hl: HL({ needed: true }) }); await flow(D, "u-fl14", { ai: "auto", why: "distill" }); const a = { ...fl(), start: texts(D).at(-1) };
@@ -6055,12 +6055,12 @@ t("FL11 ★ 웹에서도 같은 흐름 — 두 걸음 → 그 앱의 상세 · �
   assert.deepEqual([r.a.login, r.b.seat, r.c], [true, true, { sheet: false, page: true, hash: "#/connect/google" }]);
   assert.deepEqual([r.d.sheet, r.d.login], [true, true], "★ 웹의 상세가 다른 창을 연다");
 });
-t("FL12 ★ 직접 연결은 작은 칸 · 명시적인 다시 로그인과 자료 정리 연결은 공통 창을 유지한다", () => {
+t("FL12 ★ 직접 연결은 작은 칸 · 명시적인 다시 로그인은 공통 창을 유지한다 · 표에는 자리마다의 로그인만 있다", () => {
   const r = got("fl12");
   assert.deepEqual([r.web.sheet, r.web.login], [false, false]);
   assert.deepEqual([r.desk.sheet, r.desk.login, r.desk.card.panel], [false, false, true]);
   assert.deepEqual([r.relogin.login, r.relogin.page, r.relogin.s], [true, false, "Claude에 새로 로그인해 주세요. 지금 로그인을 새 로그인으로 바꿔요."]);
-  assert.deepEqual([r.seat.seat, r.seat.page, r.seat.t], [false, false, HELPER_SEAT_T]);
+  assert.deepEqual([r.relogin.cols, r.relogin.cells, r.relogin.btns], [["AI", "내 컴퓨터", "중앙 컴퓨터"], 2, ["다시 로그인"]], "★ 자료 정리에만 쓰는 계정을 따로 연결하게 하는 칸이 남았다");
 });
 t("FL14 ★ 어느 AI 인지 모르는 알림 — 승인이 필요한 AI 로 간다", () => {
   const r = got("fl14");

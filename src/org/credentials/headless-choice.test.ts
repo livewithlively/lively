@@ -1,4 +1,4 @@
-// 자동 실행 업무의 AI 고르기 · 한도 읽기(#6657) — 순수 판정만. DB 배선은 _headless · headless-harness 가 부른다.
+// 사람 없이 도는 일의 AI 고르기 · 한도 읽기(#6657) — 순수 판정만. DB 배선은 _headless · headless-harness 가 부른다.
 //  걱정하는 두 방향: 계정을 바꿨는데도 지난 계정의 한도에 묶여 멈춰 있는 것 · 어림한 시각을 «그때 풀린다» 로 보이는 것.
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -14,10 +14,10 @@ test("C1 고르지 않았으면 기본 AI 없음 · 넘어가기 켬", () => {
   for (const raw of [undefined, null, {}, [], "x", { default: "grok", fallback: "no" }]) assert.deepEqual(headlessPrefOf(raw), { default: null, fallback: true });
   assert.deepEqual(headlessPrefOf({ default: "codex", fallback: false, login_claude: "x" }), { default: "codex", fallback: false });
 });
-test("C2 화면이 보낸 값 — 준 칸만, 틀린 값은 통째로 거절", () => {
-  assert.deepEqual(headlessPrefPatch({ fallback: false }), { fallback: false });
-  assert.deepEqual(headlessPrefPatch({ default: "claude", login_claude: "2030" }), { default: "claude" });
-  for (const bad of [null, {}, { default: "grok" }, { default: null }, { fallback: "true" }, { default: "claude", fallback: 1 }]) assert.equal(headlessPrefPatch(bad), null);
+test("C2 화면이 보낸 값 — 한도 초과 시 다른 AI 를 쓸지만 받는다. 기본 AI 는 «내 계정» 의 차례로 정한다(#6830)", () => {
+  for (const v of [true, false]) assert.deepEqual(headlessPrefPatch({ fallback: v }), { fallback: v });
+  assert.deepEqual(headlessPrefPatch({ default: "codex", fallback: false, login_claude: "2030" }), { fallback: false }, "다른 칸은 싣지 않는다");
+  for (const bad of [null, {}, [], "x", { default: "claude" }, { fallback: "true" }, { fallback: null }, { fallback: 1 }]) assert.equal(headlessPrefPatch(bad), null);
 });
 test("C3 한도 — 풀리는 시각을 읽었으면 exact", () => {
   assert.deepEqual(limitOf(run(LIMIT), null, failedMs + H), { until: "2026-12-24T00:00:00.000Z", exact: true });

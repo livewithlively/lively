@@ -345,8 +345,8 @@ function managerEditor(m: any | null, reload: () => void) {
   //   «골랐는데 안 듣는다» 가 되므로 syncSensitivity 가 함께 숨긴다.
   const run = runConfig({ harness: m?.harness ?? null, model: m?.model ?? null, effort: m?.effort ?? null }, S);
   const runFields = el('div', {},
-    F('실행 계정', '모순·코드 비교는 AI 가 판정합니다 — 이 사람의 AI 계정으로 돌고, 비용도 그 계정에 붙습니다.', reqPick.el),
-    F('AI 제공자', '「자동」이면 실행 계정이 로그인한 AI 중에서 고릅니다(클로드 우선).', run.harnessSel),
+    F('실행 계정', '모순·코드 비교는 AI 가 판정합니다. 이 사람의 권한으로 자료를 읽습니다. AI 는 에이전트에 할당된 계정과 워크스페이스 계정, 이 사람의 계정을 씁니다.', reqPick.el),
+    F('AI 제공자', '「자동」이면 쓸 수 있는 AI 계정에 맞춰 고릅니다.', run.harnessSel),
     F('모델', '판단이 까다로우면 더 좋은 모델을 권합니다. 정확해지는 만큼 비쌉니다.', run.modelSel),
     F('추론 강도', '높일수록 정확하고 비쌉니다.', run.effortSel),
     run.hint) as HTMLElement;

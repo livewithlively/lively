@@ -376,9 +376,8 @@ export async function handleAuthFailure(
         title: `헤드리스 자격 실패 — ${ctx.requester}`,
         text:
           `위탁 #${ctx.taskId} 이(가) **${ctx.auth.label}** 로 실패했습니다. ${what}\n`
-          + `조치: ${ctx.requester} 님이 내 프로필 ▸ AI 계정 ▸ «자동 실행 업무» 에서 [다시 연결]을 누르게 한 뒤`
-          + `(화면에서 setup-token 을 새로 발급해 저장한다 — #4051), 관리탭에서 ${reenable}${particle(reenable, "을", "를")} 다시 켜세요.`
-          + ` 다시 연결하기 전까지는 재시도해도 같은 결과입니다.\n`
+          + `조치: ${ctx.requester} 님이 환경설정 ▸ AI 계정 ▸ «내 계정» 에서 다시 로그인하게 한 뒤, 관리탭에서 ${reenable}${particle(reenable, "을", "를")} 다시 켜세요.`
+          + ` 다시 로그인하기 전까지는 재시도해도 같은 결과입니다.\n`
           + `판정 근거: ${ctx.auth.evidence}`,
         detail: {
           task_id: ctx.taskId, requester: ctx.requester, cron_job: ctx.cronJobId, lane,

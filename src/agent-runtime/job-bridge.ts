@@ -46,7 +46,7 @@ export function codexScheduleEnv(raw: string | undefined, timeoutSec: number, no
   const auth = info?.mode === "chatgpt" && raw ? JSON.parse(raw) : null;
   const t = auth?.tokens;
   if (auth?.auth_mode !== "chatgpt" || typeof t?.id_token !== "string" || !t.id_token || !info?.accessExp || info.accessExp <= now + (timeoutSec + 60) * 1000) {
-    throw new Error("자동 실행 업무에서 ChatGPT 계정을 다시 연결해 주세요. 작업이 끝날 때까지 유효한 로그인이 필요합니다.");
+    throw new Error("환경설정의 AI 계정에서 ChatGPT 에 다시 로그인해 주세요. 작업이 끝날 때까지 유효한 로그인이 필요합니다.");
   }
   return {
     CODEX_HOME: CONFIG_DIR_PLACEHOLDER,

@@ -500,7 +500,7 @@ export const HUB_COPY = {
   //  연결된 앱의 서랍
   dOk: '연결됨', dGot: '가져옴', dWhere: '모으는 곳', dWay: '가져오는 길', dLast: '마지막으로 가져온 때', dNone: '아직 가져온 것이 없어요',
   dScope: '범위를 바꾸려면 말로 하세요.', dScopeGo: 'AI에게 바꿔 달라고 하기', dScopeEx: '예: 비공개 채널도 모아 줘',
-  pageBack: '가져오기', aiPageT: 'AI 계정', aiPageD: '로그인은 자리마다 따로예요. 내 컴퓨터에서 연 세션은 그 컴퓨터의 로그인을, 중앙 컴퓨터에서 연 세션은 중앙 컴퓨터의 로그인을 씁니다. 수집·증류는 서버가 자동으로 하는 일에 씁니다.',
+  pageBack: '가져오기', aiPageT: 'AI 계정', aiPageD: '로그인은 자리마다 따로예요. 내 컴퓨터에서 연 세션은 그 컴퓨터의 로그인을, 중앙 컴퓨터에서 연 세션은 중앙 컴퓨터의 로그인을 씁니다.',
   dAdv: '수집 · 지식 설정 (고급)', dRe: '다시 로그인', dOff: '연결 끊기', dMore: '연결 방법 자세히', dBack: '‹ 요약으로',
   qbar: '가져오는 중', qNext: '다음',
   needAi: 'AI 계정을 먼저 연결해 주세요. 앱 가져오기는 AI가 합니다.',
@@ -894,7 +894,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   body.hidden = true;
   //  상세 — 한 페이지(원준 2026-12-11 «오른쪽에서 튀어나오는 칸 말고, 가져오기 전 외부 앱 연결 화면처럼»).
   //   앱을 누르면 이 화면 자리에 그 앱의 상세(옛 외부 앱 연결의 앱 상세 그대로)가 서고, 맨 위 [← 가져오기] 로 돌아온다.
-  //   연결한 AI 를 누르면 AI 계정 표(내 설정의 것 그대로 — AI 세션 · 수집·증류 두 로그인)가 선다.
+  //   연결한 AI 를 누르면 AI 계정 표(내 컴퓨터 · 중앙 컴퓨터의 로그인)가 선다.
   const pageBack = el('button', { class: 'cnh-page-back', type: 'button' }, el('span', { 'aria-hidden': 'true', text: '←' }), el('span', { text: HUB_COPY.pageBack })) as HTMLButtonElement;
   const detailBox = el('div', { class: 'cnh-page-body' }) as HTMLElement;
   const page = el('div', { class: 'cnh-page' }, pageBack, detailBox) as HTMLElement;

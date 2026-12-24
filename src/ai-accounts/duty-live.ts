@@ -6,10 +6,10 @@ import { logger } from "../log.js";
 import { blockFrom } from "../agent-runtime/account-plan.js";
 import { SHORT_OUTPUT_CAP } from "../node/task-failure.js";
 import { accessOnlyCodexAuth, parseCodexAuth } from "../org/credentials/codex-auth.js";
-import { LOGIN_RETRY_MS, parseAccount, type Account } from "./choose.js";
-import { dutyStillOpen, dutyTurn, harnessOf, pickDuty, type DutyAsk, type DutyDeps, type DutyStop, type DutyTurn, type LoginSource } from "./duty.js";
+import { accountId, candidates, LOGIN_RETRY_MS, parseAccount, type Account, type Listed, type Provider } from "./choose.js";
+import { dutyStillOpen, dutyTurn, harnessOf, pickDuty, resting, type DutyAsk, type DutyDeps, type DutyHarness, type DutyStop, type DutyTurn, type LoginSource } from "./duty.js";
 import { perTenantState } from "../org/tenant-context.js";
-import { activeHuman, livePicker } from "./live.js";
+import { activeHuman, isAdmin, livePicker } from "./live.js";
 import { BOOT_WAIT_MS, isLoginTag, logins, needMsOf } from "./logins.js";
 import * as store from "./store.js";
 
@@ -20,18 +20,27 @@ async function storedSecret(a: Account): Promise<string | null> {
   const { getMemberSecret, memberOwner } = await import("../org/credentials/member-secret-store.js");
   return (await getMemberSecret(memberOwner(a.id), KIND[a.provider], ""))?.secret?.trim() || null;
 }
-/** 관리자가 «중앙 컴퓨터의 로그인을 팀 작업에 사용» 을 켜 두었나. 껐으면 따로 연결한 것만 쓴다. */
+/** 관리자가 «중앙 컴퓨터의 로그인을 자료 정리에 사용» 을 켜 두었나. 껐으면 따로 연결한 것만 쓴다. */
 const homeAllowed = async (): Promise<boolean> => (await import("../node/sandbox-credentials.js")).sessionLoginLeaseAllowed();
 /**
  * 로그인이 어디 있나(own 은 duty.ts DutyDeps.source). 중앙 홈을 읽는 일은 그 사람의 자리를 켤 수 있다 — 정기 작업이 몇 분마다 부르므로,
- *  따로 연결한 것도 중앙에서 로그인한 기록도 없으면 홈을 열지 않고 답한다(Claude 는 자리를 켜지 않는 확인이 따로 있다).
+ *  따로 연결한 것도 중앙에서 로그인한 기록도 없으면 홈을 열기 전에 로그인 파일이 있는지부터 본다(unrecorded).
  */
 export async function source(a: Account, own: boolean): Promise<LoginSource | null> {
   if (isLoginTag(a.id)) return (await logins.loggedIn(a)) ? "stored" : null;
   const [{ centralLoginAt }, { getMemberSecretPublic, memberOwner }] = await Promise.all([import("../org/credentials/headless-choice.js"), import("../org/credentials/member-secret-store.js")]);
   const [pub, at] = await Promise.all([getMemberSecretPublic(memberOwner(a.id), KIND[a.provider], ""), centralLoginAt(a.id, harnessOf(a.provider))]), stored = !!pub?.has_secret;
-  const src = stored || at ? await logins.sourceOf(a) : a.provider === "anthropic" && (await (await import("../terminal/session-login-lease.js")).claudeSessionLoginPresent(a.id)) ? "home" : null;
+  const src = stored || at ? await logins.sourceOf(a) : await unrecorded(a);
   return src !== "home" || (await homeAllowed()) ? src : own && stored ? "stored" : null;
+}
+
+/** 언제 로그인했는지 적혀 있지 않은 중앙 로그인 — 기록을 남기기 전이나 터미널에서 로그인한 것이다. 있는지는 자리를 켜지 않고 본다. */
+async function unrecorded(a: Account): Promise<LoginSource | null> {
+  if (a.provider === "anthropic") return (await (await import("../terminal/session-login-lease.js")).claudeSessionLoginPresent(a.id)) ? "home" : null;
+  const seen = (await (await import("../org/credentials/headless-connect.js")).sessionLoginsOf(a.id)).codex;
+  //  없다고 답하면 로그인해 둔 사람에게 «연결해 주세요» 를 보내고 업무를 끈다.
+  if (seen === null) throw new Error("중앙 컴퓨터의 ChatGPT 로그인을 확인하지 못했다");
+  return seen ? logins.sourceOf(a) : null;
 }
 
 /** harvest = 갱신 토큰까지 주었나 — 그런 판은 로그인마다 하나씩 돌고, 갱신한 것을 되받는다(node/sandbox-credentials.harvestSandboxReturn). */
@@ -81,6 +90,28 @@ const live = (runner: string): DutyDeps => ({
   ready: async (a, src) => { const l = await lease(a, src, a.id === runner, { waitMs: BOOT_WAIT_MS }); return l.state === "ready" ? "yes" : l.state; },
   now: () => Date.now(),
 });
+/**
+ * 이 사람이 자료 정리를 맡으면, 그 사람의 로그인(using = 그 로그인의 회사, 하나도 없으면 null) 말고 이어서 쓸 수 있는 워크스페이스 로그인들.
+ *  맡을 수 있나 · 화면에 보일 담당의 형편(headless-connect)과 로그인이 없을 때 어느 AI 로 낼지(spareHarness)가 이것 하나를 본다. 로그인이 지금 살아 있는지는 보지 않는다.
+ *   매니지드        차례(duty.ts)에 든 것 모두다.
+ *   직접 설치한 곳  그 사람의 자리에서 돌고 같은 AI 안에서만 잇는다(delegate.ts). 다른 사람이 승격한 로그인은 그리로 보내지 않는다(choose.ts sendable).
+ */
+export async function spareLogins(runner: string, using: Provider | null): Promise<Account[]> {
+  const { workspace } = (await picker.pools({ asker: { kind: "none" }, agentKey: null })).pools, { sandboxAvailable } = await import("../node/sandbox-task.js");
+  const list = workspace.filter((x) => x.kind === "login" && !(x.id === runner && (using === null || x.provider === using)));
+  const bare = (l: readonly Listed[]): Account[] => l.map(({ kind, provider, id }) => ({ kind, provider, id }));
+  if (sandboxAvailable()) return bare(list);
+  const place = { owner: runner, ownerIsAdmin: await isAdmin(runner) }, fit = new Set<string>();
+  for (const provider of using ? [using] : ["anthropic", "openai"] as const) for (const c of candidates({ mine: [], assigned: [], workspace: list }, { asker: { kind: "none" }, provider, keys: false, place })) fit.add(accountId(c.account));
+  return bare(list.filter((x) => fit.has(accountId(x))));
+}
+/** 로그인이 하나도 없는 사람의 정리 업무를 낼 AI — 이어서 쓸 계정 가운데 쉬지 않는 첫째의 것이다. 모두 쉬면 맨 앞의 것, 하나도 없으면 null. */
+export async function spareHarness(runner: string): Promise<DutyHarness | null> {
+  const list = await spareLogins(runner, null), now = Date.now();
+  for (const a of list) if (!resting(await store.blockOf(a), now)) return harnessOf(a.provider);
+  return list[0] ? harnessOf(list[0].provider) : null;
+}
+
 /** 이만큼 내내 확인하지 못했으면 멈춘 것으로 보고 알린다 — 로그인을 읽을 자리가 뜨지 않으면 «곧 된다» 만 되풀이되고, 정기 작업은 정상으로 끝나 아무도 모른다. */
 export const UNSURE_MS = 2 * 60 * 60_000;
 const unsure = perTenantState(() => new Map<string, number>());

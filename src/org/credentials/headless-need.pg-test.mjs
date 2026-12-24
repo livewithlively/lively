@@ -8,6 +8,12 @@
 //  N3 그 작업이 꺼져 있다                                   → 필요 없음
 //  N4 증류기 requester 가 나(앞뒤 공백 포함 · 켜짐)          → 필요
 //  N5 실행 계정이 없다                                      → 필요(no_runner)
+//  N6 그때 중앙 컴퓨터에 그 AI 의 내 로그인이 있다            → 필요 없음(session_login) — Claude 도 ChatGPT 도 같다(#6830)
+//  N7 중앙 로그인을 이 일에 쓰지 않기로 한 워크스페이스        → N5 그대로
+//  N8 그 로그인으로 돈 작업이 실패하고 있다                  → N5 그대로
+//  N9 중앙을 확인하지 못했다 · 공용 로그인이다                → N5 그대로 ★ 모르면서 «필요 없음» 이라 하지 않는다
+import { fakeRelay } from "../../terminal/test-relay.mjs";
+const relay = fakeRelay();
 const DIST = new URL("../../../dist", import.meta.url).href.replace(/\/$/, "");
 const { itemsPool } = await import(`${DIST}/db/client.js`);
 const { headlessStatusFor } = await import(`${DIST}/org/credentials/headless-connect.js`);
@@ -17,10 +23,12 @@ const chk = (n, c, why) => { if (c) { pass++; console.log(`ok  ${n}`); } else { 
 const ME = "pgtest-hn-me", BOSS = "pgtest-hn-boss", JOB = "pgtest-hn-job", LANE = "pgtest-hn-lane";
 const saved = (await itemsPool.query(`SELECT context_job_policy FROM org_runtime_config WHERE id=1`)).rows[0]?.context_job_policy ?? null;
 const claude = async () => (await headlessStatusFor({ memberId: ME, isAdmin: false })).harnesses.find((h) => h.key === "claude");
+const both = async () => (await headlessStatusFor({ memberId: ME, isAdmin: false })).harnesses.map((h) => `${h.key}:${h.needed ? "필요" : "아님"}:${h.need_reason}`).sort().join(" ");
 const setRunner = (m) => itemsPool.query(`UPDATE org_runtime_config SET context_job_policy=$1::jsonb WHERE id=1`, [JSON.stringify(m ? { runner_member: m } : { runner_member: null })]);
 const cleanup = async () => {
   await itemsPool.query(`DELETE FROM org_cron WHERE id=$1`, [JOB]);
   await itemsPool.query(`DELETE FROM org_distiller WHERE key=$1`, [LANE]);
+  await itemsPool.query(`DELETE FROM org_task WHERE requester=$1`, [ME]);
 };
 
 try {
@@ -46,11 +54,22 @@ try {
   await setRunner(null);
   const n5 = await claude();
   chk("N5 실행 계정이 없으면 내 승인이 필요하다(잡을 만든 사람 계정으로 돈다)", n5.needed === true && n5.need_reason === "no_runner", JSON.stringify(n5));
+
+  const NEED = "claude:필요:no_runner codex:필요:no_runner", seat = (await import(`${DIST}/terminal/terminal-isolation.js`)).osUsername((await import(`${DIST}/terminal/terminal-isolation.js`)).memberSlug(ME)), login = (v) => { for (const f of [".claude/.credentials.json", ".codex/auth.json"]) relay.put(seat, f, v ? "{}" : null); };
+  relay.on();
+  const none = await both(); login(true); const n6 = await both(); relay.put(seat, ".claude/.credentials.json", null); const gpt = await both(); login(true);
+  chk("N6 ★ 중앙 컴퓨터에 해 둔 로그인이 있으면 그 AI 는 따로 연결할 것이 없다 — ChatGPT 도 Claude 와 같다", none === NEED && n6 === "claude:아님:session_login codex:아님:session_login" && gpt === "claude:필요:no_runner codex:아님:session_login", JSON.stringify({ none, n6, gpt }));
+  const allow = (v) => itemsPool.query(`UPDATE org_runtime_config SET context_job_session_login=$1 WHERE id=1`, [v]);
+  await allow(false); const n7 = await both(); await allow(true); chk("N7 중앙 로그인을 이 일에 쓰지 않기로 한 워크스페이스에서는 필요하다", n7 === NEED, n7);
+  await itemsPool.query(`INSERT INTO org_task(requester, prompt, harness, status, result, finished_at) VALUES ($1, 'x', 'codex', 'failed', '{"auth_failure":{"label":"401 인증 거부"}}'::jsonb, now())`, [ME]);
+  const n8 = await both(); await itemsPool.query(`DELETE FROM org_task WHERE requester=$1`, [ME]); chk("N8 그 로그인으로 돈 작업이 실패하고 있는 AI 만 필요하다", n8 === "claude:아님:session_login codex:필요:no_runner", n8);
+  relay.broken(true); const n9 = await both(); relay.broken(false); relay.off(); const shared = await both();
+  chk("N9 ★ 중앙을 확인하지 못했거나 구성원마다 홈이 따로 없으면(공용 로그인) 필요 없다고 하지 않는다", n9 === NEED && /codex:필요:no_runner/.test(shared), JSON.stringify({ n9, shared }));
 } catch (e) {
   fail++; console.error("FAIL 예외 —", e?.stack ?? String(e));
 } finally {
   try { await cleanup(); await itemsPool.query(`UPDATE org_runtime_config SET context_job_policy=$1::jsonb WHERE id=1`, [saved == null ? null : JSON.stringify(saved)]); } catch (e) { console.error("cleanup 실패", e?.message); }
-  await itemsPool.end().catch(() => {});
+  await itemsPool.end().catch(() => {}); relay.end();
 }
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

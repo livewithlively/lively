@@ -53,6 +53,12 @@ export interface DutyPick { use: (Candidate & { harness: DutyHarness; from: Duty
  */
 export const REFUSED_HOLD_MS = 6 * 60 * 60_000;
 
+/** 지금은 건너뛸 계정인가 — 한도가 찼거나(limit) 로그인이 거절돼 쉰다(login). 아니면 null. */
+export function resting(b: Pick<AccountState, "limitedUntil" | "refusedAt"> & { again: boolean }, now: number): "limit" | "login" | null {
+  if (b.limitedUntil !== null && now < b.limitedUntil) return "limit";
+  return b.refusedAt !== null && now - b.refusedAt < (b.again ? REFUSED_HOLD_MS : LOGIN_RETRY_MS) ? "login" : null;
+}
+
 /** 쓸 차례. 같은 계정이 두 자리에 있을 수 있다(정해 둔 사람이 그 계정을 승격도 했다). oneOwn = 정해 둔 사람의 로그인 가운데 하나만 쓴다. */
 export async function dutyCandidates(d: Pick<DutyDeps, "active" | "pref" | "pools">, q: DutyAsk): Promise<{ list: Array<Candidate & { from: DutyFrom }>; oneOwn: boolean }> {
   if (!q.runner || !(await d.active(q.runner))) return { list: [], oneOwn: false };
@@ -85,9 +91,8 @@ export async function firstReady<C extends Candidate>(d: Pick<DutyDeps, "block" 
     if (own && oneOwn && ownSeen) continue;
     if (before !== undefined) { ownSeen ||= own && before; continue; }
     const mark = (loggedIn: boolean): void => { seen.set(id, loggedIn); ownSeen ||= own && loggedIn; };
-    const b = await d.block(a);
-    if (b.limitedUntil !== null && now < b.limitedUntil) { mark(true); pass("limit", b.limitedUntil); continue; }
-    if (b.refusedAt !== null && now - b.refusedAt < (b.again ? REFUSED_HOLD_MS : LOGIN_RETRY_MS)) { mark(true); pass("login"); continue; }
+    const b = await d.block(a), rest = resting(b, now);
+    if (rest) { mark(true); pass(rest, rest === "limit" ? b.limitedUntil : null); continue; }
     const src = await d.source(a, own).catch(() => undefined);
     mark(!!src);
     //  내놓은 로그인이 없는 것이다 — 정해 둔 사람 자신의 것이면 예비 자리에서 다시 본다.

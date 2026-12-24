@@ -457,7 +457,7 @@ function capacityReason(t: Pick<DelegateTask, "need_cpu" | "need_ram_mb" | "need
   if (t.exec_profile === ACTION_PROFILE) {
     return { code: "no_nodes", text: `노드 작업 ${t.flags?.action ?? "?"} 을 받을 노드가 없다(${t.node_pref ?? "?"} — 오프라인 · 권한 없음 · 그 컴퓨터의 lively 가 이 작업을 모름(lively update))` };
   }
-  if (!nodes.length) return { code: "no_nodes", text: "가용 노드 없음(쓸 수 있는 노드가 없음 — 위탁은 중앙 + 본인이 등록한 노드 + 관리자가 공유 노드로 지정한 노드에만 갑니다. 공유 노드를 쓰려면 내 셋업토큰 등록이 필요합니다)" };
+  if (!nodes.length) return { code: "no_nodes", text: "가용 노드 없음(쓸 수 있는 노드가 없음 — 위탁은 중앙 + 본인이 등록한 노드 + 관리자가 공유 노드로 지정한 노드에만 갑니다. 공유 노드로 보내려면 환경설정 ▸ AI 계정 맨 아래의 «로그인 정보 직접 넣기»에 Claude 로그인 정보를 넣어 두어야 합니다)" };
   // #1884 — 하네스를 못 띄우는 건 용량 문제가 아니다. 후보 전부가 그 사유면 그렇게 말한다(셋업토큰 안내로 헛다리 짚지 않게).
   if (!nodes.some((n) => n.harnesses.includes(t.harness))) {
     // ⚠ #2128 — "지원하는 노드 없음"이라고 **단정하지 않는다.** 이 목록은 노드가 hello 로 스스로 보고한 것이고,

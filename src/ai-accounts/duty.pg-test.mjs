@@ -9,12 +9,14 @@ import os from "node:os";
 import path from "node:path";
 import "../../scripts/test-apps-root.mjs";   // 기본 앱을 깐다 — 실제 앱 폴더를 건드리지 않게 자리를 임시 폴더로
 import { flowTest, J } from "../messenger/test-world.mjs";
+import { fakeRelay } from "../terminal/test-relay.mjs";
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "duty-")), BIN = path.join(TMP, "bin"), ROOT = path.join(TMP, "tasks"), SOCK = path.join(TMP, "op.sock");
 fs.mkdirSync(BIN); for (const b of ["claude", "codex"]) fs.writeFileSync(path.join(BIN, b), "#!/bin/sh\n", { mode: 0o755 });
 //  중앙 tmux 자리를 0 으로 — 샌드박스를 끈 장면에서 진짜 세션이 뜨지 않게 한다.
 Object.assign(process.env, { LIVELY_HARNESS_BIN_DIR: BIN, LIVELY_TASK_OP_SOCK: SOCK, LIVELY_TASK_DATA_ROOT: ROOT, PUBLIC_URL: "https://w1.app.lvly.io", LIVELY_CENTRAL_TASK_CAP: "0", LIVELY_PROFILES_ROOT: path.join(TMP, "profiles") });
 delete process.env.LIVELY_TASK_SANDBOX;
+const relay = fakeRelay();
 
 // ── 가짜 창구 ──
 const runs = new Map(); let busy = false;
@@ -154,7 +156,7 @@ await flowTest("duty", async ({ chk, owner, T1, withTenant }) => {
     chk(`A9 ★ 나간 사람 · 운영 계정의 이름으로는 남의 계정으로도 돌지 않는다(${who}) — 자료는 그 이름의 권한으로 읽는다`, r.status === "error" && r.t?.ai_account === null && r.t.result?.reason === "no_credential" && !r.run, r); }
 
   // ── 예전 방식의 공용 시트 · 관리자가 끈 중앙 로그인 ──
-  /** 관리자의 «중앙 컴퓨터의 로그인을 팀 작업에 사용». */
+  /** 관리자의 «중앙 컴퓨터의 로그인을 자료 정리에 사용». */
   const sw = (v) => inT(() => itemsPool.query(`UPDATE org_runtime_config SET context_job_session_login = $1`, [v]));
   { await claudeIn("sit", 6); await inT(async () => {
       await itemsPool.query(`INSERT INTO org_agent_account(agent_key, account, chosen_by) VALUES ('old', '{"kind":"service_seat","provider":"anthropic","memberId":"sit"}', 'boss')`);
@@ -221,6 +223,22 @@ await flowTest("duty", async ({ chk, owner, T1, withTenant }) => {
     chk("C8 ★ 샌드박스의 판은 계정 탓에 끝나도 다시 줄을 서지 않는다 — 그 판은 닫고, 다음 차례가 다음 계정을 고른다", r.t?.ai_account === "login:anthropic:sang" && x.status === "failed" && x.result?.account_moves === undefined && n.t?.ai_account === `login:anthropic:${MORE.id}` && n.run?.creds.anthropic === tok(7), { r: r.t, x, n: n.t });
     if (n.run) await end(n.t, claudeSays("끝", false), { ok: true }); await inT(async () => { await store.dropAccount(itemsPool, MORE); await deleteMemberSecret(memberOwner(MORE.id), "claude_setup_token", ""); }); for (const [i, a] of all.entries()) await block(a, was[i]); }
 
+  // ── 언제 로그인했는지 적혀 있지 않은 중앙 ChatGPT 로그인 — 기록을 남기기 전(#6745)이나 터미널에서 로그인했다. 구성원의 홈은 중계 너머에 있다(가짜 중계) ──
+  { const { osUsername, memberSlug } = await at("terminal/terminal-isolation.js"), seat = osUsername(memberSlug("hana")), CODEX = ".codex/auth.json";
+    await inT(() => upsertMember({ id: "hana", display_name: "hana", state: "active", identities: [{ system: "lvly_account", external_id: "duty-hana" }], scopes: ["items", "context", "memory"] }, "pgt"));
+    const was = await blockOf(EXTRA); await block(EXTRA, { limitedUntil: Date.now() + H, refusedAt: null });   // 워크스페이스의 ChatGPT 는 한도다 — 남은 것은 hana 의 것뿐이다
+    relay.on(); const turn = (o = {}) => { logins.forget("hana"); return enq({ requester: "hana", agentKey: null, harness: "codex", lane: "h", ...o }); };
+    relay.asked(seat); const no = await turn(), light = relay.asked(seat), told0 = await notices("hana");
+    chk("E2 중앙에 그 로그인이 없으면 로그인 파일이 있는지만 묻고 그 사람의 자리를 켜지 않는다 — 쓸 계정이 없다고 한 번 알린다", !no.run && no.t?.ai_account == null && light.length > 0 && light.every((x) => x === "sh") && told0 === 1, { no: no.summary, light, told0 });
+    relay.put(seat, CODEX, chatgpt("acct-hana")); relay.broken(true); const n1 = await count(), down = await turn(); relay.broken(false);
+    chk("E3 ★ 중앙을 확인하지 못했으면 이번 차례만 넘긴다 — 로그인해 둔 사람에게 연결하라고 하지 않고 업무도 끄지 않는다", down.status === "ok" && !!down.summary.skipped && !/한도/.test(down.summary.skipped) && (await count()) === n1 && (await notices("hana")) === told0 && (await on()), { down, told: await notices("hana"), on: await on() });
+    const yes = await turn(), sent = JSON.parse(yes.run?.creds["codex-auth"] ?? "{}");
+    chk("E1 ★ 돌리기로 정해 둔 사람이 중앙에 해 둔 ChatGPT 로그인으로 돈다 — 언제 로그인했는지 몰라도 된다", yes.t?.ai_account === "login:openai:hana" && yes.t.status === "running" && sent.tokens?.account_id === "acct-hana" && !JSON.stringify(sent).includes("rt-acct-hana"), { t: yes.t, s: yes.summary }); if (yes.run) await end(yes.t, DONE, { ok: true });
+    await inT(() => itemsPool.query(`INSERT INTO agent(key, name, sponsor_member, created_by, stage) VALUES ('lent', '빌린 계정', 'boss', 'boss', 'working')`)); await inT(() => store.assignAccount(itemsPool, acct("hana", "openai"), { agentKey: "lent", owner: "hana", ref: null }));
+    const lent = await turn({ requester: "won", agentKey: "lent", lane: "lent" });
+    chk("E1' ★ 그 로그인을 에이전트에 할당해 두었으면 그 에이전트가 맡은 업무도 그것으로 돈다", lent.t?.ai_account === "login:openai:hana" && lent.t.status === "running", { t: lent.t, s: lent.summary }); if (lent.run) await end(lent.t, DONE, { ok: true });
+    relay.off(); await inT(() => store.unassignAccount(itemsPool, acct("hana", "openai"), "lent")); await block(EXTRA, was); logins.forget("hana"); }
+
   // ── 종전 길로 남는 것 ──
   await inT(() => itemsPool.query(`UPDATE org_ai_account SET workspace_sort = NULL`));
   { const r = await enq({ requester: "new", agentKey: null });
@@ -235,4 +253,4 @@ await flowTest("duty", async ({ chk, owner, T1, withTenant }) => {
     chk("A8 ★ 계정을 고르다 실패하면 의뢰자의 자격으로 접수한다 — 정리 업무가 서지 않는다", !!r.t && r.t.ai_account === null && r.t.requester === "won" && r.run?.creds.anthropic === tok(1), r); if (r.run) await end(r.t, claudeSays("Failed to authenticate. API Error: 401 OAuth access token has been revoked.")); }
   chk("C5 ★ 계정 칸이 빈 위탁의 인증 거절은 종전 그대로다 — 업무를 멈추고 의뢰자에게 알리고, 계정의 막힘은 적지 않는다", !(await on()) && (await notices("won")) >= 1 && (await inT(() => lastAuthFailureFor("won"))) !== null && (await blockOf(acct("won"))).refusedAt === null, { on: await on(), n: await notices("won") });
 });
-await new Promise((ok) => op.close(ok)); fs.rmSync(TMP, { recursive: true, force: true });
+await new Promise((ok) => op.close(ok)); relay.end(); fs.rmSync(TMP, { recursive: true, force: true });
