@@ -5759,7 +5759,7 @@
   "name": "store_query",
   "scope": null,
   "mcp": true,
-  "mutates": true,
+  "mutates": false,
   "rest": [
    "POST /api/ui/store/:table/query"
   ],
@@ -6993,7 +6993,7 @@
   "rest": [
    "POST /api/ui/record/agents/define"
   ],
-  "input_hash": "1b201ea529fba14b"
+  "input_hash": "b8d0b8a1941eaa8e"
  },
  {
   "name": "feedback_add",
@@ -7314,6 +7314,56 @@
    "POST /api/ui/record/agents/:agent/git-credential/delete"
   ],
   "input_hash": "dbccba381c7399f3"
+ },
+ {
+  "name": "agent_accounts",
+  "scope": "memory",
+  "mcp": false,
+  "mutates": false,
+  "rest": [
+   "GET /api/ui/record/agents/:agent/accounts"
+  ],
+  "input_hash": "3572489fdc698e1a"
+ },
+ {
+  "name": "agent_account_connect",
+  "scope": "memory",
+  "mcp": false,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/record/agents/:agent/accounts/connect"
+  ],
+  "input_hash": "7b5cea2bc2d2e5d6"
+ },
+ {
+  "name": "agent_account_key_set",
+  "scope": "memory",
+  "mcp": false,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/record/agents/:agent/accounts/key"
+  ],
+  "input_hash": "5a9b77502d35ab66"
+ },
+ {
+  "name": "agent_account_key_verify",
+  "scope": "memory",
+  "mcp": false,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/record/agents/:agent/accounts/key/verify"
+  ],
+  "input_hash": "7b5cea2bc2d2e5d6"
+ },
+ {
+  "name": "agent_account_disconnect",
+  "scope": "memory",
+  "mcp": false,
+  "mutates": true,
+  "rest": [
+   "POST /api/ui/record/agents/:agent/accounts/disconnect"
+  ],
+  "input_hash": "7b5cea2bc2d2e5d6"
  },
  {
   "name": "access_request",

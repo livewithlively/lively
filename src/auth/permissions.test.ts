@@ -13,6 +13,7 @@
 //   P9 주체의 권한: 새 값이 실려 있으면 그것만 본다(옛 scope 사본과 합치지 않는다) · 없으면 옛 scope 번역 · 주체가 없으면 빈 것
 //   P10 can: 수준을 안 주면 고치기를 묻는다 · 보기만 가진 사람에게 보기는 통하고 고치기는 안 통한다
 //   P11 위험 권한은 관리 · 자격 · 하네스 설정이고, 옛 위험 scope 가 주는 것과 정확히 같다
+//   P12 에이전트의 실행이 갖는 권한 — 소유자의 신원으로 돌아도 관리 · 자격이 없고 하네스 설정은 보기까지다 · 없던 권한이 생기지 않는다 · 나머지는 그대로다
 //
 //  역할 저장(구성원 행 ↔ 권한):
 //   Q1 저장된 값 읽기 — 모르는 권한 · 모르는 수준 · 객체가 아닌 값 · 객체 내장 이름은 버린다
@@ -25,7 +26,7 @@ import assert from "node:assert/strict";
 import { SCOPES, DANGEROUS_SCOPES, SAFE_SCOPES } from "./scopes.js";
 import {
   PERMISSIONS, PERMISSION_INFO, isPermission, allows, mergeGrants, legacyScopesToGrants, LEGACY_SCOPE_GRANTS,
-  ROLES, ROLE_INFO, ROLE_GRANTS, isRole, intersectGrants, grantsOf, can, DANGEROUS_PERMISSIONS,
+  ROLES, ROLE_INFO, ROLE_GRANTS, isRole, intersectGrants, grantsOf, can, DANGEROUS_PERMISSIONS, runGrants,
   sanitizeGrants, memberGrants, grantsToLegacyScopes, principalGrants, grantsField, cappedGrantsField,
   type Grants, type Level, type Permission,
 } from "./permissions.js";
@@ -121,6 +122,13 @@ test("P7 합의한 역할 표 그대로다", () => {
   for (const r of ROLES) assert.notEqual(ROLE_GRANTS[r].db, "write", `${r} — DB 는 조회 전용이다`);
   assert.equal(ROLE_GRANTS.owner.secrets, "write");
   assert.equal(ROLE_GRANTS.owner.harness, "write");
+});
+
+test("P12 에이전트의 실행은 누구의 신원으로 돌든 위험 권한이 없고, 하네스 설정은 보기까지다", () => {
+  const { admin: _a, secrets: _s, ...rest } = ROLE_GRANTS.owner;
+  assert.deepEqual(runGrants(ROLE_GRANTS.owner), { ...rest, harness: "read" }, "소유자의 신원 — 고치기가 보기로 내려간다");
+  assert.deepEqual(runGrants(ROLE_GRANTS.member), ROLE_GRANTS.member, "구성원은 그대로다");
+  assert.deepEqual([runGrants(ROLE_GRANTS.guest), runGrants({}), runGrants({ content: "read", admin: "read" })], [{ content: "read" }, {}, { content: "read" }], "없던 하네스 보기가 생기지 않는다");
 });
 
 test("P8 교집합은 권한마다 낮은 수준이고, 한쪽에 없으면 없다", () => {

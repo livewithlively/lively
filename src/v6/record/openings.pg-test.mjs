@@ -1,4 +1,4 @@
-// 워크스페이스의 전역 문구가 리브에게도 사람의 세션과 같이 적용되는가 · 리브의 역할이 사람의 세션에 한 번만 실리는가(#6666). 실제 Postgres 필요.
+// 워크스페이스의 전역 문구가 에이전트에게도 사람의 세션과 같이 적용되는가 · 리브의 역할이 사람의 세션에 한 번만 실리는가(#6666). 실제 Postgres 필요.
 //    npm run build && ITEMS_DATABASE_URL=... node src/v6/record/openings.pg-test.mjs
 //  이게 틀리면: 리브만 «${team}» 같은 빈 자리를 받거나, 채널에서 도는 리브의 지시에 몇 사람만 보는 글의 제목이 실리거나, 사람의 세션에 성격 글이 둘 실려 서로 다른 말을 하거나,
 //   관리자가 아닌 책임자가 리브의 역할을 고쳐 모두의 세션에 글을 넣는다.
@@ -8,7 +8,8 @@
 //   P2  몇 사람만 보는 고정한 글 → 채널의 리브에게는 제목도 없다 · 그 글을 보는 사람의 1:1(본인 권한)에는 있다
 //   P3  문구에 자리표시가 없어도 → 리브는 모인 지식의 주제와 고정한 글, 적는 글의 형식을 함께 받는다 · 문구에 이미 있으면 두 번 싣지 않는다
 //   P4  제품 안내를 끈 워크스페이스 → 모인 지식 절이 없다 · 형식을 끈 워크스페이스 → 형식 절이 없다
-//   P5  다른 에이전트 → 이 셋을 받지 않는다(종전 그대로)
+//   P5  기본 에이전트가 아니어도 이 셋을 똑같이 받는다(#6818)
+//   P8  다른 조직 사람이 보는 자리 · 구성원이 맡기지 않은 일 → 기본 에이전트가 아니면 셋 다 싣지 않는다
 //   P6  지식이 늘어 개수만 바뀜 → 정책의 판이 그대로다 · 문구를 고치면 판이 바뀐다
 //   P7  정기 업무 · 깨우기(옛 길) → 같은 글을 채워 싣고 지시 전체의 상한(20,000자)을 넘지 않는다
 //   R1  리브의 역할이 제품의 기본 글 → 사람의 세션은 종전과 한 글자도 다르지 않다
@@ -44,7 +45,11 @@ await policyWorld("openings", async ({ D1, T1, U1, W1, chk, define, inW, itemsPo
   const c3 = await chan();
   chk("★ P3 문구에 자리표시가 없어도 주제 · 고정한 글 · 적는 글의 형식을 받는다 — 볼 수 없는 글은 빠진다", c3.instructions.includes("- sales — 영업") && c3.instructions.includes("doc-open — 모두의 원칙") && c3.instructions.includes("첫 줄에 결론을 쓴다.") && !c3.instructions.includes("하나의 비밀 메모"), c3.instructions.slice(-900));
   const other = (await open({ conv: "other", agent: "closed" })).r.policy;
-  chk("P5 다른 에이전트의 지시에는 싣지 않는다", !other.instructions.includes("- sales — 영업") && !other.instructions.includes("짧게 쓴다.") && !other.instructions.includes("첫 줄에 결론"), other.instructions.slice(-400));
+  chk("★ P5 기본 에이전트가 아니어도 같은 글을 받는다 — 볼 수 없는 글은 빠진다", other.instructions.includes("- sales — 영업") && other.instructions.includes("짧게 쓴다.") && other.instructions.includes("첫 줄에 결론") && !other.instructions.includes("하나의 비밀 메모"), other.instructions.slice(-900));
+
+  const OUTER = { ...T1, hasExternal: true }, BOT = { actor: { system: "slack", externalId: "B1", kind: "automation", memberId: null, standing: "unknown", assurance: "none" }, trigger: "event", createdBy: "boss", appId: null };
+  const far = (await open({ conv: "far", agent: "closed", audience: OUTER })).r.policy, woke = (await open({ conv: null, agent: "closed", requester: BOT, audience: { scope: "group", placeKey: "lively:work:closed", memberId: null, hasExternal: false }, mode: "autonomous" })).r.policy, livFar = (await open({ conv: "far-liv", audience: OUTER })).r.policy;
+  chk("★ P8 다른 조직 사람이 보는 자리와 누가 썼는지 모르는 글이 깨운 일에는 워크스페이스의 문구 · 지식 목록 · 글 형식이 실리지 않는다 — 기본 에이전트는 전과 같다", [far, woke].every((p) => p && !p.instructions.includes("- sales — 영업") && !p.instructions.includes("짧게 쓴다.") && !p.instructions.includes("첫 줄에 결론") && !p.instructions.includes("모두의 원칙")) && livFar.instructions.includes("- sales — 영업") && livFar.instructions.includes("짧게 쓴다."), [far?.instructions.slice(-600), woke?.instructions.slice(-600)]);
 
   const before = (await chan()).version; await sql(W1, `INSERT INTO knowledge(name, title, body_md) VALUES ('more-1', '늘어난 글', '본문')`); await sql(W1, `INSERT INTO knowledge_category(name, category_id, state) SELECT 'more-1', id, 'confirmed' FROM category WHERE key = 'sales'`);
   const same = (await chan()).version; await write("org-defaults", "## 말투\n아주 짧게 쓴다."); const moved = (await chan()).version;

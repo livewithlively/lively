@@ -55,6 +55,8 @@ export interface LivelyUser {
   run?: RunRef;
   // 본인이 확인 단추를 누른 바로 그 호출이면 true(#6666 v6/record/run-gate 만 채운다 — 토큰에는 없다). 이 주체는 그 호출 하나에만 쓰고 버린다.
   confirmed?: true;
+  // 에이전트의 실행을 맡긴 사람(#6818 v6/record/run-gate · access 만 채운다 — 앱 도구일 때만). 에이전트가 만든 앱의 주인이고, 그 앱의 초안을 볼 사람이다.
+  entrustedBy?: string;
   // 이 DB 토큰이 **구성원의 비위험 권한(admin · runtime 밖)을 따르는 토큰**이면 true(#5712 — org/store/tokens.verifyDbToken 이 채운다).
   //  이 자격으로 디바이스 로그인을 승인하거나 본인 토큰을 다시 구울 때, 새 토큰도 구성원을 따르게 구워도 되는가의 근거다
   //  (org/auth/grant-util.credentialFollowsMember). 범위가 고정된 토큰(관리자가 scope 를 골라 구운 것 · OAuth · 앱 토큰)은 없다(undefined).

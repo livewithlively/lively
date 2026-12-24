@@ -37,7 +37,7 @@ import { sessionDirAccess } from "./app-bundle-dir.js";
 import type { StagedSource } from "../apps/install-source.js";
 import {
   APP_VISIBILITIES, appViewFor, canSeeApp, declaredTableNames, draftAppIdFrom, draftByAfterInstall, enabledDenial, isAdminViewer, isAppOwner, isEmptyDraftApp, isOthersPendingVersion,
-  listsAppFor, publishDenial, tablesGoneAtPublish, unpublishDenial, type AppView, type AppVisibility, type Viewer,
+  listsAppFor, ownerFor, ownsDraft, publishDenial, tablesGoneAtPublish, unpublishDenial, viewerOfUser, type AppView, type AppVisibility, type Viewer,
 } from "../apps/visibility.js";   // #4632 공개 범위(나만 · 모두) · #4667 공개 판 · 초안 · 책임자
 import { asPublished, liveTableNames, viewAppFor } from "../apps/app-view.js";
 import { multiFileFallbackHtml } from "../apps/app-front-page.js";
@@ -64,7 +64,7 @@ import { audit } from "../org/store/audit.js";
 
 const actorOf = (u: { userId?: string; email?: string } | undefined): string => u?.userId || u?.email || "unknown";
 const wctx = (u: { userId?: string; email?: string } | undefined, ctx?: { source?: string }) => ({ actor: actorOf(u), source: ctx?.source ?? "web" });
-const viewerOf = (u: LivelyUser | undefined): Viewer => ({ userId: actorOf(u), scopes: u?.scopes ?? [] });
+const viewerOf = (u: LivelyUser | undefined): Viewer => ({ ...viewerOfUser(u), userId: actorOf(u) });
 
 function appId(v: unknown): string {
   const s = String(v ?? "").trim();
@@ -132,7 +132,7 @@ function stateFields(app: store.OrgApp, who: Viewer, view: AppView, origin: stor
     published_by: app.published_by,
     view,
     is_owner: owner,
-    draft: draftPending && (app.draft_by === who.userId || owner || admin) ? { by: app.draft_by, version_no: app.current_version_no } : null,
+    draft: draftPending && (ownsDraft(app, who) || owner || admin) ? { by: app.draft_by, version_no: app.current_version_no } : null,
     build_session: owner || admin ? app.build_session : null,
     empty: isEmptyDraftApp(app),
     can_publish: !isEmptyDraftApp(app) && (app.visibility === "me" || draftPending) && publishDenial(app, who, edit) === null,
@@ -917,7 +917,7 @@ const appSave: Capability = {
           const origin = input.origin_app_id ? await validOrigin(String(input.origin_app_id), id, who) : null;
           //  #4778 — 같은 id 의 앱 폴더가 남아 있으면(지운 앱의 것) 먼저 보관으로 옮긴다. 새 앱은 빈 앱 폴더로 시작한다(못 보면 503).
           await archiveLeftoverAppFolder(id, who.userId);
-          if (!(await store.reserveDraftApp({ id, title: loaded.manifest.title, made_by: who.userId, build_session: sessionId, origin_app_id: origin }, wctx(user, ctx)))) {
+          if (!(await store.reserveDraftApp({ id, title: loaded.manifest.title, made_by: who.userId, owner_member: ownerFor(who), build_session: sessionId, origin_app_id: origin }, wctx(user, ctx)))) {
             throw new HttpError(409, `앱 id '${id}' 를 다른 저장이 막 만들었습니다 — 잠시 뒤 다시 저장하세요`);
           }
           reservedHere = true;
@@ -932,7 +932,7 @@ const appSave: Capability = {
         //   표 변경(칸 지우기·이름·형 바꾸기·조이기 …)은 공개할 때까지 미룬다(설치가 공개 판의 칸을 지킨다 — protect). 새 표·새 칸은 바로 생긴다.
         //  기본 앱(여러 워크스페이스가 나눠 쓰는 공유 표)은 늘 지키므로 미뤄도 할 수 없다 — 초안 표식을 걸기 전에 거절한다.
         if (isBuiltinSource(app0.source)) await assertSharedTablesAccept(id, app0.manifest, loaded.manifest);
-        const claim = published ? await claimDraft(app0, who.userId) : null;
+        const claim = published ? await claimDraft(app0, ownerFor(who)) : null;
         //  #4600 — 이력이 비어 있는 나만 보는 앱을 처음 고치면 지금 상태를 먼저 판으로 떠 둔다(예약만 된 빈 앱은 떠 둘 것이 없다).
         if (!published && !firstFill && (await store.listAppVersions(id)).length === 0) {
           await snapshotCurrentVersion(app0, who.userId, "저장 전 상태");
@@ -944,7 +944,7 @@ const appSave: Capability = {
         //  설치가 실패하면 그 행을 거둔다(best-effort — 남아도 current_version_no 가 안 가리키므로 is_current 가 아니다).
         const versionNo = await insertVersion(id, {
           origin: "member", version: loaded.manifest.version, manifest: loaded.manifest,
-          content_hash: loaded.contentHash, note, saved_by: who.userId,
+          content_hash: loaded.contentHash, note, saved_by: who.userId, saved_for: ownerFor(who) === who.userId ? null : ownerFor(who),
         }, bundled);
         let outcome;
         try {
@@ -956,7 +956,7 @@ const appSave: Capability = {
         } catch (e) {
           await store.deleteAppVersions(id, [versionNo]).catch((err) => logger.warn({ err, id, versionNo }, "설치 실패 뒤 판 행 회수 실패(비치명)"));
           if (reservedHere) await dropEmptyDraft(id, who.userId).catch((err) => logger.warn({ err, id }, "설치 실패 뒤 예약 행 회수 실패(비치명)"));
-          if (claim && claim.before !== who.userId) await store.setAppDraftBy(id, claim.before).catch((err) => logger.warn({ err, id }, "설치 실패 뒤 초안 표식 되돌리기 실패(비치명 — 공개 판 쪽으로 틀린다)"));
+          if (claim && claim.before !== ownerFor(who)) await store.setAppDraftBy(id, claim.before).catch((err) => logger.warn({ err, id }, "설치 실패 뒤 초안 표식 되돌리기 실패(비치명 — 공개 판 쪽으로 틀린다)"));
           throw e;
         }
         await store.setAppCurrentVersion(id, versionNo);
@@ -965,9 +965,9 @@ const appSave: Capability = {
         if (reservedHere || firstFill) {
           const now = await store.getApp(id);
           if (now && now.visibility !== "me") await store.markAppPrivate(id, wctx(user, ctx));
-          if (now && !now.made_by) await store.stampAppCreatorIfMissing(id, who.userId);
+          if (now && !now.made_by) await store.stampAppCreatorIfMissing(id, who.userId, ownerFor(who));
         }
-        if (published) await settleDraft(id, who.userId, (outcome.tables?.deferred.length ?? 0) > 0);
+        if (published) await settleDraft(id, ownerFor(who), (outcome.tables?.deferred.length ?? 0) > 0);
         if (claim?.displaced) await notifyDraftDisplaced({ id, title: loaded.manifest.title }, claim.displaced, who.userId);
         const { pub, pubError } = input.publish === true ? await tryPublish(id, who, wctx(user, ctx)) : { pub: null, pubError: null };
         await pruneVersions(id).catch((err) => logger.warn({ err, id }, "판 보관 정리 실패(비치명 — 다음 저장이 다시 정리)"));
@@ -984,8 +984,8 @@ const appSave: Capability = {
             : `서버(web.server)는 저장만으로 빌드되지 않습니다 — 이 판을 시험하려면 app_server_deploy {app_id:'${id}'}(이 세션에서 빌드 · 몇 분), 사람은 앱 만들기 「이대로 넣기」`,
       };
       //  세션 옆 앱 칸이 이 사건을 받아 그 앱 화면을 다시 띄운다(«N판 · 방금 고침 · 되돌리기»). 공개 판이 바뀌었으면 그 앱을 붙여 둔 사람들에게도.
-      publishAppEvent(who.userId, { kind: "updated", app_id: id, session: null, version_no: versionNo, note, source: ctx?.source });
-      if (r.pub?.changed) for (const m of await attachedMembers(id)) if (m !== who.userId) publishAppEvent(m, { kind: "updated", app_id: id, session: null, version_no: versionNo, note, source: ctx?.source });
+      publishAppEvent(ownerFor(who), { kind: "updated", app_id: id, session: null, version_no: versionNo, note, source: ctx?.source });
+      if (r.pub?.changed) for (const m of await attachedMembers(id)) if (m !== ownerFor(who)) publishAppEvent(m, { kind: "updated", app_id: id, session: null, version_no: versionNo, note, source: ctx?.source });
       const app = await store.getApp(r.outcome.id);
       const state = app?.visibility === "me" ? "me" : app?.draft_by ? "draft" : "published";
       if (r.pubError) throw publishFailed(state === "me" ? `${versionNo}판을 나만 보는 앱으로 저장했습니다` : `${versionNo}판을 초안으로 저장했습니다(저장한 사람만 봅니다)`, r.pubError);
@@ -1108,7 +1108,7 @@ const appVersions: Capability = {
     return {
       app_id: id, current_version_no: sees ?? app.current_version_no, builtin_version: app.builtin_version, overrides_builtin: isOverrideSource(app.source), versions,
       visibility: app.visibility, published_version_no: app.visibility === "all" ? (pubNo ?? versions.find((v) => v.is_published)?.version_no ?? null) : null,
-      draft: app.visibility === "all" && app.draft_by && (app.draft_by === who.userId || isAppOwner(app, who) || isAdminViewer(who)) ? { by: app.draft_by, version_no: app.current_version_no } : null,
+      draft: app.visibility === "all" && app.draft_by && (ownsDraft(app, who) || isAppOwner(app, who) || isAdminViewer(who)) ? { by: app.draft_by, version_no: app.current_version_no } : null,
     };
   },
 };
@@ -1244,7 +1244,7 @@ const appRevert: Capability = {
       const keepTables = published ? declaredTableNames(published.manifest) : [];
       const protect = published && target !== published.no ? declaredColumnsOf(published.manifest) : undefined;
       let deferred: Array<{ table: string; change: string }> = [];
-      const claim = published ? await claimDraft(app, who.userId) : null;
+      const claim = published ? await claimDraft(app, ownerFor(who)) : null;
       try {
         const builtinLineage = isBuiltinSource(app.source);
         const dir = builtinAppDir(id);
@@ -1279,19 +1279,19 @@ const appRevert: Capability = {
           }
         }
       } catch (e) {
-        if (claim && claim.before !== who.userId) await store.setAppDraftBy(id, claim.before).catch((err) => logger.warn({ err, id }, "되돌리기 실패 뒤 초안 표식 되돌리기 실패(비치명 — 공개 판 쪽으로 틀린다)"));
+        if (claim && claim.before !== ownerFor(who)) await store.setAppDraftBy(id, claim.before).catch((err) => logger.warn({ err, id }, "되돌리기 실패 뒤 초안 표식 되돌리기 실패(비치명 — 공개 판 쪽으로 틀린다)"));
         throw e;
       }
       if (claim?.displaced) await notifyDraftDisplaced({ id, title: app.title }, claim.displaced, who.userId);
       await store.setAppCurrentVersion(id, target).catch((err) => logger.warn({ err, id, target }, "되돌린 판 번호 기록 실패(비치명 — is_current 는 해시로 판정)"));
       //  공개 판 그 자체로 되돌렸으면 초안이 없다 — 해시로 견주지 않는다: 못 박아 둔 판(저장 전 상태 · 되돌리기 직전)의 파일은 DB 에서 다시 엮은 것이라
       //   다시 깔면 내용 해시가 원래와 달라질 수 있다(매니페스트 재직렬화). 그 밖의 판은 해시로 맞춘다.
-      if (published) { if (target === published.no) await store.setAppDraftBy(id, null); else await settleDraft(id, who.userId, deferred.length > 0); }
+      if (published) { if (target === published.no) await store.setAppDraftBy(id, null); else await settleDraft(id, ownerFor(who), deferred.length > 0); }
       const { pub, pubError } = input.publish === true ? await tryPublish(id, who, wctx(user, ctx)) : { pub: null, pubError: null };
       await pruneVersions(id).catch((err) => logger.warn({ err, id }, "판 보관 정리 실패(비치명)"));
       return { app: await store.getApp(id), version_no: target, changed: true, published: !!pub?.changed, deferred: pub?.changed ? [] : deferred, pubError };
     });
-    if (result.changed) publishAppEvent(who.userId, { kind: "updated", app_id: id, session: null, version_no: target, note: `되돌림 → ${target}판`, source: ctx?.source });
+    if (result.changed) publishAppEvent(ownerFor(who), { kind: "updated", app_id: id, session: null, version_no: target, note: `되돌림 → ${target}판`, source: ctx?.source });
     //  #4484 서버 앱 — 공개까지 했으면 공개 판의 서버를 옮기고(기다린다), 되돌리기만이면 그 판의 빌드가 있을 때 cur 를 뒤에서 따라가게 한다
     //   (빌드 없음 · 함수 판을 새로 올리면 수십 초 — 되돌리기 응답을 붙잡지 않는다). 빌드가 없던 판이면 서버는 그대로다(app_server_status 에 보인다).
     let server: Awaited<ReturnType<typeof afterPublishServer>> | { state: "following"; following: true; message: string } | null = null;
@@ -1307,7 +1307,7 @@ const appRevert: Capability = {
         server = { state: "following", following: true, message: "그 판의 서버 빌드가 있으면 뒤에서 cur 를 옮깁니다 — app_server_status 로 보세요" };
       }
     }
-    if (result.published) for (const m of await attachedMembers(id)) if (m !== who.userId) publishAppEvent(m, { kind: "updated", app_id: id, session: null, version_no: target, note: `되돌림 → ${target}판`, source: ctx?.source });
+    if (result.published) for (const m of await attachedMembers(id)) if (m !== ownerFor(who)) publishAppEvent(m, { kind: "updated", app_id: id, session: null, version_no: target, note: `되돌림 → ${target}판`, source: ctx?.source });
     const after = result.app;
     if ("pubError" in result && result.pubError) {
       throw publishFailed(after?.visibility === "me" ? `${target}판으로 되돌렸습니다` : `${target}판으로 되돌렸습니다(초안 — 되돌린 사람만 봅니다)`, result.pubError);
@@ -1350,8 +1350,8 @@ const appVisibilitySet: Capability = {
       const out = await store.withAppInstallLock(id, () => publishCurrent(id, who, wctx(user, ctx)));
       if (out.changed) {
         const ev = { kind: "updated" as const, app_id: id, session: null, version_no: out.version_no ?? undefined, note: `${out.version_no ?? ""}판 공개`, source: ctx?.source };
-        publishAppEvent(who.userId, ev);
-        for (const m of await attachedMembers(id)) if (m !== who.userId) publishAppEvent(m, ev);
+        publishAppEvent(ownerFor(who), ev);
+        for (const m of await attachedMembers(id)) if (m !== ownerFor(who)) publishAppEvent(m, ev);
         //  #4684 — 다시 공개하면 «나만» 일 때 떨어졌던 남의 세션에 앱 폴더가 다시 붙는다.
         resyncSessionsWithApp(id, "공개");
       }
@@ -1371,7 +1371,7 @@ const appVisibilitySet: Capability = {
       //  초안이 걸려 있으면 막는다 — 「나만」 의 판은 하나(설치된 상태)라 남의 초안이 책임자의 판이 되고, 다시 공개하면 아무도 「공개하기」 를 누르지 않은
       //   그 초안이 나간다(격리 리뷰 2-3). 초안을 공개하거나 공개 판으로 되돌린 뒤(app_revert) 바꾸게 한다.
       if (app.draft_by) {
-        throw new HttpError(409, `「${app.title || id}」 에 ${app.draft_by === who.userId ? "내" : `${app.draft_by} 님의`} 초안이 걸려 있어 「나만」 으로 바꿀 수 없습니다 — 초안을 공개하거나, 판 목록에서 공개 판(${app.published_version_no ?? "?"}판)으로 되돌린 뒤 바꾸세요`);
+        throw new HttpError(409, `「${app.title || id}」 에 ${ownsDraft(app, who) ? "내" : `${app.draft_by} 님의`} 초안이 걸려 있어 「나만」 으로 바꿀 수 없습니다 — 초안을 공개하거나, 판 목록에서 공개 판(${app.published_version_no ?? "?"}판)으로 되돌린 뒤 바꾸세요`);
       }
       await store.markAppPrivate(id, wctx(user, ctx));
       //  조직 동의는 모두가 보는 앱에 한 것이다 — 「나만」 으로 되돌리면 함께 거둔다. 남겨 두면 다시 공개하는 순간 관리자가 모르는 사이에 예전 동의가 되살아난다(격리 리뷰).
@@ -1381,8 +1381,8 @@ const appVisibilitySet: Capability = {
     //  붙여 둔 다른 사람들의 앱 칸이 곧바로 다시 읽게 — 그 사람들에겐 이제 없는 앱이다(격리 리뷰 2-5).
     if (changed) {
       const ev = { kind: "updated" as const, app_id: id, session: null, note: "「나만」 으로 바꿈", source: ctx?.source };
-      publishAppEvent(who.userId, ev);
-      for (const m of await attachedMembers(id)) if (m !== who.userId) publishAppEvent(m, ev);
+      publishAppEvent(ownerFor(who), ev);
+      for (const m of await attachedMembers(id)) if (m !== ownerFor(who)) publishAppEvent(m, ev);
       //  #4684 — 남이 붙여 둔 세션에서는 그 앱 폴더도 떨어진다(붙인 사람이 이제 못 보는 앱 — folderAppsFor).
       resyncSessionsWithApp(id, "「나만」 으로 바꿈");
     }

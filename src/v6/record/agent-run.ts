@@ -6,8 +6,7 @@ import { noteNames, noteView } from "../../ai-accounts/note.js";
 import { itemsPool } from "../../db/client.js";
 import { HttpError } from "../../http-error.js";
 import type { Routine } from "./agent-spec.js";
-import { toolMeta, type Q, type Row } from "./service.js";
-import { toolCandidates } from "../../mcp/mcp-surface.js";
+import type { Q, Row } from "./service.js";
 
 /** 리듬 행의 id — 앱 설치의 'app:<앱>:<key>' 와 같은 앵커. 일반 크론 도구(cron_set)는 콜론 id 를 받지 않는다. */
 export const routineCronId = (agentKey: string, routine: string): string => `agent:${agentKey}:${routine}`;
@@ -171,85 +170,6 @@ async function coreRunsOf(q: Q, agent: Row, limit: number, viewer: { member?: st
 export async function runsOfAgent(q: Q, agent: Row, limit = 20, viewer: { member?: string | null; admin?: boolean } = {}): Promise<Row[]> {
   const all = [...await coreRunsOf(q, agent, limit, viewer), ...await oldRunsOf(q, agent, limit)];
   return all.sort((a, b) => +new Date(b.at) - +new Date(a.at)).slice(0, limit);
-}
-
-/**
- * 고를 수 있는 손발 — 그 에이전트를 돌리는 앱이 동의받은 도구(매니페스트 permissions.tools) 가운데 기록 도구가 아닌 것.
- *  기록 도구는 늘 켜져 있어(ceiling.ts) 고르지 않는다. 그 앱 밖의 도구는 여기 보이지 않는다.
- *  이름 · 설명은 도구 후보(mcp-surface)에서 — 지금 이 게이트웨이에 없는 도구는 빠진다.
- */
-/**
- * 앱 문맥이 있어야 도는 도구(#5827 1단계) — 앱 토큰의 appId 로 «어느 앱의 표 · 알림 · 자격 · 작업» 인지 정한다. 에이전트는 자기 신원(구성원 토큰 · appId 없음)으로
- *  일하므로 이 도구들은 부르면 실패한다. 손발 후보에서도, 손발을 정하지 않은 에이전트의 호환 상한(그 앱 작업의 선언)에서도 뺀다(격리 리뷰 R1 F9).
- *  앱의 표를 에이전트가 쓰는 길(신원–앱 매핑)은 4단계에서 연다.
- */
-export function isAppContextTool(name: string): boolean {
-  return name.startsWith("store_") || APP_CONTEXT_TOOL_SET.has(name);
-}
-const APP_CONTEXT_TOOL_SET: ReadonlySet<string> = new Set(["app_notify", "app_credential_call", "slack_bridge_call", "slack_bridge_file",
-  "app_job_start", "app_job_get", "app_jobs", "app_job_cancel", "session_app_attach", "session_app_detach", "session_apps"]);
-
-/** 손발 후보의 묶음 — 화면이 묶어 보인다. */
-export function toolGroupOf(name: string): string {
-  const pre: Array<[RegExp, string]> = [[/^knowledge_|^category_/, "지식"], [/^source_/, "자료"], [/^(project|task|board)_/, "프로젝트 · 태스크"],
-    [/^activity_/, "활동"], [/^repo_/, "코드 저장소"], [/^db_/, "데이터"], [/^nas_|^file_/, "파일 · 공유 폴더"], [/^team_|^whoami$/, "사람 · 팀"], [/^bridge_/, "바깥 앱"],
-    [WORKSPACE_READ_RE, "워크스페이스 설정 보기"]];
-  return pre.find(([re]) => re.test(name))?.[1] ?? "그 밖";
-}
-
-/**
- * 손발로 고를 수 있는 도구인가(#5827 1단계 · 격리 리뷰 R2 S5) — **허용 목록**이다. 에이전트는 자기 신원으로 일하고, 그 신원의 권한(관리자가 정한다)이
- *  할 수 있는 일의 끝이다. 그런데 어떤 도구는 그 끝을 넘는 일을 한다 — 그래서 묶음으로 열고, 묶음 안에서도 막는다.
- *  연다: 라이블리 안에서 읽고 일하는 묶음(지식 · 자료 · 프로젝트 · 태스크 · 활동 · 데이터 조회 · 코드 읽기 · 팀 · 파일 주소 · 공유 폴더 읽기).
- *  막는다(묶음 밖이라 안 열린다): 자기 계정 · 연결 · 동의(me_*) · 워크스페이스 연결 · 승격 · 초대(workspace_*) · 정기 작업(cron_*) · 실행 띄우기(agent_job_run ·
- *   app_ai_run · delegate_* · broker_run) · 세션(session_* 중 실행 토큰으로 자기 작업만 조정하는 session_resources 제외) · 앱 만들기 · 앱 문맥(app_* · store_* — 4단계) · 바깥 전송 · 바깥 읽기(browser_* · link_preview ·
- *   슬랙 · 깃허브 … — 2단계에서 앱마다 범위와 함께) · 관리(org_*).
- *  묶음 안에서도 막는다: 지우기 · 비우기 · 되살리기(사람의 일) · 공개범위 · 구성원 바꾸기(누가 보는지를 바꾼다) · 저장소 만들기 · 이름 바꾸기 · 카테고리 고치기(조직의 틀).
- *  읽기만 연다(#6666): 워크스페이스가 어떻게 돌아가는지 — 수집 · 증류 · 정기 작업 · 하네스 · 사람 목록. 일반 구성원이면 누구나 보는 것이다. 바꾸는 것은 위와 같이 막는다.
- */
-const AGENT_TOOL_FAMILIES: readonly string[] = ["knowledge_", "source_", "project_", "task_", "board_", "activity_", "repo_", "team_", "file_", "nas_", "category_"];
-//  bridge_post — 바깥 앱에 쓰기(#5827 2단계). 손발로 골라도 그 에이전트의 쓰기 범위(agent.writes) 밖에는 쓰지 못한다.
-const AGENT_TOOL_SINGLES: ReadonlySet<string> = new Set(["db_query", "db_schema", "db_sources", "whoami", "context_overview", "debt_list", "list_unmapped", "bridge_post", "session_move", "session_resources"]);
-const AGENT_TOOL_DENY: readonly RegExp[] = [
-  /(_delete|_purge|_trash|_restore|_remove)(_v6)?$/,
-  /^project_(set_access|set_members|list_set_members|list_set_teams|list_set_settings|list_delete|folder_delete)(_v6)?$/,
-  /^repo_(create|delete|rename|deprecate|set_source|refresh)$/,
-  /^category_(create|update|edge_set|group_upsert|set_repos)$/,
-  /^nas_manage$/, /^shared_folder_acl_set$/,
-];
-const WORKSPACE_READ_RE = /^(org|cron|collect|feed_target)_|^(shared_folder_acl_get|deleted_list)$/;
-//  부르는 사람 자신의 연결 · 실행을 보거나, 사람이 누를 링크 · 화면을 돌려주는 것 — 에이전트에게는 뜻이 없다.
-const WORKSPACE_READ_SKIP: ReadonlySet<string> = new Set(["org_app_ui", "org_slack_app_manifest", "org_outlook_admin_consent", "org_connect_registration", "org_collect_scope_options", "org_github_connect_status",
-  "org_liv_answers", "org_mcp_server_presets", "org_http_tool_presets", "org_asset_prefs", "collect_claude_run_get", "collect_unit_find", "org_app_activity", "org_classifier_list",
-  //   상태와 목록이 아니라 담긴 내용이 나온다(실행 로그 · 자료 표본 · 채널 이름 · 사람의 외부 계정) — 에이전트의 답은 그 채널에 있는 사람이 모두 본다.
-  "org_connector_run_log", "org_auto_run_detail", "org_distill_duty_preview", "org_distill_duty_category_preview", "org_source_channels", "org_manager_findings", "org_connector_members"]);
-/** reads 는 읽기만 하는 도구인가(mcp-surface 의 mutates === false). 모르면 넘기지 않는다 — 워크스페이스 설정 묶음은 읽기로 확인된 것만 연다. */
-export function agentToolAllowed(name: string, reads = false): boolean {
-  if (isAppContextTool(name)) return false;
-  if (WORKSPACE_READ_RE.test(name)) return reads && !WORKSPACE_READ_SKIP.has(name);
-  if (!(AGENT_TOOL_SINGLES.has(name) || AGENT_TOOL_FAMILIES.some((p) => name.startsWith(p)))) return false;
-  return !AGENT_TOOL_DENY.some((re) => re.test(name));
-}
-
-/**
- * 에이전트가 고를 수 있는 손발(#5827 1단계 · 대표 결정 2026-12-02) — 돌리는 앱의 동의 목록이 아니라 게이트웨이 도구 가운데 허용 목록(agentToolAllowed) 안에서 고른다.
- *  빼는 것: 기록 도구(늘 켜져 있다) · 메타 도구 · 관리자 · 실행 환경 범위 도구(에이전트 구성원은 관리자가 될 수 없다).
- */
-export async function agentToolChoices(base: readonly string[] = []): Promise<Array<{ name: string; title: string; description: string; group: string }>> {
-  const baseSet = new Set(base);
-  const out: Array<{ name: string; title: string; description: string; group: string }> = [];
-  for (const c of toolCandidates()) {
-    //  기록 도구(늘 켜짐)는 기록 서비스의 등록(toolMeta)으로 뺀다 — base 를 주면 그것도 뺀다(실행 접수는 능력 층의 이름 목록을 준다).
-    if (baseSet.has(c.name) || toolMeta(c.name) || !agentToolAllowed(c.name, c.mutates === false)) continue;
-    if (c.scope === "admin" || c.scope === "runtime" || c.need?.perm === "admin" || c.need?.perm === "secrets") continue;
-    out.push({ name: c.name, title: c.title, description: String(c.description ?? "").split("\n")[0].slice(0, 160), group: toolGroupOf(c.name) });
-  }
-  return out.sort((a, b) => a.group.localeCompare(b.group) || a.name.localeCompare(b.name));
-}
-
-/** 손발로 받을 수 있는 이름(agent_define 이 본다). */
-export async function agentToolNames(base: readonly string[] = []): Promise<Set<string>> {
-  return new Set((await agentToolChoices(base)).map((c) => c.name));
 }
 
 /** 그 에이전트에게 남긴 피드백(최근 것부터) — 누가 · 언제 · 전달됐나. */

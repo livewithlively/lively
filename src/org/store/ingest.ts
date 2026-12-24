@@ -40,8 +40,8 @@ function normMatch(v: string | null | undefined): string | null {
   return s === "" ? null : s;
 }
 
-// #783 프리셋 규칙(관리탭 스위치가 관리)은 id 없이도 preset 키로 찾아 갱신한다 — 스위치 토글이 중복 행을 만들지 않게.
-export async function upsertIngestPolicy(input: IngestPolicyUpsertInput, actor?: string, source?: string): Promise<IngestPolicyRow> {
+/** 저장될 값 — 적지 않은 칸은 지금 값이 아니라 기본값이다(통째로 바꾸는 저장). 확인 카드(#6818)도 이것으로 «바꾼 뒤» 를 적는다. */
+export function ingestPolicyValues(input: IngestPolicyUpsertInput): Omit<IngestPolicyRow, "id" | "updated_at"> {
   const action = input.action ?? "confirm";
   if (!["auto", "confirm", "drop"].includes(action)) throw new Error("action 은 auto|confirm|drop");
   const actionUpdate = input.action_update ?? "auto";
@@ -50,7 +50,7 @@ export async function upsertIngestPolicy(input: IngestPolicyUpsertInput, actor?:
   if (prov !== null && !["authored", "observed"].includes(prov)) throw new Error("match_provenance 는 authored|observed 또는 비움");
   const actorKind = normMatch(input.match_actor_kind);
   if (actorKind !== null && !["ai", "human"].includes(actorKind)) throw new Error("match_actor_kind 는 ai|human 또는 비움");
-  const vals = {
+  return {
     enabled: input.enabled ?? true,
     match_category: normMatch(input.match_category),
     match_system: normMatch(input.match_system),
@@ -67,6 +67,11 @@ export async function upsertIngestPolicy(input: IngestPolicyUpsertInput, actor?:
     priority: Number.isFinite(input.priority) ? Math.trunc(input.priority as number) : 0,
     note: input.note === undefined || input.note === "" ? null : input.note,
   };
+}
+
+// #783 프리셋 규칙(관리탭 스위치가 관리)은 id 없이도 preset 키로 찾아 갱신한다 — 스위치 토글이 중복 행을 만들지 않게.
+export async function upsertIngestPolicy(input: IngestPolicyUpsertInput, actor?: string, source?: string): Promise<IngestPolicyRow> {
+  const vals = ingestPolicyValues(input);
   // 대상 행 결정 — id 우선, 없으면 preset 키(스위치 경로).
   let targetId = input.id ?? null;
   if (!targetId && vals.preset) {

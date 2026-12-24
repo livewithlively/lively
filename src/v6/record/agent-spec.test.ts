@@ -20,6 +20,7 @@
 //   E1 판정 한 줄(만들기) — 이름 · 책임자(표시 이름) · 단계 · 돌리는 앱 · 손발 · 리듬. 앱 · 손발 · 리듬이 없으면 그 칸을 적지 않는다. 이름이 없으면 key
 //   E2 판정 한 줄(고치기 · 전 값을 앎) — 이름 · 단계 · 책임자 · 돌리는 앱은 «전 → 뒤» · 칸 이름(영어) · 날 값을 쓰지 않는다 · 앱이 없으면 «기본 앱»
 //   E3 긴 글 — 맡은 역할 · 일하는 방식은 바뀐다는 것만 · 일하는 방식을 비우면 «비움»
+//   E4b 구성원과 같은 기본 도구를 쓰는 에이전트의 손발 — 더한 것으로 적는다 · 기본 도구에서 뺀 것과 다시 쓰는 것(#6818)
 //   E4 손발 — 둘 다 고른 목록이면 더한 것(+) · 뺀 것(−)만 · 한쪽이 «고르지 않음» · «기록 도구만» 이면 무엇에서 무엇으로 · 경계: 6개까지 적고 7개째부터 «외 n개»
 //   E5 리듬 — 더함 · 뺌 · 고침(이름 · 시각 · 할 일) · 켬 · 끔 · 객체가 «[object Object]» 로 새지 않는다
 //   E6 바뀌지 않은 칸은 적지 않는다 · 아무것도 안 바뀌면 «바뀌는 것 없음»
@@ -122,7 +123,7 @@ t("I6 피드백 절 — 이름에 줄바꿈 · «[책임자]» 를 넣어 책임
 });
 
 const NAMES = { member: (id: string) => ({ "m-kim": "김하나", "m-park": "박둘" } as Record<string, string>)[id] ?? id, app: (id: string) => (id === "agents" ? "«에이전트»(agents)" : id) };
-const NOW = { key: "raon", name: "라온", stage: "working", sponsor_member: "m-kim", app_id: "agents", charter_md: "맥락을 지킨다", instructions_md: "숫자부터",
+const NOW = { key: "raon", name: "라온", stage: "working", sponsor_member: "m-kim", app_id: "agents", charter_md: "맥락을 지킨다", instructions_md: "숫자부터", like_member: false,
   tools: ["knowledge_search", "knowledge_get"], routines: [R({ key: "scrum" }), R({ key: "measure", title: "측정", cron: "0 10 * * 1-5" })] };
 const fx = (patch: Record<string, unknown>, before: Record<string, unknown> | null = NOW): string => agentChangeEffect({ patch }, before, NAMES);
 
@@ -130,7 +131,11 @@ t("E1 판정 한 줄(만들기) — 이름 · 책임자 · 단계 · 앱 · 손�
   assert.equal(agentChangeEffect({ create: { key: "raon", name: "라온", sponsor_member: "m-kim", stage: "working", app_id: "agents" } }, null, NAMES),
     "새 에이전트를 만든다: «라온» — 책임자 김하나 · 단계 일하는 중 · 돌리는 앱 «에이전트»(agents)");
   assert.equal(agentChangeEffect({ create: { key: "ops", sponsor_member: "m-x", stage: "learning", tools: [], routines: [R()] } }, null, NAMES),
-    "새 에이전트를 만든다: «ops» — 책임자 m-x · 단계 파악하는 중 · 손발 기록 도구만 · 리듬 «아침 스크럼»");
+    "새 에이전트를 만든다: «ops» — 책임자 m-x · 단계 파악하는 중 · 리듬 «아침 스크럼»", "구성원과 같은 기본 도구를 쓰는 것이 기본이라, 더한 것이 없으면 적지 않는다");
+  assert.equal(agentChangeEffect({ create: { key: "ops", sponsor_member: "m-x", tools: ["bridge_post"], tools_off: ["cron_set"] } }, null, NAMES),
+    "새 에이전트를 만든다: «ops» — 책임자 m-x · 단계 파악하는 중 · 더한 손발 bridge_post · 기본 도구에서 뺌 cron_set");
+  assert.equal(agentChangeEffect({ create: { key: "ops", sponsor_member: "m-x", like_member: false, tools: [] } }, null, NAMES),
+    "새 에이전트를 만든다: «ops» — 책임자 m-x · 단계 파악하는 중 · 구성원과 같은 기본 도구를 쓰지 않는다(손발에서 고른 것만) · 손발 기록 도구만");
 });
 t("E2 고치기 — 이름 · 단계 · 책임자 · 앱은 «전 → 뒤», 칸 이름 · 날 값이 없다, 앱이 없으면 «기본 앱»", () => {
   const s = fx({ name: "라온2", stage: "paused", sponsor_member: "m-park", app_id: null });
@@ -149,6 +154,15 @@ t("E4 손발 — 더한 것 · 뺀 것만, 한쪽이 «고르지 않음 · 기�
   const six = Array.from({ length: 6 }, (_, n) => `tool_${n}`), seven = [...six, "tool_6"];
   assert.equal(fx({ tools: [...NOW.tools, ...six] }), `에이전트를 고친다 — 손발 ${six.map((x) => `+${x}`).join(" ")}`);
   assert.equal(fx({ tools: [...NOW.tools, ...seven] }), `에이전트를 고친다 — 손발 ${six.map((x) => `+${x}`).join(" ")} 외 1개`);
+});
+t("E4b 구성원과 같은 기본 도구를 쓰는 에이전트 — 고른 목록은 더한 것이고, 비어 있으면 더한 것이 없는 것이다", () => {
+  const LIKE = { ...NOW, like_member: true }, FRESH = { ...NOW, like_member: null, tools: null };
+  assert.equal(fx({ tools: [] }, LIKE), "에이전트를 고친다 — 더한 손발 2개 → 없음");
+  assert.equal(fx({ tools: ["bridge_post"] }, FRESH), "에이전트를 고친다 — 더한 손발 없음 → bridge_post", "정하지 않은 에이전트도 기본 도구를 쓴다");
+  assert.equal(fx({ tools: [] }, FRESH), "에이전트를 고친다(바뀌는 것 없음)");
+  assert.equal(fx({ like_member: false, tools: [] }, LIKE), "에이전트를 고친다 — 구성원과 같은 기본 도구를 쓰지 않는다(손발에서 고른 것만) · 손발 2개 → 기록 도구만");
+  assert.equal(fx({ like_member: true }, NOW), "에이전트를 고친다 — 구성원과 같은 기본 도구를 쓴다");
+  assert.equal(fx({ tools_off: ["cron_set", "file_url"] }, { ...LIKE, tools_off: ["file_url", "task_create_v6"] }), "에이전트를 고친다 — 기본 도구에서 뺌 cron_set · 다시 씀 task_create_v6");
 });
 t("E5 리듬 — 더함 · 뺌 · 고침 · 켬 · 끔, 객체가 새지 않는다", () => {
   const s = fx({ routines: [R({ key: "scrum", enabled: false }), R({ key: "weekly", title: "주간 회고", cron: "0 10 * * 1" })] });

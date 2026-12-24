@@ -313,7 +313,7 @@ export interface RunOpening { id: string; body: string; /** 자리가 모자라 
 const RUN_WIKI_LINES = 120;
 /**
  * 에이전트의 실행에 실을 시작 문구(#6666) — 사람의 세션과 같은 글을 같은 방법으로 채운다. 자리표시(\${team} · \${categories} · \${wiki})를 그대로 두면 에이전트만 빈 글을 받는다.
- *  own 은 워크스페이스가 적은 문구다. likePeople 이면(기본 에이전트) 사람의 세션이 함께 받는 이 워크스페이스의 것 둘을 더한다: 라이블리에 적는 글의 형식, 모인 지식의 주제와 고정해 둔 글.
+ *  own 은 워크스페이스가 적은 문구다. likePeople 이면(다른 조직 사람이 보거나 구성원이 맡기지 않은 일이 아니면) 사람의 세션이 함께 받는 이 워크스페이스의 것 둘을 더한다: 라이블리에 적는 글의 형식, 모인 지식의 주제와 고정해 둔 글.
  *   제품의 사용 안내에서 나머지(세션 · 워크트리 · 화면 쓰는 법)는 사람의 작업 세션을 위한 글이라 싣지 않는다. 안내를 끈 워크스페이스에는 뒤의 것도 싣지 않는다.
  *  ★ 개수처럼 저절로 바뀌는 값은 넣지 않는다 — 실행 정책의 판(version)은 «설정이 바뀌었나» 를 말한다.
  */
@@ -321,15 +321,14 @@ export async function runOpenings(own: readonly RunOpening[], memberId: string, 
   const { substituteBlocks } = await import("./knowledge-index.js");
   const { categoryMap, ...rest } = await indexBlocksFor(memberId), blocks = { ...rest, categoryMap: categoryMap.map((c) => ({ ...c, active_units: 0 })) };
   const out: RunOpening[] = own.map((x) => ({ id: x.id, body: substituteBlocks(strip(x.body), blocks) }));
-  if (likePeople) {
-    const rc = await getRuntimeConfig();
-    out.push({ id: "라이블리에 적는 글의 형식", body: redactString(buildWritingGuideBlock(rc.writing_format)), how: "형식에 어긋난 글을 저장하면 까닭과 함께 거절된다. 그 까닭대로 고쳐 다시 저장한다" });
-    const said = own.map((x) => x.body).join("\n"), topics = said.includes("${categories}") ? "" : substituteBlocks("${categories}", blocks), pins = (said.includes("${wiki}") ? "" : substituteBlocks("${wiki}", blocks)).split("\n").filter((l) => l.startsWith("- "));
-    if (rc.inject_ontology_guide && (topics || pins.length)) out.push({ id: "모인 지식", how: "category_list 와 knowledge_list {is_wiki: true} 로 본다", body: [
-      ...(topics ? ["지식의 주제(분류)다. 찾을 때 좁히는 데 쓰고, 새 지식은 이 가운데 하나에 넣는다.", topics] : []),
-      ...(pins.length ? [`${topics ? "\n" : ""}워크스페이스가 늘 알고 있으라고 고정해 둔 글이다. 일과 닿아 있으면 knowledge_get 으로 본문을 읽는다.`, ...pins.slice(0, RUN_WIKI_LINES), ...(pins.length > RUN_WIKI_LINES ? [`- 이 밖에 ${pins.length - RUN_WIKI_LINES}개가 더 있다 — knowledge_list {is_wiki: true} 로 본다`] : [])] : []),
-    ].join("\n") });
-  }
+  if (!likePeople) return out.filter((x) => x.body.trim() !== "");
+  const rc = await getRuntimeConfig();
+  out.push({ id: "라이블리에 적는 글의 형식", body: redactString(buildWritingGuideBlock(rc.writing_format)), how: "형식에 어긋난 글을 저장하면 까닭과 함께 거절된다. 그 까닭대로 고쳐 다시 저장한다" });
+  const said = own.map((x) => x.body).join("\n"), topics = said.includes("${categories}") ? "" : substituteBlocks("${categories}", blocks), pins = (said.includes("${wiki}") ? "" : substituteBlocks("${wiki}", blocks)).split("\n").filter((l) => l.startsWith("- "));
+  if (rc.inject_ontology_guide && (topics || pins.length)) out.push({ id: "모인 지식", how: "category_list 와 knowledge_list {is_wiki: true} 로 본다", body: [
+    ...(topics ? ["지식의 주제(분류)다. 찾을 때 좁히는 데 쓰고, 새 지식은 이 가운데 하나에 넣는다.", topics] : []),
+    ...(pins.length ? [`${topics ? "\n" : ""}워크스페이스가 늘 알고 있으라고 고정해 둔 글이다. 일과 닿아 있으면 knowledge_get 으로 본문을 읽는다.`, ...pins.slice(0, RUN_WIKI_LINES), ...(pins.length > RUN_WIKI_LINES ? [`- 이 밖에 ${pins.length - RUN_WIKI_LINES}개가 더 있다 — knowledge_list {is_wiki: true} 로 본다`] : [])] : []),
+  ].join("\n") });
   return out.filter((x) => x.body.trim() !== "");
 }
 

@@ -124,8 +124,8 @@ export interface AgentJobDeps {
   /** #6667 대화 실행이 돌리는 작업 — 도는 중에 말을 더 받는다. 없으면 모든 작업이 종전대로다. */
   conversation?: {
     is(jobId: number): Promise<boolean>;
-    /** 그 실행의 신원에 배정된 것 — 판이 빈 설정 폴더에 깐다. browser 는 컴퓨터를 쓰는 실행에만(내장 도구를 연 작업). */
-    kit(jobId: number): Promise<{ files: NonNullable<RunnerJob["files"]>; hooks: Record<string, unknown> | null; browser: { keep: boolean } | null; home?: RunnerJob["home"] }>;
+    /** 그 실행의 신원에 배정된 것 — 판이 빈 설정 폴더에 깐다. browser 는 컴퓨터를 쓰는 실행에만(내장 도구를 연 작업). left = 이 AI 도구가 부르지 못해 뺀 훅. */
+    kit(jobId: number, can?: { hooks: boolean }): Promise<{ files: NonNullable<RunnerJob["files"]>; hooks: Record<string, unknown> | null; browser: { keep: boolean } | null; home?: RunnerJob["home"]; left?: string[] }>;
     /**
      * #6704 다른 컴퓨터에서 이을 수 있는 실행의 저장 지점(agent-runtime/run-saves) — 없으면 옮기지 않는다.
      *  boot = 판의 첫 말에 실어 줄 것(옮길 일이 없으면 null) · call = 판이 지점을 두거나 바깥 동작을 묻는 말 · point = 대화 묶음과 함께 온 지점 · leave = 지금 떠나야 하나 ·
@@ -490,7 +490,7 @@ export async function onBoot(id: number, presented: string, d: AgentJobDeps): Pr
   let live = false, kit: Awaited<ReturnType<NonNullable<AgentJobDeps["conversation"]>["kit"]>> = { files: [], hooks: null, browser: null };
   try {
     if (d.conversation) live = await d.conversation.is(booted.id);
-    if (live) kit = await d.conversation!.kit(booted.id);
+    if (live) kit = await d.conversation!.kit(booted.id, { hooks: booted.harness !== "codex" });
     if (d.paneView) view = await d.paneView(booted);
     if (live && booted.harness === "claude" && (await transcriptKept(d))) save = (await d.conversation!.saves?.boot(booted.session_id ?? "", { gateway: view.gateway, slug: d.workspaceSlug() })) ?? null;
     if (save?.gate) kit = { ...kit, ...(await withEffectGate(kit)) };
@@ -507,6 +507,7 @@ export async function onBoot(id: number, presented: string, d: AgentJobDeps): Pr
     effort = await d.jobEffort(booted);
     if (booted.harness === "codex") {
       if (!live || mcpOnly || booted.bare || booted.resume_job_id || booted.resume_conversation || !env.LVLY_JOB_CODEX_AUTH) throw new Error("코덱스를 쓸 수 있는 새 에이전트 실행이 아닙니다");
+      //  모두의 기본값으로 온 훅은 kit 이 이미 뺐다(left). 남아 있으면 이 에이전트에게 정해 주었거나 필수로 정한 것이다 — 그것 없이 돌리지 않는다.
       if (kit.hooks && Object.keys(kit.hooks).length) throw new Error("이 에이전트에 지정된 훅을 코덱스에서 적용할 수 없어 실행을 멈췄습니다");
       if (booted.model && !/^gpt-[a-z0-9.-]{1,59}$/.test(booted.model)) throw new Error("ChatGPT 모델 이름이 맞지 않습니다");
     }
@@ -529,7 +530,7 @@ export async function onBoot(id: number, presented: string, d: AgentJobDeps): Pr
   //  단발(bare)은 MCP 도 싣지 않는다 — 도구 없이 글만.
   const mcp: Record<string, unknown> | null = booted.bare ? null : { mcpServers: { lively: { type: "http", url: `${view.gateway}/mcp`,
     headers: { Authorization: `Bearer ${t.token}`, ...(slug ? { "x-lively-workspace": slug } : {}) } } } };
-  logger.info({ job: booted.id, session: booted.session_id, bare: booted.bare, account: booted.account_kind, appInstructions: system ? system.length : 0, files: kit.files.length, computer, mcpOnly, toolCeiling: toolCeiling == null ? null : toolCeiling.length, effort }, "[agent-job] 판이 섰다");
+  logger.info({ job: booted.id, session: booted.session_id, bare: booted.bare, account: booted.account_kind, appInstructions: system ? system.length : 0, files: kit.files.length, ...(kit.left?.length ? { hooksLeft: kit.left } : {}), computer, mcpOnly, toolCeiling: toolCeiling == null ? null : toolCeiling.length, effort }, "[agent-job] 판이 섰다");
   return {
     id: booted.id, secret: callback.secret, code: RUNNER_SOURCE,
     argv: booted.harness === "codex" ? codexScheduleArgv(booted.model, effort) : claudeJobArgv({ model: booted.model, effort, resume: booted.resume_conversation, mcp: !booted.bare, bare: booted.bare, system: !!system, mcpOnly, live: streaming, computer: computer ? { hooks: kit.hooks } : null, skills: kit.files.length > 0, search: (toolCeiling?.length ?? 0) > TOOL_SEARCH_MIN }),

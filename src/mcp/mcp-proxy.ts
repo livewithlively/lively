@@ -17,7 +17,7 @@ import { resolveMemberSecret, GATEWAY_OWNER, getMemberSecret } from "../org/cred
 import { makeSsrfFetch } from "../net/mcp-ssrf-fetch.js";
 import { makeSigv4Fetch } from "../net/aws/aws-sigv4-fetch.js";
 import { assumeMemberRole } from "../net/aws/aws-resolve.js";
-import { providerForServer } from "../org/credentials/oauth-broker.js";
+import { hasServerLogin, providerForServer } from "../org/credentials/oauth-broker.js";
 import { channelSystemOf, channelPreCheck, channelPostFilter } from "../org/channels/channel-enforce.js";
 import type { AwsCreds } from "../net/aws/aws-sigv4.js";
 import { scrubPii } from "../org/ingest/pii-scrub.js";
@@ -344,19 +344,37 @@ export async function callProxyToolForCollect(serverName: string, toolName: stri
   return callUpstream(server, toolName, args, callerId, undefined, { skipPii: true, collect: true });
 }
 
-/** 제 계정을 잇지 않은 일반 구성원도 읽을 수 있는 외부 도구 서버의 도구(#6666) — dynamic-tools.sharedAppTools 와 같은 뜻이다. 사람마다 로그인하는 서버(oauth · AWS)는 공용이 아니라 뺀다. */
-export async function sharedServerTools(as: { kind: "member" | "agent"; memberId: string }, only?: string): Promise<SharedTool[]> {
-  if (only && !only.startsWith(NS)) return [];
+/**
+ * 이 신원이 지금 쓸 수 있는 외부 도구 서버의 도구(#6666 · #6818) — dynamic-tools.sharedAppTools 와 같은 뜻이고, 자격도 부를 때(callUpstream)와 같은 자로 잰다.
+ *  사람마다 로그인하는 서버(oauth)는 그 에이전트의 이름으로 연결해 둔 때만이다. 사람의 단기 자격으로 서명하는 서버(sigv4)는 뺀다.
+ */
+export async function sharedServerTools(as: { kind: "member" | "agent"; memberId: string }, o: { only?: string; reads?: boolean } = {}): Promise<SharedTool[]> {
+  if (o.only && !o.only.startsWith(NS)) return [];
   const out: SharedTool[] = [];
   for (const srv of await listProxyServers()) {
-    if (!proxyScopeAllowed(srv.scope) || srv.auth_mode === "sigv4" || (srv.auth_mode === "oauth" && srv.auth_kind)) continue;
-    const reads = (srv.tools_snapshot ?? []).filter((t) => typeof t?.name === "string" && classifyToolLevel(t.name, defaultLevelOf(srv)) === "L0")
-      .map((t): SharedTool => ({ name: proxyToolName(srv.name, t.name), title: `${srv.name}: ${t.name}`, scope: srv.scope as string, need: needForExternalTool(srv.scope as Scope, "L0") })).filter((t) => !only || t.name === only);
-    if (!reads.length) continue;
-    const s = srv.auth_kind ? await resolveMemberSecret(as.memberId, srv.auth_kind, { scopeKey: srv.auth_scope_key ?? "", allowFallback: true }) : null;
-    if (!srv.auth_kind || (s?.secret && (as.kind === "agent" || s.owner === GATEWAY_OWNER))) out.push(...reads);
+    const oauth = srv.auth_mode === "oauth" && !!srv.auth_kind;
+    if (!proxyScopeAllowed(srv.scope) || srv.auth_mode === "sigv4" || (oauth && as.kind === "member")) continue;
+    const tools = (srv.tools_snapshot ?? []).filter((t) => typeof t?.name === "string").map((t) => ({ name: proxyToolName(srv.name, t.name), title: `${srv.name}: ${t.name}`, level: classifyToolLevel(t.name, defaultLevelOf(srv)) }))
+      .filter((t) => (!o.only || t.name === o.only) && (!o.reads || t.level === "L0"));
+    if (!tools.length) continue;
+    const add = (xs: typeof tools): void => { out.push(...xs.map((t) => ({ name: t.name, title: t.title, scope: srv.scope as string, need: needForExternalTool(srv.scope as Scope, t.level), reads: t.level === "L0" }))); };
+    //  자격 하나를 읽지 못했다고 실행 전체가 멈추지 않게 — 그 서버의 도구만 빠진다.
+    try {
+      if (oauth) { if (await hasServerLogin(as.memberId, srv)) add(tools); continue; }
+      const s = srv.auth_kind ? await resolveMemberSecret(as.memberId, srv.auth_kind, { scopeKey: srv.auth_scope_key ?? "", allowFallback: true }) : null;
+      if (!srv.auth_kind) add(tools);
+      else if (s?.secret && s.owner === GATEWAY_OWNER) add(tools.filter((t) => proxyAuthFallback(t.level)));
+      else if (s?.secret && as.kind === "agent") add(tools);
+    } catch (err) { logger.warn({ server: srv.name, err: (err as Error)?.message }, "외부 도구 서버의 자격을 읽지 못해 이 실행의 도구에서 뺀다"); }
   }
   return out;
+}
+/** 이 서버의 도구 가운데 바깥에 쓰는 것의 수 — 공용 계정으로는 부르지 못한다(proxyAuthFallback). */
+export const serverWrites = (srv: McpServerRow): number =>
+  (srv.tools_snapshot ?? []).filter((t) => typeof t?.name === "string" && !proxyAuthFallback(classifyToolLevel(t.name, defaultLevelOf(srv)))).length;
+/** 켜 둔 외부 도구 서버의 도구 이름 전부 — 자격은 보지 않는다. */
+export async function proxiedToolNames(): Promise<string[]> {
+  return (await listProxyServers()).flatMap((srv) => (srv.tools_snapshot ?? []).filter((t) => typeof t?.name === "string").map((t) => proxyToolName(srv.name, t.name)));
 }
 const defaultLevelOf = (srv: McpServerRow): "L0" | "L1" | "L2" => (srv.level === "L0" || srv.level === "L1" || srv.level === "L2" ? srv.level : "L1");
 

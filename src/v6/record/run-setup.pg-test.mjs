@@ -18,12 +18,13 @@
 //   R3  쓴 토큰과 비용 — 이어 돈 구간의 것을 더한다 · 남의 실행 것은 섞이지 않는다 · 작업 기록이 없거나(지워짐 · 아직 안 띄움) 꼴이 이상하면 비우고 목록은 그대로 나온다
 //       맡긴 일의 것은 화면을 보는 누구에게나(옛 길과 같다) · 대화의 것은 책임자와 관리자에게만
 //   H7  도구를 적었는데 읽을 이름이 없는 서브에이전트 → 싣지 않고(H1 의 목록에 없다) 설정 화면이 까닭을 말한다(H5)
-//   H1  모두에게 가는 훅 — 도구에 붙는 것만 기본 에이전트에게 실린다 · 세션의 시작과 끝에 붙는 것은 실리지 않는다 · 다른 에이전트는 배정받은 것만
+//   H1  모두에게 가는 훅 — 도구에 붙는 것만 에이전트에게 실린다 · 세션의 시작과 끝에 붙는 것은 실리지 않는다 · 기본 에이전트가 아니어도 같다
 //   H2  세션에 붙는 훅도 그 에이전트에게 따로 배정하면 실린다 · 금지하면 도구에 붙는 것도 빠진다 · 몇 사람만 받는 훅은 오지 않는다
 //   H3  짝훅이 있는 스킬 — 컴퓨터를 쓰는 실행에는 훅과 함께 오고, 쓰지 않는 실행에는 오지 않는다 · 짝훅이 실리지 않으면 스킬도 오지 않는다
 //   H4  컴퓨터를 쓰지 않는 실행(가입하지 않은 사람의 부탁) → 훅 · 서브에이전트 · 커맨드가 하나도 없다
 //   H5  설정 화면이 같은 말을 한다 — 실리는 것과 까닭
 //   H6  끝난 실행 · 없는 실행에는 주지 않는다
+//   H8  훅을 부르지 못하는 AI 도구(코덱스)로 도는 실행 → 기본값으로 온 훅과 그 훅이 지키는 스킬이 빠지고 뺀 이름이 남는다 · 에이전트에게 짚어 켠 훅 · 필수 훅은 남는다(그것 없이 돌지 않게)
 import { policyWorld } from "./test-world.mjs";
 
 await policyWorld("run_setup", async ({ D1, P, U1, U3_COLLEAGUE, W1, ask, chk, decide, inW, open, own, record, sql }) => {
@@ -115,17 +116,25 @@ await policyWorld("run_setup", async ({ D1, P, U1, U3_COLLEAGUE, W1, ask, chk, d
   const rule = (kind, id, agent, r) => inW(W1, () => setHarnessRule({ kind, id, subject: { kind: "agent", id: agent } }, r, null, ctx)), kit = (id) => inW(W1, () => P.runKit(id)), skills = async (id) => (await inW(W1, () => P.runSkills(id))).map((s) => s.id).filter((x) => ["danger", "loose", "plain"].includes(x)).sort().join();
   const mine = (k) => k.files.map((f) => f.path).filter((p) => /guard-shell|name-session|few-only|codex-only|reviewer|wide|greet/.test(p)).sort().join(" "), LIV = "agents/reviewer.md commands/greet.md hooks/guard-shell.mjs";
   const h1 = await open({ conv: "h1" }), k1 = await kit(h1.id), k1o = await kit((await open({ conv: "h1o", agent: "closed" })).id);
-  chk("★ H1 기본 에이전트는 모두에게 가는 것 가운데 도구에 붙는 훅과 서브에이전트 · 커맨드를 싣는다 · 다른 에이전트는 배정받지 않은 것을 싣지 않는다", mine(k1) === LIV && k1.hooks.PreToolUse.some((e) => /guard-shell/.test(e.hooks[0].command) && e.matcher === ".*(?:Bash).*") && !k1.hooks.SessionStart && mine(k1o) === "", [mine(k1), mine(k1o)]);
+  chk("★ H1 에이전트는 모두에게 가는 것 가운데 도구에 붙는 훅과 서브에이전트 · 커맨드를 싣는다 — 기본 에이전트가 아니어도 같다", mine(k1) === LIV && k1.hooks.PreToolUse.some((e) => /guard-shell/.test(e.hooks[0].command) && e.matcher === ".*(?:Bash).*") && !k1.hooks.SessionStart && mine(k1o) === LIV, [mine(k1), mine(k1o)]);
   chk("★ H3 짝훅이 있는 스킬은 훅과 함께 온다 · 짝훅이 실리지 않는 스킬은 오지 않는다", (await skills(h1.id)) === "danger,plain", await skills(h1.id));
   await rule("hook", "name-session", "liv", "on"); const k2 = await kit(h1.id), s2 = await skills(h1.id); await rule("hook", "guard-shell", "liv", "forbid"); const k3 = await kit(h1.id), s3 = await skills(h1.id);
   chk("★ H2 세션에 붙는 훅도 따로 배정하면 실린다(그 훅을 기다리던 스킬도) · 금지한 훅은 빠지고 그 훅이 지키던 스킬도 빠진다", !!k2.hooks.SessionStart && /name-session/.test(mine(k2)) && s2 === "danger,loose,plain" && !/guard-shell/.test(mine(k3)) && s3 === "loose,plain", [mine(k2), s2, mine(k3), s3]);
-  const view = Object.fromEntries((await inW(W1, () => agentAssets({ key: "liv", isDefault: true }))).assets.map((a) => [`${a.kind}:${a.id}`, `${a.on ? "받음" : "안 받음"} ${a.not_carried ?? "-"}`]));
+  const view = Object.fromEntries((await inW(W1, () => agentAssets("liv"))).assets.map((a) => [`${a.kind}:${a.id}`, `${a.on ? "받음" : "안 받음"} ${a.not_carried ?? "-"}`]));
   await rule("hook", "guard-shell", "liv", null); await rule("hook", "name-session", "liv", null);
-  const view2 = Object.fromEntries((await inW(W1, () => agentAssets({ key: "liv", isDefault: true }))).assets.map((a) => [`${a.kind}:${a.id}`, `${a.on ? "받음" : "안 받음"} ${a.not_carried ?? "-"}`]));
+  const view2 = Object.fromEntries((await inW(W1, () => agentAssets("liv"))).assets.map((a) => [`${a.kind}:${a.id}`, `${a.on ? "받음" : "안 받음"} ${a.not_carried ?? "-"}`]));
   chk("★ H5 설정 화면이 실행과 같은 말을 한다", view["hook:guard-shell"].startsWith("안 받음") && view["hook:name-session"] === "받음 -" && view["skill:danger"].endsWith("paired_hook") && view2["hook:name-session"] === "받음 session_hook" && view2["hook:guard-shell"] === "받음 -" && view2["hook:codex-only"].endsWith("other_harness") && view2["skill:loose"] === "받음 paired_hook" && view2["subagent:reviewer"] === "받음 -" && view2["subagent:wide"] === "받음 unread_tools" && view2["hook:few-only"].startsWith("안 받음"), [view, view2]);
   const h4 = await open({ conv: "h4", actor: U3_COLLEAGUE, agent: "open-out" }); for (const [k, id] of [["hook", "guard-shell"], ["subagent", "reviewer"], ["skill", "danger"], ["skill", "plain"]]) await rule(k, id, "open-out", "on");
   const k4 = await kit(h4.id), same4 = await kit((await open({ conv: "h4b", agent: "open-out" })).id);
-  chk("★ H4 · H3 컴퓨터를 쓰지 않는 실행에는 훅 · 서브에이전트가 없고 짝훅이 있는 스킬도 오지 않는다 · 같은 에이전트라도 구성원의 부탁이면 온다", eq(k4, { files: [], hooks: null }) && (await skills(h4.id)) === "plain" && mine(same4) === "agents/reviewer.md hooks/guard-shell.mjs", [k4, await skills(h4.id), mine(same4)]);
+  chk("★ H4 · H3 컴퓨터를 쓰지 않는 실행에는 훅 · 서브에이전트가 없고 짝훅이 있는 스킬도 오지 않는다 · 같은 에이전트라도 구성원의 부탁이면 온다", eq(k4, { files: [], hooks: null }) && (await skills(h4.id)) === "plain" && mine(same4) === LIV, [k4, await skills(h4.id), mine(same4)]);
+  //  훅을 부르지 못하는 AI 도구(코덱스)로 도는 실행 — 기본값으로 온 훅은 빠지고, 이 에이전트나 에이전트 전체에 정해 준 것과 필수는 남는다(판을 세우는 쪽이 그것을 보고 멈춘다)
+  const noHooks = (id) => inW(W1, () => P.runKit(id, { hooks: false })), noHookSkills = async (id) => (await inW(W1, () => P.runSkills(id, { hooks: false }))).map((s) => s.id).filter((x) => ["danger", "loose", "plain"].includes(x)).sort().join();
+  const h7 = await open({ conv: "h7", agent: "closed" }), k7 = await noHooks(h7.id), s7 = await noHookSkills(h7.id), k7all = await kit(h7.id), kept7 = [];
+  for (const [subject, r] of [[{ kind: "agent", id: "closed" }, "on"], [{ kind: "agents", id: "" }, "on"], [{ kind: "all", id: "" }, "require"], [{ kind: "people", id: "" }, "on"], [{ kind: "all", id: "" }, "on"]]) {
+    await inW(W1, () => setHarnessRule({ kind: "hook", id: "guard-shell", subject }, r, null, ctx)); kept7.push(!!(await noHooks(h7.id)).hooks); await inW(W1, () => setHarnessRule({ kind: "hook", id: "guard-shell", subject }, null, null, ctx));
+  }
+  chk("★ H8 훅을 부르지 못하는 AI 도구에는 기본값으로 온 훅과 그 훅이 지키는 스킬이 빠지고, 무엇을 뺐는지 남는다 — 서브에이전트 · 커맨드는 그대로다", k7.hooks === null && k7.left?.includes("guard-shell") && !k7.files.some((f) => f.path.startsWith("hooks/")) && mine(k7) === "agents/reviewer.md commands/greet.md" && s7 === "plain" && k7all.left === undefined && !!k7all.hooks, [k7.left, mine(k7), s7]);
+  chk("★ H8 에이전트에게 짚어 켠 훅과 필수로 정한 훅은 남는다 — 그것 없이 돌지 않게 · 사람 전체나 모두에게 켠 기본값은 남지 않는다", kept7.join() === "true,true,true,false,false", kept7);
   await inW(W1, () => P.closeRun(h1.id, "시험")); const gone = []; for (const id of [h1.id, "no-such-run"]) { try { await kit(id); gone.push("줌"); } catch { gone.push("거절"); } }
   chk("H6 끝난 실행 · 없는 실행에는 주지 않는다", gone.join() === "거절,거절", gone);
 

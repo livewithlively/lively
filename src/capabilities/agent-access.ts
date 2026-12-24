@@ -18,7 +18,6 @@ import { requestAccess } from "../v6/record/policy.js";
 import { agentAccounts, executionAvailability } from "../v6/record/agent-account.js";
 import { hasPersonalUse, setPersonalUse } from "../v6/record/run-store.js";
 import { agentAssets } from "../v6/record/run-assets.js";
-import { readDefaultAgent } from "../v6/record/default-agent.js";
 import type { ApprovalChoice } from "../agent-runtime/contract.js";
 
 async function requireOn(): Promise<void> {
@@ -156,7 +155,7 @@ const assets: Capability = {
     await requireOn();
     requirePerson(user);
     const a = await agentRow(str(input.agent));
-    return { agent: a.key, ...(await agentAssets({ key: a.key, isDefault: (await readDefaultAgent())?.id === a.id })) };
+    return { agent: a.key, ...(await agentAssets(a.key)) };
   },
 };
 

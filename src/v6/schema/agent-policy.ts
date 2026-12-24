@@ -10,7 +10,7 @@
 //  권한 판정은 이 표를 부를 때마다 다시 읽는다(기억하지 않는다) — 거둔 직후의 다음 호출부터 막혀야 한다.
 //  ⚠ 누가 어떤 비공개 자료를 열려 했나가 남으므로 agent_run_policy · agent_access_* · agent_personal_use 는 db_query 에서 막는다(db/firewall DENIED_TABLES).
 import type { Pool } from "pg";
-import { ensureCheck } from "../../org/schema/ddl-util.js";
+import { ensureCheck, redefineCheck } from "../../org/schema/ddl-util.js";
 
 export async function initV6AgentPolicy(pool: Pool): Promise<void> {
   await pool.query(`
@@ -22,8 +22,10 @@ export async function initV6AgentPolicy(pool: Pool): Promise<void> {
       set_by TEXT NOT NULL,
       set_at TIMESTAMPTZ NOT NULL DEFAULT now());
     ${ensureCheck("agent_default", { agent_default_source_chk: "source IN ('created','onboarding')" })}
-    -- 일반 구성원의 AI 가 기본으로 쓰는 도구를 함께 쓴다(v6/record/member-tools). 끄면 손발에서 고른 것만 쓴다.
+    -- 일반 구성원과 같은 기본 도구를 쓰는지는 모든 에이전트의 설정이 됐다(#6818 — agent.like_member). 이 칸은 앞 판의 게이트웨이가 읽는 자리라 함께 맞춰 둔다(service agent_change).
     ALTER TABLE agent_default ADD COLUMN IF NOT EXISTS like_member BOOLEAN NOT NULL DEFAULT true;
+    -- 기본 에이전트에게 꺼 둔 것을 옮긴다. 새 칸을 아직 정하지 않았을 때만이라 다시 돌아도 바뀌는 것이 없다.
+    UPDATE agent a SET like_member = false FROM agent_default d WHERE d.agent_id = a.id AND NOT d.like_member AND a.like_member IS NULL;
   `);
 
   await pool.query(`
@@ -60,7 +62,7 @@ export async function initV6AgentPolicy(pool: Pool): Promise<void> {
       agent_id BIGINT NOT NULL REFERENCES agent(id),
       requester JSONB NOT NULL,
       requester_key TEXT NOT NULL,
-      kind TEXT NOT NULL,                    -- tool 손발 하나 더 · data 요청한 사람이 볼 수 있는 자료 하나 · personal 그 사람의 계정 · 브라우저 · external_write 바깥 앱의 새 자리에 쓰기 · publish 개인 자료로 만든 답을 이 자리에 보이기
+      kind TEXT NOT NULL,                    -- tool 손발 하나 더 · sponsor 앞에 사람이 없는 실행의 되돌릴 수 없는 일 하나(책임자가 정한다) · data 요청한 사람이 볼 수 있는 자료 하나 · personal 그 사람의 계정 · 브라우저 · external_write 바깥 앱의 새 자리에 쓰기 · publish 개인 자료로 만든 답을 이 자리에 보이기
       capability TEXT NOT NULL,
       resource TEXT NOT NULL,
       audience JSONB NOT NULL,
@@ -78,11 +80,16 @@ export async function initV6AgentPolicy(pool: Pool): Promise<void> {
       created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
       expires_at TIMESTAMPTZ NOT NULL);
     ${ensureCheck("agent_access_request", {
-      agent_access_request_kind_chk: "kind IN ('tool','act','data','personal','external_write','publish')",
       agent_access_request_status_chk: "status IN ('pending','granted','denied','expired')",
       agent_access_request_choice_chk: "choice IS NULL OR choice IN ('once','conversation','always','deny')",
       agent_access_request_decided_chk: "status NOT IN ('granted','denied') OR (decided_by IS NOT NULL AND decided_at IS NOT NULL AND choice IS NOT NULL)",
     })}
+    ${redefineCheck("agent_access_request", "agent_access_request_kind_chk", "kind IN ('tool','act','data','personal','external_write','publish','sponsor')")}
+    -- 앞에 사람이 없는 실행이 되돌릴 수 없는 일을 청한 것(kind = 'sponsor' · #6818) — 실행이 끝나도 남고, 책임자가 허용하면 서버가 적어 둔 입력(input) 그대로 한 번 한다. outcome 은 하지 못한 까닭이다.
+    --  mark 는 카드의 글로 다 적지 못한 대상의 지문(어느 줄들인가) — 정할 때 달라졌으면 하지 않는다.
+    ALTER TABLE agent_access_request ADD COLUMN IF NOT EXISTS input JSONB;
+    ALTER TABLE agent_access_request ADD COLUMN IF NOT EXISTS outcome TEXT;
+    ALTER TABLE agent_access_request ADD COLUMN IF NOT EXISTS mark TEXT;
     -- 같은 실행이 같은 것을 두 번 청하면 하나로 합친다(동시에 청해도 하나만 남는다).
     CREATE UNIQUE INDEX IF NOT EXISTS agent_access_request_open_uidx ON agent_access_request(run_id, capability, resource, audience_key) WHERE status = 'pending';
     CREATE INDEX IF NOT EXISTS agent_access_request_approver_idx ON agent_access_request(approver) WHERE status = 'pending';
