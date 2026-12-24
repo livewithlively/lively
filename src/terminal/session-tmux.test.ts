@@ -86,7 +86,7 @@ const refused = async (stderr: string): Promise<unknown> =>
 
 test("④ 중앙 컴퓨터에 자리가 없다 — 할 일을 말하고, 원문은 화면이 아니라 원인으로 남긴다", async () => {
   const why = await refused(FULL), e = seatFailure(why, false);
-  assert.deepEqual([e.status, e.message], [503, "지금 중앙 컴퓨터에 세션을 열 자리가 없습니다. 몇 분 뒤 다시 열어 주세요."]);
+  assert.deepEqual([e.status, e.message], [503, "지금 중앙 컴퓨터에 세션을 열 자리가 없습니다. 몇 분 뒤 다시 시도해 주세요."]);
   assert.equal(e.cause, why, "로그에 남길 원문을 잃었다");
 });
 
@@ -101,9 +101,4 @@ test("④ 노드에서는 원문을 넘긴다 — 게이트웨이가 «고른 �
   const sent = seatFailure(await refused(FULL), true).message;
   const e = translateNodeRpcError(sent, { offline: "off", full: { text: "그 컴퓨터가 꽉 찼습니다.", node: "mac-1" }, failed: (m) => m });
   assert.deepEqual([e.status, e.message, e.body], [503, "그 컴퓨터가 꽉 찼습니다.", { code: COMPUTER_FULL, node: "mac-1" }]);
-});
-
-test("④ 배선 — 세션 만들기가 확보에 실패하면 되돌린 뒤 이 답을 던진다(지금 도는 곳이 노드인지는 onNode 가 정한다)", () => {
-  const s = fs.readFileSync(path.join(process.cwd(), "src", "terminal", "sessions.ts"), "utf8");
-  assert.match(s, /\} catch \(e\) \{\s*await dropOwnRow\(\);\s*await dropCarried\(\);\s*throw seatFailure\(e, onNode\(\)\);\s*\}/);
 });

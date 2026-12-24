@@ -108,7 +108,7 @@ export interface SessionEnsureRequest {
  */
 export function seatFailure(e: unknown, onNode: boolean): HttpError {
   const why = (e as Error)?.message ?? String(e);
-  return new HttpError(503, !onNode && isCapacityRefusal(why) ? "지금 중앙 컴퓨터에 세션을 열 자리가 없습니다. 몇 분 뒤 다시 열어 주세요."
+  return new HttpError(503, !onNode && isCapacityRefusal(why) ? "지금 중앙 컴퓨터에 세션을 열 자리가 없습니다. 몇 분 뒤 다시 시도해 주세요."
     : `세션 컨테이너를 확보하지 못해 세션 생성을 취소했습니다: ${why}`, { cause: e });
 }
 
