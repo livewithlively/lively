@@ -71,4 +71,24 @@ assert.equal(activeQuotaHold({ status: "failed", text: "exit 1 (exit-code)", fin
 assert.equal(activeQuotaHold({ ...limited, finishedAt: null }, at("2026-10-30T01:00:00Z")), null);
 assert.equal(activeQuotaHold({ ...limited, finishedAt: "not-a-date" }, at("2026-10-30T01:00:00Z")), null);
 
+// ── 15~19 Codex(ChatGPT) 문구 — 글에 시간대가 없다. 그 컴퓨터의 시간대를 아는 자리만 시각을 믿는다(#6830) ──
+const c0 = at("2026-12-24T05:29:57Z");
+//  15 org_task 31312 — 중앙 샌드박스(세계표준시). 못 읽으면 한 시간마다, 문구를 놓치면 5분마다 다시 죽는다(12-24 하루 87번).
+assert.equal(iso(quotaHoldUntil(CODEX, c0, "UTC")), "2026-12-27T05:26:00.000Z");
+//  16 org_task 31296 — 같은 때를 맥미니(서울)가 적은 글. 따옴표 모양도 다르다.
+assert.equal(iso(quotaHoldUntil("You’ve hit your usage limit. Visit https://chatgpt.com/settings/usage to purchase more credits or try again at Dec 27th, 2026 2:26 PM.", c0, "Asia/Seoul")), "2026-12-27T05:26:00.000Z");
+//  17 시간대를 모르면 시각을 믿지 않는다 — 서울의 2:26 PM 을 세계표준시로 읽으면 아홉 시간을 더 쉰다.
+assert.equal(quotaHoldUntil(CODEX, c0), c0 + FALLBACK_HOLD_MS, "시간대를 모르는데 시각을 믿었다");
+assert.equal(quotaHoldUntil(CODEX, c0, null), c0 + FALLBACK_HOLD_MS);
+//  18 날짜 없이 시각만 — 그날, 지났으면 다음 날.
+assert.equal(iso(quotaHoldUntil("You've hit your usage limit. Try again at 7:05 AM.", c0, "UTC")), "2026-12-24T07:05:00.000Z");
+assert.equal(iso(quotaHoldUntil("You've hit your usage limit. Try again at 1:00 AM.", c0, "UTC")), "2026-12-25T01:00:00.000Z");
+//  19 깨진 값 · 너무 먼 날 · 지난 날은 바닥만 쉰다.
+for (const x of ["Foo 27th, 2026 5:26 AM", "Dec 27th, 2026 13:26 AM", "Dec 27th, 2026 5:76 AM", "Mar 30th, 2027 5:26 AM", "Dec 20th, 2026 5:26 AM"]) {
+  assert.equal(quotaHoldUntil(`You've hit your usage limit. try again at ${x}.`, c0, "UTC"), c0 + FALLBACK_HOLD_MS, x);
+}
+//  쉴지 볼 때도 같은 시간대로 읽는다.
+assert.equal(activeQuotaHold({ status: "failed", text: CODEX, finishedAt: "2026-12-24T05:29:57Z", tz: "UTC" }, c0 + 2 * FALLBACK_HOLD_MS), at("2026-12-27T05:26:00Z"));
+assert.equal(activeQuotaHold({ status: "failed", text: CODEX, finishedAt: "2026-12-24T05:29:57Z" }, c0 + 2 * FALLBACK_HOLD_MS), null);
+
 console.log("quota-hold.test ok");

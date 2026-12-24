@@ -473,6 +473,30 @@ const INPUT = (o: Record<string, unknown> = {}) => ({
   assert.equal(o4?.exit, 69);
   assert.match(String(o4?.error), /게이트웨이에 닿지 못했다\(exit 69\) — lvly-task: 게이트웨이/, "K4 사유 + stderr 꼬리");
 
+  //  K7 #6830 — Codex 가 말한 까닭은 failure 로 따로 온다. 오류에는 섞지 않는다 — 오류의 인증 실패 문장은 업무를 끈다(#6745). 스트림은 org_task 31312 그대로다.
+  const LIMIT = "You've hit your usage limit. Visit https://chatgpt.com/codex/settings/usage to purchase more credits or try again at Dec 27th, 2026 5:26 AM.";
+  const died = [{ type: "thread.started", thread_id: "t" }, { type: "turn.started" }, { type: "error", message: LIMIT }, { type: "turn.failed", error: { message: LIMIT } }].map((x) => JSON.stringify(x)).join("\n") + "\n";
+  const failed = endLine({ exit_status: "1", result: "exit-code" });
+  const o7 = await checkSandboxTask({ taskId: 107, taskDir: mk(107, died + failed, "Reading prompt from stdin...\n"), harness: "codex" }, 4_100_000);
+  assert.equal(o7?.ok, false, "K7");
+  assert.deepEqual([o7?.failure, o7?.error], [LIMIT, "exit 1 (exit-code) — Reading prompt from stdin..."], "K7");
+  //  K8 한도가 아닌 까닭도 failure 에 온다 — 요약과 오류 어디에도 없다.
+  const refused = "unexpected status 401 Unauthorized: Your access token could not be refreshed";
+  const said = JSON.stringify({ type: "item.completed", item: { type: "agent_message", text: "노션을 확인하고 있습니다" } }) + "\n";
+  const o8 = await checkSandboxTask({ taskId: 108, taskDir: mk(108, said + JSON.stringify({ type: "turn.failed", error: { message: refused } }) + "\n" + failed), harness: "codex" }, 4_200_000);
+  assert.deepEqual([o8?.failure, o8?.summary, o8?.error], [refused, "노션을 확인하고 있습니다", "exit 1 (exit-code)"], "K8");
+  //  K9 끝까지 잘 돈 판은 도중의 오류 줄이 있어도 까닭을 싣지 않는다. Claude 는 결과 줄이 곧 까닭이라 따로 없다.
+  const o9 = await checkSandboxTask({ taskId: 109, taskDir: mk(109, died + said + endLine()), harness: "codex" }, 4_300_000);
+  assert.deepEqual([o9?.ok, o9?.summary, o9?.error, o9?.failure], [true, "노션을 확인하고 있습니다", undefined, undefined], "K9");
+  const o10 = await checkSandboxTask({ taskId: 110, taskDir: mk(110, JSON.stringify({ type: "result", is_error: true, result: "You've hit your weekly limit · resets 9pm (UTC)" }) + "\n" + failed), harness: "claude" }, 4_400_000);
+  assert.deepEqual([o10?.summary, o10?.failure], ["You've hit your weekly limit · resets 9pm (UTC)", undefined], "K9 claude");
+
+  //  K11 스스로 되살아난 끊김도 `error` 로 적힌다 — 다른 일로 끝난 판을 그 줄로 읽으면 멀쩡한 로그인이 거절된 것이 된다.
+  const blip = JSON.stringify({ type: "error", message: refused }) + "\n", full = "context window exceeded";
+  const o11 = await checkSandboxTask({ taskId: 111, taskDir: mk(111, JSON.stringify({ type: "turn.failed", error: { message: full } }) + "\n" + blip + failed), harness: "codex" }, 4_500_000);
+  const o12 = await checkSandboxTask({ taskId: 112, taskDir: mk(112, blip + JSON.stringify({ type: "turn.failed", error: {} }) + "\n" + failed), harness: "codex" }, 4_600_000);
+  assert.deepEqual([o11?.failure, o12?.failure], [full, refused], "K11 끝을 말하는 turn.failed 를 먼저 읽고, 거기 글이 없을 때만 마지막 error 를 읽는다");
+
   const d5 = mk(105, "");
   statusReply = () => ({ ok: true, load: "loaded", active: "failed", result: "exit-code", exec_code: "1", exec_status: "226" });
   const o5 = await checkSandboxTask({ taskId: 105, taskDir: d5, harness: "claude" }, 5_000_000);

@@ -122,7 +122,7 @@ export interface AiLimit {
 /** 쉬는 동안에도 이만큼 지나면 한 번 내 본다 — 계정을 바꿨는데 우리가 모르는 길(터미널)로 바꾼 사람이 풀림 시각까지 며칠을 기다리지 않게. */
 export const HOLD_RETRY_MS = 6 * 60 * 60_000;
 
-export interface LastRun { status: string; text: string | null; finished_at: Date | string | null }
+export interface LastRun { status: string; text: string | null; finished_at: Date | string | null; /** 돌린 컴퓨터의 시간대 — 아는 자리만 적는다(quota-hold 의 localTz). */ tz?: string | null }
 
 /**
  * (순수) 마지막 실행 → 지금 한도에 걸려 있나.
@@ -130,7 +130,7 @@ export interface LastRun { status: string; text: string | null; finished_at: Dat
  */
 export function limitOf(last: LastRun | null | undefined, changedAt: number | null, now: number): AiLimit | null {
   if (!last) return null;
-  const until = activeQuotaHold({ status: last.status, text: last.text, finishedAt: last.finished_at }, now);
+  const until = activeQuotaHold({ status: last.status, text: last.text, finishedAt: last.finished_at, tz: last.tz ?? null }, now);
   if (until == null) return null;
   const failedAt = new Date(last.finished_at as string | Date).getTime();
   if (changedAt != null && changedAt > failedAt) return null;
@@ -158,9 +158,9 @@ export interface LimitState {
 export async function readLimits(memberId: string, context: boolean | null, now = Date.now()): Promise<Record<HeadlessLoginHarness, LimitState>> {
   const out = Object.fromEntries(HEADLESS_LOGIN_HARNESSES.map((h) => [h, { limit: null, hold: false, okAt: null }])) as Record<HeadlessLoginHarness, LimitState>;
   if (!memberId) return out;
-  const { listMemberSecretsPublic } = await import("./member-secret-store.js");
+  const [{ listMemberSecretsPublic }, { isSandboxTaskDir }] = await Promise.all([import("./member-secret-store.js"), import("../../node/sandbox-task.js")]);
   const [runs, secrets, cell] = await Promise.all([
-    q(itemsPool, `SELECT DISTINCT ON (harness) harness, status, concat_ws(E'\\n', result->>'summary', error) AS text, finished_at
+    q(itemsPool, `SELECT DISTINCT ON (harness) harness, status, concat_ws(E'\\n', result->>'summary', error) AS text, finished_at, task_dir
        FROM org_task
       WHERE requester = $1 AND harness = ANY($2::text[]) AND status IN ('done','failed') AND finished_at > now() - interval '8 days'
         AND ($3::boolean IS NULL OR (COALESCE(exec_profile,'') = 'context') = $3)
@@ -169,7 +169,9 @@ export async function readLimits(memberId: string, context: boolean | null, now 
     readCell(memberId).catch(() => ({} as Record<string, unknown>)),
   ]);
   for (const h of HEADLESS_LOGIN_HARNESSES) {
-    const last = (runs as Array<LastRun & { harness: string }>).find((r) => r.harness === h);
+    const row = (runs as Array<LastRun & { harness: string; task_dir: string | null }>).find((r) => r.harness === h);
+    //  중앙 샌드박스의 시계는 세계표준시다. 그 밖의 컴퓨터는 시간대를 모른다.
+    const last = row && { ...row, tz: isSandboxTaskDir(row.task_dir) ? "UTC" : null };
     const sec = secrets.find((s) => s.kind === HEADLESS_SECRET_KIND[h] && (s.scope_key ?? "") === "");
     const limit = limitOf(last, changedAtOf(h, sec, cell), now);
     out[h] = { limit, hold: holdsRun(limit, last, now), okAt: last?.status === "done" && last.finished_at ? new Date(last.finished_at).toISOString() : null };

@@ -25,6 +25,11 @@ test("C3 한도 — 풀리는 시각을 읽었으면 exact", () => {
 test("C4 ★ 시각을 못 읽은 한도는 exact 가 아니다(어림한 1시간을 풀리는 시각으로 보이지 않는다)", () => {
   assert.deepEqual(limitOf(run("You've hit your usage limit. Try again later."), null, failedMs + 1), { until: new Date(failedMs + H).toISOString(), exact: false });
 });
+test("C4b ★ Codex 는 풀리는 시각에 시간대를 적지 않는다 — 어느 컴퓨터의 글인지 알 때만 믿는다(#6830)", () => {
+  const text = "You've hit your usage limit. Visit https://chatgpt.com/codex/settings/usage to purchase more credits or try again at Dec 27th, 2026 5:26 AM.", finished_at = "2026-12-24T05:29:57Z", now = Date.parse("2026-12-24T05:35:00Z");
+  assert.deepEqual(limitOf({ status: "failed", text, finished_at, tz: "UTC" }, null, now), { until: "2026-12-27T05:26:00.000Z", exact: true });
+  assert.equal(limitOf({ status: "failed", text, finished_at }, null, now)?.exact, false);
+});
 test("C5 ★ 실패 뒤에 계정을 바꿨으면 한도가 아니다 · 그 전에 바꾼 것은 상관없다", () => {
   assert.equal(limitOf(run(LIMIT), failedMs + 1, failedMs + H), null);
   assert.ok(limitOf(run(LIMIT), failedMs - 1, failedMs + H));
