@@ -196,7 +196,7 @@ const ok = (cond, name) => { assert.ok(cond, name); pass++; console.log(`ok  ${n
   //  ⚠ 조건이 **더 붙는 것**은 막지 않는다 — #3847 이 «프레임이 박스 없음을 두 번 말한 뒤엔 자동으로 되돌리지
   //   않는다»(termGoneN)를 더했다. 그건 출구를 닫는 것이 아니라 **왕복을 멈추는 것**이고(첫 회복은 여전히 시도한다),
   //   수기 전환은 그대로다. 여기서 재는 것은 «그 출구가 hasTerm() 을 지나 살아 있는가» 다.
-  ok(/!modeChosen && [^;\n]{0,24}mode === 'chat' && !chatHome\(\) && String\(target\.raw\?\.chatMode \|\| ''\) === 'tmux' && hasTerm\(\)/.test(chat),
+  ok(/!modeChosen && [^;\n]{0,24}mode === 'chat' && !chatHome\(\) && hasTerm\(\)/.test(chat),
     "③-T6 ★ blip 에서 스스로 빠져나오는 출구 — 행이 건강해지면 다음 갱신에 터미널로 돌아온다");
 }
 

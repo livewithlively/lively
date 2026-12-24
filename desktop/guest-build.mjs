@@ -6,7 +6,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { ORIGINAL_EXE, sha256, unpackQemu } from "./guest-qemu.mjs";
+import { fetchSandbox, ORIGINAL_EXE, sha256, unpackQemu } from "./guest-qemu.mjs";
 
 const here = fileURLToPath(new URL(".", import.meta.url)), which = process.argv[2] ?? (process.platform === "win32" ? "win" : "mac");
 const out = join(here, "guest-bin", which), run = (cmd, args, o = {}) => execFileSync(cmd, args, { stdio: "inherit", ...o });
@@ -39,16 +39,18 @@ if (which === "mac") {
   };
 
   //  가상 머신 프로그램(QEMU)은 이미지와 함께 받지만 그 파일에는 라이블리의 이름도 서명도 없다. 국내 PC에 흔한 은행 보안 프로그램이 처음 보는 프로그램으로 여겨 인터넷 접속을
-  //  허용할지 묻고(안랩 세이프 트랜잭션, 2026-12-23), 차단하면 준비가 끝나지 않는다. 같은 파일에 이름과 아이콘만 더해 앱에 넣는다. 서명은 electron-builder 가 앱과 함께 한다.
-  //  DLL 은 이미지에 있는 것을 쓴다. 그래서 어느 파일로 만들었는지를 실행기에 적어 두고, 받은 이미지의 원본과 같을 때만 쓴다(guest-win/sandbox.go).
+  //  허용할지 묻고(안랩 세이프 트랜잭션, 2026-12-23), 차단하면 준비가 끝나지 않는다. 그래서 이름과 아이콘을 넣은 것을 앱에 담는다. 서명은 electron-builder 가 앱과 함께 한다.
+  //  앱에 담는 것은 이미지의 파일이 아니라, 연결 수의 한도를 늘려 우리가 빌드한 같은 판의 QEMU 다(#6837, guest-qemu.mjs).
+  //  DLL 은 이미지에 있는 것을 쓴다. 그래서 어느 이미지와 맞는지를 실행기에 적어 두고, 받은 이미지의 원본이 그것일 때만 쓴다(guest-win/sandbox.go).
   const tmp = mkdtempSync(join(tmpdir(), "lively-qemu-"));
   let from;
   try {
-    const { notices } = await unpackQemu(tmp), original = readFileSync(join(tmp, ORIGINAL_EXE)); from = sha256(original);
-    brand(original, "LivelySandbox.exe", { FileDescription: "라이블리 격리 실행", LegalCopyright: "QEMU: Copyright (c) Fabrice Bellard and the QEMU Project developers. GPL-2.0" });
+    await unpackQemu(tmp);
+    const ours = await fetchSandbox(); from = sha256(readFileSync(join(tmp, ORIGINAL_EXE)));
+    brand(ours.body, "LivelySandbox.exe", { FileDescription: "라이블리 격리 실행", LegalCopyright: "QEMU: Copyright (c) Fabrice Bellard and the QEMU Project developers. GPL-2.0" });
     const papers = join(out, "LivelySandbox-licenses"); mkdirSync(papers);
     for (const f of ["COPYING", "COPYING.LIB", "LICENSE"]) copyFileSync(join(tmp, "licenses", "qemu", f), join(papers, f));
-    writeFileSync(join(papers, "NOTICE.txt"), `LivelySandbox.exe 는 MSYS2 가 만든 QEMU(qemu-system-x86_64.exe)에 파일 이름, 아이콘, 판 정보, 전자 서명을 더하고 디버그용 기호표를 뺀 것이다. 프로그램의 코드는 바꾸지 않았다.\nQEMU 는 GNU GPL 2판을 따른다. 전문은 이 폴더에 있다. 원본 파일의 SHA-256: ${from}\n원본과 소스 코드를 받는 곳: ${notices}\n\nLivelySandbox.exe is QEMU (qemu-system-x86_64.exe) as built by MSYS2. The file name, icon, version information and digital signature were added and the debug symbol table was removed. The program code is unchanged.\nQEMU is licensed under the GNU GPL version 2; see the files in this folder. Original file and corresponding source: ${notices}\n`);
+    writeFileSync(join(papers, "NOTICE.txt"), `LivelySandbox.exe 는 라이블리가 QEMU ${ours.version} 의 소스를 고치지 않고 빌드한 것이다. 윈도우에서 한 번에 살피는 연결 수(FD_SETSIZE)를 늘리고 쓰지 않는 기능을 뺐다. 거기에 파일 이름, 아이콘, 판 정보, 전자 서명을 더했다.\nQEMU 는 GNU GPL 2판을 따른다. 전문은 이 폴더에 있다. 빌드한 파일의 SHA-256: ${ours.sha256}\n소스 코드와 빌드 스크립트를 받는 곳: ${ours.source}\n\nLivelySandbox.exe is QEMU ${ours.version}, built by Lively from unmodified source with a larger FD_SETSIZE and without unused features. The file name, icon, version information and digital signature were added.\nQEMU is licensed under the GNU GPL version 2; see the files in this folder. Complete corresponding source and build script: ${ours.source}\n`);
   } finally { rmSync(tmp, { recursive: true, force: true }); }
 
   const exe = join(out, "lively-guest-win.exe");

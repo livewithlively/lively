@@ -18,7 +18,6 @@
 //   S15 숨김과 다시 보임이 한 틱에 → 1초 백오프 없이 곧바로 붙음
 //   W1  isShown 판정 표 · W2 바뀔 때만 알림 · stop 뒤 듣개 0 · W3 IO 없음 · 문서 없음에서 안 던짐
 //   W4  화면 밖에서 숨었다 다시 그려짐(IO 는 말이 없다) → RO 신호로 알아챔
-//   A1–A6 다시 붙었을 때 접을 승인 카드 고르기(staleAskIds)
 //  관측은 **가짜 fetch 가 쥔 열린 응답의 수**(= 브라우저가 쥔 연결)와 요청 기록으로 한다 — 문구가 아니라 부작용이다.
 //  수정 전 코드로 빨강을 보려면 SESSION_EVENTS_JS 로 대상 모듈을 갈아 끼운다(그 모듈의 옛 서명대로 세 번째 인자는 무시된다).
 import assert from "node:assert/strict";
@@ -28,7 +27,6 @@ import { dirname, join } from "node:path";
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const EVENTS_JS = process.env.SESSION_EVENTS_JS || join(root, "public/app/session-events.js");
 const SHOWN_JS = join(root, "public/app/lib/shown.js");
-const SURFACE_JS = join(root, "public/app/session-surface-view.js");
 let pass = 0;
 //  SOFT_FAIL=1 — 첫 빨강에서 멈추지 않고 전부 적는다(수정 전 코드로 어느 행이 빨개지는지 한 번에 볼 때). 끝에 종료코드 1.
 const SOFT = process.env.SOFT_FAIL === "1";
@@ -121,7 +119,6 @@ const settle = () => sleep(30);
 
 const { onSessionEvents } = await import(pathToFileURL(EVENTS_JS).href);
 const { isShown, watchShown } = await import(pathToFileURL(SHOWN_JS).href);
-const { staleAskIds } = await import(pathToFileURL(SURFACE_JS).href);
 
 // ── 배선 — 관측 장치가 죽어 있으면 아래가 전부 헛통과다 ─────────────────────────
 {
@@ -342,18 +339,6 @@ const { staleAskIds } = await import(pathToFileURL(SURFACE_JS).href);
   eq(seenD, [false, true], "W4 화면 밖에서 숨었다 다시 그려져도(IO 무응답) 상자 크기 신호(RO)로 알아챈다");
   wd.stop();
   ok(![...resizers].some((ro) => ro.targets.has(d)), "W4 stop() 뒤엔 크기 관찰도 남지 않는다");
-}
-
-// ── A1–A6 — 다시 붙었을 때 접을 카드 고르기(순수) ──────────────────────────────────
-{
-  const cards = [["a", false], ["b", false], ["c", true]];
-  eq(staleAskIds(cards, ["a"]), ["b"], "A1 걸린 목록에 없는 카드는 접는다 · A2 목록에 있는 카드는 남긴다");
-  eq(staleAskIds([["c", true]], []), [], "A3 답을 보내는 중인 카드는 목록에 없어도 남긴다(고른 라벨을 «닫힘» 으로 덮지 않는다)");
-  eq(staleAskIds(cards, []), ["a", "b"], "A4 빈 목록 → 보내는 중이 아닌 카드는 전부 접는다(끊긴 동안 다 닫혔다)");
-  eq([staleAskIds(cards, undefined), staleAskIds(cards, null), staleAskIds(cards, { a: 1 })], [[], [], []],
-    "A5 목록이 없으면(그 칸이 없는 옛 서버) 아무것도 접지 않는다 — 모르면 지우지 않는다");
-  eq(staleAskIds([["7", false], ["8", false]], [7]), ["8"], "A6 id 는 글자로 견준다(서버가 숫자로 보내도 같은 카드)");
-  eq(staleAskIds([], ["x"]), [], "A 화면에 카드가 없으면 접을 것도 없다");
 }
 
 console.log(`\n${pass}건 통과${fails ? ` · ${fails}건 실패` : ""}`);

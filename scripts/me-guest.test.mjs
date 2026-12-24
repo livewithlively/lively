@@ -12,6 +12,7 @@
 //     [취소] 면 부르지 않는다 / D4 폴더 해제는 그 번호로 / D5 그만둔 동작은 실패라고 하지 않는다 / D6 앱이 알려 온 변화로 다시 그린다 · 고른 도구는 남는다 /
 //     D10 연결한 계정의 도구만 미리 고른다 / D11 나중에 연결한 계정을 앱에 알린다 / D7 다리가 없으면 숨는다 / D8 먼저 묻기 — 웹 창 없이 앱의 창 하나 · [나중에] 는 미룸을 적고 어디서 하는지 말한다 ·
 //     보고 있지 않거나 글을 쓰는 중이면 기다린다 · 곧바로 닫힌 창은 답이 아니다(두 번까지 다시)
+//  M. 메모리(#6824) — 앱이 준 값에서만 고른다 · 옛 앱이면 그 칸이 없다 · ★ 켜져 있는 크기와 고른 크기가 다르면 언제 바뀌는지 말하고, 작업이 도는데 지금 바꾸면 묻는다
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, writeFileSync } from "node:fs";
@@ -41,6 +42,13 @@ t("R2 빠진 칸은 «아니다» — 허락했다 · 폴더가 열렸다고 지
   assert.deepEqual([s.enabled, s.lan, s.sessions, s.percent, s.size, s.tools], [false, false, 0, null, null, []]);
   assert.deepEqual(s.folders, [{ id: "a", name: "폴더", write: false, ok: true, reason: null }]);
 });
+const MEM = { usual: 8, gb: 8, choices: [4, 6, 8, 10, 12] };
+t("M ★ 메모리 고르기 — 옛 앱이거나 이상한 값이면 없다 · 켜져 있는 크기와 다르면 언제 바뀌는지 말한다", () => {
+  assert.deepEqual(st({ memory: MEM }).memory, MEM); for (const memory of [undefined, null, 8, {}, { ...MEM, gb: 7 }, { ...MEM, choices: "8" }, { gb: 8 }]) assert.equal(st({ memory }).memory, null, JSON.stringify(memory));
+  const note = (o) => G.memoryNote(st({ memory: { ...MEM, gb: 12 }, size: { cpus: 6, memoryMb: 8192 }, ...o }));
+  assert.deepEqual(note({}), { later: true, text: "지금은 8GB로 켜져 있습니다. 다음에 켤 때 12GB로 바뀝니다." });
+  for (const o of [{ state: "idle", size: { cpus: 6, memoryMb: 12288 } }, { memory: MEM }, { memory: undefined }]) assert.equal(note(o).later, false, JSON.stringify(o));
+});
 const NOT_READY = [["needs-consent", "not-enabled", false], ["needs-consent", "platform-off", true], ["needs-reboot", null, true], ["preparing", "download", true], ["preparing", "starting", true], ["unsupported", "memory-low", false], ["off", "disabled", false], ["off", "start-failed", true], ["off", "download-failed", true], ["off", "cut", true], ["off", "quit", true]];
 t("V1 ★ 준비가 끝나지 않은 상태를 쓸 수 있다고 하지 않는다", () => {
   for (const [state, reason, enabled] of NOT_READY) { const v = G.guestView(st({ state, reason, enabled, text: "까닭입니다." })); assert.notEqual(v.tone, "ok", `${state}/${reason}`); assert.doesNotMatch(v.text, /바로 쓸 수/, `${state}/${reason}`); }
@@ -57,9 +65,14 @@ t("V3 사람이 할 일이 있는 상태에만 단추가 있고, 하는 일이 �
   for (const reason of ["start-failed", "download-failed", "server-unreachable"]) assert.equal(act({ state: "off", reason }), "resume");
   for (const o of [{ state: "ready" }, { state: "idle" }, { state: "preparing", reason: "download" }, { state: "needs-reboot" }, { state: "unsupported", reason: "mac-intel", enabled: false }, { state: "off", reason: "cut" }, { state: "off", reason: "sleeping" }]) assert.equal(act(o), null, JSON.stringify(o));
 });
+t("V3b ★ 실패하면 무엇을 누르면 되는지 글로도 말한다 · 누를 단추가 없는 상태에는 말하지 않는다", () => {
+  for (const reason of ["start-failed", "download-failed", "server-unreachable"]) assert.match(G.guestView(st({ state: "off", reason, text: "까닭입니다." })).text, /^까닭입니다\. 「다시 시도」를 눌러 주세요\./, reason);
+  for (const o of [{ state: "off", reason: "disk-damaged" }, { state: "off", reason: "quit" }, { state: "preparing", reason: "download" }]) assert.doesNotMatch(G.guestView(st({ ...o, text: "까닭입니다." })).text, /다시 시도/, JSON.stringify(o));
+});
 t("V4 진행 막대 — 준비 중에만 · 퍼센트를 알면 그만큼 · 모르면 끝을 모르는 막대", () => {
   assert.equal(G.guestView(st({ state: "preparing", percent: 42 })).progress, 42);
   assert.equal(G.guestView(st({ state: "preparing" })).progress, null);
+  const half = G.guestView(st({ state: "preparing", percent: 42, text: "까닭입니다." })); assert.equal(half.pill, "준비 중 42%"); assert.doesNotMatch(half.text, /%/, "«42% 작업은 중앙 컴퓨터에서» 로 잘못 읽힌다"); assert.equal(G.guestView(st({ state: "preparing" })).pill, "준비 중");
   assert.equal(G.guestView(st({ state: "ready" })).progress, undefined);
 });
 t("V2 다른 워크스페이스에서 쓰는 중이면 그렇게 말하고 스위치와 단추를 두지 않는다", () => {
@@ -90,13 +103,13 @@ t("P2 ★ 묻지 않고 준비한 새 컴퓨터 — Windows 기능의 승인만 
   for (const o of [{ enabled: false }, { reason: "not-enabled" }, { state: "needs-reboot" }, { state: "preparing", reason: "download" }, { laterAt: NOW - 1000 }]) assert.equal(ask(o), false, JSON.stringify(o));
   assert.equal(ask({}, NOW - 1000), false); assert.equal(G.shouldPromptPlatform({ guest: null, snoozedAt: null, now: NOW }), false);
   assert.equal(st({ quiet: "yes" }).quiet, false, "옛 앱이나 이상한 값을 묻지 않은 준비로 읽는다");
-  assert.match(G.quietText(st({ bytes: 715e6 })), /약 715MB를 내려받습니다\. 그동안 계속 일할 수 있습니다\.$/);
+  assert.equal(G.QUIET_TEXT.replace(/\u00a0/g, " "), "필요한 파일을 받고 있어요. 계속 쓰셔도 돼요.", "용량이나 기능 이름을 알림에 싣는다(원준 2026-12-24)");
   const began = (o) => G.quietStarted(st({ state: "preparing", reason: "download", quiet: true, ...o })); assert.equal(began({}), true);
   for (const o of [{ reason: "starting" }, { quiet: false }, { state: "needs-consent", reason: "platform-off" }, { state: "ready", reason: null }]) assert.equal(began(o), false, `받지 않는데 받는다고 알린다: ${JSON.stringify(o)}`);
 });
 t("P3 ★ 묻지 않고 준비한 컴퓨터에 AI 계정을 연결하면, 무엇을 어디서 받는지와 약관을 알린다 · 준비하기 창을 본 사람과 이미 있는 도구에는 말하지 않는다", () => {
   const say = (ids, o = {}, wanted = []) => G.followText(st({ quiet: true, harnesses: TOOLS.map((x) => ({ ...x, wanted: wanted.includes(x.id) })), ...o }), ids);
-  assert.match(say(["claude"]), /^Claude Code 약 \d+MB를 Anthropic에서 .*내려받습니다\. 사용에는 Anthropic의 약관이 적용됩니다\.$/); assert.equal(say(["claude"], {}, ["claude"]), ""); assert.equal(say(["claude"], { quiet: false }), ""); assert.equal(say(["grok"]), ""); assert.equal(say([]), "");
+  assert.equal(say(["claude"]), "Claude Code 프로그램을 Anthropic에서 받아요. Anthropic의 약관이 적용돼요."); assert.equal(say(["claude"], {}, ["claude"]), ""); assert.equal(say(["claude"], { quiet: false }), ""); assert.equal(say(["grok"]), ""); assert.equal(say([]), "");
 });
 t("A ★ 미리 고를 도구 — 이미 고른 것 · 연결한 계정의 것 · 맞는 계정이 없거나 모르면 전부", () => {
   const pick = (connected, wanted = []) => G.defaultTools(st({ harnesses: TOOLS.map((x) => ({ ...x, wanted: wanted.includes(x.id) })) }), connected);
@@ -130,8 +143,8 @@ let accounts: string[] = [], slow: any = null, broken = true; const asked: strin
 const RAW = ${JSON.stringify(raw())}, TOOLS = ${JSON.stringify(TOOLS)}; const R: any = {}; const calls: any[] = []; let state: any = {}, push: any = null, answer: any = { ok: true }, hold: any = null;
 const call = (m: string) => async (...a: any[]) => { calls.push([m, ...a]); if (hold) await hold; return answer; };
 const guest: any = { state: async () => state, onChange: (cb: any) => { push = cb; return () => { push = null; calls.push(['off']); }; } };
-for (const m of ['enable', 'platform', 'tool', 'disable', 'resume', 'remove', 'addFolder', 'removeFolder', 'setLan']) guest[m] = call(m);
-const wipe = () => document.body.replaceChildren(Object.assign(document.createElement('div'), { id: 'toasts' })); const said = () => document.getElementById('toasts')!.textContent || '';
+for (const m of ['enable', 'platform', 'tool', 'disable', 'resume', 'remove', 'addFolder', 'removeFolder', 'setLan', 'setMemory']) guest[m] = call(m);
+const wipe = () => document.body.replaceChildren(Object.assign(document.createElement('div'), { id: 'toasts' })); const said = () => (document.getElementById('toasts')!.textContent || '').replace(/\\u00a0/g, ' ');
 const tick = (ms = 30) => new Promise((r) => setTimeout(r, ms)); const q = (s: string): any => document.querySelector(s); const took = () => calls.splice(0);
 async function mount(s: any) { wipe(); (window as any).livelyDesktop = { guest, computer: { state: async () => pc } }; state = { ...RAW, ...s }; const sec = guestSection(); document.body.append(sec.node); sec.init(); await tick(); return sec.node; }
 let pc: any = { tools: [] };
@@ -153,6 +166,11 @@ let pc: any = { tools: [] };
   push({ ...RAW, harnesses: [{ ...TOOLS[0], wanted: true, installed: false }, { ...TOOLS[1], wanted: true, installing: true }] }); await tick(); R.toolText = [...document.querySelectorAll('[data-guest-tool]')].map((x) => x.lastElementChild.textContent); q('[data-guest-tool=claude] button').click(); await tick(); R.toolAgain = took();
   push({ ...RAW, state: 'needs-reboot', harnesses: [{ ...TOOLS[0], wanted: true, installed: false }] }); await tick(); R.toolSoon = [q('[data-guest-tool=claude]').lastElementChild.textContent, !q('[data-guest-tool=claude] button')]; push({ ...RAW, harnesses: [{ ...TOOLS[0], wanted: true, installed: true }, TOOLS[1]] }); await tick();
   q('[data-guest-sw=lan]').click(); await tick(); R.lan = took();
+  const MEM = { usual: 8, gb: 8, choices: [4, 6, 8, 10, 12] }, sel = () => q('[data-guest-memory]'); R.memOld = !!sel();
+  push({ ...RAW, sessions: 2, size: { cpus: 6, memoryMb: 8192 }, memory: MEM }); await tick(); R.memPick = [[...sel().options].map((o: any) => o.textContent), sel().value, !!q('[data-guest-act=memory]')];
+  state = { ...RAW, sessions: 2, size: { cpus: 6, memoryMb: 8192 }, memory: { ...MEM, gb: 12 } }; sel().value = '12'; sel().onchange(); await tick(); R.memSet = [took(), sel().value, q('[data-guest-act=memory]')?.textContent];
+  q('[data-guest-act=memory]').click(); await tick(); q('.ov-confirm .btn-ghost').click(); await tick(300); R.memKept = took(); q('[data-guest-act=memory]').click(); await tick(); q('.ov-confirm .btn-danger').click(); await tick(300); R.memNow = took();
+  const old = guest.setMemory; delete guest.setMemory; push(state); await tick(); R.memNoBridge = !!sel(); guest.setMemory = old;
   document.getElementById('toasts')!.replaceChildren(); answer = { ok: false, cancelled: true }; q('[data-guest-act=folder-add]').click(); await tick(); took(); R.cancelQuiet = said() === '';
   answer = { ok: false, text: '홈 폴더나 드라이브 전체는 연결할 수 없습니다.' }; q('[data-guest-act=folder-add]').click(); await tick(); took(); R.failSaid = /드라이브 전체는/.test(said()); answer = { ok: true };
   push({ ...RAW, notices: 'https://a.test/NOTICES.txt' }); await tick(); R.notices = [q('.v2mg-foot a')?.href, q('.v2mg-foot a')?.target];
@@ -180,6 +198,8 @@ let pc: any = { tools: [] };
   reset(); state = { ...quiet, reason: 'starting', percent: null }; p = maybePromptGuest(quick); await tick(120); const early = [took().length, said()]; state = { ...quiet, state: 'needs-consent', reason: 'platform-off' }; R.lateOff = [...early, await p, took()];
   reset(); state = { ...quiet, state: 'needs-consent', reason: 'platform-off' }; R.platform = [await maybePromptGuest(quick), took()]; answer = NO; reset(); slowly(900); R.platformNo = [await maybePromptGuest(quick), took(), await maybePromptGuest(quick), took()]; hold = null; answer = YES;
   reset(); state = { ...quiet, quiet: false }; R.loud = [await maybePromptGuest(quick), took().length, said()];
+  reset(); state = { ...asking }; guest.enable = async () => { state = { ...asking, state: 'needs-reboot', reason: null, enabled: true }; return YES; }; await maybePromptGuest(open); R.reboot = said();
+  reset(); state = { ...asking }; guest.enable = async () => ({ ok: false }); await maybePromptGuest(open); R.notStarted = said(); guest.enable = call('enable'); reset();
   //  연결한 AI 계정
   const again = async (list: string[]) => { accounts = list; await connectedAi({ fresh: true }); };
   took(); await again(['claude', 'grok']); await mount({ state: 'needs-consent', reason: 'not-enabled', enabled: false }); R.byAccount = [q('[data-guest-pick=claude]').checked, q('[data-guest-pick=codex]').checked]; q('[data-guest-act=enable]').click(); await tick(); R.enableBy = took();
@@ -200,22 +220,29 @@ function done(v: any) { const pre = document.createElement('pre'); pre.id = 'out
   t("D3 ★ 작업이 도는데 끄면 묻는다 · 그만두면 부르지 않고 켜짐 그대로", () => { assert.equal(R.askedOff, true); assert.deepEqual(R.offCancelled, []); assert.equal(R.stillOn, true); assert.deepEqual(R.offYes, [["disable"]]); });
   t("D4 폴더 해제는 그 번호로 · 열리지 않는 폴더는 까닭을 말한다", () => { assert.deepEqual(R.folderOff, [["removeFolder", "bbbbbbbbbbbb"]]); assert.match(R.folderText[0], /읽기만/); assert.match(R.folderText[1], /장치/); });
   t("D4b 도구 설치 · 사내망", () => { assert.deepEqual(R.tool, [["tool", "codex"]]); assert.equal(R.noInstalled, true); assert.deepEqual(R.toolText, ["다시 받기", "설치 중"], "받지 못한 도구를 «사용» 으로 보인다"); assert.deepEqual(R.toolAgain, [["tool", "claude"]]); assert.deepEqual(R.toolSoon, ["설치 예정", true], "한 번도 켜지 않았는데 다시 받으라고 한다"); assert.deepEqual(R.lan, [["setLan", true]]); });
+  t("M2 ★ 고르면 앱에 넘기고, 켜져 있으면 다시 켜야 바뀐다고 말한다 · 지금 바꾸기는 도는 작업이 멈춘다고 묻는다 · 옛 앱에는 칸이 없다", () => {
+    assert.deepEqual([R.memOld, R.memNoBridge], [false, false]); assert.deepEqual(R.memPick, [["4GB", "6GB", "8GB (기본)", "10GB", "12GB"], "8", false]);
+    assert.deepEqual(R.memSet, [[["setMemory", 12]], "12", "지금 바꾸기"]); assert.deepEqual(R.memKept, []); assert.deepEqual(R.memNow, [["setMemory", 12, true]]);
+  });
   t("D5 그만둔 동작은 조용히 · 실패는 까닭을 말한다", () => { assert.equal(R.cancelQuiet, true); assert.equal(R.failSaid, true); });
   t("D6 앱이 알려 온 변화로 다시 그린다 · 닫힌 창은 구독을 푼다", () => { assert.equal(R.repaint, "preparing"); assert.equal(R.bar, "40%"); assert.deepEqual(R.unsub, [["off"]]); });
   t("D6b 오픈소스 고지를 새 창으로 연다", () => assert.deepEqual(R.notices, ["https://a.test/NOTICES.txt", "_blank"]));
   t("D7 다리가 없으면 숨는다", () => assert.equal(R.hidden, true));
   const ENABLE = [["enable", { harnesses: ["claude", "codex"], accounts: [] }]];
   t("D8 ★ 먼저 묻기 — 웹 창 없이 앱의 창 하나로 묻는다 · 쓰던 AI 도구가 있는 컴퓨터에도 묻는다", () => {
-    assert.equal(R.webWindow, false, "웹 창과 앱 창으로 두 번 묻는다"); assert.deepEqual([R.started, R.startCalls], ["started", ENABLE]); assert.match(R.startSaid, /준비하고 있습니다.*계속 일할 수 있습니다/); assert.deepEqual(R.hasTools, ["started", 1]);
+    assert.equal(R.webWindow, false, "웹 창과 앱 창으로 두 번 묻는다"); assert.deepEqual([R.started, R.startCalls], ["started", ENABLE]); assert.match(R.startSaid, /^준비하고 있어요\. 계속 쓰셔도 돼요\./); assert.deepEqual(R.hasTools, ["started", 1]);
   });
-  t("D8b ★ [나중에] — 미루고 어디서 준비하는지 말한다 · 다시 묻지 않는다", () => { assert.deepEqual([R.later, R.laterCalls, R.again], ["later", ENABLE, ["none", 0]]); assert.match(R.laterSaid, /내 컴퓨터/); });
+  t("D8b ★ [나중에] — 미루고 어디서 준비하는지 말한다 · 다시 묻지 않는다", () => { assert.deepEqual([R.later, R.laterCalls, R.again], ["later", ENABLE, ["none", 0]]); assert.match(R.laterSaid, /^설정의 내 컴퓨터에서 언제든 준비할 수 있어요\./); });
   t("D8c ★ 창을 보고 있지 않거나 글을 쓰는 중이면 묻지 않고 기다린다", () => { assert.deepEqual([R.notLooking, R.typing], [0, 0]); assert.deepEqual(R.afterTyping, ["started", 1]); });
   t("D8d ★ 곧바로 닫힌 창은 답이 아니다 — 미루지 않고 다시 묻는다 · 그래도 되풀이하지는 않는다", () => { assert.deepEqual(R.glance, ["started", null]); assert.deepEqual(R.glances, ["later", 3]); });
   t("D9 ★ 로그인 직후의 «꺼짐» 으로 정하지 않는다 · 앱이 바쁘면 기다린다 · 끝내 모르거나 못 쓰는 컴퓨터면 묻지 않는다", () => {
     assert.deepEqual([R.earlyOff, R.earlyBusy, R.asksAfter], [0, 0, 1]); assert.deepEqual([R.givesUp, R.cannot], ["none", "none"]);
   });
-  t("D9b ★ 묻지 않고 시작한 준비 — 얼마나 받는지 한 번 알리고 진행을 볼 수 있다 · 앱의 창을 띄우지 않는다 · 사람이 시작한 준비는 알리지 않는다", () => {
-    assert.deepEqual(R.quiet.slice(0, 2), ["told", 0]); assert.match(R.quiet[2], /약 715MB를 내려받습니다/); assert.equal(R.quietOpen, 1); assert.deepEqual(R.quietAgain, ["none", ""]); assert.deepEqual(R.loud, ["none", 0, ""]);
+  t("D9b ★ 묻지 않고 시작한 준비 — 받고 있다고 한 번 알리고 진행을 볼 수 있다 · 앱의 창을 띄우지 않는다 · 사람이 시작한 준비는 알리지 않는다", () => {
+    assert.deepEqual(R.quiet.slice(0, 2), ["told", 0]); assert.match(R.quiet[2], /^필요한 파일을 받고 있어요\. 계속 쓰셔도 돼요\.진행 보기/); assert.doesNotMatch(R.quiet[2], /격리|MB|GB/); assert.equal(R.quietOpen, 1); assert.deepEqual(R.quietAgain, ["none", ""]); assert.deepEqual(R.loud, ["none", 0, ""]);
+  });
+  t("D9d ★ 사람이 할 일이 있으면 무엇을 하면 되는지 말한다 — 다시 시작 · 시작하지 못함", () => {
+    assert.match(R.reboot, /^컴퓨터를 다시 시작해 주세요\. 그 전까지 계속 쓰셔도 돼요\./); assert.match(R.notStarted, /^준비를 시작하지 못했어요\. 진행 보기에서 다시 해 주세요\./);
   });
   t("D9c ★ Windows 기능의 승인이 남았으면 그것만 묻는다 · 미루면 다시 묻지 않는다 · 승인이 필요한 것이 늦게 드러나도 묻는다", () => {
     assert.deepEqual(R.platform, ["started", [["platform"]]]); assert.deepEqual(R.platformNo, ["later", [["platform"]], "none", []]); assert.deepEqual(R.lateOff, [0, "", "started", [["platform"]]]);

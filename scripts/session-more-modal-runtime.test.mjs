@@ -84,7 +84,7 @@ async function PAGE_MAIN() {
   const SC = (new Function(document.getElementById("src").textContent + "\n;return SC;"))();
   const live = (id) => ({ id, label: "모달 시험 세션", live: true, alive: true, node: null, owned: true, stateKey: "idle", stateLabel: "쉬는 중",
     projectId: 7, projectName: "세션 화면 UI 버그 모음",
-    raw: { harness: "claude", chatMode: "tmux", runtimeMode: "terminal", chat: { read: true, answer: true }, taskNo: 6014,
+    raw: { harness: "claude", chat: { read: true, answer: true }, taskNo: 6014,
       flags: { "--model": "opus", "--effort": "xhigh" }, claudeSessionId: "uuid-" + id, agentState: "idle", lastActive: Math.floor(Date.now() / 1000) - 60 } });
 
   const txt = (n) => (n ? n.textContent.replace(/\s+/g, " ").trim() : "");

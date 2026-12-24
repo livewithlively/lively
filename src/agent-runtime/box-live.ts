@@ -6,10 +6,11 @@ import { listNodes, getNode, type OrgNode } from "../node/store.js";
 import { guestOf, guestWakeable, wakeGuest } from "../node/guest.js";
 import { nodeHostProfile, nodeOpenTo } from "../node/node-access.js";
 import { nodeHarnesses, type NodeOp } from "../node/protocol.js";
-import { arriveNodeSession, departNodeSession, isSelfNode, isSessionHostNode, liveNodes, nodeHarnessList, nodeLoginOf, nodeOnline, nodeReady, nodeRpc, nodeSessionRow, nodeSupports } from "../node/registry.js";
+import { arriveNodeSession, departNodeSession, isSelfNode, liveNodes, memberNode, nodeHarnessList, nodeLoginOf, nodeOnline, nodeReady, nodeRpc, nodeSessionRow, nodeSupports } from "../node/registry.js";
 import { projectFolderOfCoord, projectIdForSessionCoord } from "../project/folder-bind.js";
 import { resolveRepoInject } from "../project/project-provision.js";
 import { getSessionState, nodeSessionMapFor, setNodeSessionMap } from "../sessions/session-state.js";
+import { trashMarkedIds, untrashSessions } from "../sessions/session-trash.js";
 import { normalizeSessionKind } from "../sessions/session-kind.js";
 import { mayKeepLog } from "../sessions/session-log-gate.js";
 import { carriedSourceOf } from "../sessions/session-label-source.js";
@@ -44,6 +45,17 @@ export async function resting(place:Location):Promise<boolean> {
   const g=guestOf((await getNode(place.id))?.guest);
   return g?.state==="idle" && guestWakeable(g);
 }
+/** 사람이 휴지통에 버린 세션인가. 버릴 때 그 컴퓨터를 멈추지 못했거나 버린 뒤 다시 연 것이면 아직 돈다. 표시는 세션의 번호나 대화의 번호에 붙는다. */
+export async function discarded(run:string):Promise<boolean> {
+  const r=run.startsWith("box-") ? await boxRow(run) : null;
+  return !!r && (await trashMarkedIds(r.owner,names(r))).length>0;
+}
+/** 사람이 이 세션의 컴퓨터를 골랐다. 버린 것이면 다시 쓰려는 것이니 휴지통에서 꺼낸다. 표시가 남으면 도는데도 목록에 보이지 않는다. */
+export async function picked(run:string):Promise<void> {
+  const r=run.startsWith("box-") ? await boxRow(run) : null;
+  if (r) await untrashSessions(r.owner,names(r));
+}
+const names=(r:Pick<BoxRow,"id"|"conversation">)=>[r.id,r.conversation ?? ""];
 /** 켜고, 무엇을 할 수 있는지 알려 올 때까지 기다린다. 막 붙은 노드는 아직 아무 연산도 받지 못한다. */
 export async function wake(place:Location):Promise<boolean> {
   if (place.kind==="central" || nodeReady(place.id)) return true;
@@ -102,7 +114,7 @@ export async function boxRow(id:string):Promise<BoxRow|null> {
   // 노드 세션의 대화 번호는 행이 비어도 노드 표에 남는다.
   const map=s.claude_session_id ? null : (await nodeSessionMapFor([id])).get(id);
   const more=await one(itemsPool,"SELECT exited_at IS NOT NULL OR end_note->>'why'='stop' AS exited, superseded_by IS NOT NULL AS superseded FROM org_session_state WHERE id=$1",[id]);
-  return {id,owner:s.owner,harness:s.harness,node_id:s.node_id && !isSelfNode(s.node_id) && !isSessionHostNode(s.node_id) ? s.node_id : null,
+  return {id,owner:s.owner,harness:s.harness,node_id:memberNode(s.node_id) || null,
     conversation:s.claude_session_id ?? map?.conv_uuid ?? null,transcript_path:s.transcript_path ?? null,
     project_id:s.project_id==null?null:Number(s.project_id),root_key:s.root_key,subpath:s.subpath,dir:s.dir,kind:s.kind ?? null,
     folder:await projectIdForSessionCoord(s.root_key,s.subpath,s.owner) ? projectFolderOfCoord(s.root_key,s.subpath) : null,

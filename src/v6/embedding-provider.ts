@@ -35,13 +35,18 @@ export interface EmbeddingConfig {
   send_dimensions: boolean;
 }
 
+export interface EmbedOpts { purpose?: "query" }
+/** 검색 문장의 요청에 붙이는 표시 — 매니지드에서만 보낸다(다른 임베딩 서버에는 모르는 헤더를 보내지 않는다). */
+export const EMBED_PURPOSE_HEADER = "x-lively-embed-purpose";
+
 // 임베딩 백엔드 1개. resolveEmbeddingProvider(config) 가 config 를 보고 구현을 고른다.
 export interface EmbeddingProvider {
   readonly kind: EmbeddingProviderKind;
   readonly model: string;
   readonly dimensions: number;
   // 입력 순서 = 출력 순서(index 보장). 빈 입력 → []. 실패는 throw(호출부가 렉시컬 폴백 판단).
-  embed(texts: string[]): Promise<number[][]>;
+  //  purpose="query" — 사람이나 에이전트가 답을 기다리는 검색 문장이다(색인이 아니다). 매니지드의 임베딩 프록시가 이 표시를 보고 빠른 길로 보낸다(#6820).
+  embed(texts: string[], opts?: EmbedOpts): Promise<number[][]>;
   // 헬스(엔드포인트 reachable + 키/차원 일치). 검색경로의 가용성 게이트.
   isAvailable(): Promise<boolean>;
 }
@@ -212,11 +217,11 @@ class HttpEmbeddingProvider implements EmbeddingProvider {
 
   // 입력을 batchSize 청크로 쪼개 순차 요청(느린/CPU 백엔드 과부하·타임아웃 방지) 후 순서 보존 concat.
   //  ⚠ #602: 예전엔 texts 전부를 한 fetch·타임아웃 무설정으로 보내 CPU 백엔드가 undici 기본(≈300초)을 넘겨 실패했다.
-  async embed(texts: string[]): Promise<number[][]> {
+  async embed(texts: string[], opts: EmbedOpts = {}): Promise<number[][]> {
     if (texts.length === 0) return [];
     const out: number[][] = [];
     for (let i = 0; i < texts.length; i += this.batchSize) {
-      const vecs = await this.embedChunk(texts.slice(i, i + this.batchSize));
+      const vecs = await this.embedChunk(texts.slice(i, i + this.batchSize), opts);
       for (const v of vecs) out.push(v);
     }
     return out;
@@ -225,18 +230,18 @@ class HttpEmbeddingProvider implements EmbeddingProvider {
   // 한 청크를 1회 요청. 타임아웃/네트워크 실패면 청크를 반으로 줄여 재귀 재시도(단건까지) — 느린 백엔드가 조금씩이라도 진행되게.
   //  단건까지 줄여도 타임아웃이면 throw(엔드포인트가 사실상 불가용 — 호출부가 unavailable/error 로 처리).
   //  컨텍스트 초과(isContextLengthError)도 분할 대상 — 포이즌 문서를 단건으로 격리한 뒤 프리픽스 축약(#669).
-  private async embedChunk(texts: string[]): Promise<number[][]> {
+  private async embedChunk(texts: string[], opts: EmbedOpts): Promise<number[][]> {
     try {
-      return await this.embedRequest(texts);
+      return await this.embedRequest(texts, opts);
     } catch (e) {
       if (texts.length > 1 && (isRetriableEmbedError(e) || isContextLengthError(e))) {
         const mid = Math.ceil(texts.length / 2);
-        const head = await this.embedChunk(texts.slice(0, mid));
-        const tail = await this.embedChunk(texts.slice(mid));
+        const head = await this.embedChunk(texts.slice(0, mid), opts);
+        const tail = await this.embedChunk(texts.slice(mid), opts);
         return [...head, ...tail];
       }
       if (texts.length === 1 && isContextLengthError(e)) {
-        return [await this.embedTruncated(texts[0])];
+        return [await this.embedTruncated(texts[0], opts)];
       }
       throw e;
     }
@@ -245,12 +250,12 @@ class HttpEmbeddingProvider implements EmbeddingProvider {
   // 단건이 모델 컨텍스트(토큰) 한도를 넘으면 프리픽스를 반씩 줄여 성공까지 재시도(#669 포이즌 문서).
   //  벡터 없음(백필이 그 문서에서 영구 정체)보다 프리픽스 벡터가 낫다 — 의미검색은 앞부분(제목·요약·서두) 기준으로 동작.
   //  컨텍스트 오류 외의 실패는 그대로 throw(재시도 폭주 방지). 500자 미만까지 줄여도 안 되면 포기(엔드포인트 이상).
-  private async embedTruncated(text: string): Promise<number[]> {
+  private async embedTruncated(text: string, opts: EmbedOpts): Promise<number[]> {
     let t = text;
     while (t.length > 500) {
       t = t.slice(0, Math.floor(t.length / 2));
       try {
-        const [v] = await this.embedRequest([t]);
+        const [v] = await this.embedRequest([t], opts);
         if (v && v.length) return v;
       } catch (e) {
         if (!isContextLengthError(e)) throw e;
@@ -262,13 +267,16 @@ class HttpEmbeddingProvider implements EmbeddingProvider {
   // 실제 1회 HTTP 호출 — 요청마다 새 AbortSignal.timeout(초과 시 TimeoutError → 상위에서 축소 재시도).
   //  #4015: `dimensions` 를 실어 **업스트림이 무엇이든 차원을 우리 스키마에 맞춘다**(vector(N) 컬럼과 어긋나면
   //   저장이 통째로 깨진다). 안 받는 서버는 400/422 로 답하므로 그때 한 번 빼고 재시도한 뒤 그 뒤로 안 싣는다.
-  private async embedRequest(texts: string[]): Promise<number[][]> {
+  private async embedRequest(texts: string[], opts: EmbedOpts): Promise<number[][]> {
     const withDims = this.sendDimensions && !this.dimsRejected;
     const payload: Record<string, unknown> = { model: this.model, input: texts };
     if (withDims) payload.dimensions = this.dimensions;
     const res = await fetch(this.url, {
       method: "POST",
-      headers: { "content-type": "application/json", ...this.authHeader() },
+      headers: {
+        "content-type": "application/json", ...this.authHeader(),
+        ...(opts.purpose && managedMode() ? { [EMBED_PURPOSE_HEADER]: opts.purpose } : {}),
+      },
       body: JSON.stringify(payload),
       signal: AbortSignal.timeout(this.timeoutMs),
     });
@@ -280,7 +288,7 @@ class HttpEmbeddingProvider implements EmbeddingProvider {
       if (withDims && (res.status === 400 || res.status === 422) && !CONTEXT_LENGTH_RE.test(body)) {
         this.dimsRejected = true;
         console.warn(`[embeddings] 업스트림이 dimensions 를 거부(${res.status}) — 그 필드 없이 재시도합니다(이후 생략).`);
-        return this.embedRequest(texts);
+        return this.embedRequest(texts, opts);
       }
       throw new Error(`embedding endpoint ${res.status} ${res.statusText}: ${body.slice(0, 200)}`);
     }

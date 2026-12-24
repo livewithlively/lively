@@ -5,7 +5,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameS
 import { dirname, join } from "node:path";
 import { createGuest } from "./guest.mjs";
 import { readRelease, SANDBOX_EXE } from "./guest-policy.mjs";
-import { enableSpec, folderErrorText, folderSpec, lanSpec, parseFolderId, parseAccounts, parseHarnesses, parseOn, platformSpec, quitSpec, removeSpec, toolSpec, trayLine } from "./guest-bridge.mjs";
+import { enableSpec, folderErrorText, folderSpec, lanSpec, parseFolderId, parseAccounts, parseHarnesses, parseMemory, parseOn, platformSpec, quitSpec, removeSpec, toolSpec, trayLine } from "./guest-bridge.mjs";
 
 /** 앱에 든 서명된 가상 머신 프로그램(guest-build.mjs). 켤 때 실행기가 이미지의 폴더에 놓고 쓴다. 앱 폴더의 것을 바로 켜면 도는 동안 앱을 업데이트할 수 없다. */
 const sandboxOf = ({ platform, source }) => { const f = join(dirname(source), SANDBOX_EXE); return platform === "win32" && existsSync(f) ? f : null; };
@@ -168,6 +168,11 @@ export function createGuestApp(o) {
       const on = parseOn(arg); if (on === null) return no("요청을 읽지 못했습니다.");
       if (on && !(await o.confirm(lanSpec()))) return cancelled();
       later(guest.setLan(on), "네트워크 설정"); return yes();
+    },
+    /** 작업을 멈추고 지금 바꾸는 것(restart)은 끄기와 같은 일이라, 화면이 묻고 여기서 또 묻지 않는다. */
+    async setMemory(arg) {
+      const gb = parseMemory(arg, state().memory?.choices); if (gb === null) return no("요청을 읽지 못했습니다.");
+      await guest.setMemory(gb, arg.restart === true); return yes();
     },
   };
   //  화면이 보는 워크스페이스의 것이 아니면 어떤 동작도 하지 않는다. 확인 창을 띄운 사이에 창이 옮겨갔을 수도 있어 부를 때 한 번 본다.

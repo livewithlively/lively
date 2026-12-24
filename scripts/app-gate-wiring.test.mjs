@@ -139,6 +139,10 @@ ok(/function activeKeyOf\(route: string\): string \{ return obImport && isWelcom
   const OBC = read("public/styles/41-onboarding.css");
   ok(/#v2-root\.ob-import > \.v2-rail, #v2-root\.ob-import > \.v2-topbar, #v2-root\.ob-import \.v2-tabs, #v2-root\.ob-import > \.v2-split-x \{\s*\n?\s*filter: blur\([^)]*\); opacity: \.45; pointer-events: none;/.test(OBC),
     "G4 잠긴 셸은 흐리게 보인다(누를 수 없는 것이 눈에도 보인다)");
+  //  (원준 2026-12-24 «뒤 화면에 라이블리 가져오기 배경이 뜨는데 안 보이게») 팀 창이 펴진 동안에만(가져오기 화면의 data-cover) 흐린 셸까지 걷는다.
+  const cover = (OBC.replace(/\/\*[\s\S]*?\*\//g, "").match(/#v2-root\.ob-import:has\(\.cnh\[data-cover="true"\]\)[^{]*\{[^}]*\}/g) || []).join("\n");
+  ok(["> .v2-rail", "> .v2-topbar", ".v2-tabs", "> .v2-mtabs"].every((x) => cover.includes(x)) && /opacity: 0;/.test(cover), "G4c ★ 팀 창이 펴진 동안에는 흐린 레일 · 맨윗줄 · 탭 줄 · 폰 아래 탭이 비치지 않는다");
+  ok(/root\.dataset\.cover = [^;]*teamRun\(\)/.test(read("apps/builtin/connect/ui/app.ts")), "G4c 그 표시는 팀 차례의 창에서만 켜진다");
 }
 {
   const wel = (MAIN.match(/\} else if \(page === 'welcome'\) \{[\s\S]*?\n    \} else if \(page === /) || [""])[0];

@@ -204,7 +204,7 @@ t("G1 ★ [연결] → 번호 안내 3걸음 · 코드 칸 + [붙여넣기] + [�
   assert.deepEqual(g.starts, ["claude"], `로그인을 시작하지 않았다: ${JSON.stringify(g.starts)}`);
   assert.equal(g.goHidden, true, "[연결]이 남아 있다");
   assert.deepEqual(g.nums, ["1", "2", "3"], `★ 번호 붙은 안내가 없다(줄글 카드): ${JSON.stringify(g)}`);
-  assert.deepEqual(g.steps, ["브라우저에서 로그인", "권한 허용 (Authorize)", "코드를 복사해 여기에 붙여넣기"]);
+  assert.deepEqual(g.steps, ["브라우저에서 로그인", "권한 승인 (Authorize)", "코드를 복사해 여기에 붙여넣기"]);
   assert.equal(g.input, true, "★ 코드 넣는 칸이 처음부터 보이지 않는다");
   assert.equal(g.clip, true, "★ [붙여넣기] 가 없다");
   assert.equal(g.clipText, "붙여넣기");

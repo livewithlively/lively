@@ -359,35 +359,19 @@
   color: var(--tui-subtle); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; z-index: 2; cursor: pointer; }
 .livc-tui .tui-sticky[hidden] { display: none; }
 
-/* ── 입력칸 위 칸(승인·질문·작업·로그인) — Claude Code 의 권한 상자 문법 ── */
+/* ── 입력칸 위 칸(안내·질문) — Claude Code 의 권한 상자 문법 ── */
 .livc-tui .cxl-dock { padding: 0 16px 0 4px; }
-.livc-tui .cxl-asks { margin: 0 0 calc(var(--tui-lh) / 2); gap: calc(var(--tui-lh) / 2); max-height: 50vh; }
-.livc-tui .cxl-ask, .livc-tui .sc-wait { font: inherit; letter-spacing: inherit; display: block; border: 1px solid var(--phone-chat-ink, var(--tui-perm)); border-radius: 6px; box-shadow: none;
+.livc-tui .sc-wait { font: inherit; letter-spacing: inherit; display: block; border: 1px solid var(--phone-chat-ink, var(--tui-perm)); border-radius: 6px; box-shadow: none;
   background: var(--tui-bg); padding: calc(var(--tui-lh) / 2) var(--tui-cw); margin: 0 0 calc(var(--tui-lh) / 2); color: var(--tui-fg); }
-.livc-tui .cxl-ask.is-risky { border-color: var(--tui-err); }
-.livc-tui .cxl-ask-head { display: block; }
-.livc-tui .cxl-ask-kind { font: inherit; letter-spacing: inherit; color: var(--phone-chat-ink, var(--tui-perm)); font-weight: 700; }
-.livc-tui .cxl-ask-kind::after { content: ' · '; font-weight: 400; color: var(--tui-dim); }
-.livc-tui .cxl-ask-title { font: inherit; font-weight: 700; color: var(--phone-chat-ink, var(--tui-perm)); }
-.livc-tui .cxl-ask-body { font: inherit; letter-spacing: inherit; border: 0; border-radius: 0; background: none; margin: calc(var(--tui-lh) / 2) 0 0; padding: 0 0 0 calc(var(--tui-cw) * 2);
-  max-height: 12em; color: var(--tui-fg); }
-.livc-tui .stk-warn { font: inherit; border: 0; background: none; padding: 0; color: var(--tui-err); margin-top: calc(var(--tui-lh) / 2); }
-.livc-tui .stk-askwhy { font: inherit; color: var(--tui-dim); padding-left: calc(var(--tui-cw) * 2); }
 /* 고르는 줄 — `❯ 1. Yes` / `  2. No`. 쉬는 동안엔 기본 선택(파란 단추였던 것)에 ❯ 가 선다. */
-.livc-tui .cxl-ask-acts, .livc-tui .sc-wait-acts { display: flex; flex-direction: column; align-items: stretch; gap: 0; margin-top: calc(var(--tui-lh) / 2); counter-reset: tui-opt; }
-.livc-tui .cxl-ask-btn, .livc-tui .sc-wait-acts .btn { counter-increment: tui-opt; font: inherit; letter-spacing: inherit; text-align: left; border: 0; border-radius: 0; background: none;
+.livc-tui .sc-wait-acts { display: flex; flex-direction: column; align-items: stretch; gap: 0; margin-top: calc(var(--tui-lh) / 2); counter-reset: tui-opt; }
+.livc-tui .sc-wait-acts .btn { counter-increment: tui-opt; font: inherit; letter-spacing: inherit; text-align: left; border: 0; border-radius: 0; background: none;
   color: var(--tui-fg); padding: 0; margin: 0; min-height: var(--tui-lh); height: auto; cursor: pointer; box-shadow: none; font-weight: 400; justify-content: flex-start; }
-.livc-tui .cxl-ask-btn::before, .livc-tui .sc-wait-acts .btn::before { content: '  ' counter(tui-opt) '. '; white-space: pre; }
-.livc-tui .cxl-ask-btn:hover, .livc-tui .cxl-ask-btn:focus-visible, .livc-tui .sc-wait-acts .btn:hover, .livc-tui .sc-wait-acts .btn:focus-visible { color: var(--phone-chat-ink, var(--tui-perm)); outline: none; background: none; }
-.livc-tui .cxl-ask-btn:hover::before, .livc-tui .cxl-ask-btn:focus-visible::before,
+.livc-tui .sc-wait-acts .btn::before { content: '  ' counter(tui-opt) '. '; white-space: pre; }
+.livc-tui .sc-wait-acts .btn:hover, .livc-tui .sc-wait-acts .btn:focus-visible { color: var(--phone-chat-ink, var(--tui-perm)); outline: none; background: none; }
 .livc-tui .sc-wait-acts .btn:hover::before, .livc-tui .sc-wait-acts .btn:focus-visible::before { content: '\276F ' counter(tui-opt) '. '; }
-.livc-tui .cxl-ask-acts:not(:hover):not(:focus-within) .cxl-ask-btn.is-go,
 .livc-tui .sc-wait-acts:not(:hover):not(:focus-within) .btn-primary { color: var(--phone-chat-ink, var(--tui-perm)); background: none; border: 0; }
-.livc-tui .cxl-ask-acts:not(:hover):not(:focus-within) .cxl-ask-btn.is-go::before,
 .livc-tui .sc-wait-acts:not(:hover):not(:focus-within) .btn-primary::before { content: '\276F ' counter(tui-opt) '. '; }
-.livc-tui .cxl-ask-btn.is-go { background: none; border: 0; color: var(--tui-fg); font-weight: 400; }
-.livc-tui .cxl-ask-btn:disabled { opacity: .45; }
-.livc-tui .cxl-ask-said { font: inherit; color: var(--tui-dim); }
 .livc-tui .sc-wait .v2-dot { display: none; }
 /* #6787 — 답을 기다린다는 안내는 입력칸 바로 위 한 줄이다. 번호 붙은 고르는 줄로 그리지 않는다(고를 것은 터미널에 있다).
    단추는 inline-block 이다 — .btn 의 flex 안에서는 글자 격자(한글 한 자 한 칸)의 띄어쓰기가 사라진다(실측 «질문보기»). */
@@ -405,42 +389,6 @@
 .livc-tui .sc-stopq-opts .btn:hover, .livc-tui .sc-stopq-opts .btn:focus-visible, .livc-tui .sc-stopq-opts .btn.btn-primary { color: var(--phone-chat-ink, var(--tui-perm)); outline: none; background: none; }
 .livc-tui .sc-stopq-opts .btn:hover::before, .livc-tui .sc-stopq-opts .btn:focus-visible::before, .livc-tui .sc-stopq-opts .btn.btn-primary::before { content: '\276F ' counter(tui-opt) '. '; }
 .livc-tui .sc-stopq-h, .livc-tui .sc-stopq-hint, .livc-tui .sc-stopq-target { font: inherit; color: var(--tui-dim); }
-/* 질문(AskUserQuestion) — 번호 붙은 고르기 줄 + 아래 설명 */
-.livc-tui .stk-q .cxl-ask-kind { color: var(--phone-chat-ink, var(--tui-perm)); }
-.livc-tui .stk-q-item + .stk-q-item { border-top: 0; padding-top: 0; margin-top: calc(var(--tui-lh) / 2); }
-.livc-tui .stk-q-text { font: inherit; font-weight: 700; color: var(--tui-fg); }
-.livc-tui .stk-q-hint { font: inherit; color: var(--tui-dim); }
-.livc-tui .stk-q-opts { display: block; margin-top: calc(var(--tui-lh) / 2); counter-reset: tui-q; }
-.livc-tui .stk-q-opt { counter-increment: tui-q; display: block; position: relative; width: 100%; font: inherit; letter-spacing: inherit; text-align: left; border: 0; border-radius: 0;
-  background: none; color: var(--tui-fg); padding: 0 0 0 calc(var(--tui-cw) * 5); margin: 0; cursor: pointer; }
-.livc-tui .stk-q-opt::before { content: counter(tui-q) '.'; position: absolute; left: calc(var(--tui-cw) * 2); top: 0; }
-.livc-tui .stk-q-opt:hover::before, .livc-tui .stk-q-opt:focus-visible::before { content: '\276F ' counter(tui-q) '.'; left: 0; }
-.livc-tui .stk-q-opt:hover, .livc-tui .stk-q-opt:focus-visible, .livc-tui .stk-q-opt.is-on { color: var(--phone-chat-ink, var(--tui-perm)); background: none; outline: none; }
-.livc-tui .stk-q-label { font: inherit; font-weight: 400; }
-.livc-tui .stk-q-desc { display: block; font: inherit; color: var(--tui-dim); }
-.livc-tui .stk-q-opt.is-on .stk-q-desc { color: var(--tui-dim); opacity: 1; }
-/* 작업(백그라운드 셸·서브에이전트)·사실·사용량 — 흐린 한 줄씩 */
-.livc-tui .stk-dock { font: inherit; letter-spacing: inherit; border: 0; border-radius: 0; background: none; padding: 0; margin: 0 0 calc(var(--tui-lh) / 2); }
-.livc-tui .stk-head { font: inherit; color: var(--tui-dim); margin: 0; }
-.livc-tui .stk-row { font: inherit; padding: 0 0 0 calc(var(--tui-cw) * 2); gap: var(--tui-cw); }
-.livc-tui .stk-chip, .livc-tui .stk-state, .livc-tui .stk-time { font: inherit; border: 0; padding: 0; color: var(--tui-dim); }
-.livc-tui .stk-info { gap: 0 calc(var(--tui-cw) * 2); padding: 0 0 0 calc(var(--tui-cw) * 2); margin: 0; }
-.livc-tui .stk-fact { font: inherit; border: 0; padding: 0; border-radius: 0; color: var(--tui-dim); }
-.livc-tui .stk-hot { color: var(--tui-err); }
-.livc-tui .cxl-usage { font: inherit; letter-spacing: inherit; color: var(--tui-dim); margin: 0 0 2px; }
-/* 슬래시 목록 — `/compact   Clear conversation…` 줄, 고른 줄은 권한색 글자(바탕 없음) */
-.livc-tui .stk-slash { font: inherit; letter-spacing: inherit; border: 0; border-radius: 0; box-shadow: none; background: var(--tui-bg); margin: 0; padding: 2px 0; }
-.livc-tui .stk-slash-row { font: inherit; padding: 0 0 0 calc(var(--tui-cw) * 2); gap: calc(var(--tui-cw) * 2); }
-.livc-tui .stk-slash-row + .stk-slash-row { border-top: 0; }
-.livc-tui .stk-slash-row.is-sel { background: none; color: var(--phone-chat-ink, var(--tui-perm)); }
-.livc-tui .stk-slash-name { font: inherit; font-weight: 400; min-width: calc(var(--tui-cw) * 18); }
-.livc-tui .stk-slash-desc { font: inherit; color: var(--tui-dim); }
-.livc-tui .stk-slash-row.is-sel .stk-slash-desc { color: var(--phone-chat-ink, var(--tui-perm)); opacity: 1; }
-/* 로그인 관문(codex) — 주의색 테두리 상자 */
-.livc-tui .cxl-gate { font: inherit; letter-spacing: inherit; border: 1px solid var(--tui-warn); border-radius: 6px; box-shadow: none; background: var(--tui-bg); margin: 0 0 calc(var(--tui-lh) / 2); }
-.livc-tui .cxl-gate-t { color: var(--tui-warn); font-weight: 700; }
-.livc-tui .cxl-gate-d, .livc-tui .cxl-gate-s, .livc-tui .cxl-gate-k { font: inherit; color: var(--tui-dim); }
-
 /* ── 세션 화면이 대화창 안에 얹는 것 — 끝난 세션 바 · 빈 화면 안내 · 이전 대화 불러오기 ── */
 .livc-tui .sc-bar { font: inherit; letter-spacing: inherit; border-top: 1px solid var(--tui-rule); background: none; padding: calc(var(--tui-lh) / 2) 0; gap: calc(var(--tui-cw) * 2); }
 .livc-tui .sc-bar-t { font: inherit; color: var(--tui-dim); }

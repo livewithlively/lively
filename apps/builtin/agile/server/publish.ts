@@ -2,7 +2,7 @@ import { z } from 'zod';
 import type { Capability, CapabilityCtx } from '../../../../src/capabilities/types.js';
 import type { LivelyUser } from '../../../../src/context.js';
 import { lively } from './lively.js';
-import { scrumMessage, reminderTarget, checkPublishDay, previousBusinessDay, ScrumPublishError, type PublishConfig, type PublishEntry, type ReminderRow, type ScrumMessage } from './publish-message.js';
+import { scrumMessage, reminderTarget, isScrumReminder, checkPublishDay, previousBusinessDay, ScrumPublishError, type PublishConfig, type PublishEntry, type ReminderRow, type ScrumMessage } from './publish-message.js';
 import { runSlackScrumPost, type SlackPageReply } from './publish-run.js';
 import { resolveScrumSlackPost, beginScrumSlackPost, saveScrumSlackConfig, scrumSlackPreference, updateScrumSlackPost } from './publish-state.js';
 import { slackScrumPageSource, type SlackPageInput } from './slack-page.js';
@@ -64,6 +64,12 @@ async function targetFor(user: LivelyUser, channel: string, day: string, tz: str
   const args: unknown[] = [channel + ':', lo, hi], visible = await lively.sources.sourceVisWhere(user.userId, args);
   const r = await lively.db.query(`SELECT external_id, external_url, body_md, raw, fields FROM source s WHERE s.external_system='slack' AND s.kind='slack' AND s.parent_external_id IS NULL AND starts_with(s.external_id,$1) AND s.occurred_at >= $2::timestamptz AND s.occurred_at < $3::timestamptz AND ${visible} ORDER BY s.occurred_at DESC LIMIT 200`, args);
   return reminderTarget(r.rows as ReminderRow[], channel, day, tz);
+}
+/** 이 사람이 보는 채널에 최근 스크럼 리마인더가 올라왔나. 없으면 댓글을 달 글이 없어 화면이 게시 단추를 내지 않는다 — 리마인더를 쓰지 않는 워크스페이스가 대부분이다(#6805). */
+async function hasReminder(user: LivelyUser): Promise<boolean> {
+  const args: unknown[] = [], visible = await lively.sources.sourceVisWhere(user.userId, args);
+  const r = await lively.db.query(`SELECT external_id, external_url, body_md, raw, fields FROM source s WHERE s.external_system='slack' AND s.kind='slack' AND s.parent_external_id IS NULL AND s.occurred_at > now() - interval '14 days' AND s.body_md LIKE '%스크럼%' AND ${visible} ORDER BY s.occurred_at DESC LIMIT 100`, args);
+  return (r.rows as ReminderRow[]).some(isScrumReminder);
 }
 async function currentMessage(user: LivelyUser, day: string) {
   const prev = previousBusinessDay(day);
@@ -153,8 +159,8 @@ const getSettings: Capability = {
   ...base, name: 'agile_slack_publish_settings', title: '내 Slack 게시 설정', description: '내 스크럼 Slack 게시 설정과 기기를 본다.', mutates: false, input: {}, expose: { mcp: false, rest: [{ method: 'GET', paths: ['/api/ui/record/scrum/slack/publish'], parse: () => ({}) }] },
   handler: async (_input: unknown, user: LivelyUser) => mapped(async () => {
     await active(user);
-    const [pref, logins, rooms, users] = await Promise.all([scrumSlackPreference(user.userId), vaultChoices(user).catch(() => []), channels(user), ids(user).catch(() => [])]);
-    return { ...pref, config: pref.config ? checkedConfig(pref.config) : null, computers: computers(user), logins, channels: rooms, slack_users: users };
+    const [pref, logins, rooms, users, reminder] = await Promise.all([scrumSlackPreference(user.userId), vaultChoices(user).catch(() => []), channels(user), ids(user).catch(() => []), hasReminder(user).catch(() => false)]);
+    return { ...pref, config: pref.config ? checkedConfig(pref.config) : null, computers: computers(user), logins, channels: rooms, slack_users: users, reminder };
   }),
 };
 const setSettings: Capability = {

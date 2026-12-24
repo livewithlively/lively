@@ -59,14 +59,6 @@ await policyWorld("openings", async ({ D1, T1, U1, W1, chk, define, inW, itemsPo
   chk("P4 안내와 형식을 끈 워크스페이스에서는 리브에게도 싣지 않는다 · 적은 문구는 그대로", !c4.instructions.includes("- sales — 영업") && !c4.instructions.includes("첫 줄에 결론") && c4.instructions.includes("아주 짧게 쓴다."));
   await inW(W1, () => updateRuntimeConfig({ inject_ontology_guide: true }, "boss", "pgt"));
 
-  // ══════════ 세션이 도는 컴퓨터(#6705) ══════════
-  const HEAD = "## 이 세션이 도는 컴퓨터", s1 = await person(), rule = (state) => sql(W1, state ? `INSERT INTO org_harness_rule(asset_kind, asset_id, subject_kind, subject_id, rule, set_by) VALUES ('opening', 'session-computer-default', 'all', '', '${state}', 'boss')` : `DELETE FROM org_harness_rule WHERE asset_id = 'session-computer-default'`);
-  chk("★ S1 사람의 세션은 메모리가 모자랄 때 늘리는 법을 한 번 듣는다 — 대화를 옮길 수 없는 배포에서는 옮기라고 하지 않는다", times(s1, HEAD) === 1 && s1.includes("종료 코드 137") && s1.includes("`session_resources`") && !s1.includes("`session_move`"), s1.slice(s1.indexOf(HEAD), s1.indexOf(HEAD) + 300));
-  await write("session-computer-default", "## 우리 컴퓨터\n빌드는 맥에서 한다."); const s2 = await person(); await sql(W1, `DELETE FROM knowledge WHERE name = 'session-computer-default'`);
-  chk("S2 워크스페이스가 같은 이름으로 적은 글이 대신한다", !s2.includes(HEAD) && s2.includes("빌드는 맥에서 한다."));
-  await rule("off"); const s3 = await person(); await rule(null);
-  chk("S3 끄면 싣지 않는다", !s3.includes(HEAD) && (await person()).includes(HEAD));
-
   // ══════════ 리브의 역할 ══════════
   await setProduct();
   async function setProduct() { await sql(W1, `UPDATE agent SET charter_md = $1, instructions_md = $2, stage = 'working' WHERE key = 'liv'`, [DEFAULT_AGENT_CHARTER, DEFAULT_AGENT_INSTRUCTIONS]); }

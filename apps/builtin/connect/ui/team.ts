@@ -17,14 +17,24 @@ export function livFace(cls = ''): HTMLElement {
   img.onerror = () => { img.remove(); };
   return el('span', { class: ('cnh-liv ' + cls).trim(), 'aria-hidden': 'true' }, img) as HTMLElement;
 }
-/** 손을 흔드는 리브(원준 2026-12-23) — 같은 그림을 몸과 손으로 나눠 겹치고 손만 손목을 축으로 움직인다(connect.css .cnh-wave). */
+/**
+ * 손을 흔드는 리브(원준 2026-12-23) — 손이 없는 몸 그림 위에 손과 소매만 오려 낸 그림을 얹고, 손만 소매 끝을 축으로 움직인다(connect.css .cnh-wave).
+ *  (원준 2026-12-24 «손 흔들 때 머리도 잘림 · 그냥 네모로 잘라서 회전시켜서») 한 그림을 네모로 나누지 않는다. 두 그림은 liv-mascot.webp 에서 따로 만들었고, 겹치면 원래 그림과 같다.
+ *  둘 중 하나라도 안 뜨면 온전한 리브 한 장이 가만히 선다(손 없는 몸만 남지 않게).
+ */
 export function livWave(cls = ''): HTMLElement {
-  const part = (k: 'hand' | 'body'): HTMLElement => {
-    const img = el('img', { class: 'cnh-wave-' + k, src: LIV_FACE_SRC, alt: '', width: '364', height: '364', decoding: 'async', draggable: 'false' }) as HTMLImageElement;
+  const still = (): void => {
+    const img = el('img', { src: LIV_FACE_SRC, alt: '', draggable: 'false' }) as HTMLImageElement;
     img.onerror = () => { img.remove(); };
+    box.replaceChildren(img);
+  };
+  const part = (k: 'hand' | 'body'): HTMLElement => {
+    const img = el('img', { class: 'cnh-wave-' + k, src: `media/liv-wave-${k}.webp`, alt: '', width: '728', height: '728', draggable: 'false' }) as HTMLImageElement;
+    img.onerror = still;
     return img;
   };
-  return el('span', { class: ('cnh-wave ' + cls).trim(), 'aria-hidden': 'true' }, part('hand'), part('body')) as HTMLElement;
+  const box = el('span', { class: ('cnh-wave ' + cls).trim(), 'aria-hidden': 'true' }, part('body'), part('hand')) as HTMLElement;
+  return box;
 }
 
 export const TEAM_UI_COPY = {
@@ -52,7 +62,7 @@ export const TEAM_UI_COPY = {
   slackCh: 'Lively · DM', slackHi: '안녕하세요, 오늘부터 함께 일하게 된 리브예요. 필요한 일이 있으면 언제든 불러 주세요.',
   slackAskT: '슬랙에 Lively를 추가해 주세요', slackWaitT: '브라우저에서 허용을 눌러 주세요',
   slackAdd: '슬랙에 추가하기', slackOpening: '브라우저를 여는 중이에요', slackAgain: '브라우저 다시 열기', slackRetry: '다시 시도하기',
-  slackHere: '여기를 눌러요',
+  slackHere: '여기를 눌러요', slackLater: '나중에 할게요',
   slackNextSeparate: '팀이 나눈 대화를 라이블리로 가져와요. 다음 단계에서 대화용 리브를 초대해요.',
   //  (원준 2026-12-23 «그다음에 대한 안내 말고 로그인 화면에 대한 안내를 해 줘 · 워크스페이스 URL 은 어디 있고 찾아야 하는 건지») 브라우저에서 만나는 두 화면을 차례대로 보인다.
   //   로그인 화면의 글은 slack.com/signin 의 글 그대로다(2026-12-23 확인).
@@ -120,7 +130,7 @@ function slackConsentWin(): HTMLElement {
  *  그림은 브라우저에서 만나는 두 화면(로그인 · 허용)이고 누르는 것이 아니다. 끝났는지는 연결 상태를 읽는 쪽(app.ts)이 안다.
  *  (원준 2026-12-23 «앱 안에서 여는 플로우를 전부 없애고 외부 브라우저로 여는 플로우만 둬») 여는 길은 기본 브라우저 하나다. 팀 랜딩 차례에서만 선다 — 일반 가져오기의 슬랙은 창 안의 브라우저 칸에서 허용한다(app.ts openDirect).
  */
-export function teamSlackGuide(o: { open(): void }): SlackGuide {
+export function teamSlackGuide(o: { open(): void; later(): void }): SlackGuide {
   const C = TEAM_UI_COPY;
   const steps = el('ol', { class: 'cnh-sg2' }, ...[slackSignInWin(), slackConsentWin()].map((win, i) => el('li', { class: 'cnh-sg2-c' },
     el('p', { class: 'cnh-sg2-h' }, el('i', { class: 'cnh-ts-n', 'aria-hidden': 'true', text: String(i + 1) }), el('b', { text: C.slackSteps[i][0] })),
@@ -133,9 +143,11 @@ export function teamSlackGuide(o: { open(): void }): SlackGuide {
   const goT = el('span') as HTMLElement;
   const go = el('button', { class: 'cnh-sg-go', type: 'button', onclick: () => o.open() }, svcTile('slack', '슬랙', true), goT) as HTMLButtonElement;
   const again = el('button', { class: 'cnh-sg-again', type: 'button', text: C.slackAgain, onclick: () => o.open() }) as HTMLButtonElement;
-  const more = el('div', { class: 'cnh-sg-more' }, again) as HTMLElement;
+  //  (#6783) 이 단계는 건너뛸 수 없다 — 슬랙 관리자의 승인을 기다려야 하는 사람이 나갈 길은 이 단추다. [추가하기] 와 같은 줄에 둔다: 아래 줄이면 낮은 창(높이 840px 이하)에서 잘려 보이지 않는다.
+  const later = el('button', { class: 'cnh-sg-later', type: 'button', text: C.slackLater, onclick: () => o.later() }) as HTMLButtonElement;
+  const acts = el('div', { class: 'cnh-sg-acts' }, go, el('div', { class: 'cnh-sg-more' }, again, later)) as HTMLElement;
   //  notes 를 본 사람이 [추가하기] 를 누르는 것이 바깥 사람 요청의 동의다(따로 묻지 않는다 · 원준 2026-12-22 «슬랙 앱 추가만»). 그래서 단추보다 위다 — 낮은 창에서 못 보고 누르지 않게.
-  const node = el('div', { class: 'cnh-sg ds3', role: 'group', 'aria-label': C.slackAskT, hidden: true }, title, steps, err, notes, go, more) as HTMLElement;
+  const node = el('div', { class: 'cnh-sg ds3', role: 'group', 'aria-label': C.slackAskT, hidden: true }, title, steps, err, notes, acts) as HTMLElement;
   return { node, paint(s) {
     node.hidden = !s;
     if (!s) return;
@@ -146,7 +158,7 @@ export function teamSlackGuide(o: { open(): void }): SlackGuide {
     go.disabled = s.phase === 'opening';
     go.hidden = waiting;
     notes.hidden = waiting;                 // 누르기 전에 읽고 누르는 것
-    more.hidden = !waiting;
+    again.hidden = !waiting;
     err.hidden = !s.err; err.textContent = s.err;
     next.hidden = s.unified; ack.hidden = !s.unified;
   } };
@@ -234,7 +246,7 @@ export type TeamChannelsSeen = { list: ReadonlyArray<TeamChannel> } | 'skip' | '
 /** 도구 한 칸 — pick: 고를 수 있다 · on: 이미 연결됐다 · off: 지금은 못 고른다. */
 export interface TeamTool { key: string; label: string; sub: string; state: 'pick' | 'on' | 'off'; icon: HTMLElement }
 export interface TeamToolGroup { title: string; items: TeamTool[] }
-export interface TeamEndFlow { node: HTMLElement; stage(): TeamEndStage; go(s: TeamEndStage): void; picks(): string[] }
+export interface TeamEndFlow { node: HTMLElement; stage(): TeamEndStage; go(s: TeamEndStage): void }
 
 const CHECK = '<svg viewBox="0 0 16 16"><path d="M3.4 8.4l3 3 6.2-6.6"/></svg>';
 /** 검색어로 줄을 거른다 — 낱말이 그대로 든 줄만 남기고, 하나도 없으면 none 을 보인다. */
@@ -392,5 +404,5 @@ export function teamEndFlow(o: {
   function go(s: TeamEndStage): void { stage = s; paint(); }
   readChannels();   // 사원증을 보는 동안 미리 읽는다
   paint();
-  return { node, stage: () => stage, go, picks: () => (stage === 'tools' ? [...tools] : []) };
+  return { node, stage: () => stage, go };
 }

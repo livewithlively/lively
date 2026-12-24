@@ -55,7 +55,7 @@ t("H8 harnessWorking·paneWorking 이 목록 행까지 실린다", () => {
     "원문(pane·제목·@box_state)으로 판정한다 — offline 에 묶인 reportedFresh 를 다시 쓰지 않는다");
   const pushAt = src.indexOf("rows.push({", judgeAt);
   assert.match(src.slice(pushAt, src.indexOf("});", pushAt)), /\bharnessBusy\b/, "★ rows.push 가 실제로 담는다");
-  assert.match(src, /harnessWorking: appServer \? asPhase === "busy" : !!r\.harnessBusy/, "SessionInfo 가 싣는다(app-server 는 턴 상태가 정본)");
+  assert.match(src, /harnessWorking: !!r\.harnessBusy/, "SessionInfo 가 싣는다");
   assert.match(src, /paneWorking: !!r\.shellWorking/, "SessionInfo 가 pane 추정을 싣는다");
 });
 

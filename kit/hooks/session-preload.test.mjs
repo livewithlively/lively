@@ -370,10 +370,12 @@ run("연결한 폴더 안내", () => {
   try {
     check("★ 그 자리가 없는 세션(중앙 · 보통 노드)에는 아무 말도 하지 않는다", linkedFoldersNotice(join(d, "없음")) === null);
     const empty = linkedFoldersNotice(d) || "";
-    check("비었으면 연결하는 법을 말한다", /연결된 폴더가 없습니다/.test(empty) && /내 컴퓨터/.test(empty), empty);
+    check("비었으면 연결하는 법을 말한다", /지금은 없다/.test(empty) && /내 컴퓨터/.test(empty), empty);
+    check("짧다 — 코덱스 훅 출력 한도(10,000바이트) 안에 조직 문구와 함께 들어가게 330바이트까지(#6320)", Buffer.byteLength(empty.replaceAll(d, "/work/linked")) <= 330, String(Buffer.byteLength(empty.replaceAll(d, "/work/linked"))));
+    check("원본은 부탁받았을 때만 고친다고 말한다", /부탁받았을 때만/.test(empty), empty);
     mkdirSync(join(d, "거래처 자료")); mkdirSync(join(d, ".숨김"));
     const some = linkedFoldersNotice(d) || "";
-    check("있는 폴더를 세션에서 쓰는 경로로 말한다", some.includes(`\`${d}/거래처 자료\``) && !some.includes(".숨김") && !/없습니다/.test(some.split("\n")[2]), some);
+    check("있는 폴더를 세션에서 쓰는 경로로 말한다", some.includes(`\`${d}/거래처 자료\``) && !some.includes(".숨김") && !/지금은 없다/.test(some) && /부탁받았을 때만/.test(some), some);
     writeFileSync(join(d, "f"), ""); check("폴더가 아니면 조용히 넘어간다", linkedFoldersNotice(join(d, "f")) === null);
   } finally { rmSync(d, { recursive: true, force: true }); }
 });

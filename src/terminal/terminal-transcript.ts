@@ -395,7 +395,7 @@ export async function embedPromptsWithin(provider: EmbeddingProvider, query: str
     try { return await Promise.race([p, late]); } finally { if (timer) clearTimeout(timer); }
   };
   let qEmb: number[] | null = null;
-  try { qEmb = (await inTime(provider.embed([query])))?.[0] || null; } catch { qEmb = null; }
+  try { qEmb = (await inTime(provider.embed([query], { purpose: "query" })))?.[0] || null; } catch { qEmb = null; }
   if (!qEmb) return null;
   const uniq = [...new Set(texts())];
   const BATCH = 128;

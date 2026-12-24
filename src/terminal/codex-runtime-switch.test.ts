@@ -4,7 +4,6 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { cliVersionFromRolloutHead, versionAtLeast, codexSwitchPlan, codexSessionCliVersion, CODEX_INLINE_SWITCH_MIN } from "./codex-runtime-switch.js";
 import { freshInsteadOfPicker } from "./resume-plan.js";
-import { codexChatMode, codexStampForRestorable, CODEX_STAMP_UNREAD } from "./codex-chat-mode.js";
 import { codexIo, parseCodex } from "./harness-io/codex.js";
 import { trustAcceptDowns } from "./session-first-prompt.js";
 import { ensureCodexHooksTrusted, hookTrustRetries, hooksListCmd, HOOK_TRUST_RETRIES } from "./codex-hook-trust-apply.js";
@@ -68,20 +67,6 @@ test("복원 fresh — 피커 갈래만 새 대화로 접는다 · 대화를 아
   assert.deepEqual(freshInsteadOfPicker({ resumePick: true }, {}), { resumePick: true });
   assert.deepEqual(freshInsteadOfPicker({ resumePick: true }, undefined), { resumePick: true });
   assert.deepEqual(freshInsteadOfPicker({ resumePick: true }, { fresh: "true" }), { resumePick: true }, "참(true)만 받는다");
-});
-
-// ── 표식: 못 읽음 · 판이 없는 행 ────────────────────────────────────────────────
-test("표식 — 못 읽음은 app-server 로 짐작하지 않는다 · 안 적힘(표식 이전 세션)은 종전대로 app-server", () => {
-  assert.equal(codexChatMode({ harness: "codex", stamp: CODEX_STAMP_UNREAD }, {}), "tmux");
-  assert.equal(codexChatMode({ harness: "codex", stamp: undefined }, {}), "app-server");
-  assert.equal(codexChatMode({ harness: "codex", stamp: "app-server" }, {}), "app-server");
-  assert.equal(codexChatMode({ harness: "codex", stamp: "terminal" }, {}), "tmux");
-});
-test("판이 없는(복원 가능) codex 행 — 되살릴 때의 모드(새 세션 규칙)로 읽는다", () => {
-  assert.equal(codexStampForRestorable("codex", {}), "terminal");
-  assert.equal(codexChatMode({ harness: "codex", stamp: codexStampForRestorable("codex", {}) }, {}), "tmux");
-  assert.equal(codexStampForRestorable("codex", { LIVELY_CODEX_CHAT: "app-server" }), "app-server", "배포가 app-server 를 켰으면 그대로");
-  assert.equal(codexStampForRestorable("claude", {}), undefined);
 });
 
 // ── 화면: 지난 사람 말의 «1.» 은 대화상자가 아니다 ──────────────────────────────
