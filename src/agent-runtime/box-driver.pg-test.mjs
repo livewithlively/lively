@@ -14,7 +14,7 @@ import { attemptCanWrite, askedSessionEffect, beginSessionEffect, closeTurnEffec
 import { grantLease, lastConfirmed, leaseOf, noteLease, overdueLeases, renewLeases } from "../../dist/agent-runtime/execution-lease.js";
 import { beginFiles, blobFor, filesMerged, filesPlaced, issueTicket, localFiles, manifestFor, openTicket, putBlob, saveManifest } from "../../dist/agent-runtime/transfer-files.js";
 import { currentWorkspaceId } from "../../dist/agent-runtime/ports.js";
-import { appendSessionLog, purgeSessionLog, sessionLogWatermark } from "../../dist/v6/session-log-store.js";
+import { appendSessionLog, purgeSessionLog, readSessionLog, sessionLogWatermark } from "../../dist/v6/session-log-store.js";
 import { sideDigest } from "../../dist/node/seat-files.js";
 import { seatCall } from "../../dist/agent-runtime/execution-target.js";
 
@@ -393,6 +393,20 @@ const cases={
     w.mac.type(w.id,turn(w.conv,"남기지 마","네")); w.mac.disk.set("notes.md","둘째 판"); w.keep.on=false; assert.equal(await w.driver.unkept(w.id),true); assert.equal(await w.driver.confirm(w.id),"skipped");
     w.phases.idle=false; w.mac.online=false; await w.lease(-60_000); assert.equal(await takeOver(await leaseOf(w.id)),"unavailable"); assert.equal(await leaseOf(w.id),null); assert.equal(await lastTransfer(w.id),null); assert.deepEqual([await w.logs(),await files()],saved);
   },
+  // 격리 실행의 훅은 제 컴퓨터의 이름을 몰라 중앙의 이름으로 올렸다. 서버가 이름을 채우기 전에 쌓인 기록이다(#6820).
+  "중앙의 이름으로 남은 기록은 그 자리의 이름으로 옮겨 쓰고 이어서 옮긴다. 내용이 다르면 따로 두고 다시 채우며, 남의 기록은 건드리지 않는다":async()=>{
+    const old=async(data,owner)=>{ const w=await world({at:"mac"}), a=await w.driver.resolve(w.id); w.mac.off=true; await grantLease(itemsPool,a);
+      await appendSessionLog({nodeId:"",sessionId:w.conv,atOffset:0,data:data??w.mac.alive(w.id).text,harness:"claude",owner:owner??w.owner}); return w; };
+    const w=await old(), text=w.mac.alive(w.id).text; assert.equal(await w.driver.confirm(w.id),"confirmed"); assert.deepEqual(await w.logs(),[["pgt-mac",text.length]]);
+    assert.equal((await w.go(w.central)).status,"reserved"); await w.until(async()=>await w.stage()==="running","중앙에서 재개");
+    assert.deepEqual([w.where(),w.central.alive(w.id).text,await w.logs()],[["central"],text,[["",text.length]]]);
+    // 쉬는 세션을 곧바로 옮긴다. 임대를 확인한 적이 없어도 된다.
+    const rest=await old(); assert.equal((await rest.go(rest.central)).status,"reserved"); await rest.until(async()=>await rest.stage()==="running","쉬던 세션도 옮긴다"); assert.deepEqual(rest.where(),["central"]);
+    const other=turn("x","갈라진 말","갈라진 답"), split=await old(other); assert.equal(await split.driver.confirm(split.id),"confirmed");
+    const [[here,bytes],[aside]]=await split.logs(); assert.deepEqual([here,bytes],["pgt-mac",split.mac.alive(split.id).text.length]);
+    assert.match(aside,/^replaced:/); assert.deepEqual((await readSessionLog(aside,split.conv,0)).data.subarray(0,other.length),other,"갈라진 말은 지우지 않는다");
+    const theirs=await old(null,"pgt-stranger"); assert.equal((await theirs.driver.confirm(theirs.id)).code,"unrecorded"); assert.deepEqual((await theirs.logs()).map(([n])=>n),[""]);
+  },
   "한 번도 기록이 올라오지 않은 세션과, 그 컴퓨터가 기록을 껐다고 한 세션은 중앙에 두지 않는다. 멈춘 턴처럼 훅이 올리지 못한 것은 채운다":async()=>{
     const w=await world({at:"mac"}), a=await w.driver.resolve(w.id), files=async()=>Number((await one(itemsPool,"SELECT count(*) AS n FROM org_execution_files WHERE run_ref=$1",[w.id])).n); await grantLease(itemsPool,a);
     w.mac.off=true; assert.equal(await w.driver.recorded(a),false); assert.equal((await w.driver.confirm(w.id)).code,"unrecorded"); assert.deepEqual([await w.logs(),await files()],[[],0]);
@@ -618,6 +632,11 @@ const lost={
     assert.equal((await placeStatus(w.id,w.owner)).guard.waiting,"idle");
     await w.say("이어서 해줘","queued"); assert.equal(await takeOver(await leaseOf(w.id),true),"started");
     assert.equal(await w.stage(),"running"); assert.deepEqual((await w.inbox()).map(([s])=>s),["queued","queued"]);
+  },
+  "사람이 버린 세션은 하던 일이 있어도 끊겼다고 중앙이 되살리지 않는다. 말을 걸거나 중앙을 고르면 잇는다":async()=>{
+    const w=await world({at:"mac"}), a=await w.driver.resolve(w.id); await grantLease(itemsPool,a); await w.driver.confirm(w.id); Object.assign(w.backend,{discarded:async run=>run===w.id,pendingWork:async()=>true});
+    w.mac.online=false; await w.lease(-60_000); assert.equal(await takeOver(await leaseOf(w.id)),"idle"); assert.equal(await w.stage(),undefined); assert.equal((await leaseOf(w.id)).state.waiting,"idle","되풀이해 보지 않는다");
+    assert.equal(await takeOver(await leaseOf(w.id),true),"started"); assert.equal(await w.stage(),"running"); assert.ok(w.central.alive(w.id));
   },
   "쓰지 않아 꺼 둔 컴퓨터의 세션은 줄 선 말이 있어도 중앙이 가져가지 않고, 끊겼다고 하지도 않는다. 사람이 중앙을 고르면 잇는다":async()=>{
     const w=await world({at:"mac"}), a=await w.driver.resolve(w.id); await grantLease(itemsPool,a); await w.driver.confirm(w.id); Object.assign(w.backend,{resting:async p=>p.id===w.mac.place.id && w.mac.resting,pendingWork:async()=>true});

@@ -26,11 +26,17 @@ export interface NodeRpcErrorMap {
   timeout?: string;
   /** 409 — 노드 에이전트가 그 op 을 지원하지 않음(인자=op 이름). 미지정이면 분기 없음. */
   unsupported?: (op: string) => string;
+  /** 503 — 그 컴퓨터에 세션을 열 메모리가 남지 않았다(#6824). 화면이 가를 수 있게 body 에 code 와 노드 번호를 싣는다. 미지정이면 분기 없음. */
+  full?: { text: string; node: string };
   /** 502 — 그 외 노드측 오류(인자=원문 msg). */
   failed: (msg: string) => string;
 }
 
 const UNSUPPORTED_PREFIX = "node-unsupported-op:";
+/** 브로커가 자리가 없어 세션을 받지 않았다는 표식(lvly-cloud sessionbroker.ts CAPACITY_REFUSAL). 기기 안 격리 실행(#6707)의 거절이 이 글자로 온다. */
+const CAPACITY_REFUSAL = "LVLY_NODE_CAPACITY";
+/** 화면이 «고른 컴퓨터가 꽉 찼다» 를 알아보는 값(web/v2/computer-full.ts). */
+export const COMPUTER_FULL = "computer-full";
 
 export function translateNodeRpcError(msg: string, map: NodeRpcErrorMap): HttpError {
   // `||` 단축평가까지 원문과 동일 — msg 가 "node-offline" 이면 offlineWhen 은 호출되지 않는다.
@@ -39,6 +45,7 @@ export function translateNodeRpcError(msg: string, map: NodeRpcErrorMap): HttpEr
   if (map.unsupported && msg.startsWith(UNSUPPORTED_PREFIX)) {
     return new HttpError(409, map.unsupported(msg.slice(UNSUPPORTED_PREFIX.length)));
   }
+  if (map.full && msg.includes(CAPACITY_REFUSAL)) return new HttpError(503, map.full.text, { body: { code: COMPUTER_FULL, node: map.full.node } });
   return new HttpError(502, map.failed(msg));
 }
 

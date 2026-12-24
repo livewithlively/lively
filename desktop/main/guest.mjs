@@ -12,7 +12,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { realpath, rm, statfs } from "node:fs/promises";
 import { networkInterfaces, release as osRelease } from "node:os";
 import { join } from "node:path";
-import { accountKey, failureOf, folderName, guestSize, readinessOf, reasonText, RETRY_REASONS, retryDelay, serverHere, shouldStop } from "./guest-policy.mjs";
+import { accountKey, failureOf, folderName, guestMemory, guestSize, readinessOf, reasonText, RETRY_REASONS, retryDelay, serverHere, shouldStop, smallerMemory } from "./guest-policy.mjs";
 import { doubtRelease, ensureDisk, ensureRelease, haveRelease, pruneReleases } from "./guest-files.mjs";
 
 const TICK_MS = 20_000, REPORT_MS = 60_000, BOOT_MS = 120_000;
@@ -44,7 +44,7 @@ export function runnerLink(child, { onEvent = () => {} } = {}) {
     const drop = start({ ok: (v) => { clearTimeout(t); ok(v); }, no: (e) => { clearTimeout(t); no(e); } });
   });
   return {
-    exited,
+    exited, heard: new Promise((ok) => { child.stdout.once("close", ok); }),
     send: (o) => { if (!closed) child.stdin.write(JSON.stringify(o) + "\n"); },
     call(op, args = {}, ms = 30_000) { return timed((w) => { const id = ++seq; waits.set(id, w); this.send({ id, op, args }); return () => waits.delete(id); }, ms, op); },
     host(command, event, ms = 20_000) { return timed((w) => { const e = { ...w, event }; hostWaits.push(e); this.send(command); return () => { const i = hostWaits.indexOf(e); if (i >= 0) hostWaits.splice(i, 1); }; }, ms, event); },
@@ -201,18 +201,21 @@ export function createGuest(o) {
     const enrolled = await ask("POST", "/api/ui/nodes/guest", { device: settings.device, os: platform, name: o.deviceName(), host_node: o.hostNode?.() ?? undefined }); same();
     a.node = enrolled.node; save();
     set("preparing", "starting");
-    const size = guestSize(r), rel = (f) => platform === "win32" ? `files/${spec.version}/${f}` : join(at, f);
+    const size = guestSize(r, settings.memoryGb), rel = (f) => platform === "win32" ? `files/${spec.version}/${f}` : join(at, f);
     const boot1 = { root: dir, qemu: rel("qemu"), kernel: rel("vmlinuz"), initrd: rel("initrd.img"), system: rel("system.squashfs"), session: rel("session.squashfs"), data: platform === "win32" ? data.replace(/\\/g, "/") : join(dir, data), cpus: size.cpus, memoryMb: size.memoryMb, ...(sandbox ? { sandbox } : {}) };
     let l;
     for (let i = 0; ; i++) {
-      const t = now();
+      const t = now(); refused = "";
       l = await launch(boot1); same();
       if (l) break;
+      //  윈도우는 켤 때 가상 머신의 메모리를 전부 잡는다. 다른 프로그램이 많이 쓰고 있어 잡지 못했으면 줄여서 켠다(#6824).
+      const less = /guest memory/i.test(refused) && smallerMemory(boot1.memoryMb);
+      if (less) { log(`메모리 ${boot1.memoryMb}MB를 잡지 못해 ${less}MB로 켠다`); boot1.memoryMb = less; continue; }
       //  곧바로 끝났다면 앞서 끈 게스트가 아직 디스크를 놓지 않은 것일 수 있다(앱을 껐다 바로 켠 때). 조금 기다렸다 다시 한다.
       if (now() - t > 15_000 || i >= 5) throw Error("start: no-ready");
       await pause(4000); same();
     }
-    current = { spec, config: { slug: enrolled.workspace.slug, workspaceId: enrolled.workspace.id, gateway: me.gateway, nodeId: enrolled.node, nodeToken: enrolled.token, member: enrolled.member,
+    current = { spec, memoryMb: boot1.memoryMb, config: { slug: enrolled.workspace.slug, workspaceId: enrolled.workspace.id, gateway: me.gateway, nodeId: enrolled.node, nodeToken: enrolled.token, member: enrolled.member,
       image: spec.session, reserveMb: size.reserveMb, sessionCpus: size.sessionCpus, sessionMemMb: size.sessionMemMb } };
     await l.call("clock", { at: now() });
     await configure(l); same();
@@ -234,12 +237,13 @@ export function createGuest(o) {
       await pause(500); same();
     }
   }
-  /** 실행기를 띄우고 게스트가 준비됐다고 할 때까지 기다린다. 준비되지 못하고 끝나면 null. */
+  /** 실행기를 띄우고 게스트가 준비됐다고 할 때까지 기다린다. 준비되지 못하고 끝나면 null 이고, 실행기가 말한 까닭은 refused 에 남는다. */
+  let refused = "";
   async function launch(what) {
     const child = run(runner, [], { cwd: dir, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
     child.stderr?.on("data", (d) => log(`실행기: ${String(d).trim().slice(0, 300)}`));
     let ready; const booted = new Promise((ok) => { ready = ok; });
-    const l = runnerLink(child, { onEvent: (e) => { if (e.guest && e.event === "ready") ready(true); else if (e.guest && e.event === "failed") ready({ failed: e.reason }); else if (e.event === "failed" || e.event === "stopped") log(`실행기 ${e.event}: ${e.reason ?? e.error ?? ""}`); else if (e.guest && e.event === "agent") log(`에이전트 ${e.version}`); } });
+    const l = runnerLink(child, { onEvent: (e) => { if (e.guest && e.event === "ready") ready(true); else if (e.guest && e.event === "failed") ready({ failed: e.reason }); else if (e.event === "failed" || e.event === "stopped") log(`실행기 ${e.event}: ${refused = String(e.reason ?? e.error ?? "")}`); else if (e.guest && e.event === "agent") log(`에이전트 ${e.version}`); } });
     link = l;
     void l.exited.then((x) => ended(l, x));
     l.send(what);
@@ -254,9 +258,10 @@ export function createGuest(o) {
   }
   /** 표준 입력을 닫으면 실행기가 게스트를 정리하고 끝난다(15초 뒤에는 강제로 끈다). 그래도 끝나지 않으면 죽인다. */
   async function stop(l) {
-    const within = (ms) => { let t; return Promise.race([l.exited.then(() => true), new Promise((ok) => { t = setTimeout(ok, ms, false); })]).finally(() => clearTimeout(t)); };
+    const within = (ms, what = l.exited) => { let t; return Promise.race([what.then(() => true), new Promise((ok) => { t = setTimeout(ok, ms, false); })]).finally(() => clearTimeout(t)); };
     l.end();
     if (!await within(25_000)) { l.kill(); await within(5000); }
+    await within(1000, l.heard);   // 끝나기 직전에 한 말까지 듣는다. 끝났다는 소식이 먼저 오는 때가 있다
   }
   /** 켤 판을 고른다. 새 판이 있으면 새 판, 없고 예전에 잘 켜진 판이 있으면 그것으로 바로 켜고 새 판은 뒤에서 받는다. 둘 다 없으면 받을 때까지 기다린다. */
   async function prepare(signal, avoid) {
@@ -529,6 +534,22 @@ export function createGuest(o) {
       //  켜는 중이면 다 켠 다음에 맞춘다(boot). 게스트가 답하지 않으면 다시 켜서라도 거둔다.
       if (phase === "running") await syncNetwork(link).catch(async (e) => { log(`네트워크 설정: ${e.message}`); await halt(); await start(); });
     },
+    /**
+     * 격리 실행이 쓸 메모리(GB)를 바꾼다. 가상 머신의 크기는 켤 때 정해진다. 도는 작업이 없으면 바로 끄고 쉰다(다음 세션이 새 크기로 켠다).
+     *  작업이 있으면 그대로 두고 다음에 켤 때 바꾼다. restart 면 사람이 작업을 멈추고 지금 바꾸겠다고 한 것이다.
+     */
+    async setMemory(gb, restart = false) {
+      const { usual, choices } = guestMemory(readiness?.memoryMb ?? 0);
+      if (!choices.includes(gb)) return;
+      if (gb === usual) delete settings.memoryGb; else settings.memoryGb = gb;
+      save(); onChange();
+      const l = link;
+      if (phase !== "running" || current.memoryMb === gb * 1024) return;
+      const s = await l.call("status").catch(() => null);
+      if (link !== l || starting) return;
+      if (s?.sandboxes === 0 && !installing.size) { await halt(); set("idle"); await settle(); }
+      else if (restart) { log("메모리를 바꾸려고 다시 켠다"); await halt(); set("idle"); void start(); }
+    },
     async requestPlatform() {
       const r = await askRunner(runner, ["request-platform"], undefined, { run, ms: 15 * 60_000 });
       await settle();
@@ -550,9 +571,10 @@ export function createGuest(o) {
     running: () => phase !== "off", sessions: () => lastStatus?.sandboxes ?? 0, node: () => mine()?.node ?? null,
     /** 화면에 보일 값. 파일 경로와 토큰은 넣지 않는다. */
     state() {
-      const a = mine();
+      const a = mine(), size = readiness && guestSize(readiness, settings.memoryGb);
       return { laterAt: settings.laterAt ?? null, quiet: !!a?.ahead, state: view.state, reason: view.reason, text: reasonText(view.reason, platform), percent: view.percent ?? null, enabled: wanted(), prepared: !!a?.enabled, lan: !!a?.lan, sessions: lastStatus?.sandboxes ?? 0,
-        bytes: kept ? 0 : release?.bytes ?? 0, notices: release ? new URL("NOTICES.txt", release.base).href : null, node: a?.node ?? null, size: readiness ? guestSize(readiness) : null,
+        bytes: kept ? 0 : release?.bytes ?? 0, notices: release ? new URL("NOTICES.txt", release.base).href : null, node: a?.node ?? null,
+        size: size && { ...size, memoryMb: phase === "running" ? current.memoryMb : size.memoryMb }, memory: size && { ...guestMemory(readiness.memoryMb), gb: size.memoryMb / 1024 },
         folders: (a?.folders ?? []).map((f) => ({ id: f.id, name: f.name, write: f.write, ok: phase !== "running" || shares.get(f.id)?.ok !== false, reason: shares.get(f.id)?.reason ?? null })),
         harnesses: (release?.harnesses ?? []).map((h) => ({ id: h.id, name: h.name, vendor: h.vendor, bytes: h.bytes, version: h.version, wanted: !!a?.harnesses.includes(h.id), installing: installing.has(h.id), installed: phase === "running" ? installed(h.id) : !!a?.tools?.ids.includes(h.id) })) };
     },

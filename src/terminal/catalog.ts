@@ -714,6 +714,9 @@ export interface SessionInfo {
   // #2197 — 사람이 **마지막으로 시킨 말**(훅 UserPromptSubmit 보고 → org_session_state.last_prompt, 300자 상한). 사이드바 세션 행
   //  둘째 줄의 정본. 없으면 undefined → 화면이 대화 꼬리 조회로 폴백(옛 훅·코덱스·셸 세션).
   lastPrompt?: string;
+  // #6835 — 그 말을 시킨 때(epoch초, org_session_state.last_prompt_at). 홈 «최근 세션» 이 도는 세션을 «지금» 이 아니라 «시킨 때» 자리에 세운다
+  //  (web/v2/recent-sess.ts). lastPrompt 가 없으면 이 값도 없다.
+  lastPromptAt?: number;
   // 이름을 누가 지었나(org_session_state.label_source — human·agent·rule·id). 화면은 human 인 이름을 프로젝트명과 같아도 걷지 않는다.
   labelSource?: string;
   // 이 세션이 맡은 태스크 번호(execution_session.task_id — 세션 = 태스크, #4084). 세션 머리줄이 이름 뒤에 `#번호` 로 적는다.

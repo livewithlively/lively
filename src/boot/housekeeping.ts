@@ -42,7 +42,7 @@ import { startCallLogPrune, pruneCallLogByPolicy } from "../org/policies/call-lo
 import { effectiveStoragePolicy, diskThresholds } from "../org/policies/storage-policy.js";
 import { loadStoragePolicy, loadCallLogPolicy } from "../org/policies/runtime-loaders.js";
 import { getRuntimeConfig } from "../org/store.js";
-import { reapSessionLogs, backfillSessionTitles } from "../v6/session-log-store.js";
+import { reapSessionLogs } from "../v6/session-log-store.js";
 // #1059 F 유휴 회수(테넌트 · 순회 대상) + #1220 압박 회수(박스 전역 · 스스로 순회). 정책 0=끔 기본.
 import { reapIdleSessions, reapPressureSessions } from "../sessions/session-reaper.js";
 import { sweepAwaitingNotifications } from "../sessions/awaiting-notifier.js"; // #1891 — 세션이 답을 기다리게 되면 알림
@@ -414,8 +414,6 @@ function startBackgroundSweeps(): void {
       .finally(() => import("../v6/knowledge-search-log-store.js").then((m) => m.reapKnowledgeSearchLog()).catch(() => { /* 다음 판에 다시 */ }))
       .finally(() => import("../v6/recall-v2-store.js").then((m) => m.reapRecallLog()).catch(() => { /* 다음 판에 다시 */ })));
   }, 6 * 60 * 60_000).unref();
-  // #905 C1 — 제목 컬럼 도입(슬⑤b) 전 캡처/백필된 세션의 title 소급 채움(부팅 35초 후 1회, 멱등). 다 채우면 no-op.
-  setTimeout(() => { void perTenant("session-title-backfill", () => backfillSessionTitles()); }, 35_000).unref();
   // #4517 — 대화 검색 색인: 밀린 세션 기록(배포 직후 옛 기록 · 놓친 업로드)을 최근 것부터 풀어 ⌘K 가 찾게 한다.
   //  한 판에 상한까지만(conv-index-store SWEEP_MAX_*). 부팅 1회를 따로 둔다 — 재기동 간격이 주기보다 짧은 배포에서도 돌게(R6).
   setTimeout(() => { void perTenant("conv-index", () => import("../v6/conv-index-store.js").then((m) => m.sweepConvIndex())); }, 55_000).unref();

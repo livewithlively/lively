@@ -326,6 +326,8 @@ await policyWorld("distill_lively", async ({ W1, W2, chk, inW, own, sql }) => {
     assert.deepEqual([(await task(id)).status, await waiting(s), cloud.seen.length], ["canceled", [s], 1]);
     play(skipAll); await go(); play(HANG); pace.beatMs = 30_000; const n = await source("a"); await cron(); await until("걸음이 간다", () => cloud.seen.length); const [{ task: gone }] = await batches();   // 취소하고 게이트웨이도 사라졌다
     await inW(W1, () => markCanceled(gone)); await inW(W1, () => emitToApps("workspace.upkeep", null)); assert.deepEqual([await batches(), await waiting(n)], [[], [n]]); pace.beatMs = 25; server.closeAllConnections(); cloud.turns = [skipAll];
+    //  끊긴 쪽은 한 번 더 보내고 나서야 자기 것이 아닌 줄 안다. 다음 장면이 매달리는 답을 걸어 둔 뒤에 오면, 확인 간격이 30초라 그 장면을 막는다.
+    await until("끊긴 쪽이 다시 보내고 그만둔다", () => cloud.seen.length === 2 && cloud.open === 0); await new Promise((r) => setTimeout(r, 200));
   });
   await step("C5 여러 번 이어받아도 끝나지 않으면 닫는다 · C6 함께 정비해도 하나만 잇는다", async () => {
     await wipe(); await lane("a", { by: "lively" }); const s = await source("a"); play(HANG); await cron(); await until("걸음이 간다", () => cloud.seen.length); const [{ task: id }] = await batches();
@@ -477,6 +479,14 @@ await policyWorld("distill_lively", async ({ W1, W2, chk, inW, own, sql }) => {
     s = await fresh(); const chat = await source("a"), full = { sources: [s], why: "failed", points: [...Array(20)].map((_, i) => `${i}`.padEnd(200, "가")) };
     t = await one(done({ items: [create("많은-글", [s])], skipped: [...Array(25)].map(() => ({ sources: [chat], why: "잡담" })), missed: [...Array(12)].map(() => full) }));
     assert.equal(t.result.notes.length, 31); assert.ok(t.result.notes.slice(0, 10).every((n) => n.startsWith("쓰지 못한 내용") && full.points.every((p) => n.includes(p)))); assert.equal(t.result.notes[10], `다 쓰지 못한 자료가 더 있다: ${s}`); assert.match(t.result.notes[11], /^넘김 1건: 잡담/);
+  });
+
+  await step("G16 연결한 AI 계정의 한도로 끝난 배치는 실행 기록에 한도라고 적고, 요약의 글은 싣지 않는다", async () => {
+    await wipe(); await lane("a");
+    for (const [said, error] of [["You've hit your usage limit. Visit … or try again at Dec 27th, 2026 5:26 AM.", "exit 1 — Reading prompt from stdin..."], ["자료에서 읽은 비밀", "exit 1 (exit-code)"]])
+      await sql(W1, `INSERT INTO org_task(requester, requester_session, prompt, harness, status, result, error, created_at, started_at, finished_at, exec_profile) VALUES('u1', 'cron:all#a', 'x', 'codex', 'failed', $1::jsonb, $2, now() - interval '1 minute', now() - interval '1 minute', now(), 'context')`, [JSON.stringify({ summary: said }), error]);
+    const { runs } = await tool("org_auto_runs", { since: new Date(Date.now() - 36e5).toISOString() }, "u1"), mine = runs.filter((r) => r.status === "error");
+    assert.deepEqual(mine.map((r) => r.error).sort(), ["AI 계정의 사용 한도가 다 찼습니다. 풀리면 이어서 돕니다", "exit 1 (exit-code)"]); assert.ok(!JSON.stringify(runs).includes("비밀")); await wipe();
   });
 
   // ── 알림, 워크스페이스, 차례 ──

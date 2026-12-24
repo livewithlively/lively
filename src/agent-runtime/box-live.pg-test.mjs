@@ -18,6 +18,10 @@ try {
   for (const [s,n] of [[pc,"-pc"],[guest,"-guest"]]) await grantLease(itemsPool,{run:s,attempt:"a-"+s,place:{kind:"node",id:P+n}}); assert.deepEqual(await trackedAt(pc),{node:P+"-pc"});
   await at("idle"); assert.equal(await trackedAt(guest),null); await at("idle",10*60_000); assert.deepEqual(await trackedAt(guest),{node:P+"-guest"},"앱이 더는 알리지 않으면 꺼진 컴퓨터다"); await at("off"); assert.deepEqual(await trackedAt(guest),{node:P+"-guest"});
   await at("ready"); assert.deepEqual(await trackedAt(guest),{node:P+"-guest"},"켜져 있다는데 닿지 않으면 끊긴 것이다"); console.log("ok 쉬느라 꺼 둔 게스트의 세션에 건 말은 중앙이 가져가지 않는다");
+  // 휴지통의 표시는 세션의 번호나 대화의 번호에 붙는다. 어느 쪽이든 버린 세션이고, 꺼내면 아니다.
+  const {discarded,picked}=await import(D+"/agent-runtime/box-live.js"), {purgeSessions,trashSessions}=await import(D+"/sessions/session-trash.js"), binned="box-"+P+"-5", talk="blive-talk-"+process.pid; await box("-pc",binned); await sql("UPDATE org_session_state SET claude_session_id=$2 WHERE id=$1",[binned,talk]);
+  for (const name of [binned,talk]) { assert.equal(await discarded(binned),false); await trashSessions(P,[name]); assert.equal(await discarded(binned),true,name); assert.equal(await discarded(pc),false,"다른 세션은 그대로다"); await picked(pc); assert.equal(await discarded(binned),true); await picked(binned); }
+  assert.equal(await discarded(binned),false); assert.equal(await discarded("r12"),false,"등록 에이전트의 실행에는 휴지통이 없다"); await picked("r12"); await purgeSessions(P,[binned]); await picked(binned); assert.equal(await discarded(binned),true,"완전히 지운 것은 꺼내지 않는다"); await sql("DELETE FROM org_session_trash WHERE owner=$1",[P]); console.log("ok 휴지통에 버린 세션을 가리고, 사람이 컴퓨터를 고르면 꺼낸다");
   // 턴의 끝. 사람의 컴퓨터에서 도는 세션이고 임대가 있다. 그 컴퓨터는 붙어 있지 않아 확정은 첫 물음에서 막힌다.
   const {onPhase,pendingWork,restingTurn,settledTurn,settling}=await import(D+"/agent-runtime/execution-watch.js"), {leaseOf}=await import(D+"/agent-runtime/execution-lease.js"), {randomUUID}=await import("node:crypto");
   const idle=(o={})=>({phase:"idle",bg:0,wake:0,cron:0,harness:"claude",...o}), kinds=[idle(),idle({bg:1}),idle({bg:1,waits:false}),idle({wake:9}),idle({bg:null}),{...idle(),phase:"busy"}];

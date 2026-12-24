@@ -2,7 +2,7 @@
 //  (#1313 R18) 구 org/store.ts 에서 verbatim 분리. mintToken 의 PoolClient 오버로드(#880) 시그니처 불변.
 import crypto from "node:crypto";
 import type pg from "pg";
-import { itemsPool } from "../../db/client.js";
+import { boundTenantId, itemsPool } from "../../db/client.js";
 import { isScope, DANGEROUS_SCOPES, SAFE_SCOPES } from "../../auth/scopes.js";
 import { memberGrants, principalGrants, type Grants, effectiveScopes, DANGEROUS_PERMISSIONS } from "../../auth/permissions.js";
 import { teamAccessSql } from "./team-access-sql.js";
@@ -355,6 +355,10 @@ export function computeEffectiveScopes(opts: {
 
 // verifyDbToken 이 돌려주는 토큰 신원 — LivelyUser 원재료 + OAuth 발급분의 바인딩 3종(#1473 T2).
 //  clientId/resource/expiresAt 은 사람이 발급한 장기 토큰이면 전부 null(종전 동작 그대로).
+/** 격리 실행(게스트)에 심는 구성원 토큰의 표식. 뒤에 그 노드의 id가 온다(node/guest.ts mintGuestKitToken). */
+export const GUEST_TOKEN_LABEL = "guest-box:";
+const guestNodeOf = (label: string | null): string | undefined => label?.startsWith(GUEST_TOKEN_LABEL) ? /^[A-Za-z0-9._-]{1,64}$/.exec(label.slice(GUEST_TOKEN_LABEL.length))?.[0] : undefined;
+
 export interface DbTokenIdentity {
   userId: string;
   email: string;
@@ -381,6 +385,8 @@ export interface DbTokenIdentity {
   dbSourceCeiling?: string[];
   /** 실행 토큰(#6666)이면 그 실행 — LivelyUser.run 으로 그대로 간다(bearer.ts 가 워크스페이스를 견준다). */
   run?: RunRef;
+  /** 격리 실행에 심은 토큰이면 그 노드 id — LivelyUser.guestNode 로 그대로 간다(bearer.ts). */
+  guestNode?: string;
 }
 
 /** (순수) auth_token.run_ref 의 값 → 실행. 꼴이 어긋나면 null — 그런 토큰은 받지 않는다(어느 실행인지 모르면 닫을 수도 거둘 수도 없다). */
@@ -399,6 +405,25 @@ export function runRefOf(raw: unknown): RunRef | null {
   return { ws: o.ws, run: o.run, ...(typeof o.grant === "string" ? { grant: o.grant } : {}) };
 }
 
+const USED_EVERY_MS = 60_000, USED_REMEMBER = 20_000, usedAt = new Map<string, number>();
+const USED_SQL = {
+  auth_token: `UPDATE auth_token SET last_used_at=now() WHERE token_hash=$1`,
+  web_session: `UPDATE web_session SET last_used_at=now() WHERE session_hash=$1`,
+} as const;
+/**
+ * 토큰 · 웹 로그인 세션의 «마지막 사용 시각»(#6820) — 관리 화면에 보이는 값이고 판정에는 쓰지 않는다. 그래서 1분에 한 번만 적는다.
+ *  요청마다 적으면 같은 행을 고치는 문장이 한 줄로 선다. 커밋이 늦어지는 동안 한 사람의 요청 여덟 개가 풀의 연결 20개를 모두
+ *  붙잡았다(스테이지 실측 2026-12-24 — 전부 이 갱신의 행 잠금을 기다렸다).
+ * 기다리지 않는다 — 이 기록이 늦거나 실패해도 인증은 그대로 통과하고, 실패한 기록은 다음 요청이 다시 적는다.
+ */
+export function markUsed(table: keyof typeof USED_SQL, hash: string): void {
+  const key = `${table} ${boundTenantId() ?? ""} ${hash}`, now = Date.now(), last = usedAt.get(key);
+  if (last !== undefined && now - last < USED_EVERY_MS) return;
+  if (usedAt.size >= USED_REMEMBER) usedAt.clear();
+  usedAt.set(key, now);
+  itemsPool.query(USED_SQL[table], [hash]).catch(() => { usedAt.delete(key); });
+}
+
 // 인증 경로(bearer.ts) — 평문 토큰 → 해시 조회. revoked 아니면 LivelyUser shape 반환, 아니면 null.
 // ITEMS_DATABASE_URL 미설정/오류 시 null(fail-closed: 무효 토큰 취급).
 // ⚠ 만료는 **DB 의 now() 로** 판정한다(#1473 T2) — 앱 서버 시계에 의존하지 않고, web_session 검증과 같은
@@ -411,7 +436,7 @@ export async function verifyDbToken(token: string): Promise<DbTokenIdentity | nu
       //  app_live — 멤버 없는 앱 토큰의 라이브 상한(computeEffectiveScopes 주석). 서브쿼리 집계라 org_app 이
       //  테넌트 PK(tenant_id,id) 로 여러 행이어도 토큰 행이 불어나지 않는다. bool_and = 어느 테넌트든 꺼져 있으면
       //  거부(보수적). 행 0 → NULL → 거부.
-      `SELECT t.user_id, t.member_id, m.email AS email, m.state AS member_state, m.kind AS member_kind,
+      `SELECT t.user_id, t.member_id, t.label, m.email AS email, m.state AS member_state, m.kind AS member_kind,
               t.scopes AS token_scopes, m.scopes AS member_scopes, t.projects,
               t.follow_member_scopes AS follow_member_scopes,
               t.client_id, t.resource, t.app_id, t.app_server_principal, EXTRACT(EPOCH FROM t.expires_at) AS expires_epoch,
@@ -433,7 +458,7 @@ export async function verifyDbToken(token: string): Promise<DbTokenIdentity | nu
       [sha256(token)],
     );
     const row = r.rows[0] as {
-      user_id: string; member_id: string | null; email: string | null;
+      user_id: string; member_id: string | null; label: string | null; email: string | null;
       member_state: string | null; member_kind: string | null; token_scopes: unknown; member_scopes: unknown; projects: unknown;
       follow_member_scopes: boolean | null; follow_safe_scopes: unknown; member_role: unknown; member_grants: unknown; member_team_access: unknown;
       client_id: string | null; resource: string | null; app_id: string | null; expires_epoch: string | null;
@@ -493,8 +518,7 @@ export async function verifyDbToken(token: string): Promise<DbTokenIdentity | nu
     const dbSourceCeiling = row.follow_member_scopes === true || followSafeScopes ? null : dbSourceCeilingOf(tokenScopes);
     const followsMemberSafe = !!row.member_id && !row.client_id && !row.app_id && !run
       && (row.follow_member_scopes === true || followSafeScopes || SAFE_SCOPES.every((s) => held.has(s)));
-    // last_used 갱신은 베스트에포트(인증 핫패스 — 실패 무시).
-    itemsPool.query(`UPDATE auth_token SET last_used_at=now() WHERE token_hash=$1`, [sha256(token)]).catch(() => {});
+    markUsed("auth_token", sha256(token));
     return {
       userId: row.user_id, email: row.email ?? "", scopes: liveScopes, projects: strArr(row.projects, ["*"]),
       ...(grants ? { grants } : {}),
@@ -506,6 +530,7 @@ export async function verifyDbToken(token: string): Promise<DbTokenIdentity | nu
       ...(toolCeiling != null ? { toolCeiling } : {}),
       ...(followsMemberSafe ? { followsMemberSafe: true as const } : {}),
       ...(run ? { run } : {}),
+      ...(guestNodeOf(row.label) ? { guestNode: guestNodeOf(row.label) } : {}),
       // numeric → JS number. NaN/음수는 만료없음으로 오독되면 안 되므로 유한수만 통과시킨다.
       expiresAt: row.expires_epoch == null ? null : (Number.isFinite(Number(row.expires_epoch)) ? Math.floor(Number(row.expires_epoch)) : null),
     };
