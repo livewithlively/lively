@@ -18,7 +18,7 @@
 //   S17 기다리는 사이 책임자가 그 도구를 뺐거나 금지로 배정했다 → 허용해도 하지 않는다
 //   S18 기다리는 사이 책임자에게 그 자료가 보이지 않게 됐다 → 판정함에서 빠지고 정하지 못한다 · 다시 보이면 돌아온다 · 관리자여도 볼 수 없으면 정하지 못한다
 //   S19 책임자가 스스로 할 수 없는 일(보기만 하는 구성원) → 남기지 않는다   S20 떠난 책임자 대신 볼 관리자가 없다 → 남기지 않는다
-//   S21 휴지통에서도 이름이 새지 않는다   S22 이제 할 수 없는 일이 자리를 차지하지 않는다
+//   S21 휴지통에서도 이름이 새지 않는다   S22 이제 할 수 없는 일이 자리를 차지하지 않는다 · 아직 할 수 있는 요청은 접히지 않는다
 import { readFileSync } from "node:fs";
 import { D, J, policyWorld } from "./test-world.mjs";
 
@@ -162,10 +162,13 @@ await policyWorld("sponsor_approval", async ({ P, U1, W1, access, callIt, chk, d
 
   // ── S22 자리를 차지하던 것 ──
   await sql(W1, `UPDATE agent_access_request SET status = 'expired' WHERE kind = 'sponsor' AND status = 'pending'`);
-  const j22 = await job(); for (let i = 0; i < SPONSOR_PENDING_MAX; i++) { await doc(`s-fill-${i}`, `자리 ${i}`); await del(j22.tok, `s-fill-${i}`); }
+  //  하나는 책임자가 맡겨 만든 비공개 앱의 요청이다 — 앱을 부를 때만 보이는 것이라, 글을 지우다 접기가 돌 때 «없는 것» 으로 보면 안 된다.
+  const j22 = await job(); await own.query(`INSERT INTO org_app(tenant_id, id, title, manifest, source, status, enabled, visibility, made_by, owner_member) VALUES ($1, 'pgt-kept', '책임자의 앱', '{}', '{"kind":"member"}', 'active', true, 'me', $2, 'sp')`, [W1, j22.member]);
+  const app22 = await callIt(j22.tok, "app_draft_remove", { app_id: "pgt-kept" }); for (let i = 1; i < SPONSOR_PENDING_MAX; i++) { await doc(`s-fill-${i}`, `자리 ${i}`); await del(j22.tok, `s-fill-${i}`); }
   await sql(W1, `DELETE FROM knowledge WHERE name LIKE 's-fill-%'`); await doc("s-room", "자리가 나야 청할 글");
   const full22 = Number((await sql(W1, `SELECT count(*)::int AS n FROM agent_access_request WHERE kind = 'sponsor' AND status = 'pending'`))[0].n), a22 = await del(j22.tok, "s-room");
-  chk("★ S22 이미 없어진 것들이 자리를 다 차지했으면 접고 새로 청한다", full22 === SPONSOR_PENDING_MAX && waits(a22) && J((await inbox("sp")).map((c) => c.title)) === J(["지식 «자리가 나야 청할 글»을 지울까요?"]), [full22, a22.text.slice(0, 300)]);
+  const left22 = (await inbox("sp")).map((c) => c.title).sort();
+  chk("★ S22 이미 없어진 것들이 자리를 다 차지했으면 접고 새로 청한다 — 아직 할 수 있는 요청은 그대로 기다린다", full22 === SPONSOR_PENDING_MAX && waits(app22) && waits(a22) && J(left22) === J(["앱 «책임자의 앱»을 지울까요?", "지식 «자리가 나야 청할 글»을 지울까요?"].sort()), [full22, app22.text.slice(0, 300), a22.text.slice(0, 300), left22]);
 
   const brief = await inW(W1, () => record.call("agent_overview", { surface: "web", member: "boss", admin: true }, { agent: "plain" }));
   chk("S1 설정 화면이 «확인을 받고 쓰는 도구» 를 따로 보인다", brief.spec?.like_member === true && brief.spec?.member_tools?.confirm?.some((c) => c.name === "knowledge_delete" && c.title && c.title !== c.name) && !brief.spec.member_tools.own.includes("knowledge_delete"), brief.spec?.member_tools?.confirm);

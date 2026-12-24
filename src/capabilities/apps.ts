@@ -221,8 +221,11 @@ async function currentPackageFiles(app: store.OrgApp): Promise<{ files: AppFile[
   return { files: stored, from: "db" };
 }
 
+/** 판을 저장한 이 — 부탁받은 에이전트가 저장했으면 맡긴 사람도 적는다. 그 판은 맡긴 사람의 초안이다(apps/visibility isOthersPendingVersion). */
+const savedAs = (who: Viewer): { saved_by: string; saved_for: string | null } => ({ saved_by: who.userId, saved_for: ownerFor(who) === who.userId ? null : ownerFor(who) });
+
 /** 지금 상태를 판으로 떠 둔다(저장·되돌리기 직전). 호출부가 설치 락 안에서 부른다. 반환 = 판 번호. */
-async function snapshotCurrentVersion(app: store.OrgApp, savedBy: string | null, note: string): Promise<number> {
+async function snapshotCurrentVersion(app: store.OrgApp, by: { saved_by: string | null; saved_for?: string | null }, note: string): Promise<number> {
   const { files, from } = await currentPackageFiles(app);
   //  #4481 여러 파일 앱은 DB 에 매니페스트·entry HTML 만 남는다 — 거기서 되살린 판은 dist/ 를 잃은 «깨진 판» 이다. 떠 두지 않고 알린다.
   //  #5082 작업별 지시 파일(ai.instructions)을 선언한 앱도 같다 — 지시 파일은 판 묶음에만 있다.
@@ -231,7 +234,7 @@ async function snapshotCurrentVersion(app: store.OrgApp, savedBy: string | null,
   }
   return recordVersion(app.id, {
     origin: originOfCurrent(app.source), version: app.version, manifest: app.manifest,
-    content_hash: app.content_hash, note, saved_by: savedBy,
+    content_hash: app.content_hash, note, ...by,
   }, bundleFromFiles(files));
 }
 
@@ -290,7 +293,7 @@ async function versionOfInstalled(app: store.OrgApp, actor: string | null, note:
     }
     if (no == null) no = await store.findVersionByHash(app.id, app.content_hash);
   }
-  if (no == null) no = await snapshotCurrentVersion(app, actor, note);
+  if (no == null) no = await snapshotCurrentVersion(app, { saved_by: actor }, note);
   if (app.current_version_no !== no) { await store.setAppCurrentVersion(app.id, no); app.current_version_no = no; }
   return no;
 }
@@ -935,7 +938,7 @@ const appSave: Capability = {
         const claim = published ? await claimDraft(app0, ownerFor(who)) : null;
         //  #4600 — 이력이 비어 있는 나만 보는 앱을 처음 고치면 지금 상태를 먼저 판으로 떠 둔다(예약만 된 빈 앱은 떠 둘 것이 없다).
         if (!published && !firstFill && (await store.listAppVersions(id)).length === 0) {
-          await snapshotCurrentVersion(app0, who.userId, "저장 전 상태");
+          await snapshotCurrentVersion(app0, savedAs(who), "저장 전 상태");
         }
         //  빌트인을 고치면 source 는 kind 'builtin' 을 유지한 채 overrides_builtin 이 붙는다(app-versions.ts 머리 — 데이터 표가 사는 스키마가 그 값으로 갈린다).
         //  그러면 부팅 시딩이 이 앱을 덮지 않는다(seed.ts seedShouldSkipOverride).
@@ -944,7 +947,7 @@ const appSave: Capability = {
         //  설치가 실패하면 그 행을 거둔다(best-effort — 남아도 current_version_no 가 안 가리키므로 is_current 가 아니다).
         const versionNo = await insertVersion(id, {
           origin: "member", version: loaded.manifest.version, manifest: loaded.manifest,
-          content_hash: loaded.contentHash, note, saved_by: who.userId, saved_for: ownerFor(who) === who.userId ? null : ownerFor(who),
+          content_hash: loaded.contentHash, note, ...savedAs(who),
         }, bundled);
         let outcome;
         try {
@@ -1240,7 +1243,7 @@ const appRevert: Capability = {
       if (isBuiltinSource(app.source) && !(ver.origin === "builtin" && (await hasPackageDir(builtinAppDir(id))))) await assertSharedTablesAccept(id, app.manifest, ver.manifest);
       // 지금 상태가 어느 판 그대로가 아니면 먼저 떠 둔다.
       const cur = app.current_version_no == null ? null : await store.getAppVersion(id, app.current_version_no);
-      if (!cur || !isCurrentVersion(app, cur)) await snapshotCurrentVersion(app, who.userId, "되돌리기 직전");
+      if (!cur || !isCurrentVersion(app, cur)) await snapshotCurrentVersion(app, savedAs(who), "되돌리기 직전");
       const keepTables = published ? declaredTableNames(published.manifest) : [];
       const protect = published && target !== published.no ? declaredColumnsOf(published.manifest) : undefined;
       let deferred: Array<{ table: string; change: string }> = [];

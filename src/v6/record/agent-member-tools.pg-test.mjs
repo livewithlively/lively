@@ -5,7 +5,7 @@
 //
 //  사양 엣지 표(행 = 확인 하나 이상)
 //   M1  정기 작업 — 사람의 이름이나 세션으로 도는 것은 새로 걸지 못한다(REST 와 MCP 가 같다) · 서버 혼자 하는 것은 건다 · 남의 작업은 때 · 이름 · 끄기만 바꾼다 · 꺼 둔 것을 켜거나 돌리지 못한다 · 사람은 종전 그대로
-//       · 에이전트의 리듬은 이 도구들로 고치거나 돌리거나 지우지 못한다(스스로 정하는 일정의 상한 #6802 를 지나간다) — 물어보지도 않고 agent_define 을 알려 준다
+//       · 에이전트의 리듬은 이 도구들로 고치거나 돌리거나 지우지 못한다(스스로 정하는 일정의 상한 #6802 를 지나간다) — «지금 수집한 뒤 증류» 에 섞어 넣어도 돌지 않는다
 //   M2  자료 모으기 — 다른 사람의 연결(token_source)로 저장하거나 켜거나 미리 보지 못한다 · 꺼 둔 것을 지금 모으지 못한다(하나씩도 한꺼번에도) · 이름 · 메모는 바꾼다
 //   M3  증류 업무 — 누구의 이름으로 돌지(requester)를 적지 못한다 · 저장된 값을 그대로 돌려보내는 것은 된다 · 다른 사람의 이름으로 도는 업무의 기준과 대상은 고치지 못하고 끄는 것은 된다 · 남의 이름으로 미리 보지 못한다
 //   M4  프로필 — 구성원이 접속하는 주소는 못 바꾸고 시간대는 바꾼다
@@ -49,8 +49,9 @@ await policyWorld("agent_member_tools", async ({ U1, W1, access, callIt, chk, de
   chk("★ M1 사람이 꺼 둔 작업은 켜지도 지금 돌리지도 못한다 · 켜져 있는 것을 끄는 것은 된다 · 서버 작업은 켜고 끈다", has(on1, "꺼 둔 것") && has(run1, "꺼 둔 것") && was1.enabled === false && off1.ok && now1.enabled === false && mineOn1.ok && (await cron("agent-refresh")).enabled === true, [on1.text, run1.text, was1, off1.text.slice(0, 200), mineOn1.text.slice(0, 200)]);
 
   await define(W1, { key: "plain", routines: [{ key: "daily", title: "아침 확인", cron: "0 9 * * 1-5", task_md: "맡은 일을 살핀다" }] }); const beat = "agent:plain:daily", rhythm = async () => (await sql(W1, `SELECT cron_expr, enabled, last_status FROM org_cron WHERE id = $1`, [beat]))[0], was1b = await rhythm();
-  const r1 = [await callIt(auto, "cron_set", { id: beat, cron_expr: "* * * * *" }), await callIt(auto, "cron_set", { id: beat, enabled: false }), await callIt(auto, "cron_run_now", { id: beat }), await callIt(auto, "cron_delete", { id: beat })];
-  chk("★ M1 에이전트의 리듬은 정기 작업 도구로 고치거나 지금 돌리거나 지우지 못한다 — 책임자에게 묻지도 않는다", was1b?.cron_expr === "0 9 * * 1-5" && r1.every((x) => !x.ok && x.json?.effect !== "approval_required") && [0, 1, 3].every((i) => /agent_define/.test(r1[i].text)) && /정해 둔 때에만/.test(r1[2].text) && J(await rhythm()) === J(was1b), [was1b, await rhythm(), r1.map((x) => x.text.slice(0, 160))]);
+  const r1 = [await callIt(auto, "cron_set", { id: beat, cron_expr: "* * * * *" }), await callIt(auto, "cron_set", { id: beat, enabled: false }), await callIt(auto, "cron_run_now", { id: beat }), await callIt(auto, "cron_delete", { id: beat })], mix1 = await callIt(auto, "org_pipeline_run_now", { collector_ids: [], distill_job_ids: [beat] });
+  chk("★ M1 에이전트의 리듬은 정기 작업 도구로 고치거나 지금 돌리거나 지우지 못한다 — 책임자에게 묻지도 않는다", was1b?.cron_expr === "0 9 * * 1-5" && r1.every((x) => !x.ok && x.json?.effect !== "approval_required") && has(r1[3], "agent_define") && J(await rhythm()) === J(was1b), [was1b, await rhythm(), r1.map((x) => x.text.slice(0, 160))]);
+  chk("★ M1 «지금 수집한 뒤 증류» 는 증류 작업만 돌린다 — 리듬의 번호를 섞어 넣어도 돌지 않는다", mix1.ok && J(mix1.json?.distill_after) === "[]", mix1.text.slice(0, 300));
 
   // ── M2 ──
   const steal2 = await callIt(auto, "org_collector_upsert", { key: "gmail-u2", preset_key: "gmail", config: { token_source: "member:u2" } }), rest2 = await rest(auto, "POST", "/api/ui/org/collectors", { key: "gmail-u2", preset_key: "gmail", config: { token_source: "member:u2" } });
@@ -106,6 +107,9 @@ await policyWorld("agent_member_tools", async ({ U1, W1, access, callIt, chk, de
     const boss5 = await person("boss"), team5 = await rest(boss5, "POST", "/api/ui/apps/save", { files: files("pgt-team", "모두가 쓰는 앱"), publish: true }), d1 = await callIt(forU1, "app_save", { files: files("pgt-team", "첫 초안") }), d2 = await callIt(forU1, "app_save", { files: files("pgt-team", "둘째 초안") });
     const nos = async (tok) => ((r) => (r.json?.versions ?? []).map((v) => v.version_no))(await callIt(tok, "app_versions", { app_id: "pgt-team" })), base5 = Number(team5.json?.version_no ?? 1), drafts5 = [base5 + 2, base5 + 1], sees5 = { u1: await nos(u1), forU1: await nos(forU1), u2: await nos(u2), forU2: await nos(forU2), auto: await nos(auto) };
     const back5 = await callIt(forU1, "app_revert", { app_id: "pgt-team", version_no: base5 + 1 }), row5 = (await sql(W1, `SELECT draft_by, published_version_no FROM org_app WHERE id = 'pgt-team'`))[0], saved5 = await sql(W1, `SELECT saved_by, saved_for FROM org_app_version WHERE app_id = 'pgt-team' AND version_no > $1 ORDER BY version_no`, [base5]);
+    //  어느 판과도 다른 상태(관리자가 내용을 바꿨다)에서 되돌리면 그 상태를 먼저 판으로 뜬다 — 그 판도 맡긴 사람의 것이다.
+    await sql(W1, `UPDATE org_app SET content_hash = 'pgt-drift' WHERE id = 'pgt-team'`); const back5b = await callIt(forU1, "app_revert", { app_id: "pgt-team", version_no: base5 + 2 }), snap5 = (await sql(W1, `SELECT version_no, saved_by, saved_for FROM org_app_version WHERE app_id = 'pgt-team' AND note = '되돌리기 직전' ORDER BY version_no DESC LIMIT 1`))[0], see5b = [await nos(u1), await nos(forU1), await nos(u2)].map((x) => x.includes(Number(snap5?.version_no)));
+    chk("★ M5 되돌리기 직전에 떠 둔 판도 맡긴 사람에게 보인다", back5b.ok && snap5?.saved_by === agentMember && snap5.saved_for === "u1" && J(see5b) === J([true, true, false]), [back5b.text.slice(0, 300), snap5, see5b]);
     chk("★ M5 공개된 앱을 고친 초안은 앞 판까지 맡긴 사람과 그 일을 하는 에이전트에게 보이고, 다른 사람의 일을 하는 동안에는 보이지 않는다", team5.status === 200 && d1.ok && d2.ok && drafts5.every((n) => sees5.u1.includes(n) && sees5.forU1.includes(n) && !sees5.u2.includes(n) && !sees5.forU2.includes(n) && !sees5.auto.includes(n)) && row5?.draft_by === "u1" && Number(row5.published_version_no) === base5
       && saved5.slice(0, 2).every((v) => v.saved_by === agentMember && v.saved_for === "u1") && back5.ok, [team5.status, J(team5.json ?? team5.text).slice(0, 300), d1.text.slice(0, 200), d2.text.slice(0, 200), sees5, row5, saved5, back5.text.slice(0, 300)]);
 

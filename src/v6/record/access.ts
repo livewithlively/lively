@@ -362,10 +362,13 @@ async function anyJudge(judge: string, tool: string, input: unknown): Promise<bo
   for (const id of await listActiveAdminIds()) if ((await activePerson(id)) && (await canJudge(id, tool, input))) return true;
   return false;
 }
-/** 기다리는 것 가운데 이제 할 수 없는 일(사람이 이미 지웠다 …)을 접는다 — 책임자에게 보이지 않는 채로 자리를 차지해 새로 청하지 못하는 일이 없게. */
-async function foldSponsor(agentId: number, as: LivelyUser): Promise<void> {
-  for (const r of (await itemsPool.query(`SELECT id, capability, input FROM agent_access_request WHERE kind = 'sponsor' AND agent_id = $1 AND status = 'pending' AND expires_at > now()`, [agentId])).rows as Row[]) {
-    const need = await confirmFor(currentToolName(r.capability), r.input, as.userId), why = need && typeof need === "object" ? await need.card(as) : need;
+/**
+ * 기다리는 것 가운데 허용해도 할 수 없게 된 일(사람이 이미 지웠다 …)을 접는다 — 책임자에게 보이지 않는 채로 자리를 차지해 새로 청하지 못하는 일이 없게.
+ *  허용할 때와 같은 함수로 본다(workOf) — 맡긴 사람은 요청마다 다르다. 지금 부른 실행의 눈으로 보면 다른 사람이 맡긴 앱의 요청이 «없는 것» 이 된다.
+ */
+async function foldSponsor(agent: Row): Promise<void> {
+  for (const r of (await itemsPool.query(`SELECT ${R_COLS} FROM agent_access_request WHERE kind = 'sponsor' AND agent_id = $1 AND status = 'pending' AND expires_at > now()`, [agent.id])).rows as Row[]) {
+    const why = await workOf({ ...r, capability: currentToolName(r.capability) }, agent).catch(() => null);
     if (typeof why === "string") await itemsPool.query(`UPDATE agent_access_request SET status = 'expired', outcome = $2 WHERE id = $1 AND status = 'pending'`, [r.id, why.slice(0, 500)]);
   }
 }
@@ -398,7 +401,7 @@ export async function askSponsor(run: RunRow, agent: Row, tool: string, need: Co
         Math.floor(SPONSOR_TTL_MS / 1000), card.what, JSON.stringify(need.input), card.mark ?? null])).rows[0] as Row;
   });
   if (ask === "refused") return deny("refused_before", "책임자가 거절한 일입니다. 다시 묻지 말고, 하지 않았다고 적습니다");
-  if (ask === "many" && !folded) { await foldSponsor(run.agentId, as); return askSponsor(run, agent, tool, need, as, true); }
+  if (ask === "many" && !folded) { await foldSponsor(agent); return askSponsor(run, agent, tool, need, as, true); }
   if (ask === "many") return deny("too_many", `책임자가 아직 정하지 않은 일이 ${SPONSOR_PENDING_MAX}개 있습니다. 더 남기지 말고, 정해지길 기다린다고 적습니다`);
   if (fresh) await tellSponsor(judge, agent, card.title);
   return { effect: "approval_required", ...(await askOf(ask)) };
