@@ -16,14 +16,15 @@ const KINDS: readonly RuleAssetKind[] = ["opening", "skill", "subagent", "comman
  * 배정받았어도 실행에 실리지 않는 까닭. 설정 화면이 이것을 그대로 말한다 — 통제하려고 훅을 배정해 두고 막힌다고 믿는 일이 없게.
  *  paired_hook 함께 돌아야 하는 훅(위험 통제)이 실리지 않는 스킬 — 통제 없이 절차만 실리지 않게 · person_only 사람만 부르게 한 것 · other_harness 다른 AI 도구 전용 · empty 본문 없음 ·
  *  unread_tools 서브에이전트에 도구를 적었는데 읽을 이름이 하나도 없다 — 그대로 실으면 모든 도구를 갖는다 ·
- *  session_hook 세션의 시작 · 끝 · 사람의 말에 붙는 훅 — 사람의 작업 세션을 보고 쓴 것이라(이름 짓기 · 기록 재촉) 그 에이전트에게 따로 배정한 것만 싣는다
+ *  session_hook 세션의 시작 · 끝 · 사람의 말에 붙는 훅과 라이블리가 심은 훅 — 사람의 작업 세션을 보고 쓴 것이라(이름 짓기 · 기록 재촉 · 프로젝트 폴더 맞추기) 그 에이전트에게 따로 배정한 것만 싣는다.
+ *    심은 훅은 도구에 붙는 것도 사람의 컴퓨터에 있는 토큰을 찾다가 그대로 끝난다. 실행에서는 도구를 부를 때마다 시간만 쓴다(#6818 — 넷을 함께 띄우면 0.6초).
  */
 export type NotCarried = "paired_hook" | "person_only" | "other_harness" | "empty" | "unread_tools" | "session_hook";
 const assetNotCarried = (a: OrgHarnessAsset): NotCarried | null => (!a.body.trim() ? "empty" : !["all", "claude"].includes(a.harness) ? "other_harness"
   : a.kind === "subagent" ? (subagentTools(a.frontmatter?.tools) === null ? "unread_tools" : null) : String(a.frontmatter?.["disable-model-invocation"]) === "true" ? "person_only" : null);
 /** 도구를 부를 때 붙는 훅 — 컴퓨터를 쓰는 실행에서 사람의 세션과 같이 막고 살핀다. */
 const TOOL_EVENTS: ReadonlySet<string> = new Set(["PreToolUse", "PostToolUse", "PostToolUseFailure"]);
-const hookNotCarried = (h: OrgHook, direct: boolean): NotCarried | null => (!h.source_code.trim() ? "empty" : !["all", "claude"].includes(h.harness) ? "other_harness" : !TOOL_EVENTS.has(h.event) && !direct ? "session_hook" : null);
+const hookNotCarried = (h: OrgHook, seeded: boolean, direct: boolean): NotCarried | null => (!h.source_code.trim() ? "empty" : !["all", "claude"].includes(h.harness) ? "other_harness" : (seeded || !TOOL_EVENTS.has(h.event)) && !direct ? "session_hook" : null);
 
 /** 파일로 깔 때 쓰는 원본 — 서브에이전트 · 커맨드의 머리글과 훅의 붙는 자리(run-kit). */
 export type AssetSource = { asset: OrgHarnessAsset } | { hook: OrgHook };
@@ -32,7 +33,7 @@ export interface RunAsset extends PolicyAsset { /** 화면 · 목록에 보일 �
 interface Candidate { notCarried: NotCarried | null; kind: Exclude<RuleAssetKind, "tool">; id: string; version: string; label: string; body: string; description: string; enabled: boolean; targetMembers: string[] | null; owner: string | null; override: boolean | null; pairedHook?: string | null; source?: AssetSource; /** 에이전트(이 에이전트 · 에이전트 전체)나 1:1 의 그 사람을 짚어 켠 훅 */ chosen?: boolean }
 
 async function candidates(agentKey: string, member: string | null): Promise<Candidate[]> {
-  const [{ isLockedSection }, { effectiveHooks }] = await Promise.all([import("../../org/delivery/knowledge-index.js"), import("../../org/delivery/seed-hook-lock.js")]);
+  const [{ isLockedSection }, { effectiveHooks, isSeedHook }] = await Promise.all([import("../../org/delivery/knowledge-index.js"), import("../../org/delivery/seed-hook-lock.js")]);
   const [sections, assets, rows, prefs, own] = await Promise.all([listSections(), listOrgHarnessAssets(), listOrgHooks(), member ? listAssetPrefs({ member_id: member }) : Promise.resolve([]), listHarnessRules({ kind: "hook" })]);
   //  제품이 심은 훅의 본문은 코드가 주인이다 — 구성원의 컴퓨터가 받는 것과 같은 본문을 싣는다.
   const hooks = effectiveHooks(rows), chosen = own.filter((r) => (r.rule === "on" || r.rule === "require") && (r.subject_kind === "agents" || (r.subject_kind === "agent" && r.subject_id === agentKey) || (member !== null && r.subject_kind === "member" && r.subject_id === member))),
@@ -45,7 +46,7 @@ async function candidates(agentKey: string, member: string | null): Promise<Cand
     ...sections.filter((s) => !isLockedSection(s.section) && s.body_md.trim()).map((s): Candidate => ({ notCarried: null, kind: "opening", id: s.section, version: String(s.version), label: s.section, body: s.body_md, description: "", enabled: true, targetMembers: null, owner: null, override: null })),
     ...assets.map((a): Candidate => ({ notCarried: assetNotCarried(a), source: { asset: a }, kind: a.kind, id: a.id, version: String(a.version), label: a.label || a.id, body: a.body, description: a.description, enabled: a.enabled, targetMembers: a.target_members, owner: a.agent_key ?? null, pairedHook: a.paired_hook_id,
       override: pref.get(`harness_asset:${a.id}`) ?? null })),
-    ...hooks.map((h): Candidate => ({ notCarried: hookNotCarried(h, direct.has(h.id) || h.agent_key === agentKey), source: { hook: h }, kind: "hook", chosen: pickedHook(h), id: h.id, version: String(h.version), label: h.label || h.id, body: "", description: h.note ?? "", enabled: h.enabled, targetMembers: h.target_members, owner: h.agent_key ?? null, override: pref.get(`org_hook:${h.id}`) ?? null })),
+    ...hooks.map((h): Candidate => ({ notCarried: hookNotCarried(h, isSeedHook(h.id), direct.has(h.id) || h.agent_key === agentKey), source: { hook: h }, kind: "hook", chosen: pickedHook(h), id: h.id, version: String(h.version), label: h.label || h.id, body: "", description: h.note ?? "", enabled: h.enabled, targetMembers: h.target_members, owner: h.agent_key ?? null, override: pref.get(`org_hook:${h.id}`) ?? null })),
   ];
 }
 

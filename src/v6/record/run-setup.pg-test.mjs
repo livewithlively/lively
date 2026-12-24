@@ -25,6 +25,7 @@
 //   H5  설정 화면이 같은 말을 한다 — 실리는 것과 까닭
 //   H6  끝난 실행 · 없는 실행에는 주지 않는다
 //   H8  훅을 부르지 못하는 AI 도구(코덱스)로 도는 실행 → 기본값으로 온 훅과 그 훅이 지키는 스킬이 빠지고 뺀 이름이 남는다 · 에이전트에게 짚어 켠 훅 · 필수 훅은 남는다(그것 없이 돌지 않게)
+//   H9  라이블리가 심은 훅 → 도구에 붙어도 싣지 않는다 · 이 에이전트에게 따로 배정하면 싣는다
 import { policyWorld } from "./test-world.mjs";
 
 await policyWorld("run_setup", async ({ D1, P, U1, U3_COLLEAGUE, W1, ask, chk, decide, inW, open, own, record, sql }) => {
@@ -124,6 +125,11 @@ await policyWorld("run_setup", async ({ D1, P, U1, U3_COLLEAGUE, W1, ask, chk, d
   await rule("hook", "guard-shell", "liv", null); await rule("hook", "name-session", "liv", null);
   const view2 = Object.fromEntries((await inW(W1, () => agentAssets("liv"))).assets.map((a) => [`${a.kind}:${a.id}`, `${a.on ? "받음" : "안 받음"} ${a.not_carried ?? "-"}`]));
   chk("★ H5 설정 화면이 실행과 같은 말을 한다", view["hook:guard-shell"].startsWith("안 받음") && view["hook:name-session"] === "받음 -" && view["skill:danger"].endsWith("paired_hook") && view2["hook:name-session"] === "받음 session_hook" && view2["hook:guard-shell"] === "받음 -" && view2["hook:codex-only"].endsWith("other_harness") && view2["skill:loose"] === "받음 paired_hook" && view2["subagent:reviewer"] === "받음 -" && view2["subagent:wide"] === "받음 unread_tools" && view2["hook:few-only"].startsWith("안 받음"), [view, view2]);
+  //  라이블리가 심은 훅은 도구에 붙는 것도 사람의 작업 세션(프로젝트 폴더 맞추기 · 세션을 프로젝트에 붙이기)을 본다 — 실행에서는 도구를 부를 때마다 하는 일 없이 시간만 쓴다.
+  await mkHook("project-push-tool", "PostToolUse", ".*"); await mkHook("project-bind-nudge", "PreToolUse", "Write"); await mkHook("after-tool", "PostToolUse", ".*");
+  const seeds = (k) => k.files.map((f) => f.path).filter((p) => /project-push-tool|project-bind-nudge|after-tool/.test(p)).sort().join(" "), k6 = await kit(h1.id), v6 = (await inW(W1, () => agentAssets("liv"))).assets.find((a) => a.id === "project-push-tool");
+  await rule("hook", "project-push-tool", "liv", "on"); const k6b = await kit(h1.id); await rule("hook", "project-push-tool", "liv", null);
+  chk("★ H9 라이블리가 심은 훅은 도구에 붙어도 싣지 않는다 — 워크스페이스가 만든 훅은 싣고, 이 에이전트에게 따로 배정한 것은 싣는다 · 설정 화면도 같은 말을 한다", seeds(k6) === "hooks/after-tool.mjs" && v6?.on === true && v6.not_carried === "session_hook" && seeds(k6b) === "hooks/after-tool.mjs hooks/project-push-tool.mjs", [seeds(k6), v6, seeds(k6b)]);
   const h4 = await open({ conv: "h4", actor: U3_COLLEAGUE, agent: "open-out" }); for (const [k, id] of [["hook", "guard-shell"], ["subagent", "reviewer"], ["skill", "danger"], ["skill", "plain"]]) await rule(k, id, "open-out", "on");
   const k4 = await kit(h4.id), same4 = await kit((await open({ conv: "h4b", agent: "open-out" })).id);
   chk("★ H4 · H3 컴퓨터를 쓰지 않는 실행에는 훅 · 서브에이전트가 없고 짝훅이 있는 스킬도 오지 않는다 · 같은 에이전트라도 구성원의 부탁이면 온다", eq(k4, { files: [], hooks: null }) && (await skills(h4.id)) === "plain" && mine(same4) === LIV, [k4, await skills(h4.id), mine(same4)]);
