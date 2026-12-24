@@ -38,6 +38,10 @@ on:
         description: "빌드할 브랜치 · 태그 · 커밋"
         type: string
         default: main
+      publish:                 # 위와 같은 이름과 기본값을 여기에도 둔다. 없으면 null 이고, 아래 조건이 거짓이 되어 올리지 않는다(#6880)
+        description: "사전 릴리스 desktop-qa 를 이 판으로 덮는다. 운영 릴리스가 부를 때는 주지 않는다(기본: 올린다)"
+        type: boolean
+        default: true
 
 permissions:
   contents: write             # 사전 릴리스 만들기·자산 올리기
@@ -254,7 +258,7 @@ jobs:
   # 두 OS 가 **다** 나왔을 때만 올린다 — 한쪽만 바꾸면 릴리스 노트의 커밋과 다른 파일이 섞인다.
   publish:
     needs: build
-    if: inputs.publish != false      # 운영 릴리스가 부를 때(workflow_call)는 이 칸이 없다 — 그때는 올린다
+    if: inputs.publish               # 두 부름 모두 기본값이 true 다. `!= false` 로 견주지 않는다 — GitHub 표현식에서는 null 과 false 가 같다
     runs-on: ubuntu-latest
     concurrency:
       group: desktop-qa-publish     # 굴러가는 릴리스 하나를 두 실행이 동시에 덮지 않게
