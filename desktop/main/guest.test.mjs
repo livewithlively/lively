@@ -479,7 +479,7 @@ test("처음 설치한 컴퓨터 ★ 묻지 않고 받아서 준비한다 · 자
   const told = [], m = machine(), x = app(m, { prepared: (tools) => told.push(tools) }); await x.a.sync(); assert.equal(x.a.state().state, "needs-consent"); assert.equal(await x.a.begin("https://acme.test/ui/"), true);
   assert.deepEqual([x.a.state().enabled, x.a.state().quiet, x.s.auto], [true, true, true]); await until(() => x.a.state().state === "ready"); assert.deepEqual(x.asked, [], "묻지 않기로 한 준비가 창을 띄운다");
   assert.deepEqual(told, [false]); assert.equal(m.ops().includes("harness"), false, "연결하지 않은 계정의 도구를 받는다"); assert.equal((await x.a.bridge.accounts({ accounts: ["claude"] })).ok, true); await until(() => m.ops().includes("harness")); assert.deepEqual(x.asked, []);
-  assert.match(preparedBanner({ tools: false, autolaunch: true }).body, /AI 계정을 연결하면.*앱도 함께 켜집니다/); assert.doesNotMatch(preparedBanner({ tools: false }).body, /함께 켜집니다|이제 이 컴퓨터에 여는/); assert.match(preparedBanner({ tools: true }).body, /이제 이 컴퓨터에 여는 AI 세션은/);
+  assert.match(preparedBanner({ tools: false, autolaunch: true }).body, /AI 계정을 연결하면.*앱도 함께 켜져요/); assert.doesNotMatch(preparedBanner({ tools: false }).body, /함께 켜져요|이제 이 컴퓨터에서 여는/); assert.equal(preparedBanner({ tools: true }).title, "준비가 끝났어요"); for (const tools of [true, false]) assert.doesNotMatch(JSON.stringify(preparedBanner({ tools, autolaunch: true })), /격리/, "알림에 기능 이름을 싣는다(원준 2026-12-24)"); assert.match(preparedBanner({ tools: true }).body, /이제 이 컴퓨터에서 여는 AI 세션은 직접 연결한 폴더만/);
 });
 test("처음 설치한 컴퓨터 ★ 로그인을 따라오지 못했거나 다른 워크스페이스면 시작하지 않고, 나중에 로그인한 사람에게 시작하지도 않는다 · 페이지가 시키면 여전히 묻는다", async () => {
   const x = app(machine()), auth = x.s.auth; x.s.auth = null; assert.equal(await x.a.begin("https://acme.test"), false); x.s.auth = auth; x.s.member = "lee"; await x.a.sync(); assert.equal(x.a.state().state, "needs-consent"); assert.equal(x.a.state().enabled, false, "설치하던 사람이 아닌 사람에게 말없이 준비한다");
@@ -497,7 +497,7 @@ test("처음 설치한 컴퓨터 ★ 쓸 수 없거나, 이미 준비했거나, 
 test("처음 설치한 윈도우 ★ 기능을 켜는 승인을 기다리는 동안에도 받아 둔다 · 승인을 묻는 창은 까닭과 받는 양을 말한다 · 승인하면 이어간다", async () => {
   const readiness = { ...HOST, state: "needs-consent" }, m = machine({ readiness }), x = app(m); await x.a.sync(); await x.a.begin("https://acme.test");
   await until(() => x.files.hits.length >= Object.keys(BODY).length); await settle(); assert.deepEqual([x.a.state().state, x.a.state().reason, x.a.state().enabled, m.boots], ["needs-consent", "platform-off", true, 0]); assert.deepEqual(x.asked, []);
-  const said = (o) => platformSpec(o).detail; assert.match(said({ quiet: true, bytes: 891e6 }), /전용 공간에서 실행하는 데 필요합니다[\s\S]*약 891MB는 뒤에서/); for (const o of [{ quiet: true, bytes: 0 }, { quiet: false, bytes: 891e6 }, undefined]) assert.doesNotMatch(said(o), /내려받/);
+  const said = (o) => platformSpec(o).detail; assert.match(said({ quiet: true, bytes: 891e6 }), /전용 공간에서 실행하는 데 필요합니다[\s\S]*필요한 파일은 뒤에서 받고 있습니다/); for (const o of [{ quiet: true, bytes: 0 }, { quiet: false, bytes: 891e6 }, undefined]) assert.doesNotMatch(said(o), /받고 있습니다/); assert.doesNotMatch(said({ quiet: true, bytes: 891e6 }), /891MB/);
   m.platform = readiness.state = "ready"; assert.equal((await x.a.bridge.platform()).ok, true); await until(() => x.a.state().state === "ready");
 });
 test("처음 설치한 윈도우 ★ 승인을 미루거나 거절하거나 회사 정책으로 막히면 받던 것을 멈추고 기억한다 · 앱을 다시 켜도 받지 않는다 · 나중에 승인하면 이어받는다", async () => {

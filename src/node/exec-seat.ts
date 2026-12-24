@@ -1,14 +1,13 @@
 // #6704. 노드의 실행 자리. 게이트웨이가 정책을 끝낸 뒤 부르는 기계적 연산만 있다(exec@1의 대화 쪽).
 // 시도(attempt)가 열쇠다. 폐기를 먼저 적고 끝내므로, 응답을 잃거나 에이전트가 다시 떠도 끝난 시도가 되살아나지 않는다.
-import { createHash } from "node:crypto";
 import fsp from "node:fs/promises";
 import path from "node:path";
 import type { LivelyUser } from "../context.js";
 import type { CreateInput, SessionInfo } from "../terminal/catalog.js";
 import { LEASE_MS } from "../agent-runtime/lease-terms.js";
-import { measureTransferFile } from "../agent-runtime/file-digest.js";
 import { blankRecord, execDir, listRecords, readRecord, withRecord, writeRecord, type ExecRecord } from "./exec-record.js";
-import { mutedHere, sideDigest, sideDir, type Placing, type SeatFiles, type TranscriptWhere } from "./seat-files.js";
+import { mutedHere, partAt, sideDigest, type Placing, type SeatFiles, type TranscriptWhere } from "./seat-files.js";
+import { seatStage } from "./seat-stage.js";
 import { freezeSession, killSessionProcs, procRef, sessionProcs, thawSession, type ProcRef } from "./proc-control.js";
 
 /** 컨테이너로 뜬 판의 실행권을 지키는 브로커(terminal/local-seats.ts). 만료된 임대도 브로커가 스스로 멈춘다. */
@@ -52,7 +51,6 @@ const CHUNK=512*1024, MUTED_MS=60_000, LOOK_MS=1_500;
 /** 옮기려고 멈춘 원본을, 게이트웨이가 «옮기는 중»이라고 하지 않으면 다시 잇는다. 멈추기 직전에 떠난 답이 늦게 올 수 있어 잠깐은 그대로 둔다. */
 export const MOVE_FREEZE_MS=30_000;
 const str=(v:unknown)=>typeof v==="string"?v:"";
-const inside=(root:string,file:string)=>{ const r=path.relative(root,file); return !!r && !r.startsWith("..") && !path.isAbsolute(r); };
 
 // 시작 시각을 읽지 못한 뿌리는 나중에 남의 프로세스와 가릴 수 없다. 그때는 보지 못한 것으로 친다.
 async function rootsOf(h:SeatHost,session:string):Promise<ProcRef[]|null> {
@@ -206,9 +204,8 @@ export function execSeat(h:SeatHost,dir=execDir()) {
     const file=await h.transcript({harness:str(a.harness),conversation:str(a.conversation),dir:str(a.dir),owner:str(a.owner),
       reported:str(a.reported)||null,hostProfile:typeof a.hostProfile==="boolean"?a.hostProfile:undefined});
     if (!file) throw Error("대화 원문을 찾지 못했습니다");
-    const side=sideDir(file);
-    const target=part==="transcript" ? file : part.startsWith("side/") ? path.join(side,part.slice(5)) : "";
-    if (!target || (target!==file && !inside(side,target))) throw Error("읽을 수 없는 자리입니다");
+    const target=partAt(file,part);
+    if (!target) throw Error("읽을 수 없는 자리입니다");
     const got=await (await h.files(str(a.owner))).read(target,offset,len);
     return {size:got.size,data:got.data.toString("base64")};
   }
@@ -255,41 +252,8 @@ export function execSeat(h:SeatHost,dir=execDir()) {
     });
   }
 
-  const stageOf=(a:Args)=>{
-    const name=createHash("sha256").update(id(a)+"\0"+attemptOf(a)+"\0"+str(a.part)).digest("hex");
-    return path.join(dir,"stage",name);
-  };
-  async function put(a:Args) {
-    const file=stageOf(a), offset=Number(a.offset), data=Buffer.from(str(a.data),"base64");
-    if (!Number.isSafeInteger(offset) || offset<0) throw Error("위치가 잘못되었습니다");
-    await fsp.mkdir(path.dirname(file),{recursive:true,mode:0o700});
-    const fh=await fsp.open(file,offset===0?"w":"r+",0o600);
-    try {
-      if ((await fh.stat()).size!==offset) throw Error("조각의 순서가 어긋났습니다");
-      await fh.write(data,0,data.length,offset);
-    } finally { await fh.close(); }
-    return {size:offset+data.length};
-  }
-  // 받은 조각을 확인한 다음 하네스가 찾는 자리에 둔다.
-  async function commit(a:Args,user:LivelyUser) {
-    const part=str(a.part), file=stageOf(a);
-    const got=await measureTransferFile(file).catch(()=>null);
-    if (!got || got.bytes!==Number(a.bytes) || got.sha256!==a.sha256) return {ok:false,code:"corrupt"};
-    const main=await h.destination(user,a as unknown as Placing);
-    if (!main) return {ok:false,code:"no-place"};
-    const side=sideDir(main);
-    const target=part==="transcript" ? main : path.join(side,part.slice(5));
-    if (part!=="transcript" && (!part.startsWith("side/") || !inside(side,target))) return {ok:false,code:"no-place"};
-    if (await h.gone(id(a))!==true) return {ok:false,code:"conflict"}; // 같은 번호의 세션이 이 파일을 쓰고 있다.
-    const hand=await h.files(str(a.owner));
-    if ((await hand.measure(target).catch(()=>null))?.sha256!==got.sha256) {
-      const fh=await fsp.open(file,"r");
-      try { await hand.place(target,{size:got.bytes,read:async (from,to)=>{ const b=Buffer.alloc(to-from); return b.subarray(0,(await fh.read(b,0,b.length,from)).bytesRead); }},part==="transcript"); }
-      finally { await fh.close(); }
-    }
-    await fsp.rm(file,{force:true});
-    return {ok:true,file:target};
-  }
+  const {put,commit}=seatStage({dir:async()=>{ const at=path.join(dir,"stage"); await fsp.mkdir(at,{recursive:true,mode:0o700}); return at; },gone:s=>h.gone(s),
+    target:async(user,a)=>{ const file=await h.destination(user,a as unknown as Placing); return file ? {file,hand:await h.files(str(a.owner))} : null; }});
 
   // 같은 시도로 여러 번 불러도 한 번만 띄운다. 띄우다 끊겨 결과를 모르면 unknown이고, 부르는 쪽은 observe로 확인한다.
   async function start(a:Args,user:LivelyUser) {

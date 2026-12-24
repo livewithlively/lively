@@ -15,6 +15,7 @@
   "dist/node/proc-control.js",
   "dist/node/proc-identity.js",
   "dist/node/seat-files.js",
+  "dist/node/seat-stage.js",
   "dist/node/workspace-jobs.js",
   "dist/node/workspace-pack-job.js",
   "dist/node/workspace-pack.js",

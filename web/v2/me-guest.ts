@@ -5,7 +5,7 @@ import { el, toast } from '../core.js';
 import { confirmDialog } from '../ui-primitives.js';
 import { TOOL_LOGO } from '../lib/ai-logos.js';
 import { readComputerState } from '../lib/computer-rules.js';
-import { defaultTools, folderNote, followText, guestSwitch, guestView, quietStarted, quietText, readGuestState, shouldPromptGuest, shouldPromptPlatform, toolsOf, type GuestAction, type GuestState } from '../lib/guest-rules.js';
+import { defaultTools, folderNote, followText, guestSwitch, guestView, KEEP_USING, quietStarted, QUIET_TEXT, readGuestState, shouldPromptGuest, shouldPromptPlatform, toolsOf, type GuestAction, type GuestState } from '../lib/guest-rules.js';
 import { connectedAi, onConnectedAi } from './ai-connected.js';
 
 interface GuestBridge {
@@ -190,7 +190,7 @@ export async function maybePromptGuest(o: { waitFree: () => Promise<boolean>; op
   if (!bridge) return 'none';
   const later = (): 'later' => {
     try { localStorage.setItem(SNOOZE_KEY, String(Date.now())); } catch (_) { /* 다음에 또 묻는다 */ }
-    toast('나중에 설정의 「내 컴퓨터」에서 격리 실행을 준비할 수 있습니다.');
+    toast('설정의 「내 컴퓨터」에서 언제든 준비할 수 있어요.');
     return 'later';
   };
   let glances = 0, said = false;
@@ -209,14 +209,14 @@ export async function maybePromptGuest(o: { waitFree: () => Promise<boolean>; op
     const action = o.openComputer ? { label: '진행 보기', run: o.openComputer } : undefined;
     if (tell) {
       try { localStorage.setItem(TOLD_KEY, '1'); } catch (_) { /* 다음에 또 알린다 */ }
-      toast(quietText(guest), action ? { action } : {}); said = true;
+      toast(QUIET_TEXT, action ? { action } : {}); said = true;
       continue;
     }
     const asked = Date.now(), r = await ask(() => (platform ? bridge.platform() : bridge.enable({ harnesses: defaultTools(guest, connected), accounts: accountsOf(guest, connected) })));
     if (r.cancelled) { if (Date.now() - asked >= GLANCE_MS || ++glances > 2) return later(); continue; }
-    if (!r.ok) { toast(r.text || '준비를 시작하지 못했습니다.', { error: true, ...(action ? { action } : {}) }); return 'none'; }
+    if (!r.ok) { toast(r.text || (action ? '준비를 시작하지 못했어요. 「진행 보기」에서 다시 해 주세요.' : '준비를 시작하지 못했어요.'), { error: true, ...(action ? { action } : {}) }); return 'none'; }
     const reboot = readGuestState(await bridge.state().catch(() => null))?.state === 'needs-reboot';
-    toast(reboot ? '컴퓨터를 다시 시작하면 격리 실행 준비를 이어갑니다. 그동안 계속 일할 수 있습니다.' : '격리 실행을 준비하고 있습니다. 그동안 계속 일할 수 있습니다.', action ? { action } : {});
+    toast(reboot ? `컴퓨터를 다시 시작해 주세요. 그 전까지 ${KEEP_USING}` : `준비하고 있어요. ${KEEP_USING}`, action ? { action } : {});
     return 'started';
   }
 }

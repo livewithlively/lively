@@ -566,7 +566,7 @@ a.wikicat-owner:hover { text-decoration: underline; }
   transition: transform 400ms ease, opacity 400ms ease, height 400ms ease, box-shadow 200ms ease;
   touch-action: none; -webkit-user-select: none; user-select: none; will-change: transform;
 }
-.toast-t { flex: 1; min-width: 0; }
+.toast-t { flex: 1; min-width: 0; word-break: keep-all; overflow-wrap: anywhere; }   /* 낱말 가운데에서 줄이 바뀌지 않게 — «계속 쓰셔도 돼 / 요» */
 .toast > * { transition: opacity 400ms ease; }
 .toast[data-mounted] { opacity: 1; --y: translateY(calc(var(--i, 0) * -14px)) scale(calc(1 - var(--i, 0) * .05)); }
 .toast[data-mounted]:not([data-front]) { height: var(--front-h, var(--h)); }

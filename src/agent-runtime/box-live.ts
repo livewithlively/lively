@@ -16,6 +16,7 @@ import { carriedSourceOf } from "../sessions/session-label-source.js";
 import { restoreProjectRef } from "../terminal/restore-project.js";
 import { aiAccountStatus, mintSessionHookToken, mintSessionMcpToken } from "../terminal/profiles.js";
 import { inspectSeat } from "../capabilities/session-resources.js";
+import type { ResourceReport } from "../terminal/local-resources.js";
 import { assertCloudCompute } from "../capabilities/delivery/plan-gate.js";
 import { forgetMintedTokens } from "../terminal/node-session-token-backfill.js";
 import { getProjectRow } from "../v6/project-store.js";
@@ -85,13 +86,15 @@ export async function centralLogin(owner:string,harness:string):Promise<boolean|
 }
 /** 매니지드에서 이번 주 컴퓨팅 크레딧을 다 썼나. 다 썼으면 새 컨테이너가 거절된다. 도는 세션을 끈 다음에 알면 다시 열 수 없다. */
 export const computeSpent=()=>contained() ? assertCloudCompute().then(()=>false,e=>(e as {status?:number}).status===402) : Promise.resolve(false);
-/** 지금 기본보다 늘려 쓰는 사양. 상한이 없는 자리와 답하지 못한 자리는 null이다. */
-export async function grownSpec(a:{run:string;place:Location;identity:string}):Promise<{cpus?:number;memMb?:number}|null> {
-  const r=await inspectSeat({session:a.run,node:a.place.kind==="node" ? a.place.id : null,run:null},{userId:a.identity} as LivelyUser);
+/** 기본보다 늘려 쓰는 사양. 줄이기로 했지만 아직 쓰는 중이라 미뤄 둔 메모리는 줄일 크기로 본다. 옮기면 그 메모리를 쓰던 것도 끝난다(#6705). */
+export function grownOf(r:ResourceReport):{cpus?:number;memMb?:number}|null {
   const base=r.base as {cpus?:number;memMb?:number}|undefined, more=(now:unknown,was:number|undefined)=>typeof now==="number" && was!==undefined && now>was ? now : undefined;
-  const cpus=more(r.cpus,base?.cpus), memMb=more(r.memMb,base?.memMb);
+  const cpus=more(r.cpus,base?.cpus), memMb=more(r.status==="releasing" && typeof r.targetMemMb==="number" ? r.targetMemMb : r.memMb,base?.memMb);
   return cpus || memMb ? {...(cpus?{cpus}:{}),...(memMb?{memMb}:{})} : null;
 }
+/** 지금 늘려 쓰는 사양. 상한이 없는 자리와 답하지 못한 자리는 null이다. */
+export const grownSpec=async(a:{run:string;place:Location;identity:string})=>
+  grownOf(await inspectSeat({session:a.run,node:a.place.kind==="node" ? a.place.id : null,run:null},{userId:a.identity} as LivelyUser));
 
 export async function boxRow(id:string):Promise<BoxRow|null> {
   const s=await getSessionState(id);

@@ -126,7 +126,7 @@ export function aiLoginShape(key: string): AiLoginShape { return LOGIN_SHAPE[key
 
 /** (#5965) 번호 붙은 안내의 걸음 — 할 일만 짧게(2026-12-09 원준 «안내가 불친절하다 · 줄글 말고 번호로»). */
 export const AI_GUIDE_STEPS: Readonly<Record<AiLoginShape, readonly string[]>> = Object.freeze({
-  paste: ['브라우저에서 로그인', '권한 허용 (Authorize)', '코드를 복사해 여기에 붙여넣기'],
+  paste: ['브라우저에서 로그인', '권한 승인 (Authorize)', '코드를 복사해 여기에 붙여넣기'],
   code: ['브라우저에서 로그인', '아래 코드 입력', '권한 허용'],
   browser: ['브라우저에서 로그인', '권한 허용'],
 });
