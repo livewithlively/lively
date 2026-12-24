@@ -42,6 +42,7 @@ export const HOOK_SCRIPTS = [
   "record-scope.mjs",          // 기록 범위 판정(#5016) — 훅들과 MCP 프록시(../hooks/ 로 찾아온다)·CLI 가 함께 쓰는 단 한 곳
   "stdio-launch.mjs",          // self-update 가 import 하는 모듈 — Windows 에서 MCP 를 심 대신 node 직결로 등록하는 규칙
   "hook-skip.mjs",             // #6793 — run-custom 이 import 하는 모듈(할 일이 없는 조직 훅을 띄우지 않는 판정)
+  "save-point.mjs",            // #6706 — run-custom 이 import 하는 모듈(답을 하던 도중에도 중앙에 저장하도록 때와 순서를 맞춘다)
   "effect-gate.mjs",           // #6704 — run-custom 이 import 하는 모듈(끊긴 컴퓨터를 중앙이 이어받을 때 바깥 동작이 두 번 나가지 않게)
   "nested-run.mjs",            // #6123 — 사람 세션 안의 비대화 실행 판정 — work-flag · run-custom 과 MCP 프록시(../hooks/ 로 찾아온다)가 쓴다
   "opencode-plugin.js",
