@@ -450,7 +450,9 @@ function installCli() {
   //  ⚠ 이게 빠지면 그 서브커맨드만 ERR_MODULE_NOT_FOUND 로 못 뜬다(다른 명령은 정상 — 부트스트랩 경로가
   //   lively.mjs 단독이라 설치 이전 표면은 애초에 이 파일들을 안 쓴다). 구버전 번들엔 없으면 조용히 스킵.
   //  lively-credential.mjs(#6807)는 샌드박스의 git 설정과 gh 껍데기가 절대경로로 부른다. 빠지면 샌드박스에서 https 자격을 받지 못한다.
-  for (const f of ["cmd-node.mjs", "cmd-delegate.mjs", "cmd-session.mjs", "cmd-credential.mjs", "lively-credential.mjs"]) {
+  //  lively-env.mjs(#6811)는 샌드박스 세션의 껍데기가 절대경로로 부른다. 빠지면 비밀값 없이 세션이 뜬다.
+  //  AWS 자격 도우미(#6813)는 샌드박스의 AWS 프로필이 이 폴더의 절대경로로 부른다.
+  for (const f of ["cmd-node.mjs", "cmd-delegate.mjs", "cmd-session.mjs", "cmd-credential.mjs", "lively-credential.mjs", "aws-credential-process.mjs", "lively-env.mjs"]) {
     const src2 = cloneAbs(join("cli", f));
     if (existsSync(src2)) { copyFileSync(src2, join(lib, f)); chmodSync(join(lib, f), 0o755); }
   }

@@ -208,6 +208,8 @@
 .v2ac-tx { flex: 1; min-width: 0; }
 .v2ac-tx > div { display: flex; align-items: baseline; gap: 4px 8px; flex-wrap: wrap; }
 .v2ac-tx b { font-size: 15px; font-weight: 700; color: var(--ink); }
+.v2ac-one b { overflow-wrap: anywhere; }   /* 로고 없이 이름과 단추 하나인 줄 — 비밀값(#6811). 이름은 빈칸 없이 64자까지다 */
+.v2ac-new > .v2ac-sub { margin-top: 16px; }   /* 새로 추가하는 칸 — 윗줄의 수정 칸처럼 보이지 않게 선 아래에 둔다 */
 .v2ac-ml { font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
 .v2ac-st { display: flex; align-items: flex-start; gap: 7px; font-size: 13.5px; color: var(--ink-sub); }
 .v2ac-st::before { content: ""; flex: none; width: 7px; height: 7px; margin-top: 7px; border-radius: 50%; background: var(--muted-3-line); }
@@ -261,6 +263,8 @@
   .v2ac-rw { position: relative; flex-wrap: wrap; }
   .v2ac-ac { flex-basis: 100%; padding-left: 42px; }
   .v2ac-ac:empty { display: none; }
+  .v2ac-one { flex-wrap: nowrap; }
+  .v2ac-one > .v2ac-ac { flex-basis: auto; padding-left: 0; }
   .v2ac-mn { position: static; }
   .v2ac-mp { right: auto; left: 58px; top: calc(100% - 9px); }
 }

@@ -4302,6 +4302,8 @@ ${bold("작업")}
   file path <주소>        파일 주소 → 이 세션 안 경로 ${dim("(이 세션에 안 붙은 곳이면 까닭을 알려 줍니다)")}
   file url <주소>         받기 서명 주소(15분) ${dim("--put 올리기 주소  ·  --ttl <초>  ·  --json")}
   github login           깃허브에 한 번 로그인 — 내 모든 샌드박스의 git 과 gh 가 씁니다 ${dim("github status · github logout")}
+  env                    저장해 둔 내 비밀값의 이름 ${dim("(값은 보이지 않습니다)")}
+  env -- <명령>          비밀값을 새로 받아 그 명령의 환경변수로 넣고 실행 ${dim("(세션을 새로 열지 않아도 됩니다)")}
 
 ${bold("옵션")}
   --gateway <url>        게이트웨이 주소 지정 (login 과 함께)
@@ -4326,7 +4328,7 @@ ${dim("`lively update` 는 지금 당장 맞추거나, 관리자가 MCP 서버�
 const CMD_ALIASES = { upgrade: "update", remove: "uninstall" };
 // 첫 인자가 하위 명령 자리인 명령 — 여기선 `help` 낱말을 하위 명령으로 읽는다(`lively repo help`).
 //  run·onboarding 은 아니다: 그 뒤는 하네스·프롬프트로 넘기는 자리라 `help` 가 정당한 값일 수 있다.
-const HELP_WORD_COMMANDS = new Set(["delegate", "repo", "workspace", "file", "node", "mode", "github"]);
+const HELP_WORD_COMMANDS = new Set(["delegate", "repo", "workspace", "file", "node", "mode", "github", "env"]);
 
 /** argv 가 도움말 요청이면 `{ topic }`(topic=명령 이름 · 없으면 null = 전체 도움말), 아니면 null. 순수 — 테스트 seam. */
 function helpRequest(argv) {
@@ -4610,6 +4612,8 @@ async function dispatch(cmd, o, argv) {
     case "share": return cmdShare(argv.slice(argv.indexOf("share") + 1));
     // file — 파일 주소(#4673): 세션 안 경로 ↔ 주소 · 서명 주소. 나머지 인자 원형 보존(빈칸 든 경로).
     case "file": return cmdFile(argv.slice(argv.indexOf("file") + 1));
+    // env — 저장해 둔 비밀값을 보거나(이름만) 명령 하나에 넣는다(#6811). 본체는 lively-env.mjs.
+    case "env": return (await import(new URL("./lively-env.mjs", import.meta.url))).envCommand(cliCtx(), argv.slice(argv.indexOf("env") + 1));
     // github — 깃허브 로그인을 한 번 받아 서버에 둔다(#6807). 본체는 cmd-credential.mjs.
     case "github": return (await import(new URL("./cmd-credential.mjs", import.meta.url))).credentialCommands(cliCtx()).cmdGithub(argv.slice(argv.indexOf("github") + 1));
     case "version": say(`lively ${CLI_VERSION}${readLively("kit-version") ? dim("  · 키트 " + readLively("kit-version")) : ""}`); return;

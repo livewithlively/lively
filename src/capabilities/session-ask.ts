@@ -31,6 +31,7 @@ import {
   cancelOpenAsks, createAsk, getAsk, listOpenAsks, listRecentAsks, resolveAsk, claimAskTold, releaseAskTold, type AskRow,
 } from "../asks/store.js";
 import { publishAsk } from "../asks/notify.js";
+import { isHumanSurface } from "./record-identity.js";
 
 registerBuiltinAskKinds();
 
@@ -77,7 +78,7 @@ function whoOf(user: LivelyUser, ctx?: CapabilityCtx): AskWho {
   const userId = user?.userId;
   if (!userId) throw new HttpError(401, "인증이 필요합니다");
   const session = String(ctx?.session ?? "").trim().slice(0, 128) || null;
-  return { userId, user, session };
+  return { userId, user, session, onScreen: () => isHumanSurface(user, ctx) };
 }
 
 const idOf = (v: unknown): string => {

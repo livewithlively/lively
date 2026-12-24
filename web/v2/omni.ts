@@ -298,6 +298,7 @@ const ME_TABS: Array<{ tab: string; title: string; aka: string }> = [
   { tab: 'notify', title: '알림 설정', aka: '알림 소리 배너 설정' },
   { tab: 'aiacct', title: 'AI 계정', aka: 'ai 계정 연결 클로드 코덱스 로그인 설정 자동 실행 팀 한도' },
   { tab: 'ai', title: 'AI 개인화', aka: 'ai 개인화 말투 설정' },
+  { tab: 'secret', title: '비밀값', aka: '비밀값 환경변수 시크릿 api 키 토큰 env 설정' },
 ];
 
 // ════════════════════════════════════════════

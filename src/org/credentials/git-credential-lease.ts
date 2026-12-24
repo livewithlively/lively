@@ -35,18 +35,19 @@
 import type { LivelyUser } from "../../context.js";
 import type { GitCredentialSecret } from "./git-credential-store.js";   // 타입 전용 — 런타임 간선 아님
 
-/** 리스를 거절할 까닭(한 줄) — 허용이면 null. */
-export function localGitLeaseDenial(user: LivelyUser | undefined | null): string | null {
+/** 리스를 거절할 까닭(한 줄) — 허용이면 null. 본인의 비밀을 평문으로 내주는 길은 모두 이 판정이다(git 자격 · 비밀값 #6811). */
+export function secretLeaseDenial(user: LivelyUser | undefined | null, what: string): string | null {
   if (!user?.userId) return "인증이 필요합니다";
-  if (user.appId || user.appServer || user.toolCeiling != null) return "앱 · 작업 토큰으로는 git 자격을 받을 수 없습니다";
-  if (user.oauthClientId) return "외부 클라이언트(OAuth) 토큰으로는 git 자격을 받을 수 없습니다";
+  if (user.appId || user.appServer || user.toolCeiling != null) return `앱 · 작업 토큰으로는 ${what}을 받을 수 없습니다`;
+  if (user.oauthClientId) return `외부 클라이언트(OAuth) 토큰으로는 ${what}을 받을 수 없습니다`;
   if (user.tokenSource !== "db") {
     return user.tokenSource === "session"
-      ? "웹 로그인 세션으로는 git 자격을 받을 수 없습니다 — 이 길은 로컬 도구(접속 열쇠) 전용입니다"
-      : "회수할 수 없는 정적 토큰으로는 git 자격을 받을 수 없습니다";
+      ? `웹 로그인 세션으로는 ${what}을 받을 수 없습니다 — 이 길은 로컬 도구(접속 열쇠) 전용입니다`
+      : `회수할 수 없는 정적 토큰으로는 ${what}을 받을 수 없습니다`;
   }
   return null;
 }
+export const localGitLeaseDenial = (user: LivelyUser | undefined | null): string | null => secretLeaseDenial(user, "git 자격");
 
 /** 로컬 도구가 받는 모양 — credential 이 null 이면 reason 이 까닭이다(로컬 도구가 그 까닭으로 안내를 고른다). */
 export type LocalGitLeaseReason = "repo-unregistered" | "not-https-url" | "no-credential" | "ssh-credential"

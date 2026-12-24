@@ -26,7 +26,13 @@ const file = (name) => { try { return readFileSync(join(LIVELY, name), "utf8").t
 const token = () => file("token") || (process.env.LIVELY_TOKEN || "").trim();
 const gateway = () => (file("gateway-url") || (process.env.LIVELY_GATEWAY_URL || "").trim() || "http://localhost:8080").replace(/\/+$/, "").replace(/\/mcp$/, "");
 
-/** 서버에 묻는다. 던지지 않는다 — 답의 본문이거나 { reason }. */
+/** 못 받은 까닭(ask 의 reason)을 사람에게 옮긴 말. */
+export const WHY = {
+  denied: "라이블리 접속 열쇠가 없거나 끝났습니다. 세션을 새로 열어 주세요.",
+  unsupported: "이 서버는 아직 이 기능을 모릅니다.",
+  unavailable: "서버에 닿지 못했습니다. 잠시 뒤 다시 해 주세요.",
+};
+/** 서버에 묻는다. 던지지 않는다 — 답의 본문이거나 { reason, error? }. error 는 서버가 말한 까닭이다(401 의 글은 «unauthenticated» 뿐이라 싣지 않는다). */
 export async function ask(path, body, { fetch, timeoutMs = 8000 }) {
   const t = token();
   if (!t) return { reason: "denied" };
@@ -38,7 +44,10 @@ export async function ask(path, body, { fetch, timeoutMs = 8000 }) {
       headers: { authorization: `Bearer ${t}`, "content-type": "application/json", ...(workspace ? { "x-lively-workspace": workspace } : {}) },
     });
     //  400 · 404 = 이 물음을 모르는 옛 게이트웨이다. 사람에게 할 말이 없다.
-    if (!r.ok) return { reason: r.status === 400 || r.status === 404 ? "unsupported" : r.status === 401 || r.status === 403 ? "denied" : "unavailable" };
+    if (!r.ok) {
+      const error = r.status === 401 ? undefined : await r.json().then((j) => (typeof j?.error === "string" ? j.error.slice(0, 300) : undefined), () => undefined);
+      return { reason: r.status === 400 || r.status === 404 ? "unsupported" : r.status === 401 || r.status === 403 ? "denied" : "unavailable", error };
+    }
     const j = await r.json();
     return j && typeof j === "object" ? j : { reason: "unavailable" };
   } catch { return { reason: "unavailable" }; }

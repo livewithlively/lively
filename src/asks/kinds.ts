@@ -22,8 +22,11 @@ import type { ZodRawShape } from "zod";
 import type { LivelyUser } from "../context.js";
 import type { AskRow } from "./store.js";
 
-/** 요청을 걸거나 답하는 주체 — 언제나 토큰의 사람 본인. session = 요청을 건 세션(모르면 null). */
-export interface AskWho { userId: string; user: LivelyUser; session: string | null }
+/**
+ * 요청을 걸거나 답하는 주체 — 언제나 토큰의 사람 본인. session = 요청을 건 세션(모르면 null).
+ *  onScreen = 지금 이 호출이 그 사람의 화면에서 왔나(record-identity.isHumanSurface). 답하는 길은 REST 라 세션의 열쇠로도 닿으므로, 그 사람이 직접 눌러야만 하는 종류가 본다.
+ */
+export interface AskWho { userId: string; user: LivelyUser; session: string | null; onScreen: () => Promise<boolean> }
 
 export interface AskSubmitOut {
   /** AI 가 읽을 요약(무엇을 골랐나 · 저장됐나). 시크릿 값 금지. */
