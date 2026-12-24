@@ -45,6 +45,8 @@ export interface RecordCtx {
   steered_by?: string | null;
   /** #6745 지금 이 부탁을 하는 본인 — 화면이나 자기 세션에서 부르면 그 사람, 에이전트의 실행이면 그 실행을 시킨 구성원(본인으로 증명됐을 때만). 앱 · 정기 업무 · 신호면 비운다. */
   asker?: string | null;
+  /** #6802 — 에이전트의 정기 업무(또는 «지금 깨우기»)가 도는 중에 스스로 한 호출이다. 메신저의 말 · 앱 · 봇의 글로 시작한 실행이면 아니다. 자기 일정을 바로 바꿀 수 있는지를 가를 때만 쓴다. */
+  self_run?: boolean;
   session_reads?: SessionRead[];
   /**
    * #6584 — 팀 랜딩 온보딩 도구(capabilities/team-onboarding)가 낸 호출이다. 그 도구가 만드는 **새 에이전트 하나**(agent_change 의 create)만
@@ -292,7 +294,11 @@ export const ONBOARDING_CREATE_NOTE = "팀 랜딩 온보딩 도구가 기본 팀
 export interface ProposeArgs {
   kind: string; target_kind?: string | null; target_id?: unknown; payload?: Row; reason?: string | null; agent?: Row | null;
   decision_id?: unknown; review_id?: unknown; task_id?: unknown; apply?: boolean; noAuto?: boolean;
+  /** 에이전트가 자기 일정만 바꾸는 변경인가(#6802 tools-write.ownSchedule) — by 가 있으면 그 이름으로 바로 확정하고, 없으면 why 를 붙여 판정을 기다린다. */
+  own_schedule?: { by: string | null; why: string } | null;
 }
+/** 에이전트가 스스로 바꾼 일정을 확정한 이름 — 사람이 끈 것과 스스로 끈 것을 이 이름으로 가른다(tools-write.ownSchedule). 바꾸면 스스로 끈 리듬을 못 알아본다. */
+export const OWN_SCHEDULE_REVIEWER = "policy:own-schedule";
 /**
  * 뒤에 더한 칸과 함께 넣는다 — 값이 없으면(null · undefined) 그 칸을 넣지 않는다(옛 스키마에서도 그대로 넣힌다).
  *  값이 있으면 그 칸 없이 넣지 않는다: 칸 캐시가 낡았으면(schemaGap) 그대로 던져 call() 이 캐시를 다시 읽고 한 번 더 부르게 하고, DB 에 정말 없으면(롤 창)
@@ -315,7 +321,7 @@ async function onlyOpensExternal(q: Q, agentId: unknown, payload: Row | undefine
   return keys(patch.requesters) === keys([...before, { kind: "external" }]);
 }
 
-export async function propose(q: Q, c: RecordCtx, { kind, target_kind, target_id, payload, reason, agent, decision_id, review_id, task_id, apply, noAuto }: ProposeArgs): Promise<Row> {
+export async function propose(q: Q, c: RecordCtx, { kind, target_kind, target_id, payload, reason, agent, decision_id, review_id, task_id, apply, noAuto, own_schedule }: ProposeArgs): Promise<Row> {
   const via = viaOf(c), by = actorOf(c), steered = steeredBy(c);
   const who = agent ?? c.agent;
   let g: Gate | null = null;
@@ -329,6 +335,11 @@ export async function propose(q: Q, c: RecordCtx, { kind, target_kind, target_id
   if (via === "agent" && !noAuto && !steered && g && g.right && (g.tier === "sole" || g.tier === "post_review")) {
     const r = await review(q, c, cr, { action: "approve", by: `right:${g.right.id}`, note: g.tier === "sole" ? "단독 결정 층" : "사후 검증 층 — 감시 주체가 뒤에 본다" });
     return { change_request_id: cr.id, by_right: g.right.id, tier: g.tier, monitor: g.monitor, ...r, status: "applied" };
+  }
+  //  (#6802) 자기 일정(때 · 켬 · 끔)은 판정을 기다리지 않는다. 책임자가 권한 유형을 «사전 승인» 으로 적어 두었으면 그대로 기다린다 — 스스로 바꾸지 못하게 하는 스위치다(«금지» 는 위에서 이미 막혔다).
+  if (via === "agent" && own_schedule?.by && g?.right?.tier !== "pre_approval") {
+    const r = await review(q, c, cr, { action: "approve", by: own_schedule.by, note: own_schedule.why });
+    return { change_request_id: cr.id, ...r, status: "applied", note: "일정을 바꿨다 — 판정을 기다리지 않는다" };
   }
   const judge = await judgeOf(q, cr);
   if (via === "human" && apply) {                 // 사람이 «바로 확정» — 그 변경의 판정 주체이거나 관리자일 때만
@@ -356,6 +367,7 @@ export async function propose(q: Q, c: RecordCtx, { kind, target_kind, target_id
   }
   return { change_request_id: cr.id, status: "proposed", judge, tier: g?.tier ?? null,
     note: steered && g?.right && (g.tier === "sole" || g.tier === "post_review") ? "대화에서 사람이 이 에이전트로 낸 변경안은 결정권의 바로 확정을 쓰지 않는다 — 판정을 기다린다"
+      : own_schedule && !own_schedule.by ? own_schedule.why
       : g?.forced ? "이 유형은 에이전트가 스스로 확정하지 못한다 — 사람의 판정을 기다린다" : g?.defaulted ? "이 유형에 정해진 결정권이 없어 사전 승인으로 처리했다" : undefined };
 }
 
