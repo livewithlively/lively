@@ -155,10 +155,19 @@ async function holdReview(q: Q, c: RecordCtx, r: Row, by: string, heldAt?: strin
 
 /** 한 시간에 두 번 넘게 도는 때인가 — 분 칸이 하나면 아무리 잦아도 한 시간에 한 번이다. 정해 둔 때가 없으면(빈 글) 아니다. */
 const oftenerThanHourly = (cron: string): boolean => cron !== '' && parseCron(cron).min.size > 1;
-/** 리듬을 모두 합쳐 하루에 많으면 몇 번 도나 — 날을 가리는 칸(일 · 월 · 요일)은 보지 않는다. 꺼 둔 것도 센다: 켠 것만 세면 «끄고 · 다른 것을 늘리고 · 다시 켜고» 를 되풀이해 상한을 끝없이 올린다. */
-const startsPerDay = (rs: unknown): number => (Array.isArray(rs) ? (rs as Row[]) : []).reduce((n, r) => { if (!r?.cron) return n; const c = parseCron(String(r.cron)); return n + c.min.size * c.hr.size; }, 0);
-/** 스스로 정할 수 있는 하루 횟수 — 리듬마다 한 시간에 한 번이어도 여럿이면 쉬지 않고 돈다. 이미 정해 둔 때가 더 잦으면 그만큼까지다(줄이거나 그대로 둘 수는 있어도 늘리지는 못한다). */
+/** 이 리듬이 하루에 많으면 몇 번 도나 — 날을 가리는 칸(일 · 월 · 요일)은 보지 않는다. */
+const startsPerDay = (r: { cron?: unknown } | undefined): number => { if (!r?.cron) return 0; const c = parseCron(String(r.cron)); return c.min.size * c.hr.size; };
+/** 스스로 정할 수 있는 하루 횟수(리듬을 모두 합쳐서) — 리듬마다 한 시간에 한 번이어도 여럿이면 쉬지 않고 돈다. */
 const SELF_STARTS_PER_DAY = 24;
+/**
+ * 하루 횟수를 스스로 정할 수 있는 만큼 넘게 늘리나 — 넘으면 합계, 아니면 null.
+ *  꺼 둔 것도 센다: 켠 것만 세면 «끄고 · 다른 것을 늘리고 · 다시 켜고» 를 되풀이해 상한을 끝없이 올린다.
+ *  사람이 이미 상한보다 잦게 정해 둔 에이전트는 어느 리듬도 늘지 않을 때만 된다: 합계만 견주면 꺼 둔 리듬의 횟수를 켠 리듬으로 옮겨 실제로 도는 수를 늘린다.
+ */
+const growsPastDailyCap = (before: unknown, after: readonly Routine[]): number | null => {
+  const total = after.reduce((n, r) => n + startsPerDay(r), 0), was = Array.isArray(before) ? (before as Row[]) : [];
+  return total > SELF_STARTS_PER_DAY && after.some((r) => startsPerDay(r) > startsPerDay(was.find((x) => x?.key === r.key))) ? total : null;
+};
 /**
  * 에이전트가 자기 일정(있던 리듬의 때 · 켬 · 끔)만 바꾸는가(#6802). 아니면 null — 종전대로 판정을 받는다.
  *  바로 확정하는 것은 정기 업무가 도는 중에 스스로 한 것과, 책임자 본인이 시킨 것뿐이다. 다른 사람 · 앱 · 봇의 글이 시킨 것은 그 글이 남의 에이전트의 일정을 바꾸게 되므로 책임자가 판정한다.
@@ -172,8 +181,8 @@ async function ownSchedule(q: Q, c: RecordCtx, cur: Row, routines: readonly Rout
   const sponsor = String(cur.sponsor_member), bySponsor = !c.self_run && c.asker === sponsor;
   if (!c.self_run && !bySponsor) return wait('책임자가 아닌 쪽이 시킨 일정 변경이다');
   if (change.tooOften.length) return wait(`한 시간에 한 번보다 잦은 때는 스스로 정하지 못한다(${change.tooOften.join(' · ')})`);
-  const cap = Math.max(SELF_STARTS_PER_DAY, startsPerDay(cur.routines)), after = startsPerDay(routines);
-  if (after > cap) return wait(`리듬을 꺼 둔 것까지 모두 합쳐 하루 ${cap}번까지 스스로 정한다(이대로면 ${after}번)`);
+  const past = growsPastDailyCap(cur.routines, routines);
+  if (past !== null) return wait(`리듬을 꺼 둔 것까지 모두 합쳐 하루 ${SELF_STARTS_PER_DAY}번까지 스스로 정한다(이대로면 ${past}번)`);
   if (bySponsor) return { by: sponsor, why: '책임자가 대화에서 시킨 일정 변경' };
   for (const key of change.turnedOn) if (!(await turnedOffByItself(q, cur, key))) return wait(`사람이 꺼 둔 리듬은 스스로 켜지 못한다(${key})`);
   return { by: OWN_SCHEDULE_REVIEWER, why: '에이전트가 자기 일정을 스스로 바꿈', self: true };

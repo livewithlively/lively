@@ -16,6 +16,7 @@
 //   S9  책임자가 권한 유형을 «사전 승인» 으로 적어 둠 → 판정 · «금지» → 거절
 //   S10 부탁한 사람(asked_by)이 있는 리듬의 때를 스스로 바꿈 → 바로 · 그 사람은 지워진다(그 사람의 계정을 쓰지 않는다)
 //   S4b 리듬마다는 한 시간에 한 번이어도 합쳐서 하루 24번을 넘음 → 판정 · 때를 빈 글로 없앰(S5 blank) → 판정
+//   S4d 합계가 이미 24번을 넘게 정해 둔 것 → 어느 리듬도 늘지 않을 때만 바로(꺼 둔 것의 횟수를 켠 것으로 옮기지 못한다)
 //   S7w 업무를 깨우는 메신저 글(trigger manual)로 시킴 → 사람이 시킨 것이다(책임자 본인이 아니면 판정)
 //   S12 고장으로 멈춘 리듬 · 안 바뀐 리듬 · 만든 사람 → 스스로 바꿔도 그대로다
 //   S13 방금 돌았는데 가까운 때로 거듭 바꿈 → 마지막 실행에서 한 시간이 지난 뒤부터 돈다
@@ -76,6 +77,14 @@ await policyWorld("own_schedule", async ({ U1, U4_EXTERNAL, W1, callIt, chk, def
   const total = (await now()).filter((r) => r.enabled !== false).map((r) => r.cron);
   chk("★ S4c 끄고 다른 리듬을 늘린 뒤 다시 켜도 합계는 하루 24번을 넘지 못한다 — 꺼 둔 것도 센다", direct(climb[0]) && direct(climb[1]) && waits(climb[2]) && direct(climb[3]) && total.join("|") === "0 0-22 * * *|0 10 * * 1", { climb, total });
 
+  //  사람이 합계 24번을 넘게 정해 둔 에이전트 — 꺼 둔 리듬의 횟수를 켠 리듬으로 옮겨 실제로 도는 수를 늘리지 못한다(격리 리뷰 3차)
+  const [A, B, C] = [{ key: "daily" }, { key: "weekly" }, { key: "third" }], over = () => human([{ ...BASE[0], cron: "0 * * * *", enabled: false }, { ...BASE[1], cron: "0 9 * * *" }, { key: "third", title: "셋째", cron: "0 10 * * *", task_md: "셋째 일", enabled: true }]);
+  await over();
+  const s4d = { shift: await change([{ ...A, cron: "0 3 * * *" }, { ...B, cron: "0 * * * *" }, C]), kept: (await now()).map((r) => r.cron).join("|"), move: await change([A, { ...B, cron: "0 11 * * *" }, C]), off: await change([A, { ...B, enabled: false }, C]), on: await change([A, { ...B, enabled: true }, C]),
+    less: await change([{ ...A, cron: "0 0-21 * * *" }, B, C]), again: await change([{ ...A, cron: "0 * * * *" }, B, C]) };
+  chk("★ S4d 합계가 이미 24번을 넘으면 어느 리듬도 늘리지 못한다 — 꺼 둔 것의 횟수를 켠 것으로 옮겨도 판정 · 때 옮기기 · 켜고 끄기 · 줄이기는 바로 · 줄인 뒤 되돌리지 못한다", waits(s4d.shift) && /하루/.test(s4d.shift.note) && s4d.kept === "0 * * * *|0 9 * * *|0 10 * * *"
+    && [s4d.move, s4d.off, s4d.on, s4d.less].every(direct) && waits(s4d.again), s4d);
+
   await reset();
   const s5 = {};
   for (const [k, routines, more] of [["task", daily({ cron: "0 7 * * *", task_md: "다른 일" })], ["title", daily({ cron: "0 7 * * *", title: "새 이름" })], ["timeout", daily({ cron: "0 7 * * *", timeout_min: 180 })], ["timeoutGone", daily({ cron: "0 7 * * *", timeout_min: null })],
@@ -129,7 +138,9 @@ await policyWorld("own_schedule", async ({ U1, U4_EXTERNAL, W1, callIt, chk, def
   const gap = async () => Number((await sql(W1, `SELECT extract(epoch FROM (c.last_run_at - now()))::int AS s FROM org_cron c WHERE id = $1`, [CRON]))[0].s);
   await ran("3 hours"); await change(daily({ cron: "0 9 * * *" })); const free = await gap();
   await ran("10 minutes"); await change(daily({ cron: "0 10 * * *" })); const held = await gap(); await change(daily({ cron: "0 11 * * *" })); const again = await gap();
-  const { routineStatusOf } = await import(`${D}/v6/record/agent-run.js`), soon = await change(daily({ cron: "* * * * *".replace("*", String(new Date(Date.now() + 10 * 60_000).getMinutes())).replace(" *", " 0-22") })), shown = (await inW(W1, () => routineStatusOf({ all: async (t, p) => (await itemsPool.query(t, p)).rows }, KEY))).daily.next_at;
+  //  10분 뒤부터 거의 매시(합계 24번 안에 들게 한참 뒤의 한 시만 뺀다) — 시험을 돌리는 시각에 기대지 않는다
+  const hours = Array.from({ length: 24 }, (_, h) => h).filter((h) => h !== (new Date().getUTCHours() + 12) % 24).join(","), soonCron = `${new Date(Date.now() + 10 * 60_000).getMinutes()} ${hours} * * *`;
+  const { routineStatusOf } = await import(`${D}/v6/record/agent-run.js`), soon = await change(daily({ cron: soonCron })), shown = (await inW(W1, () => routineStatusOf({ all: async (t, p) => (await itemsPool.query(t, p)).rows }, KEY))).daily.next_at;
   const wait = (new Date(shown).getTime() - Date.now()) / 60_000;
   await change(daily({ cron: "0 12 * * *" }), said(sponsor)); const told = await gap();
   chk("★ S13 스스로 정한 때는 마지막 실행에서 한 시간이 지난 뒤부터 돈다 · 거듭 바꿔도 더 밀리지 않는다 · 책임자가 시킨 때는 미루지 않는다", Math.abs(free) < 30 && held > 47 * 60 && held < 50 * 60 && Math.abs(again - held) < 30 && Math.abs(told) < 30, { free, held, again, told });
