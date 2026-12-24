@@ -18,6 +18,7 @@ import { isScope } from "../../auth/scopes.js";
 // 해시·PKCE·scope 교집합은 OAuth 인가서버(#1473 T2)와 **공유**한다 — 같은 보안 계약을 두 벌로 두지 않는다.
 import { sha256Hex as sha256, s256, grantableScopes, ceilingWithSafeFollow, ceilingFollowsSafe } from "./grant-util.js";
 import { HttpError } from "../../http-error.js";
+import { perTenantState } from "../tenant-context.js";
 
 const EXPIRES_IN = 900;   // device_code TTL(초). RFC 권장 900~1800.
 const INTERVAL = 5;       // 폴 최소 간격(초). slow_down 판정 기준.
@@ -217,9 +218,9 @@ export async function reapDeviceAuth(): Promise<number> {
 //  start/poll(무인증)엔 하드캡 없음 — TTL+GC 가 테이블을 bound(설계 F6: 낮은 전역캡이 곧 로그인 DoS 라 폐기).
 const RATE_MAX = 60;          // 멤버당 60회/분
 const RATE_WINDOW_MS = 60_000;
-const rateHits = new Map<string, number[]>();
+const hits = perTenantState(() => new Map<string, number[]>());   // 구성원 id 는 워크스페이스마다 겹친다
 export function checkDeviceRate(memberId: string): boolean {
-  const now = Date.now();
+  const now = Date.now(), rateHits = hits();
   const arr = (rateHits.get(memberId) ?? []).filter((t) => now - t < RATE_WINDOW_MS);
   if (arr.length >= RATE_MAX) { rateHits.set(memberId, arr); return false; }
   arr.push(now);

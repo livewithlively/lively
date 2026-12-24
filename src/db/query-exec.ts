@@ -11,6 +11,7 @@ import { isSystemDeniedTable } from "./firewall.js";
 import { getSourcePolicy } from "./policy.js";
 import { CappedRows } from "./result-cap.js";
 import { suggestSimilarNames, formatUnknownTable, extractUnknownColumn, annotateUnknownColumn } from "./schema-hint.js";
+import { perTenantState } from "../org/tenant-context.js";
 
 // self 특화 가드(#1291)의 배럴 — 소비자(tools/db.ts)의 import 경로를 그대로 두기 위한 재수출(#1313 R48).
 export { requireSelfSourceAllowed } from "./self/index.js";
@@ -124,11 +125,11 @@ export async function runPgReadQuery(
 //  차단·실패 경로에서만 도는 코드라 왕복 비용이 사용자에게 보이지 않지만, 같은 이름을 연달아
 //  더듬는 흐름이 흔하므로 짧은 TTL 로 캐시한다.
 const CATALOG_TTL_MS = 60_000;
-const catalogCache = new Map<string, { at: number; all: Set<string>; allowed: string[] }>();
+const catalogs = perTenantState(() => new Map<string, { at: number; all: Set<string>; allowed: string[] }>());
 
 /** 소스 카탈로그 — all=존재 판별용 전체 이름(소문자), allowed=후보 제안에 쓸 '조회 허용' 이름. */
 async function sourceCatalog(source: string): Promise<{ all: Set<string>; allowed: string[] }> {
-  const hit = catalogCache.get(source);
+  const own = catalogs(), hit = own.get(source);
   if (hit && Date.now() - hit.at < CATALOG_TTL_MS) return hit;
   const names = await listTableNames(source);
   const policy = getSourcePolicy(source);
@@ -139,7 +140,7 @@ async function sourceCatalog(source: string): Promise<{ all: Set<string>; allowe
     return !isSystemDeniedTable(tn) && (policy.tableMode.get(tn) ?? policy.tableDefault) === "allow";
   });
   const entry = { at: Date.now(), all, allowed };
-  catalogCache.set(source, entry);
+  own.set(source, entry);
   return entry;
 }
 

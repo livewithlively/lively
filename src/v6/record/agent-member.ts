@@ -142,8 +142,9 @@ export async function identitySummary(memberId: string): Promise<{ member_id: st
   const m = (await itemsPool.query(`SELECT state, to_jsonb(m)->>'role' AS role FROM org_member m WHERE m.id = $1`, [memberId])).rows[0] as { state?: string; role?: string | null } | undefined;
   const teams = (await itemsPool.query(
     `SELECT t.id::text AS id, COALESCE(t.name, t.key) AS name FROM team_member tm JOIN team t ON t.id = tm.team_id WHERE tm.member_id = $1 AND t.state <> 'archived' ORDER BY t.sort, t.name`, [memberId])).rows as Array<{ id: string; name: string }>;
-  const [{ listSourceConfigs }, { memberHasDbSource }] = await Promise.all([import("../../db/sources.js"), import("../../org/store/db-source-grants.js")]);
+  const [{ listSourceConfigs, refreshSources }, { memberHasDbSource }] = await Promise.all([import("../../db/sources.js"), import("../../org/store/db-source-grants.js")]);
   const dbs: string[] = [];
+  await refreshSources();
   for (const s of listSourceConfigs()) if (await memberHasDbSource(memberId, s.name)) dbs.push(s.name);
   return { member_id: memberId, state: m?.state ?? null, role: m?.role ?? null, teams, db_sources: dbs };
 }

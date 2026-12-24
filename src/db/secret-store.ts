@@ -25,6 +25,7 @@ import { logger } from "../log.js";
 import { awsCall, jsonOf, AwsError, type AwsDeps } from "../net/aws/aws-json.js";
 import { parseSecretRef, type SecretRef } from "./secret-ref.js";
 import type { DbSourcePasswordRead } from "./source-password.js";
+import { perTenantState } from "../org/tenant-context.js";
 
 export interface DbSecret {
   password: string;
@@ -154,9 +155,7 @@ export function __setSecretStoreDepsForTest(over: Partial<SecretStoreDeps> | nul
 }
 /** 시험 전용 — 기억한 값 · 토큰 · 진행 중 읽기를 모두 비운다. */
 export function __resetSecretStoreForTest(): void {
-  cache.clear();
-  inflight.clear();
-  versions.clear();
+  for (const m of Object.values(memory())) m.clear();
   gcpToken = null;
   gcpTokenInflight = null;
   gcpMetadataSeen = false;
@@ -423,17 +422,20 @@ interface Entry {
   /** 저장소가 막혀 이 값으로 버티는 중이면, 이 시각 전에는 다시 묻지 않는다. */
   retryAfter?: number;
 }
-const cache = new Map<string, Entry>();
-/** 진행 중 읽기 — fresh 읽기는 fresh 읽기에만 합류한다(옛 값으로 버틸 수 있는 보통 읽기의 결과를 «새로 읽은 값» 으로 받지 않게). */
-const inflight = new Map<string, { p: Promise<DbSecret>; fresh: boolean }>();
-/** 참조별 값 판 번호 — 값이 바뀌어 기억할 때마다 1 오른다. 풀이 «내 접속이 실패한 뒤 값이 바뀌었나» 를 가리는 데 쓴다. */
-const versions = new Map<string, number>();
+/** 참조는 이름일 뿐이라(lively:<소스 이름>) 워크스페이스마다 값이 다르다 — 셋 다 따로 기억한다. */
+const memory = perTenantState(() => ({
+  cache: new Map<string, Entry>(),
+  /** 진행 중 읽기 — fresh 읽기는 fresh 읽기에만 합류한다(옛 값으로 버틸 수 있는 보통 읽기의 결과를 «새로 읽은 값» 으로 받지 않게). */
+  inflight: new Map<string, { p: Promise<DbSecret>; fresh: boolean }>(),
+  /** 참조별 값 판 번호 — 값이 바뀌어 기억할 때마다 1 오른다. 풀이 «내 접속이 실패한 뒤 값이 바뀌었나» 를 가리는 데 쓴다. */
+  versions: new Map<string, number>(),
+}));
 
 const sameSecret = (a: DbSecret, b: DbSecret): boolean => a.password === b.password && a.username === b.username && a.boundHost === b.boundHost;
 
 /** 참조의 지금 값 판 번호(아직 읽은 적 없으면 0). 값 자체는 내주지 않는다. */
 export function secretVersion(raw: string): number {
-  return versions.get(raw) ?? 0;
+  return memory().versions.get(raw) ?? 0;
 }
 
 async function fetchSecret(raw: string): Promise<DbSecret> {
@@ -452,6 +454,7 @@ async function fetchSecret(raw: string): Promise<DbSecret> {
  *  같은 참조의 읽기가 이미 진행 중이면 그 결과를 함께 쓴다(fresh 는 fresh 읽기에만 합류한다).
  */
 export async function readDbSecret(raw: string, opts: { fresh?: boolean } = {}): Promise<DbSecret> {
+  const { cache, inflight, versions } = memory();
   const fresh = opts.fresh === true;
   const now = deps.now();
   const hit = cache.get(raw);
@@ -510,5 +513,5 @@ export function secretAuthRetryFailed(source: string, ref: string, cause: unknow
 
 /** 기억한 값을 버린다 — 소스를 고치거나 지울 때(다음 접속이 새로 읽게). null · 환경변수 이름은 무시한다. */
 export function forgetDbSecret(raw: string | null | undefined): void {
-  if (raw) cache.delete(raw);
+  if (raw) memory().cache.delete(raw);
 }
