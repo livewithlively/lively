@@ -9,7 +9,7 @@ import { HttpError } from "../http-error.js";
 import { logger } from "../log.js";
 import { publishNotify } from "../v6/notify-bus.js";
 import { hereSlug } from "../v6/notify-scope.js";
-import { getMember, listTokens, mintToken, revokeToken } from "../org/store.js";
+import { getMember, GUEST_TOKEN_LABEL, listTokens, mintToken, revokeToken } from "../org/store.js";
 import { endNodeSessions, nodeOnline, nodeReady } from "./registry.js";
 import { createNode, getNode, rotateNodeToken, type OrgNode } from "./store.js";
 
@@ -123,7 +123,7 @@ export function runSeatOffered(n: OrgNode, o: { sponsor: string | null; home: st
   return g ? g.state !== "unsupported" && !!o.sponsor && n.owner_member === o.sponsor : n.id === o.home || o.at.includes(n.id);
 }
 
-const kitLabel = (id: string): string => `guest-box:${id}`;
+const kitLabel = (id: string): string => GUEST_TOKEN_LABEL + id;
 /** 그 게스트의 세션이 쓸 구성원 토큰. 중앙 세션의 토큰과 같이 권한은 언제나 그 사람의 지금 권한을 따른다. 앞서 준 것은 회수한다. */
 export async function mintGuestKitToken(node: Pick<OrgNode, "id" | "owner_member">): Promise<string> {
   const member = await getMember(node.owner_member);

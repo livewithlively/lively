@@ -36,6 +36,11 @@ test("S3 — 중앙 기록 · 공유 루트 아래면 종전 그대로 중앙에
   assert.deepEqual(start(), { kind: "central" });
 });
 
+test("S3b #6706 — 격리 실행의 기록도 공유 루트 아래면 중앙에서 잇는다. 그 컴퓨터가 꺼져 있어도 열린다", () => {
+  assert.deepEqual(start({ nodeId: "guest-1", guest: true }), { kind: "central" });
+  assert.deepEqual(start({ nodeId: "guest-1", guest: true, underShared: false, cwd: "/work/linked/a" }), { kind: "probe", scope: "origin" });
+  assert.deepEqual(start({ nodeId: "mac" }), { kind: "probe", scope: "origin" });
+});
 test("S4 · S5 — 중앙 기록인데 공유 루트 밖이면 내 노드들에, 노드 기록이면 그 노드에 묻는다", () => {
   assert.deepEqual(start({ cwd: "/Users/lively/workspace/project/5954", underShared: false }), { kind: "probe", scope: "mine" }, "S4");
   //  S5 — 노드 기록은 폴더 글자가 중앙 공유 루트와 겹쳐 보여도 중앙에서 열지 않는다(그 대화 파일은 그 노드에 있다)

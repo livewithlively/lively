@@ -77,11 +77,11 @@ const refuse = (status: number, message: string, canNewSession: boolean, node?: 
 
 /**
  * 노드에 묻기 전의 판정.
- * @param f.nodeId 기록이 적힌 자리('' = 중앙) · f.cwd 대화가 열렸던 폴더(기록 첫 줄에서) · f.underShared 그 폴더가 중앙 공유 루트 아래인가
+ * @param f.nodeId 기록이 적힌 자리('' = 중앙) · f.guest 그 자리가 격리 실행인가(폴더가 중앙과 같은 자리라 중앙에서 잇는다 — 꺼져 있어도 열린다) · f.cwd 대화가 열렸던 폴더(기록 첫 줄에서) · f.underShared 그 폴더가 중앙 공유 루트 아래인가
  *  · f.newSession 사람이 «대화 없이 새 세션» 을 명시로 청했나 · f.canNewSession 그 새 세션을 둘 프로젝트 폴더가 있나
  */
 export function archivedResumeStart(f: {
-  nodeId: string; cwd: string | null; underShared: boolean; newSession: boolean; canNewSession: boolean;
+  nodeId: string; guest?: boolean; cwd: string | null; underShared: boolean; newSession: boolean; canNewSession: boolean;
   /** 그 대화를 연 하네스(중앙 기록의 harness — 옛 기록은 비어 있고 그건 claude 다) */
   harness?: string | null;
 }): StartPlan {
@@ -90,7 +90,7 @@ export function archivedResumeStart(f: {
       : refuse(409, "이 대화에 연결된 프로젝트가 없어 새 세션을 만들 자리가 없어요.", false);
   }
   const harness = f.harness || "claude";
-  if (f.nodeId === "" && f.underShared && f.cwd) {
+  if ((f.nodeId === "" || f.guest) && f.underShared && f.cwd) {
     //  #6101 — 중앙에서 잇는 길은 대화 파일을 **그 하네스의 자리**에 되살려 이어 여는 것이다. Claude 는 `~/.claude/projects/<폴더>/<id>.jsonl`
     //   (materializeTranscriptIfMissing), #6302 부터 Codex 는 그 사람의 `<홈>/.codex/sessions/Y/M/D/rollout-…-<id>.jsonl`
     //   (session-fork-copy ensureCodexRollout — 그 id 의 rollout 이 이미 있으면 안 건드린다)에 두고 `codex resume <id>` 로 연다.

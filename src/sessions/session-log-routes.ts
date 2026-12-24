@@ -18,7 +18,7 @@ import { auditOrgContent } from "../v6/content-audit.js";
 import { sessionFootprint, purgeFootprint, type PurgeSelection } from "../v6/session-footprint-store.js";
 import { projectDirOnThisHost } from "../terminal/session-project.js";   // #1850 — 완전 삭제한 프로젝트의 폴더(첨부·자료 파일)
 import { rm as fsRm } from "node:fs/promises";   // #1850 P2 — 이 세션이 남긴 것   // #1850 — 삭제 '사실'만 남긴다(내용 없이)
-import { appendOrAdoptSessionLog, adoptVerifiedTo, stampTaskSession, firstUserPromptTitle, sessionLogWatermark, sessionOwner, sessionRegistryOwner, sessionParent, sessionHarness, sessionTitle, readSessionLog, listSessionsForOwnerPage, listSessionsForProject, listSubagentsForSession, purgeSessionLog, isSessionPurged, type SessionListRow } from "../v6/session-log-store.js";
+import { appendOrAdoptSessionLog, adoptVerifiedTo, stampTaskSession, firstUserPromptTitle, sessionLogWatermark, sessionLogPlace, sessionOwner, sessionRegistryOwner, sessionParent, sessionHarness, sessionTitle, readSessionLog, listSessionsForOwnerPage, listSessionsForProject, listSubagentsForSession, purgeSessionLog, isSessionPurged, type SessionListRow } from "../v6/session-log-store.js";
 import { helperIdsOf, helperLogKeys, markHelperRows } from "./connect-helper.js";   // #5999 — 연결 도우미의 기록 줄도 숨긴다
 import { trashMapFor } from "./session-trash.js";   // #1851 — 내 세션 목록에 휴지통 표식
 import { sessionConvsFor, convsTakenByOtherSession, convUuidsForBoxes, nodeSessionMapFor } from "./session-state.js";   // #2233 — 한 박스가 갈아탄 대화 사슬
@@ -39,6 +39,7 @@ import { parseConvSort, parseSessionIds, SESSION_ID_RE } from "../v6/conv-search
 import { logSearch, searchLogSummary } from "../v6/search-log-store.js";   // #4530 검색 품질 — 무엇을 쳤고 무엇을 열었나
 import { isAdmin } from "../capabilities/principal.js";
 import { checkAppendGate, type AppendGateInput } from "./session-log-gate.js";
+import { logNodeOf } from "./log-node.js";   // #6706 — 격리 실행 안의 훅은 제 이름을 모른다
 import { modeFromHeaders, sessionFromHeaders, captureMode, SESSION_ID_RE as BOX_ID_RE, type SessionMode } from "../org/auth/agent-identity.js";   // #5048 — 읽기전용·인코그니토 대화는 받지 않는다
 export { captureMode };
 
@@ -59,6 +60,7 @@ import { ensureCodexRollout, forkHomes } from "../terminal/session-fork-copy.js"
 import { autoNameUnnamedSession } from "./session-autoname.js";
 import { nodeRpc, nodeOnline, nodeSupports, isSelfNode, liveNodes, nodeSessionGone } from "../node/registry.js";
 import { getNode } from "../node/store.js";
+import { guestOf } from "../node/guest.js";
 import { nodeOpenTo, nodeHostProfile } from "../node/node-access.js";
 import { launchSession } from "../terminal/session-launch.js";   // #6089 — 기록만 남은 대화를 원래 컴퓨터(노드)에서 잇는다
 import { createKeyedSerializer } from "../terminal/restore-adopt.js";
@@ -468,13 +470,17 @@ export function registerSessionLogRoutes(app: express.Express, verifier: BearerV
     if (!requester) throw new HttpError(403, "사용자 신원이 없습니다");
     const sessionId = String(req.params.id ?? "");
     if (!SID_RE.test(sessionId)) throw new HttpError(400, "세션 id 형식 오류");
-    const nodeId = String(req.query.node ?? "");
-    if (!NODE_RE.test(nodeId)) throw new HttpError(400, "node 형식 오류");
+    const said = String(req.query.node ?? "");
+    if (!NODE_RE.test(said)) throw new HttpError(400, "node 형식 오류");
     // 이 엔드포인트는 octet-stream 델타 전용. 다른 content-type(특히 application/json)은 전역 express.json 이
     //  먼저 스트림을 소진해 readRawBody 가 영원히 매달린다 → DB 접근 전에 415 로 일찍 막는다. 훅은 항상 octet-stream 전송.
     if (!req.is("application/octet-stream")) throw new HttpError(415, "본문은 application/octet-stream 이어야 합니다");
     const atOffset = Number(req.query.at);
     const harness = req.query.harness ? String(req.query.harness) : null;
+    // 서브에이전트 트리(#905 C1 슬⑥) — parent=부모(주) 세션 id. 최상위 목록엔 안 나오고 부모 대화록 아래에 붙는다.
+    const parentSessionId = req.query.parent !== undefined && SID_RE.test(String(req.query.parent)) ? String(req.query.parent) : null;
+    const nodeId = await logNodeOf({ said, guest: userOf(req).guestNode, owner: requester, box: sessionFromHeaders(req.headers), id: sessionId, parent: parentSessionId });
+    if (nodeId === null) throw new HttpError(409, "다른 컴퓨터로 옮겨 간 대화입니다");
 
     // 인가 게이트(순수 checkAppendGate) — enabled·하네스·소유자·오프셋. config·owner 는 DB 에서 채운다.
     const cfg = (await getRuntimeConfig()).session_share;
@@ -485,8 +491,6 @@ export function registerSessionLogRoutes(app: express.Express, verifier: BearerV
     if (denied) throw new HttpError(denied.status, denied.message);
 
     const data = await readRawBody(req, MAX_DELTA);
-    // 서브에이전트 트리(#905 C1 슬⑥) — parent=부모(주) 세션 id. 최상위 목록엔 안 나오고 부모 대화록 아래에 붙는다.
-    const parentSessionId = req.query.parent !== undefined && SID_RE.test(String(req.query.parent)) ? String(req.query.parent) : null;
     //  #6165 — 이 열쇠(노드 이름 · 대화)에 기록이 아직 없는데 같은 사람의 같은 대화 기록이 다른 노드 이름으로 있으면, 올라오는 조각을 그 기록과
     //   견줘 **끝까지 같을 때** 그 기록을 이 이름으로 옮겨 뒤만 잇는다(session-log-store «옮겨 잇기» 머리말). 훅은 응답의 bytes 를 다음 자리로 쓴다.
     const r = await appendOrAdoptSessionLog({
@@ -544,15 +548,17 @@ export function registerSessionLogRoutes(app: express.Express, verifier: BearerV
     if (!requester) throw new HttpError(403, "사용자 신원이 없습니다");
     const sessionId = String(req.params.id ?? "");
     if (!SID_RE.test(sessionId)) throw new HttpError(400, "세션 id 형식 오류");
-    const nodeId = String(req.query.node ?? "");
-    if (!NODE_RE.test(nodeId)) throw new HttpError(400, "node 형식 오류");
-    const owner = await sessionOwner(nodeId, sessionId);
+    const said = String(req.query.node ?? "");
+    if (!NODE_RE.test(said)) throw new HttpError(400, "node 형식 오류");
+    const nodeId = await logNodeOf({ said, guest: userOf(req).guestNode, owner: requester, box: sessionFromHeaders(req.headers), id: sessionId });
+    const owner = nodeId === null ? null : await sessionOwner(nodeId, sessionId);
     if (owner && owner !== requester) throw new HttpError(403, "이 세션 로그의 소유자가 아닙니다");
     // 묘비(#1850) — 완전 삭제된 좌표는 **capture.enabled=false** 로 답한다. 훅은 이 한 번의 GET 으로 "보낼지"를
     //  정하므로(`if (cap.enabled !== true) return`), 여기서 끄면 델타를 아예 만들지 않는다 — POST 로 와서
     //  410 을 맞는 것보다 조용하고 싸다. append 쪽 묘비 게이트는 그대로 둔다(구 훅·직접 호출 방어).
     //  읽기전용·인코그니토(#5048)도 같은 답이다 — 훅이 델타를 만들지 않게. append 쪽 모드 게이트가 둘째 겹.
-    if (await isSessionPurged(nodeId, sessionId) || await requestCaptureMode(req) !== "normal") {
+    //  다른 컴퓨터로 옮겨 간 대화(#6706)도 같은 답이다.
+    if (nodeId === null || await isSessionPurged(nodeId, sessionId) || await requestCaptureMode(req) !== "normal") {
       res.setHeader("Cache-Control", "no-store");
       res.json({ bytes: 0, capture: { enabled: false, harnesses: [], scope: "main", store: "slim" } });
       return;
@@ -576,8 +582,10 @@ export function registerSessionLogRoutes(app: express.Express, verifier: BearerV
     if (!requester) throw new HttpError(403, "사용자 신원이 없습니다");
     const sessionId = String(req.params.id ?? "");
     if (!SID_RE.test(sessionId)) throw new HttpError(400, "세션 id 형식 오류");
-    const nodeId = String(req.query.node ?? "");
+    let nodeId = String(req.query.node ?? "");
     if (!NODE_RE.test(nodeId)) throw new HttpError(400, "node 형식 오류");
+    //  공유 주소(lively share)에는 컴퓨터 이름이 없다. 빈 이름에 없으면 그 대화가 있는 곳을 연다. 볼 수 있는지는 아래에서 그 기록으로 가린다.
+    if (!nodeId && !await sessionOwner("", sessionId)) nodeId = await sessionLogPlace(sessionId);
     const from = req.query.from !== undefined ? Number(req.query.from) : 0;
     if (!Number.isFinite(from) || from < 0 || Math.floor(from) !== from) throw new HttpError(400, "from(오프셋)은 0 이상 정수여야 합니다");
     // #2233 — 이 대화가 딸린 **박스** id(선택). 있으면 얇은 판이 그 박스가 갈아탄 대화들까지 이어 붙인다.
@@ -755,7 +763,8 @@ export function registerSessionLogRoutes(app: express.Express, verifier: BearerV
     const harness = transcriptHarnessHint(logText)
       || (await sessionHarness(nodeId, sessionId).catch(() => null))
       || (await getSessionState(sessionId).catch(() => undefined))?.harness || "claude";
-    const start = archivedResumeStart({ nodeId, cwd: cwd || null, underShared, newSession: body.newSession === true, canNewSession, harness });
+    const guest = !!nodeId && underShared && !!guestOf((await getNode(nodeId))?.guest);
+    const start = archivedResumeStart({ nodeId, guest, cwd: cwd || null, underShared, newSession: body.newSession === true, canNewSession, harness });
     if (start.kind === "refuse") throw refusalError(start);
 
     // 원본이 이 박스이고 cwd 가 공유 루트 아래 → 원본 경로에서 이어받기(로컬 없으면 중앙본 물질화).

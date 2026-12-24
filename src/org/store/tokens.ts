@@ -355,6 +355,9 @@ export function computeEffectiveScopes(opts: {
 
 // verifyDbToken 이 돌려주는 토큰 신원 — LivelyUser 원재료 + OAuth 발급분의 바인딩 3종(#1473 T2).
 //  clientId/resource/expiresAt 은 사람이 발급한 장기 토큰이면 전부 null(종전 동작 그대로).
+/** 격리 실행(게스트)에 심는 구성원 토큰의 표식. 뒤에 그 노드의 id가 온다(node/guest.ts mintGuestKitToken). */
+export const GUEST_TOKEN_LABEL = "guest-box:";
+
 export interface DbTokenIdentity {
   userId: string;
   email: string;
@@ -381,6 +384,8 @@ export interface DbTokenIdentity {
   dbSourceCeiling?: string[];
   /** 실행 토큰(#6666)이면 그 실행 — LivelyUser.run 으로 그대로 간다(bearer.ts 가 워크스페이스를 견준다). */
   run?: RunRef;
+  /** 격리 실행에 심은 토큰이면 그 노드 id — LivelyUser.guestNode 로 그대로 간다(bearer.ts). */
+  guestNode?: string;
 }
 
 /** (순수) auth_token.run_ref 의 값 → 실행. 꼴이 어긋나면 null — 그런 토큰은 받지 않는다(어느 실행인지 모르면 닫을 수도 거둘 수도 없다). */
@@ -411,7 +416,7 @@ export async function verifyDbToken(token: string): Promise<DbTokenIdentity | nu
       //  app_live — 멤버 없는 앱 토큰의 라이브 상한(computeEffectiveScopes 주석). 서브쿼리 집계라 org_app 이
       //  테넌트 PK(tenant_id,id) 로 여러 행이어도 토큰 행이 불어나지 않는다. bool_and = 어느 테넌트든 꺼져 있으면
       //  거부(보수적). 행 0 → NULL → 거부.
-      `SELECT t.user_id, t.member_id, m.email AS email, m.state AS member_state, m.kind AS member_kind,
+      `SELECT t.user_id, t.member_id, t.label, m.email AS email, m.state AS member_state, m.kind AS member_kind,
               t.scopes AS token_scopes, m.scopes AS member_scopes, t.projects,
               t.follow_member_scopes AS follow_member_scopes,
               t.client_id, t.resource, t.app_id, t.app_server_principal, EXTRACT(EPOCH FROM t.expires_at) AS expires_epoch,
@@ -433,7 +438,7 @@ export async function verifyDbToken(token: string): Promise<DbTokenIdentity | nu
       [sha256(token)],
     );
     const row = r.rows[0] as {
-      user_id: string; member_id: string | null; email: string | null;
+      user_id: string; member_id: string | null; label: string | null; email: string | null;
       member_state: string | null; member_kind: string | null; token_scopes: unknown; member_scopes: unknown; projects: unknown;
       follow_member_scopes: boolean | null; follow_safe_scopes: unknown; member_role: unknown; member_grants: unknown; member_team_access: unknown;
       client_id: string | null; resource: string | null; app_id: string | null; expires_epoch: string | null;
@@ -506,6 +511,7 @@ export async function verifyDbToken(token: string): Promise<DbTokenIdentity | nu
       ...(toolCeiling != null ? { toolCeiling } : {}),
       ...(followsMemberSafe ? { followsMemberSafe: true as const } : {}),
       ...(run ? { run } : {}),
+      ...(row.label?.startsWith(GUEST_TOKEN_LABEL) ? { guestNode: row.label.slice(GUEST_TOKEN_LABEL.length) } : {}),
       // numeric → JS number. NaN/음수는 만료없음으로 오독되면 안 되므로 유한수만 통과시킨다.
       expiresAt: row.expires_epoch == null ? null : (Number.isFinite(Number(row.expires_epoch)) ? Math.floor(Number(row.expires_epoch)) : null),
     };
