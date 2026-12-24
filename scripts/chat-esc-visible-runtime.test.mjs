@@ -22,6 +22,7 @@
 //   N   숨은 탭의 화면이 같은 Esc 로 제 줄을 접는다          → /keys 1 (사람 눈에는 아무것도 닫히지 않았다)
 //   O   창이 스스로 숨는다(hidden)                       → 창만 닫힌다 · /keys 0
 //   P   숨은 탭의 검토 대기 화면                          → 고른 것이 있어도 Esc 는 세션을 멈추고, 글자 키로 승인하지 않는다
+//   Q   Esc 로 닫히지 않는 것이 화면을 다 덮었다(가입 안내)   → /keys 0. 일부만 덮었거나 누를 수 없는 층이면 1
 //
 //  가짜는 서버(fetch)뿐이다. 세션 화면 · 창 · 팝오버 · 툴팁은 실제 모듈을 싣는다.
 //  fail-first: `SRC_ROOT=<옛 트리>` 로 옛 코드를 물린다. 크롬이 없으면 조용히 건너뛴다.
@@ -160,6 +161,15 @@ async function PAGE_MAIN() {
     R.pShown = await sent(() => letter("a"));
     rev.remove();
 
+    const cover = put("가입 안내"), at = "position:fixed;z-index:9999;background:#fff;"; noFocus();
+    cover.style.cssText = at + "inset:0";
+    R.q = await sent(() => press());
+    cover.style.cssText = at + "inset:0;pointer-events:none";
+    R.qThru = await sent(() => press());
+    cover.style.cssText = at + "left:300px;top:100px;width:300px;height:200px";
+    R.qPart = await sent(() => press());
+    cover.remove();
+
     const see2 = tab("see-2");
     await sleep(2500); noFocus();
     R.j0 = await sent(() => press());
@@ -230,6 +240,9 @@ is(R.p, ONE, "★ P 숨은 탭의 검토 화면에 고른 것이 있어도 Esc �
 check(R.pKept === 1, "P 숨은 화면의 고른 것은 그대로다", R.pKept);
 is(R.pLetter, [], "★ P 다른 탭에서 친 글자가 숨은 검토 화면의 항목을 승인하지 않는다");
 is(R.pShown, [" /api/ui/knowledge/k1/lifecycle"], "배선 — 보이는 검토 화면에서는 그 글자가 승인한다");
+is(R.q, [], "★ Q Esc 로 닫히지 않는 것이 화면을 다 덮고 있으면 뒤의 세션을 멈추지 않는다");
+is(R.qThru, ONE, "Q 누를 수 없는 층이 덮은 것은 가린 것으로 보지 않는다");
+is(R.qPart, ONE, "Q 일부만 덮은 것은 가린 것으로 보지 않는다");
 is(R.by, [{ action: "interrupt", by: "esc-synthetic:body" }], "M Esc 로 보낸 멈춤에는 어디서 눌렸는지가 실린다");
 is(R.lBy, [{ action: "interrupt", by: "button" }], "M 단추로 보낸 멈춤은 단추라고 실린다");
 check(!(R.pageErrors || []).length, "W 페이지 예외 없음", R.pageErrors);

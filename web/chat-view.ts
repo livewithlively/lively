@@ -30,7 +30,7 @@ import { prependKeepingView } from './lib/older-autoload.js';   // #3778 위로 
 import { addToGroup, asyncAgentId, bashPopsOut, dispWidth, fmtElapsed, fmtTokens, groupSegs, groupVisible, idleHintPlan, idleHintSegs, isAsyncAgent, mdPlain, newGroup, pickVerb, seedOf, TUI_DIFF_ROWS, TUI_SPIN_FRAMES, tuiCollapse, tuiHighlight, tuiMode, tuiTableLayout, tuiToolHead, tuiToolResult, turnEndSegs, wrapWords, type TuiAlign, type TuiDiffRow, type TuiCollapse, type TuiGroup, type TuiResult, type TuiSeg } from './chat-tui.js';
 import { caretShape, ccWheelRows, isWheelNotch, newCcWheel, newWheelTickAcc, parseTermPrefs, TERM_PREFS_KEY, termFace, termWheelTicks, type TermPrefs } from './lib/term-prefs.js';
 import { routeKey, type FocusSpot } from './lib/chat-keys.js';   // #4797 터미널처럼 — 이 화면이 보이면 글쇠가 입력칸으로
-import { escUsed, watchEsc } from './lib/esc-used.js';
+import { escUsed, inSight, watchEsc } from './lib/esc-used.js';
 import { isDark } from './theme.js';
 import { PANE_LINK_EVENT, uiPaneLink, webPaneLink } from './lib/ui-link.js';   // #5583 자료 링크는 곁칸에서(셸 탭을 하나 더 열지 않게)
 import { fileNameOf, linkifyChat, pathLinkOf } from './lib/chat-links.js';   // #5650 답 글의 파일 경로·지식 이름도 링크로(터미널과 같은 판정)
@@ -1681,7 +1681,7 @@ export function createChatView(host: HTMLElement, opts: ChatViewOpts): ChatView 
   const onEsc = (e: KeyboardEvent): void => {
     if (e.key !== 'Escape' || !opts.onStop || (!isBusy && !opts.escPending?.())) return;
     if (e.defaultPrevented || e.repeat || e.isComposing || (e as any).keyCode === 229) return;   // 이미 쓴 키 · 누르고 있어 반복된 키 · 한글 조합을 물리는 키
-    if (!root.isConnected || !root.getClientRects().length) return;
+    if (!inSight(root)) return;
     const at = e.target instanceof Element ? e.target : null, mine = !!at && root.contains(at);
     if (!mine) {
       const spot = focusSpot(at);   // 글자 키를 입력칸으로 보낼 때와 같은 판정(onRouteKey)

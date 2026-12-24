@@ -1,4 +1,4 @@
-// lib/esc-used.ts — 방금 누른 Esc 를 화면의 다른 것이 썼나(#6844).
+// lib/esc-used.ts — 방금 누른 Esc 가 이 화면에 누른 것인가(#6844). 화면의 다른 것이 썼으면(escUsed) 아니고, 다른 것에 덮여 있으면(inSight) 아니다.
 //
 //  Esc 로 닫히는 창 · 메뉴가 수십 곳인데 대부분 «내가 썼다»(preventDefault)고 알리지 않는다. 그래서 확인 창을 닫은 Esc 가 대화창까지 와서
 //  돌던 세션을 멈췄다. 자리마다 표시를 달면 새로 생긴 창이 또 빠진다. 닫히면 문서가 바뀌므로, 그 키가 전달되는 동안 문서가 바뀌었는지를 본다.
@@ -33,4 +33,10 @@ export function watchEsc(): void {
 export function escUsed(): boolean {
   if (watch?.takeRecords().some(changed)) used = true;
   return used;
+}
+
+/** 사람 눈에 보이나 — 화면에 놓여 있어도, 가입 안내처럼 Esc 로 닫히지 않는 것이 다 덮고 있으면 보이지 않는다. 한 곳이라도 드러나 있으면 보인다. */
+export function inSight(el: Element): boolean {
+  const r = el.getBoundingClientRect();
+  return [[.5, .5], [.1, .1], [.9, .1], [.1, .9], [.9, .9]].some(([x, y]) => el.contains(document.elementFromPoint(r.left + r.width * x, r.top + r.height * y)));
 }
