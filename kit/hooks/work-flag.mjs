@@ -448,14 +448,22 @@ try {
       } catch { return false; }          // fail-open — 게이트웨이 다운이 툴 사용을 막지 않는다
       finally { clearTimeout(to); }
     };
+    const jobs = [];
     if (token && !existsSync(mappedFlag)) {
       // ⚠ 완료 플래그는 **성공했을 때만** 쓴다. 종전엔 성공·실패 무관하게 먼저 써서, 세션 시작 순간 게이트웨이가
       //  잠깐 다운이면 **그 세션이 영구 무매핑**이 됐다(복원이 늘 후보 picker 로 떨어진다). 실패는 60초 쿨다운
       //  플래그로만 남겨 다음 툴 사용에 다시 시도한다 — 스톨 방지와 재시도를 둘 다 만족한다.
-      const tryFlag = `${mappedFlag}.try`;
-      if (!cooling(tryFlag, 60_000)) {
-        mkdirSync(FLAG_DIR, { recursive: true, mode: 0o700 });
-        writeFileSync(tryFlag, "");
+      //  #6827 — 사람이 말을 보낼 때는 그 1분을 기다리지 않는다. 다른 컴퓨터의 세션은 서버가 행을 적기 전에 떠서 첫 보고가 404 를 받는데, 첫 턴에 꺼지면
+      //   서버는 어느 대화였는지 몰라 다시 열지 못했다. 사람이 기다리는 길이라 아래 보고들과 나란히 보내고, 도구 뒤의 재시도를 미루지 않게 표식은 두고 간다.
+      const tryFlag = `${mappedFlag}.try`, asked = event === "UserPromptSubmit", due = !cooling(tryFlag, 60_000);
+      if (due || asked) {
+        //  먼 서버는 1.2초 안에 연결하지 못한다(아래 턴 끝 보고와 같다). 한 번 놓친 뒤에는 더 기다려 전한다 — 짧게 끊으면 그만큼 버리기만 하고 끝내 전하지 못한다.
+        //   말을 보낼 때도 같다. 그때 나란히 도는 run-custom 도 대개 서버를 이만큼 기다린다(FETCH_MS).
+        const ms = existsSync(tryFlag) ? 3000 : undefined;
+        if (due) {
+          mkdirSync(FLAG_DIR, { recursive: true, mode: 0o700 });
+          writeFileSync(tryFlag, "");
+        }
         // #1746 — 대화 파일 경로도 함께 보고한다(payload 의 transcript_path: claude 원조 · grok/antigravity 어댑터가 transcriptPath 를
         //  이 이름으로 번역). 세션 안에서 보고하므로 어느 홈(공유·프로필·격리)에 있는지 서버가 짐작하지 않아도 된다 — 대화창이 하네스
         //  무관하게 그 파일을 읽는 근거(harness-io/locate.ts). 없으면 안 싣는다(서버가 규약으로 폴백).
@@ -467,7 +475,8 @@ try {
         let continues = null;
         if (HARNESS === "claude") { try { continues = claudeContinuationOf(input); } catch { continues = null; } }
         const body = { uuid: sid, ...(tpath ? { transcript_path: tpath } : {}), harness: HARNESS, ...(continues ? { continues } : {}) };
-        if (await post("/claude-uuid", body)) writeFileSync(mappedFlag, "");
+        const map = async () => { if (await post("/claude-uuid", body, ms)) writeFileSync(mappedFlag, ""); };
+        if (asked) jobs.push(map()); else await map();   // 턴 끝 보고는 대화 번호가 적힌 다음이라야 서버가 그 턴을 확정한다
       }
     }
     // #1059/#1221 — **상태 보고**: 이 세션이 지금 어느 단계인지(busy·waiting·idle)와 활동 시각을 알린다.
@@ -489,7 +498,6 @@ try {
         && (observedTurn.startsWith("idle:") || (!observedTurn && codexTurnClosed(input?.transcript_path) === true))) phase = "idle";
     //  읽기전용 · 인코그니토인가(env 와 세션 안에서 바꾼 표식). 아래의 단계 보고와 친 말 보고가 함께 본다.
     const quiet = sessionModeNow({ env: process.env, input, lively: livelyDirOf() }).mode !== "normal";
-    const jobs = [];
     if (token && phase) {
       //  #4588 — idle 보고(턴 끝 Stop · 입력창이 오래 논다는 Notification idle_prompt)엔 **이 대화가 띄우고 아직 안 끝난
       //   백그라운드 작업 수**를 함께 싣는다(bg-jobs.mjs 머리말). 화면의 «… · 1 shell still running» 은 AI 가 기다리는 작업과

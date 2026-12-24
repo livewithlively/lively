@@ -196,9 +196,10 @@ export async function materializeTranscriptIfMissing(cwd: string, sessionId: str
 }
 
 // 사용자 질문이 아닌 '주입/노이즈' 메시지 — 슬래시커맨드 래퍼·태스크알림·시스템리마인더·caveat·중단표시 등.
-//  대화 검색 색인(v6/conv-search.ts, #4517)도 같은 자로 사람 말을 가른다 — 규칙을 두 벌로 두지 않는다.
+//  대화 검색 색인(v6/conv-search.ts, #4517)과 다시 전할 말 고르기(agent-runtime/transfer-artifacts.ts, #6827)도 같은 자로 사람 말을 가른다 — 규칙을 두 벌로 두지 않는다.
+//  화면(web/lib/ask-text.ts)과 키트(kit/hooks/prompt-origin.mjs)의 목록과 같다 — 서로 가져올 수 없어 사본을 두고 prompt-origin.test.mjs 가 견준다.
 //  `[라이블리 자동 확인]`(#6174) — 오래 안 본 세션에 라이블리가 넣는 확인 글(sessions/session-stop-rule.ts STALE_REMINDER_HEAD). 사람 말이 아니다.
-export const INJECTED_RE = /^\s*(<command-name|<local-command-|<command-message|<command-args|<bash-|<task-notification|<system-reminder|\[Request interrupted|Caveat:|This session is being continued|\[라이블리 자동 확인\])/;
+export const INJECTED_RE = /^\s*(<command-name|<local-command-|<command-message|<command-args|<bash-|<task-notification|<system-reminder|<agent-message|<teammate-message|<channel-message|<cross-session-message|<user-prompt-submit-hook|\[Request interrupted|Caveat:|This session is being continued|Another Claude session sent a message|Permission granted for:|Your claude\.ai usage limit|\[라이블리 자동 확인\])/;
 // 사용자가 보내고 esc 로 취소한 표식('[Request interrupted by user]' / '...for tool use'). 그 앞 턴을 폐기하는 신호.
 const INTERRUPT_RE = /^\s*\[Request interrupted/;
 

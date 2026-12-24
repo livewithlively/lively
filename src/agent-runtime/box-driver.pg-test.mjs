@@ -856,6 +856,8 @@ const lost={
     // 말을 전하는 중이면 읽었는지 가릴 수 없다. 중앙의 기록이 원문과 다르면 턴이 끝난 다음에 맞춘다.
     const id=await w.say("보내는 중","sending"); assert.deepEqual(await half({},"t3"),{code:"not-settled",detail:{code:"sending"}}); await sql("DELETE FROM org_session_outbox WHERE id=$1",[id]);
     const real=w.mac.alive(w.id); w.mac.type(w.id,Buffer.concat([use(w.conv,"t4"),used(w.conv,"t4")])); const text=real.text; real.text=Buffer.from(text.toString().replace("처음 부탁","다른 부탁")); assert.equal(await code({},"t4"),"changed"); real.text=text; assert.equal((await w.logs()).length,1,"중앙의 기록은 그대로 둔다");
+    // 세션이 혼자 사라졌다. 폴더를 담으려고 같은 번호의 컨테이너를 새로 열게 하지 않는다. 그 자리에서 다시 여는 세션이 거기에 들어간다.
+    let opens; w.mac.fail.prepareTransfer=async(_a,go)=>({...await go(),rest:true}); w.mac.fail.files=x=>{ opens=x.rest; }; await half({},"t4"); assert.equal(opens,false); for (const op of ["prepareTransfer","files"]) delete w.mac.fail[op];
     assert.equal(await half({},"t4"),"confirmed"); w.keep.on=false; assert.equal(await half({},"t4"),"skipped","기록을 남기지 않기로 했다");
   },
   "확정하는 사이 새 턴이 시작되면 그 판은 확정하지 않는다":async()=>{

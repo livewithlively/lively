@@ -23,6 +23,7 @@ src/agent-runtime/live.ts runtimeOnce
 src/agent-runtime/ports.ts functions
 src/agent-runtime/ports.ts messengers
 src/agent-runtime/ports.ts policy
+src/agent-runtime/reopen-in-place.ts bound
 src/agent-runtime/transfer-control.ts backend
 src/ai-accounts/guest-login.ts once
 src/ai-runs/live.ts cached
@@ -145,6 +146,7 @@ src/node/registry.ts selfNodeHandler
 src/node/registry.ts snapshotCensus
 src/node/registry.ts stopKeyHandler
 src/node/registry.ts taskDoneHandler
+src/node/registry.ts vanishedHandler
 src/node/registry.ts workerStateHandler
 src/node/registry.ts wss
 src/node/task-scheduler.ts centralDocker
@@ -362,6 +364,7 @@ src/node/registry.ts platforms
 src/node/registry.ts selfNodeCleaned
 src/node/registry.ts selfNodes
 src/node/registry.ts states
+src/node/registry.ts stopAsked
 src/node/task-rules.ts sessions
 src/node/task-rules.ts taskRows
 src/ops/alerts.ts channel
@@ -441,7 +444,7 @@ src/terminal/member-ai-connector-probe.ts inflight
 src/terminal/member-ai-connector-probe.ts lastDone
 src/terminal/member-kit-seed.ts inflight
 src/terminal/member-kit-seed.ts seeded
-src/terminal/routes.ts restoreSerial
+src/terminal/restore-line.ts restoreSerial
 src/terminal/session-login-lease.ts inflight
 src/terminal/session-login-lease.ts refreshFailedAt
 src/terminal/session-login-lease.ts refreshableAt
@@ -482,10 +485,12 @@ src/agent-runtime/execution-watch.ts endedAgain
 src/agent-runtime/execution-watch.ts ending
 src/agent-runtime/execution-watch.ts heard
 src/agent-runtime/execution-watch.ts looking
+src/agent-runtime/execution-watch.ts measuring
 src/agent-runtime/execution-watch.ts nextPoint
 src/agent-runtime/execution-watch.ts passed
 src/agent-runtime/execution-watch.ts pauses
 src/agent-runtime/execution-watch.ts pressedAt
+src/agent-runtime/execution-watch.ts reopening
 src/agent-runtime/execution-watch.ts telling
 src/agent-runtime/transfer-control.ts driving
 src/agent-runtime/transfer-control.ts nudges

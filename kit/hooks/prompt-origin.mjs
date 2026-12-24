@@ -5,10 +5,10 @@
 //
 //  접두 목록은 web/lib/ask-text.ts 의 INJECTED_RE 와 같다 — 그쪽이 훅이 보고한 lastPrompt 에서 실제로 관측된 봉투를 모은
 //  정본이다(#4233: 다른 세션이 보낸 메시지·작업 알림·권한 허가 알림). 키트는 그 TS 를 import 할 수 없어 사본을 두고,
-//  prompt-origin.test.mjs 가 그 판별식과 src/terminal/terminal-transcript.ts 의 판별식이 가진 접두를 여기서 모두 덮는지 검사한다.
+//  prompt-origin.test.mjs 가 그 판별식 · src/terminal/terminal-transcript.ts 의 판별식과 같은지 검사한다.
 //  `[라이블리 자동 확인]`(#6174) — 오래 안 본 세션에 라이블리가 넣는 확인 글(src/sessions/session-stop-rule.ts STALE_REMINDER_HEAD).
 //   사람의 의도가 아니라 라우터 · 이름짓기 안내 · 지식 회수가 그 턴에 반응하지 않는다.
-export const INJECTED_PROMPT_RE = /^\s*(<command-name|<local-command-|<command-message|<command-args|<bash-|<task-notification|<system-reminder|<agent-message|<teammate-message|<channel-message|<user-prompt-submit-hook|\[Request interrupted|Caveat:|This session is being continued|Another Claude session sent a message|Permission granted for:|Your claude\.ai usage limit|\[라이블리 자동 확인\])/;
+export const INJECTED_PROMPT_RE = /^\s*(<command-name|<local-command-|<command-message|<command-args|<bash-|<task-notification|<system-reminder|<agent-message|<teammate-message|<channel-message|<cross-session-message|<user-prompt-submit-hook|\[Request interrupted|Caveat:|This session is being continued|Another Claude session sent a message|Permission granted for:|Your claude\.ai usage limit|\[라이블리 자동 확인\])/;
 
 export function isInjectedPrompt(prompt) {
   return INJECTED_PROMPT_RE.test(String(prompt ?? ""));

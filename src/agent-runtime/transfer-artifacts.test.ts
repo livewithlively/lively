@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { stoppedIn, TurnReader, unreadOf, versionOf } from "./transfer-artifacts.js";
+import { stoppedIn, TurnReader, unansweredIn, unfinishedIn, unreadOf, versionOf, waitingIn } from "./transfer-artifacts.js";
+import { convertItems } from "../terminal/harness-io/transcript-convert.js";
 
 const id=randomUUID();
 const inspectSession=(harness:string,talk:string,raw:Buffer,files?:ReadonlySet<string>|null)=>{ const r=new TurnReader(harness,talk); r.feed(raw); return r.end(files); };
@@ -75,6 +76,55 @@ test("사람이 멈춘 자국은 원문에서 찾고, 그 뒤로 이어진 말�
   assert.deepEqual(look("codex",event("task_started"),{type:"event_msg",payload:{type:"user_message",message:"앞의 일"}},event("task_complete"),event("task_started"),event("turn_aborted")),[4,true,null,[]]);
   const codexSaid=(message:string)=>({type:"event_msg",payload:{type:"user_message",message}});
   assert.equal(look("claude",user("«[Request interrupted by user]» 라고 나와요")),null); assert.deepEqual(look("codex",event("task_started"),codexSaid("해 줘"),event("turn_aborted")),[2,true,"해 줘",[]]); assert.deepEqual(look("codex",event("turn_aborted"),event("task_started"),codexSaid("다른 일")),[0,false,null,["다른 일"]]); assert.equal(look("codex",event("task_complete")),null);
+});
+
+test("하네스의 줄에 서 있다가 읽히지 못한 말만, 보낸 차례대로 댄다",()=>{
+  const op=(operation:string,content?:string)=>({type:"queue-operation",operation,...(content===undefined ? {} : {content})}), add=(t?:string)=>op("enqueue",t), next=op("dequeue"), done=(t:string)=>op("remove",t);
+  const start=(how:string)=>({type:"attachment",attachment:{type:"hook_success",hookName:"SessionStart:"+how,hookEvent:"SessionStart"}}), note="<task-notification>\n<task-id>b1</task-id>";
+  const left=(harness:string,...rows:(object|string)[])=>waitingIn(harness,Buffer.from(rows.map(r=>(typeof r==="string" ? r : JSON.stringify(r))+"\n").join("")));
+  assert.deepEqual(left("claude",'"앞이 잘린 줄"}',add("가"),{type:"assistant"},add("나")),["가","나"]);
+  assert.deepEqual(left("claude",add("가"),done("가")),[]); assert.deepEqual(left("claude",add("가"),op("popAll","가")),[],"사람이 도로 꺼낸 말이다");
+  for (const back of [[op("popAll","가\n나")],[op("popAll","가"),op("popAll","나")],[op("popAll")]]) assert.deepEqual(left("claude",add(note),add("가"),add("나"),...back,add("다"),next),[],"서 있던 말을 한꺼번에 도로 꺼냈다. 어떻게 적든 남은 것이 없고, 작업 알림은 그대로 서 있다"); assert.deepEqual(left("claude",add("가"),add("나"),next),["나"],"꺼낸 줄에는 글이 없다. 선 차례로 짝짓는다");
+  assert.deepEqual(left("claude",add("가"),add("가"),done("가")),["가"],"같은 말을 거듭 보냈으면 하나만 읽은 것이다"); assert.deepEqual(left("claude",add(),add("가"),next),["가"],"그림만 보낸 말에는 글이 없다. 그래도 한 자리다");
+  assert.deepEqual(left("claude",add(note),add("가"),next),[],"하네스는 작업 알림보다 사람의 말을 먼저 꺼낸다"); assert.deepEqual(left("claude",add(note),next,add("가")),["가"]); assert.deepEqual(left("claude",add("/compact 짧게"),add(note)),["/compact 짧게"],"작업은 하네스와 함께 사라졌다");
+  assert.deepEqual(left("claude",add("앞 판의 말"),start("resume"),add("가")),["가"],"앞에 꺼진 하네스의 줄은 이미 다시 전했거나 사람이 지나친 것이다"); assert.deepEqual(left("claude",add("가"),start("compact")),["가"],"대화를 줄여도 줄은 그대로다");
+  const peer='<agent-message from="a1">\n끝냈습니다\n</agent-message>'; assert.deepEqual(left("claude",add(peer),add("가")),["가"],"다른 AI가 보낸 말이다. 사람의 말로 다시 전하지 않는다");
+  for (const by of ['<cross-session-message from="b2">\n끝냈습니다\n</cross-session-message>',"Another Claude session sent a message:\n끝냈습니다","Permission granted for: Bash","<user-prompt-submit-hook>덧붙임</user-prompt-submit-hook>","Your claude.ai usage limit resets at 3pm"])
+    assert.deepEqual(left("claude",add(by),add("가")),["가"],by);
+  assert.deepEqual(left("claude",add(peer),add("가"),next),["가"],"다른 AI의 말은 사람의 말과 같은 차례로 나간다"); assert.deepEqual(left("claude",add("가"),add(peer),done(peer)),["가"]);
+  assert.deepEqual(left("codex",add("가")),[]);
+});
+
+test("원문이 끝나지 않은 턴에서 끊겼는지 안다. 알 수 있는 줄이 없으면 모른다고 한다",()=>{
+  const row=(type:string,content:unknown,x={})=>({type,message:{content},...x}), said=(text:string,x={})=>row("user",[{type:"text",text}],x), text=row("assistant",[{type:"text",text:"했다"}]), use=row("assistant",[{type:"tool_use",id:"t",name:"Bash",input:{}}]), done=row("user",[{type:"tool_result",tool_use_id:"t",content:"완료"}]), think=row("assistant",[{type:"thinking",thinking:"음"}]), end={type:"system",subtype:"turn_duration",durationMs:1}, event=(type:string)=>({type:"event_msg",payload:{type}});
+  const says=(stop_reason:string|null)=>({type:"assistant",message:{content:[{type:"text",text:"이제 돌린다"}],stop_reason}});
+  const open=(harness:string,...rows:(object|string)[])=>unfinishedIn(harness,Buffer.from(rows.map(r=>(typeof r==="string" ? r : JSON.stringify(r))+"\n").join("")));
+  for (const rows of [[said("해 줘")],[row("user","해 줘")],[said("해 줘"),think],[said("해 줘"),text,use],[said("해 줘"),says("tool_use")],[said("해 줘"),use,done],[said("앞의 일"),text,end,said("해 줘")],[row("user",[{type:"image",source:{}}])],[said("앞의 일"),text,end,said("<task-notification>\n<task-id>b1</task-id>")],[said("[Request interrupted by user]"),said("다른 일")]]) assert.equal(open("claude",...rows),true,JSON.stringify(rows));
+  for (const rows of [[said("해 줘"),text],[said("해 줘"),says("end_turn")],[said("해 줘"),says(null)],[said("해 줘"),says("tool_use"),end],[said("해 줘"),think,text,end],[said("해 줘"),use,done,end],[said("해 줘"),use,said("[Request interrupted by user for tool use]")],[text,end,said("<command-name>/model</command-name>"),said("<local-command-stdout>바꿨다</local-command-stdout>"),said("훅의 말",{isMeta:true}),said("하위 일",{isSidechain:true}),said("줄인 대화",{isCompactSummary:true})]]) assert.equal(open("claude",...rows),false,JSON.stringify(rows));
+  for (const rows of [[],['"앞이 잘린 줄"}'],[{type:"attachment"},said("훅의 말",{isMeta:true}),said("  ")]]) assert.equal(open("claude",...rows),null,JSON.stringify(rows));
+  assert.equal(open("claude",'"앞이 잘린 줄"}',use),true); assert.equal(unfinishedIn("claude",Buffer.concat([Buffer.from(JSON.stringify(text)+"\n"),Buffer.from(JSON.stringify(said("해 줘")))])),false,"다 적지 못한 마지막 줄은 읽지 않는다");
+  assert.equal(open("codex",event("task_started")),true); assert.equal(open("codex",event("task_started"),{type:"response_item",payload:{type:"message",role:"assistant"}}),true); assert.equal(open("codex",event("agent_message")),null);
+  for (const how of ["task_complete","turn_aborted","task_aborted","turn_cancelled"]) assert.equal(open("codex",event("task_started"),event(how)),false,how);
+  // AI를 바꿔 옮겨 온 대화는 하던 일이 끊긴 자리에서 끝날 수 있다. 새 AI는 다음 말을 기다리므로 하던 일이 아니다.
+  const moved=(to:string)=>convertItems([{k:"user",ts:"",text:"해 줘"},{k:"call",ts:"",id:"c",name:"shell",input:{}},{k:"result",ts:"",id:"c",text:"절반",error:false}],{to,fromLabel:"앞 AI",toLabel:"새 AI",cwd:"/w"})!.body.trimEnd();
+  for (const to of ["claude","codex"]) assert.equal(open(to,moved(to)),false,to);
+  assert.equal(open("claude",moved("claude"),said("계속해")),true,"옮긴 다음에 시킨 일이다");
+  // 답이 나오기 전에 취소한 말에는 멈춘 자국이 없다. 멈추기를 누를 때 번호를 알아 둔다.
+  const but=(...rows:object[])=>unfinishedIn("claude",Buffer.from(rows.map(r=>JSON.stringify(r)+"\n").join("")),"취소"), word=(uuid:string,text="해 줘")=>said(text,{uuid});
+  assert.equal(but(text,end,word("취소"),{type:"attachment",uuid:"덧붙임"}),false); assert.equal(but(word("딴 말")),true); assert.equal(but(word("취소"),word("다시 시킨 말")),true); assert.equal(but(word("취소"),use),true,"답이 나왔으면 취소한 것이 아니다");
+});
+test("마지막 말에 아직 답이 없으면 그 말을 안다. 멈춘 턴에 이어서 도는 줄 선 말은 세지 않는다",()=>{
+  const said=(text:string,uuid:string,x={})=>({type:"user",uuid,message:{content:text},...x}), answer=(...content:object[])=>({type:"assistant",uuid:"a",message:{content}}), op=(operation:string,content?:string)=>({type:"queue-operation",operation,content}), stop=said("[Request interrupted by user]","s");
+  const last=(...rows:(object|string)[])=>unansweredIn("claude",Buffer.from(rows.map(r=>(typeof r==="string" ? r : JSON.stringify(r))+"\n").join(""))), found=(...rows:object[])=>assert.equal(last(...rows),"w",JSON.stringify(rows));
+  found(said("해 줘","w")); found(answer({type:"text",text:"했다"}),said("해 줘","w"),{type:"attachment",uuid:"x"},{type:"api-request",uuid:"y"},said("훅의 말","m",{isMeta:true}),said("하위 일","c",{isSidechain:true}));
+  found(said("<command-message>정리</command-message>\n<command-name>/정리</command-name>\n<command-args>전부</command-args>","w")); found(op("enqueue","네"),stop,op("dequeue"),said("네","q"),answer({type:"text",text:"했다"}),said("네트워크를 고쳐 줘","w")); found(op("enqueue","해"),op("remove"),stop,said("해 줘","w"));
+  for (const rows of [[said("해 줘","w"),answer({type:"thinking",thinking:"음"})],[said("해 줘","w"),answer({type:"tool_use",id:"t"}),{type:"user",uuid:"r",message:{content:[{type:"tool_result",tool_use_id:"t"}]}}],[said("해 줘","w"),stop],[op("enqueue","줄 선 말"),stop,op("dequeue"),said("줄 선 말","w")],[op("enqueue","첫째"),op("enqueue","둘째"),stop,op("dequeue"),op("dequeue"),said("첫째\n둘째","w")],
+    [said("<command-name>/model</command-name>","w"),said("<local-command-stdout>바꿨다</local-command-stdout>","o")],[said("<task-notification>\n<task-id>b1</task-id>","w")],[{type:"user",message:{content:"번호가 없는 줄"}}]]) assert.equal(last(...rows),"",JSON.stringify(rows));
+  for (const rows of [[],['"앞이 잘린 줄"}'],[{type:"attachment"}]]) assert.equal(last(...rows),null,JSON.stringify(rows)); assert.equal(unansweredIn("codex",Buffer.from(JSON.stringify({type:"event_msg",payload:{type:"user_message",message:"해 줘"}})+"\n")),null);
+  // 그때부터 아무 줄도 적히지 않았는지도 본다. 줄을 서 있던 말에는 친 때가 적히므로 다른 줄의 때까지 함께 본다.
+  const since=(before:number,...rows:object[])=>unansweredIn("claude",Buffer.from(rows.map(r=>JSON.stringify(r)+"\n").join("")),before), t=(n:number)=>({timestamp:new Date(n).toISOString()});
+  assert.equal(since(5_000,said("해 줘","w",t(5_000)),{type:"attachment"}),"w"); assert.equal(since(4_999,said("해 줘","w",t(5_000))),""); assert.equal(since(5_000,said("해 줘","w",t(1_000)),{type:"api-request",...t(6_000)}),"");
+  assert.equal(since(5_000,{type:"system",subtype:"turn_duration",...t(6_000)},said("줄 섰던 말","w",t(1_000))),""); assert.equal(since(5_000,said("해 줘","w")),"","때를 모르면 오래됐다고 하지 않는다"); assert.equal(since(5_000,{type:"attachment",...t(1_000)}),null);
 });
 
 // ── 조각째 읽기 ──
