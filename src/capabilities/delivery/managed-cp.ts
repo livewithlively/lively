@@ -27,6 +27,7 @@ import type { LivelyUser } from "../../context.js";
 import { getMember } from "../../org/store.js";
 import { getRuntimeConfig } from "../../org/store/runtime-config.js";
 import { currentTenant } from "../../org/tenant-context.js";
+import { teamOnboardingOn } from "../../org/team-onboarding/flag.js";
 import { actorOf } from "./shared.js";
 import { logger } from "../../log.js";
 
@@ -203,6 +204,8 @@ export interface AppGateView {
    *  옛 계정 서버(칸 없음) · 꼴이 어긋난 값은 null — 화면은 `lively` 로 연다. 문 상태와 상관없이 준다.
    */
   scheme: string | null;
+  /** 팀 온보딩(lvly.io/team)이 세운 워크스페이스인가 — 참일 때만 앱 받기 창이 팀용 얼굴(리브 소개)로 선다. 없으면 일반 얼굴이다. */
+  team?: boolean;
 }
 export const NO_APP_GATE: AppGateView = { state: null, open_url: null, launch_url: null, download: null, workspace: null, can_invite: false, scheme: null };
 
@@ -270,7 +273,10 @@ export async function readAppGate(user: LivelyUser): Promise<AppGateView> {
   try {
     const t = await resolveCpTarget(user, { optional: true });
     if (!t) return NO_APP_GATE;
-    return appGateView(await callCp<unknown>(t, "/api/tenant/membership", {}, { timeoutMs: 6_000 }), t.base);
+    //  팀 온보딩 표시는 함께 묻는다 — 던지지 않고(모르면 거짓) 1.5초 안에 답한다. 문 대상이 아니면 싣지 않는다.
+    const [r, team] = await Promise.all([callCp<unknown>(t, "/api/tenant/membership", {}, { timeoutMs: 6_000 }), teamOnboardingOn()]);
+    const view = appGateView(r, t.base);
+    return view.state ? { ...view, team } : view;
   } catch (err) {
     logger.warn({ err }, "CP 앱 문 상태 조회 실패 — 잠그지 않고 연다");
     return NO_APP_GATE;

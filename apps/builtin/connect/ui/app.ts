@@ -33,11 +33,11 @@ import { type DeviceAiList, mountDeviceAiList } from './device-ai.js';
 import {
   type AppAiProvider, appOpenUrl, appViaItem, askViaButton, askViaWords, browserAuthorization, codePaneHost, connectionOnlyApp,
   connectorItem, connectorPick, connectorProviders, connectSayFrom, connectSayResume, connectSaySkipped, connectSayVia, connectWay, DATA_GROUP_LABEL, dataKindOf, detailHandsOff,
-  detailTile, directAnswer, directBackLate, directReturned, directStale, directStartOf, fixWord, halfGraceOver, type HelperNote, helperNoteOf, hubAppIn, hubApps,
+  detailTile, directAnswer, directBackLate, directReturned, directSignedIn, directStale, directStartOf, fixWord, halfGraceOver, type HelperNote, helperNoteOf, hubAppIn, hubApps,
   hubCounts, hubFinishBody, type HubGroups, hubPane, type HubTile, hubTiles, LOGIN_SUB, loginItem, loginNeed, loginNext, loginReason, loginSeat, loginSkips, needsFix,
   NOTE_SINCE_SLACK_MS, type NoteFeed, noteFeedEmpty, noteFeedNext, noteFeedQuery, PANE_AI, PANE_DB, PANE_GIT, pickable, planFaces, type PlanItem, planItemDone, planNeedsAi,
   planSay, planStepInfo, planStepName, planWantsSeat, PROVIDER_AI, RELOGIN_WHY, runBoard, type RunFace, runNotice, runPlan, SEAT_SUB, seatAtFinish, seatFor,
-  seatReason, skippedDone, slackSignInFirst, splitAppRows, stepEndMove, type StepState, takeKeys, takeToken, TEAM_AGENT_ITEM_KEY, teamLandingPlan,
+  seatReason, skippedDone, SLACK_LOGIN_SWAPS, slackLoginSwap, slackSignInFirst, splitAppRows, stepEndMove, type StepState, takeKeys, takeToken, TEAM_AGENT_ITEM_KEY, teamLandingPlan,
   teamLandingSkips, teamToolItem, tileFace, welcomeFace,
 } from './hub-model.js';
 import { loadConnectStatus } from './routes.js';
@@ -127,7 +127,8 @@ export interface HubOpts {
 const PAGE_AI = '_ai_accounts';
 /** (#5999) «바로 연결» 칸이 지금 연 허용 화면 — key 칸 · url 주소 · back 허용을 마치고 돌아왔다(확인 중) · err 못 열었거나 허용이 실패했다. */
 /** at — 주소를 받은 때(돌아왔을 때 오래된 주소를 다시 쓰지 않는 근거 — hub-model.ts directStale). */
-interface DirectNow { external?: boolean; awaitingAdd?: boolean; key: string; url: string; back: boolean; err: string; backAt: number; at: number }
+/** swaps — (#6494) 슬랙 주소 입력 화면을 로그인 화면으로 바꿔 실은 횟수(없으면 0 · SLACK_LOGIN_SWAPS 까지). */
+interface DirectNow { external?: boolean; awaitingAdd?: boolean; key: string; url: string; back: boolean; err: string; backAt: number; at: number; swaps?: number }
 type LoginFlowRequest = CentralLogin & { addr?: boolean };
 interface ApprovalCheck { item: PlanItem; failed: boolean }
 /** (#6509) 사람이 넘김에 낸 답 — 셸의 브라우저가 준다(browser.ts). [못 해요] 면 고른 까닭과 적은 말이 함께 온다. */
@@ -472,7 +473,9 @@ export const HUB_COPY = {
   //  (#5999) 바로 연결 — AI 없이 사람이 로그인 · 허용만 한다. 허용하면 수집은 서버가 켠다.
   stepsDirect: ['로그인 · 허용', '연결 확인'],
   nowDirect: '에 로그인하고 허용해 주세요', nowDirectS: '오른쪽 브라우저에서 로그인하고 [허용]을 누르면 연결돼요. 수집은 기본 범위로 켜져요(메일이거나 권한이 없으면 따로 켜야 할 수 있어요).',
-  //  슬랙은 이 창의 브라우저 칸에 싣지 않는다 — 언제나 평소 쓰는 브라우저에서 로그인하고 허용한다(원준 2026-12-23). 안내는 teamSlackGuide 가 세운다.
+  //  (#6494) 슬랙은 워크스페이스 주소를 묻지 않는다 — 계정으로 로그인하고 워크스페이스를 고른다(slackLoginSwap).
+  nowDirectSlackS: '오른쪽 브라우저에서 슬랙 계정으로 로그인하고, 연결할 워크스페이스를 고른 뒤 [허용]을 누르면 연결돼요. 수집은 기본 범위로 켜져요.',
+  //  팀 온보딩의 슬랙은 이 창의 브라우저 칸에 싣지 않는다 — 평소 쓰는 브라우저에서 로그인하고 허용한다(원준 2026-12-23). 안내는 teamSlackGuide 가 세운다.
   slackLate: '슬랙 연결이 확인되지 않았어요. 다시 시도해 주세요.', slackOpenFail: '슬랙 화면을 열지 못했어요. 다시 시도해 주세요.',
   slackOutWaitS: '허용하면 다음 단계로 저절로 넘어가요.', slackOutS: '평소 쓰는 브라우저가 열려요. 로그인하고 허용을 눌러 주세요.',
   directLate: '허용 뒤 1분이 지나도 연결이 확인되지 않았어요. 오른쪽 브라우저에 오류가 보이면 [다시 열기]로 다시 시도해 주세요.',
@@ -1019,11 +1022,11 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
    */
   const TEAM_ACK_STORE = 'lively_team_slack_ack';
   const teamAcked = (): boolean => { try { return localStorage.getItem(TEAM_ACK_STORE) === hubWho(); } catch (_) { return false; } };
-  /** (#6748) 슬랙 연결을 시작한다 — 평소 브라우저로 연다. 다시 열 때마다 승인 주소를 새로 받는다(주소가 10분 뒤 죽는다). 일반 가져오기의 슬랙 칸도 같은 길이다. */
+  /** (#6748) 팀 온보딩의 슬랙 연결을 시작한다 — 평소 브라우저로 연다. 다시 열 때마다 승인 주소를 새로 받는다(주소가 10분 뒤 죽는다). 일반 가져오기의 슬랙은 이 길이 아니다(ensurePage). */
   const slackStart = (): void => {
     const d = RUN.direct;
-    if (gone || sending || !d || d.back || curDirect()?.key !== 'app:slack') return;
-    if (teamRun() && curDirect()?.unifiedSlack) { try { localStorage.setItem(TEAM_ACK_STORE, hubWho()); } catch (_) { /* 비치명 — 그러면 리브 칸에서 AI 가 묻는다 */ } }
+    if (gone || sending || !d || d.back || !teamSlack(d.key) || curDirect()?.key !== d.key) return;
+    if (curDirect()?.unifiedSlack) { try { localStorage.setItem(TEAM_ACK_STORE, hubWho()); } catch (_) { /* 비치명 — 그러면 리브 칸에서 AI 가 묻는다 */ } }
     RUN.direct = null;
     RUN.sent = null;
     void advance('app:slack', true);
@@ -1121,7 +1124,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     }
     //  (#5999) 허용을 마치고 돌아왔는데 서버가 한참 «연결됨» 이라 하지 않는다 — «확인 중» 에 가두지 않고 까닭과 [다시 열기] 를 낸다.
     const d = RUN.direct;
-    if (d && d.back && !d.err && directBackLate(d.backAt, Date.now())) { d.back = false; d.err = d.key === 'app:slack' ? HUB_COPY.slackLate : HUB_COPY.directLate; }
+    if (d && d.back && !d.err && directBackLate(d.backAt, Date.now())) { d.back = false; d.err = teamSlack(d.key) ? HUB_COPY.slackLate : HUB_COPY.directLate; }
   };
   let checkingCollection: PlanItem | null = null;
   async function checkClaudeCollection(): Promise<void> {
@@ -2116,16 +2119,37 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   /** 지금 칸의 허용 화면을 브라우저 칸에 세운다 — 같은 주소면 그대로 둔다. 허용을 마치고 돌아오면 상태를 곧바로 다시 읽는다. */
   const ensurePage = (): void => {
     const d = RUN.direct;
-    if (!d || d.external || !d.url || d.key === 'app:slack' || !drive || !drive.page) { dropPage(); return; }
+    if (!d || d.external || !d.url || teamSlack(d.key) || !drive || !drive.page) { dropPage(); return; }
     if (stoodPage && stoodPage.url === d.url) return;
     dropPage();
+    openDirect(d, d.url);
+  };
+  /** 허용 화면 칸을 세운다 — open 은 실을 주소(처음엔 허용 주소 · 슬랙이 주소 입력 화면으로 돌리면 로그인 화면 — slackLoginSwap). stoodPage 의 열쇠는 늘 허용 주소(d.url)다. */
+  const openDirect = (d: DirectNow, open: string): void => {
+    if (!drive || !drive.page) return;
+    const app = d.key.split(':')[1];
     let h: { destroy(): void } | null = null;
     try {
-      h = drive.page(webHost, DIRECT_TAB, d.url, (url) => {
+      h = drive.page(webHost, DIRECT_TAB, open, (url) => {
         if (gone || webUrl === url) return;
         webUrl = url;
         const cur = RUN.direct;
         if (cur !== d || cur.external) return;
+        //  (#6494) 슬랙이 «워크스페이스의 Slack URL» 화면으로 돌렸다(로그인 안 된 브라우저) — 같은 redir 을 단 이메일 로그인 화면으로 바꿔 싣는다.
+        //   로그인하면 슬랙이 그 계정의 워크스페이스를 고르게 하고 허용 화면으로 간다. 한 시도에 SLACK_LOGIN_SWAPS 번까지(돌고 돌지 않게).
+        const login = slackLoginSwap(app, url);
+        if (login && (d.swaps ?? 0) < SLACK_LOGIN_SWAPS) {
+          d.swaps = (d.swaps ?? 0) + 1;
+          //  알림 안에서 그 칸을 부수지 않는다 — 한 박자 뒤에 같은 차례일 때만 바꿔 싣는다(아래 슬랙 앱 갈래와 같다).
+          setTimeout(() => { if (!gone && RUN.direct === d && stoodPage?.url === d.url) { dropPage(); openDirect(d, login); } }, 0);
+          return;
+        }
+        //  (#6205) 로그인부터 연 칸 — 로그인 뒤 허용 화면이 아니라 슬랙 앱으로 갔으면 허용 주소로 다시 싣는다(한 번만).
+        if (open !== d.url && directSignedIn(app, url)) {
+          //  알림 안에서 그 칸을 부수지 않는다 — 한 박자 뒤에 같은 차례일 때만 바꿔 싣는다.
+          setTimeout(() => { if (!gone && RUN.direct === d && stoodPage?.url === d.url) { dropPage(); openDirect(d, d.url); } }, 0);
+          return;
+        }
         const back = directReturned(url, relayReturnOf, hubCallback());
         if (!back) return;
         if (back.ok) { cur.back = true; cur.backAt = Date.now(); cur.err = ''; } else { cur.err = back.elsewhere ? HUB_COPY.directElsewhere : (back.err || HUB_COPY.openFail); }
@@ -2451,6 +2475,8 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   /* ── (#6584 5판) 팀 랜딩 차례의 창 — 원준 2026-12-21 «오늘 할 일이라는 표현이 웃기고 · 할 일이 너무 많아 보인다 · AI가 해 주는 티를 내고 앞의 동그라미를 빼서 퍼널이 길지 않은 것처럼».
    *  사람이 할 일(AI 계정 연결 · 슬랙 로그인)만 동그라미 줄로 센다. 슬랙 AI 팀원 칸은 «나머지는 AI가 해요» 칸의 칩으로만 선다. 머리는 세 칸 막대다. */
   const teamRun = (): boolean => RUN.plan.some((x) => x.kind === 'agent' && x.key === TEAM_AGENT_ITEM_KEY);
+  /** 팀 차례의 슬랙 칸인가 — 이 칸만 평소 브라우저로 연다. 일반 가져오기의 슬랙은 다른 앱처럼 이 창의 브라우저 칸에서 허용한다. */
+  const teamSlack = (key: string): boolean => key === 'app:slack' && teamRun();
   /** 끝 흐름에서 고른 도구의 칸인가(리브 칸 뒤 — hub-model.ts teamToolItem). */
   const teamTool = (it: PlanItem): boolean => teamToolItem(RUN.plan, it.key);
   /** 지금 도구를 연결하는 중인가 — 왼쪽 목록 · 퍼센트 · 창 이름이 도구 것으로 바뀐다. */
@@ -2793,10 +2819,10 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     //  (#5999) 바로 연결 칸 — 세션이 없다. 대화 · 도우미의 말 · [AI에게 물어보기] 는 없고, 사람이 브라우저에서 로그인 · 허용만 한다.
     const dir = !!it && it.way === 'direct';
     const dnow = dir && RUN.direct && RUN.direct.key === it!.key ? RUN.direct : null;
-    //  (#6748 · 원준 2026-12-23) 슬랙 — 이 창의 브라우저 칸 대신 평소 브라우저 안내가 선다(팀 차례 · 일반 가져오기 모두).
-    const slackOut = !!dnow && dnow.key === 'app:slack' && !dnow.back;
+    //  (#6748 · 원준 2026-12-23) 팀 차례의 슬랙 — 이 창의 브라우저 칸 대신 평소 브라우저 안내가 선다. 일반 가져오기는 종전대로 브라우저 칸이다.
+    const slackOut = !!dnow && teamSlack(dnow.key) && !dnow.back;
     sheetEl.dataset.slackout = slackOut ? 'true' : 'false';
-    slackGuide.paint(slackOut ? { phase: dnow!.err ? 'ask' : dnow!.external ? 'wait' : dnow!.awaitingAdd || dnow!.url ? 'ask' : 'opening', err: dnow!.err, unified: !!it?.unifiedSlack, team: teamRun() } : null);
+    slackGuide.paint(slackOut ? { phase: dnow!.err ? 'ask' : dnow!.external ? 'wait' : dnow!.awaitingAdd || dnow!.url ? 'ask' : 'opening', err: dnow!.err, unified: !!it?.unifiedSlack } : null);
     //  (#5999 · 2026-12-15) 도우미가 쉬고 있다 — 대화(끊긴 터미널) 대신 «쉬고 있어요» 칸이 선다. 사람 차례다([이어서 하기]).
     const rest = !dir && restNow();
     //  (#5999) AI 로그인 칸 — 세션도 브라우저도 없다. 오른쪽에는 그 AI 의 로그인 칸만 선다.
@@ -2897,11 +2923,11 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       : lg ? [it.label + HUB_COPY.nowMe, RUN.flow ? loginReason(it.label, { why: RUN.flow.why ?? null, ends: RUN.flow.ends ?? null, pc: it.pc === true, ai: it.icon, connectionOnly: it.connectionOnly })
         : `${loginReason(it.label, { why: 'app', pc: it.pc === true, ai: it.icon, connectionOnly: it.connectionOnly })} ${HUB_COPY.loginNext}`]
       : codeNow ? [it.label + HUB_COPY.codePickT, HUB_COPY.codePickS]
-      : slackOut && !dnow!.err ? (dnow!.external ? [TEAM_UI_COPY.slackWaitT, HUB_COPY.slackOutWaitS] : [team ? TEAM_UI_COPY.slackAskT : TEAM_UI_COPY.slackLinkT, HUB_COPY.slackOutS])
+      : slackOut && !dnow!.err ? (dnow!.external ? [TEAM_UI_COPY.slackWaitT, HUB_COPY.slackOutWaitS] : [TEAM_UI_COPY.slackAskT, HUB_COPY.slackOutS])
       : dir ? (dnow && dnow.err ? [it.label + HUB_COPY.nowDirectErr, team && !teamTool(it) ? dnow.err : `${dnow.err} ${HUB_COPY.directSkipHint}`]
         : dnow?.external ? [it.label + ' 연결을 기다리고 있어요', '기본 브라우저에서 로그인하고 허용하면 다음 단계로 넘어가요.']
         : dnow && dnow.back ? [it.label + HUB_COPY.nowDirectBack, HUB_COPY.nowDirectBackS]
-          : dnow && dnow.url ? [it.label + HUB_COPY.nowDirect, team ? HUB_COPY.teamToolDirectS : HUB_COPY.nowDirectS] : [it.label + HUB_COPY.nowDirectOpen, HUB_COPY.nowDirectOpenS])
+          : dnow && dnow.url ? [it.label + HUB_COPY.nowDirect, team ? HUB_COPY.teamToolDirectS : it.key === 'app:slack' ? HUB_COPY.nowDirectSlackS : HUB_COPY.nowDirectS] : [it.label + HUB_COPY.nowDirectOpen, HUB_COPY.nowDirectOpenS])
       : asking ? (team ? [HUB_COPY.teamAskNowT, HUB_COPY.teamAskNowS] : [it.label + HUB_COPY.nowAsk, HUB_COPY.nowAskS])
         : handoff ? [it.kind === 'agent' ? HUB_COPY.teamAgentMe : it.label + HUB_COPY.nowMe, HUB_COPY.nowMeS]
           : rejected ? [it.label + ' 연결이 멈췄어요', retry ? '클로드 구독을 사용할 수 없어요. 코덱스로 다시 시도할 수 있어요.' : '클로드 계정과 구독 상태를 확인해 주세요.']
@@ -2936,7 +2962,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     //   차례 없는 연결의 진행 화면에도 둔다(지난 시간 줄은 차례 칸의 것이라 두지 않는다 — 이어받은 도우미는 맡긴 때를 모른다).
     const aiNow = (!!it || noPlan) && !me;
     const manual = manualSeatButton();
-    const canSwitch = dnow && dnow.key !== 'app:slack' && !dnow.back && !dnow.err && browserAuthorization(dnow.key.slice(4), dnow.url);
+    const canSwitch = dnow && !slackOut && !dnow.back && !dnow.err && browserAuthorization(dnow.key.slice(4), dnow.url);
     const switchBrowser = (): void => {
       if (!dnow || gone || sending || RUN.direct !== dnow || dnow.back || dnow.err || curItem() !== it) return;
       RUN.sent = null;
@@ -3260,8 +3286,8 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
       for (const x of RUN.plan) picked.delete(x.key);
       //  새로 시작한 차례면 창을 편다. 돌아와서 같은 칸을 다시 여는 것이면(아래 복원) 접어 둔 채로 둔다.
       if (first) { reserved = picked.size > 0 && reserved; if (!sheet) sheet = 'open'; }
-      //  슬랙은 안내부터 보인다 — 사람이 [슬랙에 추가하기] · [슬랙 연결하기] 를 눌러야 평소 브라우저가 열린다.
-      if (it.key === 'app:slack' && !addSlack) {
+      //  팀 차례의 슬랙은 안내부터 보인다 — 사람이 [슬랙에 추가하기] 를 눌러야 평소 브라우저가 열린다. 일반 가져오기는 곧바로 허용 화면을 연다.
+      if (teamSlack(it.key) && !addSlack) {
         attempt.awaitingAdd = true;
         sending = false;
         paint();
@@ -3285,8 +3311,8 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
           if (externalKey === it.key && sheet === 'open' && ours) {
             window.open(it.key === 'app:slack' ? slackSignInFirst(ans.url) : ans.url, '_blank', 'noopener,noreferrer');
             attempt.external = true;
-          } else if (it.key === 'app:slack') {
-            //  슬랙은 이 창에 싣지 않는다 — 그사이 창을 접었으면 안내로 돌아가고, 아는 승인 주소가 아니면 막힌 것으로 알린다.
+          } else if (teamSlack(it.key)) {
+            //  팀 차례의 슬랙은 이 창에 싣지 않는다 — 그사이 창을 접었으면 안내로 돌아가고, 아는 승인 주소가 아니면 막힌 것으로 알린다.
             attempt.url = '';
             if (ours) attempt.awaitingAdd = true; else attempt.err = HUB_COPY.slackOpenFail;
           }

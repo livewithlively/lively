@@ -8,7 +8,7 @@
 //  탭 규칙(#1719 상민님 2026-08-18): 주소는 활성 탭의 라우트다. 링크는 활성 탭 안에서 이동하되, 같은 화면이 이미 다른
 //  탭에 있으면 그 탭으로 간다(한 세션 = 한 탭). Alt+클릭 = 새 탭에서 열기.
 //  데스크톱(일렉트론)에서 그대로 쓰기 위한 규약: 정적 자산 + 해시 라우트 + api()(상대 경로·bearer/쿠키)만 쓴다.
-import { appOpenLink, relayMark } from '../lib/relay-return.js';   // #6748 허용 뒤 앱으로 돌아가는 단추 · 결과 그림
+import { appOpenLink, RELAY_TEAM_PARAM, relayMark, relayTeamOf } from '../lib/relay-return.js';   // #6748 허용 뒤 앱으로 돌아가는 단추 · 결과 그림
 import { reviewResumeTarget } from './review-resume.js';   // #4632 ③ 앱 화면 새로고침 복귀
 import { onboardingDone, markWelcomeSeen } from './welcome-state.js'; // #/welcome 처음 설정의 표식(#1813·#2171)
 import { SHARE_GUIDE_ROUTE, maybeShowShareGuide, openShareGuide } from './share-guide.js'; // #5598 «누가 무엇을 보나요»
@@ -551,38 +551,39 @@ async function mountProjectShell(tab: ShellTab, projectId: number, sessionId: st
 const PROJ_TTL_MS = 5 * 60 * 1000;
 
 /** OAuth 릴레이에서 돌아온 탭 한 장(#2232) — 셸 없이 결과 카드 하나.
- *  원래 탭은 신호(BroadcastChannel)로 이미 «연결됨» 으로 바뀌고 있다 — 이 탭에서 할 일은 앱으로 돌아가거나 이 탭을 닫는 것이라 그 둘을 단추로 준다(원준 2026-12-23).
+ *  원래 탭은 신호(BroadcastChannel)로 이미 «연결됨» 으로 바뀌고 있다 — 이 탭에서 할 일은 «닫고 돌아가기» 라, 그걸 **버튼**으로 준다.
+ *  팀 온보딩(team — 주소의 relay_team=1)은 평소 브라우저에서 허용하고 오므로 [앱으로 돌아가기] 가 첫 단추다(원준 2026-12-23).
  *  (#5058) 종전엔 글 두 줄뿐이라 «그래서 뭘 하지?» 였다(원준님 2026-10-27 «디자인 너무 개구림 · 버튼 눌러 창 닫는 흐름도»).
  *  ⚠ window.close() 는 스크립트가 연 탭에서만 먹는다 — [허용]을 누르러 연 새 탭이면 닫히고, 사람이 주소를 직접 열었으면
  *   브라우저가 조용히 무시한다(오류도 안 난다). 그래서 잠시 뒤 아직 열려 있으면 직접 닫는 법을 말하고, 이 탭에서 이어 갈 길을 준다. */
-function renderRelayLanding(root: HTMLElement, l: { app: string; label: string; ok: boolean; err: string; admin?: boolean }): void {
+function renderRelayLanding(root: HTMLElement, l: { app: string; label: string; ok: boolean; err: string; admin?: boolean }, team: boolean): void {
   root.className = 'v2-relay-landing';
   //  #6668 리브 슬랙 앱 설치 — 자료 연결이 아니라 «가져오기» 화면에 이어질 것이 없다. 결과는 슬랙의 첫 인사로 확인한다.
   const liv = l.app === 'slack_agent';
   const back = location.pathname + (liv ? '#/' : '#/connect/' + encodeURIComponent(l.app));
   const blocked = el('p', { class: 'v2-relay-blocked', hidden: true,
     text: '브라우저가 이 창을 자동으로 닫지 못했어요. 탭의 ✕ 를 누르거나 ⌘W(윈도우는 Ctrl+W)로 닫아 주세요.' });
-  //  리브 설치(#6668)는 슬랙에서 첫 인사를 확인하면 끝이라 돌아갈 앱 화면이 없다 — 그때만 [이 창 닫기] 가 첫 단추다.
-  const closeBtn = el('button', { type: 'button', class: `btn ${liv ? 'btn-primary ' : ''}v2-relay-close`, text: '이 창 닫기' }) as HTMLButtonElement;
-  const goApp = liv ? null : appOpenLink(document);
+  //  팀 온보딩이어도 리브 설치(#6668)는 슬랙에서 첫 인사를 확인하면 끝이라 돌아갈 앱 화면이 없다 — 그때는 [이 창 닫기] 가 첫 단추다.
+  const goApp = team && !liv ? appOpenLink(document) : null;
+  const closeBtn = el('button', { type: 'button', class: `btn ${goApp ? '' : 'btn-primary '}v2-relay-close`, text: '이 창 닫기' }) as HTMLButtonElement;
   closeBtn.onclick = () => {
     window.close();
     setTimeout(() => { if (!window.closed) blocked.hidden = false; }, 300);
   };
   root.replaceChildren(el('div', { class: 'v2-relay-page' },
-    el('div', { class: 'v2-relay-card v2-relay-liv', role: 'status' },
-      relayMark(document, l.ok),
+    el('div', { class: team ? 'v2-relay-card v2-relay-liv' : 'v2-relay-card', role: 'status' },
+      relayMark(document, l.ok, team),
       el('h1', { class: 'v2-relay-title', text: l.ok ? `${l.label} 연결을 마쳤어요` : `${l.label} 연결을 마치지 못했어요` }),
-      el('p', { class: 'v2-relay-sub', text: liv ? (l.ok ? '슬랙에서 리브가 보낸 첫 인사를 확인해 주세요.' : '라이블리로 돌아가 설치를 다시 시작해 주세요.') : l.ok
-        ? '앱으로 돌아가면 다음 단계로 이어져요.'
-        : l.admin ? '회사 계정이라 관리자의 허용이 먼저 필요해요. 관리자가 허용한 뒤 가져오기에서 [Outlook 연결]을 한 번 더 누르세요.'
-        : '앱으로 돌아가 다시 시도해 주세요.' }),
+      el('p', { class: 'v2-relay-sub', text: liv ? (l.ok ? `슬랙에서 리브가 보낸 첫 인사를 확인해 주세요.${team ? '' : ' 이 창은 닫으셔도 됩니다.'}` : '라이블리로 돌아가 설치를 다시 시작해 주세요.') : l.ok
+        ? (team ? '앱으로 돌아가면 다음 단계로 이어져요.' : '라이블리를 보던 원래 탭이 «연결됨» 으로 저절로 바뀌었어요. 이 창은 닫으셔도 됩니다.')
+        : l.admin ? `회사 계정이라 관리자의 허용이 먼저 필요해요. 관리자가 허용한 뒤 ${team ? '' : '원래 탭의 '}가져오기에서 [Outlook 연결]을 한 번 더 누르세요.`
+        : team ? '앱으로 돌아가 다시 시도해 주세요.' : '원래 탭으로 돌아가 가져오기에서 다시 시도해 주세요.' }),
       ...(l.ok ? [] : [el('p', { class: 'v2-relay-err', text: l.err })]),
       //  #4211 — 회사 계정이 관리자 허용에 막혔다. «다시 시도»로는 영영 안 풀린다 — 관리자에게 보낼 링크가 곧 다음 한 걸음이다.
       ...(l.admin && l.app === 'outlook' ? [outlookAdminConsentBox(null, { strong: true })] : []),
-      goApp, closeBtn,   // #6748 앱에서 시작한 사람은 앱으로 돌아간다. 웹만 쓰는 사람도 보는 화면이라 [이 창 닫기] 를 함께 둔다
+      goApp, closeBtn,   // #6748 팀 온보딩은 앱에서 시작하니 앱으로 돌아간다. 웹만 쓰는 사람도 보는 화면이라 [이 창 닫기] 를 함께 둔다
       blocked,
-      el('a', { class: 'v2-relay-alt', href: back, text: l.ok ? '이 창에서 계속하기' : '이 창에서 다시 시도하기' }))));
+      el('a', { class: 'v2-relay-alt', href: back, text: l.ok ? (team ? '이 창에서 계속하기' : '원래 탭이 없나요? 이 창에서 라이블리 계속하기') : '이 창에서 다시 시도하기' }))));
   setTimeout(() => (goApp ?? closeBtn).focus(), 50);
 }
 
@@ -608,9 +609,10 @@ export async function bootV2(): Promise<void> {
   //  주소에서 지운다 — 안 지우면 새로고침·탭 복제 때마다 같은 토스트가 또 뜬다.
   {
     const q = new URLSearchParams(location.search);
+    const team = relayTeamOf(q);
     let seen = false;
     let landing: { app: string; label: string; ok: boolean; err: string; admin?: boolean } | null = null;
-    for (const [app, label] of [['slack', '슬랙'], ['notion', '노션'], ['outlook', 'Outlook'], ['slack_agent', '슬랙 리브']] as const) {
+    for (const [app, label] of [['slack', team ? '슬랙' : 'Slack'], ['notion', '노션'], ['outlook', 'Outlook'], ['slack_agent', '슬랙 리브']] as const) {
       if (q.get(app) === 'ok') {
         seen = true; landing = { app, label, ok: true, err: '' };
         //  #2232 — 이 탭은 [허용]을 누르느라 열린 **새 탭**이다. 원래 탭(처음 설정·외부 앱 연결)이 곧바로 알게 신호를
@@ -623,11 +625,11 @@ export async function bootV2(): Promise<void> {
       if (err) { seen = true; landing = { app, label, ok: false, err, admin: q.get(`${app}_admin`) === '1' }; }
       q.delete(app); q.delete(`${app}_error`); q.delete(`${app}_admin`);
     }
-    if (seen) { const rest = q.toString(); history.replaceState(null, '', location.pathname + (rest ? `?${rest}` : '') + location.hash); }
+    if (seen) { q.delete(RELAY_TEAM_PARAM); const rest = q.toString(); history.replaceState(null, '', location.pathname + (rest ? `?${rest}` : '') + location.hash); }
     //  #2232 — 돌아온 탭은 **셸을 통째로 띄우지 않는다.** «연결이 끝났어요 · 이 탭은 닫고 원래 탭으로» 한 장만 보인다
     //   (원준님 2026-08-28: "이것만 써있는 창 새로 만들어서 거기로 보내"). 종전엔 #/connect/<앱> 전체 화면 위에 배너였는데,
     //   설정·팀 수집·대화별 허용까지 다 펼쳐진 화면에서 사람은 «그래서 뭘 하지?» 가 된다. 이어서 할 사람에겐 링크 하나.
-    if (landing) { renderRelayLanding(root, landing); return; }
+    if (landing) { renderRelayLanding(root, landing, team); return; }
   }
   //  #6173 — 앱 문이 설 수 있는 부팅이면 셸을 그리기 **전에** 덮는다(문 상태는 아래 planAppGate 가 계정 서버에 묻는다 — 그동안 워크스페이스가 반짝 보였다).
   coverAppGate();

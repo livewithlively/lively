@@ -51,7 +51,7 @@ export const HUB_RUN_NOT_KEPT: Readonly<Record<string, string>> = {
 export interface HubRunLive {
   sessionId: string | null; plan: PlanItem[]; done: Set<string>; skipped: Set<string>; sent: string | null; sentAt: number; note: string;
   turned: Set<string>; halfAt: Map<string, number>;
-  direct: { key: string; url: string; back: boolean; err: string; backAt: number; at: number; external?: boolean } | null;
+  direct: { key: string; url: string; back: boolean; err: string; backAt: number; at: number; external?: boolean; swaps?: number } | null;
   closed: string | null; talk: boolean; say: string | null; what: string; own: boolean; said: HelperNote | null; seen: string | null; from: string | null;
   shut: { sid: string; hand: boolean } | null; later: Set<string>; loginRun: string; manualSeat: string | null; relogged: Set<string>;
   approvalCheck: { item: PlanItem; failed: boolean } | null; previousError?: string;
@@ -64,7 +64,7 @@ export interface HubRunLive {
 interface HubRunJson {
   sessionId: string | null; plan: PlanItem[]; done: string[]; skipped: string[]; sent: string | null; sentAt: number; note: string;
   turned: string[]; halfAt: Array<[string, number]>;
-  direct: { key: string; back: boolean; err: string; backAt: number; external?: boolean } | null;
+  direct: { key: string; back: boolean; err: string; backAt: number; external?: boolean; swaps?: number } | null;
   closed: string | null; talk: boolean; say: string | null; what: string; own: boolean; said: HelperNote | null; seen: string | null; from: string | null;
   shut: { sid: string; hand: boolean } | null; later: string[]; loginRun: string; manualSeat: string | null; relogged: string[];
   check: { key: string; failed: boolean } | null; previousError: string | null;
@@ -88,7 +88,7 @@ export function packHubRun(r: HubRunLive, o: { who: string; view: HubRunView; no
       sessionId: r.sessionId, plan: r.plan.map((i) => ({ ...i })), done: [...r.done], skipped: [...r.skipped], sent: r.sent, sentAt: r.sentAt, note: r.note,
       turned: [...r.turned], halfAt: [...r.halfAt.entries()],
       //  허용 화면 주소는 적지 않는다(일회용 state) — 받은 때(at)도 함께 버린다(주소 없는 자리는 되살릴 때 그 칸을 새로 시작한다).
-      direct: d ? { key: d.key, back: d.back, err: d.err, backAt: d.backAt, ...(d.external ? { external: true } : {}) } : null,
+      direct: d ? { key: d.key, back: d.back, err: d.err, backAt: d.backAt, ...(d.external ? { external: true } : {}), ...(d.swaps ? { swaps: d.swaps } : {}) } : null,
       closed: r.closed, talk: r.talk, say: r.say, what: r.what, own: r.own, said: r.said ? { ...r.said } : null, seen: r.seen, from: r.from,
       shut: r.shut ? { sid: r.shut.sid, hand: r.shut.hand } : null, later: [...r.later], loginRun: r.loginRun, manualSeat: r.manualSeat, relogged: [...r.relogged],
       check: r.approvalCheck ? { key: r.approvalCheck.item.key, failed: r.approvalCheck.failed } : null,
@@ -171,8 +171,8 @@ export function unpackHubRun(raw: string | null | undefined, o: { who: string; n
   let direct: HubRunLive['direct'] = null;
   if (r.direct !== null) {
     const d = r.direct;
-    if (!isObj(d) || !isKey(d.key) || typeof d.back !== 'boolean' || !isStr(d.err, TEXT_MAX) || !isNum(d.backAt) || !optBool(d.external)) return null;
-    direct = { key: d.key, url: '', back: d.back, err: d.err, backAt: d.backAt, at: 0, ...(d.external ? { external: true } : {}) };
+    if (!isObj(d) || !isKey(d.key) || typeof d.back !== 'boolean' || !isStr(d.err, TEXT_MAX) || !isNum(d.backAt) || !optBool(d.external) || (d.swaps !== undefined && !isNum(d.swaps))) return null;
+    direct = { key: d.key, url: '', back: d.back, err: d.err, backAt: d.backAt, at: 0, ...(d.external ? { external: true } : {}), ...(isNum(d.swaps) && d.swaps > 0 ? { swaps: d.swaps } : {}) };
   }
   if (!keyOrNull(r.closed) || typeof r.talk !== 'boolean' || !strOrNull(r.say, TEXT_MAX) || !isStr(r.what, TEXT_MAX) || typeof r.own !== 'boolean') return null;
   const said = saidOf(r.said);
