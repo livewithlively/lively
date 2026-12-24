@@ -1362,11 +1362,11 @@ function onPaneShown(c: HTMLElement): void {
 // ── 들머리 ──────────────────────────────────────────────────────────────────────────────────────
 /** `#/agile…` 를 그린다. segs = 해시를 `/` 로 가른 것(segs[0] = 'agile'). 틀(페이지 탭)과 스크럼 · 회고는 scrum-retro.ts 가 맡고, 계획 · 백로그는 여기서 그린다. */
 export async function renderAgileApp(center: HTMLElement, segs: string[], params: URLSearchParams): Promise<void> {
-  //  이 앱은 쓰기로 한 워크스페이스에만 있다(기본은 꺼짐 · 서버 v6/record/enabled.agileEnabled) — 쓰지 않는 곳에서는 기록을 부르지 않는다.
+  //  관리자가 끈 워크스페이스(서버 v6/record/enabled.agileEnabled) — 기록을 부르지 않고, 주소로 들어온 사람에게 왜 비어 있는지만 말한다.
   if (!featureOn('agile')) {
     cur = null;
     replaceKids(center, el('div', { class: 'aj-page ds3' }, el('main', { class: 'aj-scroll' }, el('div', { class: 'aj-wrap' }, el('div', { class: 'aj-card aj-emptybox' },
-      el('h2', {}, '이 워크스페이스에는 애자일 앱이 켜져 있지 않아요'), el('p', {}, '애자일 앱은 관리자가 켠 워크스페이스에서만 쓸 수 있어요.'), el('a', { class: 'aj-chip', href: '#/' }, '홈으로'))))));
+      el('h2', {}, '이 워크스페이스는 애자일 앱을 꺼 두었어요'), el('p', {}, '관리자가 다시 켜면 쓸 수 있어요. 앞서 남긴 기록은 그대로 있어요.'), el('a', { class: 'aj-chip', href: '#/' }, '홈으로'))))));
     return;
   }
   const tab = tabOf(segs);

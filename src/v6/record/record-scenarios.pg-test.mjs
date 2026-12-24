@@ -523,6 +523,15 @@ try {
         VALUES ('slack', $1, $2, $3::jsonb, $4::jsonb, 'observed', 'slack', $5, $6, $7, $8, 'connector:slack', $9) RETURNING id`,
         [text.split("\n")[0], text, JSON.stringify(raw), JSON.stringify(fields), INST, `${CH}:${ts}`, root ? `${CH}:${thread}` : null, when, vis])).rows[0].id;
     };
+    //  #6805 — 스크럼을 슬랙에 올리는 단추는 댓글을 달 리마인더가 올라오는 곳에만 선다. 화면은 내 게시 설정이 답한 reminder 로 정한다.
+    {
+      const settings = appTools.find((c) => c.name === "agile_slack_publish_settings"), me = { userId: "m-growth", projects: ["*"], scopes: ["memory", "context", "items"] };
+      const reminder = async () => (await settings.handler({}, me)).reminder, ago = (days) => new Date(Date.now() - days * 86400e3).toISOString(), ASK = "10:30까지 스크럼 내용을 적어주세요.";
+      const seen = [await reminder()], put0 = [];
+      for (const [days, o] of [[1, {}], [20, { bot: true }], [2, { bot: true, vis: "members" }], [3, { bot: true }]]) { put0.push(await put(ago(days), "U0SALES01", ASK, o)); seen.push(await reminder()); }
+      await itemsPool.query(`DELETE FROM source WHERE id = ANY($1)`, [put0]);
+      chk("★ L0 게시 단추 — 리마인더가 없거나, 사람이 쓴 글이거나, 14일보다 오래됐거나, 내가 볼 수 없으면 내지 않는다 · 봇의 리마인더가 올라오면 낸다", seen.join() === "false,false,false,false,true", seen);
+    }
     const R5 = "2027-07-05T01:00:00Z", R6 = "2027-07-06T01:00:00Z", R7 = "2027-07-07T01:00:00Z";
     for (const r of [R5, R6, R7]) await put(r, null, "10:30까지 스크럼 내용을 적어주세요.", { bot: true });
     const S5 = "2027-07-05T01:30:00Z", S6 = "2027-07-06T01:30:00Z", G5 = "2027-07-05T01:40:00Z", G6 = "2027-07-06T01:40:00Z", LATE = "2027-07-08T15:00:00Z", S7 = "2027-07-07T01:30:00Z";
