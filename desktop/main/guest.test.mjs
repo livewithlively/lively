@@ -550,3 +550,12 @@ test("앱 종료 ★ 도는 작업이 있으면 묻고, 계속하기로 하면 �
 test("까닭마다 할 말이 있다", async () => {
   const go = readFileSync(new URL("../guest-win/platform_windows.go", import.meta.url), "utf8"), named = [...go.matchAll(/"((?:windows|firmware|cpu|virtualization|memory)-[a-z0-9-]+)"/g)].map((x) => x[1]).filter((x) => !x.endsWith("-platform")); assert.ok(named.length >= 2, named.join()); for (const r of named) assert.ok(REASON_TEXT[r], `${r} 의 글이 없다`);
 });
+
+// ── 앱에 담는 QEMU (#6837) ──
+test("앱에 담는 QEMU ★ 이미지의 묶음과 함께 시험한 것이 아니면 앱을 묶지 않는다", async () => {
+  const { sandboxFor } = await import("../guest-qemu.mjs"), spec = sandboxFor();   // 지금 명세의 묶음이 적혀 있지 않으면 여기서 던진다
+  assert.match(spec.sha256, /^[0-9a-f]{64}$/); assert.match(spec.version, /^\d+\.\d+\.\d+$/);
+  for (const u of [spec.url, spec.source]) assert.match(u, /^https:\/\/github\.com\/livewithlively\/lively\/releases\//);
+  assert.throws(() => sandboxFor({ sha256: "f".repeat(64) }), /묶음이 바뀌었다/);
+  assert.throws(() => sandboxFor(undefined, { ...spec, sha256: "0".repeat(64) }), /아직 적지 않았다/);
+});
