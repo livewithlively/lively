@@ -161,6 +161,19 @@ export async function memberOfAgentKey(key: string | null | undefined): Promise<
 }
 
 /**
+ * 이 구성원이 물러난 에이전트의 것이면 바깥 앱 계정을 지우고 true(#6818) — 로그인 창을 열어 둔 사이에 물러나면 물러날 때 지운 뒤에 토큰이 들어온다(oauth-broker 의 state 는 10분 산다).
+ *  물러나는 트랜잭션이 그 줄을 쥐고 있으면 끝날 때까지 기다렸다가 본다(FOR SHARE). 사람이거나 일하는 에이전트면 아무것도 하지 않는다.
+ */
+export async function dropAccountsIfRetired(memberId: string): Promise<boolean> {
+  let stage: string | undefined;
+  try { stage = ((await itemsPool.query(`SELECT stage FROM agent WHERE member_id = $1 FOR SHARE`, [memberId])).rows[0] as { stage?: string } | undefined)?.stage; }
+  catch (e) { if (isUndefinedColumn(e) || (e as { code?: string })?.code === "42P01") return false; throw e; }
+  if (stage !== "retired") return false;
+  await itemsPool.query(`DELETE FROM member_secret WHERE owner = $1`, [`member:${memberId}`]);
+  return true;
+}
+
+/**
  * 실행 전에 그 에이전트의 구성원을 보장하고 id 를 돌려준다(I3 — 구성원 없는 옛 에이전트도 첫 실행에 생긴다). 칸이 아직 없으면(롤 창) null —
  *  부르는 쪽은 종전 갈래 전체(책임자 이름 · 앱 동의 · 앱 토큰)로 간다(격리 리뷰 R1 F8).
  */

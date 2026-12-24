@@ -73,6 +73,8 @@ export const ADMIN_AUDIT_ENTITIES = [
   "org_db_source", "org_db_table_policy", "org_db_column_mask",
   // #5458 워크스페이스 간 옮기기 — 누가 무엇을 내보내고 들였는지(지식이 워크스페이스 밖으로 나가는 경로라 관리 감사에 둔다).
   "org_transfer",
+  // #6818 에이전트의 이름으로 바깥 계정을 잇고 끊은 일 — 그 에이전트에게 일을 맡길 수 있는 사람이 모두 그 계정으로 일하게 된다.
+  "agent_account", "agent_git_credential",
 ] as const;
 
 export interface ContentAuditRow {

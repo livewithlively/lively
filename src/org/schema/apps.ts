@@ -158,6 +158,8 @@ export async function initAppRegistry(pool: Pool): Promise<void> {
   await pool.query(`ALTER TABLE org_app_version ADD COLUMN IF NOT EXISTS bundle_store TEXT;`);
   await pool.query(`ALTER TABLE org_app_version ADD COLUMN IF NOT EXISTS bundle_bytes BIGINT;`);
   await pool.query(`ALTER TABLE org_app_version ADD COLUMN IF NOT EXISTS bundle_at TIMESTAMPTZ;`);
+  //  #6818 — 부탁받은 에이전트가 저장한 판이면 맡긴 사람(saved_by 는 에이전트의 구성원). 공개 전 판을 누구의 초안으로 볼지 이것으로 정한다(apps/visibility.isOthersPendingVersion). 비면 saved_by 의 것이다.
+  await pool.query(`ALTER TABLE org_app_version ADD COLUMN IF NOT EXISTS saved_for TEXT;`);
 
   // ── org_app_blob — 앱 판 파일의 장부(#4481) ──
   //  파일 하나(지문 하나)당 한 줄: 어느 저장소에 · 크기 · 실제로 올라갔나(stored) · 마지막으로 판이 가리키려 한 때(last_used_at).

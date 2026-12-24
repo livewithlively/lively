@@ -294,22 +294,24 @@ export async function personalToolFor(name: string, memberId: string): Promise<{
   return secret?.secret ? { title: tool.title || tool.name } : "not_connected";
 }
 
-/** need 는 조회 한 번이 요구하는 권한이다(needForExternalTool). */
-export interface SharedTool { name: string; title: string; scope: string; need: Need }
+/** need 는 그 도구를 한 번 부르는 데 드는 권한이다(needForExternalTool). reads 는 조회 등급(L0)인가. */
+export interface SharedTool { name: string; title: string; scope: string; need: Need; reads: boolean }
 /**
- * 제 계정을 잇지 않은 일반 구성원도 읽을 수 있는 바깥 앱의 도구(#6666) — 자격이 필요 없거나 워크스페이스의 공용 자격이 있는 것. 조회(L0)만이다. only 를 주면 그 이름만 본다.
- *  as 가 사람이면 그 사람의 계정으로 나가는 것은 뺀다 — 본인 계정은 본인이 허락한 실행에서만 쓴다. 에이전트면 그 에이전트에게 따로 등록한 자격도 친다.
+ * 이 신원이 지금 쓸 수 있는 바깥 앱의 도구(#6666 · #6818) — 자격이 필요 없거나, 부를 때 쓸 자격이 있는 것. 어느 자격을 쓰는지는 부를 때와 같은 자(proxyAuthFallback)로 잰다:
+ *  바깥에서 일을 벌이는 등급(L2)은 제 자격이 있어야 하고, 그 밖은 워크스페이스의 공용 자격으로도 된다. only 를 주면 그 이름만, reads 면 조회(L0)만 본다.
+ *  as 가 사람이면 그 사람의 계정으로 나가는 것은 뺀다 — 본인 계정은 본인이 허락한 실행에서만 쓴다. 에이전트면 그 에이전트의 이름으로 등록한 자격도 친다.
  */
-export async function sharedAppTools(as: { kind: "member" | "agent"; memberId: string }, only?: string): Promise<SharedTool[]> {
+export async function sharedAppTools(as: { kind: "member" | "agent"; memberId: string }, o: { only?: string; reads?: boolean } = {}): Promise<SharedTool[]> {
   const usable = new Map<string, boolean>(), out: SharedTool[] = [];
   for (const t of await listEnabledProxyTools()) {
-    if ((only && t.name !== only) || !t.url || t.level !== "L0" || !t.scope || !isScope(t.scope) || !CALLABLE_SCOPES.has(t.scope)) continue;
-    const slot = `${t.auth_kind ?? ""} ${t.auth_scope_key ?? ""}`;
+    if ((o.only && t.name !== o.only) || !t.url || (o.reads && t.level !== "L0") || !t.scope || !isScope(t.scope) || !CALLABLE_SCOPES.has(t.scope)) continue;
+    const allowFallback = proxyAuthFallback(t.level), slot = `${t.auth_kind ?? ""} ${t.auth_scope_key ?? ""} ${allowFallback}`;
     if (!usable.has(slot)) {
-      const s = t.auth_kind ? await resolveOAuthMemberSecret(as.memberId, t.auth_kind, { scopeKey: t.auth_scope_key ?? "", allowFallback: true }) : null;
+      //  자격 하나를 읽지 못했다고 실행 전체가 멈추지 않게 — 그 앱의 도구만 빠진다.
+      const s = t.auth_kind ? await resolveOAuthMemberSecret(as.memberId, t.auth_kind, { scopeKey: t.auth_scope_key ?? "", allowFallback }).catch((err: unknown) => { logger.warn({ tool: t.name, err: (err as Error)?.message }, "바깥 앱의 자격을 읽지 못해 이 실행의 도구에서 뺀다"); return null; }) : null;
       usable.set(slot, !t.auth_kind || (!!s?.secret && (as.kind === "agent" || s.owner === GATEWAY_OWNER)));
     }
-    if (usable.get(slot)) out.push({ name: t.name, title: t.title || t.name, scope: t.scope, need: needForExternalTool(t.scope, "L0") });
+    if (usable.get(slot)) out.push({ name: t.name, title: t.title || t.name, scope: t.scope, need: needForExternalTool(t.scope, t.level), reads: t.level === "L0" });
   }
   return out;
 }

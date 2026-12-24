@@ -251,6 +251,11 @@ export async function providerForServer(
   return new VaultOAuthProvider({ memberId, serverName: server.name, authKind: server.auth_kind, tokenScopeKey: server.auth_scope_key ?? "", redirectUrl, actor });
 }
 
+/** 이 신원의 이름으로 그 서버에 로그인해 두었나 — 부를 때(providerForServer 의 tokens)와 같은 칸을 본다. 콜백 주소가 없어도 답한다(실행의 도구를 세는 자리가 그것 때문에 멈추지 않게). */
+export async function hasServerLogin(memberId: string, server: { auth_kind: string | null; auth_scope_key?: string | null }): Promise<boolean> {
+  return !!server.auth_kind && !!decodeTokenBlob((await getMemberSecret(memberOwner(memberId), server.auth_kind, server.auth_scope_key ?? ""))?.secret);
+}
+
 export interface ConsentStart { authorized: boolean; authorizationUrl?: string; state?: string }
 
 // ── 슬랙 직결(#1881) — 표준 OAuth 2.1 디스커버리가 아니라 슬랙 설치 플로우(봇+유저 토큰 동시). 규칙은 slack-oauth.ts. ──
@@ -525,7 +530,7 @@ export async function completeNotionInstall(stateToken: string, tokenResponse: u
   if (!isNotionPublicServer(p.s)) throw new Error("이 state 는 노션 팀 자료 연결이 아닙니다");
   const install = parseNotionTokenResponse(tokenResponse);
   await saveNotionInstall(p, install, actor);
-  return { ok: true, memberId: p.m, workspace_id: install.workspace.id, workspace_name: install.workspace.name };
+  return unlessRetired({ ok: true, memberId: p.m, workspace_id: install.workspace.id, workspace_name: install.workspace.name });
 }
 /**
  * 만료 갱신(직결 모드) — 노션은 회전형(이전 refresh_token 즉시 무효)이라 새 쌍을 **받는 즉시** 저장한다.
@@ -631,7 +636,7 @@ export async function completeGoogleInstall(stateToken: string, tokenResponse: u
   const merged = mergeGoogleTokens(await loadGoogleInstall(p.m), parseGoogleTokenResponse(tokenResponse));
   await saveGoogleInstall(p.m, merged, actor);
   await fireAppConnected("google", p.m);
-  return { ok: true, memberId: p.m, email: merged.email };
+  return unlessRetired({ ok: true, memberId: p.m, email: merged.email });
 }
 /**
  * 만료 갱신 — 유효하면 그대로, 만료면 갱신 후 **병합해서** 되쓴다.
@@ -793,7 +798,7 @@ export async function completeMicrosoftInstall(stateToken: string, tokenResponse
   const p = verifyRelayState(stateToken);
   if (!isMicrosoftServer(p.s)) throw new Error("이 state 는 Outlook 연결이 아닙니다");
   const saved = await saveMicrosoftInstall(p.m, parseMicrosoftTokenResponse(tokenResponse), actor ?? "cp-relay");
-  return { ok: true, memberId: p.m, email: saved.email, account_type: (microsoftInstallToSlot(saved).meta.account_type as string | null) ?? null };
+  return unlessRetired({ ok: true, memberId: p.m, email: saved.email, account_type: (microsoftInstallToSlot(saved).meta.account_type as string | null) ?? null });
 }
 
 /**
@@ -823,7 +828,7 @@ export async function completeGithubAppInstall(
   };
   await saveGithubAccount(p, bundle, inst, actor ?? "cp-relay");
   await fireAppConnected("github", p.m, p.chooseRepos);
-  return { ok: true, memberId: p.m, saved: { token: true, installation: true } };
+  return unlessRetired({ ok: true, memberId: p.m, saved: { token: true, installation: true } });
 }
 
 /** 릴레이 완료(#2247) — CP 가 Linear 와 교환한 토큰 응답 원문. state 검증·귀속은 여기서. */
@@ -831,7 +836,7 @@ export async function completeLinearAppInstall(stateToken: string, tokenResponse
   const p = verifyRelayState(stateToken);
   if (!isLinearAppServer(p.s)) throw new Error("이 state 는 Linear 연결이 아닙니다");
   await saveLinearAppInstall(p.m, parseLinearTokenResponse(tokenResponse), actor);
-  return { ok: true, memberId: p.m };
+  return unlessRetired({ ok: true, memberId: p.m });
 }
 
 /**
@@ -844,7 +849,14 @@ export async function completeSlackInstall(stateToken: string, access: unknown, 
   if (!isSlackOAuthKind(srv.authKind)) throw new Error(`'${p.s}' 는 슬랙 연결 창구가 아닙니다`);
   const install = parseSlackAccessResponse(access);
   await saveSlackInstall(p, srv.authKind, install, actor);
-  return { ok: true, memberId: p.m, serverName: p.s, team_id: install.team?.id ?? null };
+  return unlessRetired({ ok: true, memberId: p.m, serverName: p.s, team_id: install.team?.id ?? null });
+}
+
+/** 로그인이 끝난 자리는 모두 이것을 지난다 — 로그인하는 사이에 물러난 에이전트면 방금 저장한 계정을 지우고 알린다(#6818). 사람의 로그인에는 하는 일이 없다. */
+async function unlessRetired<T extends { memberId: string }>(done: T): Promise<T> {
+  const { dropAccountsIfRetired } = await import("../../v6/record/agent-member.js");
+  if (await dropAccountsIfRetired(done.memberId)) throw new Error("로그인하는 사이에 물러난 에이전트라 이 계정을 저장하지 않았습니다");
+  return done;
 }
 
 // 동의 개시 — PKCE·서명 state 로 authorization URL 생성(브라우저 오픈용). 이미 토큰 있으면 authorized:true.
@@ -871,19 +883,19 @@ export async function finishConsent(
   const p = verifyState(stateToken); // 위변조/만료 검증(HMAC)
   if (isGithubAppServer(p.s)) { // #1881 G5 GitHub App — MCP 서버 행 없음(도구는 REST), 설치 정보도 함께 저장
     await finishGithubAppConsent(p, code, extra?.installationId ?? null, actor);
-    return { ok: true, memberId: p.m, serverName: p.s };
+    return unlessRetired({ ok: true, memberId: p.m, serverName: p.s });
   }
   if (isNotionPublicServer(p.s)) { // #1881 N2 노션 공개 통합 — MCP 서버 행 없음, Basic 교환
     await finishNotionPublicConsent(p, code, actor);
-    return { ok: true, memberId: p.m, serverName: p.s };
+    return unlessRetired({ ok: true, memberId: p.m, serverName: p.s });
   }
   if (isLinearAppServer(p.s)) { // #2247 Linear 직결(라이블리 앱) — MCP 서버 행 없음, form 교환, PKCE 없음
     await finishLinearAppConsent(p, code, actor);
-    return { ok: true, memberId: p.m, serverName: p.s };
+    return unlessRetired({ ok: true, memberId: p.m, serverName: p.s });
   }
   if (isMicrosoftServer(p.s)) { // #4211 Outlook 직결 — MCP 서버 행 없음, form 교환(client_secret), PKCE 없음
     await finishMicrosoftConsent(p, code, actor);
-    return { ok: true, memberId: p.m, serverName: p.s };
+    return unlessRetired({ ok: true, memberId: p.m, serverName: p.s });
   }
   if (isGoogleServer(p.s)) { // #1881 G2 구글 직결 — MCP 서버 행 없음, form 교환 + PKCE
     try {
@@ -892,19 +904,19 @@ export async function finishConsent(
       // 1회용 verifier 정리 — 실패·예외 경로에서도 고아를 남기지 않는다(표준 경로와 같은 규율).
       await deleteMemberSecret(memberOwner(p.m), GOOGLE_KIND, PKCE_SCOPE).catch(() => { /* best-effort */ });
     }
-    return { ok: true, memberId: p.m, serverName: p.s };
+    return unlessRetired({ ok: true, memberId: p.m, serverName: p.s });
   }
   const srv = await loadProxyServer(p.s);
   const redirectUrl = await callbackUrl();
   if (isSlackOAuthKind(srv.authKind)) { // #1881 슬랙 직결 — PKCE 없음, 교환·저장은 finishSlackConsent
     await finishSlackConsent(p, srv, code, redirectUrl, actor);
-    return { ok: true, memberId: p.m, serverName: p.s };
+    return unlessRetired({ ok: true, memberId: p.m, serverName: p.s });
   }
   const provider = new VaultOAuthProvider({ memberId: p.m, serverName: p.s, authKind: srv.authKind, tokenScopeKey: p.k, redirectUrl, state: stateToken, actor });
   try {
     const res = await auth(provider, { serverUrl: srv.url, authorizationCode: code, fetchFn: await gatewaySsrfFetch() });
     if (res !== "AUTHORIZED") throw new Error("토큰 교환 실패");
-    return { ok: true, memberId: p.m, serverName: p.s };
+    return await unlessRetired({ ok: true, memberId: p.m, serverName: p.s });
   } finally {
     // 성공/실패 무관 1회용 PKCE verifier 정리(리뷰 #1 — 실패·예외 경로에서도 고아 방지).
     await provider.invalidateCredentials("verifier").catch(() => { /* best-effort */ });

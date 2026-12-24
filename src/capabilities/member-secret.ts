@@ -77,12 +77,14 @@ function metaOf(v: unknown): Record<string, unknown> {
 /**
  * 본인 금고에 자격을 넣는 **유일한 길** — me_credential_set 과 세션 요청의 안전 입력칸(session_ask_submit — asks/kinds/secret.ts)이 같이 부른다.
  *  두 입구가 따로 저장하면 값 검사·암호화 키 확인·저장 뒤 부작용(Zotero 도구 묶음) 중 하나가 한쪽에서 빠진다.
- *  owner 는 인자로 받지 않는다 — 언제나 memberId 본인 칸이다(남의 칸에 넣는 건 관리자 org_credential_set 의 일).
+ *  owner 는 인자로 받지 않는다 — 언제나 memberId 본인 칸이다(남의 칸에 넣는 건 관리자 org_credential_set 의 일). 에이전트의 칸은 책임자가 화면에서
+ *   넣는다(agent-accounts — 누가 넣었는지는 actor 로 남긴다).
  *  meta 는 교체다(병합 아님). 값만 바꾸려는 호출자는 기존 meta·label 을 읽어 넘긴다.
  */
 export async function saveOwnCredential(
   memberId: string,
   i: { kind: unknown; scope_key?: unknown; secret?: unknown; meta: Record<string, unknown>; label: string | null },
+  actor: string = memberId,
 ): Promise<{ credential: MemberSecretPublic }> {
   const v = selfCredentialTargetVerdict(i.kind, i.scope_key);
   if (!v.ok) {
@@ -103,23 +105,23 @@ export async function saveOwnCredential(
     throw new HttpError(400, "시크릿 암호화 키(CONNECTOR_SECRET_KEY) 미설정 — 자격을 저장할 수 없습니다");
   }
   const owner = memberOwner(memberId);
-  const cred = await setMemberSecret(owner, v.kind, v.scope_key, { secret, meta: i.meta, label: i.label }, memberId);
+  const cred = await setMemberSecret(owner, v.kind, v.scope_key, { secret, meta: i.meta, label: i.label }, actor);
   //  키를 저장한 순간 그 키를 쓰는 AI 도구가 있게 한다 — Zotero 는 원격 MCP 가 없어 이 REST 묶음이 «내 계정으로 직접 사용»의 전부다.
   //   없으면 키 칸은 수집에만 쓰이는 반쪽 표면이 된다(피그마 #1881 이 한 번 겪은 «토큰 칸은 있는데 도구 0개»).
   //   Outlook 이 연결 직후 묶음을 심는 것(#4211)과 같은 함수 — 관리자가 꺼 둔 도구는 되살리지 않는다. best-effort.
   if (v.kind === "github_pat" && secret && (!v.scope_key || v.scope_key.toLowerCase() === "github.com")) {
-    try { await ensureHttpToolPresetGroup("github", { actor: memberId, source: "github-token" }); }
+    try { await ensureHttpToolPresetGroup("github", { actor, source: "github-token" }); }
     catch { logger.warn("깃허브 개인 토큰 저장 후 도구 준비 실패"); }
   }
   if (v.kind === "zotero_token" && secret) {
-    try { await ensureHttpToolPresetGroup("zotero", { actor: memberId, source: "zotero-key" }); }
+    try { await ensureHttpToolPresetGroup("zotero", { actor, source: "zotero-key" }); }
     catch (e) { logger.warn({ err: (e as Error)?.message }, "Zotero 도구 묶음 준비 실패(무시) — org_http_tool_preset_apply {key:'zotero'} 로 다시 심을 수 있다"); }
     //  Zotero 도구는 개인 라이브러리를 userID 로 부른다(users/<id>/…). 그 id 를 아는 길은 `/keys/current` 뿐인데 그 응답엔
     //   키 원문이 실려 도구로 낼 수 없다 — 그래서 저장하는 이 자리에서 한 번 물어 비밀 아닌 meta 에 id·이름만 남긴다.
     const who = await zoteroKeyOwner(secret).catch(() => null);
     if (who) {
       const again = await setMemberSecret(owner, v.kind, v.scope_key,
-        { secret, meta: { ...i.meta, user_id: who.user_id, username: who.username }, label: i.label }, memberId);
+        { secret, meta: { ...i.meta, user_id: who.user_id, username: who.username }, label: i.label }, actor);
       return { credential: again };
     }
   }

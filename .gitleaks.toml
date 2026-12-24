@@ -95,6 +95,14 @@ description = "AI 계정 시험의 가짜 로그인 표에 있는 칸 이름"
 targetRules = ["generic-api-key"]
 regexes = ['''^me/anthropic$''']
 
+# 에이전트의 바깥 앱 계정 시험(#6818, src/capabilities/agent-accounts.pg-test.mjs)의 가짜 피그마 토큰 둘이다 — 이름에 시험 표시(pgt)가 박힌 더미다(실값 아님).
+#  generic-api-key 가 커밋 03f00ebc1 의 `KEY = "…"` · `KEY2 = "…"` 를 잡았다. 시험은 이제 값을 조각으로 이어 만들어 리터럴을 남기지 않지만,
+#  스캔은 PR 범위 · 히스토리 전수라 그 커밋이 남아 있는 동안 빨갛다 → 그 두 리터럴만 통째 일치로 뺀다(파일 단위 제외 아님).
+[[allowlists]]
+description = "에이전트의 바깥 앱 계정 시험에 넣은 가짜 피그마 토큰 둘"
+targetRules = ["generic-api-key"]
+regexes = ['''^figd_pgt_secret_key_[12]$''']
+
 [[allowlists]]
 description = "모바일 검색 헤더의 CSS 클래스명(기존 커밋 78b1d2b의 선택자)"
 targetRules = ["generic-api-key"]

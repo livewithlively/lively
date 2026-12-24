@@ -270,12 +270,20 @@ await policyWorld("distill_agent", async ({ W1, W2, access, ask, callIt, chk, de
     await rule("org_distiller_tune", null);
     assert.deepEqual([await seen(), await works()], [true, true]);
   });
-  await step("에이전트의 손발에 옛 이름이 적혀 있으면 새 도구를 쥔 것이다", async () => {
-    await sql(W1, `UPDATE agent SET tools = '["org_distiller_list"]'::jsonb WHERE key = $1`, [KEY]);
-    const { r } = await open({ agent: KEY, actor: lively("boss", "관리자") });
-    assert.ok(r.ok, JSON.stringify(r));
-    assert.deepEqual(["org_distill_duty_list", "org_distiller_list"].map((n) => r.policy.tools.includes(n)), [true, false]);
-    await sql(W1, `UPDATE agent SET tools = '["knowledge_search"]'::jsonb WHERE key = $1`, [KEY]);
+  //  구성원의 기본 도구에는 이 도구가 이미 들어 있다(#6818) — 고른 손발과 허락만 보려고 기본값을 꺼 두고, 끝나면 되돌린다.
+  await step("에이전트의 손발에 옛 이름이 적혀 있으면 새 도구를 쥔 것이다. 뺀 도구에 옛 이름이 적혀 있으면 새 도구를 뺀 것이다", async () => {
+    const has = async () => {
+      const { r } = await open({ agent: KEY, actor: lively("boss", "관리자") });
+      assert.ok(r.ok, JSON.stringify(r));
+      return ["org_distill_duty_list", "org_distiller_list", "org_distill_duty_preview"].map((n) => r.policy.tools.includes(n));
+    };
+    await sql(W1, `UPDATE agent SET like_member = false, tools = '["org_distiller_list"]'::jsonb WHERE key = $1`, [KEY]);
+    assert.deepEqual(await has(), [true, false, false]);
+    await sql(W1, `UPDATE agent SET like_member = NULL, tools = '["knowledge_search"]'::jsonb WHERE key = $1`, [KEY]);
+    assert.deepEqual(await has(), [true, false, true], "기본값이면 고르지 않아도 있다");
+    await sql(W1, `UPDATE agent SET tools_off = '["org_distiller_list"]'::jsonb WHERE key = $1`, [KEY]);
+    assert.deepEqual(await has(), [false, false, true]);
+    await sql(W1, `UPDATE agent SET like_member = false, tools_off = NULL WHERE key = $1`, [KEY]);
   });
 
   await step("★ 이름이 바뀌기 전에 청하고 허락한 권한은 새 이름에도 듣는다", async () => {
@@ -292,6 +300,7 @@ await policyWorld("distill_agent", async ({ W1, W2, access, ask, callIt, chk, de
     assert.deepEqual([(await inW(W1, () => access.liveGrants(run))).map((g) => g.capability), !!(await inW(W1, () => access.findGrant(run, "org_distill_duty_list", "*")))], [["org_distill_duty_list"], true]);
     const again = await open({ agent: KEY, actor: me });
     assert.ok(again.r.policy.tools.includes("org_distill_duty_list"), JSON.stringify(again.r.policy.tools));
+    await sql(W1, `UPDATE agent SET like_member = NULL WHERE key = $1`, [KEY]);
   });
   await step("앱은 옛 이름으로도 제 도구를 만들지 못한다 — 부르면 새 이름의 도구로 바뀌는 이름이다", async () => {
     const { assertToolName } = await import(`${D}/org/asset-id.js`);
