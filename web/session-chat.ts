@@ -135,7 +135,7 @@ const POLL_LOG_LIVE_MS = 3000;     // 중앙 기록인데 살아서 도는 노�
 // 사람 말 걸러내기 규칙(INJECTED/INTERRUPT/CONTINUED)의 정본은 session-trail.ts 다 — 타임라인 되감기와 같은 자를 써야 한다.
 
 // ── 원문 읽기(ndjson + 워터마크 헤더) ────────────────────────────────────────────────────────
-interface RawChunk { status: number; text: string; bytes: number; from: number; to: number; uuid?: string; prev?: string }
+interface RawChunk { status: number; text: string; bytes: number; from: number; to: number; uuid?: string; prev?: string; harness?: string }
 async function rawGet(path: string): Promise<RawChunk> {
   const headers: Record<string, string> = {};
   const tok = localStorage.getItem(TOKEN_KEY); if (tok) headers.Authorization = 'Bearer ' + tok;
@@ -148,7 +148,7 @@ async function rawGet(path: string): Promise<RawChunk> {
     throw e;
   }
   const n = (h: string): number => { const v = Number(res.headers.get(h)); return Number.isFinite(v) ? v : 0; };
-  return { status: res.status, text, bytes: n('X-Log-Bytes'), from: n('X-Log-From'), to: n('X-Log-To') || (n('X-Log-From') + text.length), uuid: res.headers.get('X-Session-Uuid') || undefined, prev: res.headers.get('X-Prev-Session') || undefined };
+  return { status: res.status, text, bytes: n('X-Log-Bytes'), from: n('X-Log-From'), to: n('X-Log-To') || (n('X-Log-From') + text.length), uuid: res.headers.get('X-Session-Uuid') || undefined, prev: res.headers.get('X-Prev-Session') || undefined, harness: res.headers.get('X-Harness') || undefined };
 }
 type Source = { kind: 'box'; id: string } | { kind: 'log'; sid: string; node: string };
 const srcPath = (s: Source, q: Record<string, string | number>): string => {
@@ -2056,6 +2056,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
   // 맥락 압축 사슬 — Claude Code 는 압축 때 새 uuid 의 새 파일을 연다(서버 findPrevTranscript 주석). curUuid = 지금 자라는 파일,
   //  oldestUuid/oldestPrev = 화면 맨 위 창이 속한 파일과 그 이전 파일(있으면 [압축 전 대화 불러오기]).
   let curUuid: string | null = null; let oldestUuid: string | null = null; let oldestPrev: string | null = null;
+  let curHarness: string | null = null;       // #6520 — 지금 그려 둔 기록을 쓴 AI(X-Harness)
   let carry = '';                             // 잘린 마지막 줄(다음 폴에서 이어 붙인다)
   // 낙관적으로 그린 내 말들 — 서버 아웃박스(#1753)와 짝. 파일에 그 글이 나타나면(에코) 그 턴을 재사용하고 목록에서 뺀다.
   //  obId 로 서버 큐 행과 연결 — 새로고침해도 큐(GET outbox)에서 되살아나 "다 날아감"이 없다. state = 말풍선 밑 상태 줄.
@@ -2628,7 +2629,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
     }
     unDrawFirst();   // 미리 그린 첫 지시(Emil 안 13)는 기록이 없다는 판단 위에 섰다 — 기록이 있으면 걷고 아래 종전 갈래가 정한다
     loadedFrom = chunk.from; loadedTo = chunk.to;      // 서버가 줄 경계로 맞춘 창 — 첫 줄 버리기·조각 이어붙이기가 필요 없다(#1746 window.ts)
-    curUuid = chunk.uuid || null; oldestUuid = curUuid; oldestPrev = chunk.from === 0 ? (chunk.prev || null) : null;
+    curUuid = chunk.uuid || null; curHarness = chunk.harness || null; oldestUuid = curUuid; oldestPrev = chunk.from === 0 ? (chunk.prev || null) : null;
     if (chunk.from === 0) noteBannerFrom(chunk.text);
     applyText(chunk.text);
     olderBar();
@@ -2933,6 +2934,14 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
       //   새 곳의 첫 읽기가 엉뚱한 오프셋에서 시작한다.
       if (src !== src0 || loadedTo !== from0) { pokePoll(); return; }
       if (adoptedLog && src.kind === 'box') adoptedLog = null;   // #6165 — 이어받은 새 세션의 박스 경로가 읽혔다 — 물러날 자리는 더 필요 없다
+      //  #6520 — 이 세션의 AI 가 바뀌었다(이 화면 · 다른 창 · 다른 기기에서 골랐다). 새 AI 의 기록에는 앞 대화가 옮겨져 있어, 압축처럼 이어 붙이면
+      //   같은 말이 두 번 선다. 비우고 그 기록을 처음부터 연다.
+      if (c.harness && curHarness && c.harness !== curHarness) {
+        const note = switching ? view.noteEl.textContent || '' : '';   // «옮기고 있어요» 는 새 AI 가 열릴 때까지 남긴다(open 이 안내를 비운다)
+        clearAll(); await open();
+        if (note && switching && !destroyed) view.setNote(note);
+        return;
+      }
       if (src.kind === 'box' && c.uuid && curUuid && c.uuid !== curUuid) {
         // 맥락 압축 — 박스가 새 uuid 의 새 파일로 넘어갔다. 화면을 비우지 않는다(지금까지가 곧 '압축 전 대화'다). 새 파일을 0 부터 이어 읽는다 —
         //  그 첫 줄(compact_boundary + 요약)이 곧 구분선으로 그려진다.
@@ -2944,6 +2953,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
       } else if (c.bytes < loadedTo) {     // 같은 파일이 줄었다(교체됨) — 처음부터 다시
         clearAll(); await open(); return;
       }
+      if (!curHarness && c.harness) curHarness = c.harness;
       if (!curUuid && c.uuid) { curUuid = c.uuid; oldestUuid = c.uuid; }   // 열 때는 파일이 없었다가 지금 생겼다
       if (loadedTo === 0 && c.from === 0 && c.prev && !oldestPrev && oldestUuid === c.uuid) { oldestPrev = c.prev; olderBar(); }
       if (c.text) {
