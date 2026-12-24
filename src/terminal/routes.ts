@@ -122,7 +122,7 @@ import { trashMapFor } from "../sessions/session-trash.js";                     
 import { handoffPlace, sessionHandoffInput } from "./session-handoff.js";
 import { forkCheckFromNodeStat, forkCopyDest, forkInheritsTask, forkInvites, forkPlace, forkRefusal, forkTargetRefusal, sessionForkInput, shouldAskNodeForTranscript } from "./session-fork.js";   // #4135 — 세션 복제(이 대화를 아는 새 세션)
 import { forkHomes, openLocalForkSource, placeForkCopy, removeForkCopy, stageOnNode, wholeLines, type ForkSource } from "./session-fork-copy.js";
-import { prepareSwitch, switchFlags, switchRefusal, type SwitchFacts, type SwitchIo } from "./session-switch-ai.js";   // #6520 — 같은 세션 안에서 AI 바꾸기
+import { prepareSwitch, switchFlags, switchRefusal, usableModel, type SwitchFacts, type SwitchIo } from "./session-switch-ai.js";   // #6520 — 같은 세션 안에서 AI 바꾸기
 import { memberExecConfigured } from "./terminal-isolation.js";   // #5925 — 주인 자리 읽기가 주인 uid(중계)인지 게이트웨이 권한(로컬)인지
 import { ownerHomes } from "./harness-io/locate.js";   // #5925 — 남의 세션 복제본은 기록을 내 자리로 복사해 내 이름으로
 import { nodeTranscriptSize, readNodeTranscriptRange } from "./node-chat-transcript.js";   // #5925 — 주인 PC 세션의 기록 받기
@@ -1652,9 +1652,11 @@ function registerSessionCrudRoutes(app: express.Express, auth: express.RequestHa
     const t0 = Date.now();
     const earlierFiles = await switchedFromFiles(convId, me).catch(() => []);
     const done = await prepareSwitch(io, { from, to, cwd: st.dir || "", labelOf, earlierFiles });
-    //  모델 · 추론 강도는 그 AI 로 마지막에 쓴 값이다(새 세션과 같다, #6336). 못 읽으면 그 AI 의 기본값으로 뜬다.
+    //  모델 · 추론 강도는 그 AI 로 마지막에 쓴 값이다(새 세션과 같다, #6336). 못 읽거나 이 컴퓨터가 받지 않는 모델이면 그 AI 의 기본값으로 뜬다.
     const last = (await getLastUsedModels(me).catch(() => ({} as Awaited<ReturnType<typeof getLastUsedModels>>)))[to as "claude" | "codex"];
-    const flags = switchFlags(st.flags, last);
+    const target = HARNESSES.find((h) => h.key === to), lastModel = last?.["--model"] ?? "";
+    const known = !lastModel || !!target?.flags.find((f) => f.name === "--model")?.choices?.includes(lastModel);
+    const flags = switchFlags(st.flags, usableModel(last, target, await sessionModelMenu(to, nodeId, st.owner, !known).catch(() => null)));
     const ok = await switchSessionAi(id, me, { harness: to, flags, convId: done.convId, transcriptPath: done.file, nodeId: nodeId || null, whole: done.whole, prev: { convId, transcriptPath: reported } })
       .catch(async (e) => {
         logger.error({ err: e, id, from, to }, "AI 전환: 장부 교체 실패");
