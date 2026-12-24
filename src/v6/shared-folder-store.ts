@@ -32,6 +32,7 @@ import { logger } from "../log.js";
 import { PROJECT_SUBDIR, LEGACY_SUBDIR, folderVariants } from "../project/project-fs.js";
 import { effectiveViewer, hiddenProjects, PUBLIC_VIEWER, type Viewer } from "./visibility.js";
 import { axisOn } from "./visibility-axes.js";
+import { perTenantState } from "../org/tenant-context.js";
 
 // ── 스키마(멱등·additive) ────────────────────────────────────────────────────
 //  여기서 lazy 하게 보장한다(connectors/run-tracker 와 같은 패턴). 이 기능만 쓰는 테이블 두 개라 v6/schema.ts 의
@@ -304,16 +305,16 @@ export async function assertSessionCwdVisibleTo(viewer: Viewer, rootKey: string,
 // ── 프로젝트 폴더의 '일부공개' 표시(배지 전용) ───────────────────────────────
 //  ⚠ 이건 **접근 판정이 아니다** — 접근은 위 gate.ok 의 프로젝트 축(hiddenProjects)이 한다. 여기서 필요한 건
 //   "나는 볼 수 있지만 전원 공개는 아닌 폴더"를 표시하는 것뿐이라, 뷰어와 무관한 조직 공통 집합이면 충분하다.
-//   그래서 뷰어별 캐시가 아니라 전역 TTL 캐시다(폴더 브라우저는 열어두고 새로고침을 반복하는 화면이다).
+//   그래서 뷰어별 캐시가 아니라 워크스페이스마다 하나인 TTL 캐시다(폴더 브라우저는 열어두고 새로고침을 반복하는 화면이다).
 //  ⚠ 판정을 여기서 손으로 짜지 마라(#1291). 처음엔 리스트 + **직속** 폴더만 보는 SQL 이었는데, 그러면
 //   스페이스▸폴더▸리스트로 걸린 프로젝트에 배지가 안 붙는다 — 즉 잠긴 폴더를 두고 "전원 공개"라고
 //   **말해 주는** 셈이다. 배지가 존재하는 이유가 바로 그 혼동을 없애는 것이라 근사로 넘길 자리가 아니다.
 //   답이 뷰어와 무관하므로 술어 SoT 의 재귀 판정을 PUBLIC_VIEWER 로 한 번 물어 그대로 쓴다(그쪽도 캐시된다).
 const RPF_TTL_MS = 15_000;
-let rpfCache: { at: number; v: Set<string> } | null = null;
+const rpf = perTenantState(() => ({ cache: null as { at: number; v: Set<string> } | null }));
 export async function restrictedProjectFolders(): Promise<Set<string>> {
-  const now = Date.now();
-  if (rpfCache && now - rpfCache.at < RPF_TTL_MS) return rpfCache.v;
+  const own = rpf(), now = Date.now();
+  if (own.cache && now - own.cache.at < RPF_TTL_MS) return own.cache.v;
   let v = new Set<string>();
   try {
     const ids = [...(await hiddenProjects(PUBLIC_VIEWER)).ids];
@@ -323,8 +324,8 @@ export async function restrictedProjectFolders(): Promise<Set<string>> {
          WHERE id = ANY($1::int[]) AND level='project' AND folder IS NOT NULL AND folder <> ''`, [ids]);
       v = new Set(rows.map((r) => String(r.folder)));
     }
-  } catch { v = rpfCache?.v ?? new Set(); }   // 배지 실패는 조용히(접근 판정이 아니다 — 여기서 요청을 죽이지 않는다)
-  rpfCache = { at: now, v };
+  } catch { v = own.cache?.v ?? new Set(); }   // 배지 실패는 조용히(접근 판정이 아니다 — 여기서 요청을 죽이지 않는다)
+  own.cache = { at: now, v };
   return v;
 }
 

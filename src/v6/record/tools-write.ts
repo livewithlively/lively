@@ -11,13 +11,15 @@ import { ONBOARDING_CREATE_NOTE, DEFAULT_KEEPS, fail, missing, pick, num, day, a
 import { isSlackTransport } from "../../org/bridge/plan.js";
 import { limitsToolsValid } from "./denied-tools.js";
 import { choiceDiff, nextChoice, runChoiceOf, type RunChoice } from "./run-setup.js";
-import { normalizeTools, normalizeRoutines, fillRoutines, scheduleOnlyChange, settleAskers, normalizeRequesters, normalizeWrites, effectiveRequesters, personMayRequest, CHARTER_MAX, INSTRUCTIONS_MAX, FEEDBACK_MAX, type Requester, type Routine, type WriteScope } from "./agent-spec.js";
+import { normalizeTools, normalizeRoutines, fillRoutines, scheduleOnlyChange, settleAskers, normalizeRequesters, normalizeWrites, effectiveRequesters, personMayRequest, toolsOffOf, AGENT_TOOLS_OFF_MAX, CHARTER_MAX, INSTRUCTIONS_MAX, FEEDBACK_MAX, type Requester, type Routine, type WriteScope } from "./agent-spec.js";
 import { AGENT_RECORD_APP_ID } from "./enabled.js";
 import { isBuiltinToolName } from "../../mcp/mcp-surface.js";
 import { currentToolName } from "../../mcp/tool-names.js";
 import { isValidCron, parseCron } from "../../scheduler/cron-expr.js";
 import { insertMetricDef, ensureMeasureCron } from "./measure.js";
-import { agentToolNames } from "./agent-run.js";
+import { ALWAYS_TOOLS } from "./access-spec.js";
+import { agentToolNames } from "./agent-tools.js";
+import { CONFIRM_ONLY } from "./confirm-tools.js";
 import { isDefaultAgent } from "./default-agent.js";
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type V = any;   // 입력 · 행에서 꺼낸 값 — 꼴은 도구 정의(spec.ts)와 스키마(v6/schema/record.ts)가 정한다
@@ -216,14 +218,23 @@ export function registerWrites(def: Def): void {
     //  앱(app_id)은 그 에이전트를 돌리는 자리다 — 한 앱이 에이전트 여럿을 돌린다. 실행마다 어느 에이전트인지는 플랫폼이 박는다(ai-runs agent_key → record_agent).
     //   그래서 종전의 «에이전트 하나에 앱 하나» 거절을 두지 않는다(2026-12-01 결정 — 앱 하나가 에이전트 여럿을 돌린다).
     //  설정(일하는 방식 · 손발 · 리듬)은 여기서 받는다 — 바꾸면 다음 실행부터 먹는다(앱 판을 올리지 않는다). 손발을 넓히는 것은 권한이라 사람이 판정한다(authority).
-    const bad: string[] = [];
+    const bad: string[] = [], nowName = (n: unknown): unknown => (typeof n === 'string' ? currentToolName(n) : n), always = (n: unknown): boolean => (ALWAYS_TOOLS as readonly unknown[]).includes(n);
     let tools: string[] | undefined;
-    //  손발은 게이트웨이 도구 전체에서 고른다(#5827 1단계) — 앱 문맥 도구 · 관리자 · 실행 환경 범위 도구 · 기록 도구(늘 켜짐)는 받지 않는다.
+    //  손발은 게이트웨이 도구 전체에서 고른다(#5827 1단계) — 앱 문맥 도구 · 관리자 · 실행 환경 범위 도구 · 기록 도구(늘 켜짐)는 받지 않는다. 어느 실행이나 갖는 도구(ALWAYS_TOOLS)를 적으면 적지 않은 것과 같다.
     if (i.tools !== undefined) {
       const allowed = await agentToolNames();
-      const r = normalizeTools(Array.isArray(i.tools) ? i.tools.map((n: unknown) => (typeof n === 'string' ? currentToolName(n) : n)) : i.tools, (n) => isBuiltinToolName(n) && allowed.has(n)); tools = r.tools; bad.push(...r.errors);
+      const r = normalizeTools(Array.isArray(i.tools) ? i.tools.map(nowName).filter((n) => !always(n)) : i.tools, (n) => isBuiltinToolName(n) && allowed.has(n)); tools = r.tools; bad.push(...r.errors);
     }
-    if (i.like_member !== undefined && (typeof i.like_member !== 'boolean' || !cur || !(await isDefaultAgent(q, cur.id)))) bad.push('like_member(구성원과 같은 기본 도구)는 기본 에이전트에서만 true · false 로 정한다');
+    if (i.like_member !== undefined && typeof i.like_member !== 'boolean') bad.push('like_member(구성원과 같은 기본 도구)는 true · false 로 정한다');
+    //  기본 도구에서 뺄 것(#6818) — 바깥 앱의 도구도 뺀다. 이미 빼 둔 것은 그사이 없어진 도구여도 그대로 받는다(다른 것을 고치는 저장이 막히지 않게).
+    let toolsOff: string[] | undefined;
+    if (i.tools_off !== undefined) {
+      const [mine, { outsideToolNames }] = await Promise.all([agentToolNames(), import('./member-tools.js')]), outside = await outsideToolNames(), had = new Set(toolsOffOf(cur ?? {}));
+      const names = Array.isArray(i.tools_off) ? i.tools_off.map(nowName) : i.tools_off, stuck = Array.isArray(names) ? names.filter(always) : [];
+      if (stuck.length) bad.push(`tools_off 로 뺄 수 없는 도구다(어느 실행이나 갖는다): ${stuck.join(' · ')}`);
+      const r = normalizeTools(Array.isArray(names) ? names.filter((n) => !always(n)) : names, (n) => mine.has(n) || CONFIRM_ONLY.has(n) || outside.has(n) || had.has(n), { field: 'tools_off', max: AGENT_TOOLS_OFF_MAX });
+      toolsOff = r.tools; bad.push(...r.errors);
+    }
     let routines: unknown[] | undefined;
     if (i.routines !== undefined) { const r = normalizeRoutines(fillRoutines(i.routines, cur?.routines), isValidCron), s = settleAskers(r.routines, cur?.routines, c.asker ?? null); routines = s.routines; bad.push(...r.errors, ...s.errors); }
     if (typeof i.charter_md === 'string' && i.charter_md.length > CHARTER_MAX) bad.push(`charter_md 는 ${CHARTER_MAX.toLocaleString()}자까지다(${i.charter_md.length.toLocaleString()}자) — 자세한 방법은 instructions_md 에 적는다`);
@@ -266,8 +277,8 @@ export function registerWrites(def: Def): void {
     if (cur && i.stage === 'retired' && (await isDefaultAgent(q, cur.id))) fail('bad_state', DEFAULT_KEEPS);
     const patch = { ...pick(i, ['name', 'sponsor_member', 'stage', 'charter_md', 'instructions_md']),
       ...(tools !== undefined ? { tools } : {}), ...(routines !== undefined ? { routines } : {}), ...(requesters !== undefined ? { requesters } : {}),
-      ...(writes !== undefined ? { writes } : {}), ...(i.like_member !== undefined ? { like_member: i.like_member } : {}), ...(runSetup !== undefined ? { run_setup: runSetup } : {}) };
-    if (cur && !Object.keys(patch).length) fail('incomplete', '무엇을 고칠지 — name · sponsor_member · stage · charter_md · instructions_md · tools · like_member · routines · requesters · writes · model · effort · node 가운데 하나 이상(지금과 다른 값으로)');
+      ...(writes !== undefined ? { writes } : {}), ...(i.like_member !== undefined ? { like_member: i.like_member } : {}), ...(toolsOff !== undefined ? { tools_off: toolsOff } : {}), ...(runSetup !== undefined ? { run_setup: runSetup } : {}) };
+    if (cur && !Object.keys(patch).length) fail('incomplete', '무엇을 고칠지 — name · sponsor_member · stage · charter_md · instructions_md · tools · like_member · tools_off · routines · requesters · writes · model · effort · node 가운데 하나 이상(지금과 다른 값으로)');
     //  새 에이전트의 요청 관계는 기본 «모두»(대표 결정 — 만들 때 바꿀 수 있다).
     const payload = cur ? { agent_id: cur.id, patch } : { create: { key: i.key, stage: 'learning', requesters: [{ kind: 'all' }], ...patch } };
     const own_schedule = cur && routines && Object.keys(patch).length === 1 ? await ownSchedule(q, c, cur, routines as Routine[]) : null;

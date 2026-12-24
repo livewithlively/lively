@@ -11,7 +11,7 @@ export const ONBOARDING_AGENT_KEY = "team-agent";
 /** key 후보 — 앞의 것이 쓰이고 있으면 다음 것. 이 안에서 못 고르면 만들지 않는다(그런 워크스페이스는 사람이 본다). */
 export const DEFAULT_AGENT_KEYS: readonly string[] = ["liv", "liv-default", ...Array.from({ length: 8 }, (_, i) => `liv-default-${i + 2}`)];
 
-/** 누가 맡긴 일이든 쓰는 손발 — 지식 읽기만. 구성원이 맡긴 일이면 일반 구성원의 AI 가 기본으로 쓰는 도구가 더해진다(member-tools.ts · agent_default.like_member). */
+/** 누가 맡긴 일이든 쓰는 손발 — 지식 읽기만. 구성원이 맡긴 일이면 모든 에이전트처럼 일반 구성원의 AI 가 기본으로 쓰는 도구가 더해진다(member-tools.ts · agent.like_member). */
 export const DEFAULT_AGENT_TOOLS: readonly string[] = ["knowledge_search", "knowledge_get", "knowledge_grep"];
 
 export const DEFAULT_AGENT_CHARTER =

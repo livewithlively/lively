@@ -39,7 +39,7 @@ export async function appBundlePolicyRow(): Promise<Record<string, unknown>> {
   return row && typeof row === "object" ? row as Record<string, unknown> : {};
 }
 
-export interface VersionMetaWrite { origin: AppVersionOrigin; version: string; manifest: unknown; content_hash: string | null; note: string | null; saved_by: string | null }
+export interface VersionMetaWrite { origin: AppVersionOrigin; version: string; manifest: unknown; content_hash: string | null; note: string | null; saved_by: string | null; saved_for?: string | null }
 
 /** 옛 코어 호환 사본 — 판이 옛 상한 안이고 워크스페이스 사본 합이 옛 총량 안이면 그 내용, 아니면 null(사본 없이 간다). */
 async function compatCopy(prep: PreparedBundle): Promise<AppFile[] | null> {
@@ -89,7 +89,7 @@ export async function recordVersion(appId: string, meta: VersionMetaWrite, prep:
 }
 
 /** 「원본 · 릴리스」 판을 지금 깐 릴리스로 고친다(번호 그대로 — store.refreshOriginVersion 머리말). */
-export async function refreshOrigin(appId: string, versionNo: number, meta: Omit<VersionMetaWrite, "origin" | "saved_by">, prep: PreparedBundle): Promise<boolean> {
+export async function refreshOrigin(appId: string, versionNo: number, meta: Omit<VersionMetaWrite, "origin" | "saved_by" | "saved_for">, prep: PreparedBundle): Promise<boolean> {
   const kind = defaultBlobStoreKind();
   await persistChecked(kind, prep);
   const compat = await compatCopy(prep);

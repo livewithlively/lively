@@ -281,7 +281,6 @@ const sh = (cmd, args = [], { cwd = SB, allowFail = false } = {}) => {
     const at = (files, platform) => gitAuthPlace("git.example.com", { platform, home: "/h", exists: (p) => files.includes(p) });
     check("⑩ gitAuthPlace: 내려 준 ssh 키(id_lively_<호스트>)가 있으면 박스",
       at([join("/h", ".ssh", "id_lively_git_example_com")], "linux") === "box" && at([join("/h", ".ssh", "id_lively_git_example_com")], "darwin") === "box", "판정 오류");
-    check("⑩ gitAuthPlace: 내려 준 https 자격이 있으면 박스", at([join("/h", ".lively", "git-credentials")], "linux") === "box", "판정 오류");
     check("⑩ gitAuthPlace: 없으면 macOS·Windows 는 내 PC, Linux 는 모름",
       at([], "darwin") === "pc" && at([], "win32") === "pc" && at([], "linux") === "unknown", [at([], "darwin"), at([], "win32"), at([], "linux")].join(","));
     // classifySshProbe — [종료코드, 출력, 기대]

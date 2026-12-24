@@ -355,7 +355,7 @@ try {
   const v1 = { pending: await view(v1p.json?.change_request_id, loginS), create: await view(v1c.json?.change_request_id, loginO), applied: await view(v1a.change_request_id, loginO) };
   chk("V1 판정 한 줄 — 고치기는 «전 → 뒤» 와 손발 · 리듬을 사람의 말로, 만들기는 이름 · 책임자의 표시 이름으로, 판정이 끝난 것은 바뀐 뒤 값만",
     v1p.json?.status === "proposed" && v1c.json?.status === "proposed"
-      && v1.pending === "에이전트를 고친다 — 단계 파악하는 중 → 멈춤 · 손발 고르지 않음 → knowledge_search · 리듬 더함 «주간 회고» / 끔 «아침 확인»"
+      && v1.pending === "에이전트를 고친다 — 단계 파악하는 중 → 멈춤 · 더한 손발 없음 → knowledge_search · 리듬 더함 «주간 회고» / 끔 «아침 확인»"
       && v1.create === "새 에이전트를 만든다: «새내기» — 책임자 책임자 · 단계 파악하는 중 · 요청 모두" && v1.applied === "에이전트를 고친다 — 이름 «카드2»",
     { v1p: [v1p.status, v1p.json?.status, v1p.json?.code], v1c: [v1c.status, v1c.json?.status], v1a: v1a.status, v1 });
 } catch (e) {

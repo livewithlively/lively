@@ -14,9 +14,10 @@
 //   · 증분 after:<n> 은 UNIX 초 + day 단위(coarse). Date.parse 가 ISO tz offset 을 존중해 UTC epoch ms 를 주므로 /1000 = 진짜 UTC epoch 초.
 //   · occurred_at 은 internalDate(서버 권위 ms epoch)에서 — Date 헤더(스푸핑·누락 가능)보다 신뢰.
 import type { Connector, RawItem, BackfillOpts } from "./types.js";
-import { resolveConnectorConfig } from "./config.js";
+import { boundCollector, resolveConnectorConfig } from "./config.js";
 import { googleAccessToken } from "./google-auth.js";
 import { stripHtml } from "./gmail-html.js";
+import { perTenantState } from "../org/tenant-context.js";
 
 // ── 상수 ───────────────────────────────────────────────────────────────────
 const API_BASE = "https://gmail.googleapis.com/gmail/v1";
@@ -175,9 +176,10 @@ export function pickMailLabel(labelIds: readonly string[] | undefined, labelName
 
 // 라벨 id → 표시 이름. 런당 **1회**만 부른다(메시지마다 부르지 않는다 — 라벨은 수십 개고 거의 안 변한다).
 //  실패는 삼킨다: 채널이 없다고 수집이 멈출 이유는 없다(빈 맵 = 채널 없음으로 수렴).
-let labelNamesCache: Map<string, string> | null = null;
+const labelNames = perTenantState(() => new Map<number, Map<string, string>>());   // 수집기마다 메일함이 다르다
 async function loadLabelNames(): Promise<Map<string, string>> {
-  if (labelNamesCache) return labelNamesCache;
+  const known = labelNames(), box = boundCollector()?.id ?? 0, hit = known.get(box);
+  if (hit) return hit;
   const m = new Map<string, string>();
   try {
     const r = (await gmailFetch("/users/me/labels")) as { labels?: Array<{ id?: string; name?: string }> };
@@ -185,7 +187,7 @@ async function loadLabelNames(): Promise<Map<string, string>> {
   } catch (e) {
     console.warn(`gmail: 라벨 목록 조회 실패 — 채널 없이 진행합니다: ${(e as Error).message}`);
   }
-  labelNamesCache = m;
+  known.set(box, m);
   return m;
 }
 

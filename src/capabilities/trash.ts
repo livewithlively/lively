@@ -166,7 +166,7 @@ const contentRestore: Capability = {
     "삭제된 항목을 감사 스냅샷(마지막 delete 의 before)으로 재적재한다. entity=knowledge|project|category|source, " +
     "key=name(지식)|id(프로젝트/카테고리/자료). 본문/메타는 삭제 시점 그대로 복구되고, 복원 사실은 감사 op='restore' 로 남는다. " +
     "⚠ 자식·연결(카테고리/프로젝트/활동 링크 등)은 삭제 시 cascade 됐으므로 복원되지 않는다(본체만). " +
-    "⚠ 사람이 정한다 — AI 가 스스로 부르면 403. 메신저의 1:1 대화에서 도는 기본 에이전트가 부르면 본인에게 확인 단추가 가고, 누르면 되살아난다. 카테고리 복원은 context 권한이 필요하다.",
+    "⚠ 사람이 정한다 — AI 가 스스로 부르면 403. 에이전트가 메신저의 1:1 대화에서 부르면 부탁한 사람에게 확인 단추가 가고, 정해 둔 업무에서 부르면 책임자의 판정함에 남는다. 허락하면 되살아난다. 카테고리 복원은 context 권한이 필요하다.",
   scope: "memory",
   input: { entity: z.enum(ENTITIES), key: z.string().min(1) },
   expose: {
