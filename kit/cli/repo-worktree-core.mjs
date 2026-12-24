@@ -268,8 +268,8 @@ function gitFail(stderr) {
 // 인증 실패 안내(#1077) — git 은 'Permission denied (publickey)' / 'could not read Username' 까지만 말하고
 //  **그걸 어떻게 푸는지**는 말해주지 않는다. 그래서 실패 그 자리에서 정규 경로를 알려준다.
 //  정규 경로는 **주소의 종류와 자리**에 따라 다르다:
-//   · https 주소 — 어디서나 «라이블리에 등록한 내 HTTPS 토큰» 이 정규 경로다. 박스에서는 게이트웨이가 홈에 내려 두고
-//     (git-credential-materialize.ts), 그 밖(내 PC)에서는 이 도구가 git 을 띄울 때 받아 온다(아래 leaseFor). 안내는
+//   · https 주소 — 어디서나 «라이블리에 등록한 내 HTTPS 토큰» 이 정규 경로다. 이 도구가 git 을 띄울 때 받아 온다(아래 leaseFor).
+//     샌드박스에서는 그것이 없거나 거절돼 그 홈의 git 설정으로 넘어가도, 거기 걸린 도우미가 서버에 묻는다(lively-credential.mjs). 안내는
 //     «받아 오기가 어떻게 끝났나»(lease.state)로 고른다 — 등록이 없는지 · 등록한 토큰이 거절됐는지 · 받아 오지 못했는지.
 //   · ssh 주소 + 라이블리 박스 — 자격을 DB 에 두고 게이트웨이가 홈에 materialize 한다(me_git_credential_set {kind:"ssh"}).
 //     셸 ssh-keygen 우회는 되긴 하지만 관리탭 가시성·오프보딩 회수·재프로비저닝 복원에서 전부 빠지므로 말린다.
@@ -316,14 +316,13 @@ function noteHostOf(url) {
   return sshTargetOf(url)?.host || (isSshName(raw) ? raw : "");
 }
 
-// 이 컴퓨터가 라이블리 박스인가 — 게이트웨이가 그 호스트 자격을 이 홈에 내려 줬으면(materialize 산출물) 박스다.
+// 이 컴퓨터가 라이블리 박스인가 — 게이트웨이가 그 호스트의 SSH 키를 이 홈에 내려 줬으면(materialize 산출물) 박스다.
 //  내려 준 게 없으면 OS 로 가른다: 격리 박스는 Linux 전용이라(git-credential-materialize.ts) macOS·Windows 는 내 PC 다.
-//  Linux 인데 내려 준 게 없으면(자격 미등록 박스 · 리눅스 PC) 가를 수 없다 → "unknown" — 안내가 두 길을 다 적는다.
+//  Linux 인데 내려 준 게 없으면(SSH 키를 등록하지 않은 박스 · 리눅스 PC) 가를 수 없다 → "unknown" — 안내가 두 길을 다 적는다.
 //  파일 이름 규칙은 materialize 쪽 safeHost 와 같아야 한다(영숫자 밖은 '_'). (export=테스트용)
 export function gitAuthPlace(host, { platform = process.platform, home = homedir(), exists = existsSync } = {}) {
   const h = String(host || "").toLowerCase().replace(/[^a-z0-9]+/g, "_");
   if (h && exists(join(home, ".ssh", `id_lively_${h}`))) return "box";
-  if (exists(join(home, ".lively", "git-credentials"))) return "box";
   return platform === "linux" ? "unknown" : "pc";
 }
 
@@ -374,7 +373,7 @@ export function authNote(stderr, url, place = gitAuthPlace(noteHostOf(url)), lea
       + ` 터미널에서 ${target ? `\`${sshProbeCmd(target)}\` 를 한 번 실행해` : "그 호스트에 ssh 로 한 번 접속해"} 지문을 ${h} 관리자가 알려 준 값과 대조하고 yes 로 받아 두면 됩니다.`;
   }
   if (!AUTH_FAIL_RE.test(stderr || "")) return "";
-  //  https 주소 — 등록한 HTTPS 토큰이 어디서나 정규 경로다(박스는 홈에 내려 둔 것 · 그 밖은 이 도구가 받아 온 것).
+  //  https 주소 — 등록한 HTTPS 토큰이 어디서나 정규 경로다(위 머리말).
   if (isHttpUrl(url)) return httpsAuthNote(h, host, lease);
   const box = ` \`me_git_credential_set {kind:"ssh"${host ? `, host:"${host}"` : ""}}\` 로 등록하면(웹은 [내 설정 ▸ 레포 접근 ▸ git 인증 관리])`
     + ` 공개키가 나옵니다 — 그 공개키를 ${h} 계정에 등록하면 바로 됩니다.`

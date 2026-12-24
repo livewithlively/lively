@@ -23,7 +23,7 @@ export {
 } from "./tmux-exec.js";
 export {
   memberOsUser, resolveRootPath, rootRelOf, profileConfigDir, resolveProfileConfigDir, profileStatus, profileStatusFor,
-  provisionProfile, provisionMemberOs, memberOsStatus, aiAccountStatus, aiAccountLogout, ensureMemberOsUser,
+  provisionProfile, provisionMemberOs, memberOsStatus, reachableMemberHome, aiAccountStatus, aiAccountLogout, ensureMemberOsUser,
   sessionOsUser, userOsUser, harnessHasCredential, harnessLoginProbe, aiLoginCheck, memberOsState, memberProvisioning, clearProvisionFailure, type AiAccountStatus, type AiLoginCheck,
   type MemberOsState,
 } from "./profiles.js";
