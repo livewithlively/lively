@@ -53,7 +53,8 @@ function unwanted(source, input) {
   return !texts.some((t) => w.re.test(t));
 }
 
-const IDLE_ENV = /^[ \t]*(?:\/\/|\*)[^\n]*?\blively-hook-idle-env\s*:\s*([A-Z][A-Z0-9_]*)=([\w.-]+)[ \t]*(?:[—–][^\n]*)?$/m;
+//  주석 줄의 첫 말이어야 한다 — 쓰는 법을 옮겨 적은 주석(`// 예: // lively-hook-idle-env: …`)이 그 훅을 재우지 않게. 까닭은 띄어쓰기 + 줄표 뒤에.
+const IDLE_ENV = /^[ \t]*(?:\/\/|\*)[ \t]*lively-hook-idle-env[ \t]*:[ \t]*([A-Z][A-Z0-9_]*)=([\w.-]+)(?:[ \t]+[—–-][^\n]*)?[ \t]*$/m;
 function idleByEnv(source, env) {
   const m = IDLE_ENV.exec(String(source || ""));
   return !!m && String(env[m[1]] || "").trim().toLowerCase() === m[2].toLowerCase();

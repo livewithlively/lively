@@ -133,8 +133,15 @@ function second({ ms = 60_000, events = ["PostToolUse"], paths, raw, event = "Po
   check("E4 앞뒤 공백 · 대소문자는 가리지 않는다", idle(" Colocated ") && idle("COLOCATED"), "돌았다");
   const others = [undefined, "", "detached", "colocated2", "co-located", "true"].filter((v) => idle(v));
   check("E5 비었거나 다른 값이면 돈다", others.length === 0, JSON.stringify(others));
-  const broken = ["// lively-hook-idle-env: LVLY_STORAGE_LOCALITY\n", "// lively-hook-idle-env: LVLY_STORAGE_LOCALITY=\n", "// lively-hook-idle-env: =colocated\n", "// lively-hook-idle-env: OTHER=colocated\n", 'const t = "lively-hook-idle-env: LVLY_STORAGE_LOCALITY=colocated";\n'].filter((s) => idle("colocated", s));
-  check("E6 표시를 읽을 수 없거나 주석이 아니면 돈다", broken.length === 0, JSON.stringify(broken));
+  const broken = ["// lively-hook-idle-env: LVLY_STORAGE_LOCALITY\n", "// lively-hook-idle-env: LVLY_STORAGE_LOCALITY=\n", "// lively-hook-idle-env: =colocated\n", "// lively-hook-idle-env: OTHER=colocated\n",
+    "const t = `\nlively-hook-idle-env: LVLY_STORAGE_LOCALITY=colocated\n`;\n",                       // 주석이 아닌 줄
+    "// 예: // lively-hook-idle-env: LVLY_STORAGE_LOCALITY=colocated\n",                               // 쓰는 법을 옮겨 적은 주석
+    "// lively-hook-idle-env: LVLY_STORAGE_LOCALITY=colocated 줄표 없이 붙은 말\n",
+    "// lively-hook-idle-env: LVLY_STORAGE_LOCALITY=colocated-x 다른 값\n",
+    "// lively-hook-idle-env:\n// LVLY_STORAGE_LOCALITY=colocated\n"].filter((s) => idle("colocated", s));
+  check("E6 표시를 읽을 수 없거나 주석의 첫 말이 아니면 돈다", broken.length === 0, JSON.stringify(broken));
+  const read = ["", " — 까닭", " – 까닭", " - 까닭", "  "].flatMap((t) => ["// ", "//", " * "].map((c) => `${c}lively-hook-idle-env: LVLY_STORAGE_LOCALITY=colocated${t}\n`)).filter((s) => !idle("colocated", s));
+  check("E7 까닭은 붙여도 안 붙여도 되고 줄표 모양을 가리지 않는다", read.length === 0, JSON.stringify(read));
 }
 
 // ── 시드 훅 — 조건이 본문의 판정보다 좁지 않다(좁으면 할 일이 있는데 안 뜬다) ──
