@@ -12,6 +12,7 @@ import { z } from "zod";
 import { HttpError, parseId } from "./rest-util.js";
 import type { Capability, CapabilityCtx } from "./types.js";
 import type { LivelyUser } from "../context.js";
+import { perTenantState } from "../org/tenant-context.js";
 import {
   listTeams, getTeam, createTeam, updateTeam, deleteTeam,
   setTeamMembers, anyTeamGrant, setTeamKind, setTeamAccess, isTeamKind, type TeamKind, type TeamRow,
@@ -75,7 +76,7 @@ async function applyAccess(id: number, input: AccessInput, user: LivelyUser, ctx
   const next = { role: input.role === undefined ? now.role : input.role, grants: input.grants === undefined ? now.grants : input.grants };
   assertGivable(user, teamGrants(next));
   const row = await setTeamAccess(id, next, writeCtxOf(user, ctx));
-  tgAt = 0;   // 팀이 방금 권한 주체가 됐을 수 있다 — 팀 쓰기 게이트의 캐시를 버린다
+  grantSeen().at = 0;   // 팀이 방금 권한 주체가 됐을 수 있다 — 팀 쓰기 게이트의 캐시를 버린다
   return row;
 }
 const ACCESS_ROLE_DESC = "이 팀의 구성원이 함께 받는 역할(guest|member|admin|owner) — 역할을 받은 구성원에게만 더해진다(옛 방식 구성원에게는 효과 없음). null = 없음. 관리자만";
@@ -88,14 +89,14 @@ function parseKey(v: unknown): string {
 }
 // 팀이 실제로 접근권한의 주체가 됐나(판정은 team-store.anyTeamGrant) — 팀 grant 가 하나라도 있으면 팀 편집 = 권한 편집이다.
 //  판정 불가면 닫는 쪽(admin 요구). 30초 캐시 — 쓰기 경로라 호출 빈도가 낮다.
-let tgAt = 0, tgAny = false;
+const grantSeen = perTenantState(() => ({ at: 0, any: false }));
 async function anyTeamGrantCached(): Promise<boolean> {
-  const now = Date.now();
-  if (now - tgAt < 30_000) return tgAny;
+  const own = grantSeen(), now = Date.now();
+  if (now - own.at < 30_000) return own.any;
   try {
-    tgAny = await anyTeamGrant(); tgAt = now;
-  } catch { tgAny = true; }
-  return tgAny;
+    own.any = await anyTeamGrant(); own.at = now;
+  } catch { own.any = true; }
+  return own.any;
 }
 
 /** 팀 쓰기 게이트 — grant 가 생긴 뒤로는 admin 만. 각 쓰기 핸들러 첫 줄에서 부른다. */

@@ -15,7 +15,8 @@
 // ⚠ 증분 since / folders id 는 q 문자열에 보간되므로 STRICT 검증(인젝션 가드) — 형식 불일치면 해당 절을 생략한다.
 import { Readable } from "node:stream";
 import type { Connector, RawItem, BackfillOpts } from "./types.js";
-import { resolveConnectorConfig } from "./config.js";
+import { boundCollector, resolveConnectorConfig } from "./config.js";
+import { perTenantState } from "../org/tenant-context.js";
 import { googleAccessToken } from "./google-auth.js";
 import { extractOoxml, printableRatio, ooxmlKindFromMime } from "./ooxml.js";
 import { makeProgressLogger } from "./progress-log.js";
@@ -311,11 +312,11 @@ export async function gdriveFetchArtifact(
 
 // 폴더 id → 폴더명 (#2416). 파일마다 부르지 않고 **폴더당 1회**만 조회해 캐시한다(폴더 수는 파일 수보다 훨씬 적다).
 //  실패·부재는 빈 문자열로 수렴 — 채널을 못 정했다고 파일 수집을 멈추지 않는다.
-const folderNameCache = new Map<string, string>();
+const folderNames = perTenantState(() => new Map<string, string>());   // 읽을 수 있는 폴더는 계정마다 다르다(수집기 번호 + 폴더 id)
 async function folderNameOf(id: string | undefined): Promise<string> {
   const fid = String(id ?? "").trim();
   if (!fid || !DRIVE_ID.test(fid)) return "";
-  const hit = folderNameCache.get(fid);
+  const known = folderNames(), key = `${boundCollector()?.id ?? ""}:${fid}`, hit = known.get(key);
   if (hit !== undefined) return hit;
   let name = "";
   try {
@@ -327,7 +328,7 @@ async function folderNameOf(id: string | undefined): Promise<string> {
   } catch (e) {
     console.warn(`gdrive: 폴더명 조회 실패(채널 없이 진행) ${fid}: ${(e as Error).message}`);
   }
-  folderNameCache.set(fid, name);   // 실패도 캐시 — 같은 폴더로 매번 재시도하지 않는다
+  known.set(key, name);   // 실패도 캐시 — 같은 폴더로 매번 재시도하지 않는다
   return name;
 }
 

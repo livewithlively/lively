@@ -10,9 +10,10 @@
 //  ⚠ 캐시: 인증 핫패스에서 호출되므로 org 프로필 조회를 60초 메모한다. 게이트웨이 주소가 바뀌는 건
 //   운영 이벤트(재배포·프로필 수정)라 60초 지연은 무해하다.
 import { gatewayUrl } from "../gateway-url.js";
+import { perTenantState } from "../org/tenant-context.js";
 
 const TTL_MS = 60_000;
-let memo: { at: number; ids: ResourceIds | null } | null = null;
+const state = perTenantState(() => ({ memo: null as { at: number; ids: ResourceIds | null } | null }));   // 주소는 워크스페이스마다 다르다
 
 export interface ResourceIds {
   base: string; // 예: https://dev.lvly.io
@@ -35,17 +36,17 @@ export function normalizeResource(raw: string): string {
 }
 
 export async function resourceIds(): Promise<ResourceIds | null> {
-  const now = Date.now();
-  if (memo && now - memo.at < TTL_MS) return memo.ids;
+  const own = state(), now = Date.now();
+  if (own.memo && now - own.memo.at < TTL_MS) return own.memo.ids;
   const base = await gatewayUrl();
   const ids = base ? { base: normalizeResource(base), mcp: normalizeResource(`${base}/mcp`) } : null;
-  memo = { at: now, ids };
+  own.memo = { at: now, ids };
   return ids;
 }
 
 // 테스트·주소 변경 직후용. 운영 코드가 부르지 않는다(캐시가 스스로 만료).
 export function resetResourceIdCache(): void {
-  memo = null;
+  state().memo = null;
 }
 
 // 토큰에 박힌 resource 가 '우리 앞으로 발급된 것'인가.

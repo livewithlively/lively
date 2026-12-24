@@ -4,16 +4,17 @@
 import { assumeRole, resolveGatewayBaseCreds } from "./aws-broker.js";
 import { resolveMemberSecret } from "../../org/credentials/member-secret-store.js";
 import type { AwsCreds } from "./aws-sigv4.js";
+import { perTenantState } from "../../org/tenant-context.js";
 
 export interface MemberAwsCreds { creds: AwsCreds; region: string; service: string }
 
 interface CacheEntry { v: MemberAwsCreds; expEpochMs: number }
-const cache = new Map<string, CacheEntry>();
+const memory = perTenantState(() => new Map<string, CacheEntry>());   // 구성원 id 는 워크스페이스마다 겹친다
 const SKEW_MS = 60000; // 만료 1분 전 갱신(요청 중 만료 방지)
 
 // aws_role_arn 자격 meta: role_arn, region, external_id?, service?(기본 execute-api). role 등록은 org_credential(admin) 전용.
 export async function assumeMemberRole(memberId: string, scopeKey = ""): Promise<MemberAwsCreds> {
-  const key = memberId + " " + scopeKey;
+  const cache = memory(), key = memberId + " " + scopeKey;
   const hit = cache.get(key);
   if (hit && hit.expEpochMs > Date.now() + SKEW_MS) return hit.v;
   // per-user 오버라이드 체인: 멤버 오버라이드(관리자 지정 owner=member) 우선 → org 디폴트. 멤버 self-set 은 거부돼 안전(오버라이드=admin 전용).

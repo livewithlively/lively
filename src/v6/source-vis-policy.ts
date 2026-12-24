@@ -17,6 +17,7 @@ import { itemsPool } from "../db/client.js";
 import { logger } from "../log.js";
 import { axisOn } from "./visibility-axes.js";
 import type pg from "pg";
+import { perTenantState } from "../org/tenant-context.js";
 
 export interface SourceVisRule {
   id: number;
@@ -36,12 +37,12 @@ export interface ResolvedSourceVis {
 const OPEN: ResolvedSourceVis = { visibility: "open", members: [], ruleId: null };
 const TTL_MS = 30_000;
 const GRACE_MS = 5 * 60_000;
-let cache: { v: SourceVisRule[]; at: number; ok: number } | null = null;
+const state = perTenantState(() => ({ cache: null as { v: SourceVisRule[]; at: number; ok: number } | null }));
 
 /** 규칙 전체(캐시). 실패 시 유예 안이면 옛 값, 아니면 throw — 호출부가 fail-closed 로 판단한다. */
 export async function sourceVisRules(): Promise<SourceVisRule[]> {
-  const now = Date.now();
-  if (cache && now - cache.at < TTL_MS) return cache.v;
+  const own = state(), now = Date.now();
+  if (own.cache && now - own.cache.at < TTL_MS) return own.cache.v;
   try {
     const { rows } = await itemsPool.query(`
       SELECT p.id, p.match_system, p.match_channel, p.visibility, p.priority,
@@ -58,16 +59,16 @@ export async function sourceVisRules(): Promise<SourceVisRule[]> {
       priority: Number(r.priority ?? 0),
       members: (r.members ?? []) as SourceVisRule["members"],
     }));
-    cache = { v, at: now, ok: now };
+    own.cache = { v, at: now, ok: now };
     return v;
   } catch (e) {
-    if (cache && now - cache.ok < GRACE_MS) { cache.at = now; return cache.v; }
+    if (own.cache && now - own.cache.ok < GRACE_MS) { own.cache.at = now; return own.cache.v; }
     logger.warn({ err: (e as Error)?.message }, "[source-vis] 정책 조회 실패 — 수집물을 닫는 쪽으로 처리한다");
     throw e;
   }
 }
 
-export function invalidateSourceVisRules(): void { cache = null; }
+export function invalidateSourceVisRules(): void { state().cache = null; }
 
 /**
  * 이 자료가 태어날 때 가질 공개범위.

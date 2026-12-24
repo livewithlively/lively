@@ -13,7 +13,7 @@ import { sourceVisSql } from "../source-store.js";
 import { privateProjectSql, visibleListIds } from "../visibility.js";
 import { axisOn } from "../visibility-axes.js";
 import { memberHasDbSource } from "../../org/store/db-source-grants.js";
-import { listSourceConfigs } from "../../db/sources.js";
+import { listSourceConfigs, refreshSources } from "../../db/sources.js";
 import type { Requester } from "./agent-spec.js";
 
 export const EXPOSURE_PEOPLE_MAX = 200;
@@ -166,6 +166,7 @@ export async function exposureOf(agentMemberId: string, direct: readonly string[
   // 데이터소스 지정
   const dbSources: string[] = [];
   const agentSources: string[] = [];
+  await refreshSources();
   for (const s of listSourceConfigs()) if (await memberHasDbSource(agentMemberId, s.name)) agentSources.push(s.name);
   for (const s of agentSources) {
     let any = false;

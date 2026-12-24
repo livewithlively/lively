@@ -66,7 +66,7 @@ import { recordUsage } from "./usage-store.js"; // 세션 사용량(rate-limit �
 import { sessionPrompts, searchPrompts, searchPromptsHybrid } from "./terminal-transcript.js";
 import { activeEmbeddingProvider } from "../v6/search-util.js";
 import { setupPtyUpgrade } from "./terminal-pty-upgrade.js";   // #2165 — 테넌시를 아는 업그레이드 핸들러는 게이트웨이 전용 모듈
-import { type TicketLookup } from "./terminal-pty.js";
+import { issueTicket, lookupTicket, TICKET_COOKIE, TICKET_TTL_MS } from "./ticket.js";
 import { registerTerminalFiles } from "./terminal-files.js";
 import { listMembers, getRuntimeConfig } from "../org/store.js";
 import { isProjectSessionDir } from "../project/project-fs.js";
@@ -265,29 +265,7 @@ async function carryAsksToRestored(oldId: string, newId: string): Promise<void> 
 // (#3626) themeOf · prepareRemoteAppSession · relayNodeOp 는 세션 생성 관문(session-launch.ts)으로 옮겼다 —
 //  홈·프로젝트 두 입구가 같은 것을 쓴다.
 
-const COOKIE = "lively_term";
 const PREFIX = "/terminal";
-const TICKET_TTL_MS = 12 * 60 * 60 * 1000; // 12h
-
-// 인메모리 티켓 — 재기동 시 비워짐(도그푸드 OK). ticket -> { userId, exp(epoch ms) }.
-const tickets = new Map<string, { userId: string; exp: number }>();
-function issueTicket(userId: string): string {
-  const t = crypto.randomBytes(18).toString("hex");
-  tickets.set(t, { userId, exp: Date.now() + TICKET_TTL_MS });
-  return t;
-}
-const lookupTicket: TicketLookup = (cookieHeader) => {
-  if (!cookieHeader) return null;
-  for (const part of cookieHeader.split(";")) {
-    const eq = part.indexOf("=");
-    if (eq < 0 || part.slice(0, eq).trim() !== COOKIE) continue;
-    const key = part.slice(eq + 1).trim();
-    const rec = tickets.get(key);
-    if (rec && rec.exp > Date.now()) return { userId: rec.userId };
-    if (rec) tickets.delete(key);
-  }
-  return null;
-};
 
 /**
  * 세션 스코프 거부 문구 — **존재를 확인해 주지 않는다**(#1876 S3 / D3 "링크만 알면 열리는 경로를 막는다").
@@ -428,7 +406,7 @@ function registerTicketProfileRoutes(app: express.Express, auth: express.Request
     const uid = idOf(userOf(req));
     if (!uid) { res.status(403).json({ error: "no user identity" }); return; }
     const t = issueTicket(uid);
-    res.setHeader("Set-Cookie", `${COOKIE}=${t}; HttpOnly; Path=${PREFIX}; SameSite=Lax; Max-Age=${Math.floor(TICKET_TTL_MS / 1000)}`);
+    res.setHeader("Set-Cookie", `${TICKET_COOKIE}=${t}; HttpOnly; Path=${PREFIX}; SameSite=Lax; Max-Age=${Math.floor(TICKET_TTL_MS / 1000)}`);
     res.setHeader("Cache-Control", "no-store");
     res.json({ ok: true });
   });

@@ -55,6 +55,28 @@ export function withTenant<T>(t: TenantContext, fn: () => T): T {
   return store.run(t, fn);
 }
 
+/**
+ * 문맥이 없을 때의 열쇠 = db/tenant-column.ts 의 SINGLE_TENANT_ID. 셀프호스트 다중 워크스페이스의 기본 워크스페이스는 문맥 없이도, 이 id 의
+ *  문맥으로도 불리므로 둘이 한 벌을 봐야 한다(이 파일은 데이터베이스를 싣지 않으려고 값을 따로 적는다. 같은지는 tenant-scope.test.ts 가 본다).
+ */
+const SOLO = "00000000-0000-0000-0000-000000000000";
+/**
+ * 워크스페이스마다 따로 두는 기억. 한 프로세스가 여러 워크스페이스를 맡는 배포가 있으므로, 모듈이 기억하는 값이
+ *  워크스페이스마다 다르면(설정 · 정책 · 연결 · 구성원 id 나 이름으로 찾는 것) 모듈 전역 변수(`let` · `Map`) 대신 이것을 쓴다.
+ *  `const state = perTenantState(() => ({ … }))` 로 두고 쓰는 자리마다 `state()` 로 꺼낸다. 문맥이 없으면(단일 테넌트 배포 · 부팅) 한 벌이다.
+ *  `state.forgetAll()` 은 배포 전체의 일(스키마가 바뀜 등)로 모두가 잊어야 할 때만 쓴다.
+ */
+export function perTenantState<T>(make: () => T): { (): T; forgetAll(): void } {
+  const all = new Map<string, { v: T }>();
+  const state = (): T => {
+    const id = currentTenant()?.id ?? SOLO;
+    let own = all.get(id);
+    if (!own) all.set(id, own = { v: make() });
+    return own.v;
+  };
+  return Object.assign(state, { forgetAll: () => all.clear() });
+}
+
 // ── 본 테넌트(slug → id) ─────────────────────────────────────────────────────
 //  매니지드의 테넌트 id 는 관리 평면(CP)이 요청 머리로 준다 — 게이트웨이는 slug 만으로는 id 를 모른다.
 //  인증된 요청(공유 비밀을 통과한 머리)에서 본 짝을 기억해, 다른 워크스페이스의 요청 중에 정해진 워크스페이스의 문맥을 열어야 할 때 쓴다
