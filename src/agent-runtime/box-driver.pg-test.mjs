@@ -633,6 +633,11 @@ const lost={
     await w.say("이어서 해줘","queued"); assert.equal(await takeOver(await leaseOf(w.id),true),"started");
     assert.equal(await w.stage(),"running"); assert.deepEqual((await w.inbox()).map(([s])=>s),["queued","queued"]);
   },
+  "사람이 버린 세션은 하던 일이 있어도 끊겼다고 중앙이 되살리지 않는다. 말을 걸거나 중앙을 고르면 잇는다":async()=>{
+    const w=await world({at:"mac"}), a=await w.driver.resolve(w.id); await grantLease(itemsPool,a); await w.driver.confirm(w.id); Object.assign(w.backend,{discarded:async run=>run===w.id,pendingWork:async()=>true});
+    w.mac.online=false; await w.lease(-60_000); assert.equal(await takeOver(await leaseOf(w.id)),"idle"); assert.equal(await w.stage(),undefined); assert.equal((await leaseOf(w.id)).state.waiting,"idle","되풀이해 보지 않는다");
+    assert.equal(await takeOver(await leaseOf(w.id),true),"started"); assert.equal(await w.stage(),"running"); assert.ok(w.central.alive(w.id));
+  },
   "쓰지 않아 꺼 둔 컴퓨터의 세션은 줄 선 말이 있어도 중앙이 가져가지 않고, 끊겼다고 하지도 않는다. 사람이 중앙을 고르면 잇는다":async()=>{
     const w=await world({at:"mac"}), a=await w.driver.resolve(w.id); await grantLease(itemsPool,a); await w.driver.confirm(w.id); Object.assign(w.backend,{resting:async p=>p.id===w.mac.place.id && w.mac.resting,pendingWork:async()=>true});
     Object.assign(w.mac,{online:false,resting:true}); await w.lease(-60_000); await w.say("이어서 해줘","queued"); assert.equal(await takeOver(await leaseOf(w.id)),"idle"); assert.equal(await w.stage(),undefined); assert.equal((await placeStatus(w.id,w.owner)).guard.overdue,false);
