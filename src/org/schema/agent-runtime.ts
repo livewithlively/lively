@@ -61,7 +61,7 @@ export async function initAgentRuntime(pool: Pool): Promise<void> {
   `);
   await pool.query(`CREATE INDEX IF NOT EXISTS org_execution_lease_due_idx ON org_execution_lease(lease_until) WHERE revoked_at IS NULL`);
 
-  // #6704. 턴이 끝날 때마다 중앙 원본과 대조해 확정한 지점. 대화·파일 원문은 담지 않고 판의 지문과 위치만 둔다.
+  // #6704. 턴이 끝날 때마다, 긴 턴이면 도는 도중에도 중앙 원본과 대조해 확정한 지점. 대화·파일 원문은 담지 않고 판의 지문과 위치만 둔다.
   await pool.query(`
     CREATE TABLE IF NOT EXISTS org_execution_confirm (
       id BIGSERIAL PRIMARY KEY,

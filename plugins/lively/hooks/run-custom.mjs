@@ -42,6 +42,7 @@ import { workspaceCreds, inScopeNow, startedOutside, clearStartedOutside, sessio
 import { isInjectedPrompt } from "./prompt-origin.mjs";
 import { reportStopHold } from "./stop-hold.mjs";
 import { before as beforeEffect, after as afterEffect } from "./effect-gate.mjs";   // #6704
+import { hold as holdForSave, point as askSave } from "./save-point.mjs";   // #6706
 import { nothingToDo, idleFileOf, prepareIdleDir, sweepIdle } from "./hook-skip.mjs";   // #6793 — 할 일이 없는 훅은 띄우지 않는다
 import { nestedRun, orgHookEnv } from "./nested-run.mjs";   // #6123 — 사람 세션 안의 비대화 실행은 조직 훅에 «사람의 작업 세션» 이 아니다
 
@@ -996,6 +997,20 @@ async function postEffect(body, timeoutMs) {
   } catch { return null; }
 }
 
+//  #6706 — 턴이 끝날 때 도는 조직 훅 하나를 지금 돌린다. 첫 턴이 길면 그 대화의 기록이 아직 올라가지 않아 도중에 저장할 데가 없다. 기록할지, 어떻게 올릴지는 그 훅이
+//   평소처럼 정한다. 이 러너를 Stop 으로 다시 불러(LIVELY_HOOK_ONLY) 범위 · 모드 · 목록의 판정도 평소와 같다.
+const RECORD_MS = 8_000;
+const runStopHook = (id, input) => new Promise((done) => {
+  const { tool_name: _n, tool_input: _i, tool_response: _r, ...rest } = input;
+  try {
+    const c = spawn(process.execPath, [process.argv[1], "Stop", ...(HARNESS ? ["--harness", HARNESS] : [])], { env: { ...process.env, LIVELY_HOOK_ONLY: id }, stdio: ["pipe", "ignore", "ignore"], windowsHide: true });
+    const t = setTimeout(() => c.kill(), RECORD_MS), end = () => { clearTimeout(t); done(); };
+    c.on("error", end); c.on("close", end); c.stdin.on("error", () => {});
+    c.stdin.end(JSON.stringify({ ...rest, hook_event_name: "Stop" }));
+  } catch { done(); }
+});
+
+let lastly = null;   // 다른 훅이 모두 끝난 다음에 할 일
 let refreshing = null;   // 훅이 도는 동안 받는 새 목록(#6793) — 러너가 끝나기 전에 잠깐 기다려 저장한다
 const settleRefresh = () => refreshing && Promise.race([refreshing, new Promise((r) => setTimeout(r, REFRESH_WAIT_MS))]);
 
@@ -1051,13 +1066,16 @@ async function main() {
   let asking = "";
   //   읽기전용 세션은 명령의 글을 싣지 않고 그렇다고 알린다. 중앙은 적지 않되, 이어받은 뒤라면 끊기기 전에 한 일의 되풀이는 막는다.
   if (EVENT === "PreToolUse" || EVENT === "PostToolUse") {
-    const at = { env: process.env, lively: LIVELY, post: postEffect, quiet: mode.mode !== "normal" };
+    const at = { env: process.env, lively: LIVELY, post: postEffect, quiet: mode.mode !== "normal", nested: NESTED };
+    if (EVENT === "PreToolUse") await holdForSave(input, at);   // 답을 하던 도중의 저장(#6706)이 끝난 다음에 시작한다
     const told = EVENT === "PreToolUse" ? await beforeEffect(input, at) : await afterEffect(input, at);
     const say = (permissionDecision, permissionDecisionReason) => JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision, permissionDecisionReason } });
     if (told?.deny) { process.stdout.write(say("deny", told.deny) + "\n"); return; }
     //  사람에게 다시 묻는 것은 막는 것이 아니다 — 조직 훅도 보고, 더 엄한 결정이 있으면 그것을 따른다.
     //  codex 의 PreToolUse 는 ask 를 받지 않는다 — 그쪽 승인 정책이 같은 동작을 다시 묻는다.
     if (told?.ask && harness(HARNESS).id === "claude") asking = say("ask", told.ask);
+    //  #6706 — 저장은 맨 끝에 맡긴다. 하네스는 이 러너가 끝나야 도구의 결과를 원문에 적는데, 조직 훅이 오래 걸리면 중앙이 그 결과를 기다리다 그만둔다.
+    if (EVENT === "PostToolUse") lastly = async () => { const first = await askSave(input, at); if (first) { await runStopHook(first, input); await askSave(input, { ...at, again: true }); } };
   }
   //  #6302 — codex 의 승인 요청으로 불린 Notification(위 «codex 의 확인 필요» 머리말): 자동 검토가 답하는 요청이면 사람에게 안 뜨므로
   //   여기서 끝낸다(목록도 묻지 않는다). 사람에게 묻는 요청이면 훅들이 받을 입력을 Claude 의 Notification 모양으로 바꾼다.
@@ -1171,4 +1189,4 @@ async function main() {
   }
 }
 
-main().then(settleRefresh).then(() => process.exit(0)).catch(() => process.exit(0));
+main().then(settleRefresh).then(() => lastly?.()).then(() => process.exit(0)).catch(() => process.exit(0));

@@ -2,8 +2,9 @@
 import assert from "node:assert/strict"; import { createServer } from "node:http"; import { createHash, randomUUID } from "node:crypto"; import { once } from "node:events"; import { WebSocket } from "ws";
 if (!process.env.ITEMS_DATABASE_URL) throw Error("ITEMS_DATABASE_URL 필요");
 process.env.ANTHROPIC_API_KEY??="시험"; // 중앙에 AI 로그인이 있다
-const D=new URL("../../dist",import.meta.url).href, [{itemsPool},{setupNodeUpgrade,nodeOnline,nodeSupports},{NODE_OPS,NODE_WS_PATH,PROTO_VER},watch,{boxes,quieted},{grantLease,leaseOf,revokeLease},{appendSessionLog},{requestTransfer,takeOver},{trashMarkedIds,trashSessions}]=
-  await Promise.all(["/db/client.js","/node/registry.js","/node/protocol.js","/agent-runtime/execution-watch.js","/agent-runtime/box-live.js","/agent-runtime/execution-lease.js","/v6/session-log-store.js","/agent-runtime/transfer-control.js","/sessions/session-trash.js"].map(f=>import(D+f)));
+process.env.PUBLIC_URL??="http://127.0.0.1:1"; // 노드가 폴더를 올릴 주소. 가짜 노드는 올리지 않는다
+const D=new URL("../../dist",import.meta.url).href, [{itemsPool},{setupNodeUpgrade,nodeOnline,nodeSupports},{NODE_OPS,NODE_WS_PATH,PROTO_VER},watch,{boxes,quieted},{grantLease,leaseOf,revokeLease},{appendSessionLog},{requestTransfer,takeOver},{trashMarkedIds,trashSessions},{beginFiles,openTicket,saveManifest}]=
+  await Promise.all(["/db/client.js","/node/registry.js","/node/protocol.js","/agent-runtime/execution-watch.js","/agent-runtime/box-live.js","/agent-runtime/execution-lease.js","/v6/session-log-store.js","/agent-runtime/transfer-control.js","/sessions/session-trash.js","/agent-runtime/transfer-files.js"].map(f=>import(D+f)));
 const P="nlease-"+process.pid, sql=(s,a=[])=>itemsPool.query(s,a), wait=ms=>new Promise(f=>setTimeout(f,ms)), sha=s=>createHash("sha256").update(s).digest("hex"), folder="project/"+P;
 const until=async(what,ok,ms=8_000)=>{ for (const end=Date.now()+ms;;await wait(50)) { const v=await ok(); if (v) return v; if (Date.now()>end) throw Error("오지 않는 상태: "+what); } };
 const clean=async()=>{ for (const t of ["org_execution_lease","org_execution_transfer","org_execution_confirm","org_execution_effect"]) await sql(`DELETE FROM ${t} WHERE run_ref LIKE $1`,["box-"+P+"%"]);
@@ -137,6 +138,30 @@ try {
       // 꺼진 컴퓨터의 세션. 사람이 중앙을 골랐을 때만 꺼낸다. 말은 예약된 일이 보낸 것일 수도 있다.
       const [spoke,chose]=[await working({toss:true}),await working({toss:true})]; for (const s of [spoke,chose]) await sql("INSERT INTO org_execution_confirm(run_ref,attempt,checkpoint) VALUES ($1,$1,$2::jsonb)",[s.id,JSON.stringify({id:"확정",seal:{bytes:1}})]);
       c.close(); await until("끊김",()=>!nodeOnline(c.id)); assert.deepEqual([await watch.promptForLost(spoke.id),await watch.promptForLost(chose.id,true)],["soon","soon"]); assert.deepEqual([await marks(spoke),await marks(chose)],[2,0]);
+    }),
+    test("답을 하던 도중 도구가 끝난 자리에서 저장을 맡으면 곧바로 답하고, 저장하는 동안 다음 도구를 붙들어 둔다. 1분 안에 또 부탁하면 남은 때를 답한다",async()=>{
+      const c=await computer("-half"), row1=(conv,type,content)=>JSON.stringify({type,sessionId:conv,message:{role:type,content}})+"\n", ask=conv=>row1(conv,"user",[{type:"text",text:"긴 일"}]), use=(conv,id)=>row1(conv,"assistant",[{type:"tool_use",id,name:"Bash",input:{}}]), used=(conv,id)=>row1(conv,"user",[{type:"tool_result",tool_use_id:id,content:"끝"}]), text=new Map();
+      const of=a=>Buffer.from(text.get(a.session)).subarray(0,a.upto ?? Infinity), acts=[]; let packing=false, good=false;
+      c.said={read:a=>{ const b=of({session:a.session}); return {size:b.length,data:b.subarray(a.offset,a.offset+a.len).toString("base64")}; },
+        prepareTransfer:a=>({...usual.prepareTransfer(a),transcript:{bytes:of(a).length,sha256:sha(of(a))}}),
+        files:a=>{ acts.push([a.session,a.action]); if (good) { packing=true; const t=a.headers["x-lively-transfer"], v={v:1,digest:sha("폴더"),files:[],dirs:[],repos:[],skipped:[]}; void beginFiles(t,"root-"+P).then(async()=>saveManifest(await openTicket(t,"push"),v)).finally(()=>{ packing=false; }); } return {state:"running",waitMs:50}; },
+        filesStatus:()=>packing ? {state:"running",waitMs:50} : {state:"done",result:good ? {ok:true,digest:sha("폴더")} : {ok:false,code:"root-repo"}}};
+      const hook=(s,b)=>watch.sessionEffect(s.id,b), point=(s,call="t1",o={})=>hook(s,{phase:"point",call,...o}), noted=async s=>(await leaseOf(s.id))?.state ?? {}, saved=async s=>(await sql("SELECT checkpoint->'seal' AS seal FROM org_execution_confirm WHERE run_ref=$1 ORDER BY id DESC LIMIT 1",[s.id])).rows[0]?.seal;
+      const start=async(o={})=>{ const s=await box(c.id,{recorded:false,...o}); text.set(s.id,ask(s.conv)+use(s.conv,"t1")); await watch.onPhase(s.id,busy()); return s; }, up=(s,t)=>appendSessionLog({nodeId:c.id,sessionId:s.conv,atOffset:0,data:Buffer.from(t),harness:"claude",owner:P});
+      // 새 세션의 첫 턴. 아직 올라온 기록이 없으면 기록 훅부터 돌리게 한다. 올라오면 임대를 두고 저장한다.
+      const s=await start(); assert.equal(await leaseOf(s.id),null); assert.deepEqual(await point(s),{go:true,wait:0,record:"session-log-capture"}); assert.equal(await leaseOf(s.id),null,"기록하는 세션인지 모르는 동안에는 맡지 않는다");
+      await up(s,text.get(s.id)); packing=true; assert.deepEqual(await point(s),{go:true,saving:true}); text.set(s.id,text.get(s.id)+used(s.conv,"t1")); await until("담기 시작",()=>acts.some(([id])=>id===s.id));
+      const l=await leaseOf(s.id); assert.deepEqual([l.node,l.state.phase,l.state.settled],[c.id,"busy",false]); let started=false; const next=hook(s,{phase:"hold"}).then(r=>{ started=true; return r; }); assert.deepEqual(await point(s,"t9"),{go:true,saving:true},"한 번에 하나만 저장한다"); await wait(400); assert.equal(started,false,"다음 도구는 기다린다"); packing=false; assert.deepEqual(await next,{go:true}); assert.deepEqual(await hook(s,{phase:"hold"}),{go:true});
+      // 폴더를 담지 못하는 까닭이면 1분 뒤에 다시 해 본다. 화면에는 턴이 끝났을 때의 것만 알린다.
+      const again=await point(s); assert.ok(again.wait>40_000 && again.wait<=60_000,JSON.stringify(again)); assert.equal((await noted(s)).confirmHeld,undefined); assert.equal(await saved(s),undefined);
+      // 저장되면 그때부터 1분을 센다.
+      const ok=async(o={})=>{ const x=await start(o); await up(x,text.get(x.id)); text.set(x.id,text.get(x.id)+used(x.conv,"t1")); return x; }, x=await ok(); await row(x.id,"subpath",""); await itemsPool.query("UPDATE org_session_state SET root_key='personal' WHERE id=$1",[x.id]); assert.ok((await point(x)).wait>=600_000-1,"프로젝트 밖의 세션은 이어받을 수 없다"); assert.equal(await leaseOf(x.id),null);
+      assert.ok((await point(await box(null,{recorded:false}))).wait>=3_600_000-1,"중앙의 세션은 저장할 것이 없다"); const y=await ok(); await watch.onPhase(y.id,busy({quiet:true})); assert.ok((await point(y)).wait>=3_600_000-1,"읽기전용"); assert.ok((await point(y,"t1",{quiet:true})).wait>0); assert.equal(await leaseOf(y.id),null);
+      // 저장했으면 그 자리와 때를 적고, 그 앞의 일(멈춘 자국, 확정하지 못한 턴)은 잊는다.
+      const k=await ok(); good=true; await watch.onPhase(k.id,busy()); await sql("UPDATE org_execution_lease SET state=state||'{\"stopMark\":999999,\"missed\":3,\"dropped\":[1]}' WHERE run_ref=$1",[k.id]); await point(k); const from=Date.now(); await until("저장",()=>saved(k),12_000); await until("적음",async()=>(await noted(k)).confirmedAt>=from-1_000); good=false;
+      const n=await noted(k), seal=await saved(k); assert.deepEqual([seal.halfway,seal.bytes,n.stopMark,n.missed,n.dropped,n.phase],[true,Buffer.byteLength(text.get(k.id)),null,0,null,"busy"]); const w=await point(k); assert.ok(w.wait>50_000 && w.wait<=60_000,JSON.stringify(w));
+      // 저장하는 도중 턴이 끝나면 그 저장은 버리고, 끝난 턴을 확정한다.
+      const z=await ok(); packing=true; await point(z); await until("담기 시작",()=>acts.some(([id])=>id===z.id)); const ended=watch.onPhase(z.id,idle()); await wait(300); assert.equal(acts.filter(([id])=>id===z.id).length,1,"앞의 것이 끝나기를 기다린다"); packing=false; await until("턴이 끝난 뒤의 확정",()=>acts.filter(([id])=>id===z.id).length>1,12_000); void ended.catch(()=>undefined);
     }),
     test("중앙에서 할 수 없는 세션은 맡기지 않는다",async()=>{
       const s=await box(pc.id); await row(s.id,"subpath","다른 폴더"); await watch.onPhase(s.id,busy()); assert.equal(await leaseOf(s.id),null); await row(s.id,"subpath",folder); await watch.onPhase(s.id,busy()); assert.ok(await leaseOf(s.id));

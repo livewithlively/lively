@@ -7,7 +7,7 @@ import { currentWorkspaceId } from "./ports.js";
 import type { Tx } from "./store.js";
 import { inId } from "./plan.js";
 import type { Attempt, Checkpoint, Seal, Transfer } from "./turn-transfer.js";
-import { isDigest, sha256, versionOf, type FileDigest } from "./transfer-artifacts.js";
+import { isDigest, sha256, unreadOf, versionOf, type FileDigest, type Said } from "./transfer-artifacts.js";
 import { readTalk, talkAt, TALK_MAX, type Talk } from "./talk-log.js";
 
 export interface ProjectVersion { project:number|null; digest:string }
@@ -82,7 +82,9 @@ function approvalVersion(waits:Record<string,any>[]) {
 // pinned를 주면 그 지점이 고정한 입력·질문·동작만 견준다. 그 뒤에 생긴 것은 새 자리나 되감기가 다룬다.
 type Pin = {seal:Seal; inputSeq:number; approvals:string};
 const pinOf=(p:Checkpoint):Pin=>({seal:p.seal!,inputSeq:p.inputSeq,approvals:p.approvals});
-async function snapshot(db:Db,a:Attempt,receipt:TurnReceipt,o:{lost:boolean;pinned?:Pin;running?:boolean}) {
+/** 답을 하던 도중의 확정에 필요한, 바로 앞의 확정 지점. 그 뒤에 전한 말 가운데 원문에 없는 것을 가린다. scope가 다르면 그사이 대화를 새로 시작했다. */
+export interface Before { bytes:number; scope:string|null; inputSeq:number; queued:readonly number[] }
+async function snapshot(db:Db,a:Attempt,receipt:TurnReceipt,o:{lost:boolean;pinned?:Pin;running?:boolean;halfway?:Before}) {
   const pin=o.pinned;
   check(a.workspace===currentWorkspaceId() && inId("r",a.run)===null); // 등록 실행의 지점은 run-saves가 둔다
   check(receipt.runningJobs===0 && receipt.unknownWrites===0 && receipt.conflicted===false &&
@@ -93,7 +95,7 @@ async function snapshot(db:Db,a:Attempt,receipt:TurnReceipt,o:{lost:boolean;pinn
   check((scope.project_id==null?null:Number(scope.project_id))===receipt.files.project,"project");
   // 가리키는 파일이 모두 있는지는 처음 잴 때 본다. 다시 볼 때는 원문과 곁 파일의 지문이 같으면 된다.
   const names=receipt.side?.names ?? (pin || receipt.side ? null : []);
-  let ended; try { ended=turn.end(names && new Set(names)); } catch { throw new Unsettled("turn"); }
+  let ended; try { ended=turn.end(names && new Set(names),pin ? pin.seal.halfway===true : !!o.halfway); } catch { throw new Unsettled("turn"); }
   const tools=versionOf([ended.tools,receipt.side?.digest??null]);
   // 앞선 복구가 되감은 동작(replay_of)은 이 시도의 일이 아니다. 끝을 알 수 없는 채로 남으므로 세지 않는다. 지금 복구가 새로 표시한 것은 번호로 갈린다.
   // 백그라운드 작업이 남은 채 확정하면(running) 결과를 아직 모르는 동작의 바로 앞까지만 확정한다. 그 뒤의 동작은 끊겼을 때 확인하기 전에 되풀이하지 못한다.
@@ -104,10 +106,10 @@ async function snapshot(db:Db,a:Attempt,receipt:TurnReceipt,o:{lost:boolean;pinn
   const effects=recorded.map(({intent_hash,...receipt})=>intent_hash===null ? receipt : {...receipt,intent_hash});
   check(effects.every(e=>e.done_at),"effects");
 
-  const {verified:rest,...pinned}=await boxState(db,a,o.lost,pin);
+  const place=versionOf([scope,null]), {verified:rest,...pinned}=await boxState(db,a,o.lost,pin,o.halfway && {...o.halfway,said:turn.saidSince(o.halfway.scope===place ? o.halfway.bytes : 0)});
   // null과 빈 목록은 등록 실행의 칸이었다. 이미 저장한 지점과 같은 값이 나오도록 식을 바꾸지 않는다.
   const seal:Seal={v:1,session:receipt.session,bytes:receipt.transcript.bytes,project:receipt.files.project,
-    scope:versionOf([scope,null]),...pinned.seal,ops:Number(recorded.at(-1)?.op ?? 0),
+    scope:place,...pinned.seal,ops:Number(recorded.at(-1)?.op ?? 0),...(ended.halfway?{halfway:true as const}:{}),
     ...(receipt.side?{side:receipt.side.digest}:{})};
   const fields={seal,attempt:a.attempt,transcript:receipt.transcript.sha256,files:receipt.files.digest,
     approvals:pinned.approvals,tools:versionOf([tools,null,effects,[]]),
@@ -123,7 +125,7 @@ const ids=(rows:Record<string,any>[])=>rows.map(x=>Number(x.id));
 // 사람 세션. 전달한 말은 대화 원문에 있고, 질문의 답은 중앙의 표에서 바로 읽는다. 둘 다 오래되면 정리되는 표라
 // 확정한 뒤에는 다시 견주지 않는다. 실행권을 넘기는 순간에만 잰 뒤로 달라진 것이 없는지 본다.
 // 아직 전달하지 않은 말은 새 자리가 입력함에서 그때의 값으로 읽는다.
-async function boxState(db:Db,a:Attempt,lost:boolean,pin?:Pin) {
+async function boxState(db:Db,a:Attempt,lost:boolean,pin?:Pin,halfway?:Before & {said:readonly Said[]}) {
   const inputs=await q(db,`SELECT id,seq,kind,text,status FROM org_session_outbox WHERE session_id=$1 ORDER BY id FOR SHARE`,[a.run]);
   check(lost || !inputs.some(x=>x.status==="sending"),"sending");
   const given=(x:Record<string,any>)=>["delivered","sent","sending"].includes(x.status);
@@ -139,8 +141,11 @@ async function boxState(db:Db,a:Attempt,lost:boolean,pin?:Pin) {
     return {approvals:pin.approvals,inputSeq:pin.inputSeq,seal:{inputs:i,waiting,queued:was,queue},verified};
   }
   const {waiting,approvals}=approvalVersion(waits);
+  // 답을 하던 도중이면 전한 말이 아직 하네스의 줄에 서 있을 수 있다. 전하지 않은 것과 함께 적어 두었다가 끊기면 다시 전한다.
+  const unread=halfway ? unreadOf(inputs.filter(x=>given(x) && x.kind==="prompt" && (Number(x.id)>halfway.inputSeq || halfway.queued.includes(Number(x.id))))
+    .map(x=>({id:Number(x.id),text:String(x.text)})),halfway.said) : [];
   return {approvals,inputSeq:Math.max(0,...ids(inputs)),verified,
-    seal:{inputs:versionOf(inputs.filter(given).map(x=>[Number(x.id),x.text])),waiting,queued,
+    seal:{inputs:versionOf(inputs.filter(given).map(x=>[Number(x.id),x.text])),waiting,queued:[...queued,...unread],
       queue:versionOf(inputs.filter(x=>x.status==="queued").map(x=>[Number(x.id),x.seq,x.kind,x.text]))}};
 }
 
@@ -174,8 +179,9 @@ function receiptOf(p:Checkpoint):TurnReceipt {
 
 // 턴이 끝난 자리에서 잰 값을 중앙 원본과 대조해 확정 지점으로 만든다. 이동이 없어도 턴마다 부른다(#6704).
 // 끊긴 뒤에는 이 지점만 근거가 된다. 중앙이 다 받지 못했거나 그 사이 새 입력이 나갔으면 만들지 않는다.
-export async function captureConfirmed(db:Db,a:Attempt,receipt:TurnReceipt,say?:(why:string)=>unknown):Promise<Checkpoint|null> {
-  try { return (await snapshot(db,a,receipt,{lost:false,running:true})).checkpoint; } catch (e) { await say?.(whyOf(e)); return null; }
+// halfway를 주면 답을 하던 도중이다. 부른 도구가 모두 끝난 자리까지 담은 것이어야 한다.
+export async function captureConfirmed(db:Db,a:Attempt,receipt:TurnReceipt,say?:(why:string)=>unknown,halfway?:Before):Promise<Checkpoint|null> {
+  try { return (await snapshot(db,a,receipt,{lost:false,running:true,halfway})).checkpoint; } catch (e) { await say?.(whyOf(e)); return null; }
 }
 
 // 이전 토큰을 거두기 직전에 같은 트랜잭션에서 다시 확인한다. 준비 후 들어온 입력도 이때는 충돌이다.

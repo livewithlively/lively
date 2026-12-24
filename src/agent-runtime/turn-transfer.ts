@@ -39,6 +39,8 @@ export interface Lost {
   idle?:true;
   /** 사람이 멈춘 턴에 전했던 말(입력함의 번호). 다시 전하지 않는다. */
   dropped?:number[];
+  /** 답을 하던 도중의 지점에서 잇지만, 그 답은 저장한 뒤에 사람이 멈췄다. 하던 일을 이어서 하지 않는다. */
+  stopped?:true;
 }
 export interface Checkpoint {
   id:string; attempt:string; transcript:string; files:string; approvals:string; tools:string;
@@ -54,6 +56,8 @@ export interface Seal {
   side?:string;
   /** 사람 세션에서 그때 아직 전달하지 않은 말의 번호와 지문. 끊긴 턴에 전달한 것을 가려 다시 전한다. */
   queued?:number[]; queue?:string;
+  /** 답을 하던 도중에 둔 지점이다. 도구가 모두 끝난 자리까지 담았고, 전했지만 아직 읽지 않은 말은 queued에 함께 있다. */
+  halfway?:true;
   /** 등록 실행의 저장 지점(run-saves.ts). 하네스의 대화 번호, 기록에 이미 든 말의 번호, 그 작업이 일을 마치고 남긴 마지막 지점인가. */
   talk?:string; read?:number[]; last?:true;
 }
