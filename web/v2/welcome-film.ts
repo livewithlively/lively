@@ -267,9 +267,6 @@ export interface FilmWindowOpts {
   first?: boolean;
   /** 영상 아래에 붙일 것(처음 설정의 설치 진행 줄 — setup-film.ts). */
   foot?: HTMLElement;
-  /** 지금 닫아도 되나 — 아니면 창은 남고 onBlocked 를 부른다(✕ · Esc · 바깥 누르기 모두). */
-  canClose?: () => boolean | Promise<boolean>;
-  onBlocked?: () => void;
   /** 사람이 창을 닫았다. */
   onClose?: () => void;
 }
@@ -283,16 +280,11 @@ export function openWelcomeFilm(film: FilmSpec = WELCOME_FILM, win: FilmWindowOp
   const back = document.activeElement as HTMLElement | null;
   const close = el('button', { class: 'wf-close', type: 'button', 'aria-label': '닫기' },
     sv('svg', { class: 'wf-ic', viewBox: '0 0 24 24', 'aria-hidden': 'true' }, sv('path', { d: 'M6 6l12 12 M18 6 6 18' }))) as HTMLButtonElement;
-  //  닫기를 막는 창에서는 «다시 열어 주세요» 를 말하지 않는다 — 닫을 수 없는 동안이다.
-  const note = el('p', { class: 'wf-note', hidden: true, text: win.canClose ? '영상을 불러오지 못했어요.' : '영상을 불러오지 못했어요. 잠시 뒤에 다시 열어 주세요.' }) as HTMLElement;
+  const note = el('p', { class: 'wf-note', hidden: true, text: '영상을 불러오지 못했어요. 잠시 뒤에 다시 열어 주세요.' }) as HTMLElement;
   const player = mountWelcomeFilm({ film, autoplay: true, onError: () => { player.root.hidden = true; note.hidden = false; } });
   const box = el('div', { class: 'wf-modal-box' }, player.root, note, ...(win.foot ? [win.foot] : []), close) as HTMLElement;
   const modal = el('div', { class: 'wf-modal' + (win.first ? ' wf-first' : '') + (win.foot ? ' wf-setup' : ''), role: 'dialog', 'aria-modal': 'true', 'aria-label': film.label }, box) as HTMLElement;
-  //  닫기를 막는 창이면 뒤 화면을 잠근다 — 누르기만이 아니라 Tab 으로도 못 간다(아니면 뒤의 단추로 처음 설정을 끝낼 수 있다).
-  //   이미 떠 있는 대화창은 영상보다 위에 있으니 그대로 둔다. 원래 잠겨 있던 것은 풀지 않는다.
-  const locked: HTMLElement[] = [];
-  const closeNow = (): void => {
-    locked.splice(0).forEach((n) => { n.inert = false; });
+  const shut = (): void => {
     win.onClose?.();
     player.destroy();
     modal.remove();
@@ -306,32 +298,15 @@ export function openWelcomeFilm(film: FilmSpec = WELCOME_FILM, win: FilmWindowOp
     }
     try { back?.focus(); } catch (_) { /* 사라진 요소 */ }
   };
-  let checking = false;
-  const shut = (): void => {
-    if (checking) return;
-    const allowed = win.canClose?.();
-    if (allowed instanceof Promise) {
-      checking = true; close.disabled = true;
-      void allowed.then((ok) => { if (ok) closeNow(); else win.onBlocked?.(); }, () => { win.onBlocked?.(); })
-        .finally(() => { checking = false; close.disabled = false; });
-    } else if (allowed === false) win.onBlocked?.();
-    else closeNow();
-  };
   const onKey = (e: KeyboardEvent): void => {
     if (e.key !== 'Escape' || document.fullscreenElement) return;
-    if (win.canClose && document.querySelector('.ov-back:not(.closing)')) return;   // 영상 위에 대화창이 있다 — Esc 는 그 창의 것이다
+    if (win.foot && document.querySelector('.ov-back:not(.closing)')) return;   // 영상 위에 대화창이 있다 — Esc 는 그 창의 것이다
     e.stopPropagation(); shut();
   };
   modal.addEventListener('click', (e) => { if (e.target === modal) shut(); });
   close.addEventListener('click', shut);
   document.addEventListener('keydown', onKey, true);
   document.body.append(modal);
-  if (win.canClose) {
-    for (const n of Array.from(document.body.children) as HTMLElement[]) {
-      if (n === modal || n.inert || n.matches('script, .ov-back')) continue;
-      n.inert = true; locked.push(n);
-    }
-  }
   close.focus();
   return true;
 }
