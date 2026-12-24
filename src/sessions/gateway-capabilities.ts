@@ -33,7 +33,7 @@ import { onNode } from "../exec-topology.js";
 export interface GatewayCapabilities {
   /** 멤버의 등록 git 자격을 그 홈에 반영한다(세션 시작 경로). DB 를 탄다 → 게이트웨이 전용.
    *  #3668 T2 — 첫 인자는 실행 자리다(`{osUser, sessionId}` 면 `git config` 가 그 세션 컨테이너에서 돈다). */
-  materializeMemberGit?: (at: ExecAt, memberId: string) => Promise<void>;
+  materializeMemberGit?: (at: ExecAt, memberId: string, opts?: { evenIfEmpty?: boolean }) => Promise<void>;
   /** 이 멤버/호스트의 git 자격을 해소한다(레지스트리·금고·GitHub App 폴백). DB 를 탄다 → 게이트웨이 전용. */
   resolveGitSecret?: (memberId: string | null, host: string, opts?: { repoFullName?: string | null }) => Promise<GitCredentialSecret | null>;
   /** 멤버 키트 시딩이 쓰는 바깥 데이터(멤버 조회 · 설치 번들 생성). DB·번들 생성을 탄다 → 게이트웨이 전용. */

@@ -191,6 +191,12 @@ test("E32 남의 공개 전 판 — 공개 판 뒤에 다른 사람이 저장한
   assert.equal(isOthersPendingVersion(pub, v4, maker, null), false, "책임자");
   assert.equal(isOthersPendingVersion(pub, v4, admin, null), false, "관리자");
   assert.equal(isOthersPendingVersion(pub, v4, other, null), false, "그 판을 저장한 사람");
+  //  #6818 부탁받은 에이전트가 저장한 판 — 맡긴 사람의 초안이다. 뒤에 판이 더 쌓여도 맡긴 사람과 그 일을 하는 에이전트에게 보이고, 다른 사람 · 다른 사람의 일을 하는 같은 에이전트에게는 보이지 않는다
+  const byAgent = { ...v4, saved_by: "agent-liv", saved_for: "other" }, agentFor = (m?: string) => ({ userId: "agent-liv", scopes: ["memory"], ...(m ? { entrustedBy: m } : {}) });
+  assert.equal(isOthersPendingVersion(pub, byAgent, other, null), false, "★ 맡긴 사람에게 에이전트가 저장한 앞 판이 보이지 않는다"); assert.equal(isOthersPendingVersion(pub, byAgent, agentFor("other"), null), false, "★ 그 일을 이어서 하는 에이전트");
+  assert.equal(isOthersPendingVersion(pub, byAgent, third, null), true); assert.equal(isOthersPendingVersion(pub, byAgent, agentFor("third"), null), true, "★ 다른 사람의 일을 하는 에이전트에게 남의 초안이 보인다"); assert.equal(isOthersPendingVersion(pub, byAgent, agentFor(), null), true);
+  assert.equal(isOthersPendingVersion(pub, v4, agentFor("other"), null), false, "맡긴 사람이 직접 저장한 판도 그 사람의 일을 하는 에이전트가 이어서 고친다");
+  assert.equal(isOthersPendingVersion(pub, { ...v4, saved_by: "agent-liv" }, agentFor(), null), false, "맡긴 사람이 없는 일에서 에이전트가 저장한 판은 제 것이다");
   assert.equal(isOthersPendingVersion(pub, { ...v4, version_no: 3 }, third, null), false, "경계 — 공개 판 그 자체");
   assert.equal(isOthersPendingVersion(pub, { ...v4, version_no: 2 }, third, null), false, "공개 판 앞의 이력");
   assert.equal(isOthersPendingVersion(app({ published_version_no: null }), v4, third, null), false, "공개 판 포인터가 없으면 가리지 않는다");

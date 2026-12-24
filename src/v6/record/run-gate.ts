@@ -6,13 +6,15 @@
 import { itemsPool } from "../../db/client.js";
 import { HttpError } from "../../http-error.js";
 import type { LivelyUser } from "../../context.js";
-import { DANGEROUS_PERMISSIONS, effectiveScopes, grantsField, type Grants } from "../../auth/permissions.js";
+import { effectiveScopes, grantsField, runGrants } from "../../auth/permissions.js";
 import { DANGEROUS_SCOPES } from "../../auth/scopes.js";
 import { getMember } from "../../org/store/members.js";
-import { ALWAYS_TOOLS, ANY, ACCESS_TOOL, ConfirmAsked, confirmerOf, DM_ONLY, onlyMember, resourceOfCall, toolsOfCapability } from "./access-spec.js";
-import { findGrant, liveGrantById, markGrantUsed, narrowsTo, resourceSeenBy, takeConfirm, type Grant } from "./access.js";
+import { ALWAYS_TOOLS, ANY, ACCESS_TOOL, ConfirmAsked, confirmerOf, DM_ONLY, onlyMember, resourceOfCall, toolsOfCapability, unattended } from "./access-spec.js";
+import { askSponsor, findGrant, liveGrantById, markGrantUsed, narrowsTo, resourceSeenBy, takeConfirm, type Grant } from "./access.js";
 import { ceilingOf } from "./ceiling.js";
 import { confirmFor, type ConfirmNeed } from "./confirm-tools.js";
+import { inputRefusal, writesByInput } from "./agent-limits.js";
+import { entrusterOf } from "./member-tools.js";
 import { agentById, hasPersonalUse, loadRun, markPrivateRead, type RunRow } from "./run-store.js";
 
 export interface ToolCallFacts {
@@ -26,8 +28,7 @@ const refuse = (code: string, message: string): never => { throw new HttpError(4
 async function lenderFor(memberId: string, tool: string, user: LivelyUser): Promise<LivelyUser | null> {
   const m = await getMember(memberId);
   if (!m || m.state !== "active" || m.kind !== "human") return null;
-  const g = grantsField(m).grants;
-  const grants = g ? Object.fromEntries(Object.entries(g).filter(([k]) => !DANGEROUS_PERMISSIONS.has(k as never))) as Grants : undefined;
+  const g = grantsField(m).grants, grants = g ? runGrants(g) : undefined;
   return { userId: m.id, email: m.email ?? "", scopes: effectiveScopes(m).filter((s) => !DANGEROUS_SCOPES.has(s as never)), ...(grants ? { grants } : {}), projects: ["*"],
     tokenSource: "db", ...(user.tokenHashPrefix ? { tokenHashPrefix: user.tokenHashPrefix } : {}), toolCeiling: [tool], ...(user.run ? { run: user.run } : {}) };
 }
@@ -67,8 +68,22 @@ async function requireConfirm(user: LivelyUser, run: RunRow, tool: string, need:
     note: `아직 하지 않았다. 본인에게 확인 단추를 보냈다${used === "changed" ? "(앞서 확인한 뒤로 대상이 달라져 다시 묻는다)" : ""}. 여기서 이 턴을 마친다. 이 턴에 더 쓴 글은 사람에게 가지 않는다. 본인이 확인했다는 말이 오면 «${tool}» 을(를) 똑같은 입력으로 한 번 더 부른다. 취소했다는 말이 오면 하지 않았다고 답한다` });
 }
 
-export async function requireRunTool(user: LivelyUser, tool: string, facts: ToolCallFacts = {}): Promise<LivelyUser> {
-  const ref = user.run!;
+/** 앞에 사람이 없는 실행의 되돌릴 수 없는 일 — 책임자의 판정함에 남기고 실행은 제 일을 이어 간다(#6818). */
+async function leaveToSponsor(user: LivelyUser, run: RunRow, agent: NonNullable<Awaited<ReturnType<typeof agentById>>>, tool: string, need: ConfirmNeed | string): Promise<never> {
+  if (typeof need === "string") return refuse("bad_input", need);
+  const out = await askSponsor(run, agent, tool, need, user);
+  if (out.effect === "deny") return refuse(out.code, out.message);
+  if (out.effect === "allow") return refuse("cannot_do", "승인을 청하지 못했습니다");
+  throw new ConfirmAsked({ effect: out.effect, approval_id: out.approvalId, asked: out.title, done: false, decided_by: out.approvers.map((a) => a.displayName || a.memberId), expires_at: out.expiresAt,
+    note: "아직 하지 않았다. 되돌릴 수 없는 일이라 책임자의 판정함에 남겼다. 책임자가 허용하면 라이블리가 이 일을 이 입력 그대로 한 번 한다. 기다리거나 다시 부르지 말고 나머지 일을 이어서 하고, 결과에는 책임자의 승인을 기다린다고 적는다" });
+}
+
+/** 앱을 만들고 그 표를 다루는 도구 — 누구를 위해 하는 일인지에 따라 앱의 주인과 보이는 앱이 정해진다(apps/visibility). */
+const APP_TOOL = /^(app|store)_|^org_apps?(_|$)/;
+
+export async function requireRunTool(caller: LivelyUser, tool: string, call: ToolCallFacts = {}): Promise<LivelyUser> {
+  const ref = caller.run!, facts: ToolCallFacts = writesByInput(tool, call.args) ? { ...call, writes: true } : call;
+  let user = caller;
   const run = await loadRun(ref.run);
   if (!run || run.closed) return refuse("run_closed", "이 실행은 끝났습니다. 끝난 실행의 권한으로는 아무 도구도 쓸 수 없습니다");
   // 자문 실행에는 쓰기·다른 실행 요청을 허용하지 않는다. 인계 접수 뒤 이전 실행의 추가 쓰기도 막는다.
@@ -94,10 +109,16 @@ export async function requireRunTool(user: LivelyUser, tool: string, facts: Tool
   if (user.userId !== run.identity.memberId) return refuse("identity_changed", "이 실행의 신원이 바뀌었습니다. 새 토큰으로 이어야 합니다");
   if (run.identity.kind === "member" && !(await hasPersonalUse(run.agentId, user.userId))) return refuse("consent_revoked", "본인이 이 에이전트의 개인 권한 사용을 거뒀습니다");
 
+  const forWhom = run.identity.kind === "agent" && APP_TOOL.test(tool) ? entrusterOf(run.requester, String(agent.key), String(agent.sponsor_member)) : null;
+  if (forWhom) user = { ...caller, entrustedBy: forWhom };
   const { tools, resourceOnly, lentOnly, needsMe } = await ceilingOf(agent, run, tool);
+  //  도구는 구성원과 같이 갖지만, 다른 사람의 이름 · 계정으로 일이 돌게 하는 입력은 받지 않는다(agent-limits).
+  const no = tools.has(tool) ? await inputRefusal(tool, facts.args, run.identity) : null;
+  if (no) return refuse(no.code, no.message);
   //  본인의 확인을 받을 일이면 그 확인이 이 호출의 허락이다 — 아래의 개인 자료 · 공용 기록 규칙보다 먼저 본다(그 사람이 무엇을 하는지 보고 정한 일이다).
   const need = await confirmFor(tool, facts.args, run.identity.memberId);
-  if (need) return tools.has(tool) ? requireConfirm(user, run, tool, need) : refuse("dm_only", DM_ONLY);
+  if (need && !unattended(run.requester)) return tools.has(tool) ? requireConfirm(user, run, tool, need) : refuse("dm_only", DM_ONLY);
+  if (need && tools.has(tool) && !(typeof need === "object" && need.undo)) return leaveToSponsor(user, run, agent, tool, need);
   //  본인의 계정을 빌린 도구 — 그 사람으로 바꿔 부른다. 읽는 것만이다(적는 도구였다면 여기서 막힌다).
   if (lentOnly.has(tool)) {
     const g = await findGrant(run, tool, ANY), lender = g?.lender ? await lenderFor(g.lender, tool, user) : null;

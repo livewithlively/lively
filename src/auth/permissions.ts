@@ -94,6 +94,16 @@ export function intersectGrants(a: Grants, b: Grants): Grants {
  *  회수할 수 없는 정적 토큰(AUTH_TOKENS_JSON)으로는 이 권한의 기능을 쓰지 못한다(보기 포함 — 종전과 같다).
  */
 export const DANGEROUS_PERMISSIONS: ReadonlySet<Permission> = new Set<Permission>(["admin", "secrets", "harness"]);
+/**
+ * 에이전트의 실행이 갖는 권한 — 누구의 신원으로 돌든 위험 권한을 뺀다. 하네스 설정 **보기**는 남긴다: 무엇이 깔려 있는지는 구성원 누구나 보고(principalGrants 의 safe 와 같은 선),
+ *  에이전트도 구성원 한 명과 같다(#6818).
+ */
+export function runGrants(g: Grants): Grants {
+  const out: Partial<Record<Permission, Level>> = {};
+  for (const p of PERMISSIONS) if (g[p] !== undefined && !DANGEROUS_PERMISSIONS.has(p)) out[p] = g[p];
+  if (g.harness !== undefined) out.harness = "read";
+  return out;
+}
 
 /**
  * 권한을 가진 주체의 최소 꼴 — LivelyUser 가 이 꼴이다(이 파일은 context.ts 를 import 하지 않는 잎으로 둔다).

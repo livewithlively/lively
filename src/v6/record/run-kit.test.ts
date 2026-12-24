@@ -9,11 +9,12 @@
 //   K7  서브에이전트에 적은 도구를 하나도 읽지 못했다(괄호가 든 이름뿐 · 빈 목록) → 싣지 않는다. 그대로 실으면 모든 도구를 갖는다 · 적지 않았거나 * 면 본 실행과 같다
 //   K5  실리지 않는 것(까닭이 있는 것) · 스킬 · 시작 문구 · 파일 이름이 될 수 없는 id → 파일이 없다
 //   K6  실을 훅이 없으면 설정은 null
+//   K8  훅을 부르지 못하는 AI 도구(코덱스 #6818) → 모두의 기본값으로 온 훅은 빠지고 이름이 남는다 · 그 훅과 함께 돌아야 하는 스킬도 빠진다 · 꼭 돌아야 하는 훅은 남는다(판을 세우는 쪽이 멈춘다) · 그 밖은 그대로
 import assert from "node:assert/strict";
 import test from "node:test";
 import { hookCommand } from "./run-hook-call.js";
 import { kitOf, subagentTools } from "./run-kit.js";
-import type { RunAsset } from "./run-assets.js";
+import { withoutDefaultHooks, type RunAsset } from "./run-assets.js";
 
 const hook = (id: string, o: Record<string, unknown> = {}, more: Partial<RunAsset> = {}): RunAsset => ({ kind: "hook", id, version: "1", label: id, body: "", description: "", notCarried: null, source: { hook: { id, harness: "all", event: "PreToolUse", matcher: "Bash", source_code: `// ${id}`, timeout_sec: 15, ...o } as never }, ...more });
 const asset = (kind: "subagent" | "command" | "skill", id: string, o: Record<string, unknown> = {}, more: Partial<RunAsset> = {}): RunAsset => ({ kind, id, version: "1", label: id, body: "본문", description: "설명", notCarried: null, source: { asset: { id, kind, label: null, description: "언제 쓰나", body: "# 본문\n한다.", frontmatter: {}, ...o } as never }, ...more });
@@ -32,6 +33,17 @@ test("★ K1 도구에 붙는 훅 — 사람의 러너와 같은 도구에 붙�
 });
 test("★ K2 깨진 매처는 싣지 않는다", () => { assert.deepEqual(kitOf([hook("broken", { matcher: "Bash(" })]), { files: [], hooks: null }); });
 test("K3 시간의 경계 — 사람의 러너와 같다", () => { assert.deepEqual([15, 0, -3, 61, 120, 121, 900, 1.4].map((timeout_sec) => entries([hook("t", { timeout_sec })])[0]!.hooks[0]!).map((h) => [h.command.split(" ").at(-1), h.timeout]), [15, 10, 1, 61, 120, 120, 120, 1].map((s) => [String(s), s + 5])); });
+test("★ K8 훅을 부르지 못하는 AI 도구에는 기본값으로 온 훅과 그 훅이 지키는 스킬을 싣지 않는다 — 꼭 돌아야 하는 훅은 남겨 실행이 멈추게 한다", () => {
+  const all = [hook("by-default"), hook("must-run", {}, { must: true }), hook("not-here", {}, { notCarried: "session_hook" }), asset("skill", "free"), asset("skill", "guarded", {}, { pairedHook: "by-default" }),
+    asset("skill", "guarded-by-must", {}, { pairedHook: "must-run" }), asset("subagent", "reviewer"), asset("command", "greet")];
+  const { assets, left } = withoutDefaultHooks(all), ids = assets.map((a) => a.id);
+  assert.deepEqual(left, ["by-default"]);
+  assert.deepEqual(ids, ["must-run", "not-here", "free", "guarded-by-must", "reviewer", "greet"]);
+  assert.deepEqual(Object.values(kitOf(assets).hooks ?? {}).flat().length, 1, "꼭 돌아야 하는 훅이 남아 있어야 실행이 멈춘다");
+  const plain = withoutDefaultHooks(all.filter((a) => !a.must && a.pairedHook !== "must-run"));
+  assert.equal(kitOf(plain.assets).hooks, null, "기본값뿐이면 훅이 하나도 남지 않아 실행이 멈추지 않는다");
+  assert.deepEqual(withoutDefaultHooks([asset("skill", "free")]), { assets: [asset("skill", "free")], left: [] });
+});
 test("★ K7 적어 둔 도구를 읽지 못한 서브에이전트는 모든 도구를 갖게 되지 않는다", () => {
   const files = (tools: unknown): string[] => kitOf([asset("subagent", "narrow", { frontmatter: { tools } })]).files.map((f) => f.text.split("\n---\n")[0]!.split("\n").at(-1)!);
   for (const tools of ["Bash(git status:*)", ["Bash(rm:*)", "Bash(ls)"], "", "  ", [], null, 3, {}]) { assert.deepEqual(files(tools), [], JSON.stringify(tools)); assert.equal(subagentTools(tools), null, JSON.stringify(tools)); }

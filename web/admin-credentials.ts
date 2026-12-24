@@ -12,7 +12,7 @@ import { serviceSeatAdminCard } from './lib/ai-service-seat.js';   // #5081 앱 
 
 // git 자격 관리 오버레이(#540) — 레포 클론·세션 git 용 SSH/HTTPS 자격. scope='me'(본인 자가등록) | 'gateway'(조직 머신계정·admin).
 //  SSH 는 박스가 키페어를 만들고 **공개키만** 보여준다(사용자가 GitHub 에 등록 — 개인키는 박스 밖으로 안 나감). HTTPS 는 토큰 저장.
-//  provision 클론은 요청 멤버 자격(없으면 gateway)을 주입, 세션 안 git 은 멤버 자격을 멤버 홈에 materialize(Slice 2).
+//  provision 클론은 요청 멤버 자격(없으면 gateway)을 주입, 세션 안 git 은 SSH 키를 멤버 홈에서, HTTPS 토큰을 서버에서 쓸 때마다 받는다(#6807).
 function openGitCredentialManager(scope: 'me' | 'gateway') {
   const isGw = scope === 'gateway';
   const base = isGw ? '/api/ui/org/git-credential' : '/api/ui/me/git-credential';
@@ -252,9 +252,10 @@ async function credentialsEditor(detail) {
   detail.replaceChildren(...cards.filter(Boolean));   // encReady 면 위 항목이 null → 'null' 텍스트 렌더 방지(#req)
 }
 
-// 특정 종류(kind) 토큰 입력 폼 — CRED_KINDS 스펙 사용.
-function svcTokenForm(kind: string, reload: () => void, initialImport = false) {
-  const spec = CRED_KINDS.find((x) => x.kind === kind);
+// 특정 종류(kind) 토큰 입력 폼 — CRED_KINDS 스펙 사용. reload 에는 연결 확인의 답을 함께 넘긴다(확인하지 못했으면 비어 있다).
+//  to 를 주면 내 자격이 아니라 그 자리에 저장한다(에이전트의 계정 #6818) — path 로 보내고 path/verify 로 확인한다. 어느 칸인지(scope_key) 정해져 있어 호스트를 묻지 않고, 표에 없는 종류도 값만 받는다.
+function svcTokenForm(kind: string, reload: (verified?: any) => void, initialImport = false, to?: { path: string; scope_key: string }) {
+  const spec: (typeof CRED_KINDS)[number] | undefined = CRED_KINDS.find((x) => x.kind === kind) ?? (to ? { kind, label: kind, secretLabel: '토큰' } : undefined);
   if (!spec) return el('div', {});
   const plan = initialImport ? tokenImports[kind] : undefined;
   const enable = el('input', { type: 'checkbox' }) as HTMLInputElement;
@@ -282,19 +283,20 @@ function svcTokenForm(kind: string, reload: () => void, initialImport = false) {
   submit.addEventListener('click', async () => {
     if (!secretIn.value.trim()) { toast('토큰을 입력하세요', true); return; }
     const payload: any = { kind: spec.kind, secret: secretIn.value };
-    if (spec.scope && scopeIn.value.trim()) payload.scope_key = scopeIn.value.trim();
+    if (to) payload.scope_key = to.scope_key;
+    else if (spec.scope && scopeIn.value.trim()) payload.scope_key = scopeIn.value.trim();
     if (spec.meta) payload.meta = spec.meta;
     const start = enable.checked && plan;
     const fileInput = file.value.trim();
     (submit as any).disabled = true; status.textContent = '저장 중…'; verdict.style.display = 'none';
     try {
-      await api('/api/ui/me/credential', { method: 'POST', body: JSON.stringify(payload) });
+      await api(to?.path ?? '/api/ui/me/credential', { method: 'POST', body: JSON.stringify(payload) });
       toast('저장됨');
       // 저장은 끝났다 — 확인은 덤이다. 확인이 실패해도 저장을 되돌리지 않는다(사용자가 다시 시도할 수 있어야 한다).
       status.textContent = '연결 확인 중…';
       let verified;
       try {
-        const r: any = await api('/api/ui/me/credential/verify', {
+        const r: any = await api(to ? `${to.path}/verify` : '/api/ui/me/credential/verify', {
           method: 'POST',
           body: JSON.stringify({ kind: spec.kind, scope_key: payload.scope_key || '' }),
         });
@@ -307,7 +309,7 @@ function svcTokenForm(kind: string, reload: () => void, initialImport = false) {
         catch { toast('토큰은 저장했어요. 앱 상세에서 수집 상태를 확인해 주세요.', true); }
       }
       status.textContent = '';
-      reload();
+      reload(verified);
     }
     catch (e: any) { status.textContent = ''; (submit as any).disabled = false; toast((e && e.message) || '저장 실패', true); }
   });
@@ -341,7 +343,7 @@ function svcTokenForm(kind: string, reload: () => void, initialImport = false) {
     spec.docUrl ? el('a', { class: 'btn btn-sm', href: spec.docUrl, target: '_blank', rel: 'noopener', style: 'display:inline-block;margin:10px 0 0', text: (spec.label || '토큰') + ' 발급 페이지 열기 ↗' }) : null,
     scopesBlock,
     el('div', { style: 'margin-top:12px' },
-      spec.scope ? field(spec.scope + '(선택)', scopeIn) : null,
+      spec.scope && !to ? field(spec.scope + '(선택)', scopeIn) : null,
       field(spec.secretLabel, secretRow(secretIn))),
     importBox,
     el('div', { class: 'admin-actions', style: 'margin-top:10px' }, submit, status),

@@ -616,7 +616,7 @@ const token = () => (readLively("token") || process.env.LIVELY_TOKEN || "").trim
 //  "당신 셸의 env 는 이제 스테일이고 우리는 그걸 못 고친다"를 login·logout·doctor 가 알릴 때만 쓴다.
 const ENV_TOKEN_AT_START = (process.env.LIVELY_TOKEN || "").trim();
 
-async function api(path, { timeoutMs = 15000, method = "GET", body, fromSession = false } = {}) {
+async function api(path, { timeoutMs = 15000, method = "GET", body, fromSession = false, inWorkspace = false } = {}) {
   const gw = gateway(), tok = token();
   if (!gw) throw new Error("게이트웨이 주소를 모릅니다 — `lively login --gateway <url>` 로 지정하세요.");
   if (!tok) throw new Error("로그인이 필요합니다 — `lively login` 을 먼저 실행하세요.");
@@ -631,6 +631,10 @@ async function api(path, { timeoutMs = 15000, method = "GET", body, fromSession 
     //   위탁 생성 말고는 그 검사를 새로 켤 이유가 없다.
     const sess = fromSession ? (process.env.LIVELY_SESSION_ID || "").trim() : "";
     if (sess) headers["x-lively-session"] = sess;
+    //  #6807 — 한 게이트웨이가 여러 워크스페이스를 맡으면 이 머리말로 어느 워크스페이스인지 가린다. 없으면 첫 워크스페이스로 읽힌다.
+    //   개인 자격은 워크스페이스마다 따로라, 그것을 다루는 명령(cmd-credential.mjs)이 청한다.
+    const ws = inWorkspace ? (process.env.LVLY_TENANT_SLUG || "").trim() : "";
+    if (ws) headers["x-lively-workspace"] = ws;
     // ⚠ undici 는 진짜 원인을 `e.cause` 에 숨긴다 — 그대로 두면 사용자에게 보이는 건 'fetch failed' 뿐이고
     //  DNS·프록시·TLS·방화벽을 구별할 수 없다. #1505 윈도우 실측이 정확히 그 벽이었다: `Claude MCP 연결 ✓`(붙는다)
     //  인데 `게이트웨이 도달 ✗ fetch failed`(CLI 만 못 붙는다) — 원인 코드가 없어 진단이 거기서 멈췄다.
@@ -4297,6 +4301,7 @@ ${bold("작업")}
   file address <경로>     세션 안 경로 → 파일 주소 + 링크 ${dim("(shared/project/<번호>/… · apps/<앱>/… — 매니지드는 /work/ 를 뗀 것)")}
   file path <주소>        파일 주소 → 이 세션 안 경로 ${dim("(이 세션에 안 붙은 곳이면 까닭을 알려 줍니다)")}
   file url <주소>         받기 서명 주소(15분) ${dim("--put 올리기 주소  ·  --ttl <초>  ·  --json")}
+  github login           깃허브에 한 번 로그인 — 내 모든 샌드박스의 git 과 gh 가 씁니다 ${dim("github status · github logout")}
 
 ${bold("옵션")}
   --gateway <url>        게이트웨이 주소 지정 (login 과 함께)
@@ -4321,7 +4326,7 @@ ${dim("`lively update` 는 지금 당장 맞추거나, 관리자가 MCP 서버�
 const CMD_ALIASES = { upgrade: "update", remove: "uninstall" };
 // 첫 인자가 하위 명령 자리인 명령 — 여기선 `help` 낱말을 하위 명령으로 읽는다(`lively repo help`).
 //  run·onboarding 은 아니다: 그 뒤는 하네스·프롬프트로 넘기는 자리라 `help` 가 정당한 값일 수 있다.
-const HELP_WORD_COMMANDS = new Set(["delegate", "repo", "workspace", "file", "node", "mode"]);
+const HELP_WORD_COMMANDS = new Set(["delegate", "repo", "workspace", "file", "node", "mode", "github"]);
 
 /** argv 가 도움말 요청이면 `{ topic }`(topic=명령 이름 · 없으면 null = 전체 도움말), 아니면 null. 순수 — 테스트 seam. */
 function helpRequest(argv) {
@@ -4605,6 +4610,8 @@ async function dispatch(cmd, o, argv) {
     case "share": return cmdShare(argv.slice(argv.indexOf("share") + 1));
     // file — 파일 주소(#4673): 세션 안 경로 ↔ 주소 · 서명 주소. 나머지 인자 원형 보존(빈칸 든 경로).
     case "file": return cmdFile(argv.slice(argv.indexOf("file") + 1));
+    // github — 깃허브 로그인을 한 번 받아 서버에 둔다(#6807). 본체는 cmd-credential.mjs.
+    case "github": return (await import(new URL("./cmd-credential.mjs", import.meta.url))).credentialCommands(cliCtx()).cmdGithub(argv.slice(argv.indexOf("github") + 1));
     case "version": say(`lively ${CLI_VERSION}${readLively("kit-version") ? dim("  · 키트 " + readLively("kit-version")) : ""}`); return;
     case "help": return cmdHelp(helpRequest(argv)?.topic ?? null);
     default:

@@ -18,12 +18,19 @@
 //   ⑥ 로컬 CLI(`lively repo pin`)가 이 컴퓨터에 git 자격 없이 사설 레포를 받는다 — 원격이 본 자격 = 본인 토큰
 //   ⑦ 자격 없는 구성원의 CLI 는 멈추지 않고 실패하고 등록을 안내한다 — 조직 토큰은 원격으로 나가지 않는다
 //   ⑧ 그 구성원이 토큰을 등록하면(라이블리에만 · 이 컴퓨터 git 설정 없음) 곧바로 받는다
+//   ⑨ 자리로 묻기(#6807 — 샌드박스의 git · gh): 등록한 토큰 · 조직 토큰은 여기로도 안 나간다 · 미등록 포트는 거절한다
+//   ⑩ 연결한 깃허브 계정: 등록이 없을 때 자리로 물어야만 나간다(레포 이름으로는 종전 그대로) · 등록하면 그쪽이 먼저 · 직접 사용을 끄면 안 나간다
+//   ⑪ 샌드박스 홈(제품이 거는 git 설정)의 진짜 git 이 https 사설 레포를 받는다 — 홈에 토큰이 남지 않는다 · 등록을 지우면 다음 요청부터 거절된다
+//   ⑫ 매니지드 홈(게이트웨이가 중계로 닿는다): 세션이 떠 있지 않아도 SSH 키를 등록하면 곧바로 홈에 가고 지우면 곧바로 없어진다.
+//     사람이 만든 키는 그대로다 · 홈이 없으면 만들지 않는다 · git 은 부르지 않는다(세션 컨테이너 밖이다)
 import { spawn, execFileSync } from "node:child_process";
 import crypto from "node:crypto";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { mkdirSync, mkdtempSync, writeFileSync, readFileSync, realpathSync, rmSync, existsSync } from "node:fs";
+import http from "node:http";
+import https from "node:https";
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, statSync, writeFileSync, readFileSync, realpathSync, rmSync, existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -108,7 +115,7 @@ try {
   gateway.on("exit", (code, sig) => { gwExit = { code, sig }; });
   globalThis.__gw = { exit: () => gwExit, tail: () => boot.slice(-2500) };
   let up = false;
-  for (let i = 0; i < 80; i++) { try { if ((await fetch(`${BASE}/healthz`)).ok) { up = true; break; } } catch { /* 아직 */ } await sleep(500); }
+  for (let i = 0; i < 300 && !gwExit; i++) { try { if ((await fetch(`${BASE}/healthz`)).ok) { up = true; break; } } catch { /* 아직 */ } await sleep(500); }
   if (!up) throw new Error(`게이트웨이 기동 실패:\n${boot.slice(-2000)}`);
   //  첫 부팅의 뒷일(스키마 자식 · 등록부)이 끝나 5초 동안 계속 살아 있어야 시작한다.
   for (let i = 0; i < 10; i++) { await sleep(500); if (gwExit || !(await fetch(`${BASE}/healthz`).then((r) => r.ok, () => false))) throw new Error(`게이트웨이가 부팅 직후 내려갔다: ${JSON.stringify(gwExit)}\n${boot.slice(-2000)}`); }
@@ -253,6 +260,94 @@ try {
   chk("⑧ 원격이 본 자격 = bob 이 등록한 사용자 이름 · 토큰", sent(n0).includes(`bob-user:${BOB_TOKEN}`), JSON.stringify(sent(n0).map((s) => s.slice(0, 24))));
   chk("⑧ 이 컴퓨터의 git 설정은 그대로 비어 있다(라이블리 등록만으로 됐다)", readFileSync(path.join(cb2.home, "gitconfig"), "utf8") === "" && !existsSync(path.join(cb2.home, ".git-credentials")));
 
+  // ── ⑨ 자리로 묻기 ──
+  const seat = (who, origin) => api(LEASE, { token: T[who], body: { origin } });
+  const s1 = await seat("alice", "https://127.0.0.1");
+  chk("⑨ 자리로 물어도 본인이 등록한 토큰을 받는다", s1.json?.credential?.token === ALICE_TOKEN && s1.json.source === "registered" && s1.json.origin === "https://127.0.0.1", s1.text.slice(0, 300));
+  const s2 = await seat("admin", "https://127.0.0.1");
+  chk("⑨ ★ 등록이 없으면 조직 토큰이 있어도 못 받는다", s2.status === 200 && s2.json?.credential === null && s2.json.reason === "no-credential" && !s2.text.includes("ghp_"), s2.text.slice(0, 300));
+  const s3 = await seat("alice", "https://127.0.0.1:18443");
+  chk("⑨ 등록된 레포의 주소가 아닌 포트로는 안 내준다", s3.status === 200 && s3.json?.credential === null && s3.json.reason === "port-unregistered" && !s3.text.includes("ghp_"), s3.text.slice(0, 300));
+
+  // ── ⑩ 연결한 깃허브 계정 ──
+  const { setMemberSecret } = await import(`${ROOT}/dist/org/credentials/member-secret-store.js`);
+  const GHU = "ghu_BOB-" + crypto.randomBytes(8).toString("hex"), GHP = "ghp_BOBGH-" + crypto.randomBytes(8).toString("hex");
+  const REPO_GH = REPO + "-gh";
+  await must("레포 생성(깃허브)", "/api/ui/domainmap/repo/create", { token: T.admin, body: { name: REPO_GH } });
+  await must("레포 주소 연결(깃허브)", "/api/ui/domainmap/repo/source", { token: T.admin, body: { name: REPO_GH, git_url: "https://github.com/lively-itest/none.git", default_branch: "main" } });
+  await setMemberSecret(`member:${BOB}`, "github_pat", "", { secret: JSON.stringify({ access_token: GHU, token_type: "bearer", expires_in: 28800, refresh_token: "ghr_x" }),
+    meta: { token_type: "bearer", expires_at: new Date(Date.now() + 6 * 3600_000).toISOString(), github_installation_id: "1" } }, "itest");
+  const g1 = await seat("bob", "https://github.com");
+  chk("⑩ 등록한 깃허브 토큰이 없으면 연결한 계정의 짧은 토큰을 받는다(묶음이 아니라 토큰만)", g1.json?.credential?.token === GHU && g1.json.source === "github-connect" && !g1.text.includes("ghr_"), g1.text.slice(0, 300));
+  const g2 = await api(LEASE, { token: T.bob, body: { repo: REPO_GH } });
+  chk("⑩ ★ 레포 이름으로 묻는 길(직접 도는 컴퓨터)은 종전 그대로다", g2.status === 200 && g2.json?.credential === null && g2.json.reason === "no-credential", g2.text.slice(0, 300));
+  const g3 = await seat("alice", "https://github.com");
+  chk("⑩ 남이 연결한 계정의 토큰은 받지 못한다", g3.json?.credential === null && g3.json.reason === "no-credential", g3.text.slice(0, 300));
+  await must("직접 사용 끄기", "/api/ui/me/connect/tools", { token: T.bob, body: { app: "github", enabled: false } });
+  const g4 = await seat("bob", "https://github.com");
+  chk("⑩ «내 계정으로 직접 사용» 을 끄면 나가지 않는다", g4.json?.credential === null && g4.json.reason === "github-off" && !g4.text.includes("ghu_"), g4.text.slice(0, 300));
+  await must("직접 사용 켜기", "/api/ui/me/connect/tools", { token: T.bob, body: { app: "github", enabled: true } });
+  await must("bob 깃허브 토큰 등록", "/api/ui/me/git-credential", { token: T.bob, body: { kind: "https", host: "github.com", token: GHP } });
+  const g5 = await seat("bob", "https://github.com");
+  chk("⑩ 토큰을 등록하면 연결한 계정보다 그쪽이 먼저다", g5.json?.credential?.token === GHP && g5.json.source === "registered", g5.text.slice(0, 300));
+  chk("⑩ 게이트웨이 로그에 토큰이 남지 않고, 어디서 온 토큰인지는 남는다", !boot.includes(GHU) && !boot.includes(GHP) && boot.includes("github-connect"));
+
+  // ── ⑪ 샌드박스 홈의 진짜 git ──
+  const { GIT_HOME_SH } = await import(`${ROOT}/dist/org/credentials/git-credential-materialize.js`);
+  const crt = path.join(SB, "crt.pem"), key = path.join(SB, "key.pem");
+  execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=127.0.0.1", "-addext", "subjectAltName=IP:127.0.0.1", "-keyout", key, "-out", crt], { stdio: "ignore" });
+  const tls = https.createServer({ key: readFileSync(key), cert: readFileSync(crt) }, (q, r) => { const up = http.request({ host: "127.0.0.1", port: gitPort, path: q.url, method: q.method, headers: q.headers }, (a) => { r.writeHead(a.statusCode, a.headers); a.pipe(r); }); q.pipe(up); });
+  await new Promise((r) => tls.listen(0, "127.0.0.1", r));
+  const TLS = `https://127.0.0.1:${tls.address().port}`;
+  await must("레포 생성(tls)", "/api/ui/domainmap/repo/create", { token: T.admin, body: { name: `${REPO}-tls` } });
+  await must("레포 주소 연결(tls)", "/api/ui/domainmap/repo/source", { token: T.admin, body: { name: `${REPO}-tls`, git_url: `${TLS}/origin.git`, default_branch: "main" } });
+  const sbx = path.join(SB, "home-sandbox"), lib = path.join(sbx, ".lively", "lib");
+  mkdirSync(lib, { recursive: true });
+  for (const [from, to] of [["kit/cli/lively-credential.mjs", "lively-credential.mjs"], ["kit/setup/host-effects.mjs", "host-effects.mjs"]]) copyFileSync(path.join(ROOT, from), path.join(lib, to));
+  writeFileSync(path.join(sbx, ".lively", "token"), T.alice); writeFileSync(path.join(sbx, ".lively", "gateway-url"), BASE);
+  const sbEnv = { PATH: process.env.PATH, HOME: sbx, GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0", GIT_SSL_CAINFO: crt };
+  const inBox = (cmd, args) => new Promise((res) => { const p = spawn(cmd, args, { env: sbEnv, stdio: ["ignore", "pipe", "pipe"] }); let out = ""; p.stdout.on("data", (d) => { out += d; }); p.stderr.on("data", (d) => { out += d; }); p.on("close", (code) => res({ code, out })); });
+  chk("⑪ 준비: 제품의 홈 설정이 걸린다", (await inBox("sh", ["-c", GIT_HOME_SH])).code === 0);
+  allow(`x-access-token:${ALICE_TOKEN}`); n0 = seenCount();
+  const c1 = await inBox("git", ["clone", "-q", `${TLS}/origin.git`, path.join(sbx, "code")]);
+  chk("⑪ 로그인한 적 없는 샌드박스 홈의 git 이 사설 레포를 받는다", c1.code === 0 && existsSync(path.join(sbx, "code", "SECRET_CODE")) && sent(n0).includes(`x-access-token:${ALICE_TOKEN}`), c1.out.slice(-400));
+  const left = readdirSync(sbx, { recursive: true, withFileTypes: true }).filter((f) => f.isFile()).map((f) => path.join(f.parentPath ?? f.path, f.name)).filter((f) => readFileSync(f).includes(ALICE_TOKEN));
+  chk("⑪ ★ 홈과 받은 레포의 어떤 파일에도 토큰이 없다", left.length === 0 && !c1.out.includes("ghp_"), left.join(" "));
+  await must("alice 자격 삭제", "/api/ui/me/git-credential/delete", { token: T.alice, body: { host: "127.0.0.1" } });
+  n0 = seenCount();
+  const c2 = await inBox("git", ["-C", path.join(sbx, "code"), "fetch"]);
+  chk("⑪ ★ 등록을 지우면 같은 홈에서 다음 요청부터 거절된다", c2.code !== 0 && seenCount() > n0 && !sent(n0).some((x) => x.includes("ghp_")) && c2.out.includes("라이블리:"), c2.out.slice(-400));
+  tls.close(); tls.closeAllConnections?.();
+
+  // ── ⑫ 매니지드 홈 — 게이트웨이와 같은 처리를 중계가 걸린 프로세스에서 부른다 ──
+  const homes = path.join(SB, "homes"), relay = path.join(SB, "relay.sh"), relayLog = path.join(SB, "relay.log");
+  //  중계 흉내: `<OS 이름> -- sh -c <명령>` 을 버리는 홈에서 돌린다. /home 은 이 자리로 옮긴다.
+  writeFileSync(relay, `#!/bin/sh\nexport HOME="${homes}/$1"; shift 2\nprintf '%s\\n' "$*" >> "${relayLog}"\nexec sh -c "$(printf '%s' "$3" | sed 's#"/home/#"${homes}/#g')"\n`, { mode: 0o755 });
+  const managed = (js) => JSON.parse(execFileSync(process.execPath, ["--input-type=module", "-e", `
+    const { gitCredentialCapabilities: caps } = await import(${JSON.stringify(`${ROOT}/dist/capabilities/delivery/git-credentials.js`)});
+    const { itemsPool } = await import(${JSON.stringify(`${ROOT}/dist/db/client.js`)});
+    const { reachableMemberHome } = await import(${JSON.stringify(`${ROOT}/dist/terminal/terminal-sessions.js`)});
+    const user = { userId: ${JSON.stringify(ALICE)} }, run = (name, input) => caps.find((c) => c.name === name).handler(input, user, {});
+    const out = await (async () => { ${js} })();
+    await itemsPool.end().catch(() => {}); console.log("\\n@@" + JSON.stringify(out ?? null)); process.exit(0);`], { env: { ...process.env, LIVELY_MEMBER_EXEC: relay }, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 60_000 }).split("\n@@")[1]);
+  const { osUsername } = await import(`${ROOT}/dist/terminal/terminal-isolation.js`);
+  const { userSlug } = await import(`${ROOT}/dist/terminal/profiles.js`);
+  const mHome = path.join(homes, osUsername(userSlug({ userId: ALICE })));
+  const SSH_IN = `run("me_git_credential_set", { kind: "ssh", host: "127.0.0.1" })`, SSH_OUT = `run("me_git_credential_delete", { host: "127.0.0.1" })`;
+  mkdirSync(homes, { recursive: true });
+  const none = managed(`await ${SSH_IN}; await ${SSH_OUT}; return await reachableMemberHome(user.userId);`);
+  chk("⑫ 세션을 연 적이 없어 홈이 없으면 등록만 하고 홈을 만들지 않는다", none === null && readdirSync(homes).length === 0 && existsSync(relayLog), JSON.stringify([none, readdirSync(homes)]));
+  mkdirSync(path.join(mHome, ".ssh"), { recursive: true });
+  writeFileSync(path.join(mHome, ".ssh", "id_ed25519"), "사람의 키"); writeFileSync(path.join(mHome, ".ssh", "config"), "Host own\n  User me\n");
+  const mKey = path.join(mHome, ".ssh", "id_lively_127_0_0_1"), mConf = () => readFileSync(path.join(mHome, ".ssh", "config"), "utf8");
+  managed(`await ${SSH_IN};`);
+  chk("⑫ ★ 매니지드에서도 SSH 키를 등록하면 곧바로 홈에 간다", existsSync(mKey) && (statSync(mKey).mode & 0o777) === 0o600 && mConf().includes("id_lively_127_0_0_1"), readdirSync(path.join(mHome, ".ssh")).join(" "));
+  managed(`await ${SSH_OUT};`);
+  chk("⑫ ★ 지우면 곧바로 홈에서 없어진다", !existsSync(mKey) && !existsSync(`${mKey}.pub`) && !mConf().includes("id_lively_"), readdirSync(path.join(mHome, ".ssh")).join(" "));
+  chk("⑫ 사람이 만든 키와 설정은 그대로다", readFileSync(path.join(mHome, ".ssh", "id_ed25519"), "utf8") === "사람의 키" && mConf().includes("Host own\n  User me\n"), mConf());
+  chk("⑫ 세션 컨테이너 밖에서 git 을 부르지 않는다", !/\bgit config\b/.test(readFileSync(relayLog, "utf8")), readFileSync(relayLog, "utf8").slice(-300));
+
+  await itemsPool.query("DELETE FROM member_secret WHERE owner=$1", [`member:${BOB}`]);
   await itemsPool.query("DELETE FROM git_credential WHERE owner IN ($1,$2,$3) OR (owner='gateway' AND host='127.0.0.1')", [`member:${ADMIN}`, `member:${ALICE}`, `member:${BOB}`]);
   await itemsPool.end().catch(() => { /* */ });
 } catch (e) {

@@ -7,8 +7,8 @@
 import { ACCOUNTS, type AccountsView, api, assignNote, BRAND, hasScope, type Provider } from '@lively/shell';
 import { confirmDialog, el, replaceKids, toast } from '@lively/ui';
 import {
-  ACCESS_KIND_LABEL, AGENT_RULE_CHOICES, WITH_COMPUTER_NOTE,
-  accountSteps, assetGroups, assetWhy, availabilityLine, carried, choiceDone, choiceLabel, choicesOf, deadlineText, grantLine,
+  AGENT_RULE_CHOICES, WITH_COMPUTER_NOTE,
+  accountSteps, askFrom, askHead, assetGroups, assetWhy, availabilityLine, carried, choiceDone, choiceLabel, choicesOf, deadlineText, forSponsor, grantLine,
 } from './access-model.js';
 import { cardHead, chip, dot, empty, errText, head, sel, send, tile } from './atoms.js';
 
@@ -43,10 +43,11 @@ export function accessCard(x: J, redraw: () => void): HTMLElement {
     return b;
   });
   return el('article', { class: 'ag-judge ag-access' },
-    cardHead(x.confirm ? '본인 확인' : ACCESS_KIND_LABEL[x.kind] ?? '권한 요청', `${x.agent?.name ?? ''} · ${x.requester ?? ''} 님의 부탁`, x.askedAt),
+    cardHead(askHead(x), askFrom(x), x.askedAt),
     el('h3', {}, x.title),
     x.detail ? el('p', {}, x.detail) : x.reason ? el('p', {}, `이유 — ${x.reason}`) : null,
     el('p', { class: 'ag-mute' }, [x.audienceText, deadlineText(x.expiresAt, Date.now())].filter(Boolean).join('. ')),
+    forSponsor(x) ? el('p', { class: 'ag-mute' }, '허용하면 에이전트의 이름으로 바로 해요.') : null,
     x.choices?.includes('always') ? el('p', { class: 'ag-mute' }, '계속 허용을 고르면 이 에이전트의 손발 설정에 더해져요.') : null,
     el('div', { class: 'ag-judge-f' }, buttons));
 }
