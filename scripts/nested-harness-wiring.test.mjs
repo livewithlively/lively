@@ -70,7 +70,7 @@ ok(/typeof a\.running\.box === "string" && BOX_ID_RE\.test\(a\.running\.box\) \?
 ok(/const nested = nestedFromExtra\(extra\) \|\| undefined;/.test(rd("src/capabilities/index.ts")) && /\.\.\.\(nested \? \{ nested \} : \{\}\)/.test(rd("src/capabilities/index.ts")),
   "G7 x-lively-nested → 세션 도구의 ctx.nested");
 const rc = rd("kit/hooks/run-custom.mjs");
-ok(/env: orgHookEnv\(\{[\s\S]{0,1200}\}, NESTED\)/.test(rc) && /NESTED = nestedRun\(\{ harnessId: harness\(HARNESS\)\.id, payload: input/.test(rc)
+ok(/env: orgHookEnv\(\{[\s\S]{0,1200}\}, NESTED \|\| UNATTENDED\)/.test(rc) && /NESTED = nestedRun\(\{ harnessId: harness\(HARNESS\)\.id, payload: input/.test(rc)
   && /if \(!nested\) try \{\n    const boxId = \(process\.env\.LIVELY_SESSION_ID/.test(rd("kit/hooks/work-flag.mjs")),
   "G8 조직 훅 env 는 안쪽 실행이면 nested · 박스 보고는 안쪽 실행이면 건너뛴다");
 ok(/if \(r\?\.mode === 'open' && r\?\.open\?\.id\) liveAt = /.test(rd("web/session-chat.ts")) && /nextId = String\(r\?\.session\?\.id \|\| \(r\?\.mode === 'open' \? r\?\.open\?\.id : ''\)/.test(rd("web/session-chat.ts"))
