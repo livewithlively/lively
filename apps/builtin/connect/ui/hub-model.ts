@@ -581,12 +581,10 @@ export function pickable(t: Pick<HubTile, 'kind' | 'tone' | 'pane' | 'linked'>):
  *  via — (앱 칸) 상세에서 고른 AI 경로와 앱 줄. 한 앱의 두 경로를 별개의 작업으로 진행한다.
  *  askVia — (앱 칸 · #6531) 연결 전용 앱인데 이을 AI 계정을 아직 정하지 않았다 — 이 칸의 차례가 오면 창이 «어느 계정으로?» 를 묻고,
  *   고르면 그 자리가 [그 계정의 로그인(필요하면), 그 계정의 길(connectorItem)] 로 바뀐다. 도우미에게 맡기지 않는 사람 차례다.
- *  aiLink — (앱 칸 · #6749) 팀 랜딩 차례의 «내 AI 계정(Claude · ChatGPT)에 슬랙 연결» — 그 AI 의 웹 화면을 평소 브라우저로 열고 사람이 허용한다. 건너뛸 수 있다.
- *   ai 는 어느 계정인지 정해진 뒤에만 든다(resolveAiLink).
  *  ownRoute — (앱 칸 · #6749) 라이블리 자신의 길(라이블리 앱 · 토큰)이 이어져야 끝이다. 같은 앱이 AI 계정으로만 이어진 것은 끝으로 치지 않는다.
  *  pc — (로그인 칸) 내 컴퓨터에는 이미 로그인돼 있다. again — (로그인 칸) 이미 로그인돼 있어도 새로 로그인한다(곧 끝남 · 다시 로그인).
  */
-export interface PlanItem { key: string; kind: 'login' | 'seat' | 'app' | 'db' | 'git' | 'agent'; label: string; icon: string; from?: string; way?: 'direct'; unifiedSlack?: true; ai?: string; pc?: boolean; again?: boolean; checkOnly?: boolean; connectionOnly?: boolean; askVia?: true; aiLink?: true; ownRoute?: true; via?: { provider: AppAiProvider; tileKey: string } }
+export interface PlanItem { key: string; kind: 'login' | 'seat' | 'app' | 'db' | 'git' | 'agent'; label: string; icon: string; from?: string; way?: 'direct'; unifiedSlack?: true; ai?: string; pc?: boolean; again?: boolean; checkOnly?: boolean; connectionOnly?: boolean; askVia?: true; ownRoute?: true; via?: { provider: AppAiProvider; tileKey: string } }
 /** 차례 칸의 얼굴 — 끝 · 건너뜀 · 연결 중 · 내 차례(브라우저가 사람에게 넘김) · 대기. */
 export type StepState = 'done' | 'skip' | 'doing' | 'turn' | 'wait';
 /** 자료 정리 승인 칸의 아랫줄. */
@@ -896,7 +894,7 @@ export function connectSayTeammate(): string {
 }
 /**
  * (순수) 팀 랜딩 온보딩의 차례 — AI 로그인(라이블리에 로그인된 AI 가 하나도 없을 때 · Claude 와 ChatGPT 둘 다 세운다: 하나만 하면 된다) →
- *  그 AI 계정에 슬랙 연결(#6749 · 건너뛸 수 있다 — aiLinkItem) → 슬랙 연결(아직 이어지지 않았을 때 · 바로 연결할 수 있으면 그 길) → 슬랙 AI 팀원. 대상이 아니면 빈 차례.
+ *  슬랙 연결(아직 이어지지 않았을 때 · 바로 연결할 수 있으면 그 길) → 슬랙 AI 팀원. 대상이 아니면 빈 차례.
  *  ai — 연결 화면의 AI 줄(central = 라이블리에 로그인됨) · slack — 슬랙 줄(없으면 그 칸을 세우지 않는다) · directOk — 셸이 세션 없는 브라우저 칸을 줄 수 있나.
  */
 export function teamLandingPlan(view: unknown,
@@ -911,8 +909,6 @@ export function teamLandingPlan(view: unknown,
       if (a) plan.push(loginItem({ ai: a.icon, label: a.label, pc: false }));
     }
   }
-  const link = aiLinkItem(slack, ai);
-  if (link) plan.push(link);
   //  라이블리 자신의 길로 잰다 — 슬랙이 내 Claude 에만 이어져 있으면 Lively 앱은 아직 추가하지 않은 것이다.
   const own = slack?.own;
   if (slack && (own ? !own.linked : !slack.linked && slack.tone !== 'on')) {
@@ -935,7 +931,7 @@ export function teamToolItem(plan: ReadonlyArray<Pick<PlanItem, 'key' | 'kind'>>
 /**
  * (순수) 팀 랜딩 차례에서 로그인 칸에 따라 덩달아 건너뛸 칸 — AI 로그인은 하나면 된다:
  *  · 로그인 칸 하나가 끝났으면 남은 로그인 칸은 건너뛴다(다른 AI 에 또 로그인하라고 하지 않는다).
- *  · 로그인 칸이 전부 건너뛰어졌으면(구독이 없다) AI 팀원 칸도 건너뛴다 — AI 없이 그 칸을 맡길 수 없다. 이때 blocked 가 참이다. 이을 계정이 없으니 AI 계정에 슬랙을 잇는 칸도 건너뛴다.
+ *  · 로그인 칸이 전부 건너뛰어졌으면(구독이 없다) AI 팀원 칸도 건너뛴다 — AI 없이 그 칸을 맡길 수 없다. 이때 blocked 가 참이다.
  *  팀 랜딩 차례가 아니면(AI 팀원 칸이 없으면) 아무것도 건너뛰지 않는다.
  */
 export function teamLandingSkips(plan: ReadonlyArray<Pick<PlanItem, 'key' | 'kind'>>, done: ReadonlySet<string>, skipped: ReadonlySet<string>): { skip: string[]; blocked: boolean } {
@@ -945,60 +941,9 @@ export function teamLandingSkips(plan: ReadonlyArray<Pick<PlanItem, 'key' | 'kin
   const open = (k: string): boolean => !done.has(k) && !skipped.has(k);
   if (logins.some((l) => done.has(l.key))) return { skip: logins.filter((l) => open(l.key)).map((l) => l.key), blocked: false };
   if (logins.every((l) => skipped.has(l.key)) && open(agent.key)) {
-    return { skip: [...plan.filter((x) => x.key === AI_LINK_KEY && open(x.key)).map((x) => x.key), agent.key], blocked: true };
+    return { skip: [agent.key], blocked: true };
   }
   return { skip: [], blocked: false };
-}
-
-// ── (#6749 · 원준 2026-12-23 «건너뛸 수 있게 해서 이 단계 실제로 구현해줘») 내 Claude · ChatGPT 에 슬랙 연결 ──
-//   Lively 앱과 별개로, 사람이 자기 AI 계정에 슬랙을 이어 두는 칸이다. 허용은 그 AI 의 웹 화면과 슬랙에서 사람이 한다(라이블리가 대신 누를 수 없다).
-//   화면은 여는 것과 확인하는 것만 맡는다. 확인이 안 되는 자리(ChatGPT 확인이 꺼진 워크스페이스 등)에서는 사람이 «연결했어요» 로 넘긴다.
-export const AI_LINK_KEY = 'ailink:slack';
-/** 그 AI 에서 슬랙을 잇는 화면. ChatGPT 의 것은 서버 표(src/org/collect/chatgpt-apps.ts)의 installUrl 과 같다(시험이 지킨다). */
-export const AI_LINK_URL: Readonly<Record<string, string>> = {
-  claude: 'https://claude.ai/plugins/id/plugin_01C3zRN2CDHCRakw7SbfissT',
-  codex: 'https://chatgpt.com/apps/slack/asdk_app_69a1d78e929881919bba0dbda1f6436d',
-};
-const AI_LINK_NAME: Readonly<Record<string, string>> = { claude: 'Claude', codex: 'ChatGPT' };
-const aiLinkProvider = (ai: string): AppAiProvider => (ai === 'codex' ? 'chatgpt' : 'claude');
-/** 어느 계정에 이을지 정해진 칸. */
-const aiLinkFor = (ai: string): PlanItem => ({ key: AI_LINK_KEY, kind: 'app', label: `${AI_LINK_NAME[ai] ?? 'AI 계정'}에 슬랙 연결`, icon: 'slack', way: 'direct', aiLink: true, ...(AI_LINK_NAME[ai] ? { ai } : {}) });
-const aiLinked = (t: Pick<HubTile, 'aiRoutes'> | null | undefined, ai: string): boolean => {
-  const st = t?.aiRoutes?.[aiLinkProvider(ai)]?.state;
-  return st === 'connected' || st === 'collecting';
-};
-/**
- * (순수) 그 칸 — 세우지 않으면 null: 슬랙 줄이 없다 · AI 계정 길이 없거나 꺼져 있다(관리자가 막았다 · 설정을 못 읽었다 · 본인이 껐다) · 쓸 계정에 이미 이어져 있다.
- *  ChatGPT 길은 확인 스위치가 꺼진 워크스페이스에서 오지 않는다 — AI 계정 연결을 쓰는 곳인지는 늘 오는 Claude 길로 가린다. ChatGPT 길이 왔으면 그 길도 본다.
- *  이미 로그인된 AI 가 있으면(로그인 칸이 서지 않는다) 그 계정으로 정해 세운다 — Claude 가 먼저다.
- */
-export function aiLinkItem(slack: Pick<HubTile, 'aiRoutes'> | null, ai: ReadonlyArray<Pick<HubTile, 'icon'> & Partial<Pick<HubTile, 'central'>>>): PlanItem | null {
-  const claude = slack?.aiRoutes?.claude;
-  if (!claude || claude.state === 'off') return null;
-  const on = ['claude', 'codex'].find((k) => ai.some((a) => a.icon === k && a.central === true));
-  if (!on) return ai.some((a) => a.icon === 'claude' || a.icon === 'codex') ? aiLinkFor('') : null;
-  return aiLinked(slack, on) || slack?.aiRoutes?.[aiLinkProvider(on)]?.state === 'off' ? null : aiLinkFor(on);
-}
-/** (순수) 로그인 칸이 끝나 계정이 정해졌으면 그 계정의 칸, 아직이거나 이미 정해졌으면 null. */
-export function resolveAiLink(plan: ReadonlyArray<PlanItem>, done: ReadonlySet<string>): PlanItem | null {
-  const it = plan.find((x) => x.aiLink === true);
-  if (!it || it.ai) return null;
-  const login = plan.find((x) => x.kind === 'login' && done.has(x.key) && !!AI_LINK_NAME[x.icon]);
-  return login ? aiLinkFor(login.icon) : null;
-}
-/** 확인의 답 — linked: 이어졌다 · no: 아직이다 · later: 이번에는 못 쟀다(다시 재 볼 만하다) · cannot: 여기서는 잴 수 없다(사람이 넘긴다). */
-export type AiLinkSeen = 'linked' | 'no' | 'later' | 'cannot';
-const AI_LINK_RETRY: ReadonlySet<string> = new Set(['timeout', 'no-capacity', 'unconfirmed-empty', 'probe-output']);
-/** (순수) POST /api/ui/me/ai-connectors/refresh 의 답 풀이. recent(15초 안에 이미 쟀다)는 그때의 기록으로 읽는다. 모르는 꼴은 later. */
-export function aiLinkSeen(r: unknown): AiLinkSeen {
-  const o = (r && typeof r === 'object' ? r : {}) as { skipped?: unknown; record?: { scan?: { ok?: unknown; error?: unknown } | null; connectors?: unknown } | null };
-  if (o.skipped && o.skipped !== 'recent') return 'cannot';
-  const list = o.record?.connectors;
-  if (o.record?.scan?.ok === true) {
-    return Array.isArray(list) && list.some((c: any) => c && String(c.app).toLowerCase() === 'slack' && c.status === 'connected') ? 'linked' : 'no';
-  }
-  const err = o.record?.scan?.error;
-  return typeof err === 'string' && !AI_LINK_RETRY.has(err) ? 'cannot' : 'later';
 }
 
 /** 차례 칸에 넣을 말. */
@@ -1026,7 +971,6 @@ export function planItemDone(it: PlanItem, tiles: ReadonlyArray<Pick<HubTile, 'k
   if (it.kind === 'login') return tiles.find((x) => x.key === 'ai:' + it.icon)?.central === true;
   //  (#6584) AI 팀원 칸은 줄(칸 목록)로 끝을 재지 않는다 — 도우미가 끝을 알리면 창이 서버의 온보딩 상태(done)를 읽어 끝낸다(app.ts readStep).
   if (it.kind === 'agent') return false;
-  if (it.aiLink) return !!it.ai && aiLinked(tiles.find((x) => x.key === 'app:slack'), it.ai);
   const t = tiles.find((x) => x.key === (it.via?.tileKey ?? it.key));
   if (it.ownRoute && t?.own) return t.own.linked;
   if (it.via) {
@@ -1234,8 +1178,8 @@ export function stepEndMove(o: {
   return o.turnOver || o.seenMs >= STEP_END_WAIT_MS ? 'skip' : 'wait';
 }
 
-export function runNotice(prev: Pick<PlanItem, 'kind' | 'label'> & Partial<Pick<PlanItem, 'aiLink'>>, skipped: boolean, next: (Pick<PlanItem, 'label'> & Partial<Pick<PlanItem, 'kind'>>) | null): string {
-  const a = prev.aiLink ? `${prev.label} ${skipped ? '건너뜀' : '끝'}` : prev.kind === 'login' ? `${prev.label} 로그인 ${skipped ? '건너뜀' : '끝'}` : skipped ? `${prev.label} 건너뜀` : prev.kind === 'seat' ? `${prev.label} 승인 끝` : `${prev.label} 연결 끝`;
+export function runNotice(prev: Pick<PlanItem, 'kind' | 'label'>, skipped: boolean, next: (Pick<PlanItem, 'label'> & Partial<Pick<PlanItem, 'kind'>>) | null): string {
+  const a = prev.kind === 'login' ? `${prev.label} 로그인 ${skipped ? '건너뜀' : '끝'}` : skipped ? `${prev.label} 건너뜀` : prev.kind === 'seat' ? `${prev.label} 승인 끝` : `${prev.label} 연결 끝`;
   //  같은 AI 의 다음 걸음이면 이름만으로는 같은 말이 된다(«Claude 로그인 끝 · 다음은 Claude») — 무엇인지까지 적는다.
   return next ? `${a} · 다음은 ${next.label}${next.kind === 'login' ? ' 로그인' : next.kind === 'seat' && prev.kind === 'login' ? ' 자료 정리' : ''}` : a;
 }

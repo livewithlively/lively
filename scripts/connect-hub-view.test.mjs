@@ -1707,28 +1707,16 @@ t("TL6 지시문 · 칸 이름 · 끝 판정", () => {
   assert.match(hub, /try \{ view = await api\('\/api\/ui\/me\/team-onboarding'\); \} catch \(_\) \{ return; \}/, "못 읽으면 종전 화면 그대로");
 });
 
-//  ── (#6749) 내 AI 계정에 슬랙 연결 ──
-//   TL7 칸이 서는 때 · 서지 않는 때 / TL8 계정은 끝난 로그인으로 정해진다 · 로그인을 다 건너뛰면 함께 건너뛴다 / TL9 끝 판정 — 두 연결을 섞지 않는다 / TL10 확인의 답 풀이 / TL11 주소 · 알림 글
+//  ── 슬랙은 Lively 앱 추가 하나로 끝난다 (2026-12-24 원준 «앱 설치만 하면 되게. 따로 추가 연결 누르지 않게») ──
+//   TL7 Claude · ChatGPT 에 슬랙을 따로 잇는 칸은 어떤 계정 상태에서도 서지 않는다 / TL9 끝 판정 — Claude 에만 이어진 슬랙은 Lively 앱 추가의 끝이 아니다
 const AIR = (claude, chatgpt) => ({ claude: { state: claude, app: "slack" }, ...(chatgpt ? { chatgpt: { state: chatgpt, app: "slack" } } : {}) });
-t("TL7 ★ AI 계정에 슬랙 연결 — 로그인 다음 · 슬랙 앱 앞에 서고, 쓸 수 없거나 이미 이어졌으면 서지 않는다", () => {
-  const P = (ai, slack) => TV().teamLandingPlan(TL_ON, ai, slack, { directOk: true });
-  const none = P(TL_AI(), TL_SLACK({ aiRoutes: AIR("connect") }));
-  assert.deepEqual(tlKeys(none), ["login:claude", "login:codex", "ailink:slack:direct", "app:slack:direct", "agent:slack"]);
-  assert.equal(none[2].ai, undefined, "로그인 전에는 어느 계정인지 모른다");
-  const L = (ai, r) => P(ai, TL_SLACK({ aiRoutes: r })).find((x) => x.aiLink)?.label ?? null;
-  const C = TL_AI({ claude: { central: true } }), G = TL_AI({ codex: { central: true } });
-  assert.deepEqual([L(C, AIR("connect")), L(G, AIR("connect")), L(G, AIR("connect", "connect")), L(TL_AI({ claude: { central: true }, codex: { central: true } }), AIR("connect"))],
-    ["Claude에 슬랙 연결", "ChatGPT에 슬랙 연결", "ChatGPT에 슬랙 연결", "Claude에 슬랙 연결"]);
-  assert.deepEqual([L(C, AIR("connected")), L(C, AIR("off")), L(G, AIR("connect", "connected")), L(G, AIR("connect", "off")), L(G, AIR("off")), L(C, undefined), L([], AIR("connect"))], Array(7).fill(null));
-  assert.equal(L(C, AIR("reconnect")), "Claude에 슬랙 연결", "다시 로그인이 필요하면 선다");
-});
-t("TL8 ★ 계정은 끝난 로그인으로 정해지고, 로그인을 다 건너뛰면 이 칸도 건너뛴다", () => {
-  const plan = TV().teamLandingPlan(TL_ON, TL_AI(), TL_SLACK({ aiRoutes: AIR("connect") }), { directOk: true });
-  assert.equal(TV().resolveAiLink(plan, new Set()), null);
-  const g = TV().resolveAiLink(plan, new Set(["login:codex"]));
-  assert.deepEqual([g.key, g.ai, g.label], ["ailink:slack", "codex", "ChatGPT에 슬랙 연결"]);
-  assert.equal(TV().resolveAiLink(plan.map((x) => (x.key === g.key ? g : x)), new Set(["login:codex"])), null, "이미 정해졌다");
-  assert.deepEqual(TV().teamLandingSkips(plan, new Set(), new Set(["login:claude", "login:codex"])), { skip: ["ailink:slack", "agent:slack"], blocked: true });
+t("TL7 ★ AI 로그인 다음은 곧바로 Lively 앱 추가다 — AI 계정에 슬랙을 따로 잇는 칸은 서지 않는다", () => {
+  const P = (ai, r) => tlKeys(TV().teamLandingPlan(TL_ON, ai, TL_SLACK({ aiRoutes: r }), { directOk: true }));
+  const routes = [AIR("connect"), AIR("reconnect"), AIR("connected"), AIR("off"), AIR("connect", "connect"), AIR("connect", "connected"), undefined];
+  for (const r of routes) {
+    assert.deepEqual(P(TL_AI(), r), ["login:claude", "login:codex", "app:slack:direct", "agent:slack"], JSON.stringify(r));
+    for (const k of ["claude", "codex"]) assert.deepEqual(P(TL_AI({ [k]: { central: true } }), r), ["app:slack:direct", "agent:slack"], `${k} ${JSON.stringify(r)}`);
+  }
 });
 //  (원준 2026-12-23) 끝 흐름에서 고른 도구는 리브 칸 뒤에 덧붙는다 — 그 칸들은 «AI 계정 · 슬랙» 판정에 들지 않는다.
 t("TV ★ 리브 칸 뒤에 덧붙은 칸만 도구의 칸이다 — 그 앞의 로그인은 팀 차례의 것이다", () => {
@@ -1749,26 +1737,6 @@ t("TL9 ★ 끝 판정 — Claude 에만 이어진 슬랙은 Lively 앱 추가의
   assert.deepEqual(tlKeys(plan), ["app:slack:direct", "agent:slack"], "★ Claude 커넥터가 있다고 Lively 앱 추가를 뺐다");
   assert.equal(TV().planItemDone(plan[0], [tile("connect", "connected")], null, true), false);
   assert.equal(TV().planItemDone(plan[0], [tile("collecting", "connected")], null, true), true);
-  const link = TV().teamLandingPlan(TL_ON, TL_AI({ claude: { central: true } }), tile("connect", "connect"), { directOk: true })[0];
-  assert.deepEqual([["connect", "connect"], ["collecting", "connect"], ["connect", "connected"]].map(([a, c]) => TV().planItemDone(link, [tile(a, c)], null, true)), [false, false, true]);
-});
-t("TL10 ★ 확인의 답 — 이어짐 · 아직 · 다시 볼 것 · 잴 수 없음", () => {
-  const S = (o) => TV().aiLinkSeen(o);
-  const rec = (ok, error, connectors) => ({ ok: true, skipped: null, record: { scan: { ok, error }, connectors } });
-  assert.equal(S(rec(true, null, [{ app: "Notion", status: "connected" }, { app: "Slack", status: "connected" }])), "linked");
-  assert.equal(S({ ...rec(true, null, [{ app: "Slack", status: "connected" }]), skipped: "recent" }), "linked");
-  for (const st of ["needs-auth", "failed", "pending", "removed", "unknown"]) assert.equal(S(rec(true, null, [{ app: "Slack", status: st }])), "no", st);
-  assert.equal(S(rec(true, null, [])), "no");
-  for (const e of ["timeout", "no-capacity", "unconfirmed-empty", "probe-output"]) assert.equal(S(rec(false, e, [{ app: "Slack", status: "connected" }])), "later", e);
-  for (const e of ["not-logged-in", "not-claude-ai-login", "external-policy", "no-cli"]) assert.equal(S(rec(false, e, [])), "cannot", e);
-  for (const k of ["switch-off", "policy-off", "policy-unknown", "shared-home"]) assert.equal(S({ ok: true, skipped: k, record: null }), "cannot", k);
-  for (const bad of [null, undefined, {}, "x", { record: null }]) assert.equal(S(bad), "later");
-});
-t("TL11 여는 주소 · 알림 글", () => {
-  assert.ok(readFileSync(path.join(root, "src/org/collect/chatgpt-apps.ts"), "utf8").includes(`installUrl: "${TV().AI_LINK_URL.codex}"`), "ChatGPT 주소가 서버 표와 다르다");
-  assert.match(TV().AI_LINK_URL.claude, /^https:\/\/claude\.ai\//);
-  const it = { kind: "app", label: "Claude에 슬랙 연결", aiLink: true };
-  assert.deepEqual([TV().runNotice(it, false, { label: "슬랙" }), TV().runNotice(it, true, { label: "슬랙" })], ["Claude에 슬랙 연결 끝 · 다음은 슬랙", "Claude에 슬랙 연결 건너뜀 · 다음은 슬랙"]);
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);

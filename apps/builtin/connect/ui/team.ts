@@ -6,7 +6,6 @@
 //   · «끝 화면이 빅터에 비해 너무 구리다 — 한국 사원증 디자인을 참고 · 내가 뭘 완료했는지 리스트가 왜 필요한가»
 //   · «유입 설문도 넣어 줘 · 기본 제공 크레딧을 적는 창도 하나»
 //  차례 · 상태 판정은 app.ts 에 있다. 여기는 그림과 그 안의 걸음(끝 흐름의 세 장)만 안다.
-import { AI_BRAND, AI_LOGO } from '@lively/shell';
 import { el, svcTile } from '@lively/ui';
 
 /** 홈페이지(lvly.io/team)의 리브 — public/media/liv-mascot.webp. */
@@ -63,13 +62,6 @@ export const TEAM_UI_COPY = {
   slackWinT: 'Slack에 Lively 액세스 허용', slackWinFlag: 'Slack에서 승인하지 않은 앱', slackWinQ: '어디에서 Lively 앱을 사용하고 싶으세요?', slackWinWs: '우리 팀 워크스페이스',
   slackWinP: 'Lively 앱이 볼 수 있는 정보', slackWinPs: ['나에 관한 콘텐츠와 정보', '채널과 대화에 관한 콘텐츠와 정보', '내 워크스페이스에 관한 콘텐츠와 정보'],
   slackWinA: 'Lively 앱이 취할 수 있는 작업', slackWinAs: ['내 작업 수행', '채널과 대화에서 작업 수행', '내 워크스페이스에서 작업 수행'],
-  //  (#6749) 내 Claude · ChatGPT 에 슬랙 연결. 창 그림의 글은 그 화면의 글 그대로다(2026-12-22 캡처).
-  //  (원준 2026-12-23 «슬랙에 Claude 앱을 등록하는 것처럼 보인다 · 클로드에 슬랙을 등록하는 것이 필요하다») 그림은 늘 그 AI 의 슬랙 화면이다. 슬랙의 허용은 셋째 걸음의 말로만 둔다.
-  linkAskT: (l: string): string => `라이블리에 로그인한 ${l} 계정에 슬랙을 연결해 주세요`, linkNowT: (l: string): string => `${l}에 슬랙을 연결해 주세요`, linkWaitT: (l: string, b: string): string => `${l}에서 Slack 옆의 ${b}을 눌러 주세요`,
-  linkBtn: { claude: '연결', codex: '+ 연결' } as Record<string, string>,
-  linkSteps: (l: string, b: string): readonly [string, string, string] => [`${l} 열기`, `Slack 옆의 ${b} 누르기`, '슬랙 확인 창에서 허용 누르기'],
-  linkGo: (l: string): string => `${l} 열기`, linkDone: '연결했어요, 다음',
-  linkBusy: '연결됐는지 확인하고 있어요', linkAuto: '연결되면 다음 단계로 저절로 넘어가요.', linkHand: '허용을 마쳤으면 다음으로 넘어가 주세요.',
   //  (원준 2026-12-23 «우리 채널 고르기 걸음 있어 · 도구 고르기도 만들어 놨잖아») 사원증 다음의 두 장.
   chT: '리브가 읽을 슬랙 채널을 골라 주세요', chS: '비공개 채널은 리브를 초대하기 전까지 그대로 비공개예요.',
   chFind: '채널 검색', chNone: '찾는 채널이 없어요.', chAll: '모두', chCount: (n: number): string => `${n}개 선택`, chGo: '계속', chSaving: '저장하는 중이에요',
@@ -159,75 +151,6 @@ export function teamSlackGuide(o: { open(): void }): SlackGuide {
     more.hidden = !waiting;
     err.hidden = !s.err; err.textContent = s.err;
     next.hidden = s.unified; ack.hidden = !s.unified;
-  } };
-}
-
-/** 그 AI 의 슬랙 화면 그림 — 실제 화면(2026-12-22 캡처)의 자리와 글을 그대로 따랐다(원준 2026-12-23 «실제 화면하고 너무 다른 거 아니야»). 거기서 누를 단추([연결] · [+ 연결])에만 표시를 단다. */
-function aiSlackPageWin(ai: string, logo: () => HTMLElement): HTMLElement {
-  const slack = (): HTMLElement => svcTile('slack', '슬랙', true) as HTMLElement;
-  const go = (t: string): HTMLElement => el('i', { class: 'cnh-alw-go' }, t, hereMark()) as HTMLElement;
-  const gpt = ai === 'codex';
-  const line = (d: string): string => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
-  const head = (by: string, ...end: HTMLElement[]): HTMLElement => el('div', { class: 'cnh-alw-h' }, el('span', { class: 'cnh-alw-ic' }, slack()),
-    el('span', { class: 'cnh-alw-n' }, el('b', { text: 'Slack' }), el('span', { text: by })), ...end) as HTMLElement;
-  const ask = (t: string, hook = false): HTMLElement => el('span', { class: 'cnh-alw-ask' }, hook ? slack() : null, hook ? el('b', { text: 'Slack' }) : null, el('span', { text: t })) as HTMLElement;
-  const info = (k: string, v: string): HTMLElement => el('p', {}, el('span', { text: k }), el('b', { text: v })) as HTMLElement;
-  const body = gpt ? el('div', { class: 'cnh-alw-b' },
-    el('div', { class: 'cnh-alw-side' }, el('b', { text: 'ChatGPT' }), ...([['새 채팅', '<path d="M5 5h7M5 5v14h14v-7M10 14l9-9"/>'], ['스페이스', '<rect x="5" y="8" width="11" height="11" rx="2"/><path d="M9 8V5h10v10h-3"/>'], ['플러그인', '<circle cx="12" cy="12" r="7.500"/><circle cx="12" cy="12" r="2.500"/>'], ['더 보기', '<circle cx="7.500" cy="7.500" r="2.500"/><circle cx="16.500" cy="7.500" r="2.500"/><circle cx="7.500" cy="16.500" r="2.500"/><circle cx="16.500" cy="16.500" r="2.500"/>']] as const)
-      .map(([t, d]) => el('span', { 'data-on': t === '플러그인' ? 'true' : null }, svgIcon('', line(d)), t))),
-    el('div', { class: 'cnh-alw-main' },
-      el('span', { class: 'cnh-alw-path' }, '플러그인', el('i', { text: '›' }), el('b', { text: 'Slack' })),
-      head('Slack 제공 • Read and manage Slack', el('span', { class: 'cnh-alw-dots', text: '···' }), go('+ 연결')),
-      el('div', { class: 'cnh-alw-art' }, ask('Summarize what mattered most in [channel] over the last 7 days', true), ask('Draft a crisp reply in the same tone as the channel', true))))
-    : el('div', { class: 'cnh-alw-b' },
-      el('span', { class: 'cnh-alw-path' }, '← 플러그인'),
-      head('제작: Slack · Send messages, create canvases, and fetch Slack data', el('span', { class: 'cnh-alw-add', text: '추가' })),
-      el('div', { class: 'cnh-alw-2' },
-        el('div', { class: 'cnh-alw-main' },
-          el('p', { class: 'cnh-alw-say', text: 'Connect to Slack to share messages and create canvases directly to simplify collaboration and boost productivity.' }),
-          el('div', { class: 'cnh-alw-art' }, el('div', {}, ask('Draft Sean a message about attending our next startup event')), el('div', {}, ask("Take last week's update and draft jerome a message recapping everything"))),
-          el('b', { class: 'cnh-alw-k', text: '커넥터' }),
-          el('div', { class: 'cnh-alw-row' }, slack(), el('b', { text: 'Slack' }), el('em', { text: '연결되지 않음' }), go('연결'))),
-        el('div', { class: 'cnh-alw-info' }, info('개발자', 'Slack'), info('보안 및 액세스', 'Anthropic에서 검사함'), info('인증', '로그인 필요'), info('등록일', '2025년 11월'))));
-  return el('div', { class: 'cnh-tbw cnh-alw', 'data-ai': ai, 'aria-hidden': 'true' }, ...winHead(logo(), AI_BRAND[ai] ?? '', gpt ? 'chatgpt.com' : 'claude.ai'), body) as HTMLElement;
-}
-export interface AiLinkGuide { node: HTMLElement; paint(s: { ai: string; wait: boolean; hand: boolean; busy: boolean } | null): void }
-/** 브라우저 그림 아래의 걸음 카드 — 번호 · 할 일 한 줄 · (있으면) 그 자리의 단추. */
-const stepCard = (n: number, text: string, state: 'on' | 'done' | 'wait', ...rest: Array<HTMLElement | null>): HTMLElement =>
-  el('li', { class: 'cnh-ts-c', 'data-state': state }, el('i', { class: 'cnh-ts-n', 'aria-hidden': 'true', text: String(n) }), el('b', { text }), ...rest) as HTMLElement;
-/**
- * (#6749) 내 AI 계정에 슬랙 연결 안내 — 위는 그 AI 의 슬랙 화면 그림, 아래는 걸음 셋(그 AI 열기 · 연결 누르기 · 슬랙 확인 창에서 허용).
- *  그림은 여는 동안에도 바뀌지 않는다: 슬랙을 그 AI 에 등록하는 일이라는 것이 보여야 한다(슬랙의 허용 화면을 크게 세우면 반대로 읽힌다 — 원준 2026-12-23).
- *  hand — 이 화면이 연결을 확인할 수 없거나 아직 못 봤다: 사람이 [연결했어요, 다음] 으로 넘긴다.
- */
-export function teamAiLinkGuide(o: { open(): void; done(): void }): AiLinkGuide {
-  const C = TEAM_UI_COPY;
-  const node = el('div', { class: 'cnh-sg cnh-al', role: 'group', hidden: true }) as HTMLElement;
-  let drawn = '';
-  let act: { done: HTMLElement; say: HTMLElement } | null = null;
-  const draw = (ai: string, wait: boolean): void => {
-    const label = AI_BRAND[ai] ?? '';
-    const btn = C.linkBtn[ai] ?? C.linkBtn.claude;
-    const logo = (): HTMLElement => svgIcon('cnh-al-logo', AI_LOGO[ai] ?? '');
-    node.dataset.phase = wait ? 'wait' : 'ask';
-    node.dataset.ai = ai;
-    node.setAttribute('aria-label', C.linkAskT(label));
-    const [s1, s2, s3] = C.linkSteps(label, btn);
-    const go = wait ? el('button', { class: 'cnh-sg-again cnh-ts-b', type: 'button', text: C.slackAgain, onclick: () => o.open() })
-      : el('button', { class: 'cnh-sg-go cnh-ts-b', type: 'button', onclick: () => o.open() }, logo(), el('span', { text: C.linkGo(label) }));
-    const steps = el('ol', { class: 'cnh-ts' }, stepCard(1, s1, wait ? 'done' : 'on', go as HTMLElement), stepCard(2, s2, wait ? 'on' : 'wait'), stepCard(3, s3, wait ? 'on' : 'wait'));
-    act = !wait ? null : { say: el('p', { class: 'cnh-sg-ns', role: 'status' }) as HTMLElement,
-      done: el('button', { class: 'cnh-sg-go cnh-al-done', type: 'button', text: C.linkDone, onclick: () => o.done() }) as HTMLElement };
-    node.replaceChildren(el('h3', { class: 'cnh-tlh-do', role: 'status', text: wait ? C.linkWaitT(label, btn) : C.linkAskT(label) }), aiSlackPageWin(ai, logo), steps, ...(act ? [act.say, act.done] : []));
-  };
-  return { node, paint(s) {
-    node.hidden = !s;
-    if (!s) return;
-    const key = `${s.ai}:${s.wait}`;
-    if (key !== drawn) { drawn = key; draw(s.ai, s.wait); }   // 같은 그림은 다시 그리지 않는다(누르려던 단추가 바뀌지 않게)
-    if (!act) return;
-    act.done.hidden = !s.hand;
-    act.say.textContent = s.busy ? C.linkBusy : s.hand ? C.linkHand : C.linkAuto;
   } };
 }
 
