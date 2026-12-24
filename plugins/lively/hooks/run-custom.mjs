@@ -713,21 +713,35 @@ function wavesOf(hooks, concurrent) {
   }
   return waves;
 }
+// 차례가 필요 없는 훅(#6793) — 본문에 `lively-hook-order: free` 가 있으면 앞 묶음을 기다리지 않고 **러너가 뜨자마자** 함께 돌고,
+//  뒤 묶음도 그 훅을 기다리지 않는다. 그 훅이 앞 훅의 결과에 기대지 않고 뒤 훅도 그 훅에 기대지 않는다는 것을 훅 본문이 밝힌다.
+//  왜: 묶음 사이는 차례라 한 이벤트의 시간이 «묶음마다 가장 느린 훅» 의 합이다. 지식 소환(knowledge-recall)은 서버가 첫 단계와
+//   결정모델을 3초까지 기다려 주는 훅인데 sort 10 묶음에 있어, 앞의 자료 받기(5)가 끝나야 시작하고 뒤의 자료 올리기(20)는
+//   소환이 끝나야 시작했다 — 2026-12-23 격리 실행 세션 실측: 지시 한 번 7.8초 중 소환 2.7초가 받기 1.2초 · 올리기 1.2초와 그대로 더해졌다.
+//  결과(출력 이어붙이기 · 결정 병합)의 순서는 종전 그대로다 — 끝난 순서가 아니라 받은 순서(wavesOf 의 순서)로 돌려준다.
+//  예산: 차례 없는 훅은 첫 묶음과 같은 자격이다(남은 시간으로 상한을 받고, 혼자 예산을 다 쓰면 그 훅 탓 «timeout»).
+const ORDER_FREE_PRAGMA = /lively-hook-order\s*:\s*free\b/;
+const orderFree = (hk) => ORDER_FREE_PRAGMA.test(String((hk && hk.source_code) || ""));
+
 // 예산(EVENT_BUDGET_MS)이 걸린 이벤트는 묶음을 시작하기 전에 남은 시간을 본다 — 모자라면 남은 훅을 건너뛰고(실패 «budget»
 //  으로 드러낸다) 지금까지 모은 출력으로 끝낸다. 도는 훅의 상한도 남은 시간으로 줄인다.
 async function runAll(hooks, stdin, cfg, deadline = Infinity) {
-  const waves = wavesOf(hooks, cfg.concurrent);
-  const results = [];
+  const order = wavesOf(hooks, cfg.concurrent);   // 결과를 돌려줄 순서 — 종전과 같다
+  const free = hooks.filter(orderFree);
+  const freeRun = free.length ? runWave(free, stdin, { orgRuntime: cfg.runtime, deadline, firstWave: true }) : null;
+  const waves = order.map((w) => w.filter((hk) => !orderFree(hk))).filter((w) => w.length);
+  const got = new Map();
   for (let i = 0; i < waves.length; i++) {
     const left = deadline - Date.now();
     if (left < MIN_WAVE_MS) {
-      for (const hk of waves.slice(i).flat()) results.push({ hk, out: "", fail: { reason: "budget" } });
+      for (const hk of waves.slice(i).flat()) got.set(hk, { out: "", fail: { reason: "budget" } });
       break;
     }
     const rs = await runWave(waves[i], stdin, { orgRuntime: cfg.runtime, deadline, firstWave: i === 0 });
-    waves[i].forEach((hk, j) => results.push({ hk, ...rs[j] }));
+    waves[i].forEach((hk, j) => got.set(hk, rs[j]));
   }
-  return results;
+  if (freeRun) { const rs = await freeRun; free.forEach((hk, j) => got.set(hk, rs[j])); }
+  return order.flat().map((hk) => ({ hk, ...got.get(hk) }));
 }
 
 // 훅 stderr 에서 '왜 죽었나' 한 줄을 뽑는다. Node 의 치명오류 덤프는 [소스발췌 → 빈줄 → `XxxError: 메시지` →
