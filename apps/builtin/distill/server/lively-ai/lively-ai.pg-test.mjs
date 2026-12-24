@@ -326,6 +326,8 @@ await policyWorld("distill_lively", async ({ W1, W2, chk, inW, own, sql }) => {
     assert.deepEqual([(await task(id)).status, await waiting(s), cloud.seen.length], ["canceled", [s], 1]);
     play(skipAll); await go(); play(HANG); pace.beatMs = 30_000; const n = await source("a"); await cron(); await until("걸음이 간다", () => cloud.seen.length); const [{ task: gone }] = await batches();   // 취소하고 게이트웨이도 사라졌다
     await inW(W1, () => markCanceled(gone)); await inW(W1, () => emitToApps("workspace.upkeep", null)); assert.deepEqual([await batches(), await waiting(n)], [[], [n]]); pace.beatMs = 25; server.closeAllConnections(); cloud.turns = [skipAll];
+    //  끊긴 쪽은 한 번 더 보내고 나서야 자기 것이 아닌 줄 안다. 다음 장면이 매달리는 답을 걸어 둔 뒤에 오면, 확인 간격이 30초라 그 장면을 막는다.
+    await until("끊긴 쪽이 다시 보내고 그만둔다", () => cloud.seen.length === 2 && cloud.open === 0); await new Promise((r) => setTimeout(r, 200));
   });
   await step("C5 여러 번 이어받아도 끝나지 않으면 닫는다 · C6 함께 정비해도 하나만 잇는다", async () => {
     await wipe(); await lane("a", { by: "lively" }); const s = await source("a"); play(HANG); await cron(); await until("걸음이 간다", () => cloud.seen.length); const [{ task: id }] = await batches();
