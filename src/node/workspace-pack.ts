@@ -14,6 +14,7 @@ import { constants, existsSync, type BigIntStats } from "node:fs";
 import { chmod, copyFile, lstat, mkdir, mkdtemp, open, readFile, readdir, realpath, rename, rm, rmdir, unlink, utimes, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { sameVolume } from "../agent-runtime/file-digest.js";
 import { fileUnit, LOOSE, OPEN_MAX, repoUnit, vectorOf, type Seen } from "../agent-runtime/folder-versions.js";
 
 export interface PackedFile { path:string; size:number; sha256:string; exec:boolean }
@@ -89,7 +90,7 @@ const codeOf=(e:unknown)=>String((e as NodeJS.ErrnoException|null)?.code);
 const absent=(e:unknown)=>codeOf(e)==="ENOENT" || codeOf(e)==="ENOTDIR";
 const stat=(path:string)=>lstat(path,{bigint:true}).catch((e:unknown)=>{ if (absent(e)) return null; throw e; });
 const same=(a:BigIntStats|null,b:BigIntStats|null)=>a && b
-  ? a.dev===b.dev && a.ino===b.ino && a.mode===b.mode && a.size===b.size && a.mtimeNs===b.mtimeNs && a.ctimeNs===b.ctimeNs : a===b;
+  ? sameVolume(a,b) && a.ino===b.ino && a.mode===b.mode && a.size===b.size && a.mtimeNs===b.mtimeNs && a.ctimeNs===b.ctimeNs : a===b;
 
 // 같은 내용이면 어느 컴퓨터에서 재도 같은 값이다. 제외 목록, 묶음, 원격 주소는 컴퓨터마다 달라서 넣지 않는다.
 export function manifestDigest(m:Omit<WorkspaceManifest,"digest"|"skipped">|WorkspaceManifest):string {

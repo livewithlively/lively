@@ -97,6 +97,8 @@ for (const [held, text] of [
   [null, "AI가 답을 마치면 맥북에서 이어가요."],
   [{ code: "changed" }, "AI가 답을 마치면 맥북에서 이어가요."],
   [{ code: "not-settled" }, "AI가 답을 마치면 맥북에서 이어가요."],
+  [{ code: "not-settled", detail: { code: "turn" } }, "AI가 답을 마치면 맥북에서 이어가요."],
+  [{ code: "not-settled", detail: { code: "effects" } }, "끝났는지 확인하지 못한 작업이 있어요. AI가 답을 한 번 마치면 맥북에서 이어가요."],
   [{ code: "jobs", detail: { jobs: ["/bin/zsh(pgid 900)", "node(pgid 12)", "node(pgid 13)", "sleep(pgid 5)"] } }, "AI가 켜 둔 작업(zsh, node 외 1개)이 끝나면 맥북에서 이어가요."],
   [{ code: "jobs", detail: { jobs: ["npm run dev"] } }, "AI가 켜 둔 작업(npm run dev)이 끝나면 맥북에서 이어가요."],
   [{ code: "jobs", detail: { jobs: [] } }, "AI가 켜 둔 작업이 끝나면 맥북에서 이어가요."],
