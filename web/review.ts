@@ -551,6 +551,7 @@ function installKeys(listBox: any, visible: () => QItem[], paint: () => void, dr
   };
   document.addEventListener('keydown', (e: any) => {
     if (!document.body.contains(listBox)) { rqKeys?.abort(); rqKeys = null; return; }   // 다른 탭으로 이동 → 자가 해제
+    if (!listBox.getClientRects().length) return;   // 셸의 다른 탭을 보는 중 — 이 화면은 숨은 채 떠 있다(#6844)
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     if (inEditable(e.target)) return;
     const vis = visible();

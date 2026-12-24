@@ -46,6 +46,8 @@ import type { OutboxStepOutcome } from "./outbox-host-step.js";
 import { nodeOfSession, nodeCanAttach, nodeSupports, nodeRpc, remoteNodeOfSession, nodeSessionHarness, isSelfNode, isSessionHostNode } from "../node/registry.js";
 import { markSessionSeen } from "./phase.js";
 import { markViewing, viewersOf, terminalViewersOf, leaveViewing, pushViewers, sweepPresence } from "./session-presence.js";   // #2116 — "지금 보고 있는 사람"(구글 문서식 얼굴 줄)
+import { clientFingerprint } from "./attach-client-id.js";
+import { logger } from "../log.js";
 import { listMembers } from "../org/store.js";
 import { currentTenant } from "../org/tenant-context.js";
 import { transcriptRange } from "../sessions/transcript-range.js";
@@ -161,8 +163,19 @@ async function pressOnNode(nodeId: string, id: string, key: ChatKey): Promise<vo
   throw new HttpError(503, "그 컴퓨터가 답하지 않았어요. 눌렸는지 화면을 확인한 뒤 다시 해 주세요.");
 }
 
-/** 세션에 승인 · 거부 · 중단 키를 누른다 — 들어갈 수 있는 사람만. 대화창의 /keys 와 실행 목록의 멈춤(capabilities/runs)이 같이 쓴다. 누른 키를 돌려준다. */
-export async function pressSessionKey(id: string, uid: string, action: ChatAction): Promise<ChatKey> {
+/**
+ * 방금 누른 멈춤 — 세션마다 하나(#6844). 멈춤이 겹쳐 오면 첫 번째가 턴을 끊고 나머지는 빈 입력칸에 들어간다. Claude Code 는 빈 입력칸의 Esc 두 번을
+ *  되감기(/rewind)로 받는다. 2026-12-24 에 한 세션이 1분 사이 여섯 번 눌렸다(무엇이 여섯 번 보냈는지는 기록이 없어 모른다). 그래서 이 요청이 들어온 뒤에
+ *  누른 멈춤이 있으면 그것을 이 요청의 답으로 삼는다.
+ */
+const stops = new Map<string, { at: number; done: Promise<void> }>();
+/** 누른 지 이만큼 안 된 멈춤도 같은 멈춤이다(연달아 누른 Esc). */
+const STOP_AGAIN_MS = 1000;
+
+/** 세션에 승인 · 거부 · 중단 키를 누른다 — 들어갈 수 있는 사람만. 대화창의 /keys 와 실행 목록의 멈춤(capabilities/runs)이 같이 쓴다. 누른 키를 돌려준다.
+ *  from — 무엇으로 눌렀나. 기록에만 쓴다. */
+export async function pressSessionKey(id: string, uid: string, action: ChatAction, from: Record<string, unknown> = {}): Promise<ChatKey> {
+  const came = Date.now();
   //  ⚠ #2600 T2 d6 — «노드 좌표가 있다» 가 아니라 **«정말 저쪽 기계다»** 로 가른다(gateRead 와 같은 함수). 세션 호스트가
   //   상주하면 매니지드 세션 **전부**에 호스트 좌표가 붙어(스냅샷에서 되찾는다), 종전 `nodeOfSession(id)` 검사는 이
   //   게이트웨이의 세션에도 409 를 냈다 — 대화창의 승인·거부·중단이 전 테넌트 켜기(2026-09-11) 뒤로 전부 막히는 모양이다.
@@ -173,8 +186,16 @@ export async function pressSessionKey(id: string, uid: string, action: ChatActio
   const io = harnessIo(harness);
   if (!io?.answer) throw new HttpError(409, `${io?.label || harness || "이 하네스"} 는 아직 여기서 승인·중단을 대신 누를 수 없습니다 — 터미널에서 눌러 주세요.`);
   const key: ChatKey = io.answer(action);
-  if (nodeId) await pressOnNode(nodeId, id, key); else await sendKeyToSession(id, key);
-  if (action === "interrupt") void import("../agent-runtime/execution-watch.js").then((m) => m.stopPressed(id)).catch(() => { /* 턴이 끝났다는 보고가 뒤따른다 */ });   // #6706 — 하네스는 사람이 멈춘 것을 알려 오지 않는다
+  const press = (): Promise<void> => nodeId ? pressOnNode(nodeId, id, key) : sendKeyToSession(id, key);
+  const seat = `${currentTenant()?.id ?? ""}|${id}`, last = action === "interrupt" ? stops.get(seat) : undefined, again = !!last && came < last.at + STOP_AGAIN_MS;
+  logger.info({ id, userId: uid, action, again, waitMs: Date.now() - came, ...from }, "세션에 키를 누른다");
+  if (again) { await last.done; return key; }
+  if (action !== "interrupt") { stops.delete(seat); await press(); return key; }   // 승인 · 거부로 다시 돌기 시작한 것을 멈추는 것은 새 멈춤이다
+  const stop = { at: Infinity, done: press() };   // 누르는 동안 들어온 것도 같은 멈춤이다
+  stops.set(seat, stop);
+  try { await stop.done; stop.at = Date.now(); } catch (err) { stops.delete(seat); throw err; }
+  setTimeout(() => { if (stops.get(seat) === stop) stops.delete(seat); }, 60_000).unref();
+  void import("../agent-runtime/execution-watch.js").then((m) => m.stopPressed(id)).catch(() => { /* 턴이 끝났다는 보고가 뒤따른다 */ });   // #6706 — 하네스는 사람이 멈춘 것을 알려 오지 않는다
   return key;
 }
 
@@ -307,7 +328,8 @@ export function registerSessionChatRoutes(app: express.Express, auth: express.Re
     const body = (req.body ?? {}) as Record<string, unknown>;
     const action = actionOf(body);
     if (!action) throw new HttpError(400, "action 은 approve|deny|interrupt 만 허용됩니다");
-    const key = await pressSessionKey(id, idOf(userOf(req)), action);
+    const by = typeof body.by === "string" ? body.by.replace(/[^\w:-]/g, "").slice(0, 40) : "";
+    const key = await pressSessionKey(id, idOf(userOf(req)), action, { by, ...clientFingerprint(req) });
     res.setHeader("Cache-Control", "no-store");
     res.json({ ok: true, action, key });
   }));
