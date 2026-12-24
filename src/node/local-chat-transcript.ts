@@ -7,7 +7,7 @@ import fsp from "node:fs/promises";
 import path from "node:path";
 import type { SessionInfo } from "../terminal/catalog.js";
 import { harnessIo } from "../terminal/harness-io/adapter.js";
-import { CODEX_TRANSCRIPT_CHUNK_BYTES, readLocalRolloutChunk, type LocalRolloutChunk } from "../terminal/harness-io/codex-app-server-daemon.js";
+import { CODEX_TRANSCRIPT_CHUNK_BYTES, readLocalRolloutChunk, type LocalRolloutChunk } from "../terminal/harness-io/codex-rollout-file.js";
 import { locateTranscript, type LocateCtx, type Located } from "../terminal/harness-io/locate.js";
 
 const NOT_FOUND: LocalRolloutChunk = { found: false, size: 0, offset: 0, data: "", eof: true };
