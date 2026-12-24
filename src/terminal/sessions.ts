@@ -46,7 +46,7 @@ import { MENU_HARNESSES, effortAllowed, modelAllowed, modelEfforts as effortsFor
 import { memberModelMenus } from "./member-model-menus.js";
 import { ensureCodexHooksTrusted } from "./codex-hook-trust-apply.js";   // #4135 후속 — «Hooks need review» 를 미리 지운다   // #1631·#2478 — 첫 실행 «폴더 신뢰» 물음이 첫 지시를 삼키던 것
 import { autoTrustWorkspace } from "./session-create-guards.js";
-import { ensureGitSafeDirectory } from "../org/credentials/git-credential-materialize.js";
+import { ensureGitHome } from "../org/credentials/git-credential-materialize.js";
 import { gatewayCapability } from "../sessions/gateway-capabilities.js";   // #2165 — DB 를 타는 자격 주입은 게이트웨이 능력이다
 import { memberAiConnectorsBlocked } from "./claude-ai-connectors-policy.js";   // #4427 · #6302 — 판(claude·codex)·대화 런타임 한 벌 판정
 // #1780 D3·D4 — 앱 세션: 앱 토큰 발급 + 세션 폴더에 앱 홈·앱 하네스 자산 물질화.
@@ -605,9 +605,9 @@ export async function prepareMemberHome(user: LivelyUser, at: ExecAt): Promise<v
   //  (멱등·마커 1-stat 빠른 경로·중계 미설정이면 no-op). 키트가 없으면 work-flag 훅이 없어 대화창 매핑(claude-uuid)이 영영 안 생긴다.
   await ensureMemberKitSeeded(user, at).catch((e) =>
     logger.warn({ err: e, osUser }, "멤버 홈 키트 시딩 실패(비치명) — 세션은 뜨나 훅·대화창 매핑이 비어 있을 수 있다"));
-  // 공유 레포 dubious-ownership 방지(#522) — 자격 유무와 무관하게 항상(게이트웨이-소유 클론을 멤버 git 이 거부 않게).
-  await ensureGitSafeDirectory(at).catch((e) => console.warn("[terminal] safe.directory 설정 실패 — 세션은 계속:", (e as Error)?.message ?? e));
-  // git 자격 materialize(#540, Slice 2) — 그 멤버의 등록 git 자격을 홈(~/.ssh·~/.lively)에 뿌린다. DB 미등록이면 no-op.
+  // 홈의 git 설정 — 공유 레포를 거부하지 않게(#522) · https 자격은 쓸 때 서버에 묻게(#6807). 자격 유무와 무관하게 항상.
+  await ensureGitHome(at).catch((e) => console.warn("[terminal] 홈의 git 설정 실패 — 세션은 계속:", (e as Error)?.message ?? e));
+  // git 자격 materialize(#540, Slice 2) — 그 멤버의 등록 SSH 키를 홈(~/.ssh)에 뿌린다. DB 미등록이면 no-op.
   //  #2165 — 노드엔 DB 가 없어 이 호출은 원래도 실패하고 catch 로 넘어갔다(= 노드에선 죽은 코드). 능력이 없으면 그냥 건너뛴다.
   const mid = ownerId(user);
   const materializeMemberGit = gatewayCapability("materializeMemberGit");
@@ -1169,7 +1169,7 @@ export async function createSession(user: LivelyUser, input: CreateInput): Promi
   //   subpath(`resolveRootPath`, `..` 탈출만 거부)도 되므로, 가드 없이 부르면 화면 수락층이 «사람이 답해야
   //   한다» 고 판정한 폴더를 이 층이 파일에 미리 신뢰로 박아 **대화상자 자체가 안 뜬다**(가드 우회).
   //  ⚠ 로그인 상태는 쓰지 않는다(#2232 에서 보류된 판단 그대로).
-  //  비치명 — 못 심어도 세션은 뜬다(종전대로 프롬프트가 뜰 뿐). 같은 부류의 선례: ensureGitSafeDirectory(#522).
+  //  비치명 — 못 심어도 세션은 뜬다(종전대로 프롬프트가 뜰 뿐). 같은 부류의 선례: ensureGitHome(#522).
   //  신뢰 자동화의 판정은 **한 자리에서만** 낸다(#1867) — 루트 그 자체이거나 그 프로젝트의 canonical 폴더.
   const trustOk = autoTrustWorkspace({ projectId: input.projectId, subpath: subpathUsed, rootKey: rootKeyUsed, kind: input.kind, moved: !!input.trackEffects });
   //  ⚠ 하네스마다 **자리도 형식도 다르다**(#2478) — 표에 있는 하네스만 다룬다(모르는 하네스엔 짐작해 쓰지 않는다).

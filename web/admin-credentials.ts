@@ -12,7 +12,7 @@ import { serviceSeatAdminCard } from './lib/ai-service-seat.js';   // #5081 앱 
 
 // git 자격 관리 오버레이(#540) — 레포 클론·세션 git 용 SSH/HTTPS 자격. scope='me'(본인 자가등록) | 'gateway'(조직 머신계정·admin).
 //  SSH 는 박스가 키페어를 만들고 **공개키만** 보여준다(사용자가 GitHub 에 등록 — 개인키는 박스 밖으로 안 나감). HTTPS 는 토큰 저장.
-//  provision 클론은 요청 멤버 자격(없으면 gateway)을 주입, 세션 안 git 은 멤버 자격을 멤버 홈에 materialize(Slice 2).
+//  provision 클론은 요청 멤버 자격(없으면 gateway)을 주입, 세션 안 git 은 SSH 키를 멤버 홈에서, HTTPS 토큰을 서버에서 쓸 때마다 받는다(#6807).
 function openGitCredentialManager(scope: 'me' | 'gateway') {
   const isGw = scope === 'gateway';
   const base = isGw ? '/api/ui/org/git-credential' : '/api/ui/me/git-credential';

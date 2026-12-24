@@ -29,7 +29,7 @@
 //  ⚠ 로그인 상태는 **쓰지 않는다**(#2232 에서 보류된 판단 그대로 — 미리 쓰면 로그인 흐름 없이
 //   «Not logged in» 입력칸에 떨어진다). 폴더 신뢰 말고 없애는 것은 claude 첫 실행 안내 하나뿐이고, 그것도 **이미 로그인된**
 //   설정에만 넣는다(아래 ensureClaudeOnboarded — #4940).
-//  비치명이어야 한다 — 실패해도 세션은 떠야 한다(같은 부류의 선례: ensureGitSafeDirectory(#522)).
+//  비치명이어야 한다 — 실패해도 세션은 떠야 한다(같은 부류의 선례: ensureGitHome(#522)).
 
 /** claude 의 신뢰 표식 키 — Claude Code 가 `~/.claude.json`(또는 CLAUDE_CONFIG_DIR/.claude.json)에 쓰는 이름. */
 export const TRUST_KEY = "hasTrustDialogAccepted";
