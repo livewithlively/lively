@@ -55,7 +55,8 @@ import { toolLabel } from './session-tool-labels.js';
 // #1850 기록 완전 삭제 — 확인창·실행·토스트의 단일 정의(#1582 규약).
 import { confirmSessionTrash, confirmSessionTrashLive, eulReul, leaveInvitedSession, sessionNames, sessionTrashOp } from './session-actions.js';
 import { AUTO_CHECK_LABEL, AUTO_CHECK_RE, CONTINUED_RE, INJECTED_RE, INTERRUPT_RE, isHiddenBrief, trailMsg, trailSay, type TrailWidget } from './session-trail.js';
-import { sessionHandoffContext } from './session-handoff-context.js';
+import { sessionHandoffContext, switchesInPlace } from './session-handoff-context.js';
+import { confirmDialog } from './ui-primitives.js';
 import { mountCodexLive, type CodexLive } from './session-codex-live.js';   // #2055 codex 실시간 층(승인·타이핑)
 import { mountSessionTasks, type SessionTasksHandle } from './session-tasks.js';   // #2439 ③ 작업 표면(백그라운드 셸·서브에이전트)
 import { onSessionEvents } from './session-events.js';   // #3699 대화 파일 통보(되묻기 → 밀어주기)
@@ -930,15 +931,18 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
       if (cwd) codexStatus.append(' · ', el('span', { class: 'cx-cwd', text: String(cwd) }));
       if (titleText && !idLabel(titleText)) codexStatus.append(' · ', el('span', { class: 'cx-title', text: titleText }));
     }
-    const canHandoff = canType() && target.owned && hcats.some((h) => h.key !== 'shell');
+    //  #6520 — 꺼진 세션에서도 고른다(한도가 끝나 멈춘 AI 의 대화를 다른 AI 로 잇는 것이 이 선택기의 첫째 쓸모다). 그때는 기록 파일로
+    //   옮길 수 있는 AI 만 낸다 — 새 세션을 만드는 종전 전환은 살아 있는 세션에서만 된다.
+    const others = hcats.filter((h) => h.key !== 'shell' && (h.key === hcat?.key || canType() || switchesInPlace(hcat?.key, h.key)));
+    const canHandoff = target.owned && !!hcat && (canType() || canRevive()) && others.length > 1;
     if (canHandoff) {
       const keep = selHarness.value || hcat?.key || '';
-      selHarness.replaceChildren(...hcats.filter((h) => h.key !== 'shell').map((h) =>
-        el('option', { value: h.key }, runInModal ? `${providerLabel(h)} ${h.label}` : `${providerLabel(h)} · ${h.label}`)));
+      selHarness.replaceChildren(...others.map((h) => el('option', { value: h.key }, runInModal ? `${providerLabel(h)} ${h.label}` : h.label)));
+      selHarness.title = `지금 이 세션의 AI는 ${hcat!.label}입니다. 골라서 바꿉니다.`;
       selHarness.value = hcats.some((h) => h.key === keep) ? keep : (hcat?.key || '');
       selHarness.hidden = false; chipProv.hidden = true;
     } else {
-      selHarness.hidden = true; chip(chipProv, hcat ? (runInModal ? `${providerLabel(hcat)} ${hcat.label}` : `${providerLabel(hcat)} · ${hcat.label}`) : '');
+      selHarness.hidden = true; chip(chipProv, hcat ? (runInModal ? `${providerLabel(hcat)} ${hcat.label}` : hcat.label) : '');
     }
     //  선택지 문구 — 모델은 읽을 수 있게 다듬고(긴 id 그대로면 칸이 …로 잘려 무엇인지 못 읽는다), 추론강도는
     //   고른 뒤에도 축 이름을 달고 다닌다('매우 높음' 만 남으면 무엇의 값인지 줄에서 안 읽힌다 — 원준 2026-08-25).
@@ -1004,6 +1008,22 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
     rememberCreated(r.session);
     if (opts.onResumed) opts.onResumed(String(r.session.id));
     else location.hash = '#/s/' + encodeURIComponent(String(r.session.id));
+    return true;
+  }
+  /** #6520 — 같은 세션 안에서 AI 를 바꾼다: 서버가 대화 기록을 새 AI 의 형식으로 옮기고 지금 AI 를 멈추면, 그 대화를 새 AI 로 다시 연다.
+   *  원래 AI 가 한도에 걸렸거나 꺼졌어도 된다. 일하는 중이면 그 일이 멈추므로 먼저 묻는다. 그만두면 false. */
+  async function switchAi(next: RunHarness): Promise<boolean> {
+    if (canType() && running && !await confirmDialog({
+      title: `일을 멈추고 ${next.label}로 바꿀까요?`,
+      message: `${hcat?.label || '지금 AI'}가 아직 일하고 있어요. 바꾸면 하던 일은 멈추고, 여기까지의 대화를 ${next.label}가 이어받아요.`,
+      confirmText: '멈추고 바꾸기',
+    })) return false;
+    view.setNote(`대화를 ${next.label}로 옮기고 있어요…`);
+    await api(`/api/ui/terminal/sessions/${encodeURIComponent(target.id)}/switch-ai`, { method: 'POST', body: JSON.stringify({ harness: next.key }) });
+    //  장부는 이미 새 AI 다 — 다시 열기가 실패해도 화면이 옛 AI 를 가리키지 않게 한다.
+    target = { ...target, raw: { ...(target.raw || {}), harness: next.key } };
+    hcat = next;
+    if (!await resumeSession(null, { canRestore: true, fresh: true })) throw new Error(`${next.label}로 바꿨지만 다시 열지 못했어요. 아래에 말을 걸면 ${next.label}로 이어서 열려요.`);
     return true;
   }
   async function switchAxis(a: Axis, box: HTMLSelectElement): Promise<void> {
@@ -1074,7 +1094,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
     const next = findHarness(hcats, selHarness.value);
     if (!next || next.key === hcat?.key || switching) { paintRun(); return; }
     switching = true; selHarness.disabled = true; selModel.disabled = true; selEffort.disabled = true;
-    void handoff(next, {}, selHarness, `${next.label}로 이어 여는 중…`)
+    void (switchesInPlace(hcat?.key, next.key) ? switchAi(next) : handoff(next, {}, selHarness, `${next.label}로 이어 여는 중…`))
       .then((went) => { if (!went) { selHarness.value = hcat?.key || ''; paintRun(); } })   // 창에서 그만뒀다
       .catch((e: any) => { view.setNote(e?.message || '다른 AI로 전환하지 못했습니다.'); selHarness.value = hcat?.key || ''; paintRun(); })
       .finally(() => { switching = false; selHarness.disabled = false; selModel.disabled = false; selEffort.disabled = false; });
@@ -4058,7 +4078,8 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
       goneByFrame = l.gone; listSawGone = l.listSaw;
     }
     head.dataset.sid = t.id;   // #3784 우클릭 메뉴가 읽는 세션 id — 겉(머리줄)이 다른 세션으로 바뀌면 같이 바뀐다
-    if (!hcat && t.raw?.harness) { void runCatalogAt(remoteNodeOf(t.node) || '').then((hs) => { hcat = findHarness(hs, String(t.raw.harness)); paintRun(); }); }
+    //  #6520 — AI 는 이 세션이 도는 채로 바뀔 수 있다(다른 창 · 다른 기기에서 골랐다). 행이 말하는 AI 와 다르면 다시 읽는다.
+    if (t.raw?.harness && hcat?.key !== String(t.raw.harness)) { void runCatalogAt(remoteNodeOf(t.node) || '').then((hs) => { hcat = findHarness(hs, String(target.raw?.harness || t.raw.harness)); paintRun(); }); }
     paintRun();                                 // 세션이 끝나면 드롭다운은 물러나고 사실 표시(칩)만 남는다
     paintShellBar();                            // #4135 — 열 때는 행이 얇아 «pane 이 셸인가» 를 몰랐을 수 있다(방금 만든 세션)
     if (t.label && !idLabel(t.label)) { titleText = t.label; titleHuman = t.raw?.labelSource === 'human'; }
