@@ -15,7 +15,7 @@ import { blobFor, closeTicket, filesByDigest, issueTicket, latestFiles, missingB
 import type { SeatCall } from "./execution-target.js";
 import type { PortableExecution } from "./portable-transfer.js";
 import { currentWorkspaceId } from "./ports.js";
-import { asideFolder, foldedText } from "./transfer-texts.js";
+import { asideFolder, foldedText, leftOf } from "./transfer-texts.js";
 import { closeTurnEffects, lastTransfer, moveNote, reopened, sessionPoint } from "./turn-transfer-store.js";
 import { samePlace, type Attempt, type Candidate, type Location, type MoveRequest, type Seat, type Transfer } from "./turn-transfer.js";
 
@@ -25,6 +25,8 @@ export interface BoxRow {
   /** 그 사람이 볼 수 있는 프로젝트의 공유 폴더(project/<이름>)에서 도는 세션이면 그 폴더. 아니면 null이다. */
   folder:string|null;
   incognito:boolean; read_only:boolean; exited:boolean; superseded:boolean;
+  /** 이 대화가 앞서 쓰던 세션 번호. 노드의 세션은 다시 열면 번호가 바뀐다. */
+  was?:string[];
 }
 type Reply=Record<string,any>;
 export interface Launch { user:LivelyUser; input:CreateInput; invites:string[]; hostProfile?:boolean }
@@ -166,6 +168,8 @@ export function boxDriver(d:BoxDeps) {
       await putBlob(h,buf);
     }
   }
+  // 라이블리 밖에서 연 대화는 워크트리 도구가 하네스의 대화 번호로 적는다(kit/cli/repo-worktree-core.mjs의 sessionKey).
+  const ownedAs=(row:BoxRow)=>[...row.was ?? [],...(row.conversation ? [row.harness+"-"+row.conversation] : [])];
   // 오래 걸릴 수 있어 시작만 시키고 결과를 묻는다.
   async function files(seat:SeatCall,place:Location,args:Record<string,unknown>,ticket:string,late?:()=>void) {
     const job=sha256(ticket).slice(0,24);
@@ -186,7 +190,7 @@ export function boxDriver(d:BoxDeps) {
       if (side.length) await attachSide(a,null,NO_FILES,side);
       return {digest:NO_FILES,woke:false};
     }
-    const r=await files(seat,a.place,{action:"push",...root,...ref(a),rest,cwd:row.subpath,origins:await d.origins()},await issueTicket(a,"push",{folder:root.subpath}),late);
+    const r=await files(seat,a.place,{action:"push",...root,...ref(a),rest,cwd:row.subpath,origins:await d.origins(),was:ownedAs(row)},await issueTicket(a,"push",{folder:root.subpath}),late);
     if (r.ok!==true) throw new Hold("files",{code:r.code,...(r.path?{path:r.path}:{}),...(r.conflicts?{conflicts:r.conflicts}:{})});
     await attachSide(a,String(r.digest),String(r.digest),side);
     return {digest:String(r.digest),woke:r.woke===true};
@@ -310,6 +314,8 @@ export function boxDriver(d:BoxDeps) {
     if (r.ok!==true) throw new Hold(r.code==="conflict"?"file-conflict":r.code==="no-room"?"no-room":"files",
       {code:r.code,...(r.path?{path:r.path}:{}),...(r.conflicts?{conflicts:(r.conflicts as string[]).slice(0,20)}:{})});
     if (r.seat) opened.set(m.to.attempt,String(r.seat)); else opened.delete(m.to.attempt);
+    const left=leftOf(want.manifest.skipped);
+    if (left) await note(m.id,{left});
     if (r.aside?.length) await note(m.id,{aside:{folder:aside,count:r.aside.length,files:r.aside.slice(0,20),...(r.branches ? {branches:r.branches} : {}),...(r.at ? {at:r.at} : {})}});
     return {project:row.project_id,digest:String(r.digest)};
   }

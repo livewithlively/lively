@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { recoveredText } from "./transfer-texts.js";
+import { leftOf, movedText, recoveredText } from "./transfer-texts.js";
+import type { Transfer } from "./turn-transfer.js";
 
 test("끊긴 뒤의 안내 — 요청을 다시 전할 때만 기다리라고 하고, 사용자에게 다시 보내 달라고 하지 않게 한다(#6706)", () => {
   const say = (o: { replay?: number; dropped?: number }) => recoveredText({ from: "맥", to: "중앙 컴퓨터", at: 0, replay: 0, effects: [], ...o });
@@ -13,4 +14,14 @@ test("답을 하던 도중에 저장한 데서 이으면 하던 일을 계속하
   const go = /위 기록에 이어서 하던 일을 계속하세요/, later = /위 기록에 없는 요청은 라이블리가 다음 말로 다시 전합니다\. 사용자에게 다시 보내 달라고 하지 마세요/, halt = /이어서 하지 말고 사용자의 다음 말을 따르세요/, wait = /기다렸다가|하던 일이 있으면/, rest = /그 컴퓨터에서 끝났지만.*없는 것만 이어서 하세요/;
   for (const [o, want] of [[{}, [true, false, false, false, false]], [{ replay: 1 }, [true, true, false, false, false]], [{ over: "stopped" }, [false, false, true, false, false]], [{ over: "stopped", replay: 1 }, [false, true, true, false, false]], [{ over: "ended" }, [false, false, false, false, true]], [{ replay: 1, dropped: 1 }, [true, true, false, false, false]]] as const)
     assert.deepEqual([go, later, halt, wait, rest].map(r => r.test(say(o))), want, JSON.stringify(o));
+});
+
+test("함께 쓰는 폴더에서 다른 세션의 저장소를 두고 왔으면 그렇다고 알린다", () => {
+  const skipped = [{ path: ".lively", reason: "local-state" }, ...["a", "b", "c", "d", "e", "f"].map(path => ({ path, reason: "other-session" }))], left = leftOf(skipped)!;
+  assert.deepEqual([left, leftOf(skipped.slice(0, 1))], [{ count: 6, paths: ["a", "b", "c", "d", "e"] }, null]);
+  const m = { from: { place: { kind: "node", id: "pc" } }, to: { place: { kind: "central" } }, request: { remaining: "이어서" } } as unknown as Transfer, p = { from: "맥", to: "중앙 컴퓨터" };
+  const some = /다른 세션의 저장소는 가져오지 않았습니다\(a, b, c, d, e 외 1개\)/, none = /다른 세션의 저장소/;
+  assert.match(movedText(m, { ...p, left })!, some); assert.doesNotMatch(movedText(m, p)!, none);
+  assert.match(recoveredText({ ...p, at: 0, replay: 0, effects: [], left }), some); assert.doesNotMatch(recoveredText({ ...p, at: 0, replay: 0, effects: [] }), none);
+  assert.match(recoveredText({ ...p, at: 0, replay: 0, effects: [], left: leftOf(skipped.slice(0, 2)) }), /가져오지 않았습니다\(a\)\. 셸은/);
 });

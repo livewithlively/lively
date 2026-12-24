@@ -33,9 +33,10 @@ test("서버를 거쳐 보내고 받는다. 바뀐 것이 없으면 내용을 �
   // 받는 쪽에 등록되지 않은 저장소는 묶음만으로 만든다.
   s.base=null; const whole=await runPackJob({...pull(c),repos:{}}); assert.deepEqual([whole.ok,whole.digest],[true,whole.expected],JSON.stringify(whole));
   assert.deepEqual(await view(join(c.root,"repo")),await view(r));
-  // 다른 세션 몫은 담지 않는다.
+  // 다른 세션 몫은 담지 않는다. 다시 열기 전의 번호로 적힌 것은 이 세션의 것이고, 나눠 쓰지 않는 폴더(owners 없음)는 모두 담는다.
   await writeFile(join(await rev(r,"--absolute-git-dir"),"lively-owner.json"),"{\"session\":\"s-2\"}");
-  assert.deepEqual([(await runPackJob({...push,op:"digest",session:"s-1",cwd:""})).repos,(await runPackJob({...push,op:"digest",session:"s-1",cwd:"repo/dir"})).repos],[0,1]);
+  const repos=async(o:object)=>(await runPackJob({...push,op:"digest",session:"s-1",cwd:"",...o})).repos;
+  assert.deepEqual([await repos({owners:["s-1"]}),await repos({owners:["s-1"],cwd:"repo/dir"}),await repos({owners:["s-1","s-2"]}),await repos({})],[0,1,1,1]);
   assert.deepEqual([await readdir(a.tmp),await readdir(b.tmp)],[[],[]]);
 });
 
