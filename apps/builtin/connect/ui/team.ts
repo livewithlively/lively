@@ -143,11 +143,11 @@ export function teamSlackGuide(o: { open(): void; later(): void }): SlackGuide {
   const goT = el('span') as HTMLElement;
   const go = el('button', { class: 'cnh-sg-go', type: 'button', onclick: () => o.open() }, svcTile('slack', '슬랙', true), goT) as HTMLButtonElement;
   const again = el('button', { class: 'cnh-sg-again', type: 'button', text: C.slackAgain, onclick: () => o.open() }) as HTMLButtonElement;
-  //  (#6783) 이 단계는 건너뛸 수 없다 — 슬랙 관리자의 승인을 기다려야 하는 사람이 나갈 길은 이 단추다.
+  //  (#6783) 이 단계는 건너뛸 수 없다 — 슬랙 관리자의 승인을 기다려야 하는 사람이 나갈 길은 이 단추다. [추가하기] 와 같은 줄에 둔다: 아래 줄이면 낮은 창(높이 840px 이하)에서 잘려 보이지 않는다.
   const later = el('button', { class: 'cnh-sg-later', type: 'button', text: C.slackLater, onclick: () => o.later() }) as HTMLButtonElement;
-  const more = el('div', { class: 'cnh-sg-more' }, again, later) as HTMLElement;
+  const acts = el('div', { class: 'cnh-sg-acts' }, go, el('div', { class: 'cnh-sg-more' }, again, later)) as HTMLElement;
   //  notes 를 본 사람이 [추가하기] 를 누르는 것이 바깥 사람 요청의 동의다(따로 묻지 않는다 · 원준 2026-12-22 «슬랙 앱 추가만»). 그래서 단추보다 위다 — 낮은 창에서 못 보고 누르지 않게.
-  const node = el('div', { class: 'cnh-sg ds3', role: 'group', 'aria-label': C.slackAskT, hidden: true }, title, steps, err, notes, go, more) as HTMLElement;
+  const node = el('div', { class: 'cnh-sg ds3', role: 'group', 'aria-label': C.slackAskT, hidden: true }, title, steps, err, notes, acts) as HTMLElement;
   return { node, paint(s) {
     node.hidden = !s;
     if (!s) return;

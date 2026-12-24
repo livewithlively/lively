@@ -1889,16 +1889,20 @@
 .cnh-sg-ns { margin: 24px 0 0; max-width: 560px; font-size: 14px; line-height: 1.6; color: var(--d3-ink-2); text-wrap: balance; }
 .cnh-sg-err { margin: 22px 0 0; font-size: 14.5px; font-weight: 600; color: var(--danger); }
 .cnh-sg-err + .cnh-sg-ns { margin-top: 18px; } .cnh-sg-err:not([hidden]) + .cnh-sg-ns { margin-top: 8px; }
-.cnh-sg-go { display: inline-flex; align-items: center; justify-content: center; gap: 10px; min-width: 260px; height: 50px; margin-top: 18px; padding: 0 28px; border: 0; border-radius: var(--d3-r3); background: var(--d3-primary); color: var(--d3-on-primary); font: inherit; font-size: 16px; font-weight: 700; cursor: pointer; }
+.cnh-sg-go { display: inline-flex; align-items: center; justify-content: center; gap: 10px; min-width: 260px; height: 50px; padding: 0 28px; border: 0; border-radius: var(--d3-r3); background: var(--d3-primary); color: var(--d3-on-primary); font: inherit; font-size: 16px; font-weight: 700; cursor: pointer; }
+/* 단추 줄 — [추가하기] 는 한가운데, [나중에 할게요] 는 그 오른쪽. 허용을 기다릴 땐 글 단추 둘만 가운데에 선다. */
+.cnh-sg-acts { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; width: 100%; margin-top: 18px; }
+.cnh-sg-acts > .cnh-sg-go { grid-column: 2; }
 .cnh-sg-go .svc-tile { width: 18px; height: 18px; }
 .cnh-sg-go:hover { background: var(--d3-primary-hover); } .cnh-sg-go:disabled { opacity: .6; cursor: default; }
-.cnh-sg-more { display: flex; gap: 22px; margin-top: 22px; }
+.cnh-sg-more { grid-column: 3; display: flex; gap: 22px; padding-left: 22px; }
+.cnh-sg[data-phase="wait"] .cnh-sg-more { grid-column: 1 / -1; justify-content: center; padding-left: 0; }
 .cnh-sg-more button { padding: 2px 0; border: 0; background: none; font: inherit; font-size: 13.5px; font-weight: 600; color: var(--d3-ink-3); cursor: pointer; } .cnh-sg-more button:hover { color: var(--d3-ink); }
 /* 낮은 창 — 그림을 줄여 안내와 단추가 한 화면에 든다. */
-@media (max-height: 990px) { .cnh-sg { padding: 18px 24px; } .cnh-sg > .cnh-tlh-do { margin-bottom: 14px; font-size: 21px; } .cnh-sg2-h { margin-bottom: 9px; } .cnh-sg2-s { margin-top: 9px; } .cnh-sgw .cnh-tbw-addr, .cnh-sgw[data-k="allow"] .cnh-sgw-app { display: none; } .cnh-sgw-t { margin: 0 0 4px; font-size: 15px; } .cnh-sgw-flag { margin-bottom: 8px; } .cnh-sgw-box { padding: 9px 13px 5px; } .cnh-sgw[data-k="allow"] .cnh-sgw-body { gap: 11px; padding-block: 12px 30px; } .cnh-sgw-sign { padding-bottom: 14px; } .cnh-sgw-had { margin-top: 10px; } .cnh-sgw-or { margin: 7px 0; } .cnh-sg-ns { margin-top: 14px; } .cnh-sg-go { margin-top: 12px; } }
+@media (max-height: 990px) { .cnh-sg { padding: 18px 24px; } .cnh-sg > .cnh-tlh-do { margin-bottom: 14px; font-size: 21px; } .cnh-sg2-h { margin-bottom: 9px; } .cnh-sg2-s { margin-top: 9px; } .cnh-sgw .cnh-tbw-addr, .cnh-sgw[data-k="allow"] .cnh-sgw-app { display: none; } .cnh-sgw-t { margin: 0 0 4px; font-size: 15px; } .cnh-sgw-flag { margin-bottom: 8px; } .cnh-sgw-box { padding: 9px 13px 5px; } .cnh-sgw[data-k="allow"] .cnh-sgw-body { gap: 11px; padding-block: 12px 30px; } .cnh-sgw-sign { padding-bottom: 14px; } .cnh-sgw-had { margin-top: 10px; } .cnh-sgw-or { margin: 7px 0; } .cnh-sg-ns { margin-top: 14px; } .cnh-sg-acts { margin-top: 12px; } }
 @media (max-height: 870px) { .cnh-sg:has(> .cnh-sg-err:not([hidden])) .cnh-sg2-s { display: none; } .cnh-sg-err:not([hidden]) { margin-top: 14px; } }
 @media (max-height: 740px) { .cnh-sg { padding-block: 12px; } .cnh-sg > .cnh-tlh-do { margin-bottom: 8px; } .cnh-sg-ns { margin-top: 8px; font-size: 13px; line-height: 1.5; } .cnh-sg2-s { margin-top: 6px; font-size: 13px; } .cnh-sgw-had, .cnh-sgw[data-k="sign"] .cnh-sgw-or { margin-block: 6px; } .cnh-sgw-flag, .cnh-sgw-box { display: none; } .cnh-sgw-st { font-size: 13.5px; margin-bottom: 8px; } .cnh-sgw-in, .cnh-sgw-mail, .cnh-sgw-so > i { height: 27px; } }
-@media (max-width: 960px) { .cnh-sg2 { gap: 14px; } } @media (max-width: 640px) { .cnh-sg2 { grid-template-columns: minmax(0, 1fr); max-width: 460px; } }
+@media (max-width: 960px) { .cnh-sg2 { gap: 14px; } } @media (max-width: 640px) { .cnh-sg2 { grid-template-columns: minmax(0, 1fr); max-width: 460px; } .cnh-sg-acts > .cnh-sg-go, .cnh-sg .cnh-sg-more { grid-column: 1 / -1; justify-content: center; } .cnh-sg-acts { justify-items: center; row-gap: 14px; } .cnh-sg .cnh-sg-more { padding-left: 0; } }
 @media (max-width: 860px) { .cnh .cnh-sheet[data-team="true"][data-slackout="true"] > .cnh-sh-b { grid-template-columns: minmax(0, 1fr); } .cnh-sg { margin: 4px 14px 14px; padding: 20px 16px; } }
 
 /* ── (원준 2026-12-23) 서버가 리브 설치를 마치는 동안 — 조작하는 화면이 없으니 브라우저 칸을 걷고 손 흔드는 리브가 선다. ── */

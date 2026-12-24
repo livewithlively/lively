@@ -3993,6 +3993,8 @@ async function PAGE_MAIN() {
     const D = mkDriveP(); srv = base(); srv.team = TEAM_ON;
     const log = await mount("onboarding", { drive: D, admin: true }); await sleep(400);
     const n0 = posts(W).length, first = sg().more;
+    const gr = q(".cnh-sg-go").getBoundingClientRect(), lr = q(".cnh-sg-later").getBoundingClientRect(), pr = q(".cnh-sg").getBoundingClientRect();
+    const row = { same: lr.top >= gr.top && lr.bottom <= gr.bottom, right: lr.left > gr.right, inside: lr.right < pr.right };
     await press(q(".cnh-sg-later"), 200);
     const asked = ask() ? ask().innerText : null;
     [...ask().querySelectorAll("button")].find((b) => b.textContent === "계속하기").click(); await sleep(400);
@@ -4005,7 +4007,7 @@ async function PAGE_MAIN() {
     const strip = { sheet: vis(".cnh-sheet"), strip: vis(".cnh-qbar"), cover: q(".cnh").dataset.cover };
     await press(q(".cnh-qbar"), 300); const open = { sheet: vis(".cnh-sheet"), slack: sg().on, mini: vis(".cnh-mini") };
     await press(q(".cnh-sg-later"), 300); const fold = { ask: !!ask(), sheet: vis(".cnh-sheet"), strip: vis(".cnh-qbar") };
-    srv = base(); return { first, asked, stay, left, strip, open, fold };
+    srv = base(); return { first, row, asked, stay, left, strip, open, fold };
   });
   /* ── (2026-12-24 원준 «앱 설치만 하면 되게. 따로 추가 연결 누르지 않게») AI 로그인 다음은 곧바로 Lively 앱 추가다 — Claude · ChatGPT 에 슬랙을 따로 잇는 칸은 없다 ── */
   const slackWithAi = (st) => ({ app: "slack", label: "슬랙", app_ready: true, routes: [{ kind: "app", state: "connect" }, { kind: "ai", state: st, ai_app: "slack" }], recommended: st === "connected" ? 1 : 0, blocked_before: [] });
@@ -4472,6 +4474,7 @@ t("TL7 ★ 팀 창에는 [작게 보기] 가 없다 · 떠났다 돌아와도 �
 t("TL7b ★ 슬랙 칸의 [나중에 할게요] — 확인에서 되돌리면 그대로, 끝내면 처음 설정이 끝나고 홈이다 · 다시 열면 띠에서 이어 한다", () => {
   const r = got("tl7");
   assert.deepEqual(r.first, ["나중에 할게요"]);
+  assert.deepEqual(r.row, { same: true, right: true, inside: true }, "★ 아래 줄로 내려가면 낮은 창에서 잘려 나갈 길이 보이지 않는다");
   assert.match(String(r.asked), /처음 설정을 여기서 끝낼까요\?[\s\S]*끝내기/);
   assert.deepEqual(r.stay, { sheet: true, slack: true, posts: 0, done: 0 }, "★ 되돌렸는데 창이 닫혔거나 처음 설정이 끝났다");
   assert.deepEqual(r.left, { posts: 1, done: 1, hash: "#/" }, "★ 끝냈는데 홈으로 가지 않는다");
