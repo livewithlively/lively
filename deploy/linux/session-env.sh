@@ -58,6 +58,18 @@ lvly_session_env() {
     export PATH="$_home/.local/bin:$_home/.npm-global/bin:$_home/.lively/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
   fi
 
+  # ②b 고정판 — 우리가 판을 검증해 이미지에 굳힌 표면(매니지드 중앙·게스트)은 **그 판이 홈보다 앞**이다 (#6782)
+  #   위 규칙은 자기 갱신이 맞는 박스의 것이다. 이미지에까지 그대로 적용돼, 홈에 한 번 깔린 claude 가 고정판을 가리고
+  #   스스로 올라갔다. 그러면 같은 `--model opus` 가 컴퓨터마다 다른 모델이 되고, 세션을 옮길 때 모델이 말없이 바뀌며
+  #   프롬프트 캐시가 전부 깨진다(실측 2026-12-23: 2.1.353 → 2.1.355, 캐시 읽기 130,724 → 0).
+  #   이미지의 ENV DISABLE_AUTOUPDATER 는 판까지 오지 않는다(runsc exec 은 넘긴 env 만 쓴다). 그래서 여기서 함께 건다.
+  #   표식은 이미지가 만드는 폴더다. 없으면(셀프호스트·멤버 로컬) 아무것도 바꾸지 않는다.
+  local _pinned="${LVLY_PINNED_BIN:-/opt/lvly/pinned-bin}"
+  if [ -x "$_pinned/claude" ]; then
+    PATH="$_pinned:$PATH"   # 위 ②의 PATH(이미 export 됨) 앞에 덧붙이기만 한다 — 멤버 자리는 그대로 남는다
+    export DISABLE_AUTOUPDATER=1
+  fi
+
   # ③ 로케일 — 없으면 tmux 한글 렌더가 깨진다(게이트웨이 불변식과 동일).
   : "${LANG:=C.UTF-8}"; : "${LC_ALL:=C.UTF-8}"; : "${LC_CTYPE:=C.UTF-8}"
   export LANG LC_ALL LC_CTYPE
