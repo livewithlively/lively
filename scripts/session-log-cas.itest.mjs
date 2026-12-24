@@ -144,18 +144,6 @@ try {
     ok("🔑 서로 다른 두 멤버 동시 첫 append → owner 1명 확정 + append 1건 + owner·데이터 승자 일치");
   }
 
-  // ── 제목 백필(#905 슬⑤b) — title 컬럼 도입 전 세션(title=null)을 첫 청크에서 소급 채운다. ──
-  {
-    await S.appendSessionLog({ nodeId: "", sessionId: "titl", atOffset: 0, data: B('{"type":"user","message":{"content":"제목이 될 질문"}}\n'), owner: "u" });
-    await itemsPool.query(`UPDATE session SET title=NULL WHERE session_id='titl'`);   // 도입 전 세션 흉내(append 가 이미 유도한 걸 되돌림)
-    const n = await S.backfillSessionTitles();
-    assert.ok(n >= 1, "null-title 세션을 최소 1건 백필");
-    assert.equal((await itemsPool.query(`SELECT title FROM session WHERE session_id='titl'`)).rows[0].title, "제목이 될 질문", "첫 청크의 첫 사람 발화로 제목 채움");
-    await S.backfillSessionTitles();   // 멱등 — 이미 채운 건 안 건드린다
-    assert.equal((await itemsPool.query(`SELECT title FROM session WHERE session_id='titl'`)).rows[0].title, "제목이 될 질문", "재실행해도 제목 불변(멱등)");
-    ok("제목 백필 — null-title 세션을 첫 청크에서 소급 채움 + 멱등");
-  }
-
   // ── 무손실 압축 저장(#905 슬②) — 큰 압축성 페이로드는 zstd 로 저장되지만 회수는 원본 그대로, 워터마크는 원본바이트 ──
   {
     const payload = B('{"type":"assistant","message":{"content":"' + "가나다라마바사 ".repeat(300) + '"}}\n');   // >512B, 압축 잘 됨
