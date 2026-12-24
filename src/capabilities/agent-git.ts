@@ -48,7 +48,7 @@ const put: Capability = {
     const host = parseGitHost(input), owner = memberOwner(await ensureAgentMember(a)), before = await getGitCredentialPublic(owner, host);
     const done = await applyGitCredential(owner, input, user.userId);
     if (await retiredMeanwhile(a)) { await deleteGitCredential(owner, host); throw retiredRefusal(a, WHAT); }
-    await audit(ENTITY, `${a.key}/${host}`, before ? "update" : "create", facts(before), facts(done.credential), user.userId, ctx?.source ?? "web");
+    await audit(ENTITY, `${a.key}/${host}`, before ? "update" : "insert", facts(before), facts(done.credential), user.userId, ctx?.source ?? "web");
     return { agent: a.key, credential: shown(done.credential), ...(done.public_key ? { public_key: done.public_key } : {}) };
   },
 };

@@ -6,6 +6,7 @@
 //   C5 로그인 — 돌아올 표식이 에이전트의 구성원을 싣는다 · 돌아온 답은 에이전트의 칸에 · 누른 사람의 칸은 비어 있다 · 수집은 켜지지 않는다 · 어느 계정인지 보인다
 //   C6 끊기 — 같은 앱의 옛 칸까지 · 없으면 false · 공용 계정은 그대로   C7 멈추면 남고 물러나면 모두 지워진다 · 다른 에이전트의 것은 그대로 · 감사에 남는다 · 물러난 뒤에 끝난 로그인은 남기지 않는다
 //   C11 넣어 둔 뒤에 꺼진 앱 — 보이고 끊을 수만 있다 · AI 계정의 열쇠는 나오지 않는다
+//   C12 관리자의 감사 목록 — 따로 고르지 않아도 계정을 잇고 끊은 일이 보인다
 //   C8 물러난 에이전트에는 넣지 못한다 · 넣는 순간에 물러나도 남지 않는다   C9 암호화 열쇠가 없으면 503   C10 없는 에이전트 404 · 기능을 끄면 404 · 구성원이 없던 옛 에이전트는 만들어 넣는다
 import "../../scripts/test-apps-root.mjs";
 import "../../scripts/test-tmux-isolation.mjs";
@@ -53,13 +54,15 @@ try {
 
   const t0 = await tools(), k2 = await put({ label: "  에이전트용  ", secret: `${KEY}` }), v2 = await row("figma_token"), t2 = await tools(), l2 = await log();
   chk("★ C2 열쇠는 그 에이전트의 칸에만 들어간다 — 다른 에이전트와 넣은 사람의 칸은 비어 있다", k2.saved === true && (await own("ac-a", "figma_token")) === KEY && (await own("ac-b", "figma_token")) === null && !(await getMemberSecret(memberOwner(SP), "figma_token", "")), k2);
-  chk("★ C2 응답 · 목록 · 감사에 열쇠 값이 없다 · 누가 넣었는지 남는다", v2.own?.label === "에이전트용" && !!v2.own.at && !J([k2, v2, l2]).includes(KEY) && l2.length === 1 && l2[0].op === "create" && l2[0].entity_key === "ac-a/figma_token" && l2[0].actor === SP && l2[0].after?.kind === "figma_token" && l2[0].after.how === "key" && Object.keys(l2[0].after).length === 3, { v2, l2 });
+  chk("★ C2 응답 · 목록 · 감사에 열쇠 값이 없다 · 누가 넣었는지 남는다", v2.own?.label === "에이전트용" && !!v2.own.at && !J([k2, v2, l2]).includes(KEY) && l2.length === 1 && l2[0].op === "insert" && l2[0].entity_key === "ac-a/figma_token" && l2[0].actor === SP && l2[0].after?.kind === "figma_token" && l2[0].after.how === "key" && Object.keys(l2[0].after).length === 3, { v2, l2 });
   chk("★ C2 넣으면 그 앱의 도구가 생긴다 — 바깥에 쓰는 도구까지", !t0.some((n) => n.startsWith("pgt_figma")) && ["pgt_figma_list", "pgt_figma_read", "pgt_figma_write"].every((n) => t2.includes(n)), [t0, t2]);
   const again = await put({ secret: KEY2 }, user(BOSS)), l2b = await log(1);
   chk("C2 다시 넣으면 바뀐다 · 관리자도 넣는다", again.saved === true && (await own("ac-a", "figma_token")) === KEY2 && l2b.length === 1 && l2b[0].op === "update" && l2b[0].actor === BOSS && !J(l2b).includes(KEY2), l2b);
 
   const who = [["책임자가 아닌 구성원", user(OTHER), undefined], ["세션의 AI", user(SP, { tokenSource: "db" }), { source: "mcp" }], ["앱", user(SP, { appId: "pgt-app" }), { source: "web" }], ["실행 토큰", user(SP, { tokenSource: "db", run: { id: "r1" } }), { source: "web" }]], seen = {};
   for (const [name, u, ctx] of who) seen[name] = await Promise.all(NAMES.map((n) => call(n, { agent: "ac-a", kind: n === "agent_account_connect" ? "google_oauth" : "figma_token", secret: "남이 넣은 값" }, u, ctx)));
+  const adminLog = await (await import(`${D}/capabilities/delivery/audit.js`)).auditCapabilities.find((c) => c.name === "org_audit_list").handler({ limit: 100 });
+  chk("★ C12 관리자의 감사 목록에 누가 에이전트의 계정을 이었는지 따로 고르지 않아도 보인다 — 코드 저장소 자격도 같은 목록이다", adminLog.rows.filter((r) => r.entity === "agent_account").map((r) => `${r.op} ${r.entity_key} ${r.actor}`).join() === `update ac-a/figma_token ${BOSS},insert ac-a/figma_token ${SP}` && ["agent_account", "agent_git_credential"].every((e) => adminLog.entityOptions.includes(e)), adminLog.rows.slice(0, 4));
   chk("★ C3 책임자와 관리자가 화면에서만 — 그 밖에는 보지도 넣지도 끊지도 못한다", Object.values(seen).every((xs) => xs.every((x) => x.err === 403)) && (await own("ac-a", "figma_token")) === KEY2 && (await log()).length === 2, seen);
 
   const bad = { 꺼진앱: await put({ kind: "gitlab_pat" }), 실행계정: await put({ kind: "claude_setup_token" }), 코덱스: await put({ kind: "codex_auth" }), 역할: await put({ kind: "aws_role_arn" }), 다른칸: await put({ scope_key: "other" }), 모름: await put({ kind: undefined }) }, bad2 = { 로그인앱에열쇠: await put({ kind: "google_oauth" }), 열쇠앱에로그인: await call("agent_account_connect", { agent: "ac-a", kind: "figma_token" }), 빈값: await put({ secret: "   " }), 이상한부속: await put({ meta: ["x"] }) };

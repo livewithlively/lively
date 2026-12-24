@@ -134,7 +134,7 @@ const key: Capability = {
     const member = await ensureAgentMember(a), owner = memberOwner(member), had = (await listMemberSecretsPublic(owner)).some((c) => c.has_secret && sameSlot(app, c));
     await saveOwnCredential(member, { kind: app.kind, scope_key: app.scope_key, secret: input.secret, meta: (input.meta ?? {}) as Record<string, unknown>, label: typeof input.label === "string" && input.label.trim() ? input.label.trim() : null }, user.userId);
     if (await retiredMeanwhile(a)) { await deleteMemberSecret(owner, app.kind, app.scope_key); throw retiredRefusal(a, WHAT); }
-    await audit(ENTITY, entityKey(a, app), had ? "update" : "create", had ? facts(app, "key") : null, facts(app, "key"), user.userId, ctx?.source ?? "web");
+    await audit(ENTITY, entityKey(a, app), had ? "update" : "insert", had ? facts(app, "key") : null, facts(app, "key"), user.userId, ctx?.source ?? "web");
     return { saved: true };
   },
 };

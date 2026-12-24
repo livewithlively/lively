@@ -39,8 +39,8 @@ export function appAccountsTile(key: string, name: string): HTMLElement {
     //  넣은 토큰이 통하지 않으면 그 자리에서 말한다 — 넣기는 했으므로 목록은 바뀐다.
     replaceKids(body, svcTokenForm(x.kind, (seen?: { ok?: boolean | null; message?: string }) => { back.remove(); if (seen?.ok === false) toast(`넣었지만 확인하지 못했어요. ${seen.message ?? ''}`.trim(), true); void draw(); }, false, { path: `${base}/key`, scope_key: x.scope_key }));
   };
-  const drop = (x: AppAccount, app: string): HTMLElement => {
-    const b = el('button', { class: 'ag-btn', type: 'button', 'aria-label': `${app} 계정 끊기` }, '끊기') as HTMLButtonElement;
+  const drop = (x: AppAccount, app: string, how: string | null): HTMLElement => {
+    const b = el('button', { class: 'ag-btn', type: 'button', 'aria-label': `${app} ${how ? `${how} ` : ''}계정 끊기` }, '끊기') as HTMLButtonElement;
     b.addEventListener('click', async () => {
       const ask = dropAsk(x, app, name);
       if (await confirmDialog({ ...ask, danger: true, confirmText: '끊기', cancelText: '취소' })) void send(b, `${base}/disconnect`, { kind: x.kind, scope_key: x.scope_key }, '끊었어요', () => void draw());
@@ -54,10 +54,10 @@ export function appAccountsTile(key: string, name: string): HTMLElement {
     box.hidden = false;
     const rows = accountRows(d.accounts ?? [], LOGIN_SERVICES, CRED_KINDS), ready = d.encryption_ready !== false;
     replaceKids(slot, ready ? null : el('p', { class: 'ag-mute' }, '이 워크스페이스는 계정을 암호로 저장할 준비가 되지 않아 연결할 수 없어요. 관리자가 서버에 CONNECTOR_SECRET_KEY를 정해야 해요.'),
-      rows.length ? el('div', { class: 'ag-list' }, rows.map(({ x, key: mark, label, line }) => {
+      rows.length ? el('div', { class: 'ag-list' }, rows.map(({ x, key: mark, label, how, line }) => {
         const can = accountButtons(x), add = can.add ? el('button', { class: 'ag-btn', type: 'button', 'aria-label': `${label} ${can.add === '바꾸기' ? '토큰 바꾸기' : can.add}`, ...(ready ? {} : { disabled: 'true' }) }, can.add) as HTMLButtonElement : null;
         add?.addEventListener('click', () => { if (x.server) void login(x, label, add); else typeKey(x, label); });
-        return el('div', { class: 'ag-li ag-out' }, svcTile(mark, label, line.tone !== 'off'), el('span', {}, el('strong', {}, label), el('small', {}, dot(line.tone), line.text)), el('div', { class: 'ag-out-b' }, can.drop ? drop(x, label) : null, add));
+        return el('div', { class: 'ag-li ag-out' }, svcTile(mark, label, line.tone !== 'off'), el('span', {}, el('strong', {}, how ? `${label} · ${how}` : label), el('small', {}, dot(line.tone), line.text)), el('div', { class: 'ag-out-b' }, can.drop ? drop(x, label, how) : null, add));
       })) : empty('켜 둔 바깥 앱이 없어요. 관리자가 «AI 도구»에서 켜면 여기 보여요.'));
   };
   const box = tile('', head('바깥 앱 계정', 'link', ''), el('p', { class: 'ag-mute' }, ACCOUNTS_ABOUT), slot);

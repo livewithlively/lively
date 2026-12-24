@@ -24,10 +24,12 @@ export function accountLine(x: AppAccount): { tone: 'live' | 'watch' | 'off'; te
 }
 /** 누를 수 있는 것 — 로그인한 앱은 계정을 바꾸려면 먼저 끊는다(저장된 로그인이 살아 있으면 창이 열리지 않는다). 꺼 둔 앱은 끊기만 된다. */
 export const accountButtons = (x: AppAccount): { drop: boolean; add: string | null } => ({ drop: !!x.own, add: x.off ? null : x.server ? (x.own ? null : '연결하기') : x.own ? '바꾸기' : '토큰 넣기' });
+export interface AccountRow { x: AppAccount; key: string; label: string; /** 한 앱이 로그인과 토큰 두 길로 붙어 있어 이름이 같을 때만 — 두 길은 도구가 서로 다르다. */ how: '로그인' | '토큰' | null; line: ReturnType<typeof accountLine> }
 /** 손볼 것이 앞에 선다 — 쓰지 못하는 것, 읽기만 되는 것, 되는 것, 꺼 둔 앱. 같으면 이름 차례. */
-export function accountRows(xs: readonly AppAccount[], services: readonly Service[], kinds: readonly KeyKind[]): Array<{ x: AppAccount; key: string; label: string; line: ReturnType<typeof accountLine> }> {
-  const RANK = { off: 0, watch: 1, live: 2 } as const, rank = (r: { x: AppAccount; line: ReturnType<typeof accountLine> }): number => (r.x.off ? 3 : RANK[r.line.tone]);
-  return xs.map((x) => ({ x, ...appFace(x, services, kinds), line: accountLine(x) })).sort((a, b) => rank(a) - rank(b) || a.label.localeCompare(b.label));
+export function accountRows(xs: readonly AppAccount[], services: readonly Service[], kinds: readonly KeyKind[]): AccountRow[] {
+  const RANK = { off: 0, watch: 1, live: 2 } as const, rank = (r: Pick<AccountRow, 'x' | 'line'>): number => (r.x.off ? 3 : RANK[r.line.tone]);
+  const rows = xs.map((x) => ({ x, ...appFace(x, services, kinds), line: accountLine(x) })), twice = (label: string): boolean => rows.filter((r) => r.label === label).length > 1;
+  return rows.map((r): AccountRow => ({ ...r, how: twice(r.label) ? (r.x.server ? '로그인' : '토큰') : null })).sort((a, b) => rank(a) - rank(b) || a.label.localeCompare(b.label) || (a.how ?? '').localeCompare(b.how ?? ''));
 }
 
 export const ACCOUNTS_ABOUT = '슬랙이나 노션 같은 바깥 앱을 이 에이전트가 어느 계정으로 쓰는지 정해요. 이 에이전트에게 일을 맡길 수 있는 사람은 여기 연결한 계정으로 되는 일을 모두 시킬 수 있어요. 그러니 내 계정 말고 에이전트용으로 만든 계정을 연결하세요.';
