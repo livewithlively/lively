@@ -7,6 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { DEFAULT_HOOKS, DEFAULT_SKILLS, DEFAULT_KNOWLEDGE } from "./default-content.js";
+import { RETIRED_SEED_HOOKS } from "./seed-content.js";
 
 // 시딩 지식 본문 SoT — src/org/delivery/seed-knowledge/(#846: DB 캡처가 아니라 파일이 원본). dist 에서 도는 이
 //  테스트가 소스 파일을 읽어 default-content.ts(baked) 와 대조한다. dist/org/delivery → ../../.. → repoRoot → src/org/delivery.
@@ -54,7 +55,7 @@ const INJECTIONS = new Set(["always", "recalled"]);
 //   예제 파일이 있는 훅은 **레포 파일을 SoT** 로 뒤집는다 — 여기서 바이트 일치를 강제하므로, 옛 capture 가 DB
 //   본문으로 되돌리거나 default-content.ts 를 손으로 고치면 이 테스트가 깨져 알려준다.
 //   고치는 법: kit/hooks/examples/<id>.org-hook.mjs 편집 후 `node scripts/sync-seed-hooks.mjs`.
-//  예제 파일이 없는 훅(delegate-router 등)은 아직 DB 캡처본이 SoT — 대상 아님(파일을 만들면 자동 편입된다).
+//  예제 파일이 없는 훅은 아직 DB 캡처본이 SoT — 대상 아님(파일을 만들면 자동 편입된다).
 {
   let checked = 0;
   for (const h of DEFAULT_HOOKS) {
@@ -101,7 +102,7 @@ const INJECTIONS = new Set(["always", "recalled"]);
 //  매니지드(colocated)는 셋 다 즉시 no-op 이라 비용이 안 붙는다 — 켜 두는 쪽의 손해가 없다.
 {
   for (const id of ["project-pull", "project-pull-turn", "project-pull-tool",
-    "project-push", "project-push-tool", "project-push-turn", "project-push-start"]) {
+    "project-push", "project-push-tool", "project-push-turn"]) {
     const h = DEFAULT_HOOKS.find((x) => x.id === id);
     assert.ok(h, `동기화 훅 '${id}' 이 시드에 없음`);
     assert.equal(h!.enabled, true, `동기화 훅 '${id}' 이 기본 꺼짐 — 로컬 노드 세션에서 cwd 싱크 계약이 깨진다(#3787)`);
@@ -124,20 +125,30 @@ const INJECTIONS = new Set(["always", "recalled"]);
   // up-sync 계기 전수 — **하나라도 빠지면 그만큼 파일이 늦게 간다.** Stop·PostToolUse 만이던 동안, 사람이
   //  파일을 넣고 바로 지시를 치면 그 변경이 턴 하나를 통째로 기다렸다(2026-09-14 원준님 실측).
   const upEvents = new Set(DEFAULT_HOOKS.filter((x) => /^project-push/.test(x.id) && x.enabled).map((x) => x.event));
-  for (const ev of ["Stop", "PostToolUse", "UserPromptSubmit", "SessionStart"]) {
+  //  SessionStart 판(project-push-start)은 뺐다(#6822) — 세션이 닫힌 사이의 변경은 첫 지시 판이 같은 길로 올린다. 그래서 지시 판이 빠지면 안 된다.
+  for (const ev of ["Stop", "PostToolUse", "UserPromptSubmit"]) {
     assert.ok(upEvents.has(ev), `up-sync 가 ${ev} 에 안 걸려 있다 — 그 계기의 변경은 다음 턴까지 안 올라간다`);
   }
-  //  SessionStart 판은 **pull 뒤에** 돈다 — 먼저 받고 나서 올린다(반대면 갓 뜬 슬롯이 빈 폴더로 판정될 여지가 생긴다).
-  const pushStart = DEFAULT_HOOKS.find((x) => x.id === "project-push-start")!;
-  const pullStart = DEFAULT_HOOKS.find((x) => x.id === "project-pull")!;
-  assert.ok(pushStart.sort > pullStart.sort, "SessionStart 에서 push 가 pull 보다 먼저 돈다");
   //  같은 소스 한 파일이어야 한다 — 복제하면 반드시 갈라진다(push 는 팀 문서를 지우고 덮을 수 있는 훅이다).
-  for (const id of ["project-push-tool", "project-push-turn", "project-push-start"]) {
+  for (const id of ["project-push-tool", "project-push-turn"]) {
     assert.equal(DEFAULT_HOOKS.find((x) => x.id === id)!.source_code,
       DEFAULT_HOOKS.find((x) => x.id === "project-push")!.source_code, `${id} 가 project-push 와 다른 소스다`);
   }
   assert.equal(DEFAULT_HOOKS.find((x) => x.id === "project-push")!.event, "Stop", "project-push 는 Stop 이어야 한다(놓친 것 쓸어담는 그물)");
   ok("cwd 싱크 훅 4종이 기본 켜짐 + push 가 Stop·PostToolUse 양쪽에 걸림(#3787)");
+}
+
+// ── #6822 — 기본 훅에서 뺀 것이 되돌아오지 않는다 · 시드 스킬이 없는 훅을 짝으로 가리키지 않는다. ──
+//  되돌아오는 길은 둘이다: 우리 조직 DB 를 통째로 뜨는 capture(그 훅이 우리에겐 남아 있다) · 예제 파일을 다시 넣는 것.
+{
+  const ids = new Set(DEFAULT_HOOKS.map((h) => h.id));
+  assert.equal(RETIRED_SEED_HOOKS.length, 6, "은퇴 시드 훅 목록이 줄었다 — 지우면 옛 판이 심은 행을 거둘 자리가 사라진다");
+  for (const id of RETIRED_SEED_HOOKS) {
+    assert.ok(!ids.has(id), `은퇴한 훅 '${id}' 이 기본 훅에 있다 — 심고 거두기를 되풀이한다`);
+    assert.ok(!fs.existsSync(path.join(HOOK_EX_DIR, `${id}.org-hook.mjs`)), `은퇴한 훅 '${id}' 의 예제 파일이 남아 있다`);
+  }
+  for (const s of DEFAULT_SKILLS) if (s.paired_hook_id) assert.ok(ids.has(s.paired_hook_id), `스킬 '${s.id}' 이 시드에 없는 훅 '${s.paired_hook_id}' 을 짝으로 가리킨다`);
+  ok(`은퇴 시드 훅 ${RETIRED_SEED_HOOKS.length}종이 기본 훅에 없음 + 시드 스킬의 짝이 모두 시드에 있음(#6822)`);
 }
 
 // ── #5197 — 자동 소환의 주입 기록은 압축 때 비워진다. 그 판이 빠지면 압축으로 사라진 지식이 그 대화에 다시는 안 온다. ──

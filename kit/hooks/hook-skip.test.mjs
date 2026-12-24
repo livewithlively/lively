@@ -116,21 +116,10 @@ function second({ ms = 60_000, events = ["PostToolUse"], paths, raw, event = "Po
 {
   const src = (id) => readFileSync(join(here, "examples", `${id}.org-hook.mjs`), "utf8");
   const skip = (id, event, input) => nothingToDo({ source: src(id), event, input });
-  for (const id of ["blind-diff-router", "delegate-router", "next-session-handover-router", "spec-blind-guard", "spec-blind-tracker", "file-link-guard", "connect-turn-guard"]) {
+  for (const id of ["file-link-guard", "connect-turn-guard"]) {
     check(`S0 ${id} 의 조건을 읽을 수 있다`, whenOf(src(id)) !== null, "조건을 못 읽었다 — 늘 뜬다");
   }
   const need = [
-    ["delegate-router", "UserPromptSubmit", { prompt: "이 빌드 위탁해줘" }],
-    ["blind-diff-router", "UserPromptSubmit", { prompt: "코드 변경만 보고 기능 유추해봐" }],
-    ["next-session-handover-router", "UserPromptSubmit", { prompt: "새 세션 준비해줘" }],
-    ["spec-blind-tracker", "PostToolUse", { tool_name: "Skill", tool_input: { skill: "spec-blind-test" } }],
-    ["spec-blind-tracker", "PostToolUse", { tool_name: "skill", tool_input: { name: "spec-failfirst-test" } }],
-    ["spec-blind-tracker", "PostToolUse", { tool_name: "Bash", tool_input: { command: ["cat", "/h/spec-blind-test/SKILL.md"] } }],
-    ...["/a/FooTest.kt", "/a/FooIT.java", "/a/x.spec.ts", "/a/x.test.mjs", "/a/test_x.py", "/a/x_test.py", "/a/x_spec.rb", '/a "b"/x.test.ts']
-      .flatMap((p) => [["spec-blind-guard", "PreToolUse", { tool_name: "Write", tool_input: { file_path: p, content: "" } }],
-        ["spec-blind-guard", "PreToolUse", { tool_name: "edit", tool_input: { filePath: p, newString: "" } }]]),
-    ["spec-blind-guard", "PreToolUse", { tool_name: "Bash", tool_input: { command: "apply_patch <<'EOF'\n*** Begin Patch" } }],
-    ["spec-blind-guard", "PreToolUse", { tool_name: "apply_patch", tool_input: { input: "*** Begin Patch\n*** Add File: a.test.ts" } }],
     ["file-link-guard", "Stop", { last_assistant_message: "여기요 https://gw.example/ui/#/f?root=shared&path=a" }],
     ["file-link-guard", "UserPromptSubmit", { prompt: "안녕" }],
     ["connect-turn-guard", "Stop", { cwd: "/home/x/liv" }], ["connect-turn-guard", "Stop", { cwd: "/home/x/liv/" }],
@@ -138,11 +127,6 @@ function second({ ms = 60_000, events = ["PostToolUse"], paths, raw, event = "Po
   const lost = need.filter(([id, ev, input]) => skip(id, ev, input));
   check(`S1 할 일이 있을 수 있는 입력 ${need.length}가지에서 모두 뜬다`, lost.length === 0, JSON.stringify(lost));
   const idle = [
-    ["delegate-router", "UserPromptSubmit", { prompt: "안녕" }], ["blind-diff-router", "UserPromptSubmit", { prompt: "안녕" }],
-    ["next-session-handover-router", "UserPromptSubmit", { prompt: "안녕" }],
-    ["spec-blind-tracker", "PostToolUse", { tool_name: "Bash", tool_input: { command: "ls" } }],
-    ["spec-blind-guard", "PreToolUse", { tool_name: "Bash", tool_input: { command: "npm test" } }],
-    ["spec-blind-guard", "PreToolUse", { tool_name: "Write", tool_input: { file_path: "/a/main.ts", content: "test(" } }],
     ["file-link-guard", "Stop", { last_assistant_message: "끝났습니다" }], ["connect-turn-guard", "Stop", { cwd: "/home/x/alive" }],
   ];
   const woke = idle.filter(([id, ev, input]) => !skip(id, ev, input));
