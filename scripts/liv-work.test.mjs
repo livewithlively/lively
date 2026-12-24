@@ -31,7 +31,7 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { build } from "esbuild";
+import { build, transform } from "esbuild";
 import { dumpDom, findChrome } from "./headless-chrome.mjs";
 
 const root = path.resolve(import.meta.dirname, "..");
@@ -235,12 +235,51 @@ else {
   }
 }
 
-// ───────────────────────── #5579 배선 — AI · 예약 작업이 연 세션은 사이드바에 스스로 안 선다 ─────────────────────────
+// ───────────────────────── #5579 배선 — AI · 예약 작업이 연 세션은 사이드바에 안 선다 ─────────────────────────
 {
-  const sideI = (() => { const a = MAIN.indexOf("function sideInstances(): SideInstance[] {"); return a < 0 ? "" : MAIN.slice(a, MAIN.indexOf("async function closeSideRow(key: string)", a)); })();
-  ok(/const verdict = homeRowVerdict\(s, facts\);\s*if \(isMachineOpened\(s\) && verdict !== 'kept'\) continue;\s*[\s\S]{0,1600}?if \(!verdictStands\(verdict\)\) continue;/.test(sideI),
-    "X1 ★★ 홈 ① — AI가 연 세션은 사람이 한 번 연 것(kept)만 선다 · «도는 것 · 오늘 것» 으로는 안 선다");
-  ok(/const dismissedNow = hostVerdict === 'dismissed';\s*if \(isMachineOpened\(s\) && hostVerdict !== 'kept'\) continue;/.test(sideI), "X1b 초대한 세션 줄기(①‴)도 같은 규칙 — AI가 연 세션은 사람이 한 번 연 것만");
+  //  #6832(원준 2026-12-24 «사이드바에 위탁작업같은거 아예 안띄우기로 하지 않았어?») — 종전 X1 은 «한 번 연 것(kept)은 선다» 를 지켰다.
+  //   그 예외로 한 번 열어 본 워커가 끝난 뒤까지 남았다. 이제 셸의 실제 sideInstances 를 돌려 «어느 줄기로도 안 선다» 를 잰다.
+  const from = MAIN.indexOf("function homeVisFacts("), at = MAIN.indexOf("function sideInstances(): SideInstance[] {");
+  const src = from < 0 || at < 0 ? "" : MAIN.slice(from, MAIN.indexOf("\n}\n", at) + 3);
+  let run = null;
+  try {
+    const lib = await build({ stdin: { resolveDir: path.join(root, "web/v2"), loader: "ts", contents: [
+      "export { workDayStart } from '../lib/sess-fold.js';", "export { HOSTING_GROUP, INVITED_GROUP, invitedRowStands } from '../lib/invited-up.js';",
+      "export { PINNED_GROUP, PRIORITY_GROUP, QUIET_RANK, dayGroup, pruneHolds, stepRowHold } from './hold-rules.js';",
+      "export { keptSessionRefs, sessRowVerdict, verdictStands } from './sess-visibility.js';",
+      "export { isMachineOpened } from '../lib/liv-work.js';", "export { sessRowKey } from '../lib/sess-find.js';" ].join("\n") },
+      bundle: true, write: false, format: "esm", platform: "neutral" });
+    const M = await import("data:text/javascript;base64," + Buffer.from(lib.outputFiles[0].text).toString("base64"));
+    const js = (await transform(src, { loader: "ts" })).code;
+    //  sessions = 목록 행 · kept = 한 번 연 세션 id · open = 열린 창의 세션 id(첫 번째가 보고 있는 창) · pins = 고정한 세션 id
+    run = ({ sessions, kept = [], open = [], pins = [], invitedUp = false }) => {
+      const find = (id) => sessions.find((s) => s.id === id || s.logId === id);
+      const tabs = open.map((id) => ({ route: "#/s/" + id })), pinKeys = new Set(pins.map((id) => "sess:" + id));
+      const env = { ...M,
+        data: { sessions }, tabsApi: { current: () => tabs[0] || null, tabs }, appInstances: kept.map((id) => ({ id: "i-" + id, status: "active", subject_kind: "session", subject_ref: id })),
+        instTruthSeen: true, dismissedSess: new Set(), dismissed: {}, sideRowRoute: new Map(), sideRowInstance: new Map(), dismissBasis: new Map(), holds: new Map(), orderPin: new Map(),
+        PRIORITY_ST: { waiting: { label: "w", rank: 0 }, done: { label: "d", rank: 1 }, busy: { label: "b", rank: 2 } }, CANON_ROUTE_APP: {},
+        sideRowKey: (r) => M.sessRowKey(r.slice(4), find), findSess: find, dismissKey: (k) => k || "", homeRowExcluded: () => false, isHelperSession: () => false,
+        isAppPinned: (k) => pinKeys.has(k), appPinnedKeys: () => [...pinKeys], standsHere: () => true, pinnedAt: (_k, _g, v) => v, sideRowFace: () => ({}), tabTargetAlive: () => true,
+        isTrashedSess: () => false, isHostingSess: (s) => !!s.hosting, isInvitedSess: (s) => !!s.invited, sideInvitedUp: () => invitedUp };
+      return new Function(...Object.keys(env), js + "\nreturn sideInstances();")(...Object.values(env)).map((r) => r.id.slice(5)).sort();
+    };
+  } catch (error) { console.error(error.message); }
+  ok(!!run, "X0 셸의 sideInstances 를 떼어 돌릴 수 있다");
+  if (run) {
+    const now = Date.now();
+    const S = (id, o = {}) => ({ id, owned: true, live: true, alive: true, lastSeen: now, stateKey: "done", raw: {}, task: null, ...o });
+    const task = { id: 30190, originSession: "box-o", originLabel: "배포", originProject: 5, cron: null, ask: null, cronLabel: null };
+    const H = S("human"), W = S("worker", { task, logId: "uuid-w" }), C = S("cron", { task: { ...task, cron: "distill" } }), A = S("aux", { kind: "auxiliary" });
+    const all = [H, W, C, A], ids = ["human", "worker", "cron", "aux"];
+    eq(run({ sessions: all }), ["human"], "X1 AI · 예약 작업이 연 세션은 돌고 있어도 안 선다 · 사람 세션은 선다");
+    eq(run({ sessions: all, kept: ids }), ["human"], "X1a ★★ #6832 — 한 번 열어 본 것도 안 선다");
+    eq(run({ sessions: all, kept: ids, open: ["worker", "human", "cron", "aux"] }), ["human"], "X1b ★★ 열린 창 · 지금 보고 있는 창이어도 안 선다");
+    eq(run({ sessions: all, open: ["uuid-w"] }), ["human"], "X1c 대화 번호로 연 창도 같은 세션으로 알아보고 안 세운다");
+    eq(run({ sessions: [{ ...W, live: false, alive: false }, H], kept: ids }), ["human"], "X1d 끝난 워커도 안 선다");
+    eq(run({ sessions: [{ ...W, hosting: true }, { ...C, owned: false, invited: true }, H], kept: ids, invitedUp: true }), ["human"], "X1e 초대한 세션 · 초대받은 세션 층으로도 안 선다");
+    eq(run({ sessions: all, pins: ["worker"] }), ["human", "worker"], "X1f 사람이 직접 고정한 것만 선다");
+  }
   ok(/if \(isTrashedSess\(s\) \|\| isMachineOpened\(s\)\) continue;/.test(SIDE) && /data\.sessions\.filter\(\(s\) => !isTrashedSess\(s\) && !isMachineOpened\(s\)\)/.test(SIDE)
     && /last\?\.data\.sessions\?\.filter\(\(s\) => !isMachineOpened\(s\)\)/.test(SIDE),
     "X2 ★ 사이드바의 다른 길(프로젝트 트리 · 카드 수 · 「지난 세션」 접힘)도 같은 술어로 거른다");
