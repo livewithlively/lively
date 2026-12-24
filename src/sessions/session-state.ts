@@ -428,15 +428,16 @@ export async function setLastPrompt(id: string, prompt: string, owner: string): 
   );
   return (r.rowCount ?? 0) > 0;
 }
-/** 목록 보강용 일괄 조회 — id → last_prompt(있는 것만). claudeSessionIdsFor 와 짝. */
-export async function lastPromptsFor(ids: string[]): Promise<Map<string, string>> {
-  const out = new Map<string, string>();
+/** 목록 보강용 일괄 조회 — id → 마지막으로 시킨 말과 그때(epoch초, 모르면 0). 있는 것만. claudeSessionIdsFor 와 짝. */
+export async function lastPromptsFor(ids: string[]): Promise<Map<string, { text: string; at: number }>> {
+  const out = new Map<string, { text: string; at: number }>();
   if (!ids.length) return out;
   const r = await itemsPool.query(
-    "SELECT id, last_prompt FROM org_session_state WHERE id = ANY($1::text[]) AND last_prompt IS NOT NULL AND last_prompt <> ''",
+    `SELECT id, last_prompt, FLOOR(EXTRACT(EPOCH FROM last_prompt_at))::bigint AS at
+       FROM org_session_state WHERE id = ANY($1::text[]) AND last_prompt IS NOT NULL AND last_prompt <> ''`,
     [ids],
   );
-  for (const row of r.rows) out.set(String(row.id), String(row.last_prompt));
+  for (const row of r.rows) out.set(String(row.id), { text: String(row.last_prompt), at: Number(row.at) || 0 });
   return out;
 }
 /** 목록 보강용 일괄 조회 — id → label_source(있는 것만). 화면이 «사람이 지은 이름» 을 가려 그 이름을 걷지 않는다(web/lib/sess-name.ts). */

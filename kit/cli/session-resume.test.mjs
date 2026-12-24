@@ -38,9 +38,12 @@ const server = http.createServer((req, res) => {
   // 소유권 모사: 'notmine' 은 워터마크 403(비소유자), 'empty' 는 bytes 0, 그 외는 소유자+내용 있음.
   if (m[2] === "/watermark") {
     if (sid === "notmine") { res.writeHead(403, { "content-type": "application/json" }); return res.end(JSON.stringify({ error: "이 세션 로그의 소유자가 아닙니다" })); }
-    const bytes = sid === "empty" ? 0 : Buffer.byteLength(body);
+    const away = sid === "elsewhere" && u.searchParams.get("find") === "1";   // #6706 — 다른 컴퓨터의 이름으로 있는 대화
+    const bytes = sid === "empty" || (sid === "elsewhere" && !away) ? 0 : Buffer.byteLength(body);
+    if (away) { res.writeHead(200, { "content-type": "application/json" }); return res.end(JSON.stringify({ node: "pc-1", bytes, capture: { enabled: true } })); }
     res.writeHead(200, { "content-type": "application/json" }); return res.end(JSON.stringify({ bytes, capture: { enabled: true } }));
   }
+  if (sid === "elsewhere" && u.searchParams.get("node") !== "pc-1") { res.writeHead(404); return res.end(); }
   // 로그 원문(x-ndjson).
   res.writeHead(200, { "content-type": "application/x-ndjson", ...(sid === DAMAGED_CODEX_SID ? { "x-harness": "codex" } : {}) }); res.end(body);
 });
@@ -89,6 +92,14 @@ try {
     assert.notEqual(r.status, 0, "빈 세션은 실패 종료");
     assert.match(r.out, /이어받을 내용이 없습니다|중앙 기록이 없습니다/, "빈 기록 안내");
     ok("🔴 중앙 기록 0 → 이어받을 내용 없음");
+  }
+
+  // ── ✅ #6706 컴퓨터를 말하지 않아도 그 대화가 있는 자리에서 받는다 ──
+  {
+    const r = await runResume("elsewhere");
+    assert.equal(r.status, 0, r.out); assert.match(r.out, /claude --resume elsewhere/);
+    assert.equal(fs.readFileSync(r.out.match(/물질화:\s*(\S+\.jsonl)/)[1], "utf8"), TRANSCRIPT);
+    ok("✅ 컴퓨터를 말하지 않아도 서버가 알려 준 자리에서 받는다");
   }
 
   // ── ✅ 소유자 → 물질화 + claude --resume 준비 ──

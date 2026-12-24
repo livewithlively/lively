@@ -109,7 +109,7 @@ async function PAGE_MAIN(GROUP) {
   const SC = (new Function(document.getElementById("src").textContent + "\n;return SC;"))();
 
   const target = (id, o = {}) => ({ id, label: "세션", live: true, alive: o.alive !== false, node: null, owned: true, stateKey: o.working ? "busy" : "idle", stateLabel: "",
-    projectId: null, projectName: "", raw: { harness: o.harness || "claude", chatMode: "tmux", working: !!o.working, agentState: o.working ? "busy" : "idle" } });
+    projectId: null, projectName: "", raw: { harness: o.harness || "claude", working: !!o.working, agentState: o.working ? "busy" : "idle" } });
   const mount = (id, o = {}) => {
     const box = document.createElement("div");
     box.style.cssText = "position:fixed;left:0;top:0;width:1000px;height:700px;display:flex;flex-direction:column;background:#fff";

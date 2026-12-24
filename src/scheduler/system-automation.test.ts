@@ -3,7 +3,7 @@ import test from "node:test";
 import { setImmediate } from "node:timers/promises";
 import { currentTenant, withTenant } from "../org/tenant-context.js";
 import { automationOf, executionKey, schedulesFor } from "./system-automation.js";
-import { SystemWorkQueue } from "./system-work.js";
+import { runSystemWork, SystemWorkQueue } from "./system-work.js";
 import { checkIndexWork, INDEX_RECHECK_MS, markIndexChanged, needsIndexCheck } from "./index-work.js";
 import { createSweepBatch } from "./system-sweeps.js";
 import { itemsPool } from "../db/client.js";
@@ -67,6 +67,27 @@ test("동시 한도에서 초과분은 대기하고 대기·실행 중 같은 �
   assert.deepEqual(ran, ["1", "2", "3"]);
   await start("1");
   assert.equal(ran.length, 4);
+});
+
+test("요청이 DB 연결을 기다리는 동안 급하지 않은 정비는 하나씩만 돌고, 풀리면 한도까지 돈다", async t => {
+  let waitingRequests = 1, idle = 0;
+  t.mock.getter(itemsPool, "waitingCount", () => waitingRequests);
+  t.mock.getter(itemsPool, "idleCount", () => idle);
+  const ran: string[] = [], finish = new Map<string, () => void>();
+  const start = (key: string) => runSystemWork("a", key, () => { ran.push(key); return new Promise<void>(done => finish.set(key, done)); });
+  const slow = ["r1", "r2", "r3", "r4", "r5", "r6"].map(start), quick = ["push-person", "task-dispatch"].map(start);
+  await setImmediate();
+  assert.deepEqual(ran, ["r1", "push-person", "task-dispatch"], "급한 정비는 기다리지 않는다");
+  finish.get("r1")!(); await slow[0]; await setImmediate();
+  assert.deepEqual(ran.slice(3), ["r2"], "붐비는 채로도 하나씩은 나아간다");
+  waitingRequests = 0;
+  start("r3"); await setImmediate();
+  assert.deepEqual(ran.slice(4), ["r3", "r4", "r5"], "풀린 뒤에는 이미 줄 선 정비가 다시 들어와도 한도까지 채운다");
+  waitingRequests = 1; idle = 1;   // 풀은 빈 연결이 있어도 요청을 잠깐 줄에 세운다
+  finish.get("r2")!(); await slow[1]; await setImmediate();
+  assert.deepEqual(ran.slice(7), ["r6"], "빈 연결이 있으면 붐비는 것이 아니다");
+  for (const done of finish.values()) done();
+  await Promise.all([...slow, ...quick]);
 });
 
 test("한 곳의 정비가 실패해도 다음 곳에 차례를 주고 남은 정비도 계속", async () => {

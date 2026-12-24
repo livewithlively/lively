@@ -146,10 +146,6 @@ export const SWEEP_JOBS: readonly SweepJob[] = [
       .finally(() => import("../v6/knowledge-search-log-store.js").then((m) => m.reapKnowledgeSearchLog()).catch(() => { /* 다음 판에 다시 */ }))
       //  자동 소환 v2 회수 기록(#6183)도 — 90일 넘은 줄을 지운다.
       .finally(() => import("../v6/recall-v2-store.js").then((m) => m.reapRecallLog()).catch(() => { /* 다음 판에 다시 */ })) },
-  // 세션 제목 소급 채움(#905 C1) — 멱등이고 다 채우면 no-op. 원래는 부팅 35초 후 1회였는데,
-  //  요청에 얹는 세계에는 '부팅 1회'가 없다 — 긴 주기로 두면 같은 뜻이 된다(다 채우면 아무것도 안 한다).
-  { key: "session-title-backfill", intervalMs: SIX_HOURS_MS,
-    run: () => import("../v6/session-log-store.js").then((m) => m.backfillSessionTitles()) },
   // desired-state 백필(#1059 F 후속) — 레코드 없는 라이브 세션에 미러를 만든다.
   //  ⚠ 이게 없으면 그 세션들은 **회수 면역이면서 죽으면 복원도 안 된다**(고객사 A 실측: 38건 중 19건).
   { key: "session-state-backfill", intervalMs: SWEEP_MIN_INTERVAL_MS,

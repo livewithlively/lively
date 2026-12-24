@@ -48,6 +48,12 @@ function slackMessageChangeKey(text: string): string {
     .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
 }
 
+// 내용을 뽑지 않은 슬랙 파일의 본문([BINARY] …, connectors/slack.ts buildBinaryStub)은 이름 · 종류 · 크기만 본다. 뒤에 적히는 주소 · 채널 · 올린 사람은
+//  읽은 계정에 따라 다르다 — 슬랙은 파일 주소에 요청한 계정의 번호를 넣는다. 그대로 견주면 수집기 둘이 같은 파일을 읽을 때마다 «바뀐 것» 이 되어 증류가 끝없이 다시 판정한다(#6131).
+function slackFileChangeKey(text: string): string {
+  return text.startsWith("[BINARY]") ? text.split("\n", 1)[0].replace(/(?: url=\S+)?(?: channel=\S+)?(?: uploader=.*)?$/, "") : text;
+}
+
 // slack/gmail/discord message(및 미정제 raw) → source(자료) 멱등 upsert (#541). distill 이 여기서 지식을 증류(source→knowledge).
 //  external 좌표(source_external_uidx) ON CONFLICT. 본문 실변경 시에만 audit(노이즈 게이트 — knowledge 미러와 동일).
 //  🔴H1 redact — title/body/raw 평문 시크릿 마스킹. provenance=observed(외부 수집물). knowledge_search 에 자동 미포함(별 테이블).
@@ -83,10 +89,10 @@ export async function mirrorSourceV6(client: pg.PoolClient, it: RawItem, system:
   const prevRow = prev.rows[0] as { id: number; title: string | null; body_md: string } | undefined;
   const isInsert = !prevRow;
   //  슬랙 메시지 제목은 본문 첫 줄을 잘라 만든 파생값이라(connectors/slack.ts deriveTitle · connector-parse.ts firstLineTitle)
-  //   표기 길이에 따라 자른 자리만 달라진다 — 본문만 비교한다. 제목이 따로 있는 슬랙 파일(note)은 글자 그대로 비교한다.
-  const contentChanged = isInsert || (system === "slack" && it.type === "message"
-    ? slackMessageChangeKey(prevRow.body_md ?? "") !== slackMessageChangeKey(body ?? "")
-    : (prevRow.title ?? null) !== (title ?? null) || (prevRow.body_md ?? "") !== (body ?? ""));
+  //   표기 길이에 따라 자른 자리만 달라진다 — 본문만 비교한다. 제목이 따로 있는 슬랙 파일(note)은 제목도 비교한다.
+  const slackMessage = system === "slack" && it.type === "message";
+  const keyOf = slackMessage ? slackMessageChangeKey : system === "slack" ? slackFileChangeKey : (text: string): string => text;
+  const contentChanged = isInsert || (!slackMessage && (prevRow.title ?? null) !== (title ?? null)) || keyOf(prevRow.body_md ?? "") !== keyOf(body ?? "");
 
   const r = await client.query(
     `INSERT INTO source(

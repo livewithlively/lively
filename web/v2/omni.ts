@@ -38,12 +38,13 @@
 //   무엇을 쳤고 무엇을 열었는지는 한 번의 찾기에 한 줄 남긴다(POST /api/ui/v6/search-log) — 다음 판을 수치로 견주려고.
 import { focusNativePhoneSearch, nativePhoneSearchAvailable, phoneKeyboardInset, phoneSearchState, setPhoneSearchState, parseNativePhoneSearchEvent, type NativePhoneSearchEvent } from './phone-native.js';
 import { api, el, sv, wsKey } from '../core.js';
+import { recentAt } from './recent-sess.js';
 import { ICONS, projGlyph } from '../lib/icon-paths.js';   // #4233 선 아이콘 한 벌
 import { searchDelay, typedQuery, wantsSimilar } from '../lib/omni-typing.js';
 import { appHref, embedUrl, visibleApps } from './apps.js';
 import { appMatches } from '../lib/app-match.js';   // #4233 옛 이름으로도 찾는다(런치패드와 같은 잣대)
 import { sessText } from './side.js';
-import { projName, findSessByConv, isTrashedSess, isMineSess, type Sess, type V2Data } from './views.js';
+import { projName, findSessByConv, isTrashedSess, isMineSess, myRecentSess, type Sess, type V2Data } from './views.js';
 import { showCtxMenu, ctxIsOpen, closeCtxMenu } from './ctx-menu.js';   // 기간 고르기 — 화면 어디서나 같은 메뉴 한 벌(#3784)
 import {
   type OmniSort, type OmniPeriod, SORT_STORE, SORT_LABEL, readSort, PERIODS, periodLabel, periodSince, inPeriod,
@@ -956,7 +957,7 @@ export function omniOpen(seed?: string, opener?: Window | null): void {
   // ── 셸 목록에서(네트워크 0) ──
   function recentSessions(): Hit[] {
     const d = hooks!.data();
-    return [...d.sessions].filter((s) => !isTrashedSess(s) && isMineSess(s)).sort((a, b) => b.lastSeen - a.lastSeen).map((s) => sessHit(d, s));
+    return myRecentSess(d).map((s) => ({ ...sessHit(d, s), at: recentAt(s) || undefined }));   // #6835 — 폰 홈의 «최근 세션» 과 같은 줄 · 같은 차례
   }
   function sessHit(d: V2Data, s: Sess): Hit {
     const t = sessText(s, projName(d, s.projectId));

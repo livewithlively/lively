@@ -38,6 +38,10 @@ export interface TransferBackend extends TransferHost {
   placeName?(p:Location):Promise<string>;
   /** 쓰지 않아 꺼 둔 자리인가(게스트). 끊긴 것과 다르다. */
   resting?(p:Location):Promise<boolean>;
+  /** 사람이 휴지통에 버린 실행인가. 끊겨도 스스로 이어받지 않는다. */
+  discarded?(run:string):Promise<boolean>;
+  /** 사람이 이 실행의 컴퓨터를 골랐다. */
+  picked?(run:string):Promise<void>;
   /** 옮긴 적이 있는 실행이면, 이 작업이 지금 그 시도로 도는 것인가. 아니면 토큰을 주지 않는다. */
   mayRun?(run:string,session:string):Promise<boolean>;
   /** 지금 기본보다 늘려 쓰는 사양. 없거나 모르면 null이다. */
@@ -115,7 +119,7 @@ async function push(h:TransferBackend,id:string):Promise<string> {
     const confirmed=m.lost ? await lastConfirmed(m.from) : null;
     const effects=m.lost ? await replayedEffects(m.id) : [], aside=(await moveNote(m.id))?.aside ?? null;
     await h.finished(m,o=>!m.lost ? movedText(m,{from,to,aside}) : m.lost.idle && !effects.length && !aside && !o.replay && !o.queued ? null :
-      recoveredText({from,to,at:confirmed?.at??m.lost.at,replay:o.replay,dropped:o.dropped,effects,aside}));
+      recoveredText({from,to,at:confirmed?.at??m.lost.at,replay:o.replay,dropped:o.dropped,effects,aside,halfway:m.checkpoint?.seal?.halfway,over:m.lost.over}));
   }
   return result;
 }
@@ -160,10 +164,11 @@ export async function requestTransfer(session:string, run:string|undefined, owne
       WHERE j.session_id=$1 AND s.run_id=$2 AND s.state='running' AND j.status='running' AND NOT j.cancel_requested`,[session,run.slice(1)]);
     if (!job) return {status:"unavailable"};
   }
+  const took=async(m:Transfer)=>{ if (need.chosen) await h.picked?.(a.run).catch(e=>logger.warn({session:a.run,err:(e as Error).message},"고른 세션을 휴지통에서 꺼내지 못했다")); return publicPlan(m); };
   const previous=await transferFor(a);
   if (previous && previous.from.attempt===a.attempt) {
     const {grown:_,...asked}=previous.request;
-    return isDeepStrictEqual(asked,need) ? publicPlan(previous) : {status:"already-planned"};
+    return isDeepStrictEqual(asked,need) ? took(previous) : {status:"already-planned"};
   }
   if (!await attemptCanWrite(a)) return {status:"unavailable"};
   // 2분 안에 같은 사유로 방금 떠난 컴퓨터를 다시 찾으면 자동 왕복을 막는다.
@@ -178,7 +183,7 @@ export async function requestTransfer(session:string, run:string|undefined, owne
   if (!move) return {status:"unavailable"};
   // 이미 턴이 끝나 있으면 다음 턴을 기다릴 까닭이 없다.
   if (!run || await h.idle?.(a)) void carryOn(h,move).catch(e=>logger.warn({err:(e as Error).message,move:move.id},"세션 이동을 시작하지 못해 다음 정비로 미룬다"));
-  return publicPlan(move);
+  return took(move);
 }
 
 /** 자리는 그대로 두고 사양만 바꾼다(#6705). 턴이 끝나면 같은 자리에서 새 시도로 다시 연다. */
@@ -363,8 +368,8 @@ export async function takeOver(l:LeaseRow,force=false):Promise<"started"|"idle"|
     if (!m || m.to.attempt!==l.attempt || m.stage==="aborted") await revokeLease(itemsPool,{run:l.run,attempt:l.attempt,place:{kind:"node",id:l.node}});
     return "stale";
   }
-  // 쓰지 않아 꺼 둔 자리는 끊긴 것이 아니다. 할 일이 생기면 그 자리를 켠다. 사람이 중앙을 골랐으면 잇는다.
-  if (!force && await h.resting?.(a.place)) { await noteLease(l.run,l.attempt,{waiting:"idle"}); return "idle"; }
+  // 쓰지 않아 꺼 둔 자리는 끊긴 것이 아니다. 할 일이 생기면 그 자리를 켠다. 버린 세션은 되살리지 않는다. 사람이 말을 걸었거나 중앙을 골랐으면 잇는다.
+  if (!force && (await h.resting?.(a.place) || await h.discarded?.(l.run))) { await noteLease(l.run,l.attempt,{waiting:"idle"}); return "idle"; }
   const open=await transferFor(a), idle=!await h.pendingWork?.(a,l);
   let leaving:MoveRequest|null=null;
   if (open && open.from.attempt===a.attempt && !["running","aborted"].includes(open.stage)) {
@@ -377,9 +382,11 @@ export async function takeOver(l:LeaseRow,force=false):Promise<"started"|"idle"|
   const last=await sessionPoint(a);
   if (!last) { await noteLease(l.run,l.attempt,{waiting:"unconfirmed"}); return "unconfirmed"; }
   if (!force && behind(l)) { await noteLease(l.run,l.attempt,{waiting:"behind"}); return "behind"; }
+  // 답을 하던 도중의 지점이면 남은 일이 있다. 그 뒤에 사람이 멈췄거나 답을 마쳤으면 그렇다고 알린다.
+  const {halfway,bytes}=last.checkpoint.seal ?? {}, over=!halfway ? undefined : typeof l.state.stopMark==="number" && l.state.stopMark>=bytes! ? "stopped" as const : l.state.phase==="idle" ? "ended" as const : undefined;
   const plan=(to:Pick<MoveRequest,"destination"|"chosen">)=>transfers(transferJournal(),h).plan(randomUUID(),randomUUID(),a,
     {reason:"node-lost",remaining:"끊긴 턴을 이어서 진행한다",tools:[],...to},
-    {at:h.now(),leaseUntil:l.leaseUntil,confirmed:last.id,...(idle && l.state.settled!==false?{idle:true as const}:{}), // 띄워 둔 서버가 있었으면 이어지지 않는다고 알린다
+    {at:h.now(),leaseUntil:l.leaseUntil,confirmed:last.id,...(idle && !halfway && l.state.settled!==false?{idle:true as const}:{}),...(over?{over}:{}), // 띄워 둔 서버가 있었으면 이어지지 않는다고 알린다
       ...(Array.isArray(l.state.dropped) && l.state.dropped.length?{dropped:l.state.dropped.map(Number)}:{})});
   const m=leaving && await plan({destination:open!.to.place,...(leaving.chosen?{chosen:true as const}:{})}) || await plan({destination:{kind:"central"}});
   if (!m) {

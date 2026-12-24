@@ -5,7 +5,8 @@ import { getNode } from "../node/store.js";
 import { listCentralSessions, nodeOnline, nodeRpc, nodeSessionGone, nodeSessionRow, nodeSupports, onNodeLease, onStopKey } from "../node/registry.js";
 import { redactString } from "../org/ingest/redact.js";
 import { currentTenant, withTenant } from "../org/tenant-context.js";
-import { boxes, boxRow, capsOf, centralLogin, computeSpent, grownSpec, quieted, resting } from "./box-live.js";
+import { CAPTURE_HOOK } from "../sessions/session-log-gate.js";
+import { boxes, boxRow, capsOf, centralLogin, computeSpent, discarded, grownSpec, picked, quieted, resting } from "./box-live.js";
 import type { SessionInfo } from "../terminal/catalog.js";
 import { parseReportedPhase } from "../terminal/phase.js";
 import { getOpt, sessionGoneVerdict } from "../terminal/tmux-exec.js";
@@ -18,6 +19,7 @@ import { runGuard } from "./run-guard.js";
 import { centralRuns, eitherBackend, homeNode, runs as runBackend } from "./run-live.js";
 import { behind, bindTransferBackend, lookAgain, placesFor, requestRespec, takeOver, takeOverOverdue, transferAtBoundary, type TransferBackend } from "./transfer-control.js";
 import { askedSessionEffect, attemptCanWrite, beginSessionEffect, closeCutEffects, closeTurnEffects, effectKinds, endSessionEffect, inputClosed, lastTransfer, sessionPoint, type EffectAnswer } from "./turn-transfer-store.js";
+import type { Pause } from "./box-driver.js";
 import type { StopMark } from "./transfer-artifacts.js";
 import type { LeaseSeat } from "../node/protocol.js";
 import type { Attempt } from "./turn-transfer.js";
@@ -32,7 +34,7 @@ export function bindExecution():void {
       const go=()=>void run().catch(e=>logger.warn({err:(e as Error).message},"세션 이동을 정비로 미룬다"));
       setTimeout(()=>tenant ? withTenant(tenant,go) : go(),ms).unref();
     },
-    resting,
+    resting,discarded,picked,
     placeName:async p=>p.kind==="central" ? "중앙 컴퓨터" : (await getNode(p.id).catch(()=>null))?.name || p.id};
   bindTransferBackend(()=>backend);
   onNodeLease(answerLeases);
@@ -117,8 +119,14 @@ async function answerLeases(node:string,asked:LeaseSeat[]) {
 const eligible=async(a:Attempt)=>!!(await boxRow(a.run))?.folder && !await boxes.unkept(a.run) && await centralLogin(a.identity,a.harness)!==false;
 /** 평소의 기록이 한 번은 올라온 다음에 임대를 둔다. 그 컴퓨터에서 처음부터 기록을 끄고 연 세션은 서버가 모르고, 올라오는 것만 없다. */
 const guarded=async(a:Attempt)=>await eligible(a) && await boxes.recorded(a);
-/** 노드에서 도는 세션을 이어받을 수 있는 상태로 만든다. */
-async function adopt(a:Attempt,moving=false):Promise<LeaseRow|null> {
+const adopting=new Map<string,Promise<LeaseRow|null>>();
+/** 노드에서 도는 세션을 이어받을 수 있는 상태로 만든다. 턴의 단계와 도중의 저장이 함께 부르면 한 번만 한다. 따로 하면 못 맡은 쪽이 맡은 쪽의 임대를 지운다. */
+function adopt(a:Attempt):Promise<LeaseRow|null> {
+  const now=adopting.get(a.attempt) ?? take(a).finally(()=>adopting.delete(a.attempt));
+  adopting.set(a.attempt,now);
+  return now;
+}
+async function take(a:Attempt,moving=false):Promise<LeaseRow|null> {
   if (!moving && !await guarded(a) || a.place.kind!=="node" || !nodeSupports(a.place.id,"exec")) return null;
   const talk=await boxes.talkOf(a), no=await offerLease(a,a.run,ask,{talk:talk?.conversation},talk);
   if (!no) { watch(a.run); return leaseOf(a.run); }
@@ -140,7 +148,7 @@ async function adoptFirst(a:Attempt,begun:()=>void):Promise<LeaseRow|null> {
 async function retell(a:Attempt,l:LeaseRow):Promise<LeaseRow|null> {
   const said=await boxes.introduce(a,l.state.talk);
   if (said==="not-kept") { await dropLease(a); return null; }
-  if (said) await noteLease(a.run,a.attempt,{talk:said.conversation});
+  if (said) await noteLease(a.run,a.attempt,{talk:said.conversation,stopMark:null,dropped:null}); // 멈춘 자국은 앞 대화의 것이다
   return l;
 }
 const telling=new Set<string>();
@@ -157,7 +165,7 @@ export const runs=runGuard({ask,online:nodeOnline,watch,home:homeNode,central:as
 export async function holdForMove(a:Attempt):Promise<void> {
   if (a.place.kind!=="node") return;
   const l=await leaseOf(a.run);
-  if (!l || l.revoked) await adopt(a,true);
+  if (!l || l.revoked) await take(a,true);
 }
 /** 옮기기를 마쳤거나 옮기지 않기로 했다. 평소에 임대를 두지 않는 세션이면 거둔다. 다음 갱신 때 그 컴퓨터가 풀어 준다. */
 export async function letGo(a:Attempt):Promise<void> {
@@ -189,6 +197,73 @@ const ending=new Map<string,Promise<void>>(); // 턴이 끝났다는 보고를 �
 /** 방금 끝난 턴을 확정하는 중이면 잠깐 기다린다. 새 턴이 먼저 시작되면 그 턴은 확정되지 않아, 끊겼을 때 한 턴 더 되감긴다. */
 export const settling=(session:string,ms=5_000):Promise<unknown>=>Promise.race([
   (async()=>{ await ending.get(session); await confirming.get(session); })(),new Promise(r=>{ setTimeout(r,ms).unref(); })]);
+
+// ── 답을 하던 도중 ── 턴이 길면 끝나기 전에도 저장한다. 끊기면 그 턴을 처음부터 다시 하지 않고 마지막 도구 다음부터 잇는다.
+// 컴퓨터의 훅(kit/hooks/save-point.mjs)이 턴이 시작된 때나 마지막 저장에서 1분이 지난 것을 스스로 알고, 도구가 끝난 직후에 저장을 맡긴다. 훅은 기다리지 않고
+// 끝나지만 그때부터 정한 동안 다음 도구를 시작하지 않는다. 저장이 끝났다는 답을 들으면 곧바로 시작한다. 그래서 담는 폴더에 다음 도구가 한 일이 섞이지 않는다.
+// 이미 백그라운드에서 돌던 명령과 하위 에이전트가 한 일은 섞일 수 있다. 턴이 끝날 때의 확정도 같다.
+/** 저장하는 간격. 오래 걸리는 저장은 걸린 때의 열 배까지, 잇달아 못 하면 그때마다 두 배로 뜸하게 한다. */
+const POINT_MS=60_000, FAR_MS=10*POINT_MS;
+/** 훅이 다음 도구를 붙들어 두는 때에서 뺄 것. 부탁이 늦게 닿을 수 있는 때(2초)와 여유다. 남은 때까지 담지 못한 것은 버린다. */
+const HOLD_MAX_MS=12_000, MARGIN_MS=3_000;
+/** 부탁의 답. saving이면 저장을 시작했다. wait는 다시 물을 때까지의 때(ms)다. record면 그 훅으로 기록을 한 번 올린 다음에 다시 부탁한다. */
+export type PointAnswer={go:true; saving?:true; wait?:number; record?:string};
+/** free는 다음 도구가 시작해도 되는 때, ended는 저장이 끝난 때다. */
+interface Saving extends Pause { free:Promise<void>; ended:Promise<void> }
+const pauses=new Map<string,Saving>(), nextPoint=new Map<string,{at:number;miss:number}>();
+/** 세션마다 다음 도구가 시작하며 놓아준 마지막 부탁. 그보다 늦게 닿으면 받지 않는다. */
+const passed=new Map<string,string>();
+const remember=<T>(m:Map<string,T>,session:string,v:T)=>{ if (m.size>5_000) m.clear(); m.set(session,v); };
+/** 도구가 막 끝났고 저장할 때가 되었다. 저장은 답을 보낸 뒤에 한다. 결과는 훅이 끝나야 원문에 적힌다. hold는 훅이 다음 도구를 붙들어 두는 때다. */
+export async function askedPoint(session:string,call:string,hold=HOLD_MAX_MS):Promise<PointAnswer> {
+  const now=pauses.get(session), began=Date.now(), room=Math.min(hold,HOLD_MAX_MS)-MARGIN_MS;
+  if (passed.get(session)===call || !(room>0)) return {go:true,wait:10_000};
+  if (now) { now.calls.add(call); return began<now.until && !now.over ? {go:true,saving:true} : {go:true,wait:10_000}; }
+  let free=()=>{}, ended=()=>{};
+  const h:Saving={calls:new Set([call]),until:began+room,free:new Promise(r=>{ free=r; }),ended:new Promise(r=>{ ended=r; })};
+  pauses.set(session,h); // 답을 듣고 나면 다음 도구가 이것을 보고 기다린다. 확인하는 동안에도 두 번 시작하지 않는다.
+  const timer=setTimeout(free,room), close=()=>{ clearTimeout(timer); pauses.delete(session); free(); ended(); }, no=(wait:number,o:{record?:string}={}):PointAnswer=>{ close(); return {go:true,wait,...o}; };
+  try {
+    const a=session.startsWith("box-") ? await boxes.resolve(session) : null, l=a && await leaseOf(session);
+    if (!a || a.place.kind!=="node" || l && (l.revoked || l.attempt!==a.attempt)) return no(60*POINT_MS);
+    const left=Math.max(nextPoint.get(session)?.at ?? 0,Number(l?.state.confirmedAt ?? 0)+POINT_MS)-began;
+    if (left>0 || confirming.has(session) || ending.has(session)) return no(left>0 ? left : 10_000);
+    if (!l && !await eligible(a)) return no(FAR_MS);
+    if (!await boxes.recorded(a)) return no(0,{record:CAPTURE_HOOK}); // 대화의 첫 턴이라 아직 올라온 기록이 없다. 기록할지는 늘 그 훅이 정한다.
+    void savePoint(session,a,h).catch(e=>logger.warn({session,err:(e as Error).message},"답을 하던 도중에 저장하지 못했다")).finally(close);
+    return {go:true,saving:true};
+  } catch (e) { close(); throw e; }
+}
+async function savePoint(session:string,a:Attempt,h:Pause):Promise<void> {
+  const began=Date.now(), had=await leaseOf(session), l=had ?? await adopt(a);
+  if (!l) return remember(nextPoint,session,{at:began+FAR_MS,miss:0});
+  if (!had && !h.over) await noteLease(session,a.attempt,{phase:"busy",settled:false,resting:false,phaseAt:heard.get(session)?.at ?? began}); // 방금 도구가 끝났다. 일하는 중이다.
+  if (!await retell(a,l)) return;
+  const r=await boxes.halfway(session,h), took=Date.now()-began, miss=r==="confirmed" ? 0 : (nextPoint.get(session)?.miss ?? 0)+1;
+  if (r==="confirmed") {
+    // 멈춘 자국이 저장한 데보다 앞이면 지난 일이다. 저장하는 사이 멈췄으면 남겨 둔다.
+    const s=(await leaseOf(session))?.state, bytes=(await sessionPoint(a))?.checkpoint.seal?.bytes ?? 0, old=!(typeof s?.stopMark==="number" && s.stopMark>=bytes);
+    await noteLease(session,a.attempt,{confirmedAt:Date.now(),confirmHeld:null,missed:0,...(old ? {stopMark:null,dropped:null} : {})});
+  } else logger.info({session,node:l.node,why:r,took,miss},"답을 하던 도중의 저장을 건너뛰었다");
+  // 함께 부른 도구가 더 돌고 있었거나 말을 보내는 중이었으면 곧 다시 해 본다.
+  const soon=typeof r!=="string" && (r.code==="tools" || r.code==="not-settled" && (r.detail as {code?:string}|undefined)?.code==="sending"), every=soon ? 10_000 : Math.max(POINT_MS,took*10);
+  remember(nextPoint,session,{at:began+Math.min(FAR_MS,every*2**Math.max(0,miss-1)),miss});
+}
+/** 다음 도구가 시작하려 한다. 저장하는 중이면 끝날 때까지 답하지 않는다. after는 훅의 마지막 부탁이고, quit이면 이미 충분히 기다렸으니 그 저장을 버리라는 뜻이다. */
+export async function heldTool(session:string,after:string,quit=false):Promise<{go:true}> {
+  const h=pauses.get(session);
+  if (after) remember(passed,session,after);
+  if (h) { h.pressed=true; if (quit) h.over=true; else await h.free; }
+  return {go:true};
+}
+/** 턴이 끝났다. 도중의 저장이 아직 돌면 그만두게 하고 끝나기를 잠깐 기다린다. */
+async function overPoint(session:string):Promise<void> {
+  const h=pauses.get(session);
+  if (!h) return;
+  h.over=true;
+  await Promise.race([h.ended,new Promise(r=>{ setTimeout(r,15_000).unref(); })]);
+}
+
 /**
  * 훅이 알린 단계. 응답을 보낸 뒤에 부른다. 턴이 끝났으면 예약한 이동을 시작하고, 없으면 중앙에 확정한다. 백그라운드 작업이 남았으면 옮기지는
  * 않지만 확정은 한다. 확정하지 않으면 개발 서버를 띄워 둔 동안의 턴이 모두 되감긴다.
@@ -214,6 +289,7 @@ async function follow(session:string,p:Phase,begun:()=>void):Promise<void> {
     if (l && !l.revoked && await boxes.unkept(session)) await dropLease(l); // 도는 도중 기록을 남기지 않기로 바뀌었다
     return;
   }
+  if (p.phase==="idle") await overPoint(session);
   let lease=a.place.kind==="node" ? await leaseOf(session) ?? await adopt(a) : null;
   if (lease && !lease.revoked && lease.attempt===a.attempt) lease=await retell(a,lease);
   const mark=async()=>{
@@ -248,6 +324,7 @@ async function follow(session:string,p:Phase,begun:()=>void):Promise<void> {
         if (r.code==="too-long") break;
       }
       if (typeof r==="string") await noteLease(session,a.attempt,{confirmHeld:null,...(r==="confirmed"?{confirmedAt:Date.now(),missed:0,dropped:null}:{})});
+      if (r==="confirmed") nextPoint.delete(session);
     } while (endedAgain.has(session));
   } finally { confirming.delete(session); endedAgain.delete(session); free(); }
 }
@@ -395,6 +472,7 @@ export async function promptForLost(session:string,chosen=false):Promise<"starte
   if (!await sessionPoint(a)) return "unconfirmed";
   if (!chosen && behind(l)) { await noteLease(session,l.attempt,{waiting:"behind"}); return "behind"; }
   if (await centralLogin(a.identity,a.harness)===false) { await noteLease(session,l.attempt,{waiting:"login",waitingAt:Date.now()}); return "login"; }
+  if (chosen) await picked(session).catch(e=>logger.warn({session,err:(e as Error).message},"고른 세션을 휴지통에서 꺼내지 못했다"));
   const left=l.leaseUntil+LEASE_GRACE_MS-Date.now();
   const go=async()=>{ const now=await leaseOf(session); return now && !now.revoked && now.expired ? takeOver(now,true) : "stale"; };
   if (left<=0) { const got=await go(); return got==="login" || got==="unavailable" || got==="unconfirmed" ? got : "started"; }
@@ -405,8 +483,11 @@ export async function promptForLost(session:string,chosen=false):Promise<"starte
 
 const replaying=async(run:string)=>!!await one(itemsPool,"SELECT 1 FROM org_execution_effect WHERE run_ref=$1 AND replay_of IS NOT NULL AND settled_at IS NULL LIMIT 1",[run]);
 /** 하네스가 바깥에 쓰는 도구를 부르기 직전과 직후에 알린다. 이어받을 대상이 아닌 세션은 그대로 지나간다. */
-export async function sessionEffect(session:string,b:Record<string,unknown>):Promise<EffectAnswer> {
-  const kept=await boxes.resolve(session), a=kept ?? await boxes.attemptOf(session), call=typeof b.call==="string" ? b.call.slice(0,200) : "";
+export async function sessionEffect(session:string,b:Record<string,unknown>):Promise<EffectAnswer|PointAnswer> {
+  const call=typeof b.call==="string" ? b.call.slice(0,200) : "";
+  if (b.phase==="hold") return heldTool(session,typeof b.after==="string" ? b.after.slice(0,200) : "",b.quit===true);
+  if (b.phase==="point") return call && b.quiet!==true ? askedPoint(session,call,typeof b.hold==="number" ? b.hold : undefined) : {go:true,wait:POINT_MS};
+  const kept=await boxes.resolve(session), a=kept ?? await boxes.attemptOf(session);
   // 기록을 남기지 않는 세션은 적지 않는다. 다만 이어받은 뒤에 그렇게 바뀌었으면, 끊기기 전에 한 일을 되풀이하지 않게 확인이 끝날 때까지 견주기는 한다.
   const quiet=!kept || b.quiet===true;
   if (!a || !call || (quiet && !await replaying(session))) return {go:true};

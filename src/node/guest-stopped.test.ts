@@ -1,7 +1,7 @@
 // #6707 — 앱이 게스트를 껐다고 알리면 그 안의 세션은 끝난 것이다. 화면이 꺼진 노드에 재연결만 되풀이하지 않고 «이어 열기» 로 가야 한다.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { guestStopped, reportGuest, GUEST_STATES, type GuestInfo } from "./guest.js";
+import { guestEnded, guestStopped, reportGuest, GUEST_STATES, type GuestInfo } from "./guest.js";
 import { hydrateNodeStates, nodeCanAttach, nodeSessionGone, nodeSessionsFor } from "./registry.js";
 import { itemsPool } from "../db/client.js";
 
@@ -44,4 +44,10 @@ test("직접 도는 컴퓨터는 끊겨도 종전처럼 «모른다» 고 답한
 test("꺼진 상태는 모두 센다", () => {
   const g = (state: GuestInfo["state"], reason: string | null = null) => guestStopped({ device: "a".repeat(16), os: "darwin", state, reason, at: "" });
   assert.deepEqual(GUEST_STATES.filter((s) => g(s)), ["idle", "needs-consent", "needs-reboot", "unsupported", "off"]); for (const r of ["quit", "disabled", "start-failed", "disk-damaged", "signed-out"]) assert.equal(g("off", r), true, r);
+});
+test("끝난 격리 실행은 지웠거나 껐다고 알려 온 것뿐이다. 잠든 것과 연결만 끊긴 것은 그 안의 세션이 살아 있다", () => {
+  const id = "guest-00000000000000ab", at = (state: GuestInfo["state"], reason: string | null = null) => ({ guest: { device: "a".repeat(16), os: "darwin", state, reason, at: "" } }), ended = (node: { guest: unknown } | undefined, online = false, who = id) => guestEnded(who, node as never, online);
+  assert.deepEqual([ended(at("idle")), ended(at("off", "quit")), ended(undefined)], [true, true, true]);
+  assert.deepEqual([ended(at("off", "sleeping")), ended(at("ready")), ended(at("preparing", "starting")), ended(at("idle"), true)], [false, false, false, false]);
+  assert.deepEqual([ended(undefined, false, "macmini"), ended(undefined, false, "guest-room-pc"), ended({ guest: null })], [false, false, false], "격리 실행이 아닌 컴퓨터");
 });

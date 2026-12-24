@@ -14,6 +14,7 @@
 //      한동안 다시 받지 않는다 — 느린 회선에서 큰 파일 하나가 프롬프트·도구 호출마다 수 초씩 먹지 않게.
 //  불변식: 절대 프롬프트를 막지 않는다(무조건 exit 0). stdout 미출력(부수효과만 — 컨텍스트 주입 안 함).
 //  전제(#828): 매니페스트가 provision 레포/워크트리를 제외해 작게 유지될 때 턴당 비용이 낮다(project-routes.ts).
+// lively-hook-idle-env: LVLY_STORAGE_LOCALITY=colocated — 저장소가 같은 중앙 세션에선 받을 것이 없어 러너가 띄우지 않는다(#6822)
 // ───────────────────────────────────────────────────────────────────────────
 import fs from "node:fs";
 import fsp from "node:fs/promises";
@@ -434,6 +435,7 @@ function bgPullAlive(projDir) {
   //  ⚠ **`colocated` 라고 명시했을 때만** 건너뛴다. 미설정·오타·모르는 값은 종전대로 동기화한다 —
   //   잘못 건너뛰면 **파일이 영영 안 오고**(조용한 데이터 부재), 잘못 동기화하면 낭비일 뿐이다.
   //   값을 넣는 쪽은 세션을 만드는 자리다(control/src/sessionbroker.ts storageLocality).
+  //  러너가 머리말의 lively-hook-idle-env 로 먼저 보고 띄우지 않는다 — 여기는 그 표시를 모르는 옛 러너와 직접 실행을 위한 같은 판정이다.
   if (String(process.env.LVLY_STORAGE_LOCALITY || "").trim().toLowerCase() === "colocated") {
     idle(["PostToolUse", "UserPromptSubmit"], 60 * 60_000);   // 세션이 도는 동안 바뀌지 않는 값이다(다르면 러너가 다른 표를 본다)
     return;

@@ -1,9 +1,9 @@
 {
- "version": "2026.12.23-3",
- "base": "https://github.com/livewithlively/lively/releases/download/guest-2026.12.23-3/",
+ "version": "2026.12.24-2",
+ "base": "https://github.com/livewithlively/lively/releases/download/guest-2026.12.24-2/",
  "platforms": {
   "darwin-arm64": {
-   "session": "a2592629",
+   "session": "447a71b3",
    "files": [
     {
      "name": "vmlinuz",
@@ -14,20 +14,20 @@
     {
      "name": "initrd.img",
      "asset": "darwin-arm64-initrd.img",
-     "size": 10646817,
-     "sha256": "b86152f2c1eca75267241b2f59812c1ae3715aabf76d2eded0343e3ef248360b"
+     "size": 10646853,
+     "sha256": "dbf936409e428a87f69bc5d17e159e5485df729af8b02a74bc451fb919fbbd74"
     },
     {
      "name": "system.squashfs",
      "asset": "darwin-arm64-system.squashfs",
      "size": 243056640,
-     "sha256": "2846eba8a58db8ff44990ca2204dd8a3729ad83d45563ebc078b2f8913e3b068"
+     "sha256": "39006a6de54d8f790d74499cc8f9dc4ea77c314a1a4cfc8deadf76c41e4090a0"
     },
     {
      "name": "session.squashfs",
      "asset": "darwin-arm64-session.squashfs",
      "size": 430829568,
-     "sha256": "d6da67e4ce9ce9f15e52a50bcdd22a62092743db61d0b251ce58a68e4a8b5c3b"
+     "sha256": "cc6ffd8fe37ff1f004dc715c0a2b00cb88d7dbd28d309d546b64349d02d828d8"
     }
    ],
    "harnesses": [
@@ -36,12 +36,12 @@
      "name": "Claude Code",
      "vendor": "Anthropic",
      "terms": "https://www.anthropic.com/legal/commercial-terms",
-     "version": "2.1.353",
-     "bytes": 128777490,
+     "version": "2.1.357",
+     "bytes": 129614720,
      "files": [
       {
-       "url": "https://downloads.claude.ai/claude-code-releases/2.1.353/linux-arm64/claude.zst",
-       "sha256": "936c94327bf4a5adfdb073941fd44312425f7456a33b165c7ad8043f5cbe7763",
+       "url": "https://downloads.claude.ai/claude-code-releases/2.1.357/linux-arm64/claude.zst",
+       "sha256": "5f77998705cb1de090977fa74dfbe68451ff1edd99189f88cf3c6906de1cc6f0",
        "kind": "zst",
        "to": "bin/claude"
       }
@@ -54,19 +54,19 @@
      "name": "Codex",
      "vendor": "OpenAI",
      "terms": "https://openai.com/policies/terms-of-use",
-     "version": "0.179.0",
-     "bytes": 164370550,
+     "version": "0.180.0",
+     "bytes": 165828972,
      "files": [
       {
-       "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.179.0.tgz",
-       "sha256": "5d4c949982396e7cdab06646913bd7b45349021d533658bc35adb5c0ab638363",
+       "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.180.0.tgz",
+       "sha256": "e901cbeba1224d545f653b84c7e15c105f0d20e249834c0ab6e525b0cbac6524",
        "kind": "tgz",
        "strip": 1,
        "to": "lib/node_modules/@openai/codex"
       },
       {
-       "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.179.0-linux-arm64.tgz",
-       "sha256": "8a712f8d26f108851f47c6c0ae84d6992b2e885bf5ef7754327824226307c233",
+       "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.180.0-linux-arm64.tgz",
+       "sha256": "c023b0091a4ecbd300f3dccdda38c65b325149569afd3b23878a151ee6372c12",
        "kind": "tgz",
        "strip": 1,
        "to": "lib/node_modules/@openai/codex/node_modules/@openai/codex-linux-arm64"
@@ -83,7 +83,7 @@
    ]
   },
   "win32-x64": {
-   "session": "a2592629",
+   "session": "447a71b3",
    "files": [
     {
      "name": "vmlinuz",
@@ -94,20 +94,20 @@
     {
      "name": "initrd.img",
      "asset": "win32-x64-initrd.img",
-     "size": 11173806,
-     "sha256": "dc23efef8511ad375778de93e5811670d51578d48150f3b7353689b24768b432"
+     "size": 11173575,
+     "sha256": "037828cdae73a1badc1b0a7d45db155a36fb14463a8185252adab75648997394"
     },
     {
      "name": "system.squashfs",
      "asset": "win32-x64-system.squashfs",
      "size": 330276864,
-     "sha256": "22fcad51d1497dc7b77c82f45455a754792730472c651aedd2e86cd1fad84570"
+     "sha256": "5c6b5b022b7489972de5d22ab69f5cf96535bbb079e54606ac4790bcb6191540"
     },
     {
      "name": "session.squashfs",
      "asset": "win32-x64-session.squashfs",
      "size": 437784576,
-     "sha256": "3c4e9d4572d10aa082ad082d43d6bdaa6cf81dbae25dda0b85cefb6b251e9119"
+     "sha256": "f54558723eba2028c84a3c995cddfaf45a93165b2e3d9c9567228c3211bcf010"
     },
     {
      "name": "qemu.tar.gz",
@@ -123,12 +123,12 @@
      "name": "Claude Code",
      "vendor": "Anthropic",
      "terms": "https://www.anthropic.com/legal/commercial-terms",
-     "version": "2.1.353",
-     "bytes": 129882976,
+     "version": "2.1.357",
+     "bytes": 130734397,
      "files": [
       {
-       "url": "https://downloads.claude.ai/claude-code-releases/2.1.353/linux-x64/claude.zst",
-       "sha256": "95c3acaccb362875218c36a2bb9f8f3019a7b92298f9bedbbcfc1bc4fa561bb2",
+       "url": "https://downloads.claude.ai/claude-code-releases/2.1.357/linux-x64/claude.zst",
+       "sha256": "c81b613497998c45b2e87dfb0416a35aefbe0656a7401a05b98d4b108032d2df",
        "kind": "zst",
        "to": "bin/claude"
       }
@@ -141,19 +141,19 @@
      "name": "Codex",
      "vendor": "OpenAI",
      "terms": "https://openai.com/policies/terms-of-use",
-     "version": "0.179.0",
-     "bytes": 161977538,
+     "version": "0.180.0",
+     "bytes": 163494534,
      "files": [
       {
-       "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.179.0.tgz",
-       "sha256": "5d4c949982396e7cdab06646913bd7b45349021d533658bc35adb5c0ab638363",
+       "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.180.0.tgz",
+       "sha256": "e901cbeba1224d545f653b84c7e15c105f0d20e249834c0ab6e525b0cbac6524",
        "kind": "tgz",
        "strip": 1,
        "to": "lib/node_modules/@openai/codex"
       },
       {
-       "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.179.0-linux-x64.tgz",
-       "sha256": "d30846a4ec4cf6176887936b204af7cf2125c06869958194856a4cc5d08e4810",
+       "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.180.0-linux-x64.tgz",
+       "sha256": "237ce4730665925c4d49d870daf3a26605a24fdc60987abc939c47085ab44571",
        "kind": "tgz",
        "strip": 1,
        "to": "lib/node_modules/@openai/codex/node_modules/@openai/codex-linux-x64"
