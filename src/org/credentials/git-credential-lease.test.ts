@@ -8,15 +8,24 @@
 //   T  무엇을 내주나 — https 주소 + 본인 HTTPS 토큰 → 내준다(사용자 이름이 없으면 x-access-token)
 //      SSH 자격 → 안 내준다(개인키는 어떤 칸으로도 안 나간다) · https 가 아닌 주소 → 안 내준다 · 자격 없음 · 레포 미등록 → 안 내준다(까닭 구분)
 //      토큰이 빈 값인 HTTPS 자격 → 안 내준다
+//   U  샌드박스가 묻는 자리(#6807) — https · 호스트 이름만 → 받는다(소문자 · 기본 포트 생략 · 경로 버림)
+//      http · ssh · 박힌 자격 · IP 대괄호 · 빈 값 → 안 받는다
+//   V  연결한 깃허브 계정 — 등록한 HTTPS 토큰이 없고 자리가 https://github.com 일 때만 채운다
+//      등록한 토큰이 있음 · 다른 호스트 · 다른 포트 · 평문 → 그대로 · 연결 없음 → 그대로 · 꺼 둠 / 갱신 실패 → 까닭만 바뀐다
+//      그 칸에 붙여 넣은 개인 토큰(PAT)은 내주지 않는다 · 꺼 둔 사람 것은 금고를 열지도 않는다
 //   W  능력 선언 — REST 전용(MCP 도구가 아니다) · 저장소를 바꾸지 않는다(읽기전용 세션도 부른다) · POST
-//      선언 자체가 조직 자격을 집지 않는다(본인 자격 관문만 탄다)
+//      선언 자체가 조직 자격을 집지 않는다(본인 자격 관문만 탄다) · 레포와 자리를 함께 물으면 400
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import type { LivelyUser } from "../../context.js";
 import type { GitCredentialSecret } from "./git-credential-store.js";
+import type { GithubConnect, LocalGitLease } from "./git-credential-lease.js";
+import type { GithubConnectDeps } from "./github-connect-lease.js";
+import type { MemberSecretPublic, MemberSecretResolved } from "./member-secret-store.js";
 
 process.env.CONNECTOR_SECRET_KEY = "unit-test-key-do-not-use-in-prod-0123456789";
-const { localGitLeaseDenial, localGitLeaseOf, isHttpsGitUrl, gitOriginOf } = await import("./git-credential-lease.js");
+const { localGitLeaseDenial, localGitLeaseOf, isHttpsGitUrl, gitOriginOf, sandboxGitSeat, githubConnectFits, connectedGithubLease } = await import("./git-credential-lease.js");
+const { githubConnectToken } = await import("./github-connect-lease.js");
 
 let pass = 0;
 const ok = (name: string): void => { pass++; console.log(`ok  ${name}`); };
@@ -128,6 +137,72 @@ const member = (over: Partial<LivelyUser> = {}): LivelyUser =>
   ok("T 주소 판정: 대소문자 · 앞뒤 공백 · http 허용 · 비슷한 scheme 거절");
 }
 
+// ── U 샌드박스가 묻는 자리 ──
+{
+  const good: Array<[string, { origin: string; host: string; port: string }]> = [
+    ["https://github.com", { origin: "https://github.com", host: "github.com", port: "" }],
+    ["https://GitHub.com/", { origin: "https://github.com", host: "github.com", port: "" }],
+    ["https://git.example.com:443", { origin: "https://git.example.com", host: "git.example.com", port: "" }],
+    ["https://git.example.com:8443", { origin: "https://git.example.com:8443", host: "git.example.com", port: "8443" }],
+    ["https://github.com/acme/repo.git", { origin: "https://github.com", host: "github.com", port: "" }],
+  ];
+  for (const [raw, want] of good) assert.deepEqual(sandboxGitSeat(raw), want, raw);
+  ok("U https 자리: 소문자 · 기본 포트 생략 · 다른 포트는 따로 적힌다 · 경로는 버린다");
+  for (const raw of ["http://github.com", "ssh://git@github.com", "git@github.com:a/b", "https://user@github.com", "https://u:p@github.com", "https://[::1]", "https://", "github.com", "", null, undefined, {}]) {
+    assert.equal(sandboxGitSeat(raw), null, String(raw));
+  }
+  ok("U https 가 아니거나 자격이 박혔거나 호스트 이름이 아니면 받지 않는다");
+}
+
+// ── V 연결한 깃허브 계정 ──
+{
+  const none = (over: Partial<LocalGitLease> = {}): LocalGitLease => ({ host: "github.com", origin: "https://github.com", credential: null, reason: "no-credential", ...over });
+  const APP = { state: "ok", token: "ghu_SHORT" } as const;
+  assert.deepEqual(connectedGithubLease(none(), APP), { ...none(), credential: { kind: "https", username: "x-access-token", token: "ghu_SHORT" }, reason: null });
+  assert.equal(connectedGithubLease(none({ reason: "ssh-credential" }), APP).credential?.token, "ghu_SHORT");
+  ok("V 등록한 HTTPS 토큰이 없으면(SSH 만 등록한 때도) 연결한 계정의 토큰으로 채운다");
+
+  const mine: LocalGitLease = { ...none(), credential: { kind: "https", username: "octo", token: "ghp_MINE" }, reason: null };
+  assert.deepEqual(connectedGithubLease(mine, APP), mine);
+  ok("V 등록한 토큰이 있으면 그쪽이다");
+  for (const over of [{ origin: "https://git.example.com", host: "git.example.com" }, { origin: "https://github.com:8443" }, { origin: "http://github.com" }, { origin: null, reason: "not-https-url" }, { origin: null, host: null, reason: "repo-unregistered" }, { reason: "port-unregistered" }] as Array<Partial<LocalGitLease>>) {
+    const l = none(over);
+    assert.equal(githubConnectFits(l), false, JSON.stringify(over));
+    assert.deepEqual(connectedGithubLease(l, APP), l, JSON.stringify(over));
+  }
+  ok("V 다른 호스트 · 다른 포트 · 평문 주소에는 깃허브 토큰을 붙이지 않는다");
+  assert.deepEqual(connectedGithubLease(none(), { state: "none" }), none());
+  assert.equal(connectedGithubLease(none(), { state: "off" }).reason, "github-off");
+  assert.equal(connectedGithubLease(none(), { state: "reconnect" }).reason, "github-reconnect");
+  assert.ok([{ state: "off" }, { state: "reconnect" }].every((c) => connectedGithubLease(none(), c as GithubConnect).credential === null));
+  ok("V 연결 없음 → 까닭 그대로 · 꺼 둠 · 갱신 실패 → 까닭이 갈린다");
+
+  const row = (over: Record<string, unknown> = {}): MemberSecretPublic =>
+    ({ owner: "member:m1", kind: "github_pat", scope_key: "", has_secret: true, meta: { token_type: "bearer", expires_at: "2026-12-24T09:00:00Z" }, ...over }) as unknown as MemberSecretPublic;
+  const calls: string[] = [];
+  const deps = (rows: MemberSecretPublic[], over: Partial<GithubConnectDeps> = {}): GithubConnectDeps => ({
+    list: async (owner) => { calls.push(`list ${owner}`); return rows; },
+    resolve: async (memberId, scopeKey, fallback) => { calls.push(`resolve ${memberId} ${JSON.stringify(scopeKey)} ${fallback}`); return { secret: "bundle", meta: rows[0]?.meta } as unknown as MemberSecretResolved; },
+    bearer: async () => "ghu_FRESH",
+    allowed: async () => true, ...over,
+  });
+  assert.deepEqual(await githubConnectToken("m1", deps([row()])), { state: "ok", token: "ghu_FRESH" });
+  assert.deepEqual(calls, ["list member:m1", "list member:m1", 'resolve m1 "" false']);
+  ok("V 앱 연결이 발급한 토큰: 본인 칸에서만 읽는다(조직 공용 폴백 없음)");
+  assert.deepEqual(await githubConnectToken("m1", deps([])), { state: "none" });
+  calls.length = 0;
+  assert.deepEqual(await githubConnectToken("m1", deps([row({ scope_key: "github.com", meta: { auth_header: "Authorization" } })])), { state: "none" });
+  assert.ok(!calls.some((c) => c.startsWith("resolve")), "붙여 넣은 개인 토큰을 금고에서 꺼냈다");
+  ok("V 붙여 넣은 개인 토큰(PAT)은 내주지 않는다 — 꺼내지도 않는다");
+  calls.length = 0;
+  assert.deepEqual(await githubConnectToken("m1", deps([row()], { allowed: async () => false })), { state: "off" });
+  assert.ok(!calls.some((c) => c.startsWith("resolve")), "직접 사용을 끈 사람의 토큰을 금고에서 꺼냈다");
+  ok("V «AI 가 내 계정으로 직접 사용» 을 끈 사람 것은 꺼내지 않는다");
+  assert.deepEqual(await githubConnectToken("m1", deps([row()], { bearer: async () => { throw new Error("invalid_grant"); } })), { state: "reconnect" });
+  assert.deepEqual(await githubConnectToken("m1", deps([row()], { resolve: async () => null })), { state: "reconnect" });
+  ok("V 갱신하지 못하면 옛 토큰을 주지 않고 다시 연결하라고 한다");
+}
+
 // ── W 능력 선언 ──
 {
   const { gitCredentialCapabilities } = await import("../../capabilities/delivery/git-credentials.js");
@@ -152,6 +227,10 @@ const member = (over: Partial<LivelyUser> = {}): LivelyUser =>
     await assert.rejects(async () => cap.handler({ repo }, member(), {}), (e: { status?: number }) => e.status === 400, `repo=${JSON.stringify(repo)}`);
   }
   ok("W 핸들러: 레포 이름이 아닌 값은 400(경로 · 빈 값 · 길이)");
+  for (const input of [{ repo: "lively", origin: "https://github.com" }, { origin: "http://github.com" }, { origin: "https://u:p@github.com" }, { origin: "" }, { origin: 7 }, {}]) {
+    await assert.rejects(async () => cap.handler(input, member(), {}), (e: { status?: number }) => e.status === 400, JSON.stringify(input));
+  }
+  ok("W 핸들러: 레포와 자리를 함께 주거나, 자리가 https://호스트 가 아니거나, 둘 다 없으면 400");
 
   //  조직 자격을 집는 함수를 이 능력 파일이 리스 길에서 부르지 않는다 — 본인 자격 관문(resolveRepoInject → leaseGitSecretForNode "member")만 탄다.
   const src = readFileSync(new URL("../../../src/capabilities/delivery/git-credentials.ts", import.meta.url), "utf8");
