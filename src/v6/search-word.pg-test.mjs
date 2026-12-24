@@ -77,7 +77,7 @@ const WORDS = ["markused", "markUsed", "MARK", "연결", "db연결", "DB연결",
 }
 {
   const params = []; const where = grepWhere(["t.name", "t.body"], parseGrep("KEY 연결"), params);
-  const rows = (await itemsPool.query(`SELECT t.name FROM (VALUES ('some-key', '연결'), ('연결', 'Key'), ('key', NULL), (NULL, 'KEY 재연결'), ('x', 'y')) AS t(name, body) WHERE ${where} ORDER BY t.name NULLS LAST`, params)).rows.map((r) => r.name);
+  const rows = (await itemsPool.query(`SELECT t.name FROM (VALUES ('some-key', '연결'), ('연결', 'Key'), ('key', NULL), (NULL, 'KEY 재연결'), ('x', 'y')) AS t(name, body) WHERE ${where} ORDER BY t.name COLLATE "C" NULLS LAST`, params)).rows.map((r) => r.name);
   chk("W5 낱말끼리 AND · 칸끼리 OR — 한 칸이 비어도 다른 칸으로 맞는다", same(rows, ["some-key", "연결", null]), JSON.stringify(rows));
 }
 
