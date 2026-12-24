@@ -20,10 +20,13 @@ export interface Placing { harness:string; conversation:string; rootKey:string; 
 
 /** 이 컴퓨터에서 그 대화의 원문이 있는 자리. */
 export async function transcriptAt(q:TranscriptWhere,osUser:string|null):Promise<string|null> {
-  if (q.harness==="codex") return findCodexRolloutAt({osUser,codexHome:forkHomes({userId:q.owner} as LivelyUser,osUser,q.hostProfile).codexHome},q.conversation);
+  const homes=()=>forkHomes({userId:q.owner} as LivelyUser,osUser,q.hostProfile);
+  if (q.harness==="codex") return findCodexRolloutAt({osUser,codexHome:homes().codexHome},q.conversation);
   const io=harnessIo(q.harness);
   if (!io || (io.convIdOk && !io.convIdOk(q.conversation))) return null;
-  return (await locateTranscript(io,{cwd:q.dir,convId:q.conversation,owner:q.owner,reportedPath:q.reported||null},transcriptFsFor(osUser).stat))?.file??null;
+  // 남의 컴퓨터에서 연 클로드 세션은 그 사람 몫으로 따로 둔 폴더에서 돈다. 평소의 뿌리에는 없으므로 띄울 때와 같은 셈으로 더한다.
+  const at=q.harness==="claude" ? {...io,roots:(h:string[],o:string)=>[...io.roots(h,o),path.join(homes().claudeRoot,"projects")]} : io;
+  return (await locateTranscript(at,{cwd:q.dir,convId:q.conversation,owner:q.owner,reportedPath:q.reported||null},transcriptFsFor(osUser).stat))?.file??null;
 }
 /** 새로 둘 자리. 하네스가 이어 열 때 찾는 곳과 같아야 한다. */
 export async function transcriptHome(user:LivelyUser,q:Placing,osUser:string|null):Promise<string|null> {

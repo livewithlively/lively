@@ -248,9 +248,15 @@ export async function placeStatus(session:string,owner:string|null) {
     move:open ? {id:open.id,stage:open.stage,to:open.to.place,toName:await name(open.to.place),lost:!!open.lost,since:open.created,held:note?.held??null,...(note?.beside ? {beside:true} : {})} : null,
     ...(await failedMove(a.run,name)),
     last:m?.stage==="running" ? {id:m.id,from:m.from.place,fromName:await name(m.from.place),lost:!!m.lost,at:m.created} : null,
-    guard:lease && lease.attempt===a.attempt && !lease.state.preparing ? {automatic:!lease.revoked,overdue:lease.expired && !await h.resting?.(a.place),waiting:lease.state.waiting??null} : null};
+    guard:lease && lease.attempt===a.attempt && !lease.state.preparing ? {automatic:!lease.revoked,overdue:lease.expired && !await h.resting?.(a.place),waiting:lease.state.waiting??null,
+      unsaved:behind(lease) ? shortHeld(lease.state.confirmHeld) : null} : null};
 }
 
+/** 화면이 쓰는 칸만 보낸다. 그 밖의 까닭에는 오류 글이 들 수 있다. */
+function shortHeld(h:unknown) {
+  const {code,detail}=(h??{}) as {code?:unknown;detail?:{code?:unknown;path?:unknown}|null}, text=(v:unknown)=>typeof v==="string" ? v : undefined;
+  return text(code)===undefined ? null : {code:text(code),detail:{code:text(detail?.code),path:text(detail?.path)}};
+}
 /** 마지막으로 고른 것이 접혔으면 그 까닭. 다시 고르면 사라진다. 사람 세션은 한동안만 보인다. */
 async function failedMove(run:string,name:(p:Location)=>Promise<string>) {
   const r=await one(itemsPool,`SELECT move_id AS id,payload->'to'->'place' AS place,payload->'request' ? 'respec' AS respec,note->'failed' AS failed FROM org_execution_transfer WHERE id=(SELECT max(id) FROM org_execution_transfer WHERE run_ref=$1)
@@ -377,6 +383,9 @@ export async function takeOver(l:LeaseRow,force=false):Promise<"started"|"idle"|
       ...(Array.isArray(l.state.dropped) && l.state.dropped.length?{dropped:l.state.dropped.map(Number)}:{})});
   const m=leaving && await plan({destination:open!.to.place,...(leaving.chosen?{chosen:true as const}:{})}) || await plan({destination:{kind:"central"}});
   if (!m) {
+    // 같은 끊김을 다른 확인이 먼저 이어받고 있으면 자리를 잡지 못한다. 이동은 실행마다 하나다. 이을 수 없다고 답하면 부른 쪽이 그 실행을 실패로 끝낸다.
+    const other=await lastTransfer(l.run);
+    if (other?.lost && other.from.attempt===l.attempt && other.stage!=="aborted") { await drive(h,other.id); return "started"; }
     // 로그인하면 풀리는 것은 가려서 알린다. 로그인은 여기에 알려 오지 않으므로 가끔 다시 본다(overdueLeases).
     const waiting=(await h.seats(a)).find(c=>c.place.kind==="central")?.blocked==="login" ? "login" as const : "unavailable" as const;
     await noteLease(l.run,l.attempt,{waiting,waitingAt:h.now()});

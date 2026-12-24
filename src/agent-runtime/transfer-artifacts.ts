@@ -22,6 +22,8 @@ const utf8=(b:Buffer)=>new TextDecoder("utf-8",{fatal:true}).decode(b);
 // 그래서 지난 턴의 짝은 따지지 않고 다음 둘만 엄격히 본다. 마지막 턴이 끝났는가, 가리키는 결과 파일이 모두 있는가.
 const LOCAL_ONLY=/^\s*<(?:local-command-(?:stdout|stderr|caveat)|command-(?:name|message|args)|bash-(?:input|stdout|stderr))>/;
 const INTERRUPTED=/^\[Request interrupted by user/;
+// 도는 중에 멈춘 호출의 결과로 하네스가 적는 글. 백그라운드로 띄운 명령의 결과에는 이 글이 없다.
+const CUT=/^(?:The user doesn't want to proceed with this tool use|\[Request interrupted by user)/;
 /** 원문에 남은 글을 사람이 친 글로 되돌린다. 명령은 «<command-name>/이름</command-name>…» 꼴로 남는다. 사람의 말이 아니면 빈 글이다. */
 function typed(text:string):string {
   const name=/<command-name>([^<]+)<\/command-name>/.exec(text);
@@ -31,24 +33,25 @@ function typed(text:string):string {
 /**
  * 원문 조각에 사람이 멈춘 자국이 있나. 하네스는 멈췄다고 훅으로 알리지 않는다. at은 조각 안에서 그 줄의 자리, end면 그 뒤로 이어진 말이 없다.
  * asked는 멈춘 턴을 연 말이고 after는 멈춘 뒤에 이어진 말이다. 하네스가 스스로 연 턴이면 asked가 없다. 조각의 첫 줄은 잘려 있을 수 있어 읽지
- * 못하는 줄은 건너뛴다. last는 조각에 적힌 사람의 말 가운데 마지막 것이다.
+ * 못하는 줄은 건너뛴다. last는 조각에 적힌 사람의 말 가운데 마지막 것이다. cut은 도는 중에 함께 멈춘 도구 호출의 번호다.
  */
-export interface StopMark { at:number; end:boolean; asked:string|null; after:string[]; last:string|null }
+export interface StopMark { at:number; end:boolean; asked:string|null; after:string[]; last:string|null; cut:string[] }
 export function stoppedIn(harness:string,part:Buffer):StopMark|null {
-  let mark:StopMark|null=null, asked:string|null=null, last:string|null=null;
+  let mark:StopMark|null=null, asked:string|null=null, last:string|null=null, cut:string[]=[];
   for (let at=0,stop;(stop=part.indexOf(10,at))>=0;at=stop+1) {
     let row:any; try { row=JSON.parse(part.toString("utf8",at,stop)); } catch { continue; }
     if (harness==="claude") {
       if (row?.isSidechain!==true && row?.type==="system" && ["stop_hook_summary","turn_duration"].includes(row.subtype)) asked=null; // 턴이 끝났다
       if (row?.type!=="user" && row?.type!=="assistant" || row.isSidechain===true || row.isMeta===true) continue;
       const content=row.message?.content, said:string[]=typeof content==="string" ? [content] : Array.isArray(content) ? content.flatMap((x:any)=>x?.type==="text" && typeof x.text==="string" ? [x.text] : []) : [];
-      if (row.type==="user" && said.some(t=>INTERRUPTED.test(t))) { mark={at,end:true,asked,after:[],last}; asked=null; continue; }
+      if (row.type==="user" && Array.isArray(content)) for (const x of content) if (x?.type==="tool_result" && typeof x.tool_use_id==="string" && CUT.test(typeof x.content==="string" ? x.content : x.content?.[0]?.text ?? "")) cut.push(x.tool_use_id);
+      if (row.type==="user" && said.some(t=>INTERRUPTED.test(t))) { mark={at,end:true,asked,after:[],last,cut}; asked=null; cut=[]; continue; }
       const picture=row.type==="user" && Array.isArray(content) && content.some((x:any)=>x?.type==="image" || x?.type==="document"); // 글 없이 보낸 것도 사람의 말이다
       if (mark && (row.type==="assistant" || picture || said.some(t=>t.trim() && !LOCAL_ONLY.test(t)))) mark.end=false;
       const text=row.type==="user" ? said.map(typed).filter(t=>t.trim()).join("\n") : "";
-      if (text) { asked=last=text; mark?.after.push(text); }
+      if (text) { asked=last=text; cut=[]; mark?.after.push(text); }
     } else if (row?.type==="event_msg") {
-      if (["turn_aborted","task_aborted","turn_cancelled"].includes(row.payload?.type)) { mark={at,end:true,asked,after:[],last}; asked=null; }
+      if (["turn_aborted","task_aborted","turn_cancelled"].includes(row.payload?.type)) { mark={at,end:true,asked,after:[],last,cut:[]}; asked=null; }
       else if (row.payload?.type==="task_complete") asked=null;
       else if (mark && row.payload?.type==="task_started") mark.end=false;
       else if (row.payload?.type==="user_message" && typeof row.payload.message==="string") { asked=last=row.payload.message; mark?.after.push(row.payload.message); }

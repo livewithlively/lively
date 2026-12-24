@@ -150,8 +150,26 @@ async function request(base, token, executionId, url, method = "GET", body) {
 
   //  content=0 — 이 훅은 «붙었나» 만 본다(found · project_id · revision). 본문을 청하면 서버가 매 지시마다 AGENTS.md 를 다시 맞추고
 //   읽어 보낸다(매니지드 실측 0.99초 · #6793). 본문은 project-agents-inject 가 revision 이 바뀐 턴에만 받는다.
-  const current = await request(base, token, executionId, `/api/ui/execution-sessions/${encodeURIComponent(executionId)}/project-context?knownRevision=-1&content=0`);
-  if (!current || (current.found && Number(current.project_id) > 0)) return;
+  //  러너가 나눠 쓸 자리(LIVELY_HOOK_TURN_FILE)를 주면 뒤 훅들(자료 받기 · 규칙 싣기 · 올리기)이 물을 것까지 **한 번에** 물어 거기 둔다(#6793) —
+  //   종전엔 같은 답을 넷이 차례로 물어 지시마다 0.3초가 더 붙었다. 그때는 본문도 청하되 project-agents-inject 와 같은 knownRevision 을 줘서
+  //   소속이 그대로인 턴엔 서버가 본문을 만들지 않는다. 이미 붙은 세션일 때만 둔다 — 아래에서 새로 붙이면 답이 달라진다.
+  const turnFile = String(process.env.LIVELY_HOOK_TURN_FILE || "").trim();
+  const node = String(process.env.LIVELY_NODE_ID || "");
+  const known = (() => { try { const r = JSON.parse(fs.readFileSync(path.join(FLAG_DIR, `${executionId}.projagents`), "utf8"))?.revision; return Number.isSafeInteger(r) ? r : -1; } catch { return -1; } })();
+  //  본문까지 청했는데도 revision 이 안 적힌 세션 = 규칙을 싣는 훅이 없는 조직이다 → 다음 지시부터 본문을 청하지 않는다(매니지드 0.99초).
+  //   그때 두는 답은 known 을 비워, 그 훅이 나중에 켜져도 본문 없는 답을 쓰지 않고 직접 묻게 한다.
+  const askedFile = path.join(FLAG_DIR, `${executionId}.projasked`);
+  const light = known < 0 && fs.existsSync(askedFile);
+  const current = await request(base, token, executionId, `/api/ui/execution-sessions/${encodeURIComponent(executionId)}/project-context`
+    + (turnFile ? `?knownRevision=${known}&node=${encodeURIComponent(node)}${light ? "&content=0" : ""}` : "?knownRevision=-1&content=0"));
+  if (!current) return;
+  if (current.found && Number(current.project_id) > 0) {
+    if (turnFile) {
+      try { fs.writeFileSync(turnFile, JSON.stringify({ exec: executionId, node, known: light ? null : known, body: current }), { mode: 0o600 }); } catch { /* 뒤 훅이 직접 묻는다 */ }
+      if (known < 0 && !light) { try { fs.writeFileSync(askedFile, "1", { mode: 0o600 }); } catch { /* 다음 지시에 한 번 더 청할 뿐이다 */ } }
+    }
+    return;
+  }
 
   // ── `lively run <프로젝트#>` 로 연 세션 — 새로 만들지 않고 **그 프로젝트에 붙인다** ──────────────────
   //  종전엔 이 훅이 DB 소속만 봐서, `lively run 123` 으로 연 로컬 세션(소속 행이 아직 없다)의 첫 지시에 임시 프로젝트를

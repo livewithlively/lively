@@ -18,6 +18,7 @@ import { removeInstalledApp } from "./remove-run.js";
 import { isBuiltinSource } from "./store-ddl.js";
 import { builtinAppsRoot } from "./builtin-root.js";
 import { isOverrideSource, seedShouldSkipOverride } from "./app-versions.js";
+import { appInUse } from "./app-in-use.js";
 import { AGENT_RECORD_APP_ID, AGILE_APP_ID, agentRecordEnabled, agileEnabled } from "../v6/record/enabled.js";
 import { VAULT_APP_ID, vaultEnabled } from "../vault/enabled.js";
 
@@ -35,6 +36,8 @@ export interface SeedDeps {
   persistRuntimeAsset: typeof persistRuntimeAsset;
   withAppInstallLock: typeof withAppInstallLock;
   removeInstalledApp: typeof removeInstalledApp;
+  /** 이 워크스페이스가 그 앱을 고쳤거나 데이터를 쌓았나 — 기본에서 뺀 앱을 거둘지 가른다. */
+  appInUse: typeof appInUse;
   /** 이 빌트인을 이 워크스페이스에 깔까(#5827) — 없으면 builtinAppOn(실제 스위치). 시험이 가짜를 준다. */
   builtinAppOn?: (id: string) => Promise<boolean>;
 }
@@ -50,7 +53,7 @@ export async function builtinAppOn(id: string): Promise<boolean> {
   const gate = GATED_BUILTIN_APPS[id];
   return gate ? gate() : true;
 }
-const realSeedDeps: SeedDeps = { getApp, installLoadedApp, setAppBuiltinVersion, persistUiAssets, persistRuntimeAsset, withAppInstallLock, removeInstalledApp };
+const realSeedDeps: SeedDeps = { getApp, installLoadedApp, setAppBuiltinVersion, persistUiAssets, persistRuntimeAsset, withAppInstallLock, removeInstalledApp, appInUse };
 
 // 은퇴한 빌트인 앱(#4554) — 패키지를 제품에서 뺀 앱. 패키지 폴더를 지우는 것만으로는 이미 설치된 워크스페이스에 그대로 남는다
 //  (시더는 있는 폴더만 돌고, 제거 verb 는 builtin 을 막는다). 그래서 뺀 앱은 여기 적고 시더가 회수한다.
@@ -64,6 +67,17 @@ const realSeedDeps: SeedDeps = { getApp, installLoadedApp, setAppBuiltinVersion,
 //  ⚠ «폴더에 없는 builtin 은 전부 회수» 로 일반화하지 않는다 — 폴더가 통째로 빠진 배포(seed-shipped.test.ts 가 막는 사고)에서
 //   빌트인 앱 전부를 지우게 된다. 지울 앱은 이름으로 적는다.
 export const RETIRED_BUILTIN_APPS: readonly string[] = ["hello", "inbox", "browser"];
+
+// 기본 앱에서 뺀 앱(#6805) — 은퇴와 달리 패키지 폴더는 남는다: 고쳐 쓰는 워크스페이스의 아이콘 · 머리줄 선언과 원본 판이 그 폴더에서 온다(builtin-decl.ts).
+//   · deck-edit(「장표 수정」) — 우리 워크스페이스가 고쳐 쓰는 앱이다(상민 2026-12-24 «우리 워크스페이스 전용으로 바꿔 기본앱이아니라»).
+//  새로 깔지 않는다. 이미 깔린 곳에서는 한 번이라도 고쳤거나 데이터를 쌓았으면 종전과 똑같이 둔다(릴리스가 오르면 따라간다 — 쓰던 문서를 못 열게 하거나
+//   낡은 판에 묶어 두지 않는다). 손댄 적이 없는 곳에서만 거둔다(app-in-use.ts).
+export const WITHDRAWN_BUILTIN_APPS: readonly string[] = ["deck-edit"];
+
+/** 기본에서 뺀 앱을 이 워크스페이스에서 거둘 후보인가 — 순수 판정. 후보여도 쓰고 있으면 거두지 않는다(시더가 appInUse 로 따로 본다). */
+export function withdrawCandidate(id: string, existing: { source?: unknown } | null | undefined, withdrawn: readonly string[] = WITHDRAWN_BUILTIN_APPS): boolean {
+  return withdrawn.includes(id) && !!existing && isBuiltinSource(existing.source) && !isOverrideSource(existing.source);
+}
 
 /**
  * 은퇴한 빌트인 앱을 회수할지 — 순수 판정.
@@ -84,6 +98,7 @@ export function shouldRetireBuiltin(id: string, present: ReadonlySet<string>, ex
  *  - content_hash 동일 & status=active → 아무것도 안 함.                       → skipped
  *  - 그 외(변경·이전 실패) → 새 계획으로 runInstall(멱등 재전개) + drop 회수.  → updated
  *  - 은퇴 목록(RETIRED_BUILTIN_APPS)의 앱이 builtin 으로 남아 있음 → 회수.  → retired
+ *  - 기본에서 뺀 앱(WITHDRAWN_BUILTIN_APPS) → 새로 깔지 않는다(skipped). 깔려 있으나 손댄 적이 없으면 회수. → retired
  * 멱등: 변경 없는 앱은 다음 호출부터 전부 skipped, 회수한 앱은 다음 호출부터 없다.
  * @param root 패키지 폴더(기본 = 이 레포의 apps/builtin). 시험이 픽스처 폴더를 심을 때만 준다.
  * @param deps 부작용(스토어·설치) — 기본은 실제. 유닛 시험만 가짜를 준다.
@@ -120,6 +135,7 @@ export async function seedBuiltinApps(root: string = builtinAppsRoot(), deps: Se
     try { on = await (deps.builtinAppOn ?? builtinAppOn)(id); } catch (err) { logger.warn({ err, id }, "빌트인 앱의 워크스페이스 스위치 읽기 실패(이번 시딩은 건너뜀)"); }
     if (!on) { res.skipped.push(id); continue; }
     const existing = await deps.getApp(id);
+    if (!existing && WITHDRAWN_BUILTIN_APPS.includes(id)) { res.skipped.push(id); continue; }   // #6805 — 기본에서 뺀 앱은 새로 깔지 않는다. 거두는 일은 아래에서
     // #6744 — 워크스페이스가 같은 id 로 직접 만든 앱이다. 덮으면 그 앱과 판 이력이 기본 앱으로 바뀐다. 기본 앱은 깔지 않는다(서버 기능은 설치 기록 없이도 돈다).
     if (existing && !isBuiltinSource(existing.source)) {
       logger.warn({ id, source: existing.source }, "같은 id 의 앱을 워크스페이스가 직접 만들어 두었다 — 기본 앱을 깔지 않는다");
@@ -169,6 +185,23 @@ export async function seedBuiltinApps(root: string = builtinAppsRoot(), deps: Se
       if (done) res.retired.push(id);
     } catch (err) {
       logger.warn({ err, id }, "은퇴한 빌트인 앱 회수 실패(비치명 — 다음 시딩이 재시도)");
+    }
+  }
+
+  // 기본에서 뺀 앱(#6805) — 손댄 적이 없는 워크스페이스에서만 거둔다. 쓰고 있는지 읽지 못하면 거두지 않는다(다음 시딩이 다시 본다).
+  for (const id of opts.only ? [] : WITHDRAWN_BUILTIN_APPS) {
+    try {
+      const seen = await deps.getApp(id);
+      if (!seen || !withdrawCandidate(id, seen) || await deps.appInUse(seen)) continue;
+      const done = await deps.withAppInstallLock(id, async () => {
+        const existing = await deps.getApp(id);   // 락 안에서 다시 읽는다 — 그새 고쳤거나 쓰기 시작했을 수 있다
+        if (!existing || !withdrawCandidate(id, existing) || await deps.appInUse(existing)) return false;
+        await deps.removeInstalledApp(existing, ctx, "retire");
+        return true;
+      });
+      if (done) res.retired.push(id);
+    } catch (err) {
+      logger.warn({ err, id }, "기본에서 뺀 앱 회수 실패(비치명 — 다음 시딩이 재시도)");
     }
   }
 

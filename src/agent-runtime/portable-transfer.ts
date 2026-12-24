@@ -10,6 +10,8 @@ import type { Transfer } from "./turn-transfer.js";
 export interface PortableExecution extends Omit<TransferBackend,"checkpoint"|"start"> {
   // 입력·작업을 멈추고 원본을 고정한 실행기가 측정한다. 실행 세션과 하네스 대화 번호는 다르다.
   boundary(move:Transfer):Promise<TurnReceipt|null>;
+  /** 멈춰 세우고 쟀지만 끝난 턴으로 확정하지 못했다. 까닭을 남긴다. */
+  unsettled?(move:Transfer,why:string):Promise<void>;
   // 목적지에서 실제로 장착할 격리된 파일 트리를 고정하고 같은 방식으로 다시 잰다.
   destinationFiles(move:Transfer):Promise<ProjectVersion|null>;
   // 원래 대화 번호로 재개한다. 이전 권한은 싣지 않는다. 예약·취소·시도 번호는 실행기가 원자적으로 확인한다.
@@ -37,7 +39,7 @@ export function portableTransferBackend(driver:PortableExecution):TransferBacken
       if (!receipt || !isDeepStrictEqual(await driver.resolve(receipt.session),a)) return null;
       // 원본을 닫기 전에도 확인한다. 목적지에 일부만 동기화된 상태로 실행권을 잃지 않게 한다.
       if (!isDeepStrictEqual(await driver.destinationFiles(m),receipt.files)) return null;
-      return captureTurnCheckpoint(m,receipt);
+      return captureTurnCheckpoint(m,receipt,why=>driver.unsettled?.(m,why));
     },
     async start(m,p) {
       if (!isDeepStrictEqual(p,m.checkpoint) || m.stopping || m.stage!=="starting") return "refused";

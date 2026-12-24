@@ -13,7 +13,7 @@ const r = await build({
   absWorkingDir: root, entryPoints: ["dist/node/workspace-pack-job.js"], outfile,
   bundle: true, platform: "node", format: "esm", target: "node20", minify: true, logLevel: "warning", metafile: true,
 });
-const strays = Object.keys(r.metafile.inputs).filter((p) => !/^dist\/(?:node\/workspace-pack(?:-job)?|agent-runtime\/folder-versions)\.js$/.test(p));
+const strays = Object.keys(r.metafile.inputs).filter((p) => !/^dist\/(?:node\/workspace-pack(?:-job)?|agent-runtime\/(?:folder-versions|file-digest)|util\/find-git)\.js$/.test(p));
 if (strays.length) {
   console.error(`✗ 작업 폴더 묶음에 있으면 안 되는 모듈이 딸려 왔다:\n  ${strays.join("\n  ")}`);
   process.exit(1);

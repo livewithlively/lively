@@ -38,6 +38,15 @@ const BUDGET_MS = 8000; // 새 받기를 시작하는 상한(턴 지연) — 넘
 //   세션에서 도구 호출마다 1초 안팎이 붙었다(2026-12-23 실측 0.98초). 사람이 웹에 올린 자료는 다음 지시의 턴 판(project-pull-turn)이 곧바로
 //   받으므로, 이 판은 지시 없이 오래 도는 턴이 도중에 올라온 자료를 30초 안에 받는 것만 맡는다.
 const PULL_MIN_INTERVAL_MS = 30_000;
+// 할 일이 없다는 표(#6793 — 읽는 쪽 규칙은 kit/hooks/hook-skip.mjs ②) — «이 이벤트들에서 · ms 동안 · 이 파일들이 이대로면» 러너가 이 훅을 띄우지 않는다.
+//  자리(LIVELY_HOOK_IDLE_FILE)는 러너가 준다. 안 주면(옛 러너 · 막는 이벤트) 아무것도 적지 않는다 = 종전처럼 늘 뜬다.
+const idle = (events, ms, paths = []) => {
+  const file = String(process.env.LIVELY_HOOK_IDLE_FILE || "").trim();
+  if (!file) return;
+  const at = Date.now(), tmp = `${file}.${process.pid}-${Math.random().toString(36).slice(2, 8)}`;
+  try { fs.writeFileSync(tmp, JSON.stringify({ at, until: at + ms, events, paths }), { mode: 0o600 }); fs.renameSync(tmp, file); }
+  catch { try { fs.rmSync(tmp, { force: true }); } catch { /* 표가 안 남으면 다음에 또 뜰 뿐이다 */ } }
+};
 // 턴 판이 받는 파일 크기 상한(#4609) — 넘는 파일은 세션 시작 판(제한 120초)이 받는다. 턴마다 큰 파일에 수 초씩 쓰지 않게.
 //  25MB 는 서버 미리보기 상한과 같은 값이다. 이 수정 전에도 그보다 큰 파일은 413 이라 턴에서 못 받았으니 턴에 새 지연은 없다.
 const TURN_MAX_BYTES = 25 * 1024 * 1024;
@@ -126,15 +135,28 @@ function writeMarker(projDir, patch) {
   } catch { /* 캐시 실패는 무해 — 다음 턴에 서버가 다시 답한다 */ }
 }
 
+/** 같은 지시의 앞 훅(project-auto-bind)이 방금 받은 답(#6793) — 있으면 같은 것을 다시 묻지 않는다. 이 세션 · 이 노드의 답만 쓴다. */
+function turnContext(execId, nodeId) {
+  const file = String(process.env.LIVELY_HOOK_TURN_FILE || "").trim();
+  if (!file) return null;
+  try {
+    const t = JSON.parse(fs.readFileSync(file, "utf8"));
+    return t && t.exec === execId && t.node === String(nodeId || "") && t.body && typeof t.body === "object" ? t.body : null;
+  } catch { return null; }
+}
+
 /** 서버에 "이 노드에서 이 프로젝트 폴더는 어디고 모드는 뭔가" 를 묻는다. 실패 → null(호출자가 캐시로 폴백). */
 async function askServer(jfetch, execId, nodeId) {
   if (!execId) return null;
   try {
     // content=0 — 동기화 훅은 AGENTS.md 본문이 필요 없다(최대 128KB). 폴더·모드만 받는다.
-    const r = await jfetch(`/api/ui/execution-sessions/${encodeURIComponent(execId)}/project-context`
-      + `?content=0&knownRevision=-1&node=${encodeURIComponent(nodeId || "")}`);
-    if (!r.ok) return null;
-    const j = await r.json();
+    let j = turnContext(execId, nodeId);
+    if (!j) {
+      const r = await jfetch(`/api/ui/execution-sessions/${encodeURIComponent(execId)}/project-context`
+        + `?content=0&knownRevision=-1&node=${encodeURIComponent(nodeId || "")}`);
+      if (!r.ok) return null;
+      j = await r.json();
+    }
     if (!j || j.found !== true) return null;
     const pid = Number(j.project_id || 0);
     // 소속 없음 = 동기화 대상 아님. **캐시 폴백도 하지 않는다** — 서버가 "뗐다"고 말한 것이라 확실한 음답이다.
@@ -412,7 +434,10 @@ function bgPullAlive(projDir) {
   //  ⚠ **`colocated` 라고 명시했을 때만** 건너뛴다. 미설정·오타·모르는 값은 종전대로 동기화한다 —
   //   잘못 건너뛰면 **파일이 영영 안 오고**(조용한 데이터 부재), 잘못 동기화하면 낭비일 뿐이다.
   //   값을 넣는 쪽은 세션을 만드는 자리다(control/src/sessionbroker.ts storageLocality).
-  if (String(process.env.LVLY_STORAGE_LOCALITY || "").trim().toLowerCase() === "colocated") return;
+  if (String(process.env.LVLY_STORAGE_LOCALITY || "").trim().toLowerCase() === "colocated") {
+    idle(["PostToolUse", "UserPromptSubmit"], 60 * 60_000);   // 세션이 도는 동안 바뀌지 않는 값이다(다르면 러너가 다른 표를 본다)
+    return;
+  }
   const startedAt = Date.now();
   // 시간(#4609) — 새 받기는 BUDGET_MS 안에서만 시작하고(턴 지연 상한), 진행 중인 받기는 강제 종료 전(제한 시간의
   //  70%)에 끊어 원장을 남긴다. run-custom 이 제한 시간에 SIGKILL 하면 원장도 못 남긴다. 모르면 시드 등록값 15초.
@@ -435,15 +460,25 @@ function bgPullAlive(projDir) {
   //  (pull 은 멱등하다 — 매니페스트 newest<=last_pull 이면 즉시 끝난다).
   //  ⚠ UserPromptSubmit 판은 **제한하지 않는다**: 턴당 1회뿐이고, 모델이 지시를 보기 전에 받아둬야 한다.
   const perTool = String(input.hook_event_name || input.hookEventName || "") === "PostToolUse";
-  if (perTool) {
-    const sp = path.join(os.tmpdir(), "lively-hooks",
-      `pull-${String(executionSessionId(input) || "anon").replace(/[^A-Za-z0-9._-]/g, "_")}.state`);
-    try { if (Date.now() - Number(JSON.parse(fs.readFileSync(sp, "utf8")).at || 0) < PULL_MIN_INTERVAL_MS) return; }
-    catch { /* 없음·깨짐 → 그냥 돈다(fail-open: 안 받는 것보다 한 번 더 받는 게 낫다) */ }
-    // 시작 시각을 **먼저** 적는다 — 느린 한 번이 도는 동안 뒤따르는 도구 호출이 겹쳐 몰리지 않게.
-    try { fs.mkdirSync(path.dirname(sp), { recursive: true, mode: 0o700 }); fs.writeFileSync(sp, JSON.stringify({ at: Date.now() })); }
+  const sp = path.join(os.tmpdir(), "lively-hooks",
+    `pull-${String(executionSessionId(input) || "anon").replace(/[^A-Za-z0-9._-]/g, "_")}.state`);
+  const stampStart = (at) => {   // 받기를 시작한 시각 — 도구 판은 이때부터 최소 간격만큼 쉰다
+    try { fs.mkdirSync(path.dirname(sp), { recursive: true, mode: 0o700 }); fs.writeFileSync(sp, JSON.stringify({ at })); }
     catch { /* 무해 — 제한이 안 걸릴 뿐 */ }
+    const left = at + PULL_MIN_INTERVAL_MS - Date.now();
+    if (left > 0) idle(["PostToolUse"], left);
+  };
+  if (perTool) {
+    try {
+      const since = Date.now() - Number(JSON.parse(fs.readFileSync(sp, "utf8")).at || 0);
+      if (since < PULL_MIN_INTERVAL_MS) { if (since >= 0) idle(["PostToolUse"], PULL_MIN_INTERVAL_MS - since); return; }
+    } catch { /* 없음·깨짐 → 그냥 돈다(fail-open: 안 받는 것보다 한 번 더 받는 게 낫다) */ }
+    // 시작 시각을 **먼저** 적는다 — 느린 한 번이 도는 동안 뒤따르는 도구 호출이 겹쳐 몰리지 않게.
+    stampStart(startedAt);
   }
+  //  지시 판이 **다 받았으면** 그것도 «방금 받았다» 로 친다(#6793) — 지시 직후의 첫 도구 호출이 같은 목록을 또 받느라 1초 넘게 걸렸다.
+  //   덜 받았으면(예산) 적지 않는다: 남은 파일은 종전대로 첫 도구 호출이 이어 받는다.
+  const received = () => { if (!perTool) stampStart(startedAt); };
 
   // 2) 게이트웨이 base + 토큰 — 해석보다 먼저다(서버에 물어야 하므로).
   const HOME = process.env.LIVELY_HOME || os.homedir();
@@ -485,6 +520,7 @@ function bgPullAlive(projDir) {
   if ((manifest.newest || 0) <= lastPull) { // pull 불필요
     // 받을 것은 없다. 다만 기준선이 빠졌거나 옛 판인데 로컬이 서버와 같은 파일은 여기서 바로잡는다(#4609 — healBaselines).
     if (mode === "both") healBaselines(projDir, files, (f) => f.path);
+    received();
     return;
   }
 
@@ -604,5 +640,5 @@ function bgPullAlive(projDir) {
   }
 
   // 7) 전량 완료했을 때만 last_pull 갱신 — 예산으로 끊겼으면 다음 턴이 이어받도록 그대로 둔다.
-  if (completed) writeMarker(projDir, { project_id: projectId, sync: mode, last_pull: manifest.newest || lastPull });
+  if (completed) { writeMarker(projDir, { project_id: projectId, sync: mode, last_pull: manifest.newest || lastPull }); received(); }
 })().then(() => process.exit(0)).catch(() => process.exit(0));

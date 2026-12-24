@@ -27,6 +27,7 @@ function fake(existing: OrgApp | null): SeedDeps & { calls: string[] } {
     persistRuntimeAsset: async () => { calls.push("persistRuntime"); },
     withAppInstallLock: async (_id, fn) => fn(),
     removeInstalledApp: async () => { calls.push("remove"); return { components: 0, snapshot: null, app_folder: { archived: null } }; },
+    appInUse: async () => false,
   } as SeedDeps & { calls: string[] };
 }
 

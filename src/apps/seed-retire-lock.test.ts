@@ -33,6 +33,7 @@ function fake(answers: Array<OrgApp | null | Error>) {
     persistRuntimeAsset: async () => undefined,
     withAppInstallLock: async (id, fn) => { calls.locks.push(id); return fn(); },
     removeInstalledApp: async (existing, _ctx, entry) => { calls.removes.push(existing.id); calls.entries.push(entry); return { components: 0, snapshot: null, app_folder: { archived: null } }; },
+    appInUse: async () => false,
   } as SeedDeps;
   return { deps, calls };
 }

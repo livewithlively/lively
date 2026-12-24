@@ -22,10 +22,12 @@
 //      묶이면 끊을 수 없어서(execWorker), 우리가 시험하는 코드만 기본으로 넣는다. 본문에 `lively-hook-runtime: worker` 를
 //      넣으면 스레드로 간다. 되돌리기: 조직 runtime_config.hooks.runtime="process" · 이 머신만 LIVELY_HOOK_RUNTIME=process ·
 //      훅 하나만 본문에 `lively-hook-runtime: process`.
-//   ② 훅 목록을 LIST_TTL_MS 동안 다시 묻지 않는다(세션별 캐시). 관리자의 끄기·고치기는 그 시간 안에 반영된다.
+//   ② 훅 목록을 LIST_TTL_MS 동안 다시 묻지 않는다(세션별 캐시). 그 시간이 지난 첫 실행은 저장본으로 먼저 돌면서 새 목록을
+//      받아 두고 다음 실행부터 쓴다(#6793 — 지시마다 0.2초를 기다리지 않는다). 막는 훅·세션 시작은 종전대로 먼저 받는다.
 //   ③ 맥락 이벤트(UserPromptSubmit·SessionStart)는 하네스가 러너를 끊는 상한보다 앞서 끝낸다 — 상한에 걸리면 하네스가
 //      러너를 통째로 취소해 그때까지 모은 맥락도 전부 버리므로(실측 hook_cancelled timeoutMs 30000), 남은 훅을 건너뛰고
 //      모은 것을 싣는다. 상한은 하네스마다 다르다(harness-registry 의 runnerCapMs).
+//   ④ 할 일이 없는 훅은 띄우지 않는다(#6793 — 훅이 밝힌 조건·쉬는 표. 판정은 hook-skip.mjs 한 자리).
 import { readFileSync, writeFileSync, mkdirSync, rmSync, readdirSync, statSync, openSync, readSync, closeSync, fstatSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -40,6 +42,7 @@ import { workspaceCreds, inScopeNow, startedOutside, clearStartedOutside, sessio
 import { isInjectedPrompt } from "./prompt-origin.mjs";
 import { reportStopHold } from "./stop-hold.mjs";
 import { before as beforeEffect, after as afterEffect } from "./effect-gate.mjs";   // #6704
+import { nothingToDo, idleFileOf, prepareIdleDir, sweepIdle } from "./hook-skip.mjs";   // #6793 — 할 일이 없는 훅은 띄우지 않는다
 import { nestedRun, orgHookEnv } from "./nested-run.mjs";   // #6123 — 사람 세션 안의 비대화 실행은 조직 훅에 «사람의 작업 세션» 이 아니다
 
 //  #6123 — 이번 호출이 사람 세션 안에서 띄운 **안쪽 실행**(AI 가 셸로 돌린 `claude -p` · `codex exec`)인가. main() 이 입력을 읽고 정한다.
@@ -121,6 +124,11 @@ const envMs = (name, dflt) => {
 const LIST_TTL_MS = envMs("LIVELY_HOOK_LIST_TTL_MS", 60_000);
 let LIST_CACHE_DIR = join(LIVELY, "hook-list-cache");
 const LIST_CACHE_KEEP_MS = 60 * 60 * 1000;   // 이보다 오래된 세션별 캐시 파일은 저장할 때 걷는다(끝난 세션의 흔적)
+//  재사용 시간이 지난 목록으로 먼저 돌아도 되는 이벤트인가(#6793). 막는 훅은 관리자가 방금 넣은 것도 첫 호출부터 막아야 하고, 세션 시작은
+//   «끄면 다음 세션부터 안 돈다» 는 약속의 자리다. SessionEnd 는 새 목록을 기다릴 시간이 없다.
+const LIST_STALE_OK = !["PreToolUse", "SessionStart", "SessionEnd"].includes(EVENT);
+//  훅이 다 끝난 뒤 새 목록을 기다려 주는 상한. 받기 상한(FETCH_MS)보다 짧으면 그 사이에 오는 응답을 매번 버려, 끈 훅이 저장본이 낡을 때까지 돈다.
+const REFRESH_WAIT_MS = FETCH_MS + 200;
 // ③ 이벤트 시간 예산(#5034) = 하네스가 러너를 끊는 상한 − 여유(5초, 상한이 짧으면 그 1/3). 상한보다 앞서 끝내야 의미가
 //  있고, 상한보다 짧게 잡으면 원래 상한까지 돌던 훅을 일찍 자른다(SessionStart 의 project-pull 은 timeout_sec 120).
 //  상한을 모르는 하네스·이벤트는 예산이 없다. 결정 이벤트(PreToolUse)엔 두지 않는다 — 막는 훅을 예산 때문에 건너뛰지 않는다.
@@ -267,14 +275,14 @@ function saveCache(cfg, key) {
     }
   } catch { /* 캐시는 최적화일 뿐 — 못 써도 다음에 다시 묻는다 */ }
 }
-// 이 세션이 방금(LIST_TTL_MS 안) 받은 목록 — 있으면 게이트웨이에 다시 묻지 않는다. 없거나 낡았으면 null.
-function loadFreshCache(key) {
+// 이 세션이 방금(maxAge 안 — 기본 LIST_TTL_MS) 받은 목록 — 있으면 게이트웨이에 다시 묻지 않는다. 없거나 낡았으면 null.
+function loadFreshCache(key, maxAge = LIST_TTL_MS) {
   if (!key) return null;
   try {
     const c = JSON.parse(readFileSync(listCacheFile(key), "utf8"));
     if (!c || typeof c.at !== "number" || !Array.isArray(c.hooks)) return null;
     // 조직이 오프라인 유효기간(hook_grace_ms)을 재사용 시간보다 짧게 정했으면 그쪽을 따른다 — 회수창을 넓히지 않는다.
-    const ttl = Math.min(LIST_TTL_MS, graceMs() ?? Infinity);
+    const ttl = Math.min(maxAge, graceMs() ?? Infinity);
     const age = Date.now() - c.at;
     return age >= 0 && age < ttl ? cfgOf(c) : null;
   } catch { return null; }
@@ -485,6 +493,9 @@ function parsesUnder(file, expectHash) {
   }
 }
 
+// 쉬는 표를 가르는 값(#6793) — 이 중 하나라도 다르면 훅이 보는 세상이 달라 지난 표를 쓰지 않는다.
+const idleScope = (input) => [GW, process.env.LVLY_TENANT_SLUG, executionSessionId(input), process.env.LIVELY_MODE, process.env.LVLY_STORAGE_LOCALITY, NESTED ? "nested" : ""];
+
 // 훅 1개 실행 → { out, fail }. fail 은 관측용(#892 결함 C) — 종전엔 크래시를 통째로 삼켜(catch → "")
 //  '훅이 죽음'과 '훅이 출력 없음'이 구분 불가였고, 그래서 죽은 훅이 내내 발견되지 않았다.
 //  opts.orgRuntime — 조직 실행 방식(runtimeOf) · opts.deadline — 이벤트 예산의 마감 시각(spawnHook 이 띄우는 순간 남은 시간을 잰다) ·
@@ -493,7 +504,10 @@ async function runHook(hook, stdin, opts = {}) {
   // content_hash 무결성 — 해시가 없거나(변조 캐시) source 와 불일치면 실행 안 함(fail-CLOSED hard-gate).
   const h = crypto.createHash("sha256").update(hook.source_code || "").digest("hex");
   if (!hook.content_hash || hook.content_hash !== h) return { out: "", fail: { reason: "hash_mismatch" } };
-  const run = { runtime: runtimeOf(hook, opts.orgRuntime), deadline: opts.deadline, firstWave: opts.firstWave === true };
+  //  할 일이 없으면 띄우지 않는다(#6793). 띄우기 **직전에** 본다 — 앞 묶음(자료 받기 등)이 바꾼 파일을 표가 놓치지 않게.
+  const idleFile = idleFileOf({ contentHash: h, event: EVENT, input: opts.input, scope: idleScope(opts.input) });
+  if (nothingToDo({ source: hook.source_code, event: EVENT, input: opts.input, idleFile })) return { out: "", fail: null, parses: true };
+  const run = { runtime: runtimeOf(hook, opts.orgRuntime), deadline: opts.deadline, firstWave: opts.firstWave === true, idleFile, turnFile: opts.turnFile };
   const first = moduleExt(hook.source_code);
   const r = await spawnHook(hook, stdin, first, h, run);
   // 실패했고 **그 확장자로는 파일이 파싱조차 안 되면** 확장자를 잘못 고른 것 → 반대로 딱 한 번 다시.
@@ -649,6 +663,9 @@ async function spawnHook(hook, stdin, ext, expectHash, run = {}) {
         ...(GW_PICKED ? { LIVELY_GATEWAY_URL: GW_PICKED } : {}),
         ...(HARNESS ? { LIVELY_HARNESS: HARNESS } : {}),
         LIVELY_HOOK_TIMEOUT_MS: String(timeout),
+        //  #6793 — 훅이 «할 일 없음» 을 적어 둘 자리(hook-skip.mjs ②)와, 한 지시 안에서 받은 답을 나눠 쓸 자리(turnFile).
+        //   안 주는 이벤트에선 비운다 — 바깥 러너의 값을 물려받아 엉뚱한 자리에 적지 않게.
+        LIVELY_HOOK_IDLE_FILE: run.idleFile || "", LIVELY_HOOK_TURN_FILE: run.turnFile || "",
       }, NESTED),   // #6123 — 안쪽 실행이면 세션 종류를 nested 로(위 NESTED 머리말)
     });
     if (r.status === 0 && !r.signal) return { out: r.stdout, fail: null, parses: true };
@@ -725,10 +742,10 @@ const orderFree = (hk) => ORDER_FREE_PRAGMA.test(String((hk && hk.source_code) |
 
 // 예산(EVENT_BUDGET_MS)이 걸린 이벤트는 묶음을 시작하기 전에 남은 시간을 본다 — 모자라면 남은 훅을 건너뛰고(실패 «budget»
 //  으로 드러낸다) 지금까지 모은 출력으로 끝낸다. 도는 훅의 상한도 남은 시간으로 줄인다.
-async function runAll(hooks, stdin, cfg, deadline = Infinity) {
+async function runAll(hooks, stdin, cfg, deadline = Infinity, shared = {}) {   // shared — { input, turnFile } 모든 훅에 같은 값(#6793)
   const order = wavesOf(hooks, cfg.concurrent);   // 결과를 돌려줄 순서 — 종전과 같다
   const free = hooks.filter(orderFree);
-  const freeRun = free.length ? runWave(free, stdin, { orgRuntime: cfg.runtime, deadline, firstWave: true }) : null;
+  const freeRun = free.length ? runWave(free, stdin, { ...shared, orgRuntime: cfg.runtime, deadline, firstWave: true }) : null;
   const waves = order.map((w) => w.filter((hk) => !orderFree(hk))).filter((w) => w.length);
   const got = new Map();
   for (let i = 0; i < waves.length; i++) {
@@ -737,7 +754,7 @@ async function runAll(hooks, stdin, cfg, deadline = Infinity) {
       for (const hk of waves.slice(i).flat()) got.set(hk, { out: "", fail: { reason: "budget" } });
       break;
     }
-    const rs = await runWave(waves[i], stdin, { orgRuntime: cfg.runtime, deadline, firstWave: i === 0 });
+    const rs = await runWave(waves[i], stdin, { ...shared, orgRuntime: cfg.runtime, deadline, firstWave: i === 0 });
     waves[i].forEach((hk, j) => got.set(hk, rs[j]));
   }
   if (freeRun) { const rs = await freeRun; free.forEach((hk, j) => got.set(hk, rs[j])); }
@@ -979,6 +996,9 @@ async function postEffect(body, timeoutMs) {
   } catch { return null; }
 }
 
+let refreshing = null;   // 훅이 도는 동안 받는 새 목록(#6793) — 러너가 끝나기 전에 잠깐 기다려 저장한다
+const settleRefresh = () => refreshing && Promise.race([refreshing, new Promise((r) => setTimeout(r, REFRESH_WAIT_MS))]);
+
 async function main() {
   if (!EVENT) return;
   const stdin = await readStdin(SESSIONEND ? STDIN_MS_SESSIONEND : undefined);
@@ -1055,6 +1075,10 @@ async function main() {
   const deadline = budgetMs > 0 ? performance.timeOrigin + budgetMs : Infinity;
   const key = listCacheKey(input);
   let cfg = loadFreshCache(key);                                                   // 방금 받은 목록이면 다시 묻지 않는다
+  if (!cfg && LIST_STALE_OK) {                                                     // 조금 지난 목록이면 그것으로 먼저 돌고, 새 목록은 그동안 받아 둔다
+    cfg = loadFreshCache(key, LIST_CACHE_KEEP_MS);
+    if (cfg) refreshing = fetchHooks(input).then((f) => { if (f) saveCache(f, key); }).catch(() => { /* 다음 실행이 다시 받는다 */ });
+  }
   if (!cfg) {
     const fetched = await fetchHooks(input);
     cfg = fetched === null ? (loadCache() || { hooks: [], relay: DEFAULT_RELAY, concurrent: false, runtime: null }) : fetched; // 미도달 → grace 캐시
@@ -1070,8 +1094,17 @@ async function main() {
   const hookStdin = EVENT === "UserPromptSubmit" && isInjectedPrompt(input.prompt)
     ? JSON.stringify({ ...input, lively_prompt_injected: true })
     : hookIn;
+  prepareIdleDir();
+  if (EVENT === "SessionStart") sweepIdle();
+  //  한 지시 안에서 훅들이 같은 질문(이 세션의 프로젝트 정보)을 서버에 따로 묻지 않게 답을 나눠 쓰는 자리(#6793). 지난 지시의 답은
+  //   그 사이 소속이 바뀌었을 수 있어 쓰지 않는다 — 훅을 돌리기 전과 후에 지운다.
+  const turnFile = EVENT === "UserPromptSubmit" ? idleFileOf({ contentHash: "turn", event: EVENT, input, scope: idleScope(input) })?.replace(/idle-(?=[0-9a-f]{32}\.json$)/, "turn-") : null;
+  const dropTurn = () => { if (turnFile) { try { rmSync(turnFile, { force: true }); } catch { /* 없으면 그만 */ } } };
+  dropTurn();
   const outputs = []; const fails = [];
-  for (const { hk, out, fail } of await runAll(hooks, hookStdin, cfg, deadline)) {
+  const ran = await runAll(hooks, hookStdin, cfg, deadline, { input, turnFile });
+  dropTurn();
+  for (const { hk, out, fail } of ran) {
     const trimmed = out && out.trim() ? out.trim() : "";
     if (trimmed) outputs.push(trimmed);
     // PreToolUse 에서 훅이 뭔가 뱉었는데 결정으로 못 읽히면(예: JSON 앞에 console.log 한 줄) 하네스는 그걸
@@ -1138,4 +1171,4 @@ async function main() {
   }
 }
 
-main().then(() => process.exit(0)).catch(() => process.exit(0));
+main().then(settleRefresh).then(() => process.exit(0)).catch(() => process.exit(0));
