@@ -58,7 +58,7 @@ async function liveEmbed(texts: string[]): Promise<number[][] | null> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const out = await Promise.race([
-      act.provider.embed(texts),
+      act.provider.embed(texts, { purpose: "query" }),
       new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), EMBED_TIMEOUT_MS); }),
     ]);
     return out && out.length === texts.length && out.every((v) => Array.isArray(v) && v.length) ? out : null;

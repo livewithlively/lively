@@ -208,15 +208,21 @@ export async function searchKnowledge(
 //  · 벡터 채널은 조각이 준비되면 조각(#5204 — knowledge-chunk-search.ts), 아니면 문서 벡터다.
 //  RRF_K/HYBRID_CANDIDATES 는 search-util.ts 에서 import(project 검색과 공유).
 
+/** 먼저 띄워 두고 나중에 기다리는 일 — 그 사이 실패해도 «처리되지 않은 거부» 가 되지 않게 한다. 실패는 기다리는 쪽이 그대로 받는다. */
+const quiet = <T>(p: Promise<T>): Promise<T> => { p.catch(() => {}); return p; };
+
 export async function hybridSearchKnowledge(
   qstr: string,
   opts: KnowledgeSearchFilter & { limit?: number; mode?: KnowledgeGrepMode; context?: number; plain?: boolean } = {},
   viewer?: Viewer,
   diag?: SearchRouteDiag,
 ): Promise<KnowledgeSearchRow[]> {
+  //  #6820 질의 임베딩은 새 문장이면 이 찾기 시간의 절반쯤이다. 벡터 없이 할 수 있는 DB 일(낱말 색인 · 조각이 찼나 세기 · 낱말 후보)은 그동안 함께 한다.
+  const ident = hasIdentifier(qstr);
+  const early = ident ? null : quiet(embedQuery(qstr));   // 식별자가 든 질의는 아래처럼 임베딩 없이 끝날 수 있다
   const terms = await bm25Terms(qstr, opts);
   //  #5201 식별자가 든 질의는 낱말 채널만 쓴다(근거는 hasIdentifier 주석). 임베딩도 부르지 않는다. 식별자 조각까지 하나도 안 맞을 때만 아래로 내려간다.
-  const idOnly = !!terms && hasIdentifier(qstr);
+  const idOnly = !!terms && ident;
   if (idOnly) {
     try {
       const rows = await rrfSearch(qstr, null, terms, opts, viewer);
@@ -226,24 +232,28 @@ export async function hybridSearchKnowledge(
     }
   }
   //  질의 임베딩은 한 자리(embedQuery — 기억·동시 요청 공유·짧은 상한, #4530). off·실패면 낱말 채널만, 그것도 없으면 grep 그대로(하위호환).
-  const qe = await embedQuery(qstr);
-  const qvec = qe.vec;
+  const embedding = early ?? embedQuery(qstr);
+  const scope = knowledgeCategoryRestriction(viewer, opts.categories);
+  const chunks = quiet(scope.then((categories) => chunkIndex({ categories })));
+  let lex = terms && !idOnly ? quiet(scope.then((categories) => lexCandidates(qstr, terms, { ...opts, categories }, viewer))) : null;
+  const qvec = (await embedding).vec;
   if (!qvec && !terms) return searchKnowledge(qstr, opts, viewer, diag);   // off · 쿼리 임베딩 실패 + 색인 없음 → 폴백
   if (!qvec && idOnly) { if (diag) diag.route = "lexical"; return []; }    // 낱말 채널은 방금 돌았다
   //  조각을 쓸지는 이 찾기가 볼 범위(카테고리 제한)의 조각으로 잰다(chunkIndex 주석). 범위는 아래 rrfSearch 가 같은 인자로 다시 묻는다(요청 안에서 앱 범위는 한 번만 푼다).
   //   범위를 못 읽으면 여기서 그대로 실패한다 — 종전에도 rrfSearch · searchKnowledge 가 같은 오류를 다시 던져 찾기가 실패했다(범위 없이 찾지 않는다).
-  const ix = qvec ? await chunkIndex({ categories: await knowledgeCategoryRestriction(viewer, opts.categories) }) : null;
+  const ix = qvec ? await chunks : null;
   if (ix) {
     try {
-      const rows = await rrfSearch(qstr, qvec, terms, opts, viewer, ix);
+      const rows = await rrfSearch(qstr, qvec, terms, opts, viewer, ix, lex);
       if (diag) { diag.route = terms ? "hybrid-chunk" : "hybrid-chunk-grep"; diag.chunkIndex = ix; }
       return rows;
     } catch (e) {
       console.warn(`[embeddings] 조각 검색 실패 — 문서 벡터로: ${(e as Error)?.message}`);
+      lex = null;   // 낱말 후보에서 실패했을 수 있다 — 다음 길은 새로 고른다
     }
   }
   try {
-    const rows = await rrfSearch(qstr, qvec, terms, opts, viewer);
+    const rows = await rrfSearch(qstr, qvec, terms, opts, viewer, null, lex);
     if (diag) { diag.route = qvec ? (terms ? "hybrid" : "hybrid-grep") : "lexical"; if (qvec) diag.chunkIndex = null; }
     return rows;
   } catch (e) {
@@ -339,6 +349,7 @@ async function rrfSearch(
   opts: KnowledgeSearchFilter & { limit?: number; mode?: KnowledgeGrepMode; context?: number; plain?: boolean },
   viewer?: Viewer,
   ix: ChunkIndex | null = null,
+  lexFound: Promise<string[]> | null = null,   // 미리 고르기 시작한 낱말 후보 — 없으면 여기서 고른다
 ): Promise<KnowledgeSearchRow[]> {
   const withBody = opts.mode !== "names";
   const sel = withBody ? K_GREP_SEL : K_GREP_NAMES_SEL;
@@ -356,7 +367,7 @@ async function rrfSearch(
   //   (렉시컬 채널만 미리 걸러도 되지만, 술어를 두 군데 쓰면 한쪽만 고치는 사본 결함이 생긴다 — 한 곳으로 모은다.)
   const lexWhere = terms ? "" : grepWhereSql(parsed, { ...opts, categories }, params);
   //  #5234 BM25 후보는 따로 고르고(lexCandidates) 여기서는 순서가 매겨진 이름만 받는다. 그때 벡터도 없으면 후보 수를 쓰는 자리가 없어 싣지 않는다(쓰지 않는 매개변수 — 아래 ⚠).
-  const lexNames = terms ? await lexCandidates(qstr, terms, { ...opts, categories }, viewer) : null;
+  const lexNames = terms ? await (lexFound ?? lexCandidates(qstr, terms, { ...opts, categories }, viewer)) : null;
   let candP = "";
   if (!lexNames || qvec) { params.push(HYBRID_CANDIDATES); candP = `$${params.length}`; }
   // 벡터 채널 WHERE — 같은 필터(+ 임베딩 보유 행만). params 공유.
