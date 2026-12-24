@@ -260,6 +260,15 @@ export async function appendSessionLog(input: {
 //  ⚠ 옮긴 뒤에도 옛 이름으로 올리는 훅이 살아 있으면(두 이름이 동시에 쓰이는 판) 옛 열쇠에 기록이 다시 쌓인다 — 종전 동작(두 벌)으로 물러날 뿐이다. 옮기지 않는 판: 주인이 다르다 · 새 이름의 기록이 이미 있다 · 있던 기록이
 //   비었다 · 서브에이전트 조각이다 · 새 이름이 완전 삭제된 좌표다. 완전 삭제 묘비(session_purged)는 옮기지 않는다 — 그 약속은 그 좌표의 것이다.
 
+/** 이름을 모르고 찾는 대화의 자리. 빈 이름(중앙)에 있으면 거기고, 없으면 보는 사람의 것, 그중 가장 큰 벌이 있는 곳이다. 어디에도 없으면 빈 이름이다. */
+export async function sessionLogPlace(sessionId: string, viewer: string): Promise<string> {
+  if (await sessionLogWatermark("", sessionId) > 0) return "";
+  const r = await itemsPool.query(
+    `SELECT s.node_id FROM session s JOIN session_log l ON l.node_id = s.node_id AND l.session_id = s.session_id
+      WHERE s.session_id = $1 AND l.bytes > 0 ORDER BY (s.owner = $2) DESC, l.bytes DESC, s.last_seen DESC LIMIT 1`, [sessionId, viewer]);
+  return String(r.rows[0]?.node_id ?? "");
+}
+
 /** 같은 대화의 기록이 **다른 노드 이름으로** 있나 — 같은 주인 · 최상위 대화 · 내용이 있는 것 중 가장 큰 벌. 없으면 null. */
 export async function findSessionLogTwin(nodeId: string, sessionId: string, owner: string): Promise<{ nodeId: string; bytes: number } | null> {
   if (!owner) return null;

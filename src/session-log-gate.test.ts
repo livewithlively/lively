@@ -173,7 +173,7 @@ const v = { requester: "alice", owner: null as string | null, viewPolicy: "attac
   const row = (o: Partial<Row> = {}): Row => ({ read_only: false, incognito: false, owner: ME, node_id: null, ...o });
   const lookup = (st: Row | undefined) => async (id: string) => { seen.push(id); return st; };
   const req = (h: Record<string, string>) => ({ headers: h });
-  const mode = async (h: Record<string, string>, st: Row | undefined) => (await requestCapture(req(h), ME, "", lookup(st))).mode;
+  const mode = async (h: Record<string, string>, st: Row | undefined) => (await requestCapture(req(h), ME, "", undefined, lookup(st))).mode;
 
   assert.equal(await mode({ "x-lively-session": SID }, row({ read_only: true })), "readonly",
     "🔴 헤더 모드 없이도 세션 상태가 read_only 면 readonly(env 유실 방어)");
@@ -188,7 +188,7 @@ const v = { requester: "alice", owner: null as string | null, viewPolicy: "attac
   assert.equal(await mode({ "x-lively-session": "../etc" }, row({ read_only: true })), "normal", "실행 id 꼴이 아니면 조회 안 함");
   assert.deepEqual(seen, [], "세션 헤더가 없거나 꼴이 틀리면 DB 를 부르지 않는다");
 
-  await assert.rejects(requestCapture(req({ "x-lively-session": SID }), ME, "", async () => { throw new Error("db down"); }),
+  await assert.rejects(requestCapture(req({ "x-lively-session": SID }), ME, "", undefined, async () => { throw new Error("db down"); }),
     /db down/, "🔴 조회 실패는 삼키지 않는다(fail-closed) — normal 로 받으면 읽기전용 대화가 저장된다");
   ok("🔴 requestCapture — 세션 헤더로 상태 조회 · 헤더 모드 병합 · 조회 실패는 fail-closed");
 
@@ -207,8 +207,25 @@ const v = { requester: "alice", owner: null as string | null, viewPolicy: "attac
     ["이름의 꼴이 아니면 쓰지 않는다", "", { "x-lively-session": SID }, row({ node_id: "../x y" }), ""],
   ];
   for (const [why, given, h, st, want] of names)
-    assert.equal((await requestCapture(req(h), ME, given, lookup(st), nameOf)).nodeId, want, why);
+    assert.equal((await requestCapture(req(h), ME, given, undefined, lookup(st), nameOf)).nodeId, want, why);
   ok("🔴 requestCapture — 이름 없이 온 기록은 제 세션이 도는 컴퓨터의 이름으로");
+
+  //  #6706 — 격리 실행에 심은 토큰(guest)은 세션이 옮겨 가도 죽지 않는다. 그 세션이 지금 다른 곳에 있으면 떠난 자리에서 온 것이다.
+  const S = { "x-lively-session": SID };
+  const lefts: [string, string | undefined, string, Record<string, string>, Row | undefined, boolean][] = [
+    ["세션이 그 격리 실행에 있다", "guest-1", "", S, row({ node_id: "guest-1" }), false],
+    ["🔴 중앙이 이어받았다", "guest-1", "", S, row(), true],
+    ["🔴 다른 컴퓨터로 옮겨 갔다", "guest-1", "", S, row({ node_id: "mac-1" }), true],
+    ["🔴 제 이름을 밝혀도 같다", "guest-1", "guest-1", S, row(), true],
+    ["세션 호스트도 중앙이다", "guest-1", "", S, row({ node_id: "sesshost-ws-1" }), true],
+    ["격리 실행의 토큰이 아니다", undefined, "", S, row(), false],
+    ["남의 세션은 판정하지 않는다", "guest-1", "", S, row({ owner: "bob" }), false],
+    ["라이블리 세션 밖에서 올린 것", "guest-1", "", {}, row(), false],
+    ["세션 행이 없다", "guest-1", "", S, undefined, false],
+  ];
+  for (const [why, guest, given, h, st, want] of lefts)
+    assert.equal((await requestCapture(req(h), ME, given, guest, lookup(st), nameOf)).left, want, why);
+  ok("🔴 requestCapture — 세션이 떠난 격리 실행에서 뒤늦게 온 것을 가린다");
 }
 
 console.log(`\n${pass} passed`);
