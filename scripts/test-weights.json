@@ -32,7 +32,6 @@
  "dist/scheduler/cron-due.test.js": 31,
  "dist/scheduler/cron-expr.test.js": 4,
  "dist/terminal/collect-run-script.test.js": 21,
- "dist/terminal/harness-io/chat-transport.test.js": 40,
  "dist/terminal/harness-io/transcript-fs.test.js": 3,
  "dist/terminal/headless-login-run.test.js": 27,
  "dist/terminal/launch-stop-rule.test.js": 12,

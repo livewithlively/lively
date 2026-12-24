@@ -400,7 +400,7 @@ t("[S17] 프롬프트·런타임·전환 라우트와 deliverPrompt 는 remoteNo
     assert.ok(/remoteNodeOfSession\s*\(\s*sessionId\s*,\s*sessionGone\s*\)/.test(fn), "deliverPromptForMember 가 remoteNodeOfSession 으로 저쪽 기계를 가르지 않는다");
     assert.ok(/nodeCanAttach\s*\(\s*nodeId\s*,\s*sessionId\s*,\s*memberId\s*\)/.test(fn), "deliverPromptForMember 가 노드 세션의 접근을 nodeCanAttach 로 판정하지 않는다");
     assert.ok(/canAttach\s*\(\s*sessionId\s*,\s*memberId\s*\)/.test(fn), "deliverPromptForMember 가 중앙 세션의 접근을 canAttach 로 판정하지 않는다");
-    assert.ok(/deliverPrompt\s*\(\s*sessionId\s*,\s*text\s*,\s*\{\s*owner:\s*memberId\s*,\s*nodeId\s*\}\s*\)/.test(fn), "deliverPromptForMember 가 판정한 nodeId 를 배달에 넘기지 않는다(다시 되찾으면 판정이 갈린다)");
+    assert.ok(/deliverPrompt\s*\(\s*sessionId\s*,\s*text\s*,\s*\{\s*nodeId\s*\}\s*\)/.test(fn), "deliverPromptForMember 가 판정한 nodeId 를 배달에 넘기지 않는다(다시 되찾으면 판정이 갈린다)");
   }
   assert.ok(!deliver.some((l) => /\bnodeOfSession\s*\(\s*sessionId\s*\)/.test(l)),
     `${DELIVER} 에 좌표만으로 저쪽 기계를 가르는 nodeOfSession(sessionId) 이 남아 있다`);

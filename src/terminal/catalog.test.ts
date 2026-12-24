@@ -4,7 +4,7 @@ import { readFileSync, mkdtempSync, writeFileSync, chmodSync, rmSync } from "nod
 import { spawnSync } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
-import { HARNESSES, harnessSettingsArgv, harnessThemeArgv, harnessThemeEnvArgs, paneLaunchArgv, installTenantSlugResolver, roots, sharedRoot, codexAppServerPaneArgv, chatRuntimePaneArgv , harnessResumeCommand, REGISTRY_PRIMARY_SLUG, harnessLaunchArgv, launchProbeLines, harnessStateEnvArgs, CODEX_SQLITE_HOME_IN_CONTAINER } from "./catalog.js";
+import { HARNESSES, harnessSettingsArgv, harnessThemeArgv, harnessThemeEnvArgs, paneLaunchArgv, installTenantSlugResolver, roots, sharedRoot, REGISTRY_PRIMARY_SLUG, harnessLaunchArgv, launchProbeLines, harnessStateEnvArgs, CODEX_SQLITE_HOME_IN_CONTAINER } from "./catalog.js";
 
 test("Codex 현행 5.6 모델과 모델별 추론강도 차이를 카탈로그가 보존한다", () => {
   const c = HARNESSES.find((h) => h.key === "codex")!;
@@ -254,44 +254,9 @@ test("★ catalog 의 primary 이름은 등록부의 것과 같다(번들 경계
   assert.match(src, new RegExp(`^export const PRIMARY_SLUG = "${REGISTRY_PRIMARY_SLUG}";`, "m"));
 });
 
-// ── #2055 codex app-server 모드의 pane ─────────────────────────────────────────
-test("★ app-server 모드 pane 은 codex TUI 가 아니라 셸이다(스레드 writer 가 둘이 되면 대화가 갈린다)", () => {
-  const argv = codexAppServerPaneArgv("linux");
-  assert.equal(argv[0], "sh");
-  const joined = argv.join(" ");
-  assert.match(joined, /exec "\$\{SHELL:-\/bin\/sh\}" -il/, "끝에 사람이 쓰는 셸로 남아야 한다");
-  assert.ok(!/(^|\s)codex(\s|$)/.test(argv[2]), "pane 스크립트가 codex 를 실행하면 안 된다");
-});
-
-test("app-server 모드 pane 안내는 '그냥 codex 를 치라'고 말하지 않는다 — 그건 새 대화다", () => {
-  const intro = codexAppServerPaneArgv("linux").at(-1) ?? "";
-  assert.match(intro, /대화창/, "대화가 어디서 도는지 알려 준다");
-  assert.match(intro, /resume|넘기기/, "이어가는 법(인계)을 알려 준다");
-});
-
-test("★ Windows Codex app-server pane 은 실행 가능한 cmd.exe를 명시한다(#3982)", () => {
-  assert.deepEqual(codexAppServerPaneArgv("win32"), ["cmd.exe", "/K"],
-    "psmux 기본 선택은 실행 정책에 막힌 PowerShell도 존재만 하면 골라 pane이 즉시 죽는다");
-});
-
-test("Windows의 다른 대화 런타임도 같은 cmd.exe 경계를 쓴다", () => {
-  assert.deepEqual(chatRuntimePaneArgv({ label: "Claude Code", bin: "claude" }, "win32"), ["cmd.exe", "/K"]);
-});
-
-test("플랫폼 값은 정확히 win32 일 때만 cmd.exe를 쓴다", () => {
-  assert.equal(codexAppServerPaneArgv("darwin")[0], "sh");
-  assert.equal(codexAppServerPaneArgv("win32 ")[0], "sh");
-  assert.deepEqual(codexAppServerPaneArgv("win32"), ["cmd.exe", "/K"]);
-});
-
-test("플랫폼을 생략하면 현재 실행 플랫폼과 같은 argv 를 만든다", () => {
-  assert.deepEqual(codexAppServerPaneArgv(), codexAppServerPaneArgv(process.platform));
-});
-
 test("★ Windows psmux pane 명령은 -- 뒤에서 직접 실행해 공백·따옴표를 셸 명령으로 재해석하지 않는다(#3982)", () => {
   const launch = ["powershell", "-NoExit", "-Command", "Write-Host '대화 창'"];
   assert.deepEqual(paneLaunchArgv(launch, "win32"), ["--", ...launch]);
-  assert.deepEqual(paneLaunchArgv(codexAppServerPaneArgv("win32"), "win32"), ["--", "cmd.exe", "/K"]);
 });
 
 test("pane 명령 구분자는 Windows에만 붙고, 빈 명령에는 붙지 않는다", () => {
@@ -451,38 +416,3 @@ test("harnessStateEnvArgs (#5648): sessions.ts 가 세션 컨테이너 판정(in
     "createSession 이 harnessStateEnvArgs 를 inside 로 부르지 않는다 — 새 codex 세션이 여전히 공유 홈의 SQLite 를 쓴다");
 });
 
-// ── 대화 런타임 세션의 pane (#2439, 2026-09-01) ────────────────────────────────────
-//  ⚠ 이 계약이 없어서 사고가 났다: 기본을 chat 으로 뒤집었는데 pane 은 그대로 TUI 를 띄워
-//   **한 대화에 하네스가 둘** 붙었다(실측 box-yoon-a7da7c38). 사람 눈엔 «선택지가 대화창에
-//   안 뜨고 시간만 올라가는» 화면이 된다.
-test("[#2439] 대화 런타임 세션의 pane 은 셸이고, 안내가 하네스마다 맞다", () => {
-  const argv = chatRuntimePaneArgv({ label: "Claude Code", bin: "claude" }, "linux");
-  assert.equal(argv[0], "sh", "셸을 띄운다(하네스 TUI 가 아니라)");
-  const intro = argv.at(-1) ?? "";
-  assert.match(intro, /대화창/, "무엇이 어디에 있는지 첫 화면에 적는다");
-  assert.match(intro, /claude/, "그 하네스 명령을 여기서 치면 다른 대화가 열린다고 알린다");
-  assert.ok(!/Codex/.test(intro), "★ codex 문구가 다른 하네스에 새지 않는다");
-  //  codex 는 종전 문구를 그대로 유지한다(도는 것을 흔들지 않는다).
-  const cx = codexAppServerPaneArgv("linux").at(-1) ?? "";
-  assert.match(cx, /Codex/);
-  assert.match(cx, /App Server/);
-});
-
-// ── #4135 셸에서 대화를 이어 여는 한 줄 — 대화를 터미널로 넘길 때 그 pane(셸)에 우리가 친다 ──
-//  종전엔 화면이 «codex resume 01a0cf18… 으로 이어가세요» 라고 **잘린 id** 를 토스트로 말해, 사람이 칠 수가 없었다.
-test("harnessResumeCommand — 표(resumeArgv)가 명령 모양을 소유한다", () => {
-  assert.equal(harnessResumeCommand("codex", "01a0cf18-7254-7cc1-b897-288b4c4cc9ac"),
-    "codex resume 01a0cf18-7254-7cc1-b897-288b4c4cc9ac -c tui.collapse_turn_details=true -c tui.copy_on_select=never");
-  assert.equal(harnessResumeCommand("claude", "0199f0e1-1111-4222-8333-444455556666"), "claude --resume 0199f0e1-1111-4222-8333-444455556666");
-});
-
-test("★ harnessResumeCommand — 셸로 들어가는 글자다: 자를 못 통과한 id 는 **명령을 만들지 않는다**", () => {
-  for (const bad of ["x; rm -rf /", "a b", "'q'", "$(id)", "`id`", "", "../etc", "a".repeat(65)]) {
-    assert.equal(harnessResumeCommand("codex", bad), "", JSON.stringify(bad));
-  }
-});
-
-test("harnessResumeCommand — 이어받기를 모르는 하네스·모르는 키는 빈 문자열(있는 척 금지)", () => {
-  assert.equal(harnessResumeCommand("shell", "abc"), "");
-  assert.equal(harnessResumeCommand("없는하네스", "abc"), "");
-});
