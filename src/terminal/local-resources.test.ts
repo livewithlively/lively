@@ -126,6 +126,10 @@ test("브로커에는 기존 세션만 묻는다. 옛 브로커와 사라진 세
     return { container: "c", created: false, resources: { status: "applied" } };
   });
   assert.equal(ok.status, "applied");
+  await brokerResources([], "box-me-1", { ...q, whenFree: true }, async (_argv, req) => {
+    assert.equal((req.resources as { whenFree?: boolean }).whenFree, true, "쓰는 양이 줄 때 적용하라는 말을 브로커까지 전한다");
+    return { container: "c", created: false, resources: { status: "releasing" } };
+  });
   assert.equal((await brokerResources([], "box-me-1", q, async () => ({ container: "legacy", created: false }))).reason, "old-executor");
   assert.equal((await brokerResources([], "box-me-1", q, async () => { throw Error("훅 종료코드 1: LVLY_NO_SESSION_CONTAINER: 없다"); })).status, "unavailable");
   await assert.rejects(brokerResources([], "box-me-1", q, async () => { throw Error("시간초과"); }));
