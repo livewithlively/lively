@@ -3854,10 +3854,12 @@ async function PAGE_MAIN() {
     const intro = { ...introFace(), plan: planNow().length, logins: logins() - l0 };
     const wave = waveFace(), cover = { open: coverFace() };
     await press(q(".cnh-sheet-scrim"), 300); cover.pressed = coverFace();   // 뒤 그림을 눌러도 창은 그대로다
-    await press(q(".cnh-mini"), 300); cover.mini = coverFace();
-    await press(q(".cnh-qbar"), 300); cover.back = coverFace();
+    //  (#6783) [작게 보기] 가 없다 · 화면을 떠났다 돌아와도 접힌 띠가 아니라 창이 그대로다.
+    const noMini = { btn: vis(".cnh-mini"), words: q(".cnh-sheet").innerText.includes("작게 보기") };
+    await mount("onboarding", { drive: mkDrive(), admin: true, keepRun: true }); await sleep(300);
+    noMini.back = { sheet: vis(".cnh-sheet"), strip: vis(".cnh-qbar") }; cover.back = coverFace();
     await introGo();
-    const r = { plan: planNow(), sheet: !!snap().sheet, starts: D.start.length, nowT: snap().sheet ? snap().sheet.nowT : null, face: teamFace(), pick: pickFace(), intro, after: introFace(), wave, cover };
+    const r = { plan: planNow(), sheet: !!snap().sheet, starts: D.start.length, nowT: snap().sheet ? snap().sheet.nowT : null, face: teamFace(), pick: pickFace(), intro, after: introFace(), wave, cover, noMini };
     //  다시 열어도(차례를 새로 세운다) 첫 카드는 다시 서지 않는다 — 이 기기에서 한 번이다.
     await mount("onboarding", { drive: mkDrive(), admin: true }); await sleep(300);
     r.again = introFace();
@@ -3984,6 +3986,26 @@ async function PAGE_MAIN() {
     const row = q('.cnh-plan-i[data-key="app:slack"]');
     const out = { turn: planNow(), row: !!row, skips: qa(".cnh-plan-skip, .cnh-now-skip").filter((b) => b.offsetParent).length };
     srv = base(); return out;
+  });
+  //  (#6783 · 원준 2026-12-24 «작게보기 싹 다 빼버려») 건너뛸 수 없는 슬랙 칸에서 나가는 길 — 안내 아래 [나중에 할게요]. 확인에서 되돌리면 그대로 남고, 끝내면 홈으로 간다.
+  await step("tl7", async () => {
+    const ask = () => document.querySelector(".ov-confirm");
+    const D = mkDriveP(); srv = base(); srv.team = TEAM_ON;
+    const log = await mount("onboarding", { drive: D, admin: true }); await sleep(400);
+    const n0 = posts(W).length, first = sg().more;
+    await press(q(".cnh-sg-later"), 200);
+    const asked = ask() ? ask().innerText : null;
+    [...ask().querySelectorAll("button")].find((b) => b.textContent === "계속하기").click(); await sleep(400);
+    const stay = { sheet: vis(".cnh-sheet"), slack: sg().on, posts: posts(W).length - n0, done: log.done };
+    await press(q(".cnh-sg-later"), 200);
+    [...ask().querySelectorAll("button")].find((b) => b.textContent === "끝내기").click(); await sleep(400);
+    const left = { posts: posts(W).length - n0, done: log.done, hash: location.hash };
+    //  홈으로 간 뒤 가져오기를 다시 열었다 — 가져오기 화면이 보이고 맨 위 띠에서 이어 한다. 이미 물었으니 다시 묻지 않는다.
+    await mount("normal", { drive: D, admin: true, keepRun: true }); await sleep(300);
+    const strip = { sheet: vis(".cnh-sheet"), strip: vis(".cnh-qbar"), cover: q(".cnh").dataset.cover };
+    await press(q(".cnh-qbar"), 300); const open = { sheet: vis(".cnh-sheet"), slack: sg().on, mini: vis(".cnh-mini") };
+    await press(q(".cnh-sg-later"), 300); const fold = { ask: !!ask(), sheet: vis(".cnh-sheet"), strip: vis(".cnh-qbar") };
+    srv = base(); return { first, asked, stay, left, strip, open, fold };
   });
   /* ── (2026-12-24 원준 «앱 설치만 하면 되게. 따로 추가 연결 누르지 않게») AI 로그인 다음은 곧바로 Lively 앱 추가다 — Claude · ChatGPT 에 슬랙을 따로 잇는 칸은 없다 ── */
   const slackWithAi = (st) => ({ app: "slack", label: "슬랙", app_ready: true, routes: [{ kind: "app", state: "connect" }, { kind: "ai", state: st, ai_app: "slack" }], recommended: st === "connected" ? 1 : 0, blocked_before: [] });
@@ -4126,7 +4148,7 @@ async function PAGE_MAIN() {
     localStorage.removeItem("lively_team_slack_ack"); srv = base();
     return { reopened, set, noLogin, fail, again, saved, afterSkip, last };
   });
-  //  tl3m — 고른 도구를 [작게 보기] 로 맡겼을 때: 접힌 채 연결이 끝나도 창이 펴져 설문이 선다 · 건너뛴 도구는 창을 닫을 때 다시 시작하지 않는다.
+  //  tl3m — 고른 도구를 맡긴 채 화면을 떠났다 돌아왔을 때: 접힌 띠가 아니라 창이 서고, 연결이 끝나거나 건너뛰면 설문이 선다 · 앞의 도구를 다시 시작하지 않는다.
   await step("tl3m", async () => {
     const realSI = window.setInterval;
     window.setInterval = (fn, ms, ...a) => realSI(fn, ms === HUB.NOTE_POLL_MS ? 150 : ms, ...a);
@@ -4144,16 +4166,15 @@ async function PAGE_MAIN() {
       q('.cnh-tend-go[data-act="next"]').click(); await sleep(150);
       const stage = q(".cnh-tend")?.dataset.stage ?? null;
       q('.cnh-ttl-c[data-key="app:notion"]').click(); await sleep(20);
-      q(".cnh-mini").click(); await sleep(600);
-      const mini = { sheet: vis(".cnh-sheet"), bar: vis(".cnh-qbar"), plan: planNow(), starts: D.start.length };
+      q('.cnh-tend-go[data-act="next"]').click(); await sleep(600);
+      const run = { sheet: vis(".cnh-sheet"), bar: vis(".cnh-qbar"), mini: vis(".cnh-mini"), plan: planNow(), starts: D.start.length };
+      await mount("onboarding", { drive: D, admin: true, keepRun: true }); await sleep(300);
+      const back = { sheet: vis(".cnh-sheet"), bar: vis(".cnh-qbar"), plan: planNow(), starts: D.start.length };
       if (finish) { collecting("notion"); srv.turn = { step: steps.at(-1), ended: { outcome: "done", label: steps.at(-1) ? steps.at(-1).label : "", why: "", at: 31 }, hold: false, why: "ended" }; window.dispatchEvent(new Event("focus")); }
-      else { q(".cnh-qbar").click(); await sleep(200); q('.cnh-plan-i[data-key="app:notion"] .cnh-plan-skip')?.click(); }
+      else q('.cnh-plan-i[data-key="app:notion"] .cnh-plan-skip')?.click();
       await until(() => q(".cnh-tend") || celeb());
       const after = { sheet: vis(".cnh-sheet"), stage: q(".cnh-tend")?.dataset.stage ?? null, celeb: celeb(), starts: D.start.length };
-      q(".cnh-mini").click(); await sleep(800);
-      const closed = { sheet: vis(".cnh-sheet"), celeb: celeb(), starts: D.start.length };
-      document.querySelectorAll(".cnh-celeb").forEach((x) => x.remove());
-      return { stage, mini, after, closed };
+      return { stage, run, back, after };
     };
     try { return { done: await run(true), skip: await run(false) }; }
     finally { window.setInterval = realSI; localStorage.removeItem("lively_team_end"); localStorage.removeItem("lively_team_slack_ack"); srv = base(); }
@@ -4340,15 +4361,15 @@ t("TL2D4 서버가 거절하거나 끝나지 않았다고 하면 끝났다고 �
 });
 t("TL2APP ★ 슬랙 앱 추가는 평소 브라우저에서 연다 — 안내가 서고 · 이 창의 브라우저 칸은 없고 · 실제 연결된 뒤에만 다음으로 간다", () => {
   const r = got("tl2app");
-  assert.deepEqual(r.before, { on: true, phase: "ask", go: "슬랙에 추가하기", more: [], frame: false, nowT: "슬랙에 Lively를 추가해 주세요", calls: 0, pages: 0, starts: 0 }, "★ 누르기 전에 주소를 받거나 화면을 열었다");
-  assert.deepEqual(r.open, { on: true, phase: "wait", go: null, more: ["브라우저 다시 열기"], frame: false, nowT: "브라우저에서 허용을 눌러 주세요", outs: [SLACK_RELAY], pages: 0, calls: ["slack"], extra: 0 }, "★ 평소 브라우저가 아니라 이 창에서 열렸다");
+  assert.deepEqual(r.before, { on: true, phase: "ask", go: "슬랙에 추가하기", more: ["나중에 할게요"], frame: false, nowT: "슬랙에 Lively를 추가해 주세요", calls: 0, pages: 0, starts: 0 }, "★ 누르기 전에 주소를 받거나 화면을 열었다");
+  assert.deepEqual(r.open, { on: true, phase: "wait", go: null, more: ["브라우저 다시 열기", "나중에 할게요"], frame: false, nowT: "브라우저에서 허용을 눌러 주세요", outs: [SLACK_RELAY], pages: 0, calls: ["slack"], extra: 0 }, "★ 평소 브라우저가 아니라 이 창에서 열렸다");
   assert.deepEqual(r.again, [SLACK_RELAY], "다시 열기가 브라우저를 다시 열지 않는다");
   assert.equal(r.unverified, 0, "★ 연결되기 전에 다음 일을 시작했다");
   assert.deepEqual(r.after, { on: false, calls: 2, start: [TEAMMATE], plan: ["app:slack:done", "agent:slack:doing"] }, "★ 앱으로 돌아왔는데 다음 단계로 넘어가지 않았다");
 });
 t("TL2CANCEL ★ 허용하지 않고 돌아오면 안내에 남아 다시 열 수 있다 — 이 앱 안에서 여는 길은 없다", () => {
   const r = got("tl2cancel");
-  assert.deepEqual([r.back.on, r.back.phase, r.back.more, r.back.frame, r.back.pages, r.back.starts, r.back.inapp], [true, "wait", ["브라우저 다시 열기"], false, 0, 0, 0]);
+  assert.deepEqual([r.back.on, r.back.phase, r.back.more, r.back.frame, r.back.pages, r.back.starts, r.back.inapp], [true, "wait", ["브라우저 다시 열기", "나중에 할게요"], false, 0, 0, 0]);
   assert.deepEqual(r.again, [SLACK_RELAY]);
 });
 t("TL2ERR 승인 주소를 못 받으면 안내에 까닭과 다시 시도가 서고, 다시 누르면 평소 브라우저로 나간다", () => {
@@ -4437,14 +4458,26 @@ t("TL1w ★ 손 흔드는 리브 — 손이 없는 몸 그림 위에서 손 그�
   for (const x of w) assert.ok(existsSync(path.join(ROOT, "public", x.src)), x.src + " 가 없다");
   assert.deepEqual(bare, ["media/liv-mascot.webp"], "★ 손 그림이 안 뜨면 손 없는 몸이 아니라 온전한 리브가 가만히 선다");
 });
-t("TL1c ★ 팀 창이 펴진 동안 뒤에는 가입 창 뒤와 같은 흐린 슬랙만 보인다 · 누를 수 없다 · [작게 보기] 면 걷히고 다시 펴면 또 가린다(원준 2026-12-24)", () => {
+t("TL1c ★ 팀 창이 펴진 동안 뒤에는 가입 창 뒤와 같은 흐린 슬랙만 보인다 · 누를 수 없다 · 돌아와도 그대로다(원준 2026-12-24)", () => {
   const c = got("tl1").cover;
   const { words, ...open } = c.open;
   assert.deepEqual(open, { cover: "true", scrim: true, veil: 0, slack: true, full: true, deco: ["true", "none", 0] }, "★ 창 뒤로 가져오기 화면이 비친다");
   assert.match(words, /우리 팀 검색[\s\S]*# 고객문의[\s\S]*#고객문의에 메시지 보내기/, "뒤 그림이 슬랙이 아니다");
   assert.deepEqual(c.pressed, c.open, "★ 뒤 그림을 눌렀더니 창이 접힌다");
-  assert.deepEqual({ cover: c.mini.cover, scrim: c.mini.scrim, slack: c.mini.slack }, { cover: "false", scrim: false, slack: false }, "★ 창을 접었는데 원래 화면이 가려져 있다");
   assert.deepEqual(c.back, c.open);
+});
+t("TL7 ★ 팀 창에는 [작게 보기] 가 없다 · 떠났다 돌아와도 접히지 않는다(원준 2026-12-24 «작게보기 싹 다 빼버려»)", () => {
+  assert.deepEqual(got("tl1").noMini, { btn: false, words: false, back: { sheet: true, strip: false } });
+});
+t("TL7b ★ 슬랙 칸의 [나중에 할게요] — 확인에서 되돌리면 그대로, 끝내면 처음 설정이 끝나고 홈이다 · 다시 열면 띠에서 이어 한다", () => {
+  const r = got("tl7");
+  assert.deepEqual(r.first, ["나중에 할게요"]);
+  assert.match(String(r.asked), /처음 설정을 여기서 끝낼까요\?[\s\S]*끝내기/);
+  assert.deepEqual(r.stay, { sheet: true, slack: true, posts: 0, done: 0 }, "★ 되돌렸는데 창이 닫혔거나 처음 설정이 끝났다");
+  assert.deepEqual(r.left, { posts: 1, done: 1, hash: "#/" }, "★ 끝냈는데 홈으로 가지 않는다");
+  assert.deepEqual(r.strip, { sheet: false, strip: true, cover: "false" }, "★ 나중에 하겠다고 했는데 가져오기를 열면 팀 창이 다시 덮는다");
+  assert.deepEqual(r.open, { sheet: true, slack: true, mini: false });
+  assert.deepEqual(r.fold, { ask: false, sheet: false, strip: true });
 });
 t("TL5g ★ Claude 승인 화면 그림이 실제 화면과 같다 — 제목 · 용도 일곱 줄 · 승인 · 거절 · 로그인 계정(원준 2026-12-24 캡처)", () => {
   const { consent: c, guide } = got("tl5");
@@ -4460,13 +4493,13 @@ t("TL1j [초대하기] 를 누르면 걷히고 왼쪽 칸이 돌아온다 — �
   assert.deepEqual({ on: r.after.on, sheetIntro: r.after.sheetIntro, left: r.after.left, pick: r.after.pick }, { on: false, sheetIntro: "false", left: true, pick: true });
   assert.deepEqual({ on: r.again.on, pick: r.again.pick }, { on: false, pick: true }, "★ 한 번 넘긴 첫 카드가 다시 섰다");
 });
-t("TL3m ★ 도구를 고르고 창을 접었다 — 접힌 채 연결이 끝나도 설문이 선다 · 건너뛴 도구는 창을 닫을 때 다시 시작하지 않는다", () => {
+t("TL3m ★ 도구를 연결하는 중에 화면을 떠났다 와도 창이 그대로다 — 끝나거나 건너뛰면 설문이 선다 · 도구를 다시 시작하지 않는다", () => {
   const r = got("tl3m");
   for (const k of ["done", "skip"]) {
     assert.equal(r[k].stage, "tools", k);
-    assert.deepEqual(r[k].mini, { sheet: false, bar: true, plan: ["app:notion:doing"], starts: 1 }, k + " — 접으면서 고른 도구를 맡기지 않았다");
+    assert.deepEqual(r[k].run, { sheet: true, bar: false, mini: false, plan: ["app:notion:doing"], starts: 1 }, k + " — 고른 도구를 맡기지 않았거나 [작게 보기] 가 있다");
+    assert.deepEqual(r[k].back, { sheet: true, bar: false, plan: ["app:notion:doing"], starts: 1 }, "★ " + k + " — 돌아오니 창이 접혀 있거나 도구를 다시 시작했다");
     assert.deepEqual(r[k].after, { sheet: true, stage: "survey", celeb: false, starts: 1 }, "★ " + k + " — 도구 차례가 끝났는데 설문이 서지 않았다");
-    assert.deepEqual(r[k].closed, { sheet: false, celeb: true, starts: 1 }, "★ " + k + " — 창을 닫았는데 도구 연결이 다시 시작됐다");
   }
 });
 t("TL4 ★ 평소 가져오기의 차례는 종전 모양 — 팀 표시 · 3판 토큰 · 세 칸 막대 · AI 칸 없음", () => {
