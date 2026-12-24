@@ -40,6 +40,10 @@ const regenAgentsForList = async (listId: number | null) => {
 import { projectNameFromAgent } from "../v6/project-name.js";
 import { AUTO_CREATED_MARK, withoutFirstPromptQuote } from "../project/first-prompt-project.js";
 import { executionSessionProject } from "../v6/execution-session-store.js";
+import { currentTenant } from "../org/tenant-context.js";
+import { createAutoProject } from "../project/auto-project.js";
+import { setSessionProject } from "../terminal/session-project-routes.js";
+import { isExternalExecutionSessionId } from "../org/auth/agent-identity.js";
 import { sessionsOfTasks } from "../v6/session-task.js";
 import { purgeDeleted } from "../v6/trash-store.js";   // #3778 — 프로젝트 완전 삭제 = 감사 스냅샷 본문까지
 import { auditOrgContent } from "../v6/content-audit.js";
@@ -548,6 +552,24 @@ const projectCreateV6: Capability = {
     //  같은 표식이 초안(#4170)의 입구다 — 기계가 이름을 지은 껍데기는 초안으로 태어나 목록 기본 뷰에서 따로 선다.
     //  초대제(#5598) — access 를 안 주면 createProject 가 워크스페이스의 새 프로젝트 공개 방식을 따른다(첫 지시 자동 생성 경로와 한 규칙).
     const { access, ...createInput } = input;
+    if (name_source === "rule" && ctx?.source !== "mcp" && input.list_id == null && input.follow_up == null) {
+      //  임시 이름은 서로 다른 일이라도 같을 수 있다(28자에서 자른 링크 · «계속해»). 이름으로 합치면 30초 안에 연 두 세션이 한 프로젝트를 나눠 쓴다.
+      //  지식 추천은 싣지 않는다 — 부르는 쪽이 훅이라 읽을 사람이 없고, 그 계산이 응답을 훅의 제한시간 밖으로 민다.
+      const sid = String(ctx?.session ?? "").trim();
+      const owner = user?.userId || user?.email || "";   // setSessionProject 의 소유자 식별과 같아야 한다
+      const made = await createAutoProject(sid && `${currentTenant()?.id ?? ""}|${owner}|${sid}`, {
+        current: async () => {
+          const pid = owner ? (await executionSessionProject(sid, owner))?.project_id : null;
+          return pid ? (await getProjectRow(pid)) ?? null : null;
+        },
+        create: () => createProject({ ...createInput, name_source, draft: true, dedupe: false,
+          ...(access ? { invite_only: access === "invite" } : {}) }, writeCtx),
+        bind: (pid) => setSessionProject(user, sid, pid, { externalSelf: isExternalExecutionSessionId(sid) }),
+        remove: (pid) => deleteProject(pid, writeCtx),
+      });
+      if (made.created) await regenAgents(made.project.id);
+      return made;
+    }
     const project = await createProject({ ...createInput, name_source, draft: name_source === "rule",
       ...(access ? { invite_only: access === "invite" } : {}) }, writeCtx);
     if (input.follow_up != null) await linkProjectEdge(project.id, input.follow_up, "follow_up", writeCtx); // new --follow_up--> 선행

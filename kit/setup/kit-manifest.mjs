@@ -44,6 +44,7 @@ export const HOOK_SCRIPTS = [
   "hook-skip.mjs",             // #6793 — run-custom 이 import 하는 모듈(할 일이 없는 조직 훅을 띄우지 않는 판정)
   "effect-gate.mjs",           // #6704 — run-custom 이 import 하는 모듈(끊긴 컴퓨터를 중앙이 이어받을 때 바깥 동작이 두 번 나가지 않게)
   "nested-run.mjs",            // #6123 — 사람 세션 안의 비대화 실행 판정 — work-flag · run-custom 과 MCP 프록시(../hooks/ 로 찾아온다)가 쓴다
+  "claude-lineage.mjs",        // 창 안에서 바뀐 대화 id 와 원래 대화 — run-custom 이 적고 MCP 프록시(../hooks/ 로 찾아온다)가 읽는다
   "opencode-plugin.js",
   "antigravity-adapter.mjs",
   "grok-adapter.mjs",

@@ -91,7 +91,8 @@ export function codexSubcommand(args, { joined = false } = {}) {
   if (joined) {
     if (args.length === 1) return "";
     const a1 = String(args[1]);
-    return a1.startsWith("-") ? null : a1;
+    if (!a1.startsWith("-")) return a1;
+    return args[args.length - 1] === "app-server" ? "app-server" : null;   // 맨 끝일 때만 — 가운데 있으면 프롬프트 속 낱말일 수 있다
   }
   for (let i = 1; i < args.length; i++) {
     const a = String(args[i]);
@@ -278,6 +279,27 @@ export function nestedRun({ harnessId, payload = null, env = process.env, readHe
     if (prev) return false;
   }
   return true;
+}
+
+/**
+ * 라이블리가 띄우지 않은 자리(박스 밖)에서 **AI 나 스크립트가 띄운 실행**인가 — 사람이 말을 거는 세션이 아니라 조직 훅이 비켜서야 한다.
+ *  nestedRun 은 박스 안만 본다. 박스 밖에서 Claude 가 Codex 플러그인으로 시킨 리뷰의 지시문은 사람의 첫 지시가 아니다.
+ *   · 비대화 실행의 긍정 신호가 있다(positivelyHeadless — `codex exec` · `claude -p`)
+ *   · Codex 가 화면 없는 서버(`codex app-server`)로 돌고 Claude 의 자식 표식(CLAUDECODE=1)을 물려받았다. 표식만으로는 부족하다 —
+ *     Claude 가 연 tmux 안에서 사람이 띄운 Codex 화면도 같은 표식을 갖는다.
+ *  모르면 false(사람 세션 쪽).
+ */
+export function unattendedRun({ harnessId, payload = null, env = process.env, readHead = readTranscriptHead, codexAncestor = defaultCodexAncestor, continuationOf = claudeContinuationOf } = {}) {
+  if (String(env?.LIVELY_SESSION_ID ?? "").trim() || String(env?.LIVELY_SESSION_KIND ?? "").trim()) return false;
+  const id = String(harnessId || "").trim().toLowerCase();
+  if (id === "codex" && String(env?.CLAUDECODE ?? "") === "1") {
+    let sub = null;
+    try { sub = codexAncestor(); } catch { sub = null; }
+    if (sub === "app-server") return true;
+  }
+  if (!positivelyHeadless(id, payload, env, readHead, codexAncestor)) return false;
+  if (id !== "claude") return true;
+  try { return !continuationOf(payload); } catch { return true; }
 }
 
 /** 조직 훅에 넘길 env — 안쪽 실행이면 세션 종류를 `nested` 로 바꿔 «사람의 작업 세션» 판정(isWorkSessionEnv)이 비켜서게 한다. */

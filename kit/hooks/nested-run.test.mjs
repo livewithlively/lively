@@ -25,7 +25,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
-import { nestedRun, positivelyHeadless, orgHookEnv, codexSubcommand, codexAncestorSubcommand, procInfo } from "./nested-run.mjs";
+import { nestedRun, positivelyHeadless, orgHookEnv, codexSubcommand, codexAncestorSubcommand, procInfo, unattendedRun } from "./nested-run.mjs";
 import { offlineLivelyEnv } from "../testlib/os-sandbox.mjs";
 
 let pass = 0, fail = 0;
@@ -190,6 +190,19 @@ if (process.platform === "darwin" || process.platform === "linux") {
     const appSrv = asCodex("app-server");
     ok(execSub === "exec" && appSrv === "app-server", "P4 ★진짜 계보 — 부모 [codex, exec, --json] → exec · [codex, app-server] → app-server", { execSub, appSrv });
   } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+
+// U — 박스 밖에서 AI·스크립트가 띄운 실행(unattendedRun)
+{
+  const U = (harnessId, env, sub = null, head = "") => unattendedRun({ harnessId, payload: { transcript_path: head ? "/t" : null }, env, readHead: () => head, codexAncestor: () => sub, continuationOf: () => null });
+  ok(U("codex", { CLAUDECODE: "1" }, "app-server") === true, "U1 ★Claude 가 띄운 codex app-server(리뷰 플러그인 · 실사고) → 참");
+  ok(U("codex", { CLAUDECODE: "1" }, "") === false && U("codex", { CLAUDECODE: "1" }, null) === false, "U2 Claude 가 연 tmux 안의 사람 Codex 화면 · 모름 → 거짓");
+  ok(U("codex", {}, "app-server") === false, "U3 Codex 데스크톱 앱(표식 없음) → 거짓");
+  ok(U("codex", {}, "exec") === true, "U4 박스 밖 codex exec → 참");
+  ok(U("claude", { CLAUDE_CODE_ENTRYPOINT: "sdk-cli" }) === true && U("claude", { CLAUDE_CODE_ENTRYPOINT: "cli", CLAUDECODE: "1" }) === false, "U5 claude -p → 참 · 대화형 → 거짓");
+  ok(U("codex", { ...BOX, CLAUDECODE: "1" }, "app-server") === false, "U6 박스 안은 nestedRun 의 몫 → 거짓");
+  ok(codexSubcommand("codex -c a=b app-server".split(" "), { joined: true }) === "app-server" && codexSubcommand("codex -c a=b exec x".split(" "), { joined: true }) === null, "U7 맥 — 옵션 뒤 app-server 는 알아보고 exec 는 종전대로 모름");
+  ok(codexSubcommand("codex -c a=b app-server 로그 봐줘".split(" "), { joined: true }) === null, "U8 맥 — 프롬프트 속 낱말은 하위 명령이 아니다");
 }
 
 console.log(`\nnested-run tests: ${pass} passed${fail ? `, ${fail} FAILED` : ""}`);
