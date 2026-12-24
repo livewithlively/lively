@@ -12,7 +12,8 @@ const project = {
   invites: [], projectId: 123,
 };
 
-for (const runtime of ["terminal", "app-server"]) {
+{
+  const runtime = "terminal";
   test("psmux가 코덱스 설정을 빠짐없이 받아 첫 입력과 후속 입력을 같은 곳에 보낸다 (" + runtime + ")", async () => {
     const commands = sessionMetaCmds(id, { ...project, runtime });
     const calls = tmuxBatchPlan(commands, bin);
@@ -26,10 +27,7 @@ for (const runtime of ["terminal", "app-server"]) {
     const first = createdCodexStamp(id, { id, harness: "codex", runtimeRaw: runtime });
     assert.equal(first, runtime);
     for (const stamp of [first, options.get("@box_runtime")]) {
-      await deliverPromptToNode({ harness: options.get("@box_harness")!, stamp, env: {} }, {
-        inject: async () => { sent.push("terminal"); },
-        chatSend: async () => { sent.push("app-server"); return { ok: true }; },
-      });
+      await deliverPromptToNode({ harness: options.get("@box_harness")!, stamp }, async () => { sent.push("terminal"); });
     }
     assert.deepEqual(sent, [runtime, runtime]);
   });

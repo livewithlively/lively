@@ -47,7 +47,7 @@ const FRAME = `<!doctype html><meta charset="utf-8"><script>
   var id = new URLSearchParams(location.search).get('session');
   var say = function (o) { parent.postMessage(Object.assign({ id: id }, o), location.origin); };
   window.gone = function () { say({ type: 'lively-term-gone', restorable: true, canRestore: true }); };
-  say({ type: 'lively-term-status', text: '연결됨', cls: 'ok', paneShell: false });
+  say({ type: 'lively-term-status', text: '연결됨', cls: 'ok' });
   setTimeout(function () { say({ type: 'lively-term-painted' }); }, 200);
 </script>`;
 
@@ -118,7 +118,7 @@ async function PAGE_MAIN() {
   const row = (id, o = {}) => {
     const at = o.at || "", alive = o.alive !== false;
     return { id, label: "세션", live: true, alive, node: at || null, owned: o.owned !== false, stateKey: alive ? "idle" : "restorable", stateLabel: alive ? "대기" : "중단됨", projectId: null, projectName: "",
-      raw: { harness: "claude", chatMode: "tmux", agentState: "idle", claudeSessionId: "u-" + id, ...(alive ? {} : { restorable: true }), ...(at ? { node: { id: at, name: NAMES[at], online: o.online !== false } } : {}) } };
+      raw: { harness: "claude", agentState: "idle", claudeSessionId: "u-" + id, ...(alive ? {} : { restorable: true }), ...(at ? { node: { id: at, name: NAMES[at], online: o.online !== false } } : {}) } };
   };
   const vis = (e) => !!e && !e.hidden && e.getClientRects().length > 0;
   const toasts = () => document.getElementById("toasts").textContent;

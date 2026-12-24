@@ -22,7 +22,7 @@
 //  · 하네스: claude · codex · antigravity(agy). grok·opencode 는 제외(옛 회수 방식 유지 — grok 은 같은 대화 이어 열기 불가, opencode 는 대화
 //    파일 없음, T2). codex·agy 는 **대화 id 매핑이 있을 때만**(상민님 2026-10-15 · T2 조건) — 매핑 없이 끄면 다시 열 때 `resume --last`·
 //    `--continue` 가 옆 세션 대화를 잡는다. claude 도 매핑이 없으면 빈 피커에 갇힐 수 있어 같은 조건을 건다.
-//  · codex app-server·대화 런타임(chat) 세션은 pane 이 셸이라 이 판정의 재료(화면·훅)가 다르다 — 제외.
+//  · 없앤 대화 모드로 열린 채 남은 세션은 pane 이 셸이라 이 판정의 재료(화면·훅)가 없다 — 제외(terminal/legacy-chat-session.ts).
 //
 // ── ⚠ 파괴적 갈래다(#2258) ─────────────────────────────────────────────────────────────────────────
 //  이 모듈은 tmux 세션을 죽인다. 그래서 **모르면 안 끈다**가 모든 갈래의 기본값이다: 관측 못 한 행 · 보는 중인지 모름(게이트웨이가 막 뜸) ·
@@ -38,7 +38,7 @@ import { tenantSlug, STOP_RULE_HARNESSES } from "../terminal/catalog.js";
 import { tmuxInSessionContainer } from "../terminal/session-tmux.js";
 import { healTinyWindow, WINDOW_HEAL_SETTLE_MS } from "../terminal/window-heal.js";
 import { viewState, PRESENCE_TTL_MS, type ViewState } from "../terminal/session-presence.js";
-import { codexChatMode } from "../terminal/codex-chat-mode.js";
+import { openedInChatMode } from "../terminal/legacy-chat-session.js";
 import { harnessIo } from "../terminal/harness-io/adapter.js";
 import {
   captureOf, draftFromScreen, questionFromScreen, questionItemFromScreen, questionTabs, screenAsks, screenRunning, clampDraft,
@@ -75,8 +75,8 @@ export interface StopFacts {
   kind: string;
   /** 하네스 대화 id 를 아나(이어 열기 좌표) */
   convMapped: boolean;
-  /** 대화가 어디서 도나 — tui(pane 의 하네스) · app-server(codex) · chat(대화 런타임) */
-  runtime: "tui" | "app-server" | "chat";
+  /** 대화가 어디서 도나 — tui(pane 의 하네스) · chat(없앤 대화 모드로 열린 채 남은 세션) */
+  runtime: "tui" | "chat";
   agentState: string;
   working: boolean;
   harnessWorking: boolean;
@@ -251,8 +251,6 @@ export function sessionsUnderStopRule(
 
 /** 목록 행 + 장부 행 → 판정 재료. 장부 행은 종류·대화 id 만 본다(옛 회수기는 id 만 든 행을 넘길 수 있다 — 그러면 «대화 id 없음»). */
 export function stopFactsOf(s: SessionInfo, st: Partial<Pick<SessionState, "kind" | "claude_session_id">> | undefined, managedIds: ReadonlySet<string>): StopFacts {
-  const appServer = codexChatMode({ harness: s.harness, stamp: s.runtimeRaw }) === "app-server";
-  const runtime = appServer ? "app-server" : s.runtimeChoice === "chat" ? "chat" : "tui";
   return {
     harness: s.harness || "",
     observed: (s as SessionInfo & { observed?: boolean }).observed !== false,
@@ -260,7 +258,7 @@ export function stopFactsOf(s: SessionInfo, st: Partial<Pick<SessionState, "kind
     hasState: !!st,
     kind: st?.kind || "human",
     convMapped: !!st?.claude_session_id,
-    runtime,
+    runtime: openedInChatMode({ harness: s.harness, stamp: s.runtimeRaw }) ? "chat" : "tui",
     agentState: String(s.agentState || ""),
     working: !!s.working,
     harnessWorking: !!s.harnessWorking,
@@ -475,7 +473,7 @@ export async function remindCentralSession(
   io: {
     owner?: (id: string) => Promise<string | null | undefined>;
     pending?: (id: string, text: string) => Promise<boolean>;
-    deliver?: (id: string, text: string, opts: { owner: string }) => Promise<unknown>;
+    deliver?: (id: string, text: string) => Promise<unknown>;
   } = {},
 ): Promise<void> {
   const owner = await (io.owner ?? (async (sid: string) => (await getSessionState(sid))?.owner))(id);
@@ -485,8 +483,8 @@ export async function remindCentralSession(
     logger.info({ id }, "하네스 종료 규칙: 같은 확인 글이 이미 큐에 있다 — 새로 넣지 않는다(#6174)");
     return;
   }
-  const deliver = io.deliver ?? (async (sid: string, t: string, opts: { owner: string }) => (await import("../terminal/deliver-prompt.js")).deliverPrompt(sid, t, opts));
-  await deliver(id, text, { owner });
+  const deliver = io.deliver ?? (async (sid: string, t: string) => (await import("../terminal/deliver-prompt.js")).deliverPrompt(sid, t));
+  await deliver(id, text);
 }
 
 function defaultDeps(): StopRuleDeps {

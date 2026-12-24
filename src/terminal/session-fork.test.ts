@@ -105,8 +105,7 @@ test("F7 태스크 — 같은 프로젝트의 진행 중 태스크만 물려받�
 
 // createSession 은 tmux 를 실제로 띄우는 함수라 여기서 부르지 않는다(실측은 PR 본문 — 두 하네스로 끝까지 돌렸다).
 //  대신 **이 기능이 조용히 죽는 두 자리**를 글자로 못 박는다(리뷰 지적): ① fork 가 이어받기보다 앞서 argv 에 실리는가
-//  ② fork 면 pane 이 셸인 모드(app-server · 대화 런타임)로 안 가는가 — 가면 argv 가 만들어지고도 실행되지 않는다.
-test("F8 createSession — fork 는 이어받기보다 앞서고, pane 이 셸인 모드로 가지 않는다", () => {
+test("F8 createSession — fork 는 이어받기보다 앞선다", () => {
   const here = path.dirname(fileURLToPath(import.meta.url));
   const file = [path.join(here, "sessions.ts"), path.join(here, "..", "..", "src", "terminal", "sessions.ts")].find((p) => fs.existsSync(p));
   assert.ok(file, "sessions.ts 원문을 찾지 못했다");
@@ -115,8 +114,6 @@ test("F8 createSession — fork 는 이어받기보다 앞서고, pane 이 셸�
   const iResume = src.indexOf("} else if (input.resume) {");
   assert.ok(iFork > 0 && iResume > iFork, "fork 분기가 resume 분기 앞에 있어야 한다");
   assert.ok(src.slice(iFork, iResume).includes("harness.forkArgv(input.fork)"), "fork 분기가 하네스의 복제 argv 를 싣는다");
-  assert.ok(/const chatMode = \(input\.loginFor \|\| input\.fork\) \? "tmux"/.test(src), "fork 면 codex 도 터미널 TUI 로 뜬다");
-  assert.ok(/const chatRuntime = !input\.loginFor && !input\.fork && /.test(src), "fork 면 대화 런타임으로 가지 않는다");
 });
 
 // ── 2026-09-28 매니지드 실측: 사람 PC 노드의 Claude Code 세션은 말을 주고받기 전에도 복제가 받아들여졌고,
