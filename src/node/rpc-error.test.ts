@@ -94,7 +94,7 @@ test("offlineWhen 은 msg==='node-offline' 이면 호출되지 않는다(원문 
 });
 
 test("그 컴퓨터에 자리가 없다(#6824) — 브로커의 거절을 503 과 화면이 가를 값으로 바꾼다 · 맵에 없으면 종전대로 502", () => {
-  const msg = "세션 컨테이너를 확보하지 못해 세션 생성을 취소했습니다: 400 LVLY_NODE_CAPACITY: 노드 메모리 용량 부족 — 이미 약속 5000MB";
+  const msg = "세션 컨테이너를 확보하지 못해 세션 생성을 취소했습니다: 세션 컨테이너 확보 실패(훅 종료코드 1): lvly session-ensure-relay: 브로커가 거절했다(400): LVLY_NODE_CAPACITY: 노드 메모리 용량 부족 — 이미 약속 1920MB + 요청 640MB = 2560MB > 예산 2311MB";
   const e = translateNodeRpcError(msg, { ...relayMap, full: { text: "메모리가 없습니다.", node: NODE } });
   assert.deepEqual([e.status, e.message, e.body], [503, "메모리가 없습니다.", { code: COMPUTER_FULL, node: NODE }]);
   assert.deepEqual(hit(msg, relayMap), { status: 502, message: `노드에서 실행 실패: ${msg}` });

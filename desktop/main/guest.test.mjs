@@ -131,7 +131,7 @@ function machine({ boot = () => true, readiness = HOST, folder = (p) => ({ ok: t
     c.stdin.on("end", () => { m.log.push(["끔"]); setImmediate(() => c.stop(0)); });
     c.stdin.on("data", (d) => { buf += d; for (let i; (i = buf.indexOf("\n")) >= 0;) { const q = JSON.parse(buf.slice(0, i)); buf = buf.slice(i + 1); step(q); } });
     const step = (q) => {
-      if (q.kernel) { c.kernel = q.kernel; m.specs.push(q); m.onBoot?.(); m.log.push(["켬", q.kernel, q.data]); m.vms.push(c); const why = m.refuse?.(q); if (why) say({ host: { event: "failed", reason: why } }); if (!boot(++m.boots, q) || why) return setImmediate(() => c.stop(1)); return say(m.broken ? { event: "failed", reason: m.broken } : { event: "ready" }); }
+      if (q.kernel) { c.kernel = q.kernel; m.specs.push(q); m.onBoot?.(); m.log.push(["켬", q.kernel, q.data]); m.vms.push(c); const why = m.refuse?.(q); if (why) { say({ host: { event: "started", cpus: q.cpus, memoryMb: q.memoryMb } }); say({ host: { event: "stopped", error: why } }); } if (!boot(++m.boots, q) || why) return setImmediate(() => c.stop(1)); return say(m.broken ? { event: "failed", reason: m.broken } : { event: "ready" }); }
       if (q.host === "share") { m.log.push(["호스트 공유", q.shares.map((s) => s.tag)]); return say({ host: { event: "shared", folders: q.shares.map((s) => (m.shareFails.has(s.path) ? { tag: s.tag, ok: false, reason: "folder-unavailable" } : { tag: s.tag, ok: true, source: `virtiofs:${s.tag}` })) } }); }
       m.log.push([q.op, q.args]);
       if (m.guestFails.has(q.op)) return say({ id: q.id, ok: false, error: "실패" });
@@ -234,7 +234,7 @@ test("재시작을 기다리는 동안 미리 받는다 ★ 승인만 남았을 
   c.pass(600_000); await c.g.tick(); await c.g.wake(); assert.equal(told, 1, "켤 때마다 알린다");
 });
 test("메모리를 다 잡지 못하면 ★ 줄여서 켠다 · 다른 까닭이면 줄이지 않는다 · 다음에는 다시 제 크기로 켠다", async () => {
-  const m = machine(), tried = () => m.specs.splice(0).map((q) => q.memoryMb / 1024); let left = 6; m.refuse = (q) => (q.memoryMb > left * 1024 ? "start: exit status 1 cannot set up guest memory 'pc.ram': The paging file is too small for this operation to complete." : "");
+  const m = machine(), tried = () => m.specs.splice(0).map((q) => q.memoryMb / 1024); let left = 6; m.refuse = (q) => (q.memoryMb > left * 1024 ? `exit status 1 C:\\guest\\files\\qemu\\LivelySandbox.exe: Cannot set up ${q.memoryMb / 1024} GiB of guest memory 'pc.ram'` : "");   // Windows Server 2022의 QEMU 11.2가 실제로 한 말이다
   const x = guestOn(m); await x.g.setAccount(KIM); assert.equal(await x.g.enable(), true); assert.deepEqual(tried(), [8, 6]); assert.deepEqual([x.g.state().size.memoryMb, x.g.state().memory.gb], [6144, 8], "지금 켜진 크기와 고른 크기를 따로 말한다");
   await x.g.disable(); left = 1; assert.equal(await x.g.enable(), false); assert.deepEqual([...new Set(tried())], [8, 6, 4, 3]); assert.equal(x.g.state().reason, "start-failed"); left = 8; assert.equal(await x.g.enable(), true); assert.deepEqual(tried(), [8]);
   const n = machine({ boot: (i) => i > 2 }), y = guestOn(n); await y.g.setAccount(KIM); assert.equal(await y.g.enable(), true); assert.deepEqual(n.specs.map((q) => q.memoryMb), [8192, 8192, 8192]);
