@@ -274,6 +274,8 @@
 @media (prefers-reduced-motion: reduce) { .st-sw, .st-sw::after, .st-fb .st-i { transition: none; } }
 /* 알림은 저장 줄과 창 아래 단추를 가리지 않게 그 위에 뜬다 */
 body:has(.st-svb:not([hidden]), .st-side .st-dft) #toasts { bottom: 88px; }
+/* 옆 창이 열려 있으면 창 바깥 왼쪽에 뜬다. 창 맨 아래의 [삭제]를 가리지 않게 */
+@media (min-width: 1100px) { body:has(.st-side .st-dbx) #toasts { right: 704px; bottom: 24px; } }
 
 /* 스킬과 훅: 배정 줄 묶음(상자 밖에 놓이면 제 상자를 그린다), 본문 보기, 훅이 남긴 글, 좁은 화면에서 접는 곁말 */
 .st-x-c-b:not(:last-child) { margin-bottom: 32px; }
