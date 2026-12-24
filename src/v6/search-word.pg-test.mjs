@@ -57,11 +57,15 @@ const WORDS = ["markused", "markUsed", "MARK", "연결", "db연결", "DB연결",
 }
 {
   //  씨앗을 박은 난수 — 실패하면 같은 글로 다시 돌릴 수 있다. 소문자가 영문이 되는 두 글자(U+212A · U+0130)는 넣지 않는다(containsWord 주석의 알려진 차이).
-  let seed = 6820; const rnd = (n) => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed % n; };
+  //  곱셈은 Math.imul 로 한다 — 그냥 곱하면 2^53 을 넘어 아래 비트가 사라지고, 한 글자 낱말만 나온다.
+  let seed = 6820; const rnd = (n) => { seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff; return (seed >>> 16) % n; };
   const ABC = [..."aAbBkKiIsSzZ019 _%\\-./#()[]{}\"'가각힣연결검색을를은는éÉñÑдДßẞａＡⓐⒶφΦ日カ😀·—\n"];
   const texts = Array.from({ length: 400 }, () => Array.from({ length: 3 + rnd(40) }, () => ABC[rnd(ABC.length)]).join(""));
   const flip = (s) => [...s].map((c) => (rnd(2) ? c.toUpperCase() : c.toLowerCase())).join("");
   const words = Array.from({ length: 240 }, () => { const cs = [...texts[rnd(texts.length)]], i = rnd(cs.length); return flip(cs.slice(i, i + 1 + rnd(4)).join("")); });
+  const kinds = { 서로_다른: new Set(words).size, 여러_글자: words.filter((w) => [...w].length > 1).length, 대문자: words.filter((w) => w !== w.toLowerCase()).length, 새_식: words.filter((w) => grepWhere(["x"], { mode: "tokens", tokens: [w] }, []).includes("strpos")).length };
+  chk("W4 낱말이 고루 섞였다 — 여러 글자 · 대문자 · 새 식과 ILIKE 로 가는 것이 모두 넉넉하다",
+    kinds.서로_다른 > 150 && kinds.여러_글자 > 120 && kinds.대문자 > 50 && kinds.새_식 > 60 && words.length - kinds.새_식 > 60, JSON.stringify(kinds));
   const diff = []; let hits = 0;
   await Promise.all(Array.from({ length: 6 }, async (_, k) => {
     for (let j = k; j < words.length; j += 6) {
