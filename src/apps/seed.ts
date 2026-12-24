@@ -58,9 +58,12 @@ const realSeedDeps: SeedDeps = { getApp, installLoadedApp, setAppBuiltinVersion,
 //   · inbox(「확인할 것」, #6578) — 앱이라는 개념으로 있을 이유가 없다. 화면(#/inbox)은 홈의 종이 여는 OS 표면으로 남는다(web/v2/shell-surfaces.ts).
 //     알림은 앱이 아니라 알림 표(org_app_notification)에 산다 — 외래키가 없고 회수 코어(remove-run.ts)가 건드리지 않아 이력은 그대로다
 //     (seed-retire-inbox.pg-test.mjs). 워크스페이스가 꺼 둔(enabled false) 행도 같은 판정으로 회수된다(켜짐은 판정에 들어가지 않는다).
+//   · browser(「웹 브라우저」, #6690) — 웹은 세션 곁칸의 [웹] 에서만 연다(원준 2026-12-23 «그냥 곁칸에만 존재하면됨»). 확장 관리는 그 칸으로 옮겼다.
+//     곁칸의 탭과 로그인은 이 앱의 행이나 표에 있지 않아 회수해도 그대로다. 앱 표(북마크 · 방문 기록)는
+//     여러 워크스페이스가 함께 쓰는 공유 스키마에 있어 회수가 지우지 않는다 — 행은 그 자리에 남는다(seed-retire-browser.pg-test.mjs).
 //  ⚠ «폴더에 없는 builtin 은 전부 회수» 로 일반화하지 않는다 — 폴더가 통째로 빠진 배포(seed-shipped.test.ts 가 막는 사고)에서
 //   빌트인 앱 전부를 지우게 된다. 지울 앱은 이름으로 적는다.
-export const RETIRED_BUILTIN_APPS: readonly string[] = ["hello", "inbox"];
+export const RETIRED_BUILTIN_APPS: readonly string[] = ["hello", "inbox", "browser"];
 
 /**
  * 은퇴한 빌트인 앱을 회수할지 — 순수 판정.

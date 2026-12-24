@@ -74,7 +74,7 @@ export const SHELL_SURFACES: Record<string, ShellSurface> = {
  *  앱(builtin AppPackage)으로 만든다 — 가드가 개수를 지켜본다.
  */
 export const CLASSIC_BACKLOG = [
-  // 'web' 은 browser builtin 앱으로 옮겨 여기서 빠졌다(2026-08-25) — 백로그가 줄어든 첫 항목.
+  // 'web' 은 여기서 빠졌다 — 웹은 세션 곁칸의 [웹] 에서만 연다(#6690).
   "dashboard", "terminal", "projects2", "knowledge", "context", "sessions", "system",   // 'learn' 은 native 앱으로 옮겨 빠졌다(#4179, 2026-09-27)
 ] as const;
 

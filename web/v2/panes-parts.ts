@@ -16,7 +16,7 @@ import { authDownload, upDropZone, upFromInput, upSend, upToast, type UpItem } f
 import { confirmDialog } from '../ui-primitives.js';
 import { touchOnly } from '../lib/touch-only.js';   // #6197 — 손가락 기기는 자동 커서를 두지 않는다
 import { mountProjectChat, type ProjectChatHandle } from '../project-chat.js';
-import { hasBrowserSurface } from './browser-surface.js';
+import { extBridge, hasBrowserSurface, openExtensions } from './browser-surface.js';
 import { remoteWebPart } from './remote-web.js';
 import { EMBEDDED } from './embed.js';
 import { normWebUrl, webTabIcon, webTabName } from './web-url.js';
@@ -1155,9 +1155,13 @@ export function liveWebPart(ctx: LiveWebCtx, options?: DockOptions): Part {
     e.preventDefault();
     dlgAnswer(a === 'accept');
   };
+  //  확장을 더하고 빼는 문(#6690) — 「웹 브라우저」 앱을 없애면서 이 칸으로 옮겼다. 빈 탭과 우클릭 메뉴에 둔다: 주소줄은 좁고, 확장은 어쩌다 한 번 만진다.
+  const ext = options?.temporary ? null : extBridge();
   const empty = el('div', { class: 'pn-web-empty' },
     el('p', { class: 'pn-web-empty-h', text: '주소를 넣으면 이 칸에서 열립니다.' }),
-    el('p', { class: 'pn-web-empty-p', text: options?.temporary ? '메일에서 인증을 마친 뒤 연결 화면 탭으로 돌아가세요.' : '이 세션의 AI 도 이 탭을 같이 씁니다. 사이트에 로그인해 두면 AI 가 그 로그인으로 일해요.' }));
+    el('p', { class: 'pn-web-empty-p', text: options?.temporary ? '메일에서 인증을 마친 뒤 연결 화면 탭으로 돌아가세요.' : '이 세션의 AI 도 이 탭을 같이 씁니다. 사이트에 로그인해 두면 AI 가 그 로그인으로 일해요.' }),
+    ext ? el('button', { class: 'btn-text pn-web-empty-ext', type: 'button', text: '확장 관리', title: '웹 탭에 쓸 확장을 설치하거나 제거합니다.',
+      onclick: (e: Event) => void openExtensions(e.currentTarget as HTMLElement, ext) }) : null);
   bindCtx(root, () => {
     const u = tab().url || input.value || '';
     return {
@@ -1170,6 +1174,7 @@ export function liveWebPart(ctx: LiveWebCtx, options?: DockOptions): Part {
         { label: '새 창에서 열기', icon: 'open', off: !u, run: () => window.open(u, '_blank', 'noopener') },
         { label: '주소 복사', icon: 'copy', off: !u, run: () => void copyText(u).then((ok) => { if (ok) toast('주소를 복사했어요'); }) },
         { label: '주소 입력', icon: 'pen', run: () => { input.focus(); input.select(); } },
+        ...(ext ? [{ sep: true, label: '' }, { label: '확장 관리', icon: 'apps', run: () => void openExtensions(openTab, ext) }] : []),   // #6690
       ],
     };
   });
@@ -2080,7 +2085,7 @@ function appsPart(ctx: PartCtx): Part {
       return;
     }
     root.replaceChildren(el('div', { class: 'pn-apps-grid' }, ...apps.map((a) => {
-      const hasUi = hasAppScreen(a) || a.system?.renderer === 'browser';
+      const hasUi = hasAppScreen(a);
       const projectId = a.instances.project === 'global' ? null : ctx.id;
       //  붙일 수 있는 앱 = 세션 옆에 둘 화면이 있거나 AI 가 쓸 데이터가 있는 앱. 브라우저 같은 시스템 앱은 제 탭이 정본이다.
       const attachable = (hasAppScreen(a) || a.tables.length > 0) && !a.system;

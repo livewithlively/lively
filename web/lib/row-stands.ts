@@ -60,15 +60,6 @@ export function instHasState(inst: InstFacts | null | undefined): boolean {
   return Object.keys(st).length > 0;
 }
 
-/** 브라우저 인스턴스가 서 있는 호스트(`news.ycombinator.com`). 브라우저가 아니거나 주소가 없으면 ''.
- *  ⚠ `www.` 는 뗀다 — 목적이 «줄끼리 구분»이라, 모든 줄에 붙는 접두는 구분에 기여하지 않고 폭만 먹는다. */
-export function instBrowserHost(inst: InstFacts | null | undefined): string {
-  if (!inst || inst.renderer !== 'browser') return '';
-  const url = String((inst.state || {}).url || '').trim();
-  if (!url) return '';
-  try { return new URL(url).host.replace(/^www\./, ''); } catch { return ''; }
-}
-
 /** 홈 사이드바에서 **어떤 경우에도** 빼는 주소 — 고정(압정)·열어 둔 창도 이기지 못한다. 지금은 앱 인스턴스(`#/i/…`) 하나.
  *  rowStands 는 «두고 온 게 있나» 를 재는 자라 고정이 이기지만, 이건 «이 목록의 대상이 아니다» 라는 자라 먼저 본다. */
 export function homeRowExcluded(route: string): boolean {

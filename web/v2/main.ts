@@ -39,7 +39,7 @@ import { CLASSIC_PAGES, aliasRoute, appByKey, appFrame, noteAppUse, noteInstalle
 import { hasAppScreen } from '../lib/app-screen.js';   // #4485 후속 — 서버가 화면을 만드는 앱도 화면 앱
 import { writeLeftAt } from '../lib/console-phase.js';   // #4876 — 세션을 떠난 때(곁칸 «콘솔» 의 «다녀온 사이» 기준)
 import { instanceSideIcon, registerAppIcon } from './glass-icon.js';   // #4233 — 설치한 앱 줄의 그림을 런치패드와 맞춘다 · #4769 선언한 그림
-import { browserSurface, hasBrowserSurface } from './browser-surface.js';
+import { hasBrowserSurface } from './browser-surface.js';
 import { openProjPickModal, openProjPickPopover } from './proj-pick.js';   // 세션의 프로젝트 고르기 — 드롭다운·모달 두 그릇, 목록 한 벌
 import { readListFavMsg } from '../lib/list-fav.js';   // #3870 — 액자가 알려 온 리스트 즐겨찾기 변경
 import { HOSTING_GROUP, INVITED_GROUP, invitedRowStands } from '../lib/invited-up.js';   // #3870 — 홈 「초대받은 세션」·「초대한 세션」 층
@@ -102,12 +102,12 @@ import { projectPageHref, projectPageId } from '../lib/proj-page.js';   // #3870
 import { mountTips } from './tip.js';   // #5869 안 06 — 아이콘 단추의 이름표
 import { mountCtxMenus } from './ctx-registry.js';   // #3784 우클릭 메뉴 배선(표 data-ctx 를 읽는다)
 import { mountCtxShell } from './ctx-shell.js';     // #3784 셸이 아는 것(세션·프로젝트·앱·알림)의 메뉴   // 통합검색(⌘K) — 지식·프로젝트·자료·세션·세션이력 한 칸
-import { homeRowExcluded, instBrowserHost, rowStands, type InstFacts } from '../lib/row-stands.js';
+import { homeRowExcluded, rowStands, type InstFacts } from '../lib/row-stands.js';
 import { announceDeskTitlebar, mountTitlebar, type Titlebar } from './titlebar.js';      // 데스크톱 창 맨 윗줄(최소화·닫기와 같은 줄)을 탭 줄이 쓴다
 import { dismissAppUi, mountAppUiFrame, openAppUi, pushAppState } from './app-ui.js';
 import { ensureAppGrant, listSessionApps } from './app-session.js';
 import { appGrantReturn } from '../lib/app-address.js';   // #4482 동의 경유에서 돌아갈 앱 주소(열린 리다이렉트 방지)
-import { cachedAppInstance, closeAppInstance, createAppInstance, openInstalledApp, dismissedRefsOf, dismissSessions, ensureSessionAppInstance, ensureSingletonAppInstance, getAppInstance, listAppInstances, updateAppInstance, type AppInstanceRecord } from './app-instance.js';
+import { cachedAppInstance, closeAppInstance, openInstalledApp, dismissedRefsOf, dismissSessions, ensureSessionAppInstance, ensureSingletonAppInstance, getAppInstance, listAppInstances, type AppInstanceRecord } from './app-instance.js';
 import { keptSessionRefs, planDismissMigration, sessRowVerdict, verdictStands, withoutSessionKeys, type SessRowVerdict } from './sess-visibility.js';   // #3855·#3857 — 세션 행이 서는 규칙(순수)
 import { mountAppRuntimeView } from './app-runtime.js';
 import { activeNavKey } from './shell-surfaces.js';   // #1780 — 최상위 화면 대장(무엇이 앱이고 무엇이 OS 표면인가)
@@ -1707,12 +1707,7 @@ function titleFor(route: string): { title: string; noAside: boolean; state?: str
   }
   if (p === 'i') {
     const instance = cachedAppInstance(decodeURIComponent(segs[1] || ''));
-    //  ★ 인스턴스 이름은 **앱 이름이 아니라 그 인스턴스가 든 것**이다(#3778 3차, 원준 2026-09-10).
-    //   종전엔 `instance.title`(= 앱 제목)을 그대로 써서, 브라우저를 셋 열면 목록에 「웹 브라우저」가
-    //   **셋 다 같은 글자로** 섰다 — 서로 구분이 안 되니 셋 다 잡동사니로 읽힌다.
-    //   주소는 실제로 갱신되므로(300ms 디바운스 updateAppInstance) 호스트 이름이 그 줄의 정체다.
-    const host = instBrowserHost(instFacts(decodeURIComponent(segs[1] || "")));
-    return { title: host || instance?.title || instance?.app?.title || '앱', noAside: true };
+    return { title: instance?.title || instance?.app?.title || '앱', noAside: true };
   }
   //  프로젝트 화면은 **어느 프로젝트인가**가 곧 이름이다(#1883) — 여러 개 열면 전부 '프로젝트'라 서로 구분되지 않는다.
   const openedProject = projectPath(projectIdForRoute(route));
@@ -2310,7 +2305,7 @@ async function renderRoute(tab: ShellTab): Promise<void> {
         tabsApi?.routed(tab);
         void renderRoute(tab);
       };
-      if (!a) { toast('이 앱을 열 수 없어요 — 앱이 꺼졌거나 지금 쓸 수 있는 앱 목록에 없습니다', true); return; }
+      if (!a) { toast('이 앱을 열 수 없어요 — 앱이 꺼졌거나 지금 쓸 수 있는 앱 목록에 없습니다', true); go('#/'); return; }   // «여는 중» 에 멈춰 두지 않는다(#6690)
       if (a.system?.route) { go(a.system.route); return; }   // 정본 주소를 가진 빌트인(자료 · 확인할 것)은 그 주소로
       const state: Record<string, string> = {};
       params.forEach((v, k) => { state[k] = v; });
@@ -2333,29 +2328,21 @@ async function renderRoute(tab: ShellTab): Promise<void> {
         return;
       }
       if (seq !== tab.seq) return;
+      //  #6690 — 시더가 아직 걷지 않은 「웹 브라우저」 앱의 인스턴스도 본문에 열지 않고 홈으로 넘긴다(배포가 겹치는 동안 · 회수가 실패해 다음 시딩을 기다리는 동안).
+      if (instance.app.system?.renderer === 'browser') {
+        const to = '#/';
+        tab.route = to;
+        if (tabsApi?.current() === tab && location.hash !== to) { suppressHash++; location.replace(location.pathname + location.search + to); }
+        tabsApi?.routed(tab);
+        void renderRoute(tab);
+        return;
+      }
       setTabAppInstance(tab, instance.id, instance.app_id);
       //  #4769 설치한 앱도 최근 줄에 선다(원준 2026-10-17 «팀 채널 여러 번 눌렀는데 안 뜸») — 기록은 `i:<앱 id>`, 목록에 올려 레일이 그린다.
       //  #4878 — 단 **아직 만드는 중인 앱은 안 선다**(원준 2026-10-19 «회의록 앱 아직 만들기 끝나지 않았는데 최근에 연 앱이나 사이드바에 바로 뜨는게 이해가 안가네»):
       //   앱빌더 ③ 「앱 화면으로 보기」 도 이 주소로 오므로, 인스턴스의 이름 · 그림만 보고 바로 올리지 않고 앱 찾기와 같은 자(apps.ts noteInstalledAppOpened)를 거친다.
       if (!instance.app.system?.route) void noteInstalledAppOpened(instance.app_id).then((stood) => { if (stood) drawRail(); });
-      const renderer = instance.app.system?.renderer;
-      if (renderer === 'browser') {
-        let lastSaved = String(instance.state?.url || '');
-        let timer = 0;
-        const saveUrl = (url: string): void => {
-          if (url === lastSaved) return;
-          lastSaved = url;
-          window.clearTimeout(timer);
-          timer = window.setTimeout(() => { void updateAppInstance(instance.id, { state: { url } }).catch(() => {}); }, 300);
-        };
-        const browser = browserSurface({
-          url: String(instance.state?.url || instance.app.system?.home || 'https://www.google.com/'),
-          title: instance.title || instance.app.title,
-          onUrl: saveUrl,
-        });
-        tab.center.replaceChildren(browser.root);
-        tab.appView = { destroy: () => { window.clearTimeout(timer); browser.destroy(); } };
-      } else if (instance.subject_kind === 'session' && instance.subject_ref) {
+      if (instance.subject_kind === 'session' && instance.subject_ref) {
         // 현재 세션의 공개·공유 링크는 #/s/:id가 정본이다. 복원된 #/i route만 같은 탭 안에서 그 정본으로 넘긴다.
         goSession(instance.subject_ref, tab);
         return;
@@ -2473,14 +2460,11 @@ async function renderRoute(tab: ShellTab): Promise<void> {
       renderWikiMain(tab.center, tab.route);
       markActive('app:knowledge');
     } else if (page === 'app' && segs[1]) {
-      // 구 브라우저 route를 저장한 탭/북마크는 새 browser AppPackage 인스턴스로 한 번 이관한다.
+      //  #6690 — 「웹 브라우저」 앱은 없앴다(웹은 세션 곁칸의 [웹] 에서만 연다). 그 앱을 가리키는 옛 주소는 홈으로 넘긴다.
       if (segs[1] === 'web') {
-        let url = 'https://www.google.com/';
-        if (segs[2]) { try { url = decodeURIComponent(segs[2]); } catch { url = segs[2]; } }
-        const instance = await createAppInstance('browser', { title: '웹 브라우저', state: { url } });
-        const href = '#/i/' + encodeURIComponent(instance.id);
-        tab.route = href;
-        if (tabsApi?.current() === tab && location.hash !== href) { suppressHash++; location.replace(location.pathname + location.search + href); }
+        const to = '#/';
+        tab.route = to;
+        if (tabsApi?.current() === tab && location.hash !== to) { suppressHash++; location.replace(location.pathname + location.search + to); }
         tabsApi?.routed(tab);
         void renderRoute(tab);
         return;
@@ -2515,20 +2499,9 @@ async function renderRoute(tab: ShellTab): Promise<void> {
       //   레일 착지(sectionRoute)와 런치패드 「AI 세션」이 같은 이 주소로 온다. 클래식 화면(만들기 폼·노드·일괄 종료)은
       //   `#/terminal`(아래 CLASSIC_PAGES 갈래)로 그대로 열린다 — 목록 화면 발치의 링크가 그 문이다.
       //  ⚠ 판정은 주소 키 하나(isSessAllRoute) — 8초 결(syncShell)이 같은 자로 이 화면을 다시 그린다.
-      // 브라우저 앱(#1829)은 우리 화면이 아니라 남의 웹이다 — iframe(appFrame)이 아니라 서피스로 띄운다.
-      //  ⚠ 주소는 **한 세그먼트에 encodeURIComponent 로** 싣는다(`#/app/web/https%3A%2F%2Fexample.com`).
-      //   raw 로 넣으면 안 된다 — parseRoute 가 '/' 로 쪼갠 뒤 filter(Boolean) 로 빈 조각을 버려서
-      //   `https://x` 의 `//` 가 `/` 하나로 뭉개진다(`https:/x` = 못 여는 주소).
       if (isSessAllRoute(tab.route)) {
         paintSessAll(tab);
         markActive('app:terminal');
-      } else if (a && a.kind === 'browser') {
-        let url = a.home || '';
-        if (segs[2]) { try { url = decodeURIComponent(segs[2]); } catch { url = segs[2]; } }
-        const browser = browserSurface({ url, title: a.title });
-        tab.center.replaceChildren(browser.root);
-        tab.appView = browser;
-        markActive('app:' + a.key);
       } else {
       const hash = a ? a.route + (rest ? '/' + rest : '') : segs.slice(1).join('/');
       tab.center.replaceChildren(appFrame(hash, a ? a.title : segs[1]));
@@ -2706,7 +2679,7 @@ function sideRowFace(route: string, draft?: string): Omit<SideInstance, 'id' | '
   else if (page === 'archive') { icon = 'archive'; meta = '멈춘 세션 · 치운 세션'; }
   else if (page === 'trash') { icon = 'trash'; meta = '버린 세션과 프로젝트'; }
   else if (page === 'liv') { icon = 'liv'; meta = '워크스페이스 담당자'; }
-  //  설치한 앱(#/i/<id>) — 런치패드와 같은 그림(glass-icon instanceSideIcon: 웹 브라우저 = 지구본, 화면이 있으면 liv, 없으면 term).
+  //  설치한 앱(#/i/<id>) — 런치패드와 같은 그림(glass-icon instanceSideIcon: 화면이 있으면 liv, 없으면 term).
   //   인스턴스를 아직 못 받았으면 'app'(「앱」 그림)으로 둔다. 확인할 것(bell)은 정본 주소로 서서 여기 오지 않지만 오면 받은 편지함 그림이다.
   else if (page === 'i' && segs[1]) {
     const id = decodeURIComponent(segs[1]);
