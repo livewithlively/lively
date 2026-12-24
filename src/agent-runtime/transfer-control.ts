@@ -38,6 +38,8 @@ export interface TransferBackend extends TransferHost {
   placeName?(p:Location):Promise<string>;
   /** 쓰지 않아 꺼 둔 자리인가(게스트). 끊긴 것과 다르다. */
   resting?(p:Location):Promise<boolean>;
+  /** 사람이 휴지통에 버린 실행인가. 끊겨도 스스로 이어받지 않는다. */
+  discarded?(run:string):Promise<boolean>;
   /** 옮긴 적이 있는 실행이면, 이 작업이 지금 그 시도로 도는 것인가. 아니면 토큰을 주지 않는다. */
   mayRun?(run:string,session:string):Promise<boolean>;
   /** 지금 기본보다 늘려 쓰는 사양. 없거나 모르면 null이다. */
@@ -363,8 +365,8 @@ export async function takeOver(l:LeaseRow,force=false):Promise<"started"|"idle"|
     if (!m || m.to.attempt!==l.attempt || m.stage==="aborted") await revokeLease(itemsPool,{run:l.run,attempt:l.attempt,place:{kind:"node",id:l.node}});
     return "stale";
   }
-  // 쓰지 않아 꺼 둔 자리는 끊긴 것이 아니다. 할 일이 생기면 그 자리를 켠다. 사람이 중앙을 골랐으면 잇는다.
-  if (!force && await h.resting?.(a.place)) { await noteLease(l.run,l.attempt,{waiting:"idle"}); return "idle"; }
+  // 쓰지 않아 꺼 둔 자리는 끊긴 것이 아니다. 할 일이 생기면 그 자리를 켠다. 버린 세션은 되살리지 않는다. 사람이 말을 걸었거나 중앙을 골랐으면 잇는다.
+  if (!force && (await h.resting?.(a.place) || await h.discarded?.(l.run))) { await noteLease(l.run,l.attempt,{waiting:"idle"}); return "idle"; }
   const open=await transferFor(a), idle=!await h.pendingWork?.(a,l);
   let leaving:MoveRequest|null=null;
   if (open && open.from.attempt===a.attempt && !["running","aborted"].includes(open.stage)) {

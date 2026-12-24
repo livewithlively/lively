@@ -10,6 +10,7 @@ import { arriveNodeSession, departNodeSession, isSelfNode, liveNodes, memberNode
 import { projectFolderOfCoord, projectIdForSessionCoord } from "../project/folder-bind.js";
 import { resolveRepoInject } from "../project/project-provision.js";
 import { getSessionState, nodeSessionMapFor, setNodeSessionMap } from "../sessions/session-state.js";
+import { trashMarkedIds, untrashSessions } from "../sessions/session-trash.js";
 import { normalizeSessionKind } from "../sessions/session-kind.js";
 import { mayKeepLog } from "../sessions/session-log-gate.js";
 import { carriedSourceOf } from "../sessions/session-label-source.js";
@@ -44,6 +45,12 @@ export async function resting(place:Location):Promise<boolean> {
   const g=guestOf((await getNode(place.id))?.guest);
   return g?.state==="idle" && guestWakeable(g);
 }
+/** 사람이 휴지통에 버린 세션인가. 버릴 때 그 컴퓨터를 멈추지 못했거나 버린 뒤 다시 연 것이면 아직 돈다. 표시는 세션의 번호나 대화의 번호에 붙는다. */
+export async function discarded(run:string):Promise<boolean> {
+  const r=run.startsWith("box-") ? await boxRow(run) : null;
+  return !!r && (await trashMarkedIds(r.owner,names(r))).length>0;
+}
+const names=(r:Pick<BoxRow,"id"|"conversation">)=>[r.id,r.conversation ?? ""];
 /** 켜고, 무엇을 할 수 있는지 알려 올 때까지 기다린다. 막 붙은 노드는 아직 아무 연산도 받지 못한다. */
 export async function wake(place:Location):Promise<boolean> {
   if (place.kind==="central" || nodeReady(place.id)) return true;
@@ -178,6 +185,8 @@ const deps:BoxDeps={
     // 중앙은 createSession이 행을 이미 새로 썼다. 노드에는 DB가 없으므로 여기서 자리와 폴더를 적는다.
     await itemsPool.query(`UPDATE org_session_state SET node_id=$2,dir=COALESCE($3,dir),transcript_path=CASE WHEN $2::text IS NULL THEN transcript_path ELSE NULL END,
       claude_session_id=COALESCE(claude_session_id,$4),end_note=NULL,stop_note=NULL,updated_at=now() WHERE id=$1 AND owner=$5`,[r.id,node,dir,r.conversation,r.owner]);
+    // 버린 세션을 다시 쓰려고 옮겼다(끊긴 것을 스스로 이어받지는 않는다). 표시가 남으면 도는데도 목록에 보이지 않는다.
+    await untrashSessions(r.owner,names(r)).catch(e=>logger.warn({session:r.id,err:(e as Error).message},"옮긴 세션을 휴지통에서 꺼내지 못했다"));
     if (!node) return;
     if (r.conversation) await setNodeSessionMap(r.id,node,r.conversation,r.owner).catch(()=>false);
     // 화면과 말 배달은 노드가 올린 목록에서 자리를 찾는다. 목록에 오른 다음에 도착으로 친다. 오래 걸리면 기다리지 않는다.
