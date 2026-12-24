@@ -3,7 +3,7 @@
 //  틀렸을 때 두 방향 모두 나쁘다: 못 알아보면 종전처럼 5분마다 죽는 배치가 쌓이고(하루 413건 실측),
 //  시각을 잘못 읽어 멀리 잡으면 한도가 풀린 뒤에도 증류가 조용히 멈춰 있다.
 import { strict as assert } from "node:assert";
-import { quotaHoldUntil, activeQuotaHold, FALLBACK_HOLD_MS } from "./quota-hold.js";
+import { quotaHoldUntil, activeQuotaHold, saysUsageLimit, FALLBACK_HOLD_MS } from "./quota-hold.js";
 
 const iso = (ms: number | null) => (ms == null ? null : new Date(ms).toISOString());
 const at = (s: string) => Date.parse(s);
@@ -24,6 +24,11 @@ assert.equal(iso(quotaHoldUntil("You've hit your session limit · resets 3:30pm 
 assert.equal(iso(quotaHoldUntil("You've hit your limit · resets 12am (UTC)", at("2026-10-30T10:00:00Z"))), "2026-10-31T00:00:00.000Z");
 assert.equal(iso(quotaHoldUntil("You've hit your limit · resets 12pm (UTC)", at("2026-10-30T10:00:00Z"))), "2026-10-30T12:00:00.000Z");
 //  7 해를 넘는 풀림.
+// codex — 시간대가 안 적힌 문구다. 한도인 것만 알아보고 한 시간씩 쉰다
+const CODEX = "You've hit your usage limit. Visit https://chatgpt.com/codex/settings/usage to purchase more credits or try again at Dec 27th, 2026 5:26 AM.";
+assert.equal(iso(quotaHoldUntil(CODEX, at("2026-12-24T04:21:41Z"))), "2026-12-24T05:21:41.000Z");
+assert.equal(iso(activeQuotaHold({ status: "failed", text: CODEX + "\nexit 1 (exit-code)", finishedAt: "2026-12-24T04:21:41Z" }, at("2026-12-24T04:31:00Z"))), "2026-12-24T05:21:41.000Z");
+assert.deepEqual([CODEX, "You've hit your weekly limit · resets 9pm (UTC)", "exit 1 (exit-code)", "limit of your plan"].map(saysUsageLimit), [true, true, false, false]);
 assert.equal(iso(quotaHoldUntil("You've hit your weekly limit · resets Jan 2, 6am (UTC)", at("2026-12-30T10:00:00Z"))), "2027-01-02T06:00:00.000Z");
 
 // ── 8 한도가 아니면 쉬지 않는다 ──

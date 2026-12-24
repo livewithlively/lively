@@ -89,6 +89,8 @@ export function jobSessionId(jobId: number, hex8: string): string {
   return `job-${jobId}-${hex8}`;
 }
 export const JOB_SESSION_ID_RE = /^job-[1-9][0-9]{0,15}-[0-9a-f]{8}$/;
+/** 셸이 있는 작업의 MCP 연결에 붙이는 표시(#6705). 게이트웨이가 이것을 보고 서버 안내문을 싣는다. 안내에만 쓰고 권한은 정하지 않는다. */
+export const JOB_SHELL_HEADER = "x-lively-job-shell";
 
 /**
  * (순수) 작업의 판정 · 권한 기준 구성원 — 구독 실행은 실행 계정 구성원, API 키 실행(#4488 v2-9)은 보낸 사람. 동시 상한 셈 · 활성 판정

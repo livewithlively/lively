@@ -256,7 +256,7 @@ await policyWorld("distill_lively", async ({ W1, W2, chk, inW, own, sql }) => {
     play((b) => (mine(b).includes(bad) ? { next: "error", code: "model_refused", fault: "source", message: "거절" } : skipAll(b)));
     const sets = []; for (let i = 0; i < 4; i++) { const { rows } = await go(); sets.push([cloud.seen.flatMap(mine), rows.map((r) => r.status)]); cloud.seen = []; }
     assert.deepEqual(sets, [[[bad, good], ["failed"]], [[bad, good], ["failed"]], [[bad], ["done"]], [[good], ["done"]]]); assert.deepEqual(await waiting(bad, good), []); assert.deepEqual(await trouble(), {});
-    assert.match((await tasks()).find((t) => t.result?.given_up)?.result.notes.join(), /3번 다루지 못해 넘김: 거절/); assert.equal((await go()).rows.length, 0);
+    assert.match((await tasks()).find((t) => t.result?.given_up)?.result.notes.join(), /3번 다루지 못해 넘김\(자료 \d+\): 거절/); assert.equal((await go()).rows.length, 0);
     const touch = () => sql(W1, `UPDATE source SET updated_at = now() WHERE id = $1`, [bad]); await touch(); cloud.seen = []; await go(); assert.deepEqual([cloud.seen.flatMap(mine), await trouble()], [[bad], { [bad]: 1 }]);
     await go(); assert.deepEqual(await trouble(), { [bad]: 2 }); await touch(); await go(); assert.deepEqual(await trouble(), { [bad]: 1 }, "넘기기 전에 바뀌어도 처음부터 센다");
   });
@@ -470,10 +470,21 @@ await policyWorld("distill_lively", async ({ W1, W2, chk, inW, own, sql }) => {
     //  저장하지 못해 한 번 더 하는 자료는 거기서 다시 쓴다
     s = await fresh(); t = await one(done({ items: [create("doc-open", [s])], missed: lost(s) }), done({ items: [create("다시-쓴-글", [s])] }));
     assert.equal(t.result.create, 1); assert.ok(t.result.notes.some((n) => /저장하지 못함 doc-open/.test(n))); assert.ok(!t.result.notes.some((n) => /쓰지 못한 내용/.test(n)));
+    //  다른 자료 때문에 한 바퀴 더 돌아도 첫 바퀴의 것이 남는다
+    s = await fresh(); const other = await source("a"); t = await one(done({ items: [create("첫-바퀴-글", [s]), create("doc-open", [other])], missed: lost(s) }), done({ items: [create("둘째-바퀴-글", [other])] }));
+    assert.deepEqual([cloud.seen.length, t.result.create, t.result.notes[0].startsWith(`쓰지 못한 내용(자료 ${s} · 끝내 쓰지 못함)`)], [2, 2, true]);
     //  여기 말고는 흔적이 없다 — 다른 까닭이 많아도 밀려나지 않고, 길어도 잘리지 않고, 넘치면 자료 번호라도 남는다
     s = await fresh(); const chat = await source("a"), full = { sources: [s], why: "failed", points: [...Array(20)].map((_, i) => `${i}`.padEnd(200, "가")) };
     t = await one(done({ items: [create("많은-글", [s])], skipped: [...Array(25)].map(() => ({ sources: [chat], why: "잡담" })), missed: [...Array(12)].map(() => full) }));
     assert.equal(t.result.notes.length, 31); assert.ok(t.result.notes.slice(0, 10).every((n) => n.startsWith("쓰지 못한 내용") && full.points.every((p) => n.includes(p)))); assert.equal(t.result.notes[10], `다 쓰지 못한 자료가 더 있다: ${s}`); assert.match(t.result.notes[11], /^넘김 1건: 잡담/);
+  });
+
+  await step("G16 연결한 AI 계정의 한도로 끝난 배치는 실행 기록에 한도라고 적고, 요약의 글은 싣지 않는다", async () => {
+    await wipe(); await lane("a");
+    for (const [said, error] of [["You've hit your usage limit. Visit … or try again at Dec 27th, 2026 5:26 AM.", "exit 1 — Reading prompt from stdin..."], ["자료에서 읽은 비밀", "exit 1 (exit-code)"]])
+      await sql(W1, `INSERT INTO org_task(requester, requester_session, prompt, harness, status, result, error, created_at, started_at, finished_at, exec_profile) VALUES('u1', 'cron:all#a', 'x', 'codex', 'failed', $1::jsonb, $2, now() - interval '1 minute', now() - interval '1 minute', now(), 'context')`, [JSON.stringify({ summary: said }), error]);
+    const { runs } = await tool("org_auto_runs", { since: new Date(Date.now() - 36e5).toISOString() }, "u1"), mine = runs.filter((r) => r.status === "error");
+    assert.deepEqual(mine.map((r) => r.error).sort(), ["AI 계정의 사용 한도가 다 찼습니다. 풀리면 이어서 돕니다", "exit 1 (exit-code)"]); assert.ok(!JSON.stringify(runs).includes("비밀")); await wipe();
   });
 
   // ── 알림, 워크스페이스, 차례 ──
