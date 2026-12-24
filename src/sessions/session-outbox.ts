@@ -17,10 +17,8 @@
 //    (미확인)로 끝낸다 — 다시 보내면 같은 지시가 두 번 간다. 재시도는 **보내기 전 단계**(준비 안 됨)에서만.
 //  · 실패는 조용히 삼키지 않는다 — failed 행이 사유와 함께 남고, 화면이 그 자리에서 재시도·삭제를 준다.
 //  · 노드(멤버 PC) 세션은 이 큐를 안 탄다(파일·tmux 가 그 컴퓨터에 있다) — 종전 릴레이 경로 그대로(후속).
-//  · **전송수단은 하네스 모드가 정한다**(#2169) — codex app-server 세션의 pane 은 **codex TUI 가 아니다**
-//    (#2055: TUI 와 app-server 가 같은 대화를 동시에 쥘 수 없어 pane 을 셸로 둔다). 거기에 글자를 넣으면
-//    사람의 지시가 **셸에 타이핑된다**(실측 2026-08-26, 사용자 신고 "첫 프롬프트도 씹히고" — sessions.ts).
-//    큐·재시도·화면은 그대로 쓰고 **나르는 수단만** 프로토콜로 바꾼다.
+//  · 없앤 대화 모드로 열린 채 남은 세션의 판은 **셸**이다 — 거기 넣으면 사람의 지시가 셸 명령이 된다. 치지 않고 사유와 함께 failed 로 둔다
+//    (terminal/legacy-chat-session.ts).
 //
 //  ── #2154 매니지드 첫 지시 유실 ──
 //  실측 2026-08-27(상민님): 홈 컴포저로 세션을 열고 첫 지시만 준 뒤 자리를 비웠는데, 6시간 뒤 대화가 0개였다.
@@ -41,7 +39,7 @@ import { gatewayCapability } from "./gateway-capabilities.js";
 import path from "node:path";
 import { itemsPool } from "../db/client.js";
 import { firstPromptStep, acceptTrustDialog, dismissUpdatePrompt, UPDATE_ESC_MAX } from "../terminal/session-first-prompt.js";   // #3949 — 신뢰 대화상자는 읽고 누른다(첫 지시와 같은 함수) · #4135 후속 — codex 업데이트 창은 Escape
-import { codexChatMode, CODEX_STAMP_UNREAD } from "../terminal/codex-chat-mode.js";
+import { CHAT_MODE_GONE, openedInChatMode, STAMP_UNREAD } from "../terminal/legacy-chat-session.js";
 import { confirmRuntimeSwitch } from "../terminal/runtime-switch-confirm.js";   // #4772 — 전환 확인창을 눌러 준다
 import { harnessIo } from "../terminal/harness-io/adapter.js";
 import { codexComposerState, CODEX_DRAFT_REFUSAL, CODEX_NOT_READY_REFUSAL } from "../terminal/harness-io/codex.js";   // #5332 — codex 설정 명령은 빈 입력칸에만
@@ -130,34 +128,13 @@ export function stallAction(
   return { action: o.ageMs >= UNREACHABLE_TTL_MS ? "fail" : "requeue", reason };
 }
 
-/**
- * 이 세션의 지시를 **무엇으로 나르나**(순수 — 표가 못박는다, #2169).
- *
- *  · `send-keys` — 화면에 글자를 넣고 트랜스크립트 에코로 확인한다(ack 없는 통로의 우회).
- *  · `codex-chat` — codex app-server 의 pane 은 **codex TUI 가 아니다**(#2055). 거기 넣은 글자는 그 대화에
- *    도달하지 못한다 — 프로토콜로 보내고 성공·실패를 **값으로** 받는다(에코 확인 불필요).
- *
- *  종전엔 수단이 하나뿐이라, app-server 폴백으로 큐에 들어온 지시가 **닿을 수 없는 곳으로 갔다.**
- */
-export type DeliveryTransport = "send-keys" | "codex-chat";
-/**
- * @param stamp 그 세션의 모드 표식(@box_runtime 원시값) — #4135. **반드시 넘긴다.**
- *  안 넘기면 배포 기본으로 추측하게 되고, 기본을 뒤집는 순간 이미 떠 있는 app-server 세션(pane=셸)의 지시가
- *  send-keys 로 나가 **사람의 프롬프트가 셸 명령으로 실행된다**(#3982 — 이 함수가 생긴 이유의 반대편 사고).
- */
-export function deliveryTransport(harness: string, stamp?: string, env: NodeJS.ProcessEnv = process.env): DeliveryTransport {
-  return codexChatMode({ harness, stamp }, env) === "app-server" ? "codex-chat" : "send-keys";
-}
-
-/** 그 세션의 모드 표식을 읽는다(#4135). 못 읽으면 undefined — codex 축이 «표식 없음» 규칙으로 읽는다. */
+/** 그 세션의 표식(`@box_runtime`)을 읽는다. 못 읽으면(세션 없음 · 중계 끊김) «안 적힘» 과 갈라 STAMP_UNREAD 를 준다(#5332). */
 async function sessionRuntimeStampSafe(sessionId: string): Promise<string | undefined> {
-  //  #5332 — 못 읽었으면(세션 없음·중계 끊김) app-server 로 짐작하지 않는다(codex-chat-mode CODEX_STAMP_UNREAD 머리말) —
-  //   아래 send-keys 갈래는 화면이 준비됐을 때만 친다. 안 적혔을 때(표식 이전 세션)만 undefined 다.
   const { getOptStrict } = await import("../terminal/tmux-exec.js");
   try {
     const v = String((await getOptStrict(sessionId, "@box_runtime")) || "").trim();
     return v || undefined;
-  } catch { return CODEX_STAMP_UNREAD; }
+  } catch { return STAMP_UNREAD; }
 }
 
 /** 못 닿는 동안의 재시도 간격 — 입력창 대기(초 단위)와 달리 **분 단위** 사건이다(노드 재기동·사람의 복원). */
@@ -465,38 +442,11 @@ async function deliverLoop(sessionId: string): Promise<void> {
     //   둘 중 하나는 반드시 상대를 본다. 되돌린 행은 도착하거나 그만둔 이동이 다시 깨운다.
     if (await tracked?.at(sessionId).catch(() => null) === "moving") { await mark(row.id, "queued"); return; }
 
-    // ── 전송수단 갈림(#2169) — codex app-server 는 화면이 아니라 **프로토콜**로 받는다. ──
-    //  왜 여기서 갈리나: 그 세션의 pane 은 **codex TUI 가 아니다**(#2055 — TUI 와 app-server 가 같은 대화를
-    //  동시에 쥘 수 없어 pane 을 셸로 둔다). 그래서 send-keys 로는 **그 대화에 닿는 길이 아예 없다.**
-    //  닿지 못하는 방식이 둘인데 어느 쪽도 배달이 아니다:
-    //   · 준비 판정이 send 를 주면 → 사람의 첫 문장이 **셸에 타이핑된다**(명령으로 실행되거나 사라진다).
-    //     실측 2026-08-26, 사용자 신고 "첫 프롬프트도 씹히고"(sessions.ts 의 app-server 분기 머리말).
-    //   · 준비 판정이 끝내 send 를 안 주면 → TTL 까지 기다렸다 failed/not-ready.
-    //  ⚠ 어느 쪽이 나는지는 그때 pane 에 달렸다 — 실측 2026-08-27 의 not-ready 4건이 어느 경로였는지는
-    //   **모른다**(그때 pane 이 남아 있지 않다). 고치는 근거는 그 통계가 아니라 **구조**다: 이 전송수단은
-    //   이 세션의 대화에 도달할 수 없다.
-    //  이 폴백의 의도는 원래 "로그인 전이라 서버를 못 여는 경우에도 지시가 큐에 남는다"(sessions.ts)인데,
-    //  나르는 수단이 send-keys 하나뿐이라 그 의도가 성립한 적이 없다. 수단을 하나 더 준다.
-    //  ⚠ control(설정 슬래시 명령)은 이 통로로 보내지 않는다 — 아래 분기에서 마감한다(#5332).
-    // 갈린 **결과**를 한 줄 남긴다 — 나중에 "이 지시가 왜 저쪽으로 갔나"를 묻게 될 자리다(#2169).
-    //  ⚠ 이 로그가 없어서 codex 배달은 **성공 시 무음**이었다: 세션이 열려도 `docker logs` 에 아무것도
-    //   안 뜨고, 어디로 갔는지는 DB 를 읽어 추론해야 했다(실측 2026-08-27 — 그 경로를 쓴 내가 몰랐다).
-    //  일반화: **경로가 갈리는 자리(분기·폴백·전송수단 선택)에는 갈린 결과를 남긴다.** 산출물이 '행위'인
-    //   수정은 스스로를 증명하지 못해 사람이 재현해 줄 때까지 기다리는데, 이 한 줄이 그 성질을 바꾼다.
-    //  볼륨: 사람이 친 프롬프트 단위라 핫패스가 아니다(control 포함해도 세션당 수십 건/일).
-    //  #4135 — 그 세션의 표식을 읽어 가른다(배포 기본이 아니라). 한 번의 tmux 옵션 조회이고, 이 아래는 어차피
-    //   화면을 읽고(capture-pane) 글자를 넣는 경로라 왕복 하나가 더 늘어도 성격이 바뀌지 않는다.
-    const stamp = await sessionRuntimeStampSafe(sessionId);
-    const transport = deliveryTransport(harness, stamp);
-    logger.info({ sessionId, seq: row.seq, harness, transport }, "outbox: 전송수단");
-    if (transport === "codex-chat") {
-      //  #5332 — 설정 명령(control)은 대화 모드(app-server) codex 에 보낼 수 없다: 그 통로는 **모델에게 보내는 말**이라
-      //   `/model …` 이 사람의 메시지로 나간다. 라우트가 409 로 이 문장을 그대로 사람에게 보인다.
-      if (row.kind === "control") { await mark(row.id, "failed", "대화 모드로 연 Codex 세션은 여기서 모델·추론강도를 바꿀 수 없어요 — 터미널로 넘긴 뒤 다시 골라 주세요"); continue; }
-      //  #5835 — 그새 사람이 거뒀으면 보내지 않는다(화면은 그 글을 입력칸에 돌려줬다 — 보내면 같은 말이 두 번 간다). 이 통로는 보내는
-      //   순간 끝이라 «치는 중» 이 없다 — 보내기 직전 한 번만 본다.
-      if (await rowCancelled(row.id).catch(() => false)) { logger.info({ sessionId, seq: row.seq, typed: false }, "outbox: 취소된 지시에서 손을 뗐다(#5835)"); continue; }
-      if (await deliverViaCodexChat(sessionId, st, row, settleStall)) return;
+    //  없앤 대화 모드로 열린 채 남은 세션이면 치지 않는다 — 판이 셸이다(terminal/legacy-chat-session.ts). 새 말은 deliverPrompt 가 큐에 넣기 전에
+    //   막으므로, 여기 걸리는 것은 그 전에 쌓여 있던 행과 설정 명령(control)이다.
+    if (openedInChatMode({ harness, stamp: await sessionRuntimeStampSafe(sessionId) })) {
+      logger.info({ sessionId, seq: row.seq, harness }, "outbox: 없앤 대화 모드로 열린 세션이라 치지 않았다");
+      await mark(row.id, "failed", CHAT_MODE_GONE);
       continue;
     }
 
@@ -715,48 +665,6 @@ export async function sendReadyRow(
   //  #4851 — 늦은 창도 지났다. 빗금 명령이 입력칸에 그대로 남은 게 아니면(모름 포함) 경고하지 않는다 — 기록에 안 남는 명령이 있다.
   if (echoed === "timeout" && guard && slashCommandLeftInput(row.text, guard.last()) !== false) return commandSettled();
   return { kind: "mark", status: "sent", error: echoed === "unreadable" ? "echo-unreadable" : "echo-unconfirmed", ...extra() };
-}
-
-/**
- * codex app-server 배달(#2169) — 화면에 글자를 넣는 대신 **프로토콜로 보낸다**.
- *
- *  에코 확인이 없다: 여기서는 성공·실패가 **값으로 온다**(turn/start 의 응답). 트랜스크립트를 뒤져
- *  "적혔나"를 물을 이유가 없다 — 그건 ack 없는 통로(send-keys)를 쓸 때만 필요한 우회다.
- *
- *  ⚠ **스레드 좌표를 남긴다**(rememberCodexThread). 안 남기면 답은 파일에 멀쩡히 있는데 **화면이 그 파일을
- *   못 찾는다** — sessions.ts 가 같은 함정을 밟고 한 함수로 묶어 둔 자리다.
- *
- *  반환 true = 루프를 내려놓았다(타이머·전량실패) · false = 이 행은 끝났으니 다음 행으로.
- */
-async function deliverViaCodexChat(
-  sessionId: string,
-  st: SessionState | undefined,
-  row: OutboxRow,
-  settleStall: (v: Exclude<ReadyVerdict, "ready">) => Promise<boolean>,
-): Promise<boolean> {
-  const osUser = await sessionOsUser(sessionId).catch(() => null);
-  try {
-    const { sendCodexChat } = await import("../terminal/harness-io/codex-chat-runtime.js");
-    const r = await sendCodexChat({
-      sessionId, text: row.text, cwd: st?.dir || "", osUser,
-      threadId: st?.claude_session_id || null,
-    });
-    const { rememberCodexThread } = await import("../terminal/codex-chat-thread.js");
-    await rememberCodexThread({
-      sessionId, threadId: r.threadId, owner: st?.owner || "", osUser,
-      knownThreadId: st?.claude_session_id, knownPath: st?.transcript_path,
-    }).catch((e) => logger.warn({ err: e, sessionId }, "outbox: codex 스레드 좌표 기록 실패(비치명)"));
-    await mark(row.id, "delivered");
-    return false;
-  } catch (e) {
-    // ⚠ **한 글자도 안 갔을 때만 되돌린다**(#2154 SendKeysNotStarted 와 같은 축). app-server 를 못 띄운
-    //  경우(로그인 전이 대표)가 그것이고, 그때는 큐가 들고 있다가 로그인되면 그대로 들어간다 —
-    //  이 폴백이 원래 하려던 일이 비로소 성립한다. startTurn 이 던진 경우는 이미 갔을 수 있어 안 되돌린다.
-    const notStarted = (e as { notStarted?: boolean })?.notStarted !== false;
-    if (notStarted) return settleStall("unknown");
-    await mark(row.id, "failed", `codex: ${(e as Error)?.message ?? e}`.slice(0, 300));
-    return false;
-  }
 }
 
 async function mark(id: number, status: OutboxStatus, err?: string): Promise<OutboxSettledMeasure | null> {

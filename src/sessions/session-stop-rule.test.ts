@@ -41,8 +41,7 @@ test("V4 사람 세션이 아니면(위탁·앱·로그인·상시) 끄지 않�
 test("V5 grok·opencode·셸은 이 규칙 밖(옛 회수 방식)", () => {
   for (const harness of ["grok", "opencode", "shell", ""]) assert.equal(keepWhy(done({ harness })), "harness", harness);
 });
-test("V6 codex app-server · 대화 런타임(chat) 세션은 이 규칙 밖", () => {
-  assert.equal(keepWhy(done({ harness: "codex", runtime: "app-server", lastReport: null })), "runtime");
+test("V6 없앤 대화 모드로 열린 세션은 이 규칙 밖", () => {
   assert.equal(keepWhy(done({ runtime: "chat" })), "runtime");
 });
 test("V7 대화 id 를 모르면 끄지 않는다(다시 열 때 옆 세션 대화·빈 피커) — claude·codex·agy 모두", () => {
@@ -147,10 +146,11 @@ const row = (o: Partial<SessionInfo> = {}): SessionInfo => ({
 } as SessionInfo);
 const st = (o: Partial<SessionState> = {}): SessionState => ({ id: "box-a-1", owner: "a", kind: "human", claude_session_id: "c-1", ...o } as SessionState);
 
-test("F1 재료 — codex 표식이 app-server 면 runtime app-server · chat 런타임은 chat · 그 밖 tui", () => {
-  assert.equal(stopFactsOf(row({ harness: "codex", runtimeRaw: "app-server" }), st(), new Set()).runtime, "app-server");
+test("F1 재료 — 없앤 대화 모드로 열린 세션(app-server · chat 표식, 표식 없는 codex)은 chat · 그 밖 tui", () => {
+  assert.equal(stopFactsOf(row({ harness: "codex", runtimeRaw: "app-server" }), st(), new Set()).runtime, "chat");
+  assert.equal(stopFactsOf(row({ harness: "codex" }), st(), new Set()).runtime, "chat");
   assert.equal(stopFactsOf(row({ harness: "codex", runtimeRaw: "terminal" }), st(), new Set()).runtime, "tui");
-  assert.equal(stopFactsOf(row({ runtimeChoice: "chat" }), st(), new Set()).runtime, "chat");
+  assert.equal(stopFactsOf(row({ runtimeRaw: "chat" }), st(), new Set()).runtime, "chat");
   assert.equal(stopFactsOf(row(), st(), new Set()).runtime, "tui");
 });
 test("F2 재료 — 상시 세션은 행 표식이나 상시 세션 목록 어느 쪽으로든 · 장부 행이 없으면 hasState 거짓 · 대화 id 는 장부 행의 것", () => {
@@ -465,7 +465,6 @@ test("B2 규칙이 판정하지 않는 세션 = 옛 시계가 맡는다", () => 
   assert.equal(decided(done({ convMapped: false })), false, "대화 id 없음");
   assert.equal(decided(done({ kind: "task" })), false, "위탁");
   assert.equal(decided(done({ runtime: "chat" })), false, "대화창 런타임");
-  assert.equal(decided(done({ harness: "codex", runtime: "app-server", lastReport: null })), false, "codex app-server");
   assert.equal(decided(done({ lastReport: { phase: "idle", at: NOW - 600, bg: 0 } })), false, "옛 훅 — 예약을 모른다");
   assert.equal(decided(done({ lastReport: null })), false, "보고 없음 — 예약을 모른다");
   assert.equal(decided(done(), NOT_VIEWING, { doneMin: 0, askingMin: 60 }), false, "그 상태의 시계를 꺼 둠");

@@ -76,7 +76,7 @@ async function PAGE_MAIN() {
     box.style.cssText = "position:relative;width:900px;height:420px;background:#fff"; box.hidden = !!o.hidden;
     document.body.append(box);
     SC.mountSessionChat(box, { id, label: id, live: true, alive: true, node: null, owned: true, stateKey: "working", stateLabel: "", projectId: 1, projectName: "p",
-      raw: { id, harness: "claude", chat: { read: true, answer: true }, chatMode: "tmux", runtimeMode: "terminal", working: true, agentState: "busy", claudeSessionId: "uuid-" + id } },
+      raw: { id, harness: "claude", chat: { read: true, answer: true }, working: true, agentState: "busy", claudeSessionId: "uuid-" + id } },
       { terminalSrc: () => (o.term ? "about:blank" : null), firstPrompt: o.queued || null, isVisible: () => !box.hidden, onResumed: () => {} });
     return box;
   };

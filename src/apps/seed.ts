@@ -44,7 +44,7 @@ export interface SeedDeps {
 
 // 워크스페이스 스위치에 묶인 빌트인 앱(#5827) — 스위치가 켜진 워크스페이스에만 깐다. 여기 없는 앱은 늘 깐다.
 //  · agent-record(「에이전트」) — 에이전트의 스위치(v6/record/enabled.ts · 기본 켜짐). 다시 켜는 창구(capabilities/record-switch)가 켠 그 자리에서 이 앱만 깐다(only).
-//  · agile(「애자일」 #5975) — 제 스위치(agileEnabled · 기본 꺼짐). 에이전트를 모두에게 켤 때 앞서 쓰던 곳에만 남겼다.
+//  · agile(「애자일」 #5975) — 제 스위치(agileEnabled · 기본 켜짐). 에이전트를 끈 곳에서는 함께 꺼진다.
 //  · passwords(「암호 관리」 #5918, #6283) — 암호 관리의 스위치(vault/enabled.ts · 기본 켜짐). 다시 켜는 창구(org_vault_set)가 이 앱만 깐다.
 //  꺼진 워크스페이스에 이미 깔려 있는 것(켰다가 끈 경우 · 스위치가 생기기 전에 깔린 경우)은 건드리지 않는다 — 고치지도 지우지도 않는다. 화면이 그 앱을 세우지 않을 뿐이다.
 const GATED_BUILTIN_APPS: Readonly<Record<string, () => Promise<boolean>>> = { [AGENT_RECORD_APP_ID]: agentRecordEnabled, [AGILE_APP_ID]: agileEnabled, [VAULT_APP_ID]: vaultEnabled };

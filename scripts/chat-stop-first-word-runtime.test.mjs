@@ -72,7 +72,7 @@ async function PAGE_MAIN() {
   const row = (id, alive, extra) => ({ id, label: "재시동 시험", live: true, alive, node: null, owned: true, stateKey: alive ? "idle" : "restorable",
     stateLabel: alive ? "쉬는 중" : "중단됨", projectId: null, projectName: "",
     ...(extra || {}),
-    raw: { harness: "claude", chatMode: "tmux", runtimeMode: "terminal", chat: { read: true, answer: true }, claudeSessionId: "uuid-" + id,
+    raw: { harness: "claude", chat: { read: true, answer: true }, claudeSessionId: "uuid-" + id,
       agentState: alive ? "idle" : "offline", working: false, lastActive: now - 30, restorable: !alive, ...(alive ? {} : { endNote: { why: "stop", at: now - 5 } }), ...((extra && extra.raw) || {}) } });
   const mount = (id, alive, opts, extra) => {
     const box = document.createElement("div");

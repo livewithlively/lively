@@ -13,7 +13,7 @@ import { rememberUsedModel } from "./last-used-model.js";
 //   · 프로젝트 경로는 앱 인스턴스 등록(registerSessionInstance)·워크스페이스 맵(recordSessionTenant)을
 //     아예 안 밟았고, 노드 갈래의 게이트(assertNodeUsable vs requireCreatableNode)·오류 문구·앱 세션 거절
 //     (assertAppSessionPlacement — relay 계약이 생긴 뒤에도 남아 있던 옛 400)도 따로였다.
-//   · 응답 모양도 달랐다(홈만 chat·runtimeMode 를 실었다 — 화면은 그 값으로 첫 화면을 고른다).
+//   · 응답 모양도 달랐다(홈만 chat 을 실었다 — 화면은 그 값으로 첫 화면을 고른다).
 //  라우트에 남는 것은 **그 입구만의 것** — 홈은 껍데기 프로젝트 선생성·개인 루트·body.invites·로그인 세션,
 //   프로젝트는 폴더 봉쇄·멤버 초대 스냅샷·projectId. 나머지(공통 입력·노드/중앙 분기·사후 등록·응답)는 여기다.
 //
@@ -31,9 +31,6 @@ import { withPreissuedIdentity } from "./node-session-preissue.js";   // #4135 �
 import { autoTrustWorkspace } from "./session-create-guards.js";
 import { mirrorNodeSession } from "./node-session-state.js";   // #1791 — 노드 세션 desired-state(정본 = DB, 게이트웨이가 쓴다)
 import { chatIoCaps } from "./harness-io/adapter.js";           // #1746 — 하네스별 대화창 능력(읽기·승인)
-import { codexChatMode } from "./codex-chat-mode.js";           // #2055 — codex 대화 런타임 선택
-import { sessionRuntimeMode } from "./session-runtime-mode.js"; // #2439 — 세션 런타임 모드(terminal|chat)
-import { sessionTerminalOnlyAxes } from "./harness-io/coverage.js";   // #2439 — 웹에서 못 하는 축
 import { getNode } from "../node/store.js";
 import { nodeOpenTo, nodeHostProfile } from "../node/node-access.js";
 import { ensureGuestAwake } from "../node/guest.js";   // #6707 고객 기기의 격리 실행 환경
@@ -69,7 +66,6 @@ export function themeOf(req: { headers: Record<string, unknown> }, b: Record<str
  *    빠뜨린 요청이 셸 세션이 되어 첫 지시가 **소리 없이 버려진다**(셸 세션엔 initialPrompt 가 없다). 잘못된 요청은 400 이 맞다.
  *  · writeVis(#1291 v2) — 안 읽으면 폼이 조용히 무시되고 사용자는 고른 대로 됐다고 믿는다. normalizeCap 이 모르는 값을
  *    null 로 접어 미지정(폴더 파생)으로 되돌린다.
- *  · runtime(#2439) — 이 세션만 대화 런타임으로 열기(모르는 값은 무시 → 배포 기본을 따른다).
  *  · theme(#1683) — 헤더가 정본(api() 가 모든 요청에 싣는다), 바디는 헤더를 못 싣는 경로(노드 relay 재생성 등)용 폴백.
  *  · initialPrompt — 하네스 입력창이 뜬 뒤 주입된다. cwd 는 rootKey/subpath 좌표이며 프로젝트 소속과 독립이다.
  *  · appId(#1780 D4) — 앱 세션. 존재·활성·grant 검증은 createSession(mintAppToken)이 하고 404/409/403 을 던진다.
@@ -88,7 +84,6 @@ export function sessionInputFromBody(headers: Record<string, unknown>, b: Record
     readOnly: !!b.readOnly,     // #1007 — 이 세션만 읽기전용(컨텍스트 스토어 쓰기 소거). 노드 세션도 relay 가 input 스프레드로 전파.
     incognito: !!b.incognito,   // #1007+ — 이 세션만 인코그니토(lively 전체 차단 + 훅 off). readOnly 보다 우선.
     writeVis: normalizeCap(b.writeVis as string) ?? undefined,
-    runtime: b.runtime === "chat" ? "chat" : b.runtime === "terminal" ? "terminal" : undefined,
     theme: themeOf({ headers }, b),
     initialPrompt: typeof b.initialPrompt === "string" && b.initialPrompt.trim() ? b.initialPrompt.slice(0, 20_000) : undefined,
     // #3778 — 새 작업 창에서 사람이 지은 새 프로젝트 이름. 다듬기는 projectNameFromHuman 이 하므로
@@ -249,42 +244,8 @@ export async function prepareRemoteAppSession(input: CreateInput, memberId: stri
   return { ...input, appSession: { appId: input.appId, token, gatewayUrl: gw, assets } };
 }
 
-// #2055 — 세션 행의 «대화» 두 값을 **한 곳에서** 만든다. 목록과 생성 응답이 갈리면 방금 만든 세션만
-//  화면이 잘못 열린다(실측 2026-08-28 신고: codex 를 열면 터미널이 먼저 뜨고 몇 초 뒤 대화창으로 넘어갔다 —
-//  생성 응답에 chatMode 가 없어 화면이 «모르면 터미널» 로 추정했다가, 목록 갱신이 오면 되돌린 것이다).
-//  ⚠ 세션 단위 표식(@box_runtime)은 **행을 만들 때 이미 읽혀** 있어야 한다 — 여기서 tmux 를 다시 물으면
-//   목록 한 번에 세션 수만큼 왕복한다. 목록 파서가 그 원시값을 행에 올리므로(sessions.ts runtimeRaw) 여기선 그걸 받는다.
-//   #4135 이후 codex 모드도 이 표식에서 읽는다 — 화면과 배달(deliver-prompt)이 **같은 값**을 보게 하려는 것이고,
-//   갈리면 화면은 «대화창» 이라 하는데 배달은 터미널로 가는(또는 그 반대) 사고가 난다.
-//  ⚠ #4135 — `stamp` 는 그 세션의 **원시 표식**(@box_runtime: "chat"|"terminal"|"app-server")이다. 두 축이 같은 표식을
-//   나눠 쓴다: 하네스 무관 런타임(#2439)은 "chat" 만 보고, codex 축은 "app-server"|"terminal" 을 본다.
-//   표식을 안 넘기면 codex 모드가 **배포 기본으로 다시 추측**되어, 이미 떠 있는 세션의 판정이 배포 때마다 뒤집힌다.
-export const chatFieldsOf = (harness: string, onNode = false, stamp?: string | null): {
-  chat: ReturnType<typeof chatIoCaps>;
-  chatMode: ReturnType<typeof codexChatMode>;
-  runtimeMode: ReturnType<typeof sessionRuntimeMode>;
-  terminalOnly: string[];
-} => ({
-  chat: chatIoCaps(harness),                       // #1746 하네스별 대화창 능력(읽기·승인)
-  chatMode: codexChatMode({ harness, stamp }),     // 이 세션의 대화가 어디서 도나 — app-server 면 pane 이 셸이다(표식이 정본)
-  //  #2439 — 하네스 **무관**한 런타임 모드. chat 이면 작업·승인·슬래시가 이벤트로 오므로 화면이
-  //   상태 통로(SSE)를 연다. terminal 이면 열지 않는다 — 올 것이 없는 연결을 세션마다 만들지 않는다.
-  runtimeMode: sessionRuntimeMode({ harness, onNode, choice: stamp === "chat" ? "chat" : stamp === "terminal" ? "terminal" : undefined }),
-  //  ★ #2439 — **이 하네스가 웹에서 못 하는 것들.** 화면이 그 자리에서 «터미널에서 하세요» 를
-  //   정확히 말하기 위한 재료다. 이걸 안 주면 사람은 없는 기능을 찾아 헤매다 포기한다(막다른 길).
-  //   빈 배열 = 이 하네스는 웹만으로 전부 된다.
-  //  ⚠ 하네스 축만으로는 부족하다 — **노드 세션**은 대화 런타임이 아예 안 돈다(coverage 머리말).
-  //   그 사실을 안 실으면 화면이 «웹에서 다 됩니다» 라고 거짓말한다.
-  terminalOnly: sessionTerminalOnlyAxes(harness, onNode),
-});
-//  ⚠ 단건 경로(생성·조회)는 **이 박스에서 만든 세션**이다 — 노드 세션은 릴레이가 따로 답한다.
-//   그래서 onNode=false 다. «node 필드가 있으면 노드» 로 읽으면 게이트웨이 박스가 노드로도
-//   등록된 배포에서 여기서 잘 도는 세션이 화면에서 terminal 로 보인다(routes.ts tagChat 주석).
-export const withChatFields = <T extends { harness?: string; runtimeChoice?: unknown; runtimeRaw?: unknown }>(s: T, onNode = false): T =>
-  //  표식은 원시값이 정본이다(runtimeRaw). 옛 행(그 필드가 없는 스냅샷)은 runtimeChoice 로 떨어진다 — 무회귀.
-  Object.assign(s, chatFieldsOf(String(s.harness || ""), onNode,
-    typeof s.runtimeRaw === "string" && s.runtimeRaw ? s.runtimeRaw
-      : s.runtimeChoice === "chat" ? "chat" : s.runtimeChoice === "terminal" ? "terminal" : undefined));
+// #1746 — 세션 행의 하네스별 대화창 능력(읽기·승인). 목록과 생성 응답이 **같은 함수**로 만든다 — 갈리면 방금 만든 세션만 화면이 잘못 열린다.
+export const withChatFields = <T extends { harness?: string }>(s: T): T => Object.assign(s, { chat: chatIoCaps(String(s.harness || "")) });
 
 /**
  * #4084 세션 = 태스크 — 프로젝트에 붙은 세션에 **태스크를 붙인다**. 두 갈래뿐이다:
@@ -390,17 +351,15 @@ export async function launchSession(user: LivelyUser, input: CreateInput, opts: 
     // 노드에 보낸 임시 제목과 출처를 복원용 기록과 첫 화면에도 그대로 쓴다(구 노드는 출처를 돌려주지 않는다).
     await mirrorNodeSession({ ...session, invites: opts.invites }, nodeId, plan.createInput, me);
     if (plan.deferredPrompt) {
-      // 첫 지시도 후속 지시와 같은 판정을 쓴다. Codex App Server pane 은 셸이므로 여기서 곧바로
-      // injectFirstPrompt(send-keys)를 부르면 사람의 지시가 zsh/PowerShell 명령이 된다(#3982).
+      // 첫 지시도 후속 지시와 같은 전달기를 쓴다.
       const { deliverPrompt } = await import("./deliver-prompt.js");
       await deliverPrompt(session.id, plan.deferredPrompt, {
         createdNodeSession: session,
-        owner: me, nodeId, firstPromptTrustOk: autoTrustWorkspace({ projectId: input.projectId, subpath: input.subpath, rootKey: input.rootKey, kind: input.kind }),
+        nodeId, firstPromptTrustOk: autoTrustWorkspace({ projectId: input.projectId, subpath: input.subpath, rootKey: input.rootKey, kind: input.kind }),
       }).catch((e) => logger.warn({ id: session.id, err: (e as Error)?.message }, "노드 첫 지시 전송 실패 — 세션은 살아 있습니다"));
     }
-    //  ★ 이 갈래는 **노드에 만든 세션**이다 — 그 기계에 산다(onNode=true).
     await rememberUsedModel(me, { owner: me, kind: input.kind, harness: session.harness, flags: session.flags });
-    return { ...withChatFields(session, true), node: { id: nodeId, online: true },
+    return { ...withChatFields(session), node: { id: nodeId, online: true },
       kind: input.kind, creationOrigin: input.creationOrigin, labelSource: session.labelSource ?? plan.createInput.labelSource };
   }
   const session = await createSession(user, input);

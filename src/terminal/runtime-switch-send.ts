@@ -3,16 +3,15 @@
 //  POST /api/ui/terminal/sessions/:id/runtime 의 배달 부분을 떼어 낸 것이다. 리브 2턴 스윕(#6080)이 2턴 증류 지시를 넣기 직전에
 //  같은 통로로 리브 세션을 증류 등급으로 올린다 — 통로를 두 벌로 두지 않는다(아웃박스·확인창·대화 런타임 규율이 한 곳에 있다).
 //
-//  세 갈래(라우트에 있던 판정 그대로):
-//   ① 대화 런타임 세션(chat) — pane 이 셸이라 tmux 에 치면 bash 가 받는다(#2439). 프롬프트와 같은 통로(deliverPrompt)로 보낸다.
-//   ② 노드(멤버 PC) 세션 — 아웃박스 배달자가 닿지 않는다. 릴레이(injectPrompt) 후 claude 면 확인창을 눌러 준다(#4772, best-effort).
-//   ③ 이 박스의 세션 — 아웃박스에 control 로 넣는다(큐가 세션당 직렬이라 뒤에 넣는 프롬프트보다 먼저 들어간다). 잠깐 결말을 본다.
+//  두 갈래(라우트에 있던 판정 그대로):
+//   ① 노드(멤버 PC) 세션 — 아웃박스 배달자가 닿지 않는다. 릴레이(injectPrompt) 후 claude 면 확인창을 눌러 준다(#4772, best-effort).
+//   ② 이 박스의 세션 — 아웃박스에 control 로 넣는다(큐가 세션당 직렬이라 뒤에 넣는 프롬프트보다 먼저 들어간다). 잠깐 결말을 본다.
 //  접근 판정·값 화이트리스트·codex 갈래 판정은 여기 없다 — 부르는 쪽(라우트: 사람 요청 · 스윕: 서버가 그 세션 주인을 안다)이 한다.
 import { HttpError } from "../http/rest-util.js";
 import type { Harness } from "./catalog.js";
 
 export interface SwitchSendResult {
-  via: "chat" | "node" | "box";
+  via: "node" | "box";
   /** 박스 갈래에서 아웃박스 결말을 봤나(아직 대기 중이면 false). 다른 갈래는 넣었으면 true. */
   settled: boolean;
   /** 박스 갈래에서 아웃박스가 «넣지 않은 까닭» (없으면 null). */
@@ -42,14 +41,7 @@ export async function sendRuntimeCommands(sessionId: string, o: {
   beforeNodeInject?: () => Promise<void>;
 }): Promise<SwitchSendResult> {
   const h = o.harness;
-  const { sessionRuntimeMode } = await import("./session-runtime-mode.js");
-  if (sessionRuntimeMode({ harness: h.key }) === "chat") {
-    const { deliverPrompt } = await import("./deliver-prompt.js");
-    for (const c of o.cmds) await deliverPrompt(sessionId, c, { owner: o.owner, nodeId: o.nodeId });
-    return { via: "chat", settled: true, failed: null };
-  }
-
-  //  여기부터는 터미널 입력칸에 치는 길이다 — 사람이 치던 글을 치워 두는 키를 앞에 붙인다(catalog runtimeDraftStash).
+  //  터미널 입력칸에 치는 길이다 — 사람이 치던 글을 치워 두는 키를 앞에 붙인다(catalog runtimeDraftStash).
   const typed = o.cmds.map((c) => (h.runtimeDraftStash ?? "") + c);
   if (o.nodeId) {
     const { injectPrompt } = await import("../node/session-inject.js");

@@ -767,17 +767,11 @@ export function nodeSessionHarness(nodeId: string, sessionId: string): string {
   return states.get(keyOf(nodeId))?.sessions.find((s) => s.id === sessionId)?.harness || "";
 }
 
-// 노드 세션이 **어느 모드로 떴나**(스냅샷의 @box_runtime 원시값) — 모르면 undefined (#4135).
-//  왜 필요한가: codex 는 세션마다 모드가 다르다(app-server 면 pane 이 셸, tmux 면 TUI). 그 표식은 **그 노드의
-//  tmux** 에 있고 게이트웨이엔 없다. 배달이 배포 기본값으로 추측하면, 기본을 뒤집는 순간 이미 떠 있는 노드
-//  세션의 판정까지 뒤집혀 app-server 세션(pane=셸)에 PTY 입력이 들어간다 — 사람의 말이 셸 명령이 된다(#3982).
-//  ⚠ 옛 번들 노드의 행엔 이 값이 없다 → undefined. 그 노드가 만드는 세션도 app-server 라 그 답이 맞는다.
-export function nodeSessionRuntime(nodeId: string, sessionId: string): string | undefined {
-  const v = (states.get(keyOf(nodeId))?.sessions.find((s) => s.id === sessionId) as { runtimeRaw?: unknown } | undefined)?.runtimeRaw;
-  return typeof v === "string" && v ? v : undefined;
-}
-
-/** #5332 — 그 행이 스냅샷에 **있나**까지 함께 — «행 없음»(아직 안 올라옴)과 «표식 없음»(옛 번들)을 가른다(deliver-prompt nodeSessionStamp). */
+/**
+ * 노드 세션의 표식(스냅샷의 @box_runtime 원시값) — 없앤 대화 모드로 열린 채 남은 세션을 가른다(terminal/legacy-chat-session.ts).
+ *  그 표식은 **그 노드의 tmux** 에 있고 게이트웨이엔 없다. 그 행이 스냅샷에 **있나**까지 함께 준다(#5332) — «행 없음»(아직 안 올라옴)과
+ *  «표식 없음» 은 다르다(deliver-prompt nodeSessionStamp).
+ */
 export function nodeSessionRuntimeRow(nodeId: string, sessionId: string): { row: boolean; stamp?: string } {
   const row = states.get(keyOf(nodeId))?.sessions.find((s) => s.id === sessionId) as { runtimeRaw?: unknown } | undefined;
   if (!row) return { row: false };
@@ -1235,20 +1229,6 @@ function onNodeControlMsg(c: NodeConn, m: NodeToGwMsg): void {
   if (m.t === "workerState") {
     void Promise.resolve(workerStateHandler?.(c.node.id, m.snapshot)).catch((err) =>
       logger.warn({ err, node: c.node.id }, "원격 worker 상태 저장 실패(다음 push/조회에서 재시도)"));
-    return;
-  }
-  //  ★ #2439 — 노드에서 도는 대화 런타임의 사건을 **게이트웨이 버스에 그대로 흘린다.**
-  //   실린 것은 이미 우리 어휘(harness-io/session-event.ts)라 번역이 필요 없고, 화면·SSE 는
-  //   한 줄도 안 바뀐다. 그래서 노드 세션도 게이트웨이 세션과 **같은 화면**을 얻는다.
-  //  ⚠ 세션 id 는 노드가 보낸 것을 쓰되 **형식을 확인한다** — 남의 세션 버스에 사건을 흘리지 않게.
-  //   (그 노드가 그 세션의 주인인지는 registry 가 이미 붙일 때 검증한다.)
-  if (m.t === "chatEvent") {
-    const sid = String(m.session ?? "");
-    if (/^[A-Za-z0-9._-]{1,128}$/.test(sid) && m.ev && typeof m.ev === "object") {
-      void import("../terminal/harness-io/runtime-bus.js")
-        .then(({ emitSessionEvent }) => emitSessionEvent(sid, m.ev as never))
-        .catch((err) => logger.warn({ err, node: c.node.id }, "노드 대화 사건을 버스에 못 흘렸다"));
-    }
     return;
   }
   if (m.t === "opened") {

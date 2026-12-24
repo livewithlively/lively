@@ -31,6 +31,8 @@ import "../../../scripts/test-apps-root.mjs";   // 앱 폴더 자리를 임시 �
 import { D, J, policyWorld } from "./test-world.mjs";
 
 await policyWorld("access_policy", async ({ D1, P, T1, U1, U1_MATCHED, U2, U3_COLLEAGUE, U4_EXTERNAL, W1, W2, access, ask, attempt, callIt, chk, decide, define, ensureDefaultAgent, inW, itemsPool, lively, mcp, mintToken, open, own, reads, record, requestAccess, rest, sameAudience, scopes, setAgentRecordEnabled, setHarnessRule, setPersonalUse, sql, token, upsertMember, verifyDbToken }) => {
+  await (await import(`${D}/apps/builtin-tools.js`)).joinAppTools();   // 애자일의 도구는 앱이 얹는다 — 사람의 목록과 리브의 목록을 같은 조건에서 견준다
+  (await import(`${D}/mcp/mcp-surface.js`)).setToolCandidates((await import(`${D}/capabilities/index.js`)).buildToolCandidates());
   // ══════════ P 정책 ══════════
   const p1 = await open();
   const pol1 = p1.r.policy;
