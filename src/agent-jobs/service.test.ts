@@ -13,7 +13,7 @@ import {
   enqueueAgentJob, publicJob,
   REAP_DELAY_MS, REAP_GIVE_UP_MS, MAX_LAUNCH_ATTEMPTS, LAUNCH_RETRY_GAP_SEC, stoppedReason, type AgentJobDeps,
 } from "./service.js";
-import { planClaims, TRANSCRIPT_GZ_MAX, TRANSCRIPT_RAW_MAX, STEP_INPUT_MAX, STEPS_MAX, type AgentJobStep } from "./plan.js";
+import { JOB_SHELL_HEADER, planClaims, TRANSCRIPT_GZ_MAX, TRANSCRIPT_RAW_MAX, STEP_INPUT_MAX, STEPS_MAX, type AgentJobStep } from "./plan.js";
 import { EFFORT_LEVELS, MCP_CONFIG_PLACEHOLDER, RUNNER_SOURCE, SYSTEM_PROMPT_PLACEHOLDER, type Effort } from "./runner.js";
 import { hashJobSecret, secretMatches, type AgentJobRow, type NewAgentJob } from "./store.js";
 import { DEFAULT_AGENT_JOB_POLICY, type AgentJobPolicy } from "../org/policies/agent-job-policy.js";
@@ -472,6 +472,7 @@ await t("B2 부트 성공 — 콜백 비밀 · 판 본체 · 하네스 인자(�
   assert.equal(lv.url, "http://127.0.0.1:8080/mcp");
   assert.equal(lv.headers.Authorization, `Bearer tok-${id}`);
   assert.equal(lv.headers["x-lively-workspace"], "acme-1234");
+  assert.equal(lv.headers[JOB_SHELL_HEADER], "1", "셸이 있는 작업이라고 알린다(#6705)");
   assert.equal(job.timeoutMs, row.timeout_sec * 1000);
 });
 
@@ -1679,6 +1680,7 @@ await t("mcp_only S17·S22 «MCP 만» 작업(값 true) — `--tools` 바로 뒤
   assert.equal(a[a.indexOf("--settings") + 1], JSON.stringify({ disableAllHooks: true }));
   const lv = (on.job.mcp as any).mcpServers.lively;
   assert.equal(lv.headers.Authorization, `Bearer tok-${on.id}`, "작업 토큰으로 붙는 라이블리 MCP 는 그대로");
+  assert.equal(JOB_SHELL_HEADER in lv.headers, false, "셸이 없으니 알리지 않는다(#6705)");
   assert.equal(on.w.rows.get(on.id)!.status, "running");
   assert.ok(!off.job.argv.includes("--tools"), `S19 «MCP 만» 이 아니면 없다: ${JSON.stringify(off.job.argv)}`);
   assert.deepEqual(without(a, "--tools", "--setting-sources"), off.job.argv);

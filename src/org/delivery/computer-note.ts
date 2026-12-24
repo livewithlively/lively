@@ -1,12 +1,12 @@
-// AI가 처음부터 알고 있어야 하는, 지금 도는 컴퓨터를 바꾸는 법(#6705). 도구는 이름만 먼저 보인다. 적어 주지 않으면 메모리가 모자라
+import { namesTool } from "../../mcp/tool-names.js";
+
+// AI가 처음부터 알고 있어야 하는, 지금 도는 자리의 메모리를 늘리는 법(#6705). 도구는 이름만 먼저 보인다. 적어 주지 않으면 메모리가 모자라
 //  종료된 명령을 두고 «더 큰 환경이 필요하다»고 답하고 만다(2026-12-24 운영의 새 중앙 세션에서 실측).
+//  세션에는 MCP 다리가 서버 안내문으로 싣는다(kit/cli/lively-mcp-gateway.mjs COMPUTER_NOTE — 같은 글로 시작한다). 시작 훅의 글은 길면 앞부분만 보여 닿지 않는다(#4503).
+//  에이전트 실행에는 지시문이(v6/record/run-instructions), 그 밖의 작업에는 게이트웨이의 서버 안내문이(boot/mcp-transport) 싣는다.
 export const MEMORY_NOTE = "명령이 메모리가 모자라 종료됐거나(종료 코드 137) 큰 빌드·시험·데이터 처리를 시작하려면, 더 큰 환경이 필요하다고 답하기 전에 "
   + "라이블리 MCP의 `session_resources`로 지금 도는 이 자리의 메모리와 CPU를 조회해 늘린다. 다시 띄우지 않고 바로 적용된다. 일이 끝나면 돌려준다.";
 
-/**
- * 사람의 세션에 싣는 안내. canMove는 이 배포에서 대화를 다른 컴퓨터로 옮길 수 있나다.
- *  AI가 스스로 고를 수 있는 자리는 중앙과 격리된 공간뿐이고, 거기서는 그 컴퓨터의 파일과 프로그램이 보이지 않는다(agent-runtime/box-live). 그것이 필요하면 사람이 골라야 한다.
- */
-export const sessionComputerNote = (canMove: boolean): string => ["## 이 세션이 도는 컴퓨터", `- ${MEMORY_NOTE}`,
-  ...(canMove ? ["- 여기서 늘릴 수 있는 만큼으로도 모자라면 `session_move`로 여유가 있는 컴퓨터로 옮겨 달라고 청한다. 이번 턴을 마치면 같은 대화와 작업 폴더로 이어진다.",
-    "- 어떤 컴퓨터에만 있는 파일이나 프로그램이 필요하면 사용자에게 「세션 정보」의 «사용하는 컴퓨터»에서 그 컴퓨터로 바꿔 달라고 한다."] : [])].join("\n");
+/** 작업에 싣는 서버 안내문. 셸이 없거나 그 도구를 쓸 수 없는 작업에는 싣지 않는다. */
+export const jobNote = (o: { shell: boolean; off: boolean; ceiling: readonly string[] | null }): string | undefined =>
+  o.shell && !o.off && (o.ceiling == null || namesTool(o.ceiling, "session_resources")) ? MEMORY_NOTE : undefined;
