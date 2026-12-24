@@ -104,6 +104,8 @@ export function packHubRun(r: HubRunLive, o: { who: string; view: HubRunView; no
 const STEP_KINDS: ReadonlySet<string> = new Set(['login', 'seat', 'app', 'db', 'git', 'agent']);   // agent — (#6584) 팀 랜딩 온보딩의 «슬랙 AI 팀원» 칸
 const PROVIDERS: ReadonlySet<string> = new Set<AppAiProvider>(['claude', 'chatgpt']);
 const PLAN_MAX = 64;
+/** 없앤 칸 — «AI 계정에 슬랙 연결»(2026-12-24 원준 «앱 설치만 하면 되게»). 그 칸이 있던 판에서 적은 차례는 그 칸만 빼고 되살린다. */
+const GONE_STEP = 'ailink:slack';
 const KEY_MAX = 200;
 const TEXT_MAX = 8000;
 type Obj = Record<string, unknown>;
@@ -120,7 +122,7 @@ const keyList = (x: unknown): string[] | null => (Array.isArray(x) && x.length <
 function planItemOf(x: unknown): PlanItem | null {
   if (!isObj(x) || !isKey(x.key) || !isStr(x.kind) || !STEP_KINDS.has(x.kind) || !isStr(x.label, TEXT_MAX) || !isStr(x.icon)) return null;
   if ((x.from !== undefined && !isStr(x.from)) || (x.way !== undefined && x.way !== 'direct') || (x.ai !== undefined && !isStr(x.ai))) return null;
-  if (!optBool(x.pc) || !optBool(x.again) || !optBool(x.checkOnly) || !optBool(x.connectionOnly) || !optBool(x.askVia) || !optBool(x.aiLink) || !optBool(x.ownRoute)) return null;
+  if (!optBool(x.pc) || !optBool(x.again) || !optBool(x.checkOnly) || !optBool(x.connectionOnly) || !optBool(x.askVia) || !optBool(x.ownRoute)) return null;
   if (x.via !== undefined && !(isObj(x.via) && isStr(x.via.provider) && PROVIDERS.has(x.via.provider) && isKey(x.via.tileKey))) return null;
   return x as unknown as PlanItem;
 }
@@ -152,7 +154,8 @@ export function unpackHubRun(raw: string | null | undefined, o: { who: string; n
   const r = s.run;
   if (!isObj(r) || !Array.isArray(r.plan) || r.plan.length > PLAN_MAX) return null;
   const plan: PlanItem[] = [];
-  for (const x of r.plan) { const it = planItemOf(x); if (!it || plan.some((p) => p.key === it.key)) return null; plan.push(it); }
+  const rawPlan = r.plan.filter((x) => !(isObj(x) && x.key === GONE_STEP));
+  for (const x of rawPlan) { const it = planItemOf(x); if (!it || plan.some((p) => p.key === it.key)) return null; plan.push(it); }
   const done = keyList(r.done), skipped = keyList(r.skipped), turned = keyList(r.turned), later = keyList(r.later), relogged = keyList(r.relogged);
   const codeWait = keyList(r.codeWait), codePicked = keyList(r.codePicked), codeLater = keyList(r.codeLater), codeOpened = keyList(r.codeOpened);
   const handed = keyList(r.handed), told = keyList(r.told);
@@ -186,7 +189,7 @@ export function unpackHubRun(raw: string | null | undefined, o: { who: string; n
   }
   const sessionId = r.sessionId as string | null;
   if (plan.length === 0 && !sessionId && !r.talk) return null;
-  let sent = r.sent as string | null;
+  let sent = r.sent === GONE_STEP ? null : r.sent as string | null;
   const doneSet = new Set(done), skippedSet = new Set(skipped);
   const manualSeat = r.manualSeat as string | null;
   if (!sessionId && !approvalCheck) {
