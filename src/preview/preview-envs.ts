@@ -206,7 +206,7 @@ const prepareQueue = createPrepareQueue(prepareConcurrencyFromEnv(),
 
 // 줄에 세운다 — 사람이 누른 것은 앞, 자동 갱신·멈춤 복구는 뒤. 이미 줄에 있거나 도는 중이면 false.
 function schedulePrepare(id: string, front: boolean): boolean {
-  return prepareQueue.schedule(id, () => runQueuedPrepare(id), { front });
+  return prepareQueue.schedule([currentTenant()?.id, id].filter(Boolean).join(" "), () => runQueuedPrepare(id), { front });   // 환경 id 는 워크스페이스마다 겹친다
 }
 
 // 차례가 온 준비. '준비 중' 표시와 멈춤 시계(last_active_at)는 **실제로 시작할 때** 찍는다 — 줄에서 기다리는

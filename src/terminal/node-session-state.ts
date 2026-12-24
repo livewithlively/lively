@@ -18,6 +18,7 @@ import { selfNodeMessage } from "../node/self-node.js";
 import { listNodes } from "../node/store.js";
 import { createNodeSessionTokenBackfill } from "./node-session-token-backfill.js";   // #4135 — 토큰 없이 뜬 노드 세션에 자격을 나중에 심는다
 import { logger } from "../log.js";
+import { perTenantState } from "../org/tenant-context.js";
 
 /**
  * 순수 — 노드 create 릴레이 결과(session) + 그 요청 입력(input) → desired-state 행.
@@ -176,10 +177,12 @@ export async function mirrorNodeBusy(nodeId: string, sessions: ReadonlyArray<Pic
   return rows.length;
 }
 
+/** 신원 되채우기의 기억 — 노드 번호는 워크스페이스마다 겹칠 수 있어 따로 둔다. */
+export const tokenBackfill = perTenantState(() => createNodeSessionTokenBackfill());
+
 /** 부팅 때 한 번 — 노드 상태 push 를 구독한다(registry 는 DB 를 모르므로 이쪽에서 건다). */
 export function armNodeSessionDiscovery(): void {
   // #4135 — 같은 스냅샷으로 «토큰 없는 살아 있는 세션» 도 본다(registry 의 구독자는 하나라 여기서 함께 부른다).
-  const backfill = createNodeSessionTokenBackfill();
   //  이 구독이 **실제로 불리는지** 를 로그로 남긴다 — 노드마다 부팅 뒤 첫 호출 한 번(2026-09-28: 매니지드에서 되채우기가 조용히
   //   안 도는데, 구독이 안 불리는 것인지 불려서 건너뛰는 것인지 가를 기록이 없었다).
   const firstCall = new Set<string>();
@@ -191,7 +194,7 @@ export function armNodeSessionDiscovery(): void {
     }
     void discoverNodeSessions(nodeId, sessions);
     void mirrorNodeBusy(nodeId, sessions);   // #5577 — 꺼진 뒤에도 «마지막으로 일한 때» 가 남게
-    void backfill.run(nodeId, sessions).catch((e) => logger.warn({ err: e, node: nodeId }, "노드 세션 토큰 되채우기 실패(비치명)"));
+    void tokenBackfill().run(nodeId, sessions).catch((e) => logger.warn({ err: e, node: nodeId }, "노드 세션 토큰 되채우기 실패(비치명)"));
   });
   // #2592 — 판정이 **새로 설 때** 그 노드 이름으로 쌓인 거짓 좌표를 치운다. 부팅 훅이 아닌 이유: 판정은
   //  관측이라(같은 tmux 를 봐야 성립) 부팅 시점엔 아직 없다. 멱등이라 게이트웨이가 재배포될 때마다 다시 돌아도 무해.

@@ -25,12 +25,14 @@ export interface DiskState {
 }
 
 // 쓰기 경로마다 statfs 를 때리면 낭비 → 짧게 캐시. 디스크는 초 단위로 급변하지 않는다.
-let cache: { at: number; state: DiskState | null } | null = null;
+//  등급(level)은 임계치로 정해지고 임계치는 워크스페이스마다 다를 수 있다 — 잰 곳과 임계치가 같을 때만 다시 쓴다.
+const cache = new Map<string, { at: number; state: DiskState | null }>();
 const TTL_MS = Number(process.env.DISK_GUARD_TTL_MS ?? 15_000);
 
 /** 감시 대상 볼륨 중 **가장 나쁜 것**. 하나라도 위험하면 위험이다. 못 재면 null(가드는 통과 — 못 잰다고 서비스를 막지 않는다). */
 export async function diskState(paths: string[], thresholds: Thresholds, now: () => number = Date.now): Promise<DiskState | null> {
-  if (cache && now() - cache.at < TTL_MS) return cache.state;
+  const key = JSON.stringify([paths, thresholds]), hit = cache.get(key);
+  if (hit && now() - hit.at < TTL_MS) return hit.state;
   let worst: DiskState | null = null;
   try {
     for (const d of await checkDisks(paths, thresholds)) {
@@ -42,12 +44,12 @@ export async function diskState(paths: string[], thresholds: Thresholds, now: ()
     logger.warn({ err }, "디스크 상태 확인 실패 — 가드는 통과시킨다(못 잰다고 서비스를 막지 않는다)");
     worst = null;
   }
-  cache = { at: now(), state: worst };
+  cache.set(key, { at: now(), state: worst });
   return worst;
 }
 
 export function invalidateDiskState(): void {
-  cache = null;
+  cache.clear();
 }
 
 /**

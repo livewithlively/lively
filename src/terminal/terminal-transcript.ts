@@ -369,11 +369,12 @@ export async function searchPrompts(sessions: Array<{ id: string; label: string;
 //  단어가 달라도 뜻이 비슷하면(예: '버튼 크게' ↔ '버튼 사이즈 키우기') 찾는다. provider off/실패면 라우트가 렉시컬 폴백.
 //  프롬프트 임베딩은 인메모리 캐시(내용 해시=텍스트키) — 첫 검색만 임베딩(최신순 예산 내), 이후 캐시 재사용.
 const RRF_K = 60, SIM_FLOOR = 0.50, SEM_TOPN = 25;
-const promptEmbedCache = new Map<string, number[]>();
+const promptEmbedCache = new Map<string, number[]>();   // 열쇠 = 모델 + 글. 같은 모델과 같은 글이면 벡터가 같아 워크스페이스끼리 나눠 써도 된다
+const embKey = (p: EmbeddingProvider, text: string): string => `${p.kind}|${p.model}|${p.dimensions}\0${text}`;
 const EMBED_CACHE_MAX = 6000;
-function cacheEmb(text: string, vec: number[]): void {
+function cacheEmb(key: string, vec: number[]): void {
   if (promptEmbedCache.size >= EMBED_CACHE_MAX) { const k = promptEmbedCache.keys().next().value; if (k !== undefined) promptEmbedCache.delete(k); }
-  promptEmbedCache.set(text, vec);
+  promptEmbedCache.set(key, vec);
 }
 function cosine(a: number[], b: number[]): number {
   let dot = 0, na = 0, nb = 0; const n = Math.min(a.length, b.length);
@@ -385,7 +386,7 @@ interface Doc { sessionId: string; label: string; projectId: number; text: strin
 //  넘기면 모은 데까지로 답한다. 이미 보낸 요청은 끊지 않는다 — 늦게 온 프롬프트 벡터는 기억해 다음 검색이 쓴다.
 export const PROMPT_EMBED_BUDGET_MS = 20_000;
 /** 시험 전용 — 이 글의 벡터를 기억하고 있나. */
-export const __promptEmbedded = (text: string): boolean => promptEmbedCache.has(text);
+export const __promptEmbedded = (provider: EmbeddingProvider, text: string): boolean => promptEmbedCache.has(embKey(provider, text));
 /** 질의 벡터를 얻고, 있으면 texts() 의 프롬프트 벡터를 예산 안에서 기억에 채운다. 질의 벡터를 못 얻으면 null(렉시컬로 답한다). */
 export async function embedPromptsWithin(provider: EmbeddingProvider, query: string, texts: () => string[], budgetMs = PROMPT_EMBED_BUDGET_MS): Promise<number[] | null> {
   const until = Date.now() + budgetMs;
@@ -401,7 +402,7 @@ export async function embedPromptsWithin(provider: EmbeddingProvider, query: str
   const BATCH = 128;
   for (let i = 0; i < uniq.length && Date.now() < until; i += BATCH) {
     const chunk = uniq.slice(i, i + BATCH);
-    const stored = provider.embed(chunk).then((vecs) => { chunk.forEach((t, j) => { if (vecs[j]) cacheEmb(t, vecs[j]); }); });
+    const stored = provider.embed(chunk).then((vecs) => { chunk.forEach((t, j) => { if (vecs[j]) cacheEmb(embKey(provider, t), vecs[j]); }); });
     //  예산이 끝났으면(null) 여기서 멈춘다 — 타이머는 Date.now() 기준 until 보다 1ms 일찍 깰 수 있어 위 for 조건만으로는 뒤 배치가 새 나간다.
     try { if ((await inTime(stored)) === null) break; } catch { /* 이 배치 스킵 → 렉시컬만 */ }
   }
@@ -423,9 +424,9 @@ export async function searchPromptsHybrid(sessions: Array<{ id: string; label: s
   if (!docs.length) return { results: [], total: 0, truncated: false, partial: false, semantic: true };
   // 쿼리 임베딩(실패 시 렉시컬로 폴백 신호 = semantic:false 로 라우트가 처리하도록 예외 throw 하지 않고 빈 sim)
   //  캐시 안 된 프롬프트를 최신순으로 예산만큼 임베딩(배치) — 첫 검색만 비용, 이후 캐시.
-  const qEmb = await embedPromptsWithin(provider, query, () => docs.filter((d) => d.text && !promptEmbedCache.has(d.text))
+  const qEmb = await embedPromptsWithin(provider, query, () => docs.filter((d) => d.text && !promptEmbedCache.has(embKey(provider, d.text)))
     .sort((a, b) => (b.ts || "").localeCompare(a.ts || "")).slice(0, embedBudget).map((d) => d.text));
-  if (qEmb) for (const d of docs) { const e = promptEmbedCache.get(d.text); if (e) d.sim = cosine(qEmb, e); }
+  if (qEmb) for (const d of docs) { const e = promptEmbedCache.get(embKey(provider, d.text)); if (e) d.sim = cosine(qEmb, e); }
   // 채널별 랭크 → RRF 융합. 후보 = 렉시컬 전부(AND) ∪ 시맨틱 상위(SIM_FLOOR 이상).
   const byLex = docs.filter((d) => d.lexMatched).sort((a, b) => b.lexScore - a.lexScore);
   const bySim = docs.filter((d) => d.sim >= SIM_FLOOR).sort((a, b) => b.sim - a.sim).slice(0, SEM_TOPN);
