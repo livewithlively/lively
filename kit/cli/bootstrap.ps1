@@ -57,19 +57,35 @@ $NODE_MIN_MAJOR = 20   # package.json engines(">=20") · bootstrap.sh · lively.
 #  피해는 조용했다 — 박스마다 30MB 런타임을 매번 새로 받고(이미 받아둔 것도 재사용 못 함), 사용자에겐
 #  "Node 20 미만"이라는 **거짓** 안내가 나갔다. #1068 이 세운 버전 게이트가 Windows 에서만 통째로 무효였다.
 #  → 판정은 **인자가 없는 `-v`** 로만 한다(문자열 인자 자체가 없으니 이스케이프 문제가 성립하지 않는다).
-function Get-NodeMajor($exe) {
+function Get-NodeVersion($exe) {
   $out = ""
   try { $out = [string](& $exe -v 2>$null) } catch { return $null }
   if ($LASTEXITCODE -ne 0) { return $null }
-  $m = [regex]::Match($out.Trim(), '^v(\d+)\.')
+  $m = [regex]::Match($out.Trim(), '^v(\d+\.\d+\.\d+)')
   if (-not $m.Success) { return $null }   # 못 읽음 = 판정 불가(구버전이라는 뜻이 아니다)
-  return [int]$m.Groups[1].Value
+  return [version]$m.Groups[1].Value
+}
+function Get-NodeMajor($exe) {
+  $v = Get-NodeVersion $exe
+  if ($null -eq $v) { return $null }
+  return [int]$v.Major
+}
+# ⚠ 윈도우에서만 못 쓰는 판이 있다(#6707). libuv 1.49.0~1.50.x 를 담은 Node 는 윈도우 11 24H2(빌드 26100)부터 파일 정보의 볼륨 번호
+#  (stat 의 dev)를 잘못 준다. NTFS 에서는 0 이고 ReFS 에서는 다른 값이다. 구조체의 칸 순서가 뒤바뀐 결함이고 libuv 1.51.0 이 고쳤다(libuv abe59d6 · 82cdfb7 ·
+#  판마다 담긴 libuv 는 nodejs.org/dist/index.json 의 uv 칸 · #6706 이 22.12 · 22.14 · 22.16 · 23.11 · 24.0 에서 재현하고 22.18 · 24.2 에서 나지 않는 것을 봤다).
+#  그 위에서는 같은 파일인지 볼 수 없어 세션의 파일이 저장되지 않는다(#6706). 사람의 Node 는 그대로 두고 전용 런타임을 깐다.
+$NODE_BAD = @(@("22.12.0", "22.16.99"), @("23.1.0", "23.99.99"), @("24.0.0", "24.1.99"))
+function Test-NodeBad($exe) {
+  $v = Get-NodeVersion $exe
+  if ($null -eq $v) { return $false }
+  foreach ($r in $NODE_BAD) { if ($v -ge [version]$r[0] -and $v -le [version]$r[1]) { return $true } }
+  return $false
 }
 function Test-NodeUsable($exe) {
   if (-not $exe -or -not (Test-Path $exe)) { return $false }
   $mj = Get-NodeMajor $exe
   if ($null -eq $mj) { return $false }
-  return ($mj -ge $NODE_MIN_MAJOR)
+  return (($mj -ge $NODE_MIN_MAJOR) -and -not (Test-NodeBad $exe))
 }
 function Find-LivelyNode {
   $rt = Join-Path $LV "runtime"
@@ -91,7 +107,7 @@ function Say-OldSysNode($what) {
   if (-not $SYS_NODE) { return }
   $ver = ""
   try { $ver = ([string](& $SYS_NODE -v 2>$null)).Trim() } catch { }
-  $why = if ($null -eq (Get-NodeMajor $SYS_NODE)) { "버전 확인 실패" } else { "Node $NODE_MIN_MAJOR 미만" }
+  $why = if ($null -eq (Get-NodeMajor $SYS_NODE)) { "버전 확인 실패" } elseif (Test-NodeBad $SYS_NODE) { "Windows 11 에서 파일 정보를 잘못 읽는 버전" } else { "Node $NODE_MIN_MAJOR 미만" }
   Info "시스템 node($ver) 는 쓰지 않습니다($why) — $what"
 }
 $NODE = $null
@@ -107,7 +123,7 @@ if (Test-NodeUsable $SYS_NODE) {
   $arch = if ($env:PROCESSOR_ARCHITECTURE -eq "ARM64") { "arm64" } else { "x64" }
   # 전용 런타임은 CI 가 재는 줄의 최신 LTS 다(bootstrap.sh NODE_LINE 과 같은 값 · bootstrap-node-gate 시험이 고정).
   $NODE_LINE = 22
-  $fallback = "v22.14.0"   # 폴백(같은 줄 · 실재 확인됨)
+  $fallback = "v22.24.0"   # 폴백(같은 줄 · 실재 확인됨 · $NODE_BAD 에 들지 않는 판)
   $ver = $fallback
   try {
     $idx = Invoke-RestMethod -UseBasicParsing -TimeoutSec 15 "https://nodejs.org/dist/index.json"
