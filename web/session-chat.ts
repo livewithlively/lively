@@ -55,7 +55,7 @@ import { toolLabel } from './session-tool-labels.js';
 // #1850 기록 완전 삭제 — 확인창·실행·토스트의 단일 정의(#1582 규약).
 import { confirmSessionTrash, confirmSessionTrashLive, eulReul, leaveInvitedSession, sessionNames, sessionTrashOp } from './session-actions.js';
 import { AUTO_CHECK_LABEL, AUTO_CHECK_RE, CONTINUED_RE, INJECTED_RE, INTERRUPT_RE, isHiddenBrief, trailMsg, trailSay, type TrailWidget } from './session-trail.js';
-import { sessionHandoffContext, switchesInPlace } from './session-handoff-context.js';
+import { offeredAis, sessionHandoffContext, switchesInPlace } from './session-handoff-context.js';
 import { confirmDialog } from './ui-primitives.js';
 import { onSessionEvents } from './session-events.js';   // #3699 대화 파일 통보(되묻기 → 밀어주기)
 import { effortChoices, effortKo, findHarness, flagChoices, prettyModel, providerLabel, runCatalogAt, type RunHarness } from './v2/run-picker.js';
@@ -874,9 +874,8 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
       if (cwd) codexStatus.append(' · ', el('span', { class: 'cx-cwd', text: String(cwd) }));
       if (titleText && !idLabel(titleText)) codexStatus.append(' · ', el('span', { class: 'cx-title', text: titleText }));
     }
-    //  #6520 — 꺼진 세션에서도 고른다(한도가 끝나 멈춘 AI 의 대화를 다른 AI 로 잇는 것이 이 선택기의 첫째 쓸모다). 그때는 기록 파일로
-    //   옮길 수 있는 AI 만 낸다 — 새 세션을 만드는 종전 전환은 살아 있는 세션에서만 된다.
-    const others = hcats.filter((h) => h.key !== 'shell' && (h.key === hcat?.key || canType() || switchesInPlace(hcat?.key, h.key)));
+    //  #6520 — 꺼진 세션에서도 고른다(한도가 끝나 멈춘 AI 의 대화를 다른 AI 로 잇는 것이 이 선택기의 첫째 쓸모다). 내는 AI 는 offeredAis 가 정한다.
+    const others = offeredAis(hcats, hcat?.key, canType());
     const canHandoff = target.owned && !!hcat && (canType() || canRevive()) && others.length > 1;
     if (canHandoff) {
       const keep = selHarness.value || hcat?.key || '';

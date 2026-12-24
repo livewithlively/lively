@@ -38,3 +38,9 @@ export function sessionHandoffContext(records: readonly SessionHandoffRecord[], 
 /** 같은 세션 안에서 바꿀 수 있는 AI 끼리인가(#6520) — 서버 session-switch-ai.canSwitchInPlace 와 같은 표다. 그 밖은 새 세션으로 이어 연다. */
 const IN_PLACE = ['claude', 'codex'];
 export const switchesInPlace = (from: string | undefined, to: string): boolean => !!from && from !== to && IN_PLACE.includes(from) && IN_PLACE.includes(to);
+
+/** 세션 머리의 AI 선택기에 내는 목록(#6520, 원준 2026-12-25 «지금은 일단 클로드코드랑 코덱스만 넣고 나머지는 다 빼버리자»).
+ *  다른 AI 로 도는 세션이면 «지금» 자리에 그 이름이 있어야 하므로 그 행만 더 남긴다. 꺼진 세션(live=false)은 제자리에서 바꿀 수 있는 것만 낸다 —
+ *  새 세션으로 이어 여는 전환은 살아 있는 세션에서만 된다. */
+export const offeredAis = <T extends { key: string }>(all: readonly T[], now: string | undefined, live: boolean): T[] =>
+  all.filter((h) => h.key !== 'shell' && (h.key === now || (IN_PLACE.includes(h.key) && (live || switchesInPlace(now, h.key)))));
