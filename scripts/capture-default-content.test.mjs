@@ -2,7 +2,8 @@
 //  diffRows(추가/변경/제거 판정) · mergeSelective(선택 id 만 반영·나머지 현행 보존) · parseCaptureArgs · lineDiff.
 //  DB 불요(순수함수만 import — 모듈 하단 main 가드가 import 시 실행을 막는다).
 //  실행: node scripts/capture-default-content.test.mjs
-import { diffRows, mergeSelective, parseCaptureArgs, lineDiff, excludeInternalOnly, excludeSeedHooks, applySeedEnabledPolicy } from "./capture-default-content.mjs";
+import fs from "node:fs";
+import { diffRows, mergeSelective, parseCaptureArgs, lineDiff, excludeInternalOnly, excludeSeedHooks, dropDanglingPairs, applySeedEnabledPolicy } from "./capture-default-content.mjs";
 
 let pass = 0, fail = 0;
 const ok = (n) => { pass++; console.log(`ok  ${n}`); };
@@ -57,14 +58,14 @@ eq("args 기본 only=null(전체)", parseCaptureArgs([]).only, null);
 {
   // ① 대상 + 일반 훅이 함께 있으면 대상만 제외한다.
   {
-    const { kept, excluded } = excludeSeedHooks([{ id: "delegation-nudge" }, { id: "delegate-router" }]);
+    const { kept, excluded } = excludeSeedHooks([{ id: "delegation-nudge" }, { id: "session-name-ask" }]);
     eq("훅 제외① delegation-nudge만 제외", excluded.map((r) => r.id), ["delegation-nudge"]);
-    eq("훅 제외① 일반 훅은 유지", kept.map((r) => r.id), ["delegate-router"]);
+    eq("훅 제외① 일반 훅은 유지", kept.map((r) => r.id), ["session-name-ask"]);
   }
   // ② 대상이 없으면 입력을 그대로 유지한다.
   {
-    const { kept, excluded } = excludeSeedHooks([{ id: "delegate-router" }, { id: "knowledge-recall" }]);
-    eq("훅 제외② 대상 없으면 전부 유지", kept.map((r) => r.id), ["delegate-router", "knowledge-recall"]);
+    const { kept, excluded } = excludeSeedHooks([{ id: "session-name-ask" }, { id: "knowledge-recall" }]);
+    eq("훅 제외② 대상 없으면 전부 유지", kept.map((r) => r.id), ["session-name-ask", "knowledge-recall"]);
     eq("훅 제외② 제외 0건", excluded, []);
   }
   // ③ 새 헬퍼의 입력이 비었거나 부재인 경우도 안전하다.
@@ -81,11 +82,26 @@ eq("args 기본 only=null(전체)", parseCaptureArgs([]).only, null);
   }
   // ⑤ 현행 시드에 대상이 남아 있어도 선택 캡처 전에 양쪽을 거르면 되살아나지 않는다(배선 단언).
   {
-    const current = excludeSeedHooks([{ id: "delegation-nudge", v: 1 }, { id: "delegate-router", v: 1 }]).kept;
-    const next = excludeSeedHooks([{ id: "delegation-nudge", v: 2 }, { id: "delegate-router", v: 2 }]).kept;
-    const out = mergeSelective(current, next, new Set(["delegate-router"]));
-    eq("훅 제외⑤ 선택 캡처에서도 최종 시드 유입 0건", out.map((r) => r.id), ["delegate-router"]);
+    const current = excludeSeedHooks([{ id: "delegation-nudge", v: 1 }, { id: "session-name-ask", v: 1 }]).kept;
+    const next = excludeSeedHooks([{ id: "delegation-nudge", v: 2 }, { id: "session-name-ask", v: 2 }]).kept;
+    const out = mergeSelective(current, next, new Set(["session-name-ask"]));
+    eq("훅 제외⑤ 선택 캡처에서도 최종 시드 유입 0건", out.map((r) => r.id), ["session-name-ask"]);
   }
+}
+// 은퇴 시드 훅(#6822) — 우리 조직에는 행이 남아도 capture 로 고객 시드에 되돌아오지 않는다. 목록의 정본은 시더(seed-content.ts)다.
+{
+  const seeder = fs.readFileSync(new URL("../src/org/delivery/seed-content.ts", import.meta.url), "utf8");
+  const retired = JSON.parse(/RETIRED_SEED_HOOKS: readonly string\[\] = (\[[\s\S]*?\]);/.exec(seeder)[1]);
+  eq("은퇴 훅 목록을 시더에서 읽었다(6종)", retired.length, 6);
+  eq("은퇴 훅은 전부 캡처에서 빠진다", excludeSeedHooks(retired.map((id) => ({ id }))).kept, []);
+}
+// dropDanglingPairs — 시드에 없는 훅을 가리키는 짝만 지운다(있는 짝 · 짝 없음 · 빈 입력은 그대로).
+{
+  const skills = [{ id: "a", paired_hook_id: "gone" }, { id: "b", paired_hook_id: "here" }, { id: "c", paired_hook_id: null }, { id: "d" }];
+  eq("끊긴 짝을 지운 스킬만 알린다", dropDanglingPairs(skills, [{ id: "here" }]), ["a"]);
+  eq("있는 짝은 남고 끊긴 짝은 null", skills.map((x) => x.paired_hook_id ?? null), [null, "here", null, null]);
+  eq("훅이 하나도 없으면 짝을 모두 지운다", dropDanglingPairs([{ id: "b", paired_hook_id: "here" }], []), ["b"]);
+  eq("빈 입력", dropDanglingPairs(undefined, undefined), []);
 }
 // lineDiff — 공통 접두/접미 제외한 가운데만
 eq("lineDiff 가운데 블록만", lineDiff("a\nb\nc", "a\nX\nc"), "      - b\n      + X");

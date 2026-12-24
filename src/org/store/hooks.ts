@@ -184,6 +184,24 @@ export async function upsertOrgHook(h: OrgHookInput, ctx: WriteCtx = {}, { prese
   return after as OrgHook;
 }
 
+/**
+ * 기본 훅에서 뺀 시드 훅을 거둔다(#6822) — **아무도 손대지 않은 행만** 지우고, 지웠으면 true.
+ *  손댄 행이란: 사람이 켜기·끄기·대상·순서를 바꿨다(updated_by 가 'system' 이 아니다) · 구성원이 본인 것을 켜거나 껐다(org_asset_pref) ·
+ *   신원별로 배정했다(org_harness_rule). 그런 행은 남긴다 — 조직이 정한 것이라 직접 만든 훅으로 계속 돌고, 지우는 것도 조직이 정한다.
+ *  판정과 삭제가 한 문장이다 — 읽은 뒤 누가 손대도 그 행을 지우지 않는다.
+ */
+export async function retireSeedHook(id: string, ctx: WriteCtx = {}): Promise<boolean> {
+  const before = await getOrgHook(id);
+  if (!before || before.updated_by !== "system") return false;
+  const r = await itemsPool.query(
+    `DELETE FROM org_hook h WHERE h.id=$1 AND h.updated_by='system'
+        AND NOT EXISTS (SELECT 1 FROM org_asset_pref p WHERE p.target_kind='org_hook' AND p.ref_id=h.id)
+        AND NOT EXISTS (SELECT 1 FROM org_harness_rule u WHERE u.asset_kind='hook' AND u.asset_id=h.id)`, [id]);
+  if (!r.rowCount) return false;
+  await audit("org_hook", id, "delete", before, null, ctx.actor, ctx.source, ctx);
+  return true;
+}
+
 export async function removeOrgHook(id: string, ctx: WriteCtx = {}): Promise<void> {
   const before = await getOrgHook(id);
   if (!before) return;

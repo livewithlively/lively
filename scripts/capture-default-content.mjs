@@ -46,6 +46,8 @@ const KNOWLEDGE_NAMES = [
 //  여기에 든 훅은 꺼진 채 배포되는 것도 아니고 DEFAULT_HOOKS 에 아예 들어가지 않는다.
 const SEED_EXCLUDED_HOOK_IDS = new Set([
   "delegation-nudge", // 도구 호출 수로 서브에이전트 위임을 권하는 Lively 선택 훅 — 조직별 opt-in
+  // #6822 기본 훅에서 뺀 것 — 우리 조직에는 행이 남아 있을 수 있다(seed-content.ts RETIRED_SEED_HOOKS 와 같은 목록 — capture-default-content.test 가 맞춘다).
+  "blind-diff-router", "delegate-router", "next-session-handover-router", "spec-blind-guard", "spec-blind-tracker", "project-push-start",
 ]);
 
 // ⚠ 신규 설치 기본값 고정 — **라이블리 DB 의 on/off 는 "우리 조직이 고른 값"이지 "신규 고객 기본값"이 아니다.**
@@ -190,6 +192,13 @@ export function excludeSeedHooks(rows) {
   for (const r of rows || []) ((r && SEED_EXCLUDED_HOOK_IDS.has(r.id)) ? excluded : kept).push(r);
   return { kept, excluded };
 }
+// 시드에 없는 훅을 짝으로 가리키는 스킬 — 가리킴을 지운다(제자리 수정). 반환 = 지운 스킬 id. 우리 조직에는 그 훅이 있어 DB 의 짝은 맞지만,
+//  고객에게는 없는 훅을 가리키는 채로 나간다(#6822).
+export function dropDanglingPairs(skills, hooks) {
+  const have = new Set((hooks || []).map((h) => h.id)), dropped = [];
+  for (const s of skills || []) if (s && s.paired_hook_id && !have.has(s.paired_hook_id)) { s.paired_hook_id = null; dropped.push(s.id); }
+  return dropped;
+}
 // 잠긴 연결 스킬 분리(#4970) — `liv-connect`·`liv-connect-<앱>` 은 DB 캡처가 아니라 레포 원본(src/org/delivery/connect-skills/*.md)이
 //  정본이고 seed-content 가 따로 시딩한다. canonical DB 에도 그 행이 있으므로 여기서 빼지 않으면 DEFAULT_SKILLS 로 되돌아와
 //  두 시더가 같은 행을 놓고 다툰다. id 규칙은 connect-skills.test.ts 가 카탈로그 전체에 대해 강제한다.
@@ -275,6 +284,8 @@ async function main() {
   const { kept: nextSkills, excluded: internalSkills } = excludeInternalOnly(unlockedSkills);
   if (internalSkills.length) console.warn(`ⓘ 내부 전용이라 시드에서 제외(frontmatter.internal_only): ${internalSkills.map((r) => r.id).join(", ")}`);
 
+  const unpaired = dropDanglingPairs(nextSkills, nextHooks);
+  if (unpaired.length) console.warn(`ⓘ 시드에 없는 훅을 가리키던 짝을 지움: ${unpaired.join(", ")}`);
   // 신규 설치 기본값 고정 — 우리 조직 토글이 고객 디폴트로 새지 않게. diff 가 '실제 쓰일 값'을 반영하도록 먼저.
   //  제외되지 않고 실제로 시드에 나가는 행에만 적용된다(위 excludeInternalOnly 뒤).
   const flipped = applySeedEnabledPolicy([...nextHooks, ...nextSkills]);

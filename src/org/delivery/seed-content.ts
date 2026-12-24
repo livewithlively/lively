@@ -17,17 +17,30 @@
 //  멱등: 두 번째 실행부터는 전부 present → 0 삽입. 새 디폴트가 추가되면 그 행만 다음 update(재기동)에 유입된다.
 //  비치명: 시딩 실패는 게이트웨이 기동을 막지 않는다(호출부가 .catch — baseline 시드와 동일 best-effort).
 import { itemsPool } from "../../db/client.js";
-import { getOrgHook, upsertOrgHook, moveOrgHookSort, assetContentHash,
+import { getOrgHook, upsertOrgHook, moveOrgHookSort, retireSeedHook, assetContentHash,
   type WriteCtx, type HookHarness } from "../store.js";
 import { DEFAULT_HOOKS, DEFAULT_SKILLS, DEFAULT_KNOWLEDGE } from "./default-content.js";
 import { lockedSkillsNow, lockedSkillIds } from "./connect-skills.js";
 import { logger } from "../../log.js";
 
-export interface SeedResult { hooks: number; skills: number; knowledge: number; knowledgeRetired?: number; lockedSkills?: number }
+export interface SeedResult { hooks: number; skills: number; knowledge: number; hooksRetired?: number; knowledgeRetired?: number; lockedSkills?: number }
 
 // 은퇴한 시드 지식 — 더는 시드가 아닌(예: 스킬로 이동한) 이름. seedDefaultContent 가 손 안 댄 시드행
 //  (updated_by='system')만 회수해 orphan/이중출처를 막는다(#878). 이동 시 여기 이름을 넣는다.
 const RETIRED_SEED_KNOWLEDGE: string[] = ["project-closeout-routine"]; // → project-closeout 스킬로 이동(#878)
+
+// 은퇴한 시드 훅 — 기본 훅에서 뺀 id(#6822, 대표 결정 2026-12-24). 새 워크스페이스는 받지 않고, 이미 받은 곳에서는 **아무도 손대지 않은
+//  행만** 거둔다(store/hooks.ts retireSeedHook). 손댄 행은 직접 만든 훅으로 남아 종전처럼 돈다.
+//  · 스킬 안내 셋(blind-diff-router · delegate-router · next-session-handover-router) — 낱말에 걸려 스킬을 권한다. 실측에서 뜬 것이 전부
+//    엉뚱한 때였고 그 뒤 스킬을 부른 적이 없다. 부르는 조건은 스킬 설명에 있다.
+//  · 테스트 작성 둘(spec-blind-guard · spec-blind-tracker) — 라이블리의 개발 방식이다. 고객에게는 세션마다 첫 테스트 작성이 막혔다.
+//  · project-push-start — 첫 지시에 도는 project-push-turn 과 같은 소스 · 같은 길이다. 세션 시작만 느려졌다.
+//  여기서 id 를 지우지 않는다 — 옛 판이 심은 행을 거둘 자리가 사라진다.
+export const RETIRED_SEED_HOOKS: readonly string[] = ["blind-diff-router", "delegate-router", "next-session-handover-router",
+  "spec-blind-guard", "spec-blind-tracker", "project-push-start"];
+// 은퇴했지만 손댄 조직에 행이 남으면 **본문을 이 훅과 계속 맞춘다** — 같은 동기화 원장을 쓰고 팀 문서를 지우거나 덮을 수 있는 코드라, 옛 판이
+//  굳은 채 새 판과 함께 돌면 안 된다. 조직이 본문을 따로 고쳤으면(둘이 이미 다르면) 건드리지 않는다.
+const RETIRED_TWIN_OF: Record<string, string> = { "project-push-start": "project-push" };
 
 // 기본값이 «꺼짐 → 켜짐» 으로 바뀐 시드 훅 — 손 안 댄 기존 설치도 따라오게 한다(아래 승격 블록).
 //  · session-log-capture(#1752, 대표 결정 2026-08-18)
@@ -36,7 +49,7 @@ const RETIRED_SEED_KNOWLEDGE: string[] = ["project-closeout-routine"]; // → pr
 //    공유폴더를 영영 못 받고(웹에서 붙인 첨부가 세션에 안 감 → AI 가 근처 다른 파일로 답하는 무음 오답),
 //    만든 산출물도 웹 자료함에 안 올라갔다. 매니지드(colocated)는 셋 다 즉시 no-op 이라 비용이 안 붙는다.
 const PROMOTE_ENABLED = new Set(["session-log-capture",
-  "project-pull-turn", "project-pull-tool", "project-push", "project-push-tool", "project-push-turn", "project-push-start"]);
+  "project-pull-turn", "project-pull-tool", "project-push", "project-push-tool", "project-push-turn"]);
 
 // 같은 소스를 다른 이벤트에 거는 **뒤늦게 더한 판** — 처음 심을 때 켜짐 여부를 본 판(이미 심긴 행)에서 따른다.
 //  · session-log-capture-end(#5611) — 대화 캡처를 SessionEnd 에도 건다. 운영자가 본 판(턴 끝 캡처)을 꺼 두었는데 새 판이 기본값(켬)으로
@@ -68,6 +81,8 @@ export async function seedDefaultContent(): Promise<SeedResult> {
   //   · **enabled·target_members 는 보존** — 운영자 토글(마스터킬)·타깃 지정을 재시딩이 되살리지 않는다.
   //  ⚠ 한계(명시): 편집된 훅(updated_by≠'system')은 여기로 안 닿는다. 그런 박스의 안전 픽스는 관리탭 ▸ 커스텀
   //   훅 또는 등록 스크립트(scripts/register-project-pull-hooks.mjs)로 **따로** 반영해야 한다.
+  const retired = await retireSeedHooks(ctx);   // 아래 루프보다 먼저 — 남은 짝(RETIRED_TWIN_OF)을 «바뀌기 전 본문이 같았나» 로 가린다
+  if (retired) res.hooksRetired = retired;
   for (const h of DEFAULT_HOOKS) {
     try {
       const before = await getOrgHook(h.id);
@@ -211,10 +226,36 @@ export async function seedDefaultContent(): Promise<SeedResult> {
     }
   }
 
-  if (res.hooks || res.skills || res.knowledge || res.knowledgeRetired || res.lockedSkills) {
+  if (res.hooks || res.hooksRetired || res.skills || res.knowledge || res.knowledgeRetired || res.lockedSkills) {
     logger.info(res, "디폴트 콘텐츠 시딩(신규=삽입 · 손 안 댄 시드=갱신 · 은퇴 시드=회수)");
   }
   return res;
+}
+
+/** 은퇴 시드 훅(RETIRED_SEED_HOOKS)을 거두고 지운 수를 돌려준다. 남은 것이 없으면 조회 하나로 끝난다(멱등). 던지지 않는다. */
+async function retireSeedHooks(ctx: WriteCtx): Promise<number> {
+  let n = 0;
+  try {
+    const left = (await itemsPool.query(`SELECT id, source_code FROM org_hook WHERE id = ANY($1::text[])`, [RETIRED_SEED_HOOKS])).rows as Array<{ id: string; source_code: string }>;
+    for (const { id, source_code } of left) {
+      try {
+        if (await retireSeedHook(id, ctx)) { n++; continue; }
+        const twin = RETIRED_TWIN_OF[id];
+        const next = twin ? DEFAULT_HOOKS.find((h) => h.id === twin)?.source_code : undefined;
+        if (!next || next === source_code || (await getOrgHook(twin!))?.source_code !== source_code) continue;
+        await upsertOrgHook({ id, source_code: next }, ctx, { preserveOrgSettings: true });
+      } catch (err) {
+        logger.warn({ err, id }, "은퇴 시드 훅 회수 실패(건너뜀) — 나머지는 계속");
+      }
+    }
+    // 사라진 훅을 짝으로 가리키는 자산 — 가리킴만 지운다. 두면 그 스킬이 «짝훅이 지키는 위험 자산» 으로 남아 다른 워크스페이스 세션에 안 깔린다.
+    await itemsPool.query(
+      `UPDATE org_harness_asset a SET paired_hook_id = NULL
+        WHERE a.paired_hook_id = ANY($1::text[]) AND NOT EXISTS (SELECT 1 FROM org_hook h WHERE h.id = a.paired_hook_id)`, [RETIRED_SEED_HOOKS]);
+  } catch (err) {
+    logger.warn({ err }, "은퇴 시드 훅 회수 실패(건너뜀) — 다음 시딩이 다시 한다");
+  }
+  return n;
 }
 
 /**
