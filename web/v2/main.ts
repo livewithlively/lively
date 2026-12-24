@@ -2701,7 +2701,7 @@ function sideRowFace(route: string, draft?: string): Omit<SideInstance, 'id' | '
   else if (page === 'learn') { icon = 'learn'; meta = '화면별 사용법'; }
   else if (page === 'builder') { icon = 'builder'; meta = '내가 만든 앱 · 만들던 앱 · 새 앱'; }
   else if (page === 'connect') { icon = 'import'; meta = '가져오기'; }   // #6559 가져오기 그림 = import(앱 표 · 사이드바와 같은 그림)
-  else if (page === 'automation') { icon = 'clock'; meta = '예약 실행 · 상시 에이전트'; }
+  else if (page === 'automation') { icon = 'clock'; meta = '예약 · 항상 켜 두는 AI'; }
   else if (page === 'previews') { icon = 'preview'; meta = '반영하기 전 화면 띄워 보기'; }
   else if (page === 'passwords') { icon = 'lock'; meta = '사이트 로그인 · AI 가 값을 보지 않고 넣기'; }
   //  치워 둔 곳(#1851)은 클래식 지식 앱으로 접히므로(CLASSIC_PAGES) 여기서 먼저 가른다 — 아니면 '지식 트리…'가 붙는다.

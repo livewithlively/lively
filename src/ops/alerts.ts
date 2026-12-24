@@ -287,10 +287,10 @@ export async function postWebhook(url: string, payload: Record<string, unknown>)
 //  웹훅을 설정하는 관리자에겐 무슨 소린지 모를 말이므로, **이 화면의 말로 번역**한다. 원인은 그대로 보존.
 export function webhookReason(msg: string): string {
   if (/허용되지 않은 scheme/.test(msg)) {
-    return "웹훅 주소는 https 여야 합니다 (사내 http 주소를 쓰려면 관리 ▸ AI 도구의 '허용 내부 host'에 그 호스트를 먼저 등록하세요).";
+    return "웹훅 주소는 https 여야 합니다 (사내 http 주소를 쓰려면 전체 설정 ▸ AI 도구 ▸ 외부 도구 서버의 '연결해도 되는 내부 서버'에 그 주소를 먼저 등록하세요).";
   }
   if (/차단된 host|사설|메타데이터/.test(msg)) {
-    return `${msg} — 사내/사설망 주소는 관리 ▸ AI 도구의 '허용 내부 host'에 등록해야 보낼 수 있습니다.`;
+    return `${msg} — 사내/사설망 주소는 전체 설정 ▸ AI 도구 ▸ 외부 도구 서버의 '연결해도 되는 내부 서버'에 적어야 보낼 수 있습니다.`;
   }
   if (/자기 자신|confused-deputy/.test(msg)) {
     return "게이트웨이 자기 자신을 웹훅 대상으로 지정할 수 없습니다.";

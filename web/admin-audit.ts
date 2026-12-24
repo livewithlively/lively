@@ -1,125 +1,83 @@
-// admin-audit.ts — 감사 로그 3탭(AI 도구 호출·관리 변경·DB 조회) (#1313 R37, admin.ts 에서 verbatim 분리).
-//  셸을 역호출하지 않는 자족 패널이라 통째로 옮긴다. 3탭 공용 필터/페이저 킷(aud*)과
-//  **모듈 뮤터블 상태**(TOOL_USAGE_STATE·ORG_AUDIT_STATE)·localStorage 키('lively_audit_rows_*')는
-//  그 상태를 읽고 쓰는 패널과 반드시 같은 모듈에 산다(다른 모듈에서 import 바인딩을 재할당할 수 없다).
+// admin-audit.ts: 사용 기록의 데이터베이스 조회(#746 P5 · #6702)와 나머지 두 화면의 재수출.
+//  누가 언제 어떤 표를 조회했고 무엇을 가렸는지를 본다. 기록은 앞 기록과 이어진 값(해시체인)을 달고 있어 고치면 드러난다.
+//  '누구의 정보인지'를 남길 항목은 가져오기의 데이터베이스(admin-db-sources)에서 정한다(#837).
+import { api, el, state } from './core.js';
+import { button, check, dialog, group, input, mono, row, select, status, table, tag, value, when, type Kid } from './settings-ui.js';
+import { audExportCsv, auditView, audPeriod, audPeriodQs } from './admin-audit-common.js';
 
-// ── 감사 로그 3탭 공용 컨트롤(#1085) ─────────────────────────────────────────
-//  세 탭이 각자 필터바·페이저를 복제해 갖고 있었고(oa-* / audit-bar / tu-*), 라벨 유무·컨트롤 높이·
-//  모서리·글자 크기가 전부 달랐다. 마크업 생성기를 하나로 모으고 스타일은 styles.css 의 .aud-* 로 통일한다.
-import { api, busy, cardHead, el, errorNote, relTime, state, uiText, withTip } from './core.js';
-import { audExportBtn, audExportCsv, audField, audPageSize, audPageSizeField, audPager, audPeriodField, audPeriodQs, audSelect } from './admin-audit-common.js';
+const AI: Record<string, string> = { 'claude-code': 'Claude Code', claude: 'Claude Code', codex: 'Codex', cursor: 'Cursor' };
+const nf = (v: unknown): string => (Number(v) || 0).toLocaleString('ko-KR');
+const db = (name: unknown): string => (name === 'self' ? '라이블리 (self)' : String(name || '알 수 없음'));
+const subjects = (r: any): number => (r.subject_keys ? Object.keys(r.subject_keys).length : 0);
+const result = (r: any): HTMLElement => (r.ok ? status('성공', 'ok') : status('차단', 'bad'));
 
-// ── DB 접근 감사 뷰(#746 P5) — 누가·언제·무엇을 조회했나(위변조 방지). 필터는 드롭다운 위주. admin. ──
-const AUDIT_PERIODS: Array<[string, string]> = [['1d', '최근 24시간'], ['7d', '최근 7일'], ['30d', '최근 30일'], ['all', '전체 기간']];
+function dbAuditEditor(detail: HTMLElement, data: any): void {
+  const f = state.admin.dbAuditFilter || (state.admin.dbAuditFilter = { source: '', op: '', result: '', period: '7d', from: '', to: '', user: '', table: '', at: 0 });
+  const members: any[] = data.members || [];
+  const nameOf = (id: string): string => { const m = members.find((x) => x.id === id); return m?.display_name || id || '알 수 없음'; };
+  //  서버는 구성원의 식별값으로만 거른다. 화면에 보이는 이름을 적어도 찾는다.
+  const idOf = (t: string): string => members.find((m) => m.id === t || m.display_name === t || m.nickname === t)?.id || t;
+  const typed = { user: f.user ? nameOf(f.user) : '', table: f.table };
+  const commit = (): void => { f.user = typed.user.trim() ? idOf(typed.user.trim()) : ''; f.table = typed.table.trim(); };
+  const qs = (): URLSearchParams => {
+    const q = new URLSearchParams(), { since, until } = audPeriodQs(f);
+    if (f.source) q.set('source', f.source);
+    if (f.op) q.set('op', f.op);
+    if (f.result === 'errors') q.set('errors', '1');
+    if (f.user) q.set('user', f.user);
+    if (f.table) q.set('table', String(f.table).toLowerCase());
+    if (since) q.set('since', since);
+    if (until) q.set('until', until);
+    return q;
+  };
+  const list = (l: any): Kid => (l?.length ? mono(l.join(', ')) : value('없음', 'mut'));
+  const open = (r: any): void => {
+    dialog({ title: r.ok ? '조회 내용' : '차단된 조회', body: group('', null,
+      r.ok ? null : row('이유', null, value(r.error || '이유가 기록되지 않았습니다')),
+      row('시각', null, value(new Date(r.at).toLocaleString('ko-KR'))), row('누가', null, value(nameOf(r.user_id)), r.harness ? tag(AI[r.harness] || r.harness) : null),
+      row('데이터베이스', null, value(db(r.source))), row('조회 종류', null, value(r.op === 'schema' ? '구조 확인' : '자료 조회')), row('표', null, list(r.tables)),
+      row('가린 항목', null, list(r.masked_columns)), row('원본을 본 항목', null, list(r.unmasked_columns)),
+      row('조회 대상을 남긴 항목', { help: '누구의 정보를 조회했는지 알 수 있도록 값을 함께 남기는 항목입니다. 가져오기의 데이터베이스에서 정합니다.' }, list(Object.keys(r.subject_keys || {}))),
+      r.ok ? row('줄 수', null, value(nf(r.row_count))) : null) });
+  };
 
-const AUDIT_PERIOD_DAYS: Record<string, number> = { '1d': 1, '7d': 7, '30d': 30, all: 0 };
-
-// 현재 필터 → 쿼리스트링(페이징 제외). 표 조회와 CSV 내보내기가 같은 조건을 보도록 한 곳에서 만든다(#1309).
-function dbAuditFilterQs(f): URLSearchParams {
-  const qs = new URLSearchParams();
-  if (f.source) qs.set('source', f.source);
-  if (f.op) qs.set('op', f.op);
-  if (f.result === 'errors') qs.set('errors', '1');
-  if (f.user) qs.set('user', f.user);
-  if (f.table) qs.set('table', String(f.table).toLowerCase());
-  const { since, until } = audPeriodQs(f, 'period', AUDIT_PERIOD_DAYS);
-  if (since) qs.set('since', since);
-  if (until) qs.set('until', until);
-  return qs;
-}
-
-async function dbAuditEditor(detail, data) {
-  // page 는 #1085 에서 추가 — 그 전엔 최근 100건을 한 번에 쏟아내 화면이 끝없이 길었다.
-  //  from/to 는 #1309 — 「직접 지정」 기간의 시작·종료 날짜(period==='custom' 일 때만).
-  const f = state.admin.dbAuditFilter || (state.admin.dbAuditFilter = { source: '', op: '', result: '', period: '7d', from: '', to: '', user: '', table: '', page: 1 });
-  const body = el('div', {});
-  const reload = () => { void loadAuditRows(body, f, reload); };
-  const sources = (data.dbSources || []).map((s: any) => s.name);
-  // 필터가 바뀌면 1페이지로 — 5페이지를 보다 조건을 좁히면 빈 페이지가 뜨던 것 방지.
-  const onFilter = (key: string) => (v: string) => { f[key] = v; f.page = 1; reload(); };
-  const srcSel = audSelect([['', '모든 소스'], ...sources.map((n: string) => [n, n] as [string, string])], f.source, onFilter('source'));
-  const opSel = audSelect([['', '쿼리+스키마'], ['query', '쿼리 db_query'], ['schema', '스키마 db_schema']], f.op, onFilter('op'));
-  const resSel = audSelect([['', '성공+차단'], ['errors', '차단만']], f.result, onFilter('result'));
-  const perField = audPeriodField(AUDIT_PERIODS, f, 'period', () => { f.page = 1; reload(); });
-  const userIn = el('input', { class: 'aud-inp', type: 'text', value: f.user || '', placeholder: '전체' });
-  const tableIn = el('input', { class: 'aud-inp', type: 'text', value: f.table || '', placeholder: '전체' });
-  const applyText = () => { f.user = userIn.value.trim(); f.table = tableIn.value.trim(); f.page = 1; reload(); };
-  for (const inp of [userIn, tableIn]) inp.addEventListener('keydown', (e: any) => { if (e.key === 'Enter') applyText(); });
-
-  const verifyOut = el('span', { class: 'admin-status' });
-  const verifyBtn = el('button', { class: 'btn btn-ghost btn-sm', text: '위변조 검증', onclick: async () => {
-    verifyOut.textContent = '검증 중…';
+  const said = value('', 'mut');
+  /** 처음부터 끝까지 이어서 검사한다. 서버는 한 번에 5,000건을 본다. */
+  const verify = async (): Promise<void> => {
+    let done = 0, after = 0;
+    said.replaceChildren('검사하는 중');
     try {
-      const r = await api('/api/ui/db-audit/verify');
-      verifyOut.replaceChildren(r.ok
-        ? el('span', { class: 'audit-ok', text: `✓ 무결 · ${r.checked}건 검증` })
-        : el('span', { class: 'audit-bad', text: `⚠ 위변조 의심 — id ${r.broken?.id} · ${r.broken?.reason}` }));
-    } catch (e: any) { verifyOut.replaceChildren(el('span', { class: 'audit-bad', text: e.message })); }
-  } });
+      for (;;) {
+        const r = await api('/api/ui/db-audit/verify' + (after ? '?after_id=' + after : ''));
+        done += Number(r.checked) || 0;
+        if (!r.ok) { said.replaceChildren(status(`${r.broken?.id}번 기록에서 고친 흔적을 찾았습니다. ${String(r.broken?.reason || '').startsWith('prev') ? '앞 기록과 이어지지 않습니다.' : '내용이 처음과 다릅니다.'} 이 뒤의 기록은 믿을 수 없습니다.`, 'bad')); return; }
+        if (!r.has_more || !(Number(r.to_id) > after)) break;
+        after = Number(r.to_id); said.replaceChildren(`${nf(done)}건 검사함`);
+      }
+      said.replaceChildren(status(`${nf(done)}건에 고친 흔적 없음`, 'ok'));
+    } catch (e) { said.replaceChildren(); throw e; }
+  };
 
-  const bar = el('div', { class: 'aud-filters' },
-    perField,
-    audField('소스', srcSel),
-    audField('종류', opSel),
-    audField('결과', resSel),
-    audField('조회자', userIn),
-    audField('테이블', tableIn),
-    audPageSizeField('db', () => { f.page = 1; reload(); }),
-    el('div', { class: 'aud-right' },
-      // CSV 는 화면에 찍힌 텍스트 필터(조회자·테이블)까지 그대로 반영한다 — 아직 [조회]를 안 눌렀어도 입력값을 먼저 굳힌다.
-      audExportBtn(() => { f.user = userIn.value.trim(); f.table = tableIn.value.trim(); void audExportCsv('db', dbAuditFilterQs(f)); }),
-      el('button', { class: 'btn btn-ghost btn-sm', text: '조회', onclick: applyText })));
-
-  const card = el('div', { class: 'card' },
-    cardHead('DB 조회 기록', "구성원과 그 구성원의 AI가 db_query·db_schema 로 어떤 데이터를 조회했는지 전부 기록합니다 — 조회자·시각·소스·테이블·마스킹 컬럼·원본 열람 컬럼·대상 식별자. 기록은 해시체인으로 위변조를 막으며 신용정보법상 조회 기록 보존에 씁니다. '누구의 정보인지'를 남길 식별자 컬럼은 [데이터 연결 ▸ DB 데이터소스]에서 지정합니다."),
-    bar,
-    // 위변조 검증은 필터가 아니라 '기록 전체'에 거는 행위라 필터바에서 뺐다 — 결과 문구도 여기 붙는다.
-    el('div', { class: 'audit-verify' }, verifyBtn, verifyOut),
-    body);
-  detail.replaceChildren(card);
-  reload();
+  auditView(detail, {
+    //  CSV 는 아직 [조회]를 누르지 않은 누가 · 표 이름까지 담는다.
+    key: 'db', what: '데이터베이스 조회', state: f, path: '/api/ui/db-audit', qs, csv: () => { commit(); return audExportCsv('db', qs()); },
+    bar: (_r, change) => {
+      const apply = (): void => { commit(); change(); }, word = (k: 'user' | 'table', name: string, width: number): HTMLElement => input(typed[k], (v) => { typed[k] = v; }, { placeholder: name, label: name, width, enter: apply });
+      return [...audPeriod(f, change),
+        select([['', '모든 데이터베이스'], ...(data.dbSources || []).map((s: any) => [s.name, db(s.name)] as const)], f.source, (v) => { f.source = v; change(); }, { label: '데이터베이스' }),
+        select([['', '자료와 구조'], ['query', '자료 조회'], ['schema', '구조 확인']], f.op, (v) => { f.op = v; change(); }, { label: '조회 종류' }),
+        word('user', '누가', 110), word('table', '표 이름', 130), check('차단만', f.result === 'errors', (v) => { f.result = v ? 'errors' : ''; change(); }), button('조회', apply),
+        f.source || f.op || f.result || f.user || f.table ? button('조건 지우기', () => { Object.assign(f, { source: '', op: '', result: '', user: '', table: '' }); typed.user = typed.table = ''; change(); }, 'link') : null];
+    },
+    body: (r, page) => [group('', null, table([
+      { name: '시각', cell: (x: any) => when(x.at) }, { name: '누가', cell: (x: any) => nameOf(x.user_id) }, { name: 'AI', cell: (x: any) => (x.harness ? AI[x.harness] || x.harness : '') }, { name: '데이터베이스', cell: (x: any) => db(x.source) },
+      { name: '표', cell: (x: any) => el('span', {}, x.tables?.length ? mono(x.tables.join(', ')) : x.op === 'schema' ? '구조 확인' : '없음', subjects(x) ? [' ', tag(`대상 ${subjects(x)}`)] : null) as HTMLElement },
+      { name: '줄 수', num: true, cell: (x: any) => (x.ok ? nf(x.row_count) : '') }, { name: '가린 항목', num: true, cell: (x: any) => (x.masked_columns?.length ? nf(x.masked_columns.length) : '없음') },
+      { name: '원본 열람', cell: (x: any) => (x.unmasked_columns?.length ? status(x.unmasked_columns.length > 1 ? `${x.unmasked_columns[0]} 외 ${x.unmasked_columns.length - 1}개` : x.unmasked_columns[0], 'warn') : '없음') },
+      { name: '결과', cell: result },
+    ], r.rows || [], { open, name: (x: any) => nameOf(x.user_id) + ' 조회', empty: '이 조건에 맞는 조회가 없습니다' }), page(Number(r.total) || 0))],
+  }, group('', null, row('기록을 고친 흔적 검사', { help: '조회 기록은 앞 기록과 이어져 있어 하나를 고치거나 지우면 드러납니다. 위에서 거른 조건과 상관없이 처음부터 모두 검사합니다.' }, said, button('검사', verify))));
 }
-
-async function loadAuditRows(body, f, reload) {
-  busy(body, el('p', { class: 'admin-hint' }, ...uiText('불러오는 중…')));
-  const pageSize = audPageSize('db');
-  const page = Math.max(1, f.page || 1);
-  const qs = dbAuditFilterQs(f);
-  qs.set('limit', String(pageSize));
-  qs.set('offset', String((page - 1) * pageSize));
-  let r;
-  try { r = await api('/api/ui/db-audit?' + qs.toString()); }
-  catch (e: any) { body.replaceChildren(errorNote(e, '감사 기록을 불러오지 못했습니다')); return; }
-  const rows = r.rows || [];
-  const total = r.total || 0;
-  const totalPages = Math.max(1, Math.ceil(total / pageSize));
-  // 필터를 좁혀 페이지 수가 줄면 현재 페이지가 범위를 벗어난다 — 마지막 페이지로 당겨 다시 부른다.
-  if (!rows.length && page > totalPages) { f.page = totalPages; reload(); return; }
-  if (!rows.length) { body.replaceChildren(el('p', { class: 'admin-hint' }, ...uiText('해당 조건의 조회 기록이 없습니다.'))); return; }
-  const tbl = el('table', { class: 'audit-table' });
-  tbl.append(el('tr', {}, ...['시각', '조회자', '구분', '소스', '테이블', '마스킹', '원본 열람', '행', '결과'].map((h) => el('th', { text: h }))));
-  for (const row of rows) {
-    const unmasked = (row.unmasked_columns || []);
-    const masked = (row.masked_columns || []);
-    const subj = row.subject_keys ? Object.keys(row.subject_keys).length : 0;
-    tbl.append(el('tr', { class: row.ok ? '' : 'audit-row-bad' },
-      el('td', { class: 'audit-time', text: relTime(row.at) }),
-      el('td', {}, row.user_id || '-', row.harness ? el('span', { class: 'mini-meta', text: ' · ' + row.harness }) : null),
-      el('td', { text: row.op === 'schema' ? '스키마' : '쿼리' }),
-      el('td', { text: row.source || '-' }),
-      el('td', { class: 'audit-tables' }, (row.tables || []).join(', ') || '-', subj ? el('span', { class: 'mini-meta', text: ` · 대상 ${subj}` }) : null),
-      el('td', { text: masked.length ? String(masked.length) : '-' }),
-      el('td', {}, unmasked.length ? el('span', { class: 'pill pill-warn', text: unmasked.join(', ') }) : el('span', { class: 'mini-meta' }, ...uiText('-'))),
-      el('td', { class: 'audit-num', text: row.ok ? String(row.row_count) : '-' }),
-      el('td', {}, row.ok ? el('span', { class: 'audit-ok', text: '성공' }) : withTip(el('span', { class: 'audit-bad', text: '차단' }), row.error || '차단됨'))));
-  }
-  body.replaceChildren(
-    el('div', { class: 'aud-count', text: `${total.toLocaleString()}건 중 ${((page - 1) * pageSize + 1).toLocaleString()}–${((page - 1) * pageSize + rows.length).toLocaleString()}번째` }),
-    el('div', { class: 'audit-scroll' }, tbl),
-    el('p', { class: 'admin-hint', style: 'margin:6px 0 0' }, ...uiText("'원본 열람' 열은 마스킹을 우회해 원본 값을 조회한 컬럼입니다. 붉은 행은 차단된 조회입니다.")),
-    audPager(page, totalPages, (n) => { f.page = n; reload(); }));
-}
-
 
 export {
   dbAuditEditor,

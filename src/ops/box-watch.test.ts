@@ -35,7 +35,7 @@ const st = (usedPct: number, level: DiskState["level"]): DiskState =>
   assert.equal(a.severity, "critical");
   assert.match(a.title, /97/, "몇 % 인지");
   assert.match(a.text, /차단/, "지금 무엇이 막히는지");
-  assert.match(a.text, /저장소/, "무엇을 해야 하는지(관리 ▸ 컴퓨팅 리소스 ▸ 저장소)");
+  assert.match(a.text, /저장 공간/, "무엇을 해야 하는지(전체 설정 ▸ 서버 ▸ 저장 공간)");
   assert.match(a.text, /수동 재시작/, "방치하면 어떻게 되는지(공간만 비워선 안 산다)");
   assert.equal(a.detail.from, "warn");
   assert.equal(a.detail.to, "critical");
@@ -200,7 +200,7 @@ const st = (usedPct: number, level: DiskState["level"]): DiskState =>
   assert.equal(a.severity, "critical");
   assert.match(a.title, /97|400/, "몇 %·가용 몇 MB 인지");
   assert.match(a.text, /OOM/, "OOM 위험임을 명시(#1059 다운의 그 상태)");
-  assert.match(a.text, /메모리/, "무엇을 해야 하는지(관리 ▸ 컴퓨팅 리소스 ▸ 메모리)");
+  assert.match(a.text, /메모리/, "무엇을 해야 하는지(전체 설정 ▸ 서버 ▸ 종료 규칙)");
   assert.equal(a.detail.from, "warn");
   assert.equal(a.detail.to, "critical");
 

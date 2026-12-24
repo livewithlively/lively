@@ -52,7 +52,7 @@ eq(M.dropAsk(shut, "Notion", "리브").message, "저장해 둔 계정을 지워�
 
 const FORM = code(read("web/admin-credentials.ts")), form = FORM.slice(FORM.indexOf("function svcTokenForm("), FORM.indexOf("function credVaultCard("));
 ok(/api\(to\?\.path \?\? '\/api\/ui\/me\/credential', \{ method: 'POST'/.test(form) && /api\(to \? `\$\{to\.path\}\/verify` : '\/api\/ui\/me\/credential\/verify'/.test(form), "★ K1 저장과 확인이 함께 그 에이전트의 주소로 간다 — 한쪽만 바뀌면 책임자의 자격을 건드린다");
-ok(/if \(to\) payload\.scope_key = to\.scope_key;\s+else if \(spec\.scope/.test(form) && /spec\.scope && !to \? field\(/.test(form) && (form.match(/\/api\/ui\/me\/credential/g) ?? []).length === 2, "K1 어느 칸인지 그대로 보내고 호스트를 묻지 않는다 · 내 자격의 폼은 그대로다");
+ok(/if \(to\) payload\.scope_key = to\.scope_key;\s+else if \(spec\.scope/.test(form) && /spec\.scope && !to \? row\(/.test(form) && (form.match(/\/api\/ui\/me\/credential/g) ?? []).length === 2, "K1 어느 칸인지 그대로 보내고 호스트를 묻지 않는다 · 내 자격의 폼은 그대로다");
 
 const V = code(read("apps/builtin/agent-record/ui/app-accounts.ts")), S = code(read("apps/builtin/agent-record/ui/app.ts")), SRV = read("src/capabilities/agent-accounts.ts");
 const served = new Set([...SRV.matchAll(/method: "(GET|POST)", paths: \[at\("([^"]*)"\)\]/g)].map((m) => `${m[1]} ${m[2]}`));

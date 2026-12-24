@@ -28,7 +28,7 @@ const clients = new LivelyClientsStore();
 
 export const OAUTH_CONSENT_PATH = "/oauth/consent";
 
-// 구성원 권한 라벨 — web/admin-members.ts 의 MEMBER_SCOPE_OPTS 와 같은 문구(사람이 같은 말로 보게).
+// 구성원 권한 라벨 — web/admin-tokens.ts 의 SCOPE_LABEL 과 같은 문구(사람이 같은 말로 보게).
 const SCOPE_LABEL: Record<string, string> = {
   items: "아이템 조회", context: "컨텍스트", memory: "지식·메모리",
   db: "DB 조회", code: "코드 도구", admin: "관리자(편집·적용)", runtime: "런타임(훅·툴 정의)",

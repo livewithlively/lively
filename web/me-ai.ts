@@ -5,7 +5,8 @@
 //   있으면 어느 쪽이 정본인지 아무도 모른다. 직렬화 규약(PROF_* · profChips · parseMyProfile)은 그대로
 //   me-profile.ts 소유이고, 이제 그 창(v2/me-modal.ts)만 쓴다.
 import { api, busy, cardHead, el, errorNote, relTime, state, toast, uiText, withTip } from './core.js';
-import { confirmDialog, overlay } from './ui-primitives.js';
+import { confirmDialog } from './ui-primitives.js';
+import { dialog } from './settings-ui.js';
 import { aiLogoutConfirm, showAiLogout } from './lib/ai-account-view.js';   // #5999 [로그아웃] 을 세울지 · 확인 창의 글(순수)
 import { sectionHead } from './admin-widgets.js';
 //  헤드리스 토큰을 다시 넣는 폼 — 자격 금고 소유 그대로 부른다(여기서 폼을 다시 만들지 않는다).
@@ -157,7 +158,7 @@ function headlessCtxOf(st: any, h: any): HeadlessCtx {
 export function headlessDisconnectPrompt(name: string, ctx: HeadlessCtx): string {
   const head = `수집·증류에 쓰는 ${name} 연결을 끊을까요?\n\n저장해 둔 ${name} 로그인 정보를 지웁니다. 다시 연결하면 복구됩니다. AI 세션 로그인은 그대로입니다.`;
   if (ctx.runnerIsMe && !ctx.others.length) {
-    return `${head}\n\n⚠ 이 워크스페이스의 수집·증류가 내 계정으로 실행되고 있습니다. 연결된 다른 AI 가 없어서, 끊으면 다시 연결할 때까지 수집·증류가 멈춥니다.`;
+    return `${head}\n\n이 워크스페이스의 수집·증류가 내 계정으로 실행되고 있습니다. 연결된 다른 AI 가 없어서, 끊으면 다시 연결할 때까지 수집·증류가 멈춥니다.`;
   }
   if (ctx.others.length) return `${head}\n\n끊은 뒤에는 수집·증류가 ${ctx.others.join(', ')} 계정으로 실행됩니다.`;
   return head;
@@ -172,9 +173,7 @@ export function headlessLoginPanel(h: { key: string; label: string; kind?: strin
   let handle: InlineLoginHandle | null = null;
   /** 토큰을 이미 갖고 있는 사람의 탈출로 — 종전 붙여넣기 폼을 그대로 연다(폼은 자격 금고 소유). */
   const pasteToken = () => {
-    const host = el('div', { class: 'svc-form-host', style: 'min-width:min(460px, 78vw)' });
-    const back = overlay(`${h.label} 자격 직접 넣기`, host);
-    host.append(svcTokenForm(h.kind ?? '', () => { back.remove(); reload(); }));
+    const w = dialog({ title: `${AI_BRAND[h.key] || h.label} 로그인 정보 넣기`, kind: 'small', body: svcTokenForm(h.kind ?? '', () => { w.close(); reload(); }) });
   };
 
   const paint = () => {
@@ -240,7 +239,7 @@ function headlessParts(h: any, reload: () => void, ctx: HeadlessCtx = { runnerIs
   const st = fail
     ? { text: '멈춤', cls: 'pill pill-warn', tip: String(fail.message || '') + (fail.reason === 'auth_failure'
       //  #1675 의 안내를 잇는다 — 내 PC(노드)의 로그인으로 돈 작업이었다면 여기서 다시 연결해도 그 PC 는 그대로다.
-      ? ' 내 PC(노드)에서 돈 작업이었다면 그 PC 에서 Claude 로그인을 다시 하셔야 합니다(이 표시는 30일 뒤 사라집니다). 멈춘 예약 작업은 관리 ▸ 자동화에서 다시 켜세요.'
+      ? ' 내 PC(노드)에서 돈 작업이었다면 그 PC 에서 Claude 로그인을 다시 하셔야 합니다(이 표시는 30일 뒤 사라집니다). 멈춘 예약은 자동화에서 다시 켜세요.'
       : '') }
     : h.connected
       ? { text: '연결됨', cls: 'pill pill-ok', tip: '수집·증류가 이 계정으로 실행됩니다. 로그인 정보가 저장되어 있다는 뜻이며, 인증에 실패하면 이 자리에 «멈춤»이 표시됩니다.' }
@@ -280,8 +279,10 @@ function headlessParts(h: any, reload: () => void, ctx: HeadlessCtx = { runnerIs
   //   다음 실행부터 곧바로 반영된다(캐시 없음 — sandbox-credentials).
   const disconnect = async (ev: Event) => {
     const name = AI_BRAND[h.key] || h.label;
-    if (!confirm(headlessDisconnectPrompt(name, ctx))) return;
-    const btn = ev.currentTarget as HTMLButtonElement; btn.disabled = true;
+    const btn = ev.currentTarget as HTMLButtonElement;   // 묻고 나면 currentTarget 이 비어 있다
+    const [title = '', ...lines] = headlessDisconnectPrompt(name, ctx).split('\n\n');
+    if (!await confirmDialog({ title, lines, confirmText: '연결 끊기', danger: true })) return;
+    btn.disabled = true;
     login.stop();
     try {
       const r: any = await api('/api/ui/me/credential/delete', { method: 'POST', body: JSON.stringify({ kind: h.kind, scope_key: '' }) });
