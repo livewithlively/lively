@@ -216,6 +216,16 @@ const INJECTIONS = new Set(["always", "recalled"]);
     assert.ok(a.sort > b.sort, `${event}: '${later}'(sort ${a.sort}) 가 '${earlier}'(sort ${b.sort}) 보다 엄격히 뒤여야 한다 — 같으면 동시에 돈다`);
   }
   ok("앞뒤가 있는 시드 훅 짝 4쌍의 sort 가 엄격히 오름차순(같은 sort 동시 실행에 겹치지 않음)");
+  //  #6793 — 본문에 `lively-hook-order: free` 를 밝힌 시드 훅은 러너가 묶음 차례 밖에서(뜨자마자) 돌린다. 앞뒤가 있는 짝에 들면 안 되고,
+  //   그 표식을 다는 훅은 이 목록뿐이다 — 자료 동기화·프로젝트 붙이기·이름짓기 안내(앞 훅이 적어 둔 것을 읽는다)에 잘못 달리면 차례가 깨진다.
+  const FREE_RE = /lively-hook-order\s*:\s*free\b/;
+  const freeIds = DEFAULT_HOOKS.filter((h) => FREE_RE.test(h.source_code)).map((h) => h.id).sort();
+  assert.deepEqual(freeIds, ["knowledge-recall", "knowledge-recall-compact", "knowledge-recall-deliver", "knowledge-recall-stop", "session-apps-inject"],
+    `차례 없는 시드 훅 목록이 바뀌었다 — 앞 훅의 결과에 기대지 않는지 확인하고 이 목록을 고친다: ${freeIds.join(", ")}`);
+  for (const [later, earlier] of PAIRS) {
+    assert.ok(!freeIds.includes(later) && !freeIds.includes(earlier), `앞뒤 짝(${earlier} → ${later})의 훅이 차례 없는 표식을 달았다`);
+  }
+  ok("차례 없는 시드 훅(lively-hook-order: free)은 정해진 다섯뿐이고 앞뒤 짝에 들지 않는다");
 }
 
 // ── 스킬 무결성 + 짝훅 참조 해결(paired_hook_id → 실제 시드 훅) ──

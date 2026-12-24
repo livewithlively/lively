@@ -1,5 +1,7 @@
 // ───────────────────────────────────────────────────────────────────────────
 // org_hook 소스 (event=UserPromptSubmit·PreCompact·PostToolUse·Stop) — 시드 훅 knowledge-recall · knowledge-recall-compact · knowledge-recall-deliver · knowledge-recall-stop.
+//  lively-hook-order: free — 이 훅은 앞 훅의 결과(프로젝트 붙이기 · 자료 받기)에 기대지 않고, 뒤 훅도 이 훅에 기대지 않는다.
+//   그래서 러너가 뜨자마자 다른 훅과 함께 돈다(run-custom.mjs «차례가 필요 없는 훅» · #6793). 출력 자리는 종전 그대로다.
 //  ⚠ 키트 번들 파일 아님. run-custom.mjs 가 매 세션 게이트웨이에서 fetch 해 임시 .mjs(ESM)로 실행한다.
 //  하는 일: 입력 프롬프트와 **의미적으로 가까운 팀 지식 인덱스**를 주입(벡터검색 #172, proactive 회수).
 //   게이트웨이 /api/ui/knowledge/recall(text, prev) 이 **절대 관련도 게이팅** → 무관 프롬프트엔 무주입(노이즈 억제). 기준선·건수·질의는 서버가 정한다(#5204 — 되돌릴 때 훅을 안 바꿔도 된다).

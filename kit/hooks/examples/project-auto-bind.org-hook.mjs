@@ -148,7 +148,9 @@ async function request(base, token, executionId, url, method = "GET", body) {
   let base = String(process.env.LIVELY_GATEWAY_URL || "").trim() || readLocal("gateway-url") || "http://localhost:8080";
   base = base.replace(/\/?(mcp)?\/*$/i, "").replace(/\/+$/, "");
 
-  const current = await request(base, token, executionId, `/api/ui/execution-sessions/${encodeURIComponent(executionId)}/project-context?knownRevision=-1`);
+  //  content=0 — 이 훅은 «붙었나» 만 본다(found · project_id · revision). 본문을 청하면 서버가 매 지시마다 AGENTS.md 를 다시 맞추고
+//   읽어 보낸다(매니지드 실측 0.99초 · #6793). 본문은 project-agents-inject 가 revision 이 바뀐 턴에만 받는다.
+  const current = await request(base, token, executionId, `/api/ui/execution-sessions/${encodeURIComponent(executionId)}/project-context?knownRevision=-1&content=0`);
   if (!current || (current.found && Number(current.project_id) > 0)) return;
 
   // ── `lively run <프로젝트#>` 로 연 세션 — 새로 만들지 않고 **그 프로젝트에 붙인다** ──────────────────
