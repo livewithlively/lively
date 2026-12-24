@@ -5,7 +5,7 @@ import { getNode } from "../node/store.js";
 import { listCentralSessions, nodeOnline, nodeRpc, nodeSessionGone, nodeSessionRow, nodeSupports, onNodeLease, onStopKey } from "../node/registry.js";
 import { redactString } from "../org/ingest/redact.js";
 import { currentTenant, withTenant } from "../org/tenant-context.js";
-import { boxes, boxRow, capsOf, centralLogin, computeSpent, grownSpec, quieted, resting } from "./box-live.js";
+import { boxes, boxRow, capsOf, centralLogin, computeSpent, discarded, grownSpec, picked, quieted, resting } from "./box-live.js";
 import type { SessionInfo } from "../terminal/catalog.js";
 import { parseReportedPhase } from "../terminal/phase.js";
 import { getOpt, sessionGoneVerdict } from "../terminal/tmux-exec.js";
@@ -32,7 +32,7 @@ export function bindExecution():void {
       const go=()=>void run().catch(e=>logger.warn({err:(e as Error).message},"세션 이동을 정비로 미룬다"));
       setTimeout(()=>tenant ? withTenant(tenant,go) : go(),ms).unref();
     },
-    resting,
+    resting,discarded,picked,
     placeName:async p=>p.kind==="central" ? "중앙 컴퓨터" : (await getNode(p.id).catch(()=>null))?.name || p.id};
   bindTransferBackend(()=>backend);
   onNodeLease(answerLeases);
@@ -395,6 +395,7 @@ export async function promptForLost(session:string,chosen=false):Promise<"starte
   if (!await sessionPoint(a)) return "unconfirmed";
   if (!chosen && behind(l)) { await noteLease(session,l.attempt,{waiting:"behind"}); return "behind"; }
   if (await centralLogin(a.identity,a.harness)===false) { await noteLease(session,l.attempt,{waiting:"login",waitingAt:Date.now()}); return "login"; }
+  if (chosen) await picked(session).catch(e=>logger.warn({session,err:(e as Error).message},"고른 세션을 휴지통에서 꺼내지 못했다"));
   const left=l.leaseUntil+LEASE_GRACE_MS-Date.now();
   const go=async()=>{ const now=await leaseOf(session); return now && !now.revoked && now.expired ? takeOver(now,true) : "stale"; };
   if (left<=0) { const got=await go(); return got==="login" || got==="unavailable" || got==="unconfirmed" ? got : "started"; }
