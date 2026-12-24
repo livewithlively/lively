@@ -1,5 +1,5 @@
 // #6704. 자리를 옮긴 세션에 넣는 안내. 하네스가 읽는 글이라 사실과 할 일만 적는다.
-import { samePlace, type Transfer } from "./turn-transfer.js";
+import { samePlace, type Location, type MoveRequest, type Transfer } from "./turn-transfer.js";
 
 const at=(ms:number)=>new Intl.DateTimeFormat("ko-KR",{timeZone:"Asia/Seoul",month:"long",day:"numeric",hour:"2-digit",minute:"2-digit",second:"2-digit",hour12:false}).format(new Date(ms));
 
@@ -86,6 +86,15 @@ const CANNOT:Readonly<Record<string,string>>={
   "no-seat":"중앙 컴퓨터에서는 에이전트를 돌릴 수 없어요", compute:"이번 주 컴퓨팅 크레딧을 다 써서 중앙 컴퓨터에서 이어갈 수 없어요",
 };
 export const cannotPick=(why:string|null|undefined,central:boolean)=>central && why==="login" ? CENTRAL_LOGIN : CANNOT[why ?? ""] ?? "그 컴퓨터로는 바꿀 수 없어요";
+/** 에이전트가 청한 이동을 예약하지 못한 까닭. now는 지금 고를 수 있는 자리다(transfer-control의 placeStatus). 사람에게는 고르기 전에 화면이 보여 준다. */
+export function whyNotMoved(q:MoveRequest,now:{choices:readonly {place:Location;why:string|null;os:string;isolated:boolean;cpus:number;memMb:number}[]}|null):string {
+  const again="잠시 뒤 같은 요청을 한 번 더 하세요";
+  if (!now) return `이 세션은 컴퓨터를 바꿀 수 없습니다. 기록을 남기지 않는 세션이거나 대화가 아직 저장되지 않았습니다. 방금 연 세션이면 ${again}.`;
+  if (!q.destination) return "조건에 맞으면서 지금 쓸 수 있는 컴퓨터가 없습니다.";
+  const to=now.choices.find(c=>samePlace(c.place,q.destination!)), why=to?.why ?? (to && to.cpus<(q.cpus??0) ? "cpus" : to && to.memMb<(q.memMb??0) ? "memory" : null);
+  return !to ? "이 대화에 쓸 수 있는 컴퓨터가 아닙니다." : why ? cannotPick(why,to.place.kind==="central") : q.os && q.os!==to.os ? "그 컴퓨터는 청한 운영체제가 아닙니다." :
+    q.tools.length ? "그 컴퓨터에 청한 도구가 있는지 알 수 없습니다. 도구를 빼고 컴퓨터만 적으세요." : !to.isolated ? "격리된 실행 공간이 없는 컴퓨터는 사람이 화면에서 골라야 합니다." : `그 컴퓨터에 자리를 잡지 못했습니다. ${again}.`;
+}
 const REFUSED:Readonly<Record<string,string>>={
   unsupported:"이 서버에서는 컴퓨터를 바꿀 수 없어요", unavailable:"지금은 컴퓨터를 바꿀 수 없어요. 잠시 뒤 다시 해 주세요",
   "already-here":CANNOT.here!, "already-planned":"이미 다른 컴퓨터로 바꾸고 있어요. 먼저 취소해 주세요",

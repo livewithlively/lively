@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { leftOf, movedText, recoveredText } from "./transfer-texts.js";
-import type { Transfer } from "./turn-transfer.js";
+import { leftOf, movedText, recoveredText, whyNotMoved } from "./transfer-texts.js";
+import type { MoveRequest, Transfer } from "./turn-transfer.js";
 
 test("끊긴 뒤의 안내 — 요청을 다시 전할 때만 기다리라고 하고, 사용자에게 다시 보내 달라고 하지 않게 한다(#6706)", () => {
   const say = (o: { replay?: number; dropped?: number }) => recoveredText({ from: "맥", to: "중앙 컴퓨터", at: 0, replay: 0, effects: [], ...o });
@@ -24,4 +24,14 @@ test("함께 쓰는 폴더에서 다른 세션의 저장소를 두고 왔으면 
   assert.match(movedText(m, { ...p, left })!, some); assert.doesNotMatch(movedText(m, p)!, none);
   assert.match(recoveredText({ ...p, at: 0, replay: 0, effects: [], left }), some); assert.doesNotMatch(recoveredText({ ...p, at: 0, replay: 0, effects: [] }), none);
   assert.match(recoveredText({ ...p, at: 0, replay: 0, effects: [], left: leftOf(skipped.slice(0, 2)) }), /가져오지 않았습니다\(a\)\. 셸은/);
+});
+
+test("에이전트가 청한 이동을 예약하지 못하면 까닭을 말한다", () => {
+  const seat = { place: { kind: "central" as const }, why: null as string | null, os: "linux", isolated: true, cpus: 4, memMb: 8192 }, pc = { ...seat, place: { kind: "node" as const, id: "pc" } };
+  const say = (q: Partial<MoveRequest>, ...choices: (typeof seat | typeof pc)[]) => whyNotMoved({ reason: "r", remaining: "m", tools: [], destination: { kind: "central" }, ...q }, { choices }), at = { destination: pc.place };
+  assert.match(whyNotMoved({ reason: "r", remaining: "m", tools: [] }, null), /기록을 남기지 않는 세션이거나 .*한 번 더 하세요/);
+  assert.match(say({ destination: undefined }, seat), /조건에 맞으면서/); assert.match(say(at, seat), /쓸 수 있는 컴퓨터가 아닙니다/);
+  assert.match(say(at, { ...pc, why: "offline" }), /꺼져 있어요/); assert.match(say({}, { ...seat, why: "login" }), /중앙 컴퓨터에 AI 로그인이 없어/);
+  assert.match(say({ cpus: 8 }, seat), /CPU가 부족/); assert.match(say({ memMb: 9000 }, seat), /메모리가 부족/); assert.match(say({ os: "win32" }, seat), /운영체제가 아닙니다/);
+  assert.match(say({ tools: ["x"] }, seat), /도구를 빼고/); assert.match(say(at, { ...pc, isolated: false }), /사람이 화면에서/); assert.match(say({}, seat), /자리를 잡지 못했습니다\. 잠시 뒤/);
 });
