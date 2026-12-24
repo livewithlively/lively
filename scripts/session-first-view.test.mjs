@@ -43,7 +43,10 @@ const ok = (cond, name) => { assert.ok(cond, name); pass++; console.log(`ok  ${n
   //   여기서 01-base 만 보면 «미정의» 라는 거짓 실패가 난다(그러면 다음 사람이 테스트를 지운다).
   const base = read("public/styles/01-base.css") + read("public/styles/35-liv.css");
   const dark = read("public/styles/90-dark.css");
-  const mine = read("public/styles/36-chat.css");
+  //  앞쪽 규칙은 화면이 값을 넣는 변수(--livc-fs · --sc-term-h)도 써서 이 잣대가 안 맞는다 — 설정 창부터 끝까지만 본다.
+  const css = read("public/styles/36-chat.css"), from = css.indexOf("/* ── [⋯] 이 세션 설정 창");
+  ok(from > 0, "배선 · 볼 구간을 찾았다");
+  const mine = css.slice(from);
   const used = [...new Set([...mine.matchAll(/var\(--([a-z0-9-]+)/g)].map((m) => m[1]))];
   //  ⚠ 줄 앞 앵커(^)로 찾으면 안 된다 — `:root { --livc-mono: … }` 처럼 **한 줄에 몰아 쓴** 정의를
   //   놓치고 «미정의» 라는 거짓 실패가 난다(그러면 다음 사람이 이 테스트를 지운다).
