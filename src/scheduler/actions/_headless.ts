@@ -188,14 +188,14 @@ export async function enqueueHeadlessTask(o: { prompt: string; requester: string
   //  연결된 다른 AI 로 넘어갈 수 있으면 위에서 이미 넘어갔다(#6657) — 여기 걸리는 것은 넘어갈 곳이 없거나 AI 를 명시한 일이다.
   //  #6830 — 샌드박스 밖에서 도는 위탁은 한도에 걸리면 같은 컴퓨터에서 다음 AI 계정으로 이어진다(node/task-scheduler). 이을 계정이 있으면 쉬지 않는다.
   //   컴퓨터를 정하지 않은 정리 업무는 중앙에서 본다. 거기에 이을 계정이 있으면 거기서 돌게 정한다 — 다른 컴퓨터에서는 그 계정을 쓰지 못할 수 있다.
-  const { tryAssignNow, CENTRAL_NODE_ID } = await import("../../node/task-scheduler.js");
+  const { tryAssignNow, CENTRAL_NODE_ID, capCentral } = await import("../../node/task-scheduler.js");
   let node = o.nodePref ?? null;
   try {
     if (!account && isHeadlessLoginHarness(harness)) {
       const { readLimits } = await import("../../org/credentials/headless-choice.js");
       const { limit, hold } = (await readLimits(o.requester, context))[harness];
       if (hold && limit) {
-        const at = sandboxed ? null : node ?? (context ? CENTRAL_NODE_ID : null);
+        const at = sandboxed ? null : node ?? (context && capCentral() > 0 ? CENTRAL_NODE_ID : null);
         if (!(await canContinue({ requester: o.requester, requester_session: marker, harness, agent_key: o.agentKey ?? null }, at))) {
           return { status: "ok", summary: { skipped: "실행 계정 사용 한도 소진 — 풀릴 때까지 대기", hold_until: limit.until, requester: o.requester, harness, ...extra } };
         }

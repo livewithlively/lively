@@ -51,7 +51,8 @@ export const CENTRAL_NODE_ID = "central";
 const TICK_MS = 5_000;
 // 절전 복귀·VPN 재연결 창 — 이 안에 돌아오면 감시만 재장전(작업 계속). env 는 e2e/운영 튜닝용.
 const OFFLINE_GRACE_MS = Math.max(3_000, Number(process.env.LIVELY_TASK_OFFLINE_GRACE_MS ?? 90_000));
-const CAP_CENTRAL = Math.max(0, Number(process.env.LIVELY_CENTRAL_TASK_CAP ?? 1));  // §9-8 저용량 워커
+/** 중앙(tmux)이 한꺼번에 맡는 위탁 수 — 0 이면 중앙은 위탁을 받지 않는다. */
+export const capCentral = (): number => Math.max(0, Number(process.env.LIVELY_CENTRAL_TASK_CAP ?? 1));  // §9-8 저용량 워커
 const CAP_MEMBER = Math.max(0, Number(process.env.LIVELY_MEMBER_TASK_CAP ?? 1));    // ⑶ '적당히' 기본값
 const CAP_WORKER = Math.max(0, Number(process.env.LIVELY_WORKER_TASK_CAP ?? 2));
 //  #4012 T3 — 샌드박스(매니지드 중앙 맥락 잡) 동시 수. op 의 context 프로필 몫(4)과 맞춘다 — 넘기면 op 가 busy 로 돌려보낸다.
@@ -530,7 +531,7 @@ async function candidatesFor(t: DelegateTask, counts: Map<string, number>, extra
       res: await sampleResources(sharedRoot().base).catch(() => null), capacity: CAP_SANDBOX, running: running(CENTRAL_NODE_ID),
     });
   }
-  if (route.central === "tmux" && CAP_CENTRAL > 0) {
+  if (route.central === "tmux" && capCentral() > 0) {
     if (centralDocker === null) centralDocker = await detectDocker();
     // #1884 — 중앙 박스에 실제로 깔린 CLI ∪ 기준선(claude·codex·shell). 기준선을 합치는 이유: 게이트웨이 프로세스의 PATH 는
     //  launchd/systemd 것이라 사람 셸의 ~/.local/bin 이 빠져 `--version` 프로브가 못 찾을 수 있는데(스폰은 로그인 셸을 타서 된다),
@@ -539,7 +540,7 @@ async function candidatesFor(t: DelegateTask, counts: Map<string, number>, extra
     if (centralHarnesses === null) centralHarnesses = [...new Set([...await detectHarnesses(), ...nodeHarnesses(null)])];
     nodes.push({
       id: CENTRAL_NODE_ID, kind: "central", central: true, hasDocker: centralDocker, harnesses: centralHarnesses,
-      res: await sampleResources(sharedRoot().base).catch(() => null), capacity: CAP_CENTRAL, running: running(CENTRAL_NODE_ID),
+      res: await sampleResources(sharedRoot().base).catch(() => null), capacity: capCentral(), running: running(CENTRAL_NODE_ID),
     });
   }
   if (!route.remotes) return { nodes, env };
@@ -964,5 +965,5 @@ export function startTaskScheduler(): void {
       finally { ticking = false; }
     })();
   }, TICK_MS).unref();
-  logger.info({ capCentral: CAP_CENTRAL, capMember: CAP_MEMBER, capWorker: CAP_WORKER }, "위탁 태스크 스케줄러 시작(P2)");
+  logger.info({ capCentral: capCentral(), capMember: CAP_MEMBER, capWorker: CAP_WORKER }, "위탁 태스크 스케줄러 시작(P2)");
 }

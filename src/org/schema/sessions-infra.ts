@@ -542,7 +542,7 @@ export async function initSessionsInfra(pool: Pool): Promise<void> {
   // #6830 — 정리 업무의 판이 쓰는 AI 계정(ai-accounts/choose.accountId). 의뢰자(누구의 권한으로 읽고 쓰나)와 따로다.
   //  NULL = 의뢰자 자신의 자격으로 돈다(사람의 위탁 · 에이전트 예약 · 셀프호스팅의 정리 업무).
   await pool.query(`ALTER TABLE org_task ADD COLUMN IF NOT EXISTS ai_account TEXT`);
-  //  이 업무를 맡은 에이전트 — 배정할 때 위 계정이 아직 이 에이전트의 것인지 다시 본다. ai_account 와 함께만 적힌다.
+  //  이 정리 업무를 맡은 에이전트. 매니지드는 배정할 때 위 계정이 아직 이 에이전트의 것인지 다시 보고, 셀프호스팅은 막힌 판을 다음 계정으로 이을 때 이 에이전트에 할당된 계정을 본다(그때는 ai_account 없이 적힌다).
   await pool.query(`ALTER TABLE org_task ADD COLUMN IF NOT EXISTS agent_key TEXT`);
   // #6097 — 노드 작업(exec_profile='action')은 노드당 동시에 하나. 메모리 카운터·잡당 SELECT→INSERT 가드는 수동 [정리]·자동 잡·
   //  청/녹 이중 발사를 서로 못 보므로 DB 가 지킨다. **tenant_id 를 선두에** — 부팅마다 도는 ensureTenantColumn 이 tenant_id 없는

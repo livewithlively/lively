@@ -29,7 +29,7 @@ const fn = (s: string, name: string): string => {
   const f = fn(SCHED, "candidatesFor");
   assert.match(f, /schedulingRoute\(sandboxAvailable\(\), isContextJob\(t\)\)/, "W1 경로 판정");
   assert.match(f, /route\.central === "sandbox"/, "W1 샌드박스 후보");
-  assert.match(f, /route\.central === "tmux" && CAP_CENTRAL > 0/, "W1 종전 중앙은 tmux 경로일 때만");
+  assert.match(f, /route\.central === "tmux" && capCentral\(\) > 0/, "W1 종전 중앙은 tmux 경로일 때만");
   //  ⚠ indexOf 가 -1 이면 «앞에 있다» 가 거짓으로 참이 된다(첫 판이 그렇게 헛돌았다 — 변이 L12). 존재부터 본다.
   const cut = f.indexOf("if (!route.remotes) return");
   assert.ok(cut >= 0, "W1 원격 차단 줄이 있다");

@@ -10,10 +10,12 @@ import path from "node:path";
 import { WebSocket } from "ws";
 import "../../scripts/test-apps-root.mjs";
 import { flowTest, J, until } from "../messenger/test-world.mjs";
+import { fakeRelay } from "../terminal/test-relay.mjs";
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "deleg-"));
 //  중앙 tmux 자리는 0 — 진짜 세션이 뜨지 않게 한다. 샌드박스는 없다(위탁은 어차피 구성원의 컴퓨터로 간다).
 Object.assign(process.env, { PUBLIC_URL: "https://w1.app.lvly.io", LIVELY_CENTRAL_TASK_CAP: "0", LIVELY_MEMBER_TASK_CAP: "4", LIVELY_PROFILES_ROOT: path.join(TMP, "profiles"), LIVELY_TASK_OFFLINE_GRACE_MS: "3000", LIVELY_TASK_SANDBOX: "off" });
+const relay = fakeRelay();
 
 await flowTest("deleg", async ({ chk, owner, T1, withTenant }) => {
   const D = new URL("../../dist", import.meta.url).href.replace(/\/$/, ""), at = (p) => import(`${D}/${p}`), inT = (fn) => withTenant(T1, fn);
@@ -223,13 +225,34 @@ await flowTest("deleg", async ({ chk, owner, T1, withTenant }) => {
     //  정해 둔 사람의 로그인이 한도다.
     await drop(); await block(acct("sang", "openai"), { limitedUntil: Date.now() + 2 * H, refusedAt: null }); const m = await duty(), n = await end(mini, m.t, LIMIT), o = await duty({ nodePref: null });
     chk("X8' ★ 이을 계정이 없으면 종전처럼 실패로 닫고, 풀릴 때까지 쉰다", n.status === "failed" && /이어서 쓸/.test(n.error ?? "") && (await on()) && /한도 소진/.test(o.summary.skipped ?? "") && !o.t, { n, o: o.summary });
-    await block(acct("sang", "openai"), null); const p = await duty({ nodePref: null });
+    await block(acct("sang", "openai"), null); const z = await duty({ nodePref: null });
+    chk("X8'' ★ 중앙이 위탁을 받지 않는 설치면 이을 계정이 있어도 중앙에 정하지 않는다 — 받을 곳이 없어 차례마다 실패로 끝난다. 종전처럼 쉰다", !z.t && /한도 소진/.test(z.summary.skipped ?? ""), z);
+    //  중앙의 한 자리를 채워 둔다 — 어디에 정해 두는지만 보고, 진짜 세션은 뜨지 않는다.
+    const busy = (await sql(`INSERT INTO org_task(requester, prompt, harness, status, node_id, started_at) VALUES ('sang', 'x', 'codex', 'running', 'central', now()) RETURNING id`)).rows[0].id;
+    process.env.LIVELY_CENTRAL_TASK_CAP = "1"; const p = await duty({ nodePref: null }); process.env.LIVELY_CENTRAL_TASK_CAP = "0"; await sql(`DELETE FROM org_task WHERE id=$1`, [busy]);
     chk("X8 ★ 이을 계정이 생기면 쉬지 않고 낸다 — 컴퓨터를 정하지 않은 업무는 그 계정을 쓸 수 있는 중앙에 정해 둔다", p.t?.node_pref === "central" && p.t.agent_key === "scout", p); await inT(() => tasks.markCanceled(p.t.id));
     const q = await duty(); chk("X9 컴퓨터를 정한 업무는 그 컴퓨터로 낸다", q.t?.node_pref === "mini" && q.t.status === "running", q); await end(mini, q.t, OK);
     //  로그인이 풀렸고 이을 계정도 없다 — 종전처럼 끄고 알린다.
     await drop(); await free(); await block(acct("sang", "openai"), { limitedUntil: null, refusedAt: Date.now() }); const n0 = await notes("sang"), r = await duty(), s = await end(mini, r.t, NOT_IN); await until(async () => !(await on()), 4_000);
     chk("X10 ★ 로그인이 풀렸고 이을 계정이 없으면 종전처럼 그 사람의 증류기를 끄고 알린다", s.status === "failed" && !(await on()) && (await notes("sang")) === n0 + 1, { s, notes: await notes("sang") - n0 });
     await free(); await sql(`DELETE FROM org_ai_account_agent WHERE agent_key='scout' AND account_id='sang'`); await sql(`UPDATE org_cron SET enabled=true`); }
+
+  // ── R 직접 설치한 라이블리의 중앙 — 실은 토큰 없이 돈 첫 판은 그 사람의 중앙 로그인으로 돈 것이다 ──
+  { const { nextAccount } = await at("ai-accounts/delegate-live.js"), { osUsername } = await at("terminal/terminal-isolation.js"), { centralLoginDone } = await at("org/credentials/headless-choice.js"), seat = osUsername("hana");
+    await inT(() => upsertMember({ id: "hana", display_name: "hana", state: "active", identities: [{ system: "lvly_account", external_id: "deleg-hana" }], scopes: ["items", "context", "memory"] }, "pgt")); const hanas = await computer("hanas", "hana"); await sql(`DELETE FROM org_ai_account`);
+    const home = (rel, v) => relay.put(seat, rel, v && J(v)), CL = ".claude/.credentials.json", CX = ".codex/auth.json", claude = (n) => ({ claudeAiOauth: { accessToken: tok(n), refreshToken: "rt", expiresAt: Date.now() + 8 * H, scopes: ["user:inference"] } });
+    const next = (harness, first, node = null) => { logins.forget("hana"); return inT(() => nextAccount({ requester: "hana", requester_session: "cron:distill#a", harness, timeout_sec: 3600, agent_key: null }, node, { first, waitMs: 20_000 })); }, who = (n) => [n.state, accountIn(n.env)];
+    relay.on();
+    try {
+      relay.put(seat, CX, chatgpt("acct-hana")); const a = await next("codex"), b = await next("codex", undefined, "hanas");
+      chk("R1 ★ Codex 의 첫 판은 중앙 로그인으로 돈 것이다 — 그 로그인을 다음 계정으로 세지 않는다", a.state === "none", a);
+      chk("R5 그 사람의 컴퓨터에서 막혔으면 중앙 로그인은 다른 로그인이다 — 그것으로 잇는다", J(who(b)) === J(["ready", "acct-hana"]), b);
+      home(CL, claude(7)); const c = await next("claude"); chk("R2 ★ 맡겨 둔 토큰이 없는 Claude 도 같다", c.state === "none", c);
+      await claudeIn("hana", 6); await inT(() => centralLoginDone("hana", "claude")); const d = await next("claude", { CLAUDE_CODE_OAUTH_TOKEN: tok(6) });
+      chk("R3 ★ 첫 판이 맡겨 둔 토큰으로 돌았고 그 뒤에 중앙에 새로 로그인했으면 중앙 로그인으로 잇는다", J(who(d)) === J(["ready", "77"]), d);
+      await inT(() => setMemberSecret(memberOwner("hana"), "codex_auth_json", "", { secret: chatgpt("acct-hana2"), meta: { issued_at: new Date(Date.now() + 60_000).toISOString() } }, "pgt")); const e = await next("codex");
+      chk("R4 중앙보다 나중에 따로 연결한 ChatGPT 가 있으면 그것으로 잇는다", J(who(e)) === J(["ready", "acct-hana2"]), e);
+    } finally { relay.off(); hanas.ws.terminate(); } }
 
   // ── 상한 ──
   { const a = await give({ by: "sang" }); await sql(`UPDATE org_task SET result = $2::jsonb WHERE id=$1`, [a.id, J({ account_moves: Array.from({ length: 4 }, () => ({ code: "limit", until: null, said: "x" })) })]); const b = await end(mini, a, LIMIT);
@@ -246,4 +269,4 @@ await flowTest("deleg", async ({ chk, owner, T1, withTenant }) => {
     const g = await give({ by: "sang", harness: "grok" }); chk("L4 이어 갈 수 없는 위탁은 종전 그대로다", J(await read(await task(g.id))) === J(["running", true, 1]), await read(await task(g.id))); }
   for (const n of [mini, old, kims]) n.ws.terminate(); await new Promise((ok) => server.close(ok));
 });
-fs.rmSync(TMP, { recursive: true, force: true });
+relay.end(); fs.rmSync(TMP, { recursive: true, force: true });

@@ -27,7 +27,7 @@ async function placeOf(node: string | null, requester: string, provider: Provide
 }
 
 const picker = livePicker({ dailyLimitUntil: async () => null });
-/** 이 위탁을 이어 갈 계정. first = 첫 판이 쓴 자격(그 토큰을 든 계정은 건너뛴다) · waitMs = 토큰 갱신을 기다리는 시간. 저장소를 읽지 못하면 던진다. */
+/** 이 위탁을 이어 갈 계정. first = 첫 판이 쓴 자격(그 토큰을 든 계정은 건너뛴다 · 비어 있으면 그 자리의 로그인으로 돈 것이다) · waitMs = 토큰 갱신을 기다리는 시간. 저장소를 읽지 못하면 던진다. */
 export async function nextAccount(t: Pick<DelegateTask, "requester" | "requester_session" | "harness" | "timeout_sec" | "agent_key">, node: string | null, o: { first?: Record<string, string>; waitMs?: number } = {}): Promise<NextAccount> {
   const provider = providerOfHarness(t.harness), at = (await activeHuman(t.requester)) ? await placeOf(node, t.requester, provider) : null;
   if (!at) return { state: "none" };
@@ -41,6 +41,8 @@ export async function nextAccount(t: Pick<DelegateTask, "requester" | "requester
   const { use, passed } = await firstReady({
     block: (a) => store.blockOf(a), source, refOf: (a) => logins.refOf(a), now: () => Date.now(),
     ready: async (a, src) => {
+      //  중앙에서 실은 토큰 없이 돈 첫 판은 시킨 사람의 중앙 로그인으로 돈 것이다. 그 사람의 컴퓨터에서 막힌 것은 그 컴퓨터의 로그인이라 중앙 로그인은 다른 계정이다.
+      if (node === null && src === "home" && a.id === t.requester && !used.length) return "login";
       if (at.outdated) return "yes";   // 보내지 않는다 — 이을 계정이 있기는 한지만 본다
       const l = await lease(a, src, false, { waitMs: o.waitMs, sec: t.timeout_sec });
       if (l.state !== "ready") return l.state;
