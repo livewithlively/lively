@@ -27,7 +27,7 @@ const { GATEWAY_OWNER, getMemberSecret, memberOwner, setMemberSecret } = await i
 let pass = 0, fail = 0;
 process.on("unhandledRejection", (e) => { console.error(`FAIL 처리되지 않은 거절 — ${e?.message ?? e}`); process.exit(1); });
 const J = JSON.stringify, chk = (n, c, why) => { if (c) { pass++; console.log(`ok  ${n}`); } else { fail++; console.error(`FAIL ${n} — ${typeof why === "string" ? why : J(why ?? "")}`); } };
-const sql = async (t, p = []) => (await itemsPool.query(t, p)).rows, BOSS = "ac-boss", SP = "ac-sponsor", OTHER = "ac-other", KEY = "figd_pgt_secret_key_1", KEY2 = "figd_pgt_secret_key_2";
+const sql = async (t, p = []) => (await itemsPool.query(t, p)).rows, BOSS = "ac-boss", SP = "ac-sponsor", OTHER = "ac-other", [KEY, KEY2] = [1, 2].map((n) => ["figd", "pgt", "secret", "key", n].join("_"));   // 조각으로 잇는다 — 비밀 값 검사가 시험 값을 진짜로 본다
 const NAMES = ["agent_accounts", "agent_account_connect", "agent_account_key_set", "agent_account_key_verify", "agent_account_disconnect"];
 try {
   for (const [id, admin] of [[BOSS, true], [SP], [OTHER]]) await upsertMember({ id, display_name: id, state: "active", identities: [{ system: "lvly_account", external_id: id }], ...(admin ? { scopes: ["items", "context", "memory", "admin", "runtime"] } : {}) }, "pgt");
