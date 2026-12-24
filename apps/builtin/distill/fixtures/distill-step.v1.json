@@ -60,6 +60,7 @@
       ],
       "skipped": [{ "sources": [104], "why": "잡담" }],
       "left": [{ "sources": [103], "why": "cost" }],
+      "missed": [{ "sources": [102], "why": "failed", "points": ["끝내 쓰지 못한 항목"] }],
       "used": { "read_units": 2, "items": 3, "credits": 62 }
     },
     "wait": { "v": 1, "next": "wait", "reason": "daily", "until": "2026-12-24T00:00:00+09:00", "message": "오늘 증류가 쓸 수 있는 양을 다 썼습니다. 내일 이어서 합니다." },
