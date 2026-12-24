@@ -57,8 +57,8 @@ export interface AppDef {
 
 // 앱 찾기의 두 묶음(#4554, 원준 2026-10-04 "기본 앱과 직접 만든 앱 … 둘로 나눠서 보여줘").
 //  base = 라이블리에 기본으로 들어 있는 앱: 이 표의 화면 앱 + 설치된 앱 가운데 빌트인(source.kind='builtin').
-//  workspace = 이 워크스페이스의 앱: 세션이 만들었거나(app_save) 관리자가 설치한 앱(빌트인이 아닌 org_app) + 대시보드.
-//   이름을 「만든 앱」이라 하지 않는 이유: 남이 만든 앱을 설치한 것도, 위젯을 골라 꾸미는 대시보드도 여기 선다.
+//  workspace = 이 워크스페이스의 앱: 세션이 만들었거나(app_save) 관리자가 설치한 앱(빌트인이 아닌 org_app).
+//   이름을 「만든 앱」이라 하지 않는 이유: 남이 만든 앱을 설치한 것도 여기 선다.
 //   공통점은 «누가 만들었나» 가 아니라 «이 워크스페이스의 것» 이다.
 export const PAD_GROUPS: ReadonlyArray<{ key: PadGroup; title: string }> = [
   { key: 'base', title: '기본 앱' },
@@ -114,10 +114,11 @@ export const APPS: AppDef[] = [
   //  자동화 · 미리보기(#6702, 원준 2026-12-23) — [고급 설정] 안에 있던 두 화면. 한 번 정해 두는 값이 아니라 만들고 돌리고 결과를 보는 자리라 앱으로 꺼냈다.
   { key: 'automation', title: '자동화', desc: '정해진 시각이나 간격에 맞춰 저절로 실행되는 작업', route: 'automation', tab: null, icon: 'clock', kind: 'native', aka: ['스케줄', '예약 실행', '크론', '상시 에이전트', '상시 세션'] },
   { key: 'previews', title: '미리보기', desc: '아직 반영하지 않은 화면을 시험용으로 띄워 보기', route: 'previews', tab: null, icon: 'preview', kind: 'native', aka: ['미리보기 환경', '프리뷰', '스테이지'], allow: () => (hasScope('code') || hasScope('admin')) && (state.me as { ui_profile?: string } | null)?.ui_profile !== 'personal' },
-  //  대시보드(#4554, 원준 2026-10-04). 이름을 「홈(클래식)」에서 바꿨고 기본 앱에서 뺐다 — 앱 찾기의 「워크스페이스 앱」 묶음에 선다.
+  //  대시보드(#4554, 원준 2026-10-04). 이름을 「홈(클래식)」에서 바꿨다. 그때 「워크스페이스 앱」 묶음에 두었다가 기본 앱으로 되돌렸다(#6805, 상민 2026-12-24) —
+  //   모든 워크스페이스에 처음부터 있는 제품의 화면이라, 묶음이 출처와 어긋나 있었다.
   //   표의 맨 끝에 둔다: 최근 연 앱이 모자랄 때 채우는 순서가 표 순서라(recentApps · 레일), 맨 앞에 두면 처음 온 사람의
-  //   최근 줄 첫 칸이 기본 앱이 아닌 이 앱이 된다. 옛 이름은 검색어(aka)로만 남는다. 키 · 주소(#/app/dashboard)는 그대로다.
-  { key: 'dashboard', title: '대시보드', desc: '내 프로젝트 · 알림 · 세션 · 팀 로그 위젯을 한 판에', route: 'dashboard', tab: 'dashboard', icon: 'home', group: 'workspace', aka: DASH_OLD_NAMES },
+  //   최근 줄 첫 칸이 이 앱이 된다. 옛 이름은 검색어(aka)로만 남는다. 키 · 주소(#/app/dashboard)는 그대로다.
+  { key: 'dashboard', title: '대시보드', desc: '내 프로젝트 · 알림 · 세션 · 팀 로그 위젯을 한 판에', route: 'dashboard', tab: 'dashboard', icon: 'home', aka: DASH_OLD_NAMES },
 ];
 
 // 클래식 라우트 첫 세그먼트 → 앱 키 — 표는 lib/classic-pages(활성 키 판정 lib/side-owner 와 한 벌). 종전 이름 그대로 내보낸다.

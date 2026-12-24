@@ -29,7 +29,7 @@ export function appRank(a: AppSearchable, query: string): number {
 }
 
 // ── 앱 찾기의 두 묶음(#4554) ──
-//  base = 라이블리에 기본으로 들어 있는 앱. workspace = 이 워크스페이스의 앱(세션이 만들었거나 관리자가 설치한 앱 · 대시보드).
+//  base = 라이블리에 기본으로 들어 있는 앱. workspace = 이 워크스페이스의 앱(세션이 만들었거나 관리자가 설치한 앱).
 export type PadGroup = 'base' | 'workspace';
 
 /** 설치된 앱(org_app)이 서는 묶음. **제품에 실려 왔고(source.kind='builtin') 셸이 직접 그리는 앱(매니페스트 system)** 만 기본 앱이다.
