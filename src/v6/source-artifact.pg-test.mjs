@@ -123,6 +123,11 @@ try {
   same("수집기가 없는 배포는 기본 설정으로 연다", await open(F), "원본 xoxb-base");
   await collectors({ user_token: "xoxp-a" }); await base("xoxb-base");
   same("수집기가 모르는 파일은 기본 설정으로도 해 본다", [await open(F), asked], ["원본 xoxb-base", ["xoxp-a", "xoxb-base"]]);
+  slack = { "xoxb-base": "token_revoked", "xoxp-a": "file_not_found" };
+  await collectors({ user_token: "xoxp-a" }); await base("xoxb-base");
+  same("답한 수집기가 있으면 기본 설정에 남은 옛 토큰의 까닭은 세지 않는다", await why(F), "사라짐");
+  await collectors({}); await base("xoxb-base");
+  same("답한 수집기가 없으면 기본 설정의 까닭을 말한다", await why(F), "token_revoked");
   same("올린 파일은 전처럼 — 없으면 사라진 것이다", await why(L), "사라짐");
 } finally {
   await clear(); await itemsPool.query(`DELETE FROM source WHERE external_instance = '${TEAM}'`); rmSync(state, { recursive: true, force: true });

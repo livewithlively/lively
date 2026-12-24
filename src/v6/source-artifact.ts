@@ -140,7 +140,10 @@ async function fetchOriginal(system: string, externalId: string, fetchArtifact: 
       const art = await withCollector(c && { id: Number(c.id), presetKey: c.preset_key, instanceKey: c.instance_key }, () => fetchArtifact(externalId));
       if (art) return art;
       answered = true;
-    } catch (e) { if (e instanceof NotConnected) absent ??= e; else failed ??= e; }
+    } catch (e) {
+      if (e instanceof NotConnected) absent ??= e;
+      else if (c || !answered) failed ??= e;   // 기본 설정에는 옛 토큰이 남아 있을 수 있다 — 답한 수집기가 있으면 세지 않는다
+    }
   }
   if (failed) throw failed;
   if (!answered) throw absent;
