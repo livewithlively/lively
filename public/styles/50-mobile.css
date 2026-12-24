@@ -894,9 +894,14 @@
   .v2-phone-home-recents { margin-top: 16px; }
   .v2-phone-home-section-head, .v2-home-apps-head { min-height: 44px; gap: 12px; }
   .v2-phone-home-section-head h2, .v2-home-apps-k { font-size: 17px; line-height: 22px; font-weight: 650; }
+  .v2-phone-home-section-head h2 { flex: none; white-space: nowrap; }
   .v2-phone-home-section-head h2 a { display: inline-flex; align-items: center; min-height: 44px; }
   .v2-phone-home-status { gap: 6px; font-size: 15px; line-height: 20px; }
   .v2-phone-home-statuses { flex-wrap: wrap; justify-content: flex-end; gap: 4px 12px; }
+  .v2-phone-home-section-head > .v2-phone-home-statuses { margin-right: auto; justify-content: flex-start; }
+  /* 최근 세션 [더 보기] — 바로 아래 「모든 앱」 단추(.v2-home-apps-all)를 그대로 쓴다. 펼친 뒤 목록 끝의 것(.next)은 줄 전체가 과녁이다. */
+  .v2-phone-home-more { flex: none; white-space: nowrap; }
+  .v2-phone-home-more.next { width: 100%; justify-content: center; }
   .v2-phone-home-session { min-height: 44px; gap: 12px; }
   .v2-phone-home-session:nth-of-type(n+2) { display: flex; }
   .v2-phone-home-session-title { font-size: 17px; line-height: 24px; font-weight: 550; }
