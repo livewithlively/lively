@@ -14,7 +14,7 @@ const read = (r: unknown): Reply => parseReply(r, own);
 const done = (o: object): Extract<Reply, { next: "done" }> => read({ ...ex.replies.done, items: [], skipped: [], left: [], ...o }) as Extract<Reply, { next: "done" }>;
 
 test("K1 예시 파일은 두 저장소가 같은 것을 쓴다", () => {
-  assert.equal(createHash("sha256").update(raw).digest("hex"), "784e5da510f33d1c62ddb79df26d828b0308f76df562b555de551129992bcdda");
+  assert.equal(createHash("sha256").update(raw).digest("hex"), "94bd7bd48e4c68112961c06e3669ae2527723f549d1bd1799e77ff5f8870342f");
 });
 test("K2 예시의 답을 모두 읽는다", () => {
   const ask = read(ex.replies.ask) as Extract<Reply, { next: "ask" }>;
@@ -25,7 +25,7 @@ test("K2 예시의 답을 모두 읽는다", () => {
   assert.deepEqual(read(ex.replies.go_on), { next: "ask", state: "봉한 글", asks: [] });
   const d = read(ex.replies.done) as Extract<Reply, { next: "done" }>;
   assert.deepEqual(d.items, ex.replies.done.items);
-  assert.deepEqual([d.skipped, d.left, d.used], [ex.replies.done.skipped, ex.replies.done.left, ex.replies.done.used]);
+  assert.deepEqual([d.skipped, d.left, d.missed, d.used], [ex.replies.done.skipped, ex.replies.done.left, ex.replies.done.missed, ex.replies.done.used]);
   assert.deepEqual(read(ex.replies.wait), { next: "wait", reason: "daily", until: "2026-12-24T00:00:00+09:00", message: ex.replies.wait.message });
   assert.deepEqual(read(ex.replies.error), { next: "error", code: "model_refused", fault: "source", message: ex.replies.error.message });
 });
@@ -33,6 +33,12 @@ test("K2-1 뺀 말은 500자까지 받고, 글이 아니거나 비었으면 칸�
   const cite = (dropped: unknown): unknown => (itemOf({ op: "cite", name: "a", sources: [102], dropped }, own) as { dropped?: unknown }).dropped;
   assert.equal(cite("금요일에  배포한다"), "금요일에 배포한다"); assert.equal((cite("가".repeat(700)) as string).length, 500);
   for (const v of [undefined, null, "", "  ", 3, ["x"], { a: 1 }]) assert.ok(!("dropped" in itemOf({ op: "cite", name: "a", sources: [102], dropped: v }, own)!), JSON.stringify(v));
+});
+test("K2-2 쓰지 못한 내용은 20개, 하나에 200자까지 받고, 이 배치의 자료가 아니거나 내용이 없으면 버린다", () => {
+  assert.deepEqual(done({ missed: undefined }).missed, []);
+  const [m] = done({ missed: [{ sources: [102, 101, 999], why: "cost", points: [...Array(30)].map(() => "가".repeat(300)) }] }).missed;
+  assert.deepEqual([m.sources, m.why, m.points.length, m.points[0].length], [[102], "cost", 20, 200]);
+  for (const bad of [{ sources: [999], points: ["x"] }, { sources: [102], points: [] }, { sources: [102], points: ["", 3, null] }, { sources: [102] }, "x", null]) assert.deepEqual(done({ missed: [bad] }).missed, [], JSON.stringify(bad));
 });
 test("K3 이 배치에 없는 자료와 앞글은 근거가 되지 못한다", () => {
   assert.ok(!own.has(101), "101 은 앞글이다");
@@ -81,7 +87,7 @@ test("K6 규약과 다른 답", () => {
   for (const r of [null, "", [], {}, { next: "done" }, { v: 2, next: "done" }, { v: 1 }, { v: 1, next: "later" }]) assert.throws(() => read(r), BadReply, JSON.stringify(r));
 });
 test("K7 빠진 칸은 안전한 쪽으로 읽는다", () => {
-  assert.deepEqual(read({ v: 1, next: "done" }), { next: "done", items: [], broken: [], skipped: [], left: [], used: { read_units: 0, items: 0, credits: 0 } });
+  assert.deepEqual(read({ v: 1, next: "done" }), { next: "done", items: [], broken: [], skipped: [], left: [], missed: [], used: { read_units: 0, items: 0, credits: 0 } });
   assert.deepEqual(done({ used: { credits: -5, read_units: "7", items: NaN } }).used, { read_units: 0, items: 0, credits: 0 });
   assert.equal((read({ v: 1, next: "error", message: "?" }) as { fault: string }).fault, "service", "누구 탓인지 모르면 자료 탓으로 세지 않는다");
   assert.deepEqual(read({ v: 1, next: "wait" }), { next: "wait", reason: "off", until: null, message: "지금은 증류를 쉽니다" });

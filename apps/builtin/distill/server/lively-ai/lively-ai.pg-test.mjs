@@ -256,7 +256,7 @@ await policyWorld("distill_lively", async ({ W1, W2, chk, inW, own, sql }) => {
     play((b) => (mine(b).includes(bad) ? { next: "error", code: "model_refused", fault: "source", message: "거절" } : skipAll(b)));
     const sets = []; for (let i = 0; i < 4; i++) { const { rows } = await go(); sets.push([cloud.seen.flatMap(mine), rows.map((r) => r.status)]); cloud.seen = []; }
     assert.deepEqual(sets, [[[bad, good], ["failed"]], [[bad, good], ["failed"]], [[bad], ["done"]], [[good], ["done"]]]); assert.deepEqual(await waiting(bad, good), []); assert.deepEqual(await trouble(), {});
-    assert.match((await tasks()).find((t) => t.result?.given_up)?.result.notes.join(), /3번 다루지 못해 넘김: 거절/); assert.equal((await go()).rows.length, 0);
+    assert.match((await tasks()).find((t) => t.result?.given_up)?.result.notes.join(), /3번 다루지 못해 넘김\(자료 \d+\): 거절/); assert.equal((await go()).rows.length, 0);
     const touch = () => sql(W1, `UPDATE source SET updated_at = now() WHERE id = $1`, [bad]); await touch(); cloud.seen = []; await go(); assert.deepEqual([cloud.seen.flatMap(mine), await trouble()], [[bad], { [bad]: 1 }]);
     await go(); assert.deepEqual(await trouble(), { [bad]: 2 }); await touch(); await go(); assert.deepEqual(await trouble(), { [bad]: 1 }, "넘기기 전에 바뀌어도 처음부터 센다");
   });
@@ -304,6 +304,7 @@ await policyWorld("distill_lively", async ({ W1, W2, chk, inW, own, sql }) => {
     play(ask("s", { id: "q", kind: "read", names: ["doc-open"] }), done({ items: [{ op: "append", name: "doc-open", title: null, body: "한 번만", sources: [s[0]], why: null }, create("둘째", [s[1]])] }));
     await boom("knowledge", "NEW.name = '둘째'", async () => { await cron(); await until("첫 글이 저장된다", async () => (await text("doc-open")).version > v); await new Promise((r) => setTimeout(r, 150)); });
     const [b] = await batches(); assert.deepEqual([Object.values(b.saved), await text("둘째"), (await task(b.task)).status], [["doc-open"], undefined, "running"]);
+    await sql(W1, `UPDATE org_distill_batch SET reply = reply - 'missed'`);   // 새 칸을 모르던 판이 받아 둔 답이어도 이어받는다
     const calls = cloud.seen.length; await tidyUp(); await quiet(); assert.equal(cloud.seen.length, calls, "받아 둔 결과로 마저 저장한다"); assert.ok(await text("둘째"));
     assert.deepEqual([(await text("doc-open")).body_md, (await text("doc-open")).version], ["열린 본문\n\n한 번만", v + 1]); const t = await task(b.task); assert.deepEqual([t.status, t.result.append, t.result.create], ["done", 1, 1]);
     await sql(W1, `UPDATE knowledge SET body_md = '열린 본문' WHERE name = 'doc-open'`);
@@ -456,6 +457,26 @@ await policyWorld("distill_lively", async ({ W1, W2, chk, inW, own, sql }) => {
     await wipe(); await lane("a", { by: "lively" }); const s = [await source("a", { age: 2 }), await source("a", { age: 1 })], long = "가".repeat(500);
     play(done({ items: [...Array(8)].map((_, i) => ({ ...create(`글-${i}`, [s[0]]), dropped: long })), skipped: [{ sources: [s[1]], why: "잡담" }] })); const { notes } = (await go()).rows[0].result;
     assert.equal(notes.length, 7); assert.equal(notes[0], "넘김 1건: 잡담"); assert.ok(notes[1].endsWith(long)); assert.equal(notes[6], "뺀 말이 있는 글이 3개 더 있다");
+  });
+
+  await step("★ G15 다 쓰지 못한 자료는 된 글로 끝내고, 쓰지 못한 내용을 기록에 남긴다", async () => {
+    const lost = (s, why = "failed") => [{ sources: [s], why, points: ["요금은 월말에 정한다", "담당은 나래다"] }], fresh = async (o = {}) => { await wipe(); await lane("a", { by: "lively", ...(o.who ? { requester: "u1" } : {}) }); return source("a", o); }, one = async (...turns) => { play(...turns); return (await go()).rows[0]; };
+    let s = await fresh(), t = await one(done({ items: [create("된-글", [s])], missed: lost(s, "cost") })); const said = [`쓰지 못한 내용(자료 ${s} · 한 배치에 쓸 수 있는 비용이 다 됨): 요금은 월말에 정한다 / 담당은 나래다`];
+    assert.deepEqual([t.status, t.result.create, t.result.back, t.result.notes], ["done", 1, 0, said]); assert.match(t.result.summary, /새 글 1건\. 다 쓰지 못한 자료가 있습니다/); assert.ok(!("lost" in t.result));
+    const seen = async (who) => (await tool("org_auto_run_detail", { kind: "d", id: t.id }, who)).notes; assert.deepEqual([await seen("boss"), await seen("u1")], [said, []], "자료의 내용이라 관리자와 실행 계정에게만 보인다");
+    assert.deepEqual([(await go()).rows.length, await trouble()], [0, {}], "그 자료는 다시 내지 않고 실패로 세지도 않는다");
+    s = await fresh({ who: ["u1", "u2"] }); t = await one(done({ items: [create("잠긴-된-글", [s])], missed: lost(s) })); assert.deepEqual([t.result.create, t.result.notes], [1, []], "잠긴 자료의 내용은 적지 않는다"); assert.ok(!/다 쓰지 못한/.test(t.result.summary));
+    s = await fresh(); t = await one(done({ missed: lost(s) })); assert.deepEqual([t.result.back, t.result.notes, await trouble()], [1, [], { [s]: 1 }], "글이 하나도 없으면 다루지 못한 것이다");
+    //  저장하지 못해 한 번 더 하는 자료는 거기서 다시 쓴다
+    s = await fresh(); t = await one(done({ items: [create("doc-open", [s])], missed: lost(s) }), done({ items: [create("다시-쓴-글", [s])] }));
+    assert.equal(t.result.create, 1); assert.ok(t.result.notes.some((n) => /저장하지 못함 doc-open/.test(n))); assert.ok(!t.result.notes.some((n) => /쓰지 못한 내용/.test(n)));
+    //  다른 자료 때문에 한 바퀴 더 돌아도 첫 바퀴의 것이 남는다
+    s = await fresh(); const other = await source("a"); t = await one(done({ items: [create("첫-바퀴-글", [s]), create("doc-open", [other])], missed: lost(s) }), done({ items: [create("둘째-바퀴-글", [other])] }));
+    assert.deepEqual([cloud.seen.length, t.result.create, t.result.notes[0].startsWith(`쓰지 못한 내용(자료 ${s} · 끝내 쓰지 못함)`)], [2, 2, true]);
+    //  여기 말고는 흔적이 없다 — 다른 까닭이 많아도 밀려나지 않고, 길어도 잘리지 않고, 넘치면 자료 번호라도 남는다
+    s = await fresh(); const chat = await source("a"), full = { sources: [s], why: "failed", points: [...Array(20)].map((_, i) => `${i}`.padEnd(200, "가")) };
+    t = await one(done({ items: [create("많은-글", [s])], skipped: [...Array(25)].map(() => ({ sources: [chat], why: "잡담" })), missed: [...Array(12)].map(() => full) }));
+    assert.equal(t.result.notes.length, 31); assert.ok(t.result.notes.slice(0, 10).every((n) => n.startsWith("쓰지 못한 내용") && full.points.every((p) => n.includes(p)))); assert.equal(t.result.notes[10], `다 쓰지 못한 자료가 더 있다: ${s}`); assert.match(t.result.notes[11], /^넘김 1건: 잡담/);
   });
 
   // ── 알림, 워크스페이스, 차례 ──
