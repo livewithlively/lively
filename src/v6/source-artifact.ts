@@ -10,6 +10,9 @@ import path from "node:path";
 import { logger } from "../log.js";
 import { getSource } from "./source-store.js";
 import { connectors } from "../connectors/index.js";
+import { resetConnectorConfigCache, withCollector } from "../connectors/config.js";
+import type { Connector } from "../connectors/types.js";
+import { itemsPool } from "../db/client.js";
 import { stateDir } from "../ops/state-dir.js";
 import { HEIC_READ_MAX_EDGE, PREVIEW_MAX_EDGE, imageFormatOf, renderImage } from "../ingest/image-transform.js";
 
@@ -122,6 +125,26 @@ export async function readableArtifact(
   }
 }
 
+type FetchArtifact = NonNullable<Connector["fetchArtifact"]>;
+/**
+ * 원본을 받는다. 연결(토큰)은 수집기마다 따로 적혀 있는데 자료에는 어느 수집기가 넣었는지가 없다 — 이 출처의 수집기를 켜진 것부터 차례로 해 본다.
+ *  수집기가 하나도 없는 배포는 기본 설정을 쓴다. 모두 모른다고 답했을 때만 null(사라졌다)이고, 받지 못했는데 까닭을 댄 곳이 있으면 그 까닭을 던진다.
+ */
+async function fetchOriginal(system: string, externalId: string, fetchArtifact: FetchArtifact): ReturnType<FetchArtifact> {
+  const { rows } = await itemsPool.query<{ id: number; preset_key: string; instance_key: string }>(
+    `SELECT id, preset_key, instance_key FROM org_collector WHERE preset_key = $1 ORDER BY enabled DESC, sort, id`, [system]);
+  resetConnectorConfigCache();   // 그 사이 다시 연결한 토큰을 쓴다
+  let failed: unknown = null;
+  for (const c of rows.length ? rows : [null]) {
+    try {
+      const art = await withCollector(c && { id: Number(c.id), presetKey: c.preset_key, instanceKey: c.instance_key }, () => fetchArtifact(externalId));
+      if (art) return art;
+    } catch (e) { failed = e; }
+  }
+  if (failed) throw failed;
+  return null;
+}
+
 // source_id → 커넥터에서 원본 on-demand 페치 → 임시경로 저장 → {path, mime, bytes, expires_at}.
 //  unavailable(삭제/이동/미지원)·과대는 throw(도구가 에러 반환 → distill 이 그 자료 skip).
 export async function materializeSourceArtifact(sourceId: number, opts: { preview?: boolean } = {}): Promise<MaterializedArtifact> {
@@ -137,7 +160,7 @@ export async function materializeSourceArtifact(sourceId: number, opts: { previe
     throw new Error(`커넥터 '${system}' 는 on-demand 아티팩트(fetchArtifact)를 지원하지 않습니다`);
   }
 
-  const art = await conn.fetchArtifact(extId);
+  const art = await fetchOriginal(system, extId, conn.fetchArtifact);
   if (!art) {
     throw new Error(`아티팩트 unavailable — 원본 삭제/이동/권한상실 (source #${sourceId}, ${system}:${extId})`);
   }

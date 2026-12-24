@@ -287,7 +287,7 @@ async function fetchBodyText(file: DriveFile, signal?: AbortSignal): Promise<str
 
 // ── on-demand 아티팩트 페치(SPI Connector.fetchArtifact) — distill 시점에 공용 source_artifact 도구가 호출. ──
 //  원본 바이트를 스트림으로 반환(도구가 짧은 TTL 임시경로에 저장 → 세션 Read → GC). 저장·정책은 도구 책임, 여기선 페치만.
-//  externalId = 소스 external_id 원문(gdrive 는 Drive file id 그대로). 삭제/이동/권한상실 = null(도구가 unavailable→skip).
+//  externalId = 소스 external_id 원문(gdrive 는 Drive file id 그대로). 이 연결로 보이지 않는 파일 = null(404). 그 밖의 실패는 던진다.
 //  ⚠ 크기 캡은 도구가 강제(size 힌트 + 스트리밍 abort) — 커넥터는 상한 미적용(대용량도 스트림으로 흘려보냄).
 export async function gdriveFetchArtifact(
   externalId: string,
@@ -298,8 +298,7 @@ export async function gdriveFetchArtifact(
   if (res.status === 404) { await res.body?.cancel().catch(() => {}); return null; } // 삭제/이동 → unavailable
   if (!res.ok || !res.body) {
     await res.text().catch(() => "");
-    console.warn(`gdrive: fetchArtifact 실패 ${externalId}: ${res.status}`);
-    return null;
+    throw new Error(`gdrive 파일 내려받기 HTTP ${res.status}`);
   }
   const mime = res.headers.get("content-type")?.split(";")[0]?.trim() || "application/octet-stream";
   const clen = Number(res.headers.get("content-length"));

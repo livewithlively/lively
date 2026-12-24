@@ -1097,24 +1097,22 @@ export async function decideUserSweep(token: string): Promise<
 // ── Connector 구현 ───────────────────────────────────────────────────────────
 // on-demand 아티팩트 페치(SPI Connector.fetchArtifact) — distill 시점에 공용 source_artifact 도구가 호출.
 //  externalId = 소스 external_id 원문(slack 파일은 `file:<id>` → prefix strip). files.info 로 신선한
-//  url_private_download 얻어 Bearer 스트림 반환. 삭제/권한상실 = null(도구가 unavailable→skip). 크기 캡은 도구가 강제.
+//  url_private_download 얻어 Bearer 스트림 반환. 이 연결로 보이지 않는 파일 = null. 연결이 없거나 끊긴 것은 던진다 — 사라진 것과 다르다. 크기 캡은 도구가 강제.
 export async function slackFetchArtifact(
   externalId: string,
 ): Promise<{ stream: Readable; mime: string; filename?: string; size?: number } | null> {
   const fileId = externalId.replace(/^file:/, "");
   if (!fileId) return null;
-  // ⚠ 이 경로는 **수집기 바인딩 없이** 불린다(게이트웨이의 distill 이 소스만 보고 호출) — 그래서 어느 인스턴스가
-  //  넣은 파일인지 모른 채 기본 설정으로 해소된다. 비공개 채널 파일은 유저 토큰으로 못 여니 봇 토큰을 폴백으로
-  //  둔다(둘 다 있으면 유저 우선 — 공개채널 파일이 다수라 적중률이 높다). 인스턴스별 정확한 라우팅은 소스에
-  //  수집기 id 가 실린 뒤에 붙이는 게 맞다(그 전엔 여기서 추측하지 않는다).
+  // 부르는 쪽이 수집기를 하나씩 바인딩해 부른다(v6/source-artifact.ts fetchOriginal). 한 수집기에 토큰이 둘 다 있으면 유저 우선 — 공개채널 파일이 다수라 적중률이 높다.
   const cfg = await resolveConnectorConfig("slack");
   const token = cfg.user_token ?? cfg.bot_token;
-  if (!token) return null;
+  if (!token) throw new Error("Slack 연결이 없습니다");
   let info: FilesInfoResp;
   try {
     info = await slackCall<FilesInfoResp>("files.info", token, { file: fileId });
-  } catch {
-    return null; // file_not_found/file_deleted 등 → unavailable
+  } catch (e) {
+    if (/error: file_(not_found|deleted)/.test((e as Error).message)) return null;
+    throw e;
   }
   const f = info.file;
   const url = f?.url_private_download ?? f?.url_private;
@@ -1126,7 +1124,7 @@ export async function slackFetchArtifact(
   }
   if (!res.ok || !res.body) {
     await res.text().catch(() => "");
-    return null;
+    throw new Error(`slack 파일 내려받기 HTTP ${res.status}`);
   }
   const mime =
     f?.mimetype || res.headers.get("content-type")?.split(";")[0]?.trim() || "application/octet-stream";

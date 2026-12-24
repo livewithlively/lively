@@ -18,10 +18,6 @@ const cache = new Map<string, CachedToken>();
 
 // 커넥터 system('gmail'|'gdrive')의 config 에서 access token 획득(만료 캐시). config 는 커넥터별(각자 client_id 등).
 export async function googleAccessToken(system: string): Promise<string> {
-  const now = Date.now();
-  const hit = cache.get(system);
-  if (hit && hit.expMs - 60_000 > now) return hit.token; // 만료 60s 여유 안에서 재사용
-
   const cfg = await resolveConnectorConfig(system);
   const clientId = cfg.client_id;
   const clientSecret = cfg.client_secret;
@@ -29,6 +25,9 @@ export async function googleAccessToken(system: string): Promise<string> {
   if (!clientId || !clientSecret || !refreshToken) {
     throw new Error(`${system}: Google OAuth 자격 미설정 — client_id·client_secret·refresh_token 이 필요합니다(관리탭 커넥터 설정 또는 .env).`);
   }
+  //  같은 커넥터라도 수집기마다 구글 계정이 다르다 — 계정(갱신 자격)마다 따로 기억한다.
+  const key = `${system} ${refreshToken}`, now = Date.now(), hit = cache.get(key);
+  if (hit && hit.expMs - 60_000 > now) return hit.token; // 만료 60s 여유 안에서 재사용
   const tokenUri = cfg.token_uri || TOKEN_URI_DEFAULT;
 
   const form = new URLSearchParams({
@@ -50,7 +49,7 @@ export async function googleAccessToken(system: string): Promise<string> {
   const json = (await res.json()) as { access_token?: string; expires_in?: number };
   if (!json.access_token) throw new Error(`${system}: Google 토큰 응답에 access_token 이 없습니다.`);
   const ttl = (Number(json.expires_in) || 3599) * 1000;
-  cache.set(system, { token: json.access_token, expMs: now + ttl });
+  cache.set(key, { token: json.access_token, expMs: now + ttl });
   return json.access_token;
 }
 
