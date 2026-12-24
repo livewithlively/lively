@@ -2235,7 +2235,7 @@
   "rest": [
    "POST /api/ui/category-edges"
   ],
-  "input_hash": "1d885419ac7132a0"
+  "input_hash": "85b7ab4ed3c7ef4f"
  },
  {
   "name": "category_edge_remove",

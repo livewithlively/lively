@@ -288,7 +288,7 @@ async function buildSectionBlocks(opts: { team: string; categoryMap: any[]; wiki
   if (!off("desktop-browser-default") && !sections.some((s) => s.section === "desktop-browser-default")) {
     out.push([
       "## 웹브라우저 작업",
-      "웹사이트 열기·검색·읽기·화면 확인·양식 입력 등 브라우저 작업을 받으면 먼저 라이블리 MCP의 `browser_status`로 이 세션의 데스크톱 앱 브라우저 연결을 확인한다. 연결돼 있으면 곁칸 [웹]에 나타나는 `browser_*` 도구로 작업한다. 사용자가 다른 브라우저를 명시하거나 곁칸 브라우저로 할 수 없는 경우에만 다른 경로를 쓴다. 연결되지 않았으면 그 상태를 사실대로 알린다.",
+      "웹 작업은 먼저 `browser_status` 로 라이블리 앱의 곁칸 브라우저가 연결됐는지 보고, 연결돼 있으면 `browser_*` 도구로 한다. 사람이 다른 브라우저를 말했거나 곁칸으로 할 수 없을 때만 다른 길을 쓴다. 연결돼 있지 않으면 그렇다고 알린다.",
     ].join("\n"));
   }
   //  ⚠ 빈 글이면 넣지 않는다 — 넣으면 형식을 켜지 않은 조직의 주입 끝에 빈 블록("\n\n")이 붙는다(바이트 동일 계약 ·
@@ -347,7 +347,7 @@ async function defaultAgentRole(sectionsText: string): Promise<string> {
     const a = (await agentRecordEnabled()) ? await readDefaultAgent() : null;
     if (!a?.role || ["paused", "retired"].includes(a.stage)) return "";
     const name = a.name.replace(/[#`\n\r]+/g, " ").trim();
-    return `## 에이전트 — ${name}\n이 대화의 AI 는 이 워크스페이스의 기본 에이전트 «${name}» 다. 슬랙 같은 메신저에서 부르는 «${name}» 와 같은 에이전트이고, 아래는 그 에이전트에게 정해 둔 역할이다. 이 세션에 다른 에이전트를 붙였으면 그 에이전트의 역할이 먼저다.\n\n${a.role}`;
+    return `## 에이전트 — ${name}\n이 대화의 AI 는 이 워크스페이스의 기본 에이전트 «${name}» 이고 아래가 맡은 역할이다. 이 세션에 다른 에이전트를 붙였으면 그 역할이 먼저다.\n\n${a.role}`;
   } catch (err) { logger.warn({ err: (err as Error)?.message ?? String(err) }, "기본 에이전트의 역할을 세션 글에 싣지 못했다(나머지는 그대로 나간다)"); return ""; }
 }
 
