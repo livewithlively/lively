@@ -19,7 +19,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, chmodSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { taskScript, HEADLESS, ARGV_PROMPT_MAX, type TaskScriptOpts } from "./tasks.js";
+import { extractResult, taskScript, HEADLESS, ARGV_PROMPT_MAX, type TaskScriptOpts } from "./tasks.js";
 
 const ARG_MAX_STRLEN = 131_072;   // exec 인자 1개 상한(실측)
 let pass = 0;
@@ -147,6 +147,14 @@ t("S10 하네스별 최종 응답 추출", () => {
     '{"type":"turn.completed","usage":{"input_tokens":1}}',
   ].join("\n");
   assert.equal(HEADLESS.codex.extract(codex), "OK", "codex 는 마지막 줄이 usage 라 거기서 뽑으면 빈 요약이 된다");
+
+  //  한도 — 실측(org_task 31223, 2026-12-24). 샌드박스 판은 뒤에 종료 줄이 하나 더 붙는다.
+  const LIMIT = "You've hit your usage limit. Visit https://chatgpt.com/codex/settings/usage to purchase more credits or try again at Dec 27th, 2026 5:26 AM.";
+  const failed = (message: string): string[] => ['{"type":"thread.started","thread_id":"01a2"}', '{"type":"turn.started"}', JSON.stringify({ type: "error", message }), JSON.stringify({ type: "turn.failed", error: { message } })];
+  const end = '{"type":"lvly_task_end","nonce":"n","exit_code":"exited","exit_status":"1","result":"exit-code"}';
+  assert.equal(extractResult([...failed(LIMIT), end].join("\n"), "codex"), LIMIT);
+  assert.equal(extractResult([...failed("unexpected status 401 Unauthorized"), end].join("\n"), "codex"), end, "한도가 아닌 실패는 종전대로 — 요약에 실으면 인증 실패 판정이 업무를 끈다");
+  assert.equal(extractResult([JSON.stringify({ type: "error", message: LIMIT }), codex].join("\n"), "codex"), "OK", "답이 나온 판은 답이 요약이다");
 
   const agy = [
     '{"event":"init","conversation_id":"6368","init":{}}',
