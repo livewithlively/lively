@@ -43,12 +43,14 @@ import { isInjectedPrompt } from "./prompt-origin.mjs";
 import { reportStopHold } from "./stop-hold.mjs";
 import { before as beforeEffect, after as afterEffect } from "./effect-gate.mjs";   // #6704
 import { nothingToDo, idleFileOf, prepareIdleDir, sweepIdle } from "./hook-skip.mjs";   // #6793 — 할 일이 없는 훅은 띄우지 않는다
-import { nestedRun, orgHookEnv } from "./nested-run.mjs";   // #6123 — 사람 세션 안의 비대화 실행은 조직 훅에 «사람의 작업 세션» 이 아니다
+import { nestedRun, orgHookEnv, unattendedRun } from "./nested-run.mjs";   // #6123 — 사람 세션 안의 비대화 실행은 조직 훅에 «사람의 작업 세션» 이 아니다
+import { noteClaudeSession } from "./claude-lineage.mjs";
 
 //  #6123 — 이번 호출이 사람 세션 안에서 띄운 **안쪽 실행**(AI 가 셸로 돌린 `claude -p` · `codex exec`)인가. main() 이 입력을 읽고 정한다.
 //   참이면 조직 훅에 LIVELY_SESSION_KIND=nested 를 넘긴다 — 이름 짓기 안내 · 첫 지시 프로젝트처럼 «사람의 작업 세션» 만 하는 훅이
 //   (isWorkSessionEnv: kind=human) 저절로 비켜선다. 실측 2026-12-12: 안쪽 Codex 가 이름 짓기 안내를 받고 바깥 세션 이름을 바꿨다.
 let NESTED = false;
+let UNATTENDED = false;   // 박스 밖에서 AI·스크립트가 띄운 실행 — 조직 훅 env 에만 쓴다(보고·알림 판정은 종전 그대로 NESTED)
 const readHead4k = (p) => { const fd = openSync(p, "r"); try { const b = Buffer.alloc(4096); return b.toString("utf8", 0, readSync(fd, b, 0, 4096, 0)); } finally { closeSync(fd); } };
 
 const execFileSync = (...args) => hostEffects.execFileSync(...args);
@@ -666,7 +668,7 @@ async function spawnHook(hook, stdin, ext, expectHash, run = {}) {
         //  #6793 — 훅이 «할 일 없음» 을 적어 둘 자리(hook-skip.mjs ②)와, 한 지시 안에서 받은 답을 나눠 쓸 자리(turnFile).
         //   안 주는 이벤트에선 비운다 — 바깥 러너의 값을 물려받아 엉뚱한 자리에 적지 않게.
         LIVELY_HOOK_IDLE_FILE: run.idleFile || "", LIVELY_HOOK_TURN_FILE: run.turnFile || "",
-      }, NESTED),   // #6123 — 안쪽 실행이면 세션 종류를 nested 로(위 NESTED 머리말)
+      }, NESTED || UNATTENDED),   // #6123 — 안쪽 실행이면 세션 종류를 nested 로(위 NESTED 머리말)
     });
     if (r.status === 0 && !r.signal) return { out: r.stdout, fail: null, parses: true };
     // 타임아웃/비정상 종료여도 세션을 막지 않는다(fail-open) — 부분 stdout 만 회수하고 실패는 따로 보고한다.
@@ -1009,6 +1011,7 @@ async function main() {
   if ((!HARNESS || HARNESS === "claude") && EVENT === "UserPromptSubmit" && input?.hook_event_name === EVENT
     && typeof input.turn_id === "string" && input.turn_id.length > 0) HARNESS = "codex";
   try { NESTED = nestedRun({ harnessId: harness(HARNESS).id, payload: input, env: process.env, readHead: readHead4k }); } catch { NESTED = false; }
+  try { UNATTENDED = unattendedRun({ harnessId: harness(HARNESS).id, payload: input, env: process.env, readHead: readHead4k }); } catch { UNATTENDED = false; }
   // 기록 범위(#5016) — 작업 폴더 밖에서 켠 세션이면 인코그니토와 같다: 게이트웨이 조회도 커스텀 훅 실행도 없이 끝낸다.
   //  (대화 업로드·첫 지시 프로젝트·지식 회수 같은 조직 훅이 전부 이 러너 뒤에 있다.) 판정 규칙은 record-scope.mjs 하나.
   const scope = inScopeNow({ env: process.env, input, cwd: process.cwd(), harness: HARNESS, lively: LIVELY });
@@ -1067,6 +1070,10 @@ async function main() {
     input = codexPermissionNotice(input);
     hookIn = JSON.stringify(input);
   }
+  let parentSession = "";
+  if (!UNATTENDED && (EVENT === "SessionStart" || EVENT === "UserPromptSubmit") && harness(HARNESS).id === "claude") {
+    try { parentSession = noteClaudeSession({ payload: input }); } catch { parentSession = ""; }
+  }
   const late = EVENT === "UserPromptSubmit" && !HOOK_ONLY.size ? await lateOrgContext(input) : "";
 
   // 예산의 기준은 이 프로세스가 뜬 시각이다 — 하네스의 상한도 러너를 띄운 순간부터 센다.
@@ -1091,9 +1098,10 @@ async function main() {
   // 하네스가 밀어 넣은 프롬프트(작업 끝 알림·하위 에이전트 보고 등)면 훅 입력에 표시를 싣는다. 걸러 내지는 않는다 —
   //  공유폴더 동기화처럼 매 제출마다 돌아야 하는 훅이 있어서, 사람 의도에 반응하는 훅만 이 값을 보고 빠진다.
   //  표시가 없던 때는 병렬 하위 에이전트 보고마다 라우터·지식 회수가 주입돼 세션 맥락이 불었다.
-  const hookStdin = EVENT === "UserPromptSubmit" && isInjectedPrompt(input.prompt)
-    ? JSON.stringify({ ...input, lively_prompt_injected: true })
-    : hookIn;
+  const marks = EVENT === "UserPromptSubmit"
+    ? { ...(isInjectedPrompt(input.prompt) ? { lively_prompt_injected: true } : {}), ...(parentSession ? { lively_parent_session: `claude-${parentSession}` } : {}) }
+    : {};
+  const hookStdin = Object.keys(marks).length ? JSON.stringify({ ...input, ...marks }) : hookIn;
   prepareIdleDir();
   if (EVENT === "SessionStart") sweepIdle();
   //  한 지시 안에서 훅들이 같은 질문(이 세션의 프로젝트 정보)을 서버에 따로 묻지 않게 답을 나눠 쓰는 자리(#6793). 지난 지시의 답은

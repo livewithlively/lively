@@ -8,7 +8,7 @@
 //  prompt-origin.test.mjs 가 그 판별식과 src/terminal/terminal-transcript.ts 의 판별식이 가진 접두를 여기서 모두 덮는지 검사한다.
 //  `[라이블리 자동 확인]`(#6174) — 오래 안 본 세션에 라이블리가 넣는 확인 글(src/sessions/session-stop-rule.ts STALE_REMINDER_HEAD).
 //   사람의 의도가 아니라 라우터 · 이름짓기 안내 · 지식 회수가 그 턴에 반응하지 않는다.
-export const INJECTED_PROMPT_RE = /^\s*(<command-name|<local-command-|<command-message|<command-args|<bash-|<task-notification|<system-reminder|<agent-message|<teammate-message|<channel-message|<user-prompt-submit-hook|\[Request interrupted|Caveat:|This session is being continued|Another Claude session sent a message|Permission granted for:|Your claude\.ai usage limit|\[라이블리 자동 확인\])/;
+export const INJECTED_PROMPT_RE = /^\s*(<command-name|<local-command-|<command-message|<command-args|<bash-|<task-notification|<system-reminder|<agent-message|<teammate-message|<channel-message|<user-prompt-submit-hook|\[Request interrupted|Caveat:|This session is being continued|Another Claude session sent a message|Permission granted for:|Permission granted for this exact command|Your claude\.ai usage limit|\[라이블리 자동 확인\])/;
 
 export function isInjectedPrompt(prompt) {
   return INJECTED_PROMPT_RE.test(String(prompt ?? ""));

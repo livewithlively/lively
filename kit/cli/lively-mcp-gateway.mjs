@@ -268,20 +268,32 @@ function saveCache(gw, tools) {
 //   codex 는 셸 도구 자식에 CODEX_THREAD_ID 를 싣는다. 그래서 코덱스가 셸로 띄운 claude 의 프록시는 부모의
 //   CODEX_THREAD_ID 와 자기 CLAUDE_CODE_SESSION_ID 를 함께 갖고, codex 를 고정으로 먼저 보면 자식 claude 의 툴 호출이
 //   부모 코덱스 세션으로 붙는다(session_rename 이 부모 세션 이름을 바꾼다). stamp 가 없으면 claude 다(x-lively-harness 기본값과 같다).
-//  ⚠ 알려진 한계 — `/clear` 뒤엔 이 값이 낡는다(실측 Claude Code 2.1.285: stdio MCP 서버는 /clear 에 재시작되지 않고,
-//   env 의 CLAUDE_CODE_SESSION_ID 는 **이전 대화** id 로 남는다. 훅은 stdin 의 새 id 를 쓴다). 그 뒤 툴 호출은 같은 사람의
-//   직전 대화 세션으로 붙는다. 라이블리가 띄운 창은 LIVELY_SESSION_ID(창 단위)라 영향이 없다. 고치려면 훅이 새 id 를
-//   프록시가 읽을 자리에 남겨야 한다(env 만으로는 알 길이 없다).
-export function sessionHeaderValue(env = {}) {
+//  ⚠ 한 창에서 대화 id 가 바뀌면(/clear · /branch · 다른 계정으로 이어받기) env 의 CLAUDE_CODE_SESSION_ID 는 옛 대화 id 로 남는다
+//   (stdio MCP 서버는 재시작되지 않는다). 그래서 훅이 적어 둔 지금 대화 id 를 먼저 본다(../hooks/claude-lineage.mjs — liveClaudeSession).
+//   플러그인 설치는 이 프록시가 아니라 http 직결이라 여전히 옛 id 로 부른다.
+export function sessionHeaderValue(env = {}, liveClaude = "") {
   const direct = String(env.LIVELY_SESSION_ID || "").trim();
   if (direct) return direct;
   const codex = String(env.CODEX_THREAD_ID || env.CODEX_SESSION_ID || "").trim();
-  const claude = String(env.CLAUDE_CODE_SESSION_ID || env.CLAUDE_SESSION_ID || "").trim();
+  const envClaude = String(env.CLAUDE_CODE_SESSION_ID || env.CLAUDE_SESSION_ID || "").trim();
+  const claude = envClaude && liveClaude ? liveClaude : envClaude;
   const native = String(env.LIVELY_HARNESS || "").trim().toLowerCase() === "codex"
     ? [["codex", codex], ["claude", claude]]
     : [["claude", claude], ["codex", codex]];
   const hit = native.find(([, id]) => id);
   return hit ? `${hit[0]}-${hit[1]}` : "";
+}
+
+//  이 프록시를 띄운 Claude 프로세스의 지금 대화 id. 부모가 바뀌지 않으므로 뜬 시각은 알아낼 때까지만 잰다. 옛 설치(모듈 없음)·모르는 자리에서는 "".
+let lineage = null;
+try { lineage = await import(new URL("../hooks/claude-lineage.mjs", import.meta.url).href); } catch { lineage = null; }
+let parentBorn;
+function liveClaudeSession(env = process.env) {
+  if (!lineage || String(env.LIVELY_SESSION_ID || "").trim() || !String(env.CLAUDE_CODE_SESSION_ID || "").trim()) return "";
+  try {
+    if (!parentBorn) parentBorn = lineage.processBorn(process.ppid);
+    return lineage.currentClaudeSession(process.ppid, parentBorn);
+  } catch { return ""; }
 }
 
 //  #6123 — 이 프록시를 띄운 하네스가 **사람 세션 안에서 띄운 안쪽 실행**(AI 가 셸로 돌린 `claude -p` 등)인가. 그 실행은 세션 env 를 물려받아
@@ -310,7 +322,7 @@ function upstreamHeaders() {
   };
   const tok = token();
   if (tok) h.authorization = `Bearer ${tok}`;
-  const sid = sessionHeaderValue(process.env);
+  const sid = sessionHeaderValue(process.env, liveClaudeSession());
   if (sid) h["x-lively-session"] = sid;
   const mode = (process.env.LIVELY_MODE || "").trim();
   if (mode) h["x-lively-mode"] = mode;
