@@ -2,12 +2,13 @@
 //  Electron 은 쓰지 않는다. 창, 확인 창, 쿠키는 main.mjs 가 함수로 넘긴다.
 import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { createGuest } from "./guest.mjs";
-import { readRelease } from "./guest-policy.mjs";
+import { readRelease, SANDBOX_EXE } from "./guest-policy.mjs";
 import { enableSpec, folderErrorText, folderSpec, lanSpec, parseFolderId, parseAccounts, parseHarnesses, parseOn, platformSpec, quitSpec, removeSpec, toolSpec, trayLine } from "./guest-bridge.mjs";
 
-const RUNNER = { darwin: "lively-guest-mac", win32: "lively-guest-win.exe" };
+/** 앱에 든 서명된 가상 머신 프로그램(guest-build.mjs). 켤 때 실행기가 이미지의 폴더에 놓고 쓴다. 앱 폴더의 것을 바로 켜면 도는 동안 앱을 업데이트할 수 없다. */
+const sandboxOf = ({ platform, source }) => { const f = join(dirname(source), SANDBOX_EXE); return platform === "win32" && existsSync(f) ? f : null; };
 
 /** 윈도우에서는 실행 중인 파일을 갈아 끼울 수 없다. 앱 폴더 밖에 복사해 쓰면 앱 업데이트가 막히지 않는다. 파일 이름은 관리자 승인 창에 그대로 보이므로 사람이 아는 이름으로 둔다. */
 export function runnerPath({ platform, source, dir }) {
@@ -29,7 +30,7 @@ const readJson = (f) => { try { return JSON.parse(readFileSync(f, "utf8")); } ca
  * @param {{ dir:string, source:string, releaseFile:string, platform:string, arch:string, hostname:()=>string, hostNode:()=>string|null,
  *   currentAuth:()=>Promise<{gw:string,headers:object}|null>, authFor:(gateway:string)=>Promise<object|null>, viewing?:()=>string|null,
  *   confirm:(spec:object)=>Promise<boolean>, ask:(spec:object)=>Promise<number>, pickFolder:()=>Promise<string|null>,
- *   autolaunch:()=>boolean|null, setAutolaunch:(on:boolean)=>Promise<any>, changed:(s:object)=>void, prepared?:()=>void, restart?:()=>void, log:(m:string)=>void, request?:Function, run?:Function, kernel?:string, version?:string }} o
+ *   autolaunch:()=>boolean|null, setAutolaunch:(on:boolean)=>Promise<any>, changed:(s:object)=>void, prepared?:(tools:boolean)=>void, restart?:()=>void, log:(m:string)=>void, request?:Function, run?:Function, kernel?:string, version?:string }} o
  */
 export function createGuestApp(o) {
   const request = o.request ?? fetch, key = `${o.platform}-${o.arch}`;
@@ -42,8 +43,8 @@ export function createGuestApp(o) {
     if (!r.ok) throw Object.assign(Error(j.error || `http ${r.status}`), { status: r.status });
     return j;
   }
-  const guest = createGuest({ dir: o.dir, runner: runnerPath({ platform: o.platform, source: o.source, dir: o.dir }), release, api, platform: o.platform, arch: o.arch, diskFree: o.diskFree,
-    deviceName: o.hostname, hostNode: o.hostNode, log: o.log, request, run: o.run, kernel: o.kernel, edition: o.version, onChange: () => o.changed(view()), onFirstReady: () => o.prepared?.(), onRestart: () => o.restart?.() });
+  const guest = createGuest({ dir: o.dir, runner: runnerPath({ platform: o.platform, source: o.source, dir: o.dir }), sandbox: sandboxOf(o), release, api, platform: o.platform, arch: o.arch, diskFree: o.diskFree,
+    deviceName: o.hostname, hostNode: o.hostNode, log: o.log, request, run: o.run, kernel: o.kernel, edition: o.version, onChange: () => o.changed(view()), onFirstReady: () => o.prepared?.(state().harnesses.some((h) => h.wanted)), onRestart: () => o.restart?.() });
   function state() { return { ...guest.state(), available: !!release && existsSync(o.source) }; }
   /** 창은 다른 워크스페이스로 옮겨갔는데 게스트는 앞 워크스페이스의 작업을 하고 있다. 작업이 끝나면 따라온다(guest setAccount). */
   function elsewhere() {
@@ -81,6 +82,20 @@ export function createGuestApp(o) {
     })().catch((e) => o.log(`로그인 따라가기: ${e.message}`)).finally(() => { syncing = null; });
     return syncing;
   }
+  /**
+   * 라이블리를 처음 설치하는 컴퓨터다(main autoTool). 로그인한 그 워크스페이스에서 묻지 않고 준비한다. 시작했으면 true. 던지지 않는다.
+   *  앱이 그 로그인을 따라오지 못했거나 다른 곳을 보고 있으면 시작하지 않는다. 그때는 화면이 지금처럼 한 번 묻는다. 페이지는 이것을 부를 수 없다(bridge 에 없다).
+   */
+  async function begin(gateway) {
+    try {
+      await sync();
+      const at = guest.account();
+      if (!at || new URL(at.gateway).origin !== new URL(gateway).origin || !state().available || !(await guest.begin())) return false;
+      //  격리 실행은 앱이 켠다. 앱이 꺼져 있으면 재시작 뒤의 준비도, 다른 기기에서 여는 세션도 이어지지 않는다. 켰다는 말은 준비가 끝났다는 알림에서 한다.
+      if (o.autolaunch() === false) await o.setAutolaunch(true);
+      return true;
+    } catch (e) { o.log(`처음 준비: ${e.message}`); return false; }
+  }
   /** 서버의 알림 스트림에서 온 사건. 이 기기의 것만 본다. */
   function onEvent(ev) {
     if (ev?.type !== "device" || !ev.node || ev.node !== guest.node()) return false;
@@ -103,6 +118,7 @@ export function createGuestApp(o) {
   /** 윈도우 기능을 켜는 관리자 승인 창을 띄운다. 거부하면 아무것도 바뀌지 않는다. */
   async function askPlatform() {
     const r = await guest.requestPlatform();
+    if (r === "declined" || r === "failed") guest.later();   // 거절했거나 회사 정책으로 막혔다. 앱을 열 때마다 또 묻지 않는다. 설정에서는 언제든 켤 수 있다
     if (r === "declined") return cancelled();
     if (r === "failed") return no("Windows 기능을 켜지 못했습니다. 회사에서 관리하는 컴퓨터라면 관리자에게 문의해 주세요.");
     if (state().enabled && r === "ready") later(guest.enable(), "준비");
@@ -127,10 +143,13 @@ export function createGuestApp(o) {
     },
     async platform() {
       if (state().reason !== "platform-off") return yes();
-      return await o.confirm(platformSpec()) ? askPlatform() : cancelled();
+      const asked = Date.now();
+      if (await o.confirm(platformSpec(state()))) return askPlatform();
+      if (Date.now() - asked >= GLANCE_MS) guest.later();
+      return cancelled();
     },
     async tool(arg) { const ids = parseHarnesses(arg, state().harnesses.map((h) => h.id)); if (ids?.length !== 1) return no("요청을 읽지 못했습니다."); return await install(ids[0]) ? yes() : cancelled(); },
-    /** 화면이 알려 온, 사람이 연결한 AI 계정. 준비한 뒤에 연결한 계정의 도구를 받는다. 받는다는 말은 준비하기 창에서 했다. */
+    /** 화면이 알려 온, 사람이 연결한 AI 계정. 준비한 뒤에 연결한 계정의 도구를 받는다. 받는다는 말은 준비하기 창에서 했다. 묻지 않고 준비한 컴퓨터에서는 화면이 그때 알린다. */
     async accounts(arg) { const s = state(); if (s.enabled) guest.follow(parseAccounts(arg, s.harnesses.map((h) => h.id)) ?? []); return yes(); },
     async disable() { await guest.disable(); return yes(); },
     async resume() { if (!state().prepared) return no("먼저 준비해 주세요."); later(guest.enable(), "켜기"); return yes(); },
@@ -155,7 +174,7 @@ export function createGuestApp(o) {
   const bridge = { state: async () => { void sync(); return view(); },
     ...Object.fromEntries(Object.entries(actions).map(([name, fn]) => [name, async (arg) => (elsewhere() ? no(ELSEWHERE) : fn(arg))])) };
   return {
-    bridge, sync, onEvent, state, preparedOn: guest.preparedOn, busy: guest.busy,
+    bridge, sync, begin, onEvent, state, preparedOn: guest.preparedOn, busy: guest.busy,
     /** 앱이 스스로 다시 시작하기 전에. 도는 작업이 있으면 묻는다. */
     detach: () => guest.setAccount(null, { force: true }),
     async mayStop() { const n = guest.sessions(); return !n || (await o.ask(quitSpec(n))) === 1; },

@@ -37,7 +37,7 @@ async function startGateway() {
 async function runHook(cwd, base, tmp, sid, event) {
   const child = spawn(process.execPath, [HOOK], {
     cwd,
-    env: { ...process.env, ...offlineLivelyEnv(), TMPDIR: tmp, LIVELY_TOKEN: "test-token", LIVELY_GATEWAY_URL: base, LIVELY_HOME: cwd,
+    env: { ...process.env, ...offlineLivelyEnv(), TMPDIR: tmp, TEMP: tmp, TMP: tmp, LIVELY_TOKEN: "test-token", LIVELY_GATEWAY_URL: base, LIVELY_HOME: cwd,
       LIVELY_SESSION_ID: sid, LVLY_STORAGE_LOCALITY: "" },
     stdio: ["pipe", "pipe", "pipe"],
   });
@@ -51,7 +51,7 @@ async function main() {
   const root = await fsp.mkdtemp(path.join(os.tmpdir(), "pull-interval-"));
   const tmp = path.join(root, "tmp"); fs.mkdirSync(tmp, { recursive: true });
   const sid = `box-pull-interval-${process.pid}`;
-  //  훅이 적는 상태 파일 자리 — 훅과 같은 규칙(os.tmpdir()/lively-hooks/pull-<세션>.state). TMPDIR 로 이 시험 안에 가둔다.
+  //  훅이 적는 상태 파일 자리 — 훅과 같은 규칙(os.tmpdir()/lively-hooks/pull-<세션>.state). TMPDIR(윈도우는 TEMP·TMP)로 이 시험 안에 가둔다.
   const state = path.join(tmp, "lively-hooks", `pull-${sid}.state`);
   const lastPullAgo = (ms) => { fs.mkdirSync(path.dirname(state), { recursive: true }); fs.writeFileSync(state, JSON.stringify({ at: Date.now() - ms })); };
   try {

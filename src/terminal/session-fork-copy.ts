@@ -18,6 +18,7 @@ import path from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { LivelyUser } from "../context.js";
+import { sameVolume } from "../agent-runtime/file-digest.js";
 import { memberHomes } from "../node/member-ai.js";
 import { onNode } from "../exec-topology.js";
 import { ownerId, MEMBER_HOME_BASE, ensureMemberOsUser, profileConfigDir, resolveRootPath } from "./profiles.js";
@@ -84,15 +85,15 @@ const isInside = (file: string, root: string): boolean => {
 export async function openLocalForkSource(file: string, roots: readonly string[]): Promise<{ src: ForkSource; close(): Promise<void> }> {
   const fh = await fsp.open(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
   try {
-    const st = await fh.stat();
+    const st = await fh.stat({ bigint: true });   // 파일 번호가 2^53 을 넘으면 number 는 낮은 자리를 잃는다
     if (!st.isFile()) throw new Error("대화 기록이 일반 파일이 아닙니다");
     const real = await fsp.realpath(file);
     const realRoots = (await Promise.all(roots.map((r) => fsp.realpath(r).catch(() => null)))).filter((r): r is string => !!r);
     if (!realRoots.some((r) => isInside(real, r))) throw new Error("대화 기록이 그 사람의 자리 밖을 가리킵니다");
-    const at = await fsp.stat(real);
-    if (at.dev !== st.dev || at.ino !== st.ino) throw new Error("대화 기록이 읽는 사이 바뀌었습니다");
+    const at = await fsp.stat(real, { bigint: true });
+    if (!sameVolume(at, st) || at.ino !== st.ino) throw new Error("대화 기록이 읽는 사이 바뀌었습니다");
     const r = fileReader(fh);
-    return { src: { size: st.size, read: (a, z) => r.read(a, z) }, close: () => fh.close() };
+    return { src: { size: Number(st.size), read: (a, z) => r.read(a, z) }, close: () => fh.close() };
   } catch (e) {
     await fh.close().catch(() => undefined);
     throw e;

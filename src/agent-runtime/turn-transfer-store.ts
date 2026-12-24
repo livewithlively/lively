@@ -220,6 +220,9 @@ export const askedSessionEffect=(a:Attempt)=>itemsPool.query(`UPDATE org_executi
 /** 턴이 끝났다. 하네스가 모든 호출의 결과를 받았으므로, 끝을 적지 못한 호출도 결과를 모르는 것이 아니다. */
 export const closeTurnEffects=(a:Attempt)=>itemsPool.query(
   "UPDATE org_execution_effect SET done_at=now() WHERE run_ref=$1 AND attempt=$2 AND call_id IS NOT NULL AND done_at IS NULL",[a.run,a.attempt]).then(()=>undefined);
+/** 사람이 턴을 멈출 때 함께 멈춘 호출이다. 하네스는 그 끝을 훅으로 알리지 않는다. 백그라운드에서 아직 도는 것은 여기에 들지 않는다. */
+export const closeCutEffects=(a:Attempt,calls:readonly string[])=>itemsPool.query(
+  "UPDATE org_execution_effect SET done_at=now() WHERE run_ref=$1 AND attempt=$2 AND call_id=ANY($3::text[]) AND done_at IS NULL",[a.run,a.attempt,calls]).then(()=>undefined);
 /** 이어받으며 되감은 동작. 이어 가는 AI와 사람에게 무엇을 확인해야 하는지 알린다. */
 export const replayedEffects=async (move:string,limit=20):Promise<{label:string;done:boolean;asked:boolean}[]>=>(await q(itemsPool,
   `SELECT COALESCE(NULLIF(label,''),'이름 없는 동작') AS label,done_at IS NOT NULL AS done,asked_at IS NOT NULL AS asked FROM org_execution_effect WHERE replay_of=$1 AND settled_at IS NULL ORDER BY op LIMIT $2`,[move,limit]))

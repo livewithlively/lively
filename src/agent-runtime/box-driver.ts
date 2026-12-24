@@ -69,7 +69,7 @@ export interface BoxDeps {
 const MOVABLE_KINDS=new Set(["human","auxiliary"]);
 /** 작업 폴더를 옮기지 않는 세션(프로젝트 밖)의 판. 빈 폴더와 다르다. */
 export const NO_FILES=sha256("lively:no-files");
-const CHUNK=512*1024, RESERVE_MS=15*60_000, STOP_TAIL=256*1024;
+const CHUNK=512*1024, RESERVE_MS=15*60_000, STOP_TAIL=256*1024, STOP_REACH=16*1024*1024;
 const nodeKey=(p:Location)=>p.kind==="node" ? p.id : "";
 
 /** 옮길 수 있는 작업 폴더. 프로젝트 폴더만이다. 개인 폴더와 그 컴퓨터에서 고른 폴더는 그 자리에 남는다. */
@@ -207,12 +207,13 @@ export function boxDriver(d:BoxDeps) {
       const row=(await d.row(session))!;
       const again=await d.seat(a.place)("prepareTransfer",{...await where(row,a),peek:true},60_000);
       if (again.ok!==true || again.transcript?.sha256!==receipt.transcript.sha256) return {code:"changed"};
+      let why="";
       const saved=await withTx(async c=>{
-        const p=await captureConfirmed(c,a,receipt);
+        const p=await captureConfirmed(c,a,receipt,x=>{ why=x; });
         if (p) await saveConfirmed(c,a,p);
         return p;
       });
-      return saved ? "confirmed" : {code:"not-settled"};
+      return saved ? "confirmed" : {code:"not-settled",detail:{code:why}};
     } catch (e) { return e instanceof Hold ? {code:e.code,detail:e.detail} : {code:"failed",detail:(e as Error).message.slice(0,200)}; }
   }
 
@@ -318,15 +319,18 @@ export function boxDriver(d:BoxDeps) {
 
   // 띄우기 전에 자리가 거둬진 시도. 끝난 시도의 번호로는 다시 열 수 없으므로 그 이동을 접고 새 번호로 다시 한다.
   const lapsed=new Set<string>();
-  /** 마지막 확정 뒤에 사람이 멈춘 자국. 하네스를 세우지 않고 원문의 끝만 읽는다. at은 원문 안의 자리다. whole이면 이미 확정한 것도 본다. */
-  async function stopped(session:string,whole=false):Promise<StopMark|null> {
+  /** 마지막 확정 뒤에 사람이 멈춘 자국. 하네스를 세우지 않고 원문의 끝만 읽는다. at은 원문 안의 자리다. whole이면 이미 확정한 것도 보고, far면 사람의 말이 나올 때까지 앞으로 넓혀 읽는다. */
+  async function stopped(session:string,whole=false,far=false):Promise<StopMark|null> {
     const a=await resolve(session), row=a && await d.row(session);
     if (!a || !row) return null;
     const seat=d.seat(a.place), at=await where(row,a), size=Number((await seat("read",{...at,part:"transcript",offset:0,len:0})).size);
-    const from=Math.max(whole ? 0 : (await sessionPoint(a))?.checkpoint.seal?.bytes ?? 0,size-STOP_TAIL), parts:Buffer[]=[];
-    await pull(seat,at,"transcript",from,size,async (_at,data)=>{ parts.push(data); });
-    const mark=stoppedIn(row.harness,Buffer.concat(parts));
-    return mark && {...mark,at:from+mark.at};
+    const floor=whole ? 0 : (await sessionPoint(a))?.checkpoint.seal?.bytes ?? 0;
+    for (let span=STOP_TAIL;;span*=8) {
+      const from=Math.max(floor,size-span), parts:Buffer[]=[];
+      await pull(seat,at,"transcript",from,size,async (_at,data)=>{ parts.push(data); });
+      const mark=stoppedIn(row.harness,Buffer.concat(parts));
+      if (!mark || !far || mark.last!==null || from===floor || span>=STOP_REACH) return mark && {...mark,at:from+mark.at};
+    }
   }
 
   const ready=async(p:Location)=>d.online(p) || await d.wake(p);
@@ -379,6 +383,10 @@ export function boxDriver(d:BoxDeps) {
         logger.warn({move:m.id,session:m.from.run,...h},"세션 이동: 새 자리에 작업 폴더를 놓지 못했다");
         return null;
       }
+    },
+    async unsettled(m,why) {
+      await note(m.id,{held:{code:"not-settled",detail:{code:why}}});
+      logger.warn({move:m.id,session:m.from.run,why},"세션 이동: 끝난 턴으로 확정하지 못했다");
     },
     // 사람이 고른 것이면 화면에 까닭을 남긴다. AI가 청한 이동과 사양 바꾸기는 남은 일을 이 자리에서 이어 가게 대화에 알린다. 밀린 말보다 먼저 닿아야 한다.
     async folded(m) {

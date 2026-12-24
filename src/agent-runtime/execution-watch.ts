@@ -17,7 +17,7 @@ import { bindResourceHandoff } from "../capabilities/session-resources.js";
 import { runGuard } from "./run-guard.js";
 import { centralRuns, eitherBackend, homeNode, runs as runBackend } from "./run-live.js";
 import { behind, bindTransferBackend, lookAgain, placesFor, requestRespec, takeOver, takeOverOverdue, transferAtBoundary, type TransferBackend } from "./transfer-control.js";
-import { askedSessionEffect, attemptCanWrite, beginSessionEffect, closeTurnEffects, effectKinds, endSessionEffect, inputClosed, lastTransfer, sessionPoint, type EffectAnswer } from "./turn-transfer-store.js";
+import { askedSessionEffect, attemptCanWrite, beginSessionEffect, closeCutEffects, closeTurnEffects, effectKinds, endSessionEffect, inputClosed, lastTransfer, sessionPoint, type EffectAnswer } from "./turn-transfer-store.js";
 import type { StopMark } from "./transfer-artifacts.js";
 import type { LeaseSeat } from "../node/protocol.js";
 import type { Attempt } from "./turn-transfer.js";
@@ -223,7 +223,8 @@ async function follow(session:string,p:Phase,begun:()=>void):Promise<void> {
   await mark();
   if (p.phase==="waiting") await askedSessionEffect(a);
   if (p.phase!=="idle") return;
-  if (lease && (settledTurn(p) || p.bg===0)) await closeTurnEffects(a); // 백그라운드 작업이 남았으면 그 작업이 한 바깥 동작의 결과는 아직 모른다.
+  // 백그라운드 작업이 남았으면 그 작업이 한 바깥 동작의 결과는 아직 모른다. 맡아 두지 않은 세션도 닫는다. 하나라도 열려 있으면 떠날 수 없다.
+  if (settledTurn(p) || p.bg===0) await closeTurnEffects(a);
   if ((settledTurn(p) || (p.stopped && await halted(a))) && await leavesNow(session,begun)) return;
   if (!lease && a.place.kind==="node" && (lease=await adoptFirst(a,begun))) await mark();
   if (!lease) return;
@@ -331,8 +332,14 @@ async function halted(a:Attempt):Promise<boolean> {
   if (m?.stage!=="reserved" || !m.request.chosen) return false;
   const l=await leaseOf(a.run), s=booked.get(a.run) ?? (l?.attempt===a.attempt ? l.state : {});
   if (Number(s.cron) || Number(s.wake)*1000>Date.now()) return false;
-  const mark=await boxes.stopped(a.run,true).catch(()=>null);
-  return mark?.end===true && !await inFlight(a.run,mark.last);
+  for (const far of [false,true]) {
+    const mark=await boxes.stopped(a.run,true,far).catch(()=>null);
+    if (mark?.end!==true) return false;
+    const flying=await inFlight(a.run,mark.last);
+    if (!flying && mark.cut.length) await closeCutEffects(a,mark.cut);
+    if (!flying || mark.last!==null) return !flying; // 끝자락에 사람의 말이 없으면 아직 안 적힌 것인지 더 앞에 있는 것인지 모른다. 넓혀 다시 본다.
+  }
+  return false;
 }
 const IN_FLIGHT="2 minutes", head=(t:unknown)=>String(t ?? "").replace(/\s+/g," ").trim().slice(0,200);
 /**

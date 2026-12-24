@@ -54,13 +54,15 @@ export function runnerLink(child, { onEvent = () => {} } = {}) {
 }
 
 /** 실행기를 한 번 불러 답 하나를 받는다(준비 확인, 폴더 확인, 윈도우 기능 켜기). */
-export function askRunner(runner, args, input, { ms = 30_000, run = spawn } = {}) {
+export function askRunner(runner, args, input, { ms = 30_000, run = spawn, signal } = {}) {
   return new Promise((ok, no) => {
+    if (signal?.aborted) return no(signal.reason);
     const c = run(runner, args, { stdio: ["pipe", "pipe", "ignore"], windowsHide: true });
-    let out = ""; const t = setTimeout(() => { c.kill(); no(Error("timeout")); }, ms);
+    let out = ""; const stop = (e) => { c.kill(); no(e); }, t = setTimeout(stop, ms, Error("timeout")), quit = () => { clearTimeout(t); stop(signal.reason); };
+    signal?.addEventListener("abort", quit, { once: true });
     c.stdout.on("data", (d) => { out += d; }); c.stdin.on("error", () => {});
     c.once("error", (e) => { clearTimeout(t); no(e); });
-    c.once("close", () => { clearTimeout(t); try { ok(JSON.parse(out.trim().split("\n").pop()).host); } catch { no(Error("runner-answer")); } });
+    c.once("close", () => { clearTimeout(t); signal?.removeEventListener("abort", quit); try { ok(JSON.parse(out.trim().split("\n").pop()).host); } catch { no(Error("runner-answer")); } });
     c.stdin.end(input === undefined ? "" : JSON.stringify(input) + "\n");
   });
 }
@@ -71,11 +73,11 @@ export const ownAddresses = (all = networkInterfaces()) =>
   [...new Set(Object.values(all).flat().filter((x) => x && !x.internal && (x.family === "IPv4" || x.family === 4)).map((x) => x.address))].sort().slice(0, 64);
 
 /**
- * @param {{ dir:string, runner:string, release:object|null, api:(method:string,path:string,body?:object)=>Promise<any>, deviceName:()=>string,
+ * @param {{ dir:string, runner:string, sandbox?:string|null, release:object|null, api:(method:string,path:string,body?:object)=>Promise<any>, deviceName:()=>string,
  *   hostNode?:()=>string|null, onChange?:()=>void, onFirstReady?:()=>void, onRestart?:()=>void, log?:(m:string)=>void, platform?:string, arch?:string, run?:Function, request?:Function, now?:()=>number, diskFree?:(dir:string)=>Promise<number|undefined>, idleMs?:number, kernel?:string, edition?:string, addresses?:()=>string[], pause?:(ms:number)=>Promise<void> }} o
  */
 export function createGuest(o) {
-  const { dir, runner, release, api, log = () => {}, onChange = () => {}, onFirstReady = () => {}, onRestart = () => {}, platform = process.platform, arch = process.arch, run = spawn, request = fetch, now = Date.now, idleMs, kernel = osRelease(), diskFree = freeDiskMb, edition = "", addresses = ownAddresses, pause = (ms) => new Promise((ok) => setTimeout(ok, ms)) } = o;
+  const { dir, runner, sandbox = null, release, api, log = () => {}, onChange = () => {}, onFirstReady = () => {}, onRestart = () => {}, platform = process.platform, arch = process.arch, run = spawn, request = fetch, now = Date.now, idleMs, kernel = osRelease(), diskFree = freeDiskMb, edition = "", addresses = ownAddresses, pause = (ms) => new Promise((ok) => setTimeout(ok, ms)) } = o;
   const settingsFile = join(dir, "settings.json"), files = join(dir, "files"), key = `${platform}-${arch === "x64" ? "x64" : arch}`;
   mkdirSync(join(dir, "data"), { recursive: true, mode: 0o700 }); mkdirSync(join(dir, "run"), { recursive: true, mode: 0o700 });
   let settings = {}; try { settings = JSON.parse(readFileSync(settingsFile, "utf8")); } catch { /* 처음이거나 깨졌다. 다시 허락을 받는다 */ }
@@ -200,7 +202,7 @@ export function createGuest(o) {
     a.node = enrolled.node; save();
     set("preparing", "starting");
     const size = guestSize(r), rel = (f) => platform === "win32" ? `files/${spec.version}/${f}` : join(at, f);
-    const boot1 = { root: dir, qemu: rel("qemu"), kernel: rel("vmlinuz"), initrd: rel("initrd.img"), system: rel("system.squashfs"), session: rel("session.squashfs"), data: platform === "win32" ? data.replace(/\\/g, "/") : join(dir, data), cpus: size.cpus, memoryMb: size.memoryMb };
+    const boot1 = { root: dir, qemu: rel("qemu"), kernel: rel("vmlinuz"), initrd: rel("initrd.img"), system: rel("system.squashfs"), session: rel("session.squashfs"), data: platform === "win32" ? data.replace(/\\/g, "/") : join(dir, data), cpus: size.cpus, memoryMb: size.memoryMb, ...(sandbox ? { sandbox } : {}) };
     let l;
     for (let i = 0; ; i++) {
       const t = now();
@@ -277,16 +279,22 @@ export function createGuest(o) {
   function fetchRelease() {
     if (fetching) return fetching.job;
     const stop = new AbortController();
-    const job = ensureRelease({ dir: files, release, signal: stop.signal, request, progress: (p) => { if (phase === "starting" && view.reason === "download") set("preparing", "download", Math.min(99, Math.floor(p * 100))); } });
+    //  윈도우의 백신은 처음 여는 파일을 검사한다. 받은 김에 한 번 불러 두면 세션을 열려고 켤 때 그 시간을 기다리지 않는다.
+    const firstRun = platform === "win32" ? (at, signal) => askRunner(runner, ["warm"], { dir: join(at, "qemu"), sandbox: sandbox ?? "" }, { run, ms: 5 * 60_000, signal }).then((r) => { if (!r.ok) log(`미리 불러 두기: ${r.reason}`); }) : undefined;
+    const job = ensureRelease({ dir: files, release, signal: stop.signal, request, firstRun, progress: (p) => { if (phase === "starting" && view.reason === "download") set("preparing", "download", Math.min(99, Math.floor(p * 100))); } });
     fetching = { job, stop };
     job.catch((e) => { e.at ??= "download"; }).finally(() => { fetching = null; }).then(() => { if (phase === "off" && view.state === "idle") return settle(); }).catch((e) => log(`새 판 준비: ${e.message}`));
     return job;
   }
-  /** 운영체제의 승인은 받았고 재시작만 남았다. 한 번 알리고, 그동안 받아 두면 다시 시작한 뒤 곧바로 켠다. 끊겨도 이어받는다. */
+  /**
+   * 운영체제의 승인이나 재시작을 기다리는 동안 받아 둔다. 그러면 다시 시작한 뒤 곧바로 켠다. 끊겨도 이어받는다.
+   *  재시작이 남았으면 한 번 알린다. 승인 전에는 처음 설치와 함께 준비하는 기기(ahead)만 받는다. 사람이 승인을 거절했으면(later) 쓰지 않을 파일을 받지 않는다.
+   */
   let toldRestart = false;
   function getAhead(r) {
-    if (r.state !== "needs-reboot") return;
-    if (!toldRestart) { toldRestart = true; onRestart(); }
+    const reboot = r.state === "needs-reboot";
+    if (!reboot && !(r.state === "needs-consent" && mine()?.ahead && !settings.laterAt)) return;
+    if (reboot && !toldRestart) { toldRestart = true; onRestart(); }
     if (!fetching) fetchRelease().catch((e) => log(`미리 받기: ${e.message}`));
   }
   const stopFetching = async () => { const f = fetching; f?.stop.abort(Error("stopped")); await f?.job.catch(() => {}); };
@@ -464,8 +472,11 @@ export function createGuest(o) {
 
   return {
     setAccount, tick, addFolder, removeFolder, installHarness,
-    /** 준비하겠느냐는 창에 «나중에» 라고 답했다. 웹은 주소마다 기억이 따로라, 워크스페이스를 옮길 때마다 또 묻지 않게 이 컴퓨터가 기억한다. */
-    later() { settings.laterAt = now(); save(); onChange(); },
+    /**
+     * 준비하겠느냐는 창이나 Windows 기능을 켜겠느냐는 창에 «나중에» 라고 답했다. 웹은 주소마다 기억이 따로라, 워크스페이스를 옮길 때마다 또 묻지 않게 이 컴퓨터가 기억한다.
+     *  승인을 기다리며 받던 것은 멈춘다. 받은 만큼은 두었다가 나중에 승인하면 이어받는다.
+     */
+    later() { settings.laterAt = now(); save(); if (view.reason === "platform-off") void stopFetching(); onChange(); },
     /** 그 워크스페이스의 누군가가 이 컴퓨터를 준비해 두었나. 로그인을 확인하기 전에 묻는다. */
     preparedOn: (gateway) => Object.values(settings.accounts).some((x) => x.enabled && !x.off && x.gateway && new URL(x.gateway).origin === new URL(gateway).origin),
     /** 지금 끄면 안 되는 일을 하고 있나. */
@@ -479,6 +490,17 @@ export function createGuest(o) {
       a.enabled = true; delete a.off; a.gateway = account.gateway; for (const id of harnesses) if (harnessSpec(id) && !a.harnesses.includes(id)) a.harnesses.push(id);
       if (accounts) a.skip = accounts.filter((id) => !harnesses.includes(id));
       save(); return start();
+    },
+    /**
+     * 라이블리를 처음 설치하는 컴퓨터에서 묻지 않고 준비를 시작한다(상민 2026-12-23 «새로 설치한 유저는 노드 등 설치할 때 뒤에서 받는다. 따로 확인 안 받고»).
+     *  쓸 수 있는 컴퓨터이고, 이 컴퓨터에서 아무도 준비한 적이 없고, 나중에 하겠다고 답한 적도 없을 때만이다. 앞사람이 끈 컴퓨터에서 다음 사람에게 말없이 켜지 않는다.
+     *  AI 도구는 계정을 연결하면 받는다(follow). 시작했으면 true.
+     */
+    async begin() {
+      const a = mine();
+      if (!a || settings.laterAt || view.state !== "needs-consent" || Object.values(settings.accounts).some((x) => x.enabled)) return false;
+      a.ahead = true; void this.enable([], []);
+      return true;
     },
     /** 연결한 AI 계정에 맞는 도구 가운데 없는 것을 받는다. 켜 둔 때만 부른다. 준비할 때 이렇게 받는다고 말하지 않았으면(skip 이 없다) 받지 않는다. */
     follow(accounts) {
@@ -529,7 +551,7 @@ export function createGuest(o) {
     /** 화면에 보일 값. 파일 경로와 토큰은 넣지 않는다. */
     state() {
       const a = mine();
-      return { laterAt: settings.laterAt ?? null, state: view.state, reason: view.reason, text: reasonText(view.reason), percent: view.percent ?? null, enabled: wanted(), prepared: !!a?.enabled, lan: !!a?.lan, sessions: lastStatus?.sandboxes ?? 0,
+      return { laterAt: settings.laterAt ?? null, quiet: !!a?.ahead, state: view.state, reason: view.reason, text: reasonText(view.reason, platform), percent: view.percent ?? null, enabled: wanted(), prepared: !!a?.enabled, lan: !!a?.lan, sessions: lastStatus?.sandboxes ?? 0,
         bytes: kept ? 0 : release?.bytes ?? 0, notices: release ? new URL("NOTICES.txt", release.base).href : null, node: a?.node ?? null, size: readiness ? guestSize(readiness) : null,
         folders: (a?.folders ?? []).map((f) => ({ id: f.id, name: f.name, write: f.write, ok: phase !== "running" || shares.get(f.id)?.ok !== false, reason: shares.get(f.id)?.reason ?? null })),
         harnesses: (release?.harnesses ?? []).map((h) => ({ id: h.id, name: h.name, vendor: h.vendor, bytes: h.bytes, version: h.version, wanted: !!a?.harnesses.includes(h.id), installing: installing.has(h.id), installed: phase === "running" ? installed(h.id) : !!a?.tools?.ids.includes(h.id) })) };

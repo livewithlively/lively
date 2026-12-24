@@ -108,12 +108,25 @@ try {
       const c=await computer("-flight"), line=(type,t)=>JSON.stringify({type,message:{role:type,content:[{type:"text",text:t}]}})+"\n", cut=line("user","긴 일")+line("user","[Request interrupted by user]"), text=new Map(), left=s=>c.heard.filter(a=>a.session===s.id && a.op==="prepareTransfer" && a.peek===false).length;
       c.said={read:a=>{ const b=Buffer.from(text.get(a.session)); return {size:b.length,data:b.subarray(a.offset,a.offset+a.len).toString("base64")}; },prepareTransfer:a=>a.peek===false ? {ok:false,code:"busy",reason:"jobs",jobs:["x"]} : usual.prepareTransfer(a)};
       const sent=(s,t,ago=0)=>sql("INSERT INTO org_session_outbox(session_id,seq,text,status,delivered_at) VALUES ($1,(SELECT COALESCE(MAX(seq),0)+1 FROM org_session_outbox WHERE session_id=$1),$2,'delivered',now()-make_interval(secs=>$3))",[s.id,t,ago]), typed=(s,t,ago=0)=>sql("UPDATE org_session_state SET last_prompt=$2,last_prompt_at=now()-make_interval(secs=>$3) WHERE id=$1",[s.id,t,ago]);
-      const at=async(before,after)=>{ const s=await box(c.id); text.set(s.id,cut); await watch.onPhase(s.id,busy()); await before?.(s); if (after) { await watch.stopPressed(s.id); await after(s); } await choose(s); return s; };
+      const long=line("user","긴 일")+line("assistant","가".repeat(100*1024))+line("user","[Request interrupted by user]");
+      const at=async(before,after,said=cut)=>{ const s=await box(c.id); text.set(s.id,said); await watch.onPhase(s.id,busy()); await before?.(s); if (after) { await watch.stopPressed(s.id); await after(s); } await choose(s); return s; };
       const stays=async(why,s)=>{ await wait(3_000); assert.equal(left(s),0,why); }, goes=(why,s)=>until(why,()=>left(s),4_000);
       await Promise.all([
         at(async s=>{ await sent(s,"긴 일",20); await typed(s,"긴  일",20); }).then(s=>goes("멈춘 말만 있다",s)), at(s=>sent(s,"새 말")).then(s=>stays("화면에서 새 말을 보냈다",s)), at(s=>typed(s,"터미널에 친 새 말")).then(s=>stays("터미널에 새 말을 쳤다",s)),
         at(s=>sent(s,"긴 일",20),s=>sent(s,"긴 일")).then(s=>stays("멈춘 말과 같은 글을 다시 보냈다",s)), at(s=>typed(s,"긴 일",20),s=>typed(s,"긴 일")).then(s=>stays("멈춘 말과 같은 글을 터미널에 다시 쳤다",s)), at(async s=>{ await sent(s,"그림과 함께 보낸 말",300); await typed(s,"오래전 말",300); }).then(s=>goes("오래전 말은 원문에 다르게 적혔어도 기다리지 않는다",s)),
+        at(s=>typed(s,"긴 일",20),null,long).then(s=>goes("멈춘 턴이 길어 보낸 말이 원문의 끝자락에 없다",s)), at(s=>typed(s,"새 말"),null,long).then(s=>stays("긴 턴을 멈춘 뒤 새 말을 쳤다",s)),
       ]);
+    }),
+    test("바깥에 쓰는 명령이 도는 중에 멈추면 그 명령만 끝난 것으로 적고 떠난다. 백그라운드로 띄운 것은 끝을 모른다",async()=>{
+      const c=await computer("-cut"), row1=x=>JSON.stringify(x)+"\n", said=t=>row1({type:"user",message:{role:"user",content:[{type:"text",text:t}]}}), got=(id,content)=>row1({type:"user",message:{role:"user",content:[{type:"tool_result",tool_use_id:id,content}]}}), left=s=>c.heard.filter(a=>a.session===s.id && a.op==="prepareTransfer" && a.peek===false).length;
+      const text=said("올려 줘")+got("bg","Command running in background with ID: b1")+got("fg","The user doesn't want to proceed with this tool use. The tool use was rejected (eg.")+said("[Request interrupted by user for tool use]");
+      c.said={read:a=>{ const b=Buffer.from(text); return {size:b.length,data:b.subarray(a.offset,a.offset+a.len).toString("base64")}; },prepareTransfer:a=>a.peek===false ? {ok:false,code:"busy",reason:"jobs",jobs:["x"]} : usual.prepareTransfer(a)};
+      const s=await box(c.id); await watch.onPhase(s.id,busy()); for (const id of ["bg","fg"]) assert.equal((await watch.sessionEffect(s.id,{phase:"begin",call:id,digest:sha(id),label:id})).go,true); await choose(s); await until("떠나려고 잼",()=>left(s),4_000);
+      assert.deepEqual((await sql("SELECT call_id,done_at IS NOT NULL AS done FROM org_execution_effect WHERE run_ref=$1 ORDER BY call_id",[s.id])).rows.map(r=>[r.call_id,r.done]),[["bg",false],["fg",true]]);
+    }),
+    test("맡아 두지 않은 세션도 턴이 끝나면 끝을 알리지 못한 바깥 동작을 닫는다. 남으면 그 세션은 옮길 수 없다",async()=>{
+      const s=await box(pc.id); await row(s.id,"subpath","다른 폴더"); await watch.onPhase(s.id,busy()); assert.equal(await leaseOf(s.id),null); assert.equal((await watch.sessionEffect(s.id,{phase:"begin",call:"c1",digest:sha("c1"),label:"c1"})).go,true);
+      const open=async()=>Number((await sql("SELECT count(*) AS n FROM org_execution_effect WHERE run_ref=$1 AND done_at IS NULL",[s.id])).rows[0].n); assert.equal(await open(),1); await watch.onPhase(s.id,idle({bg:1})); assert.equal(await open(),1,"맡긴 작업이 남아 있으면 모른다"); await watch.onPhase(s.id,idle()); assert.equal(await open(),0);
     }),
     test("중앙에서 할 수 없는 세션은 맡기지 않는다",async()=>{
       const s=await box(pc.id); await row(s.id,"subpath","다른 폴더"); await watch.onPhase(s.id,busy()); assert.equal(await leaseOf(s.id),null); await row(s.id,"subpath",folder); await watch.onPhase(s.id,busy()); assert.ok(await leaseOf(s.id));

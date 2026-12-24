@@ -170,17 +170,20 @@ check("⑥ cmdSetup 이 토큰 유효성을 확인한다 (존재만 보면 401 �
       ? `if (process.argv[2] === "-v") { console.log(${JSON.stringify(ver)}); process.exit(0); }\nprocess.exit(1);`
       : 'console.error("boom");\nprocess.exit(1);');
     const cases = [
-      ["v22.15.0 (현장 실측 — 옛 코드가 '20 미만'이라 오판한 바로 그 버전)", stub("n-new", "v22.15.0"), "True"],
+      ["v24.18.0 (현장 실측 — 옛 코드가 '20 미만'이라 오판한 바로 그 버전)", stub("n-new", "v24.18.0"), "True"],
       ["v16.20.2 (진짜 구버전)", stub("n-old", "v16.20.2"), "False"],
       ["v20.0.0 (경계 = 정확히 최소)", stub("n-exact", "v20.0.0"), "True"],
       ["버전을 못 내놓는 node", stub("n-broken", null), "False"],
       ["존재하지 않는 경로", join(box, "n-missing"), "False"],
+      //  #6707 — 윈도우 11 24H2 부터 파일의 볼륨 번호를 잘못 주는 판(libuv 1.49.0~1.50.x). 줄마다 앞뒤 경계를 함께 본다.
+      ...[["22.11.0", "True"], ["22.12.0", "False"], ["22.16.0", "False"], ["22.17.0", "True"], ["23.0.0", "True"], ["23.1.0", "False"], ["23.11.1", "False"],
+        ["24.0.0", "False"], ["24.1.0", "False"], ["24.2.0", "True"], ["20.20.2", "True"], ["25.0.0", "True"]].map(([v, want]) => [`v${v} (볼륨 번호 결함의 경계)`, stub(`n-${v}`, `v${v}`), want]),
     ];
     const driver = join(box, "drive.ps1");
     writeFileSync(driver, [
       `$src = Get-Content -Raw -Encoding UTF8 '${ps1Path}'`,
       // 부트스트랩에서 판정 함수 2개만 떼어내 **그대로** 실행한다.
-      `$fn = [regex]::Match($src, '(?ms)^function Get-NodeMajor.*?^\\}\\r?\\n(?:.*?)^function Test-NodeUsable.*?^\\}')`,
+      `$fn = [regex]::Match($src, '(?ms)^function Get-NodeVersion.*?^\\}\\r?\\n(?:.*?)^function Test-NodeUsable.*?^\\}')`,
       `if (-not $fn.Success) { Write-Output 'EXTRACT_FAIL'; exit 0 }`,
       `$NODE_MIN_MAJOR = 20`,
       `Invoke-Expression $fn.Value`,
@@ -188,11 +191,21 @@ check("⑥ cmdSetup 이 토큰 유효성을 확인한다 (존재만 보면 401 �
     ].join("\n"));
     const dr = spawnSync(pwsh, ["-NoProfile", "-File", driver, ...cases.map((c) => c[1])], { encoding: "utf8" });
     const got = dr.stdout.trim().split(/\r?\n/);
-    check("⑧ 판정 함수 추출 성공(구조가 안 바뀌었다)", got[0] !== "EXTRACT_FAIL", "Get-NodeMajor/Test-NodeUsable 를 못 찾음 — 테스트가 공허해진다");
+    check("⑧ 판정 함수 추출 성공(구조가 안 바뀌었다)", got[0] !== "EXTRACT_FAIL", "Get-NodeVersion/Test-NodeUsable 를 못 찾음 — 테스트가 공허해진다");
     cases.forEach(([name, , want], i) => {
       check(`⑧ ${name} → usable=${want}`, got[i] === want, `got=${got[i] ?? "(무응답)"} / ${dr.stderr}`);
     });
   }
+}
+
+// ⑧-b (#6707) 버전 목록을 읽지 못했을 때 받는 고정 판이 못 쓰는 판이면, 깔자마자 «못 쓴다» 고 판정해 설치할 때마다 다시 받는다. 두 스크립트의 값도 같다.
+{
+  const num = (v) => v.split(".").map(Number), cmp = (a, b) => { const x = num(a), y = num(b); for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] - y[i]; return 0; };
+  const bad = [...(PS1.match(/^\$NODE_BAD = @\((.*)\)\r?$/m)?.[1] ?? "").matchAll(/@\("([\d.]+)", "([\d.]+)"\)/g)].map((m) => [m[1], m[2]]);
+  const ps = PS1.match(/\$fallback = "v([\d.]+)"/)?.[1] ?? "", sh = readFileSync(join(HERE, "bootstrap.sh"), "utf8").match(/^NODE_FALLBACK="v([\d.]+)"/m)?.[1] ?? "";
+  check("⑧-b 못 쓰는 판의 표를 읽었다", bad.length === 3, JSON.stringify(bad));
+  check("⑧-b 고정 판은 못 쓰는 판이 아니다", !!ps && bad.every(([a, b]) => cmp(ps, a) < 0 || cmp(ps, b) > 0), `fallback=${ps}`);
+  check("⑧-b 고정 판은 두 스크립트가 같다", ps === sh, `ps1=${ps} sh=${sh}`);
 }
 
 // ⑨ (#6074) 홈을 돌린 설치(LIVELY_HOME)는 이 PC 사용자의 PATH 를 바꾸지 않는다. 시험 샌드박스 · 운영 계정 옆에 따로 둔

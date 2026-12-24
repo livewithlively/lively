@@ -179,10 +179,20 @@ async function run() {
   l=await open(own);r.guest.push(on());devices.push(guest);await again(l);r.guest.push(on());pick('중앙 컴퓨터');await again(l);r.guest.push(on());l.destroy();
   l=await open(own);selector.querySelector('[data-device-id="@central"]').click();devices.push(guest);await again(l);r.guest.push(on());l.destroy();
   tools=[{id:'claude',detected:true}];l=await open(own,guest);r.guest.push(on());l.destroy();
+  //  #6707 — 이 컴퓨터의 격리 실행에 도구를 받을 때는 앱이 제 창으로 묻는다. 화면이 먼저 묻지 않고, 그만두면 곧바로 닫는다. 다른 컴퓨터의 것이면 지금처럼 화면이 묻는다.
+  tools=[{id:'claude',detected:false}];const bare={...guest,harnesses:['shell'],logins:{}};let says={ok:true};const told=[];
+  window.livelyDesktop.guest={state:async()=>({node:'guest-1'}),enable:async()=>({ok:true}),onChange:()=>()=>{},tool:async id=>{told.push(id);return says;}};
+  const send=window.fetch,posted=[];window.fetch=async(u,i)=>{if(!String(u).endsWith('/ai-accounts/device'))return send(u,i);const b=JSON.parse(i.body);posted.push([b.node,b.ai,b.action]);return new Response(JSON.stringify({state:'done'}),{headers:{'content-type':'application/json'}});};
+  const press=async row=>{told.length=posted.length=0;const l=await open(own,{...row,harnesses:['shell']});pick(row.name.replace('W11','이 컴퓨터'));await sleep(20);item('claude').querySelector('button').click();await sleep(120);const box=document.querySelector('.ov-confirm'),out=[!!box,told.slice(),posted.map(x=>x[2]),!active().querySelector('.aiacct-login:not([hidden])')];[...document.querySelectorAll('.ov-confirm button')].find(b=>b.textContent==='취소')?.click();await sleep(60);l.destroy();return out;};
+  r.oneAsk=[await press(bare)];says={ok:false,cancelled:true};r.oneAsk.push(await press(bare));says={ok:true};window.livelyDesktop.guest.state=async()=>({node:'guest-2'});r.oneAsk.push(await press(bare));
+  //  몇 분 걸리는 설치를 지켜보는 동안 서버가 잠깐 답하지 못해도(504, 끊긴 회선) 실패로 끝내지 않는다. 서버가 거절한 것(409)은 되풀이하지 않는다.
+  const shaky=async(...answers)=>{const asked=[];window.fetch=async(u,i)=>{if(!String(u).endsWith('/ai-accounts/device'))return send(u,i);const a=JSON.parse(i.body).action;asked.push(a);if(a!=='poll')return new Response(JSON.stringify({state:'running'}),{headers:{'content-type':'application/json'}});const x=answers.shift();if(x==='cut')throw new TypeError('Failed to fetch');return new Response(JSON.stringify(x===200?{state:'done'}:x===409?{error:'거절'}:null),{status:x,headers:{'content-type':'application/json'}});};
+    window.livelyDesktop.guest.state=async()=>({node:'guest-1'});const l=await open(own,bare);pick('이 컴퓨터 (격리)');await sleep(20);item('claude').querySelector('button').click();await sleep(6500);const out=[asked.filter(a=>a!=='cancel'),active().querySelector('.ob-gs-fail:not([hidden])')?.textContent||''];l.destroy();return out;};
+  r.shaky=[await shaky(504,'cut',200),await shaky(409,200)];
   document.getElementById('out').textContent=JSON.stringify(r)+'ENDRESULT';
 }
 const page=`<!doctype html><html data-theme="light"><meta charset="utf-8">${css.map(f=>`<link rel="stylesheet" href="${path.basename(f)}">`).join('')}<style>body{margin:0}</style><div class="cnh"><div class="cnh-scroll"><div class="cnh-wrap"><div class="cnh-duo"><section id="panel" data-sec="ai" class="cnh-panel"><div class="cnh-ph"><h2>AI</h2></div><p class="cnh-pd">기기마다 쓰는 AI로 로그인합니다.</p><div id="devices" class="cnh-device-selector"></div><div class="ob-root cnh-ai"><div id="cnhAiList"></div></div></section><section id="files" data-sec="files" class="cnh-panel"><div class="cnh-ph"><h2>파일</h2></div><p class="cnh-pd">파일과 폴더를 가져옵니다.</p><div class="cnh-fcols"><div class="cnh-fcol"><div class="cnh-drop">Files</div></div><div class="cnh-sync">폴더 동기화</div></div></section></div><section class="cnh-gal">Apps</section></div></div></div><pre id="out"></pre><script type="text/plain" id="src">${bundle.replace(/<\/script/gi,'<\\/script')}</script><script>(${run.toString()})().catch(e=>document.getElementById('out').textContent=JSON.stringify({fatal:String(e.stack)})+'ENDRESULT');</script>`;
-const result=readOut(await dumpDom(chrome,{html:page,serve:true,copy:css,prefix:'import-device-',virtualTimeBudget:18000,timeoutMs:30000,args:[`--window-size=${process.env.TEST_WIDTH||1440},1000`]}));
+const result=readOut(await dumpDom(chrome,{html:page,serve:true,copy:css,prefix:'import-device-',virtualTimeBudget:36000,timeoutMs:45000,args:[`--window-size=${process.env.TEST_WIDTH||1440},1000`]}));
 const r=JSON.parse(result.text); console.log(JSON.stringify(r));
 assert.deepEqual(r.errors,[]);
 assert.deepEqual(r.phases,['설치','로그인','계정 관리','로그인','설치','로그인','계정 관리','로그인']);
@@ -198,4 +208,9 @@ assert.ok(r.hiddenDisplays.every(s=>s==='none'));assert.ok(r.office.on);assert.m
 assert.equal(r.offline.disabled,2);assert.equal(r.offline.buttons,0);assert.ok(r.offline.visible.some(t=>t.includes('Sleeping')));
 assert.ok(r.returnSame);assert.equal(r.returnCalls,1);assert.deepEqual(r.menu,{focused:true,expanded:'true',escape:true,refresh:true});assert.ok(r.narrow&&r.narrowMenu&&r.narrowHit&&r.centralAvailable);assert.equal(r.narrowSelected,'third');assert.deepEqual(r.central,{on:0,cards:5});assert.deepEqual(r.centralRoute,{starts:1,importCalls:0,localCalls:1});assert.deepEqual(r.browserFallback,{device:'@central',centralListed:true,canConnect:true});
 assert.deepEqual(r.guest,['guest-1',true,'로그인','@this','guest-1','@central','@central','@this'],'격리 실행을 준비한 컴퓨터에서 처음 고르는 기기');
+assert.deepEqual(r.oneAsk[0].slice(0,3),[false,['claude'],['install']],'이 컴퓨터의 격리 실행에 도구를 받을 때 두 번 묻는다');
+assert.deepEqual(r.oneAsk[1],[false,['claude'],[],true],'앱의 창에서 그만뒀는데 설치하는 중이라고 한다');
+assert.deepEqual(r.oneAsk[2].slice(0,3),[true,[],[]],'다른 컴퓨터의 격리 실행인데 묻지 않거나 이 컴퓨터의 앱에 시킨다');
+assert.deepEqual(r.shaky[0],[['install','poll','poll','poll'],''],'잠깐 답이 없었을 뿐인데 설치에 실패했다고 한다');
+assert.deepEqual(r.shaky[1][0],['install','poll']);assert.match(r.shaky[1][1],/거절/);
 console.log('import-device-ai-runtime: device selection, isolation, progress preservation and overlay geometry passed');
