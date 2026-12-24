@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { assertRequest, centralLimits, chosenSeat, creditRate, heldByOthers, rememberHeld, resourceSeat, sessionResourceCapabilities, withCredit, withNextStep, type ResourceHandoff, type SeatDeps } from "./session-resources.js";
+import type { ResourceReport } from "../terminal/local-resources.js";
 import type { LivelyUser } from "../context.js";
 import { capAllowed } from "./cap-permission.js";
 
@@ -116,6 +117,26 @@ test("다른 세션이 방금 더 가져간 몫을 다음 요청에 알린다", 
   assert.equal(heldByOthers("acme", "box-b", 3000), 0, "돌려준 몫은 세지 않는다");
   rememberHeld("acme", "box-a", grew(2304), 0);
   assert.equal(heldByOthers("acme", "box-b", 121_000), 0, "두 분이 지나면 브로커의 박동이 안다");
+});
+
+test("다시 열어 이을 수 없는 실행은 쓰는 양이 줄 때 적용하도록 한 번 더 청한다", async () => {
+  const seat = { session: "job-7-0123abcd", node: null, run: null }, q = { action: "resize" as const, version: "c".repeat(32), memMb: 512 }, refused = { status: "restart-required", reason: "memory-in-use", appliesAt: null };
+  const h = (status: string): ResourceHandoff => ({ respec: async () => ({ status }), places: async () => [] });
+  let asked = 0;
+  const later = (r: ResourceReport) => async () => { asked++; return r; };
+  const put = { status: "releasing", reason: "memory-in-use", appliesAt: "when-free", targetMemMb: 512 };
+  assert.deepEqual(await withNextStep(refused, seat, user, q, h("unsupported"), later(put)), put);
+  assert.deepEqual(await withNextStep(refused, seat, user, q, null, later(put)), put, "대화를 옮기지 않는 배포에서도 미룬다");
+  assert.equal((await withNextStep(refused, seat, user, q, h("unsupported"), later({ status: "applied", memMb: 512 }))).status, "applied", "그사이 줄었으면 바로 적용된 것이다");
+  assert.equal(asked, 3);
+  // 미루기를 모르는 실행기는 다시 거절한다. 그 답을 새 소식처럼 전하지 않는다.
+  assert.deepEqual(await withNextStep(refused, seat, user, q, h("unsupported"), later(refused)), { ...refused, handoff: "unsupported" });
+  assert.deepEqual(await withNextStep(refused, seat, user, q, h("unsupported"), async () => { throw Error("끊김"); }), { ...refused, handoff: "unsupported" });
+  asked = 0;
+  assert.equal((await withNextStep(refused, seat, user, q, h("reserved"), later(put))).handoff, "reserved", "다시 열어 이을 수 있으면 미루지 않는다");
+  assert.equal((await withNextStep(refused, seat, user, q, h("cooldown"), later(put))).handoff, "cooldown");
+  assert.equal((await withNextStep({ ...refused, reason: "sandbox-cpu-count" }, seat, user, q, h("unsupported"), later(put))).status, "restart-required", "쓰는 양 때문이 아니면 기다려도 풀리지 않는다");
+  assert.equal(asked, 0);
 });
 
 test("실행 중에 못 바꾼 요청만 다음 턴이나 다른 자리로 잇는다", async () => {
