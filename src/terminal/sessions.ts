@@ -9,9 +9,7 @@ import fsp from "node:fs/promises";
 import { statSync, readFileSync } from "node:fs";
 import crypto from "node:crypto";
 import type { LivelyUser } from "../context.js";
-import { codexChatMode, codexChatModeForNew, codexModeStampFor } from "./codex-chat-mode.js";
-import { sessionRuntimeMode } from "./session-runtime-mode.js";   // #2439 — 대화 런타임 세션은 pane 이 셸이다
-import { rememberCodexThread } from "./codex-chat-thread.js";   // #2055 — 첫 지시도 대화 좌표를 남겨야 화면이 읽는다
+import { stampForNew } from "./legacy-chat-session.js";
 import { HttpError } from "../http-error.js";
 import { dirToProjectFolder } from "../project/project-fs.js";
 import { hiddenProjects, type HiddenProjects } from "../v6/visibility.js";
@@ -56,9 +54,8 @@ import { appPluginArgs, writeAppHome, materializePreparedAppAssets, directFsWrit
 //   미리 발급·추출해 실어 보낸 것(input.appSession)을 쓰므로 이 경로에 오지 않는다.
 import { gatewayUrl } from "../gateway-url.js";
 import { resolveWinLaunchArgv } from "./win-launch.js";
-import { roots, sharedRoot, tenantSlug, HARNESSES, AUTO_MODE_FLAG, PANE_LOCALE, RESUME_ID_RE, modeEnvArgs, themeEnvArgs, harnessSettingsArgv, harnessThemeEnvArgs, harnessStateEnvArgs, harnessLaunchArgv, seatArgv, harnessLoginArgv, paneLaunchArgv, launchReportsEnd, type SessionInfo, type CreateInput, codexAppServerPaneArgv, chatRuntimePaneArgv } from "./catalog.js";
+import { roots, sharedRoot, tenantSlug, HARNESSES, AUTO_MODE_FLAG, PANE_LOCALE, RESUME_ID_RE, modeEnvArgs, themeEnvArgs, harnessSettingsArgv, harnessThemeEnvArgs, harnessStateEnvArgs, harnessLaunchArgv, seatArgv, harnessLoginArgv, paneLaunchArgv, launchReportsEnd, type SessionInfo, type CreateInput } from "./catalog.js";
 import { harnessIo, type ScreenRun } from "./harness-io/adapter.js";   // #4135 — 이 하네스의 화면 판정(확인 필요) · #4502 실행 상태
-import { codexChatPhase } from "./harness-io/codex-chat-runtime.js";   // #2055 — app-server 세션의 AI 는 pane 이 아니라 런타임이다
 import { tmux, tmuxQuiet, tmuxBatch, tmuxBatchQuiet, codexPaneScrollbackOption, getOpt, LIST_FMT, getLastBusy, setLastBusy, lastBusyFor, sessionDir, encodeOptJson, decodeOptJson, isSessionGoneError, localServerAbsentVerdict, tmuxViaRelay, isNoTmuxServer, tmuxCliEnv, TMUX_LOCAL_TIMEOUT_MS } from "./tmux-exec.js";
 import { muxGenerationsActive, killEmptyMuxServers } from "./mux-generations.js";   // #4931 — 노드 tmux 세대
 import { sessionActivityTitle, scrapePane, screenRunEffects, screenReadPlan, resolveAgentPhase, observeAgentRun, harnessReportsBusy, parseReportedPhase, backgroundHolds } from "./phase.js";
@@ -354,12 +351,7 @@ async function collectSessions(me: string | null, strict = false): Promise<Sessi
       // #1954 3차 — 화면이 직접 찍은 열람 시각(@box_last_seen). attach 이벤트와 **다른 축**이라 max 로 합치지 않고
       //  그대로 올린다 — 합치는 자리는 프론트 판정 한 곳(web/session-status.ts isUnreadDone)이다.
       lastViewed: Number(lastSeenRaw) || 0,
-      //  #2439 — 이 세션이 **어느 모드로 떴나**(@box_runtime). 화면(runtimeMode)과 배달이 같은 값을
-      //   봐야 갈리지 않는다. ⚠ 행 **최상위**에 둔다 — tmuxDesired 안에 넣었더니 응답에 안 실려
-      //   384행 중 0행만 값을 갖는 상태가 됐다(실측 2026-09-01).
-      runtimeChoice: runtimeRaw === "chat" ? "chat" as const : runtimeRaw === "terminal" ? "terminal" as const : undefined,
-      //  #4135 — **원시값도 올린다.** codex 의 모드 표식("app-server"|"terminal")은 위 세 값으로 접히지 않는다.
-      //   접으면 그 세션이 어느 모드로 떴는지를 잃고, 배포 기본값으로 다시 추측하게 된다(그게 #3982 의 뿌리다).
+      //  세션 표식(@box_runtime) — 없앤 대화 모드로 열린 채 남은 세션을 가른다(legacy-chat-session.ts).
       runtimeRaw: runtimeRaw || "",
       tmuxDesired: {
         owner: owner || "",
@@ -427,7 +419,6 @@ async function collectSessions(me: string | null, strict = false): Promise<Sessi
       reportedLast: offline ? null : parseReportedPhase(p.stateRaw),
       //  #2439 — 이 세션이 어느 모드로 떴나. ⚠ 이 push 는 필드를 **하나씩 골라** 담는다 —
       //   위에서 만들어 둔 값이라도 여기 안 적으면 조용히 사라진다(실측: 386행 중 0행만 값을 가졌다).
-      runtimeChoice: p.runtimeChoice,
       runtimeRaw: p.runtimeRaw,
       owner: d.owner, owned, harness: d.harness, dir: d.dir ?? "", autoApprove: d.autoApprove,
       flags: d.flags, invites: d.invites, projectId: d.projectId ?? 0, appId: d.appId || undefined, label: d.label,
@@ -477,17 +468,10 @@ async function collectSessions(me: string | null, strict = false): Promise<Sessi
     //  ⚠ 셸 하네스는 exited 가 아니다(#1059 P1) — AI 가 없는 게 그 세션의 정상 상태다. exited 는 'AI 가 있었는데
     //   끝났다'만 뜻해야 한다(그래야 카드의 '정리 대상' 뉘앙스가 사실과 맞는다).
     const shellHarness = !r.harness || r.harness === "shell";
-    // ★ app-server 세션(#2055): pane 이 **셸**인 것이 정상이다(대화는 app-server 가 돈다). 그런데 종전 판정은
-    //  "pane 에 하네스 프로세스가 도나"로 살아있음을 봤다 — 그래서 이 세션들이 전부 **'종료됨'** 으로 잡혔고,
-    //  화면은 입력칸 대신 '이어서 대화하기' 바를 띄웠다(=말을 걸 수 없다). 탭 유무(attached)도 무의미하다:
-    //  이 세션의 기본 화면은 터미널이 아니라 대화창이라 아무도 pane 에 붙지 않는다.
-    //  그래서 이 갈래만 **런타임에게 직접 묻는다** — 그게 그 세션의 AI 다. 실측 2026-08-26(사용자 신고).
-    const appServer = codexChatMode({ harness: r.harness, stamp: r.runtimeRaw }) === "app-server";
-    const asPhase = appServer ? codexChatPhase(r.name) : null;
     // #1221 — AI 실행 단계(busy·waiting·idle)는 이제 **한 곳에서** 판정한다(하네스 보고 우선, 화면 스크래핑 폴백).
     //  그 위의 세 갈래(셸 하네스 · AI 종료 · 탭 없음)는 실행 단계와 다른 축이라 종전 순서 그대로다.
     //  #4502 — 화면 실행 상태가 행에 주는 것은 phase.screenRunEffects 가 정한다(turn = 작업 중 셋 · background = 표식 하나).
-    const screen = screenRunEffects(screenRuns.get(r.name) ?? null, appServer);
+    const screen = screenRunEffects(screenRuns.get(r.name) ?? null);
     const answered = answeredIds.has(r.name);
     const phase = resolveAgentPhase({ reported: r.reportedFresh, nowSec, spinning: r.busy, scrapedWaiting: waitingIds.has(r.name), scrapedAnswered: answered, scrapedTurn: screen.turn, scrapedStopped: screen.stopped });
     if (screen.turn) {   // 도는 턴은 활동이다 — 마지막 작업 시각을 민다(스피너와 같은 자리 · 행을 만들기 전에 해야 lastActive 에 실린다)
@@ -495,8 +479,6 @@ async function collectSessions(me: string | null, strict = false): Promise<Sessi
       markBusyNow(r.name, r.persistedLastBusy, nowSec);
     }
     const state: SessionInfo["agentState"] = shellHarness ? "shell"
-      // 런타임이 살아 있으면 그 말이 정본. 아직 안 열렸으면(첫 프롬프트 전) idle — '종료됨'이 아니다.
-      : appServer ? (asPhase ?? (r.reportedFresh?.phase === "waiting" ? "waiting" : "idle"))
       : r.offline ? "exited"
       : Number(r.attached) <= 0 ? "offline"
       : phase;
@@ -507,27 +489,22 @@ async function collectSessions(me: string | null, strict = false): Promise<Sessi
       projectId: r.projectId || 0, appId: r.appId || undefined,
       managed: (r.managed as string | null) || undefined,   // #2170 — 상시세션 정리기의 '내 것' 판정 근거
       agentState: state,
-      //  ★ #4135 — **표식을 최종 행까지 싣는다.** 종전엔 중간 객체(rows)까지만 왔고, 화면·배달이 보는 이 행에는
-      //   없었다. 그래서 «표식 없음» 으로 읽혀 배포 기본(app-server)으로 되돌아갔고, 터미널(TUI)로 뜬 세션을
-      //   목록이 app-server 라고 말했다 — 노드 세션도 같은 코드라 같은 증상이었다(실측 2026-09-26 원준님:
-      //   «이건 왜 뜨는거야? 밑에서 입력 잘만 되는데?» — 셸 안내줄이 멀쩡한 코덱스 터미널 위에 섰다).
+      //  ★ #4135 — **표식을 최종 행까지 싣는다.** 배달 · 종료 규칙이 이 행에서 읽는다. 빠지면 «표식 없음» 이 되어 멀쩡한 codex 세션을
+      //   옛 세션으로 본다(실측 2026-09-26).
       //  ⚠ 값이 없으면 키를 **빼서** 보낸다(빈 문자열을 싣지 않는다) — 받는 쪽은 «없음» 과 «빈 값» 을 같이 다룬다.
-      ...(r.runtimeChoice ? { runtimeChoice: r.runtimeChoice } : {}),
       ...(r.runtimeRaw ? { runtimeRaw: r.runtimeRaw } : {}),
       // 회수(F)가 보는 두 신호는 **접속과 무관**해야 하고(탭=온라인 규칙이 busy·waiting 을 offline 으로 덮으므로),
       //  두 출처를 **합집합**으로 본다 — 죽이면 되돌릴 수 없는 판정이라 과보호가 옳은 실패 방향이다.
-      // app-server 세션의 '일하는 중'은 pane 스피너가 아니라 **턴이 도나**다(pane 은 셸이라 스피너가 없다).
-      //  #4502 — 화면이 «턴이 돈다» 고 하면 작업 중이다(screen.turn — app-server 는 이미 거짓).
+      //  #4502 — 화면이 «턴이 돈다» 고 하면 작업 중이다(screen.turn).
       //  #3870 — 화면이 «사람이 턴을 끊었다» 고 하면 busy 보고는 끝난 턴의 것이다(Stop 훅이 안 뜬다) — 세지 않는다.
-      working: appServer ? asPhase === "busy" : !!(r.busy || r.shellWorking || (r.reportedFresh?.phase === "busy" && !screen.stopped) || screen.turn),
-      // 승인 대기도 마찬가지 — 화면 스크래핑이 아니라 우리가 들고 있는 승인 목록이 사실이다.
+      working: !!(r.busy || r.shellWorking || (r.reportedFresh?.phase === "busy" && !screen.stopped) || screen.turn),
       //  #6787 — 화면이 «이미 답했다» 고 확실히 말하면 보고는 지난 질문의 것이다(phase.screenReadPlan answered).
-      awaiting: appServer ? asPhase === "waiting" : !!((r.reportedFresh?.phase === "waiting" && !answered) || waitingIds.has(r.name)),
+      awaiting: !!((r.reportedFresh?.phase === "waiting" && !answered) || waitingIds.has(r.name)),
       // #3894 — working 은 두 출처의 합집합이라 회수 상한은 그걸로 출처를 못 가른다. 그래서 둘을 따로 싣는다(회수 판정 전용).
-      //  · harnessWorking — 하네스(스피너·훅 보고·app-server 턴)가 스스로 말하는 작업 중. 상한 없이 존중한다.
+      //  · harnessWorking — 하네스(스피너·훅 보고)가 스스로 말하는 작업 중. 상한 없이 존중한다.
       //  · paneWorking — pane 포그라운드 추정(shellWorking). 이게 참이면 lastActive 는 그 추정이 매 관측 밀어 올린 값이다.
       //   #4502 — 화면의 «턴이 돈다» 는 하네스가 스스로 말하는 것이다(Esc 로 끊을 수 있다는 그 하네스의 안내 — 스피너의 후계).
-      harnessWorking: appServer ? asPhase === "busy" : !!r.harnessBusy && !(screen.stopped && !r.busy) || screen.turn,   // && 가 || 보다 먼저 묶인다
+      harnessWorking: !!r.harnessBusy && !(screen.stopped && !r.busy) || screen.turn,   // && 가 || 보다 먼저 묶인다
       paneWorking: !!r.shellWorking,
       //  #4502 — 턴은 끝났지만 하네스가 띄운 백그라운드 작업이 남아 AI 가 스스로 이어 간다(«… · 1 shell still running»).
       //   사이드바 점만 이걸 «작업 중» 으로 그린다 — working 에 안 넣는 이유는 phase.screenRunEffects 머리말. 값이 없으면 키를 뺀다.
@@ -755,7 +732,7 @@ export async function createSession(user: LivelyUser, input: CreateInput): Promi
       resumeArgc = ra.length;
     }
     //  터미널 화면 전용 인자는 서브커맨드(resume·fork) 뒤에 둔다.
-    //   셸 pane 으로 뜨는 길(app-server·대화 런타임·로그인)은 이 cmd 를 실행하지 않으므로 거기엔 영향이 없다.
+    //   셸 pane 으로 뜨는 길(로그인)은 이 cmd 를 실행하지 않으므로 거기엔 영향이 없다.
     if (harness.tuiArgv?.length) cmd.push(...harness.tuiArgv);
     const resumeModel = resumeModelArg(harness.key, input);   // #6782 — 옮겨 온 대화는 별칭 대신 쓰던 모델로 잇는다
     if (resumeModel) cmd.push("--model", resumeModel);
@@ -809,31 +786,14 @@ export async function createSession(user: LivelyUser, input: CreateInput): Promi
   //    하네스가 즉사해 로그인 화면조차 못 보던 데드락을 끊는다). 모르는 하네스면 무시하고 평범한 셸 세션.
   //  · AI 하네스 — 런처로 감싼다(비정상 종료 시 세션 보존 + 한국어 안내). harnessLaunchArgv 주석 참조.
   //  · 셸 하네스 — 그대로(감쌀 하네스가 없다).
-  //  · codex app-server 모드(#2055) — pane 은 **셸**이다. 대화는 대화창(app-server)이 전담하고, TUI 를 띄우면
-  //    스레드 writer 가 둘이 돼 대화가 갈린다(codex 는 스레드당 writer 를 하나만 허용한다 — 실측).
-  //  #4135 — **새 세션의 기본은 tmux(터미널에 TUI)** 다. 여기서 정한 값을 아래 표식(@box_runtime)에 박고,
-  //   읽는 자리는 전부 그 표식을 본다 — 배포 기본이 나중에 또 바뀌어도 이미 떠 있는 세션의 판정이 안 흔들린다.
-  //  #4135 세션 복제 — 복제본은 **언제나 터미널에 TUI** 로 뜬다. 복제는 하네스의 argv(`--fork-session` · `codex fork`)로만
-  //   일어나는데, app-server·대화 런타임 모드는 pane 이 셸이라 그 argv 가 실행되지 않는다(= 복제가 안 된 빈 세션이 뜬다).
-  const chatMode = (input.loginFor || input.fork) ? "tmux" as const : codexChatModeForNew();
-  //  ★ #2439 — **대화 런타임 세션도 pane 은 셸이다.** 대화를 런타임이 쥐는데 TUI 까지 띄우면 한 대화에
-  //   하네스가 둘 붙는다(실측 2026-09-01: 웹은 chat-runtime 으로 가는데 기록엔 TUI 줄이 함께 있었다).
-  //   그때 사람이 보는 것은 «선택지가 대화창에 안 뜨고 시간만 올라가는» 화면이다.
-  //  ⚠ 이 판정은 codexChatMode 와 **따로** 둔다: 저건 codex 전용 축이고 이건 하네스 무관이다.
-  //   둘을 한 값으로 접으면 codex 의 안내 문구가 다른 하네스에도 나간다.
-  const chatRuntime = !input.loginFor && !input.fork && sessionRuntimeMode({ harness: harness.key, loginFor: input.loginFor, choice: input.runtime }) === "chat";
   //  #4213 T11 — 수집 실행 세션은 판이 러너 하나다(셸로 감싸지 않는다 — 셸이 남으면 판이 안 닫혀 컨테이너가 안 걷힌다).
   const launch = input.collectRun
     ? collectPaneArgv(input.collectRun.dir)
     : input.loginFor
       ? (harnessLoginArgv(input.loginFor) ?? cmd)
-      : chatMode === "app-server"
-        ? codexAppServerPaneArgv()
-        : chatRuntime
-          ? chatRuntimePaneArgv({ label: harness.label, bin: harness.bin || harness.key })
-          //  #4695 T5 — 하네스 종료 규칙을 따르는 세션(매니지드 ∧ 사람 세션 ∧ claude·codex·agy)은 런처 ①②③(비정상 종료 처리)을 쓴다.
-          //   그 밖(셀프호스트·위탁·앱·grok·opencode)은 종전 런처 그대로 — 셸로 떨어진다.
-          : harnessLaunchArgv(harness.key, cmd, process.platform, { stopRule: input.kind === "human" && tmuxInSessionContainer(tenantSlug()), resumeArgc });
+      //  #4695 T5 — 하네스 종료 규칙을 따르는 세션(매니지드 ∧ 사람 세션 ∧ claude·codex·agy)은 런처 ①②③(비정상 종료 처리)을 쓴다.
+      //   그 밖(셀프호스트·위탁·앱·grok·opencode)은 종전 런처 그대로 — 셸로 떨어진다.
+      : harnessLaunchArgv(harness.key, cmd, process.platform, { stopRule: input.kind === "human" && tmuxInSessionContainer(tenantSlug()), resumeArgc });
   //  #6811 — 샌드박스에서 띄울 명령. 비밀값을 저장한 사람이 직접 연 세션이면 그것을 넣고 띄운다. 노드에는 DB 가 없어 게이트웨이가 미리 실어 보낸 답을 쓴다.
   const boxed = await launchWithSecrets(launch, {
     sandbox: !!osUser, kind: input.kind,
@@ -1240,8 +1200,8 @@ export async function createSession(user: LivelyUser, input: CreateInput): Promi
     }
   }
   // 첫 화면이 브라우저 연결보다 먼저 그려진다. 생성과 같은 tmux 명령 큐에서 첫 출력을 처리하기 전에 적용한다.
-  if (onNode() && process.platform === "darwin" && harness.key === "codex" && chatMode === "tmux"
-      && !chatRuntime && !input.loginFor && !input.collectRun) {
+  if (onNode() && process.platform === "darwin" && harness.key === "codex"
+      && !input.loginFor && !input.collectRun) {
     args.push(";", ...codexPaneScrollbackOption(id));
   }
   await tmuxQuiet(paneTerm);           // 전역 옵션 먼저(위 ⚠⚠ — 매니지드에선 설계상 거절된다. 세션 생성을 막지 않는다)
@@ -1270,8 +1230,7 @@ export async function createSession(user: LivelyUser, input: CreateInput): Promi
   //   ⚠ 프로젝트 표식은 종전엔 @box_managed **뒤**에 박혔다. 둘은 서로를 안 읽는 독립 옵션이라 한 묶음에 넣었다(#3537).
   const meta = sessionMetaCmds(id, {
     owner: ownerId(user), label, harness: harness.key, kind: input.kind,
-    //  #2439 대화 런타임(하네스 무관) · #4135 codex 모드 — 한 표식(@box_runtime)의 값이 셋이다("chat"|"terminal"|"app-server").
-    runtime: chatRuntime ? "chat" : codexModeStampFor(harness.key, chatMode),
+    runtime: stampForNew(harness.key),   // @box_runtime — 없앤 대화 모드 세션과 가르는 표식(legacy-chat-session.ts)
     dir: target, autoApprove: !!input.autoApprove, flags: appliedFlags, invites,
     appId: input.appId, projectId: input.projectId, projectSrc: input.projectSrc,
   });
@@ -1367,24 +1326,7 @@ export async function createSession(user: LivelyUser, input: CreateInput): Promi
     //   ⚠ 값은 위 신뢰 블록에서 **이미 냈다**(`trustOk`) — 여기서 다시 계산하면 파생지가 둘이 되어 한쪽만 고쳐지는
     //    어긋남이 난다(#2478 이 정확히 그 모양이었다: 이 층은 가드가 있고 파일 시딩 층은 없었다).
     const isNode = onNode();   // #2599 T2 — 실행 토폴로지가 답한다(게이트웨이엔 노드 토큰이 없다)
-    if (chatMode === "app-server") {
-      // ★ app-server 세션의 pane 은 **셸**이다. 그런데 아웃박스 배달자는 "입력창이 뜨면 send-keys" 로 넣는다 —
-      //  그 세션에서는 사람의 첫 문장이 **zsh 프롬프트에 타이핑**된다(명령으로 실행되거나 그냥 사라진다).
-      //  실측 2026-08-26(사용자 신고 "첫 프롬프트도 씹히고"). 여기서는 프로토콜로 보낸다 — 답이 값으로 온다.
-      //  실패해도 아웃박스로 내리지 않는다. pane 은 셸이라 아웃박스 send-keys가 사람의 문장을 명령으로 실행한다.
-      void (async () => {
-        const { sendCodexChat } = await import("./harness-io/codex-chat-runtime.js");
-        try {
-          const r = await sendCodexChat({ sessionId: id, text: prompt, cwd: target, osUser, readOnly: input.readOnly, incognito: input.incognito });
-          // ★ 스레드 좌표를 남긴다 — 안 남기면 답은 파일에 멀쩡히 있는데 **화면이 그 파일을 못 찾는다**
-          //  (프롬프트 경로에서 이미 한 번 밟은 함정이라 한 함수로 묶어 둘 다 부른다).
-          await rememberCodexThread({ sessionId: id, threadId: r.threadId, owner: ownerId(user), osUser });
-        }
-        catch (e) {
-          console.warn(`[terminal] 첫 지시 app-server 전송 실패(${id}) — 셸에는 넣지 않습니다:`, (e as Error)?.message ?? e);
-        }
-      })();
-    } else if (isNode) {
+    if (isNode) {
       void import("./session-first-prompt.js")
         .then(({ injectFirstPrompt }) => injectFirstPrompt(id, harness.key, prompt, { trustOk }))
         .catch((e) => { console.warn(`[terminal] 노드 첫 지시 주입 실패(${id}) — 세션은 살아 있다:`, (e as Error)?.message ?? e); });
@@ -1396,8 +1338,6 @@ export async function createSession(user: LivelyUser, input: CreateInput): Promi
   }
   //  ⚠ 앱 인스턴스 등록은 여기가 아니라 **게이트웨이 라우트**가 한다(routes.ts afterSessionCreated).
   //   이 파일은 노드 에이전트 번들에 실리고 노드엔 DB 가 없다('DB 없음' 계약, scripts/build-node-agent.mjs 화이트리스트).
-  //  ⚠ #2439 — **방금 정한 모드를 함께 돌려준다.** 이 객체는 collectSessions 가 아니라 여기서
-  //   만들어지므로, 안 실으면 «만들 때는 chat 인데 응답은 terminal» 이 되어 화면이 곧바로 갈린다.
   //  ⚠ **소속(projectId)·앱(appId)도 함께 돌려준다.** 안 실으면 화면이 이 세션을 «프로젝트 없음»(0)으로 마운트하고,
   //   20초 뒤 목록이 진짜 소속을 물고 오는 순간 `syncShell` 이 어긋남을 보고 그 탭을 **통째로 다시 그린다**
   //   (v2/main.ts — `have !== want` → renderRoute). 그 재렌더는 터미널 iframe 을 파괴·재생성하므로 사람 눈에는
@@ -1406,9 +1346,8 @@ export async function createSession(user: LivelyUser, input: CreateInput): Promi
   return { id, label, labelSource, harness: harness.key, dir: target, autoApprove: !!input.autoApprove, owner: ownerId(user), owned: true, created: createdSec, attached: false, invites, flags: appliedFlags,
     ...(input.projectId ? { projectId: Number(input.projectId) } : {}),
     ...(input.appId ? { appId: String(input.appId) } : {}),
-    ...(chatRuntime ? { runtimeChoice: "chat" as const } : {}),
-    //  #4135 — 방금 정한 codex 모드도 같이 돌려준다(목록 갱신 전에도 화면이 같은 답을 보게 한다).
-    ...(codexModeStampFor(harness.key, chatMode) ? { runtimeRaw: codexModeStampFor(harness.key, chatMode) } : {}) };
+    //  방금 박은 표식도 같이 돌려준다 — 목록이 갱신되기 전에 온 첫 말도 같은 판정을 받는다(deliver-prompt createdCodexStamp).
+    ...(stampForNew(harness.key) ? { runtimeRaw: stampForNew(harness.key) } : {}) };
 }
 
 interface OwnerMeta { owner: string; invites: string[]; }

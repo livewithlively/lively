@@ -6,7 +6,7 @@ import { listNodes, getNode, type OrgNode } from "../node/store.js";
 import { guestOf, guestWakeable, wakeGuest } from "../node/guest.js";
 import { nodeHostProfile, nodeOpenTo } from "../node/node-access.js";
 import { nodeHarnesses, type NodeOp } from "../node/protocol.js";
-import { arriveNodeSession, departNodeSession, isSelfNode, isSessionHostNode, liveNodes, nodeHarnessList, nodeLoginOf, nodeOnline, nodeReady, nodeRpc, nodeSessionRow, nodeSupports } from "../node/registry.js";
+import { arriveNodeSession, departNodeSession, isSelfNode, liveNodes, memberNode, nodeHarnessList, nodeLoginOf, nodeOnline, nodeReady, nodeRpc, nodeSessionRow, nodeSupports } from "../node/registry.js";
 import { projectFolderOfCoord, projectIdForSessionCoord } from "../project/folder-bind.js";
 import { resolveRepoInject } from "../project/project-provision.js";
 import { getSessionState, nodeSessionMapFor, setNodeSessionMap } from "../sessions/session-state.js";
@@ -103,7 +103,7 @@ export async function boxRow(id:string):Promise<BoxRow|null> {
   // 노드 세션의 대화 번호는 행이 비어도 노드 표에 남는다.
   const map=s.claude_session_id ? null : (await nodeSessionMapFor([id])).get(id);
   const more=await one(itemsPool,"SELECT exited_at IS NOT NULL OR end_note->>'why'='stop' AS exited, superseded_by IS NOT NULL AS superseded FROM org_session_state WHERE id=$1",[id]);
-  return {id,owner:s.owner,harness:s.harness,node_id:s.node_id && !isSelfNode(s.node_id) && !isSessionHostNode(s.node_id) ? s.node_id : null,
+  return {id,owner:s.owner,harness:s.harness,node_id:memberNode(s.node_id) || null,
     conversation:s.claude_session_id ?? map?.conv_uuid ?? null,transcript_path:s.transcript_path ?? null,
     project_id:s.project_id==null?null:Number(s.project_id),root_key:s.root_key,subpath:s.subpath,dir:s.dir,kind:s.kind ?? null,
     folder:await projectIdForSessionCoord(s.root_key,s.subpath,s.owner) ? projectFolderOfCoord(s.root_key,s.subpath) : null,

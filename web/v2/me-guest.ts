@@ -5,7 +5,7 @@ import { el, toast } from '../core.js';
 import { confirmDialog } from '../ui-primitives.js';
 import { TOOL_LOGO } from '../lib/ai-logos.js';
 import { readComputerState } from '../lib/computer-rules.js';
-import { defaultTools, folderNote, followText, guestSwitch, guestView, KEEP_USING, quietStarted, QUIET_TEXT, readGuestState, shouldPromptGuest, shouldPromptPlatform, toolsOf, type GuestAction, type GuestState } from '../lib/guest-rules.js';
+import { defaultTools, folderNote, followText, guestSwitch, guestView, KEEP_USING, memoryNote, quietStarted, QUIET_TEXT, readGuestState, shouldPromptGuest, shouldPromptPlatform, toolsOf, type GuestAction, type GuestState } from '../lib/guest-rules.js';
 import { connectedAi, onConnectedAi } from './ai-connected.js';
 
 interface GuestBridge {
@@ -14,6 +14,7 @@ interface GuestBridge {
   accounts?(ids: string[]): Promise<unknown>;   // 옛 앱에는 없다
   disable(): Promise<unknown>; resume(): Promise<unknown>; remove(): Promise<unknown>;
   addFolder(): Promise<unknown>; removeFolder(id: string): Promise<unknown>; setLan(on: boolean): Promise<unknown>;
+  setMemory?(gb: number, restart?: boolean): Promise<unknown>;   // 옛 앱에는 없다
   onChange(cb: (s: unknown) => void): () => void;
 }
 interface Desktop { guest?: GuestBridge; computer?: { state?: () => Promise<unknown> } }
@@ -105,6 +106,13 @@ export function guestSection(moved?: () => void): { node: HTMLElement; usable: (
     await run(on ? '켜기' : '끄기', () => (on ? bridge!.resume() : bridge!.disable()));
   }
 
+  /** 켜져 있는 채로 고른 메모리를 지금 바꾼다. 다시 켜야 해서 도는 작업이 멈춘다. */
+  async function memoryNow(gb: number): Promise<void> {
+    if (cur?.sessions && !await confirmDialog({ title: '격리 실행을 다시 켤까요?', danger: true, confirmText: '다시 켜기',
+      message: `지금 돌고 있는 작업 ${cur.sessions}개가 멈춥니다.`, note: '다시 켜지면 멈춘 작업을 이어서 열 수 있습니다.' })) return;
+    await run('메모리 변경', () => bridge!.setMemory!(gb, true));
+  }
+
   let usable = false;
   function paint(): void {
     node.hidden = !cur;
@@ -142,7 +150,13 @@ export function guestSection(moved?: () => void): { node: HTMLElement; usable: (
     const folders = s.folders.map((f) => el('li', { class: 'v2mg-folder' + (f.ok ? '' : ' is-off'), 'data-guest-folder': f.id },
       el('span', { class: 'v2mg-folder-t' }, el('b', { text: f.name }), el('span', { text: folderNote(f) })),
       btn('연결 해제', () => { void run('연결 해제', () => bridge!.removeFolder(f.id), '폴더 연결을 해제했습니다. AI가 더는 이 폴더를 볼 수 없습니다.'); }, 'btn btn-ghost btn-sm', 'folder-remove')));
+    const m = bridge!.setMemory && s.memory, note = memoryNote(s);
+    const pick = m && el('select', { class: 'term-input ig-sel', 'aria-label': '격리 실행이 쓸 메모리', 'data-guest-memory': '' },
+      ...m.choices.map((gb) => el('option', { value: String(gb), text: `${gb}GB${gb === m.usual ? ' (기본)' : ''}` }))) as HTMLSelectElement;
+    if (m && pick) { pick.value = String(m.gb); pick.disabled = busy; pick.onchange = () => { void run('메모리 변경', () => bridge!.setMemory!(Number(pick.value))); }; }
     return [
+      ...(m && pick ? [el('div', { class: 'v2mg-part' }, el('div', { class: 'v2mg-mem' }, el('b', { class: 'v2mg-part-t', text: '메모리' }), pick), el('p', { class: 'v2me-sec-d', text: note.text }),
+        note.later ? el('div', { class: 'v2mc-acts' }, btn('지금 바꾸기', () => { void memoryNow(m.gb); }, 'btn btn-ghost btn-sm', 'memory')) : null)] : []),
       el('div', { class: 'v2mg-part' }, el('b', { class: 'v2mg-part-t', text: 'AI 도구' }), tools),
       el('div', { class: 'v2mg-part' }, el('b', { class: 'v2mg-part-t', text: '연결한 폴더' }),
         folders.length ? el('ul', { class: 'v2mg-folders' }, ...folders) : el('p', { class: 'v2me-sec-d', text: '아직 연결한 폴더가 없습니다. 프로젝트의 파일은 연결하지 않아도 쓸 수 있습니다.' }),

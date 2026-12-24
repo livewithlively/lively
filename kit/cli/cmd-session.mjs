@@ -195,7 +195,8 @@ async function cmdResume(args) {
   const gw = gateway(), tok = token();
   if (!gw) { say(red("게이트웨이 주소를 모릅니다 — `lively login --gateway <url>` 로 지정하세요.")); process.exit(1); }
   if (!tok) { say(red("로그인이 필요합니다 — `lively login` 을 먼저 실행하세요.")); process.exit(1); }
-  const q = new URLSearchParams({ node: o.node }).toString();
+  //  컴퓨터를 말하지 않으면 서버가 그 대화가 있는 자리를 찾아 준다(find). 옛 서버는 모르고 중앙만 본다.
+  const q = new URLSearchParams(o.node ? { node: o.node } : { node: "", find: "1" });
   const H = sessionHeaders(tok);
 
   // 1) 소유권·오프셋 — 워터마크는 소유자 전용(비소유자 403). 이어받기는 열람보다 강한 게이트다.
@@ -204,7 +205,10 @@ async function cmdResume(args) {
     const r = await fetch(`${gw}/api/ui/v6/sessions/${encodeURIComponent(sid)}/log/watermark?${q}`, { headers: H });
     if (r.status === 401 || r.status === 403) { say(red("이 세션을 이어받을 수 없습니다 — 소유자가 아니거나 접근 권한이 없습니다.")); process.exit(1); }
     if (!r.ok) { say(red(`게이트웨이 오류 ${r.status}.`)); process.exit(1); }
-    total = Number((await r.json())?.bytes) || 0;
+    const head = await r.json();
+    total = Number(head?.bytes) || 0;
+    q.delete("find");
+    if (typeof head?.node === "string") q.set("node", head.node);
   } catch (e) { say(red(`게이트웨이 접속 실패: ${e.message}`)); process.exit(1); }
   if (total <= 0) { say(red(`세션 ${sid} 의 중앙 기록이 없습니다(캡처 꺼짐/미수집?) — 이어받을 내용이 없습니다.`)); process.exit(1); }
 

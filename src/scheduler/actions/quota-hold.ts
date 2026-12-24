@@ -13,6 +13,8 @@
 //   «You've hit your weekly limit · resets Oct 30, 9pm (UTC)»       (org_task 7458, 2026-10-29)
 //   «You've hit your weekly limit · resets 9pm (UTC)»               (org_task 8074, 2026-10-30 — 풀림이 같은 날이면 날짜가 빠진다)
 //   «You've hit your weekly limit · resets Oct 24, 6am (Asia/Seoul)» (agent_job #17, 2026-10-22)
+//   «You've hit your usage limit. Visit https://chatgpt.com/codex/settings/usage to purchase more credits or try again at Dec 27th, 2026 5:26 AM.»
+//                                                                   (org_task 31223, 2026-12-24 — codex. 시간대가 안 적혀 풀림 시각은 읽지 않는다)
 //  ⚠ 문구는 Claude Code 가 바꿀 수 있다. «hit your … limit» 만 맞고 풀림 시각을 못 읽으면 FALLBACK_HOLD_MS 만 쉰다
 //   (한 시간에 한 번 시험 배치가 간다 — 종전 5분마다보다 낫고, 영영 멈추지는 않는다).
 
@@ -27,6 +29,9 @@ const LIMIT = /\bhit your\b[^·\n]*\blimit\b/i;
 //  resets [Mon D, ]H[:MM]am|pm (TZ)
 const RESET = /\bresets\s+(?:([A-Za-z]{3})[a-z]*\.?\s+(\d{1,2}),?\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)\s*\(([^)]+)\)/i;
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+
+/** (순수) 사용 한도에 닿았다는 말인가. */
+export const saysUsageLimit = (text: string): boolean => LIMIT.test(text);
 
 /** 그 시간대에서 utcMs 시각의 벽시계가 UTC 보다 몇 ms 앞서나. 모르는 시간대면 던진다(Intl RangeError). */
 function tzOffsetMs(utcMs: number, tz: string): number {

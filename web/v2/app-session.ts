@@ -13,6 +13,7 @@ import { api, el, state, toast } from '../core.js';
 import { runPrefs } from './run-picker.js';
 import { runAi } from './ai-connected.js';   // #6015 후속 — 고른 적 없으면 연결한 AI
 import { pickRunNode } from './node-pick.js';   // #6023 «어느 컴퓨터에서 열까요»
+import { openWithRoom } from './computer-full.js';   // #6824 고른 컴퓨터가 꽉 찼으면 고르게 한다
 import { toolExplain } from '../lib/tool-explain.js';   // #4632 동의 창 도구 칩의 쉬운 설명
 import { aiRunConsentText, type AiAccountSnapshot } from '../lib/ai-run-consent.js';   // 동의 창 «AI 실행» 줄 — 이 앱이 실제로 쓰는 실행 계정
 import { declaresServer } from '../lib/app-screen.js';   // #4485 후속 — 화면 앱 판정 한 벌
@@ -178,7 +179,7 @@ export async function spawnAppSession(
         id = await postAppSession(appId, opts);
       } else throw e;
     }
-    return { id };
+    return id ? { id } : null;
   } catch (e: any) {
     toast('앱을 열지 못했어요. ' + (e && e.message ? e.message : e), true);
     return null;
@@ -197,22 +198,25 @@ export async function openAppSession(appId: string, opts?: { title?: string; pro
   return true;
 }
 
+/** 만든 세션의 번호. 고른 컴퓨터가 꽉 차서 사람이 그만두었으면 빈 글이다. */
 async function postAppSession(appId: string, opts?: { title?: string; projectId?: number | null; initialPrompt?: string; node?: string }): Promise<string> {
   const p = runPrefs();
   const projectId = Number(opts?.projectId || 0);
   const endpoint = projectId > 0 ? `/api/ui/v6/projects/${projectId}/sessions` : '/api/ui/terminal/sessions';
-  const out: any = await api(endpoint, {
+  const harness = await runAi(p);
+  const out: any = await openWithRoom((again) => api(endpoint, {
     method: 'POST',
     body: JSON.stringify({
       label: (opts?.title || appId).slice(0, 28),
-      harness: await runAi(p),
+      harness,
       flags: p.flags && typeof p.flags === 'object' ? p.flags : {},
       autoApprove: !!p.autoApprove, appId,
       ...(projectId > 0 ? {} : { rootKey: 'personal' }),
       ...(opts?.initialPrompt ? { initialPrompt: opts.initialPrompt } : {}),
-      ...(typeof opts?.node === 'string' ? { node: opts.node } : {}),   // #6023 안 주면 종전대로 싣지 않는다(서버 규칙)
+      ...(typeof (again ?? opts?.node) === 'string' ? { node: again ?? opts?.node } : {}),   // #6023 안 주면 종전대로 싣지 않는다(서버 규칙)
     }),
-  });
+  }));
+  if (!out) return '';
   const id = out && out.session && out.session.id ? String(out.session.id) : '';
   if (!id) throw new Error('세션 번호를 받지 못했어요.');
   return id;

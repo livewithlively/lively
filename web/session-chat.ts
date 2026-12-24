@@ -55,9 +55,8 @@ import { toolLabel } from './session-tool-labels.js';
 // #1850 기록 완전 삭제 — 확인창·실행·토스트의 단일 정의(#1582 규약).
 import { confirmSessionTrash, confirmSessionTrashLive, eulReul, leaveInvitedSession, sessionNames, sessionTrashOp } from './session-actions.js';
 import { AUTO_CHECK_LABEL, AUTO_CHECK_RE, CONTINUED_RE, INJECTED_RE, INTERRUPT_RE, isHiddenBrief, trailMsg, trailSay, type TrailWidget } from './session-trail.js';
-import { sessionHandoffContext } from './session-handoff-context.js';
-import { mountCodexLive, type CodexLive } from './session-codex-live.js';   // #2055 codex 실시간 층(승인·타이핑)
-import { mountSessionTasks, type SessionTasksHandle } from './session-tasks.js';   // #2439 ③ 작업 표면(백그라운드 셸·서브에이전트)
+import { sessionHandoffContext, switchesInPlace } from './session-handoff-context.js';
+import { confirmDialog } from './ui-primitives.js';
 import { onSessionEvents } from './session-events.js';   // #3699 대화 파일 통보(되묻기 → 밀어주기)
 import { effortChoices, effortKo, findHarness, flagChoices, prettyModel, providerLabel, runCatalogAt, type RunHarness } from './v2/run-picker.js';
 import { rememberCreated } from './v2/created-cache.js';
@@ -656,19 +655,10 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
 
   const chatHost = el('div', { class: 'sc-chat' });
   const termHost = el('div', { class: 'sc-term', hidden: true });
-  //  ★ #4135 — **이 터미널은 셸이다** 를 화면이 말한다. 대화 런타임 세션(codex app-server · claude chat)은 pane 에
-  //   TUI 가 없고(catalog.chatRuntimePaneArgv) 셸이 돈다. 그런데 [보기 ▸ 터미널로 보기] 는 화면만 바꾸므로,
-  //   사람이 거기 말을 치면 zsh 가 받는다 — «명령이 AI 에게 안 간다» 로 보이는 바로 그 자리다
-  //   (원준님 실측 2026-09-25). pane 첫 화면의 안내는 출력이 쌓이면 위로 밀려 사라지므로, 이 줄은 **머물러 있는다.**
-  //  ⚠ 막다른 안내를 만들지 않는다 — 넘길 수 있는 하네스(codex)면 그 단추를 여기 같이 둔다.
-  const shellBarText = el('span', { class: 'sc-shellbar-t' });
-  const shellBarBtn = el('button', { class: 'btn btn-sm', type: 'button', text: '터미널로 넘기기', onclick: () => void handoffToTerminal() });
-  const shellBar = el('div', { class: 'sc-shellbar', hidden: true }, shellBarText, shellBarBtn);
   const waitBar = el('div', { class: 'sc-ask', role: 'status', hidden: true });   // #6787 — 답을 기다린다는 안내(paintState 가 채운다)
   //  #6706 — 이 세션의 컴퓨터를 바꾸는 중이거나 그 컴퓨터가 끊겼을 때의 한 줄(paintPlace). 보기를 오가도 늘 머리줄 아래에 있다.
   const placeBar = el('div', { class: 'sc-wait', role: 'status', hidden: true });
   const wrap = el('div', { class: 'sc-wrap' }, head, waitBar, placeBar, chatHost) as HTMLElement;
-  termHost.append(shellBar);
   wrap.append(termHost);
   host.replaceChildren(wrap);
 
@@ -728,27 +718,9 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
   //  덮어쓰지 않을 뿐 **지우지도 않는다** — 안내가 떴다고 세션이 쓰던 모델이 바뀐 것은 아니다.
   const realModelId = (m: string): boolean => !!m.trim() && !/^<.*>$/.test(m.trim());
 
-  // codex 실시간 층(#2055)의 승인·사용량이 앉는 자리 — 대화 목록과 달리 **스크롤에 안 떠내려간다**(입력칸 바로 위).
-  //  승인은 답해야 턴이 진행되는 요청이라, 읽던 자리를 위로 올렸다고 사라지면 그 턴이 통째로 선다.
+  // 안내와 질문 카드가 앉는 자리 — 대화 목록과 달리 **스크롤에 안 떠내려간다**(입력칸 바로 위).
   const liveDock = el('div', { class: 'cxl-dock' });
-  //  #2439 ③ — 작업(백그라운드 셸·서브에이전트)도 같은 자리에 선다. 승인과 같은 이유로 스크롤에 안 떠내려간다:
-  //   «지금 무엇이 도는가» 는 읽던 자리를 위로 올렸다고 사라지면 안 되는 사실이다.
-  let tasksDock: SessionTasksHandle | null = null;
   let fontStep = parseFontStep(localStorage.getItem(CHAT_FONT_KEY));   // 글자 크기(#2055) — 지난번에 고른 값
-
-  /** 이 세션의 Codex 대화가 app-server에서 도나 — 실시간 층을 붙일 근거다. */
-  // #2055 — 이 세션의 대화가 app-server 에서 도는지 판정한다. 실시간 대화·승인 층은 이 값으로 붙고,
-  //  첫 화면은 아래 chatHome()이 별도로 정한다. 둘을 섞으면 코덱스의 앱 서버가 늦게 붙는 순간
-  //  사람이 고르지 않은 대화창 전환을 다시 만든다.
-  const chatFirst = (): boolean => {
-    const m = String(target.raw?.chatMode || '');
-    if (m) return m === 'app-server';
-    //  ★ #4135 — 추정을 **뒤집었다.** codex 의 기본이 터미널(TUI)로 돌아갔으므로(codex-chat-mode.ts), 모르는
-    //   세션은 터미널로 본다. 틀리는 경우(이 변경 전에 태어난 app-server 세션)는 행이 오는 즉시 대화로 돌아가고,
-    //   그 한 틱 동안 보이는 셸 화면에는 이제 «여기 친 말은 Codex 에게 가지 않습니다» 줄이 서 있다(paintShellBar).
-    //   2026-08-28 에 이 추정을 반대로 둔 이유(«빈 셸을 먼저 보여주는 쪽이 더 나쁘다»)가 그 줄로 메워졌다.
-    return false;
-  };
 
   // 이 화면도 새 세션 입력창과 같은 첨부 통로를 쓴다. 파일을 붙여넣었을 때 경로 문자열만 보내고
   // 바이트가 빠지지 않도록, 세션의 프로젝트 폴더 또는 개인 uploads/에 먼저 올린다.
@@ -760,10 +732,8 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
   const codexStatus = look === 'tui' && first.raw?.harness === 'codex' ? el('span', { class: 'cx-status' }) : null;
   const view: ChatView = createChatView(chatHost, {
     who: { me: '나', ai: 'AI' },
-    // ⚠ '그 컴퓨터로 전달'은 **정말 다른 컴퓨터일 때만** 맞는 말이다. 게이트웨이 박스가 노드로도 등록돼
-    //  있으면 그 박스의 로컬 세션에도 노드 좌표가 붙는다(같은 함정을 네 번째로 밟는 자리) — app-server
-    //  세션은 여기서 도는데 "그 컴퓨터로 전달"이라고 적혀 있으면 사람이 다른 기계를 상상하게 된다.
-    placeholder: (remoteNode() && !chatFirst()) ? '이 세션에 보내기(그 컴퓨터로 전달)' : '이 세션에 보내기',
+    // ⚠ '그 컴퓨터로 전달'은 **정말 다른 컴퓨터일 때만** 맞는 말이다(remoteNode).
+    placeholder: remoteNode() ? '이 세션에 보내기(그 컴퓨터로 전달)' : '이 세션에 보내기',
     toolLabel,
     thinking: 'fold',
     sendWhileBusy: true,
@@ -774,7 +744,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
     compose: { chips: attachments.chips, button: attachments.btn, fileInput: attachments.fileIn },
     canSendEmpty: () => !!attachments.tail(),
     pathSession: () => target.id,                 // #5650 답 글 속 세션 폴더 경로(`docs/a.md`)를 이 세션 폴더에서 연다
-    askHost: liveDock,                            // 승인(#2055) — 스크롤에 떠내려가지 않는 입력칸 바로 위
+    askHost: liveDock,                            // 스크롤에 떠내려가지 않는 입력칸 바로 위
     //  #5835 — 올리는 중엔 보내지 않는다(아직 안 올라간 파일이 지시에서 조용히 빠진다). 이 판정은 **입력칸을 비우기 전**에 한다 —
     //   종전엔 onSend 안에서 돌아가, 대화창이 이미 비운 입력칸의 글이 사라졌다(상민님 2026-11-30 신고).
     beforeSend: () => {
@@ -793,7 +763,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
     // ★ 항상 준다 — **판단은 누를 때** 한다. 종전엔 여기서 한 번 정하고 끝이라, 화면을 열 때 아직 세션 행이
     //  안 와 있으면(방금 만든 세션) 멈춤 버튼과 Esc 가 **그 화면에서 영영 사라졌다**(실측 2026-08-26 사용자 신고).
     //  누를 자리가 없는 세션이면 stopTurn 이 그 자리에서 사실대로 말한다 — 죽은 버튼보다 낫다.
-    onStop: () => stopTurn(),
+    onStop: (by) => stopTurn(by),
     escActive: () => true,
     escPending: () => cancellable().length > 0,   // #5835 — «도는 중» 이 아니어도 아직 안 들어간 내 말이 있으면 Esc 가 거둔다
     opening: null,
@@ -820,14 +790,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
   /**
    * **대화창이 이 세션의 본자리인가** — 어느 탭으로 열지를 정한다.
    *
-   *  ⚠ `chatFirst()` 와 **다른 질문**이다. 그건 «codex app-server 세션인가» 이고(실시간 층·승인 층을
-   *   붙일지의 근거), 이건 «사람이 처음 볼 화면이 어디인가» 다. 한 함수가 둘을 겸하다가 실제로 사고가 났다:
-   *   대화 런타임(#2439)을 켜서 작업·승인·슬래시가 다 오는데도 **claude 세션은 터미널로 열렸다**
-   *   — chatMode 가 'tmux' 라 chatFirst() 가 거짓이었기 때문이다(2026-09-01 상민님 신고).
-   *
-   *  판정: **코덱스는 터미널이 본자리**이고, 그 밖에는 서버가 이 세션을 chat 런타임으로 열었는지(runtimeMode),
-   *  또는 가입 온보딩의 리브 세션인지로 정한다. 코덱스의 app-server는 대화·승인 층을 제공하지만 첫 화면을 정하지 않는다.
-   *  ⚠ 구 서버 행엔 runtimeMode 가 없다 → 종전 판정만 남는다(무회귀).
+   *  판정: 터미널이 본자리다. 화면이 대화를 요청한 자리(opts.chatHome)와 가입 온보딩의 리브 세션만 대화로 연다.
    *  (#1631, 원준 2026-09-14) «가입 온보딩 때 처음에 만들어 주는 세션은 대화로 보기 형식으로 기본» — 처음 설정이 끝나면 서버가 여는
    *   리브 킥오프 세션(src/org/liv/kickoff.ts LIV_SESSION_LABEL)은 터미널이 아니라 대화창으로 연다. 알아보는 자는 세션 이름이다
    *   (서버 상수와 같은 글자 — liv-kickoff-chat-view 시험이 둘을 맞춘다). 사람이 이름을 바꾸면 여느 세션처럼 터미널이 기본으로 돌아간다.
@@ -835,26 +798,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
   //  옛 킥오프 세션 이름(LIV_KICKOFF_LABEL)은 파일 머리(mountSessionChat 위)에 있다 — 대화창 문법을 고르는 자리가
   //   대화창을 만들기 **전**에 그 이름을 봐야 해서 올렸다(#4707). 규칙·사연은 그 자리 주석 그대로다.
   const livKickoff = (): boolean => String(target.label || '') === LIV_KICKOFF_LABEL;
-  //  ★ #4135 — 종전엔 여기에 `!isCodex() &&` 가 붙어 «코덱스는 무조건 터미널» 이었다. 그 한 줄은 **화면만**
-  //   바꾼 것이라, pane 이 셸인 app-server 세션에서 사람이 터미널에 친 말이 zsh 로 갔다(원준님 실측 2026-09-25 —
-  //   «터미널 뷰로 보고 명령을 쳐도 코덱스로 안 간다»). 이제 서버가 codex 를 기본으로 tmux(TUI)로 띄우므로
-  //   그 세션은 chatMode='tmux' 라 이 식만으로 터미널이 본자리가 된다 — 하네스 이름으로 덮을 이유가 없다.
-  //   아직 app-server 로 떠 있는 옛 세션은 대화창이 본자리다(거기가 말 거는 유일한 자리다). 그 세션에서
-  //   터미널을 열면 셸 안내줄이 사실을 말하고 [터미널로 넘기기] 를 준다.
-  /** 이 세션이 codex 인가 — 그 하네스는 **언제나 터미널이 본자리**다(아래 chatHome 머리말). */
-  const isCodex = (): boolean => String(target.raw?.harness || '') === 'codex';
-  //  ★★ codex 는 **무조건 터미널로 연다** (원준님 지시 2026-09-25, 두 번째: «기본으로 코덱스가 터미널에서
-  //   보여야 하는데 다시 대화뷰가 됐어»).
-  //   ── 내가 한 번 걷어냈다가 되돌린 줄이다. 걷어낸 이유는 «pane 이 셸인 app-server 세션을 터미널로 열면
-  //    거기 친 말이 zsh 로 간다» 였는데, 그 걱정은 **이미 다른 방법으로 메워져 있다**: 그 화면 맨 위에
-  //    «이 터미널은 셸이에요 — 여기 친 말은 Codex 에게 가지 않습니다» 줄과 [터미널로 넘기기] 단추가 선다
-  //    (paintShellBar). 막다른 길이 아니므로, 사람이 고른 기본값을 내 걱정으로 덮을 이유가 없다.
-  //   ── 새 세션은 이 줄이 없어도 터미널이다(chatMode='tmux'). 이 줄이 실제로 가르는 것은 **이 변경 전에
-  //    태어난 app-server 세션**이고, 그 세션에서도 사람은 터미널을 먼저 보길 원한다.
-  //   ⚠ 화면이 명시로 요청한 자리(opts.chatHome)와 옛 킥오프(livKickoff)는 그대로 대화가 본자리다 — 그건 codex 여부와 무관한
-  //    «이 화면은 대화로 쓰라» 는 요청이다. 리브 세션은 #4940 부터 그 요청을 안 한다(일반 세션 보기 — v2/main.ts mountSession 주석).
-  const chatHome = (): boolean => livKickoff() || !!opts.chatHome
-    || (!isCodex() && (chatFirst() || String(target.raw?.runtimeMode || '') === 'chat'));
+  const chatHome = (): boolean => livKickoff() || !!opts.chatHome;
 
   // 하네스·모델·추론강도 바꾸기 — 홈 입력창과 같은 서버 카탈로그를 쓴다(목록 두 벌 금지).
   // 런타임 명령이 확인된 축은 POST …/runtime, 나머지는 POST …/handoff 로 같은 작업 자리의 새 프로세스를 연다.
@@ -930,15 +874,18 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
       if (cwd) codexStatus.append(' · ', el('span', { class: 'cx-cwd', text: String(cwd) }));
       if (titleText && !idLabel(titleText)) codexStatus.append(' · ', el('span', { class: 'cx-title', text: titleText }));
     }
-    const canHandoff = canType() && target.owned && hcats.some((h) => h.key !== 'shell');
+    //  #6520 — 꺼진 세션에서도 고른다(한도가 끝나 멈춘 AI 의 대화를 다른 AI 로 잇는 것이 이 선택기의 첫째 쓸모다). 그때는 기록 파일로
+    //   옮길 수 있는 AI 만 낸다 — 새 세션을 만드는 종전 전환은 살아 있는 세션에서만 된다.
+    const others = hcats.filter((h) => h.key !== 'shell' && (h.key === hcat?.key || canType() || switchesInPlace(hcat?.key, h.key)));
+    const canHandoff = target.owned && !!hcat && (canType() || canRevive()) && others.length > 1;
     if (canHandoff) {
       const keep = selHarness.value || hcat?.key || '';
-      selHarness.replaceChildren(...hcats.filter((h) => h.key !== 'shell').map((h) =>
-        el('option', { value: h.key }, runInModal ? `${providerLabel(h)} ${h.label}` : `${providerLabel(h)} · ${h.label}`)));
+      selHarness.replaceChildren(...others.map((h) => el('option', { value: h.key }, runInModal ? `${providerLabel(h)} ${h.label}` : h.label)));
+      selHarness.title = `지금 이 세션의 AI는 ${hcat!.label}입니다. 골라서 바꿉니다.`;
       selHarness.value = hcats.some((h) => h.key === keep) ? keep : (hcat?.key || '');
       selHarness.hidden = false; chipProv.hidden = true;
     } else {
-      selHarness.hidden = true; chip(chipProv, hcat ? (runInModal ? `${providerLabel(hcat)} ${hcat.label}` : `${providerLabel(hcat)} · ${hcat.label}`) : '');
+      selHarness.hidden = true; chip(chipProv, hcat ? (runInModal ? `${providerLabel(hcat)} ${hcat.label}` : hcat.label) : '');
     }
     //  선택지 문구 — 모델은 읽을 수 있게 다듬고(긴 id 그대로면 칸이 …로 잘려 무엇인지 못 읽는다), 추론강도는
     //   고른 뒤에도 축 이름을 달고 다닌다('매우 높음' 만 남으면 무엇의 값인지 줄에서 안 읽힌다 — 원준 2026-08-25).
@@ -1004,6 +951,22 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
     rememberCreated(r.session);
     if (opts.onResumed) opts.onResumed(String(r.session.id));
     else location.hash = '#/s/' + encodeURIComponent(String(r.session.id));
+    return true;
+  }
+  /** #6520 — 같은 세션 안에서 AI 를 바꾼다: 서버가 대화 기록을 새 AI 의 형식으로 옮기고 지금 AI 를 멈추면, 그 대화를 새 AI 로 다시 연다.
+   *  원래 AI 가 한도에 걸렸거나 꺼졌어도 된다. 일하는 중이면 그 일이 멈추므로 먼저 묻는다. 그만두면 false. */
+  async function switchAi(next: RunHarness): Promise<boolean> {
+    if (canType() && running && !await confirmDialog({
+      title: `일을 멈추고 ${next.label}로 바꿀까요?`,
+      message: `${hcat?.label || '지금 AI'}가 아직 일하고 있어요. 바꾸면 하던 일은 멈추고, 여기까지의 대화를 ${next.label}가 이어받아요.`,
+      confirmText: '멈추고 바꾸기',
+    })) return false;
+    view.setNote(`대화를 ${next.label}로 옮기고 있어요…`);
+    await api(`/api/ui/terminal/sessions/${encodeURIComponent(target.id)}/switch-ai`, { method: 'POST', body: JSON.stringify({ harness: next.key }) });
+    //  장부는 이미 새 AI 다 — 다시 열기가 실패해도 화면이 옛 AI 를 가리키지 않게 한다.
+    target = { ...target, raw: { ...(target.raw || {}), harness: next.key } };
+    hcat = next;
+    if (!await resumeSession(null, { canRestore: true, fresh: true })) throw new Error(`${next.label}로 바꿨지만 다시 열지 못했어요. 아래에 말을 걸면 ${next.label}로 이어서 열려요.`);
     return true;
   }
   async function switchAxis(a: Axis, box: HTMLSelectElement): Promise<void> {
@@ -1074,7 +1037,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
     const next = findHarness(hcats, selHarness.value);
     if (!next || next.key === hcat?.key || switching) { paintRun(); return; }
     switching = true; selHarness.disabled = true; selModel.disabled = true; selEffort.disabled = true;
-    void handoff(next, {}, selHarness, `${next.label}로 이어 여는 중…`)
+    void (switchesInPlace(hcat?.key, next.key) ? switchAi(next) : handoff(next, {}, selHarness, `${next.label}로 이어 여는 중…`))
       .then((went) => { if (!went) { selHarness.value = hcat?.key || ''; paintRun(); } })   // 창에서 그만뒀다
       .catch((e: any) => { view.setNote(e?.message || '다른 AI로 전환하지 못했습니다.'); selHarness.value = hcat?.key || ''; paintRun(); })
       .finally(() => { switching = false; selHarness.disabled = false; selModel.disabled = false; selEffort.disabled = false; });
@@ -1086,7 +1049,6 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
   // 상태 표시(헤더 점·라벨·확인 대기 배너·끝난 세션 바) ————
   const dotCls = (k: string): string => k === 'busy' ? 'busy' : k === 'waiting' ? 'wait' : (k === 'done' || k === 'idle') ? 'done' : '';
   let running = false;                        // 대화 파일 기준 '지금 턴이 도는 중'
-  let liveWaiting = 0;                        // #2055 — 대답을 기다리는 승인 수(app-server 세션에서만 는다)
   /**
    * 안내가 할 말 (#6787 — 종전 «확인이 필요해요» 띠와 단추 셋을 걷었다. 원준 2026-12-23 «버튼 자체가 뭘 하는 것인지도 모르겠음»).
    *  · 터미널을 보고 있으면 **아무것도 띄우지 않는다** — 질문과 선택지가 바로 그 화면에 있다. 기다린다는 사실은 주황 점이 말한다.
@@ -1113,8 +1075,8 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
         el('span', { class: 'sc-ask-t', text: words }),
         //  termAct 는 터미널이 닫혀 있으면 열고, 액자가 뜨면 커서까지 놓는다(막다른 단추 금지 — #3870).
         kind === 'ask' || kind === 'start' ? btn('질문 보기', () => termAct('focus'), true) : null,
-        kind === 'keys' ? btn('기본 답 고르기', () => sendKey('approve')) : null,
-        kind === 'keys' ? btn('질문 취소하기', () => sendKey('deny')) : null,
+        kind === 'keys' ? btn('기본 답 고르기', () => sendKey('approve', false, 'button')) : null,
+        kind === 'keys' ? btn('질문 취소하기', () => sendKey('deny', false, 'button')) : null,
       ].filter((x): x is HTMLElement => !!x)));
     }
   };
@@ -1122,14 +1084,14 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
     // ★ 승인 대기가 무엇보다 먼저다 — 그게 있으면 세션은 **사람을 기다리는 중**이고, 그걸 모르면 아무것도 안 도는
     //  화면을 '작업 중'으로 읽게 된다(그 상태로 몇 분을 기다린 것이 #2055 의 출발점이다).
     //  터미널 세션은 액자가 «묻는 창이 떠 있다» 고 할 때가 그렇다(#6787 askOpen) — 기록만 보면 일하던 중이라 «작업 중» 으로 읽힌다.
-    const asking = !dead() && (liveWaiting > 0 || askOpen(target.raw, target.id));
+    const asking = !dead() && askOpen(target.raw, target.id);
     //  #6787 — 터미널 액자가 «묻는 창이 없다» 고 말하면 목록의 «확인 필요» 보다 그 말이 먼저다(ask-answered.ts).
     const row = settleAsk(target.raw, askSaid(target.id));
     const settled = target.stateKey === 'waiting' && row !== target.raw;
     const k = asking ? 'waiting' : running && !dead() ? 'busy' : settled ? (row.working ? 'busy' : 'idle') : target.stateKey;
     dot.className = 'v2-dot ' + dotCls(k);
     // 라벨은 화면에서 뺐지만(원준 2026-08-26) 사라지지는 않는다 — 점에 얹어 hover·스크린리더로 그대로 읽힌다.
-    const stateLabel = asking ? `확인 대기${liveWaiting > 1 ? ` ${liveWaiting}` : ''}` : running && !dead() ? '작업 중' : moving() ? '컴퓨터를 바꾸는 중' : settled ? SESS_STATES[k].label : target.stateLabel;
+    const stateLabel = asking ? '확인 대기' : running && !dead() ? '작업 중' : moving() ? '컴퓨터를 바꾸는 중' : settled ? SESS_STATES[k].label : target.stateLabel;
     dot.title = stateLabel;
     dot.setAttribute('aria-label', stateLabel);
     // ⚠ '대화가 지금 흐르고 있으면' 안내를 내린다(paintWait 의 !running) — 훅의 waiting 보고는 사람이 터미널에서 답한 뒤 **다음 훅 보고**
@@ -1387,23 +1349,6 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
     startTermWarm();
     onWarmPainted();
   }
-  /** pane 이 셸인 세션에서만 «여기 친 말은 AI 에게 안 갑니다» 줄을 띄운다(#4135). 그 밖엔 늘 숨는다. */
-  function paintShellBar(): void {
-    //  pane 이 셸인 두 갈래: codex app-server(chatFirst) · 하네스 무관 대화 런타임(runtimeMode='chat').
-    //  ⚠ 판정은 **서버가 준 값**으로만 한다 — 모르면 안 띄운다(틀린 경고는 멀쩡한 터미널을 의심하게 만든다).
-    //  ★ 프레임이 **직접 본 것**이 목록을 이긴다 — pane 에서 셸이 아닌 것이 돌고 있으면(codex TUI 등) 이 안내는
-    //   거짓이다. 그 값이 없을 때만(단독 탭·아직 안 옴) 목록의 모드 값으로 판단한다.
-    //   ⚠ 반대 방향으론 안 쓴다: 셸이 돌고 있다고 해서 «대화창이 본자리» 인 것은 아니다(그건 모드가 정한다).
-    const shellPane = paneShell !== false && (chatFirst() || String(target.raw?.runtimeMode || '') === 'chat');
-    const codex = String(target.raw?.harness || '') === 'codex';
-    shellBar.hidden = !(mode === 'term' && shellPane);
-    if (shellBar.hidden) return;
-    const who = codex ? 'Codex' : 'AI';
-    shellBarText.textContent = `이 터미널은 같은 작업 폴더의 셸이에요 — 여기 친 말은 ${who} 에게 가지 않습니다. 대화는 대화창에서 합니다.`;
-    //  넘기기는 codex 만 실측돼 있다(app-server 가 쥔 스레드를 놓는 통로). 그 밖엔 단추를 그리지 않는다 — 죽은 단추 금지.
-    shellBarBtn.hidden = !(codex && isBox() && target.owned && target.live);
-  }
-
   function ensureTermFrame(): void {
     const src0 = termUrl();
     if (termFrame || !src0 || termHold !== null) return;   // #4996 — 다른 사람이 터미널을 쥐고 있나 판정하기 전엔 안 붙인다
@@ -1538,7 +1483,6 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
     if (m === 'term') ensureTermFrame();
     wrap.classList.toggle('sc-mode-term', m === 'term');
     paintWait();   // #6787 — 안내는 보는 화면마다 다르다(터미널에선 걷고 대화에선 세운다)
-    paintShellBar();
     termHost.hidden = m !== 'term';
     chatHost.hidden = m === 'term';
     //  #4707 — tui 대화창은 터미널과 같은 얼굴이라 «베타» 표지를 달지 않는다(두 보기를 오갈 때 머리줄이 달라지면 그게 곧 이질감이다).
@@ -1568,30 +1512,6 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
     if (v === reportedView) return;
     reportedView = v;
     try { window.dispatchEvent(new CustomEvent(SESSION_VIEW_EVENT, { detail: { id: target.id } })); } catch { /* noop */ }
-  }
-
-  /**
-   * 대화를 **터미널로 넘긴다** (#2055 · 고침 #4135).
-   *
-   *  ── 무엇이 막다른 길이었나 (원준님 실측 2026-09-25) ──
-   *  codex 세션의 기본은 대화창이고 그 pane 은 **셸**이다. 그런데 [보기 ▸ 터미널로 보기] 는 화면만 바꾸므로,
-   *  거기 친 말은 zsh 가 받는다 — 사람 눈엔 «명령이 코덱스로 안 간다» 로 보인다. 넘기는 길이 있긴 했는데
-   *  토스트가 «codex resume 01a0cf18… 으로 이어가세요» 라고 **잘린 id** 를 알려 줘서 칠 수가 없었다.
-   *  이제 서버가 놓아 준 뒤 그 명령을 pane 에 **직접 친다**(launched). 못 쳤으면 칠 수 있는 한 줄을 그대로 보여 준다.
-   */
-  async function handoffToTerminal(): Promise<void> {
-    try {
-      const r: any = await api('/api/ui/terminal/sessions/' + encodeURIComponent(target.id) + '/codex-chat/release', { method: 'POST' });
-      if (!r?.released) { toast('지금 대화창이 쥐고 있는 Codex 대화가 없습니다'); return; }
-      //  넘겼으면 **그 화면으로 데려간다** — 넘겨 놓고 대화창에 남겨 두면 사람이 어디로 가야 할지 모른다.
-      modeChosen = true; setMode('term');
-      toast(r.launched ? '터미널에서 이어집니다 — 이제 터미널에 친 말이 Codex 로 갑니다'
-        : '대화를 놓았습니다 — 터미널에서  ' + String(r.command || '') + '  를 실행하세요');
-      //  ⚠ 넘긴 뒤에는 **대화창이 그 대화를 쥐고 있지 않다.** 그런데 배달 판정은 아직 배포 기본값(app-server)을
-      //   보므로, 여기 입력칸에 쓰면 새 app-server 가 같은 스레드를 잡으려다 부딪힌다(codex 는 스레드당 writer 하나).
-      //   그 사실을 **적어 둔다** — 판정 자체를 세션 단위로 옮기는 일은 따로다(#4135 머리말).
-      view.setNote('이 대화는 이제 터미널이 이어갑니다 — 여기 말고 터미널에 쓰세요.');
-    } catch (e: any) { toast('넘기지 못했습니다 — ' + ((e && e.message) || e), true); }
   }
 
   /**
@@ -1665,8 +1585,6 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
   //  '연결 중…/연결됨'이 이 한 줄에 뜬다. 오리진·출처(source)를 둘 다 확인한다.
   const TERM_MSG = 'lively-term';
   let termReady = false;                       // 프레임이 첫 신호(상태)를 보냈나 — 그 전에 보낸 명령은 사라진다
-  //  #4135 — 프레임이 본 pane 의 정체(true=셸 · false=셸 아님 · null=모름). 셸 안내줄의 **거부권**이다.
-  let paneShell: boolean | null = null;
   let termQueue: Array<{ cmd: string; text?: string }> = [];
   let resumeAuto = false;                      // #1820 — 자동 복원을 이미 걸었나(한 화면에서 한 번만)
   // ── 자동복원 연쇄 상한 (#1820 후속 · 실측 2026-08-25 매니지드) ──────────────────────────────
@@ -1764,11 +1682,6 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
     if (termWarm && stCls === 'end') endTermWarm(true);
     termStatusEl.hidden = termHost.hidden || (!!termWarm && stCls !== 'err') || !termStatusEl.textContent;
     head.dataset.term = stCls || 'wait';
-    //  #4135 — 프레임이 «이 pane 에서 지금 무엇이 도는가» 를 함께 보낸다(tmux 가 말한 포그라운드 명령).
-    //   목록 행의 모드 값은 낡을 수 있어서(노드 스냅샷이 옛 번들이면 app-server 라고 말한다) 셸 안내줄이
-    //   멀쩡히 코덱스가 도는 터미널 위에 거짓 경고를 띄웠다(원준님 실측 2026-09-25). 이 값이 그걸 이긴다.
-    //  paneShell: true=셸 · false=셸이 아닌 것(코덱스 TUI 등) · null/없음=모름. 판정은 프레임이 한다(그쪽 지식이다).
-    if (m.paneShell === true || m.paneShell === false) { paneShell = m.paneShell; paintShellBar(); }
   };
   window.addEventListener('message', onTermMsg);
   //  #6197 — 휴대폰 앱(안드로이드 웹뷰 140+ · Capacitor SystemBars «native» + viewport-fit=cover)은 시스템 막대 밑까지 그리고, 막대 높이는
@@ -2008,10 +1921,8 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
     //   tui 가 아니면 «글자와 색» 엔 대화창 글자 크기뿐이고, 터미널 설정은 «터미널 설정» 단추로 연다.
     const termKids: (HTMLElement | null)[] = [
       hasTerm() ? (mode === 'term'
-        ? row(chatFirst() ? '대화로 보기' : '대화로 보기 (베타)', '', '대화로', () => { modeChosen = true; setMode('chat'); })
+        ? row('대화로 보기 (베타)', '', '대화로', () => { modeChosen = true; setMode('chat'); })
         : row('터미널로 보기', '', '터미널로', () => { modeChosen = true; setMode('term'); })) : null,
-      isBox() && target.owned && target.live && String(target.raw?.harness || '') === 'codex'
-        ? row('대화를 터미널로 넘기기', '', '넘기기', () => void handoffToTerminal()) : null,
       opts.openHref ? row(opts.solo ? '전체 화면으로 열기' : '새 창으로 열기', '', '열기 ↗',
         () => { window.open(hrefNow(opts.openHref!), '_blank', 'noopener'); }) : null,
       hasTerm() ? row('화면 복구', '', '복구', () => termAct('reconnect')) : null,
@@ -2691,11 +2602,8 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
         ? (tries.length ? '아직 중앙 기록이 없어요 — 그 컴퓨터의 세션은 턴이 끝날 때마다 기록이 올라와 여기 보여요. 지금 진행은 터미널로 보세요.'
           : '이 세션의 대화 id 를 아직 몰라요 — 첫 턴이 끝나면 중앙 기록으로 여기 보여요. 지금은 터미널로 보세요.')
         : null;
-      // codex app-server 세션(#2055)은 **여기가 말 거는 자리**다 — pane 은 셸이라 터미널로 보내면 사람이
-      //  말 걸 곳 없는 화면을 본다(실제로 그렇게 헤맸다). 그래서 이 경우만 문구도 버튼도 다르다.
       const msg = livKickoff() && notYet ? (canType() ? '리브가 워크스페이스를 맞추고 있어요 — 답하신 내용과 올려 주신 자료를 읽는 중이에요. 잠시만요.'
           : '리브가 워크스페이스를 살펴보다 멈췄어요 — 시작하다 걸렸을 수 있어요. 터미널로 보기에 그 이유가 있습니다.')
-        : chatFirst() && notYet && canType() ? '아직 주고받은 말이 없어요. 아래에 바로 말을 걸어 보세요.'
         : nodeMsg ? nodeMsg
         : !tries.length ? '이 세션의 대화 id 를 아직 몰라 여기서 읽을 수 없어요 — 첫 턴이 끝나면 중앙 기록으로 보입니다. 지금은 터미널로 보세요.'
         //  ⚠ 죽은 세션에 «찾지 못했어요» 로 끝내지 않는다(#1631) — 하네스가 죽어도 래퍼는 **그 pane 에 사유를 적고
@@ -2711,7 +2619,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
       //   세션에만 버튼을 뒀는데, 정작 그 안내가 필요한 것은 **죽은 세션**이다(래퍼가 사유를 pane 에 적어 두고
       //   세션은 살려 둔다 — catalog.ts). 말만 하고 길이 없으면 막다른 길이다.
       view.list.append(el('div', { class: 'livc-open sc-empty' }, el('p', { text: msg }),
-        hasTerm() && !chatFirst() ? el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: canType() ? '터미널로 보기' : '터미널에서 이유 보기', onclick: openTermChosen }) : null));
+        hasTerm() ? el('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: canType() ? '터미널로 보기' : '터미널에서 이유 보기', onclick: openTermChosen }) : null));
       paintState();
       // 라이브면 기록이 생기는 순간을 잡는다 — 박스는 파일, 노드는 중앙 기록(uuid 를 알 때만). 못 읽는 하네스면 기다려도 안 온다(폴링 X).
       if (canType() && !unreadable) { src = watch(); if (src) schedule(); }
@@ -3111,15 +3019,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
       if (r?.outbox_id) pd.obId = Number(r.outbox_id);
       //  #5835 — 넣는 사이에 사람이 거뒀다(말풍선은 이미 걷고 글은 입력칸에 돌려줬다) — 방금 생긴 큐 행을 거둔다. 첨부는 돌려준 글에 꼬리로 들어 있다.
       if (pd.cancelled) { onSent?.(); if (r?.outbox_id) await cancelLateRow(target.id, Number(r.outbox_id)); return; }
-      // #2055 — app-server 로 보내려다 실패해 종전 경로로 내려갔다. 조용히 접으면 "왜 느리지"의 원인을 아무도 모른다.
-      view.setNote(r?.fallback ? `대화 통로를 못 열어 터미널 경로로 보냈어요 — ${r.fallback}` : '');
-      // 도는 턴에 **얹었다**(새 턴이 아니다). 그러면 답은 하던 일에 이어 붙어 오므로, 새 턴을 기다리는 표시를
-      //  세우지 않는다 — 안 그러면 영영 안 오는 '내 차례'를 기다리는 화면이 된다.
-      if (r?.steered) pd.state.textContent = '하던 작업에 얹었어요 — 이어서 반영됩니다';
-      // app-server 는 아웃박스 행이 없다(프로토콜로 바로 갔다). 그래서 상태 줄이 **빈 채로** 남아 사람은
-      //  보냈는지조차 알 수 없었다(실측 신고 "큐된 상태의 메세지도 명확하게 안보이고"). 사실대로 적는다 —
-      //  이 줄은 답이 흐르기 시작하면(실시간 층의 status/delta) 지워진다.
-      else if (r?.transport === 'app-server') pd.state.textContent = '보냈어요 — 답을 기다리는 중…';
+      view.setNote('');
       if (!caps().read) {   // 큐엔 들어갔지만(배달자가 전달) 답은 여기 안 온다(파서 전) — 도는 척 두지 않고 그 자리에 말한다
         dropPending(pd);
         pd.state.textContent = ''; running = false; view.settle(pd.t); view.busy(false);
@@ -3129,10 +3029,9 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
         else if (composeHeld) takeTermAfterHeld(null);   // #5809 — 쓰는 중이라 붙들어 둔 판에서 보냈다
         return;
       }
-      // ⚠ 이 말은 **정말 다른 컴퓨터일 때만** 맞다. app-server 세션은 여기서 도는데 게이트웨이 박스가 노드로도
-      //  등록돼 있으면 노드 좌표가 붙어(같은 함정) 방금 보낸 말이 "그 컴퓨터로 전달했어요"로 덮였다(실측).
+      // ⚠ 이 말은 **정말 다른 컴퓨터일 때만** 맞다.
       //  #5620 — 큐에 들어갔으면(queued) 그 컴퓨터로 간 것이 아니다 — 그때는 큐의 상태 줄(syncOutbox)이 사실을 말한다.
-      if (remoteNode() && !chatFirst() && !r?.queued) pd.state.textContent = '그 컴퓨터로 전달했어요 — 답은 턴이 끝나면 중앙 기록으로 여기 보여요.';   // 노드 세션(#1744): 큐 없이 곧장 넣었다
+      if (remoteNode() && !r?.queued) pd.state.textContent = '그 컴퓨터로 전달했어요 — 답은 턴이 끝나면 중앙 기록으로 여기 보여요.';   // 노드 세션(#1744): 큐 없이 곧장 넣었다
       // 어디를 지켜볼까 — 박스 파일, 노드면 중앙 기록(uuid 를 알 때만; 모르면 update() 가 가져올 때). ⚠ 노드에 박스 경로를 걸면 409 반복.
       if (!src) src = remoteNode() ? logSrc() : { kind: 'box', id: target.id };   // src 가 이미 정해졌으면 그대로(위 watch 주석)
       if (src) schedule();
@@ -3203,7 +3102,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
     view.input.dispatchEvent(new Event('input'));
   }
   /** 아직 안 들어간 내 말을 거둔다. 돌려주는 값 = 거둔 것이 있나(있으면 대화창의 Esc 는 여기서 끝난다 — 도는 턴은 다음 Esc 가 멈춘다). */
-  async function cancelUndelivered(from: 'chat' | 'term'): Promise<boolean> {
+  async function cancelUndelivered(from: 'chat' | 'term', by?: string): Promise<boolean> {
     if (destroyed) return false;
     const cand = cancellable();
     //  거두는 요청이 이미 나가 있다(Esc 를 연달아 눌렀다) — 이 Esc 도 그 거두기로 친다. 여기서 거짓을 주면 멈춤 길이 pane 에 Escape 를
@@ -3228,7 +3127,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
       }
       //  이미 친 말이면 Escape 도 보낸다 — 그새 제출됐으면 그 턴을 끊는다(입력칸에만 있으면 아무 일도 없다). 안 친 말엔 보내지 않는다:
       //   뜨는 중인 하네스의 신뢰·로그인 창에 Escape 가 가면 그 창이 닫힌다.
-      if (from === 'chat' && typedN && canKeys()) await sendKey('interrupt', true);
+      if (from === 'chat' && typedN && canKeys()) await sendKey('interrupt', true, by);
     }
     if (!n) return false;
     void syncOutbox();
@@ -3239,36 +3138,19 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
     }
     return true;
   }
-  /** 돌던 턴을 멈춘다. app-server 세션(#2055)은 tmux 키가 아니라 **그 런타임**에 직접 말한다 —
-   *  그 세션의 pane 은 셸이라 Esc 를 받을 곳이 없다(키를 보내면 셸이 먹고 턴은 계속 돈다).
-   *  런타임이 없다고 하면(이미 넘겼거나 게이트웨이가 재기동됐다) 종전 키 경로로 내려간다. */
-  async function stopTurn(): Promise<void> {
+  /** 돌던 턴을 멈춘다. */
+  async function stopTurn(by: string): Promise<void> {
     //  #5835 — 아직 AI 에게 안 들어간 내 말이 있으면 Esc·멈춤은 **그 말을 거두는 것**이다(Claude Code 도 Esc 가 대기 중인 말부터 입력칸으로 되돌린다).
     //   종전엔 여기서 pane 에 Escape 만 보냈다 — 하네스가 아직 뜨는 중이면 그 키는 갈 곳이 없고, 큐는 그대로라 말은 결국 들어갔다.
-    if (await cancelUndelivered('chat')) return;
-    //  #2439 — 대화 런타임 세션(claude·grok…)은 **하네스 무관 통로**로 멈춘다.
-    //  ⚠ interrupted:false 면 그냥 넘어간다 — 멈춘 척하지 않는다. 아래 키 경로가 이어받고,
-    //   그것도 안 되면 «멈출 턴이 없어요» 로 사실을 말한다(죽은 버튼보다 낫다).
-    if (String(target.raw?.runtimeMode || '') === 'chat') {
-      try {
-        const r = await api(`/api/ui/terminal/sessions/${encodeURIComponent(target.id)}/events/interrupt`, { method: 'POST', body: '{}' }) as { interrupted?: boolean };
-        if (r?.interrupted) { view.setNote('멈춤을 보냈어요.'); window.setTimeout(() => { if (!destroyed) view.setNote(''); }, 2500); return; }
-      } catch { /* 아래 경로로 */ }
-    }
-    if (chatFirst()) {
-      try {
-        const r = await api(`/api/ui/terminal/sessions/${encodeURIComponent(target.id)}/codex-chat/interrupt`, { method: 'POST', body: '{}' }) as { interrupted?: boolean };
-        if (r?.interrupted) { view.setNote('멈춤을 보냈어요.'); window.setTimeout(() => { if (!destroyed) view.setNote(''); }, 2500); return; }
-      } catch { /* 아래 키 경로로 */ }
-    }
-    if (canKeys()) { await sendKey('interrupt'); return; }
+    if (await cancelUndelivered('chat', by)) return;
+    if (canKeys()) { await sendKey('interrupt', false, by); return; }
     view.setNote('멈출 턴이 없어요.');
     window.setTimeout(() => { if (!destroyed) view.setNote(''); }, 2500);
   }
   // 동작(승인·거부·중단)을 보낸다 — 어느 키인지는 서버의 하네스 어댑터가 정한다(#1746). 대신 못 누르는 하네스면 서버가 409 로 말한다.
-  async function sendKey(action: 'approve' | 'deny' | 'interrupt', quiet = false): Promise<void> {
+  async function sendKey(action: 'approve' | 'deny' | 'interrupt', quiet = false, by?: string): Promise<void> {
     try {
-      await api(`/api/ui/terminal/sessions/${encodeURIComponent(target.id)}/keys`, { method: 'POST', body: JSON.stringify({ action }) });
+      await api(`/api/ui/terminal/sessions/${encodeURIComponent(target.id)}/keys`, { method: 'POST', body: JSON.stringify({ action, by }) });
       if (quiet) return;
       view.setNote(action === 'interrupt' ? '멈춤을 보냈어요.' : action === 'deny' ? '질문을 취소했어요.' : '기본 답을 골랐어요.');
       window.setTimeout(() => { if (!destroyed) view.setNote(''); }, 2500);
@@ -3302,11 +3184,10 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
   const REVIVE_TRUST_MS = 30_000;
   const aliveRow = (t: SessionChatTarget): SessionChatTarget =>
     ({ ...t, alive: true, stateKey: 'idle', raw: { ...(t.raw || {}), restorable: false, endNote: null, observed: true } });
-  /** #6165 이 화면이 새 id 를 그 자리에서 이어받을 수 있나 — 겉을 맞춰 줄 호출자가 있고(onRekeyed), 세션 id 에 묶어 세운 층이 없다.
-   *  Codex 실시간 층(live) · 작업 도크(tasksDock)는 세울 때의 세션 id 로 서버 통로를 연다 — 그 화면은 종전대로 옮겨 가 새로 세운다. */
+  /** #6165 이 화면이 새 id 를 그 자리에서 이어받을 수 있나 — 겉을 맞춰 줄 호출자가 있다(onRekeyed). */
   const adoptableHere = (): boolean => !!opts.onRekeyed && inPlaceOk();
-  /** 이 화면이 다시 만들어지지 않고 되살아난 세션을 이어 갈 수 있나 — 세션 id 에 묶어 세운 층이 없고 화면이 살아 있다. */
-  const inPlaceOk = (): boolean => !live && !tasksDock && !destroyed;
+  /** 이 화면이 다시 만들어지지 않고 되살아난 세션을 이어 갈 수 있나. */
+  const inPlaceOk = (): boolean => !destroyed;
   //  #6165 — 이어받기 전에 그려 둔 중앙 기록의 자리. 새 세션의 박스 경로가 «그 컴퓨터 것»(409 node)이라고 답해 중앙 기록으로 물러날 때,
   //   같은 기록이면 처음(0)부터가 아니라 여기서 잇는다(poll) — 처음부터 다시 읽으면 화면의 대화가 한 벌 더 선다.
   let adoptedLog: { src: Source; to: number } | null = null;
@@ -3763,9 +3644,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
       src = { kind: 'box', id: target.id }; missing = 0; fails = 0;
     }
     nodeHint = null;   // 옛 컴퓨터의 기록 자리다(logSrc 가 이 값을 본다)
-    //  세션 상태 통로와 거기 묶인 층(Codex 실시간 · 작업 도크)은 옛 자리를 보고 있다 — 걷으면 아래 applyRow 가 필요한 층만 다시 세운다.
-    live?.destroy(); live = null; liveWaiting = 0;
-    tasksDock?.destroy(); tasksDock = null;
+    //  세션 상태 통로는 옛 자리를 보고 있다 — 새 id 로 다시 건다.
     offEvents(); offEvents = onSessionEvents(target.id, onSessEvent, { anchor: wrap }); watchLive = false;
     view.setNote(''); view.setFooter(null);
     reviveInPlace(stay ? null : pending.find((p) => p.obId && !p.settled && !p.cancelled) ?? null, !stay);   // 바꾸는 사이에 보낸 말이 있으면 그 말이 들어간 뒤 터미널로
@@ -3796,190 +3675,11 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
     const close = anchoredPopover(moreBtn, panel);   // 목차는 [⋯] 안으로 들어갔다 — 앵커도 그 버튼이다
   }
 
-  // codex app-server 세션의 **실시간 층**(#2055) — 승인·타이핑·사용량. 완성된 대화는 종전대로 파일 폴링이 그린다.
-  //  승인이 여기 안 뜨면 서버는 기본값(거부)으로 닫아 codex 가 아무 명령도 못 돌린다 — 이 층이 없으면 대화가 성립하지 않는다.
-  // ★ 로그인 관문 — **세션을 여는 순간** 알려준다(#2055, 2026-08-27 사용자 신고).
-  //
-  //  신고 그대로: 「매니지드에서 코덱스 세션 만들어봤는데 로그인 하라는 안내도 없고 이거 뭐 어쩌라는거야」.
-  //  맞는 지적이다. 그 전에 우리가 고친 건 «턴이 401 로 죽으면 이유를 말한다» 였는데, 그건 **사람이 한 번
-  //  헛수고한 뒤에야** 뜬다. 로그인 여부는 보내기 전에 알 수 있는 사실이므로 그때 말해야 한다.
-  //
-  //  ⚠ loggedIn 이 **null(모름)이면 아무 말도 안 한다** — 코어의 교리와 같다(profiles.ts AiLoginCheck):
-  //   모르면서 «미로그인» 이라고 하면 **로그인한 사람을 막는다**. 이건 관문이 아니라 안내이므로,
-  //   조회가 실패해도 조용히 넘어가고 사람은 그대로 보낼 수 있다.
-  let gateShown = false;
-  async function loginGate(): Promise<void> {
-    if (gateShown || destroyed) return;
-    gateShown = true;
-    let c: { loggedIn?: boolean | null; label?: string; steps?: string[] } | null = null;
-    try { c = await api('/api/ui/me/ai-accounts/check', { method: 'POST', body: JSON.stringify({ harness: 'codex' }) }); }
-    catch { return; }                                  // 못 물었으면 침묵 — 사람을 막지 않는다
-    if (!c || c.loggedIn !== false || destroyed) return;
-    const label = c.label || '코덱스';
-
-    // ★ 로그인을 **이 자리에서** 끝낸다(#2055 후속, 2026-08-28 지시).
-    //  종전엔 «로그인 세션을 만들고 그 터미널을 새 탭»(앱에서는 **새 창**)이었다. 사람이 실제로 할 일은
-    //  «주소를 열고 코드를 넣는 것» 뿐인데 그걸 하려고 터미널을 통째로 봤다 — 맥락도 끊긴다.
-    //  이제 서버가 로그인 명령을 멤버 자리에서 돌리고 주소·코드만 준다(ai-login-flow.ts).
-    const box = el('div', { class: 'cxl-gate' });
-    const title = el('div', { class: 'cxl-gate-t', text: label + ' 에 로그인되어 있지 않습니다' });
-    const desc = el('div', { class: 'cxl-gate-d', text: '지금 보내면 답이 오지 않습니다 — 여기서 로그인하세요.' });
-    const body = el('div', { class: 'cxl-gate-body' });
-    box.append(title, desc, body);
-    liveDock.prepend(box);
-
-    /** 눌러서 복사되는 값 한 줄 — 주소도 코드도 같은 모양으로 준다(사람이 옮겨 적을 일이 없게). */
-    const copyRow = (labelText: string, value: string, href?: string): HTMLElement => {
-      const v = el('code', { class: 'cxl-gate-v', text: value, title: '눌러서 복사' });
-      v.onclick = (): void => { void navigator.clipboard?.writeText(value).then(() => toast('복사했어요')); };
-      const row = el('div', { class: 'cxl-gate-row' }, el('span', { class: 'cxl-gate-k', text: labelText }), v);
-      if (href) row.append(el('a', { class: 'btn btn-sm', href, target: '_blank', rel: 'noopener', text: '열기' }));
-      return row;
-    };
-
-    let stop = false;
-    const cleanup = (): void => { stop = true; };
-    let pasted = false;
-    //  ⚠ 주소가 영영 안 나올 수 있다(러너가 그 자리에서 못 떴다·자격 파일이 안 열린다). 그때 종전 판은 «로그인
-    //   절차를 시작하는 중이에요…» 를 **영원히** 보여 줬다 — 사람에겐 그냥 «눌러도 반응이 없다» 이다.
-    //   그래서 상한을 둔다. 상한은 codex 가 주소를 찍기까지의 실측(1초 안쪽)보다 한참 넉넉하다.
-    const STALL_MS = 30_000;
-    const startedAt = Date.now();
-    async function tick(): Promise<void> {
-      if (stop || destroyed) return;
-      let st: any = null;
-      try { st = await api('/api/ui/me/ai-login/state?harness=codex'); } catch { /* 잠깐 못 물었다 — 다음 틱에 */ }
-      if (!st?.url && st?.loggedIn !== true && st?.step !== 'failed' && Date.now() - startedAt > STALL_MS) {
-        cleanup();
-        body.replaceChildren(
-          el('div', { class: 'cxl-gate-d', text: '로그인 주소가 오지 않았어요. 이 자리에서는 못 하니 터미널에서 아래대로 해 주세요.' }),
-          ...(c?.steps || []).slice(0, 3).map((x: string) => el('div', { class: 'cxl-gate-s', text: x })),
-          retryBtn());
-        return;
-      }
-      if (st?.loggedIn === true) {
-        cleanup();
-        body.replaceChildren(el('div', { class: 'cxl-gate-d', text: '로그인이 끝났어요 — 이제 보내시면 됩니다.' }));
-        title.textContent = label + ' 로그인 완료';
-        setTimeout(() => box.remove(), 4000);
-        void api('/api/ui/me/ai-login/cancel', { method: 'POST', body: JSON.stringify({ harness: 'codex' }) }).catch(() => {});
-        return;
-      }
-      if (st?.step === 'failed') {
-        body.replaceChildren(el('div', { class: 'cxl-gate-d', text: String(st.error || '로그인이 실패했어요.') }), retryBtn());
-        return;                                        // 폴링을 멈춘다 — 사람이 다시 누를 때까지
-      }
-      if (st?.url) {
-        const rows: HTMLElement[] = [copyRow('주소', st.url, st.url)];
-        if (st.code) rows.push(copyRow('일회용 코드', st.code));
-        rows.push(el('div', { class: 'cxl-gate-s', text: st.code
-          ? '주소를 열고 위 코드를 넣으면 끝납니다 — 끝나면 이 카드가 스스로 사라져요.'
-          : '주소를 열고 로그인하세요 — 끝나면 이 카드가 스스로 사라져요.' }));
-        if (st.needsPaste && !pasted) rows.push(pasteRow());
-        body.replaceChildren(...rows);
-      } else if (!body.childElementCount) {
-        body.replaceChildren(el('div', { class: 'cxl-gate-s', text: '로그인 절차를 시작하는 중이에요…' }));
-      }
-      setTimeout(() => { void tick(); }, 2000);
-    }
-    /** claude 처럼 **코드를 되받아야** 하는 하네스 — 그 입력칸(지금은 codex 라 안 쓰이지만 통로는 같다). */
-    function pasteRow(): HTMLElement {
-      const inp = el('input', { class: 'input', type: 'text', placeholder: '브라우저에서 받은 코드' }) as HTMLInputElement;
-      const ok = el('button', { class: 'btn btn-sm btn-primary', text: '넣기' }) as HTMLButtonElement;
-      ok.onclick = async (): Promise<void> => {
-        const v = inp.value.trim(); if (!v) return;
-        ok.disabled = true;
-        try { await api('/api/ui/me/ai-login/paste', { method: 'POST', body: JSON.stringify({ harness: 'codex', code: v }) }); pasted = true; toast('코드를 넣었어요'); }
-        catch (e) { toast('코드를 넣지 못했어요 — ' + ((e as Error)?.message || e), true); ok.disabled = false; }
-      };
-      return el('div', { class: 'cxl-gate-row' }, inp, ok);
-    }
-    function retryBtn(): HTMLElement {
-      const b = el('button', { class: 'btn btn-sm', text: '다시 시도' }) as HTMLButtonElement;
-      b.onclick = (): void => { b.disabled = true; void begin(true); };
-      return b;
-    }
-    async function begin(restart?: boolean): Promise<void> {
-      stop = false; pasted = false;
-      body.replaceChildren(el('div', { class: 'cxl-gate-s', text: '로그인 절차를 시작하는 중이에요…' }));
-      //  ⚠ 다시 시도는 **새로** 띄운다 — 사람이 브라우저에서 막히면(예: ChatGPT 의 «장치 코드 인증» 이 꺼져 있음)
-      //   그 코드는 거기서 죽는데 우리 프로세스는 15분을 더 기다린다. 그대로 두면 죽은 코드를 다시 보여 준다.
-      try { await api('/api/ui/me/ai-login/start', { method: 'POST', body: JSON.stringify({ harness: 'codex', restart: restart === true }) }); }
-      catch (e) {
-        // 시작조차 못 했다 — 종전 안내(터미널 절차)로 정직하게 내려간다. 막다른 카드로 두지 않는다.
-        body.replaceChildren(el('div', { class: 'cxl-gate-d', text: '여기서 바로 로그인할 수 없어요 — ' + ((e as Error)?.message || e) }),
-          ...(c?.steps || []).slice(0, 3).map((x) => el('div', { class: 'cxl-gate-s', text: x })));
-        return;
-      }
-      void tick();
-    }
-    void begin();
-  }
-
-  let live: CodexLive | null = null;
-  /**
-   * #2439 ③ — 작업 도크를 붙인다(백그라운드 셸·서브에이전트).
-   *
-   *  ⚠ **chat 런타임 세션에서만** 연다. terminal 모드 세션은 그 이벤트가 애초에 안 온다(대화 파일에
-   *   없고 TUI 는 밖으로 안 낸다) — 올 것이 없는 SSE 를 세션마다 여는 것은 서버·브라우저 양쪽 낭비다.
-   *  구 서버 행엔 runtimeMode 가 없다 → terminal 로 본다(무회귀).
-   */
-  function ensureTasksDock(): void {
-    if (tasksDock || destroyed) return;
-    if (String(target.raw?.runtimeMode || '') !== 'chat') return;
-    //  ★ 입력칸을 함께 넘긴다 — 슬래시 자동완성이 붙을 자리다(터미널의 `/` 목록에 해당).
-    tasksDock = mountSessionTasks(liveDock, {
-      sessionId: target.id, input: view.input,
-      anchor: wrap,   // #5398 — 이 세션 화면이 안 보이면(숨은 탭 · 셸이 숨긴 세션) 상태 통로를 끊어 둔다
-      //  서버가 «이 하네스는 웹에서 이건 못 한다» 를 실어 준다(coverage 표) — 화면이 그걸 그대로 말한다.
-      terminalOnly: (target.raw as any)?.terminalOnly ?? [],
-      //  ★ **승인은 한 층만 그린다.** codex 는 자기 실시간 층(mountCodexLive)이 이미 승인 카드를
-      //   그리고, codex 런타임은 같은 사건을 일반 버스로도 흘린다(#2439). 둘 다 그리면 한 번의
-      //   승인에 **카드가 두 장** 뜨고, 하나를 누르면 남은 하나가 답할 수 없는 유령으로 남는다.
-      //   ⚠ 언젠가 codex 도 이 표면으로 옮겨야 한다 — 그때 이 줄을 지운다(그전엔 도는 것을 흔들지 않는다).
-      drawAsks: !chatFirst(),
-    });
-  }
-
-  function ensureLive(): void {
-    // ⚠ 열 때 세션 행에 chatMode 가 아직 없을 수 있다(방금 만든 세션 — 목록 갱신이 나중에 실어 준다).
-    //  그때 한 번만 보고 말면 그 세션은 **영원히 승인을 못 받는다**. 그래서 update() 도 이 문을 두드린다.
-    if (live || !chatFirst() || destroyed) return;
-    void loginGate();
-    live = mountCodexLive({
-      sessionId: target.id, view, dock: liveDock,
-      anchor: wrap,   // #5398 — 이 세션 화면이 안 보이면 실시간 층의 스트림도 끊어 둔다(다시 보이면 hello 로 따라잡는다)
-      liveTurn: () => cur?.t ?? null,
-      poke: () => pokePoll(),
-      onSettled: () => {
-        // 런타임이 "턴 끝" 이라고 했다 — 파일의 마감 줄을 기다리지 않는다(멈춤은 그 줄이 늦거나 안 온다).
-        if (!running) return;                    // 이미 마감했다(중복 호출은 조용히 무시 — 재접속마다 hello 가 온다)
-        running = false;
-        if (cur) view.settle(cur.t);
-        view.busy(false);
-        paintState();
-        pokePoll();                    // 마지막 조각이 파일에 떨어졌을 수 있다 — 지금 읽어 온다
-      },
-      onState: (st) => {
-        liveWaiting = st.waiting;
-        // 서버가 '돈다'고 말하면 파일보다 먼저 그 사실을 화면에 세운다(파일은 항목이 끝나야 자란다).
-        //  ⚠ 반대(끝났다)는 여기서 단정하지 않는다 — 마감은 대화 파일의 turn_duration 이 쥔다(두 곳에서 마감하면 어긋난다).
-        // ⚠ cur 이 없어도(새로고침 직후·기록을 아직 못 읽은 창) **busy 는 세운다** — 그게 멈춤 버튼이 뜨는 조건이다.
-        //  종전엔 cur 이 있을 때만 세워, 창을 새로 연 사람은 도는 턴을 멈출 방법이 없었다.
-        if (st.running && !running) { running = true; if (cur) view.running(cur.t); view.busy(true); }
-        paintState();
-      },
-    });
-  }
-  ensureLive();
-  ensureTasksDock();
-
   //  ── 대화 파일 통보(#3699) ──────────────────────────────────────────────────────
   //  되묻기(폴링)를 밀어주기로 바꾸는 자리. 서버의 감시자가 «오프셋 N 까지 자랐다» 를 보내면 그 자리에서
   //   한 번 읽는다 — 내용은 안 실려 온다(대화의 정본은 파일이다. 두 곳에서 그리면 같은 말이 두 번 뜬다).
   //  ⚠ **하네스·모드를 안 가리고 연다.** 폴링이 노드를 갉는 주범이 바로 터미널 모드로 열어 둔 박스
-  //   세션이고(#3656 이 그 절반만 덜어냈다), 그 세션엔 작업 도크(runtimeMode==='chat')가 안 붙는다.
-  //   연결은 세션당 한 벌이라(session-events.ts) 도크와 함께 열려도 소켓은 하나다.
+  //   세션이다(#3656 이 그 절반만 덜어냈다).
   //  #5398 — 이 화면이 안 보이면(숨은 탭 · 셸이 숨긴 세션) 연결을 끊어 둔다(session-events.ts ★). 다시 붙는 순간 서버가
   //   감시 상태(transcript.watch)를 첫머리에 다시 준다 — 아래가 그것을 «끊긴 동안 자란 것을 지금 따라잡는다» 로 읽는다.
   const onSessEvent = (ev: unknown): void => {
@@ -4008,8 +3708,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
   //  #6706 — 도는 자리도 같다: 안 보이는 동안은 묻지 않으므로 다시 보일 때 한 번 묻는다.
   const shownWatch = watchShown(wrap, (shown) => { if (shown) { pokePoll(); void askPlace(); } });
 
-  // 기본 화면 — 코덱스를 포함해 터미널이 기본이다. Codex app-server는 대화·승인 층을 계속 제공하되,
-  //  사용자가 보는 첫 화면을 대화로 강제하지 않는다. 나머지 대화 런타임·화면이 대화를 요청한 자리의 예외는 chatHome()에 둔다.
+  // 기본 화면 — 터미널이 기본이다. 예외(화면이 대화를 요청한 자리)는 chatHome()에 둔다.
   //  ★ #3847 — **«모른다» 는 세션은 터미널로 열지 않는다.** 매니지드 중계가 tmux 를 못 보면 서버는 DB desired
   //   행을 observed:false 로 내보낸다(#2544 — «죽었다» 가 아니라 «모른다»). 그 행엔 restorable 이 없어 이 화면은
   //   «살아 있다» 로 읽고 터미널을 얹었고, 프레임은 곧 «중단됨» 배너를 띄웠다 — 사람이 본 것은 그 배너뿐이었다.
@@ -4056,9 +3755,9 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
       goneByFrame = l.gone; listSawGone = l.listSaw;
     }
     head.dataset.sid = t.id;   // #3784 우클릭 메뉴가 읽는 세션 id — 겉(머리줄)이 다른 세션으로 바뀌면 같이 바뀐다
-    if (!hcat && t.raw?.harness) { void runCatalogAt(remoteNodeOf(t.node) || '').then((hs) => { hcat = findHarness(hs, String(t.raw.harness)); paintRun(); }); }
+    //  #6520 — AI 는 이 세션이 도는 채로 바뀔 수 있다(다른 창 · 다른 기기에서 골랐다). 행이 말하는 AI 와 다르면 다시 읽는다.
+    if (t.raw?.harness && hcat?.key !== String(t.raw.harness)) { void runCatalogAt(remoteNodeOf(t.node) || '').then((hs) => { hcat = findHarness(hs, String(target.raw?.harness || t.raw.harness)); paintRun(); }); }
     paintRun();                                 // 세션이 끝나면 드롭다운은 물러나고 사실 표시(칩)만 남는다
-    paintShellBar();                            // #4135 — 열 때는 행이 얇아 «pane 이 셸인가» 를 몰랐을 수 있다(방금 만든 세션)
     if (t.label && !idLabel(t.label)) { titleText = t.label; titleHuman = t.raw?.labelSource === 'human'; }
     paintTitle();                               // pane 이름은 턴마다 바뀌고, 살아있음·소유가 바뀌면 '고칠 수 있는 이름'인지도 바뀐다
     paintState();
@@ -4075,19 +3774,10 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
     //   schedule() 이 죽은 세션에서 멈추므로 **여기서** 다시 켜 준다. 이 한 줄이 없으면 그 화면은 영영
     //   멈춘 채로 남는다 — 404 를 줄이려다 화면을 얼리는 것은 더 나쁜 교환이다.
     if (wasDead && !dead() && !pollTimer && src) schedule();
-    // #2055 — 열 때는 없던 chatMode 가 지금 왔을 수 있다(방금 만든 세션). 실시간 층을 그때 붙이고,
-    //  사람이 아직 보기를 직접 고르지 않았다면 기본 화면도 그때 대화로 바꾼다(고른 뒤엔 건드리지 않는다).
-    const hadLive = !!live;
-    ensureLive();
-    ensureTasksDock();   // 열 때는 행이 얇아 runtimeMode 를 몰랐을 수 있다(방금 만든 세션)
-    if (!hadLive && live && !modeChosen && mode === 'term' && chatHome()) setMode('chat');
-    //  ★ #2439 — 열 때는 행이 얇아 runtimeMode 를 몰랐을 수 있다(방금 만든 세션). 그 값이 지금 왔고
-    //   대화가 본자리라면 그때 대화로 옮긴다(사람이 직접 고른 뒤에는 건드리지 않는다).
+    //  이름은 목록이 나중에 실어 올 수 있다(옛 킥오프 세션) — 대화가 본자리면 그때 대화로 옮긴다(사람이 직접 고른 뒤에는 건드리지 않는다).
     if (!modeChosen && mode === 'term' && chatHome()) setMode('chat');
-    // 반대 방향도 마감한다 — 위 추정(모르면 codex=대화)이 틀린 배포(tmux 로 끈 곳)에서는 행이 오는 즉시 터미널로.
-    //  ⚠ 단 **대화 런타임 세션은 예외**다. chatMode 는 'tmux' 여도 대화는 stream-json 이 쥔다 —
-    //   여기서 되돌리면 위 줄과 서로 밀치며 화면이 깜빡인다.
-    //  ⚠ 이 줄은 «틀린 추정을 마감한다» 말고 **한 틱 blip 에서 스스로 빠져나오는 유일한 출구**이기도 하다
+    // 반대 방향 — 터미널이 본자리인데 대화에 내려앉아 있으면 되돌린다.
+    //  ⚠ 이 줄은 **한 틱 blip 에서 스스로 빠져나오는 유일한 출구**다
     //   (2026-09-08): 마운트 순간 행이 잠깐 «중단됨»이면 위 setMode 가 조용히 대화로 내렸는데, hasTerm() 이
     //   얼어 있던 종전엔 여기도 함께 막혀 그 탭이 영영 갇혔다. 이제 행이 건강해지는 다음 폴링에 돌아온다.
     //  ⚠ #3847 — 다만 프레임이 «박스 없음» 을 **두 번** 말한 뒤에는 자동으로 되돌리지 않는다(termGoneN 머리말).
@@ -4101,7 +3791,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
     //   #6458 — 입력칸에 쓰는 중이면 넘기지 않는다(말을 보낸 뒤 넘기는 갈래 · 숨겨 붙인 판을 끝내는 갈래와 같은 규칙). 넘기면 대화창이 숨으며
     //   입력칸이 초점을 잃어 아이폰 자판이 내려간다. 다 쓰고 보내거나 비우면 다음 목록 갱신이 넘긴다.
     const composingNow = document.activeElement === view.input && !!view.input.value.trim();
-    if (!composingNow && !moving() && !goneByFrame && !termWarm && !reviving && !yieldTerm && !modeChosen && termGoneN < 2 && mode === 'chat' && !chatHome() && String(target.raw?.chatMode || '') === 'tmux' && hasTerm()) setMode('term');
+    if (!composingNow && !moving() && !goneByFrame && !termWarm && !reviving && !yieldTerm && !modeChosen && termGoneN < 2 && mode === 'chat' && !chatHome() && hasTerm()) setMode('term');
     // 노드 세션(#1744) — 열 때는 대화 uuid 를 몰랐는데 목록 갱신이 가져왔다(행 claudeSessionId·logId): 이제 중앙 기록을 연다.
     //  같은 세션인데 uuid 가 바뀌었으면(/clear·압축) 새 기록으로 갈아탄다.
     const ls = logSrc();
@@ -4126,7 +3816,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
     reshown() { reshown(); },
     revivedHere() { return !destroyed && revivedAt > 0 && Date.now() - revivedAt < REVIVE_TRUST_MS && !goneByFrame; },
     destroy() { destroyed = true; if (termFrame) noteAsk(target.id, null); window.clearTimeout(placeTimer); if (termHold !== null) clearTimeout(termHold); endTermWarm(false); offSessInput(); if (pollTimer) clearTimeout(pollTimer); olderAuto.destroy(); stopWatchOutbox(); offEvents(); shownWatch.stop(); offViewers(); offAppDoor?.(); wideMq?.removeEventListener('change', placeHead);
-    phoneHeadMq.removeEventListener('change', placeHead); duoClose?.(); live?.destroy(); tasksDock?.destroy(); window.removeEventListener('message', onTermMsg); window.removeEventListener('resize', syncTermSafeArea); view.destroy(); },
+    phoneHeadMq.removeEventListener('change', placeHead); duoClose?.(); window.removeEventListener('message', onTermMsg); window.removeEventListener('resize', syncTermSafeArea); view.destroy(); },
   };
 }
 

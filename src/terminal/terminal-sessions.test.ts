@@ -770,33 +770,19 @@ const ok2 = (cond: boolean, name: string): void => { if (!cond) { console.error(
   ok2(harnessLoginArgv("nope") === null, "E10 모르는 하네스는 로그인 명령을 만들지 않는다");
 }
 
-// ── 행이 세션 모드를 **끝까지** 나른다 (#2439, 2026-09-01) ────────────────────────
-//  ⚠ 이 값을 두 번이나 엉뚱한 자리에 놓아 응답에서 사라졌다: ① tmuxDesired 안 ② 중간 객체.
-//   collectSessions 의 `rows.push` 는 필드를 **하나씩 골라** 담으므로, 위에서 만들어 둔 값이라도
-//   거기 안 적으면 조용히 없어진다(실측: 386행 중 0행만 값을 가졌고 화면은 계속 터미널로 열렸다).
-//   그래서 «tmux 옵션 → LIST_FMT → 구조분해 → 중간 객체 → rows.push» 다섯 자리를 한 줄로 묶어 둔다.
-t("[#2439] runtimeChoice 가 tmux 옵션에서 rows.push 까지 이어진다", () => {
+// ── 행이 세션 표식을 **끝까지** 나른다 (#2439 · #4135) ────────────────────────
+//  collectSessions 의 `rows.push` · `sessions.push` 는 필드를 하나씩 골라 담는다 — 한 자리만 빠져도 배달이 «표식 없음» 으로 읽어
+//   멀쩡한 codex 세션을 없앤 대화 모드 세션으로 오인한다(legacy-chat-session.ts). 그래서 다섯 자리를 한 줄로 묶어 둔다.
+t("세션 표식(@box_runtime)이 tmux 옵션에서 최종 행까지 이어진다", () => {
   const here = new URL(".", import.meta.url).pathname.replace(/\/dist\//, "/src/");
   const src = readFileSync(join(here, "sessions.ts"), "utf8");
-  const fmt = readFileSync(join(here, "tmux-exec.ts"), "utf8");
-  assert.match(fmt, /#\{@box_runtime\}/, "LIST_FMT 가 그 옵션을 읽는다");
+  assert.match(readFileSync(join(here, "tmux-exec.ts"), "utf8"), /#\{@box_runtime\}/, "LIST_FMT 가 그 옵션을 읽는다");
   assert.match(src, /runtimeRaw, \.\.\.labelParts/, "구조분해가 라벨 앞에서 받는다");
-  assert.match(src, /runtimeChoice: runtimeRaw === "chat"/, "중간 객체가 우리 낱말로 옮긴다");
-  assert.match(src, /runtimeChoice: p\.runtimeChoice/, "★ rows.push 가 그것을 실제로 담는다");
-  //  #3892 — 표식 목록이 한 벌(session-meta-heal.ts)로 옮겨졌다: 옵션 이름은 그 빌더에, 생성은 그 빌더에 모드를 넘긴다.
-  const heal = readFileSync(join(here, "session-meta-heal.ts"), "utf8");
-  assert.match(heal, /"@box_runtime", v\.runtime/, "표식 목록이 그 옵션을 박는다");
-  //  ★ #4135 — 그 표식을 **codex 모드도 나눠 쓴다**("chat" | "terminal" | "app-server"). 그래서 목록 파서가
-  //   원시값을 그대로 올리고(runtimeRaw), 생성은 두 축의 값을 한 자리에서 정해 표식 목록에 넘긴다.
-  //   원시값을 안 올리면 codex 모드가 세 낱말로 접혀 사라지고, 판정이 다시 «배포 기본 추측» 으로 돌아간다(#3982 의 뿌리).
-  assert.match(src, /runtimeRaw: runtimeRaw \|\| ""/, "중간 객체가 표식 원시값을 그대로 올린다");
-  assert.match(src, /runtimeRaw: p\.runtimeRaw/, "★ 중간 객체가 원시값도 담는다");
-  //  ★★ #4135 — **최종 행까지** 와야 뜻이 있다. 중간 객체까지만 오면 화면·배달이 «표식 없음» 으로 읽어 배포
-  //   기본으로 되돌아간다(실측 2026-09-26: 터미널로 뜬 세션을 목록이 app-server 라고 말했다 — 노드 세션도 같은 코드).
-  //   그래서 «rows.push 가 담는다» 만 재던 이 표에 **sessions.push** 를 따로 세운다(다섯 자리 중 마지막 칸).
-  assert.match(src, /\.\.\.\(r\.runtimeChoice \? \{ runtimeChoice: r\.runtimeChoice \} : \{\}\)/, "★ 최종 행이 runtimeChoice 를 담는다");
-  assert.match(src, /\.\.\.\(r\.runtimeRaw \? \{ runtimeRaw: r\.runtimeRaw \} : \{\}\)/, "★★ 최종 행이 표식 원시값을 담는다(이게 없어서 판정이 배포 기본으로 되돌아갔다)");
-  assert.match(src, /sessionMetaCmds\(id, \{[\s\S]*?runtime: chatRuntime \? "chat" : codexModeStampFor\(/, "생성이 두 축의 모드를 한 표식으로 남긴다");
+  assert.match(src, /runtimeRaw: runtimeRaw \|\| ""/, "중간 객체가 원시값을 올린다");
+  assert.match(src, /runtimeRaw: p\.runtimeRaw/, "rows.push 가 담는다");
+  assert.match(src, /\.\.\.\(r\.runtimeRaw \? \{ runtimeRaw: r\.runtimeRaw \} : \{\}\)/, "최종 행이 담는다");
+  assert.match(readFileSync(join(here, "session-meta-heal.ts"), "utf8"), /"@box_runtime", v\.runtime/, "표식 목록이 그 옵션을 박는다");
+  assert.match(src, /sessionMetaCmds\(id, \{[\s\S]*?runtime: stampForNew\(harness\.key\)/, "생성이 새 세션의 표식을 남긴다");
 });
 
 // ── codex 시작 «Update available» 창을 **세션 만들 때** 없앤다 (#4135 후속, 실측 2026-09-26) ──────

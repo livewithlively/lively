@@ -25,7 +25,7 @@
 //   E6 바뀌지 않은 칸은 적지 않는다 · 아무것도 안 바뀌면 «바뀌는 것 없음»
 //   E7 전 값을 모름(판정이 끝난 변경안) — 바뀐 뒤 값만(화살표 없음)
 import assert from "node:assert/strict";
-import { normalizeTools, normalizeRoutines, settleAskers, feedbackSection, agentChangeEffect } from "./agent-spec.js";
+import { normalizeTools, normalizeRoutines, fillRoutines, scheduleOnlyChange, settleAskers, feedbackSection, agentChangeEffect } from "./agent-spec.js";
 
 let pass = 0;
 const t = (name: string, fn: () => void): void => {
@@ -183,5 +183,28 @@ t("Q3 ★ 본인이 아닌 사람이 할 일이나 때를 바꾸면 지워진다
   assert.deepEqual(settle([R({ key: "other" })], now, "u2"), { by: [null], errors: 0 }, "다른 업무로 옮겨 붙지 않는다");
 });
 t("Q4 부탁한 사람이 바뀌면 변경안의 글에 보인다", () => assert.match(fx({ routines: [R({ asked_by: "u1" })] }, { ...NOW, routines: [R()] }), /리듬 고침/));
+
+// ── 스스로 바꾸는 일정(#6802) — 이게 틀리면: 때만 바꾼 척하며 할 일 · 권한이 판정 없이 바뀐다. DB · 신원 쪽은 own-schedule.pg-test.mjs. ──
+t("O1 있던 리듬은 key 와 바꿀 칸만 적어도 된다 — 적은 칸이 이긴다 · 시간 상한은 null 로 지운다 · 새 리듬은 채우지 않는다 · 목록이 아니면 그대로", () => {
+  const now = [{ ...R({ timeout_min: 40 }), enabled: false }], key = String(now[0].key);
+  assert.deepEqual(normalizeRoutines(fillRoutines([{ key, cron: "0 7 * * *" }], now), cron), { routines: [{ ...now[0], cron: "0 7 * * *" }], errors: [] });
+  assert.equal(normalizeRoutines(fillRoutines([{ key, timeout_min: null, enabled: true }], now), cron).routines[0].timeout_min, undefined);
+  assert.equal((fillRoutines([{ key, task_md: "" }], now) as Array<{ task_md: string }>)[0].task_md, "", "빈 글을 적었으면 빈 글이다 — 받는 쪽이 거절한다");
+  assert.ok(normalizeRoutines(fillRoutines([{ key: "brand-new", cron: "0 7 * * *" }], now), cron).errors.length >= 2);
+  assert.equal(fillRoutines("x", now), "x"); assert.deepEqual(fillRoutines([3, null], now), [3, null]); assert.deepEqual(fillRoutines([{ key }], null), [{ key }]);
+});
+t("O2 ★ 때와 켬 · 끔만 바뀌었을 때만 일정 변경이다 — 하나라도 섞이거나 바뀐 것이 없으면 아니다", () => {
+  const now = [R({ timeout_min: 40 }), R({ key: "measure", title: "측정", enabled: false })], often = (c: string): boolean => c === "잦음";
+  const of = (f: (rs: Array<Record<string, unknown>>) => unknown[]) => { const n = normalizeRoutines(f(now.map((r) => ({ ...r }))), () => true); assert.deepEqual(n.errors, []); return scheduleOnlyChange(now, n.routines, often); };
+  const k = String(now[0].key);
+  assert.deepEqual(of(([a, b]) => [{ ...a, cron: "0 7 * * *" }, b]), { tooOften: [], turnedOn: [] }); assert.deepEqual(of(([a, b]) => [b, { ...a, enabled: false }]), { tooOften: [], turnedOn: [] }, "차례는 보지 않는다");
+  assert.deepEqual(of(([a, b]) => [{ ...a, cron: "잦음" }, { ...b, enabled: true }]), { tooOften: [k], turnedOn: ["measure"] });
+  for (const [why, f] of Object.entries<(rs: Array<Record<string, unknown>>) => unknown[]>({ 그대로: (rs) => rs, 할일: ([a, b]) => [{ ...a, cron: "0 7 * * *", task_md: "딴 일" }, b], 이름: ([a, b]) => [{ ...a, cron: "0 7 * * *", title: "딴 이름" }, b], 상한: ([a, b]) => [{ ...a, cron: "0 7 * * *", timeout_min: 90 }, b],
+    상한지움: ([a, b]) => [{ ...a, cron: "0 7 * * *", timeout_min: null }, b], 더함: (rs) => [...rs, R({ key: "more", title: "더" })], 뺌: ([a]) => [{ ...a, cron: "0 7 * * *" }], 때를비움: ([a, b]) => [{ ...a, cron: "" }, b], 갈아끼움: ([a]) => [a, R({ key: "swap", title: "측정" })] })) assert.equal(of(f), null, why);
+});
+t("O3 부탁한 사람은 때를 바꿀 때 지워지는 것만 받는다 — 새로 적거나 때를 두고 지우면 일정 변경이 아니다", () => {
+  const now = [R({ asked_by: "u1" })], at = (o: Record<string, unknown>) => scheduleOnlyChange(now, normalizeRoutines([{ ...R(), ...o }], () => true).routines, () => false);
+  assert.ok(at({ cron: "0 7 * * *" })); assert.ok(at({ cron: "0 7 * * *", asked_by: "u1" })); assert.equal(at({ enabled: false }), null); assert.equal(at({ cron: "0 7 * * *", asked_by: "u2" }), null); assert.ok(at({ enabled: false, asked_by: "u1" }));
+});
 
 console.log(`# ${pass} pass`);

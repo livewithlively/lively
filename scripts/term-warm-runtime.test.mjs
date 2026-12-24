@@ -144,7 +144,7 @@ const FRAME = `<!doctype html><meta charset="utf-8"><link rel="stylesheet" href=
   var hidden = TM.frameHiddenNow ? TM.frameHiddenNow() : false;        // onopen 의 초점 가드 — 옛 판엔 없다(늘 초점)
   if (!hidden) term.focus();
   say({ type: 'test-boot', hidden: hidden, w: innerWidth, h: innerHeight, at: Date.now() });
-  say({ type: 'lively-term-status', text: '연결됨', cls: 'ok', paneShell: false });
+  say({ type: 'lively-term-status', text: '연결됨', cls: 'ok' });
   window.addEventListener('message', function (ev) {                  // 종전 setupEmbedBridge 의 'focus' 명령과 같은 동작
     if (ev.source !== parent) return;
     var m = ev.data;
@@ -199,19 +199,19 @@ async function PAGE_MAIN() {
   const FETCHES = [];
   //  #6165 W44~W49 — 복원이 **새 세션 id** 를 만든다(그 컴퓨터의 세션 · 강제 복원). 응답 모양은 서버(routes.ts 복원)와 같다.
   const RESTORE = {
-    "box-w42b": { ok: true, resumed: "precise", session: { id: "box-w42bn", label: "세션", harness: "claude", chatMode: "tmux" } },
-    "box-w44": { ok: true, resumed: "precise", session: { id: "box-w44n", label: "세션", harness: "claude", chatMode: "tmux", agentState: "idle" } },
-    "box-w45": { ok: true, resumed: "fresh", session: { id: "box-w45n", label: "세션", harness: "claude", chatMode: "tmux" } },
-    "box-w46": { ok: true, resumed: "precise", session: { id: "box-w46n", label: "세션", harness: "claude", chatMode: "tmux" } },
-    "box-w47": { ok: true, resumed: "precise", session: { id: "box-w47n", label: "세션", harness: "claude", chatMode: "tmux", node: { id: "n-w47", name: "n-w47", online: true } } },
-    "box-w48": { ok: true, resumed: "precise", session: { id: "box-w48n", label: "세션", harness: "claude", chatMode: "tmux", node: { id: "n-w48", name: "n-w48", online: true } } },
+    "box-w42b": { ok: true, resumed: "precise", session: { id: "box-w42bn", label: "세션", harness: "claude" } },
+    "box-w44": { ok: true, resumed: "precise", session: { id: "box-w44n", label: "세션", harness: "claude", agentState: "idle" } },
+    "box-w45": { ok: true, resumed: "fresh", session: { id: "box-w45n", label: "세션", harness: "claude" } },
+    "box-w46": { ok: true, resumed: "precise", session: { id: "box-w46n", label: "세션", harness: "claude" } },
+    "box-w47": { ok: true, resumed: "precise", session: { id: "box-w47n", label: "세션", harness: "claude", node: { id: "n-w47", name: "n-w47", online: true } } },
+    "box-w48": { ok: true, resumed: "precise", session: { id: "box-w48n", label: "세션", harness: "claude", node: { id: "n-w48", name: "n-w48", online: true } } },
     "box-w49": { ok: true, already: true, id: "box-w49n", movedTo: "box-w49n" },
-    "box-w50": { ok: true, resumed: "precise", session: { id: "box-w50n", label: "세션", harness: "claude", chatMode: "tmux", node: { id: "n-w50", name: "n-w50", online: true } } },
-    "box-w54": { ok: true, resumed: "precise", session: { id: "box-w54n", label: "세션", harness: "claude", chatMode: "tmux" } },
-    "box-w55": { ok: true, resumed: "precise", session: { id: "box-w55", label: "세션", harness: "claude", chatMode: "tmux" } },
-    "box-w56": { ok: true, resumed: "fresh", session: { id: "box-w56n", label: "세션", harness: "claude", chatMode: "tmux" } },
-    "box-w57": { ok: true, resumed: "picker", session: { id: "box-w57n", label: "세션", harness: "claude", chatMode: "tmux" } },
-    "box-w51": { ok: true, resumed: "precise", session: { id: "box-w51n", label: "세션", harness: "claude", chatMode: "tmux" } },
+    "box-w50": { ok: true, resumed: "precise", session: { id: "box-w50n", label: "세션", harness: "claude", node: { id: "n-w50", name: "n-w50", online: true } } },
+    "box-w54": { ok: true, resumed: "precise", session: { id: "box-w54n", label: "세션", harness: "claude" } },
+    "box-w55": { ok: true, resumed: "precise", session: { id: "box-w55", label: "세션", harness: "claude" } },
+    "box-w56": { ok: true, resumed: "fresh", session: { id: "box-w56n", label: "세션", harness: "claude" } },
+    "box-w57": { ok: true, resumed: "picker", session: { id: "box-w57n", label: "세션", harness: "claude" } },
+    "box-w51": { ok: true, resumed: "precise", session: { id: "box-w51n", label: "세션", harness: "claude" } },
   };
   const PRIOR = (n) => said("user", "이전에 물어본 말 " + n, "2026-12-11T09:00:00Z") + said("assistant", "이전 답 " + n, "2026-12-11T09:23:13Z");
   for (const n of ["w44", "w45", "w46", "w49", "w51", "w52", "w53", "w54", "w55", "w56", "w57"]) { TRANSCRIPTS["box-" + n] = PRIOR(n); TRANSCRIPTS["box-" + n + "n"] = PRIOR(n); }   // 같은 대화를 잇는 새 박스 — 같은 기록 파일
@@ -219,8 +219,8 @@ async function PAGE_MAIN() {
   TRANSCRIPTS["box-w47n"] = PRIOR("w47");                              // 새 세션은 그 컴퓨터에서 같은 대화 파일을 잇는다 — 중앙 기록과 바이트가 같다
   //  #6165 후속 — 기록으로 잇기(POST /api/ui/v6/sessions/<대화>/resume)의 응답 · 못 닿는 세션의 큐 행(오래 못 닿음 → [이어서 열기])
   const RESUME = {
-    "u-w52": { mode: "resume", session: { id: "box-w52n", label: "세션", harness: "claude", chatMode: "tmux" }, node: { name: "맥미니" } },
-    "u-w53": { mode: "fallback", session: { id: "box-w53n", label: "세션", harness: "claude", chatMode: "tmux" }, reason: "같은 프로젝트에 대화 없는 새 세션을 만들었어요." },
+    "u-w52": { mode: "resume", session: { id: "box-w52n", label: "세션", harness: "claude" }, node: { name: "맥미니" } },
+    "u-w53": { mode: "fallback", session: { id: "box-w53n", label: "세션", harness: "claude" }, reason: "같은 프로젝트에 대화 없는 새 세션을 만들었어요." },
   };
   const RESUMED = [];
   const STALLED = (text) => ({ id: 9, seq: 1, text, status: "queued", kind: "prompt", attempts: 2, last_error: "unreachable",
@@ -320,7 +320,7 @@ async function PAGE_MAIN() {
     (fx[m.id] ||= {})[m.type] = m;
   });
   const row = (id, alive) => ({ id, label: "세션", live: true, alive, node: null, owned: true, stateKey: alive ? "idle" : "restorable", stateLabel: alive ? "대기" : "중단됨",
-    projectId: null, projectName: "", raw: alive ? { harness: "claude", chatMode: "tmux", agentState: "idle" } : { harness: "claude", chatMode: "tmux", restorable: true } });
+    projectId: null, projectName: "", raw: alive ? { harness: "claude", agentState: "idle" } : { harness: "claude", restorable: true } });
   const mount = (id, frameQ, opts, alive = true, rawExtra = null, hidden = false, topExtra = null) => {
     const box = document.createElement("div");
     box.style.cssText = "position:fixed;left:0;top:0;width:1000px;height:700px;flex-direction:column;background:#fff;display:" + (hidden ? "none" : "flex");
@@ -566,7 +566,7 @@ async function PAGE_MAIN() {
     {
       const v = mount("box-w19", "ink=900", { firstPrompt: "첫 지시" });
       await sleep(300);
-      const r19 = row("box-w19", true); r19.raw.runtimeMode = "chat";
+      const r19 = row("box-w19", true); r19.label = "리브 — 처음 설정 점검";   // 이름으로 알아보는 옛 킥오프 세션(web/session-chat.ts LIV_KICKOFF_LABEL)
       v.h.update(r19);
       await sleep(200);
       R.w19 = { afterUpdate: v.snap() };

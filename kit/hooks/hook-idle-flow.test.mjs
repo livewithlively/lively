@@ -17,13 +17,15 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const RUNNER = process.env.RUN_CUSTOM_TEST_RUNNER || path.join(here, "run-custom.mjs");
 const EXAMPLES = process.env.HOOK_TEST_EXAMPLES || path.join(here, "examples");   // 고치기 전 본문으로 돌려 빨간불을 먼저 보려는 자리
 let pass = 0; const ok = (n) => { pass++; console.log(`ok  ${n}`); };
+//  막는 훅(PreToolUse) — 기본 훅에는 늘 막는 것이 없어 본문을 여기 둔다. Write 면 막는다.
+const INLINE = { "deny-write": `let d = ""; process.stdin.on("data", (c) => { d += c; }); process.stdin.on("end", () => { if (JSON.parse(d).tool_name === "Write") process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: "막음" } })); });\n` };
 
 async function world(name, fn) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), `idle-flow-${name}-`));
   const proj = path.join(root, "proj"), tmp = path.join(root, "tmp"), home = path.join(root, "home"), log = path.join(root, "ran");
   for (const d of [proj, tmp, home, path.join(proj, "docs"), path.join(proj, ".lively")]) fs.mkdirSync(d, { recursive: true });
   const w = { root, proj, tmp, home, hits: [], files: new Map(), hooks: [], recall: { status: "gone" }, listDelay: 0, condPut: true, context: { found: true, changed: false, project_id: 7, revision: 3, applied_revision: 3, sync: "both", folder_abs_path: proj, naming_open: false } };
-  const src = (file) => `import { appendFileSync as __ran } from "node:fs"; __ran(${JSON.stringify(log)}, ${JSON.stringify(file + "\n")});\n` + fs.readFileSync(path.join(EXAMPLES, `${file}.org-hook.mjs`), "utf8").replace(/^#!.*\n/, "");
+  const src = (file) => `import { appendFileSync as __ran } from "node:fs"; __ran(${JSON.stringify(log)}, ${JSON.stringify(file + "\n")});\n` + (INLINE[file] ?? fs.readFileSync(path.join(EXAMPLES, `${file}.org-hook.mjs`), "utf8").replace(/^#!.*\n/, ""));
   w.hook = (id, file, event, sort = 0) => { const s = src(file); w.hooks.push({ id, event, matcher: null, timeout_sec: 15, sort, seed: true, source_code: s, content_hash: createHash("sha256").update(s).digest("hex") }); };
   const srv = http.createServer((req, res) => {
     const u = new URL(req.url, "http://x"); const chunks = [];
@@ -154,13 +156,13 @@ const cases = [
     ok("F4 목록 응답이 느려도 끈 훅은 다음 실행부터 돌지 않는다");
   }),
   world("list", async (w) => {
-    w.hook("knowledge-recall-stop", "knowledge-recall", "Stop"); w.hook("g", "spec-blind-guard", "PreToolUse"); const env = { LIVELY_HOOK_LIST_TTL_MS: "1" };
+    w.hook("knowledge-recall-stop", "knowledge-recall", "Stop"); w.hook("g", "deny-write", "PreToolUse"); const env = { LIVELY_HOOK_LIST_TTL_MS: "1" };
     await w.fire("Stop", {}, env); w.hooks = w.hooks.filter((h) => h.event !== "Stop"); w.hook("late", "connect-turn-guard", "Stop"); fs.mkdirSync(path.join(w.proj, "liv"));
     const liv = { cwd: path.join(w.proj, "liv") };
     let r = await w.fire("Stop", liv, env); assert.deepEqual([r.ran, r.asked], [[], 1]); r = await w.fire("Stop", liv, env); assert.deepEqual(r.ran, ["connect-turn-guard"]);
     ok("F1 재사용 시간이 지나면 저장본으로 먼저 돌고 새로 받은 목록은 다음부터 쓴다");
     const write = { tool_name: "Write", tool_input: { file_path: "/x/a.test.ts", content: "x" } };
-    w.hooks = w.hooks.filter((h) => h.event !== "PreToolUse"); await w.fire("PreToolUse", write, env); w.hook("g", "spec-blind-guard", "PreToolUse");
+    w.hooks = w.hooks.filter((h) => h.event !== "PreToolUse"); await w.fire("PreToolUse", write, env); w.hook("g", "deny-write", "PreToolUse");
     r = await w.fire("PreToolUse", write, env); assert.ok(r.out.includes('"deny"'), r.out);
     ok("F2 막는 훅은 새로 넣은 것이 첫 호출부터 막는다");
     const dir = path.join(w.home, ".lively", "hook-list-cache");

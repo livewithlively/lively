@@ -102,7 +102,7 @@ export function consolePart(ctx: PartCtx): Part {
   const stopBtn = el('button', { class: 'pn-con-fb warn', type: 'button', text: '멈추기', hidden: true,
     onclick: async () => {
       if (!sid) return;
-      try { await api(`/api/ui/terminal/sessions/${encodeURIComponent(sid)}/keys`, { method: 'POST', body: JSON.stringify({ action: 'interrupt' }) }); toast('멈추라고 보냈어요.'); }
+      try { await api(`/api/ui/terminal/sessions/${encodeURIComponent(sid)}/keys`, { method: 'POST', body: JSON.stringify({ action: 'interrupt', by: 'console' }) }); toast('멈추라고 보냈어요.'); }
       catch (e: any) { toast('멈추지 못했어요 — ' + (e?.message || e), true); }
     } }) as HTMLButtonElement;
   //  첨부 부품의 제 단추(att.btn)는 글칸 줄 모양이라 여기 안 세운다 — 이 칸의 단추가 같은 피커(att.fileIn)를 연다.

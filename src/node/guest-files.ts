@@ -2,10 +2,9 @@
 //  보통 노드는 그 사람의 컴퓨터라 에이전트가 파일을 직접 읽고 쓴다. 게스트에서는 세션의 파일이 그 사람의 파일 도우미(LIVELY_MEMBER_EXEC)에게만 보이고,
 //  에이전트는 세션과 다른 계정으로 돈다. 세션은 제 tmux 값을 바꿀 수 있으므로 거기 적힌 작업 폴더를 믿지 않는다. 세션이 보는 자리 안인지 도우미가 다시 본다.
 import path from "node:path";
-import { findRolloutSh } from "../terminal/harness-io/codex-chat-runtime.js";
+import { findRolloutSh, type LocalRolloutChunk } from "../terminal/harness-io/codex-rollout-file.js";
 import type { Located, LocateCtx } from "../terminal/harness-io/locate.js";
 import type { HarnessSessionAdapter } from "../terminal/harness-io/adapter.js";
-import type { LocalRolloutChunk } from "../terminal/harness-io/codex-app-server-daemon.js";
 import { memberNodeJson, memberShOut } from "../terminal/terminal-member-fs.js";
 import { memberSlug, osUsername } from "../terminal/terminal-isolation.js";
 import { MEMBER_HOME_BASE, type PromptFile } from "../terminal/terminal-transcript.js";

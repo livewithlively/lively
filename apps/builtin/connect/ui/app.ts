@@ -751,7 +751,8 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   else if (RUN.talk && RUN.sessionId) { sheet = 'open'; help = true; }
   else RUN.talk = false;
   //  (#6518) 되살린 차례 — 페이지가 내려갈 때 창을 크게 펴 두었으면 크게 다시 세운다(신고 «연결 화면도 닫히고»). 접어 두었으면 띠 그대로다.
-  if (restoredView === 'open' && sheet === 'mini') sheet = 'open';
+  //  (#6783 · 원준 2026-12-24 «작게보기 싹 다 빼버려») 처음 설정 중인 팀 차례는 접힌 모양이 없다 — 돌아와도 창이 그대로 선다.
+  if (sheet === 'mini' && (restoredView === 'open' || (firstRun && teamRun()))) sheet = 'open';
 
   /* ── 뼈대 ── */
   const ph = (title: string, chip: HTMLElement | null, right: HTMLElement | null): HTMLElement =>
@@ -1034,7 +1035,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     RUN.sent = null;
     void advance('app:slack', true);
   };
-  const slackGuide = teamSlackGuide({ open: slackStart });
+  const slackGuide = teamSlackGuide({ open: slackStart, later: () => { void teamLater(); } });
   teamIntroBox.after(slackGuide.node);
   /** (#6584) 어디까지 왔나 — 머리의 «전체 n%» 와 지금 할 일 칸의 막대. 값은 team-progress.ts(바닥 + 지난 시간만큼의 흐름 · 내려가지 않는다). */
   const teamPctEl = el('span', { class: 'cnh-tpct', hidden: true, role: 'status' }) as HTMLElement;
@@ -2347,10 +2348,19 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   }
   miniBtn.onclick = () => {
     if (RUN.flow?.done) { flowClose(); return; }
-    if (planOver()) { const keys = teamEnd && teamRun() ? teamEnd.picks() : []; if (keys.length) void teamConnect(keys, true); else closeFinished(); return; }
-    if (planLive()) { sheet = 'mini'; help = false; RUN.talk = false; paint(); return; }
+    if (planOver()) { closeFinished(); return; }
+    if (planLive()) { if (teamRun()) void teamLater(); else foldSheet(); return; }
     shutTalk();
   };
+  function foldSheet(): void { sheet = 'mini'; help = false; RUN.talk = false; paint(); }
+  /**
+   * (#6783) 팀 창에서 나가는 길 — 팀 창에는 [작게 보기] 가 없다. 처음 설정 중이면 종전 [나중에 할게요] 와 같은 확인을 거쳐 홈으로 간다.
+   *  홈으로 간 뒤에 가져오기를 다시 열면 띠의 [열기] 로 이어 한다. 그때는 이미 물었으니 창만 접는다.
+   */
+  async function teamLater(): Promise<void> {
+    if (firstRun) { await finish(true); if (gone || firstRun) return; }
+    foldSheet();
+  }
   /**
    * (#5999 · 2026-12-15) 차례 없는 연결의 창을 사람이 닫았다(닫기 단추 · 바깥 누르기) — 그만두기다. 그 연결의 기억을 지우고,
    *  도우미가 쉬는 중이고 넘김 · 물음이 없으면 **바로** 닫아 달라고 부른다(종전엔 서버 정비의 10분을 기다렸다). 일하는 중이면 닫지 않는다 —
@@ -2413,16 +2423,14 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   const teamEndSeen = (): boolean => { try { return localStorage.getItem(TEAM_END_STORE) === hubWho(); } catch (_) { return false; } };
   /**
    * 끝 흐름에서 고른 도구를 같은 창에서 이어 연결한다(원준 2026-12-23 «109번 창 저런 데로 보내지 말고 그 연결을 저 창 위에서 하면서 보여주는 게 맞다»).
-   *  차례를 새로 세우지 않고 리브 칸 뒤에 덧붙인다 — 팀 차례(teamRun)와 끝 흐름(teamEnd)이 살아 있어, 다 끝나면 설문부터 이어진다. mini: 접은 채로.
+   *  차례를 새로 세우지 않고 리브 칸 뒤에 덧붙인다 — 팀 차례(teamRun)와 끝 흐름(teamEnd)이 살아 있어, 다 끝나면 설문부터 이어진다.
    */
-  async function teamConnect(keys: string[], mini = false): Promise<void> {
+  async function teamConnect(keys: string[]): Promise<void> {
     picked.clear();
     for (const k of keys) picked.add(k);
-    if (!pickedTiles().length) { picked.clear(); if (mini) closeFinished(); return; }
+    if (!pickedTiles().length) { picked.clear(); return; }
     try { localStorage.setItem(TEAM_END_STORE, hubWho()); } catch (_) { /* 비치명 */ }
-    if (mini) teamEnd?.go('survey');
     await selGoNow({ ask: false, team: true });
-    if (mini && !gone && planLive()) { sheet = 'mini'; paint(); }
   }
   sheetScrim.onclick = () => { if (root.dataset.cover !== 'true') miniBtn.click(); };   // 팀 창 뒤의 그림은 장식이다 — 눌러도 접히지 않는다
   troubleBtn.onclick = () => { help = true; chatOff = false; paintSheet(); };
@@ -2478,7 +2486,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
   }
   /* ── (#6584 5판) 팀 랜딩 차례의 창 — 원준 2026-12-21 «오늘 할 일이라는 표현이 웃기고 · 할 일이 너무 많아 보인다 · AI가 해 주는 티를 내고 앞의 동그라미를 빼서 퍼널이 길지 않은 것처럼».
    *  사람이 할 일(AI 계정 연결 · 슬랙 로그인)만 동그라미 줄로 센다. 슬랙 AI 팀원 칸은 «나머지는 AI가 해요» 칸의 칩으로만 선다. 머리는 세 칸 막대다. */
-  const teamRun = (): boolean => RUN.plan.some((x) => x.kind === 'agent' && x.key === TEAM_AGENT_ITEM_KEY);
+  function teamRun(): boolean { return RUN.plan.some((x) => x.kind === 'agent' && x.key === TEAM_AGENT_ITEM_KEY); }
   /** 팀 차례의 슬랙 칸인가 — 이 칸만 평소 브라우저로 연다. 일반 가져오기의 슬랙은 다른 앱처럼 이 창의 브라우저 칸에서 허용한다. */
   const teamSlack = (key: string): boolean => key === 'app:slack' && teamRun();
   /** 끝 흐름에서 고른 도구의 칸인가(리브 칸 뒤 — hub-model.ts teamToolItem). */
@@ -2864,6 +2872,7 @@ export function renderConnectHub(host: HTMLElement, opts: HubOpts): Hub {
     //  (#6584 5판) 팀 랜딩 차례 — 3판 디자인 토큰(.ds3) 위에 «슬랙에 리브 초대하기» 로 그린다. 그 밖의 가져오기는 종전 그대로다.
     const team = teamRun() && !flowDone;
     sheetEl.dataset.team = team ? 'true' : 'false';
+    miniBtn.hidden = team;
     sheetEl.classList.toggle('ds3', team);
     const intro = team && teamIntroNow();
     sheetEl.dataset.intro = intro ? 'true' : 'false';

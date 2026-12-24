@@ -178,6 +178,7 @@ export const IPC_WEB = {
   GUEST_FOLDER_ADD: "lively-web:guest:folder-add",
   GUEST_FOLDER_REMOVE: "lively-web:guest:folder-remove",
   GUEST_LAN: "lively-web:guest:lan",
+  GUEST_MEMORY: "lively-web:guest:memory",
   GUEST_CHANGE: "lively-web:guest:change",
   COMPUTER_CHANGE: "lively-web:computer:change",
   COMPUTER_PROGRESS: "lively-web:computer:progress",

@@ -100,9 +100,9 @@ async function PAGE_MAIN() {
   };
   localStorage.setItem("lively_ui_token", "t");
   const SC = (new Function(document.getElementById("src").textContent + "\n;return SC;"))();
-  //  살아 있는 claude(tmux) 세션의 목록 행 — 매니지드 실측 행의 모양(runtimeMode terminal · chatMode tmux · 대화 uuid 를 안다).
+  //  살아 있는 claude(tmux) 세션의 목록 행 — 매니지드 실측 행의 모양(대화 uuid 를 안다).
   const live = (id, node, extra) => ({ id, label: "세션", live: true, alive: true, node, owned: true, stateKey: "idle", stateLabel: "쉬는 중",
-    projectId: null, projectName: "", raw: Object.assign({ harness: "claude", chatMode: "tmux", runtimeMode: "terminal", chat: { read: true, answer: true },
+    projectId: null, projectName: "", raw: Object.assign({ harness: "claude", chat: { read: true, answer: true },
       claudeSessionId: "uuid-" + id, agentState: "idle", lastActive: Math.floor(Date.now() / 1000) - 60 }, extra || {}) });
   const mount = (t, firstPrompt) => {
     const box = document.createElement("div");

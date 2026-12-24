@@ -93,7 +93,7 @@ async function PAGE_MAIN(REMINDER) {
   const SC = (new Function(document.getElementById("src").textContent + "\n;return SC;"))();
   const now = Math.floor(Date.now() / 1000);
   const row = (id) => ({ id, label: "배포 확인", live: true, alive: false, node: null, owned: true, stateKey: "restorable", stateLabel: "중단됨", projectId: null, projectName: "",
-    raw: { harness: "claude", chatMode: "tmux", runtimeMode: "terminal", chat: { read: true, answer: true }, claudeSessionId: "uuid-" + id,
+    raw: { harness: "claude", chat: { read: true, answer: true }, claudeSessionId: "uuid-" + id,
       agentState: "offline", working: false, lastActive: now - 30, restorable: true } });
   const mount = (id, opts) => {
     const box = document.createElement("div");
