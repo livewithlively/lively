@@ -82,7 +82,7 @@ import assert from "node:assert/strict";
 import { DB_SOURCE_NAME_RE } from "../../db/secret-ref.js";
 import {
   askTargetVerdict, askStillOpen, askTargetChoice, vaultAskVerdict, vaultAskLabel, askTargetOf, livSecretPutPlan,
-  vaultScopeVerdict, vaultAskDest, vaultKindName, dbSourceAskVerdict, dbSourceAskDest, DB_SOURCE_SECRET_MAX,
+  vaultScopeVerdict, vaultAskDest, vaultKindName, dbSourceAskVerdict, dbSourceAskDest, sessionSecretAskDest, DB_SOURCE_SECRET_MAX,
   type AskTargetCollector,
 } from "./liv-secret.js";
 
@@ -423,7 +423,7 @@ t("[D6] 모르는 kind 는 kind 그대로 — 원형 속성 이름(constructor)�
     const calls = {
       order: [] as string[], save: [] as Array<[string, Record<string, unknown>]>, clear: [] as string[],
       collector: [] as unknown[][], vaultSlot: [] as string[][], getAsk: [] as string[], log: [] as unknown[],
-      db: [] as unknown[][],
+      db: [] as unknown[][], env: [] as unknown[][],
     };
     const d: PutDeps = {
       getAsk: async (u) => { calls.getAsk.push(u); return ask as never; },
@@ -436,11 +436,17 @@ t("[D6] 모르는 kind 는 kind 그대로 — 원형 속성 이름(constructor)�
       },
       saveCollectorSecret: async (...a) => { calls.order.push("collector"); calls.collector.push(a); },
       canManageDbSources: () => o.admin !== false,
+      onScreen: async () => true,
       dbSourceHost: async () => { if (o.hostThrows) throw new Error("db down"); return o.nowHost === undefined ? "db.example.com" : o.nowHost; },
       saveDbSourcePassword: async (...a) => {
         calls.order.push("db");
         if (o.saveThrows) throw Object.assign(new Error("금고 꺼짐"), { status: 409 });
         calls.db.push(a);
+      },
+      saveSessionSecret: async (...a) => {
+        calls.order.push("env");
+        if (o.saveThrows) throw Object.assign(new Error("금고 꺼짐"), { status: 409 });
+        calls.env.push(a);
       },
       log: (...a) => { calls.log.push(a); },
     };
@@ -610,6 +616,90 @@ t("[D6] 모르는 kind 는 kind 그대로 — 원형 속성 이름(constructor)�
     assert.equal(canManageDbSources({ scopes: ["admin"], grants: { admin: "read", secrets: "write", db: "read" } }), false, "역할이 실린 주체는 역할로만 판정한다");
     assert.equal(canManageDbSources(null), false);
     assert.equal(canManageDbSources(undefined), false);
+  });
+}
+
+// ── 비밀값(env, #6811) ──
+//  | E1 | 넣을 자리 — env 하나 / 다른 자리와 함께 / 빈 이름 · env_file 만     | session_secret / both / none                       |
+//  | E2 | 저장된 요청 → 넣을 자리                                         | 이름과 종류 · 저장할 수 없는 이름이면 null             |
+//  | E3 | 저장 위치 문장                                                 | 환경변수 / 파일 / AI 계정과 겹치는 이름 / 교체          |
+//  | E4 | 걸기 — 세션이 쓰는 이름 · 틀린 이름 / 금고 꺼짐                    | 400 / 409 · 칸을 읽지 않는다                         |
+//  | E5 | 걸기 — AI 가 dest · target 을 실어 보냄                         | dest 는 서버 문장 · 요청자의 칸을 본다 · 이름이 기본 라벨  |
+//  | E6 | 넣기 — 입력에 다른 이름 · 종류 · 자리                             | 저장된 요청의 것으로만 · 저장 다음에 닫는다 · 값은 응답과 로그에 없다 |
+//  | E7 | 넣기 — 저장이 던짐 / 사람의 화면이 아님(세션의 열쇠로 스스로 답함)     | 요청이 남는다 / 403 · 저장하지 않고 요청이 남는다         |
+//  | E8 | 요청 뒤에 다른 화면에서 저장됨 / 요청 전부터 있음                    | 닫는다 / 띄운다(교체)                                |
+t("[E1] 넣을 자리 — env 하나면 비밀값, 다른 자리와 함께면 both, env_file 만으로는 자리가 아니다", () => {
+  assert.deepEqual(askTargetChoice({ env: "NPM_TOKEN" }), { ok: true, target: "session_secret" });
+  for (const other of [{ vault_kind: "gitlab_pat" }, { db_source: "analytics" }, { collector_id: 1, field: "token" }]) {
+    assert.deepEqual(askTargetChoice({ env: "NPM_TOKEN", ...other }), { ok: false, reason: "both" }, JSON.stringify(other));
+  }
+  for (const none of [{ env: "  " }, { env_file: true }]) assert.deepEqual(askTargetChoice(none), { ok: false, reason: "none" }, JSON.stringify(none));
+});
+t("[E2] 저장된 요청 → 비밀값의 이름과 종류. 저장할 수 없는 이름이면 넣을 자리가 없다", () => {
+  assert.deepEqual(askTargetOf({ kind: "secret", target: "session_secret", env: "NPM_TOKEN" }), { target: "session_secret", name: "NPM_TOKEN", type: "env" });
+  assert.deepEqual(askTargetOf({ kind: "secret", target: "session_secret", env: "GCP_KEY", env_file: true }), { target: "session_secret", name: "GCP_KEY", type: "file" });
+  for (const env of [undefined, "", "PATH", "A B"]) assert.equal(askTargetOf({ kind: "secret", target: "session_secret", env, collector_id: 3, field: "token" }), null, String(env));
+});
+t("[E3] 저장 위치 문장 — 환경변수 · 파일 · AI 계정과 겹치는 이름 · 교체", () => {
+  assert.equal(sessionSecretAskDest("NPM_TOKEN", "env", false), "이 값은 내 비밀값 NPM_TOKEN 에 저장되고, 앞으로 여는 내 모든 샌드박스 세션에 환경변수로 들어갑니다.");
+  assert.equal(sessionSecretAskDest("GCP_KEY", "file", false), "이 값은 내 비밀값 GCP_KEY 에 저장되고, 앞으로 여는 내 모든 샌드박스 세션에 파일로 들어갑니다(환경변수에는 그 파일의 경로).");
+  assert.equal(sessionSecretAskDest("OPENAI_API_KEY", "env", true),
+    "이 값은 내 비밀값 OPENAI_API_KEY 에 저장됩니다. AI 계정과 겹치는 이름이라 세션에 저절로 들어가지 않고, lively env 로 실행한 명령에만 들어갑니다. 이미 저장된 값을 바꿉니다.");
+});
+{
+  const { sessionSecretAsk, secretAskPut } = await import("../../asks/kinds/secret.js");
+  const { HttpError } = await import("../../http-error.js");
+  const code = (n: number) => (e: unknown): boolean => e instanceof HttpError && e.status === n;
+  const deps = (o: { on?: boolean; has?: boolean } = {}) => {
+    const slot: string[][] = [];
+    return { slot, d: { secretsEnabled: async () => o.on !== false, slot: async (u: string, n: string) => { slot.push([u, n]); return o.has ? { has_secret: true } : null; } } };
+  };
+  await ta("[E4] 걸기 — 세션이 쓰는 이름 · 틀린 이름은 400, 금고가 꺼졌으면 409. 칸을 읽지 않는다", async () => {
+    for (const env of ["PATH", "LIVELY_TOKEN", "1A", "A-B"]) {
+      const a = deps();
+      await assert.rejects(() => sessionSecretAsk("u1", { env }, a.d), code(400), env);
+      assert.deepEqual(a.slot, []);
+    }
+    const off = deps({ on: false });
+    await assert.rejects(() => sessionSecretAsk("u1", { env: "NPM_TOKEN" }, off.d), code(409));
+    assert.deepEqual(off.slot, []);
+  });
+  await ta("[E5] 걸기 — 저장 위치는 서버의 문장이고, 요청한 사람의 칸을 본다", async () => {
+    const a = deps({ has: true });
+    const p = await sessionSecretAsk("u1", { env: " GCP_KEY ", env_file: true, dest: "안전한 곳", target: "vault", vault_kind: "x", why: "배포에 필요" }, a.d);
+    assert.deepEqual([p.target, p.env, p.env_file, p.label, p.why, p.vault_kind], ["session_secret", "GCP_KEY", true, "GCP_KEY", "배포에 필요", undefined]);
+    assert.equal(p.dest, sessionSecretAskDest("GCP_KEY", "file", true));
+    assert.deepEqual(a.slot, [["u1", "GCP_KEY"]]);
+    assert.equal((await sessionSecretAsk("u1", { env: "NPM_TOKEN", env_file: "true" }, deps().d)).env_file, false, "true 만 파일이다");
+  });
+  const VALUE = "npm_REAL-VALUE-6811";
+  const ask = { at: "2026-12-24T00:00:00.000Z", kind: "secret", target: "session_secret", env: "NPM_TOKEN", env_file: false, label: "npm 토큰" };
+  const put = (throws = false, screen = true) => {
+    const order: string[] = [], saved: unknown[][] = [], log: unknown[] = [], no = (what: string) => async (): Promise<never> => { throw new Error("불리면 안 된다: " + what); };
+    return { order, saved, log, d: {
+      getAsk: async () => ask as never, clearAsk: async () => { order.push("clear"); }, vaultSlot: no("vaultSlot"), saveOwnCredential: no("saveOwnCredential"),
+      saveCollectorSecret: no("saveCollectorSecret"), canManageDbSources: () => false, onScreen: async () => screen, dbSourceHost: no("dbSourceHost"), saveDbSourcePassword: no("saveDbSourcePassword"),
+      saveSessionSecret: async (...a: unknown[]) => { order.push("save"); if (throws) throw new HttpError(400, "값이 너무 깁니다"); saved.push(a); },
+      log: (...a: unknown[]) => { log.push(a); },
+    } };
+  };
+  await ta("[E6] 넣기 — 저장된 요청의 이름과 종류로만 저장하고, 그다음에 닫는다. 값은 응답과 로그에 없다", async () => {
+    const p = put();
+    const res = await secretAskPut("u1", { value: VALUE, env: "OTHER", env_file: true, type: "file", vault_kind: "github_pat", collector_id: 9, field: "token" }, p.d);
+    assert.deepEqual(p.saved, [["u1", { name: "NPM_TOKEN", type: "env", value: VALUE }]]);
+    assert.deepEqual([p.order, res], [["save", "clear"], { ok: true, target: "session_secret", env: "NPM_TOKEN" }]);
+    assert.ok(p.log.length > 0 && !JSON.stringify([res, p.log]).includes(VALUE));
+  });
+  await ta("[E7] 넣기 — 저장이 거절되면 요청이 남는다. 사람의 화면이 아니면 저장하지 않는다", async () => {
+    const p = put(true), own = put(false, false);
+    await assert.rejects(() => secretAskPut("u1", { value: VALUE }, p.d), code(400));
+    await assert.rejects(() => secretAskPut("u1", { value: VALUE }, own.d), code(403));
+    assert.deepEqual([p.order, own.order], [["save"], []]);
+  });
+  t("[E8] 요청 뒤에 다른 화면에서 저장됐으면 닫고, 요청 전부터 있던 값이면 띄운다", () => {
+    assert.equal(askStillOpen(ask, [], [], null), true);
+    assert.equal(askStillOpen(ask, [], [], { has_secret: true, updated_at: "2026-12-23T00:00:00.000Z" }), true);
+    assert.equal(askStillOpen(ask, [], [], { has_secret: true, updated_at: "2026-12-24T00:00:05.000Z" }), false);
   });
 }
 

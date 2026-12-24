@@ -46,6 +46,7 @@ import { headlessLoginPanel } from '../me-ai.js';
 import { aiAccountAdvanced, mountAiAccountPane, type AiAccountTab } from './ai-account-pane.js';   // #6657 [AI 계정]
 import { computerPane } from './me-computer.js';   // #5965 «내 컴퓨터» — 내 컴퓨터 목록(웹 · 앱) + 이 PC 설정(앱)
 import { planOver } from '../lib/my-computers.js';
+import { mountSessionSecretPane } from './session-secret-pane.js';   // #6811 «비밀값»
 import { fetchUsage, usagePane } from './me-usage.js';   // #5965 «사용량» — app.lvly.io/usage 를 설정 창으로
 
 export interface MeModalOpts {
@@ -57,7 +58,7 @@ export interface MeModalOpts {
   aiTab?: AiAccountTab;
 }
 
-type SecKey = 'profile' | 'account' | 'usage' | 'look' | 'notify' | 'aiacct' | 'ai' | 'computer';
+type SecKey = 'profile' | 'account' | 'usage' | 'look' | 'notify' | 'aiacct' | 'ai' | 'secret' | 'computer';
 interface Sec { key: SecKey; label: string; icon: string[] }
 
 // 좌 목록 — 순서가 곧 위계다. **나**에 관한 것을 먼저 다 보고, 그다음 **내 AI**, 마지막이 내 컴퓨터다
@@ -78,6 +79,8 @@ const SECS: Sec[] = [
   // 열쇠 — 이 화면이 하는 일은 '로그인' 하나다(상태 확인 + 다시 로그인). 위 방패(계정 · 보안)와 겹치지 않는 붓.
   { key: 'aiacct', label: 'AI 계정', icon: ['M16 4.9a3.6 3.6 0 1 0 0 7.2 3.6 3.6 0 0 0 0-7.2', 'M13.5 11 5 19.5', 'M7 17.5l2 2', 'M9.5 15l2 2'] },
   { key: 'ai', label: 'AI 개인화', icon: ['M12 3.4l1.9 5.7 5.7 1.9-5.7 1.9L12 18.6l-1.9-5.7-5.7-1.9 5.7-1.9z', 'M18.5 16.5l.7 2.1 2.1.7-2.1.7-.7 2.1-.7-2.1-2.1-.7 2.1-.7z'] },
+  // 자물쇠 — 내 세션의 명령줄 도구가 쓰는 값(#6811). 위의 열쇠(AI 로그인)와 다른 그림이다.
+  { key: 'secret', label: '비밀값', icon: ['M6 11h12v9H6z', 'M8.5 11V7.7a3.5 3.5 0 0 1 7 0V11', 'M12 14.6v2'] },
 ];
 // 슬라이더 — 여기서 고치는 게 아니라 **더 깊은 자리로 가는 문**(#2199 → #6702). 톱니는 [나] 행이 이미 쓰는 표식이라 겹치지 않게.
 //  목록이 아니라 발치에 둔다: 위 항목은 이 창에서 고치는 것이고 이건 이 창을 닫고 가는 곳이다.
@@ -216,6 +219,7 @@ export function openMeModal(opts: MeModalOpts = {}): void {
     panes.set('notify', notifyPane());
     const acct = aiAccountPane(opts.aiTab);  panes.set('aiacct', acct.node); lazy.set('aiacct', acct.init);
     panes.set('ai', aiPane(data, liv));
+    { const box = el('div'); panes.set('secret', pane('비밀값', '', box)); lazy.set('secret', () => mountSessionSecretPane(box)); }
     { const pc = computerPane(pane); panes.set('computer', pc.node); lazy.set('computer', pc.init); }   // #5965 — 목록 · 앱 상태를 묻는 일은 처음 펼 때
     if (secs.includes(USAGE_SEC)) { const us = usagePane(pane); panes.set('usage', us.node); lazy.set('usage', us.init); }
     contEl.replaceChildren(...panes.values());

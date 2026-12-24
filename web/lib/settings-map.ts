@@ -15,7 +15,7 @@ export type SettingsMenuKey =
   | 'login' | 'tools' | 'assets' | 'audit' | 'server';
 export type SettingsGroupKey = 'me' | 'space' | 'admin';
 /** [나] 창의 칸(v2/me-modal.ts SecKey 가운데 찾기 · 옛 주소가 가리키는 것). */
-export type SettingsMeTab = 'profile' | 'account' | 'usage' | 'look' | 'notify' | 'aiacct' | 'ai';
+export type SettingsMeTab = 'profile' | 'account' | 'usage' | 'look' | 'notify' | 'aiacct' | 'ai' | 'secret';
 
 export interface SettingsPart {
   /** 관리 패널의 키(registerPanel). '@' 로 시작하면 패널이 아니라 v2/settings.ts 가 직접 그리는 칸이다. */
@@ -132,6 +132,7 @@ export const SETTINGS_ME: ReadonlyArray<{ tab: SettingsMeTab; label: string; aka
   { tab: 'notify', label: '알림', aka: ['배너', '푸시', '언급', '댓글', '소리'] },
   { tab: 'aiacct', label: 'AI 계정', aka: ['Claude', 'ChatGPT', 'Codex', '로그인', '토큰 붙여넣기', '중앙 컴퓨터 로그인'] },
   { tab: 'ai', label: 'AI 개인화', aka: ['역할', '호칭', '개발 이해도', '말투', '언어', '추가 메모', '개인 규칙'] },
+  { tab: 'secret', label: '비밀값', aka: ['환경변수', '시크릿', 'API 키', '토큰', 'env', '샌드박스'] },
 ];
 
 /** 찾기가 다른 화면으로 보내는 것. 설정에서 앱으로 옮긴 둘과, 이미 다른 자리에 있던 것. */

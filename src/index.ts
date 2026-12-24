@@ -126,6 +126,7 @@ console.log(`[boot] ${installTenantBinding()}`);
   const { registerGatewayCapabilities } = await import("./sessions/gateway-capabilities.js");
   const { materializeMemberGit } = await import("./org/credentials/git-credential-materialize-gateway.js");
   const { resolveGitSecret, leaseGitSecretForNode } = await import("./org/credentials/git-credential-store.js");
+  const { hasSessionSecrets } = await import("./org/credentials/session-secret.js");
   const { getMember } = await import("./org/store.js");
   const { buildInstallBundle } = await import("./org/delivery/publish.js");
   const { SEED_HARNESSES } = await import("./terminal/member-kit-seed.js");
@@ -154,7 +155,7 @@ console.log(`[boot] ${installTenantBinding()}`);
     lost: async (id: string) => void await (await import("./agent-runtime/execution-watch.js")).promptForLost(id),
     leaving: async (ids: string[]) => (await import("./agent-runtime/execution-watch.js")).leaving(ids),
   };
-  registerGatewayCapabilities({ trackedSession, materializeMemberGit, resolveGitSecret, leaseGitSecretForNode, memberAiConnectorsPolicy, assertCloudCompute,
+  registerGatewayCapabilities({ trackedSession, materializeMemberGit, resolveGitSecret, leaseGitSecretForNode, memberHasSessionSecrets: hasSessionSecrets, memberAiConnectorsPolicy, assertCloudCompute,
     mintAppToken, materializeAppAssets: materializeAppAssets as never,
     harnessSeat: { ensure: ensureHarnessSeat, drop: dropProbeSeat },
     outboxHost: { pick: sessionHostTargetFor, rpc: nodeRpc, defersHere: gatewayDefersHere },
