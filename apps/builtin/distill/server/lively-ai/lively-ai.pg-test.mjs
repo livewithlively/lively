@@ -256,7 +256,7 @@ await policyWorld("distill_lively", async ({ W1, W2, chk, inW, own, sql }) => {
     play((b) => (mine(b).includes(bad) ? { next: "error", code: "model_refused", fault: "source", message: "거절" } : skipAll(b)));
     const sets = []; for (let i = 0; i < 4; i++) { const { rows } = await go(); sets.push([cloud.seen.flatMap(mine), rows.map((r) => r.status)]); cloud.seen = []; }
     assert.deepEqual(sets, [[[bad, good], ["failed"]], [[bad, good], ["failed"]], [[bad], ["done"]], [[good], ["done"]]]); assert.deepEqual(await waiting(bad, good), []); assert.deepEqual(await trouble(), {});
-    assert.match((await tasks()).find((t) => t.result?.given_up)?.result.notes.join(), /3번 다루지 못해 넘김: 거절/); assert.equal((await go()).rows.length, 0);
+    assert.match((await tasks()).find((t) => t.result?.given_up)?.result.notes.join(), /3번 다루지 못해 넘김\(자료 \d+\): 거절/); assert.equal((await go()).rows.length, 0);
     const touch = () => sql(W1, `UPDATE source SET updated_at = now() WHERE id = $1`, [bad]); await touch(); cloud.seen = []; await go(); assert.deepEqual([cloud.seen.flatMap(mine), await trouble()], [[bad], { [bad]: 1 }]);
     await go(); assert.deepEqual(await trouble(), { [bad]: 2 }); await touch(); await go(); assert.deepEqual(await trouble(), { [bad]: 1 }, "넘기기 전에 바뀌어도 처음부터 센다");
   });
@@ -470,6 +470,9 @@ await policyWorld("distill_lively", async ({ W1, W2, chk, inW, own, sql }) => {
     //  저장하지 못해 한 번 더 하는 자료는 거기서 다시 쓴다
     s = await fresh(); t = await one(done({ items: [create("doc-open", [s])], missed: lost(s) }), done({ items: [create("다시-쓴-글", [s])] }));
     assert.equal(t.result.create, 1); assert.ok(t.result.notes.some((n) => /저장하지 못함 doc-open/.test(n))); assert.ok(!t.result.notes.some((n) => /쓰지 못한 내용/.test(n)));
+    //  다른 자료 때문에 한 바퀴 더 돌아도 첫 바퀴의 것이 남는다
+    s = await fresh(); const other = await source("a"); t = await one(done({ items: [create("첫-바퀴-글", [s]), create("doc-open", [other])], missed: lost(s) }), done({ items: [create("둘째-바퀴-글", [other])] }));
+    assert.deepEqual([cloud.seen.length, t.result.create, t.result.notes[0].startsWith(`쓰지 못한 내용(자료 ${s} · 끝내 쓰지 못함)`)], [2, 2, true]);
     //  여기 말고는 흔적이 없다 — 다른 까닭이 많아도 밀려나지 않고, 길어도 잘리지 않고, 넘치면 자료 번호라도 남는다
     s = await fresh(); const chat = await source("a"), full = { sources: [s], why: "failed", points: [...Array(20)].map((_, i) => `${i}`.padEnd(200, "가")) };
     t = await one(done({ items: [create("많은-글", [s])], skipped: [...Array(25)].map(() => ({ sources: [chat], why: "잡담" })), missed: [...Array(12)].map(() => full) }));
