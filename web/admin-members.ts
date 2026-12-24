@@ -334,7 +334,7 @@ function seatGroups(snap: any, apps: any[], members: any[], who: (id: string) =>
   let pick = '';
   const add = el('div', { class: 'st-x-a-sub' }) as HTMLElement;
   const drawAdd = (): void => paint(add, row('계정 추가', null,
-    select([['', '전용 계정 고르기'], ...members.filter((m) => m.state === 'active' && m.kind !== 'system' && !seats.some((x) => x.member === m.id)).map((m): Opt => [m.id, nameOf(m)])], pick, (v) => { pick = v; drawAdd(); }, { label: '공용으로 쓸 계정', width: 190 }),
+    select([['', '전용 계정 고르기'], ...members.filter((m) => m.state === 'active' && (m.kind || 'human') === 'human' && !seats.some((x) => x.member === m.id)).map((m): Opt => [m.id, nameOf(m)])], pick, (v) => { pick = v; drawAdd(); }, { label: '공용으로 쓸 계정', width: 190 }),
     button('추가', async () => { await seat(pick, true); toast('추가했습니다. 계정 주인이 자기 AI 계정 설정에서 동의하면 켜집니다.'); await reload(); }, '', { disabled: !pick })),
   pick ? notice('warn', SEAT_CAUTION.map((t) => el('p', { text: t }))) : null);
   drawAdd();
