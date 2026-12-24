@@ -10,6 +10,8 @@
 //    E4 열쇠 없음 · 거절 · 옛 서버 · 고장 · 이상한 답 · 안 닿음 · 대답 없음  → 찍는 것 없음 · 한 줄 · 종료 0 · 상한 안에 끝난다
 //    E5 서버가 풀지 못한 이름             → 한 줄로 알린다. 나머지는 들어간다
 //    E6 묻는 모양                      → 이 홈의 열쇠 · 이 셸의 워크스페이스
+//    E7 회사 AWS 역할이 있다(#6813)       → 이 홈의 AWS 설정에 프로필이 생긴다. 셸이 읽을 줄은 그대로다. 비밀값이 없어도 그렇다
+//    E8 AWS 프로필을 적지 못한다 · 역할의 모양이 다르다  → 한 줄로 알린다. 비밀값은 들어가고 종료 0
 //   파일 종류
 //    F1                              → 내 폴더(0700)의 파일(0600) · 줄바꿈 하나로 끝난다 · 환경변수에는 경로 · 메모리 위(/dev/shm)
 //    F2 둘 자리를 못 믿는다(남도 여는 폴더 · 링크 · 파일) · 자리가 없다 · 쓰다 실패했다(가득 참)
@@ -106,7 +108,7 @@ try {
     ok("E6 이 홈의 열쇠로, 이 셸의 워크스페이스에 묻는다");
   }
   serve(leased());
-  { const r = await load(); assert.deepEqual([r.code, r.out, r.err], [0, "", ""]); }
+  { const r = await load(); assert.deepEqual([r.code, r.out, r.err, fs.existsSync(path.join(home, ".aws"))], [0, "", "", false]); }
   ok("E3 저장한 것이 없으면 찍는 것도 말도 없다");
   {
     const said = {}, closed = http.createServer(); await new Promise((r) => closed.listen(0, "127.0.0.1", r));
@@ -128,6 +130,19 @@ try {
     const r = await load();
     assert.deepEqual([evaluated(r.out).GOOD, lines(r.err), r.err.includes("OLD_ONE")], ["v", 1, true]);
     ok("E5 서버가 풀지 못한 이름을 알리고 나머지는 넣는다");
+  }
+  {
+    const conf = path.join(home, ".aws/config"), aws = [{ scope: "", region: "us-east-1" }, { scope: "prod", region: "us-west-2" }];
+    serve({ ...leased(), aws }); const none = await load(); assert.deepEqual([none.code, none.out, none.err], [0, "", ""]);
+    assert.deepEqual(fs.readFileSync(conf, "utf8").match(/^\[.*|^region.*/gm), ["[profile lively]", "region = us-east-1", "[profile lively-prod]", "region = us-west-2"]);
+    serve({ ...leased(secret("A", "v")), aws }); const some = await load(); assert.deepEqual([some.err, evaluated(some.out).A], ["", "v"]);
+    ok("E7 회사 AWS 역할이 있으면 이 홈의 AWS 설정에 프로필이 생긴다");
+    const far = path.join(root, "box_far"); fs.cpSync(path.join(home, ".lively"), path.join(far, ".lively"), { recursive: true }); fs.mkdirSync(path.join(far, ".aws/config"), { recursive: true });
+    for (const [name, bad] of [["적을 자리가 폴더다", aws], ["모양이 다르다", "x"]]) {
+      serve({ ...leased(secret("A", "v")), aws: bad }); const r = await load({ HOME: far });
+      assert.deepEqual([r.code, evaluated(r.out).A, lines(r.err), r.err.includes("AWS")], [0, "v", 1, true], name);
+    }
+    ok("E8 AWS 프로필을 적지 못해도 비밀값은 들어가고, 까닭을 한 줄로 알린다");
   }
 
   // ── 파일 종류 ──

@@ -5,6 +5,7 @@
 //  값이 나가는 길은 leaseSessionSecrets 하나이고, 부르는 곳도 샌드박스 도우미에게 답하는 입구 하나다(capabilities/delivery/session-secrets.ts).
 import { secretsEnabled } from "./secret-box.js";
 import { SESSION_SECRET_KIND } from "./member-secret-rules.js";
+import { memberAwsRoles } from "../../net/aws/aws-resolve.js";
 import {
   memberOwner, setReservedSecret, getReservedSecrets, getReservedSecretPublic, listReservedSecretsPublic, deleteReservedSecret,
 } from "./member-secret-store.js";
@@ -27,8 +28,9 @@ export async function listSessionSecrets(memberId: string): Promise<SessionSecre
     .map((r) => ({ name: r.scope_key, type: typeOf(r.meta), auto: sessionSecretAuto(r.scope_key), updated_at: r.updated_at ?? null }));
 }
 
-/** 세션을 띄울 때 넣을 것이 있나. 없으면 세션의 실행 명령을 건드리지 않는다. */
-export const hasSessionSecrets = async (memberId: string): Promise<boolean> => (await listSessionSecrets(memberId)).some((s) => s.auto);
+/** 세션을 띄울 때 넣을 것이 있나 — 저절로 넣는 비밀값이나 회사 AWS 역할의 프로필(#6813). 없으면 세션의 실행 명령을 건드리지 않는다. */
+export const hasSessionSecrets = async (memberId: string): Promise<boolean> =>
+  (await listSessionSecrets(memberId)).some((s) => s.auto) || (await memberAwsRoles(memberId)).length > 0;
 
 /** 이미 저장한 이름인가 — 입력칸이 «바꿉니다» 를 말하고, 다른 자리에서 채워졌는지 볼 때 쓴다. */
 export const sessionSecretSlot = (memberId: string, name: string) => getReservedSecretPublic(memberOwner(memberId), SESSION_SECRET_KIND, name);

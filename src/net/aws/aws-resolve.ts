@@ -2,7 +2,7 @@
 //  SigV4 프록시(mcp-proxy sigv4 auth 모드) 공용. role_arn·region·service 는 org_credential(kind=aws_role_arn) meta 에서
 //  (관리자 등록) — 엔드포인트별 SigV4 service 가 달라 코드 하드코딩 안 함. 15분 자격이라 (member,scope)별 캐시.
 import { assumeRole, resolveGatewayBaseCreds } from "./aws-broker.js";
-import { resolveMemberSecret } from "../../org/credentials/member-secret-store.js";
+import { GATEWAY_OWNER, listSecretsByKindPublic, memberOwner, resolveMemberSecret } from "../../org/credentials/member-secret-store.js";
 import type { AwsCreds } from "./aws-sigv4.js";
 
 export interface MemberAwsCreds { creds: AwsCreds; region: string; service: string }
@@ -31,4 +31,14 @@ export async function assumeMemberRole(memberId: string, scopeKey = ""): Promise
   const v: MemberAwsCreds = { creds, region, service };
   cache.set(key, { v, expEpochMs: Date.parse(t.expiration) || (Date.now() + 900000) });
   return v;
+}
+
+/**
+ * 이 사람이 쓸 수 있는 역할(#6813) — 구분 이름과 리전만. 샌드박스의 AWS 프로필이 된다(kit/cli/aws-credential-process.mjs).
+ *  고르는 순서는 발급(resolveMemberSecret)과 같다: 같은 구분 이름이면 구성원 칸이 이긴다. 그 칸이 덜 채워졌으면 발급도 거절하므로 여기서도 뺀다.
+ */
+export async function memberAwsRoles(memberId: string): Promise<Array<{ scope: string; region: string }>> {
+  const rows = await listSecretsByKindPublic("aws_role_arn"), byScope = new Map<string, Record<string, unknown>>();
+  for (const owner of [GATEWAY_OWNER, memberOwner(memberId)]) for (const r of rows) if (r.owner === owner) byScope.set(r.scope_key, r.meta);
+  return [...byScope].flatMap(([scope, m]) => (m.role_arn && typeof m.role_arn === "string" && m.region && typeof m.region === "string" ? [{ scope, region: m.region }] : []));
 }

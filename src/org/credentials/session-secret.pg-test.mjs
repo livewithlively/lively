@@ -20,6 +20,11 @@
 //  R4 값을 풀지 못한다(암호화 키가 바뀜)       → 그 이름만 빠지고 이름을 알린다
 //  D1 지운다 / 없는 이름 · 남의 이름 · 이름이 아닌 것  → 목록과 받기에서 사라진다 / false · 그대로. 저장한 뒤에 막은 이름은 세션에 넣지 않고, 지울 수 있다
 //  H1 세션에 넣을 것이 있나                  → 없음 · AI 계정과 겹치는 이름뿐이면 아니오, 하나라도 있으면 예. 남의 것은 보지 않는다
+//  A1 회사 AWS 역할(#6813)이 없다             → 빈 목록 · 세션에 넣을 것이 없다
+//  A2 조직의 역할이 있다                      → 구분 이름과 리전만 나간다(ARN · ExternalId 는 없다). 비밀값이 없어도 세션에 넣을 것이 있다
+//  A3 같은 구분 이름의 구성원 역할              → 그 사람에게는 그것이, 남에게는 조직 것이 나간다. 그 사람만의 역할은 남에게 없다
+//  A4 ARN 이나 리전이 빈 등록                 → 빠진다. 구성원 것이 비었으면 조직 것으로 넘어가지 않는다(발급도 그렇게 거절한다)
+//  A5 등록을 지운다                          → 목록에서 사라진다
 //  G1 금고의 일반 길(본인 · 조직 · 외부 도구 인증)  → 쓰기 · 지우기 400 · 목록에 없음 · 읽히지 않는다
 //  C1 입력칸 — 걸고, 사람이 화면에서 답한다      → 그 이름으로 저장 · 요청이 끝난다 · 응답과 요청 행에 값이 없다
 //  C2 입력칸 — 세션의 열쇠로 스스로 답한다       → 403 · 저장되지 않는다 · 요청은 열린 채
@@ -64,7 +69,7 @@ const call = async (name, input, user, ctx) => { const r = await raw(name, input
 /** 거절된 상태 코드. 거절되지 않았으면 0. */
 const refused = async (p) => { try { await p; return 0; } catch (e) { seen.push(String(e?.message)); return e?.status ?? -1; } };
 
-for (const id of ["ann", "bob", "cho"]) await q(`INSERT INTO org_member(id, kind, display_name, email, state, scopes) VALUES($1,'human',$1,$2,'active','["memory","admin"]'::jsonb)`, [id, `${id}@x.com`]);
+for (const id of ["ann", "bob", "cho", "dan"]) await q(`INSERT INTO org_member(id, kind, display_name, email, state, scopes) VALUES($1,'human',$1,$2,'active','["memory","admin"]'::jsonb)`, [id, `${id}@x.com`]);
 const who = (userId, over) => ({ userId, email: `${userId}@x.com`, scopes: ["memory", "admin"], projects: ["*"], ...over });
 //  사람의 화면(웹 로그인) · 샌드박스 세션의 열쇠.
 const screen = (id) => who(id, { tokenSource: "session" }), key = (id) => who(id, { tokenSource: "db", tokenHashPrefix: "ab".repeat(8) });
@@ -79,7 +84,7 @@ const v = (n) => ["val", n, "6b1c9e42"].join("-");
 const [V1, V2, V3, V4, V5, VX] = ["one", "two", "file", "bob", "card", "must-not-land"].map(v);
 
 try {
-  eq("R3 저장한 것이 없으면 빈 목록이다", [await list("ann"), await lease("ann")], [[], { secrets: [], unreadable: [] }]);
+  eq("R3 저장한 것이 없으면 빈 목록이다", [await list("ann"), await lease("ann")], [[], { secrets: [], unreadable: [], aws: [] }]);
   eq("H1 저장한 것이 없으면 세션에 넣을 것도 없다", await SS.hasSessionSecrets("ann"), false);
   await set("ann", "OPENAI_API_KEY", V1);
   eq("H1 AI 계정과 겹치는 이름뿐이면 세션에 넣을 것이 없다", [await SS.hasSessionSecrets("ann"), await list("ann")], [false, [["OPENAI_API_KEY", "env", false]]]);
@@ -185,6 +190,25 @@ try {
     await set("ann", "LATER", V2);
     eq("C3 건 뒤 다른 화면에서 저장하면 닫힌다", await open(), [b.id]);
     eq("C3 저장할 수 없는 이름은 요청이 생기지 않는다", [await refused(ask({ env: "PATH" })), (await q(`SELECT count(*)::int AS n FROM org_session_ask`))[0].n], [400, 3]);
+  }
+
+  // ── 회사 AWS 역할 ── dan 은 저장한 비밀값이 없는 사람이다.
+  {
+    const arn = (n) => `arn:aws:iam::123456789012:role/${n}`, aws = async (id) => (await lease(id)).aws;
+    const role = (scope_key, meta, member) => call("org_credential_set", { kind: "aws_role_arn", scope_key, meta, member }, screen("ann"));
+    const drop = (scope_key, member) => call("org_credential_delete", { kind: "aws_role_arn", scope_key, member }, screen("ann"));
+    eq("A1 등록된 역할이 없으면 빈 목록이고, 세션에 넣을 것도 없다", [await aws("dan"), await SS.hasSessionSecrets("dan")], [[], false]);
+    await role("", { role_arn: arn("read"), region: "us-east-1", external_id: "ext", service: "aws-mcp" }); await role("prod", { role_arn: arn("prod"), region: "us-west-2" });
+    const org = [{ scope: "", region: "us-east-1" }, { scope: "prod", region: "us-west-2" }];
+    eq("A2 조직의 역할은 구분 이름과 리전만 나간다. 그것만으로도 세션에 넣을 것이 있다", [await aws("dan"), await SS.hasSessionSecrets("dan")], [org, true]);
+    await role("prod", { role_arn: arn("write"), region: "eu-west-1" }, "bob"); await role("own", { role_arn: arn("own"), region: "eu-west-3" }, "bob");
+    eq("A3 같은 구분 이름이면 구성원 것이 이기고, 남에게는 조직 것만 나간다", [await aws("bob"), await aws("dan")], [[org[0], { scope: "prod", region: "eu-west-1" }, { scope: "own", region: "eu-west-3" }], org]);
+    await role("no-region", { role_arn: arn("x") }); await role("no-arn", { region: "us-east-1" }); await role("", { region: "us-east-1" }, "bob");
+    process.env.AWS_ACCESS_KEY_ID = process.env.AWS_SECRET_ACCESS_KEY = "fake";
+    eq("A4 덜 채운 등록은 빠지고, 발급도 거절한다", [await aws("dan"), (await aws("bob")).map((r) => r.scope), await refused(raw("me_aws_credentials", {}, key("bob"))), await refused(raw("me_aws_credentials", { scope_key: "no-region" }, key("dan")))], [org, ["prod", "own"], 400, 400]);
+    delete process.env.AWS_ACCESS_KEY_ID; delete process.env.AWS_SECRET_ACCESS_KEY;
+    for (const s of ["", "no-region", "no-arn"]) await drop(s); const less = await aws("dan"); await drop("prod");
+    eq("A5 등록을 지우면 목록에서 사라진다", [less, await aws("dan"), await SS.hasSessionSecrets("dan")], [[org[1]], [], false]);
   }
 
   // ── 암호화 키가 바뀐 서버 ──

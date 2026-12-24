@@ -429,7 +429,7 @@ function credVaultCard(owner: 'me' | 'org', title: string, intro: string, creds:
 function awsRoleCard(creds: any[], reload: () => void) {
   const ownerLabel = (o: string) => (o && o.startsWith('member:') ? '구성원 ' + o.slice(7) : '전원 기본');
   const ownerMember = (o: string) => (o && o.startsWith('member:') ? o.slice(7) : ''); // '' = 조직 통합
-  const rows: any[] = [cardHead('AWS 역할', 'AWS 는 토큰 대신 "역할(role)"을 등록합니다. 게이트웨이가 이 역할을 각 구성원 이름으로 가정(assume)해 15분 동안 유효한 단기 자격을 발급합니다 — 장기 키를 저장하지 않으므로 유출 위험이 없고, 누가 무엇을 했는지 AWS CloudTrail 에 기록됩니다. "전원 기본"은 조회(readonly) 역할로 두고, 쓰기가 필요한 구성원만 개별 오버라이드하세요. (역할·신뢰관계는 AWS 관리자가 먼저 만들어야 합니다.)')];
+  const rows: any[] = [cardHead('AWS 역할', 'AWS 는 토큰 대신 "역할(role)"을 등록합니다. 게이트웨이가 이 역할을 각 구성원 이름으로 가정(assume)해 잠깐만 유효한 단기 자격을 발급합니다(기본 15분, 샌드박스의 프로필은 30분) — 장기 키를 저장하지 않으므로 유출 위험이 없고, 누가 무엇을 했는지 AWS CloudTrail 에 기록됩니다. "전원 기본"은 조회(readonly) 역할로 두고, 쓰기가 필요한 구성원만 개별 오버라이드하세요. 새로 여는 샌드박스 세션에는 이 역할을 쓰는 AWS 프로필 lively 가 저절로 들어갑니다(구분 이름이 있으면 lively-이름). (역할·신뢰관계는 AWS 관리자가 먼저 만들어야 합니다.)')];
   // owner 정렬: 전원 기본(gateway) 먼저, 그 다음 구성원 오버라이드.
   const sorted = [...creds].sort((a, b) => (ownerMember(a.owner) ? 1 : 0) - (ownerMember(b.owner) ? 1 : 0) || String(a.owner).localeCompare(String(b.owner)));
   for (const c of sorted) {
