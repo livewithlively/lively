@@ -102,7 +102,7 @@ t("M6 ★ 다음 지시가 들어가면 칸을 걷는다(처음 설정의 정리
   assert.deepEqual(stepStateOf(k, 1_001), { step: null, ended: null });
   assert.deepEqual(connectTurnVerdict({ ...stepStateOf(k, 1_001), openAsks: 0, handoffWait: false }), { hold: false, why: "no-step" });
   const sweep = readFileSync(new URL("../../src/org/liv/second-turn-sweep.ts", import.meta.url), "utf8");
-  assert.match(sweep, /deliverPrompt\(sid, prompt, \{ owner: c\.id \}\)\);[\s\S]{0,400}?dropStep\(stepKey\(String\(currentTenant\(\)\?\.id \?\? ""\), c\.id, sid\)\)/,
+  assert.match(sweep, /deliverPrompt\(sid, prompt\)\);[\s\S]{0,400}?dropStep\(stepKey\(String\(currentTenant\(\)\?\.id \?\? ""\), c\.id, sid\)\)/,
     "★ 정리 지시(2턴)를 넣은 뒤 가져오기 칸을 걷지 않는다 — 그 턴의 끝을 지난 칸으로 붙든다");
 });
 t("C1 화면이 보낸 칸 다듬기", () => {

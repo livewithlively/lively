@@ -30,7 +30,7 @@ test("★★ 리브 킥오프 세션은 보기 판정(chatHome)에서 대화가 
   assert.match(CHAT, /const chatFirstView = chatHome\(\) \|\| target\.raw\?\.observed === false \|\| draftBack;/, "열 때의 기본 보기가 chatHome 을 안 본다");
   assert.match(CHAT, /const warmFirst = !chatFirstView && /, "★ 말을 보낸 직후의 숨겨 붙이기가 대화가 본자리인 화면까지 건드린다");
   assert.match(CHAT, /setMode\(chatFirstView \|\| warmFirst \? 'chat' : 'term'\);/, "열 때의 기본 보기가 chatFirstView 를 안 본다");
-  assert.match(CHAT, /mode === 'chat' && !chatHome\(\) && String\(target\.raw\?\.chatMode \|\| ''\) === 'tmux' && hasTerm\(\)\) setMode\('term'\)/, "목록 갱신이 chatHome 과 무관하게 터미널로 되돌린다");
+  assert.match(CHAT, /mode === 'chat' && !chatHome\(\) && hasTerm\(\)\) setMode\('term'\)/, "목록 갱신이 chatHome 과 무관하게 터미널로 되돌린다");
 });
 
 //  원준님 2026-10-30 «터미널로 보기를 눌러도 조금 있으면 다시 대화창이 됨» — 킥오프 세션은 chatHome() 이 참이라, 사람이 연 터미널을
