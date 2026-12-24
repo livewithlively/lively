@@ -87,6 +87,8 @@ test("중앙으로 옮겨 간 다음 되살아난 옛 자리의 기록은 중앙
 test("격리 실행 안에서도 중앙의 대화는 빈 이름으로 찾는다", async () => {
   const s = await session(), far = `lognodepg-far-${n}`, body = Buffer.from(line("user", "중앙의 대화")); await appendSessionLog({ nodeId: "", sessionId: far, atOffset: 0, data: body, harness: "claude", owner: ME });
   assert.equal((await get(`${far}/log/watermark?node=`, guest, s.box)).json.bytes, body.length); assert.equal((await get(`${far}/log?node=`, guest, s.box)).text, body.toString());
+  const mac = `lognodepg-mac-${n}`; await appendSessionLog({ nodeId: "mac-lognodepg", sessionId: mac, atOffset: 0, data: body, harness: "claude", owner: ME });
+  const head = (await get(`${mac}/log/watermark?node=&find=1`, guest, s.box)).json; assert.deepEqual([head.node, head.bytes], ["mac-lognodepg", body.length], "다른 컴퓨터의 대화도 찾는다");
 });
 test("완전 삭제한 대화를 새 이름으로 되살리지 않는다", async () => {
   const s = await session(); await sql("INSERT INTO session_purged(node_id,session_id,purged_by) VALUES ('',$1,$2)", [s.talk, ME]);

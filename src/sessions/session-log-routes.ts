@@ -553,7 +553,7 @@ export function registerSessionLogRoutes(app: express.Express, verifier: BearerV
     let nodeId = await logNodeOf({ said, guest: userOf(req).guestNode, owner: requester, box: sessionFromHeaders(req.headers), id: sessionId });
     //  find=1 — 컴퓨터를 모르고 찾는 명령줄 도구(lively resume). 있는 자리를 node 로 알려 준다. 훅은 보내지 않는다.
     const find = req.query.find === "1";
-    if (find && !nodeId) nodeId = await sessionLogPlace(sessionId, requester);
+    if (find && !(nodeId && await sessionLogWatermark(nodeId, sessionId))) nodeId = await sessionLogPlace(sessionId, requester);
     const owner = nodeId === null ? null : await sessionOwner(nodeId, sessionId);
     if (owner && owner !== requester) throw new HttpError(403, "이 세션 로그의 소유자가 아닙니다");
     // 묘비(#1850) — 완전 삭제된 좌표는 **capture.enabled=false** 로 답한다. 훅은 이 한 번의 GET 으로 "보낼지"를
@@ -769,8 +769,8 @@ export function registerSessionLogRoutes(app: express.Express, verifier: BearerV
     const harness = transcriptHarnessHint(logText)
       || (await sessionHarness(nodeId, sessionId).catch(() => null))
       || (await getSessionState(sessionId).catch(() => undefined))?.harness || "claude";
-    //  지운 컴퓨터도 같다. 폴더가 중앙과 같은 자리이고 그 컴퓨터에는 이제 물을 수 없다.
-    const at = nodeId && underShared ? await getNode(nodeId) : undefined, guest = !!nodeId && underShared && (!at || !!guestOf(at.guest));
+    //  지운 격리 실행도 같다. 행이 없으면 번호의 꼴로 안다(node/guest.ts).
+    const at = nodeId && underShared ? await getNode(nodeId) : undefined, guest = underShared && (at ? !!guestOf(at.guest) : nodeId.startsWith("guest-"));
     const start = archivedResumeStart({ nodeId, guest, cwd: cwd || null, underShared, newSession: body.newSession === true, canNewSession, harness });
     if (start.kind === "refuse") throw refusalError(start);
 
