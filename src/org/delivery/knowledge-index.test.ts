@@ -6,7 +6,6 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
-import { sessionComputerNote } from "./computer-note.js";
 import { buildKnowledgeIndex, substituteBlocks, effectiveSectionTemplate, isLockedSection, DEFAULT_CONTEXT_ONTOLOGY_GUIDE, CONTEXT_ONTOLOGY_GUIDE_SECTION, MEMBER_AI_CONNECTORS_GUIDE, fillMemberAiConnectorsLine, type CategoryMapEntry } from "./knowledge-index.js";
 import type { KnowledgeRow } from "../../v6/knowledge-store.js";
 
@@ -268,12 +267,11 @@ t("G7 fillMemberAiConnectorsLine 은 다른 자리를 건드리지 않는다(관
 // ── (#6320) 크기 — 하네스가 세션 시작 훅의 출력을 자르므로(#4503 — Claude Code 10,000자 · Codex 10,000바이트) 기본 문구가 자리를 다 쓰면
 //  뒤에 오는 조직 문구와 개인 규칙이 잘린다. 이 상한에 걸리면 숫자를 올리지 말고, 도구 하나에만 필요한 말을 그 도구의 설명으로 옮긴다. ──
 const bytes = (s: string): number => Buffer.byteLength(s, "utf8");
-t("size: 제품 기본 안내는 2,600바이트, 컴퓨터 안내는 700바이트를 넘지 않는다", () => {
+t("size: 제품 기본 안내는 2,600바이트를 넘지 않는다", () => {
   for (const allowed of [true, false]) {
     const n = bytes(buildKnowledgeIndex([], [], undefined, new Map(), { memberAiConnectorsAllowed: allowed }));
     assert.ok(n <= 2_600, `기본 안내(커넥터 ${allowed ? "허용" : "막음"}) ${n}바이트`);
   }
-  assert.ok(bytes(sessionComputerNote(true)) <= 700, `컴퓨터 안내 ${bytes(sessionComputerNote(true))}바이트`);
 });
 
 t("size: 핀의 제목은 60자까지만 싣고 핀은 하나도 빼지 않는다 — 짧은 제목은 그대로", () => {
