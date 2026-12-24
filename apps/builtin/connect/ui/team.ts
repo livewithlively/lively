@@ -50,8 +50,8 @@ export const TEAM_UI_COPY = {
   slackT: ['이제 슬랙에서 ', '@Lively', '를 불러 보세요'] as const,
   slackS: '채널에서 부르거나 DM을 보내면 리브가 답해요.',
   slackCh: 'Lively · DM', slackHi: '안녕하세요, 오늘부터 함께 일하게 된 리브예요. 필요한 일이 있으면 언제든 불러 주세요.',
-  slackAskT: '슬랙에 Lively를 추가해 주세요', slackLinkT: '슬랙을 연결해 주세요', slackWaitT: '브라우저에서 허용을 눌러 주세요',
-  slackAdd: '슬랙에 추가하기', slackLink: '슬랙 연결하기', slackOpening: '브라우저를 여는 중이에요', slackAgain: '브라우저 다시 열기', slackRetry: '다시 시도하기',
+  slackAskT: '슬랙에 Lively를 추가해 주세요', slackWaitT: '브라우저에서 허용을 눌러 주세요',
+  slackAdd: '슬랙에 추가하기', slackOpening: '브라우저를 여는 중이에요', slackAgain: '브라우저 다시 열기', slackRetry: '다시 시도하기',
   slackHere: '여기를 눌러요',
   slackNextSeparate: '팀이 나눈 대화를 라이블리로 가져와요. 다음 단계에서 대화용 리브를 초대해요.',
   //  (원준 2026-12-23 «그다음에 대한 안내 말고 로그인 화면에 대한 안내를 해 줘 · 워크스페이스 URL 은 어디 있고 찾아야 하는 건지») 브라우저에서 만나는 두 화면을 차례대로 보인다.
@@ -71,7 +71,7 @@ export const TEAM_UI_COPY = {
 };
 
 export type SlackGuidePhase = 'ask' | 'opening' | 'wait';
-export interface SlackGuide { node: HTMLElement; paint(s: { phase: SlackGuidePhase; err: string; unified: boolean; team: boolean } | null): void }
+export interface SlackGuide { node: HTMLElement; paint(s: { phase: SlackGuidePhase; err: string; unified: boolean } | null): void }
 const LOCK_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="7" width="9" height="6.5" rx="1.6"/><path d="M5.5 7V5.2a2.5 2.5 0 0 1 5 0V7"/></svg>';
 /** 슬랙 허용 화면의 권한 줄 아이콘 — 나 · 채널과 대화 · 워크스페이스. */
 const PERM_SVG = [
@@ -118,7 +118,7 @@ function slackConsentWin(): HTMLElement {
 /**
  * (#6748 · 원준 2026-12-22 «우리 모달 말고 클로드나 지피티 설치처럼 가이드 · 외부 기본 브라우저에서 열게») 슬랙 로그인과 허용 안내.
  *  그림은 브라우저에서 만나는 두 화면(로그인 · 허용)이고 누르는 것이 아니다. 끝났는지는 연결 상태를 읽는 쪽(app.ts)이 안다.
- *  (원준 2026-12-23 «앱 안에서 여는 플로우를 전부 없애고 외부 브라우저로 여는 플로우만 둬») 여는 길은 기본 브라우저 하나다. 팀 랜딩 차례와 일반 가져오기가 같은 안내를 쓴다(team).
+ *  (원준 2026-12-23 «앱 안에서 여는 플로우를 전부 없애고 외부 브라우저로 여는 플로우만 둬») 여는 길은 기본 브라우저 하나다. 팀 랜딩 차례에서만 선다 — 일반 가져오기의 슬랙은 창 안의 브라우저 칸에서 허용한다(app.ts openDirect).
  */
 export function teamSlackGuide(o: { open(): void }): SlackGuide {
   const C = TEAM_UI_COPY;
@@ -135,19 +135,17 @@ export function teamSlackGuide(o: { open(): void }): SlackGuide {
   const again = el('button', { class: 'cnh-sg-again', type: 'button', text: C.slackAgain, onclick: () => o.open() }) as HTMLButtonElement;
   const more = el('div', { class: 'cnh-sg-more' }, again) as HTMLElement;
   //  notes 를 본 사람이 [추가하기] 를 누르는 것이 바깥 사람 요청의 동의다(따로 묻지 않는다 · 원준 2026-12-22 «슬랙 앱 추가만»). 그래서 단추보다 위다 — 낮은 창에서 못 보고 누르지 않게.
-  //  ds3 — 일반 가져오기의 창은 3판 토큰을 쓰지 않는다. 이 안내만 어디서나 같은 색으로 선다.
-  const node = el('div', { class: 'cnh-sg ds3', role: 'group', hidden: true }, title, steps, err, notes, go, more) as HTMLElement;
+  const node = el('div', { class: 'cnh-sg ds3', role: 'group', 'aria-label': C.slackAskT, hidden: true }, title, steps, err, notes, go, more) as HTMLElement;
   return { node, paint(s) {
     node.hidden = !s;
     if (!s) return;
     const waiting = s.phase === 'wait';
     node.dataset.phase = s.phase;
-    node.setAttribute('aria-label', s.team ? C.slackAskT : C.slackLinkT);
-    title.textContent = waiting ? C.slackWaitT : s.team ? C.slackAskT : C.slackLinkT;
-    goT.textContent = s.phase === 'opening' ? C.slackOpening : s.err ? C.slackRetry : s.team ? C.slackAdd : C.slackLink;
+    title.textContent = waiting ? C.slackWaitT : C.slackAskT;
+    goT.textContent = s.phase === 'opening' ? C.slackOpening : s.err ? C.slackRetry : C.slackAdd;
     go.disabled = s.phase === 'opening';
     go.hidden = waiting;
-    notes.hidden = waiting || !s.team;                 // 누르기 전에 읽고 누르는 것
+    notes.hidden = waiting;                 // 누르기 전에 읽고 누르는 것
     more.hidden = !waiting;
     err.hidden = !s.err; err.textContent = s.err;
     next.hidden = s.unified; ack.hidden = !s.unified;
