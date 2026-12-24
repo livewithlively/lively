@@ -176,8 +176,9 @@ bashKept ? ok("⑤ 다른 matcher 의 동일 스크립트 항목 보존") : bad(
     .filter((f) => f.endsWith(".mjs") && !f.endsWith(".test.mjs") && !CLI_SOURCE_ONLY.has(f));
   const missing = [];
   for (const m of cliMods) {
-    if (!installSrc.includes(m)) missing.push(`user-install(installCli): ${m}`);
-    if (!buildCtxSrc.includes(m)) missing.push(`build-context(publish): ${m}`);
+    //  따옴표까지 본다 — 이름만 보면 목록에서 빠져도 주석에 적힌 이름 때문에 통과한다(#6807).
+    if (!installSrc.includes(`"${m}"`)) missing.push(`user-install(installCli): ${m}`);
+    if (!buildCtxSrc.includes(`"${m}"`)) missing.push(`build-context(publish): ${m}`);
   }
   missing.length === 0
     ? ok(`⑦ CLI 모듈 배선 완결 — ${cliMods.length}개 모두 발행·설치 매니페스트 포함`)

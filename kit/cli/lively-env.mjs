@@ -13,7 +13,7 @@ import { constants, homedir } from "node:os";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { entrypointHostEffects } from "./host-effects.mjs";
-import { ask } from "./lively-credential.mjs";
+import { ask, WHY } from "./lively-credential.mjs";
 
 //  세션이 뜨는 길 위라 짧게 기다린다.
 const START_TIMEOUT = 4000;
@@ -72,11 +72,6 @@ export function placeSecrets(list, pid, base = "/dev/shm") {
   }
 }
 
-const WHY = {
-  denied: "라이블리 접속 열쇠가 없거나 끝났습니다. 세션을 새로 열어 주세요.",
-  unsupported: "이 서버는 아직 비밀값을 모릅니다.",
-  unavailable: "서버에 닿지 못했습니다. 잠시 뒤 다시 해 주세요.",
-};
 const note = (line) => process.stderr.write(`라이블리: ${line}\n`);
 const partly = (r, lost) => {
   if (r.unreadable?.length) note(`서버가 값을 풀지 못해 넣지 못했습니다. 다시 저장해 주세요: ${r.unreadable.join(", ")}`);
@@ -94,6 +89,11 @@ export async function exportLines(pid, fx = entrypointHostEffects()) {
   if (!Array.isArray(r.secrets)) { note(`비밀값을 넣지 못했습니다. ${WHY[r.reason] ?? WHY.unavailable}`); return ""; }
   const { env, lost } = placeSecrets(usable(r.secrets).filter((s) => s.auto !== false), pid);
   partly(r, lost);
+  //  회사 AWS 역할이 등록돼 있으면 그것을 쓰는 프로필도 이때 적는다(#6813). 거기서 무엇이 틀어져도 비밀값은 넣는다.
+  if (r.aws?.length) {
+    try { (await import("./aws-credential-process.mjs")).addProfiles(r.aws); }
+    catch (e) { note(`AWS 프로필을 적지 못했습니다. ${e.message}`); }
+  }
   return shellLines(env);
 }
 

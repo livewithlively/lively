@@ -313,7 +313,7 @@ function awsRoleCard(creds: any[], reload: () => void) {
   };
   // 모두에게 적용한 것 먼저, 그 다음 구성원마다.
   const sorted = [...creds].sort((a, b) => (memberOf(a.owner) ? 1 : 0) - (memberOf(b.owner) ? 1 : 0) || String(a.owner).localeCompare(String(b.owner)));
-  return group('AWS 역할', { help: 'AI가 AWS를 쓸 때 15분씩 빌려 쓰는 권한입니다. 오래 쓰는 키를 저장하지 않고, 누가 무엇을 했는지 AWS CloudTrail에 남습니다. 모두에게는 읽기만 되는 역할을 두고, 쓰기가 필요한 사람에게만 따로 지정합니다. 역할은 AWS 관리자가 먼저 만들어야 합니다.', right: button('추가', () => addAws(reload)) },
+  return group('AWS 역할', { help: 'AI가 AWS를 쓸 때 잠깐씩 빌려 쓰는 권한입니다. 한 번에 15분이고, 샌드박스의 프로필은 30분입니다. 오래 쓰는 키를 저장하지 않고, 누가 무엇을 했는지 AWS CloudTrail에 남습니다. 모두에게는 읽기만 되는 역할을 두고, 쓰기가 필요한 사람에게만 따로 지정합니다. 역할은 AWS 관리자가 먼저 만들어야 합니다.', right: button('추가', () => addAws(reload)) },
     sorted.length ? sorted.map((c) => {
       const m = c.meta || {};
       return row([who(c.owner), c.scope_key ? tag(c.scope_key) : null], { sub: mono(m.role_arn || '역할 ARN 없음') }, value([m.region, m.service].filter(Boolean).join(', '), 'mut'), button('삭제', () => drop(c), '', { label: who(c.owner) + ' AWS 역할 삭제' }));

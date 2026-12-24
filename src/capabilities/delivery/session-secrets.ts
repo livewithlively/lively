@@ -12,6 +12,7 @@ import { HttpError } from "../rest-util.js";
 import type { LivelyUser } from "../../context.js";
 import { deleteSessionSecret, leaseSessionSecrets, listSessionSecrets, saveSessionSecret, SessionSecretError } from "../../org/credentials/session-secret.js";
 import { secretLeaseDenial } from "../../org/credentials/git-credential-lease.js";
+import { memberAwsRoles } from "../../net/aws/aws-resolve.js";
 import { isHumanSurface } from "../record-identity.js";
 import { logger } from "../../log.js";
 import { actorOf, restRead } from "./shared.js";
@@ -61,7 +62,8 @@ export const sessionSecretCapabilities: Capability[] = [
   //  응답이 곧 시크릿이다. 내준 사실(누가 · 어느 이름 · 어느 열쇠로)만 감사 로그로 남긴다. POST 인 까닭과 mutates:false 의 까닭은 git 토큰 리스와 같다.
   {
     name: "me_session_secret_lease", title: "내 비밀값 받기(샌드박스 전용)",
-    description: "내 비밀값을 값까지 돌려준다. 샌드박스의 도우미가 세션을 띄울 때와 `lively env -- <명령>` 을 부를 때 쓴다. 회수할 수 있는 접속 열쇠(DB 토큰)로만 부른다.",
+    description: "내 비밀값을 값까지 돌려준다. 샌드박스의 도우미가 세션을 띄울 때와 `lively env -- <명령>` 을 부를 때 쓴다. 회수할 수 있는 접속 열쇠(DB 토큰)로만 부른다. "
+      + "aws 는 내가 쓸 수 있는 회사 AWS 역할의 구분 이름과 리전이다(자격은 me_aws_credentials 가 낸다).",
     scope: null, mutates: false, input: {},
     expose: { mcp: false, rest: [{ method: "POST", paths: ["/api/ui/me/session-secret/lease"], parse: () => ({}) }] },
     handler: async (_input: unknown, user: LivelyUser, ctx) => {
@@ -71,7 +73,7 @@ export const sessionSecretCapabilities: Capability[] = [
       if (lease.secrets.length) {
         logger.info({ audit: "session_secret_lease", user: user.userId, names: lease.secrets.map((s) => s.name), token: ctx?.tokenHashPrefix ?? null, ip: ctx?.ip ?? null }, "비밀값 리스");
       }
-      return lease;
+      return { ...lease, aws: await memberAwsRoles(user.userId) };
     },
   },
 ];
