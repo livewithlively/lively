@@ -80,7 +80,6 @@ export async function policyWorld(name, body) {
     const { registerMcpTransport } = await import(`${D}/boot/mcp-transport.js`);
     const { buildToolCandidates } = await import(`${D}/capabilities/index.js`);
     const { setToolCandidates } = await import(`${D}/mcp/mcp-surface.js`);
-    await (await import(`${D}/apps/builtin-tools.js`)).joinAppTools();   // 애자일의 도구는 앱이 얹는다 — 부팅(index.ts)과 같은 차례
     setToolCandidates(buildToolCandidates());
 
     // ── 사람과 자료 — 구성원은 전역 신원이고, 자료 · 에이전트는 워크스페이스마다 따로다 ──
