@@ -2,7 +2,7 @@
 //  실행: npm run build && node dist/session-log-gate.test.js
 //  계약(프라이버시 안전): enabled 꺼짐·정책밖 하네스·비소유자·잘못된 오프셋·신원부재 = 거부. 정상만 통과.
 import assert from "node:assert/strict";
-import { checkAppendGate, checkViewGate, checkPurgeGate, captureMode, requestCaptureMode } from "./sessions/session-log-routes.js";
+import { checkAppendGate, checkViewGate, checkPurgeGate, captureMode, requestCapture } from "./sessions/session-log-routes.js";
 
 let pass = 0;
 const ok = (n: string) => { pass++; console.log(`ok  ${n}`); };
@@ -167,29 +167,48 @@ const v = { requester: "alice", owner: null as string | null, viewPolicy: "attac
 {
   //  라우트가 실제로 쓰는 판정 — 헤더 이름(x-lively-session·x-lively-mode)·실행 id 꼴·await·실패 처리를 못박는다.
   //  순수 captureMode 만으로는 «헤더 이름 오타 · 조회를 안 기다림 · 실패를 normal 로 삼킴» 이 전부 초록으로 지나간다.
-  const SID = "box-alice-5f274e42";
+  const SID = "box-alice-5f274e42", ME = "alice";
+  type Row = { read_only: boolean; incognito: boolean; owner: string; node_id: string | null };
   const seen: string[] = [];
-  const lookup = (st: { read_only: boolean; incognito: boolean } | undefined) => async (id: string) => { seen.push(id); return st; };
+  const row = (o: Partial<Row> = {}): Row => ({ read_only: false, incognito: false, owner: ME, node_id: null, ...o });
+  const lookup = (st: Row | undefined) => async (id: string) => { seen.push(id); return st; };
   const req = (h: Record<string, string>) => ({ headers: h });
+  const mode = async (h: Record<string, string>, st: Row | undefined) => (await requestCapture(req(h), ME, "", lookup(st))).mode;
 
-  seen.length = 0;
-  assert.equal(await requestCaptureMode(req({ "x-lively-session": SID }), lookup({ read_only: true, incognito: false })), "readonly",
+  assert.equal(await mode({ "x-lively-session": SID }, row({ read_only: true })), "readonly",
     "🔴 헤더 모드 없이도 세션 상태가 read_only 면 readonly(env 유실 방어)");
-  assert.deepEqual(seen, [SID], "x-lively-session 의 실행 id 로 조회");
-  assert.equal(await requestCaptureMode(req({ "x-lively-session": SID }), lookup({ read_only: false, incognito: true })), "incognito");
-  assert.equal(await requestCaptureMode(req({ "x-lively-session": SID }), lookup(undefined)), "normal", "상태 행 없음 → normal");
-  assert.equal(await requestCaptureMode(req({ "x-lively-session": SID, "x-lively-mode": "readonly" }), lookup(undefined)), "readonly",
+  assert.deepEqual(seen, [SID], "x-lively-session 의 실행 id 로 한 번만 조회");
+  assert.equal(await mode({ "x-lively-session": SID }, row({ incognito: true })), "incognito");
+  assert.equal(await mode({ "x-lively-session": SID }, undefined), "normal", "상태 행 없음 → normal");
+  assert.equal(await mode({ "x-lively-session": SID, "x-lively-mode": "readonly" }, undefined), "readonly",
     "상태 행이 없어도 헤더가 readonly 면 readonly");
 
   seen.length = 0;
-  assert.equal(await requestCaptureMode(req({}), lookup({ read_only: true, incognito: false })), "normal", "세션 헤더 없음 → 조회 안 함");
-  assert.equal(await requestCaptureMode(req({ "x-lively-session": "../etc" }), lookup({ read_only: true, incognito: false })), "normal",
-    "실행 id 꼴이 아니면 조회 안 함");
+  assert.equal(await mode({}, row({ read_only: true })), "normal", "세션 헤더 없음 → 조회 안 함");
+  assert.equal(await mode({ "x-lively-session": "../etc" }, row({ read_only: true })), "normal", "실행 id 꼴이 아니면 조회 안 함");
   assert.deepEqual(seen, [], "세션 헤더가 없거나 꼴이 틀리면 DB 를 부르지 않는다");
 
-  await assert.rejects(requestCaptureMode(req({ "x-lively-session": SID }), async () => { throw new Error("db down"); }),
+  await assert.rejects(requestCapture(req({ "x-lively-session": SID }), ME, "", async () => { throw new Error("db down"); }),
     /db down/, "🔴 조회 실패는 삼키지 않는다(fail-closed) — normal 로 받으면 읽기전용 대화가 저장된다");
-  ok("🔴 requestCaptureMode — 세션 헤더로 상태 조회 · 헤더 모드 병합 · 조회 실패는 fail-closed");
+  ok("🔴 requestCapture — 세션 헤더로 상태 조회 · 헤더 모드 병합 · 조회 실패는 fail-closed");
+
+  //  #6820 — 기록이 남는 이름. 자리 규칙(memberNode)은 넘겨 준 것을 그대로 쓴다: 게이트웨이 자신과 세션 호스트면 빈 이름이다.
+  const own = new Set(["gateway-self", "sesshost-ws-1"]);
+  const nameOf = (id: string | null | undefined) => id && !own.has(id) ? id : "";
+  const names: [string, string, Record<string, string>, Row | undefined, string][] = [
+    ["빈 이름이면 세션 행의 컴퓨터", "", { "x-lively-session": SID }, row({ node_id: "guest-1" }), "guest-1"],
+    ["훅이 밝힌 이름이 먼저", "mac-1", { "x-lively-session": SID }, row({ node_id: "guest-1" }), "mac-1"],
+    ["중앙의 세션", "", { "x-lively-session": SID }, row(), ""],
+    ["게이트웨이 자신에서 도는 세션은 중앙", "", { "x-lively-session": SID }, row({ node_id: "gateway-self" }), ""],
+    ["세션 호스트에서 도는 세션은 중앙", "", { "x-lively-session": SID }, row({ node_id: "sesshost-ws-1" }), ""],
+    ["🔴 남의 세션 번호면 채우지 않는다", "", { "x-lively-session": SID }, row({ node_id: "guest-1", owner: "bob" }), ""],
+    ["세션을 밝히지 않았으면 채우지 않는다", "", {}, row({ node_id: "guest-1" }), ""],
+    ["세션 행이 없으면 채우지 않는다", "", { "x-lively-session": SID }, undefined, ""],
+    ["이름의 꼴이 아니면 쓰지 않는다", "", { "x-lively-session": SID }, row({ node_id: "../x y" }), ""],
+  ];
+  for (const [why, given, h, st, want] of names)
+    assert.equal((await requestCapture(req(h), ME, given, lookup(st), nameOf)).nodeId, want, why);
+  ok("🔴 requestCapture — 이름 없이 온 기록은 제 세션이 도는 컴퓨터의 이름으로");
 }
 
 console.log(`\n${pass} passed`);
