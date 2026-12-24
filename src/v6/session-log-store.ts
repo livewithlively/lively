@@ -835,8 +835,9 @@ export async function purgeSessionLog(nodeId: string, sessionId: string, purgedB
 
 // 이 좌표가 완전 삭제된 적 있나(#1850) — append·watermark 게이트가 재수집을 거부하는 근거.
 //  ⚠ 조회는 (node, session) 정확일치. 묘비는 되살리지 않는다(복원 경로 없음 — 그게 '완전 삭제'의 뜻이다).
-export async function isSessionPurged(nodeId: string, sessionId: string): Promise<boolean> {
+//  sentAs = 훅이 보낸 이름. 서버가 이름을 채운 업로드(requestCapture)는 채우기 전 이름의 묘비도 막는다.
+export async function isSessionPurged(nodeId: string, sessionId: string, sentAs = nodeId): Promise<boolean> {
   const r = await itemsPool.query(
-    `SELECT 1 FROM session_purged WHERE node_id=$1 AND session_id=$2`, [nodeId, sessionId]);
+    `SELECT 1 FROM session_purged WHERE node_id IN ($1,$3) AND session_id=$2`, [nodeId, sessionId, sentAs]);
   return r.rows.length > 0;
 }
