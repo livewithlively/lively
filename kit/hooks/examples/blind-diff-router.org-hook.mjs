@@ -4,6 +4,7 @@
 // 회피)·subagent 격리(커밋메시지 누출 방지) 같은 비자명 함정이 박혀 있어, 모델 재량 매칭으로
 // 누락되면 거짓 결과가 난다 → 결정론적 트리거로 보강.
 
+// lively-hook-when: prompt BLIND — 이 말이 없으면 러너가 이 훅을 띄우지 않는다(kit/hooks/hook-skip.mjs ①).
 // 블라인드/코드-only 의도 토큰
 const BLIND = /(blind|블라인드|코드\s*변경만|코드만\s*(읽|보)|diff\s*만|self.?document|커밋\s*메시지.*없이|description.*(없이|주지))/i;
 // diff/MR/코드 추론 맥락

@@ -23,6 +23,9 @@ import os from "node:os";
 
 // 어느 쪽을 켜 뒀든 해제된다. 새 테스트 스킬을 추가하면 여기에 id 를 더한다.
 const UNLOCK_SKILLS = ["spec-blind-test", "spec-failfirst-test"];
+// 이 스킬 이름이 도구 입력 어디에도 없으면 볼 것이 없다 — 러너가 아예 띄우지 않는다(kit/hooks/hook-skip.mjs ①). 위 목록에 더하면 여기도 더한다.
+// lively-hook-when: tool_input MENTIONS
+const MENTIONS = /spec-blind-test|spec-failfirst-test/;
 const SKILL_FILE_RE = new RegExp(`(?:^|[\\\\/])(?:${UNLOCK_SKILLS.join("|")})[\\\\/]SKILL\\.md\\b`);
 
 function unlocked(toolName, ti) {
@@ -41,6 +44,7 @@ process.stdin.on("data", (c) => { input += c; });
 process.stdin.on("end", () => {
   try {
     const data = JSON.parse(input);
+    if (!MENTIONS.test(JSON.stringify(data.tool_input || {}))) return;
     if (!unlocked(data.tool_name, data.tool_input || {})) return;
 
     const sid = data.session_id || "no-session";

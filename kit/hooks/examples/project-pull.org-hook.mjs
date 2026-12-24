@@ -108,15 +108,28 @@ function writeMarker(projDir, patch) {
   } catch { /* 캐시 실패는 무해 — 다음 턴에 서버가 다시 답한다 */ }
 }
 
+/** 같은 지시의 앞 훅(project-auto-bind)이 방금 받은 답(#6793) — 있으면 같은 것을 다시 묻지 않는다. 이 세션 · 이 노드의 답만 쓴다. */
+function turnContext(execId, nodeId) {
+  const file = String(process.env.LIVELY_HOOK_TURN_FILE || "").trim();
+  if (!file) return null;
+  try {
+    const t = JSON.parse(fs.readFileSync(file, "utf8"));
+    return t && t.exec === execId && t.node === String(nodeId || "") && t.body && typeof t.body === "object" ? t.body : null;
+  } catch { return null; }
+}
+
 /** 서버에 "이 노드에서 이 프로젝트 폴더는 어디고 모드는 뭔가" 를 묻는다. 실패 → null(호출자가 캐시로 폴백). */
 async function askServer(jfetch, execId, nodeId) {
   if (!execId) return null;
   try {
     // content=0 — 동기화 훅은 AGENTS.md 본문이 필요 없다(최대 128KB). 폴더·모드만 받는다.
-    const r = await jfetch(`/api/ui/execution-sessions/${encodeURIComponent(execId)}/project-context`
-      + `?content=0&knownRevision=-1&node=${encodeURIComponent(nodeId || "")}`);
-    if (!r.ok) return null;
-    const j = await r.json();
+    let j = turnContext(execId, nodeId);
+    if (!j) {
+      const r = await jfetch(`/api/ui/execution-sessions/${encodeURIComponent(execId)}/project-context`
+        + `?content=0&knownRevision=-1&node=${encodeURIComponent(nodeId || "")}`);
+      if (!r.ok) return null;
+      j = await r.json();
+    }
     if (!j || j.found !== true) return null;
     const pid = Number(j.project_id || 0);
     // 소속 없음 = 동기화 대상 아님. **캐시 폴백도 하지 않는다** — 서버가 "뗐다"고 말한 것이라 확실한 음답이다.

@@ -164,8 +164,16 @@ export function executionSessionId(input = {}, env = process.env) {
     } catch { /* 다음 unchanged 조회에서 ACK를 재시도한다. */ }
   };
 
-  let body;
-  try {
+  //  앞 훅(project-auto-bind)이 이 지시에서 방금 받은 답이 있으면 그것을 쓴다(#6793). 내가 물었을 질문과 같을 때만(세션 · 노드 · knownRevision).
+  let body = (() => {
+    const file = String(process.env.LIVELY_HOOK_TURN_FILE || "").trim();
+    if (!file) return null;
+    try {
+      const t = JSON.parse(fs.readFileSync(file, "utf8"));
+      return t && t.exec === executionId && t.node === String(process.env.LIVELY_NODE_ID || "") && t.known === known && t.body && typeof t.body === "object" ? t.body : null;
+    } catch { return null; }
+  })();
+  if (!body) try {
     const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), FETCH_MS);
     try {
       // node — 이 세션이 도는 노드. 주면 서버가 그 노드에서의 폴더(folder·folder_abs_path)까지 답한다(#3787).
