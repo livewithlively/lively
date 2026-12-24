@@ -95,6 +95,20 @@ try {
     await choice.saveHeadlessPref("ann", { default: "claude", fallback: true });
   });
 
+  await t("D4' 두 AI 가 모두 한도 — 코덱스의 한도도 알아보고 쉬고, 한 시간 뒤에 다시 낸다", async () => {
+    //  실측(2026-12-24): 클로드의 주간 한도로 코덱스로 넘어갔는데 코덱스도 한도였다. 그 문장을 못 읽어 10분마다 다시 냈다
+    const { extractResult } = await import(`${D}/node/tasks.js`), message = "You've hit your usage limit. Visit https://chatgpt.com/codex/settings/usage to purchase more credits or try again at Dec 27th, 2026 5:26 AM.";
+    const stream = [{ type: "thread.started" }, { type: "turn.started" }, { type: "error", message }, { type: "turn.failed", error: { message } }, { type: "lvly_task_end", exit_status: "1" }].map((x) => JSON.stringify(x)).join("\n");
+    await ran("ann", "codex", "failed", extractResult(stream, "codex"), "10 minutes");
+    const l = (await choice.readLimits("ann", true)).codex; assert.deepEqual([l.hold, l.limit?.exact], [true, false], "시간대가 없어 풀리는 때는 말하지 않는다");
+    const rows = async () => (await one(`SELECT count(*)::int AS n FROM org_task`)).n, before = await rows();
+    const r = await enqueueHeadlessTask({ prompt: "p", requester: "ann", jobId: "j", harness: await resolveSandboxHarness("ann"), execProfile: "context" });
+    assert.match(r.summary.skipped ?? "", /한도/); assert.equal(await rows(), before, "새 배치를 내지 않는다");
+    await itemsPool.query(`UPDATE org_task SET finished_at = now() - interval '61 minutes' WHERE requester = 'ann' AND harness = 'codex' AND status = 'failed'`);
+    assert.equal((await choice.readLimits("ann", true)).codex.hold, false); assert.equal(await resolveSandboxHarness("ann"), "codex");
+    await itemsPool.query(`DELETE FROM org_task WHERE requester = 'ann' AND harness = 'codex' AND status = 'failed'`);
+  });
+
   await itemsPool.query(`INSERT INTO org_cron(id, label, action, params, interval_sec, enabled) VALUES
     ('t-distill','d','distill_sources_headless','{"requester":"bob","max":3}',600,true), ('t-agent','a','agent_headless','{"requester":"bob"}',600,true)
     ON CONFLICT (tenant_id, id) DO NOTHING`);
