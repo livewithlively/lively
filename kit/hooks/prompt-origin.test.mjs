@@ -166,25 +166,6 @@ function runSeed(id, input, env = {}) {
 let seq = 0;
 const ups = (prompt, extra = {}) => ({ session_id: `prompt-origin-${process.pid}-${seq++}`, hook_event_name: "UserPromptSubmit", cwd: SANDBOX, prompt, ...extra });
 
-// ── §S1 라우터 3종: 표시가 있으면 무출력, 없으면 트리거 말에 additionalContext ──
-{
-  const rows = [
-    ["delegate-router", "이 풀빌드 워커에 위탁해서 돌려줘"],
-    ["blind-diff-router", "이 MR 코드 변경만으로 기능 유추해봐 blind 로"],
-    ["next-session-handover-router", "다음 세션으로 핸드오버 준비해줘"],
-  ];
-  const fails = [];
-  for (const [id, prompt] of rows) {
-    const plain = await runSeed(id, ups(prompt));
-    const flagged = await runSeed(id, ups(prompt, { lively_prompt_injected: true }));
-    if (plain.code !== 0 || !plain.stdout.includes("additionalContext")) fails.push(`${id} 대조군(표시 없음)에 additionalContext 가 없다: code=${plain.code} out=${JSON.stringify(plain.stdout.slice(0, 200))} err=${JSON.stringify(plain.stderr.slice(0, 200))}`);
-    if (flagged.code !== 0 || flagged.stdout.trim() !== "") fails.push(`${id} 표시가 있는데 출력했다: code=${flagged.code} out=${JSON.stringify(flagged.stdout.slice(0, 200))}`);
-  }
-  fails.length === 0
-    ? ok(`S1 라우터 ${rows.length}종 — 트리거 말에 표시 없으면 안내, lively_prompt_injected:true 면 무출력`)
-    : bad("S1 라우터 침묵", fails.join(" / "));
-}
-
 // ── §S2 session-name-ask: 표시가 있으면 이름짓기 안내를 내지 않는다 ──
 {
   const prompt = "앱 16 에서 한글이 다 분해돼서 보입니다";

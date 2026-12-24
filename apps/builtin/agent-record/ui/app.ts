@@ -684,7 +684,8 @@ async function tabSettings(o: J, redraw: () => void): Promise<HTMLElement> {
     chatTile(o),
     tile('', head('리듬', 'clock', '', (now.routines ?? []).length ? `${(now.routines ?? []).length}개` : null),
       list,
-      (now.routines ?? []).length ? null : el('p', { class: 'ag-mute' }, '정해 둔 때가 없으면 «지금 깨우기» 나 앱이 부를 때만 돌아요.'),
+      el('p', { class: 'ag-mute' }, (now.routines ?? []).length ? '에이전트가 스스로 때를 바꾸거나 켜고 끌 수 있어요. 한 시간에 한 번, 모두 합쳐 하루 24번까지예요. 사람이 끈 리듬은 스스로 켜지 못해요.'
+        : '정해 둔 때가 없으면 «지금 깨우기» 나 앱이 부를 때만 돌아요.'),
       el('div', {}, add)),
     el('div', { class: 'ag-save' }, reason, changed, save));
 }

@@ -2235,7 +2235,7 @@
   "rest": [
    "POST /api/ui/category-edges"
   ],
-  "input_hash": "1d885419ac7132a0"
+  "input_hash": "85b7ab4ed3c7ef4f"
  },
  {
   "name": "category_edge_remove",
@@ -6993,7 +6993,7 @@
   "rest": [
    "POST /api/ui/record/agents/define"
   ],
-  "input_hash": "b8d0b8a1941eaa8e"
+  "input_hash": "bd63d8dbeb6b40ed"
  },
  {
   "name": "feedback_add",

@@ -26,15 +26,21 @@ const ours = (action: unknown): boolean => SERVER_JOBS.has(text(action));
 const cronJob = (a: Args): Promise<Args | undefined> => one(`SELECT action, params, created_by, enabled FROM org_cron WHERE id = $1`, [text(a.id).toLowerCase()]);
 /** 다른 사람의 이름으로 도는데 꺼 둔 작업인가 — 이름은 스케줄러와 같은 차례로 읽는다(적어 둔 requester, 없으면 만든 사람). */
 const othersOff = (job: Args, me: Me): boolean => job.enabled !== true && !ours(job.action) && (text((job.params as Args | null)?.requester) || text(job.created_by)) !== me.memberId;
+/** 에이전트의 리듬 — 스스로 정할 수 있는 때와 켬에 상한이 있고 할 일은 책임자가 판정한다(#6802 tools-write.ownSchedule). 정기 작업 도구로 고치거나 곧바로 돌리면 그 상한을 지나 쉬지 않고 돈다. */
+const isRhythm = (job: Args | undefined): boolean => text(job?.action) === "agent_routine";
+const RHYTHM_WHY = "에이전트의 리듬은 정기 작업 도구가 아니라 agent_define 의 routines 로 바꿉니다. 제 리듬의 때와 켬 · 끔은 거기서 바로 바뀝니다";
 const cronSet: Limit = async (a, me) => {
   const cur = await cronJob(a);
+  if (isRhythm(cur)) return RHYTHM_WHY;
   if (!cur) return a.action === undefined || ours(a.action) ? null : JOB_WHY;
   if (ours(cur.action) && (a.action === undefined || ours(a.action))) return null;
   if ((a.action !== undefined && text(a.action) !== text(cur.action)) || a.params !== undefined) return `${JOB_WHY}. 이미 있는 이 작업은 때 · 이름 · 메모 · 끄기만 바꿉니다`;
   return a.enabled === true && othersOff(cur, me) ? "사람의 이름이나 세션으로 도는 작업을 꺼 둔 것이라, 켜는 것은 사람이 화면에서 합니다" : null;
 };
+const cronDelete: Limit = async (a) => (isRhythm(await cronJob(a)) ? RHYTHM_WHY : null);
 const cronRunNow: Limit = async (a, me) => {
   const cur = await cronJob(a);
+  if (isRhythm(cur)) return "에이전트의 리듬은 정해 둔 때에만 돕니다. 지금 할 일이면 이 실행에서 하고, 다른 에이전트를 지금 깨우는 것은 사람이 「에이전트」 화면에서 합니다";
   return cur && othersOff(cur, me) ? "사람의 이름이나 세션으로 도는 작업을 꺼 둔 것이라 지금 돌리지 않습니다. 사람이 화면에서 켭니다" : null;
 };
 
@@ -90,7 +96,7 @@ const newServer: Limit = async (a) => (a.enabled === false || (await one(`SELECT
   : "새 서버는 꺼 둔 채로 등록합니다. enabled: false 를 함께 적어 부릅니다. 켤 때는 name 과 enabled: true 만 적어 다시 부르면 확인을 청합니다");
 
 const LIMITS: Readonly<Record<string, Limit>> = {
-  cron_set: cronSet, cron_run_now: cronRunNow,
+  cron_set: cronSet, cron_run_now: cronRunNow, cron_delete: cronDelete,
   org_collector_sync_run: collectNow(collector), org_connector_sync_run: collectNow(connector), org_pipeline_run_now: collectAll,
   org_mcp_upsert: newServer,
   org_collector_upsert: saveTokenUser(collector), org_connector_upsert: saveTokenUser(connector),

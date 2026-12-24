@@ -27,6 +27,7 @@ export interface LivelyUser {
   //  surface(#6238) — 웹 세션이지만 AI 웹 칸(데스크톱 앱이 x-lively-surface 를 붙인 요청)에서 왔다. «사람만» 판정에서 사람이 아니다(auth/ai-surface.ts).
   tokenSource?: "static" | "db" | "session" | "surface";
   tokenHashPrefix?: string; // DB 토큰 sha256 prefix(감사 상관추적용 — 비밀 아님)
+  guestNode?: string; // 격리 실행(게스트)에 심은 토큰이면 그 노드 id(node/guest.ts). 세션이 옮겨 가도 죽지 않는 토큰이라, 떠난 자리에서 온 것을 이것으로 가린다(sessions/session-log-routes.ts requestCapture).
   // OAuth 2.1 인가서버가 발급한 토큰이면 그 클라이언트 id(#1473 T2). 사람이 발급한 토큰은 없음(undefined).
   //  헤더를 못 넣는 챗 표면의 프로필(읽기전용 등)을 '토큰에 묶는' 축이 이 값이다(T3 #1499).
   oauthClientId?: string;

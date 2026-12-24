@@ -793,7 +793,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
     // ★ 항상 준다 — **판단은 누를 때** 한다. 종전엔 여기서 한 번 정하고 끝이라, 화면을 열 때 아직 세션 행이
     //  안 와 있으면(방금 만든 세션) 멈춤 버튼과 Esc 가 **그 화면에서 영영 사라졌다**(실측 2026-08-26 사용자 신고).
     //  누를 자리가 없는 세션이면 stopTurn 이 그 자리에서 사실대로 말한다 — 죽은 버튼보다 낫다.
-    onStop: () => stopTurn(),
+    onStop: (by) => stopTurn(by),
     escActive: () => true,
     escPending: () => cancellable().length > 0,   // #5835 — «도는 중» 이 아니어도 아직 안 들어간 내 말이 있으면 Esc 가 거둔다
     opening: null,
@@ -1113,8 +1113,8 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
         el('span', { class: 'sc-ask-t', text: words }),
         //  termAct 는 터미널이 닫혀 있으면 열고, 액자가 뜨면 커서까지 놓는다(막다른 단추 금지 — #3870).
         kind === 'ask' || kind === 'start' ? btn('질문 보기', () => termAct('focus'), true) : null,
-        kind === 'keys' ? btn('기본 답 고르기', () => sendKey('approve')) : null,
-        kind === 'keys' ? btn('질문 취소하기', () => sendKey('deny')) : null,
+        kind === 'keys' ? btn('기본 답 고르기', () => sendKey('approve', false, 'button')) : null,
+        kind === 'keys' ? btn('질문 취소하기', () => sendKey('deny', false, 'button')) : null,
       ].filter((x): x is HTMLElement => !!x)));
     }
   };
@@ -3203,7 +3203,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
     view.input.dispatchEvent(new Event('input'));
   }
   /** 아직 안 들어간 내 말을 거둔다. 돌려주는 값 = 거둔 것이 있나(있으면 대화창의 Esc 는 여기서 끝난다 — 도는 턴은 다음 Esc 가 멈춘다). */
-  async function cancelUndelivered(from: 'chat' | 'term'): Promise<boolean> {
+  async function cancelUndelivered(from: 'chat' | 'term', by?: string): Promise<boolean> {
     if (destroyed) return false;
     const cand = cancellable();
     //  거두는 요청이 이미 나가 있다(Esc 를 연달아 눌렀다) — 이 Esc 도 그 거두기로 친다. 여기서 거짓을 주면 멈춤 길이 pane 에 Escape 를
@@ -3228,7 +3228,7 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
       }
       //  이미 친 말이면 Escape 도 보낸다 — 그새 제출됐으면 그 턴을 끊는다(입력칸에만 있으면 아무 일도 없다). 안 친 말엔 보내지 않는다:
       //   뜨는 중인 하네스의 신뢰·로그인 창에 Escape 가 가면 그 창이 닫힌다.
-      if (from === 'chat' && typedN && canKeys()) await sendKey('interrupt', true);
+      if (from === 'chat' && typedN && canKeys()) await sendKey('interrupt', true, by);
     }
     if (!n) return false;
     void syncOutbox();
@@ -3242,10 +3242,10 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
   /** 돌던 턴을 멈춘다. app-server 세션(#2055)은 tmux 키가 아니라 **그 런타임**에 직접 말한다 —
    *  그 세션의 pane 은 셸이라 Esc 를 받을 곳이 없다(키를 보내면 셸이 먹고 턴은 계속 돈다).
    *  런타임이 없다고 하면(이미 넘겼거나 게이트웨이가 재기동됐다) 종전 키 경로로 내려간다. */
-  async function stopTurn(): Promise<void> {
+  async function stopTurn(by: string): Promise<void> {
     //  #5835 — 아직 AI 에게 안 들어간 내 말이 있으면 Esc·멈춤은 **그 말을 거두는 것**이다(Claude Code 도 Esc 가 대기 중인 말부터 입력칸으로 되돌린다).
     //   종전엔 여기서 pane 에 Escape 만 보냈다 — 하네스가 아직 뜨는 중이면 그 키는 갈 곳이 없고, 큐는 그대로라 말은 결국 들어갔다.
-    if (await cancelUndelivered('chat')) return;
+    if (await cancelUndelivered('chat', by)) return;
     //  #2439 — 대화 런타임 세션(claude·grok…)은 **하네스 무관 통로**로 멈춘다.
     //  ⚠ interrupted:false 면 그냥 넘어간다 — 멈춘 척하지 않는다. 아래 키 경로가 이어받고,
     //   그것도 안 되면 «멈출 턴이 없어요» 로 사실을 말한다(죽은 버튼보다 낫다).
@@ -3261,14 +3261,14 @@ export function mountSessionChat(host: HTMLElement, first: SessionChatTarget, op
         if (r?.interrupted) { view.setNote('멈춤을 보냈어요.'); window.setTimeout(() => { if (!destroyed) view.setNote(''); }, 2500); return; }
       } catch { /* 아래 키 경로로 */ }
     }
-    if (canKeys()) { await sendKey('interrupt'); return; }
+    if (canKeys()) { await sendKey('interrupt', false, by); return; }
     view.setNote('멈출 턴이 없어요.');
     window.setTimeout(() => { if (!destroyed) view.setNote(''); }, 2500);
   }
   // 동작(승인·거부·중단)을 보낸다 — 어느 키인지는 서버의 하네스 어댑터가 정한다(#1746). 대신 못 누르는 하네스면 서버가 409 로 말한다.
-  async function sendKey(action: 'approve' | 'deny' | 'interrupt', quiet = false): Promise<void> {
+  async function sendKey(action: 'approve' | 'deny' | 'interrupt', quiet = false, by?: string): Promise<void> {
     try {
-      await api(`/api/ui/terminal/sessions/${encodeURIComponent(target.id)}/keys`, { method: 'POST', body: JSON.stringify({ action }) });
+      await api(`/api/ui/terminal/sessions/${encodeURIComponent(target.id)}/keys`, { method: 'POST', body: JSON.stringify({ action, by }) });
       if (quiet) return;
       view.setNote(action === 'interrupt' ? '멈춤을 보냈어요.' : action === 'deny' ? '질문을 취소했어요.' : '기본 답을 골랐어요.');
       window.setTimeout(() => { if (!destroyed) view.setNote(''); }, 2500);

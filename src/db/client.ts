@@ -91,7 +91,7 @@ const NO_DB = DB_URL === "";
 //  추가하지 않는다 — 종전과 바이트 단위로 같은 동작이어야 한다.
 //
 // 두 경로를 덮는다:
-//  · `query()`      — 바인딩이 켜져 있으면 **그 한 문장을 트랜잭션으로 감싸** 바인딩을 건다.
+//  · `query()`      — 바인딩이 켜져 있으면 **그 한 문장을 트랜잭션으로 감싸** 바인딩을 건다(왕복 한 번 — BoundQuery).
 //  · `connect()`    — 반환 클라이언트를 감싸 **`BEGIN` 직후 바인딩을 주입**한다. withTx 든 손으로 쓴
 //                     트랜잭션이든 전부 덮인다(호출부는 BEGIN 을 원래대로 쓴다).
 //
@@ -264,6 +264,81 @@ export function wrapClient(client: pg.PoolClient): pg.PoolClient {
   }) as pg.PoolClient;
 }
 
+// ── 문장 하나는 왕복 한 번으로 (#6820) ────────────────────────────────────────
+//
+// 바인딩을 걸려면 트랜잭션이 필요해서 조회 한 번이 BEGIN · 바인딩 · 본문 · COMMIT 네 번을 오갔다. 그 사이마다 이 프로세스가 다음 문장을
+//  보낼 차례를 기다리는데, 그동안에도 연결은 잡혀 있다. 2026-12-24 매니지드에서 표본을 뜨니 연결을 쥔 시간의 80%가 넘게 그 기다림이었고,
+//  연결 20개가 모두 차서 조회가 줄을 섰다(분당 최대 대기 — 중앙값 15 · 95% 136).
+//
+// 그래서 바인딩과 본문을 한 묶음으로 보낸다. 확장 프로토콜의 메시지는 Sync 하나로 끝나는 데까지가 **한 트랜잭션**이라, Postgres 가 Sync 에서
+//  커밋하고 도중에 오류가 났으면 전부 되돌린다. `set_config(…, true)` 도 그 트랜잭션과 함께 되돌아가므로 아래 «왜 트랜잭션 스코프인가» 의
+//  안전 근거는 그대로다. 종전과 다른 것은 하나다 — 받은 행을 해석하다 던지면(던지는 타입 파서를 등록했을 때. 지금은 없다) 쓰기는 이미 커밋돼 있다.
+
+/** pg 의 Query 가 연결에 쓰는 자리와 응답을 받는 자리 — @types/pg 에는 없다. pg 를 올리면 client-one-trip.pg-test 가 이 짝을 확인한다. */
+interface WireConnection {
+  parse(m: { text: string }): void;
+  bind(m: { values: unknown[] }): void;
+  execute(m: object): void;
+}
+interface WireQuery extends pg.Submittable {
+  prepare(con: WireConnection): void;
+  handleDataRow(msg: unknown): void;
+  handleCommandComplete(msg: unknown, con: WireConnection): void;
+}
+type QueryDone = (err: Error | undefined, result: pg.QueryResult) => void;
+const PgQuery = pg.Query as unknown as new (config: object, done: QueryDone) => WireQuery;
+const { prepareValue } = (pg as unknown as { utils: { prepareValue(v: unknown): unknown } }).utils;
+
+class BoundQuery extends PgQuery {
+  readonly #binding: TenantBindingSql;
+  /** 바인딩의 응답을 다 받았나 — 그 전에 온 행과 완료는 본문의 것이 아니다. */
+  #bound = false;
+
+  constructor(binding: TenantBindingSql, text: string, values: unknown[], done: QueryDone) {
+    // 값은 보내기 전에 옮긴다 — pg 에 맡기면 옮길 수 없는 값(순환 객체 등)이 메시지를 쓰던 도중에 던져져, 쓰다 만 글이 다음 조회에 섞인다.
+    super({ text, values: values.map((v) => prepareValue(v)), queryMode: "extended" }, done);
+    this.#binding = binding;
+  }
+
+  override prepare(con: WireConnection): void {
+    con.parse({ text: this.#binding.sql });
+    con.bind({ values: this.#binding.params });
+    con.execute({});
+    super.prepare(con); // 본문의 Parse · Bind · Describe · Execute 와 Sync
+  }
+
+  override handleDataRow(msg: unknown): void {
+    if (this.#bound) super.handleDataRow(msg);
+  }
+
+  override handleCommandComplete(msg: unknown, con: WireConnection): void {
+    if (this.#bound) super.handleCommandComplete(msg, con);
+    else this.#bound = true;
+  }
+}
+
+/**
+ * 한 묶음으로 보낼 수 있는 호출이면 그 문장과 값, 아니면 null(= 종전대로 BEGIN 으로 감싼다).
+ *  조회·쓰기 문장 하나만이다. 값이 없으면 pg 가 여러 문장을 받는 단순 프로토콜로 보내던 것이라 `;` 이 더 없는지 본다 —
+ *  따옴표나 주석 안의 `;` 도 여러 문장으로 친다(느린 길로 갈 뿐 틀리지 않는다). DDL · LOCK 처럼 트랜잭션 블록을 요구할 수 있는 것도 종전 길이다.
+ */
+export function singleStatement(args: readonly unknown[]): { text: string; values: unknown[] } | null {
+  const [text, values = []] = args;
+  if (args.length > 2 || typeof text !== "string" || !Array.isArray(values)) return null;
+  if (!/^\s*(SELECT|WITH|INSERT|UPDATE|DELETE|MERGE|VALUES)\b/i.test(text)) return null;
+  return values.length || !text.replace(/;\s*$/, "").includes(";") ? { text, values } : null;
+}
+
+function queryBound(client: pg.PoolClient, binding: TenantBindingSql, one: { text: string; values: unknown[] }): Promise<pg.QueryResult> {
+  return new Promise<pg.QueryResult>((resolve, reject) => {
+    client.query(new BoundQuery(binding, one.text, one.values, (err, result) => (err ? reject(err) : resolve(result))));
+  }).catch((err: Error) => {
+    // pg 의 프라미스 꼴과 같게 — 스택이 소켓 읽기가 아니라 부른 쪽을 가리킨다.
+    Error.captureStackTrace(err);
+    throw err;
+  });
+}
+
 export const itemsPool: pg.Pool = new Proxy(rawPool, {
   get(target, prop, recv) {
     // 주소가 없으면 소켓을 여는 두 경로(query·connect)만 막는다. end()·on() 등 나머지는 그대로
@@ -285,17 +360,22 @@ export const itemsPool: pg.Pool = new Proxy(rawPool, {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       return async (...args: any[]) => {
         const client = trackClient(await rawPool.connect());
-        let broken: Error | undefined;
+        let broken: Error | undefined, oneTrip = false;
         try {
+          const bind = tenantBindingSql(), one = bind && singleStatement(args);
+          if (one) {
+            oneTrip = true;
+            return await queryBound(client, bind, one);
+          }
           await client.query("BEGIN");
-          const bind = tenantBindingSql();
           if (bind) await client.query(bind.sql, bind.params as never[]);
           // eslint-disable-next-line @typescript-eslint/no-explicit-any
           const r = await (client.query as any)(...args);
           await client.query("COMMIT");
           return r;
         } catch (e) {
-          broken = await rollbackOrBreak(client, e);
+          // 한 묶음으로 보낸 것은 서버가 이미 되돌렸다 — ROLLBACK 할 트랜잭션이 없다.
+          broken = !oneTrip ? await rollbackOrBreak(client, e) : connectionSuspect(e) ? e as Error : undefined;
           throw e;
         } finally {
           client.release(broken);

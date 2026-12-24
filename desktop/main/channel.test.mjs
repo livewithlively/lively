@@ -417,7 +417,11 @@ t("Q1 ★ QA 빌드 설정 — 운영 설정을 물려받되 이름 · 식별자
   const appFiles=cfg.files.slice(0,cfg.files.findIndex(item=>typeof item!=="string"));
   assert.ok(appFiles.includes("main/**/*"));
   assert.equal(appFiles.at(-1),"!**/*.test.mjs");
-  assert.equal(cfg.icon, base.icon);
+  // 아이콘은 운영과 달라야 한다(두 앱이 독에 나란히 놓인다). 빌드가 부르는 생성기가 그 파일을 실제로 만든다.
+  assert.equal(cfg.icon, "build/icon-qa.png");
+  assert.notEqual(cfg.icon, base.icon);
+  assert.equal(cfg.mac.icon, undefined); assert.equal(cfg.win.icon, undefined); assert.equal(cfg.nsis.installerIcon, undefined);
+  assert.match(readFileSync(new URL("../tools-gen-icon.mjs", import.meta.url), "utf8"), /build\/icon-qa\.png/);
   assert.equal(cfg.mac.hardenedRuntime, base.mac.hardenedRuntime);
   assert.deepEqual(cfg.win.signtoolOptions, base.win.signtoolOptions);
   assert.equal(cfg.nsis.oneClick, base.nsis.oneClick);

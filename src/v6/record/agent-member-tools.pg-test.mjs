@@ -5,6 +5,7 @@
 //
 //  사양 엣지 표(행 = 확인 하나 이상)
 //   M1  정기 작업 — 사람의 이름이나 세션으로 도는 것은 새로 걸지 못한다(REST 와 MCP 가 같다) · 서버 혼자 하는 것은 건다 · 남의 작업은 때 · 이름 · 끄기만 바꾼다 · 꺼 둔 것을 켜거나 돌리지 못한다 · 사람은 종전 그대로
+//       · 에이전트의 리듬은 이 도구들로 고치거나 돌리거나 지우지 못한다(스스로 정하는 일정의 상한 #6802 를 지나간다) — 물어보지도 않고 agent_define 을 알려 준다
 //   M2  자료 모으기 — 다른 사람의 연결(token_source)로 저장하거나 켜거나 미리 보지 못한다 · 꺼 둔 것을 지금 모으지 못한다(하나씩도 한꺼번에도) · 이름 · 메모는 바꾼다
 //   M3  증류 업무 — 누구의 이름으로 돌지(requester)를 적지 못한다 · 저장된 값을 그대로 돌려보내는 것은 된다 · 다른 사람의 이름으로 도는 업무의 기준과 대상은 고치지 못하고 끄는 것은 된다 · 남의 이름으로 미리 보지 못한다
 //   M4  프로필 — 구성원이 접속하는 주소는 못 바꾸고 시간대는 바꾼다
@@ -46,6 +47,10 @@ await policyWorld("agent_member_tools", async ({ U1, W1, access, callIt, chk, de
   const on1 = await callIt(auto, "cron_set", { id: "u1-job", enabled: true }), run1 = await callIt(auto, "cron_run_now", { id: "u1-job" }), was1 = await cron("u1-job"); await sql(W1, `UPDATE org_cron SET enabled = true WHERE id = 'u1-job'`);
   const off1 = await callIt(auto, "cron_set", { id: "u1-job", enabled: false }), now1 = await cron("u1-job"); await callIt(auto, "cron_set", { id: "agent-refresh", enabled: false }); const mineOn1 = await callIt(auto, "cron_set", { id: "agent-refresh", enabled: true });
   chk("★ M1 사람이 꺼 둔 작업은 켜지도 지금 돌리지도 못한다 · 켜져 있는 것을 끄는 것은 된다 · 서버 작업은 켜고 끈다", has(on1, "꺼 둔 것") && has(run1, "꺼 둔 것") && was1.enabled === false && off1.ok && now1.enabled === false && mineOn1.ok && (await cron("agent-refresh")).enabled === true, [on1.text, run1.text, was1, off1.text.slice(0, 200), mineOn1.text.slice(0, 200)]);
+
+  await define(W1, { key: "plain", routines: [{ key: "daily", title: "아침 확인", cron: "0 9 * * 1-5", task_md: "맡은 일을 살핀다" }] }); const beat = "agent:plain:daily", rhythm = async () => (await sql(W1, `SELECT cron_expr, enabled, last_status FROM org_cron WHERE id = $1`, [beat]))[0], was1b = await rhythm();
+  const r1 = [await callIt(auto, "cron_set", { id: beat, cron_expr: "* * * * *" }), await callIt(auto, "cron_set", { id: beat, enabled: false }), await callIt(auto, "cron_run_now", { id: beat }), await callIt(auto, "cron_delete", { id: beat })];
+  chk("★ M1 에이전트의 리듬은 정기 작업 도구로 고치거나 지금 돌리거나 지우지 못한다 — 책임자에게 묻지도 않는다", was1b?.cron_expr === "0 9 * * 1-5" && r1.every((x) => !x.ok && x.json?.effect !== "approval_required") && [0, 1, 3].every((i) => /agent_define/.test(r1[i].text)) && /정해 둔 때에만/.test(r1[2].text) && J(await rhythm()) === J(was1b), [was1b, await rhythm(), r1.map((x) => x.text.slice(0, 160))]);
 
   // ── M2 ──
   const steal2 = await callIt(auto, "org_collector_upsert", { key: "gmail-u2", preset_key: "gmail", config: { token_source: "member:u2" } }), rest2 = await rest(auto, "POST", "/api/ui/org/collectors", { key: "gmail-u2", preset_key: "gmail", config: { token_source: "member:u2" } });

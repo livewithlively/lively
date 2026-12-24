@@ -32,6 +32,7 @@ import { muxGenerationsActive, muxTmux } from "../terminal/mux-generations.js"; 
 import { tmuxCliEnv } from "../terminal/tmux-exec.js";   // #6218 — tmux CLI env 한 벌(노드가 PATH 를 다시 만들면 거기에 넣는다)
 import { LOGIN_PROBES } from "./harness-login.js";   // #6237 — 이 PC 의 AI 로그인을 재는 명령과 출력 읽기
 import { memAvailableMb } from "../ops/host-mem.js"; // #1059 공용 메모리 지표(백필 게이트와 단일 소스)
+import { saysUsageLimit } from "../scheduler/actions/quota-hold.js";
 import { tryRunMetrics, type RunMetrics } from "./run-metrics.js";   // #6111 판 하나의 실행 기록(토큰 · 비용 · 왕복 · 도구 호출)
 
 const execFileAsync = promisify(execFile);
@@ -278,7 +279,12 @@ export const HEADLESS: Record<string, HeadlessSpec> = {
     bypassFlag: "--dangerously-bypass-approvals-and-sandbox",
     extract: (j) => lastMatch(j, (ev) => {
       const it = ev.item as { type?: string; text?: string } | undefined;
-      return ev.type === "item.completed" && it?.type === "agent_message" && typeof it.text === "string" ? it.text : null;
+      if (ev.type === "item.completed" && it?.type === "agent_message" && typeof it.text === "string") return it.text;
+      //  한도에 닿으면 답 없이 `turn.failed` 로 끝나고 stderr 에는 «Reading prompt from stdin...» 뿐이다. 이 문장을 안 읽으면 한도인 줄 모르고
+      //   10분마다 다시 낸다(2026-12-24 — 증류가 2시간 반에 47번 실패). 한도만 읽는다: 요약은 인증 실패 판정(task-failure.ts)도 보는데,
+      //   다른 실패 문장까지 실으면 토큰 갱신이 겹친 잠깐의 401 에도 업무가 꺼진다.
+      const failed = ev.type === "turn.failed" ? (ev.error as { message?: unknown } | undefined)?.message : null;
+      return typeof failed === "string" && saysUsageLimit(failed) ? failed : null;
     }),
   },
   antigravity: {

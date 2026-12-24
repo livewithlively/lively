@@ -39,13 +39,15 @@ export function fmtVal(v: number | null | undefined, unit?: string | null): stri
   const n = Math.round(Number(v) * 100) / 100;
   return String(n) + (unit ?? '');
 }
-/** 구성원 id 를 그대로 보이지 않게 — `agent:key` 는 에이전트, `role:admin` 은 관리자, `right:n` 은 결정권으로 읽는다. */
+/** 구성원 id 를 그대로 보이지 않게 — `agent:key` 는 에이전트, `role:admin` 은 관리자, `right:n` 은 결정권, `policy:…` 는 사람이 판정하지 않고 규칙대로 확정한 것으로 읽는다. */
 export function actorLabel(a: string | null | undefined, nameOf: (id: string) => string = (id) => id): string {
   if (!a) return '';
   if (a === 'system') return '시스템';
   if (a === 'role:admin') return '관리자';
   if (a.startsWith('agent:')) return `에이전트 ${a.slice(6)}`;
   if (a.startsWith('right:')) return '결정권에 따라';
+  if (a === 'policy:own-schedule') return '에이전트가 스스로';
+  if (a.startsWith('policy:')) return '정해 둔 규칙에 따라';
   return nameOf(a);
 }
 

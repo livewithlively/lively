@@ -137,6 +137,7 @@ const sourceSave: Capability = {
   title: "자료 저장",
   description:
     "자료(raw)를 저장/수정한다(id 주면 수정). kind=transcript|minutes|email|slack|notion_doc|clickup_doc|other. provenance=authored(우리 캡처)|observed(외부 미러). " +
+    "외부 서비스를 도구로 읽은 내용은 세션이 끝나면 사라진다(게이트웨이는 응답을 남기지 않는다) — 다시 쓸 원문이면 이미 모아 둔 것이 없는지 source_list 로 확인하고 여기 남긴다. " +
     "정제해서 지식을 만들려면 knowledge_save 로 지식을 쓰고 source_link_knowledge 로 이 자료를 인용(derived_from) 잇는다. " +
     "**길이 상한(#1442): name·title(64·200자)을 넘겨도 이 호출은 실패하지 않는다** — 서버가 그 필드만 자르고 원문(body_md)은 그대로 저장한 뒤 응답 capped 로 알린다. 원문을 다시 실어 재시도하지 마라.",
   scope: "memory",

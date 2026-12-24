@@ -30,6 +30,7 @@ import { prependKeepingView } from './lib/older-autoload.js';   // #3778 위로 
 import { addToGroup, asyncAgentId, bashPopsOut, dispWidth, fmtElapsed, fmtTokens, groupSegs, groupVisible, idleHintPlan, idleHintSegs, isAsyncAgent, mdPlain, newGroup, pickVerb, seedOf, TUI_DIFF_ROWS, TUI_SPIN_FRAMES, tuiCollapse, tuiHighlight, tuiMode, tuiTableLayout, tuiToolHead, tuiToolResult, turnEndSegs, wrapWords, type TuiAlign, type TuiDiffRow, type TuiCollapse, type TuiGroup, type TuiResult, type TuiSeg } from './chat-tui.js';
 import { caretShape, ccWheelRows, isWheelNotch, newCcWheel, newWheelTickAcc, parseTermPrefs, TERM_PREFS_KEY, termFace, termWheelTicks, type TermPrefs } from './lib/term-prefs.js';
 import { routeKey, type FocusSpot } from './lib/chat-keys.js';   // #4797 터미널처럼 — 이 화면이 보이면 글쇠가 입력칸으로
+import { escUsed, inSight, watchEsc } from './lib/esc-used.js';
 import { isDark } from './theme.js';
 import { PANE_LINK_EVENT, uiPaneLink, webPaneLink } from './lib/ui-link.js';   // #5583 자료 링크는 곁칸에서(셸 탭을 하나 더 열지 않게)
 import { fileNameOf, linkifyChat, pathLinkOf } from './lib/chat-links.js';   // #5650 답 글의 파일 경로·지식 이름도 링크로(터미널과 같은 판정)
@@ -89,10 +90,9 @@ export interface ChatViewOpts {
   /** 지금 보낼 수 있나 — 거짓이면 보내지 않고 **입력칸의 글을 그대로 둔다**(왜 못 보내는지는 부르는 쪽이 알린다). 없으면 늘 보낸다.
    *  #5835 — 종전엔 입력칸을 먼저 비우고 onSend 를 불러, onSend 가 «지금은 못 보낸다»(파일 올리는 중)로 돌아가면 친 글이 사라졌다. */
   beforeSend?: () => boolean;
-  onStop?: () => void | Promise<void>;             // 없으면 멈춤 버튼·Esc 가 없다
+  onStop?: (by: string) => void | Promise<void>;   // 없으면 멈춤 버튼·Esc 가 없다. by = 무엇으로 눌렀나(button · esc:input · esc:body …)
   escActive?: () => boolean;                       // Esc 를 이 화면이 받을 상황인가(리브: 리브 화면일 때만)
-  /** 도는 턴이 없어도 Esc 가 멈출 것이 있나(#5835 — 아직 AI 에게 안 들어간 대기 말). 참이면 «도는 중» 이 아니어도 Esc 가 onStop 을 부른다 —
-   *  단 이 대화창이 보이고 초점이 이 대화창 안(또는 아무 데도 아님)일 때만(다른 칸·창을 닫으려 누른 Esc 가 보낸 말을 거두지 않게). */
+  /** 도는 턴이 없어도 Esc 가 멈출 것이 있나(#5835 — 아직 AI 에게 안 들어간 대기 말). 참이면 «도는 중» 이 아니어도 Esc 가 onStop 을 부른다. */
   escPending?: () => boolean;
   opening?: HTMLElement | null;                    // 빈 화면(첫 대화 전) — 없으면 아무것도 안 그린다
   askHost?: HTMLElement | null;                    // 리브의 물음이 앉는 자리(입력 바로 위)
@@ -1667,30 +1667,32 @@ export function createChatView(host: HTMLElement, opts: ChatViewOpts): ChatView 
   };
   if (tui) document.addEventListener('keydown', onTuiKey);
 
-  const doStop = async (): Promise<void> => {
-    if (!opts.onStop) return;
+  const doStop = async (by: string): Promise<void> => {
+    if (!opts.onStop) return;   // 앞 멈춤의 답을 기다리는 중이어도 보낸다 — 그새 보낸 새 말을 멈추려는 것일 수 있다. 겹친 것은 서버가 한 번만 누른다
     stop.disabled = true;
-    try { await opts.onStop(); } finally { stop.disabled = false; }
+    try { await opts.onStop(by); } finally { stop.disabled = false; }
   };
-  stop.addEventListener('click', () => { void doStop(); });
-  escBtn.addEventListener('click', () => { void doStop(); });
+  stop.addEventListener('click', () => { void doStop('button'); });
+  escBtn.addEventListener('click', () => { void doStop('button'); });
+  //  Esc 는 **사람이 보고 있는 대화창 하나만**, 멈추려고 눌렀을 때만 멈춘다(#6844). 세션 화면은 다른 세션으로 옮겨 가도 떠 있다. 종전에는 도는 턴이
+  //   있으면 어디서 누른 Esc 든 받아서, 확인 창을 닫은 Esc 한 번에도 떠 있던 세션이 모두 멈췄다.
+  //   도는 턴이 없어도 아직 안 들어간 말이 있으면 그 말을 거둔다(#5835).
+  //   window 에서 듣는다 — 창을 닫는 자리는 거의 document 에서 듣는다. 그것들이 다 돈 뒤라야 이 Esc 가 남의 것이었는지 안다.
   const onEsc = (e: KeyboardEvent): void => {
-    if (e.key !== 'Escape' || !opts.onStop) return;
-    if (!isBusy) {
-      if (e.isComposing || (e as any).keyCode === 229) return;   // 한글 조합을 물리려 누른 Esc 는 보낸 말을 거두지 않는다
-      //  #5835 — 대기 말만 있는 판: 세션이 오래 조용했으면 화면은 보낸 직후에도 «도는 중» 이 아니다(기록에 새 줄이 없어 곧 마감한다).
-      //   그때도 Esc 는 그 말을 거둬야 한다. 범위는 좁게 — Ctrl+O(onTuiKey)와 같은 가드.
-      if (!opts.escPending?.()) return;
-      if (!root.getClientRects().length) return;
-      const tgt = e.target as Node | null;
-      if (tgt && tgt !== document && tgt !== document.body && tgt !== document.documentElement && !root.contains(tgt)) return;
+    if (e.key !== 'Escape' || !opts.onStop || (!isBusy && !opts.escPending?.())) return;
+    if (e.defaultPrevented || e.repeat || e.isComposing || (e as any).keyCode === 229) return;   // 이미 쓴 키 · 누르고 있어 반복된 키 · 한글 조합을 물리는 키
+    if (!inSight(root)) return;
+    const at = e.target instanceof Element ? e.target : null, mine = !!at && root.contains(at);
+    if (!mine) {
+      const spot = focusSpot(at);   // 글자 키를 입력칸으로 보낼 때와 같은 판정(onRouteKey)
+      if (spot.owned || spot.kind === 'editable' || otherChatInUse()) return;
     }
-    if (opts.escActive && !opts.escActive()) return;
-    if (!root.isConnected) return;
+    if (escUsed() || (opts.escActive && !opts.escActive())) return;
     e.preventDefault();
-    void doStop();
+    void doStop(`${e.isTrusted ? 'esc' : 'esc-synthetic'}:${at === input ? 'input' : mine ? 'chat' : at?.tagName.toLowerCase() || 'document'}`);
   };
-  document.addEventListener('keydown', onEsc);
+  watchEsc();
+  window.addEventListener('keydown', onEsc);
 
   form.addEventListener('submit', (e) => {
     e.preventDefault();
@@ -1855,7 +1857,7 @@ export function createChatView(host: HTMLElement, opts: ChatViewOpts): ChatView 
     },
     prependKeepingView: (fn) => prependKeepingView(list, fn),
     destroy: () => {
-      document.removeEventListener('keydown', onEsc);
+      window.removeEventListener('keydown', onEsc);
       fitRo?.disconnect();
       stickRo?.disconnect();
       if (ticker) clearInterval(ticker);

@@ -66,7 +66,7 @@ test("어느 실행이나 갖는 도구는 고르는 목록에 없다 — 설정
 
 test("입력을 제한하는 도구는 모두 에이전트가 가질 수 있는 도구다 — 이름이 바뀌어 제한이 헛돌지 않게", async () => {
   const can = await agentToolNames(RECORD_MCP_TOOL_NAMES);
-  assert.deepEqual(LIMITED_TOOLS.filter((n) => !can.has(n)), []);
+  assert.deepEqual(LIMITED_TOOLS.filter((n) => !can.has(n) && !CONFIRM_ONLY.has(n)), []);
 });
 
 test("★ 다른 조직 사람이 보는 자리에는 넓히기 전의 도구만 있다 — 설정 · 앱 · 정기 작업을 고치는 도구가 들어오지 않는다", async () => {
