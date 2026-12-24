@@ -34,6 +34,11 @@ export function latchAfterRow(l: StopLatch, rowAlive: boolean, now: number): Sto
   return l;
 }
 
+/** #6827 — 그 뒤에 새로 뜬 판의 행인가. 그 컴퓨터가 같은 번호로 다시 열면 몇 초 만에 «살아 있음» 이 오는데, 위 규칙만으로는 LIST_LAG_MS 동안
+ *  «멈춰 있는 세션» 으로 보인다. was 는 «없다» 를 들었을 때의 행, row 는 지금 온 행이 말하는 뜬 시각(초)이다. 둘 다 세션이 도는 컴퓨터가 적은
+ *  값이라 이 브라우저의 시계와 견주지 않는다. 하나라도 모르면 아니라고 본다. */
+export const bornLater = (was: unknown, row: unknown): boolean => Number(was) > 0 && Number(row) > Number(was);
+
 /** 서버가 «멈춘 세션이라 넣지 않았다 — 되살리면 들어간다» 고 답했나(POST …/prompt 의 409, deliver-prompt.ts promptStopError).
  *  상태코드만 보지 않는다 — 같은 409 라도 되살릴 수 없는 답(남의 세션·좌표 없음·컴퓨터 무응답)은 되살리기로 가면 안 된다. */
 export function stoppedCanRevive(e: unknown): boolean {

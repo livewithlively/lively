@@ -157,6 +157,10 @@ export function runPlaceLine(v: SessionPlace): { text: string; act: PlaceLine['a
   return line ? { text: `${line.head} ${line.text}`, act: line.act } : { text: `도는 컴퓨터: ${from}${v.failed ? ` · ${tooMuch(v.failed.detail) || ((v.failed.detail as { code?: string } | null)?.code === 'expired' ? '' : '작업 폴더를 저장하지 못해 ') + '컴퓨터를 바꾸지 못했어요.'}` : ''}`, act: null };
 }
 
+/** 세션이 있는 컴퓨터가 끊겼다. 중앙이 이어받을 세션이면 그 까닭과 단추가 있는 placeLine 의 줄이 앞선다. */
+export const offLine = (node: string, name: string): PlaceLine =>
+  ({ head: `${computerLabel(node, name)} 연결이 끊겼어요.`, text: '다시 연결되면 그대로 이어져요.', act: null });
+
 /**
  * 지금 알릴 것 한 줄 — 바꾸는 중이거나 그 컴퓨터가 끊겼을 때만. 없으면 null.
  *  soon: 방금 중앙에서 이어가기를 눌렀고 서버가 받았다(그 컴퓨터가 아직 쓰고 있을 수 있어 잠시 기다린다).
@@ -164,7 +168,7 @@ export function runPlaceLine(v: SessionPlace): { text: string; act: PlaceLine['a
 export function placeLine(v: SessionPlace | null, soon = false): PlaceLine | null {
   if (!v) return null;
   const from = nameOf(v.place, v.name), m = v.move, g = v.guard;
-  const cutOff = `${from} 연결이 끊겼어요.`;
+  const off = offLine(placeId(v.place), v.name), cutOff = off.head;
   if (m) {
     const to = nameOf(m.to, m.toName);
     if (m.lost) return { head: cutOff, text: openingText(m, to), act: null };
@@ -178,7 +182,7 @@ export function placeLine(v: SessionPlace | null, soon = false): PlaceLine | nul
   if (v.place.kind !== 'node' || !(g?.overdue || soon)) return null;
   if (soon) return { head: cutOff, text: '잠시 뒤 중앙 컴퓨터에서 이어가요.', act: null };
   switch (g?.waiting) {
-    case 'idle': return { head: cutOff, text: '다시 연결되면 그대로 이어져요.', act: 'central' };
+    case 'idle': return { ...off, act: 'central' };
     case 'unconfirmed': return { head: cutOff, text: '중앙 컴퓨터에 저장된 내용이 없어서, 다시 연결돼야 이어갈 수 있어요.', act: null };
     case 'behind': return { head: cutOff, text: '최근에 한 일은 중앙 컴퓨터에 저장되지 않았어요. 다시 연결되면 그대로 이어지고, 지금 이어가면 저장된 곳부터 다시 해요.', act: 'central' };
     case 'login': return { head: cutOff, text: '중앙 컴퓨터에 AI 로그인이 없어 이어가지 못해요. 로그인하거나 다시 연결되면 이어져요.', act: 'central' };

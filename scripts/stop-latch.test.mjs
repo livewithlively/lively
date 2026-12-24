@@ -19,7 +19,7 @@ try {
   execFileSync(path.join(path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."), "node_modules/typescript/bin/tsc"),
     [path.join(root, "web/lib/stop-latch.ts"), "--outDir", tmp, "--module", "esnext", "--target", "es2022", "--skipLibCheck"],
     { stdio: "inherit" });
-  const { latchAfterRow, stoppedCanRevive, LIST_LAG_MS } = await import(path.join(tmp, "stop-latch.js"));
+  const { bornLater, latchAfterRow, stoppedCanRevive, LIST_LAG_MS } = await import(path.join(tmp, "stop-latch.js"));
 
   ok(typeof latchAfterRow === "function" && typeof stoppedCanRevive === "function" && LIST_LAG_MS > 0, "W 두 판정이 실제로 export 돼 이 시험이 무언가를 보고 있다");
   ok(LIST_LAG_MS >= 30_000, "W 지연창이 실측 지연(약 16초)+목록 폴링(8~16초)보다 길다", String(LIST_LAG_MS));
@@ -44,6 +44,10 @@ try {
 
   ok(latchAfterRow({ gone: true, at: 0, listSaw: false }, true, T).gone === false,
     "L6 새 값이 빈 경우 — «없다» 를 들은 시각을 모르면(0) 종전 동작(곧바로 푼다)으로 떨어진다");
+
+  ok(bornLater(100, 101) === true, "★ B1 뜬 시각이 더 늦다 → 새로 뜬 판이다");
+  ok(bornLater(100, 100) === false && bornLater(100, 99) === false, "B2 같거나 이르다 → 낡은 행일 수 있다");
+  ok([[0, 100], [undefined, 100], [100, 0], [100, undefined], [100, null], ["x", 100]].every(([a, b]) => bornLater(a, b) === false), "B3 어느 쪽이든 모르면 새 판이라고 하지 않는다");
 
   const e = (status, body) => Object.assign(new Error("x"), { status, body });
   ok(stoppedCanRevive(e(409, { stopped: true, canRevive: true })) === true, "R1 409 + stopped + canRevive → 되살린다");
