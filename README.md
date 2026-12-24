@@ -179,7 +179,7 @@ That organization's CTO started as a user and contributed 24 commits to this rep
 You pay per workspace, not per person. On the managed service, every plan includes all features and has no limit on the number of users. Prices and allowances for each plan are at [lvly.io/plans](https://lvly.io/plans).
 
 - **Free**: No card required. AI credits, cloud session hours, and storage come with an included allowance.
-- **Pro, Max, Ultra**: From KRW 49,000 per month, VAT included. Higher plans come with larger allowances.
+- **Pro, Max, Ultra**: From KRW 49,000 per month, VAT included. Higher plans come with larger allowances. Card payment is not open yet. Until it is, email lively@lvly.io and we'll set up your plan by bank transfer.
 - **Enterprise**: For larger organizations, or companies that want Lively installed on their own servers. We agree on the terms together and contract by quote.
 
 Sign up with your email at [lvly.io/signup](https://lvly.io/signup). To run AI sessions, you need your own paid AI subscription (Claude, ChatGPT, Gemini, or Grok). To move between self-hosted and managed, contact lively@lvly.io.
